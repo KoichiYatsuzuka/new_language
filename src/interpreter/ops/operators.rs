@@ -664,7 +664,7 @@ impl Interpreter {
             (BinOp::Mul, Value::Float(a), Value::Int(b)) => Ok(Value::Float(*a * *b as f64)),
             (BinOp::Div, Value::Int(a), Value::Int(b)) => {
                 if *b == 0 {
-                    return Err("ZeroDivisionError: division by zero".to_string());
+                    return Err(format!("ZeroDivisionError: {}", super::ZERO_DIV_MESSAGES[0]));
                 }
                 Ok(Value::Float(*a as f64 / *b as f64))
             }
@@ -673,13 +673,13 @@ impl Interpreter {
             (BinOp::Div, Value::Float(a), Value::Int(b)) => Ok(Value::Float(*a / *b as f64)),
             (BinOp::FloorDiv, Value::Int(a), Value::Int(b)) => {
                 if *b == 0 {
-                    return Err("ZeroDivisionError: integer division by zero".to_string());
+                    return Err(format!("ZeroDivisionError: {}", super::ZERO_DIV_MESSAGES[1]));
                 }
                 Ok(Value::Int(super::py_floor_div(*a, *b)))
             }
             (BinOp::Mod, Value::Int(a), Value::Int(b)) => {
                 if *b == 0 {
-                    return Err("ZeroDivisionError: modulo by zero".to_string());
+                    return Err(format!("ZeroDivisionError: {}", super::ZERO_DIV_MESSAGES[2]));
                 }
                 Ok(Value::Int(super::py_mod(*a, *b)))
             }
@@ -695,11 +695,8 @@ impl Interpreter {
                 };
                 let (a, b) = (as_f(&lv), as_f(&rv));
                 if b == 0.0 {
-                    return Err(match op {
-                        BinOp::FloorDiv => "ZeroDivisionError: float floor division by zero",
-                        _ => "ZeroDivisionError: float modulo",
-                    }
-                    .to_string());
+                    let kind = if matches!(op, BinOp::FloorDiv) { 3 } else { 4 };
+                    return Err(format!("ZeroDivisionError: {}", super::ZERO_DIV_MESSAGES[kind]));
                 }
                 let (q, m) = super::py_float_div_mod(a, b);
                 Ok(Value::Float(if matches!(op, BinOp::FloorDiv) { q } else { m }))

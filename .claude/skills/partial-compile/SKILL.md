@@ -329,6 +329,8 @@ Each field is a function pointer; the index is used in `getelementptr` instructi
 | 48 | `make_instance` | `i64(i64, ptr, i32)` — by-value struct return with pointer fields → instance from converted field handles (no constructor; 4-6) |
 | 49 | `bytes_buf_arg` | `ptr(i64, ptr)` — `char*` output buffer: a copy of the bytes and its length; the wrapper writes it back as bytes of the same length (`write_handle` + `make_bytes`; 4-7) |
 
+⚠ Fields 50–89 are documented on the struct itself (`src/interpreter/native_api/mod.rs` `ArCallbacks`). Field 89 `zero_div(kind)` raises the `ZeroDivisionError` of a native division (`emit_zero_guard`, known_bugs.md #43; the message table is `interpreter::ops::ZERO_DIV_MESSAGES`); the generated code returns right after it.
+
 ⚠ `to_int` (22) / `to_float` (23) accept numbers only (`float` truncates, `bool` is 0 / 1); a non-number (`None`, `str`, `list`, `Ptr` …) sets a TypeError and returns 0 (7-12 — it used to return 0 silently). New fields go **at the end**: the cpp / rs wrappers declare a prefix of the struct and the LLVM code indexes it.
 
 ### Generated Function Variants

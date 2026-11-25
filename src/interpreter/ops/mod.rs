@@ -100,6 +100,18 @@ pub(crate) fn py_float_fmt(f: f64, add_dot_0: bool) -> String {
     out
 }
 
+/// ゼロ除算の文言（`ZeroDivisionError: ` の後ろ）。`int / int`・`int // int`・`int % int`・`float // float`・`float % float` の順。
+///
+/// インタープリタ（`apply_binop`）と、コンパイル済みコード（コールバック field 89 の種類の番号・typed 変種の `ErrSlot`）が
+/// 共有する（known_bugs.md #43）。
+pub(crate) const ZERO_DIV_MESSAGES: [&str; 5] = [
+    "division by zero",
+    "integer division by zero",
+    "modulo by zero",
+    "float floor division by zero",
+    "float modulo",
+];
+
 /// float の `//` と `%`（`(商, 余り)`）。CPython 3.12 の `_float_div_mod`（`Objects/floatobject.c`）を写したもの。
 ///
 /// - 余りは `fmod`（Rust の `f64 % f64`）で出す。`a - floor(a/b)*b` は `a/b` の丸めを拾って端でずれる

@@ -110,6 +110,40 @@ impl<'a> GenCtx<'a> {
         }
     }
 
+    /// 割る数 `r` が 0 なら `ZeroDivisionError` を出して戻る検査（known_bugs.md #43）。0 でないリテラルなら何も出さない。
+    ///
+    /// 0 だったら、typed 変種は `ErrSlot` へ書いて `ret i32 1`、ほかは `CB_ZERO_DIV` で誤りを積み、`raise` と同じくすぐ戻る
+    /// （`fail_sites` を数えるので、直接呼んだ側も `check_exc_after_call` で戻る）。番地で呼ぶ変種（`blk_mode`）は
+    /// コールバックを持てないので捨てられる。
+    /// ⚠ 以前は検査が無く、`int` の `//` / `%` は CPU の例外で**プロセスごと落ち**、`int / int` は `inf`、`float` の `//` / `%` は `nan` になった。
+    fn emit_zero_guard(&mut self, r: &str, ty: Ty, kind: i32) {
+        // `fmt_float` の形（`2.0` / `1e+300`）か整数のリテラル。レジスタ（`%..`）は parse に失敗する
+        let literal = match ty {
+            Ty::Float => r.parse::<f64>().ok().map(|v| v != 0.0),
+            _ => r.parse::<i64>().ok().map(|v| v != 0),
+        };
+        if literal == Some(true) {
+            return;
+        }
+        let bad_c = self.fresh_reg();
+        match ty {
+            Ty::Float => self.ec(&format!("{bad_c} = fcmp oeq double {r}, 0.0")),
+            _ => self.ec(&format!("{bad_c} = icmp eq i64 {r}, 0")),
+        }
+        let (bad, ok) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&bad_c, &bad, &ok);
+        self.start_block(&bad);
+        if self.typed_mode {
+            let msg = crate::interpreter::ops::ZERO_DIV_MESSAGES[kind as usize];
+            self.emit_typed_error_return("ZeroDivisionError", msg);
+        } else {
+            self.call_cb(CB_ZERO_DIV, &[format!("i32 {kind}")]);
+            self.fail_sites += 1;
+            self.emit_exception_return();
+        }
+        self.start_block(&ok);
+    }
+
     pub(in crate::partial_compiler::llvm_codegen) fn specialize_binop(&mut self, op: &BinOp, l: &str, lt: Ty, r: &str, rt: Ty) -> (String, Ty) {
         // If either side is a handle, fall back to cb_binop.
         if lt == Ty::Handle || rt == Ty::Handle {
@@ -137,6 +171,7 @@ impl<'a> GenCtx<'a> {
             (BinOp::Sub, Ty::Int)  => { let res = self.fresh_reg(); self.ec(&format!("{res} = sub i64 {l}, {r}")); (res, Ty::Int) }
             (BinOp::Mul, Ty::Int)  => { let res = self.fresh_reg(); self.ec(&format!("{res} = mul i64 {l}, {r}")); (res, Ty::Int) }
             (BinOp::Div, Ty::Int)  => {
+                self.emit_zero_guard(r, Ty::Int, 0);
                 let lf = self.to_f64(l, Ty::Int);
                 let rf = self.to_f64(r, Ty::Int);
                 let res = self.fresh_reg();
@@ -144,11 +179,13 @@ impl<'a> GenCtx<'a> {
                 (res, Ty::Float)
             }
             (BinOp::FloorDiv, Ty::Int) => {
+                self.emit_zero_guard(r, Ty::Int, 1);
                 let res = self.fresh_reg();
                 self.ec(&format!("{res} = call i64 @_tl_idiv(i64 {l}, i64 {r})"));
                 (res, Ty::Int)
             }
             (BinOp::Mod, Ty::Int) => {
+                self.emit_zero_guard(r, Ty::Int, 2);
                 let res = self.fresh_reg();
                 self.ec(&format!("{res} = call i64 @_tl_imod(i64 {l}, i64 {r})"));
                 (res, Ty::Int)
@@ -156,8 +193,15 @@ impl<'a> GenCtx<'a> {
             (BinOp::BitAnd, Ty::Int) => { let res = self.fresh_reg(); self.ec(&format!("{res} = and i64 {l}, {r}")); (res, Ty::Int) }
             (BinOp::BitOr,  Ty::Int) => { let res = self.fresh_reg(); self.ec(&format!("{res} = or i64 {l}, {r}")); (res, Ty::Int) }
             (BinOp::BitXor, Ty::Int) => { let res = self.fresh_reg(); self.ec(&format!("{res} = xor i64 {l}, {r}")); (res, Ty::Int) }
-            (BinOp::LShift, Ty::Int) => { let res = self.fresh_reg(); self.ec(&format!("{res} = shl i64 {l}, {r}")); (res, Ty::Int) }
-            (BinOp::RShift, Ty::Int) => { let res = self.fresh_reg(); self.ec(&format!("{res} = ashr i64 {l}, {r}")); (res, Ty::Int) }
+            // シフトの量は VM と同じく下位 6 bit（`i64` の `<<` / `>>`・LLVM は 64 以上の量の結果を決めていない）
+            (BinOp::LShift | BinOp::RShift, Ty::Int) => {
+                let amount = self.fresh_reg();
+                self.ec(&format!("{amount} = and i64 {r}, 63"));
+                let res = self.fresh_reg();
+                let ins = if matches!(op, BinOp::LShift) { "shl" } else { "ashr" };
+                self.ec(&format!("{res} = {ins} i64 {l}, {amount}"));
+                (res, Ty::Int)
+            }
 
             (BinOp::Add, Ty::Float) => { let res = self.fresh_reg(); self.ec(&format!("{res} = fadd double {l}, {r}")); (res, Ty::Float) }
             (BinOp::Sub, Ty::Float) => { let res = self.fresh_reg(); self.ec(&format!("{res} = fsub double {l}, {r}")); (res, Ty::Float) }
@@ -166,13 +210,15 @@ impl<'a> GenCtx<'a> {
             // ⚠ CPython の `_float_div_mod` と同じ手順（`fmod` で余りを出し、符号を割る数へ合わせる）。
             //   以前は `floor(a/b)` / `a - floor(a/b)*b` で、`a/b` の丸めを拾って端でずれていた
             //   （`0.1 % 0.01` が `0.0`・`-1.0 % inf` が `nan`）。インタープリタの `ops::py_float_div_mod` と同じ式。
-            // ⚠ ゼロ除算は検査しない（int の `@_tl_idiv` と同じ・ネイティブは例外を投げる経路を持たない）。
+            // ゼロ除算はインタープリタと同じ `ZeroDivisionError`（known_bugs.md #43）。`float / float` の 0 は inf / nan（同じ）。
             (BinOp::FloorDiv, Ty::Float) => {
+                self.emit_zero_guard(r, Ty::Float, 3);
                 let res = self.fresh_reg();
                 self.ec(&format!("{res} = call double @_tl_ffloordiv(double {l}, double {r})"));
                 (res, Ty::Float)
             }
             (BinOp::Mod, Ty::Float) => {
+                self.emit_zero_guard(r, Ty::Float, 4);
                 let res = self.fresh_reg();
                 self.ec(&format!("{res} = call double @_tl_fmod(double {l}, double {r})"));
                 (res, Ty::Float)
@@ -192,7 +238,7 @@ impl<'a> GenCtx<'a> {
             (BinOp::GtEq,  Ty::Int)   => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = icmp sge i64 {l}, {r}")); (r2, Ty::Bool) }
 
             (BinOp::Eq,    Ty::Float) => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = fcmp oeq double {l}, {r}")); (r2, Ty::Bool) }
-            (BinOp::NotEq, Ty::Float) => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = fcmp one double {l}, {r}")); (r2, Ty::Bool) }
+            (BinOp::NotEq, Ty::Float) => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = fcmp une double {l}, {r}")); (r2, Ty::Bool) }
             (BinOp::Lt,    Ty::Float) => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = fcmp olt double {l}, {r}")); (r2, Ty::Bool) }
             (BinOp::LtEq,  Ty::Float) => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = fcmp ole double {l}, {r}")); (r2, Ty::Bool) }
             (BinOp::Gt,    Ty::Float) => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = fcmp ogt double {l}, {r}")); (r2, Ty::Bool) }

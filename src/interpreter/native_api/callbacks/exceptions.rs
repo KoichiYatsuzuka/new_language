@@ -75,6 +75,17 @@ pub(super) extern "C" fn ar_set_cell(cell_h: i64, val_h: i64) {
     }
 }
 
+/// field 89（known_bugs.md #43）: 割る数が 0 だったときの `ZeroDivisionError` を積む。値は積まない。
+/// ⚠ 先に積まれた誤りがあれば上書きしない。
+pub(super) extern "C" fn ar_zero_div(kind: i32) {
+    let msg = usize::try_from(kind)
+        .ok()
+        .and_then(|k| crate::interpreter::ops::ZERO_DIV_MESSAGES.get(k))
+        .copied()
+        .unwrap_or("division by zero (unknown kind of division in native code)");
+    set_argument_error(format!("ZeroDivisionError: {msg}"));
+}
+
 /// field 88（known_bugs.md #28）: このスレッドに誤りか `raise` した例外が積まれていれば 1。生成コードが、例外を出しうる
 /// モジュールの関数を直接呼んだ後に呼び、1 ならその関数からすぐ戻る（積まれたものは入口〔`eval/native.rs`〕が取り出す）。
 pub(super) extern "C" fn ar_exc_pending() -> i32 {

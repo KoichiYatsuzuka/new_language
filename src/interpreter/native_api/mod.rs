@@ -935,6 +935,11 @@ pub struct ArCallbacks {
     /// 生成コードが、例外を出しうるモジュールの関数を直接呼んだ後に呼び、1 ならすぐ戻る（戻り値の印 `TL_EXCEPTION` に
     /// 頼らない: `int` / `float` を返す関数の戻り値には印を置けない）。
     pub exc_pending: extern "C" fn() -> i32,
+
+    // ── ゼロ除算（field 89・known_bugs.md #43） ──
+    /// 割る数が 0 だったときの `ZeroDivisionError` を積む。種類は 0 = `int / int`・1 = `int // int`・2 = `int % int`・
+    /// 3 = `float // float`・4 = `float % float`（文言はインタープリタの `apply_binop` と同じ）。生成コードは呼んだらすぐ戻る。
+    pub zero_div: extern "C" fn(i32),
 }
 
 // SAFETY: 表の中身は関数の番地と、プロセスに 1 つの原子的な値の番地（読むだけ）だけ（7-7）。
