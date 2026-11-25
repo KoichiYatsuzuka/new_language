@@ -119,8 +119,8 @@ struct Compiler {
     /// 伝播するのは「末尾にブロック式が来られる」式だけでよい（`BinOp` の左右・`UnaryOp`）。
     /// カッコの中（呼び出し引数・リテラル・添字）にブロック式は**構文上置けない**ので不要。
     pending: Option<u16>,
-    /// **現在開いている `SetupTry` のスタック**（#34/#37）。各要素は `finally` 本体
-    /// （`try/except` は `None`、`try/finally` は `Some(fin)`）。
+    /// **現在開いている `SetupTry` のスタック**（#34/#37）。各要素は種類（`TryKind`。
+    /// `try/finally` は `finally` 本体を持つ）。
     ///
     /// ⚠ オペランドスタックと**同じ問題がハンドラスタックにもある**。`break` が try 本体から
     /// 外側ループへ跳ぶと `PopTry` を通らず、**ハンドラが残って後続の例外を横取りする**
@@ -129,7 +129,7 @@ struct Compiler {
     ///
     /// ⚠ **式の中の `break` を見る静的判定は存在しない**（`block_body_bails` は `break`/`continue`
     /// を見ない = #34 の「2 つ目の walker を持たない」方針）。ここを数えるのが唯一の防波堤。
-    try_stack: Vec<Option<Vec<Stmt>>>,
+    try_stack: Vec<TryEntry>,
     /// `finally` 本体（脱出経路への複製を含む）をコンパイル中かどうか（#37）。
     /// **1 以上なら脱出制御は bail する**（finally の中から跳ぶのは未対応）。
     in_finally: usize,
@@ -299,6 +299,29 @@ struct LoopCtx {
     /// ループ入口時点の `try_stack` の深さ（#37）。`break`/`continue` はここまで巻き戻す
     /// ＝**ループの内側で開いた `try` だけ**を閉じ、その `finally` だけを走らせる。
     try_len: usize,
+    /// このループの文が始まるオペランドの深さ（外側のループの入口が基準）。内側のループの中に複製した `finally` から、外側のループへ
+    /// 跳ぶときに足す（known_bugs.md #64）。ループの式は `None`（式を跨いで外の `try` から抜ける形は無い）。
+    entry_base: Option<u16>,
+}
+
+#[derive(Clone)]
+enum TryKind {
+    /// `try/except` の本体
+    Except,
+    /// `try/finally` の本体（とその `except`）。`finally` の本体を持つ
+    Finally(Vec<Stmt>),
+    /// 例外の処理の中（`except` の照合と本体・`finally` の例外の道・known_bugs.md #63）
+    Handling,
+}
+
+/// 開いている `try` 1 つ分（#34/#37）: 本体の間の `SetupTry`・例外の処理中の印のどちらも、実行時のハンドラのスタックに 1 つ積まれている。
+#[derive(Clone)]
+struct TryEntry {
+    kind: TryKind,
+    /// 入ったときの `loops` / `block_ctxs` の長さ。`finally` の複製の中の `break` / `block_return` は、ここより内側のループ・式を
+    /// 見ない（known_bugs.md #64）。
+    loops: usize,
+    blocks: usize,
 }
 
 /// ブロック式1つ分のコンテキスト（block:/if/while/for/match 式）。
@@ -317,6 +340,8 @@ struct BlockCtx {
     /// ブロック式入口時点のオペランド深さ（#40）。`finally` の複製の中の `block_return` は
     /// **複製が載っている分**（例外経路の `[exc]` 等）を捨ててから跳ぶ必要がある。
     entry_depth: Option<u16>,
+    /// ブロック式入口時点の `loops` の長さ（`entry_depth` の基準）。
+    loops: usize,
     /// `->T` アノテーションの名前プール index（#35）。`block_return`/`loop_yield` の実行時検査に使う。
     ///
     /// ⚠ ツリーウォークは `BLOCK_RETURN_EXPECTED_TYPE.last()`（**式のスタックの最内**）を見る。

@@ -889,13 +889,13 @@ pub(super) fn exec_op(
         Op::ReturnNil => return Ok(Flow::Return(Value::None)),
         // ── 例外処理（Phase V-C） ──
         Op::SetupTry(handler_ip) => {
-            handlers.push(Handler {
-                handler_ip: *handler_ip as usize,
-                stack_len: buf.len(),
-            });
+            handlers.push(Handler::try_body(*handler_ip as usize, buf.len()));
         }
+        // `try` の本体を抜ける・例外の処理を終える
         Op::PopTry => {
-            handlers.pop();
+            if let Some(h) = handlers.pop() {
+                h.leave(interp);
+            }
         }
         Op::Raise(span_idx) => {
             let exc = buf.pop().unwrap();

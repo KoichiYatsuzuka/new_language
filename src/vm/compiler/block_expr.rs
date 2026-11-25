@@ -63,6 +63,7 @@ impl Compiler {
             return_type: ann,
             try_len: self.try_stack.len(),
             entry_depth: self.stmt_base,
+            loops: self.loops.len(),
         });
         self.compile_block_body(stmts)?;
         let ctx = self.block_ctxs.pop().unwrap();
@@ -135,6 +136,7 @@ impl Compiler {
             return_type: ann,
             try_len: self.try_stack.len(),
             entry_depth: self.stmt_base,
+            loops: self.loops.len(),
         });
         let mut branch_ends: Vec<usize> = Vec::new();
         for (cond, body) in branches {
@@ -200,6 +202,7 @@ impl Compiler {
             return_type: ann,
             try_len: self.try_stack.len(),
             entry_depth: self.stmt_base,
+            loops: self.loops.len(),
         });
         let mut arm_ends: Vec<usize> = Vec::new();
         for arm in arms {
@@ -331,6 +334,7 @@ impl Compiler {
             continue_target: loop_start,
             break_jumps: Vec::new(),
             try_len: self.try_stack.len(),
+            entry_base: None,
         });
         self.block_ctxs.push(BlockCtx {
             result_slot,
@@ -339,6 +343,7 @@ impl Compiler {
             return_type: ann,
             try_len: self.try_stack.len(),
             entry_depth: self.stmt_base,
+            loops: self.loops.len(),
         });
         self.compile_loop_body(targets, body)?;
         self.emit(Op::Jump(loop_start));
@@ -407,6 +412,7 @@ impl Compiler {
             continue_target: loop_start,
             break_jumps: Vec::new(),
             try_len: self.try_stack.len(),
+            entry_base: None,
         });
         self.block_ctxs.push(BlockCtx {
             result_slot,
@@ -415,6 +421,7 @@ impl Compiler {
             return_type: ann,
             try_len: self.try_stack.len(),
             entry_depth: self.stmt_base,
+            loops: self.loops.len(),
         });
         self.compile_block_body(body)?;
         self.emit(Op::Jump(loop_start));

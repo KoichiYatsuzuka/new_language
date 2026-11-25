@@ -221,7 +221,7 @@ impl Interpreter {
         let chunk = prod.chunk.clone();
         let frame = std::mem::replace(
             &mut prod.frame,
-            crate::vm::run::Frame { ip: 0, handlers: Vec::new(), cells: Vec::new() },
+            crate::vm::run::Frame { ip: 0, handlers: Vec::new(), cells: Vec::new(), handling: Vec::new() },
         );
         let outcome = match throw {
             Some(e) => {

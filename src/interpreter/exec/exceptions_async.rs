@@ -47,9 +47,9 @@ impl Interpreter {
     /// `raise [exc]` 文を実行する。例外値を評価して `ExecResult::Raise` を返す。引数なしは再 raise。
     pub(crate) fn exec_raise(&mut self, exc: &Option<Expr>, span: &Span) -> Result<ExecResult, String> {
         if exc.is_none() {
-            match &self.current_exception {
+            match &self.handled {
                 Some(err) => {
-                    let err = err.clone();
+                    let err = (**err).clone();
                     return Ok(ExecResult::Raise(err));
                 }
                 None => return Err("RuntimeError: no active exception to re-raise".to_string()),
@@ -126,31 +126,58 @@ impl Interpreter {
         RAISE_SENTINEL.to_string()
     }
 
-    /// VM: bare `raise`（再送出）。`current_exception` があれば RAISE_SENTINEL、なければエラー文字列。
+    /// VM: bare `raise` と、どの `except` にも合わなかったとき・`finally` の後の送出し直し。今処理している例外があれば
+    /// RAISE_SENTINEL、なければエラー文字列。
+    ///
+    /// ⚠ 以前は `current_exception`（最後に送出した例外）をそのまま使い、内側で別の例外を捕まえた後の `raise`・`finally` の後の
+    ///   送出し直しが、その別の例外を送出していた（処理し終えた例外を、`except` の外の `raise` が送出し直してもいた。known_bugs.md #63）。
     pub(crate) fn vm_reraise(&mut self) -> String {
-        if self.current_exception.is_some() {
-            RAISE_SENTINEL.to_string()
-        } else {
-            "RuntimeError: no active exception to re-raise".to_string()
+        match &self.handled {
+            Some(r) => {
+                self.current_exception = Some((**r).clone());
+                RAISE_SENTINEL.to_string()
+            }
+            None => "RuntimeError: no active exception to re-raise".to_string(),
         }
     }
 
-    /// VM: 捕捉すべき例外 Value を取り出す。`err` が RAISE_SENTINEL なら `current_exception`、
-    /// それ以外は内部エラーを RaisedError へ変換する（`exec_try`＝#33 で削除、と同じ）。`current_exception` を
-    /// 設定して例外 Value を返す。変換できなければ `None`（＝伝播）。
-    pub(crate) fn vm_take_raised(&mut self, err: &str) -> Option<Value> {
+    /// VM・コンパイル済みコード: 例外の処理に入る。`err` が RAISE_SENTINEL なら `current_exception`、それ以外は内部エラーを
+    /// RaisedError へ変換したものを「今処理している例外」にして、その値を返す（外側で処理していた例外は積んでおき、
+    /// [`Self::vm_end_handling`] で戻す）。例外にできなければ `None`（＝伝播）。
+    pub(crate) fn vm_begin_handling(&mut self, err: &str) -> Option<Value> {
         let raised = if err == RAISE_SENTINEL {
-            self.current_exception.clone()
+            self.current_exception.take()
         } else {
             self.make_internal_raised_error(err)
-        };
-        match raised {
-            Some(r) => {
-                let v = r.exception.clone();
-                self.current_exception = Some(r);
-                Some(v)
-            }
-            None => None,
+        }?;
+        let v = raised.exception.clone();
+        let outer = self.handled.replace(Box::new(raised));
+        self.handling.push(outer);
+        Some(v)
+    }
+
+    /// 例外の処理を抜ける: 外側で処理していた例外を戻す。
+    pub(crate) fn vm_end_handling(&mut self) {
+        // 積んだものは必ず 1 回だけ戻す（`vm_begin_handling` と対）ので、空のことは無い
+        self.handled = self.handling.pop().flatten();
+    }
+
+    /// ジェネレータの中断: いちばん外の `n` 個（中断するフレームの中で入った分）の処理を外して返す。処理している例外も一緒に外し、
+    /// 再開した側のものを戻す（CPython のジェネレータが自分の例外の状態を持つのと同じ）。
+    pub(crate) fn vm_take_handling(&mut self, n: usize) -> Vec<Option<Box<RaisedError>>> {
+        let mut taken = self.handling.split_off(self.handling.len().saturating_sub(n));
+        // 先頭は「フレームのいちばん外の処理に入る前の例外」＝再開した側のもの。処理している例外と入れ替える
+        if let Some(first) = taken.first_mut() {
+            std::mem::swap(first, &mut self.handled);
+        }
+        taken
+    }
+
+    /// ジェネレータの再開: [`Self::vm_take_handling`] で外した処理を戻す。
+    pub(crate) fn vm_put_handling(&mut self, mut taken: Vec<Option<Box<RaisedError>>>) {
+        if let Some(first) = taken.first_mut() {
+            std::mem::swap(first, &mut self.handled);
+            self.handling.append(&mut taken);
         }
     }
 

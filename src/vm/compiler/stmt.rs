@@ -96,6 +96,7 @@ impl Compiler {
                     continue_target: start,
                     break_jumps: Vec::new(),
                     try_len: self.try_stack.len(),
+                    entry_base: self.stmt_base,
                 });
                 // 本体はこのループ入口の深さで走る（#34）。
                 let saved_base = self.stmt_base.replace(0);
@@ -250,9 +251,15 @@ impl Compiler {
                 let ann = ctx.return_type;
                 let block_try_len = ctx.try_len;
                 // #40: `finally` の複製の中から跳ぶときは、複製が載っている分を捨てる。
-                let block_pops = match (self.stmt_base, ctx.entry_depth) {
-                    (Some(now), Some(base)) => now.saturating_sub(base),
-                    _ => 0,
+                //   深さは、間のループの入口の分も足して比べる（known_bugs.md #64。以前は足さず、間にループがあると捨て残した）
+                let (entry_depth, block_loops) = (ctx.entry_depth, ctx.loops);
+                let block_pops = match (self.in_finally, self.depth_from_loop(block_loops), entry_depth) {
+                    (0, ..) => 0,
+                    (_, Some(now), Some(base)) => now.saturating_sub(base),
+                    _ => {
+                        bail("block-return-unknown-depth", None);
+                        return None;
+                    }
                 };
                 self.compile_expr(e)?;
                 // #35: `->T` があれば実行時検査（ツリーウォークの `check_block_return_type`）。
@@ -548,6 +555,7 @@ impl Compiler {
             continue_target: loop_start, // continue は次の ForIter へ戻る
             break_jumps: Vec::new(),
             try_len: self.try_stack.len(),
+            entry_base: self.stmt_base,
         });
         // 本体はこのループ入口の深さで走る（#34）。
         let saved_base = self.stmt_base.replace(0);

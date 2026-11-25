@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::ast::BinOp;
+use crate::interpreter::value::RaisedError;
 use crate::interpreter::{Interpreter, Value};
 use crate::interpreter::BindCopy;
 
@@ -84,10 +85,39 @@ fn build_cells(
 
 /// アクティブな例外ハンドラ（try 節ごとに VM のハンドラスタックに積む）。
 pub(crate) struct Handler {
-    /// 例外発生時に飛ぶ landing pad の ip。
+    /// 例外発生時に飛ぶ landing pad の ip（[`HANDLING`] なら、例外の処理の中の印）。
     handler_ip: usize,
     /// try 進入時のオペランドスタック深さ（例外時にここまで巻き戻す）。
     stack_len: usize,
+}
+
+/// 例外の処理（`except` の照合と本体・`finally` の例外の道）の中の印。抜けるときに `vm_end_handling` で、外側で処理していた例外を
+/// 戻す（known_bugs.md #63）。⚠ 外側の例外をここに持たせない（`Handler` に解放の処理が付くと、どの呼び出しの終わりも遅くなる）。
+const HANDLING: usize = usize::MAX;
+
+impl Handler {
+    pub(super) fn try_body(handler_ip: usize, stack_len: usize) -> Self {
+        Handler { handler_ip, stack_len }
+    }
+
+    /// 抜ける（`PopTry`・巻き戻し）。例外の処理の中の印なら、外側で処理していた例外を戻す。
+    pub(super) fn leave(self, interp: &mut Interpreter) {
+        if self.handler_ip == HANDLING {
+            interp.vm_end_handling();
+        }
+    }
+}
+
+/// 中断したフレームへ移していた例外の処理を戻す（再開）。
+fn resume_handling(interp: &mut Interpreter, frame: &mut Frame) {
+    interp.vm_put_handling(std::mem::take(&mut frame.handling));
+}
+
+/// 中断したフレームの記録を作る（`yield`）。
+fn suspend(interp: &mut Interpreter, ip: usize, handlers: Vec<Handler>, cells: Vec<Rc<RefCell<Value>>>) -> Frame {
+    let n = handlers.iter().filter(|h| h.handler_ip == HANDLING).count();
+    let handling = interp.vm_take_handling(n);
+    Frame { ip, handlers, cells, handling }
 }
 
 /// チャンク実行の**再開に必要な状態**（bug_fix.md B13 段階 B）。
@@ -114,6 +144,8 @@ pub(crate) struct Frame {
     pub(crate) handlers: Vec<Handler>,
     /// セル表（#27-d 段階 2b）。捕捉は既存の `Rc<RefCell<Value>>` をそのまま共有する。
     pub(crate) cells: Vec<Rc<RefCell<Value>>>,
+    /// 例外の処理の中で中断したとき、そのフレームが処理している例外（`vm_take_handling`）。
+    pub(crate) handling: Vec<Option<Box<RaisedError>>>,
 }
 
 impl Frame {
@@ -125,7 +157,7 @@ impl Frame {
         chunk: &Chunk,
         captured_env: Option<&std::collections::HashMap<String, crate::interpreter::CapturedVar>>,
     ) -> Self {
-        Frame { ip: 0, handlers: Vec::new(), cells: build_cells(chunk, captured_env) }
+        Frame { ip: 0, handlers: Vec::new(), cells: build_cells(chunk, captured_env), handling: Vec::new() }
     }
 }
 
@@ -193,6 +225,7 @@ pub(crate) fn resume_frame_throwing(
     mut frame: Frame,
     err: &str,
 ) -> Result<RunOutcome, String> {
+    resume_handling(interp, &mut frame);
     match unwind_to_handler(interp, buf, &mut frame.handlers, err) {
         Some(landing) => {
             frame.ip = landing;
@@ -208,13 +241,14 @@ pub(crate) fn resume_frame(
     chunk: &Chunk,
     buf: &mut Vec<Value>,
     base: usize,
-    frame: Frame,
+    mut frame: Frame,
 ) -> Result<RunOutcome, String> {
     // ⚠⚠ **ここでも深さを数える**（bug_fix.md B10）。
     //    再帰するジェネレータは入れ子の分だけここを通るので、`run` だけ守っても
     //    **スタックが満ちてプロセスごと落ちる**。B13 の実装中に実際に再発させ、
     //    `recursion_limit.ar` §5 が捕まえた。
     enter_depth(interp)?;
+    resume_handling(interp, &mut frame);
     let r = run_dispatch(interp, chunk, buf, base, frame.ip, frame.handlers, frame.cells);
     interp.call_depth -= 1;
     r
@@ -254,13 +288,23 @@ fn unwind_to_handler(
     handlers: &mut Vec<Handler>,
     e: &str,
 ) -> Option<usize> {
-    // 最内ハンドラがあればオペランドを巻き戻して例外値を積み landing pad へ。
-    // 変換できない（active exception なし等）・ハンドラなしなら伝播。
-    let h = handlers.pop()?;
-    buf.truncate(h.stack_len);
-    let exc_val = interp.vm_take_raised(e)?;
-    buf.push(exc_val);
-    Some(h.handler_ip)
+    // 最内ハンドラがあればオペランドを巻き戻して例外値を積み landing pad へ（処理中の印を積む）。
+    // 変換できない（active exception なし等）・ハンドラなしなら伝播。抜ける例外の処理は終える。
+    while let Some(h) = handlers.pop() {
+        if h.handler_ip == HANDLING {
+            h.leave(interp);
+            continue;
+        }
+        buf.truncate(h.stack_len);
+        let Some(exc_val) = interp.vm_begin_handling(e) else {
+            handlers.drain(..).rev().for_each(|h| h.leave(interp));
+            return None;
+        };
+        handlers.push(Handler { handler_ip: HANDLING, stack_len: 0 });
+        buf.push(exc_val);
+        return Some(h.handler_ip);
+    }
+    None
 }
 
 /// 入れ子の深さを検査して +1 する（`run` / `resume_frame` の共通部・bug_fix.md B10）。
@@ -331,7 +375,7 @@ fn run_normal(
             Ok(Flow::Return(v)) => return Ok(RunOutcome::Done(v)),
             // ⚠ 再開は `yield` の**次**の命令から。`ip` のままだと同じ yield を無限に繰り返す。
             Ok(Flow::Suspend(v)) => {
-                return Ok(RunOutcome::Suspended(v, Frame { ip: ip + 1, handlers, cells }))
+                return Ok(RunOutcome::Suspended(v, suspend(interp, ip + 1, handlers, cells)))
             }
             // 呼び出しから戻った直後にデバッグセッションが始まっていることがある
             // （ネストした `break_point`）。**この再判定が無いと、既に走っている VM フレームが
@@ -415,7 +459,7 @@ fn run_budgeted(
             Ok(Flow::Jump(t)) => ip = t,
             Ok(Flow::Return(v)) => return Ok(RunOutcome::Done(v)),
             Ok(Flow::Suspend(v)) => {
-                return Ok(RunOutcome::Suspended(v, Frame { ip: ip + 1, handlers, cells }))
+                return Ok(RunOutcome::Suspended(v, suspend(interp, ip + 1, handlers, cells)))
             }
             Err(e) => match unwind_to_handler(interp, buf, &mut handlers, &e) {
                 Some(landing) => ip = landing,
@@ -465,22 +509,10 @@ fn run_stepping(
             Ok(Flow::Jump(t)) => ip = t,
             Ok(Flow::Return(v)) => return Ok(RunOutcome::Done(v)),
             Ok(Flow::Suspend(v)) => {
-                return Ok(RunOutcome::Suspended(v, Frame { ip: ip + 1, handlers, cells }))
+                return Ok(RunOutcome::Suspended(v, suspend(interp, ip + 1, handlers, cells)))
             }
-            Err(e) => match handlers.pop() {
-                Some(h) => {
-                    buf.truncate(h.stack_len);
-                    match interp.vm_take_raised(&e) {
-                        Some(exc_val) => {
-                            buf.push(exc_val);
-                            ip = h.handler_ip;
-                        }
-                        None => {
-                            note_error_site(interp, chunk, ip, &e);
-                            return Err(e);
-                        }
-                    }
-                }
+            Err(e) => match unwind_to_handler(interp, buf, &mut handlers, &e) {
+                Some(landing) => ip = landing,
                 None => {
                     note_error_site(interp, chunk, ip, &e);
                     return Err(e);
