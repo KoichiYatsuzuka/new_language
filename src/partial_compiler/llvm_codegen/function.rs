@@ -29,9 +29,11 @@ impl<'a> GenCtx<'a> {
         self.declared_log.clear();
         self.ip_vars.clear();
         self.ap_vars.clear();
+        self.fp_vars.clear();
         self.block_stack.clear();
         self.preread_fields.clear();
         self.fn_param_trampolines.clear();
+        self.in_init = name.ends_with("____init__");
         self.current_fn_ret = ret_ty;
         // この関数の `_impl` がアリーナへ積むかを数え始める（入口の先読みを含む・9-2）
         let pushes_at_start = self.push_sites;
@@ -300,6 +302,7 @@ impl<'a> GenCtx<'a> {
         self.declared_log.clear();
         self.ip_vars.clear();
         self.ap_vars.clear();
+        self.fp_vars.clear();
         self.block_stack.clear();
         self.preread_fields.clear();
         self.current_fn_ret = ret_ty;
@@ -376,6 +379,7 @@ impl<'a> GenCtx<'a> {
         self.fast_flattened.clear();
         self.ip_vars.clear();
         self.ap_vars.clear();
+        self.fp_vars.clear();
         self.preread_fields.clear();
         ok
     }
@@ -455,6 +459,7 @@ impl<'a> GenCtx<'a> {
         self.declared_log.clear();
         self.ip_vars.clear();
         self.ap_vars.clear();
+        self.fp_vars.clear();
         self.block_stack.clear();
         self.preread_fields.clear();
         self.current_fn_ret = ret_ty;
@@ -578,6 +583,7 @@ impl<'a> GenCtx<'a> {
         self.declared_log.clear();
         self.ip_vars.clear();
         self.ap_vars.clear();
+        self.fp_vars.clear();
         self.block_stack.clear();
         self.preread_fields.clear();
         self.fn_param_trampolines.clear();
@@ -646,6 +652,7 @@ impl<'a> GenCtx<'a> {
         self.declared_log.clear();
         self.ip_vars.clear();
         self.ap_vars.clear();
+        self.fp_vars.clear();
         self.block_stack.clear();
 
         let param_sigs: Vec<String> = params.iter().enumerate()

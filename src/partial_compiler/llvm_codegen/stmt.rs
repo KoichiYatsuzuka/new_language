@@ -644,9 +644,14 @@ impl<'a> GenCtx<'a> {
         let name = self.str_const(attr.as_bytes());
         let len = attr.len();
         let kind = i32::from(kt == Ty::Float);
-        let p = self.call_cb(CB_NUM_FIELD_PTR, &[
-            format!("i64 {oh}"), name.clone(), format!("i32 {len}"), cell.clone(), format!("i32 {kind}"),
-        ]);
+        // 受け手がローカル変数の今の値なら、番地を覚えて使い回す（speed_plan.md 2-5）
+        let class = self.receiver_class(object).map(|r| r.class);
+        let p = match class.and_then(|c| self.slot_field_ptr(&c, oh, attr, kt, true, &cell)) {
+            Some(p) => p,
+            None => self.call_cb(CB_NUM_FIELD_PTR, &[
+                format!("i64 {oh}"), name.clone(), format!("i32 {len}"), cell.clone(), format!("i32 {kind}"),
+            ]),
+        };
         let (b_fast, b_slow, b_done) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
         let empty = self.fresh_reg();
         self.ec(&format!("{empty} = icmp eq ptr {p}, null"));
@@ -666,7 +671,7 @@ impl<'a> GenCtx<'a> {
         let cb = if kt == Ty::Float { CB_GET_FLOAT_FIELD_IC } else { CB_GET_INT_FIELD_IC };
         let old2 = self.call_cb(cb, &[format!("i64 {oh}"), name, format!("i32 {len}"), cell]);
         let (res2, rest2) = self.specialize_binop(op, &old2, kt, rv, rt);
-        self.emit_field_assign(object, oh, attr, &res2, rest2);
+        self.emit_attr_assign_typed(oh, attr, &res2, rest2);
         self.br(&b_done);
         self.start_block(&b_done);
     }

@@ -63,6 +63,10 @@ impl<'a> GenCtx<'a> {
                 if let Some(r) = self.emit_direct_read(&recv.class, BlockSrc::Handle(h), attr, ty) {
                     return r;
                 }
+                // raw レイアウトでないクラス: 欄の番地を覚える（2-5）
+                if let Some(r) = self.emit_slot_read(&recv.class, h, attr, ty) {
+                    return r;
+                }
             }
         }
         self.emit_attr_read(h, attr, known_ty)
@@ -89,6 +93,9 @@ impl<'a> GenCtx<'a> {
         if matches!(vt, Ty::Int | Ty::Float) {
             if let Some(recv) = self.receiver_class(object) {
                 if self.emit_direct_write(&recv.class, BlockSrc::Handle(oh), attr, v, vt) {
+                    return;
+                }
+                if self.emit_slot_write(&recv.class, oh, attr, v, vt) {
                     return;
                 }
             }

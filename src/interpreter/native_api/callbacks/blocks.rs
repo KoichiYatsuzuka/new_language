@@ -68,6 +68,16 @@ pub(super) extern "C" fn ar_attr_blocks(parent_h: i64, n: i32, reqs: *const Attr
 /// ⚠ 番地は、次にコールバックを呼ぶまでの間だけ使える（スロットを差し替えるのはコールバックだけ）。
 /// ⚠ 借りられない（誰かが借りたまま）なら空。
 pub(super) extern "C" fn ar_num_field_ptr(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64, kind: i32) -> *mut u64 {
+    num_field_ptr::<true>(obj_h, name_ptr, name_len, cell, kind)
+}
+
+/// field 111（speed_plan.md 2-5）: 読み出しのための番地。[`ar_num_field_ptr`] と同じ条件で、欄の可変の印は見ない。
+pub(super) extern "C" fn ar_num_field_read_ptr(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64, kind: i32) -> *mut u64 {
+    num_field_ptr::<false>(obj_h, name_ptr, name_len, cell, kind)
+}
+
+#[inline(always)]
+fn num_field_ptr<const WRITE: bool>(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64, kind: i32) -> *mut u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     if cell.is_null() || obj_h < 3 || name_len <= 0 || name_ptr.is_null() {
         return std::ptr::null_mut();
@@ -91,10 +101,13 @@ pub(super) extern "C" fn ar_num_field_ptr(obj_h: i64, name_ptr: *const u8, name_
             return std::ptr::null_mut();
         };
         let p = match (kind, inst.boxed_fields.get_mut(idx)) {
-            (0, Some(Some((Value::Int(n), true)))) => (n as *mut i64).cast::<u64>(),
-            (1, Some(Some((Value::Float(f), true)))) => (f as *mut f64).cast::<u64>(),
+            (0, Some(Some((Value::Int(n), mutable)))) if *mutable || !WRITE => (n as *mut i64).cast::<u64>(),
+            (1, Some(Some((Value::Float(f), mutable)))) if *mutable || !WRITE => (f as *mut f64).cast::<u64>(),
             _ => return std::ptr::null_mut(),
         };
+        if !WRITE {
+            return p;
+        }
         // 格納の入口の数え方は今までの道（`assign_number_ic_hit`）と同じにする（数値は写さない・番地を返すときだけ数える）
         if let Some(Some((v, _))) = inst.boxed_fields.get(idx) {
             crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, v, true);

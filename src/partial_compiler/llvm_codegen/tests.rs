@@ -220,13 +220,17 @@ fn remembered_blocks_are_dropped_after_other_calls() {
     let mut regs = std::collections::HashMap::new();
     let gep = |n: usize, r: &str| format!("%g{r} = getelementptr inbounds %ArCallbacks, ptr %cb, i32 0, i32 {n}");
     let load = |r: &str| format!("%f{r} = load ptr, ptr %g{r}");
-    for (n, r) in [(super::CB_INST_BLOCK, "a"), (super::CB_ATTR_BLOCK, "b"), (14, "c")] {
+    for (n, r) in [(super::CB_INST_BLOCK, "a"), (super::CB_ATTR_BLOCK, "b"), (14, "c"), (super::CB_NUM_FIELD_PTR, "d"), (super::CB_NUM_FIELD_READ_PTR, "e")] {
         assert_eq!(cb_field_of_call(&gep(n, r), &mut regs), None);
         assert_eq!(cb_field_of_call(&load(r), &mut regs), None);
     }
     let classify = |line: &str, regs: &mut std::collections::HashMap<String, usize>| cb_field_of_call(line, regs);
     assert_eq!(classify("%p = call ptr (i64, ptr, ptr) %fa(i64 %h, ptr @_dcd0, ptr @_ic1)", &mut regs), Some(CallKind::KeepsBlocks));
     assert_eq!(classify("%p = call ptr (i64, ptr, i32, ptr, ptr, ptr) %fb(i64 %h, ptr @_s1)", &mut regs), Some(CallKind::KeepsBlocks));
+    for r in ["d", "e"] {
+        let line = format!("%p = call ptr (i64, ptr, i32, ptr, i32) %f{r}(i64 %h, ptr @_s1)");
+        assert_eq!(classify(&line, &mut regs), Some(CallKind::KeepsBlocks));
+    }
     assert_eq!(classify("%v = call i64 (i64, i64) %fc(i64 %h, i64 %i)", &mut regs), Some(CallKind::Other));
     assert_eq!(classify("%v = call double @llvm.sqrt.f64(double %x)", &mut regs), Some(CallKind::KeepsBlocks));
     assert_eq!(classify("%v = call i64 @step_impl(i64 %h)", &mut regs), Some(CallKind::Other));
@@ -1611,4 +1615,91 @@ fn member() -> Color:
     let with_copy = src.replace("    fn __sub__", "    fn __copy__(let self) -> V:\n        mut v = V(self.x)\n        return v\n    fn __sub__");
     let (f, direct) = uses_of(&with_copy)("add", "V____add__");
     assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_BINOP), direct), (0, 1, 0));
+}
+
+/// raw レイアウトでないクラスの public の `int` / `float` のフィールドは、欄の番地を（変数, フィールド, 読みか書きか）ごとに覚えて使い回す
+/// （speed_plan.md 2-5）。番地はほかの呼び出しの後と変数への書き込みの後で捨てる。`__init__` の `self`・private・幅のある型・
+/// 変数でない受け手・種類の違う値は今までのコールバック。
+#[test]
+fn slots_of_numeric_fields_are_remembered() {
+    let src = "\
+class B:
+    mut name: str
+    mut x: float
+    mut n: int
+    let k: int
+    mut w: int32
+    private:
+    mut p: float
+    public:
+    fn __init__(mut self, let x: float) -> None:
+        self.name = \"b\"
+        self.x = x
+        self.n = 1
+        self.k = 2
+        self.w = 3
+        self.p = 0.0
+
+    fn secret(mut self) -> float:
+        self.p = self.p + 1.0
+        return self.p
+
+class A:
+    mut name: str
+    mut x: float
+
+fn reads(mut b: B, let m: int) -> float:
+    mut t = 0.0
+    mut i = 0
+    while i < m:
+        t += b.x + b.x
+        t += float(b.n)
+        i += 1
+    return t
+
+fn writes(mut b: B, let m: int) -> None:
+    mut i = 0
+    while i < m:
+        b.x = 1.5
+        b.n += i
+        b.n = b.n - 1
+        i += 1
+
+fn rebinds(mut b: B, mut c: B) -> float:
+    mut x = b
+    let a = x.x
+    x = c
+    return a + x.x
+
+fn others(mut b: B, mut bs: list[B]) -> float:
+    b.w = 5
+    let q = b.w + b.k
+    return bs[0].x + float(q)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let count = |f: &str, n: usize| body_of(f).matches(&format!("i32 0, i32 {n}\n")).count();
+    let slots = |f: &str| body_of(f).lines().filter(|l| l.contains("%_fp") && l.contains(" = alloca ptr")).count();
+    // 読み: フィールドごとに 1 つの置き場（箇所は 3 つ）
+    assert_eq!((slots("reads"), count("reads", super::CB_NUM_FIELD_READ_PTR), count("reads", super::CB_NUM_FIELD_PTR)), (2, 3, 0));
+    // 書き: `x`・`n`（複合代入と代入が同じ置き場）と、`b.n` の読み
+    assert_eq!((slots("writes"), count("writes", super::CB_NUM_FIELD_PTR), count("writes", super::CB_NUM_FIELD_READ_PTR)), (3, 3, 1));
+    // 変数へ書いたら捨てる（入口の 1 回・`x = b` と `x = c`・コールバックの後）
+    let body = body_of("rebinds");
+    let drops = body.lines().filter(|l| l.starts_with("  store ptr null, ptr %_fp")).count();
+    assert!(drops >= 3, "{body}");
+    let lines: Vec<&str> = body.lines().collect();
+    let stores: Vec<usize> =
+        (0..lines.len()).filter(|&i| lines[i].starts_with("  store i64 ") && lines[i].ends_with(", ptr %_al_x")).collect();
+    assert_eq!(stores.len(), 2, "{body}");
+    assert!(stores.iter().all(|&i| lines[i + 1].starts_with("  store ptr null, ptr %_fp")), "{body}");
+    assert_eq!((slots("others"), slots("B__secret"), slots("A____init__")), (1, 0, 0), "only `b.k`");
+    assert_eq!(count("others", super::CB_NUM_FIELD_PTR) + count("A____init__", super::CB_NUM_FIELD_PTR), 0);
 }

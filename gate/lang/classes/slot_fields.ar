@@ -1,0 +1,249 @@
+# slot_fields.ar — raw レイアウトでないクラスの数値のフィールドの読み書き（speed_plan.md 2-5）。コンパイル済みコードは
+# gate/ffi/native_slot_fields.ar が同じ値を確かめる。
+from ...lib.check import check_eq
+
+mut trace: list[str] = []
+
+# 数と文字列の両方を持つ（raw レイアウトでない）クラス
+class Body:
+    mut name: str
+    mut mass: float
+    mut hits: int
+    let id: int
+
+    fn tick(mut self, let k: float) -> float:
+        self.hits += 1
+        self.mass = self.mass + k
+        self.mass *= 2.0
+        return self.mass + float(self.hits)
+
+    fn total(let self) -> float:
+        return self.mass * 10.0 + float(self.hits) + float(self.id)
+
+    fn twice(mut self, mut o: Body) -> float:
+        # `o` が `self` と同じ物でも、書いた値を読み直す
+        self.mass = 1.0
+        o.mass = 5.0
+        self.mass += 1.0
+        return self.mass + o.mass
+
+    fn around_calls(mut self) -> list[float]:
+        let a = self.mass
+        self.reset(3.0)
+        let b = self.mass
+        self.mass = 4.0
+        let c = self.peek()
+        self.name = "renamed"
+        return [a, b, c, self.mass]
+
+    fn reset(mut self, let v: float) -> None:
+        self.mass = v
+
+    fn peek(let self) -> float:
+        return self.mass
+
+class Holder:
+    mut label: str
+    mut body: Body
+    mut best: float
+
+    fn swap(mut self, mut b: Body) -> float:
+        let before = self.body.mass
+        self.body = b
+        self.body.mass += 0.5
+        return before * 100.0 + self.body.mass
+
+# 宣言の後で値を入れる（`__init__` の途中は未初期化）
+class Late:
+    mut tag: str
+    mut x: float
+    mut n: int
+
+    fn __init__(mut self, let ready: bool) -> None:
+        self.tag = "late"
+        self.n = 3
+        self.n += 1
+        if ready:
+            self.x = 1.5
+            self.x = self.x + float(self.n)
+
+class Hidden:
+    mut tag: str
+    private:
+    mut secret: float
+    public:
+    fn bump(mut self, let k: float) -> float:
+        self.secret += k
+        self.secret = self.secret * 2.0
+        return self.secret
+
+class Trick:
+    mut name: str
+    mut v: float
+
+    fn __add__(mut self, let k: float) -> float:
+        self.v = self.v * 10.0
+        return self.v + k
+
+fn loop_read(let b: Body, let n: int) -> float:
+    mut t = 0.0
+    mut i = 0
+    while i < n:
+        t += b.mass
+        t += float(b.hits)
+        i += 1
+    return t
+
+fn loop_write(mut b: Body, let n: int) -> float:
+    mut i = 0
+    while i < n:
+        b.mass = float(i)
+        b.hits = b.hits + i
+        b.mass = b.mass + 0.25
+        i += 1
+    return b.mass + float(b.hits)
+
+# 変数を差し替える
+fn rebind(mut a: Body, mut b: Body) -> list[float]:
+    mut x = a
+    mut out: list[float] = [x.mass]
+    x.mass = 50.0
+    x = b
+    out.append(x.mass)
+    x.mass = 60.0
+    out.append(a.mass)
+    out.append(b.mass)
+    out.append(x.mass)
+    return out
+
+fn rebind_in_loop(let bs: list[Body]) -> float:
+    mut cur = bs[0]
+    mut t = 0.0
+    mut i = 0
+    while i < len(bs):
+        cur = bs[i]
+        t = t * 10.0 + cur.mass
+        cur.mass = 0.0
+        t += cur.mass
+        i += 1
+    return t
+
+# 同じ物を 2 つの名前で
+fn aliases(mut a: Body, mut b: Body) -> list[float]:
+    a.mass = 1.0
+    b.mass = 2.0
+    a.hits = 10
+    b.hits += 1
+    return [a.mass, b.mass, float(a.hits), float(b.hits)]
+
+fn same_twice(mut a: Body) -> list[float]:
+    return aliases(a, a)
+
+fn many(let bs: list[Body]) -> float:
+    mut t = 0.0
+    for b in bs:
+        t += b.mass
+        t += float(b.hits)
+    return t
+
+fn bump_all(mut bs: list[Body]) -> None:
+    for mut b in bs:
+        b.mass += 1.0
+        b.hits += 1
+        b.mass = b.mass * 2.0
+
+# 凍らせる
+fn frozen_write(let x: float) -> str:
+    mut b = Body("f", x, 1, 2)
+    freeze b
+    return str(b.mass) + str(b.hits)
+
+fn set_any(mut b: Body, let v: Any) -> float:
+    b.mass = v mustbe float
+    return b.mass
+
+fn loop_calls(mut b: Body, let n: int) -> list[float]:
+    mut out: list[float] = []
+    mut i = 0
+    while i < n:
+        b.mass = b.mass + 1.0
+        out.append(b.mass)
+        b.reset(b.mass * 2.0)
+        out.append(b.mass)
+        i += 1
+    return out
+
+fn in_expr(mut t: Trick) -> float:
+    # 左辺を読んだ後で、右辺が同じ欄を書く
+    return t.v + (t + 1.0) + t.v
+
+fn raises_between(mut b: Body, let xs: list[float]) -> float:
+    b.mass = 7.0
+    b.mass = xs[5]
+    b.mass = 9.0
+    return b.mass
+
+fn conditions(mut b: Body) -> str:
+    mut s = ""
+    while b.hits < 3:
+        b.hits += 1
+        if b.mass > 2.0 and b.hits == 2:
+            s += "m"
+            b.mass = 1.0
+        s += str(b.hits)
+    return s + str(b.mass)
+
+fn ints(mut b: Body, let n: int) -> int:
+    mut i = 0
+    while i < n:
+        b.hits = b.hits * 3 - i
+        b.hits -= 1
+        i += 1
+    return b.hits
+
+fn fails(let f: function[]->Any) -> str:
+    try:
+        f()
+    except IndexError as e:
+        return "IndexError: " + str(e)
+    except TypeError as e:
+        return "TypeError"
+    except AttributeError as e:
+        return "AttributeError"
+    return "no error"
+
+mut b = Body("a", 1.0, 0, 7)
+check_eq([b.tick(1.0), b.tick(0.5), b.mass, b.hits, b.total()], [5.0, 11.0, 9.0, 2, 99.0], "methods")
+check_eq([loop_read(b, 3), loop_read(b, 0), loop_write(b, 4), b.mass, b.hits], [33.0, 0.0, 3.25 + 8.0, 3.25, 8], "loops")
+mut p = Body("p", 1.0, 1, 1)
+mut q = Body("q", 2.0, 2, 2)
+check_eq([rebind(p, q), p.mass, q.mass], [[1.0, 2.0, 1.0, 60.0, 60.0], 1.0, 60.0], "rebinding a variable")
+check_eq(rebind_in_loop([Body("a", 1.0, 0, 0), Body("b", 2.0, 0, 0), Body("c", 3.0, 0, 0)]), 123.0, "rebinding in a loop")
+check_eq([aliases(p, q), same_twice(p), p.mass, p.hits], [[1.0, 2.0, 10.0, 3.0], [2.0, 2.0, 11.0, 11.0], 2.0, 11], "two names of one object")
+mut r = Body("r", 0.0, 0, 0)
+mut s = Body("s", 0.0, 0, 0)
+check_eq([r.twice(s), r.mass, s.mass, r.twice(r), r.mass], [7.0, 2.0, 5.0, 12.0, 6.0], "self and an argument")
+check_eq([r.around_calls(), r.name], [[6.0, 3.0, 4.0, 4.0], "renamed"], "calls in between")
+mut h = Holder("h", Body("x", 1.0, 0, 0), 0.0)
+mut other = Body("y", 2.0, 0, 0)
+check_eq([h.swap(other), h.body.mass, other.mass], [102.5, 2.5, 2.0], "a replaced field")
+check_eq([Late(True).x, Late(True).n, Late(False).n], [5.5, 4, 4], "fields set in __init__")
+mut late = Late(False)
+fn unset() -> Any:
+    return late.x + 1.0
+check_eq(fails(unset), "AttributeError", "an uninitialised field")
+mut hidden = Hidden("t", 1.0)
+check_eq([hidden.bump(1.0), hidden.bump(1.0)], [4.0, 10.0], "a private field")
+mut bodies = [Body("a", 1.0, 1, 0), Body("b", 2.0, 2, 0)]
+check_eq(many(bodies), 6.0, "elements")
+bump_all(bodies)
+check_eq([many(bodies), frozen_write(1.5)], [6.0, "1.51"], "mutable loop variables are copies")
+check_eq(set_any(b, 4.5), 4.5, "a value of type Any")
+check_eq(loop_calls(Body("c", 1.0, 0, 0), 3), [2.0, 4.0, 5.0, 10.0, 11.0, 22.0], "a method that writes the field")
+mut trick = Trick("t", 2.0)
+check_eq([in_expr(trick), trick.v], [2.0 + 21.0 + 20.0, 20.0], "an operand that writes the field")
+mut e = Body("e", 1.0, 0, 0)
+fn bad() -> Any:
+    return raises_between(e, [1.0])
+check_eq([fails(bad), e.mass], ["IndexError: list index 5 out of range", 7.0], "nothing is written after an exception")
+check_eq([conditions(Body("k", 5.0, 0, 0)), ints(Body("i", 0.0, 2, 0), 5)], ["1m231.0", 307], "conditions and ints")

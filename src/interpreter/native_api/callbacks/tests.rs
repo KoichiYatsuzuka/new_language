@@ -59,9 +59,27 @@ fn num_field_ptr_only_for_initialized_mutable_numbers() {
     crate::interpreter::Interpreter::freeze_instance(&frozen);
     let fh = push_handle(Value::Instance(frozen.clone()));
     assert!(ptr(fh, "hits", &mut hits, 0).is_null());
+    // 読み出しの番地（field 111・speed_plan.md 2-5）: 可変の印を見ない（`let` のフィールド・凍ったインスタンスも返す）。
+    // ほかの条件は同じ
+    let read = |h: i64, name: &str, c: &mut u64, kind: i32| ar_num_field_read_ptr(h, name.as_ptr(), name.len() as i32, c, kind);
+    assert_eq!(read(b, "hits", &mut hits, 0), ptr(b, "hits", &mut hits, 0));
+    assert_eq!(unsafe { *read(b, "id", &mut id, 0).cast::<i64>() }, 9);
+    assert_eq!(unsafe { *read(fh, "hits", &mut hits, 0).cast::<i64>() }, 7);
+    assert_eq!(unsafe { *read(fh, "mass", &mut mass, 1).cast::<f64>() }, 1.5);
+    for (h, name, c, kind) in [
+        (b, "hits", &mut hits, 1),
+        (b, "mass", &mut mass, 0),
+        (b, "unset", &mut unset, 0),
+        (b, "hits", &mut private, 0),
+        (b, "hits", &mut empty, 0),
+        (TL_NONE, "hits", &mut id, 0),
+    ] {
+        assert!(read(h, name, c, kind).is_null(), "{name} as {kind}");
+    }
     // 先に積まれた誤りがあれば空（誤りはそのまま）
     set_native_error("ValueError: earlier".to_string());
     assert!(ptr(b, "hits", &mut hits, 0).is_null());
+    assert!(read(b, "hits", &mut hits, 0).is_null());
     assert!(take_error().is_some_and(|e| e.contains("earlier")));
     assert!(matches!(field(&rc, 0), Some(Value::Int(12))));
 }

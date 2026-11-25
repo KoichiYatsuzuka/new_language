@@ -1,0 +1,51 @@
+# native_slot_fields.ar — コンパイル済みコードの、raw レイアウトでないクラスの数値のフィールドの読み書きが VM と同じ（speed_plan.md 2-5）
+# VM 側は gate/lang/classes/slot_fields.ar が同じ値を確かめる。
+import test_modules.native_slot_fields_module as m
+from ..lib.check import check_eq
+
+fn fails(let f: function[]->Any) -> str:
+    try:
+        f()
+    except IndexError as e:
+        return "IndexError: " + str(e)
+    except TypeError as e:
+        return "TypeError"
+    except AttributeError as e:
+        return "AttributeError"
+    return "no error"
+
+mut b = m.Body("a", 1.0, 0, 7)
+check_eq([b.tick(1.0), b.tick(0.5), b.mass, b.hits, b.total()], [5.0, 11.0, 9.0, 2, 99.0], "methods")
+check_eq([m.loop_read(b, 3), m.loop_read(b, 0), m.loop_write(b, 4), b.mass, b.hits], [33.0, 0.0, 3.25 + 8.0, 3.25, 8], "loops")
+mut p = m.Body("p", 1.0, 1, 1)
+mut q = m.Body("q", 2.0, 2, 2)
+check_eq([m.rebind(p, q), p.mass, q.mass], [[1.0, 2.0, 1.0, 60.0, 60.0], 1.0, 60.0], "rebinding a variable")
+check_eq(m.rebind_in_loop([m.Body("a", 1.0, 0, 0), m.Body("b", 2.0, 0, 0), m.Body("c", 3.0, 0, 0)]), 123.0, "rebinding in a loop")
+check_eq([m.aliases(p, q), m.same_twice(p), p.mass, p.hits], [[1.0, 2.0, 10.0, 3.0], [2.0, 2.0, 11.0, 11.0], 2.0, 11], "two names of one object")
+mut r = m.Body("r", 0.0, 0, 0)
+mut s = m.Body("s", 0.0, 0, 0)
+check_eq([r.twice(s), r.mass, s.mass, r.twice(r), r.mass], [7.0, 2.0, 5.0, 12.0, 6.0], "self and an argument")
+check_eq([r.around_calls(), r.name], [[6.0, 3.0, 4.0, 4.0], "renamed"], "calls in between")
+mut h = m.Holder("h", m.Body("x", 1.0, 0, 0), 0.0)
+mut other = m.Body("y", 2.0, 0, 0)
+check_eq([h.swap(other), h.body.mass, other.mass], [102.5, 2.5, 2.0], "a replaced field")
+check_eq([m.Late(True).x, m.Late(True).n, m.Late(False).n], [5.5, 4, 4], "fields set in __init__")
+mut late = m.Late(False)
+fn unset() -> Any:
+    return late.x + 1.0
+check_eq(fails(unset), "AttributeError", "an uninitialised field")
+mut hidden = m.Hidden("t", 1.0)
+check_eq([hidden.bump(1.0), hidden.bump(1.0)], [4.0, 10.0], "a private field")
+mut bodies = [m.Body("a", 1.0, 1, 0), m.Body("b", 2.0, 2, 0)]
+check_eq(m.many(bodies), 6.0, "elements")
+m.bump_all(bodies)
+check_eq([m.many(bodies), m.frozen_write(1.5)], [6.0, "1.51"], "mutable loop variables are copies")
+check_eq(m.set_any(b, 4.5), 4.5, "a value of type Any")
+check_eq(m.loop_calls(m.Body("c", 1.0, 0, 0), 3), [2.0, 4.0, 5.0, 10.0, 11.0, 22.0], "a method that writes the field")
+mut trick = m.Trick("t", 2.0)
+check_eq([m.in_expr(trick), trick.v], [2.0 + 21.0 + 20.0, 20.0], "an operand that writes the field")
+mut e = m.Body("e", 1.0, 0, 0)
+fn bad() -> Any:
+    return m.raises_between(e, [1.0])
+check_eq([fails(bad), e.mass], ["IndexError: list index 5 out of range", 7.0], "nothing is written after an exception")
+check_eq([m.conditions(m.Body("k", 5.0, 0, 0)), m.ints(m.Body("i", 0.0, 2, 0), 5)], ["1m231.0", 307], "conditions and ints")

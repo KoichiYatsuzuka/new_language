@@ -1023,6 +1023,10 @@ pub struct ArCallbacks {
     pub enum_member_ic: extern "C" fn(*mut u64, *const u8, i32, *const u8, i32) -> i64,
     /// (値, 以下は `enum_member_ic` と同じ) → `値 == メンバー` の真偽（0 / 1）。メンバーを積まない。
     pub eq_enum_member: extern "C" fn(i64, *mut u64, *const u8, i32, *const u8, i32) -> i32,
+
+    // ── 数値のフィールドの欄の番地（field 111・speed_plan.md 2-5） ──
+    /// 読み出し用の番地（引数は `num_field_ptr`〔field 85〕と同じ）。欄が `let` でも返す。
+    pub num_field_read_ptr: extern "C" fn(i64, *const u8, i32, *mut u64, i32) -> *mut u64,
 }
 
 /// field 103（`str_concat`）の部分 1 つ（speed_plan.md 2-2）。生成コードがスタックに並べる（`{ i64, i64, i64 }`）。

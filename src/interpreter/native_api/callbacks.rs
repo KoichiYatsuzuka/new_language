@@ -171,6 +171,7 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     contains_key: ar_contains_key,
     enum_member_ic: ar_enum_member_ic,
     eq_enum_member: ar_eq_enum_member,
+    num_field_read_ptr: ar_num_field_read_ptr,
 };
 
 #[cfg(test)]

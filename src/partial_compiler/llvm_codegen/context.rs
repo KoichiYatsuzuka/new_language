@@ -76,6 +76,9 @@ impl<'a> GenCtx<'a> {
             direct_descs:          HashMap::new(),
             ip_vars:               HashMap::new(),
             ap_vars:               HashMap::new(),
+            fp_vars:               HashMap::new(),
+            slot_fields:           Default::default(),
+            in_init:               false,
             blk_sigs:              HashMap::new(),
             blk_ok:                HashSet::new(),
             blk_evicted:           HashSet::new(),
@@ -1093,6 +1096,93 @@ impl<'a> GenCtx<'a> {
         Some(slot)
     }
 
+    /// raw レイアウトでないクラスの数値のフィールド `h.attr` の欄の番地（speed_plan.md 2-5・D-7）。`h` がローカル変数の今の値
+    /// （[`Self::fresh_var_of`]）のときだけ、番地を（変数, フィールド）ごとに覚えて使い回す。覚えられなければ何も出さずに `None`。
+    /// 番地が取れない（未初期化・`write` で可変でない・種類の違う値・IC が空・別のクラス）なら空で、呼ぶ側が今までのコールバックへ回す
+    /// （そのとき**同じセル**を渡すと IC が埋まり、次から取れる）。
+    ///
+    /// 番地は `boxed_fields` の値の中身（`Value::Int` / `Value::Float` の数）を指す。覚えた番地が正しい条件と守り方は
+    /// 入れ子の受け手（[`Self::cacheable_field`]・7-13）と同じ: 変数へ書いたら捨てる・番地を取るコールバックのほかの呼び出しの後で
+    /// 捨てる（欄の値の種類を変えるのも、インスタンスを捨てるのもその中だけ）。番地への書き込みは同じ種類の数だけ。
+    pub(super) fn slot_field_ptr(&mut self, class: &str, h: &str, attr: &str, ty: Ty, write: bool, cell: &str) -> Option<String> {
+        if self.typed_mode || self.blk_mode || self.terminated {
+            return None;
+        }
+        let (fty, mutable) = *self.slot_fields.get(&(class.to_string(), attr.to_string()))?;
+        if fty != ty || (write && !mutable) {
+            return None;
+        }
+        let al = self.fresh_var_of(h)?;
+        if self.in_init && al == "%_al_self" {
+            return None;
+        }
+        let key = (al, attr.to_string(), write);
+        let slot = match self.fp_vars.get(&key) {
+            Some(s) => s.clone(),
+            None => {
+                let slot = format!("%_fp{}", self.reg);
+                self.reg += 1;
+                self.ea(&format!("{slot} = alloca ptr, align 8"));
+                self.ea(&format!("store ptr null, ptr {slot}"));
+                self.fp_vars.insert(key, slot.clone());
+                slot
+            }
+        };
+        let name = self.str_const(attr.as_bytes());
+        let cb = if write { CB_NUM_FIELD_PTR } else { CB_NUM_FIELD_READ_PTR };
+        let args = [
+            format!("i64 {h}"), name, format!("i32 {}", attr.len()), cell.to_string(), format!("i32 {}", i32::from(ty == Ty::Float)),
+        ];
+        Some(self.load_or_fetch_block(&slot, cb, &args))
+    }
+
+    /// `obj.attr` を欄の番地から読む（[`Self::slot_field_ptr`]）。出せなければ何も出さずに `None`。
+    pub(super) fn emit_slot_read(&mut self, class: &str, h: &str, attr: &str, ty: Ty) -> Option<(String, Ty)> {
+        let cell = self.ic_cell();
+        let p = self.slot_field_ptr(class, h, attr, ty, false, &cell)?;
+        let t = llvm_ty(ty);
+        let (bfast, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let empty = self.fresh_reg();
+        self.ec(&format!("{empty} = icmp eq ptr {p}, null"));
+        self.br_cond(&empty, &bslow, &bfast);
+        self.start_block(&bfast);
+        let fast = self.fresh_reg();
+        self.ec(&format!("{fast} = load {t}, ptr {p}, align 8"));
+        self.br(&bdone);
+        self.start_block(&bslow);
+        let name = self.str_const(attr.as_bytes());
+        let cb = if ty == Ty::Float { CB_GET_FLOAT_FIELD_IC } else { CB_GET_INT_FIELD_IC };
+        let slow = self.call_cb(cb, &[format!("i64 {h}"), name, format!("i32 {}", attr.len()), cell]);
+        self.br(&bdone);
+        self.start_block(&bdone);
+        let r = self.fresh_reg();
+        self.ec(&format!("{r} = phi {t} [ {fast}, %{bfast} ], [ {slow}, %{bslow} ]"));
+        Some((r, ty))
+    }
+
+    /// `obj.attr = v`（フィールドと同じ種類の生の数）を欄の番地へ書く。出せなければ何も出さずに `false`。
+    pub(super) fn emit_slot_write(&mut self, class: &str, h: &str, attr: &str, v: &str, vt: Ty) -> bool {
+        let cell = self.ic_cell();
+        let Some(p) = self.slot_field_ptr(class, h, attr, vt, true, &cell) else { return false };
+        let (bfast, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let empty = self.fresh_reg();
+        self.ec(&format!("{empty} = icmp eq ptr {p}, null"));
+        self.br_cond(&empty, &bslow, &bfast);
+        self.start_block(&bfast);
+        self.ec(&format!("store {} {v}, ptr {p}, align 8", llvm_ty(vt)));
+        self.br(&bdone);
+        self.start_block(&bslow);
+        let name = self.str_const(attr.as_bytes());
+        let (cb, val) = match vt {
+            Ty::Int => (CB_ASSIGN_INT_FIELD_IC, format!("i64 {v}")),
+            _ => (CB_ASSIGN_FLOAT_FIELD_IC, format!("double {v}")),
+        };
+        self.call_cb(cb, &[format!("i64 {h}"), name, format!("i32 {}", attr.len()), val, cell]);
+        self.br(&bdone);
+        self.start_block(&bdone);
+        true
+    }
+
     /// 直接の道から外れたときに使う受け手のハンドル。入れ子の受け手は、ここで初めて今までの読み出し（`CB_GET_ATTR_IC`）を
     /// 呼んでアリーナに積む（`CB_ATTR_BLOCK` と**同じ IC のセル**を渡す。外れた最初の 1 回でセルが埋まり、次から当たる）。
     pub(super) fn block_src_handle(&mut self, src: BlockSrc<'_>, ic: Option<String>) -> String {
@@ -1185,13 +1275,14 @@ impl<'a> GenCtx<'a> {
     /// 入れ子の受け手の番地（`ap_vars`・7-13）も同じ規則で捨てる: 親の変数へ書いたとき（親が別のインスタンスになる）と、
     /// ほかの呼び出しの後（親のフィールドが差し替えられうる）。
     pub(super) fn finish_block_cache(&mut self) {
-        if self.ip_vars.is_empty() && self.ap_vars.is_empty() {
+        if self.ip_vars.is_empty() && self.ap_vars.is_empty() && self.fp_vars.is_empty() {
             return;
         }
         // (変数の置き場, 番地の置き場)。入れ子の受け手は親の変数の置き場で並べる。差し込む順を決めるために並べ替える
         // （表から取り出す順は実行ごとに変わり、生成 IR が毎回違ってしまう）
         let mut vars: Vec<(String, String)> = self.ip_vars.drain().map(|(al, (ip, _))| (al, ip)).collect();
         vars.extend(self.ap_vars.drain().map(|((al, _), (ap, _))| (al, ap)));
+        vars.extend(self.fp_vars.drain().map(|((al, _, _), fp)| (al, fp)));
         vars.sort();
         let mut out = String::with_capacity(self.code_buf.len() + 64);
         let mut cb_regs: HashMap<String, usize> = HashMap::new();
@@ -1582,7 +1673,8 @@ pub(super) fn raw_store_conv(
 /// 本体の `call` の、覚えた番地（8-5）にとっての分類（[`GenCtx::finish_block_cache`]・known_bugs.md #26）。
 #[derive(Debug, PartialEq)]
 pub(super) enum CallKind {
-    /// 番地を取るコールバック（`CB_INST_BLOCK` / `CB_ATTR_BLOCK` / `CB_ATTR_BLOCKS`）・保存点を取るだけの `CB_ARENA_SAVE`・
+    /// 番地を取るコールバック（`CB_INST_BLOCK` / `CB_ATTR_BLOCK` / `CB_ATTR_BLOCKS` / `CB_NUM_FIELD_PTR` /
+    /// `CB_NUM_FIELD_READ_PTR`）・保存点を取るだけの `CB_ARENA_SAVE`・
     /// 番地で呼ぶ変種（`@X_blk`）・LLVM の組み込み: インスタンスを持つフィールドを書き換えず、エラーも積まない（7-19）
     KeepsBlocks,
     /// ほかの呼び出し（ほかのコールバック・直接呼び出し・関数の値・引けなかったもの）
@@ -1615,7 +1707,7 @@ pub(super) fn cb_field_of_call(body: &str, regs: &mut HashMap<String, usize>) ->
         .and_then(|s| rest[s..].split_once('(').map(|(name, _)| name));
     Some(match callee {
         Some(name) if name.starts_with("@llvm.") => CallKind::KeepsBlocks,
-        Some(name) if matches!(regs.get(name), Some(&(CB_INST_BLOCK | CB_ATTR_BLOCK | CB_ATTR_BLOCKS | CB_ARENA_SAVE))) => CallKind::KeepsBlocks,
+        Some(name) if matches!(regs.get(name), Some(&(CB_INST_BLOCK | CB_ATTR_BLOCK | CB_ATTR_BLOCKS | CB_ARENA_SAVE | CB_NUM_FIELD_PTR | CB_NUM_FIELD_READ_PTR))) => CallKind::KeepsBlocks,
         // 番地で呼ぶ変種（7-14）: 本体は何も呼ばず、渡された塊の数値のフィールドだけを読み書きする（子を差し替えず、誤りも
         // 積まない・作れなかった変種は呼ぶ側ごと作り直すので、呼び出しが残るのは作れた変種だけ）。覚えた番地はそのまま使える（7-19）
         Some(name) if name.starts_with('@') && name.ends_with("_blk") => CallKind::KeepsBlocks,
