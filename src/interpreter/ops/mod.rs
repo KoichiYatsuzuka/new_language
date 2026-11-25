@@ -229,6 +229,7 @@ pub(crate) fn py_str_repr(s: &str) -> String {
     out
 }
 
+pub(crate) mod text;
 pub(crate) mod typecheck;
 mod display;
 mod operators;

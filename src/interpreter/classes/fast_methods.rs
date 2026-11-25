@@ -1,0 +1,157 @@
+// classes/fast_methods.rs — 番号で呼ぶ組み込みの値のメソッド（speed_plan.md 2-4）。
+//
+// `xs.append(v)` / `s.split("-")` などの本体は軽いのに、名前の入口（`eval_method_call_full`）は、受け手の複製・引数の `Vec`・
+// 受け手の種類ごとの名前の並び（`str` は 48 個）・途中の `String` を経る。ここは**よく使うメソッドだけ**に番号を付け、
+// コンパイル時に決めた番号で、受け手と引数を借りたまま計算する（組み込み関数の `builtin_fast` と同じ作り）。
+//
+// - [`Interpreter::method_fast`] は**結果が決まるときだけ** `Some` を返す。誤り・別の種類の受け手（同じ名前のメソッドを持つ
+//   クラスなど）・珍しい引数は `None` で、呼ぶ側が名前の入口へ進む（誤りの文言は 1 か所に保つ）
+// - 名前の入口の腕も同じ部品（`ops/text.rs`・`copy_for_store`）を呼ぶので、結果が割れない
+// - ⚠ 番号はコンパイル済みモジュール（`.arc`）の生成コードに焼き込まれる。**並べ替えず、末尾に足すだけ**にすること
+//   （`method_numbers_are_stable` が固定している）
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use crate::interpreter::ops::text;
+use crate::interpreter::{Interpreter, Value};
+
+/// 番号で呼ぶメソッド。`Other` は番号を持たない名前（名前の入口で呼ぶ）。
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FastMethod {
+    Other = 0,
+    Append = 1,
+    Pop = 2,
+    Upper = 3,
+    Lower = 4,
+    Strip = 5,
+    LStrip = 6,
+    RStrip = 7,
+    Split = 8,
+    Join = 9,
+    Replace = 10,
+    StartsWith = 11,
+    EndsWith = 12,
+    Find = 13,
+}
+
+impl FastMethod {
+    /// 番号を持つもの全部（番号の順）。
+    pub(crate) const ALL: [FastMethod; 13] = [
+        FastMethod::Append,
+        FastMethod::Pop,
+        FastMethod::Upper,
+        FastMethod::Lower,
+        FastMethod::Strip,
+        FastMethod::LStrip,
+        FastMethod::RStrip,
+        FastMethod::Split,
+        FastMethod::Join,
+        FastMethod::Replace,
+        FastMethod::StartsWith,
+        FastMethod::EndsWith,
+        FastMethod::Find,
+    ];
+
+    /// 名前の番号（無ければ `Other`）。
+    pub(crate) fn from_name(name: &str) -> FastMethod {
+        FastMethod::ALL.into_iter().find(|m| m.name() == name).unwrap_or(FastMethod::Other)
+    }
+
+    /// 名前（`Other` は空）。
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            FastMethod::Other => "",
+            FastMethod::Append => "append",
+            FastMethod::Pop => "pop",
+            FastMethod::Upper => "upper",
+            FastMethod::Lower => "lower",
+            FastMethod::Strip => "strip",
+            FastMethod::LStrip => "lstrip",
+            FastMethod::RStrip => "rstrip",
+            FastMethod::Split => "split",
+            FastMethod::Join => "join",
+            FastMethod::Replace => "replace",
+            FastMethod::StartsWith => "startswith",
+            FastMethod::EndsWith => "endswith",
+            FastMethod::Find => "find",
+        }
+    }
+
+    /// 生成コードが渡す番号から（知らない番号は `None`）。
+    pub(crate) fn from_code(code: i32) -> Option<FastMethod> {
+        FastMethod::ALL.into_iter().find(|m| *m as i32 == code)
+    }
+}
+
+impl Interpreter {
+    /// 組み込みの値 `obj` のメソッド `id` を、評価済みの位置引数で呼ぶ。結果が決まらないとき（誤り・別の種類の受け手・珍しい
+    /// 引数）は `None` で、引数はそのまま。
+    /// ⚠ `append` は引数の値を取り出す（並びには `None` が残る）。持ち手を増やさないので、格納の複製の要否の判定（`copy_for_store`
+    ///   の「誰とも共有していない値」）が、値を渡し切る名前の入口と同じになる。
+    pub(crate) fn method_fast(&self, id: FastMethod, obj: &Value, args: &mut [Value]) -> Option<Value> {
+        match obj {
+            Value::Str(s) => str_method_fast(id, s, args),
+            Value::List(items) => match (id, args) {
+                (FastMethod::Append, [slot]) => {
+                    // ⚠ 格納する値は複製する（L4）。複製は借用の外で行う（`xs.append(xs)` で二重の借用にしない）
+                    let item = std::mem::replace(slot, Value::None);
+                    let copied = self.copy_for_store(item);
+                    items.borrow_mut().push(copied);
+                    Some(Value::None)
+                }
+                (FastMethod::Pop, []) => items.borrow_mut().pop(),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+fn str_method_fast(id: FastMethod, s: &str, args: &[Value]) -> Option<Value> {
+    let text = |t: &str| Some(Value::Str(Rc::from(t)));
+    match (id, args) {
+        (FastMethod::Upper, []) => Some(Value::Str(text::upper(s))),
+        (FastMethod::Lower, []) => Some(Value::Str(text::lower(s))),
+        (FastMethod::Strip, []) => text(s.trim()),
+        (FastMethod::LStrip, []) => text(s.trim_start()),
+        (FastMethod::RStrip, []) => text(s.trim_end()),
+        (FastMethod::Split, []) => Some(text_list(s.split_whitespace().map(text_value).collect())),
+        (FastMethod::Split, [Value::Str(sep)]) if !sep.is_empty() => Some(text_list(text::split_parts(s, sep, text_value))),
+        (FastMethod::Join, [Value::List(items)]) => join_texts(s, &items.borrow()),
+        (FastMethod::Join, [Value::Tuple(t)]) => join_texts(s, t.all_values()),
+        (FastMethod::Replace, [Value::Str(old), Value::Str(new)]) => Some(Value::Str(text::replace(s, old, new))),
+        (FastMethod::StartsWith, [Value::Str(p)]) => Some(Value::Bool(s.starts_with(&**p))),
+        (FastMethod::EndsWith, [Value::Str(p)]) => Some(Value::Bool(s.ends_with(&**p))),
+        // 位置は文字の番号（添字・切り出し・`len` と同じ単位）
+        (FastMethod::Find, [Value::Str(sub)]) => {
+            Some(Value::Int(text::find(s, sub).map_or(-1, |at| s[..at].chars().count() as i64)))
+        }
+        _ => None,
+    }
+}
+
+fn text_value(t: &str) -> Value {
+    Value::Str(Rc::from(t))
+}
+
+fn text_list(items: Vec<Value>) -> Value {
+    Value::List(Rc::new(RefCell::new(items)))
+}
+
+/// 要素が全部文字列の `sep.join(items)`。ほかの要素があれば `None`（名前の入口が表示の文字列にする）。
+fn join_texts(sep: &str, items: &[Value]) -> Option<Value> {
+    if !items.iter().all(|v| matches!(v, Value::Str(_))) {
+        return None;
+    }
+    let parts = items.iter().map(|v| match v {
+        Value::Str(t) => &**t,
+        _ => unreachable!("checked above"),
+    });
+    Some(Value::Str(text::join(sep, parts)))
+}
+
+#[cfg(test)]
+#[path = "fast_methods/tests.rs"]
+mod tests;

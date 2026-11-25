@@ -5,7 +5,7 @@
 // ジャンプ先は絶対 index（code 配列内の位置）で持つ（コンパイル時にバックパッチ）。
 
 use crate::ast::{BinOp, UnaryOp};
-use crate::interpreter::FastBuiltin;
+use crate::interpreter::{FastBuiltin, FastMethod};
 
 /// メソッド呼び出し（`CallMethod` / `CallMethodLocal` / `CallMethodKw`）の `mut_mask` の bit 31:
 /// 受け手が `let` の名前であること（`arg_is_mutable` が偽・native_object_access_plan.md 6-1・D-8）。
@@ -257,7 +257,8 @@ pub enum Op {
     /// 観測されるレシーバは同一。
     /// (slot, name_idx, argc, mut_mask, node_id)。`node_id` は FFI 境界検査のキー（#27-b）。
     /// `mut_mask` の bit 31 は受け手の可変性（[`MASK_RECV_LET`]・6-1）。
-    CallMethodLocal(u16, u32, u16, u32, u32),
+    /// 最後の欄は番号で呼ぶ組み込みの値のメソッド（[`FastMethod`]・speed_plan.md 2-4）: 番号があれば、名前の入口より先に試す。
+    CallMethodLocal(u16, u32, u16, u32, u32, FastMethod),
     /// 超命令（#16 段階(b)(i)）: `local[slot].attr` を融合。`LoadLocal(slot); GetAttr(..)` と同一意味論。
     /// **レシーバをスタックへ clone せず frame から参照で読む**ので `Rc` の refcount 増減が消える。
     /// 引数は `(slot, name_idx, cache_idx)`。
@@ -315,7 +316,7 @@ pub enum Op {
     /// (name_idx, argc, mut_mask, node_id)。`node_id` は FFI 境界検査のキー（#27-b）。
     /// これが無いと `mod.func()` 等の戻り値検査が **VM 経路だけ素通り**する（#22-a と同型の穴）。
     /// `mut_mask` の bit 31 は受け手の可変性（[`MASK_RECV_LET`]・6-1）。
-    CallMethod(u32, u16, u32, u32),
+    CallMethod(u32, u16, u32, u32, FastMethod),
     /// スタックトップを関数戻り値として返す。
     Return,
     /// `None` を関数戻り値として返す（本体末尾のフォールオフ）。

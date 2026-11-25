@@ -1,7 +1,7 @@
 // vm/run/exec_op.rs — 1 命令の実行（`exec_op`）と、そこから呼ぶグローバルの読み出し・引数の印。
 
 use super::*;
-use crate::interpreter::FastBuiltin;
+use crate::interpreter::{FastBuiltin, FastMethod};
 
 /// 単一命令を実行し、制御フローを返す。エラーは `Err` で返し、`run` がハンドラスタックへ回す。
 ///
@@ -88,6 +88,77 @@ fn call_builtin_op(
     Ok(())
 }
 
+/// メソッド呼び出しの速い道（speed_plan.md 2-4）: 受け手が組み込みの値で、結果が決まるなら、引数（と、スタックに積んだ受け手）を
+/// 結果で置き換えて真。`local` は frame から直接読む受け手の位置（`None` ならスタックの引数の下）。
+/// ⚠ 偽のとき、引数はそのまま（名前の入口がやり直す）。
+#[inline]
+fn call_method_fast(interp: &Interpreter, buf: &mut Vec<Value>, local: Option<usize>, argc: usize, id: FastMethod) -> bool {
+    let at = buf.len() - argc;
+    let (below, args) = buf.split_at_mut(at);
+    let Some(r) = interp.method_fast(id, &below[local.unwrap_or(at.wrapping_sub(1))], args) else { return false };
+    buf.truncate(if local.is_some() { at } else { at - 1 });
+    buf.push(r);
+    true
+}
+
+/// `Op::CallMethod` / `Op::CallMethodLocal` の本体。`local` は frame から直接読む受け手の位置（`None` ならスタックの引数の下）。
+/// ⚠ `exec_op` は `#[inline(always)]` なのでここに置く（2 つの腕に展開すると、メソッドを呼ばない命令まで遅くなった・
+///   speed_plan.md 2-4）。
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn call_method_op(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    cells: &[std::rc::Rc<std::cell::RefCell<Value>>],
+    local: Option<usize>,
+    name_idx: u32,
+    argc: usize,
+    mut_mask: u32,
+    node_id: &u32,
+    id: FastMethod,
+) -> Result<(), String> {
+    if id != FastMethod::Other && call_method_fast(interp, buf, local, argc, id) {
+        return Ok(());
+    }
+    let split = buf.len() - argc;
+    // ⚠ `split_off` で一度 `Vec` に出すと、`evaled` と合わせて呼び出しのたびに 2 回確保する（pandas_import_plan.md の 4-2）
+    // 並びは置き場から取る（6-3）
+    let mut evaled = interp.take_evaled_buf();
+    evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mut_mask >> i) & 1 == 1)));
+    let _disjoint = note_disjoint_args(interp, mut_mask, &evaled, *node_id);
+    // レシーバは呼び先の `self` として所有権が要るので、frame から読むときも clone は避けられないが、
+    // `LoadLocal` の op ディスパッチと push/pop は省ける。
+    let obj = match local {
+        Some(at) => buf[at].clone(),
+        None => buf.pop().unwrap(),
+    };
+    // メソッドはツリーウォークと同じく call_span=None（degraded フレームで一致）。
+    let name = &chunk.names[name_idx as usize];
+    let r = if matches!(obj, Value::Instance(_)) {
+        interp.call_instance_method_evaled(
+            obj, name, evaled,
+            Some(&chunk.attr_caches[name_idx as usize]), None,
+            crate::vm::op::recv_is_mut(mut_mask, argc),
+        )?
+    } else if let Some((fn_ref, wb)) = (matches!(obj, Value::Namespace(_)))
+        .then(|| wb_native_method(chunk, &obj, name, node_id))
+        .flatten()
+    {
+        // native の `mut` ポインタ書き戻し（#48）。`mod.func(mut x)` の形はここに来る。
+        let (vals, flags) = interp.native_positional(&fn_ref, evaled)?;
+        let mut out = Vec::new();
+        let r = interp.dispatch_native_evaled_wb(&fn_ref, vals, &flags, wb.mask, &mut out)?;
+        apply_writeback(interp, chunk, buf, base, cells, wb, out)?;
+        r
+    } else {
+        interp.vm_method_call_other(obj, name, evaled, *node_id, chunk)?
+    };
+    buf.push(r);
+    Ok(())
+}
+
 /// `Op::CallType` の速い道: 利用者の束縛が無く、結果が決まる値なら、スタックの頂上を変換した値に置き換えて真。
 #[inline(never)]
 fn call_type_fast(interp: &Interpreter, buf: &mut [Value], id: FastBuiltin) -> bool {
@@ -95,7 +166,15 @@ fn call_type_fast(interp: &Interpreter, buf: &mut [Value], id: FastBuiltin) -> b
         return false;
     }
     let Some(top) = buf.last_mut() else { return false };
-    let Some(r) = interp.builtin_fast(id, std::slice::from_ref(top)) else { return false };
+    // 数どうしの変換は、番号の振り分けを通らずにその場で（いちばん軽い形）
+    let r = match (id, &*top) {
+        (FastBuiltin::Float, Value::Int(n)) => Value::Float(*n as f64),
+        (FastBuiltin::Int, Value::Float(f)) => Value::Int(*f as i64),
+        _ => match interp.builtin_fast(id, std::slice::from_ref(top)) {
+            Some(r) => r,
+            None => return false,
+        },
+    };
     *top = r;
     true
 }
@@ -694,69 +773,13 @@ pub(super) fn exec_op(
             return Ok(Flow::NextAfterCall); // #1: 呼び出し中に debug が始まった可能性を拾う
         }
         // 超命令（#16 段階(b)(i)）: レシーバを frame から直接取る。`CallMethod` と同一意味論。
-        Op::CallMethodLocal(slot, name_idx, argc, mut_mask, node_id) => {
-            let n = *argc as usize;
-            let split = buf.len() - n;
-            // ⚠ `split_off` で一度 `Vec` に出すと、`evaled` と合わせて呼び出しのたびに 2 回確保する（pandas_import_plan.md の 4-2）
-            // 並びは置き場から取る（6-3）
-            let mut evaled = interp.take_evaled_buf();
-            evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mut_mask >> i) & 1 == 1)));
-            let _disjoint = note_disjoint_args(interp, *mut_mask, &evaled, *node_id);
-            // レシーバは呼び先の `self` として所有権が要るので clone は避けられないが、
-            // `LoadLocal` の op ディスパッチと push/pop は省ける。
-            let obj = buf[base + *slot as usize].clone();
-            let name = &chunk.names[*name_idx as usize];
-            let r = if matches!(obj, Value::Instance(_)) {
-                interp.call_instance_method_evaled(
-                    obj, name, evaled,
-                    Some(&chunk.attr_caches[*name_idx as usize]), None,
-                    crate::vm::op::recv_is_mut(*mut_mask, n),
-                )?
-            } else if let Some((fn_ref, wb)) = (matches!(obj, Value::Namespace(_)))
-                .then(|| wb_native_method(chunk, &obj, name, node_id))
-                .flatten()
-            {
-                // native の `mut` ポインタ書き戻し（#48）
-                let (vals, flags) = interp.native_positional(&fn_ref, evaled)?;
-                let mut out = Vec::new();
-                let r = interp.dispatch_native_evaled_wb(&fn_ref, vals, &flags, wb.mask, &mut out)?;
-                apply_writeback(interp, chunk, buf, base, cells, wb, out)?;
-                r
-            } else {
-                interp.vm_method_call_other(obj, name, evaled, *node_id, chunk)?
-            };
-            buf.push(r);
+        Op::CallMethodLocal(slot, name_idx, argc, mut_mask, node_id, id) => {
+            let local = Some(base + *slot as usize);
+            call_method_op(interp, chunk, buf, base, cells, local, *name_idx, *argc as usize, *mut_mask, node_id, *id)?;
             return Ok(Flow::NextAfterCall); // #1
         }
-        Op::CallMethod(name_idx, argc, mut_mask, node_id) => {
-            let n = *argc as usize;
-            let split = buf.len() - n;
-            let mut evaled = interp.take_evaled_buf();
-            evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mut_mask >> i) & 1 == 1)));
-            let _disjoint = note_disjoint_args(interp, *mut_mask, &evaled, *node_id);
-            let obj = buf.pop().unwrap();
-            // メソッドはツリーウォークと同じく call_span=None（degraded フレームで一致）。
-            let name = &chunk.names[*name_idx as usize];
-            let r = if matches!(obj, Value::Instance(_)) {
-                interp.call_instance_method_evaled(
-                    obj, name, evaled,
-                    Some(&chunk.attr_caches[*name_idx as usize]), None,
-                    crate::vm::op::recv_is_mut(*mut_mask, n),
-                )?
-            } else if let Some((fn_ref, wb)) = (matches!(obj, Value::Namespace(_)))
-                .then(|| wb_native_method(chunk, &obj, name, node_id))
-                .flatten()
-            {
-                // native の `mut` ポインタ書き戻し（#48）。`mod.func(mut x)` の形はここに来る。
-                let (vals, flags) = interp.native_positional(&fn_ref, evaled)?;
-                let mut out = Vec::new();
-                let r = interp.dispatch_native_evaled_wb(&fn_ref, vals, &flags, wb.mask, &mut out)?;
-                apply_writeback(interp, chunk, buf, base, cells, wb, out)?;
-                r
-            } else {
-                interp.vm_method_call_other(obj, name, evaled, *node_id, chunk)?
-            };
-            buf.push(r);
+        Op::CallMethod(name_idx, argc, mut_mask, node_id, id) => {
+            call_method_op(interp, chunk, buf, base, cells, None, *name_idx, *argc as usize, *mut_mask, node_id, *id)?;
             return Ok(Flow::NextAfterCall); // #1
         }
         // キーワード／可変長引数つきのメソッド呼び出し（#27-c）。

@@ -7,7 +7,7 @@
 use crate::ast::{
     BinOp, Expr, Resolution,
 };
-use crate::interpreter::{FastBuiltin, Value};
+use crate::interpreter::{FastBuiltin, FastMethod, Value};
 
 use crate::vm::op::Op;
 use super::*;
@@ -391,7 +391,8 @@ impl Compiler {
                         let (mask, _) = self.compile_call_args(args, Some(*node_id))?;
                         let mask = mask | recv_bit | self.disjoint_info_bit(args.len(), *node_id);
                         let ni = self.add_name(attr);
-                        self.emit(Op::CallMethodLocal(slot, ni, args.len() as u16, mask, *node_id));
+                        let id = FastMethod::from_name(attr);
+                        self.emit(Op::CallMethodLocal(slot, ni, args.len() as u16, mask, *node_id, id));
                     } else {
                         self.compile_expr(object)?; // receiver を push
                         let (mask, kw) = self.compile_call_args(args, Some(*node_id))?;
@@ -400,7 +401,8 @@ impl Compiler {
                         match kw {
                             None => {
                                 let mask = mask | self.disjoint_info_bit(args.len(), *node_id);
-                                self.emit(Op::CallMethod(ni, args.len() as u16, mask, *node_id));
+                                let id = FastMethod::from_name(attr);
+                                self.emit(Op::CallMethod(ni, args.len() as u16, mask, *node_id, id));
                             }
                             // 名前付き／可変長引数（#27-c）。dispatcher は同じで、
                             // 引数名を `kw_calls` 経由で運ぶだけ。

@@ -160,6 +160,9 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     str_of_float: ar_str_of_float,
     get_global_ic: ar_get_global_ic,
     get_global_num: ar_get_global_num,
+    call_method_fast: ar_call_method_fast,
+    list_push: ar_list_push,
+    list_push_num: ar_list_push_num,
 };
 
 #[cfg(test)]

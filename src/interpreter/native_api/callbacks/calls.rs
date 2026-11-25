@@ -320,6 +320,83 @@ pub(super) extern "C" fn ar_call_method_ic(
     call_method_common(obj_h, name, args_ptr, n_args, Some(mut_mask), info, fresh)
 }
 
+/// field 100（speed_plan.md 2-4）: 番号で呼ぶ組み込みの値のメソッド。結果が決まる形は `method_fast` がその場で計算し、ほか（誤り・
+/// 静的な型と違う受け手・珍しい引数）は field 73 と同じ道へ渡す。
+pub(super) extern "C" fn ar_call_method_fast(code: i32, obj_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32) -> i64 {
+    let (has_err, obj, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.clone_value(obj_h), st.interp_ptr)
+    });
+    if has_err { return TL_NONE; }
+    let Some(id) = crate::interpreter::FastMethod::from_code(code) else {
+        set_native_error(format!("NativeError: unknown method number {code}"));
+        return TL_NONE;
+    };
+    // 引数 2 つまでは並びを確保しない。⚠ `append` は引数の値を取り出すが、ここで写した値なので欄は変わらない
+    if !interp_ptr.is_null() {
+        let interp = unsafe { &*interp_ptr };
+        let arg = |i: usize| clone_value_at(unsafe { *args_ptr.add(i) });
+        let fast = match n_args {
+            0 => interp.method_fast(id, &obj, &mut []),
+            1 => interp.method_fast(id, &obj, &mut [arg(0)]),
+            2 => interp.method_fast(id, &obj, &mut [arg(0), arg(1)]),
+            _ => None,
+        };
+        if let Some(v) = fast {
+            return push_handle(v);
+        }
+    }
+    drop(obj);
+    call_method_common(obj_h, id.name(), args_ptr, n_args, Some(mut_mask), None, 0)
+}
+
+/// field 101（speed_plan.md 2-4）: `xs.append(v)`。受け手が `list` でなければ（静的な型と違う値）名前の入口へ渡す。
+/// 値の複製は VM と同じ（`copy_for_store`）。作りたての欄（`fresh`）の値は取り出すので、誰とも共有していなければ写さない。
+pub(super) extern "C" fn ar_list_push(list_h: i64, item_h: i64, fresh: i32) {
+    let (has_err, list, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        let list = match st.arena.get(list_h as usize) {
+            Some(Value::List(rc)) => Some(rc.clone()),
+            _ => None,
+        };
+        (st.error.is_some(), list, st.interp_ptr)
+    });
+    if has_err { return; }
+    let fresh = if fresh != 0 { 0b10 } else { 0 };
+    match list {
+        Some(items) if !interp_ptr.is_null() => {
+            let item = arg_value(&item_h, 0, fresh);
+            let copied = unsafe { &*interp_ptr }.copy_for_store(item);
+            items.borrow_mut().push(copied);
+        }
+        _ => {
+            call_method_common(list_h, "append", &item_h, 1, Some(u32::MAX), None, fresh);
+        }
+    }
+}
+
+/// field 102（speed_plan.md 2-4）: `xs.append(<数>)`。数を箱に入れずに受け、何も積まない。
+pub(super) extern "C" fn ar_list_push_num(list_h: i64, bits: i64, kind: i32) {
+    let v = || if kind == 1 { Value::Float(f64::from_bits(bits as u64)) } else { Value::Int(bits) };
+    let done = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return true;
+        }
+        match st.arena.get(list_h as usize) {
+            Some(Value::List(rc)) => {
+                rc.borrow_mut().push(v());
+                true
+            }
+            _ => false,
+        }
+    });
+    if !done {
+        let h = push_handle(v());
+        call_method_common(list_h, "append", &h, 1, Some(u32::MAX), None, 0);
+    }
+}
+
 /// 生成コードが埋め込んだ FFI の検査の情報（`表示名 \x1f 宣言型 \x1f 位置`）で戻り値を照合する（VM の
 /// `check_ffi_return` と同じ検査・同じ文言）。宣言型はコンパイルのときに `InferredType::from_ann` で読み戻せることを
 /// 確かめてある（読み戻せない型の呼び出しを含む関数はコンパイルしない）ので、読めなければ壊れた `.arc` としてエラーにする。

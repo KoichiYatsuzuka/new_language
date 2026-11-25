@@ -419,6 +419,52 @@ impl<'a> GenCtx<'a> {
         (r, ret)
     }
 
+    /// 受け手の静的な型が組み込みの値で、番号を持つメソッドの呼び出し（位置引数だけ）なら、番号で呼ぶ（speed_plan.md 2-4）。
+    /// リストへの `append` は何も積まない専用のコールバック（数は箱に入れない）。当てはまらなければ何も出さずに `None`。
+    fn emit_fast_method(
+        &mut self,
+        key: &str,
+        object: &Expr,
+        oh: &str,
+        args: &[CallArg],
+        arg_exprs: &[(String, Ty)],
+    ) -> Option<String> {
+        use crate::interpreter::FastMethod as M;
+        let id = M::from_name(key);
+        if id == M::Other || !self.builtin_receiver(object) || args.iter().any(|a| !matches!(a, CallArg::Positional(_))) {
+            return None;
+        }
+        let is_list = matches!(self.value_ty(object), Some(crate::type_check::InferredType::ListOf(_)));
+        if let (M::Append, true, [(v, vt)]) = (id, is_list, arg_exprs) {
+            match vt {
+                Ty::Int => {
+                    self.call_cb(CB_LIST_PUSH_NUM, &[format!("i64 {oh}"), format!("i64 {v}"), "i32 0".to_string()]);
+                }
+                Ty::Float => {
+                    let bits = self.fresh_reg();
+                    self.ec(&format!("{bits} = bitcast double {v} to i64"));
+                    self.call_cb(CB_LIST_PUSH_NUM, &[format!("i64 {oh}"), format!("i64 {bits}"), "i32 1".to_string()]);
+                }
+                Ty::Bool | Ty::Handle => {
+                    let h = self.to_handle(v, *vt);
+                    let fresh = i32::from(self.fresh_regs.contains(&h));
+                    self.call_cb(CB_LIST_PUSH, &[format!("i64 {oh}"), format!("i64 {h}"), format!("i32 {fresh}")]);
+                }
+            }
+            return Some("0".to_string()); // `None`
+        }
+        let mask = self.method_mut_mask(object, args);
+        let handles: Vec<String> = arg_exprs.iter().map(|(v, vt)| self.to_handle(v, *vt)).collect();
+        let (arr, n) = if handles.is_empty() {
+            ("ptr null".to_string(), 0)
+        } else {
+            (format!("ptr {}", self.spill_handle_array(&handles, "margs")), handles.len())
+        };
+        Some(self.call_cb(CB_CALL_METHOD_FAST, &[
+            format!("i32 {}", id as i32), format!("i64 {oh}"), arr, format!("i32 {n}"), format!("i32 {mask}"),
+        ]))
+    }
+
     /// 名前によるメソッド呼び出し（`CB_CALL_METHOD_IC`・外のメソッド・コンパイルしていないメソッド・ガードが外れたとき）。
     /// 呼ばれる側の仮引数の `let` / `mut` はここでは分からないので、渡す値が `mut` かを `mut_mask` で渡し、
     /// 複製は `ar_call_method_ic` が呼ばれる側の宣言を見て行う（D-8・1-5）。箇所ごとのセル（名前の検査を 1 回にする）と、
@@ -433,6 +479,10 @@ impl<'a> GenCtx<'a> {
         arg_exprs: &[(String, Ty)],
         site: CallSite<'_>,
     ) -> String {
+        // 組み込みの値のメソッドで番号があれば番号で（speed_plan.md 2-4）
+        if let Some(r) = self.emit_fast_method(key, object, oh, args, arg_exprs) {
+            return r;
+        }
         let method_ptr = self.str_const(key.as_bytes());
         let method_len = key.len() as i32;
         let mask = self.method_mut_mask(object, args);

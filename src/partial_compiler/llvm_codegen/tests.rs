@@ -527,6 +527,63 @@ fn doubled(let xs: list[str]) -> list[str]:
     assert!(total.contains(&field(super::CB_ARENA_COMPACT)) && total.contains("(i64 0, i64 %"), "{total}");
 }
 
+/// 組み込みの値のメソッドは番号で呼ぶ（speed_plan.md 2-4）。リストへの数の追加は箱を作らず、何も積まないので、ループの周の終わりに
+/// 巻き戻しも要らない。受け手の型が分からない・クラスの呼び出しは今までの道。
+#[test]
+fn builtin_methods_are_called_by_number() {
+    let src = "\
+class Bag:
+    mut n: int
+    fn touch(let self) -> int:
+        return 1
+
+fn nums(let n: int) -> list[float]:
+    mut xs: list[float] = []
+    mut i = 0
+    while i < n:
+        xs.append(float(i))
+        i += 1
+    return xs
+
+fn values(let s: str, mut b: Bag) -> list[Any]:
+    mut xs: list[Any] = []
+    xs.append(s)
+    xs.append(s == \"a\")
+    xs.append(b)
+    xs.pop()
+    return xs
+
+fn texts(let s: str) -> str:
+    return \"-\".join(s.upper().split(\",\")).replace(\"a\", \"b\")
+
+fn other(let x: Any, let s: str, mut d: dict[str, int]) -> Any:
+    return [s.title(), d.get(\"k\", 1)]
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let uses = |body: &str, n: usize| {
+        body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
+    };
+    let body = body_of("nums");
+    assert_eq!((uses(&body, super::CB_LIST_PUSH_NUM), uses(&body, super::CB_MAKE_FLOAT)), (1, 0), "{body}");
+    assert_eq!(uses(&body, super::CB_ARENA_COMPACT), 0, "nothing to rewind:\n{body}");
+    let body = body_of("values");
+    assert_eq!((uses(&body, super::CB_LIST_PUSH), uses(&body, super::CB_CALL_METHOD_FAST)), (3, 1), "{body}");
+    let body = body_of("texts");
+    assert_eq!(uses(&body, super::CB_CALL_METHOD_FAST), 4, "{body}");
+    for f in ["nums", "values", "texts"] {
+        assert_eq!(uses(&body_of(f), super::CB_CALL_METHOD_IC), 0, "{f}");
+    }
+    assert_eq!(uses(&body_of("other"), super::CB_CALL_METHOD_IC), 2, "methods without a number");
+}
+
 /// モジュールの `const`・大域・単項の演算（speed_plan.md 2-14）: 前に宣言した `const` の数は定数、数の大域は箱なしで、ほかの大域は
 /// 箇所のセルで読む。`-x` / `~n` は命令 1 つ。
 #[test]

@@ -205,4 +205,7 @@ mod dict_methods;
 mod frozen_list_methods;
 mod object_methods;
 mod set_methods;
+// 番号で呼ぶ組み込みの値のメソッド（speed_plan.md 2-4）
+mod fast_methods;
+pub(crate) use fast_methods::FastMethod;
 mod string_methods;

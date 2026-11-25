@@ -978,6 +978,15 @@ pub struct ArCallbacks {
     /// (箇所のセル, 名前, 種類 0 = `int` / 1 = `float`) → 大域の数（`float` はビットのまま）。実行時の型が違えば `TypeError` を
     /// 積んで 0。値は積まない。
     pub get_global_num: extern "C" fn(*mut u64, *const u8, i32, i32) -> i64,
+
+    // ── 番号で呼ぶ組み込みの値のメソッド（field 100〜102・speed_plan.md 2-4） ──
+    /// (メソッドの番号 [`FastMethod`](crate::interpreter::FastMethod), 受け手, 引数のハンドルの並び, 個数, 可変性の mask) →
+    /// 結果のハンドル。名前で引く field 73（`call_method_ic`）と同じ結果。生成コードは、受け手の静的な型が組み込みの値のときに使う。
+    pub call_method_fast: extern "C" fn(i32, i64, *const i64, i32, u32) -> i64,
+    /// (リスト, 値, 値が作りたての欄か) → `xs.append(v)`。値は積まない。
+    pub list_push: extern "C" fn(i64, i64, i32),
+    /// (リスト, 数のビット, 種類 0 = `int` / 1 = `float`) → `xs.append(v)`。値は積まない。
+    pub list_push_num: extern "C" fn(i64, i64, i32),
 }
 
 // SAFETY: 表の中身は関数の番地と、プロセスに 1 つの原子的な値の番地（読むだけ）だけ（7-7）。

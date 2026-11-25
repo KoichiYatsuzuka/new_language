@@ -94,11 +94,48 @@ impl<'a> GenCtx<'a> {
         self.annotations.resolved_type(nid)
     }
 
+    /// 式の値の型: 型検査の型。型検査が型を付けない組み込みのメソッドの結果（`s.upper()` / `xs.pop()` など）と文字列のリテラル・
+    /// 文字列を作る組み込みの呼び出しは、ここで補う（speed_plan.md 2-4）。
+    pub(super) fn value_ty(&self, e: &Expr) -> Option<InferredType> {
+        use InferredType as T;
+        if let Some(t) = self.static_type(e) {
+            if !matches!(t, T::Unresolved | T::Any) {
+                return Some(t.clone());
+            }
+        }
+        let list_of_str = || T::ListOf(Box::new(T::Str));
+        match e {
+            Expr::Str(_) => Some(T::Str),
+            Expr::Call { func, args, .. } => match func.as_ref() {
+                Expr::Attr { object, attr, .. } => match (self.value_ty(object)?, attr.as_str()) {
+                    (
+                        T::Str,
+                        "upper" | "lower" | "strip" | "lstrip" | "rstrip" | "replace" | "join" | "title" | "capitalize" | "swapcase"
+                        | "removeprefix" | "removesuffix" | "ljust" | "rjust" | "center" | "zfill",
+                    ) => Some(T::Str),
+                    (T::Str, "split" | "rsplit" | "splitlines") => Some(list_of_str()),
+                    (T::Str, "startswith" | "endswith") => Some(T::Bool),
+                    (T::Str, "find" | "rfind" | "index" | "rindex" | "count") => Some(T::Int),
+                    (T::ListOf(t), "pop") if args.is_empty() => Some(*t),
+                    _ => None,
+                },
+                f if args.len() == 1 && ["str", "repr", "chr"].iter().any(|n| self.plain_builtin(f, n)) => Some(T::Str),
+                f if self.plain_builtin(f, "format") => Some(T::Str),
+                _ => None,
+            },
+            Expr::BinOp { op: BinOp::Add, left, right, .. } => {
+                let both = self.value_ty(left)? == T::Str && self.value_ty(right)? == T::Str;
+                both.then_some(T::Str)
+            }
+            _ => None,
+        }
+    }
+
     /// 式の実行時の値が必ず `int` / `float` と言える出どころなら、その型区分（モジュールの doc）。
     pub(super) fn sound_num(&self, e: &Expr) -> Option<Ty> {
         match e {
             Expr::Subscript { .. } | Expr::Call { .. } => {
-                let t = num_ty(self.static_type(e)?)?;
+                let t = num_ty(&self.value_ty(e)?)?;
                 self.sound_source(e).then_some(t)
             }
             e => self.sound_locals.get(ident_name(e)?).copied(),
@@ -129,9 +166,9 @@ impl<'a> GenCtx<'a> {
             }
             Expr::Call { func, args, .. } => match func.as_ref() {
                 // 組み込みの型・関数の呼び出し（同名の束縛が無いとき）
-                f if matches!(ident_name(f), Some("int" | "float" | "str" | "repr" | "chr" | "len" | "ord")) => {
+                f if matches!(ident_name(f), Some("int" | "float" | "str" | "repr" | "chr" | "len" | "ord" | "format")) => {
                     let name = ident_name(f).unwrap_or_default();
-                    self.plain_builtin(f, name) && args.len() == 1
+                    self.plain_builtin(f, name) && (args.len() == 1 || name == "format")
                 }
                 // 関数の値（`function[..]->float` の変数・仮引数）と、このモジュールの関数
                 f @ Expr::Ident { name, .. } => {
@@ -149,7 +186,7 @@ impl<'a> GenCtx<'a> {
     /// 受け手が組み込みのコンテナ・文字列か（メソッドはインタープリタが実行し、結果を新しい欄に積んで返す）。
     pub(super) fn builtin_receiver(&self, object: &Expr) -> bool {
         matches!(
-            self.static_type(object),
+            self.value_ty(object),
             Some(InferredType::ListOf(_) | InferredType::DictOf(..) | InferredType::SetOf(_) | InferredType::Str | InferredType::Bytes)
         )
     }
@@ -171,8 +208,8 @@ impl<'a> GenCtx<'a> {
         match e {
             Expr::Str(_) | Expr::Bool(_) | Expr::None | Expr::Int(_) | Expr::Float(_) => true,
             // 連結・繰り返し・書式。結果が `str` の演算は、組み込みか、`str` を返すと宣言した演算子のメソッド
-            Expr::BinOp { .. } => matches!(self.static_type(e), Some(InferredType::Str)),
-            Expr::Subscript { .. } | Expr::Call { .. } => self.static_type(e).is_some_and(is_plain) && self.sound_source(e),
+            Expr::BinOp { .. } => matches!(self.value_ty(e), Some(InferredType::Str)),
+            Expr::Subscript { .. } | Expr::Call { .. } => self.value_ty(e).as_ref().is_some_and(is_plain) && self.sound_source(e),
             Expr::Attr { object, .. } => self.static_type(e).is_some_and(is_plain) && self.arrow_receiver(object),
             e => ident_name(e).is_some_and(|n| self.locals.contains_key(n)) && matches!(self.static_type(e), Some(InferredType::Str)),
         }

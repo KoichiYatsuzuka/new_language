@@ -286,6 +286,96 @@ fn expect_ret_unboxes_only_the_declared_type() {
     assert_eq!(take_error().as_deref(), Some("ValueError: raised inside the method"));
 }
 
+/// 番号で呼ぶメソッド（field 100〜102・speed_plan.md 2-4）: 名前で呼ぶ field 73 と同じ値・同じ誤り。リストへの追加は何も積まない。
+#[test]
+fn methods_by_number_answer_like_the_ones_by_name() {
+    use crate::interpreter::FastMethod;
+    let mut interp = crate::interpreter::Interpreter::new();
+    with_state(|s| s.borrow_mut().interp_ptr = &mut interp);
+    let str_h = |t: &str| ar_make_str(t.as_ptr(), t.len() as i32);
+    let list_h = |items: Vec<Value>| push_handle(Value::List(Rc::new(RefCell::new(items))));
+    let shown = |h: i64| {
+        let v = clone_value_at(h);
+        (crate::interpreter::ops::typecheck::runtime_type_name(&v).to_string(), interp.display(&v))
+    };
+    let arena_len = || with_state(|s| s.borrow().arena.len());
+    // 受け手は書き換わるので、そのつど作る
+    let receivers = || {
+        vec![
+            str_h("a-b-c"),
+            str_h(" É "),
+            str_h(""),
+            list_h(vec![Value::Int(1), Value::str("x")]),
+            list_h(vec![]),
+            push_handle(Value::Int(5)),
+            TL_NONE,
+        ]
+    };
+    let mut undecided = 0;
+    for id in FastMethod::ALL {
+        for i in 0..receivers().len() {
+            for n in 0..4usize {
+                let args = [str_h("-"), str_h("+"), push_handle(Value::Int(1))];
+                let (r1, r2) = (receivers()[i], receivers()[i]);
+                let got = ar_call_method_fast(id as i32, r1, args.as_ptr(), n as i32, 0);
+                let err = take_error();
+                let mut cell = 0u64;
+                let name = id.name();
+                let want = ar_call_method_ic(
+                    &mut cell, r2, name.as_ptr(), name.len() as i32, args.as_ptr(), n as i32, 0, std::ptr::null(), 0,
+                );
+                let want_err = take_error();
+                assert_eq!(err, want_err, "{name} of {:?} with {n} argument(s)", shown(r2));
+                assert_eq!(shown(got), shown(want), "{name}");
+                assert_eq!(shown(r1), shown(r2), "the receiver after {name}");
+                undecided += usize::from(want_err.is_some());
+            }
+        }
+    }
+    assert!(undecided > 10, "the errors are covered too");
+
+    // 追加: 数・値・作りたての値
+    let xs = list_h(vec![]);
+    let before = arena_len();
+    ar_list_push_num(xs, 7, 0);
+    ar_list_push_num(xs, (-2.5f64).to_bits() as i64, 1);
+    assert_eq!(arena_len(), before, "nothing is pushed");
+    let item = list_h(vec![Value::Int(1)]);
+    ar_list_push(xs, item, 0);
+    let fresh = list_h(vec![Value::Int(2)]);
+    ar_list_push(xs, fresh, 1);
+    assert!(matches!(clone_value_at(fresh), Value::None), "a fresh slot is taken");
+    ar_list_push(xs, TL_TRUE, 1);
+    assert_eq!(shown(xs).1, "[7, -2.5, [1], [2], True]");
+    ar_list_push(xs, xs, 0);
+    assert_eq!(shown(xs).1, "[7, -2.5, [1], [2], True, [7, -2.5, [1], [2], True]]");
+    // 共有している値は写す
+    if let (Value::List(a), Value::List(b)) = (clone_value_at(item), clone_value_at(xs)) {
+        let stored = b.borrow()[2].clone();
+        assert!(!matches!(stored, Value::List(p) if Rc::ptr_eq(&p, &a)), "a shared list is copied");
+    } else {
+        panic!("lists");
+    }
+    assert!(take_error().is_none());
+    // 静的な型と違う受け手は、名前の入口の誤り
+    let before = with_state(|s| s.borrow().arena.len());
+    ar_list_push_num(TL_NONE, 1, 0);
+    assert!(take_error().is_some_and(|e| e.contains("'append'")), "{before}");
+    ar_list_push(str_h("s"), TL_TRUE, 0);
+    assert!(take_error().is_some_and(|e| e.contains("append")));
+    // 知らない番号・先に積まれた誤り
+    assert_eq!(ar_call_method_fast(99, xs, std::ptr::null(), 0, 0), TL_NONE);
+    assert_eq!(take_error().as_deref(), Some("NativeError: unknown method number 99"));
+    let n_items = shown(xs);
+    set_native_error("ValueError: earlier".to_string());
+    ar_list_push_num(xs, 1, 0);
+    ar_list_push(xs, TL_TRUE, 0);
+    assert_eq!(ar_call_method_fast(FastMethod::Pop as i32, xs, std::ptr::null(), 0, 0), TL_NONE);
+    assert_eq!(shown(xs), n_items);
+    assert_eq!(take_error().as_deref(), Some("ValueError: earlier"));
+    with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
+}
+
 /// 大域の読み（field 98・99・speed_plan.md 2-14）: 欄の番号をセルに覚え、覚えた欄の名前が違えば引き直す（非同期のスレッドの
 /// インタープリタは欄の並びが違いうる）。大域に無ければ組み込みの値、どちらにも無ければ `NameError`。
 #[test]

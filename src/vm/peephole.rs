@@ -112,7 +112,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::GetAttr(_, _)
         | Op::SetAttr(_, _)
         | Op::Swap
-        | Op::CallMethodLocal(_, _, _, _, _)
+        | Op::CallMethodLocal(_, _, _, _, _, _)
         | Op::GetAttrLocal(_, _, _)
         | Op::IsType(_)
         | Op::MustBe(_, _)
@@ -123,7 +123,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::GetIterChecked(_)
         | Op::CheckPyRead(_)
         | Op::Call(_, _, _, _, _)
-        | Op::CallMethod(_, _, _, _)
+        | Op::CallMethod(_, _, _, _, _)
         | Op::Return
         | Op::ReturnNil
         | Op::PopTry

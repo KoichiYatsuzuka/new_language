@@ -477,7 +477,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             Op::IntBinLC(a0, _, _) => ([Some(*a0), None], [None, None]),
             Op::FloatBinLL(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
             Op::FloatBinLC(a0, _, _) => ([Some(*a0), None], [None, None]),
-            Op::CallMethodLocal(a0, _, _, _, _) => ([Some(*a0), None], [None, None]),
+            Op::CallMethodLocal(a0, _, _, _, _, _) => ([Some(*a0), None], [None, None]),
             Op::GetAttrLocal(a0, _, _) => ([Some(*a0), None], [None, None]),
             Op::ForIter(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
             Op::ListAppendLocal(a0) => ([Some(*a0), None], [None, None]),
@@ -526,7 +526,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             | Op::JumpIfFalseOrPop(_)
             | Op::JumpIfTrueOrPop(_)
             | Op::Call(_, _, _, _, _)
-            | Op::CallMethod(_, _, _, _)
+            | Op::CallMethod(_, _, _, _, _)
             | Op::Return
             | Op::ReturnNil
             | Op::SetupTry(_)
