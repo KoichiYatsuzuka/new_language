@@ -732,6 +732,12 @@ impl Compiler {
             return Some(());
         }
         let slot = self.slot_of(name)?;
+        // 同じブロックで先に書いた同名の `fn` だけを多重定義にまとめる（known_bugs.md #42）。枠は関数全体で 1 つの平らな表
+        // なので、枠の値を見るだけでは、前の周・並んだ別のブロックの同名の関数が残っている。
+        let merge = match self.block_fns.last_mut() {
+            Some(fns) if !is_generator => !fns.insert(name.to_string()),
+            _ => false,
+        };
         let idx = u32::try_from(self.chunk.fn_defs.len()).ok()?;
         // 組の最初のメンバーで添字を控え、最後のメンバーの `MakeFn` が組を繋ぐ（3-3）。
         let group_first = match &group {
@@ -760,6 +766,7 @@ impl Compiler {
             qualname: None,
             group: members,
             group_first,
+            merge,
         });
         self.emit(Op::MakeFn(idx));
         Some(())

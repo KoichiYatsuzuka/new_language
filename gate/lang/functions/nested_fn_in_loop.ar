@@ -1,0 +1,154 @@
+# nested_fn_in_loop.ar — ループの中・並んだブロックで定義した入れ子の関数（known_bugs.md #42）
+#
+# 多重定義にまとめるのは、**同じブロックで先に書いた同名の `fn`** だけ。
+# ⚠ 以前は枠に残っている同名の関数（前の周・並んだ別のブロックのもの）とまとめていたので、呼ぶと最初の周の関数が
+#   選ばれた（`[1, 1, 1]`）。1 回の定義の費用も周の数に比例して増えた。
+from ...lib.check import check_eq
+
+# ── ループの周ごとに、その周の値を捕まえた関数になる ──
+fn call_each_round() -> list[int]:
+    mut out: list[int] = []
+    for i in range(3):
+        let k = i * 10
+        fn add(let x: int) -> int:
+            return x + k
+        out.append(add(1))
+    return out
+
+check_eq(call_each_round(), [1, 11, 21], "called in the round that defines it")
+
+fn keep_and_call() -> list[int]:
+    mut fs: list[function[let int]->int] = []
+    for i in range(3):
+        let k = i * 10
+        fn add(let x: int) -> int:
+            return x + k
+        fs.append(add)
+    mut out: list[int] = []
+    for f in fs:
+        out.append(f(1))
+    return out
+
+check_eq(keep_and_call(), [1, 11, 21], "kept and called after the loop")
+
+fn in_while() -> list[int]:
+    mut out: list[int] = []
+    mut n = 0
+    while n < 3:
+        let m = n
+        fn g() -> int:
+            return m
+        out.append(g())
+        n += 1
+    return out
+
+check_eq(in_while(), [0, 1, 2], "while")
+
+# 可変の変数はセルを共有する（以前から正しい形）
+fn shared_mut() -> list[int]:
+    mut out: list[int] = []
+    for i in range(3):
+        mut k = i * 10
+        fn add(let x: int) -> int:
+            return x + k
+        out.append(add(1))
+    return out
+
+check_eq(shared_mut(), [1, 11, 21], "mut capture")
+
+# 最上位のループ
+mut top: list[int] = []
+for i in range(3):
+    let k = i * 10
+    fn add(let x: int) -> int:
+        return x + k
+    top.append(add(1))
+check_eq(top, [1, 11, 21], "top level loop")
+
+# ── ループの中の多重定義は、その周の定義どうしでまとまる ──
+fn overloads_in_loop() -> list[str]:
+    mut out: list[str] = []
+    for i in range(2):
+        let j = i
+        fn show(let x: int) -> str:
+            return "int" + str(j)
+        fn show(let x: str) -> str:
+            return "str" + str(j)
+        out.append(show(1) + show("a"))
+    return out
+
+check_eq(overloads_in_loop(), ["int0str0", "int1str1"], "overloads defined in each round")
+
+# 間に文があってもまとまる
+fn overloads_apart(let i: int) -> str:
+    fn show(let x: int) -> str:
+        return "int" + str(i)
+    let y = 1
+    fn show(let x: str) -> str:
+        return "str" + str(i + y)
+    return show(1) + show("a")
+
+check_eq(overloads_apart(3), "int3str4", "overloads with a statement in between")
+
+# ── 並んだブロックの同名の関数は別の関数 ──
+fn sibling_blocks() -> str:
+    mut s = ""
+    if True:
+        fn g(let x: int) -> str:
+            return "A"
+        s += g(1)
+    if True:
+        fn g(let x: int) -> str:
+            return "B"
+        s += g(1)
+    return s
+
+check_eq(sibling_blocks(), "AB", "sibling blocks")
+
+# 入れ子のループ・`break` / `continue` を挟む周
+fn nested_loops() -> list[int]:
+    mut out: list[int] = []
+    for i in range(3):
+        let a = i
+        if a == 1:
+            continue
+        for j in range(3):
+            let b = j
+            if b == 2:
+                break
+            fn f() -> int:
+                return a * 10 + b
+            out.append(f())
+    return out
+
+check_eq(nested_loops(), [0, 1, 20, 21], "nested loops")
+
+# 自己再帰・組（続けて定義した関数）も周ごと
+fn group_in_loop() -> list[int]:
+    mut out: list[int] = []
+    for i in range(3):
+        let k = i
+        fn even(let n: int) -> int:
+            if n == 0:
+                return k
+            return odd(n - 1)
+        fn odd(let n: int) -> int:
+            return even(n - 1)
+        out.append(even(4))
+    return out
+
+check_eq(group_in_loop(), [0, 1, 2], "a group of functions in a loop")
+
+# 多くの周（以前は 1 回の定義の費用が周の数に比例し、5 万周で 30 秒かかった）
+fn many_rounds(let n: int) -> int:
+    mut total = 0
+    mut i = 0
+    while i < n:
+        let k = i
+        fn add(let x: int) -> int:
+            return x + k
+        total += add(1)
+        i += 1
+    return total
+
+check_eq(many_rounds(20000), 200010000, "many rounds")

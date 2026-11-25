@@ -170,6 +170,9 @@ struct Compiler {
     /// ブロックごとの「このブロックで見えるようになった名前」（抜けるときに `visible_locals` から外す）。
     /// 先頭はこの Chunk の本体そのもの（抜けない）。
     block_scopes: Vec<Vec<String>>,
+    /// ブロックごとの「このブロックで先に定義した入れ子の `fn` の名前」（`block_scopes` と同じ深さ）。多重定義にまとめるのは
+    /// 同じブロックで先に書いた同名の `fn` だけ（`ChunkFnDef::merge`・known_bugs.md #42）。
+    block_fns: Vec<HashSet<String>>,
     /// 文（`fn` / `gen` の定義）→（組のメンバーの名前・その中の位置）（`note_fn_groups`・name_scope_plan.md の 3-3）。
     fn_groups: HashMap<*const Stmt, (std::rc::Rc<[String]>, usize)>,
     /// 今コンパイルしている組の最初のメンバーの `fn_defs` の添字。
@@ -351,6 +354,7 @@ impl Compiler {
             block_locals: HashSet::new(),
             visible_locals: HashSet::new(),
             block_scopes: vec![Vec::new()],
+            block_fns: vec![HashSet::new()],
             fn_groups: HashMap::new(),
             group_start: None,
             statics: HashMap::new(),

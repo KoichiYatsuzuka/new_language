@@ -261,7 +261,9 @@ pub(super) fn make_fn(
         }
     }
     let slot = base + d.slot as usize;
-    let existing = std::mem::replace(&mut buf[slot], Value::None);
+    // 枠の値を多重定義の相手にするのは、同じブロックで先に書いた同名の `fn` だけ（known_bugs.md #42）。
+    let prev = std::mem::replace(&mut buf[slot], Value::None);
+    let existing = if d.merge { prev } else { Value::None };
     // 入れ子 `gen`（B13 段階 E）。捕捉の集め方はここまで完全に同じで、作る値だけが違う。
     if d.is_generator {
         buf[slot] = interp.make_nested_gen_value(
