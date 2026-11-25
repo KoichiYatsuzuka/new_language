@@ -289,7 +289,7 @@ impl Compiler {
         for t in targets {
             if t != "_" {
                 let fresh = self.alloc_temp()?;
-                self.slots.insert(t.clone(), fresh);
+                self.take_for_target(t, fresh);
                 shadow_saved.push(t.clone());
             }
         }
@@ -372,9 +372,7 @@ impl Compiler {
         // ループ変数を解放する（規則 2・B4）。`slots` から外すだけだと読みが黙って
         // `None` になるので released にも入れる。⚠ temp は LIFO なので逆順に返す。
         for t in shadow_saved.iter().rev() {
-            self.slots.remove(t);
-            self.released_for_targets.insert(t.clone());
-            self.free_temp();
+            self.release_for_target(t);
         }
         Some(())
     }

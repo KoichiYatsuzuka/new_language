@@ -88,11 +88,24 @@ pub(super) fn add_decl(
     slot_type: &mut Vec<Option<String>>,
     n: &mut u16,
 ) -> Option<()> {
-    if name != "_" && !slots.contains_key(name) {
-        slots.insert(name.to_string(), *n);
-        slot_mut.push(mutable);
-        slot_type.push(ty.cloned());
-        *n = n.checked_add(1)?;
+    if name == "_" {
+        return Some(());
+    }
+    match slots.get(name) {
+        // 同じ名前の 2 つ目の宣言（兄弟のブロックの `let a` と `mut a`）は同じ slot。どれかが `mut` なら可変とみなす
+        // （known_bugs.md #58）。⚠ 以前は先の宣言だけを見ていたので、`let a` の後の兄弟のブロックの `mut a` から
+        // `let b = a` が写さずに共有し、`a` を書き換えると `b` も変わった。
+        Some(&s) => {
+            if let Some(m) = slot_mut.get_mut(s as usize) {
+                *m |= mutable;
+            }
+        }
+        None => {
+            slots.insert(name.to_string(), *n);
+            slot_mut.push(mutable);
+            slot_type.push(ty.cloned());
+            *n = n.checked_add(1)?;
+        }
     }
     Some(())
 }
@@ -260,6 +273,8 @@ pub(super) fn collect_nested_decls(
                 // 同じフレームの制御フロー本体。⚠ `block:` 文の中の `let` も slot を持つ（#27-c）。
                 P::Control(b) => collect_nested_decls(b, slots, slot_mut, slot_type, n),
                 // ループ変数は可変（tree-walk は `Var::new(item, true)`）。型注釈なし。
+                // ⚠ 同じ名前の宣言の可変性には混ぜない（ループ変数は自分の temp に入り、この slot を使わない）。
+                P::ForTarget(t) if slots.contains_key(t) => Some(()),
                 P::ForTarget(t) => add_decl(t, None, true, slots, slot_mut, slot_type, n),
                 // `except E as e:` の別名は不変束縛（tree-walk は `Var::new(exc, false)`）。
                 P::ExceptAlias(a) => add_decl(a, None, false, slots, slot_mut, slot_type, n),
@@ -311,6 +326,7 @@ pub(super) fn collect_expr_decls(
             P::Plain(x) | P::Control(x) => collect_expr_decls(x, slots, slot_mut, slot_type, n),
             P::Body(b) => collect_nested_decls(b, slots, slot_mut, slot_type, n),
             // `for` ターゲットはこの式が宣言する名前（この walker 固有の判断）。
+            P::ForTarget(t) if slots.contains_key(t) => Some(()),
             P::ForTarget(t) => add_decl(t, None, true, slots, slot_mut, slot_type, n),
             // ⚠⚠ パターンへは**降りない**。降りるとパターン内のブロック式が slot を取り、
             // **採番がずれる**（#81 以前も見ていない。挙動不変を優先）。

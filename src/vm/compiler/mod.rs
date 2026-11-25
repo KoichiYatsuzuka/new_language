@@ -155,6 +155,10 @@ struct Compiler {
     /// どの束縛にも当たらない」という `Expr::Ident` アームの前提を、解放が破るため。
     /// ⚠⚠ ここに入った名前の読みは `Op::Fail` に落とし、最上位と**同じ `NameError`**にする。
     released_for_targets: HashSet<String>,
+    /// ループ変数に取った名前の、関数の枠の slot（`for` の後で同じ名前を宣言し直すときに戻す・known_bugs.md #57）。
+    for_frame_slots: HashMap<String, u16>,
+    /// ループの間だけ隠しているセル（ループ変数と同じ名前の、捕まえられた `mut`・known_bugs.md #57）。
+    hidden_cells: HashMap<String, u16>,
     /// **ブロックスコープで見え方を管理する名前**（この Chunk の本体が宣言する名前・name_scope_plan.md の R-1）。
     ///
     /// ⚠⚠ 枠は本体の宣言を入れ子のブロックまで**先に全部**集めて振る（`collect_nested_decls`）ので、
@@ -351,6 +355,8 @@ impl Compiler {
             temps_in_use: 0,
             toplevel_globals: HashMap::new(),
             released_for_targets: HashSet::new(),
+            for_frame_slots: HashMap::new(),
+            hidden_cells: HashMap::new(),
             block_locals: HashSet::new(),
             visible_locals: HashSet::new(),
             block_scopes: vec![Vec::new()],

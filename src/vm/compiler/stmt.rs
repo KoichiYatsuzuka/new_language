@@ -16,6 +16,7 @@ use super::*;
 impl Compiler {
     pub(super) fn compile_stmt(&mut self, stmt: &Stmt) -> Option<()> {
         self.mark_stmt_start(stmt);
+        self.reclaim_for_targets(stmt);
         // 文の入口はオペランドスタックが平衡（#34）。この文の**最初の**式にだけ深さを伝える。
         // `compile_expr` が `take()` するので 2 つ目以降の式は `None`（＝保守的に bail）になる。
         self.pending = self.stmt_base;
@@ -149,6 +150,9 @@ impl Compiler {
                     self.emit(Op::Pop);
                 } else if let Some(ni) = self.toplevel_decl_name(name) {
                     self.emit(Op::DeclareGlobal(ni, DeclKind::Const));
+                } else if let Some(&i) = self.cells.get(name) {
+                    // 同じ名前の `mut` が捕まえられてセルになった（known_bugs.md #58）
+                    self.emit(Op::StoreCell(i));
                 } else {
                     let slot = self.slot_of(name)?;
                     self.emit(Op::StoreLocal(slot)); // const は copy/freeze しない
@@ -503,7 +507,7 @@ impl Compiler {
         for t in targets {
             if t != "_" {
                 let fresh = self.alloc_temp()?;
-                self.slots.insert(t.clone(), fresh);
+                self.take_for_target(t, fresh);
                 shadow_saved.push(t.clone());
             }
         }
@@ -574,9 +578,7 @@ impl Compiler {
         //   `released_for_targets` にも登録して明示的に失敗させる。
         // ⚠ temp は LIFO なので、この解放は iter/sink より**後**（割当てと逆順）。
         for name in shadow_saved.into_iter().rev() {
-            self.slots.remove(&name);
-            self.released_for_targets.insert(name);
-            self.free_temp();
+            self.release_for_target(&name);
         }
         Some(())
     }
@@ -641,7 +643,13 @@ impl Compiler {
             self.compile_expr(e)?;
             self.emit(Op::Pop);
         } else {
-            let slot = self.slot_of(name)?;
+            // 同じ名前の `mut`（兄弟のブロックなど）が入れ子の `fn` に捕まえられると、名前はセルになる（known_bugs.md #58）。
+            // 束縛の規則（複製・フリーズ）は slot への格納で行い、できた値をセルへ移す。
+            let cell = self.cells.get(name).copied();
+            let slot = match cell {
+                Some(_) => self.alloc_temp()?,
+                None => self.slot_of(name)?,
+            };
             // ソースの種類で store op を選ぶ（exec_let のセマンティクスに一致）。
             //
             // ⚠ **`exec_let` は `Resolution` を見ない**。`Expr::Ident` なら何であれ
@@ -662,6 +670,8 @@ impl Compiler {
                     let _ = self.local_slot(nm, *s);
                     Some(self.slot_mut.get(*s as usize).copied().unwrap_or(false))
                 }
+                // 捕まえられた `mut` のローカル（セル）は可変。⚠ 以前は大域の名前として実行時に引き、無いので共有していた（#58）
+                Expr::Ident { name: nm, .. } if self.cells.contains_key(nm) => Some(true),
                 Expr::Ident { name: nm, .. } => self
                     .slots
                     .get(nm)
@@ -680,6 +690,11 @@ impl Compiler {
             self.compile_expr(e)?;
             self.emit_coerce_binding(type_ann, e);
             self.emit(store);
+            if let Some(i) = cell {
+                self.emit(Op::LoadLocal(slot));
+                self.emit(Op::StoreCell(i));
+                self.free_temp();
+            }
         }
         Some(())
     }
@@ -770,6 +785,51 @@ impl Compiler {
         });
         self.emit(Op::MakeFn(idx));
         Some(())
+    }
+
+    /// ループ変数 `name` を、本体の間だけ `fresh` に置く。関数の枠の slot は [`Self::reclaim_for_targets`] のために覚える。
+    pub(super) fn take_for_target(&mut self, name: &str, fresh: u16) {
+        if let Some(i) = self.cells.remove(name) {
+            self.hidden_cells.insert(name.to_string(), i);
+        }
+        if let Some(frame) = self.slots.insert(name.to_string(), fresh) {
+            self.for_frame_slots.entry(name.to_string()).or_insert(frame);
+        }
+    }
+
+    /// ループを抜けた後の [`Self::take_for_target`] の後始末。
+    pub(super) fn release_for_target(&mut self, name: &str) {
+        self.slots.remove(name);
+        match self.hidden_cells.remove(name) {
+            Some(i) => {
+                self.cells.insert(name.to_string(), i);
+            }
+            None => {
+                self.released_for_targets.insert(name.to_string());
+            }
+        }
+        self.free_temp();
+    }
+
+    /// `for` の後で、ループ変数と同じ名前を宣言する文（`for a in ..` の後の `let a = ..`）: 外した枠の slot を戻す（known_bugs.md
+    /// #57）。ブロックスコープなので、ループの後の同じ名前は新しい変数。⚠ 以前は外したままで、宣言の置き先が無く `VmForceError`
+    /// だった。
+    fn reclaim_for_targets(&mut self, stmt: &Stmt) {
+        if self.released_for_targets.is_empty() {
+            return;
+        }
+        let mut again: Vec<String> = Vec::new();
+        crate::decl_names::each_declared_name(stmt, &mut |name, _, _| {
+            if self.released_for_targets.contains(name) && !self.slots.contains_key(name) {
+                again.push(name.to_string());
+            }
+        });
+        for name in again {
+            if let Some(&frame) = self.for_frame_slots.get(&name) {
+                self.slots.insert(name.clone(), frame);
+                self.released_for_targets.remove(&name);
+            }
+        }
     }
 
     /// `let a, b = t`（#27-c。#62 で `compile_stmt` から切り出し）。
