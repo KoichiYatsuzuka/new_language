@@ -264,7 +264,7 @@ impl TypeChecker {
                     let list_ty = if elem_types.is_empty() {
                         InferredType::ListOf(Box::new(InferredType::Never))
                     } else {
-                        InferredType::ListOf(Box::new(Self::join_elem_types(elem_types)))
+                        InferredType::ListOf(Box::new(self.join_elem_types(elem_types)))
                     };
                     arg_data.push((Some("...".to_string()), list_ty));
                 }

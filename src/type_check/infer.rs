@@ -93,7 +93,7 @@ impl TypeChecker {
                     InferredType::ListOf(Box::new(InferredType::Never))
                 } else {
                     let types = self.seq_entry_elem_types(elems);
-                    InferredType::ListOf(Box::new(Self::join_elem_types(types)))
+                    InferredType::ListOf(Box::new(self.join_elem_types(types)))
                 }
             }
             Expr::Set(elems) => {
@@ -101,7 +101,7 @@ impl TypeChecker {
                     InferredType::SetOf(Box::new(InferredType::Never))
                 } else {
                     let types = self.seq_entry_elem_types(elems);
-                    InferredType::SetOf(Box::new(Self::join_elem_types(types)))
+                    InferredType::SetOf(Box::new(self.join_elem_types(types)))
                 }
             }
             Expr::Tuple(exprs) => {
@@ -260,7 +260,11 @@ impl TypeChecker {
                 let lt = self.infer(left);
                 let rt = self.infer(right);
                 self.check_binop(op, &lt, &rt, span.clone());
-                let result = Self::infer_binop_result(op, &lt, &rt);
+                // 違う型に見えるときは、クラスの名前を修飾名にそろえてから比べる（known_bugs.md #61）
+                let result = match lt == rt {
+                    true => Self::infer_binop_result(op, &lt, &rt),
+                    false => Self::infer_binop_result(op, &self.canon_type(&lt), &self.canon_type(&rt)),
+                };
                 // ── AST 型解決層（#16）── 二項演算の**結果型**を焼く。
                 self.annotations.set_resolved(*node_id, result.clone());
                 // 両オペランドが同一プリミティブ（int/int・float/float）なら**オペランド種別**も焼く
@@ -350,8 +354,8 @@ impl TypeChecker {
                         }
                     }
                     InferredType::DictOf(
-                        Box::new(Self::join_elem_types(key_types)),
-                        Box::new(Self::join_elem_types(val_types)),
+                        Box::new(self.join_elem_types(key_types)),
+                        Box::new(self.join_elem_types(val_types)),
                     )
                 }
             }
@@ -579,7 +583,7 @@ impl TypeChecker {
                 });
                 // 内包表記の型は要素の式の型から（known_bugs.md の #15・`Expr::ForExpr` の `comprehension`）
                 if *comprehension && !yields.is_empty() {
-                    return InferredType::ListOf(Box::new(Self::join_elem_types(yields)));
+                    return InferredType::ListOf(Box::new(self.join_elem_types(yields)));
                 }
                 Self::ann_or_unresolved(return_type)
             }
