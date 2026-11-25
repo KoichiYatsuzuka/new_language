@@ -97,48 +97,84 @@ impl<'a> GenCtx<'a> {
     /// 式の実行時の値が必ず `int` / `float` と言える出どころなら、その型区分（モジュールの doc）。
     pub(super) fn sound_num(&self, e: &Expr) -> Option<Ty> {
         match e {
-            // 要素の型を持つコンテナの添字。CPython の物（`py_list` など）は読むたびに照合・変換する決まりなので対象外
-            Expr::Subscript { object, node_id, .. } => {
+            Expr::Subscript { .. } | Expr::Call { .. } => {
                 let t = num_ty(self.static_type(e)?)?;
-                if self.annotations.py_read(*node_id).is_some() {
-                    return None;
-                }
-                let ok = match self.static_type(object)? {
-                    InferredType::ListOf(_)
-                    | InferredType::FixedListOf(_)
-                    | InferredType::ListLikeOf(_)
-                    | InferredType::DictOf(..)
-                    | InferredType::Tuple(_)
-                    | InferredType::Bytes => true,
-                    InferredType::NamedInstance(n) => self.annotations.is_arrow_class(n),
-                    _ => false,
-                };
-                ok.then_some(t)
-            }
-            Expr::Call { func, args, .. } => {
-                let t = num_ty(self.static_type(e)?)?;
-                let ok = match func.as_ref() {
-                    // 組み込みの型の呼び出し（同名の束縛が無いとき）
-                    f if matches!(ident_name(f), Some("int" | "float")) => {
-                        let name = ident_name(f).unwrap_or_default();
-                        self.plain_builtin(f, name) && args.len() == 1
-                    }
-                    // 関数の値（`function[..]->float` の変数・仮引数）と、このモジュールの関数（既定値つきなど直接呼べない呼び出し）
-                    f @ Expr::Ident { name, .. } => {
-                        let is_fn_value = matches!(self.static_type(f), Some(InferredType::Function { .. }));
-                        is_fn_value && (self.locals.contains_key(name) || self.fn_sigs.contains_key(name))
-                    }
-                    // Arrow のクラス・trait のメソッド、組み込みのコンテナ・文字列のメソッド（外部言語の受け手は対象外）
-                    Expr::Attr { object, .. } => match self.static_type(object) {
-                        Some(InferredType::NamedInstance(n)) => self.annotations.is_arrow_class(n),
-                        Some(InferredType::ListOf(_) | InferredType::DictOf(..) | InferredType::Str) => true,
-                        _ => false,
-                    },
-                    _ => false,
-                };
-                ok.then_some(t)
+                self.sound_source(e).then_some(t)
             }
             e => self.sound_locals.get(ident_name(e)?).copied(),
+        }
+    }
+
+    /// 式（添字・呼び出し）の実行時の値が、静的な型どおりと言える出どころか。
+    fn sound_source(&self, e: &Expr) -> bool {
+        match e {
+            // 要素の型を持つコンテナの添字。CPython の物（`py_list` など）は読むたびに照合・変換する決まりなので対象外
+            Expr::Subscript { object, node_id, .. } => {
+                if self.annotations.py_read(*node_id).is_some() {
+                    return false;
+                }
+                match self.static_type(object) {
+                    Some(
+                        InferredType::ListOf(_)
+                        | InferredType::FixedListOf(_)
+                        | InferredType::ListLikeOf(_)
+                        | InferredType::DictOf(..)
+                        | InferredType::Tuple(_)
+                        | InferredType::Str
+                        | InferredType::Bytes,
+                    ) => true,
+                    Some(InferredType::NamedInstance(n)) => self.annotations.is_arrow_class(n),
+                    _ => false,
+                }
+            }
+            Expr::Call { func, args, .. } => match func.as_ref() {
+                // 組み込みの型・関数の呼び出し（同名の束縛が無いとき）
+                f if matches!(ident_name(f), Some("int" | "float" | "str" | "repr" | "chr")) => {
+                    let name = ident_name(f).unwrap_or_default();
+                    self.plain_builtin(f, name) && args.len() == 1
+                }
+                // 関数の値（`function[..]->float` の変数・仮引数）と、このモジュールの関数
+                f @ Expr::Ident { name, .. } => {
+                    let is_fn_value = matches!(self.static_type(f), Some(InferredType::Function { .. }));
+                    is_fn_value && (self.locals.contains_key(name) || self.fn_sigs.contains_key(name))
+                }
+                // Arrow のクラス・trait のメソッド、組み込みのコンテナ・文字列のメソッド（外部言語の受け手は対象外）
+                Expr::Attr { object, .. } => self.builtin_receiver(object) || self.arrow_receiver(object),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// 受け手が組み込みのコンテナ・文字列か（メソッドはインタープリタが実行し、結果を新しい欄に積んで返す）。
+    pub(super) fn builtin_receiver(&self, object: &Expr) -> bool {
+        matches!(
+            self.static_type(object),
+            Some(InferredType::ListOf(_) | InferredType::DictOf(..) | InferredType::SetOf(_) | InferredType::Str | InferredType::Bytes)
+        )
+    }
+
+    /// 受け手が Arrow のクラス・trait のインスタンスか。
+    fn arrow_receiver(&self, object: &Expr) -> bool {
+        match self.static_type(object) {
+            Some(InferredType::NamedInstance(n)) => self.annotations.is_arrow_class(n),
+            _ => ident_name(object) == Some("self") && self.current_class.is_some(),
+        }
+    }
+
+    /// 式の値が必ず複製もフリーズも要らない値（文字列・真偽値・`None`・バイト列・数）か（speed_plan.md 2-1）。束縛の
+    /// コールバック（`CB_BIND_VALUE`: 写しても同じ値・フリーズは何もしない）を呼ばずに、ハンドルをそのまま持ってよい。
+    pub(super) fn sound_plain(&self, e: &Expr) -> bool {
+        let is_plain = |t: &InferredType| {
+            matches!(t, InferredType::Str | InferredType::Bool | InferredType::Bytes | InferredType::None | InferredType::Int | InferredType::Float)
+        };
+        match e {
+            Expr::Str(_) | Expr::Bool(_) | Expr::None | Expr::Int(_) | Expr::Float(_) => true,
+            // 連結・繰り返し・書式。結果が `str` の演算は、組み込みか、`str` を返すと宣言した演算子のメソッド
+            Expr::BinOp { .. } => matches!(self.static_type(e), Some(InferredType::Str)),
+            Expr::Subscript { .. } | Expr::Call { .. } => self.static_type(e).is_some_and(is_plain) && self.sound_source(e),
+            Expr::Attr { object, .. } => self.static_type(e).is_some_and(is_plain) && self.arrow_receiver(object),
+            e => ident_name(e).is_some_and(|n| self.locals.contains_key(n)) && matches!(self.static_type(e), Some(InferredType::Str)),
         }
     }
 

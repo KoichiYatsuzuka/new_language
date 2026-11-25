@@ -788,6 +788,9 @@ struct GenCtx<'a> {
     /// 今の関数でハンドルを書き込んだローカル変数の場所（`%_al_*`・`loop_yield` の溜め先）を書いた順に記録する（9-1）。
     /// ループの本体の間に増えた分が、周の終わりに巻き戻すときに残す値（ほかのハンドルは周の中でしか使わない）。
     handle_store_log: Vec<String>,
+    /// 今の関数で宣言したローカル変数（`let` / `mut` / `const`・`for` の変数・`loop_yield` の溜め先）の場所を、宣言した順に
+    /// 記録する（speed_plan.md 2-1）。ループの本体の間に増えた分は、周の終わりに残さない（[`Self::gen_loop_body`]）。
+    declared_log: Vec<String>,
     /// ハンドルを作りうる（アリーナへ値を積みうる）モジュールの関数（native_object_access_plan.md 9-2）。`float` を返す
     /// 直接呼び出し・`_fast` は、呼ばれる側がここにあれば前後で巻き戻す（無ければ数値だけの関数で、何もしない）。
     /// `generate_llvm_module` が不動点で決めて渡す。

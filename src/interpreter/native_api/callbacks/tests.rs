@@ -286,6 +286,58 @@ fn expect_ret_unboxes_only_the_declared_type() {
     assert_eq!(take_error().as_deref(), Some("ValueError: raised inside the method"));
 }
 
+/// 作りたての値の束縛（field 56 の `FRESH_BIT`）は、値がいちばん上の欄にあればその場で行う（speed_plan.md 2-1）: 同じ欄の
+/// ハンドルを返し、欄は増えない。共有していない値は写さない。いちばん上でなければ今までどおり新しい欄に積む。
+#[test]
+fn binding_a_fresh_value_reuses_the_top_slot() {
+    let mut interp = crate::interpreter::Interpreter::new();
+    with_state(|s| s.borrow_mut().interp_ptr = &mut interp);
+    let fresh = crate::interpreter::BindCopy::FRESH_BIT;
+    let deep = crate::interpreter::BindCopy::DeepCopy as i32;
+    let arena_len = || with_state(|s| s.borrow().arena.len());
+    let ptr_of = |h: i64| match clone_value_at(h) {
+        Value::List(l) => Rc::as_ptr(&l) as usize,
+        _ => panic!("a list"),
+    };
+
+    // いちばん上・共有なし: 同じ欄・同じ物
+    let h = push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Int(1)]))));
+    let (len, p) = (arena_len(), ptr_of(h));
+    assert_eq!(ar_bind_value(deep | fresh, h), h);
+    assert_eq!((arena_len(), ptr_of(h)), (len, p));
+
+    // いちばん上だが、ほかの物も持っている値: 写す（同じ欄に、別の物）
+    let shared = Rc::new(RefCell::new(vec![Value::Int(2)]));
+    let h = push_handle(Value::List(shared.clone()));
+    let len = arena_len();
+    assert_eq!(ar_bind_value(deep | fresh, h), h);
+    assert_eq!(arena_len(), len);
+    assert_ne!(ptr_of(h), Rc::as_ptr(&shared) as usize);
+
+    // いちばん上でない: 新しい欄（元の欄は触らない）
+    let h = push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Int(3)]))));
+    let _above = push_handle(Value::str("above"));
+    let (len, p) = (arena_len(), ptr_of(h));
+    let bound = ar_bind_value(deep | fresh, h);
+    assert_ne!(bound, h);
+    assert_eq!(arena_len(), len + 1);
+    assert_eq!(ptr_of(h), p);
+
+    // 作りたての印が無ければ必ず写す
+    let h = push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Int(4)]))));
+    let bound = ar_bind_value(deep, h);
+    assert_ne!(ptr_of(bound), ptr_of(h));
+
+    // 先に積まれた誤りがあれば何もしない（欄も取り出さない）
+    let h = push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Int(5)]))));
+    let len = arena_len();
+    set_native_error("ValueError: earlier".to_string());
+    assert_eq!(ar_bind_value(deep | fresh, h), TL_NONE);
+    assert_eq!(arena_len(), len);
+    assert!(take_error().is_some());
+    with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
+}
+
 /// 箱に入った数を取り出すコールバック（field 90〜92・speed_plan.md 2-10）: 種類どおりの値だけを取り出し、違う型は黙って
 /// 変換せずに TypeError。値はアリーナに積まない。
 #[test]

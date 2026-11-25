@@ -455,9 +455,15 @@ impl<'a> GenCtx<'a> {
         };
         let cell = self.ic_cell();
         self.emit_fresh_mask(&handles);
-        self.call_cb(CB_CALL_METHOD_IC, &[
+        let r = self.call_cb(CB_CALL_METHOD_IC, &[
             cell, format!("i64 {oh}"), method_ptr, format!("i32 {method_len}"),
             args_arr, format!("i32 {n}"), format!("i32 {mask}"), info_ptr, format!("i32 {info_len}"),
-        ])
+        ]);
+        // 組み込みの値のメソッドはインタープリタが実行し、結果を必ず新しい欄に積む（コンパイル済みの関数が引数のハンドルを
+        // そのまま返すことは無い）ので、束縛で共有していなければ複製しない（2-1・12-1）
+        if self.builtin_receiver(object) {
+            self.fresh_regs.insert(r.clone());
+        }
+        r
     }
 }

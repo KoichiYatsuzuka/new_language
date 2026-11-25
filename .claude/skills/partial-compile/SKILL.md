@@ -576,6 +576,16 @@ no call (setting the target's init bit). Miss → fill the empty nested IC cells
 value → `emit_field_assign`) inside a fallback region. The fetch callbacks run no user code, so fetching before the
 value is not observable. (`emit_nested_field_assign`, 8-7, still covers values that read no field.)
 
+### Bindings in Loops (speed_plan.md 2-1)
+
+- `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /
+  `bytes` / numbers from a proven source).
+- Variables declared inside the loop body (`declared_log`) are not kept at the latch: block scope makes them unreadable until
+  they are declared again, and invisible after the loop. Only outer variables the body wrote are compacted.
+- `ar_bind_value` with `FRESH_BIT` takes the value out of the top arena slot and puts the bound value back into it.
+- Results of built-in functions and of methods of built-in receivers count as fresh (`fresh_regs`): the callback always pushes
+  them into a new slot, and a value that something else also holds is still copied (`is_unshared`).
+
 ### Loop Rewinds (native_object_access_plan.md 9-1 / copy_alloc_speed_plan.md 7-15)
 
 A loop whose body can push to the arena (`push_sites` grew) takes a save point just before the loop (inserted at

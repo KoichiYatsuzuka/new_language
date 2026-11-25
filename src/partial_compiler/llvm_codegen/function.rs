@@ -26,6 +26,7 @@ impl<'a> GenCtx<'a> {
         self.known_num.clear();
         self.sound_locals.clear();
         self.handle_store_log.clear();
+        self.declared_log.clear();
         self.ip_vars.clear();
         self.ap_vars.clear();
         self.block_stack.clear();
@@ -296,6 +297,7 @@ impl<'a> GenCtx<'a> {
         self.known_num.clear();
         self.sound_locals.clear();
         self.handle_store_log.clear();
+        self.declared_log.clear();
         self.ip_vars.clear();
         self.ap_vars.clear();
         self.block_stack.clear();
@@ -450,6 +452,7 @@ impl<'a> GenCtx<'a> {
         self.known_num.clear();
         self.sound_locals.clear();
         self.handle_store_log.clear();
+        self.declared_log.clear();
         self.ip_vars.clear();
         self.ap_vars.clear();
         self.block_stack.clear();
@@ -572,6 +575,7 @@ impl<'a> GenCtx<'a> {
         self.known_num.clear();
         self.sound_locals.clear();
         self.handle_store_log.clear();
+        self.declared_log.clear();
         self.ip_vars.clear();
         self.ap_vars.clear();
         self.block_stack.clear();
@@ -639,6 +643,7 @@ impl<'a> GenCtx<'a> {
         self.known_num.clear();
         self.sound_locals.clear();
         self.handle_store_log.clear();
+        self.declared_log.clear();
         self.ip_vars.clear();
         self.ap_vars.clear();
         self.block_stack.clear();

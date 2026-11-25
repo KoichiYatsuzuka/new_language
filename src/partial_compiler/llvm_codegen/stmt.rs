@@ -1152,6 +1152,7 @@ impl<'a> GenCtx<'a> {
         let latch = self.fresh_blk();
         let pushes_before = self.push_sites;
         let log_before = self.handle_store_log.len();
+        let declared_before = self.declared_log.len();
         // 見出しが巻き戻しを受け持てるループ（7-15）。本体の入れ子のループに渡さないよう、本体を出す前に取り出す
         let fuse = self.loop_fuse_slot.take();
         self.loop_stack.push((latch.clone(), exit.to_string()));
@@ -1163,8 +1164,12 @@ impl<'a> GenCtx<'a> {
         // typed 変種はコールバックを使えない（積む箇所も無いので巻き戻しは要らない）
         if let (true, Some(pos), false) = (self.push_sites > pushes_before, pre_pos, self.typed_mode) {
             let mut live: Vec<String> = Vec::new();
+            // 本体の中で宣言した変数は残さない（2-1）。ブロックスコープなので、次の周は宣言し直すまで読めず、ループの後からも
+            // 見えない（読む形は静的な誤り）。同じ場所を前に使った別の変数（名前が同じ・見えなくなった宣言）も、もう読めない。
+            // ⚠ 以前は残していたので、ループの中の `let s = ..` が毎周、写して積み直された。
+            let dead = &self.declared_log[declared_before..];
             for p in &self.handle_store_log[log_before..] {
-                if !live.contains(p) {
+                if !live.contains(p) && !dead.contains(p) {
                     live.push(p.clone());
                 }
             }

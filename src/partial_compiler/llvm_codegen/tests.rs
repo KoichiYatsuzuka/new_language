@@ -527,6 +527,77 @@ fn doubled(let xs: list[str]) -> list[str]:
     assert!(total.contains(&field(super::CB_ARENA_COMPACT)) && total.contains("(i64 0, i64 %"), "{total}");
 }
 
+/// ループの本体で宣言した変数は周の終わりに残さず（`CB_COMPACT_MANY` の残す値が 0）、文字列などの束縛は
+/// `CB_BIND_VALUE` を呼ばない（speed_plan.md 2-1）。ループの外で宣言した変数に本体が書いたハンドルは今までどおり残す。
+/// 複製の要る値（リスト・インスタンス・出どころの分からない値）の束縛は今までどおり。
+#[test]
+fn variables_declared_in_a_loop_body_are_not_kept_at_the_latch() {
+    let src = "\
+class B:
+    mut xs: list[int]
+    mut tag: str
+
+fn texts(let n: int) -> int:
+    mut k = 0
+    mut i = 0
+    while i < n:
+        let s = str(i)
+        mut t = s + \"!\"
+        t += s
+        k += len(t)
+        i += 1
+    return k
+
+fn carried(let n: int) -> str:
+    mut prev = \"\"
+    mut i = 0
+    while i < n:
+        let cur = prev + str(i)
+        prev = cur
+        i += 1
+    return prev
+
+fn copied(let n: int, mut b: B) -> int:
+    mut k = 0
+    mut i = 0
+    while i < n:
+        let xs = b.xs
+        let tag = b.tag
+        k += len(xs) + len(tag)
+        i += 1
+    return k
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let uses = |body: &str, n: usize| {
+        body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
+    };
+    // 残す値の数は `CB_COMPACT_MANY` の 2 つ目の引数
+    let kept = |body: &str| -> Vec<String> {
+        body.lines()
+            .filter(|l| l.contains("call void (ptr, i32, i64, ptr)"))
+            .map(|l| l.split("i32 ").nth(1).and_then(|r| r.split(',').next()).unwrap_or("?").to_string())
+            .collect()
+    };
+    let texts = body_of("texts");
+    assert_eq!(uses(&texts, super::CB_BIND_VALUE), 0, "{texts}");
+    assert_eq!(kept(&texts), ["0"], "{texts}");
+    let carried = body_of("carried");
+    assert_eq!(uses(&carried, super::CB_BIND_VALUE), 0, "{carried}");
+    assert_eq!(kept(&carried), ["1"], "only `prev`:\n{carried}");
+    // `b.xs` は写す（`let` はフリーズする）。`b.tag` は写さない
+    let copied = body_of("copied");
+    assert_eq!(uses(&copied, super::CB_BIND_VALUE), 1, "{copied}");
+    assert_eq!(kept(&copied), ["0"], "{copied}");
+}
+
 /// 静的な型が `int` / `float` と分かる値は、箱に入れずに計算する（speed_plan.md 2-10）: 添字は `CB_SUBSCRIPT_NUM`、
 /// `list[float]` の `for` は数の並び、`if` / `match` 式と `min` / `max` の結果は数のまま。汎用の演算（`CB_BINOP`）も箱詰め
 /// （`CB_MAKE_FLOAT`）も、周ごとの巻き戻し（`CB_COMPACT_MANY`）も出ない。

@@ -49,6 +49,7 @@ impl<'a> GenCtx<'a> {
             binding_mut:           HashMap::new(),
             fresh_regs:            HashSet::new(),
             known_num:             HashMap::new(),
+            declared_log:          Vec::new(),
             sound_locals:          HashMap::new(),
             flat_list_params:      HashMap::new(),
             fn_param_trampolines:  HashMap::new(),
@@ -383,7 +384,8 @@ impl<'a> GenCtx<'a> {
     pub(super) fn bind_decl(&mut self, h: &str, vt: Ty, is_mut: bool, expr: &Expr) -> String {
         use crate::interpreter::BindCopy;
         use crate::vm::compiler::LetBind;
-        if vt != Ty::Handle {
+        // 数・文字列などは写しても同じ値で、フリーズも何もしない（2-1）
+        if vt != Ty::Handle || self.sound_plain(expr) {
             return h.to_string();
         }
         let mode = if is_mut {
@@ -679,6 +681,13 @@ impl<'a> GenCtx<'a> {
     pub(super) fn alloca_var(&mut self, name: &str, ty: Ty) -> String {
         // 宣言し直した名前は、前の宣言の「必ず数」を引き継がない（`for` の変数は宣言の後で入れる・2-10）
         self.sound_locals.remove(name);
+        let reg = self.alloca_var_slot(name, ty);
+        // ループの本体で宣言した変数は、周の終わりに残さない（2-1・`gen_loop_body`）
+        self.declared_log.push(reg.clone());
+        reg
+    }
+
+    fn alloca_var_slot(&mut self, name: &str, ty: Ty) -> String {
         // ⚠⚠ 同じ名前をもう一度宣言する（2 つ目の `for i in ..`・兄弟のブロックの `let x`）: 型が同じなら同じ場所を
         //   使う（VM も関数ごとに名前 1 つの slot・`collect_nested_decls`）。型が違えば別の名前で取る。
         //   以前は毎回 `%_al_{name}` を出していたので、LLVM が同じ名前の定義を 2 つ持てず clang が落ち、
@@ -1479,7 +1488,7 @@ impl<'a> GenCtx<'a> {
             let r = self.fresh_reg();
             self.ec(&format!("{r} = call {fn_ty} {fn_}({args_str})"));
             // 結果を必ず新しい欄に積むコールバック（`push_handle` で返す・12-1）
-            if matches!(field, CB_CONSTRUCT_IC | CB_CONSTRUCT | CB_BINOP | CB_MAKE_LIST | CB_MAKE_TUPLE | CB_MAKE_DICT) {
+            if matches!(field, CB_CONSTRUCT_IC | CB_CONSTRUCT | CB_BINOP | CB_MAKE_LIST | CB_MAKE_TUPLE | CB_MAKE_DICT | CB_CALL_BUILTIN) {
                 self.fresh_regs.insert(r.clone());
             }
             r

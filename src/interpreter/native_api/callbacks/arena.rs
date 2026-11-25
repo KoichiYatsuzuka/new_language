@@ -89,13 +89,20 @@ pub(super) extern "C" fn ar_copy_arg(h: i64) -> i64 {
 /// ⚠ 付いていないときは必ず複製する: ローカル変数のハンドルは番号で同じ欄を指し、参照を数えないので、
 ///   `if` 式などが変数の欄をそのまま返すと共有を見抜けない。
 pub(super) extern "C" fn ar_bind_value(mode: i32, h: i64) -> i64 {
-    let (has_err, val, interp_ptr) = with_state(|s| {
-        let st = s.borrow();
-        (st.error.is_some(), st.clone_value(h), st.interp_ptr)
+    let fresh_bit = crate::interpreter::BindCopy::FRESH_BIT;
+    let fresh = mode & fresh_bit != 0;
+    let (has_err, val, interp_ptr, held) = with_state(|s| {
+        let mut st = s.borrow_mut();
+        let has_err = st.error.is_some();
+        // 作りたての値がいちばん上の欄にあれば、写さずに取り出す（この欄を指すハンドルは `h` だけで、束縛した値を積み直した
+        // 同じ欄のハンドルを返す・speed_plan.md 2-1）。持ち主はこの値だけになる（数えない参照は 0）
+        if fresh && !has_err && h >= INT_CACHE_BASE as i64 && h as usize + 1 == st.arena.len() {
+            let v = st.arena.pop().unwrap_or(Value::None);
+            return (false, v, st.interp_ptr, Some(0));
+        }
+        (has_err, st.clone_value(h), st.interp_ptr, fresh.then_some(1))
     });
     if has_err { return TL_NONE; }
-    let fresh_bit = crate::interpreter::BindCopy::FRESH_BIT;
-    let held = (mode & fresh_bit != 0).then_some(1);
     let mode = mode & !fresh_bit;
     let Some(mode) = crate::interpreter::BindCopy::from_code(mode) else {
         with_state(|s| s.borrow_mut().error = Some(format!("NativeError: unknown binding mode {mode}")));

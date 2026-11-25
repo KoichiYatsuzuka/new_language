@@ -1,0 +1,230 @@
+# native_loop_bind_module.ar — gate/ffi/native_loop_bind.ar のコンパイル済みモジュール（speed_plan.md 2-1）
+# ループの中の束縛と、周の終わりに残す値。
+
+class Box:
+    mut n: int
+    mut tag: str
+
+class Hooked:
+    mut n: int
+    mut frozen: int
+
+    fn __freeze__(mut self) -> None:
+        mut i = 0
+        mut acc: list[str] = []
+        while i < 5:
+            let s = "x" + str(i)
+            acc.append(s)
+            i += 1
+        self.frozen += len(acc)
+
+# ── 本体で宣言した変数は次の周に残らない・外の変数は残る ──
+fn strings(let n: int) -> list[str]:
+    mut out: list[str] = []
+    mut final = "none"
+    mut longest = ""
+    mut i = 0
+    while i < n:
+        let s = "item" + str(i)
+        let t = s
+        mut u = s + "!"
+        u += "?"
+        if len(u) > len(longest):
+            longest = u
+        final = t
+        out.append(u)
+        i += 1
+    out.append(final)
+    out.append(longest)
+    return out
+
+fn with_break(let n: int) -> str:
+    mut kept = ""
+    mut i = 0
+    while True:
+        let s = "v" + str(i)
+        kept = s
+        if i == n:
+            break
+        i += 1
+        if i % 2 == 0:
+            continue
+        kept = s + "odd"
+    return kept + ":" + str(i)
+
+fn nested(let n: int) -> str:
+    mut acc = ""
+    mut i = 0
+    while i < n:
+        let a = "a" + str(i)
+        mut line = a
+        mut j = 0
+        while j < n:
+            let b = a + "b" + str(j)
+            line += b
+            j += 1
+        for c in ["x", "y"]:
+            let d = c + a
+            line = line + d
+        acc += line + ";"
+        i += 1
+    return acc
+
+# 前の周の値を外の変数で次の周へ運ぶ
+fn carry(let n: int) -> str:
+    mut prev = "start"
+    mut i = 0
+    while i < n:
+        let cur = prev + "-" + str(i)
+        prev = cur
+        i += 1
+    return prev
+
+fn carry_list(let n: int) -> list[list[int]]:
+    mut prev: list[int] = [0]
+    mut all: list[list[int]] = []
+    mut i = 0
+    while i < n:
+        let cur = [i, len(prev)]
+        all.append(cur)
+        prev = [i, i + 1, len(cur)]
+        i += 1
+    all.append(prev)
+    return all
+
+# 同じ名前を並んだブロックで別の型に使う
+fn siblings(let n: int) -> str:
+    mut out = ""
+    mut i = 0
+    while i < n:
+        if i % 2 == 0:
+            let v = "s" + str(i)
+            out += v
+        else:
+            let v = [i, i + 1]
+            out += str(len(v) + v[1])
+        i += 1
+    return out
+
+# ── 束縛の複製は今までどおり ──
+fn copies(mut xs: list[int], mut b: Box) -> list[str]:
+    mut out: list[str] = []
+    mut k = 0
+    while k < 2:
+        let ys = xs
+        mut zs = xs
+        let lit = [xs, xs]
+        let c = b
+        zs.append(100)
+        xs.append(k)
+        b.n += 1
+        out.append(str(ys) + str(zs) + str(lit) + str(c.n))
+        k += 1
+    out.append(str(xs))
+    return out
+
+# 組み込みのメソッド・関数の結果。共有している値は写す
+fn method_results(mut pool: list[list[int]], mut held: list[list[int]]) -> list[str]:
+    mut out: list[str] = []
+    let p = pool.pop()
+    mut q = pool.pop()
+    q.append(7)
+    held[0].append(5)
+    out.append(str(p))
+    out.append(str(q))
+    let parts = "a-b-c".split("-")
+    mut more = "d e".split(" ")
+    more.append("f")
+    out.append(str(parts) + str(more))
+    return out
+
+fn builtin_results(mut a: list[int], mut b: list[int]) -> list[str]:
+    let m = max(a, b)
+    mut w = min(a, b)
+    let s = sorted(b)
+    a.append(8)
+    b.append(9)
+    w.append(1)
+    return [str(m), str(w), str(s), str(a), str(b)]
+
+fn elements(mut bs: list[Box]) -> list[str]:
+    mut out: list[str] = []
+    mut i = 0
+    while i < len(bs):
+        let b = bs[i]
+        mut m = bs[i]
+        m.n = 50
+        bs[i].n += 1
+        out.append(str(b.n) + "," + str(m.n) + "," + str(bs[i].n) + b.tag)
+        i += 1
+    return out
+
+fn hooked() -> list[int]:
+    mut out: list[int] = []
+    mut i = 0
+    while i < 3:
+        let h = Hooked(i, 0)
+        out.append(h.n * 100 + h.frozen)
+        i += 1
+    return out
+
+fn makes(let n: int) -> int:
+    mut total = 0
+    mut i = 0
+    while i < n:
+        let b = Box(i, "t" + str(i))
+        mut c = Box(i, "u")
+        c.n += b.n
+        let xs = [b, c]
+        total += xs[1].n + len(xs[0].tag)
+        i += 1
+    return total
+
+# 文字列の変数の置き換え（添字・属性・引数・条件）
+fn text(let s: str, mut b: Box) -> str:
+    mut out = ""
+    mut i = 0
+    while i < len(s):
+        let c = s[i]
+        let t = b.tag
+        let u = c.upper() + t
+        b.tag = u
+        let e = c == "b"
+        if e:
+            out += "<" + u + ">"
+        else:
+            out += c
+        i += 1
+    return out + b.tag
+
+fn comp_in_loop(let n: int) -> int:
+    mut total = 0
+    mut i = 0
+    while i < n:
+        let ys = [j * i for j in range(4)]
+        let zs = [str(y) for y in ys]
+        total += ys[3] + len(zs[3])
+        i += 1
+    return total
+
+class Holder:
+    mut items: list[int]
+    mut box: Box
+    mut name: str
+
+# フィールドの束縛: 文字列はそのまま、リスト・インスタンスは写す
+fn fields(mut h: Holder) -> list[str]:
+    mut out: list[str] = []
+    mut i = 0
+    while i < 2:
+        let xs = h.items
+        mut ys = h.items
+        let b = h.box
+        let name = h.name
+        ys.append(70)
+        h.items.append(i)
+        h.box.n += 10
+        h.name += "+"
+        out.append(str(xs) + str(ys) + str(b.n) + name)
+        i += 1
+    return out

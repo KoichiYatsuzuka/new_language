@@ -388,6 +388,7 @@ impl<'a> GenCtx<'a> {
                 let list_al = if has_yield {
                     let la = format!("%_for_list{}", self.blk);
                     self.blk += 1;
+                    self.declared_log.push(la.clone());
                     self.alloca_buf.push_str(&format!("  {la} = alloca i64, align 8\n"));
                     let empty = self.call_cb(CB_MAKE_LIST, &["ptr null".to_string(), "i32 0".to_string()]);
                     self.ec(&format!("store i64 {empty}, ptr {la}"));
@@ -421,6 +422,7 @@ impl<'a> GenCtx<'a> {
                 let list_al = if has_yield {
                     let la = format!("%_whl_list{}", self.blk);
                     self.blk += 1;
+                    self.declared_log.push(la.clone());
                     self.alloca_buf.push_str(&format!("  {la} = alloca i64, align 8\n"));
                     let empty = self.call_cb(CB_MAKE_LIST, &["ptr null".to_string(), "i32 0".to_string()]);
                     self.ec(&format!("store i64 {empty}, ptr {la}"));
