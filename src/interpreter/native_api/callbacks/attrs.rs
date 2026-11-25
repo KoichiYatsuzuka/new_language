@@ -1,7 +1,7 @@
 // native_api/callbacks/attrs.rs — 属性・添字・グローバルの読み書きのコールバック。
 
 use super::*;
-use crate::interpreter::ops::item_fast::{char_at, contains_fast, item_fast};
+use crate::interpreter::ops::item_fast::{char_at, contains_fast, item_fast, num_item_ptr, replace_item_fast};
 use crate::interpreter::KeyRef;
 
 pub(super) extern "C" fn ar_get_attr(obj_h: i64, name_ptr: *const u8, name_len: i32) -> i64 {
@@ -416,6 +416,79 @@ fn real_value(st: &NativeCallState, h: i64) -> Option<&Value> {
         return None;
     }
     st.arena.get(h as usize)
+}
+
+/// field 114（speed_plan.md 2-7）: `obj[key] = v`。数・文字列を今ある要素に差し替えるのは借りたまま、ほかは VM の `SetIndex` と同じ入口
+/// （`set_item_fast` → `eval_setitem`: 格納の複製・新しいキー・範囲外・`__setitem__`・CPython の物）。
+pub(super) extern "C" fn ar_set_item(obj_h: i64, key_kind: i32, a: i64, b: i64, val_kind: i32, v: i64) {
+    let Some(key) = NativeKey::of(key_kind, a, b) else { return };
+    let number = match val_kind {
+        1 => Some(Value::Int(v)),
+        2 => Some(Value::Float(f64::from_bits(v as u64))),
+        0 | 3 => None,
+        other => {
+            set_native_error(format!("NativeError: unknown value kind {other}"));
+            return;
+        }
+    };
+    // `Ok` = 行った（元の値は借用の外で捨てる）、`Err` = 今までの入口で行う値
+    let done = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return Ok(Value::None);
+        }
+        let value = match number {
+            Some(n) => n,
+            None => match st.arena.get(v as usize) {
+                Some(s) if v >= 3 && crate::interpreter::Interpreter::is_plain_scalar(s) => s.clone(),
+                _ if (0..3).contains(&v) => st.clone_value(v),
+                _ => return Err(None),
+            },
+        };
+        match real_value(&st, obj_h).zip(key.as_ref(&st)) {
+            Some((obj, key)) => replace_item_fast(obj, key, value).map_err(Some),
+            None => Err(Some(value)),
+        }
+    });
+    if let Err(value) = done {
+        set_item_slow(obj_h, key, value, v, val_kind == 3);
+    }
+}
+
+/// [`ar_set_item`] の、今までの入口。
+#[inline(never)]
+fn set_item_slow(obj_h: i64, key: NativeKey, value: Option<Value>, v: i64, fresh: bool) {
+    let key = key.to_value();
+    let (obj, value, interp_ptr) = with_state(|s| {
+        let mut st = s.borrow_mut();
+        let value = value.unwrap_or_else(|| super::construct::take_handle(&mut st, v, fresh));
+        (st.clone_value(obj_h), value, st.interp_ptr)
+    });
+    if interp_ptr.is_null() {
+        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for item assignment".to_string()));
+        return;
+    }
+    let interp = unsafe { &mut *interp_ptr };
+    let r = match interp.set_item_fast(&obj, &key, value) {
+        Ok(()) => Ok(()),
+        Err(value) => interp.eval_setitem(obj, key, value),
+    };
+    if let Err(e) = r {
+        with_state(|s| s.borrow_mut().error = Some(e));
+    }
+}
+
+/// field 115（speed_plan.md 2-7）: `xs[i] op= <数>` が読んで書く、数の要素の番地（[`num_item_ptr`]）。誤りが積まれていれば空。
+pub(super) extern "C" fn ar_elem_num_ptr(obj_h: i64, key_kind: i32, a: i64, b: i64, kind: i32) -> *mut u64 {
+    let Some(key) = NativeKey::of(key_kind, a, b) else { return std::ptr::null_mut() };
+    with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return None;
+        }
+        num_item_ptr(real_value(&st, obj_h)?, key.as_ref(&st)?, kind == 1)
+    })
+    .unwrap_or(std::ptr::null_mut())
 }
 
 fn subscript_with(obj_h: i64, key: NativeKey) -> i64 {

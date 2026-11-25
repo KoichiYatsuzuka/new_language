@@ -1885,3 +1885,69 @@ fn outer(let xs: list[int]) -> int:
         ]
     );
 }
+
+/// 添字への代入と複合代入（speed_plan.md 2-7）: 数の要素は番地へ書き、ほかは `CB_SET_ITEM`。容器とキーの評価が何も起こさない複合代入は
+/// 1 回だけ評価し、呼び出しのあるものは VM と同じく 2 回。スライスへの代入は対象外。
+#[test]
+fn items_are_assigned_in_native_code() {
+    let src = "\
+class B:
+    mut name: str
+    mut xs: list[float]
+
+fn nums(mut xs: list[float], mut d: dict[str, int], let i: int) -> None:
+    xs[i] = 1.5
+    d[\"k\"] = i
+
+fn mixed(mut xs: list[str], mut vs: list[list[int]], let s: str) -> None:
+    xs[0] = s
+    vs[1] = [1, 2]
+
+fn fused(mut xs: list[int], mut b: B, let i: int) -> None:
+    xs[i] += 2
+    xs[i + 1] *= i
+    xs[0] //= 2
+    b.xs[i] -= 1.0
+
+fn slow(mut xs: list[int], mut b: B, let i: int) -> None:
+    xs[i] <<= 1
+    xs[i] **= 2
+
+fn twice(mut xs: list[int], let i: int) -> None:
+    xs[pick(i)] += 1
+
+fn pick(let i: int) -> int:
+    return i
+
+fn text(mut xs: list[str], let i: int, let s: str) -> None:
+    xs[i] += s
+
+fn slices(mut xs: list[int]) -> None:
+    xs[0:1] = [1]
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<&str> {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect()
+    };
+    let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    let all = |f: &str| (count(f, super::CB_ELEM_NUM_PTR), count(f, super::CB_SET_ITEM), count(f, super::CB_SUBSCRIPT_NUM));
+    // 番地 1 つにつき、外れの道の `CB_SET_ITEM` 1 つ
+    assert_eq!(all("nums"), (2, 2, 0));
+    assert_eq!(count("nums", super::CB_MAKE_FLOAT) + count("nums", super::CB_MAKE_STR_IC), 0);
+    assert_eq!(all("mixed"), (0, 2, 0));
+    // 作りたてのリストは取り出す（値の種類 3）
+    assert!(body("mixed").iter().any(|l| l.contains("call void") && l.contains(", i32 3, i64 ")));
+    assert_eq!(all("fused"), (4, 4, 4));
+    assert_eq!(count("fused", super::CB_GET_ATTR_IC), 1, "`b.xs` is read once");
+    let (ptr, set, _) = all("slow");
+    assert_eq!((ptr, set), (0, 2));
+    // `pick` を 2 回呼ぶ
+    assert_eq!((all("twice").0, body("twice").iter().filter(|l| l.contains("@pick_impl(")).count()), (0, 2));
+    assert_eq!((count("text", super::CB_STR_CONCAT), count("text", super::CB_BINOP)), (1, 0));
+    assert!(!ir.contains("@slices_impl("));
+}

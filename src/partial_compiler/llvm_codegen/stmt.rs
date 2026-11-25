@@ -76,6 +76,23 @@ impl<'a> GenCtx<'a> {
             }
             // 代入は VM の `SetAttr` / `SetTraitAttr` と同じ入口（`attr_assign_evaled` / `trait_assign_evaled`・1-4）。
             // 代入先の形は `stmt_eligible` が `obj.attr` / `obj::T.attr` に絞っている。
+            // `obj[key] = v`（speed_plan.md 2-7）: VM と同じく、値 → 容器 → キーの順に評価する
+            Stmt::AttrAssign { target: target @ Expr::Subscript { object, index, .. }, value, span: _ } => {
+                let (v, vt) = self.gen_expr(value);
+                let (oh, key) = self.gen_item_operands(object, index);
+                // 要素も値も同じ種類の数なら、今ある要素の番地へ書く（番地が空なら今までの入口）
+                if matches!(vt, Ty::Int | Ty::Float) && !self.typed_mode && !self.blk_mode && self.sound_num(target) == Some(vt) {
+                    self.with_elem_ptr(&oh, &key, vt, |s, p| match p {
+                        Some(p) => s.ec(&format!("store {} {v}, ptr {p}, align 8", llvm_ty(vt))),
+                        None => s.emit_set_item(&oh, &key, &v, vt),
+                    });
+                    return;
+                }
+                self.emit_set_item(&oh, &key, &v, vt);
+            }
+            Stmt::AttrCompoundAssign { target: target @ Expr::Subscript { object, index, .. }, op, value, span: _ } => {
+                self.gen_item_compound(target, object, index, op, value);
+            }
             Stmt::AttrAssign { target, value, span: _ } => {
                 let (object, trait_name, attr) = attr_target(target);
                 // 番地で呼ぶ変種の本体の `self.f = v`（7-14）: 検査なしで書く（呼ぶ側が不変でないことを確かめてある）
@@ -676,6 +693,151 @@ impl<'a> GenCtx<'a> {
         let old2 = self.call_cb(cb, &[format!("i64 {oh}"), name, format!("i32 {len}"), cell]);
         let (res2, rest2) = self.specialize_binop(op, &old2, kt, rv, rt);
         self.emit_attr_assign_typed(oh, attr, &res2, rest2);
+        self.br(&b_done);
+        self.start_block(&b_done);
+    }
+
+    /// 添字の容器のハンドルとキー（`CB_SET_ITEM` の 3 引数）。容器 → キーの順に評価する。
+    fn gen_item_operands(&mut self, object: &Expr, index: &Expr) -> (String, [String; 3]) {
+        let (obj, ot) = self.gen_expr(object);
+        let idx = (!matches!(index, Expr::Str(_))).then(|| self.gen_expr(index));
+        let oh = self.to_handle(&obj, ot);
+        let key = match self.raw_key(index, idx.as_ref().map(|(v, t)| (v.as_str(), *t))) {
+            Some(key) => key,
+            None => {
+                let (v, t) = idx.expect("a literal key is a raw key");
+                let h = self.to_handle(&v, t);
+                ["i32 1".to_string(), format!("i64 {h}"), "i64 0".to_string()]
+            }
+        };
+        (oh, key)
+    }
+
+    /// `obj[key] = v`（容器・キー・値は評価済み）。数は箱に入れず、作りたての値は欄から取り出す。
+    fn emit_set_item(&mut self, oh: &str, key: &[String; 3], v: &str, vt: Ty) {
+        let (kind, word) = match vt {
+            Ty::Int => (1, v.to_string()),
+            Ty::Float => {
+                let bits = self.fresh_reg();
+                self.ec(&format!("{bits} = bitcast double {v} to i64"));
+                (2, bits)
+            }
+            Ty::Bool | Ty::Handle => {
+                let h = self.to_handle(v, vt);
+                (if self.fresh_regs.contains(&h) { 3 } else { 0 }, h)
+            }
+        };
+        let [k, a, b] = key.clone();
+        self.call_cb(CB_SET_ITEM, &[format!("i64 {oh}"), k, a, b, format!("i32 {kind}"), format!("i64 {word}")]);
+    }
+
+    /// `obj[key] op= v`。VM と同じ順: 右辺 → 読み（容器・キー）→ 演算 → 書き（容器・キーをもう 1 度評価）。容器とキーの評価が何も
+    /// 起こさず、要素が数なら、評価は 1 回・要素の番地（`CB_ELEM_NUM_PTR`）で読んで演算して書く。
+    fn gen_item_compound(&mut self, target: &Expr, object: &Expr, index: &Expr, op: &BinOp, value: &Expr) {
+        // 文字列の連結: 右辺の評価が何も起こさないなら、連なり全体を 1 回で（2-2）
+        let text = crate::type_check::InferredType::Str;
+        if *op == BinOp::Add
+            && !self.typed_mode
+            && !self.blk_mode
+            && self.effect_free_value(value)
+            && self.value_ty(value).as_ref() == Some(&text)
+            && self.value_ty(target) == Some(text)
+        {
+            let (old, ot) = self.gen_expr(target);
+            let old = self.to_handle(&old, ot);
+            let res = self.gen_concat(Some(&old), value);
+            let (oh, key) = self.gen_item_operands(object, index);
+            self.emit_set_item(&oh, &key, &res, Ty::Handle);
+            return;
+        }
+        let (rv, rt) = self.gen_expr(value);
+        if let Some(kt) = self.fused_item_kind(target, object, index, op, rt) {
+            self.emit_fused_item(object, index, op, kt, &rv, rt);
+            return;
+        }
+        let (old, ot) = self.gen_expr(target);
+        let (res, rest) = self.specialize_binop(op, &old, ot, &rv, rt);
+        let (oh, key) = self.gen_item_operands(object, index);
+        self.emit_set_item(&oh, &key, &res, rest);
+    }
+
+    /// 要素の番地で読み書きできる複合代入なら、要素の型区分。演算の結果が要素と同じ種類で、演算が（0 で割る誤りのほかに）何も
+    /// 呼ばないもの。
+    fn fused_item_kind(&self, target: &Expr, object: &Expr, index: &Expr, op: &BinOp, rt: Ty) -> Option<Ty> {
+        if self.typed_mode || self.blk_mode || self.terminated || !self.pure_container(object) || !self.effect_free_value(index) {
+            return None;
+        }
+        let kt = self.sound_num(target)?;
+        let ok = match kt {
+            Ty::Int => rt == Ty::Int && matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::FloorDiv | BinOp::Mod),
+            Ty::Float => matches!(rt, Ty::Int | Ty::Float) && matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div),
+            _ => false,
+        };
+        ok.then_some(kt)
+    }
+
+    /// 読んでも何も起こさない容器の式: 名前と、このモジュールのクラスのフィールドの並び（`self.cells`・`a.b.xs`）。
+    fn pure_container(&self, e: &Expr) -> bool {
+        match e {
+            Expr::Ident { .. } => true,
+            Expr::Attr { object, attr, .. } => {
+                let class = match self.static_type(object) {
+                    Some(crate::type_check::InferredType::NamedInstance(n)) => Some(n.as_str()),
+                    _ if ident_name(object) == Some("self") => self.current_class.as_deref(),
+                    _ => None,
+                };
+                self.pure_container(object)
+                    && class.and_then(|c| self.all_class_fields.get(c)).is_some_and(|fs| fs.iter().any(|(n, _)| n == attr))
+            }
+            _ => false,
+        }
+    }
+
+    /// [`Self::fused_item_kind`] の形のコード。番地が空（範囲外・無いキー・種類の違う値・`__setitem__`）なら、読み・演算・書きを
+    /// 今までのコールバックで行う。
+    fn emit_fused_item(&mut self, object: &Expr, index: &Expr, op: &BinOp, kt: Ty, rv: &str, rt: Ty) {
+        let (oh, key) = self.gen_item_operands(object, index);
+        self.with_elem_ptr(&oh, &key, kt, |s, p| match p {
+            Some(p) => {
+                let t = llvm_ty(kt);
+                let old = s.fresh_reg();
+                s.ec(&format!("{old} = load {t}, ptr {p}, align 8"));
+                let (res, rest) = s.specialize_binop(op, &old, kt, rv, rt);
+                debug_assert_eq!(rest, kt, "fused_item_kind only lets through operations that keep the element's type");
+                s.ec(&format!("store {t} {res}, ptr {p}, align 8"));
+            }
+            None => {
+                let kind = i32::from(kt == Ty::Float);
+                let bits = match index {
+                    Expr::Str(t) => {
+                        let ptr = s.str_const(t.as_bytes());
+                        s.call_cb(CB_SUBSCRIPT_LIT_NUM, &[format!("i64 {oh}"), ptr, format!("i32 {}", t.len()), format!("i32 {kind}")])
+                    }
+                    _ => {
+                        let [k, a, _] = key.clone();
+                        s.call_cb(CB_SUBSCRIPT_NUM, &[format!("i64 {oh}"), a, k, format!("i32 {kind}")])
+                    }
+                };
+                let old = s.num_from_bits(&bits, kt).0;
+                let (res, rest) = s.specialize_binop(op, &old, kt, rv, rt);
+                s.emit_set_item(&oh, &key, &res, rest);
+            }
+        });
+    }
+
+    /// 数の要素の番地を取り（`CB_ELEM_NUM_PTR`）、あれば `gen(Some(番地))`、空なら `gen(None)` の道へ分ける。
+    fn with_elem_ptr(&mut self, oh: &str, key: &[String; 3], kt: Ty, mut gen: impl FnMut(&mut Self, Option<&str>)) {
+        let [k, a, b] = key.clone();
+        let p = self.call_cb(CB_ELEM_NUM_PTR, &[format!("i64 {oh}"), k, a, b, format!("i32 {}", i32::from(kt == Ty::Float))]);
+        let (b_fast, b_slow, b_done) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let empty = self.fresh_reg();
+        self.ec(&format!("{empty} = icmp eq ptr {p}, null"));
+        self.br_cond(&empty, &b_slow, &b_fast);
+        self.start_block(&b_fast);
+        gen(self, Some(&p));
+        self.br(&b_done);
+        self.start_block(&b_slow);
+        gen(self, None);
         self.br(&b_done);
         self.start_block(&b_done);
     }

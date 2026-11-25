@@ -211,7 +211,7 @@ pub(super) extern "C" fn ar_construct_args(
 }
 
 /// ハンドルの値。作りたての印（`fresh`）があれば欄から取り出す（決まった欄・小さい整数の欄は取り出さない）。
-fn take_handle(st: &mut crate::interpreter::native_api::NativeCallState, h: i64, fresh: bool) -> Value {
+pub(super) fn take_handle(st: &mut crate::interpreter::native_api::NativeCallState, h: i64, fresh: bool) -> Value {
     if fresh && h >= crate::interpreter::native_api::INT_CACHE_BASE as i64 {
         return st.arena.get_mut(h as usize).map_or(Value::None, |slot| std::mem::replace(slot, Value::None));
     }

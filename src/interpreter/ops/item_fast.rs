@@ -60,11 +60,81 @@ fn at(items: &[Value], i: i64) -> Option<&Value> {
     usize::try_from(i).ok().and_then(|i| items.get(i))
 }
 
+/// リスト・辞書の今ある要素を、写す必要のない値（[`Interpreter::is_plain_scalar`]）に差し替え、元の値を返す（捨てるのは呼ぶ側 ＝
+/// 借用の外）。無いキー・範囲外・型の合わない値などは何もせず、値を返す。
+#[inline]
+pub(crate) fn replace_item_fast(obj: &Value, key: KeyRef<'_>, value: Value) -> Result<Value, Value> {
+    debug_assert!(Interpreter::is_plain_scalar(&value));
+    let stored = match (obj, key) {
+        (Value::List(items), KeyRef::Int(i)) => match items.try_borrow_mut() {
+            Ok(mut items) => match at_mut(&mut items, i) {
+                Some(slot) => Ok(std::mem::replace(slot, value)),
+                None => Err(value),
+            },
+            Err(_) => Err(value),
+        },
+        (Value::Dict(d), key) => match d.try_borrow_mut() {
+            Ok(mut d) => match d.find_simple(key) {
+                Some(Some(i)) if Interpreter::value_matches_type(&value, &d.item_type) => match d.value_at_mut(i) {
+                    Some(slot) => Ok(std::mem::replace(slot, value)),
+                    None => Err(value),
+                },
+                _ => Err(value),
+            },
+            Err(_) => Err(value),
+        },
+        _ => Err(value),
+    };
+    if stored.is_ok() {
+        // 数・文字列は写さずに入る（`copy_for_store` と同じ数え方）
+        crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &Value::None, true);
+    }
+    stored
+}
+
+/// リスト・辞書の今ある要素が、種類どおりの数（`int` / `float`）なら、その値の番地。書けるのは同じ種類の数だけ（辞書の値の型の検査は、
+/// 今の値と同じ種類なら通る）。⚠ 番地は、次に容器に触るまで。
+pub(crate) fn num_item_ptr(obj: &Value, key: KeyRef<'_>, float: bool) -> Option<*mut u64> {
+    fn payload(v: &mut Value, float: bool) -> Option<*mut u64> {
+        let p = match v {
+            Value::Int(n) if !float => (n as *mut i64).cast(),
+            Value::Float(f) if float => (f as *mut f64).cast(),
+            _ => return None,
+        };
+        // 格納の入口の数え方は今までの道と同じ（数は写さない・番地を返すときだけ数える）
+        crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, v, true);
+        Some(p)
+    }
+    match (obj, key) {
+        (Value::List(items), KeyRef::Int(i)) => payload(at_mut(&mut items.try_borrow_mut().ok()?, i)?, float),
+        (Value::Dict(d), key) => {
+            let mut d = d.try_borrow_mut().ok()?;
+            let i = d.find_simple(key)??;
+            if !Interpreter::value_matches_type(d.value_at(i)?, &d.item_type) {
+                return None;
+            }
+            payload(d.value_at_mut(i)?, float)
+        }
+        _ => None,
+    }
+}
+
+/// [`at`] の書き込み用。
+#[inline]
+fn at_mut(items: &mut [Value], i: i64) -> Option<&mut Value> {
+    let i = if i < 0 { i + items.len() as i64 } else { i };
+    usize::try_from(i).ok().and_then(|i| items.get_mut(i))
+}
+
 impl Interpreter {
     /// `obj[key] = value`。行ったら `Ok`、行わなかったら値を返す（呼ぶ側が `eval_setitem` へ渡す）。
     /// ⚠ 格納する値は入口と同じく複製してから（借用の外で）入れる。
     #[inline]
     pub(crate) fn set_item_fast(&self, obj: &Value, key: &Value, value: Value) -> Result<(), Value> {
+        // 写す必要のない値（数・文字列）は、そのまま差し替える
+        if Self::is_plain_scalar(&value) {
+            return replace_item_fast(obj, KeyRef::of(key), value).map(drop);
+        }
         match (obj, KeyRef::of(key)) {
             (Value::List(items), KeyRef::Int(i)) => {
                 let len = items.try_borrow().map_or(0, |v| v.len());

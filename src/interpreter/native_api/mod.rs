@@ -1034,6 +1034,13 @@ pub struct ArCallbacks {
     pub construct_args: extern "C" fn(*mut u64, *const u8, i32, *const ArArg, i32, u32, u32) -> i64,
     /// `obj.attr = v`（`assign_attr_ic`〔field 61〕と同じ引数）で、`v` が作りたての値を積んだばかりの欄（値を取り出す）。
     pub assign_attr_fresh: extern "C" fn(i64, *const u8, i32, i64, *mut u64),
+
+    // ── 添字への代入（field 114・115・speed_plan.md 2-7） ──
+    /// `obj[key] = v`: (容器, キーの種類, キーの 2 語〔`subscript_key`〔field 107〕と同じ〕, 値の種類, 値)。値の種類は 0 = ハンドル・
+    /// 1 = `int`・2 = `float`（ビット）・3 = 作りたての値を積んだばかりの欄（値を取り出す）。
+    pub set_item: extern "C" fn(i64, i32, i64, i64, i32, i64),
+    /// `list` / `dict` の数の要素の番地（キーは `set_item` と同じ・種類 0 = `int`・1 = `float`）。種類どおりの数が入っていなければ空。
+    pub elem_num_ptr: extern "C" fn(i64, i32, i64, i64, i32) -> *mut u64,
 }
 
 /// field 112（`construct_args`）の引数 1 つ（生成コードがスタックに並べる・`{ i64, i64 }`）。

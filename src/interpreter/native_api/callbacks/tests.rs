@@ -1836,3 +1836,121 @@ fn binding_a_fresh_instance_in_place() {
     assert!(!Interpreter::bind_fresh_in_place(BindCopy::CopyFreeze, &Value::Int(1)));
     super::abort_native_call(outermost);
 }
+
+/// field 114・115（speed_plan.md 2-7）: 添字への代入は VM の `SetIndex` と同じ結果・同じ誤り（キーと値の渡し方に依らない）。作りたての値は
+/// 写さず、ほかの持ち手のある値は写す。番地が返るのは種類どおりの数の要素だけ。
+#[test]
+fn item_assignment_agrees_with_the_interpreter() {
+    let mut interp = crate::interpreter::Interpreter::new();
+    let outermost = super::enter_native_call(&mut interp as *mut _);
+    let list = |xs: Vec<Value>| Value::List(Rc::new(RefCell::new(xs)));
+    let dict = || {
+        let mut d = crate::interpreter::DictData::new("str".to_string(), "int".to_string());
+        d.push_prehashed(crate::interpreter::ops::key_hash::hash_str("a"), Value::str("a"), Value::Int(1));
+        Value::Dict(Rc::new(RefCell::new(d)))
+    };
+    let typed_list = || list(vec![Value::Int(1), Value::Float(2.5), Value::str("s")]);
+    let shown = |v: &Value| format!("{v:?}");
+    // (容器, キー, 値): 箱で渡した field 114 と、VM の入口
+    let keys = [Value::Int(0), Value::Int(-1), Value::Int(3), Value::Int(-4), Value::str("a"), Value::str("new"), Value::Bool(true), Value::Float(1.0)];
+    let values = [Value::Int(7), Value::Float(1.25), Value::str("v"), Value::Bool(false), Value::None, list(vec![Value::Int(9)])];
+    for make in [&typed_list as &dyn Fn() -> Value, &dict, &|| Value::Int(3), &|| Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vec![Value::Int(1)])))] {
+        for key in &keys {
+            for value in &values {
+                let want = {
+                    let obj = make();
+                    let r = match interp.set_item_fast(&obj, key, value.clone()) {
+                        Ok(()) => Ok(()),
+                        Err(v) => interp.eval_setitem(obj.clone(), key.clone(), v),
+                    };
+                    (shown(&obj), r.err())
+                };
+                let obj = make();
+                let h = push_handle(obj.clone());
+                let run = |kind: i32, a: i64, b: i64, vk: i32, v: i64| {
+                    ar_set_item(h, kind, a, b, vk, v);
+                    (shown(&obj), take_error())
+                };
+                let (kind, a, b) = match key {
+                    Value::Int(n) => (0, *n, 0),
+                    Value::Str(s) => (2, s.as_ptr() as i64, s.len() as i64),
+                    other => (1, push_handle(other.clone()), 0),
+                };
+                let (vk, v) = match value {
+                    Value::Int(n) => (1, *n),
+                    Value::Float(f) => (2, f.to_bits() as i64),
+                    other => (0, push_handle(other.clone())),
+                };
+                assert_eq!(run(kind, a, b, vk, v), want, "{key:?} = {value:?}");
+                // キーを箱で
+                let obj = make();
+                let h = push_handle(obj.clone());
+                let boxed_key = push_handle(key.clone());
+                ar_set_item(h, 1, boxed_key, 0, vk, v);
+                assert_eq!((shown(&obj), take_error()), want, "boxed {key:?} = {value:?}");
+            }
+        }
+    }
+    // 辞書の値の型は、差し替えるときも確かめる
+    let d = dict();
+    assert!(interp.set_item_fast(&d, &Value::str("a"), Value::str("v")).is_err());
+    let dh = push_handle(d.clone());
+    let text = push_handle(Value::str("v"));
+    ar_set_item(dh, 2, b"a".as_ptr() as i64, 1, 0, text);
+    assert!(take_error().is_some_and(|e| e.starts_with("TypeError")), "{d:?}");
+    // 写すか: 作りたての欄の値は写さず（欄は空になる）、印が無いか、ほかの持ち手があれば写す
+    let xs = list(vec![Value::None]);
+    let h = push_handle(xs.clone());
+    let inner = |xs: &Value| match xs {
+        Value::List(l) => match &l.borrow()[0] {
+            Value::List(i) => Rc::as_ptr(i) as usize,
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    };
+    for (vk, shared, copied) in [(3, false, false), (3, true, true), (0, false, true)] {
+        let item = Rc::new(RefCell::new(vec![Value::Int(1)]));
+        let p = Rc::as_ptr(&item) as usize;
+        let keep = shared.then(|| item.clone());
+        let v = push_handle(Value::List(item));
+        ar_set_item(h, 0, 0, 0, vk, v);
+        assert_eq!(inner(&xs) != p, copied, "kind {vk}, shared {shared}");
+        assert_eq!(matches!(clone_value_at(v), Value::None), vk == 3);
+        drop(keep);
+    }
+    // 番地: 種類どおりの数だけ
+    let obj = typed_list();
+    let h = push_handle(obj.clone());
+    let p = ar_elem_num_ptr(h, 0, 0, 0, 0);
+    assert!(!p.is_null());
+    unsafe { *p.cast::<i64>() = 40 };
+    let q = ar_elem_num_ptr(h, 0, -2, 0, 1);
+    assert!(!q.is_null());
+    unsafe { *q.cast::<f64>() = -0.5 };
+    assert_eq!(shown(&obj), shown(&list(vec![Value::Int(40), Value::Float(-0.5), Value::str("s")])));
+    for (i, kind) in [(0, 1), (1, 0), (2, 0), (2, 1), (3, 0), (-4, 0)] {
+        assert!(ar_elem_num_ptr(h, 0, i, 0, kind).is_null(), "{i} {kind}");
+    }
+    let d = dict();
+    let dh = push_handle(d.clone());
+    let p = ar_elem_num_ptr(dh, 2, b"a".as_ptr() as i64, 1, 0);
+    assert!(!p.is_null());
+    unsafe { *p.cast::<i64>() += 5 };
+    assert!(shown(&d).contains('6'), "{d:?}");
+    assert!(ar_elem_num_ptr(dh, 2, b"z".as_ptr() as i64, 1, 0).is_null());
+    assert!(ar_elem_num_ptr(dh, 2, b"a".as_ptr() as i64, 1, 1).is_null());
+    assert!(ar_elem_num_ptr(TL_NONE, 0, 0, 0, 0).is_null());
+    assert!(take_error().is_none());
+    // 知らない種類は誤り。先に積まれた誤りがあれば何もしない
+    ar_set_item(h, 0, 0, 0, 9, 1);
+    assert!(take_error().is_some_and(|e| e.contains("unknown value kind")));
+    ar_set_item(h, 9, 0, 0, 1, 1);
+    assert!(take_error().is_some_and(|e| e.contains("unknown key kind")));
+    set_native_error("ValueError: earlier".to_string());
+    ar_set_item(h, 0, 0, 0, 1, 99);
+    ar_set_item(h, 0, 0, 0, 0, dh);
+    assert!(ar_elem_num_ptr(h, 0, 0, 0, 0).is_null());
+    assert_eq!(take_error().as_deref(), Some("ValueError: earlier"));
+    assert!(shown(&obj).contains("40"));
+    super::abort_native_call(outermost);
+}
