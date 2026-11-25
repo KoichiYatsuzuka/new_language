@@ -3,6 +3,8 @@
 /// パイプラインは以下の順序で処理を行う:
 ///   ソースファイル → Lexer（字句解析）→ Parser（構文解析）→ TypeChecker（静的型検査）→ Interpreter（実行）
 // `ar_config.json` の読み取り（#72）。**探索方針は呼び出し側ごと**で、その地図も doc にある。
+#[cfg(feature = "fast_alloc")]
+mod alloc;
 mod ar_config;
 // 機械向けの診断の出力（`AR_DIAG_OUT`・gate_speed_plan.md 3-1）。
 mod diag_out;
@@ -50,7 +52,7 @@ mod vm;
 //   足すときは、解放する関数を確保した側に置くこと（`import[rs]` の `Ptr` は中継の `_release_vec` が解放する）。
 #[cfg(feature = "fast_alloc")]
 #[global_allocator]
-static GLOBAL_ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static GLOBAL_ALLOC: alloc::Alloc = alloc::Alloc;
 
 use interpreter::{ExecResult, Interpreter};
 use lexer::Lexer;
