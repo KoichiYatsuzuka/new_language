@@ -1,0 +1,93 @@
+# native_concat_module.ar — 文字列の連結・f 文字列を 1 回で作る（speed_plan.md 2-2）。gate/ffi/native_concat.ar が読む
+
+class Tag:
+    mut name: str
+    mut count: int
+
+    fn __str__(let self) -> str:
+        return "<" + self.name + ">"
+
+    fn label(let self) -> str:
+        return self.name + "#" + str(self.count)
+
+# 文字列を足せるクラス（`+` が連結でない）
+class Log:
+    mut lines: list[str]
+
+    fn __add__(let self, let s: str) -> Log:
+        mut lines: list[str] = []
+        for x in self.lines:
+            lines.append(x)
+        lines.append(s)
+        return Log(lines)
+
+fn chain(let a: str, let n: int, let x: float) -> str:
+    return a + "#" + str(n) + ":" + str(x) + a
+
+fn parens(let a: str, let b: str) -> str:
+    return (a + "(") + (b + (")" + a)) + ""
+
+fn empties(let a: str) -> list[str]:
+    return ["" + a, a + "", "" + "", a + "" + a, "" + a + ""]
+
+fn fstrings(let s: str, let n: int, let x: float, let b: bool, let v: Any) -> list[str]:
+    return [f"{s}#{n}", f"{n}{x}", f"[{b}]", f"<{v}>", f"{s}", f"{n}", f"plain", f"", f"{x:.2f}|{n:>4}|{s:<3}|", f"{n + 1} {s + s} {s!r}"]
+
+fn numbers(let ns: list[int], let xs: list[float]) -> str:
+    mut acc = ""
+    for n in ns:
+        acc += "," + str(n)
+    for x in xs:
+        acc += f";{x}"
+    return acc
+
+fn element(let ns: list[int], let i: int) -> str:
+    return "n=" + str(ns[i]) + f" i={i} {ns[i] + 1}"
+
+fn objects(mut t: Tag) -> list[str]:
+    return [t.label(), f"{t}", "t:" + str(t), f"{t.name}/{t.count}", str(t.count) + t.name]
+
+fn accumulate(let words: list[str]) -> list[str]:
+    mut s = ""
+    mut u = "*"
+    for w in words:
+        s += w
+        s += "-"
+        u += w + u
+    return [s, u]
+
+fn add_to_log(let n: int) -> list[str]:
+    mut log = Log([])
+    log += "first"
+    log += "n" + str(n)
+    let more = log + "last"
+    return more.lines
+
+fn note(mut trace: list[str], let k: str) -> str:
+    trace.append(k)
+    return k.upper()
+
+fn order_of_calls(mut trace: list[str]) -> str:
+    return note(trace, "a") + "-" + note(trace, "b") + f"{note(trace, 'c')}"
+
+fn raises(let n: int) -> str:
+    return "x" + str(10 // n) + "y"
+
+fn nested(let d: dict[str, str], let t: tuple[str, int]) -> str:
+    return d["k"] + t[0] + str(t[1]) + d["k"].upper()
+
+fn conditions(let a: str, let b: str) -> list[bool]:
+    return [a + b == "ab", (a + b) in "xaby", len(a + b + a) == 3]
+
+fn none_and_bool(let b: bool) -> str:
+    return "b=" + str(b) + " n=" + str(None) + " l=" + str([1, "a"])
+
+fn long_text(let n: int) -> int:
+    mut s = "0123456789"
+    for i in range(n):
+        s += s
+    return len(s) + len(s + s)
+
+# 文字列でない `+`
+fn not_text(let a: list[int], let b: list[int], let t: tuple[int, int]) -> list[Any]:
+    return [a + b, t + (3, 4), b"x" + b"y", 1 + 2, 1.5 + 2]

@@ -14,6 +14,10 @@ impl<'a> GenCtx<'a> {
                 }
                 return self.gen_logic_handle(matches!(op, BinOp::And), &l, lt, right);
             }
+            // 文字列の連結（連なり全体を 1 回で・2-2）
+            BinOp::Add if self.is_concat(left, right) => {
+                return (self.gen_concat(None, expr), Ty::Handle);
+            }
             _ => {}
         }
 
@@ -29,6 +33,90 @@ impl<'a> GenCtx<'a> {
             return (self.emit_cond_binop(op, &lh, &rh), Ty::Bool);
         }
         self.specialize_binop(op, &l, lt, &r, rt)
+    }
+
+    /// `left + right` が文字列の連結と言えるか（両辺の型が `str`・speed_plan.md 2-2）。
+    fn is_concat(&self, left: &Expr, right: &Expr) -> bool {
+        use crate::type_check::InferredType as T;
+        !self.typed_mode && !self.blk_mode && self.value_ty(left) == Some(T::Str) && self.value_ty(right) == Some(T::Str)
+    }
+
+    /// 文字列の連結の連なり `e`（`a + "#" + str(n)`・f 文字列）を、途中の文字列を作らずに 1 回で作る（`CB_STR_CONCAT`）。
+    /// `first` があれば `first + e`（`s += e`。`first` の型は実行時に見る）。
+    ///
+    /// - 部分は左から評価する（今までと同じ順）。リテラルはアリーナに積まず番地と長さで、`str(n)` / `format(n)` の数は数のまま渡す
+    /// - 静的な型が外れていて文字列でない値が来たら、今までの演算と同じ順で計算する（同じ値・同じ誤り）。違うのは、誤りになるときに
+    ///   後ろの部分が先に評価されていることだけ
+    pub(in crate::partial_compiler::llvm_codegen) fn gen_concat(&mut self, first: Option<&str>, e: &Expr) -> String {
+        let mut leaves: Vec<&Expr> = Vec::new();
+        self.concat_leaves(e, &mut leaves);
+        let mut parts: Vec<[String; 3]> = Vec::with_capacity(leaves.len());
+        let handle = |h: String| ["i64 0".to_string(), format!("i64 {h}"), "i64 0".to_string()];
+        for leaf in leaves {
+            match leaf {
+                Expr::Str(s) if s.is_empty() => {}
+                Expr::Str(s) => {
+                    let ptr = self.str_const(s.as_bytes());
+                    parts.push(["i64 1".to_string(), ptr, format!("i64 {}", s.len())]);
+                }
+                leaf => {
+                    let text_call = self.text_call_arg(leaf);
+                    let (v, vt) = self.gen_expr(text_call.map_or(leaf, |(_, a)| a));
+                    let (v, vt) = if text_call.is_some() { self.unbox_num(&v, vt) } else { (v, vt) };
+                    parts.push(match (text_call, vt) {
+                        (Some(_), Ty::Int) => ["i64 2".to_string(), format!("i64 {v}"), "i64 0".to_string()],
+                        (Some(_), Ty::Float) => {
+                            let bits = self.fresh_reg();
+                            self.ec(&format!("{bits} = bitcast double {v} to i64"));
+                            ["i64 3".to_string(), format!("i64 {bits}"), "i64 0".to_string()]
+                        }
+                        // 文字列の `str(s)` / `format(s)` は元の文字列
+                        (Some((_, a)), _) if self.value_ty(a) == Some(crate::type_check::InferredType::Str) => {
+                            handle(self.to_handle(&v, vt))
+                        }
+                        (Some((id, _)), _) => {
+                            let h = self.to_handle(&v, vt);
+                            handle(self.emit_fast_builtin(id, &[h]))
+                        }
+                        (None, _) => handle(self.to_handle(&v, vt)),
+                    });
+                }
+            }
+        }
+        let n = parts.len();
+        let arr = format!("%_text{}", self.reg);
+        self.reg += 1;
+        if n > 0 {
+            self.ea(&format!("{arr} = alloca [{n} x {{ i64, i64, i64 }}], align 8"));
+        }
+        for (i, part) in parts.iter().enumerate() {
+            for (j, field) in part.iter().enumerate() {
+                let ep = self.fresh_reg();
+                self.ec(&format!("{ep} = getelementptr inbounds [{n} x {{ i64, i64, i64 }}], ptr {arr}, i32 0, i32 {i}, i32 {j}"));
+                self.ec(&format!("store {field}, ptr {ep}"));
+            }
+        }
+        let arr = if n > 0 { format!("ptr {arr}") } else { "ptr null".to_string() };
+        self.call_cb(CB_STR_CONCAT, &[format!("i64 {}", first.unwrap_or("-1")), arr, format!("i32 {n}")])
+    }
+
+    /// 連結の連なりの葉（左から）。
+    fn concat_leaves<'e>(&self, e: &'e Expr, out: &mut Vec<&'e Expr>) {
+        match e {
+            Expr::BinOp { op: BinOp::Add, left, right, .. } if self.is_concat(left, right) => {
+                self.concat_leaves(left, out);
+                self.concat_leaves(right, out);
+            }
+            e => out.push(e),
+        }
+    }
+
+    /// `str(x)` / 1 引数の `format(x)`（組み込みそのもの）なら、その番号と引数。
+    fn text_call_arg<'e>(&self, e: &'e Expr) -> Option<(crate::interpreter::FastBuiltin, &'e Expr)> {
+        use crate::interpreter::FastBuiltin as B;
+        let Expr::Call { func, args, .. } = e else { return None };
+        let [CallArg::Positional(a)] = args.as_slice() else { return None };
+        [B::Str, B::Format].into_iter().find(|b| self.plain_builtin(func, b.name())).map(|b| (b, a))
     }
 
     /// 左辺が `i1` の `and` / `or`（4-3）。短絡の順は変えない（`and` は左辺が偽なら右辺を評価しない・`or` は真なら）。

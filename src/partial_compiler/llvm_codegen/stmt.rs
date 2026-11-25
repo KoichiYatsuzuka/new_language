@@ -1,6 +1,6 @@
 // llvm_codegen/stmt.rs — 文の LLVM IR 生成: gen_stmts / gen_stmt。
 
-use crate::ast::{Expr, Stmt};
+use crate::ast::{BinOp, Expr, Stmt};
 use super::*;
 
 impl<'a> GenCtx<'a> {
@@ -54,6 +54,17 @@ impl<'a> GenCtx<'a> {
                 let lv_raw = self.fresh_reg();
                 let t_str  = llvm_ty(lt);
                 self.ec(&format!("{lv_raw} = load {t_str}, ptr {ptr}"));
+                // `s += <文字列>`: 連なり全体を 1 回で（`s` が文字列かは実行時に見る・2-2）
+                if lt == Ty::Handle
+                    && *op == BinOp::Add
+                    && !self.typed_mode
+                    && !self.blk_mode
+                    && self.value_ty(value) == Some(crate::type_check::InferredType::Str)
+                {
+                    let res = self.gen_concat(Some(&lv_raw), value);
+                    self.store_val(lt, &res, &ptr);
+                    return;
+                }
                 let (rv, rt) = self.gen_expr(value);
                 let (res, rest) = self.specialize_binop(op, &lv_raw, lt, &rv, rt);
                 let coerced = match lt {

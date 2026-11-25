@@ -286,6 +286,68 @@ fn expect_ret_unboxes_only_the_declared_type() {
     assert_eq!(take_error().as_deref(), Some("ValueError: raised inside the method"));
 }
 
+/// 文字列の連結（field 103・speed_plan.md 2-2）: 部分を左から足すのと同じ値。文字列でない値があれば、今までの演算と同じ順・同じ誤り。
+#[test]
+fn concatenation_in_one_call() {
+    use crate::interpreter::native_api::ArTextPart;
+    let mut interp = crate::interpreter::Interpreter::new();
+    with_state(|s| s.borrow_mut().interp_ptr = &mut interp);
+    let str_h = |t: &str| ar_make_str(t.as_ptr(), t.len() as i32);
+    let shown = |h: i64| match clone_value_at(h) {
+        Value::Str(t) => t.to_string(),
+        other => panic!("{other:?}"),
+    };
+    let handle = |h: i64| ArTextPart { kind: 0, a: h, b: 0 };
+    let lit = |t: &'static str| ArTextPart { kind: 1, a: t.as_ptr() as i64, b: t.len() as i64 };
+    let int = |n: i64| ArTextPart { kind: 2, a: n, b: 0 };
+    let float = |f: f64| ArTextPart { kind: 3, a: f.to_bits() as i64, b: 0 };
+    let concat = |first: i64, parts: &[ArTextPart]| ar_str_concat(first, parts.as_ptr(), parts.len() as i32);
+
+    let arena_len = || with_state(|s| s.borrow().arena.len());
+    let (a, e) = (str_h("a"), str_h("é"));
+    let before = arena_len();
+    let h = concat(-1, &[handle(a), lit("#"), int(i64::MIN), handle(e), float(-0.0), lit(""), float(1e16), int(0)]);
+    assert_eq!(shown(h), "a#-9223372036854775808é-0.01e+160");
+    assert_eq!(arena_len(), before + 1, "only the result is pushed");
+    assert_eq!(shown(concat(-1, &[])), "");
+    assert_eq!(shown(concat(a, &[])), "a");
+    assert_eq!(shown(concat(h, &[lit("|"), handle(h)])), format!("{0}|{0}", shown(h)));
+    // 長い文字列（置き場を抱えない）
+    let long = str_h(&"x".repeat(1 << 17));
+    assert_eq!(shown(concat(long, &[handle(long)])).len(), 1 << 18);
+    assert!(with_state(|s| s.borrow().text_scratch.capacity()) <= 1 << 16);
+    assert!(take_error().is_none());
+
+    // 文字列でない値: 左から `+` と同じ誤り
+    let number = push_handle(Value::Int(5));
+    let list = push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Int(1)]))));
+    for (first, parts, l, r) in [
+        (-1, vec![handle(a), handle(number)], a, number),
+        (-1, vec![handle(number), lit("a")], number, a),
+        (-1, vec![lit("a"), handle(TL_NONE), handle(number)], a, TL_NONE),
+        (list, vec![handle(a)], list, a),
+        (number, vec![lit("a")], number, a),
+    ] {
+        assert_eq!(concat(first, &parts), TL_NONE);
+        let err = take_error();
+        ar_binop(OP_ADD, l, r);
+        let want = take_error();
+        assert!(want.is_some());
+        assert_eq!(err, want);
+    }
+    // `s += ..` の `s` が文字列でなく、`+` できるとき（先頭 + (部分の連結)）
+    let sum = concat(number, &[handle(push_handle(Value::Int(2)))]);
+    assert!(matches!(clone_value_at(sum), Value::Int(7)));
+    // 先に積まれた誤りは上書きしない
+    set_native_error("ValueError: earlier".to_string());
+    let before = arena_len();
+    assert_eq!(concat(-1, &[lit("a")]), TL_NONE);
+    assert_eq!(concat(-1, &[handle(number)]), TL_NONE);
+    assert_eq!(arena_len(), before);
+    assert_eq!(take_error().as_deref(), Some("ValueError: earlier"));
+    with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
+}
+
 /// 番号で呼ぶメソッド（field 100〜102・speed_plan.md 2-4）: 名前で呼ぶ field 73 と同じ値・同じ誤り。リストへの追加は何も積まない。
 #[test]
 fn methods_by_number_answer_like_the_ones_by_name() {

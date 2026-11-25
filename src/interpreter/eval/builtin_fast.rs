@@ -261,7 +261,11 @@ fn fast_min_max(id: FastBuiltin, items: &[Value]) -> Option<Value> {
 
 /// 整数の 10 進の文字列（`i64::to_string` と同じ）。
 pub(crate) fn int_text(n: i64) -> Rc<str> {
-    let mut buf = [0u8; 20];
+    Rc::from(int_digits(n, &mut [0u8; 20]))
+}
+
+/// [`int_text`] の文字列を `buf` に書いて返す（連結の途中で文字列を作らない・speed_plan.md 2-2）。
+pub(crate) fn int_digits(n: i64, buf: &mut [u8; 20]) -> &str {
     let mut at = buf.len();
     let mut rest = n.unsigned_abs();
     loop {
@@ -276,7 +280,7 @@ pub(crate) fn int_text(n: i64) -> Rc<str> {
         at -= 1;
         buf[at] = b'-';
     }
-    Rc::from(std::str::from_utf8(&buf[at..]).expect("ASCII digits"))
+    std::str::from_utf8(&buf[at..]).expect("ASCII digits")
 }
 
 /// 小数の文字列（`repr` と同じ・[`crate::interpreter::ops::py_float_repr`]）。

@@ -52,7 +52,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 番号で組み込みを呼ぶ（`CB_CALL_FAST_BUILTIN`・評価済みの引数で）。名前が組み込みそのものと確かめてから使う。
-    fn emit_fast_builtin(&mut self, id: crate::interpreter::FastBuiltin, handles: &[String]) -> String {
+    pub(super) fn emit_fast_builtin(&mut self, id: crate::interpreter::FastBuiltin, handles: &[String]) -> String {
         let arr = self.spill_handle_array(handles, "bargs");
         self.call_cb(CB_CALL_FAST_BUILTIN, &[format!("i32 {}", id as i32), format!("ptr {arr}"), format!("i32 {}", handles.len())])
     }

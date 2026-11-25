@@ -465,6 +465,110 @@ fn num_of_slow(h: i64, id: crate::interpreter::FastBuiltin) -> i64 {
     }
 }
 
+/// field 103（speed_plan.md 2-2）: 文字列の連結を 1 回で。状態を 1 回だけ借りて、使い回す置き場に並べてから値を 1 つ作る。
+/// 文字列でない値があれば（静的な型と違う・`s += ..` の `s` がほかの型）、今までの演算と同じ順で計算する。
+pub(super) extern "C" fn ar_str_concat(first: i64, parts: *const ArTextPart, n: i32) -> i64 {
+    // SAFETY: 生成コードがスタックに並べた `n` 個。
+    let parts = if n <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(parts, n as usize) } };
+    let done = with_state(|s| {
+        let mut guard = s.borrow_mut();
+        let st = &mut *guard;
+        if st.error.is_some() {
+            return Some(TL_NONE);
+        }
+        let buf = &mut st.text_scratch;
+        buf.clear();
+        if first >= 0 {
+            match st.arena.get(first as usize) {
+                Some(Value::Str(t)) => buf.push_str(t),
+                _ => return None,
+            }
+        }
+        for p in parts {
+            match p.kind {
+                0 => match st.arena.get(p.a as usize) {
+                    Some(Value::Str(t)) => buf.push_str(t),
+                    _ => return None,
+                },
+                _ => push_text_part(buf, p),
+            }
+        }
+        let h = st.arena.len() as i64;
+        st.arena.push(Value::Str(Rc::from(buf.as_str())));
+        // 長い文字列の後は置き場を抱えない
+        if buf.capacity() > 1 << 16 {
+            *buf = String::new();
+        }
+        Some(h)
+    });
+    match done {
+        Some(h) => h,
+        None => str_concat_slow(first, parts),
+    }
+}
+
+/// ハンドルでない部分（定数・数）を書く。
+fn push_text_part(buf: &mut String, p: &ArTextPart) {
+    match p.kind {
+        // SAFETY: 生成コードの定数（コンパイラが書いた UTF-8）の番地と長さ。
+        1 => buf.push_str(unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p.a as *const u8, p.b as usize)) }),
+        2 => buf.push_str(crate::interpreter::eval::int_digits(p.a, &mut [0u8; 20])),
+        _ => {
+            let mut f = crate::interpreter::ops::FloatBuf::new();
+            buf.push_str(crate::interpreter::ops::write_py_float(f64::from_bits(p.a as u64), true, &mut f));
+        }
+    }
+}
+
+#[inline(never)]
+fn str_concat_slow(first: i64, parts: &[ArTextPart]) -> i64 {
+    let interp_ptr = with_state(|s| s.borrow().interp_ptr);
+    if interp_ptr.is_null() {
+        set_native_error("NativeError: interpreter not set for a concatenation".to_string());
+        return TL_NONE;
+    }
+    let interp = unsafe { &mut *interp_ptr };
+    let add = |interp: &mut crate::interpreter::Interpreter, l: Value, r: Value| interp.apply_binop_dyn(&crate::ast::BinOp::Add, l, r);
+    let mut acc: Option<Value> = None;
+    let mut result = Ok(Value::None);
+    for p in parts {
+        let v = match p.kind {
+            0 => clone_value_at(p.a),
+            _ => {
+                let mut t = String::new();
+                push_text_part(&mut t, p);
+                Value::str(t)
+            }
+        };
+        match acc.take() {
+            None => acc = Some(v),
+            Some(l) => match add(interp, l, v) {
+                Ok(r) => acc = Some(r),
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            },
+        }
+    }
+    if result.is_ok() {
+        let rest = acc.unwrap_or_else(|| Value::str(""));
+        result = if first >= 0 { add(interp, clone_value_at(first), rest) } else { Ok(rest) };
+    }
+    match result {
+        Ok(v) => push_handle(v),
+        Err(e) => {
+            with_state(|s| {
+                let mut st = s.borrow_mut();
+                if st.error.is_none() {
+                    st.error = Some(e);
+                }
+            });
+            TL_NONE
+        }
+    }
+}
+
 /// `str(<float>)`（field 97・speed_plan.md 2-13）。`display` と同じ文字列を、値を箱に入れずに作る。
 pub(super) extern "C" fn ar_str_of_float(f: f64) -> i64 {
     if with_state(|s| s.borrow().error.is_some()) { return TL_NONE; }

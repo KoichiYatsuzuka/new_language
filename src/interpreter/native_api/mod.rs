@@ -202,6 +202,8 @@ struct NativeCallState {
     /// 評価のたびに作り直さず参照数の加算で使う。番号はプロセスで一意（`ar_make_str_ic`）、表はスレッドごと
     /// （`Rc<str>` はスレッドをまたげないので、非同期タスクのワーカーは自分の表に作る）。いちばん外の呼び出しを抜けても捨てない。
     str_consts: Vec<Option<Value>>,
+    /// 文字列の連結（field 103）の置き場（使い回して、途中の確保をなくす・speed_plan.md 2-2）。
+    text_scratch: String,
     /// 次の `ar_construct_ic` / `ar_call_method_ic` の引数のうち、「作りたての値を積んだばかりの欄」の印
     /// （bit i+1 = 引数 i・`ar_set_fresh` が入れ、次の呼び出しが入口で必ず読んで 0 に戻す・copy_alloc_speed_plan.md 2-4）。
     fresh_mask: u32,
@@ -315,6 +317,7 @@ thread_local! {
             protocol_args: Vec::new(),
             native_methods: crate::interpreter::ClassIdMap::default(),
             str_consts: Vec::new(),
+            text_scratch: String::new(),
             fresh_mask: 0,
         }
     });
@@ -987,6 +990,21 @@ pub struct ArCallbacks {
     pub list_push: extern "C" fn(i64, i64, i32),
     /// (リスト, 数のビット, 種類 0 = `int` / 1 = `float`) → `xs.append(v)`。値は積まない。
     pub list_push_num: extern "C" fn(i64, i64, i32),
+
+    // ── 文字列の連結（field 103・speed_plan.md 2-2） ──
+    /// (先頭のハンドルか -1, 部分の並び [`ArTextPart`], 個数) → つないだ文字列のハンドル。先頭があれば `先頭 + (部分の連結)`
+    /// （`s += ..`・先頭が `str` でなければ演算子のメソッドなど、今までの演算）。途中の文字列を作らず、確保は 1 回。
+    pub str_concat: extern "C" fn(i64, *const ArTextPart, i32) -> i64,
+}
+
+/// field 103（`str_concat`）の部分 1 つ（speed_plan.md 2-2）。生成コードがスタックに並べる（`{ i64, i64, i64 }`）。
+#[repr(C)]
+pub struct ArTextPart {
+    /// 0 = 文字列の値のハンドル（`a`）・1 = 生成コードの定数の文字列（番地 `a`・長さ `b`）・2 = `int`（`a`）・
+    /// 3 = `float`（ビット `a`）。数は `str(x)` の文字列。
+    pub kind: i64,
+    pub a: i64,
+    pub b: i64,
 }
 
 // SAFETY: 表の中身は関数の番地と、プロセスに 1 つの原子的な値の番地（読むだけ）だけ（7-7）。

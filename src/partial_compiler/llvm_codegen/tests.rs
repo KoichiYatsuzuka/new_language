@@ -527,6 +527,47 @@ fn doubled(let xs: list[str]) -> list[str]:
     assert!(total.contains(&field(super::CB_ARENA_COMPACT)) && total.contains("(i64 0, i64 %"), "{total}");
 }
 
+/// 文字列の連結の連なりは 1 回のコールバック（speed_plan.md 2-2）: リテラル・数を積まず、途中の文字列を作らない。`s += ..` も。
+/// 文字列と言えない `+` は今までの道。
+#[test]
+fn concatenations_are_one_call() {
+    let src = "\
+fn chain(let a: str, let n: int, let x: float) -> str:
+    return a + \"#\" + str(n) + (\":\" + str(x)) + f\"{a}/{n}\"
+
+fn loops(let words: list[str]) -> str:
+    mut s = \"\"
+    for w in words:
+        s += w + \",\"
+    return s
+
+fn other(let a: list[int], let b: list[int], let x: Any) -> Any:
+    let t = \"v:\" + str(x)
+    return [a + b, t]
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let uses = |body: &str, n: usize| {
+        body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
+    };
+    let body = body_of("chain");
+    assert_eq!(body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks")).count(), 1, "{body}");
+    assert_eq!(uses(&body, super::CB_STR_CONCAT), 1, "{body}");
+    assert!(body.contains("alloca [8 x { i64, i64, i64 }]"), "eight parts:\n{body}");
+    let body = body_of("loops");
+    assert_eq!((uses(&body, super::CB_STR_CONCAT), uses(&body, super::CB_BINOP)), (1, 0), "{body}");
+    let body = body_of("other");
+    assert_eq!((uses(&body, super::CB_STR_CONCAT), uses(&body, super::CB_CALL_FAST_BUILTIN)), (1, 1), "{body}");
+    assert_eq!(uses(&body, super::CB_BINOP), 1, "the lists:\n{body}");
+}
+
 /// 組み込みの値のメソッドは番号で呼ぶ（speed_plan.md 2-4）。リストへの数の追加は箱を作らず、何も積まないので、ループの周の終わりに
 /// 巻き戻しも要らない。受け手の型が分からない・クラスの呼び出しは今までの道。
 #[test]
@@ -662,7 +703,8 @@ fn numbers(let i: int, let x: float) -> float:
 fn texts(let s: str, let x: float, let i: int) -> str:
     let n = int(s) + ord(s)
     let f = float(s)
-    return str(x) + str(i) + str(n == 1) + f\"{s}\"
+    let t = [str(x), str(i), str(n == 1), format(s)]
+    return t[0]
 
 fn any_values(let a: Any, let b: Any) -> list[Any]:
     return [abs(a), min(a, b), len(a), str(a), chr(3), sqrt(b)]
@@ -699,7 +741,7 @@ fn local(let s: Any) -> Any:
     let body = body_of("texts");
     assert_eq!(uses(&body, super::CB_NUM_OF), 3, "{body}");
     assert_eq!((uses(&body, super::CB_STR_OF_FLOAT), uses(&body, super::CB_STR_OF_INT)), (1, 1), "{body}");
-    assert_eq!(uses(&body, super::CB_CALL_FAST_BUILTIN), 2, "str(bool) and the f-string:\n{body}");
+    assert_eq!(uses(&body, super::CB_CALL_FAST_BUILTIN), 2, "str(bool) and format(str):\n{body}");
     // 型の分からない値: `len` は field 68、ほかは番号
     let body = body_of("any_values");
     assert_eq!((uses(&body, super::CB_CALL_FAST_BUILTIN), uses(&body, super::CB_LEN)), (5, 1), "{body}");

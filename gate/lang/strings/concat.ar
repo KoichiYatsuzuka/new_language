@@ -1,0 +1,131 @@
+# concat.ar — 文字列の連結・f 文字列（speed_plan.md 2-2）。コンパイル済みコードは gate/ffi/native_concat.ar が同じ値を確かめる。
+from ...lib.check import check_eq
+
+class Tag:
+    mut name: str
+    mut count: int
+
+    fn __str__(let self) -> str:
+        return "<" + self.name + ">"
+
+    fn label(let self) -> str:
+        return self.name + "#" + str(self.count)
+
+# 文字列を足せるクラス（`+` が連結でない）
+class Log:
+    mut lines: list[str]
+
+    fn __add__(let self, let s: str) -> Log:
+        mut lines: list[str] = []
+        for x in self.lines:
+            lines.append(x)
+        lines.append(s)
+        return Log(lines)
+
+fn chain(let a: str, let n: int, let x: float) -> str:
+    return a + "#" + str(n) + ":" + str(x) + a
+
+fn parens(let a: str, let b: str) -> str:
+    return (a + "(") + (b + (")" + a)) + ""
+
+fn empties(let a: str) -> list[str]:
+    return ["" + a, a + "", "" + "", a + "" + a, "" + a + ""]
+
+fn fstrings(let s: str, let n: int, let x: float, let b: bool, let v: Any) -> list[str]:
+    return [f"{s}#{n}", f"{n}{x}", f"[{b}]", f"<{v}>", f"{s}", f"{n}", f"plain", f"", f"{x:.2f}|{n:>4}|{s:<3}|", f"{n + 1} {s + s} {s!r}"]
+
+fn numbers(let ns: list[int], let xs: list[float]) -> str:
+    mut acc = ""
+    for n in ns:
+        acc += "," + str(n)
+    for x in xs:
+        acc += f";{x}"
+    return acc
+
+fn element(let ns: list[int], let i: int) -> str:
+    return "n=" + str(ns[i]) + f" i={i} {ns[i] + 1}"
+
+fn objects(mut t: Tag) -> list[str]:
+    return [t.label(), f"{t}", "t:" + str(t), f"{t.name}/{t.count}", str(t.count) + t.name]
+
+fn accumulate(let words: list[str]) -> list[str]:
+    mut s = ""
+    mut u = "*"
+    for w in words:
+        s += w
+        s += "-"
+        u += w + u
+    return [s, u]
+
+fn add_to_log(let n: int) -> list[str]:
+    mut log = Log([])
+    log += "first"
+    log += "n" + str(n)
+    let more = log + "last"
+    return more.lines
+
+fn order(mut trace: list[str]) -> str:
+    fn step(let k: str) -> str:
+        trace.append(k)
+        return k
+    let r = step("a") + step("b") + f"{step('c')}" + str(step("d"))
+    return r
+
+fn note(mut trace: list[str], let k: str) -> str:
+    trace.append(k)
+    return k.upper()
+
+fn order_of_calls(mut trace: list[str]) -> str:
+    return note(trace, "a") + "-" + note(trace, "b") + f"{note(trace, 'c')}"
+
+fn raises(let n: int) -> str:
+    return "x" + str(10 // n) + "y"
+
+fn nested(let d: dict[str, str], let t: tuple[str, int]) -> str:
+    return d["k"] + t[0] + str(t[1]) + d["k"].upper()
+
+fn conditions(let a: str, let b: str) -> list[bool]:
+    return [a + b == "ab", (a + b) in "xaby", len(a + b + a) == 3]
+
+fn none_and_bool(let b: bool) -> str:
+    return "b=" + str(b) + " n=" + str(None) + " l=" + str([1, "a"])
+
+fn long_text(let n: int) -> int:
+    mut s = "0123456789"
+    for i in range(n):
+        s += s
+    return len(s) + len(s + s)
+
+# 文字列でない `+`
+fn not_text(let a: list[int], let b: list[int], let t: tuple[int, int]) -> list[Any]:
+    return [a + b, t + (3, 4), b"x" + b"y", 1 + 2, 1.5 + 2]
+
+check_eq(chain("é", -5, 2.0), "é#-5:2.0é", "chain")
+check_eq(chain("", -9223372036854775807 - 1, 1e16), "#-9223372036854775808:1e+16", "chain with extreme numbers")
+check_eq(parens("a", "日"), "a(日)a", "parentheses")
+check_eq(empties("x"), ["x", "x", "", "xx", "x"], "empty parts")
+check_eq(fstrings("s", 7, 0.5, True, None), ["s#7", "70.5", "[True]", "<None>", "s", "7", "plain", "", "0.50|   7|s  |", "8 ss 's'"], "f-strings")
+check_eq(fstrings("é", 0, float("nan"), False, [1, "q"])[1:4], ["0nan", "[False]", "<[1, 'q']>"], "f-strings of other values")
+check_eq(numbers([1, -2, 300], [0.1, 1e-7]), ",1,-2,300;0.1;1e-07", "numbers in loops")
+check_eq(element([5, 6], -1), "n=6 i=-1 7", "elements")
+mut t = Tag("body", 3)
+check_eq(objects(t), ["body#3", "<body>", "t:<body>", "body/3", "3body"], "fields and __str__")
+check_eq(accumulate(["a", "é"]), ["a-é-", "*a*é*a*"], "s += text")
+check_eq(add_to_log(4), ["first", "n4", "last"], "+= of a class that adds texts")
+mut trace: list[str] = []
+check_eq([order_of_calls(trace), "".join(trace)], ["A-BC", "abc"], "order of the parts")
+check_eq([raises(5), str(len(trace))], ["x2y", "3"], "a part that may fail")
+check_eq(nested({"k": "v"}, ("t", 9)), "vt9V", "elements of containers")
+check_eq(conditions("a", "b"), [True, True, True], "conditions")
+check_eq(none_and_bool(True), "b=True n=None l=[1, 'a']", "str of other values")
+check_eq(long_text(14), 491520, "long texts")
+check_eq(not_text([1], [2], (1, 2)), [[1, 2], (1, 2, 3, 4), b"xy", 3, 3.5], "other additions")
+mut caught = ""
+try:
+    raises(0)
+except ZeroDivisionError as e:
+    caught = str(e)
+check_eq(caught, "integer division by zero", "an error in a part")
+
+mut seen: list[str] = []
+check_eq([order(seen), "".join(seen)], ["abcd", "abcd"], "order with a nested function")

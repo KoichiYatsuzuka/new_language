@@ -202,7 +202,7 @@ mod builtins;
 // 番号で呼ぶ組み込み（speed_plan.md 2-13）
 mod builtin_fast;
 pub(crate) use builtin_fast::FastBuiltin;
-pub(crate) use builtin_fast::{fast_float, fast_int, fast_len, fast_ord, float_text, int_text};
+pub(crate) use builtin_fast::{fast_float, fast_int, fast_len, fast_ord, float_text, int_digits, int_text};
 mod py_builtins;
 // 値として使える組み込みの名前（タスク 1-7）。表示（`ops/display.rs`）・型検査の名前の表の突き合わせが使う。
 pub(crate) use builtins::is_builtin_function_name;
