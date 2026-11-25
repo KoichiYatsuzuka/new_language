@@ -732,31 +732,26 @@ impl<'a> GenCtx<'a> {
     /// ErrSlot への静的文字列書き込み + `ret i32 1` に展開する。
     /// それ以外のパターン（動的メッセージなど）は typed_failed を立てる。
     pub(super) fn emit_typed_raise(&mut self, exc_expr: &Expr) {
-        let (type_name, msg): (String, String) = match exc_expr {
-            Expr::Call { func, args, .. } => {
-                let Some(name) = ident_name(func.as_ref()) else {
-                    self.typed_failed = true;
-                    return;
-                };
-                let msg = match args.first() {
-                    None => String::new(),
-                    Some(CallArg::Positional(Expr::Str(s))) => s.to_string(),
-                    _ => {
-                        self.typed_failed = true;
-                        return;
-                    }
-                };
-                (name.to_string(), msg)
+        // 文字列から作り直しても同じ例外になるもの（組み込みの単純な例外で、引数が無いか文字列のリテラル 1 つ）だけ（known_bugs.md #62）。
+        // ⚠ 以前はどのクラスの名前でも・どの引数でも、名前と 1 つ目の文字列だけを書いていた。`KeyError`（`str(e)` が違う）・
+        //   `OSError` の系統（引数の読み方が違う）・利用者のクラスは typed 変種を作らない
+        const SIMPLE: &[&str] = &[
+            "ValueError", "TypeError", "IndexError", "RuntimeError", "ZeroDivisionError", "ArithmeticError", "OverflowError",
+            "NotImplementedError", "AssertionError",
+        ];
+        if let Expr::Call { func, args, .. } = exc_expr {
+            let name = ident_name(func).filter(|n| SIMPLE.contains(n) && self.plain_builtin(func, n));
+            let msg = match args.as_slice() {
+                [] => Some(String::new()),
+                [CallArg::Positional(Expr::Str(s))] if !s.is_empty() => Some(s.to_string()),
+                _ => None,
+            };
+            if let (Some(name), Some(msg)) = (name, msg) {
+                let name = name.to_string();
+                return self.emit_typed_error_return(&name, &msg);
             }
-            e if ident_name(e).is_some() => {
-                (ident_name(e).unwrap().to_string(), String::new())
-            }
-            _ => {
-                self.typed_failed = true;
-                return;
-            }
-        };
-        self.emit_typed_error_return(&type_name, &msg);
+        }
+        self.typed_failed = true;
     }
 
     /// typed モードで、静的な例外名・メッセージを ErrSlot へ書いて `ret i32 1` する（`raise` と数学の組み込み関数の定義域の誤りが共有）。

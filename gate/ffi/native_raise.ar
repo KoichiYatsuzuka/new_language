@@ -1,0 +1,47 @@
+# native_raise.ar — コンパイル済みコードの raise が、例外のクラス・フィールド・引数をそのまま伝える（known_bugs.md #62）
+# 以前は、利用者の例外が名前と 1 つ目の引数だけの文字列になり、except で捕まえられなかった。VM 側は gate/lang/exceptions/raise_values.ar。
+import test_modules.native_raise_module as m
+from ..lib.check import check_eq
+
+fn caught(let f: function[]->Any) -> list[Any]:
+    try:
+        return ["no error", f()]
+    except m.MyErr as e:
+        return ["MyErr", e.num, e.why, str(e), e.line > 0]
+    except m.Plain as e:
+        return ["Plain", e.n, str(e)]
+    except Exception as e:
+        return [repr(e), list(e.args)]
+
+fn f1() -> Any:
+    return m.fields(3)
+fn f2() -> Any:
+    return m.through(4)
+fn f3() -> Any:
+    return m.floats(-1.0)
+fn f4() -> Any:
+    return m.floats(11.0)
+fn f5() -> Any:
+    return m.given(m.MyErr("given", 7, "w"))
+fn f6() -> Any:
+    return m.method(5)
+fn f7() -> Any:
+    return m.in_loop([1, 2, -3])
+check_eq([caught(f1), caught(f2)], [["MyErr", 3, "because", "msg", True], ["MyErr", 4, "because", "msg", True]], "a user exception")
+check_eq([caught(f3), caught(f4), m.floats(1.0)], [["ValueError('negative')", ["negative"]], ["Plain", 11, "big"], 2.0], "floats")
+check_eq([caught(f5), caught(f6), m.method(2), caught(f7)], [["MyErr", 7, "w", "given", True], ["MyErr", 5, "holder", "too big", True], 2, ["Plain", -3, "in a loop"]], "values, methods and loops")
+fn with_args(let i: int) -> list[Any]:
+    fn f() -> Any:
+        return m.args(i)
+    return caught(f)
+check_eq([with_args(1), with_args(2), with_args(3)], [["ValueError('a', 5)", ["a", 5]], ["KeyError('k')", ["k"]], ["ValueError()", []]], "arguments")
+check_eq([with_args(4)[1], with_args(5), with_args(6)], [[2, "no file"], ["IndexError('index 5')", ["index 5"]], ["no error", 6]], "other arguments")
+fn narrow() -> str:
+    try:
+        m.fields(1)
+    except ValueError as e:
+        return "wrong"
+    except Exception as e:
+        return "Exception"
+    return "none"
+check_eq(narrow(), "Exception", "a user exception is not a ValueError")

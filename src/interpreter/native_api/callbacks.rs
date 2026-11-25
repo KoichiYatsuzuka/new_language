@@ -181,6 +181,7 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     subscript_slice: ar_subscript_slice,
     set_slice: ar_set_slice,
     make_seq: ar_make_seq,
+    raise_value: ar_raise_value,
 };
 
 #[cfg(test)]

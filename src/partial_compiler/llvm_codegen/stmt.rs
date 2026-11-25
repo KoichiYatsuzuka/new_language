@@ -308,44 +308,25 @@ impl<'a> GenCtx<'a> {
                 }
             }
 
-            Stmt::Raise { exc: Some(exc_expr), .. } => {
+            Stmt::Raise { exc: Some(exc_expr), span } => {
                 if self.typed_mode {
                     // typed ABI: ErrSlot に静的文字列を書き込み status 1 を返す。
                     // 対応パターンは `raise Name("literal")` / `raise Name()` のみ。
                     self.emit_typed_raise(exc_expr);
                     return;
                 }
-                // CB_RAISE(type_handle, msg_handle): 例外をスレッドの状態に積む（戻り値は使わない・#28）
-                let (type_h, msg_h) = match exc_expr {
-                    Expr::Call { func, args, .. } => {
-                        // func → type name, args[0] → message (or None)
-                        let (fv, ft) = self.gen_expr(func);
-                        let th = self.to_handle(&fv, ft);
-                        let mh = if let Some(a) = args.first() {
-                            let (av, at) = self.gen_expr(a.expr());
-                            self.to_handle(&av, at)
-                        } else {
-                            "0".to_string() // TL_NONE
-                        };
-                        (th, mh)
-                    }
-                    other => {
-                        let (v, vt) = self.gen_expr(other);
-                        let h = self.to_handle(&v, vt);
-                        (h, "0".to_string())
-                    }
-                };
-                self.call_cb(CB_RAISE, &[format!("i64 {type_h}"), format!("i64 {msg_h}")]);
+                // 例外の値を作り、VM の `raise` と同じ入口で送出する（known_bugs.md #62）。⚠ 以前はクラスの名前と 1 つ目の引数だけを
+                //   文字列で積み、利用者の例外のクラス・フィールド・2 つ目からの引数が消えていた（`except` で捕まえられなかった）
+                let h = self.gen_exception(exc_expr);
+                self.emit_raise_value(&h, span);
                 // この関数は `raise` しうる（直接呼ぶ側が確かめる・#28）
                 self.fail_sites += 1;
                 // 例外はスレッドの状態に積んだので、戻り値の型どおりに戻る（`float` は `ret double`・known_bugs.md #27）
                 self.emit_exception_return();
             }
             Stmt::Raise { exc: None, .. } => {
-                // bare re-raise: signal exception with empty type
-                let empty = self.str_const(b"");
-                self.call_cb(CB_RAISE, &["i64 0".to_string(), "i64 0".to_string()]);
-                let _ = empty;
+                // 今処理している例外の再送出（VM の `Reraise` と同じ `vm_reraise`）
+                self.call_cb(CB_RAISE_VALUE, &["i64 0".to_string(), "ptr null".to_string(), "i32 0".to_string(), "i32 0".to_string(), "i32 0".to_string()]);
                 self.fail_sites += 1;
                 self.emit_exception_return();
             }
@@ -1200,6 +1181,31 @@ impl<'a> GenCtx<'a> {
         gen(self, None);
         self.br(&b_done);
         self.start_block(&b_done);
+    }
+
+    /// `raise` する例外の値。組み込みの例外クラス（隠されていないもの）の生成は、箇所のセルにクラスを覚える生成で行う。
+    fn gen_exception(&mut self, e: &Expr) -> String {
+        if let Expr::Call { func, args, .. } = e {
+            let name = ident_name(func).filter(|n| crate::type_check::names::is_builtin_exception(n) && self.plain_builtin(func, n));
+            if let (Some(name), true) = (name, args.iter().all(|a| matches!(a, crate::ast::CallArg::Positional(_)))) {
+                let mask = self.method_mut_mask_args(args);
+                let vals: Vec<(String, Ty)> = args.iter().map(|a| self.gen_expr(a.expr())).collect();
+                let cell = self.ic_cell();
+                return self.emit_construct_args(cell, name, &vals, mask);
+            }
+        }
+        let (v, vt) = self.gen_expr(e);
+        self.to_handle(&v, vt)
+    }
+
+    /// 例外の値 `h` を送出する（`CB_RAISE_VALUE`）。ファイル名は、VM が埋め込みのソースを読むときの名前（`<compiled:モジュール名>`）。
+    fn emit_raise_value(&mut self, h: &str, span: &crate::token::Span) {
+        let stem = std::path::Path::new(&*span.file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let file = format!("<compiled:{stem}>");
+        let ptr = self.str_const(file.as_bytes());
+        self.call_cb(CB_RAISE_VALUE, &[
+            format!("i64 {h}"), ptr, format!("i32 {}", file.len()), format!("i32 {}", span.line.max(1)), format!("i32 {}", span.col),
+        ]);
     }
 
     /// `for` の見出しが読む保存点の置き場を作り、ループに入るたびに -1（巻き戻さない）にする（7-15）。ループの本体が値を

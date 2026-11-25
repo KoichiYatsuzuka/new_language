@@ -1061,6 +1061,11 @@ pub struct ArCallbacks {
     /// (種類, 要素, 個数, 作りたての印〔bit i+1 が要素 i〕) → 作った値。種類は 0 = リスト・1 = タプル・2 = set。数の要素は箱に入れない
     /// （[`ArArg`]）。
     pub make_seq: extern "C" fn(i32, *const ArArg, i32, u32) -> i64,
+
+    // ── 例外（field 121・known_bugs.md #62） ──
+    /// `raise <値>`: (例外の値, ファイル名, その長さ, 行, 桁)。VM の `raise` と同じ入口（`vm_raise`）で、クラスもフィールドもそのまま。
+    /// 行が 0 なら、今処理している例外の再送出（`raise` だけの文）。
+    pub raise_value: extern "C" fn(i64, *const u8, i32, i32, i32),
 }
 
 /// field 112（`construct_args`）の引数・field 120（`make_seq`）の要素 1 つ（生成コードがスタックか定数に並べる・`{ i64, i64 }`）。

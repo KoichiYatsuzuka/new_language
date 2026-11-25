@@ -1,0 +1,61 @@
+# native_raise_module.ar — 例外の値の送出（known_bugs.md #62）。gate/ffi/native_raise.ar が読む
+
+class MyErr(Error):
+    mut num: int
+    mut why: str
+
+class Plain(Error):
+    mut n: int
+
+class Holds:
+    mut name: str
+    mut last: int
+
+    fn check(mut self, let i: int) -> int:
+        self.last = i
+        if i > 3:
+            raise MyErr("too big", i, self.name)
+        return i
+
+fn fields(let i: int) -> int:
+    if i > 0:
+        raise MyErr("msg", i, "because")
+    return i
+
+fn args(let i: int) -> int:
+    if i == 1:
+        raise ValueError("a", 5)
+    if i == 2:
+        raise KeyError("k")
+    if i == 3:
+        raise ValueError()
+    if i == 4:
+        raise OSError(2, "no file", "x.txt")
+    if i == 5:
+        raise IndexError("index " + str(i))
+    return i
+
+fn floats(let x: float) -> float:
+    if x < 0.0:
+        raise ValueError("negative")
+    if x > 10.0:
+        raise Plain("big", int(x))
+    return x * 2.0
+
+fn through(let i: int) -> str:
+    return "got " + str(fields(i))
+
+fn given(let e: MyErr) -> int:
+    raise e
+
+fn method(let i: int) -> int:
+    mut h = Holds("holder", 0)
+    return h.check(i)
+
+fn in_loop(let xs: list[int]) -> int:
+    mut t = 0
+    for x in xs:
+        if x < 0:
+            raise Plain("in a loop", x)
+        t += x
+    return t

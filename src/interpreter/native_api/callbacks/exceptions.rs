@@ -31,6 +31,33 @@ pub(super) extern "C" fn ar_raise_exc(type_h: i64, msg_h: i64) -> i64 {
     TL_EXCEPTION
 }
 
+/// field 121（known_bugs.md #62）: `raise <値>`。VM の `raise` と同じ `vm_raise`（位置のフィールドを入れ、`current_exception` に置く）を
+/// 呼び、伝播の印を誤りとして積む（入口が取り出し、VM の `except` が元の値を受け取る）。先に積まれた誤りがあれば何もしない。
+pub(super) extern "C" fn ar_raise_value(h: i64, file_ptr: *const u8, file_len: i32, line: i32, col: i32) {
+    let (has_err, value, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.error.is_some() || st.pending_raise.is_some(), st.clone_value(h), st.interp_ptr)
+    });
+    if has_err {
+        return;
+    }
+    if interp_ptr.is_null() {
+        set_native_error("NativeError: interpreter not set for raise".to_string());
+        return;
+    }
+    // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）
+    let interp = unsafe { &mut *interp_ptr };
+    let err = match line {
+        0 => interp.vm_reraise(),
+        line => {
+            let file = native_str(file_ptr, file_len, "file name").unwrap_or("<compiled>");
+            let span = crate::token::Span { file: file.into(), line: line as usize, col: col as usize };
+            interp.vm_raise(value, &span)
+        }
+    };
+    set_native_error(err);
+}
+
 pub(super) extern "C" fn ar_make_cell(init_h: i64) -> i64 {
     with_state(|s| {
         let mut st = s.borrow_mut();
