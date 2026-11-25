@@ -352,9 +352,11 @@ impl<'a> GenCtx<'a> {
                 let pre_pos = self.loop_pre_pos();
                 self.br(&cond_blk);
                 self.start_block(&cond_blk);
+                let cb_from = self.cb_sites;
                 let cc = self.gen_cond(cond);
                 self.br_cond(&cc, &body_blk, &exit_blk);
                 self.start_block(&body_blk);
+                self.loop_cb_from = Some(cb_from);
                 self.gen_loop_body(body, &cond_blk, &exit_blk, pre_pos, |_| {});
                 self.start_block(&exit_blk);
             }
@@ -1166,6 +1168,7 @@ impl<'a> GenCtx<'a> {
         latch_extra: impl FnOnce(&mut Self),
     ) {
         let latch = self.fresh_blk();
+        let cb_from = self.loop_cb_from.take().unwrap_or(self.cb_sites);
         let pushes_before = self.push_sites;
         let log_before = self.handle_store_log.len();
         let declared_before = self.declared_log.len();
@@ -1176,6 +1179,9 @@ impl<'a> GenCtx<'a> {
         self.loop_stack.pop();
         self.br(&latch);
         self.start_block(&latch);
+        if self.cb_sites > cb_from && !self.typed_mode && !self.terminated {
+            self.emit_loop_pending_check();
+        }
         latch_extra(self);
         // typed 変種はコールバックを使えない（積む箇所も無いので巻き戻しは要らない）
         if let (true, Some(pos), false) = (self.push_sites > pushes_before, pre_pos, self.typed_mode) {

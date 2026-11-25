@@ -36,6 +36,13 @@ impl<'a> GenCtx<'a> {
             fresh_fns:       HashSet::new(),
             fn_returns_fresh: HashSet::new(),
             ret_counts:      (0, 0),
+            cb_sites:        0,
+            loop_cb_from:    None,
+            cb_fns:          HashSet::new(),
+            fn_has_cb:       HashSet::new(),
+            rec_fns:         HashSet::new(),
+            fn_calls:        HashMap::new(),
+            cur_fn:          String::new(),
             fn_fails:        HashSet::new(),
             fail_sites:      0,
             handle_store_log: Vec::new(),
@@ -587,6 +594,13 @@ impl<'a> GenCtx<'a> {
     /// （`gen_typed_call`）ので何も足さない。番地で呼ぶ変種（`blk_mode`）で出すと、コールバックを使ったのでその変種が
     /// 捨てられる（`call_cb` の `blk_failed`）。それが正しい: その変種は例外を伝えられない。
     pub(super) fn check_exc_after_call(&mut self, sym: &str) {
+        // 直接の呼び出しの記録（#53）
+        if !self.typed_mode {
+            self.fn_calls.entry(self.cur_fn.clone()).or_default().insert(sym.to_string());
+            if self.cb_fns.contains(sym) {
+                self.cb_sites += 1;
+            }
+        }
         if self.typed_mode || self.terminated || !self.failing_fns.contains(sym) {
             return;
         }
@@ -600,6 +614,44 @@ impl<'a> GenCtx<'a> {
         self.start_block(&exc);
         self.emit_exception_return();
         self.start_block(&cont);
+    }
+
+    /// 誤り・例外が積まれていたらすぐ戻る確かめを、`ctr`（`i32` の置き場）で数えて [`PENDING_CHECK_EVERY`] 回に 1 回だけ行う
+    /// （known_bugs.md #53）。コールバックが積んだ誤りの後も生成コードは続きを走る（#38）ので、誤りの後の値（0・`None`）で
+    /// 終わらなくなるループと再帰を、ここで止める。
+    pub(super) fn emit_pending_check(&mut self, load: &str, store: &str, ctr: &str) {
+        let (n, n1, m, due) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{n} = load {load}, ptr {ctr}{}", if load.contains("atomic") { " monotonic, align 4" } else { "" }));
+        self.ec(&format!("{n1} = add i32 {n}, 1"));
+        self.ec(&format!("store {store} {n1}, ptr {ctr}{}", if store.contains("atomic") { " monotonic, align 4" } else { "" }));
+        self.ec(&format!("{m} = and i32 {n1}, {}", PENDING_CHECK_EVERY - 1));
+        self.ec(&format!("{due} = icmp eq i32 {m}, 0"));
+        let (check, exc, cont) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&due, &check, &cont);
+        self.start_block(&check);
+        let pending = self.call_cb(CB_EXC_PENDING, &[]);
+        let is_set = self.fresh_reg();
+        self.ec(&format!("{is_set} = icmp ne i32 {pending}, 0"));
+        self.br_cond(&is_set, &exc, &cont);
+        self.start_block(&exc);
+        self.emit_exception_return();
+        self.start_block(&cont);
+    }
+
+    /// ループの周の終わりの確かめ（#53）。
+    pub(super) fn emit_loop_pending_check(&mut self) {
+        let ctr = format!("%_chk{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{ctr} = alloca i32, align 4"));
+        self.ea(&format!("store i32 0, ptr {ctr}"));
+        self.emit_pending_check("i32", "i32", &ctr);
+    }
+
+    /// 自分に戻りうる関数の入口の確かめ（#53）。数えるのはモジュールに 1 つの大域（スレッドをまたいでも、ずれるだけ）。
+    pub(super) fn emit_recursion_check(&mut self) {
+        if self.rec_fns.contains(&self.cur_fn) {
+            self.emit_pending_check("atomic i32", "atomic i32", "@_rec_chk");
+        }
     }
 
     // ── Typed ABI helpers ─────────────────────────────────────────────────────
@@ -1601,6 +1653,9 @@ impl<'a> GenCtx<'a> {
         if self.blk_mode {
             self.blk_failed = true;
         }
+        if cb_can_fail(field) {
+            self.cb_sites += 1;
+        }
         let (ret_ty, param_tys) = cb_sig(field);
         // アリーナへ積みうるか（9-1）: ハンドルを返すもの。生の整数・保存点・トークンを返すものは積まない
         // 結果を残さない巻き戻し（`int` / `float` を返す呼び出しの後・残す値 0）も積まない（9-2）
@@ -1722,7 +1777,7 @@ pub(super) fn raw_store_conv(
 #[derive(Debug, PartialEq)]
 pub(super) enum CallKind {
     /// 番地を取るコールバック（`CB_INST_BLOCK` / `CB_ATTR_BLOCK` / `CB_ATTR_BLOCKS` / `CB_NUM_FIELD_PTR` /
-    /// `CB_NUM_FIELD_READ_PTR`）・保存点を取るだけの `CB_ARENA_SAVE`・
+    /// `CB_NUM_FIELD_READ_PTR`）・保存点を取るだけの `CB_ARENA_SAVE`・誤りが積まれているかを見るだけの `CB_EXC_PENDING`・
     /// 番地で呼ぶ変種（`@X_blk`）・LLVM の組み込み: インスタンスを持つフィールドを書き換えず、エラーも積まない（7-19）
     KeepsBlocks,
     /// ほかの呼び出し（ほかのコールバック・直接呼び出し・関数の値・引けなかったもの）
@@ -1755,7 +1810,7 @@ pub(super) fn cb_field_of_call(body: &str, regs: &mut HashMap<String, usize>) ->
         .and_then(|s| rest[s..].split_once('(').map(|(name, _)| name));
     Some(match callee {
         Some(name) if name.starts_with("@llvm.") => CallKind::KeepsBlocks,
-        Some(name) if matches!(regs.get(name), Some(&(CB_INST_BLOCK | CB_ATTR_BLOCK | CB_ATTR_BLOCKS | CB_ARENA_SAVE | CB_NUM_FIELD_PTR | CB_NUM_FIELD_READ_PTR))) => CallKind::KeepsBlocks,
+        Some(name) if matches!(regs.get(name), Some(&(CB_INST_BLOCK | CB_ATTR_BLOCK | CB_ATTR_BLOCKS | CB_ARENA_SAVE | CB_NUM_FIELD_PTR | CB_NUM_FIELD_READ_PTR | CB_EXC_PENDING))) => CallKind::KeepsBlocks,
         // 番地で呼ぶ変種（7-14）: 本体は何も呼ばず、渡された塊の数値のフィールドだけを読み書きする（子を差し替えず、誤りも
         // 積まない・作れなかった変種は呼ぶ側ごと作り直すので、呼び出しが残るのは作れた変種だけ）。覚えた番地はそのまま使える（7-19）
         Some(name) if name.starts_with('@') && name.ends_with("_blk") => CallKind::KeepsBlocks,

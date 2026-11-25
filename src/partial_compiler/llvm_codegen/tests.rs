@@ -1796,3 +1796,92 @@ fn add(let a: P, let b: P) -> float:
     assert_eq!(binds("bind"), [true, false]);
     assert_eq!(binds("add"), [true, false]);
 }
+
+/// 誤りを積みうるループの周の終わりと、自分に戻る関数の入口で、誤りが積まれていないかを見る（known_bugs.md #53）。数だけのループ・
+/// 関数、誤りを積みうる呼び出しの無い再帰には何も足さない。
+#[test]
+fn loops_and_recursion_stop_after_an_error() {
+    let src = "fn scan(let xs: list[int]) -> int:
+    mut i = 0
+    while xs[i] == 0:
+        i += 1
+    return i
+
+fn numbers(let n: int) -> int:
+    mut t = 0
+    for i in range(n):
+        t += i * i
+    mut k = 0
+    while k < t:
+        k += 3
+    return k
+
+fn read(let xs: list[int], let i: int) -> int:
+    return xs[i]
+
+fn calls(let xs: list[int], let n: int) -> int:
+    mut t = 0
+    for i in range(n):
+        t += read(xs, i)
+    return t
+
+fn calls_numbers(let n: int) -> int:
+    mut t = 0
+    for i in range(n):
+        t += numbers(i)
+    return t
+
+fn down(let xs: list[int], let i: int) -> int:
+    if i < 0:
+        return 0
+    return read(xs, i) + down(xs, i - 1)
+
+fn ping(let xs: list[int], let i: int) -> int:
+    if xs[i] == 1:
+        return i
+    return pong(xs, i + 1)
+
+fn pong(let xs: list[int], let i: int) -> int:
+    return ping(xs, i + 1)
+
+fn fact(let n: int) -> int:
+    if n < 2:
+        return 1
+    return n * fact(n - 1)
+
+fn outer(let xs: list[int]) -> int:
+    return down(xs, 1)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> String {
+        let start = ir.find(&format!("define internal i64 @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("
+")
+    };
+    let checks = |f: &str| body(f).matches(&format!("i32 0, i32 {}
+", super::CB_EXC_PENDING)).count();
+    let at_entry = |f: &str| body(f).matches("@_rec_chk monotonic").count() / 2;
+    let got: Vec<(&str, usize, usize)> = ["scan", "numbers", "read", "calls", "calls_numbers", "down", "ping", "pong", "fact", "outer"]
+        .into_iter()
+        .map(|f| (f, checks(f), at_entry(f)))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("scan", 1, 0),
+            ("numbers", 0, 0),
+            ("read", 0, 0),
+            ("calls", 1, 0),
+            ("calls_numbers", 0, 0),
+            ("down", 1, 1),
+            ("ping", 1, 1),
+            ("pong", 1, 1),
+            ("fact", 0, 0),
+            ("outer", 0, 0),
+        ]
+    );
+}

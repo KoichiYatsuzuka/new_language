@@ -38,8 +38,11 @@ impl<'a> GenCtx<'a> {
         self.current_fn_ret = ret_ty;
         // この関数の `_impl` がアリーナへ積むかを数え始める（入口の先読みを含む・9-2）
         let pushes_at_start = self.push_sites;
-        // `raise` しうるか（known_bugs.md #28）も数え始める
+        // `raise` しうるか（known_bugs.md #28）・誤りを積みうるか（#53）も数え始める
         let fails_at_start = self.fail_sites;
+        let cbs_at_start = self.cb_sites;
+        self.cur_fn = name.to_string();
+        self.emit_recursion_check();
 
         // Populate param_classes for type-specialised field reads.
         self.param_classes.clear();
@@ -165,6 +168,9 @@ impl<'a> GenCtx<'a> {
         }
         if self.fail_sites > fails_at_start {
             self.fn_fails.insert(name.to_string());
+        }
+        if self.cb_sites > cbs_at_start {
+            self.fn_has_cb.insert(name.to_string());
         }
         let (returns, fresh) = self.ret_counts;
         if ret_ty == Ty::Handle && returns > 0 && returns == fresh {
@@ -397,6 +403,8 @@ impl<'a> GenCtx<'a> {
         self.fast_failed = false;
         // `_fast` が `raise` しうるか（known_bugs.md #28）は `_impl` と別に、この本体で決める
         let fails_at_start = self.fail_sites;
+        let cbs_at_start = self.cb_sites;
+        self.cur_fn = fast_fail_key(name);
         self.fast_flattened.clear();
         // Build fast signature: for each param, if it's a class instance with
         // pre-readable fields → expand to scalars; otherwise keep as i64 handle.
@@ -518,6 +526,7 @@ impl<'a> GenCtx<'a> {
         }
         let _ = fast_field_setup; // already handled above
 
+        self.emit_recursion_check();
         self.gen_stmts(body);
 
         if ret_ty == Ty::Float {
@@ -535,6 +544,9 @@ impl<'a> GenCtx<'a> {
         } else {
             if self.fail_sites > fails_at_start {
                 self.fn_fails.insert(fast_fail_key(name));
+            }
+            if self.cb_sites > cbs_at_start {
+                self.fn_has_cb.insert(fast_fail_key(name));
             }
             self.finish_block_cache();
             self.fn_defs.push_str(&format!(
@@ -692,8 +704,15 @@ impl<'a> GenCtx<'a> {
         });
 
         let fails_at_start = self.fail_sites;
+        let cbs_at_start = self.cb_sites;
+        self.cur_fn = name.to_string();
+        self.emit_recursion_check();
         self.gen_stmts(body);
         self.block_stack.pop();
+        // 誤りを積みうるか（#53・溜める先のリストを作るだけなら数えない）
+        if self.cb_sites > cbs_at_start {
+            self.fn_has_cb.insert(name.to_string());
+        }
         // 本体が `raise` するか、`raise` しうる関数を直接呼んだ（known_bugs.md #28・`fn_fails`）
         if self.fail_sites > fails_at_start {
             self.fn_fails.insert(name.to_string());

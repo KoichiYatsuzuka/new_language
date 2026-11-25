@@ -780,6 +780,12 @@ otherwise). Receivers look at the **state**, never at the return value:
   (known_bugs.md #38). **This is the adopted behaviour** (2026-11-24, the user's decision): the exception that
   reaches Arrow code is still correct; only direct writes after the error (address-called variants, raw-layout field
   stores, `_fast` arithmetic) may run where the VM would have stopped. Do not "fix" it by checking after every callback.
+- Because the generated code runs on after such an error (reads give `0` / `None`), a loop or a recursion could never end
+  (known_bugs.md #53). A loop whose condition or body can record an error (`cb_sites`: failing callbacks, or direct calls of
+  `cb_fns`) counts its rounds and asks `CB_EXC_PENDING` once in 256 (`emit_loop_pending_check`); a function that can reach
+  itself through direct calls and can record an error (`rec_fns`) does the same at its entry (`emit_recursion_check`). Both
+  sets come from the fixpoint in `generate_llvm_module`. A new callback that can never record an error goes into
+  `cb_can_fail`'s list.
 - typed variants (`_typed`, zero-TLS) never call `_impl`; they propagate through the `ErrSlot` status.
 
 ---

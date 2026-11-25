@@ -416,6 +416,38 @@ fn fast_fail_key(sym: &str) -> String {
     format!("{sym}#fast")
 }
 
+/// 直接の呼び出しをたどって自分に戻る関数のうち、誤りを積みうるもの（known_bugs.md #53）。
+fn recursive_fns(calls: &HashMap<String, HashSet<String>>, has_cb: &HashSet<String>) -> HashSet<String> {
+    let reaches_itself = |f: &String| {
+        let mut seen: HashSet<&String> = HashSet::new();
+        let mut todo: Vec<&String> = calls.get(f).into_iter().flatten().collect();
+        while let Some(g) = todo.pop() {
+            if g == f {
+                return true;
+            }
+            if seen.insert(g) {
+                todo.extend(calls.get(g).into_iter().flatten());
+            }
+        }
+        false
+    };
+    calls.keys().filter(|f| has_cb.contains(*f) && reaches_itself(f)).cloned().collect()
+}
+
+/// ループの周・再帰の入口で、誤りが積まれていないかを見る間隔（known_bugs.md #53・2 の累乗）。
+const PENDING_CHECK_EVERY: u32 = 256;
+
+/// 誤りを積みうるコールバックか（known_bugs.md #53）。箱を作る・保存点・番地・確かめるだけのものは積まない。
+fn cb_can_fail(field: usize) -> bool {
+    !matches!(
+        field,
+        CB_MAKE_INT | CB_MAKE_FLOAT | CB_MAKE_STR | CB_MAKE_STR_IC | CB_MAKE_LIST | CB_MAKE_TUPLE | CB_ARENA_SAVE | CB_ARENA_COMPACT
+            | CB_COMPACT_MANY | CB_MAKE_CELL | CB_GET_CELL | CB_SET_CELL | CB_ENTER_METHOD_CTX | CB_LEAVE_METHOD_CTX | CB_METHOD_GUARD
+            | CB_SET_FRESH | CB_INST_BLOCK | CB_ATTR_BLOCK | CB_ATTR_BLOCKS | CB_NUM_FIELD_PTR | CB_NUM_FIELD_READ_PTR | CB_NEW_INSTANCE
+            | CB_ITER_DROP | CB_EXC_PENDING | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_FN_TYPED_PTR | CB_LIST_APPEND
+    )
+}
+
 fn store_ty(t: Ty) -> Ty { if t == Ty::Bool { Ty::Handle } else { t } }
 
 /// 型区分に対応する LLVM IR 型文字列を返す。
@@ -701,6 +733,9 @@ fn module_header() -> &'static str {
 
 @CB = internal global ptr null
 
+; 自分に戻りうる関数の入口で誤りを確かめる回数（known_bugs.md #53）
+@_rec_chk = internal global i32 0, align 4
+
 define void @ar_init(ptr %cb) {
   store ptr %cb, ptr @CB
   ret void
@@ -908,6 +943,18 @@ struct GenCtx<'a> {
     fn_fails: HashSet<String>,
     /// これまでに出した `raise` と直接呼び出しの後の確かめの数（`fn_fails` を決める）。
     fail_sites: usize,
+    /// これまでに出した、誤りを積みうる呼び出し（コールバックと、`cb_fns` の関数の直接呼び出し）の数（known_bugs.md #53）。
+    cb_sites: usize,
+    /// 今のループの条件を出す前の `cb_sites`（`while` が `gen_loop_body` へ渡す）。
+    loop_cb_from: Option<usize>,
+    /// 誤りを積みうるコールバックを（呼んだ先も含めて）持つモジュールの関数（#53・不動点の入力）と、この周回で分かったもの（出力）。
+    cb_fns: HashSet<String>,
+    fn_has_cb: HashSet<String>,
+    /// 直接の呼び出しで自分に戻りうる `cb_fns` の関数（#53・不動点の入力）: 入口で誤りが積まれていないかを見る。
+    rec_fns: HashSet<String>,
+    /// 今の周回で出した直接の呼び出し（呼ぶ側 → 呼ばれる側）と、今の関数の名前（`_fast` は [`fast_fail_key`]）。
+    fn_calls: HashMap<String, HashSet<String>>,
+    cur_fn: String,
     /// モジュールの最上位で束縛される名前（関数・クラス・変数・import・5-2）。組み込み関数を隠しうるのは
     /// これとローカルだけ（1-7 以降、生成コードはモジュール自身の大域で走る）。
     top_names: HashSet<String>,
@@ -1787,6 +1834,9 @@ pub fn generate_llvm_module(
     let mut failing: HashSet<String> = HashSet::new();
     // 作りたての値を返す関数（2-6）も空から始めて増やす
     let mut fresh_fns: HashSet<String> = HashSet::new();
+    // 誤りを積みうる関数・その中で直接の呼び出しが自分に戻るもの（known_bugs.md #53）も同じ不動点で増やす
+    let mut cb_fns: HashSet<String> = HashSet::new();
+    let mut rec_fns: HashSet<String> = HashSet::new();
     let mut pre_lists: HashMap<String, Vec<(String, String)>> = HashMap::new();
     let slot_fields = std::rc::Rc::new(slot_fields_of(stmts, &raw_classes));
     let mut ctx = loop {
@@ -1794,6 +1844,8 @@ pub fn generate_llvm_module(
         ctx.pushing_fns = pushing.clone();
         ctx.failing_fns = failing.clone();
         ctx.fresh_fns = fresh_fns.clone();
+        ctx.cb_fns = cb_fns.clone();
+        ctx.rec_fns = rec_fns.clone();
         ctx.pre_lists = pre_lists.clone();
         ctx.raw_classes = raw_classes.clone();
         ctx.slot_fields = slot_fields.clone();
@@ -1825,7 +1877,10 @@ pub fn generate_llvm_module(
             }
             ctx.current_class = None;
         }
+        let rec_found = recursive_fns(&ctx.fn_calls, &ctx.fn_has_cb);
         if ctx.fn_pushes == pushing
+            && ctx.fn_has_cb == cb_fns
+            && rec_found == rec_fns
             && ctx.fn_fails == failing
             && ctx.blk_evicted.is_empty()
             && ctx.pre_found == pre_lists
@@ -1836,6 +1891,8 @@ pub fn generate_llvm_module(
         pushing = ctx.fn_pushes.clone();
         failing = ctx.fn_fails.clone();
         fresh_fns = ctx.fn_returns_fresh.clone();
+        cb_fns = ctx.fn_has_cb.clone();
+        rec_fns = rec_found;
         // 番地を受け取る変種の並び（7-19）: 本体の生成だけで決まる（呼ぶ側が `_pre` を呼ぶかに依らない）ので、次の周回で止まる
         pre_lists = ctx.pre_found.clone();
         for s in &ctx.blk_evicted {

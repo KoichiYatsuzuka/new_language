@@ -461,6 +461,7 @@ impl<'a> GenCtx<'a> {
                 let pre_pos = self.loop_pre_pos();
                 self.br(&cond_blk);
                 self.start_block(&cond_blk);
+                let cb_from = self.cb_sites;
                 let cc = self.gen_cond(cond);
                 self.br_cond(&cc, &body_blk, &exit_blk);
                 self.start_block(&body_blk);
@@ -468,6 +469,7 @@ impl<'a> GenCtx<'a> {
                     result_al: result_al.clone(), result_ty: Ty::Handle, exit_label: exit_blk.clone(), list_al: list_al.clone(),
                     iter_depth: self.iter_scopes.len(),
                 });
+                self.loop_cb_from = Some(cb_from);
                 self.gen_loop_body(body, &cond_blk, &exit_blk, pre_pos, |_| {});
                 self.block_stack.pop();
                 self.start_block(&exit_blk);
