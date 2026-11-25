@@ -41,6 +41,7 @@ fn run(let name: str, let f: function[let int]->float, let div: int) -> None:
         secs -= base / float(div)
     print("MICRO " + name + " " + str(secs * 1000000000.0 / float(n)))
     print("CHECK " + name + " " + str(r))
+    print("COUNT " + name + " " + str(n))
 
 run("int_arith", o_int_arith, 1)
 run("float_arith", o_float_arith, 1)
