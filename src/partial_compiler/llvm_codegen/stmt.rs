@@ -76,6 +76,18 @@ impl<'a> GenCtx<'a> {
             }
             // 代入は VM の `SetAttr` / `SetTraitAttr` と同じ入口（`attr_assign_evaled` / `trait_assign_evaled`・1-4）。
             // 代入先の形は `stmt_eligible` が `obj.attr` / `obj::T.attr` に絞っている。
+            // `obj[b:e:s] = v`（speed_plan.md 2-21）: 値 → 容器 → 境界の順
+            Stmt::AttrAssign { target: Expr::Subscript { object, index, .. }, value, span: _ }
+                if matches!(**index, Expr::Slice { .. }) =>
+            {
+                let Expr::Slice { begin, end, step } = &**index else { unreachable!("checked by the guard") };
+                let (v, vt) = self.gen_expr(value);
+                let vh = self.to_handle(&v, vt);
+                let (obj, ot) = self.gen_expr(object);
+                let oh = self.to_handle(&obj, ot);
+                let args = self.gen_slice_parts([begin, end, step]);
+                self.call_cb(CB_SET_SLICE, &[vec![format!("i64 {oh}")], args, vec![format!("i64 {vh}")]].concat());
+            }
             // `obj[key] = v`（speed_plan.md 2-7）: VM と同じく、値 → 容器 → キーの順に評価する
             Stmt::LetTuple { targets, value, .. } => self.gen_let_tuple(targets, value),
             Stmt::AttrAssign { target: target @ Expr::Subscript { object, index, .. }, value, span: _ } => {
@@ -1026,6 +1038,25 @@ impl<'a> GenCtx<'a> {
         self.emit_attr_assign_typed(oh, attr, &res2, rest2);
         self.br(&b_done);
         self.start_block(&b_done);
+    }
+
+    /// スライスの境界 3 つ（`CB_SUBSCRIPT_SLICE` の種類と値の 4 引数）。整数は箱に入れない。
+    pub(super) fn gen_slice_parts(&mut self, parts: [&Option<Box<Expr>>; 3]) -> Vec<String> {
+        let mut kinds = 0;
+        let words = [0, 1, 2].map(|i| match parts[i] {
+            None => "i64 0".to_string(),
+            Some(e) => {
+                let (v, vt) = self.gen_expr(e);
+                let (v, vt) = self.unbox_num(&v, vt);
+                let (kind, v) = match vt {
+                    Ty::Int => (1, v),
+                    _ => (2, self.to_handle(&v, vt)),
+                };
+                kinds |= kind << (2 * i);
+                format!("i64 {v}")
+            }
+        });
+        [vec![format!("i32 {kinds}")], words.to_vec()].concat()
     }
 
     /// 添字の容器のハンドルとキー（`CB_SET_ITEM` の 3 引数）。容器 → キーの順に評価する。

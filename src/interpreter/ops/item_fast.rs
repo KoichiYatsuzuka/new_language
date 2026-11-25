@@ -60,6 +60,64 @@ fn at(items: &[Value], i: i64) -> Option<&Value> {
     usize::try_from(i).ok().and_then(|i| items.get(i))
 }
 
+/// スライスの境界（VM のスタックの値・コンパイル済みコードのハンドル）。整数か省略（`None`）でなければ空（今までの入口が `Index` と誤りを扱う）。
+#[inline]
+pub(crate) fn slice_bound_fast(v: &Value) -> Option<Option<i64>> {
+    match v {
+        Value::Int(n) => Some(Some(*n)),
+        Value::None => Some(None),
+        _ => None,
+    }
+}
+
+/// リスト・文字列・バイト列・タプルの切り出し `obj[begin:end:step]`（speed_plan.md 2-21・`eval_subscript_slice` も使う）。ほかの値・
+/// `step` が 0 なら空。
+/// ⚠ 以前はスライスの値（`Value::Slice`）を作ってから、位置の並び（`Vec`）を作って 1 つずつ取り出していた。文字列は全部の文字を
+///   `Vec<char>` に並べていた（文字列の長さに比例する確保）。
+pub(crate) fn slice_fast(obj: &Value, begin: Option<i64>, end: Option<i64>, step: i64) -> Option<Value> {
+    use crate::interpreter::eval::{compute_slice_indices, contiguous_slice};
+    if step == 0 {
+        return None;
+    }
+    let pick = |len: usize| compute_slice_indices(len as i64, begin, end, step);
+    Some(match obj {
+        Value::List(items) => {
+            let items = items.try_borrow().ok()?;
+            let out = match step {
+                1 => items[contiguous_slice(items.len(), begin, end)].to_vec(),
+                _ => pick(items.len()).into_iter().map(|i| items[i].clone()).collect(),
+            };
+            Value::List(Rc::new(RefCell::new(out)))
+        }
+        Value::Str(s) if s.is_ascii() => match step {
+            1 => {
+                let r = contiguous_slice(s.len(), begin, end);
+                match r.len() {
+                    1 => Value::Str(char_at(s, r.start as i64)?),
+                    _ => Value::str(&s[r]),
+                }
+            }
+            _ => Value::str(pick(s.len()).into_iter().map(|i| s.as_bytes()[i] as char).collect::<String>()),
+        },
+        Value::Str(s) => {
+            let chars: Vec<char> = s.chars().collect();
+            Value::str(pick(chars.len()).into_iter().map(|i| chars[i]).collect::<String>())
+        }
+        Value::Bytes(b) => Value::bytes(match step {
+            1 => b[contiguous_slice(b.len(), begin, end)].to_vec(),
+            _ => pick(b.len()).into_iter().map(|i| b[i]).collect(),
+        }),
+        Value::Tuple(t) => {
+            let vals = t.all_values();
+            Value::Tuple(Rc::new(crate::interpreter::TupleData::new(match step {
+                1 => vals[contiguous_slice(vals.len(), begin, end)].to_vec(),
+                _ => pick(vals.len()).into_iter().map(|i| vals[i].clone()).collect(),
+            })))
+        }
+        _ => return None,
+    })
+}
+
 /// リスト・辞書の今ある要素を、写す必要のない値（[`Interpreter::is_plain_scalar`]）に差し替え、元の値を返す（捨てるのは呼ぶ側 ＝
 /// 借用の外）。無いキー・範囲外・型の合わない値などは何もせず、値を返す。
 #[inline]

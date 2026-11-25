@@ -50,6 +50,13 @@ fn normalize_slice_bound_stop(end: Option<i64>, len: i64) -> usize {
     }
 }
 
+/// step=1 のスライスの位置の範囲（Python と同じ切り詰め・空なら長さ 0）。
+pub(crate) fn contiguous_slice(len: usize, begin: Option<i64>, end: Option<i64>) -> std::ops::Range<usize> {
+    let start = normalize_slice_bound_start(begin, len as i64);
+    let stop = normalize_slice_bound_stop(end, len as i64);
+    start..stop.max(start)
+}
+
 /// Arrow の list・str・bytes・tuple を切り出すときのスライスの境界（省略は `None`）。int・`Index` でなければ CPython と
 /// 同じ `TypeError`（pandas_import_plan.md 2-3）。
 /// ⚠ スライスは境界に何でも持てる（`slice_from_values`・Python へ `"a":"c"` を渡すため）ので、ここで確かめる。以前は
@@ -84,7 +91,7 @@ fn value_as_index(val: &Value) -> Option<i64> {
 }
 
 /// Python 互換のスライスインデックスリストを返す（`obj[begin:end:step]`）。
-fn compute_slice_indices(len: i64, begin: Option<i64>, end: Option<i64>, step: i64) -> Vec<usize> {
+pub(crate) fn compute_slice_indices(len: i64, begin: Option<i64>, end: Option<i64>, step: i64) -> Vec<usize> {
     let (start, stop) = if step > 0 {
         let s = match begin {
             None => 0,

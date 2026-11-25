@@ -149,6 +149,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::CallKw(_)
         | Op::CallTemplate(_, _, _)
         | Op::BuildSlice
+        | Op::SubscriptSlice
         | Op::DeclareGlobal(_, _)
         | Op::LoadSelfClass
         | Op::GetTraitAttr(_, _)

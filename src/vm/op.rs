@@ -466,6 +466,9 @@ pub enum Op {
     /// CPython の物から読んだ値（`Subscript` の直後・`pl[i]` / `d[k]`）を、型検査が載せた宣言の型と照合する（pandas_import_plan.md
     /// の 2-12）。中身は添字の node-id（注釈 `py_reads` を引く）。pop v, push 照合した v（`float` へ寄せることがある）。
     CheckPyRead(u32),
+    /// 切り出し `obj[b:e:s]`（speed_plan.md 2-21）: スタックは `[obj, begin, end, step]`（省略は `Nil`）。4 つを pop して結果を push する。
+    /// `BuildSlice; Subscript` と同じ結果で、組み込みの値ならスライスの値を作らない。
+    SubscriptSlice,
     /// 添字書き: pop value, pop key, pop obj, `eval_setitem(obj, key, value)`（`obj[key] = value`）。
     SetIndex,
     /// `^名前` — メタ情報を引く（設計書 §1.5 / タスク 4-0）。

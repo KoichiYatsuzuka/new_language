@@ -238,6 +238,13 @@ impl<'a> GenCtx<'a> {
                 if let Some(r) = self.emit_subscript_num(expr) {
                     return r;
                 }
+                if let Expr::Slice { begin, end, step } = &**index {
+                    let (obj, ot) = self.gen_expr(object);
+                    let oh = self.to_handle(&obj, ot);
+                    let args = self.gen_slice_parts([begin, end, step]);
+                    let r = self.call_cb(CB_SUBSCRIPT_SLICE, &[vec![format!("i64 {oh}")], args].concat());
+                    return (r, Ty::Handle);
+                }
                 let (obj, ot) = self.gen_expr(object);
                 // キーが定数の文字列・生の整数なら箱を作らない（2-15）
                 let lit = matches!(**index, Expr::Str(_));

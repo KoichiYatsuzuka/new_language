@@ -1,7 +1,7 @@
 // native_api/callbacks/attrs.rs — 属性・添字・グローバルの読み書きのコールバック。
 
 use super::*;
-use crate::interpreter::ops::item_fast::{char_at, contains_fast, item_fast, num_item_ptr, replace_item_fast};
+use crate::interpreter::ops::item_fast::{char_at, contains_fast, item_fast, num_item_ptr, replace_item_fast, slice_bound_fast, slice_fast};
 use crate::interpreter::KeyRef;
 
 pub(super) extern "C" fn ar_get_attr(obj_h: i64, name_ptr: *const u8, name_len: i32) -> i64 {
@@ -489,6 +489,84 @@ pub(super) extern "C" fn ar_elem_num_ptr(obj_h: i64, key_kind: i32, a: i64, b: i
         num_item_ptr(real_value(&st, obj_h)?, key.as_ref(&st)?, kind == 1)
     })
     .unwrap_or(std::ptr::null_mut())
+}
+
+/// field 118（speed_plan.md 2-21）: 切り出し。組み込みの値で境界が整数か省略なら、スライスの値を作らない。
+pub(super) extern "C" fn ar_subscript_slice(obj_h: i64, kinds: i32, b: i64, e: i64, s: i64) -> i64 {
+    let fast = with_state(|st| {
+        let st = st.borrow();
+        if st.error.is_some() {
+            return None;
+        }
+        let obj = real_value(&st, obj_h)?;
+        let bounds = [(0, b), (2, e), (4, s)].map(|(shift, v)| slice_word(&st, kinds >> shift & 3, v));
+        let [Some(b), Some(e), Some(s)] = bounds else { return None };
+        slice_fast(obj, b, e, s.unwrap_or(1))
+    });
+    if let Some(v) = fast {
+        return push_handle(v);
+    }
+    let Some((interp, obj, key)) = slice_operands(obj_h, kinds, [b, e, s]) else { return TL_NONE };
+    match interp.eval_subscript(obj, key) {
+        Ok(v) => push_handle(v),
+        Err(e) => {
+            with_state(|s| s.borrow_mut().error = Some(e));
+            TL_NONE
+        }
+    }
+}
+
+/// field 119（speed_plan.md 2-21）: スライスへの代入（VM の `SetIndex` と同じ `eval_setitem`）。
+pub(super) extern "C" fn ar_set_slice(obj_h: i64, kinds: i32, b: i64, e: i64, s: i64, v: i64) {
+    let value = with_state(|st| st.borrow().clone_value(v));
+    let Some((interp, obj, key)) = slice_operands(obj_h, kinds, [b, e, s]) else { return };
+    if let Err(e) = interp.eval_setitem(obj, key, value) {
+        with_state(|s| s.borrow_mut().error = Some(e));
+    }
+}
+
+/// 境界 1 つ（0 = 省略・1 = `int`・2 = ハンドル）。整数か省略でなければ空。
+#[inline]
+fn slice_word(st: &NativeCallState, kind: i32, v: i64) -> Option<Option<i64>> {
+    match kind {
+        0 => Some(None),
+        1 => Some(Some(v)),
+        _ => match v {
+            TL_NONE => Some(None),
+            v if v < 3 => None,
+            v => slice_bound_fast(st.arena.get(v as usize)?),
+        },
+    }
+}
+
+/// スライスの値を作る（今までの入口へ渡す）。誤りが積まれていれば空。
+fn slice_operands(obj_h: i64, kinds: i32, words: [i64; 3]) -> Option<(&'static mut crate::interpreter::Interpreter, Value, Value)> {
+    let (has_err, obj, parts, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        let part = |i: usize| match kinds >> (2 * i) & 3 {
+            0 => Value::None,
+            1 => Value::Int(words[i]),
+            _ => st.clone_value(words[i]),
+        };
+        (st.error.is_some(), st.clone_value(obj_h), [part(0), part(1), part(2)], st.interp_ptr)
+    });
+    if has_err {
+        return None;
+    }
+    if interp_ptr.is_null() {
+        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for slicing".to_string()));
+        return None;
+    }
+    // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）
+    let interp = unsafe { &mut *interp_ptr };
+    let [b, e, s] = parts;
+    match interp.slice_from_values(b, e, s) {
+        Ok(key) => Some((interp, obj, key)),
+        Err(e) => {
+            with_state(|s| s.borrow_mut().error = Some(e));
+            None
+        }
+    }
 }
 
 fn subscript_with(obj_h: i64, key: NativeKey) -> i64 {

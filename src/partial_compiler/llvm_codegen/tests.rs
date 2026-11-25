@@ -1887,7 +1887,7 @@ fn outer(let xs: list[int]) -> int:
 }
 
 /// 添字への代入と複合代入（speed_plan.md 2-7）: 数の要素は番地へ書き、ほかは `CB_SET_ITEM`。容器とキーの評価が何も起こさない複合代入は
-/// 1 回だけ評価し、呼び出しのあるものは VM と同じく 2 回。スライスへの代入は対象外。
+/// 1 回だけ評価し、呼び出しのあるものは VM と同じく 2 回。
 #[test]
 fn items_are_assigned_in_native_code() {
     let src = "\
@@ -1922,8 +1922,6 @@ fn pick(let i: int) -> int:
 fn text(mut xs: list[str], let i: int, let s: str) -> None:
     xs[i] += s
 
-fn slices(mut xs: list[int]) -> None:
-    xs[0:1] = [1]
 ";
     let tokens = Lexer::new(src, "").tokenize();
     let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
@@ -1949,7 +1947,6 @@ fn slices(mut xs: list[int]) -> None:
     // `pick` を 2 回呼ぶ
     assert_eq!((all("twice").0, body("twice").iter().filter(|l| l.contains("@pick_impl(")).count()), (0, 2));
     assert_eq!((count("text", super::CB_STR_CONCAT), count("text", super::CB_BINOP)), (1, 0));
-    assert!(!ir.contains("@slices_impl("));
 }
 
 /// 組の分解と多ターゲットの `for`（speed_plan.md 2-20）: 組のリテラルで要素が数・文字列なら組を作らず、`enumerate(リスト)` と `d.items()` は
@@ -2049,4 +2046,48 @@ fn copies(let vs: list[V]) -> list[float]:
     assert_eq!(all("typed"), (0, 0, 2, 0));
     assert_eq!(all("comprehension"), (0, 1, 1, 0));
     assert!(!ir.contains("@copies_impl("), "`for mut` copies its element");
+}
+
+/// スライス（speed_plan.md 2-21）: 読みと代入はスライスの値を作らないコールバック 1 回で、境界の整数は箱に入れない。添字の直下でない
+/// スライス（`a[1:, 0]`）・スライスへの複合代入は対象外。
+#[test]
+fn slices_are_compiled() {
+    let src = "\
+fn read(let xs: list[int], let s: str, let i: int) -> str:
+    let a = xs[i:i + 2]
+    let b = xs[:]
+    return s[1:-1]
+
+fn bound(let xs: list[int], let lo: Option[int]) -> list[int]:
+    return xs[lo:]
+
+fn write(mut xs: list[int], let i: int) -> None:
+    xs[i:i + 1] = [1, 2]
+
+fn compound(mut xs: list[int]) -> None:
+    xs[0:1] += [1]
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<&str> {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect()
+    };
+    let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    assert_eq!((count("read", super::CB_SUBSCRIPT_SLICE), count("read", super::CB_MAKE_INT)), (3, 0));
+    // 種類: i:i+2 = 生・生・省略（1 | 1 << 2 = 5）、[:] = 0、[1:-1] = 5
+    let kinds: Vec<&str> = body("read")
+        .into_iter()
+        .filter(|l| l.contains("call i64 (i64, i32, i64, i64, i64)"))
+        .map(|l| l.split(", i32 ").nth(1).unwrap().split(',').next().unwrap())
+        .collect();
+    assert_eq!(kinds, ["5", "0", "5"]);
+    // 束縛: リストは作りたての印、文字列は束縛しない
+    assert_eq!(count("read", super::CB_BIND_VALUE), 2);
+    assert!(body("bound").iter().any(|l| l.contains("call i64 (i64, i32, i64, i64, i64)") && l.contains(", i32 2, ")));
+    assert_eq!(count("write", super::CB_SET_SLICE), 1);
+    assert!(!ir.contains("@compound_impl("));
 }

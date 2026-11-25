@@ -2067,3 +2067,75 @@ fn dict_items_are_laid_out_in_pairs() {
     assert_eq!((it, err.as_deref()), (TL_NONE, Some("ValueError: earlier")));
     super::abort_native_call(outermost);
 }
+
+/// field 118・119（speed_plan.md 2-21）: スライスの読みと代入は、境界の渡し方（省略・生の整数・ハンドル）に依らず、スライスの値を渡した
+/// `eval_subscript` / `eval_setitem` と同じ結果・同じ誤り。読みの結果は新しい欄。
+#[test]
+fn slices_agree_with_the_interpreter() {
+    let mut interp = crate::interpreter::Interpreter::new();
+    let outermost = super::enter_native_call(&mut interp as *mut _);
+    let list = |vs: Vec<Value>| Value::List(Rc::new(RefCell::new(vs)));
+    let ints = |n: i64| (0..n).map(Value::Int).collect::<Vec<_>>();
+    let makes: [&dyn Fn() -> Value; 8] = [
+        &|| list(ints(5)),
+        &|| list(vec![]),
+        &|| Value::str("abcde"),
+        &|| Value::str("aあbい"),
+        &|| Value::bytes(b"abcde".to_vec()),
+        &|| Value::Tuple(Rc::new(crate::interpreter::TupleData::new(ints(4)))),
+        &|| Value::Int(3),
+        &|| Value::None,
+    ];
+    let bounds = [Value::None, Value::Int(0), Value::Int(2), Value::Int(-2), Value::Int(9), Value::Int(-9), Value::str("x")];
+    let steps = [Value::None, Value::Int(1), Value::Int(2), Value::Int(-1), Value::Int(0)];
+    let shown = |v: &Value| format!("{v:?}");
+    // 境界 1 つの渡し方: 生（整数と省略）か、ハンドル
+    let word = |v: &Value, boxed: bool| match v {
+        Value::None if !boxed => (0, 0),
+        Value::Int(n) if !boxed => (1, *n),
+        v => (2, push_handle(v.clone())),
+    };
+    for make in makes {
+        for b in &bounds {
+            for e in &bounds {
+                for s in &steps {
+                    let slice = interp.slice_from_values(b.clone(), e.clone(), s.clone()).unwrap();
+                    let want = interp.eval_subscript(make(), slice.clone());
+                    for boxed in [false, true] {
+                        let h = push_handle(make());
+                        let words = [word(b, boxed), word(e, boxed), word(s, boxed)];
+                        let kinds = words[0].0 | words[1].0 << 2 | words[2].0 << 4;
+                        let before = with_state(|s| s.borrow().arena.len());
+                        let r = ar_subscript_slice(h, kinds, words[0].1, words[1].1, words[2].1);
+                        let err = take_error();
+                        match &want {
+                            Ok(v) => {
+                                assert_eq!((shown(&clone_value_at(r)), err), (shown(v), None), "{b:?} {e:?} {s:?}");
+                                assert_eq!(r, before as i64, "a new slot");
+                            }
+                            Err(w) => assert_eq!((r, err.as_ref()), (TL_NONE, Some(w)), "{b:?} {e:?} {s:?}"),
+                        }
+                        // 代入
+                        let rhs = list(vec![Value::Int(7), Value::Int(8)]);
+                        let (x, y) = (make(), make());
+                        let want = interp.eval_setitem(x.clone(), slice.clone(), rhs.clone()).err();
+                        let (h, vh) = (push_handle(y.clone()), push_handle(rhs));
+                        ar_set_slice(h, kinds, words[0].1, words[1].1, words[2].1, vh);
+                        assert_eq!((shown(&y), take_error()), (shown(&x), want), "{b:?} {e:?} {s:?}");
+                    }
+                }
+            }
+        }
+    }
+    // 先に積まれた誤り
+    let x = list(ints(3));
+    let h = push_handle(x.clone());
+    let v = push_handle(list(vec![]));
+    let before = with_state(|s| s.borrow().arena.len());
+    set_native_error("ValueError: earlier".to_string());
+    assert_eq!(ar_subscript_slice(h, 0, 0, 0, 0), TL_NONE);
+    ar_set_slice(h, 0, 0, 0, 0, v);
+    assert_eq!(take_error().as_deref(), Some("ValueError: earlier"));
+    assert_eq!((shown(&x), with_state(|s| s.borrow().arena.len())), (shown(&list(ints(3))), before));
+    super::abort_native_call(outermost);
+}

@@ -162,6 +162,7 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::BuildList(n) => format!("BUILD_LIST {n}"),
         Op::BuildTuple(n) => format!("BUILD_TUPLE {n}"),
         Op::BuildSlice => "BUILD_SLICE".to_string(),
+        Op::SubscriptSlice => "SUBSCRIPT_SLICE".to_string(),
         Op::FreezeVar(n, _) => format!("FREEZE_VAR #{n}"),
         Op::LetTuple(i) => format!("LET_TUPLE decl#{i}"),
         Op::EventSubscribe(once, is_async) => format!("EVENT_SUBSCRIBE once={once} async={is_async}"),

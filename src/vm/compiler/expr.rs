@@ -57,6 +57,19 @@ impl Compiler {
         Some(())
     }
 
+    /// スライスの `b:e:s` を 3 つ積む。省略された要素は `Op::Nil`（= `Value::None`）。
+    fn compile_slice_parts(&mut self, parts: [&Option<Box<Expr>>; 3]) -> Option<()> {
+        for part in parts {
+            match part {
+                Some(e) => self.compile_expr(e)?,
+                None => {
+                    self.emit(Op::Nil);
+                }
+            }
+        }
+        Some(())
+    }
+
     pub(super) fn compile_expr(&mut self, expr: &Expr) -> Option<()> {
         // #34: 親が「この式が始まる深さ」を伝えていれば受け取る。ここで奪うので、
         // 明示的に伝え直さない限り子の式は `None`（＝ブロック式内 `break` が bail）になる。
@@ -565,24 +578,20 @@ impl Compiler {
             // ── 添字・コレクションリテラル（タスク #5） ──
             Expr::Subscript { object, index, node_id } => {
                 self.compile_expr(object)?;
-                self.compile_expr(index)?;
-                self.emit(Op::Subscript);
+                if let Expr::Slice { begin, end, step } = &**index {
+                    self.compile_slice_parts([begin, end, step])?;
+                    self.emit(Op::SubscriptSlice);
+                } else {
+                    self.compile_expr(index)?;
+                    self.emit(Op::Subscript);
+                }
                 // `py_list` / `py_dict` から読んだ要素の照合（型検査が載せたときだけ・pandas_import_plan.md の 2-12）
                 if self.annotations.py_read(*node_id).is_some() {
                     self.emit(Op::CheckPyRead(*node_id));
                 }
             }
             Expr::Slice { begin, end, step } => {
-                // 省略された要素は `Op::Nil`（= `Value::None`）を積む。`slice_from_values`
-                // が「無し」に畳むので、ツリーウォークの `None` と同じ意味になる。
-                for part in [begin, end, step] {
-                    match part {
-                        Some(e) => self.compile_expr(e)?,
-                        None => {
-                            self.emit(Op::Nil);
-                        }
-                    }
-                }
+                self.compile_slice_parts([begin, end, step])?;
                 self.emit(Op::BuildSlice);
             }
             Expr::List(items) => {

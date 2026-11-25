@@ -1,9 +1,9 @@
 // eval/subscript.rs — 添字アクセス・代入: value_matches_type、subscript 取得(スライス含む)、setitem、反復対象の収集。
 
 use {
-    std::cell::RefCell, std::rc::Rc,
+    std::rc::Rc,
     crate::interpreter::{
-        Interpreter, SliceValue, TupleData, Value,
+        Interpreter, SliceValue, Value,
     },
 };
 use super::*;
@@ -209,37 +209,8 @@ impl Interpreter {
         let begin = slice_bound(&s.begin)?;
         let end = slice_bound(&s.end)?;
 
-        match obj {
-            Value::List(items) => {
-                let borrowed = items.borrow();
-                let len = borrowed.len() as i64;
-                let indices = compute_slice_indices(len, begin, end, step);
-                Ok(Value::List(Rc::new(RefCell::new(
-                    indices.into_iter().map(|i| borrowed[i].clone()).collect(),
-                ))))
-            }
-            Value::Str(s_val) => {
-                let chars: Vec<char> = s_val.chars().collect();
-                let len = chars.len() as i64;
-                let indices = compute_slice_indices(len, begin, end, step);
-                Ok(Value::str(indices.into_iter().map(|i| chars[i]).collect::<String>()))
-            }
-            Value::Bytes(b) => {
-                let indices = compute_slice_indices(b.len() as i64, begin, end, step);
-                Ok(Value::bytes(indices.into_iter().map(|i| b[i]).collect::<Vec<u8>>()))
-            }
-            Value::Tuple(td) => {
-                let vals = td.all_values();
-                let len = vals.len() as i64;
-                let indices = compute_slice_indices(len, begin, end, step);
-                let new_vals: Vec<Value> = indices.iter().map(|&i| vals[i].clone()).collect();
-                Ok(Value::Tuple(Rc::new(TupleData::new(new_vals))))
-            }
-            _ => Err(format!(
-                "TypeError: '{}' object does not support slicing",
-                self.type_name(&obj)
-            )),
-        }
+        crate::interpreter::ops::item_fast::slice_fast(&obj, begin, end, step)
+            .ok_or_else(|| format!("TypeError: '{}' object does not support slicing", self.type_name(&obj)))
     }
 
     /// `obj[slice] = rhs` を実行する。

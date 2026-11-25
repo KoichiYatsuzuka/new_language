@@ -557,6 +557,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             | Op::CallKw(_)
             | Op::CallTemplate(_, _, _)
             | Op::BuildSlice
+            | Op::SubscriptSlice
             | Op::DeclareGlobal(_, _)
             | Op::LoadSelfClass
             | Op::GetTraitAttr(_, _)

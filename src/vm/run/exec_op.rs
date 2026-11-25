@@ -1,7 +1,7 @@
 // vm/run/exec_op.rs — 1 命令の実行（`exec_op`）と、そこから呼ぶグローバルの読み出し・引数の印。
 
 use super::*;
-use crate::interpreter::ops::item_fast::{char_at, class_member_fast, item_fast};
+use crate::interpreter::ops::item_fast::{char_at, class_member_fast, item_fast, slice_bound_fast, slice_fast};
 use crate::interpreter::{FastBuiltin, FastMethod, KeyRef};
 
 /// 単一命令を実行し、制御フローを返す。エラーは `Err` で返し、`run` がハンドラスタックへ回す。
@@ -175,6 +175,30 @@ fn subscript_op(interp: &mut Interpreter, buf: &mut Vec<Value>) -> Result<(), St
     }
     let key = buf.pop().unwrap();
     let obj = buf.pop().unwrap();
+    let v = interp.eval_subscript(obj, key)?;
+    buf.push(v);
+    Ok(())
+}
+
+/// `Op::SubscriptSlice`（同上）。
+#[inline(never)]
+fn subscript_slice_op(interp: &mut Interpreter, buf: &mut Vec<Value>) -> Result<(), String> {
+    let top = buf.len() - 4;
+    if let [obj, b, e, s] = &buf[top..] {
+        let bounds = (slice_bound_fast(b), slice_bound_fast(e), slice_bound_fast(s));
+        if let (Some(b), Some(e), Some(s)) = bounds {
+            if let Some(v) = slice_fast(obj, b, e, s.unwrap_or(1)) {
+                buf.truncate(top + 1);
+                buf[top] = v;
+                return Ok(());
+            }
+        }
+    }
+    let step = buf.pop().unwrap();
+    let end = buf.pop().unwrap();
+    let begin = buf.pop().unwrap();
+    let obj = buf.pop().unwrap();
+    let key = interp.slice_from_values(begin, end, step)?;
     let v = interp.eval_subscript(obj, key)?;
     buf.push(v);
     Ok(())
@@ -1107,6 +1131,9 @@ pub(super) fn exec_op(
         }
         Op::Subscript => {
             subscript_op(interp, buf)?;
+        }
+        Op::SubscriptSlice => {
+            subscript_slice_op(interp, buf)?;
         }
         Op::CheckPyRead(node_id) => {
             let v = buf.pop().unwrap();

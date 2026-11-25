@@ -1050,6 +1050,12 @@ pub struct ArCallbacks {
     /// `for k, v in d.items()` の入口: (辞書, キーの種類, 値の種類〔0 = ハンドル・1 = `int`・2 = `float`〕, 出力 `[2 x i64]`〔並びの番地と
     /// 個数。キーと値が交互〕) → イテレータのハンドル。
     pub iter_begin_items: extern "C" fn(i64, i32, i32, *mut i64) -> i64,
+
+    // ── スライス（field 118・119・speed_plan.md 2-21） ──
+    /// `obj[b:e:s]`: (容器, 境界の種類, b, e, s)。種類は 2 bit ずつ下から b・e・s: 0 = 省略・1 = `int`・2 = ハンドル。
+    pub subscript_slice: extern "C" fn(i64, i32, i64, i64, i64) -> i64,
+    /// `obj[b:e:s] = v`: (容器, 境界の種類, b, e, s, 値のハンドル)。
+    pub set_slice: extern "C" fn(i64, i32, i64, i64, i64, i64),
 }
 
 /// field 112（`construct_args`）の引数 1 つ（生成コードがスタックに並べる・`{ i64, i64 }`）。
