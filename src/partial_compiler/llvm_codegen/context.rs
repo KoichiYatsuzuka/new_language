@@ -36,6 +36,7 @@ impl<'a> GenCtx<'a> {
             fresh_fns:       HashSet::new(),
             fn_returns_fresh: HashSet::new(),
             ret_counts:      (0, 0),
+            plain_seqs:      HashSet::new(),
             cb_sites:        0,
             loop_cb_from:    None,
             cb_fns:          HashSet::new(),
@@ -148,8 +149,17 @@ impl<'a> GenCtx<'a> {
     pub(super) fn emit_construct_args(&mut self, cell: String, class: &str, arg_exprs: &[(String, Ty)], mut_mask: u32) -> String {
         let name = self.str_const(class.as_bytes());
         let n = arg_exprs.len();
-        // 箱に入れる引数（真偽値・ハンドル）を先に用意する（数は入れない）
-        let words: Vec<(i64, String)> = arg_exprs
+        let (arr, fresh) = self.spill_args(arg_exprs);
+        self.call_cb(CB_CONSTRUCT_ARGS, &[
+            cell, name, format!("i32 {}", class.len()), arr, format!("i32 {n}"), format!("i32 {}", mut_mask as i32), format!("i32 {}", fresh as i32),
+        ])
+    }
+
+    /// 値の並び（`[n x { i64, i64 }]`・`ArArg`）をスタックに作り、その引数と作りたての印を返す。数は箱に入れない。
+    fn spill_args(&mut self, vals: &[(String, Ty)]) -> (String, u32) {
+        let n = vals.len();
+        // 箱に入れる値（真偽値・ハンドル）を先に用意する（数は入れない）
+        let words: Vec<(i64, String)> = vals
             .iter()
             .map(|(v, vt)| match vt {
                 Ty::Int => (1, v.clone()),
@@ -182,9 +192,53 @@ impl<'a> GenCtx<'a> {
             }
             format!("ptr {arr}")
         };
-        self.call_cb(CB_CONSTRUCT_ARGS, &[
-            cell, name, format!("i32 {}", class.len()), arr, format!("i32 {n}"), format!("i32 {}", mut_mask as i32), format!("i32 {}", fresh as i32),
-        ])
+        (arr, fresh)
+    }
+
+    /// 列のリテラル（`CB_MAKE_SEQ`・speed_plan.md 2-26・2-22）。種類は 0 = リスト・1 = タプル・2 = set。要素が全部数のリテラルなら、並びは
+    /// DLL の定数にする。
+    pub(super) fn gen_seq_literal(&mut self, kind: i32, items: &[&Expr]) -> String {
+        let consts: Option<Vec<(i64, i64)>> = items
+            .iter()
+            .map(|e| match e {
+                Expr::Int(n) => Some((1, *n)),
+                Expr::Float(f) => Some((2, f.to_bits() as i64)),
+                _ => None,
+            })
+            .collect();
+        let (arr, fresh) = match consts.filter(|c| !c.is_empty()) {
+            Some(c) => {
+                let name = format!("@_seq{}", self.ic_ctr);
+                self.ic_ctr += 1;
+                let vals: Vec<String> = c.iter().map(|(k, a)| format!("{{ i64, i64 }} {{ i64 {k}, i64 {a} }}")).collect();
+                self.str_globals.push_str(&format!(
+                    "{name} = private unnamed_addr constant [{} x {{ i64, i64 }}] [{}], align 8\n",
+                    c.len(),
+                    vals.join(", ")
+                ));
+                (format!("ptr {name}"), 0)
+            }
+            None => {
+                let vals: Vec<(String, Ty)> = items.iter().map(|e| self.gen_expr(e)).collect();
+                let plain = items.iter().zip(&vals).all(|(e, (_, vt))| *vt != Ty::Handle || self.sound_plain(e));
+                let h = self.make_seq(kind, &vals);
+                if plain && kind != 2 {
+                    self.plain_seqs.insert(h.clone());
+                }
+                return h;
+            }
+        };
+        let h = self.call_cb(CB_MAKE_SEQ, &[format!("i32 {kind}"), arr, format!("i32 {}", items.len()), format!("i32 {}", fresh)]);
+        if kind != 2 {
+            self.plain_seqs.insert(h.clone());
+        }
+        h
+    }
+
+    /// 評価済みの値から列を作る。
+    pub(super) fn make_seq(&mut self, kind: i32, vals: &[(String, Ty)]) -> String {
+        let (arr, fresh) = self.spill_args(vals);
+        self.call_cb(CB_MAKE_SEQ, &[format!("i32 {kind}"), arr, format!("i32 {}", vals.len()), format!("i32 {}", fresh as i32)])
     }
 
     /// 受け手の無い呼び出し（生成・5-1）の `mut_mask`: bit i+1 = 引数 i が `mut` の値か（bit 0 は使わない）。
@@ -445,7 +499,7 @@ impl<'a> GenCtx<'a> {
         use crate::interpreter::BindCopy;
         use crate::vm::compiler::LetBind;
         // 数・文字列などは写しても同じ値で、フリーズも何もしない（2-1）
-        if vt != Ty::Handle || self.sound_plain(expr) {
+        if vt != Ty::Handle || self.sound_plain(expr) || self.plain_seqs.contains(h) {
             return h.to_string();
         }
         let mode = if is_mut {
@@ -1688,7 +1742,7 @@ impl<'a> GenCtx<'a> {
             self.ec(&format!("{r} = call {fn_ty} {fn_}({args_str})"));
             // 結果を必ず新しい欄に積むコールバック（`push_handle` で返す・12-1）
             if matches!(field, CB_CONSTRUCT_IC | CB_CONSTRUCT | CB_CONSTRUCT_ARGS | CB_BINOP | CB_MAKE_LIST | CB_MAKE_TUPLE | CB_MAKE_DICT | CB_CALL_BUILTIN
-                | CB_CALL_FAST_BUILTIN | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_CALL_METHOD_FAST | CB_STR_CONCAT | CB_SUBSCRIPT_SLICE) {
+                | CB_CALL_FAST_BUILTIN | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_CALL_METHOD_FAST | CB_STR_CONCAT | CB_SUBSCRIPT_SLICE | CB_MAKE_SEQ) {
                 self.fresh_regs.insert(r.clone());
             }
             r

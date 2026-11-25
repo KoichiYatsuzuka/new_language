@@ -2139,3 +2139,59 @@ fn slices_agree_with_the_interpreter() {
     assert_eq!((shown(&x), with_state(|s| s.borrow().arena.len())), (shown(&list(ints(3))), before));
     super::abort_native_call(outermost);
 }
+
+/// field 120（speed_plan.md 2-26・2-22）: 列のリテラルは、数を箱に入れずに渡しても箱で渡しても同じ値。作りたての要素は欄から取り出し、
+/// set は重なりを除く。
+#[test]
+fn sequence_literals_take_unboxed_numbers() {
+    let mut interp = crate::interpreter::Interpreter::new();
+    let outermost = super::enter_native_call(&mut interp as *mut _);
+    let s = push_handle(Value::str("s"));
+    let int = |v: i64| ArArg { kind: 1, a: v };
+    let float = |v: f64| ArArg { kind: 2, a: v.to_bits() as i64 };
+    let h = |v: i64| ArArg { kind: 0, a: v };
+    let args = [int(1), float(1.5), h(s), int(1 << 40), h(TL_NONE), h(TL_TRUE), int(1), h(ar_make_int(1))];
+    let boxed: Vec<ArArg> = args
+        .iter()
+        .map(|a| match a.kind {
+            1 => h(push_handle(Value::Int(a.a))),
+            2 => h(push_handle(Value::Float(f64::from_bits(a.a as u64)))),
+            _ => *a,
+        })
+        .collect();
+    let make = |kind: i32, args: &[ArArg], fresh: u32| ar_make_seq(kind, args.as_ptr(), args.len() as i32, fresh);
+    let text = |h: i64| format!("{:?}", clone_value_at(h));
+    for kind in [0, 1, 2] {
+        let before = with_state(|s| s.borrow().arena.len());
+        let r = make(kind, &args, 0);
+        assert_eq!((r as usize, with_state(|s| s.borrow().arena.len())), (before, before + 1), "one new slot");
+        assert_eq!(text(r), text(make(kind, &boxed, 0)));
+        assert!(matches!(
+            (kind, clone_value_at(make(kind, &[], 0))),
+            (0, Value::List(_)) | (1, Value::Tuple(_)) | (2, Value::Set(_))
+        ));
+    }
+    match clone_value_at(make(2, &args, 0)) {
+        // 1 と 1（箱）が重なる
+        Value::Set(s) => assert_eq!(s.borrow().len(), 6),
+        other => panic!("{other:?}"),
+    }
+    // 作りたての要素は取り出す（印の無い要素は残す）
+    let item = || push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Int(1)]))));
+    let (a, b) = (item(), item());
+    let l = make(0, &[h(a), h(b)], 1 << 1);
+    assert!(matches!(clone_value_at(a), Value::None) && matches!(clone_value_at(b), Value::List(_)));
+    match clone_value_at(l) {
+        Value::List(l) => assert!(l.borrow().iter().all(|v| matches!(v, Value::List(_)))),
+        other => panic!("{other:?}"),
+    }
+    // 先に積まれた誤り
+    set_native_error("ValueError: earlier".to_string());
+    for kind in [0, 1, 2] {
+        assert_eq!(make(kind, &args, 0), TL_NONE);
+    }
+    assert_eq!(take_error().as_deref(), Some("ValueError: earlier"));
+    assert_eq!(make(7, &args, 0), TL_NONE);
+    assert!(take_error().is_some_and(|e| e.contains("unknown sequence kind")));
+    super::abort_native_call(outermost);
+}

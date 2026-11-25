@@ -1056,9 +1056,14 @@ pub struct ArCallbacks {
     pub subscript_slice: extern "C" fn(i64, i32, i64, i64, i64) -> i64,
     /// `obj[b:e:s] = v`: (容器, 境界の種類, b, e, s, 値のハンドル)。
     pub set_slice: extern "C" fn(i64, i32, i64, i64, i64, i64),
+
+    // ── 列のリテラル（field 120・speed_plan.md 2-26・2-22） ──
+    /// (種類, 要素, 個数, 作りたての印〔bit i+1 が要素 i〕) → 作った値。種類は 0 = リスト・1 = タプル・2 = set。数の要素は箱に入れない
+    /// （[`ArArg`]）。
+    pub make_seq: extern "C" fn(i32, *const ArArg, i32, u32) -> i64,
 }
 
-/// field 112（`construct_args`）の引数 1 つ（生成コードがスタックに並べる・`{ i64, i64 }`）。
+/// field 112（`construct_args`）の引数・field 120（`make_seq`）の要素 1 つ（生成コードがスタックか定数に並べる・`{ i64, i64 }`）。
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ArArg {

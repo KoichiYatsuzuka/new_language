@@ -173,6 +173,51 @@ pub(super) extern "C" fn ar_make_list(items_ptr: *const i64, n: i32) -> i64 {
     })
 }
 
+/// field 120（speed_plan.md 2-26・2-22）: リスト・タプル・set のリテラル。数は箱に入れずに受け、作りたての要素は欄から取り出す。set は VM と
+/// 同じ `vm_build_set`（重なりを除く・集合に入れられない値の誤り）。先に積まれた誤りがあれば何もしない。
+pub(super) extern "C" fn ar_make_seq(kind: i32, args: *const ArArg, n: i32, fresh: u32) -> i64 {
+    // SAFETY: 生成コードが並べた `n` 個。
+    let args = if n <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, n as usize) } };
+    let made = with_state(|s| {
+        let mut st = s.borrow_mut();
+        if st.error.is_some() {
+            return Ok(TL_NONE);
+        }
+        let mut items: Vec<Value> = Vec::with_capacity(args.len());
+        // ⚠ 種類ごとに、要素の置き場へ直接書く（一時の値にしてから写すと、書いた直後の値を 16 バイトで読み直して待つ・`write_clone` の注）
+        for (i, (a, slot)) in args.iter().zip(items.spare_capacity_mut()).enumerate() {
+            match a.kind {
+                1 => slot.write(Value::Int(a.a)),
+                2 => slot.write(Value::Float(f64::from_bits(a.a as u64))),
+                _ => slot.write(super::construct::take_handle(&mut st, a.a, fresh & 1u32.checked_shl(i as u32 + 1).unwrap_or(0) != 0)),
+            };
+        }
+        // SAFETY: 上で `args.len()` 個を書いた（確保した数と同じ）
+        unsafe { items.set_len(args.len()) };
+        match kind {
+            0 => Ok(st.push_value(Value::List(Rc::new(RefCell::new(items))))),
+            1 => Ok(st.push_value(Value::Tuple(Rc::new(TupleData::new(items))))),
+            _ => Err((items, st.interp_ptr)),
+        }
+    });
+    let (items, interp_ptr) = match made {
+        Ok(h) => return h,
+        Err(m) => m,
+    };
+    if kind != 2 || interp_ptr.is_null() {
+        set_native_error(format!("NativeError: unknown sequence kind {kind} or interpreter not set"));
+        return TL_NONE;
+    }
+    // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）。`==` は利用者のコードを走らせうるので、状態を借りずに作る
+    match unsafe { &*interp_ptr }.vm_build_set(items) {
+        Ok(v) => push_handle(v),
+        Err(e) => {
+            set_native_error(e);
+            TL_NONE
+        }
+    }
+}
+
 pub(super) extern "C" fn ar_make_tuple(items_ptr: *const i64, n: i32) -> i64 {
     with_state(|s| {
         let mut st = s.borrow_mut();

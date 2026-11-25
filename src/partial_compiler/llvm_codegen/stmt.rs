@@ -825,9 +825,7 @@ impl<'a> GenCtx<'a> {
                 }
                 return;
             }
-            let handles: Vec<String> = vals.iter().map(|(v, vt)| self.to_handle(v, *vt)).collect();
-            let arr = self.spill_handle_array(&handles, "ltup");
-            let h = self.call_cb(CB_MAKE_TUPLE, &[format!("ptr {arr}"), format!("i32 {}", handles.len())]);
+            let h = self.make_seq(1, &vals);
             return self.emit_unpack(&h, b'L', &named, None);
         }
         let kinds = self.unpack_kinds(self.value_ty(value).as_ref(), targets.len());

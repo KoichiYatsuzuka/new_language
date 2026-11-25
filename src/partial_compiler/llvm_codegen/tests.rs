@@ -2032,7 +2032,7 @@ fn copies(let vs: list[V]) -> list[float]:
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
     // (組を作る・分解・要素を 1 つずつ取る `for` の入口・items の入口)
-    let all = |f: &str| (count(f, super::CB_MAKE_TUPLE), count(f, super::CB_UNPACK), count(f, super::CB_ITER_BEGIN), count(f, super::CB_ITER_BEGIN_ITEMS));
+    let all = |f: &str| (count(f, super::CB_MAKE_SEQ), count(f, super::CB_UNPACK), count(f, super::CB_ITER_BEGIN), count(f, super::CB_ITER_BEGIN_ITEMS));
     assert_eq!(all("literal"), (0, 0, 0, 0));
     assert_eq!(all("boxed"), (1, 1, 0, 0));
     assert_eq!(all("value"), (0, 1, 0, 0));
@@ -2090,4 +2090,53 @@ fn compound(mut xs: list[int]) -> None:
     assert!(body("bound").iter().any(|l| l.contains("call i64 (i64, i32, i64, i64, i64)") && l.contains(", i32 2, ")));
     assert_eq!(count("write", super::CB_SET_SLICE), 1);
     assert!(!ir.contains("@compound_impl("));
+}
+
+/// 列のリテラル（speed_plan.md 2-26・2-22）: 数は箱に入れず、全部数のリテラルなら並びは定数。数・文字列だけのリスト・タプルは束縛の
+/// コールバックを呼ばない。
+#[test]
+fn sequence_literals_build_no_boxes() {
+    let src = "\
+class V:
+    mut x: float
+
+fn constants() -> int:
+    let xs = [1, 2, 3]
+    mut fs = [0.5, 1.5]
+    let t = (1, 2)
+    return xs[0]
+
+fn values(let n: int, let s: str) -> int:
+    let xs = [n, n + 1]
+    let m = [s, s + \"!\"]
+    let t = (n, s, True)
+    return xs[0]
+
+fn objects(mut v: V) -> float:
+    let xs = [v, V(1.0)]
+    return xs[0].x
+
+fn sets(let n: int) -> bool:
+    let s = {1, 2, n}
+    return n in s
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<&str> {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect()
+    };
+    let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    let all = |f: &str| (count(f, super::CB_MAKE_SEQ), count(f, super::CB_BIND_VALUE), count(f, super::CB_MAKE_INT) + count(f, super::CB_MAKE_FLOAT));
+    assert_eq!(all("constants"), (3, 0, 0));
+    assert!(!body("constants").iter().any(|l| l.contains("%_cargs")), "the elements are a constant");
+    assert!(ir.contains("= private unnamed_addr constant [3 x { i64, i64 }]"));
+    assert_eq!(all("values"), (3, 0, 0));
+    // 物を含むリストは束縛（写すか・フリーズ）を今までどおり
+    // （`V(..)` は raw レイアウトの直接の生成で、外れたときの道だけが箱に入れる）
+    assert_eq!((all("objects").0, all("objects").1), (1, 1));
+    assert_eq!((all("sets").0, all("sets").1), (1, 1));
 }

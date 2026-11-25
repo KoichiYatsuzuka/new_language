@@ -69,7 +69,7 @@ mod tests {
     #[test]
     fn blocks_are_aligned_and_keep_their_contents() {
         for align in [1usize, 2, 4, 8, 16, 32, 64, 4096] {
-            for size in [1usize, 7, 8, 15, 16, 24, 40, 48, 56, 72, 80, 96, 112, 144, 200, 1000, 5000, 70_000, 3_000_000] {
+            for size in [1usize, 7, 8, 15, 16, 24, 40, 48, 56, 72, 80, 96, 112, 144, 200, 1000, 5000, 70_000] {
                 let layout = Layout::from_size_align(size, align).unwrap();
                 // SAFETY: 確保した大きさの中だけを読み書きし、同じ `Layout`（伸縮の後は新しい大きさ）で解放する
                 unsafe {

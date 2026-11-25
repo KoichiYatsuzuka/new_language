@@ -23,6 +23,7 @@ impl<'a> GenCtx<'a> {
         self.loop_stack.clear();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
+        self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
         self.handle_store_log.clear();
@@ -307,6 +308,7 @@ impl<'a> GenCtx<'a> {
         self.loop_stack.clear();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
+        self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
         self.handle_store_log.clear();
@@ -466,6 +468,7 @@ impl<'a> GenCtx<'a> {
         self.loop_stack.clear();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
+        self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
         self.handle_store_log.clear();
@@ -594,6 +597,7 @@ impl<'a> GenCtx<'a> {
         self.loop_stack.clear();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
+        self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
         self.handle_store_log.clear();
@@ -663,6 +667,7 @@ impl<'a> GenCtx<'a> {
         self.loop_stack.clear();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
+        self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
         self.handle_store_log.clear();

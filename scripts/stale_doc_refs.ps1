@@ -36,6 +36,7 @@ $histWords = @('削除', '廃止', '撤去', '以前', 'かつて', '旧 ', '旧
 # ⚠ `extend_` / `_inner` / `snake_case` は**接頭辞・接尾辞・命名規約**であって識別子ではない。
 #    「`compile_fn` とその `_inner`」のように規約を説明する書き方は正当なので落とす（#57）。
 $whitelist = @(
+    'mi_malloc','mi_free','mi_malloc_aligned',
     'force_gate','compare_vm_modes','compare_python_impl','scan_examples','debug_session',
     'compare_wasm_frontend','compare_outputs','compare_bytecode','compare_import_paths',
     'type_obligations','hash_eq_identity','syntax_cov','generate-codebase-map',

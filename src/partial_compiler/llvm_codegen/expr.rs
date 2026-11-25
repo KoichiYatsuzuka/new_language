@@ -274,52 +274,21 @@ impl<'a> GenCtx<'a> {
                 }
             }
 
-            Expr::List(items) => {
-                if items.is_empty() {
-                    let r = self.call_cb(CB_MAKE_LIST, &["ptr null".to_string(), "i32 0".to_string()]);
-                    return (r, Ty::Handle);
-                }
-                let n    = items.len();
-                let arr  = format!("%_la{}", self.reg); self.reg += 1;
-                self.ea(&format!("{arr} = alloca [{n} x i64], align 8"));
-                for (i, item) in items.iter().enumerate() {
-                    // ⚠ `*other` は `expr_eligible` が弾いているのでここには来ない。
-                    //   来たら黙って落とさず panic させる（silent drop を作らない）。
-                    let crate::ast::SeqEntry::Item(item) = item else {
-                        unreachable!("`*` を含む列リテラルはネイティブ非適格（expr_eligible）")
-                    };
-                    let (v, vt) = self.gen_expr(item);
-                    let h  = self.to_handle(&v, vt);
-                    let ep = self.fresh_reg();
-                    self.ec(&format!("{ep} = getelementptr inbounds [{n} x i64], ptr {arr}, i32 0, i32 {i}"));
-                    self.ec(&format!("store i64 {h}, ptr {ep}"));
-                }
-                let r = self.call_cb(CB_MAKE_LIST, &[format!("ptr {arr}"), format!("i32 {n}")]);
-                (r, Ty::Handle)
-            }
-
-            Expr::Tuple(items) => {
-                if items.is_empty() {
-                    let r = self.call_cb(CB_MAKE_TUPLE, &["ptr null".to_string(), "i32 0".to_string()]);
-                    return (r, Ty::Handle);
-                }
-                let n   = items.len();
-                let arr = format!("%_ta{}", self.reg); self.reg += 1;
-                self.ea(&format!("{arr} = alloca [{n} x i64], align 8"));
-                for (i, item) in items.iter().enumerate() {
-                    // ⚠ `*other` は `expr_eligible` が弾いているのでここには来ない。
-                    //   来たら黙って落とさず panic させる（silent drop を作らない）。
-                    let crate::ast::SeqEntry::Item(item) = item else {
-                        unreachable!("`*` を含む列リテラルはネイティブ非適格（expr_eligible）")
-                    };
-                    let (v, vt) = self.gen_expr(item);
-                    let h  = self.to_handle(&v, vt);
-                    let ep = self.fresh_reg();
-                    self.ec(&format!("{ep} = getelementptr inbounds [{n} x i64], ptr {arr}, i32 0, i32 {i}"));
-                    self.ec(&format!("store i64 {h}, ptr {ep}"));
-                }
-                let r = self.call_cb(CB_MAKE_TUPLE, &[format!("ptr {arr}"), format!("i32 {n}")]);
-                (r, Ty::Handle)
+            Expr::List(items) | Expr::Tuple(items) | Expr::Set(items) => {
+                // ⚠ `*other` は `expr_eligible` が弾いているのでここには来ない。来たら黙って落とさず panic させる
+                let items: Vec<&Expr> = items
+                    .iter()
+                    .map(|e| match e {
+                        crate::ast::SeqEntry::Item(e) => e,
+                        _ => unreachable!("`*` を含む列リテラルはネイティブ非適格（expr_eligible）"),
+                    })
+                    .collect();
+                let kind = match expr {
+                    Expr::List(_) => 0,
+                    Expr::Tuple(_) => 1,
+                    _ => 2,
+                };
+                (self.gen_seq_literal(kind, &items), Ty::Handle)
             }
 
             Expr::Dict(pairs) => {
