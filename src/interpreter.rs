@@ -350,6 +350,12 @@ impl Scope {
         self.slots.get(i).map(|(_, v)| v)
     }
 
+    /// slot 番号の名前（[`Scope::slot`] と対）。
+    #[inline]
+    pub(self) fn slot_name(&self, i: usize) -> Option<&str> {
+        self.slots.get(i).map(|(n, _)| n.as_str())
+    }
+
     /// デバッグ検証用: 名前 → slot 番号。
     #[inline]
     pub(self) fn slot_of(&self, name: &str) -> Option<usize> {

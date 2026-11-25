@@ -38,6 +38,7 @@ Python のコードを Arrow で動かす作業（[python_builtins_plan.md](pyth
 - #42 は 2026-11-25 に起票（[speed_plan.md](../implementation_plans/speed_plan.md) の 1-2 で、ループの中の関数の定義が周の数に比例して遅くなるのを調べていて見つけた）。
 - #43 / #44 は 2026-11-25 に起票（speed_plan.md の 2-10 の前に、コンパイル済みコードの数値の演算を VM と突き合わせて見つけた）。#43 は同日に直した。
 - #45 / #46 は 2026-11-25 に起票（speed_plan.md の 2-13 で、組み込みと同名の束縛のテストを書いていて見つけた）。
+- #47 / #48 は 2026-11-25 に起票（speed_plan.md の 2-14 で、大域の読みのテストを書いていて見つけた）。#47 は同日に直した。
 - 測定: Arrow `11362ae`・CPython 3.12.2（release ビルド）。master（`326e112c`）へ rebase した後の `ac5df650`（2026-10-22）で
   測り直し、#7 は `2e07586b`（2026-10-26）でも測り直した。
   ⚠ master の決定（7-27 / 7-30）で、`import[py-int]` の注釈の無い関数の戻り値は `Any` になった。#7 / #8 の形を
@@ -85,6 +86,8 @@ Python のコードを Arrow で動かす作業（[python_builtins_plan.md](pyth
 | **44** | **`int ** int` の負の指数が `float` を返す**（2026-11-25 に起票・VM）。`let x: int = 2 ** -1` は型検査を通り、実行時は `0.5`（`float`）。コンパイル済みは `int` へ切り捨てて `0`。CPython は `0.5`。静的な型（`int`）と実行時の値が食い違う。案: ①負の指数を `ValueError` にする ②指数が負でないと分かるときだけ `int`、ほかは `float` と `int` の共用体にする（⚠ 要判断） | なし | 小 |
 | **45** | **関数の中のブロックで組み込みと同名の `fn` を定義すると、ブロックの後の組み込みの呼び出しが実行時の `NameError` になる**（2026-11-25 に起票・VM）。`fn f() -> float:` の中で `if True:` の中に `fn float(let x: int) -> int: ..` を書き、ブロックの後で `float(1)` を呼ぶと、型検査は通り、実行時に `NameError: 'float' is not defined`（ブロックの局所の置き場が「見えていない名前」として扱われ、組み込みへ落ちない）。最上位のブロックでは組み込みに落ちて正しく動く。直すなら、見えていない名前の呼び出しで組み込みの名前を先に見る（`vm/compiler/expr.rs` の `is_unbound_local` の分岐）か、静的な誤りにする | なし |
 | **46** | **本体で組み込みと同名の `fn` を定義すると、import したモジュールの検査にもその型が使われる**（2026-11-25 に起票・型検査）。`m1.ar` に `fn size(let xs: list[str]) -> int: return len(xs)`、本体で `import m1` の後に `fn len(let xs: list[int]) -> int: ..` を書くと、`m1.ar` の `len(xs)` が `argument 0 of 'len' expects 'list[int]' but got 'list[str]'` の静的な誤りになる（実行時は `m1` の `len` は組み込みのまま）。import したモジュールの本体は組み込みの名前だけで検査する決まり（known_bugs.md #21）から漏れている | なし |
+| ~~47~~ | ✅ **済**（2026-11-25・speed_plan.md の 2-14）**コンパイル済みの関数の中で、組み込み関数を値として読むと `NameError` になった**（`let f = repr` の後の `f(3)`。VM は動く）。生成コードの大域の読み（field 15 `ar_get_global`）がスコープの鎖だけを引いていた。大域に無ければ VM の `LoadGlobal` と同じく組み込みの値（`builtin_value`）にする（field 98）。`gate/ffi/native_globals.ar` | — |
+| **48** | **テンプレート関数をモジュールの中で具体化して呼ぶと、モジュールの全部の関数がコンパイルされない**（2026-11-25 に起票・コンパイル）。`fn twice[T](let x: T) -> int: return 2` と `fn use() -> int: return twice[int](1)` だけのモジュールを `--compile` すると、生成 IR の記号 `@twice[int]_impl` がLLVM の名前として書けず clang が止まる（`1 error generated`）。`.arc` はできるが DLL が埋め込まれず、ほかの関数も全部 VM で動く。直すなら記号を引用符で囲む（`@"twice[int]_impl"`・輸出の名前と `GetProcAddress` の側も）か、具体化した関数だけ対象外にする | なし |
 
 ## 参考: 決定どおりで、起票しない CPython との差
 

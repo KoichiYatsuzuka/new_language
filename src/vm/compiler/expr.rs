@@ -202,10 +202,16 @@ impl Compiler {
                 let inst = Expr::Ident {
                     name: crate::template_subst::instance_name(name, type_args),
                     node_id: *node_id,
-                    res: Resolution::Unresolved,
+                    konst: Default::default(), res: Resolution::Unresolved,
                     span: span.clone(),
                 };
                 self.compile_expr(&inst)?;
+            }
+            // 最上位の `const` の数・真偽値の読みは定数（speed_plan.md 2-14。型検査が読みのノードに値を書く）
+            Expr::Ident { konst, .. } if konst.get().is_some() && !self.mode.is_debug_repl() => {
+                let v = Self::as_const_lit(expr)?;
+                let i = self.add_const(v);
+                self.emit(Op::Const(i));
             }
             Expr::Ident { name, res: Resolution::Local(slot), .. } => {
                 // ⚠ 採番のずれをデバッグビルドで捕まえる（#86。`local_slot` の doc）。

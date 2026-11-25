@@ -121,6 +121,8 @@ pub(crate) enum LetBind<'e> {
 /// ⚠ 以前は VM の 2 箇所とツリーウォークが各自で分岐しており、ネイティブは複製しなかった（§0.3 ⑥）。
 pub(crate) fn let_bind<'e>(e: &'e Expr, local_mut: impl FnOnce(&'e Expr) -> Option<bool>) -> LetBind<'e> {
     match e {
+        // 最上位の `const` の数・真偽値の読みはリテラルと同じ（speed_plan.md 2-14）
+        Expr::Ident { konst, .. } if konst.get().is_some() => LetBind::Share,
         Expr::Ident { name, .. } => match local_mut(e) {
             Some(true) => LetBind::CopyFreezeName,
             Some(false) => LetBind::Share,

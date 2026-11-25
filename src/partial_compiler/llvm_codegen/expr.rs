@@ -1,6 +1,6 @@
 // llvm_codegen/expr.rs — 式の LLVM IR 生成: gen_expr とその補助(二項演算・特殊化・高速呼び出し引数・呼び出し生成)。
 
-use crate::ast::{BinOp, CallArg, Expr, MatchPattern, Resolution, UnaryOp};
+use crate::ast::{BinOp, CallArg, ConstLit, Expr, MatchPattern, Resolution, UnaryOp};
 use super::*;
 
 mod ops;
@@ -92,6 +92,14 @@ impl<'a> GenCtx<'a> {
                 (r, Ty::Handle)
             }
 
+            // 最上位の `const` の数・真偽値（speed_plan.md 2-14。型検査が読みのノードに値を書く）
+            Expr::Ident { konst, .. } if konst.get().is_some() => match konst.get() {
+                Some(ConstLit::Int(n)) => (format!("{n}"), Ty::Int),
+                Some(ConstLit::Float(f)) => (fmt_float(f), Ty::Float),
+                Some(ConstLit::Bool(b)) => (if b { "1" } else { "2" }.to_string(), Ty::Handle),
+                None => unreachable!("guarded"),
+            },
+
             e if ident_name(e).is_some() => {
                 let name = ident_name(e).unwrap();
                 // 解決済みローカル参照は slot 索引で引く（#11 R2-a′）。
@@ -107,11 +115,7 @@ impl<'a> GenCtx<'a> {
                     self.load_var(name)
                 } else if self.module_fns.contains(name) {
                     // Intra-module fn reference: fetch as global
-                    let bytes  = name.as_bytes();
-                    let ptr    = self.str_const(bytes);
-                    let len    = bytes.len() as i32;
-                    let r      = self.call_cb(CB_GET_GLOBAL, &[ptr, format!("i32 {len}")]);
-                    (r, Ty::Handle)
+                    (self.emit_get_global(name), Ty::Handle)
                 } else {
                     // `_fast` 生成中に、平坦化したパラメータの値そのものを要求された。
                     // このまま出すと「存在しないグローバル」を引く不正コードになるので
@@ -119,11 +123,12 @@ impl<'a> GenCtx<'a> {
                     if self.fast_mode && self.fast_flattened.contains(name) {
                         self.fast_failed = true;
                     }
-                    let bytes = name.as_bytes();
-                    let ptr   = self.str_const(bytes);
-                    let len   = bytes.len() as i32;
-                    let r     = self.call_cb(CB_GET_GLOBAL, &[ptr, format!("i32 {len}")]);
-                    (r, Ty::Handle)
+                    // 静的な型が数の大域は箱なしで読む（speed_plan.md 2-14）
+                    if let Some(t) = self.global_num_ty(e) {
+                        let name = name.to_string();
+                        return self.emit_get_global_num(&name, t);
+                    }
+                    (self.emit_get_global(name), Ty::Handle)
                 }
             }
 
@@ -142,6 +147,19 @@ impl<'a> GenCtx<'a> {
             Expr::UnaryOp { op, operand } => {
                 let op_code = match op { UnaryOp::Neg => 0i32, UnaryOp::Not => 1, UnaryOp::BitNot => 2 };
                 let (v, vt) = self.gen_expr(operand);
+                // 数の `-x` / `~n` は命令 1 つ（speed_plan.md 2-14。VM と同じく `int` は折り返す）
+                let (v, vt) = self.unbox_num(&v, vt);
+                let native = match (op, vt) {
+                    (UnaryOp::Neg, Ty::Int) => Some((format!("sub i64 0, {v}"), Ty::Int)),
+                    (UnaryOp::Neg, Ty::Float) => Some((format!("fneg double {v}"), Ty::Float)),
+                    (UnaryOp::BitNot, Ty::Int) => Some((format!("xor i64 {v}, -1"), Ty::Int)),
+                    _ => None,
+                };
+                if let Some((ins, t)) = native {
+                    let r = self.fresh_reg();
+                    self.ec(&format!("{r} = {ins}"));
+                    return (r, t);
+                }
                 let h = self.to_handle(&v, vt);
                 let r = self.call_cb(CB_UNOP, &[format!("i32 {op_code}"), format!("i64 {h}")]);
                 (r, Ty::Handle)

@@ -14,7 +14,7 @@
 // - ハンドルのまま使う側（引数・`print`・リストへの追加）のためには何もしない。取り出すのは数として使う所だけ
 
 use super::*;
-use crate::ast::{BinOp, CallArg, Expr, MatchPattern, Stmt};
+use crate::ast::{BinOp, CallArg, ConstLit, Expr, MatchPattern, Stmt};
 use crate::type_check::InferredType;
 
 /// `match` の対象（[`GenCtx::begin_match`]）。数と分かっているなら生の値、ほかはハンドルの置き場。
@@ -548,20 +548,51 @@ impl<'a> GenCtx<'a> {
         Some((acc, t))
     }
 
-    /// 式が（評価せずに）数と分かるなら型区分: リテラル・数の置き場のローカル・数と言える出どころ。
+    /// 式が（評価せずに）数と分かるなら型区分: リテラル・`const`・数の置き場のローカル・数の大域・数と言える出どころ。
     fn num_expr_ty(&self, e: &Expr) -> Option<Ty> {
         match e {
             Expr::Int(_) => Some(Ty::Int),
             Expr::Float(_) => Some(Ty::Float),
+            Expr::Ident { konst, .. } if konst.get().is_some() => match konst.get() {
+                Some(ConstLit::Int(_)) => Some(Ty::Int),
+                Some(ConstLit::Float(_)) => Some(Ty::Float),
+                _ => None,
+            },
+            Expr::UnaryOp { op: crate::ast::UnaryOp::Neg, operand } => self.num_expr_ty(operand),
             e => {
                 if let Some((_, t)) = ident_name(e).and_then(|n| self.locals.get(n)) {
                     if matches!(t, Ty::Int | Ty::Float) {
                         return Some(*t);
                     }
                 }
-                self.sound_num(e)
+                self.global_num_ty(e).or_else(|| self.sound_num(e))
             }
         }
+    }
+
+    /// モジュールの最上位の変数（`let` / `const` / `mut`）の読みで、静的な型が数なら型区分（speed_plan.md 2-14）。代入は自分の
+    /// モジュールも取り込んだ側も型検査が照合する。違う型の値が入っていれば、読むときに `TypeError`（黙って変換しない）。
+    pub(super) fn global_num_ty(&self, e: &Expr) -> Option<Ty> {
+        let name = ident_name(e)?;
+        if self.locals.contains_key(name) || !self.top_vars.contains(name) || self.fast_flattened.contains(name) {
+            return None;
+        }
+        num_ty(self.static_type(e)?)
+    }
+
+    /// モジュールの大域を読む（箇所のセルに欄の番号を覚える・`CB_GET_GLOBAL_IC`）。
+    pub(super) fn emit_get_global(&mut self, name: &str) -> String {
+        let cell = self.ic_cell();
+        let ptr = self.str_const(name.as_bytes());
+        self.call_cb(CB_GET_GLOBAL_IC, &[cell, ptr, format!("i32 {}", name.len())])
+    }
+
+    /// 静的な型が数の大域を読む（`CB_GET_GLOBAL_NUM`）。
+    pub(super) fn emit_get_global_num(&mut self, name: &str, t: Ty) -> (String, Ty) {
+        let cell = self.ic_cell();
+        let ptr = self.str_const(name.as_bytes());
+        let bits = self.call_cb(CB_GET_GLOBAL_NUM, &[cell, ptr, format!("i32 {}", name.len()), format!("i32 {}", kind_of(t))]);
+        self.num_from_bits(&bits, t)
     }
 
     /// `for x in <list[int] / list[float]>` の入口（speed_plan.md 2-10）: 要素の数を全部並べた番地と個数を受け取る。

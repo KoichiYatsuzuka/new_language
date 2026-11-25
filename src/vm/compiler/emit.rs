@@ -5,7 +5,7 @@
 
 
 use crate::ast::{
-    BinOp, Expr, Stmt, Resolution,
+    BinOp, ConstLit, Expr, Stmt, Resolution,
 };
 use crate::interpreter::Value;
 
@@ -127,6 +127,12 @@ impl Compiler {
             Expr::Int(n) => Some(Value::Int(*n)),
             Expr::Float(f) => Some(Value::Float(*f)),
             Expr::Bool(b) => Some(Value::Bool(*b)),
+            // 最上位の `const` の読み（speed_plan.md 2-14）
+            Expr::Ident { konst, .. } => konst.get().map(|lit| match lit {
+                ConstLit::Int(n) => Value::Int(n),
+                ConstLit::Float(f) => Value::Float(f),
+                ConstLit::Bool(b) => Value::Bool(b),
+            }),
             _ => None,
         }
     }
@@ -144,9 +150,7 @@ impl Compiler {
     ) -> Option<crate::type_check::BinOperandKind> {
         let (l, r) = (self.expr_prim(left)?, self.expr_prim(right)?);
         // 両方がリテラルなら特化しても意味が無い（定数同士）。
-        if matches!(left, Expr::Int(_) | Expr::Float(_))
-            && matches!(right, Expr::Int(_) | Expr::Float(_))
-        {
+        if Self::as_const_lit(left).is_some() && Self::as_const_lit(right).is_some() {
             return None;
         }
         Self::pair_kind(l, r)
@@ -167,6 +171,11 @@ impl Compiler {
         match e {
             Expr::Int(_) => Some("int"),
             Expr::Float(_) => Some("float"),
+            Expr::Ident { konst, .. } if konst.get().is_some() => match konst.get() {
+                Some(ConstLit::Int(_)) => Some("int"),
+                Some(ConstLit::Float(_)) => Some("float"),
+                _ => None,
+            },
             _ => self.slot_prim(self.as_local(e)?),
         }
     }
@@ -465,7 +474,8 @@ impl Compiler {
     ///
     /// ⚠ `CompileMode::DebugRepl` は名前引き（`LoadName`）なので融合しない。
     fn global_read_name<'a>(&self, e: &'a Expr) -> Option<&'a str> {
-        if self.mode.is_debug_repl() {
+        // 最上位の `const` の読みは定数（speed_plan.md 2-14）
+        if self.mode.is_debug_repl() || Self::as_const_lit(e).is_some() {
             return None;
         }
         match e {

@@ -1172,6 +1172,8 @@ pub(crate) struct VarInfo {
     /// この変数を束縛した記録（`TypeChecker::bindings` の添字・エディタだけ・name_scope_plan.md の 2-2）。
     /// 識別子を使っている位置からその宣言を引くのに使う（`NameUse`）。記録しない束縛（引数・関数の名前など）は `None`。
     pub(crate) binding: Option<usize>,
+    /// モジュールの最上位の `const` の数・真偽値（speed_plan.md 2-14）。読みの AST ノードへ写す（`ast::ConstCell`）。
+    pub(crate) konst: Option<crate::ast::ConstLit>,
 }
 
 #[cfg(test)]

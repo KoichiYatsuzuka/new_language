@@ -196,7 +196,14 @@ impl CheckState {
         self.scope_stack
             .last_mut()
             .unwrap()
-            .insert(name, VarInfo { ty, mutable, contents_mutable, binding: None });
+            .insert(name, VarInfo { ty, mutable, contents_mutable, binding: None, konst: None });
+    }
+
+    /// 今のスコープの変数 `name` に `const` の値を付ける（[`VarInfo::konst`]）。
+    pub(super) fn set_konst(&mut self, name: &str, lit: crate::ast::ConstLit) {
+        if let Some(v) = self.scope_stack.last_mut().and_then(|s| s.get_mut(name)) {
+            v.konst = Some(lit);
+        }
     }
 
     /// 今のスコープの変数 `name` を束縛の記録 `idx` に結び付ける（`VarInfo::binding`・エディタだけ・2-2）。

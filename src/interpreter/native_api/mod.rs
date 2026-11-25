@@ -970,6 +970,14 @@ pub struct ArCallbacks {
     pub num_of: extern "C" fn(i64, i32) -> i64,
     /// `str(<float>)`（field 69 `str_of_int` の小数版）。
     pub str_of_float: extern "C" fn(f64) -> i64,
+
+    // ── モジュールの大域の読み（field 98・99・speed_plan.md 2-14） ──
+    /// (箇所のセル, 名前) → 大域の値のハンドル。見つけた欄の番号をセルに覚え、2 回目からは名前で引かない（欄の名前を確かめる）。
+    /// 大域に無い名前は、VM の `LoadGlobal` と同じく組み込みの値（`repr` など）。どちらにも無ければ `NameError`。
+    pub get_global_ic: extern "C" fn(*mut u64, *const u8, i32) -> i64,
+    /// (箇所のセル, 名前, 種類 0 = `int` / 1 = `float`) → 大域の数（`float` はビットのまま）。実行時の型が違えば `TypeError` を
+    /// 積んで 0。値は積まない。
+    pub get_global_num: extern "C" fn(*mut u64, *const u8, i32, i32) -> i64,
 }
 
 // SAFETY: 表の中身は関数の番地と、プロセスに 1 つの原子的な値の番地（読むだけ）だけ（7-7）。

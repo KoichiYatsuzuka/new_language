@@ -693,7 +693,7 @@ impl Parser {
             return Ok(Expr::Ident {
                 name: "Ellipsis".to_string(),
                 node_id: self.next_node_id(),
-                res: Resolution::Unresolved,
+                konst: Default::default(), res: Resolution::Unresolved,
                 span,
             });
         }
@@ -850,7 +850,7 @@ impl Parser {
             func: Box::new(Expr::Ident {
                 name: func.to_string(),
                 node_id: self.next_node_id(),
-                res: Resolution::Unresolved,
+                konst: Default::default(), res: Resolution::Unresolved,
                 span: span.clone(),
             }),
             args: args.into_iter().map(crate::ast::CallArg::Positional).collect(),
@@ -974,17 +974,17 @@ impl Parser {
             Token::Any => {
                 let span = self.current_span();
                 self.advance();
-                Ok(Expr::Ident { name: "Any".to_string(), node_id: self.next_node_id(), res: Resolution::Unresolved, span })
+                Ok(Expr::Ident { name: "Any".to_string(), node_id: self.next_node_id(), konst: Default::default(), res: Resolution::Unresolved, span })
             }
             Token::Union => {
                 let span = self.current_span();
                 self.advance();
-                Ok(Expr::Ident { name: "Union".to_string(), node_id: self.next_node_id(), res: Resolution::Unresolved, span })
+                Ok(Expr::Ident { name: "Union".to_string(), node_id: self.next_node_id(), konst: Default::default(), res: Resolution::Unresolved, span })
             }
             Token::Option => {
                 let span = self.current_span();
                 self.advance();
-                Ok(Expr::Ident { name: "Option".to_string(), node_id: self.next_node_id(), res: Resolution::Unresolved, span })
+                Ok(Expr::Ident { name: "Option".to_string(), node_id: self.next_node_id(), konst: Default::default(), res: Resolution::Unresolved, span })
             }
             Token::Ident(name) if name == "dbg" => {
                 self.advance();
@@ -1013,7 +1013,7 @@ impl Parser {
                 // 後続の postfix（`(...)` / `[...]` / `.attr`）は展開後の式に適用される。
                 match self.aliases.get(&name).map(|e| (*e.expr).clone()) {
                     Some(expanded) => Ok(expanded),
-                    None => Ok(Expr::Ident { name, node_id: self.next_node_id(), res: Resolution::Unresolved, span }),
+                    None => Ok(Expr::Ident { name, node_id: self.next_node_id(), konst: Default::default(), res: Resolution::Unresolved, span }),
                 }
             }
             Token::SelfType => {
@@ -1025,7 +1025,7 @@ impl Parser {
                 }
                 let span = self.current_span();
                 self.advance();
-                Ok(Expr::Ident { name: "Self".to_string(), node_id: self.next_node_id(), res: Resolution::Unresolved, span })
+                Ok(Expr::Ident { name: "Self".to_string(), node_id: self.next_node_id(), konst: Default::default(), res: Resolution::Unresolved, span })
             }
             // `code:` — 中身を**パースせず**トークン列で持つ `Code` 値（メタ関数 1-1）。
             Token::Code => Ok(crate::ast::Expr::CodeBlock(self.parse_code_block()?)),
@@ -1273,7 +1273,7 @@ impl Parser {
                 func: Box::new(Expr::Ident {
                     name: "set".to_string(),
                     node_id: self.next_node_id(),
-                    res: crate::ast::Resolution::Unresolved,
+                    konst: Default::default(), res: crate::ast::Resolution::Unresolved,
                     span: Span::unknown(), // 合成した呼び出し（呼び出しの側も位置を持たない）
                 }),
                 args: vec![crate::ast::CallArg::Positional(list_expr)],

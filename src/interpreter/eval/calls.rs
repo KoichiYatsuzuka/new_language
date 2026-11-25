@@ -831,6 +831,27 @@ impl Interpreter {
         self.scopes[0].slot(idx).map(|v| v.get_value())
     }
 
+    /// 大域の欄 `idx` の名前が `name` か（コンパイル済みコードの箇所のセルの確かめ・speed_plan.md 2-14）。
+    #[inline]
+    pub(crate) fn global_slot_is(&self, idx: usize, name: &str) -> bool {
+        self.scopes[0].slot_name(idx) == Some(name)
+    }
+
+    /// 大域の欄 `idx` の数（種類 0 = `int` / 1 = `float`・`float` はビットのまま）。型が違えば実際の型の名前（speed_plan.md 2-14）。
+    pub(crate) fn global_num(&self, idx: usize, kind: i32) -> Result<i64, String> {
+        use crate::interpreter::Var;
+        let read = |v: &Value| match (kind, v) {
+            (0, Value::Int(n)) => Ok(*n),
+            (1, Value::Float(f)) => Ok(f.to_bits() as i64),
+            (_, other) => Err(self.type_name(other).to_string()),
+        };
+        match self.scopes[0].slot(idx) {
+            Some(Var::Immutable(v) | Var::Mutable(v)) => read(v),
+            Some(Var::Cell(rc) | Var::SlotCell(rc)) => read(&rc.borrow()),
+            None => Err("undefined".to_string()),
+        }
+    }
+
     /// `scopes[0]` の slot が `Value::Int` ならその値を返す（**`Value` を clone しない**・#70）。
     ///
     /// `vm_global_by_slot` は `Var::get_value()` を通すので**必ず `Value` を clone する**。

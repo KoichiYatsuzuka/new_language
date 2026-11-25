@@ -527,6 +527,70 @@ fn doubled(let xs: list[str]) -> list[str]:
     assert!(total.contains(&field(super::CB_ARENA_COMPACT)) && total.contains("(i64 0, i64 %"), "{total}");
 }
 
+/// モジュールの `const`・大域・単項の演算（speed_plan.md 2-14）: 前に宣言した `const` の数は定数、数の大域は箱なしで、ほかの大域は
+/// 箇所のセルで読む。`-x` / `~n` は命令 1 つ。
+#[test]
+fn constants_and_globals() {
+    let src = "\
+fn early() -> int:
+    return LATE
+const K = 3
+const H: float = 0.5
+const ON = True
+mut level: float = 1.0
+mut count: int = 1
+let names = [\"a\"]
+const LATE = 9
+
+fn consts(let n: int) -> float:
+    mut t = 0.0
+    mut i = 0
+    while i < K:
+        t += H * float(n)
+        i += 1
+    return -t + float(~n) + float(-K)
+
+fn globals(let i: int) -> float:
+    if ON:
+        return level + float(count)
+    return 0.0
+
+fn others(let i: int) -> str:
+    let f = repr
+    return names[i] + f(min(count, 2))
+
+fn hidden(let K: int) -> int:
+    return -K
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let uses = |body: &str, n: usize| {
+        body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
+    };
+    // 定数と単項の演算だけ: コールバックを呼ばない（typed 変種も作れる）
+    let body = body_of("consts");
+    assert!(!body.contains("%ArCallbacks"), "{body}");
+    assert!(body.contains("fneg double") && body.contains("xor i64"), "{body}");
+    assert!(ir.contains("@consts_typed(") || ir.contains("@consts_fast("), "a typed entry");
+    let body = body_of("hidden");
+    assert!(body.contains("sub i64 0, %"), "the parameter, not the constant:\n{body}");
+    // 数の大域は箱なし。後で宣言する名前は型が付かないので、セルで読む（定数にもしない）
+    let body = body_of("globals");
+    assert_eq!((uses(&body, super::CB_GET_GLOBAL_NUM), uses(&body, super::CB_GET_GLOBAL_IC)), (2, 0), "{body}");
+    let body = body_of("early");
+    assert_eq!((uses(&body, super::CB_GET_GLOBAL_NUM), uses(&body, super::CB_GET_GLOBAL_IC)), (0, 1), "{body}");
+    // ほかの大域・組み込みの値はセルで
+    let body = body_of("others");
+    assert_eq!((uses(&body, super::CB_GET_GLOBAL_NUM), uses(&body, super::CB_GET_GLOBAL_IC)), (1, 2), "{body}");
+}
+
 /// 数の変換・`len` などは名前で引かない（speed_plan.md 2-13）: 数どうしは命令 1 つ、ほかは番号で呼ぶ。モジュールの最上位か局所に
 /// 同じ名前があれば、今までの道。
 #[test]
@@ -584,7 +648,7 @@ fn local(let s: Any) -> Any:
     assert_eq!((uses(&body, super::CB_CALL_FAST_BUILTIN), uses(&body, super::CB_LEN)), (5, 1), "{body}");
     for f in ["numbers", "texts", "any_values"] {
         let body = body_of(f);
-        for cb in [super::CB_CALL_BUILTIN, super::CB_GET_GLOBAL, super::CB_CALL_FN] {
+        for cb in [super::CB_CALL_BUILTIN, super::CB_GET_GLOBAL_IC, super::CB_CALL_FN] {
             assert_eq!(uses(&body, cb), 0, "{f} uses callback {cb}:\n{body}");
         }
     }

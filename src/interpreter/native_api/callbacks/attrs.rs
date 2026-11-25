@@ -384,6 +384,86 @@ fn subscript_num_slow(obj_h: i64, key: i64, key_kind: i32, kind: i32) -> i64 {
     }
 }
 
+/// 大域の欄の番号を、箇所のセル（番号 + 1・0 は未解決）から引く。覚えた欄の名前が違えば（別のインタープリタ＝非同期のスレッドは
+/// 欄の並びが違いうる）引き直す。大域に無ければ `None`。
+#[inline]
+fn global_slot(interp: &crate::interpreter::Interpreter, cell: *mut u64, name: &str) -> Option<usize> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じ並び。
+    let cell = (!cell.is_null()).then(|| unsafe { &*(cell as *const AtomicU64) });
+    if let Some(c) = cell {
+        let v = c.load(Ordering::Relaxed);
+        if v != 0 && interp.global_slot_is(v as usize - 1, name) {
+            return Some(v as usize - 1);
+        }
+    }
+    let i = interp.vm_global_slot_of(name)?;
+    if let Some(c) = cell {
+        c.store(i as u64 + 1, Ordering::Relaxed);
+    }
+    Some(i)
+}
+
+/// 生成コードが DLL の定数として渡す名前（コンパイラが書いた UTF-8）。
+fn global_name<'a>(ptr: *const u8, len: i32) -> &'a str {
+    // SAFETY: 生成コードが渡すのは DLL の中の定数で、長さも生成コードが書いた値。
+    unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len as usize)) }
+}
+
+/// field 98（speed_plan.md 2-14）: モジュールの大域を読む（箇所のセルに欄の番号を覚える）。
+/// ⚠ field 15（[`ar_get_global`]）は名前を `String` に写し、スコープの鎖を名前で引く。コンパイル済みのコードは自分のモジュールの
+///   大域で走る（`enter_native_globals`）ので、読むのは大域（`scopes[0]`）だけでよい（VM の `LoadGlobal` と同じ）。
+pub(super) extern "C" fn ar_get_global_ic(cell: *mut u64, name_ptr: *const u8, name_len: i32) -> i64 {
+    let (has_err, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.interp_ptr)
+    });
+    if has_err { return TL_NONE; }
+    let name = global_name(name_ptr, name_len);
+    if interp_ptr.is_null() {
+        set_native_error(format!("NativeError: interpreter not set (looking up '{name}')"));
+        return TL_NONE;
+    }
+    let interp = unsafe { &mut *interp_ptr };
+    let v = match global_slot(interp, cell, name) {
+        Some(i) => interp.vm_global_by_slot(i),
+        None => interp.builtin_value(name),
+    };
+    match v {
+        Some(v) => push_handle(v),
+        None => {
+            set_native_error(format!("NameError: '{name}' is not defined"));
+            TL_NONE
+        }
+    }
+}
+
+/// field 99（speed_plan.md 2-14）: 静的な型が数の大域を、箱を作らずに読む。
+pub(super) extern "C" fn ar_get_global_num(cell: *mut u64, name_ptr: *const u8, name_len: i32, kind: i32) -> i64 {
+    let (has_err, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.interp_ptr)
+    });
+    if has_err { return 0; }
+    let name = global_name(name_ptr, name_len);
+    if interp_ptr.is_null() {
+        set_native_error(format!("NativeError: interpreter not set (looking up '{name}')"));
+        return 0;
+    }
+    let interp = unsafe { &*interp_ptr };
+    let Some(i) = global_slot(interp, cell, name) else {
+        set_native_error(format!("NameError: '{name}' is not defined"));
+        return 0;
+    };
+    match interp.global_num(i, kind) {
+        Ok(bits) => bits,
+        Err(got) => {
+            set_num_mismatch(kind, &got);
+            0
+        }
+    }
+}
+
 pub(super) extern "C" fn ar_get_global(name_ptr: *const u8, name_len: i32) -> i64 {
     let Some(name) = native_str(name_ptr, name_len, "global name") else { return TL_NONE };
     let name = name.to_owned();

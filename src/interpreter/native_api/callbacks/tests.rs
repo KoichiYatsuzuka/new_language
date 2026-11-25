@@ -286,6 +286,67 @@ fn expect_ret_unboxes_only_the_declared_type() {
     assert_eq!(take_error().as_deref(), Some("ValueError: raised inside the method"));
 }
 
+/// 大域の読み（field 98・99・speed_plan.md 2-14）: 欄の番号をセルに覚え、覚えた欄の名前が違えば引き直す（非同期のスレッドの
+/// インタープリタは欄の並びが違いうる）。大域に無ければ組み込みの値、どちらにも無ければ `NameError`。
+#[test]
+fn globals_are_read_through_the_cell() {
+    let mut interp = crate::interpreter::Interpreter::new();
+    let declare = |i: &mut crate::interpreter::Interpreter, name: &str, v: Value| {
+        i.scopes[0].insert(name.to_string(), crate::interpreter::Var::new(v, true));
+    };
+    declare(&mut interp, "first", Value::Int(1));
+    declare(&mut interp, "n", Value::Int(1 << 40));
+    declare(&mut interp, "x", Value::Float(2.5));
+    declare(&mut interp, "s", Value::str("text"));
+    with_state(|s| s.borrow_mut().interp_ptr = &mut interp);
+    let get = |cell: &mut u64, name: &str| clone_value_at(ar_get_global_ic(cell, name.as_ptr(), name.len() as i32));
+    let num = |cell: &mut u64, name: &str, kind: i32| ar_get_global_num(cell, name.as_ptr(), name.len() as i32, kind);
+    let arena_len = || with_state(|s| s.borrow().arena.len());
+
+    let mut cell = 0u64;
+    assert!(matches!(get(&mut cell, "n"), Value::Int(v) if v == 1 << 40));
+    let found = cell;
+    assert_ne!(found, 0);
+    assert!(matches!(get(&mut cell, "n"), Value::Int(_)));
+    assert_eq!(cell, found, "the slot is remembered");
+    // 覚えた番号が別の名前の欄を指していれば引き直す
+    cell = found - 1;
+    assert!(matches!(get(&mut cell, "n"), Value::Int(v) if v == 1 << 40));
+    assert_eq!(cell, found);
+    cell = u64::MAX;
+    assert!(matches!(get(&mut cell, "s"), Value::Str(t) if &*t == "text"));
+    // 大域に無い組み込みの値・どこにも無い名前
+    let mut other = 0u64;
+    assert!(matches!(get(&mut other, "repr"), Value::Type(t) if t == "repr"));
+    assert_eq!(other, 0, "a builtin is not in the globals");
+    assert!(take_error().is_none());
+    assert!(matches!(get(&mut other, "missing"), Value::None));
+    assert_eq!(take_error().as_deref(), Some("NameError: 'missing' is not defined"));
+
+    // 数
+    let before = arena_len();
+    let (mut a, mut b) = (0u64, 0u64);
+    assert_eq!(num(&mut a, "n", 0), 1 << 40);
+    assert_eq!(f64::from_bits(num(&mut b, "x", 1) as u64), 2.5);
+    interp.scopes[0].insert("n".to_string(), crate::interpreter::Var::new(Value::Int(-3), true));
+    assert_eq!(num(&mut a, "n", 0), -3, "the value is read each time");
+    assert_eq!(arena_len(), before, "nothing is pushed");
+    assert!(take_error().is_none());
+    // 静的な型と違う値は黙って変換しない
+    assert_eq!(num(&mut b, "x", 0), 0);
+    assert!(take_error().is_some_and(|e| e.starts_with("TypeError: expected 'int'")));
+    assert_eq!(num(&mut b, "s", 1), 0);
+    assert!(take_error().is_some_and(|e| e.contains("got 'str'")));
+    assert_eq!(num(&mut b, "missing", 1), 0);
+    assert_eq!(take_error().as_deref(), Some("NameError: 'missing' is not defined"));
+    // 先に積まれた誤りは上書きしない
+    set_native_error("ValueError: earlier".to_string());
+    assert_eq!(num(&mut a, "n", 0), 0);
+    assert!(matches!(get(&mut cell, "missing"), Value::None));
+    assert_eq!(take_error().as_deref(), Some("ValueError: earlier"));
+    with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
+}
+
 /// 番号で呼ぶ組み込み（field 95〜97・speed_plan.md 2-13）: 名前で呼ぶ field 50 と同じ値・同じ誤り。数を返す field 96 は値を積まない。
 #[test]
 fn builtins_by_number_answer_like_the_ones_by_name() {

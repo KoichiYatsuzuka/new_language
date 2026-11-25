@@ -183,7 +183,11 @@ impl TypeChecker {
             // --- 識別子 ---
             // 記憶域の解決（`res`）はリゾルバが型検査の後に書くので、ここでは常に未解決。
             // 型検査は名前でスコープを引くだけで `res` を見ない。
-            Expr::Ident { name, node_id, .. } => {
+            Expr::Ident { name, node_id, konst, .. } => {
+                // 最上位の `const` の値を読みのノードへ写す（speed_plan.md 2-14）
+                if let Some(lit) = self.lookup(name).and_then(|v| v.konst) {
+                    konst.set(lit);
+                }
                 let in_scope = self.lookup(name).map(|v| v.ty.clone());
                 let binding = self.lookup(name).and_then(|v| v.binding);
                 // どのスコープにも無い名前（フェーズ10 10-12）。以前は `Unresolved` に倒して素通しにしていた。

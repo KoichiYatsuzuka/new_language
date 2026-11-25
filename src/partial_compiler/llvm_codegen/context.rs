@@ -37,6 +37,7 @@ impl<'a> GenCtx<'a> {
             fail_sites:      0,
             handle_store_log: Vec::new(),
             top_names:       HashSet::new(),
+            top_vars:        HashSet::new(),
             block_stack:     Vec::new(),
             class_fields,
             class_fields_ord,
@@ -1465,7 +1466,7 @@ impl<'a> GenCtx<'a> {
         if ret_ty == "i64"
             && !compact_none
             && !matches!(field, CB_TO_INT | CB_ARENA_SAVE | CB_GET_INT_FIELD_IC | CB_LEN | CB_ENTER_METHOD_CTX
-                | CB_FLAT_DATA_PTR | CB_FLAT_LEN | CB_EXPECT_NUM | CB_SUBSCRIPT_NUM | CB_ITER_BEGIN_NUM | CB_NUM_OF)
+                | CB_FLAT_DATA_PTR | CB_FLAT_LEN | CB_EXPECT_NUM | CB_SUBSCRIPT_NUM | CB_ITER_BEGIN_NUM | CB_NUM_OF | CB_GET_GLOBAL_NUM)
         {
             self.push_sites += 1;
         }

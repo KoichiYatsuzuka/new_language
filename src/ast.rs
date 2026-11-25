@@ -123,6 +123,33 @@ impl SlotCache {
     }
 }
 
+/// モジュールの最上位の `const` に書いた数・真偽値（speed_plan.md 2-14）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ConstLit {
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+}
+
+/// 識別子の読みが指す `const` の値の置き場（speed_plan.md 2-14）。型検査が、名前がモジュールの最上位の `const` を指し、その宣言が
+/// この読みを含む最上位の文より**前**にあると分かったときだけ書く（`const` は書き換えられず、最上位の文は順に走るので、読むときには
+/// 必ず束縛されている）。VM のコンパイラと生成コードは、大域を引く代わりにこの値を使う。
+///
+/// ⚠ 値を node-id の表（`AstAnnotations`）ではなく**ノード自身**に持つのは、誤った値を使わないため。表は別のプログラム（REPL の
+///   前のブロック・別に読んだモジュール）の AST と組になることがあり、最適化のヒントとしてしか使えない。
+#[derive(Debug, Default, Clone)]
+pub struct ConstCell(std::cell::Cell<Option<ConstLit>>);
+
+impl ConstCell {
+    pub fn get(&self) -> Option<ConstLit> {
+        self.0.get()
+    }
+
+    pub fn set(&self, v: ConstLit) {
+        self.0.set(Some(v));
+    }
+}
+
 impl Clone for SlotCache {
     fn clone(&self) -> Self {
         Self::default()
@@ -606,7 +633,8 @@ pub enum Expr {
     /// `span` は**名前のトークンの位置**（diagnostic_position_plan.md の 1-1）。型検査の誤りが原因の名前を
     /// 指すために持つ。合成した識別子（`self` の補完・テンプレート置換・Python からの変換…）は元になった
     /// 位置か、無ければ `Span::unknown()`（行 0 ＝位置なし）。
-    Ident { name: String, node_id: u32, res: Resolution, span: Span },
+    /// `konst` は、この名前がモジュールの最上位の `const` の数・真偽値を指すときの値（型検査が書く・[`ConstCell`]）。
+    Ident { name: String, node_id: u32, konst: ConstCell, res: Resolution, span: Span },
     /// `code:` ブロック — 中身を **AST リテラル**として保持する `Code` 値。
     ///
     /// ⚠ **中身はパースしない。** 未完の断片（`if cond:` だけ等）を許すため、

@@ -204,7 +204,7 @@ impl Parser {
             let base = self.expect_ident()?;
             let type_args = self.parse_type_args()?;
             return Ok(Expr::TemplateInstantiate {
-                base: Box::new(Expr::Ident { name: base, node_id: self.next_node_id(), res: Resolution::Unresolved, span }),
+                base: Box::new(Expr::Ident { name: base, node_id: self.next_node_id(), konst: Default::default(), res: Resolution::Unresolved, span }),
                 type_args,
             });
         }
@@ -224,7 +224,7 @@ impl Parser {
                     Ok(ty) => Ok(Expr::Ident {
                         name: ty,
                         node_id: self.next_node_id(),
-                        res: Resolution::Unresolved,
+                        konst: Default::default(), res: Resolution::Unresolved,
                         span,
                     }),
                     // 型としても読めないなら、式としての失敗の方が利用者に近い
