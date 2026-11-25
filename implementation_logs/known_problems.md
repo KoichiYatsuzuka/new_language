@@ -7,6 +7,6 @@
 |---|---|---|---|---|
 | （なし） | | | | |
 
-- 消した項目: #1 ガード付きのメソッド呼び出しの `float` の結果を箱に詰める → [copy_alloc_speed_plan.md](../implementation_plans/copy_alloc_speed_plan.md) 7-5 で直した（2026-11-17。ガードが外れて宣言と違う型が返ったら `TypeError` にすると利用者が決めた）。
+- 消した項目: #1 ガード付きのメソッド呼び出しの `float` の結果を箱に詰める → [copy_alloc_speed_plan.md](copy_alloc_speed_plan.md) 7-5 で直した（2026-11-17。ガードが外れて宣言と違う型が返ったら `TypeError` にすると利用者が決めた）。
 
 ---
