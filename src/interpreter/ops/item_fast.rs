@@ -1,0 +1,160 @@
+// ops/item_fast.rs — 添字の読み書きと `in` の速い道（speed_plan.md 2-15）。VM の命令とコンパイル済みコードのコールバックが使う。
+//
+// 入口（`eval_subscript` / `eval_setitem` / `apply_binop_dyn`）は、容器とキーの値を写して（参照の数を増減して）から種類ごとに
+// 分かれる。ここは**借りたまま**、結果が決まる形だけを計算する。
+//
+// - どれも**結果が決まるときだけ** `Some` を返す。範囲外・無いキー・別の種類のキー・演算子のメソッドを持つ値・CPython の物は
+//   `None` で、呼ぶ側が今までの入口へ進む（誤りの文言と特別な規則は 1 か所に保つ）
+// - 比べ方は入口と同じ: 辞書のキーは型厳密（`values_eq_key`）、`in` の要素は式としての比較（`values_eq_expr`・`1 in [1.0]` は真）
+
+use std::rc::Rc;
+
+use crate::interpreter::{Interpreter, KeyRef, Value};
+
+/// `obj[key]` の値を借りて `f` に渡す。
+#[inline]
+pub(crate) fn item_fast<R>(obj: &Value, key: KeyRef<'_>, f: impl FnOnce(&Value) -> R) -> Option<R> {
+    match (obj, key) {
+        (Value::List(items), KeyRef::Int(i)) => {
+            let items = items.try_borrow().ok()?;
+            at(&items, i).map(f)
+        }
+        (Value::Dict(d), key) => {
+            let d = d.try_borrow().ok()?;
+            let i = d.find_simple(key)??;
+            d.value_at(i).map(f)
+        }
+        (Value::Tuple(t), KeyRef::Int(i)) => at(t.all_values(), i).map(f),
+        _ => None,
+    }
+}
+
+/// 文字列の `i` 番目（負なら後ろから）の文字の文字列。範囲外なら `None`。
+///
+/// ASCII の 1 文字は作り置き（CPython と同じ）。⚠ 以前は文字を全部 `Vec<char>` に並べてから取り出していた（文字列の長さに比例する
+/// 確保）。`i` までが ASCII なら番号とバイトの位置が同じなので、そこまでを見るだけでよい。
+pub(crate) fn char_at(s: &str, i: i64) -> Option<Rc<str>> {
+    thread_local! {
+        static ASCII: [Rc<str>; 128] = std::array::from_fn(|b| Rc::from((b as u8 as char).to_string()));
+    }
+    let of = |c: char| match c.is_ascii() {
+        true => ASCII.with(|t| t[c as usize].clone()),
+        false => Rc::from(c.encode_utf8(&mut [0; 4]) as &str),
+    };
+    let b = s.as_bytes();
+    if i >= 0 {
+        let i = usize::try_from(i).ok()?;
+        if b.get(..=i).is_some_and(<[u8]>::is_ascii) {
+            return Some(of(b[i] as char));
+        }
+        return s.chars().nth(i).map(of);
+    }
+    s.chars().rev().nth(usize::try_from(i.unsigned_abs() - 1).ok()?).map(of)
+}
+
+/// 位置 `i`（負なら後ろから）の要素。
+#[inline]
+fn at(items: &[Value], i: i64) -> Option<&Value> {
+    let i = if i < 0 { i + items.len() as i64 } else { i };
+    usize::try_from(i).ok().and_then(|i| items.get(i))
+}
+
+impl Interpreter {
+    /// `obj[key] = value`。行ったら `Ok`、行わなかったら値を返す（呼ぶ側が `eval_setitem` へ渡す）。
+    /// ⚠ 格納する値は入口と同じく複製してから（借用の外で）入れる。
+    #[inline]
+    pub(crate) fn set_item_fast(&self, obj: &Value, key: &Value, value: Value) -> Result<(), Value> {
+        match (obj, KeyRef::of(key)) {
+            (Value::List(items), KeyRef::Int(i)) => {
+                let len = items.try_borrow().map_or(0, |v| v.len());
+                let at = if i < 0 { i + len as i64 } else { i };
+                if at < 0 || at >= len as i64 {
+                    return Err(value);
+                }
+                let value = self.copy_for_store(value);
+                items.borrow_mut()[at as usize] = value;
+                Ok(())
+            }
+            (Value::Dict(d), key) => {
+                let Ok(dict) = d.try_borrow() else { return Err(value) };
+                let Some(Some(i)) = dict.find_simple(key) else { return Err(value) };
+                if !Self::value_matches_type(&value, &dict.item_type) {
+                    return Err(value);
+                }
+                drop(dict);
+                let value = self.copy_for_store(value);
+                d.borrow_mut().set_at(i, value);
+                Ok(())
+            }
+            _ => Err(value),
+        }
+    }
+}
+
+/// `needle in hay`。
+#[inline(never)]
+pub(crate) fn contains_fast(hay: &Value, needle: KeyRef<'_>) -> Option<bool> {
+    match hay {
+        Value::Dict(d) => d.try_borrow().ok()?.find_simple(needle).map(|i| i.is_some()),
+        Value::List(items) => any_equal(&items.try_borrow().ok()?, needle),
+        Value::Set(items) => any_equal(&items.try_borrow().ok()?, needle),
+        Value::FrozenSet(items) => any_equal(items, needle),
+        Value::Tuple(t) => any_equal(t.all_values(), needle),
+        Value::Str(s) => match needle {
+            KeyRef::Str(t) => Some(s.contains(t)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `items` に、式として `needle` と等しい要素があるか（`Interpreter::contains_eq` と同じ答え）。比べ方が決まらない要素
+/// （インスタンス・CPython の物・容器など）に当たったら `None`。
+pub(crate) fn any_equal(items: &[Value], needle: KeyRef<'_>) -> Option<bool> {
+    match needle {
+        KeyRef::Int(n) => scan(items, |v| match v {
+            Value::Int(m) => Some(*m == n),
+            Value::Float(f) => Some(n as f64 == *f),
+            Value::UInt(u) => Some(n >= 0 && n as u64 == *u),
+            v => plain(v).then_some(false),
+        }),
+        KeyRef::Str(s) => scan(items, |v| match v {
+            Value::Str(t) => Some(**t == *s),
+            v => plain(v).then_some(false),
+        }),
+        KeyRef::Val(Value::Float(x)) => scan(items, |v| match v {
+            Value::Float(f) => Some(f == x),
+            Value::Int(n) => Some(*n as f64 == *x),
+            Value::UInt(n) => Some(*n as f64 == *x),
+            v => plain(v).then_some(false),
+        }),
+        KeyRef::Val(Value::Bool(x)) => scan(items, |v| match v {
+            Value::Bool(b) => Some(b == x),
+            v => plain(v).then_some(false),
+        }),
+        KeyRef::Val(_) => None,
+    }
+}
+
+#[inline]
+fn scan(items: &[Value], eq: impl Fn(&Value) -> Option<bool>) -> Option<bool> {
+    for v in items {
+        if eq(v)? {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// 種類が違えば必ず等しくない値（数・文字列・真偽値・`None`・バイト列）。
+#[inline]
+fn plain(v: &Value) -> bool {
+    matches!(
+        v,
+        Value::Int(_) | Value::UInt(_) | Value::Float(_) | Value::Str(_) | Value::Bool(_) | Value::None | Value::Bytes(_)
+    )
+}
+
+#[cfg(test)]
+#[path = "item_fast/tests.rs"]
+mod tests;

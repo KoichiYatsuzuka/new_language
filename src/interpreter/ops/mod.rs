@@ -86,7 +86,8 @@ impl FloatBuf {
     }
 
     fn as_str(&self) -> &str {
-        std::str::from_utf8(&self.bytes[..self.len]).expect("only ASCII is written")
+        // SAFETY: 書くのは ASCII のバイト（`push`）と `&str` 全体（`write_str`）だけ。
+        unsafe { std::str::from_utf8_unchecked(&self.bytes[..self.len]) }
     }
 }
 
@@ -235,6 +236,8 @@ mod display;
 mod operators;
 mod equality;
 pub(crate) mod hash;
+pub(crate) mod key_hash;
+pub(crate) mod item_fast;
 pub(crate) mod unicode_printable;
 pub(crate) mod codecs;
 pub(crate) mod format_spec;

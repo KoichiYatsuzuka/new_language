@@ -234,8 +234,15 @@ impl<'a> GenCtx<'a> {
                     return r;
                 }
                 let (obj, ot) = self.gen_expr(object);
-                let (idx, it) = self.gen_expr(index);
+                // キーが定数の文字列・生の整数なら箱を作らない（2-15）
+                let lit = matches!(**index, Expr::Str(_));
+                let idx = (!lit).then(|| self.gen_expr(index));
                 let h1 = self.to_handle(&obj, ot);
+                if let Some([kind, a, b]) = self.raw_key(index, idx.as_ref().map(|(v, t)| (v.as_str(), *t))) {
+                    let r = self.call_cb(CB_SUBSCRIPT_KEY, &[format!("i64 {h1}"), kind, a, b]);
+                    return (r, Ty::Handle);
+                }
+                let (idx, it) = idx.expect("not a literal");
                 let h2 = self.to_handle(&idx, it);
                 let r  = self.call_cb(CB_SUBSCRIPT, &[format!("i64 {h1}"), format!("i64 {h2}")]);
                 (r, Ty::Handle)

@@ -17,6 +17,8 @@ fn method_numbers_are_stable() {
         (11, "startswith"),
         (12, "endswith"),
         (13, "find"),
+        (14, "get"),
+        (15, "add"),
     ];
     let now: Vec<(i32, &str)> = FastMethod::ALL.iter().map(|m| (*m as i32, m.name())).collect();
     assert_eq!(now, pinned, "append only");
@@ -24,7 +26,7 @@ fn method_numbers_are_stable() {
         assert_eq!(FastMethod::from_name(m.name()), m);
         assert_eq!(FastMethod::from_code(m as i32), Some(m));
     }
-    for code in [-1, 0, 14] {
+    for code in [-1, 0, 16] {
         assert_eq!(FastMethod::from_code(code), None);
     }
     assert_eq!(FastMethod::from_name("sort"), FastMethod::Other);

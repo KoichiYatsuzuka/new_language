@@ -1428,3 +1428,65 @@ fn typed_variant_of_a_function_value() {
     ar_typed_error(&again);
     assert_eq!(take_error().as_deref(), Some("ValueError: negative"), "the first error stays");
 }
+
+/// field 91・106・107・108（speed_plan.md 2-15）: 箱を作らないキーの添字と `in` は、値のキーの道（field 14・93）と同じ答え・誤り。
+/// 誤りが積まれていれば何もしない。知らないキーの種類は誤り。
+#[test]
+fn raw_keys_agree_with_boxed_keys() {
+    use crate::interpreter::DictData;
+    let mut interp = crate::interpreter::Interpreter::new();
+    with_state(|s| s.borrow_mut().interp_ptr = &mut interp);
+    let list = |items: Vec<Value>| Value::List(Rc::new(RefCell::new(items)));
+    let mut d = DictData::new("Any".into(), "Any".into());
+    for (k, v) in [(Value::str("a"), Value::Int(1)), (Value::Int(7), Value::Float(2.5)), (Value::str(""), Value::str("empty"))] {
+        crate::interpreter::Interpreter::dict_set_pure(&mut d, k, v).unwrap();
+    }
+    let objs = [
+        list(vec![Value::Int(10), Value::Float(1.5), Value::str("a")]),
+        Value::Dict(Rc::new(RefCell::new(d))),
+        Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vec![Value::Int(3), Value::str("x")]))),
+        Value::str("aé"),
+        Value::Set(Rc::new(RefCell::new(vec![Value::Int(7), Value::str("a")]))),
+        Value::Int(5),
+        Value::None,
+    ];
+    let shown = |h: i64| format!("{:?} / {:?}", clone_value_at(h), take_error());
+    for obj in &objs {
+        let h = push_handle(obj.clone());
+        for n in [-4, -1, 0, 1, 2, 7, 300] {
+            let boxed = shown(ar_subscript(h, ar_make_int(n)));
+            assert_eq!(shown(ar_subscript_key(h, 0, n, 0)), boxed, "{obj:?}[{n}]");
+            assert_eq!(shown(ar_subscript_key(h, 1, ar_make_int(n), 0)), boxed);
+            let boxed = (ar_cond_binop(OP_IN, ar_make_int(n), h), take_error());
+            assert_eq!((ar_contains_key(h, 0, n, 0), take_error()), boxed, "{n} in {obj:?}");
+            assert_eq!((ar_contains_key(h, 1, ar_make_int(n), 0), take_error()), boxed);
+            for kind in [0, 1] {
+                let boxed = (ar_subscript_num(h, ar_make_int(n), 1, kind), take_error());
+                assert_eq!((ar_subscript_num(h, n, 0, kind), take_error()), boxed, "{obj:?}[{n}] as {kind}");
+            }
+        }
+        for t in ["a", "", "é", "nothing"] {
+            let key_h = ar_make_str(t.as_ptr(), t.len() as i32);
+            let (p, n) = (t.as_ptr() as i64, t.len() as i64);
+            let boxed = shown(ar_subscript(h, key_h));
+            assert_eq!(shown(ar_subscript_key(h, 2, p, n)), boxed, "{obj:?}[{t:?}]");
+            let boxed = (ar_cond_binop(OP_IN, key_h, h), take_error());
+            assert_eq!((ar_contains_key(h, 2, p, n), take_error()), boxed, "{t:?} in {obj:?}");
+            for kind in [0, 1] {
+                let boxed = (ar_subscript_num(h, key_h, 1, kind), take_error());
+                assert_eq!((ar_subscript_lit_num(h, t.as_ptr(), t.len() as i32, kind), take_error()), boxed, "{obj:?}[{t:?}] as {kind}");
+            }
+        }
+    }
+    let h = push_handle(objs[0].clone());
+    assert_eq!(ar_subscript_key(h, 9, 0, 0), TL_NONE);
+    assert!(take_error().is_some_and(|e| e.contains("unknown key kind 9")));
+    assert_eq!(ar_contains_key(h, -1, 0, 0), 0);
+    assert!(take_error().is_some_and(|e| e.contains("unknown key kind -1")));
+    // 誤りが積まれている
+    with_state(|s| s.borrow_mut().error = Some("ValueError: before".into()));
+    assert_eq!((ar_subscript_key(h, 0, 0, 0), ar_contains_key(h, 0, 10, 0)), (TL_NONE, 0));
+    assert_eq!((ar_subscript_num(h, 0, 0, 0), ar_subscript_lit_num(h, b"a".as_ptr(), 1, 0)), (0, 0));
+    assert_eq!(take_error().as_deref(), Some("ValueError: before"));
+    with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
+}

@@ -280,7 +280,8 @@ pub(crate) fn int_digits(n: i64, buf: &mut [u8; 20]) -> &str {
         at -= 1;
         buf[at] = b'-';
     }
-    std::str::from_utf8(&buf[at..]).expect("ASCII digits")
+    // SAFETY: 上で書いた ASCII の数字と - だけ。
+    unsafe { std::str::from_utf8_unchecked(&buf[at..]) }
 }
 
 /// 小数の文字列（`repr` と同じ・[`crate::interpreter::ops::py_float_repr`]）。

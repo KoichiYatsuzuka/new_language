@@ -695,12 +695,18 @@ impl Interpreter {
     /// 値を**安定に**並べ替える（`sorted` / `list.sort` の唯一の実装・タスク 3-2）。比較は `<` だけ（CPython と同じ）。
     /// `reverse=True` は CPython と同じく「逆にして並べ、また逆にする」ので、等しいものの順は保たれる。
     /// ⚠ 並べ方はボトムアップのマージソート（CPython は timsort）。全順序なら結果は同じ。比べられない値に
-    ///   当たったら、その比較の `TypeError` で止まる。
-    pub(crate) fn py_sort_values(&mut self, items: Vec<Value>, key: Option<Value>, reverse: bool) -> Result<Vec<Value>, String> {
+    ///   当たったら、その比較の `TypeError` で止まる。比べる値が全部同じ組み込みの型なら [`sort_plain`]。
+    pub(crate) fn py_sort_values(&mut self, mut items: Vec<Value>, key: Option<Value>, reverse: bool) -> Result<Vec<Value>, String> {
+        if key.is_none() && sort_plain(&mut items, |v| v, reverse) {
+            return Ok(items);
+        }
         let mut pairs: Vec<(Value, Value)> = Vec::with_capacity(items.len());
         for item in items {
             let k = self.py_key_of(&key, &item)?;
             pairs.push((k, item));
+        }
+        if key.is_some() && sort_plain(&mut pairs, |(k, _)| k, reverse) {
+            return Ok(pairs.into_iter().map(|(_, v)| v).collect());
         }
         if reverse {
             pairs.reverse();
@@ -748,7 +754,12 @@ impl Interpreter {
             None => false,
         };
         reject_extra_kw("sorted", &kw)?;
-        let items = self.drain_iterable(it)?;
+        // 組み込みの列は、要素の並びをそのまま写す（イテレータで 1 つずつ取り出さない）
+        let items = match it {
+            Value::List(l) => l.borrow().clone(),
+            Value::Tuple(t) => t.all_values().to_vec(),
+            it => self.drain_iterable(it)?,
+        };
         let out = self.py_sort_values(items, key, reverse)?;
         Ok(Value::List(std::rc::Rc::new(std::cell::RefCell::new(out))))
     }
@@ -1787,4 +1798,100 @@ pub(crate) fn py_open_form(
         Some(_) => return Err("TypeError: open() argument 'newline' must be str or None".to_string()),
     }
     Ok(Some(PyOpenForm { open_mode, append, binary, enc_int, mode }))
+}
+
+// ---------------------------------------------------------------------------
+// 並べ替えの速い道（speed_plan.md 2-15）
+// ---------------------------------------------------------------------------
+
+/// 比べる値（`key_of`）が全部 `int`・全部 `float`（NaN なし）・全部 `str` なら、並べて真。ほかは何もせずに偽。
+///
+/// 比べる型を 1 回だけ決めるので、比較のたびに `apply_binop_dyn`（値の写し・演算子の振り分け）を通らない。安定な並べ替えで、
+/// `reverse` でも等しいものの順は元のまま（CPython と同じ）。⚠ NaN は全順序でないので対象外（マージソートの比べる順で結果が決まる）。
+fn sort_plain<T>(items: &mut [T], key_of: impl Fn(&T) -> &Value, reverse: bool) -> bool {
+    use std::cmp::Ordering;
+    fn by<T>(items: &mut [T], key_of: impl Fn(&T) -> &Value, reverse: bool, cmp: impl Fn(&Value, &Value) -> Ordering) {
+        if reverse {
+            items.sort_by(|a, b| cmp(key_of(b), key_of(a)));
+        } else {
+            items.sort_by(|a, b| cmp(key_of(a), key_of(b)));
+        }
+    }
+    let Some(first) = items.first() else { return true };
+    match key_of(first) {
+        Value::Int(_) if items.iter().all(|x| matches!(key_of(x), Value::Int(_))) => by(items, key_of, reverse, |a, b| match (a, b) {
+            (Value::Int(a), Value::Int(b)) => a.cmp(b),
+            _ => unreachable!("checked above"),
+        }),
+        Value::Float(_) if items.iter().all(|x| matches!(key_of(x), Value::Float(f) if !f.is_nan())) => {
+            by(items, key_of, reverse, |a, b| match (a, b) {
+                (Value::Float(a), Value::Float(b)) => a.partial_cmp(b).expect("no NaN"),
+                _ => unreachable!("checked above"),
+            })
+        }
+        Value::Str(_) if items.iter().all(|x| matches!(key_of(x), Value::Str(_))) => by(items, key_of, reverse, |a, b| match (a, b) {
+            (Value::Str(a), Value::Str(b)) => a.cmp(b),
+            _ => unreachable!("checked above"),
+        }),
+        _ => return false,
+    }
+    true
+}
+
+#[cfg(test)]
+mod sort_tests {
+    use super::*;
+
+    /// 速い道は、1 つずつ比べる安定な並べ替え（番号つきの参照実装）と同じ。混ざった型・NaN は対象外で、並びを変えない。
+    #[test]
+    fn plain_sort_is_stable_both_ways() {
+        let mut seed = 12345u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as i64
+        };
+        for n in [0usize, 1, 2, 15, 16, 20, 21, 33, 64, 500] {
+            for kind in 0..3 {
+                let keys: Vec<Value> = (0..n)
+                    .map(|_| match kind {
+                        0 => Value::Int(next() % 10 - 5),
+                        1 => Value::Float([0.0, -0.0, 1.5, -2.5, f64::INFINITY][(next() % 5) as usize]),
+                        _ => Value::str(["", "a", "aa", "b", "é", "日"][(next() % 6) as usize]),
+                    })
+                    .collect();
+                let less = |a: &Value, b: &Value| match (a, b) {
+                    (Value::Int(a), Value::Int(b)) => a < b,
+                    (Value::Float(a), Value::Float(b)) => a < b,
+                    (Value::Str(a), Value::Str(b)) => a < b,
+                    _ => unreachable!(),
+                };
+                for reverse in [false, true] {
+                    let mut items: Vec<(Value, usize)> = keys.iter().cloned().zip(0..).collect();
+                    assert!(sort_plain(&mut items, |(k, _)| k, reverse));
+                    // 挿入法（等しいものは後ろへ）
+                    let mut expected: Vec<(Value, usize)> = Vec::new();
+                    for x in keys.iter().cloned().zip(0..) {
+                        let at = expected
+                            .iter()
+                            .position(|(k, _)| if reverse { less(k, &x.0) } else { less(&x.0, k) })
+                            .unwrap_or(expected.len());
+                        expected.insert(at, x);
+                    }
+                    let order = |v: &[(Value, usize)]| v.iter().map(|(_, i)| *i).collect::<Vec<_>>();
+                    assert_eq!(order(&items), order(&expected), "kind {kind} of {n}, reverse {reverse}");
+                }
+            }
+        }
+        for mixed in [
+            vec![Value::Int(2), Value::Float(1.0)],
+            vec![Value::Float(2.0), Value::Float(f64::NAN), Value::Float(1.0)],
+            vec![Value::str("b"), Value::Int(1)],
+            vec![Value::Bool(true), Value::Bool(false)],
+            vec![Value::None, Value::None],
+        ] {
+            let mut items = mixed.clone();
+            assert!(!sort_plain(&mut items, |v| v, false));
+            assert_eq!(format!("{items:?}"), format!("{mixed:?}"));
+        }
+    }
 }

@@ -166,6 +166,9 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     str_concat: ar_str_concat,
     fn_typed_ptr: ar_fn_typed_ptr,
     typed_error: ar_typed_error,
+    subscript_lit_num: ar_subscript_lit_num,
+    subscript_key: ar_subscript_key,
+    contains_key: ar_contains_key,
 };
 
 #[cfg(test)]

@@ -106,7 +106,58 @@ pub(crate) struct HKey {
 }
 
 
+/// 借りたままのキー・添字・包含検査の左辺（speed_plan.md 2-15）。整数と文字列は値の箱を作らずに渡せる（コンパイル済みコードの
+/// `d["name"]` / `xs[i]`）。
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum KeyRef<'a> {
+    Int(i64),
+    Str(&'a str),
+    Val(&'a Value),
+}
+
+impl<'a> KeyRef<'a> {
+    /// 値の借用から（整数・文字列は中身を取り出す）。
+    #[inline]
+    pub(crate) fn of(v: &'a Value) -> Self {
+        match v {
+            Value::Int(n) => KeyRef::Int(*n),
+            Value::Str(s) => KeyRef::Str(s),
+            v => KeyRef::Val(v),
+        }
+    }
+}
+
+
 impl DictData {
+    /// この数までの辞書は、ハッシュを取らずに前から探す（整数・文字列のキー）。
+    const SMALL: usize = 8;
+
+    /// 整数・文字列のキーの位置。ほかのキーは `None`（`__eq__` / `__hash__` を呼びうるので、呼ぶ側が一般の道で引く）。
+    ///
+    /// ⚠ 照合は**型厳密**（`Interpreter::values_eq_key` と同じ）: 整数のキーは整数とだけ、文字列は文字列とだけ等しい。ハッシュの
+    ///   手がかりが偶然一致した別の種類のキー（`3.0`・`__eq__` を持つインスタンス）と等しいとは言わない。
+    #[inline]
+    pub(crate) fn find_simple(&self, key: KeyRef<'_>) -> Option<Option<usize>> {
+        use crate::interpreter::ops::key_hash;
+        match key {
+            KeyRef::Int(n) => Some(self.find_by(|| key_hash::hash_int(n), |k| matches!(k, Value::Int(m) if *m == n))),
+            KeyRef::Str(s) => Some(self.find_by(
+                || key_hash::hash_str(s),
+                |k| matches!(k, Value::Str(t) if std::ptr::eq(t.as_ptr(), s.as_ptr()) && t.len() == s.len() || **t == *s),
+            )),
+            KeyRef::Val(_) => None,
+        }
+    }
+
+    #[inline]
+    fn find_by(&self, hash: impl FnOnce() -> u64, eq: impl Fn(&Value) -> bool) -> Option<usize> {
+        use indexmap::map::raw_entry_v1::RawEntryApiV1;
+        if self.map.len() <= Self::SMALL {
+            return self.map.keys().position(|k| eq(&k.key));
+        }
+        self.map.raw_entry_v1().index_from_hash(hash(), |k| eq(&k.key))
+    }
+
     /// 空の型付き辞書を生成する。
     pub fn new(key_type: String, item_type: String) -> Self {
         Self {

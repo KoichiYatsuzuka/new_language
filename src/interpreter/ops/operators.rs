@@ -106,6 +106,12 @@ impl Interpreter {
     /// 演算子メソッドは CPython と同じ手順で探す（[`Self::binop_by_dunders`]・タスク 6-12）。どちらの側にも無ければ
     /// `apply_binop` へフォールバック。
     pub(crate) fn apply_binop_dyn(&mut self, op: &BinOp, lv: Value, rv: Value) -> Result<Value, String> {
+        // `in`: 借りたまま探せる形（speed_plan.md 2-15）
+        if let BinOp::In | BinOp::NotIn = op {
+            if let Some(found) = super::item_fast::contains_fast(&rv, crate::interpreter::KeyRef::of(&lv)) {
+                return Ok(Value::Bool(found == matches!(op, BinOp::In)));
+            }
+        }
         if let Some(r) = self.binop_by_dunders(op, &lv, &rv)? {
             return Ok(r);
         }

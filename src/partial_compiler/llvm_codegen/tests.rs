@@ -598,7 +598,7 @@ fn texts(let s: str) -> str:
     return \"-\".join(s.upper().split(\",\")).replace(\"a\", \"b\")
 
 fn other(let x: Any, let s: str, mut d: dict[str, int]) -> Any:
-    return [s.title(), d.get(\"k\", 1)]
+    return [s.title(), d.setdefault(\"k\", 1)]
 ";
     let tokens = Lexer::new(src, "").tokenize();
     let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
@@ -1443,4 +1443,54 @@ fn anything(let f: function[let int]->int, let xs: list[Any]) -> int:
     for f in ["texts", "strings", "bare"] {
         assert_eq!(typed(&body_of(f)), 0, "{f}");
     }
+}
+
+/// 添字と `in` のキーが定数の文字列・生の整数なら、箱を作らない（speed_plan.md 2-15）。
+#[test]
+fn keys_are_passed_without_boxes() {
+    let src = "\
+fn num_lit(let d: dict[str, float]) -> float:
+    return d[\"a\"] + d[\"a\"]
+
+fn text_lit(let d: dict[str, str], let xs: list[str], let i: int) -> str:
+    return d[\"a\"] + xs[i + 1]
+
+fn boxed(let d: dict[str, str], let k: str) -> str:
+    return d[k]
+
+fn conds(let d: dict[str, int], let xs: list[int], let k: int) -> int:
+    mut n = 0
+    if \"a\" in d:
+        n += 1
+    if k + 1 not in xs:
+        n += 2
+    return n
+
+fn name_in(let d: dict[str, int], let k: str) -> int:
+    if k in d:
+        return 1
+    return 0
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let uses = |f: &str| -> Vec<usize> {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..]
+            .lines()
+            .take_while(|l| *l != "}")
+            .filter(|l| l.contains("getelementptr inbounds %ArCallbacks"))
+            .map(|l| l.rsplit(' ').next().unwrap().parse().unwrap())
+            .collect()
+    };
+    assert_eq!(uses("num_lit"), [super::CB_SUBSCRIPT_LIT_NUM; 2]);
+    assert_eq!(uses("text_lit"), [super::CB_SUBSCRIPT_KEY, super::CB_SUBSCRIPT_KEY, super::CB_STR_CONCAT]);
+    assert_eq!(uses("boxed"), [super::CB_SUBSCRIPT]);
+    assert_eq!(uses("conds"), [super::CB_CONTAINS_KEY; 2]);
+    assert_eq!(uses("name_in"), [super::CB_COND_BINOP]);
+    let start = ir.find("@conds_impl(").unwrap();
+    let body: String = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
+    assert!(body.contains("icmp ne i32") && body.contains("icmp eq i32"), "`in` and `not in`:\n{body}");
 }

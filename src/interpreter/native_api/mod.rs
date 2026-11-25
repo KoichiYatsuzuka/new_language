@@ -1003,6 +1003,15 @@ pub struct ArCallbacks {
     pub fn_typed_ptr: extern "C" fn(i64, i64) -> usize,
     /// typed 変種が `ErrSlot` に書いた例外を、スレッドの状態に積む（呼んだ生成コードはすぐ戻る）。
     pub typed_error: extern "C" fn(*const ErrSlot),
+
+    // ── 箱を作らない添字と `in`（field 106〜108・speed_plan.md 2-15） ──
+    // キーは（種類・2 語）: 0 = 生の整数（1 語目）・1 = ハンドル（1 語目）・2 = 生成コードの定数の文字列（番地・長さ）。
+    /// (容器, 文字列の定数の番地, 長さ, 種類) → 要素の数（`subscript_num`〔field 91〕の、定数の文字列のキーの版）。
+    pub subscript_lit_num: extern "C" fn(i64, *const u8, i32, i32) -> i64,
+    /// (容器, キーの種類, 1 語目, 2 語目) → 要素のハンドル（`subscript`〔field 14〕と同じ値）。
+    pub subscript_key: extern "C" fn(i64, i32, i64, i64) -> i64,
+    /// (容器, キーの種類, 1 語目, 2 語目) → `キー in 容器`（0 / 1）。
+    pub contains_key: extern "C" fn(i64, i32, i64, i64) -> i32,
 }
 
 /// field 103（`str_concat`）の部分 1 つ（speed_plan.md 2-2）。生成コードがスタックに並べる（`{ i64, i64, i64 }`）。

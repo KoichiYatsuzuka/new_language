@@ -1,6 +1,8 @@
 // native_api/callbacks/values.rs — 値を作る・真偽・演算・長さなど、値そのものを扱うコールバック。
 
 use super::*;
+use crate::interpreter::ops::item_fast::contains_fast;
+use crate::interpreter::KeyRef;
 
 pub(super) extern "C" fn ar_make_int(n: i64) -> i64 {
     push_handle(Value::Int(n))
@@ -242,8 +244,13 @@ pub(super) extern "C" fn ar_cond_binop(op: i32, a: i64, b: i64) -> i32 {
         if st.error.is_some() {
             return Some(0);
         }
-        let (Some(Value::Str(x)), Some(Value::Str(y))) = (st.arena.get(a as usize), st.arena.get(b as usize)) else {
-            return None;
+        let (x, y) = match (st.arena.get(a as usize), st.arena.get(b as usize)) {
+            (Some(Value::Str(x)), Some(Value::Str(y))) => (x, y),
+            // `in`: 借りたまま探せる形は容器を写さない（2-15）。⚠ 決まったハンドル（`None`・真偽値）は値の欄を持たない
+            (Some(x), Some(hay)) if (op == OP_IN || op == OP_NOTIN) && a >= 3 && b >= 3 => {
+                return contains_fast(hay, KeyRef::of(x)).map(|found| i32::from(found == (op == OP_IN)));
+            }
+            _ => return None,
         };
         let r = match op {
             OP_EQ => x == y,
@@ -265,7 +272,7 @@ pub(super) extern "C" fn ar_cond_binop(op: i32, a: i64, b: i64) -> i32 {
 }
 
 #[inline(never)]
-fn cond_binop_slow(op: i32, a: i64, b: i64) -> i32 {
+pub(super) fn cond_binop_slow(op: i32, a: i64, b: i64) -> i32 {
     let (lhs, rhs, interp_ptr) = with_state(|s| {
         let st = s.borrow();
         (st.clone_value(a), st.clone_value(b), st.interp_ptr)

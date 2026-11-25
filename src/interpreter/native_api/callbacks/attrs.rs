@@ -1,6 +1,8 @@
 // native_api/callbacks/attrs.rs — 属性・添字・グローバルの読み書きのコールバック。
 
 use super::*;
+use crate::interpreter::ops::item_fast::{char_at, contains_fast, item_fast};
+use crate::interpreter::KeyRef;
 
 pub(super) extern "C" fn ar_get_attr(obj_h: i64, name_ptr: *const u8, name_len: i32) -> i64 {
     let Some(name) = native_str(name_ptr, name_len, "attribute name") else { return TL_NONE };
@@ -306,21 +308,143 @@ pub(super) extern "C" fn ar_assign_trait_attr(
 }
 
 pub(super) extern "C" fn ar_subscript(obj_h: i64, key_h: i64) -> i64 {
-    let (has_err, obj, key, interp_ptr) = with_state(|s| {
+    subscript_with(obj_h, NativeKey::Handle(key_h))
+}
+
+/// field 107（speed_plan.md 2-15）: 箱を作らないキーの添字（生の整数・定数の文字列）。
+pub(super) extern "C" fn ar_subscript_key(obj_h: i64, key_kind: i32, a: i64, b: i64) -> i64 {
+    match NativeKey::of(key_kind, a, b) {
+        Some(key) => subscript_with(obj_h, key),
+        None => TL_NONE,
+    }
+}
+
+/// field 108（speed_plan.md 2-15）: 箱を作らないキーの `in`。借りたまま決まらない形は `apply_binop_dyn`（`ar_cond_binop` と同じ）。
+pub(super) extern "C" fn ar_contains_key(obj_h: i64, key_kind: i32, a: i64, b: i64) -> i32 {
+    let Some(key) = NativeKey::of(key_kind, a, b) else { return 0 };
+    let fast = with_state(|s| {
         let st = s.borrow();
-        (st.error.is_some(), st.clone_value(obj_h), st.clone_value(key_h), st.interp_ptr)
+        if st.error.is_some() {
+            return Some(false);
+        }
+        contains_fast(real_value(&st, obj_h)?, key.as_ref(&st)?)
     });
-    if has_err { return TL_NONE; }
+    match fast {
+        Some(found) => i32::from(found),
+        None => {
+            let key = key.to_value();
+            let key_h = push_handle(key);
+            super::values::cond_binop_slow(OP_IN, key_h, obj_h)
+        }
+    }
+}
+
+/// 生成コードが渡すキー（field 107・108）。
+#[derive(Clone, Copy)]
+enum NativeKey {
+    Int(i64),
+    Handle(i64),
+    Lit(&'static str),
+}
+
+impl NativeKey {
+    /// 知らない種類は誤りを積んで `None`。
+    fn of(kind: i32, a: i64, b: i64) -> Option<NativeKey> {
+        match kind {
+            0 => Some(NativeKey::Int(a)),
+            1 => Some(NativeKey::Handle(a)),
+            2 => Some(NativeKey::Lit(lit_key(a as *const u8, b as usize))),
+            other => {
+                set_native_error(format!("NativeError: unknown key kind {other}"));
+                None
+            }
+        }
+    }
+
+    /// 借りた形（決まった値のハンドル〔`None`・真偽値〕は `None`: 今までの入口が扱う）。
+    #[inline]
+    fn as_ref<'a>(&'a self, st: &'a NativeCallState) -> Option<KeyRef<'a>> {
+        match self {
+            NativeKey::Int(n) => Some(KeyRef::Int(*n)),
+            NativeKey::Lit(t) => Some(KeyRef::Str(t)),
+            NativeKey::Handle(h) => real_value(st, *h).map(KeyRef::of),
+        }
+    }
+
+    fn to_value(self) -> Value {
+        match self {
+            NativeKey::Int(n) => Value::Int(n),
+            NativeKey::Lit(t) => Value::str(t),
+            NativeKey::Handle(h) => with_state(|s| s.borrow().clone_value(h)),
+        }
+    }
+}
+
+/// 生成コードの定数の文字列のキー。
+#[inline]
+fn lit_key(ptr: *const u8, len: usize) -> &'static str {
+    // SAFETY: 生成コードが渡すのは DLL の中の定数（コンパイラが書いた UTF-8）。値は呼び出しの間だけ使う。
+    unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len)) }
+}
+
+/// アリーナの値を借りる（`None` / `True` / `False` の決まったハンドルは `None`）。
+#[inline]
+fn real_value(st: &NativeCallState, h: i64) -> Option<&Value> {
+    if h < 3 {
+        return None;
+    }
+    st.arena.get(h as usize)
+}
+
+fn subscript_with(obj_h: i64, key: NativeKey) -> i64 {
+    enum Fast {
+        Failed,
+        Done(Value),
+        Slow,
+    }
+    let fast = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return Fast::Failed;
+        }
+        let item = |(obj, key): (&Value, KeyRef<'_>)| match (obj, key) {
+            (Value::Str(s), KeyRef::Int(i)) => char_at(s, i).map(Value::Str),
+            (obj, key) => item_fast(obj, key, Value::clone),
+        };
+        match real_value(&st, obj_h).zip(key.as_ref(&st)).and_then(item) {
+            Some(v) => Fast::Done(v),
+            None => Fast::Slow,
+        }
+    });
+    match fast {
+        Fast::Failed => TL_NONE,
+        Fast::Done(v) => push_handle(v),
+        Fast::Slow => match subscript_slow(obj_h, key) {
+            Some(v) => push_handle(v),
+            None => TL_NONE,
+        },
+    }
+}
+
+/// 今までの添字（範囲外・キーなしの誤り・`__getitem__`）。誤りは積んで `None`。
+#[cold]
+#[inline(never)]
+fn subscript_slow(obj_h: i64, key: NativeKey) -> Option<Value> {
+    let key = key.to_value();
+    let (obj, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.clone_value(obj_h), st.interp_ptr)
+    });
     if interp_ptr.is_null() {
         with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for subscript".to_string()));
-        return TL_NONE;
+        return None;
     }
     let interp = unsafe { &mut *interp_ptr };
     match interp.eval_subscript(obj, key) {
-        Ok(v) => push_handle(v),
+        Ok(v) => Some(v),
         Err(e) => {
             with_state(|s| s.borrow_mut().error = Some(e));
-            TL_NONE
+            None
         }
     }
 }
@@ -334,53 +458,60 @@ pub(super) extern "C" fn ar_subscript_num(obj_h: i64, key: i64, key_kind: i32, k
         Done(i64),
         Slow,
     }
+    let key = if key_kind == 0 { NativeKey::Int(key) } else { NativeKey::Handle(key) };
     let fast = with_state(|s| {
         let st = s.borrow();
         if st.error.is_some() {
             return Fast::Done(0);
         }
-        if key_kind == 0 && obj_h >= INT_CACHE_BASE as i64 {
-            if let Some(Value::List(l)) = st.arena.get(obj_h as usize) {
-                if let Ok(items) = l.try_borrow() {
-                    let i = if key < 0 { key + items.len() as i64 } else { key };
-                    if i >= 0 {
-                        if let Some(bits) = items.get(i as usize).and_then(|v| num_bits(v, kind)) {
-                            return Fast::Done(bits);
-                        }
+        // リストと生の `int` は、容器の種類の振り分けの前に（いちばん多い形）
+        if let (NativeKey::Int(i), Some(Value::List(l))) = (key, real_value(&st, obj_h)) {
+            if let Ok(items) = l.try_borrow() {
+                let i = if i < 0 { i + items.len() as i64 } else { i };
+                if i >= 0 {
+                    if let Some(bits) = items.get(i as usize).and_then(|v| num_bits(v, kind)) {
+                        return Fast::Done(bits);
                     }
                 }
             }
+            return Fast::Slow;
         }
-        Fast::Slow
+        num_item(&st, obj_h, key, kind).map_or(Fast::Slow, Fast::Done)
     });
     match fast {
         Fast::Done(v) => v,
-        Fast::Slow => subscript_num_slow(obj_h, key, key_kind, kind),
+        Fast::Slow => subscript_num_slow(obj_h, key, kind),
     }
+}
+
+/// 借りたまま読める要素（リスト・辞書・組）の数。
+#[inline]
+fn num_item(st: &NativeCallState, obj_h: i64, key: NativeKey, kind: i32) -> Option<i64> {
+    item_fast(real_value(st, obj_h)?, key.as_ref(st)?, |v| num_bits(v, kind))?
+}
+
+/// field 106（speed_plan.md 2-15）: [`ar_subscript_num`] の、定数の文字列のキー（`d["name"]`）の版。キーの文字列を作らない。
+pub(super) extern "C" fn ar_subscript_lit_num(obj_h: i64, ptr: *const u8, len: i32, kind: i32) -> i64 {
+    let key = NativeKey::Lit(lit_key(ptr, len as usize));
+    let fast = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return Some(0);
+        }
+        num_item(&st, obj_h, key, kind)
+    });
+    fast.unwrap_or_else(|| subscript_num_slow(obj_h, key, kind))
 }
 
 #[cold]
 #[inline(never)]
-fn subscript_num_slow(obj_h: i64, key: i64, key_kind: i32, kind: i32) -> i64 {
-    let (obj, key, interp_ptr) = with_state(|s| {
-        let st = s.borrow();
-        let key = if key_kind == 0 { Value::Int(key) } else { st.clone_value(key) };
-        (st.clone_value(obj_h), key, st.interp_ptr)
-    });
-    if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for subscript".to_string()));
-        return 0;
-    }
-    let interp = unsafe { &mut *interp_ptr };
-    match interp.eval_subscript(obj, key) {
-        Ok(v) => num_bits(&v, kind).unwrap_or_else(|| {
+fn subscript_num_slow(obj_h: i64, key: NativeKey, kind: i32) -> i64 {
+    match subscript_slow(obj_h, key) {
+        Some(v) => num_bits(&v, kind).unwrap_or_else(|| {
             set_num_mismatch(kind, crate::interpreter::ops::typecheck::runtime_type_name(&v));
             0
         }),
-        Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
-            0
-        }
+        None => 0,
     }
 }
 

@@ -318,6 +318,15 @@ impl<'a> GenCtx<'a> {
         let Expr::Subscript { object, index, .. } = e else { return None };
         let t = self.sound_num(e)?;
         let (obj, ot) = self.gen_expr(object);
+        // 定数の文字列のキーは、文字列を作らずに渡す（2-15）
+        if let Expr::Str(s) = &**index {
+            let h = self.to_handle(&obj, ot);
+            let ptr = self.str_const(s.as_bytes());
+            let bits = self.call_cb(CB_SUBSCRIPT_LIT_NUM, &[
+                format!("i64 {h}"), ptr, format!("i32 {}", s.len()), format!("i32 {}", kind_of(t)),
+            ]);
+            return Some(self.num_from_bits(&bits, t));
+        }
         let (idx, it) = self.gen_expr(index);
         let h = self.to_handle(&obj, ot);
         let (key, key_kind) = match it {
@@ -328,6 +337,21 @@ impl<'a> GenCtx<'a> {
             format!("i64 {h}"), format!("i64 {key}"), format!("i32 {key_kind}"), format!("i32 {}", kind_of(t)),
         ]);
         Some(self.num_from_bits(&bits, t))
+    }
+
+    /// 箱を作らずに渡せるキー（`CB_SUBSCRIPT_KEY` / `CB_CONTAINS_KEY` の 3 引数）: 定数の文字列と、生の整数の式。評価の順を
+    /// 変えないよう、容器より先・後のどちらでも同じ値になる形（定数の文字列）か、もう評価した整数 `v` だけ。
+    pub(super) fn raw_key(&mut self, e: &Expr, v: Option<(&str, Ty)>) -> Option<[String; 3]> {
+        match (e, v) {
+            (Expr::Str(s), _) => {
+                let ptr = self.str_const(s.as_bytes());
+                let reg = self.fresh_reg();
+                self.ec(&format!("{reg} = ptrtoint {ptr} to i64"));
+                Some(["i32 2".to_string(), format!("i64 {reg}"), format!("i64 {}", s.len())])
+            }
+            (_, Some((v, Ty::Int))) => Some(["i32 0".to_string(), format!("i64 {v}"), "i64 0".to_string()]),
+            _ => None,
+        }
     }
 
     /// `if` / `block` / `match` 式の結果の置き場の型区分: `->int` / `->float` で、どの道も必ず `block_return` で終わるなら数。
@@ -469,8 +493,19 @@ impl<'a> GenCtx<'a> {
             Expr::BinOp { op: op @ (Eq | NotEq | Lt | LtEq | Gt | GtEq | In | NotIn | RefEq), left, right, .. }
                 if !self.typed_mode && !self.blk_mode =>
             {
+                // `"name" in d`: 左辺の文字列を作らない（2-15）
+                if let (In | NotIn, Expr::Str(_)) = (op, &**left) {
+                    let (r, rt) = self.gen_expr(right);
+                    let rh = self.to_handle(&r, rt);
+                    let key = self.raw_key(left, None).expect("a literal string");
+                    return self.emit_contains_key(op, &rh, key);
+                }
                 let (l, lt) = self.gen_expr(left);
                 let (r, rt) = self.gen_expr(right);
+                if let (In | NotIn, Ty::Int, Ty::Handle) = (op, lt, rt) {
+                    let key = self.raw_key(left, Some((&l, lt))).expect("an integer");
+                    return self.emit_contains_key(op, &r, key);
+                }
                 if lt != Ty::Handle && rt != Ty::Handle {
                     let (v, vt) = self.specialize_binop(op, &l, lt, &r, rt);
                     return self.to_cond(&v, vt);
@@ -529,6 +564,16 @@ impl<'a> GenCtx<'a> {
         let r = self.call_cb(CB_COND_BINOP, &[format!("i32 {code}"), format!("i64 {lh}"), format!("i64 {rh}")]);
         let c = self.fresh_reg();
         self.ec(&format!("{c} = icmp ne i32 {r}, 0"));
+        c
+    }
+
+    /// `キー in 容器` / `not in` を評価して `i1` を得る（`CB_CONTAINS_KEY`・キーは [`Self::raw_key`]）。
+    fn emit_contains_key(&mut self, op: &BinOp, hay: &str, key: [String; 3]) -> String {
+        let [kind, a, b] = key;
+        let r = self.call_cb(CB_CONTAINS_KEY, &[format!("i64 {hay}"), kind, a, b]);
+        let c = self.fresh_reg();
+        let cmp = if matches!(op, BinOp::NotIn) { "eq" } else { "ne" };
+        self.ec(&format!("{c} = icmp {cmp} i32 {r}, 0"));
         c
     }
 

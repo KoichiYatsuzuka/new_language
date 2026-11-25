@@ -1,7 +1,8 @@
 // vm/run/exec_op.rs — 1 命令の実行（`exec_op`）と、そこから呼ぶグローバルの読み出し・引数の印。
 
 use super::*;
-use crate::interpreter::{FastBuiltin, FastMethod};
+use crate::interpreter::ops::item_fast::{char_at, item_fast};
+use crate::interpreter::{FastBuiltin, FastMethod, KeyRef};
 
 /// 単一命令を実行し、制御フローを返す。エラーは `Err` で返し、`run` がハンドラスタックへ回す。
 ///
@@ -157,6 +158,44 @@ fn call_method_op(
     };
     buf.push(r);
     Ok(())
+}
+
+/// `Op::Subscript`。借りたまま読める形（リスト・辞書・組）は、容器とキーを写さない（speed_plan.md 2-15）。
+#[inline(never)]
+fn subscript_op(interp: &mut Interpreter, buf: &mut Vec<Value>) -> Result<(), String> {
+    let top = buf.len() - 2;
+    let fast = match (&buf[top], &buf[top + 1]) {
+        (Value::Str(s), Value::Int(i)) => char_at(s, *i).map(Value::Str),
+        (obj, key) => item_fast(obj, KeyRef::of(key), Value::clone),
+    };
+    if let Some(v) = fast {
+        buf.pop();
+        buf[top] = v;
+        return Ok(());
+    }
+    let key = buf.pop().unwrap();
+    let obj = buf.pop().unwrap();
+    let v = interp.eval_subscript(obj, key)?;
+    buf.push(v);
+    Ok(())
+}
+
+/// `Op::SetIndex`（同上）。
+#[inline(never)]
+fn set_index_op(interp: &mut Interpreter, buf: &mut Vec<Value>) -> Result<(), String> {
+    let value = buf.pop().unwrap();
+    let top = buf.len() - 2;
+    match interp.set_item_fast(&buf[top], &buf[top + 1], value) {
+        Ok(()) => {
+            buf.truncate(top);
+            Ok(())
+        }
+        Err(value) => {
+            let key = buf.pop().unwrap();
+            let obj = buf.pop().unwrap();
+            interp.eval_setitem(obj, key, value)
+        }
+    }
 }
 
 /// `Op::CallType` の速い道: 利用者の束縛が無く、結果が決まる値なら、スタックの頂上を変換した値に置き換えて真。
@@ -1060,10 +1099,7 @@ pub(super) fn exec_op(
             return Ok(Flow::NextAfterCall);
         }
         Op::Subscript => {
-            let key = buf.pop().unwrap();
-            let obj = buf.pop().unwrap();
-            let v = interp.eval_subscript(obj, key)?;
-            buf.push(v);
+            subscript_op(interp, buf)?;
         }
         Op::CheckPyRead(node_id) => {
             let v = buf.pop().unwrap();
@@ -1071,10 +1107,7 @@ pub(super) fn exec_op(
             buf.push(v);
         }
         Op::SetIndex => {
-            let value = buf.pop().unwrap();
-            let key = buf.pop().unwrap();
-            let obj = buf.pop().unwrap();
-            interp.eval_setitem(obj, key, value)?;
+            set_index_op(interp, buf)?;
         }
         Op::MetaInfo(n) => {
             let name = &chunk.names[*n as usize];

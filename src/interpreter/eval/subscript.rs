@@ -129,13 +129,10 @@ impl Interpreter {
                         self.type_name(&key)
                     )
                 })?;
-                let chars: Vec<char> = s.chars().collect();
-                let len = chars.len() as i64;
-                let actual = if idx < 0 { len + idx } else { idx };
-                if actual < 0 || actual >= len {
-                    return Err(format!("IndexError: string index {} out of range", idx));
+                match crate::interpreter::ops::item_fast::char_at(&s, idx) {
+                    Some(c) => Ok(Value::Str(c)),
+                    None => Err(format!("IndexError: string index {} out of range", idx)),
                 }
-                Ok(Value::str(chars[actual as usize].to_string()))
             }
             // bytes の添字は 1 バイトの int（タスク 3-1）。文言は CPython と同じ（`index out of range`）。
             Value::Bytes(b) => {

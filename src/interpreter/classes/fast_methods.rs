@@ -13,8 +13,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::interpreter::ops::item_fast::any_equal;
 use crate::interpreter::ops::text;
-use crate::interpreter::{Interpreter, Value};
+use crate::interpreter::{DictData, Interpreter, KeyRef, Value};
 
 /// 番号で呼ぶメソッド。`Other` は番号を持たない名前（名前の入口で呼ぶ）。
 #[repr(u8)]
@@ -34,11 +35,13 @@ pub(crate) enum FastMethod {
     StartsWith = 11,
     EndsWith = 12,
     Find = 13,
+    Get = 14,
+    Add = 15,
 }
 
 impl FastMethod {
     /// 番号を持つもの全部（番号の順）。
-    pub(crate) const ALL: [FastMethod; 13] = [
+    pub(crate) const ALL: [FastMethod; 15] = [
         FastMethod::Append,
         FastMethod::Pop,
         FastMethod::Upper,
@@ -52,6 +55,8 @@ impl FastMethod {
         FastMethod::StartsWith,
         FastMethod::EndsWith,
         FastMethod::Find,
+        FastMethod::Get,
+        FastMethod::Add,
     ];
 
     /// 名前の番号（無ければ `Other`）。
@@ -76,6 +81,8 @@ impl FastMethod {
             FastMethod::StartsWith => "startswith",
             FastMethod::EndsWith => "endswith",
             FastMethod::Find => "find",
+            FastMethod::Get => "get",
+            FastMethod::Add => "add",
         }
     }
 
@@ -104,9 +111,36 @@ impl Interpreter {
                 (FastMethod::Pop, []) => items.borrow_mut().pop(),
                 _ => None,
             },
+            Value::Dict(d) if id == FastMethod::Get => dict_get_fast(&d.borrow(), args),
+            Value::Set(items) if id == FastMethod::Add => set_add_fast(items, args),
             _ => None,
         }
     }
+}
+
+/// `d.get(k[, default])`（整数・文字列のキー）。
+#[inline(never)]
+fn dict_get_fast(d: &DictData, args: &mut [Value]) -> Option<Value> {
+    let (key, default) = match args {
+        [key] => (key, None),
+        [key, default] => (key, Some(default)),
+        _ => return None,
+    };
+    match d.find_simple(KeyRef::of(key))? {
+        Some(i) => d.value_at(i).cloned(),
+        None => Some(default.map_or(Value::None, |v| std::mem::replace(v, Value::None))),
+    }
+}
+
+/// `s.add(v)`（数・文字列・真偽値）。
+#[inline(never)]
+fn set_add_fast(items: &RefCell<Vec<Value>>, args: &mut [Value]) -> Option<Value> {
+    let [slot] = args else { return None };
+    if !any_equal(&items.borrow(), KeyRef::of(slot))? {
+        // 借りたまま比べられる値は、複製しても同じ値
+        items.borrow_mut().push(std::mem::replace(slot, Value::None));
+    }
+    Some(Value::None)
 }
 
 fn str_method_fast(id: FastMethod, s: &str, args: &[Value]) -> Option<Value> {

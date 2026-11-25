@@ -1,0 +1,188 @@
+use super::*;
+use crate::ast::BinOp;
+use crate::interpreter::DictData;
+use std::cell::RefCell;
+
+fn list(items: Vec<Value>) -> Value {
+    Value::List(Rc::new(RefCell::new(items)))
+}
+
+/// 速い道の有無で答えが割れやすい値（数の種類違い・同じ大きさの数・文字列・容器）。
+fn values() -> Vec<Value> {
+    vec![
+        Value::Int(0),
+        Value::Int(1),
+        Value::Int(-1),
+        Value::Int(i64::MIN),
+        Value::Int(1 << 53),
+        Value::Int((1 << 53) + 1),
+        Value::UInt(1),
+        Value::UInt(u64::MAX),
+        Value::Float(1.0),
+        Value::Float(-0.0),
+        Value::Float(0.5),
+        Value::Float((1u64 << 53) as f64),
+        Value::Float(f64::NAN),
+        Value::Bool(true),
+        Value::Bool(false),
+        Value::None,
+        Value::str(""),
+        Value::str("a"),
+        Value::str("ab"),
+        Value::str("1"),
+        Value::Bytes(b"a".to_vec().into()),
+        list(vec![Value::Int(1)]),
+        Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vec![Value::Int(1)]))),
+    ]
+}
+
+/// `in` の速い道は、要素を順に比べた答え（`contains_eq`）・辞書の一般の道と同じ。
+#[test]
+fn contains_fast_agrees_with_the_entry() {
+    let interp = Interpreter::new();
+    let all = values();
+    let mut decided = 0;
+    for needle in &all {
+        for n in 0..all.len() {
+            // 1 要素と、後ろの全部
+            for items in [vec![all[n].clone()], all[n..].to_vec()] {
+                let slow = interp.contains_eq(&items, needle).unwrap();
+                let hays = [
+                    list(items.clone()),
+                    Value::Set(Rc::new(RefCell::new(items.clone()))),
+                    Value::FrozenSet(Rc::new(items.clone())),
+                    Value::Tuple(Rc::new(crate::interpreter::TupleData::new(items.clone()))),
+                ];
+                for hay in &hays {
+                    if let Some(found) = contains_fast(hay, KeyRef::of(needle)) {
+                        assert_eq!(found, slow, "{needle:?} in {hay:?}");
+                        decided += 1;
+                    }
+                }
+            }
+        }
+        for hay in ["", "a", "xaby", "1"] {
+            if let Some(found) = contains_fast(&Value::str(hay), KeyRef::of(needle)) {
+                let slow = interp.apply_binop(&BinOp::In, needle.clone(), Value::str(hay)).unwrap();
+                assert!(matches!(slow, Value::Bool(b) if b == found), "{needle:?} in {hay:?}");
+                decided += 1;
+            }
+        }
+    }
+    assert!(decided > 2000, "the fast path is used ({decided})");
+    assert_eq!(contains_fast(&Value::Int(1), KeyRef::Int(1)), None);
+    assert_eq!(any_equal(&[list(vec![]), Value::Int(1)], KeyRef::Int(1)), None, "containers are left to the entry");
+    assert_eq!(any_equal(&[Value::Int(1), list(vec![])], KeyRef::Int(1)), Some(true), "found before it");
+}
+
+fn dict_of(keys: &[Value]) -> Rc<RefCell<DictData>> {
+    let mut d = DictData::new("Any".into(), "Any".into());
+    for (i, k) in keys.iter().enumerate() {
+        Interpreter::dict_set_pure(&mut d, k.clone(), Value::Int(i as i64)).unwrap();
+    }
+    Rc::new(RefCell::new(d))
+}
+
+/// 辞書は、小さくても大きくても、整数・文字列のキーを型厳密に引く。複製・取り除きの後も同じ。
+#[test]
+fn simple_keys_are_found_strictly_in_dicts_of_every_size() {
+    let keys: Vec<Value> = values()
+        .into_iter()
+        .filter(|k| DictData::reject_key(k).is_none())
+        .collect();
+    for extra in [0usize, 1, 7, 8, 9, 30, 300] {
+        let mut all: Vec<Value> = (0..extra as i64).flat_map(|i| [Value::Int(1000 + i), Value::str(format!("pad{i}"))]).collect();
+        all.extend(keys.iter().cloned());
+        for n in [0, 1, all.len() / 2, all.len()] {
+            let d = dict_of(&all[..n]);
+            for (i, k) in all.iter().enumerate() {
+                let got = d.borrow().find_simple(KeyRef::of(k));
+                let simple = matches!(k, Value::Int(_) | Value::Str(_));
+                assert_eq!(got, simple.then_some((i < n).then_some(i)), "{k:?} of {n} (+{extra})");
+            }
+            let copy = Rc::new(RefCell::new(Interpreter::dict_copy_with(&d.borrow(), |v| v)));
+            assert!(all[..n].iter().all(|k| copy.borrow().find_simple(KeyRef::of(k)) != Some(None)));
+        }
+        // 先頭を取り除くと、残りの位置がずれる
+        let d = dict_of(&all);
+        d.borrow_mut().remove_at(0);
+        assert_eq!(d.borrow().find_simple(KeyRef::of(&all[1])).flatten(), matches!(all[1], Value::Int(_) | Value::Str(_)).then_some(0));
+    }
+    // 1 つのハッシュの入口（`simple_hash`）を、全部の道が使う
+    let mut interp = Interpreter::new();
+    for k in [Value::Int(5), Value::str("k")] {
+        let h = Interpreter::simple_hash(&k).unwrap();
+        assert_eq!(Interpreter::default_hash(&k).unwrap(), h);
+        assert_eq!(interp.hash_value(&k).unwrap(), h);
+    }
+}
+
+/// 添字の読み・書きの速い道は `eval_subscript` / `eval_setitem` と同じ。決めない形は何もしない。
+#[test]
+fn items_agree_with_the_entry() {
+    let mut interp = Interpreter::new();
+    let dict = Value::Dict(dict_of(&[Value::Int(1), Value::str("a"), Value::Float(1.0)]));
+    let objs = [
+        list(vec![Value::Int(10), Value::str("x"), Value::Float(2.5)]),
+        list(vec![]),
+        Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vec![Value::Int(1), Value::str("t")]))),
+        dict,
+        Value::str("héy"),
+        Value::Int(3),
+    ];
+    let keys: Vec<Value> = (-5..5).map(Value::Int).chain([Value::str("a"), Value::str("z"), Value::Float(1.0), Value::None]).collect();
+    let text = |v: &Value| format!("{v:?}");
+    for obj in &objs {
+        for key in &keys {
+            let slow = interp.eval_subscript(obj.clone(), key.clone());
+            if let Some(v) = item_fast(obj, KeyRef::of(key), Value::clone) {
+                assert_eq!(text(&v), text(&slow.unwrap()), "{obj:?}[{key:?}]");
+            }
+            // 書き込みは、同じ中身の写しの 2 つへ
+            let (a, b) = (Interpreter::deep_copy_value(obj.clone()), Interpreter::deep_copy_value(obj.clone()));
+            let value = list(vec![Value::Int(7)]);
+            match interp.set_item_fast(&a, key, value.clone()) {
+                Ok(()) => {
+                    interp.eval_setitem(b.clone(), key.clone(), value.clone()).unwrap();
+                    assert_eq!(text(&a), text(&b), "{obj:?}[{key:?}] = ..");
+                    // 格納した値は写し
+                    if let Value::List(v) = &value {
+                        v.borrow_mut().push(Value::Int(8));
+                    }
+                    assert_eq!(text(&a), text(&b));
+                }
+                Err(v) => {
+                    assert_eq!(text(&v), text(&value), "the value comes back");
+                    assert_eq!(text(&a), text(obj), "nothing is stored");
+                }
+            }
+        }
+    }
+    // 型つきの辞書は、値の型が違えば入口へ（入口が TypeError にする）
+    let mut d = DictData::new("str".into(), "int".into());
+    Interpreter::dict_set_pure(&mut d, Value::str("k"), Value::Int(1)).unwrap();
+    let d = Value::Dict(Rc::new(RefCell::new(d)));
+    assert!(interp.set_item_fast(&d, &Value::str("k"), Value::str("no")).is_err());
+    assert!(interp.set_item_fast(&d, &Value::str("k"), Value::Int(2)).is_ok());
+    assert!(interp.set_item_fast(&d, &Value::str("new"), Value::Int(2)).is_err(), "new keys are left to the entry");
+    // 自分自身の格納（借用の外で写す）
+    let xs = list(vec![Value::Int(1)]);
+    assert!(interp.set_item_fast(&xs, &Value::Int(0), xs.clone()).is_ok());
+    assert_eq!(text(&xs), text(&list(vec![list(vec![Value::Int(1)])])));
+}
+
+/// 文字列の添字は、文字を並べて取り出した答えと同じ（負の番号・ASCII でない文字・範囲外）。
+#[test]
+fn characters_of_strings() {
+    for s in ["", "a", "abc", "héllo", "日本語", "ab日", "\u{0}x\u{7f}\u{80}", "👍a"] {
+        let chars: Vec<char> = s.chars().collect();
+        let n = chars.len() as i64;
+        for i in -n - 2..n + 2 {
+            let at = if i < 0 { i + n } else { i };
+            let expected = (0..n).contains(&at).then(|| chars[at as usize].to_string());
+            assert_eq!(char_at(s, i).as_deref(), expected.as_deref(), "{s:?}[{i}]");
+        }
+        assert_eq!(char_at(s, i64::MIN), None);
+        assert_eq!(char_at(s, i64::MAX), None);
+    }
+}
