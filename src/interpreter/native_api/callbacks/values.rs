@@ -386,11 +386,19 @@ pub(super) extern "C" fn ar_list_append(list_h: i64, item_h: i64) -> i64 {
 /// 結果を生の int で返す。⚠ 以前の生成コードは `len` を `CB_GET_GLOBAL` で値として引き、`CB_CALL_FN` で呼んで
 /// ハンドルを受け、`CB_TO_INT` で開けていた。
 pub(super) extern "C" fn ar_len(h: i64) -> i64 {
-    let (has_err, v, interp_ptr) = with_state(|s| {
+    // 組み込みのコンテナは複製せずに数える（speed_plan.md 2-13）
+    let fast = with_state(|s| {
         let st = s.borrow();
-        (st.error.is_some(), st.clone_value(h), st.interp_ptr)
+        if st.error.is_some() {
+            return Some(0);
+        }
+        st.arena.get(h as usize).and_then(crate::interpreter::eval::fast_len)
     });
-    if has_err { return 0; }
+    if let Some(n) = fast { return n; }
+    let (v, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.clone_value(h), st.interp_ptr)
+    });
     if interp_ptr.is_null() {
         with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for len".to_string()));
         return 0;
@@ -408,24 +416,65 @@ pub(super) extern "C" fn ar_len(h: i64) -> i64 {
     }
 }
 
-/// `str(<int>)`（field 69・5-2）。組み込みの `str` と同じ `call_type_by_name_evaled("str", ..)` を、値を箱に入れずに呼ぶ。
-pub(super) extern "C" fn ar_str_of_int(n: i64) -> i64 {
-    let (has_err, interp_ptr) = with_state(|s| {
+/// field 96（speed_plan.md 2-13）: `int(x)` / `float(x)` / `ord(x)` の数を、箱を作らずに返す（`float` はビットのまま）。
+/// 決まらない値（誤り・珍しい型）は VM と同じ名前の入口へ渡す。
+pub(super) extern "C" fn ar_num_of(h: i64, code: i32) -> i64 {
+    use crate::interpreter::{eval, FastBuiltin};
+    let id = FastBuiltin::from_code(code).unwrap_or(FastBuiltin::Other);
+    let fast = with_state(|s| {
         let st = s.borrow();
-        (st.error.is_some(), st.interp_ptr)
+        if st.error.is_some() {
+            return Some(0);
+        }
+        let v = st.arena.get(h as usize)?;
+        match id {
+            FastBuiltin::Int => eval::fast_int(v),
+            FastBuiltin::Float => eval::fast_float(v).map(|f| f.to_bits() as i64),
+            FastBuiltin::Ord => eval::fast_ord(v),
+            _ => None,
+        }
     });
-    if has_err { return TL_NONE; }
-    if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for str".to_string()));
-        return TL_NONE;
+    match fast {
+        Some(n) => n,
+        None => num_of_slow(h, id),
     }
-    match unsafe { &mut *interp_ptr }.call_type_by_name_evaled("str", vec![Value::Int(n)]) {
-        Ok(v) => push_handle(v),
+}
+
+#[inline(never)]
+fn num_of_slow(h: i64, id: crate::interpreter::FastBuiltin) -> i64 {
+    let (v, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.clone_value(h), st.interp_ptr)
+    });
+    if interp_ptr.is_null() {
+        set_native_error(format!("NativeError: interpreter not set (calling '{}')", id.name()));
+        return 0;
+    }
+    let r = unsafe { &mut *interp_ptr }.call_fast_builtin_slow(id, vec![v]);
+    match r {
+        Ok(Value::Int(n)) => n,
+        Ok(Value::Float(f)) => f.to_bits() as i64,
+        Ok(other) => {
+            set_native_error(format!("TypeError: {}() returned a non-number value: {other:?}", id.name()));
+            0
+        }
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
-            TL_NONE
+            set_native_error(e);
+            0
         }
     }
+}
+
+/// `str(<float>)`（field 97・speed_plan.md 2-13）。`display` と同じ文字列を、値を箱に入れずに作る。
+pub(super) extern "C" fn ar_str_of_float(f: f64) -> i64 {
+    if with_state(|s| s.borrow().error.is_some()) { return TL_NONE; }
+    push_handle(Value::Str(crate::interpreter::eval::float_text(f)))
+}
+
+/// `str(<int>)`（field 69・5-2）。`display` と同じ文字列を、値を箱に入れずに作る。
+pub(super) extern "C" fn ar_str_of_int(n: i64) -> i64 {
+    if with_state(|s| s.borrow().error.is_some()) { return TL_NONE; }
+    push_handle(Value::Str(crate::interpreter::eval::int_text(n)))
 }
 
 pub(super) extern "C" fn ar_flat_data_ptr(h: i64) -> i64 {

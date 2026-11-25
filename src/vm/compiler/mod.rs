@@ -516,7 +516,8 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             | Op::IsType(_)
             | Op::MustBe(_, _)
             | Op::Cast(_)
-            | Op::CallBuiltin(_, _)
+            | Op::CallBuiltin(_, _, _)
+            | Op::CallType(_, _, _, _, _)
             | Op::GetIter
             | Op::GetIterChecked(_)
             | Op::CheckPyRead(_)

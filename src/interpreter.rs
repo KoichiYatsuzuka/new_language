@@ -110,6 +110,7 @@ mod native_api;
 //    タスク 6.1）を引いて `TypeTag` とのずれを検査する。
 #[path = "interpreter/ops/mod.rs"]
 pub(crate) mod ops;
+pub(crate) use eval::FastBuiltin;
 #[path = "interpreter/py_interop.rs"]
 // ⚠ Python 相互運用（pyo3）。評価コアビルドでは同名スタブへ差し替える
 // （評価コア切り出し #2）。`Value::PyObject` の match アームが 10 箇所以上に散っているので、
@@ -264,6 +265,10 @@ pub(crate) type ClassIdMap<V> = HashMap<u32, V, FxBuildHasher>;
     slots: Vec<(String, Var)>,
     /// 大きいスコープでのみ構築される名前索引（`None` = 線形走査）。
     index: Option<HashMap<String, usize, FxBuildHasher>>,
+    /// 番号で呼ぶ組み込み（`FastBuiltin`）と同じ名前の束縛を宣言したら立つビット（speed_plan.md 2-13）。組み込み自身の登録
+    /// （同じ名前の `Value::Type`）では立たない。宣言（[`Scope::insert`]）の時だけ見ればよい: 組み込みの登録は書き換えられない
+    /// 束縛で、束縛を消す操作も無い。
+    shadowed: u32,
 }
 
 /// このサイズを超えたスコープはハッシュ索引を構築する（グローバルスコープ想定）。
@@ -299,6 +304,10 @@ impl Scope {
     /// 新規名は配列末尾に slot を確保する。戻り値は上書き前の `Var`（新規なら `None`）。
     #[inline]
     pub(self) fn insert(&mut self, name: String, var: Var) -> Option<Var> {
+        let id = eval::FastBuiltin::from_name(&name);
+        if id != eval::FastBuiltin::Other && !matches!(&var, Var::Immutable(Value::Type(t)) if *t == name) {
+            self.shadowed |= id.bit();
+        }
         if let Some(i) = self.find(&name) {
             return Some(std::mem::replace(&mut self.slots[i].1, var));
         }
@@ -316,6 +325,12 @@ impl Scope {
             self.index = Some(idx);
         }
         None
+    }
+
+    /// 宣言した名前のうち、番号で呼ぶ組み込みと同じもの（`FastBuiltin::bit` の和・speed_plan.md 2-13）。
+    #[inline(always)]
+    pub(self) fn shadowed_builtins(&self) -> u32 {
+        self.shadowed
     }
 
     /// 指定名が宣言済みか。

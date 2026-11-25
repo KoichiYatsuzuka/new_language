@@ -198,6 +198,17 @@ impl Interpreter {
         }
     }
 
+    /// 番号を持つ組み込みを名前の入口で呼ぶ（`builtin_fast` が決めなかった形: 誤り・特殊メソッド・珍しい型）。
+    /// ⚠ 利用者の束縛は見ない（[`Self::call_builtin_by_name_evaled`] は見る）。
+    pub(crate) fn call_fast_builtin_slow(&mut self, id: super::FastBuiltin, args: Vec<Value>) -> Result<Value, String> {
+        let name = id.name();
+        if id.is_type() {
+            return self.call_type_by_name_evaled(name, args);
+        }
+        self.eval_builtin_evaled(name, args)
+            .unwrap_or_else(|| Err(format!("NameError: '{name}' is not defined")))
+    }
+
     pub(crate) fn eval_builtin_evaled(
         &mut self,
         name: &str,
@@ -1085,6 +1096,10 @@ impl Interpreter {
     ///   3-1 で `bytes` を足したときに `calls.rs` の写しだけ取りこぼした（Python のオブジェクトも無かった）。型注釈の無い
     ///   経路（非同期タスクの本体など）の `len(bytes)` が TypeError になっていた。
     pub(crate) fn len_of(&mut self, val: Value) -> Result<Value, String> {
+        // 組み込みのコンテナ（結果が決まる形は `fast_len` だけが数える・speed_plan.md 2-13）
+        if let Some(n) = super::builtin_fast::fast_len(&val) {
+            return Ok(Value::Int(n));
+        }
         let has_instance_len = match &val {
             Value::Instance(inst_rc) => inst_rc.borrow().class.methods.contains_key("__len__"),
             _ => false,
@@ -1097,16 +1112,6 @@ impl Interpreter {
             });
         }
         match &val {
-            Value::List(items) => Ok(Value::Int(items.borrow().len() as i64)),
-            Value::FrozenList { state, .. } => Ok(Value::Int(state.borrow().len as i64)),
-            // 文字数（ffi_value_exchange_plan.md 7-2。添字・反復と同じ単位。⚠ 以前は UTF-8 のバイト数で、`len("日本語")` が 9
-            // だった。バイト数は `len(s.encode("utf-8"))`）
-            Value::Str(s) => Ok(Value::Int(s.chars().count() as i64)),
-            Value::Bytes(b) => Ok(Value::Int(b.len() as i64)),
-            Value::Dict(d) => Ok(Value::Int(d.borrow().len() as i64)),
-            Value::Set(s) => Ok(Value::Int(s.borrow().len() as i64)),
-            Value::FrozenSet(s) => Ok(Value::Int(s.len() as i64)),
-            Value::Tuple(t) => Ok(Value::Int(t.len() as i64)),
             Value::PyObject(handle) => crate::interpreter::py_interop::py_len(handle),
             _ => Err(format!("TypeError: object of type '{}' has no len()", self.type_name(&val))),
         }

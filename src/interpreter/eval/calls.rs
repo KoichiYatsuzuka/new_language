@@ -457,6 +457,12 @@ impl Interpreter {
         type_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
+        // `let f = int` / `key=len` のような呼び出し。番号を持つ名前なら、引数の並びを作り直さない（speed_plan.md 2-13）。
+        if let [(None, v, _)] = evaled.as_slice() {
+            if let Some(r) = self.builtin_fast(super::FastBuiltin::from_name(type_name), std::slice::from_ref(v)) {
+                return Ok(r);
+            }
+        }
         // ⚠ 展開時は非同期・シグナルを作らせない（D26・タスク 3-7）。
         //   メソッドは受け手の型で止めているが、生成そのものも止めておく（スレッドを起こさない）。
         if self.is_meta_expanding() && (type_name == "AsyncManager" || type_name == "Signal") {
@@ -509,11 +515,14 @@ impl Interpreter {
         type_name: &str,
         vals: Vec<Value>,
     ) -> Result<Value, String> {
+        // 数の変換・`len` など（結果が決まる形はここだけが計算する・speed_plan.md 2-13）。下の腕は残りの形と誤り。
+        if let Some(r) = self.builtin_fast(super::FastBuiltin::from_name(type_name), &vals) {
+            return Ok(r);
+        }
         match type_name {
             // `print` と同じ `display_str`（`__str__` → `__repr__`・コンテナの要素は `repr`・タスク 1-15）。
             "str" => match vals.as_slice() {
                 [] => Ok(Value::str("")),
-                [Value::Str(s)] => Ok(Value::Str(s.clone())),
                 [v] => {
                     let v = v.clone();
                     self.display_str(&v).map(Value::str)
@@ -522,14 +531,7 @@ impl Interpreter {
             },
             "int" => match vals.as_slice() {
                 [] => Ok(Value::Int(0)),
-                [Value::Int(n)] => Ok(Value::Int(*n)),
-                [Value::Float(f)] => Ok(Value::Int(*f as i64)),
-                [Value::Bool(b)] => Ok(Value::Int(if *b { 1 } else { 0 })),
-                [Value::Str(s)] => s
-                    .trim()
-                    .parse::<i64>()
-                    .map(Value::Int)
-                    .map_err(|_| format!("ValueError: invalid literal for int(): '{s}'")),
+                [Value::Str(s)] => Err(format!("ValueError: invalid literal for int(): '{s}'")),
                 [other] => Err(format!(
                     "TypeError: int() argument must be a string or a number, not '{}'",
                     self.type_name(other)
@@ -538,14 +540,7 @@ impl Interpreter {
             },
             "float" => match vals.as_slice() {
                 [] => Ok(Value::Float(0.0)),
-                [Value::Float(f)] => Ok(Value::Float(*f)),
-                [Value::Int(n)] => Ok(Value::Float(*n as f64)),
-                [Value::Bool(b)] => Ok(Value::Float(if *b { 1.0 } else { 0.0 })),
-                [Value::Str(s)] => s
-                    .trim()
-                    .parse::<f64>()
-                    .map(Value::Float)
-                    .map_err(|_| format!("ValueError: invalid literal for float(): '{s}'")),
+                [Value::Str(s)] => Err(format!("ValueError: invalid literal for float(): '{s}'")),
                 [other] => Err(format!(
                     "TypeError: float() argument must be a string or a number, not '{}'",
                     self.type_name(other)

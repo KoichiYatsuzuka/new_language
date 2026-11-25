@@ -106,8 +106,11 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::SetAttr(n, c) => format!("SET_ATTR {:?} cache={c}", chunk.names.get(*n as usize)),
         Op::Swap => "SWAP".to_string(),
         Op::IsType(n) => format!("IS_TYPE {:?}", chunk.names.get(*n as usize)),
-        Op::CallBuiltin(n, argc) => {
+        Op::CallBuiltin(n, argc, _) => {
             format!("CALL_BUILTIN {:?} argc={argc}", chunk.names.get(*n as usize))
+        }
+        Op::CallType(_, n, mask, _, _) => {
+            format!("CALL_TYPE {:?} mut_mask={mask:#x}", chunk.names.get(*n as usize))
         }
         Op::Yield => "YIELD".to_string(),
         Op::AsyncSubmit(i) => format!("ASYNC_SUBMIT block={i}"),

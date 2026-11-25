@@ -960,6 +960,16 @@ pub struct ArCallbacks {
     /// (箇所のセル, 値, 型の名前) → `x is T` の真偽（0 / 1）。判定は field 18（`is_type`）と同じで、クラスのインスタンスなら
     /// クラスごとの答えをセルに覚える。値は積まない。
     pub is_type_ic: extern "C" fn(*mut u64, i64, *const u8, i32) -> i32,
+
+    // ── 番号で呼ぶ組み込み（field 95〜97・speed_plan.md 2-13） ──
+    /// (組み込みの番号 [`FastBuiltin`](crate::interpreter::FastBuiltin), 引数のハンドルの並び, 個数) → 結果のハンドル。
+    /// 名前で引く field 50（`call_builtin`）と同じ結果。生成コードは、その名前をモジュールが束縛していないときだけ使う。
+    pub call_fast_builtin: extern "C" fn(i32, *const i64, i32) -> i64,
+    /// (値, 番号) → `int(x)`（番号 1）/ `float(x)`（2・ビットのまま）/ `ord(x)`（9）の数。値は積まない。
+    /// 誤りは field 50 と同じ（積んで 0）。
+    pub num_of: extern "C" fn(i64, i32) -> i64,
+    /// `str(<float>)`（field 69 `str_of_int` の小数版）。
+    pub str_of_float: extern "C" fn(f64) -> i64,
 }
 
 // SAFETY: 表の中身は関数の番地と、プロセスに 1 つの原子的な値の番地（読むだけ）だけ（7-7）。

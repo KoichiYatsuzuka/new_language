@@ -7,7 +7,7 @@
 use crate::ast::{
     BinOp, Expr, Resolution,
 };
-use crate::interpreter::Value;
+use crate::interpreter::{FastBuiltin, Value};
 
 use crate::vm::op::Op;
 use super::*;
@@ -433,7 +433,8 @@ impl Compiler {
                         let ni = self.add_name(name);
                         match kw {
                             None => {
-                                self.emit(Op::CallBuiltin(ni, args.len() as u16));
+                                let id = FastBuiltin::from_name(name);
+                                self.emit(Op::CallBuiltin(ni, args.len() as u16, id));
                             }
                             // 名前付き引数（#27-c）。解釈を確認済みの組み込みだけ引数名ごと運ぶ。
                             // それ以外は `eval_builtin_evaled` が名前を受け取れないので bail。
@@ -496,6 +497,13 @@ impl Compiler {
                             crate::interpreter::tw_stats::record_bail("callee-builtin", name);
                         }
                         return None;
+                    } else if let Some(id) = self.type_conversion(name, args) {
+                        // `int(x)` / `float(x)` / `str(x)` / `bool(x)`（speed_plan.md 2-13）
+                        let ni = self.add_name(name);
+                        let (mask, kw) = self.compile_call_args(args, Some(*node_id))?;
+                        Self::no_kw(kw)?; // 位置引数 1 つだけ（`type_conversion` が確かめた）
+                        let mask = mask | self.disjoint_info_bit(args.len(), *node_id);
+                        self.emit(Op::CallType(id, ni, mask, site, *node_id));
                     } else {
                         // 自由な名前の呼び出し。⚠ **読み側と同じ判定**（`emit_callee_load`）。
                         // デバッガ REPL とモジュール本体・最上位は名前引き、関数本体は

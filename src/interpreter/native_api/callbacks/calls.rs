@@ -518,6 +518,44 @@ pub(super) extern "C" fn ar_fn_trampoline(_fn_h: i64) -> *const () {
     ar_call_fn as *const ()
 }
 
+/// 番号で呼ぶ組み込み（field 95・speed_plan.md 2-13）。結果が決まる値は `builtin_fast` がその場で計算し、ほか（誤り・特殊
+/// メソッド・珍しい型）は VM と同じ名前の入口へ渡す。
+/// ⚠ 利用者の束縛は見ない: 生成コードが、その名前をモジュールの最上位でも局所でも束縛していないと確かめて出す（`plain_builtin`）。
+pub(super) extern "C" fn ar_call_fast_builtin(code: i32, args_ptr: *const i64, n_args: i32) -> i64 {
+    let (has_err, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.interp_ptr)
+    });
+    if has_err { return TL_NONE; }
+    let Some(id) = crate::interpreter::FastBuiltin::from_code(code) else {
+        set_native_error(format!("NativeError: unknown builtin number {code}"));
+        return TL_NONE;
+    };
+    if interp_ptr.is_null() {
+        set_native_error(format!("NativeError: interpreter not set (calling '{}')", id.name()));
+        return TL_NONE;
+    }
+    let interp = unsafe { &mut *interp_ptr };
+    let arg = |i: usize| clone_value_at(unsafe { *args_ptr.add(i) });
+    // 引数 1 つ・2 つは並びを確保しない
+    let fast = match n_args {
+        1 => interp.builtin_fast(id, &[arg(0)]),
+        2 => interp.builtin_fast(id, &[arg(0), arg(1)]),
+        _ => None,
+    };
+    if let Some(v) = fast {
+        return push_handle(v);
+    }
+    let args: Vec<Value> = (0..n_args.max(0) as usize).map(arg).collect();
+    match interp.call_fast_builtin_slow(id, args) {
+        Ok(v) => push_handle(v),
+        Err(e) => {
+            set_native_error(e);
+            TL_NONE
+        }
+    }
+}
+
 /// 組み込み関数を名前で呼ぶ（field 50・native_object_access_plan.md 1-3）。本体は VM の `CallBuiltin` と同じ
 /// `Interpreter::call_builtin_by_name_evaled`（同名のグローバル束縛があればそちらを呼ぶ）。
 /// ⚠ 以前は `get_global` で組み込み関数を値として引いており、値として登録されていない

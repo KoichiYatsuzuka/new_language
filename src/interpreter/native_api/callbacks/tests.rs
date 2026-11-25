@@ -286,6 +286,107 @@ fn expect_ret_unboxes_only_the_declared_type() {
     assert_eq!(take_error().as_deref(), Some("ValueError: raised inside the method"));
 }
 
+/// 番号で呼ぶ組み込み（field 95〜97・speed_plan.md 2-13）: 名前で呼ぶ field 50 と同じ値・同じ誤り。数を返す field 96 は値を積まない。
+#[test]
+fn builtins_by_number_answer_like_the_ones_by_name() {
+    use crate::interpreter::FastBuiltin;
+    let mut interp = crate::interpreter::Interpreter::new();
+    with_state(|s| s.borrow_mut().interp_ptr = &mut interp);
+    let str_h = |t: &str| ar_make_str(t.as_ptr(), t.len() as i32);
+    let mut values = vec![
+        TL_NONE,
+        TL_TRUE,
+        push_handle(Value::Int(3)),
+        push_handle(Value::Int(-(1 << 40))),
+        push_handle(Value::Float(-2.75)),
+        push_handle(Value::Float(f64::NAN)),
+        push_handle(Value::UInt(7)),
+        push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Int(4), Value::Int(1)])))),
+        push_handle(Value::List(Rc::new(RefCell::new(Vec::new())))),
+    ];
+    for t in ["", "a", "é", "ab", " 12 ", "1.5", "nan"] {
+        values.push(str_h(t));
+    }
+    // 値の比べ方: 型と表示（NaN も同じ表示）
+    let shown = |h: i64| {
+        let v = clone_value_at(h);
+        (crate::interpreter::ops::typecheck::runtime_type_name(&v).to_string(), interp.display(&v))
+    };
+    let arena_len = || with_state(|s| s.borrow().arena.len());
+    for id in FastBuiltin::ALL {
+        for &a in &values {
+            for args in [vec![a], vec![a, values[2]], vec![a, values[2], values[3]]] {
+                let n = args.len() as i32;
+                let by_number = ar_call_fast_builtin(id as i32, args.as_ptr(), n);
+                let err = take_error();
+                let name = id.name();
+                let by_name = if id.is_type() {
+                    let vals = args.iter().map(|h| clone_value_at(*h)).collect();
+                    // 型の名前は値として引いて呼ぶのと同じ入口
+                    match unsafe { &mut *with_state(|s| s.borrow().interp_ptr) }.call_type_by_name_evaled(name, vals) {
+                        Ok(v) => push_handle(v),
+                        Err(e) => {
+                            set_native_error(e);
+                            TL_NONE
+                        }
+                    }
+                } else {
+                    ar_call_builtin(name.as_ptr(), name.len() as i32, args.as_ptr(), n)
+                };
+                let want_err = take_error();
+                assert_eq!(err, want_err, "{name} of {:?}", args.iter().map(|h| shown(*h)).collect::<Vec<_>>());
+                assert_eq!(shown(by_number), shown(by_name), "{name}");
+                // 数を返す版
+                if n == 1 && matches!(id, FastBuiltin::Int | FastBuiltin::Float | FastBuiltin::Ord) {
+                    let before = arena_len();
+                    let bits = ar_num_of(a, id as i32);
+                    assert_eq!(take_error(), want_err, "{name}");
+                    if want_err.is_none() {
+                        assert_eq!(arena_len(), before, "nothing is pushed");
+                        match clone_value_at(by_name) {
+                            Value::Int(n) => assert_eq!(bits, n, "{name}"),
+                            Value::Float(f) => assert_eq!(bits as u64, f.to_bits(), "{name}"),
+                            other => panic!("{name}: {other:?}"),
+                        }
+                    } else {
+                        assert_eq!(bits, 0);
+                    }
+                }
+            }
+        }
+        // 引数なし
+        let none = ar_call_fast_builtin(id as i32, std::ptr::null(), 0);
+        let err = take_error();
+        match id {
+            FastBuiltin::Int | FastBuiltin::Float | FastBuiltin::Str | FastBuiltin::Bool => assert!(err.is_none(), "{id:?}"),
+            _ => {
+                assert!(err.is_some_and(|e| e.starts_with("TypeError: ")), "{id:?}");
+                assert_eq!(none, TL_NONE);
+            }
+        }
+    }
+    for f in [0.0, -0.0, 0.1, 1e16, 2.5e-7, f64::NAN, f64::NEG_INFINITY] {
+        assert_eq!(shown(ar_str_of_float(f)).1, interp.display(&Value::Float(f)));
+    }
+    for n in [0, -5, i64::MIN, i64::MAX] {
+        assert_eq!(shown(ar_str_of_int(n)).1, n.to_string());
+    }
+    assert!(take_error().is_none());
+    // 知らない番号は誤り（この arrow より新しい生成コードは表の大きさで止まるが、壊れた呼び出しを黙って通さない）
+    assert_eq!(ar_call_fast_builtin(99, values.as_ptr(), 1), TL_NONE);
+    assert_eq!(take_error().as_deref(), Some("NativeError: unknown builtin number 99"));
+    // 先に積まれた誤りは上書きせず、何も積まない
+    set_native_error("ValueError: earlier".to_string());
+    let before = arena_len();
+    assert_eq!(ar_call_fast_builtin(FastBuiltin::Str as i32, values.as_ptr(), 1), TL_NONE);
+    assert_eq!(ar_num_of(values[0], FastBuiltin::Int as i32), 0);
+    assert_eq!((ar_str_of_float(1.0), ar_str_of_int(1)), (TL_NONE, TL_NONE));
+    assert_eq!(ar_len(values[2]), 0);
+    assert_eq!(arena_len(), before);
+    assert_eq!(take_error().as_deref(), Some("ValueError: earlier"));
+    with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
+}
+
 /// 真偽を 0 / 1 で返すコールバック（field 93・94・speed_plan.md 2-11）: 箱を作る演算（field 9）と同じ答えで、値を積まない。
 /// `x is T` はクラスごとの答えを箇所のセルに覚え、別のクラスの値が来たら判定し直す。
 #[test]

@@ -10,6 +10,7 @@ use crate::ast::{
     CallArg, Expr, Param, Stmt, Resolution,
 };
 
+use crate::interpreter::FastBuiltin;
 use crate::vm::op::Op;
 use super::*;
 
@@ -309,6 +310,14 @@ impl Compiler {
             return None;
         }
         Some(())
+    }
+
+    /// 型の名前の 1 引数の呼び出し（`Op::CallType`）にできる形なら、その番号（speed_plan.md 2-13）。`name` は局所に束縛の無い
+    /// 自由な名前であること（大域の束縛は実行時に見る）。
+    /// ⚠ デバッガの REPL は停止したスコープの名前を引くので、今までの `LoadName` ＋ `Call` のまま。
+    pub(super) fn type_conversion(&self, name: &str, args: &[CallArg]) -> Option<FastBuiltin> {
+        let id = FastBuiltin::from_name(name);
+        (id.is_type() && matches!(args, [CallArg::Positional(_)]) && !self.mode.is_debug_repl()).then_some(id)
     }
 
     /// 通常の呼び出しを発行する（#27-c）。名前付き引数の有無で `Call` / `CallKw` を選ぶ。

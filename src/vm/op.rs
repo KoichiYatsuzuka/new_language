@@ -5,6 +5,7 @@
 // ジャンプ先は絶対 index（code 配列内の位置）で持つ（コンパイル時にバックパッチ）。
 
 use crate::ast::{BinOp, UnaryOp};
+use crate::interpreter::FastBuiltin;
 
 /// メソッド呼び出し（`CallMethod` / `CallMethodLocal` / `CallMethodKw`）の `mut_mask` の bit 31:
 /// 受け手が `let` の名前であること（`arg_is_mutable` が偽・native_object_access_plan.md 6-1・D-8）。
@@ -272,7 +273,14 @@ pub enum Op {
     Cast(u32),
     /// 純粋・共通な組み込み呼び出し（print/range/len）: argc 個の評価済み引数を pop し、
     /// `eval_builtin_evaled(names[name_idx], args)` で実行して結果を push する。
-    CallBuiltin(u32, u16),
+    /// 番号を持つ組み込み（[`FastBuiltin`]）なら、名前で引く前に `builtin_fast` で計算する（speed_plan.md 2-13）。
+    /// フィールド: (name_idx, argc, 番号)。
+    CallBuiltin(u32, u16, FastBuiltin),
+    /// 型の名前の 1 引数の呼び出し（`int(x)` / `float(x)` / `str(x)` / `bool(x)`・speed_plan.md 2-13）: pop v, push 変換した値。
+    /// 以前は `LoadGlobal`（型の値の複製＝文字列の確保）＋ `Call` で、`call_type_constructor_evaled` が名前の並びを総当たりして
+    /// いた。大域に同名の利用者の束縛があれば、それを `Call` と同じ形で呼ぶ。
+    /// フィールド: (番号, name_idx, mut_mask, span_idx, node_id)（後ろの 4 つは `Call` と同じ意味・利用者の束縛を呼ぶときに使う）。
+    CallType(FastBuiltin, u32, u32, u32, u32),
     /// イテレータ取得: pop iterable, push make_for_iterator(iterable)（`for` ループの入口）。
     GetIter,
     /// `GetIter` に、CPython の物から取り出す要素の照合を付けたもの（`for x in pl`・`pl: py_list[int]`・pandas_import_plan.md の

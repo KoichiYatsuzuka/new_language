@@ -527,6 +527,75 @@ fn doubled(let xs: list[str]) -> list[str]:
     assert!(total.contains(&field(super::CB_ARENA_COMPACT)) && total.contains("(i64 0, i64 %"), "{total}");
 }
 
+/// 数の変換・`len` などは名前で引かない（speed_plan.md 2-13）: 数どうしは命令 1 つ、ほかは番号で呼ぶ。モジュールの最上位か局所に
+/// 同じ名前があれば、今までの道。
+#[test]
+fn builtins_are_called_by_number() {
+    let src = "\
+fn numbers(let i: int, let x: float) -> float:
+    let n = int(x) + int(i > 1) + int(i)
+    if bool(x):
+        return float(n)
+    return float(i) + float(x > 2.0)
+
+fn texts(let s: str, let x: float, let i: int) -> str:
+    let n = int(s) + ord(s)
+    let f = float(s)
+    return str(x) + str(i) + str(n == 1) + f\"{s}\"
+
+fn any_values(let a: Any, let b: Any) -> list[Any]:
+    return [abs(a), min(a, b), len(a), str(a), chr(3), sqrt(b)]
+
+fn other(let a: Any) -> Any:
+    return repr(a)
+
+fn max(let a: int, let b: int) -> int:
+    return a
+
+fn shadowed(let int: float, let a: int) -> float:
+    return int + float(max(a, 2))
+
+fn local(let s: Any) -> Any:
+    return bool(s)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let uses = |body: &str, n: usize| {
+        body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
+    };
+    // 数どうし: コールバックを 1 つも呼ばない
+    let body = body_of("numbers");
+    assert!(body.contains("@llvm.fptosi.sat.i64.f64"), "{body}");
+    assert!(!body.contains("%ArCallbacks"), "{body}");
+    // 文字列: 数を返す版と、番号
+    let body = body_of("texts");
+    assert_eq!(uses(&body, super::CB_NUM_OF), 3, "{body}");
+    assert_eq!((uses(&body, super::CB_STR_OF_FLOAT), uses(&body, super::CB_STR_OF_INT)), (1, 1), "{body}");
+    assert_eq!(uses(&body, super::CB_CALL_FAST_BUILTIN), 2, "str(bool) and the f-string:\n{body}");
+    // 型の分からない値: `len` は field 68、ほかは番号
+    let body = body_of("any_values");
+    assert_eq!((uses(&body, super::CB_CALL_FAST_BUILTIN), uses(&body, super::CB_LEN)), (5, 1), "{body}");
+    for f in ["numbers", "texts", "any_values"] {
+        let body = body_of(f);
+        for cb in [super::CB_CALL_BUILTIN, super::CB_GET_GLOBAL, super::CB_CALL_FN] {
+            assert_eq!(uses(&body, cb), 0, "{f} uses callback {cb}:\n{body}");
+        }
+    }
+    // 番号を持たない名前は名前の入口
+    assert_eq!(uses(&body_of("other"), super::CB_CALL_BUILTIN), 1);
+    // 隠した名前は番号で呼ばない（`max` はこのモジュールの関数・`int` は仮引数）
+    let body = body_of("shadowed");
+    assert_eq!((uses(&body, super::CB_CALL_FAST_BUILTIN), uses(&body, super::CB_NUM_OF)), (0, 0), "{body}");
+    assert_eq!(uses(&body_of("local"), super::CB_IS_TRUTHY), 1);
+}
+
 /// 比較・`in`・`is T`・`match` の真偽は箱で受けない（speed_plan.md 2-11）: `CB_COND_BINOP` / `CB_IS_TYPE_IC` の 1 回で、
 /// `CB_BINOP` / `CB_IS_TRUTHY` / `CB_IS_TYPE` を呼ばない。結果が真偽値と言えない形（メソッドの戻り値が `bool` でない `==`）は
 /// 今までどおり。

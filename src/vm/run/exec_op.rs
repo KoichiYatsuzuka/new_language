@@ -1,6 +1,7 @@
 // vm/run/exec_op.rs — 1 命令の実行（`exec_op`）と、そこから呼ぶグローバルの読み出し・引数の印。
 
 use super::*;
+use crate::interpreter::FastBuiltin;
 
 /// 単一命令を実行し、制御フローを返す。エラーは `Err` で返し、`run` がハンドラスタックへ回す。
 ///
@@ -57,6 +58,84 @@ fn load_global_ref(
             .builtin_value(name)
             .ok_or_else(|| format!("NameError: '{name}' is not defined")),
     }
+}
+
+/// `Op::CallBuiltin` の本体。⚠ `exec_op` は `#[inline(always)]` なのでここに置く。
+///
+/// #15d: グローバルに同名のユーザー束縛があれば組み込みではなくそちらを呼ぶ。ローカルのシャドウはコンパイル時に
+/// `slots.contains_key` で除外済みなので、実行時に見るのはグローバルだけでよい。番号を持つ組み込みは、束縛の有無をビット
+/// 1 つで見て、引数の並びを借りたまま計算する（speed_plan.md 2-13）。ほか・誤りは名前の入口へ
+/// （本体はネイティブコードの組み込み呼び出しと共有する・native_object_access_plan.md 1-3）。
+#[inline(never)]
+fn call_builtin_op(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    name_idx: u32,
+    argc: usize,
+    id: FastBuiltin,
+) -> Result<(), String> {
+    let split = buf.len() - argc;
+    if id != FastBuiltin::Other && !interp.fast_builtin_is_shadowed(id) {
+        if let Some(r) = interp.builtin_fast(id, &buf[split..]) {
+            buf.truncate(split);
+            buf.push(r);
+            return Ok(());
+        }
+    }
+    let args = buf.split_off(split); // arg0..argN-1（順序保持）
+    buf.push(interp.call_builtin_by_name_evaled(&chunk.names[name_idx as usize], args)?);
+    Ok(())
+}
+
+/// `Op::CallType` の速い道: 利用者の束縛が無く、結果が決まる値なら、スタックの頂上を変換した値に置き換えて真。
+#[inline(never)]
+fn call_type_fast(interp: &Interpreter, buf: &mut [Value], id: FastBuiltin) -> bool {
+    if interp.fast_builtin_is_shadowed(id) {
+        return false;
+    }
+    let Some(top) = buf.last_mut() else { return false };
+    let Some(r) = interp.builtin_fast(id, std::slice::from_ref(top)) else { return false };
+    *top = r;
+    true
+}
+
+/// `Op::CallType` の残り: 誤り・特殊メソッド・珍しい型（`call_type_by_name_evaled`）と、大域に利用者の束縛があるとき
+/// （`Op::Call` と同じ手順でそれを呼ぶ）。
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn call_type_slow(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    cells: &[std::rc::Rc<std::cell::RefCell<Value>>],
+    id: FastBuiltin,
+    name_idx: u32,
+    mut_mask: u32,
+    span_idx: u32,
+    node_id: u32,
+) -> Result<(), String> {
+    let name = &chunk.names[name_idx as usize];
+    let arg = buf.pop().expect("one argument");
+    if !interp.fast_builtin_is_shadowed(id) {
+        let r = interp.call_fast_builtin_slow(id, vec![arg])?;
+        buf.push(r);
+        return Ok(());
+    }
+    let callee = interp.vm_load_name(name).ok_or_else(|| format!("NameError: '{name}' is not defined"))?;
+    let mut evaled = interp.take_evaled_buf();
+    evaled.push((None, arg, mut_mask & 1 == 1));
+    let _disjoint = note_disjoint_args(interp, mut_mask, &evaled, node_id);
+    let r = match &callee {
+        Value::NativeFunction(fn_ref) => {
+            let fn_ref = fn_ref.clone();
+            native_call_with_wb(interp, chunk, buf, base, cells, &fn_ref, evaled, &node_id)?
+        }
+        _ => interp.call_value_evaled(callee, evaled, name, Some(chunk.spans[span_idx as usize].clone()), node_id)?,
+    };
+    buf.push(r);
+    Ok(())
 }
 
 /// 呼び出しに「重ならない引数」の印があれば（[`crate::vm::op::MASK_DISJOINT_INFO`]）、束縛が見られるように
@@ -461,17 +540,14 @@ pub(super) fn exec_op(
             let r = interp.eval_cast_evaled(v, &chunk.names[*type_idx as usize])?;
             buf.push(r);
         }
-        Op::CallBuiltin(name_idx, argc) => {
-            let n = *argc as usize;
-            let split = buf.len() - n;
-            let args = buf.split_off(split); // arg0..argN-1（順序保持）
-            let name = &chunk.names[*name_idx as usize];
-            // #15d: グローバルに同名のユーザー束縛があれば組み込みではなくそちらを呼ぶ。
-            // ローカルのシャドウはコンパイル時に `slots.contains_key` で除外済みなので、
-            // 実行時に見るのはグローバルだけでよい。ツリーウォーク側の
-            // `builtin_is_shadowed` と同じ規則（`Value::Type` の自己名は組み込み登録なので除外）。
-            // 振り分けの本体はネイティブコードの組み込み呼び出しと共有する（native_object_access_plan.md 1-3）。
-            buf.push(interp.call_builtin_by_name_evaled(name, args)?);
+        Op::CallBuiltin(name_idx, argc, id) => {
+            call_builtin_op(interp, chunk, buf, *name_idx, *argc as usize, *id)?;
+        }
+        Op::CallType(id, name_idx, mut_mask, span_idx, node_id) => {
+            if !call_type_fast(interp, buf, *id) {
+                call_type_slow(interp, chunk, buf, base, cells, *id, *name_idx, *mut_mask, *span_idx, *node_id)?;
+                return Ok(Flow::NextAfterCall); // #1
+            }
         }
         // キーワード引数つきの組み込み呼び出し（#27-c）。`CallBuiltin` と同じ経路だが、
         // 引数名を一緒に渡して `eval_builtin_evaled_named` に解釈させる。

@@ -9,6 +9,54 @@ impl<'a> GenCtx<'a> {
         ident_name(func) == Some(name) && !self.locals.contains_key(name) && !self.top_names.contains(name)
     }
 
+    /// 1 引数の変換（`int(x)` / `float(x)` / `bool(x)` / `str(x)`）と `len(x)` / `ord(x)`（speed_plan.md 2-13）。数の値どうしの変換は
+    /// 命令 1 つで済ませ、ほかは番号で呼ぶ（名前で引かない）。当てはまらなければ何も評価せずに `None`。
+    ///
+    /// - 名前が組み込みそのものであること（[`Self::plain_builtin`]）。
+    /// - `int(float)` は範囲の外を端に、NaN を 0 にする（VM の Rust の `as` と同じ・`llvm.fptosi.sat`）。
+    /// - 結果は `int` / `float` / `bool` ならネイティブの値（箱を作らない）。
+    /// - コールバックを要する形は typed 変種・番地で呼ぶ変種を破棄する（`call_cb` が印を立てる）。
+    pub(super) fn gen_conversion(&mut self, func: &Expr, args: &[CallArg]) -> Option<(String, Ty)> {
+        use crate::interpreter::FastBuiltin as B;
+        let [CallArg::Positional(a)] = args else { return None };
+        let id = B::from_name(ident_name(func)?);
+        if !matches!(id, B::Int | B::Float | B::Bool | B::Str | B::Len | B::Ord) || !self.plain_builtin(func, id.name()) {
+            return None;
+        }
+        let (v, vt) = self.gen_expr(a);
+        Some(match (id, vt) {
+            (B::Int, Ty::Float) => {
+                let r = self.fresh_reg();
+                self.ec(&format!("{r} = call i64 @llvm.fptosi.sat.i64.f64(double {v})"));
+                (r, Ty::Int)
+            }
+            (B::Int, Ty::Int | Ty::Bool) => (self.to_i64(&v, vt), Ty::Int),
+            (B::Float, Ty::Int | Ty::Float | Ty::Bool) => (self.to_f64(&v, vt), Ty::Float),
+            (B::Bool, _) => (self.to_cond(&v, vt), Ty::Bool),
+            (B::Str, Ty::Int) => (self.call_cb(CB_STR_OF_INT, &[format!("i64 {v}")]), Ty::Handle),
+            (B::Str, Ty::Float) => (self.call_cb(CB_STR_OF_FLOAT, &[format!("double {v}")]), Ty::Handle),
+            (B::Str, _) => {
+                let h = self.to_handle(&v, vt);
+                (self.emit_fast_builtin(id, &[h]), Ty::Handle)
+            }
+            (B::Len, _) => {
+                let h = self.to_handle(&v, vt);
+                (self.call_cb(CB_LEN, &[format!("i64 {h}")]), Ty::Int)
+            }
+            (_, _) => {
+                let h = self.to_handle(&v, vt);
+                let bits = self.call_cb(CB_NUM_OF, &[format!("i64 {h}"), format!("i32 {}", id as i32)]);
+                self.num_from_bits(&bits, if id == B::Float { Ty::Float } else { Ty::Int })
+            }
+        })
+    }
+
+    /// 番号で組み込みを呼ぶ（`CB_CALL_FAST_BUILTIN`・評価済みの引数で）。名前が組み込みそのものと確かめてから使う。
+    fn emit_fast_builtin(&mut self, id: crate::interpreter::FastBuiltin, handles: &[String]) -> String {
+        let arr = self.spill_handle_array(handles, "bargs");
+        self.call_cb(CB_CALL_FAST_BUILTIN, &[format!("i32 {}", id as i32), format!("ptr {arr}"), format!("i32 {}", handles.len())])
+    }
+
     /// 数学の組み込み関数（`abs` / `sqrt` / `cbrt` / `exp` / `exp2` / `exp10` / `log` / `log2` / `log10`）の 1 引数の呼び出しを、
     /// 引数が `int` / `float` / `bool` と分かるときだけ LLVM の命令（intrinsic・libm）へ直接落とす。
     /// 当てはまらなければ（`None`）何も評価せず、呼ぶ側が今までの道（`CB_CALL_BUILTIN`）へ進む。
@@ -50,7 +98,15 @@ impl<'a> GenCtx<'a> {
             return Some(("0".to_string(), Ty::Handle));
         }
         let h = self.to_handle(&v, vt);
-        Some((self.emit_builtin_call(name, &[h]), Ty::Handle))
+        Some((self.emit_plain_builtin_call(name, &[h]), Ty::Handle))
+    }
+
+    /// 組み込みそのもの（[`Self::plain_builtin`]）の呼び出し: 番号があれば番号で、無ければ名前で。
+    fn emit_plain_builtin_call(&mut self, name: &str, handles: &[String]) -> String {
+        match crate::interpreter::FastBuiltin::from_name(name) {
+            id if id != crate::interpreter::FastBuiltin::Other && !handles.is_empty() => self.emit_fast_builtin(id, handles),
+            _ => self.emit_builtin_call(name, handles),
+        }
     }
 
     /// [`Self::gen_math_builtin`] の本体: `double` の引数 `x` から `name` の結果（`double`）を出す。
@@ -114,18 +170,13 @@ impl<'a> GenCtx<'a> {
         out
     }
 
-    /// 組み込みの型・関数を**値として引いて**呼ぶ（`CB_GET_GLOBAL` ＋ `CB_CALL_FN`・評価済みの引数で）。
-    /// 5-2 の速い道に載らない型の引数のときの、今までの道。
-    pub(in crate::partial_compiler::llvm_codegen) fn emit_value_call_by_name(&mut self, name: &str, arg_exprs: &[(String, Ty)]) -> String {
-        let ptr = self.str_const(name.as_bytes());
-        let fn_h = self.call_cb(CB_GET_GLOBAL, &[ptr, format!("i32 {}", name.len())]);
-        let handles: Vec<String> = arg_exprs.iter().map(|(v, vt)| self.to_handle(v, *vt)).collect();
-        if handles.is_empty() {
-            self.call_cb(CB_CALL_FN, &[format!("i64 {fn_h}"), "ptr null".to_string(), "i32 0".to_string()])
+    /// 組み込み関数の呼び出し（VM が `CallBuiltin` を出す名前・局所に同名が無いこと）。モジュールの最上位にも同名が無く、
+    /// 番号があれば番号で、ほかは VM と同じ名前の入口で（大域の同名の束縛は呼び出し時に見る）。
+    pub(super) fn emit_builtin_call_of(&mut self, func: &Expr, name: &str, handles: &[String]) -> String {
+        if self.plain_builtin(func, name) {
+            self.emit_plain_builtin_call(name, handles)
         } else {
-            let n = handles.len();
-            let arr = self.spill_handle_array(&handles, "vargs");
-            self.call_cb(CB_CALL_FN, &[format!("i64 {fn_h}"), format!("ptr {arr}"), format!("i32 {n}")])
+            self.emit_builtin_call(name, handles)
         }
     }
 

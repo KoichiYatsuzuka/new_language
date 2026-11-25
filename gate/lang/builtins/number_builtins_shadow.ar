@@ -1,0 +1,30 @@
+# number_builtins_shadow.ar — 番号で呼ぶ組み込みと同じ名前を最上位で定義すると、その後の呼び出しはそちらになる（speed_plan.md 2-13）
+# ⚠ 型検査は宣言の前の呼び出しにも後の宣言の型を使うので、引数の形は宣言と合うものだけを書く。
+from ...lib.check import check_eq
+
+# ── 途中で同じ名前を定義すると、その後の呼び出しはそちら（関数の本体は後の束縛も見る）──
+fn calls_bool() -> Any:
+    return bool(3)
+
+fn calls_max() -> Any:
+    return max(1, 2)
+
+fn calls_abs() -> Any:
+    return abs(-5)
+
+check_eq([calls_bool(), calls_max(), calls_abs(), bool(0), abs(-5)], [True, 2, 5, False, 5], "before the definitions")
+
+fn bool(let n: int) -> str:
+    return "bool" + str(n)
+
+fn max(let a: int, let b: int) -> str:
+    return "max"
+
+class abs:
+    mut n: int
+
+check_eq(calls_bool(), "bool3", "a function named bool")
+check_eq(calls_max(), "max", "a function named max")
+check_eq(bool(4), "bool4", "a function named bool at the top level")
+check_eq(abs(-5).n, -5, "a class named abs")
+check_eq([float("1.5"), min(2, 3)], [1.5, 2], "names that are not bound")

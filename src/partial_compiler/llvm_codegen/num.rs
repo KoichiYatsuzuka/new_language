@@ -129,7 +129,7 @@ impl<'a> GenCtx<'a> {
             }
             Expr::Call { func, args, .. } => match func.as_ref() {
                 // 組み込みの型・関数の呼び出し（同名の束縛が無いとき）
-                f if matches!(ident_name(f), Some("int" | "float" | "str" | "repr" | "chr")) => {
+                f if matches!(ident_name(f), Some("int" | "float" | "str" | "repr" | "chr" | "len" | "ord")) => {
                     let name = ident_name(f).unwrap_or_default();
                     self.plain_builtin(f, name) && args.len() == 1
                 }

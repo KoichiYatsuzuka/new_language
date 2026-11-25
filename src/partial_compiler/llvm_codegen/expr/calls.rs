@@ -182,6 +182,10 @@ impl<'a> GenCtx<'a> {
         if let Some(r) = self.gen_math_builtin(func, args) {
             return r;
         }
+        // ── 数の変換・`len` / `ord` / `str`（2-13）: 数どうしは命令 1 つ、ほかは番号で呼ぶ ──
+        if let Some(r) = self.gen_conversion(func, args) {
+            return r;
+        }
         if let Some(r) = self.gen_min_max(func, args) {
             return r;
         }
@@ -202,33 +206,6 @@ impl<'a> GenCtx<'a> {
             // typed 変種のない呼び出し先 → ハンドル経路が必要 → typed 破棄
             self.typed_failed = true;
             return ("0".to_string(), Ty::Handle);
-        }
-        // ── 引数の型が分かる組み込み関数（5-2・D-4） ──────────────────
-        if let [CallArg::Positional(a)] = args {
-            if self.plain_builtin(func, "float") {
-                let (v, vt) = self.gen_expr(a);
-                return match vt {
-                    Ty::Int => {
-                        let r = self.fresh_reg();
-                        self.ec(&format!("{r} = sitofp i64 {v} to double"));
-                        (r, Ty::Float)
-                    }
-                    Ty::Float => (v, Ty::Float),
-                    _ => (self.emit_value_call_by_name("float", &[(v, vt)]), Ty::Handle),
-                };
-            }
-            if self.plain_builtin(func, "len") {
-                let (v, vt) = self.gen_expr(a);
-                let h = self.to_handle(&v, vt);
-                return (self.call_cb(CB_LEN, &[format!("i64 {h}")]), Ty::Int);
-            }
-            if self.plain_builtin(func, "str") {
-                let (v, vt) = self.gen_expr(a);
-                if vt == Ty::Int {
-                    return (self.call_cb(CB_STR_OF_INT, &[format!("i64 {v}")]), Ty::Handle);
-                }
-                return (self.emit_value_call_by_name("str", &[(v, vt)]), Ty::Handle);
-            }
         }
         // ── Typed intra-module direct function calls ──────────────────
         if let Some(name) = ident_name(func) {
@@ -395,7 +372,7 @@ impl<'a> GenCtx<'a> {
                     .map(|(v, vt)| self.to_handle(v, *vt))
                     .collect();
                 let name = name.clone();
-                return self.emit_builtin_call(&name, &handles);
+                return self.emit_builtin_call_of(func, &name, &handles);
             }
         }
 

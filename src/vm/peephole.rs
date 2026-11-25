@@ -117,7 +117,8 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::IsType(_)
         | Op::MustBe(_, _)
         | Op::Cast(_)
-        | Op::CallBuiltin(_, _)
+        | Op::CallBuiltin(_, _, _)
+        | Op::CallType(_, _, _, _, _)
         | Op::GetIter
         | Op::GetIterChecked(_)
         | Op::CheckPyRead(_)

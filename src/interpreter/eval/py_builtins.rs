@@ -436,14 +436,15 @@ impl Interpreter {
 
     /// `abs(x)`。int / float / bool・complex は大きさ（`hypot`）・`__abs__` を持つインスタンス。
     pub(crate) fn py_abs(&mut self, args: Vec<Value>) -> Result<Value, String> {
+        if let Some(r) = self.builtin_fast(super::FastBuiltin::Abs, &args) {
+            return Ok(r);
+        }
         let [x]: [Value; 1] = args
             .try_into()
             .map_err(|a: Vec<Value>| format!("TypeError: abs() takes exactly one argument ({} given)", a.len()))?;
         match &x {
-            Value::Int(n) => Ok(Value::Int(n.wrapping_abs())),
             Value::UInt(n) => Ok(Value::UInt(*n)),
             Value::Bool(b) => Ok(Value::Int(*b as i64)),
-            Value::Float(f) => Ok(Value::Float(f.abs())),
             Value::Complex(re, im) => Ok(Value::Float(re.hypot(*im))),
             Value::Instance(inst) if inst.borrow().class.methods.contains_key("__abs__") => {
                 self.eval_method_call_evaled(x.clone(), "__abs__", vec![])
@@ -926,17 +927,14 @@ impl Interpreter {
             .try_into()
             .map_err(|a: Vec<Value>| format!("TypeError: {fname}() takes exactly one argument ({} given)", a.len()))?;
         if is_ord {
+            if let Some(n) = super::fast_ord(&x) {
+                return Ok(Value::Int(n));
+            }
             return match &x {
-                Value::Str(s) => {
-                    let mut cs = s.chars();
-                    match (cs.next(), cs.next()) {
-                        (Some(c), None) => Ok(Value::Int(c as i64)),
-                        _ => Err(format!(
-                            "TypeError: ord() expected a character, but string of length {} found",
-                            s.chars().count()
-                        )),
-                    }
-                }
+                Value::Str(s) => Err(format!(
+                    "TypeError: ord() expected a character, but string of length {} found",
+                    s.chars().count()
+                )),
                 other => Err(format!(
                     "TypeError: ord() expected string of length 1, but {} found",
                     self.type_name(other)
@@ -1383,6 +1381,9 @@ impl Interpreter {
 
     /// 組み込みの `format(value, format_spec='')`（タスク 3-4）。文言は CPython と同じ。
     pub(crate) fn py_format(&mut self, args: Vec<Value>) -> Result<Value, String> {
+        if let Some(r) = self.builtin_fast(super::FastBuiltin::Format, &args) {
+            return Ok(r);
+        }
         let (v, spec) = match args.as_slice() {
             [v] => (v, ""),
             [v, Value::Str(s)] => (v, &**s),
