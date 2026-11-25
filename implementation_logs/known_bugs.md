@@ -40,6 +40,7 @@ Python のコードを Arrow で動かす作業（[python_builtins_plan.md](pyth
 - #45 / #46 は 2026-11-25 に起票（speed_plan.md の 2-13 で、組み込みと同名の束縛のテストを書いていて見つけた）。
 - #47 / #48 は 2026-11-25 に起票（speed_plan.md の 2-14 で、大域の読みのテストを書いていて見つけた）。#47 は同日に直した。
 - #49 / #50 は 2026-11-25 に起票して直した（speed_plan.md の 2-2 の生成コードのテストで、f 文字列の中の名前に型が付かないのを調べていて見つけた）。
+- #51 は 2026-11-26 に起票して直した（speed_plan.md の D-8 のテストで見つけた）。
 - 測定: Arrow `11362ae`・CPython 3.12.2（release ビルド）。master（`326e112c`）へ rebase した後の `ac5df650`（2026-10-22）で
   測り直し、#7 は `2e07586b`（2026-10-26）でも測り直した。
   ⚠ master の決定（7-27 / 7-30）で、`import[py-int]` の注釈の無い関数の戻り値は `Any` になった。#7 / #8 の形を
@@ -91,6 +92,7 @@ Python のコードを Arrow で動かす作業（[python_builtins_plan.md](pyth
 | **48** | **テンプレート関数をモジュールの中で具体化して呼ぶと、モジュールの全部の関数がコンパイルされない**（2026-11-25 に起票・コンパイル）。`fn twice[T](let x: T) -> int: return 2` と `fn use() -> int: return twice[int](1)` だけのモジュールを `--compile` すると、生成 IR の記号 `@twice[int]_impl` がLLVM の名前として書けず clang が止まる（`1 error generated`）。`.arc` はできるが DLL が埋め込まれず、ほかの関数も全部 VM で動く。直すなら記号を引用符で囲む（`@"twice[int]_impl"`・輸出の名前と `GetProcAddress` の側も）か、具体化した関数だけ対象外にする | なし |
 | ~~49~~ | ✅ **済**（2026-11-25・speed_plan.md の 2-2 で見つけた）**f 文字列の中の式が、離れた場所の式の型検査の注釈を上書きした**（誤った結果）。f 文字列の置換フィールドは別のパーサで読むのに、式の番号（node-id）を 1 から振り直していて、プログラムの先頭の式と番号が衝突した（`AstAnnotations` は番号で引く）。実測（`b4c5f8a8`）: 先頭に `fn run(mut p: P) -> int: return p.probe(p)`（`probe` は `let self`）があり、別の関数に `f"{q.probe(r)}"`（`let q`）があるだけで、`run` の受け手に「不変の経路」の印が付き、`let self` の複製が省かれて 1 のはずが 11。f 文字列を `str(..)` にすると 1。番号のカウンタを親と共有する（`parse_fstring_expr`）。`gate/lang/strings/fstring_annotations.ar`・`node_ids_are_unique_including_f_strings` | — |
 | ~~50~~ | ✅ **済**（2026-11-25・#49 と同じ原因の別の入口）**REPL で、前のブロックの関数を後のブロックで初めて呼ぶと、後のブロックの式の注釈でコンパイルされた**（誤った結果・実測で #49 と同じ 11）。式の番号がブロックごとに 1 から振り直されていた。番号をブロックをまたいで続ける（`repl.rs`）。処理系が内部で読む Arrow のコード（前置き・`property`・デバッガの式・展開器の前置き）も、実行するプログラムの注釈表でコンパイルされうるので、どの表にも載らない範囲の番号にした（`Parser::use_detached_node_ids`）。`gate/repl/annotations_across_blocks.in` | — |
+| ~~51~~ | ✅ **済**（2026-11-26・speed_plan.md の D-8 のテストで見つけた）**関数の本体の直下に書いた組の分解（`let a, mut b = t`）が `VmForceError` になった**（`cannot compile function .. to bytecode`。ブロックの中・最上位は動く）。VM の採番の前段（`vm/compiler/entry.rs`）が `LetTuple` を見ると丸ごと諦めていた。リゾルバと同順・同数で採番する。入れ子の `fn` が可変に捕捉する名前への分解（セル）も同じ理由で止まっていたので、`TupleDecl` がセルの番号を持つようにした。`gate/lang/variables/let_tuple_in_function.ar` | — |
 
 ## 参考: 決定どおりで、起票しない CPython との差
 

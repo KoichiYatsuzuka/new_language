@@ -998,7 +998,7 @@ pub(super) fn exec_op(
         Op::LetTuple(i) => {
             // #27-c: `let a, b = t`。本体は `#[inline(never)]`（`exec_op` を太らせない）。
             let v = buf.pop().unwrap();
-            let_tuple(interp, chunk, buf, base, *i, v)?;
+            let_tuple(interp, chunk, buf, base, cells, *i, v)?;
         }
         Op::FreezeVar(ni, si) => {
             // #27-c: `freeze x`。意味論はツリーウォークと同じ 1 実装。

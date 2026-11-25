@@ -375,6 +375,7 @@ pub(super) fn let_tuple(
     chunk: &Chunk,
     buf: &mut [Value],
     base: usize,
+    cells: &[Rc<RefCell<Value>>],
     idx: u32,
     v: Value,
 ) -> Result<(), String> {
@@ -387,6 +388,8 @@ pub(super) fn let_tuple(
     for (i, val) in interp.let_tuple_values(&decl.targets, v)? {
         if let Some(slot) = decl.slots[i] {
             buf[base + slot as usize] = val;
+        } else if let Some(cell) = decl.cells[i] {
+            *cells[cell as usize].borrow_mut() = val;
         }
     }
     Ok(())

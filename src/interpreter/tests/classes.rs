@@ -736,6 +736,53 @@ fn builtin_value_methods_are_dispatched() {
     }
 }
 
+/// `str` のメソッドの静的な戻り値の型（`TypeChecker::str_method_return`・speed_plan.md の U-2）は、表の全部の名前にあり、
+/// 実行時の値の型と合う（当たらないときに `None` を返す `match` / `search` は `Option[str]`）。
+#[test]
+fn str_methods_have_result_types() {
+    use crate::type_check::InferredType as T;
+    let mut interp = Interpreter::new();
+    let s = |t: &str| Value::str(t);
+    let list = |items: Vec<Value>| Value::List(std::rc::Rc::new(std::cell::RefCell::new(items)));
+    fn fits(v: &Value, t: &T) -> bool {
+        match (v, t) {
+            (Value::Str(_), T::Str) | (Value::Int(_), T::Int) | (Value::Bool(_), T::Bool) | (Value::Bytes(_), T::Bytes) => true,
+            (Value::None, T::None) | (Value::Generator(_), T::IteratorOf(_)) => true,
+            (Value::List(items), T::ListOf(e)) => items.borrow().iter().all(|x| fits(x, e)),
+            (Value::Tuple(items), T::Tuple(ts)) => {
+                items.len() == ts.len() && items.all_values().iter().zip(ts).all(|(x, t)| fits(x, t))
+            }
+            (v, T::Union(ts)) => ts.iter().any(|t| fits(v, t)),
+            _ => false,
+        }
+    }
+    let (_, names) = crate::type_check::names::BUILTIN_VALUE_METHODS.iter().find(|(k, _)| *k == "str").expect("str");
+    for name in names.iter() {
+        let want = crate::type_check::TypeChecker::str_method_return(name).unwrap_or_else(|| panic!("str.{name} has no result type"));
+        let calls: Vec<Vec<Value>> = match *name {
+            "join" => vec![vec![list(vec![s("a"), s("b")])]],
+            "replace" => vec![vec![s("a"), s("b")]],
+            "sub" => vec![vec![s("[a-z]"), s("x")]],
+            "center" | "ljust" | "rjust" | "zfill" | "expandtabs" => vec![vec![Value::Int(9)]],
+            "match" | "search" | "findall" | "regex_split" => vec![vec![s("a")], vec![s("q+")], vec![s("(a)(b)")]],
+            "split" | "rsplit" => vec![vec![], vec![s("b")], vec![s("b"), Value::Int(1)], vec![Value::None, Value::Int(1)]],
+            "contains" | "count" | "endswith" | "find" | "index" | "partition" | "removeprefix" | "removesuffix" | "rfind"
+            | "rindex" | "rpartition" | "startswith" => vec![vec![s("a")]],
+            "ord" => vec![vec![]],
+            _ => vec![vec![]],
+        };
+        for args in calls {
+            let recv = if *name == "ord" { s("a") } else { s("aab ab") };
+            let evaled = args.iter().map(|v| (None, v.clone(), false)).collect();
+            let got = interp
+                .eval_method_call_evaled(recv, name, evaled)
+                .unwrap_or_else(|e| panic!("str.{name}({args:?}): {e}"));
+            assert!(fits(&got, &want), "str.{name}({args:?}) is {got:?}, declared {want}");
+        }
+    }
+    assert!(crate::type_check::TypeChecker::str_method_return("no_such_method").is_none());
+}
+
 /// メソッドの無い名前の `obj.f(x)` は属性を読んでその値を呼ぶ（python_builtins_plan.md のタスク 1-11）。
 /// 以前は `has no method 'f'` だった。
 #[test]

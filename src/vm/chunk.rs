@@ -148,6 +148,8 @@ pub struct TupleDecl {
     /// 入れ子の宣言は `collect_nested_decls` が slot を割り当てるので、この 2 つで
     /// 「最上位の宣言文」と「制御フロー内の宣言」を区別できる。
     pub slots: Vec<Option<u16>>,
+    /// 各ターゲットの格納先のセル（入れ子の `fn` に可変に捕捉された名前・`slots` と同じ長さ）。
+    pub cells: Vec<Option<u16>>,
 }
 
 /// キーワード/可変長引数つき呼び出し 1 件ぶんの情報（#27-c）。`Op::CallKw(idx)` が参照する。

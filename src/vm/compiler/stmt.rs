@@ -794,14 +794,19 @@ impl Compiler {
             .iter()
             .map(|t| name_of(t).and_then(|n| self.slots.get(&n).copied()))
             .collect();
-        let any_slot = slots.iter().any(|s| s.is_some());
+        // 入れ子の `fn` に可変に捕捉された名前は、slot からセルへ移っている（known_bugs.md #51）。
+        let cells: Vec<Option<u16>> = targets
+            .iter()
+            .map(|t| name_of(t).and_then(|n| self.cells.get(&n).copied()))
+            .collect();
+        let any_slot = slots.iter().chain(&cells).any(|s| s.is_some());
         if any_slot {
             // 一部だけ slot に載る形は想定外（`collect_nested_decls` は全ターゲットを
             // まとめて登録する）。取りこぼしを黙って混ぜないよう弾く。
             if targets
                 .iter()
-                .zip(&slots)
-                .any(|(t, s)| name_of(t).is_some() && s.is_none())
+                .zip(slots.iter().zip(&cells))
+                .any(|(t, (s, c))| name_of(t).is_some_and(|n| n != "_") && s.is_none() && c.is_none())
             {
                 bail("let-tuple-partial-slots", Some(stmt));
                 return None;
@@ -816,6 +821,7 @@ impl Compiler {
         self.chunk.tuple_decls.push(crate::vm::chunk::TupleDecl {
             targets: targets.to_vec(),
             slots: if any_slot { slots } else { Vec::new() },
+            cells: if any_slot { cells } else { Vec::new() },
         });
         self.emit(Op::LetTuple(i));
         Some(())

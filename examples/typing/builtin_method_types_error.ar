@@ -1,0 +1,16 @@
+# builtin_method_types_error.ar — str と list のメソッドの結果の型が合わない（speed_plan.md の U-2）
+# ⚠ 以前は結果に型が無く、どの行も型検査を通っていた。
+fn f(let s: str, mut xs: list[int], mut vs: list[Any]) -> int:
+    let a: int = s.split(",")            # ⛔ list[str]
+    let b: int = s.upper()               # ⛔ str
+    let c: str = s.find("a")             # ⛔ int
+    let d: str = s.startswith("a")       # ⛔ bool
+    let e: str = s.search("a")           # ⛔ 当たらなければ None
+    let g: str = s.partition("=")        # ⛔ tuple[str, str, str]
+    let h: str = xs.pop()                # ⛔ int
+    let i: int = xs.append(1)            # ⛔ None
+    let j = s.strip() + 1                # ⛔ str + int
+    let k = vs.pop() + 1                 # ⛔ Any の演算
+    for w in s.split():
+        let n: int = w                   # ⛔ 要素は str
+    return s.lower()                     # ⛔ str
