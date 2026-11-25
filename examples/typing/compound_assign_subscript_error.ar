@@ -1,0 +1,33 @@
+# compound_assign_subscript_error.ar — 添字・trait のフィールドへの複合代入も二段検査（D-8・known_bugs.md #56）が弾く
+#
+# 正常系は compound_assign_subscript.ar
+# 以前は検査が無く、`list[int]` の要素への `/= 2` が黙って `float` を入れ、`d["a"] += "x"` は実行時まで判らなかった。
+
+class Vec:
+    mut n: int
+
+    fn __add__(self, let other: Vec) -> str:
+        return "oops"
+
+trait Scored:
+    mut score: int
+
+class Player(Scored):
+    mut name: str
+
+fn bad() -> None:
+    mut xs: list[int] = [1, 2]
+    xs[0] /= 2                                   # ⛔ int / int は float
+    xs[1] += 1.5                                 # ⛔ float になる
+    mut d: dict[str, int] = {"a": 1}
+    d["a"] += "x"                                # ⛔ 足せない
+    mut vs: list[Vec] = [Vec(1)]
+    vs[0] += Vec(2)                              # ⛔ 結果が str
+    mut grid: list[list[int]] = [[1], [2]]
+    grid[0][0] /= 2                              # ⛔ 入れ子
+    mut anys: list[Any] = [1]
+    anys[0] += 1                                 # ⛔ Any の演算
+    mut p = Player(1, "a")
+    p::Scored.score /= 2                         # ⛔ trait のフィールド
+
+bad()
