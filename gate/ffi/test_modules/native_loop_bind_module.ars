@@ -55,3 +55,14 @@ fn text(s: str, mut b: Box) -> str:
 
 fn comp_in_loop(n: int) -> int:
     ...
+
+class Holder:
+    mut items: list[int]
+    mut box: Box
+    mut name: str
+    fn __init__(mut self, items: list[int], box: Box, name: str) -> None:
+        ...
+
+
+fn fields(mut h: Holder) -> list[str]:
+    ...

@@ -8,8 +8,8 @@
 # 変えたら、作り直した .arc で結果まで確かめる。
 #
 # 仕組み: git の管理下の gate/**/*.arc を、隣の .ar から `--compile` で作り直す（作れないものは FAIL）。走らせた後は、
-# 作り直しで変わったファイル（.arc / .ars）を git の内容に戻す（-Keep で残す）。作業ツリーに gate/ の未コミットの .arc / .ars が
-# あると戻せないので、先に止まる。
+# 作り直しで変わったファイル（.arc / .ars）を git の内容に戻す（-Keep で残す）。作業ツリーに gate/ の、`git add` して
+# いない .arc / .ars の変更があると戻せないので、先に止まる。
 param(
     [string]$Exe = '',
     [string]$Filter = '',
@@ -24,7 +24,7 @@ $Exe = (Resolve-Path $Exe).Path
 
 Push-Location $repo
 try {
-    $dirty = @(& git status --porcelain -- 'gate/**/*.arc' 'gate/**/*.ars' | Where-Object { $_ -notmatch '^\?\?' -and $_ -notmatch '^A ' })
+    $dirty = @(& git status --porcelain -- 'gate/**/*.arc' 'gate/**/*.ars' | Where-Object { $_ -notmatch '^(\?\?|.\s)' })
     if ($dirty.Count -gt 0) { throw "gate/ has uncommitted .arc / .ars (commit or restore them first):`n$($dirty -join "`n")" }
     $arcs = @(& git ls-files 'gate/**/*.arc' 'gate/*.arc' | Where-Object { $Filter -eq '' -or $_ -match $Filter })
     $fail = @()

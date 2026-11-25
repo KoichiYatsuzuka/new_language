@@ -372,20 +372,137 @@ impl<'a> GenCtx<'a> {
                 let h = self.match_handle(s);
                 let (pv, pt) = self.gen_expr(pat);
                 let ph = self.to_handle(&pv, pt);
-                let eq = self.call_cb(CB_BINOP, &["i32 7".to_string(), format!("i64 {h}"), format!("i64 {ph}")]);
-                let cond = self.to_cond(&eq, Ty::Handle);
+                let cond = self.emit_cond_binop(&BinOp::Eq, &h, &ph);
                 self.br_cond(&cond, body_blk, next_blk);
             }
             MatchPattern::IsType(type_name) => {
                 let h = self.match_handle(s);
-                let ptr = self.str_const(type_name.as_bytes());
-                let len = type_name.len() as i32;
-                let r = self.call_cb(CB_IS_TYPE, &[format!("i64 {h}"), ptr, format!("i32 {len}")]);
-                let cond = self.fresh_reg();
-                self.ec(&format!("{cond} = icmp eq i64 {r}, 1"));
+                let cond = self.emit_is_type(&h, type_name);
                 self.br_cond(&cond, body_blk, next_blk);
             }
         }
+    }
+
+    /// 演算 `expr`（`left op right`）の結果が必ず真偽値と言えるか（speed_plan.md 2-11）: 比較・`in` で、両辺が組み込みの値。`===` は常に。
+    /// ⚠ 型検査は `==` を常に `bool` と推論するが、クラスの `__eq__` が `bool` でない値を返せばその値になる（numpy の配列の `==`
+    ///   は配列）。値として使う所では今までの道にし、条件の中（[`Self::gen_cond`]）でだけ真偽に畳む。
+    pub(super) fn bool_result_is_sound(&self, expr: &Expr, op: &BinOp, left: &Expr, right: &Expr) -> bool {
+        use BinOp::*;
+        if self.typed_mode || self.blk_mode || !matches!(self.static_type(expr), Some(InferredType::Bool)) {
+            return false;
+        }
+        match op {
+            RefEq => true,
+            Eq | NotEq | Lt | LtEq | Gt | GtEq => self.plain_operand(left) && self.plain_operand(right),
+            // 右辺が組み込みのコンテナ・文字列（クラスの `__contains__` の戻り値は今までの道で受ける）
+            In | NotIn => {
+                self.builtin_receiver(right) || matches!(right, Expr::Str(_) | Expr::List(_) | Expr::Dict(_) | Expr::Tuple(_))
+            }
+            _ => false,
+        }
+    }
+
+    /// 値が組み込みの型と言える式か（[`Self::bool_result_is_sound`]）。
+    fn plain_operand(&self, e: &Expr) -> bool {
+        match e {
+            Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::None | Expr::Str(_) | Expr::List(_) | Expr::Dict(_) => true,
+            e => matches!(
+                self.static_type(e),
+                Some(
+                    InferredType::Int
+                        | InferredType::Float
+                        | InferredType::Bool
+                        | InferredType::Str
+                        | InferredType::Bytes
+                        | InferredType::None
+                        | InferredType::ListOf(_)
+                        | InferredType::DictOf(..)
+                        | InferredType::SetOf(_)
+                        | InferredType::Tuple(_)
+                )
+            ),
+        }
+    }
+
+    /// 条件（`if` / `while` / `elif` / `not` の中）として式を評価して `i1` を得る。比較・`in`・`===` は、真偽だけが要るので
+    /// 両辺の型によらず箱を作らない（クラスの `__eq__` が真偽値でない値を返しても、今までと同じ真偽の規則で判定する）。
+    pub(super) fn gen_cond(&mut self, e: &Expr) -> String {
+        use BinOp::*;
+        match e {
+            Expr::BinOp { op: op @ (Eq | NotEq | Lt | LtEq | Gt | GtEq | In | NotIn | RefEq), left, right, .. }
+                if !self.typed_mode && !self.blk_mode =>
+            {
+                let (l, lt) = self.gen_expr(left);
+                let (r, rt) = self.gen_expr(right);
+                if lt != Ty::Handle && rt != Ty::Handle {
+                    let (v, vt) = self.specialize_binop(op, &l, lt, &r, rt);
+                    return self.to_cond(&v, vt);
+                }
+                if let Some([(l, lt), (r, rt)]) = self.unbox_operands(op, &l, lt, &r, rt) {
+                    let (v, vt) = self.specialize_binop(op, &l, lt, &r, rt);
+                    return self.to_cond(&v, vt);
+                }
+                let lh = self.to_handle(&l, lt);
+                let rh = self.to_handle(&r, rt);
+                self.emit_cond_binop(op, &lh, &rh)
+            }
+            Expr::UnaryOp { op: crate::ast::UnaryOp::Not, operand } => {
+                let c = self.gen_cond(operand);
+                let r = self.fresh_reg();
+                self.ec(&format!("{r} = xor i1 {c}, true"));
+                r
+            }
+            e => {
+                let is_bool = matches!(self.static_type(e), Some(InferredType::Bool));
+                let (v, vt) = self.gen_expr(e);
+                if vt == Ty::Handle && is_bool && !self.typed_mode && !self.blk_mode {
+                    return self.emit_bool_handle_cond(&v);
+                }
+                self.to_cond(&v, vt)
+            }
+        }
+    }
+
+    /// 静的な型が `bool` のハンドルの真偽。`True` / `False` は決まったハンドル（1 / 2）なので、コールバックを呼ばずに見分ける。
+    /// ほかのハンドル（静的な型が外れている値）は今までどおり `CB_IS_TRUTHY`。
+    fn emit_bool_handle_cond(&mut self, h: &str) -> String {
+        let slot = format!("%_boolc{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{slot} = alloca i1, align 1"));
+        let (is_t, is_f, known) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{is_t} = icmp eq i64 {h}, 1"));
+        self.ec(&format!("{is_f} = icmp eq i64 {h}, 2"));
+        self.ec(&format!("{known} = or i1 {is_t}, {is_f}"));
+        self.ec(&format!("store i1 {is_t}, ptr {slot}"));
+        let (b_slow, b_done) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&known, &b_done, &b_slow);
+        self.start_block(&b_slow);
+        let c = self.to_cond(h, Ty::Handle);
+        self.ec(&format!("store i1 {c}, ptr {slot}"));
+        self.br(&b_done);
+        self.start_block(&b_done);
+        let r = self.fresh_reg();
+        self.ec(&format!("{r} = load i1, ptr {slot}"));
+        r
+    }
+
+    /// 比較・`in` などを評価して `i1` を得る（`CB_COND_BINOP`）。
+    pub(super) fn emit_cond_binop(&mut self, op: &BinOp, lh: &str, rh: &str) -> String {
+        let code = binop_code(op);
+        let r = self.call_cb(CB_COND_BINOP, &[format!("i32 {code}"), format!("i64 {lh}"), format!("i64 {rh}")]);
+        let c = self.fresh_reg();
+        self.ec(&format!("{c} = icmp ne i32 {r}, 0"));
+        c
+    }
+
+    /// `x is T` を評価して `i1` を得る（`CB_IS_TYPE_IC`）。
+    pub(super) fn emit_is_type(&mut self, h: &str, type_name: &str) -> String {
+        let cell = self.ic_cell();
+        let ptr = self.str_const(type_name.as_bytes());
+        let r = self.call_cb(CB_IS_TYPE_IC, &[cell, format!("i64 {h}"), ptr, format!("i32 {}", type_name.len())]);
+        let c = self.fresh_reg();
+        self.ec(&format!("{c} = icmp ne i32 {r}, 0"));
+        c
     }
 
     /// `min(a, b, ..)` / `max(a, b, ..)`（2 つ以上の位置引数・組み込みそのもの）で、全部が同じ型の数のとき（speed_plan.md 2-10）。

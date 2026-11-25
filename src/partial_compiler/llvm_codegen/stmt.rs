@@ -316,8 +316,7 @@ impl<'a> GenCtx<'a> {
                     } else {
                         merge.clone()
                     };
-                    let (cv, ct) = self.gen_expr(cond);
-                    let cc = self.to_cond(&cv, ct);
+                    let cc = self.gen_cond(cond);
                     self.br_cond(&cc, &then_blk, &next_blk);
                     self.start_block(&then_blk);
                     self.gen_stmts(body);
@@ -340,8 +339,7 @@ impl<'a> GenCtx<'a> {
                 let pre_pos = self.loop_pre_pos();
                 self.br(&cond_blk);
                 self.start_block(&cond_blk);
-                let (cv, ct) = self.gen_expr(cond);
-                let cc = self.to_cond(&cv, ct);
+                let cc = self.gen_cond(cond);
                 self.br_cond(&cc, &body_blk, &exit_blk);
                 self.start_block(&body_blk);
                 self.gen_loop_body(body, &cond_blk, &exit_blk, pre_pos, |_| {});

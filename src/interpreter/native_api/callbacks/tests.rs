@@ -286,6 +286,65 @@ fn expect_ret_unboxes_only_the_declared_type() {
     assert_eq!(take_error().as_deref(), Some("ValueError: raised inside the method"));
 }
 
+/// 真偽を 0 / 1 で返すコールバック（field 93・94・speed_plan.md 2-11）: 箱を作る演算（field 9）と同じ答えで、値を積まない。
+/// `x is T` はクラスごとの答えを箇所のセルに覚え、別のクラスの値が来たら判定し直す。
+#[test]
+fn truth_callbacks_answer_like_the_boxed_operations() {
+    use crate::interpreter::value::{alloc_class_id, ClassValue, InstanceData};
+    let mut interp = crate::interpreter::Interpreter::new();
+    with_state(|s| s.borrow_mut().interp_ptr = &mut interp);
+    let str_h = |t: &str| ar_make_str(t.as_ptr(), t.len() as i32);
+    let mut values = vec![TL_NONE, TL_TRUE, push_handle(Value::Int(3)), push_handle(Value::Int(1 << 40)), push_handle(Value::Float(f64::NAN))];
+    for t in ["", "a", "ab", "b", "é"] {
+        values.push(str_h(t));
+    }
+    let list = push_handle(Value::List(Rc::new(RefCell::new(vec![Value::str("a"), Value::Int(3)]))));
+    let arena_len = || with_state(|s| s.borrow().arena.len());
+
+    for op in [OP_EQ, OP_NE, OP_LT, OP_LE, OP_GT, OP_GE, OP_IN, OP_NOTIN, OP_REF_EQ] {
+        for &a in &values {
+            for &b in values.iter().chain([&list]) {
+                let before = arena_len();
+                let got = ar_cond_binop(op, a, b);
+                let err = take_error();
+                assert_eq!(arena_len(), before, "nothing is pushed");
+                let boxed = ar_binop(op, a, b);
+                let want_err = take_error();
+                assert_eq!(err, want_err, "op {op}, {a}, {b}");
+                if want_err.is_none() {
+                    assert_eq!(got, i32::from(boxed == TL_TRUE), "op {op}, {a}, {b}");
+                } else {
+                    assert_eq!(got, 0);
+                }
+            }
+        }
+    }
+    // 先に積まれた誤りは上書きしない
+    set_native_error("ValueError: earlier".to_string());
+    assert_eq!(ar_cond_binop(OP_EQ, values[5], values[5]), 0);
+    assert_eq!(take_error().as_deref(), Some("ValueError: earlier"));
+
+    // `x is T`
+    let (v, w) = (
+        Rc::new(ClassValue::synthetic("Vee", alloc_class_id())),
+        Rc::new(ClassValue::synthetic("Wye", alloc_class_id())),
+    );
+    let inst = |c: &Rc<ClassValue>| push_handle(Value::Instance(Rc::new(RefCell::new(InstanceData::new_empty(c.clone(), 0)))));
+    let (hv, hw) = (inst(&v), inst(&w));
+    let mut cell = 0u64;
+    let name = "Vee";
+    let mut is_vee = |h: i64| ar_is_type_ic(&mut cell, h, name.as_ptr(), name.len() as i32);
+    let before = arena_len();
+    assert_eq!([is_vee(hv), is_vee(hv), is_vee(hw), is_vee(hw), is_vee(hv), is_vee(TL_NONE), is_vee(values[6])], [1, 1, 0, 0, 1, 0, 0]);
+    assert_eq!(arena_len(), before, "nothing is pushed");
+    assert_ne!(cell, 0, "the answer for the class is remembered");
+    let mut int_cell = 0u64;
+    let mut is_int = |h: i64| ar_is_type_ic(&mut int_cell, h, b"int".as_ptr(), 3);
+    assert_eq!([is_int(values[2]), is_int(values[3]), is_int(TL_TRUE), is_int(hv)], [1, 1, 0, 0]);
+    assert!(take_error().is_none());
+    with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
+}
+
 /// 作りたての値の束縛（field 56 の `FRESH_BIT`）は、値がいちばん上の欄にあればその場で行う（speed_plan.md 2-1）: 同じ欄の
 /// ハンドルを返し、欄は増えない。共有していない値は写さない。いちばん上でなければ今までどおり新しい欄に積む。
 #[test]

@@ -1,0 +1,102 @@
+trait Shape:
+    fn area(self) -> float:
+        ...
+
+
+class Square(Shape):
+    mut w: float
+    fn area(self) -> float:
+        ...
+    fn __init__(mut self, w: float) -> None:
+        ...
+
+
+class Disc(Shape):
+    mut r: float
+    fn area(self) -> float:
+        ...
+    fn __init__(mut self, r: float) -> None:
+        ...
+
+
+class Odd:
+    mut n: int
+    fn __eq__(self, o: Odd) -> int:
+        ...
+    fn __init__(mut self, n: int) -> None:
+        ...
+
+
+class Named:
+    mut name: str
+    mut calls: int
+    fn __eq__(mut self, o: Named) -> bool:
+        ...
+    fn __init__(mut self, name: str, calls: int) -> None:
+        ...
+
+
+enum Color:
+    RED = 1
+    GREEN = 2
+
+
+fn str_ops(a: str, b: str) -> list[bool]:
+    ...
+
+fn str_branch(a: str, b: str) -> int:
+    ...
+
+fn bool_values(a: str, b: str) -> list[str]:
+    ...
+
+fn returns(a: str, b: str) -> bool:
+    ...
+
+fn in_containers(k: int, s: str) -> list[bool]:
+    ...
+
+fn in_set(k: int, st: set[int]) -> bool:
+    ...
+
+fn lists_equal(a: list[int], b: list[int]) -> list[bool]:
+    ...
+
+fn named_equal(mut a: Named, mut b: Named) -> list[str]:
+    ...
+
+fn odd_equal(a: Odd, b: Odd) -> list[str]:
+    ...
+
+fn same_object(mut a: Named, mut b: Named) -> list[bool]:
+    ...
+
+fn instances_equal(a: Square, b: Square) -> list[bool]:
+    ...
+
+fn nan_ops(a: float) -> list[bool]:
+    ...
+
+fn colors(c: Color) -> list[bool]:
+    ...
+
+fn kind(s: Shape) -> str:
+    ...
+
+fn kinds(ss: list[Shape]) -> list[str]:
+    ...
+
+fn any_kind(x: Any) -> str:
+    ...
+
+fn any_test(x: Any) -> list[bool]:
+    ...
+
+fn match_text(s: str) -> str:
+    ...
+
+fn match_any(x: Any) -> str:
+    ...
+
+fn count_matches(words: list[str], w: str) -> int:
+    ...

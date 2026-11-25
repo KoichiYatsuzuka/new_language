@@ -127,14 +127,13 @@ impl<'a> GenCtx<'a> {
                 }
             }
 
-            Expr::BinOp { op, left, right, .. } => self.gen_binop(op, left, right),
+            Expr::BinOp { op, left, right, .. } => self.gen_binop(expr, op, left, right),
 
             // `not` は必ず bool を返す（インタープリタも `!is_truthy`）ので、結果は `i1` のまま（4-3）。
             // `bool` / `int` / `float` は命令だけで、ほかは `CB_IS_TRUTHY`（`CB_UNOP` と同じ真偽の規則）で判定する。
             // ⚠ 以前は `CB_UNOP` を呼んで結果をハンドルで返し、`if not x:` はそれをまた `CB_IS_TRUTHY` で開けていた。
             Expr::UnaryOp { op: UnaryOp::Not, operand } => {
-                let (v, vt) = self.gen_expr(operand);
-                let c = self.to_cond(&v, vt);
+                let c = self.gen_cond(operand);
                 let r = self.fresh_reg();
                 self.ec(&format!("{r} = xor i1 {c}, true"));
                 (r, Ty::Bool)
@@ -222,20 +221,17 @@ impl<'a> GenCtx<'a> {
                 (r, Ty::Handle)
             }
 
+            // `x is T`: 真偽を箱で受けない（2-11）
             Expr::IsType { expr, negated, type_name, .. } => {
                 let (v, vt) = self.gen_expr(expr);
-                let h   = self.to_handle(&v, vt);
-                let ptr = self.str_const(type_name.as_bytes());
-                let len = type_name.len() as i32;
-                let r   = self.call_cb(CB_IS_TYPE, &[format!("i64 {h}"), ptr, format!("i32 {len}")]);
+                let h = self.to_handle(&v, vt);
+                let r = self.emit_is_type(&h, type_name);
                 if *negated {
-                    let cmp = self.fresh_reg();
-                    let nr  = self.fresh_reg();
-                    self.ec(&format!("{cmp} = icmp eq i64 {r}, 1")); // 1 = TL_TRUE
-                    self.ec(&format!("{nr}  = select i1 {cmp}, i64 2, i64 1")); // swap TRUE↔FALSE
-                    (nr, Ty::Handle)
+                    let nr = self.fresh_reg();
+                    self.ec(&format!("{nr} = xor i1 {r}, true"));
+                    (nr, Ty::Bool)
                 } else {
-                    (r, Ty::Handle)
+                    (r, Ty::Bool)
                 }
             }
 
@@ -356,8 +352,7 @@ impl<'a> GenCtx<'a> {
                 for (cond, body) in branches {
                     let then_blk = self.fresh_blk();
                     let next_blk = self.fresh_blk();
-                    let (cv, ct) = self.gen_expr(cond);
-                    let cc = self.to_cond(&cv, ct);
+                    let cc = self.gen_cond(cond);
                     self.br_cond(&cc, &then_blk, &next_blk);
                     self.start_block(&then_blk);
                     self.gen_stmts(body);
@@ -434,8 +429,7 @@ impl<'a> GenCtx<'a> {
                 let pre_pos = self.loop_pre_pos();
                 self.br(&cond_blk);
                 self.start_block(&cond_blk);
-                let (cv, ct) = self.gen_expr(cond);
-                let cc = self.to_cond(&cv, ct);
+                let cc = self.gen_cond(cond);
                 self.br_cond(&cc, &body_blk, &exit_blk);
                 self.start_block(&body_blk);
                 self.block_stack.push(BlockCtx {

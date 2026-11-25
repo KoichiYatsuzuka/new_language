@@ -3,7 +3,7 @@
 use super::*;
 
 impl<'a> GenCtx<'a> {
-    pub(in crate::partial_compiler::llvm_codegen) fn gen_binop(&mut self, op: &BinOp, left: &Expr, right: &Expr) -> (String, Ty) {
+    pub(in crate::partial_compiler::llvm_codegen) fn gen_binop(&mut self, expr: &Expr, op: &BinOp, left: &Expr, right: &Expr) -> (String, Ty) {
         // Short-circuit and/or
         match op {
             BinOp::And | BinOp::Or => {
@@ -19,6 +19,15 @@ impl<'a> GenCtx<'a> {
 
         let (l, lt) = self.gen_expr(left);
         let (r, rt) = self.gen_expr(right);
+        // 片方でもハンドルで、数の演算に落ちない比較・`in` は、真偽を箱で受けない（2-11）
+        if (lt == Ty::Handle || rt == Ty::Handle) && self.bool_result_is_sound(expr, op, left, right) {
+            if let Some([(l, lt), (r, rt)]) = self.unbox_operands(op, &l, lt, &r, rt) {
+                return self.specialize_binop(op, &l, lt, &r, rt);
+            }
+            let lh = self.to_handle(&l, lt);
+            let rh = self.to_handle(&r, rt);
+            return (self.emit_cond_binop(op, &lh, &rh), Ty::Bool);
+        }
         self.specialize_binop(op, &l, lt, &r, rt)
     }
 

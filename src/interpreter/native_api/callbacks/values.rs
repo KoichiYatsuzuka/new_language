@@ -232,6 +232,107 @@ pub(super) extern "C" fn ar_is_type(obj_h: i64, name_ptr: *const u8, name_len: i
     if result { TL_TRUE } else { TL_FALSE }
 }
 
+/// field 93（speed_plan.md 2-11）: 比較・`in`・`===` の結果を、箱（真偽値のハンドル）を作らずに 0 / 1 で返す。
+///
+/// 文字列どうしはその場で比べる（`apply_binop` と同じ規則）。ほかは [`ar_binop`] と同じ `apply_binop_dyn`（`__eq__` などを
+/// 呼ぶ）。結果が真偽値でなければ [`ar_is_truthy`] と同じ規則で判定する。⚠ 誤りは積んで 0（ほかのコールバックと同じ）。
+pub(super) extern "C" fn ar_cond_binop(op: i32, a: i64, b: i64) -> i32 {
+    let fast = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return Some(0);
+        }
+        let (Some(Value::Str(x)), Some(Value::Str(y))) = (st.arena.get(a as usize), st.arena.get(b as usize)) else {
+            return None;
+        };
+        let r = match op {
+            OP_EQ => x == y,
+            OP_NE => x != y,
+            OP_LT => x < y,
+            OP_LE => x <= y,
+            OP_GT => x > y,
+            OP_GE => x >= y,
+            OP_IN => y.contains(&**x),
+            OP_NOTIN => !y.contains(&**x),
+            _ => return None,
+        };
+        Some(i32::from(r))
+    });
+    match fast {
+        Some(r) => r,
+        None => cond_binop_slow(op, a, b),
+    }
+}
+
+#[inline(never)]
+fn cond_binop_slow(op: i32, a: i64, b: i64) -> i32 {
+    let (lhs, rhs, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.clone_value(a), st.clone_value(b), st.interp_ptr)
+    });
+    let Some(ast_op) = i32_to_binop(op) else {
+        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: invalid binop code {op}")));
+        return 0;
+    };
+    if interp_ptr.is_null() {
+        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for binop".to_string()));
+        return 0;
+    }
+    let interp = unsafe { &mut *interp_ptr };
+    let r = match interp.apply_binop_dyn(&ast_op, lhs, rhs) {
+        Ok(Value::Bool(b)) => Ok(b),
+        Ok(v) => interp.eval_truthy(&v),
+        Err(e) => Err(e),
+    };
+    r.map_or_else(
+        |e| {
+            with_state(|s| {
+                let mut st = s.borrow_mut();
+                if st.error.is_none() {
+                    st.error = Some(e);
+                }
+            });
+            0
+        },
+        i32::from,
+    )
+}
+
+/// field 94（speed_plan.md 2-11）: `x is T`。判定は [`ar_is_type`] と同じ `value_is_type`。
+///
+/// 値がクラスのインスタンスなら、クラスの番号ごとの答えを箇所のセルに覚える（答えはクラスと型の名前だけで決まる: 名前は
+/// このモジュールの大域のクラス・trait・protocol で、実行中に別のものへ束縛し直せない。[`ar_method_guard`] と同じ）。セルの
+/// 下位 1 bit が答え、上位がクラスの番号 + 1。⚠ インスタンスでない値は覚えない（組み込みの型は値の種類を見るだけ、CPython の
+/// 物は物ごとに違う）。
+pub(super) extern "C" fn ar_is_type_ic(cell: *mut u64, obj_h: i64, name_ptr: *const u8, name_len: i32) -> i32 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let class_id = with_state(|s| match s.borrow().arena.get(obj_h as usize) {
+        Some(Value::Instance(rc)) => rc.try_borrow().ok().map(|i| i.class.class_id),
+        _ => None,
+    });
+    let known = match class_id {
+        Some(id) if !cell.is_null() => {
+            // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じ並び。
+            let cell = unsafe { &*(cell as *const AtomicU64) };
+            let v = cell.load(Ordering::Relaxed);
+            let key = (id as u64 + 1) << 1;
+            if v & !1 == key {
+                return (v & 1) as i32;
+            }
+            Some((cell, key))
+        }
+        _ => None,
+    };
+    let answer = i32::from(ar_is_type(obj_h, name_ptr, name_len) == TL_TRUE);
+    if let Some((cell, key)) = known {
+        // 名前を正しく読めなかったとき（誤りが積まれる）は覚えない
+        if with_state(|s| s.borrow().error.is_none()) {
+            cell.store(key | answer as u64, Ordering::Relaxed);
+        }
+    }
+    answer
+}
+
 /// `char*` / `wchar_t*` の戻り値（4-3・D-9）。`len` バイトを `bytes` へコピーする（借用なので解放しない・D-7）。
 pub(super) extern "C" fn ar_make_bytes(ptr: *const u8, len: i64) -> i64 {
     if len < 0 || (ptr.is_null() && len > 0) {
