@@ -306,6 +306,7 @@ t = time.perf_counter()
 e = m_empty(N)
 base = time.perf_counter() - t
 print("RAW empty %r" % base)
+print("MICRO empty_loop %r" % (base * 1e9 / N))
 
 
 def run_loop(name, f, *a):

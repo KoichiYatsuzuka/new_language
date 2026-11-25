@@ -1,0 +1,104 @@
+# ops.ar — prices the operations of ops_core.ar (speed_plan.md 1-2). Same file in the interp and native modes; python/ops.py is
+# the CPython port. Output: MICRO <name> <ns per op> and CHECK <name> <result> (must agree across the modes).
+# Names ending in _loop are whole-loop costs per element; the others are differences from the empty `while` loop.
+# AR_BENCH_SCALE multiplies the repetitions, AR_BENCH_ONLY=<name> runs one operation, and AR_PROF_M (prof_stacks.ps1) repeats it.
+
+import[py] time
+from ops_core import o_empty
+from ops_core import o_int_arith, o_float_arith, o_branch, o_if_expr, o_for_range_loop, o_global_const, o_abs_min_max, o_sqrt
+from ops_core import o_int_to_float, o_float_to_int, o_call_kwarg, o_call_default, o_call_value, o_call_closure, o_make_closure_loop, o_call_trait
+from ops_core import o_operator_add, o_fib20_loop, o_generator_loop, o_list_get, o_list_set, o_list_aug, o_list_len, o_list_literal
+from ops_core import o_list_in16, o_list_slice, o_list_sort16, o_list_append_pop, o_list_comp_loop, o_list_iter_loop, o_tuple_unpack, o_enumerate_loop
+from ops_core import o_dict_get_int, o_dict_get_str, o_dict_set_int, o_dict_in, o_dict_items_loop, o_dict_count_loop, o_set_in, o_set_add
+from ops_core import o_str_index, o_str_slice, o_str_len, o_str_eq, o_str_in, o_str_split, o_str_join, o_str_upper
+from ops_core import o_str_replace, o_str_chain, o_fstring, o_str_accumulate_loop, o_str_to_int, o_float_to_str, o_str_iter_loop, o_is_type
+from ops_core import o_match_int, o_enum_eq, o_try_noraise, o_raise_catch
+
+let N = 200000 * int(getenv("AR_BENCH_SCALE", "1"))
+let ONLY = getenv("AR_BENCH_ONLY", "")
+let M = int(getenv("AR_PROF_M", "1"))
+
+let t0 = time.perf_counter()
+let e0 = o_empty(N)
+let t1 = time.perf_counter()
+let e1 = o_empty(N)
+let base = time.perf_counter() - t1
+print("MICRO empty_loop " + str(base * 1000000000.0 / float(N)))
+
+# `n` is N divided by `div` for the slow operations
+fn run(let name: str, let f: function[let int]->float, let div: int) -> None:
+    if ONLY != "" and ONLY != name:
+        return
+    let n = N // div
+    mut r = 0.0
+    let t = time.perf_counter()
+    mut m = 0
+    while m < M:
+        r = f(n)
+        m += 1
+    mut secs = (time.perf_counter() - t) / float(M)
+    if not name.endswith("_loop"):
+        secs -= base / float(div)
+    print("MICRO " + name + " " + str(secs * 1000000000.0 / float(n)))
+    print("CHECK " + name + " " + str(r))
+
+run("int_arith", o_int_arith, 1)
+run("float_arith", o_float_arith, 1)
+run("branch", o_branch, 1)
+run("if_expr", o_if_expr, 1)
+run("for_range_loop", o_for_range_loop, 1)
+run("global_const", o_global_const, 1)
+run("abs_min_max", o_abs_min_max, 1)
+run("sqrt", o_sqrt, 1)
+run("int_to_float", o_int_to_float, 1)
+run("float_to_int", o_float_to_int, 1)
+run("call_kwarg", o_call_kwarg, 1)
+run("call_default", o_call_default, 1)
+run("call_value", o_call_value, 1)
+run("call_closure", o_call_closure, 1)
+run("make_closure_loop", o_make_closure_loop, 1)
+run("call_trait", o_call_trait, 1)
+run("operator_add", o_operator_add, 4)
+run("fib20_loop", o_fib20_loop, 1)
+run("generator_loop", o_generator_loop, 1)
+run("list_get", o_list_get, 1)
+run("list_set", o_list_set, 1)
+run("list_aug", o_list_aug, 1)
+run("list_len", o_list_len, 1)
+run("list_literal", o_list_literal, 1)
+run("list_in16", o_list_in16, 1)
+run("list_slice", o_list_slice, 1)
+run("list_sort16", o_list_sort16, 10)
+run("list_append_pop", o_list_append_pop, 1)
+run("list_comp_loop", o_list_comp_loop, 1)
+run("list_iter_loop", o_list_iter_loop, 1)
+run("tuple_unpack", o_tuple_unpack, 1)
+run("enumerate_loop", o_enumerate_loop, 1)
+run("dict_get_int", o_dict_get_int, 1)
+run("dict_get_str", o_dict_get_str, 1)
+run("dict_set_int", o_dict_set_int, 1)
+run("dict_in", o_dict_in, 1)
+run("dict_items_loop", o_dict_items_loop, 1)
+run("dict_count_loop", o_dict_count_loop, 1)
+run("set_in", o_set_in, 1)
+run("set_add", o_set_add, 1)
+run("str_index", o_str_index, 1)
+run("str_slice", o_str_slice, 1)
+run("str_len", o_str_len, 1)
+run("str_eq", o_str_eq, 1)
+run("str_in", o_str_in, 1)
+run("str_split", o_str_split, 4)
+run("str_join", o_str_join, 4)
+run("str_upper", o_str_upper, 1)
+run("str_replace", o_str_replace, 4)
+run("str_chain", o_str_chain, 1)
+run("fstring", o_fstring, 4)
+run("str_accumulate_loop", o_str_accumulate_loop, 1)
+run("str_to_int", o_str_to_int, 1)
+run("float_to_str", o_float_to_str, 1)
+run("str_iter_loop", o_str_iter_loop, 1)
+run("is_type", o_is_type, 1)
+run("match_int", o_match_int, 1)
+run("enum_eq", o_enum_eq, 1)
+run("try_noraise", o_try_noraise, 1)
+run("raise_catch", o_raise_catch, 10)

@@ -140,7 +140,8 @@ python -m impl_python examples/basics/control_flow.ar
 | `copy_stats.ps1 [-Scripts ..] [-Csv <f>]` | **値の複製の入口ごとの回数と大きさ**（`let self`・`let` 仮引数・格納・合成した `__init__` の格納・束縛・`x.copy()`）: 9 カテゴリの例題と速度の調査のベンチで、入口に来た回数・作り直した値の数・誰とも共有していなかった回数・写さずに済ませた回数を出す。feature `copy_stats` つきの exe を `target/copystats` に作って `AR_COPY_STATS=1` で走らせる（`src/interpreter/copy_stats.rs`・`copy_alloc_speed_plan.md` 1-2）。複製を省くタスクの前後で取る |
 | `ab_bench.ps1 -A <a.exe> -B <b.exe>` | 2 バイナリを**交互実行**して経過時間を比較 |
 | `ab_bench_modes.ps1 -A <a> -B <b>` | 実行モード別（非コンパイル / native / C DLL）の A/B |
-| `speed_modes.ps1 [-B <b>] [-Micro] [-Modes ..]` | 速度の調査のベンチ（`examples/bench/speed_modes/`）を 3 モードで: 区間ごとの時間・1 操作の単価（ns）・`-B` で A/B（各 exe が自分で `.arc` を作る）。モード間の `CHECK` の一致も見る。`-Modes interp,native,python,cxx_val,cxx_heap` で CPython・C++ の移しと並べ、Python との比を出す。コンパイルの対象外の関数（丸ごと VM で動く）は `NOT COMPILED` に出る |
+| `speed_modes.ps1 [-B <b>] [-Micro] [-Modes ..]` | 速度の調査のベンチ（`examples/bench/speed_modes/`）を 3 モードで: 区間ごとの時間・1 操作の単価（ns）・`-B` で A/B（各 exe が自分で `.arc` を作る）。モード間の `CHECK` の一致も見る。`-Modes interp,native,python,cxx_val,cxx_heap` で CPython・C++ の移しと並べ、Python との比を出す。コンパイルの対象外の関数（丸ごと VM で動く）は `NOT COMPILED` に出る。`-Ops` は `micro` に無い操作 60 個 |
+| `speed_vs_python.ps1 [-Only ..] [-TableOnly]` | 区間・単価・操作・起動を VM / コンパイル済み / CPython で測り、**Python より遅い過程・コンパイルすると VM より遅い過程**を分類した表を作る（`speed_plan.md` の優先順位・約 6 分） |
 | `speed_milestones.ps1` | 計画書のマイルストーン（初期・途中経過・現在）の commit を worktree で作り、`speed_modes.ps1 -Exes` で**同じセッションで並べて**測る（区間・1 操作の単価・CSV） |
 | `native_slowdown.ps1 [-B <b>]` | コンパイルすると VM より遅くなる操作を分解して測る（`examples/bench/speed_modes/slowdown*.ar`・VM / コンパイル済み / 差）。`-B` で実験用の exe の列を足す（`implementation_plans/native_slowdown_analysis.md`） |
 | `py_boundary_bench.ps1 [-A <a>] [-B <b>]` | Python（`import[py]`）との境界の単価（ns/要素・ns/呼び出し）: `=> list[T]` / `=> py_list[T]` の写し・`py_list` の読み出し・関数の呼び出し・numpy の配列の `=> list[float]`（`scripts/py_boundary/bench.ar`）。`-B` で 2 つの exe を交互に走らせ差を出す（`pandas_import_plan.md` の 6.9） |

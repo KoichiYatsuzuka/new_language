@@ -18,6 +18,7 @@ let t0 = time.perf_counter()
 let e = m_empty(N)
 let base = time.perf_counter() - t0
 print("RAW empty " + str(base))
+print("MICRO empty_loop " + str(base * 1000000000.0 / float(N)))
 
 fn report(let name: str, let secs: float, let base: float, let n: int) -> None:
     print("RAW " + name + " " + str(secs))

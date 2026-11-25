@@ -56,6 +56,7 @@ int main() {
         (void)r;
     }
     printf("RAW empty %.9f\n", base);
+    printf("MICRO empty_loop %.4f\n", base * 1e9 / double(N));
     run("field_read", [&] { return pb16->mass; });
     run("nested_read", [&] { return AT(pb16->pos).x; });
     run("field_write", [&] { pb16->mass = 2.0; return 1.0; });

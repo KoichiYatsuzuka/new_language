@@ -1,0 +1,678 @@
+# ops_core.ar — operations micro_core.ar does not cover (speed_plan.md 1-2). Same file in the interp and native modes.
+# The python/ops.py kernels have the same names. One operation per iteration of the `while` loop of o_empty, so that the
+# unit cost is the difference; names ending in _loop have a loop of their own and are reported whole, per element.
+# ⚠ A function that the compiler does not accept runs in the VM even in the native mode (speed_modes.ps1 prints NOT COMPILED).
+
+class Vec2:
+    mut x: float
+    mut y: float
+
+    fn __add__(self, let o: Vec2) -> Vec2:
+        return Vec2(self.x + o.x, self.y + o.y)
+
+trait Shape:
+    fn area(let self) -> float:
+        ...
+
+class Square(Shape):
+    mut w: float
+
+    fn area(let self) -> float:
+        return self.w * self.w
+
+enum Color:
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+const LIMIT = 3.5
+
+fn o_leaf(let x: float) -> float:
+    return x
+
+fn o_leaf_default(let x: float, let y: float = 2.0) -> float:
+    return x + y
+
+fn o_fib(let n: int) -> int:
+    if n < 2:
+        return n
+    return o_fib(n - 1) + o_fib(n - 2)
+
+gen o_count(let n: int) -> int:
+    mut i = 0
+    while i < n:
+        yield i
+        i += 1
+
+# ── loops and arithmetic ───────────────────────────────────────────────────────
+
+fn o_empty(let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += 1.0
+        i += 1
+    return acc
+
+fn o_int_arith(let n: int) -> float:
+    mut acc = 0.0
+    mut k = 1
+    mut i = 0
+    while i < n:
+        k = (k * 3 + i) % 1000003
+        acc += 1.0
+        i += 1
+    return acc + float(k)
+
+fn o_float_arith(let n: int) -> float:
+    mut acc = 0.0
+    mut y = 1.0
+    mut i = 0
+    while i < n:
+        y = y * 0.5 + 1.25 / (y + 1.0)
+        acc += 1.0
+        i += 1
+    return acc + y
+
+fn o_branch(let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        if i % 3 == 0:
+            acc += 1.0
+        elif i % 3 == 1:
+            acc += 2.0
+        else:
+            acc += 3.0
+        i += 1
+    return acc
+
+fn o_if_expr(let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        let w = if i % 2 == 0 ->float:
+            block_return 1.0
+        else:
+            block_return 2.0
+        acc += w
+        i += 1
+    return acc
+
+fn o_for_range_loop(let n: int) -> float:
+    mut acc = 0.0
+    for i in range(n):
+        acc += 1.0
+    return acc
+
+fn o_global_const(let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += LIMIT
+        i += 1
+    return acc
+
+fn o_abs_min_max(let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += abs(0.0 - 1.5) + min(1.0, 2.0) + max(1.0, 2.0)
+        i += 1
+    return acc
+
+fn o_sqrt(let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += sqrt(2.0)
+        i += 1
+    return acc
+
+fn o_int_to_float(let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += float(i)
+        i += 1
+    return acc
+
+fn o_float_to_int(let n: int) -> float:
+    mut acc = 0.0
+    mut k = 0
+    mut i = 0
+    while i < n:
+        k += int(1.5)
+        acc += 1.0
+        i += 1
+    return acc + float(k)
+
+# ── calls ──────────────────────────────────────────────────────────────────────
+
+fn o_call_kwarg(let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += o_leaf(x=1.0)
+        i += 1
+    return acc
+
+fn o_call_default(let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += o_leaf_default(1.0)
+        i += 1
+    return acc
+
+fn o_call_value(let n: int) -> float:
+    mut acc = 0.0
+    let f: function[let float]->float = o_leaf
+    mut i = 0
+    while i < n:
+        acc += f(1.0)
+        i += 1
+    return acc
+
+fn o_call_closure(let n: int) -> float:
+    let k = 2.0
+    fn add(let x: float) -> float:
+        return x + k
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += add(1.0)
+        i += 1
+    return acc
+
+# 100 definitions per call: in 0.11.0 the cost of one definition grows with the number of iterations already done (quadratic)
+fn o_make_closure_loop(let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += o_make_closures(100)
+        i += 100
+    return acc
+
+fn o_make_closures(let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        let k = 2.0
+        fn add(let x: float) -> float:
+            return x + k
+        acc += add(1.0)
+        i += 1
+    return acc
+
+fn o_call_trait(let n: int) -> float:
+    mut s = Square(2.0)
+    return o_trait_loop(s, n)
+
+fn o_trait_loop(let s: Shape, let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += s.area()
+        i += 1
+    return acc
+
+fn o_operator_add(let n: int) -> float:
+    mut a = Vec2(1.0, 2.0)
+    mut b = Vec2(3.0, 4.0)
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        let c = a + b
+        acc += 1.0
+        i += 1
+    return acc
+
+fn o_fib20_loop(let n: int) -> float:
+    # one element = one call of o_fib (fib(20) makes 21,891 calls)
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += float(o_fib(20))
+        i += 21891
+    return acc
+
+fn o_generator_loop(let n: int) -> float:
+    mut acc = 0.0
+    for k in o_count(n):
+        acc += 1.0
+    return acc
+
+# ── list / tuple ───────────────────────────────────────────────────────────────
+
+fn o_list_get(let n: int) -> float:
+    mut xs: list[float] = [1.0, 2.0, 3.0, 4.0]
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += xs[2]
+        i += 1
+    return acc
+
+fn o_list_set(let n: int) -> float:
+    mut xs: list[float] = [1.0, 2.0, 3.0, 4.0]
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        xs[2] = 5.0
+        acc += 1.0
+        i += 1
+    return acc + xs[2]
+
+fn o_list_aug(let n: int) -> float:
+    mut xs: list[float] = [1.0, 2.0, 3.0, 4.0]
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        xs[2] += 1.0
+        acc += 1.0
+        i += 1
+    return acc + xs[2]
+
+fn o_list_len(let n: int) -> float:
+    mut xs: list[int] = [1, 2, 3]
+    mut k = 0
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        k += len(xs)
+        acc += 1.0
+        i += 1
+    return acc + float(k)
+
+fn o_list_literal(let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        let xs = [1, 2, 3]
+        acc += 1.0
+        i += 1
+    return acc
+
+fn o_list_in16(let n: int) -> float:
+    let xs: list[int] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        if 12 in xs:
+            acc += 1.0
+        i += 1
+    return acc
+
+fn o_list_slice(let n: int) -> float:
+    let xs: list[int] = [0, 1, 2, 3, 4, 5, 6, 7]
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        let ys = xs[2:6]
+        acc += 1.0
+        i += 1
+    return acc
+
+fn o_list_sort16(let n: int) -> float:
+    let xs: list[int] = [9, 3, 14, 1, 7, 12, 5, 0, 15, 8, 2, 11, 6, 13, 4, 10]
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        let ys = sorted(xs)
+        acc += 1.0
+        i += 1
+    return acc
+
+fn o_list_append_pop(let n: int) -> float:
+    mut xs: list[int] = [1, 2]
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        xs.append(i)
+        xs.pop()
+        acc += 1.0
+        i += 1
+    return acc
+
+fn o_list_comp_loop(let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        let ys = [j * 2 for j in range(100)]
+        acc += float(len(ys))
+        i += 100
+    return acc
+
+fn o_list_iter_loop(let n: int) -> float:
+    mut xs: list[float] = []
+    for j in range(1000):
+        xs.append(1.0)
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        for x in xs:
+            acc += x
+        i += 1000
+    return acc
+
+fn o_tuple_unpack(let n: int) -> float:
+    mut acc = 0.0
+    mut k = 0
+    mut i = 0
+    while i < n:
+        let p, let q = (i, 1)
+        k += q
+        acc += 1.0
+        i += 1
+    return acc + float(k)
+
+fn o_enumerate_loop(let n: int) -> float:
+    let xs: list[int] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        for j, x in enumerate(xs):
+            acc += 1.0
+        i += 10
+    return acc
+
+# ── dict / set ─────────────────────────────────────────────────────────────────
+
+fn o_dict_get_int(let n: int) -> float:
+    let d: dict[int, float] = {1: 1.0, 2: 2.0, 3: 3.0, 4: 4.0}
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += d[3]
+        i += 1
+    return acc
+
+fn o_dict_get_str(let n: int) -> float:
+    let d: dict[str, float] = {"alpha": 1.0, "beta": 2.0, "gamma": 3.0}
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += d["gamma"]
+        i += 1
+    return acc
+
+fn o_dict_set_int(let n: int) -> float:
+    mut d: dict[int, float] = {1: 1.0, 2: 2.0, 3: 3.0}
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        d[3] = 5.0
+        acc += 1.0
+        i += 1
+    return acc + d[3]
+
+fn o_dict_in(let n: int) -> float:
+    let d: dict[str, float] = {"alpha": 1.0, "beta": 2.0, "gamma": 3.0}
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        if "gamma" in d:
+            acc += 1.0
+        i += 1
+    return acc
+
+fn o_dict_items_loop(let n: int) -> float:
+    let d: dict[int, int] = {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9}
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        for k, v in d.items():
+            acc += 1.0
+        i += 10
+    return acc
+
+fn o_dict_count_loop(let n: int) -> float:
+    # counting words: read, add and write back
+    let words: list[str] = ["a", "b", "c", "a", "b", "a", "d", "e", "f", "a"]
+    mut d: dict[str, int] = {"z": 0}
+    mut i = 0
+    while i < n:
+        for w in words:
+            d[w] = d.get(w, 0) + 1
+        i += 10
+    return float(d["a"])
+
+fn o_set_in(let n: int) -> float:
+    let s: set[int] = {1, 2, 3, 4, 5}
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        if 4 in s:
+            acc += 1.0
+        i += 1
+    return acc
+
+fn o_set_add(let n: int) -> float:
+    mut s: set[int] = {1, 2, 3}
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        s.add(2)
+        acc += 1.0
+        i += 1
+    return acc
+
+# ── str ────────────────────────────────────────────────────────────────────────
+
+fn o_str_index(let n: int) -> float:
+    let s = "abcdef"
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        let c = s[2]
+        acc += 1.0
+        i += 1
+    return acc
+
+fn o_str_slice(let n: int) -> float:
+    let s = "abcdefgh"
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        let t = s[2:5]
+        acc += 1.0
+        i += 1
+    return acc
+
+fn o_str_len(let n: int) -> float:
+    let s = "abcdef"
+    mut k = 0
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        k += len(s)
+        acc += 1.0
+        i += 1
+    return acc + float(k)
+
+fn o_str_eq(let n: int) -> float:
+    let s = "abcdef"
+    let t = "abcdeg"
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        if s == t:
+            acc += 5.0
+        acc += 1.0
+        i += 1
+    return acc
+
+fn o_str_in(let n: int) -> float:
+    let s = "the quick brown fox"
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        if "brown" in s:
+            acc += 1.0
+        i += 1
+    return acc
+
+fn o_str_split(let n: int) -> float:
+    let s = "a-bc-def-g"
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        let parts = s.split("-")
+        acc += 1.0
+        i += 1
+    return acc
+
+fn o_str_join(let n: int) -> float:
+    let parts: list[str] = ["a", "bc", "def", "g"]
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        let s = "-".join(parts)
+        acc += 1.0
+        i += 1
+    return acc
+
+fn o_str_upper(let n: int) -> float:
+    let s = "abcdef"
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        let t = s.upper()
+        acc += 1.0
+        i += 1
+    return acc
+
+fn o_str_replace(let n: int) -> float:
+    let s = "a-b-c"
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        let t = s.replace("-", "+")
+        acc += 1.0
+        i += 1
+    return acc
+
+fn o_str_chain(let n: int) -> float:
+    # the shape of k4's label(): name + "#" + str(hits)
+    let name = "body-7"
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        let s = name + "#" + str(i)
+        acc += 1.0
+        i += 1
+    return acc
+
+fn o_fstring(let n: int) -> float:
+    let name = "body-7"
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        let s = f"{name}#{i}"
+        acc += 1.0
+        i += 1
+    return acc
+
+fn o_str_accumulate_loop(let n: int) -> float:
+    mut total = 0
+    mut i = 0
+    while i < n:
+        mut s = ""
+        mut j = 0
+        while j < 100:
+            s += "x"
+            j += 1
+        total += len(s)
+        i += 100
+    return float(total)
+
+fn o_str_to_int(let n: int) -> float:
+    mut k = 0
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        k += int("123")
+        acc += 1.0
+        i += 1
+    return acc + float(k)
+
+fn o_float_to_str(let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        let s = str(1.25)
+        acc += 1.0
+        i += 1
+    return acc
+
+fn o_str_iter_loop(let n: int) -> float:
+    let s = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuv"
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        for c in s:
+            acc += 1.0
+        i += 100
+    return acc
+
+# ── types / exceptions ─────────────────────────────────────────────────────────
+
+fn o_is_type(let n: int) -> float:
+    mut v = Square(2.0)
+    return o_is_type_loop_of(v, n)
+
+fn o_is_type_loop_of(let v: Shape, let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        if v is Square:
+            acc += 1.0
+        i += 1
+    return acc
+
+fn o_match_int(let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        match i % 3:
+            case 0:
+                acc += 1.0
+            case 1:
+                acc += 2.0
+            case _:
+                acc += 3.0
+        i += 1
+    return acc
+
+fn o_enum_eq(let n: int) -> float:
+    let c = Color.GREEN
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        if c == Color.GREEN:
+            acc += 1.0
+        i += 1
+    return acc
+
+fn o_try_noraise(let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        try:
+            acc += 1.0
+        except ValueError:
+            acc += 2.0
+        i += 1
+    return acc
+
+fn o_raise_catch(let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        try:
+            raise ValueError("x")
+        except ValueError:
+            acc += 1.0
+        i += 1
+    return acc

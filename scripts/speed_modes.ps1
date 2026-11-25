@@ -5,6 +5,7 @@
 #   ./scripts/speed_modes.ps1 -Exe <a.exe> -B <b.exe>          # 2 つの exe をモードごとに A/B
 #   ./scripts/speed_modes.ps1 -Modes native -Only k2           # モード・区間を絞る
 #   ./scripts/speed_modes.ps1 -Micro                           # 1 操作の単価（ns）を測る（micro.ar / micro_ffi_bench.ar）
+#   ./scripts/speed_modes.ps1 -Ops -Modes interp,native,python  # micro に無い操作（dict・文字列・例外など）の単価（ops.ar・speed_plan.md 1-2）
 #   ./scripts/speed_modes.ps1 -Exes p0=<a.exe>,p1=<b.exe>,...  # 3 つ以上の exe を交互に測り、中央値を横に並べる
 #                                                              # （マイルストーンの比較・最後の列は最初の exe との比）
 #   ./scripts/speed_modes.ps1 -Modes interp,native,python,cxx_val,cxx_heap   # Python・C++ の移しと並べ、Python との比まで出す
@@ -42,6 +43,7 @@ param(
     [int]$Scale = 5,
     [string]$Only = '',
     [switch]$Micro,
+    [switch]$Ops,
     [int]$TimeoutSec = 600,
     [string]$Csv = '',
     [string]$WorkDir = ''
@@ -212,15 +214,14 @@ function Invoke-Run([string]$exe, [string]$dir, [string]$script, [bool]$isRef) {
         elseif ($line -match '^CHECK\s+(\S+)\s+(\S+)$') { $c[$Matches[1]] = $Matches[2] }
     }
     # C++ の移しはクロックが上がるまで 0.2 s 空回しするので、プロセス全体の時間は出さない
-    if (-not $Micro -and -not $exe.EndsWith("$kind.exe")) { $m['process_wall'] = $sw.Elapsed.TotalSeconds }
+    if (-not $perOp -and -not $exe.EndsWith("$kind.exe")) { $m['process_wall'] = $sw.Elapsed.TotalSeconds }
     $m['peak_mb'] = $peak / 1MB
     return [pscustomobject]@{ Metrics = $m; Checks = $c }
 }
 
 function Script-For([string]$mode) {
-    if (-not $Micro) { return 'bench.ar' }
-    if ($mode -eq 'cpp') { return 'micro_ffi_bench.ar' }
-    return 'micro.ar'
+    if ($Micro -and $mode -eq 'cpp') { return 'micro_ffi_bench.ar' }
+    return "$kind.ar"
 }
 
 function Median($xs) {
@@ -233,6 +234,8 @@ function Median($xs) {
 New-Item -ItemType Directory -Force $WorkDir | Out-Null
 $kind = 'bench'; $coreModule = 'sim_core'
 if ($Micro) { $kind = 'micro'; $coreModule = 'micro_core' }
+if ($Ops) { $kind = 'ops'; $coreModule = 'ops_core' }
+$perOp = $Micro -or $Ops
 $notCompiled = @{}
 $refCmd = [ordered]@{}
 $runModes = @()
@@ -244,6 +247,7 @@ foreach ($mode in $Modes) {
         $refCmd[$mode] = $r
         continue
     }
+    if ($mode -eq 'cpp' -and $Ops) { throw '-Ops has no cpp mode' }
     if ($mode -eq 'cpp') {
         $why = Build-Kernels
         if ($why -ne '') { Write-Host "SKIPPED cpp: $why" -ForegroundColor Yellow; continue }
@@ -280,7 +284,7 @@ for ($r = 0; $r -le $Reps; $r++) {
 # ── 表 ─────────────────────────────────────────────────────────────────────────────
 $rows = @()
 $unit = 's'
-if ($Micro) { $unit = 'ns' }
+if ($perOp) { $unit = 'ns' }
 $labels = @($runExes.Keys)
 foreach ($mode in $runModes) {
     if ($labels.Count -gt 2) {
@@ -416,4 +420,5 @@ foreach ($g in $groups.Keys) {
 Write-Host ''
 if ($bad -eq 0) { Write-Host "CHECK: all runs agree ($($checks.Keys.Count) mode/exe pair(s))" -ForegroundColor Green }
 if ($Csv -ne '') { $rows | Export-Csv -NoTypeInformation -Encoding UTF8 -Path $Csv; Write-Host "csv: $Csv" }
+if ($Csv -ne '') { @($notCompiled.Values | ForEach-Object { $_ } | Select-Object -Unique) | Set-Content -Path "$Csv.notcompiled.txt" -Encoding utf8 }
 Write-Host 'SPEED-MODES-DONE'
