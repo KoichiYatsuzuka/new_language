@@ -1,0 +1,284 @@
+# call_args.ar — 名前つき引数・既定値・関数の値の呼び出し（speed_plan.md 2-12）。コンパイル済みコードは gate/ffi/native_call_args.ar が
+# 同じ値を確かめる。
+from ...lib.check import check_eq
+
+const SCALE = 3
+mut base: int = 100
+mut trace: list[str] = []
+
+fn note(let k: str) -> int:
+    trace.append(k)
+    return len(trace)
+
+fn add(let a: int, let b: int = 2, let c: int = -1) -> int:
+    return a * 100 + b * 10 + c
+
+fn mix(let x: float, let n: int = SCALE, let s: str = "d", let flag: bool = True, let v: Any = None) -> str:
+    return str(x) + s + str(n) + str(flag) + str(v)
+
+# 呼び出しのたびに評価する既定値（そろえない）
+fn lazy(let a: int, let b: int = base, let xs: list[int] = [1]) -> int:
+    return a + b + len(xs)
+
+fn called_default(let a: int, let b: int = note("default")) -> int:
+    return a * 10 + b
+
+# 多重定義・可変長・テンプレート
+fn over(let a: int, let b: int = 5) -> str:
+    return "int" + str(a + b)
+
+fn over(let a: str, let b: int = 6) -> str:
+    return "str" + a + str(b)
+
+fn many(let ...: int) -> int:
+    mut t = 0
+    for x in local::args:
+        t = t * 10 + x
+    return t
+
+fn keyword_orders() -> list[int]:
+    let k = 4
+    return [add(1, 2, 3), add(a=1, b=2, c=3), add(c=3, a=1, b=2), add(1, c=k), add(1, b=k), add(c=9, a=k), add(k)]
+
+fn mixed() -> list[str]:
+    return [mix(1.5), mix(1.5, s="q"), mix(x=0.5, v="w"), mix(2.0, 7, flag=False), mix(v=1, x=-2.5)]
+
+fn lazy_defaults() -> list[int]:
+    return [lazy(1), lazy(1, 2), lazy(1, 2, [1, 2])]
+
+fn note_default() -> list[int]:
+    return [called_default(1), called_default(1, 7)]
+
+fn overloads() -> list[str]:
+    return [over(1), over("a"), over(1, 2)]
+
+fn variadic() -> int:
+    return many(... = 1, 2, 3)
+
+# 引数の評価の順は書いた順（宣言の順と違う並びは今までの道）
+fn order_of_args() -> int:
+    return add(note("x"), b=note("y"), c=note("z"))
+
+fn order_swapped() -> int:
+    return add(c=note("c"), a=note("a"), b=note("b"))
+
+class Counter:
+    mut n: int
+
+    fn bump(mut self, let by: int = 1, let times: int = 2) -> int:
+        self.n += by * times
+        return self.n
+
+    fn peek(let self, let k: int = SCALE) -> int:
+        return self.n * k
+
+    fn both(mut self) -> list[int]:
+        return [self.bump(), self.bump(5), self.bump(1, 1)]
+
+trait Shape:
+    fn area(let self, let k: float = 1.0) -> float:
+        ...
+
+class Sq(Shape):
+    mut w: float
+
+    fn area(let self, let k: float = 2.0) -> float:
+        return self.w * k
+
+class Ci(Shape):
+    mut r: float
+
+    fn area(let self, let k: float = 10.0) -> float:
+        return self.r + k
+
+# 受け手が配列の要素・ローカル（実行時に確かめる受け手）
+fn held_counters(let cs: list[Counter]) -> list[int]:
+    mut out: list[int] = []
+    for c in cs:
+        out.append(c.peek())
+        out.append(c.peek(3))
+    mut k = Counter(50)
+    out.append(k.bump())
+    k.bump()
+    k.bump(2)
+    out.append(k.n)
+    return out
+
+fn areas(let ss: list[Shape]) -> list[float]:
+    mut out: list[float] = []
+    for s in ss:
+        out.append(s.area())
+        out.append(s.area(1.0))
+    return out
+
+fn counter_methods(mut c: Counter) -> list[int]:
+    return [c.bump(), c.bump(3), c.bump(1, 1)]
+
+# ── 関数の値 ──
+fn half(let x: float) -> float:
+    return x / 2.0
+
+fn inc(let n: int) -> int:
+    return n + 1
+
+fn weighted(let x: float, let n: int) -> float:
+    return x * float(n)
+
+fn divide(let a: int, let b: int) -> int:
+    return a // b
+
+fn positive(let x: float) -> float:
+    if x < 0.0:
+        raise ValueError("negative")
+    return x
+
+fn describe(let n: int) -> str:
+    return "n" + str(n)
+
+fn apply_float(let f: function[let float]->float, let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += f(float(i))
+        i += 1
+    return acc
+
+fn apply_int(let f: function[let int]->int, let xs: list[int]) -> list[int]:
+    mut out: list[int] = []
+    for x in xs:
+        out.append(f(x) + f(x * 2))
+    return out
+
+fn apply_mixed(let f: function[let float, let int]->float, let xs: list[float]) -> float:
+    mut t = 0.0
+    for x in xs:
+        t += f(x, 3)
+    return t
+
+fn apply_text(let f: function[let int]->str, let n: int) -> str:
+    return f(n) + f(n + 1)
+
+fn apply_any(let f: function, let n: int) -> Any:
+    return f(n)
+
+fn any_values() -> list[Any]:
+    return [apply_any(add, 4), apply_any(inc, 4), apply_any(describe, 4), apply_any(lazy, 1)]
+
+fn local_values() -> list[float]:
+    let f = half
+    mut g: function[let float]->float = half
+    let a = g(3.0)
+    g = positive
+    return [f(5.0), a, g(7.0)]
+
+fn safe_divide(let f: function[let int, let int]->int, let a: int, let b: int) -> int:
+    let r = f(a, b)
+    trace.append("after")
+    return r
+
+class Cell:
+    mut v: float
+    mut k: int
+
+# 例外の後ろの数の計算・フィールドへの代入は走らない
+fn put(mut c: Cell, let f: function[let float]->float, let x: float) -> None:
+    c.v = f(x)
+    c.k += 1
+
+# ジェネレータの既定値
+gen counted(let n: int, let b: int = note("gen")) -> int:
+    mut i = 0
+    while i < n:
+        yield i + b
+        i += 1
+
+fn guard(let f: function[let float]->float, let xs: list[float]) -> float:
+    mut t = 0.0
+    for x in xs:
+        t += f(x)
+        trace.append("step")
+    return t
+
+fn fails(let f: function[]->Any) -> str:
+    try:
+        f()
+    except ZeroDivisionError as e:
+        return "ZeroDivisionError: " + str(e)
+    except ValueError as e:
+        return "ValueError: " + str(e)
+    return "no error"
+
+check_eq(keyword_orders(), [123, 123, 123, 124, 139, 429, 419], "keywords and defaults")
+check_eq(mixed(), ["1.5d3TrueNone", "1.5q3TrueNone", "0.5d3Truew", "2.0d7FalseNone", "-2.5d3True1"], "defaults of other types")
+check_eq(lazy_defaults(), [102, 4, 5], "defaults evaluated at each call")
+base = 200
+check_eq(lazy_defaults(), [202, 4, 5], "a global in a default")
+check_eq([note_default(), trace], [[11, 17], ["default"]], "a call in a default")
+check_eq(overloads(), ["int6", "stra6", "int3"], "overloads")
+check_eq(variadic(), 123, "variadic")
+check_eq([order_of_args(), "".join(trace)], [234, "defaultxyz"], "order of arguments")
+check_eq([order_swapped(), "".join(trace)], [675, "defaultxyzcab"], "order of swapped keywords")
+mut c = Counter(0)
+check_eq([c.both(), counter_methods(c)], [[2, 12, 13], [15, 21, 22]], "methods")
+check_eq(held_counters([Counter(1), Counter(10)]), [3, 3, 30, 30, 52, 58], "receivers checked at run time")
+check_eq(areas([Sq(3.0), Ci(1.0)]), [6.0, 3.0, 11.0, 2.0], "defaults of the implementing class")
+
+check_eq(apply_float(half, 4), 3.0, "float -> float")
+check_eq(apply_int(inc, [1, 2]), [5, 8], "int -> int")
+check_eq(apply_mixed(weighted, [1.0, 0.5]), 4.5, "two parameters")
+check_eq(apply_text(describe, 1), "n1n2", "other types")
+check_eq(any_values(), [419, 5, "n4", 202], "values of functions with defaults")
+check_eq(local_values(), [2.5, 1.5, 7.0], "local function values")
+# 呼ぶ側の関数・クロージャ・組み込み・メソッド
+fn triple(let x: float) -> float:
+    return x * 3.0
+fn make(let k: float) -> function[let float]->float:
+    fn scaled(let x: float) -> float:
+        return x * k
+    return scaled
+check_eq([apply_float(triple, 3), apply_float(make(10.0), 3)], [9.0, 30.0], "functions of the importer and closures")
+class Adder:
+    mut by: int
+    fn plus(let self, let n: int) -> int:
+        return n + self.by
+let ad = Adder(7)
+check_eq(apply_int(ad.plus, [1]), [8 + 9], "a bound method")
+# 例外: 後ろの文は走らない
+trace = []
+fn zero() -> Any:
+    return safe_divide(divide, 1, 0)
+fn neg() -> Any:
+    return guard(positive, [1.0, -1.0, 2.0])
+check_eq([fails(zero), fails(neg)], ["ZeroDivisionError: integer division by zero", "ValueError: negative"], "exceptions of function values")
+check_eq(trace, ["step"], "nothing runs after the exception")
+mut cell = Cell(0.5, 1)
+put(cell, positive, 2.5)
+fn put_neg() -> Any:
+    put(cell, positive, -1.0)
+    return None
+check_eq([fails(put_neg), cell.v, cell.k], ["ValueError: negative", 2.5, 2], "no store after the exception")
+# 既定値は省いた引数の分だけ評価する（known_bugs.md #52）: 取り込み側からの呼び出し・名前つき・ジェネレータ・メソッド
+trace = []
+check_eq([called_default(1, 7), called_default(b=7, a=2), called_default(a=3, b=4)], [17, 27, 34], "given arguments")
+check_eq([[x for x in counted(2, 5)], [x for x in counted(b=1, n=1)], trace], [[5, 6], [1], []], "given arguments of generators")
+check_eq([called_default(1), called_default(a=2), [x for x in counted(1)], trace], [11, 22, [3], ["default", "default", "gen"]],
+         "omitted arguments")
+class Noted:
+    mut a: int
+    fn __init__(mut self, let a: int, let b: int = note("init")) -> None:
+        self.a = a + b
+    fn get(let self, let k: int = note("get")) -> int:
+        return self.a * k
+let noted = Noted(1, 2)
+check_eq([noted.get(2), noted.get(k=3), len(trace)], [6, 9, 3], "given arguments of methods")
+check_eq([noted.get(), Noted(a=1).a, trace[3:]], [12, 6, ["get", "init"]], "omitted arguments of methods")
+# 呼ぶ側の関数の例外（番地で呼べない値）
+trace = []
+fn picky(let x: float) -> float:
+    if x < 0.0:
+        raise ValueError("picky")
+    return x
+fn neg_outer() -> Any:
+    return guard(picky, [1.0, -1.0, 2.0])
+check_eq([fails(neg_outer), trace], ["ValueError: picky", ["step"]], "exceptions of other functions")
+check_eq([safe_divide(divide, 7, 2), guard(positive, [1.0, 2.0])], [3, 3.0], "no exception")

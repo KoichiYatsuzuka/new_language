@@ -567,8 +567,8 @@ impl Interpreter {
     /// copy/cast の各パスを飛ばし、引数を直接バッファへ束縛する。コピー意味論は `bind_args` ＋ copy ループ
     /// と同一（self 非 mut → deep_copy、let パラメータ + mut 引数 → copy_value）。
     ///
-    /// 対応条件（いずれか外れれば `Ok(None)` で一般経路へ）: 可変長なし・デフォルトなし・キーワード引数なし・
-    /// 実引数数が仮引数数（self 除く）と完全一致・キャスト不要（let パラメータの型注釈と Instance 引数の
+    /// 対応条件（いずれか外れれば `Ok(None)` で一般経路へ）: 可変長なし・キーワード引数なし（既定値・キーワードは
+    /// [`Self::positional_evaled`] がそろえる）・実引数数が仮引数数（self 除く）と完全一致・キャスト不要（let パラメータの型注釈と Instance 引数の
     /// クラス名が一致 or 非 Instance）。
     fn try_fast_bind(
         &mut self,
@@ -583,7 +583,7 @@ impl Interpreter {
         let bind_params = if has_self { &params[1..] } else { &params[..] };
 
         // 単純シグネチャの判定。
-        if params.iter().any(|p| p.variadic || p.default.is_some()) {
+        if params.iter().any(|p| p.variadic) {
             return Ok(None);
         }
         if evaled.len() != bind_params.len() {
@@ -784,12 +784,11 @@ impl Interpreter {
     ) -> Result<Vec<Value>, String> {
         // 位置引数だけで個数が合い、既定値も可変長も無い（大半の呼び出し）: `try_fast_bind` と同じ条件・同じ束縛を、
         // `bind_args` の名前の複製なしで作る（6-3 の A/B で、一般の束縛が呼び出しの費用を 1.7 倍にしたため）。
-        // ⚠ 既定値があれば一般の経路へ回す（インタープリタは引数が揃っていても既定値を評価する）。
         let has_self = self_val.is_some() && params.first().is_some_and(|p| p.name == "self");
         let rest = if has_self { &params[1..] } else { params };
         if evaled.len() == rest.len()
             && evaled.iter().all(|(k, _, _)| k.is_none())
-            && !params.iter().any(|p| p.variadic || p.default.is_some())
+            && !params.iter().any(|p| p.variadic)
         {
             // 読むだけの関数へは `mut` の値を複製せずに渡す（`try_fast_bind` と同じ・4-4）
             let wants_copy = (has_self && !params[0].mutable && recv_mut)
@@ -815,30 +814,10 @@ impl Interpreter {
             }
             return Ok(out);
         }
-        let defaults: Vec<Option<Value>> = if params.iter().any(|p| p.default.is_some()) {
-            let prev = self.switch_globals(globals);
-            let mut v = Vec::with_capacity(params.len());
-            let mut failed = None;
-            for p in params {
-                match &p.default {
-                    Some(expr) => match self.eval(expr) {
-                        Ok(x) => v.push(Some(x)),
-                        Err(e) => {
-                            failed = Some(e);
-                            break;
-                        }
-                    },
-                    None => v.push(None),
-                }
-            }
-            self.switch_globals(prev);
-            if let Some(e) = failed {
-                return Err(e);
-            }
-            v
-        } else {
-            Vec::new()
-        };
+        let prev = self.switch_globals(globals);
+        let defaults = self.missing_defaults(params, evaled, self_val.is_some());
+        self.switch_globals(prev);
+        let defaults = defaults?;
         let bindings = Self::bind_args(params, evaled, self_val, recv_mut, &defaults)?;
         let mut out = Vec::with_capacity(bindings.len());
         for (name, val, param_mutable, arg_is_mutable) in bindings {
@@ -936,6 +915,100 @@ impl Interpreter {
                 fn_val.name
             ));
         }
+        // キーワード引数・省いた引数を、宣言の順の位置引数にそろえる（2-12。そろえられない形は一般経路が誤りを出す）
+        let positional = self.positional_evaled(&fn_val.params, evaled, self_val.is_some())?;
+        let out = self.exec_fn_bound(fn_val, positional.as_deref().unwrap_or(evaled), self_val, recv_mut, fn_name, call_span, owner, chunk_opt);
+        if let Some(v) = positional {
+            self.recycle_evaled(v);
+        }
+        out
+    }
+
+    /// キーワード引数・省いた引数（既定値）のある呼び出しの引数を、宣言の順の位置引数の並びにする（2-12）。そろえる必要が無い・
+    /// そろえられない（可変長・引数の過不足・知らない名前・重複）なら `None`。
+    ///
+    /// 既定値は**省いた引数の分だけ**、仮引数の順に評価する（今の大域＝関数を定義したモジュールの大域で）。
+    /// ⚠ 以前は、引数を渡していても既定値の式を毎回評価していた（known_bugs.md #52。副作用のある既定値が余計に走り、コンパイル済み
+    ///   コードの直接呼び出しと食い違った）。
+    fn positional_evaled(
+        &mut self,
+        params: &[crate::ast::Param],
+        evaled: &[(Option<String>, Value, bool)],
+        has_self_val: bool,
+    ) -> Result<Option<Vec<(Option<String>, Value, bool)>>, String> {
+        let has_self = has_self_val && params.first().is_some_and(|p| p.name == "self");
+        let rest = if has_self { &params[1..] } else { params };
+        let all_positional = evaled.iter().all(|(k, _, _)| k.is_none());
+        if (all_positional && evaled.len() == rest.len()) || evaled.len() > rest.len() || rest.iter().any(|p| p.variadic) {
+            return Ok(None);
+        }
+        // 仮引数の番号 → 引数の番号
+        let mut given: Vec<Option<usize>> = vec![None; rest.len()];
+        for (i, (key, _, _)) in evaled.iter().enumerate() {
+            let at = match key {
+                None => i,
+                Some(name) => match rest.iter().position(|p| p.name == *name) {
+                    Some(at) => at,
+                    None => return Ok(None),
+                },
+            };
+            if given[at].replace(i).is_some() {
+                return Ok(None);
+            }
+        }
+        if rest.iter().zip(&given).any(|(p, g)| g.is_none() && p.default.is_none()) {
+            return Ok(None);
+        }
+        let mut out = self.take_evaled_buf();
+        for (p, g) in rest.iter().zip(given) {
+            out.push(match (g, &p.default) {
+                (Some(i), _) => (None, evaled[i].1.clone(), evaled[i].2),
+                // 既定値は保守的に mutable 扱い（`bind_args` と同じ）
+                (None, Some(e)) => (None, self.eval(e)?, true),
+                (None, None) => unreachable!("checked above"),
+            });
+        }
+        Ok(Some(out))
+    }
+
+    /// 省いた引数の既定値を評価する（`bind_args` に渡す並び）。渡した引数の分は評価せずに置き場だけ（使われない・個数の誤りの文言を
+    /// 変えないため `Some`）。
+    fn missing_defaults(
+        &mut self,
+        params: &[crate::ast::Param],
+        evaled: &[(Option<String>, Value, bool)],
+        has_self_val: bool,
+    ) -> Result<Vec<Option<Value>>, String> {
+        if !params.iter().any(|p| p.default.is_some()) {
+            return Ok(Vec::new());
+        }
+        let skip = usize::from(has_self_val && params.first().is_some_and(|p| p.name == "self"));
+        let n_positional = evaled.iter().filter(|(k, _, _)| k.is_none()).count();
+        let mut out = Vec::with_capacity(params.len());
+        for (i, p) in params.iter().enumerate() {
+            let is_given = || i < skip + n_positional || evaled.iter().any(|(k, _, _)| k.as_deref() == Some(p.name.as_str()));
+            out.push(match &p.default {
+                Some(_) if is_given() => Some(Value::None),
+                Some(expr) => Some(self.eval(expr)?),
+                None => None,
+            });
+        }
+        Ok(out)
+    }
+
+    /// [`Self::exec_fn_evaled_inner`] の、引数をそろえた後の束縛と実行。
+    #[allow(clippy::too_many_arguments)]
+    fn exec_fn_bound(
+        &mut self,
+        fn_val: Rc<FnValue>,
+        evaled: &[(Option<String>, Value, bool)],
+        self_val: Option<Value>,
+        recv_mut: bool,
+        fn_name: &str,
+        call_span: Option<Span>,
+        owner: Option<Rc<crate::interpreter::ClassValue>>,
+        chunk_opt: Option<Rc<crate::vm::Chunk>>,
+    ) -> Result<Value, String> {
         // ── 高速バインド（タスク #4）: 単純シグネチャ + キャスト不要なら bind_args を介さず直接実行 ──
         if let Some(chunk) = &chunk_opt {
             if let Some((buf, base)) = self.try_fast_bind(&fn_val, chunk, evaled, &self_val, recv_mut)? {
@@ -943,20 +1016,8 @@ impl Interpreter {
             }
         }
 
-        // デフォルト値を事前評価する（self パラメータは常に None）。
-        // デフォルトを持つ仮引数が1つもなければ Vec 確保を省く（bind_args は空 defaults を許容する）。
-        let evaluated_defaults: Vec<Option<Value>> = if fn_val.params.iter().any(|p| p.default.is_some()) {
-            let mut v = Vec::with_capacity(fn_val.params.len());
-            for p in &fn_val.params {
-                v.push(match &p.default {
-                    Some(expr) => Some(self.eval(expr)?),
-                    None => None,
-                });
-            }
-            v
-        } else {
-            Vec::new()
-        };
+        // 省いた引数の既定値を評価する（self パラメータは常に None）。
+        let evaluated_defaults = self.missing_defaults(&fn_val.params, evaled, self_val.is_some())?;
 
         let mut bindings = Self::bind_args(
             &fn_val.params,
@@ -1158,18 +1219,7 @@ impl Interpreter {
         self_val: Option<Value>,
         recv_mut: bool,
     ) -> Result<Value, String> {
-        let evaluated_defaults: Vec<Option<Value>> = if gen_fn.params.iter().any(|p| p.default.is_some()) {
-            let mut v = Vec::with_capacity(gen_fn.params.len());
-            for p in &gen_fn.params {
-                v.push(match &p.default {
-                    Some(expr) => Some(self.eval(expr)?),
-                    None => None,
-                });
-            }
-            v
-        } else {
-            Vec::new()
-        };
+        let evaluated_defaults = self.missing_defaults(&gen_fn.params, &evaled, self_val.is_some())?;
         let mut bindings = Self::bind_args(
             &gen_fn.params,
             &evaled,

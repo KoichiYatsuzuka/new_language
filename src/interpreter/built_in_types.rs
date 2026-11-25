@@ -196,6 +196,7 @@ pub(super) fn make_primitive_wrapper_class(name: &str, prim_type: &str) -> Rc<Cl
         span: crate::token::Span::unknown(),
     }];
     let init_fn = Rc::new(FnValue {
+        native: Default::default(),
         globals: crate::interpreter::value::GLOBALS_OF_CALLER,
         owner_class: None,
         name: "__init__".to_string(),

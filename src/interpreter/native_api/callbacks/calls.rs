@@ -143,6 +143,16 @@ pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32
     });
     if has_err { return TL_NONE; }
 
+    // コンパイル済みモジュールの関数の値（モジュールの大域から読んだもの）は、その入口を呼ぶ（2-12）。
+    // ⚠ 以前は本体を VM で走らせていた（1 回 約 190 ns）。個数が合わない呼び出し（既定値）は今までどおり宣言どおりに束縛する。
+    let fn_val = match &fn_val {
+        Value::Function(f) => match f.native.get() {
+            Some(r) if n_args as usize == r.n_params => Value::NativeFunction(r.clone()),
+            _ => fn_val,
+        },
+        _ => fn_val,
+    };
+
     // ── 統一 typed ABI 最速パス（ネイティブ→C DLL） ─────────────────────────
     // 本体は下の `try_typed_fast_call`（#83 で切り出した）。`None` ＝ この経路に載らない
     // ので、そのままハンドル経路へ落ちる。
@@ -256,6 +266,55 @@ pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32
             TL_NONE
         }
     }
+}
+
+/// field 104（speed_plan.md 2-12）: 関数の値の typed 変種の番地。形が違う・コンパイル済みでない・誤りが積まれているなら 0。
+pub(super) extern "C" fn ar_fn_typed_ptr(fn_h: i64, shape: i64) -> usize {
+    use crate::interpreter::value::AbiTy;
+    with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return 0;
+        }
+        let r = match st.arena.get(fn_h as usize) {
+            Some(Value::Function(f)) => match f.native.get() {
+                Some(r) => r,
+                None => return 0,
+            },
+            // `.arc` の関数だけ（C / C++ の関数は例外の伝え方が違う）
+            Some(Value::NativeFunction(r)) if r.globals.is_some() => r,
+            _ => return 0,
+        };
+        let Some(sig) = &r.typed_sig else { return 0 };
+        let code = |t: &AbiTy| match t {
+            AbiTy::I64 => 1,
+            AbiTy::F64 => 2,
+            _ => 3,
+        };
+        let mut rest = shape;
+        for t in std::iter::once(&sig.ret).chain(&sig.params) {
+            if rest & 3 != code(t) {
+                return 0;
+            }
+            rest >>= 2;
+        }
+        if rest != 0 {
+            return 0;
+        }
+        r.typed_fn_ptr.load(std::sync::atomic::Ordering::Relaxed)
+    })
+}
+
+/// field 105（speed_plan.md 2-12）: typed 変種の例外を積む（既に誤りがあれば上書きしない）。
+pub(super) extern "C" fn ar_typed_error(err: *const ErrSlot) {
+    // SAFETY: 生成コードのスタックの `ErrSlot`（文字列は DLL の定数）。
+    let msg = unsafe { &*err }.to_error_string();
+    with_state(|s| {
+        let mut st = s.borrow_mut();
+        if st.error.is_none() {
+            st.error = Some(msg);
+        }
+    });
 }
 
 /// field 32（以前に生成された `.arc` と中継コードが使う）。値渡しの複製はしない（引数の可変性が分からない）。

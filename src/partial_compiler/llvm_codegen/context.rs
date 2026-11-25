@@ -38,6 +38,8 @@ impl<'a> GenCtx<'a> {
             handle_store_log: Vec::new(),
             top_names:       HashSet::new(),
             top_vars:        HashSet::new(),
+            plain_fns:       HashMap::new(),
+            plain_methods:   HashMap::new(),
             block_stack:     Vec::new(),
             class_fields,
             class_fields_ord,

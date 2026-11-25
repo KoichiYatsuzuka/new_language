@@ -51,7 +51,7 @@ impl FnGroup {
     /// `j` 番目のメンバーの、組つきの関数の値。
     pub fn member_value(self: &Rc<Self>, j: usize) -> Value {
         match &self.members[j] {
-            GroupMember::Fn(f) => Value::Function(Rc::new(FnValue { group: Some(self.clone()), ..(**f).clone() })),
+            GroupMember::Fn(f) => Value::Function(Rc::new(FnValue { native: Default::default(), group: Some(self.clone()), ..(**f).clone() })),
             GroupMember::Gen(g) => {
                 Value::GeneratorFn(Rc::new(GeneratorFnValue { group: Some(self.clone()), ..(**g).clone() }))
             }
@@ -267,6 +267,10 @@ pub struct FnValue {
     /// **続けて定義した入れ子の関数の組**（[`FnGroup`]・name_scope_plan.md の 3-3）。組でなければ `None`。
     /// 組の相手の名前（`CapturedVar::Sibling`）は呼び出すときにここから引く。
     pub group: Option<Rc<FnGroup>>,
+    /// コンパイル済みモジュールの最上位の関数なら、その入口（speed_plan.md 2-12）。モジュールを読み込んだ後に付ける
+    /// （`exec_module`）。コンパイル済みコードが関数の値を呼ぶとき（`ar_call_fn` / `ar_fn_typed_ptr`）に、本体を VM で走らせずに
+    /// 使う。⚠ スレッドへ送る `deep_clone` では付けない（今までどおり VM で走る・結果は同じ）。
+    pub native: std::cell::OnceCell<std::sync::Arc<crate::interpreter::NativeFnRef>>,
 }
 
 /// 束縛メソッドの中身（`obj.method` を値として読んだもの・python_builtins_plan.md のタスク 1-8 / 1-10）。
@@ -336,6 +340,7 @@ impl FnValue {
             BoundTarget::Builtin(n) => (n.clone(), Vec::new(), None, GLOBALS_OF_CALLER),
         };
         Rc::new(FnValue {
+            native: Default::default(),
             name,
             params,
             body: Rc::from(Vec::<Stmt>::new()),
@@ -687,6 +692,7 @@ impl ClassValue {
                     .iter()
                     .map(|rc| {
                         Rc::new(FnValue {
+                            native: Default::default(),
                             globals: rc.globals,
                             // クラスのメソッドは `owner_class` を持たない（`self` か呼び出したクラスが文脈）。
                             owner_class: None,

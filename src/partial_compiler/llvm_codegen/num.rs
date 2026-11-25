@@ -586,7 +586,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 式が（評価せずに）数と分かるなら型区分: リテラル・`const`・数の置き場のローカル・数の大域・数と言える出どころ。
-    fn num_expr_ty(&self, e: &Expr) -> Option<Ty> {
+    pub(super) fn num_expr_ty(&self, e: &Expr) -> Option<Ty> {
         match e {
             Expr::Int(_) => Some(Ty::Int),
             Expr::Float(_) => Some(Ty::Float),

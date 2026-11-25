@@ -164,6 +164,8 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     list_push: ar_list_push,
     list_push_num: ar_list_push_num,
     str_concat: ar_str_concat,
+    fn_typed_ptr: ar_fn_typed_ptr,
+    typed_error: ar_typed_error,
 };
 
 #[cfg(test)]

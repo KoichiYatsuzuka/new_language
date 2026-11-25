@@ -6,7 +6,7 @@ use super::*;
 pub(in crate::partial_compiler::llvm_codegen) struct Receiver {
     pub(in crate::partial_compiler::llvm_codegen) class: String,
     /// 型検査の注釈で決めた（実行時に class_id を確かめてから直接呼ぶ・3-2・D-2）
-    pub(super) guarded: bool,
+    pub(in crate::partial_compiler::llvm_codegen) guarded: bool,
 }
 
 /// 型検査が型を記録する式の node-id（受け手の注釈を引くため・3-1）。0 は未採番（合成 AST）。

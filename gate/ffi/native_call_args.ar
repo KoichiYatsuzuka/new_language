@@ -1,0 +1,88 @@
+# native_call_args.ar — コンパイル済みコードの名前つき引数・既定値・関数の値の呼び出しが VM と同じ（speed_plan.md 2-12）
+# VM 側は gate/lang/functions/call_args.ar が同じ値を確かめる。
+import test_modules.native_call_args_module as m
+from ..lib.check import check_eq
+
+fn fails(let f: function[]->Any) -> str:
+    try:
+        f()
+    except ZeroDivisionError as e:
+        return "ZeroDivisionError: " + str(e)
+    except ValueError as e:
+        return "ValueError: " + str(e)
+    return "no error"
+
+check_eq(m.keyword_orders(), [123, 123, 123, 124, 139, 429, 419], "keywords and defaults")
+check_eq(m.mixed(), ["1.5d3TrueNone", "1.5q3TrueNone", "0.5d3Truew", "2.0d7FalseNone", "-2.5d3True1"], "defaults of other types")
+check_eq(m.lazy_defaults(), [102, 4, 5], "defaults evaluated at each call")
+m.base = 200
+check_eq(m.lazy_defaults(), [202, 4, 5], "a global in a default")
+check_eq([m.note_default(), m.trace], [[11, 17], ["default"]], "a call in a default")
+check_eq(m.overloads(), ["int6", "stra6", "int3"], "overloads")
+check_eq(m.variadic(), 123, "variadic")
+check_eq([m.order_of_args(), "".join(m.trace)], [234, "defaultxyz"], "order of arguments")
+check_eq([m.order_swapped(), "".join(m.trace)], [675, "defaultxyzcab"], "order of swapped keywords")
+mut c = m.Counter(0)
+check_eq([c.both(), m.counter_methods(c)], [[2, 12, 13], [15, 21, 22]], "methods")
+check_eq(m.held_counters([m.Counter(1), m.Counter(10)]), [3, 3, 30, 30, 52, 58], "receivers checked at run time")
+check_eq(m.areas([m.Sq(3.0), m.Ci(1.0)]), [6.0, 3.0, 11.0, 2.0], "defaults of the implementing class")
+
+check_eq(m.apply_float(m.half, 4), 3.0, "float -> float")
+check_eq(m.apply_int(m.inc, [1, 2]), [5, 8], "int -> int")
+check_eq(m.apply_mixed(m.weighted, [1.0, 0.5]), 4.5, "two parameters")
+check_eq(m.apply_text(m.describe, 1), "n1n2", "other types")
+check_eq(m.any_values(), [419, 5, "n4", 202], "values of functions with defaults")
+check_eq(m.local_values(), [2.5, 1.5, 7.0], "local function values")
+# 呼ぶ側の関数・クロージャ・組み込み・メソッド
+fn triple(let x: float) -> float:
+    return x * 3.0
+fn make(let k: float) -> function[let float]->float:
+    fn scaled(let x: float) -> float:
+        return x * k
+    return scaled
+check_eq([m.apply_float(triple, 3), m.apply_float(make(10.0), 3)], [9.0, 30.0], "functions of the importer and closures")
+class Adder:
+    mut by: int
+    fn plus(let self, let n: int) -> int:
+        return n + self.by
+let ad = Adder(7)
+check_eq(m.apply_int(ad.plus, [1]), [8 + 9], "a bound method")
+# 例外: 後ろの文は走らない
+m.trace = []
+fn zero() -> Any:
+    return m.safe_divide(m.divide, 1, 0)
+fn neg() -> Any:
+    return m.guard(m.positive, [1.0, -1.0, 2.0])
+check_eq([fails(zero), fails(neg)], ["ZeroDivisionError: integer division by zero", "ValueError: negative"], "exceptions of function values")
+check_eq(m.trace, ["step"], "nothing runs after the exception")
+mut cell = m.Cell(0.5, 1)
+m.put(cell, m.positive, 2.5)
+fn put_neg() -> Any:
+    m.put(cell, m.positive, -1.0)
+    return None
+check_eq([fails(put_neg), cell.v, cell.k], ["ValueError: negative", 2.5, 2], "no store after the exception")
+# 既定値は省いた引数の分だけ評価する（known_bugs.md #52）: 取り込み側からの呼び出し・名前つき・ジェネレータ・メソッド
+m.trace = []
+check_eq([m.called_default(1, 7), m.called_default(b=7, a=2), m.called_default(a=3, b=4)], [17, 27, 34], "given arguments")
+check_eq([[x for x in m.counted(2, 5)], [x for x in m.counted(b=1, n=1)], m.trace], [[5, 6], [1], []], "given arguments of generators")
+check_eq([m.called_default(1), m.called_default(a=2), [x for x in m.counted(1)], m.trace], [11, 22, [3], ["default", "default", "gen"]],
+         "omitted arguments")
+class Noted:
+    mut a: int
+    fn __init__(mut self, let a: int, let b: int = m.note("init")) -> None:
+        self.a = a + b
+    fn get(let self, let k: int = m.note("get")) -> int:
+        return self.a * k
+let noted = Noted(1, 2)
+check_eq([noted.get(2), noted.get(k=3), len(m.trace)], [6, 9, 3], "given arguments of methods")
+check_eq([noted.get(), Noted(a=1).a, m.trace[3:]], [12, 6, ["get", "init"]], "omitted arguments of methods")
+# 呼ぶ側の関数の例外（番地で呼べない値）
+m.trace = []
+fn picky(let x: float) -> float:
+    if x < 0.0:
+        raise ValueError("picky")
+    return x
+fn neg_outer() -> Any:
+    return m.guard(picky, [1.0, -1.0, 2.0])
+check_eq([fails(neg_outer), m.trace], ["ValueError: picky", ["step"]], "exceptions of other functions")
+check_eq([m.safe_divide(m.divide, 7, 2), m.guard(m.positive, [1.0, 2.0])], [3, 3.0], "no exception")

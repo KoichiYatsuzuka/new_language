@@ -1364,3 +1364,67 @@ fn name_callbacks_reject_invalid_utf8() {
     assert_eq!(ar_get_global(bad.as_ptr(), bad.len() as i32), TL_NONE);
     assert!(take_error().is_some_and(|e| e.contains("global name") && e.contains("not valid UTF-8")));
 }
+
+/// field 104・105（speed_plan.md 2-12）: 関数の値の typed 変種の番地は、`.arc` の関数で形が合うときだけ返す。関数の値に付いた入口
+/// （`FnValue::native`）からも返す。typed 変種の例外は誤りとして積む（先の誤りを上書きしない）。
+#[test]
+fn typed_variant_of_a_function_value() {
+    use crate::interpreter::value::{AbiTy, FnValue, NativeFnRef, TypedSig};
+    use std::sync::atomic::AtomicUsize;
+    let native = |params: Vec<AbiTy>, ret: AbiTy, globals: Option<u32>, ptr: usize| {
+        std::sync::Arc::new(NativeFnRef {
+            lib_path: std::path::PathBuf::new(),
+            fn_name: "f".into(),
+            n_params: params.len(),
+            min_params: params.len(),
+            param_defaults: Vec::new(),
+            param_mutabilities: vec![false; params.len()],
+            ptr_params: Vec::new(),
+            cached_fn_ptr: AtomicUsize::new(0),
+            typed_fn_ptr: AtomicUsize::new(ptr),
+            typed_sig: (ptr != 0).then_some(TypedSig { params, ret }),
+            unavailable: None,
+            globals,
+        })
+    };
+    // 形: 下位から 2 ビットずつ、戻り値・仮引数の順（1 = int・2 = float）
+    let (if_f, ii_i) = (2 | 1 << 2 | 2 << 4, 1 | 1 << 2 | 1 << 4);
+    let value = |r| push_handle(Value::NativeFunction(r));
+    let h = value(native(vec![AbiTy::I64, AbiTy::F64], AbiTy::F64, Some(0), 0x1234));
+    assert_eq!(ar_fn_typed_ptr(h, if_f), 0x1234);
+    for other in [ii_i, 2 | 1 << 2, if_f | 1 << 6, 2 | 2 << 2 | 1 << 4, 1 | 1 << 2 | 2 << 4, 0] {
+        assert_eq!(ar_fn_typed_ptr(h, other), 0, "{other:b}");
+    }
+    // typed 変種が無い・C / C++ の関数・関数でない値・無いハンドル
+    assert_eq!(ar_fn_typed_ptr(value(native(vec![AbiTy::I64, AbiTy::F64], AbiTy::F64, Some(0), 0)), if_f), 0);
+    assert_eq!(ar_fn_typed_ptr(value(native(vec![AbiTy::I64, AbiTy::F64], AbiTy::F64, None, 0x1234)), if_f), 0);
+    assert_eq!(ar_fn_typed_ptr(push_handle(Value::Int(1)), if_f), 0);
+    assert_eq!(ar_fn_typed_ptr(i64::MAX, if_f), 0);
+    // 関数の値（入口が付いているときだけ）
+    let plain = Rc::new(FnValue {
+        native: Default::default(),
+        name: "f".into(),
+        params: Vec::new(),
+        body: Rc::from(Vec::new()),
+        captured_env: Default::default(),
+        return_type: None,
+        vm_chunk: None,
+        globals: 0,
+        bound: None,
+        qualname: None,
+        owner_class: None,
+        group: None,
+    });
+    let h = push_handle(Value::Function(plain.clone()));
+    assert_eq!(ar_fn_typed_ptr(h, ii_i), 0);
+    let _ = plain.native.set(native(vec![AbiTy::I64, AbiTy::I64], AbiTy::I64, Some(0), 0x40));
+    assert_eq!(ar_fn_typed_ptr(h, ii_i), 0x40);
+
+    let (kind, msg) = ("ValueError", "negative");
+    let err = ErrSlot { type_ptr: kind.as_ptr(), type_len: kind.len() as u64, msg_ptr: msg.as_ptr(), msg_len: msg.len() as u64 };
+    ar_typed_error(&err);
+    assert_eq!(ar_fn_typed_ptr(h, ii_i), 0, "a pending error");
+    let again = ErrSlot { msg_len: 3, ..err };
+    ar_typed_error(&again);
+    assert_eq!(take_error().as_deref(), Some("ValueError: negative"), "the first error stays");
+}

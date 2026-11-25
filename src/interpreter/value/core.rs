@@ -406,6 +406,7 @@ impl Value {
                 })))
             }
             Value::Function(rc) => Value::Function(Rc::new(FnValue {
+                native: Default::default(),
                 globals: rc.globals,
                 owner_class: rc.owner_class.as_ref().map(|c| Rc::new(c.deep_clone())),
                 name: rc.name.clone(),
@@ -448,6 +449,7 @@ impl Value {
                 fns.iter()
                     .map(|rc| {
                         Rc::new(FnValue {
+                            native: Default::default(),
                             globals: rc.globals,
                             owner_class: rc.owner_class.as_ref().map(|c| Rc::new(c.deep_clone())),
                             name: rc.name.clone(),

@@ -995,6 +995,14 @@ pub struct ArCallbacks {
     /// (先頭のハンドルか -1, 部分の並び [`ArTextPart`], 個数) → つないだ文字列のハンドル。先頭があれば `先頭 + (部分の連結)`
     /// （`s += ..`・先頭が `str` でなければ演算子のメソッドなど、今までの演算）。途中の文字列を作らず、確保は 1 回。
     pub str_concat: extern "C" fn(i64, *const ArTextPart, i32) -> i64,
+
+    // ── 関数の値を番地で呼ぶ（field 104・105・speed_plan.md 2-12） ──
+    /// (関数の値, 形) → 関数の typed 変種（zero-TLS の `_typed`）の番地。値がコンパイル済みの関数で、仮引数と戻り値が `形` の数の
+    /// 並びと同じときだけ（違えば 0: 生成コードは field 11 で呼ぶ）。`形` は下位から 2 ビットずつ、戻り値・仮引数 0・1・…
+    /// （1 = `int`・2 = `float`・0 = 終わり）。
+    pub fn_typed_ptr: extern "C" fn(i64, i64) -> usize,
+    /// typed 変種が `ErrSlot` に書いた例外を、スレッドの状態に積む（呼んだ生成コードはすぐ戻る）。
+    pub typed_error: extern "C" fn(*const ErrSlot),
 }
 
 /// field 103（`str_concat`）の部分 1 つ（speed_plan.md 2-2）。生成コードがスタックに並べる（`{ i64, i64, i64 }`）。

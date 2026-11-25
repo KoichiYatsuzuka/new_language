@@ -1298,3 +1298,149 @@ fn fail_f(let n: int) -> float:
     assert!(ff.contains("ret double 0.0"), "{ff}");
     assert!(!ff.contains("ret i64"), "{ff}");
 }
+
+/// 名前つき引数・既定値を省いた呼び出しは、宣言の順の位置引数にそろえて直接呼ぶ（speed_plan.md 2-12）。そろえられない形（大域を読む
+/// 既定値・並べ替えると評価の順が変わる引数・可変長・多重定義）はそろえない。
+#[test]
+fn keyword_and_default_arguments_are_positional() {
+    let src = "\
+mut base: int = 1
+const TWO = 2
+
+fn add(let a: int, let b: int = TWO, let c: int = -1) -> int:
+    return a * 100 + b * 10 + c
+
+fn lazy(let a: int, let b: int = base) -> int:
+    return a + b
+
+fn over(let a: int, let b: int = 1) -> int:
+    return a + b
+
+fn over(let a: str, let b: int = 1) -> int:
+    return b
+
+fn many(let ...: int) -> int:
+    return 1
+
+class C:
+    mut n: int
+
+    fn bump(mut self, let by: int = 5) -> int:
+        self.n += by
+        return self.n
+
+fn defaults(let n: int) -> int:
+    return add(n) + add(n, c=n) + add(n, b=7, c=n)
+
+fn swapped(let n: int) -> int:
+    return add(c=n, a=1, b=2)
+
+fn method(mut c: C) -> int:
+    return c.bump()
+
+fn lazy_default(let n: int) -> int:
+    return lazy(n)
+
+fn overloaded(let n: int) -> int:
+    return over(n)
+
+fn order(let xs: list[int]) -> int:
+    return add(c=len(xs), a=xs[0])
+
+fn lazy_named(let n: int) -> int:
+    return lazy(a=n)
+
+fn variadic(let n: int) -> int:
+    return many(... = n, n)
+
+fn local_name(let add: function[let int]->int, let n: int) -> int:
+    return add(a=n)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |body: &str, callee: &str| -> Vec<String> {
+        body.lines().filter(|l| l.contains("call") && l.contains(&format!("@{callee}("))).map(|l| l.trim().to_string()).collect()
+    };
+    // 既定値は定数として渡り、呼び出しは直接（コールバックで呼ばない）
+    for f in ["defaults", "swapped", "method"] {
+        let body = body_of(f);
+        assert!(!body.contains(&format!(", i32 {}\n", super::CB_CALL_FN)), "{f}:\n{body}");
+    }
+    let body = body_of("defaults");
+    let direct = calls(&body, "add_impl");
+    assert_eq!(direct.len(), 3, "{body}");
+    assert!(direct[0].contains("i64 2, i64 -1)") || direct[0].contains("i64 2, i64 %"), "the defaults are constants:\n{}", direct[0]);
+    assert!(direct[2].contains("i64 7, i64 %"), "{}", direct[2]);
+    assert_eq!(calls(&body_of("swapped"), "add_impl").len(), 1);
+    // そろえない形: 呼び出しごとに評価する既定値・多重定義は今までの束縛
+    assert!(calls(&body_of("lazy_default"), "lazy_impl").is_empty());
+    for f in ["overloaded"] {
+        assert!(calls(&body_of(f), "over_impl").is_empty(), "{}", body_of(f));
+    }
+    // 名前つきのまま残る呼び出しは、関数ごとコンパイルしない
+    for f in ["order", "lazy_named", "variadic", "local_name"] {
+        assert!(!ir.contains(&format!("@{f}_impl(")), "{f} stays interpreted");
+    }
+}
+
+/// 数を受けて数を返す関数の値は、typed 変種の番地で呼ぶ（speed_plan.md 2-12）。ほかの型の関数の値は今までの道。
+#[test]
+fn function_values_are_called_through_their_typed_variant() {
+    let src = "\
+fn floats(let f: function[let float]->float, let x: float) -> float:
+    return f(x) + f(2.0)
+
+fn mixed(let f: function[let float, let int]->int, let x: float) -> int:
+    return f(x, 3)
+
+fn texts(let f: function[let int]->str, let n: int) -> str:
+    return f(n)
+
+fn strings(let f: function[let str]->int, let s: str) -> int:
+    return f(s)
+
+fn bare(let f: function, let n: int) -> Any:
+    return f(n)
+
+fn anything(let f: function[let int]->int, let xs: list[Any]) -> int:
+    return f(xs[0] mustbe int)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let typed = |body: &str| {
+        body.lines()
+            .filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {}", super::CB_FN_TYPED_PTR)))
+            .count()
+    };
+    let body = body_of("floats");
+    assert_eq!(typed(&body), 2, "{body}");
+    assert_eq!(body.matches("= alloca { ptr, i64, ptr, i64 }").count(), 1, "one error slot:\n{body}");
+    assert!(body.contains(", i64 10)"), "shape float -> float:\n{body}");
+    // 例外ならすぐ戻る（後ろの計算・ループを続けない）
+    let lines: Vec<&str> = body.lines().collect();
+    let is_error = |l: &str| l.ends_with(&format!(", i32 {}", super::CB_TYPED_ERROR));
+    let errors: Vec<usize> = (0..lines.len()).filter(|&i| is_error(lines[i])).collect();
+    assert_eq!(errors.len(), 2, "{body}");
+    for i in errors {
+        assert!(lines[i..].iter().take(6).any(|l| l.trim_start().starts_with("ret ")), "returns at once:\n{body}");
+    }
+    let body = body_of("mixed");
+    assert!(body.contains(&format!(", i64 {})", 1 | 2 << 2 | 1 << 4)), "shape (float, int) -> int:\n{body}");
+    for f in ["texts", "strings", "bare"] {
+        assert_eq!(typed(&body_of(f)), 0, "{f}");
+    }
+}

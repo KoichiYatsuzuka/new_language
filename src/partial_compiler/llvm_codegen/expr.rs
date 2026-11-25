@@ -165,7 +165,9 @@ impl<'a> GenCtx<'a> {
                 (r, Ty::Handle)
             }
 
-            Expr::Call { func, args, node_id, span, .. } => self.gen_call_expr(func, args, (*node_id, span)),
+            Expr::Call { func, args, node_id, span, .. } => {
+                self.gen_call_expr(func, args, CallSite { node_id: *node_id, span, written: args.len() })
+            }
 
             Expr::Attr { object, attr, node_id, .. } => {
                 // 番地で呼ぶ変種の本体の `self.f`（`mut self` を番地で受けた・7-14）: 検査なしで読む

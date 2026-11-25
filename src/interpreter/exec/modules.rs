@@ -786,6 +786,10 @@ impl Interpreter {
                             unavailable: None,
                             globals: Some(globals_id),
                         });
+                        // モジュールの大域にある関数の値にも入口を付ける（コンパイル済みコードが値として呼ぶとき・2-12）
+                        if let Some(Value::Function(f)) = members.get(name.as_str()) {
+                            let _ = f.native.set(Arc::clone(&fn_ref));
+                        }
                         members.insert(name.clone(), Value::NativeFunction(fn_ref));
                     }
                 }
@@ -1082,6 +1086,7 @@ impl Interpreter {
                 .collect();
 
             let init_fn = Rc::new(FnValue {
+                native: Default::default(),
                 globals: self.cur_globals,
                 owner_class: None,
                 name: "__init__".to_string(),

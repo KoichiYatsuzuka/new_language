@@ -147,6 +147,9 @@ impl<'a> GenCtx<'a> {
     /// （[`Self::is_module_fn`]）と「レシーバのクラスは何か」（[`Self::receiver_class`]）を
     /// 両方が各自で書いていた。#64 でそこだけ 1 箇所に畳んである。
     pub(super) fn gen_call_expr(&mut self, func: &Expr, args: &[CallArg], site: CallSite<'_>) -> (String, Ty) {
+        // 名前つき引数・既定値を省いた呼び出しは、宣言の順の位置引数にそろえる（2-12）
+        let normalized = self.normalized_args(func, args);
+        let args = normalized.as_deref().unwrap_or(args);
         // Cell built-ins: __make_cell / __get_cell / __set_cell
         if let Some(n) = ident_name(func) {
             if n == "__make_cell" || n == "__get_cell" || n == "__set_cell" {
@@ -207,6 +210,10 @@ impl<'a> GenCtx<'a> {
             self.typed_failed = true;
             return ("0".to_string(), Ty::Handle);
         }
+        // ── 関数の値（`function[float]->float`）: コンパイル済みなら typed 変種を番地で呼ぶ（2-12） ──
+        if let Some(r) = self.gen_fn_value_call(func, args) {
+            return r;
+        }
         // ── Typed intra-module direct function calls ──────────────────
         if let Some(name) = ident_name(func) {
             if self.direct_callee(name, args.len(), false) {
@@ -227,6 +234,104 @@ impl<'a> GenCtx<'a> {
             return r;
         }
         (self.gen_call(func, args, site), Ty::Handle)
+    }
+
+    /// ローカルの関数の値の呼び出しで、型検査の型が「数の仮引数・数の戻り値」なら、値の typed 変種（zero-TLS）の番地を取って呼ぶ
+    /// （speed_plan.md 2-12）。番地が取れない値（VM の関数・クロージャ・形の違う関数）は今までの `CB_CALL_FN`。当てはまらなければ
+    /// 何も評価せずに `None`。
+    /// ⚠ 番地は呼ぶたびに取る（値は変わりうる）。型検査の型は「数で渡して数で受ける」ためのヒントで、実際の形はコールバックが
+    ///   確かめる。
+    fn gen_fn_value_call(&mut self, func: &Expr, args: &[CallArg]) -> Option<(String, Ty)> {
+        use crate::type_check::InferredType as T;
+        if self.typed_mode || self.blk_mode || !ident_name(func).is_some_and(|n| self.locals.contains_key(n)) {
+            return None;
+        }
+        let T::Function { params: Some(params), return_type, .. } = self.static_type(func)?.clone() else { return None };
+        let num = |t: &T| match t {
+            T::Int => Some(Ty::Int),
+            T::Float => Some(Ty::Float),
+            _ => None,
+        };
+        let ret = num(&return_type)?;
+        if params.len() != args.len() || args.is_empty() || args.len() > 8 {
+            return None;
+        }
+        // 引数が数と分かる式だけ（評価してから戻ると 2 度評価することになる）
+        let mut tys = Vec::with_capacity(args.len());
+        for (p, a) in params.iter().zip(args) {
+            let CallArg::Positional(e) = a else { return None };
+            let t = num(&p.ty)?;
+            if self.num_expr_ty(e) != Some(t) {
+                return None;
+            }
+            tys.push(t);
+        }
+        let (fv, ft) = self.gen_expr(func);
+        let fn_h = self.to_handle(&fv, ft);
+        let mut vals = Vec::with_capacity(args.len());
+        for a in args {
+            let (v, vt) = self.gen_expr(a.expr());
+            vals.push(self.unbox_num(&v, vt).0);
+        }
+        // 形: 下位から 2 ビットずつ、戻り値・仮引数の順（1 = int・2 = float）
+        let code = |t: Ty| if t == Ty::Float { 2i64 } else { 1 };
+        let shape = tys.iter().rev().fold(0i64, |acc, t| acc << 2 | code(*t)) << 2 | code(ret);
+
+        let id = self.reg;
+        self.reg += 1;
+        let n = vals.len();
+        let (args_al, ret_al) = (format!("%_fva{id}"), format!("%_fvr{id}"));
+        self.ea(&format!("{args_al} = alloca [{n} x i64], align 8"));
+        self.ea(&format!("{ret_al} = alloca i64, align 8"));
+        let tp = self.call_cb(CB_FN_TYPED_PTR, &[format!("i64 {fn_h}"), format!("i64 {shape}")]);
+        let has = self.fresh_reg();
+        self.ec(&format!("{has} = icmp ne ptr {tp}, null"));
+        let (b_fast, b_slow, b_ok, b_err, b_done) =
+            (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&has, &b_fast, &b_slow);
+
+        // 番地で呼ぶ
+        self.start_block(&b_fast);
+        for (i, (v, t)) in vals.iter().zip(&tys).enumerate() {
+            let slot = self.fresh_reg();
+            self.ec(&format!("{slot} = getelementptr inbounds [{n} x i64], ptr {args_al}, i32 0, i32 {i}"));
+            self.ec(&format!("store {} {v}, ptr {slot}", llvm_ty(*t)));
+        }
+        let err = self.err_slot();
+        let st = self.fresh_reg();
+        self.ec(&format!("{st} = call i32 {tp}(ptr {args_al}, ptr {ret_al}, ptr {err})"));
+        let ok = self.fresh_reg();
+        self.ec(&format!("{ok} = icmp eq i32 {st}, 0"));
+        self.br_cond(&ok, &b_ok, &b_err);
+        self.start_block(&b_err);
+        self.call_cb(CB_TYPED_ERROR, &[format!("ptr {err}")]);
+        self.fail_sites += 1;
+        self.emit_exception_return();
+        self.start_block(&b_ok);
+        self.br(&b_done);
+
+        // 今までの呼び出し（箱に入れて渡し、数として受ける）
+        self.start_block(&b_slow);
+        let handles: Vec<String> = vals.iter().zip(&tys).map(|(v, t)| self.to_handle(v, *t)).collect();
+        let arr = self.spill_handle_array(&handles, "fvargs");
+        let h = self.call_cb(CB_CALL_FN, &[format!("i64 {fn_h}"), format!("ptr {arr}"), format!("i32 {n}")]);
+        let bits = self.call_cb(CB_EXPECT_NUM, &[format!("i64 {h}"), format!("i32 {}", i32::from(ret == Ty::Float))]);
+        self.ec(&format!("store i64 {bits}, ptr {ret_al}"));
+        self.br(&b_done);
+
+        self.start_block(&b_done);
+        let r = self.fresh_reg();
+        self.ec(&format!("{r} = load {}, ptr {ret_al}", llvm_ty(ret)));
+        Some((r, ret))
+    }
+
+    /// typed 変種を呼ぶための `ErrSlot`（関数に 1 つ・entry の alloca）。
+    fn err_slot(&mut self) -> String {
+        const SLOT: &str = "%_fverr";
+        if !self.alloca_buf.contains(&format!("  {SLOT} = alloca")) {
+            self.ea(&format!("{SLOT} = alloca {{ ptr, i64, ptr, i64 }}, align 8"));
+        }
+        SLOT.to_string()
     }
 
     /// `obj.m(args)` を、このモジュールのメソッドの直接呼び出しで呼ぶ（受け手のクラスが分かり、呼べるメソッドのとき）。
@@ -423,4 +528,11 @@ impl<'a> GenCtx<'a> {
 }
 
 /// 呼び出し式の node-id と位置（FFI の検査の情報・`ffi_call_info`・11-3）。
-pub(in crate::partial_compiler::llvm_codegen) type CallSite<'s> = (u32, &'s crate::token::Span);
+#[derive(Clone, Copy)]
+pub(in crate::partial_compiler::llvm_codegen) struct CallSite<'s> {
+    pub(in crate::partial_compiler::llvm_codegen) node_id: u32,
+    pub(in crate::partial_compiler::llvm_codegen) span: &'s crate::token::Span,
+    /// ソースに書かれた引数の数。メソッドの呼び出しで省いた既定値を埋めたとき（2-12）、名前による呼び出し（ガードが外れた道）には
+    /// 書かれた分だけを渡す（既定値は実際のクラスのもの）。
+    pub(in crate::partial_compiler::llvm_codegen) written: usize,
+}

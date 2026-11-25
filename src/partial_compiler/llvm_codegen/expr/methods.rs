@@ -479,6 +479,8 @@ impl<'a> GenCtx<'a> {
         arg_exprs: &[(String, Ty)],
         site: CallSite<'_>,
     ) -> String {
+        // 埋めた既定値は渡さない（2-12）
+        let (args, arg_exprs) = (&args[..site.written.min(args.len())], &arg_exprs[..site.written.min(args.len())]);
         // 組み込みの値のメソッドで番号があれば番号で（speed_plan.md 2-4）
         if let Some(r) = self.emit_fast_method(key, object, oh, args, arg_exprs) {
             return r;
@@ -497,7 +499,7 @@ impl<'a> GenCtx<'a> {
         };
         // `Trait::attr` の形（`TraitAccess`）は VM も表示情報を記録しない（外部言語の受け手にならない）
         let info = (!key.contains("::"))
-            .then(|| crate::partial_compiler::llvm_codegen::ffi_call_info(self.annotations, site.0, site.1, object, key))
+            .then(|| crate::partial_compiler::llvm_codegen::ffi_call_info(self.annotations, site.node_id, site.span, object, key))
             .flatten();
         let (info_ptr, info_len) = match info {
             Some(i) => (self.str_const(i.as_bytes()), i.len()),
