@@ -261,10 +261,12 @@ pub(super) fn num_bits(v: &Value, kind: i32) -> Option<i64> {
 
 /// 静的な型と実行時の型が違った（`mustbe list[float]` のように、静的な型が外れている値）。黙って変換しない（speed_plan.md 2-10）。
 pub(super) fn set_num_mismatch(kind: i32, got: &str) {
+    set_argument_error(num_mismatch(kind, got));
+}
+
+pub(super) fn num_mismatch(kind: i32, got: &str) -> String {
     let want = if kind == 1 { "float" } else { "int" };
-    set_argument_error(format!(
-        "TypeError: expected '{want}' (the static type of the value), but got '{got}' at run time"
-    ));
+    format!("TypeError: expected '{want}' (the static type of the value), but got '{got}' at run time")
 }
 
 /// field 90（speed_plan.md 2-10）: 静的な型が数の値のハンドルを取り出す。⚠ 先に積まれた誤り・例外があれば 0。

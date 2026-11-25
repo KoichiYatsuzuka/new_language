@@ -365,6 +365,11 @@ impl DictData {
         self.map.get_index(idx).map(|(_, v)| v)
     }
 
+    /// 索引のキー。
+    pub(crate) fn key_at(&self, idx: usize) -> Option<&Value> {
+        self.map.get_index(idx).map(|(k, _)| &k.key)
+    }
+
     /// 索引の値（書き込み用）。
     pub(crate) fn value_at_mut(&mut self, idx: usize) -> Option<&mut Value> {
         self.map.get_index_mut(idx).map(|(_, v)| v)

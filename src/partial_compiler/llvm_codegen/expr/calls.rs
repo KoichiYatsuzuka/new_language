@@ -114,7 +114,7 @@ impl<'a> GenCtx<'a> {
     /// ⚠ `alloca` は **entry ブロック**へ出す（`ea`）。ループ本体に置くと反復ごとに
     /// スタックが伸びる。⚠ #64 以前は `gen_call` に**逐語で 3 回**書かれていた
     /// （違ったのは生成 IR 側の配列名の接頭辞 margs / targs / cargs だけ）。
-    pub(super) fn spill_handle_array(&mut self, handles: &[String], tag: &str) -> String {
+    pub(in crate::partial_compiler::llvm_codegen) fn spill_handle_array(&mut self, handles: &[String], tag: &str) -> String {
         let n = handles.len();
         let arr = format!("%_{tag}{}", self.reg);
         self.reg += 1;

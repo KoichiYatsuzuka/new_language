@@ -1,0 +1,238 @@
+# native_unpack_module.ar — 組の分解と多ターゲットの for（speed_plan.md 2-20）。gate/ffi/native_unpack.ar が読む
+
+mut seen: list[str] = []
+
+class V:
+    mut x: float
+    mut name: str
+
+class Hook:
+    mut n: int
+    fn __freeze__(mut self) -> None:
+        seen.append("freeze " + str(self.n))
+
+fn pair(let i: int) -> tuple[int, str]:
+    seen.append("pair " + str(i))
+    return (i, "s" + str(i))
+
+fn literals(let n: int) -> list[Any]:
+    let a, let b = (n, n * 0.5)
+    mut c, mut d = ("t", n > 1)
+    c += "!"
+    d = not d
+    let e, let f = (b, a)
+    let g, mut h, let i = (1, "x", None)
+    h = h + "y"
+    return [a, b, c, d, e, f, g, h, i]
+
+fn from_values(let t: tuple[int, float, str]) -> list[Any]:
+    let i, mut f, let s = t
+    f += 1.0
+    let a, let b = pair(i)
+    let first, _ = t
+    return [i, f, s, a, b, first]
+
+fn instances(mut v: V) -> list[float]:
+    mut t = (v, V(9.0, "t"))
+    let a, mut b = t
+    b.x = 50.0
+    mut c, mut d = (v, v)
+    c.x = 7.0
+    d.x = 8.0
+    let p, mut q = (v, [1.0])
+    q.append(2.0)
+    v.x = 100.0
+    return [a.x, b.x, t[1].x, c.x, d.x, p.x, float(len(q)), v.x]
+
+fn hooks() -> list[str]:
+    mut h = Hook(1)
+    let a, mut b = (h, Hook(2))
+    return seen
+
+fn swap_loop(let n: int) -> list[int]:
+    mut a = 0
+    mut b = 1
+    for i in range(n):
+        let na, let nb = (b, a + b)
+        a = na
+        b = nb
+    return [a, b]
+
+fn nested(let t: tuple[int, tuple[str, float]]) -> list[Any]:
+    let i, let inner = t
+    let s, let f = inner
+    return [i, s, f]
+
+fn pairs(let ps: list[tuple[int, str]]) -> list[Any]:
+    mut out: list[Any] = []
+    mut total = 0
+    for n, s in ps:
+        if n == 2:
+            continue
+        if n == 5:
+            break
+        total += n
+        out.append([n, s])
+    for n, _ in ps:
+        total += n * 10
+    for _, s in ps:
+        out.append(s)
+    return [out, total]
+
+fn floats(let ps: list[tuple[float, float]]) -> float:
+    mut t = 0.0
+    for a, b in ps:
+        t += a * b
+    return t
+
+fn instance_pairs(mut vs: list[V], let names: list[str]) -> list[Any]:
+    mut out: list[Any] = []
+    for v, name in zip(vs, names):
+        out.append(name + v.name)
+    for i, v in enumerate(vs):
+        out.append(v.x + float(i))
+    return out
+
+fn enumerated(let xs: list[int], let words: list[str], let start: int) -> list[Any]:
+    mut out: list[Any] = []
+    for i, x in enumerate(xs):
+        out.append(i * 100 + x)
+    for i, w in enumerate(words, 5):
+        out.append(str(i) + w)
+    for i, w in enumerate(words, start):
+        if i == start:
+            continue
+        out.append([i, w])
+    for i, ch in enumerate("ab"):
+        out.append(ch + str(i))
+    for i, _ in enumerate(xs):
+        out.append(i)
+    for _, x in enumerate(xs):
+        out.append(x)
+    for i, r in enumerate(range(3)):
+        out.append(i + r)
+    for i, k in enumerate({"p": 1, "q": 2}):
+        out.append(k + str(i))
+    for i, f in enumerate([0.5, 1.5]):
+        out.append(f * float(i))
+    return out
+
+fn gen_source() -> list[Any]:
+    mut out: list[Any] = []
+    for i, x in enumerate(numbers(3), 2):
+        out.append([i, x])
+    return out
+
+gen numbers(let n: int) -> int:
+    for i in range(n):
+        yield i * i
+
+fn items(mut d: dict[str, int], let e: dict[int, float], let vs: dict[str, V], let ls: dict[str, list[int]]) -> list[Any]:
+    mut out: list[Any] = []
+    for k, v in d.items():
+        out.append(k + str(v))
+        d[k] = 100
+        d[k + "2"] = 5
+    for k, v in e.items():
+        out.append(float(k) + v)
+    for k, v in vs.items():
+        out.append(k + v.name)
+    for k, v in ls.items():
+        out.append(len(v))
+    for _, v in d.items():
+        out.append(v)
+    for k, _ in d.items():
+        out.append(k)
+    for k, v in {1: True, 2: False}.items():
+        out.append([k, v])
+    return out
+
+fn shared(mut ps: list[tuple[V, V]]) -> float:
+    for a, b in ps:
+        a.x = 5.0
+        b.x = a.x + 1.0
+    return ps[0][1].x
+
+fn expressions(let ps: list[tuple[int, int]], let d: dict[str, int]) -> list[Any]:
+    let a = [x * y for x, y in ps]
+    let b = [k for k, v in d.items() if v > 1]
+    let c = [i for i, p in enumerate(ps) if i > 0]
+    let e = for x, y in ps ->list[str]:
+        if x > 2:
+            loop_yield str(y)
+    let f = for i, x in enumerate([4, 5]) ->list[int]:
+        loop_yield i * x
+    return [a, b, c, e, f]
+
+fn counts(let n: int) -> dict[str, int]:
+    mut d: dict[str, int] = {}
+    for i in range(n):
+        for k, w in [(1, "a"), (2, "b")]:
+            let key, let step = (w + str(i % 2), k)
+            if key in d:
+                d[key] += step
+            else:
+                d[key] = step
+    return d
+
+fn same_names(let ps: list[tuple[int, str]]) -> list[Any]:
+    mut out: list[Any] = []
+    for a, b in ps:
+        out.append(a)
+    for b, a in enumerate(["x"]):
+        out.append(a)
+    for a in [1.5]:
+        out.append(a)
+    let a, let b = ("last", 1)
+    out.append(a)
+    return out
+
+fn bad_for(let ps: list[Any]) -> Any:
+    mut n = 0
+    for a, b in ps:
+        seen.append("body")
+        n += 1
+    return n
+
+fn single(let xs: list[Any]) -> Any:
+    mut n = 0
+    for x in xs:
+        n += 1
+        seen.append("one")
+    return n
+
+fn mutated_copies(let vs: list[V]) -> list[float]:
+    let out = for mut v in changed(vs) ->list[float]:
+        v.x += 1.0
+        loop_yield v.x
+    mut kept: list[float] = []
+    for mut v in vs:
+        v.x *= 10.0
+        kept.append(v.x)
+    kept.append(out[0])
+    return kept + [v.x for v in vs] + [w.x + 0.5 for mut w in vs]
+
+fn changed(let vs: list[V]) -> list[V]:
+    mut out: list[V] = []
+    for mut v in vs:
+        v.x += 1.0
+        out.append(v)
+    return out
+
+fn bad_let(let t: Any) -> Any:
+    let a, let b = t
+    return a
+
+fn bad_rest(let t: Any) -> Any:
+    let a, let b, _ = t
+    return b
+
+gen gen_pairs(let d: dict[str, int]) -> str:
+    for k, v in d.items():
+        yield k + str(v)
+
+fn total_of_generator(let d: dict[str, int]) -> str:
+    mut s = ""
+    for t in gen_pairs(d):
+        s += t
+    return s

@@ -24,7 +24,7 @@ pub(super) struct MatchSubject {
 }
 
 /// 注釈の型が数なら、その型区分。
-fn num_ty(t: &InferredType) -> Option<Ty> {
+pub(super) fn num_ty(t: &InferredType) -> Option<Ty> {
     match t {
         InferredType::Int => Some(Ty::Int),
         InferredType::Float => Some(Ty::Float),
@@ -695,6 +695,21 @@ impl<'a> GenCtx<'a> {
     /// 並びはイテレータの表が持つ（出口の `drop_iter_scope` まで）。反復の意味は今までと同じ（入ったときの要素を回る）。
     /// 要素の型が違えば `TypeError` を積んで 0 個。
     pub(super) fn emit_num_for_begin(&mut self, ih: &str, t: Ty) -> NumForLoop {
+        self.emit_run_begin(CB_ITER_BEGIN_NUM, &[format!("i64 {ih}"), format!("i32 {}", kind_of(t))])
+    }
+
+    /// `for k, v in d.items()` の入口（`CB_ITER_BEGIN_ITEMS`・speed_plan.md 2-20）。種類はキー・値の型区分。
+    pub(super) fn emit_items_begin(&mut self, dh: &str, kinds: [Ty; 2]) -> NumForLoop {
+        let code = |t: Ty| match t {
+            Ty::Int => 1,
+            Ty::Float => 2,
+            Ty::Bool | Ty::Handle => 0,
+        };
+        self.emit_run_begin(CB_ITER_BEGIN_ITEMS, &[format!("i64 {dh}"), format!("i32 {}", code(kinds[0])), format!("i32 {}", code(kinds[1]))])
+    }
+
+    /// 並び（番地と個数）を返す入口のコールバックを呼び、置き場を作る。
+    fn emit_run_begin(&mut self, cb: usize, args: &[String]) -> NumForLoop {
         let n = self.reg;
         self.reg += 1;
         let out = format!("%_nrunout{n}");
@@ -709,7 +724,8 @@ impl<'a> GenCtx<'a> {
         self.ea(&format!("{} = alloca ptr, align 8", fl.ptr_al));
         self.ea(&format!("{} = alloca i64, align 8", fl.len_al));
         self.ea(&format!("{} = alloca i64, align 8", fl.idx_al));
-        let iter_h = self.call_cb(CB_ITER_BEGIN_NUM, &[format!("i64 {ih}"), format!("i32 {}", kind_of(t)), format!("ptr {out}")]);
+        let args: Vec<String> = args.iter().cloned().chain([format!("ptr {out}")]).collect();
+        let iter_h = self.call_cb(cb, &args);
         self.ec(&format!("store i64 {iter_h}, ptr {}", fl.iter_al));
         let p = self.fresh_reg();
         self.ec(&format!("{p} = load ptr, ptr {out}"));
@@ -727,6 +743,11 @@ impl<'a> GenCtx<'a> {
     /// `for` の見出し（[`Self::emit_num_for_begin`]）: 次の要素を数の置き場 `tgt_al` へ書き、本体の最初のブロックで終わる。
     /// `fuse` は周ごとの巻き戻しの保存点（`emit_for_next` と同じ・7-15 / 7-20）。
     pub(super) fn emit_num_for_next(&mut self, fl: &NumForLoop, fuse: &str, tgt_al: &str, t: Ty, exit: &str) {
+        self.emit_run_next(fl, fuse, &[(tgt_al, t)], exit);
+    }
+
+    /// [`Self::emit_num_for_next`] の、1 周に `targets.len()` 個ずつ取る版。
+    pub(super) fn emit_run_next(&mut self, fl: &NumForLoop, fuse: &str, targets: &[(&str, Ty)], exit: &str) {
         let (b_rewind, b_check, b_get) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
         let save = self.fresh_reg();
         self.ec(&format!("{save} = load i64, ptr {fuse}"));
@@ -744,13 +765,18 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{done} = icmp sge i64 {i}, {n}"));
         self.br_cond(&done, exit, &b_get);
         self.start_block(&b_get);
-        let (p, ep, v, i1) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        let p = self.fresh_reg();
         self.ec(&format!("{p} = load ptr, ptr {}", fl.ptr_al));
-        self.ec(&format!("{ep} = getelementptr inbounds i64, ptr {p}, i64 {i}"));
-        self.ec(&format!("{v} = load {}, ptr {ep}, align 8", llvm_ty(t)));
-        self.ec(&format!("{i1} = add i64 {i}, 1"));
+        for (k, (tgt_al, t)) in targets.iter().enumerate() {
+            let (at, ep, v) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+            self.ec(&format!("{at} = add i64 {i}, {k}"));
+            self.ec(&format!("{ep} = getelementptr inbounds i64, ptr {p}, i64 {at}"));
+            self.ec(&format!("{v} = load {}, ptr {ep}, align 8", llvm_ty(*t)));
+            self.ec(&format!("store {} {v}, ptr {tgt_al}", llvm_ty(*t)));
+        }
+        let i1 = self.fresh_reg();
+        self.ec(&format!("{i1} = add i64 {i}, {}", targets.len()));
         self.ec(&format!("store i64 {i1}, ptr {}", fl.idx_al));
-        self.ec(&format!("store {} {v}, ptr {tgt_al}", llvm_ty(t)));
     }
 }
 

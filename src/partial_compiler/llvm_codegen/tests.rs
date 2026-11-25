@@ -1951,3 +1951,102 @@ fn slices(mut xs: list[int]) -> None:
     assert_eq!((count("text", super::CB_STR_CONCAT), count("text", super::CB_BINOP)), (1, 0));
     assert!(!ir.contains("@slices_impl("));
 }
+
+/// 組の分解と多ターゲットの `for`（speed_plan.md 2-20）: 組のリテラルで要素が数・文字列なら組を作らず、`enumerate(リスト)` と `d.items()` は
+/// 組を作らずに回す。ほかは分解のコールバック。要素が Python の物でありうる `for` だけ、周ごとに確かめる（known_bugs.md #60）。
+#[test]
+fn tuples_are_unpacked_in_native_code() {
+    let src = "\
+class V:
+    mut x: float
+
+fn literal(let n: int, let s: str) -> int:
+    let a, mut b = (n, s)
+    b += \"!\"
+    let c, let d = (n * 0.5, True)
+    return a
+
+fn boxed(let v: V) -> float:
+    let a, let b = (v, 1)
+    return a.x
+
+fn value(let t: tuple[int, float, str]) -> float:
+    let i, mut f, let s = t
+    return float(i) + f
+
+fn rest(let t: tuple[int, float, str]) -> int:
+    let i, _ = t
+    return i
+
+fn enumerated(let xs: list[int], let ws: list[str], let n: int) -> int:
+    mut t = 0
+    for i, x in enumerate(xs):
+        t += i * x
+    for i, w in enumerate(ws, n):
+        t += i
+    return t
+
+fn items(let d: dict[str, float]) -> float:
+    mut t = 0.0
+    for k, v in d.items():
+        t += v
+    return t
+
+fn pairs(let ps: list[tuple[int, str]]) -> int:
+    mut t = 0
+    for n, s in ps:
+        t += n
+    return t
+
+fn untyped(let xs: list[Any], let d: dict[str, Any], let ps: list[Any]) -> int:
+    mut n = 0
+    for x in xs:
+        n += 1
+    for k, v in d.items():
+        n += 1
+    for i, x in enumerate(xs):
+        n += 1
+    for a, b in ps:
+        n += 1
+    return n
+
+fn typed(let vs: list[V], let s: str) -> int:
+    mut n = 0
+    for v in vs:
+        n += 1
+    for c in s:
+        n += 1
+    return n
+
+fn comprehension(let ps: list[tuple[int, int]]) -> list[int]:
+    return [a + b for a, b in ps]
+
+fn copies(let vs: list[V]) -> list[float]:
+    return [v.x for mut v in vs]
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<&str> {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect()
+    };
+    let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    // (組を作る・分解・要素を 1 つずつ取る `for` の入口・items の入口)
+    let all = |f: &str| (count(f, super::CB_MAKE_TUPLE), count(f, super::CB_UNPACK), count(f, super::CB_ITER_BEGIN), count(f, super::CB_ITER_BEGIN_ITEMS));
+    assert_eq!(all("literal"), (0, 0, 0, 0));
+    assert_eq!(all("boxed"), (1, 1, 0, 0));
+    assert_eq!(all("value"), (0, 1, 0, 0));
+    assert_eq!(count("value", super::CB_TO_FLOAT) + count("value", super::CB_EXPECT_NUM), 0, "numbers are received unboxed");
+    assert_eq!(all("rest"), (0, 1, 0, 0));
+    assert_eq!((all("enumerated"), count("enumerated", super::CB_ITER_BEGIN_NUM)), ((0, 0, 1, 0), 1));
+    assert_eq!(all("items"), (0, 0, 0, 1));
+    assert_eq!(all("pairs"), (0, 1, 1, 0));
+    // `for x in xs` の検査・`d.items()` と `enumerate(xs)` と組の分解（どれも `CB_UNPACK`）
+    assert_eq!(all("untyped"), (0, 4, 4, 0));
+    assert_eq!(all("typed"), (0, 0, 2, 0));
+    assert_eq!(all("comprehension"), (0, 1, 1, 0));
+    assert!(!ir.contains("@copies_impl("), "`for mut` copies its element");
+}

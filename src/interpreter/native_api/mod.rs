@@ -1041,6 +1041,15 @@ pub struct ArCallbacks {
     pub set_item: extern "C" fn(i64, i32, i64, i64, i32, i64),
     /// `list` / `dict` の数の要素の番地（キーは `set_item` と同じ・種類 0 = `int`・1 = `float`）。種類どおりの数が入っていなければ空。
     pub elem_num_ptr: extern "C" fn(i64, i32, i64, i64, i32) -> *mut u64,
+
+    // ── 分解（field 116・117・speed_plan.md 2-20） ──
+    /// タプルを分解する: (値, 指定, 変数の数, 変数の名前〔`\x1f` 区切り〕, その長さ, 出力 `[n x i64]`) → 1（できた）/ 0（誤りを積んだ）。
+    /// 指定は、先頭の 1 字（`L` = `let a, mut b = t`・`F` = `for a, b in ..`・`S` = `for a in ..` の Python の物の検査だけ）と、変数ごとの 1 字: `l` = `let`・`m` = `mut`・`f` = `for` の
+    /// 変数（どれもハンドル）、`i` / `d` = `int` / `float` のまま、`_` = 捨てる、`*` = 残りを全部捨てる。
+    pub unpack: extern "C" fn(i64, *const u8, i32, *const u8, i32, *mut i64) -> i32,
+    /// `for k, v in d.items()` の入口: (辞書, キーの種類, 値の種類〔0 = ハンドル・1 = `int`・2 = `float`〕, 出力 `[2 x i64]`〔並びの番地と
+    /// 個数。キーと値が交互〕) → イテレータのハンドル。
+    pub iter_begin_items: extern "C" fn(i64, i32, i32, *mut i64) -> i64,
 }
 
 /// field 112（`construct_args`）の引数 1 つ（生成コードがスタックに並べる・`{ i64, i64 }`）。

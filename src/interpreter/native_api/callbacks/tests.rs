@@ -1954,3 +1954,116 @@ fn item_assignment_agrees_with_the_interpreter() {
     assert!(shown(&obj).contains("40"));
     super::abort_native_call(outermost);
 }
+
+/// field 116（speed_plan.md 2-20）: 分解は VM の `let_tuple_values` と同じ検査・同じ値。数は種類どおりのときだけ数のまま、`let` は共有、
+/// `mut` は写し、`_` は捨て、`*` は残りを全部捨てる。
+#[test]
+fn unpacking_checks_and_binds_like_the_interpreter() {
+    use crate::ast::TupleTarget as T;
+    let mut interp = crate::interpreter::Interpreter::new();
+    let outermost = super::enter_native_call(&mut interp as *mut _);
+    let tuple = |vs: Vec<Value>| Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vs)));
+    let run = |v: &Value, spec: &[u8], n: usize| {
+        let h = push_handle(v.clone());
+        let names = b"a\x1fb\x1fc";
+        let mut out = vec![99i64; n];
+        let ok = ar_unpack(h, spec.as_ptr(), n as i32, names.as_ptr(), names.len() as i32, out.as_mut_ptr());
+        (ok, out, take_error())
+    };
+    // 検査の文言（VM の `let_tuple_values` と同じ）
+    let targets: [(&[u8], Vec<T>); 3] = [
+        (b"Lll", vec![T::Let("a".into()), T::Let("b".into())]),
+        (b"Lm", vec![T::Mut("a".into())]),
+        (b"Ll*", vec![T::Let("a".into()), T::Wildcard]),
+    ];
+    for v in [
+        tuple(vec![]),
+        tuple(vec![Value::Int(1)]),
+        tuple(vec![Value::Int(1), Value::str("b")]),
+        tuple(vec![Value::Int(1), Value::str("b"), Value::None]),
+        Value::Int(3),
+        Value::List(Rc::new(RefCell::new(vec![Value::Int(1), Value::Int(2)]))),
+    ] {
+        for (spec, targets) in &targets {
+            let want = interp.let_tuple_values(targets, v.clone());
+            let (ok, out, err) = run(&v, spec, targets.len());
+            match want {
+                Ok(vals) => {
+                    assert_eq!((ok, err), (1, None), "{v:?}");
+                    for (i, w) in vals {
+                        assert_eq!(format!("{:?}", clone_value_at(out[i])), format!("{w:?}"));
+                    }
+                }
+                Err(e) => assert_eq!((ok, err), (0, Some(e)), "{v:?}"),
+            }
+        }
+    }
+    let three = tuple(vec![Value::Int(1 << 40), Value::Float(0.5), Value::str("s")]);
+    // `for`: 文言と例外の種類が違う
+    assert_eq!(run(&three, b"Fff", 2).2.as_deref(), Some("ValueError: not enough values to unpack (expected 2, got 3)"));
+    assert_eq!(run(&Value::Int(1), b"Fff", 2).2.as_deref(), Some("TypeError: cannot unpack non-tuple value in for loop"));
+    // 数のまま・捨てる
+    let (ok, out, err) = run(&three, b"Fid_", 3);
+    assert_eq!((ok, out[0], f64::from_bits(out[1] as u64), out[2], err), (1, 1 << 40, 0.5, TL_NONE, None));
+    for spec in [b"Fii_", b"Fdd_", b"F_fi"] {
+        let (ok, _, err) = run(&three, spec, 3);
+        assert_eq!(ok, 0);
+        assert!(err.is_some_and(|e| e.contains("the static type of the value")), "{spec:?}");
+    }
+    // `let` は共有、`mut` は写し
+    let list = Rc::new(RefCell::new(vec![Value::Int(1)]));
+    let (_, out, _) = run(&tuple(vec![Value::List(list.clone()), Value::List(list.clone())]), b"Llm", 2);
+    let same = |h: i64| matches!(clone_value_at(h), Value::List(l) if Rc::ptr_eq(&l, &list));
+    assert_eq!((same(out[0]), same(out[1])), (true, false));
+    // 1 つの変数: Python の物でなければ何もしない
+    let before = with_state(|s| s.borrow().arena.len());
+    assert_eq!(run(&three, b"S_", 1).0, 1);
+    assert_eq!(with_state(|s| s.borrow().arena.len()), before + 1, "only the argument");
+    // 先に積まれた誤り
+    set_native_error("ValueError: earlier".to_string());
+    for spec in [&b"Lll"[..], b"S_"] {
+        let h = push_handle(three.clone());
+        let mut out = [0i64; 2];
+        assert_eq!(ar_unpack(h, spec.as_ptr(), spec.len() as i32 - 1, b"a".as_ptr(), 1, out.as_mut_ptr()), 0);
+    }
+    assert_eq!(take_error().as_deref(), Some("ValueError: earlier"));
+    super::abort_native_call(outermost);
+}
+
+/// field 117（speed_plan.md 2-20）: `d.items()` の並びはキーと値が交互。数は数のまま（積まない）、ほかはハンドル。辞書でない値・種類の違う
+/// 数は誤りで 0 個。
+#[test]
+fn dict_items_are_laid_out_in_pairs() {
+    let mut interp = crate::interpreter::Interpreter::new();
+    let outermost = super::enter_native_call(&mut interp as *mut _);
+    let mut d = crate::interpreter::DictData::new("Any".to_string(), "Any".to_string());
+    for (k, v) in [("a", 1 << 40), ("b", 2)] {
+        d.push_prehashed(crate::interpreter::ops::key_hash::hash_str(k), Value::str(k), Value::Int(v));
+    }
+    let h = push_handle(Value::Dict(Rc::new(RefCell::new(d))));
+    let run = |h: i64, kk: i32, vk: i32| {
+        let mut out = [0i64; 2];
+        let it = ar_iter_begin_items(h, kk, vk, out.as_mut_ptr());
+        // SAFETY: 並びは表の `NativeIter::Run` が持つ
+        let run = if out[1] == 0 { Vec::new() } else { unsafe { std::slice::from_raw_parts(out[0] as *const i64, out[1] as usize) }.to_vec() };
+        (it, run, take_error())
+    };
+    let before = with_state(|s| s.borrow().arena.len());
+    let (it, items, err) = run(h, 0, 1);
+    assert!(it <= -2 && err.is_none());
+    assert_eq!((items.len(), items[1], items[3]), (4, 1 << 40, 2));
+    assert!(matches!(clone_value_at(items[0]), Value::Str(s) if &*s == "a"));
+    assert!(matches!(clone_value_at(items[2]), Value::Str(s) if &*s == "b"));
+    assert_eq!(with_state(|s| s.borrow().arena.len()), before + 2, "the keys");
+    let (_, items, _) = run(h, 0, 0);
+    assert!(matches!(clone_value_at(items[1]), Value::Int(n) if n == 1 << 40));
+    for (h, kk, vk) in [(h, 1, 1), (h, 0, 2), (push_handle(Value::Int(3)), 0, 0)] {
+        let (it, items, err) = run(h, kk, vk);
+        assert_eq!((it, items.len()), (TL_NONE, 0));
+        assert!(err.is_some_and(|e| e.starts_with("TypeError") && e.contains("the static type of the value")));
+    }
+    set_native_error("ValueError: earlier".to_string());
+    let (it, _, err) = run(h, 0, 0);
+    assert_eq!((it, err.as_deref()), (TL_NONE, Some("ValueError: earlier")));
+    super::abort_native_call(outermost);
+}

@@ -77,6 +77,7 @@ impl<'a> GenCtx<'a> {
             // 代入は VM の `SetAttr` / `SetTraitAttr` と同じ入口（`attr_assign_evaled` / `trait_assign_evaled`・1-4）。
             // 代入先の形は `stmt_eligible` が `obj.attr` / `obj::T.attr` に絞っている。
             // `obj[key] = v`（speed_plan.md 2-7）: VM と同じく、値 → 容器 → キーの順に評価する
+            Stmt::LetTuple { targets, value, .. } => self.gen_let_tuple(targets, value),
             Stmt::AttrAssign { target: target @ Expr::Subscript { object, index, .. }, value, span: _ } => {
                 let (v, vt) = self.gen_expr(value);
                 let (oh, key) = self.gen_item_operands(object, index);
@@ -374,7 +375,7 @@ impl<'a> GenCtx<'a> {
                 self.br_cond(&cc, &body_blk, &exit_blk);
                 self.start_block(&body_blk);
                 self.loop_cb_from = Some(cb_from);
-                self.gen_loop_body(body, &cond_blk, &exit_blk, pre_pos, |_| {});
+                self.gen_loop_body(body, &cond_blk, &exit_blk, pre_pos, &mut |_| {}, |_| {});
                 self.start_block(&exit_blk);
             }
 
@@ -386,6 +387,7 @@ impl<'a> GenCtx<'a> {
                 // ── Flat list iteration path ──────────────────────────────────
                 // Activated when the iterator is a `let fixed_list[ClassName]` param.
                 let flat_info: Option<FlatListInfo> = ident_name(iter)
+                    .filter(|_| targets.len() == 1)
                     .and_then(|n| self.flat_list_params.get(n).cloned());
 
                 if let Some(ref fi) = flat_info {
@@ -462,7 +464,7 @@ impl<'a> GenCtx<'a> {
                     // 添字は戻り口で進める（`continue` も戻り口へ行く）。⚠ 以前は `continue` が見出しへ直接飛び、
                     //   添字を進めずに同じ要素を繰り返していた（終わらないループ・9-1 で発見）。
                     let (idx_r2, idx_al2) = (idx_r.clone(), idx_al.clone());
-                    self.gen_loop_body(body, &loop_blk, &exit_blk, pre_pos, move |s| {
+                    self.gen_loop_body(body, &loop_blk, &exit_blk, pre_pos, &mut |_| {}, move |s| {
                         let idx_next = s.fresh_reg();
                         s.ec(&format!("{idx_next} = add i64 {idx_r2}, 1"));
                         s.ec(&format!("store i64 {idx_next}, ptr {idx_al2}"));
@@ -470,7 +472,7 @@ impl<'a> GenCtx<'a> {
                     self.start_block(&exit_blk);
 
                 } else {
-                self.gen_for_loop(target, iter, body, &loop_blk, &exit_blk, None);
+                self.gen_for_loop(targets, iter, body, &loop_blk, &exit_blk, None);
                 } // end else (original path)
             }
 
@@ -505,23 +507,340 @@ impl<'a> GenCtx<'a> {
     /// 3. ほか: 要素のハンドルの並び（`CB_ITER_BEGIN`）か 1 つずつ（`CB_ITER_NEXT_AT`・7-20）
     pub(super) fn gen_for_loop(
         &mut self,
-        target: &str,
+        targets: &[String],
         iter: &Expr,
         body: &[Stmt],
         loop_blk: &str,
         exit_blk: &str,
         ctx: Option<BlockCtx>,
     ) {
-        let push_ctx = |s: &mut Self| {
-            if let Some(c) = &ctx {
-                s.block_stack.push(BlockCtx { iter_depth: s.iter_scopes.len(), ..c.clone() });
+        match targets {
+            [target] => self.gen_single_for(target, iter, body, loop_blk, exit_blk, ctx, &mut |_| {}),
+            _ => self.gen_unpacking_for(targets, iter, body, loop_blk, exit_blk, ctx),
+        }
+    }
+
+    /// `for a, b in ..`（speed_plan.md 2-20）。組を作らずに済む形（`enumerate(リスト)`・`d.items()`）は、番号と要素・キーと値を直接受ける。
+    /// ほかは要素を 1 つ取って分解する（`CB_UNPACK`）。できなければループを抜ける（誤りが積まれている）。
+    fn gen_unpacking_for(
+        &mut self,
+        targets: &[String],
+        iter: &Expr,
+        body: &[Stmt],
+        loop_blk: &str,
+        exit_blk: &str,
+        ctx: Option<BlockCtx>,
+    ) {
+        if let ([idx, elem], Some((inner, start))) = (targets, self.enumerate_call(iter)) {
+            return self.gen_enumerate_for(idx, elem, inner, start, body, loop_blk, exit_blk, ctx);
+        }
+        if let ([k, v], Some((dict, kinds))) = (targets, self.items_call(iter)) {
+            return self.gen_items_for([k, v], dict, kinds, body, loop_blk, exit_blk, ctx);
+        }
+        let kinds = self.unpack_kinds(self.iter_elem_type(iter).as_ref(), targets.len());
+        let (iv, it) = self.gen_expr(iter);
+        let ih = self.to_handle(&iv, it);
+        let fl = self.emit_for_begin(&ih);
+        let tuple_al = format!("%_ftup{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{tuple_al} = alloca i64, align 8"));
+        let fuse = self.new_loop_fuse_slot();
+        let pre_pos = self.loop_pre_pos();
+        self.br(loop_blk);
+        self.start_block(loop_blk);
+        self.emit_for_next(&fl, &fuse, &tuple_al, exit_blk);
+        self.push_for_ctx(&ctx);
+        self.loop_fuse_slot = Some(fuse);
+        let mut head = |s: &mut Self| {
+            let h = s.fresh_reg();
+            s.ec(&format!("{h} = load i64, ptr {tuple_al}"));
+            let spec: Vec<(Option<&str>, u8)> = targets
+                .iter()
+                .zip(&kinds)
+                .map(|(t, k)| if t == "_" { (None, b'_') } else { (Some(t.as_str()), k.map_or(b'f', num_spec)) })
+                .collect();
+            s.emit_unpack(&h, b'F', &spec, Some(exit_blk));
+        };
+        self.gen_loop_body(body, loop_blk, exit_blk, pre_pos, &mut head, |_| {});
+        self.pop_for_ctx(&ctx);
+        self.start_block(exit_blk);
+        self.drop_iter_scope(&fl.iter_al);
+    }
+
+    fn push_for_ctx(&mut self, ctx: &Option<BlockCtx>) {
+        if let Some(c) = ctx {
+            let c = BlockCtx { iter_depth: self.iter_scopes.len(), ..c.clone() };
+            self.block_stack.push(c);
+        }
+    }
+
+    fn pop_for_ctx(&mut self, ctx: &Option<BlockCtx>) {
+        if ctx.is_some() {
+            self.block_stack.pop();
+        }
+    }
+
+    /// `enumerate(xs)` / `enumerate(xs, <数のリテラルか int のローカル>)` で、`xs` が（Python の物を含みえない）リスト・文字列・辞書なら、
+    /// `xs` と始めの数。VM の `enumerate` も、これらは呼んだ時点の写しを回す。
+    fn enumerate_call<'e>(&self, iter: &'e Expr) -> Option<(&'e Expr, Option<&'e Expr>)> {
+        let Expr::Call { func, args, .. } = iter else { return None };
+        if self.typed_mode || self.blk_mode || !self.plain_builtin(func, "enumerate") {
+            return None;
+        }
+        let (inner, start) = match args.as_slice() {
+            [crate::ast::CallArg::Positional(x)] => (x, None),
+            [crate::ast::CallArg::Positional(x), crate::ast::CallArg::Positional(s)] => (x, Some(s)),
+            _ => return None,
+        };
+        let start_ok = match start {
+            None | Some(Expr::Int(_)) => true,
+            Some(Expr::Ident { name, .. }) => self.locals.get(name).is_some_and(|(_, t)| *t == Ty::Int),
+            Some(_) => false,
+        };
+        let inner_ok = match self.value_ty(inner)? {
+            crate::type_check::InferredType::ListOf(t) => self.arrow_only(&t),
+            crate::type_check::InferredType::Str => true,
+            crate::type_check::InferredType::DictOf(k, _) => self.arrow_only(&k),
+            _ => false,
+        };
+        (start_ok && inner_ok).then_some((inner, start))
+    }
+
+    /// 値が必ず Arrow の値（Python の物でない）と言える型か。`Any`・共用体・型の分からないものは偽。
+    fn arrow_only(&self, t: &crate::type_check::InferredType) -> bool {
+        use crate::type_check::InferredType as T;
+        match t {
+            T::Int | T::Float | T::Bool | T::Str | T::Bytes => true,
+            T::ListOf(_) | T::DictOf(..) | T::SetOf(_) | T::Tuple(_) => true,
+            T::NamedInstance(n) => self.annotations.is_arrow_class(n),
+            _ => false,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn gen_enumerate_for(
+        &mut self,
+        idx: &str,
+        elem: &str,
+        inner: &Expr,
+        start: Option<&Expr>,
+        body: &[Stmt],
+        loop_blk: &str,
+        exit_blk: &str,
+        ctx: Option<BlockCtx>,
+    ) {
+        let ctr = format!("%_enum{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{ctr} = alloca i64, align 8"));
+        let first = match start {
+            Some(e) => self.gen_expr(e).0,
+            None => "0".to_string(),
+        };
+        self.ec(&format!("store i64 {first}, ptr {ctr}"));
+        let mut head = |s: &mut Self| {
+            let (n, n1) = (s.fresh_reg(), s.fresh_reg());
+            s.ec(&format!("{n} = load i64, ptr {ctr}"));
+            s.ec(&format!("{n1} = add i64 {n}, 1"));
+            s.ec(&format!("store i64 {n1}, ptr {ctr}"));
+            if idx != "_" {
+                let al = s.alloca_var(idx, Ty::Int);
+                s.store_val(Ty::Int, &n, &al);
             }
         };
-        let pop_ctx = |s: &mut Self| {
-            if ctx.is_some() {
-                s.block_stack.pop();
+        self.gen_single_for(elem, inner, body, loop_blk, exit_blk, ctx, &mut head);
+    }
+
+    /// `d.items()` で、`d` の静的な型が（Python の物を含みえない）辞書なら、`d` とキー・値の型区分。
+    fn items_call<'e>(&self, iter: &'e Expr) -> Option<(&'e Expr, [Ty; 2])> {
+        let Expr::Call { func, args, .. } = iter else { return None };
+        let Expr::Attr { object, attr, .. } = func.as_ref() else { return None };
+        if self.typed_mode || self.blk_mode || attr != "items" || !args.is_empty() {
+            return None;
+        }
+        let Some(crate::type_check::InferredType::DictOf(k, v)) = self.value_ty(object) else { return None };
+        if !self.arrow_only(&k) || !self.arrow_only(&v) {
+            return None;
+        }
+        let ty = |t: &crate::type_check::InferredType| super::num::num_ty(t).unwrap_or(Ty::Handle);
+        Some((object.as_ref(), [ty(&k), ty(&v)]))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn gen_items_for(
+        &mut self,
+        targets: [&str; 2],
+        dict: &Expr,
+        kinds: [Ty; 2],
+        body: &[Stmt],
+        loop_blk: &str,
+        exit_blk: &str,
+        ctx: Option<BlockCtx>,
+    ) {
+        let (dv, dt) = self.gen_expr(dict);
+        let dh = self.to_handle(&dv, dt);
+        // 捨てる変数は数として受けない（積まずに済むのは数だけなので、そのまま）
+        let fl = self.emit_items_begin(&dh, kinds);
+        let cur = [0, 1].map(|_| {
+            let al = format!("%_item{}", self.reg);
+            self.reg += 1;
+            self.ea(&format!("{al} = alloca i64, align 8"));
+            al
+        });
+        let fuse = self.new_loop_fuse_slot();
+        let pre_pos = self.loop_pre_pos();
+        self.br(loop_blk);
+        self.start_block(loop_blk);
+        self.emit_run_next(&fl, &fuse, &[(&cur[0], Ty::Int), (&cur[1], Ty::Int)], exit_blk);
+        self.push_for_ctx(&ctx);
+        self.loop_fuse_slot = Some(fuse);
+        let mut head = |s: &mut Self| {
+            for ((target, al), ty) in targets.iter().zip(&cur).zip(kinds) {
+                if *target == "_" {
+                    continue;
+                }
+                let bits = s.fresh_reg();
+                s.ec(&format!("{bits} = load i64, ptr {al}"));
+                let v = if ty == Ty::Float { s.num_from_bits(&bits, ty).0 } else { bits };
+                let var = s.alloca_var(target, ty);
+                s.store_val(ty, &v, &var);
             }
         };
+        self.gen_loop_body(body, loop_blk, exit_blk, pre_pos, &mut head, |_| {});
+        self.pop_for_ctx(&ctx);
+        self.start_block(exit_blk);
+        self.drop_iter_scope(&fl.iter_al);
+    }
+
+    /// `for` の反復対象の要素の静的な型。
+    fn iter_elem_type(&self, iter: &Expr) -> Option<crate::type_check::InferredType> {
+        use crate::type_check::InferredType as T;
+        let nid = annotatable_node_id(iter).filter(|n| *n != 0)?;
+        if self.annotations.py_iter(nid).is_some() {
+            return None;
+        }
+        match self.value_ty(iter)? {
+            T::ListOf(t) | T::FixedListOf(t) | T::ListLikeOf(t) | T::SetOf(t) | T::FrozenSetOf(t) | T::IteratorOf(t) | T::DictOf(t, _) => Some(*t),
+            T::Str => Some(T::Str),
+            T::Bytes => Some(T::Int),
+            _ => None,
+        }
+    }
+
+    /// 型 `t`（`n` 要素の組）の各要素が数なら、その型区分（分解で数のまま受ける）。
+    fn unpack_kinds(&self, t: Option<&crate::type_check::InferredType>, n: usize) -> Vec<Option<Ty>> {
+        match t {
+            Some(crate::type_check::InferredType::Tuple(ts)) if ts.len() == n && !self.typed_mode && !self.blk_mode => {
+                ts.iter().map(super::num::num_ty).collect()
+            }
+            _ => vec![None; n],
+        }
+    }
+
+    /// 組 `h` を分解して変数に束縛する（`CB_UNPACK`）。`spec` は変数ごとの（名前・指定の 1 字）。`on_error` があれば、できないとき
+    /// そこへ飛ぶ。
+    fn emit_unpack(&mut self, h: &str, mode: u8, spec: &[(Option<&str>, u8)], on_error: Option<&str>) {
+        let n = spec.len();
+        let out = format!("%_unp{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{out} = alloca [{n} x i64], align 8"));
+        let bytes: Vec<u8> = std::iter::once(mode).chain(spec.iter().map(|(_, k)| *k)).collect();
+        let spec_ptr = self.str_const(&bytes);
+        let names = spec.iter().map(|(n, _)| n.unwrap_or("_")).collect::<Vec<_>>().join("\x1f");
+        let names_ptr = self.str_const(names.as_bytes());
+        // 積むもの（ハンドルで受ける変数）があれば数える（戻り値は `i32`）
+        if spec.iter().any(|(_, k)| matches!(k, b'l' | b'm' | b'f')) {
+            self.push_sites += 1;
+        }
+        let ok = self.call_cb(CB_UNPACK, &[
+            format!("i64 {h}"), spec_ptr, format!("i32 {n}"), names_ptr, format!("i32 {}", names.len()), format!("ptr {out}"),
+        ]);
+        if let Some(exit) = on_error {
+            let cont = self.fresh_blk();
+            let done = self.fresh_reg();
+            self.ec(&format!("{done} = icmp ne i32 {ok}, 0"));
+            self.br_cond(&done, &cont, exit);
+            self.start_block(&cont);
+        }
+        for (i, (name, kind)) in spec.iter().enumerate() {
+            let Some(name) = name else { continue };
+            let ty = match kind {
+                b'i' => Ty::Int,
+                b'd' => Ty::Float,
+                b'l' | b'm' | b'f' => Ty::Handle,
+                _ => continue,
+            };
+            let (ep, bits) = (self.fresh_reg(), self.fresh_reg());
+            self.ec(&format!("{ep} = getelementptr inbounds [{n} x i64], ptr {out}, i32 0, i32 {i}"));
+            self.ec(&format!("{bits} = load i64, ptr {ep}, align 8"));
+            let v = if ty == Ty::Float { self.num_from_bits(&bits, ty).0 } else { bits };
+            let var = self.alloca_var(name, ty);
+            self.store_val(ty, &v, &var);
+        }
+    }
+
+    /// `let a, mut b = t`（speed_plan.md 2-20）。右辺が組のリテラルで、要素が全部数・文字列などなら、組を作らずに束縛する。
+    fn gen_let_tuple(&mut self, targets: &[crate::ast::TupleTarget], value: &Expr) {
+        use crate::ast::TupleTarget as T;
+        let named: Vec<(Option<&str>, u8)> = targets
+            .iter()
+            .map(|t| match t {
+                T::Let(n) | T::Bare(n) => (Some(n.as_str()).filter(|n| *n != "_"), b'l'),
+                T::Mut(n) => (Some(n.as_str()).filter(|n| *n != "_"), b'm'),
+                T::Wildcard => (None, b'*'),
+            })
+            .collect();
+        let items: Option<Vec<&Expr>> = match value {
+            Expr::Tuple(items) if items.len() == targets.len() && items.iter().all(|e| !e.is_spread()) => {
+                Some(items.iter().map(|e| e.expr()).collect())
+            }
+            _ => None,
+        };
+        if let (Some(items), false) = (items, named.iter().any(|(_, k)| *k == b'*')) {
+            let vals: Vec<(String, Ty)> = items
+                .iter()
+                .map(|e| {
+                    let (v, vt) = self.gen_expr(e);
+                    self.unbox_num(&v, vt)
+                })
+                .collect();
+            if items.iter().zip(&vals).all(|(e, (_, vt))| *vt != Ty::Handle || self.sound_plain(e)) {
+                for ((name, _), (v, vt)) in named.iter().zip(&vals) {
+                    let Some(name) = name else { continue };
+                    let st = store_ty(*vt);
+                    let v = if st == Ty::Handle { self.to_handle(v, *vt) } else { v.clone() };
+                    let al = self.alloca_var(name, st);
+                    self.store_val(st, &v, &al);
+                }
+                return;
+            }
+            let handles: Vec<String> = vals.iter().map(|(v, vt)| self.to_handle(v, *vt)).collect();
+            let arr = self.spill_handle_array(&handles, "ltup");
+            let h = self.call_cb(CB_MAKE_TUPLE, &[format!("ptr {arr}"), format!("i32 {}", handles.len())]);
+            return self.emit_unpack(&h, b'L', &named, None);
+        }
+        let kinds = self.unpack_kinds(self.value_ty(value).as_ref(), targets.len());
+        let spec: Vec<(Option<&str>, u8)> = named
+            .into_iter()
+            .zip(kinds)
+            .map(|((n, k), num)| (n, if k == b'*' { k } else { num.map_or(k, num_spec) }))
+            .collect();
+        let (v, vt) = self.gen_expr(value);
+        let h = self.to_handle(&v, vt);
+        self.emit_unpack(&h, b'L', &spec, None);
+    }
+
+    /// 変数が 1 つの `for`。`head` は、要素を変数に入れた後・本体の前に出すコード（ループの周ごとの積みとして数える）。
+    #[allow(clippy::too_many_arguments)]
+    fn gen_single_for(
+        &mut self,
+        target: &str,
+        iter: &Expr,
+        body: &[Stmt],
+        loop_blk: &str,
+        exit_blk: &str,
+        ctx: Option<BlockCtx>,
+        head: &mut dyn FnMut(&mut Self),
+    ) {
         // 1. カウンタのループ（イテレータもループ変数の箱詰めも作らない）。
         // 載らなければ、評価済みの引数で range を作って今までの道へ（引数は 1 回だけ評価する）。
         let ih = match range_call_args(iter).filter(|_| self.plain_builtin(range_callee(iter), "range")) {
@@ -534,9 +853,9 @@ impl<'a> GenCtx<'a> {
                     })
                     .collect();
                 if let Some(step) = range_counter_step(&evaled, rargs) {
-                    push_ctx(self);
-                    self.emit_range_loop(target, &evaled, step, body, loop_blk, exit_blk);
-                    pop_ctx(self);
+                    self.push_for_ctx(&ctx);
+                    self.emit_range_loop(target, &evaled, step, body, loop_blk, exit_blk, head);
+                    self.pop_for_ctx(&ctx);
                     return;
                 }
                 let handles: Vec<String> = evaled.iter().map(|(v, vt)| self.to_handle(v, *vt)).collect();
@@ -556,10 +875,10 @@ impl<'a> GenCtx<'a> {
             self.br(loop_blk);
             self.start_block(loop_blk);
             self.emit_num_for_next(&fl, &fuse, &tgt_al, t, exit_blk);
-            push_ctx(self);
+            self.push_for_ctx(&ctx);
             self.loop_fuse_slot = Some(fuse);
-            self.gen_loop_body(body, loop_blk, exit_blk, pre_pos, |_| {});
-            pop_ctx(self);
+            self.gen_loop_body(body, loop_blk, exit_blk, pre_pos, head, |_| {});
+            self.pop_for_ctx(&ctx);
             self.start_block(exit_blk);
             self.drop_iter_scope(&fl.iter_al);
             return;
@@ -577,10 +896,21 @@ impl<'a> GenCtx<'a> {
         self.br(loop_blk);
         self.start_block(loop_blk);
         self.emit_for_next(&fl, &fuse, &tgt_al, exit_blk);
-        push_ctx(self);
+        self.push_for_ctx(&ctx);
         self.loop_fuse_slot = Some(fuse);
-        self.gen_loop_body(body, loop_blk, exit_blk, pre_pos, |_| {});
-        pop_ctx(self);
+        // `mut` でないループ変数は Python の物を受けない（D-11・VM の `implicit_for_targets`。known_bugs.md #60）。要素が Arrow の値と
+        // 分かる型なら確かめない
+        let check = target != "_" && !self.iter_elem_type(iter).is_some_and(|t| self.arrow_only(&t));
+        let mut head = |s: &mut Self| {
+            if check {
+                let h = s.fresh_reg();
+                s.ec(&format!("{h} = load i64, ptr {tgt_al}"));
+                s.emit_unpack(&h, b'S', &[(Some(target), b'_')], Some(exit_blk));
+            }
+            head(s);
+        };
+        self.gen_loop_body(body, loop_blk, exit_blk, pre_pos, &mut head, |_| {});
+        self.pop_for_ctx(&ctx);
         self.start_block(exit_blk);
         self.drop_iter_scope(&fl.iter_al);
         // ループの後の名前は、この `for` の変数ではない
@@ -597,6 +927,7 @@ impl<'a> GenCtx<'a> {
         body: &[Stmt],
         header: &str,
         exit: &str,
+        head: &mut dyn FnMut(&mut Self),
     ) {
         let (start, stop) = match evaled {
             [stop] => ("0".to_string(), stop.0.clone()),
@@ -623,7 +954,7 @@ impl<'a> GenCtx<'a> {
         let next = self.fresh_reg();
         self.ec(&format!("{next} = add i64 {c}, {step}"));
         self.ec(&format!("store i64 {next}, ptr {cnt}"));
-        self.gen_loop_body(body, header, exit, pre_pos, |_| {});
+        self.gen_loop_body(body, header, exit, pre_pos, head, |_| {});
         self.start_block(exit);
     }
 
@@ -1327,6 +1658,7 @@ impl<'a> GenCtx<'a> {
         header: &str,
         exit: &str,
         pre_pos: Option<usize>,
+        head: &mut dyn FnMut(&mut Self),
         latch_extra: impl FnOnce(&mut Self),
     ) {
         let latch = self.fresh_blk();
@@ -1337,6 +1669,7 @@ impl<'a> GenCtx<'a> {
         // 見出しが巻き戻しを受け持てるループ（7-15）。本体の入れ子のループに渡さないよう、本体を出す前に取り出す
         let fuse = self.loop_fuse_slot.take();
         self.loop_stack.push((latch.clone(), exit.to_string()));
+        head(self);
         self.gen_stmts(body);
         self.loop_stack.pop();
         self.br(&latch);
@@ -1486,6 +1819,11 @@ fn attr_target(target: &Expr) -> (&Expr, Option<&str>, &str) {
         Expr::TraitAccess { object, trait_name, attr } => (object, Some(trait_name), attr),
         other => unreachable!("attribute assignment target must be checked by stmt_eligible: {other:?}"),
     }
+}
+
+/// 数の変数の、分解の指定の 1 字（`CB_UNPACK`）。
+fn num_spec(t: Ty) -> u8 {
+    if t == Ty::Float { b'd' } else { b'i' }
 }
 
 /// [`GenCtx::checked_num_ty`] が見つけた、確かめてから読むフィールド（7-17 ②）: 受け手（ローカル変数 `name`・入れ子なら

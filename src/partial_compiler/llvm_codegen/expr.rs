@@ -405,7 +405,6 @@ impl<'a> GenCtx<'a> {
             // ⚠ 多ターゲット（`for k, v in ...`）はネイティブ非適格にしてある
             //   （`expr_eligible` 側）。ここでは先頭 1 つだけを見る。
             Expr::ForExpr { targets, iter, body, .. } => {
-                let target = &targets[0];
                 // Accumulator list (for loop_yield) or result slot (for block_return)
                 let result_al = format!("%_for_res{}", self.blk);
                 self.blk += 1;
@@ -429,7 +428,7 @@ impl<'a> GenCtx<'a> {
                     result_al: result_al.clone(), result_ty: Ty::Handle, exit_label: exit_blk.clone(), list_al: list_al.clone(),
                     iter_depth: 0,
                 };
-                self.gen_for_loop(target, iter, body, &loop_blk, &exit_blk, Some(ctx));
+                self.gen_for_loop(targets, iter, body, &loop_blk, &exit_blk, Some(ctx));
                 // Return list if loop_yield was used, else result slot
                 let r = self.fresh_reg();
                 if let Some(la) = &list_al {
@@ -470,7 +469,7 @@ impl<'a> GenCtx<'a> {
                     iter_depth: self.iter_scopes.len(),
                 });
                 self.loop_cb_from = Some(cb_from);
-                self.gen_loop_body(body, &cond_blk, &exit_blk, pre_pos, |_| {});
+                self.gen_loop_body(body, &cond_blk, &exit_blk, pre_pos, &mut |_| {}, |_| {});
                 self.block_stack.pop();
                 self.start_block(&exit_blk);
                 let r = self.fresh_reg();
