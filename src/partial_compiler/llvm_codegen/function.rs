@@ -34,6 +34,7 @@ impl<'a> GenCtx<'a> {
         self.preread_fields.clear();
         self.fn_param_trampolines.clear();
         self.in_init = name.ends_with("____init__");
+        self.ret_counts = (0, 0);
         self.current_fn_ret = ret_ty;
         // この関数の `_impl` がアリーナへ積むかを数え始める（入口の先読みを含む・9-2）
         let pushes_at_start = self.push_sites;
@@ -164,6 +165,10 @@ impl<'a> GenCtx<'a> {
         }
         if self.fail_sites > fails_at_start {
             self.fn_fails.insert(name.to_string());
+        }
+        let (returns, fresh) = self.ret_counts;
+        if ret_ty == Ty::Handle && returns > 0 && returns == fresh {
+            self.fn_returns_fresh.insert(name.to_string());
         }
 
         let attr = export_attr();

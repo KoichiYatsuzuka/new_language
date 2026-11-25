@@ -176,6 +176,8 @@ impl<'a> GenCtx<'a> {
                     self.ret_handle(&n);
                 } else {
                     let h = self.to_handle(&v, vt);
+                    self.ret_counts.0 += 1;
+                    self.ret_counts.1 += usize::from(self.fresh_regs.contains(&h));
                     self.ret_handle(&h);
                 }
             }

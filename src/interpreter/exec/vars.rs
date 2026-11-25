@@ -184,6 +184,33 @@ impl Interpreter {
         Ok(copied)
     }
 
+    /// 作りたての値（持ち手が 1 つ）を、写さずにその場で束縛できるなら行って真（[`Self::bind_copy_held`] と同じ結果・speed_plan.md 2-6）。
+    /// 偽なら何もしない。対象は、中に共有された値が無いインスタンス（`let` は `__freeze__` の無いクラスだけ・その場でフリーズする）と、
+    /// 数・文字列だけのリスト。Python の物・Python の物を含みうる容器・フックを呼ぶものは対象外。
+    pub(crate) fn bind_fresh_in_place(mode: BindCopy, value: &Value) -> bool {
+        let freezes = mode == BindCopy::CopyFreeze;
+        match value {
+            Value::Instance(rc) => {
+                if !Self::is_unshared(value, 1) || (freezes && rc.borrow().class.has_freeze_method()) {
+                    return false;
+                }
+                if freezes {
+                    Self::freeze_instance(rc);
+                }
+            }
+            Value::List(rc) => {
+                let alone = std::rc::Rc::strong_count(rc) == 1 && std::rc::Rc::weak_count(rc) == 0;
+                let plain = alone && rc.try_borrow().is_ok_and(|xs| xs.iter().all(Self::is_plain_scalar));
+                if !plain {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Bind, value, true);
+        true
+    }
+
     /// `let` 宣言を実行する。
     pub(crate) fn exec_let(
         &mut self,

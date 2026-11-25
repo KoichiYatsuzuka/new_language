@@ -497,21 +497,10 @@ impl<'a> GenCtx<'a> {
                 if let Some(r) = self.emit_direct_construct(name, &arg_exprs, mask) {
                     return r;
                 }
-                let ptr = self.str_const(name.as_bytes());
-                let len = name.len() as i32;
-                let handles: Vec<String> = arg_exprs.iter()
-                    .map(|(v, vt)| self.to_handle(v, *vt))
-                    .collect();
                 // 呼び出し箇所ごとのセルにクラスの番号を覚えさせ、2 回目からは名前で引かない（10-2・`ar_construct_ic`）
                 let cell = self.ic_cell();
-                return if handles.is_empty() {
-                    self.call_cb(CB_CONSTRUCT_IC, &[cell, ptr, format!("i32 {len}"), "ptr null".to_string(), "i32 0".to_string(), format!("i32 {mask}")])
-                } else {
-                    let n   = handles.len();
-                    let arr = self.spill_handle_array(&handles, "kargs");
-                    self.emit_fresh_mask(&handles);
-                    self.call_cb(CB_CONSTRUCT_IC, &[cell, ptr, format!("i32 {len}"), format!("ptr {arr}"), format!("i32 {n}"), format!("i32 {mask}")])
-                };
+                let name = name.to_string();
+                return self.emit_construct_args(cell, &name, &arg_exprs, mask);
             }
         }
 

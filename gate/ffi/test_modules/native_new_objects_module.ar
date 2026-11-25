@@ -1,0 +1,234 @@
+# native_new_objects_module.ar — 生成・格納・新しい値の束縛（speed_plan.md 2-6）。gate/ffi/native_new_objects.ar が読む
+
+class V:
+    mut x: float
+    mut y: float
+
+    fn __add__(let self, let o: V) -> V:
+        return V(self.x + o.x, self.y + o.y)
+
+    fn scaled(let self, let k: float) -> V:
+        return V(self.x * k, self.y * k)
+
+    fn me(let self) -> V:
+        return self
+
+    fn bump(mut self) -> float:
+        self.x += 100.0
+        return self.x
+
+class Tag:
+    mut name: str
+    mut n: int
+
+class Body:
+    mut name: str
+    mut pos: V
+    mut tag: Tag
+    mut mass: float
+    mut trail: list[float]
+    mut hits: int
+    mut live: bool
+    let id: int
+
+class Pair:
+    mut a: V
+    mut b: V
+    mut xs: list[V]
+
+    fn poke(mut self) -> float:
+        self.a.x += 1000.0
+        self.xs[0].y += 1000.0
+        return self.a.x + self.b.x + self.xs[0].y
+
+class Boxed:
+    mut name: str
+    mut any: Any
+    mut opt: Option[int]
+
+class Narrow:
+    mut name: str
+    mut small: int8
+    mut f: float32
+
+class Guarded:
+    mut name: str
+    private:
+    mut secret: float
+    public:
+    fn peek(let self) -> float:
+        return self.secret
+
+class Own:
+    mut name: str
+    mut twice: int
+
+    fn __init__(mut self, let name: str, let k: int) -> None:
+        self.name = name + "!"
+        self.twice = k * 2
+
+fn make(let i: int) -> Body:
+    mut tr: list[float] = [1.5]
+    mut b = Body("b" + str(i), V(float(i), 2.0), Tag("t", i), 0.5, tr, i, i > 1, 7)
+    tr.append(9.0)
+    return b
+
+fn fresh_body(let i: int) -> Body:
+    return Body("f", V(1.0, 1.0), Tag("t", i), float(i), [0.5], i, True, i)
+
+fn either(let i: int, let v: V) -> V:
+    if i > 0:
+        return V(1.0, 2.0)
+    return v
+
+fn same_value_twice() -> list[float]:
+    mut v = V(1.0, 2.0)
+    mut p = Pair(v, v, [v, v])
+    p.a.x = 10.0
+    v.y = 20.0
+    p.xs[0].x = 30.0
+    return [p.a.x, p.b.x, p.a.y, v.x, p.xs[0].x, p.xs[1].x]
+
+fn from_let(let v: V) -> list[float]:
+    mut p = Pair(v, V(3.0, 4.0), [])
+    p.a.x = 10.0
+    p.xs.append(V(5.0, 6.0))
+    return [v.x, p.a.x, p.b.y, p.xs[0].x]
+
+fn poke_new(let v: V, let vs: list[V]) -> list[float]:
+    let r = Pair(v, v, vs).poke()
+    return [r, v.x, v.y, vs[0].y]
+
+fn returned_is_a_copy() -> list[float]:
+    mut a = V(1.0, 2.0)
+    let r = a.me().bump()
+    return [r, a.x, a.bump()]
+
+fn either_of_let(let v: V) -> list[float]:
+    mut y = either(0, v)
+    y.x = 6.0
+    return [v.x, y.x]
+
+fn either_of_new() -> list[float]:
+    return either_of_let(V(1.0, 2.0))
+
+fn either_body(let i: int, let b: Body) -> Body:
+    if i > 0:
+        return fresh_body(i)
+    return b
+
+fn either_body_of_let(let b: Body) -> list[str]:
+    mut y = either_body(0, b)
+    y.name = "y"
+    return [b.name, y.name]
+
+fn either_body_of_new() -> list[str]:
+    return either_body_of_let(fresh_body(2))
+
+fn got(let d: dict[str, Tag]) -> list[Any]:
+    mut q = d.get("a", Tag("z", 0))
+    q.name = "q"
+    q.n = 9
+    return [d["a"].name, d["a"].n, q.name, q.n]
+
+fn writes_frozen() -> float:
+    let b = fresh_body(4)
+    mut c = b
+    c.mass = 1.0
+    return c.mass
+
+fn store_fresh(mut b: Body) -> list[float]:
+    b.pos = V(7.0, 8.0)
+    b.tag = Tag("new", 3)
+    b.trail = [1.0, 2.0]
+    mut q = b.pos
+    b.pos.x = 70.0
+    b.trail.append(3.0)
+    return [b.pos.x, q.x, float(len(b.trail)), float(b.tag.n)]
+
+fn store_shared(mut b: Body, mut v: V) -> list[float]:
+    b.pos = v
+    v.x = 100.0
+    let before = b.pos.x
+    b.pos = v.scaled(2.0)
+    b.pos = b.pos
+    v.x = 1.0
+    return [before, b.pos.x]
+
+fn results() -> list[float]:
+    mut a = fresh_body(1)
+    mut b = fresh_body(2)
+    a.pos.x = 50.0
+    let c = fresh_body(3)
+    mut d = c.copy()
+    d.mass = 99.0
+    return [a.pos.x, b.pos.x, c.mass, d.mass]
+
+fn results_of_either() -> list[float]:
+    mut v = V(9.0, 9.0)
+    mut x = either(1, v)
+    mut y = either(0, v)
+    x.x = 5.0
+    y.x = 6.0
+    v.y = 7.0
+    return [x.x, y.x, y.y, v.x, v.y]
+
+fn chains() -> list[float]:
+    mut a = V(1.0, 2.0)
+    mut b = V(3.0, 4.0)
+    let c = a + b + a.scaled(2.0)
+    a.x = 100.0
+    mut d = a + b
+    d.x = 0.0
+    mut e = a.me()
+    e.y = 55.0
+    return [c.x, c.y, a.x, a.y, d.y, e.y, (a + b).scaled(2.0).x]
+
+fn args_of_calls() -> float:
+    return total(fresh_body(1), V(1.0, 2.0), [V(3.0, 4.0)])
+
+fn total(let b: Body, let v: V, let vs: list[V]) -> float:
+    mut t = b.mass + b.pos.x + v.y
+    for x in vs:
+        t += x.x
+    return t
+
+fn frozen() -> list[float]:
+    let b = fresh_body(4)
+    mut c = b.copy()
+    c.mass = 1.0
+    c.pos.x = 33.0
+    return [b.mass, b.pos.x, c.mass, c.pos.x]
+
+fn others() -> list[Any]:
+    let b = Boxed("x", [1, 2], None)
+    let c = Boxed("y", V(1.0, 2.0).x, 5)
+    let n = Narrow("n", 300, 0.1)
+    let g = Guarded("g", 4.5)
+    let o = Own("own", 4)
+    return [b.any, b.opt, c.any, c.opt, n.small, n.f == 0.1, g.peek(), o.name, o.twice]
+
+fn many(let n: int) -> float:
+    mut t = 0.0
+    mut i = 0
+    while i < n:
+        let b = fresh_body(i)
+        mut c = Body("c", b.pos, Tag("t", i), b.mass, b.trail, i, True, i)
+        c.trail.append(1.0)
+        c.pos.x += 1.0
+        t += c.pos.x + b.pos.x + float(len(c.trail)) + float(len(b.trail))
+        i += 1
+    return t
+
+fn wrong(let v: Any) -> Any:
+    return Body("w", v mustbe V, Tag("t", 1), 1.0, [], 1, True, 1)
+
+fn raises(let i: int) -> Body:
+    if i > 0:
+        raise ValueError("made nothing")
+    return Body("r", V(1.0, 1.0), Tag("t", i), 1.0, [], i, True, i)
+
+fn uses_raises(mut b: Body, let i: int) -> str:
+    b.pos = raises(i).pos
+    b.name = "after"
+    return b.name

@@ -76,6 +76,28 @@ pub(super) extern "C" fn ar_assign_attr_ic(obj_h: i64, name_ptr: *const u8, name
     assign_attr_ic_value(obj_h, name_ptr, name_len, val, cell);
 }
 
+/// field 113（speed_plan.md 2-6）: `val_h` が作りたての値を積んだばかりの欄（生成コードの印・12-1）。値を欄から取り出すので、持ち手が
+/// 1 つになり、格納の前の複製が要らない（VM はスタックの値を渡し切る）。誤りが積まれていれば取り出さない（何もしない）。
+pub(super) extern "C" fn ar_assign_attr_fresh(obj_h: i64, name_ptr: *const u8, name_len: i32, val_h: i64, cell: *mut u64) {
+    let val = with_state(|s| {
+        let mut st = s.borrow_mut();
+        if st.error.is_some() {
+            return None;
+        }
+        if val_h < INT_CACHE_BASE as i64 {
+            return Some(st.clone_value(val_h));
+        }
+        // いちばん上の欄なら欄ごと消す（周の終わりの巻き戻しで捨てる値が減る）
+        if val_h as usize + 1 == st.arena.len() {
+            return st.arena.pop();
+        }
+        Some(st.arena.get_mut(val_h as usize).map_or(Value::None, |slot| std::mem::replace(slot, Value::None)))
+    });
+    if let Some(val) = val {
+        assign_attr_ic_value(obj_h, name_ptr, name_len, val, cell);
+    }
+}
+
 /// `obj.attr = <int>`（IC 付き・field 65・4-2）。値はハンドルにせず `Value::Int` で渡す（中身は field 61 と同じ）。
 pub(super) extern "C" fn ar_assign_int_field_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, v: i64, cell: *mut u64) {
     if assign_number_ic_hit(obj_h, name_ptr, name_len, Value::Int(v), cell) {

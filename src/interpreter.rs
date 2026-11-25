@@ -699,7 +699,7 @@ pub struct Interpreter {
     pub(crate) pending_disjoint: (usize, u32),
     /// クラスの番号ごとの、パーサが合成した `__init__` を呼ばずに格納する計画（native_object_access_plan.md 10-3・D-11）。
     /// 初めて生成するときに作る（`None` = 直接格納しない）。`classes/instantiate.rs` の `auto_init_plan`。
-    pub(self) auto_inits: ClassIdMap<Option<Rc<[crate::interpreter::classes::AutoInitSlot]>>>,
+    pub(self) auto_inits: ClassIdMap<Option<Rc<crate::interpreter::classes::AutoInitPlan>>>,
     /// デバッガの状態 2 本（#67 で `debugger::DebugState` へ束ねた）。
     pub(self) dbg: debugger::DebugState,
     /// イベントループの状態 4 本（#67 で `event_loop::EventState` へ束ねた）。

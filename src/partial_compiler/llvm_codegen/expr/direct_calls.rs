@@ -163,6 +163,10 @@ impl<'a> GenCtx<'a> {
                 self.ec(&format!("{raw} = call i64 {callee}({params})"));
                 let h = self.rewind_after_call(save, Some(&raw));
                 self.check_exc_after_call(sym);
+                // 呼ばれた側が作りたての値を返したなら、結果の欄を指すのはこのハンドルだけ（2-6）
+                if self.fresh_fns.contains(sym) {
+                    self.fresh_regs.insert(h.clone());
+                }
                 (h, Ty::Handle)
             }
         }

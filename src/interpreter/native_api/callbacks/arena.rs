@@ -91,6 +91,19 @@ pub(super) extern "C" fn ar_copy_arg(h: i64) -> i64 {
 pub(super) extern "C" fn ar_bind_value(mode: i32, h: i64) -> i64 {
     let fresh_bit = crate::interpreter::BindCopy::FRESH_BIT;
     let fresh = mode & fresh_bit != 0;
+    // 作りたての値がいちばん上の欄にあり、写しもフリーズのフックも要らなければ、欄のまま束縛する（speed_plan.md 2-6）
+    if fresh && h >= INT_CACHE_BASE as i64 {
+        let done = with_state_once(|s| {
+            let st = s.borrow();
+            st.error.is_none()
+                && h as usize + 1 == st.arena.len()
+                && crate::interpreter::BindCopy::from_code(mode & !fresh_bit)
+                    .is_some_and(|m| crate::interpreter::Interpreter::bind_fresh_in_place(m, &st.arena[h as usize]))
+        });
+        if done {
+            return h;
+        }
+    }
     let (has_err, val, interp_ptr, held) = with_state(|s| {
         let mut st = s.borrow_mut();
         let has_err = st.error.is_some();

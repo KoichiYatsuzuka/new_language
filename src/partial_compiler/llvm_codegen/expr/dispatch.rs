@@ -217,6 +217,10 @@ impl<'a> GenCtx<'a> {
         self.start_block(&b_join);
         let r = self.fresh_reg();
         self.ec(&format!("{r} = load {t}, ptr {slot}"));
+        // どちらの道も作りたての値（`CB_BINOP` の結果は新しい欄）
+        if ret == Ty::Handle && self.fresh_fns.contains(&sym) {
+            self.fresh_regs.insert(r.clone());
+        }
         if !negate {
             return Some((r, ret));
         }

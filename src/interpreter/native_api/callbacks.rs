@@ -172,6 +172,8 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     enum_member_ic: ar_enum_member_ic,
     eq_enum_member: ar_eq_enum_member,
     num_field_read_ptr: ar_num_field_read_ptr,
+    construct_args: ar_construct_args,
+    assign_attr_fresh: ar_assign_attr_fresh,
 };
 
 #[cfg(test)]

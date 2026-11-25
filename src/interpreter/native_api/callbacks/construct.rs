@@ -152,6 +152,72 @@ pub(super) extern "C" fn ar_construct_ic(
     construct_by_name(cell, name_ptr, name_len, args_ptr, n_args, mut_mask, fresh)
 }
 
+/// field 112（speed_plan.md 2-6）: [`ar_construct_ic`] と同じ生成で、数の引数は箱に入れない。箇所のクラスが決まっていて合成した
+/// `__init__` の直接格納で作れるなら、引数の並びも組み立てない。ほかは引数を積んで [`ar_construct_ic`] へ。
+pub(super) extern "C" fn ar_construct_args(
+    cell: *mut u64,
+    name_ptr: *const u8,
+    name_len: i32,
+    args: *const ArArg,
+    n_args: i32,
+    mut_mask: u32,
+    fresh: u32,
+) -> i64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    // SAFETY: 生成コードがスタックに並べた `n_args` 個。
+    let args = if n_args <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, n_args as usize) } };
+    let (has_err, interp_ptr) = with_state_once(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.interp_ptr)
+    });
+    if has_err {
+        return TL_NONE;
+    }
+    // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（IC のセルと同じ）
+    let packed = if cell.is_null() { 0 } else { unsafe { &*(cell as *const AtomicU64) }.load(Ordering::Relaxed) };
+    if packed != 0 && !interp_ptr.is_null() {
+        let interp = unsafe { &mut *interp_ptr };
+        if let Some(cls) = interp.native_classes.get(&((packed - 1) as u32)).cloned() {
+            let casts = |i: usize, p: &crate::ast::Param| {
+                args[i].kind == 0
+                    && with_state_once(|s| {
+                        let st = s.borrow();
+                        st.arena.get(args[i].a as usize).is_some_and(|v| crate::interpreter::Interpreter::may_cast_on_bind(p, v))
+                    })
+            };
+            let take = |i: usize| {
+                let v = match args[i].kind {
+                    1 => Value::Int(args[i].a),
+                    2 => Value::Float(f64::from_bits(args[i].a as u64)),
+                    _ => with_state_once(|s| take_handle(&mut s.borrow_mut(), args[i].a, fresh & 1u32.checked_shl(i as u32 + 1).unwrap_or(0) != 0)),
+                };
+                (v, mask_arg_is_mut(mut_mask, i))
+            };
+            if let Some(r) = interp.construct_direct(&cls, args.len(), casts, take) {
+                return finish_construct(r);
+            }
+        }
+    }
+    let handles: Vec<i64> = args
+        .iter()
+        .map(|a| match a.kind {
+            1 => push_handle(Value::Int(a.a)),
+            2 => push_handle(Value::Float(f64::from_bits(a.a as u64))),
+            _ => a.a,
+        })
+        .collect();
+    ar_set_fresh(fresh);
+    ar_construct_ic(cell, name_ptr, name_len, handles.as_ptr(), n_args, mut_mask)
+}
+
+/// ハンドルの値。作りたての印（`fresh`）があれば欄から取り出す（決まった欄・小さい整数の欄は取り出さない）。
+fn take_handle(st: &mut crate::interpreter::native_api::NativeCallState, h: i64, fresh: bool) -> Value {
+    if fresh && h >= crate::interpreter::native_api::INT_CACHE_BASE as i64 {
+        return st.arena.get_mut(h as usize).map_or(Value::None, |slot| std::mem::replace(slot, Value::None));
+    }
+    st.clone_value(h)
+}
+
 /// クラスを名前で引いて生成する（field 67 と field 70 の外れた道）。`cell` があればクラスを表とセルに入れる。
 /// 直後の生成・名前によるメソッド呼び出しの「作りたての引数」の印を入れる（field 75・2-4）。
 pub(super) extern "C" fn ar_set_fresh(mask: u32) {

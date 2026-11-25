@@ -33,6 +33,9 @@ impl<'a> GenCtx<'a> {
             pushing_fns:     HashSet::new(),
             fn_pushes:       HashSet::new(),
             failing_fns:     HashSet::new(),
+            fresh_fns:       HashSet::new(),
+            fn_returns_fresh: HashSet::new(),
+            ret_counts:      (0, 0),
             fn_fails:        HashSet::new(),
             fail_sites:      0,
             handle_store_log: Vec::new(),
@@ -123,15 +126,58 @@ impl<'a> GenCtx<'a> {
     /// 直後の `CB_CONSTRUCT_IC` / `CB_CALL_METHOD_IC` の前に `CB_SET_FRESH` で渡す（コールバックは欄から値を取り出す）。
     /// ⚠ 印を付けたレジスタは、その呼び出しの引数としてしか使わないこと（欄は空になる）。
     pub(super) fn emit_fresh_mask(&mut self, handles: &[String]) {
-        let mut mask = 0u32;
-        for (i, h) in handles.iter().enumerate().take(31) {
-            if self.fresh_regs.contains(h) {
-                mask |= 1 << (i + 1);
-            }
-        }
+        let mask = self.fresh_mask(handles);
         if mask != 0 {
             self.call_cb(CB_SET_FRESH, &[format!("i32 {mask}")]);
         }
+    }
+
+    /// `handles` のうち作りたての値の印（bit i+1 = `handles[i]`）。
+    fn fresh_mask(&self, handles: &[String]) -> u32 {
+        handles.iter().enumerate().take(31).filter(|(_, h)| self.fresh_regs.contains(*h)).fold(0, |m, (i, _)| m | 1 << (i + 1))
+    }
+
+    /// クラスの生成（評価済みの引数 `arg_exprs`）。数の引数は箱に入れない（`CB_CONSTRUCT_ARGS`・speed_plan.md 2-6）。
+    pub(super) fn emit_construct_args(&mut self, cell: String, class: &str, arg_exprs: &[(String, Ty)], mut_mask: u32) -> String {
+        let name = self.str_const(class.as_bytes());
+        let n = arg_exprs.len();
+        // 箱に入れる引数（真偽値・ハンドル）を先に用意する（数は入れない）
+        let words: Vec<(i64, String)> = arg_exprs
+            .iter()
+            .map(|(v, vt)| match vt {
+                Ty::Int => (1, v.clone()),
+                Ty::Float => {
+                    let bits = self.fresh_reg();
+                    self.ec(&format!("{bits} = bitcast double {v} to i64"));
+                    (2, bits)
+                }
+                Ty::Bool | Ty::Handle => (0, self.to_handle(v, *vt)),
+            })
+            .collect();
+        let fresh = words
+            .iter()
+            .enumerate()
+            .take(31)
+            .filter(|(_, (kind, v))| *kind == 0 && self.fresh_regs.contains(v))
+            .fold(0u32, |m, (i, _)| m | 1 << (i + 1));
+        let arr = if n == 0 {
+            "ptr null".to_string()
+        } else {
+            let arr = format!("%_cargs{}", self.reg);
+            self.reg += 1;
+            self.ea(&format!("{arr} = alloca [{n} x {{ i64, i64 }}], align 8"));
+            for (i, (kind, v)) in words.iter().enumerate() {
+                for (j, field) in [kind.to_string(), v.clone()].iter().enumerate() {
+                    let ep = self.fresh_reg();
+                    self.ec(&format!("{ep} = getelementptr inbounds [{n} x {{ i64, i64 }}], ptr {arr}, i32 0, i32 {i}, i32 {j}"));
+                    self.ec(&format!("store i64 {field}, ptr {ep}"));
+                }
+            }
+            format!("ptr {arr}")
+        };
+        self.call_cb(CB_CONSTRUCT_ARGS, &[
+            cell, name, format!("i32 {}", class.len()), arr, format!("i32 {n}"), format!("i32 {}", mut_mask as i32), format!("i32 {}", fresh as i32),
+        ])
     }
 
     /// 受け手の無い呼び出し（生成・5-1）の `mut_mask`: bit i+1 = 引数 i が `mut` の値か（bit 0 は使わない）。
@@ -1513,7 +1559,9 @@ impl<'a> GenCtx<'a> {
     pub(super) fn emit_attr_assign(&mut self, oh: &str, attr: &str, vh: &str) {
         let cell = self.ic_cell();
         let ptr = self.str_const(attr.as_bytes());
-        self.call_cb(CB_ASSIGN_ATTR_IC, &[format!("i64 {oh}"), ptr, format!("i32 {}", attr.len()), format!("i64 {vh}"), cell]);
+        // 作りたての値は欄から取り出して格納する（2-6）
+        let cb = if self.fresh_regs.contains(vh) { CB_ASSIGN_ATTR_FRESH } else { CB_ASSIGN_ATTR_IC };
+        self.call_cb(cb, &[format!("i64 {oh}"), ptr, format!("i32 {}", attr.len()), format!("i64 {vh}"), cell]);
     }
 
     /// `obj.attr = v` を値の型のまま書く（4-2）: `int` / `float` の生値は箱に入れずに渡す（fields 65 / 66）、
@@ -1584,7 +1632,7 @@ impl<'a> GenCtx<'a> {
             let r = self.fresh_reg();
             self.ec(&format!("{r} = call {fn_ty} {fn_}({args_str})"));
             // 結果を必ず新しい欄に積むコールバック（`push_handle` で返す・12-1）
-            if matches!(field, CB_CONSTRUCT_IC | CB_CONSTRUCT | CB_BINOP | CB_MAKE_LIST | CB_MAKE_TUPLE | CB_MAKE_DICT | CB_CALL_BUILTIN
+            if matches!(field, CB_CONSTRUCT_IC | CB_CONSTRUCT | CB_CONSTRUCT_ARGS | CB_BINOP | CB_MAKE_LIST | CB_MAKE_TUPLE | CB_MAKE_DICT | CB_CALL_BUILTIN
                 | CB_CALL_FAST_BUILTIN | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_CALL_METHOD_FAST | CB_STR_CONCAT) {
                 self.fresh_regs.insert(r.clone());
             }

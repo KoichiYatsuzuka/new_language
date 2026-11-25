@@ -1703,3 +1703,96 @@ fn others(mut b: B, mut bs: list[B]) -> float:
     assert_eq!((slots("others"), slots("B__secret"), slots("A____init__")), (1, 0, 0), "only `b.k`");
     assert_eq!(count("others", super::CB_NUM_FIELD_PTR) + count("A____init__", super::CB_NUM_FIELD_PTR), 0);
 }
+
+/// 生成は数を箱に入れずに渡し、作りたての値の格納は取り出す変種を呼び、結果が必ず作りたての値の関数の呼び出しには作りたての印が
+/// 付く（speed_plan.md 2-6）。受けた値を返しうる関数の結果には付かない。
+#[test]
+fn new_objects_are_made_and_stored_without_boxes() {
+    let src = "\
+class V:
+    mut x: float
+    mut n: int
+
+class B:
+    mut name: str
+    mut pos: V
+    mut mass: float
+    mut live: bool
+
+    fn __init_marker(let self) -> int:
+        return 1
+
+class P:
+    mut name: str
+    mut mass: float
+    fn __add__(let self, let o: P) -> P:
+        return P(self.name, self.mass + o.mass)
+    fn __sub__(let self, let o: P) -> P:
+        return self
+
+fn make(let name: str, let i: int) -> B:
+    return B(name, V(1.0, i), float(i), i > 1)
+
+fn both(let i: int) -> B:
+    if i > 0:
+        return make(\"a\", i)
+    return make(\"b\", i)
+
+fn either(let i: int, let b: B) -> B:
+    if i > 0:
+        return make(\"a\", i)
+    return b
+
+fn store(mut b: B, let v: V) -> None:
+    b.pos = V(2.0, 1)
+    b.pos = v
+    b.pos = both(1).pos
+
+fn bind(let i: int, let b: B) -> float:
+    mut p = both(i)
+    mut q = either(i, b)
+    return p.mass + q.mass
+
+fn add(let a: P, let b: P) -> float:
+    mut c = a + b
+    mut d = a - b
+    return c.mass + d.mass
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<&str> {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect()
+    };
+    let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    // `B(..)`: 引数 4 つ（文字列・作りたての `V`・`float`・真偽値の箱）。数は種類 2 と、ビットのまま
+    // （`V(..)` は raw レイアウトの直接の生成で、外れたときの道だけが箱に入れる）
+    assert_eq!((count("make", super::CB_CONSTRUCT_ARGS), count("make", super::CB_CONSTRUCT_IC)), (1, 1));
+    let kinds: Vec<&str> = body("make").into_iter().filter(|l| ["  store i64 0, ptr", "  store i64 1, ptr", "  store i64 2, ptr"].iter().any(|k| l.starts_with(k))).collect();
+    assert_eq!(kinds.iter().filter(|l| l.starts_with("  store i64 2,")).count(), 1, "{kinds:?}");
+    assert!(body("make").iter().any(|l| l.contains("bitcast double") && l.ends_with("to i64")));
+    // 作りたての印: 引数 1 の `V(..)`（bit 2）。真偽値の箱は決まった欄
+    let call = body("make").into_iter().rfind(|l| l.contains("(ptr") && l.contains("i32 4, i32 ")).expect("the call").to_string();
+    assert!(call.ends_with("i32 4)"), "{call}");
+    // 格納: 作りたての `V(..)` だけ
+    assert_eq!((count("store", super::CB_ASSIGN_ATTR_FRESH), count("store", super::CB_ASSIGN_ATTR_IC)), (1, 2));
+    // 束縛: `both(..)` の結果は作りたて、`either(..)` は違う
+    let binds = |f: &str| -> Vec<bool> {
+        let fresh = crate::interpreter::BindCopy::FRESH_BIT;
+        body(f)
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.contains("%ArCallbacks") && l.ends_with(&format!("i32 {}", super::CB_BIND_VALUE)))
+            .map(|(i, _)| {
+                let call = body(f)[i..].iter().find(|l| l.contains("call i64") && l.contains("(i32 ")).expect("a call").to_string();
+                let mode: i32 = call.split("(i32 ").nth(1).unwrap().split(',').next().unwrap().parse().unwrap();
+                mode & fresh != 0
+            })
+            .collect()
+    };
+    assert_eq!(binds("bind"), [true, false]);
+    assert_eq!(binds("add"), [true, false]);
+}

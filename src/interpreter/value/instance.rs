@@ -229,7 +229,8 @@ impl InstanceData {
             ),
             None => (
                 Self::make_raw_block(class.class_id, flags, 0),
-                vec![None; class.field_count],
+                // `vec![None; n]` は要素ごとに `clone` する（speed_plan.md 2-6）
+                std::iter::repeat_with(|| None).take(class.field_count).collect(),
             ),
         };
         InstanceData { raw, class, boxed_fields }
@@ -272,9 +273,20 @@ impl InstanceData {
     /// ヘッダブロックを構築する（raw フィールド領域 `extra_bytes` バイト付き）。
     #[inline]
     pub fn make_raw_block(class_id: u32, flags: u32, extra_bytes: usize) -> Box<[u64]> {
-        let mut v = vec![0u64; 1 + extra_bytes.div_ceil(8)];
-        v[0] = (class_id as u64) | ((flags as u64) << block::FLAGS_SHIFT);
-        v.into_boxed_slice()
+        let head = (class_id as u64) | ((flags as u64) << block::FLAGS_SHIFT);
+        // 小さい塊（ほとんど）は大きさの決まった配列として確保する（0 で埋める確保と、`Vec` からの変換を通らない・2-6）
+        match extra_bytes.div_ceil(8) {
+            0 => Box::new([head]),
+            1 => Box::new([head, 0]),
+            2 => Box::new([head, 0, 0]),
+            3 => Box::new([head, 0, 0, 0]),
+            4 => Box::new([head, 0, 0, 0, 0]),
+            n => {
+                let mut v = vec![0u64; 1 + n];
+                v[0] = head;
+                v.into_boxed_slice()
+            }
+        }
     }
 
     #[inline]

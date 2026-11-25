@@ -1027,6 +1027,22 @@ pub struct ArCallbacks {
     // ── 数値のフィールドの欄の番地（field 111・speed_plan.md 2-5） ──
     /// 読み出し用の番地（引数は `num_field_ptr`〔field 85〕と同じ）。欄が `let` でも返す。
     pub num_field_read_ptr: extern "C" fn(i64, *const u8, i32, *mut u64, i32) -> *mut u64,
+
+    // ── 生成と格納（field 112・113・speed_plan.md 2-6） ──
+    /// (セル, クラスの名前, その長さ, 引数, 個数, `mut` の印, 作りたての印) → 作ったインスタンス。`construct_ic`〔field 70〕と同じ生成で、
+    /// 数の引数は箱に入れない（[`ArArg`]）。印の bit i+1 が引数 i。
+    pub construct_args: extern "C" fn(*mut u64, *const u8, i32, *const ArArg, i32, u32, u32) -> i64,
+    /// `obj.attr = v`（`assign_attr_ic`〔field 61〕と同じ引数）で、`v` が作りたての値を積んだばかりの欄（値を取り出す）。
+    pub assign_attr_fresh: extern "C" fn(i64, *const u8, i32, i64, *mut u64),
+}
+
+/// field 112（`construct_args`）の引数 1 つ（生成コードがスタックに並べる・`{ i64, i64 }`）。
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ArArg {
+    /// 0 = 値のハンドル・1 = `int`・2 = `float`（ビット）。
+    pub kind: i64,
+    pub a: i64,
 }
 
 /// field 103（`str_concat`）の部分 1 つ（speed_plan.md 2-2）。生成コードがスタックに並べる（`{ i64, i64, i64 }`）。
