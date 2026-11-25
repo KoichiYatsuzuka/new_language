@@ -1317,7 +1317,9 @@ fn py_lazy_prelude(name: &str) -> Result<Value, String> {
         let mut slot = cell.borrow_mut();
         if slot.is_none() {
             let tokens = crate::lexer::Lexer::new(PY_LAZY_PRELUDE, "<py-prelude>").tokenize();
-            let stmts = crate::parser::Parser::new(tokens, None)
+            let mut parser = crate::parser::Parser::new(tokens, None);
+            parser.use_detached_node_ids();
+            let stmts = parser
                 .parse_program()
                 .map_err(|e| format!("RuntimeError: internal — the Python prelude does not parse: {e}"))?;
             let mut table = std::collections::HashMap::new();
@@ -1485,8 +1487,10 @@ impl Interpreter {
             // トレースバックのファイル名はクラスの名前（`File "<property>", line 29, in __set__`）。
             for (src, file) in [(PY_PROPERTY_SRC, "<property>")] {
                 let tokens = crate::lexer::Lexer::new(src, file).tokenize();
+                let mut parser = crate::parser::Parser::new(tokens, None);
+                parser.use_detached_node_ids();
                 stmts.extend(
-                    crate::parser::Parser::new(tokens, None)
+                    parser
                         .parse_program()
                         .map_err(|e| format!("RuntimeError: internal — a builtin class does not parse: {e}"))?,
                 );

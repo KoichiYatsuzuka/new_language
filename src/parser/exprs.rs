@@ -833,6 +833,9 @@ impl Parser {
             }
         }
         let mut sub_parser = Parser::new(tokens, None);
+        // ⚠ 式の番号（node-id）は親と共有する。以前は 1 から振り直していて、プログラムの先頭の式と番号が衝突し、型検査の
+        //   注釈（型・「不変の経路」の印など）を取り違えていた（known_bugs.md #49）。
+        sub_parser.node_counter = self.node_counter.clone();
         let expr = sub_parser.parse_expr()?;
         while *sub_parser.current() == Token::Newline {
             sub_parser.advance();

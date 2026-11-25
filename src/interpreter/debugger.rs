@@ -302,6 +302,7 @@ impl Interpreter {
     fn exec_debug_input(&mut self, code: &str) -> Result<(), String> {
         let tokens = Lexer::new(code, "<debugger>").tokenize();
         let mut parser = Parser::new(tokens, None);
+        parser.use_detached_node_ids();
         let stmts = parser.parse_program().map_err(|e| e.to_string())?;
         let stmt = stmts
             .into_iter()

@@ -1,4 +1,4 @@
-﻿// repl.rs — persistent REPL mode (`--repl` flag)
+// repl.rs — persistent REPL mode (`--repl` flag)
 //
 // Reads code blocks from stdin. Blocks are terminated by a sentinel line
 // ("##REPL_EXEC##") that the VS Code extension appends after the selection.
@@ -33,6 +33,7 @@ pub fn run_repl() {
     //   廃止したので、ブロックを受け取ったら展開して具体化を置き、実行時は具体化済みの AST を読む。
     //   前のブロックで宣言したテンプレート・メタ関数も後のブロックから使える。
     let mut session = crate::meta_expand::Session::new();
+    let node_ids = std::rc::Rc::new(std::cell::Cell::new(0));
     // #36/#33: 実行経路はバイトコード VM 一本（`--vm` もツリーウォークも無い）。
     // 解決情報はブロックごとに `run_block` が用意する
     // （`resolve_and_annotate` ＋ globals の積み増し。配線は #88 で 1 箇所に畳んだ）。
@@ -55,7 +56,7 @@ pub fn run_repl() {
                     if !pending.is_empty() {
                         let code = pending.join("\n");
                         pending.clear();
-                        if let Some(stmts) = run_block(&mut interp, &mut session, &code) {
+                        if let Some(stmts) = run_block(&mut interp, &mut session, &code, &node_ids) {
                             kept_asts.push(stmts);
                         }
                     }
@@ -77,9 +78,14 @@ fn run_block(
     interp: &mut Interpreter,
     session: &mut crate::meta_expand::Session,
     code: &str,
+    node_ids: &std::rc::Rc<std::cell::Cell<u32>>,
 ) -> Option<Vec<Stmt>> {
     let tokens = Lexer::new(code, "<repl>").tokenize();
     let mut parser = Parser::new(tokens, None);
+    // ⚠ 式の番号（node-id）はブロックをまたいで続ける。関数は初めて呼ぶときにコンパイルするので、前のブロックの関数が後の
+    //   ブロックの注釈表で引かれる。番号が 1 から振り直されると、別の式の注釈（「不変の経路」の印など）を取り違えて、
+    //   `let self` の複製が省かれるなど誤った結果になっていた（known_bugs.md #50）。続けた番号は後の表に載らない。
+    parser.set_node_counter(std::rc::Rc::clone(node_ids));
     let stmts = match parser.parse_program() {
         Ok(s) => s,
         Err(e) => {
@@ -108,10 +114,8 @@ fn run_block(
     //
     // ⚠ **グローバル名は積み増す**（`extend_`）。前のブロックで宣言した名前も
     // 「`scopes[0]` を指す」と判断できないと、後のブロックの代入が VM に載らない。
-    // ⚠ **注釈はブロックごとに差し替える**。node-id はパース単位で振られるので、
-    // 前のブロックの AST を後のブロックの注釈表で引くと別のノードを見る。
-    // 注釈は最適化ヒントであって意味論の根拠ではない（#15e）ので、
-    // 食い違っても「特化が乗らない／bail する」方向にしか倒れない。
+    // ⚠ **注釈はブロックごとに差し替える**。node-id はブロックをまたいで続く（上）ので、
+    // 前のブロックの AST を後のブロックの注釈表で引いても載っていないだけで、別のノードは見ない。
     // ⚠ 配線は 1 箇所（#88）。⚠ この入口は**型エラーを無視して続行する**
     // （REPL は次のブロックで直せる）。⚠ #88 まで**解決 → 型検査**の順で、
     // `run_program` と逆だった（型検査が `Resolution` を読まないので無害だったが理由が無い差）。
