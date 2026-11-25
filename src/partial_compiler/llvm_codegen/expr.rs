@@ -5,6 +5,7 @@ use super::*;
 
 mod ops;
 mod direct_calls;
+pub(super) mod dispatch;
 mod builtins;
 mod fields;
 mod calls;
@@ -170,6 +171,10 @@ impl<'a> GenCtx<'a> {
             }
 
             Expr::Attr { object, attr, node_id, .. } => {
+                // このモジュールの enum のメンバー（2-16）
+                if let Some(r) = self.emit_enum_member(object, attr) {
+                    return (r, Ty::Handle);
+                }
                 // 番地で呼ぶ変種の本体の `self.f`（`mut self` を番地で受けた・7-14）: 検査なしで読む
                 if self.blk_self.is_some() && ident_name(object) == Some("self") {
                     return self.emit_blk_self_read(attr);

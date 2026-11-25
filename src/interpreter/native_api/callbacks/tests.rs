@@ -1490,3 +1490,63 @@ fn raw_keys_agree_with_boxed_keys() {
     assert_eq!(take_error().as_deref(), Some("ValueError: before"));
     with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
 }
+
+/// field 109・110（speed_plan.md 2-16）: enum のメンバーの読みは箇所ごとに 1 回だけ引き、比較は借りたまま。別のインタープリタから呼ばれたら
+/// 覚えた値を捨てる。無い名前・enum でない名前は今までの読みの誤り。
+#[test]
+fn enum_members_are_remembered_per_interpreter() {
+    let prepare = || {
+        let src = "enum Color:\n    RED = 1\n    BLUE = 3\nclass C:\n    const K: int = 7\n";
+        let tokens = crate::lexer::Lexer::new(src, "").tokenize();
+        let mut stmts = crate::parser::Parser::new(tokens, None).parse_program().expect("parse error");
+        let (errors, _, _) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut interp = Box::new(crate::interpreter::Interpreter::new());
+        for s in &stmts {
+            interp.exec(s).unwrap();
+        }
+        interp
+    };
+    let class_of = |h: i64| match clone_value_at(h) {
+        Value::Instance(i) => i.borrow().class.class_id,
+        other => panic!("{other:?}"),
+    };
+    let mut cells = [0u64; 4];
+    let [red, blue, missing, konst] = &mut cells;
+    let read = |cell: &mut u64, class: &str, name: &str| {
+        ar_enum_member_ic(cell, class.as_ptr(), class.len() as i32, name.as_ptr(), name.len() as i32)
+    };
+    let eq = |h: i64, cell: &mut u64, name: &str| {
+        ar_eq_enum_member(h, cell, b"Color".as_ptr(), 5, name.as_ptr(), name.len() as i32)
+    };
+    let mut first = prepare();
+    with_state(|s| s.borrow_mut().interp_ptr = &mut *first);
+    let h = read(red, "Color", "RED");
+    let id = class_of(h);
+    assert_eq!(class_of(read(red, "Color", "RED")), id);
+    let b = read(blue, "Color", "BLUE");
+    assert_eq!((eq(h, red, "RED"), eq(b, red, "RED"), eq(b, blue, "BLUE"), eq(ar_make_int(1), red, "RED")), (1, 0, 1, 0));
+    assert!(take_error().is_none());
+    assert_eq!(read(missing, "Color", "GREEN"), TL_NONE);
+    assert!(take_error().is_some_and(|e| e.contains("GREEN")));
+    assert_eq!(eq(h, missing, "GREEN"), 0);
+    assert!(take_error().is_some_and(|e| e.contains("GREEN")));
+    assert_eq!(read(missing, "Nothing", "GREEN"), TL_NONE);
+    assert!(take_error().is_some_and(|e| e.contains("Nothing")));
+    // enum でない値は覚えないが、読める
+    assert!(matches!(clone_value_at(read(konst, "C", "K")), Value::Int(7)));
+    // 誤りが積まれている
+    with_state(|s| s.borrow_mut().error = Some("ValueError: before".into()));
+    assert_eq!((read(red, "Color", "RED"), eq(h, red, "RED")), (TL_NONE, 0));
+    assert_eq!(take_error().as_deref(), Some("ValueError: before"));
+    // 別のインタープリタ（同じセル）
+    let mut second = prepare();
+    with_state(|s| s.borrow_mut().interp_ptr = &mut *second);
+    let member = read(red, "Color", "RED");
+    let other = class_of(member);
+    assert_eq!(eq(h, red, "RED"), ar_cond_binop(OP_EQ, h, member), "a member of the other interpreter's enum");
+    assert_ne!(other, id);
+    with_state(|s| s.borrow_mut().interp_ptr = &mut *first);
+    assert_eq!(class_of(read(red, "Color", "RED")), id);
+    with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
+}

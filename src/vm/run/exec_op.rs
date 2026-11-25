@@ -1,7 +1,7 @@
 // vm/run/exec_op.rs — 1 命令の実行（`exec_op`）と、そこから呼ぶグローバルの読み出し・引数の印。
 
 use super::*;
-use crate::interpreter::ops::item_fast::{char_at, item_fast};
+use crate::interpreter::ops::item_fast::{char_at, class_member_fast, item_fast};
 use crate::interpreter::{FastBuiltin, FastMethod, KeyRef};
 
 /// 単一命令を実行し、制御フローを返す。エラーは `Err` で返し、`run` がハンドラスタックへ回す。
@@ -601,7 +601,14 @@ pub(super) fn exec_op(
                         }
                     }
                 }
-                interp.get_attr_val(obj, &chunk.names[*name_idx as usize], Some(cache))?
+                let name = &chunk.names[*name_idx as usize];
+                // `Color.GREEN` / `C.K`（2-16）
+                if let Value::Class(cls) = &obj {
+                    if let Some(v) = class_member_fast(cls, name) {
+                        break 'get v;
+                    }
+                }
+                interp.get_attr_val(obj, name, Some(cache))?
             };
             buf.push(v);
         }

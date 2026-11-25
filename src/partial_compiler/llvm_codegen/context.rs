@@ -40,6 +40,7 @@ impl<'a> GenCtx<'a> {
             top_vars:        HashSet::new(),
             plain_fns:       HashMap::new(),
             plain_methods:   HashMap::new(),
+            dispatch:        Default::default(),
             block_stack:     Vec::new(),
             class_fields,
             class_fields_ord,

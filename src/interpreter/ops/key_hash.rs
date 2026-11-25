@@ -134,6 +134,40 @@ impl Hasher for KeyHasher {
     }
 }
 
+/// 名前（クラスのメンバー・関数・変数）で引く表のハッシュ（speed_plan.md 2-16）。キーはプログラムに書いた名前で外からの入力では
+/// ないので、種は決まった数でよい。
+/// ⚠ **`String` / `str` のキー専用**: 標準の `Hash` が文字列の後に書く終わりの印（`0xff`）を捨てる。1 つの文字列だけをハッシュする
+///   ので、印は要らない。
+#[derive(Clone, Copy, Default)]
+pub struct NameHasher(u64);
+
+const NAME_SEEDS: [u64; 4] = [0x2d35_8dcc_aa6c_78a5, 0x8bb8_4b93_962e_acc9, 0x4b33_a62e_d433_d4a3, 0x4d5a_2da5_1de1_aa47];
+
+impl Hasher for NameHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        self.0 = mix_bytes(&NAME_SEEDS, NAME_SEEDS[2] ^ self.0, bytes);
+    }
+    #[inline]
+    fn write_u8(&mut self, _end_of_str: u8) {}
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+/// [`NameHasher`] の `BuildHasher`。
+#[derive(Clone, Copy, Default, Debug)]
+pub struct NameBuildHasher;
+
+impl BuildHasher for NameBuildHasher {
+    type Hasher = NameHasher;
+    #[inline]
+    fn build_hasher(&self) -> NameHasher {
+        NameHasher::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,6 +210,17 @@ mod tests {
             h.finish()
         };
         spread(&pairs.map(|(a, b)| of(a, b)).collect::<Vec<_>>());
+    }
+
+    /// 名前の表のハッシュ: よくある名前が散り、所有する文字列と借りた文字列が同じハッシュになる。
+    #[test]
+    fn names_are_spread() {
+        let of = |t: &str| NameBuildHasher.hash_one(t);
+        assert_eq!(of("area"), NameBuildHasher.hash_one(String::from("area")));
+        for prefix in ["", "f", "__x_", "field_name_", "a_really_long_method_name_"] {
+            spread(&(0..4096).map(|i| of(&format!("{prefix}{i}"))).collect::<Vec<_>>());
+        }
+        spread(&('a'..='z').flat_map(|a| ('a'..='z').map(move |b| of(&format!("{a}{b}")))).collect::<Vec<_>>());
     }
 
     #[test]

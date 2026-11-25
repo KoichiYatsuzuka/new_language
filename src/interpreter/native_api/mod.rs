@@ -12,7 +12,6 @@
 // the interpreter held in CURRENT_INTERP.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 
 use super::{Interpreter, Value};
 
@@ -197,11 +196,15 @@ struct NativeCallState {
     /// ⚠ キーは**クラスの番号**（`class_id`・11-4）。以前は素のクラス名で、本体（や別のモジュール）の同じ名前のクラスの
     ///   生成・メソッド呼び出しでも、コンパイル済みのモジュールのメソッドが呼ばれていた（型はモジュールごとに別・10-8）。
     /// ⚠ 外側の表は FxHash（`ClassIdMap`・copy_alloc_speed_plan.md 7-10。インスタンスを作るたびに `__init__` を引く）。
-    native_methods: crate::interpreter::ClassIdMap<HashMap<String, (usize, u32)>>,
+    native_methods: crate::interpreter::ClassIdMap<crate::interpreter::NameMap<(usize, u32)>>,
     /// 文字列のリテラルの表（11-2・D-12）: 呼び出し箇所のセルに入れた番号 − 1 → 1 度だけ作った文字列。VM の定数表と同じく、
     /// 評価のたびに作り直さず参照数の加算で使う。番号はプロセスで一意（`ar_make_str_ic`）、表はスレッドごと
     /// （`Rc<str>` はスレッドをまたげないので、非同期タスクのワーカーは自分の表に作る）。いちばん外の呼び出しを抜けても捨てない。
     str_consts: Vec<Option<Value>>,
+    /// 生成コードの箇所ごとに覚えた enum のメンバー（field 109）と、覚えたインタープリタの番号（`Interpreter::uid`）。違う
+    /// インタープリタから呼ばれたら捨てる（同じ DLL を 2 つのインタープリタが読み込むと、enum のクラスは別物）。
+    enum_consts: Vec<Option<Value>>,
+    enum_consts_uid: u64,
     /// 文字列の連結（field 103）の置き場（使い回して、途中の確保をなくす・speed_plan.md 2-2）。
     text_scratch: String,
     /// 次の `ar_construct_ic` / `ar_call_method_ic` の引数のうち、「作りたての値を積んだばかりの欄」の印
@@ -317,6 +320,8 @@ thread_local! {
             protocol_args: Vec::new(),
             native_methods: crate::interpreter::ClassIdMap::default(),
             str_consts: Vec::new(),
+            enum_consts: Vec::new(),
+            enum_consts_uid: 0,
             text_scratch: String::new(),
             fresh_mask: 0,
         }
@@ -1012,6 +1017,12 @@ pub struct ArCallbacks {
     pub subscript_key: extern "C" fn(i64, i32, i64, i64) -> i64,
     /// (容器, キーの種類, 1 語目, 2 語目) → `キー in 容器`（0 / 1）。
     pub contains_key: extern "C" fn(i64, i32, i64, i64) -> i32,
+
+    // ── enum のメンバーの読み（field 109・speed_plan.md 2-16） ──
+    /// (セル, enum の名前, その長さ, メンバーの名前, その長さ) → メンバーのハンドル。箇所ごとに 1 回だけ引いて覚える。
+    pub enum_member_ic: extern "C" fn(*mut u64, *const u8, i32, *const u8, i32) -> i64,
+    /// (値, 以下は `enum_member_ic` と同じ) → `値 == メンバー` の真偽（0 / 1）。メンバーを積まない。
+    pub eq_enum_member: extern "C" fn(i64, *mut u64, *const u8, i32, *const u8, i32) -> i32,
 }
 
 /// field 103（`str_concat`）の部分 1 つ（speed_plan.md 2-2）。生成コードがスタックに並べる（`{ i64, i64, i64 }`）。

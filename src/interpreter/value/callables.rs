@@ -1,7 +1,7 @@
 // value/callables.rs — 関数・クラス・インスタンス値型: CapturedVar / FnValue / Generator/Template 各種 / ClassValue(+impl)。
 
 use {
-    std::cell::RefCell, std::collections::{HashMap, HashSet}, std::rc::Rc,
+    std::cell::RefCell, std::collections::HashMap, std::rc::Rc,
     crate::ast::{Accessibility, Param, Stmt},
 };
 use super::*;
@@ -469,18 +469,18 @@ pub struct ClassValue {
     pub class_id: u32,
     pub bases: Vec<String>,
     /// メソッド名 → オーバーロード候補リスト のマップ。
-    pub methods: HashMap<String, Vec<Rc<FnValue>>>,
+    pub methods: crate::interpreter::NameMap<Vec<Rc<FnValue>>>,
     /// `gen` 定義のジェネレータメソッド（例: `gen __iter__(self) -> T:`）。
-    pub gen_methods: HashMap<String, Rc<GeneratorFnValue>>,
+    pub gen_methods: crate::interpreter::NameMap<Rc<GeneratorFnValue>>,
     /// 初期値付き `mut`/`let` フィールドの (名前, デフォルト値, 可変フラグ) リスト。
     pub field_defaults: Vec<(String, Value, bool)>,
     /// `const` クラス変数。全インスタンスで共有され、代入は不可。
-    pub class_vars: HashMap<String, Value>,
+    pub class_vars: crate::interpreter::NameMap<Value>,
     /// フィールド名 → 可変フラグ のマップ。初期値なしフィールドを初回代入するときに参照する。
-    pub field_mutability: HashMap<String, bool>,
+    pub field_mutability: crate::interpreter::NameMap<bool>,
     /// フィールド名 → Vec インデックス のマップ。own フィールド名・trait 修飾名（`"Trait::field"`）の両方を含む。
     /// `InstanceData.fields` Vec への O(1) アクセスに使用する。
-    pub field_index: HashMap<String, usize>,
+    pub field_index: crate::interpreter::NameMap<usize>,
     /// `InstanceData.fields` Vec のスロット総数。
     pub field_count: usize,
     /// スロットインデックス → 元の可変フラグ（クラス定義時の宣言による）。`copy()` のフリーズ解除に使用。
@@ -517,15 +517,15 @@ pub struct ClassValue {
     /// ⚠ `field_mutability_vec` / `field_tags` と**同じ順序・同じ個数**。
     pub field_checks: Vec<FieldCheck>,
     /// フィールド名 → アクセス可能性 のマップ。プライベート・保護フィールドのアクセス制御に使用する。
-    pub field_access: HashMap<String, Accessibility>,
+    pub field_access: crate::interpreter::NameMap<Accessibility>,
     /// メソッド名 → アクセス可能性 のマップ。プライベート・保護メソッドのアクセス制御に使用する。
-    pub method_access: HashMap<String, Accessibility>,
+    pub method_access: crate::interpreter::NameMap<Accessibility>,
     /// `static fn` で定義されたスタティックメソッド名のセット。`self` を受け取らない。
-    pub static_method_names: HashSet<String>,
+    pub static_method_names: crate::interpreter::NameSet,
     /// `class_method fn` で定義されたクラスメソッド名のセット。第1引数は `cls`（クラス自身）。
-    pub class_method_names: HashSet<String>,
+    pub class_method_names: crate::interpreter::NameSet,
     /// `static mut` で定義されたクラス静的変数。全インスタンスで共有される可変セル。
-    pub static_vars: HashMap<String, Rc<RefCell<Value>>>,
+    pub static_vars: crate::interpreter::NameMap<Rc<RefCell<Value>>>,
     /// `new_type Name: PrimType` で生成されたクラスの場合、元のプリミティブ型名を保持する。
     /// `repr()` でプリミティブ風の表示 (`Name(value)`) に使う。`None` は通常クラス。
     pub new_type_base: Option<String>,
@@ -563,8 +563,8 @@ pub struct ClassValue {
     pub enum_of: Option<String>,
     /// インスタンスを物として扱う組み込みのクラスか（[`BuiltinClass`]・タスク 6-10）。普通のクラスは `Ordinary`。
     pub builtin: BuiltinClass,
-    /// `__copy__` / `__freeze__` を持つかの覚え（[`Self::has_copy_method`] / [`Self::has_freeze_method`]・
-    /// copy_alloc_speed_plan.md 7-1）。`0` は「まだ調べていない」で、初めて聞かれたときに `methods` から求める。
+    /// `__copy__` / `__freeze__` / 演算子のメソッドを持つかの覚え（[`Self::has_copy_method`] / [`Self::has_freeze_method`] /
+    /// [`Self::has_operator_method`]・copy_alloc_speed_plan.md 7-1・speed_plan.md 2-16）。`0` は「まだ調べていない」で、初めて聞かれたときに `methods` から求める。
     ///
     /// ⚠ 作るときに決めず**遅れて求める**のは、`ClassValue` を作る場所が多く（`..synthetic(..)` で既定を受ける
     ///   リテラルが十数か所）、`methods` を詰める場所ごとに印も合わせるとずれうるため。`methods` は `Rc` に
@@ -624,21 +624,21 @@ impl ClassValue {
             name: name.into(),
             class_id,
             bases: vec![],
-            methods: HashMap::new(),
-            gen_methods: HashMap::new(),
+            methods: Default::default(),
+            gen_methods: Default::default(),
             field_defaults: vec![],
-            class_vars: HashMap::new(),
-            field_mutability: HashMap::new(),
-            field_index: HashMap::new(),
+            class_vars: Default::default(),
+            field_mutability: Default::default(),
+            field_index: Default::default(),
             field_count: 0,
             field_mutability_vec: vec![],
             field_tags: vec![],
             field_checks: vec![],
-            field_access: HashMap::new(),
-            method_access: HashMap::new(),
-            static_method_names: HashSet::new(),
-            class_method_names: HashSet::new(),
-            static_vars: HashMap::new(),
+            field_access: Default::default(),
+            method_access: Default::default(),
+            static_method_names: Default::default(),
+            class_method_names: Default::default(),
+            static_vars: Default::default(),
             new_type_base: None,
             is_exception: false,
             raw_layout: None,
@@ -654,6 +654,7 @@ impl ClassValue {
     const HOOKS_KNOWN: u8 = 1;
     const HOOK_COPY: u8 = 2;
     const HOOK_FREEZE: u8 = 4;
+    const HOOK_OPERATOR: u8 = 8;
 
     /// [`Self::hook_bits`] を（まだなら `methods` から求めて）返す。
     fn hooks(&self) -> u8 {
@@ -668,8 +669,17 @@ impl ClassValue {
         if self.methods.contains_key("__freeze__") {
             bits |= Self::HOOK_FREEZE;
         }
+        if crate::interpreter::ops::OPERATOR_METHODS.iter().any(|m| self.methods.contains_key(*m)) {
+            bits |= Self::HOOK_OPERATOR;
+        }
         self.hook_bits.set(bits);
         bits
+    }
+
+    /// 二項演算のメソッド（`__add__` / `__eq__` / `__radd__` …・`ops::OPERATOR_METHODS`）を 1 つでも持つか
+    /// （`Interpreter::binop_by_dunders`）。
+    pub(crate) fn has_operator_method(&self) -> bool {
+        self.hooks() & Self::HOOK_OPERATOR != 0
     }
 
     /// `__copy__` を持つか（引数なしで呼べるかは見ない。呼ぶ側が候補を選ぶ・`Interpreter::copy_value_uncounted`）。

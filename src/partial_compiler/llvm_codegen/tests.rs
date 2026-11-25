@@ -1494,3 +1494,121 @@ fn name_in(let d: dict[str, int], let k: str) -> int:
     let body: String = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
     assert!(body.contains("icmp ne i32") && body.contains("icmp eq i32"), "`in` and `not in`:\n{body}");
 }
+
+/// trait 型の受け手・クラスの演算子のメソッド・enum のメンバー（speed_plan.md 2-16）: このモジュールの実装を確かめて直接呼び、外れたら
+/// 今までのコールバック。`NotImplemented` を返しうる・`__copy__` のあるモジュールは今までの演算。
+#[test]
+fn trait_receivers_operators_and_enums_are_direct() {
+    let src = "\
+trait Shape:
+    fn area(let self) -> float:
+        ...
+    fn name(let self) -> str:
+        ...
+
+class A(Shape):
+    mut w: float
+    fn area(let self) -> float:
+        return self.w
+    fn name(let self) -> str:
+        return \"a\"
+
+class B(Shape):
+    mut w: float
+    fn area(let self) -> float:
+        return self.w * 2.0
+    fn name(let self) -> str:
+        return \"b\"
+
+class V:
+    mut x: float
+    fn __add__(let self, let o: V) -> V:
+        return V(self.x + o.x)
+    fn __mul__(let self, let k: float) -> float:
+        return self.x * k
+    fn __eq__(let self, let o: V) -> bool:
+        return self.x == o.x
+    fn __sub__(let self, let o: V) -> Any:
+        return NotImplemented
+
+enum Color:
+    RED = 1
+    BLUE = 2
+
+fn total(let s: Shape) -> float:
+    return s.area() + s.area()
+
+fn named(let s: Shape) -> str:
+    return s.name()
+
+fn add(let a: V, let b: V) -> V:
+    return a + b
+
+fn scale(let a: V) -> float:
+    return a * 2.0
+
+fn same(let a: V, let b: V) -> int:
+    if a == b:
+        return 1
+    if a != b:
+        return 2
+    return 3
+
+fn declines(let a: V, let b: V) -> Any:
+    return a - b
+
+fn unknown(let a: V, let b: Any) -> Any:
+    return a + (b mustbe V)
+
+fn colors(let c: Color) -> int:
+    if c == Color.RED:
+        return 1
+    match c:
+        case Color.BLUE:
+            return 2
+        case _:
+            return 3
+
+fn member() -> Color:
+    return Color.RED
+";
+    let uses_of = |src: &str| {
+        let tokens = Lexer::new(src, "").tokenize();
+        let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+        let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+        assert!(errors.is_empty(), "{errors:?}");
+        let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+        move |f: &str, callee: &str| -> (Vec<usize>, usize) {
+            let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+            let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
+            let fields = body
+                .iter()
+                .filter(|l| l.contains("getelementptr inbounds %ArCallbacks"))
+                .map(|l| l.rsplit(' ').next().unwrap().parse().unwrap())
+                .collect();
+            (fields, body.iter().filter(|l| l.contains("call ") && l.contains(&format!("@{callee}_"))).count())
+        }
+    };
+    let uses = uses_of(src);
+    let count = |fields: &[usize], n: usize| fields.iter().filter(|f| **f == n).count();
+    let (f, direct) = uses("total", "A__area");
+    assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_CALL_METHOD_IC), count(&f, super::CB_BINOP)), (4, 2, 0));
+    assert_eq!((direct, uses("total", "B__area").1), (2, 2));
+    let (f, direct) = uses("named", "B__name");
+    assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_CALL_METHOD_IC), direct), (2, 1, 1));
+    for (name, callee) in [("add", "V____add__"), ("scale", "V____mul__")] {
+        let (f, direct) = uses(name, callee);
+        assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_BINOP), direct), (1, 1, 1), "{name}");
+    }
+    let (f, direct) = uses("same", "V____eq__");
+    assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_BINOP), direct), (2, 2, 2), "`!=` is the opposite of `__eq__`");
+    let (f, direct) = uses("declines", "V____sub__");
+    assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_BINOP), direct), (0, 1, 0));
+    let (f, _) = uses("colors", "x");
+    assert_eq!((count(&f, super::CB_EQ_ENUM_MEMBER), count(&f, super::CB_COND_BINOP), count(&f, super::CB_GET_ATTR_IC)), (2, 0, 0));
+    assert_eq!(count(&uses("member", "x").0, super::CB_ENUM_MEMBER_IC), 1);
+    // `__copy__` のあるモジュール
+    let with_copy = src.replace("    fn __sub__", "    fn __copy__(let self) -> V:\n        mut v = V(self.x)\n        return v\n    fn __sub__");
+    let (f, direct) = uses_of(&with_copy)("add", "V____add__");
+    assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_BINOP), direct), (0, 1, 0));
+}

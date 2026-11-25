@@ -233,6 +233,10 @@ impl<'a> GenCtx<'a> {
         if let Some(r) = self.gen_method_call_expr(func, args, site) {
             return r;
         }
+        // trait 型の受け手: このモジュールの実装を確かめて直接呼ぶ（2-16）
+        if let Some(r) = self.emit_trait_method_call(func, args, site) {
+            return r;
+        }
         (self.gen_call(func, args, site), Ty::Handle)
     }
 

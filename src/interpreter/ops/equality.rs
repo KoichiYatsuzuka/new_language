@@ -107,10 +107,12 @@ impl Interpreter {
                     | (_, B::Object | B::Ellipsis | B::NotImplemented) => return Ok(false),
                 }
                 if a_borrow.class.enum_of.is_some() && a_borrow.class.enum_of == b_borrow.class.enum_of {
-                    let get_value = |inst: &crate::interpreter::InstanceData| {
-                        inst.class.field_index.get("value").and_then(|&idx| inst.field_value(idx))
-                    };
-                    match (get_value(&a_borrow), get_value(&b_borrow)) {
+                    let slot = |inst: &crate::interpreter::InstanceData| inst.class.field_index.get("value").copied();
+                    let a_slot = slot(&a_borrow);
+                    // 同じクラスなら同じ欄（2-16）
+                    let b_slot = if a_borrow.class.class_id == b_borrow.class.class_id { a_slot } else { slot(&b_borrow) };
+                    let value = |inst: &crate::interpreter::InstanceData, slot: Option<usize>| slot.and_then(|i| inst.field_value(i));
+                    match (value(&a_borrow, a_slot), value(&b_borrow, b_slot)) {
                         (Some(va), Some(vb)) => Self::values_eq_at(&va, &vb, d)?,
                         _ => false,
                     }

@@ -31,23 +31,10 @@ pub(super) extern "C" fn ar_make_str(ptr: *const u8, len: i32) -> i64 {
 /// 別のスレッド（非同期タスクのワーカー）は同じ番号で自分の表に作る（`Rc<str>` はスレッドをまたげない）。
 /// ⚠ 中身の検査（UTF-8）はスレッドごとに初めて作るときだけ（中身は箇所ごとに変わらない）。
 pub(super) extern "C" fn ar_make_str_ic(cell: *mut u64, ptr: *const u8, len: i32) -> i64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
     if cell.is_null() {
         return ar_make_str(ptr, len);
     }
-    // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じ並び。
-    let cell = unsafe { &*(cell as *const AtomicU64) };
-    let mut id = cell.load(Ordering::Relaxed);
-    if id == 0 {
-        let fresh = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        // 別のスレッドが先に入れたらその番号を使う（どちらの番号でも同じ文字列になる）
-        id = match cell.compare_exchange(0, fresh, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => fresh,
-            Err(cur) => cur,
-        };
-    }
-    let idx = (id - 1) as usize;
+    let idx = site_index(cell);
     let hit = with_state(|s| {
         let mut st = s.borrow_mut();
         let v = st.str_consts.get(idx).and_then(|v| v.clone())?;
@@ -66,6 +53,112 @@ pub(super) extern "C" fn ar_make_str_ic(cell: *mut u64, ptr: *const u8, len: i32
         st.str_consts[idx] = Some(v.clone());
         st.push_value(v)
     })
+}
+
+/// 箇所のセルの番号（プロセスで一意・初めて聞かれたときに振る）。スレッドの状態の表の位置に使う。
+#[inline]
+fn site_index(cell: *mut u64) -> usize {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+    // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じ並び。
+    let cell = unsafe { &*(cell as *const AtomicU64) };
+    let mut id = cell.load(Ordering::Relaxed);
+    if id == 0 {
+        let fresh = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        // 別のスレッドが先に入れたらその番号を使う（どちらの番号でも同じ値になる）
+        id = match cell.compare_exchange(0, fresh, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => fresh,
+            Err(cur) => cur,
+        };
+    }
+    (id - 1) as usize
+}
+
+/// field 109（speed_plan.md 2-16）: `Color.GREEN`（このモジュールの enum のメンバー）。箇所ごとに 1 回だけ引いて、スレッドの状態に
+/// 覚える（enum は宣言し直せず、メンバーは `const` なので、引き直しても同じ値）。enum のメンバーでなければ覚えない。
+pub(super) extern "C" fn ar_enum_member_ic(cell: *mut u64, enum_ptr: *const u8, enum_len: i32, name_ptr: *const u8, name_len: i32) -> i64 {
+    let idx = (!cell.is_null()).then(|| site_index(cell));
+    let hit = with_state(|s| {
+        let mut st = s.borrow_mut();
+        if st.error.is_some() {
+            return Some(TL_NONE);
+        }
+        // SAFETY: ネイティブの呼び出しの間は、状態のインタープリタは生きている
+        let uid = unsafe { st.interp_ptr.as_ref() }?.uid;
+        if st.enum_consts_uid != uid {
+            st.enum_consts.clear();
+            st.enum_consts_uid = uid;
+        }
+        let v = st.enum_consts.get(idx?).and_then(|v| v.clone())?;
+        Some(st.push_value(v))
+    });
+    if let Some(h) = hit {
+        return h;
+    }
+    let Some(name) = native_str(name_ptr, name_len, "enum member") else { return TL_NONE };
+    let class_h = ar_get_global(enum_ptr, enum_len);
+    let (class, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.clone_value(class_h), st.interp_ptr)
+    });
+    if interp_ptr.is_null() || with_state(|s| s.borrow().error.is_some()) {
+        return TL_NONE;
+    }
+    let interp = unsafe { &mut *interp_ptr };
+    match interp.get_attr_val(class, name, None) {
+        Ok(v) => with_state(|s| {
+            let mut st = s.borrow_mut();
+            let member = matches!(&v, Value::Instance(i) if i.borrow().class.enum_of.is_some());
+            if let (Some(i), true) = (idx, member) {
+                if st.enum_consts.len() <= i {
+                    st.enum_consts.resize(i + 1, None);
+                }
+                st.enum_consts[i] = Some(v.clone());
+            }
+            st.push_value(v)
+        }),
+        Err(e) => {
+            with_state(|s| s.borrow_mut().error = Some(e));
+            TL_NONE
+        }
+    }
+}
+
+/// field 110（speed_plan.md 2-16）: `値 == Color.GREEN`。覚えてあるメンバーと借りたまま比べ、決まらなければメンバーを読んで今までの
+/// `==`（`cond_binop_slow`）。
+pub(super) extern "C" fn ar_eq_enum_member(
+    value_h: i64,
+    cell: *mut u64,
+    enum_ptr: *const u8,
+    enum_len: i32,
+    name_ptr: *const u8,
+    name_len: i32,
+) -> i32 {
+    if !cell.is_null() {
+        let idx = site_index(cell);
+        let fast = with_state(|s| {
+            let st = s.borrow();
+            if st.error.is_some() {
+                return Some(false);
+            }
+            // SAFETY: ネイティブの呼び出しの間は、状態のインタープリタは生きている
+            if st.enum_consts_uid != unsafe { st.interp_ptr.as_ref() }?.uid {
+                return None;
+            }
+            match (st.arena.get(value_h as usize), st.enum_consts.get(idx)) {
+                (Some(Value::Instance(x)), Some(Some(Value::Instance(m)))) => crate::interpreter::ops::item_fast::enum_eq_fast(x, m),
+                _ => None,
+            }
+        });
+        if let Some(eq) = fast {
+            return i32::from(eq);
+        }
+    }
+    let member = ar_enum_member_ic(cell, enum_ptr, enum_len, name_ptr, name_len);
+    if with_state(|s| s.borrow().error.is_some()) {
+        return 0;
+    }
+    ar_cond_binop(OP_EQ, value_h, member)
 }
 
 // Build list/tuple/dict in one borrow: clone all items then push the container.
@@ -249,6 +342,10 @@ pub(super) extern "C" fn ar_cond_binop(op: i32, a: i64, b: i64) -> i32 {
             // `in`: 借りたまま探せる形は容器を写さない（2-15）。⚠ 決まったハンドル（`None`・真偽値）は値の欄を持たない
             (Some(x), Some(hay)) if (op == OP_IN || op == OP_NOTIN) && a >= 3 && b >= 3 => {
                 return contains_fast(hay, KeyRef::of(x)).map(|found| i32::from(found == (op == OP_IN)));
+            }
+            (Some(Value::Instance(x)), Some(Value::Instance(y))) if op == OP_EQ || op == OP_NE => {
+                let eq = crate::interpreter::ops::item_fast::enum_eq_fast(x, y)?;
+                return Some(i32::from(eq == (op == OP_EQ)));
             }
             _ => return None,
         };

@@ -431,6 +431,10 @@ impl<'a> GenCtx<'a> {
                     return;
                 }
                 let h = self.match_handle(s);
+                if let Some(cond) = self.emit_handle_enum_eq(&h, pat) {
+                    self.br_cond(&cond, body_blk, next_blk);
+                    return;
+                }
                 let (pv, pt) = self.gen_expr(pat);
                 let ph = self.to_handle(&pv, pt);
                 let cond = self.emit_cond_binop(&BinOp::Eq, &h, &ph);
@@ -493,6 +497,16 @@ impl<'a> GenCtx<'a> {
             Expr::BinOp { op: op @ (Eq | NotEq | Lt | LtEq | Gt | GtEq | In | NotIn | RefEq), left, right, .. }
                 if !self.typed_mode && !self.blk_mode =>
             {
+                // クラスの演算子のメソッド（2-16）
+                if let Some((v, vt)) = self.emit_operator_call(op, left, right) {
+                    return match vt {
+                        Ty::Handle => self.emit_bool_handle_cond(&v),
+                        vt => self.to_cond(&v, vt),
+                    };
+                }
+                if let Some(c) = self.emit_enum_eq(op, left, right, false) {
+                    return c;
+                }
                 // `"name" in d`: 左辺の文字列を作らない（2-15）
                 if let (In | NotIn, Expr::Str(_)) = (op, &**left) {
                     let (r, rt) = self.gen_expr(right);
@@ -537,7 +551,7 @@ impl<'a> GenCtx<'a> {
 
     /// 静的な型が `bool` のハンドルの真偽。`True` / `False` は決まったハンドル（1 / 2）なので、コールバックを呼ばずに見分ける。
     /// ほかのハンドル（静的な型が外れている値）は今までどおり `CB_IS_TRUTHY`。
-    fn emit_bool_handle_cond(&mut self, h: &str) -> String {
+    pub(super) fn emit_bool_handle_cond(&mut self, h: &str) -> String {
         let slot = format!("%_boolc{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{slot} = alloca i1, align 1"));

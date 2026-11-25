@@ -20,6 +20,13 @@ impl<'a> GenCtx<'a> {
             }
             _ => {}
         }
+        // クラスの演算子のメソッド・enum のメンバーとの比較（2-16）
+        if let Some(r) = self.emit_operator_call(op, left, right) {
+            return r;
+        }
+        if let Some(c) = self.emit_enum_eq(op, left, right, true) {
+            return (c, Ty::Bool);
+        }
 
         let (l, lt) = self.gen_expr(left);
         let (r, rt) = self.gen_expr(right);

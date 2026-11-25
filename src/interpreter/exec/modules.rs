@@ -7,7 +7,7 @@ use {
     crate::ast::{ImportBind, ImportOrigin, Stmt},
     crate::interpreter::{
         ExecResult,
-        Interpreter, ModuleState, NamespaceData, NativeFnRef, NativeLibWrapper, Value, Var,
+        Interpreter, ModuleState, NameMap, NamespaceData, NativeFnRef, NativeLibWrapper, Value, Var,
     },
 };
 use super::*;
@@ -1043,8 +1043,8 @@ impl Interpreter {
             use crate::ast::Param;
             use crate::token::Span;
 
-            let mut field_mutability: HashMap<String, bool> = HashMap::new();
-            let mut field_index: HashMap<String, usize> = HashMap::new();
+            let mut field_mutability: NameMap<bool> = Default::default();
+            let mut field_index: NameMap<usize> = Default::default();
             let mut field_mutability_vec: Vec<bool> = Vec::new();
             let mut init_params: Vec<Param> = vec![Param {
                 name: "self".to_string(),
@@ -1100,7 +1100,7 @@ impl Interpreter {
                 group: None,
             });
 
-            let mut methods: HashMap<String, Vec<Rc<FnValue>>> = HashMap::new();
+            let mut methods: NameMap<Vec<Rc<FnValue>>> = Default::default();
             methods.insert("__init__".to_string(), vec![init_fn]);
 
             // C/C++ 構造体のレイアウトが完全に判明している場合、インスタンスを
@@ -1119,8 +1119,8 @@ impl Interpreter {
                 field_index,
                 field_count,
                 field_mutability_vec,
-                static_method_names: std::collections::HashSet::new(),
-                class_method_names: std::collections::HashSet::new(),
+                static_method_names: Default::default(),
+                class_method_names: Default::default(),
                 raw_layout,
                 c_struct,
                 ..ClassValue::synthetic(sdef.name.clone(), crate::interpreter::value::alloc_class_id())

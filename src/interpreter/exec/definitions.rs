@@ -3,7 +3,7 @@
 use crate::interpreter::CapturedVar;
 use crate::ast::Resolution;
 use {
-    std::cell::RefCell, std::collections::{HashMap, HashSet},
+    std::cell::RefCell, std::collections::HashMap,
     std::rc::Rc,
     crate::ast::{
         Accessibility, Expr, FieldKind, Param,
@@ -11,7 +11,7 @@ use {
     },
     crate::interpreter::{
         ExecResult, FnValue, GeneratorFnValue,
-        Interpreter, TemplateClassValue, TemplateFnValue, TemplateGenFnValue, Value, Var,
+        Interpreter, NameMap, NameSet, TemplateClassValue, TemplateFnValue, TemplateGenFnValue, Value, Var,
     },
 };
 
@@ -412,12 +412,12 @@ impl Interpreter {
                 qualname: None,
                     group: None,
                 });
-                let mut methods = HashMap::new();
+                let mut methods: NameMap<_> = Default::default();
                 methods.insert("__init__".to_string(), vec![init_fn]);
                 let new_cls = Rc::new(crate::interpreter::ClassValue {
                     methods,
-                    field_mutability: HashMap::from([("value".to_string(), true)]),
-                    field_index: HashMap::from([("value".to_string(), 0usize)]),
+                    field_mutability: NameMap::from_iter([("value".to_string(), true)]),
+                    field_index: NameMap::from_iter([("value".to_string(), 0usize)]),
                     field_count: 1,
                     field_mutability_vec: vec![true],
                     new_type_base: Some(type_name.clone()),
@@ -523,7 +523,7 @@ impl Interpreter {
         qualname: None,
             group: None,
         });
-        let mut item_methods = HashMap::new();
+        let mut item_methods: NameMap<_> = Default::default();
         item_methods.insert("__init__".to_string(), vec![init_fn]);
         let item_cls_id = crate::interpreter::value::alloc_class_id();
         // ⚠⚠ **`value` は不変**。メンバーは値なので中身を書き換えられない（`Color.BLUE.value = 5` は
@@ -531,8 +531,8 @@ impl Interpreter {
         //    `__init__` の中の最初の代入（`self.value = value`）は `let` フィールドと同じく通る。
         let item_cls = Rc::new(crate::interpreter::ClassValue {
             methods: item_methods,
-            field_mutability: HashMap::from([("value".to_string(), false)]),
-            field_index: HashMap::from([("value".to_string(), 0usize)]),
+            field_mutability: NameMap::from_iter([("value".to_string(), false)]),
+            field_index: NameMap::from_iter([("value".to_string(), 0usize)]),
             field_count: 1,
             field_mutability_vec: vec![false],
             module_name: module_name.clone(),
@@ -542,7 +542,7 @@ impl Interpreter {
         // ⚠ ここで `declare_var` はしない（#68）。記憶域は呼び出し元が決める。
 
         // 各バリアントの値を計算し、enum クラスの const クラス変数として登録する
-        let mut class_vars: HashMap<String, Value> = HashMap::new();
+        let mut class_vars: NameMap<Value> = Default::default();
         let mut next_value: i64 = 0;
         for (variant_name, value_expr) in variants {
             let int_val = if let Some(expr) = value_expr {
@@ -603,18 +603,18 @@ impl Interpreter {
             return Ok(ExecResult::Normal);
         }
 
-        let mut methods: HashMap<String, Vec<Rc<FnValue>>> = HashMap::new();
-        let mut gen_methods: HashMap<String, Rc<GeneratorFnValue>> = HashMap::new();
+        let mut methods: NameMap<Vec<Rc<FnValue>>> = Default::default();
+        let mut gen_methods: NameMap<Rc<GeneratorFnValue>> = Default::default();
         let mut field_defaults = Vec::new();
-        let mut class_vars: HashMap<String, Value> = HashMap::new();
-        let mut field_mutability: HashMap<String, bool> = HashMap::new();
+        let mut class_vars: NameMap<Value> = Default::default();
+        let mut field_mutability: NameMap<bool> = Default::default();
         let mut own_field_order: Vec<(String, bool, String)> = Vec::new();
         let mut own_field_types: Vec<(String, String)> = Vec::new();
-        let mut field_access: HashMap<String, Accessibility> = HashMap::new();
-        let mut method_access: HashMap<String, Accessibility> = HashMap::new();
-        let mut static_method_names: HashSet<String> = HashSet::new();
-        let mut class_method_names: HashSet<String> = HashSet::new();
-        let mut static_vars: HashMap<String, Rc<RefCell<Value>>> = HashMap::new();
+        let mut field_access: NameMap<Accessibility> = Default::default();
+        let mut method_access: NameMap<Accessibility> = Default::default();
+        let mut static_method_names: NameSet = Default::default();
+        let mut class_method_names: NameSet = Default::default();
+        let mut static_vars: NameMap<Rc<RefCell<Value>>> = Default::default();
 
         // 継承トレイトのフィールドアクセス可能性を引き継ぐ
         for base in bases {

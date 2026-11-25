@@ -186,3 +186,66 @@ fn characters_of_strings() {
         assert_eq!(char_at(s, i64::MAX), None);
     }
 }
+
+/// 演算子のメソッドの一覧は、演算の振り分け（`dunder_pair`）の名前の全部（印が欠けると、`==` がメソッドを呼ばない）。
+#[test]
+fn operator_methods_cover_every_operator() {
+    use crate::interpreter::ops::{dunder_pair, OPERATOR_METHODS};
+    use BinOp::*;
+    let ops = [
+        Add, Sub, Mul, Div, FloorDiv, Mod, Pow, BitAnd, BitOr, BitXor, LShift, RShift, Eq, NotEq, Lt, Gt, LtEq, GtEq, RefEq, And, Or, In, NotIn,
+    ];
+    let mut names: Vec<&str> = ops.iter().filter_map(dunder_pair).flat_map(|(f, r)| [f, r]).collect();
+    names.sort_unstable();
+    names.dedup();
+    let mut listed = OPERATOR_METHODS.to_vec();
+    listed.sort_unstable();
+    assert_eq!(names, listed);
+}
+
+/// enum のメンバーの比較・クラスの `const` の読みの速い道は、今までの入口と同じ。
+#[test]
+fn enum_members_and_class_constants_agree_with_the_entry() {
+    let src = "enum Color:\n    RED = 1\n    BLUE = 3\n    AGAIN = 3\n\
+               enum Other:\n    RED = 1\n\
+               class C:\n    mut n: int\n    const K: int = 7\n    const L: list[int] = [1]\n    fn __eq__(let self, let o: Any) -> bool:\n        return True\n";
+    let tokens = crate::lexer::Lexer::new(src, "").tokenize();
+    let mut stmts = crate::parser::Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, _) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut interp = Interpreter::new();
+    for s in &stmts {
+        interp.exec(s).unwrap();
+    }
+    let class = |interp: &Interpreter, name: &str| match interp.get_val(name) {
+        Some(Value::Class(c)) => c,
+        other => panic!("{other:?}"),
+    };
+    let (color, other, c) = (class(&interp, "Color"), class(&interp, "Other"), class(&interp, "C"));
+    let mut members = Vec::new();
+    for (cls, names) in [(&color, vec!["RED", "BLUE", "AGAIN", "NONE", "__name__", "name"]), (&other, vec!["RED"]), (&c, vec!["K", "L", "n", "name"])] {
+        for name in names {
+            let slow = interp.get_attr_val(Value::Class(cls.clone()), name, None);
+            if let Some(v) = class_member_fast(cls, name) {
+                assert_eq!(format!("{v:?}"), format!("{:?}", slow.unwrap()), "{name}");
+                members.push(v);
+            }
+        }
+    }
+    assert_eq!(members.len(), 6, "RED, BLUE, AGAIN, RED, K, L");
+    members.push(interp.instantiate_evaled(c.clone(), vec![(None, Value::Int(1), true)]).unwrap());
+    members.push(Interpreter::deep_copy_value(members[0].clone()));
+    let mut decided = 0;
+    for a in &members {
+        for b in &members {
+            let (Value::Instance(x), Value::Instance(y)) = (a, b) else { continue };
+            if let Some(eq) = enum_eq_fast(x, y) {
+                assert_eq!(eq, interp.values_eq(a, b).unwrap(), "{a:?} == {b:?}");
+                decided += 1;
+            }
+        }
+    }
+    assert!(decided >= 16, "members of one enum are decided ({decided})");
+    let Value::Instance(user) = &members[6] else { panic!() };
+    assert_eq!(enum_eq_fast(user, user), None, "classes with __eq__ are left to the entry");
+}

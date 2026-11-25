@@ -248,6 +248,11 @@ impl std::hash::BuildHasher for FxBuildHasher {
 /// コンパイル済みの `Vec3` の生成の 5% だった。
 pub(crate) type ClassIdMap<V> = HashMap<u32, V, FxBuildHasher>;
 
+/// 名前で引く表（クラスのメンバー・大域の変数など・speed_plan.md 2-16）。以前は既定の SipHash で、短い名前 1 つに 15〜20 ns かかり、
+/// trait の受け手の呼び出し・演算子のメソッド・enum のメンバー・例外の 1〜2 割を占めていた。
+pub type NameMap<V> = HashMap<String, V, ops::key_hash::NameBuildHasher>;
+pub type NameSet = std::collections::HashSet<String, ops::key_hash::NameBuildHasher>;
+
 /// スコープ1段分の変数ストレージ（Phase R / R0）。
 ///
 /// 従来の `HashMap<String, Var>` を **slot 配列（宣言順）** に置き換えたもの。
@@ -265,7 +270,7 @@ pub(crate) type ClassIdMap<V> = HashMap<u32, V, FxBuildHasher>;
     /// (名前, Var) を宣言順に持つ単一配列（allocation 1本）。`slots[i]` が slot i。
     slots: Vec<(String, Var)>,
     /// 大きいスコープでのみ構築される名前索引（`None` = 線形走査）。
-    index: Option<HashMap<String, usize, FxBuildHasher>>,
+    index: Option<NameMap<usize>>,
     /// 番号で呼ぶ組み込み（`FastBuiltin`）と同じ名前の束縛を宣言したら立つビット（speed_plan.md 2-13）。組み込み自身の登録
     /// （同じ名前の `Value::Type`）では立たない。宣言（[`Scope::insert`]）の時だけ見ればよい: 組み込みの登録は書き換えられない
     /// 束縛で、束縛を消す操作も無い。
@@ -319,7 +324,7 @@ impl Scope {
         self.slots.push((name, var));
         // しきい値を超えたら索引を構築して以降 O(1) 化する（グローバル想定）。
         if self.index.is_none() && self.slots.len() > INDEX_THRESHOLD {
-            let mut idx: HashMap<String, usize, FxBuildHasher> = Default::default();
+            let mut idx: NameMap<usize> = Default::default();
             for (j, (n, _)) in self.slots.iter().enumerate() {
                 idx.insert(n.clone(), j);
             }
@@ -501,6 +506,8 @@ pub struct Interpreter {
     /// 解放されたアドレスが後続の別 fn_val に再利用され得る（キー衝突）。`Weak` を保持し、
     /// ヒット時に `upgrade()` が失敗したら「アドレス再利用＝別関数」と判定して再コンパイルする
     /// （リークなし・古い Chunk の誤用を防ぐ, Phase V-D）。
+    /// インタープリタの番号（プロセスで一意）。スレッドの状態に覚えた値が、どのインタープリタのものかを見分ける（2-16）。
+    pub(crate) uid: u64,
     pub(self) vm_chunks: HashMap<usize, (std::rc::Weak<FnValue>, Option<Rc<crate::vm::Chunk>>)>,
     /// ジェネレータ関数本体の Chunk キャッシュ（タスク #8）。キー = `Rc::as_ptr(gen_fn)`。
     /// `vm_chunks` と同型だが `GeneratorFnValue` を指すため別テーブル。`Weak` でアドレス再利用を弾く。
@@ -758,6 +765,10 @@ impl Interpreter {
             slot_epoch: 0,
             call_depth: 0,
             annotations: std::rc::Rc::new(crate::type_check::AstAnnotations::default()),
+            uid: {
+                static NEXT_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            },
             vm_chunks: HashMap::new(),
             vm_gen_chunks: HashMap::new(),
             vm_toplevel_chunks: HashMap::new(),
@@ -955,14 +966,14 @@ impl Interpreter {
         own_fields: &[(String, bool, String)],
         bases: &[String],
     ) -> (
-        HashMap<String, usize>,
+        NameMap<usize>,
         Vec<bool>,
         Vec<crate::vm::op::TypeTag>,
         Vec<crate::interpreter::value::FieldCheck>,
         usize,
     ) {
         use crate::vm::op::TypeTag;
-        let mut field_index: HashMap<String, usize> = HashMap::new();
+        let mut field_index: NameMap<usize> = Default::default();
         let mut field_mutability_vec: Vec<bool> = Vec::new();
         let mut field_tags: Vec<TypeTag> = Vec::new();
         let mut field_checks: Vec<crate::interpreter::value::FieldCheck> = Vec::new();

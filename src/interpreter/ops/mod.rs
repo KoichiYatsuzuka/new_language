@@ -234,6 +234,7 @@ pub(crate) mod text;
 pub(crate) mod typecheck;
 mod display;
 mod operators;
+pub(crate) use operators::{dunder_pair, OPERATOR_METHODS};
 mod equality;
 pub(crate) mod hash;
 pub(crate) mod key_hash;

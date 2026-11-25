@@ -12,7 +12,7 @@ use {
 /// CPython の `binary_op1` / `do_richcompare` と同じ組: 算術は `__add__` / `__radd__`、比較は向きを入れ替えた名前
 /// （`a < b` の右は `b.__gt__(a)`）、`==` / `!=` は同じ名前。演算子メソッドで解かない演算子は `None`。
 /// ⚠ 左の名前は型検査の `check_dunder_operand` / `binop_result_type` と一致させること。
-fn dunder_pair(op: &BinOp) -> Option<(&'static str, &'static str)> {
+pub(crate) fn dunder_pair(op: &BinOp) -> Option<(&'static str, &'static str)> {
     Some(match op {
         BinOp::Add => ("__add__", "__radd__"),
         BinOp::Sub => ("__sub__", "__rsub__"),
@@ -35,6 +35,14 @@ fn dunder_pair(op: &BinOp) -> Option<(&'static str, &'static str)> {
         BinOp::RefEq | BinOp::And | BinOp::Or | BinOp::In | BinOp::NotIn => return None,
     })
 }
+
+/// [`dunder_pair`] の名前の全部（`ClassValue::has_operator_method`）。
+pub(crate) const OPERATOR_METHODS: [&str; 30] = [
+    "__add__", "__radd__", "__sub__", "__rsub__", "__mul__", "__rmul__", "__truediv__", "__rtruediv__", "__floordiv__",
+    "__rfloordiv__", "__mod__", "__rmod__", "__pow__", "__rpow__", "__and__", "__rand__", "__or__", "__ror__", "__xor__",
+    "__rxor__", "__lshift__", "__rlshift__", "__rshift__", "__rrshift__", "__eq__", "__ne__", "__lt__", "__gt__",
+    "__le__", "__ge__",
+];
 
 /// `set` / `frozenset` の要素（どちらでもなければ `None`）。集合の演算子・比較・メソッドの引数が使う（タスク 3-1）。
 pub(crate) fn set_like_items(v: &Value) -> Option<Vec<Value>> {
@@ -106,6 +114,12 @@ impl Interpreter {
     /// 演算子メソッドは CPython と同じ手順で探す（[`Self::binop_by_dunders`]・タスク 6-12）。どちらの側にも無ければ
     /// `apply_binop` へフォールバック。
     pub(crate) fn apply_binop_dyn(&mut self, op: &BinOp, lv: Value, rv: Value) -> Result<Value, String> {
+        // enum のメンバーどうしの等値（speed_plan.md 2-16）
+        if let (BinOp::Eq | BinOp::NotEq, Value::Instance(a), Value::Instance(b)) = (op, &lv, &rv) {
+            if let Some(eq) = super::item_fast::enum_eq_fast(a, b) {
+                return Ok(Value::Bool(eq == matches!(op, BinOp::Eq)));
+            }
+        }
         // `in`: 借りたまま探せる形（speed_plan.md 2-15）
         if let BinOp::In | BinOp::NotIn = op {
             if let Some(found) = super::item_fast::contains_fast(&rv, crate::interpreter::KeyRef::of(&lv)) {
@@ -205,6 +219,13 @@ impl Interpreter {
     /// ⚠ 左が組み込みの値（`2 * v`）なら、組み込みの演算が右のインスタンスを知らない（CPython の `int.__mul__` が
     ///   `NotImplemented` を返す）のと同じに扱って右を試す。例外は `str % x`（書式・CPython も `str.__mod__` が答える）。
     fn binop_by_dunders(&mut self, op: &BinOp, lv: &Value, rv: &Value) -> Result<Option<Value>, String> {
+        // 等値は、どちらのクラスも演算子のメソッドを持たなければ、今までの規則（中身・同一性）へ（名前の表を引かない・2-16）
+        if let BinOp::Eq | BinOp::NotEq = op {
+            let has = |v: &Value| matches!(v, Value::Instance(i) if i.borrow().class.has_operator_method());
+            if !has(lv) && !has(rv) {
+                return Ok(None);
+            }
+        }
         let class_of = |v: &Value| match v {
             Value::Instance(i) => Some(i.borrow().class.clone()),
             _ => None,

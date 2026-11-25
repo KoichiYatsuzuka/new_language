@@ -7,9 +7,10 @@
 //   `None` で、呼ぶ側が今までの入口へ進む（誤りの文言と特別な規則は 1 か所に保つ）
 // - 比べ方は入口と同じ: 辞書のキーは型厳密（`values_eq_key`）、`in` の要素は式としての比較（`values_eq_expr`・`1 in [1.0]` は真）
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::interpreter::{Interpreter, KeyRef, Value};
+use crate::interpreter::{ClassValue, InstanceData, Interpreter, KeyRef, Value};
 
 /// `obj[key]` の値を借りて `f` に渡す。
 #[inline]
@@ -88,6 +89,46 @@ impl Interpreter {
             }
             _ => Err(value),
         }
+    }
+}
+
+/// enum のメンバーどうしの `==`（`values_eq_at` と同じ規則: 同じ enum なら `value` を比べる）。演算子のメソッドを持つ enum・違う enum・
+/// `value` が整数でも文字列でもないものは `None`（今までの入口が比べる）。
+pub(crate) fn enum_eq_fast(a: &Rc<RefCell<InstanceData>>, b: &Rc<RefCell<InstanceData>>) -> Option<bool> {
+    let x = a.try_borrow().ok()?;
+    if x.class.enum_of.is_none() || x.class.has_operator_method() {
+        return None;
+    }
+    if Rc::ptr_eq(a, b) {
+        return Some(true);
+    }
+    let y = b.try_borrow().ok()?;
+    if x.class.class_id != y.class.class_id {
+        return None;
+    }
+    // メンバーのクラスは欄が 1 つ（`value`）で、raw レイアウトではない
+    let (Some(Some((a, _))), Some(Some((b, _)))) = (x.boxed_fields.first(), y.boxed_fields.first()) else { return None };
+    if x.class.field_count != 1 {
+        return None;
+    }
+    match (a, b) {
+        (Value::Int(a), Value::Int(b)) => Some(a == b),
+        (Value::Str(a), Value::Str(b)) => Some(a == b),
+        _ => None,
+    }
+}
+
+/// クラスから読む `const` のクラス変数・enum のメンバー（`get_attr_val` の `Value::Class` の腕と同じ値）。特別な名前
+/// （`__name__` など）とディスクリプタは `None`。
+#[inline(never)]
+pub(crate) fn class_member_fast(cls: &ClassValue, name: &str) -> Option<Value> {
+    if name.starts_with("__") {
+        return None;
+    }
+    let v = cls.class_vars.get(name)?;
+    match v {
+        Value::Instance(i) if i.borrow().class.methods.contains_key("__get__") => None,
+        v => Some(v.clone()),
     }
 }
 
