@@ -182,6 +182,9 @@ impl<'a> GenCtx<'a> {
         if let Some(r) = self.gen_math_builtin(func, args) {
             return r;
         }
+        if let Some(r) = self.gen_min_max(func, args) {
+            return r;
+        }
         // ── typed モード: _typed 同士の直接呼び出し（status 伝播） ─────
         if self.typed_mode {
             if let Some(name) = ident_name(func) {

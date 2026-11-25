@@ -1,0 +1,483 @@
+// llvm_codegen/num.rs — 静的な型が `int` / `float` と分かる値を、箱に入れずに計算する（speed_plan.md 2-10）。
+//
+// 生成コードの値は「ネイティブの数（`Ty::Int` / `Ty::Float`）」か「ハンドル（`Ty::Handle`・アリーナの欄）」で、以前は
+// `xs[i]`（`list[float]`）・関数の値の呼び出し・`for` の変数などがハンドルのまま流れ、`acc += xs[i]` のために `acc` を箱に
+// 入れて `ar_binop` を呼び、結果を `ar_to_float` で取り出していた（1 操作 20〜65%）。
+//
+// ここの規則:
+// - 型の根拠は型検査の注釈（`AstAnnotations`）。ただし**実行時の値がその型だと言える出どころだけ**を使う（[`GenCtx::sound_num`]）。
+//   注釈は最適化のヒントで、組み込み関数の中には宣言の型と違う値を返すものがある（`2 ** -1` は `int` と推論されて `0.5`・
+//   known_bugs.md #44）。出どころを絞らないと、今まで動いていた式が誤りになる
+// - 取り出すとき（`CB_EXPECT_NUM` / `CB_SUBSCRIPT_NUM` / `CB_ITER_BEGIN_NUM`）に実行時の型を確かめ、違えば `TypeError`
+//   （黙って変換しない・7-5 の利用者の決定 2026-11-17 と同じ）。違いうるのは `mustbe list[float]`（要素を確かめない・警告が出る）
+//   のように静的な型が外れている値だけで、そのとき VM は実際の型のまま続ける
+// - ハンドルのまま使う側（引数・`print`・リストへの追加）のためには何もしない。取り出すのは数として使う所だけ
+
+use super::*;
+use crate::ast::{BinOp, CallArg, Expr, MatchPattern, Stmt};
+use crate::type_check::InferredType;
+
+/// `match` の対象（[`GenCtx::begin_match`]）。数と分かっているなら生の値、ほかはハンドルの置き場。
+pub(super) struct MatchSubject {
+    num: Option<(String, Ty)>,
+    handle_al: Option<String>,
+}
+
+/// 注釈の型が数なら、その型区分。
+fn num_ty(t: &InferredType) -> Option<Ty> {
+    match t {
+        InferredType::Int => Some(Ty::Int),
+        InferredType::Float => Some(Ty::Float),
+        _ => None,
+    }
+}
+
+/// 宣言の注釈（`let x: T = ..`）が、数の型 `t` の値を数のまま持つことを妨げないか（注釈なし・同じ型）。
+/// 共用体や `Any` の注釈の変数は後で数でない値を持ちうるので、今までどおりハンドルで持つ。
+fn decl_allows(ann: &Option<String>, t: Ty) -> bool {
+    match ann.as_deref().map(str::trim) {
+        None => true,
+        Some("int") => t == Ty::Int,
+        Some("float") => t == Ty::Float,
+        Some(_) => false,
+    }
+}
+
+/// `mut x: T = <数>` の変数を数の置き場にしてよい注釈か（注釈なし・`int` / `float`・C ABI の数の型）。共用体・`Any` などの
+/// 変数は後で数でない値（`None` など）を代入されうる。
+/// ⚠ 以前は初期値が数なら注釈を見ずに数の置き場にしていて、`mut y: Union[float, None] = 1.0` の後の `y = None` が
+///   `TypeError` になっていた（VM は通る）。
+pub(super) fn decl_keeps_native(ann: &Option<String>) -> bool {
+    match ann.as_deref().map(str::trim) {
+        None | Some("int" | "float" | "bool") => true,
+        Some(a) => crate::ast::c_abi_base_type(a).is_some(),
+    }
+}
+
+/// 種類の番号（コールバックへ渡す・0 = `int`・1 = `float`）。
+fn kind_of(t: Ty) -> i32 {
+    i32::from(t == Ty::Float)
+}
+
+/// 数どうしの演算 `op` を `specialize_binop` がネイティブの命令に落とせるか（型区分は `a` と `b`）。
+/// `**` は VM と丸めが違いうる（`float ** int` は `powi`）・`in` などは数の演算ではないので今までの道。
+fn lowers_natively(op: &BinOp, a: Ty, b: Ty) -> bool {
+    use BinOp::*;
+    match op {
+        Add | Sub | Mul | Div | FloorDiv | Mod | Eq | NotEq | Lt | LtEq | Gt | GtEq => true,
+        BitAnd | BitOr | BitXor | LShift | RShift => a == Ty::Int && b == Ty::Int,
+        _ => false,
+    }
+}
+
+/// 文の並びが必ず `block_return`（か `return` / `raise`）で終わるか。終わらない道があると、式の値は `None` になる
+/// （静的な誤りではない）ので、結果を数の置き場に持てない。
+fn always_yields(body: &[Stmt]) -> bool {
+    match body.last() {
+        Some(Stmt::BlockReturn(..) | Stmt::Return(..) | Stmt::Raise { .. }) => true,
+        Some(Stmt::Block(b)) => always_yields(b),
+        Some(Stmt::If { branches, else_body, .. }) => {
+            branches.iter().all(|(_, b)| always_yields(b)) && else_body.as_ref().is_some_and(|b| always_yields(b))
+        }
+        Some(Stmt::Match { arms, .. }) => {
+            arms.iter().all(|a| always_yields(&a.body))
+                && arms.last().is_some_and(|a| matches!(&a.pattern, MatchPattern::Case(e) if ident_name(e) == Some("_")))
+        }
+        _ => false,
+    }
+}
+
+impl<'a> GenCtx<'a> {
+    /// 型検査が式に付けた静的な型。
+    pub(super) fn static_type(&self, e: &Expr) -> Option<&InferredType> {
+        let nid = annotatable_node_id(e).filter(|n| *n != 0)?;
+        self.annotations.resolved_type(nid)
+    }
+
+    /// 式の実行時の値が必ず `int` / `float` と言える出どころなら、その型区分（モジュールの doc）。
+    pub(super) fn sound_num(&self, e: &Expr) -> Option<Ty> {
+        match e {
+            // 要素の型を持つコンテナの添字。CPython の物（`py_list` など）は読むたびに照合・変換する決まりなので対象外
+            Expr::Subscript { object, node_id, .. } => {
+                let t = num_ty(self.static_type(e)?)?;
+                if self.annotations.py_read(*node_id).is_some() {
+                    return None;
+                }
+                let ok = match self.static_type(object)? {
+                    InferredType::ListOf(_)
+                    | InferredType::FixedListOf(_)
+                    | InferredType::ListLikeOf(_)
+                    | InferredType::DictOf(..)
+                    | InferredType::Tuple(_)
+                    | InferredType::Bytes => true,
+                    InferredType::NamedInstance(n) => self.annotations.is_arrow_class(n),
+                    _ => false,
+                };
+                ok.then_some(t)
+            }
+            Expr::Call { func, args, .. } => {
+                let t = num_ty(self.static_type(e)?)?;
+                let ok = match func.as_ref() {
+                    // 組み込みの型の呼び出し（同名の束縛が無いとき）
+                    f if matches!(ident_name(f), Some("int" | "float")) => {
+                        let name = ident_name(f).unwrap_or_default();
+                        self.plain_builtin(f, name) && args.len() == 1
+                    }
+                    // 関数の値（`function[..]->float` の変数・仮引数）と、このモジュールの関数（既定値つきなど直接呼べない呼び出し）
+                    f @ Expr::Ident { name, .. } => {
+                        let is_fn_value = matches!(self.static_type(f), Some(InferredType::Function { .. }));
+                        is_fn_value && (self.locals.contains_key(name) || self.fn_sigs.contains_key(name))
+                    }
+                    // Arrow のクラス・trait のメソッド、組み込みのコンテナ・文字列のメソッド（外部言語の受け手は対象外）
+                    Expr::Attr { object, .. } => match self.static_type(object) {
+                        Some(InferredType::NamedInstance(n)) => self.annotations.is_arrow_class(n),
+                        Some(InferredType::ListOf(_) | InferredType::DictOf(..) | InferredType::Str) => true,
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                ok.then_some(t)
+            }
+            e => self.sound_locals.get(ident_name(e)?).copied(),
+        }
+    }
+
+    /// 反復の要素が必ず `int` / `float` と言える反復対象なら、その型区分（`for` の変数・[`Self::sound_num`]）。
+    pub(super) fn sound_iter_num(&self, iter: &Expr) -> Option<Ty> {
+        let nid = annotatable_node_id(iter).filter(|n| *n != 0)?;
+        if self.annotations.py_iter(nid).is_some() {
+            return None;
+        }
+        match self.static_type(iter)? {
+            InferredType::ListOf(t)
+            | InferredType::FixedListOf(t)
+            | InferredType::ListLikeOf(t)
+            | InferredType::SetOf(t)
+            | InferredType::FrozenSetOf(t)
+            | InferredType::IteratorOf(t)
+            | InferredType::DictOf(t, _) => num_ty(t),
+            _ => None,
+        }
+    }
+
+    /// 反復対象が `list[int]` / `list[float]` なら要素の型区分（数の並びをまとめて読む `for`・[`Self::emit_num_for_begin`]）。
+    pub(super) fn num_list_iter(&self, iter: &Expr) -> Option<Ty> {
+        if self.typed_mode || self.blk_mode {
+            return None;
+        }
+        match self.static_type(iter)? {
+            InferredType::ListOf(t) => num_ty(t),
+            _ => None,
+        }
+    }
+
+    /// 生成した式の値がハンドルで、数と言える出どころなら覚える（[`Self::unbox_num`] が使う）。
+    pub(super) fn note_known_num(&mut self, e: &Expr, v: &str, vt: Ty) {
+        if vt != Ty::Handle || self.typed_mode || self.blk_mode || !v.starts_with('%') {
+            return;
+        }
+        if let Some(t) = self.sound_num(e) {
+            self.known_num.insert(v.to_string(), t);
+        }
+    }
+
+    /// 値を数として使えるなら、その型区分（ネイティブの数か、数と言えるハンドル）。
+    fn usable_num(&self, v: &str, vt: Ty) -> Option<Ty> {
+        match vt {
+            Ty::Int | Ty::Float => Some(vt),
+            Ty::Handle => self.known_num.get(v).copied(),
+            Ty::Bool => None,
+        }
+    }
+
+    /// 数と言えるハンドルを取り出す（実行時の型が違えば `TypeError`）。ネイティブの値はそのまま。
+    pub(super) fn unbox_num(&mut self, v: &str, vt: Ty) -> (String, Ty) {
+        if vt != Ty::Handle {
+            return (v.to_string(), vt);
+        }
+        let Some(t) = self.known_num.get(v).copied() else {
+            return (v.to_string(), vt);
+        };
+        let bits = self.call_cb(CB_EXPECT_NUM, &[format!("i64 {v}"), format!("i32 {}", kind_of(t))]);
+        self.num_from_bits(&bits, t)
+    }
+
+    /// `i64` で受けた数（`float` はビットのまま）を、その型区分の値にする。
+    pub(super) fn num_from_bits(&mut self, bits: &str, t: Ty) -> (String, Ty) {
+        if t != Ty::Float {
+            return (bits.to_string(), t);
+        }
+        let f = self.fresh_reg();
+        self.ec(&format!("{f} = bitcast i64 {bits} to double"));
+        (f, Ty::Float)
+    }
+
+    /// 二項演算の被演算子の少なくとも片方がハンドルのとき: 両方とも数として使え、演算をネイティブに落とせるなら取り出す。
+    /// 落とせなければ `None`（何も出していない・今までの汎用の演算）。
+    pub(super) fn unbox_operands(&mut self, op: &BinOp, l: &str, lt: Ty, r: &str, rt: Ty) -> Option<[(String, Ty); 2]> {
+        if self.typed_mode || self.blk_mode {
+            return None;
+        }
+        let (a, b) = (self.usable_num(l, lt)?, self.usable_num(r, rt)?);
+        if !lowers_natively(op, a, b) {
+            return None;
+        }
+        let l = self.unbox_num(l, lt);
+        let r = self.unbox_num(r, rt);
+        Some([l, r])
+    }
+
+    /// 宣言（`let` / `mut` / `const`）の値: 数と言えるハンドルなら取り出し、変数を数の置き場にする（束縛のコールバックと、
+    /// 周の終わりに残す値が無くなる）。注釈が数の型でなければそのまま。
+    pub(super) fn unbox_decl(&mut self, v: String, vt: Ty, ann: &Option<String>) -> (String, Ty) {
+        match self.usable_num(&v, vt) {
+            Some(t) if vt == Ty::Handle && decl_allows(ann, t) => self.unbox_num(&v, vt),
+            _ => (v, vt),
+        }
+    }
+
+    /// `obj[index]` の要素が数と言えるなら、箱を作らずに 1 回のコールバックで読む（`CB_SUBSCRIPT_NUM`）。
+    /// 範囲外・キーなしなどの誤りは今までの添字（`eval_subscript`）と同じ。
+    pub(super) fn emit_subscript_num(&mut self, e: &Expr) -> Option<(String, Ty)> {
+        if self.typed_mode || self.blk_mode {
+            return None;
+        }
+        let Expr::Subscript { object, index, .. } = e else { return None };
+        let t = self.sound_num(e)?;
+        let (obj, ot) = self.gen_expr(object);
+        let (idx, it) = self.gen_expr(index);
+        let h = self.to_handle(&obj, ot);
+        let (key, key_kind) = match it {
+            Ty::Int => (idx, 0),
+            _ => (self.to_handle(&idx, it), 1),
+        };
+        let bits = self.call_cb(CB_SUBSCRIPT_NUM, &[
+            format!("i64 {h}"), format!("i64 {key}"), format!("i32 {key_kind}"), format!("i32 {}", kind_of(t)),
+        ]);
+        Some(self.num_from_bits(&bits, t))
+    }
+
+    /// `if` / `block` / `match` 式の結果の置き場の型区分: `->int` / `->float` で、どの道も必ず `block_return` で終わるなら数。
+    pub(super) fn block_result_ty(&self, return_type: Option<&str>, bodies: &[&[Stmt]], complete: bool) -> Ty {
+        let t = match return_type.map(str::trim) {
+            Some("int") => Ty::Int,
+            Some("float") => Ty::Float,
+            _ => return Ty::Handle,
+        };
+        if complete && bodies.iter().all(|b| always_yields(b)) {
+            t
+        } else {
+            Ty::Handle
+        }
+    }
+
+    /// 結果の置き場を作る（`None` のハンドルか 0 で始める）。
+    pub(super) fn alloca_block_result(&mut self, name: &str, ty: Ty) {
+        self.ea(&format!("{name} = alloca {}, align 8", llvm_ty(ty)));
+        let zero = if ty == Ty::Float { "0.0" } else { "0" };
+        self.ec(&format!("store {} {zero}, ptr {name}", llvm_ty(ty)));
+    }
+
+    /// `block_return` の値を結果の置き場へ書く。
+    pub(super) fn store_block_result(&mut self, result_al: &str, ty: Ty, v: &str, vt: Ty) {
+        let (v, vt) = if ty == Ty::Handle { (v.to_string(), vt) } else { self.unbox_num(v, vt) };
+        let stored = match ty {
+            Ty::Int => self.to_i64(&v, vt),
+            Ty::Float => self.to_f64(&v, vt),
+            _ => self.to_handle(&v, vt),
+        };
+        self.ec(&format!("store {} {stored}, ptr {result_al}", llvm_ty(ty)));
+    }
+
+    /// `match` の対象を評価する。数と言えるなら生の値のまま比べる（[`Self::emit_match_arm`]）。
+    pub(super) fn begin_match(&mut self, subject: &Expr) -> MatchSubject {
+        let (v, vt) = self.gen_expr(subject);
+        if self.usable_num(&v, vt).is_some() && !self.typed_mode {
+            return MatchSubject { num: Some(self.unbox_num(&v, vt)), handle_al: None };
+        }
+        let h = self.to_handle(&v, vt);
+        let al = format!("%_subj{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{al} = alloca i64, align 8"));
+        self.ec(&format!("store i64 {h}, ptr {al}"));
+        MatchSubject { num: None, handle_al: Some(al) }
+    }
+
+    /// `match` の対象のハンドル。
+    fn match_handle(&mut self, s: &MatchSubject) -> String {
+        match (&s.num, &s.handle_al) {
+            (Some((v, t)), _) => {
+                let (v, t) = (v.clone(), *t);
+                self.to_handle(&v, t)
+            }
+            (None, Some(al)) => {
+                let r = self.fresh_reg();
+                self.ec(&format!("{r} = load i64, ptr {al}"));
+                r
+            }
+            (None, None) => unreachable!("begin_match sets one of them"),
+        }
+    }
+
+    /// `match` の腕の条件を出し、合えば `body_blk`、合わなければ `next_blk` へ飛ぶ（文と式の `match` が共有）。
+    pub(super) fn emit_match_arm(&mut self, s: &MatchSubject, pattern: &MatchPattern, body_blk: &str, next_blk: &str) {
+        match pattern {
+            MatchPattern::Case(e) if ident_name(e) == Some("_") => self.br(body_blk),
+            MatchPattern::Case(pat) => {
+                if let Some((sv, st)) = &s.num {
+                    let (sv, st) = (sv.clone(), *st);
+                    let (pv, pt) = self.gen_expr(pat);
+                    // 数どうしはネイティブの `==`（汎用の演算と同じ昇格）。ほかの型の腕は箱に入れて今までの比較
+                    let (cv, ct) = self.specialize_binop(&BinOp::Eq, &sv, st, &pv, pt);
+                    let cond = self.to_cond(&cv, ct);
+                    self.br_cond(&cond, body_blk, next_blk);
+                    return;
+                }
+                let h = self.match_handle(s);
+                let (pv, pt) = self.gen_expr(pat);
+                let ph = self.to_handle(&pv, pt);
+                let eq = self.call_cb(CB_BINOP, &["i32 7".to_string(), format!("i64 {h}"), format!("i64 {ph}")]);
+                let cond = self.to_cond(&eq, Ty::Handle);
+                self.br_cond(&cond, body_blk, next_blk);
+            }
+            MatchPattern::IsType(type_name) => {
+                let h = self.match_handle(s);
+                let ptr = self.str_const(type_name.as_bytes());
+                let len = type_name.len() as i32;
+                let r = self.call_cb(CB_IS_TYPE, &[format!("i64 {h}"), ptr, format!("i32 {len}")]);
+                let cond = self.fresh_reg();
+                self.ec(&format!("{cond} = icmp eq i64 {r}, 1"));
+                self.br_cond(&cond, body_blk, next_blk);
+            }
+        }
+    }
+
+    /// `min(a, b, ..)` / `max(a, b, ..)`（2 つ以上の位置引数・組み込みそのもの）で、全部が同じ型の数のとき（speed_plan.md 2-10）。
+    /// 規則は `py_min_max` と同じ: 先頭から順に、後の値が**真に**小さい（大きい）ときだけ取り替える（NaN は比較が偽なので
+    /// 先に来た値が残る）。当てはまらなければ何も評価せずに `None`。
+    pub(super) fn gen_min_max(&mut self, func: &Expr, args: &[CallArg]) -> Option<(String, Ty)> {
+        let is_min = self.plain_builtin(func, "min");
+        if !is_min && !self.plain_builtin(func, "max") {
+            return None;
+        }
+        if args.len() < 2 || self.blk_mode || self.typed_mode {
+            return None;
+        }
+        // 型が揃うと分かる式だけ（評価してから戻ると 2 度評価することになる）
+        let mut tys = args.iter().map(|a| match a {
+            CallArg::Positional(e) => self.num_expr_ty(e),
+            _ => None,
+        });
+        let t = tys.next()??;
+        if !tys.all(|x| x == Some(t)) {
+            return None;
+        }
+        let mut vals = Vec::with_capacity(args.len());
+        for a in args {
+            let (v, vt) = self.gen_expr(a.expr());
+            vals.push(self.unbox_num(&v, vt));
+        }
+        debug_assert!(vals.iter().all(|(_, vt)| *vt == t), "num_expr_ty must agree with gen_expr");
+        let mut acc = vals[0].0.clone();
+        for (v, _) in &vals[1..] {
+            let c = self.fresh_reg();
+            let cmp = match (t, is_min) {
+                (Ty::Float, true) => "fcmp olt double",
+                (Ty::Float, false) => "fcmp ogt double",
+                (_, true) => "icmp slt i64",
+                (_, false) => "icmp sgt i64",
+            };
+            self.ec(&format!("{c} = {cmp} {v}, {acc}"));
+            let r = self.fresh_reg();
+            self.ec(&format!("{r} = select i1 {c}, {0} {v}, {0} {acc}", llvm_ty(t)));
+            acc = r;
+        }
+        Some((acc, t))
+    }
+
+    /// 式が（評価せずに）数と分かるなら型区分: リテラル・数の置き場のローカル・数と言える出どころ。
+    fn num_expr_ty(&self, e: &Expr) -> Option<Ty> {
+        match e {
+            Expr::Int(_) => Some(Ty::Int),
+            Expr::Float(_) => Some(Ty::Float),
+            e => {
+                if let Some((_, t)) = ident_name(e).and_then(|n| self.locals.get(n)) {
+                    if matches!(t, Ty::Int | Ty::Float) {
+                        return Some(*t);
+                    }
+                }
+                self.sound_num(e)
+            }
+        }
+    }
+
+    /// `for x in <list[int] / list[float]>` の入口（speed_plan.md 2-10）: 要素の数を全部並べた番地と個数を受け取る。
+    /// 並びはイテレータの表が持つ（出口の `drop_iter_scope` まで）。反復の意味は今までと同じ（入ったときの要素を回る）。
+    /// 要素の型が違えば `TypeError` を積んで 0 個。
+    pub(super) fn emit_num_for_begin(&mut self, ih: &str, t: Ty) -> NumForLoop {
+        let n = self.reg;
+        self.reg += 1;
+        let out = format!("%_nrunout{n}");
+        let fl = NumForLoop {
+            iter_al: format!("%_iter{n}"),
+            ptr_al: format!("%_nptr{n}"),
+            len_al: format!("%_nlen{n}"),
+            idx_al: format!("%_nidx{n}"),
+        };
+        self.ea(&format!("{out} = alloca [2 x i64], align 8"));
+        self.ea(&format!("{} = alloca i64, align 8", fl.iter_al));
+        self.ea(&format!("{} = alloca ptr, align 8", fl.ptr_al));
+        self.ea(&format!("{} = alloca i64, align 8", fl.len_al));
+        self.ea(&format!("{} = alloca i64, align 8", fl.idx_al));
+        let iter_h = self.call_cb(CB_ITER_BEGIN_NUM, &[format!("i64 {ih}"), format!("i32 {}", kind_of(t)), format!("ptr {out}")]);
+        self.ec(&format!("store i64 {iter_h}, ptr {}", fl.iter_al));
+        let p = self.fresh_reg();
+        self.ec(&format!("{p} = load ptr, ptr {out}"));
+        self.ec(&format!("store ptr {p}, ptr {}", fl.ptr_al));
+        let lp = self.fresh_reg();
+        let len = self.fresh_reg();
+        self.ec(&format!("{lp} = getelementptr inbounds [2 x i64], ptr {out}, i32 0, i32 1"));
+        self.ec(&format!("{len} = load i64, ptr {lp}"));
+        self.ec(&format!("store i64 {len}, ptr {}", fl.len_al));
+        self.ec(&format!("store i64 0, ptr {}", fl.idx_al));
+        self.iter_scopes.push(fl.iter_al.clone());
+        fl
+    }
+
+    /// `for` の見出し（[`Self::emit_num_for_begin`]）: 次の要素を数の置き場 `tgt_al` へ書き、本体の最初のブロックで終わる。
+    /// `fuse` は周ごとの巻き戻しの保存点（`emit_for_next` と同じ・7-15 / 7-20）。
+    pub(super) fn emit_num_for_next(&mut self, fl: &NumForLoop, fuse: &str, tgt_al: &str, t: Ty, exit: &str) {
+        let (b_rewind, b_check, b_get) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let save = self.fresh_reg();
+        self.ec(&format!("{save} = load i64, ptr {fuse}"));
+        let rewind = self.fresh_reg();
+        self.ec(&format!("{rewind} = icmp sge i64 {save}, 0"));
+        self.br_cond(&rewind, &b_rewind, &b_check);
+        self.start_block(&b_rewind);
+        self.call_cb(CB_ARENA_COMPACT, &["i64 0".to_string(), format!("i64 {save}")]);
+        self.br(&b_check);
+        self.start_block(&b_check);
+        let (i, n) = (self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{i} = load i64, ptr {}", fl.idx_al));
+        self.ec(&format!("{n} = load i64, ptr {}", fl.len_al));
+        let done = self.fresh_reg();
+        self.ec(&format!("{done} = icmp sge i64 {i}, {n}"));
+        self.br_cond(&done, exit, &b_get);
+        self.start_block(&b_get);
+        let (p, ep, v, i1) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{p} = load ptr, ptr {}", fl.ptr_al));
+        self.ec(&format!("{ep} = getelementptr inbounds i64, ptr {p}, i64 {i}"));
+        self.ec(&format!("{v} = load {}, ptr {ep}, align 8", llvm_ty(t)));
+        self.ec(&format!("{i1} = add i64 {i}, 1"));
+        self.ec(&format!("store i64 {i1}, ptr {}", fl.idx_al));
+        self.ec(&format!("store {} {v}, ptr {tgt_al}", llvm_ty(t)));
+    }
+}
+
+/// `for x in <list[int] / list[float]>` の置き場（[`GenCtx::emit_num_for_begin`]）。
+pub(super) struct NumForLoop {
+    pub(super) iter_al: String,
+    ptr_al: String,
+    len_al: String,
+    idx_al: String,
+}

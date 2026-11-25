@@ -145,8 +145,11 @@ impl<'a> GenCtx<'a> {
     }
 
     pub(in crate::partial_compiler::llvm_codegen) fn specialize_binop(&mut self, op: &BinOp, l: &str, lt: Ty, r: &str, rt: Ty) -> (String, Ty) {
-        // If either side is a handle, fall back to cb_binop.
+        // If either side is a handle: 両方とも数と言えるなら取り出してネイティブの演算（2-10）、ほかは cb_binop.
         if lt == Ty::Handle || rt == Ty::Handle {
+            if let Some([(l, lt), (r, rt)]) = self.unbox_operands(op, l, lt, r, rt) {
+                return self.specialize_binop(op, &l, lt, &r, rt);
+            }
             let op_code = binop_code(op);
             let lh = self.to_handle(l, lt);
             let rh = self.to_handle(r, rt);

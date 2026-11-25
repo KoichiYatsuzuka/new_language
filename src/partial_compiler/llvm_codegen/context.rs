@@ -48,6 +48,8 @@ impl<'a> GenCtx<'a> {
             preread_fields:        HashMap::new(),
             binding_mut:           HashMap::new(),
             fresh_regs:            HashSet::new(),
+            known_num:             HashMap::new(),
+            sound_locals:          HashMap::new(),
             flat_list_params:      HashMap::new(),
             fn_param_trampolines:  HashMap::new(),
             typed_mode:            false,
@@ -675,6 +677,8 @@ impl<'a> GenCtx<'a> {
     // ── Alloca helpers ────────────────────────────────────────────────────────
 
     pub(super) fn alloca_var(&mut self, name: &str, ty: Ty) -> String {
+        // 宣言し直した名前は、前の宣言の「必ず数」を引き継がない（`for` の変数は宣言の後で入れる・2-10）
+        self.sound_locals.remove(name);
         // ⚠⚠ 同じ名前をもう一度宣言する（2 つ目の `for i in ..`・兄弟のブロックの `let x`）: 型が同じなら同じ場所を
         //   使う（VM も関数ごとに名前 1 つの slot・`collect_nested_decls`）。型が違えば別の名前で取る。
         //   以前は毎回 `%_al_{name}` を出していたので、LLVM が同じ名前の定義を 2 つ持てず clang が落ち、
@@ -1452,7 +1456,7 @@ impl<'a> GenCtx<'a> {
         if ret_ty == "i64"
             && !compact_none
             && !matches!(field, CB_TO_INT | CB_ARENA_SAVE | CB_GET_INT_FIELD_IC | CB_LEN | CB_ENTER_METHOD_CTX
-                | CB_FLAT_DATA_PTR | CB_FLAT_LEN)
+                | CB_FLAT_DATA_PTR | CB_FLAT_LEN | CB_EXPECT_NUM | CB_SUBSCRIPT_NUM | CB_ITER_BEGIN_NUM)
         {
             self.push_sites += 1;
         }

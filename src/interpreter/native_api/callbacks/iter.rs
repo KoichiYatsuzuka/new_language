@@ -124,6 +124,43 @@ pub(super) extern "C" fn ar_iter_begin(obj_h: i64, out: *mut i64) -> i64 {
     push_iter(NativeIter::Run(hs))
 }
 
+/// field 92（speed_plan.md 2-10）: `for x in <list[int] / list[float]>` の入口。要素の数を全部並べ、番地を `out[0]`・個数を
+/// `out[1]` へ書く。[`ar_iter_begin`] と同じく、並びは表の `NativeIter::Run` が持ち、`iter_drop` まで動かない。アリーナには
+/// 何も積まない（数なので、ハンドルも参照の数も要らない）。
+/// 要素の型が違う・リストでない（静的な型が外れている値）なら `TypeError` を積み、0 個の並び（ループは 1 周もしない）。
+pub(super) extern "C" fn ar_iter_begin_num(obj_h: i64, kind: i32, out: *mut i64) -> i64 {
+    // SAFETY: 生成コードは 2 個の `i64` の置き場を渡す
+    let out = unsafe { std::slice::from_raw_parts_mut(out, 2) };
+    out[0] = 0;
+    out[1] = 0;
+    let (has_err, obj) = with_state(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.clone_value(obj_h))
+    });
+    if has_err { return TL_NONE; }
+    let Value::List(l) = &obj else {
+        set_argument_error(format!(
+            "TypeError: expected a 'list' (the static type of the value), but got '{}' at run time",
+            handle_type_name(obj_h)
+        ));
+        return TL_NONE;
+    };
+    let l = l.borrow();
+    let mut bits: Vec<i64> = Vec::with_capacity(l.len());
+    for v in l.iter() {
+        match num_bits(v, kind) {
+            Some(b) => bits.push(b),
+            None => {
+                set_num_mismatch(kind, crate::interpreter::ops::typecheck::runtime_type_name(v));
+                return TL_NONE;
+            }
+        }
+    }
+    out[0] = bits.as_ptr() as i64;
+    out[1] = bits.len() as i64;
+    push_iter(NativeIter::Run(bits))
+}
+
 /// [`ar_iter_begin`] の並びを作る: `n` 個の要素 `items` を積み、ハンドルの並びを返す（ハンドルは `push_value` と同じ・
 /// [`fixed_handle`]）。要素はアリーナの空き欄へ直接書く（copy_alloc_speed_plan.md 7-21）。
 /// - アリーナは 1 回だけ、ちょうど要る大きさ（と本体の一時値の分）に伸ばす。⚠ 1 つずつ積むと倍々に伸び、伸ばす途中の

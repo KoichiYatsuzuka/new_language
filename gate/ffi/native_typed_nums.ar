@@ -1,0 +1,112 @@
+# native_typed_nums.ar — コンパイル済みコードが、型の分かる数を箱に入れずに計算しても結果が同じ（speed_plan.md 2-10）
+import test_modules.native_typed_nums_module as m
+from ..lib.check import check, check_eq
+
+fn fails(let f: function[]->Any) -> str:
+    try:
+        f()
+    except IndexError as e:
+        return "IndexError: " + str(e)
+    except KeyError as e:
+        return "KeyError: " + str(e)
+    except ZeroDivisionError as e:
+        return "ZeroDivisionError: " + str(e)
+    return "no error"
+
+let xs: list[float] = [1.0, 2.5, 4.0]
+let ns: list[int] = [3, 1, 2]
+
+# ── 添字 ──
+check_eq(m.sum_index(xs), 7.5, "sum by index")
+check_eq(m.sum_index([]), 0.0, "sum of an empty list")
+check_eq(m.pick(xs, -1), 40.0, "negative index")
+check_eq(m.pick_int(ns, 0), 31, "int element")
+check_eq(m.nested([[1.0, 2.0], [3.0, 4.0]], 0, 1), 5.0, "nested lists")
+check_eq(m.index_of_index([0.5, 1.5, 2.5], [2, 0, 1]), 0.0, "index of an index")
+check_eq(m.dict_get({"a": 1.5}, "a"), 2.5, "dict[str, float]")
+check_eq(m.dict_int({5: 8}, 5), 7, "dict[int, int]")
+check_eq(m.tuple_get((1.5, 4)), 6.0, "tuple")
+check_eq(m.bytes_get(b"\x01\x05"), 6, "bytes")
+mut g = m.Grid([1.0, 2.0], 0)
+check_eq(m.grid_get(g), 6.0, "__getitem__")
+check_eq(g.calls, 2, "__getitem__ is called once per subscript")
+fn e1() -> Any:
+    return m.pick(xs, 3)
+fn e2() -> Any:
+    return m.pick(xs, -4)
+fn e3() -> Any:
+    return m.dict_get({"a": 1.0}, "z")
+fn e4() -> Any:
+    return m.div_elem([1], [0])
+fn e5() -> Any:
+    return m.pick([], 0)
+check_eq(fails(e1), "IndexError: list index 3 out of range", "index past the end")
+check_eq(fails(e2), "IndexError: list index -4 out of range", "negative index past the start")
+check_eq(fails(e3), "KeyError: 'z'", "missing key")
+check_eq(fails(e4), "ZeroDivisionError: integer division by zero", "division of elements by zero")
+check_eq(fails(e5), "IndexError: list index 0 out of range", "empty list")
+check_eq(m.pick(xs, 0), 10.0, "works after an error")
+check_eq(m.div_elem([7], [2]), 3, "division of elements")
+check_eq(m.compare([1.0, 2.0], [3, 1]), 30, "comparisons")
+check_eq(m.compare([float("nan"), float("nan")], [0, 5]), 2, "comparisons with nan")
+check_eq(m.as_value([1.5, 2.0]), ["1.5", "3.0", "[1.5, 3.0]", "(1.5, 3.0)", "False"], "numbers used as values")
+check_eq(m.maybe([1.5], False), "1.5", "a union variable keeps the number")
+check_eq(m.maybe([1.5], True), "None", "a union variable can hold None")
+
+# ── for ──
+check_eq(m.for_sum(xs), 7.5, "for over list[float]")
+check_eq(m.for_sum([]), 0.0, "for over an empty list")
+check_eq(m.for_int([1, -5, 3, 500, 9]), 5, "for over list[int] with continue / break")
+mut grow: list[float] = [1.0, 2.0]
+check_eq(m.for_mutate(grow), 7.0, "the loop runs over the elements at its start")
+check_eq(grow, [1.0, 2.0, 1.0, 2.0], "the list grew")
+check_eq(m.for_return([1.0, 2.0, 3.0], 4.5), 203.0, "return from nested loops")
+check_eq(m.for_return([1.0], 100.0), -1.0, "no return in the loops")
+check_eq(m.for_keep([1.0, 2.5]), ["v1.0", "v2.5", "[1.0, 1.0, 2.5, 2.5]"], "loop variables kept in lists")
+check_eq(m.for_twice([1.0, 2.0], ["a", "b"]), "6.0ab", "the same loop variable name with other types")
+check_eq(m.for_dict({1: 0.5, 4: 0.5}), 50, "for over dict keys")
+check_eq(m.for_set({2, 3}), 13, "for over a set")
+check_eq(m.for_tuple(), 6, "for over a tuple")
+check_eq(m.for_gen(4), 18, "for over a generator")
+check_eq(m.comp([1, 2, 3]), [2, 5, 10], "comprehension")
+check_eq(m.comp_range(3), [6, 4, 2], "comprehension over a descending range")
+check_eq(m.comp_filter([0.5, 1.5, 2.0]), [3.0, 4.0], "comprehension with a filter")
+check_eq(m.for_expr([1, 3, 5]), [2, 6], "for expression")
+check_eq(m.for_expr_range(10), [0, 3, 6, 9], "for expression over a range with break")
+check_eq(m.find_first([1.0, 2.0, 3.0], 1.5), [0.5, 4.5, 6.5], "an if expression in a for expression")
+
+# ── 呼び出しの結果 ──
+fn half(let x: float) -> float:
+    return x / 2.0
+check_eq(m.apply(half, 3.0), 3.5, "function value")
+check_eq(m.use_default(1.5), 18.0, "default argument")
+check_eq(m.total_area(m.Square(3.0)), 10.0, "trait method")
+mut stack: list[float] = [1.0, 2.0, 4.0]
+check_eq(m.pops(stack), 6.0, "list.pop")
+check_eq(stack, [1.0], "list.pop removed the elements")
+check_eq(m.text_pos("abca"), 22, "str methods")
+check_eq(m.text_pos("x"), -10, "str.find of a missing text")
+check_eq(m.to_int("42", -2.75), 40, "int()")
+check_eq(m.to_float("1.25"), 1.75, "float()")
+
+# ── if / block / match の結果 ──
+check_eq([m.sign(5), m.sign(-5), m.sign(0)], [10, -10, 0], "if expression")
+check_eq([m.maybe_none(True), m.maybe_none(False)], ["1.5", "None"], "if expression without else")
+check_eq([m.maybe_none2(True), m.maybe_none2(False)], ["None", "2.5"], "if expression with a branch that yields nothing")
+check_eq([m.block_value([3.0, 1.0]), m.block_value([1.0])], [3.25, -0.75], "block expression")
+check_eq([m.match_value(3), m.match_value(4), m.match_value(5)], [0.5, 1.5, 2.5], "match expression")
+check_eq([m.match_partial(1), m.match_partial(2)], ["1.5", "None"], "match expression without a default")
+check_eq(m.match_stmt(1, [9, 7]), 11, "match: int case")
+check_eq(m.match_stmt(2, [9, 0]), 22, "match: second case")
+check_eq(m.match_stmt(9, [9, 7]), 31, "match: an element as the case")
+check_eq(m.match_stmt(5, [9, 0]), 42, "match: default")
+check_eq([m.match_str("a"), m.match_str("b"), m.match_str("c")], [1, 2, 3], "match on str")
+
+# ── min / max ──
+check_eq(m.min_max(1.0, 2.0, 0.5), ["1.0", "2.0", "0.5", "2.0"], "min / max")
+check_eq(m.min_max(float("nan"), 1.0, 2.0), ["nan", "nan", "nan", "nan"], "min / max: nan first")
+check_eq(m.min_max(1.0, float("nan"), 2.0), ["1.0", "1.0", "1.0", "2.0"], "min / max: nan later")
+check_eq(m.min_max(0.0, -0.0, 0.0), ["0.0", "0.0", "0.0", "0.0"], "min / max: the first of equal values")
+check_eq(m.min_max_int([4, 2, 9]), 209, "min / max of elements")
+check_eq(m.min_mixed(2, 1.5), "1.5 2", "min / max of int and float")
+check_eq(m.use_limit(2.0), 7.0, "module const")

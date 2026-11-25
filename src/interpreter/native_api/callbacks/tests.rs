@@ -286,6 +286,74 @@ fn expect_ret_unboxes_only_the_declared_type() {
     assert_eq!(take_error().as_deref(), Some("ValueError: raised inside the method"));
 }
 
+/// 箱に入った数を取り出すコールバック（field 90〜92・speed_plan.md 2-10）: 種類どおりの値だけを取り出し、違う型は黙って
+/// 変換せずに TypeError。値はアリーナに積まない。
+#[test]
+fn number_callbacks_take_only_values_of_the_static_type() {
+    let mismatch = |want: &str, got: &str| {
+        Some(format!("TypeError: expected '{want}' (the static type of the value), but got '{got}' at run time"))
+    };
+    let arena_len = || with_state(|s| s.borrow().arena.len());
+
+    // field 90: 小さい整数（番号）・大きい整数・float のビット
+    let (small, big, f) = (push_handle(Value::Int(7)), push_handle(Value::Int(1 << 40)), push_handle(Value::Float(2.5)));
+    let before = arena_len();
+    assert_eq!(ar_expect_num(small, 0), 7);
+    assert_eq!(ar_expect_num(big, 0), 1 << 40);
+    assert_eq!(f64::from_bits(ar_expect_num(f, 1) as u64), 2.5);
+    assert!(take_error().is_none());
+    for (h, kind, want, got) in [(small, 1, "float", "int"), (f, 0, "int", "float"), (TL_TRUE, 0, "int", "bool"), (TL_NONE, 1, "float", "NoneType")] {
+        assert_eq!(ar_expect_num(h, kind), 0);
+        assert_eq!(take_error(), mismatch(want, got));
+    }
+    assert_eq!(arena_len(), before, "nothing is pushed");
+
+    // field 91: リスト（負の添字も）・種類の違う要素
+    let xs = push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Float(1.5), Value::Int(3), Value::Float(-2.0)]))));
+    let before = arena_len();
+    assert_eq!(f64::from_bits(ar_subscript_num(xs, 0, 0, 1) as u64), 1.5);
+    assert_eq!(f64::from_bits(ar_subscript_num(xs, -1, 0, 1) as u64), -2.0);
+    assert_eq!(ar_subscript_num(xs, 1, 0, 0), 3);
+    assert!(take_error().is_none());
+    // インタープリタが無いと、その場で済まない形（範囲外・種類の違い）はエラー（種類が合う要素はインタープリタを呼ばない）
+    assert_eq!(ar_subscript_num(xs, 9, 0, 1), 0);
+    assert!(take_error().is_some());
+    assert_eq!(arena_len(), before, "nothing is pushed");
+
+    // field 92: 数の並び。反復の途中のリストの変更は効かない
+    let items = Rc::new(RefCell::new(vec![Value::Float(1.0), Value::Float(2.0)]));
+    let lh = push_handle(Value::List(items.clone()));
+    let before = arena_len();
+    let mut out = [7i64; 2];
+    let it = ar_iter_begin_num(lh, 1, out.as_mut_ptr());
+    assert!(it <= -2);
+    items.borrow_mut().clear();
+    let run: Vec<f64> = unsafe { std::slice::from_raw_parts(out[0] as *const f64, out[1] as usize) }.to_vec();
+    assert_eq!(run, [1.0, 2.0]);
+    ar_iter_drop(it);
+    assert_eq!(arena_len(), before, "nothing is pushed");
+    assert!(take_error().is_none());
+    // 種類の違う要素・リストでない値: 0 個の並びと TypeError
+    for (v, got) in [
+        (Value::List(Rc::new(RefCell::new(vec![Value::Float(1.0), Value::Int(2)]))), mismatch("float", "int")),
+        (Value::str("ab"), Some("TypeError: expected a 'list' (the static type of the value), but got 'str' at run time".to_string())),
+    ] {
+        let h = push_handle(v);
+        let mut out = [7i64; 2];
+        assert_eq!(ar_iter_begin_num(h, 1, out.as_mut_ptr()), TL_NONE);
+        assert_eq!(out, [0, 0]);
+        assert_eq!(take_error(), got);
+    }
+    // 先に積まれた誤りがあれば何もしない（上書きしない）
+    set_native_error("ValueError: earlier".to_string());
+    assert_eq!(ar_expect_num(f, 0), 0);
+    assert_eq!(ar_subscript_num(xs, 0, 0, 1), 0);
+    let mut out = [7i64; 2];
+    assert_eq!(ar_iter_begin_num(lh, 1, out.as_mut_ptr()), TL_NONE);
+    assert_eq!(out, [0, 0]);
+    assert_eq!(take_error().as_deref(), Some("ValueError: earlier"));
+}
+
 /// 受け手のクラスのガード（field 64）: セルが埋まっていればクラスの名前を読まない（7-9）。セルが空のときだけ名前を
 /// 検査し、正しくない UTF-8 ならエラー
 #[test]

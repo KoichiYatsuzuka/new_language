@@ -90,6 +90,7 @@ python -m impl_python examples/basics/control_flow.ar
 | `compare_import_paths.ps1 -A <base.exe>` | import 系 13 件（`gate/ffi/`）の出力が同一か | **import / FFI** を触ったとき（全件の `compare_outputs` より先に短く回す） |
 | `dump_native_ir.ps1 -OutDir <dir>` | 生成 LLVM IR が byte-identical か | **ネイティブ codegen** を触ったとき（最強の検査） |
 | `check_native_ir_abi.ps1` | 例題の .arc の元を全部コンパイルし直し、生成 IR の**直接呼び出し（`@X_impl` / `@X_fast`）が定義と同じ型か**・**DLL が埋め込まれたか** | **ネイティブ codegen の呼び出し規約・適格判定**を触ったとき（型の違う直接呼び出しは clang が通し、実行時にごみを読む） |
+| `gate_fresh_arc.ps1` | `gate/` の `.arc`（古い生成コードを埋め込んだまま）を**今の exe で作り直した状態**で `gate/` 全部が通るか（終わったら元に戻す・約 1 分） | **ネイティブ codegen の意味**を触ったとき（ふだんのゲートは今の生成コードを通らない） |
 | `repl_session.ps1` | 対話 REPL の golden（`gate/repl/` の `.in` / `.out` の対を全部） | **REPL / 最上位実行**を触ったとき |
 | `debug_session.ps1` | デバッガのステッピングの golden（`gate/debugger/`） | **デバッガ / 行テーブル**を触ったとき |
 | `tw_stats.ps1` | ツリーウォークが定義文だけかの内訳（`gate/`） | **VM の適格範囲**を触ったとき |

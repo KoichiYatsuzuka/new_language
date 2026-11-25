@@ -21,6 +21,7 @@ impl<'a> GenCtx<'a> {
     /// これが「注釈へ移行すると新たに型特化できる箇所」の実測値になる（`AR_ANNOT_DIFF=1`）。
     pub fn gen_expr(&mut self, expr: &Expr) -> (String, Ty) {
         let out = self.gen_expr_inner(expr);
+        self.note_known_num(expr, &out.0, out.1);
         // #15b の消費者判定: 識別子読みが実際に型を落としているか。
         // 下の `expr_stats` 集計は `annotatable_node_id` でゲートされており、同関数は
         // 識別子系に `None` を返すので構造上ここを数えられない。だから別に数える。
@@ -209,6 +210,10 @@ impl<'a> GenCtx<'a> {
             }
 
             Expr::Subscript { object, index, .. } => {
+                // 要素が数と分かっているなら箱を作らずに読む（2-10）
+                if let Some(r) = self.emit_subscript_num(expr) {
+                    return r;
+                }
                 let (obj, ot) = self.gen_expr(object);
                 let (idx, it) = self.gen_expr(index);
                 let h1 = self.to_handle(&obj, ot);
@@ -323,29 +328,31 @@ impl<'a> GenCtx<'a> {
 
             // ── Control-flow expressions ──────────────────────────────────────
 
-            Expr::Block { stmts, .. } => {
+            Expr::Block { stmts, return_type, .. } => {
                 let result_al = format!("%_blk_res{}", self.blk);
                 self.blk += 1;
-                self.alloca_buf.push_str(&format!("  {result_al} = alloca i64, align 8\n"));
-                self.ec(&format!("store i64 0, ptr {result_al}"));
+                let result_ty = self.block_result_ty(return_type.as_deref(), &[stmts], true);
+                self.alloca_block_result(&result_al, result_ty);
                 let exit_lbl = self.fresh_blk();
-                self.block_stack.push(BlockCtx { result_al: result_al.clone(), exit_label: exit_lbl.clone(), list_al: None, iter_depth: self.iter_scopes.len() });
+                self.block_stack.push(BlockCtx { result_al: result_al.clone(), result_ty, exit_label: exit_lbl.clone(), list_al: None, iter_depth: self.iter_scopes.len() });
                 self.gen_stmts(stmts);
                 self.block_stack.pop();
                 self.br(&exit_lbl);
                 self.start_block(&exit_lbl);
                 let r = self.fresh_reg();
-                self.ec(&format!("{r} = load i64, ptr {result_al}"));
-                (r, Ty::Handle)
+                self.ec(&format!("{r} = load {}, ptr {result_al}", llvm_ty(result_ty)));
+                (r, result_ty)
             }
 
-            Expr::IfExpr { branches, else_body, .. } => {
+            Expr::IfExpr { branches, else_body, return_type, .. } => {
                 let result_al = format!("%_if_res{}", self.blk);
                 self.blk += 1;
-                self.alloca_buf.push_str(&format!("  {result_al} = alloca i64, align 8\n"));
-                self.ec(&format!("store i64 0, ptr {result_al}"));
+                let mut bodies: Vec<&[crate::ast::Stmt]> = branches.iter().map(|(_, b)| b.as_slice()).collect();
+                bodies.extend(else_body.iter().map(|b| b.as_slice()));
+                let result_ty = self.block_result_ty(return_type.as_deref(), &bodies, else_body.is_some());
+                self.alloca_block_result(&result_al, result_ty);
                 let merge = self.fresh_blk();
-                self.block_stack.push(BlockCtx { result_al: result_al.clone(), exit_label: merge.clone(), list_al: None, iter_depth: self.iter_scopes.len() });
+                self.block_stack.push(BlockCtx { result_al: result_al.clone(), result_ty, exit_label: merge.clone(), list_al: None, iter_depth: self.iter_scopes.len() });
                 for (cond, body) in branches {
                     let then_blk = self.fresh_blk();
                     let next_blk = self.fresh_blk();
@@ -364,8 +371,8 @@ impl<'a> GenCtx<'a> {
                 self.block_stack.pop();
                 self.start_block(&merge);
                 let r = self.fresh_reg();
-                self.ec(&format!("{r} = load i64, ptr {result_al}"));
-                (r, Ty::Handle)
+                self.ec(&format!("{r} = load {}, ptr {result_al}", llvm_ty(result_ty)));
+                (r, result_ty)
             }
 
             // ⚠ 多ターゲット（`for k, v in ...`）はネイティブ非適格にしてある
@@ -389,27 +396,12 @@ impl<'a> GenCtx<'a> {
 
                 let exit_blk = self.fresh_blk();
                 let loop_blk = self.fresh_blk();
-                let (iv, it) = self.gen_expr(iter);
-                let ih = self.to_handle(&iv, it);
-                // 要素の並びか 1 つずつ（文の `for` と同じ・7-20）
-                let fl = self.emit_for_begin(&ih);
-                let iter_al = fl.iter_al.clone();
-                // 名前の場所は `alloca_var` が決める（同じ名前の 2 つ目の宣言・1-10）
-                let tgt_al = self.alloca_var(target, Ty::Handle);
-                let fuse = self.new_loop_fuse_slot();
-                let pre_pos = self.loop_pre_pos();
-                self.br(&loop_blk);
-                self.start_block(&loop_blk);
-                self.emit_for_next(&fl, &fuse, &tgt_al, &exit_blk);
-                self.block_stack.push(BlockCtx {
-                    result_al: result_al.clone(), exit_label: exit_blk.clone(), list_al: list_al.clone(),
-                    iter_depth: self.iter_scopes.len(),
-                });
-                self.loop_fuse_slot = Some(fuse);
-                self.gen_loop_body(body, &loop_blk, &exit_blk, pre_pos, |_| {});
-                self.block_stack.pop();
-                self.start_block(&exit_blk);
-                self.drop_iter_scope(&iter_al);
+                // 文の `for` と同じ道（range のカウンタ・数の並び・ハンドルの並び）で回す（2-10）
+                let ctx = BlockCtx {
+                    result_al: result_al.clone(), result_ty: Ty::Handle, exit_label: exit_blk.clone(), list_al: list_al.clone(),
+                    iter_depth: 0,
+                };
+                self.gen_for_loop(target, iter, body, &loop_blk, &exit_blk, Some(ctx));
                 // Return list if loop_yield was used, else result slot
                 let r = self.fresh_reg();
                 if let Some(la) = &list_al {
@@ -445,7 +437,7 @@ impl<'a> GenCtx<'a> {
                 self.br_cond(&cc, &body_blk, &exit_blk);
                 self.start_block(&body_blk);
                 self.block_stack.push(BlockCtx {
-                    result_al: result_al.clone(), exit_label: exit_blk.clone(), list_al: list_al.clone(),
+                    result_al: result_al.clone(), result_ty: Ty::Handle, exit_label: exit_blk.clone(), list_al: list_al.clone(),
                     iter_depth: self.iter_scopes.len(),
                 });
                 self.gen_loop_body(body, &cond_blk, &exit_blk, pre_pos, |_| {});
@@ -460,43 +452,21 @@ impl<'a> GenCtx<'a> {
                 (r, Ty::Handle)
             }
 
-            Expr::MatchExpr { subject, arms, .. } => {
+            Expr::MatchExpr { subject, arms, return_type, .. } => {
                 let result_al = format!("%_mtch_res{}", self.blk);
                 self.blk += 1;
-                self.alloca_buf.push_str(&format!("  {result_al} = alloca i64, align 8\n"));
-                self.ec(&format!("store i64 0, ptr {result_al}"));
+                let bodies: Vec<&[crate::ast::Stmt]> = arms.iter().map(|a| a.body.as_slice()).collect();
+                let has_default = arms.last().is_some_and(|a| matches!(&a.pattern, MatchPattern::Case(e) if ident_name(e) == Some("_")));
+                let result_ty = self.block_result_ty(return_type.as_deref(), &bodies, has_default);
+                self.alloca_block_result(&result_al, result_ty);
                 let merge = self.fresh_blk();
-                let (sv, st) = self.gen_expr(subject);
-                let subj_h = self.to_handle(&sv, st);
-                let subj_al = format!("%_msubj{}", self.reg);
-                self.reg += 1;
-                self.alloca_buf.push_str(&format!("  {subj_al} = alloca i64, align 8\n"));
-                self.ec(&format!("store i64 {subj_h}, ptr {subj_al}"));
-                self.block_stack.push(BlockCtx { result_al: result_al.clone(), exit_label: merge.clone(), list_al: None, iter_depth: self.iter_scopes.len() });
+                let subj = self.begin_match(subject);
+                self.block_stack.push(BlockCtx { result_al: result_al.clone(), result_ty, exit_label: merge.clone(), list_al: None, iter_depth: self.iter_scopes.len() });
                 for (i, arm) in arms.iter().enumerate() {
                     let is_last = i == arms.len() - 1;
                     let body_blk = self.fresh_blk();
                     let next_blk = if is_last { merge.clone() } else { self.fresh_blk() };
-                    let subj_r = self.fresh_reg();
-                    self.ec(&format!("{subj_r} = load i64, ptr {subj_al}"));
-                    match &arm.pattern {
-                        MatchPattern::Case(e) if ident_name(e) == Some("_") => { self.br(&body_blk); }
-                        MatchPattern::Case(pat) => {
-                            let (pv, pt) = self.gen_expr(pat);
-                            let ph = self.to_handle(&pv, pt);
-                            let eq = self.call_cb(CB_BINOP, &["i32 7".to_string(), format!("i64 {subj_r}"), format!("i64 {ph}")]);
-                            let cnd = self.to_cond(&eq, Ty::Handle);
-                            self.br_cond(&cnd, &body_blk, &next_blk);
-                        }
-                        MatchPattern::IsType(tn) => {
-                            let ptr = self.str_const(tn.as_bytes());
-                            let len = tn.len() as i32;
-                            let r = self.call_cb(CB_IS_TYPE, &[format!("i64 {subj_r}"), ptr, format!("i32 {len}")]);
-                            let cnd = self.fresh_reg();
-                            self.ec(&format!("{cnd} = icmp eq i64 {r}, 1"));
-                            self.br_cond(&cnd, &body_blk, &next_blk);
-                        }
-                    }
+                    self.emit_match_arm(&subj, &arm.pattern, &body_blk, &next_blk);
                     self.start_block(&body_blk);
                     self.gen_stmts(&arm.body);
                     self.br(&merge);
@@ -505,8 +475,8 @@ impl<'a> GenCtx<'a> {
                 self.block_stack.pop();
                 self.start_block(&merge);
                 let r = self.fresh_reg();
-                self.ec(&format!("{r} = load i64, ptr {result_al}"));
-                (r, Ty::Handle)
+                self.ec(&format!("{r} = load {}, ptr {result_al}", llvm_ty(result_ty)));
+                (r, result_ty)
             }
 
             _ => ("0".to_string(), Ty::Handle), // unsupported expr → None handle

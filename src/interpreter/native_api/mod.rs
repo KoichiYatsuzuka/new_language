@@ -940,6 +940,18 @@ pub struct ArCallbacks {
     /// 割る数が 0 だったときの `ZeroDivisionError` を積む。種類は 0 = `int / int`・1 = `int // int`・2 = `int % int`・
     /// 3 = `float // float`・4 = `float % float`（文言はインタープリタの `apply_binop` と同じ）。生成コードは呼んだらすぐ戻る。
     pub zero_div: extern "C" fn(i32),
+
+    // ── 箱に入った数（field 90〜92・speed_plan.md 2-10） ──
+    /// 静的な型が `int`（種類 0）/ `float`（種類 1）の値のハンドルを取り出す。実行時の型が違えば `TypeError` を積んで 0。
+    /// `float` はビットのまま `i64` で返す。値は積まない。
+    pub expect_num: extern "C" fn(i64, i32) -> i64,
+    /// (コンテナ, キー, キーの種類 0 = 生の `int` / 1 = ハンドル, 要素の種類 0 = `int` / 1 = `float`) → 要素の数。
+    /// 誤り（範囲外・キーなし）は field 14（`subscript`）と同じ。要素の型が違えば `TypeError`。値は積まない。
+    pub subscript_num: extern "C" fn(i64, i64, i32, i32) -> i64,
+    /// `for x in <list[int] / list[float]>` の入口: (リスト, 種類, 2 個の `i64` の置き場 `out`) → イテレータのハンドル。
+    /// 要素の数を並べた番地を `out[0]`、個数を `out[1]` へ書く（並びはイテレータを捨てるまで動かない）。要素の型が違えば
+    /// `TypeError` を積み、0 個の並び。
+    pub iter_begin_num: extern "C" fn(i64, i32, *mut i64) -> i64,
 }
 
 // SAFETY: 表の中身は関数の番地と、プロセスに 1 つの原子的な値の番地（読むだけ）だけ（7-7）。

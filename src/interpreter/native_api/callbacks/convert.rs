@@ -247,6 +247,47 @@ pub(super) fn handle_type_name(h: i64) -> String {
     }
 }
 
+/// 数の種類（0 = `int`・1 = `float`）どおりの値なら、その数（`float` はビットのまま）。
+/// ⚠ `int` に `bool` は通さない（Arrow の `bool` は `int` ではない）。`float` に `int` も通さない。
+#[inline(always)]
+pub(super) fn num_bits(v: &Value, kind: i32) -> Option<i64> {
+    match (kind, v) {
+        (0, Value::Int(n)) => Some(*n),
+        (0, Value::UInt(n)) => Some(*n as i64),
+        (1, Value::Float(f)) => Some(f.to_bits() as i64),
+        _ => None,
+    }
+}
+
+/// 静的な型と実行時の型が違った（`mustbe list[float]` のように、静的な型が外れている値）。黙って変換しない（speed_plan.md 2-10）。
+pub(super) fn set_num_mismatch(kind: i32, got: &str) {
+    let want = if kind == 1 { "float" } else { "int" };
+    set_argument_error(format!(
+        "TypeError: expected '{want}' (the static type of the value), but got '{got}' at run time"
+    ));
+}
+
+/// field 90（speed_plan.md 2-10）: 静的な型が数の値のハンドルを取り出す。⚠ 先に積まれた誤り・例外があれば 0。
+pub(super) extern "C" fn ar_expect_num(h: i64, kind: i32) -> i64 {
+    if kind == 0 && h >= 3 && (h as usize) < INT_CACHE_BASE {
+        return h - 3;
+    }
+    let got = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return Some(0);
+        }
+        if h < INT_CACHE_BASE as i64 {
+            return None;
+        }
+        st.arena.get(h as usize).and_then(|v| num_bits(v, kind))
+    });
+    got.unwrap_or_else(|| {
+        set_num_mismatch(kind, &handle_type_name(h));
+        0
+    })
+}
+
 /// 引数の変換の誤りを設定する。⚠ **最初の誤りを残す**（2 つ目の引数の誤りで 1 つ目を上書きしない）。
 pub(super) fn set_argument_error(msg: String) {
     with_state(|s| {

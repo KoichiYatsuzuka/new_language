@@ -325,6 +325,65 @@ pub(super) extern "C" fn ar_subscript(obj_h: i64, key_h: i64) -> i64 {
     }
 }
 
+/// field 91（speed_plan.md 2-10）: 要素が数と分かっている添字。箱を作らずに数を返す。
+///
+/// リストと生の `int` の添字は、その場で要素を見る（範囲の中・種類どおりのときだけ）。ほかは今までの添字
+/// （`eval_subscript`・範囲外やキーなしの誤り・`__getitem__`）を呼び、結果の型を確かめて取り出す。
+pub(super) extern "C" fn ar_subscript_num(obj_h: i64, key: i64, key_kind: i32, kind: i32) -> i64 {
+    enum Fast {
+        Done(i64),
+        Slow,
+    }
+    let fast = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return Fast::Done(0);
+        }
+        if key_kind == 0 && obj_h >= INT_CACHE_BASE as i64 {
+            if let Some(Value::List(l)) = st.arena.get(obj_h as usize) {
+                if let Ok(items) = l.try_borrow() {
+                    let i = if key < 0 { key + items.len() as i64 } else { key };
+                    if i >= 0 {
+                        if let Some(bits) = items.get(i as usize).and_then(|v| num_bits(v, kind)) {
+                            return Fast::Done(bits);
+                        }
+                    }
+                }
+            }
+        }
+        Fast::Slow
+    });
+    match fast {
+        Fast::Done(v) => v,
+        Fast::Slow => subscript_num_slow(obj_h, key, key_kind, kind),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn subscript_num_slow(obj_h: i64, key: i64, key_kind: i32, kind: i32) -> i64 {
+    let (obj, key, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        let key = if key_kind == 0 { Value::Int(key) } else { st.clone_value(key) };
+        (st.clone_value(obj_h), key, st.interp_ptr)
+    });
+    if interp_ptr.is_null() {
+        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for subscript".to_string()));
+        return 0;
+    }
+    let interp = unsafe { &mut *interp_ptr };
+    match interp.eval_subscript(obj, key) {
+        Ok(v) => num_bits(&v, kind).unwrap_or_else(|| {
+            set_num_mismatch(kind, crate::interpreter::ops::typecheck::runtime_type_name(&v));
+            0
+        }),
+        Err(e) => {
+            with_state(|s| s.borrow_mut().error = Some(e));
+            0
+        }
+    }
+}
+
 pub(super) extern "C" fn ar_get_global(name_ptr: *const u8, name_len: i32) -> i64 {
     let Some(name) = native_str(name_ptr, name_len, "global name") else { return TL_NONE };
     let name = name.to_owned();

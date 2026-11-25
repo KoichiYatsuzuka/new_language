@@ -1,6 +1,6 @@
 // llvm_codegen/stmt.rs — 文の LLVM IR 生成: gen_stmts / gen_stmt。
 
-use crate::ast::{Expr, MatchPattern, Stmt};
+use crate::ast::{Expr, Stmt};
 use super::*;
 
 impl<'a> GenCtx<'a> {
@@ -12,9 +12,15 @@ impl<'a> GenCtx<'a> {
         match stmt {
             // 宣言の複製は VM と同じ（`let` / `mut` は `bind_decl`・`const` はそのまま・1-6）。
             // ⚠ 以前は 3 つとも単なる格納で、`mut q = o.inner` が `o.inner` と共有されていた。
-            Stmt::Let(name, _, expr, _) | Stmt::Mut(name, _, expr, _) | Stmt::Const(name, _, expr, _) => {
+            Stmt::Let(name, ann, expr, _) | Stmt::Mut(name, ann, expr, _) | Stmt::Const(name, ann, expr, _) => {
                 let (v, vt) = self.gen_expr(expr);
-                let st = store_ty(vt);
+                // 数と言えるハンドルは取り出して、変数を数の置き場にする（2-10）
+                let (v, vt) = self.unbox_decl(v, vt, ann);
+                // 共用体や `Any` の `mut` 変数は、後で数でない値を持ちうるのでハンドルで持つ
+                let st = match stmt {
+                    Stmt::Mut(..) if !super::num::decl_keeps_native(ann) => Ty::Handle,
+                    _ => store_ty(vt),
+                };
                 let ptr = self.alloca_var(name, st);
                 let coerced = match st {
                     Ty::Int   => self.to_i64(&v, vt),
@@ -222,8 +228,7 @@ impl<'a> GenCtx<'a> {
             Stmt::BlockReturn(expr, _) => {
                 if let Some(ctx) = self.block_stack.last().cloned() {
                     let (v, vt) = self.gen_expr(expr);
-                    let h = self.to_handle(&v, vt);
-                    self.ec(&format!("store i64 {h}, ptr {}", ctx.result_al));
+                    self.store_block_result(&ctx.result_al, ctx.result_ty, &v, vt);
                     // 式の中の `for` から飛び出すなら、そのイテレータを捨てる（式の出口は捨てない・11-1）
                     self.drop_iters_from(ctx.iter_depth);
                     self.br(&ctx.exit_label);
@@ -435,79 +440,18 @@ impl<'a> GenCtx<'a> {
                     self.start_block(&exit_blk);
 
                 } else {
-                // 5-2: `for i in range(..)`（組み込みの range・引数が全部 int・刻みが無いか 0 でないリテラル）は
-                // カウンタのループにする（イテレータもループ変数の箱詰めも作らない）。
-                // 載らなければ、評価済みの引数で range を作って今までの道へ（引数は 1 回だけ評価する）。
-                let ih = match range_call_args(iter).filter(|_| self.plain_builtin(range_callee(iter), "range")) {
-                    Some(rargs) => {
-                        let evaled: Vec<(String, Ty)> = rargs.iter().map(|a| self.gen_expr(a)).collect();
-                        if let Some(step) = range_counter_step(&evaled, rargs) {
-                            self.emit_range_loop(target, &evaled, step, body, &loop_blk, &exit_blk);
-                            return;
-                        }
-                        let handles: Vec<String> = evaled.iter().map(|(v, vt)| self.to_handle(v, *vt)).collect();
-                        self.emit_builtin_call("range", &handles)
-                    }
-                    None => {
-                        let (iv, it) = self.gen_expr(iter);
-                        self.to_handle(&iv, it)
-                    }
-                };
-                // ── 要素の並び（`CB_ITER_BEGIN`）か 1 つずつ（`CB_ITER_NEXT_AT`）の道（7-20） ────────
-                let fl = self.emit_for_begin(&ih);
-                // 名前の場所は `alloca_var` が決める（同じ名前の 2 つ目の `for`・1-10）
-                let tgt_al = self.alloca_var(target, Ty::Handle);
-                let fuse = self.new_loop_fuse_slot();
-                let pre_pos = self.loop_pre_pos();
-                self.br(&loop_blk);
-                self.start_block(&loop_blk);
-                self.emit_for_next(&fl, &fuse, &tgt_al, &exit_blk);
-                self.loop_fuse_slot = Some(fuse);
-                self.gen_loop_body(body, &loop_blk, &exit_blk, pre_pos, |_| {});
-                self.start_block(&exit_blk);
-                self.drop_iter_scope(&fl.iter_al);
+                self.gen_for_loop(target, iter, body, &loop_blk, &exit_blk, None);
                 } // end else (original path)
             }
 
             Stmt::Match { subject, arms, .. } => {
-                let (sv, st) = self.gen_expr(subject);
-                let subj_h   = self.to_handle(&sv, st);
-                let merge    = self.fresh_blk();
-
-                // store subject in alloca for reuse
-                let subj_al = format!("%_subj{}", self.reg);
-                self.reg += 1;
-                self.alloca_buf.push_str(&format!("  {subj_al} = alloca i64, align 8\n"));
-                self.ec(&format!("store i64 {subj_h}, ptr {subj_al}"));
-
+                let subj  = self.begin_match(subject);
+                let merge = self.fresh_blk();
                 for (i, arm) in arms.iter().enumerate() {
                     let is_last  = i == arms.len() - 1;
                     let body_blk = self.fresh_blk();
                     let next_blk = if is_last { merge.clone() } else { self.fresh_blk() };
-
-                    let subj_r = self.fresh_reg();
-                    self.ec(&format!("{subj_r} = load i64, ptr {subj_al}"));
-
-                    match &arm.pattern {
-                        MatchPattern::Case(e) if ident_name(e) == Some("_") => {
-                            self.br(&body_blk);
-                        }
-                        MatchPattern::Case(pat_expr) => {
-                            let (pv, pt) = self.gen_expr(pat_expr);
-                            let ph  = self.to_handle(&pv, pt);
-                            let eq  = self.call_cb(CB_BINOP, &["i32 7".to_string(), format!("i64 {subj_r}"), format!("i64 {ph}")]);
-                            let cnd = self.to_cond(&eq, Ty::Handle);
-                            self.br_cond(&cnd, &body_blk, &next_blk);
-                        }
-                        MatchPattern::IsType(type_name) => {
-                            let ptr = self.str_const(type_name.as_bytes());
-                            let len = type_name.len() as i32;
-                            let r   = self.call_cb(CB_IS_TYPE, &[format!("i64 {subj_r}"), ptr, format!("i32 {len}")]);
-                            let cnd = self.fresh_reg();
-                            self.ec(&format!("{cnd} = icmp eq i64 {r}, 1"));
-                            self.br_cond(&cnd, &body_blk, &next_blk);
-                        }
-                    }
+                    self.emit_match_arm(&subj, &arm.pattern, &body_blk, &next_blk);
 
                     self.start_block(&body_blk);
                     self.gen_stmts(&arm.body);
@@ -524,9 +468,98 @@ impl<'a> GenCtx<'a> {
         }
     }
 
+    /// `for target in iter: body` の生成（文と式の `for` が共有）。`ctx` は式の `for` の結果の受け皿（`iter_depth` は
+    /// ここで入れる）。ループの道は 3 つ:
+    /// 1. 組み込みの `range(..)` で引数が全部 `int`: カウンタのループ（5-2）
+    /// 2. `list[int]` / `list[float]`: 要素の数を並べて読む（ハンドルもコールバックも無い・speed_plan.md 2-10）
+    /// 3. ほか: 要素のハンドルの並び（`CB_ITER_BEGIN`）か 1 つずつ（`CB_ITER_NEXT_AT`・7-20）
+    pub(super) fn gen_for_loop(
+        &mut self,
+        target: &str,
+        iter: &Expr,
+        body: &[Stmt],
+        loop_blk: &str,
+        exit_blk: &str,
+        ctx: Option<BlockCtx>,
+    ) {
+        let push_ctx = |s: &mut Self| {
+            if let Some(c) = &ctx {
+                s.block_stack.push(BlockCtx { iter_depth: s.iter_scopes.len(), ..c.clone() });
+            }
+        };
+        let pop_ctx = |s: &mut Self| {
+            if ctx.is_some() {
+                s.block_stack.pop();
+            }
+        };
+        // 1. カウンタのループ（イテレータもループ変数の箱詰めも作らない）。
+        // 載らなければ、評価済みの引数で range を作って今までの道へ（引数は 1 回だけ評価する）。
+        let ih = match range_call_args(iter).filter(|_| self.plain_builtin(range_callee(iter), "range")) {
+            Some(rargs) => {
+                let evaled: Vec<(String, Ty)> = rargs
+                    .iter()
+                    .map(|a| {
+                        let (v, vt) = self.gen_expr(a);
+                        self.unbox_num(&v, vt)
+                    })
+                    .collect();
+                if let Some(step) = range_counter_step(&evaled, rargs) {
+                    push_ctx(self);
+                    self.emit_range_loop(target, &evaled, step, body, loop_blk, exit_blk);
+                    pop_ctx(self);
+                    return;
+                }
+                let handles: Vec<String> = evaled.iter().map(|(v, vt)| self.to_handle(v, *vt)).collect();
+                self.emit_builtin_call("range", &handles)
+            }
+            None => {
+                let (iv, it) = self.gen_expr(iter);
+                self.to_handle(&iv, it)
+            }
+        };
+        // 2. 数の並び
+        if let Some(t) = self.num_list_iter(iter) {
+            let fl = self.emit_num_for_begin(&ih, t);
+            let tgt_al = self.alloca_var(target, t);
+            let fuse = self.new_loop_fuse_slot();
+            let pre_pos = self.loop_pre_pos();
+            self.br(loop_blk);
+            self.start_block(loop_blk);
+            self.emit_num_for_next(&fl, &fuse, &tgt_al, t, exit_blk);
+            push_ctx(self);
+            self.loop_fuse_slot = Some(fuse);
+            self.gen_loop_body(body, loop_blk, exit_blk, pre_pos, |_| {});
+            pop_ctx(self);
+            self.start_block(exit_blk);
+            self.drop_iter_scope(&fl.iter_al);
+            return;
+        }
+        // 3. 要素の並び（`CB_ITER_BEGIN`）か 1 つずつ（`CB_ITER_NEXT_AT`）の道（7-20）
+        let elem = self.sound_iter_num(iter);
+        let fl = self.emit_for_begin(&ih);
+        // 名前の場所は `alloca_var` が決める（同じ名前の 2 つ目の `for`・1-10）
+        let tgt_al = self.alloca_var(target, Ty::Handle);
+        if let Some(t) = elem {
+            self.sound_locals.insert(target.to_string(), t);
+        }
+        let fuse = self.new_loop_fuse_slot();
+        let pre_pos = self.loop_pre_pos();
+        self.br(loop_blk);
+        self.start_block(loop_blk);
+        self.emit_for_next(&fl, &fuse, &tgt_al, exit_blk);
+        push_ctx(self);
+        self.loop_fuse_slot = Some(fuse);
+        self.gen_loop_body(body, loop_blk, exit_blk, pre_pos, |_| {});
+        pop_ctx(self);
+        self.start_block(exit_blk);
+        self.drop_iter_scope(&fl.iter_al);
+        // ループの後の名前は、この `for` の変数ではない
+        self.sound_locals.remove(target);
+    }
+
     /// `for target in range(start, stop[, step])` のカウンタのループ（5-2）。`step` はコンパイル時に分かる 0 でない値。
     /// 刻みは本体の前に進めるので、`continue`（見出しへ飛ぶ）でも次の値になる。ループ変数は `int` の場所。
-    fn emit_range_loop(
+    pub(super) fn emit_range_loop(
         &mut self,
         target: &str,
         evaled: &[(String, Ty)],

@@ -329,7 +329,7 @@ Each field is a function pointer; the index is used in `getelementptr` instructi
 | 48 | `make_instance` | `i64(i64, ptr, i32)` — by-value struct return with pointer fields → instance from converted field handles (no constructor; 4-6) |
 | 49 | `bytes_buf_arg` | `ptr(i64, ptr)` — `char*` output buffer: a copy of the bytes and its length; the wrapper writes it back as bytes of the same length (`write_handle` + `make_bytes`; 4-7) |
 
-⚠ Fields 50–89 are documented on the struct itself (`src/interpreter/native_api/mod.rs` `ArCallbacks`). Field 89 `zero_div(kind)` raises the `ZeroDivisionError` of a native division (`emit_zero_guard`, known_bugs.md #43; the message table is `interpreter::ops::ZERO_DIV_MESSAGES`); the generated code returns right after it.
+⚠ Fields 50–89 are documented on the struct itself (`src/interpreter/native_api/mod.rs` `ArCallbacks`). Field 89 `zero_div(kind)` raises the `ZeroDivisionError` of a native division (`emit_zero_guard`, known_bugs.md #43; the message table is `interpreter::ops::ZERO_DIV_MESSAGES`); the generated code returns right after it. Fields 90–92 (`expect_num`, `subscript_num`, `iter_begin_num`) move numbers out of boxes (below).
 
 ⚠ `to_int` (22) / `to_float` (23) accept numbers only (`float` truncates, `bool` is 0 / 1); a non-number (`None`, `str`, `list`, `Ptr` …) sets a TypeError and returns 0 (7-12 — it used to return 0 silently). New fields go **at the end**: the cpp / rs wrappers declare a prefix of the struct and the LLVM code indexes it.
 
@@ -498,6 +498,28 @@ When both operands have a concrete native type (`Int` or `Float`), the codegen e
 | bitwise | `and/or/xor/shl/ashr i64` | (fallback) |
 
 When either operand is a `Handle`, the codegen falls back to `CB_BINOP` with the appropriate opcode integer.
+
+### Numbers of Known Types (`num.rs`, speed_plan.md 2-10)
+
+An expression whose static type is `int` / `float` **and whose source guarantees the run-time type** (`sound_num`: subscripts
+of typed containers, calls of function values / defaulted module functions / Arrow methods / container and `str` methods /
+`int()` / `float()`, `for` variables of typed iterables) is computed natively instead of through `CB_BINOP`:
+
+- a handle from such a source is remembered (`known_num`, per register) and unboxed with `expect_num` only where it is used
+  as a number (`specialize_binop`, comparisons, declarations). Consumers that want a handle are untouched.
+- `xs[i]` with a numeric element uses `subscript_num` (one callback, no box); `for x in list[int / float]` uses
+  `iter_begin_num` (a run of raw numbers, no callback per round, loop variable is a native local).
+- `if` / `block` / `match` expressions with `->int` / `->float` keep the result native when every path ends in
+  `block_return` (`block_result_ty`; otherwise the value may be `None`). `match` on a number compares natively. `min` / `max`
+  of numbers of one type are inlined.
+- A run-time type that differs from the static type is a `TypeError` (never converted). Only values whose static type was
+  asserted without checking (`mustbe list[float]` warns about it) can differ.
+- ⚠ Do not widen `sound_num` to "any expression annotated int": several builtins return something else (`2 ** -1` is inferred
+  `int` and is `0.5`, known_bugs.md #44), and narrowed `Any` variables are not proven either.
+- `mut x: <union / Any> = <number>` stays a handle (`decl_keeps_native`): the variable may hold a non-number later.
+
+The committed gate `.arc` files embed the codegen of the exe that made them, so the ordinary gates do **not** run the current
+codegen. After changing what generated code does, run `scripts/gate_fresh_arc.ps1`.
 
 ### Generator Functions (`gen f(...)`)
 

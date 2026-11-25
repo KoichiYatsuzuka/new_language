@@ -492,9 +492,9 @@ fn total(let cs: list[C]) -> int:
         s += len(c.tag)
     return s
 
-fn doubled(let xs: list[int]) -> list[int]:
-    return for x in xs ->list[int]:
-        loop_yield x * 2
+fn doubled(let xs: list[str]) -> list[str]:
+    return for x in xs ->list[str]:
+        loop_yield x + x
 ";
     let tokens = Lexer::new(src, "").tokenize();
     let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
@@ -525,6 +525,79 @@ fn doubled(let xs: list[int]) -> list[int]:
     let stores = total.lines().filter(|l| l.trim_start().starts_with("store i64 ") && l.ends_with(&format!(", ptr {slot}"))).count();
     assert_eq!(stores, 2, "-1, then the save point:\n{total}");
     assert!(total.contains(&field(super::CB_ARENA_COMPACT)) && total.contains("(i64 0, i64 %"), "{total}");
+}
+
+/// 静的な型が `int` / `float` と分かる値は、箱に入れずに計算する（speed_plan.md 2-10）: 添字は `CB_SUBSCRIPT_NUM`、
+/// `list[float]` の `for` は数の並び、`if` / `match` 式と `min` / `max` の結果は数のまま。汎用の演算（`CB_BINOP`）も箱詰め
+/// （`CB_MAKE_FLOAT`）も、周ごとの巻き戻し（`CB_COMPACT_MANY`）も出ない。
+/// 数でない出どころ（組み込み関数の一部・共用体の変数）は今までどおり箱で計算する。
+#[test]
+fn numbers_of_known_types_are_computed_without_boxes() {
+    let src = "\
+fn by_index(let xs: list[float], let n: int) -> float:
+    mut s = 0.0
+    mut i = 0
+    while i < n:
+        s += xs[i]
+        i += 1
+    return s
+
+fn by_for(let xs: list[float]) -> float:
+    mut s = 0.0
+    for x in xs:
+        s += x
+    return s
+
+fn picked(let xs: list[int], let k: int) -> float:
+    let v = match xs[0] ->float:
+        case 1:
+            block_return 1.5
+        case _:
+            block_return 2.5
+    let w = if k > 0 ->float:
+        block_return v
+    else:
+        block_return 0.5
+    return min(v, w, 3.0)
+
+fn open_ended(let k: int) -> str:
+    let w = if k > 0 ->float:
+        block_return 1.5
+    return str(w)
+
+fn unknown(let x: Any, let y: int) -> int:
+    if x is int:
+        return x + y
+    return y
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    // 配列の GEP と取り違えないように、表の GEP の行だけを見る
+    let uses = |body: &str, n: usize| {
+        body.lines().any(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}")))
+    };
+    for f in ["by_index", "by_for", "picked"] {
+        let body = body_of(f);
+        for cb in [super::CB_BINOP, super::CB_MAKE_FLOAT, super::CB_COMPACT_MANY, super::CB_BIND_VALUE, super::CB_SUBSCRIPT] {
+            assert!(!uses(&body, cb), "{f} uses callback {cb}:\n{body}");
+        }
+    }
+    assert!(uses(&body_of("by_index"), super::CB_SUBSCRIPT_NUM));
+    let by_for = body_of("by_for");
+    assert!(uses(&by_for, super::CB_ITER_BEGIN_NUM) && !uses(&by_for, super::CB_ITER_BEGIN), "{by_for}");
+    let picked = body_of("picked");
+    assert!(picked.contains("icmp eq ") && picked.contains("select i1") && picked.contains("= alloca double"), "{picked}");
+    // `else` の無い `if` 式は `None` になりうるので、結果はハンドル
+    assert!(uses(&body_of("open_ended"), super::CB_MAKE_FLOAT), "{}", body_of("open_ended"));
+    // 型を絞った `Any` の変数は、数と言える出どころではない
+    assert!(uses(&body_of("unknown"), super::CB_BINOP), "{}", body_of("unknown"));
 }
 
 /// raw レイアウトでないクラスの数値のフィールドの複合代入は、値の番地を返すコールバック（`CB_NUM_FIELD_PTR`）の 1 回で

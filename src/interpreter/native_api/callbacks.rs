@@ -150,6 +150,9 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     iter_begin: ar_iter_begin,
     exc_pending: ar_exc_pending,
     zero_div: ar_zero_div,
+    expect_num: ar_expect_num,
+    subscript_num: ar_subscript_num,
+    iter_begin_num: ar_iter_begin_num,
 };
 
 #[cfg(test)]

@@ -23,6 +23,8 @@ impl<'a> GenCtx<'a> {
         self.loop_stack.clear();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
+        self.known_num.clear();
+        self.sound_locals.clear();
         self.handle_store_log.clear();
         self.ip_vars.clear();
         self.ap_vars.clear();
@@ -291,6 +293,8 @@ impl<'a> GenCtx<'a> {
         self.loop_stack.clear();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
+        self.known_num.clear();
+        self.sound_locals.clear();
         self.handle_store_log.clear();
         self.ip_vars.clear();
         self.ap_vars.clear();
@@ -443,6 +447,8 @@ impl<'a> GenCtx<'a> {
         self.loop_stack.clear();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
+        self.known_num.clear();
+        self.sound_locals.clear();
         self.handle_store_log.clear();
         self.ip_vars.clear();
         self.ap_vars.clear();
@@ -563,6 +569,8 @@ impl<'a> GenCtx<'a> {
         self.loop_stack.clear();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
+        self.known_num.clear();
+        self.sound_locals.clear();
         self.handle_store_log.clear();
         self.ip_vars.clear();
         self.ap_vars.clear();
@@ -628,6 +636,8 @@ impl<'a> GenCtx<'a> {
         self.loop_stack.clear();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
+        self.known_num.clear();
+        self.sound_locals.clear();
         self.handle_store_log.clear();
         self.ip_vars.clear();
         self.ap_vars.clear();
@@ -658,6 +668,7 @@ impl<'a> GenCtx<'a> {
         let exit_lbl = self.fresh_blk();
         self.block_stack.push(BlockCtx {
             result_al: list_al.clone(),
+            result_ty: Ty::Handle,
             exit_label: exit_lbl.clone(),
             list_al: Some(list_al.clone()),
             iter_depth: self.iter_scopes.len(),
