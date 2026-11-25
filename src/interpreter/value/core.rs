@@ -116,7 +116,7 @@ pub fn is_builtin_class_id(id: u32) -> bool {
 /// - `Dict`: 型付き or 型なし辞書（キー・値の並列 Vec で内部管理）
 /// - `Tuple`: 不変・固定長のシーケンス（各要素の型情報を保持）
 /// - `NativeFunction`: natively compiled function loaded from a shared library
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum Value {
     /// 符号付き 64 ビット整数プリミティブ値。
     Int(i64),
@@ -245,6 +245,77 @@ pub enum Value {
     /// `ok: true` → Ok 側の値、`ok: false` → Err 側の値。
     ResultVal { ok: bool, inner: Box<Value> },
 }
+
+/// よく出る種類は呼び出し元にその場で書き、ほかは 1 つの関数で複製する（speed_plan.md 2-27）。
+/// ⚠ 以前は `derive` の `clone`（呼び出し 1 回で、結果をメモリ経由で返す）だった。呼ぶ側はそれを 16 バイトずつ読み直して写すので、
+///   書いた直後の値を待つ（store forwarding の失敗）。
+impl Clone for Value {
+    #[inline]
+    fn clone(&self) -> Value {
+        match self {
+            Value::Int(n) => Value::Int(*n),
+            Value::Float(f) => Value::Float(*f),
+            Value::Bool(b) => Value::Bool(*b),
+            Value::None => Value::None,
+            Value::Str(s) => Value::Str(s.clone()),
+            Value::Instance(i) => Value::Instance(i.clone()),
+            Value::List(l) => Value::List(l.clone()),
+            other => other.clone_other(),
+        }
+    }
+}
+
+impl Value {
+    /// [`Value::clone`] の、その場で書かない種類（どの種類でも複製できる）。
+    #[inline(never)]
+    pub(crate) fn clone_other(&self) -> Value {
+        match self {
+            Value::Int(n) => Value::Int(*n),
+            Value::Float(f) => Value::Float(*f),
+            Value::Bool(b) => Value::Bool(*b),
+            Value::None => Value::None,
+            Value::Str(s) => Value::Str(s.clone()),
+            Value::Instance(i) => Value::Instance(i.clone()),
+            Value::List(l) => Value::List(l.clone()),
+            Value::UInt(x0) => Value::UInt(x0.clone()),
+            Value::Complex(x0, x1) => Value::Complex(x0.clone(), x1.clone()),
+            Value::Bytes(x0) => Value::Bytes(x0.clone()),
+            Value::Undefined => Value::Undefined,
+            Value::Code(x0) => Value::Code(x0.clone()),
+            Value::Meta(x0) => Value::Meta(x0.clone()),
+            Value::FrozenList { state, layout } => Value::FrozenList { state: state.clone(), layout: layout.clone() },
+            Value::Function(x0) => Value::Function(x0.clone()),
+            Value::OverloadedFn(x0) => Value::OverloadedFn(x0.clone()),
+            Value::Class(x0) => Value::Class(x0.clone()),
+            Value::Type(x0) => Value::Type(x0.clone()),
+            Value::Trait(x0) => Value::Trait(x0.clone()),
+            Value::Protocol(x0) => Value::Protocol(x0.clone()),
+            Value::TemplateFn(x0) => Value::TemplateFn(x0.clone()),
+            Value::TemplateClass(x0) => Value::TemplateClass(x0.clone()),
+            Value::GeneratorFn(x0) => Value::GeneratorFn(x0.clone()),
+            Value::TemplateGenFn(x0) => Value::TemplateGenFn(x0.clone()),
+            Value::Generator(x0) => Value::Generator(x0.clone()),
+            Value::Dict(x0) => Value::Dict(x0.clone()),
+            Value::Tuple(x0) => Value::Tuple(x0.clone()),
+            Value::Set(x0) => Value::Set(x0.clone()),
+            Value::FrozenSet(x0) => Value::FrozenSet(x0.clone()),
+            Value::Namespace(x0) => Value::Namespace(x0.clone()),
+            Value::PyObject(x0) => Value::PyObject(x0.clone()),
+            Value::FileObject(x0) => Value::FileObject(x0.clone()),
+            Value::NativeFunction(x0) => Value::NativeFunction(x0.clone()),
+            Value::Ptr(x0) => Value::Ptr(x0.clone()),
+            Value::Slice(x0) => Value::Slice(x0.clone()),
+            Value::AsyncManager(x0) => Value::AsyncManager(x0.clone()),
+            Value::AsyncStatusVal(x0) => Value::AsyncStatusVal(x0.clone()),
+            Value::Signal(x0) => Value::Signal(x0.clone()),
+            Value::EventLoop(x0) => Value::EventLoop(x0.clone()),
+            Value::CsObject(x0) => Value::CsObject(x0.clone()),
+            Value::JsProcFn(x0) => Value::JsProcFn(x0.clone()),
+            Value::ResultVal { ok, inner } => Value::ResultVal { ok: ok.clone(), inner: inner.clone() },
+        }
+    }
+}
+
 
 
 /// `Value::JsProcFn` の中身（`Box` 化して `Value` サイズを縮小; §7.4）。

@@ -229,6 +229,27 @@ fn read_ic_hit<T>(
     })
 }
 
+/// [`read_ic_hit`] の、値を写さずに `take` に渡す版（数のフィールド）。
+#[inline]
+fn read_ic_num<T>(obj_h: i64, cell: *mut u64, name_ptr: *const u8, name_len: i32, take: impl FnOnce(&Value) -> Option<T>) -> Option<T> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    if cell.is_null() || obj_h < 3 {
+        return None;
+    }
+    // SAFETY: `read_attr_ic` と同じ（生成コードが渡すのは DLL 内の `i64` の大域で、`AtomicU64` と同じ並び）
+    let packed = unsafe { &*(cell as *const AtomicU64) }.load(Ordering::Relaxed);
+    with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return None;
+        }
+        let Some(Value::Instance(rc)) = st.arena.get(obj_h as usize) else { return None };
+        let inst = rc.borrow();
+        let (idx, _) = inst.ic_slot(packed, true, || debug_field_name(name_ptr, name_len))?;
+        inst.with_field(idx, take)?
+    })
+}
+
 /// IC を持つ箇所の属性名（native_object_access_plan.md 8-2・D-9）。IC のセルが埋まっていれば、その箇所の名前は検査済みと
 /// して検査を省く。セルは 0 から始まり、埋めるのは名前を `native_str` で検査した後の道（`read_attr_ic` の外れ・
 /// `attr_assign_ic`）だけで、1 つのセルは 1 つの箇所・1 つの名前の定数にしか使わないため。空なら `native_str` で検査する。
@@ -245,7 +266,7 @@ pub(super) fn site_name<'a>(name_ptr: *const u8, name_len: i32, cell: *mut u64, 
 }
 
 pub(super) extern "C" fn ar_get_float_field_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64) -> f64 {
-    if let Some(f) = read_ic_hit(obj_h, cell, name_ptr, name_len, |_, v| float_of(&v)) {
+    if let Some(f) = read_ic_num(obj_h, cell, name_ptr, name_len, float_of) {
         return f;
     }
     let Some(name) = site_name(name_ptr, name_len, cell, "field name") else { return 0.0 };
@@ -266,7 +287,7 @@ pub(super) extern "C" fn ar_get_float_field_ic(obj_h: i64, name_ptr: *const u8, 
 }
 
 pub(super) extern "C" fn ar_get_int_field_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64) -> i64 {
-    if let Some(n) = read_ic_hit(obj_h, cell, name_ptr, name_len, |_, v| int_of(&v)) {
+    if let Some(n) = read_ic_num(obj_h, cell, name_ptr, name_len, int_of) {
         return n;
     }
     let Some(name) = site_name(name_ptr, name_len, cell, "field name") else { return 0 };

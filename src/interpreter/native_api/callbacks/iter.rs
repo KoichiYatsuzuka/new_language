@@ -369,7 +369,7 @@ fn write_clone(v: &Value, slot: &mut std::mem::MaybeUninit<Value>) {
             slot.write(Value::Int(*n));
         }
         _ => {
-            slot.write(v.clone());
+            slot.write(v.clone_other());
         }
     }
 }

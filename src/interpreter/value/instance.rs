@@ -392,6 +392,15 @@ impl InstanceData {
         }
     }
 
+    /// スロット `idx` の値を、写さずに `f` に渡す（raw レイアウトは数なので、読んだ値を渡す）。
+    #[inline]
+    pub(crate) fn with_field<R>(&self, idx: usize, f: impl FnOnce(&Value) -> R) -> Option<R> {
+        match self.has_raw_layout() {
+            true => self.field_value(idx).map(|v| f(&v)),
+            false => self.boxed_fields.get(idx)?.as_ref().map(|(v, _)| f(v)),
+        }
+    }
+
     /// スロット `idx` の可変フラグを返す（未初期化スロットは None）。
     pub fn field_mutable(&self, idx: usize) -> Option<bool> {
         if self.has_raw_layout() {
