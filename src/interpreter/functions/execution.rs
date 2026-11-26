@@ -603,7 +603,7 @@ impl Interpreter {
             Some(c) => Some(c),
             None => fv.owner_class.clone(),
         };
-        let at = FrameAt { split, result_at: split - 1, span_idx, call_span: Some(call_span) };
+        let at = FrameAt { split, result_at: split - 1, take_recv: false, span_idx, call_span: Some(call_span) };
         self.vm_push_frame::<false>(buf, at, fv, chunk, None, false, mut_mask, node_id, fn_name, owner)
     }
 
@@ -627,7 +627,7 @@ impl Interpreter {
         let Some(chunk) = self.direct_chunk(&f, &buf[split..], 1) else { return Ok(false) };
         let obj = if take_recv { std::mem::replace(&mut buf[recv_at], Value::None) } else { buf[recv_at].clone() };
         let result_at = if take_recv { split - 1 } else { split };
-        let at = FrameAt { split, result_at, span_idx: crate::vm::run::NO_CALL_SPAN, call_span: None };
+        let at = FrameAt { split, result_at, take_recv, span_idx: crate::vm::run::NO_CALL_SPAN, call_span: None };
         // インスタンスメソッドのクラスの文脈は受け手から張る（`class_call_ctx` は取らない・`try_call_method_direct` と同じ）
         self.vm_push_frame::<true>(buf, at, f, chunk, Some(obj), recv_mut, mut_mask, node_id, method_name, None)
     }
@@ -650,15 +650,20 @@ impl Interpreter {
     ) -> Result<bool, String> {
         let (wants_copy, disjoint) = self.direct_copy_plan(&fn_val, &buf[at.split..], usize::from(HAS_SELF), recv_mut, mut_mask, node_id);
         let prev_globals = self.switch_globals(fn_val.globals);
-        // ⚠ 値は積み場から**移す**ので、ほかに数えない持ち手は無い（`held` = 0・`run_direct` と同じ）
-        let args = StackArgs { at: at.split, mask: mut_mask };
-        let base = match self.bind_frame_into::<HAS_SELF, _>(buf, &fn_val, &chunk, &self_val, recv_mut, args, wants_copy, disjoint, 0) {
-            Ok(base) => base,
-            Err(e) => {
-                self.switch_globals(prev_globals);
-                return Err(e);
+        // 呼ばれる側の枠は、引数が並んでいる所から始める（引数をその場で束縛する・speed_plan.md 3-1）。受け手は枠の 0 番:
+        // 積み場の受け手（`CallMethod`）はすぐ下の欄（取り出して空いた所）、枠の変数の受け手（`CallMethodLocal`）は引数の前に欄を作る
+        let base = match (HAS_SELF, at.take_recv) {
+            (false, _) => at.split,
+            (true, true) => at.split - 1,
+            (true, false) => {
+                buf.insert(at.split, Value::None);
+                at.split
             }
         };
+        if let Err(e) = self.bind_frame_in_place::<HAS_SELF>(buf, base, &fn_val, &chunk, &self_val, recv_mut, mut_mask, wants_copy, disjoint) {
+            self.switch_globals(prev_globals);
+            return Err(e);
+        }
         let prev_class = self.vm_enter_class(&self_val, owner);
         self.push_call_name(fn_name);
         if let Err(e) = crate::vm::run::enter_depth(self) {
@@ -667,7 +672,11 @@ impl Interpreter {
             self.switch_globals(prev_globals);
             return Err(e);
         }
-        let cells = crate::vm::run::build_cells(&chunk, Some(&fn_val.captured_env));
+        // ⚠ セルの無い関数（大多数）では呼ばない（`build_cells` はインライン展開されず、呼ぶだけで 2% だった）
+        let cells = match chunk.n_cells {
+            0 => Vec::new(),
+            _ => crate::vm::run::build_cells(&chunk, Some(&fn_val.captured_env)),
+        };
         self.vm_frames.push(crate::vm::run::CallFrame {
             chunk: std::ptr::null(),
             ip: 0,
@@ -806,6 +815,7 @@ impl Interpreter {
 
     /// 近道に載るか（形と `__cast__`）を確かめ、載るならコンパイル済みのチャンク。`skip` は受け手の仮引数の数（0 か 1）。
     /// ⚠ 外れる呼び出しの費用を小さくするため、引数の確かめをチャンクを引く（`Rc` を 2 つ増やす）より先にする。
+    #[inline]
     fn direct_chunk(&self, fn_val: &Rc<FnValue>, args: &[Value], skip: usize) -> Option<Rc<crate::vm::Chunk>> {
         let params = &fn_val.params;
         if fn_val.bound.is_some() || params.len() != args.len() + skip || params.iter().any(|p| p.variadic) {
@@ -893,25 +903,25 @@ impl Interpreter {
         held: usize,
     ) -> Result<(Vec<Value>, usize), String> {
         let mut buf = std::mem::take(&mut self.vm_stack);
-        let base = self.bind_frame_into::<HAS_SELF, _>(&mut buf, fn_val, chunk, self_val, recv_mut, IterArgs(args), wants_copy, disjoint, held)?;
+        let base = self.bind_frame_into::<HAS_SELF>(&mut buf, fn_val, chunk, self_val, recv_mut, args, wants_copy, disjoint, held)?;
         Ok((buf, base))
     }
 
-    /// 呼ばれる側の枠を `buf` の頂上に作り、受け手と位置引数を束縛して枠の始まりを返す（`try_fast_bind`・近道〔`run_direct`〕・
-    /// コールスタック〔`vm_push_frame`〕が共有する唯一の実装・speed_plan.md 3-1）。
-    /// `args` は受け手を除く引数の（値, `mut` の値か）の出どころ、`wants_copy` は写しの判定が要る引数・受け手があるか、`disjoint` は
+    /// 呼ばれる側の枠を `buf` の頂上に作り、受け手と位置引数を束縛して枠の始まりを返す（`try_fast_bind` と近道〔`run_direct`〕）。
+    /// `args` は受け手を除く引数の（値, `mut` の値か）、`wants_copy` は写しの判定が要る引数・受け手があるか、`disjoint` は
     /// 重ならない引数の印、`held` は呼ぶ側が各引数の値のほかに持っていて数えない参照の数。
     /// `HAS_SELF` は受け手を `self` の仮引数へ束縛するか（受け手の無い呼び出しの形を別に作る・関数の近道が速い）。
-    /// ⚠ 誤りなら作りかけの枠を捨てる（`buf` は呼ぶ前の長さに戻る）。
+    /// 受け手と引数 1 つずつの束縛の規則は [`Self::bind_self_slot`] / [`Self::bind_call_arg`]（コールスタックの
+    /// [`Self::bind_frame_in_place`] と共有する）。⚠ 誤りなら作りかけの枠を捨てる（`buf` は呼ぶ前の長さに戻る）。
     #[allow(clippy::too_many_arguments)]
-    fn bind_frame_into<const HAS_SELF: bool, A: FrameArgs>(
+    fn bind_frame_into<const HAS_SELF: bool>(
         &mut self,
         buf: &mut Vec<Value>,
         fn_val: &Rc<FnValue>,
         chunk: &crate::vm::Chunk,
         self_val: &Option<Value>,
         recv_mut: bool,
-        mut args: A,
+        args: impl Iterator<Item = (Value, bool)>,
         wants_copy: bool,
         disjoint: u32,
         held: usize,
@@ -924,24 +934,13 @@ impl Interpreter {
         buf.resize(base + chunk.n_locals, Value::None);
         let mut slot = 0usize;
         if has_self {
-            let sv = self_val.as_ref().unwrap();
-            // `let self` は `mut` の受け手だけ deep_copy（bind_args と同一の規則・6-1・D-8）
-            // 読むだけの関数（4-3）: `mut` の受け手を `let self` で受けても複製しない
-            let self_bound = if borrow && !params[0].mutable && recv_mut {
-                use crate::interpreter::copy_stats::{record, CopyKind};
-                record(CopyKind::LetSelfReadonly, sv, true);
-                record(CopyKind::LetSelf, sv, true);
-                sv.clone()
-            } else {
-                Self::bind_self_value(params[0].mutable, sv.clone(), recv_mut)
-            };
+            let self_bound = Self::bind_self_slot(params, self_val.as_ref().unwrap(), borrow, recv_mut);
             if slot < chunk.n_locals {
                 buf[base + slot] = self_bound;
             }
             slot += 1;
         }
-        for (k, p) in bind_params.iter().enumerate() {
-            let Some((v, arg_mut)) = args.take(buf, k) else { break };
+        for (k, (p, (v, arg_mut))) in bind_params.iter().zip(args).enumerate() {
             let disjoint_here = k < 32 && disjoint & (1 << k) != 0;
             let v = match self.bind_call_arg(chunk, p, v, arg_mut, borrow, disjoint_here, held) {
                 Ok(v) => v,
@@ -955,8 +954,78 @@ impl Interpreter {
             }
             slot += 1;
         }
-        Self::bind_captures(fn_val, chunk, buf, base);
+        if !chunk.captured_slots.is_empty() {
+            Self::bind_captures(fn_val, chunk, buf, base);
+        }
         Ok(base)
+    }
+
+    /// コールスタックの段の枠を、引数が並んでいる所（`buf[base..]`）で作る（speed_plan.md 3-1）: 受け手（`HAS_SELF` なら
+    /// `buf[base]` の空いた欄へ）と位置引数（`buf[base + HAS_SELF ..]`）を**その場で**束縛し、残りのローカルを `None` で足す。
+    /// 束縛の規則は [`Self::bind_frame_into`] と同じ（受け手は [`Self::bind_self_slot`]、引数は [`Self::bind_call_arg`]。積み場から
+    /// 取り出すので数えない持ち手は 0）。`mask` の bit i は引数 i が `mut` の値か。
+    /// ⚠ 以前は枠を引数の上に作り、引数を 1 つずつ移して `resize` で埋めていた（`resize` だけで関数の呼び出しの 8%）。
+    /// ⚠ 誤りなら作りかけの枠を捨てる（`buf` は `base` まで縮む）。
+    #[allow(clippy::too_many_arguments)]
+    fn bind_frame_in_place<const HAS_SELF: bool>(
+        &mut self,
+        buf: &mut Vec<Value>,
+        base: usize,
+        fn_val: &Rc<FnValue>,
+        chunk: &crate::vm::Chunk,
+        self_val: &Option<Value>,
+        recv_mut: bool,
+        mask: u32,
+        wants_copy: bool,
+        disjoint: u32,
+    ) -> Result<(), String> {
+        let params = &fn_val.params;
+        let skip = usize::from(HAS_SELF);
+        let borrow = wants_copy && chunk.readonly_name && crate::interpreter::async_mgr::no_live_tasks();
+        if HAS_SELF {
+            buf[base] = Self::bind_self_slot(params, self_val.as_ref().unwrap(), borrow, recv_mut);
+        }
+        for (k, p) in params[skip..].iter().enumerate() {
+            let at = base + skip + k;
+            let v = std::mem::replace(&mut buf[at], Value::None);
+            let disjoint_here = k < 32 && disjoint & (1 << k) != 0;
+            match self.bind_call_arg(chunk, p, v, (mask >> k) & 1 == 1, borrow, disjoint_here, 0) {
+                Ok(v) => buf[at] = v,
+                Err(e) => {
+                    buf.truncate(base);
+                    return Err(e);
+                }
+            }
+        }
+        // 残りのローカル（仮引数より多い分）。⚠ 仮引数がローカルの数より多いことは無いはずだが、`bind_frame_into` と同じく
+        //   ローカルの外へ束縛した値は捨てる（捨てないと呼ばれる側の積み場の底に残る）
+        let end = base + chunk.n_locals;
+        if buf.len() > end {
+            buf.truncate(end);
+        }
+        buf.reserve(end - buf.len());
+        while buf.len() < end {
+            buf.push(Value::None);
+        }
+        if !chunk.captured_slots.is_empty() {
+            Self::bind_captures(fn_val, chunk, buf, base);
+        }
+        Ok(())
+    }
+
+    /// 受け手を `self` の仮引数（`params[0]`）へ束縛する値（[`Self::bind_frame_into`] と [`Self::bind_frame_in_place`] が共有する）。
+    /// `let self` は `mut` の受け手だけ deep_copy（bind_args と同一の規則・6-1・D-8）。
+    /// 読むだけの関数（4-3）: `mut` の受け手を `let self` で受けても複製しない（`borrow`）。
+    #[inline]
+    fn bind_self_slot(params: &[crate::ast::Param], sv: &Value, borrow: bool, recv_mut: bool) -> Value {
+        if borrow && !params[0].mutable && recv_mut {
+            use crate::interpreter::copy_stats::{record, CopyKind};
+            record(CopyKind::LetSelfReadonly, sv, true);
+            record(CopyKind::LetSelf, sv, true);
+            sv.clone()
+        } else {
+            Self::bind_self_value(params[0].mutable, sv.clone(), recv_mut)
+        }
     }
 
     /// 高速バインド（タスク #4）: 単純シグネチャの VM 呼び出しで `bind_args` の Vec 確保・名前 clone・
@@ -1661,38 +1730,10 @@ struct FrameAt<'a> {
     split: usize,
     /// 戻り値を置く位置（`vm::run::CallFrame::result_at`）。
     result_at: usize,
+    /// 受け手を積み場から取り出したか（`CallMethod`。枠はその欄から始まる）。偽なら枠の変数の受け手（`CallMethodLocal`）か関数。
+    take_recv: bool,
     /// 呼んだ位置（呼ぶ側の `chunk.spans` の番号・無ければ `vm::run::NO_CALL_SPAN`）と、その位置（深さの上限で止まったときの
     /// トレースバック用）。
     span_idx: u32,
     call_span: Option<&'a Span>,
-}
-
-/// 束縛する位置引数の出どころ（[`Interpreter::bind_frame_into`]）。
-trait FrameArgs {
-    /// `i` 番目の（値, `mut` の値か）。`buf` は束縛している枠を作っている積み場。
-    fn take(&mut self, buf: &mut [Value], i: usize) -> Option<(Value, bool)>;
-}
-
-/// 反復子から（評価済みの引数の並びの写し・ほかの積み場から移した値）。
-struct IterArgs<I>(I);
-
-impl<I: Iterator<Item = (Value, bool)>> FrameArgs for IterArgs<I> {
-    #[inline(always)]
-    fn take(&mut self, _buf: &mut [Value], _i: usize) -> Option<(Value, bool)> {
-        self.0.next()
-    }
-}
-
-/// 枠を作っている積み場そのものの `at..` から移す（コールスタック・呼ぶ側の積み場の引数）。`mask` の bit i は引数 i が `mut` の値か。
-struct StackArgs {
-    at: usize,
-    mask: u32,
-}
-
-impl FrameArgs for StackArgs {
-    #[inline(always)]
-    fn take(&mut self, buf: &mut [Value], i: usize) -> Option<(Value, bool)> {
-        let v = std::mem::replace(buf.get_mut(self.at + i)?, Value::None);
-        Some((v, (self.mask >> i) & 1 == 1))
-    }
 }
