@@ -809,12 +809,12 @@ impl Interpreter {
     }
 
     /// 引数 1 つが写しの判定を要するか（`let` 仮引数へ `mut` の値。数・文字列は写しても同じ値なので数えない）。
-    /// `try_fast_bind` と `run_direct_frame` が共有する（speed_plan.md 3-1）。
+    /// `try_fast_bind` と `run_direct` が共有する（speed_plan.md 3-1）。
     fn arg_wants_copy(p: &crate::ast::Param, v: &Value, arg_mut: bool) -> bool {
         !p.mutable && arg_mut && !Self::is_plain_scalar(v)
     }
 
-    /// 位置引数 1 つの束縛（`try_fast_bind` と `run_direct_frame` が共有する・speed_plan.md 3-1）。`borrow` は呼ばれる関数が
+    /// 位置引数 1 つの束縛（`try_fast_bind` と `run_direct` が共有する・speed_plan.md 3-1）。`borrow` は呼ばれる関数が
     /// 読むだけで走っているタスクが無いか、`disjoint` はこの引数が受け手・ほかの引数と重ならないと型検査が言えたか、`held` は呼ぶ側が
     /// `v` のほかに持っていて数えない参照の数（[`Self::copy_value_held`]）。
     #[allow(clippy::too_many_arguments)]
@@ -865,7 +865,7 @@ impl Interpreter {
         }
         Self::check_param_binding(p.mutable, &p.name, &v)?;
         // ⚠ `try_fast_bind` は**評価済みの引数の並びの要素の写し**を渡す。並びの 1 個は束縛が済むまで誰からも見えないので、数えない
-        //   （`held` = 1・copy_alloc_speed_plan.md 2-2）。積み場から移した値（`run_direct_frame`）は 0。
+        //   （`held` = 1・copy_alloc_speed_plan.md 2-2）。積み場から移した値（`run_direct`）は 0。
         let v = if !p.mutable && arg_mut { self.copy_value_held(v, held)? } else { v };
         Ok(crate::interpreter::exec::vars::coerce_binding(p.type_ann.as_deref(), v))
     }
