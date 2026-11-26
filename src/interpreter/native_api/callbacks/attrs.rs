@@ -13,14 +13,14 @@ pub(super) extern "C" fn ar_get_attr(obj_h: i64, name_ptr: *const u8, name_len: 
     });
     if has_err { return TL_NONE; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for get_attr".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for get_attr".to_string()));
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
     match interp.get_attr_val(obj, &name, None) {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }
@@ -39,12 +39,12 @@ pub(super) extern "C" fn ar_set_attr(obj_h: i64, name_ptr: *const u8, name_len: 
     });
     if has_err { return; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for set_attr".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for set_attr".to_string()));
         return;
     }
     let interp = unsafe { &mut *interp_ptr };
     if let Err(e) = interp.set_attr_val(obj, &name, val) {
-        with_state(|s| s.borrow_mut().error = Some(e));
+        with_state(|s| s.borrow_mut().error.set(e));
     }
 }
 
@@ -59,12 +59,12 @@ pub(super) extern "C" fn ar_assign_attr(obj_h: i64, name_ptr: *const u8, name_le
     });
     if has_err { return; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for assign_attr".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for assign_attr".to_string()));
         return;
     }
     let interp = unsafe { &mut *interp_ptr };
     if let Err(e) = interp.attr_assign_evaled(obj, name, val) {
-        with_state(|s| s.borrow_mut().error = Some(e));
+        with_state(|s| s.borrow_mut().error.set(e));
     }
 }
 
@@ -157,7 +157,7 @@ pub(super) fn assign_number_ic_hit(obj_h: i64, name_ptr: *const u8, name_len: i3
             crate::interpreter::Interpreter::store_field_checked(&mut inst, idx, name, val, is_mutable)
         };
         if let Err(e) = stored {
-            st.error = Some(e);
+            st.error.set(e);
         }
         true
     })
@@ -223,7 +223,7 @@ pub(super) extern "C" fn ar_assign_path_ic(root_h: i64, steps: *const i64, n_ste
                 match r {
                     Ok(v) => v,
                     Err(e) => {
-                        with_state(|s| s.borrow_mut().error = Some(e));
+                        with_state(|s| s.borrow_mut().error.set(e));
                         return;
                     }
                 }
@@ -242,7 +242,7 @@ pub(super) extern "C" fn ar_assign_path_ic(root_h: i64, steps: *const i64, n_ste
     let r = interp.attr_assign_ic(obj, name, val, Some(&cache));
     cell.store(cache.0.get(), Ordering::Relaxed);
     if let Err(e) = r {
-        with_state(|s| s.borrow_mut().error = Some(e));
+        with_state(|s| s.borrow_mut().error.set(e));
     }
 }
 
@@ -251,7 +251,7 @@ fn assign_attr_ic_value(obj_h: i64, name_ptr: *const u8, name_len: i32, val: Val
     use std::sync::atomic::{AtomicU64, Ordering};
     let Some(name) = site_name(name_ptr, name_len, cell, "attribute name") else { return };
     if cell.is_null() {
-        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: no inline cache cell for attribute '{name}'")));
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: no inline cache cell for attribute '{name}'")));
         return;
     }
     let (has_err, obj, interp_ptr) = with_state(|s| {
@@ -260,7 +260,7 @@ fn assign_attr_ic_value(obj_h: i64, name_ptr: *const u8, name_len: i32, val: Val
     });
     if has_err { return; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for assign_attr".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for assign_attr".to_string()));
         return;
     }
     let interp = unsafe { &mut *interp_ptr };
@@ -270,7 +270,7 @@ fn assign_attr_ic_value(obj_h: i64, name_ptr: *const u8, name_len: i32, val: Val
     let r = interp.attr_assign_ic(obj, name, val, Some(&cache));
     cell.store(cache.0.get(), Ordering::Relaxed);
     if let Err(e) = r {
-        with_state(|s| s.borrow_mut().error = Some(e));
+        with_state(|s| s.borrow_mut().error.set(e));
     }
 }
 
@@ -290,14 +290,14 @@ pub(super) extern "C" fn ar_get_trait_attr(
     });
     if has_err { return TL_NONE; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for get_trait_attr".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for get_trait_attr".to_string()));
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
     match interp.trait_access_evaled(obj, trait_name, name) {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }
@@ -320,12 +320,12 @@ pub(super) extern "C" fn ar_assign_trait_attr(
     });
     if has_err { return; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for assign_trait_attr".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for assign_trait_attr".to_string()));
         return;
     }
     let interp = unsafe { &mut *interp_ptr };
     if let Err(e) = interp.trait_assign_evaled(obj, trait_name, name, val) {
-        with_state(|s| s.borrow_mut().error = Some(e));
+        with_state(|s| s.borrow_mut().error.set(e));
     }
 }
 
@@ -465,7 +465,7 @@ fn set_item_slow(obj_h: i64, key: NativeKey, value: Option<Value>, v: i64, fresh
         (st.clone_value(obj_h), value, st.interp_ptr)
     });
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for item assignment".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for item assignment".to_string()));
         return;
     }
     let interp = unsafe { &mut *interp_ptr };
@@ -474,7 +474,7 @@ fn set_item_slow(obj_h: i64, key: NativeKey, value: Option<Value>, v: i64, fresh
         Err(value) => interp.eval_setitem(obj, key, value),
     };
     if let Err(e) = r {
-        with_state(|s| s.borrow_mut().error = Some(e));
+        with_state(|s| s.borrow_mut().error.set(e));
     }
 }
 
@@ -510,7 +510,7 @@ pub(super) extern "C" fn ar_subscript_slice(obj_h: i64, kinds: i32, b: i64, e: i
     match interp.eval_subscript(obj, key) {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }
@@ -521,7 +521,7 @@ pub(super) extern "C" fn ar_set_slice(obj_h: i64, kinds: i32, b: i64, e: i64, s:
     let value = with_state(|st| st.borrow().clone_value(v));
     let Some((interp, obj, key)) = slice_operands(obj_h, kinds, [b, e, s]) else { return };
     if let Err(e) = interp.eval_setitem(obj, key, value) {
-        with_state(|s| s.borrow_mut().error = Some(e));
+        with_state(|s| s.borrow_mut().error.set(e));
     }
 }
 
@@ -554,7 +554,7 @@ fn slice_operands(obj_h: i64, kinds: i32, words: [i64; 3]) -> Option<(&'static m
         return None;
     }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for slicing".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for slicing".to_string()));
         return None;
     }
     // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）
@@ -563,7 +563,7 @@ fn slice_operands(obj_h: i64, kinds: i32, words: [i64; 3]) -> Option<(&'static m
     match interp.slice_from_values(b, e, s) {
         Ok(key) => Some((interp, obj, key)),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             None
         }
     }
@@ -609,14 +609,14 @@ fn subscript_slow(obj_h: i64, key: NativeKey) -> Option<Value> {
         (st.clone_value(obj_h), st.interp_ptr)
     });
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for subscript".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for subscript".to_string()));
         return None;
     }
     let interp = unsafe { &mut *interp_ptr };
     match interp.eval_subscript(obj, key) {
         Ok(v) => Some(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             None
         }
     }
@@ -777,14 +777,14 @@ pub(super) extern "C" fn ar_get_global(name_ptr: *const u8, name_len: i32) -> i6
     });
     if has_err { return TL_NONE; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set (looking up '{name}')")));
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set (looking up '{name}')")));
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
     match interp.get_val(&name) {
         Some(v) => push_handle(v),
         None => {
-            with_state(|s| s.borrow_mut().error = Some(format!("NameError: '{name}' is not defined")));
+            with_state(|s| s.borrow_mut().error.set(format!("NameError: '{name}' is not defined")));
             TL_NONE
         }
     }

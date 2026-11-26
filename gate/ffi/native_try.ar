@@ -1,0 +1,164 @@
+# native_try.ar — コンパイル済みコードの try / except / finally（speed_plan.md 2-23・known_bugs.md #63〜#65）
+# VM 側は gate/lang/exceptions/try_paths.ar と handled_exception.ar。
+import test_modules.native_try_module as m
+from ..lib.check import check_eq
+const EMPTY_MAX = "max() iterable argument is empty"
+const PEEK = "AccessError"
+
+fn raises_index() -> int:
+    let xs: list[int] = [1]
+    return xs[4]
+fn raises_mine() -> int:
+    raise m.MyErr("from vm", 1, "vm")
+fn raises_type() -> int:
+    raise TypeError("t")
+fn one() -> int:
+    return 1
+fn vm_swallow() -> int:
+    try:
+        raise IndexError("vm")
+    except IndexError:
+        return 2
+
+let d: dict[str, int] = {"a": 1}
+fn all_fails() -> list[str]:
+    mut out: list[str] = []
+    for k in range(16):
+        out.append(m.fails(k, [1, 2, 3], d, raises_index))
+    return out
+check_eq(all_fails(), [
+    "IndexError list index 10 out of range",
+    "IndexError list index 10 out of range",
+    "KeyError 'none'",
+    "ZeroDivisionError integer division by zero",
+    "ValueError invalid literal for int(): 'abc'",
+    "ValueError negative",
+    "IndexError list index 4 out of range",
+    "MyErr 7wmine",
+    "MyErr 5ptoo big",
+    "IndexError list index 2 out of range",
+    "ZeroDivisionError integer division by zero",
+    "float inf",
+    "KeyError 2",
+    "ValueError " + EMPTY_MAX,
+    "ZeroDivisionError modulo by zero",
+    "none 1",
+], "what is caught")
+
+mut p1 = m.Point(0, 0.0, "a")
+mut xs1 = [1, 2]
+check_eq([m.after_error(xs1, p1), p1.x, len(xs1)], [111, 10, 2], "statements after an error")
+check_eq(p1.y, 0.0, "fields after an error")
+check_eq([m.writes(p1, 8, 2), m.writes(p1, 8, 0), p1.x], [4, -1, 4], "a field keeps its value")
+check_eq(p1.y, 1.0, "only once")
+
+fn out_of(let f: function[]->Any) -> str:
+    try:
+        return str(f())
+    except Exception as e:
+        return repr(e)
+check_eq([m.lookup(0, [1], d), m.lookup(1, [1], d)], ["IndexError", "KeyError"], "base classes")
+fn look_out() -> Any:
+    return m.lookup(2, [1], d)
+check_eq(out_of(look_out), "ValueError('negative')", "no handler matches")
+check_eq([m.bare(0), m.bare(1)], ["fine", "caught"], "bare except")
+
+check_eq(m.nested(0), ["a", "no error", "after", "end"], "nested 0")
+check_eq(m.nested(1), ["a", "inner one", "outer one", "end"], "nested 1")
+check_eq(m.nested(2), ["a", "key", "type from handler", "end"], "nested 2")
+check_eq(m.nested(3), ["a", "mine t", "end"], "nested 3")
+
+check_eq(m.loop_try([1, 7, 3, 2, 9, 1], {1: 10, 2: 20, 3: 30}), [10, 0, 1000, -7, 30, 20, 3, 1000, -9], "try in a loop")
+check_eq(m.loop_try([1, 100, 2], {1: 10}), [10, 0, 1000], "break in try")
+check_eq(m.try_loop([1, 2], {1: "x", 2: "y"}), "xydonexy", "a loop in try")
+check_eq(m.try_loop([1, 60, 2], {1: "x", 2: "y"}), "x,1,60,2xy", "an error in nested loops")
+check_eq(m.while_try(15), 205, "try in while")
+check_eq(m.many(2000, ["a", "bb", "c"]), 1000 * 3 + 1000 * 21, "many exceptions with open iterators")
+
+fn fin_of(let k: int, mut log: list[str]) -> str:
+    fn f() -> Any:
+        return m.fin(k, log)
+    return out_of(f)
+fn fins() -> list[Any]:
+    mut out: list[Any] = []
+    for k in range(4):
+        mut log: list[str] = []
+        out.append(fin_of(k, log))
+        out.append(log)
+    return out
+check_eq(fins(), ["0", ["body", "finally", "after"], "1", ["body", "finally"], "ValueError('two')", ["body", "finally"], "IndexError('list index 5 out of range')", ["body", "finally"]], "finally")
+fn fin_except_of(let k: int, mut log: list[str]) -> str:
+    fn f() -> Any:
+        return m.fin_except(k, log)
+    return out_of(f)
+fn fins_except() -> list[Any]:
+    mut out: list[Any] = []
+    for k in range(4):
+        mut log: list[str] = []
+        out.append(fin_except_of(k, log))
+        out.append(log)
+    return out
+check_eq(fins_except(), ["end", ["finally"], "handled", ["except one", "finally"], "KeyError('two')", ["finally"], "returned", ["finally"]], "except and finally")
+mut flog: list[str] = []
+check_eq(m.fin_loop([1, 2, 3, 4, 5], flog), 13 + 13 + 100 + 100, "loops and finally")
+check_eq(flog, ["f1", "f2", "f3", "f4"], "finally in each iteration")
+check_eq([m.fin_overrides(0), m.fin_overrides(1), m.fin_overrides(2)], [5, 5, 5], "break and continue in finally")
+check_eq([m.fin_raises(0), m.fin_raises(1), m.fin_raises(2)], ["fine", "finally", "finally"], "an exception in finally")
+check_eq([m.fin_names(1), m.fin_names(2), m.fin_names(3), m.fin_names(4)], ["r2", "z4", "text!", "98"], "names in finally")
+check_eq(m.fin_swallow([1]), -7, "return in finally")
+
+check_eq(m.handled(vm_swallow), ["1", "ValueError('a')", "2", "again ValueError('b')", "ValueError('b')", "RuntimeError"], "the exception being handled")
+check_eq(m.leave(5), ["ValueError('0')", "ValueError('2')", "RuntimeError"], "leaving handlers")
+check_eq(m.around(), ["1", "TypeError('t')"], "return from a handler")
+
+check_eq([m.in_block([5], 0), m.in_block([5], 3)], [6, -99], "try in a block expression")
+check_eq([m.block_finally([1, 2]), m.block_finally([1, 0, 2])], [8, 51], "block_return in finally")
+check_eq(m.yields(["1", "x", "3"]), [1, -1, 3], "loop_yield in try")
+check_eq([m.floats([4.0], 0), m.floats([4.0], 3), m.floats([-4.0], 0)], [2.0, 3.0, -1.0], "float")
+check_eq([m.ints(5, 2), m.ints(5, 0)], [3, 60], "int")
+check_eq([m.strs({"a": "b"}, "a"), m.strs({"a": "b"}, "c")], ["b!", "init c 'c'"], "str")
+check_eq(m.deep(5), 102, "recursion")
+fn deep2() -> Any:
+    return m.deep(2)
+check_eq(out_of(deep2), "ValueError('bottom')", "recursion without a handler")
+
+fn peek(let v: Any) -> list[int]:
+    let a = v
+    return getattr(a, "secret")
+check_eq(m.vault_ctx(m.Vault(3), peek), ["index", PEEK, PEEK], "the method context is left")
+check_eq(m.vault_loop(m.Vault(4), [0, 1, 0, 5]), 4 + 1000 + 4 + 1000, "methods in a loop")
+
+check_eq([m.calls(one), m.calls(raises_mine)], ["got 1", "MyErr vm"], "function values")
+fn calls_type() -> Any:
+    return m.calls(raises_type)
+check_eq(out_of(calls_type), "TypeError('t')", "a function value raises another exception")
+fn nc(let k: int, mut log: list[int]) -> str:
+    fn f() -> Any:
+        return m.not_caught(k, log)
+    return out_of(f)
+mut nlog: list[int] = []
+check_eq([nc(0, nlog), nc(2, nlog)], ["9", "IndexError('list index 40 out of range')"], "not caught")
+check_eq(nlog, [1, 2, 4, 1], "side effects before the error")
+fn fields() -> list[Any]:
+    try:
+        m.not_caught(1, nlog)
+    except m.MyErr as e:
+        return [e.num, e.why, str(e)]
+    return []
+check_eq(fields(), [4, "here", "out"], "fields of the exception")
+mut blog: list[str] = []
+fn before() -> Any:
+    return m.before_try([1], blog)
+check_eq(out_of(before), "IndexError('list index 5 out of range')", "an error before try")
+check_eq(m.method_try(6), ["0", "1", "3", "6", "pt4", "pt5"], "methods")
+
+import[py] test_modules.native_try_py as pp
+fn py_value() -> int:
+    return pp.fail_value()
+fn py_own() -> int:
+    return pp.fail_own()
+check_eq([m.foreign(py_value), m.foreign(py_own), m.foreign(one)], ["ValueError from python", "Exception own", "got 1"], "Python exceptions")
+fn foreign_let() -> Any:
+    return m.foreign_let(py_own)
+check_eq(out_of(foreign_let).startswith("TypeError"), True, "a Python exception needs as mut")
+check_eq(m.foreign_let(raises_mine), "Exception from vm", "an Arrow exception does not")

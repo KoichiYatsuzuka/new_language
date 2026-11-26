@@ -1,0 +1,706 @@
+# try_paths.ar — try / except / finally のいろいろな道（speed_plan.md 2-23）。コンパイル済みコードは gate/ffi/native_try.ar が同じ値を確かめる。
+from ...lib.check import check_eq
+const EMPTY_MAX = "max() iterable argument is empty"
+const PEEK = "AccessError"
+
+class MyErr(Error):
+    mut num: int
+    mut why: str
+
+class Point:
+    mut x: int
+    mut y: float
+    mut name: str
+
+    fn add(mut self, let i: int) -> int:
+        self.x = self.x + i
+        if i > 3:
+            raise MyErr("too big", i, self.name)
+        return self.x
+
+class Vault:
+    private:
+    mut secret: list[int]
+
+    public:
+    fn __init__(mut self, let n: int) -> None:
+        self.secret = [n]
+
+    fn take(let self, let i: int) -> int:
+        return self.secret[i]
+
+# ── 何が投げても捕まる: コールバック・直接呼んだ関数・組み込み・0 で割る・利用者の例外 ──
+fn item(let xs: list[int], let i: int) -> int:
+    return xs[i]
+
+fn div(let a: int, let b: int) -> int:
+    return a // b
+
+fn half(let x: float) -> float:
+    if x < 0.0:
+        raise ValueError("negative")
+    return x / 2.0
+
+fn fails(let k: int, let xs: list[int], let d: dict[str, int], let f: function[]->int) -> str:
+    try:
+        if k == 0:
+            return "item " + str(xs[10])
+        if k == 1:
+            return "direct " + str(item(xs, 10))
+        if k == 2:
+            return "key " + str(d["none"])
+        if k == 3:
+            return "div " + str(div(1, 0))
+        if k == 4:
+            return "int " + str(int("abc"))
+        if k == 5:
+            return "half " + str(half(-1.0))
+        if k == 6:
+            return "value " + str(f())
+        if k == 7:
+            raise MyErr("mine", 7, "w")
+        if k == 8:
+            mut p = Point(1, 2.0, "p")
+            return "method " + str(p.add(5))
+        if k == 9:
+            return "vault " + str(Vault(3).take(2))
+        if k == 10:
+            return "sum " + str(1 // (len(xs) - 3))
+        if k == 11:
+            return "float " + str(float(1) / float(len(xs) - 3))
+        if k == 12:
+            for x in xs:
+                if x == 2:
+                    raise KeyError(x)
+        if k == 13:
+            return "max " + str(max(xs[5:]))
+        if k == 14:
+            let t = (1, 2)
+            return "mod " + str(5 % (t[0] - 1))
+        return "none " + str(xs[0])
+    except IndexError as e:
+        return "IndexError " + str(e)
+    except KeyError as e:
+        return "KeyError " + str(e)
+    except ZeroDivisionError as e:
+        return "ZeroDivisionError " + str(e)
+    except MyErr as e:
+        return "MyErr " + str(e.num) + e.why + str(e)
+    except ValueError as e:
+        return "ValueError " + str(e)
+    except Exception as e:
+        return "other " + str(e)
+
+# ── 誤りの後の文は走らない ──
+fn after_error(mut xs: list[int], mut p: Point) -> int:
+    mut n = 0
+    try:
+        p.x = 10
+        n = 1
+        let v = xs[99]
+        p.x = 20
+        p.y = 1.5
+        n = 2 + v
+        xs.append(n)
+    except IndexError:
+        n += 100
+    return n + p.x
+
+fn writes(mut p: Point, let a: int, let b: int) -> int:
+    try:
+        p.x = a // b
+        p.y = p.y + 1.0
+    except ZeroDivisionError:
+        return -1
+    return p.x
+
+# ── 例外の型の照合: 階層・どれにも合わない・素の except ──
+fn lookup(let k: int, let xs: list[int], let d: dict[str, int]) -> str:
+    try:
+        if k == 0:
+            return str(xs[50])
+        if k == 1:
+            return str(d["x"])
+        return str(half(float(-k)))
+    except LookupError as e:
+        return type(e).__name__
+
+fn bare(let k: int) -> str:
+    try:
+        if k > 0:
+            raise MyErr("bare", k, "b")
+    except:
+        return "caught"
+    return "fine"
+
+# ── 入れ子・送出し直し・except の中の例外 ──
+fn nested(let k: int) -> list[str]:
+    mut out: list[str] = []
+    try:
+        out.append("a")
+        try:
+            if k == 1:
+                raise ValueError("one")
+            if k == 2:
+                raise KeyError("two")
+            if k == 3:
+                raise MyErr("three", 3, "t")
+            out.append("no error")
+        except ValueError as e:
+            out.append("inner " + str(e))
+            raise
+        except KeyError:
+            out.append("key")
+            raise TypeError("from handler")
+        out.append("after")
+    except ValueError as e:
+        out.append("outer " + str(e))
+    except TypeError as e:
+        out.append("type " + str(e))
+    except MyErr as e:
+        out.append("mine " + e.why)
+    out.append("end")
+    return out
+
+# ── ループの中の try・try の中のループ ──
+fn loop_try(let xs: list[int], let d: dict[int, int]) -> list[int]:
+    mut out: list[int] = []
+    for i, x in enumerate(xs):
+        try:
+            if x == 100:
+                break
+            out.append(d[x])
+            if x == 3:
+                continue
+            out.append(i)
+        except KeyError:
+            out.append(-x)
+            if x == 9:
+                break
+            continue
+        out.append(1000)
+    return out
+
+fn try_loop(let xs: list[int], let d: dict[int, str]) -> str:
+    mut s = ""
+    try:
+        for x in xs:
+            for k, v in d.items():
+                if k == x:
+                    s = s + v
+                if x > 50:
+                    s = s + str(xs[x])
+        s = s + "done"
+    except IndexError:
+        for x in xs:
+            s = s + "," + str(x)
+    for k, v in d.items():
+        s = s + v
+    return s
+
+fn while_try(let n: int) -> int:
+    mut i = 0
+    mut caught = 0
+    while i < n:
+        i += 1
+        try:
+            if i % 3 == 0:
+                raise ValueError(str(i))
+            if i % 5 == 0:
+                let q = i // (i % 5)
+        except ValueError:
+            caught += 1
+        except ZeroDivisionError:
+            caught += 100
+    return caught
+
+fn many(let n: int, let xs: list[str]) -> int:
+    mut total = 0
+    for i in range(n):
+        try:
+            for x in xs:
+                if len(x) == 2 and i % 2 == 0:
+                    raise MyErr(x, i, x)
+                total += 1
+        except MyErr as e:
+            total += len(e.why) * 10
+    return total
+
+# ── finally: どの抜け方でも 1 回走る ──
+fn fin(let k: int, mut log: list[str]) -> int:
+    try:
+        log.append("body")
+        if k == 1:
+            return 1
+        if k == 2:
+            raise ValueError("two")
+        if k == 3:
+            return item([1], 5)
+    finally:
+        log.append("finally")
+    log.append("after")
+    return 0
+
+fn fin_except(let k: int, mut log: list[str]) -> str:
+    try:
+        if k == 1:
+            raise ValueError("one")
+        if k == 2:
+            raise KeyError("two")
+        if k == 3:
+            return "returned"
+    except ValueError as e:
+        log.append("except " + str(e))
+        if k == 1:
+            return "handled"
+    finally:
+        log.append("finally")
+    return "end"
+
+fn fin_loop(let xs: list[int], mut log: list[str]) -> int:
+    mut total = 0
+    for x in xs:
+        try:
+            for y in xs:
+                if y == 2:
+                    continue
+                if x == 3:
+                    break
+                if x == 4:
+                    return total
+                total += y
+            if x == 1:
+                continue
+            total += 100
+        finally:
+            log.append("f" + str(x))
+    return total
+
+fn fin_overrides(let k: int) -> int:
+    for i in [1, 2, 3]:
+        try:
+            for j in [1, 2]:
+                if k == 1:
+                    return 10
+                if k == 2:
+                    raise ValueError("x")
+        finally:
+            if i == 2:
+                break
+            continue
+    return 5
+
+fn fin_raises(let k: int) -> str:
+    try:
+        try:
+            if k == 1:
+                raise ValueError("first")
+            if k == 2:
+                return "lost"
+        finally:
+            if k > 0:
+                raise TypeError("finally")
+    except TypeError as e:
+        return str(e)
+    return "fine"
+
+fn fin_names(let k: int) -> str:
+    try:
+        let y = k * 2
+        if k == 1:
+            return "r" + str(y)
+        for z in [y, y]:
+            if k == 2:
+                return "z" + str(z)
+        let w = y + 1
+        return str(w) + str(y)
+    finally:
+        let y = "text"
+        let z = y + "!"
+        if k == 3:
+            return z
+
+fn fin_swallow(let xs: list[int]) -> int:
+    try:
+        return xs[7]
+    finally:
+        return -7
+
+# ── 送出し直すのは、今処理している例外（known_bugs.md #63） ──
+fn swallow() -> int:
+    try:
+        raise KeyError("inner")
+    except KeyError:
+        return 1
+
+fn raise_again() -> int:
+    raise
+
+fn handled(let f: function[]->int) -> list[str]:
+    mut out: list[str] = []
+    try:
+        try:
+            raise ValueError("a")
+        finally:
+            out.append(str(swallow()))
+    except Exception as e:
+        out.append(repr(e))
+    try:
+        try:
+            raise ValueError("b")
+        except ValueError:
+            out.append(str(f()))
+            try:
+                raise_again()
+            except Exception as e:
+                out.append("again " + repr(e))
+            raise
+    except Exception as e:
+        out.append(repr(e))
+    try:
+        raise_again()
+    except Exception as e:
+        out.append(type(e).__name__)
+    return out
+
+fn leave(let n: int) -> list[str]:
+    mut out: list[str] = []
+    for i in range(n):
+        try:
+            raise ValueError(str(i))
+        except ValueError:
+            try:
+                raise KeyError("k")
+            except KeyError:
+                if i == 1:
+                    continue
+                if i == 3:
+                    break
+            try:
+                raise
+            except Exception as e:
+                out.append(repr(e))
+    try:
+        raise_again()
+    except Exception as e:
+        out.append(type(e).__name__)
+    return out
+
+fn return_from_handler() -> int:
+    try:
+        raise ValueError("r")
+    except ValueError:
+        for i in [1, 2]:
+            return i
+    return 0
+
+fn around() -> list[str]:
+    mut out: list[str] = []
+    try:
+        raise TypeError("t")
+    except TypeError:
+        out.append(str(return_from_handler()))
+        try:
+            raise
+        except Exception as e:
+            out.append(repr(e))
+    return out
+
+# ── 式の中の try・数を返す関数・変数 ──
+fn in_block(let xs: list[int], let i: int) -> int:
+    let v = 1 + block->int:
+        try:
+            block_return xs[i]
+        except IndexError:
+            block_return -100
+    return v
+
+fn block_finally(let xs: list[int]) -> int:
+    let v = 1 + block->int:
+        for x in xs:
+            try:
+                if x == 0:
+                    raise ValueError("zero")
+            finally:
+                if x == 0:
+                    block_return 50
+        block_return 7
+    return v
+
+fn yields(let xs: list[str]) -> list[int]:
+    let out = for x in xs ->list[int]:
+        try:
+            loop_yield int(x)
+        except ValueError:
+            loop_yield -1
+    return out
+
+fn floats(let xs: list[float], let i: int) -> float:
+    mut x = 0.5
+    try:
+        x = 1.5
+        x = xs[i]
+        x = half(x)
+    except IndexError:
+        x = x * 2.0
+    except ValueError:
+        x = -1.0
+    return x
+
+fn ints(let a: int, let b: int) -> int:
+    mut n = a
+    try:
+        n = n + 1
+        n = n // b
+    except ZeroDivisionError:
+        n = n * 10
+    return n
+
+fn strs(let d: dict[str, str], let k: str) -> str:
+    mut s = "init " + k
+    try:
+        s = d[k] + "!"
+    except KeyError as e:
+        s = s + " " + str(e)
+    return s
+
+fn deep(let n: int) -> int:
+    try:
+        if n == 0:
+            raise ValueError("bottom")
+        return deep(n - 1) + 1
+    except ValueError:
+        if n > 2:
+            return 100
+        raise
+
+# ── メソッドの文脈（private）: 誤りで抜けても、呼んだ側の文脈に戻る ──
+fn vault_ctx(let v: Vault, let peek: function[Any]->list[int]) -> list[str]:
+    mut out: list[str] = []
+    try:
+        out.append(str(v.take(9)))
+    except IndexError:
+        out.append("index")
+    try:
+        out.append(str(peek(v)))
+    except Exception as e:
+        out.append(type(e).__name__)
+    try:
+        let a: Any = v
+        out.append(str(getattr(a, "secret")))
+    except Exception as e:
+        out.append(type(e).__name__)
+    return out
+
+fn vault_loop(let v: Vault, let xs: list[int]) -> int:
+    mut total = 0
+    for x in xs:
+        try:
+            total += v.take(x)
+        except IndexError:
+            total += 1000
+    return total
+
+# ── 関数の値が投げる例外 ──
+fn calls(let f: function[]->int) -> str:
+    try:
+        return "got " + str(f())
+    except MyErr as e:
+        return "MyErr " + e.why
+    except ValueError as e:
+        return "ValueError " + str(e)
+
+fn foreign(let f: function[]->int) -> str:
+    try:
+        return "got " + str(f())
+    except ValueError as mut e:
+        return "ValueError " + str(e)
+    except Exception as mut e:
+        return "Exception " + str(e)
+
+fn foreign_let(let f: function[]->int) -> str:
+    try:
+        return "got " + str(f())
+    except Exception as e:
+        return "Exception " + str(e)
+
+# ── 捕まえなかった例外は、呼ぶ側へそのまま ──
+fn not_caught(let k: int, mut log: list[int]) -> int:
+    try:
+        log.append(1)
+        if k == 1:
+            raise MyErr("out", 4, "here")
+        if k == 2:
+            let v = log[40]
+        log.append(2)
+    except TypeError:
+        log.append(3)
+    log.append(4)
+    return 9
+
+# try より前の誤りは、その try の except が捕まえない
+fn before_try(let xs: list[int], mut log: list[str]) -> str:
+    let a = xs[5]
+    log.append("after")
+    try:
+        log.append("in try")
+    except IndexError:
+        return "wrongly caught"
+    return "x" + str(a)
+
+fn method_try(let n: int) -> list[str]:
+    mut out: list[str] = []
+    mut p = Point(0, 0.5, "pt")
+    for i in range(n):
+        try:
+            out.append(str(p.add(i)))
+        except MyErr as e:
+            out.append(e.why + str(e.num))
+    return out
+
+fn raises_index() -> int:
+    let xs: list[int] = [1]
+    return xs[4]
+fn raises_mine() -> int:
+    raise MyErr("from vm", 1, "vm")
+fn raises_type() -> int:
+    raise TypeError("t")
+fn one() -> int:
+    return 1
+fn vm_swallow() -> int:
+    try:
+        raise IndexError("vm")
+    except IndexError:
+        return 2
+
+let d: dict[str, int] = {"a": 1}
+fn all_fails() -> list[str]:
+    mut out: list[str] = []
+    for k in range(16):
+        out.append(fails(k, [1, 2, 3], d, raises_index))
+    return out
+check_eq(all_fails(), [
+    "IndexError list index 10 out of range",
+    "IndexError list index 10 out of range",
+    "KeyError 'none'",
+    "ZeroDivisionError integer division by zero",
+    "ValueError invalid literal for int(): 'abc'",
+    "ValueError negative",
+    "IndexError list index 4 out of range",
+    "MyErr 7wmine",
+    "MyErr 5ptoo big",
+    "IndexError list index 2 out of range",
+    "ZeroDivisionError integer division by zero",
+    "float inf",
+    "KeyError 2",
+    "ValueError " + EMPTY_MAX,
+    "ZeroDivisionError modulo by zero",
+    "none 1",
+], "what is caught")
+
+mut p1 = Point(0, 0.0, "a")
+mut xs1 = [1, 2]
+check_eq([after_error(xs1, p1), p1.x, len(xs1)], [111, 10, 2], "statements after an error")
+check_eq(p1.y, 0.0, "fields after an error")
+check_eq([writes(p1, 8, 2), writes(p1, 8, 0), p1.x], [4, -1, 4], "a field keeps its value")
+check_eq(p1.y, 1.0, "only once")
+
+fn out_of(let f: function[]->Any) -> str:
+    try:
+        return str(f())
+    except Exception as e:
+        return repr(e)
+check_eq([lookup(0, [1], d), lookup(1, [1], d)], ["IndexError", "KeyError"], "base classes")
+fn look_out() -> Any:
+    return lookup(2, [1], d)
+check_eq(out_of(look_out), "ValueError('negative')", "no handler matches")
+check_eq([bare(0), bare(1)], ["fine", "caught"], "bare except")
+
+check_eq(nested(0), ["a", "no error", "after", "end"], "nested 0")
+check_eq(nested(1), ["a", "inner one", "outer one", "end"], "nested 1")
+check_eq(nested(2), ["a", "key", "type from handler", "end"], "nested 2")
+check_eq(nested(3), ["a", "mine t", "end"], "nested 3")
+
+check_eq(loop_try([1, 7, 3, 2, 9, 1], {1: 10, 2: 20, 3: 30}), [10, 0, 1000, -7, 30, 20, 3, 1000, -9], "try in a loop")
+check_eq(loop_try([1, 100, 2], {1: 10}), [10, 0, 1000], "break in try")
+check_eq(try_loop([1, 2], {1: "x", 2: "y"}), "xydonexy", "a loop in try")
+check_eq(try_loop([1, 60, 2], {1: "x", 2: "y"}), "x,1,60,2xy", "an error in nested loops")
+check_eq(while_try(15), 205, "try in while")
+check_eq(many(2000, ["a", "bb", "c"]), 1000 * 3 + 1000 * 21, "many exceptions with open iterators")
+
+fn fin_of(let k: int, mut log: list[str]) -> str:
+    fn f() -> Any:
+        return fin(k, log)
+    return out_of(f)
+fn fins() -> list[Any]:
+    mut out: list[Any] = []
+    for k in range(4):
+        mut log: list[str] = []
+        out.append(fin_of(k, log))
+        out.append(log)
+    return out
+check_eq(fins(), ["0", ["body", "finally", "after"], "1", ["body", "finally"], "ValueError('two')", ["body", "finally"], "IndexError('list index 5 out of range')", ["body", "finally"]], "finally")
+fn fin_except_of(let k: int, mut log: list[str]) -> str:
+    fn f() -> Any:
+        return fin_except(k, log)
+    return out_of(f)
+fn fins_except() -> list[Any]:
+    mut out: list[Any] = []
+    for k in range(4):
+        mut log: list[str] = []
+        out.append(fin_except_of(k, log))
+        out.append(log)
+    return out
+check_eq(fins_except(), ["end", ["finally"], "handled", ["except one", "finally"], "KeyError('two')", ["finally"], "returned", ["finally"]], "except and finally")
+mut flog: list[str] = []
+check_eq(fin_loop([1, 2, 3, 4, 5], flog), 13 + 13 + 100 + 100, "loops and finally")
+check_eq(flog, ["f1", "f2", "f3", "f4"], "finally in each iteration")
+check_eq([fin_overrides(0), fin_overrides(1), fin_overrides(2)], [5, 5, 5], "break and continue in finally")
+check_eq([fin_raises(0), fin_raises(1), fin_raises(2)], ["fine", "finally", "finally"], "an exception in finally")
+check_eq([fin_names(1), fin_names(2), fin_names(3), fin_names(4)], ["r2", "z4", "text!", "98"], "names in finally")
+check_eq(fin_swallow([1]), -7, "return in finally")
+
+check_eq(handled(vm_swallow), ["1", "ValueError('a')", "2", "again ValueError('b')", "ValueError('b')", "RuntimeError"], "the exception being handled")
+check_eq(leave(5), ["ValueError('0')", "ValueError('2')", "RuntimeError"], "leaving handlers")
+check_eq(around(), ["1", "TypeError('t')"], "return from a handler")
+
+check_eq([in_block([5], 0), in_block([5], 3)], [6, -99], "try in a block expression")
+check_eq([block_finally([1, 2]), block_finally([1, 0, 2])], [8, 51], "block_return in finally")
+check_eq(yields(["1", "x", "3"]), [1, -1, 3], "loop_yield in try")
+check_eq([floats([4.0], 0), floats([4.0], 3), floats([-4.0], 0)], [2.0, 3.0, -1.0], "float")
+check_eq([ints(5, 2), ints(5, 0)], [3, 60], "int")
+check_eq([strs({"a": "b"}, "a"), strs({"a": "b"}, "c")], ["b!", "init c 'c'"], "str")
+check_eq(deep(5), 102, "recursion")
+fn deep2() -> Any:
+    return deep(2)
+check_eq(out_of(deep2), "ValueError('bottom')", "recursion without a handler")
+
+fn peek(let v: Any) -> list[int]:
+    let a = v
+    return getattr(a, "secret")
+check_eq(vault_ctx(Vault(3), peek), ["index", PEEK, PEEK], "the method context is left")
+check_eq(vault_loop(Vault(4), [0, 1, 0, 5]), 4 + 1000 + 4 + 1000, "methods in a loop")
+
+check_eq([calls(one), calls(raises_mine)], ["got 1", "MyErr vm"], "function values")
+fn calls_type() -> Any:
+    return calls(raises_type)
+check_eq(out_of(calls_type), "TypeError('t')", "a function value raises another exception")
+fn nc(let k: int, mut log: list[int]) -> str:
+    fn f() -> Any:
+        return not_caught(k, log)
+    return out_of(f)
+mut nlog: list[int] = []
+check_eq([nc(0, nlog), nc(2, nlog)], ["9", "IndexError('list index 40 out of range')"], "not caught")
+check_eq(nlog, [1, 2, 4, 1], "side effects before the error")
+fn fields() -> list[Any]:
+    try:
+        not_caught(1, nlog)
+    except MyErr as e:
+        return [e.num, e.why, str(e)]
+    return []
+check_eq(fields(), [4, "here", "out"], "fields of the exception")
+mut blog: list[str] = []
+fn before() -> Any:
+    return before_try([1], blog)
+check_eq(out_of(before), "IndexError('list index 5 out of range')", "an error before try")
+check_eq(method_try(6), ["0", "1", "3", "6", "pt4", "pt5"], "methods")

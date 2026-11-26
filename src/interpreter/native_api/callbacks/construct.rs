@@ -29,7 +29,7 @@ pub(super) extern "C" fn ar_enter_method_ctx(obj_h: i64) -> i64 {
     });
     let Value::Instance(rc) = obj else { return CTX_UNCHANGED };
     if interp_ptr.is_null() {
-        with_state_once(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for enter_method_ctx".to_string()));
+        with_state_once(|s| s.borrow_mut().error.set("NativeError: interpreter not set for enter_method_ctx".to_string()));
         return CTX_UNCHANGED;
     }
     let interp = unsafe { &mut *interp_ptr };
@@ -49,7 +49,7 @@ pub(super) extern "C" fn ar_leave_method_ctx(token: i64) {
     let prev = (token != CTX_NONE)
         .then(|| unsafe { std::rc::Rc::from_raw(token as *const crate::interpreter::ClassValue) });
     if interp_ptr.is_null() {
-        with_state_once(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for leave_method_ctx".to_string()));
+        with_state_once(|s| s.borrow_mut().error.set("NativeError: interpreter not set for leave_method_ctx".to_string()));
         return;
     }
     unsafe { &mut *interp_ptr }.current_class = prev;
@@ -258,7 +258,7 @@ pub(super) extern "C" fn ar_copy_fresh(h: i64, is_self: i32) -> i64 {
     });
     if has_err { return TL_NONE; }
     if interp_ptr.is_null() {
-        with_state_once(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for copy_fresh".to_string()));
+        with_state_once(|s| s.borrow_mut().error.set("NativeError: interpreter not set for copy_fresh".to_string()));
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
@@ -277,7 +277,7 @@ pub(super) extern "C" fn ar_copy_fresh(h: i64, is_self: i32) -> i64 {
         Ok(v) if crate::interpreter::Interpreter::same_heap_value(&v, &val) => h,
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state_once(|s| s.borrow_mut().error = Some(e));
+            with_state_once(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }
@@ -347,7 +347,7 @@ fn construct_by_name(
     });
     if has_err { return TL_NONE; }
     if interp_ptr.is_null() {
-        with_state_once(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set (constructing '{name}')")));
+        with_state_once(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set (constructing '{name}')")));
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
@@ -389,7 +389,7 @@ fn finish_construct(r: Result<Value, String>) -> i64 {
     match r {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state_once(|s| s.borrow_mut().error = Some(e));
+            with_state_once(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }

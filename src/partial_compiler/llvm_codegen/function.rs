@@ -21,6 +21,12 @@ impl<'a> GenCtx<'a> {
         let max_slot = self.name_to_slot.values().copied().max().map_or(0, |m| m as usize + 1);
         self.locals_by_slot = vec![None; max_slot];
         self.loop_stack.clear();
+        self.try_stack.clear();
+        self.loop_try_depth.clear();
+        self.ctx_tokens.clear();
+        self.pend_flag = None;
+        self.err_exits.clear();
+        self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
         self.plain_seqs.clear();
@@ -306,6 +312,12 @@ impl<'a> GenCtx<'a> {
         let max_slot = self.name_to_slot.values().copied().max().map_or(0, |m| m as usize + 1);
         self.locals_by_slot = vec![None; max_slot];
         self.loop_stack.clear();
+        self.try_stack.clear();
+        self.loop_try_depth.clear();
+        self.ctx_tokens.clear();
+        self.pend_flag = None;
+        self.err_exits.clear();
+        self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
         self.plain_seqs.clear();
@@ -466,6 +478,12 @@ impl<'a> GenCtx<'a> {
         let max_slot = self.name_to_slot.values().copied().max().map_or(0, |m| m as usize + 1);
         self.locals_by_slot = vec![None; max_slot];
         self.loop_stack.clear();
+        self.try_stack.clear();
+        self.loop_try_depth.clear();
+        self.ctx_tokens.clear();
+        self.pend_flag = None;
+        self.err_exits.clear();
+        self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
         self.plain_seqs.clear();
@@ -595,6 +613,12 @@ impl<'a> GenCtx<'a> {
         let max_slot = self.name_to_slot.values().copied().max().map_or(0, |m| m as usize + 1);
         self.locals_by_slot = vec![None; max_slot];
         self.loop_stack.clear();
+        self.try_stack.clear();
+        self.loop_try_depth.clear();
+        self.ctx_tokens.clear();
+        self.pend_flag = None;
+        self.err_exits.clear();
+        self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
         self.plain_seqs.clear();
@@ -665,6 +689,12 @@ impl<'a> GenCtx<'a> {
         let max_slot = self.name_to_slot.values().copied().max().map_or(0, |m| m as usize + 1);
         self.locals_by_slot = vec![None; max_slot];
         self.loop_stack.clear();
+        self.try_stack.clear();
+        self.loop_try_depth.clear();
+        self.ctx_tokens.clear();
+        self.pend_flag = None;
+        self.err_exits.clear();
+        self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
         self.plain_seqs.clear();
@@ -701,6 +731,7 @@ impl<'a> GenCtx<'a> {
         // Push a block context so Stmt::Yield can append to it
         let exit_lbl = self.fresh_blk();
         self.block_stack.push(BlockCtx {
+            try_depth: 0,
             result_al: list_al.clone(),
             result_ty: Ty::Handle,
             exit_label: exit_lbl.clone(),

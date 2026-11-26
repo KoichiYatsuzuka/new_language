@@ -295,7 +295,7 @@ pub(super) fn set_argument_error(msg: String) {
     with_state(|s| {
         let mut st = s.borrow_mut();
         if st.error.is_none() {
-            st.error = Some(msg);
+            st.error.set(msg);
         }
     });
 }

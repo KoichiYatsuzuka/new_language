@@ -48,6 +48,7 @@ Python のコードを Arrow で動かす作業（[python_builtins_plan.md](pyth
 - #61 は 2026-11-26 に起票して直した（speed_plan.md の 2-26 のテストで見つけた）。
 - #62 は 2026-11-26 に起票して直した（speed_plan.md の 2-23 の下調べで、例外の伝え方を VM と突き合わせて見つけた）。
 - #63〜#65 は 2026-11-26 に起票して直した（speed_plan.md の 2-23 で、コンパイル済みの `try` を作る前に、VM の `try` を CPython と突き合わせて見つけた）。
+- #66 は 2026-11-26 に起票した（speed_plan.md の 2-23 のテストで見つけた）。
 - 測定: Arrow `11362ae`・CPython 3.12.2（release ビルド）。master（`326e112c`）へ rebase した後の `ac5df650`（2026-10-22）で
   測り直し、#7 は `2e07586b`（2026-10-26）でも測り直した。
   ⚠ master の決定（7-27 / 7-30）で、`import[py-int]` の注釈の無い関数の戻り値は `Any` になった。#7 / #8 の形を
@@ -114,6 +115,7 @@ Python のコードを Arrow で動かす作業（[python_builtins_plan.md](pyth
 | ~~63~~ | ✅ **済**（2026-11-26・speed_plan.md の 2-23 で、`try` の意味論を CPython と突き合わせて見つけた）**送出し直す例外が、内側で捕まえた別の例外になる**（誤った結果）。`raise` だけの文・どの `except` にも合わないとき・`finally` の後の送出し直しが、「最後に送出した例外」（`current_exception`）を使っていた。`except ValueError:` の中で別の `try` が `KeyError` を捕まえた後の `raise`、`finally` の中で別の例外を捕まえた後の送出し直しが、`KeyError` になった。処理し終えた例外を、`except` の外の `raise` が送出し直してもいた（CPython は `RuntimeError`）。処理中の例外を積み（CPython の `exc_info`）、`except` の本体・`finally` の例外の道を抜けるときに戻す（正常・`return` / `break` / `continue` / `block_return`・例外のどの抜け方でも。ジェネレータは中断するときに自分の分を外す）。実行時のハンドラのスタックに「例外の処理の中」の印を積み、抜ける命令（`PopTry`）が戻す。呼び出しの速さは変わらない。テスト `gate/lang/exceptions/handled_exception.ar` | なし |
 | ~~64~~ | ✅ **済**（同上）**`finally` の中の `break` / `continue` が、`try` の中のループに効く**（誤った結果）。`try` の中の `for` の中から `return` するとき、その道に複製した `finally` の `break` / `continue` が、`try` を囲むループでなく内側の `for` に効き、`return` が取り消されて内側のループが続いた（`finally` が何度も走る）。複製を出す間は、`try` より内側のループ・ブロック式を見えなくする。`block_return` も同じ（間にループがあるとき、積んである値を捨て残してもいた）。テストは #63 と同じ | なし |
 | ~~65~~ | ✅ **済**（同上）**`return` が、内側の `try/except` を閉じずに外側の `finally` を走らせる**（誤った結果）。`try: try: return 1 except ..: .. finally: raise ..` で、`finally` の例外を自分の `finally` がもう一度受け取り、2 回走った（内側の `except` が受け取る形もある）。`return` も、後に走らせる `finally`・終える例外の処理があれば、間の `try` を閉じる。テストは #63 と同じ | なし |
+| **66** | **取り込んだモジュールのクラスを仮引数に持つ関数を、関数の値として渡せない**（2026-11-26 に起票・偽の静的な誤り）。`va.ar` の `fn use(let v: Vault, let f: function[Vault]->int)` へ、本体の `fn peek(let v: m.Vault) -> int`（`import va as m`）を渡すと、`expects 'function{let param1:va.Vault}->int' but got 'function{let v:m.Vault}->int'` の `CallArgTypeMismatch`。`from va import Vault` で `let v: Vault` と書いても同じ（`function{let v:Vault}`）。関数の型の中の仮引数の型だけが、モジュールの名前で書き直されていない（クラスの値そのものの受け渡しは通る）。speed_plan.md の 2-23 のテスト（`gate/ffi/native_try.ar`）を書いていて見つけた（テストは仮引数を `Any` にして避けた） | なし | 小 |
 
 ## 参考: 決定どおりで、起票しない CPython との差
 

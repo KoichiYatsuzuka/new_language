@@ -187,32 +187,45 @@ impl<'a> GenCtx<'a> {
                 }
             }
             Stmt::Return(Some(expr), _) => {
+                self.escape_sites += 1;
                 let (v, vt) = self.gen_expr(expr);
-                // ループの中の `return`: 囲む `for` のイテレータを全部捨てる（11-1）。返す値はアリーナにあるので影響しない
-                self.drop_iters_from(0);
                 if self.typed_mode {
+                    // ループの中の `return`: 囲む `for` のイテレータを全部捨てる（11-1）
+                    self.drop_iters_from(0);
                     // typed ABI: 生値を %_ret スロットへ格納して status 0 を返す。
                     self.emit_typed_return(&v, vt);
-                } else if self.current_fn_ret == Ty::Float {
+                    return;
+                }
+                // 値を決めてから、囲む `finally` を内側から走らせ、イテレータを捨てて戻る（2-23・11-1）。返す値はアリーナにあるので
+                // 影響しない
+                match self.current_fn_ret {
                     // Float-returning _impl: return raw double, no boxing.
-                    let f = self.to_f64(&v, vt);
-                    if !self.terminated {
-                        self.ec(&format!("ret double {f}"));
-                        self.terminated = true;
+                    Ty::Float => {
+                        let f = self.to_f64(&v, vt);
+                        self.emit_finallys(0, 0);
+                        if !self.terminated {
+                            self.ec(&format!("ret double {f}"));
+                            self.terminated = true;
+                        }
                     }
-                } else if self.current_fn_ret == Ty::Int {
                     // `int` を返す _impl は生の i64 を返す（4-1・箱に入れるのは `_tl` の境界）
-                    let n = self.to_i64(&v, vt);
-                    self.ret_handle(&n);
-                } else {
-                    let h = self.to_handle(&v, vt);
-                    self.ret_counts.0 += 1;
-                    self.ret_counts.1 += usize::from(self.fresh_regs.contains(&h));
-                    self.ret_handle(&h);
+                    Ty::Int => {
+                        let n = self.to_i64(&v, vt);
+                        self.emit_finallys(0, 0);
+                        self.ret_handle(&n);
+                    }
+                    _ => {
+                        let h = self.to_handle(&v, vt);
+                        self.ret_counts.0 += 1;
+                        self.ret_counts.1 += usize::from(self.fresh_regs.contains(&h));
+                        self.emit_finallys(0, 0);
+                        self.ret_handle(&h);
+                    }
                 }
             }
             Stmt::Return(None, _) => {
-                self.drop_iters_from(0);
+                self.escape_sites += 1;
+                self.emit_finallys(0, 0);
                 if self.typed_mode {
                     if !self.terminated {
                         let t = llvm_ty(self.current_fn_ret);
@@ -229,12 +242,18 @@ impl<'a> GenCtx<'a> {
             }
             Stmt::Pass => {}
             Stmt::Break => {
+                self.escape_sites += 1;
                 if let Some((_, exit)) = self.loop_stack.last().cloned() {
+                    let depth = self.loop_try_depth.last().copied().unwrap_or(0);
+                    self.emit_finallys(depth, self.iter_scopes.len());
                     self.br(&exit);
                 }
             }
             Stmt::Continue => {
+                self.escape_sites += 1;
                 if let Some((header, _)) = self.loop_stack.last().cloned() {
+                    let depth = self.loop_try_depth.last().copied().unwrap_or(0);
+                    self.emit_finallys(depth, self.iter_scopes.len());
                     self.br(&header);
                 }
             }
@@ -269,11 +288,12 @@ impl<'a> GenCtx<'a> {
             Stmt::Block(body) => self.gen_stmts(body),
 
             Stmt::BlockReturn(expr, _) => {
+                self.escape_sites += 1;
                 if let Some(ctx) = self.block_stack.last().cloned() {
                     let (v, vt) = self.gen_expr(expr);
                     self.store_block_result(&ctx.result_al, ctx.result_ty, &v, vt);
                     // 式の中の `for` から飛び出すなら、そのイテレータを捨てる（式の出口は捨てない・11-1）
-                    self.drop_iters_from(ctx.iter_depth);
+                    self.emit_finallys(ctx.try_depth, ctx.iter_depth);
                     self.br(&ctx.exit_label);
                 }
             }
@@ -320,16 +340,15 @@ impl<'a> GenCtx<'a> {
                 let h = self.gen_exception(exc_expr);
                 self.emit_raise_value(&h, span);
                 // この関数は `raise` しうる（直接呼ぶ側が確かめる・#28）
-                self.fail_sites += 1;
+                self.note_fail_site();
                 // 例外はスレッドの状態に積んだので、戻り値の型どおりに戻る（`float` は `ret double`・known_bugs.md #27）
                 self.emit_exception_return();
             }
             Stmt::Raise { exc: None, .. } => {
                 // 今処理している例外の再送出（VM の `Reraise` と同じ `vm_reraise`）
-                self.call_cb(CB_RAISE_VALUE, &["i64 0".to_string(), "ptr null".to_string(), "i32 0".to_string(), "i32 0".to_string(), "i32 0".to_string()]);
-                self.fail_sites += 1;
-                self.emit_exception_return();
+                self.emit_reraise();
             }
+            Stmt::Try { body, handlers, finally_body, span: _ } => self.gen_try(body, handlers, finally_body.as_deref()),
 
             Stmt::If { branches, else_body, span: _ } => {
                 let merge = self.fresh_blk();
@@ -1183,6 +1202,188 @@ impl<'a> GenCtx<'a> {
         self.start_block(&b_done);
     }
 
+    /// 今処理している例外を送出し直す（VM の `Reraise`）。
+    fn emit_reraise(&mut self) {
+        if self.terminated {
+            return;
+        }
+        let zero = || "i32 0".to_string();
+        self.call_cb(CB_RAISE_VALUE, &["i64 0".to_string(), "ptr null".to_string(), zero(), zero(), zero()]);
+        self.note_fail_site();
+        self.emit_exception_return();
+    }
+
+    /// `try` / `except` / `finally`（speed_plan.md 2-23）。本体の中では、誤りを積みうるコールバック・直接の呼び出しの直後に確かめて
+    /// 飛ぶ（[`GenCtx::check_in_try`]・`check_exc_after_call`）ので、誤りの後の文は走らない。投げない道に足すのはその確かめだけ。
+    /// - 例外にできない誤り（`vm_begin_handling` が `None`）は、VM と同じく `finally` も走らせずに関数から戻る
+    /// - `finally` の本体は、正常の道・例外の道と、`return` / `break` / `continue` / `block_return` で抜ける道のそれぞれに出す（VM と同じ）
+    fn gen_try(&mut self, body: &[Stmt], handlers: &[crate::ast::ExceptHandler], finally: Option<&[Stmt]>) {
+        if self.typed_mode || self.blk_mode {
+            self.typed_failed |= self.typed_mode;
+            self.blk_failed |= self.blk_mode;
+            return;
+        }
+        self.ensure_pend_flag();
+        // `try` の前の誤り（#38 で続きを走っている）を、この `except` が捕まえないように
+        if !self.in_try_body() {
+            self.emit_pending_now();
+        }
+        let Some(fin) = finally else { return self.gen_try_except(body, handlers) };
+        let (land, done) = (self.fresh_blk(), self.fresh_blk());
+        self.push_try(TryKind::Body { handler: land.clone(), finally: Some(std::rc::Rc::new(fin.to_vec())) });
+        match handlers.is_empty() {
+            true => self.gen_stmts(body),
+            false => self.gen_try_except(body, handlers),
+        }
+        self.try_stack.pop();
+        if !self.terminated {
+            self.gen_stmts(fin);
+            self.br(&done);
+        }
+        self.start_block(&land);
+        let mut region = self.begin_handler_region();
+        self.emit_catch(&mut region);
+        self.push_try(TryKind::Handling);
+        self.gen_stmts(fin);
+        self.rewind_handler(&mut region);
+        self.emit_rewound_reraise(&mut region);
+        self.try_stack.pop();
+        self.end_handler_region(region);
+        self.start_block(&done);
+    }
+
+    /// 巻き戻した後の送出し直し（道から抜けるが、巻き戻してあるので `escape_sites` に数えない）。
+    fn emit_rewound_reraise(&mut self, region: &mut super::context::HandlerRegion) {
+        let escapes = self.escape_sites;
+        self.emit_reraise();
+        region.escapes += self.escape_sites - escapes;
+    }
+
+    fn gen_try_except(&mut self, body: &[Stmt], handlers: &[crate::ast::ExceptHandler]) {
+        let (land, done) = (self.fresh_blk(), self.fresh_blk());
+        self.push_try(TryKind::Body { handler: land.clone(), finally: None });
+        self.gen_stmts(body);
+        self.try_stack.pop();
+        self.br(&done);
+
+        self.start_block(&land);
+        let mut region = self.begin_handler_region();
+        let exc = self.emit_catch(&mut region);
+        self.push_try(TryKind::Handling);
+        for h in handlers {
+            let next = self.fresh_blk();
+            // `as mut` と書かなければ、Python で定義した例外は受けられない（D-11）
+            let alias = h.name.as_deref().filter(|_| !h.name_mut).unwrap_or("");
+            let ty = h.exc_type.as_deref().unwrap_or("");
+            if !ty.is_empty() || !alias.is_empty() {
+                let (tp, ap) = (self.str_const(ty.as_bytes()), self.str_const(alias.as_bytes()));
+                let m = self.call_cb(CB_EXC_MATCH, &[
+                    format!("i64 {exc}"), tp, format!("i32 {}", ty.len()), ap, format!("i32 {}", alias.len()),
+                ]);
+                let hit = self.fresh_reg();
+                self.ec(&format!("{hit} = icmp eq i32 {m}, 1"));
+                let b_hit = self.fresh_blk();
+                if alias.is_empty() {
+                    self.br_cond(&hit, &b_hit, &next);
+                } else {
+                    // 束縛の誤り（-1）は、この `try` の外側へ
+                    let (b_miss, b_err) = (self.fresh_blk(), self.fresh_blk());
+                    self.br_cond(&hit, &b_hit, &b_miss);
+                    self.start_block(&b_miss);
+                    let bad = self.fresh_reg();
+                    self.ec(&format!("{bad} = icmp slt i32 {m}, 0"));
+                    self.br_cond(&bad, &b_err, &next);
+                    self.start_block(&b_err);
+                    self.rewind_handler(&mut region);
+                    let escapes = self.escape_sites;
+                    self.emit_exception_return();
+                    region.escapes += self.escape_sites - escapes;
+                }
+                self.start_block(&b_hit);
+            }
+            if let Some(n) = &h.name {
+                let al = self.alloca_var(n, Ty::Handle);
+                self.store_val(Ty::Handle, &exc, &al);
+            }
+            self.gen_stmts(&h.body);
+            self.rewind_handler(&mut region);
+            if !self.terminated {
+                self.call_cb(CB_END_HANDLING, &[]);
+            }
+            self.br(&done);
+            self.start_block(&next);
+        }
+        // どれにも合わなければ送出し直す（照合だけの道なので、`except` の本体の書き込みには関係なく巻き戻せる）
+        self.rewind_handler(&mut region);
+        self.emit_rewound_reraise(&mut region);
+        self.try_stack.pop();
+        self.end_handler_region(region);
+        self.start_block(&done);
+    }
+
+    fn push_try(&mut self, kind: TryKind) {
+        self.try_stack.push(TryCtx {
+            kind,
+            iters: self.iter_scopes.len(),
+            tokens: self.ctx_tokens.len(),
+            loops: self.loop_stack.len(),
+            blocks: self.block_stack.len(),
+        });
+    }
+
+    /// 積まれた誤りを例外の値のハンドルにする（`CB_CATCH_EXCEPTION`）。例外にできない誤りなら関数から戻る。
+    fn emit_catch(&mut self, region: &mut super::context::HandlerRegion) -> String {
+        let h = self.call_cb(CB_CATCH_EXCEPTION, &[]);
+        let bad = self.fresh_reg();
+        self.ec(&format!("{bad} = icmp eq i64 {h}, -1"));
+        let (b_bad, b_ok) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&bad, &b_bad, &b_ok);
+        self.start_block(&b_bad);
+        // 何も積んでいないので、途中から抜ける道に数えない
+        let escapes = self.escape_sites;
+        self.emit_uncatchable_return();
+        region.escapes += self.escape_sites - escapes;
+        self.start_block(&b_ok);
+        h
+    }
+
+    /// `try_stack[depth..]` を内側から抜け（例外の処理を終え、`finally` を走らせる）、`iter_scopes[iters..]` のイテレータを捨てる
+    /// （`return` / `break` / `continue` / `block_return`）。複製した `finally` の中の誤り・脱出は、その `try` の外側のもの
+    /// （`try` の中のループ・式は見せず、イテレータは先に捨てる・known_bugs.md #64）。生成の続きのために、表は全部戻す。
+    fn emit_finallys(&mut self, depth: usize, iters: usize) {
+        // 捨て終わったイテレータの位置（同じものを 2 回捨てない）
+        let mut dropped = self.iter_scopes.len();
+        if self.try_stack.len() > depth {
+            let saved = (self.try_stack.clone(), self.iter_scopes.clone(), self.loop_stack.clone(), self.loop_try_depth.clone());
+            let saved_names = (self.block_stack.clone(), self.locals.clone(), self.locals_by_slot.clone(), self.sound_locals.clone());
+            while self.try_stack.len() > depth && !self.terminated {
+                let Some(t) = self.try_stack.pop() else { break };
+                let fin = match t.kind {
+                    TryKind::Handling => {
+                        self.call_cb(CB_END_HANDLING, &[]);
+                        continue;
+                    }
+                    TryKind::Body { finally: None, .. } => continue,
+                    TryKind::Body { finally: Some(fin), .. } => fin,
+                };
+                if t.iters < dropped {
+                    self.drop_iters_from(t.iters);
+                    dropped = t.iters;
+                }
+                self.iter_scopes.truncate(t.iters);
+                self.loop_stack.truncate(t.loops);
+                self.loop_try_depth.truncate(t.loops);
+                self.block_stack.truncate(t.blocks);
+                self.gen_stmts(&fin);
+            }
+            (self.try_stack, self.iter_scopes, self.loop_stack, self.loop_try_depth) = saved;
+            (self.block_stack, self.locals, self.locals_by_slot, self.sound_locals) = saved_names;
+        }
+        if iters < dropped {
+            self.drop_iters_from(iters);
+        }
+    }
+
     /// `raise` する例外の値。組み込みの例外クラス（隠されていないもの）の生成は、箇所のセルにクラスを覚える生成で行う。
     fn gen_exception(&mut self, e: &Expr) -> String {
         if let Expr::Call { func, args, .. } = e {
@@ -1677,6 +1878,10 @@ impl<'a> GenCtx<'a> {
         }
     }
 
+    pub(super) fn drop_iters_from_al(&mut self, iter_al: &str) {
+        self.emit_iter_drop(iter_al);
+    }
+
     fn emit_iter_drop(&mut self, iter_al: &str) {
         // typed 変種はコールバックを使えない（イテレータも作らない）。到達しない位置にも出さない
         if self.terminated || self.typed_mode {
@@ -1704,8 +1909,10 @@ impl<'a> GenCtx<'a> {
         // 見出しが巻き戻しを受け持てるループ（7-15）。本体の入れ子のループに渡さないよう、本体を出す前に取り出す
         let fuse = self.loop_fuse_slot.take();
         self.loop_stack.push((latch.clone(), exit.to_string()));
+        self.loop_try_depth.push(self.try_stack.len());
         head(self);
         self.gen_stmts(body);
+        self.loop_try_depth.pop();
         self.loop_stack.pop();
         self.br(&latch);
         self.start_block(&latch);

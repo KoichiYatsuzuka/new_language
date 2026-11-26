@@ -54,7 +54,7 @@ fn native_str<'a>(ptr: *const u8, len: i32, what: &str) -> Option<&'a str> {
 }
 
 fn set_native_error(msg: String) {
-    with_state(|s| s.borrow_mut().error = Some(msg));
+    with_state(|s| s.borrow_mut().error.set(msg));
 }
 
 // ── Static callbacks instance ─────────────────────────────────────────────────
@@ -182,6 +182,10 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     set_slice: ar_set_slice,
     make_seq: ar_make_seq,
     raise_value: ar_raise_value,
+    catch_exception: ar_catch_exception,
+    exc_match: ar_exc_match,
+    end_handling: ar_end_handling,
+    pending_flag: ar_pending_flag,
 };
 
 #[cfg(test)]

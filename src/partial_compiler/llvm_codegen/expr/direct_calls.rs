@@ -219,12 +219,15 @@ impl<'a> GenCtx<'a> {
         if self.current_class.as_deref() == Some(callee_class) {
             return None;
         }
-        Some(self.call_cb(CB_ENTER_METHOD_CTX, &[format!("i64 {receiver_h}")]))
+        let token = self.call_cb(CB_ENTER_METHOD_CTX, &[format!("i64 {receiver_h}")]);
+        self.ctx_tokens.push(token.clone());
+        Some(token)
     }
 
     /// [`Self::enter_callee_ctx`] の後始末（呼び出しの直後・エラーがあっても必ず通る）。
     pub(super) fn leave_callee_ctx(&mut self, token: Option<String>) {
         if let Some(t) = token {
+            self.ctx_tokens.pop();
             self.call_cb(CB_LEAVE_METHOD_CTX, &[format!("i64 {t}")]);
         }
     }

@@ -341,7 +341,7 @@ pub(super) fn collect_expr_decls(
 ///
 /// ⚠ #51 まで、ここには**削除済みの `has_escape` の doc**（`include_return` 引数の説明）が
 /// 前置されたまま残っていた。関数を消すときは doc も一緒に消すこと。
-pub(super) const MAX_FINALLY_NEST: usize = 4;
+pub(crate) const MAX_FINALLY_NEST: usize = 4;
 
 /// ブロック式の本体が VM コンパイル不能な脱出を含むかを判定する。
 /// `return` は常に不可（ブロック式内 return は構文エラー）。

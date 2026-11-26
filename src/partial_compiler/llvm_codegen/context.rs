@@ -22,6 +22,13 @@ impl<'a> GenCtx<'a> {
             reg: 0, blk: 0, terminated: false,
             locals:          HashMap::new(),
             loop_stack:      Vec::new(),
+            try_stack:       Vec::new(),
+            loop_try_depth:  Vec::new(),
+            ctx_tokens:      Vec::new(),
+            cur_blk:         "entry".to_string(),
+            pend_flag:       None,
+            err_exits:       Vec::new(),
+            escape_sites:    0,
             iter_scopes:     Vec::new(),
             module_fns,
             fn_sigs,
@@ -332,6 +339,7 @@ impl<'a> GenCtx<'a> {
         let copied = self.call_cb(CB_BORROW_OR_COPY, &[
             format!("i64 {h}"), format!("i32 {kind}"), name_ptr, format!("i32 {}", name.len()), cell,
         ]);
+        let bslow = self.cur_blk.clone();
         self.br(&bdone);
         self.start_block(&bdone);
         let r = self.fresh_reg();
@@ -368,6 +376,38 @@ impl<'a> GenCtx<'a> {
         }
         self.call_cb(CB_ARENA_COMPACT, &["i64 0".to_string(), format!("i64 {}", r.save)]);
         self.push_sites = r.pushes;
+    }
+
+    /// 例外の処理の道（`except` の照合と本体・`finally` の例外の道）の始まり（speed_plan.md 2-23）: 保存点を取り、そこまでに数えた
+    /// 積む箇所の数を覚える。例外のハンドルを積むので、巻き戻さなければ、投げないループの周ごとの巻き戻しまで要るようになる。
+    pub(super) fn begin_handler_region(&mut self) -> HandlerRegion {
+        let save = self.call_cb(CB_ARENA_SAVE, &[]);
+        HandlerRegion {
+            save,
+            pushes: self.push_sites,
+            log_len: self.handle_store_log.len(),
+            decl_len: self.declared_log.len(),
+            escapes: self.escape_sites,
+            exact: true,
+        }
+    }
+
+    /// 道から抜ける所（本体の終わり・送出し直す前）: 保存点まで巻き戻す。道の中で、外の変数へハンドルを書いていたら、その値が
+    /// 消えるので巻き戻さない（道の中で積む箇所は、そのまま数える）。
+    pub(super) fn rewind_handler(&mut self, r: &mut HandlerRegion) {
+        let declared: HashSet<&String> = self.declared_log[r.decl_len..].iter().collect();
+        if !self.handle_store_log[r.log_len..].iter().all(|s| declared.contains(s)) {
+            r.exact = false;
+        } else if !self.terminated {
+            self.call_cb(CB_ARENA_COMPACT, &["i64 0".to_string(), format!("i64 {}", r.save)]);
+        }
+    }
+
+    /// 道の終わり: 途中から抜ける道も無く、どの終わりでも巻き戻したなら、道の中で積む箇所を数えなかったことにする。
+    pub(super) fn end_handler_region(&mut self, r: HandlerRegion) {
+        if r.exact && self.escape_sites == r.escapes {
+            self.push_sites = r.pushes;
+        }
     }
 
     /// コールバックの表の欄 `field` にあるデータの番地から、型 `ty` の値を原子的に読む（7-7・`CB_LIVE_TASKS` など）。
@@ -593,6 +633,7 @@ impl<'a> GenCtx<'a> {
         self.code_buf.push('\n');
         self.code_buf.push_str(label);
         self.code_buf.push_str(":\n");
+        self.cur_blk = label.to_string();
         self.terminated = false;
     }
 
@@ -630,6 +671,70 @@ impl<'a> GenCtx<'a> {
         if self.terminated {
             return;
         }
+        self.escape_sites += 1;
+        // `try` の中なら、その `except` / `finally` へ（間の例外の処理を終え、`try` の中で開いた反復とメソッドの文脈を閉じてから・2-23）
+        for t in self.try_stack.clone().into_iter().rev() {
+            match t.kind {
+                TryKind::Handling => {
+                    self.call_cb(CB_END_HANDLING, &[]);
+                }
+                TryKind::Body { handler, .. } => {
+                    self.drop_iters_from(t.iters);
+                    self.leave_ctx_tokens(t.tokens);
+                    self.br(&handler);
+                    return;
+                }
+            }
+        }
+        self.emit_fn_return_after_error();
+    }
+
+    /// `try` の本体の中か（誤りを積みうるものの後で確かめて飛ぶ）。
+    pub(super) fn in_try_body(&self) -> bool {
+        self.try_stack.iter().any(|t| matches!(t.kind, TryKind::Body { .. }))
+    }
+
+    /// `depth` 番目より内側のメソッドの文脈から出る（誤りで抜ける道。生成の続きのために `ctx_tokens` は変えない）。
+    fn leave_ctx_tokens(&mut self, depth: usize) {
+        for tok in self.ctx_tokens[depth.min(self.ctx_tokens.len())..].to_vec().into_iter().rev() {
+            self.call_cb(CB_LEAVE_METHOD_CTX, &[format!("i64 {tok}")]);
+        }
+    }
+
+    /// この関数が、呼ぶ側の知らないところで誤りを残して戻りうることを数える（`try` の中の誤りは捕まるので数えない・#28・2-23）。
+    pub(super) fn note_fail_site(&mut self) {
+        if !self.in_try_body() {
+            self.fail_sites += 1;
+        }
+    }
+
+    /// 囲む `try` を飛ばして、この関数から戻る（例外にできない誤り）。
+    pub(super) fn emit_uncatchable_return(&mut self) {
+        self.fail_sites += 1;
+        for t in self.try_stack.clone().into_iter().rev() {
+            if matches!(t.kind, TryKind::Handling) {
+                self.call_cb(CB_END_HANDLING, &[]);
+            }
+        }
+        self.emit_fn_return_after_error();
+    }
+
+    fn emit_fn_return_after_error(&mut self) {
+        // 開いている `for` の反復とメソッドの文脈を閉じる（呼ぶ側が例外を捕まえて続けうる）。反復は、いちばん外の反復ごとの共通の区画で
+        // 捨てる（`err_exits`）
+        self.leave_ctx_tokens(0);
+        if let (Some(al), false) = (self.iter_scopes.first().cloned(), self.terminated) {
+            let label = match self.err_exits.iter().find(|(a, _)| *a == al) {
+                Some((_, l)) => l.clone(),
+                None => {
+                    let l = format!("_errx{}", self.err_exits.len());
+                    self.err_exits.push((al, l.clone()));
+                    l
+                }
+            };
+            self.br(&label);
+            return;
+        }
         if self.current_fn_ret == Ty::Float {
             self.ec("ret double 0.0");
             self.terminated = true;
@@ -655,19 +760,14 @@ impl<'a> GenCtx<'a> {
                 self.cb_sites += 1;
             }
         }
-        if self.typed_mode || self.terminated || !self.failing_fns.contains(sym) {
+        // `try` の中では、誤りを積みうる関数も全部確かめる（2-23）
+        let may_fail = self.failing_fns.contains(sym) || (self.cb_fns.contains(sym) && self.in_try_body());
+        if self.typed_mode || self.terminated || !may_fail {
             return;
         }
         // 確かめて戻る道を持つので、この関数も `raise` しうる関数になる（呼ぶ側も確かめる）
-        self.fail_sites += 1;
-        let pending = self.call_cb(CB_EXC_PENDING, &[]);
-        let is_set = self.fresh_reg();
-        self.ec(&format!("{is_set} = icmp ne i32 {pending}, 0"));
-        let (exc, cont) = (self.fresh_blk(), self.fresh_blk());
-        self.br_cond(&is_set, &exc, &cont);
-        self.start_block(&exc);
-        self.emit_exception_return();
-        self.start_block(&cont);
+        self.note_fail_site();
+        self.emit_pending_now();
     }
 
     /// 誤り・例外が積まれていたらすぐ戻る確かめを、`ctr`（`i32` の置き場）で数えて [`PENDING_CHECK_EVERY`] 回に 1 回だけ行う
@@ -683,9 +783,59 @@ impl<'a> GenCtx<'a> {
         let (check, exc, cont) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
         self.br_cond(&due, &check, &cont);
         self.start_block(&check);
-        let pending = self.call_cb(CB_EXC_PENDING, &[]);
+        let is_set = self.load_pending();
+        self.br_cond(&is_set, &exc, &cont);
+        self.start_block(&exc);
+        self.emit_exception_return();
+        self.start_block(&cont);
+    }
+
+    /// `try` の中で、誤りを積みうるコールバックの直後に確かめ、積まれていれば `except` / `finally` へ飛ぶ（speed_plan.md 2-23）。
+    /// 誤りを積んだ後に続きを走らせない（#38 の「続きを走る」は `try` の外だけ）。必ず送出するものは、呼ぶ側がすぐ飛ぶ。
+    fn check_in_try(&mut self, field: usize) {
+        if self.typed_mode
+            || self.blk_mode
+            || self.terminated
+            || !cb_can_fail(field)
+            || matches!(field, CB_RAISE_VALUE | CB_ZERO_DIV | CB_TYPED_ERROR)
+            || !self.in_try_body()
+        {
+            return;
+        }
+        self.emit_pending_now();
+    }
+
+    /// 誤りが積まれているか（`i1`）。`try` を持つ関数は印の番地から読み、ほかは聞く（`CB_EXC_PENDING`・約 2 ns）。
+    fn load_pending(&mut self) -> String {
+        let n = match self.pend_flag.clone() {
+            Some(p) => {
+                let n = self.fresh_reg();
+                self.ec(&format!("{n} = load atomic i32, ptr {p} monotonic, align 4"));
+                n
+            }
+            None => self.call_cb(CB_EXC_PENDING, &[]),
+        };
         let is_set = self.fresh_reg();
-        self.ec(&format!("{is_set} = icmp ne i32 {pending}, 0"));
+        self.ec(&format!("{is_set} = icmp ne i32 {n}, 0"));
+        is_set
+    }
+
+    /// 関数の入口で「誤りが積まれている」印の番地を取る（`try` を出すとき 1 度だけ）。
+    pub(super) fn ensure_pend_flag(&mut self) {
+        if self.pend_flag.is_none() {
+            let (cb, fp, f, p) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+            self.ea(&format!("{cb} = load ptr, ptr @CB"));
+            self.ea(&format!("{fp} = getelementptr inbounds %ArCallbacks, ptr {cb}, i32 0, i32 {CB_PENDING_FLAG}"));
+            self.ea(&format!("{f} = load ptr, ptr {fp}"));
+            self.ea(&format!("{p} = call ptr () {f}()"));
+            self.pend_flag = Some(p);
+        }
+    }
+
+    /// 誤りが積まれていたら、すぐ抜ける（`try` の中ならその `except` / `finally` へ、外なら関数から戻る）。
+    pub(super) fn emit_pending_now(&mut self) {
+        let is_set = self.load_pending();
+        let (exc, cont) = (self.fresh_blk(), self.fresh_blk());
         self.br_cond(&is_set, &exc, &cont);
         self.start_block(&exc);
         self.emit_exception_return();
@@ -1300,6 +1450,7 @@ impl<'a> GenCtx<'a> {
         let name = self.str_const(attr.as_bytes());
         let cb = if ty == Ty::Float { CB_GET_FLOAT_FIELD_IC } else { CB_GET_INT_FIELD_IC };
         let slow = self.call_cb(cb, &[format!("i64 {h}"), name, format!("i32 {}", attr.len()), cell]);
+        let bslow = self.cur_blk.clone();
         self.br(&bdone);
         self.start_block(&bdone);
         let r = self.fresh_reg();
@@ -1422,6 +1573,17 @@ impl<'a> GenCtx<'a> {
     /// 入れ子の受け手の番地（`ap_vars`・7-13）も同じ規則で捨てる: 親の変数へ書いたとき（親が別のインスタンスになる）と、
     /// ほかの呼び出しの後（親のフィールドが差し替えられうる）。
     pub(super) fn finish_block_cache(&mut self) {
+        // 誤りで抜ける道の共通の区画（`emit_fn_return_after_error`）を、本体の後ろに出す
+        for (al, label) in std::mem::take(&mut self.err_exits) {
+            self.start_block(&label);
+            self.drop_iters_from_al(&al);
+            if self.current_fn_ret == Ty::Float {
+                self.ec("ret double 0.0");
+                self.terminated = true;
+            } else {
+                self.ret_handle("-2");
+            }
+        }
         if self.ip_vars.is_empty() && self.ap_vars.is_empty() && self.fp_vars.is_empty() {
             return;
         }
@@ -1585,6 +1747,7 @@ impl<'a> GenCtx<'a> {
         let h = self.block_src_handle(src, ic);
         let (slow, _) = self.emit_attr_read(&h, attr, Some(ty));
         self.end_fallback_region(region);
+        let bslow = self.cur_blk.clone();
         self.br(&bdone);
 
         self.start_block(&bdone);
@@ -1731,6 +1894,7 @@ impl<'a> GenCtx<'a> {
         };
         if ret_ty == "void" {
             self.ec(&format!("call {fn_ty} {fn_}({args_str})"));
+            self.check_in_try(field);
             "void".to_string()
         } else {
             let r = self.fresh_reg();
@@ -1740,6 +1904,7 @@ impl<'a> GenCtx<'a> {
                 | CB_CALL_FAST_BUILTIN | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_CALL_METHOD_FAST | CB_STR_CONCAT | CB_SUBSCRIPT_SLICE | CB_MAKE_SEQ) {
                 self.fresh_regs.insert(r.clone());
             }
+            self.check_in_try(field);
             r
         }
     }
@@ -1865,6 +2030,17 @@ pub(super) fn cb_field_of_call(body: &str, regs: &mut HashMap<String, usize>) ->
         Some(name) if name.starts_with('@') && name.ends_with("_blk") => CallKind::KeepsBlocks,
         _ => CallKind::Other,
     })
+}
+
+/// 例外の処理の道の巻き戻しの区切り（[`GenCtx::begin_handler_region`]）。
+pub(super) struct HandlerRegion {
+    save: String,
+    pushes: usize,
+    log_len: usize,
+    decl_len: usize,
+    /// 始まりまでの `escape_sites`。送出し直す道は、巻き戻してから抜けるので数えない（呼ぶ側が足す）
+    pub(super) escapes: usize,
+    exact: bool,
 }
 
 /// 遅い道の巻き戻しの区切り（copy_alloc_speed_plan.md 7-17・[`GenCtx::begin_fallback_region`]）。

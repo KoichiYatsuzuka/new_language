@@ -66,14 +66,14 @@ pub(super) extern "C" fn ar_copy_arg(h: i64) -> i64 {
     });
     if has_err { return TL_NONE; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for copy_arg".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for copy_arg".to_string()));
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
     match interp.copy_value(val) {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }
@@ -118,18 +118,18 @@ pub(super) extern "C" fn ar_bind_value(mode: i32, h: i64) -> i64 {
     if has_err { return TL_NONE; }
     let mode = mode & !fresh_bit;
     let Some(mode) = crate::interpreter::BindCopy::from_code(mode) else {
-        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: unknown binding mode {mode}")));
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: unknown binding mode {mode}")));
         return TL_NONE;
     };
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for bind_value".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for bind_value".to_string()));
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
     match interp.bind_copy_held(mode, val, held) {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }
@@ -147,7 +147,7 @@ pub(super) extern "C" fn ar_let_from_name(name_ptr: *const u8, name_len: i32, h:
     });
     if has_err { return TL_NONE; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set (binding from '{name}')")));
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set (binding from '{name}')")));
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
@@ -155,7 +155,7 @@ pub(super) extern "C" fn ar_let_from_name(name_ptr: *const u8, name_len: i32, h:
     match interp.vm_let_value_from_ident(src_mutable, val) {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }

@@ -127,7 +127,7 @@ fn num_field_ptr<const WRITE: bool>(obj_h: i64, name_ptr: *const u8, name_len: i
 pub(super) extern "C" fn ar_expect_ret(h: i64, kind: i32, name_ptr: *const u8, name_len: i32) -> i64 {
     let (has_err, got) = with_state_once(|s| {
         let st = s.borrow();
-        if st.error.is_some() || st.pending_raise.is_some() {
+        if st.error.is_some() {
             return (true, None);
         }
         let got = match (kind, h) {

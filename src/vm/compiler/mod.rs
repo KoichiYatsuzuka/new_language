@@ -58,7 +58,7 @@ pub use diag::expr_kind;
 pub(crate) use diag::VM_BUILTIN_NAMES;
 /// 名前ごとの可変性（`arg_is_mutable` と同じ表）と `let` の束縛の判断。消費者はネイティブ codegen の
 /// 値渡し（1-5）と宣言（1-6）。
-pub(crate) use decls::{binding_mutability, let_bind, LetBind};
+pub(crate) use decls::{binding_mutability, let_bind, LetBind, MAX_FINALLY_NEST};
 pub use entry::{
     compile_async_body, compile_debug, compile_definition_expr, compile_fn, compile_module_stmt,
     compile_toplevel_stmt, is_toplevel_compile_target,
@@ -66,7 +66,7 @@ pub use entry::{
 
 use decls::{
     block_body_bails, collect_expr_decls, collect_nested_decls,
-    nested_fn_free_names, MAX_FINALLY_NEST,
+    nested_fn_free_names,
 };
 use diag::{bail, bail_expr, has_named_args, is_vm_builtin, VM_BUILTIN_KW_NAMES};
 

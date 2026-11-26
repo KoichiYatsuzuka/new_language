@@ -242,7 +242,7 @@ impl<'a> GenCtx<'a> {
             self.emit_typed_error_return("ZeroDivisionError", msg);
         } else {
             self.call_cb(CB_ZERO_DIV, &[format!("i32 {kind}")]);
-            self.fail_sites += 1;
+            self.note_fail_site();
             self.emit_exception_return();
         }
         self.start_block(&ok);

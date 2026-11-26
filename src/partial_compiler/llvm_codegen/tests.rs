@@ -2140,3 +2140,123 @@ fn sets(let n: int) -> bool:
     assert_eq!((all("objects").0, all("objects").1), (1, 1));
     assert_eq!((all("sets").0, all("sets").1), (1, 1));
 }
+
+/// `try`（speed_plan.md 2-23）: 誤りを積みうるものが無い本体には何も足さず、あるものは直後に 1 回だけ印を読む。`finally` は抜け方ごとに
+/// 複製する。例外の道が積むハンドルはその場で巻き戻し、周ごとの巻き戻しを要らなくする。
+#[test]
+fn try_checks_only_what_can_fail() {
+    let src = "\
+class MyErr(Error):
+    mut n: int
+
+fn numbers(let n: int) -> int:
+    mut acc = 0
+    mut i = 0
+    while i < n:
+        try:
+            acc += i
+        except ValueError:
+            acc += 1
+        i += 1
+    return acc
+
+fn lookups(let xs: list[str], let n: int) -> str:
+    mut s = \"\"
+    try:
+        s = xs[n]
+    except IndexError as e:
+        return str(e)
+    return s
+
+fn leaves(let n: int) -> int:
+    for i in range(n):
+        try:
+            if i == 1:
+                continue
+            if i == 2:
+                break
+            if i == 3:
+                return i
+        finally:
+            abs_count(i)
+    return 0
+
+fn abs_count(let n: int) -> int:
+    return abs(n)
+
+fn again(let n: int) -> int:
+    try:
+        raise MyErr(\"m\", n)
+    except ValueError:
+        return 1
+    except MyErr as mut e:
+        raise
+
+fn loop_in_try(let xs: list[int]) -> int:
+    mut t = 0
+    try:
+        for x in xs:
+            t += xs[x]
+    except IndexError:
+        t = -1
+    return t
+
+fn escapes(let n: int) -> int:
+    mut acc = 0
+    for i in range(n):
+        try:
+            acc += 10 // i
+        except ZeroDivisionError:
+            continue
+    return acc
+
+fn nested(let n: int) -> int:
+    try:
+        return n
+    finally:
+        try:
+            abs_count(1)
+        finally:
+            try:
+                abs_count(2)
+            finally:
+                try:
+                    abs_count(3)
+                finally:
+                    try:
+                        abs_count(4)
+                    finally:
+                        abs_count(5)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<&str> {
+        let start = ir.find(&format!("define internal i64 @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect()
+    };
+    let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    let flags = |f: &str| body(f).iter().filter(|l| l.contains("load atomic i32")).count();
+    // 本体に誤りを積みうるものは無い: 入る前の確かめと、周の終わりの 256 回に 1 回の確かめ（#53・送出し直す道がある）だけ。印は入口で取り、
+    // コールバックは使わない。周ごとの巻き戻しも無い
+    assert_eq!((count("numbers", super::CB_PENDING_FLAG), flags("numbers"), count("numbers", super::CB_EXC_PENDING)), (1, 2, 0));
+    assert_eq!((count("numbers", super::CB_CATCH_EXCEPTION), count("numbers", super::CB_EXC_MATCH), count("numbers", super::CB_END_HANDLING)), (1, 1, 2));
+    // 保存点は例外の道に 1 つ、巻き戻しは `except` の終わりと送出し直す前
+    assert_eq!((count("numbers", super::CB_ARENA_SAVE), count("numbers", super::CB_ARENA_COMPACT)), (1, 2));
+    // 読み出しの後に確かめる。`as e` の束縛の誤りでも処理を終える（照合・束縛の誤り・`return`・送出し直し）
+    assert_eq!(flags("lookups"), 2);
+    assert_eq!(count("lookups", super::CB_END_HANDLING), 3);
+    // `finally` の複製: 正常・continue・break・return・例外の道
+    let finals = body("leaves").iter().filter(|l| l.contains("@abs_count_")).count();
+    assert_eq!(finals, 5);
+    // `raise` はコンパイルの対象で、今処理している例外を送出し直す（どの `except` にも合わないときも）
+    assert_eq!(count("again", super::CB_RAISE_VALUE), 3);
+    // `try` の中の `for` から例外の道へ飛ぶときも反復を捨てる（ループの出口と、確かめの後の道）
+    assert!(count("loop_in_try", super::CB_ITER_DROP) >= 2, "{}", count("loop_in_try", super::CB_ITER_DROP));
+    // `except` から `continue` で抜けると例外の道の巻き戻しが通らないので、周ごとの巻き戻しが残る（保存点は例外の道とループ）
+    assert_eq!(count("escapes", super::CB_ARENA_SAVE), 2);
+    // `finally` の入れ子は 4 段まで（VM と同じ）
+    assert!(!ir.contains("@nested_impl("));
+}

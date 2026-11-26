@@ -99,6 +99,7 @@ impl<'a> GenCtx<'a> {
         let h2 = self.call_cb(CB_CONSTRUCT_IC, &[
             cell, name, format!("i32 {len}"), format!("ptr {arr}"), format!("i32 {n}"), format!("i32 {mask}"),
         ]);
+        let bslow = self.cur_blk.clone();
         self.br(&bdone);
 
         self.start_block(&bdone);
@@ -309,7 +310,7 @@ impl<'a> GenCtx<'a> {
         self.br_cond(&ok, &b_ok, &b_err);
         self.start_block(&b_err);
         self.call_cb(CB_TYPED_ERROR, &[format!("ptr {err}")]);
-        self.fail_sites += 1;
+        self.note_fail_site();
         self.emit_exception_return();
         self.start_block(&b_ok);
         self.br(&b_done);

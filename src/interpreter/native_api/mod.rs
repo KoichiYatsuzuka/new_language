@@ -56,7 +56,7 @@ impl Default for ErrSlot {
 
 impl ErrSlot {
     /// スロットの内容を `"TypeName: message"` 形式のエラー文字列に変換する。
-    /// 既存の raise 経路（`take_pending_raise` 後のフォーマット）と同じ形式。
+    /// 既存の raise 経路（`"<型>: <文>"`）と同じ形式。
     pub fn to_error_string(&self) -> String {
         let read = |p: *const u8, n: u64| -> String {
             if p.is_null() || n == 0 {
@@ -182,9 +182,7 @@ struct NativeCallState {
     ///   （`pushing_fns`・9-2）、その中の `len(x)`（`__len__` がコンパイル済み）をループで呼ぶと回数だけ溜まった。
     nested_saves: Vec<usize>,
     /// Error set by a callback on failure; checked after each native call.
-    error: Option<String>,
-    /// Exception raised by CB_RAISE; (type_name, message) pair.
-    pending_raise: Option<(String, String)>,
+    error: ErrorSlot,
     /// Scratch C-string buffers produced by `ar_to_cstr`; cleared at outermost exit.
     cstr_bufs: Vec<Vec<u8>>,
     /// `ArPtrProtocol` arguments built by `ar_protocol_arg` (their element-type strings); cleared at outermost exit (4-4).
@@ -297,6 +295,36 @@ impl Drop for NativeCallState {
     }
 }
 
+/// コールバックが積んだ誤り（と送出した例外）。`flag` は積まれている間 1 で、`try` を持つコンパイル済みの関数が番地から直接読む
+/// （`pending_flag`・speed_plan.md 2-23）ので、書き換えは `set` と `take` だけにする。
+#[derive(Default)]
+struct ErrorSlot {
+    flag: std::sync::atomic::AtomicU32,
+    text: Option<String>,
+}
+
+impl ErrorSlot {
+    fn set(&mut self, e: String) {
+        self.text = Some(e);
+        self.flag.store(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn take(&mut self) -> Option<String> {
+        if self.text.is_some() {
+            self.flag.store(0, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.text.take()
+    }
+
+    fn is_some(&self) -> bool {
+        self.text.is_some()
+    }
+
+    fn is_none(&self) -> bool {
+        self.text.is_none()
+    }
+}
+
 thread_local! {
     static STATE: RefCell<NativeCallState> = RefCell::new({
         let mut arena = Vec::with_capacity(INT_CACHE_BASE + 64);
@@ -314,8 +342,7 @@ thread_local! {
             arena_save: INT_CACHE_BASE,
             iter_save: 0,
             nested_saves: Vec::new(),
-            error: None,
-            pending_raise: None,
+            error: ErrorSlot::default(),
             cstr_bufs: Vec::new(),
             protocol_args: Vec::new(),
             native_methods: crate::interpreter::ClassIdMap::default(),
@@ -432,41 +459,25 @@ pub fn clone_value_at(h: i64) -> Value {
     }
 }
 
-/// 直前のネイティブ呼び出しチェーンでセットされたエラーを取り出して返す（メソッドの入口 `call_native_method_at`・テスト）。
-pub fn take_error() -> Option<String> {
-    with_state(|s| s.borrow_mut().error.take())
-}
-
-/// `CB_RAISE` で積まれた例外を取り出す（`(型の名前, 文)`・メソッドの入口 `call_native_method_at`）。
-pub fn take_pending_raise() -> Option<(String, String)> {
-    with_state(|s| s.borrow_mut().pending_raise.take())
-}
-
-/// 呼び出しの後に積まれたもの（誤りか、`raise` した例外）を 1 回の状態の参照で取り出す（known_bugs.md #28）。誤りを先に返す
-/// （以前の `take_error` の後に例外を見ていた順と同じ）。例外は `"<型>: <文>"`。
-/// ⚠ 呼び出しのたびに通る道なので、2 つを別々に引かず、何も積まれていない道（ほとんどの呼び出し）は 2 つを見るだけにする。
-///   取り出し（例外の文の組み立て）は [`take_error_or_raise_slow`] に分ける。以前の 2 回の参照も、文を組み立てる道を
-///   含めた 1 つの関数も、インタープリタからコンパイル済みのメソッドを呼ぶ区間（`scripts/speed_modes.ps1` の k6_boundary）を
-///   3〜6% 遅くした（2026-11-24）。
+/// 呼び出しの後に積まれたもの（誤りか、`raise` した例外）を取り出す（known_bugs.md #28）。
+/// ⚠ 呼び出しのたびに通る道なので、何も積まれていない道（ほとんどの呼び出し）は見るだけにし、取り出しは [`take_error_slow`] に分ける
+///   （分けずに取り出すと `scripts/speed_modes.ps1` の k6_boundary が 3〜6% 遅くなった・2026-11-24）。
 #[inline]
-pub fn take_error_or_raise() -> Option<String> {
+pub fn take_error() -> Option<String> {
     with_state(|s| {
         let mut st = s.borrow_mut();
-        if st.error.is_none() && st.pending_raise.is_none() {
+        if st.error.is_none() {
             return None;
         }
-        take_error_or_raise_slow(&mut st)
+        take_error_slow(&mut st)
     })
 }
 
-/// [`take_error_or_raise`] の、何かが積まれていたときの道。
+/// [`take_error`] の、何かが積まれていたときの道。
 #[cold]
 #[inline(never)]
-fn take_error_or_raise_slow(st: &mut NativeCallState) -> Option<String> {
-    match st.error.take() {
-        Some(e) => Some(e),
-        None => st.pending_raise.take().map(|(t, m)| format!("{t}: {m}")),
-    }
+fn take_error_slow(st: &mut NativeCallState) -> Option<String> {
+    st.error.take()
 }
 
 
@@ -540,17 +551,9 @@ fn call_native_method_at(
     };
     interp.leave_native_method(prev);
 
-    // ⚠ ここは元から誤りと `raise` した例外の両方を見ていた（known_bugs.md #28 の ① はこの入口では起きない）。
-    //   `take_error_or_raise` の 1 回の参照に替えると、この入口を通る区間（`scripts/speed_modes.ps1` の k6_boundary）が 2〜3% 遅くなった
-    //   （2026-11-24・理由は未確定）ので、元の 2 つの取り出しのままにする。
     if let Some(err) = take_error() {
         abort_native_call(is_outermost);
         return Err(err);
-    }
-
-    if let Some((exc_type, exc_msg)) = take_pending_raise() {
-        abort_native_call(is_outermost);
-        return Err(format!("{exc_type}: {exc_msg}"));
     }
 
     Ok(exit_native_call(result_h, is_outermost))
@@ -939,7 +942,7 @@ pub struct ArCallbacks {
     pub iter_begin: extern "C" fn(i64, *mut i64) -> i64,
 
     // ── 例外が積まれているか（field 88・known_bugs.md #28） ──
-    /// このスレッドの呼び出しの状態に、誤り（`error`）か `raise` した例外（`pending_raise`）が積まれていれば 1、無ければ 0。
+    /// このスレッドの呼び出しの状態に、誤り（`raise` した例外を含む）が積まれていれば 1、無ければ 0。
     /// 生成コードが、例外を出しうるモジュールの関数を直接呼んだ後に呼び、1 ならすぐ戻る（戻り値の印 `TL_EXCEPTION` に
     /// 頼らない: `int` / `float` を返す関数の戻り値には印を置けない）。
     pub exc_pending: extern "C" fn() -> i32,
@@ -1066,6 +1069,17 @@ pub struct ArCallbacks {
     /// `raise <値>`: (例外の値, ファイル名, その長さ, 行, 桁)。VM の `raise` と同じ入口（`vm_raise`）で、クラスもフィールドもそのまま。
     /// 行が 0 なら、今処理している例外の再送出（`raise` だけの文）。
     pub raise_value: extern "C" fn(i64, *const u8, i32, i32, i32),
+    /// 積まれた誤りを例外の値にして取り出す（`except` / `finally` の入口・speed_plan.md 2-23）。例外にできない誤り（VM も捕まえない）なら、
+    /// 誤りを積んだまま -1。
+    pub catch_exception: extern "C" fn() -> i64,
+    /// `except E [as e]`: (例外, 型の名前, 長さ, 束縛する名前〔`as mut` と省略は空〕, 長さ) → 1 = 合う・0 = 合わない・-1 = 誤りを積んだ
+    /// （Python の物を `mut` でない名前に束縛した）。型の名前の長さが 0 なら何にでも合う。
+    pub exc_match: extern "C" fn(i64, *const u8, i32, *const u8, i32) -> i32,
+    /// 例外の処理（`except` の照合と本体・`finally` の例外の道）を抜ける。`catch_exception` と 1 対 1。
+    pub end_handling: extern "C" fn(),
+    /// このスレッドの「誤りが積まれている」印（`exc_pending` と同じ 0 / 1）の番地。`try` を持つ関数が入口で 1 度だけ取り、確かめは
+    /// 番地から読む。スレッドが終わるまで動かない。
+    pub pending_flag: extern "C" fn() -> *const std::sync::atomic::AtomicU32,
 }
 
 /// field 112（`construct_args`）の引数・field 120（`make_seq`）の要素 1 つ（生成コードがスタックか定数に並べる・`{ i64, i64 }`）。

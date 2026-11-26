@@ -1502,7 +1502,7 @@ fn raw_keys_agree_with_boxed_keys() {
     assert_eq!(ar_contains_key(h, -1, 0, 0), 0);
     assert!(take_error().is_some_and(|e| e.contains("unknown key kind -1")));
     // 誤りが積まれている
-    with_state(|s| s.borrow_mut().error = Some("ValueError: before".into()));
+    with_state(|s| s.borrow_mut().error.set("ValueError: before".into()));
     assert_eq!((ar_subscript_key(h, 0, 0, 0), ar_contains_key(h, 0, 10, 0)), (TL_NONE, 0));
     assert_eq!((ar_subscript_num(h, 0, 0, 0), ar_subscript_lit_num(h, b"a".as_ptr(), 1, 0)), (0, 0));
     assert_eq!(take_error().as_deref(), Some("ValueError: before"));
@@ -1554,7 +1554,7 @@ fn enum_members_are_remembered_per_interpreter() {
     // enum でない値は覚えないが、読める
     assert!(matches!(clone_value_at(read(konst, "C", "K")), Value::Int(7)));
     // 誤りが積まれている
-    with_state(|s| s.borrow_mut().error = Some("ValueError: before".into()));
+    with_state(|s| s.borrow_mut().error.set("ValueError: before".into()));
     assert_eq!((read(red, "Color", "RED"), eq(h, red, "RED")), (TL_NONE, 0));
     assert_eq!(take_error().as_deref(), Some("ValueError: before"));
     // 別のインタープリタ（同じセル）

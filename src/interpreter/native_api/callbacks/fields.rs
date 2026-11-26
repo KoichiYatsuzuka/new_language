@@ -14,7 +14,7 @@ fn set_field_read_error(msg: String) {
     with_state(|s| {
         let mut st = s.borrow_mut();
         if st.error.is_none() {
-            st.error = Some(msg);
+            st.error.set(msg);
         }
     });
 }
@@ -27,7 +27,7 @@ pub(super) extern "C" fn ar_get_float_field(obj_h: i64, name_ptr: *const u8, nam
     });
     if has_err { return 0.0; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set (get_float_field '{name}')")));
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set (get_float_field '{name}')")));
         return 0.0;
     }
     let interp = unsafe { &mut *interp_ptr };
@@ -56,7 +56,7 @@ pub(super) extern "C" fn ar_get_int_field(obj_h: i64, name_ptr: *const u8, name_
     });
     if has_err { return 0; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set (get_int_field '{name}')")));
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set (get_int_field '{name}')")));
         return 0;
     }
     let interp = unsafe { &mut *interp_ptr };
@@ -154,7 +154,7 @@ pub(super) extern "C" fn ar_get_attr_ic(obj_h: i64, name_ptr: *const u8, name_le
     match read_attr_ic(obj_h, name, cell) {
         IcRead::Value(v, _) => push_handle(v),
         IcRead::Error(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
         IcRead::Pending => TL_NONE,

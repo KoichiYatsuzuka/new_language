@@ -118,7 +118,7 @@ pub(super) extern "C" fn ar_enum_member_ic(cell: *mut u64, enum_ptr: *const u8, 
             st.push_value(v)
         }),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }
@@ -240,7 +240,7 @@ pub(super) extern "C" fn ar_make_dict(keys_ptr: *const i64, vals_ptr: *const i64
             // （`take_error` が呼び出し境界で拾う）。黙って捨てない（B1-a）。
             if let Err(e) = crate::interpreter::Interpreter::dict_set_pure(&mut dict, k, v) {
                 if st.error.is_none() {
-                    st.error = Some(e);
+                    st.error.set(e);
                 }
                 break;
             }
@@ -278,7 +278,7 @@ pub(super) extern "C" fn ar_is_truthy(h: i64) -> i32 {
             with_state(|s| {
                 let mut st = s.borrow_mut();
                 if st.error.is_none() {
-                    st.error = Some(e);
+                    st.error.set(e);
                 }
             });
             0
@@ -295,12 +295,12 @@ pub(super) extern "C" fn ar_binop(op: i32, a: i64, b: i64) -> i64 {
     let ast_op = match i32_to_binop(op) {
         Some(o) => o,
         None => {
-            with_state(|s| s.borrow_mut().error = Some(format!("NativeError: invalid binop code {op}")));
+            with_state(|s| s.borrow_mut().error.set(format!("NativeError: invalid binop code {op}")));
             return TL_NONE;
         }
     };
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for binop".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for binop".to_string()));
         return TL_NONE;
     }
     // VM の `BinOp` と同じ `apply_binop_dyn`（`__add__` / `__eq__` などを呼ぶ・`in` の `__eq__`・1-14）。
@@ -309,7 +309,7 @@ pub(super) extern "C" fn ar_binop(op: i32, a: i64, b: i64) -> i64 {
     match interp.apply_binop_dyn(&ast_op, lhs, rhs) {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }
@@ -327,12 +327,12 @@ pub(super) extern "C" fn ar_unop(op: i32, a: i64) -> i64 {
         UOP_NOT => UnaryOp::Not,
         UOP_BIT_NOT => UnaryOp::BitNot,
         _ => {
-            with_state(|s| s.borrow_mut().error = Some(format!("NativeError: invalid unop code {op}")));
+            with_state(|s| s.borrow_mut().error.set(format!("NativeError: invalid unop code {op}")));
             return TL_NONE;
         }
     };
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for unop".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for unop".to_string()));
         return TL_NONE;
     }
     // VM の単項演算と同じ `apply_unary_dyn`（`__neg__` などを呼ぶ・1-14）。⚠ 以前は `apply_unary` で見ていなかった。
@@ -340,7 +340,7 @@ pub(super) extern "C" fn ar_unop(op: i32, a: i64) -> i64 {
     match interp.apply_unary_dyn(&ast_op, operand) {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }
@@ -420,11 +420,11 @@ pub(super) fn cond_binop_slow(op: i32, a: i64, b: i64) -> i32 {
         (st.clone_value(a), st.clone_value(b), st.interp_ptr)
     });
     let Some(ast_op) = i32_to_binop(op) else {
-        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: invalid binop code {op}")));
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: invalid binop code {op}")));
         return 0;
     };
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for binop".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for binop".to_string()));
         return 0;
     }
     let interp = unsafe { &mut *interp_ptr };
@@ -438,7 +438,7 @@ pub(super) fn cond_binop_slow(op: i32, a: i64, b: i64) -> i32 {
             with_state(|s| {
                 let mut st = s.borrow_mut();
                 if st.error.is_none() {
-                    st.error = Some(e);
+                    st.error.set(e);
                 }
             });
             0
@@ -549,17 +549,17 @@ pub(super) extern "C" fn ar_len(h: i64) -> i64 {
         (st.clone_value(h), st.interp_ptr)
     });
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for len".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for len".to_string()));
         return 0;
     }
     match unsafe { &mut *interp_ptr }.len_of(v) {
         Ok(Value::Int(n)) => n,
         Ok(other) => {
-            with_state(|s| s.borrow_mut().error = Some(format!("TypeError: len() returned a non-int value: {other:?}")));
+            with_state(|s| s.borrow_mut().error.set(format!("TypeError: len() returned a non-int value: {other:?}")));
             0
         }
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             0
         }
     }
@@ -710,7 +710,7 @@ fn str_concat_slow(first: i64, parts: &[ArTextPart]) -> i64 {
             with_state(|s| {
                 let mut st = s.borrow_mut();
                 if st.error.is_none() {
-                    st.error = Some(e);
+                    st.error.set(e);
                 }
             });
             TL_NONE

@@ -338,7 +338,7 @@ impl<'a> GenCtx<'a> {
                 let result_ty = self.block_result_ty(return_type.as_deref(), &[stmts], true);
                 self.alloca_block_result(&result_al, result_ty);
                 let exit_lbl = self.fresh_blk();
-                self.block_stack.push(BlockCtx { result_al: result_al.clone(), result_ty, exit_label: exit_lbl.clone(), list_al: None, iter_depth: self.iter_scopes.len() });
+                self.block_stack.push(BlockCtx { try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty, exit_label: exit_lbl.clone(), list_al: None, iter_depth: self.iter_scopes.len() });
                 self.gen_stmts(stmts);
                 self.block_stack.pop();
                 self.br(&exit_lbl);
@@ -356,7 +356,7 @@ impl<'a> GenCtx<'a> {
                 let result_ty = self.block_result_ty(return_type.as_deref(), &bodies, else_body.is_some());
                 self.alloca_block_result(&result_al, result_ty);
                 let merge = self.fresh_blk();
-                self.block_stack.push(BlockCtx { result_al: result_al.clone(), result_ty, exit_label: merge.clone(), list_al: None, iter_depth: self.iter_scopes.len() });
+                self.block_stack.push(BlockCtx { try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty, exit_label: merge.clone(), list_al: None, iter_depth: self.iter_scopes.len() });
                 for (cond, body) in branches {
                     let then_blk = self.fresh_blk();
                     let next_blk = self.fresh_blk();
@@ -401,7 +401,7 @@ impl<'a> GenCtx<'a> {
                 let loop_blk = self.fresh_blk();
                 // 文の `for` と同じ道（range のカウンタ・数の並び・ハンドルの並び）で回す（2-10）
                 let ctx = BlockCtx {
-                    result_al: result_al.clone(), result_ty: Ty::Handle, exit_label: exit_blk.clone(), list_al: list_al.clone(),
+                    try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty: Ty::Handle, exit_label: exit_blk.clone(), list_al: list_al.clone(),
                     iter_depth: 0,
                 };
                 self.gen_for_loop(targets, iter, body, &loop_blk, &exit_blk, Some(ctx));
@@ -441,7 +441,7 @@ impl<'a> GenCtx<'a> {
                 self.br_cond(&cc, &body_blk, &exit_blk);
                 self.start_block(&body_blk);
                 self.block_stack.push(BlockCtx {
-                    result_al: result_al.clone(), result_ty: Ty::Handle, exit_label: exit_blk.clone(), list_al: list_al.clone(),
+                    try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty: Ty::Handle, exit_label: exit_blk.clone(), list_al: list_al.clone(),
                     iter_depth: self.iter_scopes.len(),
                 });
                 self.loop_cb_from = Some(cb_from);
@@ -466,7 +466,7 @@ impl<'a> GenCtx<'a> {
                 self.alloca_block_result(&result_al, result_ty);
                 let merge = self.fresh_blk();
                 let subj = self.begin_match(subject);
-                self.block_stack.push(BlockCtx { result_al: result_al.clone(), result_ty, exit_label: merge.clone(), list_al: None, iter_depth: self.iter_scopes.len() });
+                self.block_stack.push(BlockCtx { try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty, exit_label: merge.clone(), list_al: None, iter_depth: self.iter_scopes.len() });
                 for (i, arm) in arms.iter().enumerate() {
                     let is_last = i == arms.len() - 1;
                     let body_blk = self.fresh_blk();

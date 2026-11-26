@@ -103,7 +103,7 @@ fn try_typed_fast_call(fn_val: &Value, args_ptr: *const i64, n_args: i32) -> Opt
             Ok(Marshalled::Ready) => true,
             Ok(Marshalled::TypeMismatch) => false,
             Err(e) => {
-                with_state(|s| s.borrow_mut().error = Some(e));
+                with_state(|s| s.borrow_mut().error.set(e));
                 return Some(TL_NONE);
             }
         }
@@ -123,7 +123,7 @@ fn try_typed_fast_call(fn_val: &Value, args_ptr: *const i64, n_args: i32) -> Opt
         // 小整数はキャッシュ済みハンドル（`push_handle` が STATE を触らない）・`None` は TL_NONE
         Ok(v) => Some(push_handle(v)),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             Some(TL_NONE)
         }
     }
@@ -188,14 +188,14 @@ pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32
                                 fp
                             }
                             Err(e) => {
-                                with_state(|s| s.borrow_mut().error = Some(fn_ref.missing_symbol_error(&e)));
+                                with_state(|s| s.borrow_mut().error.set(fn_ref.missing_symbol_error(&e)));
                                 abort_native_call(is_outermost);
                                 return TL_NONE;
                             }
                         }
                     }
                     None => {
-                        with_state(|s| s.borrow_mut().error = Some(format!(
+                        with_state(|s| s.borrow_mut().error.set(format!(
                             "RuntimeError: native library not loaded: {}",
                             fn_ref.lib_path.display()
                         )));
@@ -218,7 +218,7 @@ pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32
                     match unsafe { &mut *interp_ptr }.copy_value(clone_value_at(*h)) {
                         Ok(v) => *h = push_handle(v),
                         Err(e) => {
-                            with_state(|s| s.borrow_mut().error = Some(e));
+                            with_state(|s| s.borrow_mut().error.set(e));
                             abort_native_call(is_outermost);
                             return TL_NONE;
                         }
@@ -253,7 +253,7 @@ pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32
         .map(|i| clone_value_at(unsafe { *args_ptr.add(i) }))
         .collect();
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some(
+        with_state(|s| s.borrow_mut().error.set(
             "NativeError: interpreter not set for call_fn".to_string()
         ));
         return TL_NONE;
@@ -262,7 +262,7 @@ pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32
     match interp.call_value_with_args(fn_val, args) {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }
@@ -312,7 +312,7 @@ pub(super) extern "C" fn ar_typed_error(err: *const ErrSlot) {
     with_state(|s| {
         let mut st = s.borrow_mut();
         if st.error.is_none() {
-            st.error = Some(msg);
+            st.error.set(msg);
         }
     });
 }
@@ -533,7 +533,7 @@ fn call_method_common(
             match (mut_mask, &callee_params) {
                 (Some(mask), Some(pm)) => {
                     if interp_ptr.is_null() {
-                        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set for call_method '{name}'")));
+                        with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set for call_method '{name}'")));
                         return TL_NONE;
                     }
                     let interp = unsafe { &mut *interp_ptr };
@@ -572,7 +572,7 @@ fn call_method_common(
                             match copied {
                                 Ok(nh) => all_args.push(nh),
                                 Err(e) => {
-                                    with_state(|s| s.borrow_mut().error = Some(e));
+                                    with_state(|s| s.borrow_mut().error.set(e));
                                     return TL_NONE;
                                 }
                             }
@@ -590,7 +590,7 @@ fn call_method_common(
             }
             // メソッドはクラスを定義したモジュールの大域で、受け手のクラスの文脈で走る（1-7・1-9）
             if interp_ptr.is_null() {
-                with_state(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set for call_method '{name}'")));
+                with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set for call_method '{name}'")));
                 return TL_NONE;
             }
             let Some((_, globals)) = native else { unreachable!("`ptr` comes from `native`") };
@@ -610,7 +610,7 @@ fn call_method_common(
 
     // Interpreter fallback.
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set for call_method '{name}'")));
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set for call_method '{name}'")));
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
@@ -644,7 +644,7 @@ fn call_method_common(
     match r {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }
@@ -704,7 +704,7 @@ pub(super) extern "C" fn ar_call_builtin(name_ptr: *const u8, name_len: i32, arg
     });
     if has_err { return TL_NONE; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set (calling '{name}')")));
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set (calling '{name}')")));
         return TL_NONE;
     }
     let args: Vec<Value> = (0..n_args.max(0) as usize)
@@ -714,7 +714,7 @@ pub(super) extern "C" fn ar_call_builtin(name_ptr: *const u8, name_len: i32, arg
     match interp.call_builtin_by_name_evaled(name, args) {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }

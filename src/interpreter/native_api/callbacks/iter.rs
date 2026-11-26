@@ -41,7 +41,7 @@ fn snapshot_items(obj: &Value) -> Option<Vec<Value>> {
 fn protocol_iter(obj: Value, what: &str) -> Option<std::rc::Rc<RefCell<crate::interpreter::GeneratorState>>> {
     let interp_ptr = with_state(|s| s.borrow().interp_ptr);
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set for {what}")));
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set for {what}")));
         return None;
     }
     let interp = unsafe { &mut *interp_ptr };
@@ -49,13 +49,13 @@ fn protocol_iter(obj: Value, what: &str) -> Option<std::rc::Rc<RefCell<crate::in
         Ok(Value::Generator(g)) => Some(g),
         Ok(other) => {
             let got = interp.type_name(&other);
-            with_state(|s| s.borrow_mut().error = Some(format!(
+            with_state(|s| s.borrow_mut().error.set(format!(
                 "TypeError: iterator protocol returned '{got}', not a generator"
             )));
             None
         }
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             None
         }
     }
@@ -236,7 +236,7 @@ pub(super) extern "C" fn ar_unpack(h: i64, spec: *const u8, n: i32, names: *cons
     match unpack_into(&value, spec, names, names_len, out, interp_ptr) {
         Ok(()) => 1,
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             0
         }
     }
@@ -386,7 +386,7 @@ pub(super) extern "C" fn ar_iter_drop(iter_h: i64) {
         if iter_h <= -2 && idx < st.iter_table.len() {
             st.iter_table.truncate(idx);
         } else if st.error.is_none() {
-            st.error = Some(format!("NativeError: invalid iter handle {iter_h} (iter_drop)"));
+            st.error.set(format!("NativeError: invalid iter handle {iter_h} (iter_drop)"));
         }
     })
 }
@@ -418,7 +418,7 @@ fn iter_next_impl(iter_h: i64, rewind: Option<usize>) -> i64 {
         if st.error.is_some() { return (Step::Done(TL_STOP_ITER), st.interp_ptr); }
         let ip = st.interp_ptr;
         if iter_h > -2 {
-            st.error = Some(format!("NativeError: invalid iter handle {iter_h}"));
+            st.error.set(format!("NativeError: invalid iter handle {iter_h}"));
             return (Step::Done(TL_STOP_ITER), ip);
         }
         let idx = (-(iter_h + 2)) as usize;
@@ -433,7 +433,7 @@ fn iter_next_impl(iter_h: i64, rewind: Option<usize>) -> i64 {
             Some(NativeIter::Gen(g)) => Next::Gen(g.clone()),
             // 並び（`ar_iter_begin`）は生成コードが番地から読む。ここで進めると生成コードの添字とずれるので止める
             Some(NativeIter::Run(_)) => {
-                st.error = Some(format!("NativeError: iter handle {iter_h} is a handle run (iter_begin); read it directly"));
+                st.error.set(format!("NativeError: iter handle {iter_h} is a handle run (iter_begin); read it directly"));
                 return (Step::Done(TL_STOP_ITER), ip);
             }
             None => Next::Bad,
@@ -444,7 +444,7 @@ fn iter_next_impl(iter_h: i64, rewind: Option<usize>) -> i64 {
             Next::Gen(g) => Step::Gen(g),
             // ⚠ 表に無いハンドル（最外の呼び出しを抜けて捨てた後など）を黙って「終わり」にしない
             Next::Bad => {
-                st.error = Some(format!("NativeError: invalid iter handle {iter_h}"));
+                st.error.set(format!("NativeError: invalid iter handle {iter_h}"));
                 Step::Done(TL_STOP_ITER)
             }
         };
@@ -455,7 +455,7 @@ fn iter_next_impl(iter_h: i64, rewind: Option<usize>) -> i64 {
         // ⚠ `gen_next` は本体（ジェネレータ・`__next__`）を走らせうるので、`STATE` の借用を落としてから呼ぶ。
         Step::Gen(g) => {
             if interp_ptr.is_null() {
-                with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for iter_next".to_string()));
+                with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for iter_next".to_string()));
                 return TL_STOP_ITER;
             }
             let interp = unsafe { &mut *interp_ptr };
@@ -463,7 +463,7 @@ fn iter_next_impl(iter_h: i64, rewind: Option<usize>) -> i64 {
                 Ok(Some(v)) => push_handle(v),
                 Ok(None) => TL_STOP_ITER,
                 Err(e) => {
-                    with_state(|s| s.borrow_mut().error = Some(e));
+                    with_state(|s| s.borrow_mut().error.set(e));
                     TL_STOP_ITER
                 }
             }
