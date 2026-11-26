@@ -588,7 +588,8 @@ fn pop_frame_ok<'a>(
     let v = interp.vm_frame_return(f.prev_class, f.prev_globals, &f.fn_val, buf, callee_base, v);
     // 受け手は大域を戻してから放す（一般の道の `run_direct` の引数と同じ）
     drop(f.self_val);
-    buf.truncate(f.result_at);
+    // 局所変数の多くは数なので、捨てる関数を呼ばずに縮める（speed_plan.md 3-8）
+    truncate_values(buf, f.result_at);
     v
 }
 

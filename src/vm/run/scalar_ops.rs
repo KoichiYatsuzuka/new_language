@@ -2,6 +2,50 @@
 
 use super::*;
 
+/// 値を捨てる（speed_plan.md 3-8）。数・真偽値・`None` は何も持たないので、`Value` を捨てる関数（`drop_in_place::<Value>`。
+/// 種類が多く大きいので腕に展開されず、数を捨てるだけでも呼び出しになる）を呼ばずに忘れる。ほかの種類は今までどおり捨てる。
+/// ⚠ 忘れてよいのは何も持たない種類だけ（`Rc` を持つ種類を忘れると漏れる）。種類を足すときは、この並びに入れるか確かめる。
+/// 文字列は `Rc<str>` だけを捨てる（数を 1 つ減らし、0 になったときだけ放す関数を呼ぶ・小さいのでその場に展開される）。
+#[inline(always)]
+pub(crate) fn drop_value(v: Value) {
+    match v {
+        Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None => std::mem::forget(v),
+        Value::Str(s) => drop(s),
+        other => drop(other),
+    }
+}
+
+/// 欄（局所変数・スタックの位置）を `v` で書き換え、古い値を [`drop_value`] で捨てる（`*slot = v` と同じ結果）。
+#[inline(always)]
+pub(crate) fn set_slot(slot: &mut Value, v: Value) {
+    drop_value(std::mem::replace(slot, v));
+}
+
+/// スタックの頂上を捨てる（`buf.pop();` と同じ結果）。
+#[inline(always)]
+pub(crate) fn pop_drop(buf: &mut Vec<Value>) {
+    if let Some(v) = buf.pop() {
+        drop_value(v);
+    }
+}
+
+/// スタックを `len` まで縮める（`buf.truncate(len)` と同じ結果）。
+/// ⚠ 捨てる順も `truncate` と同じ（下から）。Python の物を放すと CPython の `__del__` が走りうるので、順を変えない。
+#[inline(always)]
+pub(crate) fn truncate_values(buf: &mut Vec<Value>, len: usize) {
+    if buf.len() > len {
+        buf.drain(len..).for_each(drop_value);
+    }
+}
+
+/// 上の 2 つを `v` 1 つに置き換える（二項演算の結果）。
+#[inline(always)]
+pub(super) fn replace_top2(buf: &mut Vec<Value>, v: Value) {
+    pop_drop(buf);
+    let top = buf.len() - 1;
+    set_slot(&mut buf[top], v);
+}
+
 /// int 型特化二項演算（plan A）。`apply_bin_fast` の (Int,Int) アームと同一意味論。
 /// Add/Sub/Mul と比較のみ対応（Div/Mod/Pow/bit・ゼロ除算しうる op は `None`＝汎用へ委譲）。
 #[inline]

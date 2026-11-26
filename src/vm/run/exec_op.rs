@@ -623,7 +623,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
         }
         Op::StoreLocal(s) => {
             let v = buf.pop().unwrap();
-            buf[base + *s as usize] = v;
+            set_slot(&mut buf[base + *s as usize], v);
         }
         // 束縛の複製は `Interpreter::bind_copy` が唯一の実装（ツリーウォーク・ネイティブと共有・1-6）。
         Op::StoreLocalDeepCopy(s) => {
@@ -657,7 +657,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
             buf[base + *s as usize] = v;
         }
         Op::Pop => {
-            buf.pop();
+            pop_drop(buf);
         }
         // 案 B（2026-09-08）: `float` 注釈の宣言でストア直前に置かれる。
         // ツリーウォークの `coerce_binding` と同一の判断（`Int` のときだけ昇格・他は素通し）。
@@ -811,10 +811,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 _ => None,
             };
             match r {
-                Some(v) => {
-                    buf.truncate(n - 2);
-                    buf.push(v);
-                }
+                Some(v) => replace_top2(buf, v),
                 None => {
                     let b = buf.pop().unwrap();
                     let a = buf.pop().unwrap();
@@ -830,10 +827,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 _ => None,
             };
             match r {
-                Some(v) => {
-                    buf.truncate(n - 2);
-                    buf.push(v);
-                }
+                Some(v) => replace_top2(buf, v),
                 None => {
                     let b = buf.pop().unwrap();
                     let a = buf.pop().unwrap();
@@ -1000,7 +994,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                     if matches!(val, Value::PyObject(_)) {
                         for_target_check(interp, chunk, ip, &val)?;
                     }
-                    buf[base + *target_slot as usize] = val
+                    set_slot(&mut buf[base + *target_slot as usize], val)
                 }
                 Some(None) => return Ok(Flow::Jump(*exit_ip as usize)),
                 None => {
@@ -1024,7 +1018,9 @@ pub(super) fn exec_op<const FRAMES: bool>(
         Op::Jump(t) => return Ok(Flow::Jump(*t as usize)),
         Op::JumpIfFalse(t) => {
             let c = buf.pop().unwrap();
-            if !truthy_fast(interp, &c)? {
+            let truthy = truthy_fast(interp, &c)?;
+            drop_value(c);
+            if !truthy {
                 return Ok(Flow::Jump(*t as usize));
             }
         }
@@ -1033,14 +1029,14 @@ pub(super) fn exec_op<const FRAMES: bool>(
             if !truthy {
                 return Ok(Flow::Jump(*t as usize));
             }
-            buf.pop();
+            pop_drop(buf);
         }
         Op::JumpIfTrueOrPop(t) => {
             let truthy = truthy_fast(interp, buf.last().unwrap())?;
             if truthy {
                 return Ok(Flow::Jump(*t as usize));
             }
-            buf.pop();
+            pop_drop(buf);
         }
         Op::Call(argc, mut_mask, name_idx, span_idx, node_id) => {
             let n = *argc as usize;
