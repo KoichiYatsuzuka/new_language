@@ -141,8 +141,17 @@ impl Compiler {
     /// 隠すためのもので、型注釈の無いグローバルが bail する原因だった。
     pub(super) fn compile_attr_assign(&mut self, target: &Expr, value: &Expr) -> Option<()> {
         match target {
-            // `obj.attr = value`。obj を push → value を push → SetAttr。
+            // `obj.attr = value`。obj を push → value を push → SetAttr（受け手が先・⚠ CPython は値が先で、評価の順は
+            // known_bugs.md #70 で要判断。`gate/ffi/direct_field_cache.ar` などが今の順を固定している）。
             Expr::Attr { object, attr, .. } => {
+                // 受け手が局所変数で、値の評価が局所変数を束縛し直せない形（文を持つ式を含まない）なら、受け手を積まずに値の後で
+                // frame から参照で読む（`SetAttrLocal`・speed_plan.md 3-2）。そのとき受け手は値の評価の前後で同じなので、順は見えない
+                if let (Some(slot), false) = (self.as_local(object), Self::may_rebind_locals(value)) {
+                    self.compile_expr(value)?;
+                    let ni = self.add_name(attr);
+                    self.emit(Op::SetAttrLocal(slot, ni));
+                    return Some(());
+                }
                 self.compile_expr(object)?;
                 // #34: 右辺の評価中は obj が 1 つ積まれている。伝えないと
                 // `obj.x = 1 + block ->int: … break …` が bail する（実測で見つけた漏れ）。
@@ -178,6 +187,39 @@ impl Compiler {
             }
         }
         Some(())
+    }
+
+    /// 式の評価で、この関数の局所変数（frame の欄）が束縛し直されうるか（保守的・speed_plan.md 3-2）。束縛し直しは文
+    /// （`StoreLocal`）でしか起きないので、文を持つ式（`block` / `if` / `for` / `while` / `match` の式）を含めば真。
+    /// 関数の呼び出しは呼び出し側の欄を書き換えない（入れ子の関数が書き換える名前はセルになり、欄を持たない）。
+    /// ⚠ 分からない形は真（融合しない側）に倒す。
+    fn may_rebind_locals(e: &Expr) -> bool {
+        use crate::ast::CallArg;
+        match e {
+            Expr::Int(_)
+            | Expr::Float(_)
+            | Expr::ImaginaryLit(_)
+            | Expr::Str(_)
+            | Expr::Bool(_)
+            | Expr::None
+            | Expr::Undefined
+            | Expr::Ident { .. } => false,
+            Expr::Attr { object, .. } | Expr::TraitAccess { object, .. } => Self::may_rebind_locals(object),
+            Expr::BinOp { left, right, .. } => Self::may_rebind_locals(left) || Self::may_rebind_locals(right),
+            Expr::UnaryOp { operand, .. } => Self::may_rebind_locals(operand),
+            Expr::Subscript { object, index, .. } => Self::may_rebind_locals(object) || Self::may_rebind_locals(index),
+            Expr::Cast { object, .. } => Self::may_rebind_locals(object),
+            Expr::IsType { expr, .. } | Expr::MustBe { expr, .. } => Self::may_rebind_locals(expr),
+            Expr::Call { func, args, .. } => {
+                Self::may_rebind_locals(func)
+                    || args.iter().any(|a| match a {
+                        CallArg::Positional(e) | CallArg::Keyword { value: e, .. } => Self::may_rebind_locals(e),
+                        CallArg::Variadic(es) => es.iter().any(Self::may_rebind_locals),
+                        _ => true,
+                    })
+            }
+            _ => true,
+        }
     }
 
     /// `obj.attr <op>= value` / `obj[k] <op>= value`。

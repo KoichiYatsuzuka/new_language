@@ -104,6 +104,7 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::Un(o) => format!("UN {o:?}"),
         Op::GetAttr(n, _) => format!("GET_ATTR {:?}", chunk.names.get(*n as usize)),
         Op::SetAttr(n, c) => format!("SET_ATTR {:?} cache={c}", chunk.names.get(*n as usize)),
+        Op::SetAttrLocal(s, n) => format!("SET_ATTR_L {s} {:?} cache={n}", chunk.names.get(*n as usize)),
         Op::Swap => "SWAP".to_string(),
         Op::IsType(n) => format!("IS_TYPE {:?}", chunk.names.get(*n as usize)),
         Op::CallBuiltin(n, argc, _) => {

@@ -266,6 +266,60 @@ fn call_method_kw_frames(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<
     }
 }
 
+/// `Op::SetAttr` の本体（speed_plan.md 3-2）。値が数・文字列（`is_plain_scalar`）で IC が当たれば、一般の道（`attr_assign_ic` →
+/// `attr_assign_inner` の命中の道）と同じ確かめ（フィールドの可変性・不変のインスタンスの未初期化の欄・宣言の型）で
+/// `store_field_checked` に渡す。一般の道との違いは、格納のための写し（`copy_for_store`）を呼ばないことだけで、数・文字列は
+/// 写しても同じ値なので結果は同じ（診断の数え方も同じにする）。外れたら一般の道。
+/// ⚠ `exec_op` は `#[inline(always)]` なのでここに置く（腕に展開しない・vm-pitfalls §2）。
+#[inline(never)]
+fn set_attr_op(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, name_idx: u32, cache_idx: u32) -> Result<(), String> {
+    let value = buf.pop().unwrap();
+    let obj = buf.pop().unwrap();
+    let cache = &chunk.attr_caches[cache_idx as usize];
+    let name = &chunk.names[name_idx as usize];
+    let value = match set_attr_fast(&obj, name, cache, value) {
+        Ok(r) => return r,
+        Err(value) => value,
+    };
+    interp.attr_assign_ic(obj, name, value, Some(cache))
+}
+
+/// `Op::SetAttrLocal` の本体（`set_attr_op` と同じ・受け手は frame から参照で読み、一般の道へ回すときだけ写す）。
+#[inline(never)]
+fn set_attr_local_op(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    slot: u16,
+    name_idx: u32,
+) -> Result<(), String> {
+    let value = buf.pop().unwrap();
+    let cache = &chunk.attr_caches[name_idx as usize];
+    let name = &chunk.names[name_idx as usize];
+    let value = match set_attr_fast(&buf[base + slot as usize], name, cache, value) {
+        Ok(r) => return r,
+        Err(value) => value,
+    };
+    let obj = buf[base + slot as usize].clone();
+    interp.attr_assign_ic(obj, name, value, Some(cache))
+}
+
+/// 書きの IC の速い道（`set_attr_op` / `set_attr_local_op` が共有する）: 値が数・文字列で IC が当たれば格納の結果（`Ok`）、
+/// 外れたら値を返す（`Err`・何も変えていない）。
+#[inline(always)]
+fn set_attr_fast(obj: &Value, name: &str, cache: &crate::ast::AttrCache, value: Value) -> Result<Result<(), String>, Value> {
+    if let (Value::Instance(inst_rc), true) = (obj, Interpreter::is_plain_scalar(&value)) {
+        let mut inst = inst_rc.borrow_mut();
+        if let Some((idx, _)) = inst.ic_slot(cache.0.get(), true, || name) {
+            crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &value, true);
+            let is_mutable = inst.class.field_mutability_vec.get(idx).copied().unwrap_or(true);
+            return Ok(Interpreter::store_field_checked(&mut inst, idx, name, value, is_mutable));
+        }
+    }
+    Err(value)
+}
+
 /// `Op::Subscript`。借りたまま読める形（リスト・辞書・組）は、容器とキーを写さない（speed_plan.md 2-15）。
 #[inline(never)]
 fn subscript_op(interp: &mut Interpreter, buf: &mut Vec<Value>) -> Result<(), String> {
@@ -768,13 +822,10 @@ pub(super) fn exec_op<const FRAMES: bool>(
             };
             buf.push(v);
         }
-        // 書き込みの IC（2-3）。命中経路・ミス経路とも `attr_assign_ic`（ネイティブと共有）。
-        Op::SetAttr(name_idx, cache_idx) => {
-            let value = buf.pop().unwrap();
-            let obj = buf.pop().unwrap();
-            let cache = &chunk.attr_caches[*cache_idx as usize];
-            interp.attr_assign_ic(obj, &chunk.names[*name_idx as usize], value, Some(cache))?;
-        }
+        // 書き込みの IC（2-3）。命中経路・ミス経路とも `attr_assign_ic`（ネイティブと共有）。数・文字列の値の命中は `set_attr_op` の
+        // 短い道（speed_plan.md 3-2）
+        Op::SetAttr(name_idx, cache_idx) => set_attr_op(interp, chunk, buf, *name_idx, *cache_idx)?,
+        Op::SetAttrLocal(slot, name_idx) => set_attr_local_op(interp, chunk, buf, base, *slot, *name_idx)?,
         Op::Swap => {
             let n = buf.len();
             buf.swap(n - 1, n - 2);
