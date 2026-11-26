@@ -47,7 +47,7 @@ pub(crate) const OPERATOR_METHODS: [&str; 30] = [
 /// `set` / `frozenset` の要素（どちらでもなければ `None`）。集合の演算子・比較・メソッドの引数が使う（タスク 3-1）。
 pub(crate) fn set_like_items(v: &Value) -> Option<Vec<Value>> {
     match v {
-        Value::Set(s) => Some(s.borrow().clone()),
+        Value::Set(s) => Some(s.borrow().to_vec()),
         Value::FrozenSet(s) => Some(s.to_vec()),
         _ => None,
     }
@@ -362,7 +362,8 @@ impl Interpreter {
     /// 要素を列挙できない容れ物（`str` / `dict` / 非コンテナ）は `None`。
     pub(crate) fn membership_items(&self, container: &Value) -> Option<Vec<Value>> {
         match container {
-            Value::List(rc) | Value::Set(rc) => Some(rc.borrow().clone()),
+            Value::List(rc) => Some(rc.borrow().clone()),
+            Value::Set(rc) => Some(rc.borrow().to_vec()),
             Value::FrozenSet(s) => Some(s.to_vec()),
             Value::Tuple(t) => Some(t.all_values().to_vec()),
             Value::FrozenList { state, layout } => {
@@ -498,9 +499,9 @@ impl Interpreter {
                     }
                 };
                 Ok(if matches!(l, Value::FrozenSet(_)) {
-                    Value::FrozenSet(Rc::new(result))
+                    Value::FrozenSet(Rc::new(result.into()))
                 } else {
-                    Value::Set(Rc::new(RefCell::new(result)))
+                    Value::Set(Rc::new(RefCell::new(result.into())))
                 })
             }
             // 集合の大小比較は包含関係（`a <= b` は部分集合・`a < b` は真部分集合・CPython と同じ・タスク 3-1）。
@@ -527,9 +528,9 @@ impl Interpreter {
                 Ok(Value::Bool(self.contains_eq(&items, item)?))
             }
             (BinOp::In, item, Value::Set(s)) => {
-                Ok(Value::Bool(self.contains_eq(&s.borrow(), item)?))
+                Ok(Value::Bool(self.set_contains(&s.borrow(), item)?))
             }
-            (BinOp::In, item, Value::FrozenSet(s)) => Ok(Value::Bool(self.contains_eq(s, item)?)),
+            (BinOp::In, item, Value::FrozenSet(s)) => Ok(Value::Bool(self.set_contains(s, item)?)),
             (BinOp::In, Value::Str(sub), Value::Str(s)) => {
                 Ok(Value::Bool(s.contains(&**sub)))
             }
@@ -555,9 +556,9 @@ impl Interpreter {
                 Ok(Value::Bool(!self.contains_eq(&items, item)?))
             }
             (BinOp::NotIn, item, Value::Set(s)) => {
-                Ok(Value::Bool(!self.contains_eq(&s.borrow(), item)?))
+                Ok(Value::Bool(!self.set_contains(&s.borrow(), item)?))
             }
-            (BinOp::NotIn, item, Value::FrozenSet(s)) => Ok(Value::Bool(!self.contains_eq(s, item)?)),
+            (BinOp::NotIn, item, Value::FrozenSet(s)) => Ok(Value::Bool(!self.set_contains(s, item)?)),
             (BinOp::NotIn, Value::Str(sub), Value::Str(s)) => {
                 Ok(Value::Bool(!s.contains(&**sub)))
             }

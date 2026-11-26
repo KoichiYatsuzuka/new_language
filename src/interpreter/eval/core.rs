@@ -64,11 +64,11 @@ impl Interpreter {
     ///
     /// ⚠ `Result` を返すのは `set_insert` が `values_eq` を通るため（B2-a）。
     pub(crate) fn vm_build_set(&self, vals: Vec<Value>) -> Result<Value, String> {
-        let mut out: Vec<Value> = Vec::new();
+        let mut out: crate::interpreter::SetData = Default::default();
         for v in vals {
             set_insert(&mut out, v, self)?;
         }
-        Ok(Value::Set(Rc::new(RefCell::new(out))))
+        Ok(Value::Set(Rc::new(RefCell::new(out.into()))))
     }
 
     /// VM: リテラルから Dict を構築する（`Expr::Dict` と同一）。`flat` は `[k0,v0,k1,v1,..]`。
@@ -140,11 +140,11 @@ impl Interpreter {
             }
             _ => {
                 let raw = l.borrow().clone();
-                let mut vals: Vec<Value> = Vec::new();
+                let mut vals: crate::interpreter::SetData = Default::default();
                 for v in raw {
                     set_insert(&mut vals, v, self)?;
                 }
-                Ok(Value::Set(Rc::new(RefCell::new(vals))))
+                Ok(Value::Set(Rc::new(RefCell::new(vals.into()))))
             }
         }
     }
@@ -289,11 +289,11 @@ impl Interpreter {
             Expr::Set(items) => {
                 // ⚠ 重複排除は展開したあとに行う（`{*a, *b}` で重なっても 1 つになる）。
                 let raw = self.eval_seq_entries(items)?;
-                let mut vals: Vec<Value> = Vec::new();
+                let mut vals: crate::interpreter::SetData = Default::default();
                 for v in raw {
                     set_insert(&mut vals, v, self)?;
                 }
-                Ok(Value::Set(Rc::new(RefCell::new(vals))))
+                Ok(Value::Set(Rc::new(RefCell::new(vals.into()))))
             }
             Expr::Subscript { object, index, node_id } => {
                 let obj = self.eval(object)?;

@@ -9,9 +9,9 @@ use super::{Interpreter, Value};
 /// ヘルパー: セットに要素を重複なしで追加する。
 ///
 /// ⚠ `Result` を返すのは `values_eq` が循環参照で `RecursionError` を返しうるため（B2-a）。
-fn set_insert(set: &mut Vec<Value>, item: Value, interp: &Interpreter) -> Result<(), String> {
-    if !interp.contains_eq(set, &item)? {
-        set.push(item);
+fn set_insert(set: &mut crate::interpreter::SetData, item: Value, interp: &Interpreter) -> Result<(), String> {
+    if !interp.set_contains(set, &item)? {
+        set.push_new(item);
     }
     Ok(())
 }

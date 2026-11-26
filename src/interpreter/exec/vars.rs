@@ -124,7 +124,8 @@ impl Interpreter {
     pub(crate) fn contains_python_object(value: &Value) -> bool {
         match value {
             Value::PyObject(_) => true,
-            Value::List(items) | Value::Set(items) => items.borrow().iter().any(Self::contains_python_object),
+            Value::List(items) => items.borrow().iter().any(Self::contains_python_object),
+            Value::Set(items) => items.borrow().iter().any(Self::contains_python_object),
             Value::FrozenSet(items) => items.iter().any(Self::contains_python_object),
             Value::Tuple(t) => t.all_values().iter().any(Self::contains_python_object),
             Value::Dict(d) => {

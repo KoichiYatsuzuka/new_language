@@ -49,8 +49,8 @@ fn contains_fast_agrees_with_the_entry() {
                 let slow = interp.contains_eq(&items, needle).unwrap();
                 let hays = [
                     list(items.clone()),
-                    Value::Set(Rc::new(RefCell::new(items.clone()))),
-                    Value::FrozenSet(Rc::new(items.clone())),
+                    Value::Set(Rc::new(RefCell::new(items.clone().into()))),
+                    Value::FrozenSet(Rc::new(items.clone().into())),
                     Value::Tuple(Rc::new(crate::interpreter::TupleData::new(items.clone()))),
                 ];
                 for hay in &hays {
@@ -248,4 +248,69 @@ fn enum_members_and_class_constants_agree_with_the_entry() {
     assert!(decided >= 16, "members of one enum are decided ({decided})");
     let Value::Instance(user) = &members[6] else { panic!() };
     assert_eq!(enum_eq_fast(user, user), None, "classes with __eq__ are left to the entry");
+}
+
+/// set の索引（speed_plan.md 2-19）: 索引で引いた答えが、前から比べた答えと同じ（数の種類違い・`-0.0`・NaN・大きな整数・
+/// 消した後・足した後・表の作り直しをまたいで）。
+#[test]
+fn set_index_agrees_with_scanning() {
+    use crate::interpreter::SetData;
+    let interp = Interpreter::new();
+    let mut base: Vec<Value> = Vec::new();
+    for i in 0..40 {
+        base.push(Value::Int(i * 3 - 20));
+        base.push(Value::str(format!("s{i}")));
+    }
+    base.extend([
+        Value::Float(0.5),
+        Value::Float(-0.0),
+        Value::Float(f64::NAN),
+        Value::Int(i64::MAX),
+        Value::Int((1 << 53) + 1),
+        Value::Float(1e300),
+    ]);
+    let needles: Vec<Value> = [
+        Value::Int(1),
+        Value::Int(-20),
+        Value::Float(-20.0),
+        Value::Float(1.0),
+        Value::Float(0.0),
+        Value::Int(0),
+        Value::Float(f64::NAN),
+        Value::Float(i64::MAX as f64),
+        Value::Float((1u64 << 53) as f64),
+        Value::Int(1 << 53),
+        Value::str("s7"),
+        Value::str("s99"),
+        Value::Bool(true),
+        Value::None,
+        Value::Float(0.5),
+    ]
+    .into();
+    let check = |set: &SetData, what: &str| {
+        for n in &needles {
+            let slow = interp.contains_eq(set, n).unwrap();
+            assert_eq!(interp.set_contains(set, n).unwrap(), slow, "{what}: {n:?}");
+            if let Some(fast) = set_any_equal(set, KeyRef::of(n)) {
+                assert_eq!(fast, slow, "{what} (fast): {n:?}");
+            }
+        }
+    };
+    let mut set: SetData = base.clone().into();
+    check(&set, "built");
+    // 消す（索引を捨てる）・足す（索引を保つ・表を作り直す）
+    set.retain(|v| !matches!(v, Value::Int(n) if n % 2 == 0));
+    check(&set, "after removing");
+    for i in 0..200 {
+        let v = Value::Int(1000 + i);
+        if !interp.set_contains(&set, &v).unwrap() {
+            set.push_new(v);
+        }
+    }
+    check(&set, "after adding");
+    assert!(interp.set_contains(&set, &Value::Float(1100.0)).unwrap());
+    // 数と文字列でない要素が入ると、前から比べる
+    set.push_new(Value::Bool(false));
+    check(&set, "with a bool");
+    assert!(interp.set_contains(&set, &Value::Bool(false)).unwrap());
 }

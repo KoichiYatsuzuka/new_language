@@ -181,7 +181,7 @@ fn from_python_as(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_check
                 }
                 items.push(v);
             }
-            Ok(Value::Set(Rc::new(RefCell::new(items))))
+            Ok(Value::Set(Rc::new(RefCell::new(items.into()))))
         }
         T::DictOf(kt, vt) => {
             let d = obj.downcast::<PyDict>().map_err(|_| kind_err())?;

@@ -43,7 +43,7 @@ impl Interpreter {
             Value::Bytes(b) => Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(
                 b.iter().map(|&c| Value::Int(c as i64)).collect(),
             )))),
-            Value::Set(items) => Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items.borrow().clone())))),
+            Value::Set(items) => Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items.borrow().to_vec())))),
             Value::FrozenSet(items) => Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items.to_vec())))),
             Value::Tuple(td) => Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(td.all_values().to_vec())))),
             // ★ 辞書の反復は**キー**を返す（Python と同じ既定）。

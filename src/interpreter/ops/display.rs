@@ -319,7 +319,7 @@ impl Interpreter {
                 }
             }
             Value::Set(s) => {
-                let items_clone: Vec<Value> = s.borrow().clone();
+                let items_clone: Vec<Value> = s.borrow().to_vec();
                 if items_clone.is_empty() {
                     return Ok("set()".to_string());
                 }

@@ -13,7 +13,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::interpreter::ops::item_fast::any_equal;
+
 use crate::interpreter::ops::text;
 use crate::interpreter::{DictData, Interpreter, KeyRef, Value};
 
@@ -134,11 +134,11 @@ fn dict_get_fast(d: &DictData, args: &mut [Value]) -> Option<Value> {
 
 /// `s.add(v)`（数・文字列・真偽値）。
 #[inline(never)]
-fn set_add_fast(items: &RefCell<Vec<Value>>, args: &mut [Value]) -> Option<Value> {
+fn set_add_fast(items: &RefCell<crate::interpreter::SetData>, args: &mut [Value]) -> Option<Value> {
     let [slot] = args else { return None };
-    if !any_equal(&items.borrow(), KeyRef::of(slot))? {
-        // 借りたまま比べられる値は、複製しても同じ値
-        items.borrow_mut().push(std::mem::replace(slot, Value::None));
+    if !crate::interpreter::ops::item_fast::set_any_equal(&items.borrow(), KeyRef::of(slot))? {
+        // 借りたまま比べられる値は、複製しても同じ値（索引を保って足す・2-19）
+        items.borrow_mut().push_new(std::mem::replace(slot, Value::None));
     }
     Some(Value::None)
 }

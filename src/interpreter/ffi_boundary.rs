@@ -368,7 +368,8 @@ fn oversized_int(value: &Value, declared: &InferredType, oversized: &dyn Fn(&Val
         InferredType::Int => oversized(value),
         InferredType::Union(types) => types.iter().find_map(|t| oversized_int(value, t, oversized)),
         InferredType::ListOf(elem) | InferredType::ListLikeOf(elem) | InferredType::SetOf(elem) => match value {
-            Value::List(items) | Value::Set(items) => items.borrow().iter().find_map(|v| oversized_int(v, elem, oversized)),
+            Value::List(items) => items.borrow().iter().find_map(|v| oversized_int(v, elem, oversized)),
+            Value::Set(items) => items.borrow().iter().find_map(|v| oversized_int(v, elem, oversized)),
             _ => None,
         },
         InferredType::DictOf(kt, vt) => match value {
@@ -505,7 +506,7 @@ fn coerce_numbers(value: &Value, declared: &InferredType, repr: NumberRepr) -> R
                 changed |= c.is_some();
                 out.push(c.unwrap_or_else(|| v.clone()));
             }
-            Ok(changed.then(|| Value::Set(std::rc::Rc::new(std::cell::RefCell::new(out)))))
+            Ok(changed.then(|| Value::Set(std::rc::Rc::new(std::cell::RefCell::new(out.into())))))
         }
         // JS にタプルは無い（配列で返る）ので、宣言がタプルなら同じ長さの配列をタプルにする（5-2）
         (InferredType::Tuple(types), Value::List(items))

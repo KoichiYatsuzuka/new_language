@@ -149,7 +149,14 @@ impl Interpreter {
             Value::Instance(_) => self.apply_freeze_to_value(val, true),
             // 中身を写すのは、インスタンスがあるときだけ（`__freeze__` が同じ容器に触りうるので、借りたまま回さない。
             // 数や文字列だけの容器は何も起きない）
-            Value::List(rc) | Value::Set(rc) => {
+            Value::List(rc) => {
+                if !rc.borrow().iter().any(is_instance) {
+                    return Ok(());
+                }
+                let items = rc.borrow().clone();
+                items.iter().try_for_each(|item| self.apply_freeze_to_value(item, true))
+            }
+            Value::Set(rc) => {
                 if !rc.borrow().iter().any(is_instance) {
                     return Ok(());
                 }

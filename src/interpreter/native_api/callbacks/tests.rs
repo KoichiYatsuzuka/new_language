@@ -171,7 +171,7 @@ fn iter_begin_pushes_every_element_and_returns_the_handle_run() {
     assert!(it <= -2 && out[1] == 0, "{it} {out:?}");
     ar_iter_drop(it);
     // 写さない型（集合）は 1 つずつ（反復プロトコルはインタープリタを呼ぶ）
-    let set = Value::Set(std::rc::Rc::new(RefCell::new(vec![Value::Int(1), Value::Int(2), Value::Int(3)])));
+    let set = Value::Set(std::rc::Rc::new(RefCell::new(vec![Value::Int(1), Value::Int(2), Value::Int(3)].into())));
     let mut interp = crate::interpreter::Interpreter::new();
     let outermost = super::enter_native_call(&mut interp as *mut _);
     let sh = push_handle(set);
@@ -1464,7 +1464,7 @@ fn raw_keys_agree_with_boxed_keys() {
         Value::Dict(Rc::new(RefCell::new(d))),
         Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vec![Value::Int(3), Value::str("x")]))),
         Value::str("aé"),
-        Value::Set(Rc::new(RefCell::new(vec![Value::Int(7), Value::str("a")]))),
+        Value::Set(Rc::new(RefCell::new(vec![Value::Int(7), Value::str("a")].into()))),
         Value::Int(5),
         Value::None,
     ];

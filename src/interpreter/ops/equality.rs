@@ -426,6 +426,16 @@ impl Interpreter {
     ///
     /// ⚠ クロージャの中では `?` が使えないので、`.any(|v| values_eq(..))` の代わりに使う
     /// （`values_eq` が `Result` を返す理由は同関数の doc・B2-a）。
+    /// set に `needle` が含まれるか（[`Self::contains_eq`] と同じ規則）。数と文字列だけの大きな set は索引で引く（speed_plan.md 2-19）。
+    pub(crate) fn set_contains(&self, set: &crate::interpreter::SetData, needle: &Value) -> Result<bool, String> {
+        if let Some(h) = set.may_index().then(|| crate::interpreter::value::set_hash(needle)).flatten() {
+            if let Some(r) = set.find_indexed(h, |v| self.values_eq_expr(v, needle)) {
+                return r.map(|p| p.is_some());
+            }
+        }
+        self.contains_eq(set, needle)
+    }
+
     pub(crate) fn contains_eq(&self, hay: &[Value], needle: &Value) -> Result<bool, String> {
         for v in hay {
             if self.values_eq_expr(v, needle)? {

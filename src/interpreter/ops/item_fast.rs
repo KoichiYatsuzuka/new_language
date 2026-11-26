@@ -266,7 +266,12 @@ pub(crate) fn contains_fast(hay: &Value, needle: KeyRef<'_>) -> Option<bool> {
     match hay {
         Value::Dict(d) => d.try_borrow().ok()?.find_simple(needle).map(|i| i.is_some()),
         Value::List(items) => any_equal(&items.try_borrow().ok()?, needle),
-        Value::Set(items) => any_equal(&items.try_borrow().ok()?, needle),
+        // 小さい set は前から比べる（索引の道を通らない・2-19）
+        Value::Set(items) => {
+            let items = items.try_borrow().ok()?;
+            if items.may_index() { set_any_equal(&items, needle) } else { any_equal(&items, needle) }
+        }
+        Value::FrozenSet(items) if items.may_index() => set_any_equal(items, needle),
         Value::FrozenSet(items) => any_equal(items, needle),
         Value::Tuple(t) => any_equal(t.all_values(), needle),
         Value::Str(s) => match needle {
@@ -279,6 +284,18 @@ pub(crate) fn contains_fast(hay: &Value, needle: KeyRef<'_>) -> Option<bool> {
 
 /// `items` に、式として `needle` と等しい要素があるか（`Interpreter::contains_eq` と同じ答え）。比べ方が決まらない要素
 /// （インスタンス・CPython の物・容器など）に当たったら `None`。
+/// set に `needle` と等しい要素があるか（[`any_equal`] と同じ答え）。数と文字列だけの大きな set は索引で引く（speed_plan.md 2-19）。
+#[inline(never)]
+pub(crate) fn set_any_equal(set: &crate::interpreter::SetData, needle: KeyRef<'_>) -> Option<bool> {
+    if let Some(h) = set.may_index().then(|| crate::interpreter::value::set_key_hash(needle)).flatten() {
+        // 索引のある set の要素は数と文字列だけなので、比べた答えは必ずある
+        if let Some(r) = set.find_indexed(h, |v| any_equal(std::slice::from_ref(v), needle).ok_or(())) {
+            return r.ok().map(|p| p.is_some());
+        }
+    }
+    any_equal(set, needle)
+}
+
 pub(crate) fn any_equal(items: &[Value], needle: KeyRef<'_>) -> Option<bool> {
     match needle {
         KeyRef::Int(n) => scan(items, |v| match v {
