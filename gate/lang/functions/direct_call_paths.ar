@@ -1,5 +1,5 @@
 # direct_call_paths.ar — VM の関数呼び出しの近道（speed_plan.md 3-1）が一般の道と同じ結果になること
-# 関数の値を位置引数だけで呼ぶと、引数の並びを作らずに呼ばれる側の枠へ直接移す。近道は関数をコンパイルした後（2 回目から）に
+# 関数の値と、IC の当たる単一のメソッドを位置引数だけで呼ぶと、引数の並びを作らずに呼ばれる側の枠へ直接移す。近道は関数をコンパイルした後（2 回目から）に
 # 通るので、どれもループで何度か呼ぶ。`__cast__` が起きうる引数・可変長・名前つき引数・既定値は一般の道。
 from ...lib.check import check_eq
 
@@ -14,6 +14,16 @@ class Box:
 
     fn get(let self) -> int:
         return self.n
+
+class Acc:
+    mut items: list[int]
+
+    fn add(mut self, let b: Box) -> Box:
+        self.items.append(b.n)
+        return b
+
+    fn me(let self) -> Acc:
+        return self
 
 fn double(let x: int) -> int:
     return x * 2
@@ -79,7 +89,38 @@ fn through_value() -> list[int]:
         out.append(f(i))
     return out
 
+# メソッド（IC が当たった 2 回目からが近道）: `let` 仮引数へ `mut` の値は写す
+fn method_copies() -> list[int]:
+    mut acc = Acc([])
+    mut b = Box(1)
+    mut out: list[int] = []
+    for i in range(3):
+        let k = acc.add(b)
+        b.n += 10
+        out.append(k.n)
+    return out + acc.items
+
+# `let self` に `mut` の受け手は写す（`self` を返すので読むだけではない）
+fn let_self_copies() -> list[int]:
+    mut acc = Acc([1])
+    mut out: list[int] = []
+    for i in range(3):
+        let m = acc.me()
+        acc.items.append(i)
+        out.append(len(m.items))
+    return out
+
+# 式の受け手（積み場から取り出す）
+fn temp_receiver() -> list[int]:
+    mut out: list[int] = []
+    for i in range(3):
+        out.append(Box(i * 2).get())
+    return out
+
 check_eq(casts(), [42, 42, 42], "__cast__ on every call")
+check_eq(method_copies(), [1, 11, 21, 1, 11, 21], "a mut value is copied for a let parameter of a method")
+check_eq(let_self_copies(), [1, 2, 3], "a mut receiver is copied for let self")
+check_eq(temp_receiver(), [0, 2, 4], "a temporary receiver")
 check_eq(copies(), [1, 11, 21], "a mut value is copied for a let parameter")
 check_eq(temporaries(), [0, 1, 2], "a temporary is passed")
 check_eq(readonly_and_mut(), [1, 2, 3], "read-only callee and mut parameter")

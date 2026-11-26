@@ -565,12 +565,12 @@ impl Interpreter {
         }
     }
 
-    /// VM の `Op::Call` の近道（speed_plan.md 3-1）: 関数の値を位置引数だけで呼び、どの引数も写さずに束縛できるときは、引数の並び
-    /// （`evaled`）を作らずに、呼ぶ側の積み場 `args` から呼ばれる側の枠へ直接移して呼ぶ。条件と束縛の規則は一般の道
-    /// （`call_value_evaled` → `exec_fn_evaled_recv` → `try_fast_bind` → `run_vm_method`）の部分集合で、外れたら**何もせずに** `None`
-    /// を返す（呼ぶ側が一般の道へ回す。`args` も `class_call_ctx` もそのまま）。
+    /// VM の `Op::Call` の近道（speed_plan.md 3-1）: 関数の値を位置引数だけで呼ぶときは、引数の並び（`evaled`）を作らずに、呼ぶ側の
+    /// 積み場 `args` から呼ばれる側の枠へ直接移して呼ぶ。条件と束縛の規則は一般の道（`call_value_evaled` → `exec_fn_evaled_recv` →
+    /// `try_fast_bind` → `run_vm_method`）の部分集合で、外れたら**何もせずに** `None` を返す（呼ぶ側が一般の道へ回す。`args` も
+    /// `class_call_ctx` もそのまま）。
     /// ⚠ 一般の道へ回すもの: 束縛メソッド・可変長・個数の違い・まだコンパイルしていない関数・`__cast__` が起きうる引数。
-    ///   写しの判定（読むだけの関数・重ならない引数・`copy_value`）は 1 引数ずつ [`Self::bind_call_arg`] で、`try_fast_bind` と同じ。
+    ///   受け手と引数の束縛（写しの判定を含む）は [`Self::bind_frame`] で、`try_fast_bind` と同じ。
     /// ⚠ 一般の道の順（クラスの文脈を取る → 大域を差し替える → 束縛 → 実行 → 戻す → 戻り値の昇格）を変えないこと。
     pub(crate) fn try_call_fn_direct(
         &mut self,
@@ -581,66 +581,171 @@ impl Interpreter {
         fn_name: &str,
         call_span: &Span,
     ) -> Result<Option<Value>, String> {
-        let params = &fn_val.params;
-        if fn_val.bound.is_some() || params.len() != args.len() || params.iter().any(|p| p.variadic) {
-            return Ok(None);
-        }
-        // ⚠ 外れる呼び出しの費用を小さくするため、引数の確かめをチャンクを引く（`Rc` を 2 つ増やす）より先にする
-        if params.iter().zip(args.iter()).any(|(p, v)| Self::may_cast_on_bind(p, v)) {
-            return Ok(None);
-        }
-        let chunk = match fn_val.vm_chunk.as_ref().map(|shared| shared.lookup(&self.annotations)) {
-            Some(Some(Some(chunk))) => chunk,
-            _ => return Ok(None),
-        };
-        // ここから先は一般の道と同じ（`exec_fn_evaled_recv` のクラスの文脈・大域、`try_fast_bind` の束縛、`run_vm_method`）
+        let Some(chunk) = self.direct_chunk(fn_val, args, 0) else { return Ok(None) };
+        // ここから先は一般の道と同じ（`exec_fn_evaled_recv` のクラスの文脈・大域）
         let owner = match self.class_call_ctx.take() {
             Some(c) => Some(c),
             None => fn_val.owner_class.clone(),
         };
-        let prev_globals = self.switch_globals(fn_val.globals);
-        let out = self.run_direct_frame(fn_val, &chunk, args, mut_mask, node_id, fn_name, call_span, owner);
-        self.switch_globals(prev_globals);
-        let out = out?;
-        Ok(Some(crate::interpreter::exec::vars::coerce_binding(fn_val.return_type.as_deref(), out)))
+        let out = self.run_direct(fn_val, &chunk, None, false, args, mut_mask, node_id, fn_name, Some(call_span.clone()), owner);
+        Ok(Some(out?))
     }
 
-    /// [`Self::try_call_fn_direct`] の、大域を差し替えた後の束縛と実行（`try_fast_bind` ＋ `run_vm_method` と同じ）。
+    /// VM のメソッド呼び出しの近道（speed_plan.md 3-1）: IC が当たった単一のメソッドを位置引数だけで呼ぶときは、[`Self::try_call_fn_direct`]
+    /// と同じく引数の並びを作らずに呼ぶ。外れたら何もせずに `None`（呼ぶ側が `call_instance_method_evaled` へ回す）。
+    /// 一般の道の IC の当たりの道（`call_instance_method_evaled`）と同じ判定: `copy` でない・IC がこのクラスで当たる・単一の候補・
+    /// `mut self` なら受け手が可変。⚠ 非公開のメソッドは一般の道（アクセスの検査はそちらにだけある）。
     #[allow(clippy::too_many_arguments)]
-    fn run_direct_frame(
+    pub(crate) fn try_call_method_direct(
+        &mut self,
+        recv: &mut Value,
+        take_recv: bool,
+        method_name: &str,
+        args: &mut [Value],
+        mut_mask: u32,
+        recv_mut: bool,
+        node_id: u32,
+        cache: &crate::ast::AttrCache,
+    ) -> Result<Option<Value>, String> {
+        let Value::Instance(inst_rc) = &*recv else { return Ok(None) };
+        if method_name == "copy" {
+            return Ok(None);
+        }
+        let f = {
+            let inst = inst_rc.borrow();
+            match cache.get(inst.class.class_id) {
+                Some((_, level)) if level == crate::ast::AttrCache::PUBLIC => {}
+                _ => return Ok(None),
+            }
+            let Some(overloads) = inst.class.methods.get(method_name) else { return Ok(None) };
+            if overloads.len() != 1 {
+                return Ok(None);
+            }
+            let f = &overloads[0];
+            let Some(first) = f.params.first().filter(|p| p.name == "self") else { return Ok(None) };
+            if first.mutable && inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0 {
+                return Ok(None);
+            }
+            Rc::clone(f)
+        };
+        let Some(chunk) = self.direct_chunk(&f, args, 1) else { return Ok(None) };
+        // 受け手の持ち方は一般の道と同じ: 積み場の受け手は取り出し（`CallMethod`）、枠の変数の受け手は写す（`CallMethodLocal`）
+        let obj = if take_recv { std::mem::replace(recv, Value::None) } else { recv.clone() };
+        // インスタンスメソッドのクラスの文脈は `run_vm_method` が受け手から張る（`exec_fn_evaled_recv` と同じく `class_call_ctx` は取らない）
+        let out = self.run_direct(&f, &chunk, Some(obj), recv_mut, args, mut_mask, node_id, method_name, None, None);
+        Ok(Some(out?))
+    }
+
+    /// 近道に載るか（形と `__cast__`）を確かめ、載るならコンパイル済みのチャンク。`skip` は受け手の仮引数の数（0 か 1）。
+    /// ⚠ 外れる呼び出しの費用を小さくするため、引数の確かめをチャンクを引く（`Rc` を 2 つ増やす）より先にする。
+    fn direct_chunk(&self, fn_val: &Rc<FnValue>, args: &[Value], skip: usize) -> Option<Rc<crate::vm::Chunk>> {
+        let params = &fn_val.params;
+        if fn_val.bound.is_some() || params.len() != args.len() + skip || params.iter().any(|p| p.variadic) {
+            return None;
+        }
+        if params[skip..].iter().zip(args.iter()).any(|(p, v)| Self::may_cast_on_bind(p, v)) {
+            return None;
+        }
+        match fn_val.vm_chunk.as_ref().map(|shared| shared.lookup(&self.annotations)) {
+            Some(Some(Some(chunk))) => Some(chunk),
+            _ => None,
+        }
+    }
+
+    /// 近道の、大域を差し替えてからの束縛・実行・戻り値の昇格（`exec_fn_evaled_recv` ＋ `try_fast_bind` ＋ `run_vm_method` と同じ）。
+    #[allow(clippy::too_many_arguments)]
+    fn run_direct(
         &mut self,
         fn_val: &Rc<FnValue>,
         chunk: &Rc<crate::vm::Chunk>,
+        self_val: Option<Value>,
+        recv_mut: bool,
         args: &mut [Value],
         mut_mask: u32,
         node_id: u32,
         fn_name: &str,
-        call_span: &Span,
+        call_span: Option<Span>,
         owner: Option<Rc<crate::interpreter::ClassValue>>,
     ) -> Result<Value, String> {
         let params = &fn_val.params;
+        let skip = usize::from(self_val.is_some());
         let arg_mut = |i: usize| (mut_mask >> i) & 1 == 1;
-        // `try_fast_bind` と同じ判定（受け手は無い）。重ならない引数の印は、一般の道の `note_disjoint_args` が置くものと同じ表から読む
-        let wants_copy = params.iter().zip(args.iter()).enumerate().any(|(i, (p, v))| Self::arg_wants_copy(p, v, arg_mut(i)));
-        let borrow = wants_copy && chunk.readonly_name && crate::interpreter::async_mgr::no_live_tasks();
-        let disjoint = if wants_copy && mut_mask & crate::vm::op::MASK_DISJOINT_INFO != 0 && params.len() < 30 {
+        // `try_fast_bind` と同じ判定。重ならない引数の印は、一般の道の `note_disjoint_args` が置くものと同じ表から読む
+        let wants_copy = (skip == 1 && !params[0].mutable && recv_mut)
+            || params[skip..].iter().zip(args.iter()).enumerate().any(|(i, (p, v))| Self::arg_wants_copy(p, v, arg_mut(i)));
+        let disjoint = if wants_copy && mut_mask & crate::vm::op::MASK_DISJOINT_INFO != 0 && params.len() - skip < 30 {
             self.annotations.disjoint_args(node_id)
         } else {
             0
         };
+        let prev_globals = self.switch_globals(fn_val.globals);
+        // ⚠ 値は積み場から**移す**ので、ほかに数えない持ち手は無い（`held` = 0。一般の道は並びと写しの 2 つで 1）
+        let moved = args.iter_mut().enumerate().map(|(i, v)| (std::mem::replace(v, Value::None), arg_mut(i)));
+        let bound = match skip {
+            0 => self.bind_frame::<false>(fn_val, chunk, &self_val, recv_mut, moved, wants_copy, disjoint, 0),
+            _ => self.bind_frame::<true>(fn_val, chunk, &self_val, recv_mut, moved, wants_copy, disjoint, 0),
+        };
+        let out = match bound {
+            Ok((buf, base)) => {
+                self.run_vm_method(chunk, buf, base, &self_val, fn_name, call_span, Some(&fn_val.captured_env), owner)
+            }
+            Err(e) => Err(e),
+        };
+        self.switch_globals(prev_globals);
+        Ok(crate::interpreter::exec::vars::coerce_binding(fn_val.return_type.as_deref(), out?))
+    }
+
+    /// 呼ばれる側の枠を作り、受け手と位置引数を束縛する（`try_fast_bind` と近道〔`run_direct`〕が共有する唯一の実装・speed_plan.md 3-1）。
+    /// `args` は受け手を除く引数の（値, `mut` の値か）、`wants_copy` は写しの判定が要る引数・受け手があるか、`disjoint` は重ならない
+    /// 引数の印、`held` は呼ぶ側が各引数の値のほかに持っていて数えない参照の数。
+    /// `HAS_SELF` は受け手を `self` の仮引数へ束縛するか（受け手の無い呼び出しの形を別に作る・関数の近道が速い）。
+    #[allow(clippy::too_many_arguments)]
+    fn bind_frame<const HAS_SELF: bool>(
+        &mut self,
+        fn_val: &Rc<FnValue>,
+        chunk: &crate::vm::Chunk,
+        self_val: &Option<Value>,
+        recv_mut: bool,
+        args: impl Iterator<Item = (Value, bool)>,
+        wants_copy: bool,
+        disjoint: u32,
+        held: usize,
+    ) -> Result<(Vec<Value>, usize), String> {
+        let params = &fn_val.params;
+        let has_self = HAS_SELF;
+        let bind_params = if has_self { &params[1..] } else { &params[..] };
+        let borrow = wants_copy && chunk.readonly_name && crate::interpreter::async_mgr::no_live_tasks();
         let mut buf = std::mem::take(&mut self.vm_stack);
         let base = buf.len();
         buf.resize(base + chunk.n_locals, Value::None);
-        for (slot, (p, v)) in params.iter().zip(args.iter_mut()).enumerate() {
-            // ⚠ 値は積み場から**移す**ので、ほかに数えない持ち手は無い（`held` = 0。一般の道は並びと写しの 2 つで 1）
-            let v = std::mem::replace(v, Value::None);
-            let v = self.bind_call_arg(chunk, p, v, arg_mut(slot), borrow, disjoint & (1 << slot) != 0, 0)?;
+        let mut slot = 0usize;
+        if has_self {
+            let sv = self_val.as_ref().unwrap();
+            // `let self` は `mut` の受け手だけ deep_copy（bind_args と同一の規則・6-1・D-8）
+            // 読むだけの関数（4-3）: `mut` の受け手を `let self` で受けても複製しない
+            let self_bound = if borrow && !params[0].mutable && recv_mut {
+                use crate::interpreter::copy_stats::{record, CopyKind};
+                record(CopyKind::LetSelfReadonly, sv, true);
+                record(CopyKind::LetSelf, sv, true);
+                sv.clone()
+            } else {
+                Self::bind_self_value(params[0].mutable, sv.clone(), recv_mut)
+            };
+            if slot < chunk.n_locals {
+                buf[base + slot] = self_bound;
+            }
+            slot += 1;
+        }
+        for (p, (v, arg_mut)) in bind_params.iter().zip(args) {
+            let disjoint_here = disjoint & (1 << (slot - usize::from(has_self))) != 0;
+            let v = self.bind_call_arg(chunk, p, v, arg_mut, borrow, disjoint_here, held)?;
             if slot < chunk.n_locals {
                 buf[base + slot] = v;
             }
+            slot += 1;
         }
         Self::bind_captures(fn_val, chunk, &mut buf, base);
-        self.run_vm_method(chunk, buf, base, &None, fn_name, Some(call_span.clone()), Some(&fn_val.captured_env), owner)
+        Ok((buf, base))
     }
 
     /// 高速バインド（タスク #4）: 単純シグネチャの VM 呼び出しで `bind_args` の Vec 確保・名前 clone・
@@ -688,7 +793,6 @@ impl Interpreter {
         //   （式は保守的に `mut`）呼ぶたびに名前の集合を引き、VM の関数呼び出しの 8.6% だった
         let wants_copy = (has_self && !params[0].mutable && recv_mut)
             || bind_params.iter().zip(evaled.iter()).any(|(p, (_, v, arg_mut))| Self::arg_wants_copy(p, v, *arg_mut));
-        let borrow = wants_copy && chunk.readonly_name && crate::interpreter::async_mgr::no_live_tasks();
         // 「重ならない引数」の印（4-6）。この呼び出しの引数の並びに置かれたものだけを使う
         let disjoint = if wants_copy && self.pending_disjoint.0 == evaled.as_ptr() as usize && bind_params.len() < 30 {
             self.pending_disjoint.1
@@ -696,39 +800,12 @@ impl Interpreter {
             0
         };
 
-        // 直接バインド。
-        let mut buf = std::mem::take(&mut self.vm_stack);
-        let base = buf.len();
-        buf.resize(base + chunk.n_locals, Value::None);
-        let mut slot = 0usize;
-        if has_self {
-            let sv = self_val.as_ref().unwrap();
-            // `let self` は `mut` の受け手だけ deep_copy（bind_args と同一の規則・6-1・D-8）
-            // 読むだけの関数（4-3）: `mut` の受け手を `let self` で受けても複製しない
-            let self_bound = if borrow && !params[0].mutable && recv_mut {
-                use crate::interpreter::copy_stats::{record, CopyKind};
-                record(CopyKind::LetSelfReadonly, sv, true);
-                record(CopyKind::LetSelf, sv, true);
-                sv.clone()
-            } else {
-                Self::bind_self_value(params[0].mutable, sv.clone(), recv_mut)
-            };
-            if slot < chunk.n_locals {
-                buf[base + slot] = self_bound;
-            }
-            slot += 1;
+        // 並びの 1 個は束縛が済むまで誰からも見えないので数えない（`held` = 1）
+        let args = evaled.iter().map(|(_, v, m)| (v.clone(), *m));
+        match has_self {
+            true => self.bind_frame::<true>(fn_val, chunk, self_val, recv_mut, args, wants_copy, disjoint, 1).map(Some),
+            false => self.bind_frame::<false>(fn_val, chunk, self_val, recv_mut, args, wants_copy, disjoint, 1).map(Some),
         }
-        for (p, (_, val, arg_mut)) in bind_params.iter().zip(evaled.iter()) {
-            let disjoint_here = disjoint & (1 << (slot - usize::from(has_self))) != 0;
-            // 並びの 1 個は束縛が済むまで誰からも見えないので数えない（`held` = 1）
-            let v = self.bind_call_arg(chunk, p, val.clone(), *arg_mut, borrow, disjoint_here, 1)?;
-            if slot < chunk.n_locals {
-                buf[base + slot] = v;
-            }
-            slot += 1;
-        }
-        Self::bind_captures(fn_val, chunk, &mut buf, base);
-        Ok(Some((buf, base)))
     }
 
     /// 引数 1 つが写しの判定を要するか（`let` 仮引数へ `mut` の値。数・文字列は写しても同じ値なので数えない）。

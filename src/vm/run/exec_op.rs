@@ -124,6 +124,35 @@ fn call_method_op(
         return Ok(());
     }
     let split = buf.len() - argc;
+    // IC の当たる単一のメソッドを位置引数だけで呼ぶなら、引数の並びを作らずに呼ぶ（speed_plan.md 3-1）。外れたら何も変えずに下へ
+    {
+        let recv_at = local.unwrap_or(split - 1);
+        let (head, args) = buf.split_at_mut(split);
+        if matches!(head[recv_at], Value::Instance(_)) {
+            let r = interp.try_call_method_direct(
+                &mut head[recv_at],
+                local.is_none(),
+                &chunk.names[name_idx as usize],
+                args,
+                mut_mask,
+                crate::vm::op::recv_is_mut(mut_mask, argc),
+                *node_id,
+                &chunk.attr_caches[name_idx as usize],
+            );
+            let done = !matches!(r, Ok(None));
+            if done {
+                buf.truncate(if local.is_none() { split - 1 } else { split });
+            }
+            match r {
+                Ok(Some(v)) => {
+                    buf.push(v);
+                    return Ok(());
+                }
+                Ok(None) => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
     // ⚠ `split_off` で一度 `Vec` に出すと、`evaled` と合わせて呼び出しのたびに 2 回確保する（pandas_import_plan.md の 4-2）
     // 並びは置き場から取る（6-3）
     let mut evaled = interp.take_evaled_buf();
