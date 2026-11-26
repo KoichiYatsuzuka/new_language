@@ -32,7 +32,7 @@ pub(super) fn declared_slots(chunk: &Chunk, ip: usize) -> Vec<bool> {
             | Op::StoreLocalFromIdent(s, _)
             | Op::StoreLocalImplicit(s, _)
             | Op::ListAppendLocal(s) => *s as usize,
-            Op::ForIter(_, target, _) => *target as usize,
+            Op::ForIter(_, target, _) | Op::ForRange(_, target, _) => *target as usize,
             _ => continue,
         };
         if let Some(d) = declared.get_mut(slot) {

@@ -30,7 +30,7 @@ pub(crate) fn pop_drop(buf: &mut Vec<Value>) {
 }
 
 /// スタックを `len` まで縮める（`buf.truncate(len)` と同じ結果）。
-/// ⚠ 捨てる順も `truncate` と同じ（下から）。Python の物を放すと CPython の `__del__` が走りうるので、順を変えない。
+/// ⚠ 捨てる順も `truncate` と同じ（下から）。Python の物を放すと CPython の後始末（デストラクタ）が走りうるので、順を変えない。
 #[inline(always)]
 pub(crate) fn truncate_values(buf: &mut Vec<Value>, len: usize) {
     if buf.len() > len {

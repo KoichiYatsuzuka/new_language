@@ -1,0 +1,11 @@
+# for_range_step_zero_error.ar — 刻み 0 の `range` は `ValueError`（known_bugs.md #72・CPython と同じ。以前は黙って空のリスト）。
+# `for` の数の欄（speed_plan.md 3-8 の `ForRangePrep`）も組み込みの `range` も同じ規則（`range_bounds`）。
+
+fn count(let c: int) -> int:
+    mut s = 0
+    for i in range(0, 5, c):  # expect: runtime ValueError "arg 3 must not be zero"
+        s += 1
+    return s
+
+print(count(1))
+print(count(0))

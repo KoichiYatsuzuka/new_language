@@ -300,6 +300,16 @@ pub enum Op {
     /// `EndOfIteration` なら `exit_ip` へジャンプ、要素があれば `locals[target_slot]` へ束縛して継続。
     /// フィールドは (iter_slot, target_slot, exit_ip)。
     ForIter(u16, u16, u32),
+    /// `for t in range(..)` の入口（speed_plan.md 3-8・リストを作らない）: 引数 `argc` 個（1〜3）を pop し、組み込みの `range` で
+    /// 引数が数なら `locals[slot] = start`・`locals[slot + 1] = stop`・`locals[slot + 2] = step`（どれも `Int`・規則は
+    /// `range_bounds`）を書く。ほか（利用者が大域に `range` を束縛している・引数が数でない）は `CallBuiltin` + `GetIter` と同じく
+    /// 呼んで反復子を作り（誤りの文言も同じ）、`locals[slot]` に反復子、`locals[slot + 1]` に `None` を書く（`ForRange` は
+    /// `ForIter` と同じ道で回す）。フィールドは (slot, argc)。
+    ForRangePrep(u16, u16),
+    /// `for t in range(..)` の 1 歩（`ForRangePrep` の後・3-8）: `locals[slot..slot + 3]` が数なら、並びの中にある間は
+    /// `locals[target_slot]` へ今の数を束縛して `locals[slot]` を進め、尽きたら `exit_ip` へジャンプ。数でなければ `ForIter` と
+    /// 同じ（`locals[slot]` の反復子を進める）。フィールドは (slot, target_slot, exit_ip)。
+    ForRange(u16, u16, u32),
     /// 無条件ジャンプ（絶対 index）。
     Jump(u32),
     /// pop した値が偽ならジャンプ（if/while の条件分岐）。

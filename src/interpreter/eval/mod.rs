@@ -213,6 +213,8 @@ pub(crate) use builtin_fast::{fast_float, fast_int, fast_len, fast_ord, float_te
 mod py_builtins;
 // 値として使える組み込みの名前（タスク 1-7）。表示（`ops/display.rs`）・型検査の名前の表の突き合わせが使う。
 pub(crate) use builtins::is_builtin_function_name;
+// `range` の数の並びの規則（VM の `for t in range(..)` が共有する・speed_plan.md 3-8）
+pub(crate) use builtins::{range_bounds, range_has};
 #[cfg(test)]
 pub(crate) use builtins::BUILTIN_VALUE_NAMES;
 // ⚠ 評価コアビルド（`native` 無効）では同名スタブへ差し替える（評価コア切り出し #2）。

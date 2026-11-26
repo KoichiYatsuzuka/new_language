@@ -313,31 +313,7 @@ impl Interpreter {
                     )),
                 })
             }
-            "range" => Some(match args.as_slice() {
-                [Value::Int(stop)] => Ok(Value::List(Rc::new(RefCell::new(
-                    (0..*stop).map(Value::Int).collect(),
-                )))),
-                [Value::Int(start), Value::Int(stop)] => Ok(Value::List(Rc::new(RefCell::new(
-                    (*start..*stop).map(Value::Int).collect(),
-                )))),
-                [Value::Int(start), Value::Int(stop), Value::Int(step)] => {
-                    let mut items = Vec::new();
-                    let mut i = *start;
-                    if *step > 0 {
-                        while i < *stop {
-                            items.push(Value::Int(i));
-                            i += step;
-                        }
-                    } else if *step < 0 {
-                        while i > *stop {
-                            items.push(Value::Int(i));
-                            i += step;
-                        }
-                    }
-                    Ok(Value::List(Rc::new(RefCell::new(items))))
-                }
-                _ => Err("TypeError: range() takes 1\u{2013}3 integer arguments".to_string()),
-            }),
+            "range" => Some(range_list(&args)),
             "len" => {
                 if args.len() != 1 {
                     return Some(Err("TypeError: len() takes exactly one argument".to_string()));
@@ -486,31 +462,7 @@ impl Interpreter {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
                 };
-                Some(match evaled.as_slice() {
-                    [Value::Int(stop)] => Ok(Value::List(Rc::new(RefCell::new(
-                        (0..*stop).map(Value::Int).collect(),
-                    )))),
-                    [Value::Int(start), Value::Int(stop)] => Ok(Value::List(Rc::new(
-                        RefCell::new((*start..*stop).map(Value::Int).collect()),
-                    ))),
-                    [Value::Int(start), Value::Int(stop), Value::Int(step)] => {
-                        let mut items = Vec::new();
-                        let mut i = *start;
-                        if *step > 0 {
-                            while i < *stop {
-                                items.push(Value::Int(i));
-                                i += step;
-                            }
-                        } else if *step < 0 {
-                            while i > *stop {
-                                items.push(Value::Int(i));
-                                i += step;
-                            }
-                        }
-                        Ok(Value::List(Rc::new(RefCell::new(items))))
-                    }
-                    _ => Err("TypeError: range() takes 1\u{2013}3 integer arguments".to_string()),
-                })
+                Some(range_list(&evaled))
             }
             "len" => {
                 if args.len() != 1 {
@@ -1116,4 +1068,48 @@ impl Interpreter {
             _ => Err(format!("TypeError: object of type '{}' has no len()", self.type_name(&val))),
         }
     }
+}
+
+/// `range(..)` の評価済みの引数から `(start, stop, step)`。引数が 1〜3 個の `int` でなければ `TypeError`、刻みが 0 なら
+/// `ValueError`（CPython と同じ・known_bugs.md #72。以前は黙って空のリストだった）。
+/// ⚠ 数の並びの規則はここと [`range_has`] だけ。組み込みの `range`（[`range_list`]）と VM の `for t in range(..)`
+/// （`Op::ForRangePrep` / `Op::ForRange`・リストを作らずに回す・speed_plan.md 3-8）が共有する。
+pub(crate) fn range_bounds(args: &[Value]) -> Result<(i64, i64, i64), String> {
+    match args {
+        [Value::Int(stop)] => Ok((0, *stop, 1)),
+        [Value::Int(start), Value::Int(stop)] => Ok((*start, *stop, 1)),
+        [Value::Int(start), Value::Int(stop), Value::Int(step)] => {
+            if *step == 0 {
+                return Err("ValueError: range() arg 3 must not be zero".to_string());
+            }
+            Ok((*start, *stop, *step))
+        }
+        _ => Err("TypeError: range() takes 1\u{2013}3 integer arguments".to_string()),
+    }
+}
+
+/// `cur` が `range(.., stop, step)` の並びの中か（`step` は 0 でない）。
+#[inline(always)]
+pub(crate) fn range_has(cur: i64, stop: i64, step: i64) -> bool {
+    if step > 0 {
+        cur < stop
+    } else {
+        cur > stop
+    }
+}
+
+/// `range(..)` の値（数のリスト）。
+/// ⚠ 次の数が `i64` を越えるなら、そこで終わる（越えた数は `stop` の先にある）。以前は `i += step` が桁あふれした。
+fn range_list(args: &[Value]) -> Result<Value, String> {
+    let (start, stop, step) = range_bounds(args)?;
+    let mut items = Vec::new();
+    let mut i = start;
+    while range_has(i, stop, step) {
+        items.push(Value::Int(i));
+        match i.checked_add(step) {
+            Some(n) => i = n,
+            None => break,
+        }
+    }
+    Ok(Value::List(Rc::new(RefCell::new(items))))
 }

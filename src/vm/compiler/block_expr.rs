@@ -322,12 +322,10 @@ impl Compiler {
         self.emit(Op::BuildEmptyList);
         self.emit(Op::StoreLocal(yield_slot));
         let result_slot = self.alloc_temp()?;
-        let iter_temp = self.alloc_temp()?;
-        self.compile_expr(iter)?;
-        self.emit_get_iter(iter);
-        self.emit(Op::StoreLocal(iter_temp));
+        // 反復子（組み込みの `range(..)` なら数の欄・`compile_for` と同じ `emit_for_head`）
+        let head = self.emit_for_head(iter)?;
         let loop_start = self.here();
-        let fi = self.emit(Op::ForIter(iter_temp, target_slot, 0)); // exit → NORMAL_END
+        let fi = self.emit(head.step(target_slot, 0)); // exit → NORMAL_END
         // タプル分解: 要素を push して**逆順**に StoreLocal で受ける（`compile_for` と同一・D-11 の束縛の規則も）。
         self.emit_for_target_binds(fi, targets, mut_targets, unpack, target_slot, &target_slots);
         self.loops.push(LoopCtx {
@@ -349,7 +347,7 @@ impl Compiler {
         self.emit(Op::Jump(loop_start));
         // NORMAL_END: 反復終了 or break → 蓄積リスト or None。
         let normal_end = self.here();
-        self.chunk.code[fi] = Op::ForIter(iter_temp, target_slot, normal_end);
+        self.chunk.code[fi] = head.step(target_slot, normal_end);
         let loop_ctx = self.loops.pop().unwrap();
         for j in loop_ctx.break_jumps {
             self.patch_jump(j, normal_end);
@@ -366,7 +364,7 @@ impl Compiler {
         self.emit(Op::LoadLocal(result_slot));
         let expr_end = self.here();
         self.patch_jump(after_normal, expr_end);
-        self.free_temp(); // iter_temp
+        self.free_for_head(&head); // iter_temp（`range` は数の欄 3 つ）
         self.free_temp(); // result_slot
         self.free_temp(); // yield_slot
         // ループ変数を解放する（規則 2・B4）。`compile_for` と同じ理由で

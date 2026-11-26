@@ -111,6 +111,7 @@ mod native_api;
 #[path = "interpreter/ops/mod.rs"]
 pub(crate) mod ops;
 pub(crate) use eval::FastBuiltin;
+pub(crate) use eval::{range_bounds, range_has};
 pub(crate) use classes::FastMethod;
 #[path = "interpreter/py_interop.rs"]
 // ⚠ Python 相互運用（pyo3）。評価コアビルドでは同名スタブへ差し替える

@@ -66,6 +66,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         => Some(t),
         Op::StaticInit(_, t) => Some(t),
         Op::ForIter(_, _, t) => Some(t),
+        Op::ForRange(_, _, t) => Some(t),
         // ── コード索引を持たない op ──
         // ⚠⚠ **`_` を書かない**。op を足すとここが止まり、
         //    「この op は飛び先を持つのか」を必ず決めさせられる（#87）。
@@ -123,6 +124,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::CallType(_, _, _, _, _)
         | Op::GetIter
         | Op::GetIterChecked(_)
+        | Op::ForRangePrep(_, _)
         | Op::CheckPyRead(_)
         | Op::Call(_, _, _, _, _)
         | Op::CallMethod(_, _, _, _, _)

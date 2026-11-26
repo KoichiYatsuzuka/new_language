@@ -6,7 +6,7 @@
 
 
 use crate::ast::{
-    Expr, Stmt, Resolution,
+    CallArg, Expr, Stmt, Resolution,
 };
 
 use crate::vm::op::{DeclKind, Op};
@@ -540,14 +540,11 @@ impl Compiler {
                 }
             }
         }
-        // イテレータを取得して temp slot に格納。
-        let iter_temp = self.alloc_temp()?;
-        self.compile_expr(iter)?;
-        self.emit_get_iter(iter);
-        self.emit(Op::StoreLocal(iter_temp));
-        // loop_start: ForIter で next。EndOfIteration なら exit へ、要素なら target へ束縛。
+        // イテレータ（組み込みの `range(..)` なら数の欄）を取得して temp slot に格納（`emit_for_head`）。
+        let head = self.emit_for_head(iter)?;
+        // loop_start: ForIter（ForRange）で next。EndOfIteration なら exit へ、要素なら target へ束縛。
         let loop_start = self.here();
-        let fi = self.emit(Op::ForIter(iter_temp, target_slot, 0)); // exit は後でパッチ
+        let fi = self.emit(head.step(target_slot, 0)); // exit は後でパッチ
         // タプル分解: 要素を push して**逆順**に StoreLocal で受ける（pop は末尾から）。
         // ループ変数の束縛の規則（D-11・2-10）は `emit_for_target_binds`（`for` 式と共有）
         self.emit_for_target_binds(fi, targets, mut_targets, unpack, target_slot, &target_slots);
@@ -565,12 +562,12 @@ impl Compiler {
         self.emit(Op::Jump(loop_start));
         let exit = self.here();
         // ForIter の exit_ip をバックパッチ（patch_jump は Jump 系専用なので手動）。
-        self.chunk.code[fi] = Op::ForIter(iter_temp, target_slot, exit);
+        self.chunk.code[fi] = head.step(target_slot, exit);
         let ctx = self.loops.pop().unwrap();
         for j in ctx.break_jumps {
             self.patch_jump(j, exit);
         }
-        self.free_temp(); // iter_temp
+        self.free_for_head(&head); // iter_temp（`range` は数の欄 3 つ）
         if sink_temp.is_some() {
             self.free_temp(); // タプル分解／`_` 用の受け皿（#27-c）
         }
@@ -589,6 +586,61 @@ impl Compiler {
             self.release_for_target(&name);
         }
         Some(())
+    }
+
+    /// `for` の反復子の欄を取り、`iter` を評価して入れる（`compile_for` と `for` 式が共有する）。⚠ 欄は
+    /// [`Self::free_for_head`] で返す（temp は LIFO）。
+    ///
+    /// 組み込みの `range(..)`（位置引数 1〜3 個）なら、リストを作らずに数の欄を 3 つ取り（`ForRangePrep`・1 歩は `ForRange`・
+    /// speed_plan.md 3-8）、ほかは反復子の欄を 1 つ取る（`GetIter`・1 歩は `ForIter`）。
+    /// ⚠ 組み込みかの判定は `Expr::Call` が `CallBuiltin` を出す判定と同じ（局所の束縛を見る）。大域の利用者の束縛は
+    ///   `ForRangePrep` が実行時に見て、`CallBuiltin` と同じく利用者の `range` を呼ぶ。
+    pub(super) fn emit_for_head(&mut self, iter: &Expr) -> Option<ForHead> {
+        if let Some(args) = self.builtin_range_args(iter) {
+            let slot = self.alloc_temp()?;
+            self.alloc_temp()?; // slot + 1: stop
+            self.alloc_temp()?; // slot + 2: step
+            for a in &args {
+                self.compile_expr(a)?;
+            }
+            self.emit(Op::ForRangePrep(slot, args.len() as u16));
+            return Some(ForHead { slot, range: true });
+        }
+        let slot = self.alloc_temp()?;
+        self.compile_expr(iter)?;
+        self.emit_get_iter(iter);
+        self.emit(Op::StoreLocal(slot));
+        Some(ForHead { slot, range: false })
+    }
+
+    /// [`Self::emit_for_head`] が取った欄を返す。
+    pub(super) fn free_for_head(&mut self, head: &ForHead) {
+        for _ in 0..if head.range { 3 } else { 1 } {
+            self.free_temp();
+        }
+    }
+
+    /// `iter` が組み込みの `range(..)` の呼び出し（位置引数 1〜3 個）なら、その引数。
+    fn builtin_range_args<'e>(&self, iter: &'e Expr) -> Option<Vec<&'e Expr>> {
+        let Expr::Call { func, args, .. } = iter else { return None };
+        let Expr::Ident { name, res: Resolution::Unresolved, .. } = func.as_ref() else { return None };
+        // `Expr::Call` の `CallBuiltin` と同じ判定（見えていない名前は今までの道が `NameError` にする）
+        if name != "range" || !is_vm_builtin(name) || self.slots.contains_key(name) || self.is_unbound_local(name) {
+            return None;
+        }
+        // CPython の物の照合を載せた式は今までの道（`GetIterChecked`）
+        if iter.node_id().is_some_and(|n| self.annotations.py_iter(n).is_some()) {
+            return None;
+        }
+        if args.is_empty() || args.len() > 3 {
+            return None;
+        }
+        args.iter()
+            .map(|a| match a {
+                CallArg::Positional(e) => Some(e),
+                _ => None,
+            })
+            .collect()
     }
 
     /// `for` の反復子を作る命令。CPython の物から取り出す要素に型検査が型を載せていれば照合つき（`GetIterChecked`・
@@ -914,5 +966,23 @@ impl Compiler {
         });
         self.emit(Op::LetTuple(i));
         Some(())
+    }
+}
+
+/// `for` の反復子の欄（[`Compiler::emit_for_head`]）。
+pub(super) struct ForHead {
+    slot: u16,
+    /// 組み込みの `range(..)`: 数の欄が `slot..slot + 3`（`ForRangePrep` / `ForRange`・speed_plan.md 3-8）
+    range: bool,
+}
+
+impl ForHead {
+    /// 1 歩の命令（`exit` が飛び先）。
+    pub(super) fn step(&self, target: u16, exit: u32) -> Op {
+        if self.range {
+            Op::ForRange(self.slot, target, exit)
+        } else {
+            Op::ForIter(self.slot, target, exit)
+        }
     }
 }

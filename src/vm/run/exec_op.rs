@@ -3,6 +3,7 @@
 use super::*;
 use crate::interpreter::ops::item_fast::{char_at, class_member_fast, item_fast, slice_bound_fast, slice_fast};
 use crate::interpreter::{FastBuiltin, FastMethod, KeyRef};
+use crate::interpreter::{range_bounds, range_has};
 
 /// 単一命令を実行し、制御フローを返す。エラーは `Err` で返し、`run` がハンドラスタックへ回す。
 ///
@@ -303,6 +304,96 @@ fn set_attr_local_op(
     };
     let obj = buf[base + slot as usize].clone();
     interp.attr_assign_ic(obj, name, value, Some(cache))
+}
+
+/// `Op::ForIter` の 1 歩（`ForRange` の、数でない欄の道も同じ・speed_plan.md 3-8）: `buf[iter_idx]` の反復子を進め、要素を
+/// `buf[target_idx]` へ束縛して真、尽きたら偽。`ip` は `for` の命令の位置（暗黙の束縛の検査が引く）。
+#[inline(always)]
+fn for_iter_next(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    ip: usize,
+    buf: &mut [Value],
+    iter_idx: usize,
+    target_idx: usize,
+) -> Result<bool, String> {
+    // 高速パス: Generator（range/list/str/set/tuple/gen __iter__ の実体）は
+    // index を直接進める（eval_method_call のディスパッチを丸ごと回避）。
+    // メソッド呼び出しの Generator "next" アームと同一意味論。
+    // ⚠⚠ **借用を握ったまま再開しない**（B13）。以前は `state.borrow_mut()` を
+    //    握ったまま値を取っていた。中断を入れた今、その中で本体を走らせると
+    //    `RefCell already mutably borrowed` で**プロセスごと落ちる**。
+    //    ⇒ `Rc` だけ複製して借用を落としてから `gen_next` へ。
+    let gen_rc = match &buf[iter_idx] {
+        Value::Generator(state) => Some(state.clone()),
+        _ => None, // 非 Generator（カスタムイテレータ）はフォールバック
+    };
+    let next: Option<Option<Value>> = match gen_rc {
+        Some(state) => Some(interp.gen_next(&state)?),
+        None => None,
+    };
+    match next {
+        Some(Some(val)) => {
+            // Python の物を `mut` でないループ変数で受けたら誤り（D-11・普通の値は判別子を見るだけ）
+            if matches!(val, Value::PyObject(_)) {
+                for_target_check(interp, chunk, ip, &val)?;
+            }
+            set_slot(&mut buf[target_idx], val);
+            Ok(true)
+        }
+        Some(None) => Ok(false),
+        None => {
+            // フォールバック: カスタムイテレータ等は .next() を呼ぶ。
+            let iter = buf[iter_idx].clone();
+            match interp.eval_method_call(iter, "next", &[], None) {
+                Ok(item) => {
+                    if matches!(item, Value::PyObject(_)) {
+                        for_target_check(interp, chunk, ip, &item)?;
+                    }
+                    set_slot(&mut buf[target_idx], item);
+                    Ok(true)
+                }
+                Err(ref e) if e.starts_with("EndOfIteration") => Ok(false),
+                Err(e) => Err(e),
+            }
+        }
+    }
+}
+
+/// [`for_iter_next`] の腕に展開しない版（`ForRange` で利用者の `range` を回すときだけ通る）。
+#[inline(never)]
+fn for_iter_next_cold(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    ip: usize,
+    buf: &mut [Value],
+    iter_idx: usize,
+    target_idx: usize,
+) -> Result<bool, String> {
+    for_iter_next(interp, chunk, ip, buf, iter_idx, target_idx)
+}
+
+/// `Op::ForRangePrep` の本体（speed_plan.md 3-8）。`c` は数の欄の先頭（`base + slot`）。
+#[inline(never)]
+fn for_range_prep(interp: &mut Interpreter, buf: &mut Vec<Value>, c: usize, argc: usize) -> Result<(), String> {
+    let split = buf.len() - argc;
+    if !interp.builtin_is_shadowed_global("range") {
+        if let Ok((start, stop, step)) = range_bounds(&buf[split..]) {
+            truncate_values(buf, split);
+            set_slot(&mut buf[c], Value::Int(start));
+            set_slot(&mut buf[c + 1], Value::Int(stop));
+            set_slot(&mut buf[c + 2], Value::Int(step));
+            return Ok(());
+        }
+    }
+    // `CallBuiltin` + `GetIter` と同じ（利用者の `range` を呼ぶ・誤りの文言も同じ）
+    let args = buf.split_off(split);
+    let r = interp.call_builtin_by_name_evaled("range", args)?;
+    let it = interp.make_for_iterator(r)?;
+    set_slot(&mut buf[c], it);
+    set_slot(&mut buf[c + 1], Value::None);
+    set_slot(&mut buf[c + 2], Value::None);
+    Ok(())
 }
 
 /// `Op::GetAttrLocal2`（`local[slot].a.b`）の本体（speed_plan.md 3-2）。両方の IC が当たり、`a` が値の箱に入ったインスタンスなら、
@@ -972,45 +1063,33 @@ pub(super) fn exec_op<const FRAMES: bool>(
             buf.push(iter);
         }
         Op::ForIter(iter_slot, target_slot, exit_ip) => {
-            let iter_idx = base + *iter_slot as usize;
-            // 高速パス: Generator（range/list/str/set/tuple/gen __iter__ の実体）は
-            // index を直接進める（eval_method_call のディスパッチを丸ごと回避）。
-            // メソッド呼び出しの Generator "next" アームと同一意味論。
-            // ⚠⚠ **借用を握ったまま再開しない**（B13）。以前は `state.borrow_mut()` を
-            //    握ったまま値を取っていた。中断を入れた今、その中で本体を走らせると
-            //    `RefCell already mutably borrowed` で**プロセスごと落ちる**。
-            //    ⇒ `Rc` だけ複製して借用を落としてから `gen_next` へ。
-            let gen_rc = match &buf[iter_idx] {
-                Value::Generator(state) => Some(state.clone()),
-                _ => None, // 非 Generator（カスタムイテレータ）はフォールバック
+            if !for_iter_next(interp, chunk, ip, buf, base + *iter_slot as usize, base + *target_slot as usize)? {
+                return Ok(Flow::Jump(*exit_ip as usize));
+            }
+        }
+        Op::ForRangePrep(slot, argc) => {
+            for_range_prep(interp, buf, base + *slot as usize, *argc as usize)?;
+        }
+        Op::ForRange(slot, target_slot, exit_ip) => {
+            let c = base + *slot as usize;
+            let now = match (&buf[c], &buf[c + 1], &buf[c + 2]) {
+                (Value::Int(cur), Value::Int(stop), Value::Int(step)) => Some((*cur, *stop, *step)),
+                _ => None,
             };
-            let next: Option<Option<Value>> = match gen_rc {
-                Some(state) => Some(interp.gen_next(&state)?),
-                None => None,
-            };
-            match next {
-                Some(Some(val)) => {
-                    // Python の物を `mut` でないループ変数で受けたら誤り（D-11・普通の値は判別子を見るだけ）
-                    if matches!(val, Value::PyObject(_)) {
-                        for_target_check(interp, chunk, ip, &val)?;
+            match now {
+                Some((cur, stop, step)) => {
+                    if !range_has(cur, stop, step) {
+                        return Ok(Flow::Jump(*exit_ip as usize));
                     }
-                    set_slot(&mut buf[base + *target_slot as usize], val)
+                    // 次の数が i64 を越えるなら `stop`（次の歩で尽きる・`range_list` と同じ）
+                    if let Value::Int(n) = &mut buf[c] {
+                        *n = cur.checked_add(step).unwrap_or(stop);
+                    }
+                    set_slot(&mut buf[base + *target_slot as usize], Value::Int(cur));
                 }
-                Some(None) => return Ok(Flow::Jump(*exit_ip as usize)),
                 None => {
-                    // フォールバック: カスタムイテレータ等は .next() を呼ぶ。
-                    let iter = buf[iter_idx].clone();
-                    match interp.eval_method_call(iter, "next", &[], None) {
-                        Ok(item) => {
-                            if matches!(item, Value::PyObject(_)) {
-                                for_target_check(interp, chunk, ip, &item)?;
-                            }
-                            buf[base + *target_slot as usize] = item
-                        }
-                        Err(ref e) if e.starts_with("EndOfIteration") => {
-                            return Ok(Flow::Jump(*exit_ip as usize))
-                        }
-                        Err(e) => return Err(e),
+                    if !for_iter_next_cold(interp, chunk, ip, buf, c, base + *target_slot as usize)? {
+                        return Ok(Flow::Jump(*exit_ip as usize));
                     }
                 }
             }

@@ -516,6 +516,9 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             Op::GetAttrLocal2(a0, _, _) => ([Some(*a0), None], [None, None]),
             Op::SetAttrLocal(a0, _) => ([Some(*a0), None], [None, None]),
             Op::ForIter(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
+            // 数の欄は 3 つ続き（`slot..slot + 3`）なので、いちばん上を範囲の検査に出す
+            Op::ForRangePrep(a0, _) => ([Some(*a0 + 2), None], [None, None]),
+            Op::ForRange(a0, a1, _) => ([Some(*a0 + 2), Some(*a1)], [None, None]),
             Op::ListAppendLocal(a0) => ([Some(*a0), None], [None, None]),
             Op::UnpackTuple(a0, _) => ([Some(*a0), None], [None, None]),
             Op::LoadCell(a0) => ([None, None], [Some(*a0), None]),
