@@ -226,7 +226,7 @@ impl TypeChecker {
                 // ⚠⚠ **二段検査**（D-8・タスク 5.1）。`x + "s"` は静的エラーなのに
                 //    `x += "s"` は実行時まで判らなかった（検体 `B6`）。
                 if let Some(lt) = lt.as_ref() {
-                    self.check_compound_assign(name, op, lt, &rt, Some(span.clone()));
+                    self.check_compound_assign(name, op, lt, &rt, Some(value), Some(span.clone()));
                 }
                 // ── AST 型解決層（#16 / #2b）── `x <op>= e` は `x <op> e` と同じ二項演算なので、
                 // `Expr::BinOp` と同じ基準でオペランド種別を焼き、VM が型特化 op を選べるようにする。

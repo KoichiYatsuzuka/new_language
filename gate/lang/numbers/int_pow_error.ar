@@ -1,0 +1,12 @@
+# int_pow_error.ar — `int ** int` を `int` の変数へそのまま入れる（known_bugs.md #44）
+#
+# 指数が負でない整数のリテラルでなければ結果は `int | float`。正常系は int_pow.ar
+
+fn power(let b: int, let e: int) -> int:
+    let x: int = b ** e     # ⛔ 指数は負かもしれない   # expect: static VarTypeMismatch
+    return x
+
+let a: int = 2 ** -1        # ⛔ 負の指数は float   # expect: static VarTypeMismatch
+mut z = 2
+z **= -1                    # ⛔ 複合代入も同じ   # expect: static CompoundAssignResultMismatch
+print(power(2, 3), a, z)

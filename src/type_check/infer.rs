@@ -265,6 +265,7 @@ impl TypeChecker {
                     true => Self::infer_binop_result(op, &lt, &rt),
                     false => Self::infer_binop_result(op, &self.canon_type(&lt), &self.canon_type(&rt)),
                 };
+                let result = Self::int_pow_result(op, &lt, &rt, Some(right), result);
                 // ── AST 型解決層（#16）── 二項演算の**結果型**を焼く。
                 self.annotations.set_resolved(*node_id, result.clone());
                 // 両オペランドが同一プリミティブ（int/int・float/float）なら**オペランド種別**も焼く

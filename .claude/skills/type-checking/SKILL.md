@@ -205,7 +205,8 @@ See the table below. `Any` or `Union` on either side → error (explicit downcas
 | `+` | `float + float`, mixed int/float | `Float` |
 | `+` | `str + str` | `Str` |
 | `+` | `bytes + bytes` | `Bytes` (mixing `bytes` and `str` is an error) |
-| `-`, `*`, `**` | int, int | `Int` |
+| `-`, `*` | int, int | `Int` |
+| `**`, `**=` | int, int | `Int` when the exponent is a non-negative int literal, else `Union[int, float]` (`int_pow_result`, known_bugs.md #44) |
 | `-`, `*`, `**` | float or mixed | `Float` |
 | `/` | any | `Float` |
 | `//`, `%` | `int, int` | `Int` |
