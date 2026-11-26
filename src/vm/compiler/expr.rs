@@ -586,6 +586,20 @@ impl Compiler {
             }
             // ── 添字・コレクションリテラル（タスク #5） ──
             Expr::Subscript { object, index, node_id } => {
+                // 容器が局所変数なら、積まずに鍵の後で frame から借りて読む（`SubscriptLocal`・speed_plan.md 3-8）。容器を鍵の後に
+                // 読むので、鍵の評価が局所変数を束縛し直せない形だけ（そのとき容器は前後で同じ・順は見えない）
+                let local = match index.as_ref() {
+                    Expr::Slice { .. } => None,
+                    _ => self.as_local(object).filter(|_| !Self::may_rebind_locals(index)),
+                };
+                if let Some(slot) = local {
+                    self.compile_expr(index)?;
+                    self.emit(Op::SubscriptLocal(slot));
+                    if self.annotations.py_read(*node_id).is_some() {
+                        self.emit(Op::CheckPyRead(*node_id));
+                    }
+                    return Some(());
+                }
                 self.compile_expr(object)?;
                 if let Expr::Slice { begin, end, step } = &**index {
                     self.compile_slice_parts([begin, end, step])?;

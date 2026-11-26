@@ -310,6 +310,10 @@ pub enum Op {
     /// `locals[target_slot]` へ今の数を束縛して `locals[slot]` を進め、尽きたら `exit_ip` へジャンプ。数でなければ `ForIter` と
     /// 同じ（`locals[slot]` の反復子を進める）。フィールドは (slot, target_slot, exit_ip)。
     ForRange(u16, u16, u32),
+    /// 超命令（speed_plan.md 3-8）: `locals[slot][key]`。スタックは `[key]`（→ `[value]`）。`LoadLocal(slot); <key>; Subscript` と
+    /// 同じ結果で、容器を写さずに frame から借りて読む。⚠ 容器は鍵の**後に**読むので、コンパイラは鍵の評価が局所変数を
+    /// 束縛し直せない形（`Compiler::may_rebind_locals`）でだけ出す（そのとき容器は前後で同じ）。
+    SubscriptLocal(u16),
     /// 無条件ジャンプ（絶対 index）。
     Jump(u32),
     /// pop した値が偽ならジャンプ（if/while の条件分岐）。

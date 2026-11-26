@@ -160,6 +160,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::SetTraitAttr(_, _)
         | Op::BreakPoint(_)
         | Op::Subscript
+        | Op::SubscriptLocal(_)
         | Op::SetIndex
         | Op::BuildList(_)
         | Op::BuildTuple(_)

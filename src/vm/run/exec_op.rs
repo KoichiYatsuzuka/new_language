@@ -489,11 +489,7 @@ fn set_attr_fast(obj: &Value, name: &str, cache: &crate::ast::AttrCache, value: 
 #[inline(never)]
 fn subscript_op(interp: &mut Interpreter, buf: &mut Vec<Value>) -> Result<(), String> {
     let top = buf.len() - 2;
-    let fast = match (&buf[top], &buf[top + 1]) {
-        (Value::Str(s), Value::Int(i)) => char_at(s, *i).map(Value::Str),
-        (obj, key) => item_fast(obj, KeyRef::of(key), Value::clone),
-    };
-    if let Some(v) = fast {
+    if let Some(v) = subscript_fast(&buf[top], &buf[top + 1]) {
         buf.pop();
         buf[top] = v;
         return Ok(());
@@ -504,6 +500,32 @@ fn subscript_op(interp: &mut Interpreter, buf: &mut Vec<Value>) -> Result<(), St
     buf.push(v);
     Ok(())
 }
+
+/// `Op::SubscriptLocal` の本体（`subscript_op` と同じ速い道 → 一般の道・speed_plan.md 3-8）。`at` は容器の欄。
+/// ⚠ 腕に展開しない（リストの道だけ腕に書いた版は、ほかの命令の配置が動いて基本の演算が 4〜10% 遅くなった）。
+#[inline(never)]
+fn subscript_local_op(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize) -> Result<(), String> {
+    let top = buf.len() - 1;
+    if let Some(v) = subscript_fast(&buf[at], &buf[top]) {
+        set_slot(&mut buf[top], v);
+        return Ok(());
+    }
+    let key = buf.pop().unwrap();
+    let obj = buf[at].clone();
+    let v = interp.eval_subscript(obj, key)?;
+    buf.push(v);
+    Ok(())
+}
+
+/// 添字の読みの速い道（`Subscript` / `SubscriptLocal` が共有する）: 文字列の 1 文字と、借りたまま読める形。決まらなければ `None`。
+#[inline(always)]
+fn subscript_fast(obj: &Value, key: &Value) -> Option<Value> {
+    match (obj, key) {
+        (Value::Str(s), Value::Int(i)) => char_at(s, *i).map(Value::Str),
+        (obj, key) => item_fast(obj, KeyRef::of(key), Value::clone),
+    }
+}
+
 
 /// `Op::SubscriptSlice`（同上）。
 #[inline(never)]
@@ -1492,6 +1514,9 @@ pub(super) fn exec_op<const FRAMES: bool>(
         }
         Op::Subscript => {
             subscript_op(interp, buf)?;
+        }
+        Op::SubscriptLocal(slot) => {
+            subscript_local_op(interp, buf, base + *slot as usize)?;
         }
         Op::SubscriptSlice => {
             subscript_slice_op(interp, buf)?;

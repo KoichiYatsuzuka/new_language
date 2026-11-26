@@ -66,6 +66,39 @@ impl Compiler {
         idx
     }
 
+    /// 式の評価で、この関数の局所変数（frame の欄）が束縛し直されうるか（保守的・speed_plan.md 3-8 の `SubscriptLocal`）。
+    /// 束縛し直しは文（`StoreLocal`）でしか起きないので、文を持つ式（`block` / `if` / `for` / `while` / `match` の式）を含めば真。
+    /// 関数の呼び出しは呼び出し側の欄を書き換えない（入れ子の関数が書き換える名前はセルになり、欄を持たない）。
+    /// ⚠ 分からない形は真（融合しない側）に倒す。
+    pub(super) fn may_rebind_locals(e: &Expr) -> bool {
+        use crate::ast::CallArg;
+        match e {
+            Expr::Int(_)
+            | Expr::Float(_)
+            | Expr::ImaginaryLit(_)
+            | Expr::Str(_)
+            | Expr::Bool(_)
+            | Expr::None
+            | Expr::Undefined
+            | Expr::Ident { .. } => false,
+            Expr::Attr { object, .. } | Expr::TraitAccess { object, .. } => Self::may_rebind_locals(object),
+            Expr::BinOp { left, right, .. } => Self::may_rebind_locals(left) || Self::may_rebind_locals(right),
+            Expr::UnaryOp { operand, .. } => Self::may_rebind_locals(operand),
+            Expr::Subscript { object, index, .. } => Self::may_rebind_locals(object) || Self::may_rebind_locals(index),
+            Expr::Cast { object, .. } => Self::may_rebind_locals(object),
+            Expr::IsType { expr, .. } | Expr::MustBe { expr, .. } => Self::may_rebind_locals(expr),
+            Expr::Call { func, args, .. } => {
+                Self::may_rebind_locals(func)
+                    || args.iter().any(|a| match a {
+                        CallArg::Positional(e) | CallArg::Keyword { value: e, .. } => Self::may_rebind_locals(e),
+                        CallArg::Variadic(es) => es.iter().any(Self::may_rebind_locals),
+                        _ => true,
+                    })
+            }
+            _ => true,
+        }
+    }
+
     /// 式が「単純なローカル読み」なら slot を返す（超命令の融合判定, #2）。
     /// `LoadLocal` に落ちる形（`Resolution::Local` / slot 表に載る未解決 `Ident`）のみ。
     /// debug_mode では融合しない（未解決 `Ident` は `LoadName` に落ちるため）。
