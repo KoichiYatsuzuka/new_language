@@ -740,13 +740,13 @@ pub(super) fn exec_op<const FRAMES: bool>(
         }
         // 束縛の複製は `Interpreter::bind_copy` が唯一の実装（ツリーウォーク・ネイティブと共有・1-6）。
         Op::StoreLocalDeepCopy(s) => {
-            let v = interp.bind_copy(BindCopy::DeepCopy, buf.pop().unwrap())?;
-            buf[base + *s as usize] = v;
+            let v = bind_copy_fast(interp, BindCopy::DeepCopy, buf.pop().unwrap())?;
+            set_slot(&mut buf[base + *s as usize], v);
         }
         // `let x = <mut 変数>` と、関数の中の `freeze x`（`LoadLocal` + これ・タスク 1-9）。
         Op::StoreLocalCopyFreeze(s) => {
-            let v = interp.bind_copy(BindCopy::CopyFreeze, buf.pop().unwrap())?;
-            buf[base + *s as usize] = v;
+            let v = bind_copy_fast(interp, BindCopy::CopyFreeze, buf.pop().unwrap())?;
+            set_slot(&mut buf[base + *s as usize], v);
         }
         // `let x = <グローバル識別子>`（#27-c）。ソースの可変性は実行時にしか分からないので
         // `vm_let_value_from_ident`（`DeclKind::LetFromIdent` と**同一の実装**）へ委譲する。
@@ -766,8 +766,8 @@ pub(super) fn exec_op<const FRAMES: bool>(
         // ⚠ 名前に反して `Instance` 以外も複製する（L2）。以前は `Instance` だけで、関数の中の
         //   `let it = ys[0]` が `ys[0]` と共有された（ツリーウォーク・最上位とずれていた・1-6）。
         Op::StoreLocalFreezeInstance(s) => {
-            let v = interp.bind_copy(BindCopy::CopyFreeze, buf.pop().unwrap())?;
-            buf[base + *s as usize] = v;
+            let v = bind_copy_fast(interp, BindCopy::CopyFreeze, buf.pop().unwrap())?;
+            set_slot(&mut buf[base + *s as usize], v);
         }
         Op::Pop => {
             pop_drop(buf);

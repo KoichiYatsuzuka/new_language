@@ -38,6 +38,18 @@ pub(crate) fn truncate_values(buf: &mut Vec<Value>, len: usize) {
     }
 }
 
+/// 束縛の写し（`Interpreter::bind_copy`）。写しも検査も要らない値（`Interpreter::is_plain_scalar`: 数・真偽値・`None`・文字列）は
+/// 呼ばずにそのまま返す（`bind_copy` も同じ値を返す。引数の束縛 `bind_param_value` と同じ近道・speed_plan.md 3-8）。
+/// ⚠ `copy_stats` の計測では近道を通らない（入口に来た回数を今までどおり数える）。
+#[inline(always)]
+pub(super) fn bind_copy_fast(interp: &mut Interpreter, mode: BindCopy, v: Value) -> Result<Value, String> {
+    if !cfg!(feature = "copy_stats") && Interpreter::is_plain_scalar(&v) {
+        Ok(v)
+    } else {
+        interp.bind_copy(mode, v)
+    }
+}
+
 /// 上の 2 つを `v` 1 つに置き換える（二項演算の結果）。
 #[inline(always)]
 pub(super) fn replace_top2(buf: &mut Vec<Value>, v: Value) {
