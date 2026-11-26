@@ -1971,10 +1971,12 @@ fn unpacking_checks_and_binds_like_the_interpreter() {
         (ok, out, take_error())
     };
     // 検査の文言（VM の `let_tuple_values` と同じ）
-    let targets: [(&[u8], Vec<T>); 3] = [
+    let targets: [(&[u8], Vec<T>); 4] = [
         (b"Lll", vec![T::Let("a".into()), T::Let("b".into())]),
         (b"Lm", vec![T::Mut("a".into())]),
         (b"Ll*", vec![T::Let("a".into()), T::Wildcard]),
+        // 書き換えられうる右辺の `let`（写して凍らせる・known_bugs.md #59）
+        (b"Lcc", vec![T::Let("a".into()), T::Let("b".into())]),
     ];
     for v in [
         tuple(vec![]),
@@ -1985,7 +1987,7 @@ fn unpacking_checks_and_binds_like_the_interpreter() {
         Value::List(Rc::new(RefCell::new(vec![Value::Int(1), Value::Int(2)]))),
     ] {
         for (spec, targets) in &targets {
-            let want = interp.let_tuple_values(targets, v.clone());
+            let want = interp.let_tuple_values(targets, v.clone(), !spec.contains(&b'c'));
             let (ok, out, err) = run(&v, spec, targets.len());
             match want {
                 Ok(vals) => {

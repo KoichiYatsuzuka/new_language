@@ -380,12 +380,13 @@ pub(super) fn let_tuple(
     v: Value,
 ) -> Result<(), String> {
     let decl = &chunk.tuple_decls[idx as usize];
+    let share = decl.share.shares(interp, &chunk.names);
     if decl.slots.is_empty() {
         // 最上位の宣言文: スコープへ宣言する（「既に宣言済み」検査もそちらが行う）。
-        interp.exec_let_tuple_evaled(&decl.targets, v)?;
+        interp.exec_let_tuple_evaled(&decl.targets, v, share)?;
         return Ok(());
     }
-    for (i, val) in interp.let_tuple_values(&decl.targets, v)? {
+    for (i, val) in interp.let_tuple_values(&decl.targets, v, share)? {
         if let Some(slot) = decl.slots[i] {
             buf[base + slot as usize] = val;
         } else if let Some(cell) = decl.cells[i] {

@@ -155,6 +155,8 @@ struct Compiler {
     /// どの束縛にも当たらない」という `Expr::Ident` アームの前提を、解放が破るため。
     /// ⚠⚠ ここに入った名前の読みは `Op::Fail` に落とし、最上位と**同じ `NameError`**にする。
     released_for_targets: HashSet<String>,
+    /// 今開いている `for` の変数（要素を共有している。`let x = <for の変数>` は写す・known_bugs.md #59）。
+    for_targets: HashSet<String>,
     /// ループ変数に取った名前の、関数の枠の slot（`for` の後で同じ名前を宣言し直すときに戻す・known_bugs.md #57）。
     for_frame_slots: HashMap<String, u16>,
     /// ループの間だけ隠しているセル（ループ変数と同じ名前の、捕まえられた `mut`・known_bugs.md #57）。
@@ -380,6 +382,7 @@ impl Compiler {
             temps_in_use: 0,
             toplevel_globals: HashMap::new(),
             released_for_targets: HashSet::new(),
+            for_targets: HashSet::new(),
             for_frame_slots: HashMap::new(),
             hidden_cells: HashMap::new(),
             block_locals: HashSet::new(),

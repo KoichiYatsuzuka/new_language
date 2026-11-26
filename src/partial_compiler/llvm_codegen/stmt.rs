@@ -748,7 +748,7 @@ impl<'a> GenCtx<'a> {
         let names = spec.iter().map(|(n, _)| n.unwrap_or("_")).collect::<Vec<_>>().join("\x1f");
         let names_ptr = self.str_const(names.as_bytes());
         // 積むもの（ハンドルで受ける変数）があれば数える（戻り値は `i32`）
-        if spec.iter().any(|(_, k)| matches!(k, b'l' | b'm' | b'f')) {
+        if spec.iter().any(|(_, k)| matches!(k, b'l' | b'c' | b'm' | b'f')) {
             self.push_sites += 1;
         }
         let ok = self.call_cb(CB_UNPACK, &[
@@ -766,8 +766,10 @@ impl<'a> GenCtx<'a> {
             let ty = match kind {
                 b'i' => Ty::Int,
                 b'd' => Ty::Float,
-                b'l' | b'm' | b'f' => Ty::Handle,
-                _ => continue,
+                b'l' | b'c' | b'm' | b'f' => Ty::Handle,
+                b'_' | b'*' => continue,
+                // ⚠ 知らない種類を黙って飛ばさない（変数が宣言されず、後の読みが別の名前を引く）
+                k => panic!("unpack spec kind '{}' binds nothing", *k as char),
             };
             let (ep, bits) = (self.fresh_reg(), self.fresh_reg());
             self.ec(&format!("{ep} = getelementptr inbounds [{n} x i64], ptr {out}, i32 0, i32 {i}"));
@@ -781,10 +783,17 @@ impl<'a> GenCtx<'a> {
     /// `let a, mut b = t`（speed_plan.md 2-20）。右辺が組のリテラルで、要素が全部数・文字列などなら、組を作らずに束縛する。
     fn gen_let_tuple(&mut self, targets: &[crate::ast::TupleTarget], value: &Expr) {
         use crate::ast::TupleTarget as T;
+        // `let` の要素を共有するか写すか（VM と同じ `let_bind`・known_bugs.md #59 の ②）: 書き換えられない名前の組だけ共有する（`l`）、ほかは
+        // 写して凍らせる（`c`）
+        let local_mut = |e: &Expr| ident_name(e).and_then(|n| self.binding_mut.get(n).copied());
+        let let_kind = match crate::vm::compiler::let_bind(value, local_mut) {
+            crate::vm::compiler::LetBind::Share => b'l',
+            _ => b'c',
+        };
         let named: Vec<(Option<&str>, u8)> = targets
             .iter()
             .map(|t| match t {
-                T::Let(n) | T::Bare(n) => (Some(n.as_str()).filter(|n| *n != "_"), b'l'),
+                T::Let(n) | T::Bare(n) => (Some(n.as_str()).filter(|n| *n != "_"), let_kind),
                 T::Mut(n) => (Some(n.as_str()).filter(|n| *n != "_"), b'm'),
                 T::Wildcard => (None, b'*'),
             })

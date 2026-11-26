@@ -121,6 +121,10 @@
   bound with `mut`, below).
   - ⚠ Python modules used to be translated to Arrow and run by Arrow (`import[py]` until 2026-11-06); the CPython path
     was named `import[py-int]`, which is now a parse error (write `import[py]`; pandas_import_plan.md D-6 / 3-2).
+  - ⚠ A `let` copies whenever its source can change, as `let x = <mut name>` does (known_bugs.md #59): `let b = v` inside
+    `for v in xs` copies the element (the loop variable aliases an element of a container that may change), and
+    `let a, let b = <rhs>` copies each `let` element unless the right-hand side is a name that cannot change (a `let`
+    tuple). Numbers and strings are never copied (same value).
 - **Python objects must be bound with `mut`** (`implementation_plans/pandas_import_plan.md` D-3, task 1-2). A CPython
   object (an `import[py]` value that stays a Python object: instances, functions, arrays, big ints …) is shared, not
   copied, so other references can change it; `let` / `const` / `freeze` and a parameter that is not `mut` cannot hold one

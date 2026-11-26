@@ -667,26 +667,7 @@ impl Compiler {
             // ident ソースのうち**可変性がコンパイル時に分かる**もの（＝slot にある）。
             // 可変なら copy+freeze、不変ならそのまま。slot に無い ident（グローバル・未定義）は
             // **実行時に**ソースの可変性を見る（`FromName`）。判断そのものは `let_bind`（ネイティブと共有）。
-            let local_mut = |e: &Expr| match e {
-                // ⚠⚠ 採番のずれをデバッグビルドで捕まえる（#86）。**この直下のアームが
-                // 同じ判断を `self.slots` 経由でやっている**ので、2 つがずれたら
-                // `let` のコピー＆フリーズが**ソースによって変わる**（黙って違う挙動になる）。
-                // ⚠ **ガードにはしない** — `local_slot` が `None` を返すのは slot が u16 に
-                // 収まらない場合だけで、そこでアームを外すと**別の枝へ落ちて挙動が変わる**。
-                // ここは検査のためだけに呼ぶ。
-                Expr::Ident { name: nm, res: Resolution::Local(s), .. } => {
-                    let _ = self.local_slot(nm, *s);
-                    Some(self.slot_mut.get(*s as usize).copied().unwrap_or(false))
-                }
-                // 捕まえられた `mut` のローカル（セル）は可変。⚠ 以前は大域の名前として実行時に引き、無いので共有していた（#58）
-                Expr::Ident { name: nm, .. } if self.cells.contains_key(nm) => Some(true),
-                Expr::Ident { name: nm, .. } => self
-                    .slots
-                    .get(nm)
-                    .map(|&s| self.slot_mut.get(s as usize).copied().unwrap_or(false)),
-                _ => None,
-            };
-            let store = match super::decls::let_bind(e, local_mut) {
+            let store = match super::decls::let_bind(e, |e| self.source_mutability(e)) {
                 LetBind::Share => Op::StoreLocal(slot),
                 LetBind::CopyFreezeName => Op::StoreLocalCopyFreeze(slot),
                 LetBind::CopyFreezeExpr => Op::StoreLocalFreezeInstance(slot),
@@ -796,7 +777,35 @@ impl Compiler {
     }
 
     /// ループ変数 `name` を、本体の間だけ `fresh` に置く。関数の枠の slot は [`Self::reclaim_for_targets`] のために覚える。
+    /// `let x = <名前>` のソースの可変性（[`super::decls::let_bind`] に渡す）。コンパイル時に分からなければ `None`。
+    pub(super) fn source_mutability(&self, e: &Expr) -> Option<bool> {
+        match e {
+            // `for` の変数は要素を共有している（書き換えられうる容器の要素）ので可変として写す（known_bugs.md #59 の ①。
+            // ネイティブの `binding_mutability` も `for` の対象を可変とする）。⚠ 以前は一時の slot の可変性（表に無いので不変）を
+            // 引いて共有し、`for v in xs: let b = v; v.x = 9.0` の `b.x` が 9.0 になった
+            Expr::Ident { name: nm, .. } if self.for_targets.contains(nm) => Some(true),
+            // ⚠⚠ 採番のずれをデバッグビルドで捕まえる（#86）。**この直下のアームが
+            // 同じ判断を `self.slots` 経由でやっている**ので、2 つがずれたら
+            // `let` のコピー＆フリーズが**ソースによって変わる**（黙って違う挙動になる）。
+            // ⚠ **ガードにはしない** — `local_slot` が `None` を返すのは slot が u16 に
+            // 収まらない場合だけで、そこでアームを外すと**別の枝へ落ちて挙動が変わる**。
+            // ここは検査のためだけに呼ぶ。
+            Expr::Ident { name: nm, res: Resolution::Local(s), .. } => {
+                let _ = self.local_slot(nm, *s);
+                Some(self.slot_mut.get(*s as usize).copied().unwrap_or(false))
+            }
+            // 捕まえられた `mut` のローカル（セル）は可変。⚠ 以前は大域の名前として実行時に引き、無いので共有していた（#58）
+            Expr::Ident { name: nm, .. } if self.cells.contains_key(nm) => Some(true),
+            Expr::Ident { name: nm, .. } => self
+                .slots
+                .get(nm)
+                .map(|&s| self.slot_mut.get(s as usize).copied().unwrap_or(false)),
+            _ => None,
+        }
+    }
+
     pub(super) fn take_for_target(&mut self, name: &str, fresh: u16) {
+        self.for_targets.insert(name.to_string());
         if let Some(i) = self.cells.remove(name) {
             self.hidden_cells.insert(name.to_string(), i);
         }
@@ -807,6 +816,7 @@ impl Compiler {
 
     /// ループを抜けた後の [`Self::take_for_target`] の後始末。
     pub(super) fn release_for_target(&mut self, name: &str) {
+        self.for_targets.remove(name);
         self.slots.remove(name);
         match self.hidden_cells.remove(name) {
             Some(i) => {
@@ -884,9 +894,20 @@ impl Compiler {
             bail("let-tuple-no-target", Some(stmt));
             return None;
         }
+        // `let` の要素を写すか（known_bugs.md #59 の ②・`let x = <右辺>` と同じ判断）。書き換えられない名前の組だけ共有する
+        let local = |e: &Expr| match self.writes_toplevel_globals() {
+            true => None,
+            false => self.source_mutability(e),
+        };
+        let share = match super::decls::let_bind(value, local) {
+            LetBind::Share => crate::vm::chunk::LetShare::Share,
+            LetBind::FromName(n) => crate::vm::chunk::LetShare::FromName(self.add_name(n)),
+            LetBind::CopyFreezeName | LetBind::CopyFreezeExpr => crate::vm::chunk::LetShare::Copy,
+        };
         self.compile_expr(value)?;
         let i = u32::try_from(self.chunk.tuple_decls.len()).ok()?;
         self.chunk.tuple_decls.push(crate::vm::chunk::TupleDecl {
+            share,
             targets: targets.to_vec(),
             slots: if any_slot { slots } else { Vec::new() },
             cells: if any_slot { cells } else { Vec::new() },

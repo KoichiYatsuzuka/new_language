@@ -17,7 +17,7 @@ check_eq(m.literals(3), [3, 1.5, "t!", False, 1.5, 3, 1, "xy", None], "literals"
 m.seen = []
 check_eq([m.from_values((4, 0.5, "s")), m.seen], [[4, 1.5, "s", 4, "s4", 4], ["pair 4"]], "values")
 mut v1 = m.V(1.0, "v")
-check_eq(m.instances(v1), [1.0, 50.0, 9.0, 7.0, 8.0, 100.0, 2.0, 100.0], "instances")
+check_eq(m.instances(v1), [1.0, 50.0, 9.0, 7.0, 8.0, 1.0, 2.0, 100.0], "instances")
 m.seen = []
 check_eq(m.hooks(), ["freeze 1"], "__freeze__")
 check_eq([m.swap_loop(10), m.nested((1, ("a", 2.5)))], [[55, 89], [1, "a", 2.5]], "swaps and nests")

@@ -306,6 +306,8 @@ fn unpack_into(
                 }
                 push_handle(v.clone())
             }
+            // 書き換えられうる右辺の `let` の要素: 写して凍らせる（VM の `let_tuple_values` と同じ・known_bugs.md #59 の ②）
+            b'c' => push_handle(need_interp()?.bind_copy(crate::interpreter::BindCopy::CopyFreeze, v.clone())?),
             _ => push_handle(v.clone()),
         };
     }

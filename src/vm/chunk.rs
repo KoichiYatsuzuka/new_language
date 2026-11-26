@@ -138,8 +138,32 @@ pub struct ChunkEnumDef {
     pub slot: u16,
 }
 
+/// `let a, let b = <右辺>` の `let` の要素の束縛（`let x = <右辺>` と同じ判断・`let_bind`）。
+#[derive(Debug, Clone, Copy)]
+pub enum LetShare {
+    /// 右辺は書き換えられない名前・リテラル: 共有する
+    Share,
+    /// 右辺は書き換えられうる（`mut` の名前・式）: 写して凍らせる
+    Copy,
+    /// 可変性が実行時にしか分からない大域の名前（名前の表の番号）
+    FromName(u32),
+}
+
+impl LetShare {
+    /// 実行時に、共有してよいか。
+    pub fn shares(self, interp: &crate::interpreter::Interpreter, names: &[String]) -> bool {
+        match self {
+            LetShare::Share => true,
+            LetShare::Copy => false,
+            LetShare::FromName(i) => interp.vm_global_is_mutable(&names[i as usize]) == Some(false),
+        }
+    }
+}
+
 /// `let a, b = t` 1 件ぶんの分解情報（#27-c）。
 pub struct TupleDecl {
+    /// `let` の要素を共有するか写すか（known_bugs.md #59 の ②）。
+    pub share: LetShare,
     pub targets: Vec<crate::ast::TupleTarget>,
     /// 各ターゲットの格納先 slot（`Wildcard` と最上位宣言は `None`）。
     ///
