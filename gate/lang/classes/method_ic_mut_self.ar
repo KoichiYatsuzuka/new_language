@@ -1,0 +1,33 @@
+# method_ic_mut_self.ar — `mut self` のメソッドも呼び出しの場所の IC に載る（speed_plan.md 3-1）
+# IC の当たりの道は受け手の可変性を見る: 同じ場所で、可変の受け手で IC が埋まった後に不変の受け手（`let` の値を写して入れた要素は
+# 不変の印を持ったまま）が来ても、今までどおり `cannot call mutable method` になる。以前は `mut self` を IC に載せず、呼ぶたびに
+# ネイティブのメソッドの表・`gen` の表を引いていた。
+from ...lib.check import check_eq
+
+class V:
+    mut n: int
+
+    fn bump(mut self) -> None:
+        self.n += 1
+
+    fn get(let self) -> int:
+        return self.n
+
+fn poke_all(mut xs: list[V]) -> list[str]:
+    mut out: list[str] = []
+    for x in xs:
+        try:
+            x.bump()
+            out.append("ok " + str(x.get()))
+        except TypeError as e:
+            out.append(str(e))
+    return out
+
+mut xs: list[V] = [V(1)]
+let fr = V(2)
+xs.append(fr)
+xs.append(V(3))
+check_eq(poke_all(xs), ["ok 2", "cannot call mutable method 'bump' on immutable instance of 'V'", "ok 4"], "mutable, immutable, mutable")
+check_eq([xs[0].n, xs[1].n, xs[2].n], [2, 2, 4], "only the mutable ones changed")
+# 2 回目: IC が埋まった状態で同じ並び
+check_eq(poke_all(xs), ["ok 3", "cannot call mutable method 'bump' on immutable instance of 'V'", "ok 5"], "again with the IC filled")

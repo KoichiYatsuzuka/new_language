@@ -34,11 +34,12 @@ pub struct NativeCallCache(
     /// を跳ばして `scopes[0].slot(idx)` から直接ディスパッチする。`Cell<u64>` なので Send 安全。
     pub SlotCache,
     /// メソッド呼び出し（`obj.method(args)`）のインラインキャッシュ（method IC）。
-    /// 呼び先が「plain な非 mut-self・単一オーバーロードのインスタンスメソッド
+    /// 呼び先が「単一オーバーロードのインスタンスメソッド
     /// （gen/native/static/class_method でない）」と解決されたとき `class_id` を焼き込む
     /// （`AttrCache` の class_id パッキングを流用、slot/access は未使用）。以後の同一 `class_id`
-    /// は gen_methods/native/static/class_method 判定と不変性フィルタを跳ばして直接ディスパッチする。
-    /// 非 mut-self に限定するのでインスタンス可変性に依存しない。`Cell<u64>` なので Send 安全。
+    /// は gen_methods/native/static/class_method 判定を跳ばして直接ディスパッチする。
+    /// `mut self` のメソッドも載せ、当たりの道が受け手の可変性を見る（不変なら遅い道が誤りを出す・speed_plan.md 3-1）。
+    /// `Cell<u64>` なので Send 安全。
     pub AttrCache,
 );
 
