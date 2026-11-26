@@ -148,6 +148,17 @@ fn call_method_op<const FRAMES: bool>(
                 return Err(e);
             }
         }
+    } else if FRAMES && local.is_none() && matches!(buf[recv_at], Value::Namespace(_)) {
+        // `m.f(..)`: Arrow のモジュールの関数なら、ふつうの関数の呼び出しとして段を積む（speed_plan.md 3-10）
+        match interp.vm_enter_module_fn(buf, split, &chunk.names[name_idx as usize], mut_mask, *node_id) {
+            Ok(EnterCall::Entered) => return Ok(true),
+            Ok(EnterCall::Done) => return Ok(false),
+            Ok(EnterCall::NotTaken) => {}
+            Err(e) => {
+                buf.truncate(split - 1);
+                return Err(e);
+            }
+        }
     } else if !FRAMES {
         let (head, args) = buf.split_at_mut(split);
         if matches!(head[recv_at], Value::Instance(_)) {
@@ -222,7 +233,7 @@ fn call_kw_frames(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>,
         return Ok(None);
     }
     let span = &chunk.spans[kc.span_idx as usize];
-    match interp.vm_enter_fn_shaped(buf, split, kc.mut_mask, &chunk.names[kc.name_idx as usize], kc.span_idx, span, Some(kc)) {
+    match interp.vm_enter_fn_shaped(buf, split, kc.mut_mask, &chunk.names[kc.name_idx as usize], kc.span_idx, Some(span), Some(kc)) {
         Ok(EnterCall::Entered) => Ok(Some(Flow::Enter)),
         Ok(EnterCall::Done) => Ok(Some(Flow::NextAfterCall)),
         Ok(EnterCall::NotTaken) => Ok(None),
@@ -887,7 +898,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
             // 呼ばれる側の段を積む（コールスタック）。外れたら何も変えずに下の一般の道へ
             if FRAMES && matches!(buf[split - 1], Value::Function(_)) {
                 let span = &chunk.spans[*span_idx as usize];
-                match interp.vm_enter_fn(buf, split, *mut_mask, *node_id, &chunk.names[*name_idx as usize], *span_idx, span) {
+                match interp.vm_enter_fn(buf, split, *mut_mask, *node_id, &chunk.names[*name_idx as usize], *span_idx, Some(span)) {
                     Ok(EnterCall::Entered) => return Ok(Flow::Enter),
                     Ok(EnterCall::Done) => return Ok(Flow::NextAfterCall),
                     Ok(EnterCall::NotTaken) => {}

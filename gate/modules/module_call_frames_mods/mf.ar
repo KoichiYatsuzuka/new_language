@@ -1,0 +1,28 @@
+# mf.ar — module_call_frames.ar の補助: モジュールの関数を名前空間から呼ぶ（`m.f(..)`）
+let SCALE = 10
+mut calls = 0
+
+fn scale(let x: int) -> int:
+    calls = calls + 1
+    return x * SCALE
+
+fn with_default(let x: int, let k: int = SCALE + 1) -> int:
+    return x * k
+
+fn chain(let x: int) -> int:
+    return scale(x) + 1
+
+fn count() -> int:
+    return calls
+
+fn fail(let x: int) -> int:
+    if x < 0:
+        raise ValueError("negative " + str(x))
+    return x
+
+fn take_list(let xs: list[int]) -> int:
+    return len(xs)
+
+fn grow(mut xs: list[int]) -> int:
+    xs.append(0)
+    return len(xs)

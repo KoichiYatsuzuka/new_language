@@ -603,7 +603,7 @@ impl Interpreter {
         node_id: u32,
         fn_name: &str,
         span_idx: u32,
-        call_span: &Span,
+        call_span: Option<&Span>,
     ) -> Result<crate::vm::run::EnterCall, String> {
         let Value::Function(fv) = &buf[split - 1] else { return Ok(crate::vm::run::EnterCall::NotTaken) };
         // 既定値を省いた呼び出し（引数が仮引数より少ない）は、並べ直す入口へ（speed_plan.md 3-10）
@@ -623,10 +623,37 @@ impl Interpreter {
             Some(c) => Some(c),
             None => fv.owner_class.clone(),
         };
-        let at = FrameAt { split, result_at: split - 1, take_recv: false, span_idx, call_span: Some(call_span) };
+        let at = FrameAt { split, result_at: split - 1, take_recv: false, span_idx, call_span };
         let prev_globals = self.switch_globals(fv.globals);
         self.vm_push_frame::<false>(buf, at, fv, chunk, plain, None, false, mut_mask, node_id, fn_name, owner, prev_globals)?;
         Ok(crate::vm::run::EnterCall::Entered)
+    }
+
+    /// `m.f(..)`（Arrow のモジュールの関数を名前空間から呼ぶ・`Op::CallMethod`）をコールスタックに積む（speed_plan.md 3-10）。
+    /// `buf[split - 1]` が名前空間、`buf[split..]` が引数。一般の道（`call_method_op` → `vm_method_call_other` →
+    /// `eval_method_call_evaled` の名前空間の腕）は、名前空間からメンバーを引き、Arrow の関数なら呼んだ位置なしで
+    /// `call_value_evaled` に渡す。ここでは引いた関数の値を受け手の欄に置き、ふつうの関数の呼び出し（[`Self::vm_enter_fn`]）として積む。
+    /// ⚠ Python のモジュール・外部言語の関数（`foreign_call_lang`）・関数でないメンバー・無い名前は何も変えずに `NotTaken`
+    ///   （一般の道が呼ぶ・誤りを出す）。積めなかったら受け手の欄を名前空間に戻す。
+    pub(crate) fn vm_enter_module_fn(
+        &mut self,
+        buf: &mut Vec<Value>,
+        split: usize,
+        name: &str,
+        mut_mask: u32,
+        node_id: u32,
+    ) -> Result<crate::vm::run::EnterCall, String> {
+        let Value::Namespace(ns) = &buf[split - 1] else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+        if matches!(ns.live, Some(crate::interpreter::value::NsLive::Python(_))) || Self::foreign_call_lang(&buf[split - 1], name).is_some() {
+            return Ok(crate::vm::run::EnterCall::NotTaken);
+        }
+        let Some(member @ Value::Function(_)) = self.namespace_member(ns, name) else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+        let recv = std::mem::replace(&mut buf[split - 1], member);
+        let r = self.vm_enter_fn(buf, split, mut_mask, node_id, name, crate::vm::run::NO_CALL_SPAN, None);
+        if matches!(r, Ok(crate::vm::run::EnterCall::NotTaken)) {
+            buf[split - 1] = recv;
+        }
+        r
     }
 
     /// 名前つき引数・既定値を省いた関数の呼び出しを、宣言の順の位置引数に並べ直してコールスタックに積む（speed_plan.md 3-10）。
@@ -644,7 +671,7 @@ impl Interpreter {
         mut_mask: u32,
         fn_name: &str,
         span_idx: u32,
-        call_span: &Span,
+        call_span: Option<&Span>,
         kw: Option<&crate::vm::chunk::KwCall>,
     ) -> Result<crate::vm::run::EnterCall, String> {
         use crate::vm::chunk::KW_MISSING;
@@ -747,7 +774,7 @@ impl Interpreter {
         if fv.params.iter().zip(&buf[split..]).any(|(p, v)| Self::may_cast_on_bind(p, v)) {
             let mut evaled = self.take_evaled_buf();
             evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mask >> i) & 1 == 1)));
-            let out = self.exec_fn_bound(Rc::clone(&fv), &evaled, None, true, fn_name, Some(call_span.clone()), owner, Some(chunk));
+            let out = self.exec_fn_bound(Rc::clone(&fv), &evaled, None, true, fn_name, call_span.cloned(), owner, Some(chunk));
             self.recycle_evaled(evaled);
             self.switch_globals(prev_globals);
             let out = crate::interpreter::exec::vars::coerce_binding(fv.return_type.as_deref(), out?);
@@ -756,7 +783,7 @@ impl Interpreter {
             return Ok(crate::vm::run::EnterCall::Done);
         }
         let plain = Self::plain_chunk(&fv, &self.annotations, &buf[split..], 0).is_some();
-        let at = FrameAt { split, result_at: split - 1, take_recv: false, span_idx, call_span: Some(call_span) };
+        let at = FrameAt { split, result_at: split - 1, take_recv: false, span_idx, call_span };
         self.vm_push_frame::<false>(buf, at, fv, chunk, plain, None, false, mask, 0, fn_name, owner, prev_globals)?;
         Ok(crate::vm::run::EnterCall::Entered)
     }

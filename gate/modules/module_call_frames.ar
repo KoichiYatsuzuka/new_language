@@ -1,0 +1,32 @@
+# module_call_frames.ar — `m.f(..)`（モジュールの関数を名前空間から呼ぶ）をコールスタックに積む形（speed_plan.md 3-10）が、一般の道と
+# 同じ結果になること。名前空間からメンバーを引き、Arrow の関数ならふつうの関数の呼び出しとして積む（呼んだ位置は持たない・一般の道と同じ）。
+# 本体はモジュールの大域で走る。既定値はモジュールの大域で評価する。誤りは呼んだ側へ届く。近道は関数をコンパイルした後（2 回目から）に
+# 通るので、どれもループで何度か呼ぶ。
+from ..lib.check import check_eq
+import module_call_frames_mods.mf as m
+
+let SCALE = 2
+
+mut i = 0
+mut caught = 0
+mut xs = [1, 2, 3]
+while i < 3:
+    check_eq(m.scale(i), 10 * i, "the body runs in the module's globals")
+    check_eq(m.with_default(2), 22, "the default is evaluated in the module's globals")
+    check_eq(m.with_default(2, 3), 6, "a given argument")
+    check_eq(m.chain(1), 11, "a module function calling another one")
+    check_eq(m.take_list(xs), 3, "a let list parameter from a mut variable")
+    try:
+        let r = m.fail(-1 - i)
+    except ValueError as e:
+        check_eq(str(e), "negative " + str(-1 - i), "an error reaches the caller")
+        caught += 1
+    i += 1
+
+check_eq(caught, 3, "every call raised")
+check_eq(m.count(), 6, "the module's mut global counted every call")
+mut ys = [1]
+check_eq(m.grow(ys), 2, "a mut parameter")
+check_eq(m.grow(ys), 3, "a mut parameter again")
+check_eq(ys, [1, 0, 0], "the caller sees the writes through the mut parameter")
+check_eq(SCALE, 2, "the caller's global is unchanged")
