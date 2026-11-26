@@ -1042,6 +1042,10 @@ struct GenCtx<'a> {
     plain_methods: HashMap<String, &'a [Param]>,
     /// trait の実装と演算子のメソッドの表（2-16）。
     dispatch: std::rc::Rc<expr::dispatch::DispatchTables>,
+    /// 関数ごとの、持ち上げた入れ子の `fn` の呼び出し（2-24・`lift.rs`）。
+    lifted_calls: std::rc::Rc<lift::LiftedCalls>,
+    /// 今出している関数のシンボル（どの変種でも・`lifted_calls` を引く鍵）。
+    lift_fn: String,
 
     // Class field type information for type-specialised field reads.
     // class_name → field_name → Ty (Int | Float only; Handle fields are excluded)
@@ -1269,11 +1273,13 @@ struct EligScope<'s> {
     fns: &'s HashMap<String, &'s [Param]>,
     /// 今見ている `finally` の入れ子の深さ（2-23）。
     finally_nest: usize,
+    /// 持ち上げる入れ子の `fn` の名前（speed_plan.md 2-24・`lift.rs`）。その定義の文は何も出さない。
+    lifted: HashSet<&'s str>,
 }
 
 impl<'s> EligScope<'s> {
     fn new(params: &'s [Param], fns: &'s HashMap<String, &'s [Param]>) -> Self {
-        EligScope { declared: params.iter().map(|p| p.name.as_str()).collect(), fns, finally_nest: 0 }
+        EligScope { declared: params.iter().map(|p| p.name.as_str()).collect(), fns, finally_nest: 0, lifted: HashSet::new() }
     }
 
     /// 名前つき引数を含む呼び出しが、位置引数の呼び出しに直せるか（生成側 `GenCtx::normalized_args` と同じ判定）。
@@ -1400,6 +1406,8 @@ fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> bool {
                     MatchPattern::IsType(_) => true,
                 }) && body_eligible(&a.body, sc)
             }),
+        // 持ち上げる入れ子の `fn`（2-24）: 本体は別の関数としてコンパイルし、呼び出しは直接の呼び出しにする
+        Stmt::FnDef { name, .. } => sc.lifted.contains(name.as_str()),
         _ => false,
     }
 }
@@ -1622,6 +1630,47 @@ fn stmt_eligible_gen<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> bool {
     }
 }
 
+/// 外の関数 `e` と、その持ち上げた入れ子の `fn`（`list`・2-24）を対象に足す。持ち上げた `fn` が 1 つでも対象にならなければ、外の関数も
+/// 対象にしない（外の本体の呼び出しが、無い関数を呼ぶことになる）。
+fn push_with_lifted<'a>(
+    eligible: &mut Vec<EligibleFn<'a>>,
+    e: EligibleFn<'a>,
+    list: Option<&'a Vec<lift::Lifted<'a>>>,
+    fns: &HashMap<String, &[Param]>,
+    lifted_calls: &mut lift::LiftedCalls,
+) {
+    let Some(list) = list else {
+        eligible.push(e);
+        return;
+    };
+    let mut inner = Vec::new();
+    for l in list {
+        if !body_eligible(l.body, &mut EligScope::new(&l.params, fns)) || ann_has_intersection(&l.params, l.return_type) {
+            return;
+        }
+        inner.push(EligibleFn {
+            symbol: l.symbol.clone(),
+            orig_name: l.name,
+            class_name: None,
+            params: &l.params,
+            return_type: l.return_type,
+            body: l.body,
+            is_gen: false,
+            internal: true,
+        });
+    }
+    let calls: HashMap<String, (String, Vec<String>)> =
+        list.iter().map(|l| (l.name.to_string(), (l.symbol.clone(), l.captures.clone()))).collect();
+    for l in list {
+        // 持ち上げた `fn` の中の再帰
+        let own = calls.get(l.name).cloned().into_iter().map(|c| (l.name.to_string(), c)).collect();
+        lifted_calls.insert(l.symbol.clone(), own);
+    }
+    lifted_calls.insert(e.symbol.clone(), calls);
+    eligible.push(e);
+    eligible.extend(inner);
+}
+
 fn ann_has_intersection(params: &[crate::ast::Param], return_type: Option<&str>) -> bool {
     params.iter().any(|p| {
         p.type_ann.as_deref().is_some_and(|ann| ann.contains("Intersection["))
@@ -1645,6 +1694,8 @@ struct EligibleFn<'a> {
     return_type: Option<&'a str>,
     body:        &'a [Stmt],
     is_gen:      bool,
+    /// 持ち上げた入れ子の `fn`（2-24）: `.arc` の公開の表に載せない（VM からは呼ばない）
+    internal:    bool,
 }
 
 /// `FnDef` / `GenDef` がネイティブ codegen の対象かを判定し、対象なら [`EligibleFn`] を組む（#82）。
@@ -1660,14 +1711,21 @@ struct EligibleFn<'a> {
 /// ① 適格判定（`body_eligible` / `body_eligible_gen`）
 /// ② `is_abstract` は `fn` にしか無い
 /// ③ `gen` は戻り値注釈を見ない（`return_type: None` で交差型検査も `None`）。
-fn eligible_fn<'a>(stmt: &'a Stmt, class_name: Option<&str>, fns: &HashMap<String, &[Param]>) -> Option<EligibleFn<'a>> {
+fn eligible_fn<'a>(
+    stmt: &'a Stmt,
+    class_name: Option<&str>,
+    fns: &HashMap<String, &[Param]>,
+    lifted: &HashSet<&'a str>,
+) -> Option<EligibleFn<'a>> {
     let symbolize = |name: &str| match class_name {
         Some(c) => method_symbol(c, name),
         None => name.to_string(),
     };
     match stmt {
         Stmt::FnDef { name, template_params, params, body, is_abstract, return_type, .. } => {
-            if !template_params.is_empty() || *is_abstract || !body_eligible(body, &mut EligScope::new(params, fns)) {
+            let mut sc = EligScope::new(params, fns);
+            sc.lifted = lifted.clone();
+            if !template_params.is_empty() || *is_abstract || !body_eligible(body, &mut sc) {
                 return None;
             }
             if ann_has_intersection(params, return_type.as_deref()) {
@@ -1681,6 +1739,7 @@ fn eligible_fn<'a>(stmt: &'a Stmt, class_name: Option<&str>, fns: &HashMap<Strin
                 return_type: return_type.as_deref(),
                 body,
                 is_gen: false,
+                internal: false,
             })
         }
         Stmt::GenDef { name, template_params, params, body, .. } => {
@@ -1698,6 +1757,7 @@ fn eligible_fn<'a>(stmt: &'a Stmt, class_name: Option<&str>, fns: &HashMap<Strin
                 return_type: None,
                 body,
                 is_gen: true,
+                internal: false,
             })
         }
         _ => None,
@@ -1836,7 +1896,6 @@ pub fn generate_llvm_module(
     stmts: &[Stmt],
     annotations: &AstAnnotations,
 ) -> Option<(String, Vec<FnExport>)> {
-    let mut eligible: Vec<EligibleFn> = Vec::new();
     let top_overloads = overloaded_names(stmts);
 
     // ⚠ 収集の**順序**が emit 順（＝生成 IR）を決める。最上位は `stmts` 順、
@@ -1844,23 +1903,50 @@ pub fn generate_llvm_module(
     let plain_fns = call_args::plain_functions(stmts);
     let plain_methods = call_args::plain_methods(stmts);
     let dispatch = std::rc::Rc::new(expr::dispatch::DispatchTables::new(stmts));
+    // 入れ子の `fn` の持ち上げ（2-24・`lift.rs`）: 先に全部求めておく（下の対象の並びが借りる）
+    let mut lifts: HashMap<*const Stmt, Vec<lift::Lifted>> = HashMap::new();
+    for s in stmts {
+        let fns: Vec<(&Stmt, String)> = match s {
+            Stmt::FnDef { name, .. } => vec![(s, name.clone())],
+            Stmt::ClassDef { name: class_name, body: class_body, template_params, .. } if template_params.is_empty() => class_body
+                .iter()
+                .filter_map(|m| match m {
+                    Stmt::FnDef { name, .. } => Some((m, method_symbol(class_name, name))),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        for (f, symbol) in fns {
+            if let Stmt::FnDef { params, body, .. } = f {
+                if let Some(l) = lift::lift_nested_fns(&symbol, params, body, annotations) {
+                    lifts.insert(f as *const Stmt, l);
+                }
+            }
+        }
+    }
+    let mut lifted_calls: lift::LiftedCalls = HashMap::new();
+    let mut eligible: Vec<EligibleFn> = Vec::new();
+    let lifted_names = |s: &Stmt| -> HashSet<&str> {
+        lifts.get(&(s as *const Stmt)).map(|l| l.iter().map(|x| x.name).collect()).unwrap_or_default()
+    };
     for s in stmts {
         match s {
             Stmt::FnDef { .. } | Stmt::GenDef { .. } => {
-                if let Some(e) = eligible_fn(s, None, &plain_fns)
+                if let Some(e) = eligible_fn(s, None, &plain_fns, &lifted_names(s))
                     .filter(|e| !top_overloads.contains(e.orig_name) && ffi_embeddable(e, annotations))
                 {
-                    eligible.push(e);
+                    push_with_lifted(&mut eligible, e, lifts.get(&(s as *const Stmt)), &plain_fns, &mut lifted_calls);
                 }
             }
             Stmt::ClassDef { name: class_name, body: class_body, template_params, .. } => {
                 if !template_params.is_empty() { continue; }
                 let overloads = overloaded_names(class_body);
                 for method_stmt in class_body {
-                    if let Some(e) = eligible_fn(method_stmt, Some(class_name), &plain_fns)
+                    if let Some(e) = eligible_fn(method_stmt, Some(class_name), &plain_fns, &lifted_names(method_stmt))
                         .filter(|e| !overloads.contains(e.orig_name) && ffi_embeddable(e, annotations))
                     {
-                        eligible.push(e);
+                        push_with_lifted(&mut eligible, e, lifts.get(&(method_stmt as *const Stmt)), &plain_fns, &mut lifted_calls);
                     }
                 }
             }
@@ -1979,6 +2065,7 @@ pub fn generate_llvm_module(
         ctx.plain_fns = plain_fns.clone();
         ctx.plain_methods = plain_methods.clone();
         ctx.dispatch = dispatch.clone();
+        ctx.lifted_calls = std::rc::Rc::new(lifted_calls.clone());
         ctx.blk_sigs = blk_sigs.clone();
         ctx.blk_ok = blk_ok.clone();
 
@@ -2125,6 +2212,7 @@ pub fn generate_llvm_module(
     module.push_str(&ctx.fn_defs);
 
     let exports: Vec<FnExport> = eligible.iter()
+        .filter(|f| !f.internal)
         .map(|f| FnExport {
             name:       f.orig_name.to_string(),
             n_params:   f.params.len(),
@@ -2136,6 +2224,7 @@ pub fn generate_llvm_module(
 
 mod call_args;
 mod context;
+mod lift;
 mod num;
 mod expr;
 mod stmt;

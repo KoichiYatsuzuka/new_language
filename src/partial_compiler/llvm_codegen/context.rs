@@ -59,6 +59,8 @@ impl<'a> GenCtx<'a> {
             plain_fns:       HashMap::new(),
             plain_methods:   HashMap::new(),
             dispatch:        Default::default(),
+            lifted_calls:    Default::default(),
+            lift_fn:         String::new(),
             block_stack:     Vec::new(),
             class_fields,
             class_fields_ord,

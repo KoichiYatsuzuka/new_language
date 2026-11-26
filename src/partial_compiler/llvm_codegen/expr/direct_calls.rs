@@ -193,6 +193,15 @@ impl<'a> GenCtx<'a> {
         self.call_impl(name, &ops.join(", "), ret, save, None)
     }
 
+    /// `func` が、今の関数から持ち上げた入れ子の `fn` の呼び名なら、そのシンボルと捕まえた名前（2-24・`lift.rs`）。
+    pub(in crate::partial_compiler::llvm_codegen) fn lifted_call(&self, func: &Expr) -> Option<(String, Vec<String>)> {
+        let name = ident_name(func)?;
+        if self.locals.contains_key(name) {
+            return None;
+        }
+        self.lifted_calls.get(&self.lift_fn)?.get(name).cloned()
+    }
+
     /// `name` が**このモジュールでコンパイルされた関数**か（＝`@{name}_impl` を直接呼べるか）。
     ///
     /// ⚠ `locals` を必ず除く。同名のローカル変数があるとそちらが優先されるので、

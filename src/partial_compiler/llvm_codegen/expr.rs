@@ -167,6 +167,11 @@ impl<'a> GenCtx<'a> {
             }
 
             Expr::Call { func, args, node_id, span, .. } => {
+                // 持ち上げた入れ子の `fn`（2-24）: 捕まえた名前を引数に足して直接呼ぶ
+                if let Some((symbol, captures)) = self.lifted_call(func) {
+                    let (f, all) = super::lift::lifted_call_parts(&symbol, &captures, args);
+                    return self.gen_call_expr(&f, &all, CallSite { node_id: *node_id, span, written: all.len() });
+                }
                 self.gen_call_expr(func, args, CallSite { node_id: *node_id, span, written: args.len() })
             }
 

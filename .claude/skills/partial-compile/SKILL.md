@@ -197,7 +197,7 @@ The eligibility check recurses into nested `if`, `while`, `for`, `match`, and `b
 | Statement | Notes |
 |-----------|-------|
 | `import` | No cross-module inlining |
-| Nested `fn` / `gen` definition | Requires runtime closure capture |
+| Nested `fn` / `gen` definition | Requires runtime closure capture — **except** a nested `fn` that captures only immutable outer bindings (`let` / `const` / non-`mut` parameters, not `for` / `except` variables) and is only called directly with positional arguments: it is lifted to an internal function `{outer}${name}` whose extra parameters are the captures, and the calls become direct calls passing them (`llvm_codegen/lift.rs`, speed_plan.md 2-24; recursion too; not in the `.arc` export table). If any nested definition of a function cannot be lifted, the function stays in the VM |
 | Nested `class` / `trait` definition | Type-system structure, not native-compilable |
 | `try` / `finally` nested more than 4 deep inside `finally` bodies | Same limit as the VM (`MAX_FINALLY_NEST`): every escape copies the `finally` bodies it crosses |
 | `static mut` declaration | Shared global cell keyed by source position; not representable in LLVM IR |

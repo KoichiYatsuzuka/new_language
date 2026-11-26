@@ -2260,3 +2260,68 @@ fn nested(let n: int) -> int:
     // `finally` の入れ子は 4 段まで（VM と同じ）
     assert!(!ir.contains("@nested_impl("));
 }
+
+/// 入れ子の `fn` の持ち上げ（speed_plan.md 2-24）: 外の書き換えられない値だけを捕まえ、直接呼ぶだけの `fn` は、捕まえた値を引数に足した
+/// 内部関数になり、外の関数から直接呼ばれる。公開の表には載らない。ほかの形は外の関数ごと対象外のまま。
+#[test]
+fn nested_fns_are_lifted() {
+    let src = "\
+fn add(let a: int, let b: int) -> int:
+    return a + b
+
+fn outer(let n: int) -> float:
+    let k = 2.0
+    fn addk(let x: float) -> float:
+        return x + k
+    return addk(1.0) + float(n)
+
+fn shadow(let a: int) -> int:
+    let d = 1000
+    fn add(let x: int, let y: int) -> int:
+        return x + y + d
+    return add(a, 1)
+
+fn rec(let n: int) -> int:
+    let base = 1
+    fn go(let m: int) -> int:
+        if m <= 1:
+            return base
+        return m * go(m - 1)
+    return go(n)
+
+fn as_value(let n: int) -> int:
+    fn inc(let x: int) -> int:
+        return x + n
+    let f = inc
+    return f(1)
+
+fn mut_capture(let n: int) -> int:
+    mut total = 0
+    fn bump(let v: int) -> None:
+        total += v
+    bump(n)
+    return total
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, exports) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    // 捕まえた値（`k`）は数のまま足した仮引数で渡る
+    assert!(ir.contains("define internal double @outer$addk_impl(double %_h0, double %_h1)"), "{ir}");
+    assert!(ir.contains("call double @outer$addk_impl(double 1.0, double"), "{ir}");
+    // モジュールの同じ名前の関数でなく、入れ子の方を呼ぶ（どの変種でも）
+    let shadow: Vec<&str> = ir.lines().skip_while(|l| !l.starts_with("define internal i64 @shadow_impl(")).take_while(|l| *l != "}").collect();
+    assert!(shadow.iter().any(|l| l.contains("@shadow$add_")) && !shadow.iter().any(|l| l.contains("@add_impl(")), "{shadow:?}");
+    if let Some(i) = ir.find("@shadow_typed(") {
+        let typed: Vec<&str> = ir[i..].lines().take_while(|l| *l != "}").collect();
+        assert!(!typed.iter().any(|l| l.contains("@add_typed(")), "{typed:?}");
+    }
+    // 再帰は捕まえた値を渡し続ける
+    assert!(ir.contains("define internal i64 @rec$go_impl(i64 %_h0, i64 %_h1)"));
+    // 値として使う・`mut` を捕まえる形は、外の関数ごと対象外
+    assert!(!ir.contains("@as_value_impl(") && !ir.contains("@mut_capture_impl("));
+    // 持ち上げた関数は公開の表に載らない
+    let names: Vec<&str> = exports.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["add", "outer", "shadow", "rec"]);
+}
