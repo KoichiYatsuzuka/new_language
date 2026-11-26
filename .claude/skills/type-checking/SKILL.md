@@ -314,6 +314,10 @@ pandas_import_plan.md 6-5; empty otherwise). `resolve_protocols` turns the `Name
 - Type parameters are replaced by the arguments (`protocol_subst`; a bare generic protocol in a type test reads them as
   `Unresolved`). The members of a protocol-typed value are read the same way (`protocol_members`): method calls on it are
   checked against the requirement's signature (`check_protocol_method_call`) and fields have the substituted type.
+- A method call on an **instance** whose class method table lacks the method — a trait-typed value (`s: Shape`) or a class
+  using a trait's default method — is checked against the trait's declared signature (`check_instance_method_call` →
+  `trait_method_sigs_of`, which walks the bases; traits with type parameters are skipped). The class definition check
+  already guarantees implementations return the declared type (speed_plan.md D-11 / U-3; it used to be `Unresolved`).
 - Methods match by **subtyping** (`method_sig_matches_protocol`): parameters may be wider, the return narrower; names and
   counts must match. Fields must have the same type both ways.
 - Self-referential protocols stop through `TypeChecker::protocol_assumptions` (a pair being checked is assumed to hold).
