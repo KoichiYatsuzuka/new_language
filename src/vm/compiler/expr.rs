@@ -429,6 +429,7 @@ impl Compiler {
                                     span_idx: 0,
                                     node_id: *node_id,
                                     arg_names,
+                                    plan: Default::default(),
                                 });
                                 self.emit(Op::CallMethodKw(i));
                             }
@@ -468,6 +469,7 @@ impl Compiler {
                                     span_idx: site,
                                     node_id: *node_id,
                                     arg_names,
+                                    plan: Default::default(),
                                 });
                                 self.emit(Op::CallBuiltinKw(i));
                             }

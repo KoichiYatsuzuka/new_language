@@ -604,13 +604,17 @@ impl Interpreter {
         fn_name: &str,
         span_idx: u32,
         call_span: &Span,
-    ) -> Result<bool, String> {
-        let Value::Function(fv) = &buf[split - 1] else { return Ok(false) };
+    ) -> Result<crate::vm::run::EnterCall, String> {
+        let Value::Function(fv) = &buf[split - 1] else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+        // 既定値を省いた呼び出し（引数が仮引数より少ない）は、並べ直す入口へ（speed_plan.md 3-10）
+        if fv.params.len() != buf.len() - split {
+            return self.vm_enter_fn_shaped(buf, split, mut_mask, fn_name, span_idx, call_span, None);
+        }
         let (chunk, plain) = match Self::plain_chunk(fv, &self.annotations, &buf[split..], 0) {
             Some(c) => (c, true),
             None => match self.direct_chunk(fv, &buf[split..], 0) {
                 Some(c) => (c, false),
-                None => return Ok(false),
+                None => return Ok(crate::vm::run::EnterCall::NotTaken),
             },
         };
         let fv = Rc::clone(fv);
@@ -620,7 +624,141 @@ impl Interpreter {
             None => fv.owner_class.clone(),
         };
         let at = FrameAt { split, result_at: split - 1, take_recv: false, span_idx, call_span: Some(call_span) };
-        self.vm_push_frame::<false>(buf, at, fv, chunk, plain, None, false, mut_mask, node_id, fn_name, owner)
+        let prev_globals = self.switch_globals(fv.globals);
+        self.vm_push_frame::<false>(buf, at, fv, chunk, plain, None, false, mut_mask, node_id, fn_name, owner, prev_globals)?;
+        Ok(crate::vm::run::EnterCall::Entered)
+    }
+
+    /// 名前つき引数・既定値を省いた関数の呼び出しを、宣言の順の位置引数に並べ直してコールスタックに積む（speed_plan.md 3-10）。
+    /// `buf[split - 1]` が呼ぶ関数、`buf[split..]` が引数（書いた順）、`kw` は名前つき引数の副表（`Op::CallKw`・位置引数だけなら
+    /// `None`）。並べ直しの規則は一般の道（`exec_fn_evaled_recv` → `positional_evaled`）と同じで、外れたら**何も変えずに**
+    /// `NotTaken`（呼ぶ側が一般の道へ。誤りの文言も一般の道が出す）。
+    /// 一般の道と同じ順: クラスの文脈を取る → 大域を差し替える → 省いた引数の既定値を仮引数の順に評価する → 束縛する。
+    /// 名前から仮引数の番号への照合は呼び出しの場所に覚える（`KwCall::plan`・同じ定義を呼ぶ間は名前を引き直さない）。
+    /// ⚠ `__cast__` の要る引数があれば（既定値はもう評価してあるので）、そこからは一般の道と同じ `exec_fn_bound` で呼んで `Returned`。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn vm_enter_fn_shaped(
+        &mut self,
+        buf: &mut Vec<Value>,
+        split: usize,
+        mut_mask: u32,
+        fn_name: &str,
+        span_idx: u32,
+        call_span: &Span,
+        kw: Option<&crate::vm::chunk::KwCall>,
+    ) -> Result<crate::vm::run::EnterCall, String> {
+        use crate::vm::chunk::KW_MISSING;
+        let argc = buf.len() - split;
+        let Value::Function(fv) = &buf[split - 1] else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+        let params = &fv.params;
+        let n = params.len();
+        if fv.bound.is_some() || n > 32 || argc > n || params.iter().any(|p| p.variadic) {
+            return Ok(crate::vm::run::EnterCall::NotTaken);
+        }
+        let Some(shared) = fv.vm_chunk.as_ref() else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+        // 仮引数 i へ渡す引数の番号（`positional_evaled` の `given`）
+        let mut order = [KW_MISSING; 32];
+        match kw {
+            None => order[..argc].iter_mut().enumerate().for_each(|(i, o)| *o = i as u8),
+            Some(kc) => {
+                let cached = match &*kc.plan.borrow() {
+                    Some((owner, plan)) if shared.is(owner) => {
+                        order[..n].copy_from_slice(plan);
+                        true
+                    }
+                    _ => false,
+                };
+                if !cached {
+                    for (j, name) in kc.arg_names.iter().enumerate() {
+                        let at = match name.as_deref() {
+                            None => j,
+                            // `*xs` / `**d` は一般の道で広げる
+                            Some(crate::ast::SPREAD_ARG_KEY) | Some(crate::ast::KW_SPREAD_ARG_KEY) => return Ok(crate::vm::run::EnterCall::NotTaken),
+                            Some(name) => match params.iter().position(|p| p.name == name) {
+                                Some(at) => at,
+                                None => return Ok(crate::vm::run::EnterCall::NotTaken),
+                            },
+                        };
+                        if at >= n || order[at] != KW_MISSING {
+                            return Ok(crate::vm::run::EnterCall::NotTaken);
+                        }
+                        order[at] = j as u8;
+                    }
+                    *kc.plan.borrow_mut() = Some((shared.downgrade(), order[..n].to_vec().into_boxed_slice()));
+                }
+            }
+        }
+        // 省いた仮引数は既定値を持つこと（無ければ一般の道が個数の誤りを出す）
+        if params.iter().zip(&order[..n]).any(|(p, &o)| o == KW_MISSING && p.default.is_none()) {
+            return Ok(crate::vm::run::EnterCall::NotTaken);
+        }
+        let Some(Some(chunk)) = shared.lookup(&self.annotations) else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+        let fv = Rc::clone(fv);
+        // ここから先は引き返さない。引数を宣言の順に並べ直す（値を移すだけ・利用者のコードは走らない）。
+        // `mut` の値かの印も並べ直す。既定値は保守的に `mut`（`positional_evaled` と同じ）。⚠ 重ならない引数の印（4-6）は書いた順の
+        // ものなので使わない（一般の道でも、並べ直した後の並びには印が当たらない）
+        let mut mask = 0u32;
+        let mut missing = 0u32;
+        if kw.is_none() {
+            // ⚠ ここへ来るのは仮引数より少ないとき（`argc < n <= 32`）なので、`1 << argc` はあふれない
+            mask = mut_mask & ((1u32 << argc) - 1);
+            for i in argc..n {
+                buf.push(Value::None);
+                missing |= 1 << i;
+                mask |= 1 << i;
+            }
+        } else {
+            for (i, &o) in order[..n].iter().enumerate() {
+                if o == KW_MISSING {
+                    buf.push(Value::None);
+                    missing |= 1 << i;
+                    mask |= 1 << i;
+                } else {
+                    let v = std::mem::replace(&mut buf[split + o as usize], Value::None);
+                    buf.push(v);
+                    if (mut_mask >> o) & 1 == 1 {
+                        mask |= 1 << i;
+                    }
+                }
+            }
+            buf.drain(split..split + argc);
+        }
+        // 一般の道（`exec_fn_evaled_recv`）と同じクラスの文脈・大域
+        let owner = match self.class_call_ctx.take() {
+            Some(c) => Some(c),
+            None => fv.owner_class.clone(),
+        };
+        let prev_globals = self.switch_globals(fv.globals);
+        // 省いた引数の既定値を、仮引数の順に、定義したモジュールの大域で評価する（`positional_evaled` と同じ）
+        for i in 0..n {
+            if missing & (1 << i) != 0 {
+                let Some(default) = fv.params[i].default.as_ref() else { unreachable!("checked above") };
+                match self.eval(default) {
+                    Ok(v) => buf[split + i] = v,
+                    Err(e) => {
+                        self.switch_globals(prev_globals);
+                        buf.truncate(split);
+                        return Err(e);
+                    }
+                }
+            }
+        }
+        // `__cast__` が起きうる引数があれば、一般の道（`exec_fn_evaled_inner` の並べ直しの後）と同じ `exec_fn_bound` で呼ぶ
+        if fv.params.iter().zip(&buf[split..]).any(|(p, v)| Self::may_cast_on_bind(p, v)) {
+            let mut evaled = self.take_evaled_buf();
+            evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mask >> i) & 1 == 1)));
+            let out = self.exec_fn_bound(Rc::clone(&fv), &evaled, None, true, fn_name, Some(call_span.clone()), owner, Some(chunk));
+            self.recycle_evaled(evaled);
+            self.switch_globals(prev_globals);
+            let out = crate::interpreter::exec::vars::coerce_binding(fv.return_type.as_deref(), out?);
+            buf.truncate(split - 1);
+            buf.push(out);
+            return Ok(crate::vm::run::EnterCall::Done);
+        }
+        let plain = Self::plain_chunk(&fv, &self.annotations, &buf[split..], 0).is_some();
+        let at = FrameAt { split, result_at: split - 1, take_recv: false, span_idx, call_span: Some(call_span) };
+        self.vm_push_frame::<false>(buf, at, fv, chunk, plain, None, false, mask, 0, fn_name, owner, prev_globals)?;
+        Ok(crate::vm::run::EnterCall::Entered)
     }
 
     /// コールスタックへメソッドの段を積む（[`Self::vm_enter_fn`] のメソッド版・判定は [`Self::try_call_method_direct`] と同じ）。
@@ -651,11 +789,14 @@ impl Interpreter {
         let result_at = if take_recv { split - 1 } else { split };
         let at = FrameAt { split, result_at, take_recv, span_idx: crate::vm::run::NO_CALL_SPAN, call_span: None };
         // インスタンスメソッドのクラスの文脈は受け手から張る（`class_call_ctx` は取らない・`try_call_method_direct` と同じ）
-        self.vm_push_frame::<true>(buf, at, f, chunk, plain, Some(obj), recv_mut, mut_mask, node_id, method_name, None)
+        let prev_globals = self.switch_globals(f.globals);
+        self.vm_push_frame::<true>(buf, at, f, chunk, plain, Some(obj), recv_mut, mut_mask, node_id, method_name, None, prev_globals)?;
+        Ok(true)
     }
 
     /// 段を積む本体（関数・メソッド共通）。一般の道の `run_direct`（大域を差し替える → 束縛）→ `run_vm_method`（クラスの文脈 →
     /// 呼び出し名）→ `vm::run`（深さの検査 → セル）と**同じ順**で入る。抜けるのは `vm::run::pop_frame_ok` / `pop_frame_err`。
+    /// ⚠ 大域は呼ぶ側が差し替えてから渡す（`prev_globals`。既定値の評価を差し替えた大域で行う入口があるため）。誤りなら戻す。
     #[allow(clippy::too_many_arguments)]
     fn vm_push_frame<const HAS_SELF: bool>(
         &mut self,
@@ -670,7 +811,8 @@ impl Interpreter {
         node_id: u32,
         fn_name: &str,
         owner: Option<Rc<crate::interpreter::ClassValue>>,
-    ) -> Result<bool, String> {
+        prev_globals: u32,
+    ) -> Result<(), String> {
         // 引数がどれも確かめの要らない形なら（`plain`・`plain_chunk`）、引数の写しの判定は要らない（受け手の規則だけ残す・
         // `direct_copy_plan` の引数の項はどれも偽になる）
         let (wants_copy, disjoint) = if plain {
@@ -678,7 +820,6 @@ impl Interpreter {
         } else {
             self.direct_copy_plan(&fn_val, &buf[at.split..], usize::from(HAS_SELF), recv_mut, mut_mask, node_id)
         };
-        let prev_globals = self.switch_globals(fn_val.globals);
         // 呼ばれる側の枠は、引数が並んでいる所から始める（引数をその場で束縛する・speed_plan.md 3-1）。受け手は枠の 0 番:
         // 積み場の受け手（`CallMethod`）はすぐ下の欄（取り出して空いた所）、枠の変数の受け手（`CallMethodLocal`）は引数の前に欄を作る
         let base = match (HAS_SELF, at.take_recv) {
@@ -722,7 +863,7 @@ impl Interpreter {
             #[cfg(feature = "prof")]
             _prof: crate::prof::CurGuard::new(),
         });
-        Ok(true)
+        Ok(())
     }
 
     /// コールスタックの段が値を返して抜ける（`run_vm_method` → `run_direct` の後半と同じ順）: 呼び出し名とクラスの文脈を戻し、

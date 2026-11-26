@@ -33,6 +33,9 @@ use super::op::Op;
 #[derive(Clone, Default)]
 pub struct SharedFnChunk(std::rc::Rc<std::cell::RefCell<Option<CachedFnChunk>>>);
 
+/// [`SharedFnChunk`] の弱い参照（[`SharedFnChunk::downgrade`]）。
+pub struct WeakFnChunk(std::rc::Weak<std::cell::RefCell<Option<CachedFnChunk>>>);
+
 struct CachedFnChunk {
     /// コンパイル時の注釈テーブル。**アドレス再利用を防ぐため `Rc` ごと保持する**。
     annot: std::rc::Rc<crate::type_check::AstAnnotations>,
@@ -51,6 +54,17 @@ impl SharedFnChunk {
             Some(c) if std::rc::Rc::ptr_eq(&c.annot, annot) => Some(c.chunk.clone()),
             _ => None,
         }
+    }
+
+    /// 定義サイトを指す弱い参照（呼び出しの場所の照合の結果が、どの定義のものかを覚える・speed_plan.md 3-10）。
+    /// ⚠ `Weak` は確保した領域を手放さないので、覚えている間は同じ番地が別の定義に使い回されない。
+    pub fn downgrade(&self) -> WeakFnChunk {
+        WeakFnChunk(std::rc::Rc::downgrade(&self.0))
+    }
+
+    /// `w` がこの定義サイトを指すか。
+    pub fn is(&self, w: &WeakFnChunk) -> bool {
+        std::ptr::eq(std::rc::Rc::as_ptr(&self.0), w.0.as_ptr())
     }
 
     /// コンパイル結果を覚える（非対応＝`None` も覚えて再挑戦を防ぐ）。
@@ -190,7 +204,13 @@ pub struct KwCall {
     /// 各引数の名前。`None` = 位置引数、`Some("...")` = 可変長（値はリストに畳んである）。
     /// 長さは `argc` と一致する。
     pub arg_names: Vec<Option<String>>,
+    /// 呼び出しの場所の照合の結果（speed_plan.md 3-10）: 呼ぶ関数の定義サイトと、仮引数 i へ渡す引数の番号（書いた順・
+    /// [`KW_MISSING`] は省いた＝既定値）。最初に呼んだときに作り、同じ定義を呼ぶ間は名前を引き直さない。
+    pub plan: std::cell::RefCell<Option<(WeakFnChunk, Box<[u8]>)>>,
 }
+
+/// [`KwCall::plan`] の、引数を渡さない仮引数の印。
+pub const KW_MISSING: u8 = u8::MAX;
 
 /// native の `mut` ポインタ引数の**書き戻し先**（#48）。`Chunk::wb_targets` の要素。
 ///

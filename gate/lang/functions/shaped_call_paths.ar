@@ -1,0 +1,79 @@
+# shaped_call_paths.ar — 名前つき引数・既定値を省いた関数の呼び出し（speed_plan.md 3-10）が、一般の道と同じ結果になること
+# 関数の値を呼ぶとき、引数を宣言の順の位置引数に並べ直してコールスタックに積む（名前から仮引数の番号への照合は呼び出しの場所に覚える）。
+# 一般の道と同じ順: 引数は書いた順に評価し、省いた引数の既定値は呼ぶたびに、仮引数の順に、定義したモジュールの大域で評価する。
+# `__cast__` の要る引数は一般の束縛で呼ぶ。名前の誤り・重複は一般の道が誤りを出す。近道は関数をコンパイルした後（2 回目から）に
+# 通り、照合は 1 回目に覚えるので、どれもループで何度か呼ぶ。
+from ...lib.check import check_eq, emit, check_output
+import shaped_call_paths_mods.defaults as dm
+from shaped_call_paths_mods.defaults import with_mod_default
+
+class Wrapper:
+    let val: int
+
+    fn __cast__[int](let self) -> int:
+        return self.val
+
+let BASE = 1
+
+fn tag(let s: str) -> int:
+    emit(["eval", s])
+    return len(s)
+
+fn sub(let x: int, let y: int) -> int:
+    return x - y
+
+fn three(let a: int, let b: int = 20, let c: int = 300) -> int:
+    return a + b + c
+
+fn fresh(let n: int, let xs: list[int] = []) -> list[int]:
+    mut ys = xs
+    ys.append(n)
+    return ys
+
+fn boom() -> int:
+    raise ValueError("default failed")
+
+fn uses_boom(let x: int, let y: int = boom()) -> int:
+    return x + y
+
+fn castme(let x: int, let k: int = 3) -> int:
+    return x * k
+
+fn rec(let n: int, let acc: int = 0) -> int:
+    if n == 0:
+        return acc
+    return rec(n - 1, acc=acc + n)
+
+fn outer(let k: int) -> int:
+    fn add(let x: int, let y: int = 7) -> int:
+        return x + y + k
+    mut s = 0
+    mut j = 0
+    while j < 3:
+        s = s + add(1) + add(1, y=10) + add(y=100, x=1000)
+        j += 1
+    return s
+
+mut i = 0
+mut caught = 0
+while i < 3:
+    check_eq(sub(y=tag("bb"), x=tag("aaaa")), 2, "named arguments in another order")
+    check_eq(three(1), 321, "two defaults")
+    check_eq(three(1, c=3), 24, "a default between given arguments")
+    check_eq(three(c=5, a=1), 26, "all named, one default")
+    check_eq(fresh(i), [i], "the default is evaluated on every call")
+    check_eq(with_mod_default(1), 102 + 2 * i, "the default is evaluated in the defining module")
+    check_eq(dm.with_mod_default(1), 103 + 2 * i, "the same through the module")
+    check_eq(castme(Wrapper(2)), 6, "a default with a __cast__ argument")
+    check_eq(castme(k=2, x=Wrapper(5)), 10, "named arguments with a __cast__ argument")
+    check_eq(rec(4), 10, "recursion through a named argument")
+    try:
+        let r = uses_boom(1)
+    except ValueError as e:
+        check_eq(str(e), "default failed", "an error in a default reaches the caller")
+        caught += 1
+    i += 1
+
+check_eq(caught, 3, "the failing default raised every time")
+check_output(["eval bb", "eval aaaa", "eval bb", "eval aaaa", "eval bb", "eval aaaa", ""], "arguments are evaluated in the written order")
+check_eq(outer(5), 3 * (13 + 16 + 1105), "a nested function with defaults and named arguments")

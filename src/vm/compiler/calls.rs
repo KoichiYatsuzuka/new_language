@@ -344,6 +344,7 @@ impl Compiler {
                     span_idx,
                     node_id,
                     arg_names,
+                    plan: Default::default(),
                 });
                 self.emit(Op::CallKw(i))
             }

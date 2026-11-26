@@ -55,6 +55,17 @@ enum Flow {
     Enter,
 }
 
+/// コールスタックへ関数を積もうとした結果（`Interpreter::vm_enter_fn` / `vm_enter_fn_shaped`・speed_plan.md 3-10）。
+pub(crate) enum EnterCall {
+    /// 近道に載らない（何も変えていない・呼ぶ側は一般の道へ）。
+    NotTaken,
+    /// 段を積んだ（呼ぶ側のループが呼ばれる側の 0 番目の命令へ進む）。
+    Entered,
+    /// 積まずに呼び終えた（`__cast__` の要る呼び出しを一般の束縛で呼んだ）。戻り値は関数の値の位置に置いてある（積み場は
+    /// `split` の長さ）。⚠ 値を持たせないのは、`exec_op` の腕に後始末のコードを展開しないため（vm-pitfalls §2）。
+    Done,
+}
+
 /// 呼び出しの位置を持たない呼び出し（メソッド）の [`CallFrame::span_idx`]。
 pub(crate) const NO_CALL_SPAN: u32 = u32::MAX;
 

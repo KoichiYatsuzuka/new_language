@@ -1,0 +1,10 @@
+# defaults.ar — shaped_call_paths.ar の補助: 既定値の式は、関数を定義したこのモジュールの大域で評価する
+let BASE = 100
+mut calls = 0
+
+fn bump() -> int:
+    calls = calls + 1
+    return calls
+
+fn with_mod_default(let x: int, let y: int = BASE + bump()) -> int:
+    return x + y

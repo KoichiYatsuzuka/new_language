@@ -211,6 +211,28 @@ fn call_method_op<const FRAMES: bool>(
     Ok(false)
 }
 
+/// `Op::CallKw` で関数の値を呼ぶとき、宣言の順の位置引数に並べ直してコールスタックに積む（speed_plan.md 3-10・`run_normal` だけ）。
+/// 積んだら `Flow::Enter`、積まずに呼び終えたら `Flow::NextAfterCall`、載らなければ何も変えずに `None`（呼ぶ側は一般の道へ）。
+/// ⚠ `exec_op` は `#[inline(always)]` なのでここに置く（腕に展開すると、名前つき引数を使わない命令まで遅くなりうる・vm-pitfalls §2）。
+#[inline(never)]
+fn call_kw_frames(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, kw_idx: u32) -> Result<Option<Flow>, String> {
+    let kc = &chunk.kw_calls[kw_idx as usize];
+    let split = buf.len() - kc.argc as usize;
+    if !matches!(buf[split - 1], Value::Function(_)) {
+        return Ok(None);
+    }
+    let span = &chunk.spans[kc.span_idx as usize];
+    match interp.vm_enter_fn_shaped(buf, split, kc.mut_mask, &chunk.names[kc.name_idx as usize], kc.span_idx, span, Some(kc)) {
+        Ok(EnterCall::Entered) => Ok(Some(Flow::Enter)),
+        Ok(EnterCall::Done) => Ok(Some(Flow::NextAfterCall)),
+        Ok(EnterCall::NotTaken) => Ok(None),
+        Err(e) => {
+            buf.truncate(split - 1);
+            Err(e)
+        }
+    }
+}
+
 /// `Op::Subscript`。借りたまま読める形（リスト・辞書・組）は、容器とキーを写さない（speed_plan.md 2-15）。
 #[inline(never)]
 fn subscript_op(interp: &mut Interpreter, buf: &mut Vec<Value>) -> Result<(), String> {
@@ -866,8 +888,9 @@ pub(super) fn exec_op<const FRAMES: bool>(
             if FRAMES && matches!(buf[split - 1], Value::Function(_)) {
                 let span = &chunk.spans[*span_idx as usize];
                 match interp.vm_enter_fn(buf, split, *mut_mask, *node_id, &chunk.names[*name_idx as usize], *span_idx, span) {
-                    Ok(true) => return Ok(Flow::Enter),
-                    Ok(false) => {}
+                    Ok(EnterCall::Entered) => return Ok(Flow::Enter),
+                    Ok(EnterCall::Done) => return Ok(Flow::NextAfterCall),
+                    Ok(EnterCall::NotTaken) => {}
                     Err(e) => {
                         buf.truncate(split - 1);
                         return Err(e);
@@ -1113,6 +1136,12 @@ pub(super) fn exec_op<const FRAMES: bool>(
         Op::CallKw(i) => {
             // #27-c: キーワード/可変長引数つき呼び出し。スタック配置は `Op::Call` と同じで、
             // 引数名だけ副表から取る（`eval_call_args` が作る 3 つ組と同じ形にする）。
+            // 関数の値を呼ぶなら、宣言の順の位置引数に並べ直してコールスタックに積む（speed_plan.md 3-10）。外れたら何も変えずに下へ
+            if FRAMES {
+                if let Some(flow) = call_kw_frames(interp, chunk, buf, *i)? {
+                    return Ok(flow);
+                }
+            }
             let kc = &chunk.kw_calls[*i as usize];
             let n = kc.argc as usize;
             let split = buf.len() - n;
