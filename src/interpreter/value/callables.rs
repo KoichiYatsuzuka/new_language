@@ -572,6 +572,30 @@ pub struct ClassValue {
     /// ⚠ 以前は複製・束縛のフリーズのたびに名前で引いていた（`methods` の SipHash・コンパイル済みの
     ///   `let v = Vec3(..)` の繰り返しで約 1 割）。
     pub hook_bits: std::cell::Cell<u8>,
+    /// 生成と例外の送出で使う欄の番号（[`ClassSlots`]・speed_plan.md 2-28）。`hook_bits` と同じく、初めて聞かれたときに求める。
+    pub slot_cache: std::cell::OnceCell<Box<ClassSlots>>,
+}
+
+/// クラスの欄の番号のうち、生成と例外の送出で毎回引いていたもの（speed_plan.md 2-28）。⚠ 以前は名前の表を、生成のたびに既定値の
+/// 数だけ、送出のたびに 8 回引いていた（`Error::file` と `file` は同じ欄なので 2 回ずつ書いてもいた）。
+#[derive(Debug)]
+pub struct ClassSlots {
+    /// `field_defaults` の k 番目の欄（無ければ `None`）
+    pub defaults: Vec<Option<usize>>,
+    /// 送出が書く位置の欄（`file` / `line` / `col` / `code_context` と、`Error::` の付いた別名）。同じ欄は 1 回だけ
+    pub file: Vec<usize>,
+    pub line: Vec<usize>,
+    pub col: Vec<usize>,
+    pub code_context: Vec<usize>,
+    /// 例外の `message` / `args` の欄
+    pub message: Option<usize>,
+    pub args: Option<usize>,
+    /// 既定値を `store_field` の確かめ（型・昇格）なしで入れてよいか（どの既定値も欄の型そのもの・boxed レイアウト）
+    pub defaults_trusted: bool,
+    /// 位置の欄（`str` / `int`）と `message`（`str`）・`args` へ確かめなしで入れてよいか
+    pub exc_trusted: bool,
+    /// メソッドもクラス変数も持たない組み込みの例外（`OSError` の系統を除く）: 生成は引数を `args` と `message` にするだけ
+    pub plain_exception: bool,
 }
 
 
@@ -648,6 +672,7 @@ impl ClassValue {
             enum_of: None,
             builtin: BuiltinClass::Ordinary,
             hook_bits: std::cell::Cell::new(0),
+            slot_cache: std::cell::OnceCell::new(),
         }
     }
 
@@ -655,6 +680,72 @@ impl ClassValue {
     const HOOK_COPY: u8 = 2;
     const HOOK_FREEZE: u8 = 4;
     const HOOK_OPERATOR: u8 = 8;
+
+    /// [`ClassSlots`] を（まだなら `field_index` から求めて）返す。`field_index` は `Rc` に入れた後は変えない。
+    pub(crate) fn slots(&self) -> &ClassSlots {
+        self.slot_cache.get_or_init(|| {
+            let both = |name: &str| -> Vec<usize> {
+                let mut v: Vec<usize> = [name.to_string(), format!("Error::{name}")]
+                    .iter()
+                    .filter_map(|k| self.field_index.get(k.as_str()).copied())
+                    .collect();
+                v.dedup();
+                v
+            };
+            Box::new(ClassSlots {
+                defaults: self.field_defaults.iter().map(|(n, _, _)| self.field_index.get(n.as_str()).copied()).collect(),
+                file: both("file"),
+                line: both("line"),
+                col: both("col"),
+                code_context: both("code_context"),
+                message: self.field_index.get("message").copied(),
+                args: self.field_index.get("args").copied(),
+                defaults_trusted: self.raw_layout.is_none()
+                    && self.field_defaults.iter().all(|(n, v, _)| {
+                        self.field_index.get(n.as_str()).is_some_and(|&i| self.value_fits_exactly(i, v))
+                    }),
+                exc_trusted: self.raw_layout.is_none() && {
+                    use crate::vm::op::TypeTag;
+                    let tag_is = |name: &str, ok: &[TypeTag]| {
+                        [name.to_string(), format!("Error::{name}")].iter().all(|k| {
+                            self.field_index.get(k.as_str()).is_none_or(|&i| {
+                                let t = self.field_tags.get(i).copied().unwrap_or(TypeTag::Other);
+                                ok.contains(&t)
+                            })
+                        })
+                    };
+                    let text = [TypeTag::Str, TypeTag::Any, TypeTag::Other];
+                    let int = [TypeTag::Int, TypeTag::Any, TypeTag::Other];
+                    tag_is("file", &text) && tag_is("code_context", &text) && tag_is("message", &text)
+                        && tag_is("line", &int) && tag_is("col", &int)
+                        && self.field_index.get("args").is_none_or(|&i| {
+                            matches!(self.field_tags.get(i), None | Some(TypeTag::Any | TypeTag::Other))
+                                && !matches!(self.field_checks.get(i), Some(FieldCheck::Class(_) | FieldCheck::Trait(_) | FieldCheck::Protocol(_)))
+                        })
+                },
+                plain_exception: self.is_exception
+                    && self.methods.is_empty()
+                    && self.gen_methods.is_empty()
+                    && self.class_vars.is_empty()
+                    && matches!(self.builtin, BuiltinClass::Ordinary)
+                    && !self.field_index.contains_key("errno")
+                    && (self.name == "BaseException" || self.bases.iter().any(|b| b == "BaseException")),
+            })
+        })
+    }
+
+    /// 値 `v` を欄 `idx` へ入れるとき、`store_field` の確かめを通り、そのままの値で入るか（昇格しない・インスタンスでない）。
+    fn value_fits_exactly(&self, idx: usize, v: &Value) -> bool {
+        use crate::vm::op::TypeTag;
+        let tag = self.field_tags.get(idx).copied().unwrap_or(TypeTag::Other);
+        match (tag, v) {
+            (_, Value::Instance(_)) => false,
+            (TypeTag::Any | TypeTag::Other, _) => true,
+            (TypeTag::Int | TypeTag::UInt, Value::Int(_)) => true,
+            (TypeTag::Float, Value::Float(_)) | (TypeTag::Str, Value::Str(_)) | (TypeTag::Bool, Value::Bool(_)) => true,
+            _ => false,
+        }
+    }
 
     /// [`Self::hook_bits`] を（まだなら `methods` から求めて）返す。
     fn hooks(&self) -> u8 {
@@ -793,6 +884,7 @@ impl ClassValue {
             builtin: self.builtin,
             // 写しのスレッドで求め直す（`methods` は同じなので写してもよいが、0 なら誰が作っても正しい）
             hook_bits: std::cell::Cell::new(0),
+            slot_cache: std::cell::OnceCell::new(),
         }
     }
 }

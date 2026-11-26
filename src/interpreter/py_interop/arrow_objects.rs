@@ -248,7 +248,7 @@ fn call_arrow_function(
                 if let Some(frame) = interp.current_exception.as_mut().and_then(|r| r.frames.last_mut()) {
                     if frame.file.is_empty() {
                         if let Some((file, line, name)) = python_caller_frame(py) {
-                            *frame = crate::interpreter::value::StackFrame { file, line, col: 0, fn_name: name, context: String::new() };
+                            *frame = crate::interpreter::value::StackFrame { file: file.into(), line, col: 0, fn_name: name, context: "".into() };
                         }
                     }
                 }

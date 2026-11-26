@@ -56,6 +56,27 @@ impl Interpreter {
         class: Rc<ClassValue>,
         mut evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
+        // 組み込みの例外（メソッドもクラス変数も無い・`OSError` の系統を除く）は、引数を `args` と `message` にするだけ（speed_plan.md 2-28。
+        // 下の道と同じ結果: `__init__` もブリッジも無い。キーワード引数は下の道が `TypeError` にする）
+        let slots = class.slots();
+        if slots.plain_exception && evaled.iter().all(|(k, _, _)| k.is_none()) {
+            // 既定値は覚えた欄の番号へ（組み込みの例外の既定値は欄の型そのもの・`defaults_trusted`）
+            let mut inst = InstanceData::new_empty(class.clone(), 0);
+            for ((_, default_val, mutable), idx) in class.field_defaults.iter().zip(&slots.defaults) {
+                match *idx {
+                    Some(idx) if slots.defaults_trusted => inst.store_field_trusted(idx, default_val.clone(), *mutable),
+                    Some(idx) => {
+                        inst.store_field(idx, default_val.clone(), *mutable);
+                    }
+                    None => {}
+                }
+            }
+            let inst_rc = Rc::new(RefCell::new(inst));
+            let args: Vec<Value> = evaled.drain(..).map(|(_, v, _)| v).collect();
+            self.recycle_evaled(evaled);
+            self.exc_set_args(&inst_rc, args)?;
+            return Ok(Value::Instance(inst_rc));
+        }
         // パーサが合成した `__init__`（本体が `self.f = f` だけ）は呼ばずに、VM と同じ規則で格納する（10-3・D-11・U-4）。
         // ふつうのクラスなら、インスタンスを包む前に格納する（speed_plan.md 2-6。以前はフィールドごとに `RefCell` を借りていた）
         if let Some(plan) = self.auto_init_plan(&class).filter(|p| p.direct && Self::auto_init_accepts(p, &evaled)) {

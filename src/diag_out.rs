@@ -154,7 +154,7 @@ pub fn runtime_raised(raised: &crate::interpreter::RaisedError) {
     // 誤りの位置はいちばん内側の位置のあるフレーム
     let inner = raised.frames.iter().find(|f| f.line != 0 && !f.file.is_empty());
     let (file, line, col) = match inner {
-        Some(f) => (json!(f.file), json!(f.line), json!(f.col)),
+        Some(f) => (json!(&*f.file), json!(f.line), json!(f.col)),
         None => (Json::Null, Json::Null, Json::Null),
     };
     write_line(json!({"stage": "runtime", "kind": kind, "file": file, "line": line, "col": col,

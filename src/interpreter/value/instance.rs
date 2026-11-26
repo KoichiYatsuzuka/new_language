@@ -548,6 +548,17 @@ impl InstanceData {
         }
     }
 
+    /// 確かめなしの格納（speed_plan.md 2-28）: 値が欄の型そのものと分かっているときだけ（`ClassSlots::defaults_trusted` /
+    /// `exc_trusted`）。boxed レイアウトでなければ [`Self::store_field`] と同じ。
+    #[inline]
+    pub fn store_field_trusted(&mut self, idx: usize, val: Value, mutable: bool) {
+        if self.has_raw_layout() {
+            self.store_field(idx, val, mutable);
+        } else if let Some(slot) = self.boxed_fields.get_mut(idx) {
+            *slot = Some((val, mutable));
+        }
+    }
+
     /// フィールドスロット総数。
     #[inline]
     pub fn field_count(&self) -> usize {

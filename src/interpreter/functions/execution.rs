@@ -59,18 +59,18 @@ impl Interpreter {
             .unwrap_or_else(|| "<module>".to_string());
         match call_span {
             Some(span) => StackFrame {
-                file: span.file.to_string(),
+                file: span.file.clone(),
                 line: span.line,
                 col: span.col,
                 fn_name: caller_name,
-                context: self.get_context_lines(&span.file, span.line, 5),
+                context: self.raise_site_texts(span).1,
             },
             None => StackFrame {
-                file: String::new(),
+                file: "".into(),
                 line: 0,
                 col: 0,
                 fn_name: caller_name,
-                context: String::new(),
+                context: "".into(),
             },
         }
     }
@@ -539,18 +539,18 @@ impl Interpreter {
                 if let Some(mut raised) = self.make_internal_raised_error(&msg) {
                     raised.frames.push(match site {
                         Some(sp) => StackFrame {
-                            file: sp.file.to_string(),
+                            file: sp.file.clone(),
                             line: sp.line,
                             col: sp.col,
                             fn_name: fn_name.to_string(),
-                            context: self.get_context_lines(&sp.file, sp.line, 5),
+                            context: self.raise_site_texts(&sp).1,
                         },
                         None => StackFrame {
-                            file: String::new(),
+                            file: "".into(),
                             line: 0,
                             col: 0,
                             fn_name: fn_name.to_string(),
-                            context: String::new(),
+                            context: "".into(),
                         },
                     });
                     raised.frames.push(self.build_caller_frame(call_span.as_ref()));

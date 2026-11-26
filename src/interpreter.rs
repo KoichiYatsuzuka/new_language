@@ -566,6 +566,8 @@ pub struct Interpreter {
     pub(self) module_globals_ids: HashMap<(String, PathBuf), u32>,
     /// ファイル名 → ソース行リスト のマップ（トレースバックのコンテキスト抽出用）。
     pub(self) source_map: HashMap<String, Vec<String>>,
+    /// 送出の箇所のファイル名の値と、行ごとの前後の 5 行（`raise_site_texts`・speed_plan.md 2-28）。
+    pub(self) raise_texts: std::cell::RefCell<HashMap<std::sync::Arc<str>, (Value, HashMap<usize, Rc<str>>)>>,
     /// 関数名のコールスタック。関数実行前後で push / pop される。
     pub(self) call_stack: Vec<String>,
     /// `call_stack` から pop した `String` バッファの再利用プール（#12）。
@@ -792,6 +794,7 @@ impl Interpreter {
             meta_prelude: Vec::new(),
             module_globals_ids: HashMap::new(),
             source_map: HashMap::new(),
+            raise_texts: Default::default(),
             call_stack: Vec::new(),
             call_name_pool: Vec::new(),
             evaled_pool: Vec::new(),
@@ -1036,6 +1039,8 @@ impl Interpreter {
     pub fn add_source_text(&mut self, filename: &str, content: &str) {
         let lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
         self.source_map.insert(filename.to_string(), lines);
+        // 送出の箇所の文脈の覚えも作り直す（同じ名前で読み直す REPL など・speed_plan.md 2-28）
+        self.raise_texts.get_mut().remove(filename);
     }
 
     /// 現在伝播中の例外をインタープリタから取り出す（トップレベルのエラーハンドリング用）。

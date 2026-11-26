@@ -72,25 +72,25 @@ impl Interpreter {
     /// `exec_raise` は `ExecResult::Raise` で返し、`vm_raise` は `current_exception` へ積んで
     /// `RAISE_SENTINEL` を返す。⇒ 組み立てはここに集約する（`*_evaled` 版とずれた実装を作らない）。
     fn build_raised_error(&self, exc_val: Value, span: &Span) -> RaisedError {
-        // ⚠ `get_context_lines` は純粋（`source_map` を読むだけ）なので 1 回で足りる。
-        // #77 以前は**同じ引数で 2 回**呼んでいた（インスタンス書き込み用とフレーム用）。
-        let context = self.get_context_lines(&span.file, span.line, 5);
+        // ⚠ 位置の文字列（ファイル名・前後の 5 行）は箇所ごとに 1 度だけ作り、共有する（speed_plan.md 2-28）。
+        let (file, context) = self.raise_site_texts(span);
 
         if let Value::Instance(ref inst_rc) = exc_val {
             let cls = inst_rc.borrow().class.clone();
+            let slots = cls.slots();
             let mut inst = inst_rc.borrow_mut();
-            for (key, val) in [
-                ("file", Value::str(span.file.to_string())),
-                ("line", Value::Int(span.line as i64)),
-                ("col", Value::Int(span.col as i64)),
-                ("code_context", Value::str(context.clone())),
-                ("Error::file", Value::str(span.file.to_string())),
-                ("Error::line", Value::Int(span.line as i64)),
-                ("Error::col", Value::Int(span.col as i64)),
-                ("Error::code_context", Value::str(context.clone())),
+            for (idxs, val) in [
+                (&slots.file, &file),
+                (&slots.line, &Value::Int(span.line as i64)),
+                (&slots.col, &Value::Int(span.col as i64)),
+                (&slots.code_context, &Value::Str(context.clone())),
             ] {
-                if let Some(&idx) = cls.field_index.get(key) {
-                    inst.store_field(idx, val, false);
+                for &idx in idxs {
+                    if slots.exc_trusted {
+                        inst.store_field_trusted(idx, val.clone(), false);
+                    } else {
+                        inst.store_field(idx, val.clone(), false);
+                    }
                 }
             }
         }
@@ -103,7 +103,7 @@ impl Interpreter {
         RaisedError {
             exception: exc_val,
             frames: vec![StackFrame {
-                file: span.file.to_string(),
+                file: span.file.clone(),
                 line: span.line,
                 col: span.col,
                 fn_name,
