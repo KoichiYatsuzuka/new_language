@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (358 files, 150079 lines)
+src/  (358 files, 150147 lines)
   alloc.rs (96)
   ar_config.rs (301)
   arc_format.rs (161)
@@ -506,11 +506,11 @@ src/  (358 files, 150079 lines)
       builtin_type_names_tests.rs (50)
   vm/
     chunk.rs (430)
-    disasm.rs (183)
+    disasm.rs (184)
     mod.rs (33)
-    op.rs (593)
-    op_prof.rs (238)
-    peephole.rs (409)
+    op.rs (597)
+    op_prof.rs (240)
+    peephole.rs (410)
     run.rs (818)
     compiler/
       block_expr.rs (447)
@@ -521,18 +521,18 @@ src/  (358 files, 150079 lines)
       emit.rs (755)
       entry.rs (710)
       expr.rs (762)
-      mod.rs (619)
+      mod.rs (620)
       mode_tests.rs (35)
       stmt.rs (988)
-      stmt_assign.rs (346)
+      stmt_assign.rs (373)
       visibility.rs (169)
     op/
       size_tests.rs (18)
       type_tag_tests.rs (39)
     run/
-      exec_op.rs (1610)
+      exec_op.rs (1630)
       op_helpers.rs (462)
-      scalar_ops.rs (185)
+      scalar_ops.rs (197)
 
 impl_python/  (50 files, 16992 lines)
   __init__.py (0)

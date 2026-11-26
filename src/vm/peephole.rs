@@ -162,6 +162,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::Subscript
         | Op::SubscriptLocal(_)
         | Op::SetIndex
+        | Op::SetIndexLocal(_)
         | Op::BuildList(_)
         | Op::BuildTuple(_)
         | Op::BuildSet(_)

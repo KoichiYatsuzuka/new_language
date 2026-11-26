@@ -123,6 +123,7 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::ForRangePrep(s, argc) => format!("FOR_RANGE_PREP slot={s} argc={argc}"),
         Op::ForRange(s, tgt, exit) => format!("FOR_RANGE slot={s} target={tgt} exit={exit}"),
         Op::SubscriptLocal(s) => format!("SUBSCRIPT_L {s}"),
+        Op::SetIndexLocal(s) => format!("SET_INDEX_L {s}"),
         Op::Jump(t) => format!("JUMP {t}"),
         Op::JumpIfFalse(t) => format!("JUMP_IF_FALSE {t}"),
         Op::JumpIfFalseOrPop(t) => format!("JUMP_IF_FALSE_OR_POP {t}"),

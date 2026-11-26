@@ -569,6 +569,23 @@ fn set_index_op(interp: &mut Interpreter, buf: &mut Vec<Value>) -> Result<(), St
     }
 }
 
+/// `Op::SetIndexLocal` の本体（`set_index_op` と同じ速い道 → 一般の道・speed_plan.md 3-8）。`at` は容器の欄。
+#[inline(never)]
+fn set_index_local_op(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize) -> Result<(), String> {
+    let key = buf.pop().unwrap();
+    let value = buf.pop().unwrap();
+    match interp.set_item_fast(&buf[at], &key, value) {
+        Ok(()) => {
+            drop_value(key);
+            Ok(())
+        }
+        Err(value) => {
+            let obj = buf[at].clone();
+            interp.eval_setitem(obj, key, value)
+        }
+    }
+}
+
 /// `Op::CallType` の速い道: 利用者の束縛が無く、結果が決まる値なら、スタックの頂上を変換した値に置き換えて真。
 #[inline(never)]
 fn call_type_fast(interp: &Interpreter, buf: &mut [Value], id: FastBuiltin) -> bool {
@@ -1528,6 +1545,9 @@ pub(super) fn exec_op<const FRAMES: bool>(
         }
         Op::SetIndex => {
             set_index_op(interp, buf)?;
+        }
+        Op::SetIndexLocal(slot) => {
+            set_index_local_op(interp, buf, base + *slot as usize)?;
         }
         Op::MetaInfo(n) => {
             let name = &chunk.names[*n as usize];

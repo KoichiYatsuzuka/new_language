@@ -161,6 +161,16 @@ impl Compiler {
             }
             // `obj[i] = value` — tree-walk は value(rhs) を先に評価するので temp に退避して順序を合わせる。
             Expr::Subscript { object, index, .. } => {
+                // 容器が局所変数なら、積まずに鍵の後で frame から借りて書く（`SetIndexLocal`・speed_plan.md 3-8）。値 → 鍵の順は
+                // 今までと同じで、容器を鍵の後に読むので、鍵の評価が局所変数を束縛し直せない形だけ（`SubscriptLocal` と同じ条件）
+                if let Some(slot) = self.as_local(object).filter(|_| !Self::may_rebind_locals(index)) {
+                    self.compile_expr(value)?;
+                    // #34: 鍵の評価中は値が 1 つ積まれている
+                    self.pending = self.stmt_base.map(|d| d + 1);
+                    self.compile_expr(index)?;
+                    self.emit(Op::SetIndexLocal(slot));
+                    return Some(());
+                }
                 let vtmp = self.alloc_temp()?;
                 self.compile_expr(value)?; // value を先に評価
                 self.emit(Op::StoreLocal(vtmp));
@@ -207,6 +217,23 @@ impl Compiler {
             // `attr_assign(target, result)` の順で、**`object`/`index` を 2 回評価する**
             // （読みで 1 回、代入で 1 回）。副作用まで一致させるため、そのまま 2 回積む。
             Expr::Subscript { object, index, .. } => {
+                // 容器が局所変数なら、読みも書きも容器を積まない（`SubscriptLocal` / `SetIndexLocal`・speed_plan.md 3-8）。評価の順と
+                // 回数（値 → 鍵 → 読み → 演算 → 鍵 → 書き）は下の一般の道と同じ（局所変数の読みは何も起こさない）
+                if let Some(slot) = self.as_local(object).filter(|_| !Self::may_rebind_locals(index)) {
+                    let rhs_tmp = self.alloc_temp()?;
+                    self.compile_expr(value)?; // 1. rhs を先に評価
+                    self.emit(Op::StoreLocal(rhs_tmp));
+                    self.compile_expr(index)?; // 2. 現在値の読み
+                    self.emit(Op::SubscriptLocal(slot));
+                    self.emit(Op::LoadLocal(rhs_tmp));
+                    self.emit(Op::Bin(op.clone())); // 3. 二項演算
+                    // 4. 代入（鍵は一般の道と同じく再評価。評価中は結果が 1 つ積まれている・#34）
+                    self.pending = self.stmt_base.map(|d| d + 1);
+                    self.compile_expr(index)?;
+                    self.emit(Op::SetIndexLocal(slot));
+                    self.free_temp();
+                    return Some(());
+                }
                 let rhs_tmp = self.alloc_temp()?;
                 self.compile_expr(value)?; // 1. rhs を先に評価
                 self.emit(Op::StoreLocal(rhs_tmp));

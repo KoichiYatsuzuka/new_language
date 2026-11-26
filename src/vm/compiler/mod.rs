@@ -520,6 +520,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             Op::ForRangePrep(a0, _) => ([Some(*a0 + 2), None], [None, None]),
             Op::ForRange(a0, a1, _) => ([Some(*a0 + 2), Some(*a1)], [None, None]),
             Op::SubscriptLocal(a0) => ([Some(*a0), None], [None, None]),
+            Op::SetIndexLocal(a0) => ([Some(*a0), None], [None, None]),
             Op::ListAppendLocal(a0) => ([Some(*a0), None], [None, None]),
             Op::UnpackTuple(a0, _) => ([Some(*a0), None], [None, None]),
             Op::LoadCell(a0) => ([None, None], [Some(*a0), None]),
