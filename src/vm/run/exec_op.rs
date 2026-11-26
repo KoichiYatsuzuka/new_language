@@ -150,7 +150,7 @@ fn call_method_op<const FRAMES: bool>(
         }
     } else if FRAMES && local.is_none() && matches!(buf[recv_at], Value::Namespace(_)) {
         // `m.f(..)`: Arrow のモジュールの関数なら、ふつうの関数の呼び出しとして段を積む（speed_plan.md 3-10）
-        match interp.vm_enter_module_fn(buf, split, &chunk.names[name_idx as usize], mut_mask, *node_id) {
+        match interp.vm_enter_module_fn(buf, split, &chunk.names[name_idx as usize], mut_mask, *node_id, chunk.ns_fns.get(name_idx as usize)) {
             Ok(EnterCall::Entered) => return Ok(true),
             Ok(EnterCall::Done) => return Ok(false),
             Ok(EnterCall::NotTaken) => {}

@@ -635,6 +635,9 @@ impl Interpreter {
     /// `call_value_evaled` に渡す。ここでは引いた関数の値を受け手の欄に置き、ふつうの関数の呼び出し（[`Self::vm_enter_fn`]）として積む。
     /// ⚠ Python のモジュール・外部言語の関数（`foreign_call_lang`）・関数でないメンバー・無い名前は何も変えずに `NotTaken`
     ///   （一般の道が呼ぶ・誤りを出す）。積めなかったら受け手の欄を名前空間に戻す。
+    /// 引いた関数は呼び出しの場所に覚える（`cache`・`Chunk::ns_fns`）。名前空間の写し（`members`）から読む名前は、その名前空間の
+    /// 間は変わらない（関数・`let` / `const`）。`mut` の名前（`NsLive::Globals` の集合・読むたびに元から引く）は覚えない。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn vm_enter_module_fn(
         &mut self,
         buf: &mut Vec<Value>,
@@ -642,12 +645,31 @@ impl Interpreter {
         name: &str,
         mut_mask: u32,
         node_id: u32,
+        cache: Option<&crate::vm::chunk::NsFnCache>,
     ) -> Result<crate::vm::run::EnterCall, String> {
         let Value::Namespace(ns) = &buf[split - 1] else { return Ok(crate::vm::run::EnterCall::NotTaken) };
-        if matches!(ns.live, Some(crate::interpreter::value::NsLive::Python(_))) || Self::foreign_call_lang(&buf[split - 1], name).is_some() {
-            return Ok(crate::vm::run::EnterCall::NotTaken);
-        }
-        let Some(member @ Value::Function(_)) = self.namespace_member(ns, name) else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+        let hit = match cache.map(|c| c.borrow()).as_deref() {
+            Some(Some((at, f))) if std::ptr::eq(at.as_ptr(), Rc::as_ptr(ns)) => f.upgrade(),
+            _ => None,
+        };
+        let member = match hit {
+            Some(f) => Value::Function(f),
+            None => {
+                if matches!(ns.live, Some(crate::interpreter::value::NsLive::Python(_)))
+                    || Self::foreign_call_lang(&buf[split - 1], name).is_some()
+                {
+                    return Ok(crate::vm::run::EnterCall::NotTaken);
+                }
+                let Some(member @ Value::Function(_)) = self.namespace_member(ns, name) else {
+                    return Ok(crate::vm::run::EnterCall::NotTaken);
+                };
+                let live = matches!(&ns.live, Some(crate::interpreter::value::NsLive::Globals(_, names)) if names.contains(name));
+                if let (false, Value::Function(f), Some(c)) = (live, &member, cache) {
+                    *c.borrow_mut() = Some((Rc::downgrade(ns), Rc::downgrade(f)));
+                }
+                member
+            }
+        };
         let recv = std::mem::replace(&mut buf[split - 1], member);
         let r = self.vm_enter_fn(buf, split, mut_mask, node_id, name, crate::vm::run::NO_CALL_SPAN, None);
         if matches!(r, Ok(crate::vm::run::EnterCall::NotTaken)) {

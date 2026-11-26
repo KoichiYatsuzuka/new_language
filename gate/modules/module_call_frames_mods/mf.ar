@@ -26,3 +26,15 @@ fn take_list(let xs: list[int]) -> int:
 fn grow(mut xs: list[int]) -> int:
     xs.append(0)
     return len(xs)
+
+fn double(let x: int) -> int:
+    return x * 2
+
+fn triple(let x: int) -> int:
+    return x * 3
+
+# `mut` の名前に入れた関数は差し替わる（呼び出しの場所に覚えてはいけない）
+mut op: function[let int]->int = double
+
+fn use_triple() -> None:
+    op = triple

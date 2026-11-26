@@ -209,6 +209,11 @@ pub struct KwCall {
     pub plan: std::cell::RefCell<Option<(WeakFnChunk, Box<[u8]>)>>,
 }
 
+/// [`Chunk::ns_fns`] の 1 つ。
+pub type NsFnCache = std::cell::RefCell<
+    Option<(std::rc::Weak<crate::interpreter::value::NamespaceData>, std::rc::Weak<crate::interpreter::FnValue>)>,
+>;
+
 /// [`KwCall::plan`] の、引数を渡さない仮引数の印。
 pub const KW_MISSING: u8 = u8::MAX;
 
@@ -286,6 +291,10 @@ pub struct Chunk {
     pub names: Vec<String>,
     /// 属性アクセスのインラインキャッシュ（R3 と同じ機構を VM 内でも使う）。
     pub attr_caches: Vec<AttrCache>,
+    /// `m.f(..)`（名前空間から関数を呼ぶ）の呼び出しの場所に覚えた関数（`names` と同じ並び・speed_plan.md 3-10）:
+    /// どの名前空間で引いたかと、引いた関数。どちらも弱い参照（番地の使い回しを防ぐ・関数とチャンクの循環を作らない）。
+    /// ⚠ 覚えるのは名前空間の写し（`NamespaceData::members`）から読む名前だけ。`mut` の名前（読むたびに元から引く）は覚えない。
+    pub ns_fns: Vec<NsFnCache>,
     /// 位置情報プール（`Raise`/`Call`/`CallMethod` が参照。例外・トレースバックの file/line/col）。
     pub spans: Vec<Span>,
     /// **文境界の行テーブル**（#1）。`code` と同じ長さで、`stmt_spans[ip]` は

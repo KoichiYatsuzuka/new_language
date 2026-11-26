@@ -657,6 +657,7 @@ impl Compiler {
         let idx = self.chunk.names.len() as u32;
         self.chunk.names.push(name.to_string());
         self.chunk.attr_caches.push(crate::ast::AttrCache::default());
+        self.chunk.ns_fns.push(Default::default());
         idx
     }
 
