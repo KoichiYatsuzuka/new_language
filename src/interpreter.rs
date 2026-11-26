@@ -533,6 +533,9 @@ pub struct Interpreter {
     /// VM の値スタックバッファ（per-call 確保を避けるため使い回す）。
     /// 実行中は `std::mem::take` で借り出し、復帰時に容量ごと戻す（Phase V）。
     pub(crate) vm_stack: Vec<Value>,
+    /// VM のコールスタック（`vm::run::CallFrame`・speed_plan.md 3-1）: `run_normal` の中で呼んだ関数・メソッドの、呼んだ側の続きの
+    /// 状態。各ループは入口の高さより上の段だけを扱い、抜ける前に全部降ろす。
+    pub(crate) vm_frames: Vec<crate::vm::run::CallFrame>,
     /// 現在の関数フレームの base スコープの `scopes` 内インデックス（Phase R / R0）。
     ///
     /// 関数に入ると呼び出し前の `scopes.len()` を新しい floor として記録し、base スコープを push する。
@@ -784,6 +787,7 @@ impl Interpreter {
             template_gen_cache: HashMap::new(),
             template_class_cache: HashMap::new(),
             vm_stack: Vec::new(),
+            vm_frames: Vec::new(),
             frame_floor: 1,
             // ⚠ 添字 0（メイン）は今 `scopes[0]` にあるので、ここは置き物。
             global_scopes: vec![ScopeMap::default()],

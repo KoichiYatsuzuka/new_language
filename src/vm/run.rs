@@ -49,6 +49,59 @@ enum Flow {
     Suspend(Value),
     /// 関数から値を返す。
     Return(Value),
+    /// 呼ばれる側のフレームを `interp.vm_frames` に積んだ（コールスタック・speed_plan.md 3-1）。ループが今のフレームの状態を
+    /// その記録へ移し、呼ばれる側の 0 番目の命令へ進む（[`enter_frame`]）。
+    /// ⚠ 出すのは `exec_op::<true>`（`run_normal`）だけ。ほかのループは今までどおり Rust の再帰で呼ぶ。
+    Enter,
+}
+
+/// 呼び出しの位置を持たない呼び出し（メソッド）の [`CallFrame::span_idx`]。
+pub(crate) const NO_CALL_SPAN: u32 = u32::MAX;
+
+/// コールスタックの 1 段（speed_plan.md 3-1）: `run_normal` の中で呼んだ Arrow の関数・メソッドの、**呼んだ側の続きの状態**と、
+/// 抜けるときに戻す物。
+///
+/// 以前は呼び出しのたびに `run_vm_method` → `vm::run` → `run_dispatch` → `run_normal` と Rust の関数を入れ直し、呼ばれる側の
+/// ディスパッチループを新しく始めていた（入口の判定・大きなループ関数のフレーム・値の積み場の出し入れを毎回払う）。今は
+/// `Op::Call` / `Op::CallMethod(Local)` の近道に載る呼び出しは、同じループの中でこの記録を積んで呼ばれる側へ進み、`Return` で
+/// 降ろして呼んだ側の続きへ戻る（CPython 3.11 以降と同じ形）。
+///
+/// ⚠ 入る・抜ける手順は一般の道（`run_direct` → `run_vm_method` → `vm::run`）と**同じ順**にする（`Interpreter::vm_push_frame`・
+///   [`pop_frame_ok`] / [`pop_frame_err`]）。大域の差し替え・クラスの文脈・呼び出し名（デバッガの深さとトレースバック）・
+///   再帰の深さ・戻り値の昇格・誤りのトレースバックの枠。
+/// ⚠ 呼ばれる側の枠は呼んだ側と**同じ積み場**（`buf`）の上に作る（以前は呼び出しごとに別の `Vec`）。位置は全部 `buf` の
+///   絶対位置なので（`Handler::stack_len` も）、そのまま成り立つ。
+/// ⚠ 各ループは入口の高さ（`floor`）より上の段だけを扱う。Rust を経由する呼び出し（`sorted(key=)`・`__init__`・特殊メソッド・
+///   ジェネレータの再開・コンパイル済みコードからの呼び戻し）は今までどおり新しいループを始め、その中で積んだ段は抜ける前に
+///   全部降ろす。
+pub(crate) struct CallFrame {
+    /// 呼んだ側のチャンク。⚠ 生ポインタ: 入口のチャンク（`run_normal` の引数で、ループの間ずっと借りている）か、一つ下の段の
+    /// `callee` が持っている（段は積んだ逆の順にしか降ろさない）。
+    pub(crate) chunk: *const Chunk,
+    /// 呼んだ側の、呼び出しの命令の位置（戻ったら次の命令から）。
+    pub(crate) ip: usize,
+    /// 積んでいる間は呼んだ側の枠の始まり（`exec_op` が積んだ直後だけ、呼ばれる側の枠の始まり。[`enter_frame`] が入れ替える）。
+    pub(crate) base: usize,
+    /// 呼んだ側のハンドラ（積んだ直後は空・[`enter_frame`] が入れ替える）。
+    pub(crate) handlers: Vec<Handler>,
+    /// 呼んだ側のセル（積んだ直後は呼ばれる側のセル・[`enter_frame`] が入れ替える）。
+    pub(crate) cells: Vec<Rc<RefCell<Value>>>,
+    /// 呼ばれる側のチャンク（走っている間、生かしておく）。
+    pub(crate) callee: Rc<Chunk>,
+    /// 呼ばれる関数（戻り値の型）。
+    pub(crate) fn_val: Rc<crate::interpreter::FnValue>,
+    /// 受け手（メソッド）。一般の道と同じく、呼び終えて大域を戻すまで持っている。
+    pub(crate) self_val: Option<Value>,
+    /// 呼ぶ前の大域・クラスの文脈。
+    pub(crate) prev_globals: u32,
+    pub(crate) prev_class: Option<Rc<crate::interpreter::ClassValue>>,
+    /// 戻り値を置く位置（呼んだ側の積み場をここまで縮めてから積む。関数・積み場の受け手は `split - 1`、枠の変数の受け手は `split`）。
+    pub(crate) result_at: usize,
+    /// 呼んだ位置（呼んだ側の `chunk.spans` の番号・トレースバックの枠）。無ければ [`NO_CALL_SPAN`]。
+    pub(crate) span_idx: u32,
+    /// 実行時間分布の計測（`--features prof`）: 抜けるとき呼び出し元の op へ戻す（`vm::run` の入口のガードと同じ）。
+    #[cfg(feature = "prof")]
+    pub(crate) _prof: crate::prof::CurGuard,
 }
 
 /// フレームのセル表を作る（#27-d 段階 2b）。
@@ -61,7 +114,7 @@ enum Flow {
 ///
 /// ⚠ `n_cells == 0`（大多数の関数）では `Vec::new()` を返すので**確保は起きない**。
 #[inline]
-fn build_cells(
+pub(crate) fn build_cells(
     chunk: &Chunk,
     captured_env: Option<&std::collections::HashMap<String, crate::interpreter::CapturedVar>>,
 ) -> Vec<Rc<RefCell<Value>>> {
@@ -170,7 +223,9 @@ impl Frame {
 /// ⚠ **関数呼び出し側（`exec_fn_evaled`）ではなくここで数える**。
 /// ジェネレータの本体は `exec_fn_evaled` を通らないので、関数側だけを守っても
 /// **再帰するジェネレータが落ちたまま**だった（実測）。チャンク実行は
-/// 関数・メソッド・ジェネレータ・最上位の全てが通る唯一の絞り所。
+/// 関数・メソッド・ジェネレータ・最上位の全てが通る絞り所。
+/// ⚠ ほかに数えるのはコールスタックに段を積むとき（`Interpreter::vm_push_frame` が同じ [`enter_depth`] を呼び、降ろすときに
+///   減らす・speed_plan.md 3-1）。段は Rust のスタックを使わないが、上限の意味（`RecursionError` の深さ）は変えない。
 ///
 /// ⚠ 増減を**このラッパーだけ**で行うのは、本体（`run_frame`。旧 `run_inner` を統合済み）に早期 `return` が
 /// 多く、中で増減させると**必ずどこかで戻し忘れる**ため。
@@ -311,8 +366,8 @@ fn unwind_to_handler(
 ///
 /// ⚠ 減算は呼び出し側（`interp.call_depth -= 1`）。`Drop` ガードにすると `&mut Interpreter` を
 ///   握り続けることになり、その間 VM を回せない。
-/// ⚠⚠ **上限に当たったときの文言はここ 1 箇所**。2 箇所に書くとずれる。
-fn enter_depth(interp: &mut Interpreter) -> Result<(), String> {
+/// ⚠⚠ **上限に当たったときの文言はここ 1 箇所**。2 箇所に書くとずれる（コールスタックに積むとき〔`vm_push_frame`〕もここを通る）。
+pub(crate) fn enter_depth(interp: &mut Interpreter) -> Result<(), String> {
     if interp.call_depth >= crate::interpreter::MAX_CALL_DEPTH {
         // ⚠ ここではまだ増やしていないので戻す必要も無い。
         return Err(format!(
@@ -348,6 +403,8 @@ fn run_dispatch(
     }
 }
 
+/// 通常のディスパッチループ。Arrow の関数・メソッドの呼び出しは、近道に載るものは**このループの中で**フレームを積んで
+/// 呼ぶ（[`CallFrame`]・speed_plan.md 3-1）。
 fn run_normal(
     interp: &mut Interpreter,
     chunk: &Chunk,
@@ -355,7 +412,7 @@ fn run_normal(
     base: usize,
     mut ip: usize,
     mut handlers: Vec<Handler>,
-    cells: Vec<Rc<RefCell<Value>>>,
+    mut cells: Vec<Rc<RefCell<Value>>>,
 ) -> Result<RunOutcome, String> {
 
     // デバッグセッション中はステップ判定つきのループへ（#1）。
@@ -364,18 +421,65 @@ fn run_normal(
     if crate::interpreter::debugger::dbg_active() {
         return run_stepping(interp, chunk, buf, base, ip, handlers, cells);
     }
+    // このループが扱うのは、ここより上に積んだ段だけ
+    let floor = interp.vm_frames.len();
+    let mut chunk = chunk;
+    let mut base = base;
+    // ⚠⚠ 命令列は `chunk` と別に持つ（段を移るときだけ取り直す）。`chunk` は段を移ると変わるので、`chunk.code[ip]` と書くと
+    //   命令のたびに「`chunk` を読む → その命令列の先頭・長さを読む」の 2 段の読み出しが振り分けの道に乗り、呼び出しの無い
+    //   命令まで遅くなった（`field_read` 15 → 18 ns・何もしないループ 6%。生成コードで確かめた）。引数の `chunk` だった
+    //   切り出し前は、命令列の先頭・長さをループの外で 1 回だけ読んでいた。
+    let mut code: &[Op] = &chunk.code;
     loop {
         // 実行時間分布の計測（`--features prof`）。既定ビルドでは消える。
         #[cfg(feature = "prof")]
-        crate::prof::note_op(&chunk.code[ip]);
+        crate::prof::note_op(&code[ip]);
         // ⚠ `handlers` と `cells` は**別フィールド**なので同時に借りられる。
-        match exec_op(interp, chunk, buf, base, ip, &mut handlers, &cells) {
-            Ok(Flow::Next) => ip += 1,
-            Ok(Flow::Jump(t)) => ip = t,
-            Ok(Flow::Return(v)) => return Ok(RunOutcome::Done(v)),
+        let e = match exec_op::<true>(interp, chunk, code, buf, base, ip, &mut handlers, &cells) {
+            Ok(Flow::Next) => {
+                ip += 1;
+                continue;
+            }
+            Ok(Flow::Jump(t)) => {
+                ip = t;
+                continue;
+            }
+            Ok(Flow::Return(v)) => {
+                if interp.vm_frames.len() == floor {
+                    return Ok(RunOutcome::Done(v));
+                }
+                let v = pop_frame_ok(interp, buf, &mut chunk, &mut base, &mut ip, &mut handlers, &mut cells, v);
+                code = &chunk.code;
+                buf.push(v);
+                ip += 1;
+                // 戻った直後の再判定（下の `NextAfterCall` と同じ）
+                if crate::interpreter::debugger::dbg_active() {
+                    return run_stepping_frames(interp, floor, chunk, buf, base, ip, handlers, cells);
+                }
+                continue;
+            }
+            Ok(Flow::Enter) => {
+                enter_frame(interp, &mut chunk, &mut base, &mut ip, &mut handlers, &mut cells);
+                code = &chunk.code;
+                // 束縛の中で利用者のコード（`__copy__`）が `break_point` を呼んだかもしれない（一般の道では呼ばれる側の
+                // `run_normal` の入口が見ていた）
+                if crate::interpreter::debugger::dbg_active() {
+                    return run_stepping_frames(interp, floor, chunk, buf, base, ip, handlers, cells);
+                }
+                continue;
+            }
             // ⚠ 再開は `yield` の**次**の命令から。`ip` のままだと同じ yield を無限に繰り返す。
             Ok(Flow::Suspend(v)) => {
-                return Ok(RunOutcome::Suspended(v, suspend(interp, ip + 1, handlers, cells)))
+                if interp.vm_frames.len() == floor {
+                    return Ok(RunOutcome::Suspended(v, suspend(interp, ip + 1, handlers, cells)));
+                }
+                // ⚠ ここには来ない（`yield` は `gen` 本体の直下だけで、`gen` の本体は段に積まない）。一般の道の `vm::run` と
+                //   同じく、呼び出しの誤りとして呼んだ側へ渡す
+                drop(v);
+                let r = unwind_frames(interp, floor, buf, std::mem::take(&mut handlers), std::mem::take(&mut cells), base, yield_outside_gen())?;
+                (chunk, base, ip, handlers, cells) = (r.chunk, r.base, r.ip, r.handlers, r.cells);
+                code = &chunk.code;
+                continue;
             }
             // 呼び出しから戻った直後にデバッグセッションが始まっていることがある
             // （ネストした `break_point`）。**この再判定が無いと、既に走っている VM フレームが
@@ -384,17 +488,194 @@ fn run_normal(
             Ok(Flow::NextAfterCall) => {
                 ip += 1;
                 if crate::interpreter::debugger::dbg_active() {
-                    return run_stepping(interp, chunk, buf, base, ip, handlers, cells);
+                    return run_stepping_frames(interp, floor, chunk, buf, base, ip, handlers, cells);
                 }
+                continue;
             }
-            Err(e) => match unwind_to_handler(interp, buf, &mut handlers, &e) {
-                Some(landing) => ip = landing,
-                None => {
-                    note_error_site(interp, chunk, ip, &e);
+            Err(e) => e,
+        };
+        match unwind_to_handler(interp, buf, &mut handlers, &e) {
+            Some(landing) => ip = landing,
+            None => {
+                note_error_site(interp, chunk, ip, &e);
+                if interp.vm_frames.len() == floor {
                     return Err(e);
                 }
-            },
+                // 呼ばれた側を抜けて、呼んだ側のハンドラを探す（一般の道では `run_vm_method` が誤りを返し、呼んだ側の
+                // ループがここへ来ていた）
+                let r = unwind_frames(interp, floor, buf, std::mem::take(&mut handlers), std::mem::take(&mut cells), base, e)?;
+                (chunk, base, ip, handlers, cells) = (r.chunk, r.base, r.ip, r.handlers, r.cells);
+                code = &chunk.code;
+            }
         }
+    }
+}
+
+/// `yield` が `gen` の本体の外で起きた（内部の誤り・`vm::run` と同じ文言）。
+#[cold]
+fn yield_outside_gen() -> String {
+    "RuntimeError: internal: yield outside a generator body".to_string()
+}
+
+/// 誤りで段を降ろしたあとに走らせるフレームの状態（[`unwind_frames`] が返す）。
+///
+/// ⚠ インライン展開しない関数（[`unwind_frames`]）へループの変数を `&mut` で渡さず、値で受けて値で返す（番地を持った変数は
+///   レジスタに置けない）。インライン展開する [`enter_frame`] / [`pop_frame_ok`] は `&mut` でよい。
+struct Resume<'a> {
+    chunk: &'a Chunk,
+    base: usize,
+    ip: usize,
+    handlers: Vec<Handler>,
+    cells: Vec<Rc<RefCell<Value>>>,
+}
+
+/// `exec_op` が積んだ段（[`Flow::Enter`]）へ入る: 今のフレームの状態をその記録へ移し、呼ばれる側の状態を取り出す。
+#[inline(always)]
+fn enter_frame<'a>(
+    interp: &mut Interpreter,
+    chunk: &mut &'a Chunk,
+    base: &mut usize,
+    ip: &mut usize,
+    handlers: &mut Vec<Handler>,
+    cells: &mut Vec<Rc<RefCell<Value>>>,
+) {
+    let f = interp.vm_frames.last_mut().expect("exec_op pushed a frame");
+    f.chunk = *chunk as *const Chunk;
+    f.ip = *ip;
+    std::mem::swap(base, &mut f.base);
+    std::mem::swap(handlers, &mut f.handlers);
+    std::mem::swap(cells, &mut f.cells);
+    // SAFETY: 呼ばれる側のチャンクは、この段が降ろされるまで `f.callee` が持っている。降ろすとき（`pop_frame_*`）は、
+    // 呼んだ側のチャンクへ戻してから `callee` を放す
+    *chunk = unsafe { &*Rc::as_ptr(&f.callee) };
+    *ip = 0;
+}
+
+/// 呼ばれた側が値を返した: 段を降ろして呼んだ側の状態を戻し、呼んだ側へ渡す値を返す（一般の道の `vm::run` → `run_vm_method` →
+/// `run_direct` → `exec_op` の後半と同じ順）。`*ip` は呼び出しの命令の位置になる（続きは呼ぶ側が +1）。
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn pop_frame_ok<'a>(
+    interp: &mut Interpreter,
+    buf: &mut Vec<Value>,
+    chunk: &mut &'a Chunk,
+    base: &mut usize,
+    ip: &mut usize,
+    handlers: &mut Vec<Handler>,
+    cells: &mut Vec<Rc<RefCell<Value>>>,
+    v: Value,
+) -> Value {
+    let f = interp.vm_frames.pop().expect("a frame above the floor");
+    // 呼ばれた側のハンドラ・セルを捨て（一般の道では呼ばれた側のループを抜けたとき）、呼んだ側の物を戻す
+    *handlers = f.handlers;
+    *cells = f.cells;
+    let callee_base = std::mem::replace(base, f.base);
+    *ip = f.ip;
+    // SAFETY: [`CallFrame::chunk`] の doc
+    *chunk = unsafe { &*f.chunk };
+    interp.call_depth -= 1;
+    let v = interp.vm_frame_return(f.prev_class, f.prev_globals, &f.fn_val, buf, callee_base, v);
+    // 受け手は大域を戻してから放す（一般の道の `run_direct` の引数と同じ）
+    drop(f.self_val);
+    buf.truncate(f.result_at);
+    v
+}
+
+/// 呼ばれた側が誤りで抜けた: 段を降ろし、呼んだ側の状態と、呼んだ側へ渡す誤り（トレースバックの枠を足したもの）を返す
+/// （`run_vm_method` の誤りの道と同じ）。
+fn pop_frame_err<'a>(
+    interp: &mut Interpreter,
+    buf: &mut Vec<Value>,
+    handlers: Vec<Handler>,
+    cells: Vec<Rc<RefCell<Value>>>,
+    callee_base: usize,
+    e: String,
+) -> (Resume<'a>, String) {
+    drop(handlers);
+    drop(cells);
+    let f = interp.vm_frames.pop().expect("a frame above the floor");
+    interp.call_depth -= 1;
+    // SAFETY: [`CallFrame::chunk`] の doc
+    let caller: &'a Chunk = unsafe { &*f.chunk };
+    let call_span = (f.span_idx != NO_CALL_SPAN).then(|| &caller.spans[f.span_idx as usize]);
+    let e = interp.vm_frame_exit_failed(f.prev_class, buf, callee_base, e, call_span);
+    interp.switch_globals(f.prev_globals);
+    // 受け手は大域を戻してから放す（`pop_frame_ok` と同じ）
+    drop(f.self_val);
+    buf.truncate(f.result_at);
+    (Resume { chunk: caller, base: f.base, ip: f.ip, handlers: f.handlers, cells: f.cells }, e)
+}
+
+/// 呼ばれた側で処理されなかった誤りを、段を降ろしながら呼んだ側のハンドラへ渡す。見つかればその段の状態（`ip` は landing pad）、
+/// 入口の高さ（`floor`）まで降りても無ければ `Err`（このループの呼び出し元へ）。`handlers` / `cells` / `callee_base` は抜ける段の物。
+/// ⚠ 呼ぶ前に、抜ける段の誤りの位置（`note_error_site`）は控えてあること（一般の道でも呼ばれた側のループが控えていた）。
+#[cold]
+#[inline(never)]
+fn unwind_frames<'a>(
+    interp: &mut Interpreter,
+    floor: usize,
+    buf: &mut Vec<Value>,
+    handlers: Vec<Handler>,
+    cells: Vec<Rc<RefCell<Value>>>,
+    callee_base: usize,
+    e: String,
+) -> Result<Resume<'a>, String> {
+    let (mut r, mut e) = pop_frame_err(interp, buf, handlers, cells, callee_base, e);
+    loop {
+        match unwind_to_handler(interp, buf, &mut r.handlers, &e) {
+            Some(landing) => {
+                r.ip = landing;
+                return Ok(r);
+            }
+            None => {
+                note_error_site(interp, r.chunk, r.ip, &e);
+                if interp.vm_frames.len() == floor {
+                    return Err(e);
+                }
+                (r, e) = pop_frame_err(interp, buf, r.handlers, r.cells, r.base, e);
+            }
+        }
+    }
+}
+
+/// デバッグセッションが始まったときに積んであった段を、上から 1 段ずつステップ判定つきのループで走らせる（#1）。
+///
+/// 一般の道では、呼ばれた側のループがそれぞれ自分で `run_stepping` へ移り、戻った呼んだ側のループも `NextAfterCall` で
+/// 移っていた。ここではいちばん上の段を `run_stepping` で最後まで走らせ、段を降ろして呼んだ側の続きを同じく走らせる。
+/// ⚠ `run_stepping` は段を積まない（`exec_op::<false>`）ので、デバッグ中の呼び出しは今までどおり Rust の再帰。
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn run_stepping_frames(
+    interp: &mut Interpreter,
+    floor: usize,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    ip: usize,
+    handlers: Vec<Handler>,
+    cells: Vec<Rc<RefCell<Value>>>,
+) -> Result<RunOutcome, String> {
+    let mut r = Resume { chunk, base, ip, handlers, cells };
+    loop {
+        let base = r.base;
+        let out = run_stepping(interp, r.chunk, buf, base, r.ip, r.handlers, r.cells);
+        if interp.vm_frames.len() == floor {
+            return out;
+        }
+        // `run_stepping` が抜けた段のハンドラ・セルは捨て終えている
+        r = match out {
+            Ok(RunOutcome::Done(v)) => {
+                let mut s = Resume { chunk: r.chunk, base, ip: 0, handlers: Vec::new(), cells: Vec::new() };
+                let v = pop_frame_ok(interp, buf, &mut s.chunk, &mut s.base, &mut s.ip, &mut s.handlers, &mut s.cells, v);
+                buf.push(v);
+                s.ip += 1;
+                s
+            }
+            // ⚠ ここには来ない（`run_normal` の `Suspend` と同じ）
+            Ok(RunOutcome::Suspended(..)) => unwind_frames(interp, floor, buf, Vec::new(), Vec::new(), base, yield_outside_gen())?,
+            // 誤りの位置は `run_stepping` が控えてある
+            Err(e) => unwind_frames(interp, floor, buf, Vec::new(), Vec::new(), base, e)?,
+        };
     }
 }
 
@@ -454,10 +735,11 @@ fn run_budgeted(
             ));
         }
         interp.meta_ops_left -= 1;
-        match exec_op(interp, chunk, buf, base, ip, &mut handlers, &cells) {
+        match exec_op::<false>(interp, chunk, &chunk.code, buf, base, ip, &mut handlers, &cells) {
             Ok(Flow::Next) | Ok(Flow::NextAfterCall) => ip += 1,
             Ok(Flow::Jump(t)) => ip = t,
             Ok(Flow::Return(v)) => return Ok(RunOutcome::Done(v)),
+            Ok(Flow::Enter) => unreachable!("exec_op::<false> does not push frames"),
             Ok(Flow::Suspend(v)) => {
                 return Ok(RunOutcome::Suspended(v, suspend(interp, ip + 1, handlers, cells)))
             }
@@ -504,10 +786,11 @@ fn run_stepping(
                 }
             }
         }
-        match exec_op(interp, chunk, buf, base, ip, &mut handlers, &cells) {
+        match exec_op::<false>(interp, chunk, &chunk.code, buf, base, ip, &mut handlers, &cells) {
             Ok(Flow::Next) | Ok(Flow::NextAfterCall) => ip += 1,
             Ok(Flow::Jump(t)) => ip = t,
             Ok(Flow::Return(v)) => return Ok(RunOutcome::Done(v)),
+            Ok(Flow::Enter) => unreachable!("exec_op::<false> does not push frames"),
             Ok(Flow::Suspend(v)) => {
                 return Ok(RunOutcome::Suspended(v, suspend(interp, ip + 1, handlers, cells)))
             }

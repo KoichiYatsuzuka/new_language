@@ -105,9 +105,10 @@ fn call_method_fast(interp: &Interpreter, buf: &mut Vec<Value>, local: Option<us
 /// `Op::CallMethod` / `Op::CallMethodLocal` の本体。`local` は frame から直接読む受け手の位置（`None` ならスタックの引数の下）。
 /// ⚠ `exec_op` は `#[inline(always)]` なのでここに置く（2 つの腕に展開すると、メソッドを呼ばない命令まで遅くなった・
 ///   speed_plan.md 2-4）。
+/// 戻り値は呼ばれる側の段を積んだか（`FRAMES` のときだけ真になりうる・[`Flow::Enter`]）。
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn call_method_op(
+fn call_method_op<const FRAMES: bool>(
     interp: &mut Interpreter,
     chunk: &Chunk,
     buf: &mut Vec<Value>,
@@ -119,14 +120,35 @@ fn call_method_op(
     mut_mask: u32,
     node_id: &u32,
     id: FastMethod,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if id != FastMethod::Other && call_method_fast(interp, buf, local, argc, id) {
-        return Ok(());
+        return Ok(false);
     }
     let split = buf.len() - argc;
     // IC の当たる単一のメソッドを位置引数だけで呼ぶなら、引数の並びを作らずに呼ぶ（speed_plan.md 3-1）。外れたら何も変えずに下へ
-    {
-        let recv_at = local.unwrap_or(split - 1);
+    let recv_at = local.unwrap_or(split - 1);
+    if FRAMES && matches!(buf[recv_at], Value::Instance(_)) {
+        // 同じループの中で呼ばれる側の段を積む（コールスタック）
+        let r = interp.vm_enter_method(
+            buf,
+            recv_at,
+            local.is_none(),
+            &chunk.names[name_idx as usize],
+            split,
+            mut_mask,
+            crate::vm::op::recv_is_mut(mut_mask, argc),
+            *node_id,
+            &chunk.attr_caches[name_idx as usize],
+        );
+        match r {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(e) => {
+                buf.truncate(if local.is_none() { split - 1 } else { split });
+                return Err(e);
+            }
+        }
+    } else if !FRAMES {
         let (head, args) = buf.split_at_mut(split);
         if matches!(head[recv_at], Value::Instance(_)) {
             let r = interp.try_call_method_direct(
@@ -146,7 +168,7 @@ fn call_method_op(
             match r {
                 Ok(Some(v)) => {
                     buf.push(v);
-                    return Ok(());
+                    return Ok(false);
                 }
                 Ok(None) => {}
                 Err(e) => return Err(e),
@@ -186,7 +208,7 @@ fn call_method_op(
         interp.vm_method_call_other(obj, name, evaled, *node_id, chunk)?
     };
     buf.push(r);
-    Ok(())
+    Ok(false)
 }
 
 /// `Op::Subscript`。借りたまま読める形（リスト・辞書・組）は、容器とキーを写さない（speed_plan.md 2-15）。
@@ -347,10 +369,15 @@ impl Drop for DisjointArgsGuard {
     }
 }
 
+/// `FRAMES` は近道に載る Arrow の関数・メソッドの呼び出しを、同じループの中で段を積んで呼ぶか（[`Flow::Enter`]・`run_normal`
+/// だけが真。speed_plan.md 3-1）。偽なら今までどおり Rust の再帰で呼ぶ（`run_stepping` / `run_budgeted`）。
 #[inline(always)]
-pub(super) fn exec_op(
+/// `code` は `chunk.code`（呼ぶ側のループが持っている命令列。`run_normal` は段を移るときだけ取り直す・[`super::run_normal`]）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn exec_op<const FRAMES: bool>(
     interp: &mut Interpreter,
     chunk: &Chunk,
+    code: &[Op],
     buf: &mut Vec<Value>,
     base: usize,
     ip: usize,
@@ -358,7 +385,7 @@ pub(super) fn exec_op(
     // #27-d 段階 2b: フレームのセル表（`n_cells == 0` の関数では空スライス）。
     cells: &[Rc<RefCell<Value>>],
 ) -> Result<Flow, String> {
-    match &chunk.code[ip] {
+    match &code[ip] {
         Op::Const(i) => buf.push(chunk.consts[*i as usize].clone()),
         Op::Nil => buf.push(Value::None),
         Op::LoadLocal(s) => {
@@ -834,10 +861,21 @@ pub(super) fn exec_op(
         Op::Call(argc, mut_mask, name_idx, span_idx, node_id) => {
             let n = *argc as usize;
             let split = buf.len() - n;
-            // 関数の値を位置引数だけで呼び、写さずに束縛できるなら、引数の並びを作らずに呼ぶ（speed_plan.md 3-1）。
-            // 外れたら何も変えずに下の一般の道へ
+            // 関数の値を位置引数だけで呼ぶなら、引数の並びを作らずに呼ぶ（speed_plan.md 3-1）。`FRAMES` なら同じループの中で
+            // 呼ばれる側の段を積む（コールスタック）。外れたら何も変えずに下の一般の道へ
+            if FRAMES && matches!(buf[split - 1], Value::Function(_)) {
+                let span = &chunk.spans[*span_idx as usize];
+                match interp.vm_enter_fn(buf, split, *mut_mask, *node_id, &chunk.names[*name_idx as usize], *span_idx, span) {
+                    Ok(true) => return Ok(Flow::Enter),
+                    Ok(false) => {}
+                    Err(e) => {
+                        buf.truncate(split - 1);
+                        return Err(e);
+                    }
+                }
+            }
             let (head, args) = buf.split_at_mut(split);
-            if let Value::Function(fv) = &head[split - 1] {
+            if let (false, Value::Function(fv)) = (FRAMES, &head[split - 1]) {
                 let span = &chunk.spans[*span_idx as usize];
                 match interp.try_call_fn_direct(fv, args, *mut_mask, *node_id, &chunk.names[*name_idx as usize], span) {
                     Ok(Some(r)) => {
@@ -892,11 +930,15 @@ pub(super) fn exec_op(
         // 超命令（#16 段階(b)(i)）: レシーバを frame から直接取る。`CallMethod` と同一意味論。
         Op::CallMethodLocal(slot, name_idx, argc, mut_mask, node_id, id) => {
             let local = Some(base + *slot as usize);
-            call_method_op(interp, chunk, buf, base, cells, local, *name_idx, *argc as usize, *mut_mask, node_id, *id)?;
+            if call_method_op::<FRAMES>(interp, chunk, buf, base, cells, local, *name_idx, *argc as usize, *mut_mask, node_id, *id)? {
+                return Ok(Flow::Enter);
+            }
             return Ok(Flow::NextAfterCall); // #1
         }
         Op::CallMethod(name_idx, argc, mut_mask, node_id, id) => {
-            call_method_op(interp, chunk, buf, base, cells, None, *name_idx, *argc as usize, *mut_mask, node_id, *id)?;
+            if call_method_op::<FRAMES>(interp, chunk, buf, base, cells, None, *name_idx, *argc as usize, *mut_mask, node_id, *id)? {
+                return Ok(Flow::Enter);
+            }
             return Ok(Flow::NextAfterCall); // #1
         }
         // キーワード／可変長引数つきのメソッド呼び出し（#27-c）。
