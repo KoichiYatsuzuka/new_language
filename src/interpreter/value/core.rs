@@ -399,6 +399,26 @@ impl Value {
         Value::Str(s.into())
     }
 
+    /// 1 文字の文字列の値。ASCII の 1 文字は作り置きを使い回す（CPython と同じ・speed_plan.md 2-17）。文字列の反復・添字の読み・
+    /// `list(s)` などが使う。⚠ 以前は 1 文字ごとに新しい文字列を確保し、文字列の反復の 8 割が確保だった。
+    #[inline]
+    pub fn char_str(c: char) -> Value {
+        Value::Str(Self::char_rc(c))
+    }
+
+    /// [`Self::char_str`] の文字列そのもの。
+    #[inline]
+    pub fn char_rc(c: char) -> Rc<str> {
+        thread_local! {
+            static ASCII: [Rc<str>; 128] = std::array::from_fn(|b| Rc::from((b as u8 as char).to_string()));
+        }
+        if c.is_ascii() {
+            ASCII.with(|t| t[c as usize].clone())
+        } else {
+            Rc::from(c.encode_utf8(&mut [0; 4]) as &str)
+        }
+    }
+
     /// バイト列の値を作る（3-1）。
     pub fn bytes(b: impl Into<Rc<[u8]>>) -> Value {
         Value::Bytes(b.into())

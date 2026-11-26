@@ -35,13 +35,7 @@ pub(crate) fn item_fast<R>(obj: &Value, key: KeyRef<'_>, f: impl FnOnce(&Value) 
 /// ASCII の 1 文字は作り置き（CPython と同じ）。⚠ 以前は文字を全部 `Vec<char>` に並べてから取り出していた（文字列の長さに比例する
 /// 確保）。`i` までが ASCII なら番号とバイトの位置が同じなので、そこまでを見るだけでよい。
 pub(crate) fn char_at(s: &str, i: i64) -> Option<Rc<str>> {
-    thread_local! {
-        static ASCII: [Rc<str>; 128] = std::array::from_fn(|b| Rc::from((b as u8 as char).to_string()));
-    }
-    let of = |c: char| match c.is_ascii() {
-        true => ASCII.with(|t| t[c as usize].clone()),
-        false => Rc::from(c.encode_utf8(&mut [0; 4]) as &str),
-    };
+    let of = Value::char_rc;
     let b = s.as_bytes();
     if i >= 0 {
         let i = usize::try_from(i).ok()?;

@@ -36,7 +36,7 @@ impl Interpreter {
                 Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(values))))
             }
             Value::Str(s) => {
-                let chars: Vec<Value> = s.chars().map(|c| Value::str(c.to_string())).collect();
+                let chars: Vec<Value> = s.chars().map(|c| Value::char_str(c)).collect();
                 Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(chars))))
             }
             // バイト列は 0〜255 の整数（3-1・列への展開 `drain_iterable` もこの関数を通る）

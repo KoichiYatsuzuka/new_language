@@ -2325,3 +2325,50 @@ fn mut_capture(let n: int) -> int:
     let names: Vec<&str> = exports.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, ["add", "outer", "shadow", "rec"]);
 }
+
+/// 溜めてから回す `gen` と `loop_yield`（speed_plan.md 2-17）: 数は箱に入れずに足し、足すことで周ごとの巻き戻しが要るループにしない。
+#[test]
+fn accumulation_pushes_nothing() {
+    let src = "\
+gen counts(let n: int) -> int:
+    mut i = 0
+    while i < n:
+        yield i
+        i += 1
+
+fn doubled(let xs: list[int]) -> list[int]:
+    let out = for x in xs ->list[int]:
+        loop_yield x * 2
+    return out
+
+gen names(let n: int) -> str:
+    for i in range(n):
+        yield \"x\"
+
+gen same(let s: str, let n: int) -> str:
+    for i in range(n):
+        yield s
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<&str> {
+        let start = ir.find(&format!("define internal i64 @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect()
+    };
+    let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    for f in ["counts", "doubled"] {
+        assert_eq!(count(f, super::CB_LIST_PUSH_NUM), 1, "{f}");
+        assert_eq!((count(f, super::CB_MAKE_INT), count(f, super::CB_LIST_APPEND)), (0, 0), "{f}");
+        // 周の終わりに残す値の巻き戻し（`compact_many`）が無い（`for` の見出しの、遅い道を通ったときだけの巻き戻しは別）
+        assert_eq!(count(f, super::CB_COMPACT_MANY), 0, "{f}: no per-round rewind");
+    }
+    // ほかの値は共有して足す（戻り値は使わず、置き場へ書き直さない。周ごとの巻き戻しは毎周作る一時の文字列のため）
+    assert_eq!(count("names", super::CB_LIST_APPEND), 1);
+    // 何も積まない溜め方（引数をそのまま）は、周ごとの巻き戻しが要らない
+    assert_eq!(count("same", super::CB_COMPACT_MANY), 0);
+    // 溜め先の置き場へ書くのは、作ったときの 1 回だけ
+    assert_eq!(body("names").iter().filter(|l| l.starts_with("  store i64") && l.ends_with("ptr %_gen_list")).count(), 1);
+}

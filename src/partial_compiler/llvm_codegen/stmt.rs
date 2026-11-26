@@ -301,13 +301,7 @@ impl<'a> GenCtx<'a> {
             Stmt::LoopYield(expr, _) => {
                 if let Some(ctx) = self.block_stack.last().cloned() {
                     if let Some(la) = ctx.list_al.clone() {
-                        let list_cur = self.fresh_reg();
-                        self.ec(&format!("{list_cur} = load i64, ptr {la}"));
-                        let (v, vt) = self.gen_expr(expr);
-                        let h = self.to_handle(&v, vt);
-                        let updated = self.call_cb(CB_LIST_APPEND, &[format!("i64 {list_cur}"), format!("i64 {h}")]);
-                        self.ec(&format!("store i64 {updated}, ptr {la}"));
-                        self.note_handle_store(&la);
+                        self.emit_accumulate(&la, expr);
                     }
                 }
             }
@@ -317,13 +311,7 @@ impl<'a> GenCtx<'a> {
                 // the outermost block_stack entry is the generator's list alloca.
                 if let Some(ctx) = self.block_stack.first().cloned() {
                     if let Some(la) = ctx.list_al.clone() {
-                        let list_cur = self.fresh_reg();
-                        self.ec(&format!("{list_cur} = load i64, ptr {la}"));
-                        let (v, vt) = self.gen_expr(expr);
-                        let h = self.to_handle(&v, vt);
-                        let updated = self.call_cb(CB_LIST_APPEND, &[format!("i64 {list_cur}"), format!("i64 {h}")]);
-                        self.ec(&format!("store i64 {updated}, ptr {la}"));
-                        self.note_handle_store(&la);
+                        self.emit_accumulate(&la, expr);
                     }
                 }
             }
@@ -1200,6 +1188,31 @@ impl<'a> GenCtx<'a> {
         gen(self, None);
         self.br(&b_done);
         self.start_block(&b_done);
+    }
+
+    /// `loop_yield` / `yield`（溜めてから回す `gen`）: 溜め先のリスト（置き場 `la`・式やループより前に作ったもの）へ値を足す。数は箱に入れずに
+    /// 足し（`CB_LIST_PUSH_NUM`）、ほかは今までどおり共有して足す（`CB_LIST_APPEND`）。どちらも何も積まないので、ループの周ごとの巻き戻しを
+    /// 要らなくする（speed_plan.md 2-17）。⚠ 以前は足すコールバックの戻り値（同じリストのハンドル）を置き場へ書き直し、積んだ値として数えて
+    /// いたので、溜めるループが毎周アリーナを巻き戻していた。
+    fn emit_accumulate(&mut self, la: &str, expr: &Expr) {
+        let list_cur = self.fresh_reg();
+        self.ec(&format!("{list_cur} = load i64, ptr {la}"));
+        let (v, vt) = self.gen_expr(expr);
+        match vt {
+            Ty::Int => {
+                self.call_cb(CB_LIST_PUSH_NUM, &[format!("i64 {list_cur}"), format!("i64 {v}"), "i32 0".to_string()]);
+            }
+            Ty::Float => {
+                let bits = self.fresh_reg();
+                self.ec(&format!("{bits} = bitcast double {v} to i64"));
+                self.call_cb(CB_LIST_PUSH_NUM, &[format!("i64 {list_cur}"), format!("i64 {bits}"), "i32 1".to_string()]);
+            }
+            _ => {
+                let h = self.to_handle(&v, vt);
+                // 戻り値は同じリストのハンドル（使わない）
+                self.call_cb(CB_LIST_APPEND, &[format!("i64 {list_cur}"), format!("i64 {h}")]);
+            }
+        }
     }
 
     /// 今処理している例外を送出し直す（VM の `Reraise`）。

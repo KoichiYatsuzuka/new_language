@@ -420,7 +420,7 @@ impl Interpreter {
         let items: Vec<Value> = match &seq {
             Value::List(l) => l.borrow().iter().rev().cloned().collect(),
             Value::Tuple(t) => t.all_values().iter().rev().cloned().collect(),
-            Value::Str(s) => s.chars().rev().map(|c| Value::str(c.to_string())).collect(),
+            Value::Str(s) => s.chars().rev().map(|c| Value::char_str(c)).collect(),
             Value::Bytes(b) => b.iter().rev().map(|&x| Value::Int(x as i64)).collect(),
             Value::Dict(d) => d.borrow().all_keys().into_iter().rev().collect(),
             Value::FrozenList { .. } => self.drain_iterable(seq.clone())?.into_iter().rev().collect(),
@@ -956,7 +956,7 @@ impl Interpreter {
         u32::try_from(i)
             .ok()
             .and_then(char::from_u32)
-            .map(|c| Value::str(c.to_string()))
+            .map(|c| Value::char_str(c))
             .ok_or_else(|| "ValueError: chr() arg not in range(0x110000)".to_string())
     }
 

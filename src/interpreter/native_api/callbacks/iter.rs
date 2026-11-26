@@ -30,7 +30,7 @@ fn snapshot_items(obj: &Value) -> Option<Vec<Value>> {
             Some((0..fst.len).map(|i| layout.reconstruct_item(&fst.data, i)).collect())
         }
         Value::Tuple(t) => Some(t.all_values().to_vec()),
-        Value::Str(s) => Some(s.chars().map(|c| Value::str(c.to_string())).collect()),
+        Value::Str(s) => Some(s.chars().map(|c| Value::char_str(c)).collect()),
         Value::Dict(d) => Some(d.borrow().all_keys()),
         _ => None,
     }

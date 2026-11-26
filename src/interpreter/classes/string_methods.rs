@@ -145,7 +145,7 @@ impl Interpreter {
                 if !vals.is_empty() {
                     return Err("TypeError: str.__iter__() takes no arguments".to_string());
                 }
-                let chars: Vec<Value> = s.chars().map(|c| Value::str(c.to_string())).collect();
+                let chars: Vec<Value> = s.chars().map(|c| Value::char_str(c)).collect();
                 Ok(Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(chars)))))
             }
 
@@ -549,7 +549,7 @@ impl Interpreter {
             }
             "chars" => {
                 // 文字リストを返す
-                let chars: Vec<Value> = s.chars().map(|c| Value::str(c.to_string())).collect();
+                let chars: Vec<Value> = s.chars().map(|c| Value::char_str(c)).collect();
                 Ok(Value::List(Rc::new(RefCell::new(chars))))
             }
             "ord" => {
