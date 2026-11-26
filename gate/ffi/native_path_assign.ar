@@ -5,10 +5,11 @@
 #   1. cargo run --release -- --compile examples/interop/test_modules/native_path_assign_module.ar
 #   2. cargo run --release -- examples/interop/native_path_assign.ar
 #
-# 期待値 "1.5:100:hi:7:1.0:-99:-1.0":
+# 期待値 "1.5:100:hi:7:1.0:-99:9.5":
 #   1.5:100:hi:7 … 2 段の書き込み（float のリテラル・int の演算・文字列・インスタンスの変数）をループの中で
 #   1.0:-99      … 3 段の書き込み（float の演算・int の符号反転）
-#   -1.0         … 値がメソッド呼び出し（途中の inner を差し替える）なら、書くのは差し替える前の inner（VM と同じ順）
+#   9.5          … 値がメソッド呼び出し（途中の inner を差し替える）なら、書くのは差し替えた後の inner（代入は値が先・
+#                  VM と同じ順・known_bugs.md #70）
 #
 # ⚠ 期待値と違えば raise する（ゲートの多くは exit code しか見ない）。
 # ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/native_path_assign.ar。print は emit に置き換え、
@@ -18,7 +19,7 @@ from ..lib.check import emit, check_output
 import test_modules.native_path_assign_module as m
 
 fn check(let label: str, let got: str) -> None:
-    if got != "1.5:100:hi:7:1.0:-99:-1.0":
+    if got != "1.5:100:hi:7:1.0:-99:9.5":
         raise ValueError(label + ": got " + got)
     emit([str(label + " OK")])
 

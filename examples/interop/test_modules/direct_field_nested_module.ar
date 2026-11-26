@@ -83,7 +83,7 @@ fn write3(mut o: Outer, let v: float) -> None:
     o.h.p.x = v
     o.h.q.n = 77
 
-# 値の評価が受け手を差し替える代入: 書く先は、差し替える前の `h.p`（受け手を先に読む）
+# 値の評価が受け手を差し替える代入: 書く先は、差し替えた後の `h.p`（代入は値が先・known_bugs.md #70）
 fn write_replacing(mut h: Holder) -> float:
     h.p.x = block->float:
         h.p = P(60.0, 6)

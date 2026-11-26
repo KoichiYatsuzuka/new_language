@@ -2,8 +2,8 @@
 # （native_object_access_plan.md 12-3・D-13）
 #
 # 値の評価が何も起こさない形（リテラル・変数・数の演算）だけが 1 回の呼び出しになる。値がメソッド呼び出しなどなら
-# 今までどおり、VM と同じく途中の値を先に読んでから値を評価する（値が途中のオブジェクトを差し替えても、書くのは
-# 差し替える前のオブジェクト）。
+# 今までどおり、VM と同じく値を先に評価してから途中の値を読む（代入は値が先・known_bugs.md #70。値が途中のオブジェクトを
+# 差し替えたら、書くのは差し替えた後のオブジェクト）。
 #
 # Compile with:
 #   cargo run --release -- --compile examples/interop/test_modules/native_path_assign_module.ar
@@ -44,7 +44,7 @@ fn run_checks() -> str:
         k += 1
     mut out = str(o.inner.x) + ":" + str(o.inner.n) + ":" + o.inner.s + ":" + str(o.inner.tag.k)
     out = out + ":" + str(d.o.inner.x) + ":" + str(d.o.inner.n)
-    # 値がメソッド呼び出し: 書くのは差し替える前の inner（差し替えた後の inner は -1.0 のまま）
+    # 値がメソッド呼び出し: 書くのは差し替えた後の inner（値が先・known_bugs.md #70）
     o.inner.x = o.swap()
     out = out + ":" + str(o.inner.x)
     return out

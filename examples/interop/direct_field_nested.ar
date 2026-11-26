@@ -94,7 +94,7 @@ fn write3(mut o: Outer, let v: float) -> None:
     o.h.p.x = v
     o.h.q.n = 77
 
-# 値の評価が受け手を差し替える代入: 書く先は、差し替える前の `h.p`（受け手を先に読む）
+# 値の評価が受け手を差し替える代入: 書く先は、差し替えた後の `h.p`（代入は値が先・known_bugs.md #70）
 fn write_replacing(mut h: Holder) -> float:
     h.p.x = block->float:
         h.p = P(60.0, 6)
@@ -143,7 +143,7 @@ write3(o, 0.25)
 expect_s("vm write3", text(o.h), "0.25/1 2.0/77")
 mut wr = Holder(P(1.0, 1), P(2.0, 2), "w")
 let v_replacing = write_replacing(wr)
-expect_f("vm write replacing", v_replacing, 60.0)
+expect_f("vm write replacing", v_replacing, 9.0)
 write_reading(h)
 expect_s("vm write reading", text(h), "-1.5/8 5.5/19")
 mut vault = Vault(Secret(4, 5), "v")
