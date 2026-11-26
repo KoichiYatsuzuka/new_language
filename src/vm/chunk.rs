@@ -334,6 +334,12 @@ pub struct Chunk {
     /// `check_param_binding` の呼び出し側と同じ判断）。⚠ 以前は `for mut i, fr in enumerate(..)` が実装の中の `for x in it`
     /// で誤りになった（実測）。
     pub builtin_prelude: bool,
+    /// この関数の名前が読むだけの関数か・自分の `mut` 仮引数だけを書き換える関数か（`crate::readonly_fns` を
+    /// コンパイルのときに 1 度だけ引いた結果・speed_plan.md 3-1）。名前の集合は走らせる前に決まり、変わらない。
+    /// ⚠ 以前は複製の起きうる呼び出しのたびに名前をハッシュして引いていた（`let self` の受け手が `mut` のメソッド・
+    ///   `let` 仮引数へ `mut` の値）。偽は「複製する」側なので、決まる前にコンパイルしても正しさは変わらない。
+    pub readonly_name: bool,
+    pub confined_writer_name: bool,
     /// テンプレート実体化の型引数リスト（#27-c）。`Op::CallTemplate(idx, ..)` が index で参照する。
     ///
     /// `names` に入れて (開始, 個数) で持つ手もあるが、`instantiate_template_evaled` が

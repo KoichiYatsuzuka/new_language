@@ -145,6 +145,8 @@ impl Interpreter {
         )
         .map(|mut c| {
             c.builtin_prelude = fn_val.globals == crate::interpreter::value::GLOBALS_OF_CALLER;
+            c.readonly_name = self.readonly_fns.contains(&fn_val.name);
+            c.confined_writer_name = self.readonly_fns.is_confined_writer(&fn_val.name);
             // 入れ子の関数の `__qualname__`（`outer.<locals>.inner`・タスク 1-14）。
             let outer = match &fn_val.qualname {
                 Some(q) => q.to_string(),
@@ -602,11 +604,16 @@ impl Interpreter {
         // 読むだけの関数へは、`mut` の値を複製せずに渡す（copy_alloc_speed_plan.md 4-3・D-11）。呼ばれた側は受けた値を
         // 書き換えず、中身を外へ出さないので、写しても写さなくても結果は同じ（`crate::readonly_fns`）。
         // ⚠ 走っているタスクがあれば今までどおり複製する（別のスレッドが同じ値を書き換えうる・D-7 / D-8）。
-        // ⚠ 名前の集合を引くのは**複製が起きる呼び出しだけ**（下の `wants_copy`）。毎回引くと、複製の無い呼び出し
-        //   （`mut self` のメソッド・`let` の受け手）が名前のハッシュの分だけ遅くなる（4-3 の A/B で 4〜11%）。
+        // 読むだけの関数かは、コンパイルのときに名前の集合を引いた結果（`Chunk::readonly_name`・speed_plan.md 3-1）。
+        // ⚠ 以前は複製の起きうる呼び出しのたびに名前をハッシュして引いていた（4-3 の A/B で 4〜11%）。
+        // ⚠ 数・文字列（`is_plain_scalar`）は写しても同じ値なので数えない（speed_plan.md 3-1）。以前は `f(1.0)` のように式を渡すと
+        //   （式は保守的に `mut`）呼ぶたびに名前の集合を引き、VM の関数呼び出しの 8.6% だった
         let wants_copy = (has_self && !params[0].mutable && recv_mut)
-            || bind_params.iter().zip(evaled.iter()).any(|(p, (_, _, arg_mut))| !p.mutable && *arg_mut);
-        let borrow = wants_copy && self.may_borrow_for(&fn_val.name);
+            || bind_params
+                .iter()
+                .zip(evaled.iter())
+                .any(|(p, (_, v, arg_mut))| !p.mutable && *arg_mut && !Self::is_plain_scalar(v));
+        let borrow = wants_copy && chunk.readonly_name && crate::interpreter::async_mgr::no_live_tasks();
         // 「重ならない引数」の印（4-6）。この呼び出しの引数の並びに置かれたものだけを使う
         let disjoint = if wants_copy && self.pending_disjoint.0 == evaled.as_ptr() as usize && bind_params.len() < 30 {
             self.pending_disjoint.1
@@ -642,7 +649,9 @@ impl Interpreter {
             let mut skip_copy = borrow && !p.mutable && *arg_mut && !self.has_copy_hook(val);
             // 自分の `mut` 仮引数だけを書き換える関数へ、受け手・ほかの引数と重ならない値を渡す（4-6）
             if !skip_copy && !p.mutable && *arg_mut && disjoint & (1 << (slot - usize::from(has_self))) != 0 {
-                skip_copy = self.may_borrow_disjoint_for(&fn_val.name) && !self.has_copy_hook(val);
+                skip_copy = chunk.confined_writer_name
+                    && crate::interpreter::async_mgr::no_live_tasks()
+                    && !self.has_copy_hook(val);
             }
             if skip_copy {
                 use crate::interpreter::copy_stats::{record, CopyKind};
@@ -765,12 +774,6 @@ impl Interpreter {
     /// ⚠ 名前の集合を引くので、**複製が起きる呼び出しでだけ**呼ぶこと。
     pub(crate) fn may_borrow_for(&self, name: &str) -> bool {
         crate::interpreter::async_mgr::no_live_tasks() && self.readonly_fns.contains(name)
-    }
-
-    /// `name` という関数の `let` 仮引数へ、受け手・ほかの引数と**重ならない** `mut` の値を複製せずに渡してよいか
-    /// （4-6）: 自分の `mut` 仮引数だけを書き換える関数（読むだけの関数を含む）で、走っているタスクが無い。
-    pub(crate) fn may_borrow_disjoint_for(&self, name: &str) -> bool {
-        crate::interpreter::async_mgr::no_live_tasks() && self.readonly_fns.is_confined_writer(name)
     }
 
     pub(crate) fn bind_native_args(
