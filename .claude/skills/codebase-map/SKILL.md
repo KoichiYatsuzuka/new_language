@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (358 files, 149430 lines)
+src/  (358 files, 149625 lines)
   alloc.rs (96)
   ar_config.rs (301)
   arc_format.rs (161)
@@ -264,7 +264,7 @@ src/  (358 files, 149430 lines)
     functions/
       args.rs (307)
       deepcopy.rs (264)
-      execution.rs (2001)
+      execution.rs (2158)
       mod.rs (7)
       overload.rs (223)
     native_api/
@@ -505,7 +505,7 @@ src/  (358 files, 149430 lines)
     types/
       builtin_type_names_tests.rs (50)
   vm/
-    chunk.rs (421)
+    chunk.rs (430)
     disasm.rs (178)
     mod.rs (33)
     op.rs (571)
@@ -518,7 +518,7 @@ src/  (358 files, 149430 lines)
       control.rs (303)
       decls.rs (380)
       diag.rs (147)
-      emit.rs (721)
+      emit.rs (722)
       entry.rs (710)
       expr.rs (741)
       mod.rs (613)
@@ -530,7 +530,7 @@ src/  (358 files, 149430 lines)
       size_tests.rs (18)
       type_tag_tests.rs (39)
     run/
-      exec_op.rs (1353)
+      exec_op.rs (1381)
       op_helpers.rs (462)
       scalar_ops.rs (141)
 
@@ -712,5 +712,5 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   CLAUDE.md (186)
   README.md (317)
 ```
-_Generated 2026-11-26 by generate-codebase-map.ps1_
+_Generated 2026-11-27 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->

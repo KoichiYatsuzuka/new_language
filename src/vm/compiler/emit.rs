@@ -658,6 +658,7 @@ impl Compiler {
         self.chunk.names.push(name.to_string());
         self.chunk.attr_caches.push(crate::ast::AttrCache::default());
         self.chunk.ns_fns.push(Default::default());
+        self.chunk.method_fns.push(Default::default());
         idx
     }
 

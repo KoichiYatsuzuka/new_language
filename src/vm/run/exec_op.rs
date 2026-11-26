@@ -139,10 +139,12 @@ fn call_method_op<const FRAMES: bool>(
             crate::vm::op::recv_is_mut(mut_mask, argc),
             *node_id,
             &chunk.attr_caches[name_idx as usize],
+            chunk.method_fns.get(name_idx as usize),
         );
         match r {
-            Ok(true) => return Ok(true),
-            Ok(false) => {}
+            Ok(EnterCall::Entered) => return Ok(true),
+            Ok(EnterCall::Done) => return Ok(false),
+            Ok(EnterCall::NotTaken) => {}
             Err(e) => {
                 buf.truncate(if local.is_none() { split - 1 } else { split });
                 return Err(e);
@@ -234,6 +236,26 @@ fn call_kw_frames(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>,
     }
     let span = &chunk.spans[kc.span_idx as usize];
     match interp.vm_enter_fn_shaped(buf, split, kc.mut_mask, &chunk.names[kc.name_idx as usize], kc.span_idx, Some(span), Some(kc)) {
+        Ok(EnterCall::Entered) => Ok(Some(Flow::Enter)),
+        Ok(EnterCall::Done) => Ok(Some(Flow::NextAfterCall)),
+        Ok(EnterCall::NotTaken) => Ok(None),
+        Err(e) => {
+            buf.truncate(split - 1);
+            Err(e)
+        }
+    }
+}
+
+/// `Op::CallMethodKw` で IC の当たるメソッドを呼ぶとき、並べ直してコールスタックに積む（[`call_kw_frames`] のメソッド版）。
+#[inline(never)]
+fn call_method_kw_frames(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, kw_idx: u32) -> Result<Option<Flow>, String> {
+    let kc = &chunk.kw_calls[kw_idx as usize];
+    let split = buf.len() - kc.argc as usize;
+    if !matches!(buf[split - 1], Value::Instance(_)) {
+        return Ok(None);
+    }
+    let name = &chunk.names[kc.name_idx as usize];
+    match interp.vm_enter_method_kw(buf, split, name, kc, &chunk.attr_caches[kc.name_idx as usize], chunk.method_fns.get(kc.name_idx as usize)) {
         Ok(EnterCall::Entered) => Ok(Some(Flow::Enter)),
         Ok(EnterCall::Done) => Ok(Some(Flow::NextAfterCall)),
         Ok(EnterCall::NotTaken) => Ok(None),
@@ -978,6 +1000,12 @@ pub(super) fn exec_op<const FRAMES: bool>(
         // キーワード／可変長引数つきのメソッド呼び出し（#27-c）。
         // `CallMethod` との違いは**引数名を添えること**だけ（dispatcher は同一）。
         Op::CallMethodKw(kw_idx) => {
+            // IC の当たるメソッドなら、宣言の順の位置引数に並べ直してコールスタックに積む（speed_plan.md 3-10）。外れたら何も変えずに下へ
+            if FRAMES {
+                if let Some(flow) = call_method_kw_frames(interp, chunk, buf, *kw_idx)? {
+                    return Ok(flow);
+                }
+            }
             let kw = &chunk.kw_calls[*kw_idx as usize];
             let n = kw.argc as usize;
             let split = buf.len() - n;

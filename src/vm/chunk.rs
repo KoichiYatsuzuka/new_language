@@ -214,6 +214,11 @@ pub type NsFnCache = std::cell::RefCell<
     Option<(std::rc::Weak<crate::interpreter::value::NamespaceData>, std::rc::Weak<crate::interpreter::FnValue>)>,
 >;
 
+/// [`Chunk::method_fns`] の 1 つ。
+pub type MethodFnCache = std::cell::RefCell<
+    Option<(std::rc::Weak<crate::interpreter::ClassValue>, std::rc::Weak<crate::interpreter::FnValue>)>,
+>;
+
 /// [`KwCall::plan`] の、引数を渡さない仮引数の印。
 pub const KW_MISSING: u8 = u8::MAX;
 
@@ -295,6 +300,10 @@ pub struct Chunk {
     /// どの名前空間で引いたかと、引いた関数。どちらも弱い参照（番地の使い回しを防ぐ・関数とチャンクの循環を作らない）。
     /// ⚠ 覚えるのは名前空間の写し（`NamespaceData::members`）から読む名前だけ。`mut` の名前（読むたびに元から引く）は覚えない。
     pub ns_fns: Vec<NsFnCache>,
+    /// メソッドの呼び出しの場所に覚えたメソッド（`names` と同じ並び・speed_plan.md 3-10）: 受け手のクラスの値と、そのクラスで選んだ
+    /// メソッド（`Interpreter::direct_method` が選んだもの）。どちらも弱い参照。クラスの値は定義の後に変わらない（クラスは trait しか
+    /// 継承できず、メンバーは本体で決まる）ので、同じクラスの値なら同じメソッドになる。
+    pub method_fns: Vec<MethodFnCache>,
     /// 位置情報プール（`Raise`/`Call`/`CallMethod` が参照。例外・トレースバックの file/line/col）。
     pub spans: Vec<Span>,
     /// **文境界の行テーブル**（#1）。`code` と同じ長さで、`stmt_spans[ip]` は
