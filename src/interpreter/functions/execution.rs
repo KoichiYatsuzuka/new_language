@@ -565,6 +565,84 @@ impl Interpreter {
         }
     }
 
+    /// VM の `Op::Call` の近道（speed_plan.md 3-1）: 関数の値を位置引数だけで呼び、どの引数も写さずに束縛できるときは、引数の並び
+    /// （`evaled`）を作らずに、呼ぶ側の積み場 `args` から呼ばれる側の枠へ直接移して呼ぶ。条件と束縛の規則は一般の道
+    /// （`call_value_evaled` → `exec_fn_evaled_recv` → `try_fast_bind` → `run_vm_method`）の部分集合で、外れたら**何もせずに** `None`
+    /// を返す（呼ぶ側が一般の道へ回す。`args` も `class_call_ctx` もそのまま）。
+    /// ⚠ 一般の道へ回すもの: 束縛メソッド・可変長・個数の違い・まだコンパイルしていない関数・`__cast__` が起きうる引数。
+    ///   写しの判定（読むだけの関数・重ならない引数・`copy_value`）は 1 引数ずつ [`Self::bind_call_arg`] で、`try_fast_bind` と同じ。
+    /// ⚠ 一般の道の順（クラスの文脈を取る → 大域を差し替える → 束縛 → 実行 → 戻す → 戻り値の昇格）を変えないこと。
+    pub(crate) fn try_call_fn_direct(
+        &mut self,
+        fn_val: &Rc<FnValue>,
+        args: &mut [Value],
+        mut_mask: u32,
+        node_id: u32,
+        fn_name: &str,
+        call_span: &Span,
+    ) -> Result<Option<Value>, String> {
+        let params = &fn_val.params;
+        if fn_val.bound.is_some() || params.len() != args.len() || params.iter().any(|p| p.variadic) {
+            return Ok(None);
+        }
+        // ⚠ 外れる呼び出しの費用を小さくするため、引数の確かめをチャンクを引く（`Rc` を 2 つ増やす）より先にする
+        if params.iter().zip(args.iter()).any(|(p, v)| Self::may_cast_on_bind(p, v)) {
+            return Ok(None);
+        }
+        let chunk = match fn_val.vm_chunk.as_ref().map(|shared| shared.lookup(&self.annotations)) {
+            Some(Some(Some(chunk))) => chunk,
+            _ => return Ok(None),
+        };
+        // ここから先は一般の道と同じ（`exec_fn_evaled_recv` のクラスの文脈・大域、`try_fast_bind` の束縛、`run_vm_method`）
+        let owner = match self.class_call_ctx.take() {
+            Some(c) => Some(c),
+            None => fn_val.owner_class.clone(),
+        };
+        let prev_globals = self.switch_globals(fn_val.globals);
+        let out = self.run_direct_frame(fn_val, &chunk, args, mut_mask, node_id, fn_name, call_span, owner);
+        self.switch_globals(prev_globals);
+        let out = out?;
+        Ok(Some(crate::interpreter::exec::vars::coerce_binding(fn_val.return_type.as_deref(), out)))
+    }
+
+    /// [`Self::try_call_fn_direct`] の、大域を差し替えた後の束縛と実行（`try_fast_bind` ＋ `run_vm_method` と同じ）。
+    #[allow(clippy::too_many_arguments)]
+    fn run_direct_frame(
+        &mut self,
+        fn_val: &Rc<FnValue>,
+        chunk: &Rc<crate::vm::Chunk>,
+        args: &mut [Value],
+        mut_mask: u32,
+        node_id: u32,
+        fn_name: &str,
+        call_span: &Span,
+        owner: Option<Rc<crate::interpreter::ClassValue>>,
+    ) -> Result<Value, String> {
+        let params = &fn_val.params;
+        let arg_mut = |i: usize| (mut_mask >> i) & 1 == 1;
+        // `try_fast_bind` と同じ判定（受け手は無い）。重ならない引数の印は、一般の道の `note_disjoint_args` が置くものと同じ表から読む
+        let wants_copy = params.iter().zip(args.iter()).enumerate().any(|(i, (p, v))| Self::arg_wants_copy(p, v, arg_mut(i)));
+        let borrow = wants_copy && chunk.readonly_name && crate::interpreter::async_mgr::no_live_tasks();
+        let disjoint = if wants_copy && mut_mask & crate::vm::op::MASK_DISJOINT_INFO != 0 && params.len() < 30 {
+            self.annotations.disjoint_args(node_id)
+        } else {
+            0
+        };
+        let mut buf = std::mem::take(&mut self.vm_stack);
+        let base = buf.len();
+        buf.resize(base + chunk.n_locals, Value::None);
+        for (slot, (p, v)) in params.iter().zip(args.iter_mut()).enumerate() {
+            // ⚠ 値は積み場から**移す**ので、ほかに数えない持ち手は無い（`held` = 0。一般の道は並びと写しの 2 つで 1）
+            let v = std::mem::replace(v, Value::None);
+            let v = self.bind_call_arg(chunk, p, v, arg_mut(slot), borrow, disjoint & (1 << slot) != 0, 0)?;
+            if slot < chunk.n_locals {
+                buf[base + slot] = v;
+            }
+        }
+        Self::bind_captures(fn_val, chunk, &mut buf, base);
+        self.run_vm_method(chunk, buf, base, &None, fn_name, Some(call_span.clone()), Some(&fn_val.captured_env), owner)
+    }
+
     /// 高速バインド（タスク #4）: 単純シグネチャの VM 呼び出しで `bind_args` の Vec 確保・名前 clone・
     /// copy/cast の各パスを飛ばし、引数を直接バッファへ束縛する。コピー意味論は `bind_args` ＋ copy ループ
     /// と同一（self 非 mut → deep_copy、let パラメータ + mut 引数 → copy_value）。
@@ -609,10 +687,7 @@ impl Interpreter {
         // ⚠ 数・文字列（`is_plain_scalar`）は写しても同じ値なので数えない（speed_plan.md 3-1）。以前は `f(1.0)` のように式を渡すと
         //   （式は保守的に `mut`）呼ぶたびに名前の集合を引き、VM の関数呼び出しの 8.6% だった
         let wants_copy = (has_self && !params[0].mutable && recv_mut)
-            || bind_params
-                .iter()
-                .zip(evaled.iter())
-                .any(|(p, (_, v, arg_mut))| !p.mutable && *arg_mut && !Self::is_plain_scalar(v));
+            || bind_params.iter().zip(evaled.iter()).any(|(p, (_, v, arg_mut))| Self::arg_wants_copy(p, v, *arg_mut));
         let borrow = wants_copy && chunk.readonly_name && crate::interpreter::async_mgr::no_live_tasks();
         // 「重ならない引数」の印（4-6）。この呼び出しの引数の並びに置かれたものだけを使う
         let disjoint = if wants_copy && self.pending_disjoint.0 == evaled.as_ptr() as usize && bind_params.len() < 30 {
@@ -644,21 +719,9 @@ impl Interpreter {
             slot += 1;
         }
         for (p, (_, val, arg_mut)) in bind_params.iter().zip(evaled.iter()) {
-            // 読むだけの関数（4-3）: `mut` の値を `let` 仮引数で受けても複製しない（「可変でない値」として束縛する）。
-            // ⚠ `__copy__` を持つクラスの値は今までどおり `__copy__` を呼ぶ（利用者のコードが走る）
-            let mut skip_copy = borrow && !p.mutable && *arg_mut && !self.has_copy_hook(val);
-            // 自分の `mut` 仮引数だけを書き換える関数へ、受け手・ほかの引数と重ならない値を渡す（4-6）
-            if !skip_copy && !p.mutable && *arg_mut && disjoint & (1 << (slot - usize::from(has_self))) != 0 {
-                skip_copy = chunk.confined_writer_name
-                    && crate::interpreter::async_mgr::no_live_tasks()
-                    && !self.has_copy_hook(val);
-            }
-            if skip_copy {
-                use crate::interpreter::copy_stats::{record, CopyKind};
-                record(CopyKind::LetParamReadonly, val, true);
-                record(CopyKind::LetParam, val, true);
-            }
-            let v = self.bind_param_value(p, val.clone(), *arg_mut && !skip_copy)?;
+            let disjoint_here = disjoint & (1 << (slot - usize::from(has_self))) != 0;
+            // 並びの 1 個は束縛が済むまで誰からも見えないので数えない（`held` = 1）
+            let v = self.bind_call_arg(chunk, p, val.clone(), *arg_mut, borrow, disjoint_here, 1)?;
             if slot < chunk.n_locals {
                 buf[base + slot] = v;
             }
@@ -668,10 +731,52 @@ impl Interpreter {
         Ok(Some((buf, base)))
     }
 
+    /// 引数 1 つが写しの判定を要するか（`let` 仮引数へ `mut` の値。数・文字列は写しても同じ値なので数えない）。
+    /// `try_fast_bind` と `run_direct_frame` が共有する（speed_plan.md 3-1）。
+    fn arg_wants_copy(p: &crate::ast::Param, v: &Value, arg_mut: bool) -> bool {
+        !p.mutable && arg_mut && !Self::is_plain_scalar(v)
+    }
+
+    /// 位置引数 1 つの束縛（`try_fast_bind` と `run_direct_frame` が共有する・speed_plan.md 3-1）。`borrow` は呼ばれる関数が
+    /// 読むだけで走っているタスクが無いか、`disjoint` はこの引数が受け手・ほかの引数と重ならないと型検査が言えたか、`held` は呼ぶ側が
+    /// `v` のほかに持っていて数えない参照の数（[`Self::copy_value_held`]）。
+    #[allow(clippy::too_many_arguments)]
+    fn bind_call_arg(
+        &mut self,
+        chunk: &crate::vm::Chunk,
+        p: &crate::ast::Param,
+        v: Value,
+        arg_mut: bool,
+        borrow: bool,
+        disjoint: bool,
+        held: usize,
+    ) -> Result<Value, String> {
+        // 読むだけの関数（4-3）: `mut` の値を `let` 仮引数で受けても複製しない（「可変でない値」として束縛する）。
+        // ⚠ `__copy__` を持つクラスの値は今までどおり `__copy__` を呼ぶ（利用者のコードが走る）
+        let mut skip_copy = borrow && !p.mutable && arg_mut && !self.has_copy_hook(&v);
+        // 自分の `mut` 仮引数だけを書き換える関数へ、受け手・ほかの引数と重ならない値を渡す（4-6）
+        if !skip_copy && !p.mutable && arg_mut && disjoint {
+            skip_copy = chunk.confined_writer_name && crate::interpreter::async_mgr::no_live_tasks() && !self.has_copy_hook(&v);
+        }
+        if skip_copy {
+            use crate::interpreter::copy_stats::{record, CopyKind};
+            record(CopyKind::LetParamReadonly, &v, true);
+            record(CopyKind::LetParam, &v, true);
+        }
+        self.bind_param_value(p, v, arg_mut && !skip_copy, held)
+    }
+
     /// 位置引数 1 つを仮引数 `p` に束縛する値（`try_fast_bind` と、合成した `__init__` の直接格納・10-3 が共有する規則）。
     /// `let` 仮引数 ＋ `mut` の値は `copy_value`（一般経路の複製ループと同一）、それ以外は共有。そのあと `float` 注釈の
     /// 仮引数へ来た `int` を昇格する（案 B・0-B2。⚠ 一般経路の `bind_args` の後のループと同じ規則・同じ位置）。
-    pub(crate) fn bind_param_value(&mut self, p: &crate::ast::Param, v: Value, arg_mut: bool) -> Result<Value, String> {
+    /// `held` は呼ぶ側が `v` のほかに持っていて数えない参照の数（並びの要素の写しを渡すなら 1、積み場から移した値なら 0）。
+    pub(crate) fn bind_param_value(
+        &mut self,
+        p: &crate::ast::Param,
+        v: Value,
+        arg_mut: bool,
+        held: usize,
+    ) -> Result<Value, String> {
         // 作り直さない値（`is_plain_scalar`）は、下の検査（Python の物か）も複製（`copy_value_held` が同じ値を返す）も
         // 何もしないので、昇格だけを行う（copy_alloc_speed_plan.md 7-10。生成のたびに仮引数の数だけ通る。以前はこの関数の
         // 自己時間が VM の `Vec3` の生成の 18% だった）。診断の数え方は下と同じにする。
@@ -682,9 +787,9 @@ impl Interpreter {
             return Ok(crate::interpreter::exec::vars::coerce_binding(p.type_ann.as_deref(), v));
         }
         Self::check_param_binding(p.mutable, &p.name, &v)?;
-        // ⚠ 呼ぶ側は**評価済みの引数の並びの要素の写し**を渡す（`try_fast_bind`・`store_auto_init`）。並びの 1 個は
-        //   束縛が済むまで誰からも見えないので、数えない（`held` = 1・copy_alloc_speed_plan.md 2-2）。
-        let v = if !p.mutable && arg_mut { self.copy_value_held(v, 1)? } else { v };
+        // ⚠ `try_fast_bind` は**評価済みの引数の並びの要素の写し**を渡す。並びの 1 個は束縛が済むまで誰からも見えないので、数えない
+        //   （`held` = 1・copy_alloc_speed_plan.md 2-2）。積み場から移した値（`run_direct_frame`）は 0。
+        let v = if !p.mutable && arg_mut { self.copy_value_held(v, held)? } else { v };
         Ok(crate::interpreter::exec::vars::coerce_binding(p.type_ann.as_deref(), v))
     }
 

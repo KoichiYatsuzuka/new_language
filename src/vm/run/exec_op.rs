@@ -805,6 +805,24 @@ pub(super) fn exec_op(
         Op::Call(argc, mut_mask, name_idx, span_idx, node_id) => {
             let n = *argc as usize;
             let split = buf.len() - n;
+            // 関数の値を位置引数だけで呼び、写さずに束縛できるなら、引数の並びを作らずに呼ぶ（speed_plan.md 3-1）。
+            // 外れたら何も変えずに下の一般の道へ
+            let (head, args) = buf.split_at_mut(split);
+            if let Value::Function(fv) = &head[split - 1] {
+                let span = &chunk.spans[*span_idx as usize];
+                match interp.try_call_fn_direct(fv, args, *mut_mask, *node_id, &chunk.names[*name_idx as usize], span) {
+                    Ok(Some(r)) => {
+                        buf.truncate(split - 1);
+                        buf.push(r);
+                        return Ok(Flow::NextAfterCall);
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        buf.truncate(split - 1);
+                        return Err(e);
+                    }
+                }
+            }
             // ⚠ `split_off` で一度 `Vec` に出すと、`evaled` と合わせて呼び出しのたびに 2 回確保する
             //   （`CallMethodLocal` と同じ・copy_alloc_speed_plan.md 6-3）。引数を取り出してから呼ぶ物を取る
             let mut evaled = interp.take_evaled_buf();
