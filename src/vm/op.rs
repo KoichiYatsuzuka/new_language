@@ -268,6 +268,10 @@ pub enum Op {
     /// **レシーバをスタックへ clone せず frame から参照で読む**ので `Rc` の refcount 増減が消える。
     /// 引数は `(slot, name_idx, cache_idx)`。
     GetAttrLocal(u16, u32, u32),
+    /// 超命令（speed_plan.md 3-2）: `local[slot].a.b` を融合。`GetAttrLocal(slot, a, a); GetAttr(b, b)` と同一意味論。引数は
+    /// `(slot, a の名前の番号, b の名前の番号)`（名前の番号が IC の番号も兼ねる）。途中のインスタンス `local.a` を写してスタックへ積まず、
+    /// 両方の IC が当たれば借用したまま `b` を読む。外れたら 2 命令と同じ手順（`get_attr_local_value` → `get_attr_value`）。
+    GetAttrLocal2(u16, u32, u32),
     IsType(u32),
     // ── 動的型検査（#16 段階(b)(ii)・`CheckBefore` 指示の消費）──
     // 型検査が「使用前に動的検査が要る」と印を付けたノードに対応する op。

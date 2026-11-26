@@ -305,6 +305,80 @@ fn set_attr_local_op(
     interp.attr_assign_ic(obj, name, value, Some(cache))
 }
 
+/// `Op::GetAttrLocal2`（`local[slot].a.b`）の本体（speed_plan.md 3-2）。両方の IC が当たり、`a` が値の箱に入ったインスタンスなら、
+/// 写さずに借用したまま `b` を読む。外れたら `GetAttrLocal(slot, a, a); GetAttr(b, b)` と同じ手順（[`get_attr_local_value`] →
+/// [`get_attr_value`]）で読む。⚠ `exec_op` は `#[inline(always)]` なのでここに置く（腕に展開しない・vm-pitfalls §2）。
+#[inline(never)]
+fn get_attr_local2_op(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &[Value],
+    base: usize,
+    slot: u16,
+    a_idx: u32,
+    b_idx: u32,
+) -> Result<Value, String> {
+    let fast = 'fast: {
+        let Value::Instance(outer_rc) = &buf[base + slot as usize] else { break 'fast None };
+        let outer = outer_rc.borrow();
+        let Some((ia, _)) = outer.ic_slot(chunk.attr_caches[a_idx as usize].0.get(), true, || &chunk.names[a_idx as usize]) else {
+            break 'fast None;
+        };
+        if outer.has_raw_layout() {
+            break 'fast None;
+        }
+        let Some(Some((Value::Instance(inner_rc), _))) = outer.boxed_fields.get(ia) else { break 'fast None };
+        let inner = inner_rc.borrow();
+        let Some((ib, _)) = inner.ic_slot(chunk.attr_caches[b_idx as usize].0.get(), true, || &chunk.names[b_idx as usize]) else {
+            break 'fast None;
+        };
+        inner.field_value(ib)
+    };
+    if let Some(v) = fast {
+        return Ok(v);
+    }
+    let mid = get_attr_local_value(interp, chunk, buf, base, slot, a_idx)?;
+    get_attr_value(interp, chunk, mid, b_idx)
+}
+
+/// `Op::GetAttrLocal(slot, n, n)` と同じ読み（IC の当たりの道 → 外れたら `get_attr_val`）。`get_attr_local2_op` の外れの道。
+/// ⚠ `exec_op` の `GetAttrLocal` の腕と同じ手順を保つこと。
+fn get_attr_local_value(interp: &mut Interpreter, chunk: &Chunk, buf: &[Value], base: usize, slot: u16, name_idx: u32) -> Result<Value, String> {
+    let cache = &chunk.attr_caches[name_idx as usize];
+    if let Value::Instance(inst_rc) = &buf[base + slot as usize] {
+        let inst = inst_rc.borrow();
+        if let Some((idx, _)) = inst.ic_slot(cache.0.get(), true, || &chunk.names[name_idx as usize]) {
+            if let Some(fv) = inst.field_value(idx) {
+                return Ok(fv);
+            }
+        }
+    }
+    let obj = buf[base + slot as usize].clone();
+    interp.get_attr_val(obj, &chunk.names[name_idx as usize], Some(cache))
+}
+
+/// `Op::GetAttr(n, n)` と同じ読み（IC の当たりの道 → クラスのメンバー → 外れたら `get_attr_val`）。`get_attr_local2_op` の外れの道。
+/// ⚠ `exec_op` の `GetAttr` の腕と同じ手順を保つこと。
+fn get_attr_value(interp: &mut Interpreter, chunk: &Chunk, obj: Value, name_idx: u32) -> Result<Value, String> {
+    let cache = &chunk.attr_caches[name_idx as usize];
+    if let Value::Instance(inst_rc) = &obj {
+        let inst = inst_rc.borrow();
+        if let Some((idx, _)) = inst.ic_slot(cache.0.get(), true, || &chunk.names[name_idx as usize]) {
+            if let Some(fv) = inst.field_value(idx) {
+                return Ok(fv);
+            }
+        }
+    }
+    let name = &chunk.names[name_idx as usize];
+    // `Color.GREEN` / `C.K`（2-16）
+    if let Value::Class(cls) = &obj {
+        if let Some(v) = class_member_fast(cls, name) {
+            return Ok(v);
+        }
+    }
+    interp.get_attr_val(obj, name, Some(cache))
+}
+
 /// 書きの IC の速い道（`set_attr_op` / `set_attr_local_op` が共有する）: 値が数・文字列で IC が当たれば格納の結果（`Ok`）、
 /// 外れたら値を返す（`Err`・何も変えていない）。
 #[inline(always)]
@@ -820,6 +894,10 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 let obj = buf[base + *slot as usize].clone();
                 interp.get_attr_val(obj, &chunk.names[*name_idx as usize], Some(cache))?
             };
+            buf.push(v);
+        }
+        Op::GetAttrLocal2(slot, a_idx, b_idx) => {
+            let v = get_attr_local2_op(interp, chunk, buf, base, *slot, *a_idx, *b_idx)?;
             buf.push(v);
         }
         // 書き込みの IC（2-3）。命中経路・ミス経路とも `attr_assign_ic`（ネイティブと共有）。数・文字列の値の命中は `set_attr_op` の

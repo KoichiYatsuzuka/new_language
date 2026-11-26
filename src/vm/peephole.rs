@@ -115,6 +115,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::Swap
         | Op::CallMethodLocal(_, _, _, _, _, _)
         | Op::GetAttrLocal(_, _, _)
+        | Op::GetAttrLocal2(_, _, _)
         | Op::IsType(_)
         | Op::MustBe(_, _)
         | Op::Cast(_)

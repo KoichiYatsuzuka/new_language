@@ -513,6 +513,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             Op::FloatBinLC(a0, _, _) => ([Some(*a0), None], [None, None]),
             Op::CallMethodLocal(a0, _, _, _, _, _) => ([Some(*a0), None], [None, None]),
             Op::GetAttrLocal(a0, _, _) => ([Some(*a0), None], [None, None]),
+            Op::GetAttrLocal2(a0, _, _) => ([Some(*a0), None], [None, None]),
             Op::SetAttrLocal(a0, _) => ([Some(*a0), None], [None, None]),
             Op::ForIter(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
             Op::ListAppendLocal(a0) => ([Some(*a0), None], [None, None]),

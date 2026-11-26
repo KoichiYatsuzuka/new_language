@@ -367,6 +367,13 @@ impl Compiler {
                 // 専用 op に落とし、`Value` clone（Rc refcount 増減）と push/pop を省く。
                 if let Some(slot) = self.as_local(object) {
                     self.emit(Op::GetAttrLocal(slot, name_idx, name_idx));
+                } else if let Some((slot, inner)) = match object.as_ref() {
+                    // `local.a.b`: 途中のインスタンスを積まずに 1 命令で読む（`GetAttrLocal2`・speed_plan.md 3-2）
+                    Expr::Attr { object: base, attr: inner, .. } => self.as_local(base).map(|s| (s, inner)),
+                    _ => None,
+                } {
+                    let inner_idx = self.add_name(inner);
+                    self.emit(Op::GetAttrLocal2(slot, inner_idx, name_idx));
                 } else {
                     self.compile_expr(object)?;
                     self.emit(Op::GetAttr(name_idx, name_idx));

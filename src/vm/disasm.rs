@@ -93,6 +93,7 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::FloatBinLL(a, b, o) => format!("FBIN_LL {a} {b} {o:?}"),
         Op::FloatBinLC(a, c, o) => format!("FBIN_LC {a} const[{c}] {o:?}"),
         Op::GetAttrLocal(s, n, c) => format!("GET_ATTR_L {s} name[{n}] cache[{c}]"),
+        Op::GetAttrLocal2(s, a, b) => format!("GET_ATTR_L2 {s} name[{a}] name[{b}]"),
         Op::CallMethodLocal(s, n, a, m, _, _) => {
             let (m, recv) = split_recv(*m, *a);
             format!("CALL_METHOD_L {s} name[{n}] argc={a} mut={m:b}{recv}")
