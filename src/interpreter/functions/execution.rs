@@ -147,6 +147,16 @@ impl Interpreter {
             c.builtin_prelude = fn_val.globals == crate::interpreter::value::GLOBALS_OF_CALLER;
             c.readonly_name = self.readonly_fns.contains(&fn_val.name);
             c.confined_writer_name = self.readonly_fns.is_confined_writer(&fn_val.name);
+            // 仮引数ごとの束縛の形（`Chunk::param_plain` / `param_float`・speed_plan.md 3-10）
+            for (k, p) in fn_val.params.iter().enumerate().take(32) {
+                let ann = p.type_ann.as_deref().map(|a| crate::ast::c_abi_base_type(a).unwrap_or(a));
+                if ann == Some("float") {
+                    c.param_float |= 1 << k;
+                }
+                if !p.variadic && (p.mutable || matches!(ann, Some("int" | "float" | "bool" | "str"))) {
+                    c.param_plain |= 1 << k;
+                }
+            }
             // 入れ子の関数の `__qualname__`（`outer.<locals>.inner`・タスク 1-14）。
             let outer = match &fn_val.qualname {
                 Some(q) => q.to_string(),
@@ -596,7 +606,13 @@ impl Interpreter {
         call_span: &Span,
     ) -> Result<bool, String> {
         let Value::Function(fv) = &buf[split - 1] else { return Ok(false) };
-        let Some(chunk) = self.direct_chunk(fv, &buf[split..], 0) else { return Ok(false) };
+        let (chunk, plain) = match Self::plain_chunk(fv, &self.annotations, &buf[split..], 0) {
+            Some(c) => (c, true),
+            None => match self.direct_chunk(fv, &buf[split..], 0) {
+                Some(c) => (c, false),
+                None => return Ok(false),
+            },
+        };
         let fv = Rc::clone(fv);
         // 一般の道（`exec_fn_evaled_recv`）と同じクラスの文脈
         let owner = match self.class_call_ctx.take() {
@@ -604,7 +620,7 @@ impl Interpreter {
             None => fv.owner_class.clone(),
         };
         let at = FrameAt { split, result_at: split - 1, take_recv: false, span_idx, call_span: Some(call_span) };
-        self.vm_push_frame::<false>(buf, at, fv, chunk, None, false, mut_mask, node_id, fn_name, owner)
+        self.vm_push_frame::<false>(buf, at, fv, chunk, plain, None, false, mut_mask, node_id, fn_name, owner)
     }
 
     /// コールスタックへメソッドの段を積む（[`Self::vm_enter_fn`] のメソッド版・判定は [`Self::try_call_method_direct`] と同じ）。
@@ -624,12 +640,18 @@ impl Interpreter {
         cache: &crate::ast::AttrCache,
     ) -> Result<bool, String> {
         let Some(f) = Self::direct_method(&buf[recv_at], method_name, cache) else { return Ok(false) };
-        let Some(chunk) = self.direct_chunk(&f, &buf[split..], 1) else { return Ok(false) };
+        let (chunk, plain) = match Self::plain_chunk(&f, &self.annotations, &buf[split..], 1) {
+            Some(c) => (c, true),
+            None => match self.direct_chunk(&f, &buf[split..], 1) {
+                Some(c) => (c, false),
+                None => return Ok(false),
+            },
+        };
         let obj = if take_recv { std::mem::replace(&mut buf[recv_at], Value::None) } else { buf[recv_at].clone() };
         let result_at = if take_recv { split - 1 } else { split };
         let at = FrameAt { split, result_at, take_recv, span_idx: crate::vm::run::NO_CALL_SPAN, call_span: None };
         // インスタンスメソッドのクラスの文脈は受け手から張る（`class_call_ctx` は取らない・`try_call_method_direct` と同じ）
-        self.vm_push_frame::<true>(buf, at, f, chunk, Some(obj), recv_mut, mut_mask, node_id, method_name, None)
+        self.vm_push_frame::<true>(buf, at, f, chunk, plain, Some(obj), recv_mut, mut_mask, node_id, method_name, None)
     }
 
     /// 段を積む本体（関数・メソッド共通）。一般の道の `run_direct`（大域を差し替える → 束縛）→ `run_vm_method`（クラスの文脈 →
@@ -641,6 +663,7 @@ impl Interpreter {
         at: FrameAt<'_>,
         fn_val: Rc<FnValue>,
         chunk: Rc<crate::vm::Chunk>,
+        plain: bool,
         self_val: Option<Value>,
         recv_mut: bool,
         mut_mask: u32,
@@ -648,7 +671,13 @@ impl Interpreter {
         fn_name: &str,
         owner: Option<Rc<crate::interpreter::ClassValue>>,
     ) -> Result<bool, String> {
-        let (wants_copy, disjoint) = self.direct_copy_plan(&fn_val, &buf[at.split..], usize::from(HAS_SELF), recv_mut, mut_mask, node_id);
+        // 引数がどれも確かめの要らない形なら（`plain`・`plain_chunk`）、引数の写しの判定は要らない（受け手の規則だけ残す・
+        // `direct_copy_plan` の引数の項はどれも偽になる）
+        let (wants_copy, disjoint) = if plain {
+            (HAS_SELF && !fn_val.params[0].mutable && recv_mut, 0)
+        } else {
+            self.direct_copy_plan(&fn_val, &buf[at.split..], usize::from(HAS_SELF), recv_mut, mut_mask, node_id)
+        };
         let prev_globals = self.switch_globals(fn_val.globals);
         // 呼ばれる側の枠は、引数が並んでいる所から始める（引数をその場で束縛する・speed_plan.md 3-1）。受け手は枠の 0 番:
         // 積み場の受け手（`CallMethod`）はすぐ下の欄（取り出して空いた所）、枠の変数の受け手（`CallMethodLocal`）は引数の前に欄を作る
@@ -786,6 +815,29 @@ impl Interpreter {
         // インスタンスメソッドのクラスの文脈は `run_vm_method` が受け手から張る（`exec_fn_evaled_recv` と同じく `class_call_ctx` は取らない）
         let out = self.run_direct(&f, &chunk, Some(obj), recv_mut, args, mut_mask, node_id, method_name, None, None);
         Ok(Some(out?))
+    }
+
+    /// 引数ごとの確かめの要らない呼び出しならチャンク（speed_plan.md 3-10）: 束縛メソッドでない・個数が合う・仮引数が全部
+    /// `Chunk::param_plain`・`let` の仮引数へ来た値が数・文字列。外れたら `None`（呼ぶ側は [`Self::direct_chunk`] の確かめへ）。
+    /// [`Self::direct_chunk`] の確かめ（可変長・`__cast__` が起きうるか）は、この形では全部偽なので飛ばせる。
+    /// ⚠ `let` の仮引数へインスタンスが来たら `__cast__` が起きうるので、値の種類だけは呼ぶたびに見る（安い確認を 1 つ残す）。
+    #[inline]
+    fn plain_chunk(
+        fn_val: &FnValue,
+        annotations: &Rc<crate::type_check::AstAnnotations>,
+        args: &[Value],
+        skip: usize,
+    ) -> Option<Rc<crate::vm::Chunk>> {
+        let n = fn_val.params.len();
+        if fn_val.bound.is_some() || n != args.len() + skip || n > 32 {
+            return None;
+        }
+        if !fn_val.params[skip..].iter().zip(args).all(|(p, v)| p.mutable || Self::is_plain_scalar(v)) {
+            return None;
+        }
+        let chunk = fn_val.vm_chunk.as_ref()?.lookup(annotations)??;
+        let want = (((1u64 << n) - 1) as u32) & !((1u32 << skip) - 1);
+        (chunk.param_plain & want == want).then_some(chunk)
     }
 
     /// メソッドの近道に載るなら呼ぶメソッド（`try_call_method_direct` と `vm_enter_method` が共有する判定）。一般の道の IC の当たりの道
@@ -987,6 +1039,26 @@ impl Interpreter {
         }
         for (k, p) in params[skip..].iter().enumerate() {
             let at = base + skip + k;
+            // 写し・キャスト・検査の要らない仮引数（`Chunk::param_plain`・speed_plan.md 3-10）は、`float` の注釈へ来た `int` を
+            // 昇格するだけ（`bind_param_value` の数・文字列の道・`mut` の仮引数の道と同じ結果）。⚠ `let` の仮引数は値が数・文字列のときだけ
+            // （ほかは下の一般の束縛）。以前は引数ごとに `bind_call_arg` を呼び、値を出し入れしていた（関数の呼び出しの 6.5%）
+            let j = skip + k;
+            if j < 32 && chunk.param_plain & (1 << j) != 0 && (p.mutable || Self::is_plain_scalar(&buf[at])) {
+                // 診断（`copy_stats`）の数え方も一般の道（`bind_call_arg` → `bind_param_value`）と同じにする
+                if !p.mutable && (mask >> k) & 1 == 1 {
+                    use crate::interpreter::copy_stats::{record, CopyKind};
+                    if borrow {
+                        record(CopyKind::LetParamReadonly, &buf[at], true);
+                    }
+                    record(CopyKind::LetParam, &buf[at], true);
+                }
+                if chunk.param_float & (1 << j) != 0 {
+                    if let Value::Int(i) = buf[at] {
+                        buf[at] = Value::Float(i as f64);
+                    }
+                }
+                continue;
+            }
             let v = std::mem::replace(&mut buf[at], Value::None);
             let disjoint_here = k < 32 && disjoint & (1 << k) != 0;
             match self.bind_call_arg(chunk, p, v, (mask >> k) & 1 == 1, borrow, disjoint_here, 0) {

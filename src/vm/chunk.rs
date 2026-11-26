@@ -340,6 +340,13 @@ pub struct Chunk {
     ///   `let` 仮引数へ `mut` の値）。偽は「複製する」側なので、決まる前にコンパイルしても正しさは変わらない。
     pub readonly_name: bool,
     pub confined_writer_name: bool,
+    /// 仮引数 k（`self` を含む宣言の順・32 個まで）の束縛が、値によっては写し・`__cast__`・Python の物の検査の要らない形か
+    /// （speed_plan.md 3-10）: `mut`、または `int` / `float` / `bool` / `str` の注釈の `let`。コンパイルのときに 1 度だけ決める。
+    /// ⚠ `let` の仮引数は、来た値が数・文字列（`is_plain_scalar`）のときだけ確かめを飛ばせる（インスタンスなら `__cast__` が起きうる）。
+    ///   呼ぶ側の確かめは `Interpreter::plain_chunk`、束縛は `bind_frame_in_place`。
+    pub param_plain: u32,
+    /// 仮引数 k の注釈が `float`（C ABI の別名を含む）か。確かめを飛ばした束縛でも `int` の値をここで昇格する（`coerce_binding` と同じ）。
+    pub param_float: u32,
     /// テンプレート実体化の型引数リスト（#27-c）。`Op::CallTemplate(idx, ..)` が index で参照する。
     ///
     /// `names` に入れて (開始, 個数) で持つ手もあるが、`instantiate_template_evaled` が
