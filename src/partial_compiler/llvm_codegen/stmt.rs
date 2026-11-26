@@ -126,8 +126,10 @@ impl<'a> GenCtx<'a> {
                 if trait_name.is_none() && self.emit_attr_path_assign(target, value) {
                     return;
                 }
-                let (obj, ot) = self.gen_expr(object);
+                // ⚠ 値を先に評価し、受け手を後に評価する（VM・CPython・複合代入と同じ・known_bugs.md #70）。上の近道は値の評価が
+                //   何も起こさない形だけなので、順は見えない
                 let (val, vt) = self.gen_expr(value);
+                let (obj, ot) = self.gen_expr(object);
                 let oh  = self.to_handle(&obj, ot);
                 match trait_name {
                     // `int` / `float` の値は箱に入れずに書く（4-2）

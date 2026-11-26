@@ -1,7 +1,7 @@
 # set_attr_local.ar — 局所変数の受け手への書き `local.attr = value`（speed_plan.md 3-2 の `SetAttrLocal`）が、`SetAttr` と同じ結果になること
-# 受け手を積まずに値の後で frame から読む。値の評価が局所変数を束縛し直せない形（文を持つ式を含まない）でだけ使う。
+# 受け手を積まずに値の後で frame から読む（代入は値が先・known_bugs.md #70）。
 # 数・文字列の値で IC が当たれば短い道（写しは要らない）、ほか（リストなど・IC の外れ）は一般の道（格納のときに写す）。
-# 右辺がブロック式なら融合せず、受け手を先に読む今の順のまま（known_bugs.md #70）。IC は 1 回目で埋まるので、どれもループで回す。
+# 右辺のブロック式で受け手の変数を束縛し直すと、書く先は束縛し直した後の受け手。IC は 1 回目で埋まるので、どれもループで回す。
 from ...lib.check import check_eq
 
 class P:
@@ -48,5 +48,6 @@ mut q = P(1.0, 0, "", [])
 check_eq(writes_through_call(q), 550.0 + 3.0, "the value calls a function that writes the same receiver")
 mut a = P(1.0, 0, "", [])
 mut b = P(2.0, 0, "", [])
-check_eq(rebind_in_value(a, b), 22.0, "a block value that rebinds the receiver writes to the receiver read first")
-check_eq(a.x, 7.0, "the receiver read before the block got the value")
+check_eq(rebind_in_value(a, b), 77.0, "a block value that rebinds the receiver writes to the receiver read after it")
+check_eq(a.x, 1.0, "the receiver before the block is unchanged")
+check_eq(b.x, 7.0, "the receiver after the block got the value")

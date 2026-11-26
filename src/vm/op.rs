@@ -239,14 +239,13 @@ pub enum Op {
     Un(UnaryOp),
     /// 属性（フィールド）読み: pop obj, push get_attr_val(obj, names[name_idx], attr_caches[cache_idx])。
     GetAttr(u32, u32),
-    /// 属性（フィールド）書き: スタックは `[obj, value]`。value・obj を pop し、
+    /// 属性（フィールド）書き: スタックは `[obj, value]`（コンパイラは値 → 受け手 → `Swap` の順に積む・known_bugs.md #70）。value・obj を pop し、
     /// `attr_assign_evaled(obj, names[name_idx], value)` で代入する（値は push しない）。
     /// obj が Instance であることはコンパイル時に保証済み（`self` または instance 型注釈）。
     SetAttr(u32, u32),
     /// 超命令（speed_plan.md 3-2）: `local[slot].attr = value` の書き。スタックは `[value]`。value を pop し、受け手は frame から
     /// **参照で**読む（`Rc` の増減と `LoadLocal` の振り分けが消える）。`SetAttr` と同一意味論で、`(slot, name_idx)` の名前の番号が
-    /// IC の番号も兼ねる。⚠ 受け手は値の**後に**読む。`SetAttr` は受け手を先に積むので、コンパイラは値の評価が局所変数を束縛
-    /// し直せない形（`Compiler::may_rebind_locals`）でだけこの命令を出す（そのとき受け手は前後で同じ）。
+    /// IC の番号も兼ねる。受け手は値の**後に**読む（代入は値が先・known_bugs.md #70）。
     SetAttrLocal(u16, u32),
     /// スタックトップ2つを入れ替える（複合属性代入で rhs を先に評価しつつ演算順を保つため）。
     Swap,
