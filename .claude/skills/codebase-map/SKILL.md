@@ -661,7 +661,7 @@ scripts/  (検証・計測スクリプト。何をいつ走らせるかは CLAUD
   run_extension_debug.ps1 (92)
   scan_examples.ps1 (64)
   speed_milestones.ps1 (155)
-  speed_modes.ps1 (424)
+  speed_modes.ps1 (425)
   speed_vs_python.ps1 (188)
   stale_doc_refs.ps1 (161)
   syntax_cov.ps1 (220)
