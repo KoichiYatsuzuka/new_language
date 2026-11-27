@@ -1,0 +1,30 @@
+# overload_distinguishable_error.ar — 実引数で見分けられないオーバーロードは静的な誤り（OverloadNotDistinguishable）
+#
+# 呼び出しは書いた順で先の候補を選ぶので、ある実引数が 2 つの候補の両方に合うなら、後の候補はその実引数では選ばれない。
+# 次の組はどれも誤り（誤りは後の定義の行に出る）。
+
+# 戻り値の型だけが違う
+fn parse(let s: str) -> int:
+    return len(s)
+fn parse(let s: str) -> str:
+    return s
+
+# 既定値で個数が重なる: scale(2.0) はどちらにも合う
+fn scale(let x: float) -> float:
+    return x
+fn scale(let x: float, let k: float = 2.0) -> float:
+    return x * k
+
+# 部分型で重なる: list[int] は Sized を満たす
+fn size(let x: Sized) -> int:
+    return len(x)
+fn size(let x: list[int]) -> int:
+    return len(x) * 10
+
+# 要素の型だけが違う容器: 空のリストはどちらにも合う
+fn total(let xs: list[int]) -> int:
+    return len(xs)
+fn total(let xs: list[str]) -> int:
+    return len(xs)
+
+print(parse("abc"))

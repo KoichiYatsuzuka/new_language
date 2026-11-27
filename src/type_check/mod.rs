@@ -11,6 +11,8 @@ mod type_utils;
 mod call_check;
 mod binop;
 mod decorator;
+// 同じブロックの同名の `fn` が実引数で見分けられるか（known_bugs.md #67）
+mod overload_groups;
 pub(crate) mod names;
 pub(crate) mod builtin_members;
 pub mod annotations;

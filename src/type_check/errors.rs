@@ -435,6 +435,15 @@ pub enum TypeErrorKind {
         func_name: String,
         got: Vec<InferredType>,
     },
+    /// 同じブロックの同名の `fn`（オーバーロードの組）で、ある実引数の並びが前の候補（`other_line` 行）とこの候補の両方に
+    /// 合いうる（known_bugs.md #67・`TypeChecker::check_overload_groups`）。呼び出しは書いた順で先の候補を選ぶので、この候補は
+    /// その実引数では選ばれない。仮引数の型・名前・`let` / `mut`・戻り値の型だけが違う組、既定値で個数が重なる組、型が部分型で
+    /// 重なる組（`Sized` と `list[int]`・2026-11-27 の利用者の決定）、要素の型だけが違う容器（空の容器が両方に合い、実行時の照合は
+    /// 外側しか見ない）は、どれもこの誤り。`other_line` が 0 なら、比べた相手はフィールドから合成した `__init__`。
+    OverloadNotDistinguishable {
+        func_name: String,
+        other_line: usize,
+    },
     /// 単項演算子の被演算子が演算できない型（タスク 7.1・検体 `O6`）。
     ///
     /// ⚠ 実測: `-` は `int` / `float` / `complex` のみ（**`bool` も不可**）、
@@ -1102,6 +1111,19 @@ impl StaticTypeError {
                     hl_q(func_name), hl_q(&list)
                 )
             }
+            TypeErrorKind::OverloadNotDistinguishable { func_name, other_line } => {
+                let other = if *other_line == 0 {
+                    format!("the {} generated from the fields", hl_q("__init__"))
+                } else {
+                    format!("the one at line {other_line}")
+                };
+                format!(
+                    "this overload of {} cannot be told apart from {other}: some arguments match both, and the earlier one is \
+                     always chosen (overloads must differ in the number of arguments or in argument types that no value has in \
+                     common)",
+                    hl_q(func_name)
+                )
+            }
             TypeErrorKind::IncompatibleUnaryOp { op, operand } => format!(
                 "bad operand type for unary {}: {}",
                 hl_q(op), hl_q(&operand.to_string())
@@ -1335,6 +1357,7 @@ impl TypeErrorKind {
             Self::CasePatternNeverMatches { .. } => "CasePatternNeverMatches",
             Self::ConditionNotBool { .. } => "ConditionNotBool",
             Self::NoOverloadForArgTypes { .. } => "NoOverloadForArgTypes",
+            Self::OverloadNotDistinguishable { .. } => "OverloadNotDistinguishable",
             Self::IncompatibleUnaryOp { .. } => "IncompatibleUnaryOp",
             Self::NotCallable { .. } => "NotCallable",
             Self::NotIterable { .. } => "NotIterable",

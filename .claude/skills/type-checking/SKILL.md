@@ -691,6 +691,7 @@ position change shows up there as an intended diff.
 | `MissingReturnTypeAnn { func_name }` | Function has no return type annotation |
 | `UnknownKeywordArg { func_name, arg_name }` | Keyword argument name not found in the signature |
 | `NoMatchingOverload { func_name, got, available }` | Overload call — no overload has a matching argument count |
+| `OverloadNotDistinguishable { func_name, other_line }` | Two `fn` of the same name in one block that some argument list matches both (`overload_groups.rs`; `other_line` 0 = the `__init__` generated from the fields) — known_bugs.md #67 |
 | `SelfTypeMismatch { method, param_name, expected_class, got_class }` | `Self`-typed parameter receives an instance of the wrong class |
 | `OperationOnAny { op }` | Any binary/unary op or attribute access on `Any` — explicit downcast required |
 | `OperationOnUnion { union_type, op }` | Same as above but on a `Union` type |

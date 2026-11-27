@@ -47,6 +47,8 @@ fn ffi_unsupported_fns(body: &[Stmt]) -> Vec<(String, String)> {
 impl TypeChecker {
     /// 文のスライスを順に型検査する。
     pub(crate) fn check_stmts(&mut self, stmts: &[Stmt]) {
+        // 同じブロックの同名の `fn` が実引数で見分けられるか（known_bugs.md #67）
+        self.check_overload_groups(stmts);
         let mut group_end = 0;
         for (i, stmt) in stmts.iter().enumerate() {
             // 間に文を挟まずに続く `fn` / `gen` の定義は 1 つの組（name_scope_plan.md のフェーズ 3・3-2）。

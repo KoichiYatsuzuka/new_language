@@ -495,6 +495,7 @@ StaticTypeError のリストを収集
 | `MissingReturnTypeAnn` | 戻り値型アノテーションなし |
 | `UnknownKeywordArg` | 存在しないキーワード引数 |
 | `NoMatchingOverload` | マッチするオーバーロードなし |
+| `OverloadNotDistinguishable` | 同じブロックの同名の `fn` が、実引数で見分けられない（ある実引数が 2 つの候補の両方に合う） |
 | `SelfTypeMismatch` | `self` パラメータの型が不一致 |
 | `OperationOnAny` | `Any` 型への演算 |
 | `OperationOnUnion` | `Union` 型への演算 |
