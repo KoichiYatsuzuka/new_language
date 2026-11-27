@@ -1,0 +1,72 @@
+# overload_dispatch_types.ar — オーバーロードの候補を、実引数の値の型（クラス・trait・Union）で選ぶ（known_bugs.md #73）
+# 実行時の照合は `value_matches_type_ann`（`x is T` と同じ）。以前は注釈を組み込みの型の名前とだけ突き合わせていたので、クラスの
+# 仮引数はどれも合わず、先頭の候補が呼ばれた（`f(Cat())` が `fn f(let x: Dog)`）。
+from ...lib.check import check_eq
+
+trait Shape:
+    fn area(let self) -> float:
+        ...
+
+trait Named:
+    fn label(let self) -> str:
+        ...
+
+class Dog:
+    mut n: int
+
+class Cat:
+    mut n: int
+
+class Square(Shape):
+    mut w: float
+
+    fn area(let self) -> float:
+        return self.w * self.w
+
+class Tag(Named):
+    mut s: str
+
+    fn label(let self) -> str:
+        return self.s
+
+class Pen:
+    mut k: int
+
+    fn put(let self, let x: Dog) -> str:
+        return "pen dog " + str(x.n)
+
+    fn put(let self, let x: Cat) -> str:
+        return "pen cat " + str(x.n)
+
+fn f(let x: Dog) -> str:
+    return "dog"
+
+fn f(let x: Cat) -> str:
+    return "cat"
+
+fn g(let x: Shape) -> str:
+    return "shape " + str(x.area())
+
+fn g(let x: Named) -> str:
+    return "named " + x.label()
+
+fn u(let x: Union[int, str]) -> str:
+    return "int or str"
+
+fn u(let x: float) -> str:
+    return "float"
+
+fn o(let x: Union[Dog, None]) -> str:
+    return "maybe dog"
+
+fn o(let x: Cat) -> str:
+    return "cat"
+
+mut k = 0
+while k < 2:
+    check_eq([f(Dog(1)), f(Cat(1))], ["dog", "cat"], "classes")
+    check_eq([g(Square(2.0)), g(Tag("t"))], ["shape 4.0", "named t"], "traits")
+    check_eq([u(1), u("a"), u(1.5)], ["int or str", "int or str", "float"], "Union")
+    check_eq([o(None), o(Dog(1)), o(Cat(1))], ["maybe dog", "maybe dog", "cat"], "Union with None")
+    check_eq([Pen(0).put(Dog(2)), Pen(0).put(Cat(3))], ["pen dog 2", "pen cat 3"], "method overloads")
+    k += 1
