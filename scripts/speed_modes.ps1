@@ -287,8 +287,9 @@ $unit = 's'
 if ($perOp) { $unit = 'ns' }
 $labels = @($runExes.Keys)
 foreach ($mode in $runModes) {
-    if ($labels.Count -gt 2) {
-        # 3 つ以上: 中央値を exe ごとに横に並べ、最後に「最初の exe ÷ 最後の exe」（1 より大きいほど速くなった）
+    if ($exeList.Count -gt 0) {
+        # -Exes（2 つ以上）: 中央値を exe ごとに横に並べ、最後に「最初の exe ÷ 最後の exe」（1 より大きいほど速くなった）。
+        # ⚠ 以前は 3 つ以上のときだけここを通り、-Exes で 2 つ渡すと A / B の名前を探して「no result」になった
         Write-Host ''
         Write-Host ("== {0} ({1}, median)" -f $mode, $unit)
         foreach ($t in $labels) { Write-Host ("   {0} = {1}" -f $t, $runExes[$t]) }
