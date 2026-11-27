@@ -150,10 +150,9 @@ impl<'a> GenCtx<'a> {
                     self.emit_blk_self_write(attr, &res, rest);
                     return;
                 }
-                // ⚠⚠ ツリーウォーク（`attr_assign`）・VM と同じ順で評価する: 右辺 → 受け手（読み）→ 二項演算 →
-                //   受け手（書き・もう 1 度評価）。以前は受け手を先に読んで右辺を後に評価しており、右辺が同じ
-                //   フィールドを書き換えると（`self.n += self.bump()`）その書き換えが消えた（§0.3 ⑪・4-2 で発見・
-                //   非コンパイル 11・コンパイル済み 1）。受け手が名前（`self`・ローカル）なら 2 度目の評価は省く。
+                // ⚠⚠ ツリーウォーク・VM と同じ順で評価する: 右辺 → 受け手（**1 回**）→ 読み → 二項演算 → 書き（known_bugs.md #71・
+                //   利用者の決定 ②）。以前は受け手を先に読んで右辺を後に評価しており、右辺が同じフィールドを書き換えると
+                //   （`self.n += self.bump()`）その書き換えが消えた（§0.3 ⑪）。その後は名前でない受け手を書きでもう 1 度評価していた（#71）。
                 let (rv, rt) = self.gen_expr(value);
                 let (obj, ot) = self.gen_expr(object);
                 let oh = self.to_handle(&obj, ot);
@@ -174,12 +173,6 @@ impl<'a> GenCtx<'a> {
                     _ => (self.emit_attr_load(&oh, trait_name, attr), Ty::Handle),
                 };
                 let (res, rest) = self.specialize_binop(op, &old, old_t, &rv, rt);
-                let oh = if ident_name(object).is_some() {
-                    oh
-                } else {
-                    let (obj2, ot2) = self.gen_expr(object);
-                    self.to_handle(&obj2, ot2)
-                };
                 match trait_name {
                     None => self.emit_field_assign(object, &oh, attr, &res, rest),
                     Some(_) => {
@@ -969,7 +962,8 @@ impl<'a> GenCtx<'a> {
 
     /// `x.f op= v`（型 `kt` の数値のフィールド・右辺は評価済みで型 `rt`）を、値の番地を返すコールバック
     /// （`CB_NUM_FIELD_PTR`）の 1 回で行えるか（copy_alloc_speed_plan.md 7-16）。
-    /// - 受け手が名前（`self`・ローカル）: VM は名前でない受け手を書く前にもう 1 度評価する（`f().n += 1` は `f` を 2 回呼ぶ）
+    /// - 受け手が名前（`self`・ローカル）: 以前は VM が名前でない受け手を書く前にもう 1 度評価していたので、評価の回数がそろう名前に
+    ///   限った（known_bugs.md #71 で受け手は 1 回にそろったので、名前でない受け手へ広げる余地がある）
     /// - 受け手のクラスが raw レイアウトのクラスでない: raw レイアウトなら番地から直接読み書きする道（8-3・8-4）の方が速い
     /// - 演算の結果の型がフィールドの型と同じ形で、演算が何も呼ばない: `int` は `+` `-` `*`（`int` の右辺）、`float` は
     ///   `+` `-` `*` `/`（`int` / `float` の右辺）。`int` のフィールドへ `float` を足すと型の誤りになるので今までの道
@@ -1090,12 +1084,16 @@ impl<'a> GenCtx<'a> {
         self.call_cb(CB_SET_ITEM, &[format!("i64 {oh}"), k, a, b, format!("i32 {kind}"), format!("i64 {word}")]);
     }
 
-    /// `obj[key] op= v`。VM と同じ順: 右辺 → 読み（容器・キー）→ 演算 → 書き（容器・キーをもう 1 度評価）。容器とキーの評価が何も
-    /// 起こさず、要素が数なら、評価は 1 回・要素の番地（`CB_ELEM_NUM_PTR`）で読んで演算して書く。
+    /// `obj[key] op= v`。VM と同じ順: 右辺 → 容器・キー（**1 回**）→ 読み → 演算 → 書き（known_bugs.md #71・利用者の決定 ②）。容器と
+    /// キーの評価が何も起こさないなら、読みと書きで評価し直しても同じなので、型の分かる読み（`gen_expr`）と番地の道を使う。要素が数なら
+    /// 要素の番地（`CB_ELEM_NUM_PTR`）で読んで演算して書く。
     fn gen_item_compound(&mut self, target: &Expr, object: &Expr, index: &Expr, op: &BinOp, value: &Expr) {
         // 文字列の連結: 右辺の評価が何も起こさないなら、連なり全体を 1 回で（2-2）
         let text = crate::type_check::InferredType::Str;
+        // 容器とキーの評価が何も起こさない（読みと書きで評価し直しても見えない）
+        let pure = self.pure_container(object) && self.effect_free_value(index);
         if *op == BinOp::Add
+            && pure
             && !self.typed_mode
             && !self.blk_mode
             && self.effect_free_value(value)
@@ -1114,9 +1112,18 @@ impl<'a> GenCtx<'a> {
             self.emit_fused_item(object, index, op, kt, &rv, rt);
             return;
         }
-        let (old, ot) = self.gen_expr(target);
-        let (res, rest) = self.specialize_binop(op, &old, ot, &rv, rt);
+        if pure {
+            let (old, ot) = self.gen_expr(target);
+            let (res, rest) = self.specialize_binop(op, &old, ot, &rv, rt);
+            let (oh, key) = self.gen_item_operands(object, index);
+            self.emit_set_item(&oh, &key, &res, rest);
+            return;
+        }
+        // 容器・キーを 1 回だけ評価し、同じキーで読んで書く（`CB_SUBSCRIPT_KEY` の種類 1 はハンドルのキー・`ar_subscript` と同じ）
         let (oh, key) = self.gen_item_operands(object, index);
+        let [k, a, b] = key.clone();
+        let old = self.call_cb(CB_SUBSCRIPT_KEY, &[format!("i64 {oh}"), k, a, b]);
+        let (res, rest) = self.specialize_binop(op, &old, Ty::Handle, &rv, rt);
         self.emit_set_item(&oh, &key, &res, rest);
     }
 

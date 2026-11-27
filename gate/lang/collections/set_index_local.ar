@@ -1,6 +1,7 @@
 # set_index_local.ar — 容器が局所変数の添字への代入 `xs[k] = v` と複合代入 `xs[k] op= v`（speed_plan.md 3-8 の `SetIndexLocal`）が、
 # 容器を積む今までの道と同じ結果になること: リスト（負の位置・範囲外の誤り）・辞書（新しい鍵・`+=` で無い鍵の誤り）・スライスへの代入・
-# `__setitem__` / `__getitem__` を持つクラス・格納する値の写し・評価の順（値 → 鍵。複合代入は値 → 鍵 → 読み → 鍵 → 書き）。
+# `__setitem__` / `__getitem__` を持つクラス・格納する値の写し・評価の順（値 → 鍵。複合代入は値 → 鍵（1 回・known_bugs.md #71）→
+# 読み → 書き）。
 from ...lib.check import check_eq, emit, check_output
 
 class Log:
@@ -94,6 +95,6 @@ while k < 2:
     k += 1
 
 check_output([
-    "value b", "key a", "value d", "key c", "key c",
-    "value b", "key a", "value d", "key c", "key c", "",
-], "the value is evaluated before the key, the key of += twice")
+    "value b", "key a", "value d", "key c",
+    "value b", "key a", "value d", "key c", "",
+], "the value is evaluated before the key, the key of += once")

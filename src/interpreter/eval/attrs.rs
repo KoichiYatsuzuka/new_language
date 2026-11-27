@@ -846,6 +846,37 @@ impl Interpreter {
     /// - `rhs`: 代入する値（評価済み）
     ///
     /// 戻り値: `Ok(())` — 成功。`Err(message)` — 型エラー・不変フィールドへの代入エラー等
+    /// `obj.attr op= v` / `obj::Trait.attr op= v` / `obj[k] op= v`（木の評価器・VM・ネイティブと同じ順）: 値 → 受け手（と鍵）を
+    /// **1 回** → 読み → 演算 → 書き（known_bugs.md #71・2026-11-27 の利用者の決定 ②。`obj.attr = v` の #70 と同じく値が先）。
+    /// ⚠ 以前は `attr_assign` で書いたので、受け手と鍵を読みと書きで 2 回ずつ評価していた。
+    pub(crate) fn exec_attr_compound_assign(&mut self, target: &Expr, op: &crate::ast::BinOp, value: &Expr) -> Result<(), String> {
+        let rhs = self.eval(value)?;
+        match target {
+            Expr::Attr { object, attr, cache, .. } => {
+                let obj = self.eval(object)?;
+                let lhs = self.get_attr_val(obj.clone(), attr, Some(cache))?;
+                let result = self.apply_binop_dyn(op, lhs, rhs)?;
+                self.attr_assign_evaled(obj, attr, result)
+            }
+            Expr::TraitAccess { object, trait_name, attr } => {
+                let obj = self.eval(object)?;
+                let lhs = self.trait_access_evaled(obj.clone(), trait_name, attr)?;
+                let result = self.apply_binop_dyn(op, lhs, rhs)?;
+                self.trait_assign_evaled(obj, trait_name, attr, result)
+            }
+            Expr::Subscript { object, index, node_id } => {
+                let obj = self.eval(object)?;
+                let key = self.eval(index)?;
+                let lhs = self.eval_subscript(obj.clone(), key.clone())?;
+                // `py_list` / `py_dict` から読んだ要素の照合（`eval` の `Expr::Subscript` と同じ）
+                let lhs = self.check_python_read_at(lhs, *node_id)?;
+                let result = self.apply_binop_dyn(op, lhs, rhs)?;
+                self.eval_setitem(obj, key, result)
+            }
+            _ => Err("SyntaxError: invalid assignment target".to_string()),
+        }
+    }
+
     pub(crate) fn attr_assign(&mut self, target: &Expr, rhs: Value) -> Result<(), String> {
         if let Expr::Attr { object, attr, .. } = target {
             let obj_val = self.eval(object)?;

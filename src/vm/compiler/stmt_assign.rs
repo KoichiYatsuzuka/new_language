@@ -2,11 +2,10 @@
 //
 // `x = e` / `x <op>= e` / `obj.attr = e` / `obj[k] = e` / `obj.attr <op>= e` / `obj[k] <op>= e`。
 //
-// ⚠⚠ **この族に共通する不変条件は「ツリーウォークと同じ評価順・同じ再評価回数」**。
-// ツリーウォークは複合代入で `rhs = eval(value)` → `lhs = eval(target)` → 二項演算 →
-// `attr_assign(target, ..)` の順に進み、**`object` / `index` を 2 回評価する**。
-// 副作用まで一致させるため、VM も原則そのまま 2 回積む。
-// 例外は「レシーバが局所 slot で再評価が無害」と分かるときの融合だけ（下記）。
+// ⚠⚠ **この族に共通する不変条件は「ツリーウォーク・ネイティブと同じ評価順・同じ評価回数」**。
+// 代入は値が先（`obj.attr = v` は known_bugs.md #70）。複合代入は 値 → 受け手（と鍵）を **1 回** → 読み → 演算 → 書き
+// （#71・2026-11-27 の利用者の決定 ②。ツリーウォークは `Interpreter::exec_attr_compound_assign`）。以前は受け手と鍵を
+// 読みと書きで 2 回ずつ評価していた。
 //
 // ⚠ 変更したら [compare_bytecode.ps1](../../../compare_bytecode.ps1) で全例題 byte-identical を確認すること。
 
@@ -213,43 +212,52 @@ impl Compiler {
         match target {
             // 添字への複合代入 `obj[k] op= value`（#27-c）。
             //
-            // ツリーウォークは `rhs = eval(value)` → `lhs = eval(target)` → 二項演算 →
-            // `attr_assign(target, result)` の順で、**`object`/`index` を 2 回評価する**
-            // （読みで 1 回、代入で 1 回）。副作用まで一致させるため、そのまま 2 回積む。
+            // ⚠ 順は 値 → 容器 → 鍵（どちらも **1 回**）→ 読み → 演算 → 書き（known_bugs.md #71・2026-11-27 の利用者の決定 ②。
+            //   `obj.attr = v` の #70 と同じく値が先。CPython は容器・鍵が先）。以前は木の評価器の `attr_assign` に合わせて、容器と鍵を
+            //   読みと書きで 2 回ずつ評価していた（`get_xs()[idx()] += v` で副作用が 2 回・違う容器を返せば読みと書きの物が違う）。
             Expr::Subscript { object, index, .. } => {
-                // 容器が局所変数なら、読みも書きも容器を積まない（`SubscriptLocal` / `SetIndexLocal`・speed_plan.md 3-8）。評価の順と
-                // 回数（値 → 鍵 → 読み → 演算 → 鍵 → 書き）は下の一般の道と同じ（局所変数の読みは何も起こさない）
-                if let Some(slot) = self.as_local(object).filter(|_| !Self::may_rebind_locals(index)) {
-                    let rhs_tmp = self.alloc_temp()?;
-                    self.compile_expr(value)?; // 1. rhs を先に評価
-                    self.emit(Op::StoreLocal(rhs_tmp));
-                    self.compile_expr(index)?; // 2. 現在値の読み
-                    self.emit(Op::SubscriptLocal(slot));
-                    self.emit(Op::LoadLocal(rhs_tmp));
-                    self.emit(Op::Bin(op.clone())); // 3. 二項演算
-                    // 4. 代入（鍵は一般の道と同じく再評価。評価中は結果が 1 つ積まれている・#34）
-                    self.pending = self.stmt_base.map(|d| d + 1);
-                    self.compile_expr(index)?;
-                    self.emit(Op::SetIndexLocal(slot));
-                    self.free_temp();
-                    return Some(());
-                }
                 let rhs_tmp = self.alloc_temp()?;
                 self.compile_expr(value)?; // 1. rhs を先に評価
                 self.emit(Op::StoreLocal(rhs_tmp));
-                self.compile_expr(object)?; // 2. 現在値の読み
+                // 容器が局所変数なら、容器は積まずに frame から読み書きする（`SubscriptLocal` / `SetIndexLocal`・speed_plan.md 3-8）。
+                // ほかは評価した容器を一時の欄に置き、同じ命令で読み書きする
+                let (cont, cont_tmp) = match self.as_local(object).filter(|_| !Self::may_rebind_locals(index)) {
+                    Some(slot) => (slot, false),
+                    None => {
+                        let o = self.alloc_temp()?;
+                        self.compile_expr(object)?; // 2. 容器（1 回）
+                        self.emit(Op::StoreLocal(o));
+                        (o, true)
+                    }
+                };
+                // 3. 鍵（1 回）。局所変数・定数なら読み直しても同じ値なので一時の欄に置かない
+                let key_pure = self.as_local(index).is_some() || Self::as_const_lit(index).is_some();
+                let key_tmp = if key_pure { None } else { Some(self.alloc_temp()?) };
                 self.compile_expr(index)?;
-                self.emit(Op::Subscript);
+                if let Some(k) = key_tmp {
+                    self.emit(Op::Dup);
+                    self.emit(Op::StoreLocal(k));
+                }
+                self.emit(Op::SubscriptLocal(cont)); // 4. 読み
                 self.emit(Op::LoadLocal(rhs_tmp));
-                self.emit(Op::Bin(op.clone())); // 3. 二項演算
-                let res_tmp = self.alloc_temp()?;
-                self.emit(Op::StoreLocal(res_tmp));
-                self.compile_expr(object)?; // 4. 代入（`attr_assign` と同じく再評価）
-                self.compile_expr(index)?;
-                self.emit(Op::LoadLocal(res_tmp));
-                self.emit(Op::SetIndex);
-                self.free_temp();
-                self.free_temp();
+                self.emit(Op::Bin(op.clone())); // 5. 二項演算
+                match key_tmp {
+                    Some(k) => {
+                        self.emit(Op::LoadLocal(k));
+                    }
+                    None => {
+                        self.pending = self.stmt_base.map(|d| d + 1); // #34: 結果が 1 つ積まれている
+                        self.compile_expr(index)?;
+                    }
+                }
+                self.emit(Op::SetIndexLocal(cont)); // 6. 書き
+                if key_tmp.is_some() {
+                    self.free_temp();
+                }
+                if cont_tmp {
+                    self.free_temp();
+                }
+                self.free_temp(); // rhs_tmp
                 Some(())
             }
             // 属性複合代入 `obj.attr op= value`。
@@ -258,8 +266,7 @@ impl Compiler {
             // `eval_attr` と同じ `get_attr_val`）、書きは `SetAttr`（`attr_assign` と**同一の**
             // `attr_assign_evaled`）なので、`Value::Class` の `static mut` まで意味論が一致する。
             // 以前あった `object_is_instance` の条件は「2 実装の差」ではなく、下の
-            // **局所 slot 前提の最適化**（レシーバを 1 回しか評価しない融合）を守るためのもの。
-            // 局所 slot でないレシーバはツリーウォークどおり 2 回評価する経路へ回す。
+            // **局所 slot 前提の最適化**を守るためのもの。受け手はどちらの道でも 1 回だけ評価する（#71）。
             Expr::Attr { object, attr, node_id, .. } => {
                 let ni = self.add_name(attr);
                 // 型特化（#2b）: フィールドの型は注釈テーブルが `Expr::Attr` の node_id に焼いている。
@@ -270,22 +277,12 @@ impl Compiler {
                     .and_then(|(l, r)| Self::pair_kind(l, r))
                     .and_then(|k| Self::gate_bin_kind(k, op));
                 match self.as_local(object) {
-                    // レシーバが局所 slot（`self`・ローカル変数）のとき。**再評価が副作用を
-                    // 持たない**ので、`SetAttr` のベースを 1 回積むだけで読み書き両方に使える。
+                    // レシーバが局所 slot（`self`・ローカル変数）のとき。読みも書きも frame から参照で読む（`GetAttrLocal` /
+                    // `SetAttrLocal`）。⚠ どちらも値の**後に**読むので、値の評価が受け手の変数を束縛し直せば、読みも書きも束縛し直した
+                    // 後の受け手（値 → 受け手の順・#71）。以前は書きのベースだけ値の前に積んでいて、読みと書きで受け手が割れた。
                     Some(obj_slot) => {
-                        self.compile_expr(object)?; // SetAttr のベース
-
-                        // 評価順（#2a）。ツリーウォークは **value を先に評価してから**現在値を読むので、
-                        // 素直に組むと [value, cur] の順にスタックへ乗り `Swap` が要る。
-                        // ただし value が**副作用を持たない**（局所変数読み or 定数リテラル）なら、
-                        // 先に現在値を読んでも観測結果は同じなので `Swap` を丸ごと落とせる。
-                        // レシーバ slot が value の評価中に再束縛されないことは `CallMethodLocal` と
-                        // 同じ根拠（再束縛は文＝`StoreLocal` でしか起きず、クロージャ捕捉は VM 非対応
-                        // で bail する）。
-                        //
-                        // 現在値の読み出しは `LoadLocal; GetAttr` の 2 命令を `GetAttrLocal` 1 命令へ
-                        // 畳む（レシーバを **clone せず frame から参照で読む**ので `Rc` の refcount
-                        // 増減も消える）。`Expr::Attr` の compile と同じ融合。
+                        // value が**副作用を持たない**（局所変数読み or 定数リテラル）なら、先に現在値を読んでも観測結果は同じなので
+                        // `Swap` を落とす（#2a）
                         let value_pure =
                             self.as_local(value).is_some() || Self::as_const_lit(value).is_some();
                         if !value_pure {
@@ -293,38 +290,32 @@ impl Compiler {
                         }
                         self.emit(Op::GetAttrLocal(obj_slot, ni, ni));
                         if value_pure {
-                            // [obj, cur, value] → Bin → [obj, new]（Swap 不要）
+                            // [cur, value] → Bin → [new]（Swap 不要）
                             self.compile_expr(value)?;
                         } else {
-                            // [obj, value, cur] → Swap → [obj, cur, value] → Bin → [obj, new]
+                            // [value, cur] → Swap → [cur, value] → Bin → [new]
                             self.emit(Op::Swap);
                         }
                         self.emit_bin_specialized(kind, op);
                         // 書き込みは読み出しと別の IC（`attr_assign_ic` の doc）
                         let wi = self.add_name(attr);
-                        self.emit(Op::SetAttr(wi, wi));
+                        self.emit(Op::SetAttrLocal(obj_slot, wi));
                     }
                     // 一般レシーバ（グローバル変数・クラス名・属性・呼び出し結果／`CompileMode::DebugRepl`）。
                     //
-                    // ツリーウォークは `eval(value)` → `eval(target)`（**object 1 回目**）→ 二項演算
-                    // → `attr_assign(target, ..)`（**object 2 回目**）の順で、`object` を 2 回評価する。
-                    // 副作用まで一致させるため**そのまま 2 回積む**（添字複合代入 `d[k] op= v` と
-                    // 同じ扱い・#27-c）。上の融合を使えるのは再評価が無害な局所 slot のときだけ。
+                    // 値 → 受け手（**1 回**・`Dup` で読みと書きに使う）→ 読み → 演算 → 書き（#71・利用者の決定 ②）。以前は木の評価器の
+                    // `attr_assign` に合わせて受け手を 2 回評価していた（`pick().n += 5` で `pick` が 2 回呼ばれた）。
                     None => {
                         let rhs_tmp = self.alloc_temp()?;
                         self.compile_expr(value)?; // 1. rhs を先に評価
                         self.emit(Op::StoreLocal(rhs_tmp));
-                        self.compile_expr(object)?; // 2. 現在値の読み
-                        self.emit(Op::GetAttr(ni, ni));
+                        self.compile_expr(object)?; // 2. 受け手（1 回）
+                        self.emit(Op::Dup);
+                        self.emit(Op::GetAttr(ni, ni)); // 3. 読み → [obj, cur]
                         self.emit(Op::LoadLocal(rhs_tmp));
-                        self.emit_bin_specialized(kind, op); // 3. 二項演算
-                        let res_tmp = self.alloc_temp()?;
-                        self.emit(Op::StoreLocal(res_tmp));
-                        self.compile_expr(object)?; // 4. 代入（`attr_assign` と同じく再評価）
-                        self.emit(Op::LoadLocal(res_tmp));
+                        self.emit_bin_specialized(kind, op); // 4. 二項演算 → [obj, new]
                         let wi = self.add_name(attr);
-                        self.emit(Op::SetAttr(wi, wi));
-                        self.free_temp();
+                        self.emit(Op::SetAttr(wi, wi)); // 5. 書き
                         self.free_temp();
                     }
                 }
@@ -338,29 +329,19 @@ impl Compiler {
             //    `cannot compile ... AttrCompoundAssign to bytecode` で実行不能だった
             //    （修飾しない `p.score += 5` は通る）。型検査は通っていたので**実行段だけの穴**。
             //
-            // ⚠ 評価順はツリーウォーク（`exec/dispatch.rs` の `Stmt::AttrCompoundAssign`）に
-            //    合わせる: `rhs = eval(value)` → `lhs = eval(target)` → 二項演算 →
-            //    `attr_assign(target, result)`。
-            //    ⇒ **rhs が先**で、**レシーバは 2 回評価される**（読みで 1 回・書きで 1 回）。
-            //    添字の複合代入と同じ形なので、そちらに合わせてある。
-            // ⚠ `Expr::Attr` のような**局所 slot 用の融合はしない**。レシーバを 1 回しか
-            //    評価しない最適化は副作用の有無に依存するので、まず意味論を合わせる。
+            // ⚠ 順は `obj.attr op= v` と同じ: 値 → 受け手（1 回・`Dup`）→ 読み → 演算 → 書き（known_bugs.md #71）。
             Expr::TraitAccess { object, trait_name, attr } => {
                 let ti = self.add_name(trait_name);
                 let ai = self.add_name(attr);
                 let rhs_tmp = self.alloc_temp()?;
                 self.compile_expr(value)?; // 1. rhs を先に評価
                 self.emit(Op::StoreLocal(rhs_tmp));
-                self.compile_expr(object)?; // 2. 現在値の読み
-                self.emit(Op::GetTraitAttr(ti, ai));
+                self.compile_expr(object)?; // 2. 受け手（1 回）
+                self.emit(Op::Dup);
+                self.emit(Op::GetTraitAttr(ti, ai)); // 3. 読み → [obj, cur]
                 self.emit(Op::LoadLocal(rhs_tmp));
-                self.emit(Op::Bin(op.clone())); // 3. 二項演算
-                let res_tmp = self.alloc_temp()?;
-                self.emit(Op::StoreLocal(res_tmp));
-                self.compile_expr(object)?; // 4. 代入（ツリーウォークと同じく再評価）
-                self.emit(Op::LoadLocal(res_tmp));
-                self.emit(Op::SetTraitAttr(ti, ai));
-                self.free_temp();
+                self.emit(Op::Bin(op.clone())); // 4. 二項演算 → [obj, new]
+                self.emit(Op::SetTraitAttr(ti, ai)); // 5. 書き
                 self.free_temp();
                 Some(())
             }

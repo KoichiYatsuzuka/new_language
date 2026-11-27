@@ -317,7 +317,8 @@ mut dv: dict[str, V] = {}
 check_eq([shared_dict(dv), len(dv), dv["b"].y], [[20.0, 2.0, 20.0, 30.0], 2, 30.0], "instances in a dict")
 mut body = Body("b", V(0.0, 0.0), [0.0, 0.0, 0.0], {})
 check_eq([fields(body), body.trail[2]], [[[5.0, 2.5, 5.0], {7: 1.0, 2: 8.0}, 99.0], 5.0], "fields")
-check_eq(order(), ["value", "key", "value2", "key2", "key2"], "the order of evaluation")
+# 複合代入の鍵は 1 回だけ評価する（known_bugs.md #71）
+check_eq(order(), ["value", "key", "value2", "key2"], "the order of evaluation")
 check_eq(rhs_writes(), [101, 2, 100, 1], "a right side that writes")
 check_eq([loops(30), sort([3, 1, 2, 5, 4])], [[2, 3, 5, 7, 11, 13, 17, 19, 23, 29], [1, 2, 3, 4, 5]], "loops")
 check_eq(while_iterating(), [1, 2, 3], "writing while iterating")

@@ -122,10 +122,7 @@ impl Interpreter {
                 Ok(ExecResult::Normal)
             }
             Stmt::AttrCompoundAssign { target, op, value, span: _ } => {
-                let rhs = self.eval(value)?;
-                let lhs = self.eval(target)?;
-                let result = self.apply_binop_dyn(op, lhs, rhs)?;
-                self.attr_assign(target, result)?;
+                self.exec_attr_compound_assign(target, op, value)?;
                 Ok(ExecResult::Normal)
             }
             Stmt::CompoundAssign {

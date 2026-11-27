@@ -1,0 +1,100 @@
+# compound_assign_order.ar — 複合代入 `obj.attr op= v` / `obj::Trait.attr op= v` / `obj[k] op= v` の評価の順と回数（known_bugs.md #71・
+# 2026-11-27 の利用者の決定 ②）: 値 → 受け手（と鍵）を **1 回** → 読み → 演算 → 書き。`obj.attr = v`（#70）と同じく値が先
+# （CPython は受け手・鍵が先）。以前は受け手と鍵を読みと書きで 2 回ずつ評価していた。
+# 受け手を返す式が呼ぶたびに違う物を返しても、読む物と書く物は同じ。値の評価が受け手の変数を束縛し直せば、読みも書きも
+# 束縛し直した後の受け手。関数の中（VM）と最上位の両方で確かめる。
+from ...lib.check import check_eq, emit, check_output
+
+class D:
+    mut v: int
+
+trait Named:
+    mut name: str
+
+class Person(Named):
+    mut age: int
+
+class Holder:
+    mut d: D
+
+mut d = D(0)
+mut p = Person("ann", 30)
+mut h = Holder(D(0))
+mut xs = [0, 0]
+mut pool = [D(100), D(200)]
+mut turn = 0
+
+fn get_obj(let tag: str) -> D:
+    emit(["obj", tag])
+    return d
+
+fn get_person(let tag: str) -> Person:
+    emit(["obj", tag])
+    return p
+
+fn get_holder(let tag: str) -> Holder:
+    emit(["obj", tag])
+    return h
+
+fn get_xs(let tag: str) -> list[int]:
+    emit(["list", tag])
+    return xs
+
+fn side(let tag: str) -> int:
+    emit(["value", tag])
+    return 1
+
+fn side_s(let tag: str) -> str:
+    emit(["value", tag])
+    return "!"
+
+fn idx(let tag: str) -> int:
+    emit(["index", tag])
+    return 0
+
+# 呼ぶたびに違う物を返す受け手
+fn next_obj() -> D:
+    turn += 1
+    return pool[turn % 2]
+
+fn order() -> None:
+    get_obj("a").v += side("b")
+    get_person("c")::Named.name += side_s("d")
+    get_holder("e").d.v += side("f")
+    get_xs("g")[idx("h")] += side("i")
+    mut ys = [5, 6]
+    ys[idx("j")] += side("k")
+    check_eq(ys, [6, 6], "local container with a key that has side effects")
+
+fn rebind_in_value(mut a: D, mut b: D) -> int:
+    a.v += block ->int:
+        a = b
+        block_return 5
+    return a.v
+
+fn one_receiver() -> list[int]:
+    next_obj().v += 1
+    return [pool[0].v, pool[1].v]
+
+mut k = 0
+while k < 2:
+    order()
+    k += 1
+check_output([
+    "value b", "obj a", "value d", "obj c", "value f", "obj e", "value i", "list g", "index h", "value k", "index j",
+    "value b", "obj a", "value d", "obj c", "value f", "obj e", "value i", "list g", "index h", "value k", "index j", "",
+], "the value first, then the receiver and the key once")
+check_eq(d.v, 2, "the field got the value")
+check_eq(p::Named.name, "ann!!", "the trait field got the value")
+check_eq(h.d.v, 2, "the nested field got the value")
+check_eq(xs, [2, 0], "the element got the value")
+
+mut a0 = D(1)
+mut b0 = D(10)
+check_eq(rebind_in_value(a0, b0), 15, "a value that rebinds the receiver reads and writes the receiver after it")
+check_eq(a0.v, 1, "the receiver before the value is unchanged")
+check_eq(one_receiver(), [100, 201], "the read and the write use the same receiver")
+
+# 最上位
+next_obj().v += 10
+check_eq([pool[0].v, pool[1].v], [110, 201], "top level: one receiver")

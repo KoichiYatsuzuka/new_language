@@ -5,7 +5,7 @@
 # 型付きで書く（値を箱に入れない）。ふつうの代入も `int` / `float` の値は箱に入れずに書く。
 # ⚠ 以前のコンパイル済みコードは複合代入の受け手を先に読み、右辺を後に評価していたので、右辺が同じフィールドを
 #   書き換えると（`self.n += self.bump()`）その書き換えが消えた（非コンパイル 11・コンパイル済み 1）。
-#   今はツリーウォーク・VM と同じく 右辺 → 受け手（読み）→ 演算 → 受け手（書き・もう 1 度評価）の順。
+#   今はツリーウォーク・VM と同じく 右辺 → 受け手（1 回）→ 読み → 演算 → 書きの順（known_bugs.md #71）。
 #
 # Compile with:
 #   cargo run --release -- --compile examples/interop/test_modules/native_field_compound_module.ar
@@ -32,7 +32,7 @@ class Meter:
         self.picks = self.picks + 1
         return self.inner
 
-    # 受け手が名前でない（呼び出し）: 読みと書きで 1 回ずつ評価する（ツリーウォーク・VM と同じ）
+    # 受け手が名前でない（呼び出し）: 1 回だけ評価し、読みと書きに使う（ツリーウォーク・VM と同じ・known_bugs.md #71）
     fn via_call(mut self) -> int:
         self.pick().n += 5
         return self.picks * 100 + self.inner.n
@@ -50,6 +50,23 @@ class Meter:
         self.f = x / 4.0
         return str(self.n) + "/" + str(self.f)
 
+# 添字の複合代入で、容器とキーが呼び出し（何かを起こす）: どちらも 1 回だけ評価する（known_bugs.md #71）
+class Bag:
+    mut xs: list[int]
+    mut calls: int
+
+    fn items(mut self) -> list[int]:
+        self.calls = self.calls + 1
+        return self.xs
+
+    fn key(mut self) -> int:
+        self.calls = self.calls + 10
+        return 1
+
+    fn bump_item(mut self) -> int:
+        self.items()[self.key()] += 5
+        return self.calls * 1000 + self.xs[1]
+
 fn run_order() -> int:
     mut m = Meter(0, 0.0, Inner(0), 0)
     return m.order()
@@ -65,3 +82,7 @@ fn run_typed() -> float:
 fn run_plain() -> str:
     mut m = Meter(0, 0.0, Inner(0), 0)
     return m.plain(7, 2.0)
+
+fn run_item_once() -> int:
+    mut b = Bag([1, 2, 3], 0)
+    return b.bump_item()
