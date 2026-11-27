@@ -1944,8 +1944,8 @@ fn text(mut xs: list[str], let i: int, let s: str) -> None:
     assert_eq!(count("fused", super::CB_GET_ATTR_IC), 1, "`b.xs` is read once");
     let (ptr, set, _) = all("slow");
     assert_eq!((ptr, set), (0, 2));
-    // `pick` を 2 回呼ぶ
-    assert_eq!((all("twice").0, body("twice").iter().filter(|l| l.contains("@pick_impl(")).count()), (0, 2));
+    // `pick` は 1 回だけ呼ぶ（容器とキーは 1 回だけ評価する・known_bugs.md #71）
+    assert_eq!((all("twice").0, body("twice").iter().filter(|l| l.contains("@pick_impl(")).count()), (0, 1));
     assert_eq!((count("text", super::CB_STR_CONCAT), count("text", super::CB_BINOP)), (1, 0));
 }
 
