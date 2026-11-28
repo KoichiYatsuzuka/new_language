@@ -26,6 +26,9 @@
 #
 # ⚠ **デバッグ情報なしの exe を -Exe に渡さない。** PDB に内部の関数の記号が無く、近くの関数の名前に化ける
 #   （調査で `get_var` / `ar_write_handle` に化けた）。
+# * 環境変数 STACK_PROF_DETAIL=1 を付けると、記号を細かくする（PDB の無い DLL は「名前+0x<モジュールの中の位置>」・exe は「関数@ファイル:行」。
+#   記号の無い DLL の近い名前に化けたもの〔`vcruntime140!_NLG_Return2` が実は `memmove`〕の正体を `dumpbin /exports` と突き合わせて決める。
+#   行はインライン展開の呼び出し元の行になる。call_speed_plan.md 2-3）
 # ⚠ 止めて歩く分だけ遅くなる（1 標本 約 2〜3 ms）。**経過時間は測らない**（速度は speed_modes.ps1）。見るのは割合。
 # ⚠ `powershell -File` 経由だと -Kernels a,b が 1 要素に潰れるので -Command で呼ぶこと。
 
