@@ -1034,15 +1034,20 @@ impl Interpreter {
             return Err(e);
         }
         // ⚠ セルの無い関数（大多数）では呼ばない（`build_cells` はインライン展開されず、呼ぶだけで 2% だった）
+        // ⚠ セルは段の記録を書いてから差し替える（`Vec` を受け渡すと、選んだ結果を一時領域に組んでから写す形になり、
+        //   その読み直しで止まる・call_speed_plan.md 2-4。段の記録には空の `Vec` を直接書く）
         let cells = match chunk.n_cells {
-            0 => Vec::new(),
-            _ => crate::vm::run::build_cells(&chunk, Some(&fn_val.captured_env)),
+            0 => None,
+            _ => Some(crate::vm::run::build_cells(&chunk, Some(&fn_val.captured_env))),
         };
+        // ⚠ 受け手の無い呼び出し（`HAS_SELF = false`）の `self_val` はいつも `None`（呼ぶ側が渡す）。定数の `None` と
+        //   書き直して、`Option<Value>` を一時領域から写す形を消す（call_speed_plan.md 2-4）
+        debug_assert!(HAS_SELF || self_val.is_none());
+        let self_val = if HAS_SELF { self_val } else { None };
         // ⚠ 欄ごとに直接書く（`vm_frames.push(CallFrame { .. })` は一時領域から `memcpy` で写す形になって止まる・call_speed_plan.md 2-3）
         crate::vm::run::CallFrame::push_in_place(
             &mut self.vm_frames,
             base,
-            cells,
             chunk,
             fn_val,
             self_val,
@@ -1052,6 +1057,9 @@ impl Interpreter {
             at.span_idx,
             fn_name as *const str,
         );
+        if let Some(c) = cells {
+            self.vm_frames.last_mut().expect("pushed").cells = c;
+        }
         Ok(())
     }
 

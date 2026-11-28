@@ -126,12 +126,12 @@ impl CallFrame {
     /// ⚠⚠ `frames.push(CallFrame { .. })` と書かないこと（call_speed_plan.md 2-3）。記録（160 バイト）をスタックの一時領域に
     ///   8 / 16 バイトずつ書いて組み、`memcpy`（`vcruntime140` の `memmove`・32 バイトずつ読む）で欄へ写す形になり、書いた直後の
     ///   値を幅の違う読み込みで読み直すので止まる（store forwarding の失敗・関数の呼び出しの約 7%。生成コードで確かめた）。
+    /// ⚠ `cells` は空で積む（要る関数は呼ぶ側が積んでから差し替える。`Vec` を引数で受けると同じ形の止まりになる・2-4）。
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     pub(crate) fn push_in_place(
         frames: &mut Vec<CallFrame>,
         base: usize,
-        cells: Vec<Rc<RefCell<Value>>>,
         callee: Rc<Chunk>,
         fn_val: Rc<crate::interpreter::FnValue>,
         self_val: Option<Value>,
@@ -150,7 +150,7 @@ impl CallFrame {
             std::ptr::addr_of_mut!((*slot).ip).write(0);
             std::ptr::addr_of_mut!((*slot).base).write(base);
             std::ptr::addr_of_mut!((*slot).handlers).write(Vec::new());
-            std::ptr::addr_of_mut!((*slot).cells).write(cells);
+            std::ptr::addr_of_mut!((*slot).cells).write(Vec::new());
             std::ptr::addr_of_mut!((*slot).callee).write(callee);
             std::ptr::addr_of_mut!((*slot).fn_val).write(fn_val);
             std::ptr::addr_of_mut!((*slot).self_val).write(self_val);

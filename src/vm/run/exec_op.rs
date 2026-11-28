@@ -702,6 +702,20 @@ pub(super) fn exec_op<const FRAMES: bool>(
         Op::Const(i) => buf.push(chunk.consts[*i as usize].clone()),
         Op::Nil => buf.push(Value::None),
         Op::LoadLocal(s) => {
+            // ⚠ 関数の値（呼び出しの前の `LOAD_LOCAL f`）は積み場へ直接書く。`Value::clone` は種類ごとの腕で一時領域に
+            //   値を組んでから `push` で写す形になり、書いたばかりの値を幅の違う読み込みで読み直して止まる
+            //   （call_speed_plan.md 2-4）。`buf.push(Value::Function(f))` も同じ形になるので、欄に直接書く
+            if let Value::Function(f) = &buf[base + *s as usize] {
+                let f = f.clone();
+                buf.reserve(1);
+                let n = buf.len();
+                // SAFETY: `reserve(1)` で `n` 番の欄がある。書いてから長さを伸ばす
+                unsafe {
+                    std::ptr::write(buf.as_mut_ptr().add(n), Value::Function(f));
+                    buf.set_len(n + 1);
+                }
+                return Ok(Flow::Next);
+            }
             let v = buf[base + *s as usize].clone();
             buf.push(v);
         }
@@ -823,7 +837,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 _ => None,
             };
             match r {
-                Some(v) => buf.push(v),
+                Some(v) => v.push(buf),
                 None => {
                     let l = buf[base + *a as usize].clone();
                     let rr = buf[base + *b as usize].clone();
@@ -844,7 +858,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 cached_global_int(interp, chunk, *gb),
             ) {
                 if let Some(v) = int_binop_specialized(x, y, op) {
-                    buf.push(v);
+                    v.push(buf);
                     return Ok(Flow::Next);
                 }
             }
@@ -855,7 +869,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 _ => None,
             };
             match r {
-                Some(v) => buf.push(v),
+                Some(v) => v.push(buf),
                 None => {
                     let v = apply_bin_fast(interp, op, a, b)?;
                     buf.push(v);
@@ -869,7 +883,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 &chunk.consts[*ci as usize],
             ) {
                 if let Some(v) = int_binop_specialized(x, *y, op) {
-                    buf.push(v);
+                    v.push(buf);
                     return Ok(Flow::Next);
                 }
             }
@@ -879,7 +893,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 _ => None,
             };
             match r {
-                Some(v) => buf.push(v),
+                Some(v) => v.push(buf),
                 None => {
                     let b = chunk.consts[*ci as usize].clone();
                     let v = apply_bin_fast(interp, op, a, b)?;
@@ -893,7 +907,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 _ => None,
             };
             match r {
-                Some(v) => buf.push(v),
+                Some(v) => v.push(buf),
                 None => {
                     let l = buf[base + *a as usize].clone();
                     let rr = chunk.consts[*ci as usize].clone();
@@ -908,7 +922,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 _ => None,
             };
             match r {
-                Some(v) => buf.push(v),
+                Some(v) => v.push(buf),
                 None => {
                     let l = buf[base + *a as usize].clone();
                     let rr = buf[base + *b as usize].clone();
@@ -923,7 +937,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 _ => None,
             };
             match r {
-                Some(v) => buf.push(v),
+                Some(v) => v.push(buf),
                 None => {
                     let l = buf[base + *a as usize].clone();
                     let rr = chunk.consts[*ci as usize].clone();
