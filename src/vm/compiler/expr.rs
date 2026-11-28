@@ -501,10 +501,7 @@ impl Compiler {
                         self.emit_call(args.len(), mask, ni, site, *node_id, kw)?;
                     } else if let Some(&slot) = self.slots.get(name) {
                         // ローカル/パラメータが関数値を保持している場合は slot 読み。
-                        self.emit(Op::LoadLocal(slot));
-                        let (mask, kw) = self.compile_call_args(args, Some(*node_id))?;
-                        let ni = self.add_name(name);
-                        self.emit_call(args.len(), mask, ni, site, *node_id, kw)?;
+                        self.compile_local_call(slot, name, args, site, *node_id)?;
                     } else if name == "Self" && self.self_slot.is_some() {
                         // メソッド本体の `Self(...)`（#27）: レシーバのクラスを積んで通常の
                         // `Call` へ流す（`call_value_evaled` の `Value::Class` アーム＝
@@ -538,29 +535,20 @@ impl Compiler {
                         // 自由な名前の呼び出し。⚠ **読み側と同じ判定**（`emit_callee_load`）。
                         // デバッガ REPL とモジュール本体・最上位は名前引き、関数本体は
                         // 索引キャッシュ付き `LoadGlobal`。B6 はここが割れていたのが原因。
-                        self.emit_callee_load(name);
-                        let ni = self.add_name(name);
-                        let (mask, kw) = self.compile_call_args(args, Some(*node_id))?;
-                        self.emit_call(args.len(), mask, ni, site, *node_id, kw)?;
+                        self.compile_global_call(name, func.node_id().unwrap_or(0), args, site, *node_id)?;
                     }
                 } else if let Expr::Ident { name, res: Resolution::Global(_), .. } = func.as_ref() {
                     // 解決済みグローバル関数呼び出し（R2-b）。
                     // 分類はリゾルバ済みなので builtin/slots の判定は不要。
                     // ただしデバッグモードは停止スコープの名前引きに合わせる。
-                    let ni = self.add_name(name);
                     // ⚠ ここもヘルパ経由（B6）。リゾルバが最上位グローバルと確定した名前なので
                     //    本来 `LoadGlobal` で足りるが、判定を 2 種類持つと再び割れる。
-                    self.emit_callee_load(name);
-                    let (mask, kw) = self.compile_call_args(args, Some(*node_id))?;
-                    self.emit_call(args.len(), mask, ni, site, *node_id, kw)?;
+                    self.compile_global_call(name, func.node_id().unwrap_or(0), args, site, *node_id)?;
                 } else if let Expr::Ident { name, res: Resolution::Local(slot), .. } = func.as_ref() {
                     // 解決済みローカル関数値の呼び出し。
                     // ⚠ 採番のずれをデバッグビルドで捕まえる（#86）。
                     let s = self.local_slot(name, *slot)?;
-                    self.emit(Op::LoadLocal(s));
-                    let (mask, kw) = self.compile_call_args(args, Some(*node_id))?;
-                    let ni = self.add_name(name);
-                    self.emit_call(args.len(), mask, ni, site, *node_id, kw)?;
+                    self.compile_local_call(s, name, args, site, *node_id)?;
                 } else if let Expr::TemplateInstantiate { base, type_args } = func.as_ref() {
                     // テンプレート呼び出し `Tmpl[T](args)`（#27-c）。ツリーウォークの
                     // `eval_call` と同じく「base を評価 → `instantiate_template` 本体」。

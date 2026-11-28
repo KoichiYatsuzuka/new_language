@@ -682,6 +682,186 @@ impl Drop for DisjointArgsGuard {
     }
 }
 
+/// `Op::Call` の本体（スタックは `[callee, arg0, .., argN-1]`）。`CallLocal` / `CallGlobal` の外れの道（[`call_local_slow`] /
+/// [`call_global_slow`]）も関数の値を引数の下に差し込んでからここへ来る（call_speed_plan.md 3-1）。
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn call_op<const FRAMES: bool>(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    cells: &[Rc<RefCell<Value>>],
+    argc: u16,
+    mut_mask: u32,
+    name_idx: u32,
+    span_idx: u32,
+    node_id: &u32,
+) -> Result<Flow, String> {
+    let n = argc as usize;
+    let split = buf.len() - n;
+    // 関数の値を位置引数だけで呼ぶなら、引数の並びを作らずに呼ぶ（speed_plan.md 3-1）。`FRAMES` なら同じループの中で
+    // 呼ばれる側の段を積む（コールスタック）。外れたら何も変えずに下の一般の道へ
+    if FRAMES && matches!(buf[split - 1], Value::Function(_)) {
+        let span = &chunk.spans[span_idx as usize];
+        match interp.vm_enter_fn::<false>(buf, split - 1, split, mut_mask, *node_id, &chunk.names[name_idx as usize], span_idx, Some(span)) {
+            Ok(EnterCall::Entered) => return Ok(Flow::Enter),
+            Ok(EnterCall::Done) => return Ok(Flow::NextAfterCall),
+            Ok(EnterCall::NotTaken) => {}
+            Err(e) => {
+                buf.truncate(split - 1);
+                return Err(e);
+            }
+        }
+    }
+    let (head, args) = buf.split_at_mut(split);
+    if let (false, Value::Function(fv)) = (FRAMES, &head[split - 1]) {
+        let span = &chunk.spans[span_idx as usize];
+        match interp.try_call_fn_direct(fv, args, mut_mask, *node_id, &chunk.names[name_idx as usize], span) {
+            Ok(Some(r)) => {
+                buf.truncate(split - 1);
+                buf.push(r);
+                return Ok(Flow::NextAfterCall);
+            }
+            Ok(None) => {}
+            Err(e) => {
+                buf.truncate(split - 1);
+                return Err(e);
+            }
+        }
+    }
+    call_general(interp, chunk, buf, base, cells, split, None, mut_mask, name_idx, span_idx, node_id)
+}
+
+/// `Op::Call` の一般の道（引数の並びを作って `call_value_evaled` / ネイティブの関数で呼ぶ）。`callee` が `None` なら呼ぶ物は引数の
+/// すぐ下（`Op::Call`）、`Some` なら積み場に無い（`Op::CallGlobal` の外れの道・call_speed_plan.md 3-1）。
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn call_general(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    cells: &[Rc<RefCell<Value>>],
+    split: usize,
+    callee: Option<Value>,
+    mut_mask: u32,
+    name_idx: u32,
+    span_idx: u32,
+    node_id: &u32,
+) -> Result<Flow, String> {
+    // ⚠ `split_off` で一度 `Vec` に出すと、`evaled` と合わせて呼び出しのたびに 2 回確保する
+    //   （`CallMethodLocal` と同じ・copy_alloc_speed_plan.md 6-3）。引数を取り出してから呼ぶ物を取る
+    let mut evaled = interp.take_evaled_buf();
+    evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mut_mask >> i) & 1 == 1)));
+    let callee = match callee {
+        Some(c) => c,
+        None => buf.pop().unwrap(),
+    };
+    let _disjoint = note_disjoint_args(interp, mut_mask, &evaled, *node_id);
+    // native の `mut` ポインタ書き戻し（#48）。
+    //
+    // ⚠⚠ ここに置いてよいのは **discriminant 1 個の判定だけ**。`exec_op` は
+    // `#[inline(always)]` なので、副表の `is_empty()`／ハッシュ引き／`has_writeback()`
+    // （`ptr_params` の線形走査）をここへ展開すると、**native を 1 度も呼ばない
+    // Chunk のホットループまで巻き添えで遅くなる**（実測: `fn_call` / `closure_call` /
+    // `block_expr` が 0.91x。`f(mut x)` は普通に書かれるので副表はまず空にならない）。
+    // 判定の残りと本体は `#[inline(never)]` の `native_call_with_wb` に置く。
+    if let Value::NativeFunction(fn_ref) = &callee {
+        // 計測（`--features prof`）: 呼び先本体を `Call` と別バケットにする。
+        #[cfg(feature = "prof")]
+        crate::prof::note_native_callee();
+        let fn_ref = fn_ref.clone();
+        let r = native_call_with_wb(
+            interp, chunk, buf, base, cells, &fn_ref, evaled, node_id,
+        )?;
+        buf.push(r);
+        return Ok(Flow::NextAfterCall);
+    }
+    // 呼び出し元名・位置をトレースバック用に渡す（V-E）。
+    // `node_id` は FFI 境界検査の宣言型キー（#22-b）。
+    let r = interp.call_value_evaled(
+        callee,
+        evaled,
+        &chunk.names[name_idx as usize],
+        Some(chunk.spans[span_idx as usize].clone()),
+        *node_id,
+    )?;
+    buf.push(r);
+    Ok(Flow::NextAfterCall) // #1: 呼び出し中に debug が始まった可能性を拾う
+}
+
+/// `Op::CallLocal` が段を積めなかったとき（関数でない値・既定値を省いた呼び出し・近道に載らない関数・`FRAMES` が偽）: 関数の値を
+/// 引数の下に差し込み、`Op::Call` と同じ道で呼ぶ（`LoadLocal(slot); ..; Call(..)` と同じ結果）。戻り値は段を積んだか。
+/// ⚠⚠ 戻り値を `Result<Flow, String>` にしないこと（call_speed_plan.md 3-1）。`run_normal` の腕が外の関数の `Result<Flow, String>`
+///   をそのまま返す形にすると、ループの状態（命令の位置など）がレジスタから枠へ追い出され、呼び出しの無い命令まで遅くなった
+///   （空のループ 23.4 → 34.4 ns）。`call_method_op` と同じく `bool` を返し、`Flow` は腕の中で作る。
+#[inline(never)]
+fn call_local_slow<const FRAMES: bool>(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    cells: &[Rc<RefCell<Value>>],
+    op: &Op,
+) -> Result<bool, String> {
+    let &Op::CallLocal(slot, argc, name_idx, mut_mask, span_idx, ref node_id) = op else { unreachable!("call_local_slow: {op:?}") };
+    let split = buf.len() - argc as usize;
+    let callee = buf[base + slot as usize].clone();
+    buf.insert(split, callee);
+    match call_op::<FRAMES>(interp, chunk, buf, base, cells, argc, mut_mask, name_idx as u32, span_idx, node_id)? {
+        Flow::Enter => Ok(true),
+        Flow::NextAfterCall => Ok(false),
+        _ => unreachable!("call_op returns Enter or NextAfterCall"),
+    }
+}
+
+/// `Op::CallGlobal` が段を積めなかったとき（初回のキャッシュの外れ・関数でない値・近道に載らない関数・`FRAMES` が偽）:
+/// `Op::LoadGlobal` と同じ手順で大域を引き（キャッシュの充填・組み込みの値・`NameError` の文言まで同じ）、`Op::Call` と同じ道で
+/// 呼ぶ。戻り値は段を積んだか（⚠ [`call_local_slow`] と同じく `bool` を返す）。
+/// ⚠ 名前は引数の評価の後に引く。コンパイラは引数が定数と局所変数の読み出しだけの呼び出しにだけ `CallGlobal` を出すので、
+///   `LoadGlobal` を先に読んだときと同じ値・同じ誤りになる（`Compiler::compile_global_call`）。
+#[inline(never)]
+fn call_global_slow<const FRAMES: bool>(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    cells: &[Rc<RefCell<Value>>],
+    op: &Op,
+) -> Result<bool, String> {
+    let &Op::CallGlobal(argc, name_idx, cache_idx, mut_mask, span_idx, ref node_id) = op else { unreachable!("call_global_slow: {op:?}") };
+    let cache = &chunk.global_caches[cache_idx as usize];
+    let epoch = interp.vm_slot_epoch();
+    let hit = cache.get(epoch).and_then(|idx| interp.vm_global_by_slot(idx));
+    let callee = match hit {
+        Some(v) => v,
+        None => {
+            let name = &chunk.names[name_idx as usize];
+            match interp.vm_global_slot_of(name) {
+                Some(idx) => {
+                    cache.fill(epoch, idx as u32);
+                    interp.vm_global_by_slot(idx).ok_or_else(|| format!("NameError: '{name}' is not defined"))?
+                }
+                None => interp.builtin_value(name).ok_or_else(|| format!("NameError: '{name}' is not defined"))?,
+            }
+        }
+    };
+    let split = buf.len() - argc as usize;
+    // 関数でない値（クラス・ネイティブの関数など）は段を積まないので、差し込まずに一般の道へ渡す
+    let flow = if !matches!(callee, Value::Function(_)) {
+        call_general(interp, chunk, buf, base, cells, split, Some(callee), mut_mask, name_idx as u32, span_idx, node_id)?
+    } else {
+        buf.insert(split, callee);
+        call_op::<FRAMES>(interp, chunk, buf, base, cells, argc, mut_mask, name_idx as u32, span_idx, node_id)?
+    };
+    match flow {
+        Flow::Enter => Ok(true),
+        Flow::NextAfterCall => Ok(false),
+        _ => unreachable!("call_op returns Enter or NextAfterCall"),
+    }
+}
+
 /// `FRAMES` は近道に載る Arrow の関数・メソッドの呼び出しを、同じループの中で段を積んで呼ぶか（[`Flow::Enter`]・`run_normal`
 /// だけが真。speed_plan.md 3-1）。偽なら今までどおり Rust の再帰で呼ぶ（`run_stepping` / `run_budgeted`）。
 #[inline(always)]
@@ -1171,74 +1351,51 @@ pub(super) fn exec_op<const FRAMES: bool>(
             pop_drop(buf);
         }
         Op::Call(argc, mut_mask, name_idx, span_idx, node_id) => {
-            let n = *argc as usize;
-            let split = buf.len() - n;
-            // 関数の値を位置引数だけで呼ぶなら、引数の並びを作らずに呼ぶ（speed_plan.md 3-1）。`FRAMES` なら同じループの中で
-            // 呼ばれる側の段を積む（コールスタック）。外れたら何も変えずに下の一般の道へ
-            if FRAMES && matches!(buf[split - 1], Value::Function(_)) {
+            return call_op::<FRAMES>(interp, chunk, buf, base, cells, *argc, *mut_mask, *name_idx, *span_idx, node_id);
+        }
+        Op::CallLocal(slot, argc, name_idx, mut_mask, span_idx, node_id) => {
+            // 関数の値を積まずに枠から読んで段を積む（call_speed_plan.md 3-1）。外れたら何も変えずに外の関数へ（⚠ 外の関数は
+            // `bool` を返す・[`call_local_slow`] の注意）
+            let split = buf.len() - *argc as usize;
+            if FRAMES {
                 let span = &chunk.spans[*span_idx as usize];
-                match interp.vm_enter_fn(buf, split, *mut_mask, *node_id, &chunk.names[*name_idx as usize], *span_idx, Some(span)) {
+                let name = &chunk.names[*name_idx as usize];
+                match interp.vm_enter_fn::<true>(buf, base + *slot as usize, split, *mut_mask, *node_id, name, *span_idx, Some(span)) {
                     Ok(EnterCall::Entered) => return Ok(Flow::Enter),
                     Ok(EnterCall::Done) => return Ok(Flow::NextAfterCall),
                     Ok(EnterCall::NotTaken) => {}
                     Err(e) => {
-                        buf.truncate(split - 1);
+                        buf.truncate(split);
                         return Err(e);
                     }
                 }
             }
-            let (head, args) = buf.split_at_mut(split);
-            if let (false, Value::Function(fv)) = (FRAMES, &head[split - 1]) {
+            if call_local_slow::<FRAMES>(interp, chunk, buf, base, cells, &code[ip])? {
+                return Ok(Flow::Enter);
+            }
+            return Ok(Flow::NextAfterCall); // #1
+        }
+        Op::CallGlobal(argc, name_idx, cache_idx, mut_mask, span_idx, node_id) => {
+            // 関数の値を積まずに大域から読んで段を積む（call_speed_plan.md 3-1）。外れたら何も変えずに外の関数へ（⚠ `bool` を返す）
+            if FRAMES {
+                let split = buf.len() - *argc as usize;
                 let span = &chunk.spans[*span_idx as usize];
-                match interp.try_call_fn_direct(fv, args, *mut_mask, *node_id, &chunk.names[*name_idx as usize], span) {
-                    Ok(Some(r)) => {
-                        buf.truncate(split - 1);
-                        buf.push(r);
-                        return Ok(Flow::NextAfterCall);
-                    }
-                    Ok(None) => {}
+                let name = &chunk.names[*name_idx as usize];
+                let cache = &chunk.global_caches[*cache_idx as usize];
+                match interp.vm_enter_global_fn(buf, cache, split, *mut_mask, *node_id, name, *span_idx, Some(span)) {
+                    Ok(EnterCall::Entered) => return Ok(Flow::Enter),
+                    Ok(EnterCall::Done) => return Ok(Flow::NextAfterCall),
+                    Ok(EnterCall::NotTaken) => {}
                     Err(e) => {
-                        buf.truncate(split - 1);
+                        buf.truncate(split);
                         return Err(e);
                     }
                 }
             }
-            // ⚠ `split_off` で一度 `Vec` に出すと、`evaled` と合わせて呼び出しのたびに 2 回確保する
-            //   （`CallMethodLocal` と同じ・copy_alloc_speed_plan.md 6-3）。引数を取り出してから呼ぶ物を取る
-            let mut evaled = interp.take_evaled_buf();
-            evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mut_mask >> i) & 1 == 1)));
-            let callee = buf.pop().unwrap();
-            let _disjoint = note_disjoint_args(interp, *mut_mask, &evaled, *node_id);
-            // native の `mut` ポインタ書き戻し（#48）。
-            //
-            // ⚠⚠ ここに置いてよいのは **discriminant 1 個の判定だけ**。`exec_op` は
-            // `#[inline(always)]` なので、副表の `is_empty()`／ハッシュ引き／`has_writeback()`
-            // （`ptr_params` の線形走査）をここへ展開すると、**native を 1 度も呼ばない
-            // Chunk のホットループまで巻き添えで遅くなる**（実測: `fn_call` / `closure_call` /
-            // `block_expr` が 0.91x。`f(mut x)` は普通に書かれるので副表はまず空にならない）。
-            // 判定の残りと本体は `#[inline(never)]` の `native_call_with_wb` に置く。
-            if let Value::NativeFunction(fn_ref) = &callee {
-                // 計測（`--features prof`）: 呼び先本体を `Call` と別バケットにする。
-                #[cfg(feature = "prof")]
-                crate::prof::note_native_callee();
-                let fn_ref = fn_ref.clone();
-                let r = native_call_with_wb(
-                    interp, chunk, buf, base, cells, &fn_ref, evaled, node_id,
-                )?;
-                buf.push(r);
-                return Ok(Flow::NextAfterCall);
+            if call_global_slow::<FRAMES>(interp, chunk, buf, base, cells, &code[ip])? {
+                return Ok(Flow::Enter);
             }
-            // 呼び出し元名・位置をトレースバック用に渡す（V-E）。
-            // `node_id` は FFI 境界検査の宣言型キー（#22-b）。
-            let r = interp.call_value_evaled(
-                callee,
-                evaled,
-                &chunk.names[*name_idx as usize],
-                Some(chunk.spans[*span_idx as usize].clone()),
-                *node_id,
-            )?;
-            buf.push(r);
-            return Ok(Flow::NextAfterCall); // #1: 呼び出し中に debug が始まった可能性を拾う
+            return Ok(Flow::NextAfterCall); // #1
         }
         // 超命令（#16 段階(b)(i)）: レシーバを frame から直接取る。`CallMethod` と同一意味論。
         Op::CallMethodLocal(slot, name_idx, argc, mut_mask, node_id, id) => {
@@ -1639,6 +1796,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 .collect();
             interp.vm_async_submit(mgr, &block.body, captured)?;
         }
+
     }
     Ok(Flow::Next)
 }

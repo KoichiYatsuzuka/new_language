@@ -127,6 +127,8 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::ForRangePrep(_, _)
         | Op::CheckPyRead(_)
         | Op::Call(_, _, _, _, _)
+        | Op::CallLocal(_, _, _, _, _, _)
+        | Op::CallGlobal(_, _, _, _, _, _)
         | Op::CallMethod(_, _, _, _, _)
         | Op::Return
         | Op::ReturnNil

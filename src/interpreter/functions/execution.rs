@@ -614,13 +614,18 @@ impl Interpreter {
         }
     }
 
-    /// コールスタックへ関数の段を積む（speed_plan.md 3-1）: `buf[split - 1]` が呼ぶ関数の値、`buf[split..]` が位置引数。近道
-    /// （[`Self::try_call_fn_direct`]）に載らなければ**何も変えずに** `Ok(false)`（呼ぶ側は一般の道へ）。積んだら `Ok(true)` で、
-    /// 呼ぶ側のループが呼ばれる側の 0 番目の命令へ進む（`vm::run::Flow::Enter`）。誤りなら呼ぶ側が積み場を `split - 1` まで縮める。
+    /// コールスタックへ関数の段を積む（speed_plan.md 3-1）: `buf[fn_at]` が呼ぶ関数の値、`buf[split..]` が位置引数。近道
+    /// （[`Self::try_call_fn_direct`]）に載らなければ**何も変えずに** `NotTaken`（呼ぶ側は一般の道へ）。積んだら `Entered` で、
+    /// 呼ぶ側のループが呼ばれる側の 0 番目の命令へ進む（`vm::run::Flow::Enter`）。
+    /// `LOCAL` が偽なら関数の値は積み場の引数のすぐ下（`fn_at == split - 1`・`Op::Call`）で、戻り値はその欄に置く。誤りなら呼ぶ側が
+    /// 積み場を `split - 1` まで縮める。真なら関数の値は呼んだ側の枠の変数（`Op::CallLocal`・call_speed_plan.md 3-1）で、戻り値は
+    /// 引数の始まり（`split`）に置く。誤りなら `split` まで縮める。⚠ 真のときは並べ直す入口（既定値を省いた呼び出し）へ行かず
+    /// `NotTaken`（呼ぶ側が関数の値を積んでから `Op::Call` と同じ道で呼ぶ）。
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn vm_enter_fn(
+    pub(crate) fn vm_enter_fn<const LOCAL: bool>(
         &mut self,
         buf: &mut Vec<Value>,
+        fn_at: usize,
         split: usize,
         mut_mask: u32,
         node_id: u32,
@@ -628,28 +633,90 @@ impl Interpreter {
         span_idx: u32,
         call_span: Option<&Span>,
     ) -> Result<crate::vm::run::EnterCall, String> {
-        let Value::Function(fv) = &buf[split - 1] else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+        let Value::Function(fv) = &buf[fn_at] else { return Ok(crate::vm::run::EnterCall::NotTaken) };
         // 既定値を省いた呼び出し（引数が仮引数より少ない）は、並べ直す入口へ（speed_plan.md 3-10）
         if fv.params.len() != buf.len() - split {
+            if LOCAL {
+                return Ok(crate::vm::run::EnterCall::NotTaken);
+            }
             return self.vm_enter_fn_shaped(buf, split, mut_mask, fn_name, span_idx, call_span, None);
         }
-        let (chunk, plain) = match Self::plain_chunk(fv, &self.annotations, &buf[split..], 0) {
+        let fv = Rc::clone(fv);
+        let result_at = if LOCAL { split } else { split - 1 };
+        self.vm_enter_fn_owned(buf, fv, split, result_at, mut_mask, node_id, fn_name, span_idx, call_span)
+    }
+
+    /// [`Self::vm_enter_fn`] の本体: 関数 `fv`（引数の数は仮引数と同じと確かめ済み）の段を積む。戻り値は `buf[result_at]` に置く。
+    /// 近道に載らなければ何も変えずに `NotTaken`。`Op::CallGlobal` は大域から引いた関数をそのまま渡す（call_speed_plan.md 3-1）。
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn vm_enter_fn_owned(
+        &mut self,
+        buf: &mut Vec<Value>,
+        fv: Rc<FnValue>,
+        split: usize,
+        result_at: usize,
+        mut_mask: u32,
+        node_id: u32,
+        fn_name: &str,
+        span_idx: u32,
+        call_span: Option<&Span>,
+    ) -> Result<crate::vm::run::EnterCall, String> {
+        let (chunk, plain) = match Self::plain_chunk(&fv, &self.annotations, &buf[split..], 0) {
             Some(c) => (c, true),
-            None => match self.direct_chunk(fv, &buf[split..], 0) {
+            None => match self.direct_chunk(&fv, &buf[split..], 0) {
                 Some(c) => (c, false),
                 None => return Ok(crate::vm::run::EnterCall::NotTaken),
             },
         };
-        let fv = Rc::clone(fv);
         // 一般の道（`exec_fn_evaled_recv`）と同じクラスの文脈
         let owner = match self.class_call_ctx.take() {
             Some(c) => Some(c),
             None => fv.owner_class.clone(),
         };
-        let at = FrameAt { split, result_at: split - 1, take_recv: false, span_idx, call_span };
+        let at = FrameAt { split, result_at, take_recv: false, span_idx, call_span };
         let prev_globals = self.switch_globals(fv.globals);
         self.vm_push_frame::<false>(buf, at, fv, chunk, plain, None, false, mut_mask, node_id, fn_name, owner, prev_globals)?;
         Ok(crate::vm::run::EnterCall::Entered)
+    }
+
+    /// `Op::CallGlobal`（大域の関数を積まずに呼ぶ・call_speed_plan.md 3-1）の段を積む: 大域の索引キャッシュ `cache` が当たり、
+    /// 値が関数なら積んで `Entered`（戻り値は引数の始まり `split` に置く。既定値を省いた呼び出しは並べ直す入口が `Done` も返す）。
+    /// ほか（キャッシュが外れた・関数でない・近道に載らない）は何も変えずに `NotTaken`（呼ぶ側が `Op::LoadGlobal` と同じ手順で値を引き、`Op::Call` の道で呼ぶ）。
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn vm_enter_global_fn(
+        &mut self,
+        buf: &mut Vec<Value>,
+        cache: &crate::ast::SlotCache,
+        split: usize,
+        mut_mask: u32,
+        node_id: u32,
+        fn_name: &str,
+        span_idx: u32,
+        call_span: Option<&Span>,
+    ) -> Result<crate::vm::run::EnterCall, String> {
+        use crate::interpreter::Var;
+        let Some(idx) = cache.get(self.vm_slot_epoch()) else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+        let fv = match self.scopes[0].slot(idx) {
+            Some(Var::Immutable(Value::Function(f)) | Var::Mutable(Value::Function(f))) => Rc::clone(f),
+            Some(Var::Cell(rc) | Var::SlotCell(rc)) => match &*rc.borrow() {
+                Value::Function(f) => Rc::clone(f),
+                _ => return Ok(crate::vm::run::EnterCall::NotTaken),
+            },
+            _ => return Ok(crate::vm::run::EnterCall::NotTaken),
+        };
+        // 既定値を省いた呼び出しは、関数の値を引数の下に置いて並べ直す入口へ（`Op::Call` と同じ形。戻り値の位置は `split` で同じ）。
+        // 外れたら置いた値を取り除いて `NotTaken`
+        if fv.params.len() != buf.len() - split {
+            buf.insert(split, Value::Function(fv));
+            let r = self.vm_enter_fn_shaped(buf, split + 1, mut_mask, fn_name, span_idx, call_span, None);
+            if matches!(r, Ok(crate::vm::run::EnterCall::NotTaken)) {
+                buf.remove(split);
+            }
+            return r;
+        }
+        self.vm_enter_fn_owned(buf, fv, split, split, mut_mask, node_id, fn_name, span_idx, call_span)
     }
 
     /// `m.f(..)`（Arrow のモジュールの関数を名前空間から呼ぶ・`Op::CallMethod`）をコールスタックに積む（speed_plan.md 3-10）。
@@ -694,7 +761,7 @@ impl Interpreter {
             }
         };
         let recv = std::mem::replace(&mut buf[split - 1], member);
-        let r = self.vm_enter_fn(buf, split, mut_mask, node_id, name, crate::vm::run::NO_CALL_SPAN, None);
+        let r = self.vm_enter_fn::<false>(buf, split - 1, split, mut_mask, node_id, name, crate::vm::run::NO_CALL_SPAN, None);
         if matches!(r, Ok(crate::vm::run::EnterCall::NotTaken)) {
             buf[split - 1] = recv;
         }

@@ -32,6 +32,12 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::Call(argc, mask, n, _, _) => {
             format!("CALL {:?} argc={argc} mut_mask={mask:#x}", chunk.names.get(*n as usize))
         }
+        Op::CallLocal(s, argc, n, mask, _, _) => {
+            format!("CALL_LOCAL {s} {:?} argc={argc} mut_mask={mask:#x}", chunk.names.get(*n as usize))
+        }
+        Op::CallGlobal(argc, n, _, mask, _, _) => {
+            format!("CALL_GLOBAL {:?} argc={argc} mut_mask={mask:#x}", chunk.names.get(*n as usize))
+        }
         Op::CallMethod(n, argc, mask, _, _) => {
             let (mask, recv) = split_recv(*mask, *argc);
             format!("CALL_METHOD {:?} argc={argc} mut_mask={mask:#x}{recv}", chunk.names.get(*n as usize))

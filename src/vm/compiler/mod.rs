@@ -512,6 +512,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             Op::FloatBinLL(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
             Op::FloatBinLC(a0, _, _) => ([Some(*a0), None], [None, None]),
             Op::CallMethodLocal(a0, _, _, _, _, _) => ([Some(*a0), None], [None, None]),
+            Op::CallLocal(a0, _, _, _, _, _) => ([Some(*a0), None], [None, None]),
             Op::GetAttrLocal(a0, _, _) => ([Some(*a0), None], [None, None]),
             Op::GetAttrLocal2(a0, _, _) => ([Some(*a0), None], [None, None]),
             Op::SetAttrLocal(a0, _) => ([Some(*a0), None], [None, None]),
@@ -567,6 +568,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             | Op::JumpIfFalseOrPop(_)
             | Op::JumpIfTrueOrPop(_)
             | Op::Call(_, _, _, _, _)
+            | Op::CallGlobal(_, _, _, _, _, _)
             | Op::CallMethod(_, _, _, _, _)
             | Op::Return
             | Op::ReturnNil

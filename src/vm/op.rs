@@ -557,6 +557,20 @@ pub enum Op {
     // ⚠⚠ **新しい op は必ずここ（末尾）へ足す。** `vm/op_prof.rs` が
     //    **宣言順のインデックス表**（`--features prof` 専用・自動生成）を持っており、
     //    途中へ挿すと以降の採番が全部ずれる。
+    /// 超命令（call_speed_plan.md 3-1）: 局所変数の関数を呼ぶ。`LoadLocal(slot); ...args...; Call(..)` と同じ結果だが、関数の値を
+    /// 積まずに frame から読む（関数の値の複製・捨てる手間と命令 1 つが消える）。スタックは `[arg0, .., argN-1]`（→ `[result]`）。
+    /// フィールド: (slot, argc, name_idx, mut_mask, span_idx, node_id)。`name_idx` は `u16`（`Op` の大きさを 20 バイトに保つ。
+    /// 入らなければコンパイラは `Call` を出す）。
+    /// ⚠ 関数は引数の**後に**読むので、コンパイラは引数の評価が局所変数を束縛し直せない形（`Compiler::may_rebind_locals`）でだけ出す。
+    CallLocal(u16, u16, u16, u32, u32, u32),
+    /// 超命令（call_speed_plan.md 3-1）: 大域の関数を呼ぶ。`LoadGlobal(name_idx, cache_idx); ...args...; Call(..)` と同じ結果だが、
+    /// 関数の値を積まずに大域から読む。スタックは `[arg0, .., argN-1]`（→ `[result]`）。
+    /// フィールド: (argc, name_idx, cache_idx, mut_mask, span_idx, node_id)。`name_idx` / `cache_idx` は `u16`（`Op` を 20 バイトに保つ）。
+    /// ⚠ 関数は引数の**後に**読む（`LoadGlobal` は先に読む）ので、コンパイラは引数が定数と局所変数の読み出しだけの呼び出しにだけ出す
+    ///   （引数の評価が大域を書き換えない・誤りを出さないので、名前が無いときの `NameError` も同じ順で出る）。
+    /// ⚠ 型検査が関数と見た名前にだけ出す（クラスの生成などは外れの道が `LoadGlobal` + `Call` より遅い）。型は命令を選ぶ手がかり
+    ///   だけで、どの値が来ても結果は同じ。
+    CallGlobal(u16, u16, u16, u32, u32, u32),
 }
 
 

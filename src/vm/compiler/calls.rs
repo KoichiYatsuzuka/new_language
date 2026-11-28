@@ -352,6 +352,80 @@ impl Compiler {
         Some(())
     }
 
+    /// 局所変数 `slot` の関数を呼ぶ `name(args)`（call_speed_plan.md 3-1）。位置引数だけで、引数の評価が局所変数を束縛し直せない
+    /// 形（[`Self::may_rebind_locals`]）なら関数の値を積まない `CallLocal` を出し、ほかは今までどおり `LoadLocal` + `Call` / `CallKw`。
+    pub(super) fn compile_local_call(&mut self, slot: u16, name: &str, args: &[CallArg], site: u32, node_id: u32) -> Option<()> {
+        let ni = self.add_name(name);
+        let fuse = !has_named_args(args)
+            && !args.iter().any(|a| match a {
+                CallArg::Positional(e) => Self::may_rebind_locals(e),
+                _ => true,
+            });
+        match u16::try_from(ni) {
+            Ok(ni16) if fuse => {
+                let (mask, kw) = self.compile_call_args(args, Some(node_id))?;
+                Self::no_kw(kw)?; // 位置引数だけ（`has_named_args` が確かめた）
+                let mask = mask | self.disjoint_info_bit(args.len(), node_id);
+                self.emit(Op::CallLocal(slot, args.len() as u16, ni16, mask, site, node_id));
+            }
+            _ => {
+                self.emit(Op::LoadLocal(slot));
+                let (mask, kw) = self.compile_call_args(args, Some(node_id))?;
+                self.emit_call(args.len(), mask, ni, site, node_id, kw)?;
+            }
+        }
+        Some(())
+    }
+
+    /// 大域の名前 `name` の関数を呼ぶ `name(args)`（call_speed_plan.md 3-1）。名前を索引キャッシュで引く形（`emit_callee_load` が
+    /// `LoadGlobal` を出す形）で、引数が定数と局所変数の読み出しだけなら関数の値を積まない `CallGlobal` を出す。ほかは今までどおり
+    /// `LoadGlobal` / `LoadName` + `Call` / `CallKw`。
+    /// ⚠ `CallGlobal` は関数を引数の**後に**読む。引数を定数と局所変数に限るのは、引数の評価が大域を書き換えず誤りも出さないので、
+    ///   先に読む `LoadGlobal` と同じ関数を呼び、名前が無いときも同じ `NameError` だけが出るため。
+    pub(super) fn compile_global_call(
+        &mut self,
+        name: &str,
+        callee_node: u32,
+        args: &[CallArg],
+        site: u32,
+        node_id: u32,
+    ) -> Option<()> {
+        // 型検査が関数と見た名前だけ（クラスの生成などは `CallGlobal` の外れの道が `Op::Call` より遅い）。⚠ 型は命令を選ぶ
+        // 手がかりにだけ使う（`CallGlobal` はどの値が来ても `LoadGlobal` + `Call` と同じ結果）
+        let is_fn = matches!(
+            self.annotations.resolved_type(callee_node),
+            Some(crate::type_check::InferredType::Function { .. })
+        );
+        let pure = is_fn
+            && !self.reads_by_name()
+            && args.iter().all(|a| match a {
+                CallArg::Positional(e) => Self::as_const_lit(e).is_some()
+                    || matches!(e, Expr::Str(_) | Expr::None)
+                    || self.as_local(e).is_some(),
+                _ => false,
+            });
+        let ni = u16::try_from(self.chunk.names.len()).ok();
+        let ci = u16::try_from(self.chunk.global_caches.len()).ok();
+        match (pure, ni, ci) {
+            (true, Some(ni16), Some(ci16)) => {
+                let ni = self.add_name(name);
+                debug_assert_eq!(ni, u32::from(ni16));
+                self.chunk.global_caches.push(crate::ast::SlotCache::default());
+                let (mask, kw) = self.compile_call_args(args, Some(node_id))?;
+                Self::no_kw(kw)?; // 位置引数だけ
+                let mask = mask | self.disjoint_info_bit(args.len(), node_id);
+                self.emit(Op::CallGlobal(args.len() as u16, ni16, ci16, mask, site, node_id));
+            }
+            _ => {
+                self.emit_callee_load(name);
+                let ni = self.add_name(name);
+                let (mask, kw) = self.compile_call_args(args, Some(node_id))?;
+                self.emit_call(args.len(), mask, ni, site, node_id, kw)?;
+            }
+        }
+        Some(())
+    }
+
     /// `target <- async->T: body` をコンパイルする（タスク #9）。
     /// 本体が参照する enclosing フレームの slot（`collect_referenced_names ∩ slots`）を捕捉対象に記録し、
     /// マネージャをスタックへロードして `AsyncSubmit(idx)` を発行する。実行時は frame から捕捉値を読み、
