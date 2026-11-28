@@ -110,6 +110,11 @@ pub(crate) struct CallFrame {
     pub(crate) result_at: usize,
     /// 呼んだ位置（呼んだ側の `chunk.spans` の番号・トレースバックの枠）。無ければ [`NO_CALL_SPAN`]。
     pub(crate) span_idx: u32,
+    /// 呼び出し名（呼んだ式の名前・トレースバックの枠と `Interpreter::current_call_name`）。段に積む呼び出しは名前のスタック
+    /// （`Interpreter::call_stack`）に名前を写さず、ここに番地だけを持つ（呼ぶたびの文字列の写しが 9 ns だった・call_speed_plan.md 1-1）。
+    /// ⚠ 生ポインタ: 呼んだ側のチャンクの `names`（`Op::Call` などの名前の欄）を指す。呼んだ側のチャンクは [`Self::chunk`] と同じ
+    ///   理由で段より長く生き、チャンクは作った後に変わらない。⚠ `fn_val.name` で代えない（別名・`m.f` で呼ぶと違う）。
+    pub(crate) name: *const str,
     /// 実行時間分布の計測（`--features prof`）: 抜けるとき呼び出し元の op へ戻す（`vm::run` の入口のガードと同じ）。
     #[cfg(feature = "prof")]
     pub(crate) _prof: crate::prof::CurGuard,
@@ -610,7 +615,9 @@ fn pop_frame_err<'a>(
     // SAFETY: [`CallFrame::chunk`] の doc
     let caller: &'a Chunk = unsafe { &*f.chunk };
     let call_span = (f.span_idx != NO_CALL_SPAN).then(|| &caller.spans[f.span_idx as usize]);
-    let e = interp.vm_frame_exit_failed(f.prev_class, buf, callee_base, e, call_span);
+    // SAFETY: [`CallFrame::name`] の doc（呼んだ側のチャンクの名前）
+    let name: &'a str = unsafe { &*f.name };
+    let e = interp.vm_frame_exit_failed(f.prev_class, buf, callee_base, e, name, call_span);
     interp.switch_globals(f.prev_globals);
     // 受け手は大域を戻してから放す（`pop_frame_ok` と同じ）
     drop(f.self_val);

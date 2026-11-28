@@ -27,36 +27,59 @@ impl Interpreter {
         }
     }
 
-    /// 呼び出し名スタックへ push する（#12）。
+    /// 呼び出し名スタックへ push する（#12）。一般の道の呼び出しとジェネレータの再開だけ（コールスタックの段は積まない・
+    /// call_speed_plan.md 1-1）。今の段の数を添える（[`Self::current_call_name`]）。
     /// プールに空きバッファがあれば確保せず詰め直す。
     #[inline]
     fn push_call_name(&mut self, fn_name: &str) {
+        let frames = self.vm_frames.len() as u32;
         match self.call_name_pool.pop() {
             Some(mut buf) => {
                 buf.clear();
                 buf.push_str(fn_name);
-                self.call_stack.push(buf);
+                self.call_stack.push((buf, frames));
             }
-            None => self.call_stack.push(fn_name.to_string()),
+            None => self.call_stack.push((fn_name.to_string(), frames)),
         }
     }
 
     /// 呼び出し名スタックから pop し、バッファをプールへ返す（#12）。
     #[inline]
     fn pop_call_name(&mut self) {
-        if let Some(buf) = self.call_stack.pop() {
+        if let Some((buf, _)) = self.call_stack.pop() {
             self.call_name_pool.push(buf);
         }
     }
 
+    /// いちばん内側の呼び出しの名前（トップレベルなら `None`）。名前のスタック（一般の道）とコールスタックの段の記録
+    /// （[`crate::vm::run::CallFrame::name`]）を合わせて読む（call_speed_plan.md 1-1）。
+    /// どちらも積んだ逆の順にしか降ろさないので、名前を積んだ後に積んだ段（段の数が名前に添えた数より多い）があれば、その最上段が
+    /// いちばん内側。
+    pub(crate) fn current_call_name(&self) -> Option<&str> {
+        let (named, frames_below) = match self.call_stack.last() {
+            Some((n, f)) => (Some(n.as_str()), *f as usize),
+            None => (None, 0),
+        };
+        match self.vm_frames.last() {
+            // SAFETY: [`crate::vm::run::CallFrame::name`] の doc（呼んだ側のチャンクの名前で、段より長く生きる）
+            Some(f) if self.vm_frames.len() > frames_below => Some(unsafe { &*f.name }),
+            _ => named,
+        }
+    }
+
+    /// 呼び出しの深さ（デバッガのステップ判定）: 名前のスタックとコールスタックの段の和（呼び出し 1 回はどちらか一方にだけ
+    /// 数える・call_speed_plan.md 1-1）。
+    pub(crate) fn call_name_depth(&self) -> usize {
+        self.call_stack.len() + self.vm_frames.len()
+    }
+
     /// 呼び出し元スタックフレーム（トレースバック用）を構築する。
-    /// `call_stack` から呼び出し元名を、`call_span` から位置とコンテキスト行を取る。
+    /// [`Self::current_call_name`] から呼び出し元名を、`call_span` から位置とコンテキスト行を取る。
     pub(crate) fn build_caller_frame(&self, call_span: Option<&Span>) -> StackFrame {
         let caller_name = self
-            .call_stack
-            .last()
-            .cloned()
-            .unwrap_or_else(|| "<module>".to_string());
+            .current_call_name()
+            .unwrap_or("<module>")
+            .to_string();
         match call_span {
             Some(span) => StackFrame {
                 file: span.file.clone(),
@@ -215,7 +238,7 @@ impl Interpreter {
     ///
     /// ⚠⚠ **呼び出しスタックへの push と `current_class` の張り直しはここ 1 箇所**。
     /// ジェネレータ本体は「呼び出し」を経ずに走るので、積まないとデバッガの
-    /// `StepOut { target }`（`call_stack.len()` が下がったら止まる）が**本体を呼び出し元と
+    /// `StepOut { target }`（`call_name_depth()` が下がったら止まる）が**本体を呼び出し元と
     /// 同じ深さだと誤認**し、step out がジェネレータの中で止まる
     /// （`dbg_generator` の golden が差分を出して見つかった）。
     /// ⚠ 二重に書くと片方だけ直す事故になるので、必ずここを通すこと。
@@ -304,7 +327,7 @@ impl Interpreter {
 
         // ⚠⚠ **呼び出しスタックへ積む**（bug_fix.md B13）。
         //    ジェネレータ本体は「呼び出し」を経ずに走るので、積まないと
-        //    デバッガの `StepOut { target }`（`call_stack.len()` が下がったら止まる）が
+        //    デバッガの `StepOut { target }`（`call_name_depth()` が下がったら止まる）が
         //    **本体を呼び出し元と同じ深さだと誤認**し、step out がジェネレータの中で止まる。
         //    実際に `dbg_generator` の golden が差分を出して見つかった。
         //    ⚠ トレースバックにもジェネレータ名が出るようになる。
@@ -960,6 +983,7 @@ impl Interpreter {
 
     /// 段を積む本体（関数・メソッド共通）。一般の道の `run_direct`（大域を差し替える → 束縛）→ `run_vm_method`（クラスの文脈 →
     /// 呼び出し名）→ `vm::run`（深さの検査 → セル）と**同じ順**で入る。抜けるのは `vm::run::pop_frame_ok` / `pop_frame_err`。
+    /// ⚠ 呼び出し名だけは名前のスタックに積まず、段の記録の `name` が持つ（call_speed_plan.md 1-1・`current_call_name`）。
     /// ⚠ 大域は呼ぶ側が差し替えてから渡す（`prev_globals`。既定値の評価を差し替えた大域で行う入口があるため）。誤りなら戻す。
     /// ⚠ `#[inline(always)]`: 呼び手（引数の数がちょうどの入口と並べ直す入口）が増えたところでインライン展開が外れ、12 個の引数を渡す
     ///   呼び出しが毎回乗った（関数の呼び出し 92 → 102 ns・speed_plan.md 3-10 の②で実測）。
@@ -1002,10 +1026,10 @@ impl Interpreter {
             return Err(e);
         }
         let prev_class = self.vm_enter_class(&self_val, owner);
-        self.push_call_name(fn_name);
+        // ⚠ 呼び出し名は名前のスタックに積まない（段の記録の `name` が持つ・call_speed_plan.md 1-1）
         if let Err(e) = crate::vm::run::enter_depth(self) {
             // `vm::run` の入口で止まったときと同じ（`run_vm_method` の誤りの道）
-            let e = self.vm_frame_exit_failed(prev_class, buf, base, e, at.call_span);
+            let e = self.vm_frame_exit_failed(prev_class, buf, base, e, fn_name, at.call_span);
             self.switch_globals(prev_globals);
             return Err(e);
         }
@@ -1027,14 +1051,16 @@ impl Interpreter {
             prev_class,
             result_at: at.result_at,
             span_idx: at.span_idx,
+            name: fn_name as *const str,
             #[cfg(feature = "prof")]
             _prof: crate::prof::CurGuard::new(),
         });
         Ok(())
     }
 
-    /// コールスタックの段が値を返して抜ける（`run_vm_method` → `run_direct` の後半と同じ順）: 呼び出し名とクラスの文脈を戻し、
-    /// 呼ばれた側の枠を捨て、大域を戻して、戻り値を宣言の型へ昇格する。
+    /// コールスタックの段が値を返して抜ける（`run_vm_method` → `run_direct` の後半と同じ順）: クラスの文脈を戻し、
+    /// 呼ばれた側の枠を捨て、大域を戻して、戻り値を宣言の型へ昇格する（呼び出し名は段の記録と一緒に降りている・
+    /// call_speed_plan.md 1-1）。
     #[inline]
     pub(crate) fn vm_frame_return(
         &mut self,
@@ -1045,15 +1071,16 @@ impl Interpreter {
         callee_base: usize,
         v: Value,
     ) -> Value {
-        self.pop_call_name();
         self.current_class = prev_class;
         buf.truncate(callee_base);
         self.switch_globals(prev_globals);
         crate::interpreter::exec::vars::coerce_binding(fn_val.return_type.as_deref(), v)
     }
 
-    /// コールスタックの段が誤り `e` で抜ける（`run_vm_method` の誤りの道と同じ順）: 呼び出し名とクラスの文脈を戻し、呼ばれた
+    /// コールスタックの段が誤り `e` で抜ける（`run_vm_method` の誤りの道と同じ順）: クラスの文脈を戻し、呼ばれた
     /// 側の枠を捨て、トレースバックの枠を足した誤りを返す。⚠ 大域は呼ぶ側が戻す（一般の道でも `run_direct` が戻していた）。
+    /// `fn_name` は抜ける段の呼び出し名。⚠ 段の記録は降ろした後に呼ぶ（呼んだ側の枠の名前は `build_caller_frame` が
+    /// [`Self::current_call_name`] から読む・call_speed_plan.md 1-1）。
     #[cold]
     #[inline(never)]
     pub(crate) fn vm_frame_exit_failed(
@@ -1062,13 +1089,12 @@ impl Interpreter {
         buf: &mut Vec<Value>,
         callee_base: usize,
         e: String,
+        fn_name: &str,
         call_span: Option<&Span>,
     ) -> String {
-        let fn_name = self.call_stack.last().cloned().unwrap_or_default();
-        self.pop_call_name();
         self.current_class = prev_class;
         buf.truncate(callee_base);
-        self.vm_call_failed(e, &fn_name, call_span)
+        self.vm_call_failed(e, fn_name, call_span)
     }
 
     /// VM の `Op::Call` の近道（speed_plan.md 3-1）: 関数の値を位置引数だけで呼ぶときは、引数の並び（`evaled`）を作らずに、呼ぶ側の

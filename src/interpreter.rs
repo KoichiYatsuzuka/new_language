@@ -572,15 +572,18 @@ pub struct Interpreter {
     pub(self) source_map: HashMap<String, Vec<String>>,
     /// 送出の箇所のファイル名の値と、行ごとの前後の 5 行（`raise_site_texts`・speed_plan.md 2-28）。
     pub(self) raise_texts: std::cell::RefCell<HashMap<std::sync::Arc<str>, (Value, HashMap<usize, Rc<str>>)>>,
-    /// 関数名のコールスタック。関数実行前後で push / pop される。
-    pub(self) call_stack: Vec<String>,
+    /// 関数名のコールスタック（一般の道の呼び出しとジェネレータの再開だけ）。関数実行前後で push / pop される。
+    /// 2 つ目は積んだときの `vm_frames.len()`（それより上の段は、この名前より内側の呼び出し）。
+    ///
+    /// ⚠⚠ **コールスタックの段（`vm_frames`）は名前を積まない**（call_speed_plan.md 1-1）。段の名前は段の記録
+    ///   （`CallFrame::name`）にあり、読む側は両方を合わせて読む: いちばん内側の名前は `Interpreter::current_call_name`、
+    ///   深さ（デバッガ）は `Interpreter::call_name_depth`。⚠ `call_stack` を直接読まないこと（段の分が抜ける）。
+    pub(self) call_stack: Vec<(String, u32)>,
     /// `call_stack` から pop した `String` バッファの再利用プール（#12）。
     ///
     /// 関数名の push は**呼び出しごとに 1 回のヒープ確保**になっていた（実測 ~43ns/call）。
     /// 名前は毎回同じものが並ぶので、pop したバッファを取っておいて
     /// `clear()` + `push_str()` で詰め直せば定常状態で確保が 0 になる。
-    /// `call_stack` 自体の型と `len()` の意味は変えないので、深さを見ている
-    /// デバッガ（`debugger.rs`）や例外フレーム生成には影響しない。
     pub(self) call_name_pool: Vec<String>,
     /// VM の呼び出し命令が引数の並び（`evaled`）に使う `Vec` の置き場（copy_alloc_speed_plan.md 6-3）。
     /// 呼び出しのたびに確保して捨てていた並びを、呼び終えたら空にして戻し、次の呼び出しが使い回す。

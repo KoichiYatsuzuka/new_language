@@ -227,7 +227,7 @@ impl Interpreter {
         println!("  Debug vars: let dbg::x = expr  |  access: dbg::x");
 
         // Record entry depth for step commands
-        let entry_depth = self.call_stack.len();
+        let entry_depth = self.call_name_depth();
         DBG_ENTRY_DEPTH.with(|d| *d.borrow_mut() = entry_depth);
 
         let cmd = self.repl_loop();
@@ -391,11 +391,11 @@ impl Interpreter {
             DbgMode::Inactive => false,
             DbgMode::StepOver => {
                 // Only pause at the same depth as when the breakpoint fired.
-                self.call_stack.len() == DBG_ENTRY_DEPTH.with(|d| *d.borrow())
+                self.call_name_depth() == DBG_ENTRY_DEPTH.with(|d| *d.borrow())
             }
             DbgMode::StepInto => {
                 let entry = DBG_ENTRY_DEPTH.with(|d| *d.borrow());
-                let depth = self.call_stack.len();
+                let depth = self.call_name_depth();
                 if depth > entry {
                     // We entered a function — switch to StepOver and pause here.
                     DBG_ENTRY_DEPTH.with(|d| *d.borrow_mut() = depth);
@@ -426,10 +426,10 @@ impl Interpreter {
                 }
             }
             DbgMode::StepOut { target } => {
-                if self.call_stack.len() <= target {
+                if self.call_name_depth() <= target {
                     // We have returned to (or past) the target depth.
                     DBG_MODE.with(|m| *m.borrow_mut() = DbgMode::StepOver);
-                    DBG_ENTRY_DEPTH.with(|d| *d.borrow_mut() = self.call_stack.len());
+                    DBG_ENTRY_DEPTH.with(|d| *d.borrow_mut() = self.call_name_depth());
                     true
                 } else {
                     false

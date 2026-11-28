@@ -95,11 +95,7 @@ impl Interpreter {
             }
         }
 
-        let fn_name = self
-            .call_stack
-            .last()
-            .cloned()
-            .unwrap_or_else(|| "<module>".to_string());
+        let fn_name = self.current_call_name().unwrap_or("<module>").to_string();
         RaisedError {
             exception: exc_val,
             frames: vec![StackFrame {
