@@ -652,6 +652,7 @@ scripts/  (検証・計測スクリプト。何をいつ走らせるかは CLAUD
   generate-codebase-map.ps1 (115)
   hash_eq_identity.ps1 (149)
   native_slowdown.ps1 (117)
+  op_slope.ps1 (46)
   prof_attr_ic.ps1 (104)
   prof_dist.ps1 (180)
   prof_stacks.ps1 (198)
@@ -710,7 +711,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
 
 (repo root)
   ar_config.json (38)
-  CLAUDE.md (186)
+  CLAUDE.md (187)
   README.md (317)
 ```
 _Generated 2026-11-29 by generate-codebase-map.ps1_
