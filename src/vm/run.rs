@@ -120,6 +120,52 @@ pub(crate) struct CallFrame {
     pub(crate) _prof: crate::prof::CurGuard,
 }
 
+impl CallFrame {
+    /// 段を `frames` の末尾へ**欄ごとに直接書いて**積む（`chunk` / `ip` / `handlers` は [`enter_frame`] が書くまでの仮の値）。
+    ///
+    /// ⚠⚠ `frames.push(CallFrame { .. })` と書かないこと（call_speed_plan.md 2-3）。記録（160 バイト）をスタックの一時領域に
+    ///   8 / 16 バイトずつ書いて組み、`memcpy`（`vcruntime140` の `memmove`・32 バイトずつ読む）で欄へ写す形になり、書いた直後の
+    ///   値を幅の違う読み込みで読み直すので止まる（store forwarding の失敗・関数の呼び出しの約 7%。生成コードで確かめた）。
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub(crate) fn push_in_place(
+        frames: &mut Vec<CallFrame>,
+        base: usize,
+        cells: Vec<Rc<RefCell<Value>>>,
+        callee: Rc<Chunk>,
+        fn_val: Rc<crate::interpreter::FnValue>,
+        self_val: Option<Value>,
+        prev_globals: u32,
+        prev_class: Option<Rc<crate::interpreter::ClassValue>>,
+        result_at: usize,
+        span_idx: u32,
+        name: *const str,
+    ) {
+        frames.reserve(1);
+        let len = frames.len();
+        // SAFETY: `reserve(1)` で `len` 番の欄は確保してある。全部の欄を 1 回ずつ書いてから長さを伸ばす（途中で抜ける道は無い）
+        unsafe {
+            let slot = frames.as_mut_ptr().add(len);
+            std::ptr::addr_of_mut!((*slot).chunk).write(std::ptr::null());
+            std::ptr::addr_of_mut!((*slot).ip).write(0);
+            std::ptr::addr_of_mut!((*slot).base).write(base);
+            std::ptr::addr_of_mut!((*slot).handlers).write(Vec::new());
+            std::ptr::addr_of_mut!((*slot).cells).write(cells);
+            std::ptr::addr_of_mut!((*slot).callee).write(callee);
+            std::ptr::addr_of_mut!((*slot).fn_val).write(fn_val);
+            std::ptr::addr_of_mut!((*slot).self_val).write(self_val);
+            std::ptr::addr_of_mut!((*slot).prev_globals).write(prev_globals);
+            std::ptr::addr_of_mut!((*slot).prev_class).write(prev_class);
+            std::ptr::addr_of_mut!((*slot).result_at).write(result_at);
+            std::ptr::addr_of_mut!((*slot).span_idx).write(span_idx);
+            std::ptr::addr_of_mut!((*slot).name).write(name);
+            #[cfg(feature = "prof")]
+            std::ptr::addr_of_mut!((*slot)._prof).write(crate::prof::CurGuard::new());
+            frames.set_len(len + 1);
+        }
+    }
+}
+
 /// フレームのセル表を作る（#27-d 段階 2b）。
 ///
 /// - **可変キャプチャ**（`chunk.captured_cells`）は `captured_env` のセルを**そのまま入れる**
@@ -581,20 +627,53 @@ fn pop_frame_ok<'a>(
     cells: &mut Vec<Rc<RefCell<Value>>>,
     v: Value,
 ) -> Value {
-    let f = interp.vm_frames.pop().expect("a frame above the floor");
+    // ⚠⚠ `vm_frames.pop()` と書かないこと（call_speed_plan.md 2-3）。記録（160 バイト）を `memcpy` で一時領域へ写す形になり、
+    //   積んだとき・`enter_frame` が書いた値を幅の違う読み込みで読み直して止まる（[`CallFrame::push_in_place`] と同じ）。
+    //   欄ごとに読んでから長さを縮める（⚠ 読み終える前に利用者のコードを走らせうる物〔捨てる・`vm_frame_return`〕を呼ばない。
+    //   その中で段を積むと同じ欄に上書きされる）。
+    let frames = &mut interp.vm_frames;
+    let n = frames.len().checked_sub(1).expect("a frame above the floor");
+    // SAFETY: `n` 番は積んである段。全部の欄を 1 回ずつ読み出し（所有する物は取り出し）、そのあと長さを `n` にするので、二重に
+    //   捨てることも捨て漏れも無い
+    let (f_handlers, f_cells, f_base, f_ip, f_chunk, callee, fn_val, self_val, prev_globals, prev_class, result_at) = unsafe {
+        let slot = frames.as_ptr().add(n);
+        let r = (
+            std::ptr::read(std::ptr::addr_of!((*slot).handlers)),
+            std::ptr::read(std::ptr::addr_of!((*slot).cells)),
+            std::ptr::read(std::ptr::addr_of!((*slot).base)),
+            std::ptr::read(std::ptr::addr_of!((*slot).ip)),
+            std::ptr::read(std::ptr::addr_of!((*slot).chunk)),
+            std::ptr::read(std::ptr::addr_of!((*slot).callee)),
+            std::ptr::read(std::ptr::addr_of!((*slot).fn_val)),
+            std::ptr::read(std::ptr::addr_of!((*slot).self_val)),
+            std::ptr::read(std::ptr::addr_of!((*slot).prev_globals)),
+            std::ptr::read(std::ptr::addr_of!((*slot).prev_class)),
+            std::ptr::read(std::ptr::addr_of!((*slot).result_at)),
+        );
+        frames.set_len(n);
+        r
+    };
+    // SAFETY: 上と同じ（長さを縮めた後だが、まだ何も積んでいないので欄はそのまま）
+    #[cfg(feature = "prof")]
+    let prof = unsafe { std::ptr::read(std::ptr::addr_of!((*frames.as_ptr().add(n))._prof)) };
     // 呼ばれた側のハンドラ・セルを捨て（一般の道では呼ばれた側のループを抜けたとき）、呼んだ側の物を戻す
-    *handlers = f.handlers;
-    *cells = f.cells;
-    let callee_base = std::mem::replace(base, f.base);
-    *ip = f.ip;
+    *handlers = f_handlers;
+    *cells = f_cells;
+    let callee_base = std::mem::replace(base, f_base);
+    *ip = f_ip;
     // SAFETY: [`CallFrame::chunk`] の doc
-    *chunk = unsafe { &*f.chunk };
+    *chunk = unsafe { &*f_chunk };
     interp.call_depth -= 1;
-    let v = interp.vm_frame_return(f.prev_class, f.prev_globals, &f.fn_val, buf, callee_base, v);
+    let v = interp.vm_frame_return(prev_class, prev_globals, &fn_val, buf, callee_base, v);
     // 受け手は大域を戻してから放す（一般の道の `run_direct` の引数と同じ）
-    drop(f.self_val);
+    drop(self_val);
     // 局所変数の多くは数なので、捨てる関数を呼ばずに縮める（speed_plan.md 3-8）
-    truncate_values(buf, f.result_at);
+    truncate_values(buf, result_at);
+    // 記録の残り（`pop()` で返した記録を捨てたときと同じ順: 宣言の順に `callee` → `fn_val` → `_prof`）
+    drop(callee);
+    drop(fn_val);
+    #[cfg(feature = "prof")]
+    drop(prof);
     v
 }
 

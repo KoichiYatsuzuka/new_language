@@ -1038,23 +1038,20 @@ impl Interpreter {
             0 => Vec::new(),
             _ => crate::vm::run::build_cells(&chunk, Some(&fn_val.captured_env)),
         };
-        self.vm_frames.push(crate::vm::run::CallFrame {
-            chunk: std::ptr::null(),
-            ip: 0,
+        // ⚠ 欄ごとに直接書く（`vm_frames.push(CallFrame { .. })` は一時領域から `memcpy` で写す形になって止まる・call_speed_plan.md 2-3）
+        crate::vm::run::CallFrame::push_in_place(
+            &mut self.vm_frames,
             base,
-            handlers: Vec::new(),
             cells,
-            callee: chunk,
+            chunk,
             fn_val,
             self_val,
             prev_globals,
             prev_class,
-            result_at: at.result_at,
-            span_idx: at.span_idx,
-            name: fn_name as *const str,
-            #[cfg(feature = "prof")]
-            _prof: crate::prof::CurGuard::new(),
-        });
+            at.result_at,
+            at.span_idx,
+            fn_name as *const str,
+        );
         Ok(())
     }
 
