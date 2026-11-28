@@ -10,7 +10,8 @@
 // 環境変数 STACK_PROF_DETAIL=1 を付けると、記号を細かくする（調べる用・集計の名前が番地ごとに分かれる。call_speed_plan.md 2-3）:
 //   * 対象の exe の外（PDB の無い DLL）の番地は「モジュール!近い名前+0x<モジュールの中の位置>」。記号の無い DLL では近くの公開名に
 //     化けるので（`vcruntime140!_NLG_Return2` が実は `memcpy` など）、位置を `dumpbin /exports` と突き合わせて正体を決める
-//   * 対象の exe の中の番地は「関数名@ファイル:行」（行の表から。インライン展開された中身の行が出る）
+//   * 対象の exe の中の番地は「関数名@ファイル:行+0x<exe の中の位置>」（行は行の表から。インライン展開の呼び出し元の行に
+//     まとまることがあるので、命令ごとに分けたいときは位置を `dumpbin /disasm` の番地〔0x140000000 + 位置〕と突き合わせる）
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -79,10 +80,11 @@ unsafe static class Sampler
         byte* line = stackalloc byte[40];
         new Span<byte>(line, 40).Clear();
         *(uint*)line = 40; // SizeOfStruct（IMAGEHLP_LINE64）
-        if (!SymGetLineFromAddr64(hProc, addr, out _, line)) return "@?";
+        string rva = "+0x" + (addr - ModuleBase(addr)).ToString("x");
+        if (!SymGetLineFromAddr64(hProc, addr, out _, line)) return "@?" + rva;
         uint lineNo = *(uint*)(line + 16);
         string file = Marshal.PtrToStringAnsi(*(IntPtr*)(line + 24)) ?? "?";
-        return "@" + Path.GetFileName(file) + ":" + lineNo;
+        return "@" + Path.GetFileName(file) + ":" + lineNo + rva;
     }
 
     static string Symbolize(ulong addr)
