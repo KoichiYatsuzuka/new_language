@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (360 files, 151573 lines)
+src/  (360 files, 151680 lines)
   alloc.rs (96)
   ar_config.rs (301)
   arc_format.rs (161)
@@ -264,7 +264,7 @@ src/  (360 files, 151573 lines)
     functions/
       args.rs (307)
       deepcopy.rs (264)
-      execution.rs (2378)
+      execution.rs (2399)
       mod.rs (7)
       overload.rs (211)
     native_api/
@@ -455,11 +455,11 @@ src/  (360 files, 151573 lines)
     parse/
       probe_tests.rs (80)
   type_check/
-    annotations.rs (373)
+    annotations.rs (389)
     binop.rs (973)
-    builtin_members.rs (261)
+    builtin_members.rs (263)
     builtins.rs (246)
-    call_check.rs (640)
+    call_check.rs (641)
     decorator.rs (154)
     diagnostics.rs (70)
     errors.rs (1416)
@@ -471,9 +471,9 @@ src/  (360 files, 151573 lines)
     scope.rs (743)
     state.rs (432)
     type_utils.rs (772)
-    types.rs (1180)
+    types.rs (1183)
     call_check/
-      args.rs (325)
+      args.rs (347)
       builtin_calls.rs (508)
       callables.rs (233)
       methods.rs (290)
@@ -488,12 +488,12 @@ src/  (360 files, 151573 lines)
       names.rs (113)
       unary.rs (110)
     registry/
-      builder.rs (1086)
+      builder.rs (1102)
       mod.rs (532)
     stmt/
       check.rs (887)
       mod.rs (6)
-      protocol.rs (513)
+      protocol.rs (515)
       resolve.rs (1055)
       check/
         assign.rs (428)
@@ -515,7 +515,7 @@ src/  (360 files, 151573 lines)
     run.rs (931)
     compiler/
       block_expr.rs (447)
-      calls.rs (468)
+      calls.rs (492)
       control.rs (303)
       decls.rs (380)
       diag.rs (147)

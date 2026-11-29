@@ -808,6 +808,16 @@ impl TypeRegistryBuilder {
             variadic_type: variadic_param
                 .and_then(|p| p.type_ann.as_deref().and_then(InferredType::from_ann))
                 .or(if open_arity { Some(InferredType::Any) } else { None }),
+            literal_defaults: params
+                .iter()
+                .filter(|p| Self::is_normal_param(p))
+                .map(|p| match p.default.as_ref() {
+                    Some(crate::ast::Expr::Int(n)) => Some(crate::ast::ConstLit::Int(*n)),
+                    Some(crate::ast::Expr::Float(f)) => Some(crate::ast::ConstLit::Float(*f)),
+                    Some(crate::ast::Expr::Bool(b)) => Some(crate::ast::ConstLit::Bool(*b)),
+                    _ => None,
+                })
+                .collect(),
         }
     }
 
@@ -831,6 +841,8 @@ impl TypeRegistryBuilder {
                 let variadic_param = params.iter().find(|p| p.variadic);
                 let open_arity = Self::has_open_arity(params);
                 let sig = FnSig {
+                    // 既定値の値は持たない（呼ぶ側に焼き入れない・call_speed_plan.md 5-1）
+                    literal_defaults: Vec::new(),
                     // ⚠ `params` と**同じ絞り込み**で並べること（B11）。
                     param_mutable: params
                         .iter()
@@ -879,6 +891,8 @@ impl TypeRegistryBuilder {
                 let variadic_param = params.iter().find(|p| p.variadic);
                 let open_arity = Self::has_open_arity(params);
                 let sig = FnSig {
+                    // 既定値の値は持たない（呼ぶ側に焼き入れない・call_speed_plan.md 5-1）
+                    literal_defaults: Vec::new(),
                     // ⚠ `params` と**同じ絞り込み**で並べること（B11）。
                     param_mutable: params
                         .iter()
@@ -1011,6 +1025,8 @@ impl TypeRegistryBuilder {
                 Stmt::FnDef { name: mname, params, return_type, body: method_body, .. } => {
                     let variadic_param = params.iter().find(|p| p.variadic);
                     let sig = FnSig {
+                        // 既定値の値は持たない（呼ぶ側に焼き入れない・call_speed_plan.md 5-1）
+                        literal_defaults: Vec::new(),
                         // ⚠ `params` と**同じ絞り込み**で並べること（B11）。
                         param_mutable: params.iter().filter(|p| !p.variadic).map(|p| p.mutable).collect(),
                         params: params

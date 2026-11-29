@@ -413,17 +413,41 @@ impl Compiler {
                 self.chunk.global_caches.push(crate::ast::SlotCache::default());
                 let (mask, kw) = self.compile_call_args(args, Some(node_id))?;
                 Self::no_kw(kw)?; // 位置引数だけ
+                let (argc, mask) = self.push_baked_defaults(node_id, args.len(), mask);
                 let mask = mask | self.disjoint_info_bit(args.len(), node_id);
-                self.emit(Op::CallGlobal(args.len() as u16, ni16, ci16, mask, site, node_id));
+                self.emit(Op::CallGlobal(argc as u16, ni16, ci16, mask, site, node_id));
             }
             _ => {
                 self.emit_callee_load(name);
                 let ni = self.add_name(name);
                 let (mask, kw) = self.compile_call_args(args, Some(node_id))?;
-                self.emit_call(args.len(), mask, ni, site, node_id, kw)?;
+                let (argc, mask) = if kw.is_none() { self.push_baked_defaults(node_id, args.len(), mask) } else { (args.len(), mask) };
+                self.emit_call(argc, mask, ni, site, node_id, kw)?;
             }
         }
         Some(())
+    }
+
+    /// 型検査が焼き入れた既定値（`AstAnnotations::baked_defaults`・call_speed_plan.md 5-1）を、書いた引数の後ろに定数として積む。
+    /// 返すのは（積んだ後の引数の数, `mut` の値かの印）。焼き入れた引数は `mut` の値と同じ扱い（一般の道で省いた既定値と同じ・
+    /// `apply_shape`）。⚠ 印が `MASK_DISJOINT_INFO` などの上のビットに届く呼び出し（引数 30 個以上）には積まない。
+    fn push_baked_defaults(&mut self, node_id: u32, argc: usize, mask: u32) -> (usize, u32) {
+        let Some(baked) = self.annotations.baked_defaults(node_id).map(|b| b.to_vec()) else { return (argc, mask) };
+        if argc + baked.len() >= 30 {
+            return (argc, mask);
+        }
+        let mut mask = mask;
+        for (j, lit) in baked.iter().enumerate() {
+            let v = match *lit {
+                crate::ast::ConstLit::Int(n) => crate::interpreter::Value::Int(n),
+                crate::ast::ConstLit::Float(f) => crate::interpreter::Value::Float(f),
+                crate::ast::ConstLit::Bool(b) => crate::interpreter::Value::Bool(b),
+            };
+            let ci = self.add_const(v);
+            self.emit(Op::Const(ci));
+            mask |= 1 << (argc + j);
+        }
+        (argc + baked.len(), mask)
     }
 
     /// `target <- async->T: body` をコンパイルする（タスク #9）。

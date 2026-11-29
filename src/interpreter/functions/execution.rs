@@ -663,9 +663,9 @@ impl Interpreter {
         call_span: Option<&Span>,
     ) -> Result<crate::vm::run::EnterCall, String> {
         let (chunk, plain) = match Self::plain_chunk(&fv, &self.annotations, &buf[split..], 0) {
-            Some(c) => (c, true),
+            Some((c, no_bind)) => (c, if no_bind { PLAIN_NO_BIND } else { PLAIN }),
             None => match self.direct_chunk(&fv, &buf[split..], 0) {
-                Some(c) => (c, false),
+                Some(c) => (c, NOT_PLAIN),
                 None => return Ok(crate::vm::run::EnterCall::NotTaken),
             },
         };
@@ -826,7 +826,7 @@ impl Interpreter {
             buf.push(out);
             return Ok(crate::vm::run::EnterCall::Done);
         }
-        let plain = Self::plain_chunk(&fv, &self.annotations, &buf[split..], 0).is_some();
+        let plain = if Self::plain_chunk(&fv, &self.annotations, &buf[split..], 0).is_some() { PLAIN } else { NOT_PLAIN };
         let at = FrameAt { split, result_at: split - 1, take_recv: false, span_idx, call_span };
         self.vm_push_frame::<false>(buf, at, fv, chunk, plain, None, false, mask, 0, fn_name, owner, prev_globals)?;
         Ok(crate::vm::run::EnterCall::Entered)
@@ -982,9 +982,9 @@ impl Interpreter {
             return self.vm_enter_method_shaped(buf, recv_at, take_recv, method_name, split, mut_mask, recv_mut, f, None);
         }
         let (chunk, plain) = match Self::plain_chunk(&f, &self.annotations, &buf[split..], 1) {
-            Some(c) => (c, true),
+            Some((c, no_bind)) => (c, if no_bind { PLAIN_NO_BIND } else { PLAIN }),
             None => match self.direct_chunk(&f, &buf[split..], 1) {
-                Some(c) => (c, false),
+                Some(c) => (c, NOT_PLAIN),
                 None => return Ok(crate::vm::run::EnterCall::NotTaken),
             },
         };
@@ -1064,7 +1064,7 @@ impl Interpreter {
             buf.push(out);
             return Ok(crate::vm::run::EnterCall::Done);
         }
-        let plain = Self::plain_chunk(&f, &self.annotations, &buf[split..], 1).is_some();
+        let plain = if Self::plain_chunk(&f, &self.annotations, &buf[split..], 1).is_some() { PLAIN } else { NOT_PLAIN };
         let at = FrameAt { split, result_at, take_recv, span_idx: crate::vm::run::NO_CALL_SPAN, call_span: None };
         self.vm_push_frame::<true>(buf, at, f, chunk, plain, Some(obj), recv_mut, mask, 0, method_name, None, prev_globals)?;
         Ok(crate::vm::run::EnterCall::Entered)
@@ -1084,7 +1084,7 @@ impl Interpreter {
         at: FrameAt<'_>,
         fn_val: Rc<FnValue>,
         chunk: Rc<crate::vm::Chunk>,
-        plain: bool,
+        plain: u8,
         self_val: Option<Value>,
         recv_mut: bool,
         mut_mask: u32,
@@ -1095,7 +1095,7 @@ impl Interpreter {
     ) -> Result<(), String> {
         // 引数がどれも確かめの要らない形なら（`plain`・`plain_chunk`）、引数の写しの判定は要らない（受け手の規則だけ残す・
         // `direct_copy_plan` の引数の項はどれも偽になる）
-        let (wants_copy, disjoint) = if plain {
+        let (wants_copy, disjoint) = if plain != NOT_PLAIN {
             (HAS_SELF && !fn_val.params[0].mutable && recv_mut, 0)
         } else {
             self.direct_copy_plan(&fn_val, &buf[at.split..], usize::from(HAS_SELF), recv_mut, mut_mask, node_id)
@@ -1110,7 +1110,7 @@ impl Interpreter {
                 at.split
             }
         };
-        if let Err(e) = self.bind_frame_in_place::<HAS_SELF>(buf, base, &fn_val, &chunk, &self_val, recv_mut, mut_mask, wants_copy, disjoint) {
+        if let Err(e) = self.bind_frame_in_place::<HAS_SELF>(buf, base, &fn_val, &chunk, &self_val, recv_mut, mut_mask, wants_copy, disjoint, plain == PLAIN_NO_BIND) {
             self.switch_globals(prev_globals);
             return Err(e);
         }
@@ -1256,17 +1256,29 @@ impl Interpreter {
         annotations: &Rc<crate::type_check::AstAnnotations>,
         args: &[Value],
         skip: usize,
-    ) -> Option<Rc<crate::vm::Chunk>> {
+    ) -> Option<(Rc<crate::vm::Chunk>, bool)> {
         let n = fn_val.params.len();
         if fn_val.bound.is_some() || n != args.len() + skip || n > 32 {
             return None;
         }
-        if !fn_val.params[skip..].iter().zip(args).all(|(p, v)| p.mutable || Self::is_plain_scalar(v)) {
-            return None;
+        // 引数を 1 度だけ走査し、`int` の値の位置も覚える（束縛のループが何もしないかを決める・call_speed_plan.md 5-1）
+        let mut ints = 0u32;
+        for (k, (p, v)) in fn_val.params[skip..].iter().zip(args).enumerate() {
+            if !(p.mutable || Self::is_plain_scalar(v)) {
+                return None;
+            }
+            if matches!(v, Value::Int(_)) {
+                ints |= 1 << (skip + k);
+            }
         }
         let chunk = fn_val.vm_chunk.as_ref()?.lookup(annotations)??;
         let want = (((1u64 << n) - 1) as u32) & !((1u32 << skip) - 1);
-        (chunk.param_plain & want == want).then_some(chunk)
+        if chunk.param_plain & want != want {
+            return None;
+        }
+        // `float` の仮引数へ来た `int` が無ければ、束縛のループ（昇格だけ）は何もしない。⚠ `copy_stats` の計測では入口を数えるので回す
+        let no_bind = !cfg!(feature = "copy_stats") && chunk.param_float & ints == 0;
+        Some((chunk, no_bind))
     }
 
     /// メソッドの近道に載るなら呼ぶメソッド（`try_call_method_direct` と `vm_enter_method` が共有する判定）。一般の道の IC の当たりの道
@@ -1497,6 +1509,7 @@ impl Interpreter {
         mask: u32,
         wants_copy: bool,
         disjoint: u32,
+        no_bind: bool,
     ) -> Result<(), String> {
         let params = &fn_val.params;
         let skip = usize::from(HAS_SELF);
@@ -1504,7 +1517,9 @@ impl Interpreter {
         if HAS_SELF {
             buf[base] = Self::bind_self_slot(params, self_val.as_ref().unwrap(), borrow, recv_mut);
         }
-        for (k, p) in params[skip..].iter().enumerate() {
+        // 走査で何もしないと分かった束縛（`plain_chunk` の `no_bind`・call_speed_plan.md 5-1）は、仮引数ごとのループを回さない
+        let bind_end = if no_bind { skip } else { params.len() };
+        for (k, p) in params[skip..bind_end].iter().enumerate() {
             let at = base + skip + k;
             // 写し・キャスト・検査の要らない仮引数（`Chunk::param_plain`・speed_plan.md 3-10）は、`float` の注釈へ来た `int` を
             // 昇格するだけ（`bind_param_value` の数・文字列の道・`mut` の仮引数の道と同じ結果）。⚠ `let` の仮引数は値が数・文字列のときだけ
@@ -2376,3 +2391,9 @@ fn push_none(buf: &mut Vec<Value>) {
         buf.set_len(n + 1);
     }
 }
+
+/// `vm_push_frame` の `plain`（call_speed_plan.md 5-1）: 引数に確かめの要るものがある・確かめの要らない形（`plain_chunk`）・
+/// そのうえ束縛のループが何もしない（`float` の仮引数へ来た `int` が無い）。
+const NOT_PLAIN: u8 = 0;
+const PLAIN: u8 = 1;
+const PLAIN_NO_BIND: u8 = 2;

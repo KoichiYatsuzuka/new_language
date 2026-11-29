@@ -90,6 +90,8 @@ impl Member {
     pub(crate) fn sigs(self, s: &Shape) -> Vec<FnSig> {
         use InferredType as T;
         let sig = |params: Vec<InferredType>, required: usize, ret: InferredType| FnSig {
+            // 既定値の値は持たない（呼ぶ側に焼き入れない・call_speed_plan.md 5-1）
+            literal_defaults: Vec::new(),
             param_mutable: vec![false; params.len()],
             params: params.into_iter().map(|t| (String::new(), Some(t))).collect(),
             required_count: required,

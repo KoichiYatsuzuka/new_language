@@ -566,6 +566,7 @@ impl TypeChecker {
                 return InferredType::Unresolved;
             }
             self.check_call_args(fname, &arg_data, args);
+            self.bake_literal_defaults(fname, args, node_id);
         }
 
         if let Some(ref fname) = func_name {

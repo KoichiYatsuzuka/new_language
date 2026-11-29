@@ -118,6 +118,10 @@ pub struct AstAnnotations {
     /// （`self.pos.mix(self.vel)` の `self.vel`）。呼ばれた関数が自分の `mut` 仮引数だけを書き換えるなら、
     /// こういう引数は `let` 仮引数で受けても複製しなくてよい。⚠ 載っていない呼び出しは今までどおり複製する。
     disjoint_args: HashMap<u32, u32>,
+    /// 呼び出しで省いた仮引数の既定値を、呼ぶ側に焼き入れる値（Call の node_id → 省いた仮引数の順の値・call_speed_plan.md 5-1）。
+    /// 呼び先が 1 つに決まる最上位の `fn`（多重定義・テンプレートでない）で、引数が位置引数だけで、省いた仮引数の既定値が全部
+    /// 数・真偽値の文字どおりの値のときだけ載る。⚠ 呼ぶたびに既定値を評価しても値は同じなので、結果は省いたときと同じ。
+    baked_defaults: HashMap<u32, Vec<crate::ast::ConstLit>>,
 }
 
 /// `binop_kind` が付かなかった二項演算の理由別件数（診断用）。
@@ -229,6 +233,18 @@ impl AstAnnotations {
         if node_id != 0 && mask != 0 {
             self.disjoint_args.insert(node_id, mask);
         }
+    }
+
+    /// 呼び出しで省いた既定値を焼き入れる値を記録する（node_id==0 は無視・call_speed_plan.md 5-1）。
+    pub fn set_baked_defaults(&mut self, node_id: u32, values: Vec<crate::ast::ConstLit>) {
+        if node_id != 0 && !values.is_empty() {
+            self.baked_defaults.insert(node_id, values);
+        }
+    }
+
+    /// 呼び出しで省いた既定値を焼き入れる値（[`Self::set_baked_defaults`]）。載っていなければ `None`。
+    pub fn baked_defaults(&self, node_id: u32) -> Option<&[crate::ast::ConstLit]> {
+        self.baked_defaults.get(&node_id).map(|v| v.as_slice())
     }
 
     /// 呼び出しの「重ならない引数」の印（bit i = 位置引数 i）。載っていなければ 0（どれも重なりうる）。
