@@ -100,6 +100,26 @@ pub(crate) unsafe fn write_field(inst: &crate::interpreter::value::InstanceData,
     true
 }
 
+/// [`write_field`] の、外の関数を呼ばない場合だけ（内側のループ・call_speed_plan.md 4-5）: 何も持たない値・インスタンス・生の並びの数。
+/// ほかの種類と未初期化の欄は何もせず偽。
+/// SAFETY: [`write_field`] と同じ
+#[inline(always)]
+pub(crate) unsafe fn write_field_light(inst: &crate::interpreter::value::InstanceData, idx: usize, dst: *mut Value) -> bool {
+    if inst.has_raw_layout() {
+        let Some(img) = raw_field_img(inst, idx) else { return false };
+        // SAFETY: 呼ぶ側の約束
+        unsafe { img.write(dst) };
+        return true;
+    }
+    let Some(Some((v, _))) = inst.boxed_fields.get(idx) else { return false };
+    match v {
+        // SAFETY: 呼ぶ側の約束（`write_clone` と同じ写し）
+        Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None | Value::Instance(_) => unsafe { write_clone(v, dst) },
+        _ => return false,
+    }
+    true
+}
+
 /// `v.clone()` を `dst` に置く（[`write_field`] の注意: なるべく 16 バイトの 1 回の書き込みで）。
 /// SAFETY: `dst` は `Value` を置ける欄で、`v` と重ならない
 #[inline(always)]

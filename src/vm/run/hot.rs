@@ -2,6 +2,7 @@
 //
 // 状態は命令・定数・局所変数・積み場の頂上と終わりのポインタだけで、外の関数を呼ばない（`run_normal` の中でもレジスタに乗る。
 // `Vec` の長さを命令ごとに読み書きし、容量を確かめる形〔§3.7 の 1・4〕が消える）。
+// 属性の読み出し（`GET_ATTR_L` / `GET_ATTR_L2`・4-5）は IC が当たって欄の値を写すだけで済むときだけ扱う（`write_field_light`）。
 // ⚠⚠ 約束: 命令を**最後までやり切るか、まったく触らずに抜ける**かのどちらか。扱えない命令・値（何かを持つ値・容量が足りない・
 //   特化の計算が `None`）に来たら、その命令の位置で抜け、呼んだ側（`run_normal`）が `exec_op` で実行する。⇒ ここでは誤りも
 //   巻き戻しも起きず、結果は `exec_op` の腕の速い道と同じ（計算は同じ関数）。
@@ -28,7 +29,14 @@ pub(super) fn starts_hot(op: &Op) -> bool {
             | Op::FloatBinSS(_)
             | Op::Jump(_)
             | Op::JumpIfFalse(_)
+            | Op::JumpIfFalseOrPop(_)
+            | Op::JumpIfTrueOrPop(_)
+            | Op::Swap
+            | Op::Dup
+            | Op::StoreLocalDeepCopy(_)
             | Op::ForRange(..)
+            | Op::GetAttrLocal(..)
+            | Op::GetAttrLocal2(..)
     )
 }
 
@@ -40,7 +48,8 @@ pub(super) fn starts_hot(op: &Op) -> bool {
 /// ⚠ [`starts_hot`] と下の腕は同じ命令の並びに保つ（`starts_hot` にだけある命令は入ってすぐ抜けるだけ・腕にだけある命令は
 ///   内側に入った後でしか扱われない）。
 #[inline(always)]
-pub(super) fn run_hot(code: &[Op], consts: &[Value], buf: &mut Vec<Value>, base: usize, ip: usize) -> usize {
+pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: usize, ip: usize) -> usize {
+    let consts = &chunk.consts[..];
     debug_assert!(ip < code.len() && base <= buf.len());
     // SAFETY: 欄の番号・飛び先・定数の番号はコンパイラが範囲を保証する（debug ビルドでは確かめる）。積むときは `sp < limit` を
     //   確かめる。命令列は `RETURN` / `RETURN_NIL` で終わる（ここでは扱わない）ので、扱った命令の次は命令列の中にある。
@@ -199,6 +208,79 @@ pub(super) fn run_hot(code: &[Op], consts: &[Value], buf: &mut Vec<Value>, base:
                     if !b {
                         jump!(*t);
                     }
+                }
+                // `and` / `or`（頂上が真偽値のときだけ・ほかは `exec_op` の真偽の判定へ）
+                Op::JumpIfFalseOrPop(t) => {
+                    let top = sp.sub(1);
+                    let Value::Bool(b) = &*top else { break };
+                    if !*b {
+                        jump!(*t);
+                    }
+                    sp = top;
+                }
+                Op::JumpIfTrueOrPop(t) => {
+                    let top = sp.sub(1);
+                    let Value::Bool(b) = &*top else { break };
+                    if *b {
+                        jump!(*t);
+                    }
+                    sp = top;
+                }
+                // 上の 2 つを入れ替える（`buf.swap` と同じ・値の種類を問わない。参照の数は変わらない）
+                Op::Swap => std::ptr::swap(sp.sub(1), sp.sub(2)),
+                Op::Dup => {
+                    let top = sp.sub(1);
+                    if sp == limit || !is_plain(&*top) {
+                        break;
+                    }
+                    copy_plain(top, sp);
+                    sp = sp.add(1);
+                }
+                // 何も持たない値の深い写しはその値（`bind_copy_fast` と同じ・⚠ `copy_stats` の計測では入口を数えるので通らない）
+                Op::StoreLocalDeepCopy(s) if !cfg!(feature = "copy_stats") => {
+                    let dst = local!(*s);
+                    let top = sp.sub(1);
+                    if !(is_plain(&*top) && is_plain(&*dst)) {
+                        break;
+                    }
+                    copy_plain(top, dst);
+                    sp = top;
+                }
+                // IC が当たり、欄の値を外の関数を呼ばずに写せるときだけ（`exec_op` の `GET_ATTR_L` の速い道と同じ結果・4-4）。
+                // ⚠ 借用は `try_borrow`（書いている途中なら抜けて、`exec_op` が同じ借用で同じ誤りにする）
+                Op::GetAttrLocal(slot, name_idx, cache_idx) => {
+                    if sp == limit {
+                        break;
+                    }
+                    let Value::Instance(inst_rc) = &*local!(*slot) else { break };
+                    let Ok(inst) = inst_rc.try_borrow() else { break };
+                    let cache = &chunk.attr_caches[*cache_idx as usize];
+                    let Some((idx, _)) = inst.ic_slot(cache.0.get(), true, || &chunk.names[*name_idx as usize]) else { break };
+                    if !write_field_light(&inst, idx, sp) {
+                        break;
+                    }
+                    sp = sp.add(1);
+                }
+                // `local[slot].a.b`: 両方の IC が当たり、`a` が値の箱のインスタンスのときだけ（`get_attr_local2_op` の速い道と同じ）
+                Op::GetAttrLocal2(slot, a_idx, b_idx) => {
+                    if sp == limit {
+                        break;
+                    }
+                    let Value::Instance(outer_rc) = &*local!(*slot) else { break };
+                    let Ok(outer) = outer_rc.try_borrow() else { break };
+                    let ca = &chunk.attr_caches[*a_idx as usize];
+                    let Some((ia, _)) = outer.ic_slot(ca.0.get(), true, || &chunk.names[*a_idx as usize]) else { break };
+                    if outer.has_raw_layout() {
+                        break;
+                    }
+                    let Some(Some((Value::Instance(inner_rc), _))) = outer.boxed_fields.get(ia) else { break };
+                    let Ok(inner) = inner_rc.try_borrow() else { break };
+                    let cb = &chunk.attr_caches[*b_idx as usize];
+                    let Some((ib, _)) = inner.ic_slot(cb.0.get(), true, || &chunk.names[*b_idx as usize]) else { break };
+                    if !write_field_light(&inner, ib, sp) {
+                        break;
+                    }
+                    sp = sp.add(1);
                 }
                 // `exec_op` の `FOR_RANGE` の数の道と同じ（次の数が i64 を越えるなら `stop`）
                 Op::ForRange(slot, target_slot, exit_ip) => {

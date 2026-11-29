@@ -498,7 +498,7 @@ fn run_normal(
         // 軽い命令は内側のループで回す（call_speed_plan.md 4-3）。⚠ 命令の数え上げ（`--features prof`）では通らない
         #[cfg(not(feature = "prof"))]
         if hot::starts_hot(&code[ip]) {
-            ip = hot::run_hot(code, &chunk.consts, buf, base, ip);
+            ip = hot::run_hot(chunk, code, buf, base, ip);
         }
         #[cfg(feature = "prof")]
         crate::prof::note_op(&code[ip]);
