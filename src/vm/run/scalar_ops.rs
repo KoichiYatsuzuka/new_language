@@ -29,6 +29,75 @@ pub(crate) fn pop_drop(buf: &mut Vec<Value>) {
     }
 }
 
+/// 何も持たない種類（数・真偽値・`None`）か。⚠ [`drop_value`] / [`truncate_values`] の忘れてよい種類と同じ並び。
+#[inline(always)]
+pub(crate) fn is_plain(v: &Value) -> bool {
+    matches!(v, Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None)
+}
+
+/// 何も持たない値（[`is_plain`]）を `src` の欄から `dst` の欄へ写す（call_speed_plan.md 4-2）: 前半 16 バイトの型の無い写し。
+/// `Value` を組み直さないので、`Value::clone` の種類ごとの振り分けと 32 バイトの一時領域を経ない。
+/// ⚠ これらの種類の中身が前半 16 バイトに収まることは下の `const _` が確かめる（後半は詰め物で、写さなくてよい）。
+/// SAFETY: `src` は何も持たない値の欄、`dst` は `Value` を置ける欄（古い値は呼ぶ側が手放してある）で、2 つは重ならない
+#[inline(always)]
+pub(crate) unsafe fn copy_plain(src: *const Value, dst: *mut Value) {
+    // SAFETY: 呼ぶ側の約束
+    unsafe { std::ptr::copy_nonoverlapping(src.cast::<u8>(), dst.cast::<u8>(), 16) }
+}
+
+/// `buf[i]` を積む（`buf.push(buf[i].clone())` と同じ結果）。何も持たない値なら写して真、ほかは何もせず偽。
+#[inline(always)]
+pub(crate) fn push_plain_copy(buf: &mut Vec<Value>, i: usize) -> bool {
+    if !is_plain(&buf[i]) {
+        return false;
+    }
+    buf.reserve(1);
+    let n = buf.len();
+    // SAFETY: `i < n` は上の添字で確かめた。`reserve(1)` で `n` 番の欄がある。写してから長さを伸ばす
+    unsafe {
+        let p = buf.as_mut_ptr();
+        copy_plain(p.add(i), p.add(n));
+        buf.set_len(n + 1);
+    }
+    true
+}
+
+/// 頂上を取り出して `buf[i]` に置く（`let v = buf.pop(); set_slot(&mut buf[i], v)` と同じ結果）。頂上も古い値も何も持たない
+/// 値なら写して真、ほかは何もせず偽。
+#[inline(always)]
+pub(crate) fn store_plain_copy(buf: &mut Vec<Value>, i: usize) -> bool {
+    let top = buf.len() - 1;
+    if !(is_plain(&buf[top]) && is_plain(&buf[i])) {
+        return false;
+    }
+    debug_assert!(i < top, "a local slot is below the operand stack");
+    // SAFETY: `i < top < len`（局所変数の欄は積み場より下）。古い値は何も持たないので上書きしてよい。写してから長さを縮める
+    unsafe {
+        let p = buf.as_mut_ptr();
+        copy_plain(p.add(top), p.add(i));
+        buf.set_len(top);
+    }
+    true
+}
+
+/// 前半 16 バイトだけ写した値（コンパイルのときの照合）。
+const fn head16(v: &std::mem::ManuallyDrop<Value>) -> std::mem::MaybeUninit<Value> {
+    let mut m = std::mem::MaybeUninit::<Value>::uninit();
+    // SAFETY: 16 バイトは `Value`（32 バイト）の中
+    unsafe { std::ptr::copy_nonoverlapping(v as *const std::mem::ManuallyDrop<Value> as *const u8, m.as_mut_ptr() as *mut u8, 16) };
+    m
+}
+const _: () = {
+    const M: i64 = 0x1234_5678_9abc_def0;
+    // SAFETY: [`img_value`] と同じ（前半 16 バイトだけで読めなければ、コンパイルの誤りになる）
+    unsafe {
+        assert!(matches!(head16(&std::mem::ManuallyDrop::new(Value::Int(M))).assume_init_ref(), Value::Int(y) if *y == M));
+        assert!(matches!(head16(&std::mem::ManuallyDrop::new(Value::Float(-2.5))).assume_init_ref(), Value::Float(y) if *y == -2.5));
+        assert!(matches!(head16(&std::mem::ManuallyDrop::new(Value::Bool(true))).assume_init_ref(), Value::Bool(true)));
+        assert!(matches!(head16(&std::mem::ManuallyDrop::new(Value::None)).assume_init_ref(), Value::None));
+    }
+};
+
 /// スタックを `len` まで縮める（`buf.truncate(len)` と同じ結果）。
 /// ⚠ 捨てる順も `truncate` と同じ（下から）。Python の物を放すと CPython の後始末（デストラクタ）が走りうるので、順を変えない。
 /// ⚠ 値は欄に置いたまま捨てる（`drain(..).for_each(drop_value)` は値を 1 つずつ一時領域へ写してから種類を読み、書いた

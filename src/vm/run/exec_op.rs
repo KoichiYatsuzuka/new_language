@@ -882,6 +882,10 @@ pub(super) fn exec_op<const FRAMES: bool>(
         Op::Const(i) => buf.push(chunk.consts[*i as usize].clone()),
         Op::Nil => buf.push(Value::None),
         Op::LoadLocal(s) => {
+            // 何も持たない値は種類の振り分けなしに 16 バイトで写す（call_speed_plan.md 4-2）
+            if push_plain_copy(buf, base + *s as usize) {
+                return Ok(Flow::Next);
+            }
             // ⚠ 関数の値（呼び出しの前の `LOAD_LOCAL f`）は積み場へ直接書く。`Value::clone` は種類ごとの腕で一時領域に
             //   値を組んでから `push` で写す形になり、書いたばかりの値を幅の違う読み込みで読み直して止まる
             //   （call_speed_plan.md 2-4）。`buf.push(Value::Function(f))` も同じ形になるので、欄に直接書く
@@ -946,8 +950,11 @@ pub(super) fn exec_op<const FRAMES: bool>(
             }
         }
         Op::StoreLocal(s) => {
-            let v = buf.pop().unwrap();
-            set_slot(&mut buf[base + *s as usize], v);
+            // 頂上も古い値も何も持たない値なら 16 バイトで写す（call_speed_plan.md 4-2）
+            if !store_plain_copy(buf, base + *s as usize) {
+                let v = buf.pop().unwrap();
+                set_slot(&mut buf[base + *s as usize], v);
+            }
         }
         // 束縛の複製は `Interpreter::bind_copy` が唯一の実装（ツリーウォーク・ネイティブと共有・1-6）。
         Op::StoreLocalDeepCopy(s) => {
