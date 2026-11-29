@@ -419,6 +419,52 @@ impl<'a> GenCtx<'a> {
         (r, ret)
     }
 
+    /// 受け手の静的な型が組み込みの値で、番号を持つメソッドの呼び出し（位置引数だけ）なら、番号で呼ぶ（speed_plan.md 2-4）。
+    /// リストへの `append` は何も積まない専用のコールバック（数は箱に入れない）。当てはまらなければ何も出さずに `None`。
+    fn emit_fast_method(
+        &mut self,
+        key: &str,
+        object: &Expr,
+        oh: &str,
+        args: &[CallArg],
+        arg_exprs: &[(String, Ty)],
+    ) -> Option<String> {
+        use crate::interpreter::FastMethod as M;
+        let id = M::from_name(key);
+        if id == M::Other || !self.builtin_receiver(object) || args.iter().any(|a| !matches!(a, CallArg::Positional(_))) {
+            return None;
+        }
+        let is_list = matches!(self.value_ty(object), Some(crate::type_check::InferredType::ListOf(_)));
+        if let (M::Append, true, [(v, vt)]) = (id, is_list, arg_exprs) {
+            match vt {
+                Ty::Int => {
+                    self.call_cb(CB_LIST_PUSH_NUM, &[format!("i64 {oh}"), format!("i64 {v}"), "i32 0".to_string()]);
+                }
+                Ty::Float => {
+                    let bits = self.fresh_reg();
+                    self.ec(&format!("{bits} = bitcast double {v} to i64"));
+                    self.call_cb(CB_LIST_PUSH_NUM, &[format!("i64 {oh}"), format!("i64 {bits}"), "i32 1".to_string()]);
+                }
+                Ty::Bool | Ty::Handle => {
+                    let h = self.to_handle(v, *vt);
+                    let fresh = i32::from(self.fresh_regs.contains(&h));
+                    self.call_cb(CB_LIST_PUSH, &[format!("i64 {oh}"), format!("i64 {h}"), format!("i32 {fresh}")]);
+                }
+            }
+            return Some("0".to_string()); // `None`
+        }
+        let mask = self.method_mut_mask(object, args);
+        let handles: Vec<String> = arg_exprs.iter().map(|(v, vt)| self.to_handle(v, *vt)).collect();
+        let (arr, n) = if handles.is_empty() {
+            ("ptr null".to_string(), 0)
+        } else {
+            (format!("ptr {}", self.spill_handle_array(&handles, "margs")), handles.len())
+        };
+        Some(self.call_cb(CB_CALL_METHOD_FAST, &[
+            format!("i32 {}", id as i32), format!("i64 {oh}"), arr, format!("i32 {n}"), format!("i32 {mask}"),
+        ]))
+    }
+
     /// 名前によるメソッド呼び出し（`CB_CALL_METHOD_IC`・外のメソッド・コンパイルしていないメソッド・ガードが外れたとき）。
     /// 呼ばれる側の仮引数の `let` / `mut` はここでは分からないので、渡す値が `mut` かを `mut_mask` で渡し、
     /// 複製は `ar_call_method_ic` が呼ばれる側の宣言を見て行う（D-8・1-5）。箇所ごとのセル（名前の検査を 1 回にする）と、
@@ -433,6 +479,12 @@ impl<'a> GenCtx<'a> {
         arg_exprs: &[(String, Ty)],
         site: CallSite<'_>,
     ) -> String {
+        // 埋めた既定値は渡さない（2-12）
+        let (args, arg_exprs) = (&args[..site.written.min(args.len())], &arg_exprs[..site.written.min(args.len())]);
+        // 組み込みの値のメソッドで番号があれば番号で（speed_plan.md 2-4）
+        if let Some(r) = self.emit_fast_method(key, object, oh, args, arg_exprs) {
+            return r;
+        }
         let method_ptr = self.str_const(key.as_bytes());
         let method_len = key.len() as i32;
         let mask = self.method_mut_mask(object, args);
@@ -447,7 +499,7 @@ impl<'a> GenCtx<'a> {
         };
         // `Trait::attr` の形（`TraitAccess`）は VM も表示情報を記録しない（外部言語の受け手にならない）
         let info = (!key.contains("::"))
-            .then(|| crate::partial_compiler::llvm_codegen::ffi_call_info(self.annotations, site.0, site.1, object, key))
+            .then(|| crate::partial_compiler::llvm_codegen::ffi_call_info(self.annotations, site.node_id, site.span, object, key))
             .flatten();
         let (info_ptr, info_len) = match info {
             Some(i) => (self.str_const(i.as_bytes()), i.len()),
@@ -455,9 +507,15 @@ impl<'a> GenCtx<'a> {
         };
         let cell = self.ic_cell();
         self.emit_fresh_mask(&handles);
-        self.call_cb(CB_CALL_METHOD_IC, &[
+        let r = self.call_cb(CB_CALL_METHOD_IC, &[
             cell, format!("i64 {oh}"), method_ptr, format!("i32 {method_len}"),
             args_arr, format!("i32 {n}"), format!("i32 {mask}"), info_ptr, format!("i32 {info_len}"),
-        ])
+        ]);
+        // 組み込みの値のメソッドはインタープリタが実行し、結果を必ず新しい欄に積む（コンパイル済みの関数が引数のハンドルを
+        // そのまま返すことは無い）ので、束縛で共有していなければ複製しない（2-1・12-1）
+        if self.builtin_receiver(object) {
+            self.fresh_regs.insert(r.clone());
+        }
+        r
     }
 }

@@ -1,0 +1,42 @@
+class MyErr(Error):
+    mut num: int
+    mut why: str
+    fn __init__(mut self, message: str, num: int, why: str) -> None:
+        ...
+
+
+class Plain(Error):
+    mut n: int
+    fn __init__(mut self, message: str, n: int) -> None:
+        ...
+
+
+class Holds:
+    mut name: str
+    mut last: int
+    fn check(mut self, i: int) -> int:
+        ...
+    fn __init__(mut self, name: str, last: int) -> None:
+        ...
+
+
+fn fields(i: int) -> int:
+    ...
+
+fn args(i: int) -> int:
+    ...
+
+fn floats(x: float) -> float:
+    ...
+
+fn through(i: int) -> str:
+    ...
+
+fn given(e: MyErr) -> int:
+    ...
+
+fn method(i: int) -> int:
+    ...
+
+fn in_loop(xs: list[int]) -> int:
+    ...

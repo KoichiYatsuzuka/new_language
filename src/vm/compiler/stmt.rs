@@ -6,7 +6,7 @@
 
 
 use crate::ast::{
-    Expr, Stmt, Resolution,
+    CallArg, Expr, Stmt, Resolution,
 };
 
 use crate::vm::op::{DeclKind, Op};
@@ -16,6 +16,7 @@ use super::*;
 impl Compiler {
     pub(super) fn compile_stmt(&mut self, stmt: &Stmt) -> Option<()> {
         self.mark_stmt_start(stmt);
+        self.reclaim_for_targets(stmt);
         // 文の入口はオペランドスタックが平衡（#34）。この文の**最初の**式にだけ深さを伝える。
         // `compile_expr` が `take()` するので 2 つ目以降の式は `None`（＝保守的に bail）になる。
         self.pending = self.stmt_base;
@@ -95,6 +96,7 @@ impl Compiler {
                     continue_target: start,
                     break_jumps: Vec::new(),
                     try_len: self.try_stack.len(),
+                    entry_base: self.stmt_base,
                 });
                 // 本体はこのループ入口の深さで走る（#34）。
                 let saved_base = self.stmt_base.replace(0);
@@ -149,6 +151,9 @@ impl Compiler {
                     self.emit(Op::Pop);
                 } else if let Some(ni) = self.toplevel_decl_name(name) {
                     self.emit(Op::DeclareGlobal(ni, DeclKind::Const));
+                } else if let Some(&i) = self.cells.get(name) {
+                    // 同じ名前の `mut` が捕まえられてセルになった（known_bugs.md #58）
+                    self.emit(Op::StoreCell(i));
                 } else {
                     let slot = self.slot_of(name)?;
                     self.emit(Op::StoreLocal(slot)); // const は copy/freeze しない
@@ -246,9 +251,15 @@ impl Compiler {
                 let ann = ctx.return_type;
                 let block_try_len = ctx.try_len;
                 // #40: `finally` の複製の中から跳ぶときは、複製が載っている分を捨てる。
-                let block_pops = match (self.stmt_base, ctx.entry_depth) {
-                    (Some(now), Some(base)) => now.saturating_sub(base),
-                    _ => 0,
+                //   深さは、間のループの入口の分も足して比べる（known_bugs.md #64。以前は足さず、間にループがあると捨て残した）
+                let (entry_depth, block_loops) = (ctx.entry_depth, ctx.loops);
+                let block_pops = match (self.in_finally, self.depth_from_loop(block_loops), entry_depth) {
+                    (0, ..) => 0,
+                    (_, Some(now), Some(base)) => now.saturating_sub(base),
+                    _ => {
+                        bail("block-return-unknown-depth", None);
+                        return None;
+                    }
                 };
                 self.compile_expr(e)?;
                 // #35: `->T` があれば実行時検査（ツリーウォークの `check_block_return_type`）。
@@ -503,7 +514,7 @@ impl Compiler {
         for t in targets {
             if t != "_" {
                 let fresh = self.alloc_temp()?;
-                self.slots.insert(t.clone(), fresh);
+                self.take_for_target(t, fresh);
                 shadow_saved.push(t.clone());
             }
         }
@@ -529,14 +540,11 @@ impl Compiler {
                 }
             }
         }
-        // イテレータを取得して temp slot に格納。
-        let iter_temp = self.alloc_temp()?;
-        self.compile_expr(iter)?;
-        self.emit_get_iter(iter);
-        self.emit(Op::StoreLocal(iter_temp));
-        // loop_start: ForIter で next。EndOfIteration なら exit へ、要素なら target へ束縛。
+        // イテレータ（組み込みの `range(..)` なら数の欄）を取得して temp slot に格納（`emit_for_head`）。
+        let head = self.emit_for_head(iter)?;
+        // loop_start: ForIter（ForRange）で next。EndOfIteration なら exit へ、要素なら target へ束縛。
         let loop_start = self.here();
-        let fi = self.emit(Op::ForIter(iter_temp, target_slot, 0)); // exit は後でパッチ
+        let fi = self.emit(head.step(target_slot, 0)); // exit は後でパッチ
         // タプル分解: 要素を push して**逆順**に StoreLocal で受ける（pop は末尾から）。
         // ループ変数の束縛の規則（D-11・2-10）は `emit_for_target_binds`（`for` 式と共有）
         self.emit_for_target_binds(fi, targets, mut_targets, unpack, target_slot, &target_slots);
@@ -544,6 +552,7 @@ impl Compiler {
             continue_target: loop_start, // continue は次の ForIter へ戻る
             break_jumps: Vec::new(),
             try_len: self.try_stack.len(),
+            entry_base: self.stmt_base,
         });
         // 本体はこのループ入口の深さで走る（#34）。
         let saved_base = self.stmt_base.replace(0);
@@ -553,12 +562,12 @@ impl Compiler {
         self.emit(Op::Jump(loop_start));
         let exit = self.here();
         // ForIter の exit_ip をバックパッチ（patch_jump は Jump 系専用なので手動）。
-        self.chunk.code[fi] = Op::ForIter(iter_temp, target_slot, exit);
+        self.chunk.code[fi] = head.step(target_slot, exit);
         let ctx = self.loops.pop().unwrap();
         for j in ctx.break_jumps {
             self.patch_jump(j, exit);
         }
-        self.free_temp(); // iter_temp
+        self.free_for_head(&head); // iter_temp（`range` は数の欄 3 つ）
         if sink_temp.is_some() {
             self.free_temp(); // タプル分解／`_` 用の受け皿（#27-c）
         }
@@ -574,11 +583,64 @@ impl Compiler {
         //   `released_for_targets` にも登録して明示的に失敗させる。
         // ⚠ temp は LIFO なので、この解放は iter/sink より**後**（割当てと逆順）。
         for name in shadow_saved.into_iter().rev() {
-            self.slots.remove(&name);
-            self.released_for_targets.insert(name);
-            self.free_temp();
+            self.release_for_target(&name);
         }
         Some(())
+    }
+
+    /// `for` の反復子の欄を取り、`iter` を評価して入れる（`compile_for` と `for` 式が共有する）。⚠ 欄は
+    /// [`Self::free_for_head`] で返す（temp は LIFO）。
+    ///
+    /// 組み込みの `range(..)`（位置引数 1〜3 個）なら、リストを作らずに数の欄を 3 つ取り（`ForRangePrep`・1 歩は `ForRange`・
+    /// speed_plan.md 3-8）、ほかは反復子の欄を 1 つ取る（`GetIter`・1 歩は `ForIter`）。
+    /// ⚠ 組み込みかの判定は `Expr::Call` が `CallBuiltin` を出す判定と同じ（局所の束縛を見る）。大域の利用者の束縛は
+    ///   `ForRangePrep` が実行時に見て、`CallBuiltin` と同じく利用者の `range` を呼ぶ。
+    pub(super) fn emit_for_head(&mut self, iter: &Expr) -> Option<ForHead> {
+        if let Some(args) = self.builtin_range_args(iter) {
+            let slot = self.alloc_temp()?;
+            self.alloc_temp()?; // slot + 1: stop
+            self.alloc_temp()?; // slot + 2: step
+            for a in &args {
+                self.compile_expr(a)?;
+            }
+            self.emit(Op::ForRangePrep(slot, args.len() as u16));
+            return Some(ForHead { slot, range: true });
+        }
+        let slot = self.alloc_temp()?;
+        self.compile_expr(iter)?;
+        self.emit_get_iter(iter);
+        self.emit(Op::StoreLocal(slot));
+        Some(ForHead { slot, range: false })
+    }
+
+    /// [`Self::emit_for_head`] が取った欄を返す。
+    pub(super) fn free_for_head(&mut self, head: &ForHead) {
+        for _ in 0..if head.range { 3 } else { 1 } {
+            self.free_temp();
+        }
+    }
+
+    /// `iter` が組み込みの `range(..)` の呼び出し（位置引数 1〜3 個）なら、その引数。
+    fn builtin_range_args<'e>(&self, iter: &'e Expr) -> Option<Vec<&'e Expr>> {
+        let Expr::Call { func, args, .. } = iter else { return None };
+        let Expr::Ident { name, res: Resolution::Unresolved, .. } = func.as_ref() else { return None };
+        // `Expr::Call` の `CallBuiltin` と同じ判定（見えていない名前は今までの道が `NameError` にする）
+        if name != "range" || !is_vm_builtin(name) || self.slots.contains_key(name) || self.is_unbound_local(name) {
+            return None;
+        }
+        // CPython の物の照合を載せた式は今までの道（`GetIterChecked`）
+        if iter.node_id().is_some_and(|n| self.annotations.py_iter(n).is_some()) {
+            return None;
+        }
+        if args.is_empty() || args.len() > 3 {
+            return None;
+        }
+        args.iter()
+            .map(|a| match a {
+                CallArg::Positional(e) => Some(e),
+                _ => None,
+            })
+            .collect()
     }
 
     /// `for` の反復子を作る命令。CPython の物から取り出す要素に型検査が型を載せていれば照合つき（`GetIterChecked`・
@@ -641,7 +703,13 @@ impl Compiler {
             self.compile_expr(e)?;
             self.emit(Op::Pop);
         } else {
-            let slot = self.slot_of(name)?;
+            // 同じ名前の `mut`（兄弟のブロックなど）が入れ子の `fn` に捕まえられると、名前はセルになる（known_bugs.md #58）。
+            // 束縛の規則（複製・フリーズ）は slot への格納で行い、できた値をセルへ移す。
+            let cell = self.cells.get(name).copied();
+            let slot = match cell {
+                Some(_) => self.alloc_temp()?,
+                None => self.slot_of(name)?,
+            };
             // ソースの種類で store op を選ぶ（exec_let のセマンティクスに一致）。
             //
             // ⚠ **`exec_let` は `Resolution` を見ない**。`Expr::Ident` なら何であれ
@@ -651,24 +719,7 @@ impl Compiler {
             // ident ソースのうち**可変性がコンパイル時に分かる**もの（＝slot にある）。
             // 可変なら copy+freeze、不変ならそのまま。slot に無い ident（グローバル・未定義）は
             // **実行時に**ソースの可変性を見る（`FromName`）。判断そのものは `let_bind`（ネイティブと共有）。
-            let local_mut = |e: &Expr| match e {
-                // ⚠⚠ 採番のずれをデバッグビルドで捕まえる（#86）。**この直下のアームが
-                // 同じ判断を `self.slots` 経由でやっている**ので、2 つがずれたら
-                // `let` のコピー＆フリーズが**ソースによって変わる**（黙って違う挙動になる）。
-                // ⚠ **ガードにはしない** — `local_slot` が `None` を返すのは slot が u16 に
-                // 収まらない場合だけで、そこでアームを外すと**別の枝へ落ちて挙動が変わる**。
-                // ここは検査のためだけに呼ぶ。
-                Expr::Ident { name: nm, res: Resolution::Local(s), .. } => {
-                    let _ = self.local_slot(nm, *s);
-                    Some(self.slot_mut.get(*s as usize).copied().unwrap_or(false))
-                }
-                Expr::Ident { name: nm, .. } => self
-                    .slots
-                    .get(nm)
-                    .map(|&s| self.slot_mut.get(s as usize).copied().unwrap_or(false)),
-                _ => None,
-            };
-            let store = match super::decls::let_bind(e, local_mut) {
+            let store = match super::decls::let_bind(e, |e| self.source_mutability(e)) {
                 LetBind::Share => Op::StoreLocal(slot),
                 LetBind::CopyFreezeName => Op::StoreLocalCopyFreeze(slot),
                 LetBind::CopyFreezeExpr => Op::StoreLocalFreezeInstance(slot),
@@ -680,6 +731,11 @@ impl Compiler {
             self.compile_expr(e)?;
             self.emit_coerce_binding(type_ann, e);
             self.emit(store);
+            if let Some(i) = cell {
+                self.emit(Op::LoadLocal(slot));
+                self.emit(Op::StoreCell(i));
+                self.free_temp();
+            }
         }
         Some(())
     }
@@ -732,6 +788,12 @@ impl Compiler {
             return Some(());
         }
         let slot = self.slot_of(name)?;
+        // 同じブロックで先に書いた同名の `fn` だけを多重定義にまとめる（known_bugs.md #42）。枠は関数全体で 1 つの平らな表
+        // なので、枠の値を見るだけでは、前の周・並んだ別のブロックの同名の関数が残っている。
+        let merge = match self.block_fns.last_mut() {
+            Some(fns) if !is_generator => !fns.insert(name.to_string()),
+            _ => false,
+        };
         let idx = u32::try_from(self.chunk.fn_defs.len()).ok()?;
         // 組の最初のメンバーで添字を控え、最後のメンバーの `MakeFn` が組を繋ぐ（3-3）。
         let group_first = match &group {
@@ -760,9 +822,84 @@ impl Compiler {
             qualname: None,
             group: members,
             group_first,
+            merge,
         });
         self.emit(Op::MakeFn(idx));
         Some(())
+    }
+
+    /// ループ変数 `name` を、本体の間だけ `fresh` に置く。関数の枠の slot は [`Self::reclaim_for_targets`] のために覚える。
+    /// `let x = <名前>` のソースの可変性（[`super::decls::let_bind`] に渡す）。コンパイル時に分からなければ `None`。
+    pub(super) fn source_mutability(&self, e: &Expr) -> Option<bool> {
+        match e {
+            // `for` の変数は要素を共有している（書き換えられうる容器の要素）ので可変として写す（known_bugs.md #59 の ①。
+            // ネイティブの `binding_mutability` も `for` の対象を可変とする）。⚠ 以前は一時の slot の可変性（表に無いので不変）を
+            // 引いて共有し、`for v in xs: let b = v; v.x = 9.0` の `b.x` が 9.0 になった
+            Expr::Ident { name: nm, .. } if self.for_targets.contains(nm) => Some(true),
+            // ⚠⚠ 採番のずれをデバッグビルドで捕まえる（#86）。**この直下のアームが
+            // 同じ判断を `self.slots` 経由でやっている**ので、2 つがずれたら
+            // `let` のコピー＆フリーズが**ソースによって変わる**（黙って違う挙動になる）。
+            // ⚠ **ガードにはしない** — `local_slot` が `None` を返すのは slot が u16 に
+            // 収まらない場合だけで、そこでアームを外すと**別の枝へ落ちて挙動が変わる**。
+            // ここは検査のためだけに呼ぶ。
+            Expr::Ident { name: nm, res: Resolution::Local(s), .. } => {
+                let _ = self.local_slot(nm, *s);
+                Some(self.slot_mut.get(*s as usize).copied().unwrap_or(false))
+            }
+            // 捕まえられた `mut` のローカル（セル）は可変。⚠ 以前は大域の名前として実行時に引き、無いので共有していた（#58）
+            Expr::Ident { name: nm, .. } if self.cells.contains_key(nm) => Some(true),
+            Expr::Ident { name: nm, .. } => self
+                .slots
+                .get(nm)
+                .map(|&s| self.slot_mut.get(s as usize).copied().unwrap_or(false)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn take_for_target(&mut self, name: &str, fresh: u16) {
+        self.for_targets.insert(name.to_string());
+        if let Some(i) = self.cells.remove(name) {
+            self.hidden_cells.insert(name.to_string(), i);
+        }
+        if let Some(frame) = self.slots.insert(name.to_string(), fresh) {
+            self.for_frame_slots.entry(name.to_string()).or_insert(frame);
+        }
+    }
+
+    /// ループを抜けた後の [`Self::take_for_target`] の後始末。
+    pub(super) fn release_for_target(&mut self, name: &str) {
+        self.for_targets.remove(name);
+        self.slots.remove(name);
+        match self.hidden_cells.remove(name) {
+            Some(i) => {
+                self.cells.insert(name.to_string(), i);
+            }
+            None => {
+                self.released_for_targets.insert(name.to_string());
+            }
+        }
+        self.free_temp();
+    }
+
+    /// `for` の後で、ループ変数と同じ名前を宣言する文（`for a in ..` の後の `let a = ..`）: 外した枠の slot を戻す（known_bugs.md
+    /// #57）。ブロックスコープなので、ループの後の同じ名前は新しい変数。⚠ 以前は外したままで、宣言の置き先が無く `VmForceError`
+    /// だった。
+    fn reclaim_for_targets(&mut self, stmt: &Stmt) {
+        if self.released_for_targets.is_empty() {
+            return;
+        }
+        let mut again: Vec<String> = Vec::new();
+        crate::decl_names::each_declared_name(stmt, &mut |name, _, _| {
+            if self.released_for_targets.contains(name) && !self.slots.contains_key(name) {
+                again.push(name.to_string());
+            }
+        });
+        for name in again {
+            if let Some(&frame) = self.for_frame_slots.get(&name) {
+                self.slots.insert(name.clone(), frame);
+                self.released_for_targets.remove(&name);
+            }
+        }
     }
 
     /// `let a, b = t`（#27-c。#62 で `compile_stmt` から切り出し）。
@@ -787,14 +924,19 @@ impl Compiler {
             .iter()
             .map(|t| name_of(t).and_then(|n| self.slots.get(&n).copied()))
             .collect();
-        let any_slot = slots.iter().any(|s| s.is_some());
+        // 入れ子の `fn` に可変に捕捉された名前は、slot からセルへ移っている（known_bugs.md #51）。
+        let cells: Vec<Option<u16>> = targets
+            .iter()
+            .map(|t| name_of(t).and_then(|n| self.cells.get(&n).copied()))
+            .collect();
+        let any_slot = slots.iter().chain(&cells).any(|s| s.is_some());
         if any_slot {
             // 一部だけ slot に載る形は想定外（`collect_nested_decls` は全ターゲットを
             // まとめて登録する）。取りこぼしを黙って混ぜないよう弾く。
             if targets
                 .iter()
-                .zip(&slots)
-                .any(|(t, s)| name_of(t).is_some() && s.is_none())
+                .zip(slots.iter().zip(&cells))
+                .any(|(t, (s, c))| name_of(t).is_some_and(|n| n != "_") && s.is_none() && c.is_none())
             {
                 bail("let-tuple-partial-slots", Some(stmt));
                 return None;
@@ -804,13 +946,43 @@ impl Compiler {
             bail("let-tuple-no-target", Some(stmt));
             return None;
         }
+        // `let` の要素を写すか（known_bugs.md #59 の ②・`let x = <右辺>` と同じ判断）。書き換えられない名前の組だけ共有する
+        let local = |e: &Expr| match self.writes_toplevel_globals() {
+            true => None,
+            false => self.source_mutability(e),
+        };
+        let share = match super::decls::let_bind(value, local) {
+            LetBind::Share => crate::vm::chunk::LetShare::Share,
+            LetBind::FromName(n) => crate::vm::chunk::LetShare::FromName(self.add_name(n)),
+            LetBind::CopyFreezeName | LetBind::CopyFreezeExpr => crate::vm::chunk::LetShare::Copy,
+        };
         self.compile_expr(value)?;
         let i = u32::try_from(self.chunk.tuple_decls.len()).ok()?;
         self.chunk.tuple_decls.push(crate::vm::chunk::TupleDecl {
+            share,
             targets: targets.to_vec(),
             slots: if any_slot { slots } else { Vec::new() },
+            cells: if any_slot { cells } else { Vec::new() },
         });
         self.emit(Op::LetTuple(i));
         Some(())
+    }
+}
+
+/// `for` の反復子の欄（[`Compiler::emit_for_head`]）。
+pub(super) struct ForHead {
+    slot: u16,
+    /// 組み込みの `range(..)`: 数の欄が `slot..slot + 3`（`ForRangePrep` / `ForRange`・speed_plan.md 3-8）
+    range: bool,
+}
+
+impl ForHead {
+    /// 1 歩の命令（`exit` が飛び先）。
+    pub(super) fn step(&self, target: u16, exit: u32) -> Op {
+        if self.range {
+            Op::ForRange(self.slot, target, exit)
+        } else {
+            Op::ForIter(self.slot, target, exit)
+        }
     }
 }

@@ -1,0 +1,13 @@
+# native_set_index.ar — コンパイル済みコードから大きな set を使う（speed_plan.md 2-19）。数と文字列だけの大きな set は索引で引く。
+# VM 側は gate/lang/collections/set_index.ar。
+import test_modules.native_set_index_module as m
+from ..lib.check import check_eq
+
+let s = m.ints(2000)
+check_eq([len(s), m.hits(s, 6000)], [2000, 2000], "a large set of ints")
+check_eq(m.floats_in(s), [True, False, True, False, False], "numbers of the other kind")
+let w = m.words(500)
+check_eq([len(w), "w7" in w, "w50" in w, "start" in w], [51, True, False, True], "a set of strings")
+check_eq(m.removes(m.ints(40)), [False, False, True, 38, True, 62, False], "removing and adding")
+check_eq(m.mixed(30), [True, True, True, True, True, False, False], "mixed kinds")
+check_eq(m.from_list([i % 700 for i in range(3000)]), [700, 700, True, True, False, [0, 1, 2]], "set(xs) and frozenset(xs)")

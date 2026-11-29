@@ -1,0 +1,21 @@
+# exception_context.in — REPL のブロックごとに、例外の位置の文脈がそのブロックのソースになる（speed_plan.md 2-28）
+#
+# 送出の箇所の文字列（ファイル名・前後の行）は、ファイル・行ごとに 1 度だけ作って覚える。REPL はブロックごとに同じ名前で
+# ソースを登録し直すので、覚えも作り直す（作り直さないと、3 つ目のブロックで 1 つ目のブロックの同じ行の文脈が出る）。
+##REPL_EXEC##
+try:
+    raise ValueError("first")
+except ValueError as e:
+    print(e.code_context)
+##REPL_EXEC##
+let unrelated = 1
+try:
+    raise KeyError("second")
+except KeyError as e:
+    print(e.code_context)
+##REPL_EXEC##
+try:
+    raise ValueError("third")
+except ValueError as e:
+    print(e.line, e.code_context)
+##REPL_EXEC##

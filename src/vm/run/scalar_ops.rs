@@ -2,74 +2,405 @@
 
 use super::*;
 
+/// 値を捨てる（speed_plan.md 3-8）。数・真偽値・`None` は何も持たないので、`Value` を捨てる関数（`drop_in_place::<Value>`。
+/// 種類が多く大きいので腕に展開されず、数を捨てるだけでも呼び出しになる）を呼ばずに忘れる。ほかの種類は今までどおり捨てる。
+/// ⚠ 忘れてよいのは何も持たない種類だけ（`Rc` を持つ種類を忘れると漏れる）。種類を足すときは、この並びに入れるか確かめる。
+/// 文字列は `Rc<str>` だけを捨てる（数を 1 つ減らし、0 になったときだけ放す関数を呼ぶ・小さいのでその場に展開される）。
+#[inline(always)]
+pub(crate) fn drop_value(v: Value) {
+    match v {
+        Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None => std::mem::forget(v),
+        Value::Str(s) => drop(s),
+        other => drop(other),
+    }
+}
+
+/// 欄（局所変数・スタックの位置）を `v` で書き換え、古い値を [`drop_value`] で捨てる（`*slot = v` と同じ結果）。
+#[inline(always)]
+pub(crate) fn set_slot(slot: &mut Value, v: Value) {
+    drop_value(std::mem::replace(slot, v));
+}
+
+/// スタックの頂上を捨てる（`buf.pop();` と同じ結果）。
+#[inline(always)]
+pub(crate) fn pop_drop(buf: &mut Vec<Value>) {
+    if let Some(v) = buf.pop() {
+        drop_value(v);
+    }
+}
+
+/// 何も持たない種類（数・真偽値・`None`）か。⚠ [`drop_value`] / [`truncate_values`] の忘れてよい種類と同じ並び。
+#[inline(always)]
+pub(crate) fn is_plain(v: &Value) -> bool {
+    matches!(v, Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None)
+}
+
+/// 何も持たない値（[`is_plain`]）を `src` の欄から `dst` の欄へ写す（call_speed_plan.md 4-2）: 前半 16 バイトの型の無い写し。
+/// `Value` を組み直さないので、`Value::clone` の種類ごとの振り分けと 32 バイトの一時領域を経ない。
+/// ⚠ これらの種類の中身が前半 16 バイトに収まることは下の `const _` が確かめる（後半は詰め物で、写さなくてよい）。
+/// SAFETY: `src` は何も持たない値の欄、`dst` は `Value` を置ける欄（古い値は呼ぶ側が手放してある）で、2 つは重ならない
+#[inline(always)]
+pub(crate) unsafe fn copy_plain(src: *const Value, dst: *mut Value) {
+    // SAFETY: 呼ぶ側の約束
+    unsafe { std::ptr::copy_nonoverlapping(src.cast::<u8>(), dst.cast::<u8>(), 16) }
+}
+
+/// `buf[i]` を積む（`buf.push(buf[i].clone())` と同じ結果）。何も持たない値なら写して真、ほかは何もせず偽。
+#[inline(always)]
+pub(crate) fn push_plain_copy(buf: &mut Vec<Value>, i: usize) -> bool {
+    if !is_plain(&buf[i]) {
+        return false;
+    }
+    buf.reserve(1);
+    let n = buf.len();
+    // SAFETY: `i < n` は上の添字で確かめた。`reserve(1)` で `n` 番の欄がある。写してから長さを伸ばす
+    unsafe {
+        let p = buf.as_mut_ptr();
+        copy_plain(p.add(i), p.add(n));
+        buf.set_len(n + 1);
+    }
+    true
+}
+
+/// 頂上を取り出して `buf[i]` に置く（`let v = buf.pop(); set_slot(&mut buf[i], v)` と同じ結果）。頂上も古い値も何も持たない
+/// 値なら写して真、ほかは何もせず偽。
+#[inline(always)]
+pub(crate) fn store_plain_copy(buf: &mut Vec<Value>, i: usize) -> bool {
+    let top = buf.len() - 1;
+    if !(is_plain(&buf[top]) && is_plain(&buf[i])) {
+        return false;
+    }
+    debug_assert!(i < top, "a local slot is below the operand stack");
+    // SAFETY: `i < top < len`（局所変数の欄は積み場より下）。古い値は何も持たないので上書きしてよい。写してから長さを縮める
+    unsafe {
+        let p = buf.as_mut_ptr();
+        copy_plain(p.add(top), p.add(i));
+        buf.set_len(top);
+    }
+    true
+}
+
+/// インスタンスの欄 `idx` の値を `dst` に置く（`field_value(idx)` を置くのと同じ結果）。真なら置いた、偽（未初期化）なら何もしない。
+/// ⚠⚠ 値は行き先へ**16 バイトの 1 回の書き込み**で置く。`field_value` の戻り値（`Option<Value>`）や外の関数の `Value::clone` の
+///   結果を受けて置くと、外の関数が一時領域に書いた値を腕がすぐ 16 バイトずつ読み直して止まる（区間の 7〜9%・call_speed_plan.md 4-4）。
+///   何も持たない値は欄から 16 バイトで写し、生の並び（raw layout）の数は [`ScalarImg`] で、インスタンスは参照の数を足して
+///   16 バイトで写す。ほかの種類は今までどおり `clone`。
+/// SAFETY: `dst` は `Value` を置ける欄で、`inst` の中と重ならない
+#[inline(always)]
+pub(crate) unsafe fn write_field(inst: &crate::interpreter::value::InstanceData, idx: usize, dst: *mut Value) -> bool {
+    if inst.has_raw_layout() {
+        let Some(img) = raw_field_img(inst, idx) else { return false };
+        // SAFETY: 呼ぶ側の約束
+        unsafe { img.write(dst) };
+        return true;
+    }
+    let Some(Some((v, _))) = inst.boxed_fields.get(idx) else { return false };
+    // SAFETY: 呼ぶ側の約束
+    unsafe { write_clone(v, dst) };
+    true
+}
+
+/// [`write_field`] の、外の関数を呼ばない場合だけ（内側のループ・call_speed_plan.md 4-5）: 何も持たない値・インスタンス・生の並びの数。
+/// ほかの種類と未初期化の欄は何もせず偽。
+/// SAFETY: [`write_field`] と同じ
+#[inline(always)]
+pub(crate) unsafe fn write_field_light(inst: &crate::interpreter::value::InstanceData, idx: usize, dst: *mut Value) -> bool {
+    if inst.has_raw_layout() {
+        let Some(img) = raw_field_img(inst, idx) else { return false };
+        // SAFETY: 呼ぶ側の約束
+        unsafe { img.write(dst) };
+        return true;
+    }
+    let Some(Some((v, _))) = inst.boxed_fields.get(idx) else { return false };
+    match v {
+        // SAFETY: 呼ぶ側の約束（`write_clone` と同じ写し）
+        Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None | Value::Instance(_) => unsafe { write_clone(v, dst) },
+        _ => return false,
+    }
+    true
+}
+
+/// `v.clone()` を `dst` に置く（[`write_field`] の注意: なるべく 16 バイトの 1 回の書き込みで）。
+/// SAFETY: `dst` は `Value` を置ける欄で、`v` と重ならない
+#[inline(always)]
+pub(crate) unsafe fn write_clone(v: &Value, dst: *mut Value) {
+    // SAFETY: 呼ぶ側の約束
+    unsafe {
+        match v {
+            Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None => copy_plain(v, dst),
+            // `Rc` 1 つ（8 バイト）の種類: 参照の数を足し、種類の番号と `Rc` を前半 16 バイトで写す（`clone` と同じ結果）
+            Value::Instance(rc) => {
+                std::rc::Rc::increment_strong_count(std::rc::Rc::as_ptr(rc));
+                copy_plain(v, dst);
+                debug_assert!(matches!(&*dst, Value::Instance(r) if std::rc::Rc::ptr_eq(r, rc)), "Value::Instance is not in the first 16 bytes");
+            }
+            _ => std::ptr::write(dst, v.clone()),
+        }
+    }
+}
+
+/// 生の並び（raw layout）の欄 `idx` の数（未初期化なら `None`）。⚠ `InstanceData::field_value` の raw の腕と同じ変換に保つこと。
+#[inline(always)]
+fn raw_field_img(inst: &crate::interpreter::value::InstanceData, idx: usize) -> Option<ScalarImg> {
+    use crate::interpreter::value::RawWidth;
+    if !inst.slot_initialized(idx) {
+        return None;
+    }
+    let desc = inst.class.raw_layout.as_ref()?.fields.get(idx)?;
+    let bytes = inst.raw_bytes();
+    let o = desc.byte_offset;
+    Some(match desc.width {
+        RawWidth::I8 => ScalarImg::int(bytes[o] as i8 as i64),
+        RawWidth::U8 => ScalarImg::int(bytes[o] as i64),
+        RawWidth::I16 => ScalarImg::int(i16::from_le_bytes([bytes[o], bytes[o + 1]]) as i64),
+        RawWidth::U16 => ScalarImg::int(u16::from_le_bytes([bytes[o], bytes[o + 1]]) as i64),
+        RawWidth::I32 => ScalarImg::int(i32::from_le_bytes(bytes[o..o + 4].try_into().unwrap()) as i64),
+        RawWidth::U32 => ScalarImg::int(u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap()) as i64),
+        RawWidth::I64 | RawWidth::U64 => ScalarImg::int(i64::from_le_bytes(bytes[o..o + 8].try_into().unwrap())),
+        RawWidth::F32 => ScalarImg::float(f32::from_le_bytes(bytes[o..o + 4].try_into().unwrap()) as f64),
+        RawWidth::F64 => ScalarImg::float(f64::from_le_bytes(bytes[o..o + 8].try_into().unwrap())),
+    })
+}
+
+/// 前半 16 バイトだけ写した値（コンパイルのときの照合）。
+const fn head16(v: &std::mem::ManuallyDrop<Value>) -> std::mem::MaybeUninit<Value> {
+    let mut m = std::mem::MaybeUninit::<Value>::uninit();
+    // SAFETY: 16 バイトは `Value`（32 バイト）の中
+    unsafe { std::ptr::copy_nonoverlapping(v as *const std::mem::ManuallyDrop<Value> as *const u8, m.as_mut_ptr() as *mut u8, 16) };
+    m
+}
+const _: () = {
+    const M: i64 = 0x1234_5678_9abc_def0;
+    // SAFETY: [`img_value`] と同じ（前半 16 バイトだけで読めなければ、コンパイルの誤りになる）
+    unsafe {
+        assert!(matches!(head16(&std::mem::ManuallyDrop::new(Value::Int(M))).assume_init_ref(), Value::Int(y) if *y == M));
+        assert!(matches!(head16(&std::mem::ManuallyDrop::new(Value::Float(-2.5))).assume_init_ref(), Value::Float(y) if *y == -2.5));
+        assert!(matches!(head16(&std::mem::ManuallyDrop::new(Value::Bool(true))).assume_init_ref(), Value::Bool(true)));
+        assert!(matches!(head16(&std::mem::ManuallyDrop::new(Value::None)).assume_init_ref(), Value::None));
+    }
+};
+
+/// スタックを `len` まで縮める（`buf.truncate(len)` と同じ結果）。
+/// ⚠ 捨てる順も `truncate` と同じ（下から）。Python の物を放すと CPython の後始末（デストラクタ）が走りうるので、順を変えない。
+/// ⚠ 値は欄に置いたまま捨てる（`drain(..).for_each(drop_value)` は値を 1 つずつ一時領域へ写してから種類を読み、書いた
+///   ばかりの数を幅の違う読み込みで読み直して止まる・call_speed_plan.md 2-4）。忘れてよい種類は [`drop_value`] と同じ。
+/// ⚠ 先に長さを縮める（捨てている途中で後始末が誤っても、捨てた欄を `Vec` がもう一度捨てない。`truncate` と同じ）。
+#[inline(always)]
+pub(crate) fn truncate_values(buf: &mut Vec<Value>, len: usize) {
+    let n = buf.len();
+    if n > len {
+        // SAFETY: `len..n` は初期化済みの欄で、長さを `len` に縮めたので `Vec` の手を離れている。各欄を 1 度だけ捨てる
+        unsafe {
+            buf.set_len(len);
+            let p = buf.as_mut_ptr();
+            for i in len..n {
+                let q = p.add(i);
+                match &*q {
+                    Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None => {}
+                    _ => std::ptr::drop_in_place(q),
+                }
+            }
+        }
+    }
+}
+
+/// 束縛の写し（`Interpreter::bind_copy`）。写しも検査も要らない値（`Interpreter::is_plain_scalar`: 数・真偽値・`None`・文字列）は
+/// 呼ばずにそのまま返す（`bind_copy` も同じ値を返す。引数の束縛 `bind_param_value` と同じ近道・speed_plan.md 3-8）。
+/// ⚠ `copy_stats` の計測では近道を通らない（入口に来た回数を今までどおり数える）。
+#[inline(always)]
+pub(super) fn bind_copy_fast(interp: &mut Interpreter, mode: BindCopy, v: Value) -> Result<Value, String> {
+    if !cfg!(feature = "copy_stats") && Interpreter::is_plain_scalar(&v) {
+        Ok(v)
+    } else {
+        interp.bind_copy(mode, v)
+    }
+}
+
+/// 数・真偽値の結果を、`Value` の前半 16 バイトの姿のまま持つ（call_speed_plan.md 2-4）。
+///
+/// ⚠⚠ 欄へは**16 バイトの 1 回の書き込み**で置く（[`ScalarImg::push`] / [`ScalarImg::set`]）。`Value::Int(x)` と書いて置くと、
+///   種類の 1 バイトと中身の 8 バイトを別々に書き、次の命令がその値を 16 バイトずつ読んで写す（`STORE_LOCAL` が頂上を取り出す・
+///   `Option<Value>` を受けた側が積む）とき、書いたばかりの値を幅の違う読み込みで読み直して止まる（store forwarding の失敗・
+///   2-3 の段の記録と同じ仕組み）。
+/// 姿（種類の番号の位置・中身の位置）はコンパイルのときに確かめる（下の `const _`）。
+#[derive(Clone, Copy)]
+pub(crate) struct ScalarImg {
+    lo: u64,
+    hi: u64,
+}
+
+/// `Value` の種類の 1 バイト（先頭）を読む（コンパイルのときだけ使う）。
+const fn tag_byte(v: &std::mem::ManuallyDrop<Value>) -> u8 {
+    // SAFETY: 種類の番号は先頭の 1 バイト（下の `const _` が姿を確かめる。違えば読み出しか照合がコンパイルの誤りになる）
+    unsafe { *(v as *const std::mem::ManuallyDrop<Value> as *const u8) }
+}
+const INT_TAG: u64 = tag_byte(&std::mem::ManuallyDrop::new(Value::Int(0))) as u64;
+const FLOAT_TAG: u64 = tag_byte(&std::mem::ManuallyDrop::new(Value::Float(0.0))) as u64;
+const BOOL_TAG: u64 = tag_byte(&std::mem::ManuallyDrop::new(Value::Bool(false))) as u64;
+
+/// 姿を `Value` として読み直す（コンパイルのときの照合）。
+const fn img_value(img: ScalarImg) -> std::mem::MaybeUninit<Value> {
+    let mut m = std::mem::MaybeUninit::<Value>::uninit();
+    // SAFETY: 前半 16 バイトだけ書く。後半は数・真偽値では使わない詰め物（種類の番号か中身が後半にあれば、読み直しが
+    //   初期化していない値を読むコンパイルの誤りになる）
+    unsafe { std::ptr::write(m.as_mut_ptr() as *mut [u64; 2], [img.lo, img.hi]) };
+    m
+}
+/// 姿が `Value` の何に読めるか（コンパイルのときの照合）。
+const fn img_is_int(img: ScalarImg, x: i64) -> bool {
+    // SAFETY: [`img_value`]
+    matches!(unsafe { img_value(img).assume_init_ref() }, Value::Int(y) if *y == x)
+}
+const fn img_is_float(img: ScalarImg, x: f64) -> bool {
+    // SAFETY: [`img_value`]
+    matches!(unsafe { img_value(img).assume_init_ref() }, Value::Float(y) if *y == x)
+}
+const fn img_is_bool(img: ScalarImg, b: bool) -> bool {
+    // SAFETY: [`img_value`]
+    matches!(unsafe { img_value(img).assume_init_ref() }, Value::Bool(y) if *y == b)
+}
+const _: () = {
+    const M: i64 = 0x1234_5678_9abc_def0;
+    assert!(img_is_int(ScalarImg::int(M), M));
+    assert!(img_is_int(ScalarImg::int(-1), -1));
+    assert!(img_is_float(ScalarImg::float(1.5), 1.5));
+    assert!(img_is_bool(ScalarImg::bool(true), true));
+    assert!(img_is_bool(ScalarImg::bool(false), false));
+};
+
+impl ScalarImg {
+    #[inline(always)]
+    pub(crate) const fn int(x: i64) -> Self {
+        ScalarImg { lo: INT_TAG, hi: x as u64 }
+    }
+    #[inline(always)]
+    pub(crate) const fn float(x: f64) -> Self {
+        ScalarImg { lo: FLOAT_TAG, hi: x.to_bits() }
+    }
+    #[inline(always)]
+    pub(crate) const fn bool(b: bool) -> Self {
+        ScalarImg { lo: BOOL_TAG | (b as u64) << 8, hi: 0 }
+    }
+
+    /// `dst` に 16 バイトの 1 回の書き込みで置く。
+    /// SAFETY: `dst` は `Value` を置ける欄（古い値は呼ぶ側が先に取り出しておく）
+    #[inline(always)]
+    pub(super) unsafe fn write(self, dst: *mut Value) {
+        #[cfg(target_arch = "x86_64")]
+        // SAFETY: SSE2 は x86_64 の必須の命令。`dst` は 8 バイト揃えの 32 バイトの欄（揃えを問わない書き込み）
+        unsafe {
+            use std::arch::x86_64::{_mm_set_epi64x, _mm_storeu_si128};
+            _mm_storeu_si128(dst.cast(), _mm_set_epi64x(self.hi as i64, self.lo as i64));
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        // SAFETY: 上と同じ（姿は `const _` が確かめた）
+        unsafe {
+            dst.cast::<[u64; 2]>().write([self.lo, self.hi]);
+        }
+    }
+
+    /// スタックに積む（`buf.push(v)` と同じ結果）。
+    #[inline(always)]
+    pub(crate) fn push(self, buf: &mut Vec<Value>) {
+        buf.reserve(1);
+        let n = buf.len();
+        // SAFETY: `reserve(1)` で `n` 番の欄がある。書いてから長さを伸ばす
+        unsafe {
+            self.write(buf.as_mut_ptr().add(n));
+            buf.set_len(n + 1);
+        }
+    }
+
+    /// 欄を書き換え、古い値を [`drop_value`] で捨てる（[`set_slot`] と同じ結果・同じ順）。
+    #[inline(always)]
+    pub(crate) fn set(self, slot: &mut Value) {
+        let p: *mut Value = slot;
+        // SAFETY: 古い値を取り出してから同じ欄に書く（二重に捨てない）
+        let old = unsafe {
+            let old = std::ptr::read(p);
+            self.write(p);
+            old
+        };
+        drop_value(old);
+    }
+}
+
+/// 上の 2 つを `v` 1 つに置き換える（二項演算の結果）。
+#[inline(always)]
+pub(super) fn replace_top2(buf: &mut Vec<Value>, v: ScalarImg) {
+    pop_drop(buf);
+    let top = buf.len() - 1;
+    v.set(&mut buf[top]);
+}
+
 /// int 型特化二項演算（plan A）。`apply_bin_fast` の (Int,Int) アームと同一意味論。
 /// Add/Sub/Mul と比較のみ対応（Div/Mod/Pow/bit・ゼロ除算しうる op は `None`＝汎用へ委譲）。
-#[inline]
-pub(super) fn int_binop_specialized(x: i64, y: i64, op: &BinOp) -> Option<Value> {
+#[inline(always)]
+pub(super) fn int_binop_specialized(x: i64, y: i64, op: &BinOp) -> Option<ScalarImg> {
     Some(match op {
-        BinOp::Add => Value::Int(x + y),
-        BinOp::Sub => Value::Int(x - y),
-        BinOp::Mul => Value::Int(x * y),
+        BinOp::Add => ScalarImg::int(x + y),
+        BinOp::Sub => ScalarImg::int(x - y),
+        BinOp::Mul => ScalarImg::int(x * y),
         // ゼロ除算は `None` を返して汎用パスへ委ねる。エラーメッセージ（`ZeroDivisionError: …` の
         // 3 種の文言）を `apply_binop` の一箇所に保つため、ここでは複製しない。
         BinOp::Div => {
             if y == 0 {
                 return None;
             }
-            Value::Float(x as f64 / y as f64)
+            ScalarImg::float(x as f64 / y as f64)
         }
         BinOp::FloorDiv => {
             if y == 0 {
                 return None;
             }
-            Value::Int(crate::interpreter::ops::py_floor_div(x, y))
+            ScalarImg::int(crate::interpreter::ops::py_floor_div(x, y))
         }
         BinOp::Mod => {
             if y == 0 {
                 return None;
             }
-            Value::Int(crate::interpreter::ops::py_mod(x, y))
+            ScalarImg::int(crate::interpreter::ops::py_mod(x, y))
         }
         // 指数が非負なら整数冪、負なら float（`apply_binop` の Int/Int アームと同一）。
         BinOp::Pow => {
             if y >= 0 {
-                Value::Int(x.pow(y as u32))
+                ScalarImg::int(x.pow(y as u32))
             } else {
-                Value::Float((x as f64).powi(y as i32))
+                ScalarImg::float((x as f64).powi(y as i32))
             }
         }
-        BinOp::BitAnd => Value::Int(x & y),
-        BinOp::BitOr => Value::Int(x | y),
-        BinOp::BitXor => Value::Int(x ^ y),
-        BinOp::LShift => Value::Int(x << y),
-        BinOp::RShift => Value::Int(x >> y),
-        BinOp::Lt => Value::Bool(x < y),
-        BinOp::Gt => Value::Bool(x > y),
-        BinOp::LtEq => Value::Bool(x <= y),
-        BinOp::GtEq => Value::Bool(x >= y),
-        BinOp::Eq => Value::Bool(x == y),
-        BinOp::NotEq => Value::Bool(x != y),
+        BinOp::BitAnd => ScalarImg::int(x & y),
+        BinOp::BitOr => ScalarImg::int(x | y),
+        BinOp::BitXor => ScalarImg::int(x ^ y),
+        BinOp::LShift => ScalarImg::int(x << y),
+        BinOp::RShift => ScalarImg::int(x >> y),
+        BinOp::Lt => ScalarImg::bool(x < y),
+        BinOp::Gt => ScalarImg::bool(x > y),
+        BinOp::LtEq => ScalarImg::bool(x <= y),
+        BinOp::GtEq => ScalarImg::bool(x >= y),
+        BinOp::Eq => ScalarImg::bool(x == y),
+        BinOp::NotEq => ScalarImg::bool(x != y),
         _ => return None,
     })
 }
 
 /// float 型特化二項演算（plan A）。`apply_bin_fast` の (Float,Float) アームと同一意味論。
-#[inline]
-pub(super) fn float_binop_specialized(x: f64, y: f64, op: &BinOp) -> Option<Value> {
+#[inline(always)]
+pub(super) fn float_binop_specialized(x: f64, y: f64, op: &BinOp) -> Option<ScalarImg> {
     Some(match op {
-        BinOp::Add => Value::Float(x + y),
-        BinOp::Sub => Value::Float(x - y),
-        BinOp::Mul => Value::Float(x * y),
+        BinOp::Add => ScalarImg::float(x + y),
+        BinOp::Sub => ScalarImg::float(x - y),
+        BinOp::Mul => ScalarImg::float(x * y),
         // float の除算はゼロ検査なし（inf/NaN を返す）＝ `apply_binop` の Float/Float アームと同一。
         // `//` と `%` は特化しない（`gate_bin_kind` が許さない・汎用の `apply_binop` が CPython の手順で計算する）。
-        BinOp::Div => Value::Float(x / y),
-        BinOp::Pow => Value::Float(x.powf(y)),
-        BinOp::Lt => Value::Bool(x < y),
-        BinOp::Gt => Value::Bool(x > y),
-        BinOp::LtEq => Value::Bool(x <= y),
-        BinOp::GtEq => Value::Bool(x >= y),
-        BinOp::Eq => Value::Bool(x == y),
-        BinOp::NotEq => Value::Bool(x != y),
+        BinOp::Div => ScalarImg::float(x / y),
+        BinOp::Pow => ScalarImg::float(x.powf(y)),
+        BinOp::Lt => ScalarImg::bool(x < y),
+        BinOp::Gt => ScalarImg::bool(x > y),
+        BinOp::LtEq => ScalarImg::bool(x <= y),
+        BinOp::GtEq => ScalarImg::bool(x >= y),
+        BinOp::Eq => ScalarImg::bool(x == y),
+        BinOp::NotEq => ScalarImg::bool(x != y),
         _ => return None,
     })
 }

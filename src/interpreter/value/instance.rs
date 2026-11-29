@@ -229,7 +229,8 @@ impl InstanceData {
             ),
             None => (
                 Self::make_raw_block(class.class_id, flags, 0),
-                vec![None; class.field_count],
+                // `vec![None; n]` は要素ごとに `clone` する（speed_plan.md 2-6）
+                std::iter::repeat_with(|| None).take(class.field_count).collect(),
             ),
         };
         InstanceData { raw, class, boxed_fields }
@@ -272,9 +273,20 @@ impl InstanceData {
     /// ヘッダブロックを構築する（raw フィールド領域 `extra_bytes` バイト付き）。
     #[inline]
     pub fn make_raw_block(class_id: u32, flags: u32, extra_bytes: usize) -> Box<[u64]> {
-        let mut v = vec![0u64; 1 + extra_bytes.div_ceil(8)];
-        v[0] = (class_id as u64) | ((flags as u64) << block::FLAGS_SHIFT);
-        v.into_boxed_slice()
+        let head = (class_id as u64) | ((flags as u64) << block::FLAGS_SHIFT);
+        // 小さい塊（ほとんど）は大きさの決まった配列として確保する（0 で埋める確保と、`Vec` からの変換を通らない・2-6）
+        match extra_bytes.div_ceil(8) {
+            0 => Box::new([head]),
+            1 => Box::new([head, 0]),
+            2 => Box::new([head, 0, 0]),
+            3 => Box::new([head, 0, 0, 0]),
+            4 => Box::new([head, 0, 0, 0, 0]),
+            n => {
+                let mut v = vec![0u64; 1 + n];
+                v[0] = head;
+                v.into_boxed_slice()
+            }
+        }
     }
 
     #[inline]
@@ -325,8 +337,8 @@ impl InstanceData {
     ///
     /// `packed` は `AttrCache` の中身（VM・ツリーウォークは `Cell`、ネイティブは DLL 内の `AtomicU64`）。
     /// class_id が当たれば `(slot, アクセスレベル)`、ほかは `None`（呼ぶ側が `get_attr_val` のミス経路へ回す）。
-    /// `public_only` なら public 以外も `None`（VM・ネイティブはアクセスの検査をミス経路に任せる。
-    /// ツリーウォークは命中経路で `check_access_level` する）。値は呼ぶ側が [`Self::field_value`] で読む
+    /// ⚠ アクセスレベルにかかわらず当てる（`private` / `protected` は型検査が確かめたので実行時は見ない・call_speed_plan.md 5-5。
+    /// 以前は VM・ネイティブが public 以外を当てず、検査のあるミス経路へ回していた）。値は呼ぶ側が [`Self::field_value`] で読む
     /// （未初期化の slot は `None` でミス経路へ）。
     /// `name` はデバッグビルドの照合にだけ使う（release では呼ばれないので名前の表を引かない）。
     /// ⚠ 以前は VM の `GetAttr` / `GetAttrLocal` とツリーウォークの `eval_attr` が同じ判定を各自で書いていた。
@@ -336,13 +348,9 @@ impl InstanceData {
     pub(crate) fn ic_slot<'n>(
         &self,
         packed: u64,
-        public_only: bool,
         name: impl FnOnce() -> &'n str,
     ) -> Option<(usize, u8)> {
         let (idx, access) = crate::ast::AttrCache::probe(packed, self.class.class_id)?;
-        if public_only && access != crate::ast::AttrCache::PUBLIC {
-            return None;
-        }
         debug_assert_eq!(
             self.class.field_index.get(name()).copied(),
             Some(idx),
@@ -377,6 +385,15 @@ impl InstanceData {
             })
         } else {
             self.boxed_fields.get(idx)?.as_ref().map(|(v, _)| v.clone())
+        }
+    }
+
+    /// スロット `idx` の値を、写さずに `f` に渡す（raw レイアウトは数なので、読んだ値を渡す）。
+    #[inline]
+    pub(crate) fn with_field<R>(&self, idx: usize, f: impl FnOnce(&Value) -> R) -> Option<R> {
+        match self.has_raw_layout() {
+            true => self.field_value(idx).map(|v| f(&v)),
+            false => self.boxed_fields.get(idx)?.as_ref().map(|(v, _)| f(v)),
         }
     }
 
@@ -524,6 +541,17 @@ impl InstanceData {
             }
             self.boxed_fields[idx] = Some((val, mutable));
             true
+        }
+    }
+
+    /// 確かめなしの格納（speed_plan.md 2-28）: 値が欄の型そのものと分かっているときだけ（`ClassSlots::defaults_trusted` /
+    /// `exc_trusted`）。boxed レイアウトでなければ [`Self::store_field`] と同じ。
+    #[inline]
+    pub fn store_field_trusted(&mut self, idx: usize, val: Value, mutable: bool) {
+        if self.has_raw_layout() {
+            self.store_field(idx, val, mutable);
+        } else if let Some(slot) = self.boxed_fields.get_mut(idx) {
+            *slot = Some((val, mutable));
         }
     }
 

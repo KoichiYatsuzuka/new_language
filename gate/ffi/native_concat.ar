@@ -1,0 +1,31 @@
+# native_concat.ar — コンパイル済みコードの文字列の連結・f 文字列が VM と同じ（speed_plan.md 2-2）
+# VM 側は gate/lang/strings/concat.ar が同じ値を確かめる。
+import test_modules.native_concat_module as m
+from ..lib.check import check_eq
+
+check_eq(m.chain("é", -5, 2.0), "é#-5:2.0é", "chain")
+check_eq(m.chain("", -9223372036854775807 - 1, 1e16), "#-9223372036854775808:1e+16", "chain with extreme numbers")
+check_eq(m.parens("a", "日"), "a(日)a", "parentheses")
+check_eq(m.empties("x"), ["x", "x", "", "xx", "x"], "empty parts")
+check_eq(m.fstrings("s", 7, 0.5, True, None), ["s#7", "70.5", "[True]", "<None>", "s", "7", "plain", "", "0.50|   7|s  |", "8 ss 's'"], "f-strings")
+check_eq(m.fstrings("é", 0, float("nan"), False, [1, "q"])[1:4], ["0nan", "[False]", "<[1, 'q']>"], "f-strings of other values")
+check_eq(m.numbers([1, -2, 300], [0.1, 1e-7]), ",1,-2,300;0.1;1e-07", "numbers in loops")
+check_eq(m.element([5, 6], -1), "n=6 i=-1 7", "elements")
+mut t = m.Tag("body", 3)
+check_eq(m.objects(t), ["body#3", "<body>", "t:<body>", "body/3", "3body"], "fields and __str__")
+check_eq(m.accumulate(["a", "é"]), ["a-é-", "*a*é*a*"], "s += text")
+check_eq(m.add_to_log(4), ["first", "n4", "last"], "+= of a class that adds texts")
+mut trace: list[str] = []
+check_eq([m.order_of_calls(trace), "".join(trace)], ["A-BC", "abc"], "order of the parts")
+check_eq([m.raises(5), str(len(trace))], ["x2y", "3"], "a part that may fail")
+check_eq(m.nested({"k": "v"}, ("t", 9)), "vt9V", "elements of containers")
+check_eq(m.conditions("a", "b"), [True, True, True], "conditions")
+check_eq(m.none_and_bool(True), "b=True n=None l=[1, 'a']", "str of other values")
+check_eq(m.long_text(14), 491520, "long texts")
+check_eq(m.not_text([1], [2], (1, 2)), [[1, 2], (1, 2, 3, 4), b"xy", 3, 3.5], "other additions")
+mut caught = ""
+try:
+    m.raises(0)
+except ZeroDivisionError as e:
+    caught = str(e)
+check_eq(caught, "integer division by zero", "an error in a part")

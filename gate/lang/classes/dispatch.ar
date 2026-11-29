@@ -1,0 +1,377 @@
+# dispatch.ar — trait 型の受け手・演算子のメソッド・enum（speed_plan.md 2-16）。コンパイル済みコードは gate/ffi/native_dispatch.ar が
+# 同じ値を確かめる。
+from ...lib.check import check_eq
+
+mut trace: list[str] = []
+
+# ── trait 型の受け手 ──
+trait Shape:
+    fn area(let self) -> float:
+        ...
+    fn grow(mut self, let k: float) -> float:
+        ...
+    fn name(let self) -> str:
+        ...
+    fn count(let self, let n: int) -> int:
+        ...
+    fn fail(let self, let bad: bool) -> float:
+        ...
+
+class Square(Shape):
+    mut w: float
+
+    fn area(let self) -> float:
+        return self.w * self.w
+
+    fn grow(mut self, let k: float) -> float:
+        self.w += k
+        return self.w
+
+    fn name(let self) -> str:
+        return "square"
+
+    fn count(let self, let n: int) -> int:
+        return n * 4
+
+    fn fail(let self, let bad: bool) -> float:
+        if bad:
+            raise ValueError("square")
+        return 1.0
+
+class Circle(Shape):
+    mut r: float
+    mut hits: int
+
+    fn area(let self) -> float:
+        return 3.0 * self.r * self.r
+
+    fn grow(mut self, let k: float) -> float:
+        self.r *= k
+        self.hits += 1
+        return self.r
+
+    fn name(let self) -> str:
+        return "circle" + str(self.hits)
+
+    fn count(let self, let n: int) -> int:
+        return n - 1
+
+    fn fail(let self, let bad: bool) -> float:
+        return 2.0
+
+# メソッドをコンパイルしないクラス（`try` を含む）: 名前で呼ぶ道
+class Tri(Shape):
+    mut b: float
+
+    fn area(let self) -> float:
+        try:
+            return self.b / 2.0
+        finally:
+            pass
+
+    fn grow(mut self, let k: float) -> float:
+        try:
+            self.b += 10.0 * k
+        finally:
+            pass
+        return self.b
+
+    fn name(let self) -> str:
+        try:
+            return "tri"
+        finally:
+            pass
+
+    fn count(let self, let n: int) -> int:
+        try:
+            return n + 100
+        finally:
+            pass
+
+    fn fail(let self, let bad: bool) -> float:
+        try:
+            raise ValueError("tri")
+        finally:
+            pass
+
+fn total(let ss: list[Shape]) -> float:
+    mut t = 0.0
+    for s in ss:
+        t += s.area()
+    return t
+
+fn grow_all(mut ss: list[Shape]) -> list[float]:
+    mut out: list[float] = []
+    for mut s in ss:
+        out.append(s.grow(2.0))
+        out.append(s.area())
+    return out
+
+fn grow_one(mut s: Shape, let k: float) -> float:
+    s.grow(k)
+    return s.grow(k) + s.area()
+
+fn names(let ss: list[Shape]) -> str:
+    mut t = ""
+    for s in ss:
+        t += s.name() + ","
+    return t
+
+fn counts(let s: Shape, let n: int) -> int:
+    return s.count(n) + s.count(n + 1) * 10
+
+fn failing(let s: Shape, let bad: bool) -> float:
+    let r = s.fail(bad)
+    trace.append("after")
+    return r + s.area()
+
+class Holder:
+    mut shape: Shape
+
+    fn area(let self) -> float:
+        return self.shape.area() + 1.0
+
+# ── 演算子のメソッド ──
+class Vec2:
+    mut x: float
+    mut y: float
+
+    fn __add__(let self, let o: Vec2) -> Vec2:
+        return Vec2(self.x + o.x, self.y + o.y)
+
+    fn __mul__(let self, let k: float) -> Vec2:
+        return Vec2(self.x * k, self.y * k)
+
+    fn __matmul__(let self, let o: Vec2) -> float:
+        return self.x * o.x + self.y * o.y
+
+    fn __mod__(let self, let o: Vec2) -> float:
+        return self.x * o.x + self.y * o.y
+
+    fn __eq__(let self, let o: Vec2) -> bool:
+        return self.x == o.x and self.y == o.y
+
+    fn __lt__(let self, let o: Vec2) -> bool:
+        return self.x < o.x
+
+class Money:
+    mut n: int
+
+    fn __sub__(let self, let o: Money) -> Money:
+        trace.append("sub")
+        return Money(self.n - o.n)
+
+    fn __radd__(let self, let k: int) -> Money:
+        return Money(self.n + k)
+
+    fn __eq__(let self, let o: Money) -> bool:
+        return self.n == o.n
+
+    fn __ne__(let self, let o: Money) -> bool:
+        trace.append("ne")
+        return self.n != o.n
+
+    fn __floordiv__(let self, let k: int) -> int:
+        if k == 0:
+            raise ValueError("zero")
+        return self.n // k
+
+# `NotImplemented` を返すと、右の値のメソッドを試す
+class Picky:
+    let n: int
+
+    fn __add__(let self, let o: Any) -> Any:
+        if o is int:
+            return self.n + (o mustbe int)
+        return NotImplemented
+
+class Right:
+    let n: int
+
+    fn __radd__(let self, let o: Any) -> str:
+        return "right" + str(self.n)
+
+# コンパイルした演算子のメソッドが `NotImplemented` を返す
+class Never:
+    mut n: int
+
+    fn __sub__(let self, let o: Any) -> Any:
+        return NotImplemented
+
+    fn __lt__(let self, let o: Never) -> Any:
+        return NotImplemented
+
+class Second:
+    mut n: int
+
+    fn __rsub__(let self, let o: Never) -> int:
+        return self.n + o.n
+
+fn never_sub(let a: Never, let b: Never) -> Any:
+    return a - b
+
+fn never_second(let a: Never, let b: Second) -> Any:
+    return a - b
+
+fn sums(let a: Vec2, let b: Vec2) -> list[float]:
+    let c = a + b
+    let d = a + b * 2.0 + c
+    return [c.x, c.y, d.x, d.y, a % b, (a * 3.0) % b]
+
+fn mutable_sums() -> list[float]:
+    mut a = Vec2(1.0, 2.0)
+    mut b = Vec2(3.0, 4.0)
+    mut c = a + b
+    c.x = 100.0
+    a.x = 50.0
+    b = b + a
+    return [c.x, c.y, a.x, b.x, b.y]
+
+fn accumulate(let vs: list[Vec2]) -> Vec2:
+    mut t = Vec2(0.0, 0.0)
+    for v in vs:
+        t = t + v
+    return t
+
+fn compares(let a: Vec2, let b: Vec2) -> list[bool]:
+    mut out: list[bool] = [a == b, a != b, a < b]
+    if a == b:
+        out.append(True)
+    if a != b:
+        out.append(False)
+    if a < b and not (b < a):
+        out.append(True)
+    while a == b:
+        out.append(True)
+        break
+    return out
+
+fn moneys(let a: Money, let b: Money) -> list[Any]:
+    mut out: list[Any] = [(a - b).n, a // 2, a == b, a != b]
+    if a != b:
+        out.append("ne")
+    return out
+
+fn divide(let a: Money, let k: int) -> int:
+    let r = a // k
+    trace.append("after")
+    return r
+
+fn picky(let p: Picky, let r: Right) -> list[Any]:
+    return [p + 1, p + r]
+
+# ── enum ──
+enum Color:
+    RED = 1
+    GREEN = 2
+    BLUE = 3
+
+enum Other:
+    RED = 1
+
+fn is_green(let c: Color) -> bool:
+    return c == Color.GREEN
+
+fn pick(let c: Color) -> str:
+    if c == Color.RED:
+        return "red"
+    if c != Color.BLUE:
+        return "not blue"
+    return "blue" + str(Color.BLUE.value)
+
+fn by_match(let c: Color) -> int:
+    match c:
+        case Color.RED:
+            return 1
+        case Color.BLUE:
+            return 3
+        case _:
+            return 0
+
+fn members() -> list[Any]:
+    let c = Color.GREEN
+    mut d = Color.RED
+    let same = c == Color.GREEN
+    d = Color.BLUE
+    return [same, d == Color.BLUE, Color.RED == d, c, d, Color.RED.value, [Color.RED, c] == [Color.RED, Color.GREEN]]
+
+fn count_red(let cs: list[Color]) -> int:
+    mut n = 0
+    for c in cs:
+        if c == Color.RED:
+            n += 1
+    return n
+
+fn any_color(let x: Any) -> str:
+    if x is Color:
+        if (x mustbe Color) == Color.RED:
+            return "red"
+        return "color"
+    return "other"
+
+fn local_name(let Color: Other) -> bool:
+    return Color == Other.RED
+
+class Paint:
+    mut RED: int
+
+fn local_attr(let Color: Paint) -> list[int]:
+    let x = Color.RED
+    if Color.RED == 70:
+        return [x, 1]
+    return [x, 0]
+
+fn fails(let f: function[]->Any) -> str:
+    try:
+        f()
+    except ValueError as e:
+        return "ValueError: " + str(e)
+    except TypeError as e:
+        return "TypeError: " + str(e)
+    return "no error"
+
+mut shapes: list[Shape] = [Square(2.0), Circle(1.0, 0), Tri(3.0)]
+check_eq([total(shapes), names(shapes)], [8.5, "square,circle0,tri,"], "trait receivers")
+check_eq([counts(Square(1.0), 3), counts(Circle(1.0, 0), 3), counts(Tri(1.0), 3)], [172, 32, 1143], "int results")
+check_eq(grow_all(shapes), [4.0, 16.0, 2.0, 12.0, 23.0, 11.5], "mut self")
+check_eq(total(shapes), 8.5, "the copies of the loop were changed")
+mut sq = Square(1.0)
+mut tr = Tri(1.0)
+check_eq([grow_one(sq, 1.0), sq.w, grow_one(tr, 1.0), tr.b], [3.0 + 9.0, 3.0, 21.0 + 10.5, 21.0], "a mutable receiver")
+check_eq([Holder(Square(3.0)).area(), Holder(Tri(4.0)).area()], [10.0, 3.0], "a field")
+fn f1() -> Any:
+    return failing(Square(1.0), True)
+fn f2() -> Any:
+    return failing(Tri(1.0), False)
+check_eq([fails(f1), fails(f2), trace], ["ValueError: square", "ValueError: tri", []], "exceptions")
+check_eq([failing(Square(2.0), False), failing(Circle(1.0, 0), True), trace], [5.0, 5.0, ["after", "after"]], "no exception")
+
+# 演算子
+let a = Vec2(1.0, 2.0)
+let b = Vec2(3.0, 4.0)
+check_eq(sums(a, b), [4.0, 6.0, 11.0, 16.0, 11.0, 33.0], "operators")
+check_eq(mutable_sums(), [100.0, 6.0, 50.0, 53.0, 6.0], "operands are not shared")
+check_eq([accumulate([a, b, b]).x, a.x, b.y], [7.0, 1.0, 4.0], "in a loop")
+check_eq([compares(a, b), compares(a, Vec2(1.0, 2.0))],
+         [[False, True, True, False, True], [True, False, False, True, True]], "comparisons")
+trace = []
+check_eq([moneys(Money(7), Money(2)), moneys(Money(2), Money(2)), trace],
+         [[5, 3, False, True, "ne"], [0, 1, True, False], ["sub", "ne", "ne", "sub", "ne", "ne"]], "order of calls")
+trace = []
+fn d0() -> Any:
+    return divide(Money(1), 0)
+check_eq([fails(d0), len(trace), divide(Money(9), 2), trace], ["ValueError: zero", 0, 4, ["after"]], "an exception of an operator")
+check_eq([picky(Picky(2), Right(3)), (5 + Money(1)).n], [[3, "right3"], 6], "NotImplemented and reflected methods")
+
+# enum
+check_eq([is_green(Color.GREEN), is_green(Color.RED)], [True, False], "a member")
+check_eq([pick(Color.RED), pick(Color.GREEN), pick(Color.BLUE)], ["red", "not blue", "blue3"], "conditions")
+check_eq([by_match(Color.RED), by_match(Color.GREEN), by_match(Color.BLUE)], [1, 0, 3], "match")
+check_eq([members(), members()], [[True, True, False, Color.GREEN, Color.BLUE, 1, True]] * 2, "values")
+check_eq([count_red([Color.RED, Color.BLUE, Color.RED]), count_red([Color.RED] * 20)], [2, 20], "in a loop")
+check_eq([any_color(Color.RED), any_color(Color.BLUE), any_color(Other.RED), any_color(1)], ["red", "color", "other", "other"], "other values")
+check_eq(local_attr(Paint(70)), [70, 1], "an attribute of a local name")
+fn declined() -> Any:
+    return never_sub(Never(1), Never(2))
+check_eq([fails(declined)[:9], never_second(Never(1), Second(2))], ["TypeError", 3], "a compiled operator that declines")
+check_eq([local_name(Other.RED), Color.RED == Color.RED, Color.RED == Color.BLUE], [True, True, False], "a local name")

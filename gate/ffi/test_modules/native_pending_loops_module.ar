@@ -1,0 +1,89 @@
+# native_pending_loops_module.ar — 誤りの後に終わらなくなりうるループと再帰（known_bugs.md #53）。gate/ffi/native_pending_loops.ar が読む
+
+class Node:
+    mut name: str
+    mut left: int
+
+fn first_not(let xs: list[int], let v: int) -> int:
+    mut i = 0
+    while xs[i] == v:
+        i += 1
+    return i
+
+fn follow(let xs: list[int]) -> int:
+    mut i = 0
+    while i >= 0:
+        i = xs[i]
+    return i
+
+fn average(let xs: list[float]) -> float:
+    mut t = 0.0
+    mut i = 0
+    while t < 100.0:
+        t += xs[i]
+        i += 1
+    return t
+
+fn look(let d: dict[str, int], let k: str) -> str:
+    mut n = 0
+    while d[k] < 5:
+        n += 1
+    return "found"
+
+fn nested(let xs: list[int]) -> int:
+    mut n = 0
+    for i in range(3):
+        for j in range(100000):
+            n += xs[i * 2]
+    return n
+
+fn read(let xs: list[int], let i: int) -> int:
+    return xs[i]
+
+fn through_call(let xs: list[int]) -> int:
+    mut i = 0
+    while read(xs, i) == 0:
+        i += 1
+    return i
+
+fn as_expression(let xs: list[int]) -> int:
+    mut i = 0
+    let out = while xs[i] == 0 -> list[int]:
+        loop_yield i
+        i += 1
+    return len(out)
+
+fn walk(let xs: list[int], let i: int) -> int:
+    if xs[i] == 5:
+        return i
+    return walk(xs, i + 1)
+
+fn even(let xs: list[int], let i: int) -> str:
+    if xs[i] == 5:
+        return "even"
+    return odd(xs, i + 1)
+
+fn odd(let xs: list[int], let i: int) -> str:
+    if xs[i] == 5:
+        return "odd"
+    return even(xs, i + 1)
+
+fn divides(let xs: list[int]) -> int:
+    mut i = 0
+    while 10 % xs[i] == 0:
+        i += 1
+    return i
+
+fn attr_of(let v: Any) -> int:
+    mut n = 0
+    while (v mustbe Node).left == 0:
+        n += 1
+    return n
+
+fn long(let xs: list[int]) -> int:
+    mut t = 0
+    for k in range(2000):
+        for x in xs:
+            t += x
+        t += xs[k % 3]
+    return t

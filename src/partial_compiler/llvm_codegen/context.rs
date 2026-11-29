@@ -22,6 +22,13 @@ impl<'a> GenCtx<'a> {
             reg: 0, blk: 0, terminated: false,
             locals:          HashMap::new(),
             loop_stack:      Vec::new(),
+            try_stack:       Vec::new(),
+            loop_try_depth:  Vec::new(),
+            ctx_tokens:      Vec::new(),
+            cur_blk:         "entry".to_string(),
+            pend_flag:       None,
+            err_exits:       Vec::new(),
+            escape_sites:    0,
             iter_scopes:     Vec::new(),
             module_fns,
             fn_sigs,
@@ -33,10 +40,27 @@ impl<'a> GenCtx<'a> {
             pushing_fns:     HashSet::new(),
             fn_pushes:       HashSet::new(),
             failing_fns:     HashSet::new(),
+            fresh_fns:       HashSet::new(),
+            fn_returns_fresh: HashSet::new(),
+            ret_counts:      (0, 0),
+            plain_seqs:      HashSet::new(),
+            cb_sites:        0,
+            loop_cb_from:    None,
+            cb_fns:          HashSet::new(),
+            fn_has_cb:       HashSet::new(),
+            rec_fns:         HashSet::new(),
+            fn_calls:        HashMap::new(),
+            cur_fn:          String::new(),
             fn_fails:        HashSet::new(),
             fail_sites:      0,
             handle_store_log: Vec::new(),
             top_names:       HashSet::new(),
+            top_vars:        HashSet::new(),
+            plain_fns:       HashMap::new(),
+            plain_methods:   HashMap::new(),
+            dispatch:        Default::default(),
+            lifted_calls:    Default::default(),
+            lift_fn:         String::new(),
             block_stack:     Vec::new(),
             class_fields,
             class_fields_ord,
@@ -48,6 +72,9 @@ impl<'a> GenCtx<'a> {
             preread_fields:        HashMap::new(),
             binding_mut:           HashMap::new(),
             fresh_regs:            HashSet::new(),
+            known_num:             HashMap::new(),
+            declared_log:          Vec::new(),
+            sound_locals:          HashMap::new(),
             flat_list_params:      HashMap::new(),
             fn_param_trampolines:  HashMap::new(),
             typed_mode:            false,
@@ -69,6 +96,9 @@ impl<'a> GenCtx<'a> {
             direct_descs:          HashMap::new(),
             ip_vars:               HashMap::new(),
             ap_vars:               HashMap::new(),
+            fp_vars:               HashMap::new(),
+            slot_fields:           Default::default(),
+            in_init:               false,
             blk_sigs:              HashMap::new(),
             blk_ok:                HashSet::new(),
             blk_evicted:           HashSet::new(),
@@ -113,15 +143,111 @@ impl<'a> GenCtx<'a> {
     /// 直後の `CB_CONSTRUCT_IC` / `CB_CALL_METHOD_IC` の前に `CB_SET_FRESH` で渡す（コールバックは欄から値を取り出す）。
     /// ⚠ 印を付けたレジスタは、その呼び出しの引数としてしか使わないこと（欄は空になる）。
     pub(super) fn emit_fresh_mask(&mut self, handles: &[String]) {
-        let mut mask = 0u32;
-        for (i, h) in handles.iter().enumerate().take(31) {
-            if self.fresh_regs.contains(h) {
-                mask |= 1 << (i + 1);
-            }
-        }
+        let mask = self.fresh_mask(handles);
         if mask != 0 {
             self.call_cb(CB_SET_FRESH, &[format!("i32 {mask}")]);
         }
+    }
+
+    /// `handles` のうち作りたての値の印（bit i+1 = `handles[i]`）。
+    fn fresh_mask(&self, handles: &[String]) -> u32 {
+        handles.iter().enumerate().take(31).filter(|(_, h)| self.fresh_regs.contains(*h)).fold(0, |m, (i, _)| m | 1 << (i + 1))
+    }
+
+    /// クラスの生成（評価済みの引数 `arg_exprs`）。数の引数は箱に入れない（`CB_CONSTRUCT_ARGS`・speed_plan.md 2-6）。
+    pub(super) fn emit_construct_args(&mut self, cell: String, class: &str, arg_exprs: &[(String, Ty)], mut_mask: u32) -> String {
+        let name = self.str_const(class.as_bytes());
+        let n = arg_exprs.len();
+        let (arr, fresh) = self.spill_args(arg_exprs);
+        self.call_cb(CB_CONSTRUCT_ARGS, &[
+            cell, name, format!("i32 {}", class.len()), arr, format!("i32 {n}"), format!("i32 {}", mut_mask as i32), format!("i32 {}", fresh as i32),
+        ])
+    }
+
+    /// 値の並び（`[n x { i64, i64 }]`・`ArArg`）をスタックに作り、その引数と作りたての印を返す。数は箱に入れない。
+    fn spill_args(&mut self, vals: &[(String, Ty)]) -> (String, u32) {
+        let n = vals.len();
+        // 箱に入れる値（真偽値・ハンドル）を先に用意する（数は入れない）
+        let words: Vec<(i64, String)> = vals
+            .iter()
+            .map(|(v, vt)| match vt {
+                Ty::Int => (1, v.clone()),
+                Ty::Float => {
+                    let bits = self.fresh_reg();
+                    self.ec(&format!("{bits} = bitcast double {v} to i64"));
+                    (2, bits)
+                }
+                Ty::Bool | Ty::Handle => (0, self.to_handle(v, *vt)),
+            })
+            .collect();
+        let fresh = words
+            .iter()
+            .enumerate()
+            .take(31)
+            .filter(|(_, (kind, v))| *kind == 0 && self.fresh_regs.contains(v))
+            .fold(0u32, |m, (i, _)| m | 1 << (i + 1));
+        let arr = if n == 0 {
+            "ptr null".to_string()
+        } else {
+            let arr = format!("%_cargs{}", self.reg);
+            self.reg += 1;
+            self.ea(&format!("{arr} = alloca [{n} x {{ i64, i64 }}], align 8"));
+            for (i, (kind, v)) in words.iter().enumerate() {
+                for (j, field) in [kind.to_string(), v.clone()].iter().enumerate() {
+                    let ep = self.fresh_reg();
+                    self.ec(&format!("{ep} = getelementptr inbounds [{n} x {{ i64, i64 }}], ptr {arr}, i32 0, i32 {i}, i32 {j}"));
+                    self.ec(&format!("store i64 {field}, ptr {ep}"));
+                }
+            }
+            format!("ptr {arr}")
+        };
+        (arr, fresh)
+    }
+
+    /// 列のリテラル（`CB_MAKE_SEQ`・speed_plan.md 2-26・2-22）。種類は 0 = リスト・1 = タプル・2 = set。要素が全部数のリテラルなら、並びは
+    /// DLL の定数にする。
+    pub(super) fn gen_seq_literal(&mut self, kind: i32, items: &[&Expr]) -> String {
+        let consts: Option<Vec<(i64, i64)>> = items
+            .iter()
+            .map(|e| match e {
+                Expr::Int(n) => Some((1, *n)),
+                Expr::Float(f) => Some((2, f.to_bits() as i64)),
+                _ => None,
+            })
+            .collect();
+        let (arr, fresh) = match consts.filter(|c| !c.is_empty()) {
+            Some(c) => {
+                let name = format!("@_seq{}", self.ic_ctr);
+                self.ic_ctr += 1;
+                let vals: Vec<String> = c.iter().map(|(k, a)| format!("{{ i64, i64 }} {{ i64 {k}, i64 {a} }}")).collect();
+                self.str_globals.push_str(&format!(
+                    "{name} = private unnamed_addr constant [{} x {{ i64, i64 }}] [{}], align 8\n",
+                    c.len(),
+                    vals.join(", ")
+                ));
+                (format!("ptr {name}"), 0)
+            }
+            None => {
+                let vals: Vec<(String, Ty)> = items.iter().map(|e| self.gen_expr(e)).collect();
+                let plain = items.iter().zip(&vals).all(|(e, (_, vt))| *vt != Ty::Handle || self.sound_plain(e));
+                let h = self.make_seq(kind, &vals);
+                if plain && kind != 2 {
+                    self.plain_seqs.insert(h.clone());
+                }
+                return h;
+            }
+        };
+        let h = self.call_cb(CB_MAKE_SEQ, &[format!("i32 {kind}"), arr, format!("i32 {}", items.len()), format!("i32 {}", fresh)]);
+        if kind != 2 {
+            self.plain_seqs.insert(h.clone());
+        }
+        h
+    }
+
+    /// 評価済みの値から列を作る。
+    pub(super) fn make_seq(&mut self, kind: i32, vals: &[(String, Ty)]) -> String {
+        let (arr, fresh) = self.spill_args(vals);
+        self.call_cb(CB_MAKE_SEQ, &[format!("i32 {kind}"), arr, format!("i32 {}", vals.len()), format!("i32 {}", fresh as i32)])
     }
 
     /// 受け手の無い呼び出し（生成・5-1）の `mut_mask`: bit i+1 = 引数 i が `mut` の値か（bit 0 は使わない）。
@@ -215,6 +341,7 @@ impl<'a> GenCtx<'a> {
         let copied = self.call_cb(CB_BORROW_OR_COPY, &[
             format!("i64 {h}"), format!("i32 {kind}"), name_ptr, format!("i32 {}", name.len()), cell,
         ]);
+        let bslow = self.cur_blk.clone();
         self.br(&bdone);
         self.start_block(&bdone);
         let r = self.fresh_reg();
@@ -251,6 +378,38 @@ impl<'a> GenCtx<'a> {
         }
         self.call_cb(CB_ARENA_COMPACT, &["i64 0".to_string(), format!("i64 {}", r.save)]);
         self.push_sites = r.pushes;
+    }
+
+    /// 例外の処理の道（`except` の照合と本体・`finally` の例外の道）の始まり（speed_plan.md 2-23）: 保存点を取り、そこまでに数えた
+    /// 積む箇所の数を覚える。例外のハンドルを積むので、巻き戻さなければ、投げないループの周ごとの巻き戻しまで要るようになる。
+    pub(super) fn begin_handler_region(&mut self) -> HandlerRegion {
+        let save = self.call_cb(CB_ARENA_SAVE, &[]);
+        HandlerRegion {
+            save,
+            pushes: self.push_sites,
+            log_len: self.handle_store_log.len(),
+            decl_len: self.declared_log.len(),
+            escapes: self.escape_sites,
+            exact: true,
+        }
+    }
+
+    /// 道から抜ける所（本体の終わり・送出し直す前）: 保存点まで巻き戻す。道の中で、外の変数へハンドルを書いていたら、その値が
+    /// 消えるので巻き戻さない（道の中で積む箇所は、そのまま数える）。
+    pub(super) fn rewind_handler(&mut self, r: &mut HandlerRegion) {
+        let declared: HashSet<&String> = self.declared_log[r.decl_len..].iter().collect();
+        if !self.handle_store_log[r.log_len..].iter().all(|s| declared.contains(s)) {
+            r.exact = false;
+        } else if !self.terminated {
+            self.call_cb(CB_ARENA_COMPACT, &["i64 0".to_string(), format!("i64 {}", r.save)]);
+        }
+    }
+
+    /// 道の終わり: 途中から抜ける道も無く、どの終わりでも巻き戻したなら、道の中で積む箇所を数えなかったことにする。
+    pub(super) fn end_handler_region(&mut self, r: HandlerRegion) {
+        if r.exact && self.escape_sites == r.escapes {
+            self.push_sites = r.pushes;
+        }
     }
 
     /// コールバックの表の欄 `field` にあるデータの番地から、型 `ty` の値を原子的に読む（7-7・`CB_LIVE_TASKS` など）。
@@ -381,7 +540,8 @@ impl<'a> GenCtx<'a> {
     pub(super) fn bind_decl(&mut self, h: &str, vt: Ty, is_mut: bool, expr: &Expr) -> String {
         use crate::interpreter::BindCopy;
         use crate::vm::compiler::LetBind;
-        if vt != Ty::Handle {
+        // 数・文字列などは写しても同じ値で、フリーズも何もしない（2-1）
+        if vt != Ty::Handle || self.sound_plain(expr) || self.plain_seqs.contains(h) {
             return h.to_string();
         }
         let mode = if is_mut {
@@ -475,6 +635,7 @@ impl<'a> GenCtx<'a> {
         self.code_buf.push('\n');
         self.code_buf.push_str(label);
         self.code_buf.push_str(":\n");
+        self.cur_blk = label.to_string();
         self.terminated = false;
     }
 
@@ -512,6 +673,70 @@ impl<'a> GenCtx<'a> {
         if self.terminated {
             return;
         }
+        self.escape_sites += 1;
+        // `try` の中なら、その `except` / `finally` へ（間の例外の処理を終え、`try` の中で開いた反復とメソッドの文脈を閉じてから・2-23）
+        for t in self.try_stack.clone().into_iter().rev() {
+            match t.kind {
+                TryKind::Handling => {
+                    self.call_cb(CB_END_HANDLING, &[]);
+                }
+                TryKind::Body { handler, .. } => {
+                    self.drop_iters_from(t.iters);
+                    self.leave_ctx_tokens(t.tokens);
+                    self.br(&handler);
+                    return;
+                }
+            }
+        }
+        self.emit_fn_return_after_error();
+    }
+
+    /// `try` の本体の中か（誤りを積みうるものの後で確かめて飛ぶ）。
+    pub(super) fn in_try_body(&self) -> bool {
+        self.try_stack.iter().any(|t| matches!(t.kind, TryKind::Body { .. }))
+    }
+
+    /// `depth` 番目より内側のメソッドの文脈から出る（誤りで抜ける道。生成の続きのために `ctx_tokens` は変えない）。
+    fn leave_ctx_tokens(&mut self, depth: usize) {
+        for tok in self.ctx_tokens[depth.min(self.ctx_tokens.len())..].to_vec().into_iter().rev() {
+            self.call_cb(CB_LEAVE_METHOD_CTX, &[format!("i64 {tok}")]);
+        }
+    }
+
+    /// この関数が、呼ぶ側の知らないところで誤りを残して戻りうることを数える（`try` の中の誤りは捕まるので数えない・#28・2-23）。
+    pub(super) fn note_fail_site(&mut self) {
+        if !self.in_try_body() {
+            self.fail_sites += 1;
+        }
+    }
+
+    /// 囲む `try` を飛ばして、この関数から戻る（例外にできない誤り）。
+    pub(super) fn emit_uncatchable_return(&mut self) {
+        self.fail_sites += 1;
+        for t in self.try_stack.clone().into_iter().rev() {
+            if matches!(t.kind, TryKind::Handling) {
+                self.call_cb(CB_END_HANDLING, &[]);
+            }
+        }
+        self.emit_fn_return_after_error();
+    }
+
+    fn emit_fn_return_after_error(&mut self) {
+        // 開いている `for` の反復とメソッドの文脈を閉じる（呼ぶ側が例外を捕まえて続けうる）。反復は、いちばん外の反復ごとの共通の区画で
+        // 捨てる（`err_exits`）
+        self.leave_ctx_tokens(0);
+        if let (Some(al), false) = (self.iter_scopes.first().cloned(), self.terminated) {
+            let label = match self.err_exits.iter().find(|(a, _)| *a == al) {
+                Some((_, l)) => l.clone(),
+                None => {
+                    let l = format!("_errx{}", self.err_exits.len());
+                    self.err_exits.push((al, l.clone()));
+                    l
+                }
+            };
+            self.br(&label);
+            return;
+        }
         if self.current_fn_ret == Ty::Float {
             self.ec("ret double 0.0");
             self.terminated = true;
@@ -530,19 +755,109 @@ impl<'a> GenCtx<'a> {
     /// （`gen_typed_call`）ので何も足さない。番地で呼ぶ変種（`blk_mode`）で出すと、コールバックを使ったのでその変種が
     /// 捨てられる（`call_cb` の `blk_failed`）。それが正しい: その変種は例外を伝えられない。
     pub(super) fn check_exc_after_call(&mut self, sym: &str) {
-        if self.typed_mode || self.terminated || !self.failing_fns.contains(sym) {
+        // 直接の呼び出しの記録（#53）
+        if !self.typed_mode {
+            self.fn_calls.entry(self.cur_fn.clone()).or_default().insert(sym.to_string());
+            if self.cb_fns.contains(sym) {
+                self.cb_sites += 1;
+            }
+        }
+        // `try` の中では、誤りを積みうる関数も全部確かめる（2-23）
+        let may_fail = self.failing_fns.contains(sym) || (self.cb_fns.contains(sym) && self.in_try_body());
+        if self.typed_mode || self.terminated || !may_fail {
             return;
         }
         // 確かめて戻る道を持つので、この関数も `raise` しうる関数になる（呼ぶ側も確かめる）
-        self.fail_sites += 1;
-        let pending = self.call_cb(CB_EXC_PENDING, &[]);
+        self.note_fail_site();
+        self.emit_pending_now();
+    }
+
+    /// 誤り・例外が積まれていたらすぐ戻る確かめを、`ctr`（`i32` の置き場）で数えて [`PENDING_CHECK_EVERY`] 回に 1 回だけ行う
+    /// （known_bugs.md #53）。コールバックが積んだ誤りの後も生成コードは続きを走る（#38）ので、誤りの後の値（0・`None`）で
+    /// 終わらなくなるループと再帰を、ここで止める。
+    pub(super) fn emit_pending_check(&mut self, load: &str, store: &str, ctr: &str) {
+        let (n, n1, m, due) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{n} = load {load}, ptr {ctr}{}", if load.contains("atomic") { " monotonic, align 4" } else { "" }));
+        self.ec(&format!("{n1} = add i32 {n}, 1"));
+        self.ec(&format!("store {store} {n1}, ptr {ctr}{}", if store.contains("atomic") { " monotonic, align 4" } else { "" }));
+        self.ec(&format!("{m} = and i32 {n1}, {}", PENDING_CHECK_EVERY - 1));
+        self.ec(&format!("{due} = icmp eq i32 {m}, 0"));
+        let (check, exc, cont) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&due, &check, &cont);
+        self.start_block(&check);
+        let is_set = self.load_pending();
+        self.br_cond(&is_set, &exc, &cont);
+        self.start_block(&exc);
+        self.emit_exception_return();
+        self.start_block(&cont);
+    }
+
+    /// `try` の中で、誤りを積みうるコールバックの直後に確かめ、積まれていれば `except` / `finally` へ飛ぶ（speed_plan.md 2-23）。
+    /// 誤りを積んだ後に続きを走らせない（#38 の「続きを走る」は `try` の外だけ）。必ず送出するものは、呼ぶ側がすぐ飛ぶ。
+    fn check_in_try(&mut self, field: usize) {
+        if self.typed_mode
+            || self.blk_mode
+            || self.terminated
+            || !cb_can_fail(field)
+            || matches!(field, CB_RAISE_VALUE | CB_ZERO_DIV | CB_TYPED_ERROR)
+            || !self.in_try_body()
+        {
+            return;
+        }
+        self.emit_pending_now();
+    }
+
+    /// 誤りが積まれているか（`i1`）。`try` を持つ関数は印の番地から読み、ほかは聞く（`CB_EXC_PENDING`・約 2 ns）。
+    fn load_pending(&mut self) -> String {
+        let n = match self.pend_flag.clone() {
+            Some(p) => {
+                let n = self.fresh_reg();
+                self.ec(&format!("{n} = load atomic i32, ptr {p} monotonic, align 4"));
+                n
+            }
+            None => self.call_cb(CB_EXC_PENDING, &[]),
+        };
         let is_set = self.fresh_reg();
-        self.ec(&format!("{is_set} = icmp ne i32 {pending}, 0"));
+        self.ec(&format!("{is_set} = icmp ne i32 {n}, 0"));
+        is_set
+    }
+
+    /// 関数の入口で「誤りが積まれている」印の番地を取る（`try` を出すとき 1 度だけ）。
+    pub(super) fn ensure_pend_flag(&mut self) {
+        if self.pend_flag.is_none() {
+            let (cb, fp, f, p) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+            self.ea(&format!("{cb} = load ptr, ptr @CB"));
+            self.ea(&format!("{fp} = getelementptr inbounds %ArCallbacks, ptr {cb}, i32 0, i32 {CB_PENDING_FLAG}"));
+            self.ea(&format!("{f} = load ptr, ptr {fp}"));
+            self.ea(&format!("{p} = call ptr () {f}()"));
+            self.pend_flag = Some(p);
+        }
+    }
+
+    /// 誤りが積まれていたら、すぐ抜ける（`try` の中ならその `except` / `finally` へ、外なら関数から戻る）。
+    pub(super) fn emit_pending_now(&mut self) {
+        let is_set = self.load_pending();
         let (exc, cont) = (self.fresh_blk(), self.fresh_blk());
         self.br_cond(&is_set, &exc, &cont);
         self.start_block(&exc);
         self.emit_exception_return();
         self.start_block(&cont);
+    }
+
+    /// ループの周の終わりの確かめ（#53）。
+    pub(super) fn emit_loop_pending_check(&mut self) {
+        let ctr = format!("%_chk{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{ctr} = alloca i32, align 4"));
+        self.ea(&format!("store i32 0, ptr {ctr}"));
+        self.emit_pending_check("i32", "i32", &ctr);
+    }
+
+    /// 自分に戻りうる関数の入口の確かめ（#53）。数えるのはモジュールに 1 つの大域（スレッドをまたいでも、ずれるだけ）。
+    pub(super) fn emit_recursion_check(&mut self) {
+        if self.rec_fns.contains(&self.cur_fn) {
+            self.emit_pending_check("atomic i32", "atomic i32", "@_rec_chk");
+        }
     }
 
     // ── Typed ABI helpers ─────────────────────────────────────────────────────
@@ -569,31 +884,26 @@ impl<'a> GenCtx<'a> {
     /// ErrSlot への静的文字列書き込み + `ret i32 1` に展開する。
     /// それ以外のパターン（動的メッセージなど）は typed_failed を立てる。
     pub(super) fn emit_typed_raise(&mut self, exc_expr: &Expr) {
-        let (type_name, msg): (String, String) = match exc_expr {
-            Expr::Call { func, args, .. } => {
-                let Some(name) = ident_name(func.as_ref()) else {
-                    self.typed_failed = true;
-                    return;
-                };
-                let msg = match args.first() {
-                    None => String::new(),
-                    Some(CallArg::Positional(Expr::Str(s))) => s.to_string(),
-                    _ => {
-                        self.typed_failed = true;
-                        return;
-                    }
-                };
-                (name.to_string(), msg)
+        // 文字列から作り直しても同じ例外になるもの（組み込みの単純な例外で、引数が無いか文字列のリテラル 1 つ）だけ（known_bugs.md #62）。
+        // ⚠ 以前はどのクラスの名前でも・どの引数でも、名前と 1 つ目の文字列だけを書いていた。`KeyError`（`str(e)` が違う）・
+        //   `OSError` の系統（引数の読み方が違う）・利用者のクラスは typed 変種を作らない
+        const SIMPLE: &[&str] = &[
+            "ValueError", "TypeError", "IndexError", "RuntimeError", "ZeroDivisionError", "ArithmeticError", "OverflowError",
+            "NotImplementedError", "AssertionError",
+        ];
+        if let Expr::Call { func, args, .. } = exc_expr {
+            let name = ident_name(func).filter(|n| SIMPLE.contains(n) && self.plain_builtin(func, n));
+            let msg = match args.as_slice() {
+                [] => Some(String::new()),
+                [CallArg::Positional(Expr::Str(s))] if !s.is_empty() => Some(s.to_string()),
+                _ => None,
+            };
+            if let (Some(name), Some(msg)) = (name, msg) {
+                let name = name.to_string();
+                return self.emit_typed_error_return(&name, &msg);
             }
-            e if ident_name(e).is_some() => {
-                (ident_name(e).unwrap().to_string(), String::new())
-            }
-            _ => {
-                self.typed_failed = true;
-                return;
-            }
-        };
-        self.emit_typed_error_return(&type_name, &msg);
+        }
+        self.typed_failed = true;
     }
 
     /// typed モードで、静的な例外名・メッセージを ErrSlot へ書いて `ret i32 1` する（`raise` と数学の組み込み関数の定義域の誤りが共有）。
@@ -675,6 +985,15 @@ impl<'a> GenCtx<'a> {
     // ── Alloca helpers ────────────────────────────────────────────────────────
 
     pub(super) fn alloca_var(&mut self, name: &str, ty: Ty) -> String {
+        // 宣言し直した名前は、前の宣言の「必ず数」を引き継がない（`for` の変数は宣言の後で入れる・2-10）
+        self.sound_locals.remove(name);
+        let reg = self.alloca_var_slot(name, ty);
+        // ループの本体で宣言した変数は、周の終わりに残さない（2-1・`gen_loop_body`）
+        self.declared_log.push(reg.clone());
+        reg
+    }
+
+    fn alloca_var_slot(&mut self, name: &str, ty: Ty) -> String {
         // ⚠⚠ 同じ名前をもう一度宣言する（2 つ目の `for i in ..`・兄弟のブロックの `let x`）: 型が同じなら同じ場所を
         //   使う（VM も関数ごとに名前 1 つの slot・`collect_nested_decls`）。型が違えば別の名前で取る。
         //   以前は毎回 `%_al_{name}` を出していたので、LLVM が同じ名前の定義を 2 つ持てず clang が落ち、
@@ -1076,6 +1395,94 @@ impl<'a> GenCtx<'a> {
         Some(slot)
     }
 
+    /// raw レイアウトでないクラスの数値のフィールド `h.attr` の欄の番地（speed_plan.md 2-5・D-7）。`h` がローカル変数の今の値
+    /// （[`Self::fresh_var_of`]）のときだけ、番地を（変数, フィールド）ごとに覚えて使い回す。覚えられなければ何も出さずに `None`。
+    /// 番地が取れない（未初期化・`write` で可変でない・種類の違う値・IC が空・別のクラス）なら空で、呼ぶ側が今までのコールバックへ回す
+    /// （そのとき**同じセル**を渡すと IC が埋まり、次から取れる）。
+    ///
+    /// 番地は `boxed_fields` の値の中身（`Value::Int` / `Value::Float` の数）を指す。覚えた番地が正しい条件と守り方は
+    /// 入れ子の受け手（[`Self::cacheable_field`]・7-13）と同じ: 変数へ書いたら捨てる・番地を取るコールバックのほかの呼び出しの後で
+    /// 捨てる（欄の値の種類を変えるのも、インスタンスを捨てるのもその中だけ）。番地への書き込みは同じ種類の数だけ。
+    pub(super) fn slot_field_ptr(&mut self, class: &str, h: &str, attr: &str, ty: Ty, write: bool, cell: &str) -> Option<String> {
+        if self.typed_mode || self.blk_mode || self.terminated {
+            return None;
+        }
+        let (fty, mutable) = *self.slot_fields.get(&(class.to_string(), attr.to_string()))?;
+        if fty != ty || (write && !mutable) {
+            return None;
+        }
+        let al = self.fresh_var_of(h)?;
+        if self.in_init && al == "%_al_self" {
+            return None;
+        }
+        let key = (al, attr.to_string(), write);
+        let slot = match self.fp_vars.get(&key) {
+            Some(s) => s.clone(),
+            None => {
+                let slot = format!("%_fp{}", self.reg);
+                self.reg += 1;
+                self.ea(&format!("{slot} = alloca ptr, align 8"));
+                self.ea(&format!("store ptr null, ptr {slot}"));
+                self.fp_vars.insert(key, slot.clone());
+                slot
+            }
+        };
+        let name = self.str_const(attr.as_bytes());
+        let cb = if write { CB_NUM_FIELD_PTR } else { CB_NUM_FIELD_READ_PTR };
+        let args = [
+            format!("i64 {h}"), name, format!("i32 {}", attr.len()), cell.to_string(), format!("i32 {}", i32::from(ty == Ty::Float)),
+        ];
+        Some(self.load_or_fetch_block(&slot, cb, &args))
+    }
+
+    /// `obj.attr` を欄の番地から読む（[`Self::slot_field_ptr`]）。出せなければ何も出さずに `None`。
+    pub(super) fn emit_slot_read(&mut self, class: &str, h: &str, attr: &str, ty: Ty) -> Option<(String, Ty)> {
+        let cell = self.ic_cell();
+        let p = self.slot_field_ptr(class, h, attr, ty, false, &cell)?;
+        let t = llvm_ty(ty);
+        let (bfast, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let empty = self.fresh_reg();
+        self.ec(&format!("{empty} = icmp eq ptr {p}, null"));
+        self.br_cond(&empty, &bslow, &bfast);
+        self.start_block(&bfast);
+        let fast = self.fresh_reg();
+        self.ec(&format!("{fast} = load {t}, ptr {p}, align 8"));
+        self.br(&bdone);
+        self.start_block(&bslow);
+        let name = self.str_const(attr.as_bytes());
+        let cb = if ty == Ty::Float { CB_GET_FLOAT_FIELD_IC } else { CB_GET_INT_FIELD_IC };
+        let slow = self.call_cb(cb, &[format!("i64 {h}"), name, format!("i32 {}", attr.len()), cell]);
+        let bslow = self.cur_blk.clone();
+        self.br(&bdone);
+        self.start_block(&bdone);
+        let r = self.fresh_reg();
+        self.ec(&format!("{r} = phi {t} [ {fast}, %{bfast} ], [ {slow}, %{bslow} ]"));
+        Some((r, ty))
+    }
+
+    /// `obj.attr = v`（フィールドと同じ種類の生の数）を欄の番地へ書く。出せなければ何も出さずに `false`。
+    pub(super) fn emit_slot_write(&mut self, class: &str, h: &str, attr: &str, v: &str, vt: Ty) -> bool {
+        let cell = self.ic_cell();
+        let Some(p) = self.slot_field_ptr(class, h, attr, vt, true, &cell) else { return false };
+        let (bfast, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let empty = self.fresh_reg();
+        self.ec(&format!("{empty} = icmp eq ptr {p}, null"));
+        self.br_cond(&empty, &bslow, &bfast);
+        self.start_block(&bfast);
+        self.ec(&format!("store {} {v}, ptr {p}, align 8", llvm_ty(vt)));
+        self.br(&bdone);
+        self.start_block(&bslow);
+        let name = self.str_const(attr.as_bytes());
+        let (cb, val) = match vt {
+            Ty::Int => (CB_ASSIGN_INT_FIELD_IC, format!("i64 {v}")),
+            _ => (CB_ASSIGN_FLOAT_FIELD_IC, format!("double {v}")),
+        };
+        self.call_cb(cb, &[format!("i64 {h}"), name, format!("i32 {}", attr.len()), val, cell]);
+        self.br(&bdone);
+        self.start_block(&bdone);
+        true
+    }
+
     /// 直接の道から外れたときに使う受け手のハンドル。入れ子の受け手は、ここで初めて今までの読み出し（`CB_GET_ATTR_IC`）を
     /// 呼んでアリーナに積む（`CB_ATTR_BLOCK` と**同じ IC のセル**を渡す。外れた最初の 1 回でセルが埋まり、次から当たる）。
     pub(super) fn block_src_handle(&mut self, src: BlockSrc<'_>, ic: Option<String>) -> String {
@@ -1168,13 +1575,25 @@ impl<'a> GenCtx<'a> {
     /// 入れ子の受け手の番地（`ap_vars`・7-13）も同じ規則で捨てる: 親の変数へ書いたとき（親が別のインスタンスになる）と、
     /// ほかの呼び出しの後（親のフィールドが差し替えられうる）。
     pub(super) fn finish_block_cache(&mut self) {
-        if self.ip_vars.is_empty() && self.ap_vars.is_empty() {
+        // 誤りで抜ける道の共通の区画（`emit_fn_return_after_error`）を、本体の後ろに出す
+        for (al, label) in std::mem::take(&mut self.err_exits) {
+            self.start_block(&label);
+            self.drop_iters_from_al(&al);
+            if self.current_fn_ret == Ty::Float {
+                self.ec("ret double 0.0");
+                self.terminated = true;
+            } else {
+                self.ret_handle("-2");
+            }
+        }
+        if self.ip_vars.is_empty() && self.ap_vars.is_empty() && self.fp_vars.is_empty() {
             return;
         }
         // (変数の置き場, 番地の置き場)。入れ子の受け手は親の変数の置き場で並べる。差し込む順を決めるために並べ替える
         // （表から取り出す順は実行ごとに変わり、生成 IR が毎回違ってしまう）
         let mut vars: Vec<(String, String)> = self.ip_vars.drain().map(|(al, (ip, _))| (al, ip)).collect();
         vars.extend(self.ap_vars.drain().map(|((al, _), (ap, _))| (al, ap)));
+        vars.extend(self.fp_vars.drain().map(|((al, _, _), fp)| (al, fp)));
         vars.sort();
         let mut out = String::with_capacity(self.code_buf.len() + 64);
         let mut cb_regs: HashMap<String, usize> = HashMap::new();
@@ -1330,6 +1749,7 @@ impl<'a> GenCtx<'a> {
         let h = self.block_src_handle(src, ic);
         let (slow, _) = self.emit_attr_read(&h, attr, Some(ty));
         self.end_fallback_region(region);
+        let bslow = self.cur_blk.clone();
         self.br(&bdone);
 
         self.start_block(&bdone);
@@ -1405,7 +1825,9 @@ impl<'a> GenCtx<'a> {
     pub(super) fn emit_attr_assign(&mut self, oh: &str, attr: &str, vh: &str) {
         let cell = self.ic_cell();
         let ptr = self.str_const(attr.as_bytes());
-        self.call_cb(CB_ASSIGN_ATTR_IC, &[format!("i64 {oh}"), ptr, format!("i32 {}", attr.len()), format!("i64 {vh}"), cell]);
+        // 作りたての値は欄から取り出して格納する（2-6）
+        let cb = if self.fresh_regs.contains(vh) { CB_ASSIGN_ATTR_FRESH } else { CB_ASSIGN_ATTR_IC };
+        self.call_cb(cb, &[format!("i64 {oh}"), ptr, format!("i32 {}", attr.len()), format!("i64 {vh}"), cell]);
     }
 
     /// `obj.attr = v` を値の型のまま書く（4-2）: `int` / `float` の生値は箱に入れずに渡す（fields 65 / 66）、
@@ -1445,14 +1867,18 @@ impl<'a> GenCtx<'a> {
         if self.blk_mode {
             self.blk_failed = true;
         }
+        if cb_can_fail(field) {
+            self.cb_sites += 1;
+        }
         let (ret_ty, param_tys) = cb_sig(field);
         // アリーナへ積みうるか（9-1）: ハンドルを返すもの。生の整数・保存点・トークンを返すものは積まない
         // 結果を残さない巻き戻し（`int` / `float` を返す呼び出しの後・残す値 0）も積まない（9-2）
         let compact_none = field == CB_ARENA_COMPACT && args.first().is_some_and(|a| a == "i64 0");
         if ret_ty == "i64"
             && !compact_none
-            && !matches!(field, CB_TO_INT | CB_ARENA_SAVE | CB_GET_INT_FIELD_IC | CB_LEN | CB_ENTER_METHOD_CTX
-                | CB_FLAT_DATA_PTR | CB_FLAT_LEN)
+            && !matches!(field, CB_TO_INT | CB_ARENA_SAVE | CB_GET_INT_FIELD_IC | CB_LEN | CB_ENTER_METHOD_CTX | CB_LIST_APPEND
+                | CB_FLAT_DATA_PTR | CB_FLAT_LEN | CB_EXPECT_NUM | CB_SUBSCRIPT_NUM | CB_ITER_BEGIN_NUM | CB_NUM_OF | CB_GET_GLOBAL_NUM
+                | CB_SUBSCRIPT_LIT_NUM)
         {
             self.push_sites += 1;
         }
@@ -1470,14 +1896,17 @@ impl<'a> GenCtx<'a> {
         };
         if ret_ty == "void" {
             self.ec(&format!("call {fn_ty} {fn_}({args_str})"));
+            self.check_in_try(field);
             "void".to_string()
         } else {
             let r = self.fresh_reg();
             self.ec(&format!("{r} = call {fn_ty} {fn_}({args_str})"));
             // 結果を必ず新しい欄に積むコールバック（`push_handle` で返す・12-1）
-            if matches!(field, CB_CONSTRUCT_IC | CB_CONSTRUCT | CB_BINOP | CB_MAKE_LIST | CB_MAKE_TUPLE | CB_MAKE_DICT) {
+            if matches!(field, CB_CONSTRUCT_IC | CB_CONSTRUCT | CB_CONSTRUCT_ARGS | CB_BINOP | CB_MAKE_LIST | CB_MAKE_TUPLE | CB_MAKE_DICT | CB_CALL_BUILTIN
+                | CB_CALL_FAST_BUILTIN | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_CALL_METHOD_FAST | CB_STR_CONCAT | CB_SUBSCRIPT_SLICE | CB_MAKE_SEQ) {
                 self.fresh_regs.insert(r.clone());
             }
+            self.check_in_try(field);
             r
         }
     }
@@ -1563,7 +1992,8 @@ pub(super) fn raw_store_conv(
 /// 本体の `call` の、覚えた番地（8-5）にとっての分類（[`GenCtx::finish_block_cache`]・known_bugs.md #26）。
 #[derive(Debug, PartialEq)]
 pub(super) enum CallKind {
-    /// 番地を取るコールバック（`CB_INST_BLOCK` / `CB_ATTR_BLOCK` / `CB_ATTR_BLOCKS`）・保存点を取るだけの `CB_ARENA_SAVE`・
+    /// 番地を取るコールバック（`CB_INST_BLOCK` / `CB_ATTR_BLOCK` / `CB_ATTR_BLOCKS` / `CB_NUM_FIELD_PTR` /
+    /// `CB_NUM_FIELD_READ_PTR` / `CB_ELEM_NUM_PTR`）・保存点を取るだけの `CB_ARENA_SAVE`・誤りが積まれているかを見るだけの `CB_EXC_PENDING`・
     /// 番地で呼ぶ変種（`@X_blk`）・LLVM の組み込み: インスタンスを持つフィールドを書き換えず、エラーも積まない（7-19）
     KeepsBlocks,
     /// ほかの呼び出し（ほかのコールバック・直接呼び出し・関数の値・引けなかったもの）
@@ -1596,12 +2026,23 @@ pub(super) fn cb_field_of_call(body: &str, regs: &mut HashMap<String, usize>) ->
         .and_then(|s| rest[s..].split_once('(').map(|(name, _)| name));
     Some(match callee {
         Some(name) if name.starts_with("@llvm.") => CallKind::KeepsBlocks,
-        Some(name) if matches!(regs.get(name), Some(&(CB_INST_BLOCK | CB_ATTR_BLOCK | CB_ATTR_BLOCKS | CB_ARENA_SAVE))) => CallKind::KeepsBlocks,
+        Some(name) if matches!(regs.get(name), Some(&(CB_INST_BLOCK | CB_ATTR_BLOCK | CB_ATTR_BLOCKS | CB_ARENA_SAVE | CB_NUM_FIELD_PTR | CB_NUM_FIELD_READ_PTR | CB_ELEM_NUM_PTR | CB_EXC_PENDING))) => CallKind::KeepsBlocks,
         // 番地で呼ぶ変種（7-14）: 本体は何も呼ばず、渡された塊の数値のフィールドだけを読み書きする（子を差し替えず、誤りも
         // 積まない・作れなかった変種は呼ぶ側ごと作り直すので、呼び出しが残るのは作れた変種だけ）。覚えた番地はそのまま使える（7-19）
         Some(name) if name.starts_with('@') && name.ends_with("_blk") => CallKind::KeepsBlocks,
         _ => CallKind::Other,
     })
+}
+
+/// 例外の処理の道の巻き戻しの区切り（[`GenCtx::begin_handler_region`]）。
+pub(super) struct HandlerRegion {
+    save: String,
+    pushes: usize,
+    log_len: usize,
+    decl_len: usize,
+    /// 始まりまでの `escape_sites`。送出し直す道は、巻き戻してから抜けるので数えない（呼ぶ側が足す）
+    pub(super) escapes: usize,
+    exact: bool,
 }
 
 /// 遅い道の巻き戻しの区切り（copy_alloc_speed_plan.md 7-17・[`GenCtx::begin_fallback_region`]）。

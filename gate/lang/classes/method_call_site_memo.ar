@@ -1,0 +1,62 @@
+# method_call_site_memo.ar — メソッドの呼び出しをコールスタックに積む形（speed_plan.md 3-10）が、一般の道と同じ結果になること
+# ① 呼び出しの場所に覚えたメソッドは受け手のクラスの値ごと: 同じ場所に別のクラスの受け手が来たら引き直す（trait 型の並びを交互に回す）
+# ② 名前つき引数・既定値を省いたメソッドの呼び出しは、受け手を除く仮引数の順に並べ直して積む（`mut self` も）。
+#   近道はメソッドをコンパイルした後（2 回目から）に通り、照合は 1 回目に覚えるので、どれもループで何度か呼ぶ。
+from ...lib.check import check_eq
+
+trait Shape:
+    fn area(let self) -> int:
+        ...
+
+class Sq(Shape):
+    let side: int
+
+    fn area(let self) -> int:
+        return self.side * self.side
+
+class Rect(Shape):
+    let w: int
+    let h: int
+
+    fn area(let self) -> int:
+        return self.w * self.h
+
+let BASE = 100
+
+class Acc:
+    mut total: int
+
+    fn add(mut self, let by: int = 1, let times: int = 1) -> int:
+        self.total = self.total + by * times
+        return self.total
+
+    fn scaled(let self, let k: int = 2, let shift: int = BASE) -> int:
+        return self.total * k + shift
+
+
+fn total_area(let shapes: list[Shape]) -> int:
+    mut s = 0
+    for sh in shapes:
+        s = s + sh.area()
+    return s
+
+let shapes: list[Shape] = [Sq(2), Rect(2, 3), Sq(3), Rect(1, 5), Sq(1)]
+mut i = 0
+while i < 3:
+    check_eq(total_area(shapes), 4 + 6 + 9 + 5 + 1, "one call site with receivers of two classes")
+    i += 1
+
+mut a = Acc(0)
+mut got: list[int] = []
+mut j = 0
+while j < 3:
+    got.append(a.add())
+    got.append(a.add(2))
+    got.append(a.add(times=3))
+    got.append(a.add(times=2, by=5))
+    check_eq(a.scaled(), a.total * 2 + 100, "a method with two defaults")
+    check_eq(a.scaled(k=3), a.total * 3 + 100, "a named argument and a default")
+    check_eq(a.scaled(1, shift=0), a.total, "a positional and a named argument")
+    j += 1
+
+check_eq(got, [1, 3, 6, 16, 17, 19, 22, 32, 33, 35, 38, 48], "mut self with defaults and named arguments")

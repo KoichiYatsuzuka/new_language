@@ -1,0 +1,53 @@
+# set_attr_local.ar — 局所変数の受け手への書き `local.attr = value`（speed_plan.md 3-2 の `SetAttrLocal`）が、`SetAttr` と同じ結果になること
+# 受け手を積まずに値の後で frame から読む（代入は値が先・known_bugs.md #70）。
+# 数・文字列の値で IC が当たれば短い道（写しは要らない）、ほか（リストなど・IC の外れ）は一般の道（格納のときに写す）。
+# 右辺のブロック式で受け手の変数を束縛し直すと、書く先は束縛し直した後の受け手。IC は 1 回目で埋まるので、どれもループで回す。
+from ...lib.check import check_eq
+
+class P:
+    mut x: float
+    mut n: int
+    mut label: str
+    mut items: list[int]
+
+fn bump(mut p: P) -> float:
+    p.n = p.n + 1
+    return 1.5
+
+fn fill(mut p: P, let k: int) -> None:
+    mut xs = [k, k + 1]
+    mut i = 0
+    while i < 3:
+        p.x = 2.0 * i
+        p.n = k + i
+        p.label = "k" + str(i)
+        p.items = xs
+        xs.append(9)
+        i += 1
+
+fn writes_through_call(mut p: P) -> float:
+    mut i = 0
+    while i < 3:
+        p.x = p.x + bump(p)
+        i += 1
+    return p.x * 100.0 + float(p.n)
+
+fn rebind_in_value(mut a: P, mut b: P) -> float:
+    a.x = block ->float:
+        a = b
+        block_return 7.0
+    return a.x * 10.0 + b.x
+
+mut p = P(0.0, 0, "", [])
+fill(p, 5)
+check_eq(p.x, 4.0, "a float field")
+check_eq(p.n, 7, "an int field")
+check_eq(p.label, "k2", "a str field")
+check_eq(p.items, [5, 6, 9, 9], "a list field holds a copy taken at the store")
+mut q = P(1.0, 0, "", [])
+check_eq(writes_through_call(q), 550.0 + 3.0, "the value calls a function that writes the same receiver")
+mut a = P(1.0, 0, "", [])
+mut b = P(2.0, 0, "", [])
+check_eq(rebind_in_value(a, b), 77.0, "a block value that rebinds the receiver writes to the receiver read after it")
+check_eq(a.x, 1.0, "the receiver before the block is unchanged")
+check_eq(b.x, 7.0, "the receiver after the block got the value")

@@ -1,0 +1,61 @@
+# set_index.ar — 大きな set の in / add / remove（speed_plan.md 2-19）。数と文字列だけの set は、8 個を超えると式としての == と同じ規則の
+# ハッシュの索引で引く（1 と 1.0 は同じ要素）。ほかの種類を含む set は前から比べる。コンパイル済みコードは gate/ffi/native_set_index.ar。
+from ...lib.check import check_eq
+
+fn ints(let n: int) -> set[int]:
+    mut s: set[int] = {0}
+    for i in range(n):
+        s.add(i * 3)
+    return s
+
+fn hits(let s: set[int], let n: int) -> int:
+    mut c = 0
+    for i in range(n):
+        if i in s:
+            c += 1
+    return c
+
+fn floats_in(let s: set[int]) -> list[bool]:
+    return [3.0 in s, 4.0 in s, -0.0 in s, 0.5 in s, 2.9999999 in s]
+
+fn words(let n: int) -> set[str]:
+    mut s: set[str] = {"start"}
+    for i in range(n):
+        s.add("w" + str(i % 50))
+    return s
+
+fn removes(mut s: set[int]) -> list[Any]:
+    s.discard(3)
+    s.remove(6)
+    s.discard(-1)
+    mut out: list[Any] = [3 in s, 6 in s, 9 in s, len(s)]
+    for i in range(100, 130):
+        s.add(i)
+    out.append(120 in s)
+    out.append(len(s))
+    let first = s.pop()
+    out.append(first in s)
+    return out
+
+fn mixed(let n: int) -> list[bool]:
+    mut s: set[Any] = {0}
+    for i in range(n):
+        s.add(i)
+    s.add("x")
+    s.add(True)
+    s.add(2.5)
+    return [5 in s, 5.0 in s, "x" in s, True in s, 2.5 in s, "y" in s, n + 1 in s]
+
+fn from_list(let xs: list[int]) -> list[Any]:
+    let s = set(xs)
+    let f = frozenset(xs)
+    return [len(s), len(f), 7 in s, 7.0 in f, 100000 in s, sorted(list(s))[:3]]
+
+let s = ints(2000)
+check_eq([len(s), hits(s, 6000)], [2000, 2000], "a large set of ints")
+check_eq(floats_in(s), [True, False, True, False, False], "numbers of the other kind")
+let w = words(500)
+check_eq([len(w), "w7" in w, "w50" in w, "start" in w], [51, True, False, True], "a set of strings")
+check_eq(removes(ints(40)), [False, False, True, 38, True, 62, False], "removing and adding")
+check_eq(mixed(30), [True, True, True, True, True, False, False], "mixed kinds")
+check_eq(from_list([i % 700 for i in range(3000)]), [700, 700, True, True, False, [0, 1, 2]], "set(xs) and frozenset(xs)")

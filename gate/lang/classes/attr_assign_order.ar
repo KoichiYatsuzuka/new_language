@@ -1,0 +1,77 @@
+# attr_assign_order.ar — 属性への代入 `obj.attr = value` の評価の順（known_bugs.md #70・2026-11-27 の決定）
+# CPython と同じく値を先に、受け手を後に評価する。添字への代入 `obj[i] = value` も値が先。
+# 右辺の中で受け手の変数を束縛し直すと、書く先は束縛し直した後の受け手。`obj::Trait.attr = value` も同じ。
+from ...lib.check import check_eq, emit, check_output
+
+class D:
+    mut v: int
+
+trait Named:
+    mut name: str
+
+class Person(Named):
+    mut age: int
+
+class Holder:
+    mut d: D
+
+mut d = D(0)
+mut p = Person("ann", 30)
+mut h = Holder(D(0))
+
+fn get_obj(let tag: str) -> D:
+    emit(["obj", tag])
+    return d
+
+fn get_person(let tag: str) -> Person:
+    emit(["obj", tag])
+    return p
+
+fn get_holder(let tag: str) -> Holder:
+    emit(["obj", tag])
+    return h
+
+fn side(let tag: str) -> int:
+    emit(["value", tag])
+    return 1
+
+fn side_s(let tag: str) -> str:
+    emit(["value", tag])
+    return "bea"
+
+fn idx(let tag: str) -> int:
+    emit(["index", tag])
+    return 0
+
+mut xs = [0, 0]
+mut i = 0
+while i < 2:
+    get_obj("a").v = side("b")
+    get_person("c")::Named.name = side_s("d")
+    get_holder("e").d.v = side("f")
+    xs[idx("g")] = side("h")
+    i += 1
+
+check_output([
+    "value b", "obj a", "value d", "obj c", "value f", "obj e", "value h", "index g",
+    "value b", "obj a", "value d", "obj c", "value f", "obj e", "value h", "index g", "",
+], "the value is evaluated before the receiver")
+check_eq(d.v, 1, "the field got the value")
+check_eq(p::Named.name, "bea", "the trait field got the value")
+check_eq(h.d.v, 1, "the nested field got the value")
+
+fn rebind(mut a: D, mut b: D) -> int:
+    a.v = block ->int:
+        a = b
+        block_return 5
+    return a.v * 10 + b.v
+
+mut a0 = D(1)
+mut b0 = D(2)
+mut j = 0
+mut got = 0
+while j < 2:
+    got = rebind(a0, b0)
+    j += 1
+check_eq(got, 55, "a value that rebinds the receiver writes to the receiver after it")
+check_eq(a0.v, 1, "the receiver before the value is unchanged")

@@ -1,0 +1,45 @@
+# native_pending_loops.ar — コンパイル済みコードのループ・再帰の中で誤りが起きたら、VM と同じ例外になる（known_bugs.md #53）
+# 以前は誤りの後も続きを走らせ、誤りの値（0）のままループが終わらなかった。
+import test_modules.native_pending_loops_module as m
+from ..lib.check import check_eq
+
+fn err(let f: function[]->Any) -> str:
+    try:
+        return "no error: " + str(f())
+    except IndexError as e:
+        return "IndexError: " + str(e)
+    except KeyError as e:
+        return "KeyError: " + str(e)
+    except TypeError as e:
+        return "TypeError"
+
+let zs = [0, 0, 0]
+fn f1() -> Any:
+    return m.first_not(zs, 0)
+fn f2() -> Any:
+    return m.follow([1, 2, 7])
+fn f3() -> Any:
+    return m.average([1.0, 2.0])
+fn f4() -> Any:
+    return m.look({"a": 1}, "b")
+fn f5() -> Any:
+    return m.nested([])
+fn f6() -> Any:
+    return m.through_call(zs)
+fn f7() -> Any:
+    return m.as_expression(zs)
+fn f8() -> Any:
+    return m.walk(zs, 0)
+fn f9() -> Any:
+    return m.even(zs, 0)
+fn f10() -> Any:
+    return m.divides([1, 2, 5])
+fn f11() -> Any:
+    return m.attr_of("text")
+check_eq([err(f1), err(f2), err(f3)], ["IndexError: list index 3 out of range", "IndexError: list index 7 out of range", "IndexError: list index 2 out of range"], "while")
+check_eq(err(f5), "IndexError: list index 0 out of range", "a long range")
+check_eq(err(f4), "KeyError: 'b'", "a missing key")
+check_eq([err(f6), err(f7)], ["IndexError: list index 3 out of range", "IndexError: list index 3 out of range"], "calls and expressions")
+check_eq([err(f8), err(f9)], ["IndexError: list index 3 out of range", "IndexError: list index 3 out of range"], "recursion")
+check_eq([err(f10), err(f11)], ["IndexError: list index 3 out of range", "TypeError"], "other errors")
+check_eq([m.first_not([0, 0, 1], 0), m.walk([1, 5], 0), m.even([1, 5], 0), m.long([1, 2, 3])], [2, 1, "odd", 2000 * 6 + 3999], "no error")

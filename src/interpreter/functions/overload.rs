@@ -1,4 +1,4 @@
-// functions/overload.rs — オーバーロードのディスパッチと型照合: dispatch_overload(_evaled) / overload_types_match / value_matches_ann。
+// functions/overload.rs — オーバーロードのディスパッチと型照合: dispatch_overload(_evaled) / overload_types_match / overload_param_matches。
 
 use {
     std::rc::Rc,
@@ -105,7 +105,7 @@ impl Interpreter {
 
         // 引数数が複数一致: 型アノテーションと引数型を照合して候補を絞り込む
         for candidate in &count_matching {
-            if Self::overload_types_match(candidate, &evaled, &self_val) {
+            if self.overload_types_match(candidate, &evaled, &self_val) {
                 return self.exec_fn_evaled(candidate.clone(), &evaled, self_val.clone(), fn_name, call_span.clone());
             }
         }
@@ -117,7 +117,7 @@ impl Interpreter {
     /// 関数のすべてのアノテーション付きパラメータが対応する引数値と型一致するか判定する。
     ///
     /// アノテーションのないパラメータは型チェックをスキップする。
-    /// 型一致の判定には `value_matches_ann` を使用する。
+    /// 型一致の判定には `overload_param_matches` を使用する。
     ///
     /// - `fn_val`: 型チェック対象の関数定義
     /// - `evaled`: 評価済み引数リスト
@@ -125,6 +125,7 @@ impl Interpreter {
     ///
     /// 戻り値: `true` — すべてのアノテーション付きパラメータが一致
     pub(crate) fn overload_types_match(
+        &self,
         fn_val: &FnValue,
         evaled: &[(Option<String>, Value, bool)],
         self_val: &Option<Value>,
@@ -176,7 +177,7 @@ impl Interpreter {
         // アノテーション付きパラメータについてのみ型一致を確認する
         for (i, slot) in slots.iter().enumerate() {
             if let (Some(val), Some(ann)) = (slot, &params[i].type_ann) {
-                if !Self::value_matches_ann(val, ann) {
+                if !self.overload_param_matches(val, ann) {
                     return false;
                 }
             }
@@ -184,18 +185,15 @@ impl Interpreter {
         true
     }
 
-    /// 値が型アノテーション名と一致するかを判定する（オーバーロード解決用）。
+    /// 値が仮引数の型の注釈に合うか（オーバーロードの候補を選ぶ・known_bugs.md #73）。
     ///
-    /// - `val`: チェック対象の値
-    /// - `ann`: パラメータの型アノテーション名
-    ///
-    /// 戻り値: `true` — 型が一致する
-    pub(crate) fn value_matches_ann(val: &Value, ann: &str) -> bool {
-        // `tuple` アノテーションは任意の Tuple 値に一致する（要素数・型は問わない）
-        if ann == "tuple" && matches!(val, Value::Tuple(_)) {
-            return true;
-        }
-        // `type[X]`: 型値がアノテーション内の型名と一致するか確認する（オーバーロード解決用）
+    /// 照合は実行時の型の照合（[`Self::value_matches_type_ann`]）: 組み込みの型・クラス・trait・protocol・`Union` / `Optional`。
+    /// 容器は外側の種類だけを見る（要素の型は値に無い。空の容器はどの要素型にも合う）。型検査は、1 つの実引数が 2 つの候補に
+    /// 合いうる組を静的な誤りにする（#67・`TypeChecker::check_overload_groups`）ので、ここで合う候補はふつう 1 つ。
+    /// ⚠ 以前は注釈の文字列を組み込みの型の名前とだけ突き合わせていた（`list[int]` もクラスの名前も合わない）ので、どの候補も
+    ///   合わずに先頭の候補に落ち、`f(Cat())` が `fn f(let x: Dog)` を呼んでいた。
+    pub(crate) fn overload_param_matches(&self, val: &Value, ann: &str) -> bool {
+        // `type[X]`: 型値がアノテーション内の型名と一致するか
         if let Some(inner) = ann.strip_prefix("type[").and_then(|s| s.strip_suffix(']')) {
             return match val {
                 Value::Type(name) => name == inner,
@@ -203,21 +201,11 @@ impl Interpreter {
                 _ => false,
             };
         }
-        matches!(
-            (ann, val),
-            ("int", Value::Int(_))
-                | ("float", Value::Float(_))
-                | ("str", Value::Str(_))
-                | ("bool", Value::Bool(_))
-                | ("None", Value::None)
-                | ("list", Value::List(_))
-                | ("fixed_list", Value::FrozenList { .. })
-                | ("list_like", Value::List(_))
-                | ("list_like", Value::FrozenList { .. })
-                | ("type", Value::Type(_))
-                | ("type", Value::Class(_))
-                | ("Self", Value::Instance(_))
-        )
+        // `Self` はメソッドのクラスのインスタンス（呼べる候補は同じクラスのメソッドだけ）
+        if ann == "Self" {
+            return matches!(val, Value::Instance(_));
+        }
+        self.value_matches_type_ann(val, ann)
     }
 
 }

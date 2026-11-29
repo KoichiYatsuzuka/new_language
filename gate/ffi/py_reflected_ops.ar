@@ -16,6 +16,7 @@
 #   declines: TypeError True
 #   plain: TypeError True
 #   alias: True True
+#   elements: True False True True
 #   ok
 # ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/py_reflected_ops.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
@@ -54,6 +55,9 @@ except TypeError as e:
 mut wallet: list[m.Money] = [m.money(1), m.money(2)]
 mut two: m.Money = m.money(2)
 emit([str("alias:"), str(m.money(2) in wallet), str(m.money(2) == two)])
+# Arrow の値が左でも、要素の CPython の物の `__eq__` で比べる（speed_plan.md 2-15 の速い道も同じ）
+mut tickets: list[Any] = ["x", m.ticket(3), m.ticket("k")]
+emit([str("elements:"), str(3 in tickets), str(4 in tickets), str("k" in tickets), str("x" in tickets)])
 emit([str("ok")])
 
 # ── 出力を照らす ──
@@ -64,6 +68,7 @@ check_output([
     "declines: TypeError True",
     "plain: TypeError True",
     "alias: True True",
+    "elements: True False True True",
     "ok",
     "",
 ], "py_reflected_ops")

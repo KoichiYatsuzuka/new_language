@@ -197,29 +197,24 @@ The eligibility check recurses into nested `if`, `while`, `for`, `match`, and `b
 | Statement | Notes |
 |-----------|-------|
 | `import` | No cross-module inlining |
-| Nested `fn` / `gen` definition | Requires runtime closure capture |
+| Nested `fn` / `gen` definition | Requires runtime closure capture — **except** a nested `fn` that captures only immutable outer bindings (`let` / `const` / non-`mut` parameters, not `for` / `except` variables) and is only called directly with positional arguments: it is lifted to an internal function `{outer}${name}` whose extra parameters are the captures, and the calls become direct calls passing them (`llvm_codegen/lift.rs`, speed_plan.md 2-24; recursion too; not in the `.arc` export table). If any nested definition of a function cannot be lifted, the function stays in the VM |
 | Nested `class` / `trait` definition | Type-system structure, not native-compilable |
-| `try` / `except` / `finally` | Exception protocol uses sentinel strings incompatible with LLVM IR |
-| Bare `raise` (re-raise with no expression) | Same exception-protocol reason |
-| `raise expr` where `expr` is not a positional constructor call | Only `raise ExcType(msg)` form is eligible; `raise x`, `raise X(kw=v)` are not |
+| `try` / `finally` nested more than 4 deep inside `finally` bodies | Same limit as the VM (`MAX_FINALLY_NEST`): every escape copies the `finally` bodies it crosses |
 | `static mut` declaration | Shared global cell keyed by source position; not representable in LLVM IR |
 | `async` assignment (`target <- async->T: body`) | Thread-spawning semantics require the interpreter |
-| Tuple-unpacking `let` / `mut` (`let x, y = expr`) | Not implemented in codegen |
-| Multi-target `for` (`for x, y in iter`) | Only single-target `for` is lowered; `targets.len() > 1` fails the check |
+| `for mut x in iter` (statement, expression, comprehension) | The variable is a copy of the element; left to the VM |
 | `x = ..` / `x += ..` / `freeze x` whose target is not a local (a module global) | The codegen only writes locals (`GenCtx::locals`). The check walks the body in order and allows a target only if it is a parameter or was declared earlier (`let` / `mut` / `const` / `for` target) — `EligScope` (known_bugs.md #23: the global write used to be silently dropped, and `+=` made clang fail for the whole module). `freeze` of a local is lowered like `let x = x` (`ar_bind_value` with `CopyFreeze`, so `__freeze__` runs; known_bugs.md #24 — it used to emit nothing) |
 
 ### Ineligible expressions — any occurrence in the body skips the whole function
 
 | Expression | Notes |
 |------------|-------|
-| Keyword argument in any call (`f(x=1)`) | Only positional `CallArg::Positional` is supported |
-| Set literal (`{a, b, c}`) | Not implemented |
-| Slice (`a[i:j:k]`) | Not implemented |
+| Keyword argument (`f(x=1)`) to a callee not known at compile time | Only calls whose callee the codegen can see become positional (`llvm_codegen/call_args.rs`, 2-12) |
+| A slice inside a tuple index (`a[1:, 0]`), `a[i:j] op= v` | Left to the VM (`a[i:j]`, `a[i:j] = v`, `a[i] = v`, `a[i] op= v` are compiled) |
 | Lambda (`lambda x: expr`) | Requires closure capture |
-| List / dict / set comprehension | Not implemented |
+| `enumerate(xs, start=..)` and other keyword arguments to builtins | Only positional arguments (a list / set comprehension is a `for` expression and compiles) |
 | `yield` as an expression | N/A in compiled context |
 | `await` expression | Async semantics require the interpreter |
-| F-string / format string | Not implemented |
 
 ### Additional restrictions for `gen` functions
 
@@ -328,6 +323,8 @@ Each field is a function pointer; the index is used in `getelementptr` instructi
 | 47 | `make_raw_instance` | `i64(i64, ptr, i64)` — by-value struct return with an exact layout → instance by copying the bytes (no constructor; 4-6) |
 | 48 | `make_instance` | `i64(i64, ptr, i32)` — by-value struct return with pointer fields → instance from converted field handles (no constructor; 4-6) |
 | 49 | `bytes_buf_arg` | `ptr(i64, ptr)` — `char*` output buffer: a copy of the bytes and its length; the wrapper writes it back as bytes of the same length (`write_handle` + `make_bytes`; 4-7) |
+
+⚠ Fields 50–125 are documented on the struct itself (`src/interpreter/native_api/mod.rs` `ArCallbacks`). Field 89 `zero_div(kind)` raises the `ZeroDivisionError` of a native division (`emit_zero_guard`, known_bugs.md #43; the message table is `interpreter::ops::ZERO_DIV_MESSAGES`); the generated code returns right after it. Fields 90–92 (`expect_num`, `subscript_num`, `iter_begin_num`) move numbers out of boxes (below); 93 / 94 (`cond_binop`, `is_type_ic`) answer comparisons, `in`, `===` and `x is T` as 0 / 1 without boxing a bool (`gen_cond` for conditions, `bool_result_is_sound` for values — a class's `__eq__` may return a non-bool although the type checker infers `bool`). Fields 95–97 (speed_plan.md 2-13) call builtins **by number** (`FastBuiltin` in `src/interpreter/eval/builtin_fast.rs`; the numbers are baked into `.arc`, so append only): `call_fast_builtin(id, argv, n)`, `num_of(h, id)` (raw `int`/`float`/`ord`), `str_of_float`. The codegen (`gen_conversion` / `emit_plain_builtin_call` in `expr/builtins.rs`) emits them only for `plain_builtin` names; a conversion between native numbers is a single instruction (`llvm.fptosi.sat`). Fields 98–99 (2-14) read a module global through a per-site cell holding its slot number (`get_global_ic`; `get_global_num` unboxed when the static type of a top-level `let`/`mut`/`const` is a number). A top-level `const` number/bool declared **before** the reading function is a literal: the type checker writes it on the `Expr::Ident` node (`ast::ConstCell`, shared with the VM). Fields 100–102 (2-4) call methods of builtin values by number (`FastMethod` in `src/interpreter/classes/fast_methods.rs`, append only): `call_method_fast`, and `list_push` / `list_push_num` for `xs.append(v)` which push nothing. The codegen (`emit_fast_method`) uses them when `value_ty` says the receiver is a builtin value. Field 103 `str_concat(first, parts, n)` (2-2, `gen_concat` in `expr/ops.rs`) builds a whole chain of string concatenations / an f-string / `s += ..` in one call: literals go by pointer + length and numbers unformatted. Field 104 `fn_typed_ptr(fn_h, shape)` (2-12, `gen_fn_value_call` in `expr/calls.rs`) returns the address of the typed variant of a function value when its signature matches `shape` (2 bits each from the low end: return type, parameters; 1 = int, 2 = float), else 0 and the generated code falls back to `call_fn`; field 105 `typed_error(err)` records the exception of such a call. A module's own function values carry their compiled entry (`FnValue::native`). Keyword arguments and omitted constant defaults of a callee known at compile time become plain positional arguments (`llvm_codegen/call_args.rs`); other defaults (globals, calls, lists) are bound at the call as before. Fields 106 `subscript_lit_num`, 107 `subscript_key` and 108 `contains_key` (2-15) take an unboxed key — a raw int, or the pointer and length of a literal string — so `d["name"]`, `xs[i]` and `"name" in d` build no key value (`raw_key` in `num.rs`); they and fields 14 / 91 / 93 share `ops/item_fast.rs` with the VM. Calls on a receiver typed as a trait of this module, and binary operators whose left operand is a class of this module, are guarded direct calls (2-16, `expr/dispatch.rs`: up to 4 implementing classes, `CB_METHOD_GUARD` each, then the old callback). Field 109 `enum_member_ic` remembers an enum member per site (per thread, tagged with `Interpreter::uid`) and field 110 `eq_enum_member` compares a value with one without pushing it. Field 111 `num_field_read_ptr` (2-5) returns the address of the number inside a boxed field slot; generated code remembers it per (local variable, field, read/write) and drops it after any other call or a store to the variable (`slot_field_ptr` / `finish_block_cache` in `context.rs`). Field 112 `construct_args` (2-6, `emit_construct_args`) constructs like `construct_ic` but takes numbers unboxed (`ArArg { kind, a }`) and, for a class with a synthesized `__init__`, stores straight into the new instance without an argument list (`Interpreter::construct_direct`, shared plan `AutoInitPlan`); field 113 `assign_attr_fresh` is `assign_attr_ic` for a value in a fresh slot: the value is taken out of its slot, so an unshared one is stored without a copy. Field 114 `set_item` (2-7) is `obj[key] = v` (key as in `subscript_key`; value kind 0 handle / 1 int / 2 float bits / 3 fresh slot; slow path = the VM's `set_item_fast` → `eval_setitem`). Field 115 `elem_num_ptr` returns the address of a number inside a list / dict element (null unless the element is a number of that kind): `xs[i] = <num>` and `xs[i] op= <num>` write through it when the static element type is that number and, for a compound assignment, evaluating the container and the key has no effect (`pure_container` / `effect_free_value`; otherwise they are evaluated twice like the VM). Field 116 `unpack` (2-20) unpacks a tuple into an array by a spec string (`let` / `mut` / `for` variables, numbers unboxed, `_`, the rest) with the VM's checks; its `S` mode only checks that a `for` variable does not receive a Python object (known_bugs.md #60). Field 117 `iter_begin_items` lays out a dict's keys and values alternately for `for k, v in d.items()`; `enumerate(<list / str / dict>)` is a counter next to the ordinary loop (`gen_unpacking_for` in `stmt.rs`). A loop's per-round prologue goes through `gen_loop_body`'s `head` so that its pushes are rewound with the body. Fields 118 / 119 `subscript_slice` / `set_slice` (2-21) read and assign `obj[b:e:s]` with 2-bit bound kinds (omitted / raw int / handle), sharing `slice_fast` (`ops/item_fast.rs`) with the VM's `Op::SubscriptSlice`. Field 120 `make_seq` (2-26) builds list / tuple / set literals from `ArArg`s (numbers unboxed; an all-number literal is a constant in the DLL); a list or tuple of plain values needs no binding callback (`plain_seqs`). Field 121 `raise_value` raises an exception **value** through the VM's `vm_raise` (known_bugs.md #62; the old field 28 passed only a class name and a message string). Fields 122–125 (speed_plan.md 2-23) implement `try`: `catch_exception` turns the pending error into the exception value and starts handling it (`vm_begin_handling`, the VM's landing pad), `exc_match(h, type, alias)` is the VM's `ExcMatch` plus the `as e` binding check for Python objects, `end_handling` leaves the handling (the VM's `PopTry` on a handling entry, known_bugs.md #63), and `pending_flag` returns the address of the thread's "an error is pending" flag (`ErrorSlot` in `native_api/mod.rs`; set and cleared only by `ErrorSlot::set` / `take`), which a function with a `try` reads instead of calling `exc_pending`.
 
 ⚠ `to_int` (22) / `to_float` (23) accept numbers only (`float` truncates, `bool` is 0 / 1); a non-number (`None`, `str`, `list`, `Ptr` …) sets a TypeError and returns 0 (7-12 — it used to return 0 silently). New fields go **at the end**: the cpp / rs wrappers declare a prefix of the struct and the LLVM code indexes it.
 
@@ -497,6 +494,28 @@ When both operands have a concrete native type (`Int` or `Float`), the codegen e
 
 When either operand is a `Handle`, the codegen falls back to `CB_BINOP` with the appropriate opcode integer.
 
+### Numbers of Known Types (`num.rs`, speed_plan.md 2-10)
+
+An expression whose static type is `int` / `float` **and whose source guarantees the run-time type** (`sound_num`: subscripts
+of typed containers, calls of function values / defaulted module functions / Arrow methods / container and `str` methods /
+`int()` / `float()`, `for` variables of typed iterables) is computed natively instead of through `CB_BINOP`:
+
+- a handle from such a source is remembered (`known_num`, per register) and unboxed with `expect_num` only where it is used
+  as a number (`specialize_binop`, comparisons, declarations). Consumers that want a handle are untouched.
+- `xs[i]` with a numeric element uses `subscript_num` (one callback, no box); `for x in list[int / float]` uses
+  `iter_begin_num` (a run of raw numbers, no callback per round, loop variable is a native local).
+- `if` / `block` / `match` expressions with `->int` / `->float` keep the result native when every path ends in
+  `block_return` (`block_result_ty`; otherwise the value may be `None`). `match` on a number compares natively. `min` / `max`
+  of numbers of one type are inlined.
+- A run-time type that differs from the static type is a `TypeError` (never converted). Only values whose static type was
+  asserted without checking (`mustbe list[float]` warns about it) can differ.
+- ⚠ Do not widen `sound_num` to "any expression annotated int": several builtins return something else (`2 ** -1` is inferred
+  `int` and is `0.5`, known_bugs.md #44), and narrowed `Any` variables are not proven either.
+- `mut x: <union / Any> = <number>` stays a handle (`decl_keeps_native`): the variable may hold a non-number later.
+
+The committed gate `.arc` files embed the codegen of the exe that made them, so the ordinary gates do **not** run the current
+codegen. After changing what generated code does, run `scripts/gate_fresh_arc.ps1`.
+
 ### Generator Functions (`gen f(...)`)
 
 Generator bodies compiled natively use an **eager-accumulator** strategy:
@@ -551,6 +570,25 @@ with the read fields' init bits plus `IMMUTABLE` for the target — then the fas
 no call (setting the target's init bit). Miss → fill the empty nested IC cells, then the old path (`a.b` pushed →
 value → `emit_field_assign`) inside a fallback region. The fetch callbacks run no user code, so fetching before the
 value is not observable. (`emit_nested_field_assign`, 8-7, still covers values that read no field.)
+
+### Bindings in Loops (speed_plan.md 2-1)
+
+- `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /
+  `bytes` / numbers from a proven source).
+- Variables declared inside the loop body (`declared_log`) are not kept at the latch: block scope makes them unreadable until
+  they are declared again, and invisible after the loop. Only outer variables the body wrote are compacted.
+- `ar_bind_value` with `FRESH_BIT` takes the value out of the top arena slot and puts the bound value back into it.
+- Results of built-in functions and of methods of built-in receivers count as fresh (`fresh_regs`): the callback always pushes
+  them into a new slot, and a value that something else also holds is still copied (`is_unshared`).
+- A module function whose every `return` gives a fresh slot is in `fresh_fns` (fixpoint with `pushing_fns` / `failing_fns`;
+  `ret_counts` per function), so the result of calling it directly is fresh too (speed_plan.md 2-6).
+- `ar_bind_value` with `FRESH_BIT` binds an unshared instance (no `__freeze__` when freezing) or a list of plain scalars in
+  its slot (`Interpreter::bind_fresh_in_place`), without moving it out and back.
+- ⚠ A register in `fresh_regs` may be consumed by one use only: the slot is emptied by that use.
+- `src/readonly_fns.rs`: constructing a *scalar class* (fields `int` / `float` / `bool` / `str`, synthesized `__init__`, no
+  base / template / decorator) and returning such a new object keep a function read-only, so a program whose operators
+  return `Vec2(..)` keeps the copy elision of `let self` / `let` parameters (2-6). Names also bound to something else at a
+  module's top level are unknown callees.
 
 ### Loop Rewinds (native_object_access_plan.md 9-1 / copy_alloc_speed_plan.md 7-15)
 
@@ -717,13 +755,13 @@ These integer sentinels are shared between native code and the interpreter:
 
 ### Exception propagation (known_bugs.md #27 / #28)
 
-A compiled `raise` calls `CB_RAISE`, which stores the exception in the thread's native-call state (`pending_raise`), then
+A compiled `raise` calls `CB_RAISE_VALUE` (field 121, the VM's `vm_raise`), which stores the exception in the thread's
+native-call state (`ErrorSlot`; the old `CB_RAISE` of older `.arc` files stores its `"<type>: <msg>"` there too), then
 returns at once in the function's own return type (`emit_exception_return`: `ret double 0.0` for `float`, `ret i64 -2`
 otherwise). Receivers look at the **state**, never at the return value:
 
-- **Interpreter entries** (`eval/native.rs`, both function paths) call `take_error_or_raise()` after every native call
-  (one state read; the formatting path is `#[cold]`). The method entry (`call_native_method_at`) checks
-  `take_error` then `take_pending_raise`, as it always did. ⚠ Before #28 the function entries looked at the pending
+- **Interpreter entries** (`eval/native.rs`, both function paths, and the method entry `call_native_method_at`) call
+  `take_error()` after every native call (one state read; the taking path is `#[cold]`). ⚠ Before #28 the function entries looked at the pending
   raise only when the result was `-2`, so an `int`-returning function (its `_tl` boxes the raw `-2`) returned `-2`.
 - **Direct calls between compiled functions** (`call_impl` / `_pre` / `_fast`): if the callee may raise, the caller
   calls `CB_EXC_PENDING` (field 88) right after the call (after `rewind_after_call`, so the rewind's `phi` keeps its
@@ -737,7 +775,28 @@ otherwise). Receivers look at the **state**, never at the return value:
   (known_bugs.md #38). **This is the adopted behaviour** (2026-11-24, the user's decision): the exception that
   reaches Arrow code is still correct; only direct writes after the error (address-called variants, raw-layout field
   stores, `_fast` arithmetic) may run where the VM would have stopped. Do not "fix" it by checking after every callback.
+- Because the generated code runs on after such an error (reads give `0` / `None`), a loop or a recursion could never end
+  (known_bugs.md #53). A loop whose condition or body can record an error (`cb_sites`: failing callbacks, or direct calls of
+  `cb_fns`) counts its rounds and asks `CB_EXC_PENDING` once in 256 (`emit_loop_pending_check`); a function that can reach
+  itself through direct calls and can record an error (`rec_fns`) does the same at its entry (`emit_recursion_check`). Both
+  sets come from the fixpoint in `generate_llvm_module`. A new callback that can never record an error goes into
+  `cb_can_fail`'s list.
 - typed variants (`_typed`, zero-TLS) never call `_impl`; they propagate through the `ErrSlot` status.
+- **Inside a `try` body** (speed_plan.md 2-23, `gen_try` in `stmt.rs`) the "keep running" rule does not apply: right after
+  every callback that can record an error (`check_in_try`) and every direct call of a `cb_fns` / `failing_fns` function, the
+  code reads the pending flag and jumps to the handler (`emit_exception_return` walks `try_stack`: it ends every
+  `TryKind::Handling` it leaves, drops the iterators and method contexts opened inside the `try`, and branches to the
+  innermost `TryKind::Body`). A body with nothing that can fail gets nothing but one check before the `try` (an error left by
+  earlier code must not be caught by this `except`). The landing pad calls `catch_exception` (−1 = not an exception: return
+  from the function without running `finally`, like the VM), then the handlers in order (`exc_match`), and re-raises
+  (`raise_value` with line 0) when none matches. Handler bodies and the exceptional path of `finally` are
+  `TryKind::Handling` and call `end_handling` on every exit. `finally` bodies are copied onto the normal path, the
+  exceptional path and every `return` / `break` / `continue` / `block_return` that leaves the `try` (`emit_finallys`: the
+  copy sees only the loops / blocks around the `try`, its iterators are dropped first, and the name tables are restored
+  afterwards — known_bugs.md #64 is the same rule in the VM). The exception path saves the arena at the landing pad and
+  rewinds it at each exit (`begin_handler_region` / `rewind_handler`), so a loop that never raises does not need a per-round
+  rewind; this is dropped when a handler stores a handle into an outer variable or leaves by `return` / `break` /
+  `continue` / `block_return` / an error. typed and `_blk` variants are discarded for a function with `try`.
 
 ---
 

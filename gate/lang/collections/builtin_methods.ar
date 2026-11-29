@@ -1,0 +1,243 @@
+# builtin_methods.ar — list / str のメソッドを VM が番号で呼んでも、結果・誤り・複製の規則が変わらない（speed_plan.md 2-4）
+# コンパイル済みコードは gate/ffi/native_builtin_methods.ar が同じ値を確かめる。
+from ...lib.check import check_eq
+
+class Point:
+    mut x: int
+
+# 同じ名前のメソッドを持つクラス（番号の道に入らない）
+class Bag:
+    mut log: list[str]
+
+    fn append(mut self, let v: int) -> int:
+        self.log.append("append " + str(v))
+        return v * 10
+
+    fn split(let self, let sep: str) -> str:
+        return "split by " + sep
+
+    fn pop(mut self) -> str:
+        return "popped"
+
+# ── list の append / pop ──
+fn grow_floats(let n: int) -> list[float]:
+    mut xs: list[float] = []
+    mut i = 0
+    while i < n:
+        xs.append(float(i) * 0.5)
+        i += 1
+    return xs
+
+fn grow_ints(let n: int) -> list[int]:
+    mut xs: list[int] = [100]
+    for i in range(n):
+        xs.append(i * i)
+    xs.append(1 << 40)
+    return xs
+
+fn grow_texts(let words: list[str]) -> list[str]:
+    mut out: list[str] = []
+    for w in words:
+        out.append(w + "!")
+        out.append(w)
+    return out
+
+fn grow_mixed(let s: str) -> list[Any]:
+    mut out: list[Any] = []
+    out.append(1)
+    out.append(2.5)
+    out.append(s == "a")
+    out.append(None)
+    out.append(s)
+    out.append([1, 2])
+    out.append((1, "t"))
+    return out
+
+# 格納する値は複製する
+fn store_points(mut p: Point) -> list[int]:
+    mut ps: list[Point] = []
+    ps.append(p)
+    p.x += 1
+    ps.append(p)
+    ps.append(Point(50))
+    ps[0].x += 1000
+    return [ps[0].x, ps[1].x, ps[2].x, p.x]
+
+fn store_lists() -> list[int]:
+    mut inner = [1]
+    mut outer: list[list[int]] = []
+    outer.append(inner)
+    inner.append(2)
+    outer.append(inner)
+    outer[0].append(9)
+    return [len(outer[0]), len(outer[1]), len(inner)]
+
+fn append_result(let n: int) -> bool:
+    mut xs: list[int] = []
+    let r = xs.append(n)
+    return r is None and len(xs) == 1
+
+fn pop_all(let n: int) -> list[int]:
+    mut xs: list[int] = []
+    mut i = 0
+    while i < n:
+        xs.append(i)
+        i += 1
+    mut out: list[int] = []
+    while len(xs) > 0:
+        out.append(xs.pop() * 2)
+    return out
+
+fn pop_float(let a: float, let b: float) -> float:
+    mut xs = [a, b]
+    let y = xs.pop()
+    return y - xs.pop()
+
+fn pop_empty() -> int:
+    mut xs: list[int] = [1]
+    xs.pop()
+    return xs.pop()
+
+fn while_iterating(let n: int) -> list[int]:
+    mut xs: list[int] = [1, 2]
+    mut t = 0
+    for x in xs:
+        if len(xs) < n:
+            xs.append(x + 10)
+        t += 1
+    xs.append(t)
+    return xs
+
+fn use_bag(mut b: Bag) -> list[str]:
+    let n = b.append(4)
+    return [str(n), b.split("-"), b.pop(), b.log[0]]
+
+# ── str のメソッド ──
+fn cases(let s: str) -> list[str]:
+    return [s.upper(), s.lower(), s.strip(), s.lstrip(), s.rstrip()]
+
+fn strip_with(let s: str, let chars: str) -> list[str]:
+    return [s.strip(chars), s.lstrip(chars), s.rstrip(chars)]
+
+fn splits(let s: str, let sep: str) -> list[str]:
+    return s.split(sep)
+
+fn split_words(let s: str) -> list[str]:
+    return s.split()
+
+fn split_limit(let s: str, let sep: str, let n: int) -> list[str]:
+    return s.split(sep, n)
+
+fn join_list(let sep: str, let parts: list[str]) -> str:
+    return sep.join(parts)
+
+fn join_any(let sep: str, let parts: list[Any]) -> str:
+    return sep.join(parts)
+
+fn join_tuple(let sep: str, let a: str, let b: str) -> str:
+    return sep.join((a, b, a))
+
+fn replaces(let s: str, let a: str, let b: str) -> list[str]:
+    return [s.replace(a, b), s.replace(a, b, 1), s.replace("-", a)]
+
+fn tests(let s: str, let p: str) -> list[Any]:
+    return [s.startswith(p), s.endswith(p), s.find(p), s.startswith((p, "zz")), s.find(p, 2)]
+
+fn count_prefix(let words: list[str], let p: str) -> int:
+    mut n = 0
+    for w in words:
+        if w.startswith(p) and not w.endswith("z"):
+            n += w.find(p) + 1
+    return n
+
+fn chain(let s: str) -> str:
+    let t = s.strip().upper().replace("A", "<a>")
+    return "-".join(t.split("<"))
+
+fn concat(let a: str, let b: str, let n: int) -> list[str]:
+    mut acc = ""
+    for i in range(n):
+        acc += a
+        acc += b
+    return [a + b, a + "" + b, acc, "" + "", a + str(n) + b]
+
+fn bytes_methods(let b: bytes) -> list[Any]:
+    return [b.upper(), b.split(b"-"), b.find(b"b")]
+
+fn fails(let f: function[]->Any) -> str:
+    try:
+        f()
+    except IndexError as e:
+        return "IndexError: " + str(e)
+    except ValueError as e:
+        return "ValueError: " + str(e)
+    except TypeError as e:
+        return "TypeError: " + str(e)
+    return "no error"
+
+check_eq(grow_floats(4), [0.0, 0.5, 1.0, 1.5], "append float")
+check_eq(grow_ints(3), [100, 0, 1, 4, 1099511627776], "append int")
+check_eq(grow_texts(["a", "é"]), ["a!", "a", "é!", "é"], "append str")
+check_eq(grow_mixed("a"), [1, 2.5, True, None, "a", [1, 2], (1, "t")], "append Any")
+mut p = Point(1)
+check_eq(store_points(p), [1001, 2, 50, 2], "append copies instances")
+check_eq(store_lists(), [2, 2, 2], "append copies lists")
+check_eq(append_result(3), True, "append returns None")
+check_eq(pop_all(4), [6, 4, 2, 0], "pop")
+check_eq(pop_float(1.5, 4.0), 2.5, "pop float")
+check_eq(while_iterating(5), [1, 2, 11, 12, 2], "append while iterating")
+check_eq(fails(pop_empty), "IndexError: pop from empty list", "pop from empty list")
+mut b = Bag([])
+check_eq(use_bag(b), ["40", "split by -", "popped", "append 4"], "methods of a class with the same names")
+
+check_eq(cases(" aB-é\t"), [" AB-É\t", " ab-é\t", "aB-é", "aB-é\t", " aB-é"], "cases and strip")
+check_eq(cases("ß日x"), ["SS日X", "ß日x", "ß日x", "ß日x", "ß日x"], "non-ASCII")
+check_eq(cases(""), ["", "", "", "", ""], "empty")
+check_eq(strip_with("--a-", "-"), ["a", "a-", "--a"], "strip with characters")
+check_eq(splits("a-b--c-", "-"), ["a", "b", "", "c", ""], "split by a character")
+check_eq(splits("a--b----c", "--"), ["a", "b", "", "c"], "split by a text")
+check_eq(splits("aéb日é", "é"), ["a", "b日", ""], "split by a non-ASCII character")
+check_eq(splits("", ","), [""], "split an empty text")
+check_eq(split_words("  a\tbc \n d "), ["a", "bc", "d"], "split by whitespace")
+check_eq(split_limit("a,b,c", ",", 1), ["a", "b,c"], "split with a limit")
+check_eq([join_list(", ", ["a", "é", ""]), join_list("-", []), join_list("", ["x", "y"])], ["a, é, ", "", "xy"], "join")
+check_eq(join_any("|", [1, "a", None, 2.5]), "1|a|None|2.5", "join of other values")
+check_eq(join_tuple("/", "p", "q"), "p/q/p", "join a tuple")
+check_eq(replaces("a-b-a", "a", "xy"), ["xy-b-xy", "xy-b-a", "aabaa"], "replace")
+check_eq(replaces("日本-日", "日", ""), ["本-", "本-日", "日本日日"], "replace non-ASCII")
+check_eq(replaces("abab", "ab", "c")[0], "cc", "replace a longer text")
+check_eq(tests("日b日本", "日"), [True, False, 0, True, 2], "startswith, endswith, find")
+check_eq(tests("ab", "x"), [False, False, -1, False, -1], "not found")
+check_eq(tests("日本b", "b"), [False, True, 2, False, 2], "find counts characters")
+check_eq(count_prefix(["ab", "abz", "b", "a"], "a"), 2, "methods in conditions")
+check_eq(chain("  banana "), "B-a>N-a>N-a>", "chain")
+check_eq(concat("a", "é", 2), ["aé", "aé", "aéaé", "", "a2é"], "concatenation")
+check_eq(bytes_methods(b"a-b"), [b"A-B", [b"a", b"b"], 2], "bytes are another receiver")
+
+# ── 受け手が局所でない（属性・添字・式・大域・捕捉）──
+class Holder:
+    mut items: list[int]
+    mut name: str
+
+    fn add(mut self, let v: int) -> int:
+        self.items.append(v)
+        return self.items.pop() + len(self.items)
+
+mut h = Holder([1, 2], "a,b")
+check_eq([h.add(7), h.name.upper(), str(h.name.split(",")), [[3]][0].pop(), "x".join(["1", "2"])], [9, "A,B", "['a', 'b']", 3, "1x2"], "receivers")
+mut nested: list[list[int]] = [[1]]
+nested[0].append(2)
+check_eq(nested, [[1, 2]], "element as the receiver")
+
+fn captured() -> list[int]:
+    mut xs: list[int] = []
+    fn add(let v: int) -> None:
+        xs.append(v)
+    add(1)
+    add(2)
+    return xs
+check_eq(captured(), [1, 2], "captured list")
+
+mut twice: list[Any] = [1]
+twice.append(twice)
+check_eq([len(twice), len(twice[1] mustbe list)], [2, 1], "append itself")

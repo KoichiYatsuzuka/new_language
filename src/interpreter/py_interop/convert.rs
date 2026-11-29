@@ -263,7 +263,7 @@ pub fn py_to_tl(py: Python<'_>, obj: &Bound<'_, PyAny>) -> Value {
                 }
             }
             if ok {
-                return Value::Set(Rc::new(RefCell::new(items)));
+                return Value::Set(Rc::new(RefCell::new(items.into())));
             }
         }
     }

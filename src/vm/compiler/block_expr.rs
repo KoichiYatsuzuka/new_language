@@ -63,6 +63,7 @@ impl Compiler {
             return_type: ann,
             try_len: self.try_stack.len(),
             entry_depth: self.stmt_base,
+            loops: self.loops.len(),
         });
         self.compile_block_body(stmts)?;
         let ctx = self.block_ctxs.pop().unwrap();
@@ -135,6 +136,7 @@ impl Compiler {
             return_type: ann,
             try_len: self.try_stack.len(),
             entry_depth: self.stmt_base,
+            loops: self.loops.len(),
         });
         let mut branch_ends: Vec<usize> = Vec::new();
         for (cond, body) in branches {
@@ -200,6 +202,7 @@ impl Compiler {
             return_type: ann,
             try_len: self.try_stack.len(),
             entry_depth: self.stmt_base,
+            loops: self.loops.len(),
         });
         let mut arm_ends: Vec<usize> = Vec::new();
         for arm in arms {
@@ -289,7 +292,7 @@ impl Compiler {
         for t in targets {
             if t != "_" {
                 let fresh = self.alloc_temp()?;
-                self.slots.insert(t.clone(), fresh);
+                self.take_for_target(t, fresh);
                 shadow_saved.push(t.clone());
             }
         }
@@ -319,18 +322,17 @@ impl Compiler {
         self.emit(Op::BuildEmptyList);
         self.emit(Op::StoreLocal(yield_slot));
         let result_slot = self.alloc_temp()?;
-        let iter_temp = self.alloc_temp()?;
-        self.compile_expr(iter)?;
-        self.emit_get_iter(iter);
-        self.emit(Op::StoreLocal(iter_temp));
+        // 反復子（組み込みの `range(..)` なら数の欄・`compile_for` と同じ `emit_for_head`）
+        let head = self.emit_for_head(iter)?;
         let loop_start = self.here();
-        let fi = self.emit(Op::ForIter(iter_temp, target_slot, 0)); // exit → NORMAL_END
+        let fi = self.emit(head.step(target_slot, 0)); // exit → NORMAL_END
         // タプル分解: 要素を push して**逆順**に StoreLocal で受ける（`compile_for` と同一・D-11 の束縛の規則も）。
         self.emit_for_target_binds(fi, targets, mut_targets, unpack, target_slot, &target_slots);
         self.loops.push(LoopCtx {
             continue_target: loop_start,
             break_jumps: Vec::new(),
             try_len: self.try_stack.len(),
+            entry_base: None,
         });
         self.block_ctxs.push(BlockCtx {
             result_slot,
@@ -339,12 +341,13 @@ impl Compiler {
             return_type: ann,
             try_len: self.try_stack.len(),
             entry_depth: self.stmt_base,
+            loops: self.loops.len(),
         });
         self.compile_loop_body(targets, body)?;
         self.emit(Op::Jump(loop_start));
         // NORMAL_END: 反復終了 or break → 蓄積リスト or None。
         let normal_end = self.here();
-        self.chunk.code[fi] = Op::ForIter(iter_temp, target_slot, normal_end);
+        self.chunk.code[fi] = head.step(target_slot, normal_end);
         let loop_ctx = self.loops.pop().unwrap();
         for j in loop_ctx.break_jumps {
             self.patch_jump(j, normal_end);
@@ -361,7 +364,7 @@ impl Compiler {
         self.emit(Op::LoadLocal(result_slot));
         let expr_end = self.here();
         self.patch_jump(after_normal, expr_end);
-        self.free_temp(); // iter_temp
+        self.free_for_head(&head); // iter_temp（`range` は数の欄 3 つ）
         self.free_temp(); // result_slot
         self.free_temp(); // yield_slot
         // ループ変数を解放する（規則 2・B4）。`compile_for` と同じ理由で
@@ -372,9 +375,7 @@ impl Compiler {
         // ループ変数を解放する（規則 2・B4）。`slots` から外すだけだと読みが黙って
         // `None` になるので released にも入れる。⚠ temp は LIFO なので逆順に返す。
         for t in shadow_saved.iter().rev() {
-            self.slots.remove(t);
-            self.released_for_targets.insert(t.clone());
-            self.free_temp();
+            self.release_for_target(t);
         }
         Some(())
     }
@@ -409,6 +410,7 @@ impl Compiler {
             continue_target: loop_start,
             break_jumps: Vec::new(),
             try_len: self.try_stack.len(),
+            entry_base: None,
         });
         self.block_ctxs.push(BlockCtx {
             result_slot,
@@ -417,6 +419,7 @@ impl Compiler {
             return_type: ann,
             try_len: self.try_stack.len(),
             entry_depth: self.stmt_base,
+            loops: self.loops.len(),
         });
         self.compile_block_body(body)?;
         self.emit(Op::Jump(loop_start));

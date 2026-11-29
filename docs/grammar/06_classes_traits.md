@@ -158,7 +158,9 @@ class BankAccount:
 | `private` | 同じクラスのメソッド内のみ |
 | `protected` | 同じクラスまたは継承した trait を実装したクラス |
 
-**実行時の検査**: `Interpreter.current_class` と `field_access`/`method_access` マップを照合。  
+**検査**: 書いたアクセス（`obj.x`・`obj.m()`）は型検査が確かめます（違反は静的な誤り）。実行時に見るのは、名前を文字列で
+渡す `getattr` / `hasattr` / `setattr` だけです。今走っている関数のクラスの文脈（メソッドは受け手のクラス、メソッドの中で
+定義した関数は定義したときのクラス、静的メソッドはクラス経由で呼んだクラス）と `field_access`/`method_access` マップを照合し、
 違反は `AccessError` を送出します。
 
 ---

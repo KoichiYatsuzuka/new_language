@@ -483,8 +483,8 @@ pub(crate) fn inject_trait_default_methods(
     /// 生成される `__init__` のシグネチャ:
     /// `fn __init__(mut self, trait_field1: T1, ..., class_field1: T2, ...) -> None:`
     ///
-    /// 既存の `__init__` の引数型・個数が自動生成と完全一致する場合は生成しない（override）。
-    /// 異なる場合は既存定義と共存する（overload）。
+    /// 既存の `__init__` が自動生成と同じ呼び出しを受ける（`init_sig_matches`: 個数と型が一致・残りは既定値）場合は生成しない
+    /// （override）。異なる場合は既存定義と共存する（overload・重なれば型検査の `OverloadNotDistinguishable`・known_bugs.md #67）。
     ///
     /// # 引数
     /// - `trait_required`: トレイトから継承した必須フィールド（トレイト名, フィールド名, 型名）
@@ -558,11 +558,11 @@ pub(crate) fn generate_auto_init_if_needed(
             // `self::TraitName.field = field` の形式で代入
             init_body.push(Stmt::AttrAssign {
                 target: Expr::TraitAccess {
-                    object: Box::new(Expr::Ident { name: "self".to_string(), node_id: 0, res: Resolution::Unresolved, span: Span::unknown() }),
+                    object: Box::new(Expr::Ident { name: "self".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() }),
                     trait_name: tname.clone(),
                     attr: fname.clone(),
                 },
-                value: Expr::Ident { name: fname.clone(), node_id: 0, res: Resolution::Unresolved, span: Span::unknown() },
+                value: Expr::Ident { name: fname.clone(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() },
                 span: Span::unknown(), // 合成した `__init__`（位置を持たない）
             });
         }
@@ -570,14 +570,14 @@ pub(crate) fn generate_auto_init_if_needed(
             // `self.field = field` の形式で代入
             init_body.push(Stmt::AttrAssign {
                 target: Expr::Attr {
-                    object: Box::new(Expr::Ident { name: "self".to_string(), node_id: 0, res: Resolution::Unresolved, span: Span::unknown() }),
+                    object: Box::new(Expr::Ident { name: "self".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() }),
                     attr: fname.clone(),
                     span: Span::unknown(),
                     attr_span: Span::unknown(),
                     cache: Default::default(),
                     node_id: 0, // #16: 合成 __init__ の代入先（注釈対象外）
                 },
-                value: Expr::Ident { name: fname.clone(), node_id: 0, res: Resolution::Unresolved, span: Span::unknown() },
+                value: Expr::Ident { name: fname.clone(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() },
                 span: Span::unknown(), // 合成した `__init__`（位置を持たない）
             });
         }
@@ -995,20 +995,20 @@ impl Parser {
         Ok(stmts)
     }
 
-    /// 既存の `__init__` のシグネチャが自動生成のシグネチャと完全一致するかを判定する。
-    ///
-    /// `self` を除く引数の個数と各引数の型アノテーションを比較する。
-    /// 完全一致する場合は auto-init の生成をスキップする（override）。
-    ///
-    /// # 引数
     /// - `required_fields`: 必須フィールドの `(フィールド名, 型名)` リスト
     /// - `params`: 既存 `__init__` のパラメータリスト
     ///
-    /// # 戻り値
-    /// 完全一致する場合は `true`
+    /// 利用者の `__init__` が、フィールドから合成する `__init__`（フィールドの型を順に取る）と同じ呼び出しを受けるか: 必須の数 ≤
+    /// フィールドの数 ≤ 仮引数の数で、先頭からフィールドの数だけの型の注釈がフィールドの型と同じ（残りは既定値で省ける）。
+    /// 受けるなら合成しない（合成しても、同じ実引数で先に書いた利用者の定義が選ばれ、呼ばれない候補になる・known_bugs.md #67）。
+    /// ⚠ 以前は個数と型が完全に一致するときだけだった（既定値つきの仮引数を足した `__init__` と合成した物が並び、型検査の
+    ///   `OverloadNotDistinguishable` になる）。
     fn init_sig_matches(required_fields: &[(String, String)], params: &[Param]) -> bool {
-        let non_self: Vec<_> = params.iter().filter(|p| p.name != "self").collect();
-        non_self.len() == required_fields.len()
+        let non_self: Vec<_> = params.iter().filter(|p| p.name != "self" && !p.variadic).collect();
+        let n = required_fields.len();
+        let required = non_self.iter().filter(|p| p.default.is_none()).count();
+        required <= n
+            && n <= non_self.len()
             && non_self
                 .iter()
                 .zip(required_fields.iter())

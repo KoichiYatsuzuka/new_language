@@ -1,0 +1,85 @@
+# hot_loop_edges.ar — 軽い命令だけを回す VM の内側のループ（call_speed_plan.md 4-3）の境目が、内側に入らないときと同じ結果に
+# なるか。内側は数・真偽値・`None` だけを扱い、ほかの値・誤り・容量の足りない積み場に来たら命令に触らずに抜ける:
+# 何かを持つ値の読み書きと捨てる式・0 除算・`range` の i64 の端・深い再帰（積み場が伸びる）・生成器の中のループ。
+# ⚠ 真偽値でない条件（`JUMP_IF_FALSE` の頂上が数など）は書けない（条件は静的に `bool`）。
+from ...lib.check import check_eq
+
+# 欄の値が数と文字列の間で入れ替わる（`STORE_LOCAL` の古い値・新しい値の両方の向き）
+fn swap_kinds(let n: int) -> str:
+    mut v: Union[int, str] = 0
+    mut out = ""
+    mut i = 0
+    while i < n:
+        if i % 2 == 0:
+            v = "s" + str(i)
+        else:
+            v = i
+        out = out + str(v) + ","
+        i += 1
+    return out
+
+# 捨てる式の値が何かを持つ（`POP`）・文字列の定数（`CONST`）・`None`（`NIL`）
+fn drop_values(let n: int) -> int:
+    let s = "abc"
+    mut z: Union[int, None] = None
+    mut k = 0
+    for i in range(n):
+        s
+        "lit"
+        i
+        z = None
+        k += len(s)
+    if z is None:
+        k += 1
+    return k
+
+# 0 除算は内側を抜けて `exec_op` が誤りにする
+fn div_by(let d: int) -> str:
+    mut acc = 0
+    try:
+        for i in range(5):
+            acc = acc + i // d
+        return "ok " + str(acc)
+    except ZeroDivisionError as e:
+        return "zero " + str(acc)
+
+# `range` の次の数が i64 を越える（`stop` で尽きる）
+fn range_edge() -> list[int]:
+    mut out: list[int] = []
+    for i in range(9223372036854775800, 9223372036854775807, 3):
+        out.append(i - 9223372036854775800)
+    return out
+
+# 深い再帰で積み場が伸びる（伸びた後も内側のポインタを作り直す）
+fn deep(let n: int) -> int:
+    if n == 0:
+        return 0
+    let a = n * 2
+    let b = a + 1
+    return deep(n - 1) + b - a
+
+gen counter(let n: int) -> int:
+    mut i = 0
+    mut f = 0.5
+    while i < n:
+        f = f * 2.0
+        yield i
+        i += 1
+
+check_eq(swap_kinds(5), "s0,1,s2,3,s4,", "store between int and str")
+check_eq(drop_values(4), 13, "dropped values and None")
+check_eq(div_by(1), "ok 10", "int division")
+check_eq(div_by(0), "zero 0", "division by zero leaves the hot loop")
+check_eq(range_edge(), [0, 3, 6], "range near the i64 end")
+check_eq(deep(500), 500, "deep recursion grows the stack")
+mut total = 0
+for v in counter(5):
+    total += v
+check_eq(total, 10, "loop inside a generator")
+# 最上位のループも同じ（最上位の変数は大域で、内側は局所の欄だけを扱う）
+mut t = 0
+mut j = 0
+while j < 100:
+    t += j
+    j += 1
+check_eq(t, 4950, "top-level loop")

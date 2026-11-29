@@ -1,6 +1,8 @@
 // native_api/callbacks/attrs.rs — 属性・添字・グローバルの読み書きのコールバック。
 
 use super::*;
+use crate::interpreter::ops::item_fast::{char_at, contains_fast, item_fast, num_item_ptr, replace_item_fast, slice_bound_fast, slice_fast};
+use crate::interpreter::KeyRef;
 
 pub(super) extern "C" fn ar_get_attr(obj_h: i64, name_ptr: *const u8, name_len: i32) -> i64 {
     let Some(name) = native_str(name_ptr, name_len, "attribute name") else { return TL_NONE };
@@ -11,14 +13,14 @@ pub(super) extern "C" fn ar_get_attr(obj_h: i64, name_ptr: *const u8, name_len: 
     });
     if has_err { return TL_NONE; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for get_attr".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for get_attr".to_string()));
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
     match interp.get_attr_val(obj, &name, None) {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }
@@ -37,12 +39,12 @@ pub(super) extern "C" fn ar_set_attr(obj_h: i64, name_ptr: *const u8, name_len: 
     });
     if has_err { return; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for set_attr".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for set_attr".to_string()));
         return;
     }
     let interp = unsafe { &mut *interp_ptr };
     if let Err(e) = interp.set_attr_val(obj, &name, val) {
-        with_state(|s| s.borrow_mut().error = Some(e));
+        with_state(|s| s.borrow_mut().error.set(e));
     }
 }
 
@@ -57,12 +59,12 @@ pub(super) extern "C" fn ar_assign_attr(obj_h: i64, name_ptr: *const u8, name_le
     });
     if has_err { return; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for assign_attr".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for assign_attr".to_string()));
         return;
     }
     let interp = unsafe { &mut *interp_ptr };
     if let Err(e) = interp.attr_assign_evaled(obj, name, val) {
-        with_state(|s| s.borrow_mut().error = Some(e));
+        with_state(|s| s.borrow_mut().error.set(e));
     }
 }
 
@@ -72,6 +74,28 @@ pub(super) extern "C" fn ar_assign_attr(obj_h: i64, name_ptr: *const u8, name_le
 pub(super) extern "C" fn ar_assign_attr_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, val_h: i64, cell: *mut u64) {
     let val = clone_value_at(val_h);
     assign_attr_ic_value(obj_h, name_ptr, name_len, val, cell);
+}
+
+/// field 113（speed_plan.md 2-6）: `val_h` が作りたての値を積んだばかりの欄（生成コードの印・12-1）。値を欄から取り出すので、持ち手が
+/// 1 つになり、格納の前の複製が要らない（VM はスタックの値を渡し切る）。誤りが積まれていれば取り出さない（何もしない）。
+pub(super) extern "C" fn ar_assign_attr_fresh(obj_h: i64, name_ptr: *const u8, name_len: i32, val_h: i64, cell: *mut u64) {
+    let val = with_state(|s| {
+        let mut st = s.borrow_mut();
+        if st.error.is_some() {
+            return None;
+        }
+        if val_h < INT_CACHE_BASE as i64 {
+            return Some(st.clone_value(val_h));
+        }
+        // いちばん上の欄なら欄ごと消す（周の終わりの巻き戻しで捨てる値が減る）
+        if val_h as usize + 1 == st.arena.len() {
+            return st.arena.pop();
+        }
+        Some(st.arena.get_mut(val_h as usize).map_or(Value::None, |slot| std::mem::replace(slot, Value::None)))
+    });
+    if let Some(val) = val {
+        assign_attr_ic_value(obj_h, name_ptr, name_len, val, cell);
+    }
 }
 
 /// `obj.attr = <int>`（IC 付き・field 65・4-2）。値はハンドルにせず `Value::Int` で渡す（中身は field 61 と同じ）。
@@ -120,7 +144,7 @@ pub(super) fn assign_number_ic_hit(obj_h: i64, name_ptr: *const u8, name_len: i3
             let Some(Value::Instance(rc)) = st.arena.get(obj_h as usize) else { return false };
             // 借りられない（誰かが借りたまま）なら今までの道に任せる
             let Ok(mut inst) = rc.try_borrow_mut() else { return false };
-            let Some((idx, _)) = inst.ic_slot(packed, true, || debug_field_name(name_ptr, name_len)) else {
+            let Some((idx, _)) = inst.ic_slot(packed, || debug_field_name(name_ptr, name_len)) else {
                 return false;
             };
             let is_mutable = inst.class.field_mutability_vec.get(idx).copied().unwrap_or(true);
@@ -133,7 +157,7 @@ pub(super) fn assign_number_ic_hit(obj_h: i64, name_ptr: *const u8, name_len: i3
             crate::interpreter::Interpreter::store_field_checked(&mut inst, idx, name, val, is_mutable)
         };
         if let Err(e) = stored {
-            st.error = Some(e);
+            st.error.set(e);
         }
         true
     })
@@ -186,7 +210,7 @@ pub(super) extern "C" fn ar_assign_path_ic(root_h: i64, steps: *const i64, n_ste
         let hit = match &obj {
             Value::Instance(rc) => {
                 let inst = rc.borrow();
-                inst.ic_slot(packed, true, || name).and_then(|(idx, _)| inst.field_value(idx))
+                inst.ic_slot(packed, || name).and_then(|(idx, _)| inst.field_value(idx))
             }
             _ => None,
         };
@@ -199,7 +223,7 @@ pub(super) extern "C" fn ar_assign_path_ic(root_h: i64, steps: *const i64, n_ste
                 match r {
                     Ok(v) => v,
                     Err(e) => {
-                        with_state(|s| s.borrow_mut().error = Some(e));
+                        with_state(|s| s.borrow_mut().error.set(e));
                         return;
                     }
                 }
@@ -218,7 +242,7 @@ pub(super) extern "C" fn ar_assign_path_ic(root_h: i64, steps: *const i64, n_ste
     let r = interp.attr_assign_ic(obj, name, val, Some(&cache));
     cell.store(cache.0.get(), Ordering::Relaxed);
     if let Err(e) = r {
-        with_state(|s| s.borrow_mut().error = Some(e));
+        with_state(|s| s.borrow_mut().error.set(e));
     }
 }
 
@@ -227,7 +251,7 @@ fn assign_attr_ic_value(obj_h: i64, name_ptr: *const u8, name_len: i32, val: Val
     use std::sync::atomic::{AtomicU64, Ordering};
     let Some(name) = site_name(name_ptr, name_len, cell, "attribute name") else { return };
     if cell.is_null() {
-        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: no inline cache cell for attribute '{name}'")));
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: no inline cache cell for attribute '{name}'")));
         return;
     }
     let (has_err, obj, interp_ptr) = with_state(|s| {
@@ -236,7 +260,7 @@ fn assign_attr_ic_value(obj_h: i64, name_ptr: *const u8, name_len: i32, val: Val
     });
     if has_err { return; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for assign_attr".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for assign_attr".to_string()));
         return;
     }
     let interp = unsafe { &mut *interp_ptr };
@@ -246,7 +270,7 @@ fn assign_attr_ic_value(obj_h: i64, name_ptr: *const u8, name_len: i32, val: Val
     let r = interp.attr_assign_ic(obj, name, val, Some(&cache));
     cell.store(cache.0.get(), Ordering::Relaxed);
     if let Err(e) = r {
-        with_state(|s| s.borrow_mut().error = Some(e));
+        with_state(|s| s.borrow_mut().error.set(e));
     }
 }
 
@@ -266,14 +290,14 @@ pub(super) extern "C" fn ar_get_trait_attr(
     });
     if has_err { return TL_NONE; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for get_trait_attr".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for get_trait_attr".to_string()));
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
     match interp.trait_access_evaled(obj, trait_name, name) {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }
@@ -296,31 +320,450 @@ pub(super) extern "C" fn ar_assign_trait_attr(
     });
     if has_err { return; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for assign_trait_attr".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for assign_trait_attr".to_string()));
         return;
     }
     let interp = unsafe { &mut *interp_ptr };
     if let Err(e) = interp.trait_assign_evaled(obj, trait_name, name, val) {
-        with_state(|s| s.borrow_mut().error = Some(e));
+        with_state(|s| s.borrow_mut().error.set(e));
     }
 }
 
 pub(super) extern "C" fn ar_subscript(obj_h: i64, key_h: i64) -> i64 {
-    let (has_err, obj, key, interp_ptr) = with_state(|s| {
+    subscript_with(obj_h, NativeKey::Handle(key_h))
+}
+
+/// field 107（speed_plan.md 2-15）: 箱を作らないキーの添字（生の整数・定数の文字列）。
+pub(super) extern "C" fn ar_subscript_key(obj_h: i64, key_kind: i32, a: i64, b: i64) -> i64 {
+    match NativeKey::of(key_kind, a, b) {
+        Some(key) => subscript_with(obj_h, key),
+        None => TL_NONE,
+    }
+}
+
+/// field 108（speed_plan.md 2-15）: 箱を作らないキーの `in`。借りたまま決まらない形は `apply_binop_dyn`（`ar_cond_binop` と同じ）。
+pub(super) extern "C" fn ar_contains_key(obj_h: i64, key_kind: i32, a: i64, b: i64) -> i32 {
+    let Some(key) = NativeKey::of(key_kind, a, b) else { return 0 };
+    let fast = with_state(|s| {
         let st = s.borrow();
-        (st.error.is_some(), st.clone_value(obj_h), st.clone_value(key_h), st.interp_ptr)
+        if st.error.is_some() {
+            return Some(false);
+        }
+        contains_fast(real_value(&st, obj_h)?, key.as_ref(&st)?)
     });
-    if has_err { return TL_NONE; }
+    match fast {
+        Some(found) => i32::from(found),
+        None => {
+            let key = key.to_value();
+            let key_h = push_handle(key);
+            super::values::cond_binop_slow(OP_IN, key_h, obj_h)
+        }
+    }
+}
+
+/// 生成コードが渡すキー（field 107・108）。
+#[derive(Clone, Copy)]
+enum NativeKey {
+    Int(i64),
+    Handle(i64),
+    Lit(&'static str),
+}
+
+impl NativeKey {
+    /// 知らない種類は誤りを積んで `None`。
+    fn of(kind: i32, a: i64, b: i64) -> Option<NativeKey> {
+        match kind {
+            0 => Some(NativeKey::Int(a)),
+            1 => Some(NativeKey::Handle(a)),
+            2 => Some(NativeKey::Lit(lit_key(a as *const u8, b as usize))),
+            other => {
+                set_native_error(format!("NativeError: unknown key kind {other}"));
+                None
+            }
+        }
+    }
+
+    /// 借りた形（決まった値のハンドル〔`None`・真偽値〕は `None`: 今までの入口が扱う）。
+    #[inline]
+    fn as_ref<'a>(&'a self, st: &'a NativeCallState) -> Option<KeyRef<'a>> {
+        match self {
+            NativeKey::Int(n) => Some(KeyRef::Int(*n)),
+            NativeKey::Lit(t) => Some(KeyRef::Str(t)),
+            NativeKey::Handle(h) => real_value(st, *h).map(KeyRef::of),
+        }
+    }
+
+    fn to_value(self) -> Value {
+        match self {
+            NativeKey::Int(n) => Value::Int(n),
+            NativeKey::Lit(t) => Value::str(t),
+            NativeKey::Handle(h) => with_state(|s| s.borrow().clone_value(h)),
+        }
+    }
+}
+
+/// 生成コードの定数の文字列のキー。
+#[inline]
+fn lit_key(ptr: *const u8, len: usize) -> &'static str {
+    // SAFETY: 生成コードが渡すのは DLL の中の定数（コンパイラが書いた UTF-8）。値は呼び出しの間だけ使う。
+    unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len)) }
+}
+
+/// アリーナの値を借りる（`None` / `True` / `False` の決まったハンドルは `None`）。
+#[inline]
+fn real_value(st: &NativeCallState, h: i64) -> Option<&Value> {
+    if h < 3 {
+        return None;
+    }
+    st.arena.get(h as usize)
+}
+
+/// field 114（speed_plan.md 2-7）: `obj[key] = v`。数・文字列を今ある要素に差し替えるのは借りたまま、ほかは VM の `SetIndex` と同じ入口
+/// （`set_item_fast` → `eval_setitem`: 格納の複製・新しいキー・範囲外・`__setitem__`・CPython の物）。
+pub(super) extern "C" fn ar_set_item(obj_h: i64, key_kind: i32, a: i64, b: i64, val_kind: i32, v: i64) {
+    let Some(key) = NativeKey::of(key_kind, a, b) else { return };
+    let number = match val_kind {
+        1 => Some(Value::Int(v)),
+        2 => Some(Value::Float(f64::from_bits(v as u64))),
+        0 | 3 => None,
+        other => {
+            set_native_error(format!("NativeError: unknown value kind {other}"));
+            return;
+        }
+    };
+    // `Ok` = 行った（元の値は借用の外で捨てる）、`Err` = 今までの入口で行う値
+    let done = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return Ok(Value::None);
+        }
+        let value = match number {
+            Some(n) => n,
+            None => match st.arena.get(v as usize) {
+                Some(s) if v >= 3 && crate::interpreter::Interpreter::is_plain_scalar(s) => s.clone(),
+                _ if (0..3).contains(&v) => st.clone_value(v),
+                _ => return Err(None),
+            },
+        };
+        match real_value(&st, obj_h).zip(key.as_ref(&st)) {
+            Some((obj, key)) => replace_item_fast(obj, key, value).map_err(Some),
+            None => Err(Some(value)),
+        }
+    });
+    if let Err(value) = done {
+        set_item_slow(obj_h, key, value, v, val_kind == 3);
+    }
+}
+
+/// [`ar_set_item`] の、今までの入口。
+#[inline(never)]
+fn set_item_slow(obj_h: i64, key: NativeKey, value: Option<Value>, v: i64, fresh: bool) {
+    let key = key.to_value();
+    let (obj, value, interp_ptr) = with_state(|s| {
+        let mut st = s.borrow_mut();
+        let value = value.unwrap_or_else(|| super::construct::take_handle(&mut st, v, fresh));
+        (st.clone_value(obj_h), value, st.interp_ptr)
+    });
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for subscript".to_string()));
-        return TL_NONE;
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for item assignment".to_string()));
+        return;
     }
     let interp = unsafe { &mut *interp_ptr };
+    let r = match interp.set_item_fast(&obj, &key, value) {
+        Ok(()) => Ok(()),
+        Err(value) => interp.eval_setitem(obj, key, value),
+    };
+    if let Err(e) = r {
+        with_state(|s| s.borrow_mut().error.set(e));
+    }
+}
+
+/// field 115（speed_plan.md 2-7）: `xs[i] op= <数>` が読んで書く、数の要素の番地（[`num_item_ptr`]）。誤りが積まれていれば空。
+pub(super) extern "C" fn ar_elem_num_ptr(obj_h: i64, key_kind: i32, a: i64, b: i64, kind: i32) -> *mut u64 {
+    let Some(key) = NativeKey::of(key_kind, a, b) else { return std::ptr::null_mut() };
+    with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return None;
+        }
+        num_item_ptr(real_value(&st, obj_h)?, key.as_ref(&st)?, kind == 1)
+    })
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// field 118（speed_plan.md 2-21）: 切り出し。組み込みの値で境界が整数か省略なら、スライスの値を作らない。
+pub(super) extern "C" fn ar_subscript_slice(obj_h: i64, kinds: i32, b: i64, e: i64, s: i64) -> i64 {
+    let fast = with_state(|st| {
+        let st = st.borrow();
+        if st.error.is_some() {
+            return None;
+        }
+        let obj = real_value(&st, obj_h)?;
+        let bounds = [(0, b), (2, e), (4, s)].map(|(shift, v)| slice_word(&st, kinds >> shift & 3, v));
+        let [Some(b), Some(e), Some(s)] = bounds else { return None };
+        slice_fast(obj, b, e, s.unwrap_or(1))
+    });
+    if let Some(v) = fast {
+        return push_handle(v);
+    }
+    let Some((interp, obj, key)) = slice_operands(obj_h, kinds, [b, e, s]) else { return TL_NONE };
     match interp.eval_subscript(obj, key) {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
+        }
+    }
+}
+
+/// field 119（speed_plan.md 2-21）: スライスへの代入（VM の `SetIndex` と同じ `eval_setitem`）。
+pub(super) extern "C" fn ar_set_slice(obj_h: i64, kinds: i32, b: i64, e: i64, s: i64, v: i64) {
+    let value = with_state(|st| st.borrow().clone_value(v));
+    let Some((interp, obj, key)) = slice_operands(obj_h, kinds, [b, e, s]) else { return };
+    if let Err(e) = interp.eval_setitem(obj, key, value) {
+        with_state(|s| s.borrow_mut().error.set(e));
+    }
+}
+
+/// 境界 1 つ（0 = 省略・1 = `int`・2 = ハンドル）。整数か省略でなければ空。
+#[inline]
+fn slice_word(st: &NativeCallState, kind: i32, v: i64) -> Option<Option<i64>> {
+    match kind {
+        0 => Some(None),
+        1 => Some(Some(v)),
+        _ => match v {
+            TL_NONE => Some(None),
+            v if v < 3 => None,
+            v => slice_bound_fast(st.arena.get(v as usize)?),
+        },
+    }
+}
+
+/// スライスの値を作る（今までの入口へ渡す）。誤りが積まれていれば空。
+fn slice_operands(obj_h: i64, kinds: i32, words: [i64; 3]) -> Option<(&'static mut crate::interpreter::Interpreter, Value, Value)> {
+    let (has_err, obj, parts, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        let part = |i: usize| match kinds >> (2 * i) & 3 {
+            0 => Value::None,
+            1 => Value::Int(words[i]),
+            _ => st.clone_value(words[i]),
+        };
+        (st.error.is_some(), st.clone_value(obj_h), [part(0), part(1), part(2)], st.interp_ptr)
+    });
+    if has_err {
+        return None;
+    }
+    if interp_ptr.is_null() {
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for slicing".to_string()));
+        return None;
+    }
+    // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）
+    let interp = unsafe { &mut *interp_ptr };
+    let [b, e, s] = parts;
+    match interp.slice_from_values(b, e, s) {
+        Ok(key) => Some((interp, obj, key)),
+        Err(e) => {
+            with_state(|s| s.borrow_mut().error.set(e));
+            None
+        }
+    }
+}
+
+fn subscript_with(obj_h: i64, key: NativeKey) -> i64 {
+    enum Fast {
+        Failed,
+        Done(Value),
+        Slow,
+    }
+    let fast = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return Fast::Failed;
+        }
+        let item = |(obj, key): (&Value, KeyRef<'_>)| match (obj, key) {
+            (Value::Str(s), KeyRef::Int(i)) => char_at(s, i).map(Value::Str),
+            (obj, key) => item_fast(obj, key, Value::clone),
+        };
+        match real_value(&st, obj_h).zip(key.as_ref(&st)).and_then(item) {
+            Some(v) => Fast::Done(v),
+            None => Fast::Slow,
+        }
+    });
+    match fast {
+        Fast::Failed => TL_NONE,
+        Fast::Done(v) => push_handle(v),
+        Fast::Slow => match subscript_slow(obj_h, key) {
+            Some(v) => push_handle(v),
+            None => TL_NONE,
+        },
+    }
+}
+
+/// 今までの添字（範囲外・キーなしの誤り・`__getitem__`）。誤りは積んで `None`。
+#[cold]
+#[inline(never)]
+fn subscript_slow(obj_h: i64, key: NativeKey) -> Option<Value> {
+    let key = key.to_value();
+    let (obj, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.clone_value(obj_h), st.interp_ptr)
+    });
+    if interp_ptr.is_null() {
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for subscript".to_string()));
+        return None;
+    }
+    let interp = unsafe { &mut *interp_ptr };
+    match interp.eval_subscript(obj, key) {
+        Ok(v) => Some(v),
+        Err(e) => {
+            with_state(|s| s.borrow_mut().error.set(e));
+            None
+        }
+    }
+}
+
+/// field 91（speed_plan.md 2-10）: 要素が数と分かっている添字。箱を作らずに数を返す。
+///
+/// リストと生の `int` の添字は、その場で要素を見る（範囲の中・種類どおりのときだけ）。ほかは今までの添字
+/// （`eval_subscript`・範囲外やキーなしの誤り・`__getitem__`）を呼び、結果の型を確かめて取り出す。
+pub(super) extern "C" fn ar_subscript_num(obj_h: i64, key: i64, key_kind: i32, kind: i32) -> i64 {
+    enum Fast {
+        Done(i64),
+        Slow,
+    }
+    let key = if key_kind == 0 { NativeKey::Int(key) } else { NativeKey::Handle(key) };
+    let fast = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return Fast::Done(0);
+        }
+        // リストと生の `int` は、容器の種類の振り分けの前に（いちばん多い形）
+        if let (NativeKey::Int(i), Some(Value::List(l))) = (key, real_value(&st, obj_h)) {
+            if let Ok(items) = l.try_borrow() {
+                let i = if i < 0 { i + items.len() as i64 } else { i };
+                if i >= 0 {
+                    if let Some(bits) = items.get(i as usize).and_then(|v| num_bits(v, kind)) {
+                        return Fast::Done(bits);
+                    }
+                }
+            }
+            return Fast::Slow;
+        }
+        num_item(&st, obj_h, key, kind).map_or(Fast::Slow, Fast::Done)
+    });
+    match fast {
+        Fast::Done(v) => v,
+        Fast::Slow => subscript_num_slow(obj_h, key, kind),
+    }
+}
+
+/// 借りたまま読める要素（リスト・辞書・組）の数。
+#[inline]
+fn num_item(st: &NativeCallState, obj_h: i64, key: NativeKey, kind: i32) -> Option<i64> {
+    item_fast(real_value(st, obj_h)?, key.as_ref(st)?, |v| num_bits(v, kind))?
+}
+
+/// field 106（speed_plan.md 2-15）: [`ar_subscript_num`] の、定数の文字列のキー（`d["name"]`）の版。キーの文字列を作らない。
+pub(super) extern "C" fn ar_subscript_lit_num(obj_h: i64, ptr: *const u8, len: i32, kind: i32) -> i64 {
+    let key = NativeKey::Lit(lit_key(ptr, len as usize));
+    let fast = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return Some(0);
+        }
+        num_item(&st, obj_h, key, kind)
+    });
+    fast.unwrap_or_else(|| subscript_num_slow(obj_h, key, kind))
+}
+
+#[cold]
+#[inline(never)]
+fn subscript_num_slow(obj_h: i64, key: NativeKey, kind: i32) -> i64 {
+    match subscript_slow(obj_h, key) {
+        Some(v) => num_bits(&v, kind).unwrap_or_else(|| {
+            set_num_mismatch(kind, crate::interpreter::ops::typecheck::runtime_type_name(&v));
+            0
+        }),
+        None => 0,
+    }
+}
+
+/// 大域の欄の番号を、箇所のセル（番号 + 1・0 は未解決）から引く。覚えた欄の名前が違えば（別のインタープリタ＝非同期のスレッドは
+/// 欄の並びが違いうる）引き直す。大域に無ければ `None`。
+#[inline]
+fn global_slot(interp: &crate::interpreter::Interpreter, cell: *mut u64, name: &str) -> Option<usize> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じ並び。
+    let cell = (!cell.is_null()).then(|| unsafe { &*(cell as *const AtomicU64) });
+    if let Some(c) = cell {
+        let v = c.load(Ordering::Relaxed);
+        if v != 0 && interp.global_slot_is(v as usize - 1, name) {
+            return Some(v as usize - 1);
+        }
+    }
+    let i = interp.vm_global_slot_of(name)?;
+    if let Some(c) = cell {
+        c.store(i as u64 + 1, Ordering::Relaxed);
+    }
+    Some(i)
+}
+
+/// 生成コードが DLL の定数として渡す名前（コンパイラが書いた UTF-8）。
+fn global_name<'a>(ptr: *const u8, len: i32) -> &'a str {
+    // SAFETY: 生成コードが渡すのは DLL の中の定数で、長さも生成コードが書いた値。
+    unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len as usize)) }
+}
+
+/// field 98（speed_plan.md 2-14）: モジュールの大域を読む（箇所のセルに欄の番号を覚える）。
+/// ⚠ field 15（[`ar_get_global`]）は名前を `String` に写し、スコープの鎖を名前で引く。コンパイル済みのコードは自分のモジュールの
+///   大域で走る（`enter_native_globals`）ので、読むのは大域（`scopes[0]`）だけでよい（VM の `LoadGlobal` と同じ）。
+pub(super) extern "C" fn ar_get_global_ic(cell: *mut u64, name_ptr: *const u8, name_len: i32) -> i64 {
+    let (has_err, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.interp_ptr)
+    });
+    if has_err { return TL_NONE; }
+    let name = global_name(name_ptr, name_len);
+    if interp_ptr.is_null() {
+        set_native_error(format!("NativeError: interpreter not set (looking up '{name}')"));
+        return TL_NONE;
+    }
+    let interp = unsafe { &mut *interp_ptr };
+    let v = match global_slot(interp, cell, name) {
+        Some(i) => interp.vm_global_by_slot(i),
+        None => interp.builtin_value(name),
+    };
+    match v {
+        Some(v) => push_handle(v),
+        None => {
+            set_native_error(format!("NameError: '{name}' is not defined"));
+            TL_NONE
+        }
+    }
+}
+
+/// field 99（speed_plan.md 2-14）: 静的な型が数の大域を、箱を作らずに読む。
+pub(super) extern "C" fn ar_get_global_num(cell: *mut u64, name_ptr: *const u8, name_len: i32, kind: i32) -> i64 {
+    let (has_err, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.interp_ptr)
+    });
+    if has_err { return 0; }
+    let name = global_name(name_ptr, name_len);
+    if interp_ptr.is_null() {
+        set_native_error(format!("NativeError: interpreter not set (looking up '{name}')"));
+        return 0;
+    }
+    let interp = unsafe { &*interp_ptr };
+    let Some(i) = global_slot(interp, cell, name) else {
+        set_native_error(format!("NameError: '{name}' is not defined"));
+        return 0;
+    };
+    match interp.global_num(i, kind) {
+        Ok(bits) => bits,
+        Err(got) => {
+            set_num_mismatch(kind, &got);
+            0
         }
     }
 }
@@ -334,14 +777,14 @@ pub(super) extern "C" fn ar_get_global(name_ptr: *const u8, name_len: i32) -> i6
     });
     if has_err { return TL_NONE; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set (looking up '{name}')")));
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set (looking up '{name}')")));
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
     match interp.get_val(&name) {
         Some(v) => push_handle(v),
         None => {
-            with_state(|s| s.borrow_mut().error = Some(format!("NameError: '{name}' is not defined")));
+            with_state(|s| s.borrow_mut().error.set(format!("NameError: '{name}' is not defined")));
             TL_NONE
         }
     }

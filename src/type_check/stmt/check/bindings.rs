@@ -1,6 +1,52 @@
 // stmt/check/bindings.rs — 変数の束縛の検査: 変数宣言・組の分解・Python の物の `mut`。
 
 use super::*;
+use crate::ast::{BinOp, ConstLit, UnaryOp};
+
+/// `const` の右辺が数・真偽値のリテラルか、それだけの式（単項の `-`・`+` `-` `*` `/`・前の `const` の読み）なら、その値
+/// （speed_plan.md 2-14）。計算は実行時（`apply_binop`）と同じ。あふれ・0 での割り算は値にしない（実行時に任せる）。
+/// ⚠ 右辺を推論した後に呼ぶ（前の `const` の読みの値は、推論が読みのノードに書く）。
+pub(crate) fn const_lit(e: &Expr) -> Option<ConstLit> {
+    use ConstLit::{Bool, Float, Int};
+    match e {
+        Expr::Int(n) => Some(Int(*n)),
+        Expr::Float(f) => Some(Float(*f)),
+        Expr::Bool(b) => Some(Bool(*b)),
+        Expr::Ident { konst, .. } => konst.get(),
+        Expr::UnaryOp { op: UnaryOp::Neg, operand } => match const_lit(operand)? {
+            Int(n) => n.checked_neg().map(Int),
+            Float(f) => Some(Float(-f)),
+            Bool(_) => None,
+        },
+        Expr::BinOp { op, left, right, .. } => {
+            let as_f64 = |l: ConstLit| match l {
+                Int(n) => Some(n as f64),
+                Float(f) => Some(f),
+                Bool(_) => None,
+            };
+            match (const_lit(left)?, const_lit(right)?) {
+                (Int(a), Int(b)) => match op {
+                    BinOp::Add => a.checked_add(b).map(Int),
+                    BinOp::Sub => a.checked_sub(b).map(Int),
+                    BinOp::Mul => a.checked_mul(b).map(Int),
+                    BinOp::Div if b != 0 => Some(Float(a as f64 / b as f64)),
+                    _ => None,
+                },
+                (a, b) => {
+                    let (a, b) = (as_f64(a)?, as_f64(b)?);
+                    match op {
+                        BinOp::Add => Some(Float(a + b)),
+                        BinOp::Sub => Some(Float(a - b)),
+                        BinOp::Mul => Some(Float(a * b)),
+                        BinOp::Div if b != 0.0 => Some(Float(a / b)),
+                        _ => None,
+                    }
+                }
+            }
+        }
+        _ => None,
+    }
+}
 
 impl TypeChecker {
     /// タプル分割束縛 `let a, b = expr` を型検査する。
@@ -102,7 +148,22 @@ impl TypeChecker {
             self.require_mut_for_python_object(name, binding, &ty);
         }
         self.note_binding(name, &ty);
+        // モジュールの最上位の `const` の数・真偽値（speed_plan.md 2-14）。宣言した型と値の型が同じときだけ
+        let konst = (matches!(stmt, Stmt::Const(..)) && self.state.scope_depth() == 0 && !self.state.in_deferred_body())
+            .then(|| const_lit(expr))
+            .flatten()
+            .filter(|lit| {
+                matches!(
+                    (lit, &ty),
+                    (ConstLit::Int(_), InferredType::Int)
+                        | (ConstLit::Float(_), InferredType::Float)
+                        | (ConstLit::Bool(_), InferredType::Bool)
+                )
+            });
         self.declare(name.to_string(), ty, mutable);
+        if let Some(lit) = konst {
+            self.state.set_konst(name, lit);
+        }
     }
 
     /// Python のオブジェクトを持ちうる型か（pandas_import_plan.md の D-3・1-2）。コンテナの要素も見る（`list[pd.DataFrame]`）。
@@ -141,3 +202,7 @@ impl TypeChecker {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "bindings/tests.rs"]
+mod tests;

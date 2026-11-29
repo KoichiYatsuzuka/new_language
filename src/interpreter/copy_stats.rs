@@ -119,7 +119,14 @@ fn measure(val: &Value, nodes: &mut u64, elems: &mut u64) {
                 }
             }
         }
-        Value::List(rc) | Value::Set(rc) => {
+        Value::List(rc) => {
+            *nodes += 1;
+            if let Ok(xs) = rc.try_borrow() {
+                *elems += xs.len() as u64;
+                xs.iter().for_each(|v| measure(v, nodes, elems));
+            }
+        }
+        Value::Set(rc) => {
             *nodes += 1;
             if let Ok(xs) = rc.try_borrow() {
                 *elems += xs.len() as u64;

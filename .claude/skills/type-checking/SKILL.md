@@ -28,7 +28,7 @@ The type checker works with the `InferredType` enum defined in `src/type_check/t
 | `SetOf(T)` | Homogeneous set |
 | `FrozenSet` / `FrozenSetOf(T)` | `frozenset` / `frozenset[T]` (python_builtins_plan.md 3-1). Mirrors `Set` / `SetOf` at every site; not assignable to/from `set[T]`. Set operators keep the left operand's kind; `==` and `<=` between set and frozenset are allowed (`binop.rs`) |
 | `PyList(T)` / `PyDict(K, V)` / `PySet(T)` | `py_list[T]` / `py_dict[K, V]` / `py_set[T]` — the value is a CPython list / dict / set (`Value::PyObject`; pandas_import_plan.md D-12 / 2-7). Not assignable to/from Arrow collections (the cast `=>` converts: `py_collection_cast` in `infer.rs`); an Arrow collection as an element is `ArrowCollectionInPython`. Element `Unresolved` = the bare name, only valid in type tests. Python-semantics operators (`py_collection_binop`), closed method table `names::PY_COLLECTION_METHODS` with return types in `py_collection_method_return`. Bound with `mut` (`holds_cpython_object`) |
-| `Bytes` | `bytes` (3-1): index → `Int`, slice / `+` / `*` → `Bytes`, iteration → `Int`, `x in b` needs `Int` or `Bytes` (`binop.rs`); method results in `builtin_collection_method_return` (`s.encode()` → `Bytes`) |
+| `Bytes` | `bytes` (3-1): index → `Int`, slice / `+` / `*` → `Bytes`, iteration → `Int`, `x in b` needs `Int` or `Bytes` (`binop.rs`); method results in `builtin_collection_method_return` (`str` methods: `str_method_return`, every name in `BUILTIN_VALUE_METHODS`; `list`: `append` / `sort` → `None`, `pop` → the element; speed_plan.md D-8) |
 | `Dict` | Untyped dict |
 | `DictOf(K, V)` | Dict with key type `K` and value type `V` |
 | `Tuple(Vec<T>)` | Fixed-length tuple with per-element types |
@@ -205,7 +205,8 @@ See the table below. `Any` or `Union` on either side → error (explicit downcas
 | `+` | `float + float`, mixed int/float | `Float` |
 | `+` | `str + str` | `Str` |
 | `+` | `bytes + bytes` | `Bytes` (mixing `bytes` and `str` is an error) |
-| `-`, `*`, `**` | int, int | `Int` |
+| `-`, `*` | int, int | `Int` |
+| `**`, `**=` | int, int | `Int` when the exponent is a non-negative int literal, else `Union[int, float]` (`int_pow_result`, known_bugs.md #44) |
 | `-`, `*`, `**` | float or mixed | `Float` |
 | `/` | any | `Float` |
 | `//`, `%` | `int, int` | `Int` |
@@ -314,6 +315,10 @@ pandas_import_plan.md 6-5; empty otherwise). `resolve_protocols` turns the `Name
 - Type parameters are replaced by the arguments (`protocol_subst`; a bare generic protocol in a type test reads them as
   `Unresolved`). The members of a protocol-typed value are read the same way (`protocol_members`): method calls on it are
   checked against the requirement's signature (`check_protocol_method_call`) and fields have the substituted type.
+- A method call on an **instance** whose class method table lacks the method — a trait-typed value (`s: Shape`) or a class
+  using a trait's default method — is checked against the trait's declared signature (`check_instance_method_call` →
+  `trait_method_sigs_of`, which walks the bases; traits with type parameters are skipped). The class definition check
+  already guarantees implementations return the declared type (speed_plan.md D-11 / U-3; it used to be `Unresolved`).
 - Methods match by **subtyping** (`method_sig_matches_protocol`): parameters may be wider, the return narrower; names and
   counts must match. Fields must have the same type both ways.
 - Self-referential protocols stop through `TypeChecker::protocol_assumptions` (a pair being checked is assumed to hold).
@@ -686,6 +691,7 @@ position change shows up there as an intended diff.
 | `MissingReturnTypeAnn { func_name }` | Function has no return type annotation |
 | `UnknownKeywordArg { func_name, arg_name }` | Keyword argument name not found in the signature |
 | `NoMatchingOverload { func_name, got, available }` | Overload call — no overload has a matching argument count |
+| `OverloadNotDistinguishable { func_name, other_line }` | Two `fn` of the same name in one block that some argument list matches both (`overload_groups.rs`; `other_line` 0 = the `__init__` generated from the fields) — known_bugs.md #67 |
 | `SelfTypeMismatch { method, param_name, expected_class, got_class }` | `Self`-typed parameter receives an instance of the wrong class |
 | `OperationOnAny { op }` | Any binary/unary op or attribute access on `Any` — explicit downcast required |
 | `OperationOnUnion { union_type, op }` | Same as above but on a `Union` type |

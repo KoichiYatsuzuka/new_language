@@ -149,6 +149,8 @@ impl TypeChecker {
             .iter()
             .map(|m| {
                 let sig = FnSig {
+                    // 既定値の値は持たない（呼ぶ側に焼き入れない・call_speed_plan.md 5-1）
+                    literal_defaults: Vec::new(),
                     param_mutable: m.params.iter().map(|(_, pmut, _)| *pmut).collect(),
                     params: m.params.iter().map(|(pname, _, pty)| (pname.clone(), Some(sub(pty)))).collect(),
                     required_count: m.params.len(),

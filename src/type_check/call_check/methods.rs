@@ -19,6 +19,53 @@ impl TypeChecker {
             .class_methods(cls_name)
             .and_then(|m| m.get(method_name))
             .cloned()?;
+        self.check_found_method_sigs(cls_name, method_name, sigs, arg_data, args)
+    }
+
+    /// インスタンスのメソッド呼び出し（`obj.m(..)`）の引数を検査し、戻り値の型を返す。クラスのメソッドの表に無ければ、trait の宣言の
+    /// シグネチャで検査する: 受け手の型が trait（`s: Shape`）のときと、クラスが trait の既定の実装を使うとき（speed_plan.md の U-3・D-11）。
+    /// 実装の戻り値の型が trait の宣言と同じことは、クラスの定義の検査が確かめている。
+    /// ⚠ 以前は trait の表を引かず、戻り値が `Unresolved`（`let q: str = s.area()` が黙って通った）で、引数も検査していなかった。
+    /// ⚠ 型引数を持つ trait は引かない（宣言の型変数を具体化する表を持っていない）。
+    pub(in crate::type_check) fn check_instance_method_call(
+        &mut self,
+        cls_name: &str,
+        method_name: &str,
+        arg_data: &[(Option<String>, InferredType)],
+        args: &[CallArg],
+    ) -> Option<InferredType> {
+        if self.registry.class_methods(cls_name).is_some_and(|m| m.contains_key(method_name)) {
+            return self.check_self_type_params(cls_name, method_name, arg_data, args);
+        }
+        let sigs = self.trait_method_sigs_of(cls_name, method_name, 0)?;
+        self.check_found_method_sigs(cls_name, method_name, sigs, arg_data, args)
+    }
+
+    /// `name`（trait か、trait を実装するクラス）から届く trait の宣言の `method` のシグネチャ（基底を順に辿る）。
+    fn trait_method_sigs_of(&self, name: &str, method: &str, depth: usize) -> Option<Vec<FnSig>> {
+        if depth > 32 {
+            return None;
+        }
+        if self.registry.is_known_trait(name) && self.registry.template_params(name).is_none_or(|p| p.is_empty()) {
+            if let Some(sigs) = self.registry.trait_methods(name).and_then(|m| m.get(method)) {
+                return Some(sigs.clone());
+            }
+        }
+        self.registry
+            .class_bases(name)?
+            .to_vec()
+            .iter()
+            .find_map(|b| self.trait_method_sigs_of(b, method, depth + 1))
+    }
+
+    fn check_found_method_sigs(
+        &mut self,
+        cls_name: &str,
+        method_name: &str,
+        sigs: Vec<FnSig>,
+        arg_data: &[(Option<String>, InferredType)],
+        args: &[CallArg],
+    ) -> Option<InferredType> {
         // Static methods have no implicit receiver; instance/class methods add +1 for self/cls
         let is_static = self.registry.is_static_method(cls_name, method_name);
         self.check_method_sigs(cls_name, method_name, &sigs, is_static, arg_data, args)

@@ -1,0 +1,202 @@
+# const_values.ar — モジュールの最上位の const の数・真偽値は定数として読む・大域の読み・単項の演算（speed_plan.md 2-14）
+# コンパイル済みコードは gate/ffi/native_globals.ar が同じ値を確かめる。
+from ...lib.check import check_eq
+
+# 後で宣言する const を読む関数（定義の時点では束縛されていないので、定数にしない）
+fn read_late() -> int:
+    return LATE
+
+fn late_twice() -> int:
+    return read_late() * 2
+
+const A = 2
+const B: int = A * 3 + 1
+const H: float = -0.5
+const F = H / 2
+const MIXED = A * 1.25 - B
+const ON = True
+const OFF: bool = False
+const NAME = "abc"
+const BIG = 9223372036854775807
+const XS = [1, 2, 3]
+
+mut counter: int = 10
+mut level: float = 1.5
+let label = "lbl"
+let table: list[int] = [4, 5, 6]
+
+fn sums() -> list[str]:
+    mut t = 0
+    mut i = 0
+    while i < B:
+        if ON and not OFF:
+            t += A
+        i += 1
+    return [str(t), str(F), str(MIXED), str(H * 2.0 + float(A)), str(-F), str(BIG), str(-B), str(~A)]
+
+fn texts() -> str:
+    return NAME + f"{A}/{H}/{ON}" + label
+
+fn fold_like() -> list[bool]:
+    return [A == 2, B != 7, H < F, F >= -0.25, A in XS, B in [7], NAME == "abc"]
+
+fn matches(let n: int) -> str:
+    match n:
+        case A:
+            return "A"
+        case B:
+            return "B"
+        case _:
+            return "other"
+
+fn shadow_param(let A: int) -> int:
+    return A + B
+
+fn shadow_inner() -> int:
+    fn g(let B: int) -> int:
+        return B * A
+    return g(150)
+
+fn default_arg(let n: int = B, let x: float = F) -> float:
+    return float(n) + x
+
+fn nested() -> int:
+    fn g(let n: int) -> int:
+        return n + B
+    let k = A
+    mut m = B
+    m += 1
+    return g(k) + m
+
+fn comp() -> list[int]:
+    return for i in range(A) ->list[int]:
+        loop_yield i * B
+
+fn gen_values() -> list[int]:
+    mut out: list[int] = []
+    for v in values():
+        out.append(v)
+    return out
+
+gen values() -> int:
+    yield A
+    yield B
+
+class Box:
+    mut v: int
+    const SIDE: int = 3
+
+    fn area(let self) -> int:
+        return self.v * B + self.SIDE
+
+    fn total(let self, let extra: int = A) -> int:
+        return self.v + extra
+
+trait Scaled:
+    fn scale(let self) -> float:
+        return H * 4.0
+
+class Item(Scaled):
+    mut n: int
+
+# 大域の変数（書き換えられる・リスト・文字列・関数・クラス）
+fn read_counter() -> int:
+    return counter + A
+
+fn read_level(let n: int) -> float:
+    mut acc = 0.0
+    for i in range(n):
+        acc += level
+    return acc - min(level, 0.25)
+
+fn bump(let n: int) -> None:
+    counter += n
+    level = float(counter) / 4.0
+
+fn read_table(let i: int) -> int:
+    return table[i] + len(table) + len(XS)
+
+fn sums_len() -> float:
+    return float(len(sums()))
+
+fn read_label() -> bool:
+    return label == "lbl"
+
+fn read_fn() -> int:
+    let f = read_counter
+    return f()
+
+fn read_class() -> int:
+    let c = Box
+    return c(4).area()
+
+# 大域に無い組み込みの値
+fn builtin_values(let n: int) -> list[str]:
+    let f = repr
+    return [f("x"), str(f is None)]
+
+fn sort_by(let xs: list[int]) -> list[int]:
+    return sorted(xs, key=abs)
+
+# 数の単項の演算
+fn unary(let i: int, let x: float) -> list[str]:
+    let n = -i
+    let y = -x
+    return [str(n), str(y), str(~i), str(-(-i)), str(-(x * 2.0)), str(-n + i), str(- -x)]
+
+const LATE = 5
+
+check_eq(sums(), ["14", "-0.25", "-4.5", "1.0", "0.25", "9223372036854775807", "-7", "-3"], "numeric constants")
+check_eq(texts(), "abc2/-0.5/Truelbl", "constants in strings")
+check_eq(fold_like(), [True, False, True, True, True, True, True], "comparisons")
+check_eq([matches(2), matches(7), matches(3)], ["A", "B", "other"], "match on constants")
+check_eq([shadow_param(100), shadow_inner()], [107, 300], "names that hide a constant")
+check_eq([default_arg(), default_arg(1), default_arg(1, 2.0)], [6.75, 0.75, 3.0], "default arguments")
+check_eq(nested(), 17, "nested functions")
+check_eq(comp(), [0, 7], "loop expression")
+check_eq(gen_values(), [2, 7], "generator")
+check_eq([Box(2).area(), Box(2).total(), Box(2).total(5)], [17, 4, 7], "methods")
+check_eq(Item(1).scale(), -2.0, "trait default")
+check_eq([read_late(), late_twice()], [5, 10], "a constant declared later")
+
+check_eq([read_counter(), read_fn()], [12, 12], "global int")
+check_eq(read_level(4), 5.75, "global float")
+bump(6)
+check_eq([read_counter(), read_level(1)], [18, 3.75], "globals written by a function")
+check_eq([read_table(1), read_table(-1)], [11, 12], "global lists")
+check_eq([read_label(), read_class()], [True, 31], "global str and class")
+check_eq(builtin_values(1), ["'x'", "False"], "a builtin as a value")
+check_eq(sort_by([3, -1, -2]), [-1, -2, 3], "a builtin as key")
+check_eq(unary(3, 1.5), ["-3", "-1.5", "-4", "3", "-3.0", "6", "1.5"], "unary")
+
+# ── 最上位の読みと、最上位の途中（const が束縛される前）の呼び出し ──
+check_eq([A + 1, -B, A * B], [3, -7, 14], "top level")
+for i in range(A):
+    counter += B
+check_eq(read_counter(), 18 + 14, "top level loop")
+
+fn read_after() -> int:
+    return AFTER
+
+mut early = ""
+try:
+    read_after()
+except NameError as e:
+    early = str(e)
+check_eq(early, "'AFTER' is not defined", "read before the constant is bound")
+const AFTER = 8
+check_eq(read_after(), 8, "read after the constant is bound")
+
+# テンプレート
+fn twice[T](let x: T) -> int:
+    return B * 2
+
+fn use_twice() -> list[int]:
+    return [twice[int](1), twice[str]("a")]
+check_eq(use_twice(), [14, 14], "templates")
+
+# 関数の中の const・クラスの const は別の束縛
+fn local_const(let n: int) -> int:
+    const K = 10
+    return n * K + Box.SIDE
+check_eq(local_const(2), 23, "local and class constants")

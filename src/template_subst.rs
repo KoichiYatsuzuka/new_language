@@ -235,9 +235,11 @@ pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Exp
         ),
         // `^対象` の対象は普通の式なので、型注釈の置換はそのまま降りる。
         Expr::MetaInfo(target) => Expr::MetaInfo(Box::new(subst_expr(target, type_map))),
-        Expr::Ident { name, node_id, res, span } => Expr::Ident {
+        Expr::Ident { name, node_id, konst, res, span } => Expr::Ident {
             name: name.clone(),
             node_id: fresh_node_id(*node_id),
+            // 同じ場所の読みの写しなので、`const` の値もそのまま
+            konst: konst.clone(),
             res: res.clone(),
             span: span.clone(),
         },

@@ -1,0 +1,59 @@
+# native_dispatch.ar — コンパイル済みコードの trait 型の受け手・演算子のメソッド・enum が VM と同じ（speed_plan.md 2-16）
+# VM 側は gate/lang/classes/dispatch.ar が同じ値を確かめる。
+import test_modules.native_dispatch_module as m
+from ..lib.check import check_eq
+
+fn fails(let f: function[]->Any) -> str:
+    try:
+        f()
+    except ValueError as e:
+        return "ValueError: " + str(e)
+    except TypeError as e:
+        return "TypeError: " + str(e)
+    return "no error"
+
+mut shapes: list[m.Shape] = [m.Square(2.0), m.Circle(1.0, 0), m.Tri(3.0)]
+check_eq([m.total(shapes), m.names(shapes)], [8.5, "square,circle0,tri,"], "trait receivers")
+check_eq([m.counts(m.Square(1.0), 3), m.counts(m.Circle(1.0, 0), 3), m.counts(m.Tri(1.0), 3)], [172, 32, 1143], "int results")
+check_eq(m.grow_all(shapes), [4.0, 16.0, 2.0, 12.0, 23.0, 11.5], "mut self")
+check_eq(m.total(shapes), 8.5, "the copies of the loop were changed")
+mut sq = m.Square(1.0)
+mut tr = m.Tri(1.0)
+check_eq([m.grow_one(sq, 1.0), sq.w, m.grow_one(tr, 1.0), tr.b], [3.0 + 9.0, 3.0, 21.0 + 10.5, 21.0], "a mutable receiver")
+check_eq([m.Holder(m.Square(3.0)).area(), m.Holder(m.Tri(4.0)).area()], [10.0, 3.0], "a field")
+fn f1() -> Any:
+    return m.failing(m.Square(1.0), True)
+fn f2() -> Any:
+    return m.failing(m.Tri(1.0), False)
+check_eq([fails(f1), fails(f2), m.trace], ["ValueError: square", "ValueError: tri", []], "exceptions")
+check_eq([m.failing(m.Square(2.0), False), m.failing(m.Circle(1.0, 0), True), m.trace], [5.0, 5.0, ["after", "after"]], "no exception")
+
+# 演算子
+let a = m.Vec2(1.0, 2.0)
+let b = m.Vec2(3.0, 4.0)
+check_eq(m.sums(a, b), [4.0, 6.0, 11.0, 16.0, 11.0, 33.0], "operators")
+check_eq(m.mutable_sums(), [100.0, 6.0, 50.0, 53.0, 6.0], "operands are not shared")
+check_eq([m.accumulate([a, b, b]).x, a.x, b.y], [7.0, 1.0, 4.0], "in a loop")
+check_eq([m.compares(a, b), m.compares(a, m.Vec2(1.0, 2.0))],
+         [[False, True, True, False, True], [True, False, False, True, True]], "comparisons")
+m.trace = []
+check_eq([m.moneys(m.Money(7), m.Money(2)), m.moneys(m.Money(2), m.Money(2)), m.trace],
+         [[5, 3, False, True, "ne"], [0, 1, True, False], ["sub", "ne", "ne", "sub", "ne", "ne"]], "order of calls")
+m.trace = []
+fn d0() -> Any:
+    return m.divide(m.Money(1), 0)
+check_eq([fails(d0), len(m.trace), m.divide(m.Money(9), 2), m.trace], ["ValueError: zero", 0, 4, ["after"]], "an exception of an operator")
+check_eq([m.picky(m.Picky(2), m.Right(3)), (5 + m.Money(1)).n], [[3, "right3"], 6], "NotImplemented and reflected methods")
+
+# enum
+check_eq([m.is_green(m.Color.GREEN), m.is_green(m.Color.RED)], [True, False], "a member")
+check_eq([m.pick(m.Color.RED), m.pick(m.Color.GREEN), m.pick(m.Color.BLUE)], ["red", "not blue", "blue3"], "conditions")
+check_eq([m.by_match(m.Color.RED), m.by_match(m.Color.GREEN), m.by_match(m.Color.BLUE)], [1, 0, 3], "match")
+check_eq([m.members(), m.members()], [[True, True, False, m.Color.GREEN, m.Color.BLUE, 1, True]] * 2, "values")
+check_eq([m.count_red([m.Color.RED, m.Color.BLUE, m.Color.RED]), m.count_red([m.Color.RED] * 20)], [2, 20], "in a loop")
+check_eq([m.any_color(m.Color.RED), m.any_color(m.Color.BLUE), m.any_color(m.Other.RED), m.any_color(1)], ["red", "color", "other", "other"], "other values")
+check_eq(m.local_attr(m.Paint(70)), [70, 1], "an attribute of a local name")
+fn declined() -> Any:
+    return m.never_sub(m.Never(1), m.Never(2))
+check_eq([fails(declined)[:9], m.never_second(m.Never(1), m.Second(2))], ["TypeError", 3], "a compiled operator that declines")
+check_eq([m.local_name(m.Other.RED), m.Color.RED == m.Color.RED, m.Color.RED == m.Color.BLUE], [True, True, False], "a local name")

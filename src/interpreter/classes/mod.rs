@@ -191,7 +191,7 @@ fn file_insert(fd: &mut super::FileData, bytes: &[u8]) {
 
 mod freeze;
 mod instantiate;
-pub(crate) use instantiate::AutoInitSlot;
+pub(crate) use instantiate::AutoInitPlan;
 mod lookup;
 mod method_call;
 // レシーバ種別ごとのメソッドディスパッチ（#63 で `method_call.rs` から切り出し）。
@@ -205,4 +205,7 @@ mod dict_methods;
 mod frozen_list_methods;
 mod object_methods;
 mod set_methods;
+// 番号で呼ぶ組み込みの値のメソッド（speed_plan.md 2-4）
+mod fast_methods;
+pub(crate) use fast_methods::FastMethod;
 mod string_methods;

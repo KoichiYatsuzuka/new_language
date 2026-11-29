@@ -1,0 +1,59 @@
+# native_unpack.ar — コンパイル済みコードの組の分解と多ターゲットの for が VM と同じ（speed_plan.md 2-20）
+# VM 側は gate/lang/control_flow/unpack.ar が同じ値を確かめる。
+import test_modules.native_unpack_module as m
+from ..lib.check import check_eq
+
+import[py] collections as pyc
+
+fn err(let f: function[]->Any) -> str:
+    try:
+        return "no error: " + str(f())
+    except ValueError as e:
+        return "ValueError: " + str(e)
+    except TypeError as e:
+        return "TypeError: " + str(e)
+
+check_eq(m.literals(3), [3, 1.5, "t!", False, 1.5, 3, 1, "xy", None], "literals")
+m.seen = []
+check_eq([m.from_values((4, 0.5, "s")), m.seen], [[4, 1.5, "s", 4, "s4", 4], ["pair 4"]], "values")
+mut v1 = m.V(1.0, "v")
+check_eq(m.instances(v1), [1.0, 50.0, 9.0, 7.0, 8.0, 1.0, 2.0, 100.0], "instances")
+m.seen = []
+check_eq(m.hooks(), ["freeze 1"], "__freeze__")
+check_eq([m.swap_loop(10), m.nested((1, ("a", 2.5)))], [[55, 89], [1, "a", 2.5]], "swaps and nests")
+check_eq(m.pairs([(1, "a"), (2, "b"), (3, "c"), (5, "d"), (6, "e")]), [[[1, "a"], [3, "c"], "a", "b", "c", "d", "e"], 4 + 170], "pairs")
+check_eq(m.floats([(1.0, 2.0), (3.0, 4.0)]), 14.0, "floats")
+mut vs = [m.V(1.0, "p"), m.V(2.0, "q")]
+check_eq([m.instance_pairs(vs, ["1", "2", "3"]), vs[0].x, vs[1].x], [["1p", "2q", 1.0, 3.0], 1.0, 2.0], "zip and enumerate of instances")
+check_eq(m.enumerated([7, 8], ["a", "b"], -1), [7, 108, "5a", "6b", [0, "b"], "a0", "b1", 0, 1, 7, 8, 0, 2, 4, "p0", "q1", 0.0, 1.5], "enumerate")
+check_eq(m.gen_source(), [[2, 0], [3, 1], [4, 4]], "enumerate of a generator")
+check_eq(m.items({"a": 1, "b": 2}, {1: 0.5}, {"k": m.V(0.0, "n")}, {"l": [1, 2]}), ["a1", "b2", 1.5, "kn", 2, 100, 100, 5, 5, "a", "b", "a2", "b2", [1, True], [2, False]], "items")
+mut dv = [(m.V(1.0, "z"), m.V(2.0, "y"))]
+check_eq([m.shared(dv), dv[0][0].x], [6.0, 5.0], "elements of a mut list")
+check_eq(m.expressions([(1, 2), (3, 4)], {"a": 1, "b": 2}), [[2, 12], ["b"], [1], ["4"], [0, 5]], "expressions")
+check_eq([m.counts(3), m.same_names([(1, "a")]), m.total_of_generator({"a": 1, "b": 2})], [{"a0": 2, "b0": 4, "a1": 1, "b1": 2}, [1, "x", 1.5, "last"], "a1b2"], "loops")
+m.seen = []
+fn b1() -> Any:
+    return m.bad_for([(1, 2), (3, 4, 5)])
+fn b2() -> Any:
+    return m.bad_for([[1, 2]])
+fn b3() -> Any:
+    return m.bad_let((1, 2, 3))
+fn b4() -> Any:
+    return m.bad_let([1, 2])
+fn b5() -> Any:
+    return m.bad_rest((1,))
+mut od = pyc.OrderedDict()
+fn b6() -> Any:
+    return m.bad_for([(1, od)])
+check_eq([err(b1), m.seen], ["ValueError: not enough values to unpack (expected 2, got 3)", ["body"]], "a wrong number of values")
+check_eq(err(b2), "TypeError: cannot unpack non-tuple value in for loop", "not a tuple")
+check_eq([err(b3), err(b4)], ["TypeError: not enough values to unpack (expected 2, got 3)", "TypeError: cannot unpack non-tuple value in tuple assignment"], "let")
+check_eq([err(b5), m.bad_rest((1, 2, 3, 4))], ["TypeError: not enough values to unpack (need at least 2, got 1)", 2], "the rest")
+check_eq(err(b6).startswith("TypeError: loop variable 'b' receives a Python object"), True, "a Python object")
+check_eq(m.bad_for([(1, 2), (3, 4)]), 2, "no error")
+m.seen = []
+fn b7() -> Any:
+    return m.single([1, od, 2])
+check_eq([err(b7).startswith("TypeError: loop variable 'x' receives a Python object"), len(m.seen), m.single([1, "a", None])], [True, 1, 3], "a Python object in a loop")
+check_eq(m.mutated_copies([m.V(1.0, "a")]), [10.0, 3.0, 1.0, 1.5], "for mut")

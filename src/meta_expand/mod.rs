@@ -658,7 +658,9 @@ impl Expander {
             )
             .map_err(|e| format!("MetaError: internal — {e}"))?;
         let tokens = crate::lexer::Lexer::new(PRELUDE, "<meta-prelude>").tokenize();
-        let stmts = crate::parser::Parser::new(tokens, None)
+        let mut parser = crate::parser::Parser::new(tokens, None);
+        parser.use_detached_node_ids();
+        let stmts = parser
             .parse_program()
             .map_err(|e| format!("MetaError: internal — the expander prelude does not parse: {e}"))?;
         for st in &stmts {

@@ -79,7 +79,8 @@ raise                               # 現在の例外を再送出 (bare raise)
 
 **実行**:
 1. `exc` がある場合: 式を評価 → `Value::Instance` であることを確認
-2. `exc` がない場合: `current_exception` を再送出
+2. `exc` がない場合: **今処理している例外**（いちばん内側の `except` の本体・`finally` の例外の道）を再送出。`except` の中で別の
+   例外を捕まえても、その処理が終われば元に戻る（CPython の exc_info と同じ）。処理している例外が無ければ `RuntimeError`
 3. スタックフレームを構築して `RaisedError` を作成
 4. `ExecResult::Raise(raised_error)` を返す
 

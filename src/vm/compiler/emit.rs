@@ -5,7 +5,7 @@
 
 
 use crate::ast::{
-    BinOp, Expr, Stmt, Resolution,
+    BinOp, ConstLit, Expr, Stmt, Resolution,
 };
 use crate::interpreter::Value;
 
@@ -64,6 +64,39 @@ impl Compiler {
         let idx = self.chunk.consts.len() as u32;
         self.chunk.consts.push(v);
         idx
+    }
+
+    /// 式の評価で、この関数の局所変数（frame の欄）が束縛し直されうるか（保守的・speed_plan.md 3-8 の `SubscriptLocal`）。
+    /// 束縛し直しは文（`StoreLocal`）でしか起きないので、文を持つ式（`block` / `if` / `for` / `while` / `match` の式）を含めば真。
+    /// 関数の呼び出しは呼び出し側の欄を書き換えない（入れ子の関数が書き換える名前はセルになり、欄を持たない）。
+    /// ⚠ 分からない形は真（融合しない側）に倒す。
+    pub(super) fn may_rebind_locals(e: &Expr) -> bool {
+        use crate::ast::CallArg;
+        match e {
+            Expr::Int(_)
+            | Expr::Float(_)
+            | Expr::ImaginaryLit(_)
+            | Expr::Str(_)
+            | Expr::Bool(_)
+            | Expr::None
+            | Expr::Undefined
+            | Expr::Ident { .. } => false,
+            Expr::Attr { object, .. } | Expr::TraitAccess { object, .. } => Self::may_rebind_locals(object),
+            Expr::BinOp { left, right, .. } => Self::may_rebind_locals(left) || Self::may_rebind_locals(right),
+            Expr::UnaryOp { operand, .. } => Self::may_rebind_locals(operand),
+            Expr::Subscript { object, index, .. } => Self::may_rebind_locals(object) || Self::may_rebind_locals(index),
+            Expr::Cast { object, .. } => Self::may_rebind_locals(object),
+            Expr::IsType { expr, .. } | Expr::MustBe { expr, .. } => Self::may_rebind_locals(expr),
+            Expr::Call { func, args, .. } => {
+                Self::may_rebind_locals(func)
+                    || args.iter().any(|a| match a {
+                        CallArg::Positional(e) | CallArg::Keyword { value: e, .. } => Self::may_rebind_locals(e),
+                        CallArg::Variadic(es) => es.iter().any(Self::may_rebind_locals),
+                        _ => true,
+                    })
+            }
+            _ => true,
+        }
     }
 
     /// 式が「単純なローカル読み」なら slot を返す（超命令の融合判定, #2）。
@@ -127,6 +160,12 @@ impl Compiler {
             Expr::Int(n) => Some(Value::Int(*n)),
             Expr::Float(f) => Some(Value::Float(*f)),
             Expr::Bool(b) => Some(Value::Bool(*b)),
+            // 最上位の `const` の読み（speed_plan.md 2-14）
+            Expr::Ident { konst, .. } => konst.get().map(|lit| match lit {
+                ConstLit::Int(n) => Value::Int(n),
+                ConstLit::Float(f) => Value::Float(f),
+                ConstLit::Bool(b) => Value::Bool(b),
+            }),
             _ => None,
         }
     }
@@ -144,9 +183,7 @@ impl Compiler {
     ) -> Option<crate::type_check::BinOperandKind> {
         let (l, r) = (self.expr_prim(left)?, self.expr_prim(right)?);
         // 両方がリテラルなら特化しても意味が無い（定数同士）。
-        if matches!(left, Expr::Int(_) | Expr::Float(_))
-            && matches!(right, Expr::Int(_) | Expr::Float(_))
-        {
+        if Self::as_const_lit(left).is_some() && Self::as_const_lit(right).is_some() {
             return None;
         }
         Self::pair_kind(l, r)
@@ -167,6 +204,11 @@ impl Compiler {
         match e {
             Expr::Int(_) => Some("int"),
             Expr::Float(_) => Some("float"),
+            Expr::Ident { konst, .. } if konst.get().is_some() => match konst.get() {
+                Some(ConstLit::Int(_)) => Some("int"),
+                Some(ConstLit::Float(_)) => Some("float"),
+                _ => None,
+            },
             _ => self.slot_prim(self.as_local(e)?),
         }
     }
@@ -465,7 +507,8 @@ impl Compiler {
     ///
     /// ⚠ `CompileMode::DebugRepl` は名前引き（`LoadName`）なので融合しない。
     fn global_read_name<'a>(&self, e: &'a Expr) -> Option<&'a str> {
-        if self.mode.is_debug_repl() {
+        // 最上位の `const` の読みは定数（speed_plan.md 2-14）
+        if self.mode.is_debug_repl() || Self::as_const_lit(e).is_some() {
             return None;
         }
         match e {
@@ -647,6 +690,8 @@ impl Compiler {
         let idx = self.chunk.names.len() as u32;
         self.chunk.names.push(name.to_string());
         self.chunk.attr_caches.push(crate::ast::AttrCache::default());
+        self.chunk.ns_fns.push(Default::default());
+        self.chunk.method_fns.push(Default::default());
         idx
     }
 

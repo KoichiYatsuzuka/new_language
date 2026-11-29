@@ -12,7 +12,7 @@ use {
 /// CPython の `binary_op1` / `do_richcompare` と同じ組: 算術は `__add__` / `__radd__`、比較は向きを入れ替えた名前
 /// （`a < b` の右は `b.__gt__(a)`）、`==` / `!=` は同じ名前。演算子メソッドで解かない演算子は `None`。
 /// ⚠ 左の名前は型検査の `check_dunder_operand` / `binop_result_type` と一致させること。
-fn dunder_pair(op: &BinOp) -> Option<(&'static str, &'static str)> {
+pub(crate) fn dunder_pair(op: &BinOp) -> Option<(&'static str, &'static str)> {
     Some(match op {
         BinOp::Add => ("__add__", "__radd__"),
         BinOp::Sub => ("__sub__", "__rsub__"),
@@ -36,10 +36,18 @@ fn dunder_pair(op: &BinOp) -> Option<(&'static str, &'static str)> {
     })
 }
 
+/// [`dunder_pair`] の名前の全部（`ClassValue::has_operator_method`）。
+pub(crate) const OPERATOR_METHODS: [&str; 30] = [
+    "__add__", "__radd__", "__sub__", "__rsub__", "__mul__", "__rmul__", "__truediv__", "__rtruediv__", "__floordiv__",
+    "__rfloordiv__", "__mod__", "__rmod__", "__pow__", "__rpow__", "__and__", "__rand__", "__or__", "__ror__", "__xor__",
+    "__rxor__", "__lshift__", "__rlshift__", "__rshift__", "__rrshift__", "__eq__", "__ne__", "__lt__", "__gt__",
+    "__le__", "__ge__",
+];
+
 /// `set` / `frozenset` の要素（どちらでもなければ `None`）。集合の演算子・比較・メソッドの引数が使う（タスク 3-1）。
 pub(crate) fn set_like_items(v: &Value) -> Option<Vec<Value>> {
     match v {
-        Value::Set(s) => Some(s.borrow().clone()),
+        Value::Set(s) => Some(s.borrow().to_vec()),
         Value::FrozenSet(s) => Some(s.to_vec()),
         _ => None,
     }
@@ -106,6 +114,18 @@ impl Interpreter {
     /// 演算子メソッドは CPython と同じ手順で探す（[`Self::binop_by_dunders`]・タスク 6-12）。どちらの側にも無ければ
     /// `apply_binop` へフォールバック。
     pub(crate) fn apply_binop_dyn(&mut self, op: &BinOp, lv: Value, rv: Value) -> Result<Value, String> {
+        // enum のメンバーどうしの等値（speed_plan.md 2-16）
+        if let (BinOp::Eq | BinOp::NotEq, Value::Instance(a), Value::Instance(b)) = (op, &lv, &rv) {
+            if let Some(eq) = super::item_fast::enum_eq_fast(a, b) {
+                return Ok(Value::Bool(eq == matches!(op, BinOp::Eq)));
+            }
+        }
+        // `in`: 借りたまま探せる形（speed_plan.md 2-15）
+        if let BinOp::In | BinOp::NotIn = op {
+            if let Some(found) = super::item_fast::contains_fast(&rv, crate::interpreter::KeyRef::of(&lv)) {
+                return Ok(Value::Bool(found == matches!(op, BinOp::In)));
+            }
+        }
         if let Some(r) = self.binop_by_dunders(op, &lv, &rv)? {
             return Ok(r);
         }
@@ -199,6 +219,13 @@ impl Interpreter {
     /// ⚠ 左が組み込みの値（`2 * v`）なら、組み込みの演算が右のインスタンスを知らない（CPython の `int.__mul__` が
     ///   `NotImplemented` を返す）のと同じに扱って右を試す。例外は `str % x`（書式・CPython も `str.__mod__` が答える）。
     fn binop_by_dunders(&mut self, op: &BinOp, lv: &Value, rv: &Value) -> Result<Option<Value>, String> {
+        // 等値は、どちらのクラスも演算子のメソッドを持たなければ、今までの規則（中身・同一性）へ（名前の表を引かない・2-16）
+        if let BinOp::Eq | BinOp::NotEq = op {
+            let has = |v: &Value| matches!(v, Value::Instance(i) if i.borrow().class.has_operator_method());
+            if !has(lv) && !has(rv) {
+                return Ok(None);
+            }
+        }
         let class_of = |v: &Value| match v {
             Value::Instance(i) => Some(i.borrow().class.clone()),
             _ => None,
@@ -335,7 +362,8 @@ impl Interpreter {
     /// 要素を列挙できない容れ物（`str` / `dict` / 非コンテナ）は `None`。
     pub(crate) fn membership_items(&self, container: &Value) -> Option<Vec<Value>> {
         match container {
-            Value::List(rc) | Value::Set(rc) => Some(rc.borrow().clone()),
+            Value::List(rc) => Some(rc.borrow().clone()),
+            Value::Set(rc) => Some(rc.borrow().to_vec()),
             Value::FrozenSet(s) => Some(s.to_vec()),
             Value::Tuple(t) => Some(t.all_values().to_vec()),
             Value::FrozenList { state, layout } => {
@@ -471,9 +499,9 @@ impl Interpreter {
                     }
                 };
                 Ok(if matches!(l, Value::FrozenSet(_)) {
-                    Value::FrozenSet(Rc::new(result))
+                    Value::FrozenSet(Rc::new(result.into()))
                 } else {
-                    Value::Set(Rc::new(RefCell::new(result)))
+                    Value::Set(Rc::new(RefCell::new(result.into())))
                 })
             }
             // 集合の大小比較は包含関係（`a <= b` は部分集合・`a < b` は真部分集合・CPython と同じ・タスク 3-1）。
@@ -500,9 +528,9 @@ impl Interpreter {
                 Ok(Value::Bool(self.contains_eq(&items, item)?))
             }
             (BinOp::In, item, Value::Set(s)) => {
-                Ok(Value::Bool(self.contains_eq(&s.borrow(), item)?))
+                Ok(Value::Bool(self.set_contains(&s.borrow(), item)?))
             }
-            (BinOp::In, item, Value::FrozenSet(s)) => Ok(Value::Bool(self.contains_eq(s, item)?)),
+            (BinOp::In, item, Value::FrozenSet(s)) => Ok(Value::Bool(self.set_contains(s, item)?)),
             (BinOp::In, Value::Str(sub), Value::Str(s)) => {
                 Ok(Value::Bool(s.contains(&**sub)))
             }
@@ -528,9 +556,9 @@ impl Interpreter {
                 Ok(Value::Bool(!self.contains_eq(&items, item)?))
             }
             (BinOp::NotIn, item, Value::Set(s)) => {
-                Ok(Value::Bool(!self.contains_eq(&s.borrow(), item)?))
+                Ok(Value::Bool(!self.set_contains(&s.borrow(), item)?))
             }
-            (BinOp::NotIn, item, Value::FrozenSet(s)) => Ok(Value::Bool(!self.contains_eq(s, item)?)),
+            (BinOp::NotIn, item, Value::FrozenSet(s)) => Ok(Value::Bool(!self.set_contains(s, item)?)),
             (BinOp::NotIn, Value::Str(sub), Value::Str(s)) => {
                 Ok(Value::Bool(!s.contains(&**sub)))
             }
@@ -576,7 +604,7 @@ impl Interpreter {
             (BinOp::Add, Value::Float(a), Value::Float(b)) => Ok(Value::Float(*a + *b)),
             (BinOp::Add, Value::Int(a), Value::Float(b)) => Ok(Value::Float(*a as f64 + *b)),
             (BinOp::Add, Value::Float(a), Value::Int(b)) => Ok(Value::Float(*a + *b as f64)),
-            (BinOp::Add, Value::Str(a), Value::Str(b)) => Ok(Value::str(format!("{a}{b}"))),
+            (BinOp::Add, Value::Str(a), Value::Str(b)) => Ok(Value::Str(super::text::concat2(a, b))),
             // ── bytes（タスク 3-1）: 連結・繰り返し・包含・大小（辞書順）。文言は CPython と同じ ──
             (BinOp::Add, Value::Bytes(a), Value::Bytes(b)) => Ok(Value::Bytes([&a[..], &b[..]].concat().into())),
             (BinOp::Add, Value::Bytes(_), other) => {
@@ -664,7 +692,7 @@ impl Interpreter {
             (BinOp::Mul, Value::Float(a), Value::Int(b)) => Ok(Value::Float(*a * *b as f64)),
             (BinOp::Div, Value::Int(a), Value::Int(b)) => {
                 if *b == 0 {
-                    return Err("ZeroDivisionError: division by zero".to_string());
+                    return Err(format!("ZeroDivisionError: {}", super::ZERO_DIV_MESSAGES[0]));
                 }
                 Ok(Value::Float(*a as f64 / *b as f64))
             }
@@ -673,13 +701,13 @@ impl Interpreter {
             (BinOp::Div, Value::Float(a), Value::Int(b)) => Ok(Value::Float(*a / *b as f64)),
             (BinOp::FloorDiv, Value::Int(a), Value::Int(b)) => {
                 if *b == 0 {
-                    return Err("ZeroDivisionError: integer division by zero".to_string());
+                    return Err(format!("ZeroDivisionError: {}", super::ZERO_DIV_MESSAGES[1]));
                 }
                 Ok(Value::Int(super::py_floor_div(*a, *b)))
             }
             (BinOp::Mod, Value::Int(a), Value::Int(b)) => {
                 if *b == 0 {
-                    return Err("ZeroDivisionError: modulo by zero".to_string());
+                    return Err(format!("ZeroDivisionError: {}", super::ZERO_DIV_MESSAGES[2]));
                 }
                 Ok(Value::Int(super::py_mod(*a, *b)))
             }
@@ -695,11 +723,8 @@ impl Interpreter {
                 };
                 let (a, b) = (as_f(&lv), as_f(&rv));
                 if b == 0.0 {
-                    return Err(match op {
-                        BinOp::FloorDiv => "ZeroDivisionError: float floor division by zero",
-                        _ => "ZeroDivisionError: float modulo",
-                    }
-                    .to_string());
+                    let kind = if matches!(op, BinOp::FloorDiv) { 3 } else { 4 };
+                    return Err(format!("ZeroDivisionError: {}", super::ZERO_DIV_MESSAGES[kind]));
                 }
                 let (q, m) = super::py_float_div_mod(a, b);
                 Ok(Value::Float(if matches!(op, BinOp::FloorDiv) { q } else { m }))

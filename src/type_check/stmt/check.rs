@@ -47,6 +47,8 @@ fn ffi_unsupported_fns(body: &[Stmt]) -> Vec<(String, String)> {
 impl TypeChecker {
     /// 文のスライスを順に型検査する。
     pub(crate) fn check_stmts(&mut self, stmts: &[Stmt]) {
+        // 同じブロックの同名の `fn` が実引数で見分けられるか（known_bugs.md #67）
+        self.check_overload_groups(stmts);
         let mut group_end = 0;
         for (i, stmt) in stmts.iter().enumerate() {
             // 間に文を挟まずに続く `fn` / `gen` の定義は 1 つの組（name_scope_plan.md のフェーズ 3・3-2）。
@@ -226,7 +228,7 @@ impl TypeChecker {
                 // ⚠⚠ **二段検査**（D-8・タスク 5.1）。`x + "s"` は静的エラーなのに
                 //    `x += "s"` は実行時まで判らなかった（検体 `B6`）。
                 if let Some(lt) = lt.as_ref() {
-                    self.check_compound_assign(name, op, lt, &rt, Some(span.clone()));
+                    self.check_compound_assign(name, op, lt, &rt, Some(value), Some(span.clone()));
                 }
                 // ── AST 型解決層（#16 / #2b）── `x <op>= e` は `x <op> e` と同じ二項演算なので、
                 // `Expr::BinOp` と同じ基準でオペランド種別を焼き、VM が型特化 op を選べるようにする。

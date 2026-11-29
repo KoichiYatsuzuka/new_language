@@ -1,0 +1,30 @@
+# trait_method_types_error.ar — trait の宣言のシグネチャに合わない使い方（speed_plan.md の U-3・D-11）
+#
+# 正常系は trait_method_types.ar
+import trait_method_mods.shapes as m
+
+trait Shape:
+    fn area(self) -> float:
+        ...
+    fn scaled(self, let k: float) -> float:
+        ...
+    fn name(self) -> str:
+        return "shape"
+
+class Sq(Shape):
+    mut side: float
+    fn area(self) -> float:
+        return self.side * self.side
+    fn scaled(self, let k: float) -> float:
+        return self.area() * k
+
+fn bad(let s: Shape) -> int:
+    let q: str = s.area()          # ⛔ 結果は float   # expect: static VarTypeMismatch
+    let r = s.scaled("x")          # ⛔ 引数は float   # expect: static CallArgTypeMismatch
+    let n: int = Sq(1.0).name()    # ⛔ 既定の実装も宣言の型   # expect: static VarTypeMismatch
+    return s.area()                # ⛔ int を返す関数   # expect: static ReturnTypeMismatch
+
+fn other(let s: m.Shape) -> str:
+    return s.area()                # ⛔ 取り込んだ trait も同じ   # expect: static ReturnTypeMismatch
+
+print(bad(Sq(1.0)))

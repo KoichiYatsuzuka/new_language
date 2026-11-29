@@ -1,0 +1,56 @@
+class Vec2:
+    let x: float
+    let y: float
+    fn __init__(mut self, x: float, y: float) -> None:
+        ...
+
+
+class Counter:
+public:
+    mut n: int
+private:
+    mut secret: int
+public:
+    fn __init__(mut self, n: int) -> None:
+        ...
+    fn scaled(self, k: int) -> int:
+        ...
+    fn __init__(mut self, n: int, secret: int) -> None:
+        ...
+
+
+fn add(a: int, b: int) -> int:
+    ...
+
+fn kinds(n: int, s: str) -> list[Any]:
+    ...
+
+fn fact(n: int) -> int:
+    ...
+
+fn per_round(n: int) -> list[float]:
+    ...
+
+fn pushes(n: int) -> list[int]:
+    ...
+
+fn shadow(a: int) -> int:
+    ...
+
+fn raises(xs: list[int], i: int) -> str:
+    ...
+
+fn methods(n: int) -> int:
+    ...
+
+fn as_value(n: int) -> int:
+    ...
+
+fn mut_capture(n: int) -> int:
+    ...
+
+fn siblings(n: int) -> int:
+    ...
+
+fn defaults(n: int) -> int:
+    ...

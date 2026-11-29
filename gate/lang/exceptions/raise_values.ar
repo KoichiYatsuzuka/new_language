@@ -1,0 +1,105 @@
+# raise_values.ar — 例外の値の送出（known_bugs.md #62）。コンパイル済みコードは gate/ffi/native_raise.ar が同じ値を確かめる。
+from ...lib.check import check_eq
+
+class MyErr(Error):
+    mut num: int
+    mut why: str
+
+class Plain(Error):
+    mut n: int
+
+class Holds:
+    mut name: str
+    mut last: int
+
+    fn check(mut self, let i: int) -> int:
+        self.last = i
+        if i > 3:
+            raise MyErr("too big", i, self.name)
+        return i
+
+fn fields(let i: int) -> int:
+    if i > 0:
+        raise MyErr("msg", i, "because")
+    return i
+
+fn args(let i: int) -> int:
+    if i == 1:
+        raise ValueError("a", 5)
+    if i == 2:
+        raise KeyError("k")
+    if i == 3:
+        raise ValueError()
+    if i == 4:
+        raise OSError(2, "no file", "x.txt")
+    if i == 5:
+        raise IndexError("index " + str(i))
+    return i
+
+fn floats(let x: float) -> float:
+    if x < 0.0:
+        raise ValueError("negative")
+    if x > 10.0:
+        raise Plain("big", int(x))
+    return x * 2.0
+
+fn through(let i: int) -> str:
+    return "got " + str(fields(i))
+
+fn given(let e: MyErr) -> int:
+    raise e
+
+fn method(let i: int) -> int:
+    mut h = Holds("holder", 0)
+    return h.check(i)
+
+fn in_loop(let xs: list[int]) -> int:
+    mut t = 0
+    for x in xs:
+        if x < 0:
+            raise Plain("in a loop", x)
+        t += x
+    return t
+
+fn caught(let f: function[]->Any) -> list[Any]:
+    try:
+        return ["no error", f()]
+    except MyErr as e:
+        return ["MyErr", e.num, e.why, str(e), e.line > 0]
+    except Plain as e:
+        return ["Plain", e.n, str(e)]
+    except Exception as e:
+        return [repr(e), list(e.args)]
+
+fn f1() -> Any:
+    return fields(3)
+fn f2() -> Any:
+    return through(4)
+fn f3() -> Any:
+    return floats(-1.0)
+fn f4() -> Any:
+    return floats(11.0)
+fn f5() -> Any:
+    return given(MyErr("given", 7, "w"))
+fn f6() -> Any:
+    return method(5)
+fn f7() -> Any:
+    return in_loop([1, 2, -3])
+check_eq([caught(f1), caught(f2)], [["MyErr", 3, "because", "msg", True], ["MyErr", 4, "because", "msg", True]], "a user exception")
+check_eq([caught(f3), caught(f4), floats(1.0)], [["ValueError('negative')", ["negative"]], ["Plain", 11, "big"], 2.0], "floats")
+check_eq([caught(f5), caught(f6), method(2), caught(f7)], [["MyErr", 7, "w", "given", True], ["MyErr", 5, "holder", "too big", True], 2, ["Plain", -3, "in a loop"]], "values, methods and loops")
+fn with_args(let i: int) -> list[Any]:
+    fn f() -> Any:
+        return args(i)
+    return caught(f)
+check_eq([with_args(1), with_args(2), with_args(3)], [["ValueError('a', 5)", ["a", 5]], ["KeyError('k')", ["k"]], ["ValueError()", []]], "arguments")
+check_eq([with_args(4)[1], with_args(5), with_args(6)], [[2, "no file"], ["IndexError('index 5')", ["index 5"]], ["no error", 6]], "other arguments")
+fn narrow() -> str:
+    try:
+        fields(1)
+    except ValueError as e:
+        return "wrong"
+    except Exception as e:
+        return "Exception"
+    return "none"
+check_eq(narrow(), "Exception", "a user exception is not a ValueError")

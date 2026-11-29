@@ -1,0 +1,94 @@
+# overload_distinguishable_error.ar — 実引数で見分けられないオーバーロードは静的な誤り（known_bugs.md #67・`OverloadNotDistinguishable`）
+# 呼び出しは書いた順で先の候補を選ぶので、ある実引数の並びが 2 つの候補の両方に合いうるなら、後の候補は選ばれない。誤りは後の定義の行。
+# 型が部分型で重なる組（⑦: `Sized` と `list[int]`）も誤り（2026-11-27 の利用者の決定）。容器は要素の型だけが違っても重なる（空の容器が
+# 両方に合い、実行時の照合は外側しか見ない）。
+
+trait Shape:
+    fn area(let self) -> float:
+        ...
+
+trait Named:
+    fn label(let self) -> str:
+        ...
+
+class Both(Shape, Named):
+    mut w: float
+
+    fn area(let self) -> float:
+        return self.w
+
+    fn label(let self) -> str:
+        return "both"
+
+# ① 仮引数の型も名前も同じ
+fn same(let x: int) -> int:
+    return x + 1
+fn same(let x: int) -> int:  # expect: static OverloadNotDistinguishable "line 24"
+    return x + 2
+
+# ② 戻り値の型だけが違う
+fn ret(let x: int) -> int:
+    return 1
+fn ret(let x: int) -> str:  # expect: static OverloadNotDistinguishable
+    return "s"
+
+# ③ 仮引数の名前だけが違う
+fn names(let x: int) -> int:
+    return 1
+fn names(let y: int) -> int:  # expect: static OverloadNotDistinguishable
+    return 2
+
+# ④ `let` / `mut` だけが違う
+fn muts(let x: list[int]) -> int:
+    return 1
+fn muts(mut x: list[int]) -> int:  # expect: static OverloadNotDistinguishable
+    return 2
+
+# ⑤ 既定値で個数が重なる
+fn arity(let x: int) -> int:
+    return 1
+fn arity(let x: int, let y: int = 0) -> int:  # expect: static OverloadNotDistinguishable
+    return 2
+
+# ⑥ クラスのメソッド（`self` は比べない）
+class M:
+    mut k: int
+
+    fn get(let self) -> int:
+        return 1
+
+    fn get(let self) -> int:  # expect: static OverloadNotDistinguishable
+        return 2
+
+# ⑦ 部分型で重なる
+fn sized(let x: Sized) -> int:
+    return 1
+fn sized(let x: list[int]) -> int:  # expect: static OverloadNotDistinguishable
+    return 2
+
+# 要素の型だけが違う容器
+fn elems(let x: list[int]) -> int:
+    return 1
+fn elems(let x: list[str]) -> int:  # expect: static OverloadNotDistinguishable
+    return 2
+
+# 2 つの trait を両方とも実装するクラスがある
+fn traits(let x: Shape) -> int:
+    return 1
+fn traits(let x: Named) -> int:  # expect: static OverloadNotDistinguishable
+    return 2
+
+# `Union` の片方が重なる
+fn unions(let x: Union[int, str]) -> int:
+    return 1
+fn unions(let x: str) -> int:  # expect: static OverloadNotDistinguishable
+    return 2
+
+# 利用者の `__init__` が、フィールドから合成する `__init__(xs: list[int])` と部分型で重なる（誤りは利用者の定義の行）
+class Bag:
+    mut xs: list[int]
+
+    fn __init__(mut self, let xs: Sized) -> None:  # expect: static OverloadNotDistinguishable "generated from the fields"
+        self.xs = [len(xs)]
+
+print(same(1))

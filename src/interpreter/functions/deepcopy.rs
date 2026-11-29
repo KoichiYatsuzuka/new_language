@@ -118,7 +118,10 @@ impl Interpreter {
                         inst.boxed_fields.iter().flatten().all(|(v, _)| Self::is_unshared(v, 1))
                     })
             }
-            Value::List(rc) | Value::Set(rc) => {
+            Value::List(rc) => {
+                alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(|v| Self::is_unshared(v, 1)))
+            }
+            Value::Set(rc) => {
                 alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(|v| Self::is_unshared(v, 1)))
             }
             Value::Tuple(t) => alone(t, outer) && t.all_values().iter().all(|v| Self::is_unshared(v, 1)),
@@ -203,7 +206,8 @@ impl Interpreter {
     pub(crate) fn same_heap_value(a: &Value, b: &Value) -> bool {
         match (a, b) {
             (Value::Instance(x), Value::Instance(y)) => Rc::ptr_eq(x, y),
-            (Value::List(x), Value::List(y)) | (Value::Set(x), Value::Set(y)) => Rc::ptr_eq(x, y),
+            (Value::List(x), Value::List(y)) => Rc::ptr_eq(x, y),
+            (Value::Set(x), Value::Set(y)) => Rc::ptr_eq(x, y),
             (Value::Dict(x), Value::Dict(y)) => Rc::ptr_eq(x, y),
             (Value::Tuple(x), Value::Tuple(y)) => Rc::ptr_eq(x, y),
             (Value::FrozenSet(x), Value::FrozenSet(y)) => Rc::ptr_eq(x, y),
@@ -230,7 +234,12 @@ impl Interpreter {
                     }
                 }
             }
-            Value::List(rc) | Value::Set(rc) => {
+            Value::List(rc) => {
+                if let Ok(xs) = rc.try_borrow() {
+                    xs.iter().for_each(Self::unfreeze_in_place);
+                }
+            }
+            Value::Set(rc) => {
                 if let Ok(xs) = rc.try_borrow() {
                     xs.iter().for_each(Self::unfreeze_in_place);
                 }

@@ -107,10 +107,12 @@ impl Interpreter {
                     | (_, B::Object | B::Ellipsis | B::NotImplemented) => return Ok(false),
                 }
                 if a_borrow.class.enum_of.is_some() && a_borrow.class.enum_of == b_borrow.class.enum_of {
-                    let get_value = |inst: &crate::interpreter::InstanceData| {
-                        inst.class.field_index.get("value").and_then(|&idx| inst.field_value(idx))
-                    };
-                    match (get_value(&a_borrow), get_value(&b_borrow)) {
+                    let slot = |inst: &crate::interpreter::InstanceData| inst.class.field_index.get("value").copied();
+                    let a_slot = slot(&a_borrow);
+                    // 同じクラスなら同じ欄（2-16）
+                    let b_slot = if a_borrow.class.class_id == b_borrow.class.class_id { a_slot } else { slot(&b_borrow) };
+                    let value = |inst: &crate::interpreter::InstanceData, slot: Option<usize>| slot.and_then(|i| inst.field_value(i));
+                    match (value(&a_borrow, a_slot), value(&b_borrow, b_slot)) {
                         (Some(va), Some(vb)) => Self::values_eq_at(&va, &vb, d)?,
                         _ => false,
                     }
@@ -424,6 +426,16 @@ impl Interpreter {
     ///
     /// ⚠ クロージャの中では `?` が使えないので、`.any(|v| values_eq(..))` の代わりに使う
     /// （`values_eq` が `Result` を返す理由は同関数の doc・B2-a）。
+    /// set に `needle` が含まれるか（[`Self::contains_eq`] と同じ規則）。数と文字列だけの大きな set は索引で引く（speed_plan.md 2-19）。
+    pub(crate) fn set_contains(&self, set: &crate::interpreter::SetData, needle: &Value) -> Result<bool, String> {
+        if let Some(h) = set.may_index().then(|| crate::interpreter::value::set_hash(needle)).flatten() {
+            if let Some(r) = set.find_indexed(h, |v| self.values_eq_expr(v, needle)) {
+                return r.map(|p| p.is_some());
+            }
+        }
+        self.contains_eq(set, needle)
+    }
+
     pub(crate) fn contains_eq(&self, hay: &[Value], needle: &Value) -> Result<bool, String> {
         for v in hay {
             if self.values_eq_expr(v, needle)? {

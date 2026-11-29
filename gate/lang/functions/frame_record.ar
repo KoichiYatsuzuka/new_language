@@ -1,0 +1,110 @@
+# frame_record.ar — コールスタックの段の記録を小さくした後の、段の出入り（call_speed_plan.md 6-1）。
+# 段の記録は関数の値を持たず（戻り値の昇格は呼ばれる側のチャンクの印）、呼んだ側の例外ハンドラとセルは、あるときだけ
+# 退ける（`Interpreter::vm_saved`）。ここでは、`try` の中からの呼び出し・呼ばれた側の `try` / `except` の中からの `return`・
+# 段をまたぐ例外・セルを持つ関数（可変の捕捉）どうしの呼び出し・再帰の各段の `try` を、関数・関数の値・メソッドの
+# 呼び出しで確かめる。⚠ `float` の戻り値への `int`（`Chunk::ret_float`）は型検査が止めるので、Arrow のコードからは届かない。
+from ...lib.check import check_eq
+
+class Box:
+    mut v: int
+
+    fn risky(self, let i: int) -> int:
+        let xs = [1, 2]
+        return xs[i]
+
+fn boom(let i: int) -> int:
+    let xs = [10, 20]
+    return xs[i]
+
+fn ret_in_try(let i: int) -> int:
+    try:
+        return boom(i)
+    except IndexError:
+        return -1
+
+fn ret_in_except(let i: int) -> int:
+    try:
+        return boom(i) + 100
+    except IndexError:
+        return boom(0) - 1
+
+fn caller_try() -> list[int]:
+    mut out: list[int] = []
+    try:
+        out.append(ret_in_try(1))
+        out.append(ret_in_try(5))
+        out.append(ret_in_except(0))
+        out.append(ret_in_except(5))
+        # 呼ばれた側が `try` の中から戻ったあと、呼んだ側の `try` がまだ効いている
+        out.append(boom(9))
+    except IndexError:
+        out.append(999)
+    out.append(boom(1))
+    return out
+
+check_eq(caller_try(), [20, -1, 110, 9, 999, 20], "handlers of the caller and the callee")
+
+fn deep(let n: int) -> int:
+    if n == 0:
+        return boom(7)
+    try:
+        return deep(n - 1)
+    except KeyError:
+        return -2
+
+fn through() -> str:
+    try:
+        return str(deep(5))
+    except IndexError:
+        return "index"
+
+check_eq(through(), "index", "an exception crosses frames with handlers")
+
+fn rec_try(let n: int) -> int:
+    if n == 0:
+        return 0
+    try:
+        if n % 3 == 0:
+            return boom(n)
+        return rec_try(n - 1) + 1
+    except IndexError:
+        return rec_try(n - 1) + 100
+
+check_eq(rec_try(7), 205, "a try at each level of recursion")
+
+fn counter() -> function[]->int:
+    mut c = 0
+    fn bump() -> int:
+        c += 1
+        return c
+    return bump
+
+fn with_cells(let f: function[]->int, let g: function[]->int) -> list[int]:
+    mut total = 0
+    fn add(let k: int) -> int:
+        total += k
+        return total
+    mut out: list[int] = []
+    for i in range(3):
+        out.append(add(f()))
+        out.append(add(g()))
+    try:
+        out.append(add(boom(4)))
+    except IndexError:
+        out.append(add(1000))
+    out.append(total)
+    return out
+
+check_eq(with_cells(counter(), counter()), [1, 2, 4, 6, 9, 12, 1012, 1012], "frames with cells call each other")
+
+fn method_in_try() -> list[int]:
+    let b = Box(1)
+    mut out: list[int] = []
+    for i in range(3):
+        try:
+            out.append(b.risky(i))
+        except IndexError:
+            out.append(-i)
+    return out
+
+check_eq(method_in_try(), [1, 2, -2], "methods called inside try")

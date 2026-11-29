@@ -1,0 +1,198 @@
+# native_call_args_module.ar — 名前つき引数・既定値・関数の値の呼び出し（speed_plan.md 2-12）。gate/ffi/native_call_args.ar が読む
+
+const SCALE = 3
+mut base: int = 100
+mut trace: list[str] = []
+
+fn note(let k: str) -> int:
+    trace.append(k)
+    return len(trace)
+
+fn add(let a: int, let b: int = 2, let c: int = -1) -> int:
+    return a * 100 + b * 10 + c
+
+fn mix(let x: float, let n: int = SCALE, let s: str = "d", let flag: bool = True, let v: Any = None) -> str:
+    return str(x) + s + str(n) + str(flag) + str(v)
+
+# 呼び出しのたびに評価する既定値（そろえない）
+fn lazy(let a: int, let b: int = base, let xs: list[int] = [1]) -> int:
+    return a + b + len(xs)
+
+fn called_default(let a: int, let b: int = note("default")) -> int:
+    return a * 10 + b
+
+# 多重定義・可変長・テンプレート
+fn over(let a: int, let b: int = 5) -> str:
+    return "int" + str(a + b)
+
+fn over(let a: str, let b: int = 6) -> str:
+    return "str" + a + str(b)
+
+fn many(let ...: int) -> int:
+    mut t = 0
+    for x in local::args:
+        t = t * 10 + x
+    return t
+
+fn keyword_orders() -> list[int]:
+    let k = 4
+    return [add(1, 2, 3), add(a=1, b=2, c=3), add(c=3, a=1, b=2), add(1, c=k), add(1, b=k), add(c=9, a=k), add(k)]
+
+fn mixed() -> list[str]:
+    return [mix(1.5), mix(1.5, s="q"), mix(x=0.5, v="w"), mix(2.0, 7, flag=False), mix(v=1, x=-2.5)]
+
+fn lazy_defaults() -> list[int]:
+    return [lazy(1), lazy(1, 2), lazy(1, 2, [1, 2])]
+
+fn note_default() -> list[int]:
+    return [called_default(1), called_default(1, 7)]
+
+fn overloads() -> list[str]:
+    return [over(1), over("a"), over(1, 2)]
+
+fn variadic() -> int:
+    return many(... = 1, 2, 3)
+
+# 引数の評価の順は書いた順（宣言の順と違う並びは今までの道）
+fn order_of_args() -> int:
+    return add(note("x"), b=note("y"), c=note("z"))
+
+fn order_swapped() -> int:
+    return add(c=note("c"), a=note("a"), b=note("b"))
+
+class Counter:
+    mut n: int
+
+    fn bump(mut self, let by: int = 1, let times: int = 2) -> int:
+        self.n += by * times
+        return self.n
+
+    fn peek(let self, let k: int = SCALE) -> int:
+        return self.n * k
+
+    fn both(mut self) -> list[int]:
+        return [self.bump(), self.bump(5), self.bump(1, 1)]
+
+trait Shape:
+    fn area(let self, let k: float = 1.0) -> float:
+        ...
+
+class Sq(Shape):
+    mut w: float
+
+    fn area(let self, let k: float = 2.0) -> float:
+        return self.w * k
+
+class Ci(Shape):
+    mut r: float
+
+    fn area(let self, let k: float = 10.0) -> float:
+        return self.r + k
+
+# 受け手が配列の要素・ローカル（実行時に確かめる受け手）
+fn held_counters(let cs: list[Counter]) -> list[int]:
+    mut out: list[int] = []
+    for c in cs:
+        out.append(c.peek())
+        out.append(c.peek(3))
+    mut k = Counter(50)
+    out.append(k.bump())
+    k.bump()
+    k.bump(2)
+    out.append(k.n)
+    return out
+
+fn areas(let ss: list[Shape]) -> list[float]:
+    mut out: list[float] = []
+    for s in ss:
+        out.append(s.area())
+        out.append(s.area(1.0))
+    return out
+
+fn counter_methods(mut c: Counter) -> list[int]:
+    return [c.bump(), c.bump(3), c.bump(1, 1)]
+
+# ── 関数の値 ──
+fn half(let x: float) -> float:
+    return x / 2.0
+
+fn inc(let n: int) -> int:
+    return n + 1
+
+fn weighted(let x: float, let n: int) -> float:
+    return x * float(n)
+
+fn divide(let a: int, let b: int) -> int:
+    return a // b
+
+fn positive(let x: float) -> float:
+    if x < 0.0:
+        raise ValueError("negative")
+    return x
+
+fn describe(let n: int) -> str:
+    return "n" + str(n)
+
+fn apply_float(let f: function[let float]->float, let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += f(float(i))
+        i += 1
+    return acc
+
+fn apply_int(let f: function[let int]->int, let xs: list[int]) -> list[int]:
+    mut out: list[int] = []
+    for x in xs:
+        out.append(f(x) + f(x * 2))
+    return out
+
+fn apply_mixed(let f: function[let float, let int]->float, let xs: list[float]) -> float:
+    mut t = 0.0
+    for x in xs:
+        t += f(x, 3)
+    return t
+
+fn apply_text(let f: function[let int]->str, let n: int) -> str:
+    return f(n) + f(n + 1)
+
+fn apply_any(let f: function, let n: int) -> Any:
+    return f(n)
+
+fn any_values() -> list[Any]:
+    return [apply_any(add, 4), apply_any(inc, 4), apply_any(describe, 4), apply_any(lazy, 1)]
+
+fn local_values() -> list[float]:
+    let f = half
+    mut g: function[let float]->float = half
+    let a = g(3.0)
+    g = positive
+    return [f(5.0), a, g(7.0)]
+
+fn safe_divide(let f: function[let int, let int]->int, let a: int, let b: int) -> int:
+    let r = f(a, b)
+    trace.append("after")
+    return r
+
+class Cell:
+    mut v: float
+    mut k: int
+
+# 例外の後ろの数の計算・フィールドへの代入は走らない
+fn put(mut c: Cell, let f: function[let float]->float, let x: float) -> None:
+    c.v = f(x)
+    c.k += 1
+
+# ジェネレータの既定値
+gen counted(let n: int, let b: int = note("gen")) -> int:
+    mut i = 0
+    while i < n:
+        yield i + b
+        i += 1
+
+fn guard(let f: function[let float]->float, let xs: list[float]) -> float:
+    mut t = 0.0
+    for x in xs:
+        t += f(x)
+        trace.append("step")
+    return t

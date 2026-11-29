@@ -6,6 +6,12 @@
 // 形式で <out.folded> に書く。記号は exe の隣の PDB から引く。環境変数と作業ディレクトリは呼び出し側のものを引き継ぐ。
 // 対象の標準出力・標準エラーは <out.folded>.stdout へ。timeoutSec を超えたらプロセスの木ごと止めて 3 を返す。
 // 集計は scripts/stack_prof/analyze.py。
+//
+// 環境変数 STACK_PROF_DETAIL=1 を付けると、記号を細かくする（調べる用・集計の名前が番地ごとに分かれる。call_speed_plan.md 2-3）:
+//   * 対象の exe の外（PDB の無い DLL）の番地は「モジュール!近い名前+0x<モジュールの中の位置>」。記号の無い DLL では近くの公開名に
+//     化けるので（`vcruntime140!_NLG_Return2` が実は `memcpy` など）、位置を `dumpbin /exports` と突き合わせて正体を決める
+//   * 対象の exe の中の番地は「関数名@ファイル:行+0x<exe の中の位置>」（行は行の表から。インライン展開の呼び出し元の行に
+//     まとまることがあるので、命令ごとに分けたいときは位置を `dumpbin /disasm` の番地〔0x140000000 + 位置〕と突き合わせる）
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -25,6 +31,8 @@ unsafe static class Sampler
     [DllImport("dbghelp")] static extern bool SymRefreshModuleList(IntPtr hProcess);
     [DllImport("dbghelp", SetLastError = true)]
     static extern bool SymFromAddr(IntPtr hProcess, ulong addr, out ulong disp, void* sym);
+    [DllImport("dbghelp", SetLastError = true)]
+    static extern bool SymGetLineFromAddr64(IntPtr hProcess, ulong addr, out uint disp, void* line);
     [DllImport("dbghelp")]
     static extern bool StackWalk64(uint machine, IntPtr hProcess, IntPtr hThread, void* frame, void* ctx,
         IntPtr readMem, IntPtr funcTable, IntPtr modBase, IntPtr translate);
@@ -36,6 +44,8 @@ unsafe static class Sampler
     static readonly Dictionary<ulong, string> symCache = new();
     static Process proc;
     static List<(ulong lo, ulong hi, string name)> modules = new();
+    static readonly bool detail = Environment.GetEnvironmentVariable("STACK_PROF_DETAIL") == "1";
+    static string exeModule = "";
 
     static void RefreshModules()
     {
@@ -56,6 +66,27 @@ unsafe static class Sampler
         return null;
     }
 
+    static ulong ModuleBase(ulong addr)
+    {
+        foreach (var (lo, hi, _) in modules) if (addr >= lo && addr < hi) return lo;
+        return 0;
+    }
+
+    // STACK_PROF_DETAIL の付け足し（頭の説明）
+    static string Detail(ulong addr, string mod)
+    {
+        if (!string.Equals(mod, exeModule, StringComparison.OrdinalIgnoreCase))
+            return "+0x" + (addr - ModuleBase(addr)).ToString("x");
+        byte* line = stackalloc byte[40];
+        new Span<byte>(line, 40).Clear();
+        *(uint*)line = 40; // SizeOfStruct（IMAGEHLP_LINE64）
+        string rva = "+0x" + (addr - ModuleBase(addr)).ToString("x");
+        if (!SymGetLineFromAddr64(hProc, addr, out _, line)) return "@?" + rva;
+        uint lineNo = *(uint*)(line + 16);
+        string file = Marshal.PtrToStringAnsi(*(IntPtr*)(line + 24)) ?? "?";
+        return "@" + Path.GetFileName(file) + ":" + lineNo + rva;
+    }
+
     static string Symbolize(ulong addr)
     {
         if (symCache.TryGetValue(addr, out var s)) return s;
@@ -72,7 +103,7 @@ unsafe static class Sampler
             name = Encoding.UTF8.GetString(buf + 84, len);
         }
         else name = "?";
-        s = mod + "!" + name;
+        s = mod + "!" + name + (detail ? Detail(addr, mod) : "");
         symCache[addr] = s;
         return s;
     }
@@ -88,6 +119,7 @@ unsafe static class Sampler
         var so = proc.StandardOutput.ReadToEndAsync();
         var se = proc.StandardError.ReadToEndAsync();
         hProc = proc.Handle;
+        exeModule = Path.GetFileName(args[2]);
         timeBeginPeriod(1);
         SymSetOptions(0x00000002 | 0x00000004 | 0x00000010); // UNDNAME | DEFERRED_LOADS | LOAD_LINES
         Thread.Sleep(30);

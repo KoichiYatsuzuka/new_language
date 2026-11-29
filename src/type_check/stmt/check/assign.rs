@@ -74,13 +74,14 @@ impl TypeChecker {
         // 値の照合で出る誤りは**代入する値**を指す（diagnostic_position_plan.md の 3-3）。値が錨を持たない
         // （リテラル）ときは代入先の属性名・添字の対象。⚠ 上の不変性の誤りは書き込む先の誤りなので文の位置のまま。
         let anchor = value.anchor_span().or_else(|| target.anchor_span()).cloned();
-        self.with_anchor(anchor, |c| c.check_attr_assign_value(target, compound_op, target_ty, value_ty));
+        self.with_anchor(anchor, |c| c.check_attr_assign_value(target, value, compound_op, target_ty, value_ty));
     }
 
     /// [`Self::check_attr_assign`] の後半: 代入する値の型（`value_ty`）を代入先（`target_ty`）と照合する。
     fn check_attr_assign_value(
         &mut self,
         target: &Expr,
+        value: &Expr,
         compound_op: Option<&BinOp>,
         target_ty: InferredType,
         value_ty: InferredType,
@@ -104,21 +105,36 @@ impl TypeChecker {
             //    どれでも受け付ける（`collection.ar` が `(20, 30)` と `"abc"` を渡している）。
             //    要素型と突き合わせると**偽エラー**になる（実際に落ちた）。
             let index_is_slice = matches!(index.as_ref(), Expr::Slice { .. });
-            if compound_op.is_none() && !index_is_slice {
-                let container = self.infer_container_desc(object);
-                self.check_subscript_assign(&value_ty, &target_ty, &container);
+            match compound_op {
+                _ if index_is_slice => {}
+                None => {
+                    let container = self.infer_container_desc(object);
+                    self.check_subscript_assign(&value_ty, &target_ty, &container);
+                }
+                // `xs[i] op= v` も二段検査（D-8・known_bugs.md #56）。以前は丸ごと検査が無く、`list[int]` の要素への `/= 2` が
+                // 黙って `float` を入れ、`d["a"] += "x"` は実行時まで判らなかった
+                Some(op) => {
+                    let desc = format!("{}[..]", Self::attr_object_desc(object));
+                    self.check_compound_assign(&desc, op, &target_ty, &value_ty, Some(value), target.anchor_span().cloned());
+                }
             }
-            // ⚠ 複合代入 `xs[i] += v` は二段検査（D-8）の対象だが、添字の左辺は
-            //    まだ通していない（タスク 5.1 は変数とフィールドだけ）。
             return;
         }
         // ⚠⚠ **trait 修飾フィールドへの代入 `o::T.f = v`**（タスク 5.2d・検体 `F3`）。
         //    以前は `infer` が `Unresolved` を返していたので**丸ごと無検査**で、
         //    A-3 で入れた実行時検査（`store_field`）だけが止めていた。
         if let Expr::TraitAccess { trait_name, attr, .. } = target {
-            if compound_op.is_none() {
-                let ctx = format!("field `{attr}` of trait `{trait_name}`");
-                self.check_trait_field_assign(&value_ty, &target_ty, attr, trait_name, &ctx);
+            match compound_op {
+                None => {
+                    let ctx = format!("field `{attr}` of trait `{trait_name}`");
+                    self.check_trait_field_assign(&value_ty, &target_ty, attr, trait_name, &ctx);
+                }
+                // `o::T.f op= v`（known_bugs.md #56）。テンプレートの trait の型変数は照合できない（`check_trait_field_assign` の注）
+                Some(op) if !self.mentions_trait_param(trait_name, &target_ty) => {
+                    let desc = format!("{trait_name}.{attr}");
+                    self.check_compound_assign(&desc, op, &target_ty, &value_ty, Some(value), target.anchor_span().cloned());
+                }
+                Some(_) => {}
             }
             return;
         }
@@ -256,7 +272,7 @@ impl TypeChecker {
         //    二段検査へ回す（以前はこの地点の検査を丸ごと省いていた ＝ 検体 `F2`）。
         if let Some(op) = compound_op {
             let target_desc = format!("{}.{}", Self::attr_object_desc(object), attr);
-            self.check_compound_assign(&target_desc, op, &expected, &value_ty, Some(span.clone()));
+            self.check_compound_assign(&target_desc, op, &expected, &value_ty, Some(value), Some(span.clone()));
             return;
         }
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。

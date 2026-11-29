@@ -88,7 +88,7 @@ fn shadow(let c: bool) -> float:
         s += t.x + float(t.n)
     return s
 
-# 受け手を読んだ後で、値の評価が変数を差し替える（書く先は差し替える前のインスタンス）
+# 値の評価が受け手の変数を差し替える（代入は値が先なので、書く先は差し替えた後のインスタンス・known_bugs.md #70）
 fn reassign_in_value(mut h: Holder) -> float:
     mut p = h.p
     mut keep = p

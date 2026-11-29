@@ -29,8 +29,10 @@ impl Compiler {
 
     /// 脱出が跨ぐ `try` を**内側から**巻き戻す（#34/#37）。
     ///
-    /// - `try/except`: `PopTry` だけ（`pop_except` が真のとき）。⚠ `return` は `run` から
-    ///   即復帰してハンドラごと捨てられるので不要 ＝ 既存 Chunk を変えないため偽を渡す。
+    /// - `try/except`: `PopTry` だけ（`pop_except` が真か、この後に走らせる `finally`・終える例外の処理があるとき）。⚠ `return` は
+    ///   `run` から即復帰してハンドラごと捨てられるので、どちらも無ければ不要 ＝ 既存 Chunk を変えないため偽を渡す。
+    ///   ⚠ 以前は `return` が内側の `try/except` を閉じずに外側の `finally` を走らせ、閉じ残しの分だけずれて、その `finally` の例外を
+    ///     自分の `finally` がもう一度受け取っていた（2 回走った・known_bugs.md #65）。
     /// - `try/finally`: `PopTry` ＋ **`finally` 本体をこの経路にも複製**する。
     ///   ネストしていれば内側の finally から順に走る（ツリーウォーク・Python と同じ順）。
     ///
@@ -38,21 +40,40 @@ impl Compiler {
     /// block_return は最内ブロック式入口、return は 0（全部）を渡す。
     pub(super) fn emit_unwind_tries(&mut self, keep: usize, pop_except: bool, extra: u16) -> Option<()> {
         for i in (keep..self.try_stack.len()).rev() {
-            let Some(fin) = self.try_stack[i].clone() else {
-                if pop_except {
-                    self.emit(Op::PopTry);
-                }
-                continue;
-            };
-            self.emit(Op::PopTry);
+            let TryEntry { kind, loops, blocks } = self.try_stack[i].clone();
+            if pop_except || self.try_stack[keep..=i].iter().any(|t| !matches!(t.kind, TryKind::Except)) {
+                self.emit(Op::PopTry);
+            }
+            let TryKind::Finally(fin) = kind else { continue };
             // ⚠ 複製中は「巻き戻し済みの try」を見せない（同じ finally を二重に出さない）。
             // 外側の try は残るので、複製の中の `break` は**外側の finally を走らせてから**跳ぶ。
             let saved = self.try_stack.split_off(i);
+            // `try` より内側のループ・ブロック式も見せない: `finally` の中の `break` / `continue` / `block_return` は、`try` を囲む
+            // ものに効く（known_bugs.md #64）。オペランドの深さは、隠すループの入口の分を足す。
+            let outer_base = self.depth_from_loop(loops);
+            let saved_base = std::mem::replace(&mut self.stmt_base, outer_base);
+            let inner_loops = self.loops.split_off(loops);
+            let inner_blocks = self.block_ctxs.split_off(blocks);
             let ok = self.compile_finally_copy(&fin, extra);
+            self.block_ctxs.extend(inner_blocks);
+            self.loops.extend(inner_loops);
+            self.stmt_base = saved_base;
             self.try_stack.extend(saved);
             ok?;
         }
         Some(())
+    }
+
+    /// 今の文のオペランドの深さを、`loops[..upto]` のいちばん内側のループの入口を基準にして数える（分からなければ `None`）。
+    pub(super) fn depth_from_loop(&self, upto: usize) -> Option<u16> {
+        let base = self.stmt_base?;
+        self.loops[upto.min(self.loops.len())..].iter().try_fold(base, |d, l| Some(d + l.entry_base?))
+    }
+
+    /// `try` の本体か、例外の処理の中（`except` の照合と本体・`finally` の例外の道）を 1 つ開く。実行時のハンドラのスタックに
+    /// 1 つ積まれている間なので、抜ける道は `PopTry` を出す（#34・known_bugs.md #63）。
+    fn push_try(&mut self, kind: TryKind) {
+        self.try_stack.push(TryEntry { kind, loops: self.loops.len(), blocks: self.block_ctxs.len() });
     }
 
     /// `finally` 本体を**この経路のスタックの上に**複製する（#37/#40）。
@@ -116,7 +137,7 @@ impl Compiler {
         let setup = self.emit(Op::SetupTry(0)); // handler_ip は後でパッチ
         // 本体の間だけハンドラが 1 つ多い（#34）。ここから外側ループへ跳ぶ `break` は
         // `PopTry` を通らないので、跳ぶ側が同じ数だけ戻す必要がある（`finally` は無いので `None`）。
-        self.try_stack.push(None);
+        self.push_try(TryKind::Except);
         let r = self.compile_block_body(body);
         self.try_stack.pop();
         r?;
@@ -125,12 +146,29 @@ impl Compiler {
         // landing pad: 例外時にここへ来る（スタック = [exc]）。
         let land = self.here();
         self.chunk.code[setup] = Op::SetupTry(land);
+        // ここから先は例外の処理の中（実行時のハンドラのスタックに `Handling` が 1 つ・known_bugs.md #63）。
+        self.push_try(TryKind::Handling);
+        let r = self.compile_handlers(handlers, &mut end_jumps);
+        self.try_stack.pop();
+        r?;
+        // どのハンドラにもマッチしなかった: [exc] を捨てて再送出。
+        self.emit(Op::Pop);
+        self.emit(Op::Reraise);
+        let end = self.here();
+        for j in end_jumps {
+            self.patch_jump(j, end);
+        }
+        Some(())
+    }
+
+    fn compile_handlers(&mut self, handlers: &[ExceptHandler], end_jumps: &mut Vec<usize>) -> Option<()> {
         for h in handlers {
             match &h.exc_type {
                 // bare `except:` — 無条件マッチ。
                 None => {
                     self.bind_or_pop_exc(h)?;
                     self.compile_handler_body(h.name.as_ref(), &h.body)?;
+                    self.emit(Op::PopTry);
                     end_jumps.push(self.emit(Op::Jump(0)));
                     // bare except 以降のハンドラは到達不能（パーサが末尾を保証）。
                 }
@@ -142,18 +180,12 @@ impl Compiler {
                     let jf = self.emit(Op::JumpIfFalse(0)); // bool を pop・不一致は next へ
                     self.bind_or_pop_exc(h)?; // 一致: [exc] を束縛 or 破棄
                     self.compile_handler_body(h.name.as_ref(), &h.body)?;
+                    self.emit(Op::PopTry);
                     end_jumps.push(self.emit(Op::Jump(0)));
                     let next = self.here();
                     self.patch_jump(jf, next);
                 }
             }
-        }
-        // どのハンドラにもマッチしなかった: [exc] を捨てて再送出。
-        self.emit(Op::Pop);
-        self.emit(Op::Reraise);
-        let end = self.here();
-        for j in end_jumps {
-            self.patch_jump(j, end);
         }
         Some(())
     }
@@ -173,7 +205,7 @@ impl Compiler {
         // 本体から跳ぶ脱出は `finally` を走らせてから跳ぶ（#37）。そのために本体を
         // **この finally 付きで**登録する。⚠ **式の中の `break` を見る静的判定は無い**ので、
         // ブロック式の中の `break` はこの登録だけが捕まえる。
-        self.try_stack.push(Some(fin.to_vec()));
+        self.push_try(TryKind::Finally(fin.to_vec()));
         let r = (|| {
             if handlers.is_empty() {
                 self.compile_block_body(body)?;
@@ -194,9 +226,12 @@ impl Compiler {
         // 例外経路の finally。⚠ `[exc]` が 1 つ積まれた上で走る（#40）。
         // ここから `break`/`return` で跳ぶと `Pop`/`Reraise` を飛ばす＝**例外は破棄される**
         // （ツリーウォーク・Python と同じ）。
-        self.compile_finally_copy(fin, 1)?;
+        self.push_try(TryKind::Handling);
+        let r = self.compile_finally_copy(fin, 1);
+        self.try_stack.pop();
+        r?;
         self.emit(Op::Pop); // [exc] を捨てる
-        self.emit(Op::Reraise); // 再伝播（current_exception は設定済み）
+        self.emit(Op::Reraise); // 今処理している例外を送出し直す
         let end = self.here();
         self.patch_jump(normal_jump, end);
         Some(())

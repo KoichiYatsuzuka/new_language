@@ -7,7 +7,7 @@ use {
     crate::ast::{ImportBind, ImportOrigin, Stmt},
     crate::interpreter::{
         ExecResult,
-        Interpreter, ModuleState, NamespaceData, NativeFnRef, NativeLibWrapper, Value, Var,
+        Interpreter, ModuleState, NameMap, NamespaceData, NativeFnRef, NativeLibWrapper, Value, Var,
     },
 };
 use super::*;
@@ -786,6 +786,10 @@ impl Interpreter {
                             unavailable: None,
                             globals: Some(globals_id),
                         });
+                        // モジュールの大域にある関数の値にも入口を付ける（コンパイル済みコードが値として呼ぶとき・2-12）
+                        if let Some(Value::Function(f)) = members.get(name.as_str()) {
+                            let _ = f.native.set(Arc::clone(&fn_ref));
+                        }
                         members.insert(name.clone(), Value::NativeFunction(fn_ref));
                     }
                 }
@@ -1039,8 +1043,8 @@ impl Interpreter {
             use crate::ast::Param;
             use crate::token::Span;
 
-            let mut field_mutability: HashMap<String, bool> = HashMap::new();
-            let mut field_index: HashMap<String, usize> = HashMap::new();
+            let mut field_mutability: NameMap<bool> = Default::default();
+            let mut field_index: NameMap<usize> = Default::default();
             let mut field_mutability_vec: Vec<bool> = Vec::new();
             let mut init_params: Vec<Param> = vec![Param {
                 name: "self".to_string(),
@@ -1069,19 +1073,21 @@ impl Interpreter {
                 .iter()
                 .map(|(fname, _)| crate::ast::Stmt::AttrAssign {
                     target: crate::ast::Expr::Attr {
-                        object: Box::new(crate::ast::Expr::Ident { name: "self".to_string(), node_id: 0, res: Resolution::Unresolved, span: Span::unknown() }),
+                        object: Box::new(crate::ast::Expr::Ident { name: "self".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() }),
                         attr: fname.clone(),
                         span: Span::unknown(),
                         attr_span: Span::unknown(),
                         cache: Default::default(),
                         node_id: 0, // #16: 合成/変換コード（注釈対象外）
                     },
-                    value: crate::ast::Expr::Ident { name: fname.clone(), node_id: 0, res: Resolution::Unresolved, span: Span::unknown() },
+                    value: crate::ast::Expr::Ident { name: fname.clone(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() },
                     span: crate::token::Span::unknown(),
                 })
                 .collect();
 
             let init_fn = Rc::new(FnValue {
+                native: Default::default(),
+                capture_plan: Default::default(),
                 globals: self.cur_globals,
                 owner_class: None,
                 name: "__init__".to_string(),
@@ -1095,7 +1101,7 @@ impl Interpreter {
                 group: None,
             });
 
-            let mut methods: HashMap<String, Vec<Rc<FnValue>>> = HashMap::new();
+            let mut methods: NameMap<Vec<Rc<FnValue>>> = Default::default();
             methods.insert("__init__".to_string(), vec![init_fn]);
 
             // C/C++ 構造体のレイアウトが完全に判明している場合、インスタンスを
@@ -1114,8 +1120,8 @@ impl Interpreter {
                 field_index,
                 field_count,
                 field_mutability_vec,
-                static_method_names: std::collections::HashSet::new(),
-                class_method_names: std::collections::HashSet::new(),
+                static_method_names: Default::default(),
+                class_method_names: Default::default(),
                 raw_layout,
                 c_struct,
                 ..ClassValue::synthetic(sdef.name.clone(), crate::interpreter::value::alloc_class_id())

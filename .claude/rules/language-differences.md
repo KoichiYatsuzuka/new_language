@@ -29,6 +29,9 @@
   wins. Type tests take the bare name only (`x is Iterable`; `x is Iterable[int]` is a static error, as in CPython).
   The same names in a Python module's annotations (`typing` / `collections.abc`) are these protocols (6-8), and a Python
   class that inherits the abstract class (`class Bag(Sequence)`) satisfies it nominally.
+- **`int ** int` is `int` only when the exponent is a non-negative int literal** (`b ** 2`, `x **= 3`); otherwise its
+  static type is `Union[int, float]` (known_bugs.md #44, decided 2026-11-26). The value follows CPython (`2 ** -1` is `0.5`),
+  so storing it in an `int` needs narrowing (`if v is int:`) or an explicit downcast.
 - `...` is a value (`Ellipsis`) only as a subscript item (`a[..., 0]`, pandas_import_plan.md 2-3); elsewhere write
   `Ellipsis`. Subscript items may be slices (`a[1:, 0]`), and a slice may hold any bounds (`df.loc["b":"d"]`), but
   slicing an Arrow list / str / bytes / tuple still requires int bounds (static error when the type says so, otherwise
@@ -118,6 +121,10 @@
   bound with `mut`, below).
   - ⚠ Python modules used to be translated to Arrow and run by Arrow (`import[py]` until 2026-11-06); the CPython path
     was named `import[py-int]`, which is now a parse error (write `import[py]`; pandas_import_plan.md D-6 / 3-2).
+  - ⚠ A `let` copies whenever its source can change, as `let x = <mut name>` does (known_bugs.md #59): `let b = v` inside
+    `for v in xs` copies the element (the loop variable aliases an element of a container that may change), and
+    `let a, let b = <rhs>` copies each `let` element unless the right-hand side is a name that cannot change (a `let`
+    tuple). Numbers and strings are never copied (same value).
 - **Python objects must be bound with `mut`** (`implementation_plans/pandas_import_plan.md` D-3, task 1-2). A CPython
   object (an `import[py]` value that stays a Python object: instances, functions, arrays, big ints …) is shared, not
   copied, so other references can change it; `let` / `const` / `freeze` and a parameter that is not `mut` cannot hold one

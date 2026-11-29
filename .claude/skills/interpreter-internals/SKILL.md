@@ -45,7 +45,9 @@ pub struct Interpreter {
     slot_epoch:     u32,                         // bumped on freeze → invalidates all SlotCaches
     module_cache:   HashMap<(String, PathBuf), ModuleState>,
     static_cells:   HashMap<(String, u32, u32), Rc<RefCell<Value>>>, // static mut keyed by Span
-    current_class:  Option<String>,              // set/restored around method calls
+    entry_class:    Option<Rc<ClassValue>>,      // class context of the innermost run entry (enter_class / leave_class);
+    entry_class_floor: usize,                    //   frames above it give the context (class_context) — 5-5
+    access_dynamic: bool,                        // runtime access check on (getattr / hasattr / setattr only)
     call_stack:     Vec<StackFrame>,             // traceback
     python_search_dirs: Vec<PathBuf>,
     ...
@@ -156,7 +158,9 @@ Whether a class has `__copy__` / `__freeze__` is answered by `ClassValue::has_co
 1. Evaluate default parameter expressions in the caller's scope.
 2. `bind_args` — map positional/keyword args onto parameter list; fill defaults; check mutability (`mut` param requires mutable argument).
 3. Save and clear non-global scopes (`scopes.truncate(1)`); push a fresh local scope.
-4. Bind `self` if present; set `current_class` for access control.
+4. Bind `self` if present. The class context is not switched: `class_context()` derives it from the top call frame
+   (the receiver's class, else the function's `owner_class`); run entries (`run_vm_method`, generator resume, tasks,
+   native methods) set the entry context with `enter_class`.
 5. Execute function body; catch `Return` signal.
 6. Restore saved scopes.
 7. If exception propagating, append a `StackFrame` to `call_stack`.
@@ -223,11 +227,13 @@ For the full raw-block / C ABI layout design, see the `c-abi-interop` skill.
 ### Method lookup (`lookup_method_in_class`)
 
 Searches: own class methods → base class methods → trait methods (breadth-first through `bases`).
-`current_class` on `Interpreter` is set before and restored after each method call for access-control checks.
+The class context is not set per call (call_speed_plan.md 5-5): `Interpreter::class_context` reads it from the top call frame.
 
 ### Access control
 
-`field_access: HashMap<String, Accessibility>` on `ClassValue`. At read/write time, the accessor checks whether the current `current_class` is permitted:
+`field_access: HashMap<String, Accessibility>` on `ClassValue`. The type checker enforces it for written accesses; at run time
+`check_access_level` checks only while `access_dynamic` is set (string-named `getattr` / `hasattr` / `setattr`), against
+`class_context()`:
 
 - `Public` → always allowed
 - `Private` → only the owning class name matches

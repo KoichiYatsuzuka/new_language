@@ -14,7 +14,7 @@ fn set_field_read_error(msg: String) {
     with_state(|s| {
         let mut st = s.borrow_mut();
         if st.error.is_none() {
-            st.error = Some(msg);
+            st.error.set(msg);
         }
     });
 }
@@ -27,7 +27,7 @@ pub(super) extern "C" fn ar_get_float_field(obj_h: i64, name_ptr: *const u8, nam
     });
     if has_err { return 0.0; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set (get_float_field '{name}')")));
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set (get_float_field '{name}')")));
         return 0.0;
     }
     let interp = unsafe { &mut *interp_ptr };
@@ -56,7 +56,7 @@ pub(super) extern "C" fn ar_get_int_field(obj_h: i64, name_ptr: *const u8, name_
     });
     if has_err { return 0; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set (get_int_field '{name}')")));
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set (get_int_field '{name}')")));
         return 0;
     }
     let interp = unsafe { &mut *interp_ptr };
@@ -110,7 +110,7 @@ fn read_attr_ic(obj_h: i64, name: &str, cell: *mut u64) -> IcRead {
         if obj_h >= 3 {
             if let Some(Value::Instance(rc)) = st.arena.get(obj_h as usize) {
                 let inst = rc.borrow();
-                if let Some((idx, _)) = inst.ic_slot(packed, true, || name) {
+                if let Some((idx, _)) = inst.ic_slot(packed, || name) {
                     if let Some(v) = inst.field_value(idx) {
                         return Ok((v, st.interp_ptr));
                     }
@@ -154,7 +154,7 @@ pub(super) extern "C" fn ar_get_attr_ic(obj_h: i64, name_ptr: *const u8, name_le
     match read_attr_ic(obj_h, name, cell) {
         IcRead::Value(v, _) => push_handle(v),
         IcRead::Error(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
         IcRead::Pending => TL_NONE,
@@ -222,10 +222,31 @@ fn read_ic_hit<T>(
         let v = {
             let Some(Value::Instance(rc)) = st.arena.get(obj_h as usize) else { return None };
             let inst = rc.borrow();
-            let (idx, _) = inst.ic_slot(packed, true, || debug_field_name(name_ptr, name_len))?;
+            let (idx, _) = inst.ic_slot(packed, || debug_field_name(name_ptr, name_len))?;
             inst.field_value(idx)?
         };
         take(&mut st, v)
+    })
+}
+
+/// [`read_ic_hit`] の、値を写さずに `take` に渡す版（数のフィールド）。
+#[inline]
+fn read_ic_num<T>(obj_h: i64, cell: *mut u64, name_ptr: *const u8, name_len: i32, take: impl FnOnce(&Value) -> Option<T>) -> Option<T> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    if cell.is_null() || obj_h < 3 {
+        return None;
+    }
+    // SAFETY: `read_attr_ic` と同じ（生成コードが渡すのは DLL 内の `i64` の大域で、`AtomicU64` と同じ並び）
+    let packed = unsafe { &*(cell as *const AtomicU64) }.load(Ordering::Relaxed);
+    with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return None;
+        }
+        let Some(Value::Instance(rc)) = st.arena.get(obj_h as usize) else { return None };
+        let inst = rc.borrow();
+        let (idx, _) = inst.ic_slot(packed, || debug_field_name(name_ptr, name_len))?;
+        inst.with_field(idx, take)?
     })
 }
 
@@ -245,7 +266,7 @@ pub(super) fn site_name<'a>(name_ptr: *const u8, name_len: i32, cell: *mut u64, 
 }
 
 pub(super) extern "C" fn ar_get_float_field_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64) -> f64 {
-    if let Some(f) = read_ic_hit(obj_h, cell, name_ptr, name_len, |_, v| float_of(&v)) {
+    if let Some(f) = read_ic_num(obj_h, cell, name_ptr, name_len, float_of) {
         return f;
     }
     let Some(name) = site_name(name_ptr, name_len, cell, "field name") else { return 0.0 };
@@ -266,7 +287,7 @@ pub(super) extern "C" fn ar_get_float_field_ic(obj_h: i64, name_ptr: *const u8, 
 }
 
 pub(super) extern "C" fn ar_get_int_field_ic(obj_h: i64, name_ptr: *const u8, name_len: i32, cell: *mut u64) -> i64 {
-    if let Some(n) = read_ic_hit(obj_h, cell, name_ptr, name_len, |_, v| int_of(&v)) {
+    if let Some(n) = read_ic_num(obj_h, cell, name_ptr, name_len, int_of) {
         return n;
     }
     let Some(name) = site_name(name_ptr, name_len, cell, "field name") else { return 0 };

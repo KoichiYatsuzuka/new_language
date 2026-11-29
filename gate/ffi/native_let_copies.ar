@@ -1,0 +1,16 @@
+# native_let_copies.ar — コンパイル済みの let がループ変数・組の要素を写すこと（known_bugs.md #59）
+# 以前は組の分解の let（`let p, let q = (v, 1)`）が `mut` の `v` を写さずに共有した。VM 側は gate/lang/variables/let_copies_mutable_sources.ar。
+import test_modules.native_let_copies_module as m
+from ..lib.check import check_eq
+
+check_eq(m.loop_let(), [1.0, 2.0, 9.0], "let of a for variable")
+check_eq(m.loop_enumerate(), [1.0, 12.0], "let of an unpacked for variable")
+check_eq(m.loop_nested(), [1.0, 0.5, 2.0, 3.0, 0.5], "let of nested for variables")
+check_eq(m.tuple_let(), [1.0, 1.0, 3.0, 9.0, 1.0], "let elements of a tuple expression")
+check_eq(m.from_mut_tuple(), [1.0, 2.0, 7.0, 1.0], "let elements of a mut tuple")
+mut pv = m.V(1.0)
+check_eq([m.from_mut_param(pv), pv.x], [[1.0, 4.0], 4.0], "let element from a mut parameter")
+check_eq(m.in_loop_tuple(), [1.0], "let elements in a loop")
+check_eq(m.from_let_tuple((m.V(2.0), 3)), [2.0, 3.0], "let elements of a let tuple")
+check_eq(m.from_call(), [5.0, "m"], "let elements of a call result")
+check_eq(list(m.loop_gen(9)), [1.0, 2.0], "let of a for variable in a generator")

@@ -1153,6 +1153,9 @@ pub(crate) struct FnSig {
     pub(crate) return_type: Option<InferredType>,
     /// 可変長パラメータの要素型。`None` は可変長パラメータなし。
     pub(crate) variadic_type: Option<InferredType>,
+    /// 各パラメータの既定値が数・真偽値の文字どおりの値ならその値（`params` と同じ並び。空なら分からない）。呼び出しで省いた既定値を
+    /// 呼ぶ側に焼き入れる（`AstAnnotations::baked_defaults`・call_speed_plan.md 5-1）。
+    pub(crate) literal_defaults: Vec<Option<crate::ast::ConstLit>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1172,6 +1175,8 @@ pub(crate) struct VarInfo {
     /// この変数を束縛した記録（`TypeChecker::bindings` の添字・エディタだけ・name_scope_plan.md の 2-2）。
     /// 識別子を使っている位置からその宣言を引くのに使う（`NameUse`）。記録しない束縛（引数・関数の名前など）は `None`。
     pub(crate) binding: Option<usize>,
+    /// モジュールの最上位の `const` の数・真偽値（speed_plan.md 2-14）。読みの AST ノードへ写す（`ast::ConstCell`）。
+    pub(crate) konst: Option<crate::ast::ConstLit>,
 }
 
 #[cfg(test)]

@@ -66,6 +66,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         => Some(t),
         Op::StaticInit(_, t) => Some(t),
         Op::ForIter(_, _, t) => Some(t),
+        Op::ForRange(_, _, t) => Some(t),
         // ── コード索引を持たない op ──
         // ⚠⚠ **`_` を書かない**。op を足すとここが止まり、
         //    「この op は飛び先を持つのか」を必ず決めさせられる（#87）。
@@ -111,18 +112,24 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::Un(_)
         | Op::GetAttr(_, _)
         | Op::SetAttr(_, _)
+        | Op::SetAttrLocal(_, _)
         | Op::Swap
-        | Op::CallMethodLocal(_, _, _, _, _)
+        | Op::CallMethodLocal(_, _, _, _, _, _)
         | Op::GetAttrLocal(_, _, _)
+        | Op::GetAttrLocal2(_, _, _)
         | Op::IsType(_)
         | Op::MustBe(_, _)
         | Op::Cast(_)
-        | Op::CallBuiltin(_, _)
+        | Op::CallBuiltin(_, _, _)
+        | Op::CallType(_, _, _, _, _)
         | Op::GetIter
         | Op::GetIterChecked(_)
+        | Op::ForRangePrep(_, _)
         | Op::CheckPyRead(_)
         | Op::Call(_, _, _, _, _)
-        | Op::CallMethod(_, _, _, _)
+        | Op::CallLocal(_, _, _, _, _, _)
+        | Op::CallGlobal(_, _, _, _, _, _)
+        | Op::CallMethod(_, _, _, _, _)
         | Op::Return
         | Op::ReturnNil
         | Op::PopTry
@@ -148,13 +155,16 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::CallKw(_)
         | Op::CallTemplate(_, _, _)
         | Op::BuildSlice
+        | Op::SubscriptSlice
         | Op::DeclareGlobal(_, _)
         | Op::LoadSelfClass
         | Op::GetTraitAttr(_, _)
         | Op::SetTraitAttr(_, _)
         | Op::BreakPoint(_)
         | Op::Subscript
+        | Op::SubscriptLocal(_)
         | Op::SetIndex
+        | Op::SetIndexLocal(_)
         | Op::BuildList(_)
         | Op::BuildTuple(_)
         | Op::BuildSet(_)

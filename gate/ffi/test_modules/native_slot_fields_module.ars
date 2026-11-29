@@ -1,0 +1,106 @@
+class Body:
+    mut name: str
+    mut mass: float
+    mut hits: int
+    let id: int
+    fn tick(mut self, k: float) -> float:
+        ...
+    fn total(self) -> float:
+        ...
+    fn twice(mut self, mut o: Body) -> float:
+        ...
+    fn around_calls(mut self) -> list[float]:
+        ...
+    fn reset(mut self, v: float) -> None:
+        ...
+    fn peek(self) -> float:
+        ...
+    fn __init__(mut self, name: str, mass: float, hits: int, id: int) -> None:
+        ...
+
+
+class Holder:
+    mut label: str
+    mut body: Body
+    mut best: float
+    fn swap(mut self, mut b: Body) -> float:
+        ...
+    fn __init__(mut self, label: str, body: Body, best: float) -> None:
+        ...
+
+
+class Late:
+    mut tag: str
+    mut x: float
+    mut n: int
+    fn __init__(mut self, ready: bool) -> None:
+        ...
+    fn __init__(mut self, tag: str, x: float, n: int) -> None:
+        ...
+
+
+class Hidden:
+public:
+    mut tag: str
+private:
+    mut secret: float
+public:
+    fn bump(mut self, k: float) -> float:
+        ...
+    fn __init__(mut self, tag: str, secret: float) -> None:
+        ...
+
+
+class Trick:
+    mut name: str
+    mut v: float
+    fn __add__(mut self, k: float) -> float:
+        ...
+    fn __init__(mut self, name: str, v: float) -> None:
+        ...
+
+
+fn loop_read(b: Body, n: int) -> float:
+    ...
+
+fn loop_write(mut b: Body, n: int) -> float:
+    ...
+
+fn rebind(mut a: Body, mut b: Body) -> list[float]:
+    ...
+
+fn rebind_in_loop(bs: list[Body]) -> float:
+    ...
+
+fn aliases(mut a: Body, mut b: Body) -> list[float]:
+    ...
+
+fn same_twice(mut a: Body) -> list[float]:
+    ...
+
+fn many(bs: list[Body]) -> float:
+    ...
+
+fn bump_all(mut bs: list[Body]) -> None:
+    ...
+
+fn frozen_write(x: float) -> str:
+    ...
+
+fn set_any(mut b: Body, v: Any) -> float:
+    ...
+
+fn loop_calls(mut b: Body, n: int) -> list[float]:
+    ...
+
+fn in_expr(mut t: Trick) -> float:
+    ...
+
+fn raises_between(mut b: Body, xs: list[float]) -> float:
+    ...
+
+fn conditions(mut b: Body) -> str:
+    ...
+
+fn ints(mut b: Body, n: int) -> int:
+    ...

@@ -1,0 +1,27 @@
+# for_range_shadowed.ar — 大域に利用者の `range` があれば、`for t in range(..)` はそれを呼ぶ（speed_plan.md 3-8 の `ForRangePrep` が
+# 実行時に見る・`CallBuiltin` と同じ）。数の欄でなく、返した値の反復子で回す。
+from ...lib.check import check_eq
+
+fn range(let n: int) -> list[str]:
+    mut out: list[str] = []
+    mut i = 0
+    while i < n:
+        out.append("r" + str(i))
+        i += 1
+    return out
+
+fn joined(let n: int) -> str:
+    mut s = ""
+    for x in range(n):
+        s = s + x
+    return s
+
+mut k = 0
+while k < 2:
+    check_eq(joined(3), "r0r1r2", "the user's range inside a function")
+    check_eq([x + "!" for x in range(2)], ["r0!", "r1!"], "the user's range in a comprehension")
+    k += 1
+mut top = ""
+for y in range(2):
+    top = top + y
+check_eq(top, "r0r1", "the user's range at the top level")

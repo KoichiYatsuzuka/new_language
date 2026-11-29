@@ -57,6 +57,8 @@ impl TypeChecker {
         // 受け手の型が protocol（`h: Holder[int]`）なら、その名前と型引数。メソッドの引数と戻り値は protocol の要求の
         // シグネチャで検査する（pandas_import_plan.md の 6-5・`check_protocol_method_call`）。
         let mut protocol_recv: Option<(String, Vec<InferredType>)> = None;
+        // 受け手がインスタンス（クラスの値でない）か。trait の宣言のシグネチャで検査するのはインスタンスの呼び出しだけ（U-3）
+        let mut recv_is_instance = false;
         let method_call_info: Option<(String, String)> =
             if let Expr::Attr { object, attr, span, attr_span, .. } = func {
                 // 属性の誤りは**属性名**を指す（`.` ではない・diagnostic_position_plan.md の 3-5）。合成した属性参照（位置 0）は `.`。
@@ -134,6 +136,7 @@ impl TypeChecker {
                     if is_instance {
                         self.check_mut_self_method_receiver(object, &cls_name, attr, span);
                     }
+                    recv_is_instance = is_instance;
                     // ⚠⚠ **メソッド呼び出しは `infer_attr` を通らない**（オブジェクトを
                     //    二度推論しないよう `self.infer(object)` を直接呼んでいる）。
                     //    ⇒ 存在検査（タスク 7.5）を**ここにも**書く必要がある。
@@ -264,7 +267,7 @@ impl TypeChecker {
                     let list_ty = if elem_types.is_empty() {
                         InferredType::ListOf(Box::new(InferredType::Never))
                     } else {
-                        InferredType::ListOf(Box::new(Self::join_elem_types(elem_types)))
+                        InferredType::ListOf(Box::new(self.join_elem_types(elem_types)))
                     };
                     arg_data.push((Some("...".to_string()), list_ty));
                 }
@@ -539,7 +542,13 @@ impl TypeChecker {
                 return ret;
             }
             // self/cls is passed implicitly; check_self_type_params accounts for the +1
-            let ret_ty = self.check_self_type_params(cls_name, method_name, &arg_data, args);
+            let ret_ty = match recv_is_instance {
+                true => self.check_instance_method_call(cls_name, method_name, &arg_data, args),
+                false => self.check_self_type_params(cls_name, method_name, &arg_data, args),
+            };
+            if recv_is_instance {
+                self.mark_trivial_method_bind(cls_name, method_name, &arg_data, args, node_id);
+            }
             return ret_ty.unwrap_or(InferredType::Unresolved);
         } else if let Some(fname) = func_name.as_ref().filter(|_| !method_of_value) {
             // ⚠⚠ **テンプレートを型引数なしで呼んだ場合はここで打ち切る。**
@@ -560,6 +569,8 @@ impl TypeChecker {
                 return InferredType::Unresolved;
             }
             self.check_call_args(fname, &arg_data, args);
+            self.bake_literal_defaults(fname, args, node_id);
+            self.mark_trivial_fn_bind(fname, &arg_data, args, node_id);
         }
 
         if let Some(ref fname) = func_name {

@@ -66,14 +66,14 @@ pub(super) extern "C" fn ar_copy_arg(h: i64) -> i64 {
     });
     if has_err { return TL_NONE; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for copy_arg".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for copy_arg".to_string()));
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
     match interp.copy_value(val) {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }
@@ -89,27 +89,47 @@ pub(super) extern "C" fn ar_copy_arg(h: i64) -> i64 {
 /// ⚠ 付いていないときは必ず複製する: ローカル変数のハンドルは番号で同じ欄を指し、参照を数えないので、
 ///   `if` 式などが変数の欄をそのまま返すと共有を見抜けない。
 pub(super) extern "C" fn ar_bind_value(mode: i32, h: i64) -> i64 {
-    let (has_err, val, interp_ptr) = with_state(|s| {
-        let st = s.borrow();
-        (st.error.is_some(), st.clone_value(h), st.interp_ptr)
+    let fresh_bit = crate::interpreter::BindCopy::FRESH_BIT;
+    let fresh = mode & fresh_bit != 0;
+    // 作りたての値がいちばん上の欄にあり、写しもフリーズのフックも要らなければ、欄のまま束縛する（speed_plan.md 2-6）
+    if fresh && h >= INT_CACHE_BASE as i64 {
+        let done = with_state_once(|s| {
+            let st = s.borrow();
+            st.error.is_none()
+                && h as usize + 1 == st.arena.len()
+                && crate::interpreter::BindCopy::from_code(mode & !fresh_bit)
+                    .is_some_and(|m| crate::interpreter::Interpreter::bind_fresh_in_place(m, &st.arena[h as usize]))
+        });
+        if done {
+            return h;
+        }
+    }
+    let (has_err, val, interp_ptr, held) = with_state(|s| {
+        let mut st = s.borrow_mut();
+        let has_err = st.error.is_some();
+        // 作りたての値がいちばん上の欄にあれば、写さずに取り出す（この欄を指すハンドルは `h` だけで、束縛した値を積み直した
+        // 同じ欄のハンドルを返す・speed_plan.md 2-1）。持ち主はこの値だけになる（数えない参照は 0）
+        if fresh && !has_err && h >= INT_CACHE_BASE as i64 && h as usize + 1 == st.arena.len() {
+            let v = st.arena.pop().unwrap_or(Value::None);
+            return (false, v, st.interp_ptr, Some(0));
+        }
+        (has_err, st.clone_value(h), st.interp_ptr, fresh.then_some(1))
     });
     if has_err { return TL_NONE; }
-    let fresh_bit = crate::interpreter::BindCopy::FRESH_BIT;
-    let held = (mode & fresh_bit != 0).then_some(1);
     let mode = mode & !fresh_bit;
     let Some(mode) = crate::interpreter::BindCopy::from_code(mode) else {
-        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: unknown binding mode {mode}")));
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: unknown binding mode {mode}")));
         return TL_NONE;
     };
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for bind_value".to_string()));
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for bind_value".to_string()));
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
     match interp.bind_copy_held(mode, val, held) {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }
@@ -127,7 +147,7 @@ pub(super) extern "C" fn ar_let_from_name(name_ptr: *const u8, name_len: i32, h:
     });
     if has_err { return TL_NONE; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set (binding from '{name}')")));
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set (binding from '{name}')")));
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
@@ -135,7 +155,7 @@ pub(super) extern "C" fn ar_let_from_name(name_ptr: *const u8, name_len: i32, h:
     match interp.vm_let_value_from_ident(src_mutable, val) {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }

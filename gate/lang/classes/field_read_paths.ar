@@ -1,0 +1,69 @@
+# field_read_paths.ar — 局所変数の属性の読み出し（`GET_ATTR_LOCAL`）と、その先の属性（`GET_ATTR_LOCAL2`）が、欄の種類ごとに
+# 同じ値を読むか（call_speed_plan.md 4-4: 値を積み場の欄へ直接写す道）。生の並び（C ABI の型の欄）の各幅・符号、値の箱の数・
+# 文字列・list・インスタンスの欄、読んだ値と元の欄が別の値になること、未初期化の欄の誤り、何度も読んでも壊れないこと。
+from ...lib.check import check_eq
+
+class Raw:
+    mut i8: int8
+    mut u8: uint8
+    mut i16: int16
+    mut u16: uint16
+    mut i32: int32
+    mut u32: uint32
+    mut i64: int64
+    mut f32: float32
+    mut f64: float64
+
+class Holder:
+    mut raw: Raw
+    mut name: str
+    mut xs: list[int]
+    mut n: int
+    mut f: float
+    mut ok: bool
+
+class Partial:
+    mut x: int32
+    mut y: int32
+
+    fn __init__(mut self, let x: int32) -> None:
+        self.x = x
+
+fn raw_sum(let r: Raw) -> float:
+    return float(r.i8 + r.u8 + r.i16 + r.u16 + r.i32 + r.u32 + r.i64) + r.f32 + r.f64
+
+fn nested(let h: Holder) -> str:
+    return str(h.raw.i8) + "," + str(h.raw.u16) + "," + str(h.raw.f32) + "," + str(h.raw.i64)
+
+fn boxed(let h: Holder) -> str:
+    return h.name + ":" + str(len(h.xs)) + ":" + str(h.n) + ":" + str(h.f) + ":" + str(h.ok)
+
+# 何度も読む（インスタンスの欄は参照の数を足して写す。足し損ねると読んだ値を捨てるたびに数が減って壊れる）
+fn many_reads(let h: Holder, let k: int) -> int:
+    mut t = 0
+    for i in range(k):
+        let r = h.raw
+        t += r.i32
+        t += h.raw.u8
+    return t
+
+fn read_missing(let p: Partial) -> str:
+    try:
+        return "read " + str(p.y)
+    except Exception as e:
+        return "error"
+
+mut r = Raw(-5, 250, -300, 65000, -70000, 4000000000, -9000000000, 1.5, 2.25)
+mut h = Holder(r, "box", [1, 2, 3], 7, 0.5, True)
+check_eq(raw_sum(r), -5.0 + 250.0 - 300.0 + 65000.0 - 70000.0 + 4000000000.0 - 9000000000.0 + 1.5 + 2.25, "raw widths")
+check_eq(nested(h), "-5,65000,1.5,-9000000000", "nested raw fields")
+check_eq(boxed(h), "box:3:7:0.5:True", "boxed fields")
+check_eq(many_reads(h, 1000), 1000 * (-70000 + 250), "repeated reads")
+# 読んだ値は元の欄と別の値（束縛は写す）
+mut inner = h.raw
+inner.i32 = 1
+check_eq(h.raw.i32, -70000, "a read field is a copy")
+h.raw.i32 = 2
+check_eq(inner.i32, 1, "the copy does not follow the field")
+check_eq(read_missing(Partial(3)), read_missing(Partial(4)), "uninitialized field")
+check_eq(Partial(3).x, 3, "initialized raw field")

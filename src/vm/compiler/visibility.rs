@@ -68,12 +68,14 @@ impl Compiler {
     /// ブロックに入る。
     pub(super) fn enter_block(&mut self) {
         self.block_scopes.push(Vec::new());
+        self.block_fns.push(std::collections::HashSet::new());
     }
 
     /// ブロックを抜ける。このブロックで見えるようになった名前を外す。
     pub(super) fn leave_block(&mut self) {
         // ⚠ 先頭（本体そのもの）は抜けない。`enter_block` と対にしか呼ばないので来ないはず。
         if self.block_scopes.len() > 1 {
+            self.block_fns.pop();
             for n in self.block_scopes.pop().unwrap_or_default() {
                 self.visible_locals.remove(&n);
             }

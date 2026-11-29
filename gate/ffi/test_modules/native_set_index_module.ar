@@ -1,0 +1,50 @@
+# native_set_index_module.ar — 大きな set（speed_plan.md 2-19）。gate/ffi/native_set_index.ar が読む
+
+fn ints(let n: int) -> set[int]:
+    mut s: set[int] = {0}
+    for i in range(n):
+        s.add(i * 3)
+    return s
+
+fn hits(let s: set[int], let n: int) -> int:
+    mut c = 0
+    for i in range(n):
+        if i in s:
+            c += 1
+    return c
+
+fn floats_in(let s: set[int]) -> list[bool]:
+    return [3.0 in s, 4.0 in s, -0.0 in s, 0.5 in s, 2.9999999 in s]
+
+fn words(let n: int) -> set[str]:
+    mut s: set[str] = {"start"}
+    for i in range(n):
+        s.add("w" + str(i % 50))
+    return s
+
+fn removes(mut s: set[int]) -> list[Any]:
+    s.discard(3)
+    s.remove(6)
+    s.discard(-1)
+    mut out: list[Any] = [3 in s, 6 in s, 9 in s, len(s)]
+    for i in range(100, 130):
+        s.add(i)
+    out.append(120 in s)
+    out.append(len(s))
+    let first = s.pop()
+    out.append(first in s)
+    return out
+
+fn mixed(let n: int) -> list[bool]:
+    mut s: set[Any] = {0}
+    for i in range(n):
+        s.add(i)
+    s.add("x")
+    s.add(True)
+    s.add(2.5)
+    return [5 in s, 5.0 in s, "x" in s, True in s, 2.5 in s, "y" in s, n + 1 in s]
+
+fn from_list(let xs: list[int]) -> list[Any]:
+    let s = set(xs)
+    let f = frozenset(xs)
+    return [len(s), len(f), 7 in s, 7.0 in f, 100000 in s, sorted(list(s))[:3]]

@@ -5,6 +5,7 @@
 // ジャンプ先は絶対 index（code 配列内の位置）で持つ（コンパイル時にバックパッチ）。
 
 use crate::ast::{BinOp, UnaryOp};
+use crate::interpreter::{FastBuiltin, FastMethod};
 
 /// メソッド呼び出し（`CallMethod` / `CallMethodLocal` / `CallMethodKw`）の `mut_mask` の bit 31:
 /// 受け手が `let` の名前であること（`arg_is_mutable` が偽・native_object_access_plan.md 6-1・D-8）。
@@ -17,6 +18,11 @@ pub(crate) const MASK_RECV_LET: u32 = 1 << 31;
 /// copy_alloc_speed_plan.md 4-6）。立っていれば、実行時に呼び出しの `node_id` で印を引く（立っていない呼び出しは
 /// 表を引かない）。⚠ 引数が 30 個以上の呼び出しでは bit 30 は引数のものなので立てない。
 pub(crate) const MASK_DISJOINT_INFO: u32 = 1 << 30;
+
+/// この呼び出しは束縛で何もしない（型検査の注釈 `AstAnnotations::trivial_binds`・call_speed_plan.md 5-4）: 呼び先が静的に決まり、
+/// どの引数も数・真偽値・文字列で仮引数の型と同じ。立っていれば、段を積むとき引数の走査と仮引数ごとの束縛を飛ばす（debug ビルドは
+/// 今までの確かめと突き合わせる）。⚠ 引数が 29 個以上の呼び出しでは bit 29 は引数のものなので立てない。
+pub(crate) const MASK_TRIVIAL_BIND: u32 = 1 << 29;
 
 /// メソッド呼び出しの受け手が `mut` の値か（`let self` で複製が要るか）。[`MASK_RECV_LET`] を参照。
 #[inline(always)]
@@ -238,10 +244,14 @@ pub enum Op {
     Un(UnaryOp),
     /// 属性（フィールド）読み: pop obj, push get_attr_val(obj, names[name_idx], attr_caches[cache_idx])。
     GetAttr(u32, u32),
-    /// 属性（フィールド）書き: スタックは `[obj, value]`。value・obj を pop し、
+    /// 属性（フィールド）書き: スタックは `[obj, value]`（コンパイラは値 → 受け手 → `Swap` の順に積む・known_bugs.md #70）。value・obj を pop し、
     /// `attr_assign_evaled(obj, names[name_idx], value)` で代入する（値は push しない）。
     /// obj が Instance であることはコンパイル時に保証済み（`self` または instance 型注釈）。
     SetAttr(u32, u32),
+    /// 超命令（speed_plan.md 3-2）: `local[slot].attr = value` の書き。スタックは `[value]`。value を pop し、受け手は frame から
+    /// **参照で**読む（`Rc` の増減と `LoadLocal` の振り分けが消える）。`SetAttr` と同一意味論で、`(slot, name_idx)` の名前の番号が
+    /// IC の番号も兼ねる。受け手は値の**後に**読む（代入は値が先・known_bugs.md #70）。
+    SetAttrLocal(u16, u32),
     /// スタックトップ2つを入れ替える（複合属性代入で rhs を先に評価しつつ演算順を保つため）。
     Swap,
     /// 型判定: pop v, push Bool(value_is_type(v, names[name_idx]))（match の `is TypeName` パターン）。
@@ -256,11 +266,16 @@ pub enum Op {
     /// 観測されるレシーバは同一。
     /// (slot, name_idx, argc, mut_mask, node_id)。`node_id` は FFI 境界検査のキー（#27-b）。
     /// `mut_mask` の bit 31 は受け手の可変性（[`MASK_RECV_LET`]・6-1）。
-    CallMethodLocal(u16, u32, u16, u32, u32),
+    /// 最後の欄は番号で呼ぶ組み込みの値のメソッド（[`FastMethod`]・speed_plan.md 2-4）: 番号があれば、名前の入口より先に試す。
+    CallMethodLocal(u16, u32, u16, u32, u32, FastMethod),
     /// 超命令（#16 段階(b)(i)）: `local[slot].attr` を融合。`LoadLocal(slot); GetAttr(..)` と同一意味論。
     /// **レシーバをスタックへ clone せず frame から参照で読む**ので `Rc` の refcount 増減が消える。
     /// 引数は `(slot, name_idx, cache_idx)`。
     GetAttrLocal(u16, u32, u32),
+    /// 超命令（speed_plan.md 3-2）: `local[slot].a.b` を融合。`GetAttrLocal(slot, a, a); GetAttr(b, b)` と同一意味論。引数は
+    /// `(slot, a の名前の番号, b の名前の番号)`（名前の番号が IC の番号も兼ねる）。途中のインスタンス `local.a` を写してスタックへ積まず、
+    /// 両方の IC が当たれば借用したまま `b` を読む。外れたら 2 命令と同じ手順（`get_attr_local_value` → `get_attr_value`）。
+    GetAttrLocal2(u16, u32, u32),
     IsType(u32),
     // ── 動的型検査（#16 段階(b)(ii)・`CheckBefore` 指示の消費）──
     // 型検査が「使用前に動的検査が要る」と印を付けたノードに対応する op。
@@ -272,7 +287,14 @@ pub enum Op {
     Cast(u32),
     /// 純粋・共通な組み込み呼び出し（print/range/len）: argc 個の評価済み引数を pop し、
     /// `eval_builtin_evaled(names[name_idx], args)` で実行して結果を push する。
-    CallBuiltin(u32, u16),
+    /// 番号を持つ組み込み（[`FastBuiltin`]）なら、名前で引く前に `builtin_fast` で計算する（speed_plan.md 2-13）。
+    /// フィールド: (name_idx, argc, 番号)。
+    CallBuiltin(u32, u16, FastBuiltin),
+    /// 型の名前の 1 引数の呼び出し（`int(x)` / `float(x)` / `str(x)` / `bool(x)`・speed_plan.md 2-13）: pop v, push 変換した値。
+    /// 以前は `LoadGlobal`（型の値の複製＝文字列の確保）＋ `Call` で、`call_type_constructor_evaled` が名前の並びを総当たりして
+    /// いた。大域に同名の利用者の束縛があれば、それを `Call` と同じ形で呼ぶ。
+    /// フィールド: (番号, name_idx, mut_mask, span_idx, node_id)（後ろの 4 つは `Call` と同じ意味・利用者の束縛を呼ぶときに使う）。
+    CallType(FastBuiltin, u32, u32, u32, u32),
     /// イテレータ取得: pop iterable, push make_for_iterator(iterable)（`for` ループの入口）。
     GetIter,
     /// `GetIter` に、CPython の物から取り出す要素の照合を付けたもの（`for x in pl`・`pl: py_list[int]`・pandas_import_plan.md の
@@ -283,6 +305,24 @@ pub enum Op {
     /// `EndOfIteration` なら `exit_ip` へジャンプ、要素があれば `locals[target_slot]` へ束縛して継続。
     /// フィールドは (iter_slot, target_slot, exit_ip)。
     ForIter(u16, u16, u32),
+    /// `for t in range(..)` の入口（speed_plan.md 3-8・リストを作らない）: 引数 `argc` 個（1〜3）を pop し、組み込みの `range` で
+    /// 引数が数なら `locals[slot] = start`・`locals[slot + 1] = stop`・`locals[slot + 2] = step`（どれも `Int`・規則は
+    /// `range_bounds`）を書く。ほか（利用者が大域に `range` を束縛している・引数が数でない）は `CallBuiltin` + `GetIter` と同じく
+    /// 呼んで反復子を作り（誤りの文言も同じ）、`locals[slot]` に反復子、`locals[slot + 1]` に `None` を書く（`ForRange` は
+    /// `ForIter` と同じ道で回す）。フィールドは (slot, argc)。
+    ForRangePrep(u16, u16),
+    /// `for t in range(..)` の 1 歩（`ForRangePrep` の後・3-8）: `locals[slot..slot + 3]` が数なら、並びの中にある間は
+    /// `locals[target_slot]` へ今の数を束縛して `locals[slot]` を進め、尽きたら `exit_ip` へジャンプ。数でなければ `ForIter` と
+    /// 同じ（`locals[slot]` の反復子を進める）。フィールドは (slot, target_slot, exit_ip)。
+    ForRange(u16, u16, u32),
+    /// 超命令（speed_plan.md 3-8）: `locals[slot][key]`。スタックは `[key]`（→ `[value]`）。`LoadLocal(slot); <key>; Subscript` と
+    /// 同じ結果で、容器を写さずに frame から借りて読む。⚠ 容器は鍵の**後に**読むので、コンパイラは鍵の評価が局所変数を
+    /// 束縛し直せない形（`Compiler::may_rebind_locals`）でだけ出す（そのとき容器は前後で同じ）。
+    SubscriptLocal(u16),
+    /// 超命令（speed_plan.md 3-8）: `locals[slot][key] = value`。スタックは `[value, key]`（→ `[]`）。`LoadLocal(slot); <key>; <value>;
+    /// SetIndex` と同じ書き込みで、容器を写さずに frame から借りて書く。⚠ 容器は鍵の**後に**読むので、コンパイラは鍵の評価が
+    /// 局所変数を束縛し直せない形（`Compiler::may_rebind_locals`）でだけ出す（値は今までどおり先に評価する）。
+    SetIndexLocal(u16),
     /// 無条件ジャンプ（絶対 index）。
     Jump(u32),
     /// pop した値が偽ならジャンプ（if/while の条件分岐）。
@@ -307,7 +347,7 @@ pub enum Op {
     /// (name_idx, argc, mut_mask, node_id)。`node_id` は FFI 境界検査のキー（#27-b）。
     /// これが無いと `mod.func()` 等の戻り値検査が **VM 経路だけ素通り**する（#22-a と同型の穴）。
     /// `mut_mask` の bit 31 は受け手の可変性（[`MASK_RECV_LET`]・6-1）。
-    CallMethod(u32, u16, u32, u32),
+    CallMethod(u32, u16, u32, u32, FastMethod),
     /// スタックトップを関数戻り値として返す。
     Return,
     /// `None` を関数戻り値として返す（本体末尾のフォールオフ）。
@@ -435,8 +475,8 @@ pub enum Op {
     /// メソッド本体の `Self`（#27）: レシーバのクラスを `Value::Class` として push する。
     ///
     /// ツリーウォークは `exec_fn_evaled` が `Self` をスコープへ宣言するが、VM のフレームは
-    /// フラットバッファでスコープを持たない。値の出どころは同じ `current_class`
-    /// （`run_vm_method` がレシーバから設定済み）なので意味論は一致する。
+    /// フラットバッファでスコープを持たない。値の出どころは同じレシーバ
+    /// （`Interpreter::class_context` がレシーバのクラスを返す）なので意味論は一致する。
     /// コンパイラは `self` パラメータを持つ本体でのみ emit する。
     LoadSelfClass,
     /// `obj::Trait.attr` の読み（#27）: pop obj, push `trait_access_evaled(obj, names[t], names[a])`。
@@ -457,6 +497,9 @@ pub enum Op {
     /// CPython の物から読んだ値（`Subscript` の直後・`pl[i]` / `d[k]`）を、型検査が載せた宣言の型と照合する（pandas_import_plan.md
     /// の 2-12）。中身は添字の node-id（注釈 `py_reads` を引く）。pop v, push 照合した v（`float` へ寄せることがある）。
     CheckPyRead(u32),
+    /// 切り出し `obj[b:e:s]`（speed_plan.md 2-21）: スタックは `[obj, begin, end, step]`（省略は `Nil`）。4 つを pop して結果を push する。
+    /// `BuildSlice; Subscript` と同じ結果で、組み込みの値ならスライスの値を作らない。
+    SubscriptSlice,
     /// 添字書き: pop value, pop key, pop obj, `eval_setitem(obj, key, value)`（`obj[key] = value`）。
     SetIndex,
     /// `^名前` — メタ情報を引く（設計書 §1.5 / タスク 4-0）。
@@ -519,6 +562,20 @@ pub enum Op {
     // ⚠⚠ **新しい op は必ずここ（末尾）へ足す。** `vm/op_prof.rs` が
     //    **宣言順のインデックス表**（`--features prof` 専用・自動生成）を持っており、
     //    途中へ挿すと以降の採番が全部ずれる。
+    /// 超命令（call_speed_plan.md 3-1）: 局所変数の関数を呼ぶ。`LoadLocal(slot); ...args...; Call(..)` と同じ結果だが、関数の値を
+    /// 積まずに frame から読む（関数の値の複製・捨てる手間と命令 1 つが消える）。スタックは `[arg0, .., argN-1]`（→ `[result]`）。
+    /// フィールド: (slot, argc, name_idx, mut_mask, span_idx, node_id)。`name_idx` は `u16`（`Op` の大きさを 20 バイトに保つ。
+    /// 入らなければコンパイラは `Call` を出す）。
+    /// ⚠ 関数は引数の**後に**読むので、コンパイラは引数の評価が局所変数を束縛し直せない形（`Compiler::may_rebind_locals`）でだけ出す。
+    CallLocal(u16, u16, u16, u32, u32, u32),
+    /// 超命令（call_speed_plan.md 3-1）: 大域の関数を呼ぶ。`LoadGlobal(name_idx, cache_idx); ...args...; Call(..)` と同じ結果だが、
+    /// 関数の値を積まずに大域から読む。スタックは `[arg0, .., argN-1]`（→ `[result]`）。
+    /// フィールド: (argc, name_idx, cache_idx, mut_mask, span_idx, node_id)。`name_idx` / `cache_idx` は `u16`（`Op` を 20 バイトに保つ）。
+    /// ⚠ 関数は引数の**後に**読む（`LoadGlobal` は先に読む）ので、コンパイラは引数が定数と局所変数の読み出しだけの呼び出しにだけ出す
+    ///   （引数の評価が大域を書き換えない・誤りを出さないので、名前が無いときの `NameError` も同じ順で出る）。
+    /// ⚠ 型検査が関数と見た名前にだけ出す（クラスの生成などは外れの道が `LoadGlobal` + `Call` より遅い）。型は命令を選ぶ手がかり
+    ///   だけで、どの値が来ても結果は同じ。
+    CallGlobal(u16, u16, u16, u32, u32, u32),
 }
 
 

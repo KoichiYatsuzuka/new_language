@@ -37,6 +37,19 @@ class Plain:
     """演算子を 1 つも持たない。"""
 
 
+class Ticket:
+    """整数・文字列と等しくなれる。"""
+
+    def __init__(self, n):
+        self.n = n
+
+    def __eq__(self, other):
+        return self.n == other
+
+    def __hash__(self):
+        return hash(self.n)
+
+
 class Bag:
     """`__contains__` が無く、`__iter__` だけを持つ（`in` は要素を回して探す）。"""
 
@@ -49,6 +62,10 @@ class Bag:
 
 def money(n: int) -> Money:
     return Money(n)
+
+
+def ticket(n) -> Ticket:
+    return Ticket(n)
 
 
 def declines() -> Declines:

@@ -1,0 +1,24 @@
+# fstring_annotations.ar — f 文字列の中の式が、離れた場所の式の型検査の注釈を上書きしない（known_bugs.md #49）
+#
+# f 文字列の中の式は別のパーサで読む。以前は式の番号（node-id）を 1 から振り直していて、プログラムの先頭の式と番号が衝突した。
+# 下の `show` の f 文字列（`let` の受け手）の印が `run` の `p.probe(p)` に付き、`let self` の複製が省かれて 11 になっていた。
+# ⚠ `run` をこのファイルの最初の式にしておくこと（番号が衝突する並び）。
+fn run(mut p: P) -> int:
+    return p.probe(p)
+
+class P:
+    mut v: int
+
+    fn probe(let self, mut other: P) -> int:
+        other.v += 10
+        return self.v
+
+fn show(let q: P, mut r: P) -> str:
+    return f"{q.probe(r)}"
+
+from ...lib.check import check_eq
+
+mut a = P(1)
+check_eq([run(a), a.v], [1, 11], "let self is copied")
+mut b = P(5)
+check_eq([show(a, b), str(b.v)], ["11", "15"], "the f-string itself")

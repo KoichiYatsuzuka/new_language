@@ -628,6 +628,7 @@ impl TypeChecker {
         op: &BinOp,
         lt: &InferredType,
         rt: &InferredType,
+        value: Option<&crate::ast::Expr>,
         span: Option<Span>,
     ) {
         // ── 検査 1: 演算そのものの可否（Kind 3）─────────────────────────────
@@ -637,7 +638,7 @@ impl TypeChecker {
         //    （検体 `B6` / `F2` が `RUNTIME` だった理由）。
         self.check_binop(op, lt, rt, span.clone().unwrap_or_else(Span::unknown));
         // ── 検査 2: 結果型が左辺へ代入できるか（Kind 1）──────────────────────
-        let result = self.binop_result_type(op, lt, rt);
+        let result = Self::int_pow_result(op, lt, rt, value, self.binop_result_type(op, lt, rt));
         // 判定材料が無い型は取りこぼす方へ倒す（`check_arith` と同じ方針）。
         if matches!(
             result,
@@ -665,6 +666,24 @@ impl TypeChecker {
             },
             span,
         });
+    }
+
+    /// `int ** int` の結果の型（known_bugs.md #44・利用者の決定 2026-11-26）: 指数が負でない整数のリテラルなら `int`、ほかは `int | float`
+    /// （CPython と同じく、負の指数は `float` を返す: `2 ** -1` は `0.5`）。`int` の変数へ入れるには明示のダウンキャストが要る。
+    /// ⚠ 以前は常に `int` で、`let x: int = 2 ** -1` が型検査を通り、VM では `0.5`（`float`）が入り、コンパイル済みは `0` に切り捨てた。
+    pub(super) fn int_pow_result(
+        op: &BinOp,
+        lt: &InferredType,
+        rt: &InferredType,
+        exponent: Option<&crate::ast::Expr>,
+        result: InferredType,
+    ) -> InferredType {
+        let int = |t: &InferredType| matches!(t, InferredType::Int);
+        let nonneg_literal = matches!(exponent, Some(crate::ast::Expr::Int(n)) if *n >= 0);
+        if matches!(op, BinOp::Pow) && int(lt) && int(rt) && int(&result) && !nonneg_literal {
+            return InferredType::Union(vec![InferredType::Int, InferredType::Float]);
+        }
+        result
     }
 
     /// 二項演算の結果型を、**クラスの演算子メソッドも見て**求める（D-9）。

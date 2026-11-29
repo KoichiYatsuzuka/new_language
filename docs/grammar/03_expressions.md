@@ -355,8 +355,9 @@ module.function
 **呼び出し** `obj.m(args)`: メソッドを探し、無ければ属性として読んでその値を呼びます（フィールドに入れた関数・
 `__get__` が返す関数。[06_classes_traits.md](06_classes_traits.md) の「メソッドの検索順序」）。
 
-**アクセス制御**: `current_class` と `field_access`/`method_access` を照合して  
-`private`/`protected` 違反があれば `AccessError` を送出します。ディスクリプタを通る読み書きも同じです。
+**アクセス制御**: `private`/`protected` 違反は静的な誤りです（`PrivateAccessError` / `ProtectedAccessError`）。
+名前を文字列で渡す `getattr` / `hasattr` / `setattr` だけは実行時に、今走っている関数のクラスの文脈と
+`field_access`/`method_access` を照合し、違反なら `AccessError` を送出します。ディスクリプタを通る読み書きも同じです。
 
 ---
 

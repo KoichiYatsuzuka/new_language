@@ -103,7 +103,7 @@ fn try_typed_fast_call(fn_val: &Value, args_ptr: *const i64, n_args: i32) -> Opt
             Ok(Marshalled::Ready) => true,
             Ok(Marshalled::TypeMismatch) => false,
             Err(e) => {
-                with_state(|s| s.borrow_mut().error = Some(e));
+                with_state(|s| s.borrow_mut().error.set(e));
                 return Some(TL_NONE);
             }
         }
@@ -123,7 +123,7 @@ fn try_typed_fast_call(fn_val: &Value, args_ptr: *const i64, n_args: i32) -> Opt
         // 小整数はキャッシュ済みハンドル（`push_handle` が STATE を触らない）・`None` は TL_NONE
         Ok(v) => Some(push_handle(v)),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             Some(TL_NONE)
         }
     }
@@ -142,6 +142,16 @@ pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32
         (st.error.is_some(), st.clone_value(fn_h), st.interp_ptr)
     });
     if has_err { return TL_NONE; }
+
+    // コンパイル済みモジュールの関数の値（モジュールの大域から読んだもの）は、その入口を呼ぶ（2-12）。
+    // ⚠ 以前は本体を VM で走らせていた（1 回 約 190 ns）。個数が合わない呼び出し（既定値）は今までどおり宣言どおりに束縛する。
+    let fn_val = match &fn_val {
+        Value::Function(f) => match f.native.get() {
+            Some(r) if n_args as usize == r.n_params => Value::NativeFunction(r.clone()),
+            _ => fn_val,
+        },
+        _ => fn_val,
+    };
 
     // ── 統一 typed ABI 最速パス（ネイティブ→C DLL） ─────────────────────────
     // 本体は下の `try_typed_fast_call`（#83 で切り出した）。`None` ＝ この経路に載らない
@@ -178,14 +188,14 @@ pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32
                                 fp
                             }
                             Err(e) => {
-                                with_state(|s| s.borrow_mut().error = Some(fn_ref.missing_symbol_error(&e)));
+                                with_state(|s| s.borrow_mut().error.set(fn_ref.missing_symbol_error(&e)));
                                 abort_native_call(is_outermost);
                                 return TL_NONE;
                             }
                         }
                     }
                     None => {
-                        with_state(|s| s.borrow_mut().error = Some(format!(
+                        with_state(|s| s.borrow_mut().error.set(format!(
                             "RuntimeError: native library not loaded: {}",
                             fn_ref.lib_path.display()
                         )));
@@ -208,7 +218,7 @@ pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32
                     match unsafe { &mut *interp_ptr }.copy_value(clone_value_at(*h)) {
                         Ok(v) => *h = push_handle(v),
                         Err(e) => {
-                            with_state(|s| s.borrow_mut().error = Some(e));
+                            with_state(|s| s.borrow_mut().error.set(e));
                             abort_native_call(is_outermost);
                             return TL_NONE;
                         }
@@ -243,7 +253,7 @@ pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32
         .map(|i| clone_value_at(unsafe { *args_ptr.add(i) }))
         .collect();
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some(
+        with_state(|s| s.borrow_mut().error.set(
             "NativeError: interpreter not set for call_fn".to_string()
         ));
         return TL_NONE;
@@ -252,10 +262,59 @@ pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32
     match interp.call_value_with_args(fn_val, args) {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }
+}
+
+/// field 104（speed_plan.md 2-12）: 関数の値の typed 変種の番地。形が違う・コンパイル済みでない・誤りが積まれているなら 0。
+pub(super) extern "C" fn ar_fn_typed_ptr(fn_h: i64, shape: i64) -> usize {
+    use crate::interpreter::value::AbiTy;
+    with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return 0;
+        }
+        let r = match st.arena.get(fn_h as usize) {
+            Some(Value::Function(f)) => match f.native.get() {
+                Some(r) => r,
+                None => return 0,
+            },
+            // `.arc` の関数だけ（C / C++ の関数は例外の伝え方が違う）
+            Some(Value::NativeFunction(r)) if r.globals.is_some() => r,
+            _ => return 0,
+        };
+        let Some(sig) = &r.typed_sig else { return 0 };
+        let code = |t: &AbiTy| match t {
+            AbiTy::I64 => 1,
+            AbiTy::F64 => 2,
+            _ => 3,
+        };
+        let mut rest = shape;
+        for t in std::iter::once(&sig.ret).chain(&sig.params) {
+            if rest & 3 != code(t) {
+                return 0;
+            }
+            rest >>= 2;
+        }
+        if rest != 0 {
+            return 0;
+        }
+        r.typed_fn_ptr.load(std::sync::atomic::Ordering::Relaxed)
+    })
+}
+
+/// field 105（speed_plan.md 2-12）: typed 変種の例外を積む（既に誤りがあれば上書きしない）。
+pub(super) extern "C" fn ar_typed_error(err: *const ErrSlot) {
+    // SAFETY: 生成コードのスタックの `ErrSlot`（文字列は DLL の定数）。
+    let msg = unsafe { &*err }.to_error_string();
+    with_state(|s| {
+        let mut st = s.borrow_mut();
+        if st.error.is_none() {
+            st.error.set(msg);
+        }
+    });
 }
 
 /// field 32（以前に生成された `.arc` と中継コードが使う）。値渡しの複製はしない（引数の可変性が分からない）。
@@ -318,6 +377,83 @@ pub(super) extern "C" fn ar_call_method_ic(
         Some(info)
     };
     call_method_common(obj_h, name, args_ptr, n_args, Some(mut_mask), info, fresh)
+}
+
+/// field 100（speed_plan.md 2-4）: 番号で呼ぶ組み込みの値のメソッド。結果が決まる形は `method_fast` がその場で計算し、ほか（誤り・
+/// 静的な型と違う受け手・珍しい引数）は field 73 と同じ道へ渡す。
+pub(super) extern "C" fn ar_call_method_fast(code: i32, obj_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32) -> i64 {
+    let (has_err, obj, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.clone_value(obj_h), st.interp_ptr)
+    });
+    if has_err { return TL_NONE; }
+    let Some(id) = crate::interpreter::FastMethod::from_code(code) else {
+        set_native_error(format!("NativeError: unknown method number {code}"));
+        return TL_NONE;
+    };
+    // 引数 2 つまでは並びを確保しない。⚠ `append` は引数の値を取り出すが、ここで写した値なので欄は変わらない
+    if !interp_ptr.is_null() {
+        let interp = unsafe { &*interp_ptr };
+        let arg = |i: usize| clone_value_at(unsafe { *args_ptr.add(i) });
+        let fast = match n_args {
+            0 => interp.method_fast(id, &obj, &mut []),
+            1 => interp.method_fast(id, &obj, &mut [arg(0)]),
+            2 => interp.method_fast(id, &obj, &mut [arg(0), arg(1)]),
+            _ => None,
+        };
+        if let Some(v) = fast {
+            return push_handle(v);
+        }
+    }
+    drop(obj);
+    call_method_common(obj_h, id.name(), args_ptr, n_args, Some(mut_mask), None, 0)
+}
+
+/// field 101（speed_plan.md 2-4）: `xs.append(v)`。受け手が `list` でなければ（静的な型と違う値）名前の入口へ渡す。
+/// 値の複製は VM と同じ（`copy_for_store`）。作りたての欄（`fresh`）の値は取り出すので、誰とも共有していなければ写さない。
+pub(super) extern "C" fn ar_list_push(list_h: i64, item_h: i64, fresh: i32) {
+    let (has_err, list, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        let list = match st.arena.get(list_h as usize) {
+            Some(Value::List(rc)) => Some(rc.clone()),
+            _ => None,
+        };
+        (st.error.is_some(), list, st.interp_ptr)
+    });
+    if has_err { return; }
+    let fresh = if fresh != 0 { 0b10 } else { 0 };
+    match list {
+        Some(items) if !interp_ptr.is_null() => {
+            let item = arg_value(&item_h, 0, fresh);
+            let copied = unsafe { &*interp_ptr }.copy_for_store(item);
+            items.borrow_mut().push(copied);
+        }
+        _ => {
+            call_method_common(list_h, "append", &item_h, 1, Some(u32::MAX), None, fresh);
+        }
+    }
+}
+
+/// field 102（speed_plan.md 2-4）: `xs.append(<数>)`。数を箱に入れずに受け、何も積まない。
+pub(super) extern "C" fn ar_list_push_num(list_h: i64, bits: i64, kind: i32) {
+    let v = || if kind == 1 { Value::Float(f64::from_bits(bits as u64)) } else { Value::Int(bits) };
+    let done = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return true;
+        }
+        match st.arena.get(list_h as usize) {
+            Some(Value::List(rc)) => {
+                rc.borrow_mut().push(v());
+                true
+            }
+            _ => false,
+        }
+    });
+    if !done {
+        let h = push_handle(v());
+        call_method_common(list_h, "append", &h, 1, Some(u32::MAX), None, 0);
+    }
 }
 
 /// 生成コードが埋め込んだ FFI の検査の情報（`表示名 \x1f 宣言型 \x1f 位置`）で戻り値を照合する（VM の
@@ -397,7 +533,7 @@ fn call_method_common(
             match (mut_mask, &callee_params) {
                 (Some(mask), Some(pm)) => {
                     if interp_ptr.is_null() {
-                        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set for call_method '{name}'")));
+                        with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set for call_method '{name}'")));
                         return TL_NONE;
                     }
                     let interp = unsafe { &mut *interp_ptr };
@@ -436,7 +572,7 @@ fn call_method_common(
                             match copied {
                                 Ok(nh) => all_args.push(nh),
                                 Err(e) => {
-                                    with_state(|s| s.borrow_mut().error = Some(e));
+                                    with_state(|s| s.borrow_mut().error.set(e));
                                     return TL_NONE;
                                 }
                             }
@@ -454,7 +590,7 @@ fn call_method_common(
             }
             // メソッドはクラスを定義したモジュールの大域で、受け手のクラスの文脈で走る（1-7・1-9）
             if interp_ptr.is_null() {
-                with_state(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set for call_method '{name}'")));
+                with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set for call_method '{name}'")));
                 return TL_NONE;
             }
             let Some((_, globals)) = native else { unreachable!("`ptr` comes from `native`") };
@@ -474,7 +610,7 @@ fn call_method_common(
 
     // Interpreter fallback.
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set for call_method '{name}'")));
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set for call_method '{name}'")));
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
@@ -508,7 +644,7 @@ fn call_method_common(
     match r {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }
@@ -516,6 +652,44 @@ fn call_method_common(
 
 pub(super) extern "C" fn ar_fn_trampoline(_fn_h: i64) -> *const () {
     ar_call_fn as *const ()
+}
+
+/// 番号で呼ぶ組み込み（field 95・speed_plan.md 2-13）。結果が決まる値は `builtin_fast` がその場で計算し、ほか（誤り・特殊
+/// メソッド・珍しい型）は VM と同じ名前の入口へ渡す。
+/// ⚠ 利用者の束縛は見ない: 生成コードが、その名前をモジュールの最上位でも局所でも束縛していないと確かめて出す（`plain_builtin`）。
+pub(super) extern "C" fn ar_call_fast_builtin(code: i32, args_ptr: *const i64, n_args: i32) -> i64 {
+    let (has_err, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.interp_ptr)
+    });
+    if has_err { return TL_NONE; }
+    let Some(id) = crate::interpreter::FastBuiltin::from_code(code) else {
+        set_native_error(format!("NativeError: unknown builtin number {code}"));
+        return TL_NONE;
+    };
+    if interp_ptr.is_null() {
+        set_native_error(format!("NativeError: interpreter not set (calling '{}')", id.name()));
+        return TL_NONE;
+    }
+    let interp = unsafe { &mut *interp_ptr };
+    let arg = |i: usize| clone_value_at(unsafe { *args_ptr.add(i) });
+    // 引数 1 つ・2 つは並びを確保しない
+    let fast = match n_args {
+        1 => interp.builtin_fast(id, &[arg(0)]),
+        2 => interp.builtin_fast(id, &[arg(0), arg(1)]),
+        _ => None,
+    };
+    if let Some(v) = fast {
+        return push_handle(v);
+    }
+    let args: Vec<Value> = (0..n_args.max(0) as usize).map(arg).collect();
+    match interp.call_fast_builtin_slow(id, args) {
+        Ok(v) => push_handle(v),
+        Err(e) => {
+            set_native_error(e);
+            TL_NONE
+        }
+    }
 }
 
 /// 組み込み関数を名前で呼ぶ（field 50・native_object_access_plan.md 1-3）。本体は VM の `CallBuiltin` と同じ
@@ -530,7 +704,7 @@ pub(super) extern "C" fn ar_call_builtin(name_ptr: *const u8, name_len: i32, arg
     });
     if has_err { return TL_NONE; }
     if interp_ptr.is_null() {
-        with_state(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set (calling '{name}')")));
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set (calling '{name}')")));
         return TL_NONE;
     }
     let args: Vec<Value> = (0..n_args.max(0) as usize)
@@ -540,7 +714,7 @@ pub(super) extern "C" fn ar_call_builtin(name_ptr: *const u8, name_len: i32, arg
     match interp.call_builtin_by_name_evaled(name, args) {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state(|s| s.borrow_mut().error = Some(e));
+            with_state(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }

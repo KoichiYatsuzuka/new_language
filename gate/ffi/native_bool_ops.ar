@@ -1,0 +1,57 @@
+# native_bool_ops.ar — コンパイル済みコードの真偽を返す演算（比較・in・===・is T・match）が VM と同じ（speed_plan.md 2-11）
+import test_modules.native_bool_ops_module as m
+from ..lib.check import check, check_eq
+
+# ── 文字列 ──
+check_eq(m.str_ops("a", "ab"), [False, True, True, True, False, False, True, False], "str: a, ab")
+check_eq(m.str_ops("b", "b"), [True, False, False, True, False, True, True, False], "str: equal")
+check_eq(m.str_ops("z", "ab"), [False, True, False, False, True, True, False, True], "str: z, ab")
+check_eq(m.str_ops("", "é"), [False, True, True, True, False, False, True, False], "str: empty and non-ASCII")
+check_eq([m.str_branch("a", "a"), m.str_branch("x", "xyz"), m.str_branch("q", "abc")], [7, 112, 102], "str in conditions")
+check_eq(m.bool_values("a", "ab"), ["False", "True", "False", "(False, False)", "different", "False", "[True]"], "bool values")
+check_eq(m.bool_values("s", "s"), ["True", "True", "False", "(True, False)", "same", "True", "[False]"], "bool values (equal)")
+check([m.returns("k", "k"), m.returns("k", "j")] == [True, False], "bool result")
+check_eq(m.count_matches(["a", "bc", "x", "bc", "c"], "bc"), 102, "comparisons in a loop")
+
+# ── in ──
+check_eq(m.in_containers(1, "a"), [True, False, True, False, True, True, True], "in")
+check_eq(m.in_containers(9, "z"), [False, True, False, True, False, True, False], "not in")
+check_eq([m.in_set(2, {1, 2}), m.in_set(3, {1, 2})], [True, False], "in a set")
+# ── == とインスタンス ──
+check_eq(m.lists_equal([1, 2], [1, 2]), [True, False, False], "lists")
+check_eq(m.lists_equal([1], [1, 2]), [False, True, True], "lists of other lengths")
+mut a = m.Named("n", 0)
+mut b = m.Named("n", 0)
+check_eq(m.named_equal(a, b), ["True", "y", "2"], "__eq__ is called for each comparison")
+mut c = m.Named("other", 0)
+check_eq(m.named_equal(a, c), ["False", "n", "4"], "__eq__ of other values")
+check_eq(m.odd_equal(m.Odd(7), m.Odd(5)), ["2", "t"], "__eq__ that returns a number")
+check_eq(m.odd_equal(m.Odd(5), m.Odd(5)), ["0", "fn"], "__eq__ that returns zero")
+check_eq(m.same_object(a, b), [False, True], "===")
+check_eq(m.instances_equal(m.Square(2.0), m.Square(2.0)), [True, False], "instances with the same contents")
+check_eq(m.instances_equal(m.Square(2.0), m.Square(3.0)), [False, True], "instances with other contents")
+check_eq(m.nan_ops(float("nan")), [False, True, False, False], "nan")
+check_eq(m.colors(m.Color.RED), [True, False, False], "enum members")
+
+# ── is T ──
+let sq = m.Square(1.0)
+let disc = m.Disc(1.0)
+check_eq([m.kind(sq), m.kind(disc), m.kind(sq)], ["square", "disc", "square"], "is T with alternating classes")
+check_eq(m.kinds([sq, disc, sq, disc]), ["TrueFalseTrueTrue", "FalseTrueTrueTrue", "TrueFalseTrueTrue", "FalseTrueTrueTrue"], "is T in a loop")
+check_eq([m.any_kind(1), m.any_kind(1.5), m.any_kind("s"), m.any_kind(True), m.any_kind([1]), m.any_kind({1: 2}),
+    m.any_kind(sq), m.any_kind(disc), m.any_kind((1, 2))],
+    ["int", "float", "str", "bool", "list", "dict", "Square", "HasArea", "other"], "match is T")
+check_eq(m.any_test(5), [True, False, False, False, False], "Any: int")
+check_eq(m.any_test(sq), [False, True, False, True, True], "Any: Square")
+check_eq(m.any_test("t"), [False, True, True, False, False], "Any: str")
+check_eq(m.any_test(sq), [False, True, False, True, True], "Any: Square again")
+
+# 本体の同じ名前のクラスは別のクラス（known_bugs.md #30）
+class Square:
+    mut w: float
+check_eq(m.any_test(Square(1.0)), [False, True, False, False, False], "a class of the same name in the main program")
+check_eq(m.any_test(sq), [False, True, False, True, True], "the module's class after it")
+
+# ── match ──
+check_eq([m.match_text("a"), m.match_text("b"), m.match_text("c")], ["first", "second", "rest"], "match on str")
+check_eq([m.match_any(1), m.match_any("a"), m.match_any(None), m.match_any(2.5)], ["one", "a", "none", "rest"], "match on Any")

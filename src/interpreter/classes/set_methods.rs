@@ -25,44 +25,58 @@ impl Interpreter {
     /// 集合演算は線形走査）。`add` / `union` の重複排除もこれに依存している。
     pub(crate) fn eval_set_method(
         &mut self,
-        s: Rc<RefCell<Vec<Value>>>,
+        s: Rc<RefCell<crate::interpreter::SetData>>,
         method_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
         if SET_QUERY_METHODS.contains(&method_name) {
-            let items = s.borrow().clone();
+            let items = s.borrow().to_vec();
             return self.eval_set_query(items, false, method_name, evaled);
         }
         match method_name {
             "add" => {
                 let item = Self::one_arg_evaled(evaled, "set", "add")?;
+                // 数と文字列だけの大きな set は索引で引く（2-19。要素に `__eq__` は無い）
+                if let Some(found) = self.indexed_position(&s, &item) {
+                    if found?.is_none() {
+                        let copied = self.copy_for_store(item);
+                        s.borrow_mut().push_new(copied);
+                    }
+                    return Ok(Value::None);
+                }
                 // ⚠ `__eq__` を尊重する（B2-b）。`x in s` と同じ規則でないと、
                 //    「`in` では既にあると言われるのに `add` すると重複する」ことになる。
                 // ⚠⚠ `borrow_mut()` を握ったまま `__eq__` を呼んではいけない。
                 //    ハンドラが同じ set に触れた瞬間に RefCell の二重借用でパニックする。
                 //    ⇒ 先に複製して探し、書き込みのときだけ借りる（discard / remove も同形）。
-                let items = s.borrow().clone();
+                let items = s.borrow().to_vec();
                 if !self.contains_eq_dyn(&items, &item)? {
                     // ⚠ 格納する値は複製する（L4。list の `append` と同じ理由）。
                     // ⚠ 複製は借用の外で（自分自身を渡されたときのパニック回避）。
                     let copied = self.copy_for_store(item);
-                    s.borrow_mut().push(copied);
+                    s.borrow_mut().push_new(copied);
                 }
                 Ok(Value::None)
             }
             "discard" => {
                 let item = Self::one_arg_evaled(evaled, "set", "discard")?;
-                // ⚠ `__eq__` を尊重するため、借用を跨がないよう先に複製して探す。
-                let items = s.borrow().clone();
-                if let Some(pos) = self.position_eq_dyn(&items, &item)? {
+                // ⚠ `__eq__` を尊重するため、借用を跨がないよう先に複製して探す（索引で引けるときは写さない）。
+                let pos = match self.indexed_position(&s, &item) {
+                    Some(found) => found?,
+                    None => self.position_eq_dyn(&s.borrow().to_vec(), &item)?,
+                };
+                if let Some(pos) = pos {
                     s.borrow_mut().remove(pos);
                 }
                 Ok(Value::None)
             }
             "remove" => {
                 let item = Self::one_arg_evaled(evaled, "set", "remove")?;
-                let items = s.borrow().clone();
-                if let Some(pos) = self.position_eq_dyn(&items, &item)? {
+                let pos = match self.indexed_position(&s, &item) {
+                    Some(found) => found?,
+                    None => self.position_eq_dyn(&s.borrow().to_vec(), &item)?,
+                };
+                if let Some(pos) = pos {
                     s.borrow_mut().remove(pos);
                     Ok(Value::None)
                 } else {
@@ -88,11 +102,18 @@ impl Interpreter {
         }
     }
 
+    /// 索引で引けるなら（数と文字列だけの大きな set・数か文字列の鍵）、`item` の位置。引けなければ `None`（2-19）。
+    fn indexed_position(&self, s: &RefCell<crate::interpreter::SetData>, item: &Value) -> Option<Result<Option<usize>, String>> {
+        let set = s.borrow();
+        let h = set.may_index().then(|| crate::interpreter::value::set_hash(item)).flatten()?;
+        set.find_indexed(h, |v| self.values_eq_expr(v, item))
+    }
+
     /// `frozenset` のメソッド（python_builtins_plan.md のタスク 3-1）。書き換えないメソッドだけを持つ。
     /// ⚠ `add` などは CPython と同じ `AttributeError: 'frozenset' object has no attribute 'add'`。
     pub(crate) fn eval_frozenset_method(
         &mut self,
-        s: Rc<Vec<Value>>,
+        s: Rc<crate::interpreter::SetData>,
         method_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
@@ -122,9 +143,9 @@ impl Interpreter {
         let kind = if frozen { "frozenset" } else { "set" };
         let make = |v: Vec<Value>| {
             if frozen {
-                Value::FrozenSet(Rc::new(v))
+                Value::FrozenSet(Rc::new(v.into()))
             } else {
-                Value::Set(Rc::new(RefCell::new(v)))
+                Value::Set(Rc::new(RefCell::new(v.into())))
             }
         };
         match method_name {
@@ -190,7 +211,7 @@ impl Interpreter {
     ///   以前は set か list だけを受け、ほかは `argument must be a set or list` だった）。
     fn set_other_items(&mut self, other: Value) -> Result<Vec<Value>, String> {
         match other {
-            Value::Set(o) => Ok(o.borrow().clone()),
+            Value::Set(o) => Ok(o.borrow().to_vec()),
             Value::FrozenSet(o) => Ok(o.to_vec()),
             Value::List(l) => Ok(l.borrow().clone()),
             other => self.drain_iterable(other),

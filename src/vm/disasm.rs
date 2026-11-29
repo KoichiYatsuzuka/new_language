@@ -32,7 +32,13 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::Call(argc, mask, n, _, _) => {
             format!("CALL {:?} argc={argc} mut_mask={mask:#x}", chunk.names.get(*n as usize))
         }
-        Op::CallMethod(n, argc, mask, _) => {
+        Op::CallLocal(s, argc, n, mask, _, _) => {
+            format!("CALL_LOCAL {s} {:?} argc={argc} mut_mask={mask:#x}", chunk.names.get(*n as usize))
+        }
+        Op::CallGlobal(argc, n, _, mask, _, _) => {
+            format!("CALL_GLOBAL {:?} argc={argc} mut_mask={mask:#x}", chunk.names.get(*n as usize))
+        }
+        Op::CallMethod(n, argc, mask, _, _) => {
             let (mask, recv) = split_recv(*mask, *argc);
             format!("CALL_METHOD {:?} argc={argc} mut_mask={mask:#x}{recv}", chunk.names.get(*n as usize))
         }
@@ -93,7 +99,8 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::FloatBinLL(a, b, o) => format!("FBIN_LL {a} {b} {o:?}"),
         Op::FloatBinLC(a, c, o) => format!("FBIN_LC {a} const[{c}] {o:?}"),
         Op::GetAttrLocal(s, n, c) => format!("GET_ATTR_L {s} name[{n}] cache[{c}]"),
-        Op::CallMethodLocal(s, n, a, m, _) => {
+        Op::GetAttrLocal2(s, a, b) => format!("GET_ATTR_L2 {s} name[{a}] name[{b}]"),
+        Op::CallMethodLocal(s, n, a, m, _, _) => {
             let (m, recv) = split_recv(*m, *a);
             format!("CALL_METHOD_L {s} name[{n}] argc={a} mut={m:b}{recv}")
         }
@@ -104,10 +111,14 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::Un(o) => format!("UN {o:?}"),
         Op::GetAttr(n, _) => format!("GET_ATTR {:?}", chunk.names.get(*n as usize)),
         Op::SetAttr(n, c) => format!("SET_ATTR {:?} cache={c}", chunk.names.get(*n as usize)),
+        Op::SetAttrLocal(s, n) => format!("SET_ATTR_L {s} {:?} cache={n}", chunk.names.get(*n as usize)),
         Op::Swap => "SWAP".to_string(),
         Op::IsType(n) => format!("IS_TYPE {:?}", chunk.names.get(*n as usize)),
-        Op::CallBuiltin(n, argc) => {
+        Op::CallBuiltin(n, argc, _) => {
             format!("CALL_BUILTIN {:?} argc={argc}", chunk.names.get(*n as usize))
+        }
+        Op::CallType(_, n, mask, _, _) => {
+            format!("CALL_TYPE {:?} mut_mask={mask:#x}", chunk.names.get(*n as usize))
         }
         Op::Yield => "YIELD".to_string(),
         Op::AsyncSubmit(i) => format!("ASYNC_SUBMIT block={i}"),
@@ -115,6 +126,10 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::GetIterChecked(n) => format!("GET_ITER_CHECKED node={n}"),
         Op::CheckPyRead(n) => format!("CHECK_PY_READ node={n}"),
         Op::ForIter(it, tgt, exit) => format!("FOR_ITER iter={it} target={tgt} exit={exit}"),
+        Op::ForRangePrep(s, argc) => format!("FOR_RANGE_PREP slot={s} argc={argc}"),
+        Op::ForRange(s, tgt, exit) => format!("FOR_RANGE slot={s} target={tgt} exit={exit}"),
+        Op::SubscriptLocal(s) => format!("SUBSCRIPT_L {s}"),
+        Op::SetIndexLocal(s) => format!("SET_INDEX_L {s}"),
         Op::Jump(t) => format!("JUMP {t}"),
         Op::JumpIfFalse(t) => format!("JUMP_IF_FALSE {t}"),
         Op::JumpIfFalseOrPop(t) => format!("JUMP_IF_FALSE_OR_POP {t}"),
@@ -159,6 +174,7 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::BuildList(n) => format!("BUILD_LIST {n}"),
         Op::BuildTuple(n) => format!("BUILD_TUPLE {n}"),
         Op::BuildSlice => "BUILD_SLICE".to_string(),
+        Op::SubscriptSlice => "SUBSCRIPT_SLICE".to_string(),
         Op::FreezeVar(n, _) => format!("FREEZE_VAR #{n}"),
         Op::LetTuple(i) => format!("LET_TUPLE decl#{i}"),
         Op::EventSubscribe(once, is_async) => format!("EVENT_SUBSCRIBE once={once} async={is_async}"),

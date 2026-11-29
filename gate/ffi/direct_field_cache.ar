@@ -101,7 +101,7 @@ fn shadow(let c: bool) -> float:
         s += t.x + float(t.n)
     return s
 
-# 受け手を読んだ後で、値の評価が変数を差し替える（書く先は差し替える前のインスタンス）
+# 値の評価が受け手の変数を差し替える（代入は値が先なので、書く先は差し替えた後のインスタンス・known_bugs.md #70）
 fn reassign_in_value(mut h: Holder) -> float:
     mut p = h.p
     mut keep = p
@@ -145,7 +145,7 @@ expect("vm result", v_result, 9.0)
 expect("vm callee", v_callee, 2.0 + 7.0 + 1.0)
 expect("vm loop", v_loop, 13.5)
 expect("vm shadow", v_shadow, 2.0 + 8.0 + 7.0)
-expect("vm reassign", v_reassign, 201.0)
+expect("vm reassign", v_reassign, 901.0)
 expect("vm two vars", v_two, 600.0 + 70.0 + 6.0)
 
 # ── コンパイル済み（モジュール） ──────────────────────────────────────────────

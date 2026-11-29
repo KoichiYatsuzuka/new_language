@@ -5,8 +5,8 @@ use super::*;
 // ── 生成コードの直接呼び出しの文脈（fields 62-63・native_object_access_plan.md 1-9） ──────────────
 //
 // 生成コードがモジュール内のメソッドを `_impl` で直接呼ぶとき、呼ばれるメソッドのクラスが呼ぶ側の文脈と違えば
-// その前後で `current_class` を受け手のクラスにする（インタープリタのメソッド呼び出しと同じ）。
-// 印は前の文脈そのもの（`Rc::into_raw`）で、`ar_leave_method_ctx` が受け取って戻す。生成コードは呼び出しと
+// その前後で入口のクラスの文脈を受け手のクラスにする（インタープリタのメソッド呼び出しと同じ・`Interpreter::enter_class`）。
+// 印は前の文脈を入れた箱（`Box::into_raw`）で、`ar_leave_method_ctx` が受け取って戻す。生成コードは呼び出しと
 // 呼び出しの間で抜けない（`raise` は呼ばれた側の関数から戻るだけ）ので、`ar_enter_method_ctx` と
 // `ar_leave_method_ctx` は必ず対になる。
 // ⚠ 先に積まれたエラーがあっても文脈は切り替える（対を崩さない）。
@@ -14,9 +14,6 @@ use super::*;
 /// 印: 文脈を変えなかった（受け手がインスタンスでない。直接呼び出しは型検査の結果なので来ないが、
 /// 来たら呼ばれた側の属性の読み書きがエラーにする）。
 const CTX_UNCHANGED: i64 = -1;
-
-/// 印: 前の文脈は無かった（`current_class` が `None`）。
-const CTX_NONE: i64 = 0;
 
 pub(super) extern "C" fn ar_enter_method_ctx(obj_h: i64) -> i64 {
     // private / protected のメンバーを持つクラスが 1 つも無い間は、文脈を読む者がいないので切り替えない（7-3）
@@ -29,15 +26,13 @@ pub(super) extern "C" fn ar_enter_method_ctx(obj_h: i64) -> i64 {
     });
     let Value::Instance(rc) = obj else { return CTX_UNCHANGED };
     if interp_ptr.is_null() {
-        with_state_once(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for enter_method_ctx".to_string()));
+        with_state_once(|s| s.borrow_mut().error.set("NativeError: interpreter not set for enter_method_ctx".to_string()));
         return CTX_UNCHANGED;
     }
     let interp = unsafe { &mut *interp_ptr };
     let class = rc.borrow().class.clone();
-    match interp.current_class.replace(class) {
-        None => CTX_NONE,
-        Some(prev) => std::rc::Rc::into_raw(prev) as i64,
-    }
+    let prev = interp.enter_class(Some(class));
+    Box::into_raw(Box::new(prev)) as i64
 }
 
 pub(super) extern "C" fn ar_leave_method_ctx(token: i64) {
@@ -45,14 +40,13 @@ pub(super) extern "C" fn ar_leave_method_ctx(token: i64) {
         return;
     }
     let interp_ptr = with_state_once(|s| s.borrow().interp_ptr);
-    // SAFETY: `token` は `ar_enter_method_ctx` が `Rc::into_raw` で返したもの（0 は `None`）で、ここで 1 回だけ戻す。
-    let prev = (token != CTX_NONE)
-        .then(|| unsafe { std::rc::Rc::from_raw(token as *const crate::interpreter::ClassValue) });
+    // SAFETY: `token` は `ar_enter_method_ctx` が `Box::into_raw` で返したもの（`CTX_UNCHANGED` は上で抜けた）で、ここで 1 回だけ戻す。
+    let prev = *unsafe { Box::from_raw(token as *mut crate::interpreter::vm_toplevel::EntryClass) };
     if interp_ptr.is_null() {
-        with_state_once(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for leave_method_ctx".to_string()));
+        with_state_once(|s| s.borrow_mut().error.set("NativeError: interpreter not set for leave_method_ctx".to_string()));
         return;
     }
-    unsafe { &mut *interp_ptr }.current_class = prev;
+    unsafe { &mut *interp_ptr }.leave_class(prev);
 }
 
 /// 型検査の注釈で受け手のクラスを決めた直接呼び出しの前のガード（field 64・native_object_access_plan.md 3-2・D-2）。
@@ -152,6 +146,72 @@ pub(super) extern "C" fn ar_construct_ic(
     construct_by_name(cell, name_ptr, name_len, args_ptr, n_args, mut_mask, fresh)
 }
 
+/// field 112（speed_plan.md 2-6）: [`ar_construct_ic`] と同じ生成で、数の引数は箱に入れない。箇所のクラスが決まっていて合成した
+/// `__init__` の直接格納で作れるなら、引数の並びも組み立てない。ほかは引数を積んで [`ar_construct_ic`] へ。
+pub(super) extern "C" fn ar_construct_args(
+    cell: *mut u64,
+    name_ptr: *const u8,
+    name_len: i32,
+    args: *const ArArg,
+    n_args: i32,
+    mut_mask: u32,
+    fresh: u32,
+) -> i64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    // SAFETY: 生成コードがスタックに並べた `n_args` 個。
+    let args = if n_args <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, n_args as usize) } };
+    let (has_err, interp_ptr) = with_state_once(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.interp_ptr)
+    });
+    if has_err {
+        return TL_NONE;
+    }
+    // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（IC のセルと同じ）
+    let packed = if cell.is_null() { 0 } else { unsafe { &*(cell as *const AtomicU64) }.load(Ordering::Relaxed) };
+    if packed != 0 && !interp_ptr.is_null() {
+        let interp = unsafe { &mut *interp_ptr };
+        if let Some(cls) = interp.native_classes.get(&((packed - 1) as u32)).cloned() {
+            let casts = |i: usize, p: &crate::ast::Param| {
+                args[i].kind == 0
+                    && with_state_once(|s| {
+                        let st = s.borrow();
+                        st.arena.get(args[i].a as usize).is_some_and(|v| crate::interpreter::Interpreter::may_cast_on_bind(p, v))
+                    })
+            };
+            let take = |i: usize| {
+                let v = match args[i].kind {
+                    1 => Value::Int(args[i].a),
+                    2 => Value::Float(f64::from_bits(args[i].a as u64)),
+                    _ => with_state_once(|s| take_handle(&mut s.borrow_mut(), args[i].a, fresh & 1u32.checked_shl(i as u32 + 1).unwrap_or(0) != 0)),
+                };
+                (v, mask_arg_is_mut(mut_mask, i))
+            };
+            if let Some(r) = interp.construct_direct(&cls, args.len(), casts, take) {
+                return finish_construct(r);
+            }
+        }
+    }
+    let handles: Vec<i64> = args
+        .iter()
+        .map(|a| match a.kind {
+            1 => push_handle(Value::Int(a.a)),
+            2 => push_handle(Value::Float(f64::from_bits(a.a as u64))),
+            _ => a.a,
+        })
+        .collect();
+    ar_set_fresh(fresh);
+    ar_construct_ic(cell, name_ptr, name_len, handles.as_ptr(), n_args, mut_mask)
+}
+
+/// ハンドルの値。作りたての印（`fresh`）があれば欄から取り出す（決まった欄・小さい整数の欄は取り出さない）。
+pub(super) fn take_handle(st: &mut crate::interpreter::native_api::NativeCallState, h: i64, fresh: bool) -> Value {
+    if fresh && h >= crate::interpreter::native_api::INT_CACHE_BASE as i64 {
+        return st.arena.get_mut(h as usize).map_or(Value::None, |slot| std::mem::replace(slot, Value::None));
+    }
+    st.clone_value(h)
+}
+
 /// クラスを名前で引いて生成する（field 67 と field 70 の外れた道）。`cell` があればクラスを表とセルに入れる。
 /// 直後の生成・名前によるメソッド呼び出しの「作りたての引数」の印を入れる（field 75・2-4）。
 pub(super) extern "C" fn ar_set_fresh(mask: u32) {
@@ -192,7 +252,7 @@ pub(super) extern "C" fn ar_copy_fresh(h: i64, is_self: i32) -> i64 {
     });
     if has_err { return TL_NONE; }
     if interp_ptr.is_null() {
-        with_state_once(|s| s.borrow_mut().error = Some("NativeError: interpreter not set for copy_fresh".to_string()));
+        with_state_once(|s| s.borrow_mut().error.set("NativeError: interpreter not set for copy_fresh".to_string()));
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
@@ -211,7 +271,7 @@ pub(super) extern "C" fn ar_copy_fresh(h: i64, is_self: i32) -> i64 {
         Ok(v) if crate::interpreter::Interpreter::same_heap_value(&v, &val) => h,
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state_once(|s| s.borrow_mut().error = Some(e));
+            with_state_once(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }
@@ -281,7 +341,7 @@ fn construct_by_name(
     });
     if has_err { return TL_NONE; }
     if interp_ptr.is_null() {
-        with_state_once(|s| s.borrow_mut().error = Some(format!("NativeError: interpreter not set (constructing '{name}')")));
+        with_state_once(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set (constructing '{name}')")));
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
@@ -323,7 +383,7 @@ fn finish_construct(r: Result<Value, String>) -> i64 {
     match r {
         Ok(v) => push_handle(v),
         Err(e) => {
-            with_state_once(|s| s.borrow_mut().error = Some(e));
+            with_state_once(|s| s.borrow_mut().error.set(e));
             TL_NONE
         }
     }

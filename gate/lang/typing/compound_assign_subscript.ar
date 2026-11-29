@@ -1,0 +1,40 @@
+# compound_assign_subscript.ar — 添字・trait のフィールドへの複合代入の二段検査（D-8・known_bugs.md #56）: 結果型が要素の型に合えば通る
+#
+# 弾かれる例は compound_assign_subscript_error.ar
+from ...lib.check import check_eq
+
+class Vec:
+    mut n: int
+
+    fn __add__(self, let other: Vec) -> Vec:
+        return Vec(self.n + other.n)
+
+class Grid:
+    mut cells: dict[int, float]
+
+    fn __getitem__(let self, let i: int) -> float:
+        return self.cells[i]
+
+    fn __setitem__(mut self, let i: int, let v: float) -> None:
+        self.cells[i] = v
+
+mut xs: list[int] = [7, 2]
+xs[0] //= 2
+xs[-1] += 10
+xs[1] <<= 1
+mut fs: list[float] = [1.0, 2.0]
+fs[0] /= 4                     # float / int は float
+fs[1] += 1
+mut d: dict[str, int] = {"a": 1}
+d["a"] += 5
+mut names: list[str] = ["ab"]
+names[0] *= 2                  # 右辺は int でも、結果は str
+names[0] += "!"
+mut grid: list[list[int]] = [[1], [2]]
+grid[1][0] -= 5
+grid[0] += [3]                 # list + list
+mut vs: list[Vec] = [Vec(1)]
+vs[0] += Vec(2)
+mut g = Grid({1: 1.5})
+g[1] *= 2
+check_eq([xs, fs, d, names, grid, vs[0].n, g[1]], [[3, 24], [0.25, 3.0], {"a": 6}, ["abab!"], [[1, 3], [-3]], 3, 3.0], "results")

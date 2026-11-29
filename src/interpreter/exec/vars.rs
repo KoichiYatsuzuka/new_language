@@ -124,7 +124,8 @@ impl Interpreter {
     pub(crate) fn contains_python_object(value: &Value) -> bool {
         match value {
             Value::PyObject(_) => true,
-            Value::List(items) | Value::Set(items) => items.borrow().iter().any(Self::contains_python_object),
+            Value::List(items) => items.borrow().iter().any(Self::contains_python_object),
+            Value::Set(items) => items.borrow().iter().any(Self::contains_python_object),
             Value::FrozenSet(items) => items.iter().any(Self::contains_python_object),
             Value::Tuple(t) => t.all_values().iter().any(Self::contains_python_object),
             Value::Dict(d) => {
@@ -184,6 +185,33 @@ impl Interpreter {
         Ok(copied)
     }
 
+    /// 作りたての値（持ち手が 1 つ）を、写さずにその場で束縛できるなら行って真（[`Self::bind_copy_held`] と同じ結果・speed_plan.md 2-6）。
+    /// 偽なら何もしない。対象は、中に共有された値が無いインスタンス（`let` は `__freeze__` の無いクラスだけ・その場でフリーズする）と、
+    /// 数・文字列だけのリスト。Python の物・Python の物を含みうる容器・フックを呼ぶものは対象外。
+    pub(crate) fn bind_fresh_in_place(mode: BindCopy, value: &Value) -> bool {
+        let freezes = mode == BindCopy::CopyFreeze;
+        match value {
+            Value::Instance(rc) => {
+                if !Self::is_unshared(value, 1) || (freezes && rc.borrow().class.has_freeze_method()) {
+                    return false;
+                }
+                if freezes {
+                    Self::freeze_instance(rc);
+                }
+            }
+            Value::List(rc) => {
+                let alone = std::rc::Rc::strong_count(rc) == 1 && std::rc::Rc::weak_count(rc) == 0;
+                let plain = alone && rc.try_borrow().is_ok_and(|xs| xs.iter().all(Self::is_plain_scalar));
+                if !plain {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Bind, value, true);
+        true
+    }
+
     /// `let` 宣言を実行する。
     pub(crate) fn exec_let(
         &mut self,
@@ -232,7 +260,12 @@ impl Interpreter {
         value: &Expr,
     ) -> Result<ExecResult, String> {
         let val = self.eval(value)?;
-        self.exec_let_tuple_evaled(targets, val)
+        let share = match crate::vm::compiler::let_bind(value, |_| None) {
+            crate::vm::compiler::LetBind::Share => true,
+            crate::vm::compiler::LetBind::FromName(n) => self.vm_global_is_mutable(n) == Some(false),
+            _ => false,
+        };
+        self.exec_let_tuple_evaled(targets, val, share)
     }
 
     /// 評価済みの値でタプル分解宣言を行う（最上位 VM の `Op::LetTuple` 用・#27-c）。
@@ -241,6 +274,7 @@ impl Interpreter {
         &mut self,
         targets: &[TupleTarget],
         val: Value,
+        share: bool,
     ) -> Result<ExecResult, String> {
         for target in targets.iter() {
             match target {
@@ -252,7 +286,7 @@ impl Interpreter {
                 TupleTarget::Wildcard => {}
             }
         }
-        for (i, v) in self.let_tuple_values(targets, val)? {
+        for (i, v) in self.let_tuple_values(targets, val, share)? {
             let mutable = matches!(targets[i], TupleTarget::Mut(_));
             let name = match &targets[i] {
                 TupleTarget::Let(n) | TupleTarget::Bare(n) | TupleTarget::Mut(n) => n.clone(),
@@ -272,7 +306,27 @@ impl Interpreter {
     /// ⚠ 「既に宣言済み」検査は**ここに入れない**。最上位はスコープに宣言するので必要だが、
     /// VM のフラット slot には宣言集合が無く、ツリーウォークも反復ごとにスコープを push し直す
     /// ため入れ子では発生しない。束縛先を知っている呼び出し側の責務。
+    /// `share` が偽なら、`let` の要素は写して凍らせる（`let x = <書き換えられうる右辺>` と同じ・known_bugs.md #59 の ②）。真なら共有する
+    /// （右辺が書き換えられない名前・リテラルの組）。⚠ 以前は `mut` の要素だけ写し、`let p, let q = (v, 1)` の `p` が `mut v` と共有された。
     pub(crate) fn let_tuple_values(
+        &mut self,
+        targets: &[TupleTarget],
+        val: Value,
+        share: bool,
+    ) -> Result<Vec<(usize, Value)>, String> {
+        // 数・文字列だけの組は写しても同じ値で、凍らせる物も無い（`is_plain_scalar`）ので、共有する道を通す。
+        // ⚠ 写す道と共有する道は別の関数にしておく（`COPY`）: 1 つの関数に両方あると、写す道を一度も通らない数の組の分解
+        //   `let p, let q = (i, 1)` まで 107 → 131 ns になった（known_bugs.md #59 で写すようにしたとき）
+        let share = share || matches!(&val, Value::Tuple(t) if t.all_values().iter().all(Self::is_plain_scalar));
+        match share {
+            true => self.let_tuple_values_with::<false>(targets, val),
+            false => self.let_tuple_values_with::<true>(targets, val),
+        }
+    }
+
+    /// [`Self::let_tuple_values`] の本体。`COPY` なら `let` の要素を写して凍らせ、偽なら共有する（凍らせるだけ）。
+    #[inline(never)]
+    fn let_tuple_values_with<const COPY: bool>(
         &mut self,
         targets: &[TupleTarget],
         val: Value,
@@ -309,7 +363,13 @@ impl Interpreter {
                 TupleTarget::Wildcard => break,
                 TupleTarget::Let(_) | TupleTarget::Bare(_) => {
                     let v = tuple_rc.get(idx).unwrap().clone();
-                    self.apply_freeze_to_value(&v, false)?;
+                    let v = match COPY {
+                        true => self.bind_copy(crate::interpreter::BindCopy::CopyFreeze, v)?,
+                        false => {
+                            self.apply_freeze_to_value(&v, false)?;
+                            v
+                        }
+                    };
                     out.push((i, v));
                     idx += 1;
                 }

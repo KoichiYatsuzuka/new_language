@@ -30,33 +30,15 @@
 #![allow(dead_code)]
 
 use {
+    super::key_hash::{self, KeyHasher},
     std::cell::RefCell,
-    std::collections::hash_map::RandomState,
-    std::hash::{BuildHasher, Hasher},
+    std::hash::Hasher,
     std::rc::Rc,
-    std::sync::OnceLock,
-    crate::interpreter::{DictData, Interpreter, Value},
+    crate::interpreter::{DictData, Interpreter, KeyRef, Value},
 };
 
 /// ハッシュの再帰の深さ上限。超えたら**降下をやめる**（エラーにはしない。上の doc を参照）。
 const HASH_MAX_DEPTH: u32 = 64;
-
-/// プロセスごとに 1 度だけ作るハッシュシード。
-///
-/// ⚠ **固定シードにしてはいけない**。外部入力の文字列キーで HashDoS を食らう
-/// （Python が `PYTHONHASHSEED` を既定でランダム化しているのと同じ理由）。
-///
-/// ⚠ `Interpreter` に持たせず **プロセス全体で 1 つ**にしてあるのは、
-/// インタプリタを持たない経路（`Value::deep_clone` / native ABI コールバック）からも
-/// 同じシードで引けるようにするため。async のワーカースレッドも同一プロセスなので、
-/// deep-clone して送った辞書のハッシュがスレッドを跨いで有効なままになる。
-///
-/// ⚠ **観測可能な出力は変わらない**。辞書は `IndexMap` で挿入順を保持するので、
-/// シードが変わっても印字順・反復順は不変。⇒ ゴールデン系ゲートに影響しない。
-fn seed() -> &'static RandomState {
-    static SEED: OnceLock<RandomState> = OnceLock::new();
-    SEED.get_or_init(RandomState::new)
-}
 
 /// バリアント判別子。**型が違えば必ず違う値**を混ぜるために使う。
 ///
@@ -145,10 +127,25 @@ impl Interpreter {
     /// 戻り値: `Ok(u64)`、または `__hash__` を持つインスタンスに当たったら
     /// [`HashError::NeedsDispatch`]。
     pub(crate) fn default_hash(v: &Value) -> Result<u64, HashError> {
-        let mut h = seed().build_hasher();
+        if let Some(h) = Self::simple_hash(v) {
+            return Ok(h);
+        }
+        let mut h = KeyHasher::new();
         // 純粋な経路では `__hash__` を呼べないので、当たったら諦める。
         Self::hash_into(v, &mut h, 0, &mut |_| Err(HashError::NeedsDispatch))?;
         Ok(h.finish())
+    }
+
+    /// 整数・文字列そのもののハッシュ（キーのほとんど・speed_plan.md 2-15）。ほかの値は `None`。
+    /// ⚠ [`Self::default_hash`] / [`Self::hash_value`] / [`sub_hash`] は**必ず先にここを見る**（片方だけだと、同じ値のハッシュが
+    ///   割れる）。`DictData::find_simple` も同じ関数を使う。
+    #[inline]
+    pub(crate) fn simple_hash(v: &Value) -> Option<u64> {
+        match v {
+            Value::Int(n) => Some(key_hash::hash_int(*n)),
+            Value::Str(s) => Some(key_hash::hash_str(s)),
+            _ => None,
+        }
     }
 
     /// `v` を `h` に混ぜ込む。`depth` が上限を超えたら降下をやめる。
@@ -342,7 +339,7 @@ impl Interpreter {
                 let mut acc: u64 = 0;
                 for (k, val) in dict.all_keys().into_iter().zip(dict.all_items()) {
                     // キーと値をまとめて 1 要素として撹拌する（対応関係を保つため）。
-                    let mut pair = seed().build_hasher();
+                    let mut pair = KeyHasher::new();
                     Self::hash_into(&k, &mut pair, d, disp)?;
                     Self::hash_into(&val, &mut pair, d, disp)?;
                     acc ^= scramble(pair.finish());
@@ -436,7 +433,10 @@ impl Interpreter {
 
 /// 部分ハッシュ（順序なしの畳み込みで、要素ごとに独立した値が要るとき）。
 fn sub_hash(v: &Value, depth: u32, disp: HashDispatch<'_>) -> Result<u64, HashError> {
-    let mut h = seed().build_hasher();
+    if let Some(h) = Interpreter::simple_hash(v) {
+        return Ok(h);
+    }
+    let mut h = KeyHasher::new();
     Interpreter::hash_into(v, &mut h, depth, disp)?;
     Ok(h.finish())
 }
@@ -481,7 +481,10 @@ impl Interpreter {
     /// ⚠ `__hash__` は `int` を返す約束。`u64` へはビットをそのまま写す
     /// （負値も一意に写る。ハッシュ値としての意味は変わらない）。
     pub(crate) fn hash_value(&mut self, v: &Value) -> Result<u64, String> {
-        let mut h = seed().build_hasher();
+        if let Some(h) = Self::simple_hash(v) {
+            return Ok(h);
+        }
+        let mut h = KeyHasher::new();
         let mut err: Option<String> = None;
         {
             // ⚠ クロージャの中で `?` が使えないので、エラーを外へ持ち出す。
@@ -526,6 +529,9 @@ impl Interpreter {
         d: &Rc<RefCell<DictData>>,
         key: &Value,
     ) -> Result<Option<Value>, String> {
+        if let Some(found) = Self::dict_find_simple(d, key) {
+            return Ok(found.and_then(|i| d.borrow().value_at(i).cloned()));
+        }
         if let Some(why) = DictData::reject_key(key) {
             return Err(why);
         }
@@ -537,9 +543,19 @@ impl Interpreter {
         borrowed.get_with(hash, |stored| me.values_eq_key(key, stored))
     }
 
+    /// 整数・文字列のキーの位置（`DictData::find_simple`）。ほかのキーなら `None`。
+    /// ⚠ 整数・文字列は `__eq__` / `__hash__` を持たず、キーにできない値（`None`・NaN・`__hash__` の無いクラス）でもない。
+    #[inline]
+    fn dict_find_simple(d: &Rc<RefCell<DictData>>, key: &Value) -> Option<Option<usize>> {
+        d.borrow().find_simple(KeyRef::of(key))
+    }
+
     /// 辞書の `key` のエントリの位置（`d.pop(k)`・python_builtins_plan.md のタスク 3-6）。`__hash__` / `__eq__` を尊重する。
     /// ⚠ 借用は共有借用のみ（[`Self::dict_get`] と同じ理由）。位置は辞書を書き換えるまで有効。
     pub(crate) fn dict_index(&mut self, d: &Rc<RefCell<DictData>>, key: &Value) -> Result<Option<usize>, String> {
+        if let Some(found) = Self::dict_find_simple(d, key) {
+            return Ok(found);
+        }
         if let Some(why) = DictData::reject_key(key) {
             return Err(why);
         }
@@ -552,25 +568,27 @@ impl Interpreter {
     /// 辞書へ入れる前に、型つきの辞書（`dict[str, int]`）のキーと値の型を確かめてから [`Self::dict_set`]。
     /// `d[k] = v` / `d.update(..)` / `d.setdefault(k, v)` が同じ規則で入れる（タスク 3-6）。
     pub(crate) fn dict_store_checked(&mut self, d: &Rc<RefCell<DictData>>, key: Value, value: Value) -> Result<(), String> {
-        let (key_type, item_type) = {
-            let b = d.borrow();
-            (b.key_type.clone(), b.item_type.clone())
-        };
-        if key_type != "Any" && !Self::value_matches_type(&key, &key_type) {
+        self.check_dict_types(&d.borrow(), &key, &value)?;
+        self.dict_set(d, key, value)
+    }
+
+    /// 型つきの辞書（`dict[str, int]`）のキーと値の型の検査。⚠ 以前は型名の文字列を 2 つ写してから比べていた。
+    fn check_dict_types(&self, d: &DictData, key: &Value, value: &Value) -> Result<(), String> {
+        if !Self::value_matches_type(key, &d.key_type) {
             return Err(format!(
                 "TypeError: dict key type mismatch: expected '{}', got '{}'",
-                key_type,
-                self.type_name(&key)
+                d.key_type,
+                self.type_name(key)
             ));
         }
-        if item_type != "Any" && !Self::value_matches_type(&value, &item_type) {
+        if !Self::value_matches_type(value, &d.item_type) {
             return Err(format!(
                 "TypeError: dict item type mismatch: expected '{}', got '{}'",
-                item_type,
-                self.type_name(&value)
+                d.item_type,
+                self.type_name(value)
             ));
         }
-        self.dict_set(d, key, value)
+        Ok(())
     }
 
     /// 辞書に `key -> value` を入れる（既にあれば更新）。`__hash__` / `__eq__` を尊重する。
@@ -587,6 +605,19 @@ impl Interpreter {
         key: Value,
         value: Value,
     ) -> Result<(), String> {
+        if let Some(found) = Self::dict_find_simple(d, &key) {
+            let value = self.copy_for_store(value);
+            let mut dict = d.borrow_mut();
+            match found {
+                Some(i) => dict.set_at(i, value),
+                // 整数・文字列は複製しても同じ値
+                None => {
+                    let hash = Self::simple_hash(&key).expect("a simple key");
+                    dict.push_prehashed(hash, key, value);
+                }
+            }
+            return Ok(());
+        }
         if let Some(why) = DictData::reject_key(&key) {
             return Err(why);
         }

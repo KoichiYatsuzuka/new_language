@@ -110,6 +110,9 @@ mod native_api;
 //    タスク 6.1）を引いて `TypeTag` とのずれを検査する。
 #[path = "interpreter/ops/mod.rs"]
 pub(crate) mod ops;
+pub(crate) use eval::FastBuiltin;
+pub(crate) use eval::{range_bounds, range_has};
+pub(crate) use classes::FastMethod;
 #[path = "interpreter/py_interop.rs"]
 // ⚠ Python 相互運用（pyo3）。評価コアビルドでは同名スタブへ差し替える
 // （評価コア切り出し #2）。`Value::PyObject` の match アームが 10 箇所以上に散っているので、
@@ -246,6 +249,11 @@ impl std::hash::BuildHasher for FxBuildHasher {
 /// コンパイル済みの `Vec3` の生成の 5% だった。
 pub(crate) type ClassIdMap<V> = HashMap<u32, V, FxBuildHasher>;
 
+/// 名前で引く表（クラスのメンバー・大域の変数など・speed_plan.md 2-16）。以前は既定の SipHash で、短い名前 1 つに 15〜20 ns かかり、
+/// trait の受け手の呼び出し・演算子のメソッド・enum のメンバー・例外の 1〜2 割を占めていた。
+pub type NameMap<V> = HashMap<String, V, ops::key_hash::NameBuildHasher>;
+pub type NameSet = std::collections::HashSet<String, ops::key_hash::NameBuildHasher>;
+
 /// スコープ1段分の変数ストレージ（Phase R / R0）。
 ///
 /// 従来の `HashMap<String, Var>` を **slot 配列（宣言順）** に置き換えたもの。
@@ -263,7 +271,11 @@ pub(crate) type ClassIdMap<V> = HashMap<u32, V, FxBuildHasher>;
     /// (名前, Var) を宣言順に持つ単一配列（allocation 1本）。`slots[i]` が slot i。
     slots: Vec<(String, Var)>,
     /// 大きいスコープでのみ構築される名前索引（`None` = 線形走査）。
-    index: Option<HashMap<String, usize, FxBuildHasher>>,
+    index: Option<NameMap<usize>>,
+    /// 番号で呼ぶ組み込み（`FastBuiltin`）と同じ名前の束縛を宣言したら立つビット（speed_plan.md 2-13）。組み込み自身の登録
+    /// （同じ名前の `Value::Type`）では立たない。宣言（[`Scope::insert`]）の時だけ見ればよい: 組み込みの登録は書き換えられない
+    /// 束縛で、束縛を消す操作も無い。
+    shadowed: u32,
 }
 
 /// このサイズを超えたスコープはハッシュ索引を構築する（グローバルスコープ想定）。
@@ -299,6 +311,10 @@ impl Scope {
     /// 新規名は配列末尾に slot を確保する。戻り値は上書き前の `Var`（新規なら `None`）。
     #[inline]
     pub(self) fn insert(&mut self, name: String, var: Var) -> Option<Var> {
+        let id = eval::FastBuiltin::from_name(&name);
+        if id != eval::FastBuiltin::Other && !matches!(&var, Var::Immutable(Value::Type(t)) if *t == name) {
+            self.shadowed |= id.bit();
+        }
         if let Some(i) = self.find(&name) {
             return Some(std::mem::replace(&mut self.slots[i].1, var));
         }
@@ -309,13 +325,19 @@ impl Scope {
         self.slots.push((name, var));
         // しきい値を超えたら索引を構築して以降 O(1) 化する（グローバル想定）。
         if self.index.is_none() && self.slots.len() > INDEX_THRESHOLD {
-            let mut idx: HashMap<String, usize, FxBuildHasher> = Default::default();
+            let mut idx: NameMap<usize> = Default::default();
             for (j, (n, _)) in self.slots.iter().enumerate() {
                 idx.insert(n.clone(), j);
             }
             self.index = Some(idx);
         }
         None
+    }
+
+    /// 宣言した名前のうち、番号で呼ぶ組み込みと同じもの（`FastBuiltin::bit` の和・speed_plan.md 2-13）。
+    #[inline(always)]
+    pub(self) fn shadowed_builtins(&self) -> u32 {
+        self.shadowed
     }
 
     /// 指定名が宣言済みか。
@@ -333,6 +355,12 @@ impl Scope {
     #[inline]
     pub(self) fn slot(&self, i: usize) -> Option<&Var> {
         self.slots.get(i).map(|(_, v)| v)
+    }
+
+    /// slot 番号の名前（[`Scope::slot`] と対）。
+    #[inline]
+    pub(self) fn slot_name(&self, i: usize) -> Option<&str> {
+        self.slots.get(i).map(|(n, _)| n.as_str())
     }
 
     /// デバッグ検証用: 名前 → slot 番号。
@@ -479,6 +507,8 @@ pub struct Interpreter {
     /// 解放されたアドレスが後続の別 fn_val に再利用され得る（キー衝突）。`Weak` を保持し、
     /// ヒット時に `upgrade()` が失敗したら「アドレス再利用＝別関数」と判定して再コンパイルする
     /// （リークなし・古い Chunk の誤用を防ぐ, Phase V-D）。
+    /// インタープリタの番号（プロセスで一意）。スレッドの状態に覚えた値が、どのインタープリタのものかを見分ける（2-16）。
+    pub(crate) uid: u64,
     pub(self) vm_chunks: HashMap<usize, (std::rc::Weak<FnValue>, Option<Rc<crate::vm::Chunk>>)>,
     /// ジェネレータ関数本体の Chunk キャッシュ（タスク #8）。キー = `Rc::as_ptr(gen_fn)`。
     /// `vm_chunks` と同型だが `GeneratorFnValue` を指すため別テーブル。`Weak` でアドレス再利用を弾く。
@@ -504,6 +534,15 @@ pub struct Interpreter {
     /// VM の値スタックバッファ（per-call 確保を避けるため使い回す）。
     /// 実行中は `std::mem::take` で借り出し、復帰時に容量ごと戻す（Phase V）。
     pub(crate) vm_stack: Vec<Value>,
+    /// VM のコールスタック（`vm::run::CallFrame`・speed_plan.md 3-1）: `run_normal` の中で呼んだ関数・メソッドの、呼んだ側の続きの
+    /// 状態。各ループは入口の高さより上の段だけを扱い、抜ける前に全部降ろす。
+    pub(crate) vm_frames: Vec<crate::vm::run::CallFrame>,
+    /// 段に入るとき退けた、呼んだ側の例外ハンドラとセル（`vm::run::enter_frame`・call_speed_plan.md 6-1）。退けるのは呼んだ側に
+    /// どちらかがあるか、呼ばれる側にセルがあるときだけで、段の記録の `CallFrame::saved` が印。ふつうの呼び出し（`try` の外から
+    /// セルの無い関数を呼ぶ）では、ハンドラの `Vec` はループの変数のまま呼ばれる側が使う。
+    pub(crate) vm_saved: Vec<(Vec<crate::vm::run::Handler>, Vec<Rc<RefCell<Value>>>)>,
+    /// 積んだばかりの段の呼ばれる側のセル（`vm_push_frame` が作り、`enter_frame` が受け取る。ふだんは空）。
+    pub(crate) vm_next_cells: Vec<Rc<RefCell<Value>>>,
     /// 現在の関数フレームの base スコープの `scopes` 内インデックス（Phase R / R0）。
     ///
     /// 関数に入ると呼び出し前の `scopes.len()` を新しい floor として記録し、base スコープを push する。
@@ -537,15 +576,20 @@ pub struct Interpreter {
     pub(self) module_globals_ids: HashMap<(String, PathBuf), u32>,
     /// ファイル名 → ソース行リスト のマップ（トレースバックのコンテキスト抽出用）。
     pub(self) source_map: HashMap<String, Vec<String>>,
-    /// 関数名のコールスタック。関数実行前後で push / pop される。
-    pub(self) call_stack: Vec<String>,
+    /// 送出の箇所のファイル名の値と、行ごとの前後の 5 行（`raise_site_texts`・speed_plan.md 2-28）。
+    pub(self) raise_texts: std::cell::RefCell<HashMap<std::sync::Arc<str>, (Value, HashMap<usize, Rc<str>>)>>,
+    /// 関数名のコールスタック（一般の道の呼び出しとジェネレータの再開だけ）。関数実行前後で push / pop される。
+    /// 2 つ目は積んだときの `vm_frames.len()`（それより上の段は、この名前より内側の呼び出し）。
+    ///
+    /// ⚠⚠ **コールスタックの段（`vm_frames`）は名前を積まない**（call_speed_plan.md 1-1）。段の名前は段の記録
+    ///   （`CallFrame::name`）にあり、読む側は両方を合わせて読む: いちばん内側の名前は `Interpreter::current_call_name`、
+    ///   深さ（デバッガ）は `Interpreter::call_name_depth`。⚠ `call_stack` を直接読まないこと（段の分が抜ける）。
+    pub(self) call_stack: Vec<(String, u32)>,
     /// `call_stack` から pop した `String` バッファの再利用プール（#12）。
     ///
     /// 関数名の push は**呼び出しごとに 1 回のヒープ確保**になっていた（実測 ~43ns/call）。
     /// 名前は毎回同じものが並ぶので、pop したバッファを取っておいて
     /// `clear()` + `push_str()` で詰め直せば定常状態で確保が 0 になる。
-    /// `call_stack` 自体の型と `len()` の意味は変えないので、深さを見ている
-    /// デバッガ（`debugger.rs`）や例外フレーム生成には影響しない。
     pub(self) call_name_pool: Vec<String>,
     /// VM の呼び出し命令が引数の並び（`evaled`）に使う `Vec` の置き場（copy_alloc_speed_plan.md 6-3）。
     /// 呼び出しのたびに確保して捨てていた並びを、呼び終えたら空にして戻し、次の呼び出しが使い回す。
@@ -554,6 +598,11 @@ pub struct Interpreter {
     pub(crate) evaled_pool: Vec<Vec<(Option<String>, Value, bool)>>,
     /// `except` ブロック内で処理中の例外（裸の `raise` で再 raise するために保持）。
     pub(self) current_exception: Option<RaisedError>,
+    /// 今処理している例外（`except` の本体・`finally` の例外の道の中・known_bugs.md #63）: `raise` だけの文と、どの `except` にも
+    /// 合わなかったとき・`finally` の後の送出し直しがこれを使う。内側で別の例外を処理したら、終わりに戻す（CPython の例外の状態の積み重ねと同じ）。
+    pub(self) handled: Option<Box<RaisedError>>,
+    /// `handled` の外側で処理していた例外（処理に入るたびに積み、抜けるときに戻す。VM のフレームとコンパイル済みコードで共通）。
+    pub(self) handling: Vec<Option<Box<RaisedError>>>,
     /// 生存している**中断可能な**ジェネレータ（bug_fix.md B13 段階 D）。
     ///
     /// プログラム終了時に残っているものを `close()` して `finally` を走らせるために持つ。
@@ -596,9 +645,17 @@ pub struct Interpreter {
     /// `static mut` 変数の永続セル。キーは宣言の (ファイル名, 行, 列)。
     /// 外側関数の全呼び出しで同じセルを共有する。
     pub(self) static_cells: HashMap<(String, usize, usize), Rc<RefCell<Value>>>,
-    /// 現在実行中のメソッドが属するクラス（アクセス制御チェック用）。
-    /// クラスメソッドの外では `None`。
-    pub(self) current_class: Option<Rc<ClassValue>>,
+    /// 一番内側の入口（`vm::run` を始める所: `run_vm_method`・ジェネレータの再開・タスク・ネイティブのメソッド）の
+    /// クラスの文脈（call_speed_plan.md 5-5）。⚠ 今の文脈は [`Self::class_context`] で読む（コールスタックの段が
+    /// [`Self::entry_class_floor`] より上にあれば、一番上の段から決まる）。
+    /// ⚠ 以前は `current_class` を呼び出しのたびに張り替えて戻していた（段を積む呼び出しで 3〜6 ns）。
+    pub(self) entry_class: Option<Rc<ClassValue>>,
+    /// [`Self::entry_class`] を置いたときのコールスタックの段の数（`vm_frames.len()`）。
+    pub(self) entry_class_floor: usize,
+    /// アクセスの実行時の検査をする間（`getattr` / `hasattr` / `setattr` の名前は文字列で、型検査が見られない）。
+    /// ほかの属性の読み書き・メソッドの呼び出しは型検査が `private` / `protected` を確かめたので、実行時は見ない
+    /// （利用者の決定 2026-11-29・call_speed_plan.md 5-5・`check_access_level`）。
+    pub(crate) access_dynamic: bool,
     /// クラス経由で呼ぶ静的メソッド・クラスメソッドの文脈（フェーズ10 10-6）。
     ///
     /// `eval_class_method` が呼び出しの間だけ置き、呼ばれた関数が `exec_fn_evaled` の
@@ -670,7 +727,7 @@ pub struct Interpreter {
     pub(crate) pending_disjoint: (usize, u32),
     /// クラスの番号ごとの、パーサが合成した `__init__` を呼ばずに格納する計画（native_object_access_plan.md 10-3・D-11）。
     /// 初めて生成するときに作る（`None` = 直接格納しない）。`classes/instantiate.rs` の `auto_init_plan`。
-    pub(self) auto_inits: ClassIdMap<Option<Rc<[crate::interpreter::classes::AutoInitSlot]>>>,
+    pub(self) auto_inits: ClassIdMap<Option<Rc<crate::interpreter::classes::AutoInitPlan>>>,
     /// デバッガの状態 2 本（#67 で `debugger::DebugState` へ束ねた）。
     pub(self) dbg: debugger::DebugState,
     /// イベントループの状態 4 本（#67 で `event_loop::EventState` へ束ねた）。
@@ -736,6 +793,10 @@ impl Interpreter {
             slot_epoch: 0,
             call_depth: 0,
             annotations: std::rc::Rc::new(crate::type_check::AstAnnotations::default()),
+            uid: {
+                static NEXT_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            },
             vm_chunks: HashMap::new(),
             vm_gen_chunks: HashMap::new(),
             vm_toplevel_chunks: HashMap::new(),
@@ -744,6 +805,9 @@ impl Interpreter {
             template_gen_cache: HashMap::new(),
             template_class_cache: HashMap::new(),
             vm_stack: Vec::new(),
+            vm_frames: Vec::new(),
+            vm_saved: Vec::new(),
+            vm_next_cells: Vec::new(),
             frame_floor: 1,
             // ⚠ 添字 0（メイン）は今 `scopes[0]` にあるので、ここは置き物。
             global_scopes: vec![ScopeMap::default()],
@@ -754,10 +818,13 @@ impl Interpreter {
             meta_prelude: Vec::new(),
             module_globals_ids: HashMap::new(),
             source_map: HashMap::new(),
+            raise_texts: Default::default(),
             call_stack: Vec::new(),
             call_name_pool: Vec::new(),
             evaled_pool: Vec::new(),
             current_exception: None,
+            handled: None,
+            handling: Vec::new(),
             live_generators: Vec::new(),
             module_cache: HashMap::new(),
             error_args: None,
@@ -768,7 +835,9 @@ impl Interpreter {
             python_search_dirs: Vec::new(),
             submodules: HashMap::new(),
             static_cells: HashMap::new(),
-            current_class: None,
+            entry_class: None,
+            entry_class_floor: 0,
+            access_dynamic: false,
             class_call_ctx: None,
             error_site: None,
             trait_field_access: HashMap::new(),
@@ -933,14 +1002,14 @@ impl Interpreter {
         own_fields: &[(String, bool, String)],
         bases: &[String],
     ) -> (
-        HashMap<String, usize>,
+        NameMap<usize>,
         Vec<bool>,
         Vec<crate::vm::op::TypeTag>,
         Vec<crate::interpreter::value::FieldCheck>,
         usize,
     ) {
         use crate::vm::op::TypeTag;
-        let mut field_index: HashMap<String, usize> = HashMap::new();
+        let mut field_index: NameMap<usize> = Default::default();
         let mut field_mutability_vec: Vec<bool> = Vec::new();
         let mut field_tags: Vec<TypeTag> = Vec::new();
         let mut field_checks: Vec<crate::interpreter::value::FieldCheck> = Vec::new();
@@ -996,6 +1065,8 @@ impl Interpreter {
     pub fn add_source_text(&mut self, filename: &str, content: &str) {
         let lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
         self.source_map.insert(filename.to_string(), lines);
+        // 送出の箇所の文脈の覚えも作り直す（同じ名前で読み直す REPL など・speed_plan.md 2-28）
+        self.raise_texts.get_mut().remove(filename);
     }
 
     /// 現在伝播中の例外をインタープリタから取り出す（トップレベルのエラーハンドリング用）。

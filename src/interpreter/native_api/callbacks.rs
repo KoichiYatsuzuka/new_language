@@ -54,7 +54,7 @@ fn native_str<'a>(ptr: *const u8, len: i32, what: &str) -> Option<&'a str> {
 }
 
 fn set_native_error(msg: String) {
-    with_state(|s| s.borrow_mut().error = Some(msg));
+    with_state(|s| s.borrow_mut().error.set(msg));
 }
 
 // ── Static callbacks instance ─────────────────────────────────────────────────
@@ -149,6 +149,43 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     attr_blocks: ar_attr_blocks,
     iter_begin: ar_iter_begin,
     exc_pending: ar_exc_pending,
+    zero_div: ar_zero_div,
+    expect_num: ar_expect_num,
+    subscript_num: ar_subscript_num,
+    iter_begin_num: ar_iter_begin_num,
+    cond_binop: ar_cond_binop,
+    is_type_ic: ar_is_type_ic,
+    call_fast_builtin: ar_call_fast_builtin,
+    num_of: ar_num_of,
+    str_of_float: ar_str_of_float,
+    get_global_ic: ar_get_global_ic,
+    get_global_num: ar_get_global_num,
+    call_method_fast: ar_call_method_fast,
+    list_push: ar_list_push,
+    list_push_num: ar_list_push_num,
+    str_concat: ar_str_concat,
+    fn_typed_ptr: ar_fn_typed_ptr,
+    typed_error: ar_typed_error,
+    subscript_lit_num: ar_subscript_lit_num,
+    subscript_key: ar_subscript_key,
+    contains_key: ar_contains_key,
+    enum_member_ic: ar_enum_member_ic,
+    eq_enum_member: ar_eq_enum_member,
+    num_field_read_ptr: ar_num_field_read_ptr,
+    construct_args: ar_construct_args,
+    assign_attr_fresh: ar_assign_attr_fresh,
+    set_item: ar_set_item,
+    elem_num_ptr: ar_elem_num_ptr,
+    unpack: ar_unpack,
+    iter_begin_items: ar_iter_begin_items,
+    subscript_slice: ar_subscript_slice,
+    set_slice: ar_set_slice,
+    make_seq: ar_make_seq,
+    raise_value: ar_raise_value,
+    catch_exception: ar_catch_exception,
+    exc_match: ar_exc_match,
+    end_handling: ar_end_handling,
+    pending_flag: ar_pending_flag,
 };
 
 #[cfg(test)]

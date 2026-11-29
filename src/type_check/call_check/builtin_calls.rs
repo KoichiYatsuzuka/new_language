@@ -217,9 +217,7 @@ impl TypeChecker {
         args: &[(Option<String>, InferredType)],
     ) -> Option<InferredType> {
         use InferredType as T;
-        // 文字コードの変換（3-1）。⚠ ほかの `str` のメソッドはまだ型が無い（結果は `Unresolved`）。
         match (recv_ty, method) {
-            (T::Str, "encode") => return Some(T::Bytes),
             (T::Bytes, "decode") => return Some(T::Str),
             // `Ptr[T]`（3-3）。できない組み合わせは `check_ptr_method` が報告する
             (T::Ptr(_), "release") => return Some(T::None),
@@ -242,10 +240,20 @@ impl TypeChecker {
                 _ => None,
             };
         }
-        // `s.encode()` は bytes、bytes のメソッド（タスク 3-1・`classes/bytes_methods.rs`）。
-        if matches!(recv_ty, T::Str) && method == "encode" {
-            return Some(T::Bytes);
+        if matches!(recv_ty, T::Str) {
+            return Self::str_method_return(method);
         }
+        // リストのメソッド（speed_plan.md の U-2）。`count` / `index` と特殊メソッドは `builtin_members` の表。
+        if let T::ListOf(elem) | T::FixedListOf(elem) | T::ListLikeOf(elem) = recv_ty {
+            return match method {
+                "append" => Some(T::None),
+                // ⚠ `fixed_list` に `pop` / `sort` は無い。要素の型が分からない空のリスト（`list[⊥]`）は今までどおり
+                "sort" if matches!(recv_ty, T::ListOf(_)) => Some(T::None),
+                "pop" if matches!(recv_ty, T::ListOf(_)) && !matches!(**elem, T::Never | T::Unresolved) => Some((**elem).clone()),
+                _ => None,
+            };
+        }
+        // bytes のメソッド（タスク 3-1・`classes/bytes_methods.rs`）。
         if matches!(recv_ty, T::Bytes) {
             return match method {
                 "decode" | "hex" => Some(T::Str),
@@ -315,6 +323,28 @@ impl TypeChecker {
             "update" | "clear" => Some(T::None),
             _ => None,
         }
+    }
+
+    /// `str` のメソッドの戻り値の型（`classes/string_methods.rs`・speed_plan.md の U-2）。名前の表は
+    /// `names::BUILTIN_VALUE_METHODS`（テスト `str_methods_have_result_types` が、表の全部の名前に型があることを確かめる）。
+    ///
+    /// ⚠ 以前は `encode` のほかに型が無く、`let q: int = s.split(",")` が黙って通っていた。`match` / `search` は当たらなければ
+    ///   `None` なので `Option[str]`。
+    pub(crate) fn str_method_return(method: &str) -> Option<InferredType> {
+        use InferredType as T;
+        Some(match method {
+            "capitalize" | "center" | "expandtabs" | "format" | "join" | "ljust" | "lower" | "lstrip" | "removeprefix"
+            | "removesuffix" | "replace" | "rjust" | "rstrip" | "strip" | "sub" | "swapcase" | "title" | "upper" | "zfill" => T::Str,
+            "chars" | "findall" | "regex_split" | "rsplit" | "split" | "splitlines" => T::ListOf(Box::new(T::Str)),
+            "partition" | "rpartition" => T::Tuple(vec![T::Str, T::Str, T::Str]),
+            "count" | "find" | "index" | "ord" | "rfind" | "rindex" => T::Int,
+            "contains" | "endswith" | "isalnum" | "isalpha" | "isascii" | "isdigit" | "islower" | "isnumeric" | "isprintable"
+            | "isspace" | "isupper" | "startswith" => T::Bool,
+            "match" | "search" => T::Union(vec![T::Str, T::None]),
+            "encode" => T::Bytes,
+            "__iter__" => T::IteratorOf(Box::new(T::Str)),
+            _ => return None,
+        })
     }
 
     pub(super) fn check_builtin_collection_method_args(

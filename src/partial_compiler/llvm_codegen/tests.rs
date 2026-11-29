@@ -220,13 +220,17 @@ fn remembered_blocks_are_dropped_after_other_calls() {
     let mut regs = std::collections::HashMap::new();
     let gep = |n: usize, r: &str| format!("%g{r} = getelementptr inbounds %ArCallbacks, ptr %cb, i32 0, i32 {n}");
     let load = |r: &str| format!("%f{r} = load ptr, ptr %g{r}");
-    for (n, r) in [(super::CB_INST_BLOCK, "a"), (super::CB_ATTR_BLOCK, "b"), (14, "c")] {
+    for (n, r) in [(super::CB_INST_BLOCK, "a"), (super::CB_ATTR_BLOCK, "b"), (14, "c"), (super::CB_NUM_FIELD_PTR, "d"), (super::CB_NUM_FIELD_READ_PTR, "e")] {
         assert_eq!(cb_field_of_call(&gep(n, r), &mut regs), None);
         assert_eq!(cb_field_of_call(&load(r), &mut regs), None);
     }
     let classify = |line: &str, regs: &mut std::collections::HashMap<String, usize>| cb_field_of_call(line, regs);
     assert_eq!(classify("%p = call ptr (i64, ptr, ptr) %fa(i64 %h, ptr @_dcd0, ptr @_ic1)", &mut regs), Some(CallKind::KeepsBlocks));
     assert_eq!(classify("%p = call ptr (i64, ptr, i32, ptr, ptr, ptr) %fb(i64 %h, ptr @_s1)", &mut regs), Some(CallKind::KeepsBlocks));
+    for r in ["d", "e"] {
+        let line = format!("%p = call ptr (i64, ptr, i32, ptr, i32) %f{r}(i64 %h, ptr @_s1)");
+        assert_eq!(classify(&line, &mut regs), Some(CallKind::KeepsBlocks));
+    }
     assert_eq!(classify("%v = call i64 (i64, i64) %fc(i64 %h, i64 %i)", &mut regs), Some(CallKind::Other));
     assert_eq!(classify("%v = call double @llvm.sqrt.f64(double %x)", &mut regs), Some(CallKind::KeepsBlocks));
     assert_eq!(classify("%v = call i64 @step_impl(i64 %h)", &mut regs), Some(CallKind::Other));
@@ -492,9 +496,9 @@ fn total(let cs: list[C]) -> int:
         s += len(c.tag)
     return s
 
-fn doubled(let xs: list[int]) -> list[int]:
-    return for x in xs ->list[int]:
-        loop_yield x * 2
+fn doubled(let xs: list[str]) -> list[str]:
+    return for x in xs ->list[str]:
+        loop_yield x + x
 ";
     let tokens = Lexer::new(src, "").tokenize();
     let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
@@ -525,6 +529,445 @@ fn doubled(let xs: list[int]) -> list[int]:
     let stores = total.lines().filter(|l| l.trim_start().starts_with("store i64 ") && l.ends_with(&format!(", ptr {slot}"))).count();
     assert_eq!(stores, 2, "-1, then the save point:\n{total}");
     assert!(total.contains(&field(super::CB_ARENA_COMPACT)) && total.contains("(i64 0, i64 %"), "{total}");
+}
+
+/// 文字列の連結の連なりは 1 回のコールバック（speed_plan.md 2-2）: リテラル・数を積まず、途中の文字列を作らない。`s += ..` も。
+/// 文字列と言えない `+` は今までの道。
+#[test]
+fn concatenations_are_one_call() {
+    let src = "\
+fn chain(let a: str, let n: int, let x: float) -> str:
+    return a + \"#\" + str(n) + (\":\" + str(x)) + f\"{a}/{n}\"
+
+fn loops(let words: list[str]) -> str:
+    mut s = \"\"
+    for w in words:
+        s += w + \",\"
+    return s
+
+fn other(let a: list[int], let b: list[int], let x: Any) -> Any:
+    let t = \"v:\" + str(x)
+    return [a + b, t]
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let uses = |body: &str, n: usize| {
+        body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
+    };
+    let body = body_of("chain");
+    assert_eq!(body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks")).count(), 1, "{body}");
+    assert_eq!(uses(&body, super::CB_STR_CONCAT), 1, "{body}");
+    assert!(body.contains("alloca [8 x { i64, i64, i64 }]"), "eight parts:\n{body}");
+    let body = body_of("loops");
+    assert_eq!((uses(&body, super::CB_STR_CONCAT), uses(&body, super::CB_BINOP)), (1, 0), "{body}");
+    let body = body_of("other");
+    assert_eq!((uses(&body, super::CB_STR_CONCAT), uses(&body, super::CB_CALL_FAST_BUILTIN)), (1, 1), "{body}");
+    assert_eq!(uses(&body, super::CB_BINOP), 1, "the lists:\n{body}");
+}
+
+/// 組み込みの値のメソッドは番号で呼ぶ（speed_plan.md 2-4）。リストへの数の追加は箱を作らず、何も積まないので、ループの周の終わりに
+/// 巻き戻しも要らない。受け手の型が分からない・クラスの呼び出しは今までの道。
+#[test]
+fn builtin_methods_are_called_by_number() {
+    let src = "\
+class Bag:
+    mut n: int
+    fn touch(let self) -> int:
+        return 1
+
+fn nums(let n: int) -> list[float]:
+    mut xs: list[float] = []
+    mut i = 0
+    while i < n:
+        xs.append(float(i))
+        i += 1
+    return xs
+
+fn values(let s: str, mut b: Bag) -> list[Any]:
+    mut xs: list[Any] = []
+    xs.append(s)
+    xs.append(s == \"a\")
+    xs.append(b)
+    xs.pop()
+    return xs
+
+fn texts(let s: str) -> str:
+    return \"-\".join(s.upper().split(\",\")).replace(\"a\", \"b\")
+
+fn other(let x: Any, let s: str, mut d: dict[str, int]) -> Any:
+    return [s.title(), d.setdefault(\"k\", 1)]
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let uses = |body: &str, n: usize| {
+        body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
+    };
+    let body = body_of("nums");
+    assert_eq!((uses(&body, super::CB_LIST_PUSH_NUM), uses(&body, super::CB_MAKE_FLOAT)), (1, 0), "{body}");
+    assert_eq!(uses(&body, super::CB_ARENA_COMPACT), 0, "nothing to rewind:\n{body}");
+    let body = body_of("values");
+    assert_eq!((uses(&body, super::CB_LIST_PUSH), uses(&body, super::CB_CALL_METHOD_FAST)), (3, 1), "{body}");
+    let body = body_of("texts");
+    assert_eq!(uses(&body, super::CB_CALL_METHOD_FAST), 4, "{body}");
+    for f in ["nums", "values", "texts"] {
+        assert_eq!(uses(&body_of(f), super::CB_CALL_METHOD_IC), 0, "{f}");
+    }
+    assert_eq!(uses(&body_of("other"), super::CB_CALL_METHOD_IC), 2, "methods without a number");
+}
+
+/// モジュールの `const`・大域・単項の演算（speed_plan.md 2-14）: 前に宣言した `const` の数は定数、数の大域は箱なしで、ほかの大域は
+/// 箇所のセルで読む。`-x` / `~n` は命令 1 つ。
+#[test]
+fn constants_and_globals() {
+    let src = "\
+fn early() -> int:
+    return LATE
+const K = 3
+const H: float = 0.5
+const ON = True
+mut level: float = 1.0
+mut count: int = 1
+let names = [\"a\"]
+const LATE = 9
+
+fn consts(let n: int) -> float:
+    mut t = 0.0
+    mut i = 0
+    while i < K:
+        t += H * float(n)
+        i += 1
+    return -t + float(~n) + float(-K)
+
+fn globals(let i: int) -> float:
+    if ON:
+        return level + float(count)
+    return 0.0
+
+fn others(let i: int) -> str:
+    let f = repr
+    return names[i] + f(min(count, 2))
+
+fn hidden(let K: int) -> int:
+    return -K
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let uses = |body: &str, n: usize| {
+        body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
+    };
+    // 定数と単項の演算だけ: コールバックを呼ばない（typed 変種も作れる）
+    let body = body_of("consts");
+    assert!(!body.contains("%ArCallbacks"), "{body}");
+    assert!(body.contains("fneg double") && body.contains("xor i64"), "{body}");
+    assert!(ir.contains("@consts_typed(") || ir.contains("@consts_fast("), "a typed entry");
+    let body = body_of("hidden");
+    assert!(body.contains("sub i64 0, %"), "the parameter, not the constant:\n{body}");
+    // 数の大域は箱なし。後で宣言する名前は型が付かないので、セルで読む（定数にもしない）
+    let body = body_of("globals");
+    assert_eq!((uses(&body, super::CB_GET_GLOBAL_NUM), uses(&body, super::CB_GET_GLOBAL_IC)), (2, 0), "{body}");
+    let body = body_of("early");
+    assert_eq!((uses(&body, super::CB_GET_GLOBAL_NUM), uses(&body, super::CB_GET_GLOBAL_IC)), (0, 1), "{body}");
+    // ほかの大域・組み込みの値はセルで
+    let body = body_of("others");
+    assert_eq!((uses(&body, super::CB_GET_GLOBAL_NUM), uses(&body, super::CB_GET_GLOBAL_IC)), (1, 2), "{body}");
+}
+
+/// 数の変換・`len` などは名前で引かない（speed_plan.md 2-13）: 数どうしは命令 1 つ、ほかは番号で呼ぶ。モジュールの最上位か局所に
+/// 同じ名前があれば、今までの道。
+#[test]
+fn builtins_are_called_by_number() {
+    let src = "\
+fn numbers(let i: int, let x: float) -> float:
+    let n = int(x) + int(i > 1) + int(i)
+    if bool(x):
+        return float(n)
+    return float(i) + float(x > 2.0)
+
+fn texts(let s: str, let x: float, let i: int) -> str:
+    let n = int(s) + ord(s)
+    let f = float(s)
+    let t = [str(x), str(i), str(n == 1), format(s)]
+    return t[0]
+
+fn any_values(let a: Any, let b: Any) -> list[Any]:
+    return [abs(a), min(a, b), len(a), str(a), chr(3), sqrt(b)]
+
+fn other(let a: Any) -> Any:
+    return repr(a)
+
+fn max(let a: int, let b: int) -> int:
+    return a
+
+fn shadowed(let int: float, let a: int) -> float:
+    return int + float(max(a, 2))
+
+fn local(let s: Any) -> Any:
+    return bool(s)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let uses = |body: &str, n: usize| {
+        body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
+    };
+    // 数どうし: コールバックを 1 つも呼ばない
+    let body = body_of("numbers");
+    assert!(body.contains("@llvm.fptosi.sat.i64.f64"), "{body}");
+    assert!(!body.contains("%ArCallbacks"), "{body}");
+    // 文字列: 数を返す版と、番号
+    let body = body_of("texts");
+    assert_eq!(uses(&body, super::CB_NUM_OF), 3, "{body}");
+    assert_eq!((uses(&body, super::CB_STR_OF_FLOAT), uses(&body, super::CB_STR_OF_INT)), (1, 1), "{body}");
+    assert_eq!(uses(&body, super::CB_CALL_FAST_BUILTIN), 2, "str(bool) and format(str):\n{body}");
+    // 型の分からない値: `len` は field 68、ほかは番号
+    let body = body_of("any_values");
+    assert_eq!((uses(&body, super::CB_CALL_FAST_BUILTIN), uses(&body, super::CB_LEN)), (5, 1), "{body}");
+    for f in ["numbers", "texts", "any_values"] {
+        let body = body_of(f);
+        for cb in [super::CB_CALL_BUILTIN, super::CB_GET_GLOBAL_IC, super::CB_CALL_FN] {
+            assert_eq!(uses(&body, cb), 0, "{f} uses callback {cb}:\n{body}");
+        }
+    }
+    // 番号を持たない名前は名前の入口
+    assert_eq!(uses(&body_of("other"), super::CB_CALL_BUILTIN), 1);
+    // 隠した名前は番号で呼ばない（`max` はこのモジュールの関数・`int` は仮引数）
+    let body = body_of("shadowed");
+    assert_eq!((uses(&body, super::CB_CALL_FAST_BUILTIN), uses(&body, super::CB_NUM_OF)), (0, 0), "{body}");
+    assert_eq!(uses(&body_of("local"), super::CB_IS_TRUTHY), 1);
+}
+
+/// 比較・`in`・`is T`・`match` の真偽は箱で受けない（speed_plan.md 2-11）: `CB_COND_BINOP` / `CB_IS_TYPE_IC` の 1 回で、
+/// `CB_BINOP` / `CB_IS_TRUTHY` / `CB_IS_TYPE` を呼ばない。結果が真偽値と言えない形（メソッドの戻り値が `bool` でない `==`）は
+/// 今までどおり。
+#[test]
+fn truth_values_are_not_boxed() {
+    let src = "\
+class C:
+    mut n: int
+
+class D:
+    mut n: int
+    fn __eq__(self, let o: D) -> int:
+        return 5
+
+fn texts(let a: str, let b: str) -> int:
+    if a == b or a in b:
+        return 1
+    let e = a < b
+    if not e:
+        return 2
+    return 3
+
+fn kinds(let x: Any, let s: str) -> int:
+    if x is C:
+        return 1
+    match s:
+        case \"a\":
+            return 2
+        case _:
+            return 3
+
+fn odd(let a: D, let b: D) -> str:
+    let e = a == b
+    if a == b:
+        return \"\"
+    return str(e)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let uses = |body: &str, n: usize| {
+        body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
+    };
+    for (f, cond, is_type) in [("texts", 3, 0), ("kinds", 1, 1)] {
+        let body = body_of(f);
+        assert_eq!(uses(&body, super::CB_COND_BINOP), cond, "{body}");
+        assert_eq!(uses(&body, super::CB_IS_TYPE_IC), is_type, "{body}");
+        // `CB_IS_TRUTHY` は、`bool` の変数が真偽値でなかったときの遅い道だけ（`texts` の `not e`）
+        assert_eq!(uses(&body, super::CB_IS_TRUTHY), usize::from(f == "texts"), "{body}");
+        for cb in [super::CB_BINOP, super::CB_IS_TYPE] {
+            assert_eq!(uses(&body, cb), 0, "{f} uses callback {cb}:\n{body}");
+        }
+    }
+    let odd = body_of("odd");
+    assert_eq!((uses(&odd, super::CB_BINOP), uses(&odd, super::CB_COND_BINOP)), (1, 1), "the value and the condition:\n{odd}");
+}
+
+/// ループの本体で宣言した変数は周の終わりに残さず（`CB_COMPACT_MANY` の残す値が 0）、文字列などの束縛は
+/// `CB_BIND_VALUE` を呼ばない（speed_plan.md 2-1）。ループの外で宣言した変数に本体が書いたハンドルは今までどおり残す。
+/// 複製の要る値（リスト・インスタンス・出どころの分からない値）の束縛は今までどおり。
+#[test]
+fn variables_declared_in_a_loop_body_are_not_kept_at_the_latch() {
+    let src = "\
+class B:
+    mut xs: list[int]
+    mut tag: str
+
+fn texts(let n: int) -> int:
+    mut k = 0
+    mut i = 0
+    while i < n:
+        let s = str(i)
+        mut t = s + \"!\"
+        t += s
+        k += len(t)
+        i += 1
+    return k
+
+fn carried(let n: int) -> str:
+    mut prev = \"\"
+    mut i = 0
+    while i < n:
+        let cur = prev + str(i)
+        prev = cur
+        i += 1
+    return prev
+
+fn copied(let n: int, mut b: B) -> int:
+    mut k = 0
+    mut i = 0
+    while i < n:
+        let xs = b.xs
+        let tag = b.tag
+        k += len(xs) + len(tag)
+        i += 1
+    return k
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let uses = |body: &str, n: usize| {
+        body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
+    };
+    // 残す値の数は `CB_COMPACT_MANY` の 2 つ目の引数
+    let kept = |body: &str| -> Vec<String> {
+        body.lines()
+            .filter(|l| l.contains("call void (ptr, i32, i64, ptr)"))
+            .map(|l| l.split("i32 ").nth(1).and_then(|r| r.split(',').next()).unwrap_or("?").to_string())
+            .collect()
+    };
+    let texts = body_of("texts");
+    assert_eq!(uses(&texts, super::CB_BIND_VALUE), 0, "{texts}");
+    assert_eq!(kept(&texts), ["0"], "{texts}");
+    let carried = body_of("carried");
+    assert_eq!(uses(&carried, super::CB_BIND_VALUE), 0, "{carried}");
+    assert_eq!(kept(&carried), ["1"], "only `prev`:\n{carried}");
+    // `b.xs` は写す（`let` はフリーズする）。`b.tag` は写さない
+    let copied = body_of("copied");
+    assert_eq!(uses(&copied, super::CB_BIND_VALUE), 1, "{copied}");
+    assert_eq!(kept(&copied), ["0"], "{copied}");
+}
+
+/// 静的な型が `int` / `float` と分かる値は、箱に入れずに計算する（speed_plan.md 2-10）: 添字は `CB_SUBSCRIPT_NUM`、
+/// `list[float]` の `for` は数の並び、`if` / `match` 式と `min` / `max` の結果は数のまま。汎用の演算（`CB_BINOP`）も箱詰め
+/// （`CB_MAKE_FLOAT`）も、周ごとの巻き戻し（`CB_COMPACT_MANY`）も出ない。
+/// 数でない出どころ（組み込み関数の一部・共用体の変数）は今までどおり箱で計算する。
+#[test]
+fn numbers_of_known_types_are_computed_without_boxes() {
+    let src = "\
+fn by_index(let xs: list[float], let n: int) -> float:
+    mut s = 0.0
+    mut i = 0
+    while i < n:
+        s += xs[i]
+        i += 1
+    return s
+
+fn by_for(let xs: list[float]) -> float:
+    mut s = 0.0
+    for x in xs:
+        s += x
+    return s
+
+fn picked(let xs: list[int], let k: int) -> float:
+    let v = match xs[0] ->float:
+        case 1:
+            block_return 1.5
+        case _:
+            block_return 2.5
+    let w = if k > 0 ->float:
+        block_return v
+    else:
+        block_return 0.5
+    return min(v, w, 3.0)
+
+fn open_ended(let k: int) -> str:
+    let w = if k > 0 ->float:
+        block_return 1.5
+    return str(w)
+
+fn unknown(let x: Any, let y: int) -> int:
+    if x is int:
+        return x + y
+    return y
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    // 配列の GEP と取り違えないように、表の GEP の行だけを見る
+    let uses = |body: &str, n: usize| {
+        body.lines().any(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}")))
+    };
+    for f in ["by_index", "by_for", "picked"] {
+        let body = body_of(f);
+        for cb in [super::CB_BINOP, super::CB_MAKE_FLOAT, super::CB_COMPACT_MANY, super::CB_BIND_VALUE, super::CB_SUBSCRIPT] {
+            assert!(!uses(&body, cb), "{f} uses callback {cb}:\n{body}");
+        }
+    }
+    assert!(uses(&body_of("by_index"), super::CB_SUBSCRIPT_NUM));
+    let by_for = body_of("by_for");
+    assert!(uses(&by_for, super::CB_ITER_BEGIN_NUM) && !uses(&by_for, super::CB_ITER_BEGIN), "{by_for}");
+    let picked = body_of("picked");
+    assert!(picked.contains("icmp eq ") && picked.contains("select i1") && picked.contains("= alloca double"), "{picked}");
+    // `else` の無い `if` 式は `None` になりうるので、結果はハンドル
+    assert!(uses(&body_of("open_ended"), super::CB_MAKE_FLOAT), "{}", body_of("open_ended"));
+    // 型を絞った `Any` の変数は、数と言える出どころではない
+    assert!(uses(&body_of("unknown"), super::CB_BINOP), "{}", body_of("unknown"));
 }
 
 /// raw レイアウトでないクラスの数値のフィールドの複合代入は、値の番地を返すコールバック（`CB_NUM_FIELD_PTR`）の 1 回で
@@ -858,4 +1301,1074 @@ fn fail_f(let n: int) -> float:
     let ff = body_of("fail_f");
     assert!(ff.contains("ret double 0.0"), "{ff}");
     assert!(!ff.contains("ret i64"), "{ff}");
+}
+
+/// 名前つき引数・既定値を省いた呼び出しは、宣言の順の位置引数にそろえて直接呼ぶ（speed_plan.md 2-12）。そろえられない形（大域を読む
+/// 既定値・並べ替えると評価の順が変わる引数・可変長・多重定義）はそろえない。
+#[test]
+fn keyword_and_default_arguments_are_positional() {
+    let src = "\
+mut base: int = 1
+const TWO = 2
+
+fn add(let a: int, let b: int = TWO, let c: int = -1) -> int:
+    return a * 100 + b * 10 + c
+
+fn lazy(let a: int, let b: int = base) -> int:
+    return a + b
+
+fn over(let a: int, let b: int = 1) -> int:
+    return a + b
+
+fn over(let a: str, let b: int = 1) -> int:
+    return b
+
+fn many(let ...: int) -> int:
+    return 1
+
+class C:
+    mut n: int
+
+    fn bump(mut self, let by: int = 5) -> int:
+        self.n += by
+        return self.n
+
+fn defaults(let n: int) -> int:
+    return add(n) + add(n, c=n) + add(n, b=7, c=n)
+
+fn swapped(let n: int) -> int:
+    return add(c=n, a=1, b=2)
+
+fn method(mut c: C) -> int:
+    return c.bump()
+
+fn lazy_default(let n: int) -> int:
+    return lazy(n)
+
+fn overloaded(let n: int) -> int:
+    return over(n)
+
+fn order(let xs: list[int]) -> int:
+    return add(c=len(xs), a=xs[0])
+
+fn lazy_named(let n: int) -> int:
+    return lazy(a=n)
+
+fn variadic(let n: int) -> int:
+    return many(... = n, n)
+
+fn local_name(let add: function[let int]->int, let n: int) -> int:
+    return add(a=n)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |body: &str, callee: &str| -> Vec<String> {
+        body.lines().filter(|l| l.contains("call") && l.contains(&format!("@{callee}("))).map(|l| l.trim().to_string()).collect()
+    };
+    // 既定値は定数として渡り、呼び出しは直接（コールバックで呼ばない）
+    for f in ["defaults", "swapped", "method"] {
+        let body = body_of(f);
+        assert!(!body.contains(&format!(", i32 {}\n", super::CB_CALL_FN)), "{f}:\n{body}");
+    }
+    let body = body_of("defaults");
+    let direct = calls(&body, "add_impl");
+    assert_eq!(direct.len(), 3, "{body}");
+    assert!(direct[0].contains("i64 2, i64 -1)") || direct[0].contains("i64 2, i64 %"), "the defaults are constants:\n{}", direct[0]);
+    assert!(direct[2].contains("i64 7, i64 %"), "{}", direct[2]);
+    assert_eq!(calls(&body_of("swapped"), "add_impl").len(), 1);
+    // そろえない形: 呼び出しごとに評価する既定値・多重定義は今までの束縛
+    assert!(calls(&body_of("lazy_default"), "lazy_impl").is_empty());
+    for f in ["overloaded"] {
+        assert!(calls(&body_of(f), "over_impl").is_empty(), "{}", body_of(f));
+    }
+    // 名前つきのまま残る呼び出しは、関数ごとコンパイルしない
+    for f in ["order", "lazy_named", "variadic", "local_name"] {
+        assert!(!ir.contains(&format!("@{f}_impl(")), "{f} stays interpreted");
+    }
+}
+
+/// 数を受けて数を返す関数の値は、typed 変種の番地で呼ぶ（speed_plan.md 2-12）。ほかの型の関数の値は今までの道。
+#[test]
+fn function_values_are_called_through_their_typed_variant() {
+    let src = "\
+fn floats(let f: function[let float]->float, let x: float) -> float:
+    return f(x) + f(2.0)
+
+fn mixed(let f: function[let float, let int]->int, let x: float) -> int:
+    return f(x, 3)
+
+fn texts(let f: function[let int]->str, let n: int) -> str:
+    return f(n)
+
+fn strings(let f: function[let str]->int, let s: str) -> int:
+    return f(s)
+
+fn bare(let f: function, let n: int) -> Any:
+    return f(n)
+
+fn anything(let f: function[let int]->int, let xs: list[Any]) -> int:
+    return f(xs[0] mustbe int)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let typed = |body: &str| {
+        body.lines()
+            .filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {}", super::CB_FN_TYPED_PTR)))
+            .count()
+    };
+    let body = body_of("floats");
+    assert_eq!(typed(&body), 2, "{body}");
+    assert_eq!(body.matches("= alloca { ptr, i64, ptr, i64 }").count(), 1, "one error slot:\n{body}");
+    assert!(body.contains(", i64 10)"), "shape float -> float:\n{body}");
+    // 例外ならすぐ戻る（後ろの計算・ループを続けない）
+    let lines: Vec<&str> = body.lines().collect();
+    let is_error = |l: &str| l.ends_with(&format!(", i32 {}", super::CB_TYPED_ERROR));
+    let errors: Vec<usize> = (0..lines.len()).filter(|&i| is_error(lines[i])).collect();
+    assert_eq!(errors.len(), 2, "{body}");
+    for i in errors {
+        assert!(lines[i..].iter().take(6).any(|l| l.trim_start().starts_with("ret ")), "returns at once:\n{body}");
+    }
+    let body = body_of("mixed");
+    assert!(body.contains(&format!(", i64 {})", 1 | 2 << 2 | 1 << 4)), "shape (float, int) -> int:\n{body}");
+    for f in ["texts", "strings", "bare"] {
+        assert_eq!(typed(&body_of(f)), 0, "{f}");
+    }
+}
+
+/// 添字と `in` のキーが定数の文字列・生の整数なら、箱を作らない（speed_plan.md 2-15）。
+#[test]
+fn keys_are_passed_without_boxes() {
+    let src = "\
+fn num_lit(let d: dict[str, float]) -> float:
+    return d[\"a\"] + d[\"a\"]
+
+fn text_lit(let d: dict[str, str], let xs: list[str], let i: int) -> str:
+    return d[\"a\"] + xs[i + 1]
+
+fn boxed(let d: dict[str, str], let k: str) -> str:
+    return d[k]
+
+fn conds(let d: dict[str, int], let xs: list[int], let k: int) -> int:
+    mut n = 0
+    if \"a\" in d:
+        n += 1
+    if k + 1 not in xs:
+        n += 2
+    return n
+
+fn name_in(let d: dict[str, int], let k: str) -> int:
+    if k in d:
+        return 1
+    return 0
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let uses = |f: &str| -> Vec<usize> {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..]
+            .lines()
+            .take_while(|l| *l != "}")
+            .filter(|l| l.contains("getelementptr inbounds %ArCallbacks"))
+            .map(|l| l.rsplit(' ').next().unwrap().parse().unwrap())
+            .collect()
+    };
+    assert_eq!(uses("num_lit"), [super::CB_SUBSCRIPT_LIT_NUM; 2]);
+    assert_eq!(uses("text_lit"), [super::CB_SUBSCRIPT_KEY, super::CB_SUBSCRIPT_KEY, super::CB_STR_CONCAT]);
+    assert_eq!(uses("boxed"), [super::CB_SUBSCRIPT]);
+    assert_eq!(uses("conds"), [super::CB_CONTAINS_KEY; 2]);
+    assert_eq!(uses("name_in"), [super::CB_COND_BINOP]);
+    let start = ir.find("@conds_impl(").unwrap();
+    let body: String = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
+    assert!(body.contains("icmp ne i32") && body.contains("icmp eq i32"), "`in` and `not in`:\n{body}");
+}
+
+/// trait 型の受け手・クラスの演算子のメソッド・enum のメンバー（speed_plan.md 2-16）: このモジュールの実装を確かめて直接呼び、外れたら
+/// 今までのコールバック。`NotImplemented` を返しうる・`__copy__` のあるモジュールは今までの演算。
+#[test]
+fn trait_receivers_operators_and_enums_are_direct() {
+    let src = "\
+trait Shape:
+    fn area(let self) -> float:
+        ...
+    fn name(let self) -> str:
+        ...
+
+class A(Shape):
+    mut w: float
+    fn area(let self) -> float:
+        return self.w
+    fn name(let self) -> str:
+        return \"a\"
+
+class B(Shape):
+    mut w: float
+    fn area(let self) -> float:
+        return self.w * 2.0
+    fn name(let self) -> str:
+        return \"b\"
+
+class V:
+    mut x: float
+    fn __add__(let self, let o: V) -> V:
+        return V(self.x + o.x)
+    fn __mul__(let self, let k: float) -> float:
+        return self.x * k
+    fn __eq__(let self, let o: V) -> bool:
+        return self.x == o.x
+    fn __sub__(let self, let o: V) -> Any:
+        return NotImplemented
+
+enum Color:
+    RED = 1
+    BLUE = 2
+
+fn total(let s: Shape) -> float:
+    return s.area() + s.area()
+
+fn named(let s: Shape) -> str:
+    return s.name()
+
+fn add(let a: V, let b: V) -> V:
+    return a + b
+
+fn scale(let a: V) -> float:
+    return a * 2.0
+
+fn same(let a: V, let b: V) -> int:
+    if a == b:
+        return 1
+    if a != b:
+        return 2
+    return 3
+
+fn declines(let a: V, let b: V) -> Any:
+    return a - b
+
+fn unknown(let a: V, let b: Any) -> Any:
+    return a + (b mustbe V)
+
+fn colors(let c: Color) -> int:
+    if c == Color.RED:
+        return 1
+    match c:
+        case Color.BLUE:
+            return 2
+        case _:
+            return 3
+
+fn member() -> Color:
+    return Color.RED
+";
+    let uses_of = |src: &str| {
+        let tokens = Lexer::new(src, "").tokenize();
+        let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+        let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+        assert!(errors.is_empty(), "{errors:?}");
+        let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+        move |f: &str, callee: &str| -> (Vec<usize>, usize) {
+            let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+            let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
+            let fields = body
+                .iter()
+                .filter(|l| l.contains("getelementptr inbounds %ArCallbacks"))
+                .map(|l| l.rsplit(' ').next().unwrap().parse().unwrap())
+                .collect();
+            (fields, body.iter().filter(|l| l.contains("call ") && l.contains(&format!("@{callee}_"))).count())
+        }
+    };
+    let uses = uses_of(src);
+    let count = |fields: &[usize], n: usize| fields.iter().filter(|f| **f == n).count();
+    let (f, direct) = uses("total", "A__area");
+    assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_CALL_METHOD_IC), count(&f, super::CB_BINOP)), (4, 2, 0));
+    assert_eq!((direct, uses("total", "B__area").1), (2, 2));
+    let (f, direct) = uses("named", "B__name");
+    assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_CALL_METHOD_IC), direct), (2, 1, 1));
+    for (name, callee) in [("add", "V____add__"), ("scale", "V____mul__")] {
+        let (f, direct) = uses(name, callee);
+        assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_BINOP), direct), (1, 1, 1), "{name}");
+    }
+    let (f, direct) = uses("same", "V____eq__");
+    assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_BINOP), direct), (2, 2, 2), "`!=` is the opposite of `__eq__`");
+    let (f, direct) = uses("declines", "V____sub__");
+    assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_BINOP), direct), (0, 1, 0));
+    let (f, _) = uses("colors", "x");
+    assert_eq!((count(&f, super::CB_EQ_ENUM_MEMBER), count(&f, super::CB_COND_BINOP), count(&f, super::CB_GET_ATTR_IC)), (2, 0, 0));
+    assert_eq!(count(&uses("member", "x").0, super::CB_ENUM_MEMBER_IC), 1);
+    // `__copy__` のあるモジュール
+    let with_copy = src.replace("    fn __sub__", "    fn __copy__(let self) -> V:\n        mut v = V(self.x)\n        return v\n    fn __sub__");
+    let (f, direct) = uses_of(&with_copy)("add", "V____add__");
+    assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_BINOP), direct), (0, 1, 0));
+}
+
+/// raw レイアウトでないクラスの public の `int` / `float` のフィールドは、欄の番地を（変数, フィールド, 読みか書きか）ごとに覚えて使い回す
+/// （speed_plan.md 2-5）。番地はほかの呼び出しの後と変数への書き込みの後で捨てる。`__init__` の `self`・private・幅のある型・
+/// 変数でない受け手・種類の違う値は今までのコールバック。
+#[test]
+fn slots_of_numeric_fields_are_remembered() {
+    let src = "\
+class B:
+    mut name: str
+    mut x: float
+    mut n: int
+    let k: int
+    mut w: int32
+    private:
+    mut p: float
+    public:
+    fn __init__(mut self, let x: float) -> None:
+        self.name = \"b\"
+        self.x = x
+        self.n = 1
+        self.k = 2
+        self.w = 3
+        self.p = 0.0
+
+    fn secret(mut self) -> float:
+        self.p = self.p + 1.0
+        return self.p
+
+class A:
+    mut name: str
+    mut x: float
+
+fn reads(mut b: B, let m: int) -> float:
+    mut t = 0.0
+    mut i = 0
+    while i < m:
+        t += b.x + b.x
+        t += float(b.n)
+        i += 1
+    return t
+
+fn writes(mut b: B, let m: int) -> None:
+    mut i = 0
+    while i < m:
+        b.x = 1.5
+        b.n += i
+        b.n = b.n - 1
+        i += 1
+
+fn rebinds(mut b: B, mut c: B) -> float:
+    mut x = b
+    let a = x.x
+    x = c
+    return a + x.x
+
+fn others(mut b: B, mut bs: list[B]) -> float:
+    b.w = 5
+    let q = b.w + b.k
+    return bs[0].x + float(q)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let count = |f: &str, n: usize| body_of(f).matches(&format!("i32 0, i32 {n}\n")).count();
+    let slots = |f: &str| body_of(f).lines().filter(|l| l.contains("%_fp") && l.contains(" = alloca ptr")).count();
+    // 読み: フィールドごとに 1 つの置き場（箇所は 3 つ）
+    assert_eq!((slots("reads"), count("reads", super::CB_NUM_FIELD_READ_PTR), count("reads", super::CB_NUM_FIELD_PTR)), (2, 3, 0));
+    // 書き: `x`・`n`（複合代入と代入が同じ置き場）と、`b.n` の読み
+    assert_eq!((slots("writes"), count("writes", super::CB_NUM_FIELD_PTR), count("writes", super::CB_NUM_FIELD_READ_PTR)), (3, 3, 1));
+    // 変数へ書いたら捨てる（入口の 1 回・`x = b` と `x = c`・コールバックの後）
+    let body = body_of("rebinds");
+    let drops = body.lines().filter(|l| l.starts_with("  store ptr null, ptr %_fp")).count();
+    assert!(drops >= 3, "{body}");
+    let lines: Vec<&str> = body.lines().collect();
+    let stores: Vec<usize> =
+        (0..lines.len()).filter(|&i| lines[i].starts_with("  store i64 ") && lines[i].ends_with(", ptr %_al_x")).collect();
+    assert_eq!(stores.len(), 2, "{body}");
+    assert!(stores.iter().all(|&i| lines[i + 1].starts_with("  store ptr null, ptr %_fp")), "{body}");
+    assert_eq!((slots("others"), slots("B__secret"), slots("A____init__")), (1, 0, 0), "only `b.k`");
+    assert_eq!(count("others", super::CB_NUM_FIELD_PTR) + count("A____init__", super::CB_NUM_FIELD_PTR), 0);
+}
+
+/// 生成は数を箱に入れずに渡し、作りたての値の格納は取り出す変種を呼び、結果が必ず作りたての値の関数の呼び出しには作りたての印が
+/// 付く（speed_plan.md 2-6）。受けた値を返しうる関数の結果には付かない。
+#[test]
+fn new_objects_are_made_and_stored_without_boxes() {
+    let src = "\
+class V:
+    mut x: float
+    mut n: int
+
+class B:
+    mut name: str
+    mut pos: V
+    mut mass: float
+    mut live: bool
+
+    fn __init_marker(let self) -> int:
+        return 1
+
+class P:
+    mut name: str
+    mut mass: float
+    fn __add__(let self, let o: P) -> P:
+        return P(self.name, self.mass + o.mass)
+    fn __sub__(let self, let o: P) -> P:
+        return self
+
+fn make(let name: str, let i: int) -> B:
+    return B(name, V(1.0, i), float(i), i > 1)
+
+fn both(let i: int) -> B:
+    if i > 0:
+        return make(\"a\", i)
+    return make(\"b\", i)
+
+fn either(let i: int, let b: B) -> B:
+    if i > 0:
+        return make(\"a\", i)
+    return b
+
+fn store(mut b: B, let v: V) -> None:
+    b.pos = V(2.0, 1)
+    b.pos = v
+    b.pos = both(1).pos
+
+fn bind(let i: int, let b: B) -> float:
+    mut p = both(i)
+    mut q = either(i, b)
+    return p.mass + q.mass
+
+fn add(let a: P, let b: P) -> float:
+    mut c = a + b
+    mut d = a - b
+    return c.mass + d.mass
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<&str> {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect()
+    };
+    let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    // `B(..)`: 引数 4 つ（文字列・作りたての `V`・`float`・真偽値の箱）。数は種類 2 と、ビットのまま
+    // （`V(..)` は raw レイアウトの直接の生成で、外れたときの道だけが箱に入れる）
+    assert_eq!((count("make", super::CB_CONSTRUCT_ARGS), count("make", super::CB_CONSTRUCT_IC)), (1, 1));
+    let kinds: Vec<&str> = body("make").into_iter().filter(|l| ["  store i64 0, ptr", "  store i64 1, ptr", "  store i64 2, ptr"].iter().any(|k| l.starts_with(k))).collect();
+    assert_eq!(kinds.iter().filter(|l| l.starts_with("  store i64 2,")).count(), 1, "{kinds:?}");
+    assert!(body("make").iter().any(|l| l.contains("bitcast double") && l.ends_with("to i64")));
+    // 作りたての印: 引数 1 の `V(..)`（bit 2）。真偽値の箱は決まった欄
+    let call = body("make").into_iter().rfind(|l| l.contains("(ptr") && l.contains("i32 4, i32 ")).expect("the call").to_string();
+    assert!(call.ends_with("i32 4)"), "{call}");
+    // 格納: 作りたての `V(..)` だけ
+    assert_eq!((count("store", super::CB_ASSIGN_ATTR_FRESH), count("store", super::CB_ASSIGN_ATTR_IC)), (1, 2));
+    // 束縛: `both(..)` の結果は作りたて、`either(..)` は違う
+    let binds = |f: &str| -> Vec<bool> {
+        let fresh = crate::interpreter::BindCopy::FRESH_BIT;
+        body(f)
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.contains("%ArCallbacks") && l.ends_with(&format!("i32 {}", super::CB_BIND_VALUE)))
+            .map(|(i, _)| {
+                let call = body(f)[i..].iter().find(|l| l.contains("call i64") && l.contains("(i32 ")).expect("a call").to_string();
+                let mode: i32 = call.split("(i32 ").nth(1).unwrap().split(',').next().unwrap().parse().unwrap();
+                mode & fresh != 0
+            })
+            .collect()
+    };
+    assert_eq!(binds("bind"), [true, false]);
+    assert_eq!(binds("add"), [true, false]);
+}
+
+/// 誤りを積みうるループの周の終わりと、自分に戻る関数の入口で、誤りが積まれていないかを見る（known_bugs.md #53）。数だけのループ・
+/// 関数、誤りを積みうる呼び出しの無い再帰には何も足さない。
+#[test]
+fn loops_and_recursion_stop_after_an_error() {
+    let src = "fn scan(let xs: list[int]) -> int:
+    mut i = 0
+    while xs[i] == 0:
+        i += 1
+    return i
+
+fn numbers(let n: int) -> int:
+    mut t = 0
+    for i in range(n):
+        t += i * i
+    mut k = 0
+    while k < t:
+        k += 3
+    return k
+
+fn read(let xs: list[int], let i: int) -> int:
+    return xs[i]
+
+fn calls(let xs: list[int], let n: int) -> int:
+    mut t = 0
+    for i in range(n):
+        t += read(xs, i)
+    return t
+
+fn calls_numbers(let n: int) -> int:
+    mut t = 0
+    for i in range(n):
+        t += numbers(i)
+    return t
+
+fn down(let xs: list[int], let i: int) -> int:
+    if i < 0:
+        return 0
+    return read(xs, i) + down(xs, i - 1)
+
+fn ping(let xs: list[int], let i: int) -> int:
+    if xs[i] == 1:
+        return i
+    return pong(xs, i + 1)
+
+fn pong(let xs: list[int], let i: int) -> int:
+    return ping(xs, i + 1)
+
+fn fact(let n: int) -> int:
+    if n < 2:
+        return 1
+    return n * fact(n - 1)
+
+fn outer(let xs: list[int]) -> int:
+    return down(xs, 1)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> String {
+        let start = ir.find(&format!("define internal i64 @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("
+")
+    };
+    let checks = |f: &str| body(f).matches(&format!("i32 0, i32 {}
+", super::CB_EXC_PENDING)).count();
+    let at_entry = |f: &str| body(f).matches("@_rec_chk monotonic").count() / 2;
+    let got: Vec<(&str, usize, usize)> = ["scan", "numbers", "read", "calls", "calls_numbers", "down", "ping", "pong", "fact", "outer"]
+        .into_iter()
+        .map(|f| (f, checks(f), at_entry(f)))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("scan", 1, 0),
+            ("numbers", 0, 0),
+            ("read", 0, 0),
+            ("calls", 1, 0),
+            ("calls_numbers", 0, 0),
+            ("down", 1, 1),
+            ("ping", 1, 1),
+            ("pong", 1, 1),
+            ("fact", 0, 0),
+            ("outer", 0, 0),
+        ]
+    );
+}
+
+/// 添字への代入と複合代入（speed_plan.md 2-7）: 数の要素は番地へ書き、ほかは `CB_SET_ITEM`。容器とキーの評価が何も起こさない複合代入は
+/// 1 回だけ評価し、呼び出しのあるものは VM と同じく 2 回。
+#[test]
+fn items_are_assigned_in_native_code() {
+    let src = "\
+class B:
+    mut name: str
+    mut xs: list[float]
+
+fn nums(mut xs: list[float], mut d: dict[str, int], let i: int) -> None:
+    xs[i] = 1.5
+    d[\"k\"] = i
+
+fn mixed(mut xs: list[str], mut vs: list[list[int]], let s: str) -> None:
+    xs[0] = s
+    vs[1] = [1, 2]
+
+fn fused(mut xs: list[int], mut b: B, let i: int) -> None:
+    xs[i] += 2
+    xs[i + 1] *= i
+    xs[0] //= 2
+    b.xs[i] -= 1.0
+
+fn slow(mut xs: list[int], mut b: B, let i: int) -> None:
+    xs[i] <<= 1
+    xs[i] **= 2
+
+fn twice(mut xs: list[int], let i: int) -> None:
+    xs[pick(i)] += 1
+
+fn pick(let i: int) -> int:
+    return i
+
+fn text(mut xs: list[str], let i: int, let s: str) -> None:
+    xs[i] += s
+
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<&str> {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect()
+    };
+    let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    let all = |f: &str| (count(f, super::CB_ELEM_NUM_PTR), count(f, super::CB_SET_ITEM), count(f, super::CB_SUBSCRIPT_NUM));
+    // 番地 1 つにつき、外れの道の `CB_SET_ITEM` 1 つ
+    assert_eq!(all("nums"), (2, 2, 0));
+    assert_eq!(count("nums", super::CB_MAKE_FLOAT) + count("nums", super::CB_MAKE_STR_IC), 0);
+    assert_eq!(all("mixed"), (0, 2, 0));
+    // 作りたてのリストは取り出す（値の種類 3）
+    assert!(body("mixed").iter().any(|l| l.contains("call void") && l.contains(", i32 3, i64 ")));
+    assert_eq!(all("fused"), (4, 4, 4));
+    assert_eq!(count("fused", super::CB_GET_ATTR_IC), 1, "`b.xs` is read once");
+    let (ptr, set, _) = all("slow");
+    assert_eq!((ptr, set), (0, 2));
+    // `pick` は 1 回だけ呼ぶ（容器とキーは 1 回だけ評価する・known_bugs.md #71）
+    assert_eq!((all("twice").0, body("twice").iter().filter(|l| l.contains("@pick_impl(")).count()), (0, 1));
+    assert_eq!((count("text", super::CB_STR_CONCAT), count("text", super::CB_BINOP)), (1, 0));
+}
+
+/// 組の分解と多ターゲットの `for`（speed_plan.md 2-20）: 組のリテラルで要素が数・文字列なら組を作らず、`enumerate(リスト)` と `d.items()` は
+/// 組を作らずに回す。ほかは分解のコールバック。要素が Python の物でありうる `for` だけ、周ごとに確かめる（known_bugs.md #60）。
+#[test]
+fn tuples_are_unpacked_in_native_code() {
+    let src = "\
+class V:
+    mut x: float
+
+fn literal(let n: int, let s: str) -> int:
+    let a, mut b = (n, s)
+    b += \"!\"
+    let c, let d = (n * 0.5, True)
+    return a
+
+fn boxed(let v: V) -> float:
+    let a, let b = (v, 1)
+    return a.x
+
+fn value(let t: tuple[int, float, str]) -> float:
+    let i, mut f, let s = t
+    return float(i) + f
+
+fn rest(let t: tuple[int, float, str]) -> int:
+    let i, _ = t
+    return i
+
+fn enumerated(let xs: list[int], let ws: list[str], let n: int) -> int:
+    mut t = 0
+    for i, x in enumerate(xs):
+        t += i * x
+    for i, w in enumerate(ws, n):
+        t += i
+    return t
+
+fn items(let d: dict[str, float]) -> float:
+    mut t = 0.0
+    for k, v in d.items():
+        t += v
+    return t
+
+fn pairs(let ps: list[tuple[int, str]]) -> int:
+    mut t = 0
+    for n, s in ps:
+        t += n
+    return t
+
+fn untyped(let xs: list[Any], let d: dict[str, Any], let ps: list[Any]) -> int:
+    mut n = 0
+    for x in xs:
+        n += 1
+    for k, v in d.items():
+        n += 1
+    for i, x in enumerate(xs):
+        n += 1
+    for a, b in ps:
+        n += 1
+    return n
+
+fn typed(let vs: list[V], let s: str) -> int:
+    mut n = 0
+    for v in vs:
+        n += 1
+    for c in s:
+        n += 1
+    return n
+
+fn comprehension(let ps: list[tuple[int, int]]) -> list[int]:
+    return [a + b for a, b in ps]
+
+fn copies(let vs: list[V]) -> list[float]:
+    return [v.x for mut v in vs]
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<&str> {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect()
+    };
+    let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    // (組を作る・分解・要素を 1 つずつ取る `for` の入口・items の入口)
+    let all = |f: &str| (count(f, super::CB_MAKE_SEQ), count(f, super::CB_UNPACK), count(f, super::CB_ITER_BEGIN), count(f, super::CB_ITER_BEGIN_ITEMS));
+    assert_eq!(all("literal"), (0, 0, 0, 0));
+    assert_eq!(all("boxed"), (1, 1, 0, 0));
+    assert_eq!(all("value"), (0, 1, 0, 0));
+    assert_eq!(count("value", super::CB_TO_FLOAT) + count("value", super::CB_EXPECT_NUM), 0, "numbers are received unboxed");
+    assert_eq!(all("rest"), (0, 1, 0, 0));
+    assert_eq!((all("enumerated"), count("enumerated", super::CB_ITER_BEGIN_NUM)), ((0, 0, 1, 0), 1));
+    assert_eq!(all("items"), (0, 0, 0, 1));
+    assert_eq!(all("pairs"), (0, 1, 1, 0));
+    // `for x in xs` の検査・`d.items()` と `enumerate(xs)` と組の分解（どれも `CB_UNPACK`）
+    assert_eq!(all("untyped"), (0, 4, 4, 0));
+    assert_eq!(all("typed"), (0, 0, 2, 0));
+    assert_eq!(all("comprehension"), (0, 1, 1, 0));
+    assert!(!ir.contains("@copies_impl("), "`for mut` copies its element");
+}
+
+/// スライス（speed_plan.md 2-21）: 読みと代入はスライスの値を作らないコールバック 1 回で、境界の整数は箱に入れない。添字の直下でない
+/// スライス（`a[1:, 0]`）・スライスへの複合代入は対象外。
+#[test]
+fn slices_are_compiled() {
+    let src = "\
+fn read(let xs: list[int], let s: str, let i: int) -> str:
+    let a = xs[i:i + 2]
+    let b = xs[:]
+    return s[1:-1]
+
+fn bound(let xs: list[int], let lo: Option[int]) -> list[int]:
+    return xs[lo:]
+
+fn write(mut xs: list[int], let i: int) -> None:
+    xs[i:i + 1] = [1, 2]
+
+fn compound(mut xs: list[int]) -> None:
+    xs[0:1] += [1]
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<&str> {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect()
+    };
+    let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    assert_eq!((count("read", super::CB_SUBSCRIPT_SLICE), count("read", super::CB_MAKE_INT)), (3, 0));
+    // 種類: i:i+2 = 生・生・省略（1 | 1 << 2 = 5）、[:] = 0、[1:-1] = 5
+    let kinds: Vec<&str> = body("read")
+        .into_iter()
+        .filter(|l| l.contains("call i64 (i64, i32, i64, i64, i64)"))
+        .map(|l| l.split(", i32 ").nth(1).unwrap().split(',').next().unwrap())
+        .collect();
+    assert_eq!(kinds, ["5", "0", "5"]);
+    // 束縛: リストは作りたての印、文字列は束縛しない
+    assert_eq!(count("read", super::CB_BIND_VALUE), 2);
+    assert!(body("bound").iter().any(|l| l.contains("call i64 (i64, i32, i64, i64, i64)") && l.contains(", i32 2, ")));
+    assert_eq!(count("write", super::CB_SET_SLICE), 1);
+    assert!(!ir.contains("@compound_impl("));
+}
+
+/// 列のリテラル（speed_plan.md 2-26・2-22）: 数は箱に入れず、全部数のリテラルなら並びは定数。数・文字列だけのリスト・タプルは束縛の
+/// コールバックを呼ばない。
+#[test]
+fn sequence_literals_build_no_boxes() {
+    let src = "\
+class V:
+    mut x: float
+
+fn constants() -> int:
+    let xs = [1, 2, 3]
+    mut fs = [0.5, 1.5]
+    let t = (1, 2)
+    return xs[0]
+
+fn values(let n: int, let s: str) -> int:
+    let xs = [n, n + 1]
+    let m = [s, s + \"!\"]
+    let t = (n, s, True)
+    return xs[0]
+
+fn objects(mut v: V) -> float:
+    let xs = [v, V(1.0)]
+    return xs[0].x
+
+fn sets(let n: int) -> bool:
+    let s = {1, 2, n}
+    return n in s
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<&str> {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect()
+    };
+    let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    let all = |f: &str| (count(f, super::CB_MAKE_SEQ), count(f, super::CB_BIND_VALUE), count(f, super::CB_MAKE_INT) + count(f, super::CB_MAKE_FLOAT));
+    assert_eq!(all("constants"), (3, 0, 0));
+    assert!(!body("constants").iter().any(|l| l.contains("%_cargs")), "the elements are a constant");
+    assert!(ir.contains("= private unnamed_addr constant [3 x { i64, i64 }]"));
+    assert_eq!(all("values"), (3, 0, 0));
+    // 物を含むリストは束縛（写すか・フリーズ）を今までどおり
+    // （`V(..)` は raw レイアウトの直接の生成で、外れたときの道だけが箱に入れる）
+    assert_eq!((all("objects").0, all("objects").1), (1, 1));
+    assert_eq!((all("sets").0, all("sets").1), (1, 1));
+}
+
+/// `try`（speed_plan.md 2-23）: 誤りを積みうるものが無い本体には何も足さず、あるものは直後に 1 回だけ印を読む。`finally` は抜け方ごとに
+/// 複製する。例外の道が積むハンドルはその場で巻き戻し、周ごとの巻き戻しを要らなくする。
+#[test]
+fn try_checks_only_what_can_fail() {
+    let src = "\
+class MyErr(Error):
+    mut n: int
+
+fn numbers(let n: int) -> int:
+    mut acc = 0
+    mut i = 0
+    while i < n:
+        try:
+            acc += i
+        except ValueError:
+            acc += 1
+        i += 1
+    return acc
+
+fn lookups(let xs: list[str], let n: int) -> str:
+    mut s = \"\"
+    try:
+        s = xs[n]
+    except IndexError as e:
+        return str(e)
+    return s
+
+fn leaves(let n: int) -> int:
+    for i in range(n):
+        try:
+            if i == 1:
+                continue
+            if i == 2:
+                break
+            if i == 3:
+                return i
+        finally:
+            abs_count(i)
+    return 0
+
+fn abs_count(let n: int) -> int:
+    return abs(n)
+
+fn again(let n: int) -> int:
+    try:
+        raise MyErr(\"m\", n)
+    except ValueError:
+        return 1
+    except MyErr as mut e:
+        raise
+
+fn loop_in_try(let xs: list[int]) -> int:
+    mut t = 0
+    try:
+        for x in xs:
+            t += xs[x]
+    except IndexError:
+        t = -1
+    return t
+
+fn escapes(let n: int) -> int:
+    mut acc = 0
+    for i in range(n):
+        try:
+            acc += 10 // i
+        except ZeroDivisionError:
+            continue
+    return acc
+
+fn nested(let n: int) -> int:
+    try:
+        return n
+    finally:
+        try:
+            abs_count(1)
+        finally:
+            try:
+                abs_count(2)
+            finally:
+                try:
+                    abs_count(3)
+                finally:
+                    try:
+                        abs_count(4)
+                    finally:
+                        abs_count(5)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<&str> {
+        let start = ir.find(&format!("define internal i64 @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect()
+    };
+    let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    let flags = |f: &str| body(f).iter().filter(|l| l.contains("load atomic i32")).count();
+    // 本体に誤りを積みうるものは無い: 入る前の確かめと、周の終わりの 256 回に 1 回の確かめ（#53・送出し直す道がある）だけ。印は入口で取り、
+    // コールバックは使わない。周ごとの巻き戻しも無い
+    assert_eq!((count("numbers", super::CB_PENDING_FLAG), flags("numbers"), count("numbers", super::CB_EXC_PENDING)), (1, 2, 0));
+    assert_eq!((count("numbers", super::CB_CATCH_EXCEPTION), count("numbers", super::CB_EXC_MATCH), count("numbers", super::CB_END_HANDLING)), (1, 1, 2));
+    // 保存点は例外の道に 1 つ、巻き戻しは `except` の終わりと送出し直す前
+    assert_eq!((count("numbers", super::CB_ARENA_SAVE), count("numbers", super::CB_ARENA_COMPACT)), (1, 2));
+    // 読み出しの後に確かめる。`as e` の束縛の誤りでも処理を終える（照合・束縛の誤り・`return`・送出し直し）
+    assert_eq!(flags("lookups"), 2);
+    assert_eq!(count("lookups", super::CB_END_HANDLING), 3);
+    // `finally` の複製: 正常・continue・break・return・例外の道
+    let finals = body("leaves").iter().filter(|l| l.contains("@abs_count_")).count();
+    assert_eq!(finals, 5);
+    // `raise` はコンパイルの対象で、今処理している例外を送出し直す（どの `except` にも合わないときも）
+    assert_eq!(count("again", super::CB_RAISE_VALUE), 3);
+    // `try` の中の `for` から例外の道へ飛ぶときも反復を捨てる（ループの出口と、確かめの後の道）
+    assert!(count("loop_in_try", super::CB_ITER_DROP) >= 2, "{}", count("loop_in_try", super::CB_ITER_DROP));
+    // `except` から `continue` で抜けると例外の道の巻き戻しが通らないので、周ごとの巻き戻しが残る（保存点は例外の道とループ）
+    assert_eq!(count("escapes", super::CB_ARENA_SAVE), 2);
+    // `finally` の入れ子は 4 段まで（VM と同じ）
+    assert!(!ir.contains("@nested_impl("));
+}
+
+/// 入れ子の `fn` の持ち上げ（speed_plan.md 2-24）: 外の書き換えられない値だけを捕まえ、直接呼ぶだけの `fn` は、捕まえた値を引数に足した
+/// 内部関数になり、外の関数から直接呼ばれる。公開の表には載らない。ほかの形は外の関数ごと対象外のまま。
+#[test]
+fn nested_fns_are_lifted() {
+    let src = "\
+fn add(let a: int, let b: int) -> int:
+    return a + b
+
+fn outer(let n: int) -> float:
+    let k = 2.0
+    fn addk(let x: float) -> float:
+        return x + k
+    return addk(1.0) + float(n)
+
+fn shadow(let a: int) -> int:
+    let d = 1000
+    fn add(let x: int, let y: int) -> int:
+        return x + y + d
+    return add(a, 1)
+
+fn rec(let n: int) -> int:
+    let base = 1
+    fn go(let m: int) -> int:
+        if m <= 1:
+            return base
+        return m * go(m - 1)
+    return go(n)
+
+fn as_value(let n: int) -> int:
+    fn inc(let x: int) -> int:
+        return x + n
+    let f = inc
+    return f(1)
+
+fn mut_capture(let n: int) -> int:
+    mut total = 0
+    fn bump(let v: int) -> None:
+        total += v
+    bump(n)
+    return total
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, exports) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    // 捕まえた値（`k`）は数のまま足した仮引数で渡る
+    assert!(ir.contains("define internal double @outer$addk_impl(double %_h0, double %_h1)"), "{ir}");
+    assert!(ir.contains("call double @outer$addk_impl(double 1.0, double"), "{ir}");
+    // モジュールの同じ名前の関数でなく、入れ子の方を呼ぶ（どの変種でも）
+    let shadow: Vec<&str> = ir.lines().skip_while(|l| !l.starts_with("define internal i64 @shadow_impl(")).take_while(|l| *l != "}").collect();
+    assert!(shadow.iter().any(|l| l.contains("@shadow$add_")) && !shadow.iter().any(|l| l.contains("@add_impl(")), "{shadow:?}");
+    if let Some(i) = ir.find("@shadow_typed(") {
+        let typed: Vec<&str> = ir[i..].lines().take_while(|l| *l != "}").collect();
+        assert!(!typed.iter().any(|l| l.contains("@add_typed(")), "{typed:?}");
+    }
+    // 再帰は捕まえた値を渡し続ける
+    assert!(ir.contains("define internal i64 @rec$go_impl(i64 %_h0, i64 %_h1)"));
+    // 値として使う・`mut` を捕まえる形は、外の関数ごと対象外
+    assert!(!ir.contains("@as_value_impl(") && !ir.contains("@mut_capture_impl("));
+    // 持ち上げた関数は公開の表に載らない
+    let names: Vec<&str> = exports.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["add", "outer", "shadow", "rec"]);
+}
+
+/// 溜めてから回す `gen` と `loop_yield`（speed_plan.md 2-17）: 数は箱に入れずに足し、足すことで周ごとの巻き戻しが要るループにしない。
+#[test]
+fn accumulation_pushes_nothing() {
+    let src = "\
+gen counts(let n: int) -> int:
+    mut i = 0
+    while i < n:
+        yield i
+        i += 1
+
+fn doubled(let xs: list[int]) -> list[int]:
+    let out = for x in xs ->list[int]:
+        loop_yield x * 2
+    return out
+
+gen names(let n: int) -> str:
+    for i in range(n):
+        yield \"x\"
+
+gen same(let s: str, let n: int) -> str:
+    for i in range(n):
+        yield s
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<&str> {
+        let start = ir.find(&format!("define internal i64 @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect()
+    };
+    let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    for f in ["counts", "doubled"] {
+        assert_eq!(count(f, super::CB_LIST_PUSH_NUM), 1, "{f}");
+        assert_eq!((count(f, super::CB_MAKE_INT), count(f, super::CB_LIST_APPEND)), (0, 0), "{f}");
+        // 周の終わりに残す値の巻き戻し（`compact_many`）が無い（`for` の見出しの、遅い道を通ったときだけの巻き戻しは別）
+        assert_eq!(count(f, super::CB_COMPACT_MANY), 0, "{f}: no per-round rewind");
+    }
+    // ほかの値は共有して足す（戻り値は使わず、置き場へ書き直さない。周ごとの巻き戻しは毎周作る一時の文字列のため）
+    assert_eq!(count("names", super::CB_LIST_APPEND), 1);
+    // 何も積まない溜め方（引数をそのまま）は、周ごとの巻き戻しが要らない
+    assert_eq!(count("same", super::CB_COMPACT_MANY), 0);
+    // 溜め先の置き場へ書くのは、作ったときの 1 回だけ
+    assert_eq!(body("names").iter().filter(|l| l.starts_with("  store i64") && l.ends_with("ptr %_gen_list")).count(), 1);
 }

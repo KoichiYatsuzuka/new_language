@@ -106,7 +106,58 @@ pub(crate) struct HKey {
 }
 
 
+/// 借りたままのキー・添字・包含検査の左辺（speed_plan.md 2-15）。整数と文字列は値の箱を作らずに渡せる（コンパイル済みコードの
+/// `d["name"]` / `xs[i]`）。
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum KeyRef<'a> {
+    Int(i64),
+    Str(&'a str),
+    Val(&'a Value),
+}
+
+impl<'a> KeyRef<'a> {
+    /// 値の借用から（整数・文字列は中身を取り出す）。
+    #[inline]
+    pub(crate) fn of(v: &'a Value) -> Self {
+        match v {
+            Value::Int(n) => KeyRef::Int(*n),
+            Value::Str(s) => KeyRef::Str(s),
+            v => KeyRef::Val(v),
+        }
+    }
+}
+
+
 impl DictData {
+    /// この数までの辞書は、ハッシュを取らずに前から探す（整数・文字列のキー）。
+    const SMALL: usize = 8;
+
+    /// 整数・文字列のキーの位置。ほかのキーは `None`（`__eq__` / `__hash__` を呼びうるので、呼ぶ側が一般の道で引く）。
+    ///
+    /// ⚠ 照合は**型厳密**（`Interpreter::values_eq_key` と同じ）: 整数のキーは整数とだけ、文字列は文字列とだけ等しい。ハッシュの
+    ///   手がかりが偶然一致した別の種類のキー（`3.0`・`__eq__` を持つインスタンス）と等しいとは言わない。
+    #[inline]
+    pub(crate) fn find_simple(&self, key: KeyRef<'_>) -> Option<Option<usize>> {
+        use crate::interpreter::ops::key_hash;
+        match key {
+            KeyRef::Int(n) => Some(self.find_by(|| key_hash::hash_int(n), |k| matches!(k, Value::Int(m) if *m == n))),
+            KeyRef::Str(s) => Some(self.find_by(
+                || key_hash::hash_str(s),
+                |k| matches!(k, Value::Str(t) if std::ptr::eq(t.as_ptr(), s.as_ptr()) && t.len() == s.len() || **t == *s),
+            )),
+            KeyRef::Val(_) => None,
+        }
+    }
+
+    #[inline]
+    fn find_by(&self, hash: impl FnOnce() -> u64, eq: impl Fn(&Value) -> bool) -> Option<usize> {
+        use indexmap::map::raw_entry_v1::RawEntryApiV1;
+        if self.map.len() <= Self::SMALL {
+            return self.map.keys().position(|k| eq(&k.key));
+        }
+        self.map.raw_entry_v1().index_from_hash(hash(), |k| eq(&k.key))
+    }
+
     /// 空の型付き辞書を生成する。
     pub fn new(key_type: String, item_type: String) -> Self {
         Self {
@@ -314,6 +365,16 @@ impl DictData {
         self.map.get_index(idx).map(|(_, v)| v)
     }
 
+    /// 索引のキー。
+    pub(crate) fn key_at(&self, idx: usize) -> Option<&Value> {
+        self.map.get_index(idx).map(|(k, _)| &k.key)
+    }
+
+    /// 索引の値（書き込み用）。
+    pub(crate) fn value_at_mut(&mut self, idx: usize) -> Option<&mut Value> {
+        self.map.get_index_mut(idx).map(|(_, v)| v)
+    }
+
     /// 索引で値を差し替える（`index_of_with` が見つけた位置に書く）。
     pub(crate) fn set_at(&mut self, idx: usize, value: Value) {
         if let Some((_, v)) = self.map.get_index_mut(idx) {
@@ -335,5 +396,213 @@ impl DictData {
     /// すべてのエントリを取り除く（`d.clear()`・タスク 3-6）。
     pub(crate) fn clear(&mut self) {
         self.map.clear();
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// set / frozenset の要素（speed_plan.md 2-19）
+// ---------------------------------------------------------------------------
+
+/// set / frozenset の要素。並びは挿入順の `Vec` のまま（表示・反復の順は変わらない）。
+///
+/// 要素が [`SET_INDEX_MIN`] 個を超え、全部が数か文字列なら、初めて引いたときにハッシュの索引を作り、`in` / `add` を要素の数に
+/// 比例させない。ハッシュは set の比べ方（式としての `==`: `1` と `1.0` は同じ要素）と同じ規則（[`set_hash`]）。
+/// ⚠ `Vec` として書き換える（`DerefMut`: `remove` / `retain` / `clear` …）と索引を捨てる（次に引くとき作り直す）。索引を保ったまま
+///   足すのは [`SetData::push_new`] だけ。⚠ 以前は 1 万個の set の `in` が 1 万回の比較、`set(xs)` が 2 乗だった。
+#[derive(Debug, Default)]
+pub struct SetData {
+    items: Vec<Value>,
+    /// 未計算 / `None`（小さい・数と文字列以外を含む）/ 索引
+    index: std::cell::OnceCell<Option<Box<SetIndex>>>,
+}
+
+/// 索引を作る要素の数の下限（これ以下は前から比べる方が速い）。
+pub(crate) const SET_INDEX_MIN: usize = 8;
+
+#[derive(Debug)]
+struct SetIndex {
+    /// 要素ごとのハッシュ（`items` と同じ並び）
+    hashes: Vec<u64>,
+    /// 開番地法の表: 位置 + 1（0 は空き）。大きさは 2 のべきで、要素の数の 2 倍以上
+    table: Vec<u32>,
+}
+
+impl Clone for SetData {
+    fn clone(&self) -> Self {
+        SetData { items: self.items.clone(), index: std::cell::OnceCell::new() }
+    }
+}
+
+impl std::ops::Deref for SetData {
+    type Target = Vec<Value>;
+    #[inline]
+    fn deref(&self) -> &Vec<Value> {
+        &self.items
+    }
+}
+
+impl std::ops::DerefMut for SetData {
+    /// 書き換えうるので索引を捨てる。
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Vec<Value> {
+        self.index.take();
+        &mut self.items
+    }
+}
+
+impl From<Vec<Value>> for SetData {
+    fn from(items: Vec<Value>) -> Self {
+        SetData { items, index: std::cell::OnceCell::new() }
+    }
+}
+
+impl FromIterator<Value> for SetData {
+    fn from_iter<I: IntoIterator<Item = Value>>(iter: I) -> Self {
+        SetData::from(iter.into_iter().collect::<Vec<_>>())
+    }
+}
+
+/// set の比べ方（式としての `==`）と同じ規則のハッシュ。数は `f64` にした大きさ（`n as f64 == f` なら等しい・`-0.0` は `0.0`）、
+/// 文字列は中身。ほかの種類は `None`（索引を作らない）。
+pub(crate) fn set_hash(v: &Value) -> Option<u64> {
+    match v {
+        Value::Int(n) => Some(num_hash(*n as f64)),
+        Value::Float(f) => Some(num_hash(*f)),
+        Value::Str(s) => Some(str_hash(s)),
+        _ => None,
+    }
+}
+
+/// [`set_hash`] の、借りたままの値の版（`KeyRef`）。
+pub(crate) fn set_key_hash(k: KeyRef<'_>) -> Option<u64> {
+    match k {
+        KeyRef::Int(n) => Some(num_hash(n as f64)),
+        KeyRef::Str(s) => Some(str_hash(s)),
+        KeyRef::Val(v) => set_hash(v),
+    }
+}
+
+fn num_hash(f: f64) -> u64 {
+    let f = if f == 0.0 { 0.0 } else { f };
+    mix64(f.to_bits() ^ 0x9e37_79b9_7f4a_7c15)
+}
+
+fn str_hash(s: &str) -> u64 {
+    // FNV-1a（短い文字列で十分速い）。数のハッシュと混ざらないよう最後に混ぜる
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    mix64(h ^ 0x51_7cc1_b727_220a)
+}
+
+fn mix64(mut x: u64) -> u64 {
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    x ^ (x >> 33)
+}
+
+impl SetIndex {
+    fn build(items: &[Value]) -> Option<Box<SetIndex>> {
+        let hashes: Vec<u64> = items.iter().map(set_hash).collect::<Option<_>>()?;
+        let mut ix = SetIndex { hashes, table: Vec::new() };
+        ix.rehash();
+        Some(Box::new(ix))
+    }
+
+    fn rehash(&mut self) {
+        let size = (self.hashes.len() * 2).next_power_of_two().max(16);
+        self.table = vec![0; size];
+        for pos in 0..self.hashes.len() {
+            self.place(pos);
+        }
+    }
+
+    fn place(&mut self, pos: usize) {
+        let mask = self.table.len() - 1;
+        let mut i = self.hashes[pos] as usize & mask;
+        while self.table[i] != 0 {
+            i = (i + 1) & mask;
+        }
+        self.table[i] = pos as u32 + 1;
+    }
+}
+
+impl SetData {
+    /// 索引（要素が多く、数と文字列だけなら作る）。
+    fn index(&self) -> Option<&SetIndex> {
+        if self.items.len() <= SET_INDEX_MIN && self.index.get().is_none() {
+            return None;
+        }
+        self.index.get_or_init(|| SetIndex::build(&self.items)).as_deref()
+    }
+
+    /// ハッシュが `h` の要素の位置を、索引があれば候補だけ、無ければ全部、順に `eq` に渡し、真になった位置を返す。`h` が `None`
+    /// （数・文字列でない鍵）なら全部を見る。
+    pub(crate) fn position_by<E>(&self, h: Option<u64>, mut eq: impl FnMut(&Value) -> Result<bool, E>) -> Result<Option<usize>, E> {
+        if let (Some(h), Some(ix)) = (h, self.index()) {
+            let mask = ix.table.len() - 1;
+            let mut i = h as usize & mask;
+            loop {
+                let slot = ix.table[i];
+                if slot == 0 {
+                    return Ok(None);
+                }
+                let pos = slot as usize - 1;
+                if ix.hashes[pos] == h && eq(&self.items[pos])? {
+                    return Ok(Some(pos));
+                }
+                i = (i + 1) & mask;
+            }
+        }
+        for (pos, v) in self.items.iter().enumerate() {
+            if eq(v)? {
+                return Ok(Some(pos));
+            }
+        }
+        Ok(None)
+    }
+
+    /// 索引を使いうる大きさか（小さい set は鍵のハッシュも計算しない）。
+    #[inline]
+    pub(crate) fn may_index(&self) -> bool {
+        self.items.len() > SET_INDEX_MIN
+    }
+
+    /// 索引があれば（要素が多く、数と文字列だけ）、ハッシュが `h` の候補を `eq` で確かめた位置。索引が無ければ `None`（呼ぶ側が
+    /// 全部を比べる。`__eq__` を持つ要素もありうる）。
+    pub(crate) fn find_indexed<E>(&self, h: u64, eq: impl FnMut(&Value) -> Result<bool, E>) -> Option<Result<Option<usize>, E>> {
+        self.index()?;
+        Some(self.position_by(Some(h), eq))
+    }
+
+    /// 含まれていないと確かめた値を足す（索引を保つ）。
+    pub(crate) fn push_new(&mut self, v: Value) {
+        if self.index.get().is_none() {
+            self.items.push(v);
+            return;
+        }
+        let h = set_hash(&v);
+        self.items.push(v);
+        match (self.index.get_mut(), h) {
+            (Some(Some(ix)), Some(h)) => {
+                ix.hashes.push(h);
+                if ix.hashes.len() * 2 > ix.table.len() {
+                    ix.rehash();
+                } else {
+                    let pos = ix.hashes.len() - 1;
+                    ix.place(pos);
+                }
+            }
+            // 数・文字列でない要素が入った・まだ作っていない: 次に引くときに決める
+            (Some(_), _) => {
+                self.index.take();
+            }
+            (None, _) => {}
+        }
     }
 }

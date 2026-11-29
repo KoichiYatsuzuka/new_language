@@ -1,6 +1,9 @@
 // vm/run/exec_op.rs — 1 命令の実行（`exec_op`）と、そこから呼ぶグローバルの読み出し・引数の印。
 
 use super::*;
+use crate::interpreter::ops::item_fast::{char_at, class_member_fast, item_fast, slice_bound_fast, slice_fast};
+use crate::interpreter::{FastBuiltin, FastMethod, KeyRef};
+use crate::interpreter::{range_bounds, range_has};
 
 /// 単一命令を実行し、制御フローを返す。エラーは `Err` で返し、`run` がハンドラスタックへ回す。
 ///
@@ -59,6 +62,599 @@ fn load_global_ref(
     }
 }
 
+/// `Op::CallBuiltin` の本体。⚠ `exec_op` は `#[inline(always)]` なのでここに置く。
+///
+/// #15d: グローバルに同名のユーザー束縛があれば組み込みではなくそちらを呼ぶ。ローカルのシャドウはコンパイル時に
+/// `slots.contains_key` で除外済みなので、実行時に見るのはグローバルだけでよい。番号を持つ組み込みは、束縛の有無をビット
+/// 1 つで見て、引数の並びを借りたまま計算する（speed_plan.md 2-13）。ほか・誤りは名前の入口へ
+/// （本体はネイティブコードの組み込み呼び出しと共有する・native_object_access_plan.md 1-3）。
+#[inline(never)]
+fn call_builtin_op(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    name_idx: u32,
+    argc: usize,
+    id: FastBuiltin,
+) -> Result<(), String> {
+    let split = buf.len() - argc;
+    if id != FastBuiltin::Other && !interp.fast_builtin_is_shadowed(id) {
+        if let Some(r) = interp.builtin_fast(id, &buf[split..]) {
+            buf.truncate(split);
+            buf.push(r);
+            return Ok(());
+        }
+    }
+    let args = buf.split_off(split); // arg0..argN-1（順序保持）
+    buf.push(interp.call_builtin_by_name_evaled(&chunk.names[name_idx as usize], args)?);
+    Ok(())
+}
+
+/// メソッド呼び出しの速い道（speed_plan.md 2-4）: 受け手が組み込みの値で、結果が決まるなら、引数（と、スタックに積んだ受け手）を
+/// 結果で置き換えて真。`local` は frame から直接読む受け手の位置（`None` ならスタックの引数の下）。
+/// ⚠ 偽のとき、引数はそのまま（名前の入口がやり直す）。
+#[inline]
+fn call_method_fast(interp: &Interpreter, buf: &mut Vec<Value>, local: Option<usize>, argc: usize, id: FastMethod) -> bool {
+    let at = buf.len() - argc;
+    let (below, args) = buf.split_at_mut(at);
+    let Some(r) = interp.method_fast(id, &below[local.unwrap_or(at.wrapping_sub(1))], args) else { return false };
+    buf.truncate(if local.is_some() { at } else { at - 1 });
+    buf.push(r);
+    true
+}
+
+/// `Op::CallMethod` / `Op::CallMethodLocal` の本体。`local` は frame から直接読む受け手の位置（`None` ならスタックの引数の下）。
+/// ⚠ `exec_op` は `#[inline(always)]` なのでここに置く（2 つの腕に展開すると、メソッドを呼ばない命令まで遅くなった・
+///   speed_plan.md 2-4）。
+/// 戻り値は呼ばれる側の段を積んだか（`FRAMES` のときだけ真になりうる・[`Flow::Enter`]）。
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn call_method_op<const FRAMES: bool>(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    cells: &[std::rc::Rc<std::cell::RefCell<Value>>],
+    local: Option<usize>,
+    name_idx: u32,
+    argc: usize,
+    mut_mask: u32,
+    node_id: &u32,
+    id: FastMethod,
+) -> Result<bool, String> {
+    if id != FastMethod::Other && call_method_fast(interp, buf, local, argc, id) {
+        return Ok(false);
+    }
+    let split = buf.len() - argc;
+    // IC の当たる単一のメソッドを位置引数だけで呼ぶなら、引数の並びを作らずに呼ぶ（speed_plan.md 3-1）。外れたら何も変えずに下へ
+    let recv_at = local.unwrap_or(split - 1);
+    if FRAMES && matches!(buf[recv_at], Value::Instance(_)) {
+        // 同じループの中で呼ばれる側の段を積む（コールスタック）
+        let r = interp.vm_enter_method(
+            buf,
+            recv_at,
+            local.is_none(),
+            &chunk.names[name_idx as usize],
+            split,
+            mut_mask,
+            crate::vm::op::recv_is_mut(mut_mask, argc),
+            *node_id,
+            &chunk.attr_caches[name_idx as usize],
+            chunk.method_fns.get(name_idx as usize),
+        );
+        match r {
+            Ok(EnterCall::Entered) => return Ok(true),
+            Ok(EnterCall::Done) => return Ok(false),
+            Ok(EnterCall::NotTaken) => {}
+            Err(e) => {
+                buf.truncate(if local.is_none() { split - 1 } else { split });
+                return Err(e);
+            }
+        }
+    } else if FRAMES && local.is_none() && matches!(buf[recv_at], Value::Namespace(_)) {
+        // `m.f(..)`: Arrow のモジュールの関数なら、ふつうの関数の呼び出しとして段を積む（speed_plan.md 3-10）
+        match interp.vm_enter_module_fn(buf, split, &chunk.names[name_idx as usize], mut_mask, *node_id, chunk.ns_fns.get(name_idx as usize)) {
+            Ok(EnterCall::Entered) => return Ok(true),
+            Ok(EnterCall::Done) => return Ok(false),
+            Ok(EnterCall::NotTaken) => {}
+            Err(e) => {
+                buf.truncate(split - 1);
+                return Err(e);
+            }
+        }
+    } else if !FRAMES {
+        let (head, args) = buf.split_at_mut(split);
+        if matches!(head[recv_at], Value::Instance(_)) {
+            let r = interp.try_call_method_direct(
+                &mut head[recv_at],
+                local.is_none(),
+                &chunk.names[name_idx as usize],
+                args,
+                mut_mask,
+                crate::vm::op::recv_is_mut(mut_mask, argc),
+                *node_id,
+                &chunk.attr_caches[name_idx as usize],
+            );
+            let done = !matches!(r, Ok(None));
+            if done {
+                buf.truncate(if local.is_none() { split - 1 } else { split });
+            }
+            match r {
+                Ok(Some(v)) => {
+                    buf.push(v);
+                    return Ok(false);
+                }
+                Ok(None) => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    // ⚠ `split_off` で一度 `Vec` に出すと、`evaled` と合わせて呼び出しのたびに 2 回確保する（pandas_import_plan.md の 4-2）
+    // 並びは置き場から取る（6-3）
+    let mut evaled = interp.take_evaled_buf();
+    evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mut_mask >> i) & 1 == 1)));
+    let _disjoint = note_disjoint_args(interp, mut_mask, &evaled, *node_id);
+    // レシーバは呼び先の `self` として所有権が要るので、frame から読むときも clone は避けられないが、
+    // `LoadLocal` の op ディスパッチと push/pop は省ける。
+    let obj = match local {
+        Some(at) => buf[at].clone(),
+        None => buf.pop().unwrap(),
+    };
+    // メソッドはツリーウォークと同じく call_span=None（degraded フレームで一致）。
+    let name = &chunk.names[name_idx as usize];
+    let r = if matches!(obj, Value::Instance(_)) {
+        interp.call_instance_method_evaled(
+            obj, name, evaled,
+            Some(&chunk.attr_caches[name_idx as usize]), None,
+            crate::vm::op::recv_is_mut(mut_mask, argc),
+        )?
+    } else if let Some((fn_ref, wb)) = (matches!(obj, Value::Namespace(_)))
+        .then(|| wb_native_method(chunk, &obj, name, node_id))
+        .flatten()
+    {
+        // native の `mut` ポインタ書き戻し（#48）。`mod.func(mut x)` の形はここに来る。
+        let (vals, flags) = interp.native_positional(&fn_ref, evaled)?;
+        let mut out = Vec::new();
+        let r = interp.dispatch_native_evaled_wb(&fn_ref, vals, &flags, wb.mask, &mut out)?;
+        apply_writeback(interp, chunk, buf, base, cells, wb, out)?;
+        r
+    } else {
+        interp.vm_method_call_other(obj, name, evaled, *node_id, chunk)?
+    };
+    buf.push(r);
+    Ok(false)
+}
+
+/// `Op::CallKw` で関数の値を呼ぶとき、宣言の順の位置引数に並べ直してコールスタックに積む（speed_plan.md 3-10・`run_normal` だけ）。
+/// 積んだら `Flow::Enter`、積まずに呼び終えたら `Flow::NextAfterCall`、載らなければ何も変えずに `None`（呼ぶ側は一般の道へ）。
+/// ⚠ `exec_op` は `#[inline(always)]` なのでここに置く（腕に展開すると、名前つき引数を使わない命令まで遅くなりうる・vm-pitfalls §2）。
+#[inline(never)]
+fn call_kw_frames(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, kw_idx: u32) -> Result<Option<Flow>, String> {
+    let kc = &chunk.kw_calls[kw_idx as usize];
+    let split = buf.len() - kc.argc as usize;
+    if !matches!(buf[split - 1], Value::Function(_)) {
+        return Ok(None);
+    }
+    let span = &chunk.spans[kc.span_idx as usize];
+    match interp.vm_enter_fn_shaped(buf, split, kc.mut_mask, &chunk.names[kc.name_idx as usize], kc.span_idx, Some(span), Some(kc)) {
+        Ok(EnterCall::Entered) => Ok(Some(Flow::Enter)),
+        Ok(EnterCall::Done) => Ok(Some(Flow::NextAfterCall)),
+        Ok(EnterCall::NotTaken) => Ok(None),
+        Err(e) => {
+            buf.truncate(split - 1);
+            Err(e)
+        }
+    }
+}
+
+/// `Op::CallMethodKw` で IC の当たるメソッドを呼ぶとき、並べ直してコールスタックに積む（[`call_kw_frames`] のメソッド版）。
+#[inline(never)]
+fn call_method_kw_frames(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, kw_idx: u32) -> Result<Option<Flow>, String> {
+    let kc = &chunk.kw_calls[kw_idx as usize];
+    let split = buf.len() - kc.argc as usize;
+    if !matches!(buf[split - 1], Value::Instance(_)) {
+        return Ok(None);
+    }
+    let name = &chunk.names[kc.name_idx as usize];
+    match interp.vm_enter_method_kw(buf, split, name, kc, &chunk.attr_caches[kc.name_idx as usize], chunk.method_fns.get(kc.name_idx as usize)) {
+        Ok(EnterCall::Entered) => Ok(Some(Flow::Enter)),
+        Ok(EnterCall::Done) => Ok(Some(Flow::NextAfterCall)),
+        Ok(EnterCall::NotTaken) => Ok(None),
+        Err(e) => {
+            buf.truncate(split - 1);
+            Err(e)
+        }
+    }
+}
+
+/// `Op::SetAttr` の本体（speed_plan.md 3-2）。値が数・文字列（`is_plain_scalar`）で IC が当たれば、一般の道（`attr_assign_ic` →
+/// `attr_assign_inner` の命中の道）と同じ確かめ（フィールドの可変性・不変のインスタンスの未初期化の欄・宣言の型）で
+/// `store_field_checked` に渡す。一般の道との違いは、格納のための写し（`copy_for_store`）を呼ばないことだけで、数・文字列は
+/// 写しても同じ値なので結果は同じ（診断の数え方も同じにする）。外れたら一般の道。
+/// ⚠ `exec_op` は `#[inline(always)]` なのでここに置く（腕に展開しない・vm-pitfalls §2）。
+#[inline(never)]
+fn set_attr_op(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, name_idx: u32, cache_idx: u32) -> Result<(), String> {
+    let value = buf.pop().unwrap();
+    let obj = buf.pop().unwrap();
+    let cache = &chunk.attr_caches[cache_idx as usize];
+    let name = &chunk.names[name_idx as usize];
+    let value = match set_attr_fast(&obj, name, cache, value) {
+        Ok(r) => return r,
+        Err(value) => value,
+    };
+    interp.attr_assign_ic(obj, name, value, Some(cache))
+}
+
+/// `Op::SetAttrLocal` の本体（`set_attr_op` と同じ・受け手は frame から参照で読み、一般の道へ回すときだけ写す）。
+#[inline(never)]
+fn set_attr_local_op(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    slot: u16,
+    name_idx: u32,
+) -> Result<(), String> {
+    let value = buf.pop().unwrap();
+    let cache = &chunk.attr_caches[name_idx as usize];
+    let name = &chunk.names[name_idx as usize];
+    let value = match set_attr_fast(&buf[base + slot as usize], name, cache, value) {
+        Ok(r) => return r,
+        Err(value) => value,
+    };
+    let obj = buf[base + slot as usize].clone();
+    interp.attr_assign_ic(obj, name, value, Some(cache))
+}
+
+/// `Op::ForIter` の 1 歩（`ForRange` の、数でない欄の道も同じ・speed_plan.md 3-8）: `buf[iter_idx]` の反復子を進め、要素を
+/// `buf[target_idx]` へ束縛して真、尽きたら偽。`ip` は `for` の命令の位置（暗黙の束縛の検査が引く）。
+#[inline(always)]
+fn for_iter_next(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    ip: usize,
+    buf: &mut [Value],
+    iter_idx: usize,
+    target_idx: usize,
+) -> Result<bool, String> {
+    // 高速パス: Generator（range/list/str/set/tuple/gen __iter__ の実体）は
+    // index を直接進める（eval_method_call のディスパッチを丸ごと回避）。
+    // メソッド呼び出しの Generator "next" アームと同一意味論。
+    // ⚠⚠ **借用を握ったまま再開しない**（B13）。以前は `state.borrow_mut()` を
+    //    握ったまま値を取っていた。中断を入れた今、その中で本体を走らせると
+    //    `RefCell already mutably borrowed` で**プロセスごと落ちる**。
+    //    ⇒ `Rc` だけ複製して借用を落としてから `gen_next` へ。
+    let gen_rc = match &buf[iter_idx] {
+        Value::Generator(state) => Some(state.clone()),
+        _ => None, // 非 Generator（カスタムイテレータ）はフォールバック
+    };
+    let next: Option<Option<Value>> = match gen_rc {
+        Some(state) => Some(interp.gen_next(&state)?),
+        None => None,
+    };
+    match next {
+        Some(Some(val)) => {
+            // Python の物を `mut` でないループ変数で受けたら誤り（D-11・普通の値は判別子を見るだけ）
+            if matches!(val, Value::PyObject(_)) {
+                for_target_check(interp, chunk, ip, &val)?;
+            }
+            set_slot(&mut buf[target_idx], val);
+            Ok(true)
+        }
+        Some(None) => Ok(false),
+        None => {
+            // フォールバック: カスタムイテレータ等は .next() を呼ぶ。
+            let iter = buf[iter_idx].clone();
+            match interp.eval_method_call(iter, "next", &[], None) {
+                Ok(item) => {
+                    if matches!(item, Value::PyObject(_)) {
+                        for_target_check(interp, chunk, ip, &item)?;
+                    }
+                    set_slot(&mut buf[target_idx], item);
+                    Ok(true)
+                }
+                Err(ref e) if e.starts_with("EndOfIteration") => Ok(false),
+                Err(e) => Err(e),
+            }
+        }
+    }
+}
+
+/// [`for_iter_next`] の腕に展開しない版（`ForRange` で利用者の `range` を回すときだけ通る）。
+#[inline(never)]
+fn for_iter_next_cold(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    ip: usize,
+    buf: &mut [Value],
+    iter_idx: usize,
+    target_idx: usize,
+) -> Result<bool, String> {
+    for_iter_next(interp, chunk, ip, buf, iter_idx, target_idx)
+}
+
+/// `Op::ForRangePrep` の本体（speed_plan.md 3-8）。`c` は数の欄の先頭（`base + slot`）。
+#[inline(never)]
+fn for_range_prep(interp: &mut Interpreter, buf: &mut Vec<Value>, c: usize, argc: usize) -> Result<(), String> {
+    let split = buf.len() - argc;
+    if !interp.builtin_is_shadowed_global("range") {
+        if let Ok((start, stop, step)) = range_bounds(&buf[split..]) {
+            truncate_values(buf, split);
+            set_slot(&mut buf[c], Value::Int(start));
+            set_slot(&mut buf[c + 1], Value::Int(stop));
+            set_slot(&mut buf[c + 2], Value::Int(step));
+            return Ok(());
+        }
+    }
+    // `CallBuiltin` + `GetIter` と同じ（利用者の `range` を呼ぶ・誤りの文言も同じ）
+    let args = buf.split_off(split);
+    let r = interp.call_builtin_by_name_evaled("range", args)?;
+    let it = interp.make_for_iterator(r)?;
+    set_slot(&mut buf[c], it);
+    set_slot(&mut buf[c + 1], Value::None);
+    set_slot(&mut buf[c + 2], Value::None);
+    Ok(())
+}
+
+/// `Op::GetAttrLocal2`（`local[slot].a.b`）の本体（speed_plan.md 3-2）。両方の IC が当たり、`a` が値の箱に入ったインスタンスなら、
+/// 写さずに借用したまま `b` を読む。外れたら `GetAttrLocal(slot, a, a); GetAttr(b, b)` と同じ手順（[`get_attr_local_value`] →
+/// [`get_attr_value`]）で読む。⚠ `exec_op` は `#[inline(always)]` なのでここに置く（腕に展開しない・vm-pitfalls §2）。
+#[inline(never)]
+fn get_attr_local2_op(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    slot: u16,
+    a_idx: u32,
+    b_idx: u32,
+) -> Result<(), String> {
+    // 積むのもここで行う（結果を返して腕で積むと、書いたばかりの値を読み直して止まる・[`write_field`]・call_speed_plan.md 4-4）
+    buf.reserve(1);
+    let n = buf.len();
+    let p = buf.as_mut_ptr();
+    // SAFETY: `GetAttrLocal` の腕と同じ（`n` 番の欄は確保してあり、受け手の欄の参照と重ならない）
+    let done = unsafe {
+        'fast: {
+            let Value::Instance(outer_rc) = &*p.add(base + slot as usize) else { break 'fast false };
+            let outer = outer_rc.borrow();
+            let Some((ia, _)) = outer.ic_slot(chunk.attr_caches[a_idx as usize].0.get(), || &chunk.names[a_idx as usize]) else {
+                break 'fast false;
+            };
+            if outer.has_raw_layout() {
+                break 'fast false;
+            }
+            let Some(Some((Value::Instance(inner_rc), _))) = outer.boxed_fields.get(ia) else { break 'fast false };
+            let inner = inner_rc.borrow();
+            let Some((ib, _)) = inner.ic_slot(chunk.attr_caches[b_idx as usize].0.get(), || &chunk.names[b_idx as usize]) else {
+                break 'fast false;
+            };
+            write_field(&inner, ib, p.add(n))
+        }
+    };
+    if done {
+        // SAFETY: `n` 番の欄に書いた
+        unsafe { buf.set_len(n + 1) };
+        return Ok(());
+    }
+    let mid = get_attr_local_value(interp, chunk, buf, base, slot, a_idx)?;
+    let v = get_attr_value(interp, chunk, mid, b_idx)?;
+    buf.push(v);
+    Ok(())
+}
+
+/// `Op::GetAttrLocal(slot, n, n)` と同じ読み（IC の当たりの道 → 外れたら `get_attr_val`）。`get_attr_local2_op` の外れの道。
+/// ⚠ `exec_op` の `GetAttrLocal` の腕と同じ手順を保つこと。
+fn get_attr_local_value(interp: &mut Interpreter, chunk: &Chunk, buf: &[Value], base: usize, slot: u16, name_idx: u32) -> Result<Value, String> {
+    let cache = &chunk.attr_caches[name_idx as usize];
+    if let Value::Instance(inst_rc) = &buf[base + slot as usize] {
+        let inst = inst_rc.borrow();
+        if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || &chunk.names[name_idx as usize]) {
+            if let Some(fv) = inst.field_value(idx) {
+                return Ok(fv);
+            }
+        }
+    }
+    let obj = buf[base + slot as usize].clone();
+    interp.get_attr_val(obj, &chunk.names[name_idx as usize], Some(cache))
+}
+
+/// `Op::GetAttr(n, n)` と同じ読み（IC の当たりの道 → クラスのメンバー → 外れたら `get_attr_val`）。`get_attr_local2_op` の外れの道。
+/// ⚠ `exec_op` の `GetAttr` の腕と同じ手順を保つこと。
+fn get_attr_value(interp: &mut Interpreter, chunk: &Chunk, obj: Value, name_idx: u32) -> Result<Value, String> {
+    let cache = &chunk.attr_caches[name_idx as usize];
+    if let Value::Instance(inst_rc) = &obj {
+        let inst = inst_rc.borrow();
+        if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || &chunk.names[name_idx as usize]) {
+            if let Some(fv) = inst.field_value(idx) {
+                return Ok(fv);
+            }
+        }
+    }
+    let name = &chunk.names[name_idx as usize];
+    // `Color.GREEN` / `C.K`（2-16）
+    if let Value::Class(cls) = &obj {
+        if let Some(v) = class_member_fast(cls, name) {
+            return Ok(v);
+        }
+    }
+    interp.get_attr_val(obj, name, Some(cache))
+}
+
+/// 書きの IC の速い道（`set_attr_op` / `set_attr_local_op` が共有する）: 値が数・文字列で IC が当たれば格納の結果（`Ok`）、
+/// 外れたら値を返す（`Err`・何も変えていない）。
+#[inline(always)]
+fn set_attr_fast(obj: &Value, name: &str, cache: &crate::ast::AttrCache, value: Value) -> Result<Result<(), String>, Value> {
+    if let (Value::Instance(inst_rc), true) = (obj, Interpreter::is_plain_scalar(&value)) {
+        let mut inst = inst_rc.borrow_mut();
+        if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || name) {
+            crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &value, true);
+            let is_mutable = inst.class.field_mutability_vec.get(idx).copied().unwrap_or(true);
+            return Ok(Interpreter::store_field_checked(&mut inst, idx, name, value, is_mutable));
+        }
+    }
+    Err(value)
+}
+
+/// `Op::Subscript`。借りたまま読める形（リスト・辞書・組）は、容器とキーを写さない（speed_plan.md 2-15）。
+#[inline(never)]
+fn subscript_op(interp: &mut Interpreter, buf: &mut Vec<Value>) -> Result<(), String> {
+    let top = buf.len() - 2;
+    if let Some(v) = subscript_fast(&buf[top], &buf[top + 1]) {
+        buf.pop();
+        buf[top] = v;
+        return Ok(());
+    }
+    let key = buf.pop().unwrap();
+    let obj = buf.pop().unwrap();
+    let v = interp.eval_subscript(obj, key)?;
+    buf.push(v);
+    Ok(())
+}
+
+/// `Op::SubscriptLocal` の本体（`subscript_op` と同じ速い道 → 一般の道・speed_plan.md 3-8）。`at` は容器の欄。
+/// ⚠ 腕に展開しない（リストの道だけ腕に書いた版は、ほかの命令の配置が動いて基本の演算が 4〜10% 遅くなった）。
+#[inline(never)]
+fn subscript_local_op(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize) -> Result<(), String> {
+    let top = buf.len() - 1;
+    if let Some(v) = subscript_fast(&buf[at], &buf[top]) {
+        set_slot(&mut buf[top], v);
+        return Ok(());
+    }
+    let key = buf.pop().unwrap();
+    let obj = buf[at].clone();
+    let v = interp.eval_subscript(obj, key)?;
+    buf.push(v);
+    Ok(())
+}
+
+/// 添字の読みの速い道（`Subscript` / `SubscriptLocal` が共有する）: 文字列の 1 文字と、借りたまま読める形。決まらなければ `None`。
+#[inline(always)]
+fn subscript_fast(obj: &Value, key: &Value) -> Option<Value> {
+    match (obj, key) {
+        (Value::Str(s), Value::Int(i)) => char_at(s, *i).map(Value::Str),
+        (obj, key) => item_fast(obj, KeyRef::of(key), Value::clone),
+    }
+}
+
+
+/// `Op::SubscriptSlice`（同上）。
+#[inline(never)]
+fn subscript_slice_op(interp: &mut Interpreter, buf: &mut Vec<Value>) -> Result<(), String> {
+    let top = buf.len() - 4;
+    if let [obj, b, e, s] = &buf[top..] {
+        let bounds = (slice_bound_fast(b), slice_bound_fast(e), slice_bound_fast(s));
+        if let (Some(b), Some(e), Some(s)) = bounds {
+            if let Some(v) = slice_fast(obj, b, e, s.unwrap_or(1)) {
+                buf.truncate(top + 1);
+                buf[top] = v;
+                return Ok(());
+            }
+        }
+    }
+    let step = buf.pop().unwrap();
+    let end = buf.pop().unwrap();
+    let begin = buf.pop().unwrap();
+    let obj = buf.pop().unwrap();
+    let key = interp.slice_from_values(begin, end, step)?;
+    let v = interp.eval_subscript(obj, key)?;
+    buf.push(v);
+    Ok(())
+}
+
+/// `Op::SetIndex`（同上）。
+#[inline(never)]
+fn set_index_op(interp: &mut Interpreter, buf: &mut Vec<Value>) -> Result<(), String> {
+    let value = buf.pop().unwrap();
+    let top = buf.len() - 2;
+    match interp.set_item_fast(&buf[top], &buf[top + 1], value) {
+        Ok(()) => {
+            buf.truncate(top);
+            Ok(())
+        }
+        Err(value) => {
+            let key = buf.pop().unwrap();
+            let obj = buf.pop().unwrap();
+            interp.eval_setitem(obj, key, value)
+        }
+    }
+}
+
+/// `Op::SetIndexLocal` の本体（`set_index_op` と同じ速い道 → 一般の道・speed_plan.md 3-8）。`at` は容器の欄。
+#[inline(never)]
+fn set_index_local_op(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize) -> Result<(), String> {
+    let key = buf.pop().unwrap();
+    let value = buf.pop().unwrap();
+    match interp.set_item_fast(&buf[at], &key, value) {
+        Ok(()) => {
+            drop_value(key);
+            Ok(())
+        }
+        Err(value) => {
+            let obj = buf[at].clone();
+            interp.eval_setitem(obj, key, value)
+        }
+    }
+}
+
+/// `Op::CallType` の速い道: 利用者の束縛が無く、結果が決まる値なら、スタックの頂上を変換した値に置き換えて真。
+#[inline(never)]
+fn call_type_fast(interp: &Interpreter, buf: &mut [Value], id: FastBuiltin) -> bool {
+    if interp.fast_builtin_is_shadowed(id) {
+        return false;
+    }
+    let Some(top) = buf.last_mut() else { return false };
+    // 数どうしの変換は、番号の振り分けを通らずにその場で（いちばん軽い形）
+    let r = match (id, &*top) {
+        (FastBuiltin::Float, Value::Int(n)) => Value::Float(*n as f64),
+        (FastBuiltin::Int, Value::Float(f)) => Value::Int(*f as i64),
+        _ => match interp.builtin_fast(id, std::slice::from_ref(top)) {
+            Some(r) => r,
+            None => return false,
+        },
+    };
+    *top = r;
+    true
+}
+
+/// `Op::CallType` の残り: 誤り・特殊メソッド・珍しい型（`call_type_by_name_evaled`）と、大域に利用者の束縛があるとき
+/// （`Op::Call` と同じ手順でそれを呼ぶ）。
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn call_type_slow(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    cells: &[std::rc::Rc<std::cell::RefCell<Value>>],
+    id: FastBuiltin,
+    name_idx: u32,
+    mut_mask: u32,
+    span_idx: u32,
+    node_id: u32,
+) -> Result<(), String> {
+    let name = &chunk.names[name_idx as usize];
+    let arg = buf.pop().expect("one argument");
+    if !interp.fast_builtin_is_shadowed(id) {
+        let r = interp.call_fast_builtin_slow(id, vec![arg])?;
+        buf.push(r);
+        return Ok(());
+    }
+    let callee = interp.vm_load_name(name).ok_or_else(|| format!("NameError: '{name}' is not defined"))?;
+    let mut evaled = interp.take_evaled_buf();
+    evaled.push((None, arg, mut_mask & 1 == 1));
+    let _disjoint = note_disjoint_args(interp, mut_mask, &evaled, node_id);
+    let r = match &callee {
+        Value::NativeFunction(fn_ref) => {
+            let fn_ref = fn_ref.clone();
+            native_call_with_wb(interp, chunk, buf, base, cells, &fn_ref, evaled, &node_id)?
+        }
+        _ => interp.call_value_evaled(callee, evaled, name, Some(chunk.spans[span_idx as usize].clone()), node_id)?,
+    };
+    buf.push(r);
+    Ok(())
+}
+
 /// 呼び出しに「重ならない引数」の印があれば（[`crate::vm::op::MASK_DISJOINT_INFO`]）、束縛が見られるように
 /// インタープリタへ置く（copy_alloc_speed_plan.md 4-6）。返すガードが落ちるとき（呼び出しの終わり・エラーでも）に消す。
 /// ⚠ 印は**この呼び出しの評価済みの引数の並び**（番地）と対で置く。束縛は並びの番地が同じときだけ使うので、
@@ -97,10 +693,195 @@ impl Drop for DisjointArgsGuard {
     }
 }
 
+/// `Op::Call` の本体（スタックは `[callee, arg0, .., argN-1]`）。`CallLocal` / `CallGlobal` の外れの道（[`call_local_slow`] /
+/// [`call_global_slow`]）も関数の値を引数の下に差し込んでからここへ来る（call_speed_plan.md 3-1）。
 #[inline(always)]
-pub(super) fn exec_op(
+#[allow(clippy::too_many_arguments)]
+fn call_op<const FRAMES: bool>(
     interp: &mut Interpreter,
     chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    cells: &[Rc<RefCell<Value>>],
+    argc: u16,
+    mut_mask: u32,
+    name_idx: u32,
+    span_idx: u32,
+    node_id: &u32,
+) -> Result<Flow, String> {
+    let n = argc as usize;
+    let split = buf.len() - n;
+    // 関数の値を位置引数だけで呼ぶなら、引数の並びを作らずに呼ぶ（speed_plan.md 3-1）。`FRAMES` なら同じループの中で
+    // 呼ばれる側の段を積む（コールスタック）。外れたら何も変えずに下の一般の道へ
+    if FRAMES && matches!(buf[split - 1], Value::Function(_)) {
+        let span = &chunk.spans[span_idx as usize];
+        match interp.vm_enter_fn::<false>(buf, split - 1, split, mut_mask, *node_id, &chunk.names[name_idx as usize], span_idx, Some(span)) {
+            Ok(EnterCall::Entered) => return Ok(Flow::Enter),
+            Ok(EnterCall::Done) => return Ok(Flow::NextAfterCall),
+            Ok(EnterCall::NotTaken) => {}
+            Err(e) => {
+                buf.truncate(split - 1);
+                return Err(e);
+            }
+        }
+    }
+    let (head, args) = buf.split_at_mut(split);
+    if let (false, Value::Function(fv)) = (FRAMES, &head[split - 1]) {
+        let span = &chunk.spans[span_idx as usize];
+        match interp.try_call_fn_direct(fv, args, mut_mask, *node_id, &chunk.names[name_idx as usize], span) {
+            Ok(Some(r)) => {
+                buf.truncate(split - 1);
+                buf.push(r);
+                return Ok(Flow::NextAfterCall);
+            }
+            Ok(None) => {}
+            Err(e) => {
+                buf.truncate(split - 1);
+                return Err(e);
+            }
+        }
+    }
+    call_general(interp, chunk, buf, base, cells, split, None, mut_mask, name_idx, span_idx, node_id)
+}
+
+/// `Op::Call` の一般の道（引数の並びを作って `call_value_evaled` / ネイティブの関数で呼ぶ）。`callee` が `None` なら呼ぶ物は引数の
+/// すぐ下（`Op::Call`）、`Some` なら積み場に無い（`Op::CallGlobal` の外れの道・call_speed_plan.md 3-1）。
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn call_general(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    cells: &[Rc<RefCell<Value>>],
+    split: usize,
+    callee: Option<Value>,
+    mut_mask: u32,
+    name_idx: u32,
+    span_idx: u32,
+    node_id: &u32,
+) -> Result<Flow, String> {
+    // ⚠ `split_off` で一度 `Vec` に出すと、`evaled` と合わせて呼び出しのたびに 2 回確保する
+    //   （`CallMethodLocal` と同じ・copy_alloc_speed_plan.md 6-3）。引数を取り出してから呼ぶ物を取る
+    let mut evaled = interp.take_evaled_buf();
+    evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mut_mask >> i) & 1 == 1)));
+    let callee = match callee {
+        Some(c) => c,
+        None => buf.pop().unwrap(),
+    };
+    let _disjoint = note_disjoint_args(interp, mut_mask, &evaled, *node_id);
+    // native の `mut` ポインタ書き戻し（#48）。
+    //
+    // ⚠⚠ ここに置いてよいのは **discriminant 1 個の判定だけ**。`exec_op` は
+    // `#[inline(always)]` なので、副表の `is_empty()`／ハッシュ引き／`has_writeback()`
+    // （`ptr_params` の線形走査）をここへ展開すると、**native を 1 度も呼ばない
+    // Chunk のホットループまで巻き添えで遅くなる**（実測: `fn_call` / `closure_call` /
+    // `block_expr` が 0.91x。`f(mut x)` は普通に書かれるので副表はまず空にならない）。
+    // 判定の残りと本体は `#[inline(never)]` の `native_call_with_wb` に置く。
+    if let Value::NativeFunction(fn_ref) = &callee {
+        // 計測（`--features prof`）: 呼び先本体を `Call` と別バケットにする。
+        #[cfg(feature = "prof")]
+        crate::prof::note_native_callee();
+        let fn_ref = fn_ref.clone();
+        let r = native_call_with_wb(
+            interp, chunk, buf, base, cells, &fn_ref, evaled, node_id,
+        )?;
+        buf.push(r);
+        return Ok(Flow::NextAfterCall);
+    }
+    // 呼び出し元名・位置をトレースバック用に渡す（V-E）。
+    // `node_id` は FFI 境界検査の宣言型キー（#22-b）。
+    let r = interp.call_value_evaled(
+        callee,
+        evaled,
+        &chunk.names[name_idx as usize],
+        Some(chunk.spans[span_idx as usize].clone()),
+        *node_id,
+    )?;
+    buf.push(r);
+    Ok(Flow::NextAfterCall) // #1: 呼び出し中に debug が始まった可能性を拾う
+}
+
+/// `Op::CallLocal` が段を積めなかったとき（関数でない値・既定値を省いた呼び出し・近道に載らない関数・`FRAMES` が偽）: 関数の値を
+/// 引数の下に差し込み、`Op::Call` と同じ道で呼ぶ（`LoadLocal(slot); ..; Call(..)` と同じ結果）。戻り値は段を積んだか。
+/// ⚠⚠ 戻り値を `Result<Flow, String>` にしないこと（call_speed_plan.md 3-1）。`run_normal` の腕が外の関数の `Result<Flow, String>`
+///   をそのまま返す形にすると、ループの状態（命令の位置など）がレジスタから枠へ追い出され、呼び出しの無い命令まで遅くなった
+///   （空のループ 23.4 → 34.4 ns）。`call_method_op` と同じく `bool` を返し、`Flow` は腕の中で作る。
+#[inline(never)]
+fn call_local_slow<const FRAMES: bool>(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    cells: &[Rc<RefCell<Value>>],
+    op: &Op,
+) -> Result<bool, String> {
+    let &Op::CallLocal(slot, argc, name_idx, mut_mask, span_idx, ref node_id) = op else { unreachable!("call_local_slow: {op:?}") };
+    let split = buf.len() - argc as usize;
+    let callee = buf[base + slot as usize].clone();
+    buf.insert(split, callee);
+    match call_op::<FRAMES>(interp, chunk, buf, base, cells, argc, mut_mask, name_idx as u32, span_idx, node_id)? {
+        Flow::Enter => Ok(true),
+        Flow::NextAfterCall => Ok(false),
+        _ => unreachable!("call_op returns Enter or NextAfterCall"),
+    }
+}
+
+/// `Op::CallGlobal` が段を積めなかったとき（初回のキャッシュの外れ・関数でない値・近道に載らない関数・`FRAMES` が偽）:
+/// `Op::LoadGlobal` と同じ手順で大域を引き（キャッシュの充填・組み込みの値・`NameError` の文言まで同じ）、`Op::Call` と同じ道で
+/// 呼ぶ。戻り値は段を積んだか（⚠ [`call_local_slow`] と同じく `bool` を返す）。
+/// ⚠ 名前は引数の評価の後に引く。コンパイラは引数が定数と局所変数の読み出しだけの呼び出しにだけ `CallGlobal` を出すので、
+///   `LoadGlobal` を先に読んだときと同じ値・同じ誤りになる（`Compiler::compile_global_call`）。
+#[inline(never)]
+fn call_global_slow<const FRAMES: bool>(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    cells: &[Rc<RefCell<Value>>],
+    op: &Op,
+) -> Result<bool, String> {
+    let &Op::CallGlobal(argc, name_idx, cache_idx, mut_mask, span_idx, ref node_id) = op else { unreachable!("call_global_slow: {op:?}") };
+    let cache = &chunk.global_caches[cache_idx as usize];
+    let epoch = interp.vm_slot_epoch();
+    let hit = cache.get(epoch).and_then(|idx| interp.vm_global_by_slot(idx));
+    let callee = match hit {
+        Some(v) => v,
+        None => {
+            let name = &chunk.names[name_idx as usize];
+            match interp.vm_global_slot_of(name) {
+                Some(idx) => {
+                    cache.fill(epoch, idx as u32);
+                    interp.vm_global_by_slot(idx).ok_or_else(|| format!("NameError: '{name}' is not defined"))?
+                }
+                None => interp.builtin_value(name).ok_or_else(|| format!("NameError: '{name}' is not defined"))?,
+            }
+        }
+    };
+    let split = buf.len() - argc as usize;
+    // 関数でない値（クラス・ネイティブの関数など）は段を積まないので、差し込まずに一般の道へ渡す
+    let flow = if !matches!(callee, Value::Function(_)) {
+        call_general(interp, chunk, buf, base, cells, split, Some(callee), mut_mask, name_idx as u32, span_idx, node_id)?
+    } else {
+        buf.insert(split, callee);
+        call_op::<FRAMES>(interp, chunk, buf, base, cells, argc, mut_mask, name_idx as u32, span_idx, node_id)?
+    };
+    match flow {
+        Flow::Enter => Ok(true),
+        Flow::NextAfterCall => Ok(false),
+        _ => unreachable!("call_op returns Enter or NextAfterCall"),
+    }
+}
+
+/// `FRAMES` は近道に載る Arrow の関数・メソッドの呼び出しを、同じループの中で段を積んで呼ぶか（[`Flow::Enter`]・`run_normal`
+/// だけが真。speed_plan.md 3-1）。偽なら今までどおり Rust の再帰で呼ぶ（`run_stepping` / `run_budgeted`）。
+#[inline(always)]
+/// `code` は `chunk.code`（呼ぶ側のループが持っている命令列。`run_normal` は段を移るときだけ取り直す・[`super::run_normal`]）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn exec_op<const FRAMES: bool>(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    code: &[Op],
     buf: &mut Vec<Value>,
     base: usize,
     ip: usize,
@@ -108,10 +889,28 @@ pub(super) fn exec_op(
     // #27-d 段階 2b: フレームのセル表（`n_cells == 0` の関数では空スライス）。
     cells: &[Rc<RefCell<Value>>],
 ) -> Result<Flow, String> {
-    match &chunk.code[ip] {
+    match &code[ip] {
         Op::Const(i) => buf.push(chunk.consts[*i as usize].clone()),
         Op::Nil => buf.push(Value::None),
         Op::LoadLocal(s) => {
+            // 何も持たない値は種類の振り分けなしに 16 バイトで写す（call_speed_plan.md 4-2）
+            if push_plain_copy(buf, base + *s as usize) {
+                return Ok(Flow::Next);
+            }
+            // ⚠ 関数の値（呼び出しの前の `LOAD_LOCAL f`）は積み場へ直接書く。`Value::clone` は種類ごとの腕で一時領域に
+            //   値を組んでから `push` で写す形になり、書いたばかりの値を幅の違う読み込みで読み直して止まる
+            //   （call_speed_plan.md 2-4）。`buf.push(Value::Function(f))` も同じ形になるので、欄に直接書く
+            if let Value::Function(f) = &buf[base + *s as usize] {
+                let f = f.clone();
+                buf.reserve(1);
+                let n = buf.len();
+                // SAFETY: `reserve(1)` で `n` 番の欄がある。書いてから長さを伸ばす
+                unsafe {
+                    std::ptr::write(buf.as_mut_ptr().add(n), Value::Function(f));
+                    buf.set_len(n + 1);
+                }
+                return Ok(Flow::Next);
+            }
             let v = buf[base + *s as usize].clone();
             buf.push(v);
         }
@@ -162,18 +961,21 @@ pub(super) fn exec_op(
             }
         }
         Op::StoreLocal(s) => {
-            let v = buf.pop().unwrap();
-            buf[base + *s as usize] = v;
+            // 頂上も古い値も何も持たない値なら 16 バイトで写す（call_speed_plan.md 4-2）
+            if !store_plain_copy(buf, base + *s as usize) {
+                let v = buf.pop().unwrap();
+                set_slot(&mut buf[base + *s as usize], v);
+            }
         }
         // 束縛の複製は `Interpreter::bind_copy` が唯一の実装（ツリーウォーク・ネイティブと共有・1-6）。
         Op::StoreLocalDeepCopy(s) => {
-            let v = interp.bind_copy(BindCopy::DeepCopy, buf.pop().unwrap())?;
-            buf[base + *s as usize] = v;
+            let v = bind_copy_fast(interp, BindCopy::DeepCopy, buf.pop().unwrap())?;
+            set_slot(&mut buf[base + *s as usize], v);
         }
         // `let x = <mut 変数>` と、関数の中の `freeze x`（`LoadLocal` + これ・タスク 1-9）。
         Op::StoreLocalCopyFreeze(s) => {
-            let v = interp.bind_copy(BindCopy::CopyFreeze, buf.pop().unwrap())?;
-            buf[base + *s as usize] = v;
+            let v = bind_copy_fast(interp, BindCopy::CopyFreeze, buf.pop().unwrap())?;
+            set_slot(&mut buf[base + *s as usize], v);
         }
         // `let x = <グローバル識別子>`（#27-c）。ソースの可変性は実行時にしか分からないので
         // `vm_let_value_from_ident`（`DeclKind::LetFromIdent` と**同一の実装**）へ委譲する。
@@ -193,11 +995,11 @@ pub(super) fn exec_op(
         // ⚠ 名前に反して `Instance` 以外も複製する（L2）。以前は `Instance` だけで、関数の中の
         //   `let it = ys[0]` が `ys[0]` と共有された（ツリーウォーク・最上位とずれていた・1-6）。
         Op::StoreLocalFreezeInstance(s) => {
-            let v = interp.bind_copy(BindCopy::CopyFreeze, buf.pop().unwrap())?;
-            buf[base + *s as usize] = v;
+            let v = bind_copy_fast(interp, BindCopy::CopyFreeze, buf.pop().unwrap())?;
+            set_slot(&mut buf[base + *s as usize], v);
         }
         Op::Pop => {
-            buf.pop();
+            pop_drop(buf);
         }
         // 案 B（2026-09-08）: `float` 注釈の宣言でストア直前に置かれる。
         // ツリーウォークの `coerce_binding` と同一の判断（`Int` のときだけ昇格・他は素通し）。
@@ -233,7 +1035,7 @@ pub(super) fn exec_op(
                 _ => None,
             };
             match r {
-                Some(v) => buf.push(v),
+                Some(v) => v.push(buf),
                 None => {
                     let l = buf[base + *a as usize].clone();
                     let rr = buf[base + *b as usize].clone();
@@ -254,7 +1056,7 @@ pub(super) fn exec_op(
                 cached_global_int(interp, chunk, *gb),
             ) {
                 if let Some(v) = int_binop_specialized(x, y, op) {
-                    buf.push(v);
+                    v.push(buf);
                     return Ok(Flow::Next);
                 }
             }
@@ -265,7 +1067,7 @@ pub(super) fn exec_op(
                 _ => None,
             };
             match r {
-                Some(v) => buf.push(v),
+                Some(v) => v.push(buf),
                 None => {
                     let v = apply_bin_fast(interp, op, a, b)?;
                     buf.push(v);
@@ -279,7 +1081,7 @@ pub(super) fn exec_op(
                 &chunk.consts[*ci as usize],
             ) {
                 if let Some(v) = int_binop_specialized(x, *y, op) {
-                    buf.push(v);
+                    v.push(buf);
                     return Ok(Flow::Next);
                 }
             }
@@ -289,7 +1091,7 @@ pub(super) fn exec_op(
                 _ => None,
             };
             match r {
-                Some(v) => buf.push(v),
+                Some(v) => v.push(buf),
                 None => {
                     let b = chunk.consts[*ci as usize].clone();
                     let v = apply_bin_fast(interp, op, a, b)?;
@@ -303,7 +1105,7 @@ pub(super) fn exec_op(
                 _ => None,
             };
             match r {
-                Some(v) => buf.push(v),
+                Some(v) => v.push(buf),
                 None => {
                     let l = buf[base + *a as usize].clone();
                     let rr = chunk.consts[*ci as usize].clone();
@@ -318,7 +1120,7 @@ pub(super) fn exec_op(
                 _ => None,
             };
             match r {
-                Some(v) => buf.push(v),
+                Some(v) => v.push(buf),
                 None => {
                     let l = buf[base + *a as usize].clone();
                     let rr = buf[base + *b as usize].clone();
@@ -333,7 +1135,7 @@ pub(super) fn exec_op(
                 _ => None,
             };
             match r {
-                Some(v) => buf.push(v),
+                Some(v) => v.push(buf),
                 None => {
                     let l = buf[base + *a as usize].clone();
                     let rr = chunk.consts[*ci as usize].clone();
@@ -351,10 +1153,7 @@ pub(super) fn exec_op(
                 _ => None,
             };
             match r {
-                Some(v) => {
-                    buf.truncate(n - 2);
-                    buf.push(v);
-                }
+                Some(v) => replace_top2(buf, v),
                 None => {
                     let b = buf.pop().unwrap();
                     let a = buf.pop().unwrap();
@@ -370,10 +1169,7 @@ pub(super) fn exec_op(
                 _ => None,
             };
             match r {
-                Some(v) => {
-                    buf.truncate(n - 2);
-                    buf.push(v);
-                }
+                Some(v) => replace_top2(buf, v),
                 None => {
                     let b = buf.pop().unwrap();
                     let a = buf.pop().unwrap();
@@ -398,13 +1194,20 @@ pub(super) fn exec_op(
                     let inst = inst_rc.borrow();
                     #[cfg(feature = "prof")]
                     crate::prof::note_ic(cache.get(inst.class.class_id).is_some(), cache.is_empty());
-                    if let Some((idx, _)) = inst.ic_slot(cache.0.get(), true, || &chunk.names[*name_idx as usize]) {
+                    if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || &chunk.names[*name_idx as usize]) {
                         if let Some(fv) = inst.field_value(idx) {
                             break 'get fv;
                         }
                     }
                 }
-                interp.get_attr_val(obj, &chunk.names[*name_idx as usize], Some(cache))?
+                let name = &chunk.names[*name_idx as usize];
+                // `Color.GREEN` / `C.K`（2-16）
+                if let Value::Class(cls) = &obj {
+                    if let Some(v) = class_member_fast(cls, name) {
+                        break 'get v;
+                    }
+                }
+                interp.get_attr_val(obj, name, Some(cache))?
             };
             buf.push(v);
         }
@@ -413,29 +1216,35 @@ pub(super) fn exec_op(
         // IC ミス・非 public・非インスタンスのときだけ clone してフルパスへ回す。
         Op::GetAttrLocal(slot, name_idx, cache_idx) => {
             let cache = &chunk.attr_caches[*cache_idx as usize];
-            let v = 'get: {
-                if let Value::Instance(inst_rc) = &buf[base + *slot as usize] {
+            // IC が当たれば欄から積み場の次の欄へ直接写す（[`write_field`] の注意・call_speed_plan.md 4-4）
+            buf.reserve(1);
+            let n = buf.len();
+            let p = buf.as_mut_ptr();
+            // SAFETY: `reserve(1)` で `n` 番の欄がある（この間 `buf` は伸ばさない）。`as_mut_ptr` は参照を作らないので、受け手の欄の
+            //   参照と次の欄への書き込みは重ならない。書いてから長さを伸ばす
+            unsafe {
+                if let Value::Instance(inst_rc) = &*p.add(base + *slot as usize) {
                     let inst = inst_rc.borrow();
                     #[cfg(feature = "prof")]
                     crate::prof::note_ic(cache.get(inst.class.class_id).is_some(), cache.is_empty());
-                    if let Some((idx, _)) = inst.ic_slot(cache.0.get(), true, || &chunk.names[*name_idx as usize]) {
-                        if let Some(fv) = inst.field_value(idx) {
-                            break 'get fv;
+                    if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || &chunk.names[*name_idx as usize]) {
+                        if write_field(&inst, idx, p.add(n)) {
+                            drop(inst);
+                            buf.set_len(n + 1);
+                            return Ok(Flow::Next);
                         }
                     }
                 }
-                let obj = buf[base + *slot as usize].clone();
-                interp.get_attr_val(obj, &chunk.names[*name_idx as usize], Some(cache))?
-            };
+            }
+            let obj = buf[base + *slot as usize].clone();
+            let v = interp.get_attr_val(obj, &chunk.names[*name_idx as usize], Some(cache))?;
             buf.push(v);
         }
-        // 書き込みの IC（2-3）。命中経路・ミス経路とも `attr_assign_ic`（ネイティブと共有）。
-        Op::SetAttr(name_idx, cache_idx) => {
-            let value = buf.pop().unwrap();
-            let obj = buf.pop().unwrap();
-            let cache = &chunk.attr_caches[*cache_idx as usize];
-            interp.attr_assign_ic(obj, &chunk.names[*name_idx as usize], value, Some(cache))?;
-        }
+        Op::GetAttrLocal2(slot, a_idx, b_idx) => get_attr_local2_op(interp, chunk, buf, base, *slot, *a_idx, *b_idx)?,
+        // 書き込みの IC（2-3）。命中経路・ミス経路とも `attr_assign_ic`（ネイティブと共有）。数・文字列の値の命中は `set_attr_op` の
+        // 短い道（speed_plan.md 3-2）
+        Op::SetAttr(name_idx, cache_idx) => set_attr_op(interp, chunk, buf, *name_idx, *cache_idx)?,
+        Op::SetAttrLocal(slot, name_idx) => set_attr_local_op(interp, chunk, buf, base, *slot, *name_idx)?,
         Op::Swap => {
             let n = buf.len();
             buf.swap(n - 1, n - 2);
@@ -461,17 +1270,14 @@ pub(super) fn exec_op(
             let r = interp.eval_cast_evaled(v, &chunk.names[*type_idx as usize])?;
             buf.push(r);
         }
-        Op::CallBuiltin(name_idx, argc) => {
-            let n = *argc as usize;
-            let split = buf.len() - n;
-            let args = buf.split_off(split); // arg0..argN-1（順序保持）
-            let name = &chunk.names[*name_idx as usize];
-            // #15d: グローバルに同名のユーザー束縛があれば組み込みではなくそちらを呼ぶ。
-            // ローカルのシャドウはコンパイル時に `slots.contains_key` で除外済みなので、
-            // 実行時に見るのはグローバルだけでよい。ツリーウォーク側の
-            // `builtin_is_shadowed` と同じ規則（`Value::Type` の自己名は組み込み登録なので除外）。
-            // 振り分けの本体はネイティブコードの組み込み呼び出しと共有する（native_object_access_plan.md 1-3）。
-            buf.push(interp.call_builtin_by_name_evaled(name, args)?);
+        Op::CallBuiltin(name_idx, argc, id) => {
+            call_builtin_op(interp, chunk, buf, *name_idx, *argc as usize, *id)?;
+        }
+        Op::CallType(id, name_idx, mut_mask, span_idx, node_id) => {
+            if !call_type_fast(interp, buf, *id) {
+                call_type_slow(interp, chunk, buf, base, cells, *id, *name_idx, *mut_mask, *span_idx, *node_id)?;
+                return Ok(Flow::NextAfterCall); // #1
+            }
         }
         // キーワード引数つきの組み込み呼び出し（#27-c）。`CallBuiltin` と同じ経路だが、
         // 引数名を一緒に渡して `eval_builtin_evaled_named` に解釈させる。
@@ -513,45 +1319,33 @@ pub(super) fn exec_op(
             buf.push(iter);
         }
         Op::ForIter(iter_slot, target_slot, exit_ip) => {
-            let iter_idx = base + *iter_slot as usize;
-            // 高速パス: Generator（range/list/str/set/tuple/gen __iter__ の実体）は
-            // index を直接進める（eval_method_call のディスパッチを丸ごと回避）。
-            // メソッド呼び出しの Generator "next" アームと同一意味論。
-            // ⚠⚠ **借用を握ったまま再開しない**（B13）。以前は `state.borrow_mut()` を
-            //    握ったまま値を取っていた。中断を入れた今、その中で本体を走らせると
-            //    `RefCell already mutably borrowed` で**プロセスごと落ちる**。
-            //    ⇒ `Rc` だけ複製して借用を落としてから `gen_next` へ。
-            let gen_rc = match &buf[iter_idx] {
-                Value::Generator(state) => Some(state.clone()),
-                _ => None, // 非 Generator（カスタムイテレータ）はフォールバック
+            if !for_iter_next(interp, chunk, ip, buf, base + *iter_slot as usize, base + *target_slot as usize)? {
+                return Ok(Flow::Jump(*exit_ip as usize));
+            }
+        }
+        Op::ForRangePrep(slot, argc) => {
+            for_range_prep(interp, buf, base + *slot as usize, *argc as usize)?;
+        }
+        Op::ForRange(slot, target_slot, exit_ip) => {
+            let c = base + *slot as usize;
+            let now = match (&buf[c], &buf[c + 1], &buf[c + 2]) {
+                (Value::Int(cur), Value::Int(stop), Value::Int(step)) => Some((*cur, *stop, *step)),
+                _ => None,
             };
-            let next: Option<Option<Value>> = match gen_rc {
-                Some(state) => Some(interp.gen_next(&state)?),
-                None => None,
-            };
-            match next {
-                Some(Some(val)) => {
-                    // Python の物を `mut` でないループ変数で受けたら誤り（D-11・普通の値は判別子を見るだけ）
-                    if matches!(val, Value::PyObject(_)) {
-                        for_target_check(interp, chunk, ip, &val)?;
+            match now {
+                Some((cur, stop, step)) => {
+                    if !range_has(cur, stop, step) {
+                        return Ok(Flow::Jump(*exit_ip as usize));
                     }
-                    buf[base + *target_slot as usize] = val
+                    // 次の数が i64 を越えるなら `stop`（次の歩で尽きる・`range_list` と同じ）
+                    if let Value::Int(n) = &mut buf[c] {
+                        *n = cur.checked_add(step).unwrap_or(stop);
+                    }
+                    set_slot(&mut buf[base + *target_slot as usize], Value::Int(cur));
                 }
-                Some(None) => return Ok(Flow::Jump(*exit_ip as usize)),
                 None => {
-                    // フォールバック: カスタムイテレータ等は .next() を呼ぶ。
-                    let iter = buf[iter_idx].clone();
-                    match interp.eval_method_call(iter, "next", &[], None) {
-                        Ok(item) => {
-                            if matches!(item, Value::PyObject(_)) {
-                                for_target_check(interp, chunk, ip, &item)?;
-                            }
-                            buf[base + *target_slot as usize] = item
-                        }
-                        Err(ref e) if e.starts_with("EndOfIteration") => {
-                            return Ok(Flow::Jump(*exit_ip as usize))
-                        }
-                        Err(e) => return Err(e),
+                    if !for_iter_next_cold(interp, chunk, ip, buf, c, base + *target_slot as usize)? {
+                        return Ok(Flow::Jump(*exit_ip as usize));
                     }
                 }
             }
@@ -559,7 +1353,9 @@ pub(super) fn exec_op(
         Op::Jump(t) => return Ok(Flow::Jump(*t as usize)),
         Op::JumpIfFalse(t) => {
             let c = buf.pop().unwrap();
-            if !truthy_fast(interp, &c)? {
+            let truthy = truthy_fast(interp, &c)?;
+            drop_value(c);
+            if !truthy {
                 return Ok(Flow::Jump(*t as usize));
             }
         }
@@ -568,124 +1364,85 @@ pub(super) fn exec_op(
             if !truthy {
                 return Ok(Flow::Jump(*t as usize));
             }
-            buf.pop();
+            pop_drop(buf);
         }
         Op::JumpIfTrueOrPop(t) => {
             let truthy = truthy_fast(interp, buf.last().unwrap())?;
             if truthy {
                 return Ok(Flow::Jump(*t as usize));
             }
-            buf.pop();
+            pop_drop(buf);
         }
         Op::Call(argc, mut_mask, name_idx, span_idx, node_id) => {
-            let n = *argc as usize;
-            let split = buf.len() - n;
-            // ⚠ `split_off` で一度 `Vec` に出すと、`evaled` と合わせて呼び出しのたびに 2 回確保する
-            //   （`CallMethodLocal` と同じ・copy_alloc_speed_plan.md 6-3）。引数を取り出してから呼ぶ物を取る
-            let mut evaled = interp.take_evaled_buf();
-            evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mut_mask >> i) & 1 == 1)));
-            let callee = buf.pop().unwrap();
-            let _disjoint = note_disjoint_args(interp, *mut_mask, &evaled, *node_id);
-            // native の `mut` ポインタ書き戻し（#48）。
-            //
-            // ⚠⚠ ここに置いてよいのは **discriminant 1 個の判定だけ**。`exec_op` は
-            // `#[inline(always)]` なので、副表の `is_empty()`／ハッシュ引き／`has_writeback()`
-            // （`ptr_params` の線形走査）をここへ展開すると、**native を 1 度も呼ばない
-            // Chunk のホットループまで巻き添えで遅くなる**（実測: `fn_call` / `closure_call` /
-            // `block_expr` が 0.91x。`f(mut x)` は普通に書かれるので副表はまず空にならない）。
-            // 判定の残りと本体は `#[inline(never)]` の `native_call_with_wb` に置く。
-            if let Value::NativeFunction(fn_ref) = &callee {
-                // 計測（`--features prof`）: 呼び先本体を `Call` と別バケットにする。
-                #[cfg(feature = "prof")]
-                crate::prof::note_native_callee();
-                let fn_ref = fn_ref.clone();
-                let r = native_call_with_wb(
-                    interp, chunk, buf, base, cells, &fn_ref, evaled, node_id,
-                )?;
-                buf.push(r);
-                return Ok(Flow::NextAfterCall);
-            }
-            // 呼び出し元名・位置をトレースバック用に渡す（V-E）。
-            // `node_id` は FFI 境界検査の宣言型キー（#22-b）。
-            let r = interp.call_value_evaled(
-                callee,
-                evaled,
-                &chunk.names[*name_idx as usize],
-                Some(chunk.spans[*span_idx as usize].clone()),
-                *node_id,
-            )?;
-            buf.push(r);
-            return Ok(Flow::NextAfterCall); // #1: 呼び出し中に debug が始まった可能性を拾う
+            return call_op::<FRAMES>(interp, chunk, buf, base, cells, *argc, *mut_mask, *name_idx, *span_idx, node_id);
         }
-        // 超命令（#16 段階(b)(i)）: レシーバを frame から直接取る。`CallMethod` と同一意味論。
-        Op::CallMethodLocal(slot, name_idx, argc, mut_mask, node_id) => {
-            let n = *argc as usize;
-            let split = buf.len() - n;
-            // ⚠ `split_off` で一度 `Vec` に出すと、`evaled` と合わせて呼び出しのたびに 2 回確保する（pandas_import_plan.md の 4-2）
-            // 並びは置き場から取る（6-3）
-            let mut evaled = interp.take_evaled_buf();
-            evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mut_mask >> i) & 1 == 1)));
-            let _disjoint = note_disjoint_args(interp, *mut_mask, &evaled, *node_id);
-            // レシーバは呼び先の `self` として所有権が要るので clone は避けられないが、
-            // `LoadLocal` の op ディスパッチと push/pop は省ける。
-            let obj = buf[base + *slot as usize].clone();
-            let name = &chunk.names[*name_idx as usize];
-            let r = if matches!(obj, Value::Instance(_)) {
-                interp.call_instance_method_evaled(
-                    obj, name, evaled,
-                    Some(&chunk.attr_caches[*name_idx as usize]), None,
-                    crate::vm::op::recv_is_mut(*mut_mask, n),
-                )?
-            } else if let Some((fn_ref, wb)) = (matches!(obj, Value::Namespace(_)))
-                .then(|| wb_native_method(chunk, &obj, name, node_id))
-                .flatten()
-            {
-                // native の `mut` ポインタ書き戻し（#48）
-                let (vals, flags) = interp.native_positional(&fn_ref, evaled)?;
-                let mut out = Vec::new();
-                let r = interp.dispatch_native_evaled_wb(&fn_ref, vals, &flags, wb.mask, &mut out)?;
-                apply_writeback(interp, chunk, buf, base, cells, wb, out)?;
-                r
-            } else {
-                interp.vm_method_call_other(obj, name, evaled, *node_id, chunk)?
-            };
-            buf.push(r);
+        Op::CallLocal(slot, argc, name_idx, mut_mask, span_idx, node_id) => {
+            // 関数の値を積まずに枠から読んで段を積む（call_speed_plan.md 3-1）。外れたら何も変えずに外の関数へ（⚠ 外の関数は
+            // `bool` を返す・[`call_local_slow`] の注意）
+            let split = buf.len() - *argc as usize;
+            if FRAMES {
+                let span = &chunk.spans[*span_idx as usize];
+                let name = &chunk.names[*name_idx as usize];
+                match interp.vm_enter_fn::<true>(buf, base + *slot as usize, split, *mut_mask, *node_id, name, *span_idx, Some(span)) {
+                    Ok(EnterCall::Entered) => return Ok(Flow::Enter),
+                    Ok(EnterCall::Done) => return Ok(Flow::NextAfterCall),
+                    Ok(EnterCall::NotTaken) => {}
+                    Err(e) => {
+                        buf.truncate(split);
+                        return Err(e);
+                    }
+                }
+            }
+            if call_local_slow::<FRAMES>(interp, chunk, buf, base, cells, &code[ip])? {
+                return Ok(Flow::Enter);
+            }
             return Ok(Flow::NextAfterCall); // #1
         }
-        Op::CallMethod(name_idx, argc, mut_mask, node_id) => {
-            let n = *argc as usize;
-            let split = buf.len() - n;
-            let mut evaled = interp.take_evaled_buf();
-            evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mut_mask >> i) & 1 == 1)));
-            let _disjoint = note_disjoint_args(interp, *mut_mask, &evaled, *node_id);
-            let obj = buf.pop().unwrap();
-            // メソッドはツリーウォークと同じく call_span=None（degraded フレームで一致）。
-            let name = &chunk.names[*name_idx as usize];
-            let r = if matches!(obj, Value::Instance(_)) {
-                interp.call_instance_method_evaled(
-                    obj, name, evaled,
-                    Some(&chunk.attr_caches[*name_idx as usize]), None,
-                    crate::vm::op::recv_is_mut(*mut_mask, n),
-                )?
-            } else if let Some((fn_ref, wb)) = (matches!(obj, Value::Namespace(_)))
-                .then(|| wb_native_method(chunk, &obj, name, node_id))
-                .flatten()
-            {
-                // native の `mut` ポインタ書き戻し（#48）。`mod.func(mut x)` の形はここに来る。
-                let (vals, flags) = interp.native_positional(&fn_ref, evaled)?;
-                let mut out = Vec::new();
-                let r = interp.dispatch_native_evaled_wb(&fn_ref, vals, &flags, wb.mask, &mut out)?;
-                apply_writeback(interp, chunk, buf, base, cells, wb, out)?;
-                r
-            } else {
-                interp.vm_method_call_other(obj, name, evaled, *node_id, chunk)?
-            };
-            buf.push(r);
+        Op::CallGlobal(argc, name_idx, cache_idx, mut_mask, span_idx, node_id) => {
+            // 関数の値を積まずに大域から読んで段を積む（call_speed_plan.md 3-1）。外れたら何も変えずに外の関数へ（⚠ `bool` を返す）
+            if FRAMES {
+                let split = buf.len() - *argc as usize;
+                let span = &chunk.spans[*span_idx as usize];
+                let name = &chunk.names[*name_idx as usize];
+                let cache = &chunk.global_caches[*cache_idx as usize];
+                match interp.vm_enter_global_fn(buf, cache, split, *mut_mask, *node_id, name, *span_idx, Some(span)) {
+                    Ok(EnterCall::Entered) => return Ok(Flow::Enter),
+                    Ok(EnterCall::Done) => return Ok(Flow::NextAfterCall),
+                    Ok(EnterCall::NotTaken) => {}
+                    Err(e) => {
+                        buf.truncate(split);
+                        return Err(e);
+                    }
+                }
+            }
+            if call_global_slow::<FRAMES>(interp, chunk, buf, base, cells, &code[ip])? {
+                return Ok(Flow::Enter);
+            }
+            return Ok(Flow::NextAfterCall); // #1
+        }
+        // 超命令（#16 段階(b)(i)）: レシーバを frame から直接取る。`CallMethod` と同一意味論。
+        Op::CallMethodLocal(slot, name_idx, argc, mut_mask, node_id, id) => {
+            let local = Some(base + *slot as usize);
+            if call_method_op::<FRAMES>(interp, chunk, buf, base, cells, local, *name_idx, *argc as usize, *mut_mask, node_id, *id)? {
+                return Ok(Flow::Enter);
+            }
+            return Ok(Flow::NextAfterCall); // #1
+        }
+        Op::CallMethod(name_idx, argc, mut_mask, node_id, id) => {
+            if call_method_op::<FRAMES>(interp, chunk, buf, base, cells, None, *name_idx, *argc as usize, *mut_mask, node_id, *id)? {
+                return Ok(Flow::Enter);
+            }
             return Ok(Flow::NextAfterCall); // #1
         }
         // キーワード／可変長引数つきのメソッド呼び出し（#27-c）。
         // `CallMethod` との違いは**引数名を添えること**だけ（dispatcher は同一）。
         Op::CallMethodKw(kw_idx) => {
+            // IC の当たるメソッドなら、宣言の順の位置引数に並べ直してコールスタックに積む（speed_plan.md 3-10）。外れたら何も変えずに下へ
+            if FRAMES {
+                if let Some(flow) = call_method_kw_frames(interp, chunk, buf, *kw_idx)? {
+                    return Ok(flow);
+                }
+            }
             let kw = &chunk.kw_calls[*kw_idx as usize];
             let n = kw.argc as usize;
             let split = buf.len() - n;
@@ -720,13 +1477,13 @@ pub(super) fn exec_op(
         Op::ReturnNil => return Ok(Flow::Return(Value::None)),
         // ── 例外処理（Phase V-C） ──
         Op::SetupTry(handler_ip) => {
-            handlers.push(Handler {
-                handler_ip: *handler_ip as usize,
-                stack_len: buf.len(),
-            });
+            handlers.push(Handler::try_body(*handler_ip as usize, buf.len()));
         }
+        // `try` の本体を抜ける・例外の処理を終える
         Op::PopTry => {
-            handlers.pop();
+            if let Some(h) = handlers.pop() {
+                h.leave(interp);
+            }
         }
         Op::Raise(span_idx) => {
             let exc = buf.pop().unwrap();
@@ -855,6 +1612,12 @@ pub(super) fn exec_op(
         Op::CallKw(i) => {
             // #27-c: キーワード/可変長引数つき呼び出し。スタック配置は `Op::Call` と同じで、
             // 引数名だけ副表から取る（`eval_call_args` が作る 3 つ組と同じ形にする）。
+            // 関数の値を呼ぶなら、宣言の順の位置引数に並べ直してコールスタックに積む（speed_plan.md 3-10）。外れたら何も変えずに下へ
+            if FRAMES {
+                if let Some(flow) = call_kw_frames(interp, chunk, buf, *i)? {
+                    return Ok(flow);
+                }
+            }
             let kc = &chunk.kw_calls[*i as usize];
             let n = kc.argc as usize;
             let split = buf.len() - n;
@@ -899,7 +1662,7 @@ pub(super) fn exec_op(
         Op::LetTuple(i) => {
             // #27-c: `let a, b = t`。本体は `#[inline(never)]`（`exec_op` を太らせない）。
             let v = buf.pop().unwrap();
-            let_tuple(interp, chunk, buf, base, *i, v)?;
+            let_tuple(interp, chunk, buf, base, cells, *i, v)?;
         }
         Op::FreezeVar(ni, si) => {
             // #27-c: `freeze x`。意味論はツリーウォークと同じ 1 実装。
@@ -931,7 +1694,7 @@ pub(super) fn exec_op(
         }
         Op::LoadSelfClass => {
             // #27: メソッド本体の `Self`。ツリーウォークが宣言する `Self` と同じ値
-            // （`run_vm_method` が設定した `current_class`）。
+            // （受け手のクラス・`Interpreter::class_context`）。
             match interp.vm_self_class() {
                 Some(v) => buf.push(v),
                 None => return Err("NameError: 'Self' is not defined".to_string()),
@@ -961,10 +1724,13 @@ pub(super) fn exec_op(
             return Ok(Flow::NextAfterCall);
         }
         Op::Subscript => {
-            let key = buf.pop().unwrap();
-            let obj = buf.pop().unwrap();
-            let v = interp.eval_subscript(obj, key)?;
-            buf.push(v);
+            subscript_op(interp, buf)?;
+        }
+        Op::SubscriptLocal(slot) => {
+            subscript_local_op(interp, buf, base + *slot as usize)?;
+        }
+        Op::SubscriptSlice => {
+            subscript_slice_op(interp, buf)?;
         }
         Op::CheckPyRead(node_id) => {
             let v = buf.pop().unwrap();
@@ -972,10 +1738,10 @@ pub(super) fn exec_op(
             buf.push(v);
         }
         Op::SetIndex => {
-            let value = buf.pop().unwrap();
-            let key = buf.pop().unwrap();
-            let obj = buf.pop().unwrap();
-            interp.eval_setitem(obj, key, value)?;
+            set_index_op(interp, buf)?;
+        }
+        Op::SetIndexLocal(slot) => {
+            set_index_local_op(interp, buf, base + *slot as usize)?;
         }
         Op::MetaInfo(n) => {
             let name = &chunk.names[*n as usize];
@@ -1053,6 +1819,7 @@ pub(super) fn exec_op(
                 .collect();
             interp.vm_async_submit(mgr, &block.body, captured)?;
         }
+
     }
     Ok(Flow::Next)
 }

@@ -1,0 +1,91 @@
+# nested_attr_read.ar — 入れ子の読み `local.a.b`（speed_plan.md 3-2 の `GetAttrLocal2`）が、2 命令（`GetAttrLocal` → `GetAttr`）と同じ結果になること
+# 両方の IC が当たり、`a` が値の箱に入ったインスタンスなら、途中のインスタンスを写さずに読む。外れたら 2 命令と同じ手順
+# （1 つの場所に別のクラスの受け手が来る・非公開のフィールドは IC に載らない）。
+# IC は 1 回目で埋まるので、どれもループで回す。
+from ...lib.check import check_eq
+
+class V:
+    mut x: float
+    mut y: float
+
+class Tag:
+    mut name: str
+
+class Body:
+    mut pos: V
+    mut tag: Tag
+    mut n: int
+
+    fn sum_pos(let self) -> float:
+        return self.pos.x + self.pos.y
+
+trait Named:
+    fn label(let self) -> str:
+        ...
+
+class A(Named):
+    mut tag: Tag
+
+    fn label(let self) -> str:
+        return self.tag.name
+
+class B(Named):
+    mut extra: int
+    mut tag: Tag
+
+    fn label(let self) -> str:
+        return self.tag.name + "!"
+
+class Secret:
+    private:
+    mut inner: V
+
+    public:
+    fn __init__(mut self, let x: float) -> None:
+        self.inner = V(x, 0.0)
+
+    fn peek(let self) -> float:
+        return self.inner.x
+
+class W:
+    mut k: int
+    mut v: V
+
+fn read_w(let w: W) -> float:
+    mut s = 0.0
+    mut i = 0
+    while i < 3:
+        s = s + w.v.x
+        i += 1
+    return s
+
+fn sum_x(let bs: list[Body]) -> float:
+    mut s = 0.0
+    for b in bs:
+        s = s + b.pos.x
+    return s
+
+fn names(let xs: list[Named]) -> str:
+    mut out = ""
+    for x in xs:
+        out = out + x.label()
+    return out
+
+fn tag_names(let a: A, let b: B) -> str:
+    mut out = ""
+    mut i = 0
+    while i < 3:
+        out = out + a.tag.name + b.tag.name
+        i += 1
+    return out
+
+let bodies = [Body(V(1.0, 2.0), Tag("p"), 1), Body(V(3.0, 4.0), Tag("q"), 2), Body(V(5.0, 6.0), Tag("r"), 3)]
+mut i = 0
+while i < 3:
+    check_eq(sum_x(bodies), 9.0, "a raw-layout field read through a boxed instance field")
+    check_eq(bodies[1].sum_pos(), 7.0, "self.pos.x inside a method")
+    check_eq(names([A(Tag("a")), B(0, Tag("b")), A(Tag("c"))]), "ab!c", "one read site, receivers of two classes with the field at different places")
+    check_eq(Secret(2.5).peek(), 2.5, "a private middle field read inside the class")
+    check_eq(tag_names(A(Tag("x")), B(1, Tag("y"))), "xyxyxy", "two read sites")
+    check_eq(read_w(W(9, V(1.0, 2.0))), 3.0, "the inner field is found by its own IC")
+    i += 1

@@ -9,9 +9,9 @@ use super::{Interpreter, Value};
 /// ヘルパー: セットに要素を重複なしで追加する。
 ///
 /// ⚠ `Result` を返すのは `values_eq` が循環参照で `RecursionError` を返しうるため（B2-a）。
-fn set_insert(set: &mut Vec<Value>, item: Value, interp: &Interpreter) -> Result<(), String> {
-    if !interp.contains_eq(set, &item)? {
-        set.push(item);
+fn set_insert(set: &mut crate::interpreter::SetData, item: Value, interp: &Interpreter) -> Result<(), String> {
+    if !interp.set_contains(set, &item)? {
+        set.push_new(item);
     }
     Ok(())
 }
@@ -50,6 +50,13 @@ fn normalize_slice_bound_stop(end: Option<i64>, len: i64) -> usize {
     }
 }
 
+/// step=1 のスライスの位置の範囲（Python と同じ切り詰め・空なら長さ 0）。
+pub(crate) fn contiguous_slice(len: usize, begin: Option<i64>, end: Option<i64>) -> std::ops::Range<usize> {
+    let start = normalize_slice_bound_start(begin, len as i64);
+    let stop = normalize_slice_bound_stop(end, len as i64);
+    start..stop.max(start)
+}
+
 /// Arrow の list・str・bytes・tuple を切り出すときのスライスの境界（省略は `None`）。int・`Index` でなければ CPython と
 /// 同じ `TypeError`（pandas_import_plan.md 2-3）。
 /// ⚠ スライスは境界に何でも持てる（`slice_from_values`・Python へ `"a":"c"` を渡すため）ので、ここで確かめる。以前は
@@ -84,7 +91,7 @@ fn value_as_index(val: &Value) -> Option<i64> {
 }
 
 /// Python 互換のスライスインデックスリストを返す（`obj[begin:end:step]`）。
-fn compute_slice_indices(len: i64, begin: Option<i64>, end: Option<i64>, step: i64) -> Vec<usize> {
+pub(crate) fn compute_slice_indices(len: i64, begin: Option<i64>, end: Option<i64>, step: i64) -> Vec<usize> {
     let (start, stop) = if step > 0 {
         let s = match begin {
             None => 0,
@@ -199,9 +206,15 @@ fn get_arg<'a>(
 mod core;
 mod calls;
 mod builtins;
+// 番号で呼ぶ組み込み（speed_plan.md 2-13）
+mod builtin_fast;
+pub(crate) use builtin_fast::FastBuiltin;
+pub(crate) use builtin_fast::{fast_float, fast_int, fast_len, fast_ord, float_text, int_digits, int_text};
 mod py_builtins;
 // 値として使える組み込みの名前（タスク 1-7）。表示（`ops/display.rs`）・型検査の名前の表の突き合わせが使う。
 pub(crate) use builtins::is_builtin_function_name;
+// `range` の数の並びの規則（VM の `for t in range(..)` が共有する・speed_plan.md 3-8）
+pub(crate) use builtins::{range_bounds, range_has};
 #[cfg(test)]
 pub(crate) use builtins::BUILTIN_VALUE_NAMES;
 // ⚠ 評価コアビルド（`native` 無効）では同名スタブへ差し替える（評価コア切り出し #2）。

@@ -1,0 +1,54 @@
+# native_builtin_methods.ar — コンパイル済みコードが list / str のメソッドを番号で呼んでも VM と同じ（speed_plan.md 2-4）
+# VM 側は gate/lang/collections/builtin_methods.ar が同じ値を確かめる。
+import test_modules.native_builtin_methods_module as m
+from ..lib.check import check_eq
+
+fn fails(let f: function[]->Any) -> str:
+    try:
+        f()
+    except IndexError as e:
+        return "IndexError: " + str(e)
+    except ValueError as e:
+        return "ValueError: " + str(e)
+    except TypeError as e:
+        return "TypeError: " + str(e)
+    return "no error"
+
+check_eq(m.grow_floats(4), [0.0, 0.5, 1.0, 1.5], "append float")
+check_eq(m.grow_ints(3), [100, 0, 1, 4, 1099511627776], "append int")
+check_eq(m.grow_texts(["a", "é"]), ["a!", "a", "é!", "é"], "append str")
+check_eq(m.grow_mixed("a"), [1, 2.5, True, None, "a", [1, 2], (1, "t")], "append Any")
+mut p = m.Point(1)
+check_eq(m.store_points(p), [1001, 2, 50, 2], "append copies instances")
+check_eq(m.store_lists(), [2, 2, 2], "append copies lists")
+check_eq(m.append_result(3), True, "append returns None")
+check_eq(m.pop_all(4), [6, 4, 2, 0], "pop")
+check_eq(m.pop_float(1.5, 4.0), 2.5, "pop float")
+check_eq(m.while_iterating(5), [1, 2, 11, 12, 2], "append while iterating")
+check_eq(fails(m.pop_empty), "IndexError: pop from empty list", "pop from empty list")
+mut b = m.Bag([])
+check_eq(m.use_bag(b), ["40", "split by -", "popped", "append 4"], "methods of a class with the same names")
+
+check_eq(m.cases(" aB-é\t"), [" AB-É\t", " ab-é\t", "aB-é", "aB-é\t", " aB-é"], "cases and strip")
+check_eq(m.cases("ß日x"), ["SS日X", "ß日x", "ß日x", "ß日x", "ß日x"], "non-ASCII")
+check_eq(m.cases(""), ["", "", "", "", ""], "empty")
+check_eq(m.strip_with("--a-", "-"), ["a", "a-", "--a"], "strip with characters")
+check_eq(m.splits("a-b--c-", "-"), ["a", "b", "", "c", ""], "split by a character")
+check_eq(m.splits("a--b----c", "--"), ["a", "b", "", "c"], "split by a text")
+check_eq(m.splits("aéb日é", "é"), ["a", "b日", ""], "split by a non-ASCII character")
+check_eq(m.splits("", ","), [""], "split an empty text")
+check_eq(m.split_words("  a\tbc \n d "), ["a", "bc", "d"], "split by whitespace")
+check_eq(m.split_limit("a,b,c", ",", 1), ["a", "b,c"], "split with a limit")
+check_eq([m.join_list(", ", ["a", "é", ""]), m.join_list("-", []), m.join_list("", ["x", "y"])], ["a, é, ", "", "xy"], "join")
+check_eq(m.join_any("|", [1, "a", None, 2.5]), "1|a|None|2.5", "join of other values")
+check_eq(m.join_tuple("/", "p", "q"), "p/q/p", "join a tuple")
+check_eq(m.replaces("a-b-a", "a", "xy"), ["xy-b-xy", "xy-b-a", "aabaa"], "replace")
+check_eq(m.replaces("日本-日", "日", ""), ["本-", "本-日", "日本日日"], "replace non-ASCII")
+check_eq(m.replaces("abab", "ab", "c")[0], "cc", "replace a longer text")
+check_eq(m.tests("日b日本", "日"), [True, False, 0, True, 2], "startswith, endswith, find")
+check_eq(m.tests("ab", "x"), [False, False, -1, False, -1], "not found")
+check_eq(m.tests("日本b", "b"), [False, True, 2, False, 2], "find counts characters")
+check_eq(m.count_prefix(["ab", "abz", "b", "a"], "a"), 2, "methods in conditions")
+check_eq(m.chain("  banana "), "B-a>N-a>N-a>", "chain")
+check_eq(m.concat("a", "é", 2), ["aé", "aé", "aéaé", "", "a2é"], "concatenation")
+check_eq(m.bytes_methods(b"a-b"), [b"A-B", [b"a", b"b"], 2], "bytes are another receiver")

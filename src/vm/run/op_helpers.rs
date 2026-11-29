@@ -32,7 +32,7 @@ pub(super) fn declared_slots(chunk: &Chunk, ip: usize) -> Vec<bool> {
             | Op::StoreLocalFromIdent(s, _)
             | Op::StoreLocalImplicit(s, _)
             | Op::ListAppendLocal(s) => *s as usize,
-            Op::ForIter(_, target, _) => *target as usize,
+            Op::ForIter(_, target, _) | Op::ForRange(_, target, _) => *target as usize,
             _ => continue,
         };
         if let Some(d) = declared.get_mut(slot) {
@@ -261,7 +261,9 @@ pub(super) fn make_fn(
         }
     }
     let slot = base + d.slot as usize;
-    let existing = std::mem::replace(&mut buf[slot], Value::None);
+    // 枠の値を多重定義の相手にするのは、同じブロックで先に書いた同名の `fn` だけ（known_bugs.md #42）。
+    let prev = std::mem::replace(&mut buf[slot], Value::None);
+    let existing = if d.merge { prev } else { Value::None };
     // 入れ子 `gen`（B13 段階 E）。捕捉の集め方はここまで完全に同じで、作る値だけが違う。
     if d.is_generator {
         buf[slot] = interp.make_nested_gen_value(
@@ -373,18 +375,22 @@ pub(super) fn let_tuple(
     chunk: &Chunk,
     buf: &mut [Value],
     base: usize,
+    cells: &[Rc<RefCell<Value>>],
     idx: u32,
     v: Value,
 ) -> Result<(), String> {
     let decl = &chunk.tuple_decls[idx as usize];
+    let share = decl.share.shares(interp, &chunk.names);
     if decl.slots.is_empty() {
         // 最上位の宣言文: スコープへ宣言する（「既に宣言済み」検査もそちらが行う）。
-        interp.exec_let_tuple_evaled(&decl.targets, v)?;
+        interp.exec_let_tuple_evaled(&decl.targets, v, share)?;
         return Ok(());
     }
-    for (i, val) in interp.let_tuple_values(&decl.targets, v)? {
+    for (i, val) in interp.let_tuple_values(&decl.targets, v, share)? {
         if let Some(slot) = decl.slots[i] {
             buf[base + slot as usize] = val;
+        } else if let Some(cell) = decl.cells[i] {
+            *cells[cell as usize].borrow_mut() = val;
         }
     }
     Ok(())

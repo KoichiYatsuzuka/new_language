@@ -1,0 +1,47 @@
+# trait_method_types.ar — trait の型の受け手のメソッドの結果は、trait の宣言の型（speed_plan.md の U-3・D-11）
+#
+# 実装の戻り値の型が trait の宣言と同じことは型検査が確かめているので、宣言の型を付ける。クラスが trait の既定の実装を
+# 使う呼び出しも同じ。⚠ 以前は結果に型が無く（どの使い方も黙って通った）、引数も検査していなかった。
+# 弾かれる例は trait_method_types_error.ar
+from ...lib.check import check_eq
+import trait_method_mods.shapes as m
+
+trait Shape:
+    fn area(self) -> float:
+        ...
+    fn scaled(self, let k: float) -> float:
+        ...
+    fn name(self) -> str:
+        return "shape"
+
+class Sq(Shape):
+    mut side: float
+    fn area(self) -> float:
+        return self.side * self.side
+    fn scaled(self, let k: float) -> float:
+        return self.area() * k
+
+class Named(Shape):
+    fn area(self) -> float:
+        return 0.0
+    fn scaled(self, let k: float) -> float:
+        return k
+    fn name(self) -> str:
+        return "named"
+
+fn uses(let s: Shape) -> list[Any]:
+    let a: float = s.area()
+    let b = s.scaled(2.0) + 1.0
+    # 結果が str と分かるので、str のメソッドを型の上でも呼べる
+    let n = s.name().upper()
+    return [a, b, n]
+check_eq([uses(Sq(3.0)), uses(Named())], [[9.0, 19.0, "SHAPE"], [0.0, 3.0, "NAMED"]], "trait receivers")
+
+# クラスの値が trait の既定の実装を呼ぶ
+check_eq(Sq(1.0).name() + "!", "shape!", "a default method")
+
+# 取り込んだモジュールの trait
+fn other(let s: m.Shape) -> float:
+    let x: float = s.area()
+    return x + float(len(s.label()))
+check_eq(other(m.Sq(2.0)), 9.0, "a trait of another module")

@@ -12,7 +12,6 @@
 // the interpreter held in CURRENT_INTERP.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 
 use super::{Interpreter, Value};
 
@@ -57,7 +56,7 @@ impl Default for ErrSlot {
 
 impl ErrSlot {
     /// スロットの内容を `"TypeName: message"` 形式のエラー文字列に変換する。
-    /// 既存の raise 経路（`take_pending_raise` 後のフォーマット）と同じ形式。
+    /// 既存の raise 経路（`"<型>: <文>"`）と同じ形式。
     pub fn to_error_string(&self) -> String {
         let read = |p: *const u8, n: u64| -> String {
             if p.is_null() || n == 0 {
@@ -183,9 +182,7 @@ struct NativeCallState {
     ///   （`pushing_fns`・9-2）、その中の `len(x)`（`__len__` がコンパイル済み）をループで呼ぶと回数だけ溜まった。
     nested_saves: Vec<usize>,
     /// Error set by a callback on failure; checked after each native call.
-    error: Option<String>,
-    /// Exception raised by CB_RAISE; (type_name, message) pair.
-    pending_raise: Option<(String, String)>,
+    error: ErrorSlot,
     /// Scratch C-string buffers produced by `ar_to_cstr`; cleared at outermost exit.
     cstr_bufs: Vec<Vec<u8>>,
     /// `ArPtrProtocol` arguments built by `ar_protocol_arg` (their element-type strings); cleared at outermost exit (4-4).
@@ -197,11 +194,17 @@ struct NativeCallState {
     /// ⚠ キーは**クラスの番号**（`class_id`・11-4）。以前は素のクラス名で、本体（や別のモジュール）の同じ名前のクラスの
     ///   生成・メソッド呼び出しでも、コンパイル済みのモジュールのメソッドが呼ばれていた（型はモジュールごとに別・10-8）。
     /// ⚠ 外側の表は FxHash（`ClassIdMap`・copy_alloc_speed_plan.md 7-10。インスタンスを作るたびに `__init__` を引く）。
-    native_methods: crate::interpreter::ClassIdMap<HashMap<String, (usize, u32)>>,
+    native_methods: crate::interpreter::ClassIdMap<crate::interpreter::NameMap<(usize, u32)>>,
     /// 文字列のリテラルの表（11-2・D-12）: 呼び出し箇所のセルに入れた番号 − 1 → 1 度だけ作った文字列。VM の定数表と同じく、
     /// 評価のたびに作り直さず参照数の加算で使う。番号はプロセスで一意（`ar_make_str_ic`）、表はスレッドごと
     /// （`Rc<str>` はスレッドをまたげないので、非同期タスクのワーカーは自分の表に作る）。いちばん外の呼び出しを抜けても捨てない。
     str_consts: Vec<Option<Value>>,
+    /// 生成コードの箇所ごとに覚えた enum のメンバー（field 109）と、覚えたインタープリタの番号（`Interpreter::uid`）。違う
+    /// インタープリタから呼ばれたら捨てる（同じ DLL を 2 つのインタープリタが読み込むと、enum のクラスは別物）。
+    enum_consts: Vec<Option<Value>>,
+    enum_consts_uid: u64,
+    /// 文字列の連結（field 103）の置き場（使い回して、途中の確保をなくす・speed_plan.md 2-2）。
+    text_scratch: String,
     /// 次の `ar_construct_ic` / `ar_call_method_ic` の引数のうち、「作りたての値を積んだばかりの欄」の印
     /// （bit i+1 = 引数 i・`ar_set_fresh` が入れ、次の呼び出しが入口で必ず読んで 0 に戻す・copy_alloc_speed_plan.md 2-4）。
     fresh_mask: u32,
@@ -292,6 +295,36 @@ impl Drop for NativeCallState {
     }
 }
 
+/// コールバックが積んだ誤り（と送出した例外）。`flag` は積まれている間 1 で、`try` を持つコンパイル済みの関数が番地から直接読む
+/// （`pending_flag`・speed_plan.md 2-23）ので、書き換えは `set` と `take` だけにする。
+#[derive(Default)]
+struct ErrorSlot {
+    flag: std::sync::atomic::AtomicU32,
+    text: Option<String>,
+}
+
+impl ErrorSlot {
+    fn set(&mut self, e: String) {
+        self.text = Some(e);
+        self.flag.store(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn take(&mut self) -> Option<String> {
+        if self.text.is_some() {
+            self.flag.store(0, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.text.take()
+    }
+
+    fn is_some(&self) -> bool {
+        self.text.is_some()
+    }
+
+    fn is_none(&self) -> bool {
+        self.text.is_none()
+    }
+}
+
 thread_local! {
     static STATE: RefCell<NativeCallState> = RefCell::new({
         let mut arena = Vec::with_capacity(INT_CACHE_BASE + 64);
@@ -309,12 +342,14 @@ thread_local! {
             arena_save: INT_CACHE_BASE,
             iter_save: 0,
             nested_saves: Vec::new(),
-            error: None,
-            pending_raise: None,
+            error: ErrorSlot::default(),
             cstr_bufs: Vec::new(),
             protocol_args: Vec::new(),
             native_methods: crate::interpreter::ClassIdMap::default(),
             str_consts: Vec::new(),
+            enum_consts: Vec::new(),
+            enum_consts_uid: 0,
+            text_scratch: String::new(),
             fresh_mask: 0,
         }
     });
@@ -424,41 +459,25 @@ pub fn clone_value_at(h: i64) -> Value {
     }
 }
 
-/// 直前のネイティブ呼び出しチェーンでセットされたエラーを取り出して返す（メソッドの入口 `call_native_method_at`・テスト）。
-pub fn take_error() -> Option<String> {
-    with_state(|s| s.borrow_mut().error.take())
-}
-
-/// `CB_RAISE` で積まれた例外を取り出す（`(型の名前, 文)`・メソッドの入口 `call_native_method_at`）。
-pub fn take_pending_raise() -> Option<(String, String)> {
-    with_state(|s| s.borrow_mut().pending_raise.take())
-}
-
-/// 呼び出しの後に積まれたもの（誤りか、`raise` した例外）を 1 回の状態の参照で取り出す（known_bugs.md #28）。誤りを先に返す
-/// （以前の `take_error` の後に例外を見ていた順と同じ）。例外は `"<型>: <文>"`。
-/// ⚠ 呼び出しのたびに通る道なので、2 つを別々に引かず、何も積まれていない道（ほとんどの呼び出し）は 2 つを見るだけにする。
-///   取り出し（例外の文の組み立て）は [`take_error_or_raise_slow`] に分ける。以前の 2 回の参照も、文を組み立てる道を
-///   含めた 1 つの関数も、インタープリタからコンパイル済みのメソッドを呼ぶ区間（`scripts/speed_modes.ps1` の k6_boundary）を
-///   3〜6% 遅くした（2026-11-24）。
+/// 呼び出しの後に積まれたもの（誤りか、`raise` した例外）を取り出す（known_bugs.md #28）。
+/// ⚠ 呼び出しのたびに通る道なので、何も積まれていない道（ほとんどの呼び出し）は見るだけにし、取り出しは [`take_error_slow`] に分ける
+///   （分けずに取り出すと `scripts/speed_modes.ps1` の k6_boundary が 3〜6% 遅くなった・2026-11-24）。
 #[inline]
-pub fn take_error_or_raise() -> Option<String> {
+pub fn take_error() -> Option<String> {
     with_state(|s| {
         let mut st = s.borrow_mut();
-        if st.error.is_none() && st.pending_raise.is_none() {
+        if st.error.is_none() {
             return None;
         }
-        take_error_or_raise_slow(&mut st)
+        take_error_slow(&mut st)
     })
 }
 
-/// [`take_error_or_raise`] の、何かが積まれていたときの道。
+/// [`take_error`] の、何かが積まれていたときの道。
 #[cold]
 #[inline(never)]
-fn take_error_or_raise_slow(st: &mut NativeCallState) -> Option<String> {
-    match st.error.take() {
-        Some(e) => Some(e),
-        None => st.pending_raise.take().map(|(t, m)| format!("{t}: {m}")),
-    }
+fn take_error_slow(st: &mut NativeCallState) -> Option<String> {
+    st.error.take()
 }
 
 
@@ -532,17 +551,9 @@ fn call_native_method_at(
     };
     interp.leave_native_method(prev);
 
-    // ⚠ ここは元から誤りと `raise` した例外の両方を見ていた（known_bugs.md #28 の ① はこの入口では起きない）。
-    //   `take_error_or_raise` の 1 回の参照に替えると、この入口を通る区間（`scripts/speed_modes.ps1` の k6_boundary）が 2〜3% 遅くなった
-    //   （2026-11-24・理由は未確定）ので、元の 2 つの取り出しのままにする。
     if let Some(err) = take_error() {
         abort_native_call(is_outermost);
         return Err(err);
-    }
-
-    if let Some((exc_type, exc_msg)) = take_pending_raise() {
-        abort_native_call(is_outermost);
-        return Err(format!("{exc_type}: {exc_msg}"));
     }
 
     Ok(exit_native_call(result_h, is_outermost))
@@ -774,7 +785,7 @@ pub struct ArCallbacks {
     pub assign_attr_ic: extern "C" fn(i64, *const u8, i32, i64, *mut u64),
 
     // ── Class context of direct method calls (fields 62-63・1-9) ──
-    /// 生成コードがほかのクラスのメソッドを直接呼ぶ前に、`current_class` を受け手のクラスにする。戻り値は前の文脈の印。
+    /// 生成コードがほかのクラスのメソッドを直接呼ぶ前に、入口のクラスの文脈を受け手のクラスにする（`Interpreter::enter_class`）。戻り値は前の文脈の印。
     pub enter_method_ctx: extern "C" fn(i64) -> i64,
     /// `enter_method_ctx` の印を受け取り、前の文脈に戻す。
     pub leave_method_ctx: extern "C" fn(i64),
@@ -931,10 +942,163 @@ pub struct ArCallbacks {
     pub iter_begin: extern "C" fn(i64, *mut i64) -> i64,
 
     // ── 例外が積まれているか（field 88・known_bugs.md #28） ──
-    /// このスレッドの呼び出しの状態に、誤り（`error`）か `raise` した例外（`pending_raise`）が積まれていれば 1、無ければ 0。
+    /// このスレッドの呼び出しの状態に、誤り（`raise` した例外を含む）が積まれていれば 1、無ければ 0。
     /// 生成コードが、例外を出しうるモジュールの関数を直接呼んだ後に呼び、1 ならすぐ戻る（戻り値の印 `TL_EXCEPTION` に
     /// 頼らない: `int` / `float` を返す関数の戻り値には印を置けない）。
     pub exc_pending: extern "C" fn() -> i32,
+
+    // ── ゼロ除算（field 89・known_bugs.md #43） ──
+    /// 割る数が 0 だったときの `ZeroDivisionError` を積む。種類は 0 = `int / int`・1 = `int // int`・2 = `int % int`・
+    /// 3 = `float // float`・4 = `float % float`（文言はインタープリタの `apply_binop` と同じ）。生成コードは呼んだらすぐ戻る。
+    pub zero_div: extern "C" fn(i32),
+
+    // ── 箱に入った数（field 90〜92・speed_plan.md 2-10） ──
+    /// 静的な型が `int`（種類 0）/ `float`（種類 1）の値のハンドルを取り出す。実行時の型が違えば `TypeError` を積んで 0。
+    /// `float` はビットのまま `i64` で返す。値は積まない。
+    pub expect_num: extern "C" fn(i64, i32) -> i64,
+    /// (コンテナ, キー, キーの種類 0 = 生の `int` / 1 = ハンドル, 要素の種類 0 = `int` / 1 = `float`) → 要素の数。
+    /// 誤り（範囲外・キーなし）は field 14（`subscript`）と同じ。要素の型が違えば `TypeError`。値は積まない。
+    pub subscript_num: extern "C" fn(i64, i64, i32, i32) -> i64,
+    /// `for x in <list[int] / list[float]>` の入口: (リスト, 種類, 2 個の `i64` の置き場 `out`) → イテレータのハンドル。
+    /// 要素の数を並べた番地を `out[0]`、個数を `out[1]` へ書く（並びはイテレータを捨てるまで動かない）。要素の型が違えば
+    /// `TypeError` を積み、0 個の並び。
+    pub iter_begin_num: extern "C" fn(i64, i32, *mut i64) -> i64,
+
+    // ── 真偽の結果を箱で受けない（field 93・94・speed_plan.md 2-11） ──
+    /// (演算, 左, 右) → 比較・`in`・`===` の結果の真偽（0 / 1）。演算は field 9（`binop`）と同じ。結果が真偽値でなければ
+    /// 真偽を判定する（field 8 と同じ規則）。誤りがあれば積んで 0。値は積まない。
+    pub cond_binop: extern "C" fn(i32, i64, i64) -> i32,
+    /// (箇所のセル, 値, 型の名前) → `x is T` の真偽（0 / 1）。判定は field 18（`is_type`）と同じで、クラスのインスタンスなら
+    /// クラスごとの答えをセルに覚える。値は積まない。
+    pub is_type_ic: extern "C" fn(*mut u64, i64, *const u8, i32) -> i32,
+
+    // ── 番号で呼ぶ組み込み（field 95〜97・speed_plan.md 2-13） ──
+    /// (組み込みの番号 [`FastBuiltin`](crate::interpreter::FastBuiltin), 引数のハンドルの並び, 個数) → 結果のハンドル。
+    /// 名前で引く field 50（`call_builtin`）と同じ結果。生成コードは、その名前をモジュールが束縛していないときだけ使う。
+    pub call_fast_builtin: extern "C" fn(i32, *const i64, i32) -> i64,
+    /// (値, 番号) → `int(x)`（番号 1）/ `float(x)`（2・ビットのまま）/ `ord(x)`（9）の数。値は積まない。
+    /// 誤りは field 50 と同じ（積んで 0）。
+    pub num_of: extern "C" fn(i64, i32) -> i64,
+    /// `str(<float>)`（field 69 `str_of_int` の小数版）。
+    pub str_of_float: extern "C" fn(f64) -> i64,
+
+    // ── モジュールの大域の読み（field 98・99・speed_plan.md 2-14） ──
+    /// (箇所のセル, 名前) → 大域の値のハンドル。見つけた欄の番号をセルに覚え、2 回目からは名前で引かない（欄の名前を確かめる）。
+    /// 大域に無い名前は、VM の `LoadGlobal` と同じく組み込みの値（`repr` など）。どちらにも無ければ `NameError`。
+    pub get_global_ic: extern "C" fn(*mut u64, *const u8, i32) -> i64,
+    /// (箇所のセル, 名前, 種類 0 = `int` / 1 = `float`) → 大域の数（`float` はビットのまま）。実行時の型が違えば `TypeError` を
+    /// 積んで 0。値は積まない。
+    pub get_global_num: extern "C" fn(*mut u64, *const u8, i32, i32) -> i64,
+
+    // ── 番号で呼ぶ組み込みの値のメソッド（field 100〜102・speed_plan.md 2-4） ──
+    /// (メソッドの番号 [`FastMethod`](crate::interpreter::FastMethod), 受け手, 引数のハンドルの並び, 個数, 可変性の mask) →
+    /// 結果のハンドル。名前で引く field 73（`call_method_ic`）と同じ結果。生成コードは、受け手の静的な型が組み込みの値のときに使う。
+    pub call_method_fast: extern "C" fn(i32, i64, *const i64, i32, u32) -> i64,
+    /// (リスト, 値, 値が作りたての欄か) → `xs.append(v)`。値は積まない。
+    pub list_push: extern "C" fn(i64, i64, i32),
+    /// (リスト, 数のビット, 種類 0 = `int` / 1 = `float`) → `xs.append(v)`。値は積まない。
+    pub list_push_num: extern "C" fn(i64, i64, i32),
+
+    // ── 文字列の連結（field 103・speed_plan.md 2-2） ──
+    /// (先頭のハンドルか -1, 部分の並び [`ArTextPart`], 個数) → つないだ文字列のハンドル。先頭があれば `先頭 + (部分の連結)`
+    /// （`s += ..`・先頭が `str` でなければ演算子のメソッドなど、今までの演算）。途中の文字列を作らず、確保は 1 回。
+    pub str_concat: extern "C" fn(i64, *const ArTextPart, i32) -> i64,
+
+    // ── 関数の値を番地で呼ぶ（field 104・105・speed_plan.md 2-12） ──
+    /// (関数の値, 形) → 関数の typed 変種（zero-TLS の `_typed`）の番地。値がコンパイル済みの関数で、仮引数と戻り値が `形` の数の
+    /// 並びと同じときだけ（違えば 0: 生成コードは field 11 で呼ぶ）。`形` は下位から 2 ビットずつ、戻り値・仮引数 0・1・…
+    /// （1 = `int`・2 = `float`・0 = 終わり）。
+    pub fn_typed_ptr: extern "C" fn(i64, i64) -> usize,
+    /// typed 変種が `ErrSlot` に書いた例外を、スレッドの状態に積む（呼んだ生成コードはすぐ戻る）。
+    pub typed_error: extern "C" fn(*const ErrSlot),
+
+    // ── 箱を作らない添字と `in`（field 106〜108・speed_plan.md 2-15） ──
+    // キーは（種類・2 語）: 0 = 生の整数（1 語目）・1 = ハンドル（1 語目）・2 = 生成コードの定数の文字列（番地・長さ）。
+    /// (容器, 文字列の定数の番地, 長さ, 種類) → 要素の数（`subscript_num`〔field 91〕の、定数の文字列のキーの版）。
+    pub subscript_lit_num: extern "C" fn(i64, *const u8, i32, i32) -> i64,
+    /// (容器, キーの種類, 1 語目, 2 語目) → 要素のハンドル（`subscript`〔field 14〕と同じ値）。
+    pub subscript_key: extern "C" fn(i64, i32, i64, i64) -> i64,
+    /// (容器, キーの種類, 1 語目, 2 語目) → `キー in 容器`（0 / 1）。
+    pub contains_key: extern "C" fn(i64, i32, i64, i64) -> i32,
+
+    // ── enum のメンバーの読み（field 109・speed_plan.md 2-16） ──
+    /// (セル, enum の名前, その長さ, メンバーの名前, その長さ) → メンバーのハンドル。箇所ごとに 1 回だけ引いて覚える。
+    pub enum_member_ic: extern "C" fn(*mut u64, *const u8, i32, *const u8, i32) -> i64,
+    /// (値, 以下は `enum_member_ic` と同じ) → `値 == メンバー` の真偽（0 / 1）。メンバーを積まない。
+    pub eq_enum_member: extern "C" fn(i64, *mut u64, *const u8, i32, *const u8, i32) -> i32,
+
+    // ── 数値のフィールドの欄の番地（field 111・speed_plan.md 2-5） ──
+    /// 読み出し用の番地（引数は `num_field_ptr`〔field 85〕と同じ）。欄が `let` でも返す。
+    pub num_field_read_ptr: extern "C" fn(i64, *const u8, i32, *mut u64, i32) -> *mut u64,
+
+    // ── 生成と格納（field 112・113・speed_plan.md 2-6） ──
+    /// (セル, クラスの名前, その長さ, 引数, 個数, `mut` の印, 作りたての印) → 作ったインスタンス。`construct_ic`〔field 70〕と同じ生成で、
+    /// 数の引数は箱に入れない（[`ArArg`]）。印の bit i+1 が引数 i。
+    pub construct_args: extern "C" fn(*mut u64, *const u8, i32, *const ArArg, i32, u32, u32) -> i64,
+    /// `obj.attr = v`（`assign_attr_ic`〔field 61〕と同じ引数）で、`v` が作りたての値を積んだばかりの欄（値を取り出す）。
+    pub assign_attr_fresh: extern "C" fn(i64, *const u8, i32, i64, *mut u64),
+
+    // ── 添字への代入（field 114・115・speed_plan.md 2-7） ──
+    /// `obj[key] = v`: (容器, キーの種類, キーの 2 語〔`subscript_key`〔field 107〕と同じ〕, 値の種類, 値)。値の種類は 0 = ハンドル・
+    /// 1 = `int`・2 = `float`（ビット）・3 = 作りたての値を積んだばかりの欄（値を取り出す）。
+    pub set_item: extern "C" fn(i64, i32, i64, i64, i32, i64),
+    /// `list` / `dict` の数の要素の番地（キーは `set_item` と同じ・種類 0 = `int`・1 = `float`）。種類どおりの数が入っていなければ空。
+    pub elem_num_ptr: extern "C" fn(i64, i32, i64, i64, i32) -> *mut u64,
+
+    // ── 分解（field 116・117・speed_plan.md 2-20） ──
+    /// タプルを分解する: (値, 指定, 変数の数, 変数の名前〔`\x1f` 区切り〕, その長さ, 出力 `[n x i64]`) → 1（できた）/ 0（誤りを積んだ）。
+    /// 指定は、先頭の 1 字（`L` = `let a, mut b = t`・`F` = `for a, b in ..`・`S` = `for a in ..` の Python の物の検査だけ）と、変数ごとの 1 字: `l` = `let`・`m` = `mut`・`f` = `for` の
+    /// 変数（どれもハンドル）、`i` / `d` = `int` / `float` のまま、`_` = 捨てる、`*` = 残りを全部捨てる。
+    pub unpack: extern "C" fn(i64, *const u8, i32, *const u8, i32, *mut i64) -> i32,
+    /// `for k, v in d.items()` の入口: (辞書, キーの種類, 値の種類〔0 = ハンドル・1 = `int`・2 = `float`〕, 出力 `[2 x i64]`〔並びの番地と
+    /// 個数。キーと値が交互〕) → イテレータのハンドル。
+    pub iter_begin_items: extern "C" fn(i64, i32, i32, *mut i64) -> i64,
+
+    // ── スライス（field 118・119・speed_plan.md 2-21） ──
+    /// `obj[b:e:s]`: (容器, 境界の種類, b, e, s)。種類は 2 bit ずつ下から b・e・s: 0 = 省略・1 = `int`・2 = ハンドル。
+    pub subscript_slice: extern "C" fn(i64, i32, i64, i64, i64) -> i64,
+    /// `obj[b:e:s] = v`: (容器, 境界の種類, b, e, s, 値のハンドル)。
+    pub set_slice: extern "C" fn(i64, i32, i64, i64, i64, i64),
+
+    // ── 列のリテラル（field 120・speed_plan.md 2-26・2-22） ──
+    /// (種類, 要素, 個数, 作りたての印〔bit i+1 が要素 i〕) → 作った値。種類は 0 = リスト・1 = タプル・2 = set。数の要素は箱に入れない
+    /// （[`ArArg`]）。
+    pub make_seq: extern "C" fn(i32, *const ArArg, i32, u32) -> i64,
+
+    // ── 例外（field 121・known_bugs.md #62） ──
+    /// `raise <値>`: (例外の値, ファイル名, その長さ, 行, 桁)。VM の `raise` と同じ入口（`vm_raise`）で、クラスもフィールドもそのまま。
+    /// 行が 0 なら、今処理している例外の再送出（`raise` だけの文）。
+    pub raise_value: extern "C" fn(i64, *const u8, i32, i32, i32),
+    /// 積まれた誤りを例外の値にして取り出す（`except` / `finally` の入口・speed_plan.md 2-23）。例外にできない誤り（VM も捕まえない）なら、
+    /// 誤りを積んだまま -1。
+    pub catch_exception: extern "C" fn() -> i64,
+    /// `except E [as e]`: (例外, 型の名前, 長さ, 束縛する名前〔`as mut` と省略は空〕, 長さ) → 1 = 合う・0 = 合わない・-1 = 誤りを積んだ
+    /// （Python の物を `mut` でない名前に束縛した）。型の名前の長さが 0 なら何にでも合う。
+    pub exc_match: extern "C" fn(i64, *const u8, i32, *const u8, i32) -> i32,
+    /// 例外の処理（`except` の照合と本体・`finally` の例外の道）を抜ける。`catch_exception` と 1 対 1。
+    pub end_handling: extern "C" fn(),
+    /// このスレッドの「誤りが積まれている」印（`exc_pending` と同じ 0 / 1）の番地。`try` を持つ関数が入口で 1 度だけ取り、確かめは
+    /// 番地から読む。スレッドが終わるまで動かない。
+    pub pending_flag: extern "C" fn() -> *const std::sync::atomic::AtomicU32,
+}
+
+/// field 112（`construct_args`）の引数・field 120（`make_seq`）の要素 1 つ（生成コードがスタックか定数に並べる・`{ i64, i64 }`）。
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ArArg {
+    /// 0 = 値のハンドル・1 = `int`・2 = `float`（ビット）。
+    pub kind: i64,
+    pub a: i64,
+}
+
+/// field 103（`str_concat`）の部分 1 つ（speed_plan.md 2-2）。生成コードがスタックに並べる（`{ i64, i64, i64 }`）。
+#[repr(C)]
+pub struct ArTextPart {
+    /// 0 = 文字列の値のハンドル（`a`）・1 = 生成コードの定数の文字列（番地 `a`・長さ `b`）・2 = `int`（`a`）・
+    /// 3 = `float`（ビット `a`）。数は `str(x)` の文字列。
+    pub kind: i64,
+    pub a: i64,
+    pub b: i64,
 }
 
 // SAFETY: 表の中身は関数の番地と、プロセスに 1 つの原子的な値の番地（読むだけ）だけ（7-7）。

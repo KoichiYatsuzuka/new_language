@@ -17,10 +17,16 @@ impl TypeChecker {
     ///
     /// ⚠ `Unresolved` を返す場合は `ListOf(Unresolved)` になる。素の `List` と違い
     /// **構造は保つ**ので、タスク 4.1 で素の容器の双方向特例を撤去しても壊れない。
-    pub(in crate::type_check) fn join_elem_types(types: Vec<InferredType>) -> InferredType {
+    pub(in crate::type_check) fn join_elem_types(&self, types: Vec<InferredType>) -> InferredType {
         if types.iter().any(|t| matches!(t, InferredType::Unresolved)) {
             return InferredType::Unresolved;
         }
+        // モジュールの本体では、同じクラスが素の名前（関数の戻り値の注釈 `V`）と修飾名（`um.V`）の 2 通りで来る。違う型に見えるときは
+        // 修飾名にそろえてから比べる（known_bugs.md #61。以前は `[V(1.0), make()]` が `list[Union[V, um.V]]` になった）
+        let types: Vec<InferredType> = match types.split_first() {
+            Some((first, rest)) if rest.iter().any(|t| t != first) => types.iter().map(|t| self.canon_type(t)).collect(),
+            _ => types,
+        };
         let mut uniq: Vec<InferredType> = Vec::new();
         for t in types {
             if !uniq.contains(&t) {
@@ -74,7 +80,7 @@ impl TypeChecker {
                         // 要素型を持たない容器。反復はできるので `Any`。
                         IT::List | IT::FixedList | IT::ListLike | IT::Set | IT::FrozenSet | IT::TupleAny => IT::Any,
                         // タプルは位置ごとの型を持つ。展開すると位置が崩れるので合成する。
-                        IT::Tuple(ts) => Self::join_elem_types(ts.clone()),
+                        IT::Tuple(ts) => self.join_elem_types(ts.clone()),
                         // `str` を展開すると 1 文字ずつの `str`。
                         IT::Str => IT::Str,
                         // `bytes` を展開すると 1 バイトずつの `int`（タスク 3-1）。

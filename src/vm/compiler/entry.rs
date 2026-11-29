@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 
 use crate::ast::{
-    Expr, Param, Stmt,
+    Expr, Param, Stmt, TupleTarget,
 };
 
 use crate::vm::chunk::Chunk;
@@ -374,11 +374,28 @@ fn compile_fn_inner(
                     n = n.checked_add(1)?; // 穴を空けるだけ（`slots` には入れない）
                 }
             }
+            // `let a, mut b = t`（known_bugs.md #51）。リゾルバの `collect_base_decls` と同順・同数（`_` と `...` は採らない）。
+            // ⚠ 以前はここで丸ごと諦めていて、関数の本体の直下に書いた組の分解が `VmForceError` になっていた
+            //   （ブロックの中は `collect_nested_decls` が採番するので動いた）。
+            Stmt::LetTuple { targets, .. } => {
+                for t in targets {
+                    let (name, mutable) = match t {
+                        TupleTarget::Let(name) | TupleTarget::Bare(name) => (name, false),
+                        TupleTarget::Mut(name) => (name, true),
+                        TupleTarget::Wildcard => continue,
+                    };
+                    if name != "_" && !slots.contains_key(name) {
+                        slots.insert(name.clone(), n);
+                        slot_mut.push(mutable);
+                        slot_type.push(None);
+                        n = n.checked_add(1)?;
+                    }
+                }
+            }
             // slot を採番する可能性のある未対応の宣言的文があれば、番号ずれを避けて丸ごと諦める。
             // ⚠ 関数本体の `class` はパーサが弾く（10-16）。以前は Python から変換した関数の `class` を slot に載せていた
             //   （変換器と一緒に pandas_import_plan.md の 3-3 で消した）。
-            Stmt::LetTuple { .. }
-            | Stmt::ClassDef { .. }
+            Stmt::ClassDef { .. }
             | Stmt::TraitDef { .. }
             | Stmt::ProtocolDef { .. }
             | Stmt::NewTypeDef { .. }

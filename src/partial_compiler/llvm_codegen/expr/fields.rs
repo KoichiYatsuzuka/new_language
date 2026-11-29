@@ -6,7 +6,7 @@ use super::*;
 pub(in crate::partial_compiler::llvm_codegen) struct Receiver {
     pub(in crate::partial_compiler::llvm_codegen) class: String,
     /// 型検査の注釈で決めた（実行時に class_id を確かめてから直接呼ぶ・3-2・D-2）
-    pub(super) guarded: bool,
+    pub(in crate::partial_compiler::llvm_codegen) guarded: bool,
 }
 
 /// 型検査が型を記録する式の node-id（受け手の注釈を引くため・3-1）。0 は未採番（合成 AST）。
@@ -63,6 +63,10 @@ impl<'a> GenCtx<'a> {
                 if let Some(r) = self.emit_direct_read(&recv.class, BlockSrc::Handle(h), attr, ty) {
                     return r;
                 }
+                // raw レイアウトでないクラス: 欄の番地を覚える（2-5）
+                if let Some(r) = self.emit_slot_read(&recv.class, h, attr, ty) {
+                    return r;
+                }
             }
         }
         self.emit_attr_read(h, attr, known_ty)
@@ -89,6 +93,9 @@ impl<'a> GenCtx<'a> {
         if matches!(vt, Ty::Int | Ty::Float) {
             if let Some(recv) = self.receiver_class(object) {
                 if self.emit_direct_write(&recv.class, BlockSrc::Handle(oh), attr, v, vt) {
+                    return;
+                }
+                if self.emit_slot_write(&recv.class, oh, attr, v, vt) {
                     return;
                 }
             }

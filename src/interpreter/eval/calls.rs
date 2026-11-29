@@ -457,6 +457,12 @@ impl Interpreter {
         type_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
+        // `let f = int` / `key=len` のような呼び出し。番号を持つ名前なら、引数の並びを作り直さない（speed_plan.md 2-13）。
+        if let [(None, v, _)] = evaled.as_slice() {
+            if let Some(r) = self.builtin_fast(super::FastBuiltin::from_name(type_name), std::slice::from_ref(v)) {
+                return Ok(r);
+            }
+        }
         // ⚠ 展開時は非同期・シグナルを作らせない（D26・タスク 3-7）。
         //   メソッドは受け手の型で止めているが、生成そのものも止めておく（スレッドを起こさない）。
         if self.is_meta_expanding() && (type_name == "AsyncManager" || type_name == "Signal") {
@@ -509,11 +515,14 @@ impl Interpreter {
         type_name: &str,
         vals: Vec<Value>,
     ) -> Result<Value, String> {
+        // 数の変換・`len` など（結果が決まる形はここだけが計算する・speed_plan.md 2-13）。下の腕は残りの形と誤り。
+        if let Some(r) = self.builtin_fast(super::FastBuiltin::from_name(type_name), &vals) {
+            return Ok(r);
+        }
         match type_name {
             // `print` と同じ `display_str`（`__str__` → `__repr__`・コンテナの要素は `repr`・タスク 1-15）。
             "str" => match vals.as_slice() {
                 [] => Ok(Value::str("")),
-                [Value::Str(s)] => Ok(Value::Str(s.clone())),
                 [v] => {
                     let v = v.clone();
                     self.display_str(&v).map(Value::str)
@@ -522,14 +531,7 @@ impl Interpreter {
             },
             "int" => match vals.as_slice() {
                 [] => Ok(Value::Int(0)),
-                [Value::Int(n)] => Ok(Value::Int(*n)),
-                [Value::Float(f)] => Ok(Value::Int(*f as i64)),
-                [Value::Bool(b)] => Ok(Value::Int(if *b { 1 } else { 0 })),
-                [Value::Str(s)] => s
-                    .trim()
-                    .parse::<i64>()
-                    .map(Value::Int)
-                    .map_err(|_| format!("ValueError: invalid literal for int(): '{s}'")),
+                [Value::Str(s)] => Err(format!("ValueError: invalid literal for int(): '{s}'")),
                 [other] => Err(format!(
                     "TypeError: int() argument must be a string or a number, not '{}'",
                     self.type_name(other)
@@ -538,14 +540,7 @@ impl Interpreter {
             },
             "float" => match vals.as_slice() {
                 [] => Ok(Value::Float(0.0)),
-                [Value::Float(f)] => Ok(Value::Float(*f)),
-                [Value::Int(n)] => Ok(Value::Float(*n as f64)),
-                [Value::Bool(b)] => Ok(Value::Float(if *b { 1.0 } else { 0.0 })),
-                [Value::Str(s)] => s
-                    .trim()
-                    .parse::<f64>()
-                    .map(Value::Float)
-                    .map_err(|_| format!("ValueError: invalid literal for float(): '{s}'")),
+                [Value::Str(s)] => Err(format!("ValueError: invalid literal for float(): '{s}'")),
                 [other] => Err(format!(
                     "TypeError: float() argument must be a string or a number, not '{}'",
                     self.type_name(other)
@@ -607,21 +602,21 @@ impl Interpreter {
                 }
             }
             "set" => match vals {
-                ref v if v.is_empty() => Ok(Value::Set(Rc::new(RefCell::new(vec![])))),
+                ref v if v.is_empty() => Ok(Value::Set(Rc::new(RefCell::new(crate::interpreter::SetData::default())))),
                 _ if vals.len() == 1 => {
                     let arg = vals.into_iter().next().unwrap();
                     // ⚠ どのイテラブルも `for` と同じ規則で回す（辞書はキー・遅延のジェネレータ・タスク 3-3）。
                     //   以前は list / str / tuple / set だけで、`set(g())` が `'generator' object is not iterable` だった。
                     let items: Vec<Value> = match arg {
-                        Value::Set(s) => s.borrow().clone(),
+                        Value::Set(s) => s.borrow().to_vec(),
                         Value::FrozenSet(s) => s.to_vec(),
                         other => self.drain_iterable(other)?,
                     };
-                    let mut result: Vec<Value> = Vec::new();
+                    let mut result = crate::interpreter::SetData::default();
                     for v in items {
                         set_insert(&mut result, v, self)?;
                     }
-                    Ok(Value::Set(Rc::new(RefCell::new(result))))
+                    Ok(Value::Set(Rc::new(RefCell::new(result.into()))))
                 }
                 _ => Err("TypeError: set() takes at most 1 argument".to_string()),
             },
@@ -630,21 +625,21 @@ impl Interpreter {
             // `frozenset()` / `frozenset(iterable)`（python_builtins_plan.md のタスク 3-1）。`set(..)` と同じく
             // 重複を除き、作った順に並べる。frozenset を渡せばそのまま返す（CPython も同じものを返す）。
             "frozenset" => match vals.len() {
-                0 => Ok(Value::FrozenSet(Rc::new(Vec::new()))),
+                0 => Ok(Value::FrozenSet(Rc::new(crate::interpreter::SetData::default()))),
                 1 => {
                     let arg = vals.into_iter().next().expect("checked length");
                     if let Value::FrozenSet(_) = arg {
                         return Ok(arg);
                     }
                     let items: Vec<Value> = match arg {
-                        Value::Set(s) => s.borrow().clone(),
+                        Value::Set(s) => s.borrow().to_vec(),
                         other => self.drain_iterable(other)?,
                     };
-                    let mut result: Vec<Value> = Vec::new();
+                    let mut result = crate::interpreter::SetData::default();
                     for v in items {
                         set_insert(&mut result, v, self)?;
                     }
-                    Ok(Value::FrozenSet(Rc::new(result)))
+                    Ok(Value::FrozenSet(Rc::new(result.into())))
                 }
                 n => Err(format!("TypeError: frozenset expected at most 1 argument, got {n}")),
             },
@@ -834,6 +829,27 @@ impl Interpreter {
     /// グローバル slot 番号から値を読む（`vm_global_slot_of` で解決した index の再利用）。
     pub(crate) fn vm_global_by_slot(&self, idx: usize) -> Option<Value> {
         self.scopes[0].slot(idx).map(|v| v.get_value())
+    }
+
+    /// 大域の欄 `idx` の名前が `name` か（コンパイル済みコードの箇所のセルの確かめ・speed_plan.md 2-14）。
+    #[inline]
+    pub(crate) fn global_slot_is(&self, idx: usize, name: &str) -> bool {
+        self.scopes[0].slot_name(idx) == Some(name)
+    }
+
+    /// 大域の欄 `idx` の数（種類 0 = `int` / 1 = `float`・`float` はビットのまま）。型が違えば実際の型の名前（speed_plan.md 2-14）。
+    pub(crate) fn global_num(&self, idx: usize, kind: i32) -> Result<i64, String> {
+        use crate::interpreter::Var;
+        let read = |v: &Value| match (kind, v) {
+            (0, Value::Int(n)) => Ok(*n),
+            (1, Value::Float(f)) => Ok(f.to_bits() as i64),
+            (_, other) => Err(self.type_name(other).to_string()),
+        };
+        match self.scopes[0].slot(idx) {
+            Some(Var::Immutable(v) | Var::Mutable(v)) => read(v),
+            Some(Var::Cell(rc) | Var::SlotCell(rc)) => read(&rc.borrow()),
+            None => Err("undefined".to_string()),
+        }
     }
 
     /// `scopes[0]` の slot が `Value::Int` ならその値を返す（**`Value` を clone しない**・#70）。

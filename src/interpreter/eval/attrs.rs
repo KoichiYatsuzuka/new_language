@@ -15,8 +15,9 @@ impl Interpreter {
     /// アクセス制御に違反する場合は `Err(AccessError: ...)` を返す。
     ///
     /// - `Public`    : 常に OK。
-    /// - `Private`   : `self.current_class.name == class.name` のときのみ OK。
-    /// - `Protected` : `self.current_class` が同じクラス、またはそのクラスを基底に持つとき OK。
+    /// - `Private`   : 今の文脈（`class_context`）の `name == class.name` のときのみ OK。
+    /// - `Protected` : 今の文脈が同じクラス、またはそのクラスを基底に持つとき OK。
+    /// ⚠ 実行時に見るのは `getattr` / `hasattr` / `setattr` の間だけ（[`Self::check_access_level`]）。
     pub(crate) fn check_member_access(
         &self,
         class: &crate::interpreter::ClassValue,
@@ -78,17 +79,40 @@ impl Interpreter {
 
     /// アクセスレベル（`access_level` で得た u8）だけを使ってアクセス可否を判定する。
     /// R3 インラインキャッシュのヒット経路が `field_access` の辞書引きを飛ばして直接呼ぶ。
+    ///
+    /// ⚠⚠ 実行時に見るのは、名前が文字列の読み書き（`getattr` / `hasattr` / `setattr`・`access_dynamic`）の間だけ。ほかの
+    ///   `obj.x` / `obj.m(..)` は型検査が `private` / `protected` を確かめた（`PrivateAccessError` / `ProtectedAccessError`）ので
+    ///   見ない（利用者の決定 2026-11-29・call_speed_plan.md 5-5。原則 1 の例外・language-dev-principles）。
+    /// ⚠ debug ビルドでも確かめない。実行時の文脈は字句の規則より粗い（静的メソッドを関数の値として呼ぶとクラスの文脈が
+    ///   無い）ので、型検査が正しく通した形でも外れる（以前の実行時の検査はそれを `AccessError` にしていた）。
     pub(crate) fn check_access_level(
         &self,
         class: &crate::interpreter::ClassValue,
         access: u8,
         display_name: &str,
     ) -> Result<(), String> {
+        if access == crate::ast::AttrCache::PUBLIC {
+            return Ok(());
+        }
+        if !self.access_dynamic {
+            return Ok(());
+        }
+        self.access_allowed(class, access, display_name)
+    }
+
+    /// 今の文脈（[`Self::class_context`]）から `class` の `access` のメンバーに触れられるか（[`Self::check_access_level`] の中身）。
+    fn access_allowed(
+        &self,
+        class: &crate::interpreter::ClassValue,
+        access: u8,
+        display_name: &str,
+    ) -> Result<(), String> {
+        let current = self.class_context();
         match access {
             crate::ast::AttrCache::PUBLIC => Ok(()),
             1 => {
                 // Private
-                if let Some(cur) = &self.current_class {
+                if let Some(cur) = &current {
                     if cur.name == class.name {
                         return Ok(());
                     }
@@ -100,11 +124,11 @@ impl Interpreter {
             }
             _ => {
                 // Protected (2)
-                if let Some(cur) = &self.current_class {
+                if let Some(cur) = &current {
                     if cur.name == class.name {
                         return Ok(());
                     }
-                    // subclass: current_class has class.name in its bases
+                    // subclass: the context has class.name in its bases
                     if cur.bases.contains(&class.name) {
                         return Ok(());
                     }
@@ -670,7 +694,7 @@ impl Interpreter {
         if let (Some(c), Value::Instance(inst_rc)) = (cache, &obj) {
             let hit = {
                 let inst = inst_rc.borrow();
-                inst.ic_slot(c.0.get(), true, || attr).map(|(idx, _)| idx)
+                inst.ic_slot(c.0.get(), || attr).map(|(idx, _)| idx)
             };
             if let Some(idx) = hit {
                 let mut inst = inst_rc.borrow_mut();
@@ -846,6 +870,37 @@ impl Interpreter {
     /// - `rhs`: 代入する値（評価済み）
     ///
     /// 戻り値: `Ok(())` — 成功。`Err(message)` — 型エラー・不変フィールドへの代入エラー等
+    /// `obj.attr op= v` / `obj::Trait.attr op= v` / `obj[k] op= v`（木の評価器・VM・ネイティブと同じ順）: 値 → 受け手（と鍵）を
+    /// **1 回** → 読み → 演算 → 書き（known_bugs.md #71・2026-11-27 の利用者の決定 ②。`obj.attr = v` の #70 と同じく値が先）。
+    /// ⚠ 以前は `attr_assign` で書いたので、受け手と鍵を読みと書きで 2 回ずつ評価していた。
+    pub(crate) fn exec_attr_compound_assign(&mut self, target: &Expr, op: &crate::ast::BinOp, value: &Expr) -> Result<(), String> {
+        let rhs = self.eval(value)?;
+        match target {
+            Expr::Attr { object, attr, cache, .. } => {
+                let obj = self.eval(object)?;
+                let lhs = self.get_attr_val(obj.clone(), attr, Some(cache))?;
+                let result = self.apply_binop_dyn(op, lhs, rhs)?;
+                self.attr_assign_evaled(obj, attr, result)
+            }
+            Expr::TraitAccess { object, trait_name, attr } => {
+                let obj = self.eval(object)?;
+                let lhs = self.trait_access_evaled(obj.clone(), trait_name, attr)?;
+                let result = self.apply_binop_dyn(op, lhs, rhs)?;
+                self.trait_assign_evaled(obj, trait_name, attr, result)
+            }
+            Expr::Subscript { object, index, node_id } => {
+                let obj = self.eval(object)?;
+                let key = self.eval(index)?;
+                let lhs = self.eval_subscript(obj.clone(), key.clone())?;
+                // `py_list` / `py_dict` から読んだ要素の照合（`eval` の `Expr::Subscript` と同じ）
+                let lhs = self.check_python_read_at(lhs, *node_id)?;
+                let result = self.apply_binop_dyn(op, lhs, rhs)?;
+                self.eval_setitem(obj, key, result)
+            }
+            _ => Err("SyntaxError: invalid assignment target".to_string()),
+        }
+    }
+
     pub(crate) fn attr_assign(&mut self, target: &Expr, rhs: Value) -> Result<(), String> {
         if let Expr::Attr { object, attr, .. } = target {
             let obj_val = self.eval(object)?;

@@ -163,6 +163,10 @@ impl<'a> GenCtx<'a> {
                 self.ec(&format!("{raw} = call i64 {callee}({params})"));
                 let h = self.rewind_after_call(save, Some(&raw));
                 self.check_exc_after_call(sym);
+                // 呼ばれた側が作りたての値を返したなら、結果の欄を指すのはこのハンドルだけ（2-6）
+                if self.fresh_fns.contains(sym) {
+                    self.fresh_regs.insert(h.clone());
+                }
                 (h, Ty::Handle)
             }
         }
@@ -187,6 +191,15 @@ impl<'a> GenCtx<'a> {
             .collect();
         let save = self.finish_call_save(outer);
         self.call_impl(name, &ops.join(", "), ret, save, None)
+    }
+
+    /// `func` が、今の関数から持ち上げた入れ子の `fn` の呼び名なら、そのシンボルと捕まえた名前（2-24・`lift.rs`）。
+    pub(in crate::partial_compiler::llvm_codegen) fn lifted_call(&self, func: &Expr) -> Option<(String, Vec<String>)> {
+        let name = ident_name(func)?;
+        if self.locals.contains_key(name) {
+            return None;
+        }
+        self.lifted_calls.get(&self.lift_fn)?.get(name).cloned()
     }
 
     /// `name` が**このモジュールでコンパイルされた関数**か（＝`@{name}_impl` を直接呼べるか）。
@@ -215,12 +228,15 @@ impl<'a> GenCtx<'a> {
         if self.current_class.as_deref() == Some(callee_class) {
             return None;
         }
-        Some(self.call_cb(CB_ENTER_METHOD_CTX, &[format!("i64 {receiver_h}")]))
+        let token = self.call_cb(CB_ENTER_METHOD_CTX, &[format!("i64 {receiver_h}")]);
+        self.ctx_tokens.push(token.clone());
+        Some(token)
     }
 
     /// [`Self::enter_callee_ctx`] の後始末（呼び出しの直後・エラーがあっても必ず通る）。
     pub(super) fn leave_callee_ctx(&mut self, token: Option<String>) {
         if let Some(t) = token {
+            self.ctx_tokens.pop();
             self.call_cb(CB_LEAVE_METHOD_CTX, &[format!("i64 {t}")]);
         }
     }

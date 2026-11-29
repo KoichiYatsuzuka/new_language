@@ -33,6 +33,9 @@ use super::op::Op;
 #[derive(Clone, Default)]
 pub struct SharedFnChunk(std::rc::Rc<std::cell::RefCell<Option<CachedFnChunk>>>);
 
+/// [`SharedFnChunk`] の弱い参照（[`SharedFnChunk::downgrade`]）。
+pub struct WeakFnChunk(std::rc::Weak<std::cell::RefCell<Option<CachedFnChunk>>>);
+
 struct CachedFnChunk {
     /// コンパイル時の注釈テーブル。**アドレス再利用を防ぐため `Rc` ごと保持する**。
     annot: std::rc::Rc<crate::type_check::AstAnnotations>,
@@ -51,6 +54,17 @@ impl SharedFnChunk {
             Some(c) if std::rc::Rc::ptr_eq(&c.annot, annot) => Some(c.chunk.clone()),
             _ => None,
         }
+    }
+
+    /// 定義サイトを指す弱い参照（呼び出しの場所の照合の結果が、どの定義のものかを覚える・speed_plan.md 3-10）。
+    /// ⚠ `Weak` は確保した領域を手放さないので、覚えている間は同じ番地が別の定義に使い回されない。
+    pub fn downgrade(&self) -> WeakFnChunk {
+        WeakFnChunk(std::rc::Rc::downgrade(&self.0))
+    }
+
+    /// `w` がこの定義サイトを指すか。
+    pub fn is(&self, w: &WeakFnChunk) -> bool {
+        std::ptr::eq(std::rc::Rc::as_ptr(&self.0), w.0.as_ptr())
     }
 
     /// コンパイル結果を覚える（非対応＝`None` も覚えて再挑戦を防ぐ）。
@@ -118,6 +132,10 @@ pub struct ChunkFnDef {
     /// 組の**最後の**メンバーだけが持つ: 組の最初のメンバーの `fn_defs` の添字。この `MakeFn` が組を繋ぐ
     /// （`run.rs` の `link_fn_group`）。
     pub group_first: Option<u32>,
+    /// 枠に今ある同名の関数と**多重定義にまとめるか**（同じブロックで先に書いた同名の `fn` があるとき・known_bugs.md #42）。
+    /// ⚠ 以前は枠の値だけを見てまとめていたので、ループの中で定義した関数が毎周、前の周の関数と多重定義になり、
+    ///   呼ぶと最初の周の関数が選ばれた（周の数に比例して遅くもなった）。並んだ別のブロックの同名の関数も同じ。
+    pub merge: bool,
 }
 
 /// 関数本体の `enum` 定義 1 件（#68）。`Op::EnumDef(idx)` が参照する。
@@ -134,8 +152,32 @@ pub struct ChunkEnumDef {
     pub slot: u16,
 }
 
+/// `let a, let b = <右辺>` の `let` の要素の束縛（`let x = <右辺>` と同じ判断・`let_bind`）。
+#[derive(Debug, Clone, Copy)]
+pub enum LetShare {
+    /// 右辺は書き換えられない名前・リテラル: 共有する
+    Share,
+    /// 右辺は書き換えられうる（`mut` の名前・式）: 写して凍らせる
+    Copy,
+    /// 可変性が実行時にしか分からない大域の名前（名前の表の番号）
+    FromName(u32),
+}
+
+impl LetShare {
+    /// 実行時に、共有してよいか。
+    pub fn shares(self, interp: &crate::interpreter::Interpreter, names: &[String]) -> bool {
+        match self {
+            LetShare::Share => true,
+            LetShare::Copy => false,
+            LetShare::FromName(i) => interp.vm_global_is_mutable(&names[i as usize]) == Some(false),
+        }
+    }
+}
+
 /// `let a, b = t` 1 件ぶんの分解情報（#27-c）。
 pub struct TupleDecl {
+    /// `let` の要素を共有するか写すか（known_bugs.md #59 の ②）。
+    pub share: LetShare,
     pub targets: Vec<crate::ast::TupleTarget>,
     /// 各ターゲットの格納先 slot（`Wildcard` と最上位宣言は `None`）。
     ///
@@ -144,6 +186,8 @@ pub struct TupleDecl {
     /// 入れ子の宣言は `collect_nested_decls` が slot を割り当てるので、この 2 つで
     /// 「最上位の宣言文」と「制御フロー内の宣言」を区別できる。
     pub slots: Vec<Option<u16>>,
+    /// 各ターゲットの格納先のセル（入れ子の `fn` に可変に捕捉された名前・`slots` と同じ長さ）。
+    pub cells: Vec<Option<u16>>,
 }
 
 /// キーワード/可変長引数つき呼び出し 1 件ぶんの情報（#27-c）。`Op::CallKw(idx)` が参照する。
@@ -160,7 +204,23 @@ pub struct KwCall {
     /// 各引数の名前。`None` = 位置引数、`Some("...")` = 可変長（値はリストに畳んである）。
     /// 長さは `argc` と一致する。
     pub arg_names: Vec<Option<String>>,
+    /// 呼び出しの場所の照合の結果（speed_plan.md 3-10）: 呼ぶ関数の定義サイトと、仮引数 i へ渡す引数の番号（書いた順・
+    /// [`KW_MISSING`] は省いた＝既定値）。最初に呼んだときに作り、同じ定義を呼ぶ間は名前を引き直さない。
+    pub plan: std::cell::RefCell<Option<(WeakFnChunk, Box<[u8]>)>>,
 }
+
+/// [`Chunk::ns_fns`] の 1 つ。
+pub type NsFnCache = std::cell::RefCell<
+    Option<(std::rc::Weak<crate::interpreter::value::NamespaceData>, std::rc::Weak<crate::interpreter::FnValue>)>,
+>;
+
+/// [`Chunk::method_fns`] の 1 つ。
+pub type MethodFnCache = std::cell::RefCell<
+    Option<(std::rc::Weak<crate::interpreter::ClassValue>, std::rc::Weak<crate::interpreter::FnValue>)>,
+>;
+
+/// [`KwCall::plan`] の、引数を渡さない仮引数の印。
+pub const KW_MISSING: u8 = u8::MAX;
 
 /// native の `mut` ポインタ引数の**書き戻し先**（#48）。`Chunk::wb_targets` の要素。
 ///
@@ -236,6 +296,14 @@ pub struct Chunk {
     pub names: Vec<String>,
     /// 属性アクセスのインラインキャッシュ（R3 と同じ機構を VM 内でも使う）。
     pub attr_caches: Vec<AttrCache>,
+    /// `m.f(..)`（名前空間から関数を呼ぶ）の呼び出しの場所に覚えた関数（`names` と同じ並び・speed_plan.md 3-10）:
+    /// どの名前空間で引いたかと、引いた関数。どちらも弱い参照（番地の使い回しを防ぐ・関数とチャンクの循環を作らない）。
+    /// ⚠ 覚えるのは名前空間の写し（`NamespaceData::members`）から読む名前だけ。`mut` の名前（読むたびに元から引く）は覚えない。
+    pub ns_fns: Vec<NsFnCache>,
+    /// メソッドの呼び出しの場所に覚えたメソッド（`names` と同じ並び・speed_plan.md 3-10）: 受け手のクラスの値と、そのクラスで選んだ
+    /// メソッド（`Interpreter::direct_method` が選んだもの）。どちらも弱い参照。クラスの値は定義の後に変わらない（クラスは trait しか
+    /// 継承できず、メンバーは本体で決まる）ので、同じクラスの値なら同じメソッドになる。
+    pub method_fns: Vec<MethodFnCache>,
     /// 位置情報プール（`Raise`/`Call`/`CallMethod` が参照。例外・トレースバックの file/line/col）。
     pub spans: Vec<Span>,
     /// **文境界の行テーブル**（#1）。`code` と同じ長さで、`stmt_spans[ip]` は
@@ -304,6 +372,22 @@ pub struct Chunk {
     /// `check_param_binding` の呼び出し側と同じ判断）。⚠ 以前は `for mut i, fr in enumerate(..)` が実装の中の `for x in it`
     /// で誤りになった（実測）。
     pub builtin_prelude: bool,
+    /// この関数の名前が読むだけの関数か・自分の `mut` 仮引数だけを書き換える関数か（`crate::readonly_fns` を
+    /// コンパイルのときに 1 度だけ引いた結果・speed_plan.md 3-1）。名前の集合は走らせる前に決まり、変わらない。
+    /// ⚠ 以前は複製の起きうる呼び出しのたびに名前をハッシュして引いていた（`let self` の受け手が `mut` のメソッド・
+    ///   `let` 仮引数へ `mut` の値）。偽は「複製する」側なので、決まる前にコンパイルしても正しさは変わらない。
+    pub readonly_name: bool,
+    pub confined_writer_name: bool,
+    /// 仮引数 k（`self` を含む宣言の順・32 個まで）の束縛が、値によっては写し・`__cast__`・Python の物の検査の要らない形か
+    /// （speed_plan.md 3-10）: `mut`、または `int` / `float` / `bool` / `str` の注釈の `let`。コンパイルのときに 1 度だけ決める。
+    /// ⚠ `let` の仮引数は、来た値が数・文字列（`is_plain_scalar`）のときだけ確かめを飛ばせる（インスタンスなら `__cast__` が起きうる）。
+    ///   呼ぶ側の確かめは `Interpreter::plain_chunk`、束縛は `bind_frame_in_place`。
+    pub param_plain: u32,
+    /// 仮引数 k の注釈が `float`（C ABI の別名を含む）か。確かめを飛ばした束縛でも `int` の値をここで昇格する（`coerce_binding` と同じ）。
+    pub param_float: u32,
+    /// 戻り値の型が `float`（C ABI の別名を含む）か。コールスタックの段から戻るとき `int` の値を昇格する（`coerce_binding` と同じ・
+    /// call_speed_plan.md 6-1。以前は段の記録が関数の値を持ち、戻るたびに `return_type` の文字列を見ていた）。
+    pub ret_float: bool,
     /// テンプレート実体化の型引数リスト（#27-c）。`Op::CallTemplate(idx, ..)` が index で参照する。
     ///
     /// `names` に入れて (開始, 個数) で持つ手もあるが、`instantiate_template_evaled` が

@@ -58,7 +58,7 @@ pub use diag::expr_kind;
 pub(crate) use diag::VM_BUILTIN_NAMES;
 /// 名前ごとの可変性（`arg_is_mutable` と同じ表）と `let` の束縛の判断。消費者はネイティブ codegen の
 /// 値渡し（1-5）と宣言（1-6）。
-pub(crate) use decls::{binding_mutability, let_bind, LetBind};
+pub(crate) use decls::{binding_mutability, let_bind, LetBind, MAX_FINALLY_NEST};
 pub use entry::{
     compile_async_body, compile_debug, compile_definition_expr, compile_fn, compile_module_stmt,
     compile_toplevel_stmt, is_toplevel_compile_target,
@@ -66,7 +66,7 @@ pub use entry::{
 
 use decls::{
     block_body_bails, collect_expr_decls, collect_nested_decls,
-    nested_fn_free_names, MAX_FINALLY_NEST,
+    nested_fn_free_names,
 };
 use diag::{bail, bail_expr, has_named_args, is_vm_builtin, VM_BUILTIN_KW_NAMES};
 
@@ -119,8 +119,8 @@ struct Compiler {
     /// 伝播するのは「末尾にブロック式が来られる」式だけでよい（`BinOp` の左右・`UnaryOp`）。
     /// カッコの中（呼び出し引数・リテラル・添字）にブロック式は**構文上置けない**ので不要。
     pending: Option<u16>,
-    /// **現在開いている `SetupTry` のスタック**（#34/#37）。各要素は `finally` 本体
-    /// （`try/except` は `None`、`try/finally` は `Some(fin)`）。
+    /// **現在開いている `SetupTry` のスタック**（#34/#37）。各要素は種類（`TryKind`。
+    /// `try/finally` は `finally` 本体を持つ）。
     ///
     /// ⚠ オペランドスタックと**同じ問題がハンドラスタックにもある**。`break` が try 本体から
     /// 外側ループへ跳ぶと `PopTry` を通らず、**ハンドラが残って後続の例外を横取りする**
@@ -129,7 +129,7 @@ struct Compiler {
     ///
     /// ⚠ **式の中の `break` を見る静的判定は存在しない**（`block_body_bails` は `break`/`continue`
     /// を見ない = #34 の「2 つ目の walker を持たない」方針）。ここを数えるのが唯一の防波堤。
-    try_stack: Vec<Option<Vec<Stmt>>>,
+    try_stack: Vec<TryEntry>,
     /// `finally` 本体（脱出経路への複製を含む）をコンパイル中かどうか（#37）。
     /// **1 以上なら脱出制御は bail する**（finally の中から跳ぶのは未対応）。
     in_finally: usize,
@@ -155,6 +155,12 @@ struct Compiler {
     /// どの束縛にも当たらない」という `Expr::Ident` アームの前提を、解放が破るため。
     /// ⚠⚠ ここに入った名前の読みは `Op::Fail` に落とし、最上位と**同じ `NameError`**にする。
     released_for_targets: HashSet<String>,
+    /// 今開いている `for` の変数（要素を共有している。`let x = <for の変数>` は写す・known_bugs.md #59）。
+    for_targets: HashSet<String>,
+    /// ループ変数に取った名前の、関数の枠の slot（`for` の後で同じ名前を宣言し直すときに戻す・known_bugs.md #57）。
+    for_frame_slots: HashMap<String, u16>,
+    /// ループの間だけ隠しているセル（ループ変数と同じ名前の、捕まえられた `mut`・known_bugs.md #57）。
+    hidden_cells: HashMap<String, u16>,
     /// **ブロックスコープで見え方を管理する名前**（この Chunk の本体が宣言する名前・name_scope_plan.md の R-1）。
     ///
     /// ⚠⚠ 枠は本体の宣言を入れ子のブロックまで**先に全部**集めて振る（`collect_nested_decls`）ので、
@@ -170,6 +176,9 @@ struct Compiler {
     /// ブロックごとの「このブロックで見えるようになった名前」（抜けるときに `visible_locals` から外す）。
     /// 先頭はこの Chunk の本体そのもの（抜けない）。
     block_scopes: Vec<Vec<String>>,
+    /// ブロックごとの「このブロックで先に定義した入れ子の `fn` の名前」（`block_scopes` と同じ深さ）。多重定義にまとめるのは
+    /// 同じブロックで先に書いた同名の `fn` だけ（`ChunkFnDef::merge`・known_bugs.md #42）。
+    block_fns: Vec<HashSet<String>>,
     /// 文（`fn` / `gen` の定義）→（組のメンバーの名前・その中の位置）（`note_fn_groups`・name_scope_plan.md の 3-3）。
     fn_groups: HashMap<*const Stmt, (std::rc::Rc<[String]>, usize)>,
     /// 今コンパイルしている組の最初のメンバーの `fn_defs` の添字。
@@ -292,6 +301,29 @@ struct LoopCtx {
     /// ループ入口時点の `try_stack` の深さ（#37）。`break`/`continue` はここまで巻き戻す
     /// ＝**ループの内側で開いた `try` だけ**を閉じ、その `finally` だけを走らせる。
     try_len: usize,
+    /// このループの文が始まるオペランドの深さ（外側のループの入口が基準）。内側のループの中に複製した `finally` から、外側のループへ
+    /// 跳ぶときに足す（known_bugs.md #64）。ループの式は `None`（式を跨いで外の `try` から抜ける形は無い）。
+    entry_base: Option<u16>,
+}
+
+#[derive(Clone)]
+enum TryKind {
+    /// `try/except` の本体
+    Except,
+    /// `try/finally` の本体（とその `except`）。`finally` の本体を持つ
+    Finally(Vec<Stmt>),
+    /// 例外の処理の中（`except` の照合と本体・`finally` の例外の道・known_bugs.md #63）
+    Handling,
+}
+
+/// 開いている `try` 1 つ分（#34/#37）: 本体の間の `SetupTry`・例外の処理中の印のどちらも、実行時のハンドラのスタックに 1 つ積まれている。
+#[derive(Clone)]
+struct TryEntry {
+    kind: TryKind,
+    /// 入ったときの `loops` / `block_ctxs` の長さ。`finally` の複製の中の `break` / `block_return` は、ここより内側のループ・式を
+    /// 見ない（known_bugs.md #64）。
+    loops: usize,
+    blocks: usize,
 }
 
 /// ブロック式1つ分のコンテキスト（block:/if/while/for/match 式）。
@@ -310,6 +342,8 @@ struct BlockCtx {
     /// ブロック式入口時点のオペランド深さ（#40）。`finally` の複製の中の `block_return` は
     /// **複製が載っている分**（例外経路の `[exc]` 等）を捨ててから跳ぶ必要がある。
     entry_depth: Option<u16>,
+    /// ブロック式入口時点の `loops` の長さ（`entry_depth` の基準）。
+    loops: usize,
     /// `->T` アノテーションの名前プール index（#35）。`block_return`/`loop_yield` の実行時検査に使う。
     ///
     /// ⚠ ツリーウォークは `BLOCK_RETURN_EXPECTED_TYPE.last()`（**式のスタックの最内**）を見る。
@@ -348,9 +382,13 @@ impl Compiler {
             temps_in_use: 0,
             toplevel_globals: HashMap::new(),
             released_for_targets: HashSet::new(),
+            for_targets: HashSet::new(),
+            for_frame_slots: HashMap::new(),
+            hidden_cells: HashMap::new(),
             block_locals: HashSet::new(),
             visible_locals: HashSet::new(),
             block_scopes: vec![Vec::new()],
+            block_fns: vec![HashSet::new()],
             fn_groups: HashMap::new(),
             group_start: None,
             statics: HashMap::new(),
@@ -473,9 +511,17 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             Op::IntBinLC(a0, _, _) => ([Some(*a0), None], [None, None]),
             Op::FloatBinLL(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
             Op::FloatBinLC(a0, _, _) => ([Some(*a0), None], [None, None]),
-            Op::CallMethodLocal(a0, _, _, _, _) => ([Some(*a0), None], [None, None]),
+            Op::CallMethodLocal(a0, _, _, _, _, _) => ([Some(*a0), None], [None, None]),
+            Op::CallLocal(a0, _, _, _, _, _) => ([Some(*a0), None], [None, None]),
             Op::GetAttrLocal(a0, _, _) => ([Some(*a0), None], [None, None]),
+            Op::GetAttrLocal2(a0, _, _) => ([Some(*a0), None], [None, None]),
+            Op::SetAttrLocal(a0, _) => ([Some(*a0), None], [None, None]),
             Op::ForIter(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
+            // 数の欄は 3 つ続き（`slot..slot + 3`）なので、いちばん上を範囲の検査に出す
+            Op::ForRangePrep(a0, _) => ([Some(*a0 + 2), None], [None, None]),
+            Op::ForRange(a0, a1, _) => ([Some(*a0 + 2), Some(*a1)], [None, None]),
+            Op::SubscriptLocal(a0) => ([Some(*a0), None], [None, None]),
+            Op::SetIndexLocal(a0) => ([Some(*a0), None], [None, None]),
             Op::ListAppendLocal(a0) => ([Some(*a0), None], [None, None]),
             Op::UnpackTuple(a0, _) => ([Some(*a0), None], [None, None]),
             Op::LoadCell(a0) => ([None, None], [Some(*a0), None]),
@@ -512,7 +558,8 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             | Op::IsType(_)
             | Op::MustBe(_, _)
             | Op::Cast(_)
-            | Op::CallBuiltin(_, _)
+            | Op::CallBuiltin(_, _, _)
+            | Op::CallType(_, _, _, _, _)
             | Op::GetIter
             | Op::GetIterChecked(_)
             | Op::CheckPyRead(_)
@@ -521,7 +568,8 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             | Op::JumpIfFalseOrPop(_)
             | Op::JumpIfTrueOrPop(_)
             | Op::Call(_, _, _, _, _)
-            | Op::CallMethod(_, _, _, _)
+            | Op::CallGlobal(_, _, _, _, _, _)
+            | Op::CallMethod(_, _, _, _, _)
             | Op::Return
             | Op::ReturnNil
             | Op::SetupTry(_)
@@ -546,6 +594,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             | Op::CallKw(_)
             | Op::CallTemplate(_, _, _)
             | Op::BuildSlice
+            | Op::SubscriptSlice
             | Op::DeclareGlobal(_, _)
             | Op::LoadSelfClass
             | Op::GetTraitAttr(_, _)
