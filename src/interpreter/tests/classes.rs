@@ -80,7 +80,9 @@ fn test_access_public_field_ok() {
     }
 }
 
-/// access_private_field_from_outside_errors のテスト。
+/// クラスの外から private のフィールドを名前（文字列）で読むと `AccessError`。
+/// ⚠ `obj.secret` と書いた形は型検査の誤り（`PrivateAccessError`・`type_check_tests/access.rs`）で、実行時は見ない
+///   （call_speed_plan.md 5-5）。実行時に見るのは名前が文字列の `getattr` / `hasattr` / `setattr` だけ。
 #[test]
 fn test_access_private_field_from_outside_errors() {
     let src = concat!(
@@ -88,7 +90,7 @@ fn test_access_private_field_from_outside_errors() {
         "    private:\n",
         "    mut secret: int = 99\n",
         "let obj = C()\n",
-        "let r = obj.secret\n",
+        "let r = getattr(obj, \"secret\")\n",
     );
     let result = run(src);
     assert!(result.is_err());
@@ -131,7 +133,7 @@ fn test_access_protected_field_from_outside_errors() {
         "class C(Guarding):\n",
         "    pass\n",
         "let obj = C(7)\n",
-        "let r = obj.guarded\n",
+        "let r = getattr(obj, \"guarded\")\n",
     );
     let result = run(src);
     assert!(result.is_err());
@@ -199,7 +201,7 @@ fn test_access_private_write_from_outside_errors() {
         "    private:\n",
         "    mut x: int = 0\n",
         "mut obj = C()\n",
-        "obj.x = 5\n",
+        "setattr(obj, \"x\", 5)\n",
     );
     let result = run(src);
     assert!(result.is_err());
@@ -364,6 +366,8 @@ fn test_trait_only_required_fields_no_class_fields() {
 // ⚠ 以前はメソッド呼び出しだけアクセス指定を見ておらず、クラスの外から private メソッドを
 //   呼べた。ここは**実行時の**検査を見る（`run` は型エラーを無視する・静的な検査は
 //   `type_check_tests/access.rs`）。
+// ⚠ 実行時に見るのは名前が文字列の `getattr` / `hasattr` / `setattr` だけ（`a.audit(5)` と書いた形は型検査の誤りで、
+//   実行時は見ない・call_speed_plan.md 5-5）。⇒ 外からの形は `getattr` で、中からの形（文脈が要る）は書いたとおりに確かめる。
 
 const ACCOUNT_RT: &str = concat!(
     "class Account:\n",
@@ -415,7 +419,7 @@ fn account_err(tail: &str) -> String {
 /// private メソッドをクラスの外から呼ぶと `AccessError`。
 #[test]
 fn test_private_method_from_outside_errors() {
-    let msg = account_err("mut a = Account(0, 0)\nlet r = a.audit(5)\n");
+    let msg = account_err("mut a = Account(0, 0)\nlet r = getattr(a, \"audit\")(5)\n");
     assert!(msg.contains("AccessError") && msg.contains("'audit' is private"), "{msg}");
 }
 
@@ -434,18 +438,42 @@ fn test_static_method_reaches_private_members() {
     assert_int(run_get(&src, "r"), 0);
 }
 
-/// private の静的メソッドをクラス経由で外から呼ぶと `AccessError`。
+/// private の静的メソッドをクラス経由で外から呼ぶ形は型検査の誤り（実行時は見ない・call_speed_plan.md 5-5）。
 #[test]
 fn test_private_static_method_from_outside_errors() {
-    let msg = account_err("let r = Account.start()\n");
-    assert!(msg.contains("'start' is private"), "{msg}");
+    let errs = static_errors(&format!("{ACCOUNT_RT}let r = Account.start()\n"));
+    assert!(
+        errs.iter().any(|e| matches!(
+            &e.kind,
+            crate::type_check::TypeErrorKind::PrivateAccessError { member_name, .. } if member_name == "start"
+        )),
+        "{errs:?}"
+    );
 }
 
-/// private の gen メソッドも同じ。
+/// private の gen メソッドも同じ（名前で読むと実行時の `AccessError`）。
 #[test]
 fn test_private_gen_method_from_outside_errors() {
-    let msg = account_err("let a = Account(3, 0)\nlet g = a.items()\n");
+    let msg = account_err("let a = Account(3, 0)\nlet g = getattr(a, \"items\")\n");
     assert!(msg.contains("'items' is private"), "{msg}");
+}
+
+/// クラスの中からは名前で読める（`getattr` の文脈は今のメソッドの受け手のクラス）。
+#[test]
+fn test_private_getattr_from_inside_ok() {
+    let src = concat!(
+        "class C:\n",
+        "    mut n: int\n",
+        "    fn f(self) -> int:\n",
+        "        let g = getattr(self, \"h\")\n",
+        "        return getattr(self, \"s\") + g()\n",
+        "    private:\n",
+        "    mut s: int\n",
+        "    fn h(self) -> int:\n",
+        "        return 10\n",
+        "let r = C(0, 1).f()\n",
+    );
+    assert_int(run_get(src, "r"), 11);
 }
 
 /// 別のクラスのメソッドから呼ぶのも「外」。
@@ -455,23 +483,42 @@ fn test_private_method_from_other_class_errors() {
         "class Auditor:\n",
         "    mut n: int\n",
         "    fn check(self, let a: Account) -> int:\n",
-        "        return a.audit(1)\n",
+        "        return getattr(a, \"audit\")(1)\n",
         "let r = Auditor(0).check(Account(0, 0))\n",
     ));
     assert!(msg.contains("'audit' is private"), "{msg}");
 }
 
-/// method IC に焼いたアクセスレベルも見る。同じ呼び出し位置（`peek` の中の `a.audit(0)`）を
-/// クラスの中から通して IC を埋めたあと、同じ関数をクラスの文脈なしで呼ぶと止まる。
-/// ⚠ IC 命中の経路が検査を飛ばすと、2 回目が通ってしまう。
+/// 静的メソッドを関数の値として呼んでも、本体の private のメンバーに届く（型検査と同じ字句の規則・call_speed_plan.md 5-5）。
+/// ⚠ 以前は実行時に検査し、関数の値として呼ぶとクラスの文脈が無いので、型検査が通した `a.audit(0)` が `AccessError` だった
+///   （このテストはその止まりを固定していた）。
 #[test]
-fn test_private_method_ic_hit_still_checks() {
-    let msg = account_err(concat!(
+fn test_static_method_value_reaches_private_members() {
+    let src = format!(concat!(
+        "{}",
         "let ok = Account.peek(Account(1, 0))\n",
         "let f = Account.peek\n",
-        "let r = f(Account(1, 0))\n",
+        "let r = f(Account(0, 5))\n",
+    ), ACCOUNT_RT);
+    assert_int(run_get(&src, "r"), 5);
+}
+
+/// 名前で読む形の文脈は、走っている関数（`probe`・クラスの外）。クラスのメソッドから呼んでも外の扱い（字句の規則）。
+#[test]
+fn test_private_getattr_context_is_the_running_function() {
+    let msg = first_error(concat!(
+        "class C:\n",
+        "    mut n: int\n",
+        "    fn f(self) -> int:\n",
+        "        return probe(self)\n",
+        "    private:\n",
+        "    fn h(self) -> int:\n",
+        "        return 10\n",
+        "fn probe(let c: C) -> int:\n",
+        "    return getattr(c, \"h\")()\n",
+        "let r = C(0).f()\n",
     ));
-    assert!(msg.contains("'audit' is private"), "{msg}");
+    assert!(msg.contains("'h' is private"), "{msg}");
 }
 
 /// メソッドの中の入れ子の関数は、定義したときのクラスの文脈で走る。
@@ -550,7 +597,7 @@ fn test_protected_method_from_outside_errors() {
         "        return self.guard()\n",
         "let c = C(0)\n",
         "let ok = c.use_guard()\n",
-        "let r = c.guard()\n",
+        "let r = getattr(c, \"guard\")()\n",
     ));
     assert!(msg.contains("'guard' is protected"), "{msg}");
 }

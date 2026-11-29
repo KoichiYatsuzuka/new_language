@@ -110,7 +110,7 @@ fn read_attr_ic(obj_h: i64, name: &str, cell: *mut u64) -> IcRead {
         if obj_h >= 3 {
             if let Some(Value::Instance(rc)) = st.arena.get(obj_h as usize) {
                 let inst = rc.borrow();
-                if let Some((idx, _)) = inst.ic_slot(packed, true, || name) {
+                if let Some((idx, _)) = inst.ic_slot(packed, || name) {
                     if let Some(v) = inst.field_value(idx) {
                         return Ok((v, st.interp_ptr));
                     }
@@ -222,7 +222,7 @@ fn read_ic_hit<T>(
         let v = {
             let Some(Value::Instance(rc)) = st.arena.get(obj_h as usize) else { return None };
             let inst = rc.borrow();
-            let (idx, _) = inst.ic_slot(packed, true, || debug_field_name(name_ptr, name_len))?;
+            let (idx, _) = inst.ic_slot(packed, || debug_field_name(name_ptr, name_len))?;
             inst.field_value(idx)?
         };
         take(&mut st, v)
@@ -245,7 +245,7 @@ fn read_ic_num<T>(obj_h: i64, cell: *mut u64, name_ptr: *const u8, name_len: i32
         }
         let Some(Value::Instance(rc)) = st.arena.get(obj_h as usize) else { return None };
         let inst = rc.borrow();
-        let (idx, _) = inst.ic_slot(packed, true, || debug_field_name(name_ptr, name_len))?;
+        let (idx, _) = inst.ic_slot(packed, || debug_field_name(name_ptr, name_len))?;
         inst.with_field(idx, take)?
     })
 }

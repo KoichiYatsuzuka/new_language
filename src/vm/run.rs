@@ -102,11 +102,12 @@ pub(crate) struct CallFrame {
     pub(crate) callee: Rc<Chunk>,
     /// 呼ばれる関数（戻り値の型）。
     pub(crate) fn_val: Rc<crate::interpreter::FnValue>,
-    /// 受け手（メソッド）。一般の道と同じく、呼び終えて大域を戻すまで持っている。
+    /// 受け手（メソッド）。一般の道と同じく、呼び終えて大域を戻すまで持っている。⚠ この段のクラスの文脈もここ（と `fn_val` の
+    /// `owner_class`）から決まる（`Interpreter::class_context`・call_speed_plan.md 5-5。以前は呼ぶ前の文脈を `prev_class` に覚えて
+    /// 張り替えていた）。
     pub(crate) self_val: Option<Value>,
-    /// 呼ぶ前の大域・クラスの文脈。
+    /// 呼ぶ前の大域。
     pub(crate) prev_globals: u32,
-    pub(crate) prev_class: Option<Rc<crate::interpreter::ClassValue>>,
     /// 戻り値を置く位置（呼んだ側の積み場をここまで縮めてから積む。関数・積み場の受け手は `split - 1`、枠の変数の受け手は `split`）。
     pub(crate) result_at: usize,
     /// 呼んだ位置（呼んだ側の `chunk.spans` の番号・トレースバックの枠）。無ければ [`NO_CALL_SPAN`]。
@@ -153,7 +154,6 @@ impl CallFrame {
         fn_val: Rc<crate::interpreter::FnValue>,
         self_val: Option<Value>,
         prev_globals: u32,
-        prev_class: Option<Rc<crate::interpreter::ClassValue>>,
         result_at: usize,
         span_idx: u32,
         name: *const str,
@@ -177,7 +177,6 @@ impl CallFrame {
                 None => std::ptr::addr_of_mut!((*slot).self_val).cast::<u8>().write(OPT_VALUE_NONE_TAG),
             }
             std::ptr::addr_of_mut!((*slot).prev_globals).write(prev_globals);
-            std::ptr::addr_of_mut!((*slot).prev_class).write(prev_class);
             std::ptr::addr_of_mut!((*slot).result_at).write(result_at);
             std::ptr::addr_of_mut!((*slot).span_idx).write(span_idx);
             std::ptr::addr_of_mut!((*slot).name).write(name);
@@ -662,7 +661,7 @@ fn pop_frame_ok<'a>(
     let n = frames.len().checked_sub(1).expect("a frame above the floor");
     // SAFETY: `n` 番は積んである段。全部の欄を 1 回ずつ読み出し（所有する物は取り出し）、そのあと長さを `n` にするので、二重に
     //   捨てることも捨て漏れも無い
-    let (f_handlers, f_cells, f_base, f_ip, f_chunk, callee, fn_val, self_val, prev_globals, prev_class, result_at) = unsafe {
+    let (f_handlers, f_cells, f_base, f_ip, f_chunk, callee, fn_val, self_val, prev_globals, result_at) = unsafe {
         let slot = frames.as_ptr().add(n);
         let r = (
             std::ptr::read(std::ptr::addr_of!((*slot).handlers)),
@@ -674,7 +673,6 @@ fn pop_frame_ok<'a>(
             std::ptr::read(std::ptr::addr_of!((*slot).fn_val)),
             std::ptr::read(std::ptr::addr_of!((*slot).self_val)),
             std::ptr::read(std::ptr::addr_of!((*slot).prev_globals)),
-            std::ptr::read(std::ptr::addr_of!((*slot).prev_class)),
             std::ptr::read(std::ptr::addr_of!((*slot).result_at)),
         );
         frames.set_len(n);
@@ -691,7 +689,7 @@ fn pop_frame_ok<'a>(
     // SAFETY: [`CallFrame::chunk`] の doc
     *chunk = unsafe { &*f_chunk };
     interp.call_depth -= 1;
-    let v = interp.vm_frame_return(prev_class, prev_globals, &fn_val, buf, callee_base, v);
+    let v = interp.vm_frame_return(prev_globals, &fn_val, buf, callee_base, v);
     // 受け手は大域を戻してから放す（一般の道の `run_direct` の引数と同じ）
     drop(self_val);
     // 局所変数の多くは数なので、捨てる関数を呼ばずに縮める（speed_plan.md 3-8）
@@ -723,7 +721,7 @@ fn pop_frame_err<'a>(
     let call_span = (f.span_idx != NO_CALL_SPAN).then(|| &caller.spans[f.span_idx as usize]);
     // SAFETY: [`CallFrame::name`] の doc（呼んだ側のチャンクの名前）
     let name: &'a str = unsafe { &*f.name };
-    let e = interp.vm_frame_exit_failed(f.prev_class, buf, callee_base, e, name, call_span);
+    let e = interp.vm_frame_exit_failed(buf, callee_base, e, name, call_span);
     interp.switch_globals(f.prev_globals);
     // 受け手は大域を戻してから放す（`pop_frame_ok` と同じ）
     drop(f.self_val);

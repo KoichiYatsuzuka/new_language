@@ -48,9 +48,10 @@ fn num_field_ptr_only_for_initialized_mutable_numbers() {
     assert!(ptr(b, "mass", &mut mass, 0).is_null());
     assert!(ptr(b, "id", &mut id, 0).is_null());
     assert!(ptr(b, "unset", &mut unset, 0).is_null());
-    // private のフィールド（IC の access が public でない）・空のセル・インスタンスでない
+    // private のフィールド（IC の access が public でない）も同じ番地（アクセスは型検査が確かめた・call_speed_plan.md 5-5。
+    // 以前は空を返して今までの道へ回していた）。空のセル・インスタンスでない
     let mut private = cell(0, 1);
-    assert!(ptr(b, "hits", &mut private, 0).is_null());
+    assert_eq!(ptr(b, "hits", &mut private, 0), ptr(b, "hits", &mut hits, 0));
     let mut empty = 0u64;
     assert!(ptr(b, "hits", &mut empty, 0).is_null());
     assert!(ptr(TL_NONE, "hits", &mut hits, 0).is_null());
@@ -70,7 +71,6 @@ fn num_field_ptr_only_for_initialized_mutable_numbers() {
         (b, "hits", &mut hits, 1),
         (b, "mass", &mut mass, 0),
         (b, "unset", &mut unset, 0),
-        (b, "hits", &mut private, 0),
         (b, "hits", &mut empty, 0),
         (TL_NONE, "hits", &mut id, 0),
     ] {

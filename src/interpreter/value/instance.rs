@@ -337,8 +337,8 @@ impl InstanceData {
     ///
     /// `packed` は `AttrCache` の中身（VM・ツリーウォークは `Cell`、ネイティブは DLL 内の `AtomicU64`）。
     /// class_id が当たれば `(slot, アクセスレベル)`、ほかは `None`（呼ぶ側が `get_attr_val` のミス経路へ回す）。
-    /// `public_only` なら public 以外も `None`（VM・ネイティブはアクセスの検査をミス経路に任せる。
-    /// ツリーウォークは命中経路で `check_access_level` する）。値は呼ぶ側が [`Self::field_value`] で読む
+    /// ⚠ アクセスレベルにかかわらず当てる（`private` / `protected` は型検査が確かめたので実行時は見ない・call_speed_plan.md 5-5。
+    /// 以前は VM・ネイティブが public 以外を当てず、検査のあるミス経路へ回していた）。値は呼ぶ側が [`Self::field_value`] で読む
     /// （未初期化の slot は `None` でミス経路へ）。
     /// `name` はデバッグビルドの照合にだけ使う（release では呼ばれないので名前の表を引かない）。
     /// ⚠ 以前は VM の `GetAttr` / `GetAttrLocal` とツリーウォークの `eval_attr` が同じ判定を各自で書いていた。
@@ -348,13 +348,9 @@ impl InstanceData {
     pub(crate) fn ic_slot<'n>(
         &self,
         packed: u64,
-        public_only: bool,
         name: impl FnOnce() -> &'n str,
     ) -> Option<(usize, u8)> {
         let (idx, access) = crate::ast::AttrCache::probe(packed, self.class.class_id)?;
-        if public_only && access != crate::ast::AttrCache::PUBLIC {
-            return None;
-        }
         debug_assert_eq!(
             self.class.field_index.get(name()).copied(),
             Some(idx),

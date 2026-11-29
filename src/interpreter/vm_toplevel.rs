@@ -15,6 +15,10 @@ use std::rc::Rc;
 use crate::interpreter::{ExecResult, Interpreter, Value, Var};
 use crate::interpreter::BindCopy;
 
+/// 入口のクラスの文脈の前の値（[`Interpreter::enter_class`] が返し、[`Interpreter::leave_class`] が受け取る）。
+#[must_use]
+pub(crate) struct EntryClass(Option<Rc<crate::interpreter::ClassValue>>, usize);
+
 impl Interpreter {
     /// 最上位ループの VM 実行を**試す価値があるか**の即断（#10-b）。
     ///
@@ -332,14 +336,47 @@ impl Interpreter {
         self.scopes[0].slot_of(name).and_then(|idx| self.scopes[0].slot(idx)).map(|v| v.is_mutable())
     }
 
-    /// `Op::LoadSelfClass` の実体（#27）: メソッド本体の `Self` の値。
+    /// `Op::LoadSelfClass` の実体（#27）: メソッド本体の `Self` の値＝受け手のクラス（[`Self::class_context`]: メソッドの段は
+    /// 受け手から決まる・call_speed_plan.md 5-5）。
     ///
-    /// ツリーウォークは `exec_fn_evaled` が `Self` をスコープへ宣言し、VM は
-    /// `run_vm_method` が同じクラスを `current_class` に入れる。**同じ出どころ**なので
-    /// 値は一致する。メソッド外（`current_class` が `None`）では `None` を返し、
+    /// ツリーウォークは `exec_fn_evaled` が `Self` をスコープへ宣言する。**同じ出どころ**（受け手）なので
+    /// 値は一致する。メソッド外（文脈が `None`）では `None` を返し、
     /// 呼び出し側が `NameError` にする（ツリーウォークの名前引き失敗と同じ）。
     pub(crate) fn vm_self_class(&self) -> Option<Value> {
-        self.current_class.clone().map(Value::Class)
+        self.class_context().map(Value::Class)
+    }
+
+    /// 今のクラスの文脈（call_speed_plan.md 5-5）: アクセスの検査（`getattr` などの名前が文字列の形だけ）・`Self`・入れ子の
+    /// 関数とタスクが覚える文脈。コールスタックの段（[`crate::vm::run::CallFrame`]）が入口より上にあれば一番上の段から
+    /// 決める（受け手がインスタンスならそのクラス、ほかは関数が定義されたときの文脈 `FnValue::owner_class`）。無ければ
+    /// 入口の文脈（[`Self::enter_class`] が置いた物）。
+    /// ⚠ 段を積む呼び出しは文脈を張り替えない（以前の `current_class` の張り替えと戻しが 3〜6 ns だった）。段に積む呼び出しは
+    ///   インスタンスメソッドと関数の値だけ（静的メソッド・クラスメソッドはクラスを文脈にして `run_vm_method` の入口から走る）
+    ///   なので、段から決めた文脈は張り替えていたときと同じ。
+    pub(crate) fn class_context(&self) -> Option<Rc<crate::interpreter::ClassValue>> {
+        if self.vm_frames.len() > self.entry_class_floor {
+            let f = self.vm_frames.last().expect("above the floor");
+            return match &f.self_val {
+                Some(Value::Instance(inst)) => Some(inst.borrow().class.clone()),
+                _ => f.fn_val.owner_class.clone(),
+            };
+        }
+        self.entry_class.clone()
+    }
+
+    /// 入口のクラスの文脈を `class` にし、前の文脈を返す（[`Self::leave_class`] に渡す）。`vm::run` を始める所
+    /// （`run_vm_method`・ジェネレータの再開・タスク・ネイティブのメソッド）だけが呼ぶ。
+    #[inline]
+    pub(crate) fn enter_class(&mut self, class: Option<Rc<crate::interpreter::ClassValue>>) -> EntryClass {
+        let floor = std::mem::replace(&mut self.entry_class_floor, self.vm_frames.len());
+        EntryClass(std::mem::replace(&mut self.entry_class, class), floor)
+    }
+
+    /// [`Self::enter_class`] の後始末。
+    #[inline]
+    pub(crate) fn leave_class(&mut self, prev: EntryClass) {
+        self.entry_class = prev.0;
+        self.entry_class_floor = prev.1;
     }
 
     /// `Op::StoreGlobal` の実体（#10-b/#39）: **`scopes[0]` だけ**を対象にした代入。

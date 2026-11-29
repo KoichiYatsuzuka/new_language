@@ -114,7 +114,7 @@ pub struct GenProducer {
     pub(crate) buf: Vec<Value>,
     /// 再開位置・例外ハンドラ・セル表。
     pub(crate) frame: crate::vm::run::Frame,
-    /// メソッドのときの所属クラス（再開のたび `current_class` を張り直す）。
+    /// メソッドのときの所属クラス（再開のたび入口のクラスの文脈〔`Interpreter::enter_class`〕を張り直す）。
     pub(crate) self_class: Option<std::rc::Rc<super::ClassValue>>,
     /// 定義したモジュールの大域（再開のたびに張り直す・[`FnValue::globals`]）。
     pub(crate) globals: u32,

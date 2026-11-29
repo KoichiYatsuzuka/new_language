@@ -144,7 +144,7 @@ pub(super) fn assign_number_ic_hit(obj_h: i64, name_ptr: *const u8, name_len: i3
             let Some(Value::Instance(rc)) = st.arena.get(obj_h as usize) else { return false };
             // 借りられない（誰かが借りたまま）なら今までの道に任せる
             let Ok(mut inst) = rc.try_borrow_mut() else { return false };
-            let Some((idx, _)) = inst.ic_slot(packed, true, || debug_field_name(name_ptr, name_len)) else {
+            let Some((idx, _)) = inst.ic_slot(packed, || debug_field_name(name_ptr, name_len)) else {
                 return false;
             };
             let is_mutable = inst.class.field_mutability_vec.get(idx).copied().unwrap_or(true);
@@ -210,7 +210,7 @@ pub(super) extern "C" fn ar_assign_path_ic(root_h: i64, steps: *const i64, n_ste
         let hit = match &obj {
             Value::Instance(rc) => {
                 let inst = rc.borrow();
-                inst.ic_slot(packed, true, || name).and_then(|(idx, _)| inst.field_value(idx))
+                inst.ic_slot(packed, || name).and_then(|(idx, _)| inst.field_value(idx))
             }
             _ => None,
         };

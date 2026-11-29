@@ -5,8 +5,8 @@ use super::*;
 // ── 生成コードの直接呼び出しの文脈（fields 62-63・native_object_access_plan.md 1-9） ──────────────
 //
 // 生成コードがモジュール内のメソッドを `_impl` で直接呼ぶとき、呼ばれるメソッドのクラスが呼ぶ側の文脈と違えば
-// その前後で `current_class` を受け手のクラスにする（インタープリタのメソッド呼び出しと同じ）。
-// 印は前の文脈そのもの（`Rc::into_raw`）で、`ar_leave_method_ctx` が受け取って戻す。生成コードは呼び出しと
+// その前後で入口のクラスの文脈を受け手のクラスにする（インタープリタのメソッド呼び出しと同じ・`Interpreter::enter_class`）。
+// 印は前の文脈を入れた箱（`Box::into_raw`）で、`ar_leave_method_ctx` が受け取って戻す。生成コードは呼び出しと
 // 呼び出しの間で抜けない（`raise` は呼ばれた側の関数から戻るだけ）ので、`ar_enter_method_ctx` と
 // `ar_leave_method_ctx` は必ず対になる。
 // ⚠ 先に積まれたエラーがあっても文脈は切り替える（対を崩さない）。
@@ -14,9 +14,6 @@ use super::*;
 /// 印: 文脈を変えなかった（受け手がインスタンスでない。直接呼び出しは型検査の結果なので来ないが、
 /// 来たら呼ばれた側の属性の読み書きがエラーにする）。
 const CTX_UNCHANGED: i64 = -1;
-
-/// 印: 前の文脈は無かった（`current_class` が `None`）。
-const CTX_NONE: i64 = 0;
 
 pub(super) extern "C" fn ar_enter_method_ctx(obj_h: i64) -> i64 {
     // private / protected のメンバーを持つクラスが 1 つも無い間は、文脈を読む者がいないので切り替えない（7-3）
@@ -34,10 +31,8 @@ pub(super) extern "C" fn ar_enter_method_ctx(obj_h: i64) -> i64 {
     }
     let interp = unsafe { &mut *interp_ptr };
     let class = rc.borrow().class.clone();
-    match interp.current_class.replace(class) {
-        None => CTX_NONE,
-        Some(prev) => std::rc::Rc::into_raw(prev) as i64,
-    }
+    let prev = interp.enter_class(Some(class));
+    Box::into_raw(Box::new(prev)) as i64
 }
 
 pub(super) extern "C" fn ar_leave_method_ctx(token: i64) {
@@ -45,14 +40,13 @@ pub(super) extern "C" fn ar_leave_method_ctx(token: i64) {
         return;
     }
     let interp_ptr = with_state_once(|s| s.borrow().interp_ptr);
-    // SAFETY: `token` は `ar_enter_method_ctx` が `Rc::into_raw` で返したもの（0 は `None`）で、ここで 1 回だけ戻す。
-    let prev = (token != CTX_NONE)
-        .then(|| unsafe { std::rc::Rc::from_raw(token as *const crate::interpreter::ClassValue) });
+    // SAFETY: `token` は `ar_enter_method_ctx` が `Box::into_raw` で返したもの（`CTX_UNCHANGED` は上で抜けた）で、ここで 1 回だけ戻す。
+    let prev = *unsafe { Box::from_raw(token as *mut crate::interpreter::vm_toplevel::EntryClass) };
     if interp_ptr.is_null() {
         with_state_once(|s| s.borrow_mut().error.set("NativeError: interpreter not set for leave_method_ctx".to_string()));
         return;
     }
-    unsafe { &mut *interp_ptr }.current_class = prev;
+    unsafe { &mut *interp_ptr }.leave_class(prev);
 }
 
 /// 型検査の注釈で受け手のクラスを決めた直接呼び出しの前のガード（field 64・native_object_access_plan.md 3-2・D-2）。

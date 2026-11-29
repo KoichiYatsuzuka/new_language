@@ -86,7 +86,7 @@ impl Interpreter {
         let mut it = args.into_iter();
         let (obj, name, default) = (it.next().expect("n >= 2"), it.next().expect("n >= 2"), it.next());
         let name = self.attr_name_arg(&name)?;
-        match (self.get_attr_val(obj, &name, None), default) {
+        match (self.with_dynamic_access(|me| me.get_attr_val(obj, &name, None)), default) {
             (Err(e), Some(d)) if self.is_attribute_error(&e) => Ok(d),
             (r, _) => r,
         }
@@ -99,7 +99,7 @@ impl Interpreter {
             .try_into()
             .map_err(|a: Vec<Value>| format!("TypeError: hasattr expected 2 arguments, got {}", a.len()))?;
         let name = self.attr_name_arg(&name)?;
-        match self.get_attr_val(obj, &name, None) {
+        match self.with_dynamic_access(|me| me.get_attr_val(obj, &name, None)) {
             Ok(_) => Ok(Value::Bool(true)),
             Err(e) if self.is_attribute_error(&e) => Ok(Value::Bool(false)),
             Err(e) => Err(e),
@@ -114,8 +114,17 @@ impl Interpreter {
             .try_into()
             .map_err(|a: Vec<Value>| format!("TypeError: setattr expected 3 arguments, got {}", a.len()))?;
         let name = self.attr_name_arg(&name)?;
-        self.set_attr_val(obj, &name, val)?;
+        self.with_dynamic_access(|me| me.set_attr_val(obj, &name, val))?;
         Ok(Value::None)
+    }
+
+    /// 名前が文字列の属性の読み書き（`getattr` / `hasattr` / `setattr`）の間だけ、アクセスの実行時の検査をする
+    /// （`Interpreter::access_dynamic`・call_speed_plan.md 5-5。型検査は名前が分からないので `private` / `protected` を見られない）。
+    fn with_dynamic_access<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let prev = std::mem::replace(&mut self.access_dynamic, true);
+        let out = f(self);
+        self.access_dynamic = prev;
+        out
     }
 
     /// 属性の名前の引数（`getattr` / `hasattr` / `setattr`）。文字列でなければ CPython と同じ `TypeError`。

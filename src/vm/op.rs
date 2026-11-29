@@ -475,8 +475,8 @@ pub enum Op {
     /// メソッド本体の `Self`（#27）: レシーバのクラスを `Value::Class` として push する。
     ///
     /// ツリーウォークは `exec_fn_evaled` が `Self` をスコープへ宣言するが、VM のフレームは
-    /// フラットバッファでスコープを持たない。値の出どころは同じ `current_class`
-    /// （`run_vm_method` がレシーバから設定済み）なので意味論は一致する。
+    /// フラットバッファでスコープを持たない。値の出どころは同じレシーバ
+    /// （`Interpreter::class_context` がレシーバのクラスを返す）なので意味論は一致する。
     /// コンパイラは `self` パラメータを持つ本体でのみ emit する。
     LoadSelfClass,
     /// `obj::Trait.attr` の読み（#27）: pop obj, push `trait_access_evaled(obj, names[t], names[a])`。

@@ -418,7 +418,7 @@ fn get_attr_local2_op(
         'fast: {
             let Value::Instance(outer_rc) = &*p.add(base + slot as usize) else { break 'fast false };
             let outer = outer_rc.borrow();
-            let Some((ia, _)) = outer.ic_slot(chunk.attr_caches[a_idx as usize].0.get(), true, || &chunk.names[a_idx as usize]) else {
+            let Some((ia, _)) = outer.ic_slot(chunk.attr_caches[a_idx as usize].0.get(), || &chunk.names[a_idx as usize]) else {
                 break 'fast false;
             };
             if outer.has_raw_layout() {
@@ -426,7 +426,7 @@ fn get_attr_local2_op(
             }
             let Some(Some((Value::Instance(inner_rc), _))) = outer.boxed_fields.get(ia) else { break 'fast false };
             let inner = inner_rc.borrow();
-            let Some((ib, _)) = inner.ic_slot(chunk.attr_caches[b_idx as usize].0.get(), true, || &chunk.names[b_idx as usize]) else {
+            let Some((ib, _)) = inner.ic_slot(chunk.attr_caches[b_idx as usize].0.get(), || &chunk.names[b_idx as usize]) else {
                 break 'fast false;
             };
             write_field(&inner, ib, p.add(n))
@@ -449,7 +449,7 @@ fn get_attr_local_value(interp: &mut Interpreter, chunk: &Chunk, buf: &[Value], 
     let cache = &chunk.attr_caches[name_idx as usize];
     if let Value::Instance(inst_rc) = &buf[base + slot as usize] {
         let inst = inst_rc.borrow();
-        if let Some((idx, _)) = inst.ic_slot(cache.0.get(), true, || &chunk.names[name_idx as usize]) {
+        if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || &chunk.names[name_idx as usize]) {
             if let Some(fv) = inst.field_value(idx) {
                 return Ok(fv);
             }
@@ -465,7 +465,7 @@ fn get_attr_value(interp: &mut Interpreter, chunk: &Chunk, obj: Value, name_idx:
     let cache = &chunk.attr_caches[name_idx as usize];
     if let Value::Instance(inst_rc) = &obj {
         let inst = inst_rc.borrow();
-        if let Some((idx, _)) = inst.ic_slot(cache.0.get(), true, || &chunk.names[name_idx as usize]) {
+        if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || &chunk.names[name_idx as usize]) {
             if let Some(fv) = inst.field_value(idx) {
                 return Ok(fv);
             }
@@ -487,7 +487,7 @@ fn get_attr_value(interp: &mut Interpreter, chunk: &Chunk, obj: Value, name_idx:
 fn set_attr_fast(obj: &Value, name: &str, cache: &crate::ast::AttrCache, value: Value) -> Result<Result<(), String>, Value> {
     if let (Value::Instance(inst_rc), true) = (obj, Interpreter::is_plain_scalar(&value)) {
         let mut inst = inst_rc.borrow_mut();
-        if let Some((idx, _)) = inst.ic_slot(cache.0.get(), true, || name) {
+        if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || name) {
             crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &value, true);
             let is_mutable = inst.class.field_mutability_vec.get(idx).copied().unwrap_or(true);
             return Ok(Interpreter::store_field_checked(&mut inst, idx, name, value, is_mutable));
@@ -1194,7 +1194,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                     let inst = inst_rc.borrow();
                     #[cfg(feature = "prof")]
                     crate::prof::note_ic(cache.get(inst.class.class_id).is_some(), cache.is_empty());
-                    if let Some((idx, _)) = inst.ic_slot(cache.0.get(), true, || &chunk.names[*name_idx as usize]) {
+                    if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || &chunk.names[*name_idx as usize]) {
                         if let Some(fv) = inst.field_value(idx) {
                             break 'get fv;
                         }
@@ -1227,7 +1227,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                     let inst = inst_rc.borrow();
                     #[cfg(feature = "prof")]
                     crate::prof::note_ic(cache.get(inst.class.class_id).is_some(), cache.is_empty());
-                    if let Some((idx, _)) = inst.ic_slot(cache.0.get(), true, || &chunk.names[*name_idx as usize]) {
+                    if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || &chunk.names[*name_idx as usize]) {
                         if write_field(&inst, idx, p.add(n)) {
                             drop(inst);
                             buf.set_len(n + 1);
@@ -1694,7 +1694,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
         }
         Op::LoadSelfClass => {
             // #27: メソッド本体の `Self`。ツリーウォークが宣言する `Self` と同じ値
-            // （`run_vm_method` が設定した `current_class`）。
+            // （受け手のクラス・`Interpreter::class_context`）。
             match interp.vm_self_class() {
                 Some(v) => buf.push(v),
                 None => return Err("NameError: 'Self' is not defined".to_string()),

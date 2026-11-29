@@ -49,7 +49,7 @@ pub(super) extern "C" fn ar_attr_blocks(parent_h: i64, n: i32, reqs: *const Attr
             }
             // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（`read_ic_hit` と同じ）
             let packed = unsafe { &*(r.ic_cell as *const AtomicU64) }.load(Ordering::Relaxed);
-            let Some((idx, _)) = inst.ic_slot(packed, true, || debug_field_name(r.name, r.name_len as i32)) else {
+            let Some((idx, _)) = inst.ic_slot(packed, || debug_field_name(r.name, r.name_len as i32)) else {
                 continue;
             };
             if let Some(Some((Value::Instance(child), _))) = inst.boxed_fields.get(idx) {
@@ -60,7 +60,8 @@ pub(super) extern "C" fn ar_attr_blocks(parent_h: i64, n: i32, reqs: *const Attr
 }
 
 /// field 85（copy_alloc_speed_plan.md 7-16）: `x.f op= v`（数値のフィールド）を生成コードが 1 回で行うための、フィールドの
-/// 値の番地。返すのは、受け手が raw レイアウトでないクラスのインスタンスで、読み出しの IC が当たり（public のフィールド）、
+/// 値の番地。返すのは、受け手が raw レイアウトでないクラスのインスタンスで、読み出しの IC が当たり（アクセスレベルは問わない・
+/// 型検査が確かめた・call_speed_plan.md 5-5）、
 /// スロットが初期化済みで可変の印が立ち（`let` のフィールド・凍ったインスタンスは印が倒れている）、`kind` どおりの
 /// `Value::Int`（0）/ `Value::Float`（1）を持つときだけ。生成コードはそこへ `old op v` を直接書く: 値の型は変わらず（宣言の
 /// 型の検査 `store_field` を通る値と同じ）、可変の印もそのまま。ほかは空を返し、生成コードは今までの道（同じ IC のセルで
@@ -97,7 +98,7 @@ fn num_field_ptr<const WRITE: bool>(obj_h: i64, name_ptr: *const u8, name_len: i
         if inst.has_raw_layout() {
             return std::ptr::null_mut();
         }
-        let Some((idx, _)) = inst.ic_slot(packed, true, || debug_field_name(name_ptr, name_len)) else {
+        let Some((idx, _)) = inst.ic_slot(packed, || debug_field_name(name_ptr, name_len)) else {
             return std::ptr::null_mut();
         };
         let p = match (kind, inst.boxed_fields.get_mut(idx)) {
@@ -188,7 +189,7 @@ pub(super) extern "C" fn ar_attr_block(
         let Some(Value::Instance(rc)) = st.arena.get(parent_h as usize) else { return std::ptr::null_mut() };
         // SAFETY: 読むだけで、読み終わるまで誰も可変に借りない（可変に借りられていれば空・今までの道へ）
         let Ok(inst) = (unsafe { rc.try_borrow_unguarded() }) else { return std::ptr::null_mut() };
-        let Some((idx, _)) = inst.ic_slot(packed, true, || debug_field_name(name_ptr, name_len)) else {
+        let Some((idx, _)) = inst.ic_slot(packed, || debug_field_name(name_ptr, name_len)) else {
             return std::ptr::null_mut();
         };
         // インスタンスを持てるのは raw レイアウトでないクラスの slot だけ（raw レイアウトのフィールドは数値）

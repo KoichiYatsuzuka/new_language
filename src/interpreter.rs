@@ -639,9 +639,17 @@ pub struct Interpreter {
     /// `static mut` 変数の永続セル。キーは宣言の (ファイル名, 行, 列)。
     /// 外側関数の全呼び出しで同じセルを共有する。
     pub(self) static_cells: HashMap<(String, usize, usize), Rc<RefCell<Value>>>,
-    /// 現在実行中のメソッドが属するクラス（アクセス制御チェック用）。
-    /// クラスメソッドの外では `None`。
-    pub(self) current_class: Option<Rc<ClassValue>>,
+    /// 一番内側の入口（`vm::run` を始める所: `run_vm_method`・ジェネレータの再開・タスク・ネイティブのメソッド）の
+    /// クラスの文脈（call_speed_plan.md 5-5）。⚠ 今の文脈は [`Self::class_context`] で読む（コールスタックの段が
+    /// [`Self::entry_class_floor`] より上にあれば、一番上の段から決まる）。
+    /// ⚠ 以前は `current_class` を呼び出しのたびに張り替えて戻していた（段を積む呼び出しで 3〜6 ns）。
+    pub(self) entry_class: Option<Rc<ClassValue>>,
+    /// [`Self::entry_class`] を置いたときのコールスタックの段の数（`vm_frames.len()`）。
+    pub(self) entry_class_floor: usize,
+    /// アクセスの実行時の検査をする間（`getattr` / `hasattr` / `setattr` の名前は文字列で、型検査が見られない）。
+    /// ほかの属性の読み書き・メソッドの呼び出しは型検査が `private` / `protected` を確かめたので、実行時は見ない
+    /// （利用者の決定 2026-11-29・call_speed_plan.md 5-5・`check_access_level`）。
+    pub(crate) access_dynamic: bool,
     /// クラス経由で呼ぶ静的メソッド・クラスメソッドの文脈（フェーズ10 10-6）。
     ///
     /// `eval_class_method` が呼び出しの間だけ置き、呼ばれた関数が `exec_fn_evaled` の
@@ -819,7 +827,9 @@ impl Interpreter {
             python_search_dirs: Vec::new(),
             submodules: HashMap::new(),
             static_cells: HashMap::new(),
-            current_class: None,
+            entry_class: None,
+            entry_class_floor: 0,
+            access_dynamic: false,
             class_call_ctx: None,
             error_site: None,
             trait_field_access: HashMap::new(),

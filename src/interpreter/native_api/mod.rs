@@ -785,7 +785,7 @@ pub struct ArCallbacks {
     pub assign_attr_ic: extern "C" fn(i64, *const u8, i32, i64, *mut u64),
 
     // ── Class context of direct method calls (fields 62-63・1-9) ──
-    /// 生成コードがほかのクラスのメソッドを直接呼ぶ前に、`current_class` を受け手のクラスにする。戻り値は前の文脈の印。
+    /// 生成コードがほかのクラスのメソッドを直接呼ぶ前に、入口のクラスの文脈を受け手のクラスにする（`Interpreter::enter_class`）。戻り値は前の文脈の印。
     pub enter_method_ctx: extern "C" fn(i64) -> i64,
     /// `enter_method_ctx` の印を受け取り、前の文脈に戻す。
     pub leave_method_ctx: extern "C" fn(i64),

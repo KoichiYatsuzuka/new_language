@@ -255,7 +255,7 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     let Value::Instance(inst_rc) = &*local!(*slot) else { break };
                     let Ok(inst) = inst_rc.try_borrow() else { break };
                     let cache = &chunk.attr_caches[*cache_idx as usize];
-                    let Some((idx, _)) = inst.ic_slot(cache.0.get(), true, || &chunk.names[*name_idx as usize]) else { break };
+                    let Some((idx, _)) = inst.ic_slot(cache.0.get(), || &chunk.names[*name_idx as usize]) else { break };
                     if !write_field_light(&inst, idx, sp) {
                         break;
                     }
@@ -269,14 +269,14 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     let Value::Instance(outer_rc) = &*local!(*slot) else { break };
                     let Ok(outer) = outer_rc.try_borrow() else { break };
                     let ca = &chunk.attr_caches[*a_idx as usize];
-                    let Some((ia, _)) = outer.ic_slot(ca.0.get(), true, || &chunk.names[*a_idx as usize]) else { break };
+                    let Some((ia, _)) = outer.ic_slot(ca.0.get(), || &chunk.names[*a_idx as usize]) else { break };
                     if outer.has_raw_layout() {
                         break;
                     }
                     let Some(Some((Value::Instance(inner_rc), _))) = outer.boxed_fields.get(ia) else { break };
                     let Ok(inner) = inner_rc.try_borrow() else { break };
                     let cb = &chunk.attr_caches[*b_idx as usize];
-                    let Some((ib, _)) = inner.ic_slot(cb.0.get(), true, || &chunk.names[*b_idx as usize]) else { break };
+                    let Some((ib, _)) = inner.ic_slot(cb.0.get(), || &chunk.names[*b_idx as usize]) else { break };
                     if !write_field_light(&inner, ib, sp) {
                         break;
                     }

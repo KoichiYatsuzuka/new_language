@@ -50,7 +50,8 @@ impl Interpreter {
         }
 
         // method IC 命中: 単一メソッドを直接ディスパッチする（gen / native / static / class メソッドは IC に載らない）。
-        // ⚠ IC にはアクセスレベルも焼いてある（フィールドの R3 と同じ）。命中でも検査を飛ばさない（10-6）。
+        // ⚠ IC にはアクセスレベルも焼いてある（フィールドの R3 と同じ）。`check_access_level` は名前が文字列の形（`getattr` など）の
+        //   間だけ見る（ほかは型検査が確かめた・call_speed_plan.md 5-5）。
         // ⚠ `mut self` のメソッドは、受け手が不変（`let` の束縛・`freeze` の後）なら当たりにしない（下の遅い道が誤りを出す）。
         //   以前は `mut self` を IC に載せず、呼ぶたびにネイティブのメソッドの表・`gen` の表を引いていた（speed_plan.md 3-1）。
         if let Some(c) = cache {
@@ -80,6 +81,7 @@ impl Interpreter {
 
         // ⚠⚠ アクセス制御（フェーズ10 10-6）。以前はメソッド呼び出しだけ `private:` /
         //   `protected:` を見ておらず、クラスの外から private メソッドを**呼べた**（実測）。
+        //   ⚠ 実行時に見るのは名前が文字列の形の間だけ（`check_access_level`・型検査が `PrivateAccessError` にする・5-5）。
         //   属性として読む形（`a.audit`・`get_attr_val`）はもともと検査していた。
         //   gen メソッド・ネイティブメソッドも同じく止めるので、振り分けより前に置く。
         //   ⚠ 非公開のメソッドを持たないクラス（大半）は表を引かない（呼び出しの度に通る道）。

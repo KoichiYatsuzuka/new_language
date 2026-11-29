@@ -236,7 +236,7 @@ impl Interpreter {
     ///
     /// `throw` を渡すと中断点へその例外を投げ込む（`close()` 用・B13 段階 D）。
     ///
-    /// ⚠⚠ **呼び出しスタックへの push と `current_class` の張り直しはここ 1 箇所**。
+    /// ⚠⚠ **呼び出しスタックへの push と入口のクラスの文脈の張り直しはここ 1 箇所**。
     /// ジェネレータ本体は「呼び出し」を経ずに走るので、積まないとデバッガの
     /// `StepOut { target }`（`call_name_depth()` が下がったら止まる）が**本体を呼び出し元と
     /// 同じ深さだと誤認**し、step out がジェネレータの中で止まる
@@ -249,8 +249,7 @@ impl Interpreter {
     ) -> Result<crate::vm::run::RunOutcome, String> {
         self.push_call_name(&prod.name);
         // ジェネレータメソッドのアクセス制御・Self 依存ディスパッチのため張り直す。
-        let prev_class = self.current_class.take();
-        self.current_class = prod.self_class.clone();
+        let prev_class = self.enter_class(prod.self_class.clone());
         // 本体は定義したモジュールの大域で走らせる（`FnValue::globals` と同じ・名前空間の分離）。
         let prev_globals = self.switch_globals(prod.globals);
         let chunk = prod.chunk.clone();
@@ -265,7 +264,7 @@ impl Interpreter {
             None => crate::vm::run::resume_frame(self, &chunk, &mut prod.buf, 0, frame),
         };
         self.switch_globals(prev_globals);
-        self.current_class = prev_class;
+        self.leave_class(prev_class);
         self.pop_call_name();
         outcome
     }
@@ -469,7 +468,7 @@ impl Interpreter {
                 buf[i] = val;
             }
         }
-        // ジェネレータメソッド: 再開のたび `current_class` を張り直すために覚えておく
+        // ジェネレータメソッド: 再開のたび入口のクラスの文脈を張り直すために覚えておく
         // （アクセス制御・Self 依存ディスパッチのため）。
         // ⚠ メソッドの中で作った入れ子の `gen` は、定義したときのクラスの文脈で走る（10-6）。
         let self_class = match self_val {
@@ -523,7 +522,7 @@ impl Interpreter {
     }
 
     /// バインド済みバッファで VM Chunk を実行し、戻り値／例外フレームを組み立てる（fast/general 共通）。
-    /// `buf[base..base+n_locals]` にパラメータが束縛済み。`current_class` はメソッド実行のため一時設定する。
+    /// `buf[base..base+n_locals]` にパラメータが束縛済み。入口のクラスの文脈（`enter_class`）を一時設定する。
     // 引数が多いのは VM フレームの起動に要る素材がそのまま並んでいるから
     // （chunk・バッファ・base・self・表示名・呼び出し位置・捕捉環境・クラスの文脈）。
     #[allow(clippy::too_many_arguments)]
@@ -544,7 +543,7 @@ impl Interpreter {
         self.push_call_name(fn_name);
         let result = crate::vm::run(self, chunk, &mut buf, base, captured_env);
         self.pop_call_name();
-        self.current_class = prev_class;
+        self.leave_class(prev_class);
         buf.truncate(base);
         self.vm_stack = buf;
         match result {
@@ -553,17 +552,21 @@ impl Interpreter {
         }
     }
 
-    /// 呼ばれる側のクラスの文脈を張り、前の文脈を返す（`run_vm_method` とコールスタック〔`vm_push_frame`〕が共有する・10-6）。
+    /// 呼ばれる側の入口のクラスの文脈を張り、前の文脈を返す（`run_vm_method`・10-6）。
     /// インスタンスメソッドは受け手のクラス、それ以外は `owner`（`exec_fn_evaled` が決める）。
+    /// ⚠ コールスタックに積む段（`vm_push_frame`）は張らない（段から決まる・`class_context`・call_speed_plan.md 5-5）。
     #[inline]
     fn vm_enter_class(
         &mut self,
         self_val: &Option<Value>,
         owner: Option<Rc<crate::interpreter::ClassValue>>,
-    ) -> Option<Rc<crate::interpreter::ClassValue>> {
+    ) -> crate::interpreter::vm_toplevel::EntryClass {
         match self_val {
-            Some(Value::Instance(inst_rc)) => self.current_class.replace(inst_rc.borrow().class.clone()),
-            _ => std::mem::replace(&mut self.current_class, owner),
+            Some(Value::Instance(inst_rc)) => {
+                let class = inst_rc.borrow().class.clone();
+                self.enter_class(Some(class))
+            }
+            _ => self.enter_class(owner),
         }
     }
 
@@ -672,14 +675,12 @@ impl Interpreter {
                 },
             },
         };
-        // 一般の道（`exec_fn_evaled_recv`）と同じクラスの文脈
-        let owner = match self.class_call_ctx.take() {
-            Some(c) => Some(c),
-            None => fv.owner_class.clone(),
-        };
+        // クラスの文脈は張らない（段から決まる・`class_context`・call_speed_plan.md 5-5）。⚠ クラス経由の呼び出しの文脈
+        // （`class_call_ctx`）は `exec_fn_evaled` が入口で取るので、ここへ来るときはいつも空
+        debug_assert!(self.class_call_ctx.is_none());
         let at = FrameAt { split, result_at, take_recv: false, span_idx, call_span };
         let prev_globals = self.switch_globals(fv.globals);
-        self.vm_push_frame::<false>(buf, at, fv, chunk, plain, None, false, mut_mask, node_id, fn_name, owner, prev_globals)?;
+        self.vm_push_frame::<false>(buf, at, fv, chunk, plain, None, false, mut_mask, node_id, fn_name, prev_globals)?;
         Ok(crate::vm::run::EnterCall::Entered)
     }
 
@@ -806,11 +807,8 @@ impl Interpreter {
         let fv = Rc::clone(fv);
         // ここから先は引き返さない
         let (mask, missing) = Self::apply_shape(buf, split, argc, fv.params.len(), &order, mut_mask, kw.is_none());
-        // 一般の道（`exec_fn_evaled_recv`）と同じクラスの文脈・大域
-        let owner = match self.class_call_ctx.take() {
-            Some(c) => Some(c),
-            None => fv.owner_class.clone(),
-        };
+        // 一般の道（`exec_fn_evaled_recv`）と同じ大域。クラスの文脈は張らない（`vm_enter_fn_owned` と同じ）
+        debug_assert!(self.class_call_ctx.is_none());
         let prev_globals = self.switch_globals(fv.globals);
         if let Err(e) = self.eval_missing_defaults(buf, split, &fv.params, missing) {
             self.switch_globals(prev_globals);
@@ -821,7 +819,7 @@ impl Interpreter {
         if fv.params.iter().zip(&buf[split..]).any(|(p, v)| Self::may_cast_on_bind(p, v)) {
             let mut evaled = self.take_evaled_buf();
             evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mask >> i) & 1 == 1)));
-            let out = self.exec_fn_bound(Rc::clone(&fv), &evaled, None, true, fn_name, call_span.cloned(), owner, Some(chunk));
+            let out = self.exec_fn_bound(Rc::clone(&fv), &evaled, None, true, fn_name, call_span.cloned(), fv.owner_class.clone(), Some(chunk));
             self.recycle_evaled(evaled);
             self.switch_globals(prev_globals);
             let out = crate::interpreter::exec::vars::coerce_binding(fv.return_type.as_deref(), out?);
@@ -831,7 +829,7 @@ impl Interpreter {
         }
         let plain = if Self::plain_chunk(&fv, &self.annotations, &buf[split..], 0).is_some() { PLAIN } else { NOT_PLAIN };
         let at = FrameAt { split, result_at: split - 1, take_recv: false, span_idx, call_span };
-        self.vm_push_frame::<false>(buf, at, fv, chunk, plain, None, false, mask, 0, fn_name, owner, prev_globals)?;
+        self.vm_push_frame::<false>(buf, at, fv, chunk, plain, None, false, mask, 0, fn_name, prev_globals)?;
         Ok(crate::vm::run::EnterCall::Entered)
     }
 
@@ -997,9 +995,9 @@ impl Interpreter {
         let obj = if take_recv { std::mem::replace(&mut buf[recv_at], Value::None) } else { clone_recv(&buf[recv_at]) };
         let result_at = if take_recv { split - 1 } else { split };
         let at = FrameAt { split, result_at, take_recv, span_idx: crate::vm::run::NO_CALL_SPAN, call_span: None };
-        // インスタンスメソッドのクラスの文脈は受け手から張る（`class_call_ctx` は取らない・`try_call_method_direct` と同じ）
+        // インスタンスメソッドのクラスの文脈は受け手から決まる（段の `self_val`・`class_context`）
         let prev_globals = self.switch_globals(f.globals);
-        self.vm_push_frame::<true>(buf, at, f, chunk, plain, Some(obj), recv_mut, mut_mask, node_id, method_name, None, prev_globals)?;
+        self.vm_push_frame::<true>(buf, at, f, chunk, plain, Some(obj), recv_mut, mut_mask, node_id, method_name, prev_globals)?;
         Ok(crate::vm::run::EnterCall::Entered)
     }
 
@@ -1072,7 +1070,7 @@ impl Interpreter {
         }
         let plain = if Self::plain_chunk(&f, &self.annotations, &buf[split..], 1).is_some() { PLAIN } else { NOT_PLAIN };
         let at = FrameAt { split, result_at, take_recv, span_idx: crate::vm::run::NO_CALL_SPAN, call_span: None };
-        self.vm_push_frame::<true>(buf, at, f, chunk, plain, Some(obj), recv_mut, mask, 0, method_name, None, prev_globals)?;
+        self.vm_push_frame::<true>(buf, at, f, chunk, plain, Some(obj), recv_mut, mask, 0, method_name, prev_globals)?;
         Ok(crate::vm::run::EnterCall::Entered)
     }
 
@@ -1096,7 +1094,6 @@ impl Interpreter {
         mut_mask: u32,
         node_id: u32,
         fn_name: &str,
-        owner: Option<Rc<crate::interpreter::ClassValue>>,
         prev_globals: u32,
     ) -> Result<(), String> {
         // 引数がどれも確かめの要らない形なら（`plain`・`plain_chunk`）、引数の写しの判定は要らない（受け手の規則だけ残す・
@@ -1120,11 +1117,11 @@ impl Interpreter {
             self.switch_globals(prev_globals);
             return Err(e);
         }
-        let prev_class = self.vm_enter_class(&self_val, owner);
+        // ⚠ クラスの文脈は張り替えない（積んだ段の受け手か関数から決まる・`class_context`・call_speed_plan.md 5-5）
         // ⚠ 呼び出し名は名前のスタックに積まない（段の記録の `name` が持つ・call_speed_plan.md 1-1）
         if let Err(e) = crate::vm::run::enter_depth(self) {
             // `vm::run` の入口で止まったときと同じ（`run_vm_method` の誤りの道）
-            let e = self.vm_frame_exit_failed(prev_class, buf, base, e, fn_name, at.call_span);
+            let e = self.vm_frame_exit_failed(buf, base, e, fn_name, at.call_span);
             self.switch_globals(prev_globals);
             return Err(e);
         }
@@ -1147,7 +1144,6 @@ impl Interpreter {
             fn_val,
             self_val,
             prev_globals,
-            prev_class,
             at.result_at,
             at.span_idx,
             fn_name as *const str,
@@ -1158,26 +1154,24 @@ impl Interpreter {
         Ok(())
     }
 
-    /// コールスタックの段が値を返して抜ける（`run_vm_method` → `run_direct` の後半と同じ順）: クラスの文脈を戻し、
-    /// 呼ばれた側の枠を捨て、大域を戻して、戻り値を宣言の型へ昇格する（呼び出し名は段の記録と一緒に降りている・
-    /// call_speed_plan.md 1-1）。
+    /// コールスタックの段が値を返して抜ける（`run_vm_method` → `run_direct` の後半と同じ順）: 呼ばれた側の枠を捨て、
+    /// 大域を戻して、戻り値を宣言の型へ昇格する（呼び出し名とクラスの文脈は段の記録と一緒に降りている・
+    /// call_speed_plan.md 1-1 / 5-5）。
     #[inline]
     pub(crate) fn vm_frame_return(
         &mut self,
-        prev_class: Option<Rc<crate::interpreter::ClassValue>>,
         prev_globals: u32,
         fn_val: &FnValue,
         buf: &mut Vec<Value>,
         callee_base: usize,
         v: Value,
     ) -> Value {
-        self.current_class = prev_class;
         buf.truncate(callee_base);
         self.switch_globals(prev_globals);
         crate::interpreter::exec::vars::coerce_binding(fn_val.return_type.as_deref(), v)
     }
 
-    /// コールスタックの段が誤り `e` で抜ける（`run_vm_method` の誤りの道と同じ順）: クラスの文脈を戻し、呼ばれた
+    /// コールスタックの段が誤り `e` で抜ける（`run_vm_method` の誤りの道と同じ順）: 呼ばれた
     /// 側の枠を捨て、トレースバックの枠を足した誤りを返す。⚠ 大域は呼ぶ側が戻す（一般の道でも `run_direct` が戻していた）。
     /// `fn_name` は抜ける段の呼び出し名。⚠ 段の記録は降ろした後に呼ぶ（呼んだ側の枠の名前は `build_caller_frame` が
     /// [`Self::current_call_name`] から読む・call_speed_plan.md 1-1）。
@@ -1185,14 +1179,12 @@ impl Interpreter {
     #[inline(never)]
     pub(crate) fn vm_frame_exit_failed(
         &mut self,
-        prev_class: Option<Rc<crate::interpreter::ClassValue>>,
         buf: &mut Vec<Value>,
         callee_base: usize,
         e: String,
         fn_name: &str,
         call_span: Option<&Span>,
     ) -> String {
-        self.current_class = prev_class;
         buf.truncate(callee_base);
         self.vm_call_failed(e, fn_name, call_span)
     }
@@ -1228,7 +1220,7 @@ impl Interpreter {
     /// VM のメソッド呼び出しの近道（speed_plan.md 3-1）: IC が当たった単一のメソッドを位置引数だけで呼ぶときは、[`Self::try_call_fn_direct`]
     /// と同じく引数の並びを作らずに呼ぶ。外れたら何もせずに `None`（呼ぶ側が `call_instance_method_evaled` へ回す）。
     /// 一般の道の IC の当たりの道（`call_instance_method_evaled`）と同じ判定: `copy` でない・IC がこのクラスで当たる・単一の候補・
-    /// `mut self` なら受け手が可変。⚠ 非公開のメソッドは一般の道（アクセスの検査はそちらにだけある）。
+    /// `mut self` なら受け手が可変。⚠ 非公開のメソッドも載る（アクセスは型検査が確かめた・call_speed_plan.md 5-5）。
     /// ⚠ 通常のループは [`Self::vm_enter_method`]（`try_call_fn_direct` と同じ使い分け）。
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn try_call_method_direct(
@@ -1354,10 +1346,9 @@ impl Interpreter {
             return None;
         }
         let inst = inst_rc.borrow();
-        match cache.get(inst.class.class_id) {
-            Some((_, level)) if level == crate::ast::AttrCache::PUBLIC => {}
-            _ => return None,
-        }
+        // ⚠ アクセスレベルは見ない（`private` / `protected` は型検査が確かめた・call_speed_plan.md 5-5。以前は非公開のメソッドを
+        //   検査のある一般の道へ回していた）
+        cache.get(inst.class.class_id)?;
         let overloads = inst.class.methods.get(method_name)?;
         if overloads.len() != 1 {
             return None;

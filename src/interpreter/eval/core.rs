@@ -483,7 +483,7 @@ impl Interpreter {
             // 命中判定は `InstanceData::ic_slot`（VM・ネイティブと共有・2-1）。未初期化 slot 等は通常経路へ。
             let inst = inst_rc.borrow();
             if let Some((v, access)) = inst
-                .ic_slot(cache.0.get(), false, || attr)
+                .ic_slot(cache.0.get(), || attr)
                 .and_then(|(idx, access)| Some((inst.field_value(idx)?, access)))
             {
                 if access == crate::ast::AttrCache::PUBLIC {

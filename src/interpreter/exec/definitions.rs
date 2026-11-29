@@ -71,7 +71,7 @@ impl Interpreter {
         }
         Value::GeneratorFn(Rc::new(GeneratorFnValue {
             globals: self.cur_globals,
-            owner_class: self.current_class.clone(),
+            owner_class: self.class_context(),
             name: name.to_string(),
             params: params.to_vec(),
             body: body.to_vec(),
@@ -112,7 +112,7 @@ impl Interpreter {
             native: Default::default(),
             capture_plan: Default::default(),
             globals: self.cur_globals,
-            owner_class: self.current_class.clone(),
+            owner_class: self.class_context(),
             name: name.to_string(),
             params: params.to_vec(),
             body,
@@ -160,7 +160,7 @@ impl Interpreter {
             native: Default::default(),
             capture_plan: Default::default(),
             globals: self.cur_globals,
-            owner_class: self.current_class.clone(),
+            owner_class: self.class_context(),
             // ⚠ 単相化した関数（`ident[str]`）の値の名前はテンプレートの名前（タスク 2-8）。
             //   実行時の具体化と同じ（traceback の `in ident`）。束縛名は `ident[str]` のまま。
             name: crate::template_subst::display_name(name).to_string(),
@@ -232,7 +232,7 @@ impl Interpreter {
             };
             let gen_fn = Rc::new(GeneratorFnValue {
                 globals: self.cur_globals,
-                owner_class: self.current_class.clone(),
+                owner_class: self.class_context(),
                 // ⚠ 単相化したジェネレータの値の名前はテンプレートの名前（タスク 2-8）。
                 name: crate::template_subst::display_name(name).to_string(),
                 params: params.to_vec(),
