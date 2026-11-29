@@ -20,6 +20,7 @@ use super::chunk::Chunk;
 use super::op::Op;
 
 mod exec_op;
+mod hot;
 mod scalar_ops;
 mod op_helpers;
 
@@ -494,6 +495,11 @@ fn run_normal(
     let mut code: &[Op] = &chunk.code;
     loop {
         // 実行時間分布の計測（`--features prof`）。既定ビルドでは消える。
+        // 軽い命令は内側のループで回す（call_speed_plan.md 4-3）。⚠ 命令の数え上げ（`--features prof`）では通らない
+        #[cfg(not(feature = "prof"))]
+        if hot::starts_hot(&code[ip]) {
+            ip = hot::run_hot(code, &chunk.consts, buf, base, ip);
+        }
         #[cfg(feature = "prof")]
         crate::prof::note_op(&code[ip]);
         // ⚠ `handlers` と `cells` は**別フィールド**なので同時に借りられる。

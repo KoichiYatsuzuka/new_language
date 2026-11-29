@@ -203,7 +203,7 @@ impl ScalarImg {
     /// `dst` に 16 バイトの 1 回の書き込みで置く。
     /// SAFETY: `dst` は `Value` を置ける欄（古い値は呼ぶ側が先に取り出しておく）
     #[inline(always)]
-    unsafe fn write(self, dst: *mut Value) {
+    pub(super) unsafe fn write(self, dst: *mut Value) {
         #[cfg(target_arch = "x86_64")]
         // SAFETY: SSE2 は x86_64 の必須の命令。`dst` は 8 バイト揃えの 32 バイトの欄（揃えを問わない書き込み）
         unsafe {
