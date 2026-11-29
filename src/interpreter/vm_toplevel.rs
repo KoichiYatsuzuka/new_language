@@ -348,7 +348,8 @@ impl Interpreter {
 
     /// 今のクラスの文脈（call_speed_plan.md 5-5）: アクセスの検査（`getattr` などの名前が文字列の形だけ）・`Self`・入れ子の
     /// 関数とタスクが覚える文脈。コールスタックの段（[`crate::vm::run::CallFrame`]）が入口より上にあれば一番上の段から
-    /// 決める（受け手がインスタンスならそのクラス、ほかは関数が定義されたときの文脈 `FnValue::owner_class`）。無ければ
+    /// 決める（受け手がインスタンスならそのクラス、ほかは関数が定義されたときの文脈 `FnValue::owner_class`・段の `self_val` に
+    /// 置いてある）。無ければ
     /// 入口の文脈（[`Self::enter_class`] が置いた物）。
     /// ⚠ 段を積む呼び出しは文脈を張り替えない（以前の `current_class` の張り替えと戻しが 3〜6 ns だった）。段に積む呼び出しは
     ///   インスタンスメソッドと関数の値だけ（静的メソッド・クラスメソッドはクラスを文脈にして `run_vm_method` の入口から走る）
@@ -356,9 +357,11 @@ impl Interpreter {
     pub(crate) fn class_context(&self) -> Option<Rc<crate::interpreter::ClassValue>> {
         if self.vm_frames.len() > self.entry_class_floor {
             let f = self.vm_frames.last().expect("above the floor");
+            // 受け手の無い段は、メソッドの中で定義した関数なら定義したときのクラスを持つ（`CallFrame::self_val`）
             return match &f.self_val {
                 Some(Value::Instance(inst)) => Some(inst.borrow().class.clone()),
-                _ => f.fn_val.owner_class.clone(),
+                Some(Value::Class(c)) => Some(Rc::clone(c)),
+                _ => None,
             };
         }
         self.entry_class.clone()

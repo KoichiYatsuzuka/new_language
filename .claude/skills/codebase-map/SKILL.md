@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (360 files, 151932 lines)
+src/  (360 files, 151976 lines)
   alloc.rs (96)
   ar_config.rs (301)
   arc_format.rs (161)
@@ -124,7 +124,7 @@ src/  (360 files, 151932 lines)
   diag_out.rs (285)
   expr_walk.rs (200)
   import_fs.rs (344)
-  interpreter.rs (1433)
+  interpreter.rs (1441)
   main.rs (852)
   module_path.rs (295)
   prof.rs (558)
@@ -206,7 +206,7 @@ src/  (360 files, 151932 lines)
     str_methods.rs (623)
     templates.rs (296)
     tw_stats.rs (311)
-    vm_toplevel.rs (442)
+    vm_toplevel.rs (445)
     classes/
       async_manager_methods.rs (107)
       builtin_member_methods.rs (166)
@@ -264,7 +264,7 @@ src/  (360 files, 151932 lines)
     functions/
       args.rs (307)
       deepcopy.rs (264)
-      execution.rs (2418)
+      execution.rs (2428)
       mod.rs (7)
       overload.rs (211)
     native_api/
@@ -506,13 +506,13 @@ src/  (360 files, 151932 lines)
     types/
       builtin_type_names_tests.rs (50)
   vm/
-    chunk.rs (430)
+    chunk.rs (433)
     disasm.rs (190)
     mod.rs (33)
     op.rs (616)
     op_prof.rs (244)
     peephole.rs (412)
-    run.rs (929)
+    run.rs (949)
     compiler/
       block_expr.rs (447)
       calls.rs (503)
@@ -715,5 +715,5 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   CLAUDE.md (187)
   README.md (317)
 ```
-_Generated 2026-11-29 by generate-codebase-map.ps1_
+_Generated 2026-11-30 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->

@@ -537,6 +537,12 @@ pub struct Interpreter {
     /// VM のコールスタック（`vm::run::CallFrame`・speed_plan.md 3-1）: `run_normal` の中で呼んだ関数・メソッドの、呼んだ側の続きの
     /// 状態。各ループは入口の高さより上の段だけを扱い、抜ける前に全部降ろす。
     pub(crate) vm_frames: Vec<crate::vm::run::CallFrame>,
+    /// 段に入るとき退けた、呼んだ側の例外ハンドラとセル（`vm::run::enter_frame`・call_speed_plan.md 6-1）。退けるのは呼んだ側に
+    /// どちらかがあるか、呼ばれる側にセルがあるときだけで、段の記録の `CallFrame::saved` が印。ふつうの呼び出し（`try` の外から
+    /// セルの無い関数を呼ぶ）では、ハンドラの `Vec` はループの変数のまま呼ばれる側が使う。
+    pub(crate) vm_saved: Vec<(Vec<crate::vm::run::Handler>, Vec<Rc<RefCell<Value>>>)>,
+    /// 積んだばかりの段の呼ばれる側のセル（`vm_push_frame` が作り、`enter_frame` が受け取る。ふだんは空）。
+    pub(crate) vm_next_cells: Vec<Rc<RefCell<Value>>>,
     /// 現在の関数フレームの base スコープの `scopes` 内インデックス（Phase R / R0）。
     ///
     /// 関数に入ると呼び出し前の `scopes.len()` を新しい floor として記録し、base スコープを push する。
@@ -800,6 +806,8 @@ impl Interpreter {
             template_class_cache: HashMap::new(),
             vm_stack: Vec::new(),
             vm_frames: Vec::new(),
+            vm_saved: Vec::new(),
+            vm_next_cells: Vec::new(),
             frame_floor: 1,
             // ⚠ 添字 0（メイン）は今 `scopes[0]` にあるので、ここは置き物。
             global_scopes: vec![ScopeMap::default()],

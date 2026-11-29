@@ -385,6 +385,9 @@ pub struct Chunk {
     pub param_plain: u32,
     /// 仮引数 k の注釈が `float`（C ABI の別名を含む）か。確かめを飛ばした束縛でも `int` の値をここで昇格する（`coerce_binding` と同じ）。
     pub param_float: u32,
+    /// 戻り値の型が `float`（C ABI の別名を含む）か。コールスタックの段から戻るとき `int` の値を昇格する（`coerce_binding` と同じ・
+    /// call_speed_plan.md 6-1。以前は段の記録が関数の値を持ち、戻るたびに `return_type` の文字列を見ていた）。
+    pub ret_float: bool,
     /// テンプレート実体化の型引数リスト（#27-c）。`Op::CallTemplate(idx, ..)` が index で参照する。
     ///
     /// `names` に入れて (開始, 個数) で持つ手もあるが、`instantiate_template_evaled` が

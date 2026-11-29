@@ -180,6 +180,8 @@ impl Interpreter {
                     c.param_plain |= 1 << k;
                 }
             }
+            let ret = fn_val.return_type.as_deref().map(|a| crate::ast::c_abi_base_type(a).unwrap_or(a));
+            c.ret_float = ret == Some("float");
             // 入れ子の関数の `__qualname__`（`outer.<locals>.inner`・タスク 1-14）。
             let outer = match &fn_val.qualname {
                 Some(q) => q.to_string(),
@@ -1126,22 +1128,25 @@ impl Interpreter {
             return Err(e);
         }
         // ⚠ セルの無い関数（大多数）では呼ばない（`build_cells` はインライン展開されず、呼ぶだけで 2% だった）
-        // ⚠ セルは段の記録を書いてから差し替える（`Vec` を受け渡すと、選んだ結果を一時領域に組んでから写す形になり、
-        //   その読み直しで止まる・call_speed_plan.md 2-4。段の記録には空の `Vec` を直接書く）
+        // ⚠ セルは段の記録に入れない（`vm_next_cells` に置き、`enter_frame` が受け取る・call_speed_plan.md 6-1）
         let cells = match chunk.n_cells {
             0 => None,
             _ => Some(crate::vm::run::build_cells(&chunk, Some(&fn_val.captured_env))),
         };
         // ⚠ 受け手の無い呼び出し（`HAS_SELF = false`）の `self_val` はいつも `None`（呼ぶ側が渡す）。定数の `None` と
-        //   書き直して、`Option<Value>` を一時領域から写す形を消す（call_speed_plan.md 2-4）
+        //   書き直して、`Option<Value>` を一時領域から写す形を消す（call_speed_plan.md 2-4）。メソッドの中で定義した関数だけは、
+        //   定義したときのクラスを置く（`class_context` が読む・段の記録は関数の値を持たない・call_speed_plan.md 6-1）
         debug_assert!(HAS_SELF || self_val.is_none());
-        let self_val = if HAS_SELF { self_val } else { None };
+        let self_val = if HAS_SELF {
+            self_val
+        } else {
+            fn_val.owner_class.as_ref().map(|c| Value::Class(Rc::clone(c)))
+        };
         // ⚠ 欄ごとに直接書く（`vm_frames.push(CallFrame { .. })` は一時領域から `memcpy` で写す形になって止まる・call_speed_plan.md 2-3）
         crate::vm::run::CallFrame::push_in_place(
             &mut self.vm_frames,
             base,
             chunk,
-            fn_val,
             self_val,
             prev_globals,
             at.result_at,
@@ -1149,7 +1154,8 @@ impl Interpreter {
             fn_name as *const str,
         );
         if let Some(c) = cells {
-            self.vm_frames.last_mut().expect("pushed").cells = c;
+            debug_assert!(self.vm_next_cells.is_empty());
+            self.vm_next_cells = c;
         }
         Ok(())
     }
@@ -1161,14 +1167,18 @@ impl Interpreter {
     pub(crate) fn vm_frame_return(
         &mut self,
         prev_globals: u32,
-        fn_val: &FnValue,
+        ret_float: bool,
         buf: &mut Vec<Value>,
         callee_base: usize,
         v: Value,
     ) -> Value {
         buf.truncate(callee_base);
         self.switch_globals(prev_globals);
-        crate::interpreter::exec::vars::coerce_binding(fn_val.return_type.as_deref(), v)
+        // `coerce_binding(return_type, v)` と同じ（`float` の戻り値の型へ来た `int` だけを昇格する・`Chunk::ret_float`）
+        match v {
+            Value::Int(n) if ret_float => Value::Float(n as f64),
+            v => v,
+        }
     }
 
     /// コールスタックの段が誤り `e` で抜ける（`run_vm_method` の誤りの道と同じ順）: 呼ばれた

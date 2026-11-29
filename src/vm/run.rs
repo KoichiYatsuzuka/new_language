@@ -94,20 +94,19 @@ pub(crate) struct CallFrame {
     pub(crate) ip: usize,
     /// 積んでいる間は呼んだ側の枠の始まり（`exec_op` が積んだ直後だけ、呼ばれる側の枠の始まり。[`enter_frame`] が入れ替える）。
     pub(crate) base: usize,
-    /// 呼んだ側のハンドラ（積んだ直後は空・[`enter_frame`] が入れ替える）。
-    pub(crate) handlers: Vec<Handler>,
-    /// 呼んだ側のセル（積んだ直後は呼ばれる側のセル・[`enter_frame`] が入れ替える）。
-    pub(crate) cells: Vec<Rc<RefCell<Value>>>,
     /// 呼ばれる側のチャンク（走っている間、生かしておく）。
     pub(crate) callee: Rc<Chunk>,
-    /// 呼ばれる関数（戻り値の型）。
-    pub(crate) fn_val: Rc<crate::interpreter::FnValue>,
-    /// 受け手（メソッド）。一般の道と同じく、呼び終えて大域を戻すまで持っている。⚠ この段のクラスの文脈もここ（と `fn_val` の
-    /// `owner_class`）から決まる（`Interpreter::class_context`・call_speed_plan.md 5-5。以前は呼ぶ前の文脈を `prev_class` に覚えて
-    /// 張り替えていた）。
+    /// 受け手（メソッド）。一般の道と同じく、呼び終えて大域を戻すまで持っている。⚠ この段のクラスの文脈もここから決まる
+    /// （`Interpreter::class_context`・call_speed_plan.md 5-5。以前は呼ぶ前の文脈を `prev_class` に覚えて張り替えていた）。
+    /// 受け手の無い呼び出しは `None`、ただしメソッドの中で定義した関数は定義したときのクラス（`Value::Class`・`FnValue::owner_class`）。
+    /// ⚠ 段の記録は関数の値を持たない（戻り値の昇格は呼ばれる側のチャンクの `Chunk::ret_float`・call_speed_plan.md 6-1）。
     pub(crate) self_val: Option<Value>,
     /// 呼ぶ前の大域。
     pub(crate) prev_globals: u32,
+    /// 入るとき呼んだ側のハンドラとセルを `Interpreter::vm_saved` へ退けたか（[`enter_frame`]・call_speed_plan.md 6-1）。偽なら
+    /// 呼んだ側にはどちらも無く、呼ばれる側にもセルが無い（降ろすときハンドラを空にするだけ）。
+    /// ⚠ 以前は段の記録が呼んだ側のハンドラとセルの `Vec` を持ち、入る・降ろすたびに入れ替えていた（空でも 48 バイト）。
+    pub(crate) saved: bool,
     /// 戻り値を置く位置（呼んだ側の積み場をここまで縮めてから積む。関数・積み場の受け手は `split - 1`、枠の変数の受け手は `split`）。
     pub(crate) result_at: usize,
     /// 呼んだ位置（呼んだ側の `chunk.spans` の番号・トレースバックの枠）。無ければ [`NO_CALL_SPAN`]。
@@ -129,6 +128,10 @@ const OPT_VALUE_NONE_TAG: u8 = {
     // SAFETY: `Option<Value>` の先頭の 1 バイトを読むだけ
     unsafe { *(&n as *const std::mem::ManuallyDrop<Option<Value>> as *const u8) }
 };
+// 段の記録の大きさ（call_speed_plan.md 6-1: 160 → 104 バイト。関数の値・呼んだ側のハンドラとセルの `Vec` を外した）。欄を足すときは
+// 積む・降ろす手間が呼び出しのたびに増えることを測ってから直す
+#[cfg(not(feature = "prof"))]
+const _: () = assert!(std::mem::size_of::<CallFrame>() == 104);
 const _: () = {
     let mut m = std::mem::MaybeUninit::<Option<Value>>::zeroed();
     // SAFETY: 0 で埋めた欄の先頭に種類の 1 バイトを書いて `None` として読む（読めなければコンパイルの誤り）
@@ -141,17 +144,15 @@ const _: () = {
 impl CallFrame {
     /// 段を `frames` の末尾へ**欄ごとに直接書いて**積む（`chunk` / `ip` / `handlers` は [`enter_frame`] が書くまでの仮の値）。
     ///
-    /// ⚠⚠ `frames.push(CallFrame { .. })` と書かないこと（call_speed_plan.md 2-3）。記録（160 バイト）をスタックの一時領域に
+    /// ⚠⚠ `frames.push(CallFrame { .. })` と書かないこと（call_speed_plan.md 2-3）。記録（104 バイト）をスタックの一時領域に
     ///   8 / 16 バイトずつ書いて組み、`memcpy`（`vcruntime140` の `memmove`・32 バイトずつ読む）で欄へ写す形になり、書いた直後の
     ///   値を幅の違う読み込みで読み直すので止まる（store forwarding の失敗・関数の呼び出しの約 7%。生成コードで確かめた）。
-    /// ⚠ `cells` は空で積む（要る関数は呼ぶ側が積んでから差し替える。`Vec` を引数で受けると同じ形の止まりになる・2-4）。
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     pub(crate) fn push_in_place(
         frames: &mut Vec<CallFrame>,
         base: usize,
         callee: Rc<Chunk>,
-        fn_val: Rc<crate::interpreter::FnValue>,
         self_val: Option<Value>,
         prev_globals: u32,
         result_at: usize,
@@ -166,10 +167,7 @@ impl CallFrame {
             std::ptr::addr_of_mut!((*slot).chunk).write(std::ptr::null());
             std::ptr::addr_of_mut!((*slot).ip).write(0);
             std::ptr::addr_of_mut!((*slot).base).write(base);
-            std::ptr::addr_of_mut!((*slot).handlers).write(Vec::new());
-            std::ptr::addr_of_mut!((*slot).cells).write(Vec::new());
             std::ptr::addr_of_mut!((*slot).callee).write(callee);
-            std::ptr::addr_of_mut!((*slot).fn_val).write(fn_val);
             // ⚠ `None`（関数の呼び出し）は種類の 1 バイトだけを書く（`Option<Value>` を一時領域に組んで 32 バイトで写す形は、
             //   書いたばかりの 1 バイトを 16 バイトで読み直して止まる・関数の呼び出しの 4.6%・call_speed_plan.md 5-1）
             match self_val {
@@ -177,6 +175,7 @@ impl CallFrame {
                 None => std::ptr::addr_of_mut!((*slot).self_val).cast::<u8>().write(OPT_VALUE_NONE_TAG),
             }
             std::ptr::addr_of_mut!((*slot).prev_globals).write(prev_globals);
+            std::ptr::addr_of_mut!((*slot).saved).write(false);
             std::ptr::addr_of_mut!((*slot).result_at).write(result_at);
             std::ptr::addr_of_mut!((*slot).span_idx).write(span_idx);
             std::ptr::addr_of_mut!((*slot).name).write(name);
@@ -631,12 +630,37 @@ fn enter_frame<'a>(
     f.chunk = *chunk as *const Chunk;
     f.ip = *ip;
     std::mem::swap(base, &mut f.base);
-    std::mem::swap(handlers, &mut f.handlers);
-    std::mem::swap(cells, &mut f.cells);
     // SAFETY: 呼ばれる側のチャンクは、この段が降ろされるまで `f.callee` が持っている。降ろすとき（`pop_frame_*`）は、
     // 呼んだ側のチャンクへ戻してから `callee` を放す
-    *chunk = unsafe { &*Rc::as_ptr(&f.callee) };
+    let callee: &'a Chunk = unsafe { &*Rc::as_ptr(&f.callee) };
+    // 呼んだ側のハンドラ・セルは、あるときだけ退ける（ふつうは空のハンドラの `Vec` をそのまま呼ばれる側が使う・6-1）
+    if !handlers.is_empty() || !cells.is_empty() || callee.n_cells != 0 {
+        f.saved = true;
+        let callee_cells = std::mem::take(&mut interp.vm_next_cells);
+        interp.vm_saved.push((std::mem::take(handlers), std::mem::replace(cells, callee_cells)));
+    }
+    *chunk = callee;
     *ip = 0;
+}
+
+/// 降ろす段の呼んだ側のハンドラ・セルを戻す（[`enter_frame`] が退けたなら `vm_saved` から、退けていなければ呼んだ側には
+/// どちらも無かった）。`handlers` / `cells` は呼ばれた側の物（捨てる。ハンドラは `try` の中から戻ったときだけ残っている。
+/// 以前と同じく抜けの処理〔`Handler::leave`〕はしない）。
+#[inline(always)]
+fn restore_caller_state(
+    interp: &mut Interpreter,
+    saved: bool,
+    handlers: &mut Vec<Handler>,
+    cells: &mut Vec<Rc<RefCell<Value>>>,
+) {
+    if saved {
+        let (h, c) = interp.vm_saved.pop().expect("saved with the frame");
+        *handlers = h;
+        *cells = c;
+    } else {
+        handlers.clear();
+        debug_assert!(cells.is_empty());
+    }
 }
 
 /// 呼ばれた側が値を返した: 段を降ろして呼んだ側の状態を戻し、呼んだ側へ渡す値を返す（一般の道の `vm::run` → `run_vm_method` →
@@ -653,7 +677,7 @@ fn pop_frame_ok<'a>(
     cells: &mut Vec<Rc<RefCell<Value>>>,
     v: Value,
 ) -> Value {
-    // ⚠⚠ `vm_frames.pop()` と書かないこと（call_speed_plan.md 2-3）。記録（160 バイト）を `memcpy` で一時領域へ写す形になり、
+    // ⚠⚠ `vm_frames.pop()` と書かないこと（call_speed_plan.md 2-3）。記録（104 バイト）を `memcpy` で一時領域へ写す形になり、
     //   積んだとき・`enter_frame` が書いた値を幅の違う読み込みで読み直して止まる（[`CallFrame::push_in_place`] と同じ）。
     //   欄ごとに読んでから長さを縮める（⚠ 読み終える前に利用者のコードを走らせうる物〔捨てる・`vm_frame_return`〕を呼ばない。
     //   その中で段を積むと同じ欄に上書きされる）。
@@ -661,16 +685,14 @@ fn pop_frame_ok<'a>(
     let n = frames.len().checked_sub(1).expect("a frame above the floor");
     // SAFETY: `n` 番は積んである段。全部の欄を 1 回ずつ読み出し（所有する物は取り出し）、そのあと長さを `n` にするので、二重に
     //   捨てることも捨て漏れも無い
-    let (f_handlers, f_cells, f_base, f_ip, f_chunk, callee, fn_val, self_val, prev_globals, result_at) = unsafe {
+    let (saved, f_base, f_ip, f_chunk, callee, self_val, prev_globals, result_at) = unsafe {
         let slot = frames.as_ptr().add(n);
         let r = (
-            std::ptr::read(std::ptr::addr_of!((*slot).handlers)),
-            std::ptr::read(std::ptr::addr_of!((*slot).cells)),
+            std::ptr::read(std::ptr::addr_of!((*slot).saved)),
             std::ptr::read(std::ptr::addr_of!((*slot).base)),
             std::ptr::read(std::ptr::addr_of!((*slot).ip)),
             std::ptr::read(std::ptr::addr_of!((*slot).chunk)),
             std::ptr::read(std::ptr::addr_of!((*slot).callee)),
-            std::ptr::read(std::ptr::addr_of!((*slot).fn_val)),
             std::ptr::read(std::ptr::addr_of!((*slot).self_val)),
             std::ptr::read(std::ptr::addr_of!((*slot).prev_globals)),
             std::ptr::read(std::ptr::addr_of!((*slot).result_at)),
@@ -682,21 +704,19 @@ fn pop_frame_ok<'a>(
     #[cfg(feature = "prof")]
     let prof = unsafe { std::ptr::read(std::ptr::addr_of!((*frames.as_ptr().add(n))._prof)) };
     // 呼ばれた側のハンドラ・セルを捨て（一般の道では呼ばれた側のループを抜けたとき）、呼んだ側の物を戻す
-    *handlers = f_handlers;
-    *cells = f_cells;
+    restore_caller_state(interp, saved, handlers, cells);
     let callee_base = std::mem::replace(base, f_base);
     *ip = f_ip;
     // SAFETY: [`CallFrame::chunk`] の doc
     *chunk = unsafe { &*f_chunk };
     interp.call_depth -= 1;
-    let v = interp.vm_frame_return(prev_globals, &fn_val, buf, callee_base, v);
+    let v = interp.vm_frame_return(prev_globals, callee.ret_float, buf, callee_base, v);
     // 受け手は大域を戻してから放す（一般の道の `run_direct` の引数と同じ）
     drop(self_val);
     // 局所変数の多くは数なので、捨てる関数を呼ばずに縮める（speed_plan.md 3-8）
     truncate_values(buf, result_at);
-    // 記録の残り（`pop()` で返した記録を捨てたときと同じ順: 宣言の順に `callee` → `fn_val` → `_prof`）
+    // 記録の残り（`pop()` で返した記録を捨てたときと同じ順: 宣言の順に `callee` → `_prof`）
     drop(callee);
-    drop(fn_val);
     #[cfg(feature = "prof")]
     drop(prof);
     v
@@ -712,9 +732,9 @@ fn pop_frame_err<'a>(
     callee_base: usize,
     e: String,
 ) -> (Resume<'a>, String) {
-    drop(handlers);
-    drop(cells);
+    let (mut handlers, mut cells) = (handlers, cells);
     let f = interp.vm_frames.pop().expect("a frame above the floor");
+    restore_caller_state(interp, f.saved, &mut handlers, &mut cells);
     interp.call_depth -= 1;
     // SAFETY: [`CallFrame::chunk`] の doc
     let caller: &'a Chunk = unsafe { &*f.chunk };
@@ -726,7 +746,7 @@ fn pop_frame_err<'a>(
     // 受け手は大域を戻してから放す（`pop_frame_ok` と同じ）
     drop(f.self_val);
     buf.truncate(f.result_at);
-    (Resume { chunk: caller, base: f.base, ip: f.ip, handlers: f.handlers, cells: f.cells }, e)
+    (Resume { chunk: caller, base: f.base, ip: f.ip, handlers, cells }, e)
 }
 
 /// 呼ばれた側で処理されなかった誤りを、段を降ろしながら呼んだ側のハンドラへ渡す。見つかればその段の状態（`ip` は landing pad）、
