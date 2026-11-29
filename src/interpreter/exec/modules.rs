@@ -1087,6 +1087,7 @@ impl Interpreter {
 
             let init_fn = Rc::new(FnValue {
                 native: Default::default(),
+                capture_plan: Default::default(),
                 globals: self.cur_globals,
                 owner_class: None,
                 name: "__init__".to_string(),

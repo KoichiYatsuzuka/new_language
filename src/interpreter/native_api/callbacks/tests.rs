@@ -1421,6 +1421,7 @@ fn typed_variant_of_a_function_value() {
     // 関数の値（入口が付いているときだけ）
     let plain = Rc::new(FnValue {
         native: Default::default(),
+        capture_plan: Default::default(),
         name: "f".into(),
         params: Vec::new(),
         body: Rc::from(Vec::new()),

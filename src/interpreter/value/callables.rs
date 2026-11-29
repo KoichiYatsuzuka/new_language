@@ -271,6 +271,44 @@ pub struct FnValue {
     /// （`exec_module`）。コンパイル済みコードが関数の値を呼ぶとき（`ar_call_fn` / `ar_fn_typed_ptr`）に、本体を VM で走らせずに
     /// 使う。⚠ スレッドへ送る `deep_clone` では付けない（今までどおり VM で走る・結果は同じ）。
     pub native: std::cell::OnceCell<std::sync::Arc<crate::interpreter::NativeFnRef>>,
+    /// 捕捉した変数を枠へ置く表（[`CapturePlan`]・`Interpreter::bind_captures` が最初の呼び出しで作る・call_speed_plan.md 5-1）。
+    /// ⚠ `captured_env` は作った後に変わらないので、表も変わらない。チャンクが変わったら作り直す（[`CapturePlan::matches`]）。
+    /// ⚠ スレッドへ送る `deep_clone` では空にする（`Rc` を持ち出さない）。
+    pub capture_plan: std::cell::RefCell<Option<CapturePlan>>,
+}
+
+/// 捕捉した変数を枠へ置く表（[`FnValue::capture_plan`]）。呼ぶたびに `captured_env`（`HashMap<String, _>`）を名前で引くと、
+/// 文字列の SipHash だけでクロージャの呼び出しの約 25% だった（call_speed_plan.md 5-1）。
+/// 項目は `Chunk::captured_slots` と同じ並びで、作ったときのチャンクの名前の番地を持つ（違うチャンクには使わない）。
+/// ⚠ 表は 2 回目の呼び出しで作る（1 回目は `warm` の無い空の印だけを置き、名前で引く）。作るたびに 1 度呼ぶだけのクロージャ
+///   （速度の調査のベンチの 60 操作の make_closure_loop）で、表の確保が 1 回の名前引きより重かった（+20 ns）。
+#[derive(Debug, Clone)]
+pub struct CapturePlan {
+    pub items: Vec<(u16, *const u8, CaptureSource)>,
+    /// 表を作り終えたか（偽なら 1 回呼ばれた印だけ）。
+    pub warm: bool,
+}
+
+/// 捕捉した変数の値の出どころ（[`CapturePlan`]）。
+#[derive(Debug, Clone)]
+pub enum CaptureSource {
+    /// 作ったときの値（`CapturedVar::Immutable`・定義したときに写してある）。
+    Value(Value),
+    /// 自分（自己再帰・`CapturedVar::SelfFn`）。⚠ 値を持つと循環するので印だけ。
+    SelfFn,
+    /// 組の相手（`CapturedVar::Sibling`）。
+    Sibling(usize),
+    /// 置かない（`captured_env` に無い・可変の捕捉〔セル〕・組の無い相手）。
+    Skip,
+}
+
+impl CapturePlan {
+    /// この表が `slots`（チャンクの `captured_slots`）から作ったものか（欄の番号と名前の番地が全部同じ）。
+    pub fn matches(&self, slots: &[(String, u16)]) -> bool {
+        self.warm
+            && self.items.len() == slots.len()
+            && self.items.iter().zip(slots).all(|((s, p, _), (name, slot))| s == slot && *p == name.as_ptr())
+    }
 }
 
 /// 束縛メソッドの中身（`obj.method` を値として読んだもの・python_builtins_plan.md のタスク 1-8 / 1-10）。
@@ -341,6 +379,7 @@ impl FnValue {
         };
         Rc::new(FnValue {
             native: Default::default(),
+            capture_plan: Default::default(),
             name,
             params,
             body: Rc::from(Vec::<Stmt>::new()),
@@ -794,6 +833,7 @@ impl ClassValue {
                     .map(|rc| {
                         Rc::new(FnValue {
                             native: Default::default(),
+                            capture_plan: Default::default(),
                             globals: rc.globals,
                             // クラスのメソッドは `owner_class` を持たない（`self` か呼び出したクラスが文脈）。
                             owner_class: None,

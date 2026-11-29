@@ -110,6 +110,7 @@ impl Interpreter {
         }
         let fn_val = Rc::new(FnValue {
             native: Default::default(),
+            capture_plan: Default::default(),
             globals: self.cur_globals,
             owner_class: self.current_class.clone(),
             name: name.to_string(),
@@ -157,6 +158,7 @@ impl Interpreter {
         };
         let fn_val = Rc::new(FnValue {
             native: Default::default(),
+            capture_plan: Default::default(),
             globals: self.cur_globals,
             owner_class: self.current_class.clone(),
             // ⚠ 単相化した関数（`ident[str]`）の値の名前はテンプレートの名前（タスク 2-8）。
@@ -385,6 +387,7 @@ impl Interpreter {
                 }];
                 let init_fn = Rc::new(FnValue {
                     native: Default::default(),
+                    capture_plan: Default::default(),
                     globals: self.cur_globals,
                     owner_class: None,
                     name: "__init__".to_string(),
@@ -496,6 +499,7 @@ impl Interpreter {
         }];
         let init_fn = Rc::new(FnValue {
             native: Default::default(),
+            capture_plan: Default::default(),
             globals: self.cur_globals,
             owner_class: None,
             name: "__init__".to_string(),
@@ -641,6 +645,7 @@ impl Interpreter {
                 } => {
                     let fn_val = Rc::new(FnValue {
                         native: Default::default(),
+                        capture_plan: Default::default(),
                         globals: self.cur_globals,
                         owner_class: None,
                         name: mname.clone(),

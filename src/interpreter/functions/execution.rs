@@ -709,7 +709,7 @@ impl Interpreter {
         // 既定値を省いた呼び出しは、関数の値を引数の下に置いて並べ直す入口へ（`Op::Call` と同じ形。戻り値の位置は `split` で同じ）。
         // 外れたら置いた値を取り除いて `NotTaken`
         if fv.params.len() != buf.len() - split {
-            buf.insert(split, Value::Function(fv));
+            insert_value(buf, split, Some(fv));
             let r = self.vm_enter_fn_shaped(buf, split + 1, mut_mask, fn_name, span_idx, call_span, None);
             if matches!(r, Ok(crate::vm::run::EnterCall::NotTaken)) {
                 buf.remove(split);
@@ -795,7 +795,10 @@ impl Interpreter {
             return Ok(crate::vm::run::EnterCall::NotTaken);
         }
         let Some(shared) = fv.vm_chunk.as_ref() else { return Ok(crate::vm::run::EnterCall::NotTaken) };
-        let Some(order) = Self::shape_order(&fv.params, argc, kw, shared) else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+        let mut order = [crate::vm::chunk::KW_MISSING; 32];
+        if !Self::shape_order(&fv.params, argc, kw, shared, &mut order) {
+            return Ok(crate::vm::run::EnterCall::NotTaken);
+        }
         let Some(Some(chunk)) = shared.lookup(&self.annotations) else { return Ok(crate::vm::run::EnterCall::NotTaken) };
         let fv = Rc::clone(fv);
         // ここから先は引き返さない
@@ -831,20 +834,22 @@ impl Interpreter {
 
     /// 並べ直しの表を作る（[`Self::vm_enter_fn_shaped`] / [`Self::vm_enter_method_shaped`]）: `rest` の仮引数 i へ渡す引数の番号
     /// （書いた順・`KW_MISSING` は省いた＝既定値。`positional_evaled` の `given`）。`rest` は受け手を除く仮引数、`argc` は引数の数。
-    /// 載らない形（可変長・多すぎる・`*xs` / `**d`・知らない名前・重複・既定値の無い省略）は `None`。
+    /// 載らない形（可変長・多すぎる・`*xs` / `**d`・知らない名前・重複・既定値の無い省略）は偽（`order` の中身は使わない）。
     /// 名前つきの表は呼び出しの場所に覚える（`KwCall::plan`・定義サイト `shared` の弱い参照で同じ定義かを確かめる）。
+    /// ⚠ 表は呼ぶ側の `order`（`KW_MISSING` で埋めて渡す）に書く。`Option<[u8; 32]>` を返すと、1〜8 バイトずつ書いた表を戻り値へ
+    ///   16 バイトずつ写す形になって止まっていた（既定値を省く呼び出しの 4%・call_speed_plan.md 5-1）。
     fn shape_order(
         rest: &[crate::ast::Param],
         argc: usize,
         kw: Option<&crate::vm::chunk::KwCall>,
         shared: &crate::vm::chunk::SharedFnChunk,
-    ) -> Option<[u8; 32]> {
+        order: &mut [u8; 32],
+    ) -> bool {
         use crate::vm::chunk::KW_MISSING;
         let n = rest.len();
         if n > 31 || argc > n || rest.iter().any(|p| p.variadic) {
-            return None;
+            return false;
         }
-        let mut order = [KW_MISSING; 32];
         match kw {
             None => order[..argc].iter_mut().enumerate().for_each(|(i, o)| *o = i as u8),
             Some(kc) => {
@@ -860,11 +865,14 @@ impl Interpreter {
                         let at = match name.as_deref() {
                             None => j,
                             // `*xs` / `**d` は一般の道で広げる
-                            Some(crate::ast::SPREAD_ARG_KEY) | Some(crate::ast::KW_SPREAD_ARG_KEY) => return None,
-                            Some(name) => rest.iter().position(|p| p.name == name)?,
+                            Some(crate::ast::SPREAD_ARG_KEY) | Some(crate::ast::KW_SPREAD_ARG_KEY) => return false,
+                            Some(name) => match rest.iter().position(|p| p.name == name) {
+                                Some(at) => at,
+                                None => return false,
+                            },
                         };
                         if at >= n || order[at] != KW_MISSING {
-                            return None;
+                            return false;
                         }
                         order[at] = j as u8;
                     }
@@ -873,10 +881,7 @@ impl Interpreter {
             }
         }
         // 省いた仮引数は既定値を持つこと（無ければ一般の道が個数の誤りを出す）
-        if rest.iter().zip(&order[..n]).any(|(p, &o)| o == KW_MISSING && p.default.is_none()) {
-            return None;
-        }
-        Some(order)
+        !rest.iter().zip(&order[..n]).any(|(p, &o)| o == KW_MISSING && p.default.is_none())
     }
 
     /// 引数を宣言の順に並べ直す（`buf[split..]` の `argc` 個 → `n` 個・省いた所は空き）。値を移すだけで利用者のコードは走らない。
@@ -897,14 +902,14 @@ impl Interpreter {
             // ⚠ 位置引数だけなら省いたのは後ろ（`argc < n <= 31`）なので、`1 << argc` はあふれない
             mask = mut_mask & ((1u32 << argc) - 1);
             for i in argc..n {
-                buf.push(Value::None);
+                push_none(buf);
                 missing |= 1 << i;
                 mask |= 1 << i;
             }
         } else {
             for (i, &o) in order[..n].iter().enumerate() {
                 if o == crate::vm::chunk::KW_MISSING {
-                    buf.push(Value::None);
+                    push_none(buf);
                     missing |= 1 << i;
                     mask |= 1 << i;
                 } else {
@@ -932,7 +937,21 @@ impl Interpreter {
         for (i, p) in rest.iter().enumerate() {
             if missing & (1 << i) != 0 {
                 let Some(default) = p.default.as_ref() else { unreachable!("shape_order checked the defaults") };
-                buf[split + i] = self.eval(default)?;
+                // 数・真偽値・`None` の文字どおりの既定値は欄へ直接書く（`eval` の戻り値〔`Result<Value, String>`〕を受けて置くと、
+                // 書いたばかりの値を読み直して止まる・call_speed_plan.md 5-1。`eval` のその腕と同じ値）
+                let slot = &mut buf[split + i];
+                match default {
+                    crate::ast::Expr::Int(n) => *slot = Value::Int(*n),
+                    crate::ast::Expr::Float(f) => *slot = Value::Float(*f),
+                    crate::ast::Expr::Bool(b) => *slot = Value::Bool(*b),
+                    crate::ast::Expr::None => *slot = Value::None,
+                    _ => {
+                        *slot = self.eval(default)?;
+                        continue;
+                    }
+                }
+                // 式の評価の数え上げ（#55）は `eval` を通したときと同じにする
+                crate::interpreter::tw_stats::record_eval();
             }
         }
         Ok(())
@@ -969,7 +988,7 @@ impl Interpreter {
                 None => return Ok(crate::vm::run::EnterCall::NotTaken),
             },
         };
-        let obj = if take_recv { std::mem::replace(&mut buf[recv_at], Value::None) } else { buf[recv_at].clone() };
+        let obj = if take_recv { std::mem::replace(&mut buf[recv_at], Value::None) } else { clone_recv(&buf[recv_at]) };
         let result_at = if take_recv { split - 1 } else { split };
         let at = FrameAt { split, result_at, take_recv, span_idx: crate::vm::run::NO_CALL_SPAN, call_span: None };
         // インスタンスメソッドのクラスの文脈は受け手から張る（`class_call_ctx` は取らない・`try_call_method_direct` と同じ）
@@ -1019,7 +1038,10 @@ impl Interpreter {
     ) -> Result<crate::vm::run::EnterCall, String> {
         let argc = buf.len() - split;
         let Some(shared) = f.vm_chunk.as_ref() else { return Ok(crate::vm::run::EnterCall::NotTaken) };
-        let Some(order) = Self::shape_order(&f.params[1..], argc, kw, shared) else { return Ok(crate::vm::run::EnterCall::NotTaken) };
+        let mut order = [crate::vm::chunk::KW_MISSING; 32];
+        if !Self::shape_order(&f.params[1..], argc, kw, shared, &mut order) {
+            return Ok(crate::vm::run::EnterCall::NotTaken);
+        }
         let Some(Some(chunk)) = shared.lookup(&self.annotations) else { return Ok(crate::vm::run::EnterCall::NotTaken) };
         // ここから先は引き返さない。受け手の持ち方は `vm_enter_method` と同じ
         let obj = if take_recv { std::mem::replace(&mut buf[recv_at], Value::None) } else { buf[recv_at].clone() };
@@ -1084,7 +1106,7 @@ impl Interpreter {
             (false, _) => at.split,
             (true, true) => at.split - 1,
             (true, false) => {
-                buf.insert(at.split, Value::None);
+                insert_value(buf, at.split, None);
                 at.split
             }
         };
@@ -1539,9 +1561,9 @@ impl Interpreter {
             use crate::interpreter::copy_stats::{record, CopyKind};
             record(CopyKind::LetSelfReadonly, sv, true);
             record(CopyKind::LetSelf, sv, true);
-            sv.clone()
+            clone_recv(sv)
         } else {
-            Self::bind_self_value(params[0].mutable, sv.clone(), recv_mut)
+            Self::bind_self_value(params[0].mutable, clone_recv(sv), recv_mut)
         }
     }
 
@@ -1689,11 +1711,63 @@ impl Interpreter {
         buf: &mut [Value],
         base: usize,
     ) {
+        if chunk.captured_slots.is_empty() {
+            return;
+        }
+        // 表は関数の値ごとに 1 度だけ、2 回目の呼び出しで作る（`captured_env` を呼ぶたびに名前で引かない・call_speed_plan.md 5-1）。
+        // 1 回目（と、チャンクが変わった後の 1 回目）は印だけを置いて名前で引く
+        let state = match &*fn_val.capture_plan.borrow() {
+            Some(p) if p.matches(&chunk.captured_slots) => 2,
+            Some(p) if !p.warm => 1,
+            _ => 0,
+        };
+        if state == 0 {
+            *fn_val.capture_plan.borrow_mut() = Some(crate::interpreter::value::CapturePlan { items: Vec::new(), warm: false });
+            Self::bind_captures_by_name(fn_val, chunk, buf, base);
+            return;
+        }
+        if state == 1 {
+            let items = chunk
+                .captured_slots
+                .iter()
+                .map(|(name, slot)| {
+                    let src = match fn_val.captured_env.get(name) {
+                        Some(CapturedVar::Immutable(v)) => crate::interpreter::value::CaptureSource::Value(v.clone()),
+                        Some(CapturedVar::SelfFn) => crate::interpreter::value::CaptureSource::SelfFn,
+                        Some(CapturedVar::Sibling(j)) if fn_val.group.is_some() => crate::interpreter::value::CaptureSource::Sibling(*j),
+                        _ => crate::interpreter::value::CaptureSource::Skip,
+                    };
+                    (*slot, name.as_ptr(), src)
+                })
+                .collect();
+            *fn_val.capture_plan.borrow_mut() = Some(crate::interpreter::value::CapturePlan { items, warm: true });
+        }
+        let plan = fn_val.capture_plan.borrow();
+        let Some(plan) = plan.as_ref() else { unreachable!("built above") };
+        for (slot, _, src) in &plan.items {
+            let v = match src {
+                crate::interpreter::value::CaptureSource::Value(v) => v.clone(),
+                // 自分の名前（自己再帰）は呼ばれている関数そのもの、組の相手は組から作る（name_scope_plan.md の 3-3）。
+                // ⚠ どちらも呼び出しのフレームが持つだけなので循環しない。
+                crate::interpreter::value::CaptureSource::SelfFn => Value::Function(fn_val.clone()),
+                crate::interpreter::value::CaptureSource::Sibling(j) => match &fn_val.group {
+                    Some(g) => g.member_value(*j),
+                    None => continue,
+                },
+                crate::interpreter::value::CaptureSource::Skip => continue,
+            };
+            let idx = base + *slot as usize;
+            if idx < buf.len() {
+                buf[idx] = v;
+            }
+        }
+    }
+
+    /// [`Self::bind_captures`] の 1 回目: `captured_env` を名前で引いて置く（表を作る前の今までの手順）。
+    fn bind_captures_by_name(fn_val: &Rc<FnValue>, chunk: &crate::vm::Chunk, buf: &mut [Value], base: usize) {
         for (name, slot) in &chunk.captured_slots {
             let v = match fn_val.captured_env.get(name) {
                 Some(CapturedVar::Immutable(v)) => v.clone(),
-                // 自分の名前（自己再帰）は呼ばれている関数そのもの、組の相手は組から作る（name_scope_plan.md の 3-3）。
-                // ⚠ どちらも呼び出しのフレームが持つだけなので循環しない。
                 Some(CapturedVar::SelfFn) => Value::Function(fn_val.clone()),
                 Some(CapturedVar::Sibling(j)) => match &fn_val.group {
                     Some(g) => g.member_value(*j),
@@ -2253,4 +2327,52 @@ struct FrameAt<'a> {
     /// トレースバック用）。
     span_idx: u32,
     call_span: Option<&'a Span>,
+}
+
+/// 受け手の値の写し（`v.clone()` と同じ結果）。インスタンスは参照の数を足して欄ごと写す（call_speed_plan.md 5-1）。
+/// ⚠ `Value::clone` は種類の 1 バイトと `Rc` の 8 バイトを一時領域に別々に書き、段を積む途中でそれを 16 バイトずつ読み直して
+///   止まっていた（メソッドの呼び出しの 6%）。
+#[inline(always)]
+fn clone_recv(v: &Value) -> Value {
+    match v {
+        Value::Instance(rc) => {
+            // SAFETY: `rc` は生きている `Rc`。参照の数を 1 足したので、`Rc` の写しを 1 つ持ってよい（`Rc::clone` と同じ）
+            unsafe {
+                Rc::increment_strong_count(Rc::as_ptr(rc));
+                std::ptr::read(v)
+            }
+        }
+        _ => v.clone(),
+    }
+}
+
+/// `buf.insert(at, Value::None)` / `buf.insert(at, Value::Function(f))` と同じ結果で、値を空けた欄へ直接書く（call_speed_plan.md 5-1）。
+/// ⚠ `Vec::insert` は値を一時領域に組んでから欄へ写す形になり、書いたばかりの値を読み直して止まっていた（4〜5%）。
+#[inline(always)]
+fn insert_value(buf: &mut Vec<Value>, at: usize, v: Option<Rc<FnValue>>) {
+    let n = buf.len();
+    assert!(at <= n, "insert_value: index {at} > len {n}");
+    buf.reserve(1);
+    // SAFETY: `reserve(1)` で欄が 1 つ空いている。`at..n` を 1 つ上へ動かしてから `at` に書き、長さを伸ばす（途中で抜けない）
+    unsafe {
+        let p = buf.as_mut_ptr();
+        std::ptr::copy(p.add(at), p.add(at + 1), n - at);
+        match v {
+            None => std::ptr::write(p.add(at), Value::None),
+            Some(f) => std::ptr::write(p.add(at), Value::Function(f)),
+        }
+        buf.set_len(n + 1);
+    }
+}
+
+/// `buf.push(Value::None)` と同じ結果で、`None` を積み場の次の欄へ直接書く（call_speed_plan.md 5-1・[`insert_value`] の注意）。
+#[inline(always)]
+fn push_none(buf: &mut Vec<Value>) {
+    buf.reserve(1);
+    let n = buf.len();
+    // SAFETY: `reserve(1)` で `n` 番の欄がある。書いてから長さを伸ばす
+    unsafe {
+        std::ptr::write(buf.as_mut_ptr().add(n), Value::None);
+        buf.set_len(n + 1);
+    }
 }

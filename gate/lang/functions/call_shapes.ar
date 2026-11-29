@@ -1,0 +1,98 @@
+# call_shapes.ar — 段を積む呼び出しの入口（call_speed_plan.md 5-1）が、形ごとに同じ結果になるか: 枠の変数の受け手のメソッド
+# （受け手の写し・引数の前に欄を作る）・既定値を省く呼び出し（関数・メソッド・数・真偽値・None・式の既定値）・
+# 名前つき引数の並べ直し（同じ場所を何度も呼ぶ）・捕捉した変数の表（1 回目は名前で引き、2 回目から表を使う・作るたびに
+# 1 度だけ呼ぶクロージャ・自己再帰・続けて定義した組の相手・捕捉した list）。
+from ...lib.check import check_eq
+
+class Acc:
+    mut total: float
+    mut n: int
+
+    fn add(mut self, let x: float, let times: int = 1) -> float:
+        self.total = self.total + x * float(times)
+        self.n += 1
+        return self.total
+
+    fn peek(let self, let scale: float = 1.0, let bias: int = 0) -> float:
+        return self.total * scale + float(bias)
+
+fn power(let x: float, let e: int = 2, let neg: bool = False, let tag: Union[str, None] = None, let s: float = 1.0) -> str:
+    mut r = 1.0
+    for i in range(e):
+        r = r * x
+    if neg:
+        r = -r
+    return str(r * s) + ":" + str(tag)
+
+fn offset() -> int:
+    return 5
+
+fn shifted(let x: int, let d: int = offset()) -> int:
+    return x + d
+
+fn methods() -> str:
+    mut a = Acc(0.0, 0)
+    mut t = 0.0
+    for i in range(10):
+        t = a.add(1.5)
+        t = a.add(0.5, 2)
+        t = a.add(times=3, x=1.0)
+    return str(t) + "/" + str(a.n) + "/" + str(a.peek()) + "/" + str(a.peek(2.0)) + "/" + str(a.peek(bias=1, scale=0.5))
+
+fn defaults() -> str:
+    mut out = ""
+    for i in range(3):
+        out = out + power(2.0) + "," + power(2.0, 3) + "," + power(2.0, neg=True) + "," + power(3.0, tag="t", e=1) + ";"
+    return out + str(shifted(1)) + "," + str(shifted(1, 2))
+
+fn closures(let n: int) -> float:
+    let k = 2.0
+    mut xs: list[float] = [1.0, 2.0]
+    fn add(let x: float) -> float:
+        return x + k + xs[1]
+    mut acc = 0.0
+    for i in range(n):
+        acc += add(1.0)
+    xs.append(9.0)
+    return acc + add(0.0)
+
+fn once_each(let n: int) -> float:
+    mut acc = 0.0
+    for i in range(n):
+        let k = float(i)
+        fn add(let x: float) -> float:
+            return x + k
+        acc += add(1.0)
+    return acc
+
+fn recursive(let n: int) -> int:
+    let base = 1
+    fn fact(let m: int) -> int:
+        if m <= 1:
+            return base
+        return m * fact(m - 1)
+    mut t = 0
+    for i in range(3):
+        t += fact(n)
+    return t
+
+fn siblings(let n: int) -> bool:
+    fn is_even(let m: int) -> bool:
+        if m == 0:
+            return True
+        return is_odd(m - 1)
+    fn is_odd(let m: int) -> bool:
+        if m == 0:
+            return False
+        return is_even(m - 1)
+    mut ok = True
+    for i in range(3):
+        ok = ok and is_even(n) and not is_odd(n)
+    return ok
+
+check_eq(methods(), "55.0/30/55.0/110.0/28.5", "methods with defaults and names")
+check_eq(defaults(), "4.0:None,8.0:None,-4.0:None,3.0:t;4.0:None,8.0:None,-4.0:None,3.0:t;4.0:None,8.0:None,-4.0:None,3.0:t;6,3", "defaults")
+check_eq(closures(4), 4.0 * 5.0 + 4.0, "closure called many times")
+check_eq(once_each(4), 1.0 + 2.0 + 3.0 + 4.0, "closures called once each")
+check_eq(recursive(5), 360, "self-recursive closure")
+check_eq(siblings(6), True, "sibling closures")

@@ -121,6 +121,22 @@ pub(crate) struct CallFrame {
     pub(crate) _prof: crate::prof::CurGuard,
 }
 
+/// `Option<Value>` の `None` の種類の 1 バイト（`Value` の種類の番号の空きを使う）。下の `const _` が、この 1 バイトだけで `None` に
+/// 読めることを確かめる（[`CallFrame::push_in_place`]）。
+const OPT_VALUE_NONE_TAG: u8 = {
+    let n = std::mem::ManuallyDrop::new(None::<Value>);
+    // SAFETY: `Option<Value>` の先頭の 1 バイトを読むだけ
+    unsafe { *(&n as *const std::mem::ManuallyDrop<Option<Value>> as *const u8) }
+};
+const _: () = {
+    let mut m = std::mem::MaybeUninit::<Option<Value>>::zeroed();
+    // SAFETY: 0 で埋めた欄の先頭に種類の 1 バイトを書いて `None` として読む（読めなければコンパイルの誤り）
+    unsafe {
+        *(m.as_mut_ptr() as *mut u8) = OPT_VALUE_NONE_TAG;
+        assert!(m.assume_init_ref().is_none());
+    }
+};
+
 impl CallFrame {
     /// 段を `frames` の末尾へ**欄ごとに直接書いて**積む（`chunk` / `ip` / `handlers` は [`enter_frame`] が書くまでの仮の値）。
     ///
@@ -154,7 +170,12 @@ impl CallFrame {
             std::ptr::addr_of_mut!((*slot).cells).write(Vec::new());
             std::ptr::addr_of_mut!((*slot).callee).write(callee);
             std::ptr::addr_of_mut!((*slot).fn_val).write(fn_val);
-            std::ptr::addr_of_mut!((*slot).self_val).write(self_val);
+            // ⚠ `None`（関数の呼び出し）は種類の 1 バイトだけを書く（`Option<Value>` を一時領域に組んで 32 バイトで写す形は、
+            //   書いたばかりの 1 バイトを 16 バイトで読み直して止まる・関数の呼び出しの 4.6%・call_speed_plan.md 5-1）
+            match self_val {
+                Some(v) => std::ptr::addr_of_mut!((*slot).self_val).write(Some(v)),
+                None => std::ptr::addr_of_mut!((*slot).self_val).cast::<u8>().write(OPT_VALUE_NONE_TAG),
+            }
             std::ptr::addr_of_mut!((*slot).prev_globals).write(prev_globals);
             std::ptr::addr_of_mut!((*slot).prev_class).write(prev_class);
             std::ptr::addr_of_mut!((*slot).result_at).write(result_at);
