@@ -104,6 +104,16 @@ impl Compiler {
     /// 呼び出し引数の `is_mutable`（`eval_call_args` と同じ判定: 変数 ident は変数の可変性、
     /// それ以外の式は保守的に true）。VM は base ローカルしか読まないので slot_mut で判定できる。
     /// 呼び出しに「重ならない引数」の印（型検査の注釈）があれば [`crate::vm::op::MASK_DISJOINT_INFO`]（4-6）。
+    /// 束縛で何もしない呼び出し（型検査の `trivial_binds`）の印 [`crate::vm::op::MASK_TRIVIAL_BIND`]（call_speed_plan.md 5-4）。
+    /// 引数が 29 個以上なら立てない（bit 29 が引数の印と重なる）。
+    pub(super) fn trivial_bind_bit(&self, argc: usize, node_id: u32) -> u32 {
+        if argc < 29 && self.annotations.is_trivial_bind(node_id) {
+            crate::vm::op::MASK_TRIVIAL_BIND
+        } else {
+            0
+        }
+    }
+
     pub(super) fn disjoint_info_bit(&self, argc: usize, node_id: u32) -> u32 {
         if argc < 30 && self.annotations.disjoint_args(node_id) != 0 {
             crate::vm::op::MASK_DISJOINT_INFO
@@ -414,7 +424,7 @@ impl Compiler {
                 let (mask, kw) = self.compile_call_args(args, Some(node_id))?;
                 Self::no_kw(kw)?; // 位置引数だけ
                 let (argc, mask) = self.push_baked_defaults(node_id, args.len(), mask);
-                let mask = mask | self.disjoint_info_bit(args.len(), node_id);
+                let mask = mask | self.disjoint_info_bit(args.len(), node_id) | self.trivial_bind_bit(argc, node_id);
                 self.emit(Op::CallGlobal(argc as u16, ni16, ci16, mask, site, node_id));
             }
             _ => {
@@ -422,6 +432,7 @@ impl Compiler {
                 let ni = self.add_name(name);
                 let (mask, kw) = self.compile_call_args(args, Some(node_id))?;
                 let (argc, mask) = if kw.is_none() { self.push_baked_defaults(node_id, args.len(), mask) } else { (args.len(), mask) };
+                let mask = if kw.is_none() { mask | self.trivial_bind_bit(argc, node_id) } else { mask };
                 self.emit_call(argc, mask, ni, site, node_id, kw)?;
             }
         }

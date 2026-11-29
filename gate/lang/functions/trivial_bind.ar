@@ -1,0 +1,55 @@
+# trivial_bind.ar — 型検査が「束縛で何もしない」と決めた呼び出し（`AstAnnotations::trivial_binds`・`MASK_TRIVIAL_BIND`・
+# call_speed_plan.md 5-4）と、決めない呼び出しが同じ結果になるか。数・真偽値・文字列を同じ型の仮引数へ渡す形（印あり）、
+# 注釈の無い仮引数、`mut` の仮引数、list を渡す形（写しの規則が要るので印なし）、
+# メソッド（`let self` / `mut self`・`let` / `mut` の受け手）。
+# ⚠ `float` の仮引数へ `int` を渡す形は静的な誤り（ArgTypeMismatch）なので、ここには無い。
+from ...lib.check import check_eq
+
+fn mix(let a: int, let b: float, let c: bool, let d: str) -> str:
+    return str(a) + "/" + str(b) + "/" + str(c) + "/" + d
+
+fn half(let x: float) -> float:
+    return x / 2.0
+
+fn any_param(let x: Any) -> str:
+    return str(x)
+
+fn bump(mut n: int) -> int:
+    n += 1
+    return n
+
+fn total(let xs: list[int]) -> int:
+    mut t = 0
+    for x in xs:
+        t += x
+    return t
+
+class Box:
+    mut v: float
+
+    fn get(let self, let k: float) -> float:
+        return self.v * k
+
+    fn add(mut self, let d: float) -> float:
+        self.v = self.v + d
+        return self.v
+
+fn calls() -> str:
+    mut out: list[str] = []
+    let s = "s"
+    mut m = 1
+    mut xs: list[int] = [1, 2, 3]
+    let lb = Box(1.5)
+    mut mb = Box(2.0)
+    for i in range(2):
+        out.append(mix(i, 0.5, True, s))
+        out.append(str(half(3.0)))
+        out.append(any_param(i) + any_param("t"))
+        out.append(str(bump(m)))
+        out.append(str(total(xs)))
+        out.append(str(lb.get(2.0)))
+        out.append(str(mb.get(2.0)))
+        out.append(str(mb.add(0.5)))
+    return ",".join(out)
+
+check_eq(calls(), "0/0.5/True/s,1.5,0t,2,6,3.0,4.0,2.5,1/0.5/True/s,1.5,1t,2,6,3.0,5.0,3.0", "trivial and non-trivial bindings")

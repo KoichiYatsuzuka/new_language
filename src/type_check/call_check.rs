@@ -546,6 +546,9 @@ impl TypeChecker {
                 true => self.check_instance_method_call(cls_name, method_name, &arg_data, args),
                 false => self.check_self_type_params(cls_name, method_name, &arg_data, args),
             };
+            if recv_is_instance {
+                self.mark_trivial_method_bind(cls_name, method_name, &arg_data, args, node_id);
+            }
             return ret_ty.unwrap_or(InferredType::Unresolved);
         } else if let Some(fname) = func_name.as_ref().filter(|_| !method_of_value) {
             // ⚠⚠ **テンプレートを型引数なしで呼んだ場合はここで打ち切る。**
@@ -567,6 +570,7 @@ impl TypeChecker {
             }
             self.check_call_args(fname, &arg_data, args);
             self.bake_literal_defaults(fname, args, node_id);
+            self.mark_trivial_fn_bind(fname, &arg_data, args, node_id);
         }
 
         if let Some(ref fname) = func_name {

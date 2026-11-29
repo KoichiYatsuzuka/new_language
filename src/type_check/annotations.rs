@@ -122,6 +122,10 @@ pub struct AstAnnotations {
     /// 呼び先が 1 つに決まる最上位の `fn`（多重定義・テンプレートでない）で、引数が位置引数だけで、省いた仮引数の既定値が全部
     /// 数・真偽値の文字どおりの値のときだけ載る。⚠ 呼ぶたびに既定値を評価しても値は同じなので、結果は省いたときと同じ。
     baked_defaults: HashMap<u32, Vec<crate::ast::ConstLit>>,
+    /// 束縛で何もしない呼び出し（Call の node_id・call_speed_plan.md 5-4）: 呼び先が静的に決まり、どの引数も数・真偽値・文字列で、
+    /// 仮引数の型と同じ（`float` の仮引数への `int` の昇格も無い）。写し（`let` / `mut`）・キャスト・Python の物の確かめが要らない。
+    /// ⚠ 実行時はこれを信じて引数の走査と束縛のループを飛ばす（debug ビルドは今までの確かめと突き合わせる・利用者の決定 2026-11-29）。
+    trivial_binds: std::collections::HashSet<u32>,
 }
 
 /// `binop_kind` が付かなかった二項演算の理由別件数（診断用）。
@@ -240,6 +244,18 @@ impl AstAnnotations {
         if node_id != 0 && !values.is_empty() {
             self.baked_defaults.insert(node_id, values);
         }
+    }
+
+    /// 束縛で何もしない呼び出しを記録する（[`Self::is_trivial_bind`]・node_id==0 は無視）。
+    pub fn set_trivial_bind(&mut self, node_id: u32) {
+        if node_id != 0 {
+            self.trivial_binds.insert(node_id);
+        }
+    }
+
+    /// 束縛で何もしない呼び出しか（`trivial_binds`・call_speed_plan.md 5-4）。
+    pub fn is_trivial_bind(&self, node_id: u32) -> bool {
+        node_id != 0 && self.trivial_binds.contains(&node_id)
     }
 
     /// 呼び出しで省いた既定値を焼き入れる値（[`Self::set_baked_defaults`]）。載っていなければ `None`。

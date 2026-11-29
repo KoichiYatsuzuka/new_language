@@ -662,11 +662,14 @@ impl Interpreter {
         span_idx: u32,
         call_span: Option<&Span>,
     ) -> Result<crate::vm::run::EnterCall, String> {
-        let (chunk, plain) = match Self::plain_chunk(&fv, &self.annotations, &buf[split..], 0) {
-            Some((c, no_bind)) => (c, if no_bind { PLAIN_NO_BIND } else { PLAIN }),
-            None => match self.direct_chunk(&fv, &buf[split..], 0) {
-                Some(c) => (c, NOT_PLAIN),
-                None => return Ok(crate::vm::run::EnterCall::NotTaken),
+        let (chunk, plain) = match self.trivial_bind_chunk(&fv, &buf[split..], 0, mut_mask) {
+            Some(c) => (c, PLAIN_NO_BIND),
+            None => match Self::plain_chunk(&fv, &self.annotations, &buf[split..], 0) {
+                Some((c, no_bind)) => (c, if no_bind { PLAIN_NO_BIND } else { PLAIN }),
+                None => match self.direct_chunk(&fv, &buf[split..], 0) {
+                    Some(c) => (c, NOT_PLAIN),
+                    None => return Ok(crate::vm::run::EnterCall::NotTaken),
+                },
             },
         };
         // 一般の道（`exec_fn_evaled_recv`）と同じクラスの文脈
@@ -981,11 +984,14 @@ impl Interpreter {
         if f.params.len() != buf.len() - split + 1 {
             return self.vm_enter_method_shaped(buf, recv_at, take_recv, method_name, split, mut_mask, recv_mut, f, None);
         }
-        let (chunk, plain) = match Self::plain_chunk(&f, &self.annotations, &buf[split..], 1) {
-            Some((c, no_bind)) => (c, if no_bind { PLAIN_NO_BIND } else { PLAIN }),
-            None => match self.direct_chunk(&f, &buf[split..], 1) {
-                Some(c) => (c, NOT_PLAIN),
-                None => return Ok(crate::vm::run::EnterCall::NotTaken),
+        let (chunk, plain) = match self.trivial_bind_chunk(&f, &buf[split..], 1, mut_mask) {
+            Some(c) => (c, PLAIN_NO_BIND),
+            None => match Self::plain_chunk(&f, &self.annotations, &buf[split..], 1) {
+                Some((c, no_bind)) => (c, if no_bind { PLAIN_NO_BIND } else { PLAIN }),
+                None => match self.direct_chunk(&f, &buf[split..], 1) {
+                    Some(c) => (c, NOT_PLAIN),
+                    None => return Ok(crate::vm::run::EnterCall::NotTaken),
+                },
             },
         };
         let obj = if take_recv { std::mem::replace(&mut buf[recv_at], Value::None) } else { clone_recv(&buf[recv_at]) };
@@ -1243,6 +1249,28 @@ impl Interpreter {
         // インスタンスメソッドのクラスの文脈は `run_vm_method` が受け手から張る（`exec_fn_evaled_recv` と同じく `class_call_ctx` は取らない）
         let out = self.run_direct(&f, &chunk, Some(obj), recv_mut, args, mut_mask, node_id, method_name, None, None);
         Ok(Some(out?))
+    }
+
+    /// 型検査が束縛で何もしないと示した呼び出し（`MASK_TRIVIAL_BIND`・call_speed_plan.md 5-4）なら、引数を走査せずにチャンクを引く。
+    /// 印が無い・まだコンパイルしていない・`copy_stats` の計測中なら `None`（呼ぶ側は今までの [`Self::plain_chunk`] へ）。
+    /// ⚠ 印は信じる（利用者の決定 2026-11-29: `let` / `mut` の写しとキャストは静的に決まる）。debug ビルドは、今までの確かめ
+    ///   （どの引数も作り直さない値で、`float` の仮引数への `int` が無い）と突き合わせ、違えば止まる。
+    #[inline(always)]
+    fn trivial_bind_chunk(&self, fn_val: &FnValue, args: &[Value], skip: usize, mut_mask: u32) -> Option<Rc<crate::vm::Chunk>> {
+        if mut_mask & crate::vm::op::MASK_TRIVIAL_BIND == 0 || cfg!(feature = "copy_stats") {
+            return None;
+        }
+        let chunk = fn_val.vm_chunk.as_ref()?.lookup(&self.annotations)??;
+        debug_assert!(
+            fn_val.bound.is_none()
+                && fn_val.params.len() == args.len() + skip
+                && fn_val.params[skip..].iter().zip(args).enumerate().all(|(k, (_, v))| {
+                    Self::is_plain_scalar(v) && !(chunk.param_float & (1 << (skip + k)) != 0 && matches!(v, Value::Int(_)))
+                }),
+            "MASK_TRIVIAL_BIND on a call whose arguments need binding work ({})",
+            fn_val.name
+        );
+        Some(chunk)
     }
 
     /// 引数ごとの確かめの要らない呼び出しならチャンク（speed_plan.md 3-10）: 束縛メソッドでない・個数が合う・仮引数が全部

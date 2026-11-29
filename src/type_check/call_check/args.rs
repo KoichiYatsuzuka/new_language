@@ -136,6 +136,83 @@ impl TypeChecker {
         self.annotations.set_baked_defaults(node_id, values);
     }
 
+    /// 束縛で何もしない関数の呼び出しなら記録する（`AstAnnotations::trivial_binds`・call_speed_plan.md 5-4）。呼び先の条件は
+    /// [`Self::bake_literal_defaults`] と同じ（実行時に別の関数が来ない）。省いた既定値は焼き入れたものだけ数える（焼き入れなければ
+    /// 並べ直す入口を通り、印は使われない）。
+    pub(in crate::type_check) fn mark_trivial_fn_bind(
+        &mut self,
+        fname: &str,
+        arg_data: &[(Option<String>, InferredType)],
+        args: &[CallArg],
+        node_id: u32,
+    ) {
+        if node_id == 0 || args.iter().any(|a| !matches!(a, CallArg::Positional(_))) || arg_data.len() != args.len() {
+            return;
+        }
+        if self.state.lookup(fname).is_some_and(|v| v.mutable || !matches!(v.ty, InferredType::Function { .. }))
+            || self.registry.template_params(fname).is_some_and(|p| !p.is_empty())
+        {
+            return;
+        }
+        let Some(sigs) = self.visible_fn_sigs(fname) else { return };
+        let [sig] = sigs.as_slice() else { return };
+        if sig.variadic_type.is_some() || args.len() > sig.params.len() {
+            return;
+        }
+        let baked = self.annotations.baked_defaults(node_id).map_or(0, |b| b.len());
+        if args.len() + baked != sig.params.len() {
+            return;
+        }
+        let written = arg_data.iter().map(|(_, t)| t.clone());
+        let defaults = sig.literal_defaults[args.len()..].iter().map(|d| match d {
+            Some(crate::ast::ConstLit::Int(_)) => InferredType::Int,
+            Some(crate::ast::ConstLit::Float(_)) => InferredType::Float,
+            Some(crate::ast::ConstLit::Bool(_)) => InferredType::Bool,
+            None => InferredType::Unresolved,
+        });
+        if written.chain(defaults).zip(&sig.params).all(|(a, (_, p))| Self::binds_trivially(&a, p.as_ref())) {
+            self.annotations.set_trivial_bind(node_id);
+        }
+    }
+
+    /// 束縛で何もしないインスタンスメソッドの呼び出しなら記録する（[`Self::mark_trivial_fn_bind`] のメソッド版）。クラスのメソッドが
+    /// 1 つに決まり（多重定義・静的メソッド・trait の既定のメソッドでない）、引数が位置引数だけで数がちょうどのとき。⚠ 受け手の写しの
+    /// 規則（`let self` と `mut` の受け手）は今までどおり実行時に見る（読むだけの関数かと非同期のタスクの有無で決まる）。
+    pub(in crate::type_check) fn mark_trivial_method_bind(
+        &mut self,
+        cls_name: &str,
+        method_name: &str,
+        arg_data: &[(Option<String>, InferredType)],
+        args: &[CallArg],
+        node_id: u32,
+    ) {
+        if node_id == 0 || args.iter().any(|a| !matches!(a, CallArg::Positional(_))) || arg_data.len() != args.len() {
+            return;
+        }
+        if self.registry.is_static_method(cls_name, method_name) {
+            return;
+        }
+        let Some(sigs) = self.registry.class_methods(cls_name).and_then(|m| m.get(method_name)) else { return };
+        let [sig] = sigs.as_slice() else { return };
+        let skip = usize::from(sig.params.first().is_some_and(|(n, _)| n == "self"));
+        if skip == 0 || sig.variadic_type.is_some() || sig.params.len() != args.len() + skip {
+            return;
+        }
+        if arg_data.iter().zip(&sig.params[skip..]).all(|((_, a), (_, p))| Self::binds_trivially(a, p.as_ref())) {
+            self.annotations.set_trivial_bind(node_id);
+        }
+    }
+
+    /// 型 `arg` の値を型注釈 `param` の仮引数へ束縛するとき、何もしないか（数・真偽値・文字列は写しもキャストも要らない。`float` の
+    /// 仮引数への `int` は昇格が要るので偽）。注釈の無い仮引数・`Any` は何もしない。
+    fn binds_trivially(arg: &InferredType, param: Option<&InferredType>) -> bool {
+        let scalar = matches!(arg, InferredType::Int | InferredType::Float | InferredType::Bool | InferredType::Str);
+        scalar && match param {
+            None | Some(InferredType::Any) => true,
+            Some(p) => p == arg,
+        }
+    }
+
     pub(in crate::type_check) fn check_call_args(
         &mut self,
         fname: &str,

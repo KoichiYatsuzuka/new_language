@@ -19,6 +19,11 @@ pub(crate) const MASK_RECV_LET: u32 = 1 << 31;
 /// 表を引かない）。⚠ 引数が 30 個以上の呼び出しでは bit 30 は引数のものなので立てない。
 pub(crate) const MASK_DISJOINT_INFO: u32 = 1 << 30;
 
+/// この呼び出しは束縛で何もしない（型検査の注釈 `AstAnnotations::trivial_binds`・call_speed_plan.md 5-4）: 呼び先が静的に決まり、
+/// どの引数も数・真偽値・文字列で仮引数の型と同じ。立っていれば、段を積むとき引数の走査と仮引数ごとの束縛を飛ばす（debug ビルドは
+/// 今までの確かめと突き合わせる）。⚠ 引数が 29 個以上の呼び出しでは bit 29 は引数のものなので立てない。
+pub(crate) const MASK_TRIVIAL_BIND: u32 = 1 << 29;
+
 /// メソッド呼び出しの受け手が `mut` の値か（`let self` で複製が要るか）。[`MASK_RECV_LET`] を参照。
 #[inline(always)]
 pub(crate) fn recv_is_mut(mut_mask: u32, argc: usize) -> bool {
