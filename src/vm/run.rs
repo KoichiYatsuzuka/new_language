@@ -130,7 +130,9 @@ const OPT_VALUE_NONE_TAG: u8 = {
 };
 // 段の記録の大きさ（call_speed_plan.md 6-1: 160 → 104 バイト。関数の値・呼んだ側のハンドラとセルの `Vec` を外した）。欄を足すときは
 // 積む・降ろす手間が呼び出しのたびに増えることを測ってから直す
-#[cfg(not(feature = "prof"))]
+// ⚠ 64 ビットの対象だけで見る: `src/vm` は VS Code 拡張の wasm フロントエンド（`wasm32`・ポインタが 4 バイト）にも入るので、
+//   そこでは大きさが違う（0.12.0 のリリースで wasm のビルドが止まって見つけた）。
+#[cfg(all(not(feature = "prof"), target_pointer_width = "64"))]
 const _: () = assert!(std::mem::size_of::<CallFrame>() == 104);
 const _: () = {
     let mut m = std::mem::MaybeUninit::<Option<Value>>::zeroed();
