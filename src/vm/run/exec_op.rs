@@ -403,33 +403,44 @@ fn for_range_prep(interp: &mut Interpreter, buf: &mut Vec<Value>, c: usize, argc
 fn get_attr_local2_op(
     interp: &mut Interpreter,
     chunk: &Chunk,
-    buf: &[Value],
+    buf: &mut Vec<Value>,
     base: usize,
     slot: u16,
     a_idx: u32,
     b_idx: u32,
-) -> Result<Value, String> {
-    let fast = 'fast: {
-        let Value::Instance(outer_rc) = &buf[base + slot as usize] else { break 'fast None };
-        let outer = outer_rc.borrow();
-        let Some((ia, _)) = outer.ic_slot(chunk.attr_caches[a_idx as usize].0.get(), true, || &chunk.names[a_idx as usize]) else {
-            break 'fast None;
-        };
-        if outer.has_raw_layout() {
-            break 'fast None;
+) -> Result<(), String> {
+    // 積むのもここで行う（結果を返して腕で積むと、書いたばかりの値を読み直して止まる・[`write_field`]・call_speed_plan.md 4-4）
+    buf.reserve(1);
+    let n = buf.len();
+    let p = buf.as_mut_ptr();
+    // SAFETY: `GetAttrLocal` の腕と同じ（`n` 番の欄は確保してあり、受け手の欄の参照と重ならない）
+    let done = unsafe {
+        'fast: {
+            let Value::Instance(outer_rc) = &*p.add(base + slot as usize) else { break 'fast false };
+            let outer = outer_rc.borrow();
+            let Some((ia, _)) = outer.ic_slot(chunk.attr_caches[a_idx as usize].0.get(), true, || &chunk.names[a_idx as usize]) else {
+                break 'fast false;
+            };
+            if outer.has_raw_layout() {
+                break 'fast false;
+            }
+            let Some(Some((Value::Instance(inner_rc), _))) = outer.boxed_fields.get(ia) else { break 'fast false };
+            let inner = inner_rc.borrow();
+            let Some((ib, _)) = inner.ic_slot(chunk.attr_caches[b_idx as usize].0.get(), true, || &chunk.names[b_idx as usize]) else {
+                break 'fast false;
+            };
+            write_field(&inner, ib, p.add(n))
         }
-        let Some(Some((Value::Instance(inner_rc), _))) = outer.boxed_fields.get(ia) else { break 'fast None };
-        let inner = inner_rc.borrow();
-        let Some((ib, _)) = inner.ic_slot(chunk.attr_caches[b_idx as usize].0.get(), true, || &chunk.names[b_idx as usize]) else {
-            break 'fast None;
-        };
-        inner.field_value(ib)
     };
-    if let Some(v) = fast {
-        return Ok(v);
+    if done {
+        // SAFETY: `n` 番の欄に書いた
+        unsafe { buf.set_len(n + 1) };
+        return Ok(());
     }
     let mid = get_attr_local_value(interp, chunk, buf, base, slot, a_idx)?;
-    get_attr_value(interp, chunk, mid, b_idx)
+    let v = get_attr_value(interp, chunk, mid, b_idx)?;
+    buf.push(v);
+    Ok(())
 }
 
 /// `Op::GetAttrLocal(slot, n, n)` と同じ読み（IC の当たりの道 → 外れたら `get_attr_val`）。`get_attr_local2_op` の外れの道。
@@ -1205,26 +1216,31 @@ pub(super) fn exec_op<const FRAMES: bool>(
         // IC ミス・非 public・非インスタンスのときだけ clone してフルパスへ回す。
         Op::GetAttrLocal(slot, name_idx, cache_idx) => {
             let cache = &chunk.attr_caches[*cache_idx as usize];
-            let v = 'get: {
-                if let Value::Instance(inst_rc) = &buf[base + *slot as usize] {
+            // IC が当たれば欄から積み場の次の欄へ直接写す（[`write_field`] の注意・call_speed_plan.md 4-4）
+            buf.reserve(1);
+            let n = buf.len();
+            let p = buf.as_mut_ptr();
+            // SAFETY: `reserve(1)` で `n` 番の欄がある（この間 `buf` は伸ばさない）。`as_mut_ptr` は参照を作らないので、受け手の欄の
+            //   参照と次の欄への書き込みは重ならない。書いてから長さを伸ばす
+            unsafe {
+                if let Value::Instance(inst_rc) = &*p.add(base + *slot as usize) {
                     let inst = inst_rc.borrow();
                     #[cfg(feature = "prof")]
                     crate::prof::note_ic(cache.get(inst.class.class_id).is_some(), cache.is_empty());
                     if let Some((idx, _)) = inst.ic_slot(cache.0.get(), true, || &chunk.names[*name_idx as usize]) {
-                        if let Some(fv) = inst.field_value(idx) {
-                            break 'get fv;
+                        if write_field(&inst, idx, p.add(n)) {
+                            drop(inst);
+                            buf.set_len(n + 1);
+                            return Ok(Flow::Next);
                         }
                     }
                 }
-                let obj = buf[base + *slot as usize].clone();
-                interp.get_attr_val(obj, &chunk.names[*name_idx as usize], Some(cache))?
-            };
+            }
+            let obj = buf[base + *slot as usize].clone();
+            let v = interp.get_attr_val(obj, &chunk.names[*name_idx as usize], Some(cache))?;
             buf.push(v);
         }
-        Op::GetAttrLocal2(slot, a_idx, b_idx) => {
-            let v = get_attr_local2_op(interp, chunk, buf, base, *slot, *a_idx, *b_idx)?;
-            buf.push(v);
-        }
+        Op::GetAttrLocal2(slot, a_idx, b_idx) => get_attr_local2_op(interp, chunk, buf, base, *slot, *a_idx, *b_idx)?,
         // 書き込みの IC（2-3）。命中経路・ミス経路とも `attr_assign_ic`（ネイティブと共有）。数・文字列の値の命中は `set_attr_op` の
         // 短い道（speed_plan.md 3-2）
         Op::SetAttr(name_idx, cache_idx) => set_attr_op(interp, chunk, buf, *name_idx, *cache_idx)?,

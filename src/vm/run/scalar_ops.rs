@@ -80,6 +80,68 @@ pub(crate) fn store_plain_copy(buf: &mut Vec<Value>, i: usize) -> bool {
     true
 }
 
+/// インスタンスの欄 `idx` の値を `dst` に置く（`field_value(idx)` を置くのと同じ結果）。真なら置いた、偽（未初期化）なら何もしない。
+/// ⚠⚠ 値は行き先へ**16 バイトの 1 回の書き込み**で置く。`field_value` の戻り値（`Option<Value>`）や外の関数の `Value::clone` の
+///   結果を受けて置くと、外の関数が一時領域に書いた値を腕がすぐ 16 バイトずつ読み直して止まる（区間の 7〜9%・call_speed_plan.md 4-4）。
+///   何も持たない値は欄から 16 バイトで写し、生の並び（raw layout）の数は [`ScalarImg`] で、インスタンスは参照の数を足して
+///   16 バイトで写す。ほかの種類は今までどおり `clone`。
+/// SAFETY: `dst` は `Value` を置ける欄で、`inst` の中と重ならない
+#[inline(always)]
+pub(crate) unsafe fn write_field(inst: &crate::interpreter::value::InstanceData, idx: usize, dst: *mut Value) -> bool {
+    if inst.has_raw_layout() {
+        let Some(img) = raw_field_img(inst, idx) else { return false };
+        // SAFETY: 呼ぶ側の約束
+        unsafe { img.write(dst) };
+        return true;
+    }
+    let Some(Some((v, _))) = inst.boxed_fields.get(idx) else { return false };
+    // SAFETY: 呼ぶ側の約束
+    unsafe { write_clone(v, dst) };
+    true
+}
+
+/// `v.clone()` を `dst` に置く（[`write_field`] の注意: なるべく 16 バイトの 1 回の書き込みで）。
+/// SAFETY: `dst` は `Value` を置ける欄で、`v` と重ならない
+#[inline(always)]
+pub(crate) unsafe fn write_clone(v: &Value, dst: *mut Value) {
+    // SAFETY: 呼ぶ側の約束
+    unsafe {
+        match v {
+            Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None => copy_plain(v, dst),
+            // `Rc` 1 つ（8 バイト）の種類: 参照の数を足し、種類の番号と `Rc` を前半 16 バイトで写す（`clone` と同じ結果）
+            Value::Instance(rc) => {
+                std::rc::Rc::increment_strong_count(std::rc::Rc::as_ptr(rc));
+                copy_plain(v, dst);
+                debug_assert!(matches!(&*dst, Value::Instance(r) if std::rc::Rc::ptr_eq(r, rc)), "Value::Instance is not in the first 16 bytes");
+            }
+            _ => std::ptr::write(dst, v.clone()),
+        }
+    }
+}
+
+/// 生の並び（raw layout）の欄 `idx` の数（未初期化なら `None`）。⚠ `InstanceData::field_value` の raw の腕と同じ変換に保つこと。
+#[inline(always)]
+fn raw_field_img(inst: &crate::interpreter::value::InstanceData, idx: usize) -> Option<ScalarImg> {
+    use crate::interpreter::value::RawWidth;
+    if !inst.slot_initialized(idx) {
+        return None;
+    }
+    let desc = inst.class.raw_layout.as_ref()?.fields.get(idx)?;
+    let bytes = inst.raw_bytes();
+    let o = desc.byte_offset;
+    Some(match desc.width {
+        RawWidth::I8 => ScalarImg::int(bytes[o] as i8 as i64),
+        RawWidth::U8 => ScalarImg::int(bytes[o] as i64),
+        RawWidth::I16 => ScalarImg::int(i16::from_le_bytes([bytes[o], bytes[o + 1]]) as i64),
+        RawWidth::U16 => ScalarImg::int(u16::from_le_bytes([bytes[o], bytes[o + 1]]) as i64),
+        RawWidth::I32 => ScalarImg::int(i32::from_le_bytes(bytes[o..o + 4].try_into().unwrap()) as i64),
+        RawWidth::U32 => ScalarImg::int(u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap()) as i64),
+        RawWidth::I64 | RawWidth::U64 => ScalarImg::int(i64::from_le_bytes(bytes[o..o + 8].try_into().unwrap())),
+        RawWidth::F32 => ScalarImg::float(f32::from_le_bytes(bytes[o..o + 4].try_into().unwrap()) as f64),
+        RawWidth::F64 => ScalarImg::float(f64::from_le_bytes(bytes[o..o + 8].try_into().unwrap())),
+    })
+}
+
 /// 前半 16 バイトだけ写した値（コンパイルのときの照合）。
 const fn head16(v: &std::mem::ManuallyDrop<Value>) -> std::mem::MaybeUninit<Value> {
     let mut m = std::mem::MaybeUninit::<Value>::uninit();
