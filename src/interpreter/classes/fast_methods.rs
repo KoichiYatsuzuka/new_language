@@ -98,52 +98,63 @@ impl Interpreter {
     /// ⚠ `append` は引数の値を取り出す（並びには `None` が残る）。持ち手を増やさないので、格納の複製の要否の判定（`copy_for_store`
     ///   の「誰とも共有していない値」）が、値を渡し切る名前の入口と同じになる。
     pub(crate) fn method_fast(&self, id: FastMethod, obj: &Value, args: &mut [Value]) -> Option<Value> {
-        match obj {
-            Value::Str(s) => str_method_fast(id, s, args),
-            Value::List(items) => match (id, args) {
-                (FastMethod::Append, [slot]) => {
-                    // ⚠ 格納する値は複製する（L4）。複製は借用の外で行う（`xs.append(xs)` で二重の借用にしない）
-                    let item = std::mem::replace(slot, Value::None);
-                    let copied = self.copy_for_store(item);
-                    items.borrow_mut().push(copied);
-                    Some(Value::None)
-                }
-                (FastMethod::Pop, []) => items.borrow_mut().pop(),
-                _ => None,
-            },
-            Value::Dict(d) if id == FastMethod::Get => dict_get_fast(&d.borrow(), args),
-            Value::Set(items) if id == FastMethod::Add => set_add_fast(items, args),
+        match (obj, id, args) {
+            (Value::List(items), FastMethod::Append, [slot]) => {
+                // ⚠ 格納する値は複製する（L4）。複製は借用の外で行う（`xs.append(xs)` で二重の借用にしない）
+                let item = std::mem::replace(slot, Value::None);
+                let copied = self.copy_for_store(item);
+                items.borrow_mut().push(copied);
+                Some(Value::None)
+            }
+            (_, _, []) => method_fast_borrowed(id, obj, &[]),
+            (_, _, [a]) => method_fast_borrowed(id, obj, &[a]),
+            (_, _, [a, b]) => method_fast_borrowed(id, obj, &[a, b]),
             _ => None,
         }
     }
 }
 
+/// [`Interpreter::method_fast`] のうち、引数を**借りたまま**計算できるもの（`append` 以外の全部・speed_plan.md 2-29）。
+/// コンパイル済みのコードはアリーナの値を写さずにここへ渡す（`ar_call_method_fast`）。結果が決まらなければ `None`。
+/// ⚠ 本体はここだけ（VM も `method_fast` からここへ来る）。⚠ 呼ばれている間はコンパイル済みのコードの状態を借りている
+///   ので、ここから Arrow のコード・`__eq__` などを呼ばないこと（比べるのは数・文字列・真偽値だけ）。
+#[inline]
+pub(crate) fn method_fast_borrowed(id: FastMethod, obj: &Value, args: &[&Value]) -> Option<Value> {
+    match obj {
+        Value::Str(s) => str_method_fast(id, s, args),
+        Value::List(items) if id == FastMethod::Pop && args.is_empty() => items.borrow_mut().pop(),
+        Value::Dict(d) if id == FastMethod::Get => dict_get_fast(&d.borrow(), args),
+        Value::Set(items) if id == FastMethod::Add => set_add_fast(items, args),
+        _ => None,
+    }
+}
+
 /// `d.get(k[, default])`（整数・文字列のキー）。
 #[inline(never)]
-fn dict_get_fast(d: &DictData, args: &mut [Value]) -> Option<Value> {
-    let (key, default) = match args {
+fn dict_get_fast(d: &DictData, args: &[&Value]) -> Option<Value> {
+    let (key, default) = match *args {
         [key] => (key, None),
         [key, default] => (key, Some(default)),
         _ => return None,
     };
     match d.find_simple(KeyRef::of(key))? {
         Some(i) => d.value_at(i).cloned(),
-        None => Some(default.map_or(Value::None, |v| std::mem::replace(v, Value::None))),
+        None => Some(default.map_or(Value::None, Value::clone)),
     }
 }
 
 /// `s.add(v)`（数・文字列・真偽値）。
 #[inline(never)]
-fn set_add_fast(items: &RefCell<crate::interpreter::SetData>, args: &mut [Value]) -> Option<Value> {
-    let [slot] = args else { return None };
+fn set_add_fast(items: &RefCell<crate::interpreter::SetData>, args: &[&Value]) -> Option<Value> {
+    let [slot] = *args else { return None };
     if !crate::interpreter::ops::item_fast::set_any_equal(&items.borrow(), KeyRef::of(slot))? {
-        // 借りたまま比べられる値は、複製しても同じ値（索引を保って足す・2-19）
-        items.borrow_mut().push_new(std::mem::replace(slot, Value::None));
+        // 借りたまま比べられる値（数・文字列・真偽値）は、複製しても同じ値（索引を保って足す・2-19）
+        items.borrow_mut().push_new(slot.clone());
     }
     Some(Value::None)
 }
 
-fn str_method_fast(id: FastMethod, s: &str, args: &[Value]) -> Option<Value> {
+fn str_method_fast(id: FastMethod, s: &str, args: &[&Value]) -> Option<Value> {
     let text = |t: &str| Some(Value::Str(Rc::from(t)));
     match (id, args) {
         (FastMethod::Upper, []) => Some(Value::Str(text::upper(s))),

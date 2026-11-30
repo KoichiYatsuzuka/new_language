@@ -379,29 +379,54 @@ pub(super) extern "C" fn ar_call_method_ic(
     call_method_common(obj_h, name, args_ptr, n_args, Some(mut_mask), info, fresh)
 }
 
-/// field 100（speed_plan.md 2-4）: 番号で呼ぶ組み込みの値のメソッド。結果が決まる形は `method_fast` がその場で計算し、ほか（誤り・
-/// 静的な型と違う受け手・珍しい引数）は field 73 と同じ道へ渡す。
+/// field 100（speed_plan.md 2-4）: 番号で呼ぶ組み込みの値のメソッド。結果が決まる形は `method_fast_borrowed`（`append` は
+/// `method_fast`）がその場で計算し、ほか（誤り・静的な型と違う受け手・珍しい引数）は field 73 と同じ道へ渡す。
 pub(super) extern "C" fn ar_call_method_fast(code: i32, obj_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32) -> i64 {
-    let (has_err, obj, interp_ptr) = with_state(|s| {
-        let st = s.borrow();
-        (st.error.is_some(), st.clone_value(obj_h), st.interp_ptr)
+    use crate::interpreter::FastMethod;
+    // `append` 以外は、受け手と引数をアリーナから**借りたまま**計算し、結果を同じ借用の中で積む（写さず・捨てず・状態を借りる
+    // のは 1 回・speed_plan.md 2-29）。決まらなければ（`None`）下の道へ。
+    let decided = with_state(|s| {
+        let mut st = s.borrow_mut();
+        if st.error.is_some() {
+            return Some(TL_NONE);
+        }
+        let id = FastMethod::from_code(code)?;
+        if id == FastMethod::Append || !(0..=2).contains(&n_args) {
+            return None;
+        }
+        let fixed = [Value::None, Value::Bool(true), Value::Bool(false)];
+        let v = {
+            // 知らない番号の持ち手（負の数・アリーナの外）は下の道が扱う
+            let get = |h: i64| match h {
+                TL_NONE..=TL_FALSE => fixed.get(h as usize),
+                n if n > TL_FALSE => st.arena.get(n as usize),
+                _ => None,
+            };
+            let arg = |i: usize| get(unsafe { *args_ptr.add(i) });
+            let obj = get(obj_h)?;
+            match n_args {
+                0 => crate::interpreter::method_fast_borrowed(id, obj, &[]),
+                1 => crate::interpreter::method_fast_borrowed(id, obj, &[arg(0)?]),
+                _ => crate::interpreter::method_fast_borrowed(id, obj, &[arg(0)?, arg(1)?]),
+            }?
+        };
+        Some(st.push_value(v))
     });
-    if has_err { return TL_NONE; }
-    let Some(id) = crate::interpreter::FastMethod::from_code(code) else {
+    if let Some(h) = decided {
+        return h;
+    }
+    let Some(id) = FastMethod::from_code(code) else {
         set_native_error(format!("NativeError: unknown method number {code}"));
         return TL_NONE;
     };
-    // 引数 2 つまでは並びを確保しない。⚠ `append` は引数の値を取り出すが、ここで写した値なので欄は変わらない
-    if !interp_ptr.is_null() {
+    let (obj, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.clone_value(obj_h), st.interp_ptr)
+    });
+    // `append`（受け手が静的にはリストと分からないとき）。⚠ 引数の値を取り出すが、ここで写した値なので欄は変わらない
+    if id == FastMethod::Append && n_args == 1 && !interp_ptr.is_null() {
         let interp = unsafe { &*interp_ptr };
-        let arg = |i: usize| clone_value_at(unsafe { *args_ptr.add(i) });
-        let fast = match n_args {
-            0 => interp.method_fast(id, &obj, &mut []),
-            1 => interp.method_fast(id, &obj, &mut [arg(0)]),
-            2 => interp.method_fast(id, &obj, &mut [arg(0), arg(1)]),
-            _ => None,
-        };
-        if let Some(v) = fast {
+        if let Some(v) = interp.method_fast(id, &obj, &mut [clone_value_at(unsafe { *args_ptr })]) {
             return push_handle(v);
         }
     }

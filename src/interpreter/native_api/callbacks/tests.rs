@@ -379,6 +379,15 @@ fn methods_by_number_answer_like_the_ones_by_name() {
         (crate::interpreter::ops::typecheck::runtime_type_name(&v).to_string(), interp.display(&v))
     };
     let arena_len = || with_state(|s| s.borrow().arena.len());
+    // 辞書・集合（`get` / `add` は受け手と引数を借りたまま計算する・2-29）。引数の "-" を持つものと持たないもの
+    let dict_h = |pairs: Vec<(Value, Value)>| {
+        let mut d = crate::interpreter::DictData::new("Any".into(), "Any".into());
+        for (k, v) in pairs {
+            crate::interpreter::Interpreter::dict_set_pure(&mut d, k, v).unwrap();
+        }
+        push_handle(Value::Dict(Rc::new(RefCell::new(d))))
+    };
+    let set_h = |items: Vec<Value>| push_handle(Value::Set(Rc::new(RefCell::new(items.into()))));
     // 受け手は書き換わるので、そのつど作る
     let receivers = || {
         vec![
@@ -389,6 +398,10 @@ fn methods_by_number_answer_like_the_ones_by_name() {
             list_h(vec![]),
             push_handle(Value::Int(5)),
             TL_NONE,
+            dict_h(vec![(Value::str("-"), Value::Int(1)), (Value::Int(2), Value::str("x"))]),
+            dict_h(vec![(Value::Int(2), Value::str("x"))]),
+            set_h(vec![Value::str("-"), Value::Int(1)]),
+            set_h(vec![Value::Int(1)]),
         ]
     };
     let mut undecided = 0;

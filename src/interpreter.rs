@@ -112,7 +112,7 @@ mod native_api;
 pub(crate) mod ops;
 pub(crate) use eval::FastBuiltin;
 pub(crate) use eval::{range_bounds, range_has};
-pub(crate) use classes::FastMethod;
+pub(crate) use classes::{method_fast_borrowed, FastMethod};
 #[path = "interpreter/py_interop.rs"]
 // ⚠ Python 相互運用（pyo3）。評価コアビルドでは同名スタブへ差し替える
 // （評価コア切り出し #2）。`Value::PyObject` の match アームが 10 箇所以上に散っているので、
