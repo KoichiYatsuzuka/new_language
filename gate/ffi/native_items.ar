@@ -92,6 +92,29 @@ check_eq([m.in_eq(m.Eq(1), [1, 2], {5}), m.in_eq(m.Eq(7), [1, 2], {7}), m.in_eq(
          [[True, False, True], [False, True], [True, False, True]], "in with __eq__")
 check_eq([m.sub("abcd"), m.vowels("education")], [[True, True, True], 5], "substrings")
 
+# 文字列の部分列（speed_plan.md 2-31）
+mut long_hay = ""
+for i in range(70):
+    long_hay += "x"
+long_hay += "end"
+mut hay64 = ""
+for i in range(61):
+    hay64 += "y"
+hay64 += "abc"
+check_eq([len(long_hay), len(hay64)], [73, 64], "the long haystacks")
+check_eq(m.finds("the quick brown fox", ["brown", "browm", "fox", "the", "the quick brown fox", "the quick brown fox!", "", "q", "Z", "bn", "kb"]),
+         [True, False, False, True, True, True, False, False, True, True, False, False, False, False, False, False], "substrings of a short string")
+check_eq([m.finds("aaaab", ["aab", "aaab", "aaaaab", "ab", "b", "ba"]), m.finds("abcd", ["abXd", "abcd", "bc", "ad"])],
+         [[True, True, False, False, True, True, False, False], [False, False, True, True, False, False]], "first and last bytes")
+check_eq(m.finds("日本語のテキスト", ["本語", "語の", "キスト", "本の", "ト", "日本語のテキストを"]),
+         [True, True, True, False, False, True, False, False], "non-ASCII substrings")
+check_eq([m.finds(long_hay, ["end", "xend", "xxe", "ënd", "x", "y", "dx"]), m.finds(hay64, ["abc", "yab", "abd"]), m.long_lit(long_hay)],
+         [[True, True, True, False, False, True, False, False, False, False], [True, True, False, False], [True, False, True]], "long strings")
+check_eq([m.char_of_expr("héllo", 5), m.char_of_expr("日本", -2), m.char_of_expr("ab", 1)], ["!", "本", "b"], "a character of an expression")
+fn no_char_of_expr() -> Any:
+    return m.char_of_expr("ab", 3)
+check_eq(fails(no_char_of_expr), "IndexError: string index 3 out of range", "a character of an expression out of range")
+
 # `get` / `add`
 check_eq([m.gets(named), m.counts(["a", "b", "a"])], [[1, None, 7, 2], {"a": 2, "b": 1}], "get")
 check_eq([m.adds([3, 1, 3, 2]), len(m.adds([x for x in range(30)]))], [{0, 3, 1, 2}, 30], "add")

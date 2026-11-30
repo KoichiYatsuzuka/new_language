@@ -1,7 +1,7 @@
 // vm/run/exec_op.rs — 1 命令の実行（`exec_op`）と、そこから呼ぶグローバルの読み出し・引数の印。
 
 use super::*;
-use crate::interpreter::ops::item_fast::{char_at, class_member_fast, item_fast, slice_bound_fast, slice_fast};
+use crate::interpreter::ops::item_fast::{char_at, class_member_fast, contains_fast, item_fast, slice_bound_fast, slice_fast};
 use crate::interpreter::{FastBuiltin, FastMethod, KeyRef};
 use crate::interpreter::{range_bounds, range_has};
 
@@ -500,6 +500,12 @@ fn set_attr_fast(obj: &Value, name: &str, cache: &crate::ast::AttrCache, value: 
 #[inline(never)]
 fn subscript_op(interp: &mut Interpreter, buf: &mut Vec<Value>) -> Result<(), String> {
     let top = buf.len() - 2;
+    if let Some(c) = str_char_fast(&buf[top], &buf[top + 1]) {
+        // SAFETY: 頂上は整数の鍵（持ち物が無いので捨てる処理は要らない）
+        unsafe { buf.set_len(top + 1) };
+        set_slot(&mut buf[top], Value::Str(c));
+        return Ok(());
+    }
     if let Some(v) = subscript_fast(&buf[top], &buf[top + 1]) {
         buf.pop();
         buf[top] = v;
@@ -517,6 +523,11 @@ fn subscript_op(interp: &mut Interpreter, buf: &mut Vec<Value>) -> Result<(), St
 #[inline(never)]
 fn subscript_local_op(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize) -> Result<(), String> {
     let top = buf.len() - 1;
+    if let Some(c) = str_char_fast(&buf[at], &buf[top]) {
+        // SAFETY: 頂上は整数の鍵（持ち物が無いので、捨てずに上書きしてよい）
+        unsafe { std::ptr::write(&mut buf[top], Value::Str(c)) };
+        return Ok(());
+    }
     if let Some(v) = subscript_fast(&buf[at], &buf[top]) {
         set_slot(&mut buf[top], v);
         return Ok(());
@@ -528,13 +539,40 @@ fn subscript_local_op(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize)
     Ok(())
 }
 
-/// 添字の読みの速い道（`Subscript` / `SubscriptLocal` が共有する）: 文字列の 1 文字と、借りたまま読める形。決まらなければ `None`。
+/// 文字列の 1 文字の添字（`Subscript` / `SubscriptLocal` の最初の道）。鍵は整数。決まらなければ `None`。
+/// ⚠ 結果（レジスタで返る `Rc<str>`）をスタックの欄へ直接書くため、[`subscript_fast`] と分けている。`Option<Value>` で合流させると、
+/// 値をスタックで組み立ててから 16 バイトずつ写し、書いた直後の値を待った（speed_plan.md 2-31・2-27 と同じ形）。
+#[inline(always)]
+fn str_char_fast(obj: &Value, key: &Value) -> Option<Rc<str>> {
+    match (obj, key) {
+        (Value::Str(s), Value::Int(i)) => char_at(s, *i),
+        _ => None,
+    }
+}
+
+/// 添字の読みの速い道（`Subscript` / `SubscriptLocal` が共有する）: 借りたまま読める形。決まらなければ `None`。
 #[inline(always)]
 fn subscript_fast(obj: &Value, key: &Value) -> Option<Value> {
-    match (obj, key) {
-        (Value::Str(s), Value::Int(i)) => char_at(s, *i).map(Value::Str),
-        (obj, key) => item_fast(obj, KeyRef::of(key), Value::clone),
+    item_fast(obj, KeyRef::of(key), Value::clone)
+}
+
+/// `Op::Bin` の `in` / `not in`（speed_plan.md 2-31）: 積んだ 2 つを**借りたまま**探す（`apply_binop_dyn` の最初の道と同じ
+/// `contains_fast`）。決まらない形は今までどおり値を降ろして `apply_binop_dyn`（`apply_bin_fast` に `in` の腕は無い）。
+/// ⚠ 腕に展開しない（`subscript_local_op` と同じ理由）。一般の `Bin` を丸ごとこちらへ出す形は、ほかの演算子に呼び出しが 1 回増える
+/// ので採らなかった。
+#[inline(never)]
+fn bin_in_op(interp: &mut Interpreter, buf: &mut Vec<Value>, op: &BinOp) -> Result<(), String> {
+    let top = buf.len() - 2;
+    if let Some(found) = contains_fast(&buf[top + 1], KeyRef::of(&buf[top])) {
+        pop_drop(buf);
+        set_slot(&mut buf[top], Value::Bool(found == matches!(op, BinOp::In)));
+        return Ok(());
     }
+    let b = buf.pop().unwrap();
+    let a = buf.pop().unwrap();
+    let r = interp.apply_binop_dyn(op, a, b)?;
+    buf.push(r);
+    Ok(())
 }
 
 
@@ -1010,10 +1048,14 @@ pub(super) fn exec_op<const FRAMES: bool>(
             }
         }
         Op::Bin(op) => {
-            let b = buf.pop().unwrap();
-            let a = buf.pop().unwrap();
-            let r = apply_bin_fast(interp, op, a, b)?;
-            buf.push(r);
+            if let BinOp::In | BinOp::NotIn = op {
+                bin_in_op(interp, buf, op)?;
+            } else {
+                let b = buf.pop().unwrap();
+                let a = buf.pop().unwrap();
+                let r = apply_bin_fast(interp, op, a, b)?;
+                buf.push(r);
+            }
         }
         // 超命令（#2）: オペランドを frame/const から直接読み、push/pop とディスパッチを省く。
         Op::BinLocalLocal(a, b, op) => {

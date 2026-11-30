@@ -269,10 +269,32 @@ pub(crate) fn contains_fast(hay: &Value, needle: KeyRef<'_>) -> Option<bool> {
         Value::FrozenSet(items) => any_equal(items, needle),
         Value::Tuple(t) => any_equal(t.all_values(), needle),
         Value::Str(s) => match needle {
-            KeyRef::Str(t) => Some(s.contains(t)),
+            KeyRef::Str(t) => Some(str_contains(s, t)),
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// `needle in hay`（文字列の部分列・`str.__contains__`）。
+///
+/// 短い文字列は、先頭と末尾のバイトで当たりを付けてから間を比べる（speed_plan.md 2-31）。⚠ `str::contains` は、針が 2 バイト以上で
+/// 文字列が針より 16 バイトほど長くないと、呼ぶたびに探索器（Two-Way）を作り、`"brown" in "the quick brown fox"` の 6 割がそこだった。
+/// 長い文字列は今までどおり `str::contains`（SIMD）。UTF-8 は文字の区切りがバイトから分かるので、バイトで一致すれば文字で一致する。
+#[inline]
+pub(crate) fn str_contains(hay: &str, needle: &str) -> bool {
+    /// これより長い文字列は `str::contains` が速い（比べる回数が `hay.len() × needle.len()` で増えない）
+    const SHORT: usize = 64;
+    let (h, n) = (hay.as_bytes(), needle.as_bytes());
+    match n.len() {
+        0 => true,
+        1 => h.contains(&n[0]),
+        m if m > h.len() => false,
+        m if h.len() <= SHORT => {
+            let (first, last, mid) = (n[0], n[m - 1], &n[1..m - 1]);
+            (0..=h.len() - m).any(|i| h[i] == first && h[i + m - 1] == last && h[i + 1..i + m - 1] == *mid)
+        }
+        _ => hay.contains(needle),
     }
 }
 

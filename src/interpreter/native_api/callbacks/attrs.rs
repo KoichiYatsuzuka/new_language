@@ -570,33 +570,55 @@ fn slice_operands(obj_h: i64, kinds: i32, words: [i64; 3]) -> Option<(&'static m
 }
 
 fn subscript_with(obj_h: i64, key: NativeKey) -> i64 {
-    enum Fast {
-        Failed,
-        Done(Value),
-        Slow,
-    }
+    // 状態を 1 回だけ借り、結果をその場でアリーナへ積む（speed_plan.md 2-31）。⚠ 以前は借用の中で値を作って返し、借用の外の
+    // `push_handle` でもう一度借りていた。返ったばかりの 32 バイトの値を 16 バイトずつ読み直して書いた直後の値を待ち（2-27・2-29 と
+    // 同じ形）、`s[2]` の自己時間の 5 割がここだった
     let fast = with_state(|s| {
-        let st = s.borrow();
+        let mut st = s.borrow_mut();
         if st.error.is_some() {
-            return Fast::Failed;
+            return Some(TL_NONE);
         }
-        let item = |(obj, key): (&Value, KeyRef<'_>)| match (obj, key) {
-            (Value::Str(s), KeyRef::Int(i)) => char_at(s, i).map(Value::Str),
-            (obj, key) => item_fast(obj, key, Value::clone),
-        };
-        match real_value(&st, obj_h).zip(key.as_ref(&st)).and_then(item) {
-            Some(v) => Fast::Done(v),
-            None => Fast::Slow,
+        let (obj, key) = real_value(&st, obj_h).zip(key.as_ref(&st))?;
+        // 文字列の 1 文字は、結果（レジスタで返る `Rc<str>`）をアリーナの欄へ直接書く。⚠ ほかの腕と `Option<Value>` で合流させると、
+        // 値をスタックで組み立てて（詰め物のバイトまで 1・2・4 バイトずつ）から 16 バイトずつ写し、書いた直後の値を待った
+        // （積むのは別の関数: 同じ関数に置くと、LLVM が下の腕の積む処理とまとめてスタックを通した）
+        if let (Value::Str(s), KeyRef::Int(i)) = (obj, key) {
+            let c = char_at(s, i)?;
+            return Some(push_str_handle(&mut st.arena, c));
         }
+        let r = item_fast(obj, key, Value::clone);
+        // 決まった持ち手の値（`None`・真偽値・小さい整数）は、結果を写す前に見て積まない（`method_fast_in_arena` と同じ）
+        if let Some(h) = fixed_handle(r.as_ref()?) {
+            // 持ち物の無い値なので、捨てる処理は要らない
+            std::mem::forget(r);
+            return Some(h);
+        }
+        let v = r?;
+        let h = st.arena.len() as i64;
+        st.arena.push(v);
+        Some(h)
     });
     match fast {
-        Fast::Failed => TL_NONE,
-        Fast::Done(v) => push_handle(v),
-        Fast::Slow => match subscript_slow(obj_h, key) {
+        Some(h) => h,
+        None => match subscript_slow(obj_h, key) {
             Some(v) => push_handle(v),
             None => TL_NONE,
         },
     }
+}
+
+/// 文字列をアリーナへ積む（[`subscript_with`] の 1 文字）。`s` はレジスタで渡り、欄へ直接書く。
+///
+/// ⚠ 先に欄を取ってから書く。`push` は、確保（標準ライブラリの `Vec` の伸長）が巻き戻すときに捨てられるよう値をスタックに組み立て、それを 16 バイトずつ
+/// 写して書いた直後の値を待った（`s[2]` の自己時間の 3 割）。
+#[inline(never)]
+fn push_str_handle(arena: &mut Vec<Value>, s: Rc<str>) -> i64 {
+    arena.reserve(1);
+    let h = arena.len();
+    arena.spare_capacity_mut()[0].write(Value::Str(s));
+    // SAFETY: 直前に `h` 番目の欄へ書いた
+    unsafe { arena.set_len(h + 1) };
+    h as i64
 }
 
 /// 今までの添字（範囲外・キーなしの誤り・`__getitem__`）。誤りは積んで `None`。

@@ -138,6 +138,22 @@ fn vowels(let s: str) -> int:
             n += 1
     return n
 
+# 文字列の部分列（speed_plan.md 2-31: 短い文字列は先頭と末尾のバイトで当たりを付ける・長い文字列は今までの探し方）
+fn finds(let hay: str, let needles: list[str]) -> list[bool]:
+    mut out: list[bool] = []
+    for n in needles:
+        out.append(n in hay)
+        if n not in hay:
+            out.append(False)
+    return out
+
+fn long_lit(let s: str) -> list[bool]:
+    return ["end" in s, "ënd" in s, "x" in s]
+
+# 式の結果の 1 文字（VM の `Subscript`・局所変数でない容器）
+fn char_of_expr(let s: str, let i: int) -> str:
+    return (s + "!")[i]
+
 # ── `get` / `add` ──
 fn gets(let d: dict[str, int]) -> list[Any]:
     return [d.get("alpha"), d.get("x"), d.get("x", 7), d.get("beta", 9)]

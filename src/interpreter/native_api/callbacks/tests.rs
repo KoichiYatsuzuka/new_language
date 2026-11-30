@@ -1547,12 +1547,21 @@ fn raw_keys_agree_with_boxed_keys() {
         Value::Set(Rc::new(RefCell::new(vec![Value::Int(7), Value::str("a")].into()))),
         Value::Int(5),
         Value::None,
+        // 決まった持ち手で返る値（2-31: 積まずに返す）・非 ASCII の文字（1 文字の道）
+        list(vec![Value::Int(5), Value::None, Value::Bool(true), Value::Int(-3), Value::Bool(false), Value::Int(255), Value::Int(256)]),
+        Value::str("日本語x"),
     ];
     let shown = |h: i64| format!("{:?} / {:?}", clone_value_at(h), take_error());
     for obj in &objs {
         let h = push_handle(obj.clone());
-        for n in [-4, -1, 0, 1, 2, 7, 300] {
+        for n in [-8, -4, -1, 0, 1, 2, 3, 5, 6, 7, 300] {
             let boxed = shown(ar_subscript(h, ar_make_int(n)));
+            // 今までの入口（`eval_subscript`）とも同じ（field 14 と 107 は同じ速い道を通るので、それだけでは照らせない）
+            let entry = match interp.eval_subscript(obj.clone(), Value::Int(n)) {
+                Ok(v) => format!("{v:?} / None"),
+                Err(e) => format!("{:?} / {:?}", Value::None, Some(e)),
+            };
+            assert_eq!(boxed, entry, "{obj:?}[{n}] against the entry");
             assert_eq!(shown(ar_subscript_key(h, 0, n, 0)), boxed, "{obj:?}[{n}]");
             assert_eq!(shown(ar_subscript_key(h, 1, ar_make_int(n), 0)), boxed);
             let boxed = (ar_cond_binop(OP_IN, ar_make_int(n), h), take_error());

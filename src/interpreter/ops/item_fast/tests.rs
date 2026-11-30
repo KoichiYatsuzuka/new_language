@@ -75,6 +75,37 @@ fn contains_fast_agrees_with_the_entry() {
     assert_eq!(any_equal(&[Value::Int(1), list(vec![])], KeyRef::Int(1)), Some(true), "found before it");
 }
 
+/// 文字列の部分列（speed_plan.md 2-31）は `str::contains` と同じ答え: 短い文字列（先頭と末尾のバイトで当たりを付ける）・64 バイトの
+/// 境目・長い文字列・非 ASCII。針はそれぞれの部分列の全部と、その 1 バイトを変えたもの・長いもの。
+#[test]
+fn str_contains_agrees_with_std() {
+    let long = "x".repeat(70) + "end";
+    let at64 = "y".repeat(61) + "abc";
+    let at65 = "y".repeat(62) + "abc";
+    let hays = ["", "a", "ab", "aaaab", "abcd", "the quick brown fox", "日本語のテキスト", "héllo wörld", &long, &at64, &at65];
+    let mut checked = 0;
+    for hay in hays {
+        let mut needles: Vec<String> = vec![String::new(), "Z".into(), "ënd".into(), format!("{hay}!"), format!("!{hay}")];
+        for (i, _) in hay.char_indices() {
+            for (j, _) in hay[i..].char_indices().skip(1).chain([(hay.len() - i, ' ')]) {
+                let sub = &hay[i..i + j];
+                needles.push(sub.to_string());
+                // 間の 1 文字を変える（先頭と末尾は同じまま）
+                let mut cs: Vec<char> = sub.chars().collect();
+                if cs.len() >= 3 {
+                    cs[1] = if cs[1] == 'q' { 'r' } else { 'q' };
+                    needles.push(cs.into_iter().collect());
+                }
+            }
+        }
+        for n in &needles {
+            assert_eq!(str_contains(hay, n), hay.contains(n.as_str()), "{n:?} in {hay:?}");
+            checked += 1;
+        }
+    }
+    assert!(checked > 5000, "{checked}");
+}
+
 fn dict_of(keys: &[Value]) -> Rc<RefCell<DictData>> {
     let mut d = DictData::new("Any".into(), "Any".into());
     for (i, k) in keys.iter().enumerate() {
