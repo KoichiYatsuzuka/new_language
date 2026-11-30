@@ -122,15 +122,22 @@ impl Interpreter {
     ///
     /// ⚠ Arrow のインスタンスの欄の中は見ない（欄は宣言の型で決まり、Python の型の欄は型検査が止める）。
     pub(crate) fn contains_python_object(value: &Value) -> bool {
+        // 要素は、中を持つ種類だけ呼び直す（数・文字列はその場で偽。⚠ 要素ごとに呼び直すと、`let ys = [1, 2, 3]` の束縛の
+        // 1 割がここだった・speed_plan.md 2-33）
+        let any = |v: &Value| match v {
+            Value::PyObject(_) => true,
+            Value::List(_) | Value::Set(_) | Value::FrozenSet(_) | Value::Tuple(_) | Value::Dict(_) => Self::contains_python_object(v),
+            _ => false,
+        };
         match value {
             Value::PyObject(_) => true,
-            Value::List(items) => items.borrow().iter().any(Self::contains_python_object),
-            Value::Set(items) => items.borrow().iter().any(Self::contains_python_object),
-            Value::FrozenSet(items) => items.iter().any(Self::contains_python_object),
-            Value::Tuple(t) => t.all_values().iter().any(Self::contains_python_object),
+            Value::List(items) => items.borrow().iter().any(any),
+            Value::Set(items) => items.borrow().iter().any(any),
+            Value::FrozenSet(items) => items.iter().any(any),
+            Value::Tuple(t) => t.all_values().iter().any(any),
             Value::Dict(d) => {
                 let d = d.borrow();
-                d.all_keys().iter().chain(d.all_items().iter()).any(Self::contains_python_object)
+                d.all_keys().iter().chain(d.all_items().iter()).any(any)
             }
             _ => false,
         }
@@ -170,6 +177,15 @@ impl Interpreter {
     ///   不変になる）、`let` はコピーしたがコレクションの中のインスタンスは不変にせず、関数の中の
     ///   `let x = <式>` はインスタンスのときしかコピーしなかった（`let item = xs[0]` が `xs[0]` と共有）。
     pub(crate) fn bind_copy_held(&mut self, mode: BindCopy, value: Value, held: Option<usize>) -> Result<Value, String> {
+        // 誰とも共有していない、数・文字列だけのリスト（作りたてのリテラル・スライス・`sorted` の結果）は、下の 3 つの検査
+        // （Python の物・共有・フリーズするインスタンス）の答えが決まっているので、1 度の走査で決めてそのまま束縛する
+        // （speed_plan.md 2-33。⚠ 3 度回ると `let ys = [1, 2, 3]` の束縛の 2 割だった）
+        if let (Some(h), Value::List(rc)) = (held, &value) {
+            if Self::plain_list_alone(rc, h) {
+                crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Bind, &value, true);
+                return Ok(value);
+            }
+        }
         // Python のオブジェクトは不変の束縛にできない（pandas_import_plan.md の D-3・1-2）。CPython の物は写せず、ほかの
         // 参照から書き換えられるので、`let` / `const` / `freeze` の「変わらない」が成り立たない。静的に分かるもの
         // （CPython のクラスのインスタンス）は型検査が止めるので、ここに来るのは型が `Any` / 関数などの値。
@@ -183,6 +199,14 @@ impl Interpreter {
             self.freeze_value_in_place(&copied)?;
         }
         Ok(copied)
+    }
+
+    /// [`Self::bind_copy_held`] の最初の道: `rc` が `held` 個のほかに参照されず、要素が数・文字列だけか。
+    #[inline(never)]
+    fn plain_list_alone(rc: &std::rc::Rc<std::cell::RefCell<Vec<Value>>>, held: usize) -> bool {
+        std::rc::Rc::strong_count(rc) <= 1 + held
+            && std::rc::Rc::weak_count(rc) == 0
+            && rc.try_borrow().is_ok_and(|xs| xs.iter().all(Self::is_plain_scalar))
     }
 
     /// 作りたての値（持ち手が 1 つ）を、写さずにその場で束縛できるなら行って真（[`Self::bind_copy_held`] と同じ結果・speed_plan.md 2-6）。

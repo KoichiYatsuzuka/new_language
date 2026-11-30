@@ -135,6 +135,21 @@ fn fixed_handle(v: &Value) -> Option<i64> {
     }
 }
 
+/// アリーナの新しい欄へ `make` の値を書いて、その持ち手を返す（決まった持ち手の値かは見ない: リスト・文字列など、必ず積む値に使う）。
+///
+/// 先に欄を取り、それから値を作って書く（speed_plan.md 2-31・2-33）。⚠ `Vec::push(v)` は、確保（伸長）が巻き戻すときに捨てられるよう
+/// 値をスタックで組み立て、それを 16 バイトずつ写すので、書いた直後の値を待った（`s[2]` の自己時間の 3 割）。`make` の中の値
+/// （レジスタにある箱の番地など）は欄へ直接書かれる。
+#[inline(always)]
+fn push_with(arena: &mut Vec<Value>, make: impl FnOnce() -> Value) -> i64 {
+    arena.reserve(1);
+    let h = arena.len();
+    arena.spare_capacity_mut()[0].write(make());
+    // SAFETY: 直前に `h` 番目の欄へ書いた
+    unsafe { arena.set_len(h + 1) };
+    h as i64
+}
+
 // ── Consolidated thread-local state ─────────────────────────────────────────
 //
 // All previously separate thread_local! variables are combined here so that

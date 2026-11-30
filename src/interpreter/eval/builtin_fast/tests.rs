@@ -18,6 +18,7 @@ fn builtin_numbers_are_stable() {
         (10, "chr"),
         (11, "format"),
         (12, "sqrt"),
+        (13, "sorted"),
     ];
     let now: Vec<(i32, &str)> = FastBuiltin::ALL.iter().map(|b| (*b as i32, b.name())).collect();
     assert_eq!(now, pinned, "append only");
@@ -31,10 +32,10 @@ fn builtin_numbers_are_stable() {
             b.name()
         );
     }
-    for code in [-1, 0, 13, i32::MAX] {
+    for code in [-1, 0, 14, i32::MAX] {
         assert_eq!(FastBuiltin::from_code(code), None);
     }
-    assert_eq!(FastBuiltin::from_name("sorted"), FastBuiltin::Other);
+    assert_eq!(FastBuiltin::from_name("reversed"), FastBuiltin::Other);
 }
 
 /// 大域に同名の束縛があれば番号では呼ばない。組み込み自身の登録では立たない。

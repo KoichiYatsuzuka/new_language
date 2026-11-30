@@ -1,7 +1,7 @@
 // vm/run/exec_op.rs — 1 命令の実行（`exec_op`）と、そこから呼ぶグローバルの読み出し・引数の印。
 
 use super::*;
-use crate::interpreter::ops::item_fast::{char_at, class_member_fast, contains_fast, item_fast, slice_bound_fast, slice_fast};
+use crate::interpreter::ops::item_fast::{char_at, class_member_fast, contains_fast, item_fast, list_slice_fast, slice_bound_fast, slice_fast};
 use crate::interpreter::{FastBuiltin, FastMethod, KeyRef};
 use crate::interpreter::{range_bounds, range_has};
 
@@ -583,6 +583,14 @@ fn subscript_slice_op(interp: &mut Interpreter, buf: &mut Vec<Value>) -> Result<
     if let [obj, b, e, s] = &buf[top..] {
         let bounds = (slice_bound_fast(b), slice_bound_fast(e), slice_bound_fast(s));
         if let (Some(b), Some(e), Some(s)) = bounds {
+            // リストは結果の箱をスタックの欄へ直接書く（`list_slice_fast`・speed_plan.md 2-33）
+            if let Value::List(items) = obj {
+                if let Some(rc) = list_slice_fast(items, b, e, s.unwrap_or(1)) {
+                    buf.truncate(top + 1);
+                    set_slot(&mut buf[top], Value::List(rc));
+                    return Ok(());
+                }
+            }
             if let Some(v) = slice_fast(obj, b, e, s.unwrap_or(1)) {
                 buf.truncate(top + 1);
                 buf[top] = v;

@@ -34,11 +34,13 @@ pub(crate) enum FastBuiltin {
     /// 引数 1 つの `format(x)`（f-string の `{x}`）。書式つきは名前の入口
     Format = 11,
     Sqrt = 12,
+    /// 引数 1 つの `sorted(xs)`（数だけ・文字列だけのリスト・組。speed_plan.md 2-33）。`key=` / `reverse=` は名前の入口
+    Sorted = 13,
 }
 
 impl FastBuiltin {
     /// 番号を持つもの全部（番号の順）。
-    pub(crate) const ALL: [FastBuiltin; 12] = [
+    pub(crate) const ALL: [FastBuiltin; 13] = [
         FastBuiltin::Int,
         FastBuiltin::Float,
         FastBuiltin::Str,
@@ -51,6 +53,7 @@ impl FastBuiltin {
         FastBuiltin::Chr,
         FastBuiltin::Format,
         FastBuiltin::Sqrt,
+        FastBuiltin::Sorted,
     ];
 
     /// 名前の番号（無ければ `Other`）。
@@ -68,6 +71,7 @@ impl FastBuiltin {
             "chr" => FastBuiltin::Chr,
             "format" => FastBuiltin::Format,
             "sqrt" => FastBuiltin::Sqrt,
+            "sorted" => FastBuiltin::Sorted,
             _ => FastBuiltin::Other,
         }
     }
@@ -88,6 +92,7 @@ impl FastBuiltin {
             FastBuiltin::Chr => "chr",
             FastBuiltin::Format => "format",
             FastBuiltin::Sqrt => "sqrt",
+            FastBuiltin::Sorted => "sorted",
         }
     }
 
@@ -158,6 +163,13 @@ impl Interpreter {
                 Value::List(items) => fast_min_max(id, &items.borrow()),
                 _ => None,
             },
+            // 混ざった型・NaN・容器・イテレータは名前の入口（`py_sorted`: 比べられない値の誤りもそちら）
+            FastBuiltin::Sorted => match x {
+                Value::List(items) => super::py_builtins::sort_plain_copy(&items.borrow(), false),
+                Value::Tuple(t) => super::py_builtins::sort_plain_copy(t.all_values(), false),
+                _ => None,
+            }
+            .map(|out| Value::List(Rc::new(std::cell::RefCell::new(out)))),
             FastBuiltin::Other => None,
         }
     }

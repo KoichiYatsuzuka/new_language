@@ -12,6 +12,9 @@ class sqrt:
 fn len(let a: list[int]) -> int:
     return -1
 
+fn sorted(let xs: list[int]) -> list[int]:
+    return [0]
+
 fn use_bool(let s: str) -> str:
     return bool(s)
 
@@ -23,6 +26,9 @@ fn use_sqrt(let n: int) -> int:
 
 fn use_len(let xs: list[int]) -> int:
     return len(xs)
+
+fn use_sorted(let xs: list[int]) -> list[int]:
+    return sorted(xs)
 
 # 隠していない名前はそのまま
 fn use_float(let n: int) -> float:

@@ -111,20 +111,19 @@ impl Interpreter {
         fn alone<T>(rc: &Rc<T>, n: usize) -> bool {
             Rc::strong_count(rc) <= n && Rc::weak_count(rc) == 0
         }
+        // 要素は、下の腕のある種類だけ呼び直す（ほかは下の `_ => true` と同じ。⚠ 要素ごとに呼び直すと、`let ys = xs[2:6]` の
+        // 束縛の 1 割近くがここだった・speed_plan.md 2-33）
+        let elem = |v: &Value| match v {
+            Value::Instance(_) | Value::List(_) | Value::Set(_) | Value::Tuple(_) | Value::Dict(_) => Self::is_unshared(v, 1),
+            _ => true,
+        };
         match val {
             Value::Instance(rc) => {
-                alone(rc, outer)
-                    && rc.try_borrow().is_ok_and(|inst| {
-                        inst.boxed_fields.iter().flatten().all(|(v, _)| Self::is_unshared(v, 1))
-                    })
+                alone(rc, outer) && rc.try_borrow().is_ok_and(|inst| inst.boxed_fields.iter().flatten().all(|(v, _)| elem(v)))
             }
-            Value::List(rc) => {
-                alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(|v| Self::is_unshared(v, 1)))
-            }
-            Value::Set(rc) => {
-                alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(|v| Self::is_unshared(v, 1)))
-            }
-            Value::Tuple(t) => alone(t, outer) && t.all_values().iter().all(|v| Self::is_unshared(v, 1)),
+            Value::List(rc) => alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),
+            Value::Set(rc) => alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),
+            Value::Tuple(t) => alone(t, outer) && t.all_values().iter().all(elem),
             Value::Dict(_) => false,
             // `deep_copy_value` が作り直さないもの（そのまま共有する）
             _ => true,

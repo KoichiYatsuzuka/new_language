@@ -75,14 +75,7 @@ pub(crate) fn slice_fast(obj: &Value, begin: Option<i64>, end: Option<i64>, step
     }
     let pick = |len: usize| compute_slice_indices(len as i64, begin, end, step);
     Some(match obj {
-        Value::List(items) => {
-            let items = items.try_borrow().ok()?;
-            let out = match step {
-                1 => items[contiguous_slice(items.len(), begin, end)].to_vec(),
-                _ => pick(items.len()).into_iter().map(|i| items[i].clone()).collect(),
-            };
-            Value::List(Rc::new(RefCell::new(out)))
-        }
+        Value::List(items) => Value::List(list_slice_fast(items, begin, end, step)?),
         Value::Str(s) if s.is_ascii() => match step {
             1 => {
                 let r = contiguous_slice(s.len(), begin, end);
@@ -110,6 +103,22 @@ pub(crate) fn slice_fast(obj: &Value, begin: Option<i64>, end: Option<i64>, step
         }
         _ => return None,
     })
+}
+
+/// リストの切り出し（[`slice_fast`] のリストの腕）。結果の箱をレジスタで返すので、呼ぶ側が欄へ直接書ける（speed_plan.md 2-33:
+/// `Value` で返すと、値を書いた直後に 16 バイトずつ読み直して待つ）。`step` が 0・借りられない（書き込み中）なら `None`。
+#[inline]
+pub(crate) fn list_slice_fast(items: &RefCell<Vec<Value>>, begin: Option<i64>, end: Option<i64>, step: i64) -> Option<Rc<RefCell<Vec<Value>>>> {
+    use crate::interpreter::eval::{compute_slice_indices, contiguous_slice};
+    if step == 0 {
+        return None;
+    }
+    let items = items.try_borrow().ok()?;
+    let out = match step {
+        1 => items[contiguous_slice(items.len(), begin, end)].to_vec(),
+        _ => compute_slice_indices(items.len() as i64, begin, end, step).into_iter().map(|i| items[i].clone()).collect(),
+    };
+    Some(Rc::new(RefCell::new(out)))
 }
 
 /// リスト・辞書の今ある要素を、写す必要のない値（[`Interpreter::is_plain_scalar`]）に差し替え、元の値を返す（捨てるのは呼ぶ側 ＝

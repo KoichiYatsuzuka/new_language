@@ -2339,3 +2339,52 @@ fn compact_keeps_the_values_without_copying() {
     }
     assert_eq!(rounds, 3 << candidates.len());
 }
+
+/// 数・文字列だけのリストの束縛（speed_plan.md 2-33: 1 度の走査で決める道）は、3 つの検査を通した答えと同じ: 誰とも共有していなければ
+/// 写さず、共有している・弱い参照がある・数えない参照の数が分からない（`held` が `None`）なら写す。入れ子は今までの道。
+#[test]
+fn plain_list_binding_copies_only_when_shared() {
+    use crate::interpreter::BindCopy;
+    let mut interp = crate::interpreter::Interpreter::new();
+    let list = |xs: Vec<Value>| Rc::new(RefCell::new(xs));
+    let bind = |interp: &mut crate::interpreter::Interpreter, mode, rc: Rc<RefCell<Vec<Value>>>, held| match interp.bind_copy_held(mode, Value::List(rc), held) {
+        Ok(Value::List(got)) => got,
+        other => panic!("{other:?}"),
+    };
+    for mode in [BindCopy::DeepCopy, BindCopy::CopyFreeze] {
+        let plain = list(vec![Value::Int(1), Value::str("a"), Value::Float(2.5), Value::None, Value::Bool(true)]);
+        let shown = format!("{:?}", plain.borrow());
+        let p = Rc::as_ptr(&plain);
+        let got = bind(&mut interp, mode, plain, Some(0));
+        assert_eq!(Rc::as_ptr(&got), p, "alone");
+        // 数えない参照（アリーナの欄）が 1 つ
+        let extra = got.clone();
+        let got = bind(&mut interp, mode, got, Some(1));
+        assert_eq!(Rc::as_ptr(&got), p, "alone besides the held reference");
+        // 共有している
+        let copied = bind(&mut interp, mode, got, Some(0));
+        assert_ne!(Rc::as_ptr(&copied), p, "shared");
+        assert_eq!(format!("{:?}", copied.borrow()), shown);
+        let copied = bind(&mut interp, mode, extra.clone(), None);
+        assert_ne!(Rc::as_ptr(&copied), p, "held is unknown");
+        drop(extra);
+        // 弱い参照がある
+        let weak_one = list(vec![Value::Int(1)]);
+        let w = Rc::downgrade(&weak_one);
+        let q = Rc::as_ptr(&weak_one);
+        assert_ne!(Rc::as_ptr(&bind(&mut interp, mode, weak_one, Some(0))), q, "a weak reference");
+        drop(w);
+        // 入れ子（今までの道: 中も共有していなければ写さない・中を共有していれば写す）
+        let inner = list(vec![Value::Int(1)]);
+        let nested = list(vec![Value::List(inner.clone())]);
+        let r = Rc::as_ptr(&nested);
+        assert_ne!(Rc::as_ptr(&bind(&mut interp, mode, nested, Some(0))), r, "the inner list is shared");
+        let nested = list(vec![Value::List(list(vec![Value::Int(1)]))]);
+        let r = Rc::as_ptr(&nested);
+        assert_eq!(Rc::as_ptr(&bind(&mut interp, mode, nested, Some(0))), r, "nothing is shared");
+        // 空のリスト
+        let empty = list(vec![]);
+        let r = Rc::as_ptr(&empty);
+        assert_eq!(Rc::as_ptr(&bind(&mut interp, mode, empty, Some(0))), r, "empty");
+    }
+}

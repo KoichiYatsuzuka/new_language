@@ -194,9 +194,10 @@ pub(super) extern "C" fn ar_make_seq(kind: i32, args: *const ArArg, n: i32, fres
         }
         // SAFETY: 上で `args.len()` 個を書いた（確保した数と同じ）
         unsafe { items.set_len(args.len()) };
+        // 箱を欄へ直接書く（`push_with`・speed_plan.md 2-33）
         match kind {
-            0 => Ok(st.push_value(Value::List(Rc::new(RefCell::new(items))))),
-            1 => Ok(st.push_value(Value::Tuple(Rc::new(TupleData::new(items))))),
+            0 => Ok(push_with(&mut st.arena, || Value::List(Rc::new(RefCell::new(items))))),
+            1 => Ok(push_with(&mut st.arena, || Value::Tuple(Rc::new(TupleData::new(items))))),
             _ => Err((items, st.interp_ptr)),
         }
     });

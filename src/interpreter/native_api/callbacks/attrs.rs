@@ -1,7 +1,7 @@
 // native_api/callbacks/attrs.rs — 属性・添字・グローバルの読み書きのコールバック。
 
 use super::*;
-use crate::interpreter::ops::item_fast::{char_at, contains_fast, item_fast, num_item_ptr, replace_item_fast, slice_bound_fast, slice_fast};
+use crate::interpreter::ops::item_fast::{char_at, contains_fast, item_fast, list_slice_fast, num_item_ptr, replace_item_fast, slice_bound_fast, slice_fast};
 use crate::interpreter::KeyRef;
 
 pub(super) extern "C" fn ar_get_attr(obj_h: i64, name_ptr: *const u8, name_len: i32) -> i64 {
@@ -493,18 +493,24 @@ pub(super) extern "C" fn ar_elem_num_ptr(obj_h: i64, key_kind: i32, a: i64, b: i
 
 /// field 118（speed_plan.md 2-21）: 切り出し。組み込みの値で境界が整数か省略なら、スライスの値を作らない。
 pub(super) extern "C" fn ar_subscript_slice(obj_h: i64, kinds: i32, b: i64, e: i64, s: i64) -> i64 {
+    // 状態を 1 回だけ借りてその場で積む（speed_plan.md 2-33）。リストは結果の箱を欄へ直接書く（[`push_with`]）
     let fast = with_state(|st| {
-        let st = st.borrow();
+        let mut st = st.borrow_mut();
         if st.error.is_some() {
-            return None;
+            return Some(TL_NONE);
         }
         let obj = real_value(&st, obj_h)?;
         let bounds = [(0, b), (2, e), (4, s)].map(|(shift, v)| slice_word(&st, kinds >> shift & 3, v));
         let [Some(b), Some(e), Some(s)] = bounds else { return None };
-        slice_fast(obj, b, e, s.unwrap_or(1))
+        if let Value::List(items) = obj {
+            let rc = list_slice_fast(items, b, e, s.unwrap_or(1))?;
+            return Some(push_with(&mut st.arena, || Value::List(rc)));
+        }
+        let v = slice_fast(obj, b, e, s.unwrap_or(1))?;
+        Some(st.push_value(v))
     });
-    if let Some(v) = fast {
-        return push_handle(v);
+    if let Some(h) = fast {
+        return h;
     }
     let Some((interp, obj, key)) = slice_operands(obj_h, kinds, [b, e, s]) else { return TL_NONE };
     match interp.eval_subscript(obj, key) {
@@ -607,18 +613,10 @@ fn subscript_with(obj_h: i64, key: NativeKey) -> i64 {
     }
 }
 
-/// 文字列をアリーナへ積む（[`subscript_with`] の 1 文字）。`s` はレジスタで渡り、欄へ直接書く。
-///
-/// ⚠ 先に欄を取ってから書く。`push` は、確保（標準ライブラリの `Vec` の伸長）が巻き戻すときに捨てられるよう値をスタックに組み立て、それを 16 バイトずつ
-/// 写して書いた直後の値を待った（`s[2]` の自己時間の 3 割）。
+/// 文字列をアリーナへ積む（[`subscript_with`] の 1 文字）。`s` はレジスタで渡り、欄へ直接書く（[`push_with`]）。
 #[inline(never)]
 fn push_str_handle(arena: &mut Vec<Value>, s: Rc<str>) -> i64 {
-    arena.reserve(1);
-    let h = arena.len();
-    arena.spare_capacity_mut()[0].write(Value::Str(s));
-    // SAFETY: 直前に `h` 番目の欄へ書いた
-    unsafe { arena.set_len(h + 1) };
-    h as i64
+    push_with(arena, || Value::Str(s))
 }
 
 /// 今までの添字（範囲外・キーなしの誤り・`__getitem__`）。誤りは積んで `None`。

@@ -88,5 +88,5 @@ check_eq(m.shadowed_local(3), "local", "a nested function named str")
 check_eq(m.as_values(["1", "22"]), [1, 22], "int as a value")
 
 # ── モジュールの最上位の同名の束縛（番号では呼ばない）──
-check_eq([s.use_bool("3"), s.use_abs(-3), s.use_sqrt(4), s.use_len([1, 2])], ["3!", 100, 4, -1], "bindings of the module")
+check_eq([s.use_bool("3"), s.use_abs(-3), s.use_sqrt(4), s.use_len([1, 2]), s.use_sorted([3, 1])], ["3!", 100, 4, -1, [0]], "bindings of the module")
 check_eq(s.use_float(3), 5.0, "names the module does not bind")
