@@ -2286,3 +2286,56 @@ fn sequence_literals_take_unboxed_numbers() {
     assert!(take_error().is_some_and(|e| e.contains("unknown sequence kind")));
     super::abort_native_call(outermost);
 }
+
+/// 周の巻き戻し（field 36・37・speed_plan.md 2-30）は、以前の形（残す値を写して縮め、積み直す）と同じ値の持ち手を返し、残す値を
+/// 写さない（参照の数が増えない）。一時的な値は捨て、欄は残した値の数だけ。決まった持ち手・保存点より下・範囲の外・負の数・同じ持ち手の重なり。
+#[test]
+fn compact_keeps_the_values_without_copying() {
+    use std::rc::Weak;
+    let list = |n: i64| Rc::new(RefCell::new(vec![Value::Int(n)]));
+    let save = INT_CACHE_BASE + 2;
+    let candidates: [i64; 13] = [1, 10, -5, 9999, 259, 260, 261, 262, 263, 264, 265, 266, 267];
+    let mut rounds = 0;
+    for mask in 0u32..(1 << candidates.len()) {
+        let picked: Vec<i64> = candidates.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, &h)| h).collect();
+        for ins in [picked.clone(), picked.iter().rev().copied().collect(), [picked.clone(), picked.clone()].concat()] {
+            // 0〜2・小さい整数の欄（mod.rs の「Integer handle cache」）と、保存点の下 2 つ・上 7 つ
+            let mut arena = vec![Value::None, Value::Bool(true), Value::Bool(false)];
+            arena.extend((0..INT_CACHE_END).map(Value::Int));
+            let lists: Vec<Rc<RefCell<Vec<Value>>>> = (0..5).map(list).collect();
+            arena.extend([Value::List(lists[0].clone()), Value::str("below")]);
+            arena.extend([Value::List(lists[1].clone()), Value::str("s"), Value::Int(7), Value::None, Value::List(lists[2].clone())]);
+            arena.extend([Value::Bool(true), Value::List(lists[3].clone()), Value::Int(1000)]);
+            let before: Vec<String> = ins.iter().map(|&h| match usize::try_from(h) {
+                Ok(u) if u < arena.len() => format!("{:?}", arena[u]),
+                _ => format!("{:?}", Value::None),
+            }).collect();
+            let weak: Vec<Weak<RefCell<Vec<Value>>>> = lists.iter().map(Rc::downgrade).collect();
+            drop(lists);
+            let mut outs = vec![0i64; ins.len()];
+            super::arena::compact_kept(&mut arena, &ins, &mut outs, save);
+            let after: Vec<String> = outs.iter().map(|&h| format!("{:?}", arena.get(h as usize).cloned().unwrap_or(Value::None))).collect();
+            assert_eq!(after, before, "{ins:?} -> {outs:?}");
+            // 残す欄は保存点から詰め、重なりは 1 つ・決まった持ち手の値は積まない
+            let mut kept: Vec<i64> = ins.iter().copied().filter(|&h| (save as i64..=267).contains(&h) && ![263, 264, 266].contains(&h)).collect();
+            kept.sort_unstable();
+            kept.dedup();
+            assert_eq!(arena.len(), save + kept.len(), "{ins:?}");
+            for (k, w) in weak.iter().enumerate() {
+                let alive = [259, 261, 265, 267][k.min(3)];
+                let wanted = k == 0 || (k < 4 && ins.contains(&alive));
+                assert_eq!(w.strong_count(), usize::from(wanted && k != 4), "list {k} for {ins:?}");
+            }
+            for (&h, &o) in ins.iter().zip(&outs) {
+                if (0..INT_CACHE_BASE as i64).contains(&h) || (259..save as i64).contains(&h) {
+                    assert_eq!(o, h, "{h} stays");
+                }
+                if h < 0 || h >= 269 {
+                    assert_eq!(o, TL_NONE, "{h} is None");
+                }
+            }
+            rounds += 1;
+        }
+    }
+    assert_eq!(rounds, 3 << candidates.len());
+}

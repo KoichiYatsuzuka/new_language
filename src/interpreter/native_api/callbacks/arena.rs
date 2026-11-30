@@ -24,17 +24,13 @@ pub(super) extern "C" fn ar_arena_compact(h: i64, saved: u64) -> i64 {
         with_state(|s| s.borrow_mut().arena.truncate(saved));
         return h;
     }
-    // Handle was allocated inside the callee: clone, truncate, re-push — all in one borrow.
-    with_state(|s| {
-        let mut st = s.borrow_mut();
-        let val = st.clone_value(h);
-        st.arena.truncate(saved);
-        st.push_value(val)
-    })
+    // Handle was allocated inside the callee: move it down to the save point (one borrow).
+    let mut out = [0i64];
+    with_state(|s| compact_kept(&mut s.borrow_mut().arena, &[h], &mut out, saved));
+    out[0]
 }
 
-/// ループ本体終端で複数の生存変数ハンドルをまとめて保存点まで巻き戻す。
-/// 全クローン・truncate・再プッシュを1回の STATE borrow 内で完了する。
+/// ループ本体終端で複数の生存変数ハンドルをまとめて保存点まで巻き戻す（[`compact_kept`]・1 回の STATE borrow）。
 pub(super) extern "C" fn ar_compact_many(handles_in: *const i64, n: i32, save: u64, handles_out: *mut i64) {
     // 残す値が無いとき生成コードは null を渡す（9-1）。null から slice は作れないので先に片づける
     if n <= 0 || handles_in.is_null() || handles_out.is_null() {
@@ -44,14 +40,83 @@ pub(super) extern "C" fn ar_compact_many(handles_in: *const i64, n: i32, save: u
     let n = n as usize;
     let ins = unsafe { std::slice::from_raw_parts(handles_in, n) };
     let outs = unsafe { std::slice::from_raw_parts_mut(handles_out, n) };
-    with_state(|s| {
-        let mut st = s.borrow_mut();
-        let vals: Vec<Value> = ins.iter().map(|&h| st.clone_value(h)).collect();
-        st.arena.truncate(save as usize);
-        for (i, val) in vals.into_iter().enumerate() {
-            outs[i] = st.push_value(val);
+    with_state(|s| compact_kept(&mut s.borrow_mut().arena, ins, outs, save as usize));
+}
+
+/// アリーナを保存点 `save` まで巻き戻し、`ins` の持ち手の値だけを残す（新しい持ち手を `outs` の同じ位置に書く）。
+///
+/// 保存点より上の残す値は、**写さずに**番号の小さい順に保存点から詰める（speed_plan.md 2-30）。⚠ 以前は残す値を全部写して `Vec` に
+/// 集め（参照の数を増やす・確保）、縮めて（写した元を捨てる）から積み直していた。
+/// 返す持ち手と捨てる順は以前と同じ:
+/// - 決まった持ち手（`None`・真偽値・小さい整数）の値は決まった持ち手。範囲の外・負の数は `None`（以前の `clone_value` と同じ）。
+///   保存点より下の欄はそのまま（巻き戻しで消えない）
+/// - 捨てる値（一時的な値）は欄の番号の小さい順に捨てる（以前の `truncate` と同じ順。CPython の物の `__del__` が見える）
+/// - 同じ持ち手が 2 度あれば同じ新しい持ち手（欄はその場で書き換えないので、写しを 2 つ持つのと同じ）
+pub(super) fn compact_kept(arena: &mut Vec<Value>, ins: &[i64], outs: &mut [i64], save: usize) {
+    let n = ins.len();
+    // 持ち手の小さい順の並び（数は少ないので、多くなければスタックに置く）
+    let mut small = [0u32; 16];
+    let mut large = Vec::new();
+    let order: &mut [u32] = if n <= small.len() {
+        &mut small[..n]
+    } else {
+        large.resize(n, 0);
+        &mut large
+    };
+    for (i, o) in order.iter_mut().enumerate() {
+        *o = i as u32;
+    }
+    order.sort_unstable_by_key(|&i| ins[i as usize]);
+    let len = arena.len();
+    let save = save.min(len);
+    // [save, w) は残した値、[w, next) は捨てた後の空き（**未初期化**）、[next, len) はまだ見ていない欄。
+    // ⚠ 空きに `None` を書かない。書いた直後に残す値の欄として 16 バイトずつ読むと、書いた直後の値を待った（`s += "x"` の
+    //   巻き戻しの自己時間の 3 割）。先に長さを保存点にするので、捨てる処理が途中で panic しても二重に捨てない（漏れるだけ）
+    let base = arena.as_mut_ptr();
+    // SAFETY: [save, len) は以下で手で扱う（読む・動かす・捨てる）。どれも 1 度だけ
+    unsafe { arena.set_len(save) };
+    let (mut w, mut next) = (save, save);
+    let mut prev: Option<(i64, i64)> = None;
+    for &i in order.iter() {
+        let (i, h) = (i as usize, ins[i as usize]);
+        if let Some((ph, out)) = prev.filter(|&(ph, _)| ph == h) {
+            outs[i] = out;
+            prev = Some((ph, out));
+            continue;
         }
-    });
+        let out = match usize::try_from(h) {
+            Ok(_) if h < 3 => h,
+            // SAFETY: `u < len`。持ち手の小さい順に見るので `next <= u`（まだ捨てていない欄）
+            Ok(u) if u < len => match fixed_handle(unsafe { &*base.add(u) }) {
+                Some(f) => f,
+                None if u < save => h,
+                None => {
+                    // `u` より前の一時的な値を順に捨て、残す値を `w`（空きか、`u` そのもの）へ動かす
+                    unsafe {
+                        while next < u {
+                            std::ptr::drop_in_place(base.add(next));
+                            next += 1;
+                        }
+                        if w != u {
+                            std::ptr::copy_nonoverlapping(base.add(u), base.add(w), 1);
+                        }
+                    }
+                    next = u + 1;
+                    w += 1;
+                    (w - 1) as i64
+                }
+            },
+            _ => TL_NONE,
+        };
+        outs[i] = out;
+        prev = Some((h, out));
+    }
+    // 残りの一時的な値を順に捨てる（[w, next) は空き）
+    // SAFETY: [next, len) はまだ捨てていない値、[save, w) は残した値
+    unsafe {
+        std::ptr::drop_in_place(std::ptr::slice_from_raw_parts_mut(base.add(next), len - next));
+        arena.set_len(w);
+    }
 }
 
 // ── Typed value extraction ───────────────────────────────────────────────────

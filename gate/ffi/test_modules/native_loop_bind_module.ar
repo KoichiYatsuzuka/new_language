@@ -228,3 +228,81 @@ fn fields(mut h: Holder) -> list[str]:
         out.append(str(xs) + str(ys) + str(b.n) + name)
         i += 1
     return out
+
+# 周の終わりの巻き戻しの形（speed_plan.md 2-30: 残す値は写さずに保存点から詰める）
+fn kept_shapes(let n: int) -> list[str]:
+    let before = "outer" + str(n)
+    mut a = "a"
+    mut b = "b"
+    mut flag = False
+    mut k = 0
+    mut big = 1000
+    mut xs: list[int] = []
+    mut i = 0
+    while i < n:
+        a = a + str(i)
+        b = a
+        flag = not flag
+        k = i * 2
+        big = big + i
+        xs.append(i)
+        xs = xs + [k]
+        i += 1
+    return [before, a, b, str(flag), str(k), str(big), str(xs)]
+
+fn nested_kept(let n: int) -> str:
+    mut out = ""
+    mut i = 0
+    while i < n:
+        mut row = "r" + str(i)
+        mut j = 0
+        while j < 2:
+            out = out + row + str(j)
+            j += 1
+        row = row + "!"
+        out = out + row
+        i += 1
+    return out
+
+# 残す変数が 16 を超える
+fn many_kept(let n: int) -> str:
+    mut v0 = "a"
+    mut v1 = "b"
+    mut v2 = "c"
+    mut v3 = "d"
+    mut v4 = "e"
+    mut v5 = "f"
+    mut v6 = "g"
+    mut v7 = "h"
+    mut v8 = "i"
+    mut v9 = "j"
+    mut v10 = "k"
+    mut v11 = "l"
+    mut v12 = "m"
+    mut v13 = "n"
+    mut v14 = "o"
+    mut v15 = "p"
+    mut v16 = "q"
+    mut v17 = "r"
+    mut i = 0
+    while i < n:
+        v0 = v0 + str(i)
+        v1 = v1 + str(i)
+        v2 = v2 + str(i)
+        v3 = v3 + str(i)
+        v4 = v4 + str(i)
+        v5 = v5 + str(i)
+        v6 = v6 + str(i)
+        v7 = v7 + str(i)
+        v8 = v8 + str(i)
+        v9 = v9 + str(i)
+        v10 = v10 + str(i)
+        v11 = v11 + str(i)
+        v12 = v12 + str(i)
+        v13 = v13 + str(i)
+        v14 = v14 + str(i)
+        v15 = v15 + str(i)
+        v16 = v16 + str(i)
+        v17 = v17 + str(i)
+        i += 1
+    return v0 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + v9 + v10 + v11 + v12 + v13 + v14 + v15 + v16 + v17
