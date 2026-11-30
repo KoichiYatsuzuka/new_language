@@ -161,3 +161,27 @@ fn concat(let a: str, let b: str, let n: int) -> list[str]:
 
 fn bytes_methods(let b: bytes) -> list[Any]:
     return [b.upper(), b.split(b"-"), b.find(b"b")]
+
+# ── 文字列のリテラルの引数（評価せずに番地で渡し、定数表から借りる・speed_plan.md 2-29） ──
+fn literal_args(let s: str) -> list[Any]:
+    return [s.replace(",", ";"), s.split(","), s.startswith("a"), s.endswith("é"), s.find("é"), s.replace(",", "")]
+
+# 番号の道で決まらない形（引数のある strip・空の古い文字列）は名前の道へ渡す
+fn literal_undecided(let s: str) -> list[str]:
+    return [s.strip("-"), s.replace("", "_"), s.rstrip("é")]
+
+# 同じ箇所を何度も通る（初めて = 表に作る・2 回目から = 表から借りる）
+fn literal_loop(let words: list[str]) -> int:
+    mut n = 0
+    for w in words:
+        n += len(w.split("-")) + w.find("b")
+    return n
+
+fn literal_dict(mut d: dict[str, int]) -> list[Any]:
+    return [d.get("a", 0), d.get("zz", -1), d.get("zz")]
+
+fn literal_set(mut st: set[str]) -> int:
+    st.add("x")
+    st.add("x")
+    st.add("é")
+    return len(st)

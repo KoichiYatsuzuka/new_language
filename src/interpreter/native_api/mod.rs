@@ -1080,6 +1080,20 @@ pub struct ArCallbacks {
     /// このスレッドの「誤りが積まれている」印（`exc_pending` と同じ 0 / 1）の番地。`try` を持つ関数が入口で 1 度だけ取り、確かめは
     /// 番地から読む。スレッドが終わるまで動かない。
     pub pending_flag: extern "C" fn() -> *const std::sync::atomic::AtomicU32,
+
+    // ── 文字列のリテラルを引数に持つ番号で呼ぶメソッド（field 126・speed_plan.md 2-29） ──
+    /// field 100（`call_method_fast`）と同じ (番号, 受け手, 引数の並び, 個数, `mut` の位) に、`lit` の位を足したもの。位の立った
+    /// 引数はハンドルではなく [`ArStrLit`] の番地で、文字列をこのスレッドの定数表から借りる（アリーナに積まない）。
+    pub call_method_fast_lit: extern "C" fn(i32, i64, *const i64, i32, u32, u32) -> i64,
+}
+
+/// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く
+/// （`{ i64, ptr, i64 }`）。`cell` は field 72（`make_str_ic`）の箇所のセルと同じ使い方（初期値 0・定数表の番号を入れる）。
+#[repr(C)]
+pub struct ArStrLit {
+    pub cell: u64,
+    pub ptr: *const u8,
+    pub len: i64,
 }
 
 /// field 112（`construct_args`）の引数・field 120（`make_seq`）の要素 1 つ（生成コードがスタックか定数に並べる・`{ i64, i64 }`）。

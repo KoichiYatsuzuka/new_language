@@ -469,6 +469,72 @@ fn methods_by_number_answer_like_the_ones_by_name() {
     with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
 }
 
+/// field 126（speed_plan.md 2-29）: 文字列のリテラルの引数を `ArStrLit` の番地で受けても、ハンドルで受ける field 100 と同じ値・
+/// 同じ誤り。箇所を初めて通るとき（定数表に作る）と 2 回目（表から借りる）の両方。2 回目からは結果のほかに何も積まない。
+#[test]
+fn literal_method_arguments_answer_like_handles() {
+    use crate::interpreter::FastMethod;
+    let mut interp = crate::interpreter::Interpreter::new();
+    with_state(|s| s.borrow_mut().interp_ptr = &mut interp);
+    let str_h = |t: &str| ar_make_str(t.as_ptr(), t.len() as i32);
+    let shown = |h: i64| {
+        let v = clone_value_at(h);
+        (crate::interpreter::ops::typecheck::runtime_type_name(&v).to_string(), interp.display(&v))
+    };
+    let arena_len = || with_state(|s| s.borrow().arena.len());
+    let dict_h = || {
+        let mut d = crate::interpreter::DictData::new("Any".into(), "Any".into());
+        crate::interpreter::Interpreter::dict_set_pure(&mut d, Value::str("-"), Value::Int(1)).unwrap();
+        push_handle(Value::Dict(Rc::new(RefCell::new(d))))
+    };
+    let set_h = || push_handle(Value::Set(Rc::new(RefCell::new(vec![Value::str("é")].into()))));
+    // 受け手は書き換わるので、そのつど作る
+    let receivers = || vec![str_h("a-é-b"), str_h(""), dict_h(), set_h(), push_handle(Value::Int(5)), TL_NONE];
+    let texts = ["-", "é"];
+    let mut lits: Vec<ArStrLit> = texts.iter().map(|t| ArStrLit { cell: 0, ptr: t.as_ptr(), len: t.len() as i64 }).collect();
+    let lit = |lits: &mut Vec<ArStrLit>, k: usize| unsafe { lits.as_mut_ptr().add(k) } as i64;
+    for _round in 0..2 {
+        for id in FastMethod::ALL {
+            for i in 0..receivers().len() {
+                for n in 1..=2usize {
+                    for mask in 1..(1u32 << n) {
+                        let (r1, r2) = (receivers()[i], receivers()[i]);
+                        let handles = [str_h(texts[0]), str_h(texts[1])];
+                        let mut args = handles;
+                        for (k, a) in args.iter_mut().enumerate().take(n) {
+                            if mask & (1 << k) != 0 {
+                                *a = lit(&mut lits, k);
+                            }
+                        }
+                        let got = ar_call_method_fast_lit(id as i32, r1, args.as_ptr(), n as i32, 0, mask);
+                        let err = take_error();
+                        let want = ar_call_method_fast(id as i32, r2, handles.as_ptr(), n as i32, 0);
+                        let want_err = take_error();
+                        let name = id.name();
+                        assert_eq!(err, want_err, "{name} of {:?} with {n} argument(s), literals {mask:b}", shown(r2));
+                        assert_eq!(shown(got), shown(want), "{name}");
+                        assert_eq!(shown(r1), shown(r2), "the receiver after {name}");
+                    }
+                }
+            }
+        }
+    }
+    // 2 回目からは結果だけを積む（リテラルは表から借りる）
+    let r = str_h("a-b");
+    let args = [lit(&mut lits, 0), lit(&mut lits, 1)];
+    let before = arena_len();
+    let got = ar_call_method_fast_lit(FastMethod::Replace as i32, r, args.as_ptr(), 2, 0, 0b11);
+    assert_eq!((shown(got).1, arena_len()), ("aéb".to_string(), before + 1), "only the result is pushed");
+    // 先に積まれた誤り・生成コードが出さない引数の数
+    set_native_error("ValueError: earlier".to_string());
+    assert_eq!(ar_call_method_fast_lit(FastMethod::Replace as i32, r, args.as_ptr(), 2, 0, 0b11), TL_NONE);
+    assert_eq!(take_error().as_deref(), Some("ValueError: earlier"));
+    let three = [args[0], args[1], args[0]];
+    assert_eq!(ar_call_method_fast_lit(FastMethod::Replace as i32, r, three.as_ptr(), 3, 0, 0b111), TL_NONE);
+    assert_eq!(take_error().as_deref(), Some("NativeError: 3 argument(s) with string literals"));
+    with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
+}
+
 /// 大域の読み（field 98・99・speed_plan.md 2-14）: 欄の番号をセルに覚え、覚えた欄の名前が違えば引き直す（非同期のスレッドの
 /// インタープリタは欄の並びが違いうる）。大域に無ければ組み込みの値、どちらにも無ければ `NameError`。
 #[test]

@@ -57,7 +57,7 @@ pub(super) extern "C" fn ar_make_str_ic(cell: *mut u64, ptr: *const u8, len: i32
 
 /// 箇所のセルの番号（プロセスで一意・初めて聞かれたときに振る）。スレッドの状態の表の位置に使う。
 #[inline]
-fn site_index(cell: *mut u64) -> usize {
+pub(super) fn site_index(cell: *mut u64) -> usize {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT_ID: AtomicU64 = AtomicU64::new(1);
     // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じ並び。

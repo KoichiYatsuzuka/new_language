@@ -622,7 +622,10 @@ fn other(let x: Any, let s: str, mut d: dict[str, int]) -> Any:
     let body = body_of("values");
     assert_eq!((uses(&body, super::CB_LIST_PUSH), uses(&body, super::CB_CALL_METHOD_FAST)), (3, 1), "{body}");
     let body = body_of("texts");
-    assert_eq!(uses(&body, super::CB_CALL_METHOD_FAST), 4, "{body}");
+    assert_eq!(uses(&body, super::CB_CALL_METHOD_FAST), 2, "{body}");
+    // 文字列のリテラルの引数（`split(",")`・`replace("a", "b")`）は作らずに番地で渡す。作るのは受け手の `"-"` だけ（2-29）
+    assert_eq!((uses(&body, super::CB_CALL_METHOD_FAST_LIT), uses(&body, super::CB_MAKE_STR_IC)), (2, 1), "{body}");
+    assert!(ir.contains("= internal global { i64, ptr, i64 } { i64 0, ptr @"), "the literal sites:\n{ir}");
     for f in ["nums", "values", "texts"] {
         assert_eq!(uses(&body_of(f), super::CB_CALL_METHOD_IC), 0, "{f}");
     }

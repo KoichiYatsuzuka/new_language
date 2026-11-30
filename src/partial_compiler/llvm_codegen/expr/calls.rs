@@ -405,6 +405,10 @@ impl<'a> GenCtx<'a> {
     }
 
     pub(in crate::partial_compiler::llvm_codegen) fn gen_call(&mut self, func: &Expr, args: &[CallArg], site: CallSite<'_>) -> String {
+        // 番号で呼ぶメソッドの文字列のリテラルの引数は評価せずに渡す（speed_plan.md 2-29）
+        if let Some(r) = self.gen_fast_method_lit(func, args, site) {
+            return r;
+        }
         let arg_exprs: Vec<(String, Ty)> = args.iter()
             .map(|a| self.gen_expr(a.expr()))
             .collect();
