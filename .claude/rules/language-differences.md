@@ -125,7 +125,7 @@
     `for v in xs` copies the element (the loop variable aliases an element of a container that may change), and
     `let a, let b = <rhs>` copies each `let` element unless the right-hand side is a name that cannot change (a `let`
     tuple). Numbers and strings are never copied (same value).
-- **Python objects must be bound with `mut`** (`implementation_plans/pandas_import_plan.md` D-3, task 1-2). A CPython
+- **Python objects must be bound with `mut`** (`implementation_logs/pandas_import_plan.md` D-3, task 1-2). A CPython
   object (an `import[py]` value that stays a Python object: instances, functions, arrays, big ints …) is shared, not
   copied, so other references can change it; `let` / `const` / `freeze` and a parameter that is not `mut` cannot hold one
   (`fn f(mut d: pd.DataFrame)`; ⚠ except a **generator function's parameters**, which can only be `let` and so may hold one —
@@ -176,7 +176,7 @@
   error at the call, exactly as the direct call `obj.method(..)` would be (static via the function type's
   `mutates_immutable` mark; instances are also stopped at run time). `gen` methods and methods of built-in
   values (`push = xs.append`) bind too (task 1-10; readable names: `names::BUILTIN_VALUE_METHODS`).
-- **Block scope, checked statically** (`implementation_plans/name_scope_plan.md` phase 1): a name bound inside
+- **Block scope, checked statically** (`implementation_logs/name_scope_plan.md` phase 1): a name bound inside
   `if` / `for` / `while` / `match` / `block:` / `try` (including the `for` variable and `except .. as e`) is gone after
   the block, in functions too. Reading a name that is not visible is a static `name '..' is not defined`. Only a
   `fn` / `gen` / method body may read a module top-level name bound **later** (forward reference); top-level code may
@@ -195,7 +195,7 @@
 - Access control uses section markers (`public:` / `private:` / `protected:`) rather than per-member keywords; default accessibility is `public`
 - `mng <- async->T: body` submits a concurrent task to an `AsyncManager`. At submission `let` variables are deep-cloned,
   but **`mut` variables are shared by reference**: the task mutating a `mut` list (`xs.append(..)`) changes the caller's
-  list, while rebinding (`n = 5`) does not propagate (decided in `implementation_plans/ffi_value_exchange_plan.md` 7-20).
+  list, while rebinding (`n = 5`) does not propagate (decided in `implementation_logs/ffi_value_exchange_plan.md` 7-20).
   - ⚠ The shared contents are **not synchronised** — mutating the same `mut` value from the caller and a task at the same
     time is a data race. Return results with `block_return` instead.
   - ⚠ Thread-bound values (file objects, `AsyncManager`, `Signal`) are never shared, even through `mut`: the task gets a
