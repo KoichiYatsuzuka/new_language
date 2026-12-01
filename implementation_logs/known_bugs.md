@@ -155,4 +155,4 @@ Python のコードを Arrow で動かす作業（[python_builtins_plan.md](pyth
 
 | # | 内容 | 直した日 |
 |---|---|---|
-| （なし） | | |
+| 19 | **`let g = fs`（`fs` は `mut` の frozenset）が、元の `fs` の中のインスタンスまで不変にした**（2026-12-01 に speed_plan.md の 3-3 の調査で見つけた・誤った結果）。`mut fs = frozenset([P(1)])` の後に `let g = fs` と書くと、`for mut q in fs: q.x = 5` が `cannot assign to immutable field 'x'` になった（`let g = fs` が無ければ書ける。リスト・辞書・タプルでは起きない）。原因: 束縛の複製を省くかを決める `Interpreter::is_unshared` に frozenset の腕が無く、いつも「誰とも共有していない」とみなした。写さないまま `freeze_value_in_place` が中のインスタンスを不変にした。**直した形**: frozenset もほかの容器と同じく、参照の数と要素を見る。テストは `gate/lang/variables/let_frozenset.ar`（直す前の exe では落ちる）。 | 2026-12-01 |

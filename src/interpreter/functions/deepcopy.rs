@@ -104,7 +104,7 @@ impl Interpreter {
 
     /// `val` を（入れ子の値も含めて）誰とも共有していないか（12-1・D-13）。いちばん外の参照は `outer` 個まで、
     /// 入れ子の値は 1 個（容れ物の中の 1 つ）まで。[`Self::deep_copy_value`] が新しく作り直すもの（インスタンス・
-    /// リスト・集合・タプル）だけを数え、作り直さずに共有するもの（数値・文字列・関数など）は見ない。
+    /// リスト・集合・frozenset・タプル）だけを数え、作り直さずに共有するもの（数値・文字列・関数など）は見ない。
     /// ⚠ 辞書は数えずに「共有している」とみなす（中身を並べるのに確保が要る。複製する側に倒す）。
     /// ⚠ 借りられない値（`RefCell` が書き込み中）も「共有している」とみなす。
     pub(crate) fn is_unshared(val: &Value, outer: usize) -> bool {
@@ -114,7 +114,9 @@ impl Interpreter {
         // 要素は、下の腕のある種類だけ呼び直す（ほかは下の `_ => true` と同じ。⚠ 要素ごとに呼び直すと、`let ys = xs[2:6]` の
         // 束縛の 1 割近くがここだった・speed_plan.md 2-33）
         let elem = |v: &Value| match v {
-            Value::Instance(_) | Value::List(_) | Value::Set(_) | Value::Tuple(_) | Value::Dict(_) => Self::is_unshared(v, 1),
+            Value::Instance(_) | Value::List(_) | Value::Set(_) | Value::FrozenSet(_) | Value::Tuple(_) | Value::Dict(_) => {
+                Self::is_unshared(v, 1)
+            }
             _ => true,
         };
         match val {
@@ -123,6 +125,9 @@ impl Interpreter {
             }
             Value::List(rc) => alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),
             Value::Set(rc) => alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),
+            // ⚠ 以前は frozenset の腕が無く、いつも「共有していない」とみなした（open_bugs.md の #19: 写さずにフリーズしたので、
+            //   `let g = fs` が `mut` の元の要素まで不変にした）
+            Value::FrozenSet(items) => alone(items, outer) && items.iter().all(elem),
             Value::Tuple(t) => alone(t, outer) && t.all_values().iter().all(elem),
             Value::Dict(_) => false,
             // `deep_copy_value` が作り直さないもの（そのまま共有する）
