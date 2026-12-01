@@ -1,0 +1,11 @@
+# mem_main.ar - one case of mem_core.ar, chosen by MEM_KIND and MEM_SIZE (scripts/str_append_bench.ps1 -Memory)
+from mem_core import keep_appended, keep_joined, keep_prefix
+
+let kind = getenv("MEM_KIND", "")
+let size = int(getenv("MEM_SIZE", "10"))
+if kind == "appended":
+    print(keep_appended(500000, size))
+if kind == "joined":
+    print(keep_joined(500000, size))
+if kind == "prefix":
+    print(keep_prefix(20000, size))
