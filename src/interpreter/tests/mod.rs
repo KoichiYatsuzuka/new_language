@@ -90,7 +90,7 @@ fn eval_expr(src: &str) -> Value {
 
 /// テストソースを**本番と同じ配線**で実行し、実行後のインタプリタを返す（#36）。
 /// 複数の変数を読む／エラー後の状態を見るテスト用（`run_get` は 1 変数だけ）。
-fn run_interp(src: &str) -> Interpreter {
+pub(crate) fn run_interp(src: &str) -> Interpreter {
     let (stmts, mut interp) = prepare(src).unwrap();
     for stmt in &stmts {
         interp.exec(stmt).unwrap();
@@ -493,10 +493,51 @@ mod bin_specialization_invariants {
             .filter(|o| {
                 matches!(
                     o,
-                    Op::Bin(_) | Op::BinLocalLocal(..) | Op::BinLocalConst(..)
+                    Op::Bin(_) | Op::BinLocalLocal(..) | Op::BinLocalConst(..) | Op::Test(..)
                 )
             })
             .count()
+    }
+
+    /// 判定の命令は、局所変数・リテラル・`大域.属性` を積まずに読む（speed_plan.md 3-14）。`Stack` になるのは、ほかの式と、
+    /// 右の評価が局所変数を束縛し直せるときの左・右を積むときの左の `大域.属性`。
+    #[test]
+    fn tests_read_operands_in_place() {
+        use crate::ast::BinOp;
+        use crate::vm::op::Operand::{Const, Local, Member, Stack};
+        let test_of = |body: &str| {
+            let src = format!(
+                "enum Color:\n    RED\nclass K:\n    mut s: str\nfn g() -> Color:\n    return Color.RED\n\
+                 fn f(let c: Color, let s: str, let t: str, let d: dict[str, int], let k: K, let n: int) -> Any:\n    return {body}\n"
+            );
+            let found: Vec<Op> = compile(&src, "f").into_iter().filter(|o| matches!(o, Op::Test(..) | Op::IsType(..))).collect();
+            let [op] = &found[..] else { panic!("{body}: {found:?}") };
+            op.clone()
+        };
+        let cases = [
+            ("s == t", BinOp::Eq, Local(1), Local(2)),
+            ("s != \"a\"", BinOp::NotEq, Local(1), Const(0)),
+            ("\"a\" in d", BinOp::In, Const(0), Local(3)),
+            ("s not in d", BinOp::NotIn, Local(1), Local(3)),
+            ("k.s == s", BinOp::Eq, Stack, Local(1)),
+            ("s == k.s", BinOp::Eq, Local(1), Stack),
+            ("k.s == k.s", BinOp::Eq, Stack, Stack),
+            ("c == Color.RED", BinOp::Eq, Local(0), Member(0)),
+            ("Color.RED == c", BinOp::Eq, Member(0), Local(0)),
+            ("Color.RED == Color.RED", BinOp::Eq, Member(0), Member(1)),
+            // `大域.属性` は失敗しうるので、右を積む前には読まず、右の後に回しもしない
+            ("Color.RED == g()", BinOp::Eq, Stack, Stack),
+            ("g() == Color.RED", BinOp::Eq, Stack, Member(0)),
+            ("s == block ->str:\n        block_return t", BinOp::Eq, Stack, Stack),
+        ];
+        for (body, op, a, b) in cases {
+            let got = test_of(body);
+            assert!(matches!(&got, Op::Test(o, x, y) if (o, x, y) == (&op, &a, &b)), "{body}: {got:?}");
+        }
+        assert!(matches!(test_of("c is not Color"), Op::IsType(Local(0), 0)));
+        assert!(matches!(test_of("k.s is str"), Op::IsType(Stack, 0)));
+        // 型が数に決まった比較は、今までどおり型特化の命令
+        assert!(compile("fn f(let n: int) -> bool:\n    return n == 1\n", "f").iter().any(|o| matches!(o, Op::IntBinLC(0, _, BinOp::Eq))));
     }
 
     #[test]

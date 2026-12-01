@@ -1,7 +1,7 @@
 // vm/disasm.rs — Chunk の逆アセンブラ（開発・デバッグ用, Phase V）。
 
 use super::chunk::Chunk;
-use super::op::Op;
+use super::op::{Op, Operand};
 
 /// Chunk を人間可読な逆アセンブル文字列にする（`AR_VM_DUMP=1` の出力）。
 pub fn disassemble(chunk: &Chunk, name: &str) -> String {
@@ -19,6 +19,23 @@ fn split_recv(mask: u32, argc: u16) -> (u32, &'static str) {
         (mask, "")
     } else {
         (mask & !super::op::MASK_RECV_LET, " recv=let")
+    }
+}
+
+/// 命令が値を読む場所（[`Operand`]）の表示。
+fn operand(o: Operand, chunk: &Chunk) -> String {
+    let name = |i: u32| chunk.names.get(i as usize).map_or("?", String::as_str);
+    match o {
+        Operand::Member(i) => match chunk.global_members.get(i as usize) {
+            Some(m) => {
+                let global = chunk.global_refs.get(m.global as usize).map_or("?", |(n, _)| name(*n));
+                format!("global[{global}.{}]", name(m.attr))
+            }
+            None => format!("global[<bad idx {i}>]"),
+        },
+        Operand::Stack => "stack".to_string(),
+        Operand::Local(s) => format!("local[{s}]"),
+        Operand::Const(i) => format!("const[{i}]"),
     }
 }
 
@@ -83,6 +100,7 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::Bin(o) => format!("BIN {o:?}"),
         Op::BinLocalLocal(a, b, o) => format!("BIN_LL {a} {b} {o:?}"),
         Op::BinLocalConst(a, c, o) => format!("BIN_LC {a} const[{c}] {o:?}"),
+        Op::Test(o, a, b) => format!("TEST {} {} {o:?}", operand(*a, chunk), operand(*b, chunk)),
         Op::IntBinLL(a, b, o) => format!("IBIN_LL {a} {b} {o:?}"),
         Op::IntBinLC(a, c, o) => format!("IBIN_LC {a} const[{c}] {o:?}"),
         // #70: グローバル融合。`global_refs` の index から名前を引いて表示する
@@ -113,7 +131,13 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::SetAttr(n, c) => format!("SET_ATTR {:?} cache={c}", chunk.names.get(*n as usize)),
         Op::SetAttrLocal(s, n) => format!("SET_ATTR_L {s} {:?} cache={n}", chunk.names.get(*n as usize)),
         Op::Swap => "SWAP".to_string(),
-        Op::IsType(n) => format!("IS_TYPE {:?}", chunk.names.get(*n as usize)),
+        Op::IsType(a, i) => match chunk.type_tests.get(*i as usize) {
+            Some(t) => {
+                let not = if t.negated { "not " } else { "" };
+                format!("IS_TYPE {} {not}{:?}", operand(*a, chunk), chunk.names.get(t.name as usize))
+            }
+            None => format!("IS_TYPE <bad idx {i}>"),
+        },
         Op::CallBuiltin(n, argc, _) => {
             format!("CALL_BUILTIN {:?} argc={argc}", chunk.names.get(*n as usize))
         }

@@ -1,7 +1,7 @@
 // vm/run/exec_op.rs — 1 命令の実行（`exec_op`）と、そこから呼ぶグローバルの読み出し・引数の印。
 
 use super::*;
-use crate::interpreter::ops::item_fast::{char_at, class_member_fast, contains_fast, item_fast, list_slice_fast, slice_bound_fast, slice_fast};
+use crate::interpreter::ops::item_fast::{char_at, class_member_fast, contains_fast, eq_fast, item_fast, list_slice_fast, slice_bound_fast, slice_fast};
 use crate::interpreter::{FastBuiltin, FastMethod, KeyRef};
 use crate::interpreter::{range_bounds, range_has};
 use crate::shared_text::SharedText;
@@ -606,23 +606,109 @@ fn subscript_fast(obj: &Value, key: &Value) -> Option<Value> {
     item_fast(obj, KeyRef::of(key), Value::clone)
 }
 
-/// `Op::Bin` の `in` / `not in`（speed_plan.md 2-31）: 積んだ 2 つを**借りたまま**探す（`apply_binop_dyn` の最初の道と同じ
-/// `contains_fast`）。決まらない形は今までどおり値を降ろして `apply_binop_dyn`（`apply_bin_fast` に `in` の腕は無い）。
-/// ⚠ 腕に展開しない（`subscript_local_op` と同じ理由）。一般の `Bin` を丸ごとこちらへ出す形は、ほかの演算子に呼び出しが 1 回増える
-/// ので採らなかった。
-#[inline(never)]
-fn bin_in_op(interp: &mut Interpreter, buf: &mut Vec<Value>, op: &BinOp) -> Result<(), String> {
-    let top = buf.len() - 2;
-    if let Some(found) = contains_fast(&buf[top + 1], KeyRef::of(&buf[top])) {
-        pop_drop(buf);
-        set_slot(&mut buf[top], Value::Bool(found == matches!(op, BinOp::In)));
-        return Ok(());
+/// 判定の命令（[`Op::Test`] / [`Op::IsType`]）の結果: 次の命令が `JUMP_IF_FALSE` なら、真偽値を積まずにその分岐まで行う
+/// （積んで取り出すのと同じ結果）。ほかは積む。
+#[inline(always)]
+fn branch_or_push(code: &[Op], ip: usize, buf: &mut Vec<Value>, answer: bool) -> Flow {
+    if let Op::JumpIfFalse(t) = &code[ip + 1] {
+        return Flow::Jump(if answer { ip + 2 } else { *t as usize });
     }
-    let b = buf.pop().unwrap();
-    let a = buf.pop().unwrap();
-    let r = interp.apply_binop_dyn(op, a, b)?;
-    buf.push(r);
+    ScalarImg::bool(answer).push(buf);
+    Flow::Next
+}
+
+/// 命令の値の場所 `o` の値を借りる（`Stack` なら積み場の `at`）。借りて読めなければ `None`（[`load_operand`] で読む）。
+#[inline(always)]
+fn operand_ref<'v>(interp: &'v Interpreter, chunk: &'v Chunk, buf: &'v [Value], base: usize, o: Operand, at: usize) -> Option<&'v Value> {
+    Some(match o {
+        Operand::Stack => &buf[at],
+        Operand::Local(s) => &buf[base + s as usize],
+        Operand::Const(i) => &chunk.consts[i as usize],
+        Operand::Member(i) => {
+            let m = &chunk.global_members[i as usize];
+            let slot = chunk.global_refs[m.global as usize].1.get(interp.vm_slot_epoch())?;
+            return interp.class_member_at(slot, m.class_id.get(), m.at.get() as usize);
+        }
+    })
+}
+
+/// 命令の値の場所 `o`（`Stack` は頂上を取り出す）の値。`Member` は `LoadGlobal` + `GetAttr` と同じ手順で読み、クラスのメンバー
+/// （`class_member_fast`）だったら次から借りて読めるように覚える。
+fn load_operand(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, base: usize, o: Operand) -> Result<Value, String> {
+    Ok(match o {
+        Operand::Stack => buf.pop().unwrap(),
+        Operand::Local(s) => buf[base + s as usize].clone(),
+        Operand::Const(i) => chunk.consts[i as usize].clone(),
+        Operand::Member(i) => {
+            let m = &chunk.global_members[i as usize];
+            let obj = load_global_ref(interp, chunk, m.global)?;
+            let Value::Class(cls) = &obj else { return get_attr_value(interp, chunk, obj, m.attr) };
+            let name = &chunk.names[m.attr as usize];
+            if let Some(v) = class_member_fast(cls, name) {
+                if let Some(at) = cls.class_vars.get_index_of(name.as_str()).and_then(|at| u32::try_from(at).ok()) {
+                    m.class_id.set(cls.class_id);
+                    m.at.set(at);
+                }
+                return Ok(v);
+            }
+            // `static mut` など（`get_attr_value` の外れの道と同じ）
+            interp.get_attr_val(obj, name, Some(&chunk.attr_caches[m.attr as usize]))?
+        }
+    })
+}
+
+/// `Op::IsType` の本体（speed_plan.md 3-14）。⚠ 腕に展開しない（`subscript_local_op` と同じ理由）。
+#[inline(never)]
+fn is_type_op(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, base: usize, at: Operand, idx: u32) -> Result<bool, String> {
+    let t = &chunk.type_tests[idx as usize];
+    let name = &chunk.names[t.name as usize];
+    let top = buf.len() - at.on_stack() as usize;
+    let Some(v) = operand_ref(interp, chunk, buf, base, at, top) else {
+        let v = load_operand(interp, chunk, buf, base, at)?;
+        return Ok(interp.test_type(t, &v, name) != t.negated);
+    };
+    let answer = interp.test_type(t, v, name) != t.negated;
+    if at.on_stack() {
+        pop_drop(buf);
+    }
+    Ok(answer)
+}
+
+/// [`test_op`] の、借りたままでは決まらないとき: 値を読んで（左 → 右の順）`apply_binop_dyn`。
+#[inline(never)]
+fn test_slow(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, base: usize, op: &BinOp, a: Operand, b: Operand) -> Result<(), String> {
+    debug_assert!(!(matches!(a, Operand::Member(_)) && b.on_stack()), "a member is read after the other operand");
+    let l = if a.on_stack() { None } else { Some(load_operand(interp, chunk, buf, base, a)?) };
+    let r = load_operand(interp, chunk, buf, base, b)?;
+    let l = match l {
+        Some(l) => l,
+        None => buf.pop().unwrap(),
+    };
+    let v = interp.apply_binop_dyn(op, l, r)?;
+    buf.push(v);
     Ok(())
+}
+
+/// `Op::Test` の本体（`==` / `!=` / `in` / `not in`・speed_plan.md 3-14）。2 つの値を**借りたまま**比べる・探す。決まらない形は、
+/// 局所変数・定数を写し、積んだ値を降ろして `apply_binop_dyn`。
+/// ⚠ 腕に展開しない（`subscript_local_op` と同じ理由）。
+#[inline(never)]
+fn test_op(interp: &Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, base: usize, op: &BinOp, a: Operand, b: Operand) -> Option<bool> {
+    let on_stack = a.on_stack() as usize + b.on_stack() as usize;
+    let first = buf.len() - on_stack;
+    let l = operand_ref(interp, chunk, buf, base, a, first);
+    let r = operand_ref(interp, chunk, buf, base, b, first + a.on_stack() as usize);
+    let fast = match (op, l, r) {
+        (BinOp::In | BinOp::NotIn, Some(l), Some(r)) => contains_fast(r, KeyRef::of(l)).map(|found| found == matches!(op, BinOp::In)),
+        (_, Some(l), Some(r)) => eq_fast(l, r).map(|eq| eq == matches!(op, BinOp::Eq)),
+        _ => None,
+    };
+    if fast.is_some() {
+        for _ in 0..on_stack {
+            pop_drop(buf);
+        }
+    }
+    fast
 }
 
 
@@ -1106,15 +1192,15 @@ pub(super) fn exec_op<const FRAMES: bool>(
             }
         }
         Op::Bin(op) => {
-            if let BinOp::In | BinOp::NotIn = op {
-                bin_in_op(interp, buf, op)?;
-            } else {
-                let b = buf.pop().unwrap();
-                let a = buf.pop().unwrap();
-                let r = apply_bin_fast(interp, op, a, b)?;
-                buf.push(r);
-            }
+            let b = buf.pop().unwrap();
+            let a = buf.pop().unwrap();
+            let r = apply_bin_fast(interp, op, a, b)?;
+            buf.push(r);
         }
+        Op::Test(op, a, b) => match test_op(interp, chunk, buf, base, op, *a, *b) {
+            Some(answer) => return Ok(branch_or_push(code, ip, buf, answer)),
+            None => test_slow(interp, chunk, buf, base, op, *a, *b)?,
+        },
         // 超命令（#2）: オペランドを frame/const から直接読み、push/pop とディスパッチを省く。
         Op::BinLocalLocal(a, b, op) => {
             let lhs = buf[base + *a as usize].clone();
@@ -1349,10 +1435,9 @@ pub(super) fn exec_op<const FRAMES: bool>(
             let n = buf.len();
             buf.swap(n - 1, n - 2);
         }
-        Op::IsType(name_idx) => {
-            let v = buf.pop().unwrap();
-            let r = interp.value_is_type(&v, &chunk.names[*name_idx as usize]);
-            buf.push(Value::Bool(r));
+        Op::IsType(at, idx) => {
+            let answer = is_type_op(interp, chunk, buf, base, *at, *idx)?;
+            return Ok(branch_or_push(code, ip, buf, answer));
         }
         // `CheckBefore` 指示の消費（#16 段階(b)(ii)）。
         // 検査本体はツリーウォークと**同一メソッド**（`mustbe_check`）を呼ぶので意味論が構造的に一致する。

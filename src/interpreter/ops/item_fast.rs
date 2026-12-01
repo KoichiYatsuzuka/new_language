@@ -250,6 +250,29 @@ pub(crate) fn enum_eq_fast(a: &Rc<RefCell<InstanceData>>, b: &Rc<RefCell<Instanc
     }
 }
 
+/// `a == b`（`apply_binop_dyn` と同じ答え: 式としての等値 `values_eq_expr`・enum のメンバー）。演算子のメソッドを持つインスタンス・
+/// CPython の物・中身を比べる値（容器・enum でないインスタンスどうし）は `None`（今までの入口が比べる・speed_plan.md 3-14）。
+#[inline]
+pub(crate) fn eq_fast(a: &Value, b: &Value) -> Option<bool> {
+    Some(match (a, b) {
+        (Value::Str(x), Value::Str(y)) => x == y,
+        (Value::Int(x), Value::Int(y)) => x == y,
+        (Value::Float(x), Value::Float(y)) => x == y,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Int(x), Value::Float(y)) | (Value::Float(y), Value::Int(x)) => *x as f64 == *y,
+        (Value::Instance(x), Value::Instance(y)) => return enum_eq_fast(x, y),
+        (Value::None, Value::None) => true,
+        // `x == None`: 演算子のメソッドが無ければ、`None` と等しいのは `None` だけ
+        (Value::None, v) | (v, Value::None) => match v {
+            Value::Instance(x) if x.try_borrow().ok()?.class.has_operator_method() => return None,
+            Value::Instance(_) | Value::List(_) | Value::Dict(_) | Value::Set(_) | Value::Tuple(_) => false,
+            v if plain(v) => false,
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
 /// クラスから読む `const` のクラス変数・enum のメンバー（`get_attr_val` の `Value::Class` の腕と同じ値）。特別な名前
 /// （`__name__` など）とディスクリプタは `None`。
 #[inline(never)]

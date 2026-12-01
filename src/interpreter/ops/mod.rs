@@ -232,6 +232,7 @@ pub(crate) fn py_str_repr(s: &str) -> String {
 
 pub(crate) mod text;
 pub(crate) mod typecheck;
+pub(crate) mod type_test;
 mod display;
 mod operators;
 pub(crate) use operators::{dunder_pair, OPERATOR_METHODS};

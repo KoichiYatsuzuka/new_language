@@ -1,0 +1,35 @@
+# py_direct_operands.ar — Python の物・Python のモジュールの属性を使う `==` / `in` / `is T`（speed_plan.md 3-14）
+# 借りて比べる速い道を通らず、今までの入口（CPython の `__eq__` など）で、左から順に比べる。`is T` は覚えずに毎回判定する。
+from ..lib.check import check, check_eq
+
+import[py] py_direct_operands_mod as pm
+
+fn compare() -> None:
+    mut a = pm.Loud(1)
+    mut b = pm.Loud(1)
+    mut c = pm.Loud(2)
+    check_eq([a == b, a == c, a != c], [True, False, True], "Python's __eq__")
+    mut xs: list[Any] = [c, a]
+    check_eq([b in xs, b not in xs], [True, False], "Python's __eq__ with in")
+
+# `大域.属性` の `大域` が Python のモジュール: 読むたびに属性を引く（右に書けば、左の後で引く）
+fn order() -> None:
+    mut answers: list[str] = []
+    for k in range(2):
+        answers.append(str(pm.read("left") == pm.right))
+        answers.append(str(pm.one == pm.two))
+        answers.append(str("v" == pm.three))
+        answers.append(str(pm.four == pm.read("right")))
+    check_eq(answers, ["True"] * 8, "the answers")
+    let text = pm.shown()
+    check(text.endswith("left attr right attr one attr two attr three attr four right left attr right attr one attr two attr three attr four right"), "the order: " + text)
+
+fn kinds(let child: bool) -> list[bool]:
+    mut v = pm.make(child)
+    return [v is pm.Base, v is pm.Child, v is pm.Loud, v is not pm.Child]
+
+compare()
+order()
+for k in range(2):
+    check_eq([kinds(True), kinds(False)], [[True, True, False, False], [True, False, False, True]], "is of Python classes")
+print("ok")

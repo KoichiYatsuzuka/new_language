@@ -174,6 +174,19 @@ impl LetShare {
     }
 }
 
+/// `大域の名前.属性` を読む場所 1 つ分（`Operand::Member`・speed_plan.md 3-14）。
+///
+/// - `global`: 大域の名前（`Chunk::global_refs` の番号・欄の番号も覚える）
+/// - `attr`: 属性の名前（`Chunk::names` の番号）
+/// - `class_id` / `at`: 大域の値がクラスで、属性が `const` のクラス変数・enum のメンバーだったときの、クラスの番号（0 なら空）と
+///   `ClassValue::class_vars` の番号。大域の欄が同じ番号のクラスを指す間だけ使う（`Interpreter::class_member_at`）
+pub struct GlobalMember {
+    pub global: u32,
+    pub attr: u32,
+    pub class_id: std::cell::Cell<u32>,
+    pub at: std::cell::Cell<u32>,
+}
+
 /// `let a, b = t` 1 件ぶんの分解情報（#27-c）。
 pub struct TupleDecl {
     /// 束縛先が全部この関数の中（`slots` が空でない）で、`Wildcard` が無い（値の数が `targets` と同じでなければ誤り・
@@ -398,6 +411,10 @@ pub struct Chunk {
     pub type_arg_lists: Vec<Vec<String>>,
     /// `let a, b = t` の分解（#27-c）。`Op::LetTuple(idx)` が参照する。
     pub tuple_decls: Vec<TupleDecl>,
+    /// `大域の名前.属性` を読む場所（`Operand::Member(idx)` が参照する・speed_plan.md 3-14）。
+    pub global_members: Vec<GlobalMember>,
+    /// `x is T` を書いた場所（T の名前と、覚えた答え）。`Op::IsType(_, idx)` が参照する（speed_plan.md 3-14）。
+    pub type_tests: Vec<crate::interpreter::ops::type_test::TypeTest>,
     /// キーワード/可変長引数つき呼び出し（#27-c）。`Op::CallKw(idx)` が参照する。
     pub kw_calls: Vec<KwCall>,
     /// フレームの**セル表**の大きさ（#27-d 段階 2b）。0 なら確保しない（大多数の関数）。

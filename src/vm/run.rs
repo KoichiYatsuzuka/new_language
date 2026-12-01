@@ -17,7 +17,7 @@ use crate::interpreter::{Interpreter, Value};
 use crate::interpreter::BindCopy;
 
 use super::chunk::Chunk;
-use super::op::Op;
+use super::op::{Op, Operand};
 
 mod exec_op;
 mod hot;

@@ -1,0 +1,203 @@
+# type_test_sites.ar — `x is T` の答えを書いた場所ごとに覚えても、毎回判定するのと同じ答えになる（speed_plan.md 3-14）
+# クラス・基底・trait・protocol・テンプレート・enum・組み込みの型・例外・`t.T`・import し直した名前を、同じ場所に色々な値を
+# 通して確かめる。
+from ..lib.check import check, check_eq
+from type_test_sites_mods.shapes import Square, Circle, Color, Box
+import type_test_sites_mods.shapes as sh
+import type_test_sites_mods.first as t
+from type_test_sites_mods.first import Same
+
+trait Named:
+    mut name: str
+
+class A(Named):
+    mut a: int
+
+class B(Named):
+    mut a: int
+
+class C:
+    mut a: int
+
+class D:
+    mut a: int
+
+class E:
+    mut a: int
+
+class Callable:
+    mut a: int
+    fn __call__(self) -> int:
+        return self.a
+
+class Pair[T]:
+    mut x: T
+    fn __init__(mut self, let x: T) -> None:
+        self.x = x
+
+enum Local:
+    ONE
+    TWO
+
+class MyErr(Error):
+    fn __init__(mut self, let message: str) -> None:
+        self.message = message
+
+
+
+fn flags(let xs: list[bool]) -> str:
+    mut out = ""
+    for x in xs:
+        if x:
+            out += "1"
+        else:
+            out += "."
+    return out
+
+# ── 同じ場所に 5 つより多いクラス（覚える数より多い）と、組み込みの値 ──
+fn sites() -> None:
+    let values: list[Any] = [A("n", 1), B("n", 1), C(1), D(1), E(1), Callable(1), 1, 1.5, "s", True, None, [1], (1,), {1}, {"a": 1}, b"b", frozenset([1]), Local.ONE, Square(1.0), A("m", 2)]
+    mut seen: dict[str, str] = {}
+    for turn in range(3):
+        mut rows: dict[str, list[bool]] = {"A": [], "not A": [], "Named": [], "E": [], "int": [], "not int": [], "None": [], "list": [], "object": [], "function": [], "Local": [], "Square": [], "sh.Square": [], "Sized": []}
+        for v in values:
+            rows["A"].append(v is A)
+            rows["not A"].append(v is not A)
+            rows["Named"].append(v is Named)
+            rows["E"].append(v is E)
+            rows["int"].append(v is int)
+            rows["not int"].append(v is not int)
+            rows["None"].append(v is None)
+            rows["list"].append(v is list)
+            rows["object"].append(v is object)
+            rows["function"].append(v is function)
+            rows["Local"].append(v is Local)
+            rows["Square"].append(v is Square)
+            rows["sh.Square"].append(v is sh.Square)
+            rows["Sized"].append(v is Sized)
+        for key in rows:
+            let text = flags(rows[key])
+            if key in seen:
+                check_eq(text, seen[key], "the same answers in turn " + str(turn) + ": " + key)
+            else:
+                seen[key] = text
+    check_eq(seen["A"], "1..................1", "is A")
+    check_eq(seen["not A"], ".111111111111111111.", "is not A")
+    check_eq(seen["Named"], "11.................1", "is Named")
+    check_eq(seen["E"], "....1...............", "is E")
+    check_eq(seen["int"], "......1.............", "is int")
+    check_eq(seen["not int"], "111111.1111111111111", "is not int")
+    check_eq(seen["None"], "..........1.........", "is None")
+    check_eq(seen["list"], "...........1........", "is list")
+    check_eq(seen["object"], "11111111111111111111", "is object")
+    check_eq(seen["function"], ".....1..............", "is function")
+    check_eq(seen["Local"], ".................1..", "is Local")
+    check_eq(seen["Square"], "..................1.", "is Square")
+    check_eq(seen["sh.Square"], "..................1.", "is sh.Square")
+    check_eq(seen["Sized"], "........1..111111...", "is Sized")
+
+# ── テンプレート・enum・import したクラス ──
+fn kinds_of(let v: Any) -> str:
+    return flags([v is Pair, v is Pair[int], v is Box, v is sh.Box, v is Local, v is Color, v is sh.Color, v is Circle, v is sh.Circle])
+
+fn imported() -> None:
+    mut out: list[str] = []
+    for turn in range(2):
+        out = []
+        for v in [Pair[int](1), Pair[str]("a"), Box[int](1), sh.Box[int](2), Local.TWO, Color.RED, sh.Color.BLUE, Circle(1.0), sh.Circle(2.0)]:
+            out.append(kinds_of(v))
+        check_eq(out[0:2], ["11.......", "1........"], "templates")
+        check_eq(out[2:4], ["..11.....", "..11....."], "imported templates")
+        check_eq(out[4:7], ["....1....", ".....11..", ".....11.."], "enums")
+        check_eq(out[7:], [".......11", ".......11"], "imported classes")
+
+# ── `match` の `is T:` の腕 ──
+fn arm(let v: Any) -> str:
+    match v:
+        is int:
+            return "int"
+        is sh.Circle:
+            return "circle"
+        is A:
+            return "A"
+        is Named:
+            return "named"
+    return "other"
+
+fn arm_expr(let v: Union[int, str, A]) -> int:
+    return match v ->int:
+        is int:
+            block_return v
+        is str:
+            block_return len(v)
+        is A:
+            block_return v.a
+
+fn arms() -> None:
+    for turn in range(2):
+        check_eq([arm(v) for v in [1, Circle(1.0), A("n", 1), B("n", 1), None, "s", C(1)]], ["int", "circle", "A", "named", "other", "other", "other"], "match arms")
+        check_eq([arm_expr(3), arm_expr("ab"), arm_expr(A("n", 7))], [3, 2, 7], "match expression arms")
+
+# ── 例外 ──
+fn errors() -> None:
+    mut out: list[str] = []
+    for turn in range(2):
+        for which in range(3):
+            try:
+                if which == 0:
+                    raise KeyError("k")
+                elif which == 1:
+                    raise MyErr("m")
+                else:
+                    raise ValueError("v")
+            except Exception as e:
+                out.append(flags([e is KeyError, e is LookupError, e is MyErr, e is Exception, e is ValueError]))
+    check_eq(out, ["11.1.", "..11.", "...11"] * 2, "exceptions")
+
+# ── 名前を import し直すと、同じ場所の答えも変わる ──
+let old_dotted = t.Same(1)
+let old_bare = Same(2)
+fn dotted_site(let v: Any) -> bool:
+    return v is t.Same
+
+fn bare_site(let v: Any) -> bool:
+    return v is Same
+
+# クラスの定数を読む場所（`大域.属性`）も同じ
+fn tag_site(let text: str) -> bool:
+    return text == Same.TAG
+
+check_eq([tag_site("first"), tag_site("first"), tag_site("second")], [True, True, False], "a constant before")
+check_eq([dotted_site(old_dotted), dotted_site(old_dotted), bare_site(old_bare), bare_site(old_bare), bare_site(1)], [True, True, True, True, False], "before")
+import type_test_sites_mods.second as t
+from type_test_sites_mods.second import Same
+let new_dotted = t.Same(1)
+let new_bare = Same(2)
+for turn in range(2):
+    check_eq([dotted_site(old_dotted), bare_site(old_bare)], [False, False], "the old class after the second import")
+    check_eq([dotted_site(new_dotted), bare_site(new_bare)], [True, True], "the new class after the second import")
+    check_eq([tag_site("first"), tag_site("second"), tag_site("other")], [False, True, False], "a constant after the second import")
+
+# ── 後から定義した protocol・クラス ──
+fn late_site(let v: Any) -> str:
+    return flags([v is HasArea, v is Late])
+
+check_eq([late_site(Square(2.0)), late_site(C(1))], ["..", ".."], "before the protocol is defined")
+
+protocol HasArea:
+    fn area(self) -> float:
+        ...
+
+class Late:
+    mut a: int
+    fn area(self) -> float:
+        return 1.0
+
+# 定義の前に通したクラスを先に通す
+check_eq([late_site(Square(2.0)), late_site(C(1)), late_site(Late(1)), late_site(1)], ["1.", "..", "11", ".."], "a protocol and a class")
+
+sites()
+imported()
+arms()
+errors()
+print("ok")

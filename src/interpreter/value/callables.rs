@@ -575,7 +575,8 @@ pub struct ClassValue {
     /// 初期値付き `mut`/`let` フィールドの (名前, デフォルト値, 可変フラグ) リスト。
     pub field_defaults: Vec<(String, Value, bool)>,
     /// `const` クラス変数。全インスタンスで共有され、代入は不可。
-    pub class_vars: crate::interpreter::NameMap<Value>,
+    /// ⚠ クラスを作った後は増減しないので、クラスの番号と入れた順の番号で 1 つに決まる（`Interpreter::class_member_at`）。
+    pub class_vars: crate::interpreter::NameIndexMap<Value>,
     /// フィールド名 → 可変フラグ のマップ。初期値なしフィールドを初回代入するときに参照する。
     pub field_mutability: crate::interpreter::NameMap<bool>,
     /// フィールド名 → Vec インデックス のマップ。own フィールド名・trait 修飾名（`"Trait::field"`）の両方を含む。

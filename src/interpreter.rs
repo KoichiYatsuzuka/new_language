@@ -252,6 +252,9 @@ pub(crate) type ClassIdMap<V> = HashMap<u32, V, FxBuildHasher>;
 /// 名前で引く表（クラスのメンバー・大域の変数など・speed_plan.md 2-16）。以前は既定の SipHash で、短い名前 1 つに 15〜20 ns かかり、
 /// trait の受け手の呼び出し・演算子のメソッド・enum のメンバー・例外の 1〜2 割を占めていた。
 pub type NameMap<V> = HashMap<String, V, ops::key_hash::NameBuildHasher>;
+
+/// [`NameMap`] に、入れた順の番号でも引けるようにしたもの（クラスの `const` のクラス変数・enum のメンバー・speed_plan.md 3-14）。
+pub type NameIndexMap<V> = indexmap::IndexMap<String, V, ops::key_hash::NameBuildHasher>;
 pub type NameSet = std::collections::HashSet<String, ops::key_hash::NameBuildHasher>;
 
 /// スコープ1段分の変数ストレージ（Phase R / R0）。
@@ -679,7 +682,7 @@ pub struct Interpreter {
     pub(self) trait_field_order: HashMap<String, Vec<(String, bool, String)>>,
     /// プロトコル名 → 必須メンバー名リスト（ProtocolDef 実行時に収集）。
     /// `is Protocol` 実行時チェックで使用する。
-    pub(self) protocol_required_members: HashMap<String, Vec<String>>,
+    pub(self) protocol_required_members: NameMap<Vec<String>>,
     /// ロード済みのネイティブ共有ライブラリ。キーは DLL の絶対パス。
     /// ライブラリはインタープリタの生存期間を通じて保持される（アンロードしない）。
     /// **コンパイル時展開の最中か**（設計書 §4.1 / タスク 3-4）。

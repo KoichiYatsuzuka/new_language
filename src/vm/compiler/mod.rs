@@ -507,6 +507,8 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             Op::StoreLocalImplicit(a0, _) => ([Some(*a0), None], [None, None]),
             Op::BinLocalLocal(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
             Op::BinLocalConst(a0, _, _) => ([Some(*a0), None], [None, None]),
+            Op::Test(_, a, b) => ([a.slot(), b.slot()], [None, None]),
+            Op::IsType(a, _) => ([a.slot(), None], [None, None]),
             Op::IntBinLL(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
             Op::IntBinLC(a0, _, _) => ([Some(*a0), None], [None, None]),
             Op::FloatBinLL(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
@@ -555,7 +557,6 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             | Op::GetAttr(_, _)
             | Op::SetAttr(_, _)
             | Op::Swap
-            | Op::IsType(_)
             | Op::MustBe(_, _)
             | Op::Cast(_)
             | Op::CallBuiltin(_, _, _)

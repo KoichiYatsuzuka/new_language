@@ -6,10 +6,10 @@
 
 
 use crate::ast::{
-    BinOp, Expr, MatchArm, MatchPattern, Stmt,
+    Expr, MatchArm, MatchPattern, Stmt,
 };
 
-use crate::vm::op::Op;
+use crate::vm::op::{Op, Operand};
 use super::*;
 
 
@@ -212,9 +212,7 @@ impl Compiler {
                     arm_ends.push(self.emit(Op::Jump(0)));
                 }
                 MatchPattern::Case(pat) => {
-                    self.emit(Op::LoadLocal(subj_temp));
-                    self.compile_expr(pat)?;
-                    self.emit(Op::Bin(BinOp::Eq));
+                    self.emit_case_test(subj_temp, pat)?;
                     let jf = self.emit(Op::JumpIfFalse(0));
                     self.compile_block_body(&arm.body)?;
                     arm_ends.push(self.emit(Op::Jump(0)));
@@ -222,9 +220,7 @@ impl Compiler {
                     self.patch_jump(jf, next);
                 }
                 MatchPattern::IsType(type_name) => {
-                    self.emit(Op::LoadLocal(subj_temp));
-                    let ni = self.add_name(type_name);
-                    self.emit(Op::IsType(ni));
+                    self.emit_type_test(Operand::Local(subj_temp), type_name, false);
                     let jf = self.emit(Op::JumpIfFalse(0));
                     self.compile_block_body(&arm.body)?;
                     arm_ends.push(self.emit(Op::Jump(0)));

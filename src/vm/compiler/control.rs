@@ -5,10 +5,10 @@
 
 
 use crate::ast::{
-    BinOp, ExceptHandler, Expr, MatchArm, MatchPattern, Stmt,
+    ExceptHandler, Expr, MatchArm, MatchPattern, Stmt,
 };
 
-use crate::vm::op::Op;
+use crate::vm::op::{Op, Operand};
 use super::*;
 
 
@@ -272,9 +272,7 @@ impl Compiler {
                     // 以降のアームは到達不能だが害はない（emit を続けても正しさは保たれる）。
                 }
                 MatchPattern::Case(pattern_expr) => {
-                    self.emit(Op::LoadLocal(temp));
-                    self.compile_expr(pattern_expr)?;
-                    self.emit(Op::Bin(BinOp::Eq)); // subject == pattern（apply_binop_dyn 委譲）
+                    self.emit_case_test(temp, pattern_expr)?;
                     let jf = self.emit(Op::JumpIfFalse(0));
                     self.compile_block_body(&arm.body)?;
                     end_jumps.push(self.emit(Op::Jump(0)));
@@ -282,9 +280,7 @@ impl Compiler {
                     self.patch_jump(jf, next);
                 }
                 MatchPattern::IsType(type_name) => {
-                    self.emit(Op::LoadLocal(temp));
-                    let ni = self.add_name(type_name);
-                    self.emit(Op::IsType(ni));
+                    self.emit_type_test(Operand::Local(temp), type_name, false);
                     let jf = self.emit(Op::JumpIfFalse(0));
                     self.compile_block_body(&arm.body)?;
                     end_jumps.push(self.emit(Op::Jump(0)));

@@ -36,6 +36,52 @@ fn values() -> Vec<Value> {
     ]
 }
 
+/// `==` の速い道は、今までの入口（`apply_binop_dyn`）と同じ答え（speed_plan.md 3-14）: 値の種類の総当たりと、インスタンス
+/// （演算子のメソッドなし・あり）・enum のメンバー（同じ enum の同じ値・違う値、違う enum）。
+#[test]
+fn eq_fast_agrees_with_the_entry() {
+    use crate::interpreter::value::alloc_class_id;
+    let mut interp = Interpreter::new();
+    let instance = |class: &Rc<ClassValue>| Value::Instance(Rc::new(RefCell::new(InstanceData::new_empty(class.clone(), 0))));
+    let plain_class = Rc::new(ClassValue::synthetic("Plain", alloc_class_id()));
+    let mut all = values();
+    all.extend([instance(&plain_class), instance(&plain_class)]);
+    all.push(Value::Set(Rc::new(RefCell::new(vec![Value::Int(1)].into()))));
+    let ran = crate::interpreter::tests::run_interp(
+        "enum First:
+    A
+    B
+enum Second:
+    A
+class Eq:
+    mut n: int
+    fn __eq__(self, let other: Any) -> bool:
+        return True
+let ms: list[Any] = [First.A, First.B, Second.A]
+let e = Eq(1)
+",
+    );
+    let Some(Value::List(members)) = ran.get_val("ms") else { panic!("ms") };
+    all.extend(members.borrow().iter().cloned());
+    let mut decided = 0;
+    for a in &all {
+        for b in &all {
+            let slow = interp.apply_binop_dyn(&BinOp::Eq, a.clone(), b.clone()).unwrap();
+            if let Some(eq) = eq_fast(a, b) {
+                assert!(matches!(slow, Value::Bool(s) if s == eq), "{a:?} == {b:?}: {eq}, {slow:?}");
+                decided += 1;
+            }
+        }
+    }
+    assert!(decided > 150, "the fast path is used ({decided})");
+    // `None` と比べるインスタンスも、演算子のメソッドがあればメソッドへ
+    assert_eq!(eq_fast(&instance(&plain_class), &Value::None), Some(false));
+    let e = ran.get_val("e").unwrap();
+    for other in [Value::None, Value::Int(1), e.clone()] {
+        assert_eq!((eq_fast(&e, &other), eq_fast(&other, &e)), (None, None), "{other:?}");
+    }
+}
+
 /// `in` の速い道は、要素を順に比べた答え（`contains_eq`）・辞書の一般の道と同じ。
 #[test]
 fn contains_fast_agrees_with_the_entry() {

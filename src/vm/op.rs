@@ -88,6 +88,38 @@ impl TypeTag {
     }
 }
 
+/// 命令が値を読む場所（[`Op::Test`] / [`Op::IsType`]・speed_plan.md 3-14）。なるべく**写さずに借りて**読む。
+/// ⚠ `Member` は読むのに失敗しうる・利用者のコードを呼びうる（名前空間の属性など）ので、書いた順に読めるところにだけ置く（右の
+///   値。左に置くのは、右が `Stack` でないときだけ）。
+/// ⚠ `Stack` の値は命令が捨てる。局所変数・定数は積まないので、積み場の深さは `Stack` の数だけ変わる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operand {
+    /// 積み場の値（2 つとも `Stack` なら、左が下・右が頂上）
+    Stack,
+    /// `locals[slot]`
+    Local(u16),
+    /// `consts[idx]`
+    Const(u16),
+    /// `大域の名前.属性`（`Color.GREEN` など・`Chunk::global_members` の番号）。`LoadGlobal` + `GetAttr` と同じ値
+    Member(u16),
+}
+
+impl Operand {
+    /// 局所変数の欄の番号（ほかの場所なら `None`）。debug ビルドの欄の検査（`storage_operands`）が使う。
+    #[cfg(debug_assertions)]
+    pub fn slot(self) -> Option<u16> {
+        match self {
+            Operand::Local(s) => Some(s),
+            Operand::Stack | Operand::Const(_) | Operand::Member(_) => None,
+        }
+    }
+
+    /// 積み場から読むか。
+    pub fn on_stack(self) -> bool {
+        self == Operand::Stack
+    }
+}
+
 /// `"list[T]"` から要素型 `"T"` を取り出す（#43）。`"list"` や他の型は `None`。
 /// ⚠ `Interpreter::check_loop_yield_type` が実行時にしている抽出と**同じ規則**。
 /// こちらはコンパイル時に 1 回だけ行う。
@@ -207,6 +239,12 @@ pub enum Op {
     BinLocalLocal(u16, u16, BinOp),
     /// 超命令: `local[a] <op> consts[idx]` を融合。`LoadLocal(a); Const(idx); Bin(op)` と同一。
     BinLocalConst(u16, u32, BinOp),
+    /// `左 <op> 右` の `==` / `!=` / `in` / `not in`（speed_plan.md 3-14・[`BinOp`] はこの 4 つだけ）: 左・右（[`Operand`]）を借りて
+    /// 読み、結果の真偽値を push する。`左; 右; Bin(op)` と同じ結果で、局所変数・定数を写して積まない（`Rc` の増減と命令の振り分けが
+    /// 消える）。借りたまま決まる形（`eq_fast` / `contains_fast`）だけを計算し、ほか（演算子のメソッド・CPython の物・誤り）は値を
+    /// 写して `apply_binop_dyn`（型検査の注釈は使わない）。
+    /// ⚠ 左を積まない形は、右の評価が局所変数を束縛し直せないときだけ出す（`Compiler::may_rebind_locals`）。
+    Test(BinOp, Operand, Operand),
     // ── 型特化二項演算（#16 段階(b)/plan A）──
     // 型検査が両オペランド int/float と確定した箇所で emit。オペランドを **clone せず参照で読み**、
     // op ディスパッチと汎用フォールバックを畳んだ直接算術を行う（意味論は apply_bin_fast と同一）。
@@ -254,7 +292,6 @@ pub enum Op {
     SetAttrLocal(u16, u32),
     /// スタックトップ2つを入れ替える（複合属性代入で rhs を先に評価しつつ演算順を保つため）。
     Swap,
-    /// 型判定: pop v, push Bool(value_is_type(v, names[name_idx]))（match の `is TypeName` パターン）。
     /// 超命令（#16 段階(b)(i)）: `local[slot].method(args)` を融合。
     /// `LoadLocal(slot); ...args...; CallMethod(..)` と同一意味論だが、レシーバをスタックへ
     /// 積まず frame から直接取るので op ディスパッチ 1 回と push/pop 1 組が消える。
@@ -276,7 +313,9 @@ pub enum Op {
     /// `(slot, a の名前の番号, b の名前の番号)`（名前の番号が IC の番号も兼ねる）。途中のインスタンス `local.a` を写してスタックへ積まず、
     /// 両方の IC が当たれば借用したまま `b` を読む。外れたら 2 命令と同じ手順（`get_attr_local_value` → `get_attr_value`）。
     GetAttrLocal2(u16, u32, u32),
-    IsType(u32),
+    /// `x is T` / `x is not T`（`match` の `is T:` の腕も）: 値（[`Operand`]）を借りて判定し、真偽値を push する。`chunk.type_tests[idx]`
+    /// が T の名前・否定・覚えた答えを持つ（speed_plan.md 3-14・`value_is_type` と同じ答え）。
+    IsType(Operand, u32),
     // ── 動的型検査（#16 段階(b)(ii)・`CheckBefore` 指示の消費）──
     // 型検査が「使用前に動的検査が要る」と印を付けたノードに対応する op。
     // これらが無い間は `mustbe`/`=>` を含む関数が**丸ごとツリーウォークへ bail** していた。

@@ -9,7 +9,7 @@ use crate::ast::{
 };
 use crate::interpreter::{FastBuiltin, FastMethod, Value};
 
-use crate::vm::op::Op;
+use crate::vm::op::{Op, Operand};
 use super::*;
 
 
@@ -344,7 +344,9 @@ impl Compiler {
                 _ => {
                     // 超命令融合（#2）＋型特化（plan A）: 単純オペランドなら LoadLocal…+Bin を1命令に。
                     // ⚠ 融合対象は単純オペランドだけなのでブロック式は来ない（深さ伝播は不要）。
-                    if !self.try_emit_bin_fused(left, right, op, *node_id) {
+                    if !self.try_emit_test(left, right, op, *node_id, pending)?
+                        && !self.try_emit_bin_fused(left, right, op, *node_id)
+                    {
                         use crate::type_check::BinOperandKind as K;
                         self.pending = pending;
                         self.compile_expr(left)?;
@@ -715,13 +717,11 @@ impl Compiler {
             // 型検査が付けた `CheckBefore` 指示を消費して検査 op を出す。
             // 指示が無い（＝未採番ノード等）場合も**保守的に検査を出す**: 検査を落とす方向へは倒さない。
             Expr::IsType { expr, negated, type_name, .. } => {
-                self.compile_expr(expr)?;
-                let ni = self.add_name(type_name);
-                self.emit(Op::IsType(ni));
-                if *negated {
-                    // `Op::Un(Not)` は Bool に対し `!b` を返す（eval の negated 分岐と同一）。
-                    self.emit(Op::Un(crate::ast::UnaryOp::Not));
+                let at = self.direct_operand(expr);
+                if at.is_none() {
+                    self.compile_expr(expr)?;
                 }
+                self.emit_type_test(at.unwrap_or(Operand::Stack), type_name, *negated);
             }
             // ⚠ 型検査は `mustbe` / `=>` にいつも `CheckBefore` を付ける。付いていない（注釈の無いコンパイル）なら検査が
             //   要るか判らないので、**検査する**（ツリーウォークと同じ・省く方へは倒さない）。⚠ 以前はここで諦めていた。
