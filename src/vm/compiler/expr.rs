@@ -458,6 +458,15 @@ impl Compiler {
                     // ── VM 対応組み込み（print/range/len）── 評価済み引数で直接呼ぶ。
                     // ローカル slot に同名（シャドウ）がなければ組み込みとして扱う。
                     if is_vm_builtin(name) && !self.slots.contains_key(name) {
+                        // 引数が局所変数かリテラル 1 つなら、積まずに借りて計算する（speed_plan.md 3-3）
+                        let id = FastBuiltin::from_name(name);
+                        if let (true, [crate::ast::CallArg::Positional(x)]) = (id != FastBuiltin::Other, &args[..]) {
+                            if let Some(at) = self.direct_operand(x) {
+                                let ni = self.add_name(name);
+                                self.emit(Op::CallBuiltin1(id, at, ni));
+                                return Some(());
+                            }
+                        }
                         // 組み込みは mut_mask 不要。
                         // 組み込みは `mut` ポインタ引数を取らないので書き戻し記録は不要（#48）。
                         let (_, kw) = self.compile_call_args(args, None)?;

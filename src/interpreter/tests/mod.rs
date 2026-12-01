@@ -126,7 +126,7 @@ fn run_get(src: &str, var: &str) -> Value {
 ///   （`editor_import_resolution_plan.md` 1-2）、型の出所（`py_calculator.py`）は構文解析の時点で
 ///   見つからなければならない。以前は構文解析が見つけられず、黙って型なしで通っていた。
 #[cfg(feature = "native")]
-fn run_py_get(src: &str, var: &str) -> Value {
+pub(crate) fn run_py_get(src: &str, var: &str) -> Value {
     let (stmts, mut interp) =
         prepare_at(src, Some(std::path::PathBuf::from("examples/interop/test_modules"))).unwrap();
     interp.add_python_search_dir(std::path::PathBuf::from("examples"));
@@ -497,6 +497,45 @@ mod bin_specialization_invariants {
                 )
             })
             .count()
+    }
+
+    /// 番号を持つ組み込みの、引数が局所変数かリテラル 1 つの呼び出しは、引数を積まない（speed_plan.md 3-3）。ほかの引数・
+    /// 番号の無い組み込み・同じ名前のローカルは、今までの呼び出し。
+    #[test]
+    fn one_argument_builtins_read_their_argument_in_place() {
+        use crate::vm::op::Operand::{Const, Local};
+        let ops = |body: &str| {
+            let src = format!("class K:\n    mut s: str\nfn f(let s: str, let xs: list[int], let k: K, let n: int) -> Any:\n    return {body}\n");
+            compile(&src, "f")
+        };
+        for (body, at) in [("len(s)", Local(0)), ("len(xs)", Local(1)), ("sorted(xs)", Local(1)), ("abs(n)", Local(3)), ("len(\"abc\")", Const(0))] {
+            let code = ops(body);
+            assert!(code.iter().any(|o| matches!(o, Op::CallBuiltin1(_, x, _) if *x == at)), "{body}: {code:?}");
+            assert!(!code.iter().any(|o| matches!(o, Op::LoadLocal(_) | Op::Const(_))), "{body}: {code:?}");
+        }
+        for body in ["len(k.s)", "max(n, 1)", "sum(xs)", "len(s + s)"] {
+            let code = ops(body);
+            assert!(!code.iter().any(|o| matches!(o, Op::CallBuiltin1(..))), "{body}: {code:?}");
+        }
+    }
+
+    /// ブロック式・内包の結果は、一時の欄から取り出す（`TakeLocal`・speed_plan.md 3-3）。写して読むと、欄が参照を持ち続けて、
+    /// 束縛が結果を丸ごと写す。変数の読みは今までどおり写す。
+    #[test]
+    fn results_of_block_expressions_are_taken_out_of_their_slot() {
+        let bodies = [
+            ("[x for x in xs]", 2),
+            ("if n == 1 ->int:\n        block_return 1\n    else:\n        block_return 2", 1),
+            ("block ->int:\n        block_return n", 2),
+            ("match n ->int:\n        case 1:\n            block_return 2\n        case _:\n            block_return 3", 1),
+            ("for x in xs ->list[int]:\n        loop_yield x", 2),
+            ("while n < 0 ->list[int]:\n        loop_yield n", 2),
+            ("xs", 0),
+        ];
+        for (body, count) in bodies {
+            let code = compile(&format!("fn f(let xs: list[int], let n: int) -> Any:\n    let r = {body}\n    return r\n"), "f");
+            assert_eq!(code.iter().filter(|o| matches!(o, Op::TakeLocal(_))).count(), count, "{body}: {code:?}");
+        }
     }
 
     /// 判定の命令は、局所変数・リテラル・`大域.属性` を積まずに読む（speed_plan.md 3-14）。`Stack` になるのは、ほかの式と、

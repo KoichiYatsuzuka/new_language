@@ -498,7 +498,7 @@ fn verify_storage_indices(chunk: &Chunk, local_names: &[String], n_params: usize
 fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 2]) {
     use crate::vm::op::Op;
         match op {
-            Op::LoadLocal(a0) => ([Some(*a0), None], [None, None]),
+            Op::LoadLocal(a0) | Op::TakeLocal(a0) => ([Some(*a0), None], [None, None]),
             Op::StoreLocal(a0) => ([Some(*a0), None], [None, None]),
             Op::StoreLocalDeepCopy(a0) => ([Some(*a0), None], [None, None]),
             Op::StoreLocalCopyFreeze(a0) => ([Some(*a0), None], [None, None]),
@@ -508,7 +508,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             Op::BinLocalLocal(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
             Op::BinLocalConst(a0, _, _) => ([Some(*a0), None], [None, None]),
             Op::Test(_, a, b) => ([a.slot(), b.slot()], [None, None]),
-            Op::IsType(a, _) => ([a.slot(), None], [None, None]),
+            Op::IsType(a, _) | Op::CallBuiltin1(_, a, _) => ([a.slot(), None], [None, None]),
             Op::IntBinLL(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
             Op::IntBinLC(a0, _, _) => ([Some(*a0), None], [None, None]),
             Op::FloatBinLL(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),

@@ -1,0 +1,85 @@
+# one_argument_calls.ar — 引数が局所変数かリテラル 1 つの組み込みと、リストへの append（speed_plan.md 3-3）
+# 値を積まずに計算する形が、積んで呼ぶ形と同じ答え・同じ誤りになることを確かめる（特殊メソッドも）。
+from ...lib.check import check, check_eq
+
+class Sized3:
+    mut n: int
+    fn __len__(self) -> int:
+        return self.n
+
+class Plain:
+    mut n: int
+
+fn lengths(let xs: list[int], let s: str, let d: dict[str, int], let t: tuple[int, str], let z: Sized3) -> list[int]:
+    let b = b"abcd"
+    let st = {1, 2}
+    let fs = frozenset([1])
+    return [len(xs), len(s), len(d), len(t), len(z), len(b), len(st), len(fs), len("あいう"), len("")]
+
+fn others(let i: int, let f: float, let s: str, mut xs: list[int]) -> list[str]:
+    return [str(abs(i)), str(abs(f)), str(ord(s)), str(min(xs)), str(max(xs)), str(sorted(xs)), str(sorted("cab")), str(len(xs)), str(abs(3))]
+
+fn failures(let empty: list[int], let word: str) -> list[str]:
+    mut out: list[str] = []
+    try:
+        out.append(str(min(empty)))
+    except ValueError as err:
+        out.append(str(err))
+    try:
+        out.append(str(ord(word)))
+    except TypeError as err:
+        out.append(str(err))
+    return out
+
+# 局所の関数・捕捉した変数・ループの変数
+fn scopes() -> list[int]:
+    mut xs = [1, 2, 3]
+    fn count() -> int:
+        xs.append(4)
+        return len(xs)
+    mut out = [count(), len(xs)]
+    for row in [[1], [1, 2]]:
+        out.append(len(row))
+        out.append(len([len(row), 5]))
+    return out
+
+fn appends() -> None:
+    mut xs: list[Any] = []
+    let word = "a"
+    mut p = Plain(1)
+    mut inner = [1]
+    xs.append(1)
+    xs.append(word)
+    xs.append(2.5)
+    xs.append(None)
+    xs.append(True)
+    xs.append(p)
+    xs.append(inner)
+    p.n = 5
+    inner.append(2)
+    check_eq([str(xs[:5]), str(len(xs)), str(xs[6])], ["[1, 'a', 2.5, None, True]", "7", "[1]"], "append copies containers")
+    let q = xs[5]
+    if q is Plain:
+        check_eq(q.n, 1, "append copies instances")
+    mut tail = [3, 4]
+    check_eq([tail.pop(), tail.pop(), len(tail)], [4, 3, 0], "pop")
+    mut raised = False
+    try:
+        tail.pop()
+    except IndexError as err:
+        raised = True
+        check_eq(str(err), "pop from empty list", "the message")
+    check(raised, "pop of an empty list")
+    mut rows: list[list[int]] = [[], []]
+    for k in range(4):
+        rows[k % 2].append(k)
+    check_eq(rows, [[0, 2], [1, 3]], "append to an element")
+
+check_eq(lengths([1, 2, 3], "abc", {"a": 1}, (1, "x"), Sized3(7)), [3, 3, 1, 2, 7, 4, 2, 1, 3, 0], "len")
+check_eq(others(-3, -2.5, "a", [3, 1, 2]), ["3", "2.5", "97", "1", "3", "[1, 2, 3]", "['a', 'b', 'c']", "3", "3"], "other builtins")
+let messages = failures([], "ab")
+check("empty" in messages[0], "min of an empty list: " + messages[0])
+check("ord()" in messages[1], "ord of two characters: " + messages[1])
+check_eq(scopes(), [4, 4, 1, 2, 2, 2], "local variables")
+appends()
+print("ok")

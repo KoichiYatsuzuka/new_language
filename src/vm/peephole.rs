@@ -81,6 +81,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::MetaInfo(_)
         | Op::Nil
         | Op::LoadLocal(_)
+        | Op::TakeLocal(_)
         | Op::LoadGlobal(_, _)
         | Op::StoreGlobal(_, _)
         | Op::StoreName(_)
@@ -124,6 +125,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::MustBe(_, _)
         | Op::Cast(_)
         | Op::CallBuiltin(_, _, _)
+        | Op::CallBuiltin1(_, _, _)
         | Op::CallType(_, _, _, _, _)
         | Op::GetIter
         | Op::GetIterChecked(_)

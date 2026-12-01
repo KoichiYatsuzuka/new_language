@@ -70,7 +70,7 @@ impl Compiler {
         // 正常フォールスルー: 値 = 蓄積リスト or None（蓄積先を持たなければ常に None）。
         match yield_slot {
             Some(s) => {
-                self.emit(Op::LoadLocal(s));
+                self.emit(Op::TakeLocal(s));
                 self.emit(Op::ListOrNone);
             }
             None => {
@@ -83,7 +83,7 @@ impl Compiler {
         for j in ctx.end_jumps {
             self.patch_jump(j, br_end);
         }
-        self.emit(Op::LoadLocal(result_slot));
+        self.emit(Op::TakeLocal(result_slot));
         let expr_end = self.here();
         self.patch_jump(after_normal, expr_end);
         self.free_temp(); // result_slot
@@ -158,7 +158,7 @@ impl Compiler {
         for j in ctx.end_jumps {
             self.patch_jump(j, end);
         }
-        self.emit(Op::LoadLocal(result_slot)); // block_return 値 or None
+        self.emit(Op::TakeLocal(result_slot)); // block_return 値 or None
         self.free_temp();
         Some(())
     }
@@ -237,7 +237,7 @@ impl Compiler {
         for j in ctx.end_jumps {
             self.patch_jump(j, end);
         }
-        self.emit(Op::LoadLocal(result_slot));
+        self.emit(Op::TakeLocal(result_slot));
         self.free_temp(); // result_slot
         self.free_temp(); // subj_temp
         Some(())
@@ -349,7 +349,7 @@ impl Compiler {
             self.patch_jump(j, normal_end);
         }
         let block_ctx = self.block_ctxs.pop().unwrap();
-        self.emit(Op::LoadLocal(yield_slot));
+        self.emit(Op::TakeLocal(yield_slot));
         self.emit(Op::ListOrNone);
         let after_normal = self.emit(Op::Jump(0)); // → EXPR_END
         // BR_END: block_return → result_slot。
@@ -357,7 +357,7 @@ impl Compiler {
         for j in block_ctx.end_jumps {
             self.patch_jump(j, br_end);
         }
-        self.emit(Op::LoadLocal(result_slot));
+        self.emit(Op::TakeLocal(result_slot));
         let expr_end = self.here();
         self.patch_jump(after_normal, expr_end);
         self.free_for_head(&head); // iter_temp（`range` は数の欄 3 つ）
@@ -426,14 +426,14 @@ impl Compiler {
             self.patch_jump(j, normal_end);
         }
         let block_ctx = self.block_ctxs.pop().unwrap();
-        self.emit(Op::LoadLocal(yield_slot));
+        self.emit(Op::TakeLocal(yield_slot));
         self.emit(Op::ListOrNone);
         let after_normal = self.emit(Op::Jump(0));
         let br_end = self.here();
         for j in block_ctx.end_jumps {
             self.patch_jump(j, br_end);
         }
-        self.emit(Op::LoadLocal(result_slot));
+        self.emit(Op::TakeLocal(result_slot));
         let expr_end = self.here();
         self.patch_jump(after_normal, expr_end);
         self.free_temp(); // result_slot

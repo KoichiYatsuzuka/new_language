@@ -88,7 +88,7 @@ impl TypeTag {
     }
 }
 
-/// 命令が値を読む場所（[`Op::Test`] / [`Op::IsType`]・speed_plan.md 3-14）。なるべく**写さずに借りて**読む。
+/// 命令が値を読む場所（[`Op::Test`] / [`Op::IsType`] / [`Op::CallBuiltin1`]・speed_plan.md 3-14）。なるべく**写さずに借りて**読む。
 /// ⚠ `Member` は読むのに失敗しうる・利用者のコードを呼びうる（名前空間の属性など）ので、書いた順に読めるところにだけ置く（右の
 ///   値。左に置くのは、右が `Stack` でないときだけ）。
 /// ⚠ `Stack` の値は命令が捨てる。局所変数・定数は積まないので、積み場の深さは `Stack` の数だけ変わる。
@@ -136,6 +136,10 @@ pub enum Op {
     Nil,
     /// locals[slot] を push する（Resolution::Local / パラメータ / base ローカル読み）。
     LoadLocal(u16),
+    /// locals[slot] の値を**取り出して** push する（欄には `None` が残る・speed_plan.md 3-3）。ブロック式・内包の結果を入れた一時の欄の、
+    /// 最後の読みにだけ出す。`LoadLocal` だと欄が参照を 1 つ持ち続け、束縛が「共有している」とみなして結果を丸ごと写した
+    /// （`let ys = [f(x) for x in xs]` の 2 割）。
+    TakeLocal(u16),
     /// グローバル変数/関数の読み出し（呼び先の解決・#11 索引化）。未定義なら NameError。フィールド (name_idx, cache_idx)。
     /// `chunk.global_caches[cache_idx]` に `(slot_epoch, scopes[0] index)` を焼き、以後は名前ハッシュ
     /// 引きを飛ばして `scopes[0].slot(idx)` へ直接アクセスする（`freeze` で epoch が進めば自動再解決）。
@@ -329,6 +333,10 @@ pub enum Op {
     /// 番号を持つ組み込み（[`FastBuiltin`]）なら、名前で引く前に `builtin_fast` で計算する（speed_plan.md 2-13）。
     /// フィールド: (name_idx, argc, 番号)。
     CallBuiltin(u32, u16, FastBuiltin),
+    /// 番号を持つ組み込みの、引数が局所変数かリテラル 1 つの呼び出し（`len(xs)` など・speed_plan.md 3-3）: 値を積まずに借りて計算し、
+    /// 結果を push する。決まらなければ（誤り・特殊メソッド・利用者の束縛）、値を積んで `CallBuiltin` と同じ。
+    /// フィールド: (番号, 値の場所, name_idx)。
+    CallBuiltin1(FastBuiltin, Operand, u32),
     /// 型の名前の 1 引数の呼び出し（`int(x)` / `float(x)` / `str(x)` / `bool(x)`・speed_plan.md 2-13）: pop v, push 変換した値。
     /// 以前は `LoadGlobal`（型の値の複製＝文字列の確保）＋ `Call` で、`call_type_constructor_evaled` が名前の並びを総当たりして
     /// いた。大域に同名の利用者の束縛があれば、それを `Call` と同じ形で呼ぶ。

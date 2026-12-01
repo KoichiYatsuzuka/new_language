@@ -275,6 +275,11 @@ impl DictData {
         self.map.iter()
     }
 
+    /// 値を挿入順に走査するイテレータ（写さない）。
+    pub(crate) fn values(&self) -> impl Iterator<Item = &Value> + Clone {
+        self.map.values()
+    }
+
     /// すべてのキーを `Value` リストとして返す（挿入順）。
     pub fn all_keys(&self) -> Vec<Value> {
         self.map.keys().map(|k| k.key.clone()).collect()

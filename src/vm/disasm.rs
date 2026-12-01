@@ -44,6 +44,7 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::Const(i) => format!("CONST {i} = {:?}", chunk.consts.get(*i as usize)),
         Op::Nil => "NIL".to_string(),
         Op::LoadLocal(s) => format!("LOAD_LOCAL {s}"),
+        Op::TakeLocal(s) => format!("TAKE_LOCAL {s}"),
         Op::LoadGlobal(n, _) => format!("LOAD_GLOBAL {:?}", chunk.names.get(*n as usize)),
         Op::StoreGlobal(n, _) => format!("STORE_GLOBAL {:?}", chunk.names.get(*n as usize)),
         Op::Call(argc, mask, n, _, _) => {
@@ -140,6 +141,9 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         },
         Op::CallBuiltin(n, argc, _) => {
             format!("CALL_BUILTIN {:?} argc={argc}", chunk.names.get(*n as usize))
+        }
+        Op::CallBuiltin1(_, a, n) => {
+            format!("CALL_BUILTIN1 {:?} {}", chunk.names.get(*n as usize), operand(*a, chunk))
         }
         Op::CallType(_, n, mask, _, _) => {
             format!("CALL_TYPE {:?} mut_mask={mask:#x}", chunk.names.get(*n as usize))

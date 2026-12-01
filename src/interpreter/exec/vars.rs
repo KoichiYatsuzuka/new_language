@@ -135,10 +135,7 @@ impl Interpreter {
             Value::Set(items) => items.borrow().iter().any(any),
             Value::FrozenSet(items) => items.iter().any(any),
             Value::Tuple(t) => t.all_values().iter().any(any),
-            Value::Dict(d) => {
-                let d = d.borrow();
-                d.all_keys().iter().chain(d.all_items().iter()).any(any)
-            }
+            Value::Dict(d) => d.borrow().iter().any(|(k, v)| any(&k.key) || any(v)),
             _ => false,
         }
     }
@@ -177,12 +174,27 @@ impl Interpreter {
     ///   不変になる）、`let` はコピーしたがコレクションの中のインスタンスは不変にせず、関数の中の
     ///   `let x = <式>` はインスタンスのときしかコピーしなかった（`let item = xs[0]` が `xs[0]` と共有）。
     pub(crate) fn bind_copy_held(&mut self, mode: BindCopy, value: Value, held: Option<usize>) -> Result<Value, String> {
-        // 誰とも共有していない、数・文字列だけのリスト（作りたてのリテラル・スライス・`sorted` の結果）は、下の 3 つの検査
-        // （Python の物・共有・フリーズするインスタンス）の答えが決まっているので、1 度の走査で決めてそのまま束縛する
-        // （speed_plan.md 2-33。⚠ 3 度回ると `let ys = [1, 2, 3]` の束縛の 2 割だった）
+        // 共有していない値（作りたてのリテラル・スライス・関数の結果など）は写さない。Python の物・共有・フリーズするインスタンスの
+        // 有無を 1 度の走査で決める（speed_plan.md 3-3）。数・文字列だけのリストは、もっと短い走査で先に決める（2-33。下の走査
+        // だけにすると `let ys = [1, 2, 3]` が 60 → 67 ns になった）
         if let (Some(h), Value::List(rc)) = (held, &value) {
             if Self::plain_list_alone(rc, h) {
                 crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Bind, &value, true);
+                return Ok(value);
+            }
+        }
+        if let Some(h) = held {
+            let mut has_instance = false;
+            let unshared = match mode {
+                BindCopy::CopyFreeze => Self::walk_unshared::<true>(&value, 1 + h, &mut has_instance),
+                BindCopy::DeepCopy => Self::walk_unshared::<false>(&value, 1 + h, &mut has_instance),
+            };
+            if unshared {
+                crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Bind, &value, true);
+                // `fixed_list` のフリーズは、インスタンスを含まなくても使っていない確保を切り詰める
+                if mode == BindCopy::CopyFreeze && (has_instance || matches!(value, Value::FrozenList { .. })) {
+                    self.freeze_value_in_place(&value)?;
+                }
                 return Ok(value);
             }
         }
@@ -192,9 +204,8 @@ impl Interpreter {
         if mode == BindCopy::CopyFreeze && Self::contains_python_object(&value) {
             return Err(IMMUTABLE_PYTHON_OBJECT.to_string());
         }
-        let unshared = held.is_some_and(|h| Self::is_unshared(&value, 1 + h));
-        crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Bind, &value, unshared);
-        let copied = if unshared { value } else { Self::deep_copy_value(value) };
+        crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Bind, &value, false);
+        let copied = Self::deep_copy_value(value);
         if mode == BindCopy::CopyFreeze {
             self.freeze_value_in_place(&copied)?;
         }

@@ -1,0 +1,16 @@
+# native_dict_bindings.ar — コンパイル済みコードの辞書・frozenset の束縛（speed_plan.md 3-3・open_bugs.md の #19）
+# 誰とも共有していない辞書は写さない。変数・欄・容器が同じ辞書を持つときは写す（後の書き換えが互いに見えない）。
+# VM 側は gate/lang/variables/binding_copies.ar・gate/lang/variables/let_frozenset.ar。
+import test_modules.native_dict_bindings_module as m
+from ..lib.check import check_eq
+
+for turn in range(2):
+    check_eq(m.aliases(), [2, 1, 3, 1, 4], "variables that name one dict")
+    check_eq(m.literal_in_loop(2), [1, 10, 3, 11], "dict literals in a loop")
+    check_eq(m.from_calls(), [1, 20, 2, 30], "results of functions")
+    check_eq([m.chosen(True), m.chosen(False)], [[1, 2], [5, 2]], "a variable as the result of an if expression")
+    check_eq(m.stored(), [2, 3, 4, 1, 1, 1], "a dict stored in other values")
+    check_eq(m.arguments(), [41, 43, 3], "arguments")
+    check_eq(m.frozensets(), [5, 1], "a frozenset")
+    check_eq(m.comprehensions(3), [4, 6, 8, 1, 21], "comprehensions")
+print("ok")

@@ -1,0 +1,128 @@
+# py_binding_checks.ar — Python の物を含む値は `let` で受けられない（pandas_import_plan.md D-3・speed_plan.md 3-3）
+# 束縛の判定（Python の物・共有・フリーズ）を 1 度の走査にまとめても、Python の物はどこに入っていても見つかる。
+# ⚠ 型が `int` などでも CPython の物が届く入り口がある（open_bugs.md の #21）ので、型だけを見てこの検査を省いてはいけない。
+from ..lib.check import check, check_eq
+
+import[py] py_binding_checks_mod as pm
+
+class P:
+    mut x: int
+
+class Holds:
+    mut v: Any
+    fn __init__(mut self, mut v: Any) -> None:
+        self.v = v
+
+mut caught: list[str] = []
+
+fn note(let name: str, let text: str) -> None:
+    check("a Python object cannot be bound with `let`" in text, name + ": " + text)
+    caught.append(name)
+
+# ── 入れ物の中 ──
+fn inside() -> None:
+    mut obj = pm.box()
+    try:
+        let a = [1, obj]
+        caught.append("list: not stopped")
+    except TypeError as err:
+        note("list", str(err))
+    try:
+        let b = [[1], [2, obj]]
+        caught.append("nested: not stopped")
+    except TypeError as err:
+        note("nested", str(err))
+    try:
+        let c: dict[str, Any] = {"a": 1, "b": obj}
+        caught.append("dict value: not stopped")
+    except TypeError as err:
+        note("dict value", str(err))
+    try:
+        let e = (1, ("a", obj))
+        caught.append("tuple: not stopped")
+    except TypeError as err:
+        note("tuple", str(err))
+    try:
+        let f: list[Any] = [P(1), {"k": [obj]}]
+        caught.append("after an instance: not stopped")
+    except TypeError as err:
+        note("after an instance", str(err))
+    mut shared: list[Any] = [1, obj]
+    try:
+        let h = shared
+        caught.append("shared: not stopped")
+    except TypeError as err:
+        note("shared", str(err))
+    try:
+        let k = [pm.text]
+        caught.append("function: not stopped")
+    except TypeError as err:
+        note("function", str(err))
+
+# ── `mut` なら受けられる（中身は同じ物を指す）・インスタンスの欄の中は見ない ──
+fn allowed() -> None:
+    mut obj = pm.box()
+    mut xs: list[Any] = [1, obj]
+    mut ys = xs
+    mut d: dict[str, Any] = {"a": obj}
+    check_eq([len(xs), len(ys), len(d)], [2, 2, 1], "mut bindings")
+    let held = Holds(obj)
+    let helds = [Holds(obj), Holds(obj)]
+    check_eq(len(helds), 2, "a Python object in a field of an instance")
+
+# ── 型は `int`・実際の値は CPython の物 ──
+fn typed() -> None:
+    mut v: int = pm.big_value
+    try:
+        let a: int = pm.big_value
+        caught.append("variable: not stopped")
+    except TypeError as err:
+        note("variable", str(err))
+    try:
+        let b: list[int] = [1, v]
+        caught.append("list[int]: not stopped")
+    except TypeError as err:
+        note("list[int]", str(err))
+    try:
+        let c: dict[str, int] = {"a": v}
+        caught.append("dict[str, int]: not stopped")
+    except TypeError as err:
+        note("dict[str, int]", str(err))
+    mut h = pm.Holder()
+    try:
+        let d = [h.n]
+        caught.append("attribute: not stopped")
+    except TypeError as err:
+        note("attribute", str(err))
+    try:
+        let e = [[h.prop]]
+        caught.append("property: not stopped")
+    except TypeError as err:
+        note("property", str(err))
+    try:
+        let f = [v + 1]
+        caught.append("arithmetic: not stopped")
+    except TypeError as err:
+        note("arithmetic", str(err))
+
+fn callback(mut x: int) -> int:
+    try:
+        let a = [x]
+        caught.append("callback: not stopped")
+    except TypeError as err:
+        note("callback", str(err))
+    return 1
+
+inside()
+check_eq(caught, ["list", "nested", "dict value", "tuple", "after an instance", "shared", "function"], "inside containers")
+allowed()
+typed()
+check_eq(pm.call_with(callback), 1, "the callback ran")
+for mut n in pm.numbers():
+    try:
+        let a = [n]
+        caught.append("generator: not stopped")
+    except TypeError as err:
+        note("generator", str(err))
+check_eq(caught[7:], ["variable", "list[int]", "dict[str, int]", "attribute", "property", "arithmetic", "callback", "generator"], "values typed int")
+print("ok")

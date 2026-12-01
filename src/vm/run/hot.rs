@@ -17,6 +17,7 @@ pub(super) fn starts_hot(op: &Op) -> bool {
     matches!(
         op,
         Op::LoadLocal(_)
+            | Op::TakeLocal(_)
             | Op::StoreLocal(_)
             | Op::Pop
             | Op::Const(_)
@@ -87,7 +88,8 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
         loop {
             debug_assert!(ip < code_p.add(code.len()));
             match &*ip {
-                Op::LoadLocal(s) => {
+                // 何も持たない値なら、取り出しても写しても同じ（欄に残った数は読まれない）
+                Op::LoadLocal(s) | Op::TakeLocal(s) => {
                     let src = local!(*s);
                     if sp == limit || !is_plain(&*src) {
                         break;

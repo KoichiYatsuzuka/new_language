@@ -91,13 +91,58 @@ fn call_builtin_op(
     Ok(())
 }
 
+/// `Op::CallBuiltin1` の本体（speed_plan.md 3-3）。⚠ 腕に展開しない（`subscript_local_op` と同じ理由）。
+#[inline(never)]
+fn call_builtin1_op(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    id: FastBuiltin,
+    at: Operand,
+    name_idx: u32,
+) -> Result<(), String> {
+    if !interp.fast_builtin_is_shadowed(id) {
+        let top = buf.len() - at.on_stack() as usize;
+        if let Some(x) = operand_ref(interp, chunk, buf, base, at, top) {
+            // いちばん多い `len` は、番号の振り分けと値の受け渡しを通らずに数を直接置く
+            if let (FastBuiltin::Len, Some(n)) = (id, crate::interpreter::fast_len(x)) {
+                if at.on_stack() {
+                    pop_drop(buf);
+                }
+                ScalarImg::int(n).push(buf);
+                return Ok(());
+            }
+            if let Some(r) = interp.builtin_fast(id, std::slice::from_ref(x)) {
+                if at.on_stack() {
+                    pop_drop(buf);
+                }
+                buf.push(r);
+                return Ok(());
+            }
+        }
+    }
+    let x = load_operand(interp, chunk, buf, base, at)?;
+    buf.push(x);
+    call_builtin_op(interp, chunk, buf, name_idx, 1, id)
+}
+
 /// メソッド呼び出しの速い道（speed_plan.md 2-4）: 受け手が組み込みの値で、結果が決まるなら、引数（と、スタックに積んだ受け手）を
 /// 結果で置き換えて真。`local` は frame から直接読む受け手の位置（`None` ならスタックの引数の下）。
 /// ⚠ 偽のとき、引数はそのまま（名前の入口がやり直す）。
-#[inline]
+/// ⚠ 一般の道（`call_method_op`・大きな枠）とは別の関数にする（speed_plan.md 3-3）。
+#[inline(never)]
 fn call_method_fast(interp: &Interpreter, buf: &mut Vec<Value>, local: Option<usize>, argc: usize, id: FastMethod) -> bool {
     let at = buf.len() - argc;
     let (below, args) = buf.split_at_mut(at);
+    // リストの変数へ数・文字列を足す `xs.append(v)` は、結果（`None`）を受け渡さずに引数の場所へ置く（speed_plan.md 3-3・
+    // `method_fast` と同じ結果。数・文字列は写さずに入る。⚠ `copy_stats` の計測では入口を数えるので通らない）
+    if let (FastMethod::Append, Some(i), [v]) = (id, local, &mut *args) {
+        if let (Value::List(items), true) = (&below[i], !cfg!(feature = "copy_stats") && Interpreter::is_plain_scalar(v)) {
+            items.borrow_mut().push(std::mem::replace(v, Value::None));
+            return true;
+        }
+    }
     let Some(r) = interp.method_fast(id, &below[local.unwrap_or(at.wrapping_sub(1))], args) else { return false };
     buf.truncate(if local.is_some() { at } else { at - 1 });
     buf.push(r);
@@ -121,11 +166,7 @@ fn call_method_op<const FRAMES: bool>(
     argc: usize,
     mut_mask: u32,
     node_id: &u32,
-    id: FastMethod,
 ) -> Result<bool, String> {
-    if id != FastMethod::Other && call_method_fast(interp, buf, local, argc, id) {
-        return Ok(false);
-    }
     let split = buf.len() - argc;
     // IC の当たる単一のメソッドを位置引数だけで呼ぶなら、引数の並びを作らずに呼ぶ（speed_plan.md 3-1）。外れたら何も変えずに下へ
     let recv_at = local.unwrap_or(split - 1);
@@ -1074,6 +1115,10 @@ pub(super) fn exec_op<const FRAMES: bool>(
     match &code[ip] {
         Op::Const(i) => buf.push(chunk.consts[*i as usize].clone()),
         Op::Nil => buf.push(Value::None),
+        Op::TakeLocal(s) => {
+            let v = std::mem::replace(&mut buf[base + *s as usize], Value::None);
+            buf.push(v);
+        }
         Op::LoadLocal(s) => {
             // 何も持たない値は種類の振り分けなしに 16 バイトで写す（call_speed_plan.md 4-2）
             if push_plain_copy(buf, base + *s as usize) {
@@ -1458,6 +1503,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
         Op::CallBuiltin(name_idx, argc, id) => {
             call_builtin_op(interp, chunk, buf, *name_idx, *argc as usize, *id)?;
         }
+        Op::CallBuiltin1(id, at, name_idx) => call_builtin1_op(interp, chunk, buf, base, *id, *at, *name_idx)?,
         Op::CallType(id, name_idx, mut_mask, span_idx, node_id) => {
             if !call_type_fast(interp, buf, *id) {
                 call_type_slow(interp, chunk, buf, base, cells, *id, *name_idx, *mut_mask, *span_idx, *node_id)?;
@@ -1621,13 +1667,19 @@ pub(super) fn exec_op<const FRAMES: bool>(
         // 超命令（#16 段階(b)(i)）: レシーバを frame から直接取る。`CallMethod` と同一意味論。
         Op::CallMethodLocal(slot, name_idx, argc, mut_mask, node_id, id) => {
             let local = Some(base + *slot as usize);
-            if call_method_op::<FRAMES>(interp, chunk, buf, base, cells, local, *name_idx, *argc as usize, *mut_mask, node_id, *id)? {
+            if *id != FastMethod::Other && call_method_fast(interp, buf, local, *argc as usize, *id) {
+                return Ok(Flow::Next);
+            }
+            if call_method_op::<FRAMES>(interp, chunk, buf, base, cells, local, *name_idx, *argc as usize, *mut_mask, node_id)? {
                 return Ok(Flow::Enter);
             }
             return Ok(Flow::NextAfterCall); // #1
         }
         Op::CallMethod(name_idx, argc, mut_mask, node_id, id) => {
-            if call_method_op::<FRAMES>(interp, chunk, buf, base, cells, None, *name_idx, *argc as usize, *mut_mask, node_id, *id)? {
+            if *id != FastMethod::Other && call_method_fast(interp, buf, None, *argc as usize, *id) {
+                return Ok(Flow::Next);
+            }
+            if call_method_op::<FRAMES>(interp, chunk, buf, base, cells, None, *name_idx, *argc as usize, *mut_mask, node_id)? {
                 return Ok(Flow::Enter);
             }
             return Ok(Flow::NextAfterCall); // #1
