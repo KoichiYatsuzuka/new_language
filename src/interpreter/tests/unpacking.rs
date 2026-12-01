@@ -188,6 +188,83 @@ fn test_zip_empty() {
     assert!(run("for a, b in zip():\n    pass\n").is_ok());
 }
 
+/// 2 つの値の組を作る反復子（speed_plan.md 3-7）は、組を作って取り出しても（`gen_next`）、作らずに取り出しても
+/// （`gen_next_pair`・VM の `ForIterPair`）、交ぜて取り出しても、同じ値を同じ順に渡して同じ所で尽きる。
+#[test]
+fn test_pair_iterators_give_the_same_values_with_and_without_tuples() {
+    use crate::interpreter::{GeneratorState, PairSource};
+    use std::{cell::RefCell, rc::Rc};
+    let values = |n: i64| Rc::new(RefCell::new(GeneratorState::materialized((0..n).map(Value::Int).collect())));
+    let generator = |s: PairSource| Rc::new(RefCell::new(GeneratorState::pairs(s)));
+    type Make<'a> = Box<dyn Fn() -> Rc<RefCell<GeneratorState>> + 'a>;
+    let makes: Vec<(Make, &str)> = vec![
+        (Box::new(|| generator(PairSource::Enumerate { source: values(3), next: 5 })), "5,0;6,1;7,2;"),
+        // 元が組を作る反復子（手元に並んでいない）
+        (
+            Box::new(|| {
+                let source = generator(PairSource::Enumerate { source: values(2), next: 0 });
+                generator(PairSource::Enumerate { source, next: i64::MAX })
+            }),
+            "9223372036854775807,(0, 0);-9223372036854775808,(1, 1);",
+        ),
+        (Box::new(|| generator(PairSource::Zip { first: values(2), second: values(4) })), "0,0;1,1;"),
+        (Box::new(|| generator(PairSource::Zip { first: values(4), second: values(2) })), "0,0;1,1;"),
+        (
+            Box::new(|| generator(PairSource::Items { entries: vec![(Value::str("k"), Value::Int(1)), (Value::Int(2), Value::None)], index: 0 })),
+            "k,1;2,None;",
+        ),
+        (Box::new(|| generator(PairSource::Items { entries: Vec::new(), index: 0 })), ""),
+    ];
+    let mut interp = Interpreter::new();
+    for (make, want) in &makes {
+        // 取り出し方: 0 = 組を作る・1 = 作らない・2 / 3 = 交互
+        for how in 0..4 {
+            let state = make();
+            let mut got = String::new();
+            for step in 0.. {
+                assert!(step < 10, "{want}: never ends");
+                let mut out = vec![Value::str("below")];
+                let tuples = how == 0 || (how >= 2 && step % 2 == how % 2);
+                let more = match tuples {
+                    true => match interp.gen_next(&state).unwrap() {
+                        Some(Value::Tuple(t)) => {
+                            out.extend(t.all_values().iter().cloned());
+                            true
+                        }
+                        Some(other) => panic!("{other:?}"),
+                        None => false,
+                    },
+                    // 尽きた後は組を作る反復子ではなくなる（`None`・一般の道も `None`）
+                    false => interp.gen_next_pair(&state, &mut out).unwrap().unwrap_or(false),
+                };
+                assert_eq!(out.len(), if more { 3 } else { 1 }, "{want}: values are added only when there are some");
+                if !more {
+                    break;
+                }
+                got += &format!("{},{};", interp.display(&out[1]), interp.display(&out[2]));
+            }
+            assert_eq!(got, *want, "taken in way {how}");
+            assert!(interp.gen_next(&state).unwrap().is_none() && interp.call_depth == 0);
+        }
+    }
+
+    // 組を作る反復子でないもの・実行中のもの・写したものには何もしない
+    let mut out = Vec::new();
+    assert_eq!(interp.gen_next_pair(&values(2), &mut out), Ok(None));
+    let running = makes[0].0();
+    running.borrow_mut().running = true;
+    assert_eq!(interp.gen_next_pair(&running, &mut out), Ok(None));
+    assert_eq!(interp.gen_next(&running).unwrap_err(), "ValueError: generator is already executing");
+    let Value::Generator(copy) = Value::Generator(makes[0].0()).deep_clone() else { panic!("deep_clone changed the kind") };
+    assert_eq!(interp.gen_next_pair(&copy, &mut out), Ok(None));
+    assert_eq!(interp.gen_next(&copy).unwrap_err(), "ValueError: cannot copy a suspended generator");
+    // 閉じたものは尽きている
+    let closed = makes[0].0();
+    interp.gen_close(&closed).unwrap();
+    assert!(interp.gen_next(&closed).unwrap().is_none());
+    assert!(out.is_empty());
+}
+
 /// for_tuple_target_mismatch_error のテスト。
 #[test]
 fn test_for_tuple_target_mismatch_error() {

@@ -176,6 +176,9 @@ impl LetShare {
 
 /// `let a, b = t` 1 件ぶんの分解情報（#27-c）。
 pub struct TupleDecl {
+    /// 束縛先が全部この関数の中（`slots` が空でない）で、`Wildcard` が無い（値の数が `targets` と同じでなければ誤り・
+    /// speed_plan.md 3-7）。
+    pub exact: bool,
     /// `let` の要素を共有するか写すか（known_bugs.md #59 の ②）。
     pub share: LetShare,
     pub targets: Vec<crate::ast::TupleTarget>,

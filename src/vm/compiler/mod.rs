@@ -516,7 +516,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             Op::GetAttrLocal(a0, _, _) => ([Some(*a0), None], [None, None]),
             Op::GetAttrLocal2(a0, _, _) => ([Some(*a0), None], [None, None]),
             Op::SetAttrLocal(a0, _) => ([Some(*a0), None], [None, None]),
-            Op::ForIter(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
+            Op::ForIter(a0, a1, _) | Op::ForIterPair(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
             // 数の欄は 3 つ続き（`slot..slot + 3`）なので、いちばん上を範囲の検査に出す
             Op::ForRangePrep(a0, _) => ([Some(*a0 + 2), None], [None, None]),
             Op::ForRange(a0, a1, _) => ([Some(*a0 + 2), Some(*a1)], [None, None]),
@@ -588,6 +588,8 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             | Op::MakeFn(_)
             | Op::EnumDef(_)
             | Op::LetTuple(_)
+            | Op::LetTupleParts(_, _)
+            | Op::DictItems(_)
             | Op::FreezeVar(_, _)
             | Op::EventSubscribe(_, _)
             | Op::EventUnsubscribe

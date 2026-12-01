@@ -579,8 +579,9 @@ impl Value {
                 //    意味のある複製が無い（CPython も generator の deepcopy を拒否する）。
                 //    `deep_clone` はエラーを返せないので**印だけ付けて最初の取り出しで落とす**。
                 //    印が無いと「黙って枯渇したジェネレータ」になり 🔴 サイレントに空を返す。
-                //    CPython の反復子（2-4）も同じ（取り出し途中の生成器は写せない）。
-                let poisoned = b.producer.is_some() || b.py_iter.is_some();
+                //    CPython の反復子（2-4）も同じ（取り出し途中の生成器は写せない）。`enumerate` / `zip`（3-7）も、元の反復子と
+                //    位置を共有しているので同じ。
+                let poisoned = b.producer.is_some() || b.py_iter.is_some() || b.pairs.is_some();
                 Value::Generator(Rc::new(RefCell::new(GeneratorState {
                     values: vals,
                     index: b.index,
@@ -589,6 +590,7 @@ impl Value {
                     poisoned,
                     py_iter: None,
                     py_check: None,
+                    pairs: None,
                 })))
             }
             Value::Class(rc) => Value::Class(Rc::new(rc.deep_clone())),

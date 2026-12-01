@@ -305,6 +305,15 @@ pub enum Op {
     /// `EndOfIteration` なら `exit_ip` へジャンプ、要素があれば `locals[target_slot]` へ束縛して継続。
     /// フィールドは (iter_slot, target_slot, exit_ip)。
     ForIter(u16, u16, u32),
+    /// `for a, b in ..` の 1 歩（speed_plan.md 3-7）: `locals[iter_slot]` の反復子を進めて 2 つの値を**順に push** し、尽きたら
+    /// `exit_ip` へジャンプ（呼び出し側は `UnpackTuple` の後と同じく逆順に受ける）。`enumerate` / `zip` のように組を 1 つずつ作る
+    /// 反復子（`GeneratorState::pairs`）なら、組を作らずに 2 つの値を受ける。ほかは `ForIter` ＋ `UnpackTuple` と同じ（要素を
+    /// `locals[sink_slot]` に受けて分解する・誤りの文言も同じ）。フィールドは (iter_slot, sink_slot, exit_ip)。
+    ForIterPair(u16, u16, u32),
+    /// `for k, v in <式>.items()` の入口（speed_plan.md 3-7）: スタックの頂上（受け手）が辞書なら、キーと値の組を 1 つずつ作る
+    /// 反復子に置き換えて、飛び先へジャンプ（飛び越えるのは `CallMethod` と `GetIter`）。辞書でなければ何もしない（受け手を残す）。
+    /// ⚠ `d.items()` はその時点の写しのリストを返す。このリストはほかから見えないので、反復子に置き換えても同じ。
+    DictItems(u32),
     /// `for t in range(..)` の入口（speed_plan.md 3-8・リストを作らない）: 引数 `argc` 個（1〜3）を pop し、組み込みの `range` で
     /// 引数が数なら `locals[slot] = start`・`locals[slot + 1] = stop`・`locals[slot + 2] = step`（どれも `Int`・規則は
     /// `range_bounds`）を書く。ほか（利用者が大域に `range` を束縛している・引数が数でない）は `CallBuiltin` + `GetIter` と同じく
@@ -430,6 +439,11 @@ pub enum Op {
     /// 束縛先が slot かグローバル宣言かは `TupleDecl::slots` が持つ。検査・エラー文言・
     /// `let` の freeze / `mut` の deep_copy はツリーウォークと同じ `let_tuple_values`。
     LetTuple(u32),
+    /// `let a, b = (x, y)`（右辺が組の表示・speed_plan.md 3-7）: `BuildTuple(n); LetTuple(idx)` と同じ結果。値が全部、数・文字列・
+    /// 真偽値・`None` なら、組を作らずに束縛先へ動かす（どれも写しても同じ値で、凍らせる物も無い）。ほかは組を作って `LetTuple` と
+    /// 同じ道を通る。コンパイラは、束縛先が全部この関数の中で（`TupleDecl::exact`）、数が `n` と同じときだけ出す。
+    /// フィールドは (tuple_decls の番号, n)。
+    LetTupleParts(u32, u16),
     /// `freeze x`（#27-c）。フィールドは (name_idx, span_idx)。
     ///
     /// 値はスタックに載せない。`exec_freeze` をそのまま呼ぶ（`__freeze__` の呼び出しや

@@ -12,7 +12,7 @@
 use super::op::Op;
 
 /// 宣言順の op 名（`op_index` の戻り値でそのまま索引できる）。
-pub const OP_NAMES: [&str; 108] = [
+pub const OP_NAMES: [&str; 111] = [
     "Const",
     "Nil",
     "LoadLocal",
@@ -121,6 +121,9 @@ pub const OP_NAMES: [&str; 108] = [
     "SetIndexLocal",
     "CallLocal",
     "CallGlobal",
+    "ForIterPair",
+    "DictItems",
+    "LetTupleParts",
 ];
 
 /// `Op` を宣言順のインデックスへ落とす。
@@ -240,5 +243,8 @@ pub fn op_index(op: &Op) -> u8 {
         Op::SetIndexLocal { .. } => 105,
         Op::CallLocal { .. } => 106,
         Op::CallGlobal { .. } => 107,
+        Op::ForIterPair { .. } => 108,
+        Op::DictItems { .. } => 109,
+        Op::LetTupleParts { .. } => 110,
     }
 }

@@ -249,7 +249,8 @@ impl Interpreter {
         prod: &mut crate::interpreter::GenProducer,
         throw: Option<&str>,
     ) -> Result<crate::vm::run::RunOutcome, String> {
-        self.push_call_name(&prod.name);
+        // 名前は写さずに積み、降ろすときに戻す（speed_plan.md 3-7。再開している間 `prod` の名前を読む所は無い）
+        self.call_stack.push((std::mem::take(&mut prod.name), self.vm_frames.len() as u32));
         // ジェネレータメソッドのアクセス制御・Self 依存ディスパッチのため張り直す。
         let prev_class = self.enter_class(prod.self_class.clone());
         // 本体は定義したモジュールの大域で走らせる（`FnValue::globals` と同じ・名前空間の分離）。
@@ -267,7 +268,9 @@ impl Interpreter {
         };
         self.switch_globals(prev_globals);
         self.leave_class(prev_class);
-        self.pop_call_name();
+        if let Some((name, _)) = self.call_stack.pop() {
+            prod.name = name;
+        }
         outcome
     }
 
@@ -301,10 +304,8 @@ impl Interpreter {
                 // 中断中のジェネレータを深くコピーしたもの（`async` 提出など）。
                 return Err("ValueError: cannot copy a suspended generator".to_string());
             }
-            if s.index < s.values.len() {
-                let v = s.values[s.index].clone();
-                s.index += 1;
-                return Ok(Some(v));
+            if let Some(v) = s.take_ready() {
+                return Ok(Some(v.clone()));
             }
             if s.running {
                 // CPython の `ValueError: generator already executing` 相当。
@@ -316,6 +317,15 @@ impl Interpreter {
                 s.running = true;
                 drop(s);
                 return self.py_iter_step(state, it);
+            }
+            // `enumerate` / `zip`（3-7）: 組を作る（`for a, b in ..` は組を作らずに `gen_next_pair` を直接呼ぶ）
+            if s.pairs.is_some() {
+                drop(s);
+                let mut pair = Vec::with_capacity(2);
+                return Ok(match self.gen_next_pair(state, &mut pair)? {
+                    Some(true) => Some(Value::Tuple(Rc::new(crate::interpreter::TupleData::new(pair)))),
+                    _ => None,
+                });
             }
             match s.producer.take() {
                 Some(p) => {
@@ -350,6 +360,75 @@ impl Interpreter {
             Ok(crate::vm::run::RunOutcome::Done(_)) => Ok(None),
             Err(e) => Err(e),
         }
+    }
+
+    /// 2 つの値の組を作る反復子（[`GeneratorState::pairs`]・speed_plan.md 3-7）なら 1 つ進め、2 つの値を `out` の後ろへ順に足して
+    /// `Some(true)`、尽きたら `Some(false)`（何も足さない）。ほかの反復子・先に渡す値がある・実行中・写したものは、何もせずに
+    /// `None`（呼ぶ側が [`Self::gen_next`] で進める。誤りもそちらが出す）。
+    ///
+    /// 誤りが起きたら反復子は尽きる（ジェネレータの本体が誤りで終わったときと同じ）。
+    pub(crate) fn gen_next_pair(
+        &mut self,
+        state: &Rc<RefCell<GeneratorState>>,
+        out: &mut Vec<Value>,
+    ) -> Result<Option<bool>, String> {
+        let mut source = {
+            let mut s = state.borrow_mut();
+            if s.poisoned || s.running || s.index < s.values.len() {
+                return Ok(None);
+            }
+            // 手元に並んでいる値を取るだけなら、借りたまま進める（利用者のコードは走らない）
+            if s.pairs.as_mut().is_some_and(|p| p.step_ready(out)) {
+                return Ok(Some(true));
+            }
+            match s.pairs.take() {
+                Some(p) => {
+                    s.running = true;
+                    p
+                }
+                None => return Ok(None),
+            }
+        }; // ⚠ 借用を落としてから元の反復子を進める（`gen_next` と同じ理由）
+        // 元の反復子も `enumerate` なら入れ子に Rust の関数を呼ぶので、呼び出しの深さを数える（止めないとスタックが溢れる）
+        let stepped = crate::vm::run::enter_depth(self).and_then(|()| {
+            let r = self.step_pair(&mut source, out);
+            self.call_depth -= 1;
+            r
+        });
+        let mut s = state.borrow_mut();
+        s.running = false;
+        if let Ok(true) = stepped {
+            s.pairs = Some(source);
+        }
+        stepped.map(Some)
+    }
+
+    /// [`Self::gen_next_pair`] の本体: `source` を 1 つ進める。
+    fn step_pair(&mut self, source: &mut crate::interpreter::PairSource, out: &mut Vec<Value>) -> Result<bool, String> {
+        use crate::interpreter::PairSource;
+        match source {
+            PairSource::Enumerate { source, next } => {
+                let Some(x) = self.gen_next(source)? else { return Ok(false) };
+                out.push(Value::Int(*next));
+                out.push(x);
+                *next = next.wrapping_add(1);
+            }
+            PairSource::Zip { first, second } => {
+                let Some(x) = self.gen_next(first)? else { return Ok(false) };
+                let y = match self.gen_next(second) {
+                    Ok(Some(y)) => y,
+                    Ok(None) => return Ok(false),
+                    // 2 つ目の列が `StopIteration` を出したら終わり（`next(second)` を受け止めるのと同じ）
+                    Err(e) if self.is_stop_iteration(&e) => return Ok(false),
+                    Err(e) => return Err(e),
+                };
+                out.push(x);
+                out.push(y);
+            }
+            // いつも手元に並んでいる（`step_ready`）ので、ここへ来るのは尽きたとき
+            PairSource::Items { .. } => return Ok(source.step_ready(out)),
+        }
+        Ok(true)
     }
 
     /// CPython の反復子を 1 つ進める（[`GeneratorState::py_iter`]・2-4）。尽きたら反復子を離す。`__next__` が投げたら
@@ -403,6 +482,7 @@ impl Interpreter {
             s.values.clear();
             s.index = 0;
             s.py_iter = None;
+            s.pairs = None;
             match s.producer.take() {
                 Some(p) => {
                     s.running = true;
@@ -512,6 +592,7 @@ impl Interpreter {
             poisoned: false,
             py_iter: None,
             py_check: None,
+            pairs: None,
         }));
         // ⚠ プログラム終了時に `finally` を走らせるため登録する（B13 段階 D）。
         //   `Weak` なので寿命は延びない。⚠ 伸長する前に死んだ参照を掃いて、

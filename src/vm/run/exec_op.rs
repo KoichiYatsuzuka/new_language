@@ -361,6 +361,22 @@ fn for_iter_next(
     }
 }
 
+/// 反復子の手元に並んでいる次の値を、ループ変数の欄へ直接写す（speed_plan.md 3-7）。真なら 1 つ進めた。偽なら何もしていない
+/// （並んでいる値が無い・Python の物〔束縛の検査が要る〕・ほかの種類の反復子。呼ぶ側が一般の道で進める）。
+/// ⚠ `gen_next` は値をメモリ経由で返すので、書いた直後の値を待つ。
+#[inline(never)]
+fn for_iter_ready(buf: &mut [Value], iter_idx: usize, target_idx: usize) -> bool {
+    let Ok([Value::Generator(state), target]) = buf.get_disjoint_mut([iter_idx, target_idx]) else { return false };
+    let Ok(mut state) = state.try_borrow_mut() else { return false };
+    match state.values.get(state.index) {
+        Some(Value::PyObject(_)) | None => return false,
+        Some(_) => {}
+    }
+    let Some(v) = state.take_ready() else { return false };
+    set_slot(target, v.clone());
+    true
+}
+
 /// [`for_iter_next`] の腕に展開しない版（`ForRange` で利用者の `range` を回すときだけ通る）。
 #[inline(never)]
 fn for_iter_next_cold(
@@ -372,6 +388,39 @@ fn for_iter_next_cold(
     target_idx: usize,
 ) -> Result<bool, String> {
     for_iter_next(interp, chunk, ip, buf, iter_idx, target_idx)
+}
+
+/// `Op::ForIterPair` の本体（speed_plan.md 3-7）: 2 つの値を積んで真、尽きたら偽。
+#[inline(never)]
+fn for_iter_pair(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    ip: usize,
+    buf: &mut Vec<Value>,
+    iter_idx: usize,
+    sink_idx: usize,
+) -> Result<bool, String> {
+    if let Value::Generator(state) = &buf[iter_idx] {
+        let state = state.clone();
+        if let Some(more) = interp.gen_next_pair(&state, buf)? {
+            return Ok(more);
+        }
+    }
+    if !for_iter_next(interp, chunk, ip, buf, iter_idx, sink_idx)? {
+        return Ok(false);
+    }
+    unpack_tuple(buf, sink_idx, 0, 2)?;
+    Ok(true)
+}
+
+/// `Op::DictItems` の本体（speed_plan.md 3-7）: 頂上が辞書なら反復子に置き換えて真。
+#[inline(never)]
+fn dict_items_iter(buf: &mut [Value]) -> bool {
+    let Some(top) = buf.last_mut() else { return false };
+    let Value::Dict(d) = &*top else { return false };
+    let entries = d.borrow().all_pairs();
+    *top = Interpreter::pair_iterator(crate::interpreter::PairSource::Items { entries, index: 0 });
+    true
 }
 
 /// `Op::ForRangePrep` の本体（speed_plan.md 3-8）。`c` は数の欄の先頭（`base + slot`）。
@@ -1031,7 +1080,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
             if matches!(v, Value::PyObject(_)) && !chunk.builtin_prelude {
                 implicit_binding_check(interp, &chunk.names[*ni as usize], &v)?;
             }
-            buf[base + *s as usize] = v;
+            set_slot(&mut buf[base + *s as usize], v);
         }
         Op::StoreLocalFromIdent(s, ni) => {
             let v = buf.pop().unwrap();
@@ -1370,8 +1419,21 @@ pub(super) fn exec_op<const FRAMES: bool>(
             buf.push(iter);
         }
         Op::ForIter(iter_slot, target_slot, exit_ip) => {
+            if for_iter_ready(buf, base + *iter_slot as usize, base + *target_slot as usize) {
+                return Ok(Flow::Next);
+            }
             if !for_iter_next(interp, chunk, ip, buf, base + *iter_slot as usize, base + *target_slot as usize)? {
                 return Ok(Flow::Jump(*exit_ip as usize));
+            }
+        }
+        Op::ForIterPair(iter_slot, sink_slot, exit_ip) => {
+            if !for_iter_pair(interp, chunk, ip, buf, base + *iter_slot as usize, base + *sink_slot as usize)? {
+                return Ok(Flow::Jump(*exit_ip as usize));
+            }
+        }
+        Op::DictItems(after) => {
+            if dict_items_iter(buf) {
+                return Ok(Flow::Jump(*after as usize));
             }
         }
         Op::ForRangePrep(slot, argc) => {
@@ -1714,6 +1776,9 @@ pub(super) fn exec_op<const FRAMES: bool>(
             // #27-c: `let a, b = t`。本体は `#[inline(never)]`（`exec_op` を太らせない）。
             let v = buf.pop().unwrap();
             let_tuple(interp, chunk, buf, base, cells, *i, v)?;
+        }
+        Op::LetTupleParts(i, n) => {
+            let_tuple_parts(interp, chunk, buf, base, cells, *i, *n)?;
         }
         Op::FreezeVar(ni, si) => {
             // #27-c: `freeze x`。意味論はツリーウォークと同じ 1 実装。

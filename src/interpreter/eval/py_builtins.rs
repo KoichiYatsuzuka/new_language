@@ -3,7 +3,7 @@
 // 振り分けは `eval/builtins.rs` の `eval_builtin_evaled` の腕。ここには本体だけを置く。
 // 名前は 3 つの表に載せること（`BUILTIN_VALUE_NAMES`・`VM_BUILTIN_NAMES`・型検査の `RUNTIME_BUILTIN_NAMES`）。
 
-use crate::interpreter::{ClassValue, Interpreter, Value};
+use crate::interpreter::{ClassValue, Interpreter, PairSource, Value};
 
 impl Interpreter {
     /// `isinstance(x, spec)`（タスク 2-1）。CPython の `object_recursive_isinstance` と同じ考え方:
@@ -806,19 +806,27 @@ impl Interpreter {
     /// 途中で抜ければ残りは取り出さない・元と位置を共有する（`enumerate(g)` の後で `next(g)` は続き）・無限の列も使える。
     /// ⚠ 以前は元を**先に全部取り出して**から組の列を作っていた（無限の列で終わらず、元は空になっていた）。
     pub(crate) fn py_enumerate(&mut self, iterable: Value, start: i64) -> Result<Value, String> {
-        let src = self.py_eager_iter(iterable)?;
-        self.py_call_lazy("__py_enumerate", vec![src, Value::Int(start)], "enumerate")
+        let source = self.py_iter_state(iterable)?;
+        Ok(Self::pair_iterator(PairSource::Enumerate { source, next: start }))
+    }
+
+    /// 2 つの値の組を作る反復子の値（`enumerate` / `zip` / `for k, v in d.items()`・speed_plan.md 3-7）。
+    /// ⚠ `enumerate` / `zip` は、以前は Arrow で書いたジェネレータ（`__py_enumerate` / `__py_zip2`）で、1 つ取り出すたびに本体を再開していた。
+    pub(crate) fn pair_iterator(source: PairSource) -> Value {
+        Value::Generator(std::rc::Rc::new(std::cell::RefCell::new(crate::interpreter::GeneratorState::pairs(source))))
     }
 
     /// `zip(*iterables)`。**遅延**のジェネレータ（タスク 3-5）。取り出すたびに各列を前から順に 1 つ進め、どれかが
     /// 尽きたらそこで終わる（それより後ろの列は進めない・CPython と同じ）。
     /// ⚠ 以前は全部の列を**先に最後まで取り出して**いた（長い方・無限の列も回し切った）。
     pub(crate) fn py_zip(&mut self, iterables: Vec<Value>) -> Result<Value, String> {
-        let its = iterables.into_iter().map(|v| self.py_eager_iter(v)).collect::<Result<Vec<_>, _>>()?;
-        // 2 つの列（いちばん多い形）は専用の本体（行のリストと `tuple` を作らないぶん倍ほど速い・同じ意味）。
-        if let [a, b] = its.as_slice() {
-            return self.py_call_lazy("__py_zip2", vec![a.clone(), b.clone()], "zip");
+        let its = iterables.into_iter().map(|v| self.py_iter_state(v)).collect::<Result<Vec<_>, _>>()?;
+        // 2 つの列（いちばん多い形）は、組を作る Rust の反復子（3-7）。ほかは Arrow で書いたジェネレータ。
+        if let [first, second] = its.as_slice() {
+            let (first, second) = (first.clone(), second.clone());
+            return Ok(Self::pair_iterator(PairSource::Zip { first, second }));
         }
+        let its = its.into_iter().map(Value::Generator).collect();
         self.py_call_lazy(
             "__py_zip",
             vec![Value::List(std::rc::Rc::new(std::cell::RefCell::new(its)))],
@@ -848,7 +856,7 @@ impl Interpreter {
 
     /// 誤りが `StopIteration`（その子の `EndOfIteration` を含む）か。送出した例外（`raise StopIteration`）なら
     /// それを取り除く（`next(it, default)` が受け止めるので）。
-    fn is_stop_iteration(&mut self, e: &str) -> bool {
+    pub(crate) fn is_stop_iteration(&mut self, e: &str) -> bool {
         if e == crate::interpreter::RAISE_SENTINEL {
             let is_stop = matches!(
                 self.current_exception.as_ref().map(|r| &r.exception),
@@ -1302,21 +1310,6 @@ gen __py_iter_call(f, sentinel) -> Any:
     while v != sentinel:
         yield v
         v = f()
-
-gen __py_enumerate(it, start) -> Any:
-    mut i = start
-    for x in it:
-        yield (i, x)
-        i = i + 1
-
-gen __py_zip2(a, b) -> Any:
-    for x in a:
-        mut y = None
-        try:
-            y = next(b)
-        except StopIteration:
-            break
-        yield (x, y)
 
 gen __py_zip(its) -> Any:
     mut going = len(its) > 0

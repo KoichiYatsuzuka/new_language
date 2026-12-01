@@ -66,6 +66,8 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         => Some(t),
         Op::StaticInit(_, t) => Some(t),
         Op::ForIter(_, _, t) => Some(t),
+        Op::ForIterPair(_, _, t) => Some(t),
+        Op::DictItems(t) => Some(t),
         Op::ForRange(_, _, t) => Some(t),
         // ── コード索引を持たない op ──
         // ⚠⚠ **`_` を書かない**。op を足すとここが止まり、
@@ -149,6 +151,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::EnumDef(_)
         | Op::UnpackTuple(_, _)
         | Op::LetTuple(_)
+        | Op::LetTupleParts(_, _)
         | Op::FreezeVar(_, _)
         | Op::EventSubscribe(_, _)
         | Op::EventUnsubscribe

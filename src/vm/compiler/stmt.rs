@@ -541,7 +541,7 @@ impl Compiler {
             }
         }
         // イテレータ（組み込みの `range(..)` なら数の欄）を取得して temp slot に格納（`emit_for_head`）。
-        let head = self.emit_for_head(iter)?;
+        let head = self.emit_for_head(iter, targets.len())?;
         // loop_start: ForIter（ForRange）で next。EndOfIteration なら exit へ、要素なら target へ束縛。
         let loop_start = self.here();
         let fi = self.emit(head.step(target_slot, 0)); // exit は後でパッチ
@@ -595,7 +595,9 @@ impl Compiler {
     /// speed_plan.md 3-8）、ほかは反復子の欄を 1 つ取る（`GetIter`・1 歩は `ForIter`）。
     /// ⚠ 組み込みかの判定は `Expr::Call` が `CallBuiltin` を出す判定と同じ（局所の束縛を見る）。大域の利用者の束縛は
     ///   `ForRangePrep` が実行時に見て、`CallBuiltin` と同じく利用者の `range` を呼ぶ。
-    pub(super) fn emit_for_head(&mut self, iter: &Expr) -> Option<ForHead> {
+    ///
+    /// `n_targets` はループ変数の数。2 つで `range` でなければ、1 歩は 2 つの値を積む `ForIterPair`（3-7）。
+    pub(super) fn emit_for_head(&mut self, iter: &Expr, n_targets: usize) -> Option<ForHead> {
         if let Some(args) = self.builtin_range_args(iter) {
             let slot = self.alloc_temp()?;
             self.alloc_temp()?; // slot + 1: stop
@@ -604,18 +606,42 @@ impl Compiler {
                 self.compile_expr(a)?;
             }
             self.emit(Op::ForRangePrep(slot, args.len() as u16));
-            return Some(ForHead { slot, range: true });
+            return Some(ForHead { slot, step: ForStep::Range });
         }
         let slot = self.alloc_temp()?;
-        self.compile_expr(iter)?;
-        self.emit_get_iter(iter);
+        if n_targets != 2 || self.emit_items_iter(iter)?.is_none() {
+            self.compile_expr(iter)?;
+            self.emit_get_iter(iter);
+        }
         self.emit(Op::StoreLocal(slot));
-        Some(ForHead { slot, range: false })
+        let step = if n_targets == 2 { ForStep::Pair } else { ForStep::One };
+        Some(ForHead { slot, step })
+    }
+
+    /// `iter` が引数の無い `<式>.items()` なら、受け手が辞書のときに組のリストを作らない反復子の入口（`DictItems`・speed_plan.md
+    /// 3-7）を出す。違う形なら何も出さずに `Some(None)`。受け手が辞書でなければ、`Expr::Call` と同じメソッド呼び出しと `GetIter`。
+    fn emit_items_iter(&mut self, iter: &Expr) -> Option<Option<()>> {
+        let Expr::Call { func, args, span, node_id, .. } = iter else { return Some(None) };
+        let Expr::Attr { object, attr, .. } = func.as_ref() else { return Some(None) };
+        if attr != "items" || !args.is_empty() || self.annotations.py_iter(*node_id).is_some() {
+            return Some(None);
+        }
+        self.record_ffi_call_info(*node_id, object, attr, span);
+        let recv_bit = if self.arg_is_mutable(object) { 0 } else { crate::vm::op::MASK_RECV_LET };
+        self.pending = None;
+        self.compile_expr(object)?;
+        let dict_items = self.emit(Op::DictItems(0));
+        let mask = recv_bit | self.disjoint_info_bit(0, *node_id) | self.trivial_bind_bit(0, *node_id);
+        let name = self.add_name(attr);
+        self.emit(Op::CallMethod(name, 0, mask, *node_id, crate::interpreter::FastMethod::from_name(attr)));
+        self.emit(Op::GetIter);
+        self.chunk.code[dict_items] = Op::DictItems(self.here());
+        Some(Some(()))
     }
 
     /// [`Self::emit_for_head`] が取った欄を返す。
     pub(super) fn free_for_head(&mut self, head: &ForHead) {
-        for _ in 0..if head.range { 3 } else { 1 } {
+        for _ in 0..if head.step == ForStep::Range { 3 } else { 1 } {
             self.free_temp();
         }
     }
@@ -681,7 +707,10 @@ impl Compiler {
             }
             return;
         }
-        self.emit(Op::UnpackTuple(target_slot, targets.len() as u16));
+        // `ForIterPair` は 2 つの値を積んである（3-7）
+        if !matches!(self.chunk.code[for_iter_ip], Op::ForIterPair(..)) {
+            self.emit(Op::UnpackTuple(target_slot, targets.len() as u16));
+        }
         for (t, ts) in targets.iter().zip(target_slots.iter()).rev() {
             match ts {
                 Some(slot) if mut_targets => self.emit(Op::StoreLocalDeepCopy(*slot)),
@@ -956,15 +985,34 @@ impl Compiler {
             LetBind::FromName(n) => crate::vm::chunk::LetShare::FromName(self.add_name(n)),
             LetBind::CopyFreezeName | LetBind::CopyFreezeExpr => crate::vm::chunk::LetShare::Copy,
         };
-        self.compile_expr(value)?;
+        let exact = any_slot && !targets.iter().any(|t| matches!(t, TupleTarget::Wildcard));
+        // 右辺が同じ数の組の表示なら、組を作らずに受ける（`LetTupleParts`・speed_plan.md 3-7）
+        let parts = match value {
+            Expr::Tuple(items) if exact && items.len() == targets.len() && !items.iter().any(|e| e.is_spread()) => Some(items),
+            _ => None,
+        };
+        match parts {
+            Some(items) => {
+                // `Expr::Tuple` と同じく、要素には深さを渡さない
+                self.pending = None;
+                for item in items {
+                    self.compile_expr(item.expr())?;
+                }
+            }
+            None => self.compile_expr(value)?,
+        }
         let i = u32::try_from(self.chunk.tuple_decls.len()).ok()?;
         self.chunk.tuple_decls.push(crate::vm::chunk::TupleDecl {
+            exact,
             share,
             targets: targets.to_vec(),
             slots: if any_slot { slots } else { Vec::new() },
             cells: if any_slot { cells } else { Vec::new() },
         });
-        self.emit(Op::LetTuple(i));
+        match parts {
+            Some(items) => self.emit(Op::LetTupleParts(i, u16::try_from(items.len()).ok()?)),
+            None => self.emit(Op::LetTuple(i)),
+        };
         Some(())
     }
 }
@@ -972,17 +1020,27 @@ impl Compiler {
 /// `for` の反復子の欄（[`Compiler::emit_for_head`]）。
 pub(super) struct ForHead {
     slot: u16,
-    /// 組み込みの `range(..)`: 数の欄が `slot..slot + 3`（`ForRangePrep` / `ForRange`・speed_plan.md 3-8）
-    range: bool,
+    step: ForStep,
+}
+
+/// `for` の 1 歩の形。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ForStep {
+    /// 反復子から 1 つ（`ForIter`）。
+    One,
+    /// 反復子から 2 つの値（`for a, b in ..`・`ForIterPair`・speed_plan.md 3-7）。
+    Pair,
+    /// 組み込みの `range(..)`: 数の欄が `slot..slot + 3`（`ForRangePrep` / `ForRange`・3-8）。
+    Range,
 }
 
 impl ForHead {
     /// 1 歩の命令（`exit` が飛び先）。
     pub(super) fn step(&self, target: u16, exit: u32) -> Op {
-        if self.range {
-            Op::ForRange(self.slot, target, exit)
-        } else {
-            Op::ForIter(self.slot, target, exit)
+        match self.step {
+            ForStep::One => Op::ForIter(self.slot, target, exit),
+            ForStep::Pair => Op::ForIterPair(self.slot, target, exit),
+            ForStep::Range => Op::ForRange(self.slot, target, exit),
         }
     }
 }

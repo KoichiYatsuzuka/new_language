@@ -323,7 +323,7 @@ impl Compiler {
         self.emit(Op::StoreLocal(yield_slot));
         let result_slot = self.alloc_temp()?;
         // 反復子（組み込みの `range(..)` なら数の欄・`compile_for` と同じ `emit_for_head`）
-        let head = self.emit_for_head(iter)?;
+        let head = self.emit_for_head(iter, targets.len())?;
         let loop_start = self.here();
         let fi = self.emit(head.step(target_slot, 0)); // exit → NORMAL_END
         // タプル分解: 要素を push して**逆順**に StoreLocal で受ける（`compile_for` と同一・D-11 の束縛の規則も）。
