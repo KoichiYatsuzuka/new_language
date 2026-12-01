@@ -6,14 +6,14 @@ use crate::interpreter::KeyRef;
 use crate::shared_text::{SharedText, TextWriter};
 
 pub(super) extern "C" fn ar_make_int(n: i64) -> i64 {
-    push_handle(Value::Int(n))
+    match fixed_handle(&Value::Int(n)) {
+        Some(h) => h,
+        None => push_built(|| Value::Int(n)),
+    }
 }
 
 pub(super) extern "C" fn ar_make_float(f: f64) -> i64 {
-    with_state(|s| {
-        let mut st = s.borrow_mut();
-        st.push_value(Value::Float(f))
-    })
+    push_built(|| Value::Float(f))
 }
 
 pub(super) extern "C" fn ar_make_bool(b: i32) -> i64 {
@@ -22,7 +22,8 @@ pub(super) extern "C" fn ar_make_bool(b: i32) -> i64 {
 
 pub(super) extern "C" fn ar_make_str(ptr: *const u8, len: i32) -> i64 {
     let Some(text) = native_str(ptr, len, "string") else { return TL_NONE };
-    with_state(|s| s.borrow_mut().push_value(Value::str(text)))
+    let text = SharedText::from(text);
+    push_built(|| Value::Str(text))
 }
 
 /// 文字列のリテラルを呼び出し箇所ごとに 1 回だけ作る（field 72・11-2・D-12）。
@@ -36,10 +37,12 @@ pub(super) extern "C" fn ar_make_str_ic(cell: *mut u64, ptr: *const u8, len: i32
         return ar_make_str(ptr, len);
     }
     let idx = site_index(cell);
-    let hit = with_state(|s| {
-        let mut st = s.borrow_mut();
-        let v = st.str_consts.get(idx).and_then(|v| v.clone())?;
-        Some(st.push_value(v))
+    // 表から借りて、写しを新しい欄へ直接作る（2-34）。⚠ 以前は写しを `Option<Value>` で取り出してから積み、`join` の 1/4 がここだった
+    let hit = with_state_once(|s| {
+        let mut guard = s.borrow_mut();
+        let st = &mut *guard;
+        let Some(Some(Value::Str(text))) = st.str_consts.get(idx) else { return None };
+        Some(push_with(&mut st.arena, || Value::Str(text.clone())))
     });
     if let Some(h) = hit {
         return h;
@@ -90,8 +93,9 @@ pub(super) extern "C" fn ar_enum_member_ic(cell: *mut u64, enum_ptr: *const u8, 
             st.enum_consts.clear();
             st.enum_consts_uid = uid;
         }
-        let v = st.enum_consts.get(idx?).and_then(|v| v.clone())?;
-        Some(st.push_value(v))
+        let st = &mut *st;
+        let v = st.enum_consts.get(idx?)?.as_ref()?;
+        Some(push_clone(&mut st.arena, v))
     });
     if let Some(h) = hit {
         return h;
@@ -746,14 +750,26 @@ fn str_concat_slow(first: i64, parts: &[ArTextPart]) -> i64 {
 
 /// `str(<float>)`（field 97・speed_plan.md 2-13）。`display` と同じ文字列を、値を箱に入れずに作る。
 pub(super) extern "C" fn ar_str_of_float(f: f64) -> i64 {
-    if with_state(|s| s.borrow().error.is_some()) { return TL_NONE; }
-    push_handle(Value::Str(crate::interpreter::eval::float_text(f)))
+    push_text(|| crate::interpreter::eval::float_text(f))
+}
+
+/// `make` が作る文字列を積む（誤りが積まれていれば作らない）。状態を借りるのは 1 回で、新しい欄へ直接書く（2-34）。
+/// ⚠ 以前は誤りを見るときと積むときの 2 回借り、値をスタックで組み立ててから写していた（`str(i)` の自己時間の 3 割）。
+#[inline(always)]
+fn push_text(make: impl FnOnce() -> SharedText) -> i64 {
+    with_state_once(|s| {
+        let mut st = s.borrow_mut();
+        if st.error.is_some() {
+            return TL_NONE;
+        }
+        let text = make();
+        push_with(&mut st.arena, || Value::Str(text))
+    })
 }
 
 /// `str(<int>)`（field 69・5-2）。`display` と同じ文字列を、値を箱に入れずに作る。
 pub(super) extern "C" fn ar_str_of_int(n: i64) -> i64 {
-    if with_state(|s| s.borrow().error.is_some()) { return TL_NONE; }
-    push_handle(Value::Str(crate::interpreter::eval::int_text(n)))
+    push_text(|| crate::interpreter::eval::int_text(n))
 }
 
 pub(super) extern "C" fn ar_flat_data_ptr(h: i64) -> i64 {

@@ -304,6 +304,55 @@ fn expect_ret_unboxes_only_the_declared_type() {
     assert_eq!(take_error().as_deref(), Some("ValueError: raised inside the method"));
 }
 
+/// 欄へ直接作る形（speed_plan.md 2-34）は、値を渡して積む形（`push_handle`）と同じ: 決まった持ち手の値は積まず、ほかは新しい欄に
+/// 同じ値を 1 つ積む（持ち物は共有する）。
+#[test]
+fn values_built_in_place_are_pushed_like_handed_over_ones() {
+    use crate::shared_text::SharedText;
+    let arena_len = || with_state(|s| s.borrow().arena.len());
+    let shown = |h: i64| format!("{:?}", clone_value_at(h));
+    let text = SharedText::from("text");
+    let list = Rc::new(RefCell::new(vec![Value::Int(1)]));
+    let ints = [i64::MIN, -1, 0, 1, 255, 256, i64::MAX].map(Value::Int);
+    let others = [Value::None, Value::Bool(true), Value::Bool(false), Value::UInt(3), Value::Float(-0.0), Value::Str(text.clone()), Value::List(list.clone())];
+    for v in ints.into_iter().chain(others) {
+        let start = arena_len();
+        let handed = push_handle(v.clone());
+        let pushed = arena_len() - start;
+        let cloned = with_state(|s| push_clone(&mut s.borrow_mut().arena, &v));
+        assert_eq!((arena_len() - start, shown(cloned)), (pushed * 2, shown(handed)), "{v:?}");
+        assert_eq!(cloned == handed, pushed == 0, "{v:?}");
+        let direct = match v {
+            Value::Int(n) => ar_make_int(n),
+            Value::Float(f) => ar_make_float(f),
+            _ => continue,
+        };
+        assert_eq!((arena_len() - start, shown(direct)), (pushed * 3, shown(handed)), "{v:?}");
+    }
+    assert_eq!((SharedText::ref_count(&text), Rc::strong_count(&list)), (3, 3), "the copies share what they hold");
+
+    // 文字列のリテラル: 2 度目からは表の文字列を共有して、評価のたびに 1 つ積む
+    let mut cell = 0u64;
+    let literal = "a literal";
+    let start = arena_len();
+    let handles = [(); 3].map(|()| ar_make_str_ic(&mut cell, literal.as_ptr(), literal.len() as i32));
+    assert_eq!(arena_len(), start + 3);
+    let texts = handles.map(|h| match clone_value_at(h) {
+        Value::Str(t) => t,
+        other => panic!("{other:?}"),
+    });
+    assert!(texts.iter().all(|t| &**t == literal && SharedText::ptr_eq(t, &texts[0])));
+    // 表 1 つ・欄 3 つ・ここで取り出した 3 つ
+    assert_eq!(SharedText::ref_count(&texts[0]), 7);
+    assert!(take_error().is_none());
+
+    // 誤りが積まれていれば、数の文字列は作らない
+    set_native_error("ValueError: earlier".to_string());
+    let start = arena_len();
+    assert_eq!((ar_str_of_int(1000), ar_str_of_float(1.5), arena_len()), (TL_NONE, TL_NONE, start));
+    assert_eq!(take_error().as_deref(), Some("ValueError: earlier"));
+}
+
 /// 文字列の連結（field 103・speed_plan.md 2-2）: 部分を左から足すのと同じ値。文字列でない値があれば、今までの演算と同じ順・同じ誤り。
 #[test]
 fn concatenation_in_one_call() {

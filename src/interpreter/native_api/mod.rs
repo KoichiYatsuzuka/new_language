@@ -150,6 +150,16 @@ fn push_with(arena: &mut Vec<Value>, make: impl FnOnce() -> Value) -> i64 {
     h as i64
 }
 
+/// `v` の写しをアリーナへ積む（決まった持ち手の値は積まない）。写しは新しい欄へ直接作る（[`push_with`]）。
+/// 例: `push_clone(&mut st.arena, v)`。
+#[inline]
+fn push_clone(arena: &mut Vec<Value>, v: &Value) -> i64 {
+    match fixed_handle(v) {
+        Some(h) => h,
+        None => push_with(arena, || v.clone()),
+    }
+}
+
 // ── Consolidated thread-local state ─────────────────────────────────────────
 //
 // All previously separate thread_local! variables are combined here so that
@@ -451,6 +461,13 @@ pub fn push_handle(v: Value) -> i64 {
         st.arena.push(v);
         h
     })
+}
+
+/// `make` が作る値（決まった持ち手の値ではない）を、状態を借りてアリーナの新しい欄へ直接書き、その持ち手を返す（[`push_with`]）。
+/// ⚠ `make` は状態を借りたまま呼ぶので、状態を使ってはいけない。例: `push_built(|| Value::Float(f))`。
+#[inline(always)]
+fn push_built(make: impl FnOnce() -> Value) -> i64 {
+    with_state_once(|s| push_with(&mut s.borrow_mut().arena, make))
 }
 
 /// 値をアリーナに**常に新規スロット**としてプッシュしてハンドルを返す（cpp-bridge write-back 用）。
