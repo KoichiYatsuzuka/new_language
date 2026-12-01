@@ -155,7 +155,7 @@ fn set_add_fast(items: &RefCell<crate::interpreter::SetData>, args: &[&Value]) -
 }
 
 fn str_method_fast(id: FastMethod, s: &str, args: &[&Value]) -> Option<Value> {
-    let text = |t: &str| Some(Value::Str(Rc::from(t)));
+    let text = |t: &str| Some(Value::str(t));
     match (id, args) {
         (FastMethod::Upper, []) => Some(Value::Str(text::upper(s))),
         (FastMethod::Lower, []) => Some(Value::Str(text::lower(s))),
@@ -178,7 +178,7 @@ fn str_method_fast(id: FastMethod, s: &str, args: &[&Value]) -> Option<Value> {
 }
 
 fn text_value(t: &str) -> Value {
-    Value::Str(Rc::from(t))
+    Value::str(t)
 }
 
 fn text_list(items: Vec<Value>) -> Value {

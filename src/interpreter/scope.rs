@@ -161,7 +161,7 @@ impl Interpreter {
                     .collect()
             })
             .collect();
-        // ⚠ `Rc<str>` はスレッドを越えられないので `String` で送る
+        // ⚠ `SharedText` はスレッドを越えられないので `String` で送る
         let module_names = self.global_module_names.iter().map(|n| n.as_deref().map(str::to_string)).collect();
         (globals, self.cur_globals, module_names)
     }

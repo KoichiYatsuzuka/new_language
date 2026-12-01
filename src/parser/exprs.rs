@@ -4,7 +4,7 @@ use super::Parser;
 use crate::ast::{BinOp, CallArg, DictEntry, Expr, SeqEntry, UnaryOp, Resolution};
 use crate::token::{FStrPart, Span, Token};
 use crate::lexer;
-use std::rc::Rc;
+use crate::shared_text::SharedText;
 
 impl Parser {
     // --- 式のパース（優先順位昇順）---
@@ -755,18 +755,18 @@ impl Parser {
     /// `at` は f-string のトークンの位置。置換フィールドの式はこの位置を持つ（[`Self::parse_fstring_expr`]）。
     fn desugar_fstring(&mut self, parts: Vec<FStrPart>, at: &Span) -> Result<Expr, String> {
         if parts.is_empty() {
-            return Ok(Expr::Str(Rc::from("")));
+            return Ok(Expr::Str(SharedText::from("")));
         }
         let span = Span::unknown();
         let mut exprs: Vec<Expr> = Vec::new();
         for part in parts {
             match part {
-                FStrPart::Lit(s) => exprs.push(Expr::Str(Rc::from(s.as_str()))),
+                FStrPart::Lit(s) => exprs.push(Expr::Str(SharedText::from(s.as_str()))),
                 FStrPart::Expr(src) => {
                     let field = split_fstring_field(&src)?;
                     let expr = self.parse_fstring_expr(field.expr, at)?;
                     if let Some(text) = field.debug_text {
-                        exprs.push(Expr::Str(Rc::from(text)));
+                        exprs.push(Expr::Str(SharedText::from(text)));
                     }
                     // `{x=}` は書式指定も変換も無ければ `repr`（CPython と同じ）。
                     let conversion = match (field.conversion, field.debug_text.is_some() && field.spec.is_none()) {
@@ -866,7 +866,7 @@ impl Parser {
     /// 書式指定（`:` の後ろ）を式にする。中の置換フィールド（`{w}`）は f-string と同じに脱糖して連結する。
     fn desugar_fstring_spec(&mut self, spec: &str, at: &Span) -> Result<Expr, String> {
         if !spec.contains('{') {
-            return Ok(Expr::Str(Rc::from(spec)));
+            return Ok(Expr::Str(SharedText::from(spec)));
         }
         let mut parts = Vec::new();
         let mut lit = String::new();
@@ -944,7 +944,7 @@ impl Parser {
             }
             Token::Str(s) => {
                 self.advance();
-                Ok(Expr::Str(Rc::from(s.as_str())))
+                Ok(Expr::Str(SharedText::from(s.as_str())))
             }
             // `b"..."` は組み込みの `bytes([..])` の呼び出し（f-string の脱糖と同じ形・known_bugs.md の #18）
             Token::Bytes(bytes) => {

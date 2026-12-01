@@ -1870,7 +1870,7 @@ pub(crate) fn sort_plain_copy(items: &[Value], reverse: bool) -> Option<Vec<Valu
             Some(ks.into_iter().map(Value::Float).collect())
         }
         Some(Value::Str(_)) => {
-            let mut ks: Vec<&std::rc::Rc<str>> = Vec::with_capacity(items.len());
+            let mut ks: Vec<&crate::shared_text::SharedText> = Vec::with_capacity(items.len());
             for v in items {
                 let Value::Str(s) = v else { return None };
                 ks.push(s);

@@ -1,6 +1,7 @@
 use super::*;
 use crate::interpreter::{Scope, Var};
 use std::cell::RefCell;
+use std::rc::Rc;
 
 /// 番号は生成コード（`.arc`）に焼き込まれる。並べ替え・欠番があれば、古い `.arc` が別の組み込みを呼ぶ。
 #[test]

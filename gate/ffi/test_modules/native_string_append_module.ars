@@ -1,0 +1,26 @@
+class Note:
+    mut text: str
+    mut count: int
+    fn add(mut self, piece: str) -> str:
+        ...
+    fn __init__(mut self, text: str, count: int) -> None:
+        ...
+
+
+fn branches(start: str) -> list[str]:
+    ...
+
+fn prefixes(pieces: list[str], n: int) -> list[str]:
+    ...
+
+fn numbers(n: int) -> str:
+    ...
+
+fn extend(s: str, n: int) -> str:
+    ...
+
+fn holders() -> list[str]:
+    ...
+
+fn long_text(n: int) -> list[int]:
+    ...

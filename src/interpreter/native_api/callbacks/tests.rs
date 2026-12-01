@@ -209,7 +209,7 @@ fn iter_begin_writes_each_kind_into_its_own_slot() {
     use crate::interpreter::value::{alloc_class_id, ClassValue, InstanceData};
     let cls = Rc::new(ClassValue::synthetic("Item", alloc_class_id()));
     let inst = Rc::new(RefCell::new(InstanceData::new_empty(cls, 0)));
-    let s: Rc<str> = Rc::from("text");
+    let s = crate::shared_text::SharedText::from("text");
     let inner = Rc::new(RefCell::new(vec![Value::Int(1)]));
     let items = vec![
         Value::Instance(inst.clone()),
@@ -225,7 +225,7 @@ fn iter_begin_writes_each_kind_into_its_own_slot() {
     ];
     let lh = push_handle(Value::List(Rc::new(RefCell::new(items.clone()))));
     let len = || with_state(|s| s.borrow().arena.len());
-    let (inst_rc, str_rc, list_rc) = (Rc::strong_count(&inst), Rc::strong_count(&s), Rc::strong_count(&inner));
+    let (inst_rc, str_rc, list_rc) = (Rc::strong_count(&inst), crate::shared_text::SharedText::ref_count(&s), Rc::strong_count(&inner));
     let before = len() as i64;
     let mut out = [7i64, 7];
     let it = ar_iter_begin(lh, out.as_mut_ptr());
@@ -240,20 +240,20 @@ fn iter_begin_writes_each_kind_into_its_own_slot() {
     );
     assert_eq!(len() as i64, before + 6, "the arena grows by the pushed elements only");
     assert!(matches!(clone_value_at(run[0]), Value::Instance(ref r) if Rc::ptr_eq(r, &inst)));
-    assert!(matches!(clone_value_at(run[2]), Value::Str(ref r) if Rc::ptr_eq(r, &s)));
+    assert!(matches!(clone_value_at(run[2]), Value::Str(ref r) if crate::shared_text::SharedText::ptr_eq(r, &s)));
     assert!(matches!(clone_value_at(run[4]), Value::Float(f) if f == 2.5));
     assert!(matches!(clone_value_at(run[6]), Value::Int(256)));
     assert!(matches!(clone_value_at(run[7]), Value::Int(-1)));
     assert!(matches!(clone_value_at(run[8]), Value::List(ref r) if Rc::ptr_eq(r, &inner)));
     // 参照の数は並びの分だけ 1 つ増える（`clone_value_at` の写しはもう捨ててある）
     assert_eq!(Rc::strong_count(&inst), inst_rc + 1);
-    assert_eq!(Rc::strong_count(&s), str_rc + 1);
+    assert_eq!(crate::shared_text::SharedText::ref_count(&s), str_rc + 1);
     assert_eq!(Rc::strong_count(&inner), list_rc + 1);
     ar_iter_drop(it);
     // 欄を捨てると戻る
     with_state(|st| st.borrow_mut().arena.truncate(before as usize));
     assert_eq!(Rc::strong_count(&inst), inst_rc);
-    assert_eq!(Rc::strong_count(&s), str_rc);
+    assert_eq!(crate::shared_text::SharedText::ref_count(&s), str_rc);
     assert_eq!(Rc::strong_count(&inner), list_rc);
     // 写しから積む型（タプル）: 同じハンドルの並びになる
     let th = push_handle(Value::Tuple(Rc::new(crate::interpreter::TupleData::new(items))));
@@ -330,10 +330,25 @@ fn concatenation_in_one_call() {
     assert_eq!(shown(concat(-1, &[])), "");
     assert_eq!(shown(concat(a, &[])), "a");
     assert_eq!(shown(concat(h, &[lit("|"), handle(h)])), format!("{0}|{0}", shown(h)));
-    // 長い文字列（置き場を抱えない）
+    // 数がいくつあっても、部分の順どおり（数の置き場の読み直し）
+    let many: Vec<ArTextPart> = (0..40i64).flat_map(|i| [int(i - 20), lit(","), float(i as f64 / 8.0), handle(e)]).collect();
+    let want: String = (0..40i64).map(|i| format!("{},{:?}é", i - 20, i as f64 / 8.0)).collect();
+    assert_eq!(shown(concat(-1, &many)), want);
+    assert_eq!(shown(concat(a, &many)), format!("a{want}"));
+    // 数の文字列でいちばん長いもの
+    assert_eq!(shown(concat(a, &[float(-2.2250738585072014e-308), int(i64::MIN)])), "a-2.2250738585072014e-308-9223372036854775808");
+    // 長い文字列は置き場を通らない（数があっても・先頭でなくても・2-32）
     let long = str_h(&"x".repeat(1 << 17));
     assert_eq!(shown(concat(long, &[handle(long)])).len(), 1 << 18);
-    assert!(with_state(|s| s.borrow().text_scratch.capacity()) <= 1 << 16);
+    assert_eq!(shown(concat(-1, &[int(7), handle(long), int(8)])), format!("7{}8", "x".repeat(1 << 17)));
+    assert_eq!(shown(concat(long, &[int(12)])).len(), (1 << 17) + 2);
+    assert!(with_state(|s| s.borrow().number_scratch.capacity()) <= 1 << 12);
+    // 同じ値から枝分かれしても、持ち手を共有する変数（`let t = s`）の中身は変わらない
+    let root = concat(a, &[lit("b")]);
+    let (left, right) = (concat(root, &[lit("L"), int(1)]), concat(-1, &[handle(root), lit("R")]));
+    let twice = concat(left, &[handle(left), handle(root)]);
+    let same = concat(root, &[lit("")]);
+    assert_eq!([root, left, right, twice, same].map(shown), ["ab", "abL1", "abR", "abL1abL1ab", "ab"]);
     assert!(take_error().is_none());
 
     // 文字列でない値: 左から `+` と同じ誤り

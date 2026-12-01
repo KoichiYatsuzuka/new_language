@@ -1,0 +1,147 @@
+# string_append.ar — 文字列の書き足し（VM・speed_plan.md 2-32）
+# `s + x` は `s` の箱の余白へ書き足す。同じ箱を指すほかの変数・要素・フィールド・鍵の中身は変わらない。
+# コンパイル済みの側は gate/ffi/native_string_append.ar（同じ関数）。
+from ...lib.check import check_eq, check
+
+class Note:
+    mut text: str
+    mut count: int
+
+    fn add(mut self, let piece: str) -> str:
+        self.text += piece
+        self.count += 1
+        return self.text
+
+# 同じ文字列から枝分かれした変数（`let t = s` は持ち手を共有する）
+fn branches(let start: str) -> list[str]:
+    mut s = start
+    s += "c"
+    let t = s
+    s += "d"
+    mut u = t
+    u += "X"
+    mut v = t
+    v = v + "Y"
+    s += "é"
+    s += s
+    let w = t + "Z" + u
+    return [start, t, s, u, v, w]
+
+# 途中の値を全部残しながら伸ばす（`s += ..` と `s = s + ..`）
+fn prefixes(let pieces: list[str], let n: int) -> list[str]:
+    mut kept: list[str] = []
+    mut s = ""
+    mut i = 0
+    while i < n:
+        let before = s
+        if i % 2 == 0:
+            s += pieces[i % len(pieces)]
+        else:
+            s = s + pieces[i % len(pieces)]
+        kept.append(before)
+        i += 1
+    kept.append(s)
+    return kept
+
+# 数を含む連結で伸ばす
+fn numbers(let n: int) -> str:
+    mut s = ""
+    mut i = 0
+    while i < n:
+        s += str(i) + ","
+        s += f"{float(i) / 4.0};{i}|"
+        i += 1
+    return s
+
+fn extend(let s: str, let n: int) -> str:
+    mut r = s
+    mut i = 0
+    while i < n:
+        r += "x"
+        i += 1
+    return r
+
+# 呼び出し先・フィールド・リストの要素・辞書の鍵が持つ古い値は変わらない
+fn holders() -> list[str]:
+    mut s = "key"
+    s += "-"
+    mut d: dict[str, int] = {}
+    d[s] = 1
+    mut xs: list[str] = [s, s]
+    mut note = Note(s, 0)
+    let longer = extend(s, 3)
+    xs[0] += "a"
+    let first = note.add("b")
+    let second = note.add("c")
+    s += "end"
+    d[s] = 2
+    return [s, longer, xs[0], xs[1], first, second, note.text, str(d["key-"]), str(d["key-end"]), str(len(d))]
+
+# 長い文字列（64 KiB を超える）へ、数・文字列・文字を足す
+fn long_text(let n: int) -> list[int]:
+    mut s = ""
+    mut digits = 0
+    mut i = 0
+    while i < n:
+        s += "x"
+        s += str(i % 10)
+        s = s + "é"
+        digits += i % 10
+        i += 1
+    mut total = 0
+    for c in s:
+        if c != "x" and c != "é":
+            total += int(c)
+    return [len(s), digits, total]
+
+check_eq(branches("ab"), ["ab", "abc", "abcdéabcdé", "abcX", "abcY", "abcZabcX"], "branches of one string")
+check_eq(branches(""), ["", "c", "cdécdé", "cX", "cY", "cZcX"], "branches of an empty string")
+check_eq(branches("日本"), ["日本", "日本c", "日本cdé日本cdé", "日本cX", "日本cY", "日本cZ日本cX"], "branches of a non-ASCII string")
+for size in [15, 16, 47, 48, 111, 112, 5000]:
+    let start = "x" * size
+    check_eq(branches(start), [start, start + "c", (start + "cdé") * 2, start + "cX", start + "cY", start + "cZ" + start + "cX"], "branches at " + str(size))
+
+let pieces = ["a", "é", "", "日本語"]
+let kept = prefixes(pieces, 400)
+let whole = "".join([pieces[i % 4] for i in range(400)])
+check_eq(kept[400], whole, "the whole text")
+mut length = 0
+for i in range(400):
+    check_eq(kept[i], whole[0:length], "prefix " + str(i))
+    length += len(pieces[i % 4])
+
+check_eq(numbers(3), "0,0.0;0|1,0.25;1|2,0.5;2|", "numbers")
+check_eq(numbers(300), "".join([str(i) + "," + str(float(i) / 4.0) + ";" + str(i) + "|" for i in range(300)]), "many numbers")
+check_eq(holders(), ["key-end", "key-xxx", "key-a", "key-", "key-b", "key-bc", "key-bc", "1", "2", "2"], "other holders keep their text")
+
+let long = long_text(50000)
+check_eq(long[0], 150000, "the length of a long text")
+check(long[1] == long[2] and long[1] == 225000, "the digits of a long text")
+
+# 束縛メソッドの受け手: 同じ箱を指す長さの違う文字列は別の受け手
+mut grown = "ab"
+grown += "c"
+let upper_before = grown.upper
+let same_before = grown.upper
+grown += "d"
+let upper_after = grown.upper
+check_eq([upper_before(), upper_after()], ["ABC", "ABCD"], "bound methods keep their receiver")
+check(upper_before == same_before and not (upper_before == upper_after), "receivers of different lengths differ")
+
+# 捕まえた値・既定値・`id` とハッシュ（中身で決まる）
+fn make_reader(let captured: str) -> function[]->str:
+    fn read() -> str:
+        return captured + "!"
+    return read
+
+fn greet(let name: str, let mark: str = "hi") -> str:
+    return mark + name
+
+mut seed = "se"
+seed += "ed"
+let reader = make_reader(seed)
+seed += "ling"
+check_eq([reader(), reader(), seed], ["seed!", "seed!", "seedling"], "a captured string")
+check_eq([greet("a"), greet("b"), greet("a")], ["hia", "hib", "hia"], "a default string is not changed by joining")
+check_eq({"seedling": 1}[seed], 1, "a grown string finds the key with the same text")
+check(id(seed).value == id("seed" + "ling").value, "id of a string is made from its text")

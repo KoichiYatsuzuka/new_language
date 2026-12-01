@@ -4,6 +4,7 @@ use super::*;
 use crate::interpreter::ops::item_fast::{char_at, class_member_fast, contains_fast, item_fast, list_slice_fast, slice_bound_fast, slice_fast};
 use crate::interpreter::{FastBuiltin, FastMethod, KeyRef};
 use crate::interpreter::{range_bounds, range_has};
+use crate::shared_text::SharedText;
 
 /// 単一命令を実行し、制御フローを返す。エラーは `Err` で返し、`run` がハンドラスタックへ回す。
 ///
@@ -540,10 +541,10 @@ fn subscript_local_op(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize)
 }
 
 /// 文字列の 1 文字の添字（`Subscript` / `SubscriptLocal` の最初の道）。鍵は整数。決まらなければ `None`。
-/// ⚠ 結果（レジスタで返る `Rc<str>`）をスタックの欄へ直接書くため、[`subscript_fast`] と分けている。`Option<Value>` で合流させると、
+/// ⚠ 結果（レジスタで返る `SharedText`）をスタックの欄へ直接書くため、[`subscript_fast`] と分けている。`Option<Value>` で合流させると、
 /// 値をスタックで組み立ててから 16 バイトずつ写し、書いた直後の値を待った（speed_plan.md 2-31・2-27 と同じ形）。
 #[inline(always)]
-fn str_char_fast(obj: &Value, key: &Value) -> Option<Rc<str>> {
+fn str_char_fast(obj: &Value, key: &Value) -> Option<SharedText> {
     match (obj, key) {
         (Value::Str(s), Value::Int(i)) => char_at(s, *i),
         _ => None,

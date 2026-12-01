@@ -203,9 +203,9 @@ pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Exp
     match expr {
         Expr::Int(_) | Expr::Float(_) | Expr::ImaginaryLit(_)
         | Expr::Bool(_) | Expr::None | Expr::Undefined => expr.clone(),
-        // ⚠ 文字列リテラルの `Rc<str>` も作り直す（ffi_value_exchange_plan.md 7-21・[`unshare_stmts`]）。具体化の写しでは
+        // ⚠ 文字列リテラルの箱（`SharedText`）も作り直す（ffi_value_exchange_plan.md 7-21・[`unshare_stmts`]）。具体化の写しでは
         //   不要だが、写しをスレッドへ送る経路（非同期タスク）では共有すると参照カウントが壊れうる
-        Expr::Str(s) => Expr::Str(std::rc::Rc::from(&**s)),
+        Expr::Str(s) => Expr::Str(crate::shared_text::SharedText::from(&**s)),
         // テンプレート関数はリゾルバの対象外なので `res` は通常 `Unresolved` だが、
         // 網羅性のためそのまま複製する。`Resolution::Global` の `SlotCache::clone` は
         // 空キャッシュを返すので、実体化ごとに解決し直される。
@@ -795,9 +795,9 @@ pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stm
 
 // ── スレッドへ送る写し（ffi_value_exchange_plan.md 7-21）────────────────────────────
 
-/// 文の写し。中の文字列リテラル（`Expr::Str` の `Rc<str>`）・引数の既定値・デコレータも作り直すので、元の AST と `Rc` を
+/// 文の写し。中の文字列リテラル（`Expr::Str` の箱）・引数の既定値・デコレータも作り直すので、元の AST と `Rc` を
 /// 共有しない（宣言のトークン列 `SrcRange::tokens` は `Arc`）。非同期タスクへ送る本体と、関数の値の `deep_clone` が使う。
-/// ⚠ 以前は本体の `Vec<Stmt>` / `Rc<[Stmt]>` だけを作り直し、中のリテラルの `Rc<str>` を共有したまま別のスレッドへ
+/// ⚠ 以前は本体の `Vec<Stmt>` / `Rc<[Stmt]>` だけを作り直し、中のリテラルの箱を共有したまま別のスレッドへ
 ///   送っていた（ワーカーが評価のたびに参照カウントを増減し、呼び出し側と同時に同じリテラルを評価すると壊れうる）。
 pub(crate) fn unshare_stmts(stmts: &[Stmt]) -> Vec<Stmt> {
     subst_stmts(stmts, &HashMap::new())

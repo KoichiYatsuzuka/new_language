@@ -577,7 +577,7 @@ pub struct Interpreter {
     /// ファイル名 → ソース行リスト のマップ（トレースバックのコンテキスト抽出用）。
     pub(self) source_map: HashMap<String, Vec<String>>,
     /// 送出の箇所のファイル名の値と、行ごとの前後の 5 行（`raise_site_texts`・speed_plan.md 2-28）。
-    pub(self) raise_texts: std::cell::RefCell<HashMap<std::sync::Arc<str>, (Value, HashMap<usize, Rc<str>>)>>,
+    pub(self) raise_texts: std::cell::RefCell<HashMap<std::sync::Arc<str>, (Value, HashMap<usize, crate::shared_text::SharedText>)>>,
     /// 関数名のコールスタック（一般の道の呼び出しとジェネレータの再開だけ）。関数実行前後で push / pop される。
     /// 2 つ目は積んだときの `vm_frames.len()`（それより上の段は、この名前より内側の呼び出し）。
     ///

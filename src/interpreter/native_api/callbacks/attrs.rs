@@ -3,6 +3,7 @@
 use super::*;
 use crate::interpreter::ops::item_fast::{char_at, contains_fast, item_fast, list_slice_fast, num_item_ptr, replace_item_fast, slice_bound_fast, slice_fast};
 use crate::interpreter::KeyRef;
+use crate::shared_text::SharedText;
 
 pub(super) extern "C" fn ar_get_attr(obj_h: i64, name_ptr: *const u8, name_len: i32) -> i64 {
     let Some(name) = native_str(name_ptr, name_len, "attribute name") else { return TL_NONE };
@@ -585,7 +586,7 @@ fn subscript_with(obj_h: i64, key: NativeKey) -> i64 {
             return Some(TL_NONE);
         }
         let (obj, key) = real_value(&st, obj_h).zip(key.as_ref(&st))?;
-        // 文字列の 1 文字は、結果（レジスタで返る `Rc<str>`）をアリーナの欄へ直接書く。⚠ ほかの腕と `Option<Value>` で合流させると、
+        // 文字列の 1 文字は、結果（`SharedText`）をアリーナの欄へ直接書く。⚠ ほかの腕と `Option<Value>` で合流させると、
         // 値をスタックで組み立てて（詰め物のバイトまで 1・2・4 バイトずつ）から 16 バイトずつ写し、書いた直後の値を待った
         // （積むのは別の関数: 同じ関数に置くと、LLVM が下の腕の積む処理とまとめてスタックを通した）
         if let (Value::Str(s), KeyRef::Int(i)) = (obj, key) {
@@ -615,7 +616,7 @@ fn subscript_with(obj_h: i64, key: NativeKey) -> i64 {
 
 /// 文字列をアリーナへ積む（[`subscript_with`] の 1 文字）。`s` はレジスタで渡り、欄へ直接書く（[`push_with`]）。
 #[inline(never)]
-fn push_str_handle(arena: &mut Vec<Value>, s: Rc<str>) -> i64 {
+fn push_str_handle(arena: &mut Vec<Value>, s: SharedText) -> i64 {
     push_with(arena, || Value::Str(s))
 }
 

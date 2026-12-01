@@ -8,7 +8,7 @@ fn texts_are_the_same_as_the_ones_of_the_standard_library() {
         assert_eq!(&*upper(s), s.to_uppercase());
         assert_eq!(&*lower(s), s.to_lowercase());
         for t in texts {
-            assert_eq!(&*concat2(s, t), format!("{s}{t}"));
+            assert_eq!(&*concat2(&SharedText::from(s), t), format!("{s}{t}"));
         }
         for n in needles {
             assert_eq!(find(s, n), s.find(n), "{s:?} {n:?}");

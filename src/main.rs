@@ -42,6 +42,7 @@ mod py_stubs;
 // 「読むだけの関数」の解析（copy_alloc_speed_plan.md 4-1）。
 mod readonly_fns;
 mod repl;
+mod shared_text;
 mod token;
 mod type_check;
 mod vm;

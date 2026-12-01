@@ -373,7 +373,7 @@ impl Interpreter {
                             self.type_name(&other)
                         )))
                     }
-                    None => Rc::from(""),
+                    None => "".into(),
                 };
                 Some(Ok(Value::str(
                     std::env::var(&*name).unwrap_or_else(|_| default.to_string()),
@@ -608,7 +608,7 @@ impl Interpreter {
                         Err(e) => return Some(Err(e)),
                     }
                 } else {
-                    Rc::from("")
+                    "".into()
                 };
                 Some(Ok(Value::str(
                     std::env::var(&*name).unwrap_or_else(|_| default.to_string()),
@@ -660,7 +660,7 @@ impl Interpreter {
                     self.type_name(&other)
                 ))
             }
-            None => Rc::from(""),
+            None => "".into(),
         };
         let source: &str = source.strip_prefix('\u{FEFF}').unwrap_or(&source);
         let path: &str = &path;

@@ -3,6 +3,7 @@
 use super::*;
 use crate::interpreter::ops::item_fast::contains_fast;
 use crate::interpreter::KeyRef;
+use crate::shared_text::{SharedText, TextWriter};
 
 pub(super) extern "C" fn ar_make_int(n: i64) -> i64 {
     push_handle(Value::Int(n))
@@ -28,7 +29,7 @@ pub(super) extern "C" fn ar_make_str(ptr: *const u8, len: i32) -> i64 {
 ///
 /// `cell`（DLL の中の箇所ごとの `u64`・プロセスに 1 つ）には、初めて評価したときにプロセスで一意の番号を入れる。
 /// 文字列はスレッドの状態の表 `str_consts` のその番号の位置に置き、以後は参照数の加算で積む（VM の定数表と同じ）。
-/// 別のスレッド（非同期タスクのワーカー）は同じ番号で自分の表に作る（`Rc<str>` はスレッドをまたげない）。
+/// 別のスレッド（非同期タスクのワーカー）は同じ番号で自分の表に作る（`SharedText` はスレッドをまたげない）。
 /// ⚠ 中身の検査（UTF-8）はスレッドごとに初めて作るときだけ（中身は箇所ごとに変わらない）。
 pub(super) extern "C" fn ar_make_str_ic(cell: *mut u64, ptr: *const u8, len: i32) -> i64 {
     if cell.is_null() {
@@ -615,7 +616,8 @@ fn num_of_slow(h: i64, id: crate::interpreter::FastBuiltin) -> i64 {
     }
 }
 
-/// field 103（speed_plan.md 2-2）: 文字列の連結を 1 回で。状態を 1 回だけ借りて、使い回す置き場に並べてから値を 1 つ作る。
+/// field 103（speed_plan.md 2-2・2-32）: 文字列の連結を 1 回で。状態を 1 回だけ借りて、長さを先に数えてから値を 1 つ作る。
+/// 先頭の文字列の箱に余白があれば書き足す（[`SharedText::join`]。`s += ..` も `s = s + ..` も）。
 /// 文字列でない値があれば（静的な型と違う・`s += ..` の `s` がほかの型）、今までの演算と同じ順で計算する。
 pub(super) extern "C" fn ar_str_concat(first: i64, parts: *const ArTextPart, n: i32) -> i64 {
     // SAFETY: 生成コードがスタックに並べた `n` 個。
@@ -626,30 +628,8 @@ pub(super) extern "C" fn ar_str_concat(first: i64, parts: *const ArTextPart, n: 
         if st.error.is_some() {
             return Some(TL_NONE);
         }
-        let buf = &mut st.text_scratch;
-        buf.clear();
-        if first >= 0 {
-            match st.arena.get(first as usize) {
-                Some(Value::Str(t)) => buf.push_str(t),
-                _ => return None,
-            }
-        }
-        for p in parts {
-            match p.kind {
-                0 => match st.arena.get(p.a as usize) {
-                    Some(Value::Str(t)) => buf.push_str(t),
-                    _ => return None,
-                },
-                _ => push_text_part(buf, p),
-            }
-        }
-        let h = st.arena.len() as i64;
-        st.arena.push(Value::Str(Rc::from(buf.as_str())));
-        // 長い文字列の後は置き場を抱えない
-        if buf.capacity() > 1 << 16 {
-            *buf = String::new();
-        }
-        Some(h)
+        let text = concat_parts(&st.arena, &mut st.number_scratch, first, parts)?;
+        Some(push_with(&mut st.arena, || Value::Str(text)))
     });
     match done {
         Some(h) => h,
@@ -657,15 +637,64 @@ pub(super) extern "C" fn ar_str_concat(first: i64, parts: *const ArTextPart, n: 
     }
 }
 
-/// ハンドルでない部分（定数・数）を書く。
-fn push_text_part(buf: &mut String, p: &ArTextPart) {
+/// [`ar_str_concat`] の本体: `first`（負なら無し）と `parts` をつないだ文字列。文字列でない値があれば `None`。
+/// `numbers` は数の文字列の置き場（中身は呼ぶたびに捨てる）。
+#[inline(always)]
+fn concat_parts(arena: &[Value], numbers: &mut Vec<u8>, first: i64, parts: &[ArTextPart]) -> Option<SharedText> {
+    let text_at = |h: i64| match arena.get(h as usize) {
+        Some(Value::Str(t)) => Some(t),
+        _ => None,
+    };
+    let (head, rest) = match parts {
+        _ if first >= 0 => (Some(text_at(first)?), parts),
+        [p, rest @ ..] if p.kind == 0 => (Some(text_at(p.a)?), rest),
+        _ => (None, parts),
+    };
+    numbers.clear();
+    let mut added = 0;
+    for p in rest {
+        added += match p.kind {
+            0 => text_at(p.a)?.len(),
+            1 => p.b as usize,
+            _ => with_part_text(p, |t| {
+                // 数の文字列は 32 バイトまで（`FloatBuf`）なので、長さは 1 バイトに収まる
+                numbers.push(t.len() as u8);
+                numbers.extend_from_slice(t.as_bytes());
+                t.len()
+            }),
+        };
+    }
+    let fill = |w: &mut TextWriter<'_>| {
+        let mut numbers = numbers.as_slice();
+        for p in rest {
+            match p.kind {
+                0 => w.push(text_at(p.a).expect("checked when the length was counted")),
+                1 => with_part_text(p, |t| w.push(t)),
+                _ => {
+                    let (number, after) = numbers[1..].split_at(numbers[0] as usize);
+                    // SAFETY: 上で `with_part_text` の `&str` をそのまま置いた
+                    w.push(unsafe { std::str::from_utf8_unchecked(number) });
+                    numbers = after;
+                }
+            }
+        }
+    };
+    Some(match head {
+        Some(head) if added == 0 => head.clone(),
+        head => SharedText::join(head, added, fill),
+    })
+}
+
+/// ハンドルでない部分（定数・数）の文字列を `f` に渡す。
+#[inline(always)]
+fn with_part_text<R>(p: &ArTextPart, f: impl FnOnce(&str) -> R) -> R {
     match p.kind {
         // SAFETY: 生成コードの定数（コンパイラが書いた UTF-8）の番地と長さ。
-        1 => buf.push_str(unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p.a as *const u8, p.b as usize)) }),
-        2 => buf.push_str(crate::interpreter::eval::int_digits(p.a, &mut [0u8; 20])),
+        1 => f(unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p.a as *const u8, p.b as usize)) }),
+        2 => f(crate::interpreter::eval::int_digits(p.a, &mut [0u8; 20])),
         _ => {
-            let mut f = crate::interpreter::ops::FloatBuf::new();
-            buf.push_str(crate::interpreter::ops::write_py_float(f64::from_bits(p.a as u64), true, &mut f));
+            let mut buf = crate::interpreter::ops::FloatBuf::new();
+            f(crate::interpreter::ops::write_py_float(f64::from_bits(p.a as u64), true, &mut buf))
         }
     }
 }
@@ -684,11 +713,7 @@ fn str_concat_slow(first: i64, parts: &[ArTextPart]) -> i64 {
     for p in parts {
         let v = match p.kind {
             0 => clone_value_at(p.a),
-            _ => {
-                let mut t = String::new();
-                push_text_part(&mut t, p);
-                Value::str(t)
-            }
+            _ => with_part_text(p, |t| Value::str(t)),
         };
         match acc.take() {
             None => acc = Some(v),

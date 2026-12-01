@@ -212,14 +212,16 @@ struct NativeCallState {
     native_methods: crate::interpreter::ClassIdMap<crate::interpreter::NameMap<(usize, u32)>>,
     /// 文字列のリテラルの表（11-2・D-12）: 呼び出し箇所のセルに入れた番号 − 1 → 1 度だけ作った文字列。VM の定数表と同じく、
     /// 評価のたびに作り直さず参照数の加算で使う。番号はプロセスで一意（`ar_make_str_ic`）、表はスレッドごと
-    /// （`Rc<str>` はスレッドをまたげないので、非同期タスクのワーカーは自分の表に作る）。いちばん外の呼び出しを抜けても捨てない。
+    /// （`SharedText` はスレッドをまたげないので、非同期タスクのワーカーは自分の表に作る）。いちばん外の呼び出しを抜けても捨てない。
     str_consts: Vec<Option<Value>>,
     /// 生成コードの箇所ごとに覚えた enum のメンバー（field 109）と、覚えたインタープリタの番号（`Interpreter::uid`）。違う
     /// インタープリタから呼ばれたら捨てる（同じ DLL を 2 つのインタープリタが読み込むと、enum のクラスは別物）。
     enum_consts: Vec<Option<Value>>,
     enum_consts_uid: u64,
-    /// 文字列の連結（field 103）の置き場（使い回して、途中の確保をなくす・speed_plan.md 2-2）。
-    text_scratch: String,
+    /// 文字列の連結（field 103）の、数の文字列の置き場（使い回す・speed_plan.md 2-2）。数ごとに「長さの 1 バイト ＋ 文字列（ASCII）」。
+    /// ⚠ つなぐ文字列そのものは置かない（2-32）。以前は全部をここに並べてから値へ写し、64 KiB を超えると置き場を捨てて
+    ///   いたので、長い文字列への `s += "x"` が毎回置き場を伸ばし直した（10 万文字で 1 回 15 µs・VM の 17 倍）。
+    number_scratch: Vec<u8>,
     /// 次の `ar_construct_ic` / `ar_call_method_ic` の引数のうち、「作りたての値を積んだばかりの欄」の印
     /// （bit i+1 = 引数 i・`ar_set_fresh` が入れ、次の呼び出しが入口で必ず読んで 0 に戻す・copy_alloc_speed_plan.md 2-4）。
     fresh_mask: u32,
@@ -364,7 +366,7 @@ thread_local! {
             str_consts: Vec::new(),
             enum_consts: Vec::new(),
             enum_consts_uid: 0,
-            text_scratch: String::new(),
+            number_scratch: Vec::new(),
             fresh_mask: 0,
         }
     });

@@ -5,6 +5,7 @@ use {
     crate::interpreter::async_mgr,
 };
 use super::*;
+use crate::shared_text::SharedText;
 
 
 // ---------------------------------------------------------------------------
@@ -129,12 +130,12 @@ pub enum Value {
     Complex(f64, f64),
     /// 文字列プリミティブ値（Unicode UTF-8）。
     ///
-    /// `Rc<str>` なので `Value::clone`（変数読み・引数束縛・スタック push）は
+    /// `SharedText`（speed_plan.md 2-32）なので `Value::clone`（変数読み・引数束縛・スタック push）は
     /// **参照カウント加算のみ**でヒープ確保しない（#15 / §7.4-1）。
     /// 文字列は不変なので共有しても意味論は変わらない。
     /// ただし **`deep_clone` は必ず独立バッファを作ること**（async のスレッド間 share-nothing。
     /// `Rc` の参照カウントは非アトミックなので共有したまま送ると壊れる）。
-    Str(Rc<str>),
+    Str(SharedText),
     /// 不変のバイト列（ffi_value_exchange_plan.md 3-1・D-9）。C の `char*` などを、文字列に変換する前のまま受け取る型。
     /// 文字列との変換は `bytes.decode(encoding)` / `str.encode(encoding)` で明示的に行う（黙って UTF-8 とみなさない）。
     /// 等値・ハッシュは中身で決まる（`str` と同じ値の型）。⚠ `deep_clone` は `Str` と同じく独立バッファを作ること。
@@ -391,12 +392,12 @@ pub fn deep_clone_captured_env(
 
 
 impl Value {
-    /// 文字列値を作る。`&str` / `String` / `Rc<str>` のいずれからでも書ける（#15）。
+    /// 文字列値を作る。`&str` / `String` / `SharedText` のいずれからでも書ける（#15）。
     ///
-    /// `Rc<str>` を渡した場合は参照カウント加算のみで**確保しない**ので、
+    /// `SharedText` を渡した場合は移すだけで**確保しない**ので、
     /// 既にある文字列値を使い回す経路（属性名・辞書キー・リテラル）はこれを通すこと。
     #[inline]
-    pub fn str(s: impl Into<Rc<str>>) -> Value {
+    pub fn str(s: impl Into<SharedText>) -> Value {
         Value::Str(s.into())
     }
 
@@ -409,14 +410,14 @@ impl Value {
 
     /// [`Self::char_str`] の文字列そのもの。
     #[inline]
-    pub fn char_rc(c: char) -> Rc<str> {
+    pub fn char_rc(c: char) -> SharedText {
         thread_local! {
-            static ASCII: [Rc<str>; 128] = std::array::from_fn(|b| Rc::from((b as u8 as char).to_string()));
+            static ASCII: [SharedText; 128] = std::array::from_fn(|b| SharedText::from((b as u8 as char).to_string()));
         }
         if c.is_ascii() {
             ASCII.with(|t| t[c as usize].clone())
         } else {
-            Rc::from(c.encode_utf8(&mut [0; 4]) as &str)
+            SharedText::from(c.encode_utf8(&mut [0; 4]) as &str)
         }
     }
 
@@ -434,7 +435,7 @@ impl Value {
             Value::Float(f) => Value::Float(*f),
             Value::Complex(re, im) => Value::Complex(*re, *im),
             // Rc の参照カウントは非アトミック。スレッド間送出では共有せず必ず複製する（#15）。
-            Value::Str(s) => Value::Str(Rc::from(&**s)),
+            Value::Str(s) => Value::Str(SharedText::from(&**s)),
             // ⚠ `str` と同じく独立したバッファにする（下の `other => other.clone()` だと `Rc` を共有したまま送る）
             Value::Bytes(b) => Value::Bytes(Rc::from(&**b)),
             Value::Bool(b) => Value::Bool(*b),
@@ -653,7 +654,7 @@ impl Value {
             Value::Protocol(s) => Value::Protocol(s.clone()),
             Value::AsyncStatusVal(s) => Value::AsyncStatusVal(s.clone()),
             Value::JsProcFn(d) => Value::JsProcFn(d.clone()),
-            // 中の AST（文字列リテラルの `Rc<str>` など）も作り直す（`template_subst::unshare_stmts`・7-21）
+            // 中の AST（文字列リテラルの箱など）も作り直す（`template_subst::unshare_stmts`・7-21）
             Value::Code(rc) => Value::Code(Rc::new(crate::template_subst::unshare_code(rc))),
             Value::Meta(rc) => Value::Meta(Rc::new(MetaValue {
                 decl: Rc::new(crate::template_subst::unshare_stmt(&rc.decl)),

@@ -25,7 +25,7 @@ impl Interpreter {
     #[allow(clippy::too_many_lines)]
     pub(crate) fn eval_str_method(
         &mut self,
-        s: Rc<str>,
+        s: crate::shared_text::SharedText,
         method_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
@@ -242,7 +242,7 @@ impl Interpreter {
                     Some(ref sep) => {
                         if maxsplit < 0 {
                             s.split(sep.as_str())
-                                .map(|p| Value::Str(Rc::from(p)))
+                                .map(|p| Value::str(p))
                                 .collect()
                         } else {
                             s.splitn(maxsplit as usize + 1, sep.as_str())
@@ -390,7 +390,7 @@ impl Interpreter {
                 Ok(Value::Str(if count < 0 {
                     text::replace(&s, &old, &new)
                 } else {
-                    Rc::from(s.replacen(old.as_str(), new.as_str(), count as usize))
+                    s.replacen(old.as_str(), new.as_str(), count as usize).into()
                 }))
             }
             "removeprefix" => {
