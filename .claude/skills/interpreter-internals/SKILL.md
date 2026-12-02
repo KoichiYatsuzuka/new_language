@@ -284,7 +284,7 @@ Descriptors (1-12): `eval/attrs.rs` is the only place — `get_attr_val` (instan
 
 Built-in `property` (6-1): an Arrow class (`eval/py_builtins.rs` `PY_PROPERTY_SRC`) built on the first lookup of the name `property` (`builtin_value`, now `&mut self`, which `vm_load_name` also calls) by `py_property_class` in its own module frame (`enter_module_frame(&[])`, so the class is unqualified and its methods see only builtins) and cached in `Interpreter::py_property`. `__get__` takes `mut self` so `C.x` returns the stored property itself (a non-`mut` `self` would be returned as a copy).
 
-Exception propagation uses the error string `RAISE_SENTINEL = "\x00__raise__:..."` threading through Rust's `Result<_, String>`. The VM's `SetupTry` / `ExcMatch` (the tree-walk `exec_try` was removed in #33) catch any error containing the sentinel, match it against the `except` handlers via `vm_exc_matches`, run the matching handler, and always run `finally`.
+Exception propagation uses the error string `RAISE_SENTINEL = "\x00__raise__:..."` threading through Rust's `Result<_, String>`. The VM's exception table (`Chunk::try_ranges`: instruction ranges of `try` bodies → landing pads, looked up only when an error happens; speed_plan.md 3-12 replaced `SetupTry` / `PopTry`) and `ExcMatch` (the tree-walk `exec_try` was removed in #33) catch any error containing the sentinel, match it against the `except` handlers via `vm_exc_matches`, run the matching handler, and always run `finally`.
 
 `get_context_lines` extracts source lines around the raise site from the `code_context` stored on the exception instance.
 

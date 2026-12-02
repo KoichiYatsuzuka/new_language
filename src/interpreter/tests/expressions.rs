@@ -858,8 +858,8 @@ let got = bx.v
 /// `try` 本体のブロック式から `break` で抜けても、**例外ハンドラが残らない**（#34）。
 ///
 /// ⚠ VM 側の回帰検知が本命（ツリーウォークにハンドラスタックは無い）。
-/// `emit_unwind_to_loop` の `PopTry` を消すと、ループを抜けた後の `raise` を
-/// ループ内の `except` が横取りする（実際に踏んだ）。例題は
+/// 以前は `emit_unwind_to_loop` の `PopTry` を消すと、ループを抜けた後の `raise` を
+/// ループ内の `except` が横取りした（実際に踏んだ。今は `try` の本体を例外の表の範囲で表す・speed_plan.md 3-12）。例題は
 /// examples/basics/control_flow_expr_escape.ar のケース 12。
 #[test]
 fn test_break_out_of_try_does_not_leave_handler() {

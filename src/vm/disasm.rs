@@ -9,6 +9,14 @@ pub fn disassemble(chunk: &Chunk, name: &str) -> String {
     for (i, op) in chunk.code.iter().enumerate() {
         out.push_str(&format!("{i:4}  {}\n", fmt_op(op, chunk)));
     }
+    // 例外の表（speed_plan.md 3-12）: 本体の範囲 → landing pad
+    for r in &chunk.try_ranges {
+        let depth = match r.depth {
+            super::chunk::TryDepth::Fixed(d) => format!("depth={d}"),
+            super::chunk::TryDepth::Slot(s) => format!("depth=local[{s}]"),
+        };
+        out.push_str(&format!("  try [{}, {}) -> {} {depth} id={} body_last={}\n", r.start, r.end, r.handler, r.id, r.body_last));
+    }
     out
 }
 
@@ -165,8 +173,8 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::JumpIfTrueOrPop(t) => format!("JUMP_IF_TRUE_OR_POP {t}"),
         Op::Return => "RETURN".to_string(),
         Op::ReturnNil => "RETURN_NIL".to_string(),
-        Op::SetupTry(h) => format!("SETUP_TRY {h}"),
-        Op::PopTry => "POP_TRY".to_string(),
+        Op::SaveStackLen(s) => format!("SAVE_STACK_LEN {s}"),
+        Op::EndHandling => "END_HANDLING".to_string(),
         Op::Raise(s) => format!("RAISE span={s}"),
         Op::Reraise => "RERAISE".to_string(),
         Op::Dup => "DUP".to_string(),

@@ -16,7 +16,7 @@ use crate::interpreter::value::RaisedError;
 use crate::interpreter::{Interpreter, Value};
 use crate::interpreter::BindCopy;
 
-use super::chunk::Chunk;
+use super::chunk::{Chunk, TryDepth};
 use super::op::{Op, Operand};
 
 mod exec_op;
@@ -220,28 +220,21 @@ pub(crate) fn build_cells(
     cells
 }
 
-/// アクティブな例外ハンドラ（try 節ごとに VM のハンドラスタックに積む）。
+/// 例外の処理（`except` の照合と本体・`finally` の例外の道）の中の印。例外を受けたとき（[`unwind_to_handler`]）に積み、
+/// `Op::EndHandling` か巻き戻しで降ろす。降ろすとき `vm_end_handling` で、外側で処理していた例外を戻す（known_bugs.md #63）。
+///
+/// - `try_id`: 例外を受けた `try` の番号（[`super::chunk::TryRange::id`]）。巻き戻しで、例外の表の範囲より内側の印かを決める
+///
+/// ⚠ `try` の本体はここに積まない（例外の表 `Chunk::try_ranges`・speed_plan.md 3-12。以前は本体ごとに積み降ろししていた）。
+/// ⚠ 外側の例外をここに持たせない（`Handler` に解放の処理が付くと、どの呼び出しの終わりも遅くなる）。
 pub(crate) struct Handler {
-    /// 例外発生時に飛ぶ landing pad の ip（[`HANDLING`] なら、例外の処理の中の印）。
-    handler_ip: usize,
-    /// try 進入時のオペランドスタック深さ（例外時にここまで巻き戻す）。
-    stack_len: usize,
+    try_id: u32,
 }
 
-/// 例外の処理（`except` の照合と本体・`finally` の例外の道）の中の印。抜けるときに `vm_end_handling` で、外側で処理していた例外を
-/// 戻す（known_bugs.md #63）。⚠ 外側の例外をここに持たせない（`Handler` に解放の処理が付くと、どの呼び出しの終わりも遅くなる）。
-const HANDLING: usize = usize::MAX;
-
 impl Handler {
-    pub(super) fn try_body(handler_ip: usize, stack_len: usize) -> Self {
-        Handler { handler_ip, stack_len }
-    }
-
-    /// 抜ける（`PopTry`・巻き戻し）。例外の処理の中の印なら、外側で処理していた例外を戻す。
+    /// 例外の処理を抜ける（`Op::EndHandling`・巻き戻し）: 外側で処理していた例外を戻す。
     pub(super) fn leave(self, interp: &mut Interpreter) {
-        if self.handler_ip == HANDLING {
-            interp.vm_end_handling();
-        }
+        interp.vm_end_handling();
     }
 }
 
@@ -252,7 +245,7 @@ fn resume_handling(interp: &mut Interpreter, frame: &mut Frame) {
 
 /// 中断したフレームの記録を作る（`yield`）。
 fn suspend(interp: &mut Interpreter, ip: usize, handlers: Vec<Handler>, cells: Vec<Rc<RefCell<Value>>>) -> Frame {
-    let n = handlers.iter().filter(|h| h.handler_ip == HANDLING).count();
+    let n = handlers.len();
     let handling = interp.vm_take_handling(n);
     Frame { ip, handlers, cells, handling }
 }
@@ -365,7 +358,9 @@ pub(crate) fn resume_frame_throwing(
     err: &str,
 ) -> Result<RunOutcome, String> {
     resume_handling(interp, &mut frame);
-    match unwind_to_handler(interp, buf, &mut frame.handlers, err) {
+    // 例外の位置は止まっている `yield`（`frame.ip` はその次）。始まる前（`ip` が 0）なら囲む `try` は無い
+    let at = frame.ip.checked_sub(1).unwrap_or(usize::MAX);
+    match unwind_to_handler(interp, chunk, buf, base, at, &mut frame.handlers, err) {
         Some(landing) => {
             frame.ip = landing;
             resume_frame(interp, chunk, buf, base, frame)
@@ -419,31 +414,50 @@ pub(crate) fn resume_frame(
 /// ⚠ 中断するとき（段階 C）はここで `Frame` を**組み立ててから**抜けること。
 /// 例外を最内ハンドラへ巻き戻し、landing pad の ip を返す（`None` = 伝播）。
 ///
+/// - `chunk` / `base`: 例外が起きた段のチャンクと、その局所変数の始まり
+/// - `ip`: 例外が起きた命令の位置（呼び出しの中で起きたなら呼び出しの命令。`close()` なら止まっている `yield`）。
+///   この位置を含む `try` の本体を例外の表（`Chunk::try_ranges`・speed_plan.md 3-12）から引く
+/// - `handlers`: 例外の処理の中の印（書き換える: 抜ける処理の印を降ろし、受けたら受けた `try` の印を積む）
+///
 /// ⚠ 通常のディスパッチと `close()`（中断点への例外注入・段階 D）で**同じ処理を使う**。
 ///   分けて書くと片方だけ直したときに黙ってずれる。
 fn unwind_to_handler(
     interp: &mut Interpreter,
+    chunk: &Chunk,
     buf: &mut Vec<Value>,
+    base: usize,
+    ip: usize,
     handlers: &mut Vec<Handler>,
     e: &str,
 ) -> Option<usize> {
-    // 最内ハンドラがあればオペランドを巻き戻して例外値を積み landing pad へ（処理中の印を積む）。
-    // 変換できない（active exception なし等）・ハンドラなしなら伝播。抜ける例外の処理は終える。
-    while let Some(h) = handlers.pop() {
-        if h.handler_ip == HANDLING {
-            h.leave(interp);
-            continue;
+    // `ip` を囲む `try` の本体のうち、いちばん内側のもの。その本体の中で始めた例外の処理（印）は抜ける（外側の印は残す）。
+    // 受ける `try` が無ければ全部の処理を抜けて伝播する。
+    let range = chunk.try_range_at(ip).copied();
+    while let Some(h) = handlers.last() {
+        if range.is_some_and(|r| !r.encloses(h.try_id)) {
+            break;
         }
-        buf.truncate(h.stack_len);
-        let Some(exc_val) = interp.vm_begin_handling(e) else {
-            handlers.drain(..).rev().for_each(|h| h.leave(interp));
-            return None;
-        };
-        handlers.push(Handler { handler_ip: HANDLING, stack_len: 0 });
-        buf.push(exc_val);
-        return Some(h.handler_ip);
+        handlers.pop().expect("checked above").leave(interp);
     }
-    None
+    let range = range?;
+    // オペランドを本体の入口の深さへ巻き戻し、例外値を積み landing pad へ（処理中の印を積む）。
+    // 変換できない（active exception なし等）なら伝播する（抜ける例外の処理は終える）。
+    let stack_len = match range.depth {
+        TryDepth::Fixed(d) => base + chunk.n_locals + d as usize,
+        TryDepth::Slot(s) => match &buf[base + s as usize] {
+            Value::Int(n) => *n as usize,
+            other => unreachable!("SaveStackLen wrote {other:?}"),
+        },
+    };
+    debug_assert!(stack_len <= buf.len(), "try の入口の深さ {stack_len} が今の積み場 {} より深い", buf.len());
+    buf.truncate(stack_len);
+    let Some(exc_val) = interp.vm_begin_handling(e) else {
+        handlers.drain(..).rev().for_each(|h| h.leave(interp));
+        return None;
+    };
+    handlers.push(Handler { try_id: range.id });
+    buf.push(exc_val);
+    Some(range.handler as usize)
 }
 
 /// 入れ子の深さを検査して +1 する（`run` / `resume_frame` の共通部・bug_fix.md B10）。
@@ -583,7 +597,7 @@ fn run_normal(
             }
             Err(e) => e,
         };
-        match unwind_to_handler(interp, buf, &mut handlers, &e) {
+        match unwind_to_handler(interp, chunk, buf, base, ip, &mut handlers, &e) {
             Some(landing) => ip = landing,
             None => {
                 note_error_site(interp, chunk, ip, &e);
@@ -767,7 +781,7 @@ fn unwind_frames<'a>(
 ) -> Result<Resume<'a>, String> {
     let (mut r, mut e) = pop_frame_err(interp, buf, handlers, cells, callee_base, e);
     loop {
-        match unwind_to_handler(interp, buf, &mut r.handlers, &e) {
+        match unwind_to_handler(interp, r.chunk, buf, r.base, r.ip, &mut r.handlers, &e) {
             Some(landing) => {
                 r.ip = landing;
                 return Ok(r);
@@ -888,7 +902,7 @@ fn run_budgeted(
             Ok(Flow::Suspend(v)) => {
                 return Ok(RunOutcome::Suspended(v, suspend(interp, ip + 1, handlers, cells)))
             }
-            Err(e) => match unwind_to_handler(interp, buf, &mut handlers, &e) {
+            Err(e) => match unwind_to_handler(interp, chunk, buf, base, ip, &mut handlers, &e) {
                 Some(landing) => ip = landing,
                 None => {
                     note_error_site(interp, chunk, ip, &e);
@@ -923,7 +937,10 @@ fn run_stepping(
 ) -> Result<RunOutcome, String> {
     loop {
         // 文の先頭か？（行テーブルは code と 1:1 なので O(1)）
-        if let Some(&span_idx) = chunk.stmt_spans.get(ip) {
+        // 命令を持たない文（`try:`）が先・その位置の命令の文が後（`Chunk::bare_stmt_starts`）
+        let bare = chunk.bare_stmt_starts.partition_point(|&(at, _)| (at as usize) < ip);
+        let here = chunk.bare_stmt_starts[bare..].iter().take_while(|&&(at, _)| at as usize == ip).map(|&(_, s)| s);
+        for span_idx in here.chain(chunk.stmt_spans.get(ip).copied()) {
             if span_idx != super::chunk::NOT_STMT {
                 if let Some(span) = interp.vm_should_pause(chunk, span_idx) {
                     let declared = declared_slots(chunk, ip);
@@ -939,7 +956,7 @@ fn run_stepping(
             Ok(Flow::Suspend(v)) => {
                 return Ok(RunOutcome::Suspended(v, suspend(interp, ip + 1, handlers, cells)))
             }
-            Err(e) => match unwind_to_handler(interp, buf, &mut handlers, &e) {
+            Err(e) => match unwind_to_handler(interp, chunk, buf, base, ip, &mut handlers, &e) {
                 Some(landing) => ip = landing,
                 None => {
                     note_error_site(interp, chunk, ip, &e);

@@ -28,21 +28,19 @@ impl Compiler {
             Stmt::Return(Some(e), _) => {
                 self.compile_expr(e)?;
                 // #37: 開いている `finally` を**全部**走らせてから返す（内側から）。
-                // ⚠ `try/except` の `PopTry` は不要（`run` から即復帰してハンドラごと捨てられる）。
-                //    偽を渡すことで finally を持たない既存 Chunk は 1 命令も変わらない。
                 // ⚠ 戻り値が 1 つ積まれた上で finally が走る（#40）。
-                self.emit_unwind_tries(0, false, 1)?;
+                self.emit_unwind_tries(0, 1)?;
                 self.emit(Op::Return);
             }
             // `quote <Code>` は**関数を抜ける**（設計書 §1.3）。⇒ `return` と同じ形に落とす。
             // ⚠ 置く値が `Code` かどうかは型検査（1-5）と展開器が見る。VM は値を返すだけ。
             Stmt::Quote(e) => {
                 self.compile_expr(e)?;
-                self.emit_unwind_tries(0, false, 1)?;
+                self.emit_unwind_tries(0, 1)?;
                 self.emit(Op::Return);
             }
             Stmt::Return(None, _) => {
-                self.emit_unwind_tries(0, false, 0)?;
+                self.emit_unwind_tries(0, 0)?;
                 self.emit(Op::ReturnNil);
             }
             Stmt::Assign { name, value, .. } => {
@@ -274,7 +272,7 @@ impl Compiler {
                 self.emit(Op::StoreLocal(result_slot));
                 // #37: ブロック式入口までの try を巻き戻す（finally を走らせる）。
                 // ⚠ 値は既に `result_slot` へ退避済みなので finally が何を積んでも安全。
-                self.emit_unwind_tries(block_try_len, true, 0)?;
+                self.emit_unwind_tries(block_try_len, 0)?;
                 for _ in 0..block_pops {
                     self.emit(Op::Pop);
                 }

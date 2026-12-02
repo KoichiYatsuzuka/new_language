@@ -1726,14 +1726,15 @@ pub(super) fn exec_op<const FRAMES: bool>(
         Op::Return => return Ok(Flow::Return(buf.pop().unwrap())),
         Op::ReturnNil => return Ok(Flow::Return(Value::None)),
         // ── 例外処理（Phase V-C） ──
-        Op::SetupTry(handler_ip) => {
-            handlers.push(Handler::try_body(*handler_ip as usize, buf.len()));
+        // `try` の本体の入口の深さが分からないときだけ（`Chunk::try_ranges` の `TryDepth::Slot`・speed_plan.md 3-12）
+        Op::SaveStackLen(slot) => {
+            let len = buf.len() as i64;
+            buf[base + *slot as usize] = Value::Int(len);
         }
-        // `try` の本体を抜ける・例外の処理を終える
-        Op::PopTry => {
-            if let Some(h) = handlers.pop() {
-                h.leave(interp);
-            }
+        // 例外の処理を終える
+        Op::EndHandling => {
+            // ⚠ 印が無いのはコンパイラの誤り（黙って続けると、外側で処理していた例外を戻し損ねる）
+            handlers.pop().expect("EndHandling without a handling mark").leave(interp);
         }
         Op::Raise(span_idx) => {
             let exc = buf.pop().unwrap();

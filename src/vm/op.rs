@@ -409,11 +409,13 @@ pub enum Op {
     /// `None` を関数戻り値として返す（本体末尾のフォールオフ）。
     ReturnNil,
     // ── 例外処理（Phase V-C） ──
-    /// try 本体の入口: 例外ハンドラ（handler_ip）と現在のオペランドスタック深さを
-    /// VM のハンドラスタックに push する。
-    SetupTry(u32),
-    /// try 本体が正常終了したときにハンドラを1つ pop する。
-    PopTry,
+    /// `try` の本体の入口のオペランドの深さがコンパイルのときに分からないとき（`for` / `while` の式の本体の中）だけ、本体の入口で
+    /// 積み場の長さを局所変数の欄 `slot` に書く（[`super::chunk::TryDepth::Slot`]・speed_plan.md 3-12）。
+    /// ⚠ `try` の本体そのものは命令を持たない（例外の表 `Chunk::try_ranges`）。以前の `SetupTry` / `PopTry` は無くした。
+    SaveStackLen(u16),
+    /// 例外の処理（`except` の照合と本体・`finally` の例外の道）を終える: ハンドラのスタックの印を 1 つ降ろし、外側で処理していた
+    /// 例外を戻す（`vm_end_handling`・known_bugs.md #63）。
+    EndHandling,
     /// `raise expr`: pop した例外値に `spans[idx]` を焼き、current_exception を設定して伝播する。
     Raise(u32),
     /// bare `raise`（再送出）／どの except にもマッチしなかったときの再伝播。

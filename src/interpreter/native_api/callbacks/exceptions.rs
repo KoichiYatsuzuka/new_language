@@ -82,7 +82,7 @@ pub(super) extern "C" fn ar_catch_exception() -> i64 {
     -1
 }
 
-/// field 124（speed_plan.md 2-23）: 例外の処理を抜ける（VM の `PopTry` と同じ `vm_end_handling`）。誤りが積まれていても戻す。
+/// field 124（speed_plan.md 2-23）: 例外の処理を抜ける（VM の `EndHandling` と同じ `vm_end_handling`）。誤りが積まれていても戻す。
 pub(super) extern "C" fn ar_end_handling() {
     let interp_ptr = with_state(|s| s.borrow().interp_ptr);
     if !interp_ptr.is_null() {
