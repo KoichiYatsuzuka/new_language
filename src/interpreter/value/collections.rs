@@ -136,17 +136,46 @@ impl DictData {
     ///
     /// ⚠ 照合は**型厳密**（`Interpreter::values_eq_key` と同じ）: 整数のキーは整数とだけ、文字列は文字列とだけ等しい。ハッシュの
     ///   手がかりが偶然一致した別の種類のキー（`3.0`・`__eq__` を持つインスタンス）と等しいとは言わない。
+    /// ⚠ 文字列のキーは展開しない [`Self::find_str`]（speed_plan.md 2-35: 短い文字列を語で比べる照合をその場に置くと、整数のキーで
+    ///   引く呼ぶ側〔`d[k]` のコールバック〕の枠まで大きくなり 1 ns 遅くなった）。`in` は全部を展開する [`Self::find_simple_inline`]。
     #[inline]
     pub(crate) fn find_simple(&self, key: KeyRef<'_>) -> Option<Option<usize>> {
-        use crate::interpreter::ops::key_hash;
         match key {
-            KeyRef::Int(n) => Some(self.find_by(|| key_hash::hash_int(n), |k| matches!(k, Value::Int(m) if *m == n))),
-            KeyRef::Str(s) => Some(self.find_by(
-                || key_hash::hash_str(s),
-                |k| matches!(k, Value::Str(t) if std::ptr::eq(t.as_ptr(), s.as_ptr()) && t.len() == s.len() || **t == *s),
-            )),
+            KeyRef::Int(n) => Some(self.find_int(n)),
+            KeyRef::Str(s) => Some(self.find_str(s)),
             KeyRef::Val(_) => None,
         }
+    }
+
+    /// [`Self::find_simple`] と同じ答えを、文字列のキーも呼ぶ側に展開する形（`k in d`・`contains_fast`）。
+    #[inline(always)]
+    pub(crate) fn find_simple_inline(&self, key: KeyRef<'_>) -> Option<Option<usize>> {
+        match key {
+            KeyRef::Int(n) => Some(self.find_int(n)),
+            KeyRef::Str(s) => Some(self.find_str_inline(s)),
+            KeyRef::Val(_) => None,
+        }
+    }
+
+    #[inline(always)]
+    fn find_int(&self, n: i64) -> Option<usize> {
+        self.find_by(|| crate::interpreter::ops::key_hash::hash_int(n), |k| matches!(k, Value::Int(m) if *m == n))
+    }
+
+    #[inline(never)]
+    fn find_str(&self, s: &str) -> Option<usize> {
+        self.find_str_inline(s)
+    }
+
+    #[inline(always)]
+    fn find_str_inline(&self, s: &str) -> Option<usize> {
+        self.find_by(
+            || crate::interpreter::ops::key_hash::hash_str(s),
+            |k| {
+                matches!(k, Value::Str(t) if std::ptr::eq(t.as_ptr(), s.as_ptr()) && t.len() == s.len()
+                    || crate::interpreter::ops::item_fast::text_eq(t, s))
+            },
+        )
     }
 
     #[inline]

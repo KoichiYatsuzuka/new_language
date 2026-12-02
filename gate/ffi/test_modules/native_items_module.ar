@@ -112,6 +112,13 @@ fn in_str(let k: str, let l: list[Any], let s: set[Any]) -> list[bool]:
         out.append(True)
     return out
 
+# 長さの同じキー（speed_plan.md 2-35: 16 バイトまでは語で比べる・引く文字列とキーは別の領域）
+fn same_length(let k: str, let d: dict[str, int], let l: list[str], let s: set[str]) -> list[bool]:
+    return [k in d, k in l, k in s, k not in d]
+
+fn same_length_lit(let d: dict[str, int]) -> list[bool]:
+    return ["gamma" in d, "gammb" in d, "abcdefghijklmnoq" in d, "abcdefghijklmnop" in d, "abcdefghijklmnopq" in d]
+
 fn in_bool(let k: bool, let l: list[Any], let s: set[Any]) -> list[bool]:
     return [k in l, k in s]
 

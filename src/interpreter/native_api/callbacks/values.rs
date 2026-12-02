@@ -1,7 +1,7 @@
 // native_api/callbacks/values.rs — 値を作る・真偽・演算・長さなど、値そのものを扱うコールバック。
 
 use super::*;
-use crate::interpreter::ops::item_fast::contains_fast;
+use crate::interpreter::ops::item_fast::contains_fast_inline;
 use crate::interpreter::KeyRef;
 use crate::shared_text::{SharedText, TextWriter};
 
@@ -392,7 +392,7 @@ pub(super) extern "C" fn ar_cond_binop(op: i32, a: i64, b: i64) -> i32 {
             (Some(Value::Str(x)), Some(Value::Str(y))) => (x, y),
             // `in`: 借りたまま探せる形は容器を写さない（2-15）。⚠ 決まったハンドル（`None`・真偽値）は値の欄を持たない
             (Some(x), Some(hay)) if (op == OP_IN || op == OP_NOTIN) && a >= 3 && b >= 3 => {
-                return contains_fast(hay, KeyRef::of(x)).map(|found| i32::from(found == (op == OP_IN)));
+                return contains_fast_inline(hay, KeyRef::of(x)).map(|found| i32::from(found == (op == OP_IN)));
             }
             (Some(Value::Instance(x)), Some(Value::Instance(y))) if op == OP_EQ || op == OP_NE => {
                 let eq = crate::interpreter::ops::item_fast::enum_eq_fast(x, y)?;

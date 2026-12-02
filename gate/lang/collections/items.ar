@@ -113,6 +113,13 @@ fn in_str(let k: str, let l: list[Any], let s: set[Any]) -> list[bool]:
         out.append(True)
     return out
 
+# 長さの同じキー（speed_plan.md 2-35: 16 バイトまでは語で比べる・引く文字列とキーは別の領域）
+fn same_length(let k: str, let d: dict[str, int], let l: list[str], let s: set[str]) -> list[bool]:
+    return [k in d, k in l, k in s, k not in d]
+
+fn same_length_lit(let d: dict[str, int]) -> list[bool]:
+    return ["gamma" in d, "gammb" in d, "abcdefghijklmnoq" in d, "abcdefghijklmnop" in d, "abcdefghijklmnopq" in d]
+
 fn in_bool(let k: bool, let l: list[Any], let s: set[Any]) -> list[bool]:
     return [k in l, k in s]
 
@@ -262,6 +269,16 @@ check_eq([in_int(1, l1, s1), in_int(2, l1, s1), in_int(3, l1, s1), in_int(0, l1,
          [[True, True, True], [True, False, True, False], [False, False, False], [False, False, False]], "int in")
 check_eq([in_float(1.0, l1, s1), in_float(2.5, l1, s1), in_float(2.0, l1, s1)], [[True, True, True], [False, True], [True, False, True]], "float in")
 check_eq([in_str("a", l1, s1), in_str("b", l1, s1), in_str("x", l1, s1)], [[True, False], [False, True, True], [False, False]], "str in")
+let sl_d: dict[str, int] = {"alpha": 1, "gamma": 2, "abcdefghijklmnop": 3, "abcdefghijklmnopq": 4, "日本語": 5}
+let sl_l = ["alpha", "gamma", "abcdefghijklmnop"]
+let sl_s = {"alpha", "gamma", "日本語"}
+let sl_gamma = "gam" + str(len("ab")).replace("2", "ma")
+check_eq([same_length(sl_gamma, sl_d, sl_l, sl_s), same_length("gam" + "mb", sl_d, sl_l, sl_s),
+          same_length("日本" + "語", sl_d, sl_l, sl_s), same_length("日本" + "人", sl_d, sl_l, sl_s),
+          same_length("abcdefghijklmno" + "p", sl_d, sl_l, sl_s), same_length("abcdefghijklmnop" + "r", sl_d, sl_l, sl_s)],
+         [[True, True, True, False], [False, False, False, True], [True, False, True, False], [False, False, False, True],
+          [True, True, False, False], [False, False, False, True]], "keys of the same length")
+check_eq(same_length_lit(sl_d), [True, False, False, True, True], "literal keys of the same length")
 check_eq([in_int(1, [True], {True}), in_int(0, [False, 0.5], {"0"})], [[False, False, False], [False, False, False]], "int is not bool")
 check_eq([in_bool(True, l1, s1), in_bool(False, l1, s1), in_bool(True, [1], s1)], [[True, False], [False, False], [False, False]], "bool in")
 let l2: list[Any] = [[1], Eq(3), 4]

@@ -291,7 +291,30 @@ pub(crate) fn class_member_fast(cls: &ClassValue, name: &str) -> Option<Value> {
 #[inline(never)]
 pub(crate) fn contains_fast(hay: &Value, needle: KeyRef<'_>) -> Option<bool> {
     match hay {
-        Value::Dict(d) => d.try_borrow().ok()?.find_simple(needle).map(|i| i.is_some()),
+        Value::Str(s) => match needle {
+            KeyRef::Str(t) => Some(str_contains(s, t)),
+            _ => None,
+        },
+        _ => contains_in_container(hay, needle),
+    }
+}
+
+/// [`contains_fast`] と同じ答えを、呼ぶ側に展開する形（コンパイル済みのコールバック `ar_cond_binop`・`ar_contains_key` だけが使う）。
+/// ⚠ speed_plan.md 2-35: コールバック → `contains_fast` → `any_equal` の 3 段の呼び出しと入口の退避が、`4 in s`（5 個の set）・
+///   `"gamma" in d` の半分ほどだった。容器（dict・list・set・タプル）だけを展開し、文字列の部分列は今までどおり [`contains_fast`]
+///   （探索をその場に置くと、呼ぶ側の枠が大きくなり、文字列の `in` が 2 ns 遅くなった）。
+#[inline(always)]
+pub(crate) fn contains_fast_inline(hay: &Value, needle: KeyRef<'_>) -> Option<bool> {
+    match hay {
+        Value::Str(_) => contains_fast(hay, needle),
+        _ => contains_in_container(hay, needle),
+    }
+}
+
+#[inline(always)]
+fn contains_in_container(hay: &Value, needle: KeyRef<'_>) -> Option<bool> {
+    match hay {
+        Value::Dict(d) => d.try_borrow().ok()?.find_simple_inline(needle).map(|i| i.is_some()),
         Value::List(items) => any_equal(&items.try_borrow().ok()?, needle),
         // 小さい set は前から比べる（索引の道を通らない・2-19）
         Value::Set(items) => {
@@ -301,10 +324,6 @@ pub(crate) fn contains_fast(hay: &Value, needle: KeyRef<'_>) -> Option<bool> {
         Value::FrozenSet(items) if items.may_index() => set_any_equal(items, needle),
         Value::FrozenSet(items) => any_equal(items, needle),
         Value::Tuple(t) => any_equal(t.all_values(), needle),
-        Value::Str(s) => match needle {
-            KeyRef::Str(t) => Some(str_contains(s, t)),
-            _ => None,
-        },
         _ => None,
     }
 }
@@ -345,6 +364,8 @@ pub(crate) fn set_any_equal(set: &crate::interpreter::SetData, needle: KeyRef<'_
     any_equal(set, needle)
 }
 
+/// ⚠ 整数のキーの走査だけを呼ぶ側に展開する（speed_plan.md 2-35・`4 in s`）。ほかのキーは [`any_equal_other`]。
+#[inline(always)]
 pub(crate) fn any_equal(items: &[Value], needle: KeyRef<'_>) -> Option<bool> {
     match needle {
         KeyRef::Int(n) => scan(items, |v| match v {
@@ -353,8 +374,16 @@ pub(crate) fn any_equal(items: &[Value], needle: KeyRef<'_>) -> Option<bool> {
             Value::UInt(u) => Some(n >= 0 && n as u64 == *u),
             v => plain(v).then_some(false),
         }),
+        _ => any_equal_other(items, needle),
+    }
+}
+
+#[inline(never)]
+fn any_equal_other(items: &[Value], needle: KeyRef<'_>) -> Option<bool> {
+    match needle {
+        KeyRef::Int(_) => any_equal(items, needle),
         KeyRef::Str(s) => scan(items, |v| match v {
-            Value::Str(t) => Some(**t == *s),
+            Value::Str(t) => Some(text_eq(t, s)),
             v => plain(v).then_some(false),
         }),
         KeyRef::Val(Value::Float(x)) => scan(items, |v| match v {
@@ -379,6 +408,31 @@ fn scan(items: &[Value], eq: impl Fn(&Value) -> Option<bool>) -> Option<bool> {
         }
     }
     Some(false)
+}
+
+/// 文字列の等しさ（`a == b` と同じ答え）。16 バイトまでは C の memcmp を呼ばずに、先頭と末尾の語（重なってよい）を比べる
+/// （speed_plan.md 2-35: 小さい辞書のキーの照合と `in` の走査で、長さの同じキーごとに C の memcmp の呼び出しが 2〜3 ns かかっていた）。
+#[inline(always)]
+pub(crate) fn text_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let n = a.len();
+    if n != b.len() {
+        return false;
+    }
+    match n {
+        0 => true,
+        // 3 バイトまでは先頭・真ん中・末尾で全部の位置を覆う
+        1..=3 => a[0] == b[0] && a[n / 2] == b[n / 2] && a[n - 1] == b[n - 1],
+        4..=7 => {
+            let w = |s: &[u8], i: usize| u32::from_ne_bytes(s[i..i + 4].try_into().expect("4 bytes"));
+            w(a, 0) == w(b, 0) && w(a, n - 4) == w(b, n - 4)
+        }
+        8..=16 => {
+            let w = |s: &[u8], i: usize| u64::from_ne_bytes(s[i..i + 8].try_into().expect("8 bytes"));
+            w(a, 0) == w(b, 0) && w(a, n - 8) == w(b, n - 8)
+        }
+        _ => a == b,
+    }
 }
 
 /// 種類が違えば必ず等しくない値（数・文字列・真偽値・`None`・バイト列）。

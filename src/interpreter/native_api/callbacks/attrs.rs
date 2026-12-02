@@ -1,7 +1,7 @@
 // native_api/callbacks/attrs.rs — 属性・添字・グローバルの読み書きのコールバック。
 
 use super::*;
-use crate::interpreter::ops::item_fast::{char_at, contains_fast, item_fast, list_slice_fast, num_item_ptr, replace_item_fast, slice_bound_fast, slice_fast};
+use crate::interpreter::ops::item_fast::{char_at, contains_fast_inline, item_fast, list_slice_fast, num_item_ptr, replace_item_fast, slice_bound_fast, slice_fast};
 use crate::interpreter::KeyRef;
 use crate::shared_text::SharedText;
 
@@ -350,7 +350,7 @@ pub(super) extern "C" fn ar_contains_key(obj_h: i64, key_kind: i32, a: i64, b: i
         if st.error.is_some() {
             return Some(false);
         }
-        contains_fast(real_value(&st, obj_h)?, key.as_ref(&st)?)
+        contains_fast_inline(real_value(&st, obj_h)?, key.as_ref(&st)?)
     });
     match fast {
         Some(found) => i32::from(found),

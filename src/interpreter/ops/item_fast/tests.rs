@@ -100,6 +100,8 @@ fn contains_fast_agrees_with_the_entry() {
                     Value::Tuple(Rc::new(crate::interpreter::TupleData::new(items.clone()))),
                 ];
                 for hay in &hays {
+                    // 展開する形（コンパイル済みのコールバック・2-35）も同じ答え
+                    assert_eq!(contains_fast_inline(hay, KeyRef::of(needle)), contains_fast(hay, KeyRef::of(needle)));
                     if let Some(found) = contains_fast(hay, KeyRef::of(needle)) {
                         assert_eq!(found, slow, "{needle:?} in {hay:?}");
                         decided += 1;
@@ -108,6 +110,7 @@ fn contains_fast_agrees_with_the_entry() {
             }
         }
         for hay in ["", "a", "xaby", "1"] {
+            assert_eq!(contains_fast_inline(&Value::str(hay), KeyRef::of(needle)), contains_fast(&Value::str(hay), KeyRef::of(needle)));
             if let Some(found) = contains_fast(&Value::str(hay), KeyRef::of(needle)) {
                 let slow = interp.apply_binop(&BinOp::In, needle.clone(), Value::str(hay)).unwrap();
                 assert!(matches!(slow, Value::Bool(b) if b == found), "{needle:?} in {hay:?}");
@@ -152,6 +155,45 @@ fn str_contains_agrees_with_std() {
     assert!(checked > 5000, "{checked}");
 }
 
+/// 短い文字列の等しさ（speed_plan.md 2-35・16 バイトまでは語で比べる）は `==` と同じ答え: 長さ 0〜24 のすべての長さで、同じ文字列・
+/// 1 バイトずつ違う文字列（どの位置も）・長さの違う文字列・非 ASCII。
+#[test]
+fn text_eq_agrees_with_std() {
+    let base: String = "abcdefghijklmnopqrstuvwx".into();
+    let mut checked = 0;
+    for n in 0..=base.len() {
+        let a = &base[..n];
+        assert!(text_eq(a, &a.to_string()), "{a:?}");
+        for i in 0..n {
+            let mut b = a.as_bytes().to_vec();
+            b[i] = b'Z';
+            let b = String::from_utf8(b).unwrap();
+            assert!(!text_eq(a, &b) && !text_eq(&b, a), "{a:?} / {b:?}");
+            checked += 1;
+        }
+        for m in 0..=base.len() {
+            assert_eq!(text_eq(a, &base[..m]), n == m, "{n} / {m}");
+        }
+    }
+    for (a, b) in [("日本", "日本"), ("日本", "日米"), ("héllo", "hello"), ("ab", "ab\0"), ("\0\0\0\0\0", "\0\0\0\0\0")] {
+        assert_eq!(text_eq(a, b), a == b, "{a:?} / {b:?}");
+    }
+    assert!(checked > 250, "{checked}");
+    // 辞書のキーの照合（小さい辞書は前から比べる）: 長さの同じキーが並ぶ。引く文字列は別の領域（番地では一致しない）
+    for n in [1usize, 3, 4, 7, 8, 9, 16, 17] {
+        let names: Vec<String> = (0..n).map(|i| format!("{}{}", &base[..n - 1], (b'A' + i as u8) as char)).collect();
+        let keys: Vec<Value> = names.iter().map(|s| Value::str(s.clone())).collect();
+        let d = dict_of(&keys);
+        for (i, name) in names.iter().enumerate() {
+            let probe = name.clone();
+            assert_eq!(d.borrow().find_simple(KeyRef::Str(&probe)), Some(Some(i)), "{probe:?}");
+            assert_eq!(contains_fast_inline(&Value::Dict(d.clone()), KeyRef::Str(&probe)), Some(true));
+        }
+        let missing = format!("{}z", &base[..n - 1]);
+        assert_eq!(d.borrow().find_simple(KeyRef::Str(&missing)), Some(None), "{missing:?}");
+    }
+}
+
 fn dict_of(keys: &[Value]) -> Rc<RefCell<DictData>> {
     let mut d = DictData::new("Any".into(), "Any".into());
     for (i, k) in keys.iter().enumerate() {
@@ -174,6 +216,7 @@ fn simple_keys_are_found_strictly_in_dicts_of_every_size() {
             let d = dict_of(&all[..n]);
             for (i, k) in all.iter().enumerate() {
                 let got = d.borrow().find_simple(KeyRef::of(k));
+                assert_eq!(d.borrow().find_simple_inline(KeyRef::of(k)), got, "{k:?} (the inlined form, 2-35)");
                 let simple = matches!(k, Value::Int(_) | Value::Str(_));
                 assert_eq!(got, simple.then_some((i < n).then_some(i)), "{k:?} of {n} (+{extra})");
             }
