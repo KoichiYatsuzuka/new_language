@@ -227,13 +227,13 @@ fn test_int_floor_div_mod_follow_cpython() {
         (0, -3, 0, 0),
     ];
     for (a, b, q, r) in cases {
-        assert_eq!(py_floor_div(a, b), q, "{a} // {b}");
+        assert_eq!(py_floor_div(a, b), Some(q), "{a} // {b}");
         assert_eq!(py_mod(a, b), r, "{a} % {b}");
-        assert_eq!(py_floor_div(a, b) * b + py_mod(a, b), a, "{a}, {b}");
+        assert_eq!(py_floor_div(a, b).unwrap() * b + py_mod(a, b), a, "{a}, {b}");
     }
-    // あふれる組はパニックしない（`%` は正しく 0、`//` は `+` などと同じく折り返す）。
+    // あふれる組はパニックしない（`%` は正しく 0、`//` は 64 bit に入らないので `None`・open_bugs.md の #22）。
     assert_eq!(py_mod(i64::MIN, -1), 0);
-    assert_eq!(py_floor_div(i64::MIN, -1), i64::MIN);
+    assert_eq!(py_floor_div(i64::MIN, -1), None);
 }
 
 /// ツリーウォーク（最上位）と VM の int 特化（関数の中・複合代入）が同じ結果になるか。

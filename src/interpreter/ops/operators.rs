@@ -63,7 +63,8 @@ impl Interpreter {
     pub(crate) fn apply_unary(&self, op: &UnaryOp, val: Value) -> Result<Value, String> {
         match op {
             UnaryOp::Neg => match val {
-                Value::Int(n) => Ok(Value::Int(-n)),
+                // `-i64::MIN` は 64 bit に入らない（open_bugs.md の #22）
+                Value::Int(n) => n.checked_neg().map(Value::Int).ok_or_else(|| super::int_overflow(6)),
                 Value::Float(f) => Ok(Value::Float(-f)),
                 Value::Complex(re, im) => Ok(Value::Complex(-re, -im)),
                 _ => Err(format!(
@@ -600,7 +601,8 @@ impl Interpreter {
                 self.type_name(rv)
             )),
             // 算術演算
-            (BinOp::Add, Value::Int(a), Value::Int(b)) => Ok(Value::Int(*a + *b)),
+            // int の加減乗冪とシフトは 64 bit に入らなければ `OverflowError`（open_bugs.md の #22・以前は折り返した）
+            (BinOp::Add, Value::Int(a), Value::Int(b)) => a.checked_add(*b).map(Value::Int).ok_or_else(|| super::int_overflow(0)),
             (BinOp::Add, Value::Float(a), Value::Float(b)) => Ok(Value::Float(*a + *b)),
             (BinOp::Add, Value::Int(a), Value::Float(b)) => Ok(Value::Float(*a as f64 + *b)),
             (BinOp::Add, Value::Float(a), Value::Int(b)) => Ok(Value::Float(*a + *b as f64)),
@@ -682,11 +684,11 @@ impl Interpreter {
                 let result = percent_format(fmt, &Self::percent_args(rv), mapping, &mut text_of)?;
                 Ok(Value::str(result))
             }
-            (BinOp::Sub, Value::Int(a), Value::Int(b)) => Ok(Value::Int(*a - *b)),
+            (BinOp::Sub, Value::Int(a), Value::Int(b)) => a.checked_sub(*b).map(Value::Int).ok_or_else(|| super::int_overflow(1)),
             (BinOp::Sub, Value::Float(a), Value::Float(b)) => Ok(Value::Float(*a - *b)),
             (BinOp::Sub, Value::Int(a), Value::Float(b)) => Ok(Value::Float(*a as f64 - *b)),
             (BinOp::Sub, Value::Float(a), Value::Int(b)) => Ok(Value::Float(*a - *b as f64)),
-            (BinOp::Mul, Value::Int(a), Value::Int(b)) => Ok(Value::Int(*a * *b)),
+            (BinOp::Mul, Value::Int(a), Value::Int(b)) => a.checked_mul(*b).map(Value::Int).ok_or_else(|| super::int_overflow(2)),
             (BinOp::Mul, Value::Float(a), Value::Float(b)) => Ok(Value::Float(*a * *b)),
             (BinOp::Mul, Value::Int(a), Value::Float(b)) => Ok(Value::Float(*a as f64 * *b)),
             (BinOp::Mul, Value::Float(a), Value::Int(b)) => Ok(Value::Float(*a * *b as f64)),
@@ -703,7 +705,7 @@ impl Interpreter {
                 if *b == 0 {
                     return Err(format!("ZeroDivisionError: {}", super::ZERO_DIV_MESSAGES[1]));
                 }
-                Ok(Value::Int(super::py_floor_div(*a, *b)))
+                super::py_floor_div(*a, *b).map(Value::Int).ok_or_else(|| super::int_overflow(5))
             }
             (BinOp::Mod, Value::Int(a), Value::Int(b)) => {
                 if *b == 0 {
@@ -731,7 +733,7 @@ impl Interpreter {
             }
             (BinOp::Pow, Value::Int(a), Value::Int(b)) => {
                 if *b >= 0 {
-                    Ok(Value::Int(a.pow(*b as u32)))
+                    super::int_pow(*a, *b).map(Value::Int).ok_or_else(|| super::int_overflow(3))
                 } else {
                     Ok(Value::Float((*a as f64).powi(*b as i32)))
                 }
@@ -809,8 +811,9 @@ impl Interpreter {
             (BinOp::BitAnd, Value::Int(a), Value::Int(b)) => Ok(Value::Int(*a & *b)),
             (BinOp::BitOr, Value::Int(a), Value::Int(b)) => Ok(Value::Int(*a | *b)),
             (BinOp::BitXor, Value::Int(a), Value::Int(b)) => Ok(Value::Int(*a ^ *b)),
-            (BinOp::LShift, Value::Int(a), Value::Int(b)) => Ok(Value::Int(*a << *b)),
-            (BinOp::RShift, Value::Int(a), Value::Int(b)) => Ok(Value::Int(*a >> *b)),
+            (BinOp::LShift | BinOp::RShift, Value::Int(_), Value::Int(b)) if *b < 0 => Err(super::negative_shift()),
+            (BinOp::LShift, Value::Int(a), Value::Int(b)) => super::int_shl(*a, *b).map(Value::Int).ok_or_else(|| super::int_overflow(4)),
+            (BinOp::RShift, Value::Int(a), Value::Int(b)) => Ok(Value::Int(super::int_shr(*a, *b))),
             // 複素数算術（complex との加減乗除）
             (BinOp::Add, Value::Complex(r1, i1), Value::Complex(r2, i2)) => {
                 Ok(Value::Complex(r1 + r2, i1 + i2))

@@ -452,6 +452,8 @@ impl Interpreter {
             .try_into()
             .map_err(|a: Vec<Value>| format!("TypeError: abs() takes exactly one argument ({} given)", a.len()))?;
         match &x {
+            // 速い道に乗らなかった int は `abs(i64::MIN)`（open_bugs.md の #22）
+            Value::Int(n) => n.checked_abs().map(Value::Int).ok_or_else(|| crate::interpreter::ops::int_overflow(7)),
             Value::UInt(n) => Ok(Value::UInt(*n)),
             Value::Bool(b) => Ok(Value::Int(*b as i64)),
             Value::Complex(re, im) => Ok(Value::Float(re.hypot(*im))),
@@ -628,7 +630,8 @@ impl Interpreter {
             if y == 0 {
                 return Err("ZeroDivisionError: integer division or modulo by zero".to_string());
             }
-            let (q, r) = (crate::interpreter::ops::py_floor_div(x, y), crate::interpreter::ops::py_mod(x, y));
+            let q = crate::interpreter::ops::py_floor_div(x, y).ok_or_else(|| crate::interpreter::ops::int_overflow(5))?;
+            let r = crate::interpreter::ops::py_mod(x, y);
             return Ok(self.vm_build_tuple(vec![Value::Int(q), Value::Int(r)]));
         }
         if let (Some(x), Some(y)) = (as_float(&a), as_float(&b)) {

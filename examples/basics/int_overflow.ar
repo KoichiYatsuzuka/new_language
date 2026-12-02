@@ -1,0 +1,29 @@
+# int_overflow.ar — int は 64 bit。結果が入らない演算は OverflowError（open_bugs.md の #22）
+#
+# `+` / `-` / `*` / `**` / `<<` / `//`（`i64` の最小値 // -1）/ 単項 `-` / `abs()` / `sum()` が対象。以前は黙って折り返した
+# （`10 ** 30` が 5076944270305263616）。Python から届く 64 bit に入らない整数も OverflowError になる（#21）ので、それと揃う。
+# シフトは CPython と同じく、負の量は ValueError、64 以上の右シフトは符号だけが残る。
+# 対になる誤りの例: int_overflow_error.ar
+
+let big = 9223372036854775807              # int の最大値
+print(big - 1 + 1)                         # 9223372036854775807（途中も入る）
+print(2 ** 62)                             # 4611686018427387904
+print(-5 >> 70)                            # -1
+
+try:
+    print(big + 1)
+except OverflowError as e:
+    print("OverflowError:", e)             # the result of `+` does not fit in `int` (64-bit)
+
+try:
+    print(10 ** 30)
+except OverflowError as e:
+    print("OverflowError:", e)             # the result of `**` does not fit in `int` (64-bit)
+
+try:
+    print(1 << -1)
+except ValueError as e:
+    print("ValueError:", e)                # negative shift count
+
+# 大きな数を扱うなら float にする
+print(10.0 ** 30)                          # 1e+30

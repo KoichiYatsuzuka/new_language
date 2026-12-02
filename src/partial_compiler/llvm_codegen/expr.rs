@@ -148,10 +148,12 @@ impl<'a> GenCtx<'a> {
             Expr::UnaryOp { op, operand } => {
                 let op_code = match op { UnaryOp::Neg => 0i32, UnaryOp::Not => 1, UnaryOp::BitNot => 2 };
                 let (v, vt) = self.gen_expr(operand);
-                // 数の `-x` / `~n` は命令 1 つ（speed_plan.md 2-14。VM と同じく `int` は折り返す）
+                // 数の `-x` / `~n` は命令 1 つ（speed_plan.md 2-14）。`int` の `-i64::MIN` は `OverflowError`（open_bugs.md の #22）
                 let (v, vt) = self.unbox_num(&v, vt);
+                if let (UnaryOp::Neg, Ty::Int) = (op, vt) {
+                    return (self.emit_checked_int("ssub", "0", &v, 6), Ty::Int);
+                }
                 let native = match (op, vt) {
-                    (UnaryOp::Neg, Ty::Int) => Some((format!("sub i64 0, {v}"), Ty::Int)),
                     (UnaryOp::Neg, Ty::Float) => Some((format!("fneg double {v}"), Ty::Float)),
                     (UnaryOp::BitNot, Ty::Int) => Some((format!("xor i64 {v}, -1"), Ty::Int)),
                     _ => None,

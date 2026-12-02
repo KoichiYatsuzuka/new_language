@@ -334,13 +334,14 @@ pub(super) fn replace_top2(buf: &mut Vec<Value>, v: ScalarImg) {
 }
 
 /// int 型特化二項演算（plan A）。`apply_bin_fast` の (Int,Int) アームと同一意味論。
-/// Add/Sub/Mul と比較のみ対応（Div/Mod/Pow/bit・ゼロ除算しうる op は `None`＝汎用へ委譲）。
+/// ゼロ除算・64 bit に入らない結果・負のシフト量は `None`（汎用の `apply_binop` が誤りにする・文言を 1 か所に保つ・
+/// open_bugs.md の #22。以前は折り返した）。
 #[inline(always)]
 pub(super) fn int_binop_specialized(x: i64, y: i64, op: &BinOp) -> Option<ScalarImg> {
     Some(match op {
-        BinOp::Add => ScalarImg::int(x + y),
-        BinOp::Sub => ScalarImg::int(x - y),
-        BinOp::Mul => ScalarImg::int(x * y),
+        BinOp::Add => ScalarImg::int(x.checked_add(y)?),
+        BinOp::Sub => ScalarImg::int(x.checked_sub(y)?),
+        BinOp::Mul => ScalarImg::int(x.checked_mul(y)?),
         // ゼロ除算は `None` を返して汎用パスへ委ねる。エラーメッセージ（`ZeroDivisionError: …` の
         // 3 種の文言）を `apply_binop` の一箇所に保つため、ここでは複製しない。
         BinOp::Div => {
@@ -353,7 +354,7 @@ pub(super) fn int_binop_specialized(x: i64, y: i64, op: &BinOp) -> Option<Scalar
             if y == 0 {
                 return None;
             }
-            ScalarImg::int(crate::interpreter::ops::py_floor_div(x, y))
+            ScalarImg::int(crate::interpreter::ops::py_floor_div(x, y)?)
         }
         BinOp::Mod => {
             if y == 0 {
@@ -364,7 +365,7 @@ pub(super) fn int_binop_specialized(x: i64, y: i64, op: &BinOp) -> Option<Scalar
         // 指数が非負なら整数冪、負なら float（`apply_binop` の Int/Int アームと同一）。
         BinOp::Pow => {
             if y >= 0 {
-                ScalarImg::int(x.pow(y as u32))
+                ScalarImg::int(crate::interpreter::ops::int_pow(x, y)?)
             } else {
                 ScalarImg::float((x as f64).powi(y as i32))
             }
@@ -372,8 +373,8 @@ pub(super) fn int_binop_specialized(x: i64, y: i64, op: &BinOp) -> Option<Scalar
         BinOp::BitAnd => ScalarImg::int(x & y),
         BinOp::BitOr => ScalarImg::int(x | y),
         BinOp::BitXor => ScalarImg::int(x ^ y),
-        BinOp::LShift => ScalarImg::int(x << y),
-        BinOp::RShift => ScalarImg::int(x >> y),
+        BinOp::LShift if y >= 0 => ScalarImg::int(crate::interpreter::ops::int_shl(x, y)?),
+        BinOp::RShift if y >= 0 => ScalarImg::int(crate::interpreter::ops::int_shr(x, y)),
         BinOp::Lt => ScalarImg::bool(x < y),
         BinOp::Gt => ScalarImg::bool(x > y),
         BinOp::LtEq => ScalarImg::bool(x <= y),
@@ -416,15 +417,16 @@ pub(super) fn apply_bin_fast(
 ) -> Result<Value, String> {
     use Value::{Float, Int};
     let r = match (op, &a, &b) {
-        (BinOp::Add, Int(x), Int(y)) => Int(*x + *y),
+        // ⚠ int の加減乗は 64 bit に入るときだけ（入らなければ汎用の道が `OverflowError`・open_bugs.md の #22）
+        (BinOp::Add, Int(x), Int(y)) if x.checked_add(*y).is_some() => Int(*x + *y),
         (BinOp::Add, Float(x), Float(y)) => Float(*x + *y),
         (BinOp::Add, Int(x), Float(y)) => Float(*x as f64 + *y),
         (BinOp::Add, Float(x), Int(y)) => Float(*x + *y as f64),
-        (BinOp::Sub, Int(x), Int(y)) => Int(*x - *y),
+        (BinOp::Sub, Int(x), Int(y)) if x.checked_sub(*y).is_some() => Int(*x - *y),
         (BinOp::Sub, Float(x), Float(y)) => Float(*x - *y),
         (BinOp::Sub, Int(x), Float(y)) => Float(*x as f64 - *y),
         (BinOp::Sub, Float(x), Int(y)) => Float(*x - *y as f64),
-        (BinOp::Mul, Int(x), Int(y)) => Int(*x * *y),
+        (BinOp::Mul, Int(x), Int(y)) if x.checked_mul(*y).is_some() => Int(*x * *y),
         (BinOp::Mul, Float(x), Float(y)) => Float(*x * *y),
         (BinOp::Mul, Int(x), Float(y)) => Float(*x as f64 * *y),
         (BinOp::Mul, Float(x), Int(y)) => Float(*x * *y as f64),

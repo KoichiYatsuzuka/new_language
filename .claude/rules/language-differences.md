@@ -32,6 +32,11 @@
 - **`int ** int` is `int` only when the exponent is a non-negative int literal** (`b ** 2`, `x **= 3`); otherwise its
   static type is `Union[int, float]` (known_bugs.md #44, decided 2026-11-26). The value follows CPython (`2 ** -1` is `0.5`),
   so storing it in an `int` needs narrowing (`if v is int:`) or an explicit downcast.
+- **`int` is 64-bit and never wraps** (open_bugs.md #22, decided 2026-12-02): a result of `+` / `-` / `*` / `**` / `<<` /
+  `//` (the lowest int `// -1`) / unary `-` / `abs()` / `divmod()` / `sum()` that does not fit is `OverflowError` (CPython's
+  int is unbounded, so there is no Python error to copy). Shifts follow CPython otherwise: a negative count is
+  `ValueError: negative shift count`, a right shift by 64 or more leaves only the sign. ⚠ `.arc` files compiled by an older
+  arrow still wrap until they are recompiled.
 - `...` is a value (`Ellipsis`) only as a subscript item (`a[..., 0]`, pandas_import_plan.md 2-3); elsewhere write
   `Ellipsis`. Subscript items may be slices (`a[1:, 0]`), and a slice may hold any bounds (`df.loc["b":"d"]`), but
   slicing an Arrow list / str / bytes / tuple still requires int bounds (static error when the type says so, otherwise

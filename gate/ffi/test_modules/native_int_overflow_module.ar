@@ -1,0 +1,42 @@
+# native_int_overflow_module.ar — コンパイル済みコードの int のあふれ（open_bugs.md の #22）。gate/ffi/native_int_overflow.ar が読む
+
+# 誤りの文（誤りが出なければ結果）
+fn add(let x: int, let y: int) -> int:
+    return x + y
+
+fn sub(let x: int, let y: int) -> int:
+    return x - y
+
+fn mul(let x: int, let y: int) -> int:
+    return x * y
+
+fn neg(let x: int) -> int:
+    return -x
+
+fn absolute(let x: int) -> int:
+    return abs(x)
+
+fn power(let x: int) -> int:
+    return x ** 30
+
+fn total(let n: int, let step: int) -> int:
+    mut t = 0
+    mut i = 0
+    while i < n:
+        t += step
+        i += 1
+    return t
+
+# 型のついた変種どうしの直接の呼び出し（誤りは ErrSlot で戻る）
+fn chained(let x: int) -> int:
+    return add(x, 1) + mul(x, 2)
+
+fn caught(let x: int) -> str:
+    try:
+        return str(add(x, 1))
+    except OverflowError as e:
+        return "caught " + str(e)
+
+# 量がリテラルのシフト（命令 1 つで行い、上の桁が落ちたら OverflowError）
+fn shl62(let x: int) -> int:
+    return x << 62

@@ -248,6 +248,35 @@ impl<'a> GenCtx<'a> {
         self.start_block(&ok);
     }
 
+    /// int の結果があふれたら（`bad` が真なら）`OverflowError` を出して戻る（open_bugs.md の #22）。`kind` は
+    /// `ops::INT_OVERFLOW_MESSAGES` の番号。typed 変種は ErrSlot へ書いて `ret i32 1`、ほかは `CB_INT_OVERFLOW` で誤りを積んで戻る
+    /// （[`Self::emit_zero_guard`] と同じ形。番地で呼ぶ変種はコールバックを持てないので捨てられる）。
+    pub(in crate::partial_compiler::llvm_codegen) fn emit_overflow_guard(&mut self, bad: &str, kind: usize) {
+        let (bad_blk, ok) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(bad, &bad_blk, &ok);
+        self.start_block(&bad_blk);
+        if self.typed_mode {
+            self.emit_typed_error_return("OverflowError", crate::interpreter::ops::INT_OVERFLOW_MESSAGES[kind]);
+        } else {
+            self.call_cb(CB_INT_OVERFLOW, &[format!("i32 {kind}")]);
+            self.note_fail_site();
+            self.emit_exception_return();
+        }
+        self.start_block(&ok);
+    }
+
+    /// int の加減乗（`sadd` / `ssub` / `smul`）をあふれの確かめつきで出す（open_bugs.md の #22。以前は折り返した）。
+    pub(in crate::partial_compiler::llvm_codegen) fn emit_checked_int(&mut self, name: &str, l: &str, r: &str, kind: usize) -> String {
+        let pair = self.fresh_reg();
+        self.ec(&format!("{pair} = call {{ i64, i1 }} @llvm.{name}.with.overflow.i64(i64 {l}, i64 {r})"));
+        let res = self.fresh_reg();
+        self.ec(&format!("{res} = extractvalue {{ i64, i1 }} {pair}, 0"));
+        let bad = self.fresh_reg();
+        self.ec(&format!("{bad} = extractvalue {{ i64, i1 }} {pair}, 1"));
+        self.emit_overflow_guard(&bad, kind);
+        res
+    }
+
     pub(in crate::partial_compiler::llvm_codegen) fn specialize_binop(&mut self, op: &BinOp, l: &str, lt: Ty, r: &str, rt: Ty) -> (String, Ty) {
         // If either side is a handle: 両方とも数と言えるなら取り出してネイティブの演算（2-10）、ほかは cb_binop.
         if lt == Ty::Handle || rt == Ty::Handle {
@@ -274,9 +303,10 @@ impl<'a> GenCtx<'a> {
         let (l, r) = (l_s.as_str(), r_s.as_str());
 
         match (op, nt) {
-            (BinOp::Add, Ty::Int)  => { let res = self.fresh_reg(); self.ec(&format!("{res} = add i64 {l}, {r}")); (res, Ty::Int) }
-            (BinOp::Sub, Ty::Int)  => { let res = self.fresh_reg(); self.ec(&format!("{res} = sub i64 {l}, {r}")); (res, Ty::Int) }
-            (BinOp::Mul, Ty::Int)  => { let res = self.fresh_reg(); self.ec(&format!("{res} = mul i64 {l}, {r}")); (res, Ty::Int) }
+            // 64 bit に入らなければ `OverflowError`（VM の `apply_binop` と同じ・open_bugs.md の #22）
+            (BinOp::Add, Ty::Int)  => (self.emit_checked_int("sadd", l, r, 0), Ty::Int),
+            (BinOp::Sub, Ty::Int)  => (self.emit_checked_int("ssub", l, r, 1), Ty::Int),
+            (BinOp::Mul, Ty::Int)  => (self.emit_checked_int("smul", l, r, 2), Ty::Int),
             (BinOp::Div, Ty::Int)  => {
                 self.emit_zero_guard(r, Ty::Int, 0);
                 let lf = self.to_f64(l, Ty::Int);
@@ -287,6 +317,14 @@ impl<'a> GenCtx<'a> {
             }
             (BinOp::FloorDiv, Ty::Int) => {
                 self.emit_zero_guard(r, Ty::Int, 1);
+                // `i64::MIN // -1` は 64 bit に入らない（割る数が -1 でないリテラルなら確かめない）
+                if r.parse::<i64>().map_or(true, |d| d == -1) {
+                    let (c1, c2, bad) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+                    self.ec(&format!("{c1} = icmp eq i64 {l}, {}", i64::MIN));
+                    self.ec(&format!("{c2} = icmp eq i64 {r}, -1"));
+                    self.ec(&format!("{bad} = and i1 {c1}, {c2}"));
+                    self.emit_overflow_guard(&bad, 5);
+                }
                 let res = self.fresh_reg();
                 self.ec(&format!("{res} = call i64 @_tl_idiv(i64 {l}, i64 {r})"));
                 (res, Ty::Int)
@@ -300,13 +338,19 @@ impl<'a> GenCtx<'a> {
             (BinOp::BitAnd, Ty::Int) => { let res = self.fresh_reg(); self.ec(&format!("{res} = and i64 {l}, {r}")); (res, Ty::Int) }
             (BinOp::BitOr,  Ty::Int) => { let res = self.fresh_reg(); self.ec(&format!("{res} = or i64 {l}, {r}")); (res, Ty::Int) }
             (BinOp::BitXor, Ty::Int) => { let res = self.fresh_reg(); self.ec(&format!("{res} = xor i64 {l}, {r}")); (res, Ty::Int) }
-            // シフトの量は VM と同じく下位 6 bit（`i64` の `<<` / `>>`・LLVM は 64 以上の量の結果を決めていない）
-            (BinOp::LShift | BinOp::RShift, Ty::Int) => {
-                let amount = self.fresh_reg();
-                self.ec(&format!("{amount} = and i64 {r}, 63"));
+            // シフトの量が 0〜63 のリテラル: 命令 1 つ（`<<` は上の桁が落ちたら `OverflowError`・open_bugs.md の #22）。
+            // ほかの量（負は `ValueError`・64 以上・変数）は VM と同じ `apply_binop` へ（以前は量の下位 6 bit を使い、折り返した）
+            (BinOp::LShift | BinOp::RShift, Ty::Int) if r.parse::<i64>().is_ok_and(|s| (0..64).contains(&s)) => {
                 let res = self.fresh_reg();
-                let ins = if matches!(op, BinOp::LShift) { "shl" } else { "ashr" };
-                self.ec(&format!("{res} = {ins} i64 {l}, {amount}"));
+                if matches!(op, BinOp::RShift) {
+                    self.ec(&format!("{res} = ashr i64 {l}, {r}"));
+                } else {
+                    self.ec(&format!("{res} = shl i64 {l}, {r}"));
+                    let (back, bad) = (self.fresh_reg(), self.fresh_reg());
+                    self.ec(&format!("{back} = ashr i64 {res}, {r}"));
+                    self.ec(&format!("{bad} = icmp ne i64 {back}, {l}"));
+                    self.emit_overflow_guard(&bad, 4);
+                }
                 (res, Ty::Int)
             }
 

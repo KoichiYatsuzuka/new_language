@@ -1125,6 +1125,11 @@ pub struct ArCallbacks {
     /// 宣言型は `InferredType::from_ann` で読み戻せることをコンパイルのときに確かめてある）。VM の `CheckPyAttr` と同じ照合・同じ文言。
     /// 合わなければ誤りを積む。
     pub check_py_attr: extern "C" fn(i64, *const u8, i32) -> i64,
+
+    // ── int のあふれ（field 128・open_bugs.md の #22） ──
+    /// (種類) → `OverflowError` を積む。種類は `ops::INT_OVERFLOW_MESSAGES` の番号（`+` / `-` / `*` / `<<` / `//` / 単項 `-` /
+    /// `abs()`）。生成コードは呼んだらすぐ戻る（field 89 の `zero_div` と同じ）。
+    pub int_overflow: extern "C" fn(i32),
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

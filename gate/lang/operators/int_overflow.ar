@@ -1,0 +1,109 @@
+# int_overflow.ar — int の演算の結果が 64 bit に入らなければ OverflowError（open_bugs.md の #22）
+# 以前は黙って折り返した（`10 ** 30` が 5076944270305263616）。Python から届く大きな整数（#21）と同じく止める。
+# 関数の中（VM の型特化の命令）と最上位（汎用の演算）の両方。コンパイル済みコードは gate/ffi/native_int_overflow.ar。
+from ...lib.check import check, check_eq
+
+let big = 9223372036854775807
+let lo = -9223372036854775807 - 1
+
+mut seen: list[str] = []
+
+fn expect_overflow(let what: str, let text: str, let op: str) -> None:
+    check(("the result of " + op + " does not fit in `int` (64-bit)") in text, what + ": " + text)
+    seen.append(what)
+
+fn ops(let x: int) -> None:
+    try:
+        let r = x + 1
+        seen.append("+: " + str(r))
+    except OverflowError as e:
+        expect_overflow("+", str(e), "`+`")
+    try:
+        let r = -x - 2
+        seen.append("-: " + str(r))
+    except OverflowError as e:
+        expect_overflow("-", str(e), "`-`")
+    try:
+        let r = x * 2
+        seen.append("*: " + str(r))
+    except OverflowError as e:
+        expect_overflow("*", str(e), "`*`")
+    mut t = x
+    try:
+        t += 1
+        seen.append("+=: " + str(t))
+    except OverflowError as e:
+        expect_overflow("+=", str(e), "`+`")
+    check_eq(t, x, "a failed += leaves the variable")
+    try:
+        let r = 10 ** 30
+        seen.append("**: " + str(r))
+    except OverflowError as e:
+        expect_overflow("**", str(e), "`**`")
+    try:
+        let r = 3 << 62
+        seen.append("<<: " + str(r))
+    except OverflowError as e:
+        expect_overflow("<<", str(e), "`<<`")
+
+ops(big)
+check_eq(seen, ["+", "-", "*", "+=", "**", "<<"], "in a function")
+
+fn edges(let m: int) -> None:
+    try:
+        let r = m // -1
+        seen.append("//: " + str(r))
+    except OverflowError as e:
+        expect_overflow("//", str(e), "`//`")
+    try:
+        let r = -m
+        seen.append("neg: " + str(r))
+    except OverflowError as e:
+        expect_overflow("neg", str(e), "unary `-`")
+    try:
+        let r = abs(m)
+        seen.append("abs: " + str(r))
+    except OverflowError as e:
+        expect_overflow("abs", str(e), "abs()")
+    try:
+        let r = divmod(m, -1)
+        seen.append("divmod: " + str(r))
+    except OverflowError as e:
+        expect_overflow("divmod", str(e), "`//`")
+    try:
+        let r = sum([m, -1])
+        seen.append("sum: " + str(r))
+    except OverflowError as e:
+        expect_overflow("sum", str(e), "`+`")
+
+seen = []
+edges(lo)
+check_eq(seen, ["//", "neg", "abs", "divmod", "sum"], "at the lowest int")
+
+# 最上位（汎用の演算）
+seen = []
+try:
+    print(big + 1)
+except OverflowError as e:
+    expect_overflow("top +", str(e), "`+`")
+try:
+    print(lo - 1)
+except OverflowError as e:
+    expect_overflow("top -", str(e), "`-`")
+check_eq(seen, ["top +", "top -"], "at the top level")
+
+# 入る値はそのまま（端も含む）
+fn fits(let x: int) -> list[int]:
+    return [x - 1 + 1, -(x - 1) - 1, 2 ** 62, -1 << 63, 1 << 0, x // 1, 0 ** 0, 1 ** 1000, (-1) ** 1001, 0 << 100]
+check_eq(fits(big), [big, lo + 1, 4611686018427387904, lo, 1, big, 1, 1, -1, 0], "results that fit")
+
+# シフト: 負の量は ValueError（CPython と同じ）、64 以上の右シフトは符号だけ残る
+fn shift(let x: int, let s: int) -> int:
+    return x >> s
+check_eq([shift(-5, 70), shift(5, 70), shift(-5, 1)], [-1, 0, -3], "right shifts")
+try:
+    let r = shift(1, -1)
+    check(False, "a negative shift count: no error")
+except ValueError as e:
+    check_eq(str(e), "negative shift count", "a negative shift count")
+print("ok")

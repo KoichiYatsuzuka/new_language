@@ -140,7 +140,8 @@ impl Interpreter {
             },
             FastBuiltin::Len => fast_len(x).map(Value::Int),
             FastBuiltin::Abs => match x {
-                Value::Int(n) => Some(Value::Int(n.wrapping_abs())),
+                // `abs(i64::MIN)` は 64 bit に入らない: 遅い道（`py_abs`）が `OverflowError`（open_bugs.md の #22）
+                Value::Int(n) => n.checked_abs().map(Value::Int),
                 Value::Float(f) => Some(Value::Float(f.abs())),
                 _ => None,
             },
