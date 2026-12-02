@@ -679,13 +679,19 @@ fn hidden(let K: int) -> int:
     let uses = |body: &str, n: usize| {
         body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
     };
-    // 定数と単項の演算だけ: コールバックを呼ばない（typed 変種も作れる）
+    // 定数と単項の演算だけ: コールバックを呼ばない（typed 変種も作れる）。int のあふれの外れ側（`OverflowError`・open_bugs.md の #22）
+    // だけは呼ぶ
     let body = body_of("consts");
-    assert!(!body.contains("%ArCallbacks"), "{body}");
+    let other_callbacks = |body: &str| {
+        body.lines()
+            .filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && !l.ends_with(&format!(", i32 {}", super::CB_INT_OVERFLOW)))
+            .count()
+    };
+    assert_eq!(other_callbacks(&body), 0, "{body}");
     assert!(body.contains("fneg double") && body.contains("xor i64"), "{body}");
     assert!(ir.contains("@consts_typed(") || ir.contains("@consts_fast("), "a typed entry");
     let body = body_of("hidden");
-    assert!(body.contains("sub i64 0, %"), "the parameter, not the constant:\n{body}");
+    assert!(body.contains("@llvm.ssub.with.overflow.i64(i64 0, i64 %"), "the parameter, not the constant:\n{body}");
     // 数の大域は箱なし。後で宣言する名前は型が付かないので、セルで読む（定数にもしない）
     let body = body_of("globals");
     assert_eq!((uses(&body, super::CB_GET_GLOBAL_NUM), uses(&body, super::CB_GET_GLOBAL_IC)), (2, 0), "{body}");
@@ -740,10 +746,14 @@ fn local(let s: Any) -> Any:
     let uses = |body: &str, n: usize| {
         body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
     };
-    // 数どうし: コールバックを 1 つも呼ばない
+    // 数どうし: コールバックを 1 つも呼ばない（int のあふれの外れ側〔open_bugs.md の #22〕だけ）
     let body = body_of("numbers");
     assert!(body.contains("@llvm.fptosi.sat.i64.f64"), "{body}");
-    assert!(!body.contains("%ArCallbacks"), "{body}");
+    let other_callbacks = body
+        .lines()
+        .filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && !l.ends_with(&format!(", i32 {}", super::CB_INT_OVERFLOW)))
+        .count();
+    assert_eq!(other_callbacks, 0, "{body}");
     // 文字列: 数を返す版と、番号
     let body = body_of("texts");
     assert_eq!(uses(&body, super::CB_NUM_OF), 3, "{body}");
@@ -1257,8 +1267,8 @@ class K:
 #[test]
 fn direct_calls_check_pending_exceptions_only_after_failing_callees() {
     let src = "\
-fn caller_pure(let n: int) -> int:
-    return sq(n) + 1
+fn caller_pure(let n: float) -> float:
+    return sq(n) + 1.0
 
 fn caller_fail(let n: int) -> int:
     let k = fail_i(n)
@@ -1267,7 +1277,7 @@ fn caller_fail(let n: int) -> int:
 fn deep(let n: int) -> int:
     return caller_fail(n) + 1
 
-fn sq(let x: int) -> int:
+fn sq(let x: float) -> float:
     return x * x
 
 fn fail_i(let n: int) -> int:
@@ -1290,7 +1300,7 @@ fn fail_f(let n: int) -> float:
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let pending = format!("i32 0, i32 {}\n", super::CB_EXC_PENDING);
-    // 数値だけの関数の呼び出しには足さない
+    // 数値だけの関数の呼び出しには足さない（float だけ。int の加減乗はあふれて誤りになりうる・open_bugs.md の #22）
     let pure = body_of("caller_pure");
     assert!(pure.contains("@sq_impl("), "{pure}");
     assert!(!pure.contains(&pending), "{pure}");
@@ -1490,6 +1500,8 @@ fn name_in(let d: dict[str, int], let k: str) -> int:
             .take_while(|l| *l != "}")
             .filter(|l| l.contains("getelementptr inbounds %ArCallbacks"))
             .map(|l| l.rsplit(' ').next().unwrap().parse().unwrap())
+            // int のあふれの外れ側（open_bugs.md の #22）は数えない
+            .filter(|&n: &usize| n != super::CB_INT_OVERFLOW)
             .collect()
     };
     assert_eq!(uses("num_lit"), [super::CB_SUBSCRIPT_LIT_NUM; 2]);
@@ -1878,13 +1890,15 @@ fn outer(let xs: list[int]) -> int:
             ("scan", 1, 0),
             ("numbers", 0, 0),
             ("read", 0, 0),
+            // ⚠ ここから下は int の加減乗を持つ関数を呼ぶ: あふれて `OverflowError` で戻りうる（open_bugs.md の #22）ので、呼んだ後に
+            //   確かめる（あふれの外れ側はすぐ戻るので、ループの周・再帰の入口の確かめは足さない・`cb_can_fail`）
             ("calls", 1, 0),
-            ("calls_numbers", 0, 0),
-            ("down", 1, 1),
-            ("ping", 1, 1),
-            ("pong", 1, 1),
-            ("fact", 0, 0),
-            ("outer", 0, 0),
+            ("calls_numbers", 1, 0),
+            ("down", 2, 1),
+            ("ping", 2, 1),
+            ("pong", 2, 1),
+            ("fact", 1, 0),
+            ("outer", 1, 0),
         ]
     );
 }
@@ -2245,9 +2259,11 @@ fn nested(let n: int) -> int:
     // 本体に誤りを積みうるものは無い: 入る前の確かめと、周の終わりの 256 回に 1 回の確かめ（#53・送出し直す道がある）だけ。印は入口で取り、
     // コールバックは使わない。周ごとの巻き戻しも無い
     assert_eq!((count("numbers", super::CB_PENDING_FLAG), flags("numbers"), count("numbers", super::CB_EXC_PENDING)), (1, 2, 0));
-    assert_eq!((count("numbers", super::CB_CATCH_EXCEPTION), count("numbers", super::CB_EXC_MATCH), count("numbers", super::CB_END_HANDLING)), (1, 1, 2));
-    // 保存点は例外の道に 1 つ、巻き戻しは `except` の終わりと送出し直す前
-    assert_eq!((count("numbers", super::CB_ARENA_SAVE), count("numbers", super::CB_ARENA_COMPACT)), (1, 2));
+    // 例外の処理を終えるのは、`except` の終わり・送出し直す前と、`except` の中の `acc += 1` があふれて戻る道（open_bugs.md の #22）
+    assert_eq!((count("numbers", super::CB_CATCH_EXCEPTION), count("numbers", super::CB_EXC_MATCH), count("numbers", super::CB_END_HANDLING)), (1, 1, 3));
+    // 保存点は例外の道に 1 つ（と、本体の `acc += i` があふれて `except` へ飛ぶ道に 1 つ・open_bugs.md の #22）、巻き戻しは `except` の
+    // 終わりと送出し直す前
+    assert_eq!((count("numbers", super::CB_ARENA_SAVE), count("numbers", super::CB_ARENA_COMPACT)), (2, 2));
     // 読み出しの後に確かめる。`as e` の束縛の誤りでも処理を終える（照合・束縛の誤り・`return`・送出し直し）
     assert_eq!(flags("lookups"), 2);
     assert_eq!(count("lookups", super::CB_END_HANDLING), 3);

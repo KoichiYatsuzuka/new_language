@@ -336,7 +336,10 @@ pub(super) fn replace_top2(buf: &mut Vec<Value>, v: ScalarImg) {
 /// int 型特化二項演算（plan A）。`apply_bin_fast` の (Int,Int) アームと同一意味論。
 /// ゼロ除算・64 bit に入らない結果・負のシフト量は `None`（汎用の `apply_binop` が誤りにする・文言を 1 か所に保つ・
 /// open_bugs.md の #22。以前は折り返した）。
-#[inline(always)]
+/// ⚠ debug ビルドでは展開しない: 展開した先（`run_normal` の命令の腕ごと）に `?` の一時の欄が積もり、ループの関数の枠が大きくなって、
+///   入れ子のジェネレータの再帰（`gate/lang/functions/recursion_limit.ar`）が上限 1000 より前にスタックを使い切った。
+#[cfg_attr(not(debug_assertions), inline(always))]
+#[cfg_attr(debug_assertions, inline(never))]
 pub(super) fn int_binop_specialized(x: i64, y: i64, op: &BinOp) -> Option<ScalarImg> {
     Some(match op {
         BinOp::Add => ScalarImg::int(x.checked_add(y)?),

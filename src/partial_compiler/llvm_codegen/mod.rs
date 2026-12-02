@@ -438,9 +438,12 @@ fn recursive_fns(calls: &HashMap<String, HashSet<String>>, has_cb: &HashSet<Stri
 const PENDING_CHECK_EVERY: u32 = 256;
 
 /// 誤りを積みうるコールバックか（known_bugs.md #53）。箱を作る・保存点・番地・確かめるだけのものは積まない。
+/// ⚠ `CB_INT_OVERFLOW`（open_bugs.md の #22）は誤りを積むが、生成コードは呼んだらすぐ戻る（`raise` と同じく `note_fail_site` で
+///   呼ぶ側に確かめさせる）ので、ここでは数えない。数えると int の演算を持つループ・再帰の全部に確かめが足された（区間 k1 が 1.1 倍）。
 fn cb_can_fail(field: usize) -> bool {
     !matches!(
         field,
+        CB_INT_OVERFLOW |
         CB_MAKE_INT | CB_MAKE_FLOAT | CB_MAKE_STR | CB_MAKE_STR_IC | CB_MAKE_LIST | CB_MAKE_TUPLE | CB_ARENA_SAVE | CB_ARENA_COMPACT
             | CB_COMPACT_MANY | CB_MAKE_CELL | CB_GET_CELL | CB_SET_CELL | CB_ENTER_METHOD_CTX | CB_LEAVE_METHOD_CTX | CB_METHOD_GUARD
             | CB_SET_FRESH | CB_INST_BLOCK | CB_ATTR_BLOCK | CB_ATTR_BLOCKS | CB_NUM_FIELD_PTR | CB_NUM_FIELD_READ_PTR | CB_NEW_INSTANCE
