@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (365 files, 155813 lines)
+src/  (365 files, 156020 lines)
   alloc.rs (96)
   ar_config.rs (301)
   arc_format.rs (161)
@@ -292,7 +292,7 @@ src/  (365 files, 155813 lines)
       equality.rs (594)
       format_spec.rs (400)
       hash.rs (692)
-      item_fast.rs (395)
+      item_fast.rs (449)
       key_hash.rs (240)
       mod.rs (302)
       operators.rs (924)
@@ -303,7 +303,7 @@ src/  (365 files, 155813 lines)
       equality/
         eq_expr_rules.rs (49)
       item_fast/
-        tests.rs (393)
+        tests.rs (436)
       text/
         tests.rs (40)
       type_test/
@@ -345,7 +345,7 @@ src/  (365 files, 155813 lines)
       unpacking.rs (698)
     value/
       callables.rs (1001)
-      collections.rs (613)
+      collections.rs (642)
       core.rs (701)
       exceptions.rs (42)
       flat.rs (107)
@@ -540,7 +540,7 @@ src/  (365 files, 155813 lines)
       type_tag_tests.rs (39)
     run/
       exec_op.rs (2122)
-      hot.rs (311)
+      hot.rs (392)
       op_helpers.rs (504)
       scalar_ops.rs (566)
 
@@ -726,5 +726,5 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   CLAUDE.md (199)
   README.md (317)
 ```
-_Generated 2026-12-02 by generate-codebase-map.ps1_
+_Generated 2026-12-03 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->

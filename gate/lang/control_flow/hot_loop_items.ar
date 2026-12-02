@@ -1,0 +1,133 @@
+# hot_loop_items.ar — VM の内側のループ（`run_hot`）が speed_plan.md 3-13 で扱うようになった命令の境目が、内側に入らないときと同じ
+# 結果になるか: `xs[i]`（`SUBSCRIPT_L`）・`xs[i] = v`（`SET_INDEX_L`）・`obj.f = v`（`SET_ATTR_L`）・`let w = if .. -> T`
+# （`CHECK_BLOCK_RETURN` と `STORE_LOCAL_FREEZE_INST`）。内側は何も持たない値（数・真偽値・`None`）だけを扱い、ほかの値・誤り・
+# 種類の違う値に来たら命令に触らずに抜ける: 負の添字・範囲外・何かを持つ要素・種類の入れ替わる欄（`Any` / `Union`）・
+# IC の外れ（protocol の変数に 2 つのクラス）・札が `Other` の `block_return`（`-> Union[int, str]`）。
+from ...lib.check import check_eq
+
+protocol HasF:
+    mut f: float
+
+class Cell:
+    mut f: float
+    mut a: Any
+    mut u: Union[int, str]
+    mut b: bool
+
+class Other:
+    mut f: float
+
+# ── `xs[i]` ──
+fn reads(let n: int) -> list[Any]:
+    let xs: list[float] = [1.5, 2.5, 3.5, 4.5]
+    let ss: list[str] = ["a", "b"]
+    let mixed: list[Union[int, str]] = [1, "two", 3]
+    mut acc = 0.0
+    mut text = ""
+    mut k = 0
+    for i in range(n):
+        acc += xs[i % 4 - 4]
+        acc += xs[i % 4]
+        text = text + ss[i % 2]
+        let m = mixed[i % 3]
+        if m is int:
+            k += m
+    return [acc, text, k]
+
+fn read_out_of_range(let i: int) -> str:
+    let xs: list[int] = [7, 8]
+    mut got = 0
+    try:
+        for j in range(3):
+            got += xs[i + j]
+        return "ok " + str(got)
+    except IndexError as e:
+        return "IndexError " + str(got)
+
+# ── `xs[i] = v` ──
+fn writes(let n: int) -> list[Any]:
+    mut xs: list[float] = [0.0, 0.0, 0.0]
+    mut ys: list[Union[int, str]] = [0, "s", 0]
+    for i in range(n):
+        xs[i % 3 - 3] = xs[i % 3] + 1.0
+        if i % 2 == 0:
+            ys[i % 3] = "t" + str(i)
+        else:
+            ys[i % 3] = i
+    return [xs, ys]
+
+fn write_out_of_range(let i: int) -> str:
+    mut xs: list[int] = [1, 2]
+    try:
+        for j in range(3):
+            xs[i + j] = 9
+        return "ok"
+    except IndexError as e:
+        return "IndexError " + str(xs)
+
+# ── `obj.f = v` ──
+fn fields(mut c: Cell, let n: int) -> list[Any]:
+    for i in range(n):
+        c.f = 1.5
+        c.f = float(i)
+        c.b = i % 2 == 0
+        if i % 2 == 0:
+            c.a = i
+            c.u = "u" + str(i)
+        else:
+            c.a = 0.5
+            c.u = i
+    return [c.f, str(c.f), c.a, c.u, c.b]
+
+fn two_classes(let n: int) -> list[float]:
+    mut a: HasF = Cell(0.0, 0, 0, False)
+    mut out: list[float] = []
+    for i in range(n):
+        if i % 2 == 0:
+            a = Cell(0.0, 0, 0, False)
+        else:
+            a = Other(0.0)
+        a.f = 2.0
+        a.f = float(i)
+        out.append(a.f)
+    return out
+
+# ── `let w = if .. -> T` ──
+fn chosen(let n: int) -> list[Any]:
+    mut acc = 0.0
+    mut s = ""
+    for i in range(n):
+        let w = if i % 2 == 0 -> float:
+            block_return 1.0
+        else:
+            block_return 2.5
+        let t = if i % 3 == 0 -> str:
+            block_return "x"
+        else:
+            block_return "y"
+        acc += w
+        s = s + t
+    return [acc, s]
+
+# `-> Union[int, str]` のブロック式（札が `Other` なので内側はいつも抜け、`exec_op` が一般の判定で受ける）
+fn union_block(let n: int) -> list[Any]:
+    mut k = 0
+    mut shown = ""
+    for i in range(n):
+        let w = if i % 2 == 0 -> Union[int, str]:
+            block_return i
+        else:
+            block_return "s"
+        if w is int:
+            k += w
+        shown = shown + str(w)
+    return [k, shown]
+
+check_eq(reads(8), [48.0, "abababab", 9], "list reads with negative indices, strings and mixed kinds")
+check_eq([read_out_of_range(0), read_out_of_range(-3), read_out_of_range(1)], ["IndexError 15", "IndexError 0", "IndexError 8"], "list read out of range")
+check_eq(writes(7), [[3.0, 2.0, 2.0], ["t6", "t4", 5]], "list writes with negative indices and kinds that swap")
+check_eq([write_out_of_range(0), write_out_of_range(-3)], ["IndexError [9, 9]", "IndexError [1, 2]"], "list write out of range")
+check_eq(fields(Cell(0.0, 0, 0, False), 5), [4.0, "4.0", 4, "u4", True], "field writes: kinds that swap in Any and Union fields")
+check_eq(two_classes(4), [0.0, 1.0, 2.0, 3.0], "a site that sees two classes")
+check_eq(chosen(6), [10.5, "xyyxyy"], "block expressions bound with let")
+check_eq(union_block(5), [6, "0s2s4"], "a block expression of a union type")
