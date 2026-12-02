@@ -702,6 +702,9 @@ pub struct ClassSlots {
     pub exc_trusted: bool,
     /// メソッドもクラス変数も持たない組み込みの例外（`OSError` の系統を除く）: 生成は引数を `args` と `message` にするだけ
     pub plain_exception: bool,
+    /// パーサが合成した `__init__` を呼ばずに格納する計画（native_object_access_plan.md 10-3・D-11。`None` = 直接格納しない）。
+    /// ⚠ 以前はインタープリタの表をクラスの番号で引いていた（speed_plan.md 3-5）。
+    pub(crate) auto_init: Option<Box<crate::interpreter::classes::AutoInitPlan>>,
 }
 
 
@@ -836,6 +839,7 @@ impl ClassValue {
                     && matches!(self.builtin, BuiltinClass::Ordinary)
                     && !self.field_index.contains_key("errno")
                     && (self.name == "BaseException" || self.bases.iter().any(|b| b == "BaseException")),
+                auto_init: crate::interpreter::Interpreter::build_auto_init_plan(self),
             })
         })
     }

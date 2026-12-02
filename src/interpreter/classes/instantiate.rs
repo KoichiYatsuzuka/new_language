@@ -79,7 +79,7 @@ impl Interpreter {
         }
         // パーサが合成した `__init__`（本体が `self.f = f` だけ）は呼ばずに、VM と同じ規則で格納する（10-3・D-11・U-4）。
         // ふつうのクラスなら、インスタンスを包む前に格納する（speed_plan.md 2-6。以前はフィールドごとに `RefCell` を借りていた）
-        if let Some(plan) = self.auto_init_plan(&class).filter(|p| p.direct && Self::auto_init_accepts(p, &evaled)) {
+        if let Some(plan) = Self::auto_init_plan(&class).filter(|p| p.direct && Self::auto_init_accepts(p, &evaled)) {
             let mut inst = Self::new_instance_data(&class);
             let r = self.store_auto_init(&plan.slots, &mut inst, |i| take_arg(&mut evaled, i));
             self.recycle_evaled(evaled);
@@ -173,8 +173,8 @@ impl Interpreter {
         // ⚠ 引数の並びは使い終えたら置き場へ戻す（copy_alloc_speed_plan.md 7-10。VM の `Call` も `ar_construct_ic` も
         //   置き場から取った並びを渡すので、戻さないと生成のたびに並びを 1 つ確保していた）
         // 合成した `__init__` の例外クラス（ふつうのクラスは入口で済ませた）
-        if let (Some(plan), Value::Instance(rc)) = (self.auto_init_plan(&class), &inst_val) {
-            if Self::auto_init_accepts(&plan, &evaled) {
+        if let (Some(plan), Value::Instance(rc)) = (Self::auto_init_plan(&class), &inst_val) {
+            if Self::auto_init_accepts(plan, &evaled) {
                 // ⚠ 束縛は利用者の `__copy__` を呼びうるので、インスタンスを借りたまま回さない
                 let mut inst = rc.replace(InstanceData::new_empty(class.clone(), 0));
                 let r = self.store_auto_init(&plan.slots, &mut inst, |i| take_arg(&mut evaled, i));
@@ -219,6 +219,7 @@ impl Interpreter {
 
 /// パーサが合成した `__init__` の直接格納の計画の 1 項目（native_object_access_plan.md 10-3）: 仮引数（`self` を除く）と、
 /// 格納するフィールドの番号・可変性（`attr_assign_ic` の外れた道と同じく名前の表 `field_mutability` から取る）。
+#[derive(Debug)]
 pub(crate) struct AutoInitSlot {
     param: crate::ast::Param,
     idx: usize,
@@ -229,7 +230,8 @@ pub(crate) struct AutoInitSlot {
     tag: crate::vm::op::TypeTag,
 }
 
-/// 合成した `__init__` の直接格納の計画（クラスごとに 1 回作る）。
+/// 合成した `__init__` の直接格納の計画（クラスごとに 1 回作る・クラスの [`crate::interpreter::value::ClassSlots`] が持つ）。
+#[derive(Debug)]
 pub(crate) struct AutoInitPlan {
     slots: Vec<AutoInitSlot>,
     /// ふつうのクラス（[`Interpreter::instantiate_evaled`] が `new_instance_data` の後で格納だけを行う。例外の階層でも C# の
@@ -242,16 +244,15 @@ impl Interpreter {
     /// ふつうのインスタンスのフィールドなら、その直接格納の計画（クラスの番号ごとに 1 回だけ作る）。
     /// ⚠ 合成したものに限る（U-4 案 1）: 利用者が書いた同じ形の `__init__` は今までどおり呼ぶ（トレースバック・デバッガに出る）。
     ///   目印は文の位置: 合成した文はすべて `Span::unknown()`（行 0）で、パーサが読んだ文は必ず位置を持つ。
-    fn auto_init_plan(&mut self, class: &Rc<ClassValue>) -> Option<Rc<AutoInitPlan>> {
-        if let Some(p) = self.auto_inits.get(&class.class_id) {
-            return p.clone();
-        }
-        let plan = Self::build_auto_init_plan(class);
-        self.auto_inits.insert(class.class_id, plan.clone());
-        plan
+    /// ⚠ 計画はクラスの [`crate::interpreter::value::ClassSlots`] に覚える（初めて聞かれたときに作る・speed_plan.md 3-5。以前は
+    ///   インタープリタの表をクラスの番号で引いていた・VM の生成の 4%）。
+    #[inline]
+    fn auto_init_plan(class: &ClassValue) -> Option<&AutoInitPlan> {
+        class.slots().auto_init.as_deref()
     }
 
-    fn build_auto_init_plan(class: &Rc<ClassValue>) -> Option<Rc<AutoInitPlan>> {
+    /// [`Self::auto_init_plan`] の計画を作る（`ClassValue::slots` が 1 回だけ呼ぶ）。
+    pub(crate) fn build_auto_init_plan(class: &ClassValue) -> Option<Box<AutoInitPlan>> {
         let ov = class.methods.get("__init__")?;
         let [f] = ov.as_slice() else { return None };
         // `import[rs]` の構造体のフィールドは setter を通す（`attr_assign_ic` の外れた道）
@@ -263,7 +264,7 @@ impl Interpreter {
         let mut slots = Vec::with_capacity(names.len());
         for (attr, p) in names.into_iter().zip(&f.params[1..]) {
             // `static mut`・クラス変数への代入は格納ではない（外れた道が扱う）
-            if class.static_vars.contains_key(attr) || Self::lookup_class_var(class, attr).is_some() {
+            if class.static_vars.contains_key(attr) || class.class_vars.contains_key(attr) {
                 return None;
             }
             let idx = *class.field_index.get(attr)?;
@@ -276,7 +277,7 @@ impl Interpreter {
             && !Self::in_exception_hierarchy(class)
             && !class.class_vars.contains_key("__cs_bridge_path__")
             && !class.class_vars.contains_key("__cs_proc_path__");
-        Some(Rc::new(AutoInitPlan { slots, direct }))
+        Some(Box::new(AutoInitPlan { slots, direct }))
     }
 
     /// `class` のインスタンスを、コンパイル済みコードが [`Self::new_instance_data`] で作ってから数値の引数を番地へ直接書いて
@@ -285,18 +286,28 @@ impl Interpreter {
     /// ブリッジでもない）で、その格納の順（フィールドの番号）が `slots`（生成コードが宣言から静的に求めた順）と同じとき。
     /// ⚠ 答えはクラスと `slots` だけで決まる（コールバックは箇所ごとのセルに覚えて 2 回目から引かない）。
     pub(crate) fn auto_init_direct_ok(&mut self, class: &Rc<ClassValue>, slots: &[i64]) -> bool {
-        self.auto_init_plan(class).is_some_and(|plan| {
+        Self::auto_init_plan(class).is_some_and(|plan| {
             plan.direct && plan.slots.len() == slots.len() && plan.slots.iter().zip(slots).all(|(s, &want)| s.idx as i64 == want)
         })
     }
 
     /// クラスの空のインスタンス（フィールドの既定値は格納済み）。[`Self::instantiate_evaled`] と、合成した `__init__` の
     /// 直接の生成（`ar_new_instance`・7-11）が共有する。
+    /// ⚠ 既定値の欄は覚えた番号（`ClassSlots::defaults`）へ。既定値がどれも欄の型そのものなら確かめずに入れる（組み込みの例外の生成と
+    ///   同じ・speed_plan.md 3-5。以前は既定値ごとに名前の表を引いていた）。
     pub(crate) fn new_instance_data(class: &Rc<ClassValue>) -> InstanceData {
         let mut inst = InstanceData::new_empty(class.clone(), 0);
-        for (name, default_val, mutable) in &class.field_defaults {
-            if let Some(&idx) = class.field_index.get(name.as_str()) {
-                inst.store_field(idx, default_val.clone(), *mutable);
+        if class.field_defaults.is_empty() {
+            return inst;
+        }
+        let slots = class.slots();
+        for ((_, default_val, mutable), idx) in class.field_defaults.iter().zip(&slots.defaults) {
+            match *idx {
+                Some(idx) if slots.defaults_trusted => inst.store_field_trusted(idx, default_val.clone(), *mutable),
+                Some(idx) => {
+                    inst.store_field(idx, default_val.clone(), *mutable);
+                }
+                None => {}
             }
         }
         inst
@@ -312,11 +323,31 @@ impl Interpreter {
         casts: impl Fn(usize, &crate::ast::Param) -> bool,
         take: impl FnMut(usize) -> (Value, bool),
     ) -> Option<Result<Value, String>> {
-        let plan = self.auto_init_plan(class)?;
+        let plan = Self::auto_init_plan(class)?;
         if !plan.direct || plan.slots.len() != n_args || plan.slots.iter().enumerate().any(|(i, s)| casts(i, &s.param)) {
             return None;
         }
         let mut inst = Self::new_instance_data(class);
+        Some(self.store_auto_init(&plan.slots, &mut inst, take).map(|()| Value::Instance(Rc::new(RefCell::new(inst)))))
+    }
+
+    /// VM の呼び出し（呼ぶ物がクラス・位置引数だけ・speed_plan.md 3-5）: 合成した `__init__` の直接格納で作れるなら、積み場の引数 `args`
+    /// から 1 つずつ取り出して作る（引数の並び `evaled` を組み立てない。取り出した欄には `None` が残る）。`mut_mask` の bit i は引数 i が
+    /// `mut` の値か（VM の `Call` の並びと同じ）。作れないなら何も取り出さずに `None`。
+    /// ⚠ [`Self::instantiate_evaled`] の入口の道（`call_value_evaled` から来る）と同じ計画・同じ [`Self::store_auto_init`] なので、同じ値・
+    ///   同じ誤り。
+    pub(crate) fn construct_from_stack(
+        &mut self,
+        class: &Rc<ClassValue>,
+        args: &mut [Value],
+        mut_mask: u32,
+    ) -> Option<Result<Value, String>> {
+        let plan = Self::auto_init_plan(class)?;
+        if !plan.direct || plan.slots.len() != args.len() || plan.slots.iter().zip(args.iter()).any(|(s, v)| Self::may_cast_on_bind(&s.param, v)) {
+            return None;
+        }
+        let mut inst = Self::new_instance_data(class);
+        let take = |i: usize| (std::mem::replace(&mut args[i], Value::None), (mut_mask >> i) & 1 == 1);
         Some(self.store_auto_init(&plan.slots, &mut inst, take).map(|()| Value::Instance(Rc::new(RefCell::new(inst)))))
     }
 
@@ -366,6 +397,14 @@ impl Interpreter {
                         | (TypeTag::Bool, Value::Bool(_))
                         | (TypeTag::Any | TypeTag::Other, _)
                 );
+                // raw レイアウトのまだ空の欄（作りたてで不変でない）: `store_field_checked` の 2 つの確かめは必ず通るので、格納の
+                // 型の確かめだけ（同じ誤り・speed_plan.md 3-5）
+                if !boxed && !inst.slot_initialized(s.idx) && inst.flags() & crate::interpreter::value::INST_IMMUTABLE == 0 {
+                    if !inst.store_field(s.idx, v, s.is_mutable) {
+                        return Err(format!("TypeError: value does not match declared type of field '{}'", s.param.name));
+                    }
+                    continue;
+                }
                 match inst.boxed_fields.get_mut(s.idx) {
                     Some(field @ None) if boxed && fits => *field = Some((v, s.is_mutable)),
                     _ => Self::store_field_checked(inst, s.idx, &s.param.name, v, s.is_mutable)?,

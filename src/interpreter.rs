@@ -728,9 +728,6 @@ pub struct Interpreter {
     /// copy_alloc_speed_plan.md 4-6）。VM の呼び出し命令が置き、束縛（`try_fast_bind`）が**並びの番地が同じときだけ**使う。
     /// 呼び出しを抜けると (0, 0) に戻る。
     pub(crate) pending_disjoint: (usize, u32),
-    /// クラスの番号ごとの、パーサが合成した `__init__` を呼ばずに格納する計画（native_object_access_plan.md 10-3・D-11）。
-    /// 初めて生成するときに作る（`None` = 直接格納しない）。`classes/instantiate.rs` の `auto_init_plan`。
-    pub(self) auto_inits: ClassIdMap<Option<Rc<crate::interpreter::classes::AutoInitPlan>>>,
     /// デバッガの状態 2 本（#67 で `debugger::DebugState` へ束ねた）。
     pub(self) dbg: debugger::DebugState,
     /// イベントループの状態 4 本（#67 で `event_loop::EventState` へ束ねた）。
@@ -865,7 +862,6 @@ impl Interpreter {
             native_classes: ClassIdMap::default(),
             readonly_fns: Rc::new(crate::readonly_fns::ReadonlyFns::default()),
             pending_disjoint: (0, 0),
-            auto_inits: ClassIdMap::default(),
             dbg: debugger::DebugState::default(),
             events: event_loop::EventState::new(el_data),
         }

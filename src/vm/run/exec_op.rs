@@ -984,6 +984,15 @@ fn call_general(
     span_idx: u32,
     node_id: &u32,
 ) -> Result<Flow, String> {
+    // クラスの生成（合成した `__init__`）は引数の並びを作らずに積み場から作る（speed_plan.md 3-5）。⚠ ここに置くのは種類の判定だけ
+    //   （本体は `#[inline(never)]` の外の関数・`bool` を返す）
+    let class_callee = match &callee {
+        Some(c) => matches!(c, Value::Class(_)),
+        None => matches!(buf[split - 1], Value::Class(_)),
+    };
+    if class_callee && construct_from_stack_op(interp, buf, split, callee.as_ref(), mut_mask)? {
+        return Ok(Flow::NextAfterCall);
+    }
     // ⚠ `split_off` で一度 `Vec` に出すと、`evaled` と合わせて呼び出しのたびに 2 回確保する
     //   （`CallMethodLocal` と同じ・copy_alloc_speed_plan.md 6-3）。引数を取り出してから呼ぶ物を取る
     let mut evaled = interp.take_evaled_buf();
@@ -1023,6 +1032,26 @@ fn call_general(
     )?;
     buf.push(r);
     Ok(Flow::NextAfterCall) // #1: 呼び出し中に debug が始まった可能性を拾う
+}
+
+/// [`call_general`] の呼ぶ物がクラスのとき（speed_plan.md 3-5）: 合成した `__init__` の直接格納で作れるなら、積み場の引数（`buf[split..]`）
+/// から作って、引数と呼ぶ物（`callee` が `None` なら引数のすぐ下）を降ろし、作った値を積む。作れないなら何も変えずに偽
+/// （一般の道が引数の並びを作って `instantiate_evaled` へ）。誤りのときも引数と呼ぶ物は降ろす（一般の道と同じ）。
+/// ⚠ 以前は一般の道で、引数の並びの組み立て（6〜14%）・`call_value_evaled` の振り分け・計画の表引きを毎回通っていた。
+#[inline(never)]
+fn construct_from_stack_op(
+    interp: &mut Interpreter,
+    buf: &mut Vec<Value>,
+    split: usize,
+    callee: Option<&Value>,
+    mut_mask: u32,
+) -> Result<bool, String> {
+    let Value::Class(cls) = callee.unwrap_or(&buf[split - 1]) else { return Ok(false) };
+    let cls = cls.clone();
+    let Some(r) = interp.construct_from_stack(&cls, &mut buf[split..], mut_mask) else { return Ok(false) };
+    buf.truncate(if callee.is_some() { split } else { split - 1 });
+    buf.push(r?);
+    Ok(true)
 }
 
 /// `Op::CallLocal` が段を積めなかったとき（関数でない値・既定値を省いた呼び出し・近道に載らない関数・`FRAMES` が偽）: 関数の値を
