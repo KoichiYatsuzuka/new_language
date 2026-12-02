@@ -486,7 +486,7 @@ impl Value {
             })),
             Value::Instance(rc) => {
                 let b = rc.borrow();
-                let boxed_fields: Vec<Option<(Value, bool)>> = b
+                let boxed_fields: crate::interpreter::value::FieldSlots = b
                     .boxed_fields
                     .iter()
                     .map(|slot| slot.as_ref().map(|(v, m)| (v.deep_clone(), *m)))

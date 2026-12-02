@@ -105,7 +105,7 @@ fn python_objects_are_found_in_containers_but_not_in_fields() {
         let interp = run_interp("class Q:\n    mut v: Any\n    mut w: Any\nmut q = Q(1, 2)\n");
         let v = Interpreter::deep_copy_value(interp.get_val("q").unwrap());
         let Value::Instance(rc) = &v else { unreachable!() };
-        rc.borrow_mut().boxed_fields = vec![Some((py.clone(), true)), Some((list(vec![py.clone()]), true))];
+        rc.borrow_mut().boxed_fields = vec![Some((py.clone(), true)), Some((list(vec![py.clone()]), true))].into();
         v
     };
     for v in containers(&held).into_iter().chain([held()]) {

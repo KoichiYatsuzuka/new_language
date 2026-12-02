@@ -165,7 +165,7 @@ impl Interpreter {
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
                 let class = inst.class.clone();
-                let new_boxed: Vec<Option<(Value, bool)>> = inst
+                let new_boxed: crate::interpreter::value::FieldSlots = inst
                     .boxed_fields
                     .iter()
                     .enumerate()
