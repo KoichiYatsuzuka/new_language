@@ -161,6 +161,8 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::GetIter => "GET_ITER".to_string(),
         Op::GetIterChecked(n) => format!("GET_ITER_CHECKED node={n}"),
         Op::CheckPyRead(n) => format!("CHECK_PY_READ node={n}"),
+        Op::StrConcat(n) => format!("STR_CONCAT {n}"),
+        Op::StrAppendLocal(s) => format!("STR_APPEND_LOCAL {s}"),
         Op::CheckPyAttr(n, a) => format!(
             "CHECK_PY_ATTR {} {:?}",
             chunk.py_attr_checks.get(*n as usize).map_or("<bad idx>".to_string(), |t| t.to_string()),

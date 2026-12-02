@@ -1,0 +1,80 @@
+# str_concat_chain.ar — 文字列の連結の連なりと `s += <str>`（speed_plan.md 3-4）
+# 3 つ以上の部分の連結・f 文字列は 1 命令（`StrConcat`）で 1 回の確保でつなぎ、局所変数への `s += <str>` は欄の文字列へ書き足す
+# （`StrAppendLocal`）。値・誤り・ほかの持ち主から見える値は、ひとつずつ `+` するのと同じ。どれも変更前の exe でも同じ結果になる。
+from ...lib.check import check_eq
+
+class Tag:
+    mut name: str
+    fn __str__(let self) -> str:
+        return "<" + self.name + ">"
+
+fn chains(let name: str, let i: int, let x: float) -> list[str]:
+    let a = name + "#" + str(i)
+    let b = "[" + name + "]" + "(" + str(x) + ")" + ""
+    let c = f"{name}#{i}:{x}:{True}:{Tag('t')}"
+    let d = name + (name + "-") + name
+    let e = "" + "" + ""
+    let f = "ü" + name + "→" + str(i) + "😀"
+    return [a, b, c, d, e, f]
+
+check_eq(chains("body-7", 3, 2.5), ["body-7#3", "[body-7](2.5)", "body-7#3:2.5:True:<t>", "body-7body-7-body-7", "", "übody-7→3😀"],
+         "chains of three or more parts")
+
+# 途中の値・元の値は変わらない（先頭の箱の余白へ書き足しても、ほかの持ち主の文字列は長さで区切られている）
+fn sharing() -> list[str]:
+    let head = "ab"
+    let x = head + "c" + "d"
+    let y = head + "e" + "f"
+    mut s = head
+    s += "g"
+    let t = s
+    s += "h"
+    s += "i" + "j" + head
+    return [head, x, y, t, s]
+
+check_eq(sharing(), ["ab", "abcd", "abef", "abg", "abghijab"], "shared heads stay as they were")
+
+# `+=` の右辺: リテラル・連なり・f 文字列・非 ASCII。ループで伸ばしても途中の値はそのまま
+fn grow(let n: int) -> list[str]:
+    mut s = ""
+    mut seen: list[str] = []
+    for i in range(n):
+        s += "x"
+        s += f"{i}"
+        s += "é" + str(i)
+        seen.append(s)
+    return seen
+
+check_eq(grow(3), ["x0é0", "x0é0x1é1", "x0é0x1é1x2é2"], "appending in a loop")
+
+# `mut` の仮引数へ書き足しても、呼んだ側の文字列は変わらない
+fn extend(mut s: str) -> str:
+    s += "!"
+    s += "?" + "?" + "?"
+    return s
+
+mut original = "hey"
+let extended = extend(original)
+check_eq([extended, original], ["hey!???", "hey"], "a mut parameter")
+
+# 部分にブロック式があり、その中から `break` で抜ける（積んであった前の部分を捨ててから跳ぶ・#34）
+fn early(let n: int) -> list[str]:
+    mut got: list[str] = []
+    for i in range(n):
+        let s = "a" + str(i) + block ->str:
+            if i == 2:
+                break
+            block_return "!"
+        got.append(s)
+    got.append("end")
+    return got
+
+check_eq(early(5), ["a0!", "a1!", "end"], "break out of a part")
+
+# 最上位（大域の変数）の `+=` と連なり
+mut top = "a"
+top += "b"
+top += "c" + "d" + "e"
+check_eq(top, "abcde", "a global")
+check_eq("1" + "2" + "3" + "4" + "5" + "6" + "7" + "8" + "9" + "10", "12345678910", "a long chain")
+print("ok")

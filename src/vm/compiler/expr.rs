@@ -341,6 +341,16 @@ impl Compiler {
                     let end = self.here();
                     self.patch_jump(j, end);
                 }
+                // 文字列の連結の連なり（3 つ以上・f 文字列）は 1 命令でつなぐ（speed_plan.md 3-4）
+                BinOp::Add if self.str_concat_leaves(expr).len() >= 3 => {
+                    let leaves = self.str_concat_leaves(expr);
+                    for (i, leaf) in leaves.iter().enumerate() {
+                        // `i` 番目の部分の評価中は、前の部分が積まれている（#34）
+                        self.pending = pending.map(|d| d + i as u16);
+                        self.compile_expr(leaf)?;
+                    }
+                    self.emit(Op::StrConcat(u16::try_from(leaves.len()).ok()?));
+                }
                 _ => {
                     // 超命令融合（#2）＋型特化（plan A）: 単純オペランドなら LoadLocal…+Bin を1命令に。
                     // ⚠ 融合対象は単純オペランドだけなのでブロック式は来ない（深さ伝播は不要）。

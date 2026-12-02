@@ -520,6 +520,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
         match op {
             Op::LoadLocal(a0) | Op::TakeLocal(a0) => ([Some(*a0), None], [None, None]),
             Op::StoreLocal(a0) => ([Some(*a0), None], [None, None]),
+            Op::StrAppendLocal(a0) => ([Some(*a0), None], [None, None]),
             Op::SaveStackLen(a0) => ([Some(*a0), None], [None, None]),
             Op::StoreLocalDeepCopy(a0) => ([Some(*a0), None], [None, None]),
             Op::StoreLocalCopyFreeze(a0) => ([Some(*a0), None], [None, None]),
@@ -586,6 +587,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             | Op::GetIterChecked(_)
             | Op::CheckPyRead(_)
             | Op::CheckPyAttr(..)
+            | Op::StrConcat(_)
             | Op::Jump(_)
             | Op::JumpIfFalse(_)
             | Op::JumpIfFalseOrPop(_)

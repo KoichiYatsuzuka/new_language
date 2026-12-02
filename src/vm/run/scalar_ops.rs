@@ -409,6 +409,65 @@ pub(super) fn float_binop_specialized(x: f64, y: f64, op: &BinOp) -> Option<Scal
     })
 }
 
+/// `Op::StrConcat(n)`（speed_plan.md 3-4）: 積み場の上の `n` 個の文字列を左からつなぐ。どれも文字列なら、先頭の文字列の後ろに残りの長さを
+/// 足した 1 つの文字列を 1 回で作る（先頭の箱に余白があればそこへ書き足す・`SharedText::join`）。文字列でない値があれば `+` を左から
+/// 順に行う（`apply_binop_dyn`・同じ値・同じ誤り。違うのは、誤りのとき後ろの部分も評価済みであることだけ）。
+/// ⚠ `#[inline(never)]`（`exec_op` の腕に重い本体を置かない）。
+#[inline(never)]
+pub(super) fn str_concat_op(interp: &mut Interpreter, buf: &mut Vec<Value>, n: usize) -> Result<(), String> {
+    let at = buf.len() - n;
+    let parts = &buf[at..];
+    if let [Value::Str(head), rest @ ..] = parts {
+        let mut added = 0;
+        for p in rest {
+            match p {
+                Value::Str(t) => added += t.len(),
+                _ => return str_concat_slow(interp, buf, at),
+            }
+        }
+        let joined = crate::shared_text::SharedText::join(Some(head), added, |w| {
+            for p in rest {
+                if let Value::Str(t) = p {
+                    w.push(t);
+                }
+            }
+        });
+        buf.truncate(at);
+        buf.push(Value::Str(joined));
+        return Ok(());
+    }
+    str_concat_slow(interp, buf, at)
+}
+
+/// `Op::StrAppendLocal`（speed_plan.md 3-4）: pop した右辺を欄 `at` の文字列の後ろへ足す。どちらかが文字列でなければ、欄の値と右辺の
+/// 汎用の `+`（`apply_bin_fast`・`s = s + 右辺` と同じ値・同じ誤り）。⚠ `#[inline(never)]`（`exec_op` の腕に重い本体を置かない）。
+#[inline(never)]
+pub(super) fn str_append_local_op(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize) -> Result<(), String> {
+    let rhs = buf.pop().expect("the right-hand side");
+    if let (Value::Str(cur), Value::Str(add)) = (&buf[at], &rhs) {
+        let joined = crate::interpreter::ops::text::concat2(cur, add);
+        buf[at] = Value::Str(joined);
+        return Ok(());
+    }
+    let cur = buf[at].clone();
+    let v = apply_bin_fast(interp, &BinOp::Add, cur, rhs)?;
+    buf[at] = v;
+    Ok(())
+}
+
+/// [`str_concat_op`] の文字列でない値があったときの道: `buf[at..]` を `+` で左から順に。
+#[cold]
+fn str_concat_slow(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize) -> Result<(), String> {
+    let mut parts = buf.drain(at..);
+    let mut acc = parts.next().expect("at least one part");
+    let rest: Vec<Value> = parts.collect();
+    for v in rest {
+        acc = interp.apply_binop_dyn(&BinOp::Add, acc, v)?;
+    }
+    buf.push(acc);
+    Ok(())
+}
+
 /// int/float の算術・順序比較を高速パスで処理し、それ以外は `apply_binop_dyn` へ委譲する。
 /// 高速パスは `apply_binop` の該当アームと同一セマンティクス。
 #[inline]
@@ -473,5 +532,35 @@ pub(super) fn truthy_fast(interp: &mut Interpreter, v: &Value) -> Result<bool, S
     match v {
         Value::Bool(b) => Ok(*b),
         _ => interp.eval_truthy(v),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 連結の連なり（`Op::StrConcat`）と `s += <str>`（`Op::StrAppendLocal`・speed_plan.md 3-4）: 文字列ならつなぎ、文字列でない値が
+    /// 来たら `+` を左から順に行う（型検査を通った Arrow のコードからは届かない道なので、ここで直接確かめる）。
+    #[test]
+    fn string_concatenation_falls_back_to_plus() {
+        let mut interp = Interpreter::new();
+        let mut buf = vec![Value::str("x"), Value::str("ü"), Value::str("z")];
+        str_concat_op(&mut interp, &mut buf, 3).unwrap();
+        assert!(matches!(&buf[..], [Value::Str(t)] if &**t == "xüz"), "{buf:?}");
+        // 文字列でない値: 同じ誤り
+        let want = interp.apply_binop_dyn(&BinOp::Add, Value::str("a"), Value::Int(1)).unwrap_err();
+        let mut buf = vec![Value::str("a"), Value::Int(1), Value::str("b")];
+        assert_eq!(str_concat_op(&mut interp, &mut buf, 3).unwrap_err(), want);
+        // `+` が通る値なら同じ値（int + int + int）
+        let mut buf = vec![Value::Int(1), Value::Int(2), Value::Int(3)];
+        str_concat_op(&mut interp, &mut buf, 3).unwrap();
+        assert!(matches!(&buf[..], [Value::Int(6)]), "{buf:?}");
+        // `s += <str>`: 欄の文字列へ足す。欄が文字列でなければ汎用の `+`
+        let mut buf = vec![Value::str("ab"), Value::str("c")];
+        str_append_local_op(&mut interp, &mut buf, 0).unwrap();
+        assert!(matches!(&buf[..], [Value::Str(t)] if &**t == "abc"), "{buf:?}");
+        let mut buf = vec![Value::Int(1), Value::str("c")];
+        let want = interp.apply_binop_dyn(&BinOp::Add, Value::Int(1), Value::str("c")).unwrap_err();
+        assert_eq!(str_append_local_op(&mut interp, &mut buf, 0).unwrap_err(), want);
     }
 }

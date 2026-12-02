@@ -1991,6 +1991,12 @@ pub(super) fn exec_op<const FRAMES: bool>(
             let v = interp.check_python_read_at(v, *node_id)?;
             buf.push(v);
         }
+        Op::StrConcat(n) => {
+            str_concat_op(interp, buf, *n as usize)?;
+        }
+        Op::StrAppendLocal(slot) => {
+            str_append_local_op(interp, buf, base + *slot as usize)?;
+        }
         Op::CheckPyAttr(at, name_idx) => {
             let ty = &chunk.py_attr_checks[*at as usize];
             if !crate::interpreter::Interpreter::python_scalar_fits(ty, buf.last().unwrap()) {

@@ -252,6 +252,41 @@ impl Compiler {
         }
     }
 
+    /// 文字列の連結の連なり（`a + "#" + str(n)`・f 文字列）の部分を左から並べる（speed_plan.md 3-4）。`e` 自身が連なりでなければ空。
+    /// 連なりは `+` の両辺がどれも静的に `str`（リテラルか、型検査が `str` を焼いた式）の `+` だけをたどる。
+    /// ⚠ 型は最適化のヒント（`Op::StrConcat` は文字列でない値が来ても `+` を左から順に行う）。
+    pub(super) fn str_concat_leaves<'e>(&self, e: &'e Expr) -> Vec<&'e Expr> {
+        fn walk<'e>(c: &Compiler, e: &'e Expr, out: &mut Vec<&'e Expr>) {
+            match e {
+                Expr::BinOp { op: BinOp::Add, left, right, .. } if c.static_str(left) && c.static_str(right) => {
+                    walk(c, left, out);
+                    walk(c, right, out);
+                }
+                e => out.push(e),
+            }
+        }
+        let mut out = Vec::new();
+        if let Expr::BinOp { op: BinOp::Add, left, right, .. } = e {
+            if self.static_str(left) && self.static_str(right) {
+                walk(self, e, &mut out);
+            }
+        }
+        out
+    }
+
+    /// 式の静的な型が `str` か（文字列のリテラル・型検査が `str` を焼いた式・その連結）。
+    pub(super) fn static_str(&self, e: &Expr) -> bool {
+        match e {
+            Expr::Str(_) => true,
+            Expr::BinOp { op: BinOp::Add, left, right, .. } => self.static_str(left) && self.static_str(right),
+            e => e
+                .node_id()
+                .filter(|n| *n != 0)
+                .and_then(|n| self.annotations.resolved_type(n))
+                .is_some_and(|t| matches!(t, crate::type_check::InferredType::Str)),
+        }
+    }
+
     /// 両オペランドのプリミティブ型名が一致していれば特化種別に落とす。
     pub(super) fn pair_kind(l: &str, r: &str) -> Option<crate::type_check::BinOperandKind> {
         use crate::type_check::BinOperandKind as K;
