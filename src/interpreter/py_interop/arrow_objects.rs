@@ -240,6 +240,10 @@ fn call_arrow_function(
             evaled.push((Some(k.extract::<String>()?), py_to_tl(py, &v), false));
         }
     }
+    // 引数を仮引数の注釈と照合する（open_bugs.md の #21）
+    if let Err(e) = interp.check_python_args(&callee, &mut evaled, &f.name) {
+        return Err(arrow_error_to_py(py, interp, e));
+    }
     match interp.call_value_evaled(callee, evaled, &f.name, None, 0) {
         Ok(v) => to_py_shared(py, &v, true),
         Err(e) => {
@@ -410,7 +414,8 @@ impl ArrowObject {
             )));
         }
         let (obj, interp) = self.target()?;
-        let v = py_to_tl(py, value);
+        // フィールドの宣言の型と照合してから格納する（open_bugs.md の #21）
+        let v = interp.check_python_field(&obj, name, py_to_tl(py, value)).map_err(|e| arrow_error_to_py(py, interp, e))?;
         interp.attr_assign_ic(obj, name, v, None).map_err(|e| arrow_error_to_py(py, interp, e))
     }
 
@@ -480,6 +485,10 @@ impl ArrowObject {
             for (k, v) in kw.iter() {
                 evaled.push((Some(k.extract::<String>()?), py_to_tl(py, &v), true));
             }
+        }
+        // 引数をメソッドの仮引数の注釈と照合する（open_bugs.md の #21）
+        if let Err(e) = interp.check_python_method_args(&obj, name, &mut evaled) {
+            return Err(arrow_error_to_py(py, interp, e));
         }
         match interp.call_instance_method_evaled(obj, name, evaled, None, None, self.writable) {
             Ok(v) => to_py_shared(py, &v, self.writable),

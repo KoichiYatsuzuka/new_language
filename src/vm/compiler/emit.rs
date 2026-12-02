@@ -517,7 +517,10 @@ impl Compiler {
     /// `e` が [`Operand::Member`] で読める式（`大域の名前.属性`）なら、名前と属性（何も出さない）。
     fn member_parts<'a>(&self, e: &'a Expr) -> Option<(&'a str, &'a str)> {
         match e {
-            Expr::Attr { object, attr, .. } => Some((self.load_global_name(object)?, attr)),
+            // ⚠ CPython の物から読んで照合する属性（#21）は `CheckPyAttr` を通すので、ここでは読まない
+            Expr::Attr { object, attr, node_id, .. } if self.annotations.py_read(*node_id).is_none() => {
+                Some((self.load_global_name(object)?, attr))
+            }
             _ => None,
         }
     }

@@ -965,11 +965,14 @@ impl Interpreter {
         if !matches!(crate::vm::op::TypeTag::of(type_ann), crate::vm::op::TypeTag::Other) {
             return FieldCheck::None;
         }
-        // 型引数つき（`list[int]` / `Union[...]` / `Box[int]`）は対象外。要素型まで見るのは
+        // 型引数つき（`list[int]` / `Union[...]` / `Box[int]`）は Arrow の格納では照合しない。要素型まで見るのは
         // 代入ごとには重く、`Box[int]` は実体化後のクラス名が `Box[int]` とは別なので
-        // 名前一致でも判定できない。
+        // 名前一致でも判定できない。宣言の型は、Python が書いた値の照合のために持つ（`FieldCheck::Typed`・#21）。
         if type_ann.contains('[') {
-            return FieldCheck::None;
+            return match crate::type_check::InferredType::from_ann(type_ann) {
+                Some(t) => FieldCheck::Typed(Rc::new(t)),
+                None => FieldCheck::None,
+            };
         }
         if let Some(req) = self.protocol_required_members.get(type_ann) {
             return FieldCheck::Protocol(req.clone().into());

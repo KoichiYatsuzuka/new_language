@@ -585,6 +585,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             | Op::GetIter
             | Op::GetIterChecked(_)
             | Op::CheckPyRead(_)
+            | Op::CheckPyAttr(..)
             | Op::Jump(_)
             | Op::JumpIfFalse(_)
             | Op::JumpIfFalseOrPop(_)

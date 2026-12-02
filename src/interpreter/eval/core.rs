@@ -247,7 +247,11 @@ impl Interpreter {
             Expr::TraitAccess { object, trait_name, attr } => {
                 self.eval_trait_access(object, trait_name, attr)
             }
-            Expr::Attr { object, attr, cache, .. } => self.eval_attr(object, attr, cache),
+            Expr::Attr { object, attr, cache, node_id, .. } => {
+                let v = self.eval_attr(object, attr, cache)?;
+                // CPython の物から読んだ値は宣言の型と照合する（型検査が載せた注釈・open_bugs.md の #21）
+                self.check_python_attr_at(v, *node_id, attr)
+            }
             Expr::List(items) => {
                 let vals = self.eval_seq_entries(items)?;
                 Ok(Value::List(Rc::new(RefCell::new(vals))))

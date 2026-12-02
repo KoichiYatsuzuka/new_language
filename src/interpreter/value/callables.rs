@@ -515,6 +515,10 @@ pub enum FieldCheck {
     Trait(std::rc::Rc<str>),
     /// protocol 型。**構造的**に満たすかを見る（必須メンバーが全て在ること）。
     Protocol(std::rc::Rc<[String]>),
+    /// 型引数つきの型（`list[int]` / `Union[...]` / `dict[str, int]`）。Arrow の格納では照合しない（`None` と同じ・要素まで見るのは
+    /// 代入ごとには重い）。Python がフィールドへ書いた値だけを、この宣言の型と照合する（`Interpreter::check_python_field`・
+    /// open_bugs.md の #21。Python の値は型検査を通っていない）。
+    Typed(std::rc::Rc<crate::type_check::InferredType>),
 }
 
 impl FieldCheck {
@@ -525,6 +529,7 @@ impl FieldCheck {
             FieldCheck::Class(n) => FieldCheck::Class(std::rc::Rc::from(&**n)),
             FieldCheck::Trait(n) => FieldCheck::Trait(std::rc::Rc::from(&**n)),
             FieldCheck::Protocol(ms) => FieldCheck::Protocol(std::rc::Rc::from(ms.to_vec())),
+            FieldCheck::Typed(t) => FieldCheck::Typed(std::rc::Rc::new((**t).clone())),
         }
     }
 }

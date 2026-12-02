@@ -130,6 +130,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::GetIterChecked(_)
         | Op::ForRangePrep(_, _)
         | Op::CheckPyRead(_)
+        | Op::CheckPyAttr(..)
         | Op::Call(_, _, _, _, _)
         | Op::CallLocal(_, _, _, _, _, _)
         | Op::CallGlobal(_, _, _, _, _, _)

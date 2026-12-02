@@ -187,6 +187,7 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     end_handling: ar_end_handling,
     pending_flag: ar_pending_flag,
     call_method_fast_lit: ar_call_method_fast_lit,
+    check_py_attr: ar_check_py_attr,
 };
 
 #[cfg(test)]

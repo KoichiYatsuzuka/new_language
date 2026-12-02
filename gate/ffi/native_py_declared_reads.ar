@@ -1,0 +1,20 @@
+# native_py_declared_reads.ar — コンパイル済みコードも Python から読む値を宣言の型と照合する（open_bugs.md の #21）
+# VM 側は py_declared_reads.ar。数として直接読む道（宣言は `int`）を使わず、箱のまま読んで照合する（field 127）。
+import test_modules.native_py_declared_reads_module as m
+from ..lib.check import check, check_eq
+
+fn has(let text: str, let parts: list[str], let what: str) -> None:
+    for p in parts:
+        check(p in text, what + ": " + text)
+
+for turn in range(2):
+    check_eq(m.small_plus_one(), 4, "an int variable")
+    check_eq(m.whole(), 2.0, "an int in a float variable becomes a float")
+    has(m.wrong_value(), ["FfiTypeError", "python attribute `wrong_value` is declared `int` but is `str`"], "wrong_value")
+    has(m.big_value(), ["OverflowError", "python attribute `big_value` is 1000000000000000000000000000000"], "big_value")
+    has(m.compare(), ["OverflowError", "`big_value`"], "compare")
+    has(m.sum_attr(), ["OverflowError", "python attribute `n`"], "arithmetic on an attribute")
+    has(m.name_attr(), ["FfiTypeError", "python attribute `name` is declared `str`"], "name")
+    check_eq(m.ratio(), 9.0, "a float attribute holding an int")
+    has(m.elements(), ["4 ", "OverflowError", "an element read from Python"], "generator elements")
+print("ok")

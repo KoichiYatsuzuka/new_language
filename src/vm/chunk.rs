@@ -385,6 +385,9 @@ pub struct Chunk {
     pub implicit_for_targets: Vec<(u32, u32)>,
     /// 例外の表: `try` の本体の範囲（[`TryRange`]・閉じた順・speed_plan.md 3-12）。例外が起きたときだけ引く。
     pub try_ranges: Vec<TryRange>,
+    /// CPython の物の属性の読みを照合する宣言の型（`Op::CheckPyAttr` の 1 つ目が番号・open_bugs.md の #21）。注釈の表を読むたびに
+    /// 引かないよう、コンパイルのときに写しておく。
+    pub py_attr_checks: Vec<crate::type_check::InferredType>,
     /// 命令を持たない文の先頭（位置, `stmt_spans` と同じ値）。位置の順に並ぶ。今は `try:` だけ（本体は命令を持たないので、
     /// `try` の文と本体の最初の文が同じ位置から始まる・speed_plan.md 3-12）。`stmt_spans` は 1 つの位置に 1 つの文しか持てないので、
     /// ここに分けて持つ。⚠ デバッガのステップ実行だけが読む（その位置の命令の前に、`stmt_spans` の文より先に止まる）。

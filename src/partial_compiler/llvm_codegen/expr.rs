@@ -180,6 +180,17 @@ impl<'a> GenCtx<'a> {
                 if let Some(r) = self.emit_enum_member(object, attr) {
                     return (r, Ty::Handle);
                 }
+                // CPython の物から読む属性: 箱のまま読んで宣言の型と照合する（VM の `CheckPyAttr`・open_bugs.md の #21）。
+                // ⚠ 数として直接読む道（宣言の型が `int` でも値は 64 bit に入らない Python の int でありうる）は使わない
+                if let Some(declared) = self.annotations.py_read(*node_id).map(|d| d.to_string()) {
+                    let (obj, ot) = self.gen_expr(object);
+                    let h = self.to_handle(&obj, ot);
+                    let (v, _) = self.emit_attr_read(&h, attr, None);
+                    let info = format!("{attr}\x1f{declared}");
+                    let ptr = self.str_const(info.as_bytes());
+                    let r = self.call_cb(CB_CHECK_PY_ATTR, &[format!("i64 {v}"), ptr, format!("i32 {}", info.len())]);
+                    return (r, Ty::Handle);
+                }
                 // 番地で呼ぶ変種の本体の `self.f`（`mut self` を番地で受けた・7-14）: 検査なしで読む
                 if self.blk_self.is_some() && ident_name(object) == Some("self") {
                     return self.emit_blk_self_read(attr);

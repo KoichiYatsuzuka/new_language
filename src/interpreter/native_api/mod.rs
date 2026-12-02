@@ -1119,6 +1119,12 @@ pub struct ArCallbacks {
     /// field 100（`call_method_fast`）と同じ (番号, 受け手, 引数の並び, 個数, `mut` の位) に、`lit` の位を足したもの。位の立った
     /// 引数はハンドルではなく [`ArStrLit`] の番地で、文字列をこのスレッドの定数表から借りる（アリーナに積まない）。
     pub call_method_fast_lit: extern "C" fn(i32, i64, *const i64, i32, u32, u32) -> i64,
+
+    // ── CPython の物から読んだ値の照合（field 127・open_bugs.md の #21） ──
+    /// (値, 情報, 長さ) → 照合した値（`float` へ寄せることがある）。情報は `属性の名前 \x1f 宣言型`（生成コードが箇所ごとに埋め込む・
+    /// 宣言型は `InferredType::from_ann` で読み戻せることをコンパイルのときに確かめてある）。VM の `CheckPyAttr` と同じ照合・同じ文言。
+    /// 合わなければ誤りを積む。
+    pub check_py_attr: extern "C" fn(i64, *const u8, i32) -> i64,
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

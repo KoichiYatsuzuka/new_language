@@ -161,6 +161,11 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::GetIter => "GET_ITER".to_string(),
         Op::GetIterChecked(n) => format!("GET_ITER_CHECKED node={n}"),
         Op::CheckPyRead(n) => format!("CHECK_PY_READ node={n}"),
+        Op::CheckPyAttr(n, a) => format!(
+            "CHECK_PY_ATTR {} {:?}",
+            chunk.py_attr_checks.get(*n as usize).map_or("<bad idx>".to_string(), |t| t.to_string()),
+            chunk.names.get(*a as usize)
+        ),
         Op::ForIter(it, tgt, exit) => format!("FOR_ITER iter={it} target={tgt} exit={exit}"),
         Op::ForIterPair(it, sink, exit) => format!("FOR_ITER_PAIR iter={it} sink={sink} exit={exit}"),
         Op::ForRangePrep(s, argc) => format!("FOR_RANGE_PREP slot={s} argc={argc}"),

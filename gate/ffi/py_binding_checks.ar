@@ -1,6 +1,7 @@
 # py_binding_checks.ar — Python の物を含む値は `let` で受けられない（pandas_import_plan.md D-3・speed_plan.md 3-3）
 # 束縛の判定（Python の物・共有・フリーズ）を 1 度の走査にまとめても、Python の物はどこに入っていても見つかる。
-# ⚠ 型が `int` などでも CPython の物が届く入り口がある（open_bugs.md の #21）ので、型だけを見てこの検査を省いてはいけない。
+# 型が `int` の値に CPython の物が届く入り口（Python の変数・属性・property・コールバックの引数・ジェネレータの要素）は、
+# 読むときに宣言の型と照合して止める（open_bugs.md の #21）。`let` の検査は型が `Any` の値などのために残る。
 from ..lib.check import check, check_eq
 
 import[py] py_binding_checks_mod as pm
@@ -70,59 +71,46 @@ fn allowed() -> None:
     let helds = [Holds(obj), Holds(obj)]
     check_eq(len(helds), 2, "a Python object in a field of an instance")
 
-# ── 型は `int`・実際の値は CPython の物 ──
+# ── 型は `int`・実際の値は 64 bit に入らない Python の int: 読むところで止まる（open_bugs.md の #21）──
+fn overflow(let name: str, let text: str) -> None:
+    check("does not fit in `int`" in text, name + ": " + text)
+    caught.append(name)
+
 fn typed() -> None:
-    mut v: int = pm.big_value
     try:
-        let a: int = pm.big_value
+        mut v: int = pm.big_value
         caught.append("variable: not stopped")
-    except TypeError as err:
-        note("variable", str(err))
-    try:
-        let b: list[int] = [1, v]
-        caught.append("list[int]: not stopped")
-    except TypeError as err:
-        note("list[int]", str(err))
-    try:
-        let c: dict[str, int] = {"a": v}
-        caught.append("dict[str, int]: not stopped")
-    except TypeError as err:
-        note("dict[str, int]", str(err))
+    except OverflowError as err:
+        overflow("variable", str(err))
     mut h = pm.Holder()
     try:
-        let d = [h.n]
+        mut n = h.n
         caught.append("attribute: not stopped")
-    except TypeError as err:
-        note("attribute", str(err))
+    except OverflowError as err:
+        overflow("attribute", str(err))
     try:
-        let e = [[h.prop]]
+        mut q = [[h.prop]]
         caught.append("property: not stopped")
-    except TypeError as err:
-        note("property", str(err))
-    try:
-        let f = [v + 1]
-        caught.append("arithmetic: not stopped")
-    except TypeError as err:
-        note("arithmetic", str(err))
+    except OverflowError as err:
+        overflow("property", str(err))
 
 fn callback(mut x: int) -> int:
-    try:
-        let a = [x]
-        caught.append("callback: not stopped")
-    except TypeError as err:
-        note("callback", str(err))
+    caught.append("callback: not stopped")
     return 1
 
 inside()
 check_eq(caught, ["list", "nested", "dict value", "tuple", "after an instance", "shared", "function"], "inside containers")
 allowed()
 typed()
-check_eq(pm.call_with(callback), 1, "the callback ran")
-for mut n in pm.numbers():
-    try:
-        let a = [n]
+try:
+    let r = pm.call_with(callback)
+    caught.append("callback: returned")
+except OverflowError as err:
+    overflow("callback", str(err))
+try:
+    for mut n in pm.numbers():
         caught.append("generator: not stopped")
-    except TypeError as err:
-        note("generator", str(err))
-check_eq(caught[7:], ["variable", "list[int]", "dict[str, int]", "attribute", "property", "arithmetic", "callback", "generator"], "values typed int")
+except OverflowError as err:
+    overflow("generator", str(err))
+check_eq(caught[7:], ["variable", "attribute", "property", "callback", "generator"], "values typed int")
 print("ok")

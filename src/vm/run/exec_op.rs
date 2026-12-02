@@ -1991,6 +1991,14 @@ pub(super) fn exec_op<const FRAMES: bool>(
             let v = interp.check_python_read_at(v, *node_id)?;
             buf.push(v);
         }
+        Op::CheckPyAttr(at, name_idx) => {
+            let ty = &chunk.py_attr_checks[*at as usize];
+            if !crate::interpreter::Interpreter::python_scalar_fits(ty, buf.last().unwrap()) {
+                let v = buf.pop().unwrap();
+                let v = interp.check_python_attr_value(v, ty, &chunk.names[*name_idx as usize])?;
+                buf.push(v);
+            }
+        }
         Op::SetIndex => {
             set_index_op(interp, buf)?;
         }

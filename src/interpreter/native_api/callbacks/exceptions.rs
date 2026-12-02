@@ -97,6 +97,33 @@ pub(super) extern "C" fn ar_pending_flag() -> *const std::sync::atomic::AtomicU3
     with_state(|s| unsafe { &raw const (*s.as_ptr()).error.flag })
 }
 
+/// field 127（open_bugs.md の #21）: CPython の物から読んだ属性の値を宣言の型と照合する（VM の `CheckPyAttr` と同じ
+/// `check_python_attr_value`）。`info` は `属性の名前 \x1f 宣言型`。照合した値を積んで返す。合わなければ誤りを積む。
+pub(super) extern "C" fn ar_check_py_attr(h: i64, info_ptr: *const u8, info_len: i32) -> i64 {
+    let (value, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.clone_value(h), st.interp_ptr)
+    });
+    let Some(info) = native_str(info_ptr, info_len, "python attribute") else { return TL_NONE };
+    if interp_ptr.is_null() {
+        set_native_error("NativeError: interpreter not set for a python attribute".to_string());
+        return TL_NONE;
+    }
+    let (attr, decl) = info.split_once('\x1f').unwrap_or((info, ""));
+    let Some(declared) = crate::type_check::InferredType::from_ann(decl) else {
+        set_native_error(format!("NativeError: the declared type `{decl}` of `{attr}` from native code cannot be read"));
+        return TL_NONE;
+    };
+    // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）
+    match unsafe { &mut *interp_ptr }.check_python_attr_value(value, &declared, attr) {
+        Ok(v) => push_handle(v),
+        Err(e) => {
+            set_native_error(e);
+            TL_NONE
+        }
+    }
+}
+
 /// field 123（speed_plan.md 2-23）: `except E [as e]`（VM の `ExcMatch` と同じ `vm_exc_matches`・束縛の検査は `StoreLocalImplicit` と同じ）。
 pub(super) extern "C" fn ar_exc_match(h: i64, name_ptr: *const u8, name_len: i32, alias_ptr: *const u8, alias_len: i32) -> i32 {
     let (exc, interp_ptr) = with_state(|s| {

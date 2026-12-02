@@ -18,7 +18,7 @@ class Holder:
         return 10 ** 30
 
 
-# 宣言の型は `int` でも、64 bit に入らない値は CPython の物のまま届く（open_bugs.md の #21）
+# 宣言の型は `int` でも 64 bit に入らない値（読むところで OverflowError になる・open_bugs.md の #21）
 big_value: int = 10 ** 30
 
 

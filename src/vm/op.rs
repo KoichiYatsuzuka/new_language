@@ -560,6 +560,10 @@ pub enum Op {
     /// CPython の物から読んだ値（`Subscript` の直後・`pl[i]` / `d[k]`）を、型検査が載せた宣言の型と照合する（pandas_import_plan.md
     /// の 2-12）。中身は添字の node-id（注釈 `py_reads` を引く）。pop v, push 照合した v（`float` へ寄せることがある）。
     CheckPyRead(u32),
+    /// CPython の物の属性の読み（`GetAttr` などの直後・`pm.v` / `obj.n`・Python のモジュールの変数・属性・property）を、型検査が
+    /// 載せた宣言の型と照合する（open_bugs.md の #21）。フィールドは (宣言の型の番号〔`Chunk::py_attr_checks`〕, 属性の名前の
+    /// name_idx〔誤りの文に出す〕)。pop v, push 照合した v（数・文字列・真偽値がそのまま合うなら積み場に触れない）。
+    CheckPyAttr(u32, u32),
     /// 切り出し `obj[b:e:s]`（speed_plan.md 2-21）: スタックは `[obj, begin, end, step]`（省略は `Nil`）。4 つを pop して結果を push する。
     /// `BuildSlice; Subscript` と同じ結果で、組み込みの値ならスライスの値を作らない。
     SubscriptSlice,

@@ -149,6 +149,13 @@
   Elements are checked against the declared type **on every read** (subscript, `for` / comprehension, method results;
   `FfiTypeError` on a mismatch, an int read as `float` becomes a float) because Python may change the shared object later
   (task 2-12).
+  - **Values from Python are checked against their declared type where they enter Arrow** (open_bugs.md #21, decided
+    2026-12-02): a Python module's variables and the attributes / properties of Python objects (every read), the arguments
+    Python passes to Arrow functions, methods and classes (against the parameter annotations), the elements of an
+    `Iterator[T]` (the iterator is wrapped in an Arrow generator that checks each element), and values Python assigns to
+    fields of Arrow objects. A mismatch is `FfiTypeError`, an int that does not fit in 64 bits is `OverflowError`, an int
+    declared `float` becomes a float — the same rule as Python function results. A Python list passed where an Arrow
+    `list[int]` is declared is a mismatch (declare `py_list[int]`).
   - A numpy array stays a Python object; `a => list[float]` (`list[list[float]]` for 2-D) makes an Arrow list. It means
     `a.tolist() => list[float]` but reads the numeric buffer directly (pandas_import_plan.md 4-3). Anything with a numeric
     buffer or a `tolist()` method casts the same way.

@@ -363,15 +363,20 @@ impl Compiler {
                     }
                 }
             },
-            Expr::Attr { object, attr, .. } => {
+            Expr::Attr { object, attr, node_id, .. } => {
                 let name_idx = self.add_name(attr);
                 // 超命令融合（#16 段階(b)(i)）: レシーバが局所変数なら frame から参照読みする
                 // 専用 op に落とし、`Value` clone（Rc refcount 増減）と push/pop を省く。
                 if let Some(slot) = self.as_local(object) {
                     self.emit(Op::GetAttrLocal(slot, name_idx, name_idx));
                 } else if let Some((slot, inner)) = match object.as_ref() {
-                    // `local.a.b`: 途中のインスタンスを積まずに 1 命令で読む（`GetAttrLocal2`・speed_plan.md 3-2）
-                    Expr::Attr { object: base, attr: inner, .. } => self.as_local(base).map(|s| (s, inner)),
+                    // `local.a.b`: 途中のインスタンスを積まずに 1 命令で読む（`GetAttrLocal2`・speed_plan.md 3-2）。
+                    // ⚠ 途中の読みを照合する（CPython の物から読む・#21）なら融合しない
+                    Expr::Attr { object: base, attr: inner, node_id: inner_id, .. }
+                        if self.annotations.py_read(*inner_id).is_none() =>
+                    {
+                        self.as_local(base).map(|s| (s, inner))
+                    }
                     _ => None,
                 } {
                     let inner_idx = self.add_name(inner);
@@ -379,6 +384,12 @@ impl Compiler {
                 } else {
                     self.compile_expr(object)?;
                     self.emit(Op::GetAttr(name_idx, name_idx));
+                }
+                // CPython の物から読んだ値の照合（型検査が載せたときだけ・open_bugs.md の #21）
+                if let Some(ty) = self.annotations.py_read(*node_id).cloned() {
+                    let at = self.chunk.py_attr_checks.len() as u32;
+                    self.chunk.py_attr_checks.push(ty);
+                    self.emit(Op::CheckPyAttr(at, name_idx));
                 }
             }
             // 関数呼び出し `func(args)` / メソッド呼び出し `obj.method(args)`。
