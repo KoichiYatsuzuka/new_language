@@ -1120,6 +1120,11 @@ impl Parser {
                 "`{}` can only appear inside a `code:` block",
                 self.current()
             )),
+            // 行の継続の `\` の後に改行以外が来た（行末の空白・コメント・open_bugs.md の #28）。字句解析は直後が改行の `\` だけを読み飛ばす
+            Token::Unknown('\\') => Err(
+                "a `\\` continues the line only as the last character of the line (nothing may follow it, not even a space or a comment)"
+                    .to_string(),
+            ),
             tok => Err(format!("unexpected token: `{tok}`")),
         }
     }

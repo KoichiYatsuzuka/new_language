@@ -1,0 +1,36 @@
+# line_continuation.ar — 行末の `\` で次の行に続ける（CPython の明示的な行の結合・open_bugs.md の #28）
+#
+# 字句解析は、文字列の外の `\` の直後の改行と、次の行の行頭の空白（インデント）を読み飛ばす。次の行は同じ論理行の続きなので、
+# インデントの深さは何でもよい（ブロックの深さを変えない）。`\` の後に空白やコメントがあれば誤り（line_continuation_error.ar）。
+# 文字列の中の行末の `\` は不正なエスケープ（str_escape_error.ar）。
+# ⚠ 以前は `\` が知らない文字で、`unexpected token` の構文の誤りだった。
+from ...lib.check import check_eq
+
+let total = 1 + \
+    2 + \
+        3
+check_eq(total, 6, "an expression over three lines")
+
+fn in_range(let a: int) -> bool:
+    # 続きの行のインデントはブロックの深さに数えない（浅くても深くてもよい）
+    if a > 0 and \
+a < 10:
+        return True
+    return a == \
+                100
+
+check_eq([in_range(3), in_range(20), in_range(100)], [True, False, True], "inside a function and a condition")
+
+# 括弧の中（改行はもとから続く）・文字列の連結・代入の右辺
+let xs = [1, \
+   2]
+let s = "a" + \
+    "b"
+mut n = 0
+n = \
+    5
+check_eq([xs, s, n], [[1, 2], "ab", 5], "brackets, strings and an assignment")
+
+# 続けた行の後の文は普通に読む
+let after = 7
+check_eq(after, 7, "the next statement")

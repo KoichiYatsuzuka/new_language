@@ -172,6 +172,16 @@ impl Lexer {
 
         // 行中の空白（スペース・タブ）を読み飛ばす
         self.skip_spaces();
+        // 行の継続（CPython の明示的な行の結合・open_bugs.md の #28・利用者の決定 2026-12-04）: 文字列の外の `\` の直後の改行を
+        // 読み飛ばし、次の行の行頭の空白（インデント）は次の `skip_spaces` が読み飛ばす。改行のトークンもインデントの判定も
+        // 起きないので、次の行は同じ論理行の続き。
+        // ⚠ `\` の直後が改行でなければ（行末の空白・コメント）今までどおり `Token::Unknown('\\')`（パーサが誤りにする）。
+        //   文字列の中の行末の `\` は不正なエスケープ（#26）。
+        // ⚠ 以前は全部 `Token::Unknown('\\')` で、`x = 1 + \` の次の行に続けると `unexpected token` だった。
+        if self.ch() == Some('\\') && self.ch1() == Some('\n') {
+            self.pos += 2;
+            return self.next_token();
+        }
         let start = self.pos;
 
         match self.ch() {

@@ -1,0 +1,8 @@
+# line_continuation_error.ar — `\` が行を続けるのは行の最後の文字のときだけ（open_bugs.md の #28）
+#
+# ここでは `\` の後にコメントがあるので続けられない。
+# 期待: ParseError: a `\` continues the line only as the last character of the line (nothing may follow it, not even a space or a comment)
+
+let total = 1 + \ # 2 を足す
+    2
+print(total)

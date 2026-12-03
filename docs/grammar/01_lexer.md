@@ -135,6 +135,13 @@ Python と同じエスケープ（`\xNN` / 8 進 / `\a` `\b` `\f` `\v` / 行末�
   （[open_bugs.md](../../implementation_plans/open_bugs.md) の #28）。
 - 関数・メソッドの本体は次の行から書きます（`fn f() -> int: return 1` のような 1 行の本体は `ParseError`）。
 
+**行末の `\` による行の継続**（Python と同じ・open_bugs.md の #28・利用者の決定 2026-12-04）:  
+文字列の外で `\` の直後が改行なら、`\` と改行と、次の行の行頭の空白（インデント）を読み飛ばします。改行のトークンもインデントの
+判定も起きないので、次の行は同じ論理行の続きで、続きの行のインデントはブロックの深さに数えません。`\` の後に空白やコメントが
+あると `ParseError: a `\` continues the line only as the last character of the line ...` です。文字列の中の行末の `\` は不正な
+エスケープです（上の「エスケープシーケンス」）。⚠ 以前は `\` が知らない文字で、`unexpected token` の構文の誤りでした。
+`examples/basics/line_continuation.ar`・`_error`。
+
 ---
 
 ## コメント

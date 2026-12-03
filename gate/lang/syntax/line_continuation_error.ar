@@ -1,0 +1,7 @@
+# line_continuation_error.ar — 行の継続の `\` の後に改行以外があれば構文の誤り（open_bugs.md の #28）
+#
+# `\` が行を続けるのは、行の最後の文字のときだけ（CPython と同じ）。ここでは `\` の後に空白とコメントがある。
+# 対になる正常系: line_continuation.ar
+
+let total = 1 + \ # expect: parse - "continues the line only as the last character of the line"
+    2

@@ -1,0 +1,15 @@
+# line_continuation.ar — 行末の `\` で次の行に続ける（Python と同じ・open_bugs.md の #28）
+#
+# 文字列の外の `\` の直後の改行と、次の行の行頭の空白は読み飛ばす。続きの行のインデントは何でもよい。
+# `\` の後に空白やコメントを書くと誤り（line_continuation_error.ar）。括弧の中はもとから改行で続けられる。
+
+let total = 1 + \
+    2 + \
+    3
+print(total)               # 6
+
+fn in_range(let a: int) -> bool:
+    return a > 0 and \
+        a < 10
+
+print(in_range(3), in_range(20))   # True False

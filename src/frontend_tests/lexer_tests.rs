@@ -352,6 +352,23 @@
         assert_ne!(lex("let x = 1\n\u{feff}let y = 2\n"), lex("let x = 1\nlet y = 2\n"));
     }
 
+    /// 文字列の外の `\` の直後の改行と、次の行の行頭の空白は読み飛ばす（行の継続・open_bugs.md の #28）。改行・インデントの
+    /// トークンは出ず、続きの行のトークンは本当の位置（行と列）を持つ。`\` の後に改行以外があれば `Unknown('\\')` のまま。
+    #[test]
+    fn test_backslash_continues_the_line() {
+        assert_eq!(lex("if a:\n    x = 1 + \\\n2\n    y = 3\n"), lex("if a:\n    x = 1 + 2\n    y = 3\n"));
+        assert_eq!(lex("x = [1, \\\n        2]\n"), lex("x = [1, 2]\n"));
+        assert_eq!(lex("x = \\\n\\\n   1\n"), lex("x = 1\n"));
+        let spanned = Lexer::new("x = 1 + \\\n      2\n", "").tokenize();
+        assert_eq!(spanned[4].token, Token::Int(2));
+        assert_eq!((spanned[4].span.line, spanned[4].span.col), (2, 7));
+        // CRLF のソースも同じ（改行は先に `\n` にそろえる・#2）
+        assert_eq!(lex("x = 1 + \\\r\n  2\r\n"), lex("x = 1 + 2\n"));
+        // 後に空白・コメントがあれば続けない
+        assert!(lex("x = 1 + \\ \n2\n").contains(&Token::Unknown('\\')));
+        assert!(lex("x = 1 + \\# c\n2\n").contains(&Token::Unknown('\\')));
+    }
+
     /// 文字列・f-string の読めないエスケープは `Token::InvalidStr`（パーサが誤りにする・open_bugs.md の #26）。文面はエスケープの行と列、
     /// トークンの位置は文字列の始まり。文字列は閉じる引用符まで読むので、後ろのトークンは壊れない。生の文字列は読まない。
     #[test]
