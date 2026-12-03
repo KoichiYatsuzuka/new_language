@@ -31,9 +31,33 @@ class Vault:
     fn level_of(let self) -> int:
         return self.level
 
+    # 名前が文字列のアクセス（`getattr`）は実行時に文脈を見る（call_speed_plan.md 5-5）。別のクラスのメソッドから直接呼ばれても、
+    # 文脈は Vault（speed_plan.md 5-2: private を持つクラスがあるので、生成コードは文脈を切り替える）
+    fn peek(let self) -> int:
+        let s = getattr(self, "secret")
+        if s is int:
+            return s
+        return -1
+
     private:
     fn bump_level(mut self) -> None:
         self.level = self.level + 1
+
+# 別のクラスのコンパイル済みのメソッドから Vault のメソッドを直接呼ぶ。呼んだ後は文脈が Auditor に戻る（自分の private を
+# `getattr` で読める）
+class Auditor:
+    private:
+    mut note: int
+
+    public:
+    mut seen: int
+
+    fn audit(mut self, mut v: Vault) -> int:
+        self.seen = v.peek()
+        let n = getattr(self, "note")
+        if n is int:
+            return self.seen + n
+        return -1
 
 # 自由関数（文脈なし）から Vault のメソッドを直接呼ぶ
 fn rotate_vault(mut v: Vault) -> int:

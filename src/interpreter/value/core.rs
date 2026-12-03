@@ -25,7 +25,8 @@ static NEXT_CLASS_ID: AtomicU32 = AtomicU32::new(1); // 0 = 未割り当て
 /// ⚠ 文脈を読む所はほかに、ネストした関数の `owner_class`・タスクのクラスの文脈・`Self`（`LoadSelfClass`）があるが、
 ///   どれもコンパイル済みコードの中には現れない（クロージャ・`async`・`Self` は適格でない）。VM の関数・メソッドの文脈は
 ///   入口（`run_vm_method`）が張るか、コールスタックの段から決まる（`class_context`・call_speed_plan.md 5-5）。
-static RESTRICTED_MEMBERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// ⚠ コンパイル済みコードも番地から読む（`ArCallbacks::restricted_members`・speed_plan.md 5-2）。
+pub static RESTRICTED_MEMBERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// private / protected のメンバーを持つクラスが定義されたことがあるか（[`RESTRICTED_MEMBERS`]）。
 #[inline]
