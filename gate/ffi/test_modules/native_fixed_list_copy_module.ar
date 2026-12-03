@@ -1,0 +1,16 @@
+# native_fixed_list_copy_module.ar — コンパイル済みコードの中の `fixed_list` の束縛も写す（open_bugs.md の #20）
+#
+# 写しは実行時のコールバック（`bind_copy_held` / `copy_for_store`）が行う。
+#
+# Compile with:
+#   cargo run --release -- --compile gate/ffi/test_modules/native_fixed_list_copy_module.ar
+
+class V:
+    mut x: float
+
+# 受けた mut の値を let / mut に束縛してから伸ばす
+fn alias_lens(mut a: fixed_list[V]) -> list[int]:
+    let b = a
+    mut c = a
+    a.append(V(2.0))
+    return [len(a), len(b), len(c)]

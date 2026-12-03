@@ -81,9 +81,22 @@ impl Interpreter {
                 let vals: Vec<Value> = t.all_values().iter().map(Self::deep_copy_elem).collect();
                 Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vals)))
             }
+            Value::FrozenList { state, layout } => Self::copy_fixed_list(&state, layout),
             // プリミティブ・関数・クラス等はそのまま返す
             other => other,
         }
+    }
+
+    /// `fixed_list` の写し: 中身（数を詰めたバイト列・`FlatListData`）を写し、並び（`FlatLayout`・不変）は共有する。
+    /// 要素は数だけなので、入れ子の値を写す必要は無い（フリーズの印も無い）。
+    /// ⚠ 以前は写さず `state` の参照を共有したので、`let b = a`（`a` は `mut`）の後の `a.append(..)` で `let` の `b` も
+    ///   伸び、`let` の仮引数へ渡した `mut` の値を関数が伸ばすと呼んだ側の `let` の写しまで変わった（open_bugs.md の #20）。
+    fn copy_fixed_list(
+        state: &crate::interpreter::value::FlatListRef,
+        layout: ShRc<crate::interpreter::value::FlatLayout>,
+    ) -> Value {
+        let data: crate::interpreter::value::FlatListData = (*state.borrow()).clone();
+        Value::FrozenList { state: crate::interpreter::value::FlatListRef::from_data(data), layout }
     }
 
     /// 容器の要素の [`Self::deep_copy_value`]。数・文字列はその場で写す（要素ごとに関数を呼ばない・speed_plan.md 3-3）。
@@ -118,9 +131,8 @@ impl Interpreter {
         // 束縛の 1 割近くがここだった・speed_plan.md 2-33）
         let mut elem = |v: &Value| match v {
             v if Self::is_plain_scalar(v) => true,
-            Value::Instance(_) | Value::List(_) | Value::Set(_) | Value::FrozenSet(_) | Value::Tuple(_) | Value::Dict(_) => {
-                Self::walk_unshared::<NO_PYTHON>(v, 1, has_instance)
-            }
+            Value::Instance(_) | Value::List(_) | Value::Set(_) | Value::FrozenSet(_) | Value::Tuple(_) | Value::Dict(_)
+            | Value::FrozenList { .. } => Self::walk_unshared::<NO_PYTHON>(v, 1, has_instance),
             Value::PyObject(_) => !NO_PYTHON,
             _ => true,
         };
@@ -147,6 +159,9 @@ impl Interpreter {
             Value::Dict(rc) => {
                 rc.strong_count() <= outer && rc.try_borrow().is_ok_and(|d| d.iter().all(|(k, v)| elem(&k.key) && elem(&v)))
             }
+            // 中身は数だけなので、容れ物の参照だけを数える。⚠ 以前は腕が無く、いつも「共有していない」とみなした（open_bugs.md の
+            //   #20: `let b = a` が写さず、`freeze_value_in_place` が `mut` の `a` と共有している確保まで切り詰めた）
+            Value::FrozenList { state, .. } => state.strong_count() <= outer,
             Value::PyObject(_) => !NO_PYTHON,
             // `deep_copy_value` が作り直さないもの（そのまま共有する）
             _ => true,
@@ -193,6 +208,8 @@ impl Interpreter {
                     t.all_values().iter().cloned().map(Self::deep_copy_unfrozen).collect();
                 Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vals)))
             }
+            // `deep_copy_value` と同じ（open_bugs.md の #20）
+            Value::FrozenList { state, layout } => Self::copy_fixed_list(&state, layout),
             other => other,
         }
     }
@@ -207,6 +224,9 @@ impl Interpreter {
             (Value::Dict(x), Value::Dict(y)) => crate::interpreter::DictRef::ptr_eq(x, y),
             (Value::Tuple(x), Value::Tuple(y)) => crate::interpreter::ShRc::ptr_eq(x, y),
             (Value::FrozenSet(x), Value::FrozenSet(y)) => crate::interpreter::ShRc::ptr_eq(x, y),
+            (Value::FrozenList { state: x, .. }, Value::FrozenList { state: y, .. }) => {
+                crate::interpreter::value::FlatListRef::ptr_eq(x, y)
+            }
             _ => false,
         }
     }

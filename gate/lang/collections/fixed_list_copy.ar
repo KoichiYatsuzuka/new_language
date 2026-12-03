@@ -1,0 +1,72 @@
+# fixed_list_copy.ar — `fixed_list` も、束縛・格納のたびに写す規則が `list` と同じ（open_bugs.md の #20）
+#
+# `let b = a`・`mut c = a`（`a` は `mut`）は写しを持つので、後の `a.append(..)` で `b` / `c` は変わらない。`mut` の仮引数へ
+# 渡した値を関数が伸ばせば呼んだ側の変数は伸びるが、その前に取った `let` の写しは変わらない。
+# ⚠ 以前は `Interpreter::deep_copy_value` に `fixed_list` の腕が無く（`state` の `Rc` を共有）、`is_unshared` も
+#   いつも「共有していない」とみなしたので、3 つとも長さ 2 になった。
+# コンパイル済みの道は gate/ffi/native_fixed_list_copy.ar が確かめる。
+from ...lib.check import check_eq
+
+class V:
+    mut x: float
+
+let src = [V(1.0)]
+
+# let / mut の束縛
+mut a: fixed_list[V] = src => fixed_list[V]
+let b = a
+mut c = a
+a.append(V(2.0))
+check_eq([len(a), len(b), len(c)], [2, 1, 1], "let and mut bindings copy")
+c.append(V(3.0))
+c.append(V(4.0))
+check_eq([len(a), len(b), len(c)], [2, 1, 3], "the mut copy grows alone")
+
+# list も同じ（対照）
+mut xs: list[V] = [V(1.0)]
+let xb = xs
+mut xc = xs
+xs.append(V(2.0))
+check_eq([len(xs), len(xb), len(xc)], [2, 1, 1], "list for comparison")
+
+# mut の仮引数へ渡して伸ばす
+fn grow(mut f: fixed_list[V]) -> int:
+    f.append(V(9.0))
+    return len(f)
+
+mut d: fixed_list[V] = src => fixed_list[V]
+let e = d
+check_eq([grow(d), len(d), len(e)], [2, 2, 1], "a mut parameter grows the caller's variable, not the let copy")
+
+# let の仮引数で受けた値は、呼んだ側が後で伸ばしても変わらない（関数の中で写しを残す）
+fn keep(let f: fixed_list[V]) -> fixed_list[V]:
+    return f
+
+mut g: fixed_list[V] = src => fixed_list[V]
+let kept = keep(g)
+g.append(V(5.0))
+check_eq([len(g), len(kept)], [2, 1], "a let parameter holds a copy")
+
+# 関数の中の束縛
+fn inside() -> list[int]:
+    mut h: fixed_list[V] = [V(1.0)] => fixed_list[V]
+    let hb = h
+    mut hc = h
+    h.append(V(2.0))
+    return [len(h), len(hb), len(hc)]
+
+check_eq(inside(), [2, 1, 1], "bindings inside a function copy")
+
+# 容器に入れる・取り出す
+mut i: fixed_list[V] = src => fixed_list[V]
+mut box: list[fixed_list[V]] = []
+box.append(i)
+i.append(V(6.0))
+check_eq([len(i), len(box[0])], [2, 1], "append copies")
+
+# freeze は写しを切り詰めるだけで、元の mut には触らない
+mut j: fixed_list[V] = src => fixed_list[V]
+mut k = j
+freeze k
+j.append(V(7.0))
+check_eq([len(j), len(k)], [2, 1], "freeze of a copy")

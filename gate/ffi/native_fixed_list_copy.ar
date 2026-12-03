@@ -1,0 +1,14 @@
+# native_fixed_list_copy.ar — コンパイル済みコードの中の `fixed_list` の束縛も写す（open_bugs.md の #20）
+#
+# モジュールは .arc（コンパイル済み）を読む。VM の道は gate/lang/collections/fixed_list_copy.ar が確かめる。
+#   1. cargo run --release -- --compile gate/ffi/test_modules/native_fixed_list_copy_module.ar
+#   2. cargo run --release -- gate/ffi/native_fixed_list_copy.ar
+# ⚠ 以前は `let b = a` が写さず、3 つとも長さ 2 になった。
+import test_modules.native_fixed_list_copy_module as m
+from ..lib.check import check_eq
+
+let src = [m.V(1.0)]
+mut a: fixed_list[m.V] = src => fixed_list[m.V]
+check_eq(m.alias_lens(a), [2, 1, 1], "let and mut bindings in compiled code copy")
+check_eq(len(a), 2, "the mut parameter grows the caller's variable")
+check_eq(repr(m.alias_lens), "<native function 'alias_lens'>", "the function is compiled")

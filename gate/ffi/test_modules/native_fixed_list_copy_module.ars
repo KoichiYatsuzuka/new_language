@@ -1,0 +1,8 @@
+class V:
+    mut x: float
+    fn __init__(mut self, x: float) -> None:
+        ...
+
+
+fn alias_lens(mut a: fixed_list[V]) -> list[int]:
+    ...
