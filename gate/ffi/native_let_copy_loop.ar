@@ -1,0 +1,20 @@
+# native_let_copy_loop.ar — コンパイル済みコードが、ループの中で `let` で受ける値を写す（call_speed_plan.md 7-4）。
+# 写しのコールバック（`CB_BORROW_OR_COPY` / `CB_COPY_FRESH`）はアリーナへ積む箇所に数えないので、写す道を通るループも周の終わりに
+# 巻き戻さない（呼び出しの後の巻き戻しが写した値を捨てる）。写すべき受け手・引数は写され（呼ばれた側が書き換えても、`let` で受けた
+# 値は呼ぶ前のまま）、写した値から作った文字列は呼び出しの後も正しく読め、写す値は周ごとに大きくなるので、周の数は数千にとどめる（読むだけの形は 10 万周）。
+import test_modules.native_let_copy_loop_module as m
+from ..lib.check import check_eq
+
+mut b = m.Box([1, 2], "b")
+check_eq(m.run_methods(b, 2000), [2, 3, 4, 2001], "a let self receiver is copied before the call")
+check_eq(len(b.items), 2002, "the mut argument is the caller's box")
+
+mut c = m.Box([5], "c")
+check_eq(m.run_labels(c, 2000), ["c/1", "c!/1", "c" + "!" * 1999 + "/1"], "a string made from the copied receiver outlives the call")
+
+mut d = m.Box([1, 2, 3], "d")
+check_eq(m.run_sizes(d, 100000), 300000, "a read-only let self method is not copied")
+
+mut xs: list[int] = [9]
+check_eq(m.run_params(xs, 2000), [1, 2, 3, 2000], "a let parameter is copied before the call")
+check_eq(len(xs), 2001, "the mut parameter is the caller's list")

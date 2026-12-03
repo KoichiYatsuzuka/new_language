@@ -1,0 +1,64 @@
+# native_let_copy_loop_module.ar — `let` で受ける値を写す道を、ループの中で通るコンパイル済みコード（call_speed_plan.md 7-4）。
+# gate/ffi/native_let_copy_loop.ar が読む。写しのコールバックはアリーナへ積む箇所に数えない（呼び出しの後の巻き戻しが必ず捨てる）ので、
+# これらのループは周の終わりに巻き戻さない。写した値が呼び出しの後も残ったり、写すべき値を写さなかったりしないこと。
+
+class Box:
+    mut items: list[int]
+    mut name: str
+
+    # 読むだけでない（`mut` の仮引数を書き換える）`let self` のメソッド: 受け手は写される
+    fn count_after(let self, mut other: Box) -> int:
+        other.items.append(1)
+        return len(self.items)
+
+    # 写した受け手から作った文字列を返す（呼び出しの後に残す値がある）
+    fn label_after(let self, mut other: Box) -> str:
+        other.name = other.name + "!"
+        return self.name + "/" + str(len(self.items))
+
+    # 読むだけの `let self` のメソッド（写さない）
+    fn size(let self) -> int:
+        return len(self.items)
+
+# 読むだけでない関数の `let` 仮引数（`mut` の値は写される）
+fn first_after(let xs: list[int], mut ys: list[int]) -> int:
+    ys.append(7)
+    return len(xs)
+
+fn run_methods(mut b: Box, let n: int) -> list[int]:
+    mut seen: list[int] = []
+    mut i = 0
+    while i < n:
+        let c = b.count_after(b)
+        if i < 3 or i == n - 1:
+            seen.append(c)
+        i += 1
+    return seen
+
+fn run_labels(mut b: Box, let n: int) -> list[str]:
+    mut out: list[str] = []
+    mut i = 0
+    while i < n:
+        let s = b.label_after(b)
+        if i < 2 or i == n - 1:
+            out.append(s)
+        i += 1
+    return out
+
+fn run_sizes(mut b: Box, let n: int) -> int:
+    mut acc = 0
+    mut i = 0
+    while i < n:
+        acc += b.size()
+        i += 1
+    return acc
+
+fn run_params(mut xs: list[int], let n: int) -> list[int]:
+    mut seen: list[int] = []
+    mut i = 0
+    while i < n:
+        let c = first_after(xs, xs)
+        if i < 3 or i == n - 1:
+            seen.append(c)
+        i += 1
+    return seen
