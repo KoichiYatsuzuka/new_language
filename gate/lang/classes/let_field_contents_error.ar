@@ -1,6 +1,6 @@
 # let_field_contents_error.ar — `let` フィールドは付け替えだけでなく中身も書き換えられない（embedded_let_plan.md D-1）
 #
-# 正常系（読む・写しを作る・`let` の仮引数に渡す）は let_field_embedded.ar
+# 正常系（読む・写しを作る・`let` の仮引数に渡す）は let_field_contents.ar
 #
 # `let` フィールドの先を書き換える形は、根の変数が `mut` でも静的エラー:
 #   - フィールドへの代入（`p.a.x = ..`）・添字の代入（`p.items[0] = ..`）・複合代入 → ModifyLetField

@@ -64,10 +64,8 @@ class Config:
 代入（`p.a.x = ..`・`p.items[0] = ..`・複合代入）と書き換えるメソッド（`p.items.append(..)`・`mut self` のメソッド
 `p.a.bump()`）は静的エラー `cannot modify the contents of immutable field 'a' of class 'P'`（`ModifyLetField`）、`mut` の
 仮引数に渡すのは `CallMutParamWithImmutableArg`。メソッドの中（`self.a.x = ..`）と、`__init__` の中で最初に代入した後も同じ。
-読む・写しを作る（`mut w = p.a`）・`let` の仮引数に渡すのは通る。
-⚠ 数値だけのクラスを型に持つ `let` フィールドは、子のインスタンスへの参照ではなく親の中に直接置く（C++ の `T` 型の
-メンバー。`mut` フィールドは参照で `T*` に当たる）。`p.a` を値として読むと子の写しができる。見える結果は変わらない
-（`gate/lang/classes/let_field_embedded.ar`）。
+読む・写しを作る（`mut w = p.a`）・`let` の仮引数に渡すのは通る（`gate/lang/classes/let_field_contents.ar`）。
+⚠ 実行時はまだ見ない（`Any` を通した書き換えは通る・embedded_let_plan.md 3-2）。
 
 **`const` は値ごと不変**（クラス・trait・enum のメンバー・モジュールの `const` のどれでも同じ）。
 書き換えられるかは**型ではなく属性**（`const` / `let` / `mut`）で決まる

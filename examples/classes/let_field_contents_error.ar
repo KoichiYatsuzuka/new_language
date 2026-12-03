@@ -1,6 +1,6 @@
 # let_field_contents_error.ar — `let` フィールドは中身も書き換えられない
 #
-# 対になる正常系: let_field_embedded.ar
+# 対になる正常系: let_field_contents.ar
 #
 # `let` フィールドは付け替え（`p.a = ..`）だけでなく、中身の書き換えも静的エラー（根の変数が `mut` でも）。
 #   Expected errors (StaticTypeError):
