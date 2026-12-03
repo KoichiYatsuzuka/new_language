@@ -218,13 +218,12 @@ impl Interpreter {
             // ── 分割 ────────────────────────────────────────────────────────
             //
             // ⚠⚠ `split` と `rsplit` は 9 割同じだが**畳んでいない**（#65 で判断）。
-            // 違うのは 3 点で、**どれも CPython に合わせるために必要**（実際に突き合わせて確認した）:
-            //   ① `splitn` ↔ `rsplitn`（＋ `rsplit` は結果を `reverse()` する）
-            //   ② 空白区切り＋maxsplit のとき `split` だけ `retain(非空)` する
-            //   ③ 区切り指定＋maxsplit のとき `rsplit` だけ `reverse()` する
-            // ⇒ 「reverse するか」1 つのフラグでは表せず、**畳むと非対称の理由が読めなくなる**。
+            // 違うのは区切りを指定して maxsplit を付けたときで、`splitn` ↔ `rsplitn`（＋ `rsplit` は結果を `reverse()` する）。
+            // 区切りを省いた形（空白で分ける）は `text::split_whitespace_limit` が両方を CPython と同じ手順で行う
+            // （⚠ 以前は空白 1 文字ずつの `splitn` / `rsplitn` で、`" a  b ".split(None, 1)` が `['a  b ']` だった・open_bugs.md の #25）。
             // 検査: `"a  b  c".split(" ",1)` → `['a', ' b  c']` ／ `.rsplit(" ",1)` → `['a  b ', 'c']`
             //       `"x,,y".split(",",1)` → `['x', ',y']` ／ `.rsplit(",",1)` → `['x,', 'y']`（CPython 一致）
+            //       `" a  b ".split(None,1)` → `['a', 'b ']` ／ `.rsplit(None,1)` → `[' a', 'b']`（CPython 一致）
             "split" => {
                 let sep = arg_opt_str!(0);
                 let maxsplit = arg_int!(1, -1);
@@ -235,11 +234,10 @@ impl Interpreter {
                                 .map(|p| Value::str(p.to_string()))
                                 .collect()
                         } else {
-                            let mut result: Vec<&str> = s
-                                .splitn(maxsplit as usize + 1, |c: char| c.is_whitespace())
-                                .collect();
-                            result.retain(|p| !p.is_empty());
-                            result.iter().map(|p| Value::str(p.to_string())).collect()
+                            text::split_whitespace_limit(&s, maxsplit, false)
+                                .into_iter()
+                                .map(|p| Value::str(p.to_string()))
+                                .collect()
                         }
                     }
                     Some(ref sep) => {
@@ -270,11 +268,10 @@ impl Interpreter {
                                 .map(|p| Value::str(p.to_string()))
                                 .collect()
                         } else {
-                            let mut result: Vec<&str> = s
-                                .rsplitn(maxsplit as usize + 1, |c: char| c.is_whitespace())
-                                .collect();
-                            result.reverse();
-                            result.iter().map(|p| Value::str(p.to_string())).collect()
+                            text::split_whitespace_limit(&s, maxsplit, true)
+                                .into_iter()
+                                .map(|p| Value::str(p.to_string()))
+                                .collect()
                         }
                     }
                     Some(ref sep) => {

@@ -50,6 +50,56 @@ pub(crate) fn split_parts<T>(s: &str, sep: &str, make: impl FnMut(&str) -> T) ->
     }
 }
 
+/// `s.split(None, maxsplit)` / `s.rsplit(None, maxsplit)` の部分（`from_right` が `rsplit`）。CPython の `split_whitespace` /
+/// `rsplit_whitespace` と同じ手順: 空白の並びを 1 つの区切りとし、両端の空白は部分に入れない。`maxsplit` 回（負は無制限）
+/// 切ったら、残りは切り始めた側の空白だけを除いて最後の部分にする（反対の端の空白は残る: `" a  b ".split(None, 1)` は
+/// `['a', 'b ']`・`rsplit` は `[' a', 'b']`）。`rsplit` の部分も前から並べる。
+/// ⚠ 以前は空白 1 文字ずつで `splitn` / `rsplitn` し、連続した空白と両端の空白を区切りとして数えていた（open_bugs.md の #25）。
+/// ⚠ 空白は `char::is_whitespace`（`split()` の `split_whitespace` と同じ）。
+pub(crate) fn split_whitespace_limit(s: &str, maxsplit: i64, from_right: bool) -> Vec<&str> {
+    let mut left = usize::try_from(maxsplit).unwrap_or(usize::MAX);
+    let mut parts = Vec::new();
+    let mut rest = s;
+    loop {
+        rest = if from_right { rest.trim_end() } else { rest.trim_start() };
+        if rest.is_empty() {
+            break;
+        }
+        if left == 0 {
+            parts.push(rest);
+            break;
+        }
+        left -= 1;
+        if from_right {
+            match rest.char_indices().rev().find(|&(_, c)| c.is_whitespace()) {
+                Some((i, c)) => {
+                    parts.push(&rest[i + c.len_utf8()..]);
+                    rest = &rest[..i];
+                }
+                None => {
+                    parts.push(rest);
+                    break;
+                }
+            }
+        } else {
+            match rest.find(char::is_whitespace) {
+                Some(i) => {
+                    parts.push(&rest[..i]);
+                    rest = &rest[i..];
+                }
+                None => {
+                    parts.push(rest);
+                    break;
+                }
+            }
+        }
+    }
+    if from_right {
+        parts.reverse();
+    }
+    parts
+}
+
 /// `s.replace(old, new)`。
 pub(crate) fn replace(s: &str, old: &str, new: &str) -> SharedText {
     let Some(c) = single_char(old) else { return SharedText::from(s.replace(old, new)) };

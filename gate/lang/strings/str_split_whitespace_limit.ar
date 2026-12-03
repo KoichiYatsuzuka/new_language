@@ -1,0 +1,32 @@
+# str_split_whitespace_limit.ar — 区切りを省いて maxsplit を付けた `split` / `rsplit` は CPython と同じ（open_bugs.md の #25）
+#
+# 空白の並びを 1 つの区切りとし、両端の空白は部分に入れない。maxsplit 回切ったら、残りは切り始めた側の空白だけを除いて
+# 最後の部分にする（反対の端の空白は残る）。期待はどれも CPython 3.12 の結果。
+# ⚠ 以前は空白 1 文字ずつで切り、`" a  b ".split(None, 1)` が `['a  b ']`、`"   ".rsplit(None, 1)` が `['  ', '']` だった。
+from ...lib.check import check_eq
+
+check_eq(" a  b ".split(None, 1), ["a", "b "], "split: both ends")
+check_eq(" a  b ".rsplit(None, 1), [" a", "b"], "rsplit: both ends")
+check_eq("a  b  c".split(None, 1), ["a", "b  c"], "split: a run of spaces")
+check_eq("a  b  c".rsplit(None, 1), ["a  b", "c"], "rsplit: a run of spaces")
+check_eq("  a b c  ".split(None, 0), ["a b c  "], "split: no split strips the start")
+check_eq("  a b c  ".rsplit(None, 0), ["  a b c"], "rsplit: no split strips the end")
+check_eq("a  b  c".split(None, 5), ["a", "b", "c"], "split: more than the parts")
+check_eq("a  b  c".rsplit(None, 5), ["a", "b", "c"], "rsplit: more than the parts")
+let empty: list[str] = []
+check_eq("   ".split(None, 1), empty, "split: only spaces")
+check_eq("   ".rsplit(None, 1), empty, "rsplit: only spaces")
+check_eq("".split(None, 0), empty, "split: an empty text")
+check_eq(" x\t y \n z ".split(None, -1), ["x", "y", "z"], "split: no limit")
+
+# 全角の空白（U+3000）も空白。見えない文字をソースに書かないよう chr で作る
+let ideo = chr(12288)
+check_eq(("\ta\n" + ideo + "b c").split(None, 2), ["a", "b", "c"], "split: other whitespace")
+check_eq(("\ta\n" + ideo + "b c").rsplit(None, 2), ["\ta", "b", "c"], "rsplit: other whitespace")
+check_eq(("日本 語" + ideo + " é ").split(None, 1), ["日本", "語" + ideo + " é "], "split: non-ASCII")
+check_eq(("日本 語" + ideo + " é ").rsplit(None, 1), ["日本 語", "é"], "rsplit: non-ASCII")
+
+# 関数の中（VM の関数の道）・変数の maxsplit
+fn halves(let s: str, let n: int) -> list[list[str]]:
+    return [s.split(None, n), s.rsplit(None, n)]
+check_eq(halves("  k  v  w  ", 1), [["k", "v  w  "], ["  k  v", "w"]], "in a function")
