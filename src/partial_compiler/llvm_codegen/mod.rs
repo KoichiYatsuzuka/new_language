@@ -1033,6 +1033,16 @@ struct GenCtx<'a> {
     fn_fails: HashSet<String>,
     /// これまでに出した `raise` と直接呼び出しの後の確かめの数（`fn_fails` を決める）。
     fail_sites: usize,
+    /// 誤りで戻るのが **int のあふれ（`OverflowError`）だけ**のモジュールの関数（speed_plan.md 3-15・不動点の入力。`failing_fns` に
+    /// あるものは除いて読む）。あふれの外れ側は必ず誤りの印（`-2` / `float` は `0.0`・[`GenCtx::emit_exception_return`]）を返して
+    /// すぐ戻るので、直接呼んだ側は戻り値が印のときだけ `CB_EXC_PENDING` で確かめる（`check_exc_after_call`）。
+    /// ⚠ 以前（open_bugs.md の #22 から）はあふれうる関数も `failing_fns` に入れ、呼ぶたびにコールバックで確かめていた（コンパイル済みの
+    ///   k1 が 1.10〜1.13 倍）。#22 より前は確かめていなかったので、呼ばれた側のコールバックが積んだ誤り（戻り値は印でない）を
+    ///   見つける時は #22 より前と同じ（`failing_fns` の注意のとおり、入口が取り出す）。
+    overflow_fns: HashSet<String>,
+    /// この周回で `overflow_fns` と分かった関数（不動点の出力）と、あふれの外れ側・印を見る確かめの数（`fn_overflows` を決める）。
+    fn_overflows: HashSet<String>,
+    overflow_sites: usize,
     /// 作りたての、数・文字列・真偽値だけのリスト・タプルのハンドル（列のリテラル・speed_plan.md 2-26）: 束縛しても写さず、フリーズする物も
     /// 無いので、束縛のコールバックを呼ばない。
     plain_seqs: HashSet<String>,
@@ -2071,6 +2081,8 @@ pub fn generate_llvm_module(
     // `raise` しうる関数の集合（known_bugs.md #28）も同じ不動点で決める: 楽観的に空から始め、本体が `raise` する関数と、
     // その関数を直接呼んで確かめを出した関数を足して作り直す（集合は増える一方なので止まる）
     let mut failing: HashSet<String> = HashSet::new();
+    // あふれだけで誤りになる関数（speed_plan.md 3-15）も同じ不動点で増やす
+    let mut overflow: HashSet<String> = HashSet::new();
     // 作りたての値を返す関数（2-6）も空から始めて増やす
     let mut fresh_fns: HashSet<String> = HashSet::new();
     // 誤りを積みうる関数・その中で直接の呼び出しが自分に戻るもの（known_bugs.md #53）も同じ不動点で増やす
@@ -2082,6 +2094,7 @@ pub fn generate_llvm_module(
         let mut ctx = GenCtx::new(&module_fns, &fn_sigs, &class_fields, &class_fields_ord, &all_class_fields, &fast_fns, annotations);
         ctx.pushing_fns = pushing.clone();
         ctx.failing_fns = failing.clone();
+        ctx.overflow_fns = overflow.clone();
         ctx.fresh_fns = fresh_fns.clone();
         ctx.cb_fns = cb_fns.clone();
         ctx.rec_fns = rec_fns.clone();
@@ -2122,6 +2135,7 @@ pub fn generate_llvm_module(
             && ctx.fn_has_cb == cb_fns
             && rec_found == rec_fns
             && ctx.fn_fails == failing
+            && ctx.fn_overflows == overflow
             && ctx.blk_evicted.is_empty()
             && ctx.pre_found == pre_lists
             && ctx.fn_returns_fresh == fresh_fns
@@ -2130,6 +2144,7 @@ pub fn generate_llvm_module(
         }
         pushing = ctx.fn_pushes.clone();
         failing = ctx.fn_fails.clone();
+        overflow = ctx.fn_overflows.clone();
         fresh_fns = ctx.fn_returns_fresh.clone();
         cb_fns = ctx.fn_has_cb.clone();
         rec_fns = rec_found;

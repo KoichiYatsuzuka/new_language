@@ -23,6 +23,29 @@ fn shl2(let a: int, let b: int) -> int:
     return m.shl62(a)
 fn chained2(let a: int, let b: int) -> int:
     return m.chained(a)
+fn after_minus3_2(let a: int, let b: int) -> int:
+    return m.after_minus3("t", a)
+fn after_times2(let a: int, let b: int) -> int:
+    return int(m.after_times("t", 1.0, a))
+fn stops_after2(let a: int, let b: int) -> int:
+    return int(m.stops_after("t", a))
+fn stops_after_deep2(let a: int, let b: int) -> int:
+    return int(m.stops_after_deep("t", a))
+fn stops_after_float2(let a: int, let b: int) -> int:
+    return int(m.stops_after_float("t", a))
+
+# あふれでだけ誤りになるメソッドを呼んだ後の続き（記録）は、あふれたら走らない（speed_plan.md 3-15）
+fn counter_steps(let start: int) -> list[str]:
+    mut lg: list[str] = []
+    mut c = m.Counter(start, lg)
+    mut out: list[str] = []
+    try:
+        out.append(str(m.steps(c, 5, 1)))
+    except OverflowError as e:
+        out.append("overflow")
+    out.append(str(len(c.log)))
+    out.append(str(c.n == big))
+    return out
 
 for turn in range(2):
     overflows("+", "`+`", m.add, big, 1)
@@ -38,4 +61,14 @@ for turn in range(2):
     check_eq([m.add(big - 1, 1), m.sub(lo + 1, 1), m.mul(lo // 2, 2), m.neg(big), m.absolute(lo + 1), m.power(-1), m.shl62(-1)],
              [big, lo, lo, lo + 1, big, 1, -4611686018427387904], "results that fit")
     check_eq([m.total(3, 5), m.chained(3), m.caught(3)], [15, 10, "4"], "ordinary values")
+    overflows("after an overflowing call", "`-`", after_minus3_2, lo, 0)
+    overflows("after an overflowing float call", "`+`", after_times2, big, 0)
+    overflows("the rest after an overflowing call", "`-`", stops_after2, lo, 0)
+    overflows("the rest after an overflowing float call", "`+`", stops_after_float2, big, 0)
+    overflows("the rest after two calls", "`-`", stops_after_deep2, lo, 0)
+    check_eq([m.after_minus3("t", 1), m.after_minus3("t", -1000)], [-20, -10030], "a result equal to the error mark")
+    check_eq([m.after_times("t", 0.0, 5), m.after_times("t", 2.0, 2)], [0.5, 6.5], "a float result equal to the error mark")
+    check_eq([m.stops_after("t", 10), m.stops_after_float("t", 3), m.stops_after_deep("t", 10)], [7.0, 8.0, 7.0], "no overflow")
+    check_eq(counter_steps(big - 2), ["overflow", "2", "True"], "the rest of a method after an overflowing call")
+    check_eq(counter_steps(0), ["5", "5", "False"], "a method without overflow")
 print("ok")

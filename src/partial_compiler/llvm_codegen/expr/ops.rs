@@ -259,7 +259,8 @@ impl<'a> GenCtx<'a> {
             self.emit_typed_error_return("OverflowError", crate::interpreter::ops::INT_OVERFLOW_MESSAGES[kind]);
         } else {
             self.call_cb(CB_INT_OVERFLOW, &[format!("i32 {kind}")]);
-            self.note_fail_site();
+            // 誤りの印を返してすぐ戻るので、呼ぶ側は戻り値で見分ける（speed_plan.md 3-15・`overflow_fns`）
+            self.note_overflow_site();
             self.emit_exception_return();
         }
         self.start_block(&ok);

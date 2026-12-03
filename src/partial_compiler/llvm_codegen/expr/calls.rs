@@ -371,7 +371,7 @@ impl<'a> GenCtx<'a> {
                                 // 被演算子を複製したとき（1-15・7-12）・呼ばれた側が積むとき（9-2）に巻き戻す
                                 self.rewind_after_call(save, None);
                                 // `_fast` の本体が例外を出しうるなら確かめる（`_impl` とは別に決める・#28）
-                                self.check_exc_after_call(&fast_fail_key(&sym));
+                                self.check_exc_after_call(&fast_fail_key(&sym), (&r, Ty::Float));
                                 return Some((r, Ty::Float));
                             }
                             // `build_fast_call_args` は被演算子を作る前にしか `None` を返さない（作った複製は無い）

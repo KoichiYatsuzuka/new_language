@@ -155,14 +155,14 @@ impl<'a> GenCtx<'a> {
                 // 生値なので残すハンドルは無い（TL_NONE を渡して巻き戻すだけ）
                 self.rewind_after_call(save, None);
                 // 呼ばれた側が例外を積んだらすぐ戻る（巻き戻しの後・known_bugs.md #28）
-                self.check_exc_after_call(sym);
+                self.check_exc_after_call(sym, (&r, ret));
                 (r, ret)
             }
             _ => {
                 let raw = self.fresh_reg();
                 self.ec(&format!("{raw} = call i64 {callee}({params})"));
                 let h = self.rewind_after_call(save, Some(&raw));
-                self.check_exc_after_call(sym);
+                self.check_exc_after_call(sym, (&raw, Ty::Handle));
                 // 呼ばれた側が作りたての値を返したなら、結果の欄を指すのはこのハンドルだけ（2-6）
                 if self.fresh_fns.contains(sym) {
                     self.fresh_regs.insert(h.clone());

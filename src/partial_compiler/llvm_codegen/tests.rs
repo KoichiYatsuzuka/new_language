@@ -1316,6 +1316,76 @@ fn fail_f(let n: int) -> float:
     assert!(!ff.contains("ret i64"), "{ff}");
 }
 
+/// int のあふれでだけ誤りになる関数（`overflow_fns`・speed_plan.md 3-15）を直接呼んだ後は、戻り値が誤りの印（`-2` / `0.0`）のときだけ
+/// `CB_EXC_PENDING` で確かめる。`raise` もする関数・`try` の中の呼び出しは、今までどおり毎回確かめる。
+#[test]
+fn overflow_only_callees_are_checked_by_the_returned_mark() {
+    let src = "\
+fn add1(let n: int) -> int:
+    return n + 1
+
+fn scaled(let x: float, let n: int) -> float:
+    let m = n * 2
+    return x / 2.0 + float(m)
+
+fn use_int(let n: int) -> int:
+    return add1(n) + add1(n + 1)
+
+fn use_float(let n: int) -> float:
+    return scaled(1.0, n)
+
+fn use_twice(let n: int) -> int:
+    return use_int(n)
+
+fn mixed(let n: int) -> int:
+    if n > 5:
+        raise ValueError(\"big\")
+    return n + 1
+
+fn use_mixed(let n: int) -> int:
+    return mixed(n)
+
+fn in_try(let n: int) -> int:
+    try:
+        return add1(n)
+    except OverflowError:
+        return 0
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let pending = format!("i32 0, i32 {}\n", super::CB_EXC_PENDING);
+    let int_marks = |body: &str| body.lines().filter(|l| l.contains("= icmp eq i64 %") && l.ends_with(", -2")).count();
+    // 印のときだけ確かめる: 呼び出しごとに印の比較が 1 つ、確かめはその枝の中に 1 つ（印を見た後でしか読まない）
+    for f in ["use_int", "use_twice"] {
+        let body = body_of(f);
+        let calls = body.matches("call i64 @").count();
+        assert!(calls >= 1, "{f}:\n{body}");
+        assert_eq!(int_marks(&body), calls, "{f}:\n{body}");
+        assert_eq!(body.matches(&pending).count(), calls, "{f}:\n{body}");
+        assert!(body.contains("ret i64 -2"), "{f} returns at once:\n{body}");
+    }
+    // float を返す関数の印は 0.0
+    let uf = body_of("use_float");
+    assert!(uf.contains("= fcmp oeq double %") && uf.contains(", 0.0\n"), "{uf}");
+    assert_eq!(uf.matches(&pending).count(), 1, "{uf}");
+    // raise もする関数の呼び出しは毎回確かめる（コールバックが積んだ誤りと同じく、戻り値では見分けない）
+    let um = body_of("use_mixed");
+    assert_eq!(int_marks(&um), 0, "{um}");
+    assert_eq!(um.matches(&pending).count(), 1, "{um}");
+    // `try` の中の呼び出しも毎回確かめる（`try` を持つ関数は印の番地を読む・`ensure_pend_flag`）
+    let it = body_of("in_try");
+    assert_eq!(int_marks(&it), 0, "{it}");
+    let after_call = it.split("call i64 @add1_impl(").nth(1).expect("add1 is called directly");
+    assert!(after_call.lines().nth(1).is_some_and(|l| l.contains("load atomic i32, ptr")), "{it}");
+}
+
 /// 名前つき引数・既定値を省いた呼び出しは、宣言の順の位置引数にそろえて直接呼ぶ（speed_plan.md 2-12）。そろえられない形（大域を読む
 /// 既定値・並べ替えると評価の順が変わる引数・可変長・多重定義）はそろえない。
 #[test]
