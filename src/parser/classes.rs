@@ -1003,6 +1003,9 @@ impl Parser {
     /// 受けるなら合成しない（合成しても、同じ実引数で先に書いた利用者の定義が選ばれ、呼ばれない候補になる・known_bugs.md #67）。
     /// ⚠ 以前は個数と型が完全に一致するときだけだった（既定値つきの仮引数を足した `__init__` と合成した物が並び、型検査の
     ///   `OverloadNotDistinguishable` になる）。
+    /// ⚠ 型は綴りではなく型で比べる（[`canonical_ann`]: `Union` の並び・`Option[X]` と `Union[X, None]`・空白）。以前は綴りで
+    ///   比べていたので、`mut y: Union[int, str]` のクラスに `let y: Union[str, int]` の `__init__` を書くと合成した物も並び、
+    ///   `OverloadNotDistinguishable` になった。
     fn init_sig_matches(required_fields: &[(String, String)], params: &[Param]) -> bool {
         let non_self: Vec<_> = params.iter().filter(|p| p.name != "self" && !p.variadic).collect();
         let n = required_fields.len();
@@ -1012,7 +1015,106 @@ impl Parser {
             && non_self
                 .iter()
                 .zip(required_fields.iter())
-                .all(|(p, (_, ftype))| p.type_ann.as_deref() == Some(ftype.as_str()))
+                .all(|(p, (_, ftype))| p.type_ann.as_deref().is_some_and(|a| canonical_ann(a) == canonical_ann(ftype)))
+    }
+}
+
+/// 型の注釈を、同じ型なら同じ文字列になる形にする（[`Parser::init_sig_matches`] の比べ方）: 空白を除き、`Union` / `Intersection` の
+/// 型の並びを並べ替えて重なりを除き、`Option[X]` を `Union[X, None]` にする（`InferredType::from_ann` と同じ読み方）。入れ子の型の
+/// 引数（`list[Union[str, int]]`）にも同じことをする。ほかの綴り（関数型 `function[..]->T` など）は空白を除くだけ。
+fn canonical_ann(ann: &str) -> String {
+    let compact: String = ann.chars().filter(|c| !c.is_whitespace()).collect();
+    canonical_compact(&compact)
+}
+
+/// [`canonical_ann`] の本体（空白を除いた綴り）。`名前[引数, ..]` の形で、最初の `[` と最後の `]` が対になるときだけ引数を見る。
+fn canonical_compact(s: &str) -> String {
+    let Some(open) = s.find('[') else { return s.to_string() };
+    if !s.ends_with(']') || matching_bracket(s, open) != Some(s.len() - 1) {
+        return s.to_string();
+    }
+    let head = &s[..open];
+    let mut args: Vec<String> = split_top_level(&s[open + 1..s.len() - 1]).into_iter().map(canonical_compact).collect();
+    let head = match head {
+        "Option" => {
+            args.push("None".to_string());
+            "Union"
+        }
+        h => h,
+    };
+    if matches!(head, "Union" | "Intersection") {
+        args.sort();
+        args.dedup();
+    }
+    format!("{head}[{}]", args.join(","))
+}
+
+/// `s` の `open` の位置の `[` と対になる `]` の位置。
+fn matching_bracket(s: &str, open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, c) in s.char_indices().skip_while(|&(i, _)| i < open) {
+        match c {
+            '[' | '(' => depth += 1,
+            ']' | ')' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// 括弧の外のカンマで分ける（`dict[str,list[int]]` の中身 → `str` と `list[int]`）。
+fn split_top_level(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut depth, mut start) = (0usize, 0usize);
+    for (i, c) in s.char_indices() {
+        match c {
+            '[' | '(' => depth += 1,
+            ']' | ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&s[start..]);
+    parts
+}
+
+#[cfg(test)]
+mod init_sig_tests {
+    use super::canonical_ann;
+
+    /// 同じ型の別の綴りは同じ形になり、違う型は違う形のまま。
+    #[test]
+    fn canonical_ann_compares_types_not_spellings() {
+        let same = [
+            ("Union[int, str]", "Union[str, int]"),
+            ("Union[int, None]", "Option[int]"),
+            ("Union[int, int, str]", "Union[str,int]"),
+            ("list[Union[str, int]]", "list[ Union[int,str] ]"),
+            ("dict[str, Union[V, None]]", "dict[str, Option[V]]"),
+            ("Intersection[A, B]", "Intersection[B, A]"),
+            ("function[let int] -> int", "function[let int]->int"),
+        ];
+        for (a, b) in same {
+            assert_eq!(canonical_ann(a), canonical_ann(b), "{a} / {b}");
+        }
+        let different = [
+            ("Union[int, str]", "Union[int, float]"),
+            ("list[int]", "list[str]"),
+            ("tuple[int, str]", "tuple[str, int]"),
+            ("dict[str, int]", "dict[int, str]"),
+            ("int", "float"),
+        ];
+        for (a, b) in different {
+            assert_ne!(canonical_ann(a), canonical_ann(b), "{a} / {b}");
+        }
     }
 }
 
