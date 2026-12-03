@@ -6,7 +6,6 @@
 // 組で登録される（`register_mono_instance`）。ここは呼び出しのたびに制約を確かめ、登録済みの
 // 具体化を呼ぶだけで、型変数の置換（`crate::template_subst`）はしない。
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::ast::{CallArg, TemplateParam};
@@ -196,9 +195,9 @@ impl Interpreter {
                 let call_args = call_args.into_evaled(self)?;
                 if call_args.is_empty() {
                     // `dict[K, V]()` — 空の型付き辞書を生成する
-                    Ok(Value::Dict(Rc::new(RefCell::new(DictData::new(
+                    Ok(Value::Dict(crate::interpreter::DictRef::new(DictData::new(
                         key_type, item_type,
-                    )))))
+                    ))))
                 } else if call_args.len() == 1 {
                     // `dict[K, V]({key: val, ...})` — 辞書リテラルから型付き辞書を生成する
                     let arg_val = call_args[0].1.clone();
@@ -233,7 +232,7 @@ impl Interpreter {
                             for (k, v) in src_keys.into_iter().zip(src_vals) {
                                 Self::dict_set_pure(&mut new_data, k, v)?;
                             }
-                            Ok(Value::Dict(Rc::new(RefCell::new(new_data))))
+                            Ok(Value::Dict(crate::interpreter::DictRef::new(new_data)))
                         }
                         _ => Err(
                             "TypeError: dict constructor argument must be a dict literal `{...}`"

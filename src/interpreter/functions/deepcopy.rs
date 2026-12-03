@@ -60,9 +60,9 @@ impl Interpreter {
             }
             Value::Dict(d) => {
                 let new_dict = Self::dict_copy_with(&d.borrow(), Self::deep_copy_value);
-                Value::Dict(Rc::new(RefCell::new(new_dict)))
+                Value::Dict(crate::interpreter::DictRef::new(new_dict))
             }
-            Value::List(items) => Value::List(Rc::new(RefCell::new(items.borrow().iter().map(Self::deep_copy_elem).collect()))),
+            Value::List(items) => Value::List(crate::interpreter::ListRef::new(items.borrow().iter().map(Self::deep_copy_elem).collect())),
             // ⚠⚠ **`Set` と `Tuple` の腕が無く、共有されていた**（bug_fix.md B9）。
             //
             // `Tuple` については「`TupleData` は不変なので共有で問題なし」と書かれていたが、
@@ -138,14 +138,14 @@ impl Interpreter {
                         })
                     })
             }
-            Value::List(rc) => alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),
+            Value::List(rc) => rc.strong_count() <= outer && rc.weak_count() == 0 && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),
             Value::Set(rc) => alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),
             // ⚠ 以前は frozenset の腕が無く、いつも「共有していない」とみなした（open_bugs.md の #19: 写さずにフリーズしたので、
             //   `let g = fs` が `mut` の元の要素まで不変にした）
             Value::FrozenSet(items) => alone(items, outer) && items.iter().all(elem),
             Value::Tuple(t) => alone(t, outer) && t.all_values().iter().all(elem),
             Value::Dict(rc) => {
-                alone(rc, outer) && rc.try_borrow().is_ok_and(|d| d.iter().all(|(k, v)| elem(&k.key) && elem(v)))
+                rc.strong_count() <= outer && rc.weak_count() == 0 && rc.try_borrow().is_ok_and(|d| d.iter().all(|(k, v)| elem(&k.key) && elem(v)))
             }
             Value::PyObject(_) => !NO_PYTHON,
             // `deep_copy_value` が作り直さないもの（そのまま共有する）
@@ -195,16 +195,16 @@ impl Interpreter {
             }
             Value::Dict(d) => {
                 let new_dict = Self::dict_copy_with(&d.borrow(), Self::deep_copy_unfrozen);
-                Value::Dict(Rc::new(RefCell::new(new_dict)))
+                Value::Dict(crate::interpreter::DictRef::new(new_dict))
             }
-            Value::List(items) => Value::List(Rc::new(RefCell::new(
+            Value::List(items) => Value::List(crate::interpreter::ListRef::new(
                 items
                     .borrow()
                     .iter()
                     .cloned()
                     .map(Self::deep_copy_unfrozen)
                     .collect(),
-            ))),
+            )),
             // ⚠ `deep_copy_value` と**同じ理由**で `Set` / `Tuple` も複製する（B9）。
             //   片方だけ直すと「`copy()` では独立するのに `let` 束縛では共有される」
             //   という食い違いになる。
@@ -228,9 +228,9 @@ impl Interpreter {
     pub(crate) fn same_heap_value(a: &Value, b: &Value) -> bool {
         match (a, b) {
             (Value::Instance(x), Value::Instance(y)) => InstRef::ptr_eq(x, y),
-            (Value::List(x), Value::List(y)) => Rc::ptr_eq(x, y),
+            (Value::List(x), Value::List(y)) => crate::interpreter::ListRef::ptr_eq(x, y),
             (Value::Set(x), Value::Set(y)) => Rc::ptr_eq(x, y),
-            (Value::Dict(x), Value::Dict(y)) => Rc::ptr_eq(x, y),
+            (Value::Dict(x), Value::Dict(y)) => crate::interpreter::DictRef::ptr_eq(x, y),
             (Value::Tuple(x), Value::Tuple(y)) => Rc::ptr_eq(x, y),
             (Value::FrozenSet(x), Value::FrozenSet(y)) => Rc::ptr_eq(x, y),
             _ => false,

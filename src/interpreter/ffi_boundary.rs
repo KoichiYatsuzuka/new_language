@@ -508,7 +508,7 @@ fn coerce_numbers(value: &Value, declared: &InferredType, repr: NumberRepr) -> R
                     None => out.push(v.clone()),
                 }
             }
-            Ok(changed.then(|| Value::List(std::rc::Rc::new(std::cell::RefCell::new(out)))))
+            Ok(changed.then(|| Value::List(crate::interpreter::ListRef::new(out))))
         }
         // dict の値・set の要素も寄せる（5-2）
         (InferredType::DictOf(kt, vt), Value::Dict(d)) => {
@@ -527,7 +527,7 @@ fn coerce_numbers(value: &Value, declared: &InferredType, repr: NumberRepr) -> R
             for (k, v) in out {
                 crate::interpreter::Interpreter::dict_set_pure(&mut dict, k, v).map_err(|_| ())?;
             }
-            Ok(Some(Value::Dict(std::rc::Rc::new(std::cell::RefCell::new(dict)))))
+            Ok(Some(Value::Dict(crate::interpreter::DictRef::new(dict))))
         }
         (InferredType::SetOf(elem), Value::Set(items)) => {
             let items = items.borrow();

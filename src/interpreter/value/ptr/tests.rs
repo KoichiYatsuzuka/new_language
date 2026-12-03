@@ -217,26 +217,24 @@ fn protocol_return_values() {
 #[test]
 fn lists_and_bytes_as_protocol_arguments() {
     use super::super::Value;
-    use std::cell::RefCell;
-    use std::rc::Rc;
     let elem = |a: &PtrProtocolArg| unsafe { std::ffi::CStr::from_ptr(a.raw.elem_type) }.to_str().unwrap().to_string();
-    let a = protocol_arg(&Value::List(Rc::new(RefCell::new(vec![Value::Int(1), Value::Int(-2)]))), false).unwrap();
+    let a = protocol_arg(&Value::List(crate::interpreter::ListRef::new(vec![Value::Int(1), Value::Int(-2)])), false).unwrap();
     assert_eq!((elem(&a).as_str(), a.raw.length, a.raw.flags), ("int64", 2, PTR_FLAG_CONST));
     assert!(a.raw.release.is_none(), "Arrow keeps the memory; the library must not free it");
     let xs = unsafe { std::slice::from_raw_parts(a.raw.address as usize as *const i64, 2) };
     assert_eq!(xs, &[1, -2]);
-    let f = protocol_arg(&Value::List(Rc::new(RefCell::new(vec![Value::Float(0.5)]))), false).unwrap();
+    let f = protocol_arg(&Value::List(crate::interpreter::ListRef::new(vec![Value::Float(0.5)])), false).unwrap();
     assert_eq!(elem(&f), "float64");
     let b = protocol_arg(&Value::bytes(b"hi".to_vec()), false).unwrap();
     assert_eq!((elem(&b).as_str(), b.raw.length), ("uint8", 2));
     // 型の決まらないもの・書き戻せないもの
-    let empty = Value::List(Rc::new(RefCell::new(vec![])));
+    let empty = Value::List(crate::interpreter::ListRef::new(vec![]));
     assert!(protocol_arg(&empty, false).err().unwrap().contains("empty list"));
-    let mixed = Value::List(Rc::new(RefCell::new(vec![Value::Int(1), Value::Float(2.0)])));
+    let mixed = Value::List(crate::interpreter::ListRef::new(vec![Value::Int(1), Value::Float(2.0)]));
     assert!(protocol_arg(&mixed, false).err().unwrap().contains("element 1"));
     assert!(protocol_arg(&Value::bytes(b"x".to_vec()), true).err().unwrap().contains("mut list"));
     // 書き込み用: C が書いた中身を list へ戻す
-    let list = Rc::new(RefCell::new(vec![Value::Int(1), Value::Int(2)]));
+    let list = crate::interpreter::ListRef::new(vec![Value::Int(1), Value::Int(2)]);
     let w = protocol_arg(&Value::List(list.clone()), true).unwrap();
     unsafe { *(w.raw.address as usize as *mut i64).add(1) = 40 };
     w.finish();
@@ -247,7 +245,7 @@ fn lists_and_bytes_as_protocol_arguments() {
 #[test]
 fn empty_list_takes_the_declared_element_type() {
     use super::super::Value;
-    let empty = Value::List(std::rc::Rc::new(std::cell::RefCell::new(vec![])));
+    let empty = Value::List(crate::interpreter::ListRef::new(vec![]));
     let a = protocol_arg_declared(&empty, false, "int32").unwrap();
     let elem = unsafe { std::ffi::CStr::from_ptr(a.raw.elem_type) }.to_str().unwrap().to_string();
     assert_eq!((elem.as_str(), a.raw.length), ("int32", 0));

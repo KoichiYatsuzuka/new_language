@@ -52,7 +52,7 @@ impl Interpreter {
 
     /// VM: リテラルから List を構築する（`Expr::List` と同一意味論）。
     pub(crate) fn vm_build_list(&self, vals: Vec<Value>) -> Value {
-        Value::List(Rc::new(RefCell::new(vals)))
+        Value::List(crate::interpreter::ListRef::new(vals))
     }
 
     /// VM: リテラルから Tuple を構築する（`Expr::Tuple` と同一）。
@@ -77,7 +77,7 @@ impl Interpreter {
     /// ツリーウォーク側（`Expr::Dict`）と同じエラーになる必要がある。
     pub(crate) fn vm_build_dict(&mut self, flat: Vec<Value>) -> Result<Value, String> {
         // ⚠ `&mut self` なのは `dict_set` が `__hash__` / `__eq__` を回すため（B1-c）。
-        let d = Rc::new(RefCell::new(DictData::new("Any".to_string(), "Any".to_string())));
+        let d = crate::interpreter::DictRef::new(DictData::new("Any".to_string(), "Any".to_string()));
         let mut it = flat.into_iter();
         while let (Some(k), Some(v)) = (it.next(), it.next()) {
             self.dict_set(&d, k, v)?;
@@ -254,14 +254,14 @@ impl Interpreter {
             }
             Expr::List(items) => {
                 let vals = self.eval_seq_entries(items)?;
-                Ok(Value::List(Rc::new(RefCell::new(vals))))
+                Ok(Value::List(crate::interpreter::ListRef::new(vals)))
             }
             Expr::Tuple(exprs) => {
                 let values = self.eval_seq_entries(exprs)?;
                 Ok(Value::Tuple(Rc::new(TupleData::new(values))))
             }
             Expr::Dict(entries) => {
-                let d = Rc::new(RefCell::new(DictData::new("Any".to_string(), "Any".to_string())));
+                let d = crate::interpreter::DictRef::new(DictData::new("Any".to_string(), "Any".to_string()));
                 for entry in entries {
                     match entry {
                         crate::ast::DictEntry::Pair(key_expr, val_expr) => {

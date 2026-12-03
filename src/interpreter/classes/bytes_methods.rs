@@ -318,7 +318,7 @@ impl Interpreter {
                         parts
                     }
                 };
-                Ok(Value::List(Rc::new(RefCell::new(parts.into_iter().map(bytes_val).collect()))))
+                Ok(Value::List(crate::interpreter::ListRef::new(parts.into_iter().map(bytes_val).collect())))
             }
             // `sep.join(iterable)`。要素は bytes だけ（文言は CPython と同じ）。
             "join" => {

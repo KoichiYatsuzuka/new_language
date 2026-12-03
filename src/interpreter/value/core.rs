@@ -165,8 +165,8 @@ pub enum Value {
     /// ⚠⚠ **`Code` と同じく展開時にしか存在しない。** 通常実行で現れたら展開漏れ。
     /// ⚠ `parse_ar` が返す `Namespace` の木とは**別物**（`value/meta.rs` の doc を参照）。
     Meta(Rc<super::meta::MetaValue>),
-    /// 可変長リスト値。要素は任意の型を混在できる。`Rc<RefCell<...>>` により共有・可変参照する。
-    List(Rc<RefCell<Vec<Value>>>),
+    /// 可変長リスト値。要素は任意の型を混在できる。[`ListRef`] により共有・可変参照する（object_memory_plan.md 1-2）。
+    List(ListRef),
     /// フラット固定長リスト。全要素が同一クラスかつ全フィールドが int/float。
     /// `state` は可変メタデータ（data/len/allocated_size）、`layout` はレイアウト記述（不変）。
     /// `mut` 変数として宣言すれば `append` で要素を追加でき、`freeze` で余剰確保を解放する。
@@ -197,7 +197,7 @@ pub enum Value {
     /// 実体化済みジェネレータ。すべての yield 値を一括収集して保持する。
     Generator(Rc<RefCell<GeneratorState>>),
     /// 型付きまたは型なし（Any）のキー・値を持つ辞書値。
-    Dict(Rc<RefCell<DictData>>),
+    Dict(DictRef),
     /// 不変・固定長のシーケンス。各要素に型情報を保持する。
     Tuple(Rc<TupleData>),
     /// 重複なしの可変コレクション。要素の順序は保証しない。
@@ -444,7 +444,7 @@ impl Value {
             Value::Undefined => Value::Undefined,
             Value::List(rc) => {
                 let v = rc.borrow().iter().map(|x| x.deep_clone()).collect();
-                Value::List(Rc::new(RefCell::new(v)))
+                Value::List(crate::interpreter::ListRef::new(v))
             }
             Value::FrozenList { state, layout } => {
                 let old = state.borrow();
@@ -474,7 +474,7 @@ impl Value {
                     &rc.borrow(),
                     |v| v.deep_clone(),
                 );
-                Value::Dict(Rc::new(RefCell::new(d)))
+                Value::Dict(crate::interpreter::DictRef::new(d))
             }
             Value::Tuple(rc) => {
                 let vals = rc.all_values().iter().map(|x| x.deep_clone()).collect();

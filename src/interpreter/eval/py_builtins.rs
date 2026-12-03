@@ -205,10 +205,7 @@ impl Interpreter {
     /// - キーワード引数（`dict(a=1)`）は文字列のキーで足す（位置引数の後に上書き）
     /// ⚠ キーの格納は `dict_set`（`__hash__` / `__eq__` を尊重する）。誤りの文言は CPython と同じ。
     pub(crate) fn py_dict_ctor(&mut self, evaled: Vec<(Option<String>, Value, bool)>) -> Result<Value, String> {
-        let d = std::rc::Rc::new(std::cell::RefCell::new(crate::interpreter::DictData::new(
-            "Any".to_string(),
-            "Any".to_string(),
-        )));
+        let d = crate::interpreter::DictRef::new(crate::interpreter::DictData::new("Any".to_string(), "Any".to_string()));
         self.dict_update_from(&d, evaled, "dict")?;
         Ok(Value::Dict(d))
     }
@@ -218,7 +215,7 @@ impl Interpreter {
     /// `dict_store_checked`（型つきの辞書の `update` も `d[k] = v` と同じ規則）。
     pub(crate) fn dict_update_from(
         &mut self,
-        d: &std::rc::Rc<std::cell::RefCell<crate::interpreter::DictData>>,
+        d: &crate::interpreter::DictRef,
         evaled: Vec<(Option<String>, Value, bool)>,
         fname: &str,
     ) -> Result<(), String> {
@@ -777,7 +774,7 @@ impl Interpreter {
                 _ => None,
             };
             if let Some(out) = fast {
-                return Ok(Value::List(std::rc::Rc::new(std::cell::RefCell::new(out))));
+                return Ok(Value::List(crate::interpreter::ListRef::new(out)));
             }
         }
         // 組み込みの列は、要素の並びをそのまま写す（イテレータで 1 つずつ取り出さない）
@@ -787,7 +784,7 @@ impl Interpreter {
             it => self.drain_iterable(it)?,
         };
         let out = self.py_sort_values(items, key, reverse)?;
-        Ok(Value::List(std::rc::Rc::new(std::cell::RefCell::new(out))))
+        Ok(Value::List(crate::interpreter::ListRef::new(out)))
     }
 
     // ── 変換・遅延の組み込み（タスク 3-3）──────────────────────────────────────
@@ -833,7 +830,7 @@ impl Interpreter {
         let its = its.into_iter().map(Value::Generator).collect();
         self.py_call_lazy(
             "__py_zip",
-            vec![Value::List(std::rc::Rc::new(std::cell::RefCell::new(its)))],
+            vec![Value::List(crate::interpreter::ListRef::new(its))],
             "zip",
         )
     }

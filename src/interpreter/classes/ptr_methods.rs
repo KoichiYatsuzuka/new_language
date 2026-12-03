@@ -4,7 +4,7 @@
 
 use crate::interpreter::InstRef;
 use {
-    std::{cell::RefCell, rc::Rc, sync::Arc},
+    std::sync::Arc,
     crate::interpreter::{Interpreter, PtrHandle, Value},
 };
 
@@ -74,7 +74,7 @@ impl Interpreter {
                         items
                     }
                 };
-                Ok(Value::List(Rc::new(RefCell::new(items))))
+                Ok(Value::List(crate::interpreter::ListRef::new(items)))
             }
             "to_bytes" => Ok(Value::bytes(p.read_bytes()?)),
             _ => Err(format!("AttributeError: 'Ptr[{}]' object has no method '{method_name}'", p.elem_type())),

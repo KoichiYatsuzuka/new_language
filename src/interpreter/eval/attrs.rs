@@ -1,7 +1,6 @@
 // eval/attrs.rs — 属性アクセス・代入: メンバーアクセス可能性の検査、get_attr_val / set_attr_val / attr_assign。
 
 use {
-    std::cell::RefCell, std::rc::Rc,
     crate::ast::{Accessibility, Expr},
     crate::interpreter::{
         Interpreter, Value,
@@ -491,7 +490,7 @@ impl Interpreter {
                             .filter(|(_, s)| **s == crate::interpreter::async_mgr::AsyncStatus::Running)
                             .map(|(i, _)| Value::Int(i as i64))
                             .collect();
-                        Ok(Value::List(Rc::new(RefCell::new(running))))
+                        Ok(Value::List(crate::interpreter::ListRef::new(running)))
                     }
                     "progress_status" => {
                         let statuses: Vec<Value> = mgr
@@ -499,9 +498,9 @@ impl Interpreter {
                             .iter()
                             .map(|s| Value::AsyncStatusVal(s.clone()))
                             .collect();
-                        Ok(Value::List(Rc::new(RefCell::new(statuses))))
+                        Ok(Value::List(crate::interpreter::ListRef::new(statuses)))
                     }
-                    "results" => Ok(Value::List(Rc::new(RefCell::new(mgr.results.clone())))),
+                    "results" => Ok(Value::List(crate::interpreter::ListRef::new(mgr.results.clone()))),
                     "error_list" => {
                         let errs: Vec<Value> = mgr
                             .error_list
@@ -511,7 +510,7 @@ impl Interpreter {
                                 None => Value::None,
                             })
                             .collect();
-                        Ok(Value::List(Rc::new(RefCell::new(errs))))
+                        Ok(Value::List(crate::interpreter::ListRef::new(errs)))
                     }
                     _ => Err(format!(
                         "AttributeError: 'AsyncManager' has no attribute '{attr}'"

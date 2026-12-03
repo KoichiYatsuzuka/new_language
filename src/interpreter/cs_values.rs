@@ -337,8 +337,8 @@ pub(crate) fn decode_tagged(
             object_result(decl, bridge, is_proc, h, what)
         }
         // コピーで運んだコレクション・bytes（5-2）
-        ("a", CsKind::List(e)) => Ok(Value::List(Rc::new(RefCell::new(each(items()?, e)?)))),
-        ("a", CsKind::Any) => Ok(Value::List(Rc::new(RefCell::new(each(items()?, &any_decl)?)))),
+        ("a", CsKind::List(e)) => Ok(Value::List(crate::interpreter::ListRef::new(each(items()?, e)?))),
+        ("a", CsKind::Any) => Ok(Value::List(crate::interpreter::ListRef::new(each(items()?, &any_decl)?))),
         ("u", CsKind::Tuple(es)) => {
             let xs = items()?;
             if xs.len() != es.len() {

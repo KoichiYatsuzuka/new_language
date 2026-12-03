@@ -1,7 +1,6 @@
 // functions/args.rs — 呼び出し引数の評価と束縛: eval_call_args / bind_args / bind_args_relaxed。
 
 use {
-    std::cell::RefCell, std::rc::Rc,
     crate::ast::{CallArg, Param},
     crate::interpreter::{
         Interpreter, Value,
@@ -135,7 +134,7 @@ impl Interpreter {
                     }
                     result.push((
                         Some("...".to_string()),
-                        Value::List(Rc::new(RefCell::new(vals))),
+                        Value::List(crate::interpreter::ListRef::new(vals)),
                         true, // variadic は保守的に mutable 扱い
                     ));
                 }

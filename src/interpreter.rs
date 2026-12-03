@@ -942,7 +942,7 @@ impl Interpreter {
         }
         self.scopes[0].insert(
             "args".to_string(),
-            Var::new(Value::Dict(Rc::new(RefCell::new(dict))), false),
+            Var::new(Value::Dict(crate::interpreter::DictRef::new(dict)), false),
         );
     }
 

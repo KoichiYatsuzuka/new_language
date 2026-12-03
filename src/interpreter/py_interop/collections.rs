@@ -167,7 +167,7 @@ fn from_python_as(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_check
             for x in list.iter() {
                 items.push(from_python_as(py, &x, e)?);
             }
-            Ok(Value::List(Rc::new(RefCell::new(items))))
+            Ok(Value::List(crate::interpreter::ListRef::new(items)))
         }
         T::SetOf(e) => {
             if !obj.is_instance_of::<PySet>() {
@@ -190,7 +190,7 @@ fn from_python_as(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_check
                 let (k, v) = (from_python_as(py, &k, kt)?, from_python_as(py, &v, vt)?);
                 crate::interpreter::Interpreter::dict_set_pure(&mut dict, k, v)?;
             }
-            Ok(Value::Dict(Rc::new(RefCell::new(dict))))
+            Ok(Value::Dict(crate::interpreter::DictRef::new(dict)))
         }
         T::Tuple(ts) => {
             let tup = obj.downcast::<PyTuple>().map_err(|_| kind_err())?;
@@ -294,7 +294,7 @@ unsafe fn read_buffer_dim(view: &ffi::Py_buffer, dim: usize, start: *const u8, h
     if dim + 1 < view.ndim as usize {
         for i in 0..n {
             let row = read_buffer_dim(view, dim + 1, start.offset(i * stride), how)?;
-            out.push(Value::List(Rc::new(RefCell::new(row))));
+            out.push(Value::List(crate::interpreter::ListRef::new(row)));
         }
         return Some(out);
     }
@@ -371,7 +371,7 @@ fn read_numeric_buffer(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_
         }
         let how = BufferRead { elem, int_as_float: *leaf == T::Float };
         let items = read_buffer_dim(v, 0, v.buf as *const u8, how)?;
-        Some(Value::List(Rc::new(RefCell::new(items))))
+        Some(Value::List(crate::interpreter::ListRef::new(items)))
     }
 }
 

@@ -790,7 +790,7 @@ fn str_methods_have_result_types() {
     use crate::type_check::InferredType as T;
     let mut interp = Interpreter::new();
     let s = |t: &str| Value::str(t);
-    let list = |items: Vec<Value>| Value::List(std::rc::Rc::new(std::cell::RefCell::new(items)));
+    let list = |items: Vec<Value>| Value::List(crate::interpreter::ListRef::new(items));
     fn fits(v: &Value, t: &T) -> bool {
         match (v, t) {
             (Value::Str(_), T::Str) | (Value::Int(_), T::Int) | (Value::Bool(_), T::Bool) | (Value::Bytes(_), T::Bytes) => true,
@@ -1010,8 +1010,8 @@ fn ellipsis_is_one_value_even_across_thread_copies() {
 fn copy_for_store_copies() {
     use crate::interpreter::{Interpreter, Value};
     let mut interp = Interpreter::new();
-    let xs = Value::List(std::rc::Rc::new(std::cell::RefCell::new(vec![Value::Int(1)])));
-    let same = |a: &Value, b: &Value| matches!((a, b), (Value::List(p), Value::List(q)) if std::rc::Rc::ptr_eq(p, q));
+    let xs = Value::List(crate::interpreter::ListRef::new(vec![Value::Int(1)]));
+    let same = |a: &Value, b: &Value| matches!((a, b), (Value::List(p), Value::List(q)) if crate::interpreter::ListRef::ptr_eq(p, q));
     // `mut x = e` の束縛（`bind_copy` の `DeepCopy`・master の取り込みで `copy_for_store` から移った）も同じ規則。
     // ⚠ `xs` を持ったまま渡すので「誰とも共有していない値は写さない」（12-1）には当たらない。
     let bind_mut = |interp: &mut Interpreter, v: Value| interp.bind_copy(crate::interpreter::BindCopy::DeepCopy, v).unwrap();

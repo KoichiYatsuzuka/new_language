@@ -31,9 +31,7 @@
 
 use {
     super::key_hash::{self, KeyHasher},
-    std::cell::RefCell,
     std::hash::Hasher,
-    std::rc::Rc,
     crate::interpreter::{DictData, Interpreter, KeyRef, Value},
 };
 
@@ -526,7 +524,7 @@ impl Interpreter {
     /// 共有どうしなので安全（可変借用を握ると `RefCell` がパニックする）。
     pub(crate) fn dict_get(
         &mut self,
-        d: &Rc<RefCell<DictData>>,
+        d: &crate::interpreter::DictRef,
         key: &Value,
     ) -> Result<Option<Value>, String> {
         if let Some(found) = Self::dict_find_simple(d, key) {
@@ -546,13 +544,13 @@ impl Interpreter {
     /// 整数・文字列のキーの位置（`DictData::find_simple`）。ほかのキーなら `None`。
     /// ⚠ 整数・文字列は `__eq__` / `__hash__` を持たず、キーにできない値（`None`・NaN・`__hash__` の無いクラス）でもない。
     #[inline]
-    fn dict_find_simple(d: &Rc<RefCell<DictData>>, key: &Value) -> Option<Option<usize>> {
+    fn dict_find_simple(d: &crate::interpreter::DictRef, key: &Value) -> Option<Option<usize>> {
         d.borrow().find_simple(KeyRef::of(key))
     }
 
     /// 辞書の `key` のエントリの位置（`d.pop(k)`・python_builtins_plan.md のタスク 3-6）。`__hash__` / `__eq__` を尊重する。
     /// ⚠ 借用は共有借用のみ（[`Self::dict_get`] と同じ理由）。位置は辞書を書き換えるまで有効。
-    pub(crate) fn dict_index(&mut self, d: &Rc<RefCell<DictData>>, key: &Value) -> Result<Option<usize>, String> {
+    pub(crate) fn dict_index(&mut self, d: &crate::interpreter::DictRef, key: &Value) -> Result<Option<usize>, String> {
         if let Some(found) = Self::dict_find_simple(d, key) {
             return Ok(found);
         }
@@ -567,7 +565,7 @@ impl Interpreter {
 
     /// 辞書へ入れる前に、型つきの辞書（`dict[str, int]`）のキーと値の型を確かめてから [`Self::dict_set`]。
     /// `d[k] = v` / `d.update(..)` / `d.setdefault(k, v)` が同じ規則で入れる（タスク 3-6）。
-    pub(crate) fn dict_store_checked(&mut self, d: &Rc<RefCell<DictData>>, key: Value, value: Value) -> Result<(), String> {
+    pub(crate) fn dict_store_checked(&mut self, d: &crate::interpreter::DictRef, key: Value, value: Value) -> Result<(), String> {
         self.check_dict_types(&d.borrow(), &key, &value)?;
         self.dict_set(d, key, value)
     }
@@ -601,7 +599,7 @@ impl Interpreter {
     /// 触れる可能性があるので、可変借用を握ったまま等値判定を走らせてはいけない。
     pub(crate) fn dict_set(
         &mut self,
-        d: &Rc<RefCell<DictData>>,
+        d: &crate::interpreter::DictRef,
         key: Value,
         value: Value,
     ) -> Result<(), String> {

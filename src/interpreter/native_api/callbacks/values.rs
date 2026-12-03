@@ -173,7 +173,7 @@ pub(super) extern "C" fn ar_make_list(items_ptr: *const i64, n: i32) -> i64 {
         let items: Vec<Value> = (0..n as usize)
             .map(|i| st.clone_value(unsafe { *items_ptr.add(i) }))
             .collect();
-        let list = Rc::new(RefCell::new(items));
+        let list = crate::interpreter::ListRef::new(items);
         st.push_value(Value::List(list))
     })
 }
@@ -201,7 +201,7 @@ pub(super) extern "C" fn ar_make_seq(kind: i32, args: *const ArArg, n: i32, fres
         unsafe { items.set_len(args.len()) };
         // 箱を欄へ直接書く（`push_with`・speed_plan.md 2-33）
         match kind {
-            0 => Ok(push_with(&mut st.arena, || Value::List(Rc::new(RefCell::new(items))))),
+            0 => Ok(push_with(&mut st.arena, || Value::List(crate::interpreter::ListRef::new(items)))),
             1 => Ok(push_with(&mut st.arena, || Value::Tuple(Rc::new(TupleData::new(items))))),
             _ => Err((items, st.interp_ptr)),
         }
@@ -251,7 +251,7 @@ pub(super) extern "C" fn ar_make_dict(keys_ptr: *const i64, vals_ptr: *const i64
                 break;
             }
         }
-        st.push_value(Value::Dict(Rc::new(RefCell::new(dict))))
+        st.push_value(Value::Dict(crate::interpreter::DictRef::new(dict)))
     })
 }
 

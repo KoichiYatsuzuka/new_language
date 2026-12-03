@@ -170,7 +170,7 @@ impl Interpreter {
                 Value::Tuple(t) => super::py_builtins::sort_plain_copy(t.all_values(), false),
                 _ => None,
             }
-            .map(|out| Value::List(std::rc::Rc::new(std::cell::RefCell::new(out)))),
+            .map(|out| Value::List(crate::interpreter::ListRef::new(out))),
             FastBuiltin::Other => None,
         }
     }

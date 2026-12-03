@@ -11,14 +11,14 @@
 use {
     std::cell::RefCell,
     std::rc::Rc,
-    crate::interpreter::{DictData, GeneratorState, Interpreter, Value},
+    crate::interpreter::{GeneratorState, Interpreter, Value},
 };
 
 impl Interpreter {
     /// `dict` のメソッドを評価済み引数で呼ぶ。呼び出し元は `eval_method_call_full` のみ。
     pub(crate) fn eval_dict_method(
         &mut self,
-        d: Rc<RefCell<DictData>>,
+        d: crate::interpreter::DictRef,
         method_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
@@ -26,12 +26,12 @@ impl Interpreter {
             // `d.key()` / `d.keys()` — キーのリストを返す
             "key" | "keys" => {
                 Self::expect_no_args_evaled(&evaled, "dict", method_name)?;
-                Ok(Value::List(Rc::new(RefCell::new(d.borrow().all_keys()))))
+                Ok(Value::List(crate::interpreter::ListRef::new(d.borrow().all_keys())))
             }
             // `d.item()` / `d.values()` — 値のリストを返す
             "item" | "values" => {
                 Self::expect_no_args_evaled(&evaled, "dict", method_name)?;
-                Ok(Value::List(Rc::new(RefCell::new(d.borrow().all_items()))))
+                Ok(Value::List(crate::interpreter::ListRef::new(d.borrow().all_items())))
             }
             // `d.items()` — `(キー, 値)` タプルのリストを返す。
             //
@@ -44,7 +44,7 @@ impl Interpreter {
                 Self::expect_no_args_evaled(&evaled, "dict", method_name)?;
                 let pairs = d.borrow().all_pairs();
                 let tuples: Vec<Value> = pairs.into_iter().map(|(k, v)| self.pair_tuple(k, v)).collect();
-                Ok(Value::List(Rc::new(RefCell::new(tuples))))
+                Ok(Value::List(crate::interpreter::ListRef::new(tuples)))
             }
             // `d.__iter__()` — キーを挿入順に返すジェネレータ（python_builtins_plan.md のタスク 1-4・
             // CPython の `dict_iter`）。⚠ `for k in d:` と同じく**スナップショット**（CPython は反復中に

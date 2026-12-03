@@ -581,7 +581,7 @@ impl Interpreter {
             if let Value::FrozenList { ref state, ref layout } = obj {
                 let st = state.borrow();
                 let items = (0..st.len).map(|i| layout.reconstruct_item(&st.data, i)).collect();
-                return Ok(Value::List(Rc::new(RefCell::new(items))));
+                return Ok(Value::List(crate::interpreter::ListRef::new(items)));
             }
         }
 
@@ -775,7 +775,7 @@ impl Interpreter {
                     n => return Err(format!("TypeError: {type_name} expected at most 1 argument, got {n}")),
                 };
                 if type_name == "list" {
-                    Ok(Value::List(Rc::new(RefCell::new(items))))
+                    Ok(Value::List(crate::interpreter::ListRef::new(items)))
                 } else {
                     Ok(self.vm_build_tuple(items))
                 }
@@ -848,8 +848,8 @@ impl Interpreter {
                 let val = vals.into_iter().next().unwrap();
                 let raw: u64 = match &val {
                     Value::Instance(rc) => rc.addr() as u64,
-                    Value::List(rc) => Rc::as_ptr(rc) as u64,
-                    Value::Dict(rc) => Rc::as_ptr(rc) as u64,
+                    Value::List(rc) => rc.addr() as u64,
+                    Value::Dict(rc) => rc.addr() as u64,
                     Value::Function(rc) => Rc::as_ptr(rc) as u64,
                     Value::OverloadedFn(v) => v.as_ptr() as u64,
                     Value::Generator(rc) => Rc::as_ptr(rc) as u64,

@@ -512,7 +512,7 @@ enum ListKind {
 
 /// 呼び出しの後で `list` へ書き戻すもの（`ArPtrProtocol*`・4-7・D-14）。
 struct ListWriteBack {
-    list: std::rc::Rc<std::cell::RefCell<Vec<super::Value>>>,
+    list: super::ListRef,
     kind: ListKind,
 }
 

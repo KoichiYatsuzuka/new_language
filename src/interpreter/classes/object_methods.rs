@@ -387,7 +387,7 @@ impl Interpreter {
                         break;
                     }
                 }
-                Ok(Value::List(Rc::new(RefCell::new(lines))))
+                Ok(Value::List(crate::interpreter::ListRef::new(lines)))
             }
             "write" => {
                 let content = file_content_arg(evaled, "s")?.clone();

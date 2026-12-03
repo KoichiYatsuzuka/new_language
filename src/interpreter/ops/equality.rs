@@ -171,7 +171,7 @@ impl Interpreter {
             //   なく純粋な抜けで、エラーにならないので気付けなかった。
             // ⚠ `===`（[`Interpreter::values_ref_eq`]）とは**別物**。混ぜないこと。
             (Value::List(a), Value::List(b)) => {
-                if Rc::ptr_eq(a, b) {
+                if crate::interpreter::ListRef::ptr_eq(a, b) {
                     return Ok(true);
                 }
                 let ar = a.borrow();
@@ -226,7 +226,7 @@ impl Interpreter {
             // ⚠ キーは `DictKey` として既に一意なので、`a` の各キーが `b` にも在って
             //   値が等しいかだけ見ればよい（要素数が同じなら双方向を見る必要はない）。
             (Value::Dict(a), Value::Dict(b)) => {
-                if Rc::ptr_eq(a, b) {
+                if crate::interpreter::DictRef::ptr_eq(a, b) {
                     return Ok(true);
                 }
                 let ar = a.borrow();
@@ -555,8 +555,8 @@ impl Interpreter {
                 }
             }
             (Value::Class(a), Value::Class(b)) => Rc::ptr_eq(a, b),
-            (Value::List(a), Value::List(b)) => Rc::ptr_eq(a, b),
-            (Value::Dict(a), Value::Dict(b)) => Rc::ptr_eq(a, b),
+            (Value::List(a), Value::List(b)) => crate::interpreter::ListRef::ptr_eq(a, b),
+            (Value::Dict(a), Value::Dict(b)) => crate::interpreter::DictRef::ptr_eq(a, b),
             (Value::Set(a), Value::Set(b)) => Rc::ptr_eq(a, b),
             // 別の種類の値は同じ物ではない（`values_eq_expr` は set と frozenset を等しいとする・タスク 3-1）。
             (Value::Set(_), Value::FrozenSet(_)) | (Value::FrozenSet(_), Value::Set(_)) => false,

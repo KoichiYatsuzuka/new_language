@@ -256,7 +256,7 @@ impl Interpreter {
                         }
                     }
                 };
-                Ok(Value::List(Rc::new(RefCell::new(parts))))
+                Ok(Value::List(crate::interpreter::ListRef::new(parts)))
             }
             "rsplit" => {
                 let sep = arg_opt_str!(0);
@@ -290,11 +290,11 @@ impl Interpreter {
                         }
                     }
                 };
-                Ok(Value::List(Rc::new(RefCell::new(parts))))
+                Ok(Value::List(crate::interpreter::ListRef::new(parts)))
             }
             "splitlines" => {
                 let parts: Vec<Value> = s.lines().map(|p| Value::str(p.to_string())).collect();
-                Ok(Value::List(Rc::new(RefCell::new(parts))))
+                Ok(Value::List(crate::interpreter::ListRef::new(parts)))
             }
 
             // ── 結合 ────────────────────────────────────────────────────────
@@ -564,7 +564,7 @@ impl Interpreter {
             "chars" => {
                 // 文字リストを返す
                 let chars: Vec<Value> = s.chars().map(|c| Value::char_str(c)).collect();
-                Ok(Value::List(Rc::new(RefCell::new(chars))))
+                Ok(Value::List(crate::interpreter::ListRef::new(chars)))
             }
             "ord" => {
                 // 1 文字の文字列を ord 値 (int) に変換
@@ -626,9 +626,9 @@ impl Interpreter {
                     }
                 };
                 let matches = regex_findall(&s, &pattern, &flags)?;
-                Ok(Value::List(Rc::new(RefCell::new(
+                Ok(Value::List(crate::interpreter::ListRef::new(
                     matches.into_iter().map(Value::str).collect(),
-                ))))
+                )))
             }
             "sub" => {
                 let pattern = arg_str!(0, "pattern");
@@ -660,9 +660,9 @@ impl Interpreter {
                     }
                 };
                 let parts = regex_split(&s, &pattern, maxsplit, &flags)?;
-                Ok(Value::List(Rc::new(RefCell::new(
+                Ok(Value::List(crate::interpreter::ListRef::new(
                     parts.into_iter().map(Value::str).collect(),
-                ))))
+                )))
             }
 
             _ => Err(format!(

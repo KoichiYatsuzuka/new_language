@@ -11,7 +11,6 @@
 //   （`method_numbers_are_stable` が固定している）
 
 use std::cell::RefCell;
-use std::rc::Rc;
 
 
 use crate::interpreter::ops::text;
@@ -182,7 +181,7 @@ fn text_value(t: &str) -> Value {
 }
 
 fn text_list(items: Vec<Value>) -> Value {
-    Value::List(Rc::new(RefCell::new(items)))
+    Value::List(crate::interpreter::ListRef::new(items))
 }
 
 /// 要素が全部文字列の `sep.join(items)`。ほかの要素があれば `None`（名前の入口が表示の文字列にする）。

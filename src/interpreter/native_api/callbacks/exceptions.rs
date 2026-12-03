@@ -156,7 +156,7 @@ pub(super) extern "C" fn ar_make_cell(init_h: i64) -> i64 {
     with_state(|s| {
         let mut st = s.borrow_mut();
         let val = st.clone_value(init_h);
-        let cell = Rc::new(RefCell::new(vec![val]));
+        let cell = crate::interpreter::ListRef::new(vec![val]);
         st.push_value(Value::List(cell))
     })
 }

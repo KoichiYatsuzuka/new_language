@@ -214,9 +214,9 @@ impl Interpreter {
 
     /// [`Self::bind_copy_held`] の最初の道: `rc` が `held` 個のほかに参照されず、要素が数・文字列だけか。
     #[inline(never)]
-    fn plain_list_alone(rc: &std::rc::Rc<std::cell::RefCell<Vec<Value>>>, held: usize) -> bool {
-        std::rc::Rc::strong_count(rc) <= 1 + held
-            && std::rc::Rc::weak_count(rc) == 0
+    fn plain_list_alone(rc: &crate::interpreter::ListRef, held: usize) -> bool {
+        rc.strong_count() <= 1 + held
+            && rc.weak_count() == 0
             && rc.try_borrow().is_ok_and(|xs| xs.iter().all(Self::is_plain_scalar))
     }
 
@@ -235,7 +235,7 @@ impl Interpreter {
                 }
             }
             Value::List(rc) => {
-                let alone = std::rc::Rc::strong_count(rc) == 1 && std::rc::Rc::weak_count(rc) == 0;
+                let alone = rc.strong_count() == 1 && rc.weak_count() == 0;
                 let plain = alone && rc.try_borrow().is_ok_and(|xs| xs.iter().all(Self::is_plain_scalar));
                 if !plain {
                     return false;

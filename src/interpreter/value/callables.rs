@@ -411,8 +411,8 @@ impl BoundTarget {
 fn receiver_ptr(v: &Value) -> Option<*const ()> {
     match v {
         Value::Instance(r) => Some(r.addr() as *const ()),
-        Value::List(r) => Some(Rc::as_ptr(r) as *const ()),
-        Value::Dict(r) => Some(Rc::as_ptr(r) as *const ()),
+        Value::List(r) => Some(r.addr() as *const ()),
+        Value::Dict(r) => Some(r.addr() as *const ()),
         Value::Set(r) => Some(Rc::as_ptr(r) as *const ()),
         Value::FrozenSet(r) => Some(Rc::as_ptr(r) as *const ()),
         Value::Bytes(b) => Some(Rc::as_ptr(b) as *const u8 as *const ()),

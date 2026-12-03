@@ -1111,5 +1111,5 @@ fn range_list(args: &[Value]) -> Result<Value, String> {
             None => break,
         }
     }
-    Ok(Value::List(Rc::new(RefCell::new(items))))
+    Ok(Value::List(crate::interpreter::ListRef::new(items)))
 }

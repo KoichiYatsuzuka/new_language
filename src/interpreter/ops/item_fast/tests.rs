@@ -4,7 +4,7 @@ use crate::interpreter::DictData;
 use std::cell::RefCell;
 
 fn list(items: Vec<Value>) -> Value {
-    Value::List(Rc::new(RefCell::new(items)))
+    Value::List(crate::interpreter::ListRef::new(items))
 }
 
 /// 速い道の有無で答えが割れやすい値（数の種類違い・同じ大きさの数・文字列・容器）。
@@ -194,12 +194,12 @@ fn text_eq_agrees_with_std() {
     }
 }
 
-fn dict_of(keys: &[Value]) -> Rc<RefCell<DictData>> {
+fn dict_of(keys: &[Value]) -> crate::interpreter::DictRef {
     let mut d = DictData::new("Any".into(), "Any".into());
     for (i, k) in keys.iter().enumerate() {
         Interpreter::dict_set_pure(&mut d, k.clone(), Value::Int(i as i64)).unwrap();
     }
-    Rc::new(RefCell::new(d))
+    crate::interpreter::DictRef::new(d)
 }
 
 /// 辞書は、小さくても大きくても、整数・文字列のキーを型厳密に引く。複製・取り除きの後も同じ。
@@ -281,7 +281,7 @@ fn items_agree_with_the_entry() {
     // 型つきの辞書は、値の型が違えば入口へ（入口が TypeError にする）
     let mut d = DictData::new("str".into(), "int".into());
     Interpreter::dict_set_pure(&mut d, Value::str("k"), Value::Int(1)).unwrap();
-    let d = Value::Dict(Rc::new(RefCell::new(d)));
+    let d = Value::Dict(crate::interpreter::DictRef::new(d));
     assert!(interp.set_item_fast(&d, &Value::str("k"), Value::str("no")).is_err());
     assert!(interp.set_item_fast(&d, &Value::str("k"), Value::Int(2)).is_ok());
     assert!(interp.set_item_fast(&d, &Value::str("new"), Value::Int(2)).is_err(), "new keys are left to the entry");

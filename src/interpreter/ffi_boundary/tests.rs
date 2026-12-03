@@ -1,9 +1,7 @@
 use super::*;
-use std::cell::RefCell;
-use std::rc::Rc;
 
 fn list(vals: Vec<Value>) -> Value {
-    Value::List(Rc::new(RefCell::new(vals)))
+    Value::List(crate::interpreter::ListRef::new(vals))
 }
 
 fn is_ok(v: &Verdict) -> bool {
@@ -142,7 +140,7 @@ fn javascript_coerces_containers_and_rechecks() {
     let d = InferredType::DictOf(Box::new(InferredType::Str), Box::new(InferredType::Float));
     let mut dict = crate::interpreter::value::DictData::new("Any".to_string(), "Any".to_string());
     crate::interpreter::Interpreter::dict_set_pure(&mut dict, Value::str("a"), Value::Int(2)).unwrap();
-    let dv = Value::Dict(Rc::new(RefCell::new(dict)));
+    let dv = Value::Dict(crate::interpreter::DictRef::new(dict));
     match JavaScriptChecker.check(&dv, &d) {
         Verdict::Coerce(Value::Dict(x)) => assert!(matches!(x.borrow().all_pairs()[0].1, Value::Float(f) if f == 2.0)),
         other => panic!("{other:?}"),

@@ -7,7 +7,6 @@
 //   `None` で、呼ぶ側が今までの入口へ進む（誤りの文言と特別な規則は 1 か所に保つ）
 // - 比べ方は入口と同じ: 辞書のキーは型厳密（`values_eq_key`）、`in` の要素は式としての比較（`values_eq_expr`・`1 in [1.0]` は真）
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::shared_text::SharedText;
@@ -109,7 +108,7 @@ pub(crate) fn slice_fast(obj: &Value, begin: Option<i64>, end: Option<i64>, step
 /// リストの切り出し（[`slice_fast`] のリストの腕）。結果の箱をレジスタで返すので、呼ぶ側が欄へ直接書ける（speed_plan.md 2-33:
 /// `Value` で返すと、値を書いた直後に 16 バイトずつ読み直して待つ）。`step` が 0・借りられない（書き込み中）なら `None`。
 #[inline]
-pub(crate) fn list_slice_fast(items: &RefCell<Vec<Value>>, begin: Option<i64>, end: Option<i64>, step: i64) -> Option<Rc<RefCell<Vec<Value>>>> {
+pub(crate) fn list_slice_fast(items: &crate::interpreter::ListRef, begin: Option<i64>, end: Option<i64>, step: i64) -> Option<crate::interpreter::ListRef> {
     use crate::interpreter::eval::{compute_slice_indices, contiguous_slice};
     if step == 0 {
         return None;
@@ -119,7 +118,7 @@ pub(crate) fn list_slice_fast(items: &RefCell<Vec<Value>>, begin: Option<i64>, e
         1 => items[contiguous_slice(items.len(), begin, end)].to_vec(),
         _ => compute_slice_indices(items.len() as i64, begin, end, step).into_iter().map(|i| items[i].clone()).collect(),
     };
-    Some(Rc::new(RefCell::new(out)))
+    Some(crate::interpreter::ListRef::new(out))
 }
 
 /// リスト・辞書の今ある要素を、写す必要のない値（[`Interpreter::is_plain_scalar`]）に差し替え、元の値を返す（捨てるのは呼ぶ側 ＝

@@ -8,7 +8,6 @@
 //  * branches   — list of (cond, body) Tuple pairs (indexed with [0]/[1])
 //  * pairs      — list of (key, value) Tuple pairs (for dict / from-import names)
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -42,24 +41,24 @@ fn pair(a: Value, b: Value) -> Value {
 }
 
 fn stmts_list(stmts: &[Stmt]) -> Value {
-    Value::List(Rc::new(RefCell::new(
+    Value::List(crate::interpreter::ListRef::new(
         stmts.iter().map(stmt_to_value).collect(),
-    )))
+    ))
 }
 
 fn exprs_list(exprs: &[Expr]) -> Value {
-    Value::List(Rc::new(RefCell::new(
+    Value::List(crate::interpreter::ListRef::new(
         exprs.iter().map(expr_to_value).collect(),
-    )))
+    ))
 }
 
 fn str_list(strings: &[String]) -> Value {
-    Value::List(Rc::new(RefCell::new(
+    Value::List(crate::interpreter::ListRef::new(
         strings
             .iter()
             .map(|s| Value::str(s.as_str()))
             .collect(),
-    )))
+    ))
 }
 
 fn opt_expr(e: Option<&Expr>) -> Value {
@@ -84,16 +83,16 @@ fn opt_stmts(stmts: Option<&Vec<Stmt>>) -> Value {
 }
 
 fn template_params_list(params: &[TemplateParam]) -> Value {
-    Value::List(Rc::new(RefCell::new(
+    Value::List(crate::interpreter::ListRef::new(
         params
             .iter()
             .map(|p| ns("TemplateParam", vec![("name", Value::str(p.name.as_str()))]))
             .collect(),
-    )))
+    ))
 }
 
 fn params_list(params: &[Param]) -> Value {
-    Value::List(Rc::new(RefCell::new(
+    Value::List(crate::interpreter::ListRef::new(
         params
             .iter()
             .map(|p| {
@@ -108,11 +107,11 @@ fn params_list(params: &[Param]) -> Value {
                 )
             })
             .collect(),
-    )))
+    ))
 }
 
 fn match_arms_list(arms: &[MatchArm]) -> Value {
-    Value::List(Rc::new(RefCell::new(
+    Value::List(crate::interpreter::ListRef::new(
         arms.iter()
             .map(|arm| {
                 let pattern = match &arm.pattern {
@@ -133,7 +132,7 @@ fn match_arms_list(arms: &[MatchArm]) -> Value {
                 )
             })
             .collect(),
-    )))
+    ))
 }
 
 fn binop_str(op: &BinOp) -> Value {
@@ -153,7 +152,7 @@ fn unaryop_str(op: &UnaryOp) -> Value {
 ///
 /// ⚠ `*other` は `ExprSpread` で包んで表す（形が読めることを優先。往復はしない）。
 fn seq_entries_list(entries: &[crate::ast::SeqEntry]) -> Value {
-    Value::List(Rc::new(RefCell::new(
+    Value::List(crate::interpreter::ListRef::new(
         entries
             .iter()
             .map(|e| match e {
@@ -163,11 +162,11 @@ fn seq_entries_list(entries: &[crate::ast::SeqEntry]) -> Value {
                 }
             })
             .collect(),
-    )))
+    ))
 }
 
 fn call_args_list(args: &[CallArg]) -> Value {
-    Value::List(Rc::new(RefCell::new(
+    Value::List(crate::interpreter::ListRef::new(
         args.iter()
             .map(|arg| match arg {
                 CallArg::Positional(expr) => {
@@ -188,22 +187,22 @@ fn call_args_list(args: &[CallArg]) -> Value {
                 }
                 CallArg::Variadic(exprs) => ns(
                     "CallArgVariadic",
-                    vec![("exprs", Value::List(Rc::new(RefCell::new(
+                    vec![("exprs", Value::List(crate::interpreter::ListRef::new(
                         exprs.iter().map(expr_to_value).collect()
-                    ))))],
+                    )))],
                 ),
             })
             .collect(),
-    )))
+    ))
 }
 
 fn branches_list(branches: &[(Expr, Vec<Stmt>)]) -> Value {
-    Value::List(Rc::new(RefCell::new(
+    Value::List(crate::interpreter::ListRef::new(
         branches
             .iter()
             .map(|(cond, body)| pair(expr_to_value(cond), stmts_list(body)))
             .collect(),
-    )))
+    ))
 }
 
 fn field_kind_value(kind: &FieldKind) -> Value {
@@ -217,7 +216,7 @@ fn field_kind_value(kind: &FieldKind) -> Value {
 }
 
 fn tuple_targets_list(targets: &[TupleTarget]) -> Value {
-    Value::List(Rc::new(RefCell::new(
+    Value::List(crate::interpreter::ListRef::new(
         targets
             .iter()
             .map(|t| match t {
@@ -233,11 +232,11 @@ fn tuple_targets_list(targets: &[TupleTarget]) -> Value {
                 }
             })
             .collect(),
-    )))
+    ))
 }
 
 fn handlers_list(handlers: &[ExceptHandler]) -> Value {
-    Value::List(Rc::new(RefCell::new(
+    Value::List(crate::interpreter::ListRef::new(
         handlers
             .iter()
             .map(|h| {
@@ -251,7 +250,7 @@ fn handlers_list(handlers: &[ExceptHandler]) -> Value {
                 )
             })
             .collect(),
-    )))
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -507,7 +506,7 @@ pub(crate) fn stmt_to_value(stmt: &Stmt) -> Value {
             ],
         ),
         Stmt::EnumDef { src: _, name, variants } => {
-            let variants_val = Value::List(Rc::new(RefCell::new(
+            let variants_val = Value::List(crate::interpreter::ListRef::new(
                 variants
                     .iter()
                     .map(|(vname, vval)| {
@@ -517,7 +516,7 @@ pub(crate) fn stmt_to_value(stmt: &Stmt) -> Value {
                         )
                     })
                     .collect(),
-            )));
+            ));
             ns(
                 "StmtEnumDef",
                 vec![
@@ -560,12 +559,12 @@ pub(crate) fn stmt_to_value(stmt: &Stmt) -> Value {
             names,
             ..
         } => {
-            let names_val = Value::List(Rc::new(RefCell::new(
+            let names_val = Value::List(crate::interpreter::ListRef::new(
                 names
                     .iter()
                     .map(|(nm, al)| pair(Value::str(nm.as_str()), opt_str(al)))
                     .collect(),
-            )));
+            ));
             ns(
                 "StmtFromImport",
                 vec![
@@ -656,7 +655,7 @@ fn expr_to_value(expr: &Expr) -> Value {
         Expr::Dict(entries) => {
             // ⚠ `**other` は「キーが `None`」の組で表す（`eval()`/`exec()` のツール用
             //   ビューなので、往復できることより形が読めることを優先する）。
-            let pairs_val = Value::List(Rc::new(RefCell::new(
+            let pairs_val = Value::List(crate::interpreter::ListRef::new(
                 entries
                     .iter()
                     .map(|e| match e {
@@ -668,7 +667,7 @@ fn expr_to_value(expr: &Expr) -> Value {
                         }
                     })
                     .collect(),
-            )));
+            ));
             ns("ExprDict", vec![("pairs", pairs_val)])
         }
         Expr::Tuple(elements) => ns("ExprTuple", vec![("elements", seq_entries_list(elements))]),

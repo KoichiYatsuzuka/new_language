@@ -1817,7 +1817,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 interp.check_loop_yield_type(v, &chunk.names[*idx as usize])?;
             }
         }
-        Op::BuildEmptyList => buf.push(Value::List(Rc::new(RefCell::new(Vec::new())))),
+        Op::BuildEmptyList => buf.push(Value::List(crate::interpreter::ListRef::new(Vec::new()))),
         Op::ListAppendLocal(slot) => {
             let v = buf.pop().unwrap();
             if let Value::List(list) = &buf[base + *slot as usize] {

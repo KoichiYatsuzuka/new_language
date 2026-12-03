@@ -641,7 +641,7 @@ impl Interpreter {
             (BinOp::Add, Value::List(a), Value::List(b)) => {
                 let mut out = a.borrow().clone();
                 out.extend(b.borrow().iter().cloned());
-                Ok(Value::List(Rc::new(RefCell::new(out))))
+                Ok(Value::List(crate::interpreter::ListRef::new(out)))
             }
             (BinOp::Add, Value::Tuple(a), Value::Tuple(b)) => {
                 let mut vals = a.all_values().to_vec();
@@ -657,7 +657,7 @@ impl Interpreter {
                 for _ in 0..times {
                     out.extend(src.iter().cloned());
                 }
-                Ok(Value::List(Rc::new(RefCell::new(out))))
+                Ok(Value::List(crate::interpreter::ListRef::new(out)))
             }
             (BinOp::Mul, Value::Tuple(t), Value::Int(n))
             | (BinOp::Mul, Value::Int(n), Value::Tuple(t)) => {

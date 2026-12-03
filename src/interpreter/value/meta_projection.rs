@@ -477,7 +477,7 @@ fn one_str_arg(method: &str, args: &[Value]) -> Result<String, String> {
 // ── 値の組み立て ─────────────────────────────────────────────────────────
 
 fn list(items: Vec<Value>) -> Value {
-    Value::List(Rc::new(std::cell::RefCell::new(items)))
+    Value::List(crate::interpreter::ListRef::new(items))
 }
 
 /// 型注釈を**型の値**にする（D23・タスク 4-2・2026-09-27）。

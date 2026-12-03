@@ -9,14 +9,14 @@ fn instance(x: i64) -> Value {
 }
 
 fn list(items: Vec<Value>) -> Value {
-    Value::List(Rc::new(RefCell::new(items)))
+    Value::List(crate::interpreter::ListRef::new(items))
 }
 
 fn dict(key: Value, value: Value) -> Value {
     let mut d = DictData::new("Any".to_string(), "Any".to_string());
     let hash = Interpreter::default_hash(&key).unwrap();
     d.push_prehashed(hash, key, value);
-    Value::Dict(Rc::new(RefCell::new(d)))
+    Value::Dict(crate::interpreter::DictRef::new(d))
 }
 
 /// `inner` を 1 つだけ入れた、色々な容器（1 段・2 段）と、インスタンスを含むか。
