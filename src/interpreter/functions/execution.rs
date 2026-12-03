@@ -1529,7 +1529,14 @@ impl Interpreter {
         let wants_copy = (skip == 1 && !params[0].mutable && recv_mut)
             || params[skip..].iter().zip(args.iter()).enumerate().any(|(i, (p, v))| Self::arg_wants_copy(p, v, arg_mut(i)));
         let disjoint = if wants_copy && mut_mask & crate::vm::op::MASK_DISJOINT_INFO != 0 && params.len() - skip < 30 {
-            self.annotations.disjoint_args(node_id)
+            // 引数が少ない呼び出しは、コンパイラが印を `mut_mask` に詰めている（表を引かない・call_speed_plan.md 7-2）
+            match crate::vm::op::packed_disjoint(mut_mask, args.len()) {
+                Some(d) => {
+                    debug_assert_eq!(d, self.annotations.disjoint_args(node_id) & ((1u32 << args.len()) - 1), "packed disjoint_args of node {node_id}");
+                    d
+                }
+                None => self.annotations.disjoint_args(node_id),
+            }
         } else {
             0
         };

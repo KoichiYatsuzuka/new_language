@@ -114,11 +114,19 @@ impl Compiler {
         }
     }
 
+    /// 引数が [`crate::vm::op::DISJOINT_PACK_MAX`] 個以下なら、印そのものも `mut_mask` に詰める（実行時に表を引かない・
+    /// call_speed_plan.md 7-2）。⚠ `argc` は命令の引数の数（焼き入れた既定値を含む）。詰めた印が `mut` の値かの印（ビット 0〜argc-1）と
+    /// 重ならないように、命令の数で決める。
     pub(super) fn disjoint_info_bit(&self, argc: usize, node_id: u32) -> u32 {
-        if argc < 30 && self.annotations.disjoint_args(node_id) != 0 {
-            crate::vm::op::MASK_DISJOINT_INFO
+        use crate::vm::op::{DISJOINT_PACK_MAX, DISJOINT_SHIFT, MASK_DISJOINT_INFO};
+        let disjoint = self.annotations.disjoint_args(node_id);
+        if argc >= 30 || disjoint == 0 {
+            return 0;
+        }
+        if argc <= DISJOINT_PACK_MAX {
+            MASK_DISJOINT_INFO | ((disjoint & ((1u32 << argc) - 1)) << DISJOINT_SHIFT)
         } else {
-            0
+            MASK_DISJOINT_INFO
         }
     }
 
@@ -432,7 +440,7 @@ impl Compiler {
                 let (mask, kw) = self.compile_call_args(args, Some(node_id))?;
                 Self::no_kw(kw)?; // 位置引数だけ
                 let (argc, mask) = self.push_baked_defaults(node_id, args.len(), mask);
-                let mask = mask | self.disjoint_info_bit(args.len(), node_id) | self.trivial_bind_bit(argc, node_id);
+                let mask = mask | self.disjoint_info_bit(argc, node_id) | self.trivial_bind_bit(argc, node_id);
                 self.emit(Op::CallGlobal(argc as u16, ni16, ci16, mask, site, node_id));
             }
             _ => {
