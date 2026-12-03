@@ -1,0 +1,74 @@
+# except_as_reuses_loop_name.ar — 関数の中で、先に `for x in ..` や内包で使った名前を、後の `except .. as x` で使える
+# （open_bugs.md の #18）
+#
+# ループを抜けると VM のコンパイラはループ変数の slot を名前の表から外し、後の宣言の文（`let x = ..`）が同じ名前を
+# 宣言するときだけ戻す（known_bugs.md の #57）。`except .. as x` の名前は文の宣言する名前に入らないので戻らず、
+# ⚠ 以前は束縛先が無くて関数ごと `VmForceError: cannot compile function '..' to bytecode` だった（静的な検査は通る）。
+from ...lib.check import check_eq
+
+fn after_for() -> list[str]:
+    mut out: list[str] = []
+    for x in [1, 2]:
+        out.append(str(x))
+    try:
+        let v = 1 // 0
+    except ZeroDivisionError as x:
+        out.append(str(x))
+    return out
+
+fn after_comprehension() -> list[str]:
+    let ys = [x * 2 for x in [1, 2]]
+    mut out: list[str] = [str(ys)]
+    try:
+        let d: dict[str, int] = {}
+        let v = d["k"]
+    except KeyError as x:
+        out.append(str(x))
+    return out
+
+# `finally` つき・`as mut`・同じ名前のハンドラが 2 つ
+fn with_finally() -> list[str]:
+    mut out: list[str] = []
+    for e in ["a"]:
+        out.append(e)
+    try:
+        raise ValueError("v")
+    except TypeError as e:
+        out.append("type " + str(e))
+    except ValueError as mut e:
+        out.append("value " + str(e))
+    finally:
+        out.append("finally")
+    return out
+
+# ループの中で、毎周ループの後に同じ名前で捕まえる
+fn in_a_loop() -> list[str]:
+    mut out: list[str] = []
+    for i in [0, 1]:
+        for x in [i]:
+            out.append(str(x))
+        try:
+            if i == 1:
+                raise ValueError("at " + str(i))
+        except ValueError as x:
+            out.append(str(x))
+    return out
+
+# 捕まえた後にまたループで同じ名前を使う（逆の順は前から通る）
+fn loop_again() -> list[str]:
+    mut out: list[str] = []
+    for x in [1]:
+        out.append(str(x))
+    try:
+        raise ValueError("mid")
+    except ValueError as x:
+        out.append(str(x))
+    for x in [2]:
+        out.append(str(x))
+    return out
+
+check_eq(after_for(), ["1", "2", "integer division by zero"], "after a for loop")
+check_eq(after_comprehension(), ["[2, 4]", "'k'"], "after a comprehension")
+check_eq(with_finally(), ["a", "value v", "finally"], "with finally and as mut")
+check_eq(in_a_loop(), ["0", "1", "at 1"], "inside a loop")
+check_eq(loop_again(), ["1", "mid", "2"], "a loop after the handler")

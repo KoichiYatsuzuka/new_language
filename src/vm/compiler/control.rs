@@ -318,6 +318,8 @@ impl Compiler {
     /// except ハンドラ landing の [exc] を、別名があれば slot へ束縛、なければ捨てる。
     pub(super) fn bind_or_pop_exc(&mut self, h: &ExceptHandler) -> Option<()> {
         if let Some(alias) = &h.name {
+            // 前の `for alias in ..` / 内包が外した slot を戻す（`except as` の名前は文の宣言する名前に入らない・open_bugs.md の #18）
+            self.reclaim_for_target(alias);
             let slot = *self.slots.get(alias)?;
             if h.name_mut {
                 self.emit(Op::StoreLocal(slot)); // exc を束縛（消費）

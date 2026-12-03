@@ -916,16 +916,22 @@ impl Compiler {
             return;
         }
         let mut again: Vec<String> = Vec::new();
-        crate::decl_names::each_declared_name(stmt, &mut |name, _, _| {
-            if self.released_for_targets.contains(name) && !self.slots.contains_key(name) {
-                again.push(name.to_string());
-            }
-        });
+        crate::decl_names::each_declared_name(stmt, &mut |name, _, _| again.push(name.to_string()));
         for name in again {
-            if let Some(&frame) = self.for_frame_slots.get(&name) {
-                self.slots.insert(name.clone(), frame);
-                self.released_for_targets.remove(&name);
-            }
+            self.reclaim_for_target(&name);
+        }
+    }
+
+    /// [`Self::reclaim_for_targets`] の 1 つの名前の分: `name` がループを抜けて外した名前なら、外した枠の slot を戻す。
+    /// 文の宣言する名前に入らない束縛（`except .. as x`）は、束縛の前にここを呼ぶ（open_bugs.md の #18。以前は戻らず、
+    /// `for x in ..` や内包の後の `except .. as x` が束縛先を見つけられずに `VmForceError` だった）。
+    pub(super) fn reclaim_for_target(&mut self, name: &str) {
+        if !self.released_for_targets.contains(name) || self.slots.contains_key(name) {
+            return;
+        }
+        if let Some(&frame) = self.for_frame_slots.get(name) {
+            self.slots.insert(name.to_string(), frame);
+            self.released_for_targets.remove(name);
         }
     }
 
