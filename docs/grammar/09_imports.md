@@ -441,7 +441,9 @@ let mean = np.mean(arr)
   **Arrow のクラスが持つものだけ**（`__len__` / `__getitem__` / `__iter__` / `__add__` …。持たない `__iter__` を見せると pandas など
   が「list のような物」と見なすため）。書けるのは呼び出しの引数に `mut` の変数（と式）を渡したときと、書ける物から読んだ物・Arrow
   の関数が Python へ返した物だけで、`let` の変数・Python の物への格納・演算子の相手・キャストの要素は**読むだけ**（属性への代入と
-  `mut self` のメソッドは Python の `TypeError`）。クラス・ジェネレータ関数は呼べる物（クラスを呼ぶとインスタンス）、ジェネレータは
+  `mut self` のメソッドは Python の `TypeError`）。`private` / `protected` のフィールド・メソッドは、Python から読めず書けず呼べず
+  （Python の `AttributeError`・`hasattr` は偽）、`dir` にも出ない。Python のコードはクラスの外なので、Arrow のメソッドの中から
+  Python を呼んだときも同じ（open_bugs.md の #24。⚠ 以前は読み書きできた）。クラス・ジェネレータ関数は呼べる物（クラスを呼ぶとインスタンス）、ジェネレータは
   Python の反復子。作ったスレッド以外（Python の `threading`）から触ると Python の `RuntimeError`
   （`examples/interop/py_int_arrow_objects.ar`・`py_int_instance_arg_error.ar`）。⚠ インスタンスの list / dict / set の欄を Python から
   読むと、ほかの Arrow のコレクションと同じく `TypeError`（欄を `py_list` などにする・2-11）。⚠ 以前はインスタンス・クラス・

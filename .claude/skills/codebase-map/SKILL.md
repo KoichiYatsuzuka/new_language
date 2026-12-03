@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (419 files, 184446 lines)
+src/  (419 files, 184489 lines)
   alloc.rs (96)
   ar_config.rs (301)
   arc_format.rs (243)
@@ -315,7 +315,7 @@ src/  (419 files, 184446 lines)
       type_test/
         tests.rs (116)
     py_interop/
-      arrow_objects.rs (632)
+      arrow_objects.rs (675)
       calls.rs (215)
       collections.rs (431)
       convert.rs (281)
@@ -769,7 +769,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
   IMPORT_RESOLUTION_PLAN.md (103)
-  known_bugs.md (171)
+  known_bugs.md (172)
   KNOWN_BUGS_LOG.md (285)
   known_problems.md (12)
   name_scope_plan.md (605)

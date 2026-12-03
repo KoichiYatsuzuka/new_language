@@ -1,0 +1,50 @@
+# py_private_members.ar — Python へ渡した Arrow のインスタンスの `private` / `protected` のメンバーは、Python から読めず書けず
+# 呼べず、`dir` にも出ない（open_bugs.md の #24）
+#
+# Python のコードはいつもクラスの外なので、Arrow のメソッドの中から Python を呼んだときも同じ。誤りは `AttributeError`
+# （`hasattr` は偽）。`public` のメンバーは今までどおり使える。
+# ⚠ 以前は包みの `__getattr__` / `__setattr__` が実行時のアクセスの検査を通らず（`access_dynamic` の間だけ見る決まり）、
+#   Python の `o.secret` が `42`、`o.secret = 99` も通り、`dir(o)` にも出た。
+from ..lib.check import check_eq
+
+import[py] py_private_members_mod as pm
+
+trait Audited:
+    protected:
+    fn audit(self) -> int:
+        return 1
+
+class Box(Audited):
+    mut shown: int
+
+    fn show(let self) -> int:
+        return self.shown
+
+    fn peek(let self) -> int:
+        return self.secret
+
+    # Arrow のメソッドの中から Python を呼ぶ（クラスの文脈の中）
+    fn ask_python(mut self) -> list[Any]:
+        return [pm.try_read(self, "secret"), pm.try_write(self, "secret", 7)]
+
+    private:
+    mut secret: int
+
+    fn hidden(let self) -> int:
+        return self.secret
+
+mut b = Box(1, 42)
+check_eq(pm.try_read(b, "secret"), "AttributeError: 'secret' is private in the Arrow class 'Box' and cannot be accessed from Python", "read a private field")
+check_eq(pm.try_write(b, "secret", 99), "AttributeError: 'secret' is private in the Arrow class 'Box' and cannot be accessed from Python", "write a private field")
+check_eq(pm.try_call(b, "audit"), "AttributeError: 'audit' is protected in the Arrow class 'Box' and cannot be accessed from Python", "call a protected method of a trait")
+check_eq(pm.try_call(b, "hidden"), "AttributeError: 'hidden' is private in the Arrow class 'Box' and cannot be accessed from Python", "call a private method")
+check_eq([pm.has(b, "secret"), pm.has(b, "audit"), pm.has(b, "hidden"), pm.has(b, "shown")], [False, False, False, True], "hasattr")
+check_eq(pm.visible(b) => list[str], ["ask_python", "peek", "show", "shown"], "dir shows only public members")
+check_eq(b.ask_python(), [
+    "AttributeError: 'secret' is private in the Arrow class 'Box' and cannot be accessed from Python",
+    "AttributeError: 'secret' is private in the Arrow class 'Box' and cannot be accessed from Python",
+], "Python called from a method of the class is still outside")
+check_eq(b.peek(), 42, "the private field did not change")
+
+# public は今までどおり
+check_eq([pm.try_read(b, "shown"), pm.try_write(b, "shown", 3), pm.try_call(b, "show")], ["read 1", "written", "called 3"], "public members")

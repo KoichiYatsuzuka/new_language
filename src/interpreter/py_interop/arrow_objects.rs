@@ -367,6 +367,35 @@ fn method_mutates_self(obj: &Value, name: &str) -> bool {
         .is_some_and(|f| f.params.first().is_some_and(|p| p.name == "self" && p.mutable))
 }
 
+/// `name` が Arrow のクラスの外から触れないメンバー（`private` / `protected` のフィールド・メソッド）なら、Python へ出す
+/// `AttributeError`（open_bugs.md の #24）。Python のコードはいつもクラスの外なので、呼び出しの文脈（Arrow のメソッドの中から
+/// Python を呼んだか・`class_context`）は見ない。`AttributeError` にするのは、CPython の `hasattr` が偽を返し、`__dir__` に出さない
+/// ことと合わせるため。
+/// ⚠ 以前は `get_attr_val` / `attr_assign_ic` を直接呼んだので、Python の `o.secret` が読めて `o.secret = 99` も通った（実行時の
+///   アクセスの検査は `access_dynamic` の間だけ・call_speed_plan.md 5-5）。
+fn hidden_member(obj: &Value, name: &str) -> Option<PyErr> {
+    let Value::Instance(inst) = obj else { return None };
+    let inst = inst.borrow();
+    let class = inst.class();
+    let kind = match class.field_access.get(name).or_else(|| class.method_access.get(name))? {
+        crate::ast::Accessibility::Public => return None,
+        crate::ast::Accessibility::Private => "private",
+        crate::ast::Accessibility::Protected => "protected",
+    };
+    Some(pyo3::exceptions::PyAttributeError::new_err(format!(
+        "'{name}' is {kind} in the Arrow class '{}' and cannot be accessed from Python",
+        class.name
+    )))
+}
+
+/// `name` を Python に見せるか（`__dir__`・[`hidden_member`] と同じ規則）。
+fn public_member(class: &crate::interpreter::ClassValue, name: &str) -> bool {
+    matches!(
+        class.field_access.get(name).or_else(|| class.method_access.get(name)),
+        None | Some(crate::ast::Accessibility::Public)
+    )
+}
+
 /// Python から使う Arrow のインスタンス（2-6・D-9）。Arrow のクラスごとの派生（[`proxy_type`]）のインスタンスとして作る。
 /// 属性・メソッドは Arrow のインスタンスを読み、`str` / `repr` / 比較 / `hash` は Arrow の意味（`__str__` / `__eq__` … を持てばそれ）。
 #[pyclass(name = "ArrowObject", module = "arrow", subclass, weakref)]
@@ -402,6 +431,9 @@ impl ArrowObject {
 impl ArrowObject {
     fn __getattr__(&self, py: Python<'_>, name: &str) -> PyResult<PyObject> {
         let (obj, interp) = self.target()?;
+        if let Some(e) = hidden_member(&obj, name) {
+            return Err(e);
+        }
         let blocked = self.blocked(&obj, name);
         let v = interp.get_attr_val(obj, name, None).map_err(|e| arrow_error_to_py(py, interp, e))?;
         match (&v, blocked) {
@@ -419,6 +451,9 @@ impl ArrowObject {
             )));
         }
         let (obj, interp) = self.target()?;
+        if let Some(e) = hidden_member(&obj, name) {
+            return Err(e);
+        }
         // フィールドの宣言の型と照合してから格納する（open_bugs.md の #21）
         let v = interp.check_python_field(&obj, name, py_to_tl(py, value)).map_err(|e| arrow_error_to_py(py, interp, e))?;
         interp.attr_assign_ic(obj, name, v, None).map_err(|e| arrow_error_to_py(py, interp, e))
@@ -465,7 +500,15 @@ impl ArrowObject {
         let (obj, _) = self.target()?;
         let Value::Instance(inst) = obj else { return Ok(Vec::new()) };
         let inst = inst.borrow();
-        let mut names: Vec<String> = inst.class().field_index.keys().chain(inst.class().methods.keys()).cloned().collect();
+        // `private` / `protected` は見せない（[`hidden_member`]・open_bugs.md の #24）
+        let class = inst.class();
+        let mut names: Vec<String> = class
+            .field_index
+            .keys()
+            .chain(class.methods.keys())
+            .filter(|n| public_member(class, n))
+            .cloned()
+            .collect();
         names.sort();
         names.dedup();
         Ok(names)
