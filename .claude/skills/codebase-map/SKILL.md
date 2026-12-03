@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (365 files, 156438 lines)
+src/  (365 files, 156455 lines)
   alloc.rs (96)
   ar_config.rs (301)
   arc_format.rs (161)
@@ -224,7 +224,7 @@ src/  (365 files, 156438 lines)
       object_methods.rs (444)
       ptr_methods.rs (82)
       set_methods.rs (220)
-      string_methods.rs (689)
+      string_methods.rs (706)
       fast_methods/
         tests.rs (141)
     cpp_bridge/
@@ -618,7 +618,7 @@ examples/  (recursive .ar counts per category)
   apps/ (2 .ar)
   archived/ (72 .ar)
   async/ (13 .ar)
-  basics/ (191 .ar)
+  basics/ (193 .ar)
   bench/ (37 .ar)
   classes/ (80 .ar)
   collections/ (38 .ar)
@@ -690,6 +690,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   diagnostic_position_plan.md (289)
   EDITOR_EXTERNAL_TYPES_PLAN.md (509)
   editor_import_resolution_plan.md (293)
+  embedded_let_plan.md (54)
   enum_member_type_plan.md (224)
   eval_core_extraction_plan.md (186)
   ffi_value_exchange_plan.md (1851)
@@ -697,7 +698,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
   IMPORT_RESOLUTION_PLAN.md (103)
-  known_bugs.md (160)
+  known_bugs.md (161)
   KNOWN_BUGS_LOG.md (285)
   known_problems.md (12)
   name_scope_plan.md (605)
@@ -726,5 +727,5 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   CLAUDE.md (199)
   README.md (317)
 ```
-_Generated 2026-12-03 by generate-codebase-map.ps1_
+_Generated 2026-12-04 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->

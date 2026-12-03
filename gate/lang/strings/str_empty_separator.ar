@@ -1,0 +1,80 @@
+# str_empty_separator.ar — `str` の `split` / `rsplit` / `partition` / `rpartition` は、空の区切りを CPython と同じく
+# `ValueError: empty separator` にする（open_bugs.md の #16）
+#
+# ⚠ 以前は黙って通り、`"ab".split("")` が `['', 'a', 'b', '']`（Rust の `split("")` が文字ごとに切って両端に空を足す）、
+#   `"ab".partition("")` が `('', '', 'ab')` だった。`bytes.split(b"")` は前から誤り。
+# 区切りを省く（`None`）形は空白で分ける別の意味で、誤りにならない。
+# コンパイル済みの道は gate/ffi/native_builtin_methods.ar が確かめる。
+from ...lib.check import check, check_eq
+
+# 空の区切りで止まれば誤りの文面を、止まらなければ "no error" を返す
+fn split_by(let s: str, let sep: str) -> str:
+    try:
+        let parts = s.split(sep)
+    except ValueError as e:
+        return "ValueError: " + str(e)
+    return "no error"
+
+fn rsplit_by(let s: str, let sep: str, let n: int) -> str:
+    try:
+        let parts = s.rsplit(sep, n)
+    except ValueError as e:
+        return "ValueError: " + str(e)
+    return "no error"
+
+fn partition_by(let s: str, let sep: str) -> str:
+    try:
+        let parts = s.partition(sep)
+    except ValueError as e:
+        return "ValueError: " + str(e)
+    return "no error"
+
+fn rpartition_by(let s: str, let sep: str) -> str:
+    try:
+        let parts = s.rpartition(sep)
+    except ValueError as e:
+        return "ValueError: " + str(e)
+    return "no error"
+
+let empty = ""
+check_eq(split_by("ab", empty), "ValueError: empty separator", "split by an empty text")
+check_eq(split_by("", empty), "ValueError: empty separator", "split an empty text by an empty text")
+check_eq(rsplit_by("ab", empty, -1), "ValueError: empty separator", "rsplit by an empty text")
+check_eq(rsplit_by("ab", empty, 1), "ValueError: empty separator", "rsplit with a limit by an empty text")
+check_eq(partition_by("ab", empty), "ValueError: empty separator", "partition by an empty text")
+check_eq(rpartition_by("ab", empty), "ValueError: empty separator", "rpartition by an empty text")
+check_eq(split_by("a-b", "-"), "no error", "split by a text still works")
+check_eq(partition_by("a-b", "x"), "no error", "partition without a match still works")
+
+# 最上位の文・リテラルの区切り・maxsplit つき
+mut raised = 0
+try:
+    let parts = "ab".split("")
+except ValueError as e:
+    raised += 1
+    check_eq(str(e), "empty separator", "literal empty separator")
+try:
+    let parts = "ab".split("", 1)
+except ValueError as e:
+    raised += 1
+try:
+    let parts = "ab".rsplit("")
+except ValueError as e:
+    raised += 1
+try:
+    let parts = "ab".partition("")
+except ValueError as e:
+    raised += 1
+try:
+    let parts = "ab".rpartition("")
+except ValueError as e:
+    raised += 1
+check_eq(raised, 5, "every empty separator raises ValueError")
+
+# 区切りを省く・None は空白で分ける（誤りではない）
+check_eq(" a  b ".split(), ["a", "b"], "split by whitespace")
+check_eq(" a  b ".split(None), ["a", "b"], "split by None")
+check_eq("a,b,c".rsplit(",", 1), ["a,b", "c"], "rsplit by a text with a limit")
+check_eq("a,b".partition(","), ("a", ",", "b"), "partition")
+check_eq("a,b,c".rpartition(","), ("a,b", ",", "c"), "rpartition")
+check("".split() == [], "split an empty text by whitespace")

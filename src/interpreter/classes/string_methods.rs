@@ -12,6 +12,9 @@ use {
     },
 };
 
+/// `split` / `rsplit` / `partition` / `rpartition` に空の区切りを渡したときの誤り（CPython と同じ文面・`bytes.split` も同じ）。
+const EMPTY_SEPARATOR: &str = "ValueError: empty separator";
+
 impl Interpreter {
     /// 文字列値のメソッド（`split` / `strip` / `replace` / `startswith` 等）を評価して結果を返す。
     ///
@@ -240,6 +243,10 @@ impl Interpreter {
                         }
                     }
                     Some(ref sep) => {
+                        // 空の区切りは CPython と同じく誤り（Rust の `split("")` は文字ごとに切って両端に空を足す・open_bugs.md の #16）
+                        if sep.is_empty() {
+                            return Err(EMPTY_SEPARATOR.to_string());
+                        }
                         if maxsplit < 0 {
                             s.split(sep.as_str())
                                 .map(|p| Value::str(p))
@@ -271,6 +278,9 @@ impl Interpreter {
                         }
                     }
                     Some(ref sep) => {
+                        if sep.is_empty() {
+                            return Err(EMPTY_SEPARATOR.to_string());
+                        }
                         if maxsplit < 0 {
                             s.split(sep.as_str())
                                 .map(|p| Value::str(p.to_string()))
@@ -496,6 +506,10 @@ impl Interpreter {
             // ── 分割（区切りを含む） ─────────────────────────────────────────
             "partition" => {
                 let sep = arg_str!(0, "sep");
+                // 空の区切りは CPython と同じく誤り（`find("")` は 0 を返すので、黙って `('', '', s)` になっていた）
+                if sep.is_empty() {
+                    return Err(EMPTY_SEPARATOR.to_string());
+                }
                 let (a, b, c) = match s.find(sep.as_str()) {
                     Some(i) => (&s[..i], sep.as_str(), &s[i + sep.len()..]),
                     None => (&*s, "", ""),
@@ -508,6 +522,9 @@ impl Interpreter {
             }
             "rpartition" => {
                 let sep = arg_str!(0, "sep");
+                if sep.is_empty() {
+                    return Err(EMPTY_SEPARATOR.to_string());
+                }
                 let (a, b, c) = match s.rfind(sep.as_str()) {
                     Some(i) => (&s[..i], sep.as_str(), &s[i + sep.len()..]),
                     None => ("", "", &*s),

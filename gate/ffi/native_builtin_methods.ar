@@ -39,6 +39,13 @@ check_eq(m.splits("aéb日é", "é"), ["a", "b日", ""], "split by a non-ASCII c
 check_eq(m.splits("", ","), [""], "split an empty text")
 check_eq(m.split_words("  a\tbc \n d "), ["a", "bc", "d"], "split by whitespace")
 check_eq(m.split_limit("a,b,c", ",", 1), ["a", "b,c"], "split with a limit")
+# 空の区切りは CPython と同じく ValueError（番号の道は決めず、名前の道が誤りにする・open_bugs.md の #16）
+fn split_empty() -> Any:
+    return m.splits("ab", "")
+fn split_limit_empty() -> Any:
+    return m.split_limit("ab", "", 1)
+check_eq(fails(split_empty), "ValueError: empty separator", "split by an empty text")
+check_eq(fails(split_limit_empty), "ValueError: empty separator", "split with a limit by an empty text")
 check_eq([m.join_list(", ", ["a", "é", ""]), m.join_list("-", []), m.join_list("", ["x", "y"])], ["a, é, ", "", "xy"], "join")
 check_eq(m.join_any("|", [1, "a", None, 2.5]), "1|a|None|2.5", "join of other values")
 check_eq(m.join_tuple("/", "p", "q"), "p/q/p", "join a tuple")

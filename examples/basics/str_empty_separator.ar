@@ -1,0 +1,17 @@
+# str_empty_separator.ar — 空の区切りで分けることはできない（CPython と同じ・open_bugs.md の #16）
+#
+# `split` / `rsplit` / `partition` / `rpartition` に空の文字列を渡すと `ValueError: empty separator`。
+# 文字ごとに分けたいときは `list(s)` か `for c in s` を使う。
+# 区切りを省く（`None`）と空白で分ける。
+# 対になる誤りの例: str_empty_separator_error.ar
+
+let s = "a b-c"
+print(s.split("-"))       # ['a b', 'c']
+print(s.split())          # ['a', 'b-c']
+print(list(s))            # ['a', ' ', 'b', '-', 'c']
+
+let sep = ""
+try:
+    print(s.split(sep))
+except ValueError as e:
+    print("ValueError:", e)  # ValueError: empty separator

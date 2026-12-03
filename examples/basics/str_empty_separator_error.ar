@@ -1,0 +1,7 @@
+# str_empty_separator_error.ar — 空の区切りで分けると CPython と同じ誤り（open_bugs.md の #16）
+#
+# 以前は黙って `['', 'a', 'b', '']` を返していた。
+# 期待: ValueError: empty separator
+
+let s = "ab"
+print(s.split(""))
