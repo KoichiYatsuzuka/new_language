@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (365 files, 156195 lines)
+src/  (365 files, 156209 lines)
   alloc.rs (96)
   ar_config.rs (301)
   arc_format.rs (161)
@@ -277,9 +277,9 @@ src/  (365 files, 156195 lines)
       callbacks/
         arena.rs (234)
         attrs.rs (812)
-        blocks.rs (294)
+        blocks.rs (302)
         calls.rs (806)
-        construct.rs (486)
+        construct.rs (492)
         convert.rs (347)
         exceptions.rs (227)
         fields.rs (308)
