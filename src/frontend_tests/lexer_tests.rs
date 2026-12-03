@@ -351,3 +351,21 @@
         // 先頭以外の U+FEFF は読み飛ばさない（ファイルの BOM ではない）
         assert_ne!(lex("let x = 1\n\u{feff}let y = 2\n"), lex("let x = 1\nlet y = 2\n"));
     }
+
+    /// ソースの改行（`\r\n` と単独の `\r`）は `\n` にそろえる（CPython と同じ・open_bugs.md の #2）。トークン・文字列の中身・
+    /// 位置（行と列）が LF のソースと同じになる。
+    /// ⚠ 以前は三重引用符の中に `\r` が残り（CRLF の `"""a<改行>b"""` が `'a\r\nb'`）、単独の `\r` のファイルは位置が全部 1 行目だった。
+    #[test]
+    fn test_line_endings_are_normalized() {
+        let lf = "let s = \"\"\"a\nb\"\"\"\nlet r = r'''c\n\nd'''\nlet f = f\"\"\"x{n}\ny\"\"\"\nif s:  # c\n    let t = (1 +\n        2)\n";
+        let spans = |src: &str| -> Vec<(Token, usize, usize)> {
+            Lexer::new(src, "").tokenize().into_iter().map(|s| (s.token, s.span.line, s.span.col)).collect()
+        };
+        let want = spans(lf);
+        assert!(want.contains(&(Token::Str("a\nb".to_string()), 1, 9)), "{want:?}");
+        assert!(want.contains(&(Token::Str("c\n\nd".to_string()), 3, 9)), "{want:?}");
+        assert_eq!(spans(&lf.replace('\n', "\r\n")), want, "CRLF");
+        assert_eq!(spans(&lf.replace('\n', "\r")), want, "CR");
+        // 改行のエスケープ（`\r` の 2 文字）は値に入る（そろえるのはソースの改行だけ）
+        assert_eq!(lex("\"a\\r\\nb\"\r\n"), vec![Token::Str("a\r\nb".to_string()), Token::Newline, Token::Eof]);
+    }

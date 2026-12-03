@@ -214,7 +214,9 @@ function grammarKeywords(grammarJson, scopeRe) {
         const r = analyze(text);
         if (!r) { console.log(`ANALYZE-FAILED ${rel}`); process.exitCode = 1; continue; }
         checked++;
-        const lines = text.split(/\r?\n/);
+        // 行は VS Code と lexer と同じく `\r\n` / 単独の `\r` / `\n` で分ける（open_bugs.md の #2・単独の `\r` のファイル
+        // gate/lang/strings/source_line_endings_mods/cr.ar が 1 行に見えて、全部の文字が違うと数えていた）
+        const lines = text.split(/\r\n|\r|\n/);
         const lex = lexerClasses(lines, r.tokens);
         const tm = grammarClasses(grammar, lines);
 

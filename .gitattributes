@@ -1,4 +1,8 @@
 # gate/ のテストは、取り出し方（core.autocrlf）に依らず LF で取り出す（gate_speed_plan.md 4-7）。
-# ⚠ Arrow の字句解析は三重引用符の文字列の中の CRLF をそのまま残す（CPython は \n にそろえる）ので、CRLF で
-#   取り出すと出力が変わるテストがある（lang/variables/variable.ar の 'triple\r'）。
+# 以前は Arrow の字句解析が三重引用符の文字列の中の CRLF をそのまま残した（CPython は \n にそろえる）ので、CRLF で
+# 取り出すと出力が変わるテストがあった（lang/variables/variable.ar の 'triple\r'）。2026-12-04 に直した（open_bugs.md の #2）が、
+# 取り出すたびに同じバイトになるよう LF のままにする。
 gate/**/*.ar text eol=lf
+# 改行の形そのものを確かめる補助モジュール（lang/strings/source_line_endings.ar）は、CRLF・単独の CR のバイトのまま持つ
+gate/lang/strings/source_line_endings_mods/crlf.ar -text
+gate/lang/strings/source_line_endings_mods/cr.ar -text

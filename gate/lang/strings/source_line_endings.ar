@@ -1,0 +1,22 @@
+# source_line_endings.ar — ソースの改行（CRLF・単独の CR）は LF と同じに読む（CPython と同じ・open_bugs.md の #2）
+#
+# 補助の 3 つのモジュールは改行の形だけが違う（lf.ar は LF・crlf.ar は CRLF・cr.ar は単独の CR）。三重引用符の文字列
+# （生・f-string・バイト列も）の中の改行は、どれも `\n` 1 文字になる。
+# ⚠ 以前は CRLF のファイルの `"""a<改行>b"""` が `'a\r\nb'`（長さ 4）、単独の CR は `'a\rb'` だった。Windows では
+#   `core.autocrlf=true` で取り出したソースが CRLF になるので、取り出し方で文字列の値が変わった。
+# ⚠ crlf.ar / cr.ar は .gitattributes で `-text`（バイトのまま取り出す）。gate/ のほかの .ar は LF で取り出す。
+# 位置（行と列）が LF と同じことは単体テスト `test_line_endings_are_normalized` が確かめる。
+import source_line_endings_mods.lf as lf
+import source_line_endings_mods.crlf as crlf
+import source_line_endings_mods.cr as cr
+from ...lib.check import check_eq
+
+check_eq(lf.TRIPLE, "a\nb", "LF: triple-quoted")
+check_eq([crlf.TRIPLE, cr.TRIPLE], ["a\nb", "a\nb"], "CRLF / CR: triple-quoted")
+check_eq([len(crlf.TRIPLE), len(cr.TRIPLE)], [3, 3], "CRLF / CR: one character for a line break")
+check_eq([lf.RAW, crlf.RAW, cr.RAW], ["c\n\nd", "c\n\nd", "c\n\nd"], "raw triple-quoted with an empty line")
+check_eq([lf.BYTES, crlf.BYTES, cr.BYTES], [b"p\nq", b"p\nq", b"p\nq"], "bytes triple-quoted")
+check_eq([lf.fstr(3), crlf.fstr(3), cr.fstr(3)], ["x3\ny", "x3\ny", "x3\ny"], "f-string triple-quoted")
+check_eq([lf.joined(), crlf.joined(), cr.joined()], [3, 3, 3], "a line break in brackets and a comment")
+# 改行のエスケープは値に入る（そろえるのはソースの改行だけ）
+check_eq(len("a\r\nb"), 4, "escaped CR LF stays")

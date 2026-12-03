@@ -1,0 +1,1 @@
+# 改行の形だけが違う補助モジュール（source_line_endings.ar が読む・open_bugs.md の #2）# ⚠ crlf.ar は CRLF、cr.ar は単独の CR で保存してある（.gitattributes で -text・作り直すときは改行を変えないこと）let TRIPLE = """ab"""let RAW = r'''cd'''let BYTES = b"""pq"""fn fstr(let n: int) -> str:    return f"""x{n}y"""fn joined() -> int:    let t = (1 +        2)  # comment    return t

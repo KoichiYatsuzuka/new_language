@@ -87,6 +87,18 @@ impl Lexer {
         // `Set-Content -Encoding UTF8` などが付ける。以前は `unexpected token` の ParseError になった）。
         // ⚠ 読み飛ばしてから位置を数えるので、1 行目の列は BOM を見せないエディタと同じになる
         let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+        // 改行（`\r\n` と単独の `\r`）を `\n` にそろえる（CPython がソースを読むときと同じ・open_bugs.md の #2）。
+        // 以前はトークンの区切りでは 3 つとも改行として扱う一方、文字列の中には `\r` をそのまま入れ（CRLF のファイルの
+        // `"""a<改行>b"""` が `'a\r\nb'`）、位置の表は `\n` だけで行を数えていた（単独の `\r` のファイルは全部が 1 行目）。
+        // ⚠ `\r` は行末にあるので、そろえてもほかの文字の (行, 列) は変わらない（エディタの位置もそのまま）。
+        //    これより後の字句解析は `\r` を見ない（文字列の `\r` のエスケープは値に入るだけで、ここは通らない）。
+        let normalized;
+        let source = if source.contains('\r') {
+            normalized = source.replace("\r\n", "\n").replace('\r', "\n");
+            normalized.as_str()
+        } else {
+            source
+        };
         // ソーステキストを文字配列に展開し、位置テーブルを構築する
         let chars: Vec<char> = source.chars().collect();
         let positions = compute_positions(&chars);
@@ -166,8 +178,8 @@ impl Lexer {
             // 入力終端に達したら EOF トークンを生成する
             None => self.emit_eof(),
 
-            // 改行文字を処理する
-            Some('\n') | Some('\r') => {
+            // 改行文字を処理する（`\r` は `new` が `\n` にそろえてある）
+            Some('\n') => {
                 self.consume_newline();
                 if self.bracket_depth > 0 {
                     // 括弧内の改行は無視して次のトークンを読む
@@ -350,7 +362,7 @@ impl Lexer {
 
             match self.chars.get(after).copied() {
                 // 空行はスキップして次の行へ進む
-                Some('\n') | Some('\r') => {
+                Some('\n') => {
                     self.pos = after;
                     self.consume_newline();
                     continue;
@@ -432,12 +444,8 @@ impl Lexer {
         (level, count)
     }
 
-    /// 現在位置の改行（`\r\n` / `\n` / `\r`）を消費して `pos` を進める。
+    /// 現在位置の改行（`\n`。`\r\n` / `\r` は `new` が `\n` にそろえてある）を消費して `pos` を進める。
     fn consume_newline(&mut self) {
-        // Windows 改行 `\r\n` は 2 文字まとめて消費する
-        if self.ch() == Some('\r') && self.ch1() == Some('\n') {
-            self.pos += 1;
-        }
         if self.pos < self.chars.len() {
             self.pos += 1;
         }
@@ -459,7 +467,7 @@ impl Lexer {
     fn skip_comment(&mut self) {
         #[cfg(feature = "editor")]
         let start = self.pos;
-        while !matches!(self.ch(), None | Some('\n') | Some('\r')) {
+        while !matches!(self.ch(), None | Some('\n')) {
             self.pos += 1;
         }
         // トークンを作らずに捨てる区間なので、エディタ用にはここでしか記録できない。
