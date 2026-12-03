@@ -317,7 +317,7 @@ pub(super) fn wrap_arrow_object(py: Python<'_>, val: &Value, writable: bool) -> 
     let Value::Instance(inst) = val else {
         return ar_to_py(py, val);
     };
-    let key = (Rc::as_ptr(inst) as usize, writable);
+    let key = (inst.addr(), writable);
     let known = PROXIES.with(|m| m.borrow().get(&key).map(|w| w.clone_ref(py)));
     if let Some(weak) = known {
         if let Ok(weak) = weak.bind(py).downcast::<PyWeakrefReference>() {

@@ -959,10 +959,10 @@ fn test_str_falls_back_to_repr_and_containers_use_repr() {
 fn object_instances_are_shared_and_compared_by_identity() {
     use crate::interpreter::{DictData, InstanceData, Interpreter, Value};
     let mut interp = Interpreter::new();
-    let mut make = || Value::Instance(std::rc::Rc::new(std::cell::RefCell::new(InstanceData::new_empty(interp.object_class(), 0))));
+    let mut make = || Value::Instance(InstRef::new(InstanceData::new_empty(interp.object_class(), 0)));
     let a = make();
     let b = make();
-    let same_rc = |x: &Value, y: &Value| matches!((x, y), (Value::Instance(p), Value::Instance(q)) if std::rc::Rc::ptr_eq(p, q));
+    let same_rc = |x: &Value, y: &Value| matches!((x, y), (Value::Instance(p), Value::Instance(q)) if crate::interpreter::InstRef::ptr_eq(p, q));
     // 写さない（フィールド・辞書・リストへの格納と `copy()` が通る関数）
     assert!(same_rc(&Interpreter::deep_copy_value(a.clone()), &a));
     assert!(same_rc(&Interpreter::deep_copy_unfrozen(a.clone()), &a));
@@ -992,7 +992,7 @@ fn ellipsis_is_one_value_even_across_thread_copies() {
     let e = interp.builtin_singleton(BuiltinClass::Ellipsis);
     let again = interp.builtin_singleton(BuiltinClass::Ellipsis);
     let sent = e.deep_clone();
-    let same_rc = |x: &Value, y: &Value| matches!((x, y), (Value::Instance(p), Value::Instance(q)) if std::rc::Rc::ptr_eq(p, q));
+    let same_rc = |x: &Value, y: &Value| matches!((x, y), (Value::Instance(p), Value::Instance(q)) if crate::interpreter::InstRef::ptr_eq(p, q));
     assert!(same_rc(&e, &again));
     assert!(same_rc(&Interpreter::deep_copy_value(e.clone()), &e));
     assert!(!same_rc(&sent, &e));

@@ -2479,7 +2479,7 @@ fn clone_recv(v: &Value) -> Value {
         Value::Instance(rc) => {
             // SAFETY: `rc` は生きている `Rc`。参照の数を 1 足したので、`Rc` の写しを 1 つ持ってよい（`Rc::clone` と同じ）
             unsafe {
-                Rc::increment_strong_count(Rc::as_ptr(rc));
+                rc.increment_strong_count();
                 std::ptr::read(v)
             }
         }

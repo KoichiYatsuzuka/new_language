@@ -1,5 +1,6 @@
 // functions/deepcopy.rs — 値のディープコピー: deep_copy_value / deep_copy_unfrozen。
 
+use crate::interpreter::InstRef;
 use {
     std::cell::RefCell, std::rc::Rc,
     crate::interpreter::{
@@ -51,11 +52,11 @@ impl Interpreter {
                     .map(|slot| slot.as_ref().map(|(v, m)| (Self::deep_copy_elem(v), *m)))
                     .collect();
                 // raw ブロックは POD なので clone = memcpy（flags・raw フィールドすべて保持）
-                Value::Instance(Rc::new(RefCell::new(InstanceData {
+                Value::Instance(InstRef::new(InstanceData {
                     raw: inst.raw.clone(),
                     class: inst.class.clone(),
                     boxed_fields: new_boxed,
-                })))
+                }))
             }
             Value::Dict(d) => {
                 let new_dict = Self::dict_copy_with(&d.borrow(), Self::deep_copy_value);
@@ -130,7 +131,7 @@ impl Interpreter {
         match val {
             Value::Instance(rc) => {
                 *has_instance = true;
-                alone(rc, outer)
+                rc.strong_count() <= outer && rc.weak_count() == 0
                     && rc.try_borrow().is_ok_and(|inst| {
                         inst.boxed_fields.iter().flatten().all(|(v, _)| {
                             Self::is_plain_scalar(v) || Self::walk_unshared::<false>(v, 1, &mut false)
@@ -190,7 +191,7 @@ impl Interpreter {
                 };
                 let unfrozen = new_inst.flags() & !crate::interpreter::value::INST_IMMUTABLE;
                 new_inst.set_flags(unfrozen);
-                Value::Instance(Rc::new(RefCell::new(new_inst)))
+                Value::Instance(InstRef::new(new_inst))
             }
             Value::Dict(d) => {
                 let new_dict = Self::dict_copy_with(&d.borrow(), Self::deep_copy_unfrozen);
@@ -226,7 +227,7 @@ impl Interpreter {
     /// タプル）だけを見る。ほかは `false`（数値・文字列などは実体を数える意味が無い）。
     pub(crate) fn same_heap_value(a: &Value, b: &Value) -> bool {
         match (a, b) {
-            (Value::Instance(x), Value::Instance(y)) => Rc::ptr_eq(x, y),
+            (Value::Instance(x), Value::Instance(y)) => InstRef::ptr_eq(x, y),
             (Value::List(x), Value::List(y)) => Rc::ptr_eq(x, y),
             (Value::Set(x), Value::Set(y)) => Rc::ptr_eq(x, y),
             (Value::Dict(x), Value::Dict(y)) => Rc::ptr_eq(x, y),
@@ -282,7 +283,7 @@ impl Interpreter {
     /// 写さずに共有するインスタンスか（`object()`・タスク 6-10）。フィールドを持たないので、共有しても同一性のほかに
     /// 違いは見えない。写すと別の物になり、番兵として働かない（フィールドに入れた `object()` が `is` で偽になる）。
     /// ⚠ スレッドへ送る複製（`Value::deep_clone`）は `Rc` を共有できないので、ここを通らず作り直す。
-    fn shares_instance(inst: &RefCell<InstanceData>) -> bool {
+    fn shares_instance(inst: &InstRef) -> bool {
         match inst.borrow().class.builtin {
             crate::interpreter::BuiltinClass::Ordinary => false,
             crate::interpreter::BuiltinClass::Object

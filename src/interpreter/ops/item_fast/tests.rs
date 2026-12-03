@@ -42,7 +42,7 @@ fn values() -> Vec<Value> {
 fn eq_fast_agrees_with_the_entry() {
     use crate::interpreter::value::alloc_class_id;
     let mut interp = Interpreter::new();
-    let instance = |class: &Rc<ClassValue>| Value::Instance(Rc::new(RefCell::new(InstanceData::new_empty(class.clone(), 0))));
+    let instance = |class: &Rc<ClassValue>| Value::Instance(crate::interpreter::InstRef::new(crate::interpreter::InstanceData::new_empty(class.clone(), 0)));
     let plain_class = Rc::new(ClassValue::synthetic("Plain", alloc_class_id()));
     let mut all = values();
     all.extend([instance(&plain_class), instance(&plain_class)]);

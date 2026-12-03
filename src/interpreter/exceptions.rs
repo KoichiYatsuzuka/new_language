@@ -6,7 +6,7 @@
 //
 // 注: 標準例外クラスの構築 (make_error_class) は built_in_types.rs に移動した。
 
-use std::cell::RefCell;
+use crate::interpreter::InstRef;
 use std::rc::Rc;
 
 use crate::shared_text::SharedText;
@@ -169,7 +169,7 @@ impl Interpreter {
         if let Some(os) = &os {
             Self::store_os_error_attrs(&mut data, os);
         }
-        let inst = Value::Instance(Rc::new(RefCell::new(data)));
+        let inst = Value::Instance(InstRef::new(data));
 
         Some(RaisedError {
             exception: inst,
@@ -207,7 +207,7 @@ impl Interpreter {
     ///   （CPython の例外の属性は書き換えられる）。Arrow のソースからの書き換えは型検査が `let` として止める。
     pub(crate) fn exc_set_args(
         &mut self,
-        inst: &Rc<RefCell<InstanceData>>,
+        inst: &InstRef,
         args: Vec<Value>,
     ) -> Result<(), String> {
         let cls = inst.borrow().class.clone();

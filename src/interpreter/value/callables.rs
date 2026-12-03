@@ -410,7 +410,7 @@ impl BoundTarget {
 /// 受け手の同一性のポインタ（参照で持つ値だけ。値で持つものは `None`）。
 fn receiver_ptr(v: &Value) -> Option<*const ()> {
     match v {
-        Value::Instance(r) => Some(Rc::as_ptr(r) as *const ()),
+        Value::Instance(r) => Some(r.addr() as *const ()),
         Value::List(r) => Some(Rc::as_ptr(r) as *const ()),
         Value::Dict(r) => Some(Rc::as_ptr(r) as *const ()),
         Value::Set(r) => Some(Rc::as_ptr(r) as *const ()),

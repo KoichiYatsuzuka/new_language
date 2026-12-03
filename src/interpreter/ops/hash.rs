@@ -210,7 +210,7 @@ impl Interpreter {
                 match rc.borrow().class.builtin {
                     crate::interpreter::BuiltinClass::Ordinary => {}
                     crate::interpreter::BuiltinClass::Object => {
-                        ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ());
+                        ptr_hash(h, rc.addr() as *const ());
                         return Ok(());
                     }
                     // 唯一の値（`Ellipsis` / `NotImplemented`・タスク 6-11 / 6-12）は種類でハッシュする

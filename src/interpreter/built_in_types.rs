@@ -9,7 +9,7 @@
 //   make_builtin_enum_class   — ビルトイン enum クラスペアを構築
 //   register_builtin_globals  — グローバルスコープに全組み込み値を登録
 
-use std::cell::RefCell;
+use crate::interpreter::InstRef;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -263,7 +263,7 @@ pub(super) fn make_builtin_enum_class(name: &str, variants: &[(&str, i64)]) -> R
     for (variant_name, int_val) in variants {
         let mut data = InstanceData::new_empty(item_cls.clone(), 0);
         data.store_field(0, Value::Int(*int_val), false);
-        class_vars.insert(variant_name.to_string(), Value::Instance(Rc::new(RefCell::new(data))));
+        class_vars.insert(variant_name.to_string(), Value::Instance(InstRef::new(data)));
     }
     // enum クラス本体（バリアントのみ保持、インスタンス化不可）
     Rc::new(ClassValue {
@@ -350,7 +350,7 @@ pub(super) fn register_builtin_globals(global: &mut super::ScopeMap) {
     for (const_name, int_val) in [("begin", 0i64), ("last", -1i64)] {
         let mut data = InstanceData::new_empty(index_cls.clone(), 0);
         data.store_field(0, Value::Int(int_val), true);
-        let inst = Value::Instance(Rc::new(RefCell::new(data)));
+        let inst = Value::Instance(InstRef::new(data));
         global.insert(const_name.to_string(), Var::new(inst, false));
     }
 

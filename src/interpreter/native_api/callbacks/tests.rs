@@ -21,14 +21,14 @@ fn num_field_ptr_only_for_initialized_mutable_numbers() {
         assert!(inst.store_field(0, Value::Int(7), true));
         assert!(inst.store_field(1, Value::Float(1.5), true));
         assert!(inst.store_field(2, Value::Int(9), false));
-        Rc::new(RefCell::new(inst))
+        crate::interpreter::InstRef::new(inst)
     };
     let cell = |idx: usize, access: u8| {
         let c = crate::ast::AttrCache::default();
         c.fill(cls.class_id, idx, access);
         c.0.get()
     };
-    let field = |rc: &Rc<RefCell<InstanceData>>, idx: usize| rc.borrow().field_value(idx);
+    let field = |rc: &crate::interpreter::InstRef, idx: usize| rc.borrow().field_value(idx);
     let ptr = |h: i64, name: &str, c: &mut u64, kind: i32| ar_num_field_ptr(h, name.as_ptr(), name.len() as i32, c, kind);
     let rc = new_counter();
     let b = push_handle(Value::Instance(rc.clone()));
@@ -208,7 +208,7 @@ fn iter_begin_pushes_every_element_and_returns_the_handle_run() {
 fn iter_begin_writes_each_kind_into_its_own_slot() {
     use crate::interpreter::value::{alloc_class_id, ClassValue, InstanceData};
     let cls = Rc::new(ClassValue::synthetic("Item", alloc_class_id()));
-    let inst = Rc::new(RefCell::new(InstanceData::new_empty(cls, 0)));
+    let inst = crate::interpreter::InstRef::new(InstanceData::new_empty(cls, 0));
     let s = crate::shared_text::SharedText::from("text");
     let inner = Rc::new(RefCell::new(vec![Value::Int(1)]));
     let items = vec![
@@ -225,7 +225,7 @@ fn iter_begin_writes_each_kind_into_its_own_slot() {
     ];
     let lh = push_handle(Value::List(Rc::new(RefCell::new(items.clone()))));
     let len = || with_state(|s| s.borrow().arena.len());
-    let (inst_rc, str_rc, list_rc) = (Rc::strong_count(&inst), crate::shared_text::SharedText::ref_count(&s), Rc::strong_count(&inner));
+    let (inst_rc, str_rc, list_rc) = (inst.strong_count(), crate::shared_text::SharedText::ref_count(&s), Rc::strong_count(&inner));
     let before = len() as i64;
     let mut out = [7i64, 7];
     let it = ar_iter_begin(lh, out.as_mut_ptr());
@@ -239,20 +239,20 @@ fn iter_begin_writes_each_kind_into_its_own_slot() {
         "fixed handles in between, the others in new slots in order"
     );
     assert_eq!(len() as i64, before + 6, "the arena grows by the pushed elements only");
-    assert!(matches!(clone_value_at(run[0]), Value::Instance(ref r) if Rc::ptr_eq(r, &inst)));
+    assert!(matches!(clone_value_at(run[0]), Value::Instance(ref r) if crate::interpreter::InstRef::ptr_eq(r, &inst)));
     assert!(matches!(clone_value_at(run[2]), Value::Str(ref r) if crate::shared_text::SharedText::ptr_eq(r, &s)));
     assert!(matches!(clone_value_at(run[4]), Value::Float(f) if f == 2.5));
     assert!(matches!(clone_value_at(run[6]), Value::Int(256)));
     assert!(matches!(clone_value_at(run[7]), Value::Int(-1)));
     assert!(matches!(clone_value_at(run[8]), Value::List(ref r) if Rc::ptr_eq(r, &inner)));
     // 参照の数は並びの分だけ 1 つ増える（`clone_value_at` の写しはもう捨ててある）
-    assert_eq!(Rc::strong_count(&inst), inst_rc + 1);
+    assert_eq!(inst.strong_count(), inst_rc + 1);
     assert_eq!(crate::shared_text::SharedText::ref_count(&s), str_rc + 1);
     assert_eq!(Rc::strong_count(&inner), list_rc + 1);
     ar_iter_drop(it);
     // 欄を捨てると戻る
     with_state(|st| st.borrow_mut().arena.truncate(before as usize));
-    assert_eq!(Rc::strong_count(&inst), inst_rc);
+    assert_eq!(inst.strong_count(), inst_rc);
     assert_eq!(crate::shared_text::SharedText::ref_count(&s), str_rc);
     assert_eq!(Rc::strong_count(&inner), list_rc);
     // 写しから積む型（タプル）: 同じハンドルの並びになる
@@ -264,7 +264,7 @@ fn iter_begin_writes_each_kind_into_its_own_slot() {
     let b = before;
     assert_eq!(run, [b, TL_NONE, b + 1, TL_FALSE, b + 2, int_cache_handle(255), b + 3, b + 4, b + 5, TL_TRUE]);
     assert_eq!(len() as i64, before + 6);
-    assert!(matches!(clone_value_at(run[0]), Value::Instance(ref r) if Rc::ptr_eq(r, &inst)));
+    assert!(matches!(clone_value_at(run[0]), Value::Instance(ref r) if crate::interpreter::InstRef::ptr_eq(r, &inst)));
     assert!(matches!(clone_value_at(run[8]), Value::List(ref r) if Rc::ptr_eq(r, &inner)));
     ar_iter_drop(it);
     assert!(take_error().is_none());
@@ -804,7 +804,7 @@ fn truth_callbacks_answer_like_the_boxed_operations() {
         Rc::new(ClassValue::synthetic("Vee", alloc_class_id())),
         Rc::new(ClassValue::synthetic("Wye", alloc_class_id())),
     );
-    let inst = |c: &Rc<ClassValue>| push_handle(Value::Instance(Rc::new(RefCell::new(InstanceData::new_empty(c.clone(), 0)))));
+    let inst = |c: &Rc<ClassValue>| push_handle(Value::Instance(crate::interpreter::InstRef::new(InstanceData::new_empty(c.clone(), 0))));
     let (hv, hw) = (inst(&v), inst(&w));
     let mut cell = 0u64;
     let name = "Vee";
@@ -945,7 +945,6 @@ fn number_callbacks_take_only_values_of_the_static_type() {
 #[test]
 fn method_guard_reads_the_class_name_only_to_fill_the_cell() {
     use crate::interpreter::value::{alloc_class_id, ClassValue, InstanceData, INST_IMMUTABLE};
-    use std::cell::RefCell;
     use std::rc::Rc;
     let cls = Rc::new(ClassValue::synthetic("Vec2", alloc_class_id()));
     let inst = |immutable: bool| {
@@ -953,7 +952,7 @@ fn method_guard_reads_the_class_name_only_to_fill_the_cell() {
         if immutable {
             d.set_flags(d.flags() | INST_IMMUTABLE);
         }
-        push_handle(Value::Instance(Rc::new(RefCell::new(d))))
+        push_handle(Value::Instance(crate::interpreter::InstRef::new(d)))
     };
     let bad = [0xFFu8, 0xFE];
     let mut cell = cls.class_id as u64;
@@ -1028,7 +1027,7 @@ fn new_instance_makes_only_instances_of_the_described_synthesized_init() {
     let Value::Instance(rc) = clone_value_at(h) else { panic!("not an instance") };
     let id1 = u64::from(rc.borrow().class.class_id) + 1;
     assert_eq!(cells, (id1, id1));
-    assert_eq!(unsafe { (*rc.as_ptr()).raw.as_mut_ptr() }, out);
+    assert_eq!(unsafe { (*rc.data_ptr()).raw.as_mut_ptr() }, out);
     let head = unsafe { *out };
     assert_eq!((head & block::CLASS_ID_MASK) as u32, rc.borrow().class.class_id);
     assert_eq!(head & (block::init_bit(0) | block::init_bit(1)), 0);
@@ -1084,7 +1083,7 @@ fn attr_blocks_match_attr_block_for_each_request() {
         let mut inst = InstanceData::new_empty(cls.clone(), 0);
         let _ = inst.store_field(0, Value::Float(1.5), true);
         let _ = inst.store_field(1, Value::Int(7), true);
-        Rc::new(RefCell::new(inst))
+        crate::interpreter::InstRef::new(inst)
     };
     let vec2 = make_raw("Vec2", &[("x", "float"), ("n", "int32")]);
     // 同じ名前で並びの違うクラス（表と照合すると外れる）
@@ -1102,7 +1101,7 @@ fn attr_blocks_match_attr_block_for_each_request() {
     assert!(pinst.store_field(1, Value::Instance(new_inst(&vec2)), true));
     assert!(pinst.store_field(2, Value::Instance(new_inst(&swapped)), true));
     assert!(pinst.store_field(3, Value::Int(3), true));
-    let prc = Rc::new(RefCell::new(pinst));
+    let prc = crate::interpreter::InstRef::new(pinst);
     let ph = push_handle(Value::Instance(prc.clone()));
 
     #[repr(C)]
@@ -1196,7 +1195,6 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
         alloc_class_id, block, direct_field_info, ClassValue, DirectClassDesc, DirectFieldDesc, InstanceData,
         RawLayout,
     };
-    use std::cell::RefCell;
     use std::rc::Rc;
     let make_class = |name: &str, fields: &[(&str, &str, bool)]| -> Rc<ClassValue> {
         let own: Vec<(String, String)> = fields.iter().map(|(n, a, _)| (n.to_string(), a.to_string())).collect();
@@ -1213,7 +1211,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
         // 並びの違うクラスでは型が合わず入らないものがある（番地が返らないことだけを見るので構わない）
         let _ = inst.store_field(0, Value::Float(1.5), true);
         let _ = inst.store_field(1, Value::Int(7), true);
-        push_handle(Value::Instance(Rc::new(RefCell::new(inst))))
+        push_handle(Value::Instance(crate::interpreter::InstRef::new(inst)))
     };
     // 生成コードの表: 先頭 + フィールド 2 つ（`repr(C)` の並びのまま 1 つの定数にする）
     #[repr(C)]
@@ -1300,7 +1298,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
             assert!(inst.store_field(2, Value::Int(0), true));
             assert!(inst.store_field(3, Value::Int(9), false));
             inst.flags_or(flags);
-            push_handle(Value::Instance(Rc::new(RefCell::new(inst))))
+            push_handle(Value::Instance(crate::interpreter::InstRef::new(inst)))
         };
         let field = |h: i64, idx: usize| match clone_value_at(h) {
             Value::Instance(rc) => rc.borrow().field_value(idx),
@@ -1368,7 +1366,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
     let mut hinst = InstanceData::new_empty(holder.clone(), 0);
     assert!(hinst.store_field(0, Value::Instance(child.clone()), true));
     assert!(hinst.store_field(1, Value::Int(3), true));
-    let ph = push_handle(Value::Instance(Rc::new(RefCell::new(hinst))));
+    let ph = push_handle(Value::Instance(crate::interpreter::InstRef::new(hinst)));
     let mut ic = 0u64;
     let mut ccell = 0u64;
     // 読み出しの IC のセルが空のうちは空（生成コードが field 58 で読んでセルを埋める）
@@ -1378,7 +1376,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
     ic = cache.0.get();
     let arena_len = with_state(|s| s.borrow().arena.len());
     let cp = ar_attr_block(ph, "p".as_ptr(), 1, &mut ic, desc, &mut ccell);
-    assert_eq!(cp, unsafe { (*child.as_ptr()).raw.as_mut_ptr() }, "the block of the instance the field holds");
+    assert_eq!(cp, unsafe { (*child.data_ptr()).raw.as_mut_ptr() }, "the block of the instance the field holds");
     assert_eq!(with_state(|s| s.borrow().arena.len()), arena_len, "nothing is pushed");
     // slot が持っている値がインスタンスでない・親が別のクラス（IC が外れる）・親がインスタンスでない
     cache.fill(holder.class_id, 1, crate::ast::AttrCache::PUBLIC);
@@ -1937,12 +1935,12 @@ fn binding_a_fresh_instance_in_place() {
         let Value::Instance(rc) = Interpreter::deep_copy_value(v.clone()) else { panic!("{v:?}") };
         rc
     };
-    let frozen = |rc: &Rc<RefCell<crate::interpreter::InstanceData>>| {
+    let frozen = |rc: &crate::interpreter::InstRef| {
         let i = rc.borrow();
         (i.flags() & crate::interpreter::value::INST_IMMUTABLE != 0, i.boxed_fields.iter().flatten().all(|(_, m)| !m))
     };
     // 今までの束縛（写すだけ）の結果の印
-    let bound_marks = |interp: &mut Interpreter, mode: BindCopy, rc: &Rc<RefCell<crate::interpreter::InstanceData>>| {
+    let bound_marks = |interp: &mut Interpreter, mode: BindCopy, rc: &crate::interpreter::InstRef| {
         let Ok(Value::Instance(i)) = interp.bind_copy_held(mode, Value::Instance(rc.clone()), None) else { panic!() };
         let inner = match i.borrow().field_value(1) {
             Some(Value::Instance(v)) => Some(frozen(&v)),
@@ -1954,11 +1952,11 @@ fn binding_a_fresh_instance_in_place() {
         for (name, value) in [("v", &v), ("h", &h)] {
             let rc = make(value);
             let want = bound_marks(&mut interp, mode, &rc);
-            let p = Rc::as_ptr(&rc) as usize;
+            let p = rc.addr();
             let h = push_handle(Value::Instance(rc));
             assert_eq!(ar_bind_value(mode as i32 | BindCopy::FRESH_BIT, h), h);
             let Value::Instance(got) = clone_value_at(h) else { panic!() };
-            assert_eq!(Rc::as_ptr(&got) as usize, p, "{name}");
+            assert_eq!(got.addr(), p, "{name}");
             let inner = match got.borrow().field_value(1) {
                 Some(Value::Instance(v)) => Some(frozen(&v)),
                 _ => None,
@@ -1975,7 +1973,7 @@ fn binding_a_fresh_instance_in_place() {
         let Some(Value::Instance(inner)) = inner else { panic!() };
         let Value::Instance(got) = clone_value_at(h) else { panic!() };
         let Some(Value::Instance(bound)) = got.borrow().field_value(1) else { panic!() };
-        assert!(!Rc::ptr_eq(&inner, &bound));
+        assert!(!crate::interpreter::InstRef::ptr_eq(&inner, &bound));
         assert_eq!((frozen(&got), Some(frozen(&bound))), want);
         assert!(!frozen(&inner).0);
     }

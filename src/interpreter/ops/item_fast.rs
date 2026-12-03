@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::shared_text::SharedText;
-use crate::interpreter::{ClassValue, InstanceData, Interpreter, KeyRef, Value};
+use crate::interpreter::{ClassValue, Interpreter, KeyRef, Value};
 
 /// `obj[key]` の値を借りて `f` に渡す。
 #[inline]
@@ -226,12 +226,12 @@ impl Interpreter {
 
 /// enum のメンバーどうしの `==`（`values_eq_at` と同じ規則: 同じ enum なら `value` を比べる）。演算子のメソッドを持つ enum・違う enum・
 /// `value` が整数でも文字列でもないものは `None`（今までの入口が比べる）。
-pub(crate) fn enum_eq_fast(a: &Rc<RefCell<InstanceData>>, b: &Rc<RefCell<InstanceData>>) -> Option<bool> {
+pub(crate) fn enum_eq_fast(a: &crate::interpreter::InstRef, b: &crate::interpreter::InstRef) -> Option<bool> {
     let x = a.try_borrow().ok()?;
     if x.class.enum_of.is_none() || x.class.has_operator_method() {
         return None;
     }
-    if Rc::ptr_eq(a, b) {
+    if crate::interpreter::InstRef::ptr_eq(a, b) {
         return Some(true);
     }
     let y = b.try_borrow().ok()?;

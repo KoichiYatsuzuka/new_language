@@ -1,7 +1,7 @@
 // value/flat.rs — フラット凍結リストのレイアウト: FlatFieldTy / FlatListData / FlatLayout。
 
 use {
-    std::cell::RefCell, std::rc::Rc,
+    std::rc::Rc,
 };
 use super::*;
 
@@ -102,6 +102,6 @@ impl FlatLayout {
                 inst.store_field(idx, val, false);
             }
         }
-        Value::Instance(Rc::new(RefCell::new(inst)))
+        Value::Instance(InstRef::new(inst))
     }
 }

@@ -5,8 +5,8 @@
 // value/native.rs — ネイティブ関数サポートと typed ABI ポインタ引数解決: PtrParam / AbiTy / TypedSig / PtrArgCleanup / resolve_typed_ptr_arg / finish_ptr_arg_cleanup / NativeFnRef / NativeLibWrapper。
 
 use {
-    std::cell::RefCell, std::fmt,
-    std::path::PathBuf, std::rc::Rc, std::sync::Arc,
+    std::fmt,
+    std::path::PathBuf, std::sync::Arc,
 };
 use super::*;
 
@@ -146,7 +146,7 @@ pub enum PtrArgCleanup {
     /// 呼び出し後、シャドウバッファの内容をインスタンスへ読み戻す（mutable かつ名前付き
     /// `mut` 変数）。
     WriteBack {
-        inst: Rc<RefCell<InstanceData>>,
+        inst: super::InstRef,
         layout: Arc<RawLayout>,
         shadow: Vec<u8>,
     },

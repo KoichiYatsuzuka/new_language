@@ -1,6 +1,7 @@
 // eval/calls.rs — 呼び出し評価: 関数呼び出し・キャスト・型コンストラクタ呼び出し・値呼び出し・AsyncManager 生成。
 
 
+use crate::interpreter::InstRef;
 use crate::ast::Resolution;
 use {
     std::cell::RefCell, std::rc::Rc, std::sync::Arc,
@@ -846,7 +847,7 @@ impl Interpreter {
                 }
                 let val = vals.into_iter().next().unwrap();
                 let raw: u64 = match &val {
-                    Value::Instance(rc) => Rc::as_ptr(rc) as u64,
+                    Value::Instance(rc) => rc.addr() as u64,
                     Value::List(rc) => Rc::as_ptr(rc) as u64,
                     Value::Dict(rc) => Rc::as_ptr(rc) as u64,
                     Value::Function(rc) => Rc::as_ptr(rc) as u64,
@@ -873,7 +874,7 @@ impl Interpreter {
                 };
                 let mut inst = crate::interpreter::InstanceData::new_empty(pointer_cls, 0);
                 inst.store_field(0, Value::UInt(raw), true);
-                Ok(Value::Instance(Rc::new(RefCell::new(inst))))
+                Ok(Value::Instance(InstRef::new(inst)))
             }
             "len" => match <[Value; 1]>::try_from(vals) {
                 Ok([v]) => self.len_of(v),

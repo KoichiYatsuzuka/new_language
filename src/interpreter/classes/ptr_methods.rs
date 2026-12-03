@@ -2,6 +2,7 @@
 //
 // `Ptr[void]` からの変換は `p mustbe Ptr[T]`（`ptr_ann_matches`）。
 
+use crate::interpreter::InstRef;
 use {
     std::{cell::RefCell, rc::Rc, sync::Arc},
     crate::interpreter::{Interpreter, PtrHandle, Value},
@@ -48,7 +49,7 @@ impl Interpreter {
                             .into_iter()
                             .map(|b| {
                                 crate::interpreter::InstanceData::from_c_bytes(class.clone(), &b)
-                                    .map(|i| Value::Instance(Rc::new(RefCell::new(i))))
+                                    .map(|i| Value::Instance(InstRef::new(i)))
                             })
                             .collect::<Result<Vec<_>, _>>()?
                     } else {
@@ -68,7 +69,7 @@ impl Interpreter {
                             for (i, v) in values.into_iter().enumerate() {
                                 inst.store_field(i, v, true);
                             }
-                            items.push(Value::Instance(Rc::new(RefCell::new(inst))));
+                            items.push(Value::Instance(InstRef::new(inst)));
                         }
                         items
                     }

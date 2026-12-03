@@ -482,7 +482,7 @@ impl Interpreter {
     }
 
     /// インスタンスの `value_is_type`（答えと決まり方）。**名前が protocol でないとき**だけ呼ぶ。
-    pub(crate) fn instance_is_type(&self, inst: &std::rc::Rc<std::cell::RefCell<crate::interpreter::InstanceData>>, type_name: &str) -> TypeAnswer {
+    pub(crate) fn instance_is_type(&self, inst: &crate::interpreter::InstRef, type_name: &str) -> TypeAnswer {
         debug_assert!(!self.protocol_required_members.contains_key(type_name));
         // 組み込みの型の名前（`object` / `function` …）は、値の種類とクラスのメンバーだけで決まる
         match primitive_ann_matches(type_name, &Value::Instance(inst.clone())) {
@@ -492,7 +492,7 @@ impl Interpreter {
     }
 
     /// インスタンスのクラスが `type_name` か（`value_is_type` のインスタンスの腕・組み込みの型でも protocol でもない名前）。
-    fn instance_class_is(&self, inst_rc: &std::rc::Rc<std::cell::RefCell<crate::interpreter::InstanceData>>, type_name: &str) -> TypeAnswer {
+    fn instance_class_is(&self, inst_rc: &crate::interpreter::InstRef, type_name: &str) -> TypeAnswer {
         use TypeAnswer::{Bound, Fixed};
         let inst = inst_rc.borrow();
         // ⚠ 単相化したクラスは `name` がテンプレートの名前（`Stack`）なので、`is Stack` は

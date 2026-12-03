@@ -130,9 +130,9 @@ pub(crate) unsafe fn write_clone(v: &Value, dst: *mut Value) {
             Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None => copy_plain(v, dst),
             // `Rc` 1 つ（8 バイト）の種類: 参照の数を足し、種類の番号と `Rc` を前半 16 バイトで写す（`clone` と同じ結果）
             Value::Instance(rc) => {
-                std::rc::Rc::increment_strong_count(std::rc::Rc::as_ptr(rc));
+                rc.increment_strong_count();
                 copy_plain(v, dst);
-                debug_assert!(matches!(&*dst, Value::Instance(r) if std::rc::Rc::ptr_eq(r, rc)), "Value::Instance is not in the first 16 bytes");
+                debug_assert!(matches!(&*dst, Value::Instance(r) if crate::interpreter::InstRef::ptr_eq(r, rc)), "Value::Instance is not in the first 16 bytes");
             }
             _ => std::ptr::write(dst, v.clone()),
         }

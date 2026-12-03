@@ -89,7 +89,7 @@ impl Interpreter {
             // ⚠ 「同じ enum か」は `hash_into` と同じく enum の名前で見る（別のモジュールの同名の
             //   enum は区別しない。既存の挙動）。
             (Value::Instance(a), Value::Instance(b)) => {
-                if Rc::ptr_eq(a, b) {
+                if crate::interpreter::InstRef::ptr_eq(a, b) {
                     return Ok(true);
                 }
                 let a_borrow = a.borrow();
@@ -549,7 +549,7 @@ impl Interpreter {
         Ok(match (a, b) {
             // 唯一の値（`Ellipsis`・タスク 6-11）は種類が同じなら同じ物（スレッドへ送った複製は別の `Rc` になる）。
             (Value::Instance(a), Value::Instance(b)) => {
-                Rc::ptr_eq(a, b) || {
+                crate::interpreter::InstRef::ptr_eq(a, b) || {
                     let (ka, kb) = (a.borrow().class.builtin, b.borrow().class.builtin);
                     ka == kb && Self::is_singleton_kind(ka)
                 }

@@ -177,8 +177,8 @@ pub enum Value {
     OverloadedFn(Vec<Rc<FnValue>>),
     /// クラス定義値。コンストラクタとして呼び出すとインスタンスを生成する。
     Class(Rc<ClassValue>),
-    /// クラスインスタンス値。`Rc<RefCell<...>>` により共有・可変参照する。
-    Instance(Rc<RefCell<InstanceData>>),
+    /// クラスインスタンス値。[`InstRef`] により共有・可変参照する（object_memory_plan.md 1-1）。
+    Instance(InstRef),
     /// 組み込み型名を保持する型値（`int`, `str`, `float`, `bool`）。
     /// ユーザー定義クラス型は `Value::Class` で表現する。
     Type(String),
@@ -493,11 +493,11 @@ impl Value {
                     .map(|slot| slot.as_ref().map(|(v, m)| (v.deep_clone(), *m)))
                     .collect();
                 // raw ブロックは POD なので clone = memcpy（class_id/flags/raw フィールドすべて保持）
-                Value::Instance(Rc::new(RefCell::new(InstanceData {
+                Value::Instance(InstRef::new(InstanceData {
                     raw: b.raw.clone(),
                     class: Rc::new(b.class.deep_clone()),
                     boxed_fields,
-                })))
+                }))
             }
             Value::Function(rc) => Value::Function(Rc::new(FnValue {
                 native: Default::default(),

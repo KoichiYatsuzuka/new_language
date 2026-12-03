@@ -3,6 +3,7 @@
 // 振り分けは `eval/builtins.rs` の `eval_builtin_evaled` の腕。ここには本体だけを置く。
 // 名前は 3 つの表に載せること（`BUILTIN_VALUE_NAMES`・`VM_BUILTIN_NAMES`・型検査の `RUNTIME_BUILTIN_NAMES`）。
 
+use crate::interpreter::InstRef;
 use crate::interpreter::{ClassValue, Interpreter, PairSource, Value};
 
 impl Interpreter {
@@ -1579,7 +1580,7 @@ impl Interpreter {
                 ..ClassValue::synthetic(class_name, crate::interpreter::value::alloc_class_id())
             });
             let inst = crate::interpreter::InstanceData::new_empty(class, 0);
-            Value::Instance(std::rc::Rc::new(std::cell::RefCell::new(inst)))
+            Value::Instance(InstRef::new(inst))
         })
         .clone()
     }

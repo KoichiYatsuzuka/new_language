@@ -1,5 +1,6 @@
 // native_api/callbacks/convert.rs — ハンドルと数値・bytes・ポインタ・C の構造体の変換と、C++ ブリッジの補助。
 
+use crate::interpreter::InstRef;
 use super::*;
 
 /// ネイティブの `int` を取り出す（C / Rust の整数の引数・ネイティブコンパイルの生成コードの開封）。
@@ -196,7 +197,7 @@ pub(super) extern "C" fn ar_make_raw_instance(cls_h: i64, ptr: *const u8, len: i
         crate::interpreter::InstanceData::from_c_bytes(class, bytes)
     });
     match r {
-        Ok(inst) => push_handle(Value::Instance(std::rc::Rc::new(std::cell::RefCell::new(inst)))),
+        Ok(inst) => push_handle(Value::Instance(InstRef::new(inst))),
         Err(e) => {
             set_argument_error(e);
             TL_NONE
@@ -230,7 +231,7 @@ pub(super) extern "C" fn ar_make_instance(cls_h: i64, handles: *const i64, n: i3
         let v = clone_value_at(unsafe { *handles.add(i) });
         inst.store_field(i, v, true);
     }
-    push_handle(Value::Instance(std::rc::Rc::new(std::cell::RefCell::new(inst))))
+    push_handle(Value::Instance(InstRef::new(inst)))
 }
 
 /// ハンドルの値の型名（エラーの表示用）。⚠ `None` / `True` / `False` / 小さい整数はアリーナに入らず番号で表す

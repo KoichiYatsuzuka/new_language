@@ -193,7 +193,7 @@ impl RawLayout {
 }
 
 
-/// クラスインスタンスの実行時データ。`Rc<RefCell<InstanceData>>` で共有・可変参照する。
+/// クラスインスタンスの実行時データ。[`InstRef`]（今の中身は `Rc<RefCell<InstanceData>>`）で共有・可変参照する。
 ///
 /// - `raw`: 連続ブロック。slot 0 = `[class_id: u32][flags: u32]`（リトルエンディアン
 ///   パッキング: バイト 0-3 = class_id, 4-7 = flags）。raw レイアウトを持つクラスでは

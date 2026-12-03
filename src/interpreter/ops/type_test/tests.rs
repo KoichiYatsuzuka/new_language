@@ -75,7 +75,7 @@ fn answers_are_dropped_when_the_binding_changes() {
     let mut foreign = (*class_a).deep_clone();
     foreign.module_name = Some(Rc::from("other"));
     let foreign = Rc::new(foreign);
-    let inst = Value::Instance(Rc::new(RefCell::new(crate::interpreter::InstanceData::new_empty(foreign.clone(), 0))));
+    let inst = Value::Instance(crate::interpreter::InstRef::new(crate::interpreter::InstanceData::new_empty(foreign.clone(), 0)));
     let bind = |interp: &mut Interpreter, v: Value| drop(interp.scopes[0].insert("A".to_string(), Var::Immutable(v)));
 
     let t = TypeTest::new(0, false);

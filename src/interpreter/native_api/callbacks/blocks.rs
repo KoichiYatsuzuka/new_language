@@ -246,7 +246,7 @@ pub(super) unsafe fn read_direct_desc<'a>(
 /// field 78 の本体: インスタンスのクラスが生成コードの表のとおりなら、先頭の塊の番地。
 #[inline(always)]
 fn instance_block(
-    rc: &std::rc::Rc<std::cell::RefCell<crate::interpreter::value::InstanceData>>,
+    rc: &crate::interpreter::value::InstRef,
     desc: *const crate::interpreter::value::DirectClassDesc,
     cell: *mut u64,
 ) -> *mut u64 {
@@ -263,7 +263,7 @@ fn instance_block(
     }
     // SAFETY: 塊（`Box<[u64]>`）はインスタンスが生きている間動かない（作るのは生成と深いコピーだけ）。
     // 生成コードは、この番地を使う間そのインスタンスを借りている者がいない所でだけ読み書きする（D-13 ④）。
-    unsafe { (*rc.as_ptr()).raw.as_mut_ptr() }
+    unsafe { (*rc.data_ptr()).raw.as_mut_ptr() }
 }
 
 /// [`instance_block`] のセルが外れたとき: 生成コードの表とクラスを突き合わせ、合えばセルを埋めて `true`。

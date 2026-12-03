@@ -1,7 +1,8 @@
 // classes/instantiate.rs — クラスのインスタンス化: instantiate / instantiate_evaled。
 
+use crate::interpreter::InstRef;
 use {
-    std::cell::RefCell, std::rc::Rc,
+    std::rc::Rc,
     crate::interpreter::{
         ClassValue, InstanceData,
         Interpreter, Value,
@@ -71,7 +72,7 @@ impl Interpreter {
                     None => {}
                 }
             }
-            let inst_rc = Rc::new(RefCell::new(inst));
+            let inst_rc = InstRef::new(inst);
             let args: Vec<Value> = evaled.drain(..).map(|(_, v, _)| v).collect();
             self.recycle_evaled(evaled);
             self.exc_set_args(&inst_rc, args)?;
@@ -83,7 +84,7 @@ impl Interpreter {
             let mut inst = Self::new_instance_data(&class);
             let r = self.store_auto_init(&plan.slots, &mut inst, |i| take_arg(&mut evaled, i));
             self.recycle_evaled(evaled);
-            return r.map(|()| Value::Instance(Rc::new(RefCell::new(inst))));
+            return r.map(|()| Value::Instance(InstRef::new(inst)));
         }
         match class.builtin {
             crate::interpreter::BuiltinClass::Ordinary => {}
@@ -105,7 +106,7 @@ impl Interpreter {
             }
         }
         let class = self.os_error_subclass_for(class, &evaled);
-        let inst_rc = Rc::new(RefCell::new(Self::new_instance_data(&class)));
+        let inst_rc = InstRef::new(Self::new_instance_data(&class));
         // 組み込みの例外の階層は `__init__` より先に `args` と `str(e)` を入れる（CPython の
         // `BaseException.__new__` と同じ・python_builtins_plan.md のタスク 4-2）。`__init__` を書かない
         // Python のクラスも、`super().__init__` を呼ばない `__init__` も、`args` は作るときの位置引数になる。
@@ -328,7 +329,7 @@ impl Interpreter {
             return None;
         }
         let mut inst = Self::new_instance_data(class);
-        Some(self.store_auto_init(&plan.slots, &mut inst, take).map(|()| Value::Instance(Rc::new(RefCell::new(inst)))))
+        Some(self.store_auto_init(&plan.slots, &mut inst, take).map(|()| Value::Instance(InstRef::new(inst))))
     }
 
     /// VM の呼び出し（呼ぶ物がクラス・位置引数だけ・speed_plan.md 3-5）: 合成した `__init__` の直接格納で作れるなら、積み場の引数 `args`
@@ -348,7 +349,7 @@ impl Interpreter {
         }
         let mut inst = Self::new_instance_data(class);
         let take = |i: usize| (std::mem::replace(&mut args[i], Value::None), (mut_mask >> i) & 1 == 1);
-        Some(self.store_auto_init(&plan.slots, &mut inst, take).map(|()| Value::Instance(Rc::new(RefCell::new(inst)))))
+        Some(self.store_auto_init(&plan.slots, &mut inst, take).map(|()| Value::Instance(InstRef::new(inst))))
     }
 
     /// 合成した `__init__` の直接格納で作れる引数か。偽は `__init__` を呼ぶ道へ回す: 名前つき引数・個数の違い・`__cast__` が

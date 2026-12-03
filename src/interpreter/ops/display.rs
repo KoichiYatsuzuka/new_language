@@ -95,7 +95,7 @@ impl Interpreter {
                     return exception_message(&inst).map(|m| self.display(&m)).unwrap_or_default();
                 }
                 let class_name = inst.class.name.clone();
-                let addr = Rc::as_ptr(i) as usize;
+                let addr = i.addr();
                 format!("<{} object at 0x{:x}>", class_name, addr)
             }
             // 組み込み関数を値として取り出したもの（`repr` / `len` …・タスク 1-7）は CPython と同じ表示。

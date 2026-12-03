@@ -129,7 +129,7 @@ impl Interpreter {
         Some(())
     }
 
-    pub(crate) fn freeze_instance(inst_rc: &Rc<RefCell<InstanceData>>) {
+    pub(crate) fn freeze_instance(inst_rc: &crate::interpreter::InstRef) {
         let mut inst = inst_rc.borrow_mut();
         inst.flags_or(crate::interpreter::value::INST_IMMUTABLE);
         // すべてのフィールドを不変に変更する（raw クラスは INST_IMMUTABLE フラグのみで足りる）
