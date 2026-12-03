@@ -571,6 +571,7 @@ impl TypeChecker {
             self.check_call_args(fname, &arg_data, args);
             self.bake_literal_defaults(fname, args, node_id);
             self.mark_trivial_fn_bind(fname, &arg_data, args, node_id);
+            self.bake_kw_order(fname, &arg_data, args, node_id);
         }
 
         if let Some(ref fname) = func_name {

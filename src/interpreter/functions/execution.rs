@@ -748,6 +748,15 @@ impl Interpreter {
         span_idx: u32,
         call_span: Option<&Span>,
     ) -> Result<crate::vm::run::EnterCall, String> {
+        // 名前つき引数を型検査が決めた並びで位置引数にした呼び出し（call_speed_plan.md 7-1）は、release では並びを信じる。debug ビルドは
+        // 並びを決めたときの仮引数の名前と、実際に呼ぶ関数の仮引数の名前を突き合わせる（`trivial_bind_chunk` と同じ扱い）
+        debug_assert!(
+            self.annotations.arg_order(node_id).is_none_or(|(_, names)| {
+                names.len() == fv.params.len() && names.iter().zip(&fv.params).all(|(n, p)| *n == p.name)
+            }),
+            "AstAnnotations::arg_order of a call to '{}' does not match its parameters",
+            fv.name
+        );
         let (chunk, plain) = match self.trivial_bind_chunk(&fv, &buf[split..], 0, mut_mask) {
             Some(c) => (c, PLAIN_NO_BIND),
             None => match Self::plain_chunk(&fv, &self.annotations, &buf[split..], 0) {

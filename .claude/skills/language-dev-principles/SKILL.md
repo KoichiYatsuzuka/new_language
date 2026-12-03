@@ -32,6 +32,11 @@ Phase R（AST 解決層）＋ Phase V（バイトコード VM）の系列（#1�
     release では実行時の確かめを飛ばして信じる。** その代わり debug ビルドは今までの確かめと突き合わせて止まる
     （`Interpreter::trivial_bind_chunk` の `debug_assert!`）。debug の exe で `gate/` を全部走らせて確かめること
     （リゾルバとコンパイラの採番の突き合わせと同じ扱い）。ほかの注釈は今までどおりヒントとして扱う。
+  - ⚠ **例外（利用者の決定 2026-12-04・call_speed_plan.md 7-1）: 名前つき引数が何番目の仮引数に渡るかは静的に決まることなので、型検査が
+    並びを示した呼び出し（`AstAnnotations::arg_order`）は、VM のコンパイラが位置引数の呼び出しとして出す**（実行時に名前で並べ直さない）。
+    載せるのは呼び先が静的に 1 つに決まる大域の名前の呼び出しで、並べても引数を評価する順が変わらないときだけ（`bake_kw_order`）。
+    debug ビルドは、実際に呼んだ関数の仮引数の名前と突き合わせて止まる（`Interpreter::vm_enter_fn_owned` の `debug_assert!`）。
+    5-4 と同じく、debug の exe で `gate/` を全部走らせて確かめること（`scan_examples.ps1 -Exe target\debug\arrow.exe`）。
   - ⚠ **例外（利用者の決定 2026-11-29・call_speed_plan.md 5-5）: `private` / `protected` のアクセスは静的に分かることなので、
     書いたアクセス（`obj.x`・`obj.m()`）は実行時に見ない**（`check_access_level` が見るのは名前が文字列の `getattr` /
     `hasattr` / `setattr` の間だけ・`Interpreter::access_dynamic`）。IC もアクセスレベルを問わず当てる。⚠ debug ビルドでも

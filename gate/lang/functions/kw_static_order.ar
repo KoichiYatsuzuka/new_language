@@ -1,0 +1,112 @@
+# kw_static_order.ar — 名前つき引数の呼び出しを、型検査が決めた仮引数の順の並び（`AstAnnotations::arg_order`・call_speed_plan.md 7-1）
+# で位置引数の呼び出しにしても、名前で並べ直す道（`CallKw`）と同じ結果になること。
+# 並びを載せるのは、呼び先が静的に 1 つに決まり、省いた既定値が全部文字どおりの値で、並べ直しても引数を評価する順が変わらない
+# ときだけ（動かしてよいのは文字どおりの値と、名前の読みどうし）。ここでは載る形と載らない形を並べ、どちらも書いた順に評価され、
+# 正しい仮引数に渡ることを確かめる: 局所変数・文字どおりの値・呼び出しを含む式・途中の既定値・式の既定値・`mut` の仮引数・
+# `__cast__`・再帰・大域の関数と同じ名前の仮引数（別の並びの関数が来る）・最上位の呼び出し。
+from ...lib.check import check_eq, emit, check_output
+
+class Wrapper:
+    let val: int
+
+    fn __cast__[int](let self) -> int:
+        return self.val
+
+mut G = 0
+
+fn tag(let s: str, let v: int) -> int:
+    emit(["eval", s])
+    return v
+
+fn set_g(let v: int) -> int:
+    G = v
+    return v
+
+fn sub(let x: int, let y: int) -> int:
+    return x - y
+
+fn three(let a: int, let b: int = 20, let c: int = 300) -> int:
+    return a * 10000 + b * 100 + c
+
+fn offset() -> int:
+    return 7
+
+fn with_expr_default(let a: int, let b: int = offset(), let c: int = 1) -> int:
+    return a * 100 + b * 10 + c
+
+fn push(mut xs: list[int], let v: int) -> int:
+    xs.append(v)
+    return len(xs)
+
+fn scale(let k: float, let x: float) -> float:
+    return k * x
+
+fn label(let name: str, let n: int, let loud: bool = False) -> str:
+    if loud:
+        return name.upper() + str(n)
+    return name + str(n)
+
+fn castme(let x: int, let k: int = 3) -> int:
+    return x * k
+
+fn rec(let n: int, let acc: int = 0) -> int:
+    if n == 0:
+        return acc
+    return rec(acc=acc + n, n=n - 1)
+
+fn leaf(let a: int, let b: int) -> int:
+    return a * 10 + b
+
+fn other(let b: int, let a: int) -> int:
+    return a * 100 + b
+
+fn via_param(let leaf: function[let int, let int]->int) -> int:
+    # 大域の `leaf` と同じ名前の仮引数: 実際に来る関数（`other`）の仮引数の名前で渡る
+    return leaf(a=1, b=2)
+
+fn in_function(let n: int) -> list[Any]:
+    mut out: list[Any] = []
+    mut i = 0
+    let x = 9
+    let y = 4
+    mut ys: list[int] = []
+    while i < n:
+        out = []
+        out.append(sub(y=y, x=x))
+        out.append(sub(y=3, x=x))
+        out.append(three(c=1, a=x))
+        out.append(three(x, c=y))
+        out.append(three(b=2, c=3, a=4))
+        out.append(with_expr_default(c=5, a=1))
+        out.append(push(v=i, xs=ys))
+        out.append(scale(x=2.0, k=1.5))
+        out.append(label(n=i, name="n"))
+        out.append(label(loud=True, n=i, name="n"))
+        out.append(castme(k=2, x=Wrapper(5)))
+        out.append(rec(n=4))
+        out.append(via_param(other))
+        i += 1
+    out.append(ys)
+    return out
+
+fn evaluation_order() -> list[int]:
+    mut out: list[int] = []
+    # 呼び出しを含む引数どうしは並べ直さない（書いた順に評価する）
+    out.append(sub(y=tag("y1", 1), x=tag("x1", 10)))
+    # 文字どおりの値は動かしてよい
+    out.append(sub(y=tag("y2", 2), x=20))
+    # 呼び出しと名前の読み: 先に書いた呼び出しが大域を書き換えてから読む
+    G = 0
+    out.append(sub(y=set_g(5), x=G))
+    # 書いた順が仮引数の順と同じなら式は何でもよい
+    out.append(sub(x=tag("x3", 30), y=tag("y3", 3)))
+    return out
+
+check_eq(in_function(3), [5, 6, 92001, 92004, 40203, 175, 3, 3.0, "n2", "N2", 10, 10, 102, [0, 1, 2]], "named arguments in a function")
+check_eq(evaluation_order(), [9, 18, 0, 27], "arguments are evaluated in the written order")
+check_output(["eval y1", "eval x1", "eval y2", "eval x3", "eval y3", ""], "the order of the evaluations")
+
+# 最上位（名前で引く呼び出し）
+let tx = 8
+check_eq(sub(y=1, x=tx), 7, "named arguments at the top level")
+check_eq(three(c=9, a=tx), 82009, "named arguments and a default at the top level")

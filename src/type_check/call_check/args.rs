@@ -136,6 +136,107 @@ impl TypeChecker {
         self.annotations.set_baked_defaults(node_id, values);
     }
 
+    /// 名前つき引数の呼び出しの、仮引数の順の並びを記録する（`AstAnnotations::arg_order`・call_speed_plan.md 7-1）。VM はこれを
+    /// 位置引数の呼び出しとして出す（実行時に名前を照らし合わせて並べ直さない）。呼び先の条件は [`Self::bake_literal_defaults`] と
+    /// 同じ（実行時に別の関数が来ない）。載せるのは:
+    /// - 名前つき引数が 1 つ以上あり、`*xs` / `**d` / 可変長の引数が無い。仮引数は 30 未満（`mut` の印のビットに収まる）。
+    /// - どの仮引数にもちょうど 1 つの引数か、文字どおりの既定値が渡る（知らない名前・重複・既定値の無い省略は型検査の誤りなので載せない）。
+    /// - 並べ直しても引数の式を評価する順が変わらない。⚠ 引数は書いた順に評価する（CPython と同じ）。仮引数の順に並べると順が
+    ///   入れ替わる 2 つの引数は、片方が文字どおりの値か、両方とも名前の読みのときだけ許す（どちらも何も書き換えず、誤りも出さない。
+    ///   呼び出しを含む式は、ほかの引数の名前の値を書き換えうる）。
+    ///
+    /// 束縛で何もしない呼び出し（[`Self::mark_trivial_fn_bind`] と同じ判定を、並べ直した順で）なら、それも記録する。
+    pub(in crate::type_check) fn bake_kw_order(
+        &mut self,
+        fname: &str,
+        arg_data: &[(Option<String>, InferredType)],
+        args: &[CallArg],
+        node_id: u32,
+    ) {
+        use crate::ast::ArgSource;
+        if node_id == 0 || arg_data.len() != args.len() || !args.iter().any(|a| matches!(a, CallArg::Keyword { .. })) {
+            return;
+        }
+        if args.iter().any(|a| !matches!(a, CallArg::Positional(_) | CallArg::Keyword { .. })) {
+            return;
+        }
+        if self.state.lookup(fname).is_some_and(|v| v.mutable || !matches!(v.ty, InferredType::Function { .. }))
+            || self.registry.template_params(fname).is_some_and(|p| !p.is_empty())
+        {
+            return;
+        }
+        let Some(sigs) = self.visible_fn_sigs(fname) else { return };
+        let [sig] = sigs.as_slice() else { return };
+        let n = sig.params.len();
+        if sig.variadic_type.is_some() || n >= 30 || args.len() > n {
+            return;
+        }
+        // 仮引数 i に渡す、書いた引数の番号
+        let mut at: Vec<Option<usize>> = vec![None; n];
+        for (j, a) in args.iter().enumerate() {
+            let i = match a {
+                CallArg::Positional(_) => j,
+                CallArg::Keyword { name, .. } => match sig.params.iter().position(|(p, _)| p == name) {
+                    Some(i) => i,
+                    None => return,
+                },
+                _ => return,
+            };
+            if i >= n || at[i].is_some() {
+                return;
+            }
+            at[i] = Some(j);
+        }
+        let mut order = Vec::with_capacity(n);
+        for (i, a) in at.iter().enumerate() {
+            match a {
+                Some(j) => order.push(ArgSource::Written(*j as u8)),
+                None => match sig.literal_defaults.get(i) {
+                    Some(Some(lit)) => order.push(ArgSource::Baked(*lit)),
+                    _ => return,
+                },
+            }
+        }
+        // 評価の順: 仮引数の順に並べたとき前後が入れ替わる 2 つの引数を確かめる
+        enum Kind {
+            Literal,
+            Name,
+            Other,
+        }
+        let kind = |e: &Expr| match e {
+            Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::Str(_) | Expr::None => Kind::Literal,
+            Expr::Ident { .. } => Kind::Name,
+            _ => Kind::Other,
+        };
+        let written: Vec<usize> = order
+            .iter()
+            .filter_map(|s| match s {
+                ArgSource::Written(j) => Some(*j as usize),
+                ArgSource::Baked(_) => None,
+            })
+            .collect();
+        for (p, &a) in written.iter().enumerate() {
+            for &b in &written[p + 1..] {
+                // 書いた順では b が先、仮引数の順では a が先
+                if a > b && !matches!((kind(args[a].expr()), kind(args[b].expr())), (Kind::Literal, _) | (_, Kind::Literal) | (Kind::Name, Kind::Name)) {
+                    return;
+                }
+            }
+        }
+        let types = order.iter().map(|s| match s {
+            ArgSource::Written(j) => arg_data[*j as usize].1.clone(),
+            ArgSource::Baked(crate::ast::ConstLit::Int(_)) => InferredType::Int,
+            ArgSource::Baked(crate::ast::ConstLit::Float(_)) => InferredType::Float,
+            ArgSource::Baked(crate::ast::ConstLit::Bool(_)) => InferredType::Bool,
+        });
+        let trivial = types.zip(&sig.params).all(|(a, (_, p))| Self::binds_trivially(&a, p.as_ref()));
+        let names = sig.params.iter().map(|(p, _)| p.clone()).collect();
+        self.annotations.set_arg_order(node_id, order, names);
+        if trivial {
+            self.annotations.set_trivial_bind(node_id);
+        }
+    }
+
     /// 束縛で何もしない関数の呼び出しなら記録する（`AstAnnotations::trivial_binds`・call_speed_plan.md 5-4）。呼び先の条件は
     /// [`Self::bake_literal_defaults`] と同じ（実行時に別の関数が来ない）。省いた既定値は焼き入れたものだけ数える（焼き入れなければ
     /// 並べ直す入口を通り、印は使われない）。

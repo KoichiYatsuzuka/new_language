@@ -12,7 +12,7 @@ VM で Arrow の関数を呼ぶ費用を、CPython（3.12）と同じ **約 20 n
   `call_value` 10.6 ns）ので対象外。ただし共有している実行時の関数（`Interpreter` の呼び出しの部品）を変えるときは、コンパイル済みの
   区間も測る。
 - 番号はこのファイルの中だけで決める（speed_plan.md の 3-x とは別）。
-- 状態: **中断**（2026-11-30・利用者の決定）。フェーズ 1〜6 で関数 195 → 41 ns（CPython の 1.94 倍）・メソッド 187〜193 → 65 ns（2.79 倍）・
+- 状態: **2026-12-04 にフェーズ 7 で再開**（利用者の指示: 静的に決まることを AST に書き入れる。7-1 は済み・採用は仮）。それまでは**中断**（2026-11-30・利用者の決定）。フェーズ 1〜6 で関数 195 → 41 ns（CPython の 1.94 倍）・メソッド 187〜193 → 65 ns（2.79 倍）・
   既定値を省く 401 → 46.5 ns（1.49 倍）まで来たところで、[speed_plan.md](speed_plan.md) のほかの大域のボトルネックに戻った（測定は
   [speed_vs_python_2026-11-30.md](../implementation_logs/speed_vs_python_2026-11-30.md)）。**残り**: 4-6（命令の単価・呼び出しに限らないので
   speed_plan.md の 3-13 へ移した）・5-1 の段階 2（モジュールの関数・見送り）・5-2（終わりの確認・行っていない）。残っている呼び出しの差は
@@ -379,6 +379,21 @@ CPython 3.12 の同じ呼び出しは 23.1 ns（空のループとの差・上�
 | # | 内容 | 前提 | 主な検査 |
 |---|---|---|---|
 | 6-1 | ✅ **段の記録（`vm::run::CallFrame`）を 160 → 104 バイトにする**（利用者の指示 2026-11-29）。① 関数の値（`fn_val`）を持たない: 戻り値の昇格は呼ばれる側のチャンクの印（`Chunk::ret_float`・`compile_fn_value` が `param_float` と一緒に決める）、メソッドの中で定義した関数のクラスの文脈（`FnValue::owner_class`）は受け手の欄（`self_val`）に `Value::Class` で置く（`class_context` が読む）。⇒ 呼ぶたびの `Rc` の増減が 1 組減る。② 呼んだ側の例外ハンドラとセルの `Vec`（空でも 48 バイト）を持たない: 段に入るとき、呼んだ側にどちらかがあるか呼ばれる側にセルがあるときだけ `Interpreter::vm_saved` へ退け（印 `CallFrame::saved`）、ふつうの呼び出しは空のハンドラの `Vec` をループの変数のまま呼ばれる側が使う。呼ばれる側のセルは `vm_next_cells` で渡す。降ろすときは退けた物を戻すか、ハンドラを空にする（`try` の中から戻ったときの残り・以前と同じく抜けの処理はしない）。大きさは `const` の表明で固定した（欄を足すと止まる）。⚠ 受け手（`self_val`）は残す: 5-5 の後はクラスの文脈の出どころで、`mut self` は束縛し直せるので枠の 0 番では代えられない。⚠ `float` の戻り値への `int` は型検査が止めるので Arrow のコードからは届かない（昇格は今までと同じ結果の書き方にしただけ）。**結果**（ループの先頭を揃えた `3747454c` を対照に・単価・負の対照 ±2〜3 ns）: `leaf` 47.4 → 41.0 ns・`leaf2` 52.9 → 46.3・既定値を省いた呼び出し 53.3 → 45.8・メソッド 72.8 → 64.4・`mut self` 109.6 → 99.1・private のフィールドを読むメソッド 75.1 → 65.9（① だけで −2〜9 ns、② でさらに −5〜7 ns）。60 操作（4 回）: `call_value` 1.18〜1.25x・`call_default` 1.13〜1.20x・`call_kwarg` 1.15〜1.18x・`call_closure` 1.16〜1.18x・`fib20_loop` 1.17〜1.18x・`call_trait` 1.10x。⚠ **遅くなったもの**: `try_noraise`（呼び出しの無い`try` のループ）が 4 回とも 0.74〜0.87x（12 → 14〜15 ns・① だけの版でも少し遅い）。`try` の命令は内側のループから外へ出て`exec_op` を通るので、ループの関数の生成コードの変化（配置）と見ている。退ける道を外へ出す（`#[cold]`）試作は、ほかの操作が広く動いて `call_closure` の改善が消えたので入れていない。`raise_catch` は 0.90〜1.00x で揺れの幅。候補: `SetupTry` / `PopTry` を内側のループで扱う（ハンドラの `Vec` を内側のループへ渡す）。テスト `gate/lang/functions/frame_record.ar` | 5-5 | 単価・`speed_modes -Ops`・`compare_outputs -A`・debug の `gate/`・`debug_session`・`repl_session`・`cargo test` |
+
+
+### フェーズ 7: 静的に決まることを AST に書き入れる（2026-12-04 に再開・利用者の指示）
+
+2026-12-04（`e3e41c83`・5600X）の内訳（`prof_stacks.ps1 -Ops`・`STACK_PROF_DETAIL=1` の番地を `llvm-symbolizer --inlining` で展開した関数に
+分けた。ns はループ 1 周の時間に割合を掛けた推定）: 名前で呼ぶ関数（`fn_call`・1 周 51 ns）は 内側のループの命令 17・関数を引いて段を積む 13
+（`vm_enter_global_fn` / `lookup` / `vm_push_frame` に薄く散る）・戻る 8.5・内側と外のループの行き来 8.5・段に切り替える 3。メソッド（`call_let_self_vec3`・
+74 ns）は呼び先を決める部分（`vm_enter_method`・`direct_method_with`・`call_method_op`）が 26。名前つき引数（`call_kwarg`・107 ns）は並べ直し
+（`vm_enter_fn_shaped`・`apply_shape`・`shape_order`・`call_kw_frames`・`eval_missing_defaults`）が約 49。`mut` → `let` の仮引数
+（`arg_mut_let_param`・98 ns）は重ならない引数の印を `HashMap` から SipHash で引く部分（`bind_call_arg`・`disjoint_args`・`direct_chunk`）が約 30。
+コンパイル済みは、`let self` のメソッドのフィールドの読み（`ar_get_float_field_ic` 7 ns）・関数の値（`ar_fn_typed_ptr` 7 ns）が残る。
+
+| # | 内容 | 前提 | 主な検査 |
+|---|---|---|---|
+| 7-1 | ✅ **名前つき引数が何番目の仮引数に渡るかを型検査が決めて AST に書き入れ、VM は位置引数の呼び出しとして出す**（利用者の指示 2026-12-04）。実行時は呼び出しの場所に照合の結果を覚えていた（`KwCall::plan`・speed_plan.md 3-10）が、毎回 `vm_enter_fn_shaped` で表を写し、引数を一時の並びへ移し替え、位置引数の速い道（`CallGlobal`・束縛の省略・`trivial_bind_chunk`）に乗らなかった。**入れたもの**: 型検査の `bake_kw_order` が、呼び先が静的に 1 つに決まる名前の呼び出し（`bake_literal_defaults` と同じ条件）で、名前つき引数があり、省いた既定値が全部文字どおりの値で、並べ直しても引数を評価する順が変わらない（入れ替わる 2 つの片方が文字どおりの値か、両方とも名前の読み）なら、仮引数の順の並び（`ast::ArgSource`: 書いた引数の番号か焼き入れる既定値）を `AstAnnotations::arg_order` に置く（束縛で何もしない並びなら `trivial_binds` も）。VM のコンパイラは大域の名前の呼び出し（`compile_global_call`）でだけそれを使い、仮引数の順に引数を積んで `CallGlobal` / `Call` を出す（局所変数・セルの関数は使わない: 大域の関数と同じ名前の仮引数に別の並びの関数が来うる。デバッガの REPL も使わない）。**決めたこと**（利用者の決定 2026-12-04）: 5-4 と同じく release は並びを信じ、debug ビルドは実際に呼ぶ関数の仮引数の名前と突き合わせて止まる（`vm_enter_fn_owned` の `debug_assert!`・language-dev-principles に追記）。**単価**（VM・空のループとの差・ns・前 → 後。既定の exe / 揃えた exe）: `call_kwarg` 105.9 → 44.0 / 121.1 → 45.8（CPython 31）。⚠ **区間とほかの操作は判定できていない**: 測った間、別のセッションのベンチマーク（`arrow.exe` が 1 コアを使い続けた）とほかのプログラムが動いていて、同じ exe 同士の対照が区間で 0.78〜1.15、操作の幾何平均で 0.95〜1.18 だった（**採用は仮**・静かなときに測り直す）。テスト:`gate/lang/functions/kw_static_order.ar`（局所変数・文字どおりの値・呼び出しを含む引数・途中の既定値・式の既定値・`mut` の仮引数・`__cast__`・再帰・大域の関数と同じ名前の仮引数・最上位。変更前の exe でも通る）。負の対照 3 個（並びの先頭 2 つを入れ替える・評価の順の確かめを外す・突き合わせの名前を逆にする〔debug の exe が止まる〕）がすべて落ちる。`compare_outputs` -A 928/928・`compare_bytecode` は名前つき引数を書いた8 ファイルだけ違う（`CALL_KW` → `CALL` / `CALL_GLOBAL`）・`compare_import_paths` 13/13・`compare_wasm_frontend` 1073/1073・debug の exe で `gate/`の全部（928）・`cargo test` 1480 | − | `call_kwarg`・区間・`kw_static_order.ar`・debug の exe で `gate/` |
 
 ## 6. 計測の手順
 
