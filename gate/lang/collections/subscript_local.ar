@@ -1,0 +1,54 @@
+# subscript_local.ar — 容器が局所変数の添字の読み `xs[k]`（speed_plan.md 3-8 の `SubscriptLocal`）が、`LoadLocal; <k>; Subscript` と
+# 同じ結果になること: リスト（負の位置・範囲外の誤り）・辞書（無い鍵の誤り）・文字列・組・`__getitem__` を持つクラス・入れ子の読み。
+# 容器を鍵の後に読むので、鍵の評価が局所変数を束縛し直しうる形（文を持つ式）は融合しない（`may_rebind_locals`）。⚠ 括弧の中では
+# 改行が読み飛ばされるので、本体を持つブロック式は添字に書けない（今は融合しない形を書く手段が無い・保守的な検査として残す）。
+from ...lib.check import check_eq
+
+class Grid:
+    mut cells: list[int]
+
+    fn __getitem__(let self, let k: int) -> int:
+        return self.cells[k] * 10
+
+fn list_reads(let xs: list[int], let i: int) -> list[int]:
+    return [xs[i], xs[i + 1], xs[-1], xs[0], xs[i * 2]]
+
+fn dict_reads(let d: dict[str, int], let k: str) -> int:
+    return d[k] + d["b"]
+
+fn str_reads(let s: str, let i: int) -> str:
+    return s[i] + s[-1]
+
+fn tuple_reads(let t: tuple[int, str], let i: int) -> str:
+    return str(t[0]) + t[1]
+
+fn custom(let g: Grid, let i: int) -> int:
+    return g[i] + g[0]
+
+fn nested(let m: list[list[int]], let i: int, let j: int) -> int:
+    return m[i][j] + m[j][i]
+
+fn out_of_range(let xs: list[int], let i: int) -> str:
+    try:
+        return str(xs[i])
+    except IndexError as e:
+        return "IndexError: " + str(e)
+
+fn missing(let d: dict[str, int], let k: str) -> str:
+    try:
+        return str(d[k])
+    except KeyError as e:
+        return "KeyError"
+
+mut k = 0
+while k < 2:
+    check_eq(list_reads([5, 6, 7, 8, 9], 1), [6, 7, 9, 5, 7], "list reads")
+    check_eq(dict_reads({"a": 1, "b": 2}, "a"), 3, "dict reads")
+    check_eq(str_reads("hello", 1), "eo", "str reads")
+    check_eq(tuple_reads((4, "x"), 0), "4x", "tuple reads")
+    check_eq(custom(Grid([1, 2, 3]), 2), 40, "__getitem__")
+    check_eq(nested([[1, 2], [3, 4]], 0, 1), 5, "nested reads")
+    check_eq(out_of_range([1, 2], 5), "IndexError: list index 5 out of range", "out of range")
+    check_eq(out_of_range([1, 2], -3), "IndexError: list index -3 out of range", "negative out of range")
+    check_eq(missing({"a": 1}, "z"), "KeyError", "missing key")
+    k += 1

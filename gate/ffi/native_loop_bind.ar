@@ -1,0 +1,58 @@
+# native_loop_bind.ar — コンパイル済みコードのループの中の束縛と、周の終わりに残す値（speed_plan.md 2-1）
+#
+# 文字列などの束縛は写さずに持ち、ループの本体で宣言した変数は周の終わりに残さず、作りたての値はその場で束縛する。
+# どれも、VM と同じ値・同じ複製になること。
+import test_modules.native_loop_bind_module as m
+from ..lib.check import check, check_eq
+
+check_eq(m.strings(3), ["item0!?", "item1!?", "item2!?", "item2", "item0!?"], "strings bound in a loop")
+check_eq(m.strings(0), ["none", ""], "no rounds")
+check_eq(m.strings(12)[-1], "item10!?", "a value kept from an earlier round")
+check_eq(m.with_break(3), "v3:3", "break / continue")
+check_eq(m.with_break(0), "v0:0", "break in the first round")
+check_eq(m.nested(2), "a0a0b0a0b1xa0ya0;a1a1b0a1b1xa1ya1;", "nested loops")
+check_eq(m.carry(4), "start-0-1-2-3", "a value carried to the next round")
+check_eq(m.carry_list(3), [[0, 1], [1, 3], [2, 3], [2, 3, 2]], "lists carried to the next round")
+check_eq(m.siblings(4), "s04s26", "the same name in sibling blocks")
+
+mut xs: list[int] = [1]
+mut b = m.Box(5, "t")
+check_eq(m.copies(xs, b), [
+    "[1][1, 100][[1], [1]]5",
+    "[1, 0][1, 0, 100][[1, 0], [1, 0]]6",
+    "[1, 0, 1]",
+], "bindings of mutable values are copies")
+check_eq(xs, [1, 0, 1], "the caller's list was changed only by the appends")
+check_eq(b.n, 7, "the caller's instance was changed")
+
+mut inner: list[int] = [3]
+mut held: list[list[int]] = [[1], [2]]
+mut pool: list[list[int]] = [[10], [20], [30]]
+check_eq(m.method_results(pool, held), ["[30]", "[20, 7]", "['a', 'b', 'c']['d', 'e', 'f']"], "results of built-in methods")
+check_eq(pool, [[10]], "pop removed the elements")
+check_eq(held, [[1, 5], [2]], "the other list")
+
+mut small: list[int] = [1, 2]
+mut large: list[int] = [4, 3]
+check_eq(m.builtin_results(small, large), ["[4, 3]", "[1, 2, 1]", "[3, 4]", "[1, 2, 8]", "[4, 3, 9]"], "results of built-in functions that return an argument are copied")
+check_eq([small, large], [[1, 2, 8], [4, 3, 9]], "the arguments keep their own changes")
+
+mut boxes: list[m.Box] = [m.Box(1, "p"), m.Box(2, "q")]
+check_eq(m.elements(boxes), ["1,50,2p", "2,50,3q"], "elements bound in a loop are copies")
+check_eq([boxes[0].n, boxes[1].n], [2, 3], "the elements themselves")
+
+check_eq(m.hooked(), [5, 105, 205], "__freeze__ that runs compiled code")
+check_eq(m.makes(5), 30, "instances made in a loop")
+mut tb = m.Box(0, "z")
+check_eq(m.text("abc", tb), "a<BAz>cCBAz", "text operations in a loop")
+check_eq(m.comp_in_loop(4), 22, "comprehensions in a loop")
+
+mut holder = m.Holder([5], m.Box(1, "in"), "h")
+check_eq(m.fields(holder), ["[5][5, 70]1h", "[5, 0][5, 0, 70]11h+"], "fields bound in a loop are copies")
+check_eq(str(holder.items) + str(holder.box.n) + holder.name, "[5, 0, 1]21h++", "the fields themselves")
+
+# 周の終わりの巻き戻しの形（speed_plan.md 2-30）
+check_eq(m.kept_shapes(3), ["outer3", "a012", "a012", "True", "4", "1003", "[0, 0, 1, 2, 2, 4]"], "kept values of several shapes")
+check_eq(m.kept_shapes(0), ["outer0", "a", "b", "False", "0", "1000", "[]"], "kept values without rounds")
+check_eq(m.nested_kept(2), "r00r01r0!r10r11r1!", "a value declared in the outer round")
+check_eq([m.many_kept(2), m.many_kept(0)], ["a01b01c01d01e01f01g01h01i01j01k01l01m01n01o01p01q01r01", "abcdefghijklmnopqr"], "more than 16 kept values")

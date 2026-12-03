@@ -3,7 +3,7 @@
 // 振り分けは `eval/builtins.rs` の `eval_builtin_evaled` の腕。ここには本体だけを置く。
 // 名前は 3 つの表に載せること（`BUILTIN_VALUE_NAMES`・`VM_BUILTIN_NAMES`・型検査の `RUNTIME_BUILTIN_NAMES`）。
 
-use crate::interpreter::{ClassValue, Interpreter, Value};
+use crate::interpreter::{ClassValue, Interpreter, PairSource, Value};
 
 impl Interpreter {
     /// `isinstance(x, spec)`（タスク 2-1）。CPython の `object_recursive_isinstance` と同じ考え方:
@@ -86,7 +86,7 @@ impl Interpreter {
         let mut it = args.into_iter();
         let (obj, name, default) = (it.next().expect("n >= 2"), it.next().expect("n >= 2"), it.next());
         let name = self.attr_name_arg(&name)?;
-        match (self.get_attr_val(obj, &name, None), default) {
+        match (self.with_dynamic_access(|me| me.get_attr_val(obj, &name, None)), default) {
             (Err(e), Some(d)) if self.is_attribute_error(&e) => Ok(d),
             (r, _) => r,
         }
@@ -99,7 +99,7 @@ impl Interpreter {
             .try_into()
             .map_err(|a: Vec<Value>| format!("TypeError: hasattr expected 2 arguments, got {}", a.len()))?;
         let name = self.attr_name_arg(&name)?;
-        match self.get_attr_val(obj, &name, None) {
+        match self.with_dynamic_access(|me| me.get_attr_val(obj, &name, None)) {
             Ok(_) => Ok(Value::Bool(true)),
             Err(e) if self.is_attribute_error(&e) => Ok(Value::Bool(false)),
             Err(e) => Err(e),
@@ -114,8 +114,17 @@ impl Interpreter {
             .try_into()
             .map_err(|a: Vec<Value>| format!("TypeError: setattr expected 3 arguments, got {}", a.len()))?;
         let name = self.attr_name_arg(&name)?;
-        self.set_attr_val(obj, &name, val)?;
+        self.with_dynamic_access(|me| me.set_attr_val(obj, &name, val))?;
         Ok(Value::None)
+    }
+
+    /// 名前が文字列の属性の読み書き（`getattr` / `hasattr` / `setattr`）の間だけ、アクセスの実行時の検査をする
+    /// （`Interpreter::access_dynamic`・call_speed_plan.md 5-5。型検査は名前が分からないので `private` / `protected` を見られない）。
+    fn with_dynamic_access<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let prev = std::mem::replace(&mut self.access_dynamic, true);
+        let out = f(self);
+        self.access_dynamic = prev;
+        out
     }
 
     /// 属性の名前の引数（`getattr` / `hasattr` / `setattr`）。文字列でなければ CPython と同じ `TypeError`。
@@ -420,7 +429,7 @@ impl Interpreter {
         let items: Vec<Value> = match &seq {
             Value::List(l) => l.borrow().iter().rev().cloned().collect(),
             Value::Tuple(t) => t.all_values().iter().rev().cloned().collect(),
-            Value::Str(s) => s.chars().rev().map(|c| Value::str(c.to_string())).collect(),
+            Value::Str(s) => s.chars().rev().map(|c| Value::char_str(c)).collect(),
             Value::Bytes(b) => b.iter().rev().map(|&x| Value::Int(x as i64)).collect(),
             Value::Dict(d) => d.borrow().all_keys().into_iter().rev().collect(),
             Value::FrozenList { .. } => self.drain_iterable(seq.clone())?.into_iter().rev().collect(),
@@ -436,14 +445,17 @@ impl Interpreter {
 
     /// `abs(x)`。int / float / bool・complex は大きさ（`hypot`）・`__abs__` を持つインスタンス。
     pub(crate) fn py_abs(&mut self, args: Vec<Value>) -> Result<Value, String> {
+        if let Some(r) = self.builtin_fast(super::FastBuiltin::Abs, &args) {
+            return Ok(r);
+        }
         let [x]: [Value; 1] = args
             .try_into()
             .map_err(|a: Vec<Value>| format!("TypeError: abs() takes exactly one argument ({} given)", a.len()))?;
         match &x {
-            Value::Int(n) => Ok(Value::Int(n.wrapping_abs())),
+            // 速い道に乗らなかった int は `abs(i64::MIN)`（open_bugs.md の #22）
+            Value::Int(n) => n.checked_abs().map(Value::Int).ok_or_else(|| crate::interpreter::ops::int_overflow(7)),
             Value::UInt(n) => Ok(Value::UInt(*n)),
             Value::Bool(b) => Ok(Value::Int(*b as i64)),
-            Value::Float(f) => Ok(Value::Float(f.abs())),
             Value::Complex(re, im) => Ok(Value::Float(re.hypot(*im))),
             Value::Instance(inst) if inst.borrow().class.methods.contains_key("__abs__") => {
                 self.eval_method_call_evaled(x.clone(), "__abs__", vec![])
@@ -618,7 +630,8 @@ impl Interpreter {
             if y == 0 {
                 return Err("ZeroDivisionError: integer division or modulo by zero".to_string());
             }
-            let (q, r) = (crate::interpreter::ops::py_floor_div(x, y), crate::interpreter::ops::py_mod(x, y));
+            let q = crate::interpreter::ops::py_floor_div(x, y).ok_or_else(|| crate::interpreter::ops::int_overflow(5))?;
+            let r = crate::interpreter::ops::py_mod(x, y);
             return Ok(self.vm_build_tuple(vec![Value::Int(q), Value::Int(r)]));
         }
         if let (Some(x), Some(y)) = (as_float(&a), as_float(&b)) {
@@ -694,12 +707,20 @@ impl Interpreter {
     /// 値を**安定に**並べ替える（`sorted` / `list.sort` の唯一の実装・タスク 3-2）。比較は `<` だけ（CPython と同じ）。
     /// `reverse=True` は CPython と同じく「逆にして並べ、また逆にする」ので、等しいものの順は保たれる。
     /// ⚠ 並べ方はボトムアップのマージソート（CPython は timsort）。全順序なら結果は同じ。比べられない値に
-    ///   当たったら、その比較の `TypeError` で止まる。
+    ///   当たったら、その比較の `TypeError` で止まる。比べる値が全部同じ組み込みの型なら [`sort_plain`]。
     pub(crate) fn py_sort_values(&mut self, items: Vec<Value>, key: Option<Value>, reverse: bool) -> Result<Vec<Value>, String> {
+        if key.is_none() {
+            if let Some(out) = sort_plain_copy(&items, reverse) {
+                return Ok(out);
+            }
+        }
         let mut pairs: Vec<(Value, Value)> = Vec::with_capacity(items.len());
         for item in items {
             let k = self.py_key_of(&key, &item)?;
             pairs.push((k, item));
+        }
+        if key.is_some() && sort_plain(&mut pairs, |(k, _)| k, reverse) {
+            return Ok(pairs.into_iter().map(|(_, v)| v).collect());
         }
         if reverse {
             pairs.reverse();
@@ -747,7 +768,23 @@ impl Interpreter {
             None => false,
         };
         reject_extra_kw("sorted", &kw)?;
-        let items = self.drain_iterable(it)?;
+        // 数だけ・文字列だけの列は、並びを写さずに鍵だけを並べる（`builtin_fast` の `sorted` と同じ）
+        if key.is_none() {
+            let fast = match &it {
+                Value::List(l) => sort_plain_copy(&l.borrow(), reverse),
+                Value::Tuple(t) => sort_plain_copy(t.all_values(), reverse),
+                _ => None,
+            };
+            if let Some(out) = fast {
+                return Ok(Value::List(std::rc::Rc::new(std::cell::RefCell::new(out))));
+            }
+        }
+        // 組み込みの列は、要素の並びをそのまま写す（イテレータで 1 つずつ取り出さない）
+        let items = match it {
+            Value::List(l) => l.borrow().clone(),
+            Value::Tuple(t) => t.all_values().to_vec(),
+            it => self.drain_iterable(it)?,
+        };
         let out = self.py_sort_values(items, key, reverse)?;
         Ok(Value::List(std::rc::Rc::new(std::cell::RefCell::new(out))))
     }
@@ -772,19 +809,27 @@ impl Interpreter {
     /// 途中で抜ければ残りは取り出さない・元と位置を共有する（`enumerate(g)` の後で `next(g)` は続き）・無限の列も使える。
     /// ⚠ 以前は元を**先に全部取り出して**から組の列を作っていた（無限の列で終わらず、元は空になっていた）。
     pub(crate) fn py_enumerate(&mut self, iterable: Value, start: i64) -> Result<Value, String> {
-        let src = self.py_eager_iter(iterable)?;
-        self.py_call_lazy("__py_enumerate", vec![src, Value::Int(start)], "enumerate")
+        let source = self.py_iter_state(iterable)?;
+        Ok(Self::pair_iterator(PairSource::Enumerate { source, next: start }))
+    }
+
+    /// 2 つの値の組を作る反復子の値（`enumerate` / `zip` / `for k, v in d.items()`・speed_plan.md 3-7）。
+    /// ⚠ `enumerate` / `zip` は、以前は Arrow で書いたジェネレータ（`__py_enumerate` / `__py_zip2`）で、1 つ取り出すたびに本体を再開していた。
+    pub(crate) fn pair_iterator(source: PairSource) -> Value {
+        Value::Generator(std::rc::Rc::new(std::cell::RefCell::new(crate::interpreter::GeneratorState::pairs(source))))
     }
 
     /// `zip(*iterables)`。**遅延**のジェネレータ（タスク 3-5）。取り出すたびに各列を前から順に 1 つ進め、どれかが
     /// 尽きたらそこで終わる（それより後ろの列は進めない・CPython と同じ）。
     /// ⚠ 以前は全部の列を**先に最後まで取り出して**いた（長い方・無限の列も回し切った）。
     pub(crate) fn py_zip(&mut self, iterables: Vec<Value>) -> Result<Value, String> {
-        let its = iterables.into_iter().map(|v| self.py_eager_iter(v)).collect::<Result<Vec<_>, _>>()?;
-        // 2 つの列（いちばん多い形）は専用の本体（行のリストと `tuple` を作らないぶん倍ほど速い・同じ意味）。
-        if let [a, b] = its.as_slice() {
-            return self.py_call_lazy("__py_zip2", vec![a.clone(), b.clone()], "zip");
+        let its = iterables.into_iter().map(|v| self.py_iter_state(v)).collect::<Result<Vec<_>, _>>()?;
+        // 2 つの列（いちばん多い形）は、組を作る Rust の反復子（3-7）。ほかは Arrow で書いたジェネレータ。
+        if let [first, second] = its.as_slice() {
+            let (first, second) = (first.clone(), second.clone());
+            return Ok(Self::pair_iterator(PairSource::Zip { first, second }));
         }
+        let its = its.into_iter().map(Value::Generator).collect();
         self.py_call_lazy(
             "__py_zip",
             vec![Value::List(std::rc::Rc::new(std::cell::RefCell::new(its)))],
@@ -814,7 +859,7 @@ impl Interpreter {
 
     /// 誤りが `StopIteration`（その子の `EndOfIteration` を含む）か。送出した例外（`raise StopIteration`）なら
     /// それを取り除く（`next(it, default)` が受け止めるので）。
-    fn is_stop_iteration(&mut self, e: &str) -> bool {
+    pub(crate) fn is_stop_iteration(&mut self, e: &str) -> bool {
         if e == crate::interpreter::RAISE_SENTINEL {
             let is_stop = matches!(
                 self.current_exception.as_ref().map(|r| &r.exception),
@@ -926,17 +971,14 @@ impl Interpreter {
             .try_into()
             .map_err(|a: Vec<Value>| format!("TypeError: {fname}() takes exactly one argument ({} given)", a.len()))?;
         if is_ord {
+            if let Some(n) = super::fast_ord(&x) {
+                return Ok(Value::Int(n));
+            }
             return match &x {
-                Value::Str(s) => {
-                    let mut cs = s.chars();
-                    match (cs.next(), cs.next()) {
-                        (Some(c), None) => Ok(Value::Int(c as i64)),
-                        _ => Err(format!(
-                            "TypeError: ord() expected a character, but string of length {} found",
-                            s.chars().count()
-                        )),
-                    }
-                }
+                Value::Str(s) => Err(format!(
+                    "TypeError: ord() expected a character, but string of length {} found",
+                    s.chars().count()
+                )),
                 other => Err(format!(
                     "TypeError: ord() expected string of length 1, but {} found",
                     self.type_name(other)
@@ -947,7 +989,7 @@ impl Interpreter {
         u32::try_from(i)
             .ok()
             .and_then(char::from_u32)
-            .map(|c| Value::str(c.to_string()))
+            .map(|c| Value::char_str(c))
             .ok_or_else(|| "ValueError: chr() arg not in range(0x110000)".to_string())
     }
 
@@ -1272,21 +1314,6 @@ gen __py_iter_call(f, sentinel) -> Any:
         yield v
         v = f()
 
-gen __py_enumerate(it, start) -> Any:
-    mut i = start
-    for x in it:
-        yield (i, x)
-        i = i + 1
-
-gen __py_zip2(a, b) -> Any:
-    for x in a:
-        mut y = None
-        try:
-            y = next(b)
-        except StopIteration:
-            break
-        yield (x, y)
-
 gen __py_zip(its) -> Any:
     mut going = len(its) > 0
     while going:
@@ -1319,7 +1346,9 @@ fn py_lazy_prelude(name: &str) -> Result<Value, String> {
         let mut slot = cell.borrow_mut();
         if slot.is_none() {
             let tokens = crate::lexer::Lexer::new(PY_LAZY_PRELUDE, "<py-prelude>").tokenize();
-            let stmts = crate::parser::Parser::new(tokens, None)
+            let mut parser = crate::parser::Parser::new(tokens, None);
+            parser.use_detached_node_ids();
+            let stmts = parser
                 .parse_program()
                 .map_err(|e| format!("RuntimeError: internal — the Python prelude does not parse: {e}"))?;
             let mut table = std::collections::HashMap::new();
@@ -1383,6 +1412,9 @@ impl Interpreter {
 
     /// 組み込みの `format(value, format_spec='')`（タスク 3-4）。文言は CPython と同じ。
     pub(crate) fn py_format(&mut self, args: Vec<Value>) -> Result<Value, String> {
+        if let Some(r) = self.builtin_fast(super::FastBuiltin::Format, &args) {
+            return Ok(r);
+        }
         let (v, spec) = match args.as_slice() {
             [v] => (v, ""),
             [v, Value::Str(s)] => (v, &**s),
@@ -1484,8 +1516,10 @@ impl Interpreter {
             // トレースバックのファイル名はクラスの名前（`File "<property>", line 29, in __set__`）。
             for (src, file) in [(PY_PROPERTY_SRC, "<property>")] {
                 let tokens = crate::lexer::Lexer::new(src, file).tokenize();
+                let mut parser = crate::parser::Parser::new(tokens, None);
+                parser.use_detached_node_ids();
                 stmts.extend(
-                    crate::parser::Parser::new(tokens, None)
+                    parser
                         .parse_program()
                         .map_err(|e| format!("RuntimeError: internal — a builtin class does not parse: {e}"))?,
                 );
@@ -1782,4 +1816,213 @@ pub(crate) fn py_open_form(
         Some(_) => return Err("TypeError: open() argument 'newline' must be str or None".to_string()),
     }
     Ok(Some(PyOpenForm { open_mode, append, binary, enc_int, mode }))
+}
+
+// ---------------------------------------------------------------------------
+// 並べ替えの速い道（speed_plan.md 2-15）
+// ---------------------------------------------------------------------------
+
+/// 比べる値（`key_of`）が全部 `int`・全部 `float`（NaN なし）・全部 `str` なら、並べて真。ほかは何もせずに偽。
+///
+/// 比べる型を 1 回だけ決めるので、比較のたびに `apply_binop_dyn`（値の写し・演算子の振り分け）を通らない。安定な並べ替えで、
+/// `reverse` でも等しいものの順は元のまま（CPython と同じ）。⚠ NaN は全順序でないので対象外（マージソートの比べる順で結果が決まる）。
+/// 数だけ・文字列だけの並び（`key` なし）を並べた新しい並び。ほかの並び（混ざった型・NaN・容器）は `None`（[`sort_plain`] と同じ対象・
+/// 同じ結果）。
+///
+/// 値の並びを写して 32 バイトの値ごと並べ替えず、鍵（`i64` / `f64` / 文字列への参照）だけを取り出して並べ、値を作り直す
+/// （speed_plan.md 2-33）。⚠ 以前は `sorted(xs)` が並びを写してから値ごと並べていた（16 個の `int` で、写しと並べ替えの本体が 4 割）。
+/// `int` は等しい値どうしを区別できないので安定でない並べ替え、`float`（`0.0` と `-0.0`）と文字列は安定な並べ替え（`reverse` も
+/// 等しいものの順を保つ: `sort_plain` と同じ）。
+pub(crate) fn sort_plain_copy(items: &[Value], reverse: bool) -> Option<Vec<Value>> {
+    match items.first() {
+        None => Some(Vec::new()),
+        Some(Value::Int(_)) => {
+            let mut ks = Vec::with_capacity(items.len());
+            for v in items {
+                let Value::Int(k) = v else { return None };
+                ks.push(*k);
+            }
+            if reverse {
+                ks.sort_unstable_by(|a, b| b.cmp(a));
+            } else {
+                ks.sort_unstable();
+            }
+            Some(ks.into_iter().map(Value::Int).collect())
+        }
+        Some(Value::Float(_)) => {
+            let mut ks = Vec::with_capacity(items.len());
+            for v in items {
+                match v {
+                    Value::Float(f) if !f.is_nan() => ks.push(*f),
+                    _ => return None,
+                }
+            }
+            let cmp = |a: &f64, b: &f64| a.partial_cmp(b).expect("no NaN");
+            if reverse {
+                ks.sort_by(|a, b| cmp(b, a));
+            } else {
+                ks.sort_by(cmp);
+            }
+            Some(ks.into_iter().map(Value::Float).collect())
+        }
+        Some(Value::Str(_)) => {
+            let mut ks: Vec<&crate::shared_text::SharedText> = Vec::with_capacity(items.len());
+            for v in items {
+                let Value::Str(s) = v else { return None };
+                ks.push(s);
+            }
+            if reverse {
+                ks.sort_by(|a, b| b.cmp(a));
+            } else {
+                ks.sort();
+            }
+            Some(ks.into_iter().map(|s| Value::Str(s.clone())).collect())
+        }
+        Some(_) => None,
+    }
+}
+
+fn sort_plain<T>(items: &mut [T], key_of: impl Fn(&T) -> &Value, reverse: bool) -> bool {
+    use std::cmp::Ordering;
+    fn by<T>(items: &mut [T], key_of: impl Fn(&T) -> &Value, reverse: bool, cmp: impl Fn(&Value, &Value) -> Ordering) {
+        if reverse {
+            items.sort_by(|a, b| cmp(key_of(b), key_of(a)));
+        } else {
+            items.sort_by(|a, b| cmp(key_of(a), key_of(b)));
+        }
+    }
+    let Some(first) = items.first() else { return true };
+    match key_of(first) {
+        Value::Int(_) if items.iter().all(|x| matches!(key_of(x), Value::Int(_))) => by(items, key_of, reverse, |a, b| match (a, b) {
+            (Value::Int(a), Value::Int(b)) => a.cmp(b),
+            _ => unreachable!("checked above"),
+        }),
+        Value::Float(_) if items.iter().all(|x| matches!(key_of(x), Value::Float(f) if !f.is_nan())) => {
+            by(items, key_of, reverse, |a, b| match (a, b) {
+                (Value::Float(a), Value::Float(b)) => a.partial_cmp(b).expect("no NaN"),
+                _ => unreachable!("checked above"),
+            })
+        }
+        Value::Str(_) if items.iter().all(|x| matches!(key_of(x), Value::Str(_))) => by(items, key_of, reverse, |a, b| match (a, b) {
+            (Value::Str(a), Value::Str(b)) => a.cmp(b),
+            _ => unreachable!("checked above"),
+        }),
+        _ => return false,
+    }
+    true
+}
+
+#[cfg(test)]
+mod sort_tests {
+    use super::*;
+
+    /// 速い道は、1 つずつ比べる安定な並べ替え（番号つきの参照実装）と同じ。混ざった型・NaN は対象外で、並びを変えない。
+    #[test]
+    fn plain_sort_is_stable_both_ways() {
+        let mut seed = 12345u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as i64
+        };
+        for n in [0usize, 1, 2, 15, 16, 20, 21, 33, 64, 500] {
+            for kind in 0..3 {
+                let keys: Vec<Value> = (0..n)
+                    .map(|_| match kind {
+                        0 => Value::Int(next() % 10 - 5),
+                        1 => Value::Float([0.0, -0.0, 1.5, -2.5, f64::INFINITY][(next() % 5) as usize]),
+                        _ => Value::str(["", "a", "aa", "b", "é", "日"][(next() % 6) as usize]),
+                    })
+                    .collect();
+                let less = |a: &Value, b: &Value| match (a, b) {
+                    (Value::Int(a), Value::Int(b)) => a < b,
+                    (Value::Float(a), Value::Float(b)) => a < b,
+                    (Value::Str(a), Value::Str(b)) => a < b,
+                    _ => unreachable!(),
+                };
+                for reverse in [false, true] {
+                    let mut items: Vec<(Value, usize)> = keys.iter().cloned().zip(0..).collect();
+                    assert!(sort_plain(&mut items, |(k, _)| k, reverse));
+                    // 挿入法（等しいものは後ろへ）
+                    let mut expected: Vec<(Value, usize)> = Vec::new();
+                    for x in keys.iter().cloned().zip(0..) {
+                        let at = expected
+                            .iter()
+                            .position(|(k, _)| if reverse { less(k, &x.0) } else { less(&x.0, k) })
+                            .unwrap_or(expected.len());
+                        expected.insert(at, x);
+                    }
+                    let order = |v: &[(Value, usize)]| v.iter().map(|(_, i)| *i).collect::<Vec<_>>();
+                    assert_eq!(order(&items), order(&expected), "kind {kind} of {n}, reverse {reverse}");
+                }
+            }
+        }
+        for mixed in [
+            vec![Value::Int(2), Value::Float(1.0)],
+            vec![Value::Float(2.0), Value::Float(f64::NAN), Value::Float(1.0)],
+            vec![Value::str("b"), Value::Int(1)],
+            vec![Value::Bool(true), Value::Bool(false)],
+            vec![Value::None, Value::None],
+        ] {
+            let mut items = mixed.clone();
+            assert!(!sort_plain(&mut items, |v| v, false));
+            assert_eq!(format!("{items:?}"), format!("{mixed:?}"));
+        }
+    }
+
+    /// 鍵だけを並べる道（speed_plan.md 2-33）は、安定な挿入法と同じ並び（`float` は `0.0` / `-0.0` の順まで・ビットで比べる）。
+    /// 混ざった型・NaN・ほかの種類は `None`。
+    #[test]
+    fn plain_sort_copy_agrees_with_the_stable_order() {
+        let mut seed = 777u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as i64
+        };
+        let bits = |v: &Value| match v {
+            Value::Int(n) => format!("i{n}"),
+            Value::Float(f) => format!("f{:x}", f.to_bits()),
+            Value::Str(s) => format!("s{s}"),
+            other => panic!("{other:?}"),
+        };
+        for n in [0usize, 1, 2, 15, 16, 20, 21, 33, 64, 500] {
+            for kind in 0..3 {
+                let keys: Vec<Value> = (0..n)
+                    .map(|_| match kind {
+                        0 => Value::Int(next() % 10 - 5),
+                        1 => Value::Float([0.0, -0.0, 1.5, -2.5, f64::INFINITY, f64::NEG_INFINITY][(next() % 6) as usize]),
+                        _ => Value::str(["", "a", "aa", "b", "é", "日"][(next() % 6) as usize]),
+                    })
+                    .collect();
+                let less = |a: &Value, b: &Value| match (a, b) {
+                    (Value::Int(a), Value::Int(b)) => a < b,
+                    (Value::Float(a), Value::Float(b)) => a < b,
+                    (Value::Str(a), Value::Str(b)) => a < b,
+                    _ => unreachable!(),
+                };
+                for reverse in [false, true] {
+                    let got = sort_plain_copy(&keys, reverse).expect("plain values");
+                    let mut expected: Vec<Value> = Vec::new();
+                    for x in keys.iter().cloned() {
+                        let at = expected.iter().position(|k| if reverse { less(k, &x) } else { less(&x, k) }).unwrap_or(expected.len());
+                        expected.insert(at, x);
+                    }
+                    let shown = |v: &[Value]| v.iter().map(bits).collect::<Vec<_>>();
+                    assert_eq!(shown(&got), shown(&expected), "kind {kind} of {n}, reverse {reverse}");
+                }
+            }
+        }
+        for mixed in [
+            vec![Value::Int(2), Value::Float(1.0)],
+            vec![Value::Float(1.0), Value::Int(2)],
+            vec![Value::Float(2.0), Value::Float(f64::NAN), Value::Float(1.0)],
+            vec![Value::Float(f64::NAN)],
+            vec![Value::str("b"), Value::Int(1)],
+            vec![Value::Int(1), Value::Bool(true)],
+            vec![Value::Bool(true), Value::Bool(false)],
+            vec![Value::None, Value::None],
+        ] {
+            assert!(sort_plain_copy(&mixed, false).is_none(), "{mixed:?}");
+            assert!(sort_plain_copy(&mixed, true).is_none(), "{mixed:?}");
+        }
+    }
 }

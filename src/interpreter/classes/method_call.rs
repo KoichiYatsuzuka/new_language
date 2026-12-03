@@ -49,8 +49,11 @@ impl Interpreter {
             return self.copy_value_uncounted(obj);
         }
 
-        // method IC 命中: plain 非 mut-self 単一メソッドを直接ディスパッチ（eval_method_call と同一）。
-        // ⚠ IC にはアクセスレベルも焼いてある（フィールドの R3 と同じ）。命中でも検査を飛ばさない（10-6）。
+        // method IC 命中: 単一メソッドを直接ディスパッチする（gen / native / static / class メソッドは IC に載らない）。
+        // ⚠ IC にはアクセスレベルも焼いてある（フィールドの R3 と同じ）。`check_access_level` は名前が文字列の形（`getattr` など）の
+        //   間だけ見る（ほかは型検査が確かめた・call_speed_plan.md 5-5）。
+        // ⚠ `mut self` のメソッドは、受け手が不変（`let` の束縛・`freeze` の後）なら当たりにしない（下の遅い道が誤りを出す）。
+        //   以前は `mut self` を IC に載せず、呼ぶたびにネイティブのメソッドの表・`gen` の表を引いていた（speed_plan.md 3-1）。
         if let Some(c) = cache {
             let class_id = inst_rc.borrow().class.class_id;
             if let Some((_, level)) = c.get(class_id) {
@@ -59,7 +62,10 @@ impl Interpreter {
                     self.check_access_level(&class, level, method_name)?;
                 }
                 if let Some(overloads) = class.methods.get(method_name) {
-                    if overloads.len() == 1 {
+                    let callable = overloads.len() == 1
+                        && (!overloads[0].params.first().is_some_and(|p| p.name == "self" && p.mutable)
+                            || inst_rc.borrow().flags() & crate::interpreter::value::INST_IMMUTABLE == 0);
+                    if callable {
                         let f = overloads[0].clone();
                         let r = self.exec_fn_evaled_recv(f, &evaled, Some(obj), recv_mut, method_name, call_span);
                         self.recycle_evaled(evaled);
@@ -75,6 +81,7 @@ impl Interpreter {
 
         // ⚠⚠ アクセス制御（フェーズ10 10-6）。以前はメソッド呼び出しだけ `private:` /
         //   `protected:` を見ておらず、クラスの外から private メソッドを**呼べた**（実測）。
+        //   ⚠ 実行時に見るのは名前が文字列の形の間だけ（`check_access_level`・型検査が `PrivateAccessError` にする・5-5）。
         //   属性として読む形（`a.audit`・`get_attr_val`）はもともと検査していた。
         //   gen メソッド・ネイティブメソッドも同じく止めるので、振り分けより前に置く。
         //   ⚠ 非公開のメソッドを持たないクラス（大半）は表を引かない（呼び出しの度に通る道）。
@@ -143,7 +150,7 @@ impl Interpreter {
         if callable_one {
             let f = Rc::clone(&overloads[0]);
             if let Some(c) = cache {
-                Self::fill_method_ic(c, &class, &f, n_overloads, level, method_name);
+                Self::fill_method_ic(c, &class, n_overloads, level, method_name);
             }
             let r = self.exec_fn_evaled_recv(f, &evaled, Some(obj), recv_mut, method_name, call_span);
             self.recycle_evaled(evaled);
@@ -171,7 +178,7 @@ impl Interpreter {
         }
         if callable.len() == 1 {
             if let Some(c) = cache {
-                Self::fill_method_ic(c, &class, &callable[0], n_overloads, level, method_name);
+                Self::fill_method_ic(c, &class, n_overloads, level, method_name);
             }
             self.exec_fn_evaled_recv(callable[0].clone(), &evaled, Some(obj), recv_mut, method_name, call_span)
         } else {
@@ -179,18 +186,15 @@ impl Interpreter {
         }
     }
 
-    /// method IC 充填（eval_method_call と同一条件: 単一 overload・非 mut-self・native なし）。
+    /// method IC 充填（単一 overload・native なし）。`mut self` も載せる（当たりの道が受け手の可変性を見る）。
     fn fill_method_ic(
         c: &crate::ast::AttrCache,
         class: &crate::interpreter::ClassValue,
-        f: &FnValue,
         n_overloads: usize,
         level: u8,
         method_name: &str,
     ) {
-        let self_is_mut = f.params.first().map(|p| p.name == "self" && p.mutable).unwrap_or(false);
         if n_overloads == 1
-            && !self_is_mut
             && crate::interpreter::native_api::lookup_native_method_ptr(class.class_id, method_name).is_none()
         {
             c.fill(class.class_id, 0, level);

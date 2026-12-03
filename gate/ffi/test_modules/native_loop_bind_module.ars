@@ -1,0 +1,77 @@
+class Box:
+    mut n: int
+    mut tag: str
+    fn __init__(mut self, n: int, tag: str) -> None:
+        ...
+
+
+class Hooked:
+    mut n: int
+    mut frozen: int
+    fn __freeze__(mut self) -> None:
+        ...
+    fn __init__(mut self, n: int, frozen: int) -> None:
+        ...
+
+
+fn strings(n: int) -> list[str]:
+    ...
+
+fn with_break(n: int) -> str:
+    ...
+
+fn nested(n: int) -> str:
+    ...
+
+fn carry(n: int) -> str:
+    ...
+
+fn carry_list(n: int) -> list[list[int]]:
+    ...
+
+fn siblings(n: int) -> str:
+    ...
+
+fn copies(mut xs: list[int], mut b: Box) -> list[str]:
+    ...
+
+fn method_results(mut pool: list[list[int]], mut held: list[list[int]]) -> list[str]:
+    ...
+
+fn builtin_results(mut a: list[int], mut b: list[int]) -> list[str]:
+    ...
+
+fn elements(mut bs: list[Box]) -> list[str]:
+    ...
+
+fn hooked() -> list[int]:
+    ...
+
+fn makes(n: int) -> int:
+    ...
+
+fn text(s: str, mut b: Box) -> str:
+    ...
+
+fn comp_in_loop(n: int) -> int:
+    ...
+
+class Holder:
+    mut items: list[int]
+    mut box: Box
+    mut name: str
+    fn __init__(mut self, items: list[int], box: Box, name: str) -> None:
+        ...
+
+
+fn fields(mut h: Holder) -> list[str]:
+    ...
+
+fn kept_shapes(n: int) -> list[str]:
+    ...
+
+fn nested_kept(n: int) -> str:
+    ...
+
+fn many_kept(n: int) -> str:
+    ...

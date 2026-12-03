@@ -1,0 +1,100 @@
+# set_index_local.ar — 容器が局所変数の添字への代入 `xs[k] = v` と複合代入 `xs[k] op= v`（speed_plan.md 3-8 の `SetIndexLocal`）が、
+# 容器を積む今までの道と同じ結果になること: リスト（負の位置・範囲外の誤り）・辞書（新しい鍵・`+=` で無い鍵の誤り）・スライスへの代入・
+# `__setitem__` / `__getitem__` を持つクラス・格納する値の写し・評価の順（値 → 鍵。複合代入は値 → 鍵（1 回・known_bugs.md #71）→
+# 読み → 書き）。
+from ...lib.check import check_eq, emit, check_output
+
+class Log:
+    mut seen: list[str]
+
+    fn __getitem__(let self, let k: int) -> int:
+        return k * 10
+
+    fn __setitem__(mut self, let k: int, let v: int) -> None:
+        self.seen.append(str(k) + "=" + str(v))
+
+class P:
+    mut x: int
+
+fn list_writes(let n: int) -> list[int]:
+    mut xs = [0, 0, 0, 0]
+    mut i = 0
+    while i < n:
+        xs[i] = i + 1
+        xs[-1] = 9
+        xs[i] += 10
+        xs[0] *= 2
+        i += 1
+    return xs
+
+fn dict_writes() -> dict[str, int]:
+    mut d: dict[str, int] = {"a": 1}
+    d["b"] = 2
+    d["a"] += 5
+    d["b"] -= 1
+    return d
+
+fn slice_write() -> list[int]:
+    mut xs = [1, 2, 3, 4]
+    xs[1:3] = [7, 8, 9]
+    return xs
+
+fn custom() -> list[str]:
+    mut g = Log([])
+    g[2] = 5
+    g[3] += 1
+    return g.seen
+
+fn stored_copy() -> int:
+    mut ps = [P(1)]
+    mut p = P(2)
+    ps[0] = p
+    p.x = 99
+    return ps[0].x
+
+fn out_of_range() -> str:
+    mut xs = [1, 2]
+    try:
+        xs[5] = 0
+        return "no error"
+    except IndexError as e:
+        return "IndexError"
+
+fn missing_key() -> str:
+    mut d: dict[str, int] = {"a": 1}
+    try:
+        d["z"] += 1
+        return "no error"
+    except KeyError as e:
+        return "KeyError"
+
+fn val(let tag: str, let v: int) -> int:
+    emit(["value", tag])
+    return v
+
+fn key(let tag: str, let k: int) -> int:
+    emit(["key", tag])
+    return k
+
+fn order() -> list[int]:
+    mut xs = [0, 0]
+    xs[key("a", 0)] = val("b", 5)
+    xs[key("c", 1)] += val("d", 3)
+    return xs
+
+mut k = 0
+while k < 2:
+    check_eq(list_writes(3), [88, 12, 13, 9], "list writes")
+    check_eq(dict_writes(), {"a": 6, "b": 1}, "dict writes")
+    check_eq(slice_write(), [1, 7, 8, 9, 4], "slice assignment")
+    check_eq(custom(), ["2=5", "3=31"], "__setitem__ and __getitem__")
+    check_eq(stored_copy(), 2, "the stored value is a copy")
+    check_eq(out_of_range(), "IndexError", "out of range")
+    check_eq(missing_key(), "KeyError", "+= on a missing key")
+    check_eq(order(), [5, 3], "order of evaluation")
+    k += 1
+
+check_output([
+    "value b", "key a", "value d", "key c",
+    "value b", "key a", "value d", "key c", "",
+], "the value is evaluated before the key, the key of += once")

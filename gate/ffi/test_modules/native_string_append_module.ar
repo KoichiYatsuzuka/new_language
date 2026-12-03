@@ -1,0 +1,92 @@
+# native_string_append_module.ar — native_string_append.ar のコンパイル済みモジュール（speed_plan.md 2-32）
+
+class Note:
+    mut text: str
+    mut count: int
+
+    fn add(mut self, let piece: str) -> str:
+        self.text += piece
+        self.count += 1
+        return self.text
+
+# 同じ文字列から枝分かれした変数（`let t = s` は持ち手を共有する）
+fn branches(let start: str) -> list[str]:
+    mut s = start
+    s += "c"
+    let t = s
+    s += "d"
+    mut u = t
+    u += "X"
+    mut v = t
+    v = v + "Y"
+    s += "é"
+    s += s
+    let w = t + "Z" + u
+    return [start, t, s, u, v, w]
+
+# 途中の値を全部残しながら伸ばす（`s += ..` と `s = s + ..`）
+fn prefixes(let pieces: list[str], let n: int) -> list[str]:
+    mut kept: list[str] = []
+    mut s = ""
+    mut i = 0
+    while i < n:
+        let before = s
+        if i % 2 == 0:
+            s += pieces[i % len(pieces)]
+        else:
+            s = s + pieces[i % len(pieces)]
+        kept.append(before)
+        i += 1
+    kept.append(s)
+    return kept
+
+# 数を含む連結で伸ばす
+fn numbers(let n: int) -> str:
+    mut s = ""
+    mut i = 0
+    while i < n:
+        s += str(i) + ","
+        s += f"{float(i) / 4.0};{i}|"
+        i += 1
+    return s
+
+fn extend(let s: str, let n: int) -> str:
+    mut r = s
+    mut i = 0
+    while i < n:
+        r += "x"
+        i += 1
+    return r
+
+# 呼び出し先・フィールド・リストの要素・辞書の鍵が持つ古い値は変わらない
+fn holders() -> list[str]:
+    mut s = "key"
+    s += "-"
+    mut d: dict[str, int] = {}
+    d[s] = 1
+    mut xs: list[str] = [s, s]
+    mut note = Note(s, 0)
+    let longer = extend(s, 3)
+    xs[0] += "a"
+    let first = note.add("b")
+    let second = note.add("c")
+    s += "end"
+    d[s] = 2
+    return [s, longer, xs[0], xs[1], first, second, note.text, str(d["key-"]), str(d["key-end"]), str(len(d))]
+
+# 長い文字列（64 KiB を超える）へ、数・文字列・文字を足す
+fn long_text(let n: int) -> list[int]:
+    mut s = ""
+    mut digits = 0
+    mut i = 0
+    while i < n:
+        s += "x"
+        s += str(i % 10)
+        s = s + "é"
+        digits += i % 10
+        i += 1
+    mut total = 0
+    for c in s:
+        if c != "x" and c != "é":
+            total += int(c)
+    return [len(s), digits, total]

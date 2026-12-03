@@ -17,7 +17,7 @@ use crate::ast::{Expr, Param, Stmt, Resolution};
 use crate::token::Span;
 
 use super::{
-    async_mgr, ClassValue, FnValue, InstanceData, NamespaceData, Value, Var,
+    async_mgr, ClassValue, FnValue, InstanceData, NameMap, NamespaceData, Value, Var,
 };
 
 /// `OSError` の系統だけが持つ欄（CPython の `OSError` の属性・known_bugs.md の #9）。⚠ Windows の `winerror` は持たない。
@@ -116,12 +116,12 @@ pub(super) fn make_error_class(class_name: &str, bases: Vec<String>) -> Rc<Class
 
     // フィールドの可変フラグ: `OSError` の欄のほかは `let`（不変）
     // フィールドレイアウト: message=0, code_context=1, file=2, line=3, col=4, args=5（`OSError` は errno=6 …）
-    let field_mutability: HashMap<String, bool> =
+    let field_mutability: NameMap<bool> =
         field_defaults.iter().map(|(name, _, mutable)| (name.clone(), *mutable)).collect();
     let field_mutability_vec: Vec<bool> = field_defaults.iter().map(|(_, _, mutable)| *mutable).collect();
 
     // field_index: own フィールド + Error:: trait エイリアス（`args` は `Error` trait に無い）
-    let mut field_index: HashMap<String, usize> = [
+    let mut field_index: NameMap<usize> = [
         ("message", 0usize),
         ("code_context", 1),
         ("file", 2),
@@ -144,7 +144,7 @@ pub(super) fn make_error_class(class_name: &str, bases: Vec<String>) -> Rc<Class
 
     Rc::new(ClassValue {
         bases,
-        methods: HashMap::new(),
+        methods: Default::default(),
         field_count: field_defaults.len(),
         field_defaults,
         field_mutability,
@@ -185,17 +185,19 @@ pub(super) fn empty_tuple() -> Value {
 pub(super) fn make_primitive_wrapper_class(name: &str, prim_type: &str) -> Rc<ClassValue> {
     let init_body = vec![Stmt::AttrAssign {
         target: Expr::Attr {
-            object: Box::new(Expr::Ident { name: "self".to_string(), node_id: 0, res: Resolution::Unresolved, span: Span::unknown() }),
+            object: Box::new(Expr::Ident { name: "self".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() }),
             attr: "value".to_string(),
             span: Span::unknown(),
             attr_span: Span::unknown(),
             cache: Default::default(),
             node_id: 0, // #16: 合成コード（注釈対象外）
         },
-        value: Expr::Ident { name: "value".to_string(), node_id: 0, res: Resolution::Unresolved, span: Span::unknown() },
+        value: Expr::Ident { name: "value".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() },
         span: crate::token::Span::unknown(),
     }];
     let init_fn = Rc::new(FnValue {
+        native: Default::default(),
+        capture_plan: Default::default(),
         globals: crate::interpreter::value::GLOBALS_OF_CALLER,
         owner_class: None,
         name: "__init__".to_string(),
@@ -223,12 +225,12 @@ pub(super) fn make_primitive_wrapper_class(name: &str, prim_type: &str) -> Rc<Cl
     qualname: None,
         group: None,
     });
-    let mut methods = HashMap::new();
+    let mut methods: NameMap<_> = Default::default();
     methods.insert("__init__".to_string(), vec![init_fn]);
     Rc::new(ClassValue {
         methods,
-        field_mutability: HashMap::from([("value".to_string(), true)]),
-        field_index: HashMap::from([("value".to_string(), 0usize)]),
+        field_mutability: NameMap::from_iter([("value".to_string(), true)]),
+        field_index: NameMap::from_iter([("value".to_string(), 0usize)]),
         field_count: 1,
         field_mutability_vec: vec![true],
         // ⚠ ID は名前ごとに 1 つ（known_bugs.md #30・`builtin_class_id`）
@@ -249,15 +251,15 @@ pub(super) fn make_builtin_enum_class(name: &str, variants: &[(&str, i64)]) -> R
     // ⚠ ID は名前ごとに 1 つ（known_bugs.md #30・`builtin_class_id`）。メンバーのクラスは enum と同じ名前なので鍵を分ける
     let item_cls_id = crate::interpreter::value::builtin_class_id(&format!("{name}.<member>"));
     let item_cls = Rc::new(ClassValue {
-        field_mutability: HashMap::from([("value".to_string(), false)]),
-        field_index: HashMap::from([("value".to_string(), 0usize)]),
+        field_mutability: NameMap::from_iter([("value".to_string(), false)]),
+        field_index: NameMap::from_iter([("value".to_string(), 0usize)]),
         field_count: 1,
         field_mutability_vec: vec![false],
         enum_of: Some(name.to_string()),
         ..ClassValue::synthetic(name.to_string(), item_cls_id)
     });
     // 各バリアントをインスタンスとして生成し class_vars に登録
-    let mut class_vars: HashMap<String, Value> = HashMap::new();
+    let mut class_vars: crate::interpreter::NameIndexMap<Value> = Default::default();
     for (variant_name, int_val) in variants {
         let mut data = InstanceData::new_empty(item_cls.clone(), 0);
         data.store_field(0, Value::Int(*int_val), false);

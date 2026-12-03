@@ -1,0 +1,42 @@
+# let_field_contents.ar — `let` フィールドの中身は書き換えられないが、読む・写しを作る・`let` の仮引数に渡すのは通る
+# （embedded_let_plan.md D-1）
+#
+# 禁止の形（中身の書き換え）は let_field_contents_error.ar
+from ...lib.check import check_eq
+
+class V:
+    mut x: float
+    mut y: float
+
+    fn dot(let self, let o: V) -> float:
+        return self.x * o.x + self.y * o.y
+
+    fn bump(mut self) -> None:
+        self.x = self.x + 1.0
+
+class P:
+    let a: V
+    let items: list[int]
+    mut b: V
+
+    fn total(let self) -> float:
+        return self.a.x + self.a.y + float(len(self.items))
+
+    fn move(mut self) -> None:
+        self.b.bump()                   # mut フィールドの中身は書き換えられる
+
+fn vsum(let v: V) -> float:
+    return v.x + v.y
+
+mut p = P(V(1.0, 2.0), [1, 2, 3], V(3.0, 4.0))
+check_eq([p.a.x, p.a.y, p.items[1], p.total()], [1.0, 2.0, 2, 6.0], "reads")
+check_eq([vsum(p.a), p.a.dot(p.b)], [3.0, 11.0], "let arguments and let-self methods")
+# 写しは書き換えられる（親の中身は変わらない）
+mut w = p.a
+w.bump()
+mut xs = p.items
+xs.append(4)
+check_eq([w.x, p.a.x, len(xs), len(p.items)], [2.0, 1.0, 4, 3], "mut copies of let fields")
+p.move()
+p.b = V(0.0, 0.0)
+check_eq([p.b.x, p.a.x], [0.0, 1.0], "mut fields can still change")

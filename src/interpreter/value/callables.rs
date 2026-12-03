@@ -1,7 +1,7 @@
 // value/callables.rs — 関数・クラス・インスタンス値型: CapturedVar / FnValue / Generator/Template 各種 / ClassValue(+impl)。
 
 use {
-    std::cell::RefCell, std::collections::{HashMap, HashSet}, std::rc::Rc,
+    std::cell::RefCell, std::collections::HashMap, std::rc::Rc,
     crate::ast::{Accessibility, Param, Stmt},
 };
 use super::*;
@@ -51,7 +51,7 @@ impl FnGroup {
     /// `j` 番目のメンバーの、組つきの関数の値。
     pub fn member_value(self: &Rc<Self>, j: usize) -> Value {
         match &self.members[j] {
-            GroupMember::Fn(f) => Value::Function(Rc::new(FnValue { group: Some(self.clone()), ..(**f).clone() })),
+            GroupMember::Fn(f) => Value::Function(Rc::new(FnValue { native: Default::default(), group: Some(self.clone()), ..(**f).clone() })),
             GroupMember::Gen(g) => {
                 Value::GeneratorFn(Rc::new(GeneratorFnValue { group: Some(self.clone()), ..(**g).clone() }))
             }
@@ -114,7 +114,7 @@ pub struct GenProducer {
     pub(crate) buf: Vec<Value>,
     /// 再開位置・例外ハンドラ・セル表。
     pub(crate) frame: crate::vm::run::Frame,
-    /// メソッドのときの所属クラス（再開のたび `current_class` を張り直す）。
+    /// メソッドのときの所属クラス（再開のたび入口のクラスの文脈〔`Interpreter::enter_class`〕を張り直す）。
     pub(crate) self_class: Option<std::rc::Rc<super::ClassValue>>,
     /// 定義したモジュールの大域（再開のたびに張り直す・[`FnValue::globals`]）。
     pub(crate) globals: u32,
@@ -164,9 +164,70 @@ pub struct GeneratorState {
     /// `py_iter` から取り出した要素を照合する宣言の型（`for x in pl`・`pl: py_list[int]`・pandas_import_plan.md の 2-12）。
     /// 型検査が回す式に載せた型（注釈の `py_iters`）を、反復子を作るときに付ける（`Interpreter::make_for_iterator_checked`）。
     pub(crate) py_check: Option<Rc<crate::type_check::InferredType>>,
+    /// 2 つの値の組を 1 つずつ作る反復子（`enumerate`・2 つの列の `zip`・`for k, v in d.items()`・speed_plan.md 3-7）。
+    /// **尽きたら `None`**。
+    /// 進めるのは `Interpreter::gen_next_pair` だけ（進めている間は取り出してあり、`running` が真）。
+    pub(crate) pairs: Option<Box<PairSource>>,
+}
+
+/// 2 つの値の組を 1 つずつ作る反復子（[`GeneratorState::pairs`]）。組（`tuple`）を作るかは取り出す側が決める
+/// （`for a, b in ..` は作らない）。
+///
+/// 渡した値は持たない。以前は Arrow で書いたジェネレータで、止まっている本体の変数が最後の要素を持っていたが、共有の数で変わるのは
+/// 写しを省くかだけで、`__copy__` を持つクラスの値は省かない（`copy_value_held`）ので、呼ばれる回数は変わらない。
+#[derive(Debug)]
+pub(crate) enum PairSource {
+    /// `enumerate(source, start)`: `next` は次の番号。
+    Enumerate { source: Rc<RefCell<GeneratorState>>, next: i64 },
+    /// `zip(first, second)`。`first` が尽きたら `second` は進めない。
+    Zip { first: Rc<RefCell<GeneratorState>>, second: Rc<RefCell<GeneratorState>> },
+    /// `for k, v in d.items()` の、回り始めたときの辞書の写し（`d.items()` のリストと同じく、途中で辞書を変えても変わらない）。
+    /// `index` は次の位置。
+    Items { entries: Vec<(Value, Value)>, index: usize },
+}
+
+impl PairSource {
+    /// 手元に並んでいる値だけで 1 つ進められるなら（利用者のコードも CPython も呼ばない）、2 つの値を `out` の後ろへ足して真。
+    /// 偽なら何も進めていない（呼ぶ側が `Interpreter::gen_next_pair` の一般の道で進める。尽きたときもこちら）。
+    #[inline]
+    pub(crate) fn step_ready(&mut self, out: &mut Vec<Value>) -> bool {
+        match self {
+            PairSource::Items { entries, index } => {
+                let Some((k, v)) = entries.get(*index) else { return false };
+                out.push(k.clone());
+                out.push(v.clone());
+                *index += 1;
+            }
+            PairSource::Enumerate { source, next } => {
+                let Ok(mut s) = source.try_borrow_mut() else { return false };
+                let Some(x) = s.take_ready() else { return false };
+                out.push(Value::Int(*next));
+                out.push(x.clone());
+                *next = next.wrapping_add(1);
+            }
+            PairSource::Zip { .. } => return false,
+        }
+        true
+    }
 }
 
 impl GeneratorState {
+    /// 手元に並んでいる次の値（あれば位置を進める）。⚠ 並んでいる値を先に渡す規則はここだけ（`Interpreter::gen_next` も使う）。
+    #[inline]
+    pub(crate) fn take_ready(&mut self) -> Option<&Value> {
+        if self.poisoned {
+            return None;
+        }
+        let v = self.values.get(self.index)?;
+        self.index += 1;
+        Some(v)
+    }
+
+    /// 2 つの値の組を 1 つずつ作る反復子（3-7）。
+    pub(crate) fn pairs(source: PairSource) -> Self {
+        GeneratorState { pairs: Some(Box::new(source)), ..Self::materialized(Vec::new()) }
+    }
+
     /// CPython の反復子から 1 つずつ取り出すイテレータ（2-4）。
     pub(crate) fn python(iterator: PyObjHandle) -> Self {
         GeneratorState { py_iter: Some(iterator), ..Self::materialized(Vec::new()) }
@@ -177,7 +238,7 @@ impl GeneratorState {
     /// ⚠ フィールドを直接並べる形は 14 箇所あり、B13 だけで 3 回（`producer` /
     /// `running` / `poisoned`）全箇所を触った。**新しいフィールドはここだけ**で済ませる。
     pub(crate) fn materialized(values: Vec<Value>) -> Self {
-        GeneratorState { values, index: 0, producer: None, running: false, poisoned: false, py_iter: None, py_check: None }
+        GeneratorState { values, index: 0, producer: None, running: false, poisoned: false, py_iter: None, py_check: None, pairs: None }
     }
 }
 
@@ -267,6 +328,48 @@ pub struct FnValue {
     /// **続けて定義した入れ子の関数の組**（[`FnGroup`]・name_scope_plan.md の 3-3）。組でなければ `None`。
     /// 組の相手の名前（`CapturedVar::Sibling`）は呼び出すときにここから引く。
     pub group: Option<Rc<FnGroup>>,
+    /// コンパイル済みモジュールの最上位の関数なら、その入口（speed_plan.md 2-12）。モジュールを読み込んだ後に付ける
+    /// （`exec_module`）。コンパイル済みコードが関数の値を呼ぶとき（`ar_call_fn` / `ar_fn_typed_ptr`）に、本体を VM で走らせずに
+    /// 使う。⚠ スレッドへ送る `deep_clone` では付けない（今までどおり VM で走る・結果は同じ）。
+    pub native: std::cell::OnceCell<std::sync::Arc<crate::interpreter::NativeFnRef>>,
+    /// 捕捉した変数を枠へ置く表（[`CapturePlan`]・`Interpreter::bind_captures` が最初の呼び出しで作る・call_speed_plan.md 5-1）。
+    /// ⚠ `captured_env` は作った後に変わらないので、表も変わらない。チャンクが変わったら作り直す（[`CapturePlan::matches`]）。
+    /// ⚠ スレッドへ送る `deep_clone` では空にする（`Rc` を持ち出さない）。
+    pub capture_plan: std::cell::RefCell<Option<CapturePlan>>,
+}
+
+/// 捕捉した変数を枠へ置く表（[`FnValue::capture_plan`]）。呼ぶたびに `captured_env`（`HashMap<String, _>`）を名前で引くと、
+/// 文字列の SipHash だけでクロージャの呼び出しの約 25% だった（call_speed_plan.md 5-1）。
+/// 項目は `Chunk::captured_slots` と同じ並びで、作ったときのチャンクの名前の番地を持つ（違うチャンクには使わない）。
+/// ⚠ 表は 2 回目の呼び出しで作る（1 回目は `warm` の無い空の印だけを置き、名前で引く）。作るたびに 1 度呼ぶだけのクロージャ
+///   （速度の調査のベンチの 60 操作の make_closure_loop）で、表の確保が 1 回の名前引きより重かった（+20 ns）。
+#[derive(Debug, Clone)]
+pub struct CapturePlan {
+    pub items: Vec<(u16, *const u8, CaptureSource)>,
+    /// 表を作り終えたか（偽なら 1 回呼ばれた印だけ）。
+    pub warm: bool,
+}
+
+/// 捕捉した変数の値の出どころ（[`CapturePlan`]）。
+#[derive(Debug, Clone)]
+pub enum CaptureSource {
+    /// 作ったときの値（`CapturedVar::Immutable`・定義したときに写してある）。
+    Value(Value),
+    /// 自分（自己再帰・`CapturedVar::SelfFn`）。⚠ 値を持つと循環するので印だけ。
+    SelfFn,
+    /// 組の相手（`CapturedVar::Sibling`）。
+    Sibling(usize),
+    /// 置かない（`captured_env` に無い・可変の捕捉〔セル〕・組の無い相手）。
+    Skip,
+}
+
+impl CapturePlan {
+    /// この表が `slots`（チャンクの `captured_slots`）から作ったものか（欄の番号と名前の番地が全部同じ）。
+    pub fn matches(&self, slots: &[(String, u16)]) -> bool {
+        self.warm
+            && self.items.len() == slots.len()
+            && self.items.iter().zip(slots).all(|((s, p, _), (name, slot))| s == slot && *p == name.as_ptr())
+    }
 }
 
 /// 束縛メソッドの中身（`obj.method` を値として読んだもの・python_builtins_plan.md のタスク 1-8 / 1-10）。
@@ -315,7 +418,7 @@ fn receiver_ptr(v: &Value) -> Option<*const ()> {
         Value::Bytes(b) => Some(Rc::as_ptr(b) as *const u8 as *const ()),
         Value::Generator(r) => Some(Rc::as_ptr(r) as *const ()),
         Value::FrozenList { state, .. } => Some(Rc::as_ptr(state) as *const ()),
-        Value::Str(s) => Some(Rc::as_ptr(s) as *const u8 as *const ()),
+        Value::Str(s) => Some(s.identity_ptr()),
         _ => None,
     }
 }
@@ -336,6 +439,8 @@ impl FnValue {
             BoundTarget::Builtin(n) => (n.clone(), Vec::new(), None, GLOBALS_OF_CALLER),
         };
         Rc::new(FnValue {
+            native: Default::default(),
+            capture_plan: Default::default(),
             name,
             params,
             body: Rc::from(Vec::<Stmt>::new()),
@@ -410,6 +515,10 @@ pub enum FieldCheck {
     Trait(std::rc::Rc<str>),
     /// protocol 型。**構造的**に満たすかを見る（必須メンバーが全て在ること）。
     Protocol(std::rc::Rc<[String]>),
+    /// 型引数つきの型（`list[int]` / `Union[...]` / `dict[str, int]`）。Arrow の格納では照合しない（`None` と同じ・要素まで見るのは
+    /// 代入ごとには重い）。Python がフィールドへ書いた値だけを、この宣言の型と照合する（`Interpreter::check_python_field`・
+    /// open_bugs.md の #21。Python の値は型検査を通っていない）。
+    Typed(std::rc::Rc<crate::type_check::InferredType>),
 }
 
 impl FieldCheck {
@@ -420,6 +529,7 @@ impl FieldCheck {
             FieldCheck::Class(n) => FieldCheck::Class(std::rc::Rc::from(&**n)),
             FieldCheck::Trait(n) => FieldCheck::Trait(std::rc::Rc::from(&**n)),
             FieldCheck::Protocol(ms) => FieldCheck::Protocol(std::rc::Rc::from(ms.to_vec())),
+            FieldCheck::Typed(t) => FieldCheck::Typed(std::rc::Rc::new((**t).clone())),
         }
     }
 }
@@ -464,18 +574,19 @@ pub struct ClassValue {
     pub class_id: u32,
     pub bases: Vec<String>,
     /// メソッド名 → オーバーロード候補リスト のマップ。
-    pub methods: HashMap<String, Vec<Rc<FnValue>>>,
+    pub methods: crate::interpreter::NameMap<Vec<Rc<FnValue>>>,
     /// `gen` 定義のジェネレータメソッド（例: `gen __iter__(self) -> T:`）。
-    pub gen_methods: HashMap<String, Rc<GeneratorFnValue>>,
+    pub gen_methods: crate::interpreter::NameMap<Rc<GeneratorFnValue>>,
     /// 初期値付き `mut`/`let` フィールドの (名前, デフォルト値, 可変フラグ) リスト。
     pub field_defaults: Vec<(String, Value, bool)>,
     /// `const` クラス変数。全インスタンスで共有され、代入は不可。
-    pub class_vars: HashMap<String, Value>,
+    /// ⚠ クラスを作った後は増減しないので、クラスの番号と入れた順の番号で 1 つに決まる（`Interpreter::class_member_at`）。
+    pub class_vars: crate::interpreter::NameIndexMap<Value>,
     /// フィールド名 → 可変フラグ のマップ。初期値なしフィールドを初回代入するときに参照する。
-    pub field_mutability: HashMap<String, bool>,
+    pub field_mutability: crate::interpreter::NameMap<bool>,
     /// フィールド名 → Vec インデックス のマップ。own フィールド名・trait 修飾名（`"Trait::field"`）の両方を含む。
     /// `InstanceData.fields` Vec への O(1) アクセスに使用する。
-    pub field_index: HashMap<String, usize>,
+    pub field_index: crate::interpreter::NameMap<usize>,
     /// `InstanceData.fields` Vec のスロット総数。
     pub field_count: usize,
     /// スロットインデックス → 元の可変フラグ（クラス定義時の宣言による）。`copy()` のフリーズ解除に使用。
@@ -512,15 +623,15 @@ pub struct ClassValue {
     /// ⚠ `field_mutability_vec` / `field_tags` と**同じ順序・同じ個数**。
     pub field_checks: Vec<FieldCheck>,
     /// フィールド名 → アクセス可能性 のマップ。プライベート・保護フィールドのアクセス制御に使用する。
-    pub field_access: HashMap<String, Accessibility>,
+    pub field_access: crate::interpreter::NameMap<Accessibility>,
     /// メソッド名 → アクセス可能性 のマップ。プライベート・保護メソッドのアクセス制御に使用する。
-    pub method_access: HashMap<String, Accessibility>,
+    pub method_access: crate::interpreter::NameMap<Accessibility>,
     /// `static fn` で定義されたスタティックメソッド名のセット。`self` を受け取らない。
-    pub static_method_names: HashSet<String>,
+    pub static_method_names: crate::interpreter::NameSet,
     /// `class_method fn` で定義されたクラスメソッド名のセット。第1引数は `cls`（クラス自身）。
-    pub class_method_names: HashSet<String>,
+    pub class_method_names: crate::interpreter::NameSet,
     /// `static mut` で定義されたクラス静的変数。全インスタンスで共有される可変セル。
-    pub static_vars: HashMap<String, Rc<RefCell<Value>>>,
+    pub static_vars: crate::interpreter::NameMap<Rc<RefCell<Value>>>,
     /// `new_type Name: PrimType` で生成されたクラスの場合、元のプリミティブ型名を保持する。
     /// `repr()` でプリミティブ風の表示 (`Name(value)`) に使う。`None` は通常クラス。
     pub new_type_base: Option<String>,
@@ -558,8 +669,8 @@ pub struct ClassValue {
     pub enum_of: Option<String>,
     /// インスタンスを物として扱う組み込みのクラスか（[`BuiltinClass`]・タスク 6-10）。普通のクラスは `Ordinary`。
     pub builtin: BuiltinClass,
-    /// `__copy__` / `__freeze__` を持つかの覚え（[`Self::has_copy_method`] / [`Self::has_freeze_method`]・
-    /// copy_alloc_speed_plan.md 7-1）。`0` は「まだ調べていない」で、初めて聞かれたときに `methods` から求める。
+    /// `__copy__` / `__freeze__` / 演算子のメソッドを持つかの覚え（[`Self::has_copy_method`] / [`Self::has_freeze_method`] /
+    /// [`Self::has_operator_method`]・copy_alloc_speed_plan.md 7-1・speed_plan.md 2-16）。`0` は「まだ調べていない」で、初めて聞かれたときに `methods` から求める。
     ///
     /// ⚠ 作るときに決めず**遅れて求める**のは、`ClassValue` を作る場所が多く（`..synthetic(..)` で既定を受ける
     ///   リテラルが十数か所）、`methods` を詰める場所ごとに印も合わせるとずれうるため。`methods` は `Rc` に
@@ -567,6 +678,33 @@ pub struct ClassValue {
     /// ⚠ 以前は複製・束縛のフリーズのたびに名前で引いていた（`methods` の SipHash・コンパイル済みの
     ///   `let v = Vec3(..)` の繰り返しで約 1 割）。
     pub hook_bits: std::cell::Cell<u8>,
+    /// 生成と例外の送出で使う欄の番号（[`ClassSlots`]・speed_plan.md 2-28）。`hook_bits` と同じく、初めて聞かれたときに求める。
+    pub slot_cache: std::cell::OnceCell<Box<ClassSlots>>,
+}
+
+/// クラスの欄の番号のうち、生成と例外の送出で毎回引いていたもの（speed_plan.md 2-28）。⚠ 以前は名前の表を、生成のたびに既定値の
+/// 数だけ、送出のたびに 8 回引いていた（`Error::file` と `file` は同じ欄なので 2 回ずつ書いてもいた）。
+#[derive(Debug)]
+pub struct ClassSlots {
+    /// `field_defaults` の k 番目の欄（無ければ `None`）
+    pub defaults: Vec<Option<usize>>,
+    /// 送出が書く位置の欄（`file` / `line` / `col` / `code_context` と、`Error::` の付いた別名）。同じ欄は 1 回だけ
+    pub file: Vec<usize>,
+    pub line: Vec<usize>,
+    pub col: Vec<usize>,
+    pub code_context: Vec<usize>,
+    /// 例外の `message` / `args` の欄
+    pub message: Option<usize>,
+    pub args: Option<usize>,
+    /// 既定値を `store_field` の確かめ（型・昇格）なしで入れてよいか（どの既定値も欄の型そのもの・boxed レイアウト）
+    pub defaults_trusted: bool,
+    /// 位置の欄（`str` / `int`）と `message`（`str`）・`args` へ確かめなしで入れてよいか
+    pub exc_trusted: bool,
+    /// メソッドもクラス変数も持たない組み込みの例外（`OSError` の系統を除く）: 生成は引数を `args` と `message` にするだけ
+    pub plain_exception: bool,
+    /// パーサが合成した `__init__` を呼ばずに格納する計画（native_object_access_plan.md 10-3・D-11。`None` = 直接格納しない）。
+    /// ⚠ 以前はインタープリタの表をクラスの番号で引いていた（speed_plan.md 3-5）。
+    pub(crate) auto_init: Option<Box<crate::interpreter::classes::AutoInitPlan>>,
 }
 
 
@@ -619,21 +757,21 @@ impl ClassValue {
             name: name.into(),
             class_id,
             bases: vec![],
-            methods: HashMap::new(),
-            gen_methods: HashMap::new(),
+            methods: Default::default(),
+            gen_methods: Default::default(),
             field_defaults: vec![],
-            class_vars: HashMap::new(),
-            field_mutability: HashMap::new(),
-            field_index: HashMap::new(),
+            class_vars: Default::default(),
+            field_mutability: Default::default(),
+            field_index: Default::default(),
             field_count: 0,
             field_mutability_vec: vec![],
             field_tags: vec![],
             field_checks: vec![],
-            field_access: HashMap::new(),
-            method_access: HashMap::new(),
-            static_method_names: HashSet::new(),
-            class_method_names: HashSet::new(),
-            static_vars: HashMap::new(),
+            field_access: Default::default(),
+            method_access: Default::default(),
+            static_method_names: Default::default(),
+            class_method_names: Default::default(),
+            static_vars: Default::default(),
             new_type_base: None,
             is_exception: false,
             raw_layout: None,
@@ -643,12 +781,81 @@ impl ClassValue {
             enum_of: None,
             builtin: BuiltinClass::Ordinary,
             hook_bits: std::cell::Cell::new(0),
+            slot_cache: std::cell::OnceCell::new(),
         }
     }
 
     const HOOKS_KNOWN: u8 = 1;
     const HOOK_COPY: u8 = 2;
     const HOOK_FREEZE: u8 = 4;
+    const HOOK_OPERATOR: u8 = 8;
+
+    /// [`ClassSlots`] を（まだなら `field_index` から求めて）返す。`field_index` は `Rc` に入れた後は変えない。
+    pub(crate) fn slots(&self) -> &ClassSlots {
+        self.slot_cache.get_or_init(|| {
+            let both = |name: &str| -> Vec<usize> {
+                let mut v: Vec<usize> = [name.to_string(), format!("Error::{name}")]
+                    .iter()
+                    .filter_map(|k| self.field_index.get(k.as_str()).copied())
+                    .collect();
+                v.dedup();
+                v
+            };
+            Box::new(ClassSlots {
+                defaults: self.field_defaults.iter().map(|(n, _, _)| self.field_index.get(n.as_str()).copied()).collect(),
+                file: both("file"),
+                line: both("line"),
+                col: both("col"),
+                code_context: both("code_context"),
+                message: self.field_index.get("message").copied(),
+                args: self.field_index.get("args").copied(),
+                defaults_trusted: self.raw_layout.is_none()
+                    && self.field_defaults.iter().all(|(n, v, _)| {
+                        self.field_index.get(n.as_str()).is_some_and(|&i| self.value_fits_exactly(i, v))
+                    }),
+                exc_trusted: self.raw_layout.is_none() && {
+                    use crate::vm::op::TypeTag;
+                    let tag_is = |name: &str, ok: &[TypeTag]| {
+                        [name.to_string(), format!("Error::{name}")].iter().all(|k| {
+                            self.field_index.get(k.as_str()).is_none_or(|&i| {
+                                let t = self.field_tags.get(i).copied().unwrap_or(TypeTag::Other);
+                                ok.contains(&t)
+                            })
+                        })
+                    };
+                    let text = [TypeTag::Str, TypeTag::Any, TypeTag::Other];
+                    let int = [TypeTag::Int, TypeTag::Any, TypeTag::Other];
+                    tag_is("file", &text) && tag_is("code_context", &text) && tag_is("message", &text)
+                        && tag_is("line", &int) && tag_is("col", &int)
+                        && self.field_index.get("args").is_none_or(|&i| {
+                            matches!(self.field_tags.get(i), None | Some(TypeTag::Any | TypeTag::Other))
+                                && !matches!(self.field_checks.get(i), Some(FieldCheck::Class(_) | FieldCheck::Trait(_) | FieldCheck::Protocol(_)))
+                        })
+                },
+                plain_exception: self.is_exception
+                    && self.methods.is_empty()
+                    && self.gen_methods.is_empty()
+                    && self.class_vars.is_empty()
+                    && matches!(self.builtin, BuiltinClass::Ordinary)
+                    && !self.field_index.contains_key("errno")
+                    && (self.name == "BaseException" || self.bases.iter().any(|b| b == "BaseException")),
+                auto_init: crate::interpreter::Interpreter::build_auto_init_plan(self),
+            })
+        })
+    }
+
+    /// 値 `v` を欄 `idx` へ入れるとき、`store_field` の確かめを通り、そのままの値で入るか（昇格しない・インスタンスでない）。
+    fn value_fits_exactly(&self, idx: usize, v: &Value) -> bool {
+        use crate::vm::op::TypeTag;
+        let tag = self.field_tags.get(idx).copied().unwrap_or(TypeTag::Other);
+        match (tag, v) {
+            (_, Value::Instance(_)) => false,
+            (TypeTag::Any | TypeTag::Other, _) => true,
+            (TypeTag::Int | TypeTag::UInt, Value::Int(_)) => true,
+            (TypeTag::Float, Value::Float(_)) | (TypeTag::Str, Value::Str(_)) | (TypeTag::Bool, Value::Bool(_)) => true,
+            _ => false,
+        }
+    }
 
     /// [`Self::hook_bits`] を（まだなら `methods` から求めて）返す。
     fn hooks(&self) -> u8 {
@@ -663,8 +870,17 @@ impl ClassValue {
         if self.methods.contains_key("__freeze__") {
             bits |= Self::HOOK_FREEZE;
         }
+        if crate::interpreter::ops::OPERATOR_METHODS.iter().any(|m| self.methods.contains_key(*m)) {
+            bits |= Self::HOOK_OPERATOR;
+        }
         self.hook_bits.set(bits);
         bits
+    }
+
+    /// 二項演算のメソッド（`__add__` / `__eq__` / `__radd__` …・`ops::OPERATOR_METHODS`）を 1 つでも持つか
+    /// （`Interpreter::binop_by_dunders`）。
+    pub(crate) fn has_operator_method(&self) -> bool {
+        self.hooks() & Self::HOOK_OPERATOR != 0
     }
 
     /// `__copy__` を持つか（引数なしで呼べるかは見ない。呼ぶ側が候補を選ぶ・`Interpreter::copy_value_uncounted`）。
@@ -687,6 +903,8 @@ impl ClassValue {
                     .iter()
                     .map(|rc| {
                         Rc::new(FnValue {
+                            native: Default::default(),
+                            capture_plan: Default::default(),
                             globals: rc.globals,
                             // クラスのメソッドは `owner_class` を持たない（`self` か呼び出したクラスが文脈）。
                             owner_class: None,
@@ -777,6 +995,7 @@ impl ClassValue {
             builtin: self.builtin,
             // 写しのスレッドで求め直す（`methods` は同じなので写してもよいが、0 なら誰が作っても正しい）
             hook_bits: std::cell::Cell::new(0),
+            slot_cache: std::cell::OnceCell::new(),
         }
     }
 }

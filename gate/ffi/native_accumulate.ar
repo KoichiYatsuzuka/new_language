@@ -1,0 +1,11 @@
+# native_accumulate.ar — コンパイル済みの gen・loop_yield・内包と文字列の反復（speed_plan.md 2-17）
+# 数は箱に入れずにリストへ足す（周ごとの巻き戻しも要らない）。1 文字の ASCII の文字列は使い回す。VM 側は gate/lang/generators/accumulate_values.ar。
+import test_modules.native_accumulate_module as m
+from ..lib.check import check_eq
+
+check_eq([m.sum_counts(0), m.sum_counts(5), m.sum_counts(1000)], [0, 10, 499500], "a generator of ints")
+check_eq(m.use_all(), [0.0, 0.5, 1.0, "a!", "bb!", "ccc!", 0, 10, [10, 20, 21], [0, 1, 2]], "values of each kind")
+check_eq(m.yields([1, 2, 3]), [[2, 4, 6], [1.5, 2.5, 3.5], ["n2", "n3"], [1, 9]], "loop_yield and comprehensions")
+check_eq(m.chars("abc"), [["a", "b", "c"], ["a", "b", "c"], "a", "c", 1], "ASCII characters")
+check_eq(m.chars("aあ🍣b"), [["a", "あ", "🍣", "b"], ["a", "あ", "🍣", "b"], "a", "b", 1], "other characters")
+check_eq(m.count_chars("abcb", 50), 100, "a loop over a string")

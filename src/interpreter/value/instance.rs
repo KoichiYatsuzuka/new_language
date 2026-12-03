@@ -200,7 +200,7 @@ impl RawLayout {
 ///   slot 1.. にプリミティブフィールドが C ABI レイアウト（宣言順）で続く。
 ///   外部言語へは `raw.as_ptr() + 8` を構造体先頭として渡せる（Case C レイアウト）。
 /// - `class`: このインスタンスが属するクラスの定義（メソッド解決などに使用）
-/// - `boxed_fields`: raw レイアウトを持たないクラスのフィールドスロット Vec。
+/// - `boxed_fields`: raw レイアウトを持たないクラスのフィールドスロット（[`FieldSlots`]）。
 ///   `None` = 未初期化スロット。`Some((val, mutable))` = 初期化済み。
 ///   raw レイアウトを持つクラスでは空。
 #[derive(Debug)]
@@ -209,8 +209,18 @@ pub struct InstanceData {
     pub raw: Box<[u64]>,
     pub class: Rc<ClassValue>,
     /// 従来形式のフィールドスロット（raw レイアウトなしのクラス用）。
-    pub boxed_fields: Vec<Option<(Value, bool)>>,
+    pub boxed_fields: FieldSlots,
 }
+
+/// フィールドスロットの並び。数はクラスで決まり、作った後で増減しない。
+/// ⚠ `Vec` ではなく `Box<[..]>`（speed_plan.md 3-6）: 容量の 8 バイトが無いので、`Rc<RefCell<InstanceData>>` の確保が 72 → 64 バイトに
+///   なり、mimalloc の 64 バイトの区分に入って 1 本のキャッシュ行に収まる（72 バイトは 80 バイトの区分で、確かめた 1 万個がすべて 2 行に
+///   またがった）。大きさは下の `const _` が確かめる。
+pub type FieldSlots = Box<[Option<(Value, bool)>]>;
+
+// `Rc` の箱（参照の数 16 バイト + `RefCell`）が 64 バイト（⚠ 64 ビットの対象だけ・wasm32 のフロントエンドも同じコードをビルドする）
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(16 + std::mem::size_of::<std::cell::RefCell<InstanceData>>() == 64);
 
 
 impl InstanceData {
@@ -225,11 +235,12 @@ impl InstanceData {
         let (raw, boxed_fields) = match &class.raw_layout {
             Some(l) => (
                 Self::make_raw_block(class.class_id, flags, l.total_bytes),
-                Vec::new(),
+                FieldSlots::default(),
             ),
             None => (
                 Self::make_raw_block(class.class_id, flags, 0),
-                vec![None; class.field_count],
+                // `vec![None; n]` は要素ごとに `clone` する（speed_plan.md 2-6）
+                std::iter::repeat_with(|| None).take(class.field_count).collect(),
             ),
         };
         InstanceData { raw, class, boxed_fields }
@@ -272,9 +283,20 @@ impl InstanceData {
     /// ヘッダブロックを構築する（raw フィールド領域 `extra_bytes` バイト付き）。
     #[inline]
     pub fn make_raw_block(class_id: u32, flags: u32, extra_bytes: usize) -> Box<[u64]> {
-        let mut v = vec![0u64; 1 + extra_bytes.div_ceil(8)];
-        v[0] = (class_id as u64) | ((flags as u64) << block::FLAGS_SHIFT);
-        v.into_boxed_slice()
+        let head = (class_id as u64) | ((flags as u64) << block::FLAGS_SHIFT);
+        // 小さい塊（ほとんど）は大きさの決まった配列として確保する（0 で埋める確保と、`Vec` からの変換を通らない・2-6）
+        match extra_bytes.div_ceil(8) {
+            0 => Box::new([head]),
+            1 => Box::new([head, 0]),
+            2 => Box::new([head, 0, 0]),
+            3 => Box::new([head, 0, 0, 0]),
+            4 => Box::new([head, 0, 0, 0, 0]),
+            n => {
+                let mut v = vec![0u64; 1 + n];
+                v[0] = head;
+                v.into_boxed_slice()
+            }
+        }
     }
 
     #[inline]
@@ -325,8 +347,8 @@ impl InstanceData {
     ///
     /// `packed` は `AttrCache` の中身（VM・ツリーウォークは `Cell`、ネイティブは DLL 内の `AtomicU64`）。
     /// class_id が当たれば `(slot, アクセスレベル)`、ほかは `None`（呼ぶ側が `get_attr_val` のミス経路へ回す）。
-    /// `public_only` なら public 以外も `None`（VM・ネイティブはアクセスの検査をミス経路に任せる。
-    /// ツリーウォークは命中経路で `check_access_level` する）。値は呼ぶ側が [`Self::field_value`] で読む
+    /// ⚠ アクセスレベルにかかわらず当てる（`private` / `protected` は型検査が確かめたので実行時は見ない・call_speed_plan.md 5-5。
+    /// 以前は VM・ネイティブが public 以外を当てず、検査のあるミス経路へ回していた）。値は呼ぶ側が [`Self::field_value`] で読む
     /// （未初期化の slot は `None` でミス経路へ）。
     /// `name` はデバッグビルドの照合にだけ使う（release では呼ばれないので名前の表を引かない）。
     /// ⚠ 以前は VM の `GetAttr` / `GetAttrLocal` とツリーウォークの `eval_attr` が同じ判定を各自で書いていた。
@@ -336,13 +358,9 @@ impl InstanceData {
     pub(crate) fn ic_slot<'n>(
         &self,
         packed: u64,
-        public_only: bool,
         name: impl FnOnce() -> &'n str,
     ) -> Option<(usize, u8)> {
         let (idx, access) = crate::ast::AttrCache::probe(packed, self.class.class_id)?;
-        if public_only && access != crate::ast::AttrCache::PUBLIC {
-            return None;
-        }
         debug_assert_eq!(
             self.class.field_index.get(name()).copied(),
             Some(idx),
@@ -377,6 +395,15 @@ impl InstanceData {
             })
         } else {
             self.boxed_fields.get(idx)?.as_ref().map(|(v, _)| v.clone())
+        }
+    }
+
+    /// スロット `idx` の値を、写さずに `f` に渡す（raw レイアウトは数なので、読んだ値を渡す）。
+    #[inline]
+    pub(crate) fn with_field<R>(&self, idx: usize, f: impl FnOnce(&Value) -> R) -> Option<R> {
+        match self.has_raw_layout() {
+            true => self.field_value(idx).map(|v| f(&v)),
+            false => self.boxed_fields.get(idx)?.as_ref().map(|(v, _)| f(v)),
         }
     }
 
@@ -524,6 +551,17 @@ impl InstanceData {
             }
             self.boxed_fields[idx] = Some((val, mutable));
             true
+        }
+    }
+
+    /// 確かめなしの格納（speed_plan.md 2-28）: 値が欄の型そのものと分かっているときだけ（`ClassSlots::defaults_trusted` /
+    /// `exc_trusted`）。boxed レイアウトでなければ [`Self::store_field`] と同じ。
+    #[inline]
+    pub fn store_field_trusted(&mut self, idx: usize, val: Value, mutable: bool) {
+        if self.has_raw_layout() {
+            self.store_field(idx, val, mutable);
+        } else if let Some(slot) = self.boxed_fields.get_mut(idx) {
+            *slot = Some((val, mutable));
         }
     }
 
@@ -760,163 +798,8 @@ pub fn apply_shadow_raw(inst: &mut InstanceData, layout: &RawLayout, bytes: &[u8
 
 
 #[cfg(test)]
-mod c_size_tests {
-    use super::*;
-
-    /// C の sizeof（配列の要素の間隔・4-6）。`total_bytes` は 8 の倍数に切り上げてあるので別物。
-    #[test]
-    fn c_size_is_sizeof() {
-        let rgba = RawLayout::from_fields(&[
-            ("r".into(), "uint8".into()),
-            ("g".into(), "uint8".into()),
-            ("b".into(), "uint8".into()),
-            ("a".into(), "uint8".into()),
-        ])
-        .unwrap();
-        assert_eq!((rgba.c_size(), rgba.total_bytes), (4, 8));
-        let pair = RawLayout::from_fields(&[("x".into(), "int32".into()), ("y".into(), "float64".into())]).unwrap();
-        assert_eq!(pair.c_size(), 16);
-    }
-}
+mod c_size_tests;
 
 
 #[cfg(test)]
-mod direct_access_tests {
-    use super::*;
-
-    /// 生成コードが出すのと同じ手順の読み出し（8-3 の IR はこの順）: 先頭の語の初期化の印を見て、立っていれば
-    /// 塊の先頭から `info` の位置を幅どおりに読む。立っていなければ `None`（生成コードは今までのコールバックへ回す）。
-    fn direct_read(blk: *const u64, idx: usize, info: u64) -> Option<Value> {
-        let head = unsafe { *blk };
-        if head & block::init_bit(idx) == 0 {
-            return None;
-        }
-        let at = unsafe { (blk as *const u8).add((info & 0xFFFF) as usize) };
-        macro_rules! rd {
-            ($t:ty) => {
-                unsafe { at.cast::<$t>().read_unaligned() }
-            };
-        }
-        Some(match (info >> 16) & 0xF {
-            1 => Value::Int(rd!(i8) as i64),
-            2 => Value::Int(rd!(i16) as i64),
-            3 => Value::Int(rd!(i32) as i64),
-            4 => Value::Int(rd!(i64)),
-            5 => Value::Int(rd!(u8) as i64),
-            6 => Value::Int(rd!(u16) as i64),
-            7 => Value::Int(rd!(u32) as i64),
-            8 => Value::Int(rd!(u64) as i64),
-            9 => Value::Float(rd!(f32) as f64),
-            10 => Value::Float(rd!(f64)),
-            other => panic!("unknown width code {other}"),
-        })
-    }
-
-    /// 同じく書き込み: 不変の印が立っているか `mut` のフィールドでなければ書かない（`false`・今までのコールバックへ）。
-    /// 書いたら初期化の印を立てる。`int` の値を `float` のフィールドへ書くときは変換する。
-    fn direct_write(blk: *mut u64, idx: usize, info: u64, val: &Value) -> bool {
-        let head = unsafe { *blk };
-        if head & block::IMMUTABLE != 0 || info & (1 << 20) == 0 {
-            return false;
-        }
-        let at = unsafe { (blk as *mut u8).add((info & 0xFFFF) as usize) };
-        macro_rules! wr {
-            ($t:ty, $v:expr) => {
-                unsafe { at.cast::<$t>().write_unaligned($v) }
-            };
-        }
-        match ((info >> 16) & 0xF, val) {
-            (1 | 5, Value::Int(n)) => wr!(u8, *n as u8),
-            (2 | 6, Value::Int(n)) => wr!(u16, *n as u16),
-            (3 | 7, Value::Int(n)) => wr!(u32, *n as u32),
-            (4 | 8, Value::Int(n)) => wr!(i64, *n),
-            (9, Value::Float(f)) => wr!(f32, *f as f32),
-            (9, Value::Int(n)) => wr!(f32, *n as f32),
-            (10, Value::Float(f)) => wr!(f64, *f),
-            (10, Value::Int(n)) => wr!(f64, *n as f64),
-            _ => return false,
-        }
-        unsafe { *blk = head | block::init_bit(idx) };
-        true
-    }
-
-    fn same(a: &Option<Value>, b: &Option<Value>) -> bool {
-        match (a, b) {
-            (None, None) => true,
-            (Some(Value::Int(x)), Some(Value::Int(y))) => x == y,
-            (Some(Value::Float(x)), Some(Value::Float(y))) => x.to_bits() == y.to_bits(),
-            _ => false,
-        }
-    }
-
-    const ANNS: [&str; 12] = [
-        "int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64", "float32", "float64", "int", "float",
-    ];
-
-    fn all_widths_class() -> Rc<ClassValue> {
-        let own: Vec<(String, String)> = ANNS.iter().enumerate().map(|(i, a)| (format!("f{i}"), a.to_string())).collect();
-        Rc::new(ClassValue {
-            field_index: own.iter().enumerate().map(|(i, (n, _))| (n.clone(), i)).collect(),
-            field_count: own.len(),
-            field_mutability_vec: vec![true; own.len()],
-            raw_layout: RawLayout::for_class(true, &own, own.len()).map(Rc::new),
-            ..ClassValue::synthetic("AllWidths", alloc_class_id())
-        })
-    }
-
-    /// 生成コードと同じ手順（塊の番地・`block` の定数・`direct_field_info`）の読み書きが、`field_value` / `store_field` と
-    /// 同じ値になる（8-2）: 幅ごと・未初期化・不変のインスタンス。⚠ 塊の並びか詰め方を変えるとここが落ちる。
-    #[test]
-    fn direct_access_matches_field_value() {
-        let cls = all_widths_class();
-        let layout = cls.raw_layout.clone().expect("all fields are numeric");
-        let infos: Vec<u64> = layout.fields.iter().map(|d| direct_field_info(*d, true)).collect();
-        // 幅ごとの値（符号・切り詰め・丸めが出るもの）
-        let samples = [
-            Value::Int(-1),
-            Value::Int(0x1_23),
-            Value::Int(i64::MIN + 5),
-            Value::Int(0x7FFF_FFFF_FFFF),
-            Value::Float(-2.75),
-            Value::Float(1.0e-3),
-        ];
-
-        // 1. `store_field` で書いたものを直接読む
-        for v in &samples {
-            let mut inst = InstanceData::new_empty(cls.clone(), 0);
-            for idx in 0..ANNS.len() {
-                assert!(same(&direct_read(inst.raw.as_ptr(), idx, infos[idx]), &None), "{} starts uninitialized", ANNS[idx]);
-                if !inst.store_field(idx, v.clone(), true) {
-                    continue; // `float` の値は整数のフィールドに入らない
-                }
-                let direct = direct_read(inst.raw.as_ptr(), idx, infos[idx]);
-                assert!(same(&direct, &inst.field_value(idx)), "{} <- {v:?}: direct {direct:?}", ANNS[idx]);
-            }
-        }
-
-        // 2. 直接書いたものを `field_value` で読む（`store_field` で書いたインスタンスと同じ値・同じ可否）
-        for v in &samples {
-            let mut a = InstanceData::new_empty(cls.clone(), 0);
-            let mut b = InstanceData::new_empty(cls.clone(), 0);
-            for idx in 0..ANNS.len() {
-                let wrote = direct_write(a.raw.as_mut_ptr(), idx, infos[idx], v);
-                assert_eq!(wrote, b.store_field(idx, v.clone(), true), "{} <- {v:?}", ANNS[idx]);
-                assert!(same(&a.field_value(idx), &b.field_value(idx)), "{} <- {v:?}", ANNS[idx]);
-                assert_eq!(a.slot_initialized(idx), wrote);
-            }
-            assert_eq!(a.raw, b.raw, "the whole block agrees after writing {v:?}");
-        }
-
-        // 3. 不変のインスタンス・`let` のフィールドへは直接書かない（今までのコールバックがエラーにする）
-        let mut frozen = InstanceData::new_empty(cls.clone(), INST_IMMUTABLE);
-        assert!(!direct_write(frozen.raw.as_mut_ptr(), 0, infos[0], &Value::Int(1)));
-        assert!(!frozen.slot_initialized(0));
-        let mut inst = InstanceData::new_empty(cls.clone(), 0);
-        let let_info = direct_field_info(layout.fields[0], false);
-        assert!(!direct_write(inst.raw.as_mut_ptr(), 0, let_info, &Value::Int(1)));
-        // 不変でも読み出しは直接できる
-        assert!(inst.store_field(3, Value::Int(9), true));
-        inst.flags_or(INST_IMMUTABLE);
-        assert!(same(&direct_read(inst.raw.as_ptr(), 3, infos[3]), &Some(Value::Int(9))));
-    }
-}
+mod direct_access_tests;

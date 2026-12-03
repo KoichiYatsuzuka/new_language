@@ -48,7 +48,7 @@ impl Interpreter {
                 let new_boxed = inst
                     .boxed_fields
                     .iter()
-                    .map(|slot| slot.as_ref().map(|(v, m)| (Self::deep_copy_value(v.clone()), *m)))
+                    .map(|slot| slot.as_ref().map(|(v, m)| (Self::deep_copy_elem(v), *m)))
                     .collect();
                 // raw ブロックは POD なので clone = memcpy（flags・raw フィールドすべて保持）
                 Value::Instance(Rc::new(RefCell::new(InstanceData {
@@ -61,14 +61,7 @@ impl Interpreter {
                 let new_dict = Self::dict_copy_with(&d.borrow(), Self::deep_copy_value);
                 Value::Dict(Rc::new(RefCell::new(new_dict)))
             }
-            Value::List(items) => Value::List(Rc::new(RefCell::new(
-                items
-                    .borrow()
-                    .iter()
-                    .cloned()
-                    .map(Self::deep_copy_value)
-                    .collect(),
-            ))),
+            Value::List(items) => Value::List(Rc::new(RefCell::new(items.borrow().iter().map(Self::deep_copy_elem).collect()))),
             // ⚠⚠ **`Set` と `Tuple` の腕が無く、共有されていた**（bug_fix.md B9）。
             //
             // `Tuple` については「`TupleData` は不変なので共有で問題なし」と書かれていたが、
@@ -78,20 +71,25 @@ impl Interpreter {
             // `let s = {1}; mut t = s; t.add(9)` で **`let` の `s` が変わる**（実測）。
             // ⇒ どちらも**要素を再帰コピーして新しい実体**にする。
             Value::Set(items) => Value::Set(Rc::new(RefCell::new(
-                items.borrow().iter().cloned().map(Self::deep_copy_value).collect(),
+                items.borrow().iter().map(Self::deep_copy_elem).collect(),
             ))),
             // frozenset も `Tuple` と同じ（容れ物は不変でも要素のインスタンスは可変・タスク 3-1）。
             Value::FrozenSet(items) => {
-                Value::FrozenSet(Rc::new(items.iter().cloned().map(Self::deep_copy_value).collect()))
+                Value::FrozenSet(Rc::new(items.iter().map(Self::deep_copy_elem).collect()))
             }
             Value::Tuple(t) => {
-                let vals: Vec<Value> =
-                    t.all_values().iter().cloned().map(Self::deep_copy_value).collect();
+                let vals: Vec<Value> = t.all_values().iter().map(Self::deep_copy_elem).collect();
                 Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vals)))
             }
             // プリミティブ・関数・クラス等はそのまま返す
             other => other,
         }
+    }
+
+    /// 容器の要素の [`Self::deep_copy_value`]。数・文字列はその場で写す（要素ごとに関数を呼ばない・speed_plan.md 3-3）。
+    #[inline]
+    fn deep_copy_elem(v: &Value) -> Value {
+        if Self::is_plain_scalar(v) { v.clone() } else { Self::deep_copy_value(v.clone()) }
     }
 
     /// 写しも束縛の検査も要らない値か: 数値・真偽値・`None`・文字列（copy_alloc_speed_plan.md 7-10）。どれも
@@ -104,25 +102,51 @@ impl Interpreter {
 
     /// `val` を（入れ子の値も含めて）誰とも共有していないか（12-1・D-13）。いちばん外の参照は `outer` 個まで、
     /// 入れ子の値は 1 個（容れ物の中の 1 つ）まで。[`Self::deep_copy_value`] が新しく作り直すもの（インスタンス・
-    /// リスト・集合・タプル）だけを数え、作り直さずに共有するもの（数値・文字列・関数など）は見ない。
-    /// ⚠ 辞書は数えずに「共有している」とみなす（中身を並べるのに確保が要る。複製する側に倒す）。
-    /// ⚠ 借りられない値（`RefCell` が書き込み中）も「共有している」とみなす。
+    /// 辞書〔キーと値〕・リスト・集合・frozenset・タプル）だけを数え、作り直さずに共有するもの（数値・文字列・関数など）は見ない。
+    /// ⚠ 借りられない値（`RefCell` が書き込み中）は「共有している」とみなす。
     pub(crate) fn is_unshared(val: &Value, outer: usize) -> bool {
+        Self::walk_unshared::<false>(val, outer, &mut false)
+    }
+
+    /// [`Self::is_unshared`] の本体。1 度の走査で、束縛（`bind_copy_held`）が要る 3 つを一緒に決める（speed_plan.md 3-3）:
+    /// 共有していないか（戻り値）・インスタンスを含むか（`has_instance` に真を書く。含まなければフリーズは何もしない）・
+    /// `NO_PYTHON` なら、CPython の物があれば偽（どこまで見るかは `contains_python_object` と同じ: コレクションの中は見るが、
+    /// インスタンスの欄の中は見ない）。
+    /// ⚠ 偽を返したとき、`has_instance` は途中までの値（使わない）。
+    pub(crate) fn walk_unshared<const NO_PYTHON: bool>(val: &Value, outer: usize, has_instance: &mut bool) -> bool {
         fn alone<T>(rc: &Rc<T>, n: usize) -> bool {
             Rc::strong_count(rc) <= n && Rc::weak_count(rc) == 0
         }
+        // 要素は、下の腕のある種類だけ呼び直す（ほかは下の腕と同じ。⚠ 要素ごとに呼び直すと、`let ys = xs[2:6]` の
+        // 束縛の 1 割近くがここだった・speed_plan.md 2-33）
+        let mut elem = |v: &Value| match v {
+            v if Self::is_plain_scalar(v) => true,
+            Value::Instance(_) | Value::List(_) | Value::Set(_) | Value::FrozenSet(_) | Value::Tuple(_) | Value::Dict(_) => {
+                Self::walk_unshared::<NO_PYTHON>(v, 1, has_instance)
+            }
+            Value::PyObject(_) => !NO_PYTHON,
+            _ => true,
+        };
         match val {
             Value::Instance(rc) => {
+                *has_instance = true;
                 alone(rc, outer)
                     && rc.try_borrow().is_ok_and(|inst| {
-                        inst.boxed_fields.iter().flatten().all(|(v, _)| Self::is_unshared(v, 1))
+                        inst.boxed_fields.iter().flatten().all(|(v, _)| {
+                            Self::is_plain_scalar(v) || Self::walk_unshared::<false>(v, 1, &mut false)
+                        })
                     })
             }
-            Value::List(rc) | Value::Set(rc) => {
-                alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(|v| Self::is_unshared(v, 1)))
+            Value::List(rc) => alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),
+            Value::Set(rc) => alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),
+            // ⚠ 以前は frozenset の腕が無く、いつも「共有していない」とみなした（open_bugs.md の #19: 写さずにフリーズしたので、
+            //   `let g = fs` が `mut` の元の要素まで不変にした）
+            Value::FrozenSet(items) => alone(items, outer) && items.iter().all(elem),
+            Value::Tuple(t) => alone(t, outer) && t.all_values().iter().all(elem),
+            Value::Dict(rc) => {
+                alone(rc, outer) && rc.try_borrow().is_ok_and(|d| d.iter().all(|(k, v)| elem(&k.key) && elem(v)))
             }
-            Value::Tuple(t) => alone(t, outer) && t.all_values().iter().all(|v| Self::is_unshared(v, 1)),
-            Value::Dict(_) => false,
+            Value::PyObject(_) => !NO_PYTHON,
             // `deep_copy_value` が作り直さないもの（そのまま共有する）
             _ => true,
         }
@@ -141,7 +165,7 @@ impl Interpreter {
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
                 let class = inst.class.clone();
-                let new_boxed: Vec<Option<(Value, bool)>> = inst
+                let new_boxed: crate::interpreter::value::FieldSlots = inst
                     .boxed_fields
                     .iter()
                     .enumerate()
@@ -203,7 +227,8 @@ impl Interpreter {
     pub(crate) fn same_heap_value(a: &Value, b: &Value) -> bool {
         match (a, b) {
             (Value::Instance(x), Value::Instance(y)) => Rc::ptr_eq(x, y),
-            (Value::List(x), Value::List(y)) | (Value::Set(x), Value::Set(y)) => Rc::ptr_eq(x, y),
+            (Value::List(x), Value::List(y)) => Rc::ptr_eq(x, y),
+            (Value::Set(x), Value::Set(y)) => Rc::ptr_eq(x, y),
             (Value::Dict(x), Value::Dict(y)) => Rc::ptr_eq(x, y),
             (Value::Tuple(x), Value::Tuple(y)) => Rc::ptr_eq(x, y),
             (Value::FrozenSet(x), Value::FrozenSet(y)) => Rc::ptr_eq(x, y),
@@ -214,7 +239,7 @@ impl Interpreter {
     /// 誰とも共有していない値のフリーズを**その場で**解く（[`Self::deep_copy_unfrozen`] が作る写しと同じ印にする・
     /// copy_alloc_speed_plan.md 2-2）。インスタンスは不変の印を落とし、フィールドの可変性をクラスの定義に戻す。
     /// ⚠ 呼ぶのは [`Self::is_unshared`] が真の値だけ（ほかに持ち主がいる値に呼ぶと、相手の値まで解ける）。
-    ///   辞書は `is_unshared` が偽にするのでここには来ないが、来ても中へは入らない（何もしない）。
+    ///   辞書もキーと値の両方を見る（`deep_copy_unfrozen` は両方を写す・speed_plan.md 3-3）。
     pub(crate) fn unfreeze_in_place(val: &Value) {
         match val {
             Value::Instance(rc) if Self::shares_instance(rc) => {}
@@ -230,9 +255,22 @@ impl Interpreter {
                     }
                 }
             }
-            Value::List(rc) | Value::Set(rc) => {
+            Value::List(rc) => {
                 if let Ok(xs) = rc.try_borrow() {
                     xs.iter().for_each(Self::unfreeze_in_place);
+                }
+            }
+            Value::Set(rc) => {
+                if let Ok(xs) = rc.try_borrow() {
+                    xs.iter().for_each(Self::unfreeze_in_place);
+                }
+            }
+            Value::Dict(rc) => {
+                if let Ok(d) = rc.try_borrow() {
+                    d.iter().for_each(|(k, v)| {
+                        Self::unfreeze_in_place(&k.key);
+                        Self::unfreeze_in_place(v);
+                    });
                 }
             }
             Value::Tuple(t) => t.all_values().iter().for_each(Self::unfreeze_in_place),
@@ -253,3 +291,7 @@ impl Interpreter {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "deepcopy/tests.rs"]
+mod tests;

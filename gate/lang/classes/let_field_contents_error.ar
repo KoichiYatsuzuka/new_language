@@ -1,0 +1,45 @@
+# let_field_contents_error.ar — `let` フィールドは付け替えだけでなく中身も書き換えられない（embedded_let_plan.md D-1）
+#
+# 正常系（読む・写しを作る・`let` の仮引数に渡す）は let_field_contents.ar
+#
+# `let` フィールドの先を書き換える形は、根の変数が `mut` でも静的エラー:
+#   - フィールドへの代入（`p.a.x = ..`）・添字の代入（`p.items[0] = ..`）・複合代入 → ModifyLetField
+#   - 書き換えるメソッド（`p.items.append(..)`・`mut self` のメソッド `p.a.bump()`）→ ModifyLetField
+#   - メソッドの中（`self.a.x = ..`）・`__init__` の中で最初に代入した後（`self.a.x = ..`）も同じ
+#   - `mut` の仮引数に渡す（`grow(p.a)`）→ CallMutParamWithImmutableArg
+# ⚠ 2026-12-03 までは付け替え（`p.a = ..`・AssignToImmutableField）だけが誤りで、中身の書き換えは静的にも実行時にも通った。
+
+class V:
+    mut x: float
+    mut y: float
+
+    fn bump(mut self) -> None:
+        self.x = self.x + 1.0
+
+class P:
+    let a: V
+    let items: list[int]
+    mut b: V
+
+    fn __init__(mut self, let a: V, let b: V) -> None:
+        self.a = a
+        self.items = [1, 2]
+        self.b = b
+        self.a.x = 0.0                  # ⛔ 最初の代入の後は __init__ の中でも   # expect: static ModifyLetField
+
+    fn reset(mut self) -> None:
+        self.a.x = 0.0                  # ⛔ メソッドの中も   # expect: static ModifyLetField
+        self.b.x = 0.0                  # ✅ mut フィールドの中身は書き換えられる
+
+fn grow(mut v: V) -> None:
+    v.x = v.x * 2.0
+
+mut p = P(V(1.0, 2.0), V(3.0, 4.0))
+p.a.x = 5.0                             # ⛔ フィールドへの代入   # expect: static ModifyLetField
+p.a.y += 1.0                            # ⛔ 複合代入   # expect: static ModifyLetField
+p.items[0] = 9                          # ⛔ 添字の代入   # expect: static ModifyLetField
+p.items.append(3)                       # ⛔ 書き換えるメソッド   # expect: static ModifyLetField
+p.a.bump()                              # ⛔ mut self のメソッド   # expect: static ModifyLetField
+grow(p.a)                               # ⛔ mut の仮引数   # expect: static CallMutParamWithImmutableArg
+p.b.x = 5.0                             # ✅ mut フィールド
+p.b.bump()                              # ✅

@@ -1,0 +1,190 @@
+# native_items_module.ar — 辞書・添字・`in`・並べ替え（speed_plan.md 2-15）。gate/ffi/native_items.ar が読む
+
+class Eq:
+    let n: int
+
+    fn __eq__(let self, let o: Any) -> bool:
+        if o is int:
+            return self.n == (o mustbe int)
+        if o is Eq:
+            return self.n == (o mustbe Eq).n
+        return False
+
+class Key:
+    let n: int
+
+    fn __eq__(let self, let o: Any) -> bool:
+        return o is Key and (o mustbe Key).n == self.n
+
+    fn __hash__(let self) -> int:
+        return self.n
+
+class Ver:
+    let n: int
+
+    fn __lt__(let self, let o: Ver) -> bool:
+        return self.n < o.n
+
+# ── 辞書の読み ──
+fn by_int(let d: dict[int, float], let ks: list[int]) -> float:
+    mut t = 0.0
+    for k in ks:
+        t += d[k]
+    return t
+
+fn by_lit(let d: dict[str, int]) -> int:
+    return d["alpha"] + d["beta"] * 10 + d["gamma"] * 100
+
+fn by_name(let d: dict[str, int], let k: str) -> int:
+    return d[k]
+
+fn texts(let d: dict[str, str]) -> str:
+    return d["a"] + d["b"]
+
+fn lists(let d: dict[int, list[int]]) -> int:
+    return d[1][0] + d[2][-1]
+
+fn nth(let xs: list[str], let i: int) -> str:
+    return xs[i] + xs[-1] + xs[0]
+
+fn of_tuple(let t: tuple[int, str, float]) -> str:
+    return str(t[0]) + t[1] + str(t[2])
+
+fn chars(let s: str, let i: int) -> str:
+    return s[i] + s[0] + s[-1]
+
+fn missing_lit(let d: dict[str, int]) -> int:
+    return d["nothing"]
+
+fn missing_int(let d: dict[int, float]) -> float:
+    return d[100]
+
+fn out_of_range(let xs: list[str]) -> str:
+    return xs[5]
+
+# ── `in` ──
+fn has_lit(let d: dict[str, int]) -> list[bool]:
+    mut out: list[bool] = []
+    if "alpha" in d:
+        out.append(True)
+    if "nothing" in d:
+        out.append(True)
+    if "nothing" not in d:
+        out.append(False)
+    out.append("beta" in d)
+    return out
+
+fn has_int(let d: dict[int, float], let xs: list[int], let s: set[int], let k: int) -> list[bool]:
+    mut out: list[bool] = []
+    if k in d:
+        out.append(True)
+    else:
+        out.append(False)
+    if k in xs:
+        out.append(True)
+    else:
+        out.append(False)
+    if k not in s:
+        out.append(True)
+    else:
+        out.append(False)
+    if k + 1 in xs and not (k in d):
+        out.append(True)
+    return out
+
+fn in_int(let k: int, let l: list[Any], let s: set[Any]) -> list[bool]:
+    mut out: list[bool] = [k in l, k in s]
+    if k in l:
+        out.append(True)
+    if k not in s:
+        out.append(False)
+    return out
+
+fn in_float(let k: float, let l: list[Any], let s: set[Any]) -> list[bool]:
+    mut out: list[bool] = [k in l, k in s]
+    if k in l:
+        out.append(True)
+    return out
+
+fn in_str(let k: str, let l: list[Any], let s: set[Any]) -> list[bool]:
+    mut out: list[bool] = [k in l, k in s]
+    if k in s:
+        out.append(True)
+    return out
+
+# 長さの同じキー（speed_plan.md 2-35: 16 バイトまでは語で比べる・引く文字列とキーは別の領域）
+fn same_length(let k: str, let d: dict[str, int], let l: list[str], let s: set[str]) -> list[bool]:
+    return [k in d, k in l, k in s, k not in d]
+
+fn same_length_lit(let d: dict[str, int]) -> list[bool]:
+    return ["gamma" in d, "gammb" in d, "abcdefghijklmnoq" in d, "abcdefghijklmnop" in d, "abcdefghijklmnopq" in d]
+
+fn in_bool(let k: bool, let l: list[Any], let s: set[Any]) -> list[bool]:
+    return [k in l, k in s]
+
+fn in_eq(let k: Eq, let l: list[Any], let s: set[Any]) -> list[bool]:
+    mut out: list[bool] = [k in l, k in s]
+    if k in l:
+        out.append(True)
+    return out
+
+fn sub(let s: str) -> list[bool]:
+    mut out: list[bool] = []
+    if "bc" in s:
+        out.append(True)
+    if "" in s:
+        out.append(True)
+    if "z" not in s:
+        out.append(True)
+    return out
+
+fn vowels(let s: str) -> int:
+    mut n = 0
+    for c in s:
+        if c in "aeiou":
+            n += 1
+    return n
+
+# 文字列の部分列（speed_plan.md 2-31: 短い文字列は先頭と末尾のバイトで当たりを付ける・長い文字列は今までの探し方）
+fn finds(let hay: str, let needles: list[str]) -> list[bool]:
+    mut out: list[bool] = []
+    for n in needles:
+        out.append(n in hay)
+        if n not in hay:
+            out.append(False)
+    return out
+
+fn long_lit(let s: str) -> list[bool]:
+    return ["end" in s, "ënd" in s, "x" in s]
+
+# 式の結果の 1 文字（VM の `Subscript`・局所変数でない容器）
+fn char_of_expr(let s: str, let i: int) -> str:
+    return (s + "!")[i]
+
+# ── `get` / `add` ──
+fn gets(let d: dict[str, int]) -> list[Any]:
+    return [d.get("alpha"), d.get("x"), d.get("x", 7), d.get("beta", 9)]
+
+fn counts(let words: list[str]) -> dict[str, int]:
+    mut d: dict[str, int] = {}
+    for w in words:
+        d[w] = d.get(w, 0) + 1
+    return d
+
+fn adds(let xs: list[int]) -> set[int]:
+    mut s: set[int] = {0}
+    for x in xs:
+        s.add(x)
+        s.add(x)
+    return s
+
+# ── 並べ替え ──
+fn sorts(let xs: list[int]) -> list[list[int]]:
+    return [sorted(xs), sorted(xs, reverse=True)]
+
+fn sort_words(let xs: list[str]) -> list[str]:
+    let ys = sorted(xs)
+    return ys
+
+fn sort_floats(let xs: list[float]) -> list[str]:
+    return [str(x) for x in sorted(xs)]

@@ -1,0 +1,97 @@
+# native_dict_bindings_module.ar — 辞書・frozenset の束縛（speed_plan.md 3-3・open_bugs.md の #19）。gate/ffi/native_dict_bindings.ar が読む
+
+class P:
+    mut x: int
+
+class Box:
+    mut d: dict[str, int]
+
+# 変数どうしは同じ欄を指しうる（参照の数に出ない）。写すか写さないかを間違えると、ここが互いに見える
+fn aliases() -> list[int]:
+    mut d: dict[str, int] = {"a": 1}
+    let e = d
+    mut f = d
+    let g = e
+    mut h = g
+    d["a"] = 2
+    f["a"] = 3
+    h["a"] = 4
+    return [d["a"], e["a"], f["a"], g["a"], h["a"]]
+
+fn literal_in_loop(let n: int) -> list[int]:
+    mut out: list[int] = []
+    for k in range(n):
+        let d = {"a": k, "b": k + 1}
+        mut e = {"a": k}
+        e["a"] = e["a"] + 10
+        out.append(d["a"] + d["b"])
+        out.append(e["a"])
+    return out
+
+fn make(let n: int) -> dict[str, P]:
+    mut d: dict[str, P] = {"a": P(n)}
+    return d
+
+fn from_calls() -> list[int]:
+    let a = make(1)
+    mut b = make(2)
+    let c = b
+    b["a"].x = 20
+    mut e = a
+    e["a"] = P(30)
+    return [a["a"].x, b["a"].x, c["a"].x, e["a"].x]
+
+fn chosen(let flag: bool) -> list[int]:
+    mut d: dict[str, int] = {"a": 1}
+    let picked = if flag ->dict[str, int]:
+        block_return d
+    else:
+        block_return {"a": 5}
+    d["a"] = 2
+    return [picked["a"], d["a"]]
+
+fn stored() -> list[int]:
+    mut d: dict[str, int] = {"a": 1}
+    mut box = Box(d)
+    mut rows = [d]
+    let pair = (d, 1)
+    let nested = {"d": d}
+    let back = box.d
+    d["a"] = 2
+    box.d["a"] = 3
+    rows[0]["a"] = 4
+    return [d["a"], box.d["a"], rows[0]["a"], pair[0]["a"], nested["d"]["a"], back["a"]]
+
+fn takes(let d: dict[str, P]) -> int:
+    mut c = d
+    c["a"].x = 40
+    return d["a"].x + c["a"].x
+
+fn arguments() -> list[int]:
+    mut kept = make(3)
+    let first = takes(make(1))
+    let second = takes(kept)
+    return [first, second, kept["a"].x]
+
+fn frozensets() -> list[int]:
+    mut fs = frozenset([P(1)])
+    let g = fs
+    mut out: list[int] = []
+    for mut q in fs:
+        q.x = 5
+        out.append(q.x)
+    for q in g:
+        out.append(q.x)
+    return out
+
+fn comprehensions(let n: int) -> list[int]:
+    mut total = 0
+    mut kept: list[int] = []
+    for k in range(n):
+        let ys = [k + j for j in range(3)]
+        mut zs = [y * 2 for y in ys]
+        zs.append(1)
+        total += len(ys) + len(zs)
+        kept = zs
+    kept.append(total)
+    return kept

@@ -155,7 +155,7 @@ pub(crate) fn make_set(items: Vec<Value>) -> Result<Value, String> {
             out.push(v);
         }
     }
-    Ok(Value::Set(Rc::new(RefCell::new(out))))
+    Ok(Value::Set(Rc::new(RefCell::new(out.into()))))
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

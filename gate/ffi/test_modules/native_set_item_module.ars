@@ -1,0 +1,113 @@
+class V:
+    mut x: float
+    mut y: float
+    fn __init__(mut self, x: float, y: float) -> None:
+        ...
+
+
+class Body:
+    mut name: str
+    mut pos: V
+    mut trail: list[float]
+    mut cells: dict[int,float]
+    fn put(mut self, i: int, v: float) -> None:
+        ...
+    fn __init__(mut self, name: str, pos: V, trail: list[float], cells: dict[int,float]) -> None:
+        ...
+
+
+class Grid:
+    mut name: str
+    mut store: dict[int,float]
+    mut log: list[str]
+    fn __getitem__(self, i: int) -> float:
+        ...
+    fn __setitem__(mut self, i: int, v: float) -> None:
+        ...
+    fn __init__(mut self, name: str, store: dict[int,float], log: list[str]) -> None:
+        ...
+
+
+fn idx(name: str, i: int) -> int:
+    ...
+
+fn bump(mut xs: list[int]) -> int:
+    ...
+
+fn ints() -> list[int]:
+    ...
+
+fn floats(n: int) -> list[float]:
+    ...
+
+fn others() -> list[Any]:
+    ...
+
+fn int_ops() -> list[int]:
+    ...
+
+fn dicts() -> list[Any]:
+    ...
+
+fn count(words: list[str]) -> dict[str,int]:
+    ...
+
+fn globals_() -> list[Any]:
+    ...
+
+fn instances(mut vs: list[V], w: V) -> list[float]:
+    ...
+
+fn lists_in_lists() -> list[Any]:
+    ...
+
+fn shared_dict(mut d: dict[str,V]) -> list[float]:
+    ...
+
+fn fields(mut b: Body) -> list[Any]:
+    ...
+
+fn order() -> list[str]:
+    ...
+
+fn rhs_writes() -> list[int]:
+    ...
+
+fn loops(n: int) -> list[int]:
+    ...
+
+fn sort(mut xs: list[int]) -> list[int]:
+    ...
+
+fn while_iterating() -> list[int]:
+    ...
+
+fn custom(mut g: Grid) -> list[Any]:
+    ...
+
+fn custom_fails(mut g: Grid) -> str:
+    ...
+
+fn any_list(v: Any) -> Any:
+    ...
+
+fn literal_keys(mut d: dict[str,float]) -> dict[str,float]:
+    ...
+
+fn out_of_range(i: int) -> int:
+    ...
+
+fn out_of_range_compound(i: int) -> int:
+    ...
+
+fn missing(k: str) -> int:
+    ...
+
+fn zero(z: int) -> list[int]:
+    ...
+
+fn wrong_key(k: Any) -> Any:
+    ...
+
+fn loop_error(n: int) -> int:
+    ...

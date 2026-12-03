@@ -1,0 +1,227 @@
+// native_api/callbacks/exceptions.rs — 例外とセルのコールバック。
+
+use super::*;
+
+pub(super) extern "C" fn ar_raise_exc(type_h: i64, msg_h: i64) -> i64 {
+    let (type_name, msg) = with_state(|s| {
+        let st = s.borrow();
+        let tn = match st.clone_value(type_h) {
+            Value::Str(s) => s.to_string(),
+            Value::Class(c) => c.name.clone(),
+            Value::Instance(inst) => inst.borrow().class.name.clone(),
+            _ => "Exception".to_string(),
+        };
+        let m = match st.clone_value(msg_h) {
+            Value::Str(s) => s.to_string(),
+            Value::None => String::new(),
+            Value::Instance(inst) => {
+                let b = inst.borrow();
+                b.class.field_index.get("message").and_then(|&idx| {
+                    match b.field_value(idx) {
+                        Some(Value::Str(s)) => Some(s.to_string()),
+                        _ => None,
+                    }
+                }).unwrap_or_default()
+            }
+            other => format!("{other:?}"),
+        };
+        (tn, m)
+    });
+    // 先に積まれた誤りがあれば、それが先
+    with_state(|s| {
+        let mut st = s.borrow_mut();
+        if st.error.is_none() {
+            st.error.set(format!("{type_name}: {msg}"));
+        }
+    });
+    TL_EXCEPTION
+}
+
+/// field 121（known_bugs.md #62）: `raise <値>`。VM の `raise` と同じ `vm_raise`（位置のフィールドを入れ、`current_exception` に置く）を
+/// 呼び、伝播の印を誤りとして積む（入口が取り出し、VM の `except` が元の値を受け取る）。先に積まれた誤りがあれば何もしない。
+pub(super) extern "C" fn ar_raise_value(h: i64, file_ptr: *const u8, file_len: i32, line: i32, col: i32) {
+    let (has_err, value, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.clone_value(h), st.interp_ptr)
+    });
+    if has_err {
+        return;
+    }
+    if interp_ptr.is_null() {
+        set_native_error("NativeError: interpreter not set for raise".to_string());
+        return;
+    }
+    // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）
+    let interp = unsafe { &mut *interp_ptr };
+    let err = match line {
+        0 => interp.vm_reraise(),
+        line => {
+            let file = native_str(file_ptr, file_len, "file name").unwrap_or("<compiled>");
+            let span = crate::token::Span { file: file.into(), line: line as usize, col: col as usize };
+            interp.vm_raise(value, &span)
+        }
+    };
+    set_native_error(err);
+}
+
+/// field 122（speed_plan.md 2-23）: 積まれた誤りを取り出し、VM の `except` と同じ `vm_begin_handling` で例外の値にする。
+/// 外側で処理していた例外は、`ar_end_handling` が戻す。
+pub(super) extern "C" fn ar_catch_exception() -> i64 {
+    let interp_ptr = with_state(|s| s.borrow().interp_ptr);
+    let Some(err) = crate::interpreter::native_api::take_error() else {
+        set_native_error("NativeError: no pending exception to catch".to_string());
+        return -1;
+    };
+    if !interp_ptr.is_null() {
+        // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）
+        if let Some(v) = unsafe { &mut *interp_ptr }.vm_begin_handling(&err) {
+            return push_handle(v);
+        }
+    }
+    set_native_error(err);
+    -1
+}
+
+/// field 124（speed_plan.md 2-23）: 例外の処理を抜ける（VM の `EndHandling` と同じ `vm_end_handling`）。誤りが積まれていても戻す。
+pub(super) extern "C" fn ar_end_handling() {
+    let interp_ptr = with_state(|s| s.borrow().interp_ptr);
+    if !interp_ptr.is_null() {
+        // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）
+        unsafe { &mut *interp_ptr }.vm_end_handling();
+    }
+}
+
+/// field 125（speed_plan.md 2-23）: このスレッドの「誤りが積まれている」印の番地。
+pub(super) extern "C" fn ar_pending_flag() -> *const std::sync::atomic::AtomicU32 {
+    // SAFETY: 番地を作るだけ。`STATE` はスレッドが終わるまで動かない（`with_state`）
+    with_state(|s| unsafe { &raw const (*s.as_ptr()).error.flag })
+}
+
+/// field 127（open_bugs.md の #21）: CPython の物から読んだ属性の値を宣言の型と照合する（VM の `CheckPyAttr` と同じ
+/// `check_python_attr_value`）。`info` は `属性の名前 \x1f 宣言型`。照合した値を積んで返す。合わなければ誤りを積む。
+pub(super) extern "C" fn ar_check_py_attr(h: i64, info_ptr: *const u8, info_len: i32) -> i64 {
+    let (value, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.clone_value(h), st.interp_ptr)
+    });
+    let Some(info) = native_str(info_ptr, info_len, "python attribute") else { return TL_NONE };
+    if interp_ptr.is_null() {
+        set_native_error("NativeError: interpreter not set for a python attribute".to_string());
+        return TL_NONE;
+    }
+    let (attr, decl) = info.split_once('\x1f').unwrap_or((info, ""));
+    let Some(declared) = crate::type_check::InferredType::from_ann(decl) else {
+        set_native_error(format!("NativeError: the declared type `{decl}` of `{attr}` from native code cannot be read"));
+        return TL_NONE;
+    };
+    // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）
+    match unsafe { &mut *interp_ptr }.check_python_attr_value(value, &declared, attr) {
+        Ok(v) => push_handle(v),
+        Err(e) => {
+            set_native_error(e);
+            TL_NONE
+        }
+    }
+}
+
+/// field 123（speed_plan.md 2-23）: `except E [as e]`（VM の `ExcMatch` と同じ `vm_exc_matches`・束縛の検査は `StoreLocalImplicit` と同じ）。
+pub(super) extern "C" fn ar_exc_match(h: i64, name_ptr: *const u8, name_len: i32, alias_ptr: *const u8, alias_len: i32) -> i32 {
+    let (exc, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.clone_value(h), st.interp_ptr)
+    });
+    if interp_ptr.is_null() {
+        set_native_error("NativeError: interpreter not set for except".to_string());
+        return -1;
+    }
+    // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）
+    let interp = unsafe { &*interp_ptr };
+    if name_len > 0 {
+        let Some(name) = native_str(name_ptr, name_len, "exception type") else { return -1 };
+        if !interp.vm_exc_matches(&exc, name) {
+            return 0;
+        }
+    }
+    if alias_len > 0 {
+        let Some(alias) = native_str(alias_ptr, alias_len, "name") else { return -1 };
+        if let Some(e) = interp.implicit_py_binding_error(&format!("except:{alias}"), &exc) {
+            set_native_error(e);
+            return -1;
+        }
+    }
+    1
+}
+
+pub(super) extern "C" fn ar_make_cell(init_h: i64) -> i64 {
+    with_state(|s| {
+        let mut st = s.borrow_mut();
+        let val = st.clone_value(init_h);
+        let cell = Rc::new(RefCell::new(vec![val]));
+        st.push_value(Value::List(cell))
+    })
+}
+
+pub(super) extern "C" fn ar_get_cell(cell_h: i64) -> i64 {
+    // Clone the Rc, release borrow, then access cell outside STATE lock.
+    let maybe_list = with_state(|s| {
+        if let Some(Value::List(list)) = s.borrow().arena.get(cell_h as usize) {
+            Some(list.clone())
+        } else {
+            None
+        }
+    });
+    if let Some(list_rc) = maybe_list {
+        if let Some(v) = list_rc.borrow().first().cloned() {
+            return push_handle(v);
+        }
+    }
+    TL_NONE
+}
+
+pub(super) extern "C" fn ar_set_cell(cell_h: i64, val_h: i64) {
+    let (val, maybe_list) = with_state(|s| {
+        let st = s.borrow();
+        let val = st.clone_value(val_h);
+        let maybe_list = if let Some(Value::List(list)) = st.arena.get(cell_h as usize) {
+            Some(list.clone())
+        } else {
+            None
+        };
+        (val, maybe_list)
+    });
+    if let Some(list_rc) = maybe_list {
+        if let Some(slot) = list_rc.borrow_mut().first_mut() {
+            *slot = val;
+        }
+    }
+}
+
+/// field 89（known_bugs.md #43）: 割る数が 0 だったときの `ZeroDivisionError` を積む。値は積まない。
+/// ⚠ 先に積まれた誤りがあれば上書きしない。
+pub(super) extern "C" fn ar_zero_div(kind: i32) {
+    let msg = usize::try_from(kind)
+        .ok()
+        .and_then(|k| crate::interpreter::ops::ZERO_DIV_MESSAGES.get(k))
+        .copied()
+        .unwrap_or("division by zero (unknown kind of division in native code)");
+    set_argument_error(format!("ZeroDivisionError: {msg}"));
+}
+
+/// field 128（open_bugs.md の #22）: int の演算の結果が 64 bit に入らなかった（`OverflowError`・VM の `apply_binop` と同じ文言）。
+pub(super) extern "C" fn ar_int_overflow(kind: i32) {
+    let msg = usize::try_from(kind)
+        .ok()
+        .and_then(|k| crate::interpreter::ops::INT_OVERFLOW_MESSAGES.get(k))
+        .copied()
+        .unwrap_or("an int result does not fit in 64 bits (unknown kind of operation in native code)");
+    set_argument_error(format!("OverflowError: {msg}"));
+}
+
+/// field 88（known_bugs.md #28）: このスレッドに誤りか `raise` した例外が積まれていれば 1。生成コードが、例外を出しうる
+/// モジュールの関数を直接呼んだ後に呼び、1 ならその関数からすぐ戻る（積まれたものは入口〔`eval/native.rs`〕が取り出す）。
+pub(super) extern "C" fn ar_exc_pending() -> i32 {
+    with_state(|s| {
+        let st = s.borrow();
+        i32::from(st.error.is_some())
+    })
+}

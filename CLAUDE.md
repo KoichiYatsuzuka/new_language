@@ -90,17 +90,18 @@ python -m impl_python examples/basics/control_flow.ar
 | `compare_import_paths.ps1 -A <base.exe>` | import 系 13 件（`gate/ffi/`）の出力が同一か | **import / FFI** を触ったとき（全件の `compare_outputs` より先に短く回す） |
 | `dump_native_ir.ps1 -OutDir <dir>` | 生成 LLVM IR が byte-identical か | **ネイティブ codegen** を触ったとき（最強の検査） |
 | `check_native_ir_abi.ps1` | 例題の .arc の元を全部コンパイルし直し、生成 IR の**直接呼び出し（`@X_impl` / `@X_fast`）が定義と同じ型か**・**DLL が埋め込まれたか** | **ネイティブ codegen の呼び出し規約・適格判定**を触ったとき（型の違う直接呼び出しは clang が通し、実行時にごみを読む） |
+| `gate_fresh_arc.ps1` | `gate/` の `.arc`（古い生成コードを埋め込んだまま）を**今の exe で作り直した状態**で `gate/` 全部が通るか（終わったら元に戻す・約 1 分） | **ネイティブ codegen の意味**を触ったとき（ふだんのゲートは今の生成コードを通らない） |
 | `repl_session.ps1` | 対話 REPL の golden（`gate/repl/` の `.in` / `.out` の対を全部） | **REPL / 最上位実行**を触ったとき |
 | `debug_session.ps1` | デバッガのステッピングの golden（`gate/debugger/`） | **デバッガ / 行テーブル**を触ったとき |
 | `tw_stats.ps1` | ツリーウォークが定義文だけかの内訳（`gate/`） | **VM の適格範囲**を触ったとき |
 | `syntax_cov.ps1` | **`gate/` が一度も書いていない構文**（`NESTED-GAP`）。`-Root examples` で例題 | **新しい構文・文脈**を扱うとき |
-| `type_obligations.ps1` | **型義務 94 件のどれで型検査が走っているか**（`STATIC`/`RUNTIME`/`NONE`）。退行すると exit 1 | **型検査を触ったとき**（`syntax_cov` が構文、こちらが型義務の網の目） |
+| `type_obligations.ps1` | **型義務 152 件のどれで型検査が走っているか**（`STATIC`/`RUNTIME`/`NONE`）。退行すると exit 1 | **型検査を触ったとき**（`syntax_cov` が構文、こちらが型義務の網の目） |
 | `compare_wasm_frontend.ps1` | VS Code 拡張の wasm フロントエンドが `arrow.exe` と**同じ診断**を出すか（`gate/` の全 `.ar`・import 先を含む。`-Root examples` で例題。wasm は 1 プロセスで全ファイル、exe は `AR_CHECK_ONLY=1` で実行せず結果を exe のハッシュで保存）。⚠ wasm は作らない（先に再ビルドする） | **lexer / parser / type_check / import の処理を触ったとき**（拡張だけ解釈がずれるのを防ぐ唯一の網） |
 | `compare_tm_grammar.ps1` | VS Code 拡張の **TextMate 文法**が lexer と**同じ範囲を文字列・コメント**とするか（`gate/` の全部＋`vscode-extension/test_fixtures/`。`-Root examples` で例題。前の行から文字列を持ち越す `SPILL` 0 件）と、文法のキーワード一覧が `src/lexer/keyword.rs` と一致するか。括弧の対応付けは文法の判定だけで決まる | **`arrow.tmLanguage.json` を触ったとき**と、**lexer の文字列・コメント・キーワードを触ったとき** |
 | `check_ptr_protocol.ps1` | `PtrProtocol` の C ヘッダ・C# の写しを実際にコンパイルし、Arrow（Rust）の写しと**同じ並び**か（大きさ・欄の位置・flags） | **`bridge/ptr_protocol/` か `value/ptr.rs` の `PtrProtocolRaw` を触ったとき**（MSVC と dotnet が要る） |
 | `generate-codebase-map.ps1` | `codebase-map` skill のファイル木を再生成 | **ファイルを作成・移動・削除したら必ず** |
 
-⚠⚠ **ゲートが見るのは `gate/`、`examples/` ではない**（2026-11-23・[gate_speed_plan.md](implementation_plans/gate_speed_plan.md) フェーズ 5）。
+⚠⚠ **ゲートが見るのは `gate/`、`examples/` ではない**（2026-11-23・[gate_speed_plan.md](implementation_logs/gate_speed_plan.md) フェーズ 5）。
 `examples/` は利用者向けの見本で、`gate/` はゲート専用のテスト（[gate/README.md](gate/README.md)）。
 - 正常系は結果を**テストのコードの中で**確かめる（`gate/lib/check.ar` の `check_eq` / `emit` + `check_output`。違えば
   `GateCheckFailed`）。禁止の形（`_error.ar`）は行末の `# expect: <段階> <種類>` で**期待した誤りまで**照らす。
@@ -136,19 +137,33 @@ python -m impl_python examples/basics/control_flow.ar
 | Script | What it measures |
 |---|---|
 | `prof_dist.ps1` | 段別（parse/type_check/resolve/exec…）・op 別の実行時間分布（要 `--features prof`） |
-| `prof_stacks.ps1 [-Modes ..] [-Kernels ..] [-Script <f.ar>]` | **関数ごとの時間の内訳**（スタックのサンプリング・管理者権限なし）: 速度の調査のベンチの 6 区間（か任意の `.ar`）を、コンパイル済みと VM で。生成コードが呼んだコールバックごとの包括時間・自己時間・指定した関数の包括時間・ヒープの割合を出す。行の表だけのデバッグ情報つきの exe を `target\profdbg` に作って測る（`scripts/stack_prof/`・`copy_alloc_speed_plan.md` 1-1）。⚠ 見るのは割合（経過時間は `speed_modes.ps1`） |
+| `prof_stacks.ps1 [-Modes ..] [-Kernels ..] [-Ops <名前,..>] [-Script <f.ar>]` | **関数ごとの時間の内訳**（スタックのサンプリング・管理者権限なし）: 速度の調査のベンチの 6 区間（か任意の `.ar`）を、コンパイル済みと VM で。`-Ops` は `ops.ar` / `micro.ar` の 1 操作ずつ。生成コードが呼んだコールバックごとの包括時間・自己時間・指定した関数の包括時間・ヒープの割合を出す。行の表だけのデバッグ情報つきの exe を `target\profdbg` に作って測る（`scripts/stack_prof/`・`copy_alloc_speed_plan.md` 1-1）。⚠ 見るのは割合（経過時間は `speed_modes.ps1`） |
 | `copy_stats.ps1 [-Scripts ..] [-Csv <f>]` | **値の複製の入口ごとの回数と大きさ**（`let self`・`let` 仮引数・格納・合成した `__init__` の格納・束縛・`x.copy()`）: 9 カテゴリの例題と速度の調査のベンチで、入口に来た回数・作り直した値の数・誰とも共有していなかった回数・写さずに済ませた回数を出す。feature `copy_stats` つきの exe を `target/copystats` に作って `AR_COPY_STATS=1` で走らせる（`src/interpreter/copy_stats.rs`・`copy_alloc_speed_plan.md` 1-2）。複製を省くタスクの前後で取る |
 | `ab_bench.ps1 -A <a.exe> -B <b.exe>` | 2 バイナリを**交互実行**して経過時間を比較 |
 | `ab_bench_modes.ps1 -A <a> -B <b>` | 実行モード別（非コンパイル / native / C DLL）の A/B |
-| `speed_modes.ps1 [-B <b>] [-Micro]` | 速度の調査のベンチ（`examples/bench/speed_modes/`）を 3 モードで: 区間ごとの時間・1 操作の単価（ns）・`-B` で A/B（各 exe が自分で `.arc` を作る）。モード間の `CHECK` の一致も見る |
+| `speed_modes.ps1 [-B <b>] [-Micro] [-Modes ..]` | 速度の調査のベンチ（`examples/bench/speed_modes/`）を 3 モードで: 区間ごとの時間・1 操作の単価（ns）・`-B` で A/B（各 exe が自分で `.arc` を作る）。モード間の `CHECK` の一致も見る。`-Modes interp,native,python,cxx_val,cxx_heap` で CPython・C++ の移しと並べ、Python との比を出す。コンパイルの対象外の関数（丸ごと VM で動く）は `NOT COMPILED` に出る。`-Ops` は `micro` に無い操作 60 個 |
+| `speed_vs_python.ps1 [-Only ..] [-TableOnly]` | 区間・単価・操作・起動を VM / コンパイル済み / CPython で測り、**Python より遅い過程・コンパイルすると VM より遅い過程**を分類した表を作る（`speed_plan.md` の優先順位・約 6 分） |
 | `speed_milestones.ps1` | 計画書のマイルストーン（初期・途中経過・現在）の commit を worktree で作り、`speed_modes.ps1 -Exes` で**同じセッションで並べて**測る（区間・1 操作の単価・CSV） |
-| `native_slowdown.ps1 [-B <b>]` | コンパイルすると VM より遅くなる操作を分解して測る（`examples/bench/speed_modes/slowdown*.ar`・VM / コンパイル済み / 差）。`-B` で実験用の exe の列を足す（`implementation_plans/native_slowdown_analysis.md`） |
+| `native_slowdown.ps1 [-B <b>]` | コンパイルすると VM より遅くなる操作を分解して測る（`examples/bench/speed_modes/slowdown*.ar`・VM / コンパイル済み / 差）。`-B` で実験用の exe の列を足す（`implementation_logs/native_slowdown_analysis.md`） |
 | `py_boundary_bench.ps1 [-A <a>] [-B <b>]` | Python（`import[py]`）との境界の単価（ns/要素・ns/呼び出し）: `=> list[T]` / `=> py_list[T]` の写し・`py_list` の読み出し・関数の呼び出し・numpy の配列の `=> list[float]`（`scripts/py_boundary/bench.ar`）。`-B` で 2 つの exe を交互に走らせ差を出す（`pandas_import_plan.md` の 6.9） |
+| `str_append_bench.ps1 [-Exes <n=exe>,..] [-Memory]` | **文字列への書き足しを最終的な長さごとに**（10〜10 万文字・`s += "x"` / `s += str(i)` / `s = s + "x"`・途中の値を持つ形・1 回だけ足す形）、コンパイル済み・VM・CPython で測る。`-Memory` はつないだ文字列を持つときの最大のメモリ（`scripts/str_append/`・`speed_plan.md` 2-32。`ops.ar` は 100 文字までなので、長さに比例する費用が見えない） |
+| `op_slope.ps1 [-Exes <n=exe>,..] [-Python]` | **軽い VM 命令 1 つの単価**（ns とサイクル）: 軽い文を k 個並べたループの時間の傾き（`x` / `y = x` / `acc += 1.0` / `y = i + 1`・混ぜた並び）。周波数は `scripts/op_slope/ghz.rs`（依存の連鎖）で測って換算する（CPU の性能カウンタは使えない）。`-Exes` で交互に A/B、`-Python` で CPython と並べる（`call_speed_plan.md` 4-1・§3.7） |
 | `annot_unresolved.ps1` | 型注釈が `Unresolved` になる**発生源の内訳**（#19 の着手前に取る） |
 | `annot_diff.ps1` | ネイティブ codegen の自前型導出と AST 注釈の一致状況 |
 
 ⚠ **推測せず先に計測する。** 命令数は当たりを付ける用で、速度の予測には使えない。
 ⚠ ノイズ帯は測るたび違う。**負の対照は A/B と同じセッションで取る**（詳細は `vm-pitfalls` §1）。
+
+## 計画書と記録の置き場（`implementation_plans/` と `implementation_logs/`）
+
+- **[implementation_plans/](implementation_plans/) は、これから実装する内容**: 進めている・中断している計画書（`speed_plan.md` など）と、
+  未対応の不具合の一覧 [open_bugs.md](implementation_plans/open_bugs.md)。
+- **[implementation_logs/](implementation_logs/) は、対応済みのアーカイブ**: 済んだ計画書・実装の記録・測定の記録。新しいタスクや
+  不具合はここに書き足さない。計画書のタスクが全部済んだら、計画書ごと implementation_logs/ へ移す。
+- **不具合を見つけたら open_bugs.md に起票する**（表の末尾に次の番号・番号は使い回さない）。直したら、行を
+  [implementation_logs/known_bugs.md](implementation_logs/known_bugs.md) の「open_bugs.md から移したもの」へ移す。
+  - ⚠ known_bugs.md は 2026-12-01 までの記録（アーカイブ）。ソースのコメントの「known_bugs.md の #N」はその表の番号で、
+    open_bugs.md の番号とは別（2026-12-01 に未対応の 16 件を open_bugs.md の #1〜#16 に振り直した）。
 
 ## Rules
 

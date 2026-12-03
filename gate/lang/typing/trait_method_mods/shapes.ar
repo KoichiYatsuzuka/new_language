@@ -1,0 +1,11 @@
+# trait_method_types.ar / trait_method_types_error.ar から import する、trait と実装クラスのモジュール（speed_plan.md の U-3）。
+trait Shape:
+    fn area(self) -> float:
+        ...
+    fn label(self) -> str:
+        return "shape"
+
+class Sq(Shape):
+    let s: float
+    fn area(self) -> float:
+        return self.s * self.s

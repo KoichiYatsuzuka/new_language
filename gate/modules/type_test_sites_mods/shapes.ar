@@ -1,0 +1,17 @@
+# type_test_sites.ar が import するクラス・enum・テンプレート
+class Square:
+    mut s: float
+    fn area(self) -> float:
+        return self.s * self.s
+
+class Circle:
+    mut r: float
+
+class Box[T]:
+    mut x: T
+    fn __init__(mut self, let x: T) -> None:
+        self.x = x
+
+enum Color:
+    RED
+    BLUE

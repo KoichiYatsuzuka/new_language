@@ -1,0 +1,36 @@
+# shadowed_one_argument.ar — 組み込みと同じ名前の関数を定義したときの、引数 1 つの呼び出し（speed_plan.md 3-3）
+# 引数を積まずに計算する形も、利用者の関数があればそちらを呼ぶ（誤りも利用者の関数のもの）。
+from ...lib.check import check, check_eq
+import shadowed_one_argument_mods.shadow as m
+
+fn abs(let x: int) -> int:
+    if x == 0:
+        raise ValueError("my abs")
+    return x * 10
+
+fn ord(let text: str) -> int:
+    return 7
+
+fn use(let x: int, let text: str) -> list[int]:
+    return [abs(x), abs(-x), abs(3), ord(text), ord("abc")]
+
+check_eq(use(-2, "xyz"), [-20, 20, 30, 7, 7], "the functions of the user")
+mut raised = False
+let zero = 0
+try:
+    let r = abs(zero)
+except ValueError as err:
+    raised = True
+    check_eq(str(err), "my abs", "the error of the user")
+check(raised, "the function of the user ran")
+
+# import したモジュールの中（名前がどこを指すかは、呼ぶときに決まる）
+check_eq(m.use(-2), [-200, 300], "the function of the module")
+mut stopped = False
+try:
+    let r = m.use(0)
+except ValueError as err:
+    stopped = True
+    check_eq(str(err), "abs of the module", "the error of the module")
+check(stopped, "the function of the module ran")
+print("ok")

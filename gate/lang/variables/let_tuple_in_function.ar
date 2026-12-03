@@ -1,0 +1,100 @@
+# let_tuple_in_function.ar — 関数の本体の直下・ブロックの中・メソッド・ジェネレータの組の分解（known_bugs.md #51）
+# 以前は関数の本体の直下に書くと VmForceError、入れ子の fn が可変に捕捉する名前への分解も VmForceError だった。
+from ...lib.check import check_eq
+
+class Point:
+    mut x: int
+
+    fn pair(let self) -> tuple[int, str]:
+        return (self.x, "p" + str(self.x))
+
+    fn swap(mut self, let t: tuple[int, int]) -> int:
+        let a, mut b = t
+        b += a
+        self.x = b
+        return a * 100 + b
+
+fn direct(let t: tuple[str, str]) -> str:
+    let k, let v = t
+    return v + k
+
+# 番号がずれない: 前後に宣言・static・入れ子の fn がある
+fn around(let t: tuple[int, int]) -> list[int]:
+    let before = 1
+    static mut calls = 0
+    calls += 1
+    let a, mut b = t
+    let middle = 10
+    fn plus(let n: int) -> int:
+        return n + a + middle
+    b += 5
+    let after = 1000
+    return [before, a, b, middle, plus(1), after, calls]
+
+fn wildcard(let t: tuple[int, int, int]) -> int:
+    let first, _ = t
+    return first
+
+fn branches(let flag: bool, let t: tuple[int, int]) -> int:
+    if flag:
+        let a, let b = t
+        return a - b
+    for i in range(2):
+        mut c, let d = t
+        c += d + i
+        if i == 1:
+            return c
+    return 0
+
+fn captured(let t: tuple[int, int]) -> list[int]:
+    let a, mut total = t
+    fn add(let n: int) -> None:
+        total += n
+    add(a)
+    add(a)
+    return [a, total]
+
+fn from_method(mut p: Point) -> str:
+    let n, let s = p.pair()
+    return s + "/" + str(n)
+
+# `mut` の分解は複製（元の組の中身を変えない）
+fn copies(let t: tuple[list[int], int]) -> list[int]:
+    mut xs, let n = t
+    xs.append(n)
+    return xs
+
+gen pairs(let t: tuple[int, int]) -> int:
+    let a, let b = t
+    yield a
+    yield b
+
+check_eq(direct(("a", "b")), "ba", "function body")
+check_eq(around((2, 3)), [1, 2, 8, 10, 13, 1000, 1], "declarations around")
+check_eq(around((2, 3))[6], 2, "static")
+check_eq(wildcard((7, 8, 9)), 7, "wildcard")
+check_eq([branches(True, (5, 3)), branches(False, (5, 3))], [2, 9], "blocks")
+check_eq(captured((4, 10)), [4, 18], "captured")
+mut p = Point(3)
+check_eq([from_method(p), str(p.swap((1, 2))), str(p.x)], ["p3/3", "103", "3"], "methods")
+let src: tuple[list[int], int] = ([1], 2)
+check_eq([copies(src), src[0]], [[1, 2], [1]], "mut copies")
+mut seen: list[int] = []
+for x in pairs((8, 9)):
+    seen.append(x)
+check_eq(seen, [8, 9], "generator")
+
+# 入れ子の fn の中（捕捉も）
+fn outer(let t: tuple[int, int]) -> int:
+    let base = 100
+    fn inner(let u: tuple[int, int]) -> int:
+        let a, mut b = u
+        b += a + base
+        fn deep() -> int:
+            let x, let y = t
+            b += x
+            return b + y
+        return deep()
+    return inner(t)
+
+check_eq(outer((1, 2)), 106, "nested functions")

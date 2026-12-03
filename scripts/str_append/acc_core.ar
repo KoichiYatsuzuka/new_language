@@ -1,0 +1,83 @@
+# acc_core.ar - string accumulation by final length (speed_plan.md 2-32)
+
+# Appends one character `total` times, restarting every `size` characters. Returns the number of characters.
+fn append_char(let total: int, let size: int) -> float:
+    mut chars = 0
+    mut i = 0
+    while i < total:
+        mut s = ""
+        mut j = 0
+        while j < size:
+            s += "x"
+            j += 1
+        chars += len(s)
+        i += size
+    return float(chars)
+
+# Same, but every intermediate string is also held by another variable.
+fn append_aliased(let total: int, let size: int) -> float:
+    mut chars = 0
+    mut i = 0
+    while i < total:
+        mut s = ""
+        mut j = 0
+        while j < size:
+            let before = s
+            s += "x"
+            chars += len(s) - len(before)
+            j += 1
+        i += size
+    return float(chars)
+
+# One append to a short string that is not continued (over-allocation would be pure cost here).
+fn append_once(let total: int, let size: int) -> float:
+    mut chars = 0
+    mut i = 0
+    let head = "x" * size
+    while i < total:
+        mut s = head
+        s += "y"
+        chars += len(s)
+        i += 1
+    return float(chars)
+
+# Aliases must keep their own value. Returns the pieces joined, so that the caller can compare it.
+fn alias_check() -> str:
+    mut s = "ab"
+    s += "c"
+    let t = s
+    s += "d"
+    mut u = t
+    u += "X"
+    mut v = t
+    v += "Y"
+    s += "e"
+    return t + "|" + s + "|" + u + "|" + v
+
+# Appends the last digit of the counter (a number inside the joined text).
+fn append_number(let total: int, let size: int) -> float:
+    mut chars = 0
+    mut i = 0
+    while i < total:
+        mut s = ""
+        mut j = 0
+        while j < size:
+            s += str(j % 10)
+            j += 1
+        chars += len(s)
+        i += size
+    return float(chars)
+
+# `s = s + "x"` instead of `s += "x"`.
+fn append_plain(let total: int, let size: int) -> float:
+    mut chars = 0
+    mut i = 0
+    while i < total:
+        mut s = ""
+        mut j = 0
+        while j < size:
+            s = s + "x"
+            j += 1
+        chars += len(s)
+        i += size
+    return float(chars)

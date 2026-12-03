@@ -58,8 +58,8 @@ impl Interpreter {
     }
 
     /// ネイティブのメソッド（DLL の `_tl`）を呼ぶ間の文脈: クラスを定義したモジュールの大域（1-7）と、
-    /// `current_class` を受け手のクラスにする（1-9・インタープリタの `run_vm_method` と同じ）。
-    /// private / protected の実行時検査（`check_access_level`）は `current_class` を見る。
+    /// 入口のクラスの文脈を受け手のクラスにする（1-9・インタープリタの `run_vm_method` と同じ・`enter_class`）。
+    /// private / protected の実行時検査（`check_access_level`・`getattr` などの名前が文字列の形だけ）は文脈を見る。
     /// ⚠ 以前は設定しなかったので、コンパイル済みのメソッドが自分のクラスの private のフィールドを読み書きすると
     ///   `AccessError` になった（自動生成の `__init__` が private のフィールドを設定するだけでも）。
     /// 戻り値は [`Self::leave_native_method`] に渡す。
@@ -67,14 +67,14 @@ impl Interpreter {
         &mut self,
         globals: u32,
         receiver_class: std::rc::Rc<crate::interpreter::ClassValue>,
-    ) -> (Option<u32>, Option<std::rc::Rc<crate::interpreter::ClassValue>>) {
+    ) -> (Option<u32>, crate::interpreter::vm_toplevel::EntryClass) {
         let g = self.enter_native_globals(Some(globals));
-        (g, self.current_class.replace(receiver_class))
+        (g, self.enter_class(Some(receiver_class)))
     }
 
     /// [`Self::enter_native_method`] の後始末。
-    pub(crate) fn leave_native_method(&mut self, prev: (Option<u32>, Option<std::rc::Rc<crate::interpreter::ClassValue>>)) {
-        self.current_class = prev.1;
+    pub(crate) fn leave_native_method(&mut self, prev: (Option<u32>, crate::interpreter::vm_toplevel::EntryClass)) {
+        self.leave_class(prev.1);
         self.leave_native_globals(prev.0);
     }
 
@@ -161,7 +161,7 @@ impl Interpreter {
                     .collect()
             })
             .collect();
-        // ⚠ `Rc<str>` はスレッドを越えられないので `String` で送る
+        // ⚠ `SharedText` はスレッドを越えられないので `String` で送る
         let module_names = self.global_module_names.iter().map(|n| n.as_deref().map(str::to_string)).collect();
         (globals, self.cur_globals, module_names)
     }

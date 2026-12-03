@@ -573,6 +573,17 @@ impl InferredType {
         (!matches!(self, Self::Any | Self::Unresolved | Self::Never)).then(|| shallow(self))
     }
 
+    /// 外側が Arrow の list / dict / set（`Optional` / `Union` の選択肢を含む）か。CPython の物の照合の誤りに書き方を添えるのに使う
+    /// （`Interpreter::check_python_value`・open_bugs.md の #21）。
+    pub fn arrow_collection_in_python_place(&self) -> bool {
+        match self {
+            Self::List | Self::ListOf(_) | Self::FixedList | Self::FixedListOf(_) | Self::ListLike | Self::ListLikeOf(_)
+            | Self::Dict | Self::DictOf(..) | Self::Set | Self::SetOf(_) => true,
+            Self::Union(ts) => ts.iter().any(Self::arrow_collection_in_python_place),
+            _ => false,
+        }
+    }
+
     /// 型の中に、CPython の list / dict / set（`py_list` など）の要素に**置けない** Arrow のコレクション
     /// （`list` / `dict` / `set` / `fixed_list`）があれば、その型（D-12・2-7）。`py_list[list[int]]` は `py_list[py_list[int]]` と書く。
     /// ⚠ 置けるかは Python の物の要素の位置だけで見る（`list[py_list[int]]` の外側は Arrow の list なのでよい）。
@@ -1153,6 +1164,9 @@ pub(crate) struct FnSig {
     pub(crate) return_type: Option<InferredType>,
     /// 可変長パラメータの要素型。`None` は可変長パラメータなし。
     pub(crate) variadic_type: Option<InferredType>,
+    /// 各パラメータの既定値が数・真偽値の文字どおりの値ならその値（`params` と同じ並び。空なら分からない）。呼び出しで省いた既定値を
+    /// 呼ぶ側に焼き入れる（`AstAnnotations::baked_defaults`・call_speed_plan.md 5-1）。
+    pub(crate) literal_defaults: Vec<Option<crate::ast::ConstLit>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1172,58 +1186,9 @@ pub(crate) struct VarInfo {
     /// この変数を束縛した記録（`TypeChecker::bindings` の添字・エディタだけ・name_scope_plan.md の 2-2）。
     /// 識別子を使っている位置からその宣言を引くのに使う（`NameUse`）。記録しない束縛（引数・関数の名前など）は `None`。
     pub(crate) binding: Option<usize>,
+    /// モジュールの最上位の `const` の数・真偽値（speed_plan.md 2-14）。読みの AST ノードへ写す（`ast::ConstCell`）。
+    pub(crate) konst: Option<crate::ast::ConstLit>,
 }
 
 #[cfg(test)]
-mod builtin_type_names_tests {
-    use super::{InferredType, BUILTIN_TYPE_NAMES};
-
-    /// 一覧の名前はどれも `from_ann` が**組み込みとして**知っている（未知の名前の `NamedInstance` に落ちない）。
-    #[test]
-    fn builtin_type_names_resolve() {
-        for t in BUILTIN_TYPE_NAMES {
-            let ann = match t.name {
-                "function" => "function[int]->int".to_string(),
-                _ if t.arity == 0 => t.name.to_string(),
-                _ => format!("{}[{}]", t.name, vec!["int"; t.arity].join(",")),
-            };
-            let ty = InferredType::from_ann(&ann);
-            let unknown = match &ty {
-                None => true,
-                // `generator` は表で明示的に `NamedInstance("generator")` にしている（要素型が無いとき）
-                Some(InferredType::NamedInstance(n)) => n != "generator" && ann.starts_with(n.as_str()),
-                Some(_) => false,
-            };
-            assert!(!unknown, "`{ann}` is not a built-in type for from_ann: {ty:?}");
-        }
-    }
-
-    /// 名前の重複が無い（補完に同じ型が 2 つ並ばない）。
-    #[test]
-    fn builtin_type_names_unique() {
-        let mut seen = std::collections::HashSet::new();
-        for t in BUILTIN_TYPE_NAMES {
-            assert!(seen.insert(t.name), "duplicate built-in type name `{}`", t.name);
-        }
-        for (name, _) in crate::ast::C_ABI_TYPES {
-            assert!(seen.insert(name), "C ABI type `{name}` collides with a built-in type name");
-        }
-    }
-
-    /// `C_ABI_TYPES` と `c_abi_base_type` の中身が同じ。
-    #[test]
-    fn c_abi_types_match_base_type() {
-        for (name, base) in crate::ast::C_ABI_TYPES {
-            assert_eq!(crate::ast::c_abi_base_type(name), Some(*base), "{name}");
-        }
-        // 逆向き: `c_abi_base_type` が受ける綴りはどれも表にある
-        for prefix in ["int", "uint", "float"] {
-            for bits in ["8", "16", "32", "64", "128"] {
-                let name = format!("{prefix}{bits}");
-                if crate::ast::c_abi_base_type(&name).is_some() {
-                    assert!(crate::ast::C_ABI_TYPES.iter().any(|(n, _)| *n == name), "`{name}` missing from C_ABI_TYPES");
-                }
-            }
-        }
-    }
-}
+mod builtin_type_names_tests;

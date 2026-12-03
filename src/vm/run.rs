@@ -12,11 +12,21 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::ast::BinOp;
+use crate::interpreter::value::RaisedError;
 use crate::interpreter::{Interpreter, Value};
 use crate::interpreter::BindCopy;
 
-use super::chunk::Chunk;
-use super::op::Op;
+use super::chunk::{Chunk, TryDepth};
+use super::op::{Op, Operand};
+
+mod exec_op;
+mod hot;
+mod scalar_ops;
+mod op_helpers;
+
+use self::exec_op::*;
+use self::scalar_ops::*;
+use self::op_helpers::*;
 
 /// 1 命令実行後の制御フロー。
 enum Flow {
@@ -40,6 +50,142 @@ enum Flow {
     Suspend(Value),
     /// 関数から値を返す。
     Return(Value),
+    /// 呼ばれる側のフレームを `interp.vm_frames` に積んだ（コールスタック・speed_plan.md 3-1）。ループが今のフレームの状態を
+    /// その記録へ移し、呼ばれる側の 0 番目の命令へ進む（[`enter_frame`]）。
+    /// ⚠ 出すのは `exec_op::<true>`（`run_normal`）だけ。ほかのループは今までどおり Rust の再帰で呼ぶ。
+    Enter,
+}
+
+/// コールスタックへ関数を積もうとした結果（`Interpreter::vm_enter_fn` / `vm_enter_fn_shaped`・speed_plan.md 3-10）。
+pub(crate) enum EnterCall {
+    /// 近道に載らない（何も変えていない・呼ぶ側は一般の道へ）。
+    NotTaken,
+    /// 段を積んだ（呼ぶ側のループが呼ばれる側の 0 番目の命令へ進む）。
+    Entered,
+    /// 積まずに呼び終えた（`__cast__` の要る呼び出しを一般の束縛で呼んだ）。戻り値は関数の値の位置に置いてある（積み場は
+    /// `split` の長さ）。⚠ 値を持たせないのは、`exec_op` の腕に後始末のコードを展開しないため（vm-pitfalls §2）。
+    Done,
+}
+
+/// 呼び出しの位置を持たない呼び出し（メソッド）の [`CallFrame::span_idx`]。
+pub(crate) const NO_CALL_SPAN: u32 = u32::MAX;
+
+/// コールスタックの 1 段（speed_plan.md 3-1）: `run_normal` の中で呼んだ Arrow の関数・メソッドの、**呼んだ側の続きの状態**と、
+/// 抜けるときに戻す物。
+///
+/// 以前は呼び出しのたびに `run_vm_method` → `vm::run` → `run_dispatch` → `run_normal` と Rust の関数を入れ直し、呼ばれる側の
+/// ディスパッチループを新しく始めていた（入口の判定・大きなループ関数のフレーム・値の積み場の出し入れを毎回払う）。今は
+/// `Op::Call` / `Op::CallMethod(Local)` の近道に載る呼び出しは、同じループの中でこの記録を積んで呼ばれる側へ進み、`Return` で
+/// 降ろして呼んだ側の続きへ戻る（CPython 3.11 以降と同じ形）。
+///
+/// ⚠ 入る・抜ける手順は一般の道（`run_direct` → `run_vm_method` → `vm::run`）と**同じ順**にする（`Interpreter::vm_push_frame`・
+///   [`pop_frame_ok`] / [`pop_frame_err`]）。大域の差し替え・クラスの文脈・呼び出し名（デバッガの深さとトレースバック）・
+///   再帰の深さ・戻り値の昇格・誤りのトレースバックの枠。
+/// ⚠ 呼ばれる側の枠は呼んだ側と**同じ積み場**（`buf`）の上に作る（以前は呼び出しごとに別の `Vec`）。位置は全部 `buf` の
+///   絶対位置なので（`Handler::stack_len` も）、そのまま成り立つ。
+/// ⚠ 各ループは入口の高さ（`floor`）より上の段だけを扱う。Rust を経由する呼び出し（`sorted(key=)`・`__init__`・特殊メソッド・
+///   ジェネレータの再開・コンパイル済みコードからの呼び戻し）は今までどおり新しいループを始め、その中で積んだ段は抜ける前に
+///   全部降ろす。
+pub(crate) struct CallFrame {
+    /// 呼んだ側のチャンク。⚠ 生ポインタ: 入口のチャンク（`run_normal` の引数で、ループの間ずっと借りている）か、一つ下の段の
+    /// `callee` が持っている（段は積んだ逆の順にしか降ろさない）。
+    pub(crate) chunk: *const Chunk,
+    /// 呼んだ側の、呼び出しの命令の位置（戻ったら次の命令から）。
+    pub(crate) ip: usize,
+    /// 積んでいる間は呼んだ側の枠の始まり（`exec_op` が積んだ直後だけ、呼ばれる側の枠の始まり。[`enter_frame`] が入れ替える）。
+    pub(crate) base: usize,
+    /// 呼ばれる側のチャンク（走っている間、生かしておく）。
+    pub(crate) callee: Rc<Chunk>,
+    /// 受け手（メソッド）。一般の道と同じく、呼び終えて大域を戻すまで持っている。⚠ この段のクラスの文脈もここから決まる
+    /// （`Interpreter::class_context`・call_speed_plan.md 5-5。以前は呼ぶ前の文脈を `prev_class` に覚えて張り替えていた）。
+    /// 受け手の無い呼び出しは `None`、ただしメソッドの中で定義した関数は定義したときのクラス（`Value::Class`・`FnValue::owner_class`）。
+    /// ⚠ 段の記録は関数の値を持たない（戻り値の昇格は呼ばれる側のチャンクの `Chunk::ret_float`・call_speed_plan.md 6-1）。
+    pub(crate) self_val: Option<Value>,
+    /// 呼ぶ前の大域。
+    pub(crate) prev_globals: u32,
+    /// 入るとき呼んだ側のハンドラとセルを `Interpreter::vm_saved` へ退けたか（[`enter_frame`]・call_speed_plan.md 6-1）。偽なら
+    /// 呼んだ側にはどちらも無く、呼ばれる側にもセルが無い（降ろすときハンドラを空にするだけ）。
+    /// ⚠ 以前は段の記録が呼んだ側のハンドラとセルの `Vec` を持ち、入る・降ろすたびに入れ替えていた（空でも 48 バイト）。
+    pub(crate) saved: bool,
+    /// 戻り値を置く位置（呼んだ側の積み場をここまで縮めてから積む。関数・積み場の受け手は `split - 1`、枠の変数の受け手は `split`）。
+    pub(crate) result_at: usize,
+    /// 呼んだ位置（呼んだ側の `chunk.spans` の番号・トレースバックの枠）。無ければ [`NO_CALL_SPAN`]。
+    pub(crate) span_idx: u32,
+    /// 呼び出し名（呼んだ式の名前・トレースバックの枠と `Interpreter::current_call_name`）。段に積む呼び出しは名前のスタック
+    /// （`Interpreter::call_stack`）に名前を写さず、ここに番地だけを持つ（呼ぶたびの文字列の写しが 9 ns だった・call_speed_plan.md 1-1）。
+    /// ⚠ 生ポインタ: 呼んだ側のチャンクの `names`（`Op::Call` などの名前の欄）を指す。呼んだ側のチャンクは [`Self::chunk`] と同じ
+    ///   理由で段より長く生き、チャンクは作った後に変わらない。⚠ `fn_val.name` で代えない（別名・`m.f` で呼ぶと違う）。
+    pub(crate) name: *const str,
+    /// 実行時間分布の計測（`--features prof`）: 抜けるとき呼び出し元の op へ戻す（`vm::run` の入口のガードと同じ）。
+    #[cfg(feature = "prof")]
+    pub(crate) _prof: crate::prof::CurGuard,
+}
+
+/// `Option<Value>` の `None` の種類の 1 バイト（`Value` の種類の番号の空きを使う）。下の `const _` が、この 1 バイトだけで `None` に
+/// 読めることを確かめる（[`CallFrame::push_in_place`]）。
+const OPT_VALUE_NONE_TAG: u8 = {
+    let n = std::mem::ManuallyDrop::new(None::<Value>);
+    // SAFETY: `Option<Value>` の先頭の 1 バイトを読むだけ
+    unsafe { *(&n as *const std::mem::ManuallyDrop<Option<Value>> as *const u8) }
+};
+// 段の記録の大きさ（call_speed_plan.md 6-1: 160 → 104 バイト。関数の値・呼んだ側のハンドラとセルの `Vec` を外した）。欄を足すときは
+// 積む・降ろす手間が呼び出しのたびに増えることを測ってから直す
+// ⚠ 64 ビットの対象だけで見る: `src/vm` は VS Code 拡張の wasm フロントエンド（`wasm32`・ポインタが 4 バイト）にも入るので、
+//   そこでは大きさが違う（0.12.0 のリリースで wasm のビルドが止まって見つけた）。
+#[cfg(all(not(feature = "prof"), target_pointer_width = "64"))]
+const _: () = assert!(std::mem::size_of::<CallFrame>() == 104);
+const _: () = {
+    let mut m = std::mem::MaybeUninit::<Option<Value>>::zeroed();
+    // SAFETY: 0 で埋めた欄の先頭に種類の 1 バイトを書いて `None` として読む（読めなければコンパイルの誤り）
+    unsafe {
+        *(m.as_mut_ptr() as *mut u8) = OPT_VALUE_NONE_TAG;
+        assert!(m.assume_init_ref().is_none());
+    }
+};
+
+impl CallFrame {
+    /// 段を `frames` の末尾へ**欄ごとに直接書いて**積む（`chunk` / `ip` / `handlers` は [`enter_frame`] が書くまでの仮の値）。
+    ///
+    /// ⚠⚠ `frames.push(CallFrame { .. })` と書かないこと（call_speed_plan.md 2-3）。記録（104 バイト）をスタックの一時領域に
+    ///   8 / 16 バイトずつ書いて組み、`memcpy`（`vcruntime140` の `memmove`・32 バイトずつ読む）で欄へ写す形になり、書いた直後の
+    ///   値を幅の違う読み込みで読み直すので止まる（store forwarding の失敗・関数の呼び出しの約 7%。生成コードで確かめた）。
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub(crate) fn push_in_place(
+        frames: &mut Vec<CallFrame>,
+        base: usize,
+        callee: Rc<Chunk>,
+        self_val: Option<Value>,
+        prev_globals: u32,
+        result_at: usize,
+        span_idx: u32,
+        name: *const str,
+    ) {
+        frames.reserve(1);
+        let len = frames.len();
+        // SAFETY: `reserve(1)` で `len` 番の欄は確保してある。全部の欄を 1 回ずつ書いてから長さを伸ばす（途中で抜ける道は無い）
+        unsafe {
+            let slot = frames.as_mut_ptr().add(len);
+            std::ptr::addr_of_mut!((*slot).chunk).write(std::ptr::null());
+            std::ptr::addr_of_mut!((*slot).ip).write(0);
+            std::ptr::addr_of_mut!((*slot).base).write(base);
+            std::ptr::addr_of_mut!((*slot).callee).write(callee);
+            // ⚠ `None`（関数の呼び出し）は種類の 1 バイトだけを書く（`Option<Value>` を一時領域に組んで 32 バイトで写す形は、
+            //   書いたばかりの 1 バイトを 16 バイトで読み直して止まる・関数の呼び出しの 4.6%・call_speed_plan.md 5-1）
+            match self_val {
+                Some(v) => std::ptr::addr_of_mut!((*slot).self_val).write(Some(v)),
+                None => std::ptr::addr_of_mut!((*slot).self_val).cast::<u8>().write(OPT_VALUE_NONE_TAG),
+            }
+            std::ptr::addr_of_mut!((*slot).prev_globals).write(prev_globals);
+            std::ptr::addr_of_mut!((*slot).saved).write(false);
+            std::ptr::addr_of_mut!((*slot).result_at).write(result_at);
+            std::ptr::addr_of_mut!((*slot).span_idx).write(span_idx);
+            std::ptr::addr_of_mut!((*slot).name).write(name);
+            #[cfg(feature = "prof")]
+            std::ptr::addr_of_mut!((*slot)._prof).write(crate::prof::CurGuard::new());
+            frames.set_len(len + 1);
+        }
+    }
 }
 
 /// フレームのセル表を作る（#27-d 段階 2b）。
@@ -52,7 +198,7 @@ enum Flow {
 ///
 /// ⚠ `n_cells == 0`（大多数の関数）では `Vec::new()` を返すので**確保は起きない**。
 #[inline]
-fn build_cells(
+pub(crate) fn build_cells(
     chunk: &Chunk,
     captured_env: Option<&std::collections::HashMap<String, crate::interpreter::CapturedVar>>,
 ) -> Vec<Rc<RefCell<Value>>> {
@@ -74,12 +220,34 @@ fn build_cells(
     cells
 }
 
-/// アクティブな例外ハンドラ（try 節ごとに VM のハンドラスタックに積む）。
+/// 例外の処理（`except` の照合と本体・`finally` の例外の道）の中の印。例外を受けたとき（[`unwind_to_handler`]）に積み、
+/// `Op::EndHandling` か巻き戻しで降ろす。降ろすとき `vm_end_handling` で、外側で処理していた例外を戻す（known_bugs.md #63）。
+///
+/// - `try_id`: 例外を受けた `try` の番号（[`super::chunk::TryRange::id`]）。巻き戻しで、例外の表の範囲より内側の印かを決める
+///
+/// ⚠ `try` の本体はここに積まない（例外の表 `Chunk::try_ranges`・speed_plan.md 3-12。以前は本体ごとに積み降ろししていた）。
+/// ⚠ 外側の例外をここに持たせない（`Handler` に解放の処理が付くと、どの呼び出しの終わりも遅くなる）。
 pub(crate) struct Handler {
-    /// 例外発生時に飛ぶ landing pad の ip。
-    handler_ip: usize,
-    /// try 進入時のオペランドスタック深さ（例外時にここまで巻き戻す）。
-    stack_len: usize,
+    try_id: u32,
+}
+
+impl Handler {
+    /// 例外の処理を抜ける（`Op::EndHandling`・巻き戻し）: 外側で処理していた例外を戻す。
+    pub(super) fn leave(self, interp: &mut Interpreter) {
+        interp.vm_end_handling();
+    }
+}
+
+/// 中断したフレームへ移していた例外の処理を戻す（再開）。
+fn resume_handling(interp: &mut Interpreter, frame: &mut Frame) {
+    interp.vm_put_handling(std::mem::take(&mut frame.handling));
+}
+
+/// 中断したフレームの記録を作る（`yield`）。
+fn suspend(interp: &mut Interpreter, ip: usize, handlers: Vec<Handler>, cells: Vec<Rc<RefCell<Value>>>) -> Frame {
+    let n = handlers.len();
+    let handling = interp.vm_take_handling(n);
+    Frame { ip, handlers, cells, handling }
 }
 
 /// チャンク実行の**再開に必要な状態**（bug_fix.md B13 段階 B）。
@@ -106,6 +274,8 @@ pub(crate) struct Frame {
     pub(crate) handlers: Vec<Handler>,
     /// セル表（#27-d 段階 2b）。捕捉は既存の `Rc<RefCell<Value>>` をそのまま共有する。
     pub(crate) cells: Vec<Rc<RefCell<Value>>>,
+    /// 例外の処理の中で中断したとき、そのフレームが処理している例外（`vm_take_handling`）。
+    pub(crate) handling: Vec<Option<Box<RaisedError>>>,
 }
 
 impl Frame {
@@ -117,7 +287,7 @@ impl Frame {
         chunk: &Chunk,
         captured_env: Option<&std::collections::HashMap<String, crate::interpreter::CapturedVar>>,
     ) -> Self {
-        Frame { ip: 0, handlers: Vec::new(), cells: build_cells(chunk, captured_env) }
+        Frame { ip: 0, handlers: Vec::new(), cells: build_cells(chunk, captured_env), handling: Vec::new() }
     }
 }
 
@@ -130,7 +300,9 @@ impl Frame {
 /// ⚠ **関数呼び出し側（`exec_fn_evaled`）ではなくここで数える**。
 /// ジェネレータの本体は `exec_fn_evaled` を通らないので、関数側だけを守っても
 /// **再帰するジェネレータが落ちたまま**だった（実測）。チャンク実行は
-/// 関数・メソッド・ジェネレータ・最上位の全てが通る唯一の絞り所。
+/// 関数・メソッド・ジェネレータ・最上位の全てが通る絞り所。
+/// ⚠ ほかに数えるのはコールスタックに段を積むとき（`Interpreter::vm_push_frame` が同じ [`enter_depth`] を呼び、降ろすときに
+///   減らす・speed_plan.md 3-1）。段は Rust のスタックを使わないが、上限の意味（`RecursionError` の深さ）は変えない。
 ///
 /// ⚠ 増減を**このラッパーだけ**で行うのは、本体（`run_frame`。旧 `run_inner` を統合済み）に早期 `return` が
 /// 多く、中で増減させると**必ずどこかで戻し忘れる**ため。
@@ -185,7 +357,10 @@ pub(crate) fn resume_frame_throwing(
     mut frame: Frame,
     err: &str,
 ) -> Result<RunOutcome, String> {
-    match unwind_to_handler(interp, buf, &mut frame.handlers, err) {
+    resume_handling(interp, &mut frame);
+    // 例外の位置は止まっている `yield`（`frame.ip` はその次）。始まる前（`ip` が 0）なら囲む `try` は無い
+    let at = frame.ip.checked_sub(1).unwrap_or(usize::MAX);
+    match unwind_to_handler(interp, chunk, buf, base, at, &mut frame.handlers, err) {
         Some(landing) => {
             frame.ip = landing;
             resume_frame(interp, chunk, buf, base, frame)
@@ -200,13 +375,14 @@ pub(crate) fn resume_frame(
     chunk: &Chunk,
     buf: &mut Vec<Value>,
     base: usize,
-    frame: Frame,
+    mut frame: Frame,
 ) -> Result<RunOutcome, String> {
     // ⚠⚠ **ここでも深さを数える**（bug_fix.md B10）。
     //    再帰するジェネレータは入れ子の分だけここを通るので、`run` だけ守っても
     //    **スタックが満ちてプロセスごと落ちる**。B13 の実装中に実際に再発させ、
     //    `recursion_limit.ar` §5 が捕まえた。
     enter_depth(interp)?;
+    resume_handling(interp, &mut frame);
     let r = run_dispatch(interp, chunk, buf, base, frame.ip, frame.handlers, frame.cells);
     interp.call_depth -= 1;
     r
@@ -238,29 +414,58 @@ pub(crate) fn resume_frame(
 /// ⚠ 中断するとき（段階 C）はここで `Frame` を**組み立ててから**抜けること。
 /// 例外を最内ハンドラへ巻き戻し、landing pad の ip を返す（`None` = 伝播）。
 ///
+/// - `chunk` / `base`: 例外が起きた段のチャンクと、その局所変数の始まり
+/// - `ip`: 例外が起きた命令の位置（呼び出しの中で起きたなら呼び出しの命令。`close()` なら止まっている `yield`）。
+///   この位置を含む `try` の本体を例外の表（`Chunk::try_ranges`・speed_plan.md 3-12）から引く
+/// - `handlers`: 例外の処理の中の印（書き換える: 抜ける処理の印を降ろし、受けたら受けた `try` の印を積む）
+///
 /// ⚠ 通常のディスパッチと `close()`（中断点への例外注入・段階 D）で**同じ処理を使う**。
 ///   分けて書くと片方だけ直したときに黙ってずれる。
 fn unwind_to_handler(
     interp: &mut Interpreter,
+    chunk: &Chunk,
     buf: &mut Vec<Value>,
+    base: usize,
+    ip: usize,
     handlers: &mut Vec<Handler>,
     e: &str,
 ) -> Option<usize> {
-    // 最内ハンドラがあればオペランドを巻き戻して例外値を積み landing pad へ。
-    // 変換できない（active exception なし等）・ハンドラなしなら伝播。
-    let h = handlers.pop()?;
-    buf.truncate(h.stack_len);
-    let exc_val = interp.vm_take_raised(e)?;
+    // `ip` を囲む `try` の本体のうち、いちばん内側のもの。その本体の中で始めた例外の処理（印）は抜ける（外側の印は残す）。
+    // 受ける `try` が無ければ全部の処理を抜けて伝播する。
+    let range = chunk.try_range_at(ip).copied();
+    while let Some(h) = handlers.last() {
+        if range.is_some_and(|r| !r.encloses(h.try_id)) {
+            break;
+        }
+        handlers.pop().expect("checked above").leave(interp);
+    }
+    let range = range?;
+    // オペランドを本体の入口の深さへ巻き戻し、例外値を積み landing pad へ（処理中の印を積む）。
+    // 変換できない（active exception なし等）なら伝播する（抜ける例外の処理は終える）。
+    let stack_len = match range.depth {
+        TryDepth::Fixed(d) => base + chunk.n_locals + d as usize,
+        TryDepth::Slot(s) => match &buf[base + s as usize] {
+            Value::Int(n) => *n as usize,
+            other => unreachable!("SaveStackLen wrote {other:?}"),
+        },
+    };
+    debug_assert!(stack_len <= buf.len(), "try の入口の深さ {stack_len} が今の積み場 {} より深い", buf.len());
+    buf.truncate(stack_len);
+    let Some(exc_val) = interp.vm_begin_handling(e) else {
+        handlers.drain(..).rev().for_each(|h| h.leave(interp));
+        return None;
+    };
+    handlers.push(Handler { try_id: range.id });
     buf.push(exc_val);
-    Some(h.handler_ip)
+    Some(range.handler as usize)
 }
 
 /// 入れ子の深さを検査して +1 する（`run` / `resume_frame` の共通部・bug_fix.md B10）。
 ///
 /// ⚠ 減算は呼び出し側（`interp.call_depth -= 1`）。`Drop` ガードにすると `&mut Interpreter` を
 ///   握り続けることになり、その間 VM を回せない。
-/// ⚠⚠ **上限に当たったときの文言はここ 1 箇所**。2 箇所に書くとずれる。
-fn enter_depth(interp: &mut Interpreter) -> Result<(), String> {
+/// ⚠⚠ **上限に当たったときの文言はここ 1 箇所**。2 箇所に書くとずれる（コールスタックに積むとき〔`vm_push_frame`〕もここを通る）。
+pub(crate) fn enter_depth(interp: &mut Interpreter) -> Result<(), String> {
     if interp.call_depth >= crate::interpreter::MAX_CALL_DEPTH {
         // ⚠ ここではまだ増やしていないので戻す必要も無い。
         return Err(format!(
@@ -296,6 +501,8 @@ fn run_dispatch(
     }
 }
 
+/// 通常のディスパッチループ。Arrow の関数・メソッドの呼び出しは、近道に載るものは**このループの中で**フレームを積んで
+/// 呼ぶ（[`CallFrame`]・speed_plan.md 3-1）。
 fn run_normal(
     interp: &mut Interpreter,
     chunk: &Chunk,
@@ -303,7 +510,7 @@ fn run_normal(
     base: usize,
     mut ip: usize,
     mut handlers: Vec<Handler>,
-    cells: Vec<Rc<RefCell<Value>>>,
+    mut cells: Vec<Rc<RefCell<Value>>>,
 ) -> Result<RunOutcome, String> {
 
     // デバッグセッション中はステップ判定つきのループへ（#1）。
@@ -312,18 +519,70 @@ fn run_normal(
     if crate::interpreter::debugger::dbg_active() {
         return run_stepping(interp, chunk, buf, base, ip, handlers, cells);
     }
+    // このループが扱うのは、ここより上に積んだ段だけ
+    let floor = interp.vm_frames.len();
+    let mut chunk = chunk;
+    let mut base = base;
+    // ⚠⚠ 命令列は `chunk` と別に持つ（段を移るときだけ取り直す）。`chunk` は段を移ると変わるので、`chunk.code[ip]` と書くと
+    //   命令のたびに「`chunk` を読む → その命令列の先頭・長さを読む」の 2 段の読み出しが振り分けの道に乗り、呼び出しの無い
+    //   命令まで遅くなった（`field_read` 15 → 18 ns・何もしないループ 6%。生成コードで確かめた）。引数の `chunk` だった
+    //   切り出し前は、命令列の先頭・長さをループの外で 1 回だけ読んでいた。
+    let mut code: &[Op] = &chunk.code;
     loop {
         // 実行時間分布の計測（`--features prof`）。既定ビルドでは消える。
+        // 軽い命令は内側のループで回す（call_speed_plan.md 4-3）。⚠ 命令の数え上げ（`--features prof`）では通らない
+        #[cfg(not(feature = "prof"))]
+        if hot::starts_hot(&code[ip]) {
+            ip = hot::run_hot(chunk, code, buf, base, ip);
+        }
         #[cfg(feature = "prof")]
-        crate::prof::note_op(&chunk.code[ip]);
+        crate::prof::note_op(&code[ip]);
         // ⚠ `handlers` と `cells` は**別フィールド**なので同時に借りられる。
-        match exec_op(interp, chunk, buf, base, ip, &mut handlers, &cells) {
-            Ok(Flow::Next) => ip += 1,
-            Ok(Flow::Jump(t)) => ip = t,
-            Ok(Flow::Return(v)) => return Ok(RunOutcome::Done(v)),
+        let e = match exec_op::<true>(interp, chunk, code, buf, base, ip, &mut handlers, &cells) {
+            Ok(Flow::Next) => {
+                ip += 1;
+                continue;
+            }
+            Ok(Flow::Jump(t)) => {
+                ip = t;
+                continue;
+            }
+            Ok(Flow::Return(v)) => {
+                if interp.vm_frames.len() == floor {
+                    return Ok(RunOutcome::Done(v));
+                }
+                let v = pop_frame_ok(interp, buf, &mut chunk, &mut base, &mut ip, &mut handlers, &mut cells, v);
+                code = &chunk.code;
+                buf.push(v);
+                ip += 1;
+                // 戻った直後の再判定（下の `NextAfterCall` と同じ）
+                if crate::interpreter::debugger::dbg_active() {
+                    return run_stepping_frames(interp, floor, chunk, buf, base, ip, handlers, cells);
+                }
+                continue;
+            }
+            Ok(Flow::Enter) => {
+                enter_frame(interp, &mut chunk, &mut base, &mut ip, &mut handlers, &mut cells);
+                code = &chunk.code;
+                // 束縛の中で利用者のコード（`__copy__`）が `break_point` を呼んだかもしれない（一般の道では呼ばれる側の
+                // `run_normal` の入口が見ていた）
+                if crate::interpreter::debugger::dbg_active() {
+                    return run_stepping_frames(interp, floor, chunk, buf, base, ip, handlers, cells);
+                }
+                continue;
+            }
             // ⚠ 再開は `yield` の**次**の命令から。`ip` のままだと同じ yield を無限に繰り返す。
             Ok(Flow::Suspend(v)) => {
-                return Ok(RunOutcome::Suspended(v, Frame { ip: ip + 1, handlers, cells }))
+                if interp.vm_frames.len() == floor {
+                    return Ok(RunOutcome::Suspended(v, suspend(interp, ip + 1, handlers, cells)));
+                }
+                // ⚠ ここには来ない（`yield` は `gen` 本体の直下だけで、`gen` の本体は段に積まない）。一般の道の `vm::run` と
+                //   同じく、呼び出しの誤りとして呼んだ側へ渡す
+                drop(v);
+                let r = unwind_frames(interp, floor, buf, std::mem::take(&mut handlers), std::mem::take(&mut cells), base, yield_outside_gen())?;
+                (chunk, base, ip, handlers, cells) = (r.chunk, r.base, r.ip, r.handlers, r.cells);
+                code = &chunk.code;
+                continue;
             }
             // 呼び出しから戻った直後にデバッグセッションが始まっていることがある
             // （ネストした `break_point`）。**この再判定が無いと、既に走っている VM フレームが
@@ -332,17 +591,250 @@ fn run_normal(
             Ok(Flow::NextAfterCall) => {
                 ip += 1;
                 if crate::interpreter::debugger::dbg_active() {
-                    return run_stepping(interp, chunk, buf, base, ip, handlers, cells);
+                    return run_stepping_frames(interp, floor, chunk, buf, base, ip, handlers, cells);
                 }
+                continue;
             }
-            Err(e) => match unwind_to_handler(interp, buf, &mut handlers, &e) {
-                Some(landing) => ip = landing,
-                None => {
-                    note_error_site(interp, chunk, ip, &e);
+            Err(e) => e,
+        };
+        match unwind_to_handler(interp, chunk, buf, base, ip, &mut handlers, &e) {
+            Some(landing) => ip = landing,
+            None => {
+                note_error_site(interp, chunk, ip, &e);
+                if interp.vm_frames.len() == floor {
                     return Err(e);
                 }
-            },
+                // 呼ばれた側を抜けて、呼んだ側のハンドラを探す（一般の道では `run_vm_method` が誤りを返し、呼んだ側の
+                // ループがここへ来ていた）
+                let r = unwind_frames(interp, floor, buf, std::mem::take(&mut handlers), std::mem::take(&mut cells), base, e)?;
+                (chunk, base, ip, handlers, cells) = (r.chunk, r.base, r.ip, r.handlers, r.cells);
+                code = &chunk.code;
+            }
         }
+    }
+}
+
+/// `yield` が `gen` の本体の外で起きた（内部の誤り・`vm::run` と同じ文言）。
+#[cold]
+fn yield_outside_gen() -> String {
+    "RuntimeError: internal: yield outside a generator body".to_string()
+}
+
+/// 誤りで段を降ろしたあとに走らせるフレームの状態（[`unwind_frames`] が返す）。
+///
+/// ⚠ インライン展開しない関数（[`unwind_frames`]）へループの変数を `&mut` で渡さず、値で受けて値で返す（番地を持った変数は
+///   レジスタに置けない）。インライン展開する [`enter_frame`] / [`pop_frame_ok`] は `&mut` でよい。
+struct Resume<'a> {
+    chunk: &'a Chunk,
+    base: usize,
+    ip: usize,
+    handlers: Vec<Handler>,
+    cells: Vec<Rc<RefCell<Value>>>,
+}
+
+/// `exec_op` が積んだ段（[`Flow::Enter`]）へ入る: 今のフレームの状態をその記録へ移し、呼ばれる側の状態を取り出す。
+#[inline(always)]
+fn enter_frame<'a>(
+    interp: &mut Interpreter,
+    chunk: &mut &'a Chunk,
+    base: &mut usize,
+    ip: &mut usize,
+    handlers: &mut Vec<Handler>,
+    cells: &mut Vec<Rc<RefCell<Value>>>,
+) {
+    let f = interp.vm_frames.last_mut().expect("exec_op pushed a frame");
+    f.chunk = *chunk as *const Chunk;
+    f.ip = *ip;
+    std::mem::swap(base, &mut f.base);
+    // SAFETY: 呼ばれる側のチャンクは、この段が降ろされるまで `f.callee` が持っている。降ろすとき（`pop_frame_*`）は、
+    // 呼んだ側のチャンクへ戻してから `callee` を放す
+    let callee: &'a Chunk = unsafe { &*Rc::as_ptr(&f.callee) };
+    // 呼んだ側のハンドラ・セルは、あるときだけ退ける（ふつうは空のハンドラの `Vec` をそのまま呼ばれる側が使う・6-1）
+    if !handlers.is_empty() || !cells.is_empty() || callee.n_cells != 0 {
+        f.saved = true;
+        let callee_cells = std::mem::take(&mut interp.vm_next_cells);
+        interp.vm_saved.push((std::mem::take(handlers), std::mem::replace(cells, callee_cells)));
+    }
+    *chunk = callee;
+    *ip = 0;
+}
+
+/// 降ろす段の呼んだ側のハンドラ・セルを戻す（[`enter_frame`] が退けたなら `vm_saved` から、退けていなければ呼んだ側には
+/// どちらも無かった）。`handlers` / `cells` は呼ばれた側の物（捨てる。ハンドラは `try` の中から戻ったときだけ残っている。
+/// 以前と同じく抜けの処理〔`Handler::leave`〕はしない）。
+#[inline(always)]
+fn restore_caller_state(
+    interp: &mut Interpreter,
+    saved: bool,
+    handlers: &mut Vec<Handler>,
+    cells: &mut Vec<Rc<RefCell<Value>>>,
+) {
+    if saved {
+        let (h, c) = interp.vm_saved.pop().expect("saved with the frame");
+        *handlers = h;
+        *cells = c;
+    } else {
+        handlers.clear();
+        debug_assert!(cells.is_empty());
+    }
+}
+
+/// 呼ばれた側が値を返した: 段を降ろして呼んだ側の状態を戻し、呼んだ側へ渡す値を返す（一般の道の `vm::run` → `run_vm_method` →
+/// `run_direct` → `exec_op` の後半と同じ順）。`*ip` は呼び出しの命令の位置になる（続きは呼ぶ側が +1）。
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn pop_frame_ok<'a>(
+    interp: &mut Interpreter,
+    buf: &mut Vec<Value>,
+    chunk: &mut &'a Chunk,
+    base: &mut usize,
+    ip: &mut usize,
+    handlers: &mut Vec<Handler>,
+    cells: &mut Vec<Rc<RefCell<Value>>>,
+    v: Value,
+) -> Value {
+    // ⚠⚠ `vm_frames.pop()` と書かないこと（call_speed_plan.md 2-3）。記録（104 バイト）を `memcpy` で一時領域へ写す形になり、
+    //   積んだとき・`enter_frame` が書いた値を幅の違う読み込みで読み直して止まる（[`CallFrame::push_in_place`] と同じ）。
+    //   欄ごとに読んでから長さを縮める（⚠ 読み終える前に利用者のコードを走らせうる物〔捨てる・`vm_frame_return`〕を呼ばない。
+    //   その中で段を積むと同じ欄に上書きされる）。
+    let frames = &mut interp.vm_frames;
+    let n = frames.len().checked_sub(1).expect("a frame above the floor");
+    // SAFETY: `n` 番は積んである段。全部の欄を 1 回ずつ読み出し（所有する物は取り出し）、そのあと長さを `n` にするので、二重に
+    //   捨てることも捨て漏れも無い
+    let (saved, f_base, f_ip, f_chunk, callee, self_val, prev_globals, result_at) = unsafe {
+        let slot = frames.as_ptr().add(n);
+        let r = (
+            std::ptr::read(std::ptr::addr_of!((*slot).saved)),
+            std::ptr::read(std::ptr::addr_of!((*slot).base)),
+            std::ptr::read(std::ptr::addr_of!((*slot).ip)),
+            std::ptr::read(std::ptr::addr_of!((*slot).chunk)),
+            std::ptr::read(std::ptr::addr_of!((*slot).callee)),
+            std::ptr::read(std::ptr::addr_of!((*slot).self_val)),
+            std::ptr::read(std::ptr::addr_of!((*slot).prev_globals)),
+            std::ptr::read(std::ptr::addr_of!((*slot).result_at)),
+        );
+        frames.set_len(n);
+        r
+    };
+    // SAFETY: 上と同じ（長さを縮めた後だが、まだ何も積んでいないので欄はそのまま）
+    #[cfg(feature = "prof")]
+    let prof = unsafe { std::ptr::read(std::ptr::addr_of!((*frames.as_ptr().add(n))._prof)) };
+    // 呼ばれた側のハンドラ・セルを捨て（一般の道では呼ばれた側のループを抜けたとき）、呼んだ側の物を戻す
+    restore_caller_state(interp, saved, handlers, cells);
+    let callee_base = std::mem::replace(base, f_base);
+    *ip = f_ip;
+    // SAFETY: [`CallFrame::chunk`] の doc
+    *chunk = unsafe { &*f_chunk };
+    interp.call_depth -= 1;
+    let v = interp.vm_frame_return(prev_globals, callee.ret_float, buf, callee_base, v);
+    // 受け手は大域を戻してから放す（一般の道の `run_direct` の引数と同じ）
+    drop(self_val);
+    // 局所変数の多くは数なので、捨てる関数を呼ばずに縮める（speed_plan.md 3-8）
+    truncate_values(buf, result_at);
+    // 記録の残り（`pop()` で返した記録を捨てたときと同じ順: 宣言の順に `callee` → `_prof`）
+    drop(callee);
+    #[cfg(feature = "prof")]
+    drop(prof);
+    v
+}
+
+/// 呼ばれた側が誤りで抜けた: 段を降ろし、呼んだ側の状態と、呼んだ側へ渡す誤り（トレースバックの枠を足したもの）を返す
+/// （`run_vm_method` の誤りの道と同じ）。
+fn pop_frame_err<'a>(
+    interp: &mut Interpreter,
+    buf: &mut Vec<Value>,
+    handlers: Vec<Handler>,
+    cells: Vec<Rc<RefCell<Value>>>,
+    callee_base: usize,
+    e: String,
+) -> (Resume<'a>, String) {
+    let (mut handlers, mut cells) = (handlers, cells);
+    let f = interp.vm_frames.pop().expect("a frame above the floor");
+    restore_caller_state(interp, f.saved, &mut handlers, &mut cells);
+    interp.call_depth -= 1;
+    // SAFETY: [`CallFrame::chunk`] の doc
+    let caller: &'a Chunk = unsafe { &*f.chunk };
+    let call_span = (f.span_idx != NO_CALL_SPAN).then(|| &caller.spans[f.span_idx as usize]);
+    // SAFETY: [`CallFrame::name`] の doc（呼んだ側のチャンクの名前）
+    let name: &'a str = unsafe { &*f.name };
+    let e = interp.vm_frame_exit_failed(buf, callee_base, e, name, call_span);
+    interp.switch_globals(f.prev_globals);
+    // 受け手は大域を戻してから放す（`pop_frame_ok` と同じ）
+    drop(f.self_val);
+    buf.truncate(f.result_at);
+    (Resume { chunk: caller, base: f.base, ip: f.ip, handlers, cells }, e)
+}
+
+/// 呼ばれた側で処理されなかった誤りを、段を降ろしながら呼んだ側のハンドラへ渡す。見つかればその段の状態（`ip` は landing pad）、
+/// 入口の高さ（`floor`）まで降りても無ければ `Err`（このループの呼び出し元へ）。`handlers` / `cells` / `callee_base` は抜ける段の物。
+/// ⚠ 呼ぶ前に、抜ける段の誤りの位置（`note_error_site`）は控えてあること（一般の道でも呼ばれた側のループが控えていた）。
+#[cold]
+#[inline(never)]
+fn unwind_frames<'a>(
+    interp: &mut Interpreter,
+    floor: usize,
+    buf: &mut Vec<Value>,
+    handlers: Vec<Handler>,
+    cells: Vec<Rc<RefCell<Value>>>,
+    callee_base: usize,
+    e: String,
+) -> Result<Resume<'a>, String> {
+    let (mut r, mut e) = pop_frame_err(interp, buf, handlers, cells, callee_base, e);
+    loop {
+        match unwind_to_handler(interp, r.chunk, buf, r.base, r.ip, &mut r.handlers, &e) {
+            Some(landing) => {
+                r.ip = landing;
+                return Ok(r);
+            }
+            None => {
+                note_error_site(interp, r.chunk, r.ip, &e);
+                if interp.vm_frames.len() == floor {
+                    return Err(e);
+                }
+                (r, e) = pop_frame_err(interp, buf, r.handlers, r.cells, r.base, e);
+            }
+        }
+    }
+}
+
+/// デバッグセッションが始まったときに積んであった段を、上から 1 段ずつステップ判定つきのループで走らせる（#1）。
+///
+/// 一般の道では、呼ばれた側のループがそれぞれ自分で `run_stepping` へ移り、戻った呼んだ側のループも `NextAfterCall` で
+/// 移っていた。ここではいちばん上の段を `run_stepping` で最後まで走らせ、段を降ろして呼んだ側の続きを同じく走らせる。
+/// ⚠ `run_stepping` は段を積まない（`exec_op::<false>`）ので、デバッグ中の呼び出しは今までどおり Rust の再帰。
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn run_stepping_frames(
+    interp: &mut Interpreter,
+    floor: usize,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    ip: usize,
+    handlers: Vec<Handler>,
+    cells: Vec<Rc<RefCell<Value>>>,
+) -> Result<RunOutcome, String> {
+    let mut r = Resume { chunk, base, ip, handlers, cells };
+    loop {
+        let base = r.base;
+        let out = run_stepping(interp, r.chunk, buf, base, r.ip, r.handlers, r.cells);
+        if interp.vm_frames.len() == floor {
+            return out;
+        }
+        // `run_stepping` が抜けた段のハンドラ・セルは捨て終えている
+        r = match out {
+            Ok(RunOutcome::Done(v)) => {
+                let mut s = Resume { chunk: r.chunk, base, ip: 0, handlers: Vec::new(), cells: Vec::new() };
+                let v = pop_frame_ok(interp, buf, &mut s.chunk, &mut s.base, &mut s.ip, &mut s.handlers, &mut s.cells, v);
+                buf.push(v);
+                s.ip += 1;
+                s
+            }
+            // ⚠ ここには来ない（`run_normal` の `Suspend` と同じ）
+            Ok(RunOutcome::Suspended(..)) => unwind_frames(interp, floor, buf, Vec::new(), Vec::new(), base, yield_outside_gen())?,
+            // 誤りの位置は `run_stepping` が控えてある
+            Err(e) => unwind_frames(interp, floor, buf, Vec::new(), Vec::new(), base, e)?,
+        };
     }
 }
 
@@ -402,14 +894,15 @@ fn run_budgeted(
             ));
         }
         interp.meta_ops_left -= 1;
-        match exec_op(interp, chunk, buf, base, ip, &mut handlers, &cells) {
+        match exec_op::<false>(interp, chunk, &chunk.code, buf, base, ip, &mut handlers, &cells) {
             Ok(Flow::Next) | Ok(Flow::NextAfterCall) => ip += 1,
             Ok(Flow::Jump(t)) => ip = t,
             Ok(Flow::Return(v)) => return Ok(RunOutcome::Done(v)),
+            Ok(Flow::Enter) => unreachable!("exec_op::<false> does not push frames"),
             Ok(Flow::Suspend(v)) => {
-                return Ok(RunOutcome::Suspended(v, Frame { ip: ip + 1, handlers, cells }))
+                return Ok(RunOutcome::Suspended(v, suspend(interp, ip + 1, handlers, cells)))
             }
-            Err(e) => match unwind_to_handler(interp, buf, &mut handlers, &e) {
+            Err(e) => match unwind_to_handler(interp, chunk, buf, base, ip, &mut handlers, &e) {
                 Some(landing) => ip = landing,
                 None => {
                     note_error_site(interp, chunk, ip, &e);
@@ -444,7 +937,10 @@ fn run_stepping(
 ) -> Result<RunOutcome, String> {
     loop {
         // 文の先頭か？（行テーブルは code と 1:1 なので O(1)）
-        if let Some(&span_idx) = chunk.stmt_spans.get(ip) {
+        // 命令を持たない文（`try:`）が先・その位置の命令の文が後（`Chunk::bare_stmt_starts`）
+        let bare = chunk.bare_stmt_starts.partition_point(|&(at, _)| (at as usize) < ip);
+        let here = chunk.bare_stmt_starts[bare..].iter().take_while(|&&(at, _)| at as usize == ip).map(|&(_, s)| s);
+        for span_idx in here.chain(chunk.stmt_spans.get(ip).copied()) {
             if span_idx != super::chunk::NOT_STMT {
                 if let Some(span) = interp.vm_should_pause(chunk, span_idx) {
                     let declared = declared_slots(chunk, ip);
@@ -452,1678 +948,21 @@ fn run_stepping(
                 }
             }
         }
-        match exec_op(interp, chunk, buf, base, ip, &mut handlers, &cells) {
+        match exec_op::<false>(interp, chunk, &chunk.code, buf, base, ip, &mut handlers, &cells) {
             Ok(Flow::Next) | Ok(Flow::NextAfterCall) => ip += 1,
             Ok(Flow::Jump(t)) => ip = t,
             Ok(Flow::Return(v)) => return Ok(RunOutcome::Done(v)),
+            Ok(Flow::Enter) => unreachable!("exec_op::<false> does not push frames"),
             Ok(Flow::Suspend(v)) => {
-                return Ok(RunOutcome::Suspended(v, Frame { ip: ip + 1, handlers, cells }))
+                return Ok(RunOutcome::Suspended(v, suspend(interp, ip + 1, handlers, cells)))
             }
-            Err(e) => match handlers.pop() {
-                Some(h) => {
-                    buf.truncate(h.stack_len);
-                    match interp.vm_take_raised(&e) {
-                        Some(exc_val) => {
-                            buf.push(exc_val);
-                            ip = h.handler_ip;
-                        }
-                        None => {
-                            note_error_site(interp, chunk, ip, &e);
-                            return Err(e);
-                        }
-                    }
-                }
+            Err(e) => match unwind_to_handler(interp, chunk, buf, base, ip, &mut handlers, &e) {
+                Some(landing) => ip = landing,
                 None => {
                     note_error_site(interp, chunk, ip, &e);
                     return Err(e);
                 }
             },
         }
-    }
-}
-
-/// 停止位置 `ip` の時点で「もう宣言されている」ローカル slot を返す（#1・デバッガ表示用）。
-///
-/// VM の flat buffer は**全 slot を `None` で初期化する**ので、値だけでは
-/// 「未宣言」と「`None` を代入済み」を区別できない。ツリーウォークは宣言文を実行して初めて
-/// 変数がスコープに入るので、合わせないと「まだ宣言していない変数が REPL から引ける」ことになり
-/// off/auto がずれる。
-///
-/// **`code[..ip]` を静的に走査**して「そこまでに書き込み得た slot」を集める。
-/// 実行時に追跡しないのは 2 つの理由から:
-/// - 通常ループにも stepping ループにも per-op の仕事を足さずに済む。
-/// - **セッション開始前から走っていたフレーム**（`Flow::NextAfterCall` で途中から stepping へ
-///   切り替わったフレーム）では、それまでの代入を実行時には知りようがない。
-///
-/// 分岐で実行されなかった宣言も「宣言済み」と見なす過大近似だが、これは
-/// 「このソース位置より前に宣言文がある」と同義で、ツリーウォークの見え方に十分近い。
-/// 停止時にしか呼ばれないので O(ip) のコストは問題にならない。
-fn declared_slots(chunk: &Chunk, ip: usize) -> Vec<bool> {
-    let mut declared = vec![false; chunk.n_locals];
-    for d in declared.iter_mut().take(chunk.n_params) {
-        *d = true; // パラメータは呼び出し側が束縛済み
-    }
-    for op in chunk.code.iter().take(ip) {
-        let slot = match op {
-            Op::StoreLocal(s)
-            | Op::StoreLocalDeepCopy(s)
-            | Op::StoreLocalCopyFreeze(s)
-            | Op::StoreLocalFreezeInstance(s)
-            | Op::StoreLocalFromIdent(s, _)
-            | Op::StoreLocalImplicit(s, _)
-            | Op::ListAppendLocal(s) => *s as usize,
-            Op::ForIter(_, target, _) => *target as usize,
-            _ => continue,
-        };
-        if let Some(d) = declared.get_mut(slot) {
-            *d = true;
-        }
-    }
-    declared
-}
-
-/// `Op::ForIter` の要素が Python の物のとき: このループが `mut` でない 1 つの変数の `for` なら誤り（D-11・2-10）。
-/// ⚠ `#[inline(never)]`（`exec_op` は `#[inline(always)]`・遅い道を本体に入れない）。
-#[inline(never)]
-fn for_target_check(interp: &Interpreter, chunk: &Chunk, ip: usize, value: &Value) -> Result<(), String> {
-    if chunk.builtin_prelude {
-        return Ok(());
-    }
-    match chunk.implicit_for_targets.binary_search_by_key(&(ip as u32), |(at, _)| *at) {
-        Ok(k) => implicit_binding_check(interp, &chunk.names[chunk.implicit_for_targets[k].1 as usize], value),
-        Err(_) => Ok(()),
-    }
-}
-
-/// `mut` と書かない暗黙の束縛（`binding` は `for:x` / `except:e`）が Python の物 `value` を受けた誤り（D-11・2-10・
-/// 本体は `Interpreter::implicit_py_binding_error`）。
-#[inline(never)]
-fn implicit_binding_check(interp: &Interpreter, binding: &str, value: &Value) -> Result<(), String> {
-    match interp.implicit_py_binding_error(binding, value) {
-        Some(e) => Err(e),
-        None => Ok(()),
-    }
-}
-
-/// `Op::StoreGlobal` の**ミス経路**（#10-b）。初回・キャッシュ失効時だけ通る。
-///
-/// ツリーウォークの `Stmt::Assign` と同じ機構: `assign_var`（可変性検査・Cell 種別・
-/// `NameError`）を通し、`try_fill_slot` が対象を `Var::SlotCell` へ昇格して
-/// `global_slot_cells` の index を焼く。以後は `exec_op` 側のヒット経路が直接書き込む。
-///
-/// ⚠ **`#[inline(never)]` を外さないこと。** `exec_op` は `#[inline(always)]` なので、
-/// ここを展開すると `StoreGlobal` を含まない Chunk のホットループまで巻き添えで遅くなる
-/// （実測 4〜6%）。逆に**ヒット経路まで外へ出すと**、最上位ループが毎ストアで
-/// 呼び出しを払って別のベンチが 7〜10% 落ちた。**分割する**のが両立点。
-#[inline(never)]
-fn store_global_miss(
-    interp: &mut Interpreter,
-    chunk: &Chunk,
-    ni: u32,
-    cache: &crate::ast::SlotCache,
-    v: Value,
-) -> Result<(), String> {
-    let name = &chunk.names[ni as usize];
-    interp.vm_assign_global(name, v)?;
-    interp.vm_fill_global_store_cache(name, cache);
-    Ok(())
-}
-
-/// `Op::Call` の呼び先が `NativeFunction` だったときの本体（#48）。
-///
-/// `call_value_evaled` の `NativeFunction` アームと**同じ意味**（＝`dispatch_native_evaled`）に、
-/// 書き戻しがある場合の副表引きと格納を足しただけ。
-///
-/// ⚠ `#[inline(never)]`。副表のハッシュ引きも `has_writeback()`（`ptr_params` の走査）も
-/// ここに閉じ込める — `exec_op` は `#[inline(always)]` なので、展開すると native を
-/// 使わない Chunk まで遅くなる（#10-b と同じ失敗を #48 で一度踏んだ）。
-#[inline(never)]
-fn native_call_with_wb(
-    interp: &mut Interpreter,
-    chunk: &Chunk,
-    buf: &mut [Value],
-    base: usize,
-    cells: &[Rc<RefCell<Value>>],
-    fn_ref: &std::sync::Arc<crate::interpreter::value::NativeFnRef>,
-    evaled: Vec<(Option<String>, Value, bool)>,
-    node_id: &u32,
-) -> Result<Value, String> {
-    let wb = if fn_ref.has_writeback() {
-        chunk.wb_targets.get(node_id)
-    } else {
-        None
-    };
-    let Some(wb) = wb else {
-        return interp.dispatch_native_evaled_flags(fn_ref, evaled);
-    };
-    let (vals, flags) = interp.native_positional(fn_ref, evaled)?;
-    let mut out = Vec::new();
-    let r = interp.dispatch_native_evaled_wb(fn_ref, vals, &flags, wb.mask, &mut out)?;
-    apply_writeback(interp, chunk, buf, base, cells, wb, out)?;
-    Ok(r)
-}
-
-/// `mod.func(mut x)` が **書き戻しを持つ native 呼び出し**かを判定する（#48）。
-///
-/// `Some((呼び先, 書き戻し表))` を返したときだけ VM が `dispatch_native_evaled_wb` を
-/// 直接呼ぶ。外れたら従来どおり `vm_method_call_other` に委ねる（挙動は変わらない）。
-///
-/// ⚠ **判定は「レシーバの形」から始める**（`Value::Namespace` か = discriminant 1 個）。
-/// 副表のハッシュ引きを先に置くと、str/list/dict のメソッド呼び出し全部が毎回それを払う。
-/// `Value::Instance` の通常のメソッド呼び出しはここに来ない
-/// （呼び出し側が先に `matches!(obj, Value::Instance(_))` で分岐している）。
-#[inline(never)]
-fn wb_native_method<'c>(
-    chunk: &'c Chunk,
-    obj: &Value,
-    name: &str,
-    node_id: &u32,
-) -> Option<(
-    std::sync::Arc<crate::interpreter::value::NativeFnRef>,
-    &'c crate::vm::chunk::WbCall,
-)> {
-    // ⚠ 書き戻し先の表を先に見る（普通は空で、名前を引かずに済む）
-    let wb = chunk.wb_targets.get(node_id)?;
-    let fn_ref = Interpreter::vm_namespace_writeback_fn(obj, name)?;
-    Some((fn_ref, wb))
-}
-
-/// native の `mut` ポインタ引数の**書き戻しを格納する**（#48）。
-///
-/// `dispatch_native_evaled_wb` が返した `(arg index, 値)` を、コンパイル時に確定した
-/// 書き戻し先（[`WbStore`](crate::vm::chunk::WbStore)）へ書く。
-/// ツリーウォークが `assign_var(名前)` でやっていたことの slot 版。
-///
-/// ⚠ **各アームは対応する `Op::Store*` と同じ意味でなければならない**
-/// （`Local`→`StoreLocal` / `Cell`→`StoreCell` / `Global`→`StoreGlobal` /
-/// `Name`→`StoreName`）。回帰検知は
-/// `examples/interop/cpp_out_param_writeback.ar`（記憶域の種類ごとに 1 本ずつ置き、
-/// **期待値と違えば raise する**ので exit code しか見ないゲートにも映る）。
-/// ⚠ `#[inline(never)]`（`exec_op` は `#[inline(always)]` — #10-b の教訓）。
-#[inline(never)]
-fn apply_writeback(
-    interp: &mut Interpreter,
-    chunk: &Chunk,
-    buf: &mut [Value],
-    base: usize,
-    cells: &[Rc<RefCell<Value>>],
-    wb: &crate::vm::chunk::WbCall,
-    out: Vec<(u8, Value)>,
-) -> Result<(), String> {
-    use crate::vm::chunk::WbStore;
-    for (arg_idx, v) in out {
-        // `targets` は数個なので線形探索で足りる（呼び出し 1 回につき 1〜2 件）。
-        let Some((_, store)) = wb.targets.iter().find(|(i, _)| *i == arg_idx) else {
-            continue;
-        };
-        match *store {
-            WbStore::Local(s) => buf[base + s as usize] = v,
-            WbStore::Cell(i) => *cells[i as usize].borrow_mut() = v,
-            // 書き戻しは稀なので `StoreGlobal` のヒット経路は使わず、
-            // **ミス経路の実装をそのまま共有する**（可変性検査・`NameError`・
-            // `Var::SlotCell` 昇格まで `Op::StoreGlobal` と同一になる）。
-            WbStore::Global(ni, ci) => {
-                store_global_miss(interp, chunk, ni, &chunk.global_caches[ci as usize], v)?
-            }
-            WbStore::Name(ni) => interp.vm_assign_by_name(&chunk.names[ni as usize], v)?,
-        }
-    }
-    Ok(())
-}
-
-/// `Op::EnumDef` の本体（#68）。関数本体の `enum` 定義。
-///
-/// ツリーウォークの `exec_enum_def` と**同じ `build_enum_classes`** を呼ぶので、
-/// バリアント値の採番・明示値の評価（`eval_definition_expr`）・エラー文言が構造的に一致する。
-/// 違うのは**記憶域だけ**: `Name` はフレームの slot へ入れる（リゾルバが base slot を採番済み。
-/// 名前で宣言すると読みの `LoadLocal` が別の変数を読む）。
-/// メンバーのクラスはどちらの経路でも名前で宣言しない（`build_enum_classes`）。
-///
-/// ⚠ `#[inline(never)]`（`exec_op` は `#[inline(always)]` — #10-b の教訓）。
-#[inline(never)]
-fn enum_def_op(
-    interp: &mut Interpreter,
-    chunk: &Chunk,
-    buf: &mut [Value],
-    base: usize,
-    idx: u32,
-) -> Result<(), String> {
-    let d = &chunk.enum_defs[idx as usize];
-    buf[base + d.slot as usize] = interp.vm_enum_def(&d.name, &d.variants)?;
-    Ok(())
-}
-
-/// `Op::MakeFn` の本体（#27）。入れ子 `fn` の関数値を作って slot へ書く。
-///
-/// ツリーウォークの `exec_fn_def`（デコレータ・テンプレートなし・キャプチャ空の経路）と同じ判断を、
-/// **オーバーロード合成も含めて** `Interpreter::make_nested_fn_value` に集約して共有する。
-/// ⚠ `#[inline(never)]`（`exec_op` は `#[inline(always)]` — #10-b の教訓）。
-#[inline(never)]
-fn make_fn(
-    interp: &mut Interpreter,
-    chunk: &Chunk,
-    buf: &mut [Value],
-    base: usize,
-    idx: u32,
-    cells: &[Rc<RefCell<Value>>],
-) {
-    let d = &chunk.fn_defs[idx as usize];
-    // 自分の名前と組の相手は値を写さない（name_scope_plan.md の 3-3・`CapturedVar::SelfFn` / `Sibling`）。
-    // ⚠ 写すと定義した時点の枠（まだ `None`）が入り、`'NoneType' object is not callable` になっていた。
-    //   また自分の値を写すと `FnValue → captured_env → FnValue` の循環になる。
-    let marker = |n: &str| -> Option<crate::interpreter::CapturedVar> {
-        if n == d.name {
-            Some(crate::interpreter::CapturedVar::SelfFn)
-        } else {
-            d.group.iter().position(|m| m == n).map(crate::interpreter::CapturedVar::Sibling)
-        }
-    };
-    let markers: Vec<(String, crate::interpreter::CapturedVar)> =
-        d.captures.iter().filter_map(|(n, _)| marker(n).map(|m| (n.clone(), m))).collect();
-    // 不変キャプチャは**生成時点の値を複製**する（ツリーウォークの `capture_env` の不変分岐と同じ）。
-    let captured: Vec<(String, Value)> = d
-        .captures
-        .iter()
-        .filter(|(n, _)| marker(n).is_none())
-        .map(|(n, s)| (n.clone(), buf[base + *s as usize].clone()))
-        .collect();
-    // 可変キャプチャは**セルを共有**する（#27-d 段階 2b）。`Rc` を clone するだけなので
-    // 外側フレームの書き込みがクロージャから見え、その逆も見える（`capture_env` の可変分岐と同じ）。
-    let mut cell_captured: Vec<(String, Rc<RefCell<Value>>)> = d
-        .cell_captures
-        .iter()
-        .filter_map(|(n, i)| cells.get(*i as usize).map(|c| (n.clone(), c.clone())))
-        .collect();
-    // `static mut` のキャプチャはセルが `Interpreter::static_cells` にある（span がキー）。
-    for (n, span_idx) in &d.static_captures {
-        if let Some(cell) = interp.vm_static_cell(&chunk.spans[*span_idx as usize]) {
-            cell_captured.push((n.clone(), cell));
-        }
-    }
-    let slot = base + d.slot as usize;
-    let existing = std::mem::replace(&mut buf[slot], Value::None);
-    // 入れ子 `gen`（B13 段階 E）。捕捉の集め方はここまで完全に同じで、作る値だけが違う。
-    if d.is_generator {
-        buf[slot] = interp.make_nested_gen_value(
-            &d.name,
-            &d.params,
-            &d.body,
-            captured,
-            cell_captured,
-            d.qualname.clone(),
-        );
-        add_capture_markers(&mut buf[slot], markers);
-        if let Some(first) = d.group_first {
-            link_fn_group(chunk, buf, base, first, d.group.len());
-        }
-        return;
-    }
-    buf[slot] = interp.make_nested_fn_value(
-        &d.name,
-        &d.params,
-        // #45: AST は複製せず定義サイトの `Rc` を共有する（参照カウント +1 だけ）。
-        d.body.clone(),
-        d.return_type.as_deref(),
-        captured,
-        cell_captured,
-        existing,
-        // #30: 実体ごとに再コンパイルせず、定義サイトの器を全実体で共有する。
-        Some(d.compiled.clone()),
-        d.qualname.clone(),
-    );
-    add_capture_markers(&mut buf[slot], markers);
-    if let Some(first) = d.group_first {
-        link_fn_group(chunk, buf, base, first, d.group.len());
-    }
-}
-
-/// 作ったばかりの入れ子の関数の値の `captured_env` に、自分・組の相手の印を足す（name_scope_plan.md の 3-3）。
-///
-/// ⚠ 作ったばかりで他に持ち主がいない（`Rc::get_mut` が通る）。同じ名前の関数と合成されて多重定義
-///   （`OverloadedFn`）になった値には足さない（組の相手・自己再帰は今までどおり見えない）。
-fn add_capture_markers(v: &mut Value, markers: Vec<(String, crate::interpreter::CapturedVar)>) {
-    if markers.is_empty() {
-        return;
-    }
-    let env = match v {
-        Value::Function(rc) => Rc::get_mut(rc).map(|f| &mut f.captured_env),
-        Value::GeneratorFn(rc) => Rc::get_mut(rc).map(|g| &mut g.captured_env),
-        _ => None,
-    };
-    if let Some(env) = env {
-        env.extend(markers);
-    }
-}
-
-/// 組の最後のメンバーを作った直後に、組を繋ぐ（name_scope_plan.md の 3-3）。
-///
-/// 組（`FnGroup`）には各メンバーの**組を持たない写し**を入れ、枠のメンバーの値に組を持たせる。
-/// ⚠ 組は写しだけを持つので、組 → メンバー → 組 の循環にならない。
-/// ⚠ メンバーが関数の値でない（多重定義に合成された）ときは繋がない（相手は今までどおり見えない）。
-fn link_fn_group(chunk: &Chunk, buf: &mut [Value], base: usize, first: u32, len: usize) {
-    use crate::interpreter::{FnGroup, GroupMember};
-    let slots: Vec<usize> =
-        (0..len).map(|k| base + chunk.fn_defs[first as usize + k].slot as usize).collect();
-    let mut members = Vec::with_capacity(len);
-    for &s in &slots {
-        match &buf[s] {
-            Value::Function(f) => members.push(GroupMember::Fn(Rc::new((**f).clone()))),
-            Value::GeneratorFn(g) => members.push(GroupMember::Gen(Rc::new((**g).clone()))),
-            _ => return,
-        }
-    }
-    let group = Rc::new(FnGroup { members });
-    for &s in &slots {
-        match &mut buf[s] {
-            Value::Function(f) => Rc::make_mut(f).group = Some(group.clone()),
-            Value::GeneratorFn(g) => Rc::make_mut(g).group = Some(group.clone()),
-            _ => {}
-        }
-    }
-}
-
-/// `Op::UnpackTuple` の本体（#27-c）。`for k, v in ...` の要素をスタックへ積む。
-///
-/// ⚠ 検査とエラー文言は #33 まで `exec_for_stmt`（削除済み）と揃えていたもの。**今は唯一の実装**。
-/// 基準は参照実装の出力（`compare_python_impl.ps1`）。
-/// ⚠ `#[inline(never)]`（`exec_op` は `#[inline(always)]` — #10-b の教訓）。
-#[inline(never)]
-fn unpack_tuple(buf: &mut Vec<Value>, base: usize, src: u16, n: u16) -> Result<(), String> {
-    let item = &buf[base + src as usize];
-    let Value::Tuple(td) = item else {
-        return Err("TypeError: cannot unpack non-tuple value in for loop".to_string());
-    };
-    if td.len() != n as usize {
-        return Err(format!(
-            "ValueError: not enough values to unpack (expected {}, got {})",
-            n,
-            td.len()
-        ));
-    }
-    let elems = td.all_values().to_vec();
-    buf.extend(elems);
-    Ok(())
-}
-
-/// `Op::LetTuple` の本体（#27-c）。検査は `let_tuple_values`（ツリーウォークと同じ 1 実装）。
-/// ⚠ `#[inline(never)]`（`exec_op` は `#[inline(always)]` — #10-b の教訓）。
-#[inline(never)]
-fn let_tuple(
-    interp: &mut Interpreter,
-    chunk: &Chunk,
-    buf: &mut [Value],
-    base: usize,
-    idx: u32,
-    v: Value,
-) -> Result<(), String> {
-    let decl = &chunk.tuple_decls[idx as usize];
-    if decl.slots.is_empty() {
-        // 最上位の宣言文: スコープへ宣言する（「既に宣言済み」検査もそちらが行う）。
-        interp.exec_let_tuple_evaled(&decl.targets, v)?;
-        return Ok(());
-    }
-    for (i, val) in interp.let_tuple_values(&decl.targets, v)? {
-        if let Some(slot) = decl.slots[i] {
-            buf[base + slot as usize] = val;
-        }
-    }
-    Ok(())
-}
-
-/// `Op::DeclareGlobal` の本体（#10-c）。ツリーウォークと同じ `vm_declare_global` へ委譲する。
-/// ⚠ `#[inline(never)]`（`exec_op` は `#[inline(always)]` — #10-b の教訓）。
-#[inline(never)]
-fn declare_global(
-    interp: &mut Interpreter,
-    chunk: &Chunk,
-    ni: u32,
-    kind: super::op::DeclKind,
-    v: Value,
-) -> Result<(), String> {
-    let name = &chunk.names[ni as usize];
-    interp.vm_declare_global(name, kind, &chunk.names, v)
-}
-
-/// `Op::GetTraitAttr` の本体（#27）。ツリーウォークと同じ `trait_access_evaled` へ委譲する。
-/// ⚠ `#[inline(never)]`（`exec_op` は `#[inline(always)]` — #10-b の教訓）。
-#[inline(never)]
-fn get_trait_attr(
-    interp: &mut Interpreter,
-    chunk: &Chunk,
-    ti: u32,
-    ai: u32,
-    obj: Value,
-) -> Result<Value, String> {
-    let trait_name = &chunk.names[ti as usize];
-    let attr = &chunk.names[ai as usize];
-    interp.trait_access_evaled(obj, trait_name, attr)
-}
-
-/// `Op::SetTraitAttr` の本体（#27）。ツリーウォークと同じ `trait_assign_evaled` へ委譲する。
-/// ⚠ `#[inline(never)]`（同上）。
-#[inline(never)]
-fn set_trait_attr(
-    interp: &mut Interpreter,
-    chunk: &Chunk,
-    ti: u32,
-    ai: u32,
-    obj: Value,
-    v: Value,
-) -> Result<(), String> {
-    let trait_name = &chunk.names[ti as usize];
-    let attr = &chunk.names[ai as usize];
-    interp.trait_assign_evaled(obj, trait_name, attr, v)
-}
-
-/// `Op::BreakPoint` の本体（#27）。デバッガ REPL へ入る。
-///
-/// ⚠ **`#[inline(never)]`**。`exec_op` は `#[inline(always)]` なので、
-/// デバッガを使わない Chunk のホットループを巻き添えにしないため外へ出す（#10-b の教訓）。
-#[inline(never)]
-fn breakpoint_op(
-    interp: &mut Interpreter,
-    chunk: &Chunk,
-    buf: &[Value],
-    base: usize,
-    ip: usize,
-    si: u32,
-) -> Result<(), String> {
-    let span = chunk.spans[si as usize].clone();
-    // `run_stepping` の停止と同じ経路（#1）。`declared_slots` は「この ip までに
-    // 書き込み得た slot」＝ツリーウォークで宣言済みの変数に対応する。
-    let declared = declared_slots(chunk, ip);
-    interp.vm_debug_pause(chunk, buf, base, &span, &declared)
-}
-
-/// 単一命令を実行し、制御フローを返す。エラーは `Err` で返し、`run` がハンドラスタックへ回す。
-///
-/// ⚠ `#[inline(always)]`: 呼び出し元が `run` と `run_stepping` の **2 つ**になった時点で
-/// `#[inline]` だけではインライン展開されなくなり、**通常経路が 3〜5% 退行した**（#1 で実測）。
-/// バイトコードは byte-identical だったので、原因は生成コードではなくインライン判断だと特定できた。
-///
-/// ⚠ **重い op の本体はここに書かず `#[inline(never)]` の関数へ出す**（#10-b で実測）。
-/// この関数は全呼び出し元へ展開されるので、その op を使わない Chunk まで巻き添えで遅くなる。
-/// `Chunk::global_refs[gi]` のグローバルを読む（#70）。
-///
-/// ⚠⚠ **`Op::LoadGlobal` と完全に同じ手順**でなければならない — 索引キャッシュのヒット判定、
-/// 失効時の名前引きフォールバック、`NameError` の文言まで。違えると
-/// 「融合したときだけ挙動が変わる」という最悪の形になる。
-///
-/// ⚠ `exec_op` は `#[inline(always)]` なので**アームに重い本体を書かない**（#10-b）。
-/// ここは `#[inline]` に留めて、ミス経路が展開されないようにしてある。
-/// 索引キャッシュが**当たっているとき限定**で、グローバルの `i64` を clone せずに読む（#70）。
-///
-/// ⚠ キャッシュミス時は解決を**しない**（`None` を返す）。解決とキャッシュ充填は
-/// `load_global_ref` の 1 箇所に閉じておきたいため — 2 箇所で埋めると
-/// 「どちらが埋めたか」で `NameError` の出方が変わりうる。
-#[inline]
-fn cached_global_int(interp: &Interpreter, chunk: &Chunk, gi: u32) -> Option<i64> {
-    let (_, cache) = &chunk.global_refs[gi as usize];
-    let idx = cache.get(interp.vm_slot_epoch())?;
-    interp.vm_global_int_by_slot(idx)
-}
-
-#[inline]
-fn load_global_ref(
-    interp: &mut Interpreter,
-    chunk: &Chunk,
-    gi: u32,
-) -> Result<Value, String> {
-    let (ni, cache) = &chunk.global_refs[gi as usize];
-    let epoch = interp.vm_slot_epoch();
-    if let Some(idx) = cache.get(epoch) {
-        if let Some(v) = interp.vm_global_by_slot(idx) {
-            return Ok(v);
-        }
-        // 想定外（index 失効）は名前引きへフォールバック。
-    }
-    let name = &chunk.names[*ni as usize];
-    match interp.vm_global_slot_of(name) {
-        Some(idx) => {
-            cache.fill(epoch, idx as u32);
-            interp
-                .vm_global_by_slot(idx)
-                .ok_or_else(|| format!("NameError: '{name}' is not defined"))
-        }
-        // 束縛が無ければ組み込みの値（名前の探索の最後の段・タスク 1-7・`Op::LoadGlobal` と同じ）。
-        None => interp
-            .builtin_value(name)
-            .ok_or_else(|| format!("NameError: '{name}' is not defined")),
-    }
-}
-
-/// 呼び出しに「重ならない引数」の印があれば（[`crate::vm::op::MASK_DISJOINT_INFO`]）、束縛が見られるように
-/// インタープリタへ置く（copy_alloc_speed_plan.md 4-6）。返すガードが落ちるとき（呼び出しの終わり・エラーでも）に消す。
-/// ⚠ 印は**この呼び出しの評価済みの引数の並び**（番地）と対で置く。束縛は並びの番地が同じときだけ使うので、
-///   途中で走るほかの呼び出し（特殊メソッド・組み込みが呼ぶ関数）には当たらない。
-/// ⚠ `exec_op` は `#[inline(always)]` なので、ここは判定 1 つだけにして本体を外に出す。
-#[inline(always)]
-fn note_disjoint_args(
-    interp: &mut Interpreter,
-    mut_mask: u32,
-    evaled: &[(Option<String>, Value, bool)],
-    node_id: u32,
-) -> Option<DisjointArgsGuard> {
-    if mut_mask & crate::vm::op::MASK_DISJOINT_INFO == 0 {
-        return None;
-    }
-    Some(note_disjoint_args_slow(interp, evaled, node_id))
-}
-
-#[inline(never)]
-fn note_disjoint_args_slow(
-    interp: &mut Interpreter,
-    evaled: &[(Option<String>, Value, bool)],
-    node_id: u32,
-) -> DisjointArgsGuard {
-    interp.pending_disjoint = (evaled.as_ptr() as usize, interp.annotations.disjoint_args(node_id));
-    DisjointArgsGuard(interp as *mut Interpreter)
-}
-
-/// [`note_disjoint_args`] が置いた印を、呼び出しを抜けるときに消す。
-struct DisjointArgsGuard(*mut Interpreter);
-
-impl Drop for DisjointArgsGuard {
-    fn drop(&mut self) {
-        // SAFETY: ガードは `exec_op` の 1 つの命令の中だけで生き、その間 `interp` は生きている
-        unsafe { (*self.0).pending_disjoint = (0, 0) };
-    }
-}
-
-#[inline(always)]
-fn exec_op(
-    interp: &mut Interpreter,
-    chunk: &Chunk,
-    buf: &mut Vec<Value>,
-    base: usize,
-    ip: usize,
-    handlers: &mut Vec<Handler>,
-    // #27-d 段階 2b: フレームのセル表（`n_cells == 0` の関数では空スライス）。
-    cells: &[Rc<RefCell<Value>>],
-) -> Result<Flow, String> {
-    match &chunk.code[ip] {
-        Op::Const(i) => buf.push(chunk.consts[*i as usize].clone()),
-        Op::Nil => buf.push(Value::None),
-        Op::LoadLocal(s) => {
-            let v = buf[base + *s as usize].clone();
-            buf.push(v);
-        }
-        Op::LoadGlobal(ni, ci) => {
-            // #11: グローバル索引キャッシュ。ヒット時は名前ハッシュ引きを飛ばし slot 直読み。
-            let cache = &chunk.global_caches[*ci as usize];
-            let epoch = interp.vm_slot_epoch();
-            if let Some(idx) = cache.get(epoch) {
-                if let Some(v) = interp.vm_global_by_slot(idx) {
-                    buf.push(v);
-                    return Ok(Flow::Next);
-                }
-                // 想定外（index 失効）は名前引きへフォールバック。
-            }
-            let name = &chunk.names[*ni as usize];
-            match interp.vm_global_slot_of(name) {
-                Some(idx) => {
-                    cache.fill(epoch, idx as u32);
-                    // 直前に解決した index からそのまま読む（None は理論上起きない）。
-                    match interp.vm_global_by_slot(idx) {
-                        Some(v) => buf.push(v),
-                        None => return Err(format!("NameError: '{name}' is not defined")),
-                    }
-                }
-                // 束縛が無ければ組み込みの値（名前の探索の最後の段・タスク 1-7）。
-                // ⚠ `load_global_ref` も同じ手順にすること（上の doc の「完全に同じ手順」）。
-                None => match interp.builtin_value(name) {
-                    Some(v) => buf.push(v),
-                    None => return Err(format!("NameError: '{name}' is not defined")),
-                },
-            }
-        }
-        Op::StoreGlobal(ni, ci) => {
-            // インラインキャッシュ（`LoadGlobal` と同じ形）。**ヒット経路だけをここに置き**、
-            // 初回・失効時は `#[inline(never)]` の `store_global_miss` へ落とす。
-            // `exec_op` は `#[inline(always)]` なので、ミス経路まで展開すると
-            // この op を使わない Chunk のホットループを巻き添えにする（同関数のコメント参照）。
-            let v = buf.pop().unwrap();
-            let cache = &chunk.global_caches[*ci as usize];
-            match cache.get(interp.vm_slot_epoch()) {
-                Some(idx) => {
-                    if let Some(v) = interp.vm_store_global_by_cell(idx, v) {
-                        // 想定外（index 失効）は名前引きへフォールバック。
-                        store_global_miss(interp, chunk, *ni, cache, v)?;
-                    }
-                }
-                None => store_global_miss(interp, chunk, *ni, cache, v)?,
-            }
-        }
-        Op::StoreLocal(s) => {
-            let v = buf.pop().unwrap();
-            buf[base + *s as usize] = v;
-        }
-        // 束縛の複製は `Interpreter::bind_copy` が唯一の実装（ツリーウォーク・ネイティブと共有・1-6）。
-        Op::StoreLocalDeepCopy(s) => {
-            let v = interp.bind_copy(BindCopy::DeepCopy, buf.pop().unwrap())?;
-            buf[base + *s as usize] = v;
-        }
-        // `let x = <mut 変数>` と、関数の中の `freeze x`（`LoadLocal` + これ・タスク 1-9）。
-        Op::StoreLocalCopyFreeze(s) => {
-            let v = interp.bind_copy(BindCopy::CopyFreeze, buf.pop().unwrap())?;
-            buf[base + *s as usize] = v;
-        }
-        // `let x = <グローバル識別子>`（#27-c）。ソースの可変性は実行時にしか分からないので
-        // `vm_let_value_from_ident`（`DeclKind::LetFromIdent` と**同一の実装**）へ委譲する。
-        Op::StoreLocalImplicit(s, ni) => {
-            let v = buf.pop().unwrap();
-            if matches!(v, Value::PyObject(_)) && !chunk.builtin_prelude {
-                implicit_binding_check(interp, &chunk.names[*ni as usize], &v)?;
-            }
-            buf[base + *s as usize] = v;
-        }
-        Op::StoreLocalFromIdent(s, ni) => {
-            let v = buf.pop().unwrap();
-            let src_mutable = interp.vm_global_is_mutable(&chunk.names[*ni as usize]);
-            let v = interp.vm_let_value_from_ident(src_mutable, v)?;
-            buf[base + *s as usize] = v;
-        }
-        // ⚠ 名前に反して `Instance` 以外も複製する（L2）。以前は `Instance` だけで、関数の中の
-        //   `let it = ys[0]` が `ys[0]` と共有された（ツリーウォーク・最上位とずれていた・1-6）。
-        Op::StoreLocalFreezeInstance(s) => {
-            let v = interp.bind_copy(BindCopy::CopyFreeze, buf.pop().unwrap())?;
-            buf[base + *s as usize] = v;
-        }
-        Op::Pop => {
-            buf.pop();
-        }
-        // 案 B（2026-09-08）: `float` 注釈の宣言でストア直前に置かれる。
-        // ツリーウォークの `coerce_binding` と同一の判断（`Int` のときだけ昇格・他は素通し）。
-        Op::CoerceFloat => {
-            if let Some(Value::Int(n)) = buf.last() {
-                let f = *n as f64;
-                *buf.last_mut().unwrap() = Value::Float(f);
-            }
-        }
-        Op::Bin(op) => {
-            let b = buf.pop().unwrap();
-            let a = buf.pop().unwrap();
-            let r = apply_bin_fast(interp, op, a, b)?;
-            buf.push(r);
-        }
-        // 超命令（#2）: オペランドを frame/const から直接読み、push/pop とディスパッチを省く。
-        Op::BinLocalLocal(a, b, op) => {
-            let lhs = buf[base + *a as usize].clone();
-            let rhs = buf[base + *b as usize].clone();
-            let r = apply_bin_fast(interp, op, lhs, rhs)?;
-            buf.push(r);
-        }
-        Op::BinLocalConst(a, ci, op) => {
-            let lhs = buf[base + *a as usize].clone();
-            let rhs = chunk.consts[*ci as usize].clone();
-            let r = apply_bin_fast(interp, op, lhs, rhs)?;
-            buf.push(r);
-        }
-        // 型特化（plan A）: オペランドを参照で読み、int/float 直接算術。想定外型は汎用へ委譲。
-        Op::IntBinLL(a, b, op) => {
-            let r = match (&buf[base + *a as usize], &buf[base + *b as usize]) {
-                (Value::Int(x), Value::Int(y)) => int_binop_specialized(*x, *y, op),
-                _ => None,
-            };
-            match r {
-                Some(v) => buf.push(v),
-                None => {
-                    let l = buf[base + *a as usize].clone();
-                    let rr = buf[base + *b as usize].clone();
-                    let v = apply_bin_fast(interp, op, l, rr)?;
-                    buf.push(v);
-                }
-            }
-        }
-        // #70: 最上位ループ用のグローバル融合。`LoadGlobal` 相当の読みを**同じ順序で**行う。
-        // ⚠ 重い本体はここに書かない（`exec_op` は `#[inline(always)]`・#10-b）。
-        //    グローバル読みは `#[inline]` の `load_global_ref` へ出してある。
-        Op::IntBinGG(ga, gb, op) => {
-            // 速い経路（#70）: 索引キャッシュが当たっていて両方 int なら**clone せずに**計算する。
-            // ⚠ ここを通らない場合（キャッシュミス・非 int・未定義）は下の通常経路へ落ちる
-            //   — `NameError` の文言と `apply_bin_fast` の意味論を保つため。
-            if let (Some(x), Some(y)) = (
-                cached_global_int(interp, chunk, *ga),
-                cached_global_int(interp, chunk, *gb),
-            ) {
-                if let Some(v) = int_binop_specialized(x, y, op) {
-                    buf.push(v);
-                    return Ok(Flow::Next);
-                }
-            }
-            let a = load_global_ref(interp, chunk, *ga)?;
-            let b = load_global_ref(interp, chunk, *gb)?;
-            let r = match (&a, &b) {
-                (Value::Int(x), Value::Int(y)) => int_binop_specialized(*x, *y, op),
-                _ => None,
-            };
-            match r {
-                Some(v) => buf.push(v),
-                None => {
-                    let v = apply_bin_fast(interp, op, a, b)?;
-                    buf.push(v);
-                }
-            }
-        }
-        Op::IntBinGC(ga, ci, op) => {
-            // 速い経路（#70）。`IntBinGG` と同じ理由。
-            if let (Some(x), Value::Int(y)) = (
-                cached_global_int(interp, chunk, *ga),
-                &chunk.consts[*ci as usize],
-            ) {
-                if let Some(v) = int_binop_specialized(x, *y, op) {
-                    buf.push(v);
-                    return Ok(Flow::Next);
-                }
-            }
-            let a = load_global_ref(interp, chunk, *ga)?;
-            let r = match (&a, &chunk.consts[*ci as usize]) {
-                (Value::Int(x), Value::Int(y)) => int_binop_specialized(*x, *y, op),
-                _ => None,
-            };
-            match r {
-                Some(v) => buf.push(v),
-                None => {
-                    let b = chunk.consts[*ci as usize].clone();
-                    let v = apply_bin_fast(interp, op, a, b)?;
-                    buf.push(v);
-                }
-            }
-        }
-        Op::IntBinLC(a, ci, op) => {
-            let r = match (&buf[base + *a as usize], &chunk.consts[*ci as usize]) {
-                (Value::Int(x), Value::Int(y)) => int_binop_specialized(*x, *y, op),
-                _ => None,
-            };
-            match r {
-                Some(v) => buf.push(v),
-                None => {
-                    let l = buf[base + *a as usize].clone();
-                    let rr = chunk.consts[*ci as usize].clone();
-                    let v = apply_bin_fast(interp, op, l, rr)?;
-                    buf.push(v);
-                }
-            }
-        }
-        Op::FloatBinLL(a, b, op) => {
-            let r = match (&buf[base + *a as usize], &buf[base + *b as usize]) {
-                (Value::Float(x), Value::Float(y)) => float_binop_specialized(*x, *y, op),
-                _ => None,
-            };
-            match r {
-                Some(v) => buf.push(v),
-                None => {
-                    let l = buf[base + *a as usize].clone();
-                    let rr = buf[base + *b as usize].clone();
-                    let v = apply_bin_fast(interp, op, l, rr)?;
-                    buf.push(v);
-                }
-            }
-        }
-        Op::FloatBinLC(a, ci, op) => {
-            let r = match (&buf[base + *a as usize], &chunk.consts[*ci as usize]) {
-                (Value::Float(x), Value::Float(y)) => float_binop_specialized(*x, *y, op),
-                _ => None,
-            };
-            match r {
-                Some(v) => buf.push(v),
-                None => {
-                    let l = buf[base + *a as usize].clone();
-                    let rr = chunk.consts[*ci as usize].clone();
-                    let v = apply_bin_fast(interp, op, l, rr)?;
-                    buf.push(v);
-                }
-            }
-        }
-        // 型特化（#16 段階(b)(iii)）: オペランドの形を問わずスタック上の2値を参照で見る。
-        // 属性・添字・呼び出し結果など `LL`/`LC` では拾えなかった式にも特化が乗る。
-        Op::IntBinSS(op) => {
-            let n = buf.len();
-            let r = match (&buf[n - 2], &buf[n - 1]) {
-                (Value::Int(x), Value::Int(y)) => int_binop_specialized(*x, *y, op),
-                _ => None,
-            };
-            match r {
-                Some(v) => {
-                    buf.truncate(n - 2);
-                    buf.push(v);
-                }
-                None => {
-                    let b = buf.pop().unwrap();
-                    let a = buf.pop().unwrap();
-                    let v = apply_bin_fast(interp, op, a, b)?;
-                    buf.push(v);
-                }
-            }
-        }
-        Op::FloatBinSS(op) => {
-            let n = buf.len();
-            let r = match (&buf[n - 2], &buf[n - 1]) {
-                (Value::Float(x), Value::Float(y)) => float_binop_specialized(*x, *y, op),
-                _ => None,
-            };
-            match r {
-                Some(v) => {
-                    buf.truncate(n - 2);
-                    buf.push(v);
-                }
-                None => {
-                    let b = buf.pop().unwrap();
-                    let a = buf.pop().unwrap();
-                    let v = apply_bin_fast(interp, op, a, b)?;
-                    buf.push(v);
-                }
-            }
-        }
-        Op::Un(op) => {
-            let a = buf.pop().unwrap();
-            let r = interp.apply_unary_dyn(op, a)?;
-            buf.push(r);
-        }
-        Op::GetAttr(name_idx, cache_idx) => {
-            let obj = buf.pop().unwrap();
-            let cache = &chunk.attr_caches[*cache_idx as usize];
-            // R3 インラインキャッシュのヒット（public フィールド）を VM ループ内で直接処理し、
-            // get_attr_val の関数呼び出しを避ける。ミス・非 public・非インスタンスはフルパスへ。
-            // 命中判定は `InstanceData::ic_slot`（ツリーウォーク・ネイティブと共有・2-1）。
-            let v = 'get: {
-                if let Value::Instance(inst_rc) = &obj {
-                    let inst = inst_rc.borrow();
-                    #[cfg(feature = "prof")]
-                    crate::prof::note_ic(cache.get(inst.class.class_id).is_some(), cache.is_empty());
-                    if let Some((idx, _)) = inst.ic_slot(cache.0.get(), true, || &chunk.names[*name_idx as usize]) {
-                        if let Some(fv) = inst.field_value(idx) {
-                            break 'get fv;
-                        }
-                    }
-                }
-                interp.get_attr_val(obj, &chunk.names[*name_idx as usize], Some(cache))?
-            };
-            buf.push(v);
-        }
-        // 超命令（#16 段階(b)(i)）: レシーバを frame から**参照で**読む。`GetAttr` と同一意味論だが
-        // `LoadLocal` の `Value` clone（＝`Rc` refcount 増減）と push/pop が消える。
-        // IC ミス・非 public・非インスタンスのときだけ clone してフルパスへ回す。
-        Op::GetAttrLocal(slot, name_idx, cache_idx) => {
-            let cache = &chunk.attr_caches[*cache_idx as usize];
-            let v = 'get: {
-                if let Value::Instance(inst_rc) = &buf[base + *slot as usize] {
-                    let inst = inst_rc.borrow();
-                    #[cfg(feature = "prof")]
-                    crate::prof::note_ic(cache.get(inst.class.class_id).is_some(), cache.is_empty());
-                    if let Some((idx, _)) = inst.ic_slot(cache.0.get(), true, || &chunk.names[*name_idx as usize]) {
-                        if let Some(fv) = inst.field_value(idx) {
-                            break 'get fv;
-                        }
-                    }
-                }
-                let obj = buf[base + *slot as usize].clone();
-                interp.get_attr_val(obj, &chunk.names[*name_idx as usize], Some(cache))?
-            };
-            buf.push(v);
-        }
-        // 書き込みの IC（2-3）。命中経路・ミス経路とも `attr_assign_ic`（ネイティブと共有）。
-        Op::SetAttr(name_idx, cache_idx) => {
-            let value = buf.pop().unwrap();
-            let obj = buf.pop().unwrap();
-            let cache = &chunk.attr_caches[*cache_idx as usize];
-            interp.attr_assign_ic(obj, &chunk.names[*name_idx as usize], value, Some(cache))?;
-        }
-        Op::Swap => {
-            let n = buf.len();
-            buf.swap(n - 1, n - 2);
-        }
-        Op::IsType(name_idx) => {
-            let v = buf.pop().unwrap();
-            let r = interp.value_is_type(&v, &chunk.names[*name_idx as usize]);
-            buf.push(Value::Bool(r));
-        }
-        // `CheckBefore` 指示の消費（#16 段階(b)(ii)）。
-        // 検査本体はツリーウォークと**同一メソッド**（`mustbe_check`）を呼ぶので意味論が構造的に一致する。
-        Op::MustBe(type_idx, span_idx) => {
-            let v = buf.pop().unwrap();
-            let r = interp.mustbe_check(
-                v,
-                &chunk.names[*type_idx as usize],
-                &chunk.spans[*span_idx as usize],
-            )?;
-            buf.push(r);
-        }
-        Op::Cast(type_idx) => {
-            let v = buf.pop().unwrap();
-            let r = interp.eval_cast_evaled(v, &chunk.names[*type_idx as usize])?;
-            buf.push(r);
-        }
-        Op::CallBuiltin(name_idx, argc) => {
-            let n = *argc as usize;
-            let split = buf.len() - n;
-            let args = buf.split_off(split); // arg0..argN-1（順序保持）
-            let name = &chunk.names[*name_idx as usize];
-            // #15d: グローバルに同名のユーザー束縛があれば組み込みではなくそちらを呼ぶ。
-            // ローカルのシャドウはコンパイル時に `slots.contains_key` で除外済みなので、
-            // 実行時に見るのはグローバルだけでよい。ツリーウォーク側の
-            // `builtin_is_shadowed` と同じ規則（`Value::Type` の自己名は組み込み登録なので除外）。
-            // 振り分けの本体はネイティブコードの組み込み呼び出しと共有する（native_object_access_plan.md 1-3）。
-            buf.push(interp.call_builtin_by_name_evaled(name, args)?);
-        }
-        // キーワード引数つきの組み込み呼び出し（#27-c）。`CallBuiltin` と同じ経路だが、
-        // 引数名を一緒に渡して `eval_builtin_evaled_named` に解釈させる。
-        Op::CallBuiltinKw(kw_idx) => {
-            let kw = &chunk.kw_calls[*kw_idx as usize];
-            let n = kw.argc as usize;
-            let split = buf.len() - n;
-            let args = buf.split_off(split); // arg0..argN-1（順序保持）
-            let name = &chunk.names[kw.name_idx as usize];
-            if interp.builtin_is_shadowed_global(name) {
-                // グローバルにユーザー束縛があれば組み込みではなくそちらを呼ぶ（`CallBuiltin` と同じ）。
-                let callee = interp
-                    .vm_load_name(name)
-                    .ok_or_else(|| format!("NameError: '{name}' is not defined"))?;
-                let evaled = args
-                    .into_iter()
-                    .zip(kw.arg_names.iter())
-                    .map(|(v, k)| (k.clone(), v, false))
-                    .collect();
-                let name = name.clone(); // interp の可変借用のため名前を退避する
-                buf.push(interp.call_value_evaled(callee, evaled, &name, None, 0)?);
-            } else {
-                let named: Vec<(Option<String>, Value)> =
-                    args.into_iter().zip(kw.arg_names.iter()).map(|(v, k)| (k.clone(), v)).collect();
-                match interp.eval_builtin_evaled_named(name, named) {
-                    Some(r) => buf.push(r?),
-                    None => return Err(format!("NameError: '{name}' is not defined")),
-                }
-            }
-        }
-        Op::GetIter => {
-            let iterable = buf.pop().unwrap();
-            let iter = interp.make_for_iterator(iterable)?;
-            buf.push(iter);
-        }
-        Op::GetIterChecked(node_id) => {
-            let iterable = buf.pop().unwrap();
-            let iter = interp.make_for_iterator_checked(iterable, Some(*node_id))?;
-            buf.push(iter);
-        }
-        Op::ForIter(iter_slot, target_slot, exit_ip) => {
-            let iter_idx = base + *iter_slot as usize;
-            // 高速パス: Generator（range/list/str/set/tuple/gen __iter__ の実体）は
-            // index を直接進める（eval_method_call のディスパッチを丸ごと回避）。
-            // メソッド呼び出しの Generator "next" アームと同一意味論。
-            // ⚠⚠ **借用を握ったまま再開しない**（B13）。以前は `state.borrow_mut()` を
-            //    握ったまま値を取っていた。中断を入れた今、その中で本体を走らせると
-            //    `RefCell already mutably borrowed` で**プロセスごと落ちる**。
-            //    ⇒ `Rc` だけ複製して借用を落としてから `gen_next` へ。
-            let gen_rc = match &buf[iter_idx] {
-                Value::Generator(state) => Some(state.clone()),
-                _ => None, // 非 Generator（カスタムイテレータ）はフォールバック
-            };
-            let next: Option<Option<Value>> = match gen_rc {
-                Some(state) => Some(interp.gen_next(&state)?),
-                None => None,
-            };
-            match next {
-                Some(Some(val)) => {
-                    // Python の物を `mut` でないループ変数で受けたら誤り（D-11・普通の値は判別子を見るだけ）
-                    if matches!(val, Value::PyObject(_)) {
-                        for_target_check(interp, chunk, ip, &val)?;
-                    }
-                    buf[base + *target_slot as usize] = val
-                }
-                Some(None) => return Ok(Flow::Jump(*exit_ip as usize)),
-                None => {
-                    // フォールバック: カスタムイテレータ等は .next() を呼ぶ。
-                    let iter = buf[iter_idx].clone();
-                    match interp.eval_method_call(iter, "next", &[], None) {
-                        Ok(item) => {
-                            if matches!(item, Value::PyObject(_)) {
-                                for_target_check(interp, chunk, ip, &item)?;
-                            }
-                            buf[base + *target_slot as usize] = item
-                        }
-                        Err(ref e) if e.starts_with("EndOfIteration") => {
-                            return Ok(Flow::Jump(*exit_ip as usize))
-                        }
-                        Err(e) => return Err(e),
-                    }
-                }
-            }
-        }
-        Op::Jump(t) => return Ok(Flow::Jump(*t as usize)),
-        Op::JumpIfFalse(t) => {
-            let c = buf.pop().unwrap();
-            if !truthy_fast(interp, &c)? {
-                return Ok(Flow::Jump(*t as usize));
-            }
-        }
-        Op::JumpIfFalseOrPop(t) => {
-            let truthy = truthy_fast(interp, buf.last().unwrap())?;
-            if !truthy {
-                return Ok(Flow::Jump(*t as usize));
-            }
-            buf.pop();
-        }
-        Op::JumpIfTrueOrPop(t) => {
-            let truthy = truthy_fast(interp, buf.last().unwrap())?;
-            if truthy {
-                return Ok(Flow::Jump(*t as usize));
-            }
-            buf.pop();
-        }
-        Op::Call(argc, mut_mask, name_idx, span_idx, node_id) => {
-            let n = *argc as usize;
-            let split = buf.len() - n;
-            // ⚠ `split_off` で一度 `Vec` に出すと、`evaled` と合わせて呼び出しのたびに 2 回確保する
-            //   （`CallMethodLocal` と同じ・copy_alloc_speed_plan.md 6-3）。引数を取り出してから呼ぶ物を取る
-            let mut evaled = interp.take_evaled_buf();
-            evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mut_mask >> i) & 1 == 1)));
-            let callee = buf.pop().unwrap();
-            let _disjoint = note_disjoint_args(interp, *mut_mask, &evaled, *node_id);
-            // native の `mut` ポインタ書き戻し（#48）。
-            //
-            // ⚠⚠ ここに置いてよいのは **discriminant 1 個の判定だけ**。`exec_op` は
-            // `#[inline(always)]` なので、副表の `is_empty()`／ハッシュ引き／`has_writeback()`
-            // （`ptr_params` の線形走査）をここへ展開すると、**native を 1 度も呼ばない
-            // Chunk のホットループまで巻き添えで遅くなる**（実測: `fn_call` / `closure_call` /
-            // `block_expr` が 0.91x。`f(mut x)` は普通に書かれるので副表はまず空にならない）。
-            // 判定の残りと本体は `#[inline(never)]` の `native_call_with_wb` に置く。
-            if let Value::NativeFunction(fn_ref) = &callee {
-                // 計測（`--features prof`）: 呼び先本体を `Call` と別バケットにする。
-                #[cfg(feature = "prof")]
-                crate::prof::note_native_callee();
-                let fn_ref = fn_ref.clone();
-                let r = native_call_with_wb(
-                    interp, chunk, buf, base, cells, &fn_ref, evaled, node_id,
-                )?;
-                buf.push(r);
-                return Ok(Flow::NextAfterCall);
-            }
-            // 呼び出し元名・位置をトレースバック用に渡す（V-E）。
-            // `node_id` は FFI 境界検査の宣言型キー（#22-b）。
-            let r = interp.call_value_evaled(
-                callee,
-                evaled,
-                &chunk.names[*name_idx as usize],
-                Some(chunk.spans[*span_idx as usize].clone()),
-                *node_id,
-            )?;
-            buf.push(r);
-            return Ok(Flow::NextAfterCall); // #1: 呼び出し中に debug が始まった可能性を拾う
-        }
-        // 超命令（#16 段階(b)(i)）: レシーバを frame から直接取る。`CallMethod` と同一意味論。
-        Op::CallMethodLocal(slot, name_idx, argc, mut_mask, node_id) => {
-            let n = *argc as usize;
-            let split = buf.len() - n;
-            // ⚠ `split_off` で一度 `Vec` に出すと、`evaled` と合わせて呼び出しのたびに 2 回確保する（pandas_import_plan.md の 4-2）
-            // 並びは置き場から取る（6-3）
-            let mut evaled = interp.take_evaled_buf();
-            evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mut_mask >> i) & 1 == 1)));
-            let _disjoint = note_disjoint_args(interp, *mut_mask, &evaled, *node_id);
-            // レシーバは呼び先の `self` として所有権が要るので clone は避けられないが、
-            // `LoadLocal` の op ディスパッチと push/pop は省ける。
-            let obj = buf[base + *slot as usize].clone();
-            let name = &chunk.names[*name_idx as usize];
-            let r = if matches!(obj, Value::Instance(_)) {
-                interp.call_instance_method_evaled(
-                    obj, name, evaled,
-                    Some(&chunk.attr_caches[*name_idx as usize]), None,
-                    crate::vm::op::recv_is_mut(*mut_mask, n),
-                )?
-            } else if let Some((fn_ref, wb)) = (matches!(obj, Value::Namespace(_)))
-                .then(|| wb_native_method(chunk, &obj, name, node_id))
-                .flatten()
-            {
-                // native の `mut` ポインタ書き戻し（#48）
-                let (vals, flags) = interp.native_positional(&fn_ref, evaled)?;
-                let mut out = Vec::new();
-                let r = interp.dispatch_native_evaled_wb(&fn_ref, vals, &flags, wb.mask, &mut out)?;
-                apply_writeback(interp, chunk, buf, base, cells, wb, out)?;
-                r
-            } else {
-                interp.vm_method_call_other(obj, name, evaled, *node_id, chunk)?
-            };
-            buf.push(r);
-            return Ok(Flow::NextAfterCall); // #1
-        }
-        Op::CallMethod(name_idx, argc, mut_mask, node_id) => {
-            let n = *argc as usize;
-            let split = buf.len() - n;
-            let mut evaled = interp.take_evaled_buf();
-            evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mut_mask >> i) & 1 == 1)));
-            let _disjoint = note_disjoint_args(interp, *mut_mask, &evaled, *node_id);
-            let obj = buf.pop().unwrap();
-            // メソッドはツリーウォークと同じく call_span=None（degraded フレームで一致）。
-            let name = &chunk.names[*name_idx as usize];
-            let r = if matches!(obj, Value::Instance(_)) {
-                interp.call_instance_method_evaled(
-                    obj, name, evaled,
-                    Some(&chunk.attr_caches[*name_idx as usize]), None,
-                    crate::vm::op::recv_is_mut(*mut_mask, n),
-                )?
-            } else if let Some((fn_ref, wb)) = (matches!(obj, Value::Namespace(_)))
-                .then(|| wb_native_method(chunk, &obj, name, node_id))
-                .flatten()
-            {
-                // native の `mut` ポインタ書き戻し（#48）。`mod.func(mut x)` の形はここに来る。
-                let (vals, flags) = interp.native_positional(&fn_ref, evaled)?;
-                let mut out = Vec::new();
-                let r = interp.dispatch_native_evaled_wb(&fn_ref, vals, &flags, wb.mask, &mut out)?;
-                apply_writeback(interp, chunk, buf, base, cells, wb, out)?;
-                r
-            } else {
-                interp.vm_method_call_other(obj, name, evaled, *node_id, chunk)?
-            };
-            buf.push(r);
-            return Ok(Flow::NextAfterCall); // #1
-        }
-        // キーワード／可変長引数つきのメソッド呼び出し（#27-c）。
-        // `CallMethod` との違いは**引数名を添えること**だけ（dispatcher は同一）。
-        Op::CallMethodKw(kw_idx) => {
-            let kw = &chunk.kw_calls[*kw_idx as usize];
-            let n = kw.argc as usize;
-            let split = buf.len() - n;
-            let arg_vals = buf.split_off(split);
-            let obj = buf.pop().unwrap();
-            // 受け手の可変性は展開前の引数の個数で読む（6-1）
-            let recv_mut = crate::vm::op::recv_is_mut(kw.mut_mask, n);
-            let evaled: Vec<(Option<String>, Value, bool)> = arg_vals
-                .into_iter()
-                .enumerate()
-                .map(|(i, v)| (kw.arg_names[i].clone(), v, (kw.mut_mask >> i) & 1 == 1))
-                .collect();
-            // ★ メソッド呼び出しの `o.m(*xs)` / `o.m(**d)` も同じ規則で広げる。
-            let evaled = interp.expand_spread_args(evaled)?;
-            let name = &chunk.names[kw.name_idx as usize];
-            let r = if matches!(obj, Value::Instance(_)) {
-                interp.call_instance_method_evaled(
-                    obj,
-                    name,
-                    evaled,
-                    Some(&chunk.attr_caches[kw.name_idx as usize]),
-                    None,
-                    recv_mut,
-                )?
-            } else {
-                interp.vm_method_call_other(obj, name, evaled, kw.node_id, chunk)?
-            };
-            buf.push(r);
-            return Ok(Flow::NextAfterCall); // #1
-        }
-        Op::Return => return Ok(Flow::Return(buf.pop().unwrap())),
-        Op::ReturnNil => return Ok(Flow::Return(Value::None)),
-        // ── 例外処理（Phase V-C） ──
-        Op::SetupTry(handler_ip) => {
-            handlers.push(Handler {
-                handler_ip: *handler_ip as usize,
-                stack_len: buf.len(),
-            });
-        }
-        Op::PopTry => {
-            handlers.pop();
-        }
-        Op::Raise(span_idx) => {
-            let exc = buf.pop().unwrap();
-            let sentinel = interp.vm_raise(exc, &chunk.spans[*span_idx as usize]);
-            return Err(sentinel);
-        }
-        Op::Reraise => {
-            let sentinel = interp.vm_reraise();
-            return Err(sentinel);
-        }
-        Op::Dup => {
-            let v = buf.last().unwrap().clone();
-            buf.push(v);
-        }
-        Op::ExcMatch(name_idx) => {
-            let v = buf.pop().unwrap();
-            let r = interp.vm_exc_matches(&v, &chunk.names[*name_idx as usize]);
-            buf.push(Value::Bool(r));
-        }
-        // #34: 実行時に必ず失敗する文（囲むループの無い break/continue）を、
-        // ツリーウォークと**一字一句同じ**メッセージで落とす。
-        Op::Fail(idx) => return Err(chunk.names[*idx as usize].clone()),
-        // #35: block_return / loop_yield の実行時型検査。どちらも**値を消費しない**
-        // （直後に StoreLocal / ListAppendLocal が使う）。判定はツリーウォークと同じ 1 実装へ委譲。
-        // #42: モジュール本体の代入。`assign_var` はスコープチェーンを探すので
-        // `StoreGlobal`（`scopes[0]` 限定）と違い push 済みスコープの名前にも当たる。
-        Op::StoreName(idx) => {
-            let v = buf.pop().unwrap();
-            interp.vm_assign_by_name(&chunk.names[*idx as usize], v)?;
-        }
-        // #43: 種別が合えばここで終わり（文字列に触らない）。外れたときだけ一般判定へ落として
-        // **同じ実装から同じ文言**のエラーを出す（`Other` は常に一般判定）。
-        Op::CheckBlockReturn(idx, tag) => {
-            let v = buf.last().unwrap();
-            if !tag.matches(v) {
-                interp.check_block_return_type(v, &chunk.names[*idx as usize])?;
-            }
-        }
-        Op::CheckLoopYield(idx, tag) => {
-            let v = buf.last().unwrap();
-            if !tag.matches(v) {
-                interp.check_loop_yield_type(v, &chunk.names[*idx as usize])?;
-            }
-        }
-        Op::BuildEmptyList => buf.push(Value::List(Rc::new(RefCell::new(Vec::new())))),
-        Op::ListAppendLocal(slot) => {
-            let v = buf.pop().unwrap();
-            if let Value::List(list) = &buf[base + *slot as usize] {
-                // ⚠ 格納する値は複製する（L4）。ツリーウォークの `append` と同じ規則で
-                //    ないと、VM 経路だけ共有が残る。Python のコードの中は写さない（known_bugs.md の #1）。
-                let copied = interp.copy_for_store(v);
-                list.borrow_mut().push(copied);
-            }
-        }
-        Op::ListOrNone => {
-            let list = buf.pop().unwrap();
-            let empty = matches!(&list, Value::List(l) if l.borrow().is_empty());
-            buf.push(if empty { Value::None } else { list });
-        }
-        Op::LoadName(name_idx) => {
-            let name = &chunk.names[*name_idx as usize];
-            match interp.vm_load_name(name) {
-                Some(v) => buf.push(v),
-                None => return Err(format!("NameError: '{name}' is not defined")),
-            }
-        }
-        Op::DeclareName(name_idx) => {
-            let v = buf.pop().unwrap();
-            interp.vm_declare_debug(&chunk.names[*name_idx as usize], v)?;
-        }
-        Op::MakeFn(idx) => {
-            // #27: 入れ子 `fn` 定義。本体は `#[inline(never)]`（`exec_op` を太らせない）。
-            make_fn(interp, chunk, buf, base, *idx, cells);
-        }
-        Op::EnumDef(idx) => {
-            // #68: 関数本体の `enum` 定義。本体は `#[inline(never)]`。
-            enum_def_op(interp, chunk, buf, base, *idx)?;
-        }
-        // ── `static mut`（#27-d）。記憶域は `Interpreter::static_cells`（span キー） ──
-        // `exec_static_var` と同じく、**セルが既にあれば初期化子を評価しない**。
-        Op::StaticInit(span_idx, after_init) => {
-            if interp.vm_static_cell(&chunk.spans[*span_idx as usize]).is_some() {
-                return Ok(Flow::Jump(*after_init as usize));
-            }
-        }
-        Op::StaticStore(span_idx) => {
-            let v = buf.pop().unwrap();
-            interp.vm_static_create(&chunk.spans[*span_idx as usize], v);
-        }
-        Op::LoadStatic(span_idx) => {
-            let span = &chunk.spans[*span_idx as usize];
-            match interp.vm_static_cell(span) {
-                Some(cell) => {
-                    let v = cell.borrow().clone();
-                    buf.push(v);
-                }
-                // `StaticInit` を必ず先に通るので理論上起きない。
-                None => return Err("NameError: static variable is not initialized".to_string()),
-            }
-        }
-        Op::StoreStatic(span_idx) => {
-            let v = buf.pop().unwrap();
-            let span = &chunk.spans[*span_idx as usize];
-            match interp.vm_static_cell(span) {
-                Some(cell) => *cell.borrow_mut() = v,
-                None => return Err("NameError: static variable is not initialized".to_string()),
-            }
-        }
-        // ── セル変数（#27-d 段階 2b）。共有相手（外側フレーム／クロージャ）から見える ──
-        Op::LoadCell(i) => {
-            let v = cells[*i as usize].borrow().clone();
-            buf.push(v);
-        }
-        Op::StoreCell(i) => {
-            let v = buf.pop().unwrap();
-            *cells[*i as usize].borrow_mut() = v;
-        }
-        Op::StoreCellDeepCopy(i) => {
-            let v = interp.bind_copy(BindCopy::DeepCopy, buf.pop().unwrap())?;
-            *cells[*i as usize].borrow_mut() = v;
-        }
-        Op::UnpackTuple(src, n) => {
-            // #27-c: `for k, v in ...`。本体は `#[inline(never)]`（`exec_op` を太らせない）。
-            unpack_tuple(buf, base, *src, *n)?;
-        }
-        Op::CallKw(i) => {
-            // #27-c: キーワード/可変長引数つき呼び出し。スタック配置は `Op::Call` と同じで、
-            // 引数名だけ副表から取る（`eval_call_args` が作る 3 つ組と同じ形にする）。
-            let kc = &chunk.kw_calls[*i as usize];
-            let n = kc.argc as usize;
-            let split = buf.len() - n;
-            let arg_vals = buf.split_off(split);
-            let callee = buf.pop().unwrap();
-            let evaled: Vec<(Option<String>, Value, bool)> = arg_vals
-                .into_iter()
-                .enumerate()
-                .map(|(j, v)| (kc.arg_names[j].clone(), v, (kc.mut_mask >> j) & 1 == 1))
-                .collect();
-            // ★ `f(*xs)` / `f(**d)` の番兵を実際の引数列へ広げる（ツリーウォークと同じ規則）。
-            let evaled = interp.expand_spread_args(evaled)?;
-            let r = interp.call_value_evaled(
-                callee,
-                evaled,
-                &chunk.names[kc.name_idx as usize],
-                Some(chunk.spans[kc.span_idx as usize].clone()),
-                kc.node_id,
-            )?;
-            buf.push(r);
-            return Ok(Flow::NextAfterCall);
-        }
-        Op::CallTemplate(t, argc, mut_mask) => {
-            // #27-c: `Tmpl[T](args)`。引数の作り方は `Op::Call` と同じ（位置引数のみ）。
-            let n = *argc as usize;
-            let split = buf.len() - n;
-            let arg_vals = buf.split_off(split);
-            let tmpl = buf.pop().unwrap();
-            let evaled: Vec<(Option<String>, Value, bool)> = arg_vals
-                .into_iter()
-                .enumerate()
-                .map(|(i, v)| (None, v, (mut_mask >> i) & 1 == 1))
-                .collect();
-            let r = interp.instantiate_template_evaled(
-                tmpl,
-                &chunk.type_arg_lists[*t as usize],
-                evaled,
-            )?;
-            buf.push(r);
-            return Ok(Flow::NextAfterCall); // 呼び出し中に debug が始まった可能性を拾う
-        }
-        Op::LetTuple(i) => {
-            // #27-c: `let a, b = t`。本体は `#[inline(never)]`（`exec_op` を太らせない）。
-            let v = buf.pop().unwrap();
-            let_tuple(interp, chunk, buf, base, *i, v)?;
-        }
-        Op::FreezeVar(ni, si) => {
-            // #27-c: `freeze x`。意味論はツリーウォークと同じ 1 実装。
-            interp.exec_freeze(&chunk.names[*ni as usize], &chunk.spans[*si as usize])?;
-        }
-        Op::EventSubscribe(once, is_async) => {
-            // #27-c: `src on/once handler`。
-            let handler = buf.pop().unwrap();
-            let source = buf.pop().unwrap();
-            interp.event_subscribe_evaled(source, handler, *once, *is_async)?;
-        }
-        Op::EventUnsubscribe => {
-            // #27-c: `src off handler`。
-            let handler = buf.pop().unwrap();
-            let source = buf.pop().unwrap();
-            interp.event_unsubscribe_evaled(source, handler)?;
-        }
-        Op::BuildSlice => {
-            // #27-c: `a[b:e:s]`。検査・エラー文言はツリーウォークと同じ 1 実装。
-            let step = buf.pop().unwrap();
-            let end = buf.pop().unwrap();
-            let begin = buf.pop().unwrap();
-            buf.push(interp.slice_from_values(begin, end, step)?);
-        }
-        Op::DeclareGlobal(ni, kind) => {
-            // #10-c: 最上位の `let`/`mut`/`const`。本体は `#[inline(never)]`（`exec_op` を太らせない）。
-            let v = buf.pop().unwrap();
-            declare_global(interp, chunk, *ni, *kind, v)?;
-        }
-        Op::LoadSelfClass => {
-            // #27: メソッド本体の `Self`。ツリーウォークが宣言する `Self` と同じ値
-            // （`run_vm_method` が設定した `current_class`）。
-            match interp.vm_self_class() {
-                Some(v) => buf.push(v),
-                None => return Err("NameError: 'Self' is not defined".to_string()),
-            }
-        }
-        Op::GetTraitAttr(ti, ai) => {
-            // #27: `obj::Trait.attr`。本体は `#[inline(never)]`（`exec_op` を太らせない）。
-            let obj = buf.pop().unwrap();
-            let v = get_trait_attr(interp, chunk, *ti, *ai, obj)?;
-            buf.push(v);
-        }
-        Op::SetTraitAttr(ti, ai) => {
-            // #27: `obj::Trait.attr = v`。スタックは `[obj, value]`（`SetAttr` と同順）。
-            let v = buf.pop().unwrap();
-            let obj = buf.pop().unwrap();
-            set_trait_attr(interp, chunk, *ti, *ai, obj, v)?;
-        }
-        Op::BreakPoint(si) => {
-            // #27: VM 内の `break_point`。
-            // ⚠ **`exec_breakpoint` を直接呼んではいけない**。それだと REPL から
-            //    このフレームのローカルが見えず `NameError` になる（off/auto 不一致・実際に踏んだ）。
-            //    #1 の `vm_debug_pause` が「flat buffer の slot を一時スコープへ移す」処理を
-            //    持っているので、停止は必ずそこを通す。
-            // ⚠ `NextAfterCall` を返すこと。ここでデバッグセッションが始まるので、
-            //    `Next` だとこのフレームが停止判定を持たないまま走り抜ける（#1 の既存バグと同型）。
-            breakpoint_op(interp, chunk, buf, base, ip, *si)?;
-            return Ok(Flow::NextAfterCall);
-        }
-        Op::Subscript => {
-            let key = buf.pop().unwrap();
-            let obj = buf.pop().unwrap();
-            let v = interp.eval_subscript(obj, key)?;
-            buf.push(v);
-        }
-        Op::CheckPyRead(node_id) => {
-            let v = buf.pop().unwrap();
-            let v = interp.check_python_read_at(v, *node_id)?;
-            buf.push(v);
-        }
-        Op::SetIndex => {
-            let value = buf.pop().unwrap();
-            let key = buf.pop().unwrap();
-            let obj = buf.pop().unwrap();
-            interp.eval_setitem(obj, key, value)?;
-        }
-        Op::MetaInfo(n) => {
-            let name = &chunk.names[*n as usize];
-            match interp.meta_lookup(name) {
-                Some(v) => buf.push(v),
-                None => return Err(interp.meta_lookup_error(name)),
-            }
-        }
-        Op::MakeCode(c) => {
-            let template = match &chunk.consts[*c as usize] {
-                Value::Code(lines) => std::rc::Rc::clone(lines),
-                other => {
-                    return Err(format!(
-                        "MetaError: MAKE_CODE expects a `Code` template, got '{}'",
-                        interp.type_name(other)
-                    ))
-                }
-            };
-            let holes = crate::meta_expand::splice_count(&template);
-            let split = buf.len() - holes;
-            let vals = buf.split_off(split);
-            buf.push(Value::Code(std::rc::Rc::new(
-                crate::meta_expand::fill_splices(&template, &vals)?,
-            )));
-        }
-        Op::BuildList(n) => {
-            let split = buf.len() - *n as usize;
-            let vals = buf.split_off(split);
-            buf.push(interp.vm_build_list(vals));
-        }
-        Op::BuildTuple(n) => {
-            let split = buf.len() - *n as usize;
-            let vals = buf.split_off(split);
-            buf.push(interp.vm_build_tuple(vals));
-        }
-        Op::BuildSet(n) => {
-            let split = buf.len() - *n as usize;
-            let vals = buf.split_off(split);
-            buf.push(interp.vm_build_set(vals)?);
-        }
-        Op::BuildDict(n) => {
-            let split = buf.len() - 2 * *n as usize;
-            let flat = buf.split_off(split);
-            buf.push(interp.vm_build_dict(flat)?);
-        }
-        Op::SeqFinish(kind) => {
-            let acc = buf.pop().expect("SeqFinish: 蓄積リストがスタックに無い");
-            buf.push(interp.vm_seq_finish(acc, *kind)?);
-        }
-        Op::SeqExtend => {
-            let src = buf.pop().expect("SeqExtend: 展開元がスタックに無い");
-            let dest = buf.last().expect("SeqExtend: 追加先がスタックに無い").clone();
-            interp.vm_seq_extend(&dest, src)?;
-        }
-        Op::DictMerge => {
-            let src = buf.pop().expect("DictMerge: 展開元がスタックに無い");
-            let dest = buf.last().expect("DictMerge: 合成先がスタックに無い").clone();
-            interp.vm_dict_merge(&dest, src)?;
-        }
-        Op::Yield => {
-            // ⚠⚠ **ここでディスパッチループを抜ける**（bug_fix.md B13）。
-            //    以前は共有バッファへ積むだけで本体は最後まで走っていた（先行評価）。
-            let v = buf.pop().unwrap();
-            return Ok(Flow::Suspend(v));
-        }
-        Op::AsyncSubmit(idx) => {
-            let mgr = buf.pop().unwrap();
-            let block = &chunk.async_blocks[*idx as usize];
-            // 捕捉変数を frame の slot から読み出す（capture_env と同じ mutable/immutable 規則は
-            // vm_async_submit 内で Var 経由に適用する）。
-            let captured: Vec<(String, Value, bool)> = block
-                .captures
-                .iter()
-                .map(|(name, slot, is_mut)| (name.clone(), buf[base + *slot as usize].clone(), *is_mut))
-                .collect();
-            interp.vm_async_submit(mgr, &block.body, captured)?;
-        }
-    }
-    Ok(Flow::Next)
-}
-
-/// int 型特化二項演算（plan A）。`apply_bin_fast` の (Int,Int) アームと同一意味論。
-/// Add/Sub/Mul と比較のみ対応（Div/Mod/Pow/bit・ゼロ除算しうる op は `None`＝汎用へ委譲）。
-#[inline]
-fn int_binop_specialized(x: i64, y: i64, op: &BinOp) -> Option<Value> {
-    Some(match op {
-        BinOp::Add => Value::Int(x + y),
-        BinOp::Sub => Value::Int(x - y),
-        BinOp::Mul => Value::Int(x * y),
-        // ゼロ除算は `None` を返して汎用パスへ委ねる。エラーメッセージ（`ZeroDivisionError: …` の
-        // 3 種の文言）を `apply_binop` の一箇所に保つため、ここでは複製しない。
-        BinOp::Div => {
-            if y == 0 {
-                return None;
-            }
-            Value::Float(x as f64 / y as f64)
-        }
-        BinOp::FloorDiv => {
-            if y == 0 {
-                return None;
-            }
-            Value::Int(crate::interpreter::ops::py_floor_div(x, y))
-        }
-        BinOp::Mod => {
-            if y == 0 {
-                return None;
-            }
-            Value::Int(crate::interpreter::ops::py_mod(x, y))
-        }
-        // 指数が非負なら整数冪、負なら float（`apply_binop` の Int/Int アームと同一）。
-        BinOp::Pow => {
-            if y >= 0 {
-                Value::Int(x.pow(y as u32))
-            } else {
-                Value::Float((x as f64).powi(y as i32))
-            }
-        }
-        BinOp::BitAnd => Value::Int(x & y),
-        BinOp::BitOr => Value::Int(x | y),
-        BinOp::BitXor => Value::Int(x ^ y),
-        BinOp::LShift => Value::Int(x << y),
-        BinOp::RShift => Value::Int(x >> y),
-        BinOp::Lt => Value::Bool(x < y),
-        BinOp::Gt => Value::Bool(x > y),
-        BinOp::LtEq => Value::Bool(x <= y),
-        BinOp::GtEq => Value::Bool(x >= y),
-        BinOp::Eq => Value::Bool(x == y),
-        BinOp::NotEq => Value::Bool(x != y),
-        _ => return None,
-    })
-}
-
-/// float 型特化二項演算（plan A）。`apply_bin_fast` の (Float,Float) アームと同一意味論。
-#[inline]
-fn float_binop_specialized(x: f64, y: f64, op: &BinOp) -> Option<Value> {
-    Some(match op {
-        BinOp::Add => Value::Float(x + y),
-        BinOp::Sub => Value::Float(x - y),
-        BinOp::Mul => Value::Float(x * y),
-        // float の除算はゼロ検査なし（inf/NaN を返す）＝ `apply_binop` の Float/Float アームと同一。
-        // `//` と `%` は特化しない（`gate_bin_kind` が許さない・汎用の `apply_binop` が CPython の手順で計算する）。
-        BinOp::Div => Value::Float(x / y),
-        BinOp::Pow => Value::Float(x.powf(y)),
-        BinOp::Lt => Value::Bool(x < y),
-        BinOp::Gt => Value::Bool(x > y),
-        BinOp::LtEq => Value::Bool(x <= y),
-        BinOp::GtEq => Value::Bool(x >= y),
-        BinOp::Eq => Value::Bool(x == y),
-        BinOp::NotEq => Value::Bool(x != y),
-        _ => return None,
-    })
-}
-
-/// int/float の算術・順序比較を高速パスで処理し、それ以外は `apply_binop_dyn` へ委譲する。
-/// 高速パスは `apply_binop` の該当アームと同一セマンティクス。
-#[inline]
-fn apply_bin_fast(
-    interp: &mut Interpreter,
-    op: &BinOp,
-    a: Value,
-    b: Value,
-) -> Result<Value, String> {
-    use Value::{Float, Int};
-    let r = match (op, &a, &b) {
-        (BinOp::Add, Int(x), Int(y)) => Int(*x + *y),
-        (BinOp::Add, Float(x), Float(y)) => Float(*x + *y),
-        (BinOp::Add, Int(x), Float(y)) => Float(*x as f64 + *y),
-        (BinOp::Add, Float(x), Int(y)) => Float(*x + *y as f64),
-        (BinOp::Sub, Int(x), Int(y)) => Int(*x - *y),
-        (BinOp::Sub, Float(x), Float(y)) => Float(*x - *y),
-        (BinOp::Sub, Int(x), Float(y)) => Float(*x as f64 - *y),
-        (BinOp::Sub, Float(x), Int(y)) => Float(*x - *y as f64),
-        (BinOp::Mul, Int(x), Int(y)) => Int(*x * *y),
-        (BinOp::Mul, Float(x), Float(y)) => Float(*x * *y),
-        (BinOp::Mul, Int(x), Float(y)) => Float(*x as f64 * *y),
-        (BinOp::Mul, Float(x), Int(y)) => Float(*x * *y as f64),
-        (BinOp::Lt, Int(x), Int(y)) => Value::Bool(*x < *y),
-        (BinOp::Lt, Float(x), Float(y)) => Value::Bool(*x < *y),
-        (BinOp::Gt, Int(x), Int(y)) => Value::Bool(*x > *y),
-        (BinOp::Gt, Float(x), Float(y)) => Value::Bool(*x > *y),
-        (BinOp::LtEq, Int(x), Int(y)) => Value::Bool(*x <= *y),
-        (BinOp::LtEq, Float(x), Float(y)) => Value::Bool(*x <= *y),
-        (BinOp::GtEq, Int(x), Int(y)) => Value::Bool(*x >= *y),
-        (BinOp::GtEq, Float(x), Float(y)) => Value::Bool(*x >= *y),
-        // int/float 混在の順序比較（#16 段階(b)(iii)）。`apply_binop` の混在アームと同一意味論。
-        // 以前はここが無く `apply_binop_dyn` → 巨大 match まで降りていた。
-        // `LtEq`/`GtEq` は #18 で `apply_binop` 側にアームが入ったので、ここでも高速パスに載せる。
-        // Eq/NotEq は `apply_binop` が `values_eq` の catch-all で処理するため特化しない。
-        (BinOp::Lt, Int(x), Float(y)) => Value::Bool((*x as f64) < *y),
-        (BinOp::Lt, Float(x), Int(y)) => Value::Bool(*x < *y as f64),
-        (BinOp::Gt, Int(x), Float(y)) => Value::Bool((*x as f64) > *y),
-        (BinOp::Gt, Float(x), Int(y)) => Value::Bool(*x > *y as f64),
-        (BinOp::LtEq, Int(x), Float(y)) => Value::Bool((*x as f64) <= *y),
-        (BinOp::LtEq, Float(x), Int(y)) => Value::Bool(*x <= *y as f64),
-        (BinOp::GtEq, Int(x), Float(y)) => Value::Bool((*x as f64) >= *y),
-        (BinOp::GtEq, Float(x), Int(y)) => Value::Bool(*x >= *y as f64),
-        // int/float 混在の除算・冪（ゼロ検査不要なアームのみ）。
-        (BinOp::Div, Int(x), Float(y)) => Float(*x as f64 / *y),
-        (BinOp::Div, Float(x), Int(y)) => Float(*x / *y as f64),
-        (BinOp::Div, Float(x), Float(y)) => Float(*x / *y),
-        (BinOp::Pow, Float(x), Float(y)) => Float(x.powf(*y)),
-        (BinOp::Pow, Int(x), Float(y)) => Float((*x as f64).powf(*y)),
-        (BinOp::Pow, Float(x), Int(y)) => Float(x.powi(*y as i32)),
-        // その他の型・ゼロ除算しうる int 演算はフルパスへ。
-        _ => return interp.apply_binop_dyn(op, a, b),
-    };
-    Ok(r)
-}
-
-/// `Value::Bool` のみ直接判定し（比較演算子の結果＝ホットな条件）、それ以外は
-/// セマンティクス一致のため既存 `eval_truthy` へ委譲する。
-#[inline]
-fn truthy_fast(interp: &mut Interpreter, v: &Value) -> Result<bool, String> {
-    match v {
-        Value::Bool(b) => Ok(*b),
-        _ => interp.eval_truthy(v),
     }
 }

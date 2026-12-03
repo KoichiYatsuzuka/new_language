@@ -64,11 +64,11 @@ impl Interpreter {
     ///
     /// ⚠ `Result` を返すのは `set_insert` が `values_eq` を通るため（B2-a）。
     pub(crate) fn vm_build_set(&self, vals: Vec<Value>) -> Result<Value, String> {
-        let mut out: Vec<Value> = Vec::new();
+        let mut out: crate::interpreter::SetData = Default::default();
         for v in vals {
             set_insert(&mut out, v, self)?;
         }
-        Ok(Value::Set(Rc::new(RefCell::new(out))))
+        Ok(Value::Set(Rc::new(RefCell::new(out.into()))))
     }
 
     /// VM: リテラルから Dict を構築する（`Expr::Dict` と同一）。`flat` は `[k0,v0,k1,v1,..]`。
@@ -140,11 +140,11 @@ impl Interpreter {
             }
             _ => {
                 let raw = l.borrow().clone();
-                let mut vals: Vec<Value> = Vec::new();
+                let mut vals: crate::interpreter::SetData = Default::default();
                 for v in raw {
                     set_insert(&mut vals, v, self)?;
                 }
-                Ok(Value::Set(Rc::new(RefCell::new(vals))))
+                Ok(Value::Set(Rc::new(RefCell::new(vals.into()))))
             }
         }
     }
@@ -247,7 +247,11 @@ impl Interpreter {
             Expr::TraitAccess { object, trait_name, attr } => {
                 self.eval_trait_access(object, trait_name, attr)
             }
-            Expr::Attr { object, attr, cache, .. } => self.eval_attr(object, attr, cache),
+            Expr::Attr { object, attr, cache, node_id, .. } => {
+                let v = self.eval_attr(object, attr, cache)?;
+                // CPython の物から読んだ値は宣言の型と照合する（型検査が載せた注釈・open_bugs.md の #21）
+                self.check_python_attr_at(v, *node_id, attr)
+            }
             Expr::List(items) => {
                 let vals = self.eval_seq_entries(items)?;
                 Ok(Value::List(Rc::new(RefCell::new(vals))))
@@ -289,11 +293,11 @@ impl Interpreter {
             Expr::Set(items) => {
                 // ⚠ 重複排除は展開したあとに行う（`{*a, *b}` で重なっても 1 つになる）。
                 let raw = self.eval_seq_entries(items)?;
-                let mut vals: Vec<Value> = Vec::new();
+                let mut vals: crate::interpreter::SetData = Default::default();
                 for v in raw {
                     set_insert(&mut vals, v, self)?;
                 }
-                Ok(Value::Set(Rc::new(RefCell::new(vals))))
+                Ok(Value::Set(Rc::new(RefCell::new(vals.into()))))
             }
             Expr::Subscript { object, index, node_id } => {
                 let obj = self.eval(object)?;
@@ -483,7 +487,7 @@ impl Interpreter {
             // 命中判定は `InstanceData::ic_slot`（VM・ネイティブと共有・2-1）。未初期化 slot 等は通常経路へ。
             let inst = inst_rc.borrow();
             if let Some((v, access)) = inst
-                .ic_slot(cache.0.get(), false, || attr)
+                .ic_slot(cache.0.get(), || attr)
                 .and_then(|(idx, access)| Some((inst.field_value(idx)?, access)))
             {
                 if access == crate::ast::AttrCache::PUBLIC {

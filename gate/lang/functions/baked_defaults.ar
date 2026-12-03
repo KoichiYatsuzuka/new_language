@@ -1,0 +1,54 @@
+# baked_defaults.ar — 呼び出しで省いた仮引数の既定値が文字どおりの値なら、型検査が呼ぶ側に焼き入れる（`AstAnnotations::baked_defaults`・
+# call_speed_plan.md 5-1）。焼き入れた呼び出しと、焼き入れない呼び出し（式の既定値・名前つき引数・入れ子の関数・多重定義）が、
+#省いたときと同じ結果になるか。`mut` の仮引数の既定値・`int` / `float` / `bool` の既定値・既定値の一部だけを渡す形も通す。
+# ⚠ 関数の値は既定値を省いて呼べない（関数の型に既定値を書けない）ので、ここには無い。
+from ...lib.check import check_eq
+
+fn scaled(let x: float, let k: float = 2.0, let n: int = 3, let neg: bool = False) -> float:
+    mut r = x * k * float(n)
+    if neg:
+        r = -r
+    return r
+
+fn bump(mut acc: int = 10, let d: int = 1) -> int:
+    acc += d
+    return acc
+
+fn offset() -> int:
+    return 7
+
+fn mixed(let x: int, let a: int = 1, let b: int = offset()) -> int:
+    return x + a + b
+
+fn over(let x: int) -> int:
+    return x
+
+fn over(let x: str) -> str:
+    return x + "!"
+
+fn calls() -> str:
+    mut out: list[str] = []
+    for i in range(3):
+        out.append(str(scaled(1.0)))
+        out.append(str(scaled(1.0, 3.0)))
+        out.append(str(scaled(1.0, 3.0, 2)))
+        out.append(str(scaled(1.0, neg=True)))
+        out.append(str(bump()))
+        out.append(str(bump(5)))
+        out.append(str(mixed(1)))
+        out.append(str(mixed(1, 2)))
+    return ",".join(out)
+
+fn nested() -> int:
+    fn inner(let x: int, let y: int = 5) -> int:
+        return x * y
+    mut t = 0
+    for i in range(3):
+        t += inner(2)
+    return t
+
+let one = "6.0,9.0,6.0,-6.0,11,6,9,10"
+check_eq(calls(), one + "," + one + "," + one, "baked and unbaked defaults")
+check_eq(nested(), 30, "nested function")
+check_eq(over(3), 3, "overload (int)")
+check_eq(over("a"), "a!", "overload (str)")

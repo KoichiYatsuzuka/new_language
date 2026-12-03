@@ -1,0 +1,21 @@
+# step_try.ar — ステップ実行が `try:` の行でも止まること（speed_plan.md 3-12）。
+#
+# `try` の本体は命令を持たない（例外の表）ので、`try:` の文と本体の最初の文が同じ位置から始まる。デバッガは
+# `Chunk::bare_stmt_starts` から `try:` の行で先に止まる（以前の `SetupTry` があった頃と同じ止まり方）。
+#
+# 対応する stdin は step_try.in（step を 11 回 → resume）。
+fn f(let x: int) -> int:
+    break_point
+    mut r = 0
+    try:
+        r = x + 1
+        r = r * 2
+    except ValueError:
+        r = -1
+    try:
+        raise ValueError("v")
+    except ValueError:
+        r = r + 100
+    return r
+
+print(f(3))

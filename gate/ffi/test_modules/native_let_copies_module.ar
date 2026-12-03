@@ -1,0 +1,86 @@
+# native_let_copies_module.ar — let はループ変数・組の要素が可変なら写す（known_bugs.md #59）。gate/ffi/native_let_copies.ar が読む
+
+class V:
+    mut x: float
+
+# for の変数は書き換えられうる容器の要素を共有しているので、let は写す
+fn loop_let() -> list[float]:
+    mut xs = [V(1.0), V(2.0)]
+    mut out: list[float] = []
+    for v in xs:
+        let b = v
+        v.x = 9.0
+        out.append(b.x)
+    out.append(xs[0].x)
+    return out
+
+fn loop_enumerate() -> list[float]:
+    mut xs = [V(1.0), V(2.0)]
+    mut out: list[float] = []
+    for i, v in enumerate(xs):
+        let b = v
+        xs[i].x = 8.0
+        out.append(b.x + float(i) * 10.0)
+    return out
+
+fn loop_nested() -> list[float]:
+    mut rows = [[V(1.0)], [V(2.0), V(3.0)]]
+    mut out: list[float] = []
+    for row in rows:
+        for v in row:
+            let b = v
+            v.x = 0.5
+            out.append(b.x)
+        let r = row
+        row[0].x = 7.0
+        out.append(r[0].x)
+    return out
+
+# 組の分解の let: 元が mut の名前・式なら写す
+fn tuple_let() -> list[float]:
+    mut v = V(1.0)
+    let p, let q = (v, 1)
+    let r, mut s = (v, v)
+    s.x = 3.0
+    v.x = 9.0
+    return [p.x, r.x, s.x, v.x, float(q)]
+
+fn from_mut_tuple() -> list[float]:
+    mut t = (V(1.0), V(2.0))
+    let a, let b = t
+    mut c, _ = t
+    c.x = 7.0
+    return [a.x, b.x, c.x, t[0].x]
+
+fn from_mut_param(mut v: V) -> list[float]:
+    let p, _ = (v, 0)
+    v.x = 4.0
+    return [p.x, v.x]
+
+fn in_loop_tuple() -> list[float]:
+    mut xs = [V(1.0)]
+    mut out: list[float] = []
+    for v in xs:
+        let p, let q = (v, 0)
+        v.x = 6.0
+        out.append(p.x + float(q))
+    return out
+
+# 元が書き換わらない（let の組・関数の結果）ときは共有してよい（値は同じ）
+fn from_let_tuple(let t: tuple[V, int]) -> list[float]:
+    let a, let n = t
+    return [a.x, float(n)]
+
+fn make() -> tuple[V, str]:
+    return (V(5.0), "m")
+
+fn from_call() -> list[Any]:
+    let a, let s = make()
+    return [a.x, s]
+
+gen loop_gen(let n: int) -> float:
+    mut xs = [V(1.0), V(2.0)]
+    for v in xs:
+        let b = v
+        v.x = float(n)
+        yield b.x

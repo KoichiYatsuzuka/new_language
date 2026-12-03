@@ -47,9 +47,9 @@ impl Interpreter {
     /// `raise [exc]` 文を実行する。例外値を評価して `ExecResult::Raise` を返す。引数なしは再 raise。
     pub(crate) fn exec_raise(&mut self, exc: &Option<Expr>, span: &Span) -> Result<ExecResult, String> {
         if exc.is_none() {
-            match &self.current_exception {
+            match &self.handled {
                 Some(err) => {
-                    let err = err.clone();
+                    let err = (**err).clone();
                     return Ok(ExecResult::Raise(err));
                 }
                 None => return Err("RuntimeError: no active exception to re-raise".to_string()),
@@ -72,38 +72,34 @@ impl Interpreter {
     /// `exec_raise` は `ExecResult::Raise` で返し、`vm_raise` は `current_exception` へ積んで
     /// `RAISE_SENTINEL` を返す。⇒ 組み立てはここに集約する（`*_evaled` 版とずれた実装を作らない）。
     fn build_raised_error(&self, exc_val: Value, span: &Span) -> RaisedError {
-        // ⚠ `get_context_lines` は純粋（`source_map` を読むだけ）なので 1 回で足りる。
-        // #77 以前は**同じ引数で 2 回**呼んでいた（インスタンス書き込み用とフレーム用）。
-        let context = self.get_context_lines(&span.file, span.line, 5);
+        // ⚠ 位置の文字列（ファイル名・前後の 5 行）は箇所ごとに 1 度だけ作り、共有する（speed_plan.md 2-28）。
+        let (file, context) = self.raise_site_texts(span);
 
         if let Value::Instance(ref inst_rc) = exc_val {
             let cls = inst_rc.borrow().class.clone();
+            let slots = cls.slots();
             let mut inst = inst_rc.borrow_mut();
-            for (key, val) in [
-                ("file", Value::str(span.file.to_string())),
-                ("line", Value::Int(span.line as i64)),
-                ("col", Value::Int(span.col as i64)),
-                ("code_context", Value::str(context.clone())),
-                ("Error::file", Value::str(span.file.to_string())),
-                ("Error::line", Value::Int(span.line as i64)),
-                ("Error::col", Value::Int(span.col as i64)),
-                ("Error::code_context", Value::str(context.clone())),
+            for (idxs, val) in [
+                (&slots.file, &file),
+                (&slots.line, &Value::Int(span.line as i64)),
+                (&slots.col, &Value::Int(span.col as i64)),
+                (&slots.code_context, &Value::Str(context.clone())),
             ] {
-                if let Some(&idx) = cls.field_index.get(key) {
-                    inst.store_field(idx, val, false);
+                for &idx in idxs {
+                    if slots.exc_trusted {
+                        inst.store_field_trusted(idx, val.clone(), false);
+                    } else {
+                        inst.store_field(idx, val.clone(), false);
+                    }
                 }
             }
         }
 
-        let fn_name = self
-            .call_stack
-            .last()
-            .cloned()
-            .unwrap_or_else(|| "<module>".to_string());
+        let fn_name = self.current_call_name().unwrap_or("<module>").to_string();
         RaisedError {
             exception: exc_val,
             frames: vec![StackFrame {
-                file: span.file.to_string(),
+                file: span.file.clone(),
                 line: span.line,
                 col: span.col,
                 fn_name,
@@ -126,31 +122,58 @@ impl Interpreter {
         RAISE_SENTINEL.to_string()
     }
 
-    /// VM: bare `raise`（再送出）。`current_exception` があれば RAISE_SENTINEL、なければエラー文字列。
+    /// VM: bare `raise` と、どの `except` にも合わなかったとき・`finally` の後の送出し直し。今処理している例外があれば
+    /// RAISE_SENTINEL、なければエラー文字列。
+    ///
+    /// ⚠ 以前は `current_exception`（最後に送出した例外）をそのまま使い、内側で別の例外を捕まえた後の `raise`・`finally` の後の
+    ///   送出し直しが、その別の例外を送出していた（処理し終えた例外を、`except` の外の `raise` が送出し直してもいた。known_bugs.md #63）。
     pub(crate) fn vm_reraise(&mut self) -> String {
-        if self.current_exception.is_some() {
-            RAISE_SENTINEL.to_string()
-        } else {
-            "RuntimeError: no active exception to re-raise".to_string()
+        match &self.handled {
+            Some(r) => {
+                self.current_exception = Some((**r).clone());
+                RAISE_SENTINEL.to_string()
+            }
+            None => "RuntimeError: no active exception to re-raise".to_string(),
         }
     }
 
-    /// VM: 捕捉すべき例外 Value を取り出す。`err` が RAISE_SENTINEL なら `current_exception`、
-    /// それ以外は内部エラーを RaisedError へ変換する（`exec_try`＝#33 で削除、と同じ）。`current_exception` を
-    /// 設定して例外 Value を返す。変換できなければ `None`（＝伝播）。
-    pub(crate) fn vm_take_raised(&mut self, err: &str) -> Option<Value> {
+    /// VM・コンパイル済みコード: 例外の処理に入る。`err` が RAISE_SENTINEL なら `current_exception`、それ以外は内部エラーを
+    /// RaisedError へ変換したものを「今処理している例外」にして、その値を返す（外側で処理していた例外は積んでおき、
+    /// [`Self::vm_end_handling`] で戻す）。例外にできなければ `None`（＝伝播）。
+    pub(crate) fn vm_begin_handling(&mut self, err: &str) -> Option<Value> {
         let raised = if err == RAISE_SENTINEL {
-            self.current_exception.clone()
+            self.current_exception.take()
         } else {
             self.make_internal_raised_error(err)
-        };
-        match raised {
-            Some(r) => {
-                let v = r.exception.clone();
-                self.current_exception = Some(r);
-                Some(v)
-            }
-            None => None,
+        }?;
+        let v = raised.exception.clone();
+        let outer = self.handled.replace(Box::new(raised));
+        self.handling.push(outer);
+        Some(v)
+    }
+
+    /// 例外の処理を抜ける: 外側で処理していた例外を戻す。
+    pub(crate) fn vm_end_handling(&mut self) {
+        // 積んだものは必ず 1 回だけ戻す（`vm_begin_handling` と対）ので、空のことは無い
+        self.handled = self.handling.pop().flatten();
+    }
+
+    /// ジェネレータの中断: いちばん外の `n` 個（中断するフレームの中で入った分）の処理を外して返す。処理している例外も一緒に外し、
+    /// 再開した側のものを戻す（CPython のジェネレータが自分の例外の状態を持つのと同じ）。
+    pub(crate) fn vm_take_handling(&mut self, n: usize) -> Vec<Option<Box<RaisedError>>> {
+        let mut taken = self.handling.split_off(self.handling.len().saturating_sub(n));
+        // 先頭は「フレームのいちばん外の処理に入る前の例外」＝再開した側のもの。処理している例外と入れ替える
+        if let Some(first) = taken.first_mut() {
+            std::mem::swap(first, &mut self.handled);
+        }
+        taken
+    }
+
+    /// ジェネレータの再開: [`Self::vm_take_handling`] で外した処理を戻す。
+    pub(crate) fn vm_put_handling(&mut self, mut taken: Vec<Option<Box<RaisedError>>>) {
+        if let Some(first) = taken.first_mut() {
+            std::mem::swap(first, &mut self.handled);
+            self.handling.append(&mut taken);
         }
     }
 
@@ -208,7 +231,7 @@ impl Interpreter {
         // #32: worker スレッドは `Interpreter::new()` を作るので、**親の設定を渡す責任がある**。
         // ⚠ `--vm` は #33 で無くなったが、型注釈（`annotations`）の引き継ぎは今も要る
         //    （渡し忘れるとゲートに穴が開く。実際に開いていた）。
-        // 本体の AST は文字列リテラルの `Rc<str>` まで作り直して送る（ffi_value_exchange_plan.md 7-21）
+        // 本体の AST は文字列リテラルの箱（`SharedText`）まで作り直して送る（ffi_value_exchange_plan.md 7-21）
         mgr_rc.borrow_mut().add_task(crate::template_subst::unshare_stmts(stmts), env);
         Ok(ExecResult::Normal)
     }
@@ -245,7 +268,7 @@ impl Interpreter {
         let env = crate::interpreter::async_mgr::capture_env(self);
         self.scopes.truncate(saved_len);
         self.frame_floor = saved_floor;
-        // 本体の AST は文字列リテラルの `Rc<str>` まで作り直して送る（7-21）
+        // 本体の AST は文字列リテラルの箱（`SharedText`）まで作り直して送る（7-21）
         mgr_rc.borrow_mut().add_task(crate::template_subst::unshare_stmts(body), env);
         Ok(())
     }

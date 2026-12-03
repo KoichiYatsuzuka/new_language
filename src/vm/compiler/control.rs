@@ -1,14 +1,16 @@
 // vm/compiler/control.rs — `try`/`except`/`finally` と `match` 文、および脱出時の巻き戻し。
 //
-// ⚠ **脱出制御はオペランドスタックとハンドラスタックの両方を戻す**（#34）。`try` から跳ぶと
-// `PopTry` を通らず**ハンドラが残り、ループを抜けた後の無関係な例外を横取りする**。
+// ⚠ **脱出制御はオペランドスタックとハンドラスタックの両方を戻す**（#34）。以前は `try` の本体もハンドラのスタックに積んでいて、
+// 跳ぶと `PopTry` を通らず**ハンドラが残り、ループを抜けた後の無関係な例外を横取りした**。今は本体を例外の表の範囲で表し
+// （speed_plan.md 3-12）、スタックに積むのは例外の処理の中の印だけ（跳ぶ道は `EndHandling` を出す）。
 
 
 use crate::ast::{
-    BinOp, ExceptHandler, Expr, MatchArm, MatchPattern, Stmt,
+    ExceptHandler, Expr, MatchArm, MatchPattern, Stmt,
 };
 
-use crate::vm::op::Op;
+use crate::vm::chunk::{TryDepth, TryRange};
+use crate::vm::op::{Op, Operand};
 use super::*;
 
 
@@ -16,7 +18,7 @@ impl Compiler {
     pub(super) fn emit_unwind_to_loop(&mut self) -> Option<()> {
         let loop_try_len = self.loops.last().map_or(0, |l| l.try_len);
         // break/continue の経路では値を積んでいない（pops は finally の後に出す）。
-        self.emit_unwind_tries(loop_try_len, true, 0)?;
+        self.emit_unwind_tries(loop_try_len, 0)?;
         let Some(depth) = self.stmt_base else {
             bail("break-unknown-depth", None);
             return None;
@@ -29,30 +31,136 @@ impl Compiler {
 
     /// 脱出が跨ぐ `try` を**内側から**巻き戻す（#34/#37）。
     ///
-    /// - `try/except`: `PopTry` だけ（`pop_except` が真のとき）。⚠ `return` は `run` から
-    ///   即復帰してハンドラごと捨てられるので不要 ＝ 既存 Chunk を変えないため偽を渡す。
-    /// - `try/finally`: `PopTry` ＋ **`finally` 本体をこの経路にも複製**する。
-    ///   ネストしていれば内側の finally から順に走る（ツリーウォーク・Python と同じ順）。
+    /// - `try/except` の本体: 命令は要らない（本体は例外の表の範囲で、命令を持たない・speed_plan.md 3-12）。
+    /// - 例外の処理の中: `EndHandling`（外側で処理していた例外を戻す・known_bugs.md #63）。
+    /// - `try/finally` の本体: **`finally` 本体をこの経路にも複製**する。ネストしていれば内側の finally から順に走る
+    ///   （ツリーウォーク・Python と同じ順）。⚠ 写しはその `try`（とその内側の `try`）の外なので、写しの前でそれらの範囲を閉じ、
+    ///   脱出の命令の後から開き直す（範囲が切れる）。写しの中の例外は外側の `try` が受ける。
+    ///   ⚠ 以前（`PopTry`）は `return` が内側の `try/except` を閉じずに外側の `finally` を走らせ、閉じ残しの分だけずれて、その
+    ///     `finally` の例外を自分の `finally` がもう一度受け取っていた（2 回走った・known_bugs.md #65）。範囲で表す今は、写しの前で
+    ///     内側の範囲も閉じるので起きない。
     ///
     /// `keep` は「跨がない外側の try の数」。break/continue は最内ループ入口、
     /// block_return は最内ブロック式入口、return は 0（全部）を渡す。
-    pub(super) fn emit_unwind_tries(&mut self, keep: usize, pop_except: bool, extra: u16) -> Option<()> {
+    /// ⚠ 呼び出し側がこの後に出すのは、例外を出さない命令（`Pop` / `Jump` / `Return`）だけにする（開き直した範囲に入る）。
+    pub(super) fn emit_unwind_tries(&mut self, keep: usize, extra: u16) -> Option<()> {
+        let mut closed = false;
         for i in (keep..self.try_stack.len()).rev() {
-            let Some(fin) = self.try_stack[i].clone() else {
-                if pop_except {
-                    self.emit(Op::PopTry);
+            let TryEntry { kind, loops, blocks, .. } = self.try_stack[i].clone();
+            let fin = match kind {
+                TryKind::Handling => {
+                    self.emit(Op::EndHandling);
+                    continue;
                 }
-                continue;
+                TryKind::Except => continue,
+                TryKind::Finally(fin) => fin,
             };
-            self.emit(Op::PopTry);
+            for j in (i..self.try_stack.len()).rev() {
+                self.close_try_segment(j);
+            }
+            closed = true;
             // ⚠ 複製中は「巻き戻し済みの try」を見せない（同じ finally を二重に出さない）。
             // 外側の try は残るので、複製の中の `break` は**外側の finally を走らせてから**跳ぶ。
             let saved = self.try_stack.split_off(i);
+            // `try` より内側のループ・ブロック式も見せない: `finally` の中の `break` / `continue` / `block_return` は、`try` を囲む
+            // ものに効く（known_bugs.md #64）。オペランドの深さは、隠すループの入口の分を足す。
+            let outer_base = self.depth_from_loop(loops);
+            let saved_base = std::mem::replace(&mut self.stmt_base, outer_base);
+            let inner_loops = self.loops.split_off(loops);
+            let inner_blocks = self.block_ctxs.split_off(blocks);
             let ok = self.compile_finally_copy(&fin, extra);
+            self.block_ctxs.extend(inner_blocks);
+            self.loops.extend(inner_loops);
+            self.stmt_base = saved_base;
             self.try_stack.extend(saved);
             ok?;
         }
+        if closed {
+            let here = self.here();
+            for body in self.try_stack[keep..].iter_mut().filter_map(|t| t.body.as_mut()) {
+                body.open_at.get_or_insert(here);
+            }
+        }
         Some(())
+    }
+
+    /// 今の文のオペランドの深さを、`loops[..upto]` のいちばん内側のループの入口を基準にして数える（分からなければ `None`）。
+    pub(super) fn depth_from_loop(&self, upto: usize) -> Option<u16> {
+        let base = self.stmt_base?;
+        self.loops[upto.min(self.loops.len())..].iter().try_fold(base, |d, l| Some(d + l.entry_base?))
+    }
+
+    /// 例外の処理の中（`except` の照合と本体・`finally` の例外の道）を 1 つ開く。実行時のハンドラのスタックに印が 1 つ積まれている
+    /// 間なので、抜ける道は `EndHandling` を出す（#34・known_bugs.md #63）。
+    fn push_handling(&mut self) {
+        self.try_stack.push(TryEntry { kind: TryKind::Handling, loops: self.loops.len(), blocks: self.block_ctxs.len(), body: None });
+    }
+
+    /// `try` の本体を開く（`kind` は `Except` か `Finally`・speed_plan.md 3-12）。命令は出さず、ここから例外の表の範囲が始まる。
+    /// 入口のオペランドの深さがコンパイルのときに分からなければ（`for` / `while` の式の本体の中）、深さを欄に書く
+    /// `SaveStackLen` だけを出す。
+    fn open_try_body(&mut self, kind: TryKind) -> Option<()> {
+        // 深さはループの入口を全部足した、局所変数の上の数（`depth_from_loop` の doc）
+        let depth = match self.depth_from_loop(0) {
+            Some(d) => TryDepth::Fixed(d),
+            None => {
+                let slot = self.alloc_temp()?;
+                self.emit(Op::SaveStackLen(slot));
+                TryDepth::Slot(slot)
+            }
+        };
+        // `try:` の文の先頭を、命令を持たない文の先頭として控える（デバッガが `try:` の行で止まる・以前は `SetupTry` が先頭だった）
+        if let Some(span_idx) = self.pending_stmt.take() {
+            let here = self.here();
+            self.chunk.bare_stmt_starts.push((here, span_idx));
+        }
+        let id = self.next_try_id;
+        self.next_try_id += 1;
+        let body = TryBody { id, depth, open_at: Some(self.here()), ranges: Vec::new() };
+        self.try_stack.push(TryEntry { kind, loops: self.loops.len(), blocks: self.block_ctxs.len(), body: Some(body) });
+        Some(())
+    }
+
+    /// `try_stack[i]` が本体で範囲が開いていれば、今の位置で閉じて例外の表に書く（landing pad は後で `finish_try_ranges` が書く）。
+    fn close_try_segment(&mut self, i: usize) {
+        let here = self.here();
+        let Some(body) = self.try_stack[i].body.as_mut() else { return };
+        let Some(start) = body.open_at.take() else { return };
+        if start < here {
+            body.ranges.push(self.chunk.try_ranges.len());
+            self.chunk.try_ranges.push(TryRange {
+                start,
+                end: here,
+                handler: u32::MAX,
+                depth: body.depth,
+                id: body.id,
+                body_last: body.id,
+            });
+        }
+    }
+
+    /// いちばん内側の `try` の本体を閉じて降ろす。範囲に、本体の中の `try` の番号の最大を書く。
+    /// 戻り値の範囲の記録に `finish_try_ranges` で landing pad を書くこと。
+    fn close_try_body(&mut self) -> TryBody {
+        let i = self.try_stack.len() - 1;
+        self.close_try_segment(i);
+        let body = self.try_stack.pop().and_then(|t| t.body).expect("the innermost try is a body");
+        // ⚠ ここで決める（この後に出す `finally` の写しの中の `try` は本体の外）
+        let body_last = self.next_try_id - 1;
+        for &k in &body.ranges {
+            self.chunk.try_ranges[k].body_last = body_last;
+        }
+        if let TryDepth::Slot(_) = body.depth {
+            self.free_temp();
+        }
+        body
+    }
+
+    /// `try` の本体の範囲に landing pad の位置を書く。
+    fn finish_try_ranges(&mut self, body: &TryBody, land: u32) {
+        for &k in &body.ranges {
+            self.chunk.try_ranges[k].handler = land;
+        }
     }
 
     /// `finally` 本体を**この経路のスタックの上に**複製する（#37/#40）。
@@ -89,10 +197,10 @@ impl Compiler {
     ///
     /// 3 点セットは **`try/except` を `try/finally` で包む**形に落とす（#27-c）。
     /// これは Python と同じ等価変形で、finally とハンドラの相互作用を別実装しなくて済む:
-    /// - 本体が正常終了 → 内側 `PopTry` → 外側 `PopTry` → finally
-    /// - ハンドラがマッチ → ハンドラ本体 → 外側 `PopTry` → finally
+    /// - 本体が正常終了 → 内側の範囲を出る → 外側の範囲を出る → finally
+    /// - ハンドラがマッチ → ハンドラ本体（`EndHandling`）→ 外側の範囲を出る → finally
     /// - どのハンドラにもマッチしない → 内側の `Reraise` が**外側の landing pad** へ落ちる
-    ///   （例外時に `run` がハンドラを pop 済みなので、内側で捕まり直すことはない）→ finally → 再送出
+    ///   （ハンドラは内側の本体の範囲の外なので、内側で捕まり直すことはない）→ finally → 再送出
     /// - ハンドラ本体が例外を出した → 同上（外側 landing pad）→ finally → 再送出
     pub(super) fn compile_try(
         &mut self,
@@ -106,31 +214,41 @@ impl Compiler {
         }
     }
 
-    /// `try: <body> except ...:` をハンドラスタック（SetupTry/PopTry）＋ landing pad にコンパイルする。
+    /// `try: <body> except ...:` を例外の表の範囲（本体）＋ landing pad にコンパイルする（speed_plan.md 3-12）。
+    /// 本体は命令を持たない（投げないときの費用は 0）。本体から抜ける `break` / `continue` / `block_return` / `return` は
+    /// `emit_unwind_tries` が扱う（#37）。
     pub(super) fn compile_try_except(&mut self, body: &[Stmt], handlers: &[ExceptHandler]) -> Option<()> {
-        // try を飛び越える制御フロー（break/continue/block_return/loop_yield）があると
-        // SetupTry ハンドラが残るため bail。return は run から即復帰しハンドラは破棄されるので OK。
-        // #37: `break`/`continue`/`block_return` は `emit_unwind_tries` が `PopTry` を
-        // 出して正しく抜けるので、ここで弾く必要はなくなった（旧 `has_escape` の門は削除済み）。
-
-        let setup = self.emit(Op::SetupTry(0)); // handler_ip は後でパッチ
-        // 本体の間だけハンドラが 1 つ多い（#34）。ここから外側ループへ跳ぶ `break` は
-        // `PopTry` を通らないので、跳ぶ側が同じ数だけ戻す必要がある（`finally` は無いので `None`）。
-        self.try_stack.push(None);
+        self.open_try_body(TryKind::Except)?;
         let r = self.compile_block_body(body);
-        self.try_stack.pop();
+        let try_body = self.close_try_body();
         r?;
-        self.emit(Op::PopTry);
         let mut end_jumps = vec![self.emit(Op::Jump(0))]; // 正常終了 → END
         // landing pad: 例外時にここへ来る（スタック = [exc]）。
         let land = self.here();
-        self.chunk.code[setup] = Op::SetupTry(land);
+        self.finish_try_ranges(&try_body, land);
+        // ここから先は例外の処理の中（実行時のハンドラのスタックに印が 1 つ・known_bugs.md #63）。
+        self.push_handling();
+        let r = self.compile_handlers(handlers, &mut end_jumps);
+        self.try_stack.pop();
+        r?;
+        // どのハンドラにもマッチしなかった: [exc] を捨てて再送出。
+        self.emit(Op::Pop);
+        self.emit(Op::Reraise);
+        let end = self.here();
+        for j in end_jumps {
+            self.patch_jump(j, end);
+        }
+        Some(())
+    }
+
+    fn compile_handlers(&mut self, handlers: &[ExceptHandler], end_jumps: &mut Vec<usize>) -> Option<()> {
         for h in handlers {
             match &h.exc_type {
                 // bare `except:` — 無条件マッチ。
                 None => {
                     self.bind_or_pop_exc(h)?;
                     self.compile_handler_body(h.name.as_ref(), &h.body)?;
+                    self.emit(Op::EndHandling);
                     end_jumps.push(self.emit(Op::Jump(0)));
                     // bare except 以降のハンドラは到達不能（パーサが末尾を保証）。
                 }
@@ -142,18 +260,12 @@ impl Compiler {
                     let jf = self.emit(Op::JumpIfFalse(0)); // bool を pop・不一致は next へ
                     self.bind_or_pop_exc(h)?; // 一致: [exc] を束縛 or 破棄
                     self.compile_handler_body(h.name.as_ref(), &h.body)?;
+                    self.emit(Op::EndHandling);
                     end_jumps.push(self.emit(Op::Jump(0)));
                     let next = self.here();
                     self.patch_jump(jf, next);
                 }
             }
-        }
-        // どのハンドラにもマッチしなかった: [exc] を捨てて再送出。
-        self.emit(Op::Pop);
-        self.emit(Op::Reraise);
-        let end = self.here();
-        for j in end_jumps {
-            self.patch_jump(j, end);
         }
         Some(())
     }
@@ -169,11 +281,10 @@ impl Compiler {
     ) -> Option<()> {
         // #37/#40: 本体・ハンドラ・`finally` 本体のいずれの脱出も
         // `emit_unwind_tries` / `compile_finally_copy` が扱う（旧 `has_escape` の門は削除済み）。
-        let setup = self.emit(Op::SetupTry(0));
         // 本体から跳ぶ脱出は `finally` を走らせてから跳ぶ（#37）。そのために本体を
         // **この finally 付きで**登録する。⚠ **式の中の `break` を見る静的判定は無い**ので、
         // ブロック式の中の `break` はこの登録だけが捕まえる。
-        self.try_stack.push(Some(fin.to_vec()));
+        self.open_try_body(TryKind::Finally(fin.to_vec()))?;
         let r = (|| {
             if handlers.is_empty() {
                 self.compile_block_body(body)?;
@@ -182,21 +293,23 @@ impl Compiler {
             }
             Some(())
         })();
-        self.try_stack.pop();
+        let try_body = self.close_try_body();
         r?;
-        self.emit(Op::PopTry);
-        // 正常経路の finally（オペランドは積まれていない）。
+        // 正常経路の finally（オペランドは積まれていない）。本体の範囲の外。
         self.compile_finally_copy(fin, 0)?;
         let normal_jump = self.emit(Op::Jump(0)); // END
         // 例外 landing pad: スタック = [exc]。finally はスタック中立なので [exc] は底に残る。
         let land = self.here();
-        self.chunk.code[setup] = Op::SetupTry(land);
+        self.finish_try_ranges(&try_body, land);
         // 例外経路の finally。⚠ `[exc]` が 1 つ積まれた上で走る（#40）。
         // ここから `break`/`return` で跳ぶと `Pop`/`Reraise` を飛ばす＝**例外は破棄される**
         // （ツリーウォーク・Python と同じ）。
-        self.compile_finally_copy(fin, 1)?;
+        self.push_handling();
+        let r = self.compile_finally_copy(fin, 1);
+        self.try_stack.pop();
+        r?;
         self.emit(Op::Pop); // [exc] を捨てる
-        self.emit(Op::Reraise); // 再伝播（current_exception は設定済み）
+        self.emit(Op::Reraise); // 今処理している例外を送出し直す
         let end = self.here();
         self.patch_jump(normal_jump, end);
         Some(())
@@ -237,9 +350,7 @@ impl Compiler {
                     // 以降のアームは到達不能だが害はない（emit を続けても正しさは保たれる）。
                 }
                 MatchPattern::Case(pattern_expr) => {
-                    self.emit(Op::LoadLocal(temp));
-                    self.compile_expr(pattern_expr)?;
-                    self.emit(Op::Bin(BinOp::Eq)); // subject == pattern（apply_binop_dyn 委譲）
+                    self.emit_case_test(temp, pattern_expr)?;
                     let jf = self.emit(Op::JumpIfFalse(0));
                     self.compile_block_body(&arm.body)?;
                     end_jumps.push(self.emit(Op::Jump(0)));
@@ -247,9 +358,7 @@ impl Compiler {
                     self.patch_jump(jf, next);
                 }
                 MatchPattern::IsType(type_name) => {
-                    self.emit(Op::LoadLocal(temp));
-                    let ni = self.add_name(type_name);
-                    self.emit(Op::IsType(ni));
+                    self.emit_type_test(Operand::Local(temp), type_name, false);
                     let jf = self.emit(Op::JumpIfFalse(0));
                     self.compile_block_body(&arm.body)?;
                     end_jumps.push(self.emit(Op::Jump(0)));

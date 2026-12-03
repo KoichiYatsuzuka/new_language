@@ -1,0 +1,44 @@
+# native_new_objects.ar — コンパイル済みコードの生成・格納・新しい値の束縛が VM と同じ（speed_plan.md 2-6）
+# VM 側は gate/lang/classes/new_objects.ar が同じ値を確かめる。
+import test_modules.native_new_objects_module as m
+from ..lib.check import check_eq
+
+fn fails(let f: function[]->Any) -> str:
+    try:
+        f()
+    except TypeError as e:
+        return "TypeError"
+    except ValueError as e:
+        return "ValueError: " + str(e)
+    return "no error"
+
+mut b1 = m.make(2)
+check_eq([b1.name, b1.pos.x, b1.tag.n, b1.mass, b1.trail, b1.hits, b1.live, b1.id], ["b2", 2.0, 2, 0.5, [1.5], 2, True, 7], "fields")
+check_eq(m.same_value_twice(), [10.0, 1.0, 2.0, 1.0, 30.0, 1.0], "one value in several fields")
+check_eq(m.from_let(m.V(1.0, 2.0)), [1.0, 10.0, 4.0, 5.0], "a let value")
+check_eq(m.poke_new(m.V(1.0, 2.0), [m.V(3.0, 4.0)]), [1001.0 + 1.0 + 1004.0, 1.0, 2.0, 4.0], "a let value is stored as a copy")
+check_eq([m.returned_is_a_copy(), m.either_of_let(m.V(1.0, 2.0)), m.either_of_new()], [[101.0, 1.0, 101.0], [1.0, 6.0], [1.0, 6.0]], "returned parameters")
+check_eq([m.either_body_of_let(m.fresh_body(3)), m.either_body_of_new()], [["f", "y"], ["f", "y"]], "returned parameters of a boxed class")
+check_eq(m.got({"a": m.Tag("t", 1)}), ["t", 1, "q", 9], "an element returned by a method")
+check_eq(m.store_fresh(b1), [70.0, 7.0, 3.0, 3.0], "new values stored in fields")
+mut v1 = m.V(1.0, 2.0)
+check_eq([m.store_shared(b1, v1), v1.x], [[1.0, 200.0], 1.0], "shared values stored in fields")
+check_eq([m.results(), m.results_of_either()], [[50.0, 1.0, 3.0, 99.0], [5.0, 6.0, 9.0, 9.0, 7.0]], "new values returned")
+check_eq(m.chains(), [6.0, 10.0, 100.0, 2.0, 6.0, 55.0, 206.0], "operators")
+check_eq([m.args_of_calls(), m.frozen()], [7.0, [4.0, 1.0, 1.0, 33.0]], "new values as arguments and let")
+check_eq(m.others(), [[1, 2], None, 1.0, 5, 300, True, 4.5, "own!", 8], "other classes")
+check_eq(m.many(50), 50.0 * 6.0, "a loop")
+fn bad() -> Any:
+    return m.wrong(m.Tag("x", 1))
+fn bad3() -> Any:
+    return m.writes_frozen()
+fn bad2() -> Any:
+    return m.uses_raises(b1, 1)
+check_eq(fails(bad3), "TypeError", "a let binding is frozen")
+check_eq([fails(bad), fails(bad2), b1.name, m.uses_raises(b1, 0), b1.pos.x], ["TypeError", "ValueError: made nothing", "b2", "after", 1.0], "errors")
+let fixed = m.fresh_body(0)
+fn write_fixed() -> Any:
+    mut y = fixed
+    y.mass = 5.0
+    return y.mass
+check_eq([fails(write_fixed), fixed.mass], ["TypeError", 0.0], "a let instance stays as it was")

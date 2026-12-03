@@ -1,0 +1,29 @@
+# joined_types_module.ar — 取り込んだモジュールの中で、同じクラスの値を混ぜる（known_bugs.md #61）。gate/modules/joined_types.ar が読む
+
+class V:
+    mut x: float
+
+    fn me(let self) -> V:
+        return self
+
+fn make(let i: int) -> V:
+    return V(float(i))
+
+fn mixed(mut v: V) -> list[float]:
+    mut a = [V(1.0), make(2)]
+    let b = {"a": make(3), "b": v}
+    let c = [make(4)] + [V(5.0)]
+    let d = [v.me(), make(6)]
+    let e = (make(7), V(8.0))
+    a[0] = v
+    a.append(make(9))
+    mut out: list[float] = [a[0].x, a[1].x, a[2].x, b["a"].x, d[0].x, d[1].x, e[0].x]
+    for x in c:
+        out.append(x.x)
+    for k, w in b.items():
+        out.append(w.x)
+    return out
+
+fn typed() -> list[V]:
+    let xs: list[V] = [V(1.0), make(2)]
+    return xs

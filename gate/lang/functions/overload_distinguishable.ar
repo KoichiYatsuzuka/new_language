@@ -1,0 +1,53 @@
+# overload_distinguishable.ar — 実引数で見分けられるオーバーロードは通り、実引数に合う候補が呼ばれる（known_bugs.md #67 / #73）
+# 個数の範囲が重ならない組・どの位置かの型に共通の値が無い組（`int` と `str`・`int` と `float`・別のクラス・別の種類の容器）。
+# 利用者の `__init__` が既定値つきでフィールドの `__init__` と同じ呼び出しを受けるなら、フィールドから `__init__` を合成しない
+# （合成しても選ばれない候補になる）。
+from ...lib.check import check_eq
+
+class Dog:
+    mut n: int
+
+class Cat:
+    mut n: int
+
+fn kind(let x: int) -> str:
+    return "int"
+fn kind(let x: str) -> str:
+    return "str"
+fn kind(let x: float) -> str:
+    return "float"
+
+fn count(let x: int) -> int:
+    return 1
+fn count(let x: int, let y: int) -> int:
+    return 2
+
+fn pet(let x: Dog) -> str:
+    return "dog"
+fn pet(let x: Cat) -> str:
+    return "cat"
+
+fn box(let x: list[int]) -> str:
+    return "list"
+fn box(let x: dict[str, int]) -> str:
+    return "dict"
+fn box(let x: tuple[int, int]) -> str:
+    return "tuple"
+
+fn note(let s: str) -> int:
+    return 10
+
+class Noted:
+    mut a: int
+
+    fn __init__(mut self, let a: int, let b: int = note("init")) -> None:
+        self.a = a + b
+
+mut k = 0
+while k < 2:
+    check_eq([kind(1), kind("a"), kind(1.5)], ["int", "str", "float"], "primitive types")
+    check_eq([count(1), count(1, 2)], [1, 2], "different numbers of arguments")
+    check_eq([pet(Dog(1)), pet(Cat(1))], ["dog", "cat"], "classes")
+    check_eq([box([1]), box({"a": 1}), box((1, 2))], ["list", "dict", "tuple"], "kinds of containers")
+    check_eq([Noted(1).a, Noted(1, 2).a], [11, 3], "an __init__ with a default covers the generated one")
+    k += 1

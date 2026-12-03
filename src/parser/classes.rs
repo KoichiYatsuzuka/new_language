@@ -483,8 +483,8 @@ pub(crate) fn inject_trait_default_methods(
     /// 生成される `__init__` のシグネチャ:
     /// `fn __init__(mut self, trait_field1: T1, ..., class_field1: T2, ...) -> None:`
     ///
-    /// 既存の `__init__` の引数型・個数が自動生成と完全一致する場合は生成しない（override）。
-    /// 異なる場合は既存定義と共存する（overload）。
+    /// 既存の `__init__` が自動生成と同じ呼び出しを受ける（`init_sig_matches`: 個数と型が一致・残りは既定値）場合は生成しない
+    /// （override）。異なる場合は既存定義と共存する（overload・重なれば型検査の `OverloadNotDistinguishable`・known_bugs.md #67）。
     ///
     /// # 引数
     /// - `trait_required`: トレイトから継承した必須フィールド（トレイト名, フィールド名, 型名）
@@ -558,11 +558,11 @@ pub(crate) fn generate_auto_init_if_needed(
             // `self::TraitName.field = field` の形式で代入
             init_body.push(Stmt::AttrAssign {
                 target: Expr::TraitAccess {
-                    object: Box::new(Expr::Ident { name: "self".to_string(), node_id: 0, res: Resolution::Unresolved, span: Span::unknown() }),
+                    object: Box::new(Expr::Ident { name: "self".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() }),
                     trait_name: tname.clone(),
                     attr: fname.clone(),
                 },
-                value: Expr::Ident { name: fname.clone(), node_id: 0, res: Resolution::Unresolved, span: Span::unknown() },
+                value: Expr::Ident { name: fname.clone(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() },
                 span: Span::unknown(), // 合成した `__init__`（位置を持たない）
             });
         }
@@ -570,14 +570,14 @@ pub(crate) fn generate_auto_init_if_needed(
             // `self.field = field` の形式で代入
             init_body.push(Stmt::AttrAssign {
                 target: Expr::Attr {
-                    object: Box::new(Expr::Ident { name: "self".to_string(), node_id: 0, res: Resolution::Unresolved, span: Span::unknown() }),
+                    object: Box::new(Expr::Ident { name: "self".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() }),
                     attr: fname.clone(),
                     span: Span::unknown(),
                     attr_span: Span::unknown(),
                     cache: Default::default(),
                     node_id: 0, // #16: 合成 __init__ の代入先（注釈対象外）
                 },
-                value: Expr::Ident { name: fname.clone(), node_id: 0, res: Resolution::Unresolved, span: Span::unknown() },
+                value: Expr::Ident { name: fname.clone(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: Span::unknown() },
                 span: Span::unknown(), // 合成した `__init__`（位置を持たない）
             });
         }
@@ -995,24 +995,220 @@ impl Parser {
         Ok(stmts)
     }
 
-    /// 既存の `__init__` のシグネチャが自動生成のシグネチャと完全一致するかを判定する。
-    ///
-    /// `self` を除く引数の個数と各引数の型アノテーションを比較する。
-    /// 完全一致する場合は auto-init の生成をスキップする（override）。
-    ///
-    /// # 引数
     /// - `required_fields`: 必須フィールドの `(フィールド名, 型名)` リスト
     /// - `params`: 既存 `__init__` のパラメータリスト
     ///
-    /// # 戻り値
-    /// 完全一致する場合は `true`
+    /// 利用者の `__init__` が、フィールドから合成する `__init__`（フィールドの型を順に取る）と同じ呼び出しを受けるか: 必須の数 ≤
+    /// フィールドの数 ≤ 仮引数の数で、先頭からフィールドの数だけの仮引数の型が、フィールドの型と見分けられない（[`ann_indistinguishable`]・
+    /// 残りは既定値で省ける）。受けるなら合成しない（合成しても、同じ実引数で先に書いた利用者の定義が選ばれ、呼ばれない候補になる・
+    /// known_bugs.md #67）。
+    /// ⚠ 「見分けられない」は型が同じときに限らない（2026-12-03・利用者の指示）: 実行時のオーバーロードの選び方は容器の外側の種類しか
+    ///   見ないので、`list[PeakSet]` と `list[list[float]]` も見分けられない。以前は型が同じときだけ合成を止めていたので、要素の型だけが
+    ///   違う `__init__` を書くと合成した物も並び、`OverloadNotDistinguishable` になった。
+    /// ⚠ ここは型の表を持たない（クラス・trait の関係を知らない）ので、確かに見分けられない組だけを数える。数え漏らした組は合成され、
+    ///   型検査の `OverloadNotDistinguishable` が今までどおり知らせる（黙って候補を消さない）。
+    /// ⚠ 以前は個数と型が完全に一致するときだけだった（既定値つきの仮引数を足した `__init__` と合成した物が並び、型検査の
+    ///   `OverloadNotDistinguishable` になる）。
+    /// ⚠ 型は綴りではなく型で比べる（[`canonical_ann`]: `Union` の並び・`Option[X]` と `Union[X, None]`・空白）。以前は綴りで
+    ///   比べていたので、`mut y: Union[int, str]` のクラスに `let y: Union[str, int]` の `__init__` を書くと合成した物も並び、
+    ///   `OverloadNotDistinguishable` になった。
     fn init_sig_matches(required_fields: &[(String, String)], params: &[Param]) -> bool {
-        let non_self: Vec<_> = params.iter().filter(|p| p.name != "self").collect();
-        non_self.len() == required_fields.len()
+        let non_self: Vec<_> = params.iter().filter(|p| p.name != "self" && !p.variadic).collect();
+        let n = required_fields.len();
+        let required = non_self.iter().filter(|p| p.default.is_none()).count();
+        required <= n
+            && n <= non_self.len()
             && non_self
                 .iter()
                 .zip(required_fields.iter())
-                .all(|(p, (_, ftype))| p.type_ann.as_deref() == Some(ftype.as_str()))
+                .all(|(p, (_, ftype))| ann_indistinguishable(p.type_ann.as_deref(), ftype))
+    }
+}
+
+/// 仮引数の型 `param`（注釈が無ければ `None`）とフィールドの型 `field` が、オーバーロードの選び方で確かに見分けられないか
+/// （型検査の `param_types_overlap` が必ず重なりと判定する組の一部）: 同じ型（[`canonical_ann`]）・注釈が無いか `Any`・
+/// 容器の外側の種類が同じ（`list[A]` と `list[B]`。`list_like` は `list` / `fixed_list` と）・`Union` のどれかの型がそうなる。
+/// 違うクラスどうし・trait / protocol は、型の表が無いと決められないので数えない（呼ぶ側の doc）。
+fn ann_indistinguishable(param: Option<&str>, field: &str) -> bool {
+    let Some(param) = param else { return true };
+    certainly_overlap(&canonical_ann(param), &canonical_ann(field))
+}
+
+/// [`ann_indistinguishable`] の本体（[`canonical_ann`] で揃えた綴りどうし）。
+fn certainly_overlap(a: &str, b: &str) -> bool {
+    if a == b || a == "Any" || b == "Any" {
+        return true;
+    }
+    if let Some(xs) = union_members(a) {
+        return xs.iter().any(|x| certainly_overlap(x, b));
+    }
+    if let Some(ys) = union_members(b) {
+        return ys.iter().any(|y| certainly_overlap(a, y));
+    }
+    match (container_kind(a), container_kind(b)) {
+        (Some(ka), Some(kb)) => ka & kb != 0,
+        _ => false,
+    }
+}
+
+/// `Union[..]`（揃えた綴り）の型の並び。
+fn union_members(s: &str) -> Option<Vec<&str>> {
+    let inner = s.strip_prefix("Union[")?.strip_suffix(']')?;
+    Some(split_top_level(inner))
+}
+
+/// 実行時のオーバーロードの選び方が外側の種類だけで見る容器の、種類の集まり（ビット・`type_check/overload_groups.rs` の
+/// `runtime_kinds` の容器の部分と同じ）。容器でなければ `None`。
+fn container_kind(s: &str) -> Option<u32> {
+    const LIST: u32 = 1;
+    const FIXED_LIST: u32 = 1 << 1;
+    const DICT: u32 = 1 << 2;
+    const SET: u32 = 1 << 3;
+    const FROZENSET: u32 = 1 << 4;
+    const TUPLE: u32 = 1 << 5;
+    const PY_LIST: u32 = 1 << 6;
+    const PY_DICT: u32 = 1 << 7;
+    const PY_SET: u32 = 1 << 8;
+    let head = s.split('[').next().unwrap_or(s);
+    Some(match head {
+        "list" => LIST,
+        "fixed_list" => FIXED_LIST,
+        "list_like" => LIST | FIXED_LIST,
+        "dict" => DICT,
+        "set" => SET,
+        "frozenset" => FROZENSET,
+        "tuple" => TUPLE,
+        "py_list" => PY_LIST,
+        "py_dict" => PY_DICT,
+        "py_set" => PY_SET,
+        _ => return None,
+    })
+}
+
+/// 型の注釈を、同じ型なら同じ文字列になる形にする（[`Parser::init_sig_matches`] の比べ方）: 空白を除き、`Union` / `Intersection` の
+/// 型の並びを並べ替えて重なりを除き、`Option[X]` を `Union[X, None]` にする（`InferredType::from_ann` と同じ読み方）。入れ子の型の
+/// 引数（`list[Union[str, int]]`）にも同じことをする。ほかの綴り（関数型 `function[..]->T` など）は空白を除くだけ。
+fn canonical_ann(ann: &str) -> String {
+    let compact: String = ann.chars().filter(|c| !c.is_whitespace()).collect();
+    canonical_compact(&compact)
+}
+
+/// [`canonical_ann`] の本体（空白を除いた綴り）。`名前[引数, ..]` の形で、最初の `[` と最後の `]` が対になるときだけ引数を見る。
+fn canonical_compact(s: &str) -> String {
+    let Some(open) = s.find('[') else { return s.to_string() };
+    if !s.ends_with(']') || matching_bracket(s, open) != Some(s.len() - 1) {
+        return s.to_string();
+    }
+    let head = &s[..open];
+    let mut args: Vec<String> = split_top_level(&s[open + 1..s.len() - 1]).into_iter().map(canonical_compact).collect();
+    let head = match head {
+        "Option" => {
+            args.push("None".to_string());
+            "Union"
+        }
+        h => h,
+    };
+    if matches!(head, "Union" | "Intersection") {
+        args.sort();
+        args.dedup();
+    }
+    format!("{head}[{}]", args.join(","))
+}
+
+/// `s` の `open` の位置の `[` と対になる `]` の位置。
+fn matching_bracket(s: &str, open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, c) in s.char_indices().skip_while(|&(i, _)| i < open) {
+        match c {
+            '[' | '(' => depth += 1,
+            ']' | ')' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// 括弧の外のカンマで分ける（`dict[str,list[int]]` の中身 → `str` と `list[int]`）。
+fn split_top_level(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut depth, mut start) = (0usize, 0usize);
+    for (i, c) in s.char_indices() {
+        match c {
+            '[' | '(' => depth += 1,
+            ']' | ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&s[start..]);
+    parts
+}
+
+#[cfg(test)]
+mod init_sig_tests {
+    use super::{ann_indistinguishable, canonical_ann};
+
+    /// 見分けられない組（合成しない）と、見分けられる・ここでは決められない組（合成する）。
+    #[test]
+    fn indistinguishable_params_stop_the_default_constructor() {
+        let stop = [
+            (Some("list[PeakSet]"), "list[list[float]]"),
+            (Some("dict[str, int]"), "dict[int, str]"),
+            (Some("tuple[int]"), "tuple[str, str]"),
+            (Some("list_like[int]"), "fixed_list[int]"),
+            (Some("Union[int, list[V]]"), "list[W]"),
+            (Some("Any"), "V"),
+            (None, "int"),
+            (Some("Union[str, int]"), "Union[int, str]"),
+        ];
+        for (p, f) in stop {
+            assert!(ann_indistinguishable(p, f), "{p:?} / {f}");
+        }
+        let keep = [
+            (Some("int"), "float"),
+            (Some("list[int]"), "set[int]"),
+            (Some("str"), "list[str]"),
+            (Some("V"), "W"),
+            (Some("py_list[int]"), "list[int]"),
+        ];
+        for (p, f) in keep {
+            assert!(!ann_indistinguishable(p, f), "{p:?} / {f}");
+        }
+    }
+
+    /// 同じ型の別の綴りは同じ形になり、違う型は違う形のまま。
+    #[test]
+    fn canonical_ann_compares_types_not_spellings() {
+        let same = [
+            ("Union[int, str]", "Union[str, int]"),
+            ("Union[int, None]", "Option[int]"),
+            ("Union[int, int, str]", "Union[str,int]"),
+            ("list[Union[str, int]]", "list[ Union[int,str] ]"),
+            ("dict[str, Union[V, None]]", "dict[str, Option[V]]"),
+            ("Intersection[A, B]", "Intersection[B, A]"),
+            ("function[let int] -> int", "function[let int]->int"),
+        ];
+        for (a, b) in same {
+            assert_eq!(canonical_ann(a), canonical_ann(b), "{a} / {b}");
+        }
+        let different = [
+            ("Union[int, str]", "Union[int, float]"),
+            ("list[int]", "list[str]"),
+            ("tuple[int, str]", "tuple[str, int]"),
+            ("dict[str, int]", "dict[int, str]"),
+            ("int", "float"),
+        ];
+        for (a, b) in different {
+            assert_ne!(canonical_ann(a), canonical_ann(b), "{a} / {b}");
+        }
     }
 }
 

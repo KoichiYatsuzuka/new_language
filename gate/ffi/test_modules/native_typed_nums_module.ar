@@ -1,0 +1,324 @@
+# native_typed_nums_module.ar — gate/ffi/native_typed_nums.ar のコンパイル済みモジュール（speed_plan.md 2-10）
+# 静的な型が int / float と分かる値を箱に入れずに計算する形を並べる。
+
+class Grid:
+    mut data: list[float]
+    mut calls: int
+
+    fn __getitem__(mut self, let i: int) -> float:
+        self.calls += 1
+        return self.data[i] * 2.0
+
+trait Shape:
+    fn area(let self) -> float:
+        ...
+
+class Square(Shape):
+    mut w: float
+
+    fn area(let self) -> float:
+        return self.w * self.w
+
+const LIMIT = 3.5
+
+# ── 添字 ──
+fn sum_index(let xs: list[float]) -> float:
+    mut s = 0.0
+    mut i = 0
+    while i < len(xs):
+        s += xs[i]
+        i += 1
+    return s
+
+fn pick(let xs: list[float], let i: int) -> float:
+    return xs[i] * 10.0
+
+fn pick_int(let xs: list[int], let i: int) -> int:
+    return xs[i] * 10 + 1
+
+fn nested(let g: list[list[float]], let i: int, let j: int) -> float:
+    return g[i][j] + g[j][i]
+
+fn index_of_index(let xs: list[float], let idx: list[int]) -> float:
+    mut s = 0.0
+    for i in idx:
+        s += xs[idx[i]] - xs[i]
+    return s
+
+fn dict_get(let d: dict[str, float], let k: str) -> float:
+    return d[k] + 1.0
+
+fn dict_int(let d: dict[int, int], let k: int) -> int:
+    return d[k] - 1
+
+fn tuple_get(let t: tuple[float, int]) -> float:
+    return t[0] * float(t[1])
+
+fn bytes_get(let b: bytes) -> int:
+    return b[0] + b[-1]
+
+fn grid_get(mut g: Grid) -> float:
+    return g[0] + g[1]
+
+fn div_elem(let xs: list[int], let ys: list[int]) -> int:
+    return xs[0] // ys[0]
+
+fn compare(let xs: list[float], let ys: list[int]) -> int:
+    mut r = 0
+    if xs[0] == xs[1]:
+        r += 1
+    if xs[0] != xs[1]:
+        r += 2
+    if xs[0] < float(ys[0]):
+        r += 4
+    if ys[0] >= ys[1]:
+        r += 8
+    if xs[1] > float(ys[1]):
+        r += 16
+    return r
+
+# 数のまま持った変数を、数でない所で使う
+fn as_value(let xs: list[float]) -> list[str]:
+    let y = xs[0]
+    mut z = xs[1]
+    z += 1.0
+    mut out: list[float] = []
+    out.append(y)
+    out.append(z)
+    let t = (y, z)
+    return [str(y), str(z), str(out), str(t), str(y == z)]
+
+# 共用体の変数は後で None を持つ
+fn maybe(let xs: list[float], let clear: bool) -> str:
+    mut y: Union[float, None] = xs[0]
+    if clear:
+        y = None
+    return str(y)
+
+# ── for ──
+fn for_sum(let xs: list[float]) -> float:
+    mut s = 0.0
+    for x in xs:
+        s += x
+    return s
+
+fn for_int(let xs: list[int]) -> int:
+    mut s = 0
+    for x in xs:
+        if x < 0:
+            continue
+        if x > 100:
+            break
+        s = s * 2 + x
+    return s
+
+# 反復の途中でリストを変えても、入ったときの要素を回る
+fn for_mutate(mut xs: list[float]) -> float:
+    mut s = 0.0
+    for x in xs:
+        s += x
+        xs.append(x)
+    return s + float(len(xs))
+
+fn for_return(let xs: list[float], let limit: float) -> float:
+    for x in xs:
+        for y in xs:
+            if x + y > limit:
+                return x * 100.0 + y
+    return -1.0
+
+fn for_keep(let xs: list[float]) -> list[str]:
+    mut out: list[float] = []
+    mut names: list[str] = []
+    for x in xs:
+        out.append(x)
+        names.append("v" + str(x))
+        let w = [x, x]
+        out.append(w[1])
+    names.append(str(out))
+    return names
+
+# 同じ名前を別の型の for の変数に使う
+fn for_twice(let xs: list[float], let ss: list[str]) -> str:
+    mut s = 0.0
+    for x in xs:
+        s += x
+    mut t = ""
+    for x in ss:
+        t += x
+    for x in xs:
+        s += x
+    return str(s) + t
+
+fn for_dict(let d: dict[int, float]) -> int:
+    mut s = 0
+    for k in d:
+        s += k * 10
+    return s
+
+fn for_set(let st: set[int]) -> int:
+    mut s = 0
+    for k in st:
+        s += k * k
+    return s
+
+fn for_tuple() -> int:
+    mut s = 0
+    for k in (1, 2, 3):
+        s += k
+    return s
+
+gen numbers(let n: int) -> int:
+    mut i = 0
+    while i < n:
+        yield i * i
+        i += 1
+
+fn for_gen(let n: int) -> int:
+    mut s = 0
+    for k in numbers(n):
+        s += k + 1
+    return s
+
+fn comp(let xs: list[int]) -> list[int]:
+    return [x * x + 1 for x in xs]
+
+fn comp_range(let n: int) -> list[int]:
+    return [j * 2 for j in range(n, 0, -1)]
+
+fn comp_filter(let xs: list[float]) -> list[float]:
+    return [x * 2.0 for x in xs if x > 1.0]
+
+fn for_expr(let xs: list[int]) -> list[int]:
+    let ys = for x in xs ->list[int]:
+        if x == 3:
+            continue
+        loop_yield x + 1
+    return ys
+
+fn for_expr_range(let n: int) -> list[int]:
+    let ys = for i in range(n) ->list[int]:
+        if i == 4:
+            break
+        loop_yield i * 3
+    return ys
+
+fn find_first(let xs: list[float], let limit: float) -> list[float]:
+    let r = for x in xs ->list[float]:
+        let y = if x > limit ->float:
+            block_return x * 2.0
+        else:
+            block_return 0.0
+        loop_yield y + 0.5
+    return r
+
+# ── 呼び出しの結果 ──
+fn apply(let f: function[let float]->float, let x: float) -> float:
+    return f(x) + f(x + 1.0)
+
+fn scaled(let x: float, let k: float = 2.0) -> float:
+    return x * k
+
+fn use_default(let x: float) -> float:
+    return scaled(x) + scaled(x, 10.0)
+
+fn total_area(let s: Shape) -> float:
+    return s.area() + 1.0
+
+fn pops(mut xs: list[float]) -> float:
+    return xs.pop() + xs.pop()
+
+fn text_pos(let s: str) -> int:
+    return s.find("c") * 10 + s.count("a")
+
+fn to_int(let s: str, let x: float) -> int:
+    return int(s) + int(x)
+
+fn to_float(let s: str) -> float:
+    return float(s) + 0.5
+
+# ── if / block / match の結果 ──
+fn sign(let x: int) -> int:
+    let s = if x > 0 ->int:
+        block_return 1
+    elif x < 0:
+        block_return -1
+    else:
+        block_return 0
+    return s * 10
+
+fn maybe_none(let c: bool) -> str:
+    let w = if c ->float:
+        block_return 1.5
+    return str(w)
+
+fn maybe_none2(let c: bool) -> str:
+    let w = if c ->float:
+        pass
+    else:
+        block_return 2.5
+    return str(w)
+
+fn block_value(let xs: list[float]) -> float:
+    let v = block ->float:
+        let first = xs[0]
+        if first > 2.0:
+            block_return first
+        block_return -1.0
+    return v + 0.25
+
+fn match_value(let n: int) -> float:
+    let v = match n % 3 ->float:
+        case 0:
+            block_return 0.5
+        case 1:
+            block_return 1.5
+        case _:
+            block_return 2.5
+    return v
+
+fn match_partial(let n: int) -> str:
+    let v = match n ->float:
+        case 1:
+            block_return 1.5
+    return str(v)
+
+fn match_stmt(let n: int, let xs: list[int]) -> int:
+    mut r = 0
+    match n:
+        case 1:
+            r = 10
+        case 2:
+            r = 20
+        case xs[0]:
+            r = 30
+        case _:
+            r = 40
+    match xs[1]:
+        case 7:
+            r += 1
+        case _:
+            r += 2
+    return r
+
+fn match_str(let s: str) -> int:
+    match s:
+        case "a":
+            return 1
+        case "b":
+            return 2
+        case _:
+            return 3
+
+# ── min / max ──
+fn min_max(let a: float, let b: float, let c: float) -> list[str]:
+    return [str(min(a, b)), str(max(a, b)), str(min(a, b, c)), str(max(a, b, c))]
+
+fn min_max_int(let xs: list[int]) -> int:
+    return min(xs[0], xs[1], xs[2]) * 100 + max(xs[0], xs[1], xs[2])
+
+fn min_mixed(let a: int, let b: float) -> str:
+    return str(min(a, b)) + " " + str(max(a, b))
+
+fn use_limit(let x: float) -> float:
+    return x * LIMIT

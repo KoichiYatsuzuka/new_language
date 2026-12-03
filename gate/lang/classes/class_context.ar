@@ -1,0 +1,118 @@
+# class_context.ar — クラスの文脈を呼び出しのたびに張り替えなくなった後の、文脈が要る所（call_speed_plan.md 5-5）。
+# 段を積む呼び出し（関数・インスタンスメソッド）は文脈を張らず、要る所が一番上の段から決める（受け手のクラス、ほかは
+# 関数を定義したときのクラス）。`private` / `protected` は型検査が確かめるので、実行時に見るのは名前が文字列の
+# `getattr` / `hasattr` / `setattr` だけ。ここでは、その文脈が今の関数のものになるかを、呼び出しの入れ子・入れ子の関数・
+# 静的メソッド・trait の既定のメソッド・ジェネレータのメソッド・例外で段を抜けた後で確かめる。あわせて `Self` と、
+# 内側のループの IC が private のフィールドとメソッドにも当たる形（以前は当てずに遅い道へ回していた）の値。
+from ...lib.check import check_eq
+
+trait Named:
+    fn label(self) -> str:
+        return str(getattr(self, "tag"))
+
+class Vault(Named):
+    mut opened: int
+
+    fn peek(self) -> int:
+        return getattr(self, "secret")
+
+    fn peek_via_free(self) -> str:
+        return outside_peek(self)
+
+    fn peek_nested(self) -> int:
+        fn inner() -> int:
+            return getattr(self, "secret") + self.secret
+        return inner()
+
+    fn make_peeker(self) -> function[]->int:
+        fn inner() -> int:
+            return getattr(self, "secret")
+        return inner
+
+    fn kind(self) -> str:
+        return str(Self(0, 0, 0))
+
+    gen secrets(self) -> int:
+        yield getattr(self, "secret")
+        yield outside_has(self)
+        yield getattr(self, "secret") + 1
+
+    fn fail_inside(self) -> int:
+        return self.boom(0)
+
+    static fn open_peek(let v: Vault) -> int:
+        return getattr(v, "secret") + v.secret
+
+    fn spin(mut self, let n: int) -> int:
+        for i in range(n):
+            self.secret = self.secret + 1
+            self.opened = self.opened + self.bump()
+        return self.secret
+
+    fn __repr__(self) -> str:
+        return "Vault"
+
+    private:
+    mut secret: int
+    mut tag: int
+
+    fn bump(self) -> int:
+        return 1
+
+    fn boom(self, let i: int) -> int:
+        let xs: list[int] = []
+        return xs[i]
+
+fn outside_peek(let v: Vault) -> str:
+    try:
+        return str(getattr(v, "secret"))
+    except Exception as e:
+        return type(e).__name__
+
+fn outside_has(let v: Vault) -> int:
+    try:
+        let x = getattr(v, "secret")
+        return 100
+    except Exception as e:
+        return -1
+
+fn outside_set(mut v: Vault) -> str:
+    try:
+        setattr(v, "secret", 5)
+        return "set"
+    except Exception as e:
+        return type(e).__name__
+
+fn contexts() -> list[str]:
+    mut v = Vault(0, 7, 3)
+    mut out: list[str] = []
+    out.append(str(v.peek()))
+    out.append(v.peek_via_free())
+    out.append(str(v.peek_nested()))
+    let p = v.make_peeker()
+    out.append(str(p()))
+    out.append(outside_peek(v))
+    out.append(outside_set(v))
+    out.append(v.label())
+    out.append(str(Vault.open_peek(v)))
+    for s in v.secrets():
+        out.append(str(s))
+    try:
+        out.append(str(v.fail_inside()))
+    except IndexError:
+        out.append("index")
+    # 段を例外で抜けた後は外の文脈に戻っている
+    out.append(outside_peek(v))
+    out.append(v.kind())
+    return out
+
+check_eq(contexts(), ["7", "AccessError", "14", "7", "AccessError", "AccessError", "3", "14", "7", "-1", "8", "index",
+                      "AccessError", "Vault"], "the class context of each frame")
+
+fn spin_twice() -> list[int]:
+    mut v = Vault(0, 1, 0)
+    let a = v.spin(100)
+    let b = v.spin(50)
+    return [a, b, v.opened]
+
+check_eq(spin_twice(), [101, 151, 150], "private fields and methods in a loop")

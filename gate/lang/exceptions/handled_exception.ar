@@ -1,0 +1,341 @@
+# handled_exception.ar — 今処理している例外と、finally の複製の中の脱出（known_bugs.md #63〜#65）
+# 期待する値は CPython 3.12 と同じ。コンパイル済みコードは gate/ffi/native_try.ar が同じ形を確かめる。
+from ...lib.check import check_eq
+
+# ── 送出し直すのは、今処理している例外（#63） ──
+fn swallow() -> int:
+    try:
+        raise KeyError("inner")
+    except KeyError:
+        return 1
+
+fn finally_then_reraise() -> str:
+    try:
+        try:
+            raise ValueError("a")
+        finally:
+            try:
+                raise KeyError("b")
+            except KeyError:
+                pass
+    except Exception as e:
+        return repr(e)
+    return "none"
+check_eq(finally_then_reraise(), "ValueError('a')", "re-raise after finally")
+
+fn bare_raise() -> list[str]:
+    mut out: list[str] = []
+    try:
+        try:
+            raise ValueError("a")
+        except ValueError:
+            try:
+                raise KeyError("b")
+            except KeyError:
+                out.append("inner")
+            raise
+    except Exception as e:
+        out.append(repr(e))
+    try:
+        try:
+            raise ValueError("c")
+        except ValueError:
+            out.append(str(swallow()))
+            raise
+    except Exception as e:
+        out.append(repr(e))
+    return out
+check_eq(bare_raise(), ["inner", "ValueError('a')", "1", "ValueError('c')"], "bare raise")
+
+fn no_match() -> str:
+    try:
+        try:
+            raise ValueError("a")
+        except KeyError:
+            return "wrong"
+        except IndexError:
+            return "wrong"
+    except Exception as e:
+        return repr(e)
+    return "none"
+check_eq(no_match(), "ValueError('a')", "no handler matches")
+
+fn raise_again() -> int:
+    raise
+
+fn outside() -> list[str]:
+    mut out: list[str] = []
+    try:
+        raise_again()
+    except Exception as e:
+        out.append(repr(e))
+    try:
+        raise ValueError("v")
+    except ValueError:
+        try:
+            raise_again()
+        except Exception as e:
+            out.append(repr(e))
+    try:
+        raise_again()
+    except Exception as e:
+        out.append(type(e).__name__)
+    return out
+check_eq(outside(), ["RuntimeError('no active exception to re-raise')", "ValueError('v')", "RuntimeError"], "raise outside a handler")
+
+# 例外の処理を return / break / continue / 例外で抜ける
+fn leave_by_return(let i: int) -> int:
+    for k in [1, 2, 3]:
+        try:
+            raise IndexError(str(k))
+        except IndexError:
+            if k == i:
+                return k
+            if k == 2:
+                break
+            continue
+    return 0
+
+fn leave() -> list[str]:
+    mut out: list[str] = []
+    try:
+        raise ValueError("v")
+    except ValueError:
+        out.append(str(leave_by_return(1)) + str(leave_by_return(5)))
+        for k in [1, 2]:
+            try:
+                raise IndexError("loop")
+            except IndexError:
+                if k == 1:
+                    continue
+                break
+        try:
+            try:
+                raise KeyError("k")
+            except KeyError:
+                raise TypeError("t")
+        except TypeError as e:
+            out.append(repr(e))
+        try:
+            raise
+        except Exception as e:
+            out.append(repr(e))
+    return out
+check_eq(leave(), ["10", "TypeError('t')", "ValueError('v')"], "leaving a handler")
+
+# ジェネレータは、自分の処理している例外を持つ
+gen parts() -> str:
+    try:
+        raise ValueError("gen")
+    except ValueError:
+        yield "in"
+        try:
+            raise
+        except Exception as e:
+            yield repr(e)
+    try:
+        raise_again()
+    except Exception as e:
+        yield repr(e)
+
+fn around() -> list[str]:
+    mut out: list[str] = []
+    mut it = parts()
+    try:
+        raise KeyError("k")
+    except KeyError:
+        out.append(next(it))
+        try:
+            raise
+        except Exception as e:
+            out.append(repr(e))
+        out.append(next(it))
+        out.append(next(it))
+    out.append(str(list(it)))
+    return out
+check_eq(around(), ["in", "KeyError('k')", "ValueError('gen')", "KeyError('k')", "[]"], "a generator in a handler")
+
+fn close_in_handler() -> list[str]:
+    mut out: list[str] = []
+    mut it = parts()
+    out.append(next(it))
+    try:
+        raise KeyError("k")
+    except KeyError:
+        it.close()
+        try:
+            raise
+        except Exception as e:
+            out.append(repr(e))
+    try:
+        raise_again()
+    except Exception as e:
+        out.append(type(e).__name__)
+    return out
+check_eq(close_in_handler(), ["in", "KeyError('k')", "RuntimeError"], "close")
+
+# ── finally の中の break / continue / block_return は、try を囲むものに効く（#64） ──
+fn continue_outer() -> str:
+    mut s = ""
+    for i in [1, 2]:
+        try:
+            for j in [1, 2]:
+                s = s + str(j)
+                if i == 1:
+                    return "r" + s
+        finally:
+            s = s + "f"
+            continue
+    return s
+check_eq(continue_outer(), "1f12f", "continue in finally")
+
+fn break_outer() -> list[str]:
+    mut out: list[str] = []
+    for i in [1, 2]:
+        try:
+            while True:
+                return ["r"]
+        finally:
+            out.append("f" + str(i))
+            break
+    return out
+check_eq(break_outer(), ["f1"], "break in finally")
+
+fn break_from_inner(let n: int) -> list[int]:
+    mut out: list[int] = []
+    for i in range(3):
+        try:
+            for j in range(3):
+                try:
+                    if j == n:
+                        return [-1]
+                    out.append(i * 10 + j)
+                finally:
+                    out.append(100 + j)
+                    if j == 1:
+                        break
+        finally:
+            out.append(1000 + i)
+            if i == 1:
+                break
+            continue
+    return out
+check_eq(break_from_inner(5), [0, 100, 1, 101, 1000, 10, 100, 11, 101, 1001], "nested finally")
+check_eq(break_from_inner(0), [100, 1000, 100, 1001], "nested finally and return")
+
+fn block_in_loop(let xs: list[int]) -> int:
+    let v = 1 + block->int:
+        for x in xs:
+            try:
+                if x == 0:
+                    raise ValueError("zero")
+            finally:
+                if x == 0:
+                    block_return 50
+        block_return 7
+    return v
+check_eq([block_in_loop([1, 2]), block_in_loop([1, 0, 2])], [8, 51], "block_return in finally")
+
+# ── return は、内側の try/except を閉じてから外側の finally を走らせる（#65） ──
+fn finally_once(mut log: list[int]) -> int:
+    try:
+        try:
+            return 1
+        except ValueError:
+            log.append(100)
+    finally:
+        log.append(1)
+        if len(log) < 4:
+            raise ValueError("x")
+mut steps: list[int] = []
+fn run_once() -> str:
+    try:
+        return str(finally_once(steps))
+    except Exception as e:
+        return repr(e)
+check_eq([run_once()], ["ValueError('x')"], "an exception in finally")
+check_eq(steps, [1], "finally runs once")
+
+fn return_in_handler(mut log: list[str]) -> str:
+    try:
+        try:
+            raise ValueError("a")
+        except ValueError:
+            try:
+                return "r"
+            except KeyError:
+                log.append("wrong")
+    finally:
+        log.append("f")
+        try:
+            raise_again()
+        except Exception as e:
+            log.append(type(e).__name__)
+    return "wrong"
+mut seen: list[str] = []
+check_eq(return_in_handler(seen), "r", "return in a handler")
+check_eq(seen, ["f", "RuntimeError"], "no exception is being handled in finally")
+
+# finally の中の return は例外を捨てる（処理している例外も元に戻る）
+fn drop_in_finally() -> int:
+    try:
+        raise KeyError("dropped")
+    finally:
+        return 1
+
+fn after_drop() -> list[str]:
+    mut out: list[str] = []
+    try:
+        raise ValueError("kept")
+    except ValueError:
+        out.append(str(drop_in_finally()))
+        try:
+            raise
+        except Exception as e:
+            out.append(repr(e))
+    try:
+        raise_again()
+    except Exception as e:
+        out.append(type(e).__name__)
+    return out
+check_eq(after_drop(), ["1", "ValueError('kept')", "RuntimeError"], "return in finally drops the exception")
+
+# 式の途中からの脱出が finally を通る: 積んである値を捨てる数・`block:` 文の中からの break
+fn depth_in_finally() -> list[int]:
+    mut out: list[int] = []
+    let r = 1000 + block->int:
+        mut total = 0
+        for i in [1, 2, 3]:
+            let v = 100 + block->int:
+                try:
+                    for j in [1, 2]:
+                        if j == 2:
+                            block_return 5
+                finally:
+                    if i == 2:
+                        continue
+                block_return 1
+            out.append(v)
+            total += v
+        block_return total
+    out.append(r)
+    return out
+check_eq(depth_in_finally(), [105, 105, 1210], "the operands below an escape")
+
+fn block_statement() -> list[int]:
+    mut out: list[int] = []
+    for i in [1, 2, 3]:
+        let v = 10 + block->int:
+            try:
+                block:
+                    if i == 2:
+                        break
+                    out.append(i)
+            finally:
+                out.append(-i)
+                if i == 2:
+                    block_return 7
+            block_return 1
+        out.append(v)
+    return out
+check_eq(block_statement(), [1, -1, 11, -2, 17, 3, -3, 11], "block_return in finally is not for a block statement in try")

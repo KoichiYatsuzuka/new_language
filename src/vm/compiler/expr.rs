@@ -7,9 +7,9 @@
 use crate::ast::{
     BinOp, Expr, Resolution,
 };
-use crate::interpreter::Value;
+use crate::interpreter::{FastBuiltin, FastMethod, Value};
 
-use crate::vm::op::Op;
+use crate::vm::op::{Op, Operand};
 use super::*;
 
 
@@ -54,6 +54,19 @@ impl Compiler {
             }
         }
         flush(self, &mut run)?;
+        Some(())
+    }
+
+    /// スライスの `b:e:s` を 3 つ積む。省略された要素は `Op::Nil`（= `Value::None`）。
+    fn compile_slice_parts(&mut self, parts: [&Option<Box<Expr>>; 3]) -> Option<()> {
+        for part in parts {
+            match part {
+                Some(e) => self.compile_expr(e)?,
+                None => {
+                    self.emit(Op::Nil);
+                }
+            }
+        }
         Some(())
     }
 
@@ -202,10 +215,16 @@ impl Compiler {
                 let inst = Expr::Ident {
                     name: crate::template_subst::instance_name(name, type_args),
                     node_id: *node_id,
-                    res: Resolution::Unresolved,
+                    konst: Default::default(), res: Resolution::Unresolved,
                     span: span.clone(),
                 };
                 self.compile_expr(&inst)?;
+            }
+            // 最上位の `const` の数・真偽値の読みは定数（speed_plan.md 2-14。型検査が読みのノードに値を書く）
+            Expr::Ident { konst, .. } if konst.get().is_some() && !self.mode.is_debug_repl() => {
+                let v = Self::as_const_lit(expr)?;
+                let i = self.add_const(v);
+                self.emit(Op::Const(i));
             }
             Expr::Ident { name, res: Resolution::Local(slot), .. } => {
                 // ⚠ 採番のずれをデバッグビルドで捕まえる（#86。`local_slot` の doc）。
@@ -322,10 +341,22 @@ impl Compiler {
                     let end = self.here();
                     self.patch_jump(j, end);
                 }
+                // 文字列の連結の連なり（3 つ以上・f 文字列）は 1 命令でつなぐ（speed_plan.md 3-4）
+                BinOp::Add if self.str_concat_leaves(expr).len() >= 3 => {
+                    let leaves = self.str_concat_leaves(expr);
+                    for (i, leaf) in leaves.iter().enumerate() {
+                        // `i` 番目の部分の評価中は、前の部分が積まれている（#34）
+                        self.pending = pending.map(|d| d + i as u16);
+                        self.compile_expr(leaf)?;
+                    }
+                    self.emit(Op::StrConcat(u16::try_from(leaves.len()).ok()?));
+                }
                 _ => {
                     // 超命令融合（#2）＋型特化（plan A）: 単純オペランドなら LoadLocal…+Bin を1命令に。
                     // ⚠ 融合対象は単純オペランドだけなのでブロック式は来ない（深さ伝播は不要）。
-                    if !self.try_emit_bin_fused(left, right, op, *node_id) {
+                    if !self.try_emit_test(left, right, op, *node_id, pending)?
+                        && !self.try_emit_bin_fused(left, right, op, *node_id)
+                    {
                         use crate::type_check::BinOperandKind as K;
                         self.pending = pending;
                         self.compile_expr(left)?;
@@ -342,15 +373,33 @@ impl Compiler {
                     }
                 }
             },
-            Expr::Attr { object, attr, .. } => {
+            Expr::Attr { object, attr, node_id, .. } => {
                 let name_idx = self.add_name(attr);
                 // 超命令融合（#16 段階(b)(i)）: レシーバが局所変数なら frame から参照読みする
                 // 専用 op に落とし、`Value` clone（Rc refcount 増減）と push/pop を省く。
                 if let Some(slot) = self.as_local(object) {
                     self.emit(Op::GetAttrLocal(slot, name_idx, name_idx));
+                } else if let Some((slot, inner)) = match object.as_ref() {
+                    // `local.a.b`: 途中のインスタンスを積まずに 1 命令で読む（`GetAttrLocal2`・speed_plan.md 3-2）。
+                    // ⚠ 途中の読みを照合する（CPython の物から読む・#21）なら融合しない
+                    Expr::Attr { object: base, attr: inner, node_id: inner_id, .. }
+                        if self.annotations.py_read(*inner_id).is_none() =>
+                    {
+                        self.as_local(base).map(|s| (s, inner))
+                    }
+                    _ => None,
+                } {
+                    let inner_idx = self.add_name(inner);
+                    self.emit(Op::GetAttrLocal2(slot, inner_idx, name_idx));
                 } else {
                     self.compile_expr(object)?;
                     self.emit(Op::GetAttr(name_idx, name_idx));
+                }
+                // CPython の物から読んだ値の照合（型検査が載せたときだけ・open_bugs.md の #21）
+                if let Some(ty) = self.annotations.py_read(*node_id).cloned() {
+                    let at = self.chunk.py_attr_checks.len() as u32;
+                    self.chunk.py_attr_checks.push(ty);
+                    self.emit(Op::CheckPyAttr(at, name_idx));
                 }
             }
             // 関数呼び出し `func(args)` / メソッド呼び出し `obj.method(args)`。
@@ -383,9 +432,10 @@ impl Compiler {
                     if let Some(slot) = fuse_slot {
                         // 超命令融合（#16 段階(b)(i)）: レシーバが局所変数なら push せず frame 直読み。
                         let (mask, _) = self.compile_call_args(args, Some(*node_id))?;
-                        let mask = mask | recv_bit | self.disjoint_info_bit(args.len(), *node_id);
+                        let mask = mask | recv_bit | self.disjoint_info_bit(args.len(), *node_id) | self.trivial_bind_bit(args.len(), *node_id);
                         let ni = self.add_name(attr);
-                        self.emit(Op::CallMethodLocal(slot, ni, args.len() as u16, mask, *node_id));
+                        let id = FastMethod::from_name(attr);
+                        self.emit(Op::CallMethodLocal(slot, ni, args.len() as u16, mask, *node_id, id));
                     } else {
                         self.compile_expr(object)?; // receiver を push
                         let (mask, kw) = self.compile_call_args(args, Some(*node_id))?;
@@ -393,8 +443,9 @@ impl Compiler {
                         let ni = self.add_name(attr);
                         match kw {
                             None => {
-                                let mask = mask | self.disjoint_info_bit(args.len(), *node_id);
-                                self.emit(Op::CallMethod(ni, args.len() as u16, mask, *node_id));
+                                let mask = mask | self.disjoint_info_bit(args.len(), *node_id) | self.trivial_bind_bit(args.len(), *node_id);
+                                let id = FastMethod::from_name(attr);
+                                self.emit(Op::CallMethod(ni, args.len() as u16, mask, *node_id, id));
                             }
                             // 名前付き／可変長引数（#27-c）。dispatcher は同じで、
                             // 引数名を `kw_calls` 経由で運ぶだけ。
@@ -408,6 +459,7 @@ impl Compiler {
                                     span_idx: 0,
                                     node_id: *node_id,
                                     arg_names,
+                                    plan: Default::default(),
                                 });
                                 self.emit(Op::CallMethodKw(i));
                             }
@@ -427,13 +479,23 @@ impl Compiler {
                     // ── VM 対応組み込み（print/range/len）── 評価済み引数で直接呼ぶ。
                     // ローカル slot に同名（シャドウ）がなければ組み込みとして扱う。
                     if is_vm_builtin(name) && !self.slots.contains_key(name) {
+                        // 引数が局所変数かリテラル 1 つなら、積まずに借りて計算する（speed_plan.md 3-3）
+                        let id = FastBuiltin::from_name(name);
+                        if let (true, [crate::ast::CallArg::Positional(x)]) = (id != FastBuiltin::Other, &args[..]) {
+                            if let Some(at) = self.direct_operand(x) {
+                                let ni = self.add_name(name);
+                                self.emit(Op::CallBuiltin1(id, at, ni));
+                                return Some(());
+                            }
+                        }
                         // 組み込みは mut_mask 不要。
                         // 組み込みは `mut` ポインタ引数を取らないので書き戻し記録は不要（#48）。
                         let (_, kw) = self.compile_call_args(args, None)?;
                         let ni = self.add_name(name);
                         match kw {
                             None => {
-                                self.emit(Op::CallBuiltin(ni, args.len() as u16));
+                                let id = FastBuiltin::from_name(name);
+                                self.emit(Op::CallBuiltin(ni, args.len() as u16, id));
                             }
                             // 名前付き引数（#27-c）。解釈を確認済みの組み込みだけ引数名ごと運ぶ。
                             // それ以外は `eval_builtin_evaled` が名前を受け取れないので bail。
@@ -446,6 +508,7 @@ impl Compiler {
                                     span_idx: site,
                                     node_id: *node_id,
                                     arg_names,
+                                    plan: Default::default(),
                                 });
                                 self.emit(Op::CallBuiltinKw(i));
                             }
@@ -470,10 +533,7 @@ impl Compiler {
                         self.emit_call(args.len(), mask, ni, site, *node_id, kw)?;
                     } else if let Some(&slot) = self.slots.get(name) {
                         // ローカル/パラメータが関数値を保持している場合は slot 読み。
-                        self.emit(Op::LoadLocal(slot));
-                        let (mask, kw) = self.compile_call_args(args, Some(*node_id))?;
-                        let ni = self.add_name(name);
-                        self.emit_call(args.len(), mask, ni, site, *node_id, kw)?;
+                        self.compile_local_call(slot, name, args, site, *node_id)?;
                     } else if name == "Self" && self.self_slot.is_some() {
                         // メソッド本体の `Self(...)`（#27）: レシーバのクラスを積んで通常の
                         // `Call` へ流す（`call_value_evaled` の `Value::Class` アーム＝
@@ -496,33 +556,31 @@ impl Compiler {
                             crate::interpreter::tw_stats::record_bail("callee-builtin", name);
                         }
                         return None;
+                    } else if let Some(id) = self.type_conversion(name, args) {
+                        // `int(x)` / `float(x)` / `str(x)` / `bool(x)`（speed_plan.md 2-13）
+                        let ni = self.add_name(name);
+                        let (mask, kw) = self.compile_call_args(args, Some(*node_id))?;
+                        Self::no_kw(kw)?; // 位置引数 1 つだけ（`type_conversion` が確かめた）
+                        let mask = mask | self.disjoint_info_bit(args.len(), *node_id);
+                        self.emit(Op::CallType(id, ni, mask, site, *node_id));
                     } else {
                         // 自由な名前の呼び出し。⚠ **読み側と同じ判定**（`emit_callee_load`）。
                         // デバッガ REPL とモジュール本体・最上位は名前引き、関数本体は
                         // 索引キャッシュ付き `LoadGlobal`。B6 はここが割れていたのが原因。
-                        self.emit_callee_load(name);
-                        let ni = self.add_name(name);
-                        let (mask, kw) = self.compile_call_args(args, Some(*node_id))?;
-                        self.emit_call(args.len(), mask, ni, site, *node_id, kw)?;
+                        self.compile_global_call(name, func.node_id().unwrap_or(0), args, site, *node_id)?;
                     }
                 } else if let Expr::Ident { name, res: Resolution::Global(_), .. } = func.as_ref() {
                     // 解決済みグローバル関数呼び出し（R2-b）。
                     // 分類はリゾルバ済みなので builtin/slots の判定は不要。
                     // ただしデバッグモードは停止スコープの名前引きに合わせる。
-                    let ni = self.add_name(name);
                     // ⚠ ここもヘルパ経由（B6）。リゾルバが最上位グローバルと確定した名前なので
                     //    本来 `LoadGlobal` で足りるが、判定を 2 種類持つと再び割れる。
-                    self.emit_callee_load(name);
-                    let (mask, kw) = self.compile_call_args(args, Some(*node_id))?;
-                    self.emit_call(args.len(), mask, ni, site, *node_id, kw)?;
+                    self.compile_global_call(name, func.node_id().unwrap_or(0), args, site, *node_id)?;
                 } else if let Expr::Ident { name, res: Resolution::Local(slot), .. } = func.as_ref() {
                     // 解決済みローカル関数値の呼び出し。
                     // ⚠ 採番のずれをデバッグビルドで捕まえる（#86）。
                     let s = self.local_slot(name, *slot)?;
-                    self.emit(Op::LoadLocal(s));
-                    let (mask, kw) = self.compile_call_args(args, Some(*node_id))?;
-                    let ni = self.add_name(name);
-                    self.emit_call(args.len(), mask, ni, site, *node_id, kw)?;
+                    self.compile_local_call(s, name, args, site, *node_id)?;
                 } else if let Expr::TemplateInstantiate { base, type_args } = func.as_ref() {
                     // テンプレート呼び出し `Tmpl[T](args)`（#27-c）。ツリーウォークの
                     // `eval_call` と同じく「base を評価 → `instantiate_template` 本体」。
@@ -548,25 +606,35 @@ impl Compiler {
             }
             // ── 添字・コレクションリテラル（タスク #5） ──
             Expr::Subscript { object, index, node_id } => {
+                // 容器が局所変数なら、積まずに鍵の後で frame から借りて読む（`SubscriptLocal`・speed_plan.md 3-8）。容器を鍵の後に
+                // 読むので、鍵の評価が局所変数を束縛し直せない形だけ（そのとき容器は前後で同じ・順は見えない）
+                let local = match index.as_ref() {
+                    Expr::Slice { .. } => None,
+                    _ => self.as_local(object).filter(|_| !Self::may_rebind_locals(index)),
+                };
+                if let Some(slot) = local {
+                    self.compile_expr(index)?;
+                    self.emit(Op::SubscriptLocal(slot));
+                    if self.annotations.py_read(*node_id).is_some() {
+                        self.emit(Op::CheckPyRead(*node_id));
+                    }
+                    return Some(());
+                }
                 self.compile_expr(object)?;
-                self.compile_expr(index)?;
-                self.emit(Op::Subscript);
+                if let Expr::Slice { begin, end, step } = &**index {
+                    self.compile_slice_parts([begin, end, step])?;
+                    self.emit(Op::SubscriptSlice);
+                } else {
+                    self.compile_expr(index)?;
+                    self.emit(Op::Subscript);
+                }
                 // `py_list` / `py_dict` から読んだ要素の照合（型検査が載せたときだけ・pandas_import_plan.md の 2-12）
                 if self.annotations.py_read(*node_id).is_some() {
                     self.emit(Op::CheckPyRead(*node_id));
                 }
             }
             Expr::Slice { begin, end, step } => {
-                // 省略された要素は `Op::Nil`（= `Value::None`）を積む。`slice_from_values`
-                // が「無し」に畳むので、ツリーウォークの `None` と同じ意味になる。
-                for part in [begin, end, step] {
-                    match part {
-                        Some(e) => self.compile_expr(e)?,
-                        None => {
-                            self.emit(Op::Nil);
-                        }
-                    }
-                }
+                self.compile_slice_parts([begin, end, step])?;
                 self.emit(Op::BuildSlice);
             }
             Expr::List(items) => {
@@ -679,13 +747,11 @@ impl Compiler {
             // 型検査が付けた `CheckBefore` 指示を消費して検査 op を出す。
             // 指示が無い（＝未採番ノード等）場合も**保守的に検査を出す**: 検査を落とす方向へは倒さない。
             Expr::IsType { expr, negated, type_name, .. } => {
-                self.compile_expr(expr)?;
-                let ni = self.add_name(type_name);
-                self.emit(Op::IsType(ni));
-                if *negated {
-                    // `Op::Un(Not)` は Bool に対し `!b` を返す（eval の negated 分岐と同一）。
-                    self.emit(Op::Un(crate::ast::UnaryOp::Not));
+                let at = self.direct_operand(expr);
+                if at.is_none() {
+                    self.compile_expr(expr)?;
                 }
+                self.emit_type_test(at.unwrap_or(Operand::Stack), type_name, *negated);
             }
             // ⚠ 型検査は `mustbe` / `=>` にいつも `CheckBefore` を付ける。付いていない（注釈の無いコンパイル）なら検査が
             //   要るか判らないので、**検査する**（ツリーウォークと同じ・省く方へは倒さない）。⚠ 以前はここで諦めていた。

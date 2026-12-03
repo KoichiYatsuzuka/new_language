@@ -1,0 +1,58 @@
+# let_frozenset.ar — frozenset の束縛も、ほかの容器と同じく要素のインスタンスを写す（open_bugs.md の #19）
+# 以前は frozenset だけ「共有していない」とみなして写さなかったので、`let g = fs` が `mut` の元の要素まで不変にした。
+from ...lib.check import check, check_eq
+
+class P:
+    mut x: int
+
+# 元（`mut`）の要素は、`let` / `mut` / `freeze` の後も書き換えられる
+fn sources() -> None:
+    mut fs = frozenset([P(1)])
+    let g = fs
+    mut h = fs
+    for mut q in fs:
+        q.x = 5
+        check_eq(q.x, 5, "an element of the source can be changed after let")
+    for mut q in h:
+        q.x = 6
+        check_eq(q.x, 6, "an element of the mut copy can be changed")
+    check_eq([q.x for q in g], [1], "the let copy")
+    mut nested = [frozenset([P(2)])]
+    let n = nested
+    for s in nested:
+        for mut q in s:
+            q.x = 7
+            check_eq(q.x, 7, "a frozenset inside a list")
+    check_eq([len(n), len(nested)], [1, 1], "both lists")
+    mut inside = (frozenset([P(3)]), 1)
+    let t = inside
+    for mut q in inside[0]:
+        q.x = 8
+        check_eq(q.x, 8, "a frozenset inside a tuple")
+    check_eq(t[1], 1, "the tuple")
+
+# 作りたての frozenset は写さずに不変にしてよい（元を指す者がいない）
+fn fresh() -> None:
+    let g = frozenset([P(1)])
+    mut raised = False
+    for mut q in g:
+        try:
+            q.x = 3
+        except TypeError as err:
+            raised = True
+            check_eq(str(err), "cannot assign to immutable field 'x'", "the message")
+    check(raised, "an element of a let frozenset stays immutable")
+    mut f = frozenset([1, 2])
+    let e = f
+    check_eq([len(e), len(f), e == f], [2, 2, True], "numbers")
+
+sources()
+fresh()
+
+# 最上位も同じ
+mut top = frozenset([P(1)])
+let copy = top
+for mut q in top:
+    q.x = 5
+    check_eq(q.x, 5, "top-level code")
+print("ok")

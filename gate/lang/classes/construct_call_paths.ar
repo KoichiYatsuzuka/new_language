@@ -1,0 +1,109 @@
+# construct_call_paths.ar — クラスの生成の呼び出しの道（speed_plan.md 3-5）
+# `__init__` を書いていないクラスを位置引数だけで呼ぶと、VM は引数の並びを作らずに積み場の引数から作る（`construct_from_stack`）。
+# 呼ぶ物が大域の名前（`CallGlobal`）・局所変数（`CallLocal`）・式（`Call`）のどれでも、積み場の高さ・値・複製は一般の道
+# （`instantiate_evaled`）と同じ。名前つき引数・書いた `__init__`・例外のクラスは一般の道のまま。
+# どれもループで何度か作る（生成ごとに作り直していないか・前の値が残らないかを見る）。変更前の exe でも同じ結果になる。
+from ...lib.check import check_eq
+
+# raw レイアウト（数だけ）
+class P:
+    mut x: float
+    mut y: float
+
+# boxed レイアウト（文字列・容器）
+class Tag:
+    mut name: str
+    mut items: list[int]
+    mut hits: int
+
+class Seg:
+    mut p: P
+    mut q: P
+
+class Written:
+    mut n: int
+
+    fn __init__(mut self, let n: int) -> None:
+        self.n = n * 10
+
+class Oops(Error):
+    mut num: int
+
+fn show(let p: P) -> list[float]:
+    return [p.x, p.y]
+
+# 大域の名前・定数の引数（`CallGlobal`）
+fn literals() -> list[list[float]]:
+    mut out: list[list[float]] = []
+    for i in range(3):
+        out.append(show(P(1.0, 2.5)))
+    return out
+
+check_eq(literals(), [[1.0, 2.5], [1.0, 2.5], [1.0, 2.5]], "a global class with constant arguments")
+
+# 局所変数の引数・下に値が積まれた式の中（積み場の高さ）
+fn in_expressions(let n: int) -> list[float]:
+    mut out: list[float] = []
+    for i in range(n):
+        let fi = float(i)
+        out.append(10.0 + P(fi, fi * 2.0).y + 100.0)
+        let pair = [P(fi, 1.0), P(2.0, fi)]
+        out.append(pair[0].x + pair[1].y)
+    return out
+
+check_eq(in_expressions(3), [110.0, 0.0, 112.0, 2.0, 114.0, 4.0], "inside expressions")
+
+# 呼ぶ物が局所変数（`CallLocal`）・式（`Call`・引数に生成を含む）
+fn through_values() -> list[float]:
+    let K = P
+    mut out: list[float] = []
+    for i in range(2):
+        let a = K(float(i), 3.0)
+        let s = Seg(P(1.0, 2.0), K(3.0, float(i)))
+        out.append(a.x)
+        out.append(s.q.y + s.p.x)
+    return out
+
+check_eq(through_values(), [0.0, 1.0, 1.0, 2.0], "a class held by a local and nested constructions")
+
+# boxed レイアウト・`let` で受ける `mut` の値は写す（呼んだ側のリストを後で変えても欄は変わらない）
+fn boxed() -> list[str]:
+    mut xs = [1]
+    mut out: list[str] = []
+    for i in range(2):
+        let t = Tag("t" + str(i), xs, i + 3)
+        xs.append(i)
+        out.append(t.name + ":" + str(len(t.items)) + ":" + str(t.hits))
+    return out
+
+check_eq(boxed(), ["t0:1:3", "t1:2:4"], "boxed fields and copies of mut arguments")
+
+# 作るたびに別の値（片方を書き換えても、もう片方は変わらない）
+fn separate() -> list[float]:
+    mut ps: list[P] = []
+    for i in range(3):
+        ps.append(P(0.0, 0.0))
+    ps[1].x = 7.0
+    return [ps[0].x, ps[1].x, ps[2].x]
+
+check_eq(separate(), [0.0, 7.0, 0.0], "each construction is a new value")
+
+# 一般の道のまま: 名前つき引数・書いた `__init__`・例外のクラス
+fn general() -> list[int]:
+    mut out: list[int] = []
+    for i in range(2):
+        out.append(int(P(y=1.0, x=float(i)).x))
+        out.append(Written(i).n)
+        try:
+            raise Oops("m", i + 5)
+        except Oops as e:
+            out.append(e.num)
+    return out
+
+check_eq(general(), [0, 0, 5, 1, 10, 6], "keyword arguments, a written __init__ and an exception")
+
+# 最上位（大域の変数へ）
+mut top = P(3.0, 4.0)
+top.x += 1.0
+check_eq([top.x, top.y], [4.0, 4.0], "at the top level")
+print("ok")

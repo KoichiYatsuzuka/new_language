@@ -1,0 +1,187 @@
+# binding_copies.ar — 束縛で写すか、写さずにそのまま使うか（speed_plan.md 3-3）
+# 誰とも共有していない値は写さない。辞書も同じ判定に入れ、ブロック式・内包の結果は一時の欄から取り出すようにした。
+# どちらも、写したときと見分けがつかない: 元を持つ者がいれば、後の書き換えが互いに見えない。フリーズの印・フックも同じ。
+from ...lib.check import check, check_eq
+
+class P:
+    mut x: int
+
+class Box:
+    mut d: dict[str, int]
+    mut ps: dict[str, P]
+
+mut frozen: list[int] = []
+
+class Hooked:
+    mut x: int
+    fn __freeze__(mut self) -> None:
+        frozen.append(self.x)
+        self.x = self.x + 100
+
+# ── 元を持つ者がいる辞書 ──
+fn shared_dicts() -> None:
+    mut d: dict[str, list[int]] = {"a": [1]}
+    let e = d
+    mut f = d
+    d["a"].append(2)
+    d["b"] = [3]
+    f["a"].append(9)
+    check_eq([str(d), str(e), str(f)], ["{'a': [1, 2], 'b': [3]}", "{'a': [1]}", "{'a': [1, 9]}"], "let and mut of a dict")
+    mut inner: dict[str, int] = {"k": 1}
+    let holder = [inner]
+    mut pair = (inner, 1)
+    mut box = Box(inner, {"p": P(1)})
+    mut rows: list[dict[str, int]] = []
+    rows.append(inner)
+    let nested = {"inner": inner}
+    inner["k"] = 2
+    check_eq([holder[0]["k"], pair[0]["k"], box.d["k"], rows[0]["k"], nested["inner"]["k"]], [1, 1, 1, 1, 1], "a dict inside other values")
+    let seen = box.ps
+    box.ps["p"].x = 5
+    check_eq([seen["p"].x, box.ps["p"].x], [1, 5], "a dict of a field")
+    mut key = P(1)
+    mut by_key: dict[P, int] = {key: 1}
+    let copied = by_key
+    by_key[P(2)] = 2
+    check_eq([len(copied), len(by_key), copied[P(1)]], [1, 2, 1], "instances as keys")
+
+# ── 作りたての辞書 ──
+fn make(let n: int) -> dict[str, P]:
+    mut d: dict[str, P] = {"a": P(n)}
+    d["b"] = P(n + 1)
+    return d
+
+fn make_let() -> dict[str, P]:
+    let d: dict[str, P] = {"a": P(7)}
+    return d
+
+mut kept: list[dict[str, P]] = []
+
+fn make_kept() -> dict[str, P]:
+    mut d: dict[str, P] = {"a": P(3)}
+    kept.append(d)
+    return d
+
+fn can_write(mut p: P) -> bool:
+    try:
+        p.x = 50
+    except TypeError as err:
+        check_eq(str(err), "cannot assign to immutable field 'x'", "the message")
+        return False
+    return True
+
+fn takes(let d: dict[str, P]) -> int:
+    mut c = d
+    c["a"].x = 40
+    return d["a"].x + c["a"].x
+
+fn fresh_dicts() -> None:
+    for k in range(2):
+        let d = make(k)
+        mut e = make(k + 10)
+        e["a"].x = 30
+        check_eq([d["a"].x, d["b"].x, e["a"].x, e["b"].x], [k, k + 1, 30, k + 11], "results of a function")
+        let g = make_kept()
+        kept[-1]["a"].x = 99
+        check_eq(g["a"].x, 3, "a result that is also kept")
+    check_eq([takes(make(1)), takes({"a": P(2)})], [41, 42], "fresh arguments")
+    mut h = make_kept()
+    check_eq([takes(h), h["a"].x], [43, 3], "an argument with another holder")
+    check_eq([can_write(P(1)), can_write(make(1)["a"])], [True, True], "instances of a fresh dict")
+
+# 関数の引数で写すときは、不変の印を解く（作りたての値も写しと同じ印になる）
+fn unfrozen_copy(let d: dict[str, P]) -> list[bool]:
+    mut out: list[bool] = []
+    mut c = d
+    for name in ["a"]:
+        mut p = c[name]
+        out.append(can_write(p))
+    return out
+
+fn unfrozen_list(let ps: list[P]) -> list[bool]:
+    mut c = ps
+    mut p = c[0]
+    return [can_write(p)]
+
+fn make_let_list() -> list[P]:
+    let ps = [P(7)]
+    return ps
+
+fn marks() -> None:
+    check_eq([unfrozen_copy(make(1)), unfrozen_copy(make_let())], [[True], [True]], "the marks of a fresh dict argument")
+    check_eq(unfrozen_list(make_let_list()), [True], "the marks of a fresh list argument")
+
+# ── フリーズのフック ──
+fn hooks() -> None:
+    let xs = [Hooked(1), Hooked(2)]
+    let d = {"a": Hooked(3), "b": Hooked(4)}
+    let t = (Hooked(5), 1)
+    check_eq(frozen, [1, 2, 3, 4, 5], "the hooks run in order")
+    check_eq([xs[0].x, d["b"].x, t[0].x], [101, 104, 105], "the hooks change the value")
+    mut source = [Hooked(6)]
+    let copy = source
+    check_eq([source[0].x, copy[0].x, frozen[-1]], [6, 106, 6], "the hook runs on the copy")
+    let mixed: list[Any] = [P(1), Hooked(7), P(2)]
+    check_eq([frozen[-1], len(mixed)], [7, 3], "a list of classes with and without the hook")
+    let deep = [[Hooked(8)]]
+    check_eq([frozen[-1], deep[0][0].x], [7, 8], "only one level runs the hook")
+
+# ── ブロック式・内包の結果 ──
+fn blocks() -> None:
+    mut outer = [1, 2]
+    let a = block ->list[int]:
+        outer.append(3)
+        block_return outer
+    outer.append(4)
+    check_eq([a, outer], [[1, 2, 3], [1, 2, 3, 4]], "block_return of a variable")
+    mut results: list[list[int]] = []
+    for k in range(3):
+        let ys = [k * 10 + j for j in range(2)]
+        mut zs = [j for j in ys if j > 0]
+        zs.append(-1)
+        let w = if k == 1 ->list[int]:
+            block_return outer
+        else:
+            block_return [k]
+        let m = match k ->list[int]:
+            case 0:
+                block_return ys
+            case _:
+                block_return zs
+        let squares = for j in ys ->list[int]:
+            loop_yield j * j
+        results.append(ys + zs + w + m + squares)
+    check_eq(results[0], [0, 1, 1, -1, 0, 0, 1, 0, 1], "turn 0")
+    check_eq(results[1], [10, 11, 10, 11, -1, 1, 2, 3, 4, 10, 11, -1, 100, 121], "turn 1")
+    check_eq(results[2], [20, 21, 20, 21, -1, 2, 20, 21, -1, 400, 441], "turn 2")
+    mut ps = [P(k) for k in range(2)]
+    let copies = [p for p in ps]
+    ps[0].x = 77
+    check_eq([copies[0].x, ps[0].x], [0, 77], "instances in a comprehension")
+    mut n = 0
+    let counted = while n < 3 ->list[int]:
+        n += 1
+        loop_yield n
+    let nothing = for j in range(0) ->Option[list[int]]:
+        loop_yield j
+    check_eq([counted, nothing is None], [[1, 2, 3], True], "while and an empty loop")
+
+gen pairs(let n: int) -> list[int]:
+    for k in range(n):
+        let xs = [k, k + 1]
+        yield [x * 2 for x in xs]
+
+shared_dicts()
+fresh_dicts()
+marks()
+hooks()
+blocks()
+check_eq(list(pairs(2)), [[0, 2], [2, 4]], "comprehensions in a generator")
+
+# 最上位も同じ
+mut top: dict[str, list[int]] = {"a": [1]}
+let top_copy = top
+top["a"].append(2)
+let comp = [len(v) for v in top.values()]
+check_eq([str(top_copy), str(comp)], ["{'a': [1]}", "[2]"], "top-level code")
+print("ok")

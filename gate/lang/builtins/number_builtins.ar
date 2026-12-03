@@ -1,0 +1,201 @@
+# number_builtins.ar — 数の変換・len・f-string などの組み込みを VM が番号で呼んでも、結果・誤り・同名の束縛が変わらない
+# （speed_plan.md 2-13）。コンパイル済みコードは gate/ffi/native_number_builtins.ar が同じ値を確かめる。
+from ...lib.check import check_eq
+
+class Text:
+    mut t: str
+
+    fn __str__(let self) -> str:
+        return "<" + self.t + ">"
+
+    fn __len__(let self) -> int:
+        return 42
+
+    fn __bool__(let self) -> bool:
+        return self.t != ""
+
+    fn __abs__(let self) -> int:
+        return 7
+
+# 静的な型が数のとき
+fn int_of_float(let x: float) -> int:
+    return int(x)
+
+fn num_conversions(let i: int, let x: float, let b: bool) -> list[str]:
+    let n = int(x) + 1
+    let f = float(i) / 2.0
+    mut z = int(b) + int(i)
+    z += int(float(i))
+    return [str(n), str(f), str(z), str(float(b)), str(bool(i)), str(bool(x)), str(bool(b)), str(b), str(x), str(i)]
+
+fn int_bits(let xs: list[float]) -> list[int]:
+    mut out: list[int] = []
+    for x in xs:
+        out.append(int(x))
+    return out
+
+# 文字列から
+fn int_of_str(let s: str) -> int:
+    return int(s)
+
+fn float_of_str(let s: str) -> float:
+    return float(s)
+
+fn sum_fields(let line: str) -> int:
+    mut t = 0
+    for w in line.split(","):
+        t += int(w)
+    return t
+
+# 静的な型の分からない値
+fn int_of(let x: Any) -> int:
+    return int(x)
+
+fn float_of(let x: Any) -> float:
+    return float(x)
+
+fn bool_of(let x: Any) -> bool:
+    return bool(x)
+
+fn str_of(let x: Any) -> str:
+    return str(x)
+
+fn fmt_of(let x: Any) -> str:
+    return f"[{x}]"
+
+fn fmt_spec(let x: float, let n: int) -> str:
+    return f"{x:.3f}|{n:5d}|{n}|{x}"
+
+fn len_of(let x: Any) -> int:
+    return len(x)
+
+fn abs_of(let x: Any) -> Any:
+    return abs(x)
+
+fn min_of(let a: Any, let b: Any) -> Any:
+    return min(a, b)
+
+fn max_list(let xs: Any) -> Any:
+    return max(xs)
+
+fn min3(let a: int, let b: int, let c: int) -> int:
+    return min(a, b, c) * 10 + max(a, b, c)
+
+fn lens(let s: str, let xs: list[int], let d: dict[str, int], let t: tuple[int, int], let st: set[int]) -> int:
+    return len(s) + 10 * len(xs) + 100 * len(d) + 1000 * len(t) + 10000 * len(st) + min(len(xs), 2)
+
+fn ord_chr(let s: str) -> list[str]:
+    mut out: list[str] = []
+    for c in s:
+        let n = ord(c)
+        out.append(chr(n + 1))
+    return out
+
+fn ord_of(let x: Any) -> int:
+    return ord(x)
+
+fn chr_of(let n: int) -> str:
+    return chr(n)
+
+fn sqrt_of(let x: Any) -> float:
+    return sqrt(x)
+
+fn shadowed_param(let int: float, let x: float) -> float:
+    return int + x
+
+# 関数の中の同名の関数
+fn shadowed_local(let x: int) -> str:
+    fn str(let n: int) -> str:
+        return "local"
+    return str(x)
+
+# 値として使う
+fn as_values(let xs: list[str]) -> list[int]:
+    let f = int
+    mut out: list[int] = []
+    for x in xs:
+        out.append(f(x))
+    return out
+
+# 失敗する呼び出しを関数の値にする
+fn bind_str(let f: function[str]->Any, let s: str) -> function[]->Any:
+    fn call() -> Any:
+        return f(s)
+    return call
+
+fn bind_int(let f: function[int]->Any, let n: int) -> function[]->Any:
+    fn call() -> Any:
+        return f(n)
+    return call
+
+fn bind_any(let f: function[Any]->Any, let x: Any) -> function[]->Any:
+    fn call() -> Any:
+        return f(x)
+    return call
+
+fn fails(let f: function[]->Any) -> str:
+    try:
+        f()
+    except ValueError as e:
+        return "ValueError: " + str(e)
+    except TypeError as e:
+        return "TypeError: " + str(e)
+    return "no error"
+
+# ── 数どうし ──
+check_eq(num_conversions(7, 2.75, True), ["3", "3.5", "15", "1.0", "True", "True", "True", "True", "2.75", "7"], "numbers")
+check_eq(num_conversions(0, -0.0, False), ["1", "0.0", "0", "0.0", "False", "False", "False", "False", "-0.0", "0"], "zeros")
+check_eq([int_of_float(2.9), int_of_float(-2.9), int_of_float(0.5)], [2, -2, 0], "int(float) truncates")
+check_eq(int_of_float(1e300), 9223372036854775807, "int(float) out of range")
+check_eq(int_of_float(-1e300), -9223372036854775807 - 1, "int(float) out of range (negative)")
+check_eq([int_of_float(float("nan")), int_of_float(float("inf"))], [0, 9223372036854775807], "int(nan), int(inf)")
+check_eq(int_bits([1.5, -0.25, 1e18]), [1, 0, 1000000000000000000], "int(float) in a loop")
+check_eq([bool_of(float("nan")), bool_of(0.0), bool_of(-0.0)], [True, False, False], "bool(float)")
+check_eq(min3(3, 1, 2), 13, "min and max of ints")
+
+# ── 文字列から ──
+check_eq([int_of_str("12"), int_of_str(" -7\n"), int_of_str("+3")], [12, -7, 3], "int(str)")
+check_eq([float_of_str("1.5"), float_of_str(" 2e3 "), float_of_str("-inf")], [1.5, 2000.0, float("-inf")], "float(str)")
+check_eq(sum_fields("1,20, 300"), 321, "int(str) in a loop")
+check_eq(fails(bind_str(int_of_str, "1.5")), "ValueError: invalid literal for int(): '1.5'", "int of a float text")
+check_eq(fails(bind_str(int_of_str, "")), "ValueError: invalid literal for int(): ''", "int of an empty text")
+check_eq(fails(bind_str(float_of_str, "x")), "ValueError: invalid literal for float(): 'x'", "float of a text")
+check_eq(fails(bind_str(sum_fields, "1,b,3")), "ValueError: invalid literal for int(): 'b'", "int(str) in a loop fails")
+
+# ── 型の分からない値 ──
+check_eq([int_of(3), int_of(3.9), int_of("4"), int_of(True)], [3, 3, 4, 1], "int(Any)")
+check_eq([float_of(3), float_of(3.5), float_of("4"), float_of(True)], [3.0, 3.5, 4.0, 1.0], "float(Any)")
+check_eq(fails(bind_any(int_of, [1])), "TypeError: int() argument must be a string or a number, not 'list'", "int(list)")
+check_eq(fails(bind_any(float_of, None)), "TypeError: float() argument must be a string or a number, not 'NoneType'", "float(None)")
+check_eq([bool_of(""), bool_of("a"), bool_of([]), bool_of([0]), bool_of(None), bool_of({1: 2}), bool_of((1, 2))],
+    [False, True, False, True, False, True, True], "bool(Any)")
+check_eq([bool_of(Text("")), bool_of(Text("x"))], [False, True], "__bool__")
+check_eq([str_of(1), str_of(-0.5), str_of("é"), str_of(True), str_of(None), str_of([1, "a"]), str_of(Text("q"))],
+    ["1", "-0.5", "é", "True", "None", "[1, 'a']", "<q>"], "str(Any)")
+check_eq([str_of(1e16), str_of(0.1 + 0.2), str_of(1e-5), str_of(-9223372036854775807 - 1)],
+    ["1e+16", "0.30000000000000004", "1e-05", "-9223372036854775808"], "str of numbers")
+check_eq([fmt_of(1), fmt_of(2.5), fmt_of("s"), fmt_of(None), fmt_of([1]), fmt_of(Text("q"))],
+    ["[1]", "[2.5]", "[s]", "[None]", "[[1]]", "[<q>]"], "f-string")
+check_eq(fmt_spec(1.5, 42), "1.500|   42|42|1.5", "f-string with specs")
+
+# ── len / abs / min / max / ord / chr / sqrt ──
+check_eq(lens("héllo", [1, 2, 3], {"a": 1}, (1, 2), {5}), 12137, "len")
+check_eq([len_of("日本"), len_of(b"abcd"), len_of(Text("x")), len_of(range(3))], [2, 4, 42, 3], "len(Any)")
+check_eq(fails(bind_any(len_of, 5)), "TypeError: object of type 'int' has no len()", "len(int)")
+check_eq([abs_of(-3), abs_of(-2.5), abs_of(True), abs_of(Text("z"))], [3, 2.5, 1, 7], "abs(Any)")
+check_eq(fails(bind_any(abs_of, "s")), "TypeError: bad operand type for abs(): 'str'", "abs(str)")
+check_eq([min_of(3, 2), min_of(2.5, 1), min_of(1, 2.5), min_of("b", "a")], [2, 1, 1, "a"], "min(Any, Any)")
+check_eq([max_list([1, 5, 3]), max_list([0.5, -1.0]), max_list([1, 2.5]), max_list(["a", "c"])], [5, 0.5, 2.5, "c"], "max(list)")
+check_eq(fails(bind_any(max_list, [])), "ValueError: max() iterable argument is empty", "max([])")
+check_eq(fails(bind_any(max_list, [1, "a"])), "TypeError: unsupported operand types for `Gt`: str and int", "max of mixed types")
+check_eq(ord_chr("aéz"), ["b", "ê", "{"], "ord and chr")
+check_eq(fails(bind_any(ord_of, "ab")), "TypeError: ord() expected a character, but string of length 2 found", "ord of two characters")
+check_eq(fails(bind_any(ord_of, 5)), "TypeError: ord() expected string of length 1, but int found", "ord(int)")
+check_eq(fails(bind_int(chr_of, -1)), "ValueError: chr() arg not in range(0x110000)", "chr(-1)")
+check_eq([sqrt_of(9), sqrt_of(2.25), sqrt_of(True)], [3.0, 1.5, 1.0], "sqrt(Any)")
+check_eq(fails(bind_any(sqrt_of, -1.0)), "ValueError: math domain error", "sqrt of a negative")
+
+# ── 同じ名前の束縛 ──
+check_eq(shadowed_param(1.5, 2.0), 3.5, "a parameter named int")
+check_eq(shadowed_local(3), "local", "a nested function named str")
+check_eq(as_values(["1", "22"]), [1, 22], "int as a value")

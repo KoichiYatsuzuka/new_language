@@ -1,0 +1,173 @@
+# try_table.ar — 例外の表（try の本体を命令の範囲で表す・speed_plan.md 3-12）の境目: 本体の入口の深さ、本体から抜ける道の
+# finally の写しで切れる範囲、例外の処理の中の印と範囲の順、ジェネレータの中断点。どれも変更前の exe でも同じ結果になる。
+from ...lib.check import check_eq
+
+fn boom(let x: int) -> int:
+    if x < 0:
+        raise ValueError("neg")
+    return x
+
+# 1. 式の途中（オペランドが 1 つ積まれた深さ）の try。呼んだ関数の中の例外を受けても、積んであった 100 は残る
+fn in_block(let x: int) -> int:
+    let t = 100 + block ->int:
+        try:
+            block_return boom(x)
+        except ValueError:
+            block_return -1
+    return t
+
+check_eq(in_block(5), 105, "1. block, no raise")
+check_eq(in_block(-5), 99, "1. block, raised in the callee")
+
+# 2. for の式の本体の try（入口の深さはコンパイルのときに分からない・積み場の長さを欄に書く）。積んであった [100] は残る
+fn in_loop_expr(let xs: list[int]) -> list[int]:
+    let out = [100] + for x in xs ->list[int]:
+        try:
+            loop_yield boom(x) * 2
+        except ValueError:
+            loop_yield -1
+    return out
+
+check_eq(in_loop_expr([1, -1, 3]), [100, 2, -1, 6], "2. for expression")
+
+# 3. break の道の finally の写しは、その try の外: 写しの中の例外は外側の try が受ける（内側の finally は 2 度走らない）
+fn finally_copy_raises(let n: int) -> list[str]:
+    mut log: list[str] = []
+    try:
+        for i in range(n):
+            try:
+                if i == 1:
+                    break
+                log.append("body" + str(i))
+            finally:
+                log.append("fin" + str(i))
+                if i == 1:
+                    raise KeyError("from finally")
+    except KeyError:
+        log.append("outer caught")
+    return log
+
+check_eq(finally_copy_raises(3), ["body0", "fin0", "fin1", "outer caught"], "3. finally copy on the break path")
+
+# 4. continue の道の写しの後も、本体の続きは両方の try の中（範囲が開き直る）
+fn reopen_after_escape(let xs: list[int]) -> list[str]:
+    mut log: list[str] = []
+    for x in xs:
+        try:
+            try:
+                if x == 0:
+                    continue
+                log.append("v" + str(boom(x)))
+            finally:
+                log.append("f")
+        except ValueError:
+            log.append("caught")
+    return log
+
+check_eq(reopen_after_escape([0, 1, -1]), ["f", "v1", "f", "f", "caught"], "4. body after a continue")
+
+# 5. return の道の写しの例外: 外側の try が受け、内側の try/except は受けない
+fn return_copy_raises() -> str:
+    try:
+        try:
+            try:
+                return "returned"
+            finally:
+                raise KeyError("fin")
+        except KeyError:
+            return "inner except"
+    except KeyError:
+        return "never"
+    return "end"
+
+fn return_copy_outer() -> str:
+    try:
+        try:
+            return "returned"
+        finally:
+            raise KeyError("fin")
+    except IndexError:
+        return "wrong"
+    return "end"
+
+check_eq(return_copy_raises(), "inner except", "5. the try/except around the try/finally catches it")
+mut five = ""
+try:
+    five = return_copy_outer()
+except KeyError as e:
+    five = "propagated " + str(e)
+check_eq(five, "propagated 'fin'", "5. not caught by an unrelated except")
+
+# 6. 例外の処理の中の try と、処理の中で出た例外（外側の try が受ける）
+fn handler_nesting(let k: int) -> str:
+    mut s = ""
+    try:
+        try:
+            raise ValueError("a")
+        except ValueError:
+            s += "h1"
+            try:
+                if k == 1:
+                    raise KeyError("b")
+                s += "-"
+            except KeyError:
+                s += "h2"
+            if k == 2:
+                raise IndexError("c")
+            s += "e"
+    except IndexError as e:
+        s += "outer:" + str(e)
+    return s
+
+check_eq(handler_nesting(0), "h1-e", "6. no inner raise")
+check_eq(handler_nesting(1), "h1h2e", "6. inner try inside the handler")
+check_eq(handler_nesting(2), "h1-outer:c", "6. raised in the handler, caught outside")
+
+# 7. 処理の中の try を抜けた後の素の raise は、外側で処理していた例外を投げ直す
+fn reraise_after_inner() -> str:
+    try:
+        try:
+            raise ValueError("outer")
+        except ValueError:
+            try:
+                raise KeyError("inner")
+            except KeyError:
+                pass
+            raise
+    except ValueError as e:
+        return "restored " + str(e)
+    except KeyError as e:
+        return "wrong " + str(e)
+    return "none"
+
+check_eq(reraise_after_inner(), "restored outer", "7. bare raise after an inner handler")
+
+# 8. ジェネレータ: 例外の処理の中の try の本体で止まったまま close() する
+mut gen_log: list[str] = []
+gen in_handler() -> int:
+    try:
+        raise ValueError("x")
+    except ValueError:
+        try:
+            yield 1
+            yield 2
+        finally:
+            gen_log.append("inner fin")
+    gen_log.append("after (wrong)")
+
+let g = in_handler()
+check_eq(g.next(), 1, "8. first value")
+g.close()
+check_eq(gen_log, ["inner fin"], "8. close runs the finally once")
+
+# 9. 呼び出しが本体の最後の命令でも受ける（例外の位置は呼び出しの命令）
+fn last_call(let x: int) -> int:
+    mut r = 0
+    try:
+        r = boom(x)
+    except ValueError:
+        r = -7
+    return r
+
+check_eq(last_call(-1), -7, "9. raise in the last call of the body")
+check_eq(last_call(4), 4, "9. no raise")

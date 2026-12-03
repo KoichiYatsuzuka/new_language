@@ -1,0 +1,43 @@
+# native_globals.ar — コンパイル済みコードがモジュールの const・大域を読む（speed_plan.md 2-14）
+# VM 側は gate/lang/variables/const_values.ar が同じ値を確かめる。
+import test_modules.native_globals_module as m
+from ..lib.check import check_eq
+
+check_eq(m.sums(), ["14", "-0.25", "-4.5", "1.0", "0.25", "9223372036854775807", "-7", "-3"], "numeric constants")
+check_eq(m.texts(), "abc2/-0.5/Truelbl", "constants in strings")
+check_eq(m.fold_like(), [True, False, True, True, True, True, True], "comparisons")
+check_eq([m.matches(2), m.matches(7), m.matches(3)], ["A", "B", "other"], "match on constants")
+check_eq([m.shadow_param(100), m.shadow_inner()], [107, 300], "names that hide a constant")
+check_eq([m.default_arg(), m.default_arg(1), m.default_arg(1, 2.0)], [6.75, 0.75, 3.0], "default arguments")
+check_eq(m.nested(), 17, "nested functions")
+check_eq(m.comp(), [0, 7], "loop expression")
+check_eq(m.gen_values(), [2, 7], "generator")
+check_eq([m.Box(2).area(), m.Box(2).total(), m.Box(2).total(5)], [17, 4, 7], "methods")
+check_eq(m.Item(1).scale(), -2.0, "trait default")
+check_eq([m.read_late(), m.late_twice()], [5, 10], "a constant declared later")
+
+check_eq([m.read_counter(), m.read_fn()], [12, 12], "global int")
+check_eq(m.read_level(4), 5.75, "global float")
+m.bump(6)
+check_eq([m.read_counter(), m.read_level(1)], [18, 3.75], "globals written by a function")
+check_eq([m.read_table(1), m.read_table(-1)], [11, 12], "global lists")
+check_eq([m.read_label(), m.read_class()], [True, 31], "global str and class")
+check_eq(m.builtin_values(1), ["'x'", "False"], "a builtin as a value")
+check_eq(m.sort_by([3, -1, -2]), [-1, -2, 3], "a builtin as key")
+check_eq(m.unary(3, 1.5), ["-3", "-1.5", "-4", "3", "-3.0", "6", "1.5"], "unary")
+
+# ── 取り込んだ側から書き換える・取り込んだ側から読む ──
+m.counter = 100
+m.level = 0.5
+check_eq([m.read_counter(), m.read_level(2)], [102, 0.75], "globals written by the importer")
+check_eq([m.A, m.B, m.H, m.ON, m.BIG], [2, 7, -0.5, True, 9223372036854775807], "constants read by the importer")
+check_eq([m.early, m.read_after_fail()], ["'AFTER' is not defined", 8], "read before the constant is bound")
+
+# ── 別のスレッド（インタープリタごとに大域の並びが違う）からも同じ値 ──
+mut mng = AsyncManager(num_thread=2)
+for k in range(3):
+    mng <- async->float:
+        block_return m.read_level(4) + float(m.read_table(0)) + m.sums_len()
+mng.wait_for_finish()
+check_eq([mng.error_list[0], mng.error_list[1], mng.error_list[2]], [None, None, None], "no task failed")
+check_eq([mng.results[0], mng.results[1], mng.results[2]], [19.75, 19.75, 19.75], "globals read in tasks")

@@ -1,0 +1,8 @@
+# py_declared_reads_runtime_error.ar — 注釈と違う値を Python の変数から読むと FfiTypeError（open_bugs.md の #21）
+#
+# 対になる正例: py_declared_reads.ar。以前は照合せず、`int` の型のまま str が入った。
+# expect-file: runtime FfiTypeError "python attribute `wrong_value` is declared `int` but is `str`"
+import[py] py_declared_reads_mod as pm
+
+mut n: int = pm.wrong_value
+print("unreachable:", n + 1)

@@ -1,0 +1,182 @@
+# native_bool_ops_module.ar — gate/ffi/native_bool_ops.ar のコンパイル済みモジュール（speed_plan.md 2-11）
+# 真偽を返す演算（比較・in・===・is T・match）を箱で受けない。
+
+trait Shape:
+    fn area(let self) -> float:
+        ...
+
+class Square(Shape):
+    mut w: float
+
+    fn area(let self) -> float:
+        return self.w * self.w
+
+class Disc(Shape):
+    mut r: float
+
+    fn area(let self) -> float:
+        return self.r * 3.0
+
+class Odd:
+    mut n: int
+
+    fn __eq__(self, let o: Odd) -> int:
+        return self.n - o.n
+
+class Named:
+    mut name: str
+    mut calls: int
+
+    fn __eq__(mut self, let o: Named) -> bool:
+        self.calls += 1
+        return self.name == o.name
+
+protocol HasArea:
+    fn area(let self) -> float:
+        ...
+
+enum Color:
+    RED = 1
+    GREEN = 2
+
+fn str_ops(let a: str, let b: str) -> list[bool]:
+    return [a == b, a != b, a < b, a <= b, a > b, a >= b, a in b, a not in b]
+
+fn str_branch(let a: str, let b: str) -> int:
+    mut r = 0
+    if a == b:
+        r += 1
+    if not a < b:
+        r += 2
+    if a in b and b != "abc":
+        r += 4
+    if a == "x" or b == "xyz":
+        r += 8
+    while r < 100 and a != b:
+        r += 50
+    return r
+
+fn bool_values(let a: str, let b: str) -> list[str]:
+    let e = a == b
+    mut n = a in b
+    let was = n
+    n = not n
+    let t = (e, n)
+    let c = if e ->str:
+        block_return "same"
+    else:
+        block_return "different"
+    return [str(e), str(was), str(n), str(t), c, str(a == b), str([a < b])]
+
+fn returns(let a: str, let b: str) -> bool:
+    return a == b
+
+fn in_containers(let k: int, let s: str) -> list[bool]:
+    let xs: list[int] = [1, 2, 3]
+    let d: dict[str, int] = {"a": 1, "b": 2}
+    let t = (1, 5)
+    return [k in xs, k not in xs, s in d, s not in d, k in t, s in ["a", "z"], k in {1: 2}]
+
+fn in_set(let k: int, let st: set[int]) -> bool:
+    return k in st
+
+fn lists_equal(let a: list[int], let b: list[int]) -> list[bool]:
+    return [a == b, a != b, a < b]
+
+fn named_equal(mut a: Named, mut b: Named) -> list[str]:
+    let e = a == b
+    mut r = "n"
+    if a == b:
+        r = "y"
+    return [str(e), r, str(a.calls)]
+
+# `bool` でない値を返す `__eq__`: 値として使えばその値、条件の中ではその真偽
+fn odd_equal(let a: Odd, let b: Odd) -> list[str]:
+    let e = a == b
+    mut r = "f"
+    if a == b:
+        r = "t"
+    if not (a == b):
+        r += "n"
+    return [str(e), r]
+
+fn same_object(mut a: Named, mut b: Named) -> list[bool]:
+    return [a === b, a === a]
+
+fn instances_equal(let a: Square, let b: Square) -> list[bool]:
+    return [a == b, a != b]
+
+fn nan_ops(let a: float) -> list[bool]:
+    let xs: list[float] = [a]
+    return [xs[0] == xs[0], xs[0] != xs[0], a == a, [a] == [a]]
+
+fn colors(let c: Color) -> list[bool]:
+    return [c == Color.RED, c != Color.RED, c == Color.GREEN]
+
+# ── is T ──
+fn kind(let s: Shape) -> str:
+    if s is Square:
+        return "square"
+    elif s is Disc:
+        return "disc"
+    return "other"
+
+fn kinds(let ss: list[Shape]) -> list[str]:
+    mut out: list[str] = []
+    for s in ss:
+        let q = s is Square
+        out.append(str(q) + str(s is not Square) + str(s is Shape) + str(s is HasArea))
+    return out
+
+fn any_kind(let x: Any) -> str:
+    match x:
+        is int:
+            return "int"
+        is float:
+            return "float"
+        is str:
+            return "str"
+        is bool:
+            return "bool"
+        is list:
+            return "list"
+        is dict:
+            return "dict"
+        is Square:
+            return "Square"
+        is HasArea:
+            return "HasArea"
+    return "other"
+
+fn any_test(let x: Any) -> list[bool]:
+    return [x is int, x is not int, x is str, x is Square, x is Shape]
+
+fn match_text(let s: str) -> str:
+    let r = match s ->str:
+        case "a":
+            block_return "first"
+        case "b":
+            block_return "second"
+        case _:
+            block_return "rest"
+    return r
+
+fn match_any(let x: Any) -> str:
+    match x:
+        case 1:
+            return "one"
+        case "a":
+            return "a"
+        case None:
+            return "none"
+        case _:
+            return "rest"
+
+fn count_matches(let words: list[str], let w: str) -> int:
+    mut n = 0
+    for x in words:
+        if x == w:
+            n += 1
+        elif x in w:
+            n += 100
+    return n

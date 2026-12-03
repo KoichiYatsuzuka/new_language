@@ -56,9 +56,16 @@ class Config:
 | フィールド種別 | キーワード | 意味 |
 |---|---|---|
 | `FieldKind::Mut` | `mut` | 可変インスタンス変数。`__init__` 後も再代入可能 |
-| `FieldKind::Let` | `let` | 不変インスタンス変数。`__init__` 内でのみ代入可能 |
+| `FieldKind::Let` | `let` | 不変インスタンス変数。`__init__` 内でのみ代入可能。**中身も書き換えられない**（下の「`let` フィールドの中身」） |
 | `FieldKind::Const` | `const` | クラス変数。全インスタンスで共有。代入不可（静的エラー `AssignToConst`） |
 | `FieldKind::StaticMut` | `static mut` | 可変クラス変数。全インスタンスで共有 |
+
+**`let` フィールドの中身**も不変（embedded_let_plan.md D-1・2026-12-03）: 根の変数が `mut` でも、`let` フィールドの先の
+代入（`p.a.x = ..`・`p.items[0] = ..`・複合代入）と書き換えるメソッド（`p.items.append(..)`・`mut self` のメソッド
+`p.a.bump()`）は静的エラー `cannot modify the contents of immutable field 'a' of class 'P'`（`ModifyLetField`）、`mut` の
+仮引数に渡すのは `CallMutParamWithImmutableArg`。メソッドの中（`self.a.x = ..`）と、`__init__` の中で最初に代入した後も同じ。
+読む・写しを作る（`mut w = p.a`）・`let` の仮引数に渡すのは通る（`gate/lang/classes/let_field_contents.ar`）。
+⚠ 実行時はまだ見ない（`Any` を通した書き換えは通る・embedded_let_plan.md 3-2）。
 
 **`const` は値ごと不変**（クラス・trait・enum のメンバー・モジュールの `const` のどれでも同じ）。
 書き換えられるかは**型ではなく属性**（`const` / `let` / `mut`）で決まる
@@ -109,8 +116,8 @@ class EditorConfig:
 
 ## 自動生成 `__init__`
 
-`__init__` を手動定義しなかった場合、すべてのフィールド引数を受け取る  
-`__init__` が自動生成されます。
+すべてのフィールドを引数に受け取る `__init__` が自動生成されます（デフォルトコンストラクタ）。同じシグネチャの
+`__init__` を書いた場合だけは生成しません（下の規則 4）。
 
 ```ar
 class Vec3:
@@ -127,6 +134,14 @@ let v = Vec3(1.0, 2.0, 3.0)
 1. `mut`/`let` フィールドを宣言順に引数として追加
 2. フィールドと同名の引数を `self.field = arg` で初期化
 3. trait から継承したフィールドも含まれる
+4. **シグネチャが一致する `__init__` を書いたら生成しない**: 書いた `__init__` が、フィールドを宣言順に（trait のフィールドが先）
+   受け取る呼び出しと**見分けられない**とき。見分けられないのは、引数の数が同じで、どの位置の型も同じか、オーバーロードの選び方で
+   区別できない組（容器の外側の種類が同じ `list[PeakSet]` と `list[list[float]]`・注釈の無い仮引数・`Any`・`Union` のどれかがそうなる型）。
+   比べるのは型だけで、仮引数の名前と `let` / `mut` は問わない。型は綴りではなく型で比べる（`Union[int, str]` と `Union[str, int]`、
+   `Option[int]` と `Union[int, None]` は同じ）。後ろに既定値つきの仮引数を足した `__init__` も一致とみなす（同じ実引数で呼べるため）。
+   生成しても、同じ実引数では先に書いた `__init__` が選ばれて呼ばれないため。見分けられる `__init__` だけなら、自動生成のものも
+   オーバーロードとして並ぶ（`gate/lang/classes/init_signature_match.ar`）。⚠ 違うクラス・trait どうしは構文だけでは決められない
+   ので生成し、重なるなら型検査の `OverloadNotDistinguishable` が知らせる
 
 ---
 
@@ -158,7 +173,9 @@ class BankAccount:
 | `private` | 同じクラスのメソッド内のみ |
 | `protected` | 同じクラスまたは継承した trait を実装したクラス |
 
-**実行時の検査**: `Interpreter.current_class` と `field_access`/`method_access` マップを照合。  
+**検査**: 書いたアクセス（`obj.x`・`obj.m()`）は型検査が確かめます（違反は静的な誤り）。実行時に見るのは、名前を文字列で
+渡す `getattr` / `hasattr` / `setattr` だけです。今走っている関数のクラスの文脈（メソッドは受け手のクラス、メソッドの中で
+定義した関数は定義したときのクラス、静的メソッドはクラス経由で呼んだクラス）と `field_access`/`method_access` マップを照合し、
 違反は `AccessError` を送出します。
 
 ---

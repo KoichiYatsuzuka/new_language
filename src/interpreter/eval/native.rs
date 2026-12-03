@@ -236,7 +236,7 @@ impl Interpreter {
                 // 1 回の参照で取り出す）。⚠ 以前は例外を印のときだけ見ていて、`int` を返す関数（`_tl` の包みが生の `-2` を
                 // 整数として箱に入れる）の例外が消え、`-2` が値として返っていた。メソッドの入口
                 // （`native_api::try_dispatch_native_method`）は元から状態を見ている
-                if let Some(err) = crate::interpreter::native_api::take_error_or_raise() {
+                if let Some(err) = crate::interpreter::native_api::take_error() {
                     crate::interpreter::native_api::abort_native_call(is_outermost);
                     return Err(err);
                 }
@@ -568,7 +568,7 @@ impl Interpreter {
                 // 1 回の参照で取り出す）。⚠ 以前は例外を印のときだけ見ていて、`int` を返す関数（`_tl` の包みが生の `-2` を
                 // 整数として箱に入れる）の例外が消え、`-2` が値として返っていた。メソッドの入口
                 // （`native_api::try_dispatch_native_method`）は元から状態を見ている
-                if let Some(err) = crate::interpreter::native_api::take_error_or_raise() {
+                if let Some(err) = crate::interpreter::native_api::take_error() {
                     crate::interpreter::native_api::abort_native_call(is_outermost);
                     return Err(err);
                 }

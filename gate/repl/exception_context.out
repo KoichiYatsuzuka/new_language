@@ -1,0 +1,13 @@
+try:
+    raise ValueError("first")
+except ValueError as e:
+    print(e.code_context)
+let unrelated = 1
+try:
+    raise KeyError("second")
+except KeyError as e:
+    print(e.code_context)
+2 try:
+    raise ValueError("third")
+except ValueError as e:
+    print(e.line, e.code_context)

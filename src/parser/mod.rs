@@ -346,6 +346,15 @@ impl Parser {
         std::mem::take(&mut self.module_cache)
     }
 
+    /// このパーサの node-id を、**どの注釈表にも載らない範囲**（2^31 から）で振る（known_bugs.md #50）。
+    ///
+    /// 処理系が内部で読む Arrow のコード（前置き・組み込みのクラス・デバッガの式）は型検査を通らず、実行するプログラムの注釈表で
+    /// コンパイルされる。番号が 1 からだと、プログラムの先頭の式の注釈（型・「不変の経路」の印など）を取り違える。
+    /// ⚠ パースを始める前に呼ぶこと。
+    pub(crate) fn use_detached_node_ids(&mut self) {
+        self.node_counter.set(1 << 31);
+    }
+
     /// パース中に集めた trait の宣言情報（タスク 2-4）。
     ///
     /// ⚠ 展開器がクラス本体の仕上げ（`finalize_class_body`）を走らせるのに要る。

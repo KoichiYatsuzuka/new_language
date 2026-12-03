@@ -1,0 +1,7 @@
+# joined_types.ar — 取り込んだモジュールの中で、同じクラスの値を混ぜたリスト・辞書・連結の型（known_bugs.md #61）
+# 以前は、関数の戻り値の注釈の `V` とクラスの修飾名が別の型として和になり、要素の属性が静的な誤りになった（そのファイルを直接実行すると通る）。
+import joined_types_module as m
+from ..lib.check import check_eq
+
+check_eq(m.mixed(m.V(10.0)), [10.0, 2.0, 9.0, 3.0, 10.0, 6.0, 7.0, 4.0, 5.0, 3.0, 10.0], "mixed")
+check_eq([v.x for v in m.typed()], [1.0, 2.0], "typed")

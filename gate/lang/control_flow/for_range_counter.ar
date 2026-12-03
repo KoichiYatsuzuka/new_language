@@ -1,0 +1,124 @@
+# for_range_counter.ar — `for t in range(..)` をリストを作らずに数の欄で回す（speed_plan.md 3-8 の `ForRangePrep` / `ForRange`）
+# 結果は `range(..)` のリストを回したときと同じこと: 刻み（正・負・1 以外）・空・`break` / `continue`・本体でループ変数を
+# 書き換える・入れ子・`for` 式・内包・ジェネレータ・最上位・i64 の端。`range(1000000000000)` を途中で抜けても止まらない
+# （known_bugs.md #55: 以前は回る前に全部の数のリストを作り、プロセスごと落ちた）。刻み 0 は `ValueError`（#72・CPython と同じ）。
+from ...lib.check import check_eq, check
+
+fn sum_to(let n: int) -> int:
+    mut s = 0
+    for i in range(n):
+        s += i
+    return s
+
+fn collect(let a: int, let b: int, let c: int) -> list[int]:
+    mut out: list[int] = []
+    for i in range(a, b, c):
+        out.append(i)
+    return out
+
+fn collect2(let a: int, let b: int) -> list[int]:
+    mut out: list[int] = []
+    for i in range(a, b):
+        out.append(i)
+    return out
+
+fn skip_and_stop() -> int:
+    mut s = 0
+    for i in range(100):
+        if i == 7:
+            break
+        if i % 2 == 0:
+            continue
+        s += i
+    return s
+
+fn rebind_target() -> int:
+    mut s = 0
+    for mut i in range(4):
+        i = i * 10
+        s += i
+    return s
+
+fn nested(let n: int) -> int:
+    mut s = 0
+    for i in range(n):
+        for j in range(i, n):
+            s += i * 10 + j
+    return s
+
+fn first_over(let limit: int) -> int:
+    for j in range(1000000000000):
+        if j > limit:
+            return j
+    return -1
+
+fn squares(let n: int) -> list[int]:
+    return [i * i for i in range(n)]
+
+fn shifted(let n: int) -> list[int]:
+    let xs = for i in range(n) ->list[int]:
+        loop_yield i + 100
+    return xs
+
+fn until_big(let n: int) -> list[int]:
+    let r = for i in range(n) ->list[int]:
+        if i * i > 10:
+            break
+        loop_yield i
+    return r
+
+gen doubles(let n: int) -> int:
+    for i in range(n):
+        yield i * 2
+
+fn near_limits() -> list[int]:
+    mut out: list[int] = []
+    for i in range(9223372036854775805, 9223372036854775807):
+        out.append(i - 9223372036854775800)
+    for i in range(-9223372036854775806, -9223372036854775808, -1):
+        out.append(i + 9223372036854775800)
+    for i in range(9223372036854775800, 9223372036854775807, 4):
+        out.append(i - 9223372036854775800)
+    return out
+
+fn step_zero(let c: int) -> str:
+    try:
+        for i in range(0, 3, c):
+            return "ran"
+        return "empty"
+    except ValueError as e:
+        return str(e)
+
+mut k = 0
+while k < 2:
+    check_eq(sum_to(10), 45, "range(n)")
+    check_eq(sum_to(0), 0, "range(0) is empty")
+    check_eq(sum_to(-3), 0, "range(-3) is empty")
+    check_eq(collect(10, 0, -3), [10, 7, 4, 1], "negative step")
+    check_eq(collect(0, 10, 4), [0, 4, 8], "step 4")
+    check_eq(collect(5, 5, 1), [], "start == stop")
+    check_eq(collect(0, 5, -1), [], "negative step away from stop")
+    check_eq(collect2(-2, 2), [-2, -1, 0, 1], "range(a, b)")
+    check_eq(collect(0, 5, 1), list(range(0, 5, 1)), "the same numbers as the list of range")
+    check_eq(collect(7, -8, -5), list(range(7, -8, -5)), "the same numbers as the list of range (negative)")
+    check_eq(skip_and_stop(), 9, "break and continue")
+    check_eq(rebind_target(), 60, "rebinding the loop variable does not move the counter")
+    check_eq(nested(3), 48, "nested counters with a bound from the outer loop")
+    check_eq(first_over(5), 6, "leaving a huge range early (#55)")
+    check_eq(squares(5), [0, 1, 4, 9, 16], "comprehension")
+    check_eq(shifted(3), [100, 101, 102], "for expression with loop_yield")
+    check_eq(until_big(10), [0, 1, 2, 3], "for expression left with break")
+    check_eq(list(doubles(4)), [0, 2, 4, 6], "generator")
+    check_eq(near_limits(), [5, 6, -6, -7, 0, 4], "counters next to the i64 limits stop without overflowing")
+    check_eq(step_zero(0), "range() arg 3 must not be zero", "step 0 is a ValueError (#72)")
+    check_eq(step_zero(1), "ran", "step 1")
+    k += 1
+
+# 最上位の `for`
+mut top: list[int] = []
+for i in range(3):
+    top.append(i)
+for i in range(2, -1, -1):
+    top.append(i)
+check_eq(top, [0, 1, 2, 2, 1, 0], "top-level for")
+check(len(range(4)) == 4, "range(..) is still a list outside for")

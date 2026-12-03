@@ -1,0 +1,18 @@
+# annotations_across_blocks.in — 対話 REPL: 前のブロックの関数を後のブロックで初めて呼んでも、後のブロックの式の注釈を取り違えない
+# （known_bugs.md #50。以前は式の番号がブロックごとに 1 から振り直され、let self の複製が省かれて 11 になっていた）。
+##REPL_EXEC##
+fn run(mut p: P) -> int:
+    return p.probe(p)
+
+class P:
+    mut v: int
+    fn probe(let self, mut other: P) -> int:
+        other.v += 10
+        return self.v
+##REPL_EXEC##
+mut a = P(1)
+##REPL_EXEC##
+fn show(let q: P, mut r: P) -> int:
+    return q.probe(r)
+print(run(a), a.v)
+##REPL_EXEC##

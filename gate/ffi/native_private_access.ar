@@ -25,6 +25,8 @@ check("private field written through a private method", v.level_of(), 3)
 check("method called from the interpreter", v.rotate(), 320)
 mut vs = [m.Vault(1, 0, 0), m.Vault(2, 0, 0)]
 check("call by name", m.rotate_all(vs), 8 + 16)
+mut au = m.Auditor(5, 0)
+check("getattr of a private field from another class's method", au.audit(v), 325)
 
 # ── 出力を照らす ──
 check_output([
@@ -32,5 +34,6 @@ check_output([
     "private field written through a private method OK",
     "method called from the interpreter OK",
     "call by name OK",
+    "getattr of a private field from another class's method OK",
     "",
 ], "native_private_access")

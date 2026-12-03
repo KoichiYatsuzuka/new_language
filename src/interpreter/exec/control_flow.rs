@@ -36,14 +36,14 @@ impl Interpreter {
                 Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(values))))
             }
             Value::Str(s) => {
-                let chars: Vec<Value> = s.chars().map(|c| Value::str(c.to_string())).collect();
+                let chars: Vec<Value> = s.chars().map(|c| Value::char_str(c)).collect();
                 Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(chars))))
             }
             // バイト列は 0〜255 の整数（3-1・列への展開 `drain_iterable` もこの関数を通る）
             Value::Bytes(b) => Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(
                 b.iter().map(|&c| Value::Int(c as i64)).collect(),
             )))),
-            Value::Set(items) => Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items.borrow().clone())))),
+            Value::Set(items) => Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items.borrow().to_vec())))),
             Value::FrozenSet(items) => Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items.to_vec())))),
             Value::Tuple(td) => Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(td.all_values().to_vec())))),
             // ★ 辞書の反復は**キー**を返す（Python と同じ既定）。

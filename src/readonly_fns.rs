@@ -11,15 +11,19 @@
 // 関数が「読むだけ」である条件（1 つでも外れたら入れない。**分からないものは入れない**）:
 //   1. `fn`（`gen`・`meta`・抽象・本体の無い宣言・デコレータつきは除く）
 //   2. `mut` の仮引数（`mut self` を含む）が無い — 書き換えうる別の経路を持たない（`a.peek(a)` の形を除く）
-//   3. 戻り値の型が `int` / `float` / `bool` / `str` / `None` — 受けた値の中身をそのまま返さない
+//   3. 戻り値の型が `int` / `float` / `bool` / `str` / `None` — 受けた値の中身をそのまま返さない。または**数だけのクラス**
+//      （[`is_scalar_class`]・speed_plan.md 2-6）で、`return` が全部そのような生成 `C(..)` — 新しい物で、中身は数・文字列だけ
 //   4. 本体の文が、宣言・ローカルへの代入・制御構文・`return` / `raise` / `break` / `continue` だけ
 //      （属性・添字への代入、`static`、`freeze`、`yield`、入れ子の定義、非同期の投入、イベントの購読は除く）
 //   5. 本体の呼び出しが、読むだけの名前・書き換えない組み込み関数・書き換えない組み込み型のメソッドだけ
-//      （関数の値の呼び出し・クラスの生成・ローカルに隠された名前・知らない名前は除く）
+//      （関数の値の呼び出し・数だけのクラスでない生成・ローカルに隠された名前・知らない名前は除く）
 //   6. `===`（同一性の比較）を使わない — 受けた値が写しかどうかを見分けられる
 // 演算子・添字・`for`・`str()` などが呼ぶ特殊メソッド（`__add__`・`__eq__`・`__str__`…）は名前に現れないので、
 // **利用者が定義した特殊メソッド（`__init__` を除く）が全部読むだけ**のときだけ、どの関数も読むだけとみなす
-// （1 つでも外れれば集合は空）。
+// （1 つでも外れれば集合は空）。⚠ 以前は `__add__` が新しい `Vec2(..)` を返すだけで外れ、演算子を持つプログラムの全部の関数で
+// 複製を省けなかった（speed_plan.md 2-6 で 3 と 5 に数だけのクラスの生成を足した）。
+// ⚠ モジュールの最上位で関数・クラスの定義**でない**束縛（`let f = g`・`from m import g as f`・`enum`・`new_type`）に使われた
+// 名前の呼び出し `f(..)` は、読むだけとみなさない（名前から呼び先が決まらない）。
 //
 // ⚠ 呼ばれている間に**別のスレッド**（非同期タスク）が同じ値を書き換える場合は、この解析では防げない。
 //   使う側が、走っているタスクが無いときだけ複製を省く（同 D-7・D-8）。
@@ -98,11 +102,22 @@ pub fn analyze(stmts: &[Stmt]) -> ReadonlyFns {
     let mut blocked: HashSet<String> = HashSet::new();
     collect_defs(stmts, &mut defs, &mut blocked);
 
+    let mut other_names: HashSet<String> = HashSet::new();
+    collect_other_bindings(stmts, &mut other_names);
+    let mut classes: HashMap<&str, bool> = HashMap::new();
+    collect_scalar_classes(stmts, &mut classes);
+
     let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
     for (i, d) in defs.iter().enumerate() {
         by_name.entry(d.name).or_default().push(i);
     }
-    // 利用者が定義した特殊メソッド（`__init__` は生成のときだけ走る。生成は条件 5 で除いている）
+    // 数だけのクラスの名前（同じ名前の定義が全部そうで、関数・ほかの束縛の名前でもないもの）
+    let classes: HashSet<&str> = classes
+        .into_iter()
+        .filter(|(n, ok)| *ok && !by_name.contains_key(n))
+        .map(|(n, _)| n)
+        .collect();
+    // 利用者が定義した特殊メソッド（`__init__` は生成のときだけ走る。合成した `__init__` のほかの生成は条件 5 で除いている）
     let dunders: Vec<&str> = by_name
         .keys()
         .copied()
@@ -115,7 +130,7 @@ pub fn analyze(stmts: &[Stmt]) -> ReadonlyFns {
     // 最大の集合から始めて、条件を満たさない名前を外していく（不動点。再帰・相互再帰は「読むだけ」と仮定して始まる）
     let mut names: HashSet<&str> = by_name
         .iter()
-        .filter(|(n, idxs)| !blocked.contains(**n) && idxs.iter().all(|&i| signature_ok(&defs[i])))
+        .filter(|(n, idxs)| !blocked.contains(**n) && idxs.iter().all(|&i| signature_ok(&defs[i], &classes)))
         .map(|(n, _)| *n)
         .collect();
     loop {
@@ -124,7 +139,9 @@ pub fn analyze(stmts: &[Stmt]) -> ReadonlyFns {
         names.retain(|n| {
             by_name[n].iter().all(|&i| {
                 let d = &defs[i];
-                let mut ctx = Ctx { readonly: &snapshot, locals: HashSet::new(), user_iter, writable: HashSet::new() };
+                let returns_new = d.return_type.is_some_and(|t| classes.contains(t));
+                let mut ctx =
+                    Ctx { readonly: &snapshot, classes: &classes, other: &other_names, locals: HashSet::new(), user_iter, writable: HashSet::new(), returns_new };
                 ctx.declare_params(d.params);
                 collect_locals(d.body, &mut ctx.locals);
                 ctx.stmts_ok(d.body)
@@ -153,7 +170,8 @@ pub fn analyze(stmts: &[Stmt]) -> ReadonlyFns {
                             return false;
                         }
                         let writable = d.params.iter().filter(|p| p.mutable).map(|p| p.name.clone()).collect();
-                        let mut ctx = Ctx { readonly: &names, locals: HashSet::new(), user_iter, writable };
+                        let mut ctx =
+                            Ctx { readonly: &names, classes: &classes, other: &other_names, locals: HashSet::new(), user_iter, writable, returns_new: false };
                         ctx.declare_params(d.params);
                         collect_locals(d.body, &mut ctx.locals);
                         ctx.stmts_ok(d.body)
@@ -181,10 +199,67 @@ fn confined_signature_ok(d: &Def<'_>) -> bool {
 }
 
 /// 条件 1〜3（本体を見ずに決まるもの）。
-fn signature_ok(d: &Def<'_>) -> bool {
+fn signature_ok(d: &Def<'_>, classes: &HashSet<&str>) -> bool {
     !d.excluded
         && d.params.iter().all(|p| !p.mutable && !p.variadic)
-        && d.return_type.is_some_and(|t| SCALAR_RETURN_TYPES.contains(&t))
+        && d.return_type.is_some_and(|t| SCALAR_RETURN_TYPES.contains(&t) || classes.contains(t))
+}
+
+/// 「数だけのクラス」: 基底もデコレータもテンプレートも無く、インスタンスのフィールドが全部数・真偽値・文字列で、`__init__` が
+/// パーサの合成したもの 1 つだけ（`crate::interpreter::value::synthesized_init_fields`）。生成は利用者のコードを走らせず
+/// （仮引数への `__cast__` は特殊メソッドの条件が見る）、できた物は受けた値の中身を指さない。
+fn is_scalar_class(body: &[Stmt]) -> bool {
+    use crate::ast::FieldKind;
+    const SCALARS: &[&str] = &["int", "float", "bool", "str"];
+    let mut inits = 0;
+    body.iter().all(|s| match s {
+        Stmt::Field { kind: FieldKind::Mut | FieldKind::Let, type_ann, .. } => {
+            SCALARS.contains(&crate::ast::c_abi_base_type(type_ann).unwrap_or(type_ann.as_str()))
+        }
+        Stmt::FnDef { name, params, body, .. } if name == "__init__" => {
+            inits += 1;
+            crate::interpreter::value::synthesized_init_fields(params, body).is_some()
+        }
+        _ => true,
+    }) && inits == 1
+}
+
+/// プログラム中のクラスの名前と、その名前の定義が全部「数だけのクラス」か。
+fn collect_scalar_classes<'a>(stmts: &'a [Stmt], out: &mut HashMap<&'a str, bool>) {
+    for s in stmts {
+        match s {
+            Stmt::ClassDef { name, template_params, bases, decorators, body, .. } => {
+                let ok = template_params.is_empty() && bases.is_empty() && decorators.is_empty() && is_scalar_class(body);
+                *out.entry(name).or_insert(true) &= ok;
+            }
+            Stmt::TraitDef { name, .. } | Stmt::ProtocolDef { name, .. } => {
+                out.insert(name, false);
+            }
+            Stmt::Import { body, .. } | Stmt::FromImport { body, .. } => collect_scalar_classes(body, out),
+            _ => {}
+        }
+    }
+}
+
+/// モジュールの最上位の、関数・クラスの定義でない束縛の名前（別名をつけた `from .. import` を含む）。
+fn collect_other_bindings(stmts: &[Stmt], out: &mut HashSet<String>) {
+    use crate::decl_names::DeclOrigin as D;
+    for s in stmts {
+        match s {
+            Stmt::Import { body, .. } => collect_other_bindings(body, out),
+            Stmt::FromImport { body, names, .. } => {
+                collect_other_bindings(body, out);
+                out.extend(names.iter().filter(|(n, alias)| alias.as_ref().is_some_and(|a| a != n)).filter_map(|(_, a)| a.clone()));
+            }
+            _ => {}
+        }
+        crate::decl_names::each_declared_name(s, &mut |name, origin, _| match origin {
+            D::Fn | D::Gen | D::Class | D::Trait | D::Protocol | D::FromImport | D::Import => {}
+            D::Let | D::Mut | D::Static | D::TupleLet | D::TupleMut | D::Enum | D::NewType => {
+                out.insert(name.to_string());
+            }
+        });
+    }
 }
 
 /// プログラム中の関数の定義を全部集める（クラス・trait・取り込んだモジュール・関数の本体の中の入れ子も）。
@@ -271,12 +346,18 @@ fn collect_locals(stmts: &[Stmt], out: &mut HashSet<String>) {
 struct Ctx<'a> {
     /// 今の時点で読むだけと仮定している名前。
     readonly: &'a HashSet<&'a str>,
+    /// 数だけのクラスの名前（生成してよい）。
+    classes: &'a HashSet<&'a str>,
+    /// 関数・クラスの定義でない最上位の束縛の名前（`f(..)` の呼び先が決まらない）。
+    other: &'a HashSet<String>,
     /// この関数の仮引数とローカルの名前（同じ名前の関数を隠す）。
     locals: HashSet<String>,
     /// プログラムが `__iter__` / `__next__` を定義しているか（`for` が利用者のコードを走らせうる）。
     user_iter: bool,
     /// 属性・添字への代入の先として認める根の名前（4-6: この関数の `mut` 仮引数）。読むだけの判定では空。
     writable: HashSet<String>,
+    /// 戻り値の型が数だけのクラス（`return` は生成だけ）。
+    returns_new: bool,
 }
 
 impl Ctx<'_> {
@@ -299,7 +380,10 @@ impl Ctx<'_> {
             // 代入はローカルへだけ（大域・外側の変数を書き換えない）
             Stmt::Assign { name, value, .. } => self.locals.contains(name) && self.expr_ok(value),
             Stmt::CompoundAssign { name, value, .. } => self.locals.contains(name) && self.expr_ok(value),
-            Stmt::Return(e, _) => e.as_ref().is_none_or(|e| self.expr_ok(e)),
+            Stmt::Return(e, _) => match e {
+                Some(e) => self.expr_ok(e) && (!self.returns_new || self.is_new_scalar_object(e)),
+                None => true,
+            },
             Stmt::BlockReturn(e, _) | Stmt::LoopYield(e, _) => self.expr_ok(e),
             // 属性・添字への代入は、自分の `mut` 仮引数を根にした経路へだけ（4-6。読むだけの判定では `writable` が空）
             Stmt::AttrAssign { target, value, .. } | Stmt::AttrCompoundAssign { target, value, .. } => {
@@ -351,6 +435,17 @@ impl Ctx<'_> {
         }
     }
 
+    /// 呼び出しの名前が、ローカルにもほかの最上位の束縛にも隠されていないか。
+    fn names_a_definition(&self, name: &str) -> bool {
+        !self.locals.contains(name) && !self.other.contains(name)
+    }
+
+    /// 数だけのクラスの生成 `C(..)`。
+    fn is_new_scalar_object(&self, e: &Expr) -> bool {
+        matches!(e, Expr::Call { func, .. } if matches!(func.as_ref(),
+            Expr::Ident { name, .. } if self.names_a_definition(name) && self.classes.contains(name.as_str())))
+    }
+
     fn args_ok(&self, args: &[CallArg]) -> bool {
         args.iter().all(|a| match a {
             CallArg::Positional(e) | CallArg::Keyword { value: e, .. } => self.expr_ok(e),
@@ -390,8 +485,10 @@ impl Ctx<'_> {
                 match func.as_ref() {
                     // 名前の呼び出し: ローカルに隠されていない、読むだけの名前か、書き換えない組み込み関数
                     Expr::Ident { name, .. } => {
-                        !self.locals.contains(name)
-                            && (self.readonly.contains(name.as_str()) || READONLY_BUILTIN_FNS.contains(&name.as_str()))
+                        self.names_a_definition(name)
+                            && (self.readonly.contains(name.as_str())
+                                || self.classes.contains(name.as_str())
+                                || READONLY_BUILTIN_FNS.contains(&name.as_str()))
                     }
                     // メソッドの呼び出し: 読むだけの名前か、書き換えない組み込み型のメソッド
                     Expr::Attr { object, attr, .. } => {
@@ -443,103 +540,5 @@ fn is_readonly_builtin_method(name: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::analyze;
-    use crate::lexer::Lexer;
-    use crate::parser::Parser;
-
-    fn names(source: &str) -> Vec<String> {
-        let tokens = Lexer::new(source, "").tokenize();
-        let stmts = Parser::new(tokens, None).parse_program().expect("parse error");
-        analyze(&stmts).sorted_names().into_iter().map(str::to_string).collect()
-    }
-
-    const CLASS_V: &str = "class V:\n    mut x: int\n";
-
-    /// 読むだけと判定するもの・しないものの表（copy_alloc_speed_plan.md 4-2）。
-    #[test]
-    fn verdicts() {
-        let src = format!(
-            "{CLASS_V}
-    fn get(let self) -> int:
-        return self.x
-    fn add(let self, let o: V) -> int:
-        return self.x + o.get()
-    fn set(mut self, let v: int) -> None:
-        self.x = v
-    fn me(let self) -> V:
-        return self
-    fn same(let self, let o: V) -> bool:
-        return self === o
-    fn poke(let self, mut o: V) -> int:
-        o.x = 1
-        return self.x
-
-fn total(let vs: list[V]) -> int:
-    mut s = 0
-    for v in vs:
-        s += v.get()
-    return s
-
-fn grows(let vs: list[V]) -> int:
-    mut ys = vs
-    ys.append(V(1))
-    return len(ys)
-
-fn calls_value(let f: int, let v: V) -> int:
-    return f(v)
-
-mut counter = 0
-fn bumps(let v: V) -> int:
-    counter = counter + 1
-    return v.x
-"
-        );
-        assert_eq!(names(&src), ["add", "get", "total"]);
-    }
-
-    /// 自分の `mut` 仮引数だけを書き換える関数（4-6）。
-    #[test]
-    fn confined_writers() {
-        let src = format!(
-            "{CLASS_V}
-    fn bump(mut self, let o: V) -> None:
-        self.x = self.x + o.x
-    fn leak(mut self, let o: V) -> V:
-        self.x = o.x
-        return o
-    fn get(let self) -> int:
-        return self.x
-
-mut total = 0
-fn tally(mut v: V) -> None:
-    v.x = 0
-    total = total + 1
-"
-        );
-        let tokens = Lexer::new(&src, "").tokenize();
-        let stmts = Parser::new(tokens, None).parse_program().expect("parse error");
-        let r = analyze(&stmts);
-        // パーサが合成した `__init__`（`self.x = x` だけ）も入る
-        assert_eq!(r.sorted_confined(), ["__init__", "bump"]);
-        assert!(r.is_confined_writer("get") && r.is_confined_writer("bump") && !r.is_confined_writer("tally"));
-    }
-
-    /// 同じ名前の定義が 1 つでも外れれば、その名前は入らない。
-    #[test]
-    fn same_name_is_closed_over_every_definition() {
-        let src = "class A:\n    mut k: int\n    fn read(let self) -> int:\n        return self.k\n\
-                   class B:\n    mut k: int\n    fn read(mut self) -> int:\n        self.k = 0\n        return self.k\n\
-                   fn use_a(let a: A) -> int:\n    return a.read()\n";
-        assert!(names(src).is_empty());
-    }
-
-    /// 読むだけでない特殊メソッドがあれば、どの関数も入れない（演算子が何を呼ぶかは名前から分からない）。
-    #[test]
-    fn impure_special_method_clears_everything() {
-        let ok = format!("{CLASS_V}    fn get(let self) -> int:\n        return self.x\n    fn __str__(let self) -> str:\n        return str(self.x)\n");
-        assert_eq!(names(&ok), ["__str__", "get"]);
-        let bad = format!("{CLASS_V}    fn get(let self) -> int:\n        return self.x\n    fn __str__(mut self) -> str:\n        self.x = 0\n        return str(self.x)\n");
-        assert!(names(&bad).is_empty());
-    }
-}
+#[path = "readonly_fns/tests.rs"]
+mod tests;

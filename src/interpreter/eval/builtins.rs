@@ -198,6 +198,17 @@ impl Interpreter {
         }
     }
 
+    /// 番号を持つ組み込みを名前の入口で呼ぶ（`builtin_fast` が決めなかった形: 誤り・特殊メソッド・珍しい型）。
+    /// ⚠ 利用者の束縛は見ない（[`Self::call_builtin_by_name_evaled`] は見る）。
+    pub(crate) fn call_fast_builtin_slow(&mut self, id: super::FastBuiltin, args: Vec<Value>) -> Result<Value, String> {
+        let name = id.name();
+        if id.is_type() {
+            return self.call_type_by_name_evaled(name, args);
+        }
+        self.eval_builtin_evaled(name, args)
+            .unwrap_or_else(|| Err(format!("NameError: '{name}' is not defined")))
+    }
+
     pub(crate) fn eval_builtin_evaled(
         &mut self,
         name: &str,
@@ -302,31 +313,7 @@ impl Interpreter {
                     )),
                 })
             }
-            "range" => Some(match args.as_slice() {
-                [Value::Int(stop)] => Ok(Value::List(Rc::new(RefCell::new(
-                    (0..*stop).map(Value::Int).collect(),
-                )))),
-                [Value::Int(start), Value::Int(stop)] => Ok(Value::List(Rc::new(RefCell::new(
-                    (*start..*stop).map(Value::Int).collect(),
-                )))),
-                [Value::Int(start), Value::Int(stop), Value::Int(step)] => {
-                    let mut items = Vec::new();
-                    let mut i = *start;
-                    if *step > 0 {
-                        while i < *stop {
-                            items.push(Value::Int(i));
-                            i += step;
-                        }
-                    } else if *step < 0 {
-                        while i > *stop {
-                            items.push(Value::Int(i));
-                            i += step;
-                        }
-                    }
-                    Ok(Value::List(Rc::new(RefCell::new(items))))
-                }
-                _ => Err("TypeError: range() takes 1\u{2013}3 integer arguments".to_string()),
-            }),
+            "range" => Some(range_list(&args)),
             "len" => {
                 if args.len() != 1 {
                     return Some(Err("TypeError: len() takes exactly one argument".to_string()));
@@ -386,7 +373,7 @@ impl Interpreter {
                             self.type_name(&other)
                         )))
                     }
-                    None => Rc::from(""),
+                    None => "".into(),
                 };
                 Some(Ok(Value::str(
                     std::env::var(&*name).unwrap_or_else(|_| default.to_string()),
@@ -475,31 +462,7 @@ impl Interpreter {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
                 };
-                Some(match evaled.as_slice() {
-                    [Value::Int(stop)] => Ok(Value::List(Rc::new(RefCell::new(
-                        (0..*stop).map(Value::Int).collect(),
-                    )))),
-                    [Value::Int(start), Value::Int(stop)] => Ok(Value::List(Rc::new(
-                        RefCell::new((*start..*stop).map(Value::Int).collect()),
-                    ))),
-                    [Value::Int(start), Value::Int(stop), Value::Int(step)] => {
-                        let mut items = Vec::new();
-                        let mut i = *start;
-                        if *step > 0 {
-                            while i < *stop {
-                                items.push(Value::Int(i));
-                                i += step;
-                            }
-                        } else if *step < 0 {
-                            while i > *stop {
-                                items.push(Value::Int(i));
-                                i += step;
-                            }
-                        }
-                        Ok(Value::List(Rc::new(RefCell::new(items))))
-                    }
-                    _ => Err("TypeError: range() takes 1\u{2013}3 integer arguments".to_string()),
-                })
+                Some(range_list(&evaled))
             }
             "len" => {
                 if args.len() != 1 {
@@ -645,7 +608,7 @@ impl Interpreter {
                         Err(e) => return Some(Err(e)),
                     }
                 } else {
-                    Rc::from("")
+                    "".into()
                 };
                 Some(Ok(Value::str(
                     std::env::var(&*name).unwrap_or_else(|_| default.to_string()),
@@ -697,7 +660,7 @@ impl Interpreter {
                     self.type_name(&other)
                 ))
             }
-            None => Rc::from(""),
+            None => "".into(),
         };
         let source: &str = source.strip_prefix('\u{FEFF}').unwrap_or(&source);
         let path: &str = &path;
@@ -1085,6 +1048,10 @@ impl Interpreter {
     ///   3-1 で `bytes` を足したときに `calls.rs` の写しだけ取りこぼした（Python のオブジェクトも無かった）。型注釈の無い
     ///   経路（非同期タスクの本体など）の `len(bytes)` が TypeError になっていた。
     pub(crate) fn len_of(&mut self, val: Value) -> Result<Value, String> {
+        // 組み込みのコンテナ（結果が決まる形は `fast_len` だけが数える・speed_plan.md 2-13）
+        if let Some(n) = super::builtin_fast::fast_len(&val) {
+            return Ok(Value::Int(n));
+        }
         let has_instance_len = match &val {
             Value::Instance(inst_rc) => inst_rc.borrow().class.methods.contains_key("__len__"),
             _ => false,
@@ -1097,18 +1064,52 @@ impl Interpreter {
             });
         }
         match &val {
-            Value::List(items) => Ok(Value::Int(items.borrow().len() as i64)),
-            Value::FrozenList { state, .. } => Ok(Value::Int(state.borrow().len as i64)),
-            // 文字数（ffi_value_exchange_plan.md 7-2。添字・反復と同じ単位。⚠ 以前は UTF-8 のバイト数で、`len("日本語")` が 9
-            // だった。バイト数は `len(s.encode("utf-8"))`）
-            Value::Str(s) => Ok(Value::Int(s.chars().count() as i64)),
-            Value::Bytes(b) => Ok(Value::Int(b.len() as i64)),
-            Value::Dict(d) => Ok(Value::Int(d.borrow().len() as i64)),
-            Value::Set(s) => Ok(Value::Int(s.borrow().len() as i64)),
-            Value::FrozenSet(s) => Ok(Value::Int(s.len() as i64)),
-            Value::Tuple(t) => Ok(Value::Int(t.len() as i64)),
             Value::PyObject(handle) => crate::interpreter::py_interop::py_len(handle),
             _ => Err(format!("TypeError: object of type '{}' has no len()", self.type_name(&val))),
         }
     }
+}
+
+/// `range(..)` の評価済みの引数から `(start, stop, step)`。引数が 1〜3 個の `int` でなければ `TypeError`、刻みが 0 なら
+/// `ValueError`（CPython と同じ・known_bugs.md #72。以前は黙って空のリストだった）。
+/// ⚠ 数の並びの規則はここと [`range_has`] だけ。組み込みの `range`（[`range_list`]）と VM の `for t in range(..)`
+/// （`Op::ForRangePrep` / `Op::ForRange`・リストを作らずに回す・speed_plan.md 3-8）が共有する。
+pub(crate) fn range_bounds(args: &[Value]) -> Result<(i64, i64, i64), String> {
+    match args {
+        [Value::Int(stop)] => Ok((0, *stop, 1)),
+        [Value::Int(start), Value::Int(stop)] => Ok((*start, *stop, 1)),
+        [Value::Int(start), Value::Int(stop), Value::Int(step)] => {
+            if *step == 0 {
+                return Err("ValueError: range() arg 3 must not be zero".to_string());
+            }
+            Ok((*start, *stop, *step))
+        }
+        _ => Err("TypeError: range() takes 1\u{2013}3 integer arguments".to_string()),
+    }
+}
+
+/// `cur` が `range(.., stop, step)` の並びの中か（`step` は 0 でない）。
+#[inline(always)]
+pub(crate) fn range_has(cur: i64, stop: i64, step: i64) -> bool {
+    if step > 0 {
+        cur < stop
+    } else {
+        cur > stop
+    }
+}
+
+/// `range(..)` の値（数のリスト）。
+/// ⚠ 次の数が `i64` を越えるなら、そこで終わる（越えた数は `stop` の先にある）。以前は `i += step` が桁あふれした。
+fn range_list(args: &[Value]) -> Result<Value, String> {
+    let (start, stop, step) = range_bounds(args)?;
+    let mut items = Vec::new();
+    let mut i = start;
+    while range_has(i, stop, step) {
+        items.push(Value::Int(i));
+        match i.checked_add(step) {
+            Some(n) => i = n,
+            None => break,
+        }
+    }
+    Ok(Value::List(Rc::new(RefCell::new(items))))
 }

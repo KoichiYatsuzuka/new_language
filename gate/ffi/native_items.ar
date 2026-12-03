@@ -1,0 +1,183 @@
+# native_items.ar — コンパイル済みコードの辞書・添字・`in`・並べ替えが VM と同じ（speed_plan.md 2-15）
+# VM 側は gate/lang/collections/items.ar が同じ値を確かめる。
+import test_modules.native_items_module as m
+from ..lib.check import check_eq
+
+fn fails(let f: function[]->Any) -> str:
+    try:
+        f()
+    except KeyError as e:
+        return "KeyError: " + str(e)
+    except IndexError as e:
+        return "IndexError: " + str(e)
+    except TypeError as e:
+        return "TypeError: " + str(e)
+    return "no error"
+
+# 辞書（8 個以下は前から探し、多ければ表で引く）
+let few: dict[int, float] = {1: 1.5, -2: 2.5, 3: 4.0}
+mut many: dict[int, float] = {}
+for i in range(40):
+    many[i * 7 - 20] = float(i)
+check_eq([m.by_int(few, [1, -2, 3, 1]), m.by_int(many, [-20, 1, 253])], [9.5, 0.0 + 3.0 + 39.0], "int keys")
+mut eight: dict[int, float] = {}
+for i in range(8):
+    eight[i] = float(i)
+check_eq([m.by_int(eight, [0, 3, 4, 7]), m.has_int(eight, [], {1}, 7), m.has_int(eight, [], {1}, 8)],
+         [14.0, [True, False, True], [False, False, True]], "the largest dict without a table")
+mut named: dict[str, int] = {"alpha": 1, "beta": 2, "gamma": 3}
+check_eq([m.by_lit(named), m.by_name(named, "be" + "ta")], [321, 2], "str keys")
+for i in range(30):
+    named["k" + str(i)] = i
+check_eq([m.by_lit(named), m.by_name(named, "k17"), m.by_name(named, "gam" + "ma")], [321, 17, 3], "str keys of a large dict")
+check_eq([m.texts({"a": "x", "b": "yz"}), m.lists({1: [5, 6], 2: [7, 8]}), m.nth(["a", "b", "c"], 1), m.of_tuple((1, "x", 2.5))],
+         ["xyz", 13, "bca", "1x2.5"], "other values and containers")
+check_eq([m.chars("abc", 1), m.chars("héllo", 1), m.chars("日本語", 2), m.chars("日本語x", -2)], ["bac", "ého", "語日語", "語日x"], "characters")
+fn no_lit() -> Any:
+    return m.missing_lit(named)
+fn no_int() -> Any:
+    return m.missing_int(many)
+fn no_item() -> Any:
+    return m.out_of_range(["a"])
+fn no_char() -> Any:
+    return m.chars("ab", 2)
+fn no_char_front() -> Any:
+    return m.chars("ab", -3)
+fn no_text() -> Any:
+    return m.chars("", 0)
+check_eq([fails(no_lit), fails(no_int), fails(no_item), fails(no_char), fails(no_char_front), fails(no_text)],
+         ["KeyError: 'nothing'", "KeyError: 100", "IndexError: list index 5 out of range", "IndexError: string index 2 out of range",
+          "IndexError: string index -3 out of range", "IndexError: string index 0 out of range"], "errors")
+
+# キーの照合は型厳密（数の大きさが同じでも型が違えば別のキー）。小さい辞書でも大きい辞書でも
+fn strict(let extra: int) -> list[Any]:
+    mut d: dict[Any, Any] = {}
+    for i in range(extra):
+        d["pad" + str(i)] = i
+    d[1] = "int"
+    d[1.0] = "float"
+    d[True] = "bool"
+    d["1"] = "str"
+    d[(1, 2)] = "tuple"
+    d[m.Key(1)] = "key"
+    mut out: list[Any] = [d[1], d[1.0], d[True], d["1"], d[(1, 2)], d[m.Key(1)], len(d) - extra]
+    out.append(d.pop(1))
+    out.append(1 in d)
+    out.append(1.0 in d)
+    out.append(m.Key(2) in d)
+    out.append("pad0" in d)
+    d[1] = "again"
+    out.append([k for k in d.keys()][-1])
+    return out
+let strict_out: list[Any] = ["int", "float", "bool", "str", "tuple", "key", 6, "int", False, True, False]
+check_eq([strict(0), strict(50)], [strict_out + [False, 1], strict_out + [True, 1]], "strict keys")
+
+# `in`
+check_eq([m.has_lit({"alpha": 1, "beta": 2}), m.has_lit(named)], [[True, False, True], [True, False, True]], "literal keys")
+check_eq([m.has_int(few, [1, 2], {3}, 1), m.has_int(many, [1, 2], {1}, 1), m.has_int(few, [5, 6], {5}, 5)],
+         [[True, True, True], [True, True, False], [False, True, False, True]], "integers")
+let l1: list[Any] = [1, "a", None, 2.0, b"x", True]
+let s1: set[Any] = {1, "b", 2.5}
+check_eq([m.in_int(1, l1, s1), m.in_int(2, l1, s1), m.in_int(3, l1, s1), m.in_int(0, l1, s1)],
+         [[True, True, True], [True, False, True, False], [False, False, False], [False, False, False]], "int in")
+check_eq([m.in_float(1.0, l1, s1), m.in_float(2.5, l1, s1), m.in_float(2.0, l1, s1)], [[True, True, True], [False, True], [True, False, True]], "float in")
+check_eq([m.in_str("a", l1, s1), m.in_str("b", l1, s1), m.in_str("x", l1, s1)], [[True, False], [False, True, True], [False, False]], "str in")
+let sl_d: dict[str, int] = {"alpha": 1, "gamma": 2, "abcdefghijklmnop": 3, "abcdefghijklmnopq": 4, "日本語": 5}
+let sl_l = ["alpha", "gamma", "abcdefghijklmnop"]
+let sl_s = {"alpha", "gamma", "日本語"}
+let sl_gamma = "gam" + str(len("ab")).replace("2", "ma")
+check_eq([m.same_length(sl_gamma, sl_d, sl_l, sl_s), m.same_length("gam" + "mb", sl_d, sl_l, sl_s),
+          m.same_length("日本" + "語", sl_d, sl_l, sl_s), m.same_length("日本" + "人", sl_d, sl_l, sl_s),
+          m.same_length("abcdefghijklmno" + "p", sl_d, sl_l, sl_s), m.same_length("abcdefghijklmnop" + "r", sl_d, sl_l, sl_s)],
+         [[True, True, True, False], [False, False, False, True], [True, False, True, False], [False, False, False, True],
+          [True, True, False, False], [False, False, False, True]], "keys of the same length")
+check_eq(m.same_length_lit(sl_d), [True, False, False, True, True], "literal keys of the same length")
+check_eq([m.in_int(1, [True], {True}), m.in_int(0, [False, 0.5], {"0"})], [[False, False, False], [False, False, False]], "int is not bool")
+check_eq([m.in_bool(True, l1, s1), m.in_bool(False, l1, s1), m.in_bool(True, [1], s1)], [[True, False], [False, False], [False, False]], "bool in")
+let l2: list[Any] = [[1], m.Eq(3), 4]
+let s2: set[Any] = {float("nan")}
+check_eq([m.in_int(3, l2, s2), m.in_int(4, l2, s2), m.in_str("a", l2, s2), m.in_float(float("nan"), l2, s2)],
+         [m.in_int(3, [m.Eq(3)], s2), [True, False, True, False], [False, False], [False, False]], "other elements")
+check_eq([m.in_eq(m.Eq(1), [1, 2], {5}), m.in_eq(m.Eq(7), [1, 2], {7}), m.in_eq(m.Eq(3), l2, s2)],
+         [[True, False, True], [False, True], [True, False, True]], "in with __eq__")
+check_eq([m.sub("abcd"), m.vowels("education")], [[True, True, True], 5], "substrings")
+
+# 文字列の部分列（speed_plan.md 2-31）
+mut long_hay = ""
+for i in range(70):
+    long_hay += "x"
+long_hay += "end"
+mut hay64 = ""
+for i in range(61):
+    hay64 += "y"
+hay64 += "abc"
+check_eq([len(long_hay), len(hay64)], [73, 64], "the long haystacks")
+check_eq(m.finds("the quick brown fox", ["brown", "browm", "fox", "the", "the quick brown fox", "the quick brown fox!", "", "q", "Z", "bn", "kb"]),
+         [True, False, False, True, True, True, False, False, True, True, False, False, False, False, False, False], "substrings of a short string")
+check_eq([m.finds("aaaab", ["aab", "aaab", "aaaaab", "ab", "b", "ba"]), m.finds("abcd", ["abXd", "abcd", "bc", "ad"])],
+         [[True, True, False, False, True, True, False, False], [False, False, True, True, False, False]], "first and last bytes")
+check_eq(m.finds("日本語のテキスト", ["本語", "語の", "キスト", "本の", "ト", "日本語のテキストを"]),
+         [True, True, True, False, False, True, False, False], "non-ASCII substrings")
+check_eq([m.finds(long_hay, ["end", "xend", "xxe", "ënd", "x", "y", "dx"]), m.finds(hay64, ["abc", "yab", "abd"]), m.long_lit(long_hay)],
+         [[True, True, True, False, False, True, False, False, False, False], [True, True, False, False], [True, False, True]], "long strings")
+check_eq([m.char_of_expr("héllo", 5), m.char_of_expr("日本", -2), m.char_of_expr("ab", 1)], ["!", "本", "b"], "a character of an expression")
+fn no_char_of_expr() -> Any:
+    return m.char_of_expr("ab", 3)
+check_eq(fails(no_char_of_expr), "IndexError: string index 3 out of range", "a character of an expression out of range")
+
+# `get` / `add`
+check_eq([m.gets(named), m.counts(["a", "b", "a"])], [[1, None, 7, 2], {"a": 2, "b": 1}], "get")
+check_eq([m.adds([3, 1, 3, 2]), len(m.adds([x for x in range(30)]))], [{0, 3, 1, 2}, 30], "add")
+mut mixed: set[Any] = {1}
+mixed.add(1.0)
+mixed.add(True)
+mixed.add("1")
+mixed.add(m.Eq(1))
+check_eq(len(mixed), 3, "add compares as ==")
+
+# 書き込み: 格納した値は写し、型つきの辞書は値の型を確かめる
+mut held: list[int] = [1]
+mut store: dict[str, list[int]] = {"k": []}
+store["k"] = held
+mut rows: list[list[int]] = [[0], [0]]
+rows[1] = held
+rows[-2] = held
+held.append(2)
+check_eq([store["k"], rows], [[1], [[1], [1]]], "stored values are copies")
+mut typed: dict[str, int] = {"a": 1}
+let bad: Any = "x"
+fn put_bad() -> Any:
+    typed["a"] = bad mustbe int
+    return None
+fn set_range() -> Any:
+    rows[2] = []
+    return None
+check_eq([fails(put_bad)[:9], fails(set_range), typed], ["TypeError", "IndexError: list assignment index 2 out of range", {"a": 1}], "rejected stores")
+mut order: dict[str, int] = {"x": 1, "y": 2}
+order["x"] = 5
+order["z"] = 3
+check_eq([[k for k in order.keys()], order["x"]], [["x", "y", "z"], 5], "overwriting keeps the order")
+
+# 並べ替え
+check_eq(m.sorts([3, -1, 2, 3, 0]), [[-1, 0, 2, 3, 3], [3, 3, 2, 0, -1]], "ints")
+check_eq([m.sort_words(["b", "", "é", "a", "日", "aa", "Z"]), sorted(("y", "x")), sorted({3, 1, 2}), sorted([x * 3 % 7 for x in range(40)])[38]],
+         [["", "Z", "a", "aa", "b", "é", "日"], ["x", "y"], [1, 2, 3], 6], "strings and other iterables")
+check_eq([m.sort_floats([2.5, -0.0, 0.0, -1.0]), m.sort_floats([0.0, -0.0]), [str(x) for x in sorted([0.0, -0.0, 1.0], reverse=True)]],
+         [["-1.0", "-0.0", "0.0", "2.5"], ["0.0", "-0.0"], ["1.0", "0.0", "-0.0"]], "equal floats keep their order")
+check_eq([sorted([]), sorted([2, 1.5, 1])], [[], [1, 1.5, 2]], "mixed")
+let nan = float("nan")
+check_eq([str(x) for x in sorted([2.0, nan, 1.0])], ["1.0", "2.0", "nan"], "nan")
+fn second(let p: tuple[str, int]) -> int:
+    return p[1]
+fn first(let p: tuple[str, int]) -> str:
+    return p[0]
+let pairs = [("b", 1), ("a", 2), ("c", 1), ("a", 1)]
+check_eq([sorted(pairs, key=second), sorted(pairs, key=second, reverse=True), sorted(pairs, key=first)],
+         [[("b", 1), ("c", 1), ("a", 1), ("a", 2)], [("a", 2), ("b", 1), ("c", 1), ("a", 1)], [("a", 2), ("a", 1), ("b", 1), ("c", 1)]], "stable")
+mut inplace = [3, 1, 2]
+inplace.sort()
+check_eq([inplace, [v.n for v in sorted([m.Ver(3), m.Ver(1), m.Ver(2)])]], [[1, 2, 3], [1, 2, 3]], "list.sort and __lt__")
+fn unsortable() -> Any:
+    let xs: list[Any] = [1, "a"]
+    return sorted(xs)
+check_eq(fails(unsortable)[:9], "TypeError", "unsortable")

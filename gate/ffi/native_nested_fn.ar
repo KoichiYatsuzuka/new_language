@@ -1,0 +1,21 @@
+# native_nested_fn.ar — コンパイル済みコードの入れ子の fn（speed_plan.md 2-24）
+# 外の書き換えられない値だけを捕まえ、直接呼ぶだけの入れ子の fn は、捕まえた値を引数に足した内部関数に持ち上げて直接呼ぶ。
+# 持ち上げない形（値として使う・mut を捕まえる・ほかの入れ子の fn を呼ぶ・既定値）は外の関数ごと VM で動く。
+# VM 側は gate/lang/functions/nested_fn_forms.ar。
+import test_modules.native_nested_fn_module as m
+from ..lib.check import check_eq
+
+check_eq(m.kinds(3, "s"), [[3, "s0", 0.0, 1, True, 3.0, 100], [5, "s2", 3.0, 3, True, 11.0, 102]], "captured kinds")
+check_eq([m.fact(1), m.fact(5), m.fact(10)], [1, 120, 3628800], "recursion")
+check_eq(m.per_round(4), [1.0, 0.0, 1.5, 2.0, 2.0, 2.5], "a definition in a loop")
+check_eq(m.pushes(4), [0, 3, 6, 9], "a mut parameter")
+check_eq(m.shadow(5), 1006, "the nested name wins")
+check_eq([m.raises([7, 8], 1), m.raises([7], 3)], ["item8", "index"], "exceptions")
+fn neg() -> str:
+    try:
+        return m.raises([1], -1)
+    except ValueError as e:
+        return str(e)
+check_eq(neg(), "negative item", "an exception leaves the function")
+check_eq(m.methods(4), (4 * 2 + 40) + (1 * 2 + 40), "a method")
+check_eq([m.as_value(3), m.mut_capture(5), m.siblings(4), m.defaults(1)], [4, 10, 9, 11], "forms that stay in the VM")

@@ -1,0 +1,187 @@
+# native_builtin_methods_module.ar — 組み込みの値のメソッドを番号で呼ぶ（speed_plan.md 2-4）。gate/ffi/native_builtin_methods.ar が読む
+
+class Point:
+    mut x: int
+
+# 同じ名前のメソッドを持つクラス（番号の道に入らない）
+class Bag:
+    mut log: list[str]
+
+    fn append(mut self, let v: int) -> int:
+        self.log.append("append " + str(v))
+        return v * 10
+
+    fn split(let self, let sep: str) -> str:
+        return "split by " + sep
+
+    fn pop(mut self) -> str:
+        return "popped"
+
+# ── list の append / pop ──
+fn grow_floats(let n: int) -> list[float]:
+    mut xs: list[float] = []
+    mut i = 0
+    while i < n:
+        xs.append(float(i) * 0.5)
+        i += 1
+    return xs
+
+fn grow_ints(let n: int) -> list[int]:
+    mut xs: list[int] = [100]
+    for i in range(n):
+        xs.append(i * i)
+    xs.append(1 << 40)
+    return xs
+
+fn grow_texts(let words: list[str]) -> list[str]:
+    mut out: list[str] = []
+    for w in words:
+        out.append(w + "!")
+        out.append(w)
+    return out
+
+fn grow_mixed(let s: str) -> list[Any]:
+    mut out: list[Any] = []
+    out.append(1)
+    out.append(2.5)
+    out.append(s == "a")
+    out.append(None)
+    out.append(s)
+    out.append([1, 2])
+    out.append((1, "t"))
+    return out
+
+# 格納する値は複製する
+fn store_points(mut p: Point) -> list[int]:
+    mut ps: list[Point] = []
+    ps.append(p)
+    p.x += 1
+    ps.append(p)
+    ps.append(Point(50))
+    ps[0].x += 1000
+    return [ps[0].x, ps[1].x, ps[2].x, p.x]
+
+fn store_lists() -> list[int]:
+    mut inner = [1]
+    mut outer: list[list[int]] = []
+    outer.append(inner)
+    inner.append(2)
+    outer.append(inner)
+    outer[0].append(9)
+    return [len(outer[0]), len(outer[1]), len(inner)]
+
+fn append_result(let n: int) -> bool:
+    mut xs: list[int] = []
+    let r = xs.append(n)
+    return r is None and len(xs) == 1
+
+fn pop_all(let n: int) -> list[int]:
+    mut xs: list[int] = []
+    mut i = 0
+    while i < n:
+        xs.append(i)
+        i += 1
+    mut out: list[int] = []
+    while len(xs) > 0:
+        out.append(xs.pop() * 2)
+    return out
+
+fn pop_float(let a: float, let b: float) -> float:
+    mut xs = [a, b]
+    let y = xs.pop()
+    return y - xs.pop()
+
+fn pop_empty() -> int:
+    mut xs: list[int] = [1]
+    xs.pop()
+    return xs.pop()
+
+fn while_iterating(let n: int) -> list[int]:
+    mut xs: list[int] = [1, 2]
+    mut t = 0
+    for x in xs:
+        if len(xs) < n:
+            xs.append(x + 10)
+        t += 1
+    xs.append(t)
+    return xs
+
+fn use_bag(mut b: Bag) -> list[str]:
+    let n = b.append(4)
+    return [str(n), b.split("-"), b.pop(), b.log[0]]
+
+# ── str のメソッド ──
+fn cases(let s: str) -> list[str]:
+    return [s.upper(), s.lower(), s.strip(), s.lstrip(), s.rstrip()]
+
+fn strip_with(let s: str, let chars: str) -> list[str]:
+    return [s.strip(chars), s.lstrip(chars), s.rstrip(chars)]
+
+fn splits(let s: str, let sep: str) -> list[str]:
+    return s.split(sep)
+
+fn split_words(let s: str) -> list[str]:
+    return s.split()
+
+fn split_limit(let s: str, let sep: str, let n: int) -> list[str]:
+    return s.split(sep, n)
+
+fn join_list(let sep: str, let parts: list[str]) -> str:
+    return sep.join(parts)
+
+fn join_any(let sep: str, let parts: list[Any]) -> str:
+    return sep.join(parts)
+
+fn join_tuple(let sep: str, let a: str, let b: str) -> str:
+    return sep.join((a, b, a))
+
+fn replaces(let s: str, let a: str, let b: str) -> list[str]:
+    return [s.replace(a, b), s.replace(a, b, 1), s.replace("-", a)]
+
+fn tests(let s: str, let p: str) -> list[Any]:
+    return [s.startswith(p), s.endswith(p), s.find(p), s.startswith((p, "zz")), s.find(p, 2)]
+
+fn count_prefix(let words: list[str], let p: str) -> int:
+    mut n = 0
+    for w in words:
+        if w.startswith(p) and not w.endswith("z"):
+            n += w.find(p) + 1
+    return n
+
+fn chain(let s: str) -> str:
+    let t = s.strip().upper().replace("A", "<a>")
+    return "-".join(t.split("<"))
+
+fn concat(let a: str, let b: str, let n: int) -> list[str]:
+    mut acc = ""
+    for i in range(n):
+        acc += a
+        acc += b
+    return [a + b, a + "" + b, acc, "" + "", a + str(n) + b]
+
+fn bytes_methods(let b: bytes) -> list[Any]:
+    return [b.upper(), b.split(b"-"), b.find(b"b")]
+
+# ── 文字列のリテラルの引数（評価せずに番地で渡し、定数表から借りる・speed_plan.md 2-29） ──
+fn literal_args(let s: str) -> list[Any]:
+    return [s.replace(",", ";"), s.split(","), s.startswith("a"), s.endswith("é"), s.find("é"), s.replace(",", "")]
+
+# 番号の道で決まらない形（引数のある strip・空の古い文字列）は名前の道へ渡す
+fn literal_undecided(let s: str) -> list[str]:
+    return [s.strip("-"), s.replace("", "_"), s.rstrip("é")]
+
+# 同じ箇所を何度も通る（初めて = 表に作る・2 回目から = 表から借りる）
+fn literal_loop(let words: list[str]) -> int:
+    mut n = 0
+    for w in words:
+        n += len(w.split("-")) + w.find("b")
+    return n
+
+fn literal_dict(mut d: dict[str, int]) -> list[Any]:
+    return [d.get("a", 0), d.get("zz", -1), d.get("zz")]
+
+fn literal_set(mut st: set[str]) -> int:
+    st.add("x")
+    st.add("x")
+    st.add("é")
+    return len(st)

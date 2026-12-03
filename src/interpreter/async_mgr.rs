@@ -92,7 +92,7 @@ pub(super) struct TaskEnv {
     ///   ものなら名前を引かない（known_bugs.md #30）。以前はワーカーの表を `None` で埋めていたので、ワーカーでは
     ///   どのモジュールの中もメインに見え、モジュールの中の `x is V` が本体の `V` を通してしまう。
     pub(super) module_names: Vec<Option<String>>,
-    /// タスクを出したコードのクラスの文脈（`Interpreter::current_class` の深い複製）。
+    /// タスクを出したコードのクラスの文脈（`Interpreter::class_context` の深い複製）。
     ///
     /// ⚠ メソッドの中で出したタスクの本体はクラスの中のコード（型検査もそう扱う）。以前は
     ///   worker が文脈を持たず、本体の `self.secret`（private）が `AccessError` で落ちて
@@ -366,7 +366,8 @@ fn run_task(
     );
     // 各モジュールの大域を同じ添字に置き、タスクを出したコードの大域へ切り替える（`TaskEnv` の doc）。
     interp.install_task_globals(env.globals, env.cur_globals, env.module_names);
-    interp.current_class = env.class_ctx.map(std::rc::Rc::new);
+    // タスクの本体は段の無い入口から走る（段の数 0 が入口の高さ）
+    let _ = interp.enter_class(env.class_ctx.map(std::rc::Rc::new));
     for (parent, name, v) in env.submodules {
         interp.submodules.entry(parent).or_default().insert(name, v);
     }
@@ -461,7 +462,7 @@ impl AsyncStatus {
 /// `mut` 変数は Rc クローン（変更が伝播）、`let` 変数はディープクローン（独立コピー）となる。
 pub(super) fn capture_env(interp: &Interpreter) -> TaskEnv {
     let (globals, cur_globals, module_names) = interp.snapshot_globals_for_task();
-    let class_ctx = interp.current_class.as_ref().map(|c| c.deep_clone());
+    let class_ctx = interp.class_context().map(|c| c.deep_clone());
     let submodules = interp
         .submodules
         .iter()

@@ -27,6 +27,17 @@ Phase R（AST 解決層）＋ Phase V（バイトコード VM）の系列（#1�
   - ⚠ `Resolution::Unresolved` は「シャドウが無い」を意味しない。判定は**実際の束縛／出自**を見る。
   - ⚠ 合成 AST（テンプレート実体化・実行時生成）は `node_id: 0` / `Unresolved` のまま来る。
     **注釈テーブルの引き手は必ず「未採番」を防御する**（そうすれば「遅いが動く」に倒れる）。
+  - ⚠ **例外（利用者の決定 2026-11-29・call_speed_plan.md 5-4）: 束縛の形（`let` / `mut` の写し・キャスト）は静的に決まる
+    ことなので、型検査が「束縛で何もしない」と示した呼び出し（`AstAnnotations::trivial_binds` → `MASK_TRIVIAL_BIND`）は、
+    release では実行時の確かめを飛ばして信じる。** その代わり debug ビルドは今までの確かめと突き合わせて止まる
+    （`Interpreter::trivial_bind_chunk` の `debug_assert!`）。debug の exe で `gate/` を全部走らせて確かめること
+    （リゾルバとコンパイラの採番の突き合わせと同じ扱い）。ほかの注釈は今までどおりヒントとして扱う。
+  - ⚠ **例外（利用者の決定 2026-11-29・call_speed_plan.md 5-5）: `private` / `protected` のアクセスは静的に分かることなので、
+    書いたアクセス（`obj.x`・`obj.m()`）は実行時に見ない**（`check_access_level` が見るのは名前が文字列の `getattr` /
+    `hasattr` / `setattr` の間だけ・`Interpreter::access_dynamic`）。IC もアクセスレベルを問わず当てる。⚠ debug ビルドでも
+    突き合わせない（実行時の文脈は字句の規則より粗い: 静的メソッドを関数の値として呼ぶとクラスの文脈が無いので、型検査が
+    正しく通した形でも外れる）。⇒ 型検査の漏れは実行時に止まらない。アクセスの規則を変えたら `type_check_tests/access.rs` と
+    `gate/` の `_error` を足すこと。
 
 - **⚠⚠ 記憶域の種類を混ぜない。** Arrow の実行時記憶域は **4 種類**あり、上限も寿命も別:
   | 記憶域 | 何に使うか | 縛り |

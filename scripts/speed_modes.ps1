@@ -3,10 +3,13 @@
 #
 #   ./scripts/speed_modes.ps1                                  # target/release の exe で 3 モードを測る
 #   ./scripts/speed_modes.ps1 -Exe <a.exe> -B <b.exe>          # 2 つの exe をモードごとに A/B
-#   ./scripts/speed_modes.ps1 -Modes native -Only k2_energy    # モード・区間を絞る
+#   ./scripts/speed_modes.ps1 -Modes native -Only k2           # モード・区間を絞る
 #   ./scripts/speed_modes.ps1 -Micro                           # 1 操作の単価（ns）を測る（micro.ar / micro_ffi_bench.ar）
+#   ./scripts/speed_modes.ps1 -Ops -Modes interp,native,python  # micro に無い操作（dict・文字列・例外など）の単価（ops.ar・speed_plan.md 1-2）
 #   ./scripts/speed_modes.ps1 -Exes p0=<a.exe>,p1=<b.exe>,...  # 3 つ以上の exe を交互に測り、中央値を横に並べる
 #                                                              # （マイルストーンの比較・最後の列は最初の exe との比）
+#   ./scripts/speed_modes.ps1 -Modes interp,native,python,cxx_val,cxx_heap   # Python・C++ の移しと並べ、Python との比まで出す
+#   ./scripts/speed_vs_python.ps1                              # 上を区間・単価・起動で走らせ、優先順位 1〜3 に分類する（speed_plan.md）
 #   ./scripts/speed_milestones.ps1                             # 計画書のマイルストーンの commit を作って上を走らせる
 #
 # 区間（bench.ar の METRIC）: k1_step（数値のメソッド）・k2_energy（list[Body] の反復＋ let self のメソッドの連鎖）・
@@ -18,7 +21,10 @@
 #   * 例題を %TEMP% の作業場所へ exe ごと・モードごとに写して走らせる（リポジトリを汚さない）。コンパイル済みのモードは
 #     **測る exe 自身で** sim_core / micro_core を --compile する（.arc は作った exe の codegen を埋め込むので、
 #     片方の .arc を他方が読むと比較にならない）
-#   * C++ のモードは sim_kernels.dll を MSVC で作る（ar_config.json の cpp.msvc）。作れなければそのモードを
+#   * 参照のモード（exe によらないので 1 周に 1 回だけ走らせる・表の exe は `ref`）: `python` は python/*.py を PATH の python で、
+#     `cxx_val` / `cxx_heap` は cxx/*.cpp を clang++ -O2（ar_config.json の llvm.path）で。値で持つ形と 1 個ずつヒープに置く形
+#     （speed_plan.md 1-1）。Python を測ると、最後の exe の interp / native と並べた `vs python` の表（比）も出す
+#   * C++ の DLL のモード（cpp）は sim_kernels.dll を MSVC で作る（ar_config.json の cpp.msvc）。作れなければそのモードを
 #     `SKIPPED cpp: <理由>` と出して飛ばす
 #   * モードと exe を交互に走らせ、1 周目は捨てる（新しいファイルの読み込み・Defender の検査）
 #   * CHECK（区間の結果）がモード間・exe 間で一致するかを見る（速くなったのではなく計算をしていないだけ、を見逃さない）
@@ -37,6 +43,7 @@ param(
     [int]$Scale = 5,
     [string]$Only = '',
     [switch]$Micro,
+    [switch]$Ops,
     [int]$TimeoutSec = 600,
     [string]$Csv = '',
     [string]$WorkDir = ''
@@ -96,6 +103,35 @@ if errorlevel 1 exit /b 1
     return ''
 }
 
+# ── 参照（CPython・C++ の移し）の作業場所。走らせるコマンドの並びを返す（無理なら理由の文字列） ─────
+$refModes = @('python', 'cxx_val', 'cxx_heap')
+function Prepare-Ref([string]$mode, [string]$kind) {
+    $dir = Join-Path $WorkDir "ref\$mode"
+    if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    if ($mode -eq 'python') {
+        $py = Get-Command python -ErrorAction SilentlyContinue
+        if ($null -eq $py) { return 'python is not on PATH' }
+        Copy-Item (Join-Path $src 'python\*.py') $dir
+        return @($py.Source, "$kind.py", $dir)
+    }
+    $cfg = Get-Content (Join-Path $repo 'ar_config.json') -Raw -Encoding utf8 | ConvertFrom-Json
+    $clang = ''
+    if ($null -ne $cfg.llvm -and $null -ne $cfg.llvm.path) { $clang = Join-Path $cfg.llvm.path 'bin\clang++.exe' }
+    if ($clang -eq '' -or -not (Test-Path $clang)) { return 'ar_config.json has no usable llvm.path (clang++)' }
+    if (-not (Test-Path (Join-Path $src "cxx\$kind.cpp"))) { return "no cxx\$kind.cpp" }
+    Copy-Item (Join-Path $src 'cxx\*') $dir
+    $argv = @('-O2', '-std=c++17')
+    if ($mode -eq 'cxx_heap') { $argv += '-DPTR_LAYOUT' }
+    $out = Join-Path $dir "$kind.exe"
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $log = & $clang @argv (Join-Path $dir "$kind.cpp") -o $out 2>&1 | Out-String
+    $ErrorActionPreference = $prevPref
+    if (-not (Test-Path $out)) { return "clang++ failed:`n$log" }
+    return @($out, '', $dir)
+}
+
 # ── exe ごと・モードごとの作業場所 ─────────────────────────────────────────────────
 function Prepare([string]$tag, [string]$exe, [string]$mode) {
     $dir = Join-Path $WorkDir "$tag\$mode"
@@ -109,17 +145,24 @@ function Prepare([string]$tag, [string]$exe, [string]$mode) {
         foreach ($f in 'sim_kernels.dll', 'sim_kernels.h', 'ar_ptr_protocol.h') { Copy-Item (Join-Path $WorkDir "kernels\$f") $dir }
         return
     }
-    foreach ($f in 'bench.ar', 'sim_core.ar', 'micro.ar', 'micro_core.ar') { Copy-Item (Join-Path $src $f) $dir }
+    Copy-Item (Join-Path $src "$kind.ar") $dir
+    Copy-Item (Join-Path $src "$coreModule.ar") $dir
     if ($mode -eq 'native') {
         Push-Location $repo
         # ⚠ exe は進み具合を stderr に書く。'Stop' のままだと PowerShell 5.1 がそれを例外にする
         $prevPref = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
         try {
-            foreach ($m in 'sim_core', 'micro_core') {
-                $out = & $exe --compile (Join-Path $dir "$m.ar") 2>&1 | Out-String
-                if ($out -notmatch 'embedded') { throw "COMPILE-NO-DLL ${tag}/${m}:`n$out" }
-            }
+            $m = $coreModule
+            # ⚠ stderr の行は Out-String だと画面の幅で折り返され、関数の一覧が途中で切れる
+            $out = (& $exe --compile (Join-Path $dir "$m.ar") 2>&1 | ForEach-Object { "$_" }) -join "`n"
+            if ($out -notmatch 'embedded') { throw "COMPILE-NO-DLL ${tag}/${m}:`n$out" }
+            # コンパイルの対象にならなかった関数（丸ごと VM で動く）。モードの名前が native でも VM の速さになるので必ず出す
+            $done = @()
+            if ($out -match 'compiling \d+ function\(s\): ([^\r\n]*)') { $done = @($Matches[1] -split ',\s*') }
+            $all = @(Select-String -Path (Join-Path $dir "$m.ar") -Pattern '^\s*(?:fn|gen) (\w+)' -Encoding utf8 | ForEach-Object { $_.Matches[0].Groups[1].Value })
+            $script:notCompiled[$tag] = @($all | Where-Object { $_ -notin $done } | Select-Object -Unique)
+            if ($script:notCompiled[$tag].Count -gt 0) { Write-Host "NOT COMPILED ($tag/$m): $($script:notCompiled[$tag] -join ', ')" -ForegroundColor Yellow }
         } finally {
             $ErrorActionPreference = $prevPref
             Pop-Location
@@ -128,10 +171,14 @@ function Prepare([string]$tag, [string]$exe, [string]$mode) {
 }
 
 # ── 1 回の実行 ─────────────────────────────────────────────────────────────────────
-function Invoke-Run([string]$exe, [string]$dir, [string]$script) {
+function Invoke-Run([string]$exe, [string]$dir, [string]$script, [bool]$isRef) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $exe
     $psi.Arguments = '-src "' + (Join-Path $dir $script) + '"'
+    if ($isRef) {
+        $psi.Arguments = ''
+        if ($script -ne '') { $psi.Arguments = '"' + (Join-Path $dir $script) + '"' }
+    }
     $psi.WorkingDirectory = $dir
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
@@ -166,15 +213,15 @@ function Invoke-Run([string]$exe, [string]$dir, [string]$script) {
         if ($line -match '^(METRIC|MICRO)\s+(\S+)\s+(\S+)$') { $m[$Matches[2]] = [double]$Matches[3] }
         elseif ($line -match '^CHECK\s+(\S+)\s+(\S+)$') { $c[$Matches[1]] = $Matches[2] }
     }
-    if (-not $Micro) { $m['process_wall'] = $sw.Elapsed.TotalSeconds }
+    # C++ の移しはクロックが上がるまで 0.2 s 空回しするので、プロセス全体の時間は出さない
+    if (-not $perOp -and -not $exe.EndsWith("$kind.exe")) { $m['process_wall'] = $sw.Elapsed.TotalSeconds }
     $m['peak_mb'] = $peak / 1MB
     return [pscustomobject]@{ Metrics = $m; Checks = $c }
 }
 
 function Script-For([string]$mode) {
-    if (-not $Micro) { return 'bench.ar' }
-    if ($mode -eq 'cpp') { return 'micro_ffi_bench.ar' }
-    return 'micro.ar'
+    if ($Micro -and $mode -eq 'cpp') { return 'micro_ffi_bench.ar' }
+    return "$kind.ar"
 }
 
 function Median($xs) {
@@ -185,9 +232,22 @@ function Median($xs) {
 
 # ── 準備 ───────────────────────────────────────────────────────────────────────────
 New-Item -ItemType Directory -Force $WorkDir | Out-Null
+$kind = 'bench'; $coreModule = 'sim_core'
+if ($Micro) { $kind = 'micro'; $coreModule = 'micro_core' }
+if ($Ops) { $kind = 'ops'; $coreModule = 'ops_core' }
+$perOp = $Micro -or $Ops
+$notCompiled = @{}
+$refCmd = [ordered]@{}
 $runModes = @()
 foreach ($mode in $Modes) {
-    if ($mode -notin @('interp', 'native', 'cpp')) { throw "unknown mode: $mode (interp / native / cpp)" }
+    if ($mode -notin (@('interp', 'native', 'cpp') + $refModes)) { throw "unknown mode: $mode (interp / native / cpp / $($refModes -join ' / '))" }
+    if ($mode -in $refModes) {
+        $r = Prepare-Ref $mode $kind
+        if ($r -is [string]) { Write-Host "SKIPPED ${mode}: $r" -ForegroundColor Yellow; continue }
+        $refCmd[$mode] = $r
+        continue
+    }
+    if ($mode -eq 'cpp' -and $Ops) { throw '-Ops has no cpp mode' }
     if ($mode -eq 'cpp') {
         $why = Build-Kernels
         if ($why -ne '') { Write-Host "SKIPPED cpp: $why" -ForegroundColor Yellow; continue }
@@ -195,25 +255,28 @@ foreach ($mode in $Modes) {
     foreach ($tag in $runExes.Keys) { Prepare $tag $runExes[$tag] $mode }
     $runModes += $mode
 }
-if ($runModes.Count -eq 0) { throw 'no mode to run' }
+if ($runModes.Count -eq 0 -and $refCmd.Count -eq 0) { throw 'no mode to run' }
 
 # ── 計測（モードと exe を交互に・1 周目は捨てる） ───────────────────────────────────
 $acc = @{}
 $checks = @{}
 for ($r = 0; $r -le $Reps; $r++) {
+    $jobs = @()
     foreach ($mode in $runModes) {
-        foreach ($tag in $runExes.Keys) {
-            $res = Invoke-Run $runExes[$tag] (Join-Path $WorkDir "$tag\$mode") (Script-For $mode)
-            if ($null -eq $res) { continue }
-            if ($r -eq 0) { continue }
-            $key = "$tag/$mode"
-            if (-not $acc.ContainsKey($key)) { $acc[$key] = [ordered]@{} }
-            foreach ($k in $res.Metrics.Keys) {
-                if (-not $acc[$key].Contains($k)) { $acc[$key][$k] = New-Object System.Collections.ArrayList }
-                [void]$acc[$key][$k].Add($res.Metrics[$k])
-            }
-            $checks[$key] = $res.Checks
+        foreach ($tag in $runExes.Keys) { $jobs += , @("$tag/$mode", $runExes[$tag], (Join-Path $WorkDir "$tag\$mode"), (Script-For $mode), $false) }
+    }
+    foreach ($mode in $refCmd.Keys) { $jobs += , @("ref/$mode", $refCmd[$mode][0], $refCmd[$mode][2], $refCmd[$mode][1], $true) }
+    foreach ($job in $jobs) {
+        $key = $job[0]
+        $res = Invoke-Run $job[1] $job[2] $job[3] $job[4]
+        if ($null -eq $res) { continue }
+        if ($r -eq 0) { continue }
+        if (-not $acc.ContainsKey($key)) { $acc[$key] = [ordered]@{} }
+        foreach ($k in $res.Metrics.Keys) {
+            if (-not $acc[$key].Contains($k)) { $acc[$key][$k] = New-Object System.Collections.ArrayList }
+            [void]$acc[$key][$k].Add($res.Metrics[$k])
         }
+        $checks[$key] = $res.Checks
     }
     Write-Host ("round {0}/{1} done" -f $r, $Reps)
 }
@@ -221,11 +284,12 @@ for ($r = 0; $r -le $Reps; $r++) {
 # ── 表 ─────────────────────────────────────────────────────────────────────────────
 $rows = @()
 $unit = 's'
-if ($Micro) { $unit = 'ns' }
+if ($perOp) { $unit = 'ns' }
 $labels = @($runExes.Keys)
 foreach ($mode in $runModes) {
-    if ($labels.Count -gt 2) {
-        # 3 つ以上: 中央値を exe ごとに横に並べ、最後に「最初の exe ÷ 最後の exe」（1 より大きいほど速くなった）
+    if ($exeList.Count -gt 0) {
+        # -Exes（2 つ以上）: 中央値を exe ごとに横に並べ、最後に「最初の exe ÷ 最後の exe」（1 より大きいほど速くなった）。
+        # ⚠ 以前は 3 つ以上のときだけここを通り、-Exes で 2 つ渡すと A / B の名前を探して「no result」になった
         Write-Host ''
         Write-Host ("== {0} ({1}, median)" -f $mode, $unit)
         foreach ($t in $labels) { Write-Host ("   {0} = {1}" -f $t, $runExes[$t]) }
@@ -286,11 +350,50 @@ foreach ($mode in $runModes) {
     }
 }
 
+# ── Python・C++ の移しとの比較（最後の exe の interp / native と並べる。比は 1 より大きいほど Arrow が遅い） ──
+if ($refCmd.Count -gt 0) {
+    foreach ($mode in $refCmd.Keys) {
+        $key = "ref/$mode"
+        if (-not $acc.ContainsKey($key)) { continue }
+        foreach ($k in $acc[$key].Keys) {
+            $xs = $acc[$key][$k]
+            $rows += [pscustomobject]@{ exe = 'ref'; mode = $mode; metric = $k; min = ($xs | Measure-Object -Minimum).Minimum; median = (Median $xs); max = ($xs | Measure-Object -Maximum).Maximum; n = $xs.Count }
+        }
+    }
+    $last = $labels[-1]
+    $cols = @()
+    foreach ($mode in 'interp', 'native') { if ($acc.ContainsKey("$last/$mode")) { $cols += , @($mode, "$last/$mode") } }
+    foreach ($mode in $refCmd.Keys) { if ($acc.ContainsKey("ref/$mode")) { $cols += , @($mode, "ref/$mode") } }
+    if ($cols.Count -gt 0) {
+        Write-Host ''
+        Write-Host ("== vs python ({0}, median; exe = {1})" -f $unit, $runExes[$last])
+        $head = '{0,-30}' -f 'metric'
+        foreach ($c in $cols) { $head += '{0,12}' -f $c[0] }
+        Write-Host ($head + ('{0,12}{1,12}' -f 'interp/py', 'native/py'))
+        foreach ($k in $acc[$cols[0][1]].Keys) {
+            $line = '{0,-30}' -f $k
+            foreach ($c in $cols) {
+                if ($acc[$c[1]].Contains($k)) { $line += '{0,12:N5}' -f (Median $acc[$c[1]][$k]) } else { $line += '{0,12}' -f '-' }
+            }
+            foreach ($mode in 'interp', 'native') {
+                $cell = '-'
+                if ($acc.ContainsKey("$last/$mode") -and $acc.ContainsKey('ref/python') -and $acc['ref/python'].Contains($k) -and $acc["$last/$mode"].Contains($k)) {
+                    $p = Median $acc['ref/python'][$k]
+                    if ($p -gt 0) { $cell = '{0:N2}' -f ((Median $acc["$last/$mode"][$k]) / $p) }
+                }
+                $line += '{0,12}' -f $cell
+            }
+            Write-Host $line
+        }
+    }
+}
+
 # ── CHECK の一致 ───────────────────────────────────────────────────────────────────
 # 区間のベンチ（bench.ar）は全モードが同じ計算なのでモード間・exe 間で比べる。1 操作の単価（-Micro）はモードごとに
 # 別のスクリプトなので、同じモードの exe 間だけで比べる。
 $groups = @{}
-foreach ($key in $checks.Keys) {
+foreach ($key in @($checks.Keys)) {
+    if ($Micro -and $key.StartsWith('ref/')) { continue }   # 単価の移しは CHECK を出さない
     $g = 'all'
     if ($Micro) { $g = $key.Split('/')[1] }
     if (-not $groups.ContainsKey($g)) { $groups[$g] = @() }
@@ -302,7 +405,13 @@ foreach ($g in $groups.Keys) {
     $ref = $checks[$keys[0]]
     foreach ($key in $keys) {
         foreach ($k in $ref.Keys) {
-            if ($checks[$key][$k] -ne $ref[$k]) {
+            $same = $checks[$key][$k] -eq $ref[$k]
+            if (-not $same -and ($key.StartsWith('ref/') -or $keys[0].StartsWith('ref/'))) {
+                # 参照は float の書き方が違う（C++ は %.17g）ので数で比べる
+                $x = [double]$checks[$key][$k]; $y = [double]$ref[$k]
+                $same = [math]::Abs($x - $y) -le 1e-14 * [math]::Max([math]::Abs($x), [math]::Abs($y))
+            }
+            if (-not $same) {
                 $bad++
                 Write-Host "CHECK MISMATCH $k : $($keys[0])=$($ref[$k]) $key=$($checks[$key][$k])" -ForegroundColor Yellow
             }
@@ -312,4 +421,5 @@ foreach ($g in $groups.Keys) {
 Write-Host ''
 if ($bad -eq 0) { Write-Host "CHECK: all runs agree ($($checks.Keys.Count) mode/exe pair(s))" -ForegroundColor Green }
 if ($Csv -ne '') { $rows | Export-Csv -NoTypeInformation -Encoding UTF8 -Path $Csv; Write-Host "csv: $Csv" }
+if ($Csv -ne '') { @($notCompiled.Values | ForEach-Object { $_ } | Select-Object -Unique) | Set-Content -Path "$Csv.notcompiled.txt" -Encoding utf8 }
 Write-Host 'SPEED-MODES-DONE'

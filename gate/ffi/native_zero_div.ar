@@ -1,0 +1,115 @@
+# native_zero_div.ar — コンパイル済みコードの割り算・余り・シフト・`!=` が VM と同じ（known_bugs.md #43）
+#
+# ⚠ 以前のコンパイル済みコードは、`int` の `//` / `%` で 0 を割る数にすると CPU の例外でプロセスごと落ち、`int / int` は `inf`、
+#   `float` の `//` / `%` は `nan` になった（VM は `ZeroDivisionError`）。`nan != nan` は偽になった。
+import test_modules.native_zero_div_module as m
+from ..lib.check import check, check_eq
+
+fn message(let f: function[]->Any) -> str:
+    try:
+        f()
+    except ZeroDivisionError as e:
+        return str(e)
+    return "no error"
+
+mut z = m.Box(0, 0.0)
+
+fn a1() -> Any:
+    return m.box_idiv(z, 7)
+fn a2() -> Any:
+    return m.box_imod(z, 7)
+fn a3() -> Any:
+    return m.box_div(z, 7)
+fn a4() -> Any:
+    return m.box_ffloor(z, 7.5)
+fn a5() -> Any:
+    return m.box_fmod(z, 7.5)
+check_eq(message(a1), "integer division by zero", "int //")
+check_eq(message(a2), "modulo by zero", "int %")
+check_eq(message(a3), "division by zero", "int /")
+check_eq(message(a4), "float floor division by zero", "float //")
+check_eq(message(a5), "float modulo", "float %")
+
+fn b1() -> Any:
+    return m.idiv(7, 0)
+fn b2() -> Any:
+    return m.imod(7, 0)
+fn b3() -> Any:
+    return m.tdiv(7, 0)
+fn b4() -> Any:
+    return m.ffloor(7.5, 0.0)
+fn b5() -> Any:
+    return m.fmod(7.5, 0.0)
+check_eq(message(b1), "integer division by zero", "typed int //")
+check_eq(message(b2), "modulo by zero", "typed int %")
+check_eq(message(b3), "division by zero", "typed int /")
+check_eq(message(b4), "float floor division by zero", "typed float //")
+check_eq(message(b5), "float modulo", "typed float %")
+
+# float / 0.0 は誤りでない（VM と同じ）
+check_eq(str(m.fdiv(1.5, 0.0)), "inf", "float / 0.0")
+
+# 誤りの後の文は走らない
+mut w = m.Box(0, 1.0)
+fn c1() -> Any:
+    return m.outer(w)
+check_eq(message(c1), "integer division by zero", "error in a directly called function")
+check_eq(w.n, 0, "the statement after the division did not run")
+check_eq(w.f, 1.0, "the statement after the call did not run")
+
+mut s0 = m.Box(0, 0.0)
+fn c2() -> Any:
+    return m.sum_mod(s0, 10)
+check_eq(message(c2), "modulo by zero", "in a loop")
+mut s3 = m.Box(3, 0.0)
+check_eq(m.sum_mod(s3, 10), 9, "in a loop, divisor 3")
+# 誤りの後の呼び出しは普通に動く（誤りが残らない）
+check_eq(m.idiv(7, 2), 3, "after an error")
+
+# 0 でない割る数: VM と同じ（床・符号）
+check_eq(m.by_literal(7), 201, "7 // 3, 7 % 3")
+check_eq(m.by_literal(-7), -298, "-7 // 3, -7 % 3")
+check_eq(m.idiv(-7, 2), -4, "-7 // 2")
+check_eq(m.imod(-7, 2), 1, "-7 % 2")
+check_eq(m.idiv(7, -2), -4, "7 // -2")
+check_eq(m.imod(7, -2), -1, "7 % -2")
+
+# i64 の端 // -1（CPU の例外になりうる）は VM と同じく OverflowError（64 bit に入らない・open_bugs.md の #22。以前は回り込んだ）
+let lo = -9223372036854775807 - 1
+fn overflows(let what: str, let f: function[let int, let int]->int, let a: int, let b: int) -> None:
+    try:
+        let r = f(a, b)
+        check(False, what + ": no error, " + str(r))
+    except OverflowError as e:
+        check("does not fit in `int`" in str(e), what + ": " + str(e))
+fn by_minus_one(let a: int, let b: int) -> int:
+    return m.by_minus_one(a)
+fn idiv_neg(let a: int, let b: int) -> int:
+    mut neg = m.Box(-1, 0.0)
+    return m.idiv_v(neg, a)
+overflows("min // -1", by_minus_one, lo, 0)
+check_eq(m.mod_minus_one(lo), 0, "min % -1")
+check_eq(m.by_minus_one(5), -5, "5 // -1")
+mut neg = m.Box(-1, 0.0)
+overflows("min // -1 (variable)", idiv_neg, lo, 0)
+check_eq(m.idiv_v(neg, 9), -9, "9 // -1 (variable)")
+check_eq(m.imod(lo, -1), 0, "min % -1 (variable)")
+
+# シフトは CPython と同じ値（あふれは OverflowError・負の量は ValueError・64 以上の右シフトは符号だけ残る）
+overflows("1 << 70", m.shl, 1, 70)
+try:
+    let r = m.shl(1, -1)
+    check(False, "1 << -1: no error")
+except ValueError as e:
+    check_eq(str(e), "negative shift count", "1 << -1")
+check_eq(m.shr(-5, 70), -1, "-5 >> 70")
+check_eq(m.shl(3, 4), 48, "3 << 4")
+check_eq(m.shl(-1, 63), lo, "-1 << 63")
+
+# NaN の比較
+let nan = float("nan")
+check(m.ne(nan, nan), "nan != nan")
+check(m.ne(nan, 1.0), "nan != 1.0")
+check(not m.ne(1.5, 1.5), "1.5 != 1.5")
+check_eq(m.compare_all(nan, nan), 2, "comparisons with nan")
+check_eq(m.compare_all(1.0, 2.0), 6, "1.0 and 2.0")

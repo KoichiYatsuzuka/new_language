@@ -1,0 +1,42 @@
+# py_pair_iteration.ar — 2 つの値を受ける `for` が Python の物を受けるとき（speed_plan.md 3-7）
+# `for mut a, b in ..` なら受けられ、`mut` と書かなければ束縛で誤りになる（pandas_import_plan.md D-11）。
+from ..lib.check import check, check_eq
+
+import[py] fractions as fr
+
+fn run() -> None:
+    mut half = fr.Fraction(1, 2)
+    mut xs: list[Any] = [half, half]
+    mut shown: list[str] = []
+    for mut i, x in enumerate(xs):
+        shown.append(str(i) + " " + str(x))
+    for mut x, y in zip(xs, xs):
+        shown.append(str(x) + " " + str(y))
+    mut d: dict[str, Any] = {"h": half}
+    for mut k, v in d.items():
+        shown.append(k + " " + str(v))
+    for mut x in xs:
+        shown.append(str(x))
+    check_eq(shown, ["0 1/2", "1 1/2", "1/2 1/2", "1/2 1/2", "h 1/2", "1/2", "1/2"], "for mut")
+    mut errors: list[str] = []
+    try:
+        for i, x in enumerate(xs):
+            errors.append("not reached")
+    except TypeError as err:
+        errors.append(str(err))
+    try:
+        for k, v in d.items():
+            errors.append("not reached")
+    except TypeError as err:
+        errors.append(str(err))
+    try:
+        for one in xs:
+            errors.append("not reached")
+    except TypeError as err:
+        errors.append(str(err))
+    check_eq(len(errors), 3, "three errors")
+    check(errors[0].startswith("loop variable 'x' receives a Python object"), "enumerate without mut")
+    check(errors[1].startswith("loop variable 'v' receives a Python object"), "items without mut")
+    check(errors[2].startswith("loop variable 'one' receives a Python object"), "one variable without mut")
+
+run()

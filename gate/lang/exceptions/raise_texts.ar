@@ -1,0 +1,88 @@
+# raise_texts.ar — 組み込みの例外の生成と、送出の位置の値（speed_plan.md 2-28）
+#
+# 組み込みの例外（メソッドもクラス変数も無い・OSError の系統を除く）は、引数を args と message にするだけの速い道で作る。
+# 送出の位置の値（file / line / col / code_context）は、ファイル・行ごとに 1 度だけ作った文字列を共有する。
+# どちらも以前の道と同じ値になること（CPython 3.12 の str(e) / e.args）を確かめる。
+from ...lib.check import check_eq
+
+fn made(let k: int) -> list[Any]:
+    try:
+        if k == 0:
+            raise ValueError()
+        if k == 1:
+            raise ValueError("one")
+        if k == 2:
+            raise ValueError(5)
+        if k == 3:
+            raise TypeError("a", 2)
+        if k == 4:
+            raise KeyError("k")
+        if k == 5:
+            raise IndexError([1, 2])
+        raise RuntimeError(None)
+    except Exception as e:
+        return [type(e).__name__, str(e), list(e.args), repr(e)]
+check_eq([made(0), made(1), made(2)], [
+    ["ValueError", "", [], "ValueError()"],
+    ["ValueError", "one", ["one"], "ValueError('one')"],
+    ["ValueError", "5", [5], "ValueError(5)"],
+], "arguments")
+check_eq([made(3), made(4), made(5), made(6)], [
+    ["TypeError", "('a', 2)", ["a", 2], "TypeError('a', 2)"],
+    ["KeyError", "'k'", ["k"], "KeyError('k')"],
+    ["IndexError", "[1, 2]", [[1, 2]], "IndexError([1, 2])"],
+    ["RuntimeError", "None", [None], "RuntimeError(None)"],
+], "more arguments")
+
+fn keyword() -> str:
+    try:
+        raise ValueError(msg="x")
+    except TypeError as e:
+        return str(e)
+    except ValueError:
+        return "wrong"
+    return "none"
+check_eq(keyword(), "ValueError() takes no keyword arguments", "keyword arguments")
+
+fn os_error() -> list[Any]:
+    try:
+        raise OSError(2, "no file")
+    except OSError as e:
+        return [type(e).__name__, e.errno, e.strerror, str(e)]
+check_eq(os_error(), ["FileNotFoundError", 2, "no file", "[Errno 2] no file"], "the OSError group")
+
+# 同じ箇所の送出は同じ位置の値、別の行は別の値
+fn where(let k: int) -> tuple[int, bool, bool, str]:
+    try:
+        if k == 0:
+            raise ValueError("a")
+        raise KeyError("b")
+    except Exception as e:
+        return (e.line, e.col > 0, e.file.endswith("raise_texts.ar"), e.code_context)
+    return (0, False, False, "")
+let a = where(0)
+let b = where(1)
+check_eq([where(0), where(1)], [a, b], "the same site gives the same values")
+check_eq([a[0] + 1, a[1], a[2]], [b[0], True, True], "the line of each site")
+check_eq(["raise ValueError" in a[3], "raise KeyError" in b[3], "    try:" in a[3]], [True, True, True], "the source around the site")
+
+fn repeated(let n: int) -> list[int]:
+    mut lines: list[int] = []
+    for i in range(n):
+        try:
+            raise ValueError(str(i))
+        except ValueError as e:
+            lines.append(e.line)
+    return lines
+let rl = repeated(3)
+check_eq([rl[0] == rl[1], rl[1] == rl[2], rl[0] > 0], [True, True, True], "a loop")
+
+class MyErr(Error):
+    mut why: str
+
+fn mine() -> list[Any]:
+    try:
+        raise MyErr("m", "w")
+    except MyErr as e:
+        return [e.why, str(e), e.line > 0, "raise MyErr" in e.code_context]
+check_eq(mine(), ["w", "m", True, True], "a user exception")

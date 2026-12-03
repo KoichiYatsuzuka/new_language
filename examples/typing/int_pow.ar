@@ -1,0 +1,14 @@
+# int_pow.ar — `int ** int` の結果の型（known_bugs.md #44・利用者の決定 2026-11-26）
+#
+# 指数が負でない整数のリテラルなら `int`、ほかは `int | float`（CPython と同じく、負の指数は `float`）。`int` へ入れるには絞るか
+
+fn square(let b: int) -> int:
+    return b ** 2               # 指数が負でないリテラルなら int
+
+fn power(let b: int, let e: int) -> Union[int, float]:
+    return b ** e               # ほかは int | float
+
+let v = power(2, -1)
+if v is float:
+    print("float:", v)          # float: 0.5
+print(square(7), power(2, 10))  # 49 1024

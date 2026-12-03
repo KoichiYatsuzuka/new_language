@@ -1,0 +1,27 @@
+# int_pow.ar — `int ** int` の結果の型（known_bugs.md #44・利用者の決定 2026-11-26）
+#
+# 指数が負でない整数のリテラルなら `int`、ほかは `int | float`（CPython と同じく、負の指数は `float`）。`int` へ入れるには絞るか
+# ダウンキャストする。禁止の形は int_pow_error.ar
+from ...lib.check import check_eq
+
+fn square(let b: int) -> int:
+    let s: int = b ** 2
+    mut y = b
+    y **= 3
+    return s + y
+
+fn power(let b: int, let e: int) -> Union[int, float]:
+    return b ** e
+
+fn as_int(let b: int, let e: int) -> int:
+    let v = b ** e
+    if v is int:
+        return v
+    return -1
+
+check_eq([square(3), square(-2)], [36, -4], "a literal exponent stays int")
+check_eq([power(2, 3), power(2, -1), power(-2, -2)], [8, 0.5, 0.25], "a variable exponent")
+check_eq([type(power(2, 3)), type(power(2, -1))], [int, float], "the kind of the value")
+check_eq([as_int(2, 10), as_int(2, -1)], [1024, -1], "narrowing")
+let w: float = 2 ** 0.5 * 0.0
+check_eq(w, 0.0, "a float exponent is float")

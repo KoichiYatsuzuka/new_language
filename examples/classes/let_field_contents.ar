@@ -1,0 +1,24 @@
+# let_field_contents.ar — `let` フィールドは中身も書き換えられない（読む・写しを作るのは通る）
+#
+# 禁止の形: let_field_contents_error.ar
+
+class Vec2:
+    mut x: float
+    mut y: float
+
+class Particle:
+    let origin: Vec2
+    mut pos: Vec2
+
+    fn offset(let self) -> float:
+        return (self.pos.x - self.origin.x) + (self.pos.y - self.origin.y)
+
+mut p = Particle(Vec2(1.0, 2.0), Vec2(4.0, 6.0))
+print(p.origin.x, p.offset())        # 1.0 7.0
+
+mut w = p.origin                     # 写しは書き換えられる（p は変わらない）
+w.x = 100.0
+print(w.x, p.origin.x)               # 100.0 1.0
+
+p.pos.x = 10.0                       # mut フィールドの中身は書き換えられる
+print(p.offset())                    # 13.0

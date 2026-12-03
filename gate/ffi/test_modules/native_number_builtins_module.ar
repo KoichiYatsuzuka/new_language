@@ -1,0 +1,117 @@
+# native_number_builtins_module.ar — 番号で呼ぶ組み込み（speed_plan.md 2-13）。コンパイル済み（.arc）のモジュール
+# （VM 側は gate/lang/builtins/number_builtins.ar が同じ形を確かめる）。
+
+class Text:
+    mut t: str
+
+    fn __str__(let self) -> str:
+        return "<" + self.t + ">"
+
+    fn __len__(let self) -> int:
+        return 42
+
+    fn __bool__(let self) -> bool:
+        return self.t != ""
+
+    fn __abs__(let self) -> int:
+        return 7
+
+# 静的な型が数のとき
+fn int_of_float(let x: float) -> int:
+    return int(x)
+
+fn num_conversions(let i: int, let x: float, let b: bool) -> list[str]:
+    let n = int(x) + 1
+    let f = float(i) / 2.0
+    mut z = int(b) + int(i)
+    z += int(float(i))
+    return [str(n), str(f), str(z), str(float(b)), str(bool(i)), str(bool(x)), str(bool(b)), str(b), str(x), str(i)]
+
+fn int_bits(let xs: list[float]) -> list[int]:
+    mut out: list[int] = []
+    for x in xs:
+        out.append(int(x))
+    return out
+
+# 文字列から
+fn int_of_str(let s: str) -> int:
+    return int(s)
+
+fn float_of_str(let s: str) -> float:
+    return float(s)
+
+fn sum_fields(let line: str) -> int:
+    mut t = 0
+    for w in line.split(","):
+        t += int(w)
+    return t
+
+# 静的な型の分からない値
+fn int_of(let x: Any) -> int:
+    return int(x)
+
+fn float_of(let x: Any) -> float:
+    return float(x)
+
+fn bool_of(let x: Any) -> bool:
+    return bool(x)
+
+fn str_of(let x: Any) -> str:
+    return str(x)
+
+fn fmt_of(let x: Any) -> str:
+    return f"[{x}]"
+
+fn fmt_spec(let x: float, let n: int) -> str:
+    return f"{x:.3f}|{n:5d}|{n}|{x}"
+
+fn len_of(let x: Any) -> int:
+    return len(x)
+
+fn abs_of(let x: Any) -> Any:
+    return abs(x)
+
+fn min_of(let a: Any, let b: Any) -> Any:
+    return min(a, b)
+
+fn max_list(let xs: Any) -> Any:
+    return max(xs)
+
+fn min3(let a: int, let b: int, let c: int) -> int:
+    return min(a, b, c) * 10 + max(a, b, c)
+
+fn lens(let s: str, let xs: list[int], let d: dict[str, int], let t: tuple[int, int], let st: set[int]) -> int:
+    return len(s) + 10 * len(xs) + 100 * len(d) + 1000 * len(t) + 10000 * len(st) + min(len(xs), 2)
+
+fn ord_chr(let s: str) -> list[str]:
+    mut out: list[str] = []
+    for c in s:
+        let n = ord(c)
+        out.append(chr(n + 1))
+    return out
+
+fn ord_of(let x: Any) -> int:
+    return ord(x)
+
+fn chr_of(let n: int) -> str:
+    return chr(n)
+
+fn sqrt_of(let x: Any) -> float:
+    return sqrt(x)
+
+fn shadowed_param(let int: float, let x: float) -> float:
+    return int + x
+
+# 関数の中の同名の関数
+fn shadowed_local(let x: int) -> str:
+    fn str(let n: int) -> str:
+        return "local"
+    return str(x)
+
+# 値として使う
+fn as_values(let xs: list[str]) -> list[int]:
+    let f = int
+    mut out: list[int] = []
+    for x in xs:
+        out.append(f(x))
+    return out

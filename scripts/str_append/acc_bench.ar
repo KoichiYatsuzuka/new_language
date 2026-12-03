@@ -1,0 +1,29 @@
+# acc_bench.ar - times acc_core.ar (scripts/str_append_bench.ps1). acc_bench.py is the CPython port.
+import[py] time
+from acc_core import append_char, append_aliased, append_once, alias_check, append_number, append_plain
+
+print("ALIAS " + alias_check())
+
+fn run(let name: str, let f: function[let int, let int]->float, let total: int, let size: int) -> None:
+    let t = time.perf_counter()
+    let r = f(total, size)
+    let secs = time.perf_counter() - t
+    print("TIME " + name + "_" + str(size) + " " + str(secs * 1000000000.0 / float(total)))
+    print("CHECK " + name + "_" + str(size) + " " + str(r))
+
+run("char", append_char, 1000000, 10)
+run("char", append_char, 1000000, 100)
+run("char", append_char, 1000000, 1000)
+run("char", append_char, 400000, 10000)
+run("char", append_char, 100000, 100000)
+run("aliased", append_aliased, 1000000, 10)
+run("aliased", append_aliased, 1000000, 100)
+run("aliased", append_aliased, 1000000, 1000)
+run("once", append_once, 1000000, 10)
+run("once", append_once, 1000000, 100)
+run("number", append_number, 1000000, 100)
+run("number", append_number, 400000, 10000)
+run("number", append_number, 100000, 100000)
+run("plain", append_plain, 1000000, 100)
+run("plain", append_plain, 400000, 10000)
+run("plain", append_plain, 100000, 100000)

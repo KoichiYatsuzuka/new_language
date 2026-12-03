@@ -2,6 +2,7 @@
 
 use {
     std::cell::RefCell, std::rc::Rc,
+    crate::interpreter::ops::text,
     crate::interpreter::str_methods::{
         regex_findall, regex_match, regex_search, regex_split, regex_sub,
     },
@@ -24,7 +25,7 @@ impl Interpreter {
     #[allow(clippy::too_many_lines)]
     pub(crate) fn eval_str_method(
         &mut self,
-        s: Rc<str>,
+        s: crate::shared_text::SharedText,
         method_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
@@ -144,15 +145,15 @@ impl Interpreter {
                 if !vals.is_empty() {
                     return Err("TypeError: str.__iter__() takes no arguments".to_string());
                 }
-                let chars: Vec<Value> = s.chars().map(|c| Value::str(c.to_string())).collect();
+                let chars: Vec<Value> = s.chars().map(|c| Value::char_str(c)).collect();
                 Ok(Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(chars)))))
             }
 
             // ── 大文字・小文字変換 ──────────────────────────────────────────
             // ── 文字コード（3-1）────────────────────────────────────────────
             // `s.encode(encoding="utf-8")` → bytes。変換できない文字は ValueError（黙って置き換えない）。
-            "upper" => Ok(Value::str(s.to_uppercase())),
-            "lower" => Ok(Value::str(s.to_lowercase())),
+            "upper" => Ok(Value::Str(text::upper(&s))),
+            "lower" => Ok(Value::Str(text::lower(&s))),
             "swapcase" => Ok(Value::str(
                 s.chars()
                     .map(|c| {
@@ -241,7 +242,7 @@ impl Interpreter {
                     Some(ref sep) => {
                         if maxsplit < 0 {
                             s.split(sep.as_str())
-                                .map(|p| Value::str(p.to_string()))
+                                .map(|p| Value::str(p))
                                 .collect()
                         } else {
                             s.splitn(maxsplit as usize + 1, sep.as_str())
@@ -306,7 +307,7 @@ impl Interpreter {
                     }
                 };
                 let parts: Vec<String> = items.iter().map(|v| self.display(v)).collect();
-                Ok(Value::str(parts.join(&s)))
+                Ok(Value::Str(text::join(&s, parts.iter().map(String::as_str))))
             }
 
             // ── 検索 ────────────────────────────────────────────────────────
@@ -386,10 +387,10 @@ impl Interpreter {
                 let old = arg_str!(0, "old");
                 let new = arg_str!(1, "new");
                 let count = arg_int!(2, -1);
-                Ok(Value::str(if count < 0 {
-                    s.replace(old.as_str(), new.as_str())
+                Ok(Value::Str(if count < 0 {
+                    text::replace(&s, &old, &new)
                 } else {
-                    s.replacen(old.as_str(), new.as_str(), count as usize)
+                    s.replacen(old.as_str(), new.as_str(), count as usize).into()
                 }))
             }
             "removeprefix" => {
@@ -548,7 +549,7 @@ impl Interpreter {
             }
             "chars" => {
                 // 文字リストを返す
-                let chars: Vec<Value> = s.chars().map(|c| Value::str(c.to_string())).collect();
+                let chars: Vec<Value> = s.chars().map(|c| Value::char_str(c)).collect();
                 Ok(Value::List(Rc::new(RefCell::new(chars))))
             }
             "ord" => {

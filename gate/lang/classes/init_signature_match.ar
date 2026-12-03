@@ -1,0 +1,77 @@
+# init_signature_match.ar — デフォルトコンストラクタ（フィールドから合成する `__init__`）は、シグネチャが一致する `__init__` を書いたら
+# 生成しない（docs/grammar/06_classes_traits.md の「自動 `__init__` の生成ルール」4）
+#
+# - 一致は型だけで見る（仮引数の名前・`let` / `mut` は問わない）。型は綴りではなく型で比べる（`Union` の並び・`Option[X]` と
+#   `Union[X, None]`・空白）。⚠ 以前は綴りで比べていたので、`Union` の並びが違うだけで合成した物も並び、OverloadNotDistinguishable に
+#   なった
+# - 型が違っても、オーバーロードの選び方で見分けられない（容器の外側の種類が同じ `list[V]` と `list[list[float]]`）なら合成しない。
+#   合成しても、同じ実引数では先に書いた `__init__` が選ばれて呼ばれない。⚠ 以前は OverloadNotDistinguishable になった
+# - 見分けられる `__init__` だけなら、合成した物もオーバーロードとして並ぶ
+from ...lib.check import check_eq
+
+class V:
+    mut x: float
+
+# Union の並びが違う
+class U:
+    mut x: float
+    mut y: Union[int, str]
+
+    fn __init__(mut self, let x: float, let y: Union[str, int]) -> None:
+        self.x = x * 2.0
+        self.y = y
+
+# Option[X] と Union[X, None]・空白
+class O:
+    mut v: Option[V]
+    mut xs: list[Union[int, str]]
+
+    fn __init__(mut self, let v: Union[V, None], let xs: list[ Union[str,int] ]) -> None:
+        self.v = v
+        self.xs = xs + xs
+
+# 名前・`let` / `mut` は問わない
+class N:
+    mut a: V
+    mut n: int
+
+    fn __init__(mut self, mut first: V, let second: int) -> None:
+        self.a = first
+        self.n = second * 10
+
+# 要素の型だけが違う（容器の外側の種類が同じで見分けられない）: フィールドの値は __init__ が作る
+class M:
+    let points: list[V]
+    let sums: list[list[float]]
+
+    fn __init__(mut self, let points: list[V], let groups: list[list[V]]) -> None:
+        self.points = points
+        mut sums: list[list[float]] = []
+        for g in groups:
+            mut row: list[float] = []
+            for p in g:
+                row.append(p.x)
+            sums.append(row)
+        self.sums = sums
+
+# シグネチャが違う: 合成した物も並ぶ
+class D:
+    mut x: float
+    mut y: int
+
+    fn __init__(mut self, let x: float) -> None:
+        self.x = x * 2.0
+        self.y = -1
+
+let u = U(1.0, "a")
+check_eq([u.x, u.y], [2.0, "a"], "Union in another order: the written __init__")
+let o = O(None, [1, "b"])
+check_eq([o.v is None, o.xs], [True, [1, "b", 1, "b"]], "Option and spaces: the written __init__")
+mut v = V(3.0)
+let n = N(v, 4)
+check_eq([n.a.x, n.n], [3.0, 40], "other names and attributes: the written __init__")
+let m = M([V(1.0)], [[V(2.0), V(3.0)]])
+check_eq([len(m.points), m.sums], [1, [[2.0, 3.0]]], "element types differ only: the written __init__")
+let d1 = D(1.0)
+let d2 = D(1.0, 7)
+check_eq([d1.x, d1.y, d2.x, d2.y], [2.0, -1, 1.0, 7], "a different signature keeps the default constructor")

@@ -1685,3 +1685,54 @@ fn expression_anchor_points_at_the_subject_token() {
     assert_eq!(expr_at(6), None);
     assert_eq!(expr_at(7), Some((9, 2)));
 }
+
+/// 式の番号（node-id）はプログラム全体で一意（known_bugs.md #49）。f 文字列の中の式は別のパーサで読むが、番号は親と共有する。
+/// 以前は 1 から振り直していて、プログラムの先頭の式と番号が衝突し、型検査の注釈を取り違えていた。
+#[test]
+fn node_ids_are_unique_including_f_strings() {
+    use crate::ast::{Expr, Stmt};
+    let source = "fn run(let a: int, let b: str) -> str:
+    let c = a + a * 2
+    return f\"{a} {b.upper()} {c + a:>{a}} {f'{b}{c}'}\" + b
+
+let x = run(1, \"s\")
+";
+    let tokens = crate::lexer::Lexer::new(source, "").tokenize();
+    let stmts = crate::parser::Parser::new(tokens, None).parse_program().expect("parse error");
+    let mut ids: Vec<u32> = Vec::new();
+    fn walk(e: &Expr, ids: &mut Vec<u32>) {
+        match e {
+            Expr::Ident { node_id, .. }
+            | Expr::Attr { node_id, .. }
+            | Expr::Call { node_id, .. }
+            | Expr::BinOp { node_id, .. }
+            | Expr::Subscript { node_id, .. } => ids.push(*node_id),
+            _ => {}
+        }
+        crate::expr_walk::each_subpart(e, &mut |p| {
+            if let crate::expr_walk::SubPart::Plain(x) | crate::expr_walk::SubPart::Control(x) = p {
+                walk(x, ids);
+            }
+        });
+    }
+    for s in &stmts {
+        match s {
+            Stmt::FnDef { body, .. } => {
+                for b in body {
+                    if let Stmt::Let(_, _, e, _) | Stmt::Return(Some(e), _) = b {
+                        walk(e, &mut ids);
+                    }
+                }
+            }
+            Stmt::Let(_, _, e, _) => walk(e, &mut ids),
+            _ => {}
+        }
+    }
+    assert!(ids.len() > 20, "{ids:?}");
+    // 0 = 未採番（f 文字列の脱糖が作る連結の式など・注釈を持たない）
+    ids.retain(|i| *i != 0);
+    let n = ids.len();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), n, "every expression has its own number");
+}

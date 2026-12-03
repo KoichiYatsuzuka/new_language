@@ -6,10 +6,10 @@
 
 
 use crate::ast::{
-    BinOp, Expr, MatchArm, MatchPattern, Stmt,
+    Expr, MatchArm, MatchPattern, Stmt,
 };
 
-use crate::vm::op::Op;
+use crate::vm::op::{Op, Operand};
 use super::*;
 
 
@@ -63,13 +63,14 @@ impl Compiler {
             return_type: ann,
             try_len: self.try_stack.len(),
             entry_depth: self.stmt_base,
+            loops: self.loops.len(),
         });
         self.compile_block_body(stmts)?;
         let ctx = self.block_ctxs.pop().unwrap();
         // 正常フォールスルー: 値 = 蓄積リスト or None（蓄積先を持たなければ常に None）。
         match yield_slot {
             Some(s) => {
-                self.emit(Op::LoadLocal(s));
+                self.emit(Op::TakeLocal(s));
                 self.emit(Op::ListOrNone);
             }
             None => {
@@ -82,7 +83,7 @@ impl Compiler {
         for j in ctx.end_jumps {
             self.patch_jump(j, br_end);
         }
-        self.emit(Op::LoadLocal(result_slot));
+        self.emit(Op::TakeLocal(result_slot));
         let expr_end = self.here();
         self.patch_jump(after_normal, expr_end);
         self.free_temp(); // result_slot
@@ -135,6 +136,7 @@ impl Compiler {
             return_type: ann,
             try_len: self.try_stack.len(),
             entry_depth: self.stmt_base,
+            loops: self.loops.len(),
         });
         let mut branch_ends: Vec<usize> = Vec::new();
         for (cond, body) in branches {
@@ -156,7 +158,7 @@ impl Compiler {
         for j in ctx.end_jumps {
             self.patch_jump(j, end);
         }
-        self.emit(Op::LoadLocal(result_slot)); // block_return 値 or None
+        self.emit(Op::TakeLocal(result_slot)); // block_return 値 or None
         self.free_temp();
         Some(())
     }
@@ -200,6 +202,7 @@ impl Compiler {
             return_type: ann,
             try_len: self.try_stack.len(),
             entry_depth: self.stmt_base,
+            loops: self.loops.len(),
         });
         let mut arm_ends: Vec<usize> = Vec::new();
         for arm in arms {
@@ -209,9 +212,7 @@ impl Compiler {
                     arm_ends.push(self.emit(Op::Jump(0)));
                 }
                 MatchPattern::Case(pat) => {
-                    self.emit(Op::LoadLocal(subj_temp));
-                    self.compile_expr(pat)?;
-                    self.emit(Op::Bin(BinOp::Eq));
+                    self.emit_case_test(subj_temp, pat)?;
                     let jf = self.emit(Op::JumpIfFalse(0));
                     self.compile_block_body(&arm.body)?;
                     arm_ends.push(self.emit(Op::Jump(0)));
@@ -219,9 +220,7 @@ impl Compiler {
                     self.patch_jump(jf, next);
                 }
                 MatchPattern::IsType(type_name) => {
-                    self.emit(Op::LoadLocal(subj_temp));
-                    let ni = self.add_name(type_name);
-                    self.emit(Op::IsType(ni));
+                    self.emit_type_test(Operand::Local(subj_temp), type_name, false);
                     let jf = self.emit(Op::JumpIfFalse(0));
                     self.compile_block_body(&arm.body)?;
                     arm_ends.push(self.emit(Op::Jump(0)));
@@ -238,7 +237,7 @@ impl Compiler {
         for j in ctx.end_jumps {
             self.patch_jump(j, end);
         }
-        self.emit(Op::LoadLocal(result_slot));
+        self.emit(Op::TakeLocal(result_slot));
         self.free_temp(); // result_slot
         self.free_temp(); // subj_temp
         Some(())
@@ -289,7 +288,7 @@ impl Compiler {
         for t in targets {
             if t != "_" {
                 let fresh = self.alloc_temp()?;
-                self.slots.insert(t.clone(), fresh);
+                self.take_for_target(t, fresh);
                 shadow_saved.push(t.clone());
             }
         }
@@ -319,18 +318,17 @@ impl Compiler {
         self.emit(Op::BuildEmptyList);
         self.emit(Op::StoreLocal(yield_slot));
         let result_slot = self.alloc_temp()?;
-        let iter_temp = self.alloc_temp()?;
-        self.compile_expr(iter)?;
-        self.emit_get_iter(iter);
-        self.emit(Op::StoreLocal(iter_temp));
+        // 反復子（組み込みの `range(..)` なら数の欄・`compile_for` と同じ `emit_for_head`）
+        let head = self.emit_for_head(iter, targets.len())?;
         let loop_start = self.here();
-        let fi = self.emit(Op::ForIter(iter_temp, target_slot, 0)); // exit → NORMAL_END
+        let fi = self.emit(head.step(target_slot, 0)); // exit → NORMAL_END
         // タプル分解: 要素を push して**逆順**に StoreLocal で受ける（`compile_for` と同一・D-11 の束縛の規則も）。
         self.emit_for_target_binds(fi, targets, mut_targets, unpack, target_slot, &target_slots);
         self.loops.push(LoopCtx {
             continue_target: loop_start,
             break_jumps: Vec::new(),
             try_len: self.try_stack.len(),
+            entry_base: None,
         });
         self.block_ctxs.push(BlockCtx {
             result_slot,
@@ -339,18 +337,19 @@ impl Compiler {
             return_type: ann,
             try_len: self.try_stack.len(),
             entry_depth: self.stmt_base,
+            loops: self.loops.len(),
         });
         self.compile_loop_body(targets, body)?;
         self.emit(Op::Jump(loop_start));
         // NORMAL_END: 反復終了 or break → 蓄積リスト or None。
         let normal_end = self.here();
-        self.chunk.code[fi] = Op::ForIter(iter_temp, target_slot, normal_end);
+        self.chunk.code[fi] = head.step(target_slot, normal_end);
         let loop_ctx = self.loops.pop().unwrap();
         for j in loop_ctx.break_jumps {
             self.patch_jump(j, normal_end);
         }
         let block_ctx = self.block_ctxs.pop().unwrap();
-        self.emit(Op::LoadLocal(yield_slot));
+        self.emit(Op::TakeLocal(yield_slot));
         self.emit(Op::ListOrNone);
         let after_normal = self.emit(Op::Jump(0)); // → EXPR_END
         // BR_END: block_return → result_slot。
@@ -358,10 +357,10 @@ impl Compiler {
         for j in block_ctx.end_jumps {
             self.patch_jump(j, br_end);
         }
-        self.emit(Op::LoadLocal(result_slot));
+        self.emit(Op::TakeLocal(result_slot));
         let expr_end = self.here();
         self.patch_jump(after_normal, expr_end);
-        self.free_temp(); // iter_temp
+        self.free_for_head(&head); // iter_temp（`range` は数の欄 3 つ）
         self.free_temp(); // result_slot
         self.free_temp(); // yield_slot
         // ループ変数を解放する（規則 2・B4）。`compile_for` と同じ理由で
@@ -372,9 +371,7 @@ impl Compiler {
         // ループ変数を解放する（規則 2・B4）。`slots` から外すだけだと読みが黙って
         // `None` になるので released にも入れる。⚠ temp は LIFO なので逆順に返す。
         for t in shadow_saved.iter().rev() {
-            self.slots.remove(t);
-            self.released_for_targets.insert(t.clone());
-            self.free_temp();
+            self.release_for_target(t);
         }
         Some(())
     }
@@ -409,6 +406,7 @@ impl Compiler {
             continue_target: loop_start,
             break_jumps: Vec::new(),
             try_len: self.try_stack.len(),
+            entry_base: None,
         });
         self.block_ctxs.push(BlockCtx {
             result_slot,
@@ -417,6 +415,7 @@ impl Compiler {
             return_type: ann,
             try_len: self.try_stack.len(),
             entry_depth: self.stmt_base,
+            loops: self.loops.len(),
         });
         self.compile_block_body(body)?;
         self.emit(Op::Jump(loop_start));
@@ -427,14 +426,14 @@ impl Compiler {
             self.patch_jump(j, normal_end);
         }
         let block_ctx = self.block_ctxs.pop().unwrap();
-        self.emit(Op::LoadLocal(yield_slot));
+        self.emit(Op::TakeLocal(yield_slot));
         self.emit(Op::ListOrNone);
         let after_normal = self.emit(Op::Jump(0));
         let br_end = self.here();
         for j in block_ctx.end_jumps {
             self.patch_jump(j, br_end);
         }
-        self.emit(Op::LoadLocal(result_slot));
+        self.emit(Op::TakeLocal(result_slot));
         let expr_end = self.here();
         self.patch_jump(after_normal, expr_end);
         self.free_temp(); // result_slot

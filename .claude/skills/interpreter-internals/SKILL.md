@@ -28,7 +28,7 @@ src/interpreter/
 ├── exceptions.rs  — get_context_lines, exc_matches, exc_set_args (built-in exception args / str(e))
 ├── async_mgr.rs   — AsyncManagerData, AsyncStatus, thread spawning via std::thread
 ├── native_api.rs  — i64 handle arena, ArCallbacks struct, C callback implementations
-├── py_interop.rs  — PyO3 runtime bridge (import[py] execution on CPython)
+├── py_interop.rs + py_interop/  — PyO3 runtime bridge (import[py] execution on CPython)
 ├── debugger.rs    — break_point REPL, step mode, DBG_MODE thread-local
 ├── msvc_errors.rs — MSVC-style error message formatting
 └── tests.rs       — interpreter integration tests
@@ -45,7 +45,9 @@ pub struct Interpreter {
     slot_epoch:     u32,                         // bumped on freeze → invalidates all SlotCaches
     module_cache:   HashMap<(String, PathBuf), ModuleState>,
     static_cells:   HashMap<(String, u32, u32), Rc<RefCell<Value>>>, // static mut keyed by Span
-    current_class:  Option<String>,              // set/restored around method calls
+    entry_class:    Option<Rc<ClassValue>>,      // class context of the innermost run entry (enter_class / leave_class);
+    entry_class_floor: usize,                    //   frames above it give the context (class_context) — 5-5
+    access_dynamic: bool,                        // runtime access check on (getattr / hasattr / setattr only)
     call_stack:     Vec<StackFrame>,             // traceback
     python_search_dirs: Vec<PathBuf>,
     ...
@@ -156,7 +158,9 @@ Whether a class has `__copy__` / `__freeze__` is answered by `ClassValue::has_co
 1. Evaluate default parameter expressions in the caller's scope.
 2. `bind_args` — map positional/keyword args onto parameter list; fill defaults; check mutability (`mut` param requires mutable argument).
 3. Save and clear non-global scopes (`scopes.truncate(1)`); push a fresh local scope.
-4. Bind `self` if present; set `current_class` for access control.
+4. Bind `self` if present. The class context is not switched: `class_context()` derives it from the top call frame
+   (the receiver's class, else the function's `owner_class`); run entries (`run_vm_method`, generator resume, tasks,
+   native methods) set the entry context with `enter_class`.
 5. Execute function body; catch `Return` signal.
 6. Restore saved scopes.
 7. If exception propagating, append a `StackFrame` to `call_stack`.
@@ -223,11 +227,13 @@ For the full raw-block / C ABI layout design, see the `c-abi-interop` skill.
 ### Method lookup (`lookup_method_in_class`)
 
 Searches: own class methods → base class methods → trait methods (breadth-first through `bases`).
-`current_class` on `Interpreter` is set before and restored after each method call for access-control checks.
+The class context is not set per call (call_speed_plan.md 5-5): `Interpreter::class_context` reads it from the top call frame.
 
 ### Access control
 
-`field_access: HashMap<String, Accessibility>` on `ClassValue`. At read/write time, the accessor checks whether the current `current_class` is permitted:
+`field_access: HashMap<String, Accessibility>` on `ClassValue`. The type checker enforces it for written accesses; at run time
+`check_access_level` checks only while `access_dynamic` is set (string-named `getattr` / `hasattr` / `setattr`), against
+`class_context()`:
 
 - `Public` → always allowed
 - `Private` → only the owning class name matches
@@ -256,6 +262,8 @@ Violation raises `AccessError`.
 Built-in exception classes (60: CPython 3.12's hierarchy plus `AccessError`) are constructed by `make_error_class` (`built_in_types.rs`) from the single table `type_check::names::BUILTIN_EXCEPTIONS`, with all ancestors flattened into `bases` (`ClassValue::is_a` does not walk). They have no `__init__`: `instantiate_evaled` stores the positional arguments in `args` and CPython's `str(e)` in `message` (`exc_set_args`), and `super().__init__(..)` reaches `eval_class_method`. Internal error strings (`"KeyError: 'k'"`) become instances in `make_internal_raised_error`; `except m.Err` uses `value_is_type`.
 Built-in classes get one `class_id` per name for the whole process (`value::builtin_class_id`, ids from `BUILTIN_CLASS_ID_BASE`), although every global scope (main and each module) rebuilds them.
 
+**The VM remembers the answers of `x is T` per place** (`ops/type_test.rs`, `Chunk::type_tests`, speed_plan.md 3-14). The rule stays in `value_is_type` / `instance_is_type`, which also says whether the answer is fixed (`TypeAnswer::Fixed`) or depends on what the name is bound to (`TypeAnswer::Bound`, used only while the binding is the same object). Change the rule there, and return `Bound` whenever something other than the class and the module decides; debug builds compare every remembered answer with `value_is_type`.
+
 **Runtime type tests compare classes, not names** (known_bugs.md #30). `value_is_type` (`is` / `mustbe` / `is T:` arms / compiled `is`), `vm_exc_matches` (`except T:`) and `class_is_subclass` (`isinstance`) first match by name. When the instance's **own** name matched, `names_another_class` looks the name up in the current globals (`scopes[0]` only, never local frames). If that name is bound to a different class (`same_class`: same `class_id`, or an enum member's class vs its enum), the match fails. Without the check, a module's `V` and the main program's `V` both pass.
 - Shortcut: the lookup is skipped when the class was defined in the current globals' module (`global_module_names`), unless it is a built-in class.
 - Async workers receive the module names (`TaskEnv::module_names`) so that this shortcut stays correct.
@@ -276,7 +284,7 @@ Descriptors (1-12): `eval/attrs.rs` is the only place — `get_attr_val` (instan
 
 Built-in `property` (6-1): an Arrow class (`eval/py_builtins.rs` `PY_PROPERTY_SRC`) built on the first lookup of the name `property` (`builtin_value`, now `&mut self`, which `vm_load_name` also calls) by `py_property_class` in its own module frame (`enter_module_frame(&[])`, so the class is unqualified and its methods see only builtins) and cached in `Interpreter::py_property`. `__get__` takes `mut self` so `C.x` returns the stored property itself (a non-`mut` `self` would be returned as a copy).
 
-Exception propagation uses the error string `RAISE_SENTINEL = "\x00__raise__:..."` threading through Rust's `Result<_, String>`. The VM's `SetupTry` / `ExcMatch` (the tree-walk `exec_try` was removed in #33) catch any error containing the sentinel, match it against the `except` handlers via `vm_exc_matches`, run the matching handler, and always run `finally`.
+Exception propagation uses the error string `RAISE_SENTINEL = "\x00__raise__:..."` threading through Rust's `Result<_, String>`. The VM's exception table (`Chunk::try_ranges`: instruction ranges of `try` bodies → landing pads, looked up only when an error happens; speed_plan.md 3-12 replaced `SetupTry` / `PopTry`) and `ExcMatch` (the tree-walk `exec_try` was removed in #33) catch any error containing the sentinel, match it against the `except` handlers via `vm_exc_matches`, run the matching handler, and always run `finally`.
 
 `get_context_lines` extracts source lines around the raise site from the `code_context` stored on the exception instance.
 
@@ -329,5 +337,5 @@ For the typed-ABI pointer-argument extension used by `import[cpp-dll]`/`import[c
 | Exception machinery | `src/interpreter/exceptions.rs` | `make_error_class`, sentinel string |
 | Async task threads | `src/interpreter/async_mgr.rs` | `AsyncManagerData`, `SendableEnv` |
 | Native ABI handle table | `src/interpreter/native_api.rs` | `VALUE_ARENA`, `ArCallbacks` |
-| PyO3 interop | `src/interpreter/py_interop.rs` | `load_py_int_module`, value conversion |
+| PyO3 interop | `src/interpreter/py_interop.rs` + `py_interop/` | `load_py_int_module`, value conversion |
 | Debugger | `src/interpreter/debugger.rs` | `break_point`, step mode |

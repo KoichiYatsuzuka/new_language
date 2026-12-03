@@ -1,0 +1,97 @@
+# call_stack_frames.ar — VM のコールスタック（speed_plan.md 3-1）が、呼び出しのたびにループを入れ直していた形と同じ結果になること
+# 近道に載る関数・メソッドの呼び出しは、同じディスパッチループの中で呼ばれる側の段を積み、`return` で降ろして呼んだ側の続きへ戻る。
+# 段をまたぐ例外（`finally` の順・処理されるまで降りる）・例外を処理している最中の呼び出し・ジェネレータの本体からの呼び出し・
+# メソッドと関数の入れ子・深い再帰を確かめる。近道は関数をコンパイルした後（2 回目から）に通るので、どれもループで何度か呼ぶ。
+from ...lib.check import check_eq, emit, check_output
+
+class Counter:
+    mut n: int
+
+    fn bump(mut self, let by: int) -> int:
+        self.n = self.n + by
+        return self.n
+
+    fn twice(mut self, let by: int) -> int:
+        self.bump(by)
+        return self.bump(by)
+
+    fn ratio(let self, let d: int) -> float:
+        return half(self.n * 1.0) / d
+
+fn half(let x: float) -> float:
+    return x / 2
+
+fn innermost(let x: int) -> int:
+    if x == 0:
+        raise ValueError("zero")
+    return 10 // x
+
+fn middle(let x: int) -> int:
+    try:
+        return innermost(x) + 1
+    finally:
+        emit(["finally", str(x)])
+
+fn outer(let x: int) -> int:
+    try:
+        return middle(x)
+    except ValueError as e:
+        emit(["caught", str(e)])
+        return -1
+
+# 例外を処理している最中に段を積み、呼ばれた側で別の例外を処理して戻る
+fn recovers(let x: int) -> int:
+    try:
+        return innermost(x)
+    except ValueError:
+        return 0
+
+fn while_handling() -> int:
+    try:
+        raise KeyError("k")
+    except KeyError:
+        let a = recovers(0)
+        let b = recovers(5)
+        return a + b
+
+fn depth(let n: int) -> int:
+    if n == 0:
+        return 0
+    return depth(n - 1) + 1
+
+gen counted(let n: int) -> int:
+    mut i = 0
+    while i < n:
+        yield innermost(i + 1) + depth(i)
+        i += 1
+
+mut c = Counter(0)
+mut i = 0
+while i < 3:
+    check_eq(outer(2), 6, "a value returned through two frames")
+    check_eq(outer(0), -1, "an exception caught two frames up")
+    check_eq(while_handling(), 2, "calls made while handling an exception")
+    check_eq(c.twice(2), 4 + 4 * i, "a method calling a method")
+    i += 1
+
+check_output([
+    "finally 2", "finally 0", "caught zero",
+    "finally 2", "finally 0", "caught zero",
+    "finally 2", "finally 0", "caught zero", "",
+], "finally runs once per frame, before the caller's except")
+
+check_eq(c.ratio(2), 3.0, "a method calling a function")
+check_eq(depth(900), 900, "deep recursion inside one loop")
+
+mut got: list[int] = []
+for v in counted(3):
+    got.append(v)
+check_eq(got, [10, 6, 5], "calls from a generator body between yields")
+
+# 処理されない例外は呼び出しの数だけ段を降りて最上位へ届く（最上位で捕まえる）
+mut escaped = ""
+try:
+    let r = middle(0)
+except ValueError as e:
+    escaped = str(e)
+check_eq(escaped, "zero", "an exception that no frame handles reaches the top")

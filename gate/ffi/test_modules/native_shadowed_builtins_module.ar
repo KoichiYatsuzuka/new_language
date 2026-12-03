@@ -1,0 +1,35 @@
+# native_shadowed_builtins_module.ar — 番号で呼ぶ組み込みと同じ名前を、モジュールの最上位で定義する（speed_plan.md 2-13）
+
+fn bool(let s: str) -> str:
+    return s + "!"
+
+fn abs(let n: int) -> int:
+    return 100
+
+class sqrt:
+    mut v: int
+
+fn len(let a: list[int]) -> int:
+    return -1
+
+fn sorted(let xs: list[int]) -> list[int]:
+    return [0]
+
+fn use_bool(let s: str) -> str:
+    return bool(s)
+
+fn use_abs(let n: int) -> int:
+    return abs(n)
+
+fn use_sqrt(let n: int) -> int:
+    return sqrt(n).v
+
+fn use_len(let xs: list[int]) -> int:
+    return len(xs)
+
+fn use_sorted(let xs: list[int]) -> list[int]:
+    return sorted(xs)
+
+# 隠していない名前はそのまま
+fn use_float(let n: int) -> float:
+    return float(n) + max(1.0, 2.0)

@@ -9,6 +9,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::shared_text::SharedText;
+
 use super::{ClassValue, InstanceData, Interpreter, RaisedError, Value};
 
 impl Interpreter {
@@ -19,6 +21,26 @@ impl Interpreter {
     /// - `n`: 取得する行数の上限（中心行の前後を含む）
     ///
     /// 戻り値: 該当行が存在する場合は複数行の文字列（`\n` 区切り）、存在しない場合は空文字列
+    /// 送出の箇所 `span` のファイル名の値と、前後の 5 行（[`Self::get_context_lines`]）。ファイル・行ごとに 1 度だけ作って共有する
+    /// （speed_plan.md 2-28・⚠ 以前は送出のたびにファイル名を 3 回・文脈を 3 回作っていた）。
+    pub(crate) fn raise_site_texts(&self, span: &crate::token::Span) -> (Value, SharedText) {
+        let mut cache = self.raise_texts.borrow_mut();
+        let entry = match cache.get_mut(&*span.file) {
+            Some(e) => e,
+            None => cache.entry(span.file.clone()).or_insert_with(|| (Value::str(&*span.file), Default::default())),
+        };
+        let file = entry.0.clone();
+        let context = match entry.1.get(&span.line) {
+            Some(c) => c.clone(),
+            None => {
+                let c: SharedText = self.get_context_lines(&span.file, span.line, 5).into();
+                entry.1.insert(span.line, c.clone());
+                c
+            }
+        };
+        (file, context)
+    }
+
     pub(super) fn get_context_lines(&self, file: &str, line: usize, n: usize) -> String {
         let lines = match self.source_map.get(file) {
             Some(l) => l,
@@ -203,21 +225,27 @@ impl Interpreter {
             return Ok(());
         }
         let message = match args.as_slice() {
-            [] => String::new(),
-            [one] if cls.is_a("KeyError") => self.repr_val(one)?,
-            [one] => self.display_str(one)?,
+            [] => Value::str(""),
+            [one] if cls.is_a("KeyError") => Value::str(self.repr_val(one)?),
+            // 文字列 1 つなら、その文字列を共有する（`str(s)` は `s` と同じ・speed_plan.md 2-28）
+            [Value::Str(s)] => Value::Str(s.clone()),
+            [one] => Value::str(self.display_str(one)?),
             _ => {
                 let t = self.tuple_of(args.clone());
-                self.repr_val(&t)?
+                Value::str(self.repr_val(&t)?)
             }
         };
         let args_tuple = self.tuple_of(args);
+        let slots = cls.slots();
         let mut data = inst.borrow_mut();
-        if let Some(&idx) = cls.field_index.get("message") {
-            data.store_field(idx, Value::str(message), true);
-        }
-        if let Some(&idx) = cls.field_index.get("args") {
-            data.store_field(idx, args_tuple, true);
+        for (idx, val) in [(slots.message, message), (slots.args, args_tuple)] {
+            match idx {
+                Some(i) if slots.exc_trusted => data.store_field_trusted(i, val, true),
+                Some(i) => {
+                    data.store_field(i, val, true);
+                }
+                None => {}
+            }
         }
         Ok(())
     }

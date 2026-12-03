@@ -1,0 +1,57 @@
+# native_new_objects_copy_module.ar — `__copy__` のあるクラスの生成（speed_plan.md 2-6）。gate/ffi/native_new_objects_copy.ar が読む
+
+mut trace: list[str] = []
+
+class Copied:
+    mut name: str
+    mut n: int
+
+    fn __copy__(let self) -> Copied:
+        trace.append("copy")
+        mut c = Copied(self.name + "'", self.n)
+        return c
+
+class Holds:
+    mut label: str
+    mut c: Copied
+
+class P:
+    mut x: float
+
+    fn __add__(let self, let o: P) -> P:
+        return P(self.x + o.x)
+
+    fn __sub__(let self, let o: P) -> P:
+        return self
+
+class Q:
+    mut name: str
+    mut x: float
+
+    fn __sub__(let self, let o: Q) -> Q:
+        return self
+
+fn copies() -> list[Any]:
+    mut c = Copied("c", 1)
+    mut h = Holds("h", c)
+    c.n = 5
+    mut h2 = Holds("h2", Copied("d", 2))
+    return [h.c.name, h.c.n, h2.c.name, h2.c.n]
+
+fn adds() -> list[float]:
+    mut a = P(1.0)
+    mut b = P(2.0)
+    mut c = a + b
+    a.x = 10.0
+    c = c + a
+    mut d = a - b
+    d.x = 0.5
+    return [a.x, c.x, d.x]
+
+fn subs(let a: Q, let b: Q) -> list[str]:
+    mut d = a - b
+    d.name = "d"
+    return [a.name, d.name]
+
+fn subs_new() -> list[str]:
+    return subs(Q("a", 1.0), Q("b", 2.0))

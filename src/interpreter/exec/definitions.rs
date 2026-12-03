@@ -3,7 +3,7 @@
 use crate::interpreter::CapturedVar;
 use crate::ast::Resolution;
 use {
-    std::cell::RefCell, std::collections::{HashMap, HashSet},
+    std::cell::RefCell, std::collections::HashMap,
     std::rc::Rc,
     crate::ast::{
         Accessibility, Expr, FieldKind, Param,
@@ -11,7 +11,7 @@ use {
     },
     crate::interpreter::{
         ExecResult, FnValue, GeneratorFnValue,
-        Interpreter, TemplateClassValue, TemplateFnValue, TemplateGenFnValue, Value, Var,
+        Interpreter, NameMap, NameSet, TemplateClassValue, TemplateFnValue, TemplateGenFnValue, Value, Var,
     },
 };
 
@@ -71,7 +71,7 @@ impl Interpreter {
         }
         Value::GeneratorFn(Rc::new(GeneratorFnValue {
             globals: self.cur_globals,
-            owner_class: self.current_class.clone(),
+            owner_class: self.class_context(),
             name: name.to_string(),
             params: params.to_vec(),
             body: body.to_vec(),
@@ -109,8 +109,10 @@ impl Interpreter {
             captured_env.insert(n, CapturedVar::Mutable(cell));
         }
         let fn_val = Rc::new(FnValue {
+            native: Default::default(),
+            capture_plan: Default::default(),
             globals: self.cur_globals,
-            owner_class: self.current_class.clone(),
+            owner_class: self.class_context(),
             name: name.to_string(),
             params: params.to_vec(),
             body,
@@ -155,8 +157,10 @@ impl Interpreter {
             HashMap::new()
         };
         let fn_val = Rc::new(FnValue {
+            native: Default::default(),
+            capture_plan: Default::default(),
             globals: self.cur_globals,
-            owner_class: self.current_class.clone(),
+            owner_class: self.class_context(),
             // ⚠ 単相化した関数（`ident[str]`）の値の名前はテンプレートの名前（タスク 2-8）。
             //   実行時の具体化と同じ（traceback の `in ident`）。束縛名は `ident[str]` のまま。
             name: crate::template_subst::display_name(name).to_string(),
@@ -228,7 +232,7 @@ impl Interpreter {
             };
             let gen_fn = Rc::new(GeneratorFnValue {
                 globals: self.cur_globals,
-                owner_class: self.current_class.clone(),
+                owner_class: self.class_context(),
                 // ⚠ 単相化したジェネレータの値の名前はテンプレートの名前（タスク 2-8）。
                 name: crate::template_subst::display_name(name).to_string(),
                 params: params.to_vec(),
@@ -302,7 +306,7 @@ impl Interpreter {
     /// プロトコルは静的型チェック専用で、インスタンス化できない。
     /// 組み込みの protocol（`builtins.ars` の `Iterable` / `Sized` …・pandas_import_plan.md の 6-7）の必須メンバー。
     /// `Interpreter::new` が `protocol_required_members` の初めの中身にする（型検査器と同じ宣言を読む）。
-    pub(crate) fn builtin_protocol_members() -> std::collections::HashMap<String, Vec<String>> {
+    pub(crate) fn builtin_protocol_members() -> crate::interpreter::NameMap<Vec<String>> {
         crate::type_check::builtins::type_decls()
             .iter()
             .filter_map(|s| match s {
@@ -371,17 +375,19 @@ impl Interpreter {
                 // `new_type Meters: int` → `class Meters: mut value: int` と等価
                 let init_body = vec![Stmt::AttrAssign {
                     target: Expr::Attr {
-                        object: Box::new(Expr::Ident { name: "self".to_string(), node_id: 0, res: Resolution::Unresolved, span: crate::token::Span::unknown() }),
+                        object: Box::new(Expr::Ident { name: "self".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: crate::token::Span::unknown() }),
                         attr: "value".to_string(),
                         span: crate::token::Span::unknown(),
                         attr_span: crate::token::Span::unknown(),
                         cache: Default::default(),
                         node_id: 0, // #16: 合成/変換コード（注釈対象外）
                     },
-                    value: Expr::Ident { name: "value".to_string(), node_id: 0, res: Resolution::Unresolved, span: crate::token::Span::unknown() },
+                    value: Expr::Ident { name: "value".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: crate::token::Span::unknown() },
                     span: crate::token::Span::unknown(),
                 }];
                 let init_fn = Rc::new(FnValue {
+                    native: Default::default(),
+                    capture_plan: Default::default(),
                     globals: self.cur_globals,
                     owner_class: None,
                     name: "__init__".to_string(),
@@ -409,12 +415,12 @@ impl Interpreter {
                 qualname: None,
                     group: None,
                 });
-                let mut methods = HashMap::new();
+                let mut methods: NameMap<_> = Default::default();
                 methods.insert("__init__".to_string(), vec![init_fn]);
                 let new_cls = Rc::new(crate::interpreter::ClassValue {
                     methods,
-                    field_mutability: HashMap::from([("value".to_string(), true)]),
-                    field_index: HashMap::from([("value".to_string(), 0usize)]),
+                    field_mutability: NameMap::from_iter([("value".to_string(), true)]),
+                    field_index: NameMap::from_iter([("value".to_string(), 0usize)]),
                     field_count: 1,
                     field_mutability_vec: vec![true],
                     new_type_base: Some(type_name.clone()),
@@ -481,17 +487,19 @@ impl Interpreter {
         let module_name = self.global_module_names.get(self.cur_globals as usize).cloned().flatten();
         let init_body = vec![Stmt::AttrAssign {
             target: Expr::Attr {
-                object: Box::new(Expr::Ident { name: "self".to_string(), node_id: 0, res: Resolution::Unresolved, span: crate::token::Span::unknown() }),
+                object: Box::new(Expr::Ident { name: "self".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: crate::token::Span::unknown() }),
                 attr: "value".to_string(),
                 span: crate::token::Span::unknown(),
                 attr_span: crate::token::Span::unknown(),
                 cache: Default::default(),
                 node_id: 0, // #16: 合成/変換コード（注釈対象外）
             },
-            value: Expr::Ident { name: "value".to_string(), node_id: 0, res: Resolution::Unresolved, span: crate::token::Span::unknown() },
+            value: Expr::Ident { name: "value".to_string(), node_id: 0, konst: Default::default(), res: Resolution::Unresolved, span: crate::token::Span::unknown() },
             span: crate::token::Span::unknown(),
         }];
         let init_fn = Rc::new(FnValue {
+            native: Default::default(),
+            capture_plan: Default::default(),
             globals: self.cur_globals,
             owner_class: None,
             name: "__init__".to_string(),
@@ -519,7 +527,7 @@ impl Interpreter {
         qualname: None,
             group: None,
         });
-        let mut item_methods = HashMap::new();
+        let mut item_methods: NameMap<_> = Default::default();
         item_methods.insert("__init__".to_string(), vec![init_fn]);
         let item_cls_id = crate::interpreter::value::alloc_class_id();
         // ⚠⚠ **`value` は不変**。メンバーは値なので中身を書き換えられない（`Color.BLUE.value = 5` は
@@ -527,8 +535,8 @@ impl Interpreter {
         //    `__init__` の中の最初の代入（`self.value = value`）は `let` フィールドと同じく通る。
         let item_cls = Rc::new(crate::interpreter::ClassValue {
             methods: item_methods,
-            field_mutability: HashMap::from([("value".to_string(), false)]),
-            field_index: HashMap::from([("value".to_string(), 0usize)]),
+            field_mutability: NameMap::from_iter([("value".to_string(), false)]),
+            field_index: NameMap::from_iter([("value".to_string(), 0usize)]),
             field_count: 1,
             field_mutability_vec: vec![false],
             module_name: module_name.clone(),
@@ -538,7 +546,7 @@ impl Interpreter {
         // ⚠ ここで `declare_var` はしない（#68）。記憶域は呼び出し元が決める。
 
         // 各バリアントの値を計算し、enum クラスの const クラス変数として登録する
-        let mut class_vars: HashMap<String, Value> = HashMap::new();
+        let mut class_vars: crate::interpreter::NameIndexMap<Value> = Default::default();
         let mut next_value: i64 = 0;
         for (variant_name, value_expr) in variants {
             let int_val = if let Some(expr) = value_expr {
@@ -599,18 +607,18 @@ impl Interpreter {
             return Ok(ExecResult::Normal);
         }
 
-        let mut methods: HashMap<String, Vec<Rc<FnValue>>> = HashMap::new();
-        let mut gen_methods: HashMap<String, Rc<GeneratorFnValue>> = HashMap::new();
+        let mut methods: NameMap<Vec<Rc<FnValue>>> = Default::default();
+        let mut gen_methods: NameMap<Rc<GeneratorFnValue>> = Default::default();
         let mut field_defaults = Vec::new();
-        let mut class_vars: HashMap<String, Value> = HashMap::new();
-        let mut field_mutability: HashMap<String, bool> = HashMap::new();
+        let mut class_vars: crate::interpreter::NameIndexMap<Value> = Default::default();
+        let mut field_mutability: NameMap<bool> = Default::default();
         let mut own_field_order: Vec<(String, bool, String)> = Vec::new();
         let mut own_field_types: Vec<(String, String)> = Vec::new();
-        let mut field_access: HashMap<String, Accessibility> = HashMap::new();
-        let mut method_access: HashMap<String, Accessibility> = HashMap::new();
-        let mut static_method_names: HashSet<String> = HashSet::new();
-        let mut class_method_names: HashSet<String> = HashSet::new();
-        let mut static_vars: HashMap<String, Rc<RefCell<Value>>> = HashMap::new();
+        let mut field_access: NameMap<Accessibility> = Default::default();
+        let mut method_access: NameMap<Accessibility> = Default::default();
+        let mut static_method_names: NameSet = Default::default();
+        let mut class_method_names: NameSet = Default::default();
+        let mut static_vars: NameMap<Rc<RefCell<Value>>> = Default::default();
 
         // 継承トレイトのフィールドアクセス可能性を引き継ぐ
         for base in bases {
@@ -636,6 +644,8 @@ impl Interpreter {
                     ..
                 } => {
                     let fn_val = Rc::new(FnValue {
+                        native: Default::default(),
+                        capture_plan: Default::default(),
                         globals: self.cur_globals,
                         owner_class: None,
                         name: mname.clone(),

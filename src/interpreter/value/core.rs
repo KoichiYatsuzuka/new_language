@@ -5,6 +5,7 @@ use {
     crate::interpreter::async_mgr,
 };
 use super::*;
+use crate::shared_text::SharedText;
 
 
 // ---------------------------------------------------------------------------
@@ -16,14 +17,16 @@ static NEXT_CLASS_ID: AtomicU32 = AtomicU32::new(1); // 0 = 未割り当て
 
 /// private / protected のメンバーを持つ Arrow のクラスが、このプロセスで 1 つでも定義されたか（copy_alloc_speed_plan.md 7-3）。
 ///
-/// 実行時の文脈（`Interpreter::current_class`）を読むのは、アクセスの検査（`check_access_level`）が public でない
-/// メンバーを見るときだけ。⇒ この印が立っていない間は、文脈がどのクラスでも結果は変わらない（全部 public なので通る）。
+/// 実行時の文脈（`Interpreter::class_context`）を読むのは、アクセスの検査（`check_access_level`・`getattr` などの名前が
+/// 文字列の形だけ）が public でないメンバーを見るときだけ。⇒ この印が立っていない間は、文脈がどのクラスでも結果は
+/// 変わらない（全部 public なので通る）。
 /// コンパイル済みコードの直接呼び出しは、その間だけ文脈の切り替え（`ar_enter_method_ctx`）を省く。
 /// ⚠ 立てるのは [`note_class_access`] の 1 か所（クラスの定義 `exec_class_def`）。一度立てたら戻さない。
 /// ⚠ 文脈を読む所はほかに、ネストした関数の `owner_class`・タスクのクラスの文脈・`Self`（`LoadSelfClass`）があるが、
-///   どれもコンパイル済みコードの中には現れない（クロージャ・`async`・`Self` は適格でない）。VM の関数・メソッドは
-///   自分で文脈を張り直す（`run_vm_method`・`exec_fn_evaled_recv`）。
-static RESTRICTED_MEMBERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+///   どれもコンパイル済みコードの中には現れない（クロージャ・`async`・`Self` は適格でない）。VM の関数・メソッドの文脈は
+///   入口（`run_vm_method`）が張るか、コールスタックの段から決まる（`class_context`・call_speed_plan.md 5-5）。
+/// ⚠ コンパイル済みコードも番地から読む（`ArCallbacks::restricted_members`・speed_plan.md 5-2）。
+pub static RESTRICTED_MEMBERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// private / protected のメンバーを持つクラスが定義されたことがあるか（[`RESTRICTED_MEMBERS`]）。
 #[inline]
@@ -116,7 +119,7 @@ pub fn is_builtin_class_id(id: u32) -> bool {
 /// - `Dict`: 型付き or 型なし辞書（キー・値の並列 Vec で内部管理）
 /// - `Tuple`: 不変・固定長のシーケンス（各要素の型情報を保持）
 /// - `NativeFunction`: natively compiled function loaded from a shared library
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum Value {
     /// 符号付き 64 ビット整数プリミティブ値。
     Int(i64),
@@ -128,12 +131,12 @@ pub enum Value {
     Complex(f64, f64),
     /// 文字列プリミティブ値（Unicode UTF-8）。
     ///
-    /// `Rc<str>` なので `Value::clone`（変数読み・引数束縛・スタック push）は
+    /// `SharedText`（speed_plan.md 2-32）なので `Value::clone`（変数読み・引数束縛・スタック push）は
     /// **参照カウント加算のみ**でヒープ確保しない（#15 / §7.4-1）。
     /// 文字列は不変なので共有しても意味論は変わらない。
     /// ただし **`deep_clone` は必ず独立バッファを作ること**（async のスレッド間 share-nothing。
     /// `Rc` の参照カウントは非アトミックなので共有したまま送ると壊れる）。
-    Str(Rc<str>),
+    Str(SharedText),
     /// 不変のバイト列（ffi_value_exchange_plan.md 3-1・D-9）。C の `char*` などを、文字列に変換する前のまま受け取る型。
     /// 文字列との変換は `bytes.decode(encoding)` / `str.encode(encoding)` で明示的に行う（黙って UTF-8 とみなさない）。
     /// 等値・ハッシュは中身で決まる（`str` と同じ値の型）。⚠ `deep_clone` は `Str` と同じく独立バッファを作ること。
@@ -198,12 +201,12 @@ pub enum Value {
     /// 不変・固定長のシーケンス。各要素に型情報を保持する。
     Tuple(Rc<TupleData>),
     /// 重複なしの可変コレクション。要素の順序は保証しない。
-    Set(Rc<RefCell<Vec<Value>>>),
+    Set(Rc<RefCell<SetData>>),
     /// 不変でハッシュできる集合（`frozenset(..)`・python_builtins_plan.md のタスク 3-1）。
     /// ⚠ `Set` と同じく線形の `Vec`（重複は `values_eq_expr` で除く）。不変なので `RefCell` を持たない。
     /// ⚠ `values_eq` は型厳密なので `Set` とは等値にならない。`frozenset({1}) == {1}` が真になるのは
     ///   式としての `==`（`values_eq_expr`）の規則（数値の昇格と同じ層）。
-    FrozenSet(Rc<Vec<Value>>),
+    FrozenSet(Rc<SetData>),
     /// import されたモジュールまたは名前空間。`.` でメンバにアクセスする。
     Namespace(Rc<NamespaceData>),
     /// PyO3 経由で保持する Python オブジェクトへの参照。
@@ -245,6 +248,77 @@ pub enum Value {
     /// `ok: true` → Ok 側の値、`ok: false` → Err 側の値。
     ResultVal { ok: bool, inner: Box<Value> },
 }
+
+/// よく出る種類は呼び出し元にその場で書き、ほかは 1 つの関数で複製する（speed_plan.md 2-27）。
+/// ⚠ 以前は `derive` の `clone`（呼び出し 1 回で、結果をメモリ経由で返す）だった。呼ぶ側はそれを 16 バイトずつ読み直して写すので、
+///   書いた直後の値を待つ（store forwarding の失敗）。
+impl Clone for Value {
+    #[inline]
+    fn clone(&self) -> Value {
+        match self {
+            Value::Int(n) => Value::Int(*n),
+            Value::Float(f) => Value::Float(*f),
+            Value::Bool(b) => Value::Bool(*b),
+            Value::None => Value::None,
+            Value::Str(s) => Value::Str(s.clone()),
+            Value::Instance(i) => Value::Instance(i.clone()),
+            Value::List(l) => Value::List(l.clone()),
+            other => other.clone_other(),
+        }
+    }
+}
+
+impl Value {
+    /// [`Value::clone`] の、その場で書かない種類（どの種類でも複製できる）。
+    #[inline(never)]
+    pub(crate) fn clone_other(&self) -> Value {
+        match self {
+            Value::Int(n) => Value::Int(*n),
+            Value::Float(f) => Value::Float(*f),
+            Value::Bool(b) => Value::Bool(*b),
+            Value::None => Value::None,
+            Value::Str(s) => Value::Str(s.clone()),
+            Value::Instance(i) => Value::Instance(i.clone()),
+            Value::List(l) => Value::List(l.clone()),
+            Value::UInt(x0) => Value::UInt(x0.clone()),
+            Value::Complex(x0, x1) => Value::Complex(x0.clone(), x1.clone()),
+            Value::Bytes(x0) => Value::Bytes(x0.clone()),
+            Value::Undefined => Value::Undefined,
+            Value::Code(x0) => Value::Code(x0.clone()),
+            Value::Meta(x0) => Value::Meta(x0.clone()),
+            Value::FrozenList { state, layout } => Value::FrozenList { state: state.clone(), layout: layout.clone() },
+            Value::Function(x0) => Value::Function(x0.clone()),
+            Value::OverloadedFn(x0) => Value::OverloadedFn(x0.clone()),
+            Value::Class(x0) => Value::Class(x0.clone()),
+            Value::Type(x0) => Value::Type(x0.clone()),
+            Value::Trait(x0) => Value::Trait(x0.clone()),
+            Value::Protocol(x0) => Value::Protocol(x0.clone()),
+            Value::TemplateFn(x0) => Value::TemplateFn(x0.clone()),
+            Value::TemplateClass(x0) => Value::TemplateClass(x0.clone()),
+            Value::GeneratorFn(x0) => Value::GeneratorFn(x0.clone()),
+            Value::TemplateGenFn(x0) => Value::TemplateGenFn(x0.clone()),
+            Value::Generator(x0) => Value::Generator(x0.clone()),
+            Value::Dict(x0) => Value::Dict(x0.clone()),
+            Value::Tuple(x0) => Value::Tuple(x0.clone()),
+            Value::Set(x0) => Value::Set(x0.clone()),
+            Value::FrozenSet(x0) => Value::FrozenSet(x0.clone()),
+            Value::Namespace(x0) => Value::Namespace(x0.clone()),
+            Value::PyObject(x0) => Value::PyObject(x0.clone()),
+            Value::FileObject(x0) => Value::FileObject(x0.clone()),
+            Value::NativeFunction(x0) => Value::NativeFunction(x0.clone()),
+            Value::Ptr(x0) => Value::Ptr(x0.clone()),
+            Value::Slice(x0) => Value::Slice(x0.clone()),
+            Value::AsyncManager(x0) => Value::AsyncManager(x0.clone()),
+            Value::AsyncStatusVal(x0) => Value::AsyncStatusVal(x0.clone()),
+            Value::Signal(x0) => Value::Signal(x0.clone()),
+            Value::EventLoop(x0) => Value::EventLoop(x0.clone()),
+            Value::CsObject(x0) => Value::CsObject(x0.clone()),
+            Value::JsProcFn(x0) => Value::JsProcFn(x0.clone()),
+            Value::ResultVal { ok, inner } => Value::ResultVal { ok: ok.clone(), inner: inner.clone() },
+        }
+    }
+}
+
 
 
 /// `Value::JsProcFn` の中身（`Box` 化して `Value` サイズを縮小; §7.4）。
@@ -319,13 +393,33 @@ pub fn deep_clone_captured_env(
 
 
 impl Value {
-    /// 文字列値を作る。`&str` / `String` / `Rc<str>` のいずれからでも書ける（#15）。
+    /// 文字列値を作る。`&str` / `String` / `SharedText` のいずれからでも書ける（#15）。
     ///
-    /// `Rc<str>` を渡した場合は参照カウント加算のみで**確保しない**ので、
+    /// `SharedText` を渡した場合は移すだけで**確保しない**ので、
     /// 既にある文字列値を使い回す経路（属性名・辞書キー・リテラル）はこれを通すこと。
     #[inline]
-    pub fn str(s: impl Into<Rc<str>>) -> Value {
+    pub fn str(s: impl Into<SharedText>) -> Value {
         Value::Str(s.into())
+    }
+
+    /// 1 文字の文字列の値。ASCII の 1 文字は作り置きを使い回す（CPython と同じ・speed_plan.md 2-17）。文字列の反復・添字の読み・
+    /// `list(s)` などが使う。⚠ 以前は 1 文字ごとに新しい文字列を確保し、文字列の反復の 8 割が確保だった。
+    #[inline]
+    pub fn char_str(c: char) -> Value {
+        Value::Str(Self::char_rc(c))
+    }
+
+    /// [`Self::char_str`] の文字列そのもの。
+    #[inline]
+    pub fn char_rc(c: char) -> SharedText {
+        thread_local! {
+            static ASCII: [SharedText; 128] = std::array::from_fn(|b| SharedText::from((b as u8 as char).to_string()));
+        }
+        if c.is_ascii() {
+            ASCII.with(|t| t[c as usize].clone())
+        } else {
+            SharedText::from(c.encode_utf8(&mut [0; 4]) as &str)
+        }
     }
 
     /// バイト列の値を作る（3-1）。
@@ -342,7 +436,7 @@ impl Value {
             Value::Float(f) => Value::Float(*f),
             Value::Complex(re, im) => Value::Complex(*re, *im),
             // Rc の参照カウントは非アトミック。スレッド間送出では共有せず必ず複製する（#15）。
-            Value::Str(s) => Value::Str(Rc::from(&**s)),
+            Value::Str(s) => Value::Str(SharedText::from(&**s)),
             // ⚠ `str` と同じく独立したバッファにする（下の `other => other.clone()` だと `Rc` を共有したまま送る）
             Value::Bytes(b) => Value::Bytes(Rc::from(&**b)),
             Value::Bool(b) => Value::Bool(*b),
@@ -393,7 +487,7 @@ impl Value {
             })),
             Value::Instance(rc) => {
                 let b = rc.borrow();
-                let boxed_fields: Vec<Option<(Value, bool)>> = b
+                let boxed_fields: crate::interpreter::value::FieldSlots = b
                     .boxed_fields
                     .iter()
                     .map(|slot| slot.as_ref().map(|(v, m)| (v.deep_clone(), *m)))
@@ -406,6 +500,8 @@ impl Value {
                 })))
             }
             Value::Function(rc) => Value::Function(Rc::new(FnValue {
+                native: Default::default(),
+                capture_plan: Default::default(),
                 globals: rc.globals,
                 owner_class: rc.owner_class.as_ref().map(|c| Rc::new(c.deep_clone())),
                 name: rc.name.clone(),
@@ -448,6 +544,8 @@ impl Value {
                 fns.iter()
                     .map(|rc| {
                         Rc::new(FnValue {
+                            native: Default::default(),
+                            capture_plan: Default::default(),
                             globals: rc.globals,
                             owner_class: rc.owner_class.as_ref().map(|c| Rc::new(c.deep_clone())),
                             name: rc.name.clone(),
@@ -482,8 +580,9 @@ impl Value {
                 //    意味のある複製が無い（CPython も generator の deepcopy を拒否する）。
                 //    `deep_clone` はエラーを返せないので**印だけ付けて最初の取り出しで落とす**。
                 //    印が無いと「黙って枯渇したジェネレータ」になり 🔴 サイレントに空を返す。
-                //    CPython の反復子（2-4）も同じ（取り出し途中の生成器は写せない）。
-                let poisoned = b.producer.is_some() || b.py_iter.is_some();
+                //    CPython の反復子（2-4）も同じ（取り出し途中の生成器は写せない）。`enumerate` / `zip`（3-7）も、元の反復子と
+                //    位置を共有しているので同じ。
+                let poisoned = b.producer.is_some() || b.py_iter.is_some() || b.pairs.is_some();
                 Value::Generator(Rc::new(RefCell::new(GeneratorState {
                     values: vals,
                     index: b.index,
@@ -492,6 +591,7 @@ impl Value {
                     poisoned,
                     py_iter: None,
                     py_check: None,
+                    pairs: None,
                 })))
             }
             Value::Class(rc) => Value::Class(Rc::new(rc.deep_clone())),
@@ -557,7 +657,7 @@ impl Value {
             Value::Protocol(s) => Value::Protocol(s.clone()),
             Value::AsyncStatusVal(s) => Value::AsyncStatusVal(s.clone()),
             Value::JsProcFn(d) => Value::JsProcFn(d.clone()),
-            // 中の AST（文字列リテラルの `Rc<str>` など）も作り直す（`template_subst::unshare_stmts`・7-21）
+            // 中の AST（文字列リテラルの箱など）も作り直す（`template_subst::unshare_stmts`・7-21）
             Value::Code(rc) => Value::Code(Rc::new(crate::template_subst::unshare_code(rc))),
             Value::Meta(rc) => Value::Meta(Rc::new(MetaValue {
                 decl: Rc::new(crate::template_subst::unshare_stmt(&rc.decl)),
@@ -599,13 +699,4 @@ pub enum ExecResult {
 }
 
 #[cfg(test)]
-mod size_tests {
-    use super::Value;
-
-    /// `Value` は 32 バイトに収まっていること（§7.4-2 で 72→32B に縮めた成果を守る）。
-    /// #15 で `Str` を `String`(24B) → `Rc<str>`(16B) にしたが、最大変種は別なので不変。
-    #[test]
-    fn value_stays_32_bytes() {
-        assert_eq!(std::mem::size_of::<Value>(), 32);
-    }
-}
+mod size_tests;

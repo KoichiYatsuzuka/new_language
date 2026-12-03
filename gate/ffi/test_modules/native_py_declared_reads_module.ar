@@ -1,0 +1,66 @@
+# native_py_declared_reads_module.ar — コンパイル済みコードが Python から読む値の照合（open_bugs.md の #21）。gate/ffi/native_py_declared_reads.ar が読む
+import[py] .native_py_declared_reads_mod as pm
+
+# 誤りの種類と文の一部（誤りが出なければ "none"）
+fn caught(let e: Exception) -> str:
+    return str(type(e)) + " " + str(e)
+
+fn small_plus_one() -> int:
+    return pm.small + 1
+
+fn whole() -> float:
+    mut w: float = pm.whole
+    return w
+
+fn wrong_value() -> str:
+    try:
+        mut a: int = pm.wrong_value
+        return "none"
+    except Exception as e:
+        return caught(e)
+
+fn big_value() -> str:
+    try:
+        mut b: int = pm.big_value
+        return "none"
+    except Exception as e:
+        return caught(e)
+
+fn compare() -> str:
+    try:
+        if pm.big_value == 3:
+            return "equal"
+        return "none"
+    except Exception as e:
+        return caught(e)
+
+fn sum_attr() -> str:
+    mut h = pm.Holder()
+    try:
+        mut s = h.n + 1
+        return "none"
+    except Exception as e:
+        return caught(e)
+
+fn name_attr() -> str:
+    mut h = pm.Holder()
+    try:
+        mut s: str = h.name
+        return "none"
+    except Exception as e:
+        return caught(e)
+
+fn ratio() -> float:
+    mut h = pm.Holder()
+    return h.ratio + h.good
+
+fn elements() -> str:
+    mut t = 0
+    for v in pm.numbers():
+        t += v
+    try:
+        for mut v in pm.big_numbers():
+            t += 1
+        return "none"
+    except Exception as e:
+        return str(t) + " " + caught(e)

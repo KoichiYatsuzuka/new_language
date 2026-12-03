@@ -28,12 +28,69 @@ fn format_fn_params(params: &[Param]) -> String {
 /// ⚠ `div_euclid` ではない。ユークリッド除算は余りを常に非負にするので、割る数が負のとき
 ///   CPython と食い違う（`-7 // -2` が `4`。CPython は `3`）。ネイティブ codegen の `@_tl_idiv` と同じ式。
 /// ⚠ ゼロ除算は呼び出し側で弾くこと（エラーの文言を `apply_binop` の 1 か所に保つため）。
-/// `i64::MIN // -1` は `+` などのあふれと同じく折り返す（パニックしない）。
+/// 64 bit に入らない `i64::MIN // -1` は `None`（呼び出し側が `OverflowError`・open_bugs.md の #22。以前は折り返した）。
 #[inline]
-pub(crate) fn py_floor_div(a: i64, b: i64) -> i64 {
-    let q = a.wrapping_div(b);
+pub(crate) fn py_floor_div(a: i64, b: i64) -> Option<i64> {
+    let q = a.checked_div(b)?;
     let r = a.wrapping_rem(b);
-    if r != 0 && ((r < 0) != (b < 0)) { q - 1 } else { q }
+    Some(if r != 0 && ((r < 0) != (b < 0)) { q - 1 } else { q })
+}
+
+/// int の演算の結果が 64 bit に入らなかったときの文言（`OverflowError`・open_bugs.md の #22）。番号はコンパイル済みコードの
+/// field 128（`int_overflow`）にも焼き込まれるので、**足すときは末尾へ**（並べ替えない）。
+/// 以前は黙って折り返した（`10 ** 30` が `5076944270305263616`）。CPython の int は大きさに上限が無いので、64 bit の Arrow では
+/// Python から届く大きな整数（open_bugs.md の #21）と同じく `OverflowError` にする。
+pub(crate) const INT_OVERFLOW_MESSAGES: [&str; 8] = [
+    "the result of `+` does not fit in `int` (64-bit)",
+    "the result of `-` does not fit in `int` (64-bit)",
+    "the result of `*` does not fit in `int` (64-bit)",
+    "the result of `**` does not fit in `int` (64-bit)",
+    "the result of `<<` does not fit in `int` (64-bit)",
+    "the result of `//` does not fit in `int` (64-bit)",
+    "the result of unary `-` does not fit in `int` (64-bit)",
+    "the result of abs() does not fit in `int` (64-bit)",
+];
+
+/// [`INT_OVERFLOW_MESSAGES`] の `kind` 番の `OverflowError` の誤り。
+#[cold]
+pub(crate) fn int_overflow(kind: usize) -> String {
+    format!("OverflowError: {}", INT_OVERFLOW_MESSAGES[kind])
+}
+
+/// 負のシフト量の誤り（CPython と同じ文言）。
+#[cold]
+pub(crate) fn negative_shift() -> String {
+    "ValueError: negative shift count".to_string()
+}
+
+/// 整数の `**`（指数は非負）。64 bit に入らなければ `None`。指数が大きくても底が 0 / 1 / -1 なら入る。
+#[inline]
+pub(crate) fn int_pow(x: i64, e: i64) -> Option<i64> {
+    match x {
+        0 => Some((e == 0) as i64),
+        1 => Some(1),
+        -1 => Some(if e % 2 == 0 { 1 } else { -1 }),
+        _ => x.checked_pow(u32::try_from(e).ok()?),
+    }
+}
+
+/// 整数の `<<`（量は非負）。64 bit に入らなければ（上の桁が落ちるなら）`None`。CPython と同じく値で決める（`0 << 100` は 0）。
+#[inline]
+pub(crate) fn int_shl(x: i64, s: i64) -> Option<i64> {
+    if x == 0 {
+        return Some(0);
+    }
+    if s >= 64 {
+        return None;
+    }
+    let r = x << s;
+    (r >> s == x).then_some(r)
+}
+
+/// 整数の `>>`（量は非負）。CPython と同じく 64 以上の量は符号だけが残る（以前は量の下位 6 bit を使った）。
+#[inline]
+pub(crate) fn int_shr(x: i64, s: i64) -> i64 {
+    if s >= 64 { x >> 63 } else { x >> s }
 }
 
 /// 整数の `%`。CPython と同じく余りは**割る数と同じ符号**になる（`7 % -2` は `-1`）。
@@ -60,45 +117,106 @@ pub(crate) fn py_float_repr(f: f64) -> String {
 
 /// [`py_float_repr`] の本体。`add_dot_0` は整数の値に `.0` を付けるか（float は付ける・complex の成分は付けない）。
 pub(crate) fn py_float_fmt(f: f64, add_dot_0: bool) -> String {
+    write_py_float(f, add_dot_0, &mut FloatBuf::new()).to_string()
+}
+
+/// 小数の文字列を組み立てる置き場（[`write_py_float`]）。ASCII だけを書く。
+/// 最も長い形は指数表記の `-d.(16 桁)e-308` の 24 バイト、小数表記の `-0.000` ＋ 17 桁の 23 バイト。
+pub(crate) struct FloatBuf {
+    bytes: [u8; 32],
+    len: usize,
+}
+
+impl FloatBuf {
+    pub(crate) fn new() -> FloatBuf {
+        FloatBuf { bytes: [0; 32], len: 0 }
+    }
+
+    fn push(&mut self, b: &[u8]) {
+        self.bytes[self.len..self.len + b.len()].copy_from_slice(b);
+        self.len += b.len();
+    }
+
+    fn push_zeros(&mut self, n: usize) {
+        self.bytes[self.len..self.len + n].fill(b'0');
+        self.len += n;
+    }
+
+    fn as_str(&self) -> &str {
+        // SAFETY: 書くのは ASCII のバイト（`push`）と `&str` 全体（`write_str`）だけ。
+        unsafe { std::str::from_utf8_unchecked(&self.bytes[..self.len]) }
+    }
+}
+
+impl std::fmt::Write for FloatBuf {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.push(s.as_bytes());
+        Ok(())
+    }
+}
+
+/// [`py_float_fmt`] の文字列を `out`（空のもの）に書いて返す。
+/// ⚠ 以前は途中の `String` を 3 つ作って並べ直していて、`str(float)` の時間の多くが確保だった（speed_plan.md 2-13）。
+pub(crate) fn write_py_float(f: f64, add_dot_0: bool, out: &mut FloatBuf) -> &str {
+    use std::fmt::Write;
     if f.is_nan() {
-        return "nan".to_string();
+        out.push(b"nan");
+        return out.as_str();
     }
     if f.is_infinite() {
-        return if f > 0.0 { "inf" } else { "-inf" }.to_string();
+        out.push(if f > 0.0 { b"inf" } else { b"-inf" });
+        return out.as_str();
     }
-    let sci = format!("{:e}", f.abs());
-    let (mant, exp) = sci.split_once('e').expect("LowerExp always writes an exponent");
+    let mut sci = FloatBuf::new();
+    write!(sci, "{:e}", f.abs()).expect("the buffer holds every f64");
+    let (mant, exp) = sci.as_str().split_once('e').expect("LowerExp always writes an exponent");
     let exp: i32 = exp.parse().expect("LowerExp exponent is an integer");
-    let digits: String = mant.chars().filter(|c| *c != '.').collect();
+    // 仮数の `.` を除いた数字の並び
+    let mut digits = FloatBuf::new();
+    for part in mant.split('.') {
+        digits.push(part.as_bytes());
+    }
+    let digits = &digits.bytes[..digits.len];
     let decpt = exp + 1;
-    let mut out = String::new();
     if f.is_sign_negative() {
-        out.push('-');
+        out.push(b"-");
     }
     if decpt <= -4 || decpt > 16 {
-        out.push_str(&digits[..1]);
+        out.push(&digits[..1]);
         if digits.len() > 1 {
-            out.push('.');
-            out.push_str(&digits[1..]);
+            out.push(b".");
+            out.push(&digits[1..]);
         }
-        out.push_str(&format!("e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs()));
+        write!(out, "e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs()).expect("the buffer holds every f64");
     } else if decpt <= 0 {
-        out.push_str("0.");
-        out.push_str(&"0".repeat((-decpt) as usize));
-        out.push_str(&digits);
+        out.push(b"0.");
+        out.push_zeros((-decpt) as usize);
+        out.push(digits);
     } else if (decpt as usize) < digits.len() {
-        out.push_str(&digits[..decpt as usize]);
-        out.push('.');
-        out.push_str(&digits[decpt as usize..]);
+        out.push(&digits[..decpt as usize]);
+        out.push(b".");
+        out.push(&digits[decpt as usize..]);
     } else {
-        out.push_str(&digits);
-        out.push_str(&"0".repeat(decpt as usize - digits.len()));
+        out.push(digits);
+        out.push_zeros(decpt as usize - digits.len());
         if add_dot_0 {
-            out.push_str(".0");
+            out.push(b".0");
         }
     }
-    out
+    out.as_str()
 }
+
+/// ゼロ除算の文言（`ZeroDivisionError: ` の後ろ）。`int / int`・`int // int`・`int % int`・`float // float`・`float % float` の順。
+///
+/// インタープリタ（`apply_binop`）と、コンパイル済みコード（コールバック field 89 の種類の番号・typed 変種の `ErrSlot`）が
+/// 共有する（known_bugs.md #43）。
+pub(crate) const ZERO_DIV_MESSAGES: [&str; 5] = [
+    "division by zero",
+    "integer division by zero",
+    "modulo by zero",
+    "float floor division by zero",
+    "float modulo",
+];
 
 /// float の `//` と `%`（`(商, 余り)`）。CPython 3.12 の `_float_div_mod`（`Objects/floatobject.c`）を写したもの。
 ///
@@ -169,11 +287,16 @@ pub(crate) fn py_str_repr(s: &str) -> String {
     out
 }
 
+pub(crate) mod text;
 pub(crate) mod typecheck;
+pub(crate) mod type_test;
 mod display;
 mod operators;
+pub(crate) use operators::{dunder_pair, OPERATOR_METHODS};
 mod equality;
 pub(crate) mod hash;
+pub(crate) mod key_hash;
+pub(crate) mod item_fast;
 pub(crate) mod unicode_printable;
 pub(crate) mod codecs;
 pub(crate) mod format_spec;

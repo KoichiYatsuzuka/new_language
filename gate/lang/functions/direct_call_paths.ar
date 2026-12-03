@@ -1,0 +1,134 @@
+# direct_call_paths.ar — VM の関数呼び出しの近道（speed_plan.md 3-1）が一般の道と同じ結果になること
+# 関数の値と、IC の当たる単一のメソッドを位置引数だけで呼ぶと、引数の並びを作らずに呼ばれる側の枠へ直接移す。近道は関数をコンパイルした後（2 回目から）に
+# 通るので、どれもループで何度か呼ぶ。`__cast__` が起きうる引数・可変長・名前つき引数・既定値は一般の道。
+from ...lib.check import check_eq
+
+class Wrapper:
+    let val: int
+
+    fn __cast__[int](let self) -> int:
+        return self.val
+
+class Box:
+    mut n: int
+
+    fn get(let self) -> int:
+        return self.n
+
+class Acc:
+    mut items: list[int]
+
+    fn add(mut self, let b: Box) -> Box:
+        self.items.append(b.n)
+        return b
+
+    fn me(let self) -> Acc:
+        return self
+
+fn double(let x: int) -> int:
+    return x * 2
+
+fn keep(let b: Box) -> Box:
+    return b
+
+fn peek(let b: Box) -> int:
+    return b.get()
+
+fn bump(mut b: Box) -> None:
+    b.n += 1
+
+fn sum3(let a: int, let b: int, let c: int) -> int:
+    return a * 100 + b * 10 + c
+
+# `let` 仮引数の注釈とクラスの違うインスタンスは `__cast__` を通る（毎回）
+fn casts() -> list[int]:
+    let w = Wrapper(21)
+    mut out: list[int] = []
+    for i in range(3):
+        out.append(double(w))
+    return out
+
+# `mut` の値を `let` 仮引数で受けて返す関数は写しを受ける（後で元を書き換えても変わらない）
+fn copies() -> list[int]:
+    mut b = Box(1)
+    mut out: list[int] = []
+    for i in range(3):
+        let k = keep(b)
+        b.n += 10
+        out.append(k.n)
+    return out
+
+# 作りたての値は写さずに渡してよい（返った値は呼ぶ側だけが持つ）
+fn temporaries() -> list[int]:
+    mut out: list[int] = []
+    for i in range(3):
+        let k = keep(Box(i))
+        out.append(k.n)
+    return out
+
+# 読むだけの関数へは写さずに渡す（結果は同じ）・`mut` 仮引数は呼ぶ側の値を書き換える
+fn readonly_and_mut() -> list[int]:
+    mut b = Box(0)
+    mut out: list[int] = []
+    for i in range(3):
+        bump(b)
+        out.append(peek(b))
+    return out
+
+fn positional() -> list[int]:
+    mut out: list[int] = []
+    for i in range(3):
+        out.append(sum3(i, i + 1, i + 2))
+    return out
+
+# 呼ぶ物を値として持つ（関数の値の呼び出しも同じ道）
+fn through_value() -> list[int]:
+    let f = double
+    mut out: list[int] = []
+    for i in range(3):
+        out.append(f(i))
+    return out
+
+# メソッド（IC が当たった 2 回目からが近道）: `let` 仮引数へ `mut` の値は写す
+fn method_copies() -> list[int]:
+    mut acc = Acc([])
+    mut b = Box(1)
+    mut out: list[int] = []
+    for i in range(3):
+        let k = acc.add(b)
+        b.n += 10
+        out.append(k.n)
+    return out + acc.items
+
+# `let self` に `mut` の受け手は写す（`self` を返すので読むだけではない）
+fn let_self_copies() -> list[int]:
+    mut acc = Acc([1])
+    mut out: list[int] = []
+    for i in range(3):
+        let m = acc.me()
+        acc.items.append(i)
+        out.append(len(m.items))
+    return out
+
+# 式の受け手（積み場から取り出す）
+fn temp_receiver() -> list[int]:
+    mut out: list[int] = []
+    for i in range(3):
+        out.append(Box(i * 2).get())
+    return out
+
+check_eq(casts(), [42, 42, 42], "__cast__ on every call")
+check_eq(method_copies(), [1, 11, 21, 1, 11, 21], "a mut value is copied for a let parameter of a method")
+check_eq(let_self_copies(), [1, 2, 3], "a mut receiver is copied for let self")
+check_eq(temp_receiver(), [0, 2, 4], "a temporary receiver")
+check_eq(copies(), [1, 11, 21], "a mut value is copied for a let parameter")
+check_eq(temporaries(), [0, 1, 2], "a temporary is passed")
+check_eq(readonly_and_mut(), [1, 2, 3], "read-only callee and mut parameter")
+check_eq(positional(), [12, 123, 234], "three positional arguments")
+check_eq(through_value(), [0, 2, 4], "a function value")
+# 最上位からも
+mut top: list[int] = []
+let w = Wrapper(5)
+for i in range(3):
+    top.append(double(w) + double(i))
+check_eq(top, [10, 12, 14], "the top level")

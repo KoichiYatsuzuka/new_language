@@ -1,0 +1,86 @@
+# accumulate_values.ar — gen・loop_yield・内包の値と文字列の反復（speed_plan.md 2-17）。コンパイル済みコードは gate/ffi/native_accumulate.ar。
+from ...lib.check import check_eq
+
+class P:
+    let x: int
+
+gen counts(let n: int) -> int:
+    mut i = 0
+    while i < n:
+        yield i
+        i += 1
+
+gen halves(let n: int) -> float:
+    for i in range(n):
+        yield float(i) / 2.0
+
+gen words(let s: str) -> str:
+    for w in s.split(" "):
+        if len(w) > 0:
+            yield w + "!"
+
+gen points(let n: int) -> P:
+    for i in range(n):
+        yield P(i * 10)
+
+gen nested(let n: int) -> int:
+    for i in range(n):
+        for j in range(i):
+            yield i * 10 + j
+
+gen early(let n: int) -> int:
+    for i in range(n):
+        if i == 3:
+            break
+        yield i
+
+fn sum_counts(let n: int) -> int:
+    mut t = 0
+    for k in counts(n):
+        t += k
+    return t
+
+fn use_all() -> list[Any]:
+    mut out: list[Any] = []
+    for h in halves(3):
+        out.append(h)
+    for w in words("a bb  ccc"):
+        out.append(w)
+    for p in points(2):
+        out.append(p.x)
+    out.append(list(nested(3)))
+    out.append(list(early(10)))
+    return out
+
+fn yields(let xs: list[int]) -> list[Any]:
+    let ints = for x in xs ->list[int]:
+        loop_yield x * 2
+    let floats = for x in xs ->list[float]:
+        loop_yield float(x) + 0.5
+    let strs = for x in xs ->list[str]:
+        if x > 1:
+            loop_yield "n" + str(x)
+    let comp = [x * x for x in xs if x != 2]
+    return [ints, floats, strs, comp]
+
+# 文字列の反復・添字・list(s): ASCII と ASCII でない文字
+fn chars(let s: str) -> list[Any]:
+    mut out: list[str] = []
+    for c in s:
+        out.append(c)
+    return [out, list(s), s[0], s[len(s) - 1], len([c for c in s if c == "a"])]
+
+fn count_chars(let s: str, let n: int) -> int:
+    mut t = 0
+    for i in range(n):
+        for c in s:
+            if c == "b":
+                t += 1
+    return t
+
+check_eq([sum_counts(0), sum_counts(5), sum_counts(1000)], [0, 10, 499500], "a generator of ints")
+check_eq(use_all(), [0.0, 0.5, 1.0, "a!", "bb!", "ccc!", 0, 10, [10, 20, 21], [0, 1, 2]], "values of each kind")
+check_eq(yields([1, 2, 3]), [[2, 4, 6], [1.5, 2.5, 3.5], ["n2", "n3"], [1, 9]], "loop_yield and comprehensions")
+check_eq(chars("abc"), [["a", "b", "c"], ["a", "b", "c"], "a", "c", 1], "ASCII characters")
+check_eq(chars("aあ🍣b"), [["a", "あ", "🍣", "b"], ["a", "あ", "🍣", "b"], "a", "b", 1], "other characters")
+check_eq(count_chars("abcb", 50), 100, "a loop over a string")

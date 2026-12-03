@@ -1,0 +1,92 @@
+# native_number_builtins.ar — コンパイル済みコードが、数の変換・len・f-string などの組み込みを番号で呼んでも VM と同じ結果・誤り
+# （speed_plan.md 2-13）。VM 側は gate/lang/builtins/number_builtins.ar が同じ値を確かめる。
+import test_modules.native_number_builtins_module as m
+import test_modules.native_shadowed_builtins_module as s
+from ..lib.check import check_eq
+
+# 失敗する呼び出しを関数の値にする
+fn bind_str(let f: function[str]->Any, let s: str) -> function[]->Any:
+    fn call() -> Any:
+        return f(s)
+    return call
+
+fn bind_int(let f: function[int]->Any, let n: int) -> function[]->Any:
+    fn call() -> Any:
+        return f(n)
+    return call
+
+fn bind_any(let f: function[Any]->Any, let x: Any) -> function[]->Any:
+    fn call() -> Any:
+        return f(x)
+    return call
+
+fn fails(let f: function[]->Any) -> str:
+    try:
+        f()
+    except ValueError as e:
+        return "ValueError: " + str(e)
+    except TypeError as e:
+        return "TypeError: " + str(e)
+    return "no error"
+
+# ── 数どうし ──
+check_eq(m.num_conversions(7, 2.75, True), ["3", "3.5", "15", "1.0", "True", "True", "True", "True", "2.75", "7"], "numbers")
+check_eq(m.num_conversions(0, -0.0, False), ["1", "0.0", "0", "0.0", "False", "False", "False", "False", "-0.0", "0"], "zeros")
+check_eq([m.int_of_float(2.9), m.int_of_float(-2.9), m.int_of_float(0.5)], [2, -2, 0], "int(float) truncates")
+check_eq(m.int_of_float(1e300), 9223372036854775807, "int(float) out of range")
+check_eq(m.int_of_float(-1e300), -9223372036854775807 - 1, "int(float) out of range (negative)")
+check_eq([m.int_of_float(float("nan")), m.int_of_float(float("inf"))], [0, 9223372036854775807], "int(nan), int(inf)")
+check_eq(m.int_bits([1.5, -0.25, 1e18]), [1, 0, 1000000000000000000], "int(float) in a loop")
+check_eq([m.bool_of(float("nan")), m.bool_of(0.0), m.bool_of(-0.0)], [True, False, False], "bool(float)")
+check_eq(m.min3(3, 1, 2), 13, "min and max of ints")
+
+# ── 文字列から ──
+check_eq([m.int_of_str("12"), m.int_of_str(" -7\n"), m.int_of_str("+3")], [12, -7, 3], "int(str)")
+check_eq([m.float_of_str("1.5"), m.float_of_str(" 2e3 "), m.float_of_str("-inf")], [1.5, 2000.0, float("-inf")], "float(str)")
+check_eq(m.sum_fields("1,20, 300"), 321, "int(str) in a loop")
+check_eq(fails(bind_str(m.int_of_str, "1.5")), "ValueError: invalid literal for int(): '1.5'", "int of a float text")
+check_eq(fails(bind_str(m.int_of_str, "")), "ValueError: invalid literal for int(): ''", "int of an empty text")
+check_eq(fails(bind_str(m.float_of_str, "x")), "ValueError: invalid literal for float(): 'x'", "float of a text")
+check_eq(fails(bind_str(m.sum_fields, "1,b,3")), "ValueError: invalid literal for int(): 'b'", "int(str) in a loop fails")
+
+# ── 型の分からない値 ──
+check_eq([m.int_of(3), m.int_of(3.9), m.int_of("4"), m.int_of(True)], [3, 3, 4, 1], "int(Any)")
+check_eq([m.float_of(3), m.float_of(3.5), m.float_of("4"), m.float_of(True)], [3.0, 3.5, 4.0, 1.0], "float(Any)")
+check_eq(fails(bind_any(m.int_of, [1])), "TypeError: int() argument must be a string or a number, not 'list'", "int(list)")
+check_eq(fails(bind_any(m.float_of, None)), "TypeError: float() argument must be a string or a number, not 'NoneType'", "float(None)")
+check_eq([m.bool_of(""), m.bool_of("a"), m.bool_of([]), m.bool_of([0]), m.bool_of(None), m.bool_of({1: 2}), m.bool_of((1, 2))],
+    [False, True, False, True, False, True, True], "bool(Any)")
+check_eq([m.bool_of(m.Text("")), m.bool_of(m.Text("x"))], [False, True], "__bool__")
+check_eq([m.str_of(1), m.str_of(-0.5), m.str_of("é"), m.str_of(True), m.str_of(None), m.str_of([1, "a"]), m.str_of(m.Text("q"))],
+    ["1", "-0.5", "é", "True", "None", "[1, 'a']", "<q>"], "str(Any)")
+check_eq([m.str_of(1e16), m.str_of(0.1 + 0.2), m.str_of(1e-5), m.str_of(-9223372036854775807 - 1)],
+    ["1e+16", "0.30000000000000004", "1e-05", "-9223372036854775808"], "str of numbers")
+check_eq([m.fmt_of(1), m.fmt_of(2.5), m.fmt_of("s"), m.fmt_of(None), m.fmt_of([1]), m.fmt_of(m.Text("q"))],
+    ["[1]", "[2.5]", "[s]", "[None]", "[[1]]", "[<q>]"], "f-string")
+check_eq(m.fmt_spec(1.5, 42), "1.500|   42|42|1.5", "f-string with specs")
+
+# ── len / abs / min / max / ord / chr / sqrt ──
+check_eq(m.lens("héllo", [1, 2, 3], {"a": 1}, (1, 2), {5}), 12137, "len")
+check_eq([m.len_of("日本"), m.len_of(b"abcd"), m.len_of(m.Text("x")), m.len_of(range(3))], [2, 4, 42, 3], "len(Any)")
+check_eq(fails(bind_any(m.len_of, 5)), "TypeError: object of type 'int' has no len()", "len(int)")
+check_eq([m.abs_of(-3), m.abs_of(-2.5), m.abs_of(True), m.abs_of(m.Text("z"))], [3, 2.5, 1, 7], "abs(Any)")
+check_eq(fails(bind_any(m.abs_of, "s")), "TypeError: bad operand type for abs(): 'str'", "abs(str)")
+check_eq([m.min_of(3, 2), m.min_of(2.5, 1), m.min_of(1, 2.5), m.min_of("b", "a")], [2, 1, 1, "a"], "min(Any, Any)")
+check_eq([m.max_list([1, 5, 3]), m.max_list([0.5, -1.0]), m.max_list([1, 2.5]), m.max_list(["a", "c"])], [5, 0.5, 2.5, "c"], "max(list)")
+check_eq(fails(bind_any(m.max_list, [])), "ValueError: max() iterable argument is empty", "max([])")
+check_eq(fails(bind_any(m.max_list, [1, "a"])), "TypeError: unsupported operand types for `Gt`: str and int", "max of mixed types")
+check_eq(m.ord_chr("aéz"), ["b", "ê", "{"], "ord and chr")
+check_eq(fails(bind_any(m.ord_of, "ab")), "TypeError: ord() expected a character, but string of length 2 found", "ord of two characters")
+check_eq(fails(bind_any(m.ord_of, 5)), "TypeError: ord() expected string of length 1, but int found", "ord(int)")
+check_eq(fails(bind_int(m.chr_of, -1)), "ValueError: chr() arg not in range(0x110000)", "chr(-1)")
+check_eq([m.sqrt_of(9), m.sqrt_of(2.25), m.sqrt_of(True)], [3.0, 1.5, 1.0], "sqrt(Any)")
+check_eq(fails(bind_any(m.sqrt_of, -1.0)), "ValueError: math domain error", "sqrt of a negative")
+
+# ── 同じ名前の束縛 ──
+check_eq(m.shadowed_param(1.5, 2.0), 3.5, "a parameter named int")
+check_eq(m.shadowed_local(3), "local", "a nested function named str")
+check_eq(m.as_values(["1", "22"]), [1, 22], "int as a value")
+
+# ── モジュールの最上位の同名の束縛（番号では呼ばない）──
+check_eq([s.use_bool("3"), s.use_abs(-3), s.use_sqrt(4), s.use_len([1, 2]), s.use_sorted([3, 1])], ["3!", 100, 4, -1, [0]], "bindings of the module")
+check_eq(s.use_float(3), 5.0, "names the module does not bind")

@@ -1,0 +1,409 @@
+// llvm_codegen/expr/ops.rs — 二項演算・論理演算の生成と型の特殊化。
+
+use super::*;
+
+impl<'a> GenCtx<'a> {
+    pub(in crate::partial_compiler::llvm_codegen) fn gen_binop(&mut self, expr: &Expr, op: &BinOp, left: &Expr, right: &Expr) -> (String, Ty) {
+        // Short-circuit and/or
+        match op {
+            BinOp::And | BinOp::Or => {
+                let (l, lt) = self.gen_expr(left);
+                // 左辺がネイティブの真偽値（`i1`）なら、そのまま分岐に使う（4-3）
+                if lt == Ty::Bool {
+                    return self.gen_bool_logic(matches!(op, BinOp::And), &l, right);
+                }
+                return self.gen_logic_handle(matches!(op, BinOp::And), &l, lt, right);
+            }
+            // 文字列の連結（連なり全体を 1 回で・2-2）
+            BinOp::Add if self.is_concat(left, right) => {
+                return (self.gen_concat(None, expr), Ty::Handle);
+            }
+            _ => {}
+        }
+        // クラスの演算子のメソッド・enum のメンバーとの比較（2-16）
+        if let Some(r) = self.emit_operator_call(op, left, right) {
+            return r;
+        }
+        if let Some(c) = self.emit_enum_eq(op, left, right, true) {
+            return (c, Ty::Bool);
+        }
+
+        let (l, lt) = self.gen_expr(left);
+        let (r, rt) = self.gen_expr(right);
+        // 片方でもハンドルで、数の演算に落ちない比較・`in` は、真偽を箱で受けない（2-11）
+        if (lt == Ty::Handle || rt == Ty::Handle) && self.bool_result_is_sound(expr, op, left, right) {
+            if let Some([(l, lt), (r, rt)]) = self.unbox_operands(op, &l, lt, &r, rt) {
+                return self.specialize_binop(op, &l, lt, &r, rt);
+            }
+            let lh = self.to_handle(&l, lt);
+            let rh = self.to_handle(&r, rt);
+            return (self.emit_cond_binop(op, &lh, &rh), Ty::Bool);
+        }
+        self.specialize_binop(op, &l, lt, &r, rt)
+    }
+
+    /// `left + right` が文字列の連結と言えるか（両辺の型が `str`・speed_plan.md 2-2）。
+    fn is_concat(&self, left: &Expr, right: &Expr) -> bool {
+        use crate::type_check::InferredType as T;
+        !self.typed_mode && !self.blk_mode && self.value_ty(left) == Some(T::Str) && self.value_ty(right) == Some(T::Str)
+    }
+
+    /// 文字列の連結の連なり `e`（`a + "#" + str(n)`・f 文字列）を、途中の文字列を作らずに 1 回で作る（`CB_STR_CONCAT`）。
+    /// `first` があれば `first + e`（`s += e`。`first` の型は実行時に見る）。
+    ///
+    /// - 部分は左から評価する（今までと同じ順）。リテラルはアリーナに積まず番地と長さで、`str(n)` / `format(n)` の数は数のまま渡す
+    /// - 静的な型が外れていて文字列でない値が来たら、今までの演算と同じ順で計算する（同じ値・同じ誤り）。違うのは、誤りになるときに
+    ///   後ろの部分が先に評価されていることだけ
+    pub(in crate::partial_compiler::llvm_codegen) fn gen_concat(&mut self, first: Option<&str>, e: &Expr) -> String {
+        let mut leaves: Vec<&Expr> = Vec::new();
+        self.concat_leaves(e, &mut leaves);
+        let mut parts: Vec<[String; 3]> = Vec::with_capacity(leaves.len());
+        let handle = |h: String| ["i64 0".to_string(), format!("i64 {h}"), "i64 0".to_string()];
+        for leaf in leaves {
+            match leaf {
+                Expr::Str(s) if s.is_empty() => {}
+                Expr::Str(s) => {
+                    let ptr = self.str_const(s.as_bytes());
+                    parts.push(["i64 1".to_string(), ptr, format!("i64 {}", s.len())]);
+                }
+                leaf => {
+                    let text_call = self.text_call_arg(leaf);
+                    let (v, vt) = self.gen_expr(text_call.map_or(leaf, |(_, a)| a));
+                    let (v, vt) = if text_call.is_some() { self.unbox_num(&v, vt) } else { (v, vt) };
+                    parts.push(match (text_call, vt) {
+                        (Some(_), Ty::Int) => ["i64 2".to_string(), format!("i64 {v}"), "i64 0".to_string()],
+                        (Some(_), Ty::Float) => {
+                            let bits = self.fresh_reg();
+                            self.ec(&format!("{bits} = bitcast double {v} to i64"));
+                            ["i64 3".to_string(), format!("i64 {bits}"), "i64 0".to_string()]
+                        }
+                        // 文字列の `str(s)` / `format(s)` は元の文字列
+                        (Some((_, a)), _) if self.value_ty(a) == Some(crate::type_check::InferredType::Str) => {
+                            handle(self.to_handle(&v, vt))
+                        }
+                        (Some((id, _)), _) => {
+                            let h = self.to_handle(&v, vt);
+                            handle(self.emit_fast_builtin(id, &[h]))
+                        }
+                        (None, _) => handle(self.to_handle(&v, vt)),
+                    });
+                }
+            }
+        }
+        let n = parts.len();
+        let arr = format!("%_text{}", self.reg);
+        self.reg += 1;
+        if n > 0 {
+            self.ea(&format!("{arr} = alloca [{n} x {{ i64, i64, i64 }}], align 8"));
+        }
+        for (i, part) in parts.iter().enumerate() {
+            for (j, field) in part.iter().enumerate() {
+                let ep = self.fresh_reg();
+                self.ec(&format!("{ep} = getelementptr inbounds [{n} x {{ i64, i64, i64 }}], ptr {arr}, i32 0, i32 {i}, i32 {j}"));
+                self.ec(&format!("store {field}, ptr {ep}"));
+            }
+        }
+        let arr = if n > 0 { format!("ptr {arr}") } else { "ptr null".to_string() };
+        self.call_cb(CB_STR_CONCAT, &[format!("i64 {}", first.unwrap_or("-1")), arr, format!("i32 {n}")])
+    }
+
+    /// 連結の連なりの葉（左から）。
+    fn concat_leaves<'e>(&self, e: &'e Expr, out: &mut Vec<&'e Expr>) {
+        match e {
+            Expr::BinOp { op: BinOp::Add, left, right, .. } if self.is_concat(left, right) => {
+                self.concat_leaves(left, out);
+                self.concat_leaves(right, out);
+            }
+            e => out.push(e),
+        }
+    }
+
+    /// `str(x)` / 1 引数の `format(x)`（組み込みそのもの）なら、その番号と引数。
+    fn text_call_arg<'e>(&self, e: &'e Expr) -> Option<(crate::interpreter::FastBuiltin, &'e Expr)> {
+        use crate::interpreter::FastBuiltin as B;
+        let Expr::Call { func, args, .. } = e else { return None };
+        let [CallArg::Positional(a)] = args.as_slice() else { return None };
+        [B::Str, B::Format].into_iter().find(|b| self.plain_builtin(func, b.name())).map(|b| (b, a))
+    }
+
+    /// 左辺が `i1` の `and` / `or`（4-3）。短絡の順は変えない（`and` は左辺が偽なら右辺を評価しない・`or` は真なら）。
+    /// 結果は Python と同じく「決めた側の値」で、右辺も `i1` なら `i1`（`CB_IS_TRUTHY` の往復なし）、
+    /// 右辺がほかの型ならハンドル（左辺の `i1` は `select` でハンドルにする）。
+    /// ⚠ 以前は左辺を箱に入れて `CB_IS_TRUTHY` で開け、結果もハンドルで返していた（`if a < b and c < d:` で往復 3 回）。
+    fn gen_bool_logic(&mut self, is_and: bool, l: &str, right: &Expr) -> (String, Ty) {
+        let rblk = self.fresh_blk();
+        let mblk = self.fresh_blk();
+        let tag = if is_and { "and" } else { "or" };
+        let slot_b = format!("%_{tag}_b{}", self.blk);
+        let slot_h = format!("%_{tag}_h{}", self.blk);
+        self.blk += 1;
+        self.ea(&format!("{slot_b} = alloca i1, align 1"));
+        self.ea(&format!("{slot_h} = alloca i64, align 8"));
+        self.ec(&format!("store i1 {l}, ptr {slot_b}"));
+        let lh = self.to_handle(l, Ty::Bool);
+        self.ec(&format!("store i64 {lh}, ptr {slot_h}"));
+        if is_and {
+            self.br_cond(l, &rblk, &mblk);
+        } else {
+            self.br_cond(l, &mblk, &rblk);
+        }
+        self.start_block(&rblk);
+        let (r, rt) = self.gen_expr(right);
+        if rt == Ty::Bool {
+            self.ec(&format!("store i1 {r}, ptr {slot_b}"));
+        } else {
+            let rh = self.to_handle(&r, rt);
+            self.ec(&format!("store i64 {rh}, ptr {slot_h}"));
+        }
+        self.br(&mblk);
+        self.start_block(&mblk);
+        let res = self.fresh_reg();
+        if rt == Ty::Bool {
+            self.ec(&format!("{res} = load i1, ptr {slot_b}"));
+            (res, Ty::Bool)
+        } else {
+            self.ec(&format!("{res} = load i64, ptr {slot_h}"));
+            (res, Ty::Handle)
+        }
+    }
+
+    /// 左辺が `i1` でない `and` / `or`: 左辺をハンドルにして `CB_IS_TRUTHY` で判定し、結果はハンドル（今までどおり）。
+    fn gen_logic_handle(&mut self, is_and: bool, l: &str, lt: Ty, right: &Expr) -> (String, Ty) {
+        match is_and {
+            true => {
+                let lh   = self.to_handle(l, lt);
+                let lc   = self.to_cond(&lh, Ty::Handle);
+                let rblk = self.fresh_blk();
+                let mblk = self.fresh_blk();
+                let res_al = format!("%_and_res{}", self.blk);
+                self.blk += 1;
+                self.alloca_buf.push_str(&format!("  {res_al} = alloca i64, align 8\n"));
+                // store lh into res before branch
+                self.ec(&format!("store i64 {lh}, ptr {res_al}"));
+                self.br_cond(&lc, &rblk, &mblk);
+                self.start_block(&rblk);
+                let (r2, r2t) = self.gen_expr(right);
+                let rh = self.to_handle(&r2, r2t);
+                self.ec(&format!("store i64 {rh}, ptr {res_al}"));
+                self.br(&mblk);
+                self.start_block(&mblk);
+                let result = self.fresh_reg();
+                self.ec(&format!("{result} = load i64, ptr {res_al}"));
+                (result, Ty::Handle)
+            }
+            false => {
+                let lh   = self.to_handle(l, lt);
+                let lc   = self.to_cond(&lh, Ty::Handle);
+                let rblk = self.fresh_blk();
+                let mblk = self.fresh_blk();
+                let res_al = format!("%_or_res{}", self.blk);
+                self.blk += 1;
+                self.alloca_buf.push_str(&format!("  {res_al} = alloca i64, align 8\n"));
+                self.ec(&format!("store i64 {lh}, ptr {res_al}"));
+                self.br_cond(&lc, &mblk, &rblk); // if truthy, skip right
+                self.start_block(&rblk);
+                let (r2, r2t) = self.gen_expr(right);
+                let rh = self.to_handle(&r2, r2t);
+                self.ec(&format!("store i64 {rh}, ptr {res_al}"));
+                self.br(&mblk);
+                self.start_block(&mblk);
+                let result = self.fresh_reg();
+                self.ec(&format!("{result} = load i64, ptr {res_al}"));
+                (result, Ty::Handle)
+            }
+        }
+    }
+
+    /// 割る数 `r` が 0 なら `ZeroDivisionError` を出して戻る検査（known_bugs.md #43）。0 でないリテラルなら何も出さない。
+    ///
+    /// 0 だったら、typed 変種は `ErrSlot` へ書いて `ret i32 1`、ほかは `CB_ZERO_DIV` で誤りを積み、`raise` と同じくすぐ戻る
+    /// （`fail_sites` を数えるので、直接呼んだ側も `check_exc_after_call` で戻る）。番地で呼ぶ変種（`blk_mode`）は
+    /// コールバックを持てないので捨てられる。
+    /// ⚠ 以前は検査が無く、`int` の `//` / `%` は CPU の例外で**プロセスごと落ち**、`int / int` は `inf`、`float` の `//` / `%` は `nan` になった。
+    fn emit_zero_guard(&mut self, r: &str, ty: Ty, kind: i32) {
+        // `fmt_float` の形（`2.0` / `1e+300`）か整数のリテラル。レジスタ（`%..`）は parse に失敗する
+        let literal = match ty {
+            Ty::Float => r.parse::<f64>().ok().map(|v| v != 0.0),
+            _ => r.parse::<i64>().ok().map(|v| v != 0),
+        };
+        if literal == Some(true) {
+            return;
+        }
+        let bad_c = self.fresh_reg();
+        match ty {
+            Ty::Float => self.ec(&format!("{bad_c} = fcmp oeq double {r}, 0.0")),
+            _ => self.ec(&format!("{bad_c} = icmp eq i64 {r}, 0")),
+        }
+        let (bad, ok) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&bad_c, &bad, &ok);
+        self.start_block(&bad);
+        if self.typed_mode {
+            let msg = crate::interpreter::ops::ZERO_DIV_MESSAGES[kind as usize];
+            self.emit_typed_error_return("ZeroDivisionError", msg);
+        } else {
+            self.call_cb(CB_ZERO_DIV, &[format!("i32 {kind}")]);
+            self.note_fail_site();
+            self.emit_exception_return();
+        }
+        self.start_block(&ok);
+    }
+
+    /// int の結果があふれたら（`bad` が真なら）`OverflowError` を出して戻る（open_bugs.md の #22）。`kind` は
+    /// `ops::INT_OVERFLOW_MESSAGES` の番号。typed 変種は ErrSlot へ書いて `ret i32 1`、ほかは `CB_INT_OVERFLOW` で誤りを積んで戻る
+    /// （[`Self::emit_zero_guard`] と同じ形。番地で呼ぶ変種はコールバックを持てないので捨てられる）。
+    pub(in crate::partial_compiler::llvm_codegen) fn emit_overflow_guard(&mut self, bad: &str, kind: usize) {
+        let (bad_blk, ok) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(bad, &bad_blk, &ok);
+        self.start_block(&bad_blk);
+        if self.typed_mode {
+            self.emit_typed_error_return("OverflowError", crate::interpreter::ops::INT_OVERFLOW_MESSAGES[kind]);
+        } else {
+            self.call_cb(CB_INT_OVERFLOW, &[format!("i32 {kind}")]);
+            // 誤りの印を返してすぐ戻るので、呼ぶ側は戻り値で見分ける（speed_plan.md 3-15・`overflow_fns`）
+            self.note_overflow_site();
+            self.emit_exception_return();
+        }
+        self.start_block(&ok);
+    }
+
+    /// int の加減乗（`sadd` / `ssub` / `smul`）をあふれの確かめつきで出す（open_bugs.md の #22。以前は折り返した）。
+    pub(in crate::partial_compiler::llvm_codegen) fn emit_checked_int(&mut self, name: &str, l: &str, r: &str, kind: usize) -> String {
+        let pair = self.fresh_reg();
+        self.ec(&format!("{pair} = call {{ i64, i1 }} @llvm.{name}.with.overflow.i64(i64 {l}, i64 {r})"));
+        let res = self.fresh_reg();
+        self.ec(&format!("{res} = extractvalue {{ i64, i1 }} {pair}, 0"));
+        let bad = self.fresh_reg();
+        self.ec(&format!("{bad} = extractvalue {{ i64, i1 }} {pair}, 1"));
+        self.emit_overflow_guard(&bad, kind);
+        res
+    }
+
+    pub(in crate::partial_compiler::llvm_codegen) fn specialize_binop(&mut self, op: &BinOp, l: &str, lt: Ty, r: &str, rt: Ty) -> (String, Ty) {
+        // If either side is a handle: 両方とも数と言えるなら取り出してネイティブの演算（2-10）、ほかは cb_binop.
+        if lt == Ty::Handle || rt == Ty::Handle {
+            if let Some([(l, lt), (r, rt)]) = self.unbox_operands(op, l, lt, r, rt) {
+                return self.specialize_binop(op, &l, lt, &r, rt);
+            }
+            let op_code = binop_code(op);
+            let lh = self.to_handle(l, lt);
+            let rh = self.to_handle(r, rt);
+            let res = self.call_cb(CB_BINOP, &[format!("i32 {op_code}"), format!("i64 {lh}"), format!("i64 {rh}")]);
+            return (res, Ty::Handle);
+        }
+
+        // Promote mixed Int/Float → Float
+        let (l_s, r_s, nt): (String, String, Ty) = match (lt, rt) {
+            (Ty::Int, Ty::Float) => {
+                let lf = self.to_f64(l, lt); (lf, r.to_string(), Ty::Float)
+            }
+            (Ty::Float, Ty::Int) => {
+                let rf = self.to_f64(r, rt); (l.to_string(), rf, Ty::Float)
+            }
+            _ => (l.to_string(), r.to_string(), lt),
+        };
+        let (l, r) = (l_s.as_str(), r_s.as_str());
+
+        match (op, nt) {
+            // 64 bit に入らなければ `OverflowError`（VM の `apply_binop` と同じ・open_bugs.md の #22）
+            (BinOp::Add, Ty::Int)  => (self.emit_checked_int("sadd", l, r, 0), Ty::Int),
+            (BinOp::Sub, Ty::Int)  => (self.emit_checked_int("ssub", l, r, 1), Ty::Int),
+            (BinOp::Mul, Ty::Int)  => (self.emit_checked_int("smul", l, r, 2), Ty::Int),
+            (BinOp::Div, Ty::Int)  => {
+                self.emit_zero_guard(r, Ty::Int, 0);
+                let lf = self.to_f64(l, Ty::Int);
+                let rf = self.to_f64(r, Ty::Int);
+                let res = self.fresh_reg();
+                self.ec(&format!("{res} = fdiv double {lf}, {rf}"));
+                (res, Ty::Float)
+            }
+            (BinOp::FloorDiv, Ty::Int) => {
+                self.emit_zero_guard(r, Ty::Int, 1);
+                // `i64::MIN // -1` は 64 bit に入らない（割る数が -1 でないリテラルなら確かめない）
+                if r.parse::<i64>().map_or(true, |d| d == -1) {
+                    let (c1, c2, bad) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+                    self.ec(&format!("{c1} = icmp eq i64 {l}, {}", i64::MIN));
+                    self.ec(&format!("{c2} = icmp eq i64 {r}, -1"));
+                    self.ec(&format!("{bad} = and i1 {c1}, {c2}"));
+                    self.emit_overflow_guard(&bad, 5);
+                }
+                let res = self.fresh_reg();
+                self.ec(&format!("{res} = call i64 @_tl_idiv(i64 {l}, i64 {r})"));
+                (res, Ty::Int)
+            }
+            (BinOp::Mod, Ty::Int) => {
+                self.emit_zero_guard(r, Ty::Int, 2);
+                let res = self.fresh_reg();
+                self.ec(&format!("{res} = call i64 @_tl_imod(i64 {l}, i64 {r})"));
+                (res, Ty::Int)
+            }
+            (BinOp::BitAnd, Ty::Int) => { let res = self.fresh_reg(); self.ec(&format!("{res} = and i64 {l}, {r}")); (res, Ty::Int) }
+            (BinOp::BitOr,  Ty::Int) => { let res = self.fresh_reg(); self.ec(&format!("{res} = or i64 {l}, {r}")); (res, Ty::Int) }
+            (BinOp::BitXor, Ty::Int) => { let res = self.fresh_reg(); self.ec(&format!("{res} = xor i64 {l}, {r}")); (res, Ty::Int) }
+            // シフトの量が 0〜63 のリテラル: 命令 1 つ（`<<` は上の桁が落ちたら `OverflowError`・open_bugs.md の #22）。
+            // ほかの量（負は `ValueError`・64 以上・変数）は VM と同じ `apply_binop` へ（以前は量の下位 6 bit を使い、折り返した）
+            (BinOp::LShift | BinOp::RShift, Ty::Int) if r.parse::<i64>().is_ok_and(|s| (0..64).contains(&s)) => {
+                let res = self.fresh_reg();
+                if matches!(op, BinOp::RShift) {
+                    self.ec(&format!("{res} = ashr i64 {l}, {r}"));
+                } else {
+                    self.ec(&format!("{res} = shl i64 {l}, {r}"));
+                    let (back, bad) = (self.fresh_reg(), self.fresh_reg());
+                    self.ec(&format!("{back} = ashr i64 {res}, {r}"));
+                    self.ec(&format!("{bad} = icmp ne i64 {back}, {l}"));
+                    self.emit_overflow_guard(&bad, 4);
+                }
+                (res, Ty::Int)
+            }
+
+            (BinOp::Add, Ty::Float) => { let res = self.fresh_reg(); self.ec(&format!("{res} = fadd double {l}, {r}")); (res, Ty::Float) }
+            (BinOp::Sub, Ty::Float) => { let res = self.fresh_reg(); self.ec(&format!("{res} = fsub double {l}, {r}")); (res, Ty::Float) }
+            (BinOp::Mul, Ty::Float) => { let res = self.fresh_reg(); self.ec(&format!("{res} = fmul double {l}, {r}")); (res, Ty::Float) }
+            (BinOp::Div, Ty::Float) => { let res = self.fresh_reg(); self.ec(&format!("{res} = fdiv double {l}, {r}")); (res, Ty::Float) }
+            // ⚠ CPython の `_float_div_mod` と同じ手順（`fmod` で余りを出し、符号を割る数へ合わせる）。
+            //   以前は `floor(a/b)` / `a - floor(a/b)*b` で、`a/b` の丸めを拾って端でずれていた
+            //   （`0.1 % 0.01` が `0.0`・`-1.0 % inf` が `nan`）。インタープリタの `ops::py_float_div_mod` と同じ式。
+            // ゼロ除算はインタープリタと同じ `ZeroDivisionError`（known_bugs.md #43）。`float / float` の 0 は inf / nan（同じ）。
+            (BinOp::FloorDiv, Ty::Float) => {
+                self.emit_zero_guard(r, Ty::Float, 3);
+                let res = self.fresh_reg();
+                self.ec(&format!("{res} = call double @_tl_ffloordiv(double {l}, double {r})"));
+                (res, Ty::Float)
+            }
+            (BinOp::Mod, Ty::Float) => {
+                self.emit_zero_guard(r, Ty::Float, 4);
+                let res = self.fresh_reg();
+                self.ec(&format!("{res} = call double @_tl_fmod(double {l}, double {r})"));
+                (res, Ty::Float)
+            }
+            (BinOp::Pow, Ty::Float) => {
+                let res = self.fresh_reg();
+                self.ec(&format!("{res} = call double @llvm.pow.f64(double {l}, double {r})"));
+                (res, Ty::Float)
+            }
+
+            // Comparisons (work for both Int and Float)
+            (BinOp::Eq,    Ty::Int)   => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = icmp eq  i64 {l}, {r}")); (r2, Ty::Bool) }
+            (BinOp::NotEq, Ty::Int)   => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = icmp ne  i64 {l}, {r}")); (r2, Ty::Bool) }
+            (BinOp::Lt,    Ty::Int)   => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = icmp slt i64 {l}, {r}")); (r2, Ty::Bool) }
+            (BinOp::LtEq,  Ty::Int)   => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = icmp sle i64 {l}, {r}")); (r2, Ty::Bool) }
+            (BinOp::Gt,    Ty::Int)   => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = icmp sgt i64 {l}, {r}")); (r2, Ty::Bool) }
+            (BinOp::GtEq,  Ty::Int)   => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = icmp sge i64 {l}, {r}")); (r2, Ty::Bool) }
+
+            (BinOp::Eq,    Ty::Float) => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = fcmp oeq double {l}, {r}")); (r2, Ty::Bool) }
+            (BinOp::NotEq, Ty::Float) => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = fcmp une double {l}, {r}")); (r2, Ty::Bool) }
+            (BinOp::Lt,    Ty::Float) => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = fcmp olt double {l}, {r}")); (r2, Ty::Bool) }
+            (BinOp::LtEq,  Ty::Float) => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = fcmp ole double {l}, {r}")); (r2, Ty::Bool) }
+            (BinOp::Gt,    Ty::Float) => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = fcmp ogt double {l}, {r}")); (r2, Ty::Bool) }
+            (BinOp::GtEq,  Ty::Float) => { let r2 = self.fresh_reg(); self.ec(&format!("{r2} = fcmp oge double {l}, {r}")); (r2, Ty::Bool) }
+
+            _ => {
+                // Fall back to cb_binop for anything not directly lowered
+                let op_code = binop_code(op);
+                let lh  = self.to_handle(l, nt);
+                let rh  = self.to_handle(r, nt);
+                let res = self.call_cb(CB_BINOP, &[format!("i32 {op_code}"), format!("i64 {lh}"), format!("i64 {rh}")]);
+                (res, Ty::Handle)
+            }
+        }
+    }
+}

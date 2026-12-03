@@ -1,0 +1,41 @@
+class P:
+    mut x: int
+    fn __init__(mut self, x: int) -> None:
+        ...
+
+
+class Box:
+    mut d: dict[str,int]
+    fn __init__(mut self, d: dict[str,int]) -> None:
+        ...
+
+
+fn aliases() -> list[int]:
+    ...
+
+fn literal_in_loop(n: int) -> list[int]:
+    ...
+
+fn make(n: int) -> dict[str,P]:
+    ...
+
+fn from_calls() -> list[int]:
+    ...
+
+fn chosen(flag: bool) -> list[int]:
+    ...
+
+fn stored() -> list[int]:
+    ...
+
+fn takes(d: dict[str,P]) -> int:
+    ...
+
+fn arguments() -> list[int]:
+    ...
+
+fn frozensets() -> list[int]:
+    ...
+
+fn comprehensions(n: int) -> list[int]:
+    ...

@@ -1,0 +1,58 @@
+# plain_param_binding.ar — 写し・キャスト・検査の要らない仮引数の束縛（speed_plan.md 3-10）が、一般の束縛と同じ結果になること
+# `mut` の仮引数と、`int` / `float` / `bool` / `str` の注釈の `let` の仮引数へ数・文字列が来る呼び出しは、引数ごとの確かめを飛ばして
+# その場で束縛する。`let` の仮引数へインスタンスが来たら（`__cast__` が起きうる）一般の束縛へ回る。近道は関数をコンパイルした後
+# （2 回目から）に通るので、どれもループで何度か呼ぶ。
+from ...lib.check import check_eq
+
+class Wrapper:
+    let val: int
+
+    fn __cast__[int](let self) -> int:
+        return self.val
+
+class Counter:
+    mut n: int
+
+    fn add(mut self, let by: int, let label: str) -> str:
+        self.n = self.n + by
+        return label + str(self.n)
+
+fn scalars(let a: int, let b: float, let c: bool, let d: str) -> str:
+    if c:
+        return d + str(a) + str(b)
+    return d
+
+fn bump(mut c: Counter, let by: int) -> int:
+    c.n = c.n + by
+    return c.n
+
+fn twice(let x: int) -> int:
+    return x * 2
+
+fn mixed(let k: int, let xs: list[int]) -> int:
+    return k + len(xs)
+
+mut c = Counter(0)
+mut xs = [1, 2]
+mut i = 0
+mut n = 3
+mut f = 1.5
+mut s = "s"
+while i < 3:
+    check_eq(scalars(n, f, True, s), "s31.5", "let scalars from mut variables")
+    check_eq(scalars(1, 2.0, False, "t"), "t", "let scalars from literals")
+    check_eq(bump(c, 2), 2 + 2 * i, "a mut parameter shares the instance")
+    check_eq(twice(Wrapper(5)), 10, "an instance for an int parameter still goes through __cast__")
+    check_eq(twice(i), 2 * i, "the same function with an int argument")
+    check_eq(mixed(i, xs), i + 2, "a plain parameter next to a list parameter")
+    i += 1
+
+check_eq(c.n, 6, "the caller sees the writes through the mut parameter")
+mut d = Counter(10)
+mut j = 0
+mut got: list[str] = []
+while j < 3:
+    got.append(d.add(1, "n="))
+    j += 1
+check_eq(got, ["n=11", "n=12", "n=13"], "a method with plain parameters")
+check_eq(xs, [1, 2], "the list passed to a let parameter is unchanged")

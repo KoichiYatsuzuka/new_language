@@ -138,6 +138,21 @@ impl Interpreter {
         }
     }
 
+    /// 容器の要素のインスタンスを、容器を借りたままその場で不変にする。`__freeze__` を持つクラスのインスタンスがあれば、何もせずに
+    /// 偽（フックは利用者のコードで、同じ容器に触りうるので、呼ぶ側が中身を写してから回す）。
+    fn freeze_elements<'v>(items: impl Iterator<Item = &'v Value> + Clone) -> bool {
+        let hooked = |v: &Value| matches!(v, Value::Instance(i) if i.borrow().class.has_freeze_method());
+        if items.clone().any(hooked) {
+            return false;
+        }
+        for v in items {
+            if let Value::Instance(i) = v {
+                Self::freeze_instance(i);
+            }
+        }
+        true
+    }
+
     /// 値を**その場で**不変にする（`let` / `freeze` の束縛 [`Self::bind_copy`] の `CopyFreeze` が複製のあとで呼ぶ）。
     ///
     /// - インスタンス: `__freeze__` を呼び、フィールドをすべて不変にする
@@ -146,15 +161,25 @@ impl Interpreter {
     pub(crate) fn freeze_value_in_place(&mut self, val: &Value) -> Result<(), String> {
         match val {
             Value::Instance(_) => self.apply_freeze_to_value(val, true),
+            // 中身を写すのは、`__freeze__` を呼ぶときだけ（`freeze_elements`・speed_plan.md 3-3。以前はインスタンスがあれば写した）
             Value::List(rc) => {
+                if Self::freeze_elements(rc.borrow().iter()) {
+                    return Ok(());
+                }
                 let items = rc.borrow().clone();
                 items.iter().try_for_each(|item| self.apply_freeze_to_value(item, true))
             }
             Value::Set(rc) => {
+                if Self::freeze_elements(rc.borrow().iter()) {
+                    return Ok(());
+                }
                 let items = rc.borrow().clone();
                 items.iter().try_for_each(|item| self.apply_freeze_to_value(item, true))
             }
             Value::Dict(rc) => {
+                if Self::freeze_elements(rc.borrow().values()) {
+                    return Ok(());
+                }
                 let vals = rc.borrow().all_items();
                 vals.iter().try_for_each(|v| self.apply_freeze_to_value(v, true))
             }

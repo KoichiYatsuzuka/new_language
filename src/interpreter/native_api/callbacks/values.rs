@@ -1,0 +1,789 @@
+// native_api/callbacks/values.rs — 値を作る・真偽・演算・長さなど、値そのものを扱うコールバック。
+
+use super::*;
+use crate::interpreter::ops::item_fast::contains_fast_inline;
+use crate::interpreter::KeyRef;
+use crate::shared_text::{SharedText, TextWriter};
+
+pub(super) extern "C" fn ar_make_int(n: i64) -> i64 {
+    match fixed_handle(&Value::Int(n)) {
+        Some(h) => h,
+        None => push_built(|| Value::Int(n)),
+    }
+}
+
+pub(super) extern "C" fn ar_make_float(f: f64) -> i64 {
+    push_built(|| Value::Float(f))
+}
+
+pub(super) extern "C" fn ar_make_bool(b: i32) -> i64 {
+    if b != 0 { TL_TRUE } else { TL_FALSE }
+}
+
+pub(super) extern "C" fn ar_make_str(ptr: *const u8, len: i32) -> i64 {
+    let Some(text) = native_str(ptr, len, "string") else { return TL_NONE };
+    let text = SharedText::from(text);
+    push_built(|| Value::Str(text))
+}
+
+/// 文字列のリテラルを呼び出し箇所ごとに 1 回だけ作る（field 72・11-2・D-12）。
+///
+/// `cell`（DLL の中の箇所ごとの `u64`・プロセスに 1 つ）には、初めて評価したときにプロセスで一意の番号を入れる。
+/// 文字列はスレッドの状態の表 `str_consts` のその番号の位置に置き、以後は参照数の加算で積む（VM の定数表と同じ）。
+/// 別のスレッド（非同期タスクのワーカー）は同じ番号で自分の表に作る（`SharedText` はスレッドをまたげない）。
+/// ⚠ 中身の検査（UTF-8）はスレッドごとに初めて作るときだけ（中身は箇所ごとに変わらない）。
+pub(super) extern "C" fn ar_make_str_ic(cell: *mut u64, ptr: *const u8, len: i32) -> i64 {
+    if cell.is_null() {
+        return ar_make_str(ptr, len);
+    }
+    let idx = site_index(cell);
+    // 表から借りて、写しを新しい欄へ直接作る（2-34）。⚠ 以前は写しを `Option<Value>` で取り出してから積み、`join` の 1/4 がここだった
+    let hit = with_state_once(|s| {
+        let mut guard = s.borrow_mut();
+        let st = &mut *guard;
+        let Some(Some(Value::Str(text))) = st.str_consts.get(idx) else { return None };
+        Some(push_with(&mut st.arena, || Value::Str(text.clone())))
+    });
+    if let Some(h) = hit {
+        return h;
+    }
+    let Some(text) = native_str(ptr, len, "string") else { return TL_NONE };
+    let v = Value::str(text);
+    with_state(|s| {
+        let mut st = s.borrow_mut();
+        if st.str_consts.len() <= idx {
+            st.str_consts.resize(idx + 1, None);
+        }
+        st.str_consts[idx] = Some(v.clone());
+        st.push_value(v)
+    })
+}
+
+/// 箇所のセルの番号（プロセスで一意・初めて聞かれたときに振る）。スレッドの状態の表の位置に使う。
+#[inline]
+pub(super) fn site_index(cell: *mut u64) -> usize {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+    // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じ並び。
+    let cell = unsafe { &*(cell as *const AtomicU64) };
+    let mut id = cell.load(Ordering::Relaxed);
+    if id == 0 {
+        let fresh = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        // 別のスレッドが先に入れたらその番号を使う（どちらの番号でも同じ値になる）
+        id = match cell.compare_exchange(0, fresh, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => fresh,
+            Err(cur) => cur,
+        };
+    }
+    (id - 1) as usize
+}
+
+/// field 109（speed_plan.md 2-16）: `Color.GREEN`（このモジュールの enum のメンバー）。箇所ごとに 1 回だけ引いて、スレッドの状態に
+/// 覚える（enum は宣言し直せず、メンバーは `const` なので、引き直しても同じ値）。enum のメンバーでなければ覚えない。
+pub(super) extern "C" fn ar_enum_member_ic(cell: *mut u64, enum_ptr: *const u8, enum_len: i32, name_ptr: *const u8, name_len: i32) -> i64 {
+    let idx = (!cell.is_null()).then(|| site_index(cell));
+    let hit = with_state(|s| {
+        let mut st = s.borrow_mut();
+        if st.error.is_some() {
+            return Some(TL_NONE);
+        }
+        // SAFETY: ネイティブの呼び出しの間は、状態のインタープリタは生きている
+        let uid = unsafe { st.interp_ptr.as_ref() }?.uid;
+        if st.enum_consts_uid != uid {
+            st.enum_consts.clear();
+            st.enum_consts_uid = uid;
+        }
+        let st = &mut *st;
+        let v = st.enum_consts.get(idx?)?.as_ref()?;
+        Some(push_clone(&mut st.arena, v))
+    });
+    if let Some(h) = hit {
+        return h;
+    }
+    let Some(name) = native_str(name_ptr, name_len, "enum member") else { return TL_NONE };
+    let class_h = ar_get_global(enum_ptr, enum_len);
+    let (class, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.clone_value(class_h), st.interp_ptr)
+    });
+    if interp_ptr.is_null() || with_state(|s| s.borrow().error.is_some()) {
+        return TL_NONE;
+    }
+    let interp = unsafe { &mut *interp_ptr };
+    match interp.get_attr_val(class, name, None) {
+        Ok(v) => with_state(|s| {
+            let mut st = s.borrow_mut();
+            let member = matches!(&v, Value::Instance(i) if i.borrow().class.enum_of.is_some());
+            if let (Some(i), true) = (idx, member) {
+                if st.enum_consts.len() <= i {
+                    st.enum_consts.resize(i + 1, None);
+                }
+                st.enum_consts[i] = Some(v.clone());
+            }
+            st.push_value(v)
+        }),
+        Err(e) => {
+            with_state(|s| s.borrow_mut().error.set(e));
+            TL_NONE
+        }
+    }
+}
+
+/// field 110（speed_plan.md 2-16）: `値 == Color.GREEN`。覚えてあるメンバーと借りたまま比べ、決まらなければメンバーを読んで今までの
+/// `==`（`cond_binop_slow`）。
+pub(super) extern "C" fn ar_eq_enum_member(
+    value_h: i64,
+    cell: *mut u64,
+    enum_ptr: *const u8,
+    enum_len: i32,
+    name_ptr: *const u8,
+    name_len: i32,
+) -> i32 {
+    if !cell.is_null() {
+        let idx = site_index(cell);
+        let fast = with_state(|s| {
+            let st = s.borrow();
+            if st.error.is_some() {
+                return Some(false);
+            }
+            // SAFETY: ネイティブの呼び出しの間は、状態のインタープリタは生きている
+            if st.enum_consts_uid != unsafe { st.interp_ptr.as_ref() }?.uid {
+                return None;
+            }
+            match (st.arena.get(value_h as usize), st.enum_consts.get(idx)) {
+                (Some(Value::Instance(x)), Some(Some(Value::Instance(m)))) => crate::interpreter::ops::item_fast::enum_eq_fast(x, m),
+                _ => None,
+            }
+        });
+        if let Some(eq) = fast {
+            return i32::from(eq);
+        }
+    }
+    let member = ar_enum_member_ic(cell, enum_ptr, enum_len, name_ptr, name_len);
+    if with_state(|s| s.borrow().error.is_some()) {
+        return 0;
+    }
+    ar_cond_binop(OP_EQ, value_h, member)
+}
+
+// Build list/tuple/dict in one borrow: clone all items then push the container.
+pub(super) extern "C" fn ar_make_list(items_ptr: *const i64, n: i32) -> i64 {
+    with_state(|s| {
+        let mut st = s.borrow_mut();
+        let items: Vec<Value> = (0..n as usize)
+            .map(|i| st.clone_value(unsafe { *items_ptr.add(i) }))
+            .collect();
+        let list = Rc::new(RefCell::new(items));
+        st.push_value(Value::List(list))
+    })
+}
+
+/// field 120（speed_plan.md 2-26・2-22）: リスト・タプル・set のリテラル。数は箱に入れずに受け、作りたての要素は欄から取り出す。set は VM と
+/// 同じ `vm_build_set`（重なりを除く・集合に入れられない値の誤り）。先に積まれた誤りがあれば何もしない。
+pub(super) extern "C" fn ar_make_seq(kind: i32, args: *const ArArg, n: i32, fresh: u32) -> i64 {
+    // SAFETY: 生成コードが並べた `n` 個。
+    let args = if n <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, n as usize) } };
+    let made = with_state(|s| {
+        let mut st = s.borrow_mut();
+        if st.error.is_some() {
+            return Ok(TL_NONE);
+        }
+        let mut items: Vec<Value> = Vec::with_capacity(args.len());
+        // ⚠ 種類ごとに、要素の置き場へ直接書く（一時の値にしてから写すと、書いた直後の値を 16 バイトで読み直して待つ・`write_clone` の注）
+        for (i, (a, slot)) in args.iter().zip(items.spare_capacity_mut()).enumerate() {
+            match a.kind {
+                1 => slot.write(Value::Int(a.a)),
+                2 => slot.write(Value::Float(f64::from_bits(a.a as u64))),
+                _ => slot.write(super::construct::take_handle(&mut st, a.a, fresh & 1u32.checked_shl(i as u32 + 1).unwrap_or(0) != 0)),
+            };
+        }
+        // SAFETY: 上で `args.len()` 個を書いた（確保した数と同じ）
+        unsafe { items.set_len(args.len()) };
+        // 箱を欄へ直接書く（`push_with`・speed_plan.md 2-33）
+        match kind {
+            0 => Ok(push_with(&mut st.arena, || Value::List(Rc::new(RefCell::new(items))))),
+            1 => Ok(push_with(&mut st.arena, || Value::Tuple(Rc::new(TupleData::new(items))))),
+            _ => Err((items, st.interp_ptr)),
+        }
+    });
+    let (items, interp_ptr) = match made {
+        Ok(h) => return h,
+        Err(m) => m,
+    };
+    if kind != 2 || interp_ptr.is_null() {
+        set_native_error(format!("NativeError: unknown sequence kind {kind} or interpreter not set"));
+        return TL_NONE;
+    }
+    // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）。`==` は利用者のコードを走らせうるので、状態を借りずに作る
+    match unsafe { &*interp_ptr }.vm_build_set(items) {
+        Ok(v) => push_handle(v),
+        Err(e) => {
+            set_native_error(e);
+            TL_NONE
+        }
+    }
+}
+
+pub(super) extern "C" fn ar_make_tuple(items_ptr: *const i64, n: i32) -> i64 {
+    with_state(|s| {
+        let mut st = s.borrow_mut();
+        let elements: Vec<Value> = (0..n as usize)
+            .map(|i| st.clone_value(unsafe { *items_ptr.add(i) }))
+            .collect();
+        let tuple = Rc::new(TupleData::new(elements));
+        st.push_value(Value::Tuple(tuple))
+    })
+}
+
+pub(super) extern "C" fn ar_make_dict(keys_ptr: *const i64, vals_ptr: *const i64, n: i32) -> i64 {
+    with_state(|s| {
+        let mut st = s.borrow_mut();
+        let mut dict = DictData::new("Any".to_string(), "Any".to_string());
+        for i in 0..n as usize {
+            let k = st.clone_value(unsafe { *keys_ptr.add(i) });
+            let v = st.clone_value(unsafe { *vals_ptr.add(i) });
+            // ⚠ ここは `extern "C"` で `Result` を返せないので、**エラースロットへ積む**
+            // （`take_error` が呼び出し境界で拾う）。黙って捨てない（B1-a）。
+            if let Err(e) = crate::interpreter::Interpreter::dict_set_pure(&mut dict, k, v) {
+                if st.error.is_none() {
+                    st.error.set(e);
+                }
+                break;
+            }
+        }
+        st.push_value(Value::Dict(Rc::new(RefCell::new(dict))))
+    })
+}
+
+pub(super) extern "C" fn ar_make_none() -> i64 {
+    TL_NONE
+}
+
+pub(super) extern "C" fn ar_is_truthy(h: i64) -> i32 {
+    // Phase 1: extract value and interp_ptr.
+    let (v, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.clone_value(h), st.interp_ptr)
+    });
+    if interp_ptr.is_null() {
+        return match &v {
+            Value::None => 0,
+            Value::Bool(b) => i32::from(*b),
+            Value::Int(n) => i32::from(*n != 0),
+            Value::Float(f) => i32::from(*f != 0.0),
+            Value::Str(s) => i32::from(!s.is_empty()),
+            _ => 1,
+        };
+    }
+    // VM の条件と同じ `eval_truthy`（`__bool__` を呼ぶ・native_object_access_plan.md 1-14）。⚠ 以前は `is_truthy` で
+    // `__bool__` を見ていなかった。失敗は呼び出しの出口で例外になる（ほかのコールバックと同じ）。
+    let interp = unsafe { &mut *interp_ptr };
+    match interp.eval_truthy(&v) {
+        Ok(b) => i32::from(b),
+        Err(e) => {
+            with_state(|s| {
+                let mut st = s.borrow_mut();
+                if st.error.is_none() {
+                    st.error.set(e);
+                }
+            });
+            0
+        }
+    }
+}
+
+pub(super) extern "C" fn ar_binop(op: i32, a: i64, b: i64) -> i64 {
+    let (has_err, lhs, rhs, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.clone_value(a), st.clone_value(b), st.interp_ptr)
+    });
+    if has_err { return TL_NONE; }
+    let ast_op = match i32_to_binop(op) {
+        Some(o) => o,
+        None => {
+            with_state(|s| s.borrow_mut().error.set(format!("NativeError: invalid binop code {op}")));
+            return TL_NONE;
+        }
+    };
+    if interp_ptr.is_null() {
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for binop".to_string()));
+        return TL_NONE;
+    }
+    // VM の `BinOp` と同じ `apply_binop_dyn`（`__add__` / `__eq__` などを呼ぶ・`in` の `__eq__`・1-14）。
+    // ⚠ 以前は `apply_binop` で演算子のメソッドを見ず、`a + b` が TypeError、`a == b` が `__eq__` でなく構造の比較になっていた。
+    let interp = unsafe { &mut *interp_ptr };
+    match interp.apply_binop_dyn(&ast_op, lhs, rhs) {
+        Ok(v) => push_handle(v),
+        Err(e) => {
+            with_state(|s| s.borrow_mut().error.set(e));
+            TL_NONE
+        }
+    }
+}
+
+pub(super) extern "C" fn ar_unop(op: i32, a: i64) -> i64 {
+    let (has_err, operand, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.clone_value(a), st.interp_ptr)
+    });
+    if has_err { return TL_NONE; }
+    use crate::ast::UnaryOp;
+    let ast_op = match op {
+        UOP_NEG => UnaryOp::Neg,
+        UOP_NOT => UnaryOp::Not,
+        UOP_BIT_NOT => UnaryOp::BitNot,
+        _ => {
+            with_state(|s| s.borrow_mut().error.set(format!("NativeError: invalid unop code {op}")));
+            return TL_NONE;
+        }
+    };
+    if interp_ptr.is_null() {
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for unop".to_string()));
+        return TL_NONE;
+    }
+    // VM の単項演算と同じ `apply_unary_dyn`（`__neg__` などを呼ぶ・1-14）。⚠ 以前は `apply_unary` で見ていなかった。
+    let interp = unsafe { &mut *interp_ptr };
+    match interp.apply_unary_dyn(&ast_op, operand) {
+        Ok(v) => push_handle(v),
+        Err(e) => {
+            with_state(|s| s.borrow_mut().error.set(e));
+            TL_NONE
+        }
+    }
+}
+
+pub(super) extern "C" fn ar_is_type(obj_h: i64, name_ptr: *const u8, name_len: i32) -> i64 {
+    let Some(name) = native_str(name_ptr, name_len, "type name") else { return TL_NONE };
+    let (obj, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.clone_value(obj_h), st.interp_ptr)
+    });
+    let result = if !interp_ptr.is_null() {
+        let interp = unsafe { &*interp_ptr };
+        interp.value_is_type(&obj, name)
+    } else {
+        match &obj {
+            Value::Int(_) => name == "int",
+            Value::Float(_) => name == "float",
+            Value::Str(_) => name == "str",
+            Value::Bool(_) => name == "bool",
+            Value::None => name == "None" || name == "NoneType",
+            Value::List(_) => name == "list" || name == "list_like",
+            Value::FrozenList { .. } => name == "fixed_list" || name == "list_like",
+            Value::Dict(_) => name == "dict",
+            Value::Tuple(_) => name == "tuple",
+            _ => false,
+        }
+    };
+    if result { TL_TRUE } else { TL_FALSE }
+}
+
+/// field 93（speed_plan.md 2-11）: 比較・`in`・`===` の結果を、箱（真偽値のハンドル）を作らずに 0 / 1 で返す。
+///
+/// 文字列どうしはその場で比べる（`apply_binop` と同じ規則）。ほかは [`ar_binop`] と同じ `apply_binop_dyn`（`__eq__` などを
+/// 呼ぶ）。結果が真偽値でなければ [`ar_is_truthy`] と同じ規則で判定する。⚠ 誤りは積んで 0（ほかのコールバックと同じ）。
+pub(super) extern "C" fn ar_cond_binop(op: i32, a: i64, b: i64) -> i32 {
+    let fast = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return Some(0);
+        }
+        let (x, y) = match (st.arena.get(a as usize), st.arena.get(b as usize)) {
+            (Some(Value::Str(x)), Some(Value::Str(y))) => (x, y),
+            // `in`: 借りたまま探せる形は容器を写さない（2-15）。⚠ 決まったハンドル（`None`・真偽値）は値の欄を持たない
+            (Some(x), Some(hay)) if (op == OP_IN || op == OP_NOTIN) && a >= 3 && b >= 3 => {
+                return contains_fast_inline(hay, KeyRef::of(x)).map(|found| i32::from(found == (op == OP_IN)));
+            }
+            (Some(Value::Instance(x)), Some(Value::Instance(y))) if op == OP_EQ || op == OP_NE => {
+                let eq = crate::interpreter::ops::item_fast::enum_eq_fast(x, y)?;
+                return Some(i32::from(eq == (op == OP_EQ)));
+            }
+            _ => return None,
+        };
+        let r = match op {
+            OP_EQ => x == y,
+            OP_NE => x != y,
+            OP_LT => x < y,
+            OP_LE => x <= y,
+            OP_GT => x > y,
+            OP_GE => x >= y,
+            OP_IN => y.contains(&**x),
+            OP_NOTIN => !y.contains(&**x),
+            _ => return None,
+        };
+        Some(i32::from(r))
+    });
+    match fast {
+        Some(r) => r,
+        None => cond_binop_slow(op, a, b),
+    }
+}
+
+#[inline(never)]
+pub(super) fn cond_binop_slow(op: i32, a: i64, b: i64) -> i32 {
+    let (lhs, rhs, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.clone_value(a), st.clone_value(b), st.interp_ptr)
+    });
+    let Some(ast_op) = i32_to_binop(op) else {
+        with_state(|s| s.borrow_mut().error.set(format!("NativeError: invalid binop code {op}")));
+        return 0;
+    };
+    if interp_ptr.is_null() {
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for binop".to_string()));
+        return 0;
+    }
+    let interp = unsafe { &mut *interp_ptr };
+    let r = match interp.apply_binop_dyn(&ast_op, lhs, rhs) {
+        Ok(Value::Bool(b)) => Ok(b),
+        Ok(v) => interp.eval_truthy(&v),
+        Err(e) => Err(e),
+    };
+    r.map_or_else(
+        |e| {
+            with_state(|s| {
+                let mut st = s.borrow_mut();
+                if st.error.is_none() {
+                    st.error.set(e);
+                }
+            });
+            0
+        },
+        i32::from,
+    )
+}
+
+/// field 94（speed_plan.md 2-11）: `x is T`。判定は [`ar_is_type`] と同じ `value_is_type`。
+///
+/// 値がクラスのインスタンスなら、クラスの番号ごとの答えを箇所のセルに覚える（答えはクラスと型の名前だけで決まる: 名前は
+/// このモジュールの大域のクラス・trait・protocol で、実行中に別のものへ束縛し直せない。[`ar_method_guard`] と同じ）。セルの
+/// 下位 1 bit が答え、上位がクラスの番号 + 1。⚠ インスタンスでない値は覚えない（組み込みの型は値の種類を見るだけ、CPython の
+/// 物は物ごとに違う）。
+pub(super) extern "C" fn ar_is_type_ic(cell: *mut u64, obj_h: i64, name_ptr: *const u8, name_len: i32) -> i32 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let class_id = with_state(|s| match s.borrow().arena.get(obj_h as usize) {
+        Some(Value::Instance(rc)) => rc.try_borrow().ok().map(|i| i.class.class_id),
+        _ => None,
+    });
+    let known = match class_id {
+        Some(id) if !cell.is_null() => {
+            // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じ並び。
+            let cell = unsafe { &*(cell as *const AtomicU64) };
+            let v = cell.load(Ordering::Relaxed);
+            let key = (id as u64 + 1) << 1;
+            if v & !1 == key {
+                return (v & 1) as i32;
+            }
+            Some((cell, key))
+        }
+        _ => None,
+    };
+    let answer = i32::from(ar_is_type(obj_h, name_ptr, name_len) == TL_TRUE);
+    if let Some((cell, key)) = known {
+        // 名前を正しく読めなかったとき（誤りが積まれる）は覚えない
+        if with_state(|s| s.borrow().error.is_none()) {
+            cell.store(key | answer as u64, Ordering::Relaxed);
+        }
+    }
+    answer
+}
+
+/// `char*` / `wchar_t*` の戻り値（4-3・D-9）。`len` バイトを `bytes` へコピーする（借用なので解放しない・D-7）。
+pub(super) extern "C" fn ar_make_bytes(ptr: *const u8, len: i64) -> i64 {
+    if len < 0 || (ptr.is_null() && len > 0) {
+        set_argument_error(format!("RuntimeError: invalid byte string from native code (len {len})"));
+        return TL_NONE;
+    }
+    // SAFETY: 中継コードが NUL 終端の長さ（`wchar_t` は 2 倍）を数えて渡す。長さ 0 は NULL でも空。
+    let data = if len == 0 { Vec::new() } else { unsafe { std::slice::from_raw_parts(ptr, len as usize) }.to_vec() };
+    push_handle(Value::bytes(data))
+}
+
+/// ポインタの戻り値（4-3・D-7・D-8）。借用の `Ptr[elem]`（Arrow は解放しない）。NULL は `None`。
+/// ⚠ DLL への参照は持たせない: C の DLL は中継 DLL が `LoadLibrary` したまま解放しないので、プロセスが終わるまで
+///   アンロードされない（`PtrProtocol` の解放関数を持つ所有の `Ptr` は 4-5 で扱う）。
+pub(super) extern "C" fn ar_make_ptr(address: u64, elem: *const u8, elem_len: i32) -> i64 {
+    if address == 0 {
+        return TL_NONE;
+    }
+    let Some(elem) = native_str(elem, elem_len, "pointer element type") else { return TL_NONE };
+    match crate::interpreter::PtrHandle::new(address, elem, 0, None, crate::interpreter::PtrOwner::Borrowed, None) {
+        Ok(h) => push_handle(Value::Ptr(std::sync::Arc::new(h))),
+        Err(e) => {
+            set_argument_error(e);
+            TL_NONE
+        }
+    }
+}
+
+// ── Feature-extension callbacks ──────────────────────────────────────────────
+
+pub(super) extern "C" fn ar_list_append(list_h: i64, item_h: i64) -> i64 {
+    // Clone the Rc (cheap) while holding the borrow, then mutate outside.
+    let (has_err, item, maybe_list) = with_state(|s| {
+        let st = s.borrow();
+        let item = st.clone_value(item_h);
+        let maybe_list = if let Some(Value::List(list)) = st.arena.get(list_h as usize) {
+            Some(list.clone())
+        } else {
+            None
+        };
+        (st.error.is_some(), item, maybe_list)
+    });
+    if has_err { return list_h; }
+    if let Some(list_rc) = maybe_list {
+        list_rc.borrow_mut().push(item);
+    }
+    list_h
+}
+
+/// `len(x)`（field 68・native_object_access_plan.md 5-2）。組み込みの `len` と同じ `len_of`（唯一の実装）を呼び、
+/// 結果を生の int で返す。⚠ 以前の生成コードは `len` を `CB_GET_GLOBAL` で値として引き、`CB_CALL_FN` で呼んで
+/// ハンドルを受け、`CB_TO_INT` で開けていた。
+pub(super) extern "C" fn ar_len(h: i64) -> i64 {
+    // 組み込みのコンテナは複製せずに数える（speed_plan.md 2-13）
+    let fast = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return Some(0);
+        }
+        st.arena.get(h as usize).and_then(crate::interpreter::eval::fast_len)
+    });
+    if let Some(n) = fast { return n; }
+    let (v, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.clone_value(h), st.interp_ptr)
+    });
+    if interp_ptr.is_null() {
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for len".to_string()));
+        return 0;
+    }
+    match unsafe { &mut *interp_ptr }.len_of(v) {
+        Ok(Value::Int(n)) => n,
+        Ok(other) => {
+            with_state(|s| s.borrow_mut().error.set(format!("TypeError: len() returned a non-int value: {other:?}")));
+            0
+        }
+        Err(e) => {
+            with_state(|s| s.borrow_mut().error.set(e));
+            0
+        }
+    }
+}
+
+/// field 96（speed_plan.md 2-13）: `int(x)` / `float(x)` / `ord(x)` の数を、箱を作らずに返す（`float` はビットのまま）。
+/// 決まらない値（誤り・珍しい型）は VM と同じ名前の入口へ渡す。
+pub(super) extern "C" fn ar_num_of(h: i64, code: i32) -> i64 {
+    use crate::interpreter::{eval, FastBuiltin};
+    let id = FastBuiltin::from_code(code).unwrap_or(FastBuiltin::Other);
+    let fast = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return Some(0);
+        }
+        let v = st.arena.get(h as usize)?;
+        match id {
+            FastBuiltin::Int => eval::fast_int(v),
+            FastBuiltin::Float => eval::fast_float(v).map(|f| f.to_bits() as i64),
+            FastBuiltin::Ord => eval::fast_ord(v),
+            _ => None,
+        }
+    });
+    match fast {
+        Some(n) => n,
+        None => num_of_slow(h, id),
+    }
+}
+
+#[inline(never)]
+fn num_of_slow(h: i64, id: crate::interpreter::FastBuiltin) -> i64 {
+    let (v, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.clone_value(h), st.interp_ptr)
+    });
+    if interp_ptr.is_null() {
+        set_native_error(format!("NativeError: interpreter not set (calling '{}')", id.name()));
+        return 0;
+    }
+    let r = unsafe { &mut *interp_ptr }.call_fast_builtin_slow(id, vec![v]);
+    match r {
+        Ok(Value::Int(n)) => n,
+        Ok(Value::Float(f)) => f.to_bits() as i64,
+        Ok(other) => {
+            set_native_error(format!("TypeError: {}() returned a non-number value: {other:?}", id.name()));
+            0
+        }
+        Err(e) => {
+            set_native_error(e);
+            0
+        }
+    }
+}
+
+/// field 103（speed_plan.md 2-2・2-32）: 文字列の連結を 1 回で。状態を 1 回だけ借りて、長さを先に数えてから値を 1 つ作る。
+/// 先頭の文字列の箱に余白があれば書き足す（[`SharedText::join`]。`s += ..` も `s = s + ..` も）。
+/// 文字列でない値があれば（静的な型と違う・`s += ..` の `s` がほかの型）、今までの演算と同じ順で計算する。
+pub(super) extern "C" fn ar_str_concat(first: i64, parts: *const ArTextPart, n: i32) -> i64 {
+    // SAFETY: 生成コードがスタックに並べた `n` 個。
+    let parts = if n <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(parts, n as usize) } };
+    let done = with_state(|s| {
+        let mut guard = s.borrow_mut();
+        let st = &mut *guard;
+        if st.error.is_some() {
+            return Some(TL_NONE);
+        }
+        let text = concat_parts(&st.arena, &mut st.number_scratch, first, parts)?;
+        Some(push_with(&mut st.arena, || Value::Str(text)))
+    });
+    match done {
+        Some(h) => h,
+        None => str_concat_slow(first, parts),
+    }
+}
+
+/// [`ar_str_concat`] の本体: `first`（負なら無し）と `parts` をつないだ文字列。文字列でない値があれば `None`。
+/// `numbers` は数の文字列の置き場（中身は呼ぶたびに捨てる）。
+#[inline(always)]
+fn concat_parts(arena: &[Value], numbers: &mut Vec<u8>, first: i64, parts: &[ArTextPart]) -> Option<SharedText> {
+    let text_at = |h: i64| match arena.get(h as usize) {
+        Some(Value::Str(t)) => Some(t),
+        _ => None,
+    };
+    let (head, rest) = match parts {
+        _ if first >= 0 => (Some(text_at(first)?), parts),
+        [p, rest @ ..] if p.kind == 0 => (Some(text_at(p.a)?), rest),
+        _ => (None, parts),
+    };
+    numbers.clear();
+    let mut added = 0;
+    for p in rest {
+        added += match p.kind {
+            0 => text_at(p.a)?.len(),
+            1 => p.b as usize,
+            _ => with_part_text(p, |t| {
+                // 数の文字列は 32 バイトまで（`FloatBuf`）なので、長さは 1 バイトに収まる
+                numbers.push(t.len() as u8);
+                numbers.extend_from_slice(t.as_bytes());
+                t.len()
+            }),
+        };
+    }
+    let fill = |w: &mut TextWriter<'_>| {
+        let mut numbers = numbers.as_slice();
+        for p in rest {
+            match p.kind {
+                0 => w.push(text_at(p.a).expect("checked when the length was counted")),
+                1 => with_part_text(p, |t| w.push(t)),
+                _ => {
+                    let (number, after) = numbers[1..].split_at(numbers[0] as usize);
+                    // SAFETY: 上で `with_part_text` の `&str` をそのまま置いた
+                    w.push(unsafe { std::str::from_utf8_unchecked(number) });
+                    numbers = after;
+                }
+            }
+        }
+    };
+    Some(match head {
+        Some(head) if added == 0 => head.clone(),
+        head => SharedText::join(head, added, fill),
+    })
+}
+
+/// ハンドルでない部分（定数・数）の文字列を `f` に渡す。
+#[inline(always)]
+fn with_part_text<R>(p: &ArTextPart, f: impl FnOnce(&str) -> R) -> R {
+    match p.kind {
+        // SAFETY: 生成コードの定数（コンパイラが書いた UTF-8）の番地と長さ。
+        1 => f(unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p.a as *const u8, p.b as usize)) }),
+        2 => f(crate::interpreter::eval::int_digits(p.a, &mut [0u8; 20])),
+        _ => {
+            let mut buf = crate::interpreter::ops::FloatBuf::new();
+            f(crate::interpreter::ops::write_py_float(f64::from_bits(p.a as u64), true, &mut buf))
+        }
+    }
+}
+
+#[inline(never)]
+fn str_concat_slow(first: i64, parts: &[ArTextPart]) -> i64 {
+    let interp_ptr = with_state(|s| s.borrow().interp_ptr);
+    if interp_ptr.is_null() {
+        set_native_error("NativeError: interpreter not set for a concatenation".to_string());
+        return TL_NONE;
+    }
+    let interp = unsafe { &mut *interp_ptr };
+    let add = |interp: &mut crate::interpreter::Interpreter, l: Value, r: Value| interp.apply_binop_dyn(&crate::ast::BinOp::Add, l, r);
+    let mut acc: Option<Value> = None;
+    let mut result = Ok(Value::None);
+    for p in parts {
+        let v = match p.kind {
+            0 => clone_value_at(p.a),
+            _ => with_part_text(p, |t| Value::str(t)),
+        };
+        match acc.take() {
+            None => acc = Some(v),
+            Some(l) => match add(interp, l, v) {
+                Ok(r) => acc = Some(r),
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            },
+        }
+    }
+    if result.is_ok() {
+        let rest = acc.unwrap_or_else(|| Value::str(""));
+        result = if first >= 0 { add(interp, clone_value_at(first), rest) } else { Ok(rest) };
+    }
+    match result {
+        Ok(v) => push_handle(v),
+        Err(e) => {
+            with_state(|s| {
+                let mut st = s.borrow_mut();
+                if st.error.is_none() {
+                    st.error.set(e);
+                }
+            });
+            TL_NONE
+        }
+    }
+}
+
+/// `str(<float>)`（field 97・speed_plan.md 2-13）。`display` と同じ文字列を、値を箱に入れずに作る。
+pub(super) extern "C" fn ar_str_of_float(f: f64) -> i64 {
+    push_text(|| crate::interpreter::eval::float_text(f))
+}
+
+/// `make` が作る文字列を積む（誤りが積まれていれば作らない）。状態を借りるのは 1 回で、新しい欄へ直接書く（2-34）。
+/// ⚠ 以前は誤りを見るときと積むときの 2 回借り、値をスタックで組み立ててから写していた（`str(i)` の自己時間の 3 割）。
+#[inline(always)]
+fn push_text(make: impl FnOnce() -> SharedText) -> i64 {
+    with_state_once(|s| {
+        let mut st = s.borrow_mut();
+        if st.error.is_some() {
+            return TL_NONE;
+        }
+        let text = make();
+        push_with(&mut st.arena, || Value::Str(text))
+    })
+}
+
+/// `str(<int>)`（field 69・5-2）。`display` と同じ文字列を、値を箱に入れずに作る。
+pub(super) extern "C" fn ar_str_of_int(n: i64) -> i64 {
+    push_text(|| crate::interpreter::eval::int_text(n))
+}
+
+pub(super) extern "C" fn ar_flat_data_ptr(h: i64) -> i64 {
+    if with_state(|s| s.borrow().error.is_some()) { return 0; }
+    match clone_value_at(h) {
+        Value::FrozenList { state, .. } => state.borrow().data.as_ptr() as i64,
+        _ => 0,
+    }
+}
+
+pub(super) extern "C" fn ar_flat_len(h: i64) -> i64 {
+    if with_state(|s| s.borrow().error.is_some()) { return 0; }
+    match clone_value_at(h) {
+        Value::FrozenList { state, .. } => state.borrow().len as i64,
+        _ => 0,
+    }
+}

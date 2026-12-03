@@ -1,0 +1,285 @@
+# pair_iteration.ar — 2 つの値を受ける `for` と分解（speed_plan.md 3-7）
+# `enumerate` / 2 つの列の `zip` / `for k, v in d.items()` は組を作らずに 2 つの値を受け、`let a, let b = (x, y)` は数・文字列なら
+# 組を作らない。遅延・元の反復子との位置の共有・辞書の写し・写しの回数・誤りが、組を作る形と同じことを確かめる。
+from ...lib.check import check, check_eq
+
+gen count(let n: int) -> int:
+    mut i = 0
+    while i < n:
+        yield i
+        i += 1
+
+gen failing() -> int:
+    yield 1
+    raise ValueError("inside the source")
+
+gen stopping() -> int:
+    yield 1
+    raise StopIteration()
+
+# ── 遅延と位置の共有 ──
+fn lazy() -> None:
+    mut g = count(5)
+    mut e = enumerate(g, 10)
+    check_eq(str([next(e), next(g), next(e)]), "[(10, 0), 1, (11, 2)]", "enumerate shares its source")
+    check_eq(str([list(e), list(e), next(e, None)]), "[[(12, 3), (13, 4)], [], None]", "enumerate is used up")
+    mut raised = False
+    try:
+        next(e)
+    except StopIteration as err:
+        raised = True
+        check_eq(str(err), "generator is exhausted", "the message of an exhausted enumerate")
+    check(raised, "an exhausted enumerate raises")
+    mut source = count(6)
+    mut seen: list[int] = []
+    for i, x in enumerate(source):
+        seen.append(i * 10 + x)
+        if x == 0:
+            seen.append(next(source))
+        if x == 3:
+            break
+    check_eq(str([seen, list(source)]), "[[0, 1, 12, 23], [4, 5]]", "a loop over enumerate takes one element at a time")
+    check_eq(str(type(e)) + str(type(zip([1], [2]))), "<class 'generator'><class 'generator'>", "the types")
+
+fn zips() -> None:
+    mut a = count(5)
+    mut b = count(2)
+    check_eq(str([list(zip(a, b)), list(a)]), "[[(0, 0), (1, 1)], [3, 4]]", "the second column ends first")
+    mut c = count(2)
+    mut d = count(5)
+    check_eq(str([list(zip(c, d)), list(d)]), "[[(0, 0), (1, 1)], [2, 3, 4]]", "the first column ends first")
+    check_eq(str([list(zip([1, 2])), list(zip()), list(zip([1], [2], [3]))]), "[[(1,), (2,)], [], [(1, 2, 3)]]", "other numbers of columns")
+    mut sums: list[int] = []
+    for x, y in zip(count(3), [10, 20]):
+        sums.append(x + y)
+    for x, y, z in zip([1], [2], [3]):
+        sums.append(x + y + z)
+    check_eq(sums, [10, 21, 6], "loops over zip")
+    check_eq(str(list(zip([7, 8], stopping()))), "[(7, 1)]", "StopIteration of the second column ends zip")
+
+fn kinds() -> None:
+    check_eq(str(list(enumerate("aé"))), "[(0, 'a'), (1, 'é')]", "enumerate a string")
+    check_eq(str(list(enumerate({"k": 1}))), "[(0, 'k')]", "enumerate a dict")
+    check_eq(str(list(enumerate((1, 2), start=-1))), "[(-1, 1), (0, 2)]", "enumerate with a start")
+    check_eq(str(list(enumerate(b"ab"))), "[(0, 97), (1, 98)]", "enumerate bytes")
+    check_eq(str(list(enumerate([1], 9223372036854775807))), "[(9223372036854775807, 1)]", "the largest start")
+    check_eq(str(list(enumerate(enumerate([5, 6])))), "[(0, (0, 5)), (1, (1, 6))]", "enumerate of enumerate")
+    check_eq([i * x for i, x in enumerate([3, 4, 5])], [0, 4, 10], "a comprehension")
+    mut nested: list[int] = []
+    for i, x in enumerate([1, 2]):
+        for j, y in enumerate([10, 20]):
+            if j == 1:
+                continue
+            nested.append(i + j + x * y)
+    check_eq(nested, [10, 21], "nested loops")
+
+# ── 誤り ──
+fn errors() -> None:
+    mut texts: list[str] = []
+    mut e = enumerate(failing())
+    check_eq(str(next(e)), "(0, 1)", "before the error")
+    try:
+        next(e)
+    except ValueError as err:
+        texts.append(str(err))
+    texts.append(str(next(e, "end")))
+    mut z = zip([1, 2], failing())
+    next(z)
+    try:
+        next(z)
+    except ValueError as err:
+        texts.append(str(err))
+    texts.append(str(next(z, "end")))
+    try:
+        for i, x in enumerate(failing()):
+            texts.append(str(i) + str(x))
+    except ValueError as err:
+        texts.append(str(err))
+    check_eq(texts, ["inside the source", "end", "inside the source", "end", "01", "inside the source"], "an error uses up the iterator")
+    mut closed = enumerate([1, 2, 3])
+    next(closed)
+    closed.close()
+    check_eq(str(list(closed)), "[]", "a closed enumerate")
+
+fn other_values() -> None:
+    let mixed: list[Any] = [(1, 2), 3]
+    let three: list[Any] = [(1, 2, 3)]
+    mut seen = 0
+    try:
+        for a, b in mixed:
+            seen += 1
+    except TypeError as err:
+        check_eq(str(err), "cannot unpack non-tuple value in for loop", "not a tuple")
+        seen += 10
+    try:
+        for a, b in three:
+            seen += 100
+    except ValueError as err:
+        check_eq(str(err), "not enough values to unpack (expected 2, got 3)", "three values")
+        seen += 1000
+    check_eq(seen, 1011, "loops over other values")
+
+# 入れ子の `enumerate` は Rust の関数が入れ子になる。深すぎれば落ちずに RecursionError
+fn nest(let n: int) -> str:
+    mut e: Any = enumerate([1])
+    mut i = 0
+    while i < n:
+        e = enumerate(e)
+        i += 1
+    try:
+        next(e)
+        return "ok"
+    except RecursionError as err:
+        return "RecursionError"
+
+# ── 辞書の items() ──
+class Shelf:
+    mut d: dict[str, int]
+
+    fn items(let self) -> list[tuple[str, int]]:
+        return [("shelf", 1), ("items", 2)]
+
+    fn inner(let self) -> str:
+        mut out = ""
+        for k, v in self.d.items():
+            out += k + str(v)
+        return out
+
+fn make_dict(let n: int) -> dict[str, int]:
+    return {"n": n}
+
+fn dict_items() -> None:
+    mut d: dict[str, list[int]] = {"a": [1], "b": [2]}
+    mut seen: list[str] = []
+    for k, v in d.items():
+        if k == "a":
+            d["c"] = [3]
+            d["b"] = [7]
+        seen.append(k + str(v))
+    for mut k, v in d.items():
+        v.append(0)
+    seen.append(str(d))
+    let empty: dict[str, int] = {}
+    for k, v in empty.items():
+        seen.append(k)
+    let shelf = Shelf({"x": 1, "y": 2})
+    for k, v in shelf.items():
+        seen.append(k + str(v))
+    for k, v in make_dict(5).items():
+        seen.append(k + str(v))
+    seen.append(shelf.inner())
+    seen.append("".join([k + str(v) for k, v in shelf.d.items()]))
+    for k, _ in shelf.d.items():
+        seen.append(k)
+    for item in shelf.d.items():
+        seen.append(item[0] + str(len(item)))
+    check_eq(seen[0:3], ["a[1]", "b[2]", "{'a': [1], 'b': [7], 'c': [3]}"], "items() is a snapshot and `for mut` copies")
+    check_eq(seen[3:], ["shelf1", "items2", "n5", "x1y2", "x1y2", "x", "y", "x2", "y2"], "receivers of items()")
+
+# ── 分解 ──
+fn pair_of(let n: int) -> tuple[int, str]:
+    return (n, "s" + str(n))
+
+fn unpacking() -> None:
+    let a, mut b = (1, "x")
+    b += "y"
+    let c, let d = (b, a)
+    let e, mut f = ([1], [2])
+    f.append(3)
+    mut v = [1]
+    let g, let h = (v, v)
+    v.append(2)
+    let m, let n = (1, [4])
+    let p, let q = pair_of(7)
+    let r, let s, let t = (None, True, 2.5)
+    check_eq(str([a, b, c, d]), "[1, 'xy', 'xy', 1]", "unpacking numbers and strings")
+    check_eq(str([e, f, g, h]) + str(v), "[[1], [2, 3], [1], [1]][1, 2]", "unpacking lists")
+    check_eq(str(m) + str(n) + str(p) + q, "1[4]7s7", "unpacking mixed values and a result")
+    check_eq(str(r) + str(s) + str(t), "NoneTrue2.5", "unpacking other values")
+    # 入れ子の関数が書き換える変数（セル）
+    let step, mut counter = (10, 0)
+    fn bump() -> int:
+        counter += step
+        return counter
+    check_eq([bump(), bump(), counter], [10, 20, 20], "unpacking into a captured variable")
+    mut out: list[int] = []
+    for i in range(3):
+        let lo, mut hi = (i, i * 10)
+        hi += lo
+        out.append(hi)
+    check_eq(out, [0, 11, 22], "unpacking in a loop")
+
+# ── 写しの回数（`mut` の値を `let` 仮引数へ渡すと、共有していれば写す）──
+mut copies: list[int] = [0]
+mut taken: list[int] = []
+
+class Item:
+    mut n: int
+    fn __copy__(let self) -> Item:
+        copies[0] += 1
+        return Item(self.n)
+
+gen fresh(let n: int) -> Item:
+    mut i = 0
+    while i < n:
+        yield Item(i)
+        i += 1
+
+fn take(let it: Item) -> int:
+    taken.append(it.n)
+    return it.n
+
+fn copied() -> int:
+    let n = copies[0]
+    copies[0] = 0
+    return n
+
+fn copy_counts() -> None:
+    mut counts: list[int] = []
+    for mut i, x in enumerate(fresh(3)):
+        take(x)
+    counts.append(copied())
+    for i, x in enumerate(fresh(3)):
+        take(x)
+    counts.append(copied())
+    for mut a, b in zip(fresh(2), fresh(2)):
+        take(a)
+        take(b)
+    counts.append(copied())
+    mut d: dict[str, Item] = {"a": Item(1), "b": Item(2)}
+    for mut k, v in d.items():
+        take(v)
+        d["b"] = Item(7)
+    counts.append(copied())
+    mut e = enumerate(fresh(4))
+    take(next(e)[1])
+    counts.append(copied())
+    mut pair = next(e)
+    take(pair[1])
+    counts.append(copied())
+    let p, mut q = (Item(1), Item(2))
+    take(p)
+    take(q)
+    counts.append(copied())
+    check_eq(counts, [3, 3, 4, 2, 1, 1, 1], "how often values are copied")
+
+lazy()
+zips()
+kinds()
+errors()
+other_values()
+check_eq([nest(10), nest(200), nest(3000), nest(30000)], ["ok", "ok", "RecursionError", "RecursionError"], "nested enumerate")
+dict_items()
+unpacking()
+copy_counts()
+
+# 最上位の文
+mut top: list[str] = []
+for i, x in enumerate(["p", "q"]):
+    top.append(str(i) + x)
+for k, v in {"k": 5}.items():
+    top.append(k + str(v))
+let u, mut w = (1, "z")
+w += "!"
+let t1, let t2 = pair_of(3)
+check_eq(top + [str(u), w, str(t1), t2], ["0p", "1q", "k5", "1", "z!", "3", "s3"], "top level")

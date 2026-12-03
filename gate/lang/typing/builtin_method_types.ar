@@ -1,0 +1,51 @@
+# builtin_method_types.ar — str と list のメソッドの結果に静的な型が付く（speed_plan.md の U-2）
+from ...lib.check import check_eq
+
+fn words(let line: str) -> list[str]:
+    let parts = line.strip().lower().split(",")
+    mut out: list[str] = []
+    for p in parts:
+        out.append(p.strip())
+    return out
+
+# 結果の型がそのまま届く: 添字・反復・分解・連なり
+fn first(let line: str) -> str:
+    let parts = line.split(",")
+    return parts[0] + "/" + parts[len(parts) - 1].upper()
+
+fn key_value(let s: str) -> tuple[str, str]:
+    let k, let sep, let v = s.partition("=")
+    return (k.strip(), v.strip())
+
+fn total(let s: str) -> int:
+    mut t = 0
+    for w in s.split():
+        t += int(w) + w.count("1") + len(w.zfill(3))
+    return t + s.find(" ")
+
+fn drain(mut xs: list[int]) -> int:
+    mut t = 0
+    while len(xs) > 0:
+        t = t * 10 + xs.pop()
+    return t
+
+# 当たらないことのあるメソッドは Option[str]
+fn digits(let s: str) -> str:
+    let m = s.search("[0-9]+")
+    if m is not None:
+        return m + "!"
+    return "none"
+
+fn tests(let s: str) -> bool:
+    return s.startswith("a") and not s.endswith("z") or s.isdigit()
+
+check_eq(words(" A, b ,C "), ["a", "b", "c"], "split and strip")
+check_eq(first("x,y,z"), "x/Z", "elements of the result")
+check_eq(key_value("k = v=w"), ("k", "v=w"), "partition")
+check_eq(total("1 21"), 1 + 21 + 2 + 6 + 1, "int, count, find")
+check_eq(drain([1, 2, 3]), 321, "pop")
+check_eq([digits("a12b"), digits("ab")], ["12!", "none"], "search is an Option")
+check_eq([tests("abc"), tests("az"), tests("12")], [True, False, True], "bool results")
+let up = "ab".upper
+let t: str = up()
+check_eq(t, "AB", "a bound method")

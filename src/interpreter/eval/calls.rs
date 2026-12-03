@@ -106,15 +106,49 @@ impl Interpreter {
     /// （注釈の `py_reads` / `py_iters`）と照合する（pandas_import_plan.md の 2-12）。共有されるので、受け取ったときに照合しても
     /// 後で Python が別の型の要素を入れうる。⇒ 読むたびに見る。`float` には int も入り、float に寄せる（PEP 484・`PythonChecker`）。
     pub(crate) fn check_python_read(&mut self, value: Value, declared: &crate::type_check::InferredType) -> Result<Value, String> {
+        self.check_python_value(value, declared, &|| "an element read from Python".to_string())
+    }
+
+    /// 照合の速い道: 宣言が `int` / `float` / `str` / `bool` で、値がそのまま合うか（Python の int / float / str / bool は Arrow の値で
+    /// 届く）。偽なら [`Self::check_python_value`] の照合が要る（合わないとは限らない）。
+    #[inline]
+    pub(crate) fn python_scalar_fits(declared: &crate::type_check::InferredType, value: &Value) -> bool {
+        use crate::type_check::InferredType as T;
+        matches!(
+            (declared, value),
+            (T::Int, Value::Int(_)) | (T::Float, Value::Float(_)) | (T::Str, Value::Str(_)) | (T::Bool, Value::Bool(_))
+        )
+    }
+
+    /// CPython の物から読んだ値 `value` を宣言の型 `declared` と照合する（[`Self::check_python_read`] と属性の読み
+    /// [`Self::check_python_attr_at`] の本体）。合わなければ `FfiTypeError`、`int` に入らない整数なら `OverflowError`
+    /// （関数の戻り値の照合と同じ規則）。`what` は誤りの文の主語（`an element read from Python` など）。`float` には int も入る。
+    fn check_python_value(
+        &mut self,
+        value: Value,
+        declared: &crate::type_check::InferredType,
+        what: &dyn Fn() -> String,
+    ) -> Result<Value, String> {
         use crate::interpreter::ffi_boundary::{python_verdict, Verdict};
+        if Self::python_scalar_fits(declared, &value) {
+            return Ok(value);
+        }
         let msg = match python_verdict(&value, declared) {
             Verdict::Ok | Verdict::Unverifiable => return Ok(value),
             Verdict::Coerce(v) => return Ok(v),
             Verdict::Mismatch { actual } => {
-                format!("FfiTypeError: an element read from Python is declared `{declared}` but is `{actual}`")
+                // CPython の list / dict / set を Arrow の list などの場所へ: 型の名前だけでは分かりにくいので書き方を添える（D-12）
+                let hint = match (&value, declared.arrow_collection_in_python_place()) {
+                    (Value::PyObject(_), true) => {
+                        " (a Python list / dict / set is a `py_list` / `py_dict` / `py_set` in Arrow: declare that type)"
+                    }
+                    _ => "",
+                };
+                format!("FfiTypeError: {} is declared `{declared}` but is `{actual}`{hint}", what())
             }
             Verdict::Overflow { value: shown } => format!(
-                "OverflowError: an element read from Python is {shown}, which does not fit in `int` (64-bit; declared `{declared}`)"
+                "OverflowError: {} is {shown}, which does not fit in `int` (64-bit; declared `{declared}`)",
+                what()
             ),
         };
         match self.make_internal_raised_error(&msg) {
@@ -124,6 +158,150 @@ impl Interpreter {
             }
             None => Err(msg),
         }
+    }
+
+    /// CPython の物の属性の読み（Python のモジュールの変数・Python のクラスとインスタンスの属性・property）を、型検査が載せた
+    /// 宣言の型（注釈の `py_reads`・属性の node-id）と照合する（VM の `CheckPyAttr`・open_bugs.md の #21）。`attr` は属性の名前。
+    /// 載っていなければそのまま返す。
+    pub(crate) fn check_python_attr_at(&mut self, value: Value, node_id: u32, attr: &str) -> Result<Value, String> {
+        let annotations = std::rc::Rc::clone(&self.annotations);
+        match annotations.py_read(node_id) {
+            Some(ty) => self.check_python_attr_value(value, ty, attr),
+            None => Ok(value),
+        }
+    }
+
+    /// [`Self::check_python_attr_at`] の本体: 宣言の型を注釈から引かずに受け取る（コンパイル済みコードの field 127 も使う）。
+    pub(crate) fn check_python_attr_value(
+        &mut self,
+        value: Value,
+        declared: &crate::type_check::InferredType,
+        attr: &str,
+    ) -> Result<Value, String> {
+        self.check_python_value(value, declared, &|| format!("python attribute `{attr}`"))
+    }
+
+    /// Python が呼んだ Arrow の関数の引数（`py_to_tl` で受けた値）を、仮引数の注釈と照合する（open_bugs.md の #21）。
+    ///
+    /// - `callee`: 呼ぶ値。関数・ジェネレータ関数・メソッドが 1 つの束縛メソッド・`__init__` が 1 つのクラスの仮引数を見る
+    ///   （`self` は除く）。多重定義は照合しない（呼び出しの選択が見る）
+    /// - `args`: `(キーワード名, 値, 可変か)` の並び。照合で `float` へ寄せた値は**書き換える**
+    /// - `name`: 誤りの文に出す関数の名前
+    ///
+    /// 合わなければ `FfiTypeError`、`int` に入らない整数なら `OverflowError`（Python の関数の戻り値と同じ規則）。以前は照合せず、
+    /// `fn cb(mut x: int)` に `10 ** 30` や Python のオブジェクトがそのまま入った。
+    /// 例: `pm.call_with(cb)` で Python が `cb(10 ** 30)` を呼ぶと `OverflowError: argument `x` of the Arrow function `cb` ...`。
+    pub(crate) fn check_python_args(
+        &mut self,
+        callee: &Value,
+        args: &mut [(Option<String>, Value, bool)],
+        name: &str,
+    ) -> Result<(), String> {
+        let params: &[crate::ast::Param] = match callee {
+            // 束縛メソッドの包みの仮引数は `self` を除いた最初の実体のもの（`FnValue::bind`）。多重定義は照合しない
+            Value::Function(f) => match f.bound.as_deref().map(|b| &b.target) {
+                Some(crate::interpreter::value::BoundTarget::Methods(fs)) if fs.len() > 1 => return Ok(()),
+                _ => &f.params,
+            },
+            Value::GeneratorFn(g) => &g.params,
+            // クラス（Python がインスタンスを作る）: `__init__`（合成したものはフィールドの型の仮引数）の `self` の後
+            Value::Class(c) => match c.methods.get("__init__").map(Vec::as_slice) {
+                Some([init]) => init.params.get(1..).unwrap_or_default(),
+                _ => return Ok(()),
+            },
+            _ => return Ok(()),
+        };
+        // ⚠ 仮引数は呼ぶ値から借りる（呼び出しのたびに写さない）
+        self.check_python_args_against(params, args, &|p| {
+            format!("argument `{p}` of the Arrow function `{name}` called from Python")
+        })
+    }
+
+    /// Python が呼んだ Arrow のインスタンスの特殊メソッド（`_arrow_special`・`__add__` / `__getitem__` …）の引数を、メソッドの
+    /// 仮引数の注釈と照合する（[`Self::check_python_args`] と同じ規則・open_bugs.md の #21）。メソッドが 1 つでなければ照合しない。
+    pub(crate) fn check_python_method_args(
+        &mut self,
+        obj: &Value,
+        method: &str,
+        args: &mut [(Option<String>, Value, bool)],
+    ) -> Result<(), String> {
+        let Value::Instance(rc) = obj else { return Ok(()) };
+        // メソッドの `Rc` だけを持ち出す（インスタンスを借りたまま照合しない・仮引数は写さない）
+        let (m, class_name) = {
+            let inst = rc.borrow();
+            match inst.class.methods.get(method).map(Vec::as_slice) {
+                Some([m]) => (m.clone(), inst.class.name.clone()),
+                _ => return Ok(()),
+            }
+        };
+        self.check_python_args_against(m.params.get(1..).unwrap_or_default(), args, &|p| {
+            format!("argument `{p}` of the method `{class_name}.{method}` called from Python")
+        })
+    }
+
+    /// 引数 `args` を仮引数 `params`（`self` を除く）の注釈と照合する。位置の引数は順に、キーワードは名前で、可変長の仮引数は
+    /// 残りの位置の引数全部に対応する。注釈の無い・読めない仮引数は照合しない。`what` は仮引数の名前から誤りの文の主語を作る。
+    fn check_python_args_against(
+        &mut self,
+        params: &[crate::ast::Param],
+        args: &mut [(Option<String>, Value, bool)],
+        what: &dyn Fn(&str) -> String,
+    ) -> Result<(), String> {
+        let mut position = 0;
+        for (keyword, value, _) in args.iter_mut() {
+            let param = match keyword {
+                Some(k) => params.iter().find(|p| &p.name == k),
+                None => {
+                    let p = params.get(position).or_else(|| params.last().filter(|p| p.variadic));
+                    position += 1;
+                    p
+                }
+            };
+            let Some(param) = param else { continue };
+            // 速い道: よくある注釈に合う値は注釈を読み直さない（呼ばれるたびに通る）
+            let ann = param.type_ann.as_deref().unwrap_or("");
+            if matches!(
+                (ann, &*value),
+                ("int", Value::Int(_)) | ("float", Value::Float(_)) | ("str", Value::Str(_)) | ("bool", Value::Bool(_)) | ("Any", _)
+            ) {
+                continue;
+            }
+            let Some(declared) = param.type_ann.as_deref().and_then(crate::type_check::InferredType::from_ann) else {
+                continue;
+            };
+            let v = std::mem::replace(value, Value::None);
+            *value = self.check_python_value(v, &declared, &|| what(&param.name))?;
+        }
+        Ok(())
+    }
+
+    /// Python が Arrow のインスタンス `obj` のフィールド `name` へ書く値（`py_to_tl` で受けた値）を、フィールドの宣言の型と照合する
+    /// （`ArrowObject.__setattr__`・open_bugs.md の #21）。合わなければ `FfiTypeError`、`int` に入らない整数なら `OverflowError`。
+    /// 照合で `float` へ寄せた値を返す。宣言の型は `int` / `float` / `str` / `bool`（`ClassValue::field_tags`）と型引数つきの型
+    /// （`FieldCheck::Typed`）。クラス・trait の欄やフィールドでない名前はそのまま返す（格納が見る）。
+    /// 以前は `list[int]` の欄に `[10 ** 30]` が入り、`int` の欄の `10 ** 30` は「型が合わない」の `TypeError` だった。
+    pub(crate) fn check_python_field(&mut self, obj: &Value, name: &str, value: Value) -> Result<Value, String> {
+        use crate::interpreter::value::FieldCheck;
+        use crate::type_check::InferredType;
+        use crate::vm::op::TypeTag;
+        let Value::Instance(rc) = obj else { return Ok(value) };
+        let (declared, class_name) = {
+            let inst = rc.borrow();
+            let class = &inst.class;
+            let Some(&idx) = class.field_index.get(name) else { return Ok(value) };
+            let declared = match (class.field_checks.get(idx), class.field_tags.get(idx)) {
+                (Some(FieldCheck::Typed(t)), _) => (**t).clone(),
+                (_, Some(TypeTag::Int)) => InferredType::Int,
+                (_, Some(TypeTag::Float)) => InferredType::Float,
+                (_, Some(TypeTag::Str)) => InferredType::Str,
+                (_, Some(TypeTag::Bool)) => InferredType::Bool,
+                _ => return Ok(value),
+            };
+            (declared, class.name.clone())
+        };
+        self.check_python_value(value, &declared, &|| {
+            format!("the value Python assigned to field `{name}` of the Arrow object `{class_name}`")
+        })
     }
 
     /// [`Self::check_python_read`] の、宣言の型を添字の node-id で注釈（`py_reads`）から引く形（VM の `CheckPyRead`）。
@@ -457,6 +635,12 @@ impl Interpreter {
         type_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
+        // `let f = int` / `key=len` のような呼び出し。番号を持つ名前なら、引数の並びを作り直さない（speed_plan.md 2-13）。
+        if let [(None, v, _)] = evaled.as_slice() {
+            if let Some(r) = self.builtin_fast(super::FastBuiltin::from_name(type_name), std::slice::from_ref(v)) {
+                return Ok(r);
+            }
+        }
         // ⚠ 展開時は非同期・シグナルを作らせない（D26・タスク 3-7）。
         //   メソッドは受け手の型で止めているが、生成そのものも止めておく（スレッドを起こさない）。
         if self.is_meta_expanding() && (type_name == "AsyncManager" || type_name == "Signal") {
@@ -509,11 +693,14 @@ impl Interpreter {
         type_name: &str,
         vals: Vec<Value>,
     ) -> Result<Value, String> {
+        // 数の変換・`len` など（結果が決まる形はここだけが計算する・speed_plan.md 2-13）。下の腕は残りの形と誤り。
+        if let Some(r) = self.builtin_fast(super::FastBuiltin::from_name(type_name), &vals) {
+            return Ok(r);
+        }
         match type_name {
             // `print` と同じ `display_str`（`__str__` → `__repr__`・コンテナの要素は `repr`・タスク 1-15）。
             "str" => match vals.as_slice() {
                 [] => Ok(Value::str("")),
-                [Value::Str(s)] => Ok(Value::Str(s.clone())),
                 [v] => {
                     let v = v.clone();
                     self.display_str(&v).map(Value::str)
@@ -522,14 +709,7 @@ impl Interpreter {
             },
             "int" => match vals.as_slice() {
                 [] => Ok(Value::Int(0)),
-                [Value::Int(n)] => Ok(Value::Int(*n)),
-                [Value::Float(f)] => Ok(Value::Int(*f as i64)),
-                [Value::Bool(b)] => Ok(Value::Int(if *b { 1 } else { 0 })),
-                [Value::Str(s)] => s
-                    .trim()
-                    .parse::<i64>()
-                    .map(Value::Int)
-                    .map_err(|_| format!("ValueError: invalid literal for int(): '{s}'")),
+                [Value::Str(s)] => Err(format!("ValueError: invalid literal for int(): '{s}'")),
                 [other] => Err(format!(
                     "TypeError: int() argument must be a string or a number, not '{}'",
                     self.type_name(other)
@@ -538,14 +718,7 @@ impl Interpreter {
             },
             "float" => match vals.as_slice() {
                 [] => Ok(Value::Float(0.0)),
-                [Value::Float(f)] => Ok(Value::Float(*f)),
-                [Value::Int(n)] => Ok(Value::Float(*n as f64)),
-                [Value::Bool(b)] => Ok(Value::Float(if *b { 1.0 } else { 0.0 })),
-                [Value::Str(s)] => s
-                    .trim()
-                    .parse::<f64>()
-                    .map(Value::Float)
-                    .map_err(|_| format!("ValueError: invalid literal for float(): '{s}'")),
+                [Value::Str(s)] => Err(format!("ValueError: invalid literal for float(): '{s}'")),
                 [other] => Err(format!(
                     "TypeError: float() argument must be a string or a number, not '{}'",
                     self.type_name(other)
@@ -607,21 +780,21 @@ impl Interpreter {
                 }
             }
             "set" => match vals {
-                ref v if v.is_empty() => Ok(Value::Set(Rc::new(RefCell::new(vec![])))),
+                ref v if v.is_empty() => Ok(Value::Set(Rc::new(RefCell::new(crate::interpreter::SetData::default())))),
                 _ if vals.len() == 1 => {
                     let arg = vals.into_iter().next().unwrap();
                     // ⚠ どのイテラブルも `for` と同じ規則で回す（辞書はキー・遅延のジェネレータ・タスク 3-3）。
                     //   以前は list / str / tuple / set だけで、`set(g())` が `'generator' object is not iterable` だった。
                     let items: Vec<Value> = match arg {
-                        Value::Set(s) => s.borrow().clone(),
+                        Value::Set(s) => s.borrow().to_vec(),
                         Value::FrozenSet(s) => s.to_vec(),
                         other => self.drain_iterable(other)?,
                     };
-                    let mut result: Vec<Value> = Vec::new();
+                    let mut result = crate::interpreter::SetData::default();
                     for v in items {
                         set_insert(&mut result, v, self)?;
                     }
-                    Ok(Value::Set(Rc::new(RefCell::new(result))))
+                    Ok(Value::Set(Rc::new(RefCell::new(result.into()))))
                 }
                 _ => Err("TypeError: set() takes at most 1 argument".to_string()),
             },
@@ -630,21 +803,21 @@ impl Interpreter {
             // `frozenset()` / `frozenset(iterable)`（python_builtins_plan.md のタスク 3-1）。`set(..)` と同じく
             // 重複を除き、作った順に並べる。frozenset を渡せばそのまま返す（CPython も同じものを返す）。
             "frozenset" => match vals.len() {
-                0 => Ok(Value::FrozenSet(Rc::new(Vec::new()))),
+                0 => Ok(Value::FrozenSet(Rc::new(crate::interpreter::SetData::default()))),
                 1 => {
                     let arg = vals.into_iter().next().expect("checked length");
                     if let Value::FrozenSet(_) = arg {
                         return Ok(arg);
                     }
                     let items: Vec<Value> = match arg {
-                        Value::Set(s) => s.borrow().clone(),
+                        Value::Set(s) => s.borrow().to_vec(),
                         other => self.drain_iterable(other)?,
                     };
-                    let mut result: Vec<Value> = Vec::new();
+                    let mut result = crate::interpreter::SetData::default();
                     for v in items {
                         set_insert(&mut result, v, self)?;
                     }
-                    Ok(Value::FrozenSet(Rc::new(result)))
+                    Ok(Value::FrozenSet(Rc::new(result.into())))
                 }
                 n => Err(format!("TypeError: frozenset expected at most 1 argument, got {n}")),
             },
@@ -834,6 +1007,37 @@ impl Interpreter {
     /// グローバル slot 番号から値を読む（`vm_global_slot_of` で解決した index の再利用）。
     pub(crate) fn vm_global_by_slot(&self, idx: usize) -> Option<Value> {
         self.scopes[0].slot(idx).map(|v| v.get_value())
+    }
+
+    /// 大域の欄 `slot` が番号 `class_id` のクラスなら、その `at` 番の `const` のクラス変数・enum のメンバー（借りて返す・
+    /// `class_member_fast` と同じ値・speed_plan.md 3-14）。`at` は `class_member_fast` で引けた名前の番号（`class_vars` の入れた順）。
+    #[inline(always)]
+    pub(crate) fn class_member_at(&self, slot: usize, class_id: u32, at: usize) -> Option<&Value> {
+        match self.scopes[0].slot(slot)? {
+            crate::interpreter::Var::Immutable(Value::Class(c)) if c.class_id == class_id => c.class_vars.get_index(at).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    /// 大域の欄 `idx` の名前が `name` か（コンパイル済みコードの箇所のセルの確かめ・speed_plan.md 2-14）。
+    #[inline]
+    pub(crate) fn global_slot_is(&self, idx: usize, name: &str) -> bool {
+        self.scopes[0].slot_name(idx) == Some(name)
+    }
+
+    /// 大域の欄 `idx` の数（種類 0 = `int` / 1 = `float`・`float` はビットのまま）。型が違えば実際の型の名前（speed_plan.md 2-14）。
+    pub(crate) fn global_num(&self, idx: usize, kind: i32) -> Result<i64, String> {
+        use crate::interpreter::Var;
+        let read = |v: &Value| match (kind, v) {
+            (0, Value::Int(n)) => Ok(*n),
+            (1, Value::Float(f)) => Ok(f.to_bits() as i64),
+            (_, other) => Err(self.type_name(other).to_string()),
+        };
+        match self.scopes[0].slot(idx) {
+            Some(Var::Immutable(v) | Var::Mutable(v)) => read(v),
+            Some(Var::Cell(rc) | Var::SlotCell(rc)) => read(&rc.borrow()),
+            None => Err("undefined".to_string()),
+        }
     }
 
     /// `scopes[0]` の slot が `Value::Int` ならその値を返す（**`Value` を clone しない**・#70）。

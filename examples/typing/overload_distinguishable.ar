@@ -1,0 +1,35 @@
+# overload_distinguishable.ar — 実引数で見分けられるオーバーロード
+#
+# 同じ名前の fn を同じブロックに並べると、オーバーロードの組になる。呼び出しは、引数の個数と型が合う候補を選ぶ。
+# 組の候補どうしは、引数の個数か、共通の値を持たない引数の型で見分けられなければならない（見分けられない組は静的な誤り:
+# overload_distinguishable_error.ar）。
+
+class Dog:
+    mut name: str
+
+class Cat:
+    mut name: str
+
+# 型で見分ける: int と str と float には共通の値が無い
+fn describe(let x: int) -> str:
+    return "int " + str(x)
+fn describe(let x: str) -> str:
+    return "str " + x
+fn describe(let x: float) -> str:
+    return "float " + str(x)
+
+# 個数で見分ける
+fn area(let w: float) -> float:
+    return w * w
+fn area(let w: float, let h: float) -> float:
+    return w * h
+
+# クラスで見分ける
+fn greet(let d: Dog) -> str:
+    return d.name + ": woof"
+fn greet(let c: Cat) -> str:
+    return c.name + ": meow"
+
+print(describe(3), describe("hi"), describe(2.5))
+print(area(3.0), area(2.0, 5.0))
+print(greet(Dog("rex")), greet(Cat("tom")))

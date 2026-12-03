@@ -626,7 +626,7 @@ fn expr_to_value(expr: &Expr) -> Value {
         Expr::Float(v) | Expr::ImaginaryLit(v) => {
             ns("ExprFloat", vec![("value", Value::Float(*v))])
         }
-        // v は既に Rc<str>。clone は参照カウント加算のみで確保しない（#15）。
+        // v は既に SharedText。clone は参照カウント加算のみで確保しない（#15）。
         Expr::Str(v) => ns("ExprStr", vec![("value", Value::Str(v.clone()))]),
         Expr::Bool(v) => ns("ExprBool", vec![("value", Value::Bool(*v))]),
         Expr::None => ns("ExprNone", vec![]),

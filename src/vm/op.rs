@@ -5,6 +5,7 @@
 // ジャンプ先は絶対 index（code 配列内の位置）で持つ（コンパイル時にバックパッチ）。
 
 use crate::ast::{BinOp, UnaryOp};
+use crate::interpreter::{FastBuiltin, FastMethod};
 
 /// メソッド呼び出し（`CallMethod` / `CallMethodLocal` / `CallMethodKw`）の `mut_mask` の bit 31:
 /// 受け手が `let` の名前であること（`arg_is_mutable` が偽・native_object_access_plan.md 6-1・D-8）。
@@ -17,6 +18,11 @@ pub(crate) const MASK_RECV_LET: u32 = 1 << 31;
 /// copy_alloc_speed_plan.md 4-6）。立っていれば、実行時に呼び出しの `node_id` で印を引く（立っていない呼び出しは
 /// 表を引かない）。⚠ 引数が 30 個以上の呼び出しでは bit 30 は引数のものなので立てない。
 pub(crate) const MASK_DISJOINT_INFO: u32 = 1 << 30;
+
+/// この呼び出しは束縛で何もしない（型検査の注釈 `AstAnnotations::trivial_binds`・call_speed_plan.md 5-4）: 呼び先が静的に決まり、
+/// どの引数も数・真偽値・文字列で仮引数の型と同じ。立っていれば、段を積むとき引数の走査と仮引数ごとの束縛を飛ばす（debug ビルドは
+/// 今までの確かめと突き合わせる）。⚠ 引数が 29 個以上の呼び出しでは bit 29 は引数のものなので立てない。
+pub(crate) const MASK_TRIVIAL_BIND: u32 = 1 << 29;
 
 /// メソッド呼び出しの受け手が `mut` の値か（`let self` で複製が要るか）。[`MASK_RECV_LET`] を参照。
 #[inline(always)]
@@ -82,6 +88,38 @@ impl TypeTag {
     }
 }
 
+/// 命令が値を読む場所（[`Op::Test`] / [`Op::IsType`] / [`Op::CallBuiltin1`]・speed_plan.md 3-14）。なるべく**写さずに借りて**読む。
+/// ⚠ `Member` は読むのに失敗しうる・利用者のコードを呼びうる（名前空間の属性など）ので、書いた順に読めるところにだけ置く（右の
+///   値。左に置くのは、右が `Stack` でないときだけ）。
+/// ⚠ `Stack` の値は命令が捨てる。局所変数・定数は積まないので、積み場の深さは `Stack` の数だけ変わる。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operand {
+    /// 積み場の値（2 つとも `Stack` なら、左が下・右が頂上）
+    Stack,
+    /// `locals[slot]`
+    Local(u16),
+    /// `consts[idx]`
+    Const(u16),
+    /// `大域の名前.属性`（`Color.GREEN` など・`Chunk::global_members` の番号）。`LoadGlobal` + `GetAttr` と同じ値
+    Member(u16),
+}
+
+impl Operand {
+    /// 局所変数の欄の番号（ほかの場所なら `None`）。debug ビルドの欄の検査（`storage_operands`）が使う。
+    #[cfg(debug_assertions)]
+    pub fn slot(self) -> Option<u16> {
+        match self {
+            Operand::Local(s) => Some(s),
+            Operand::Stack | Operand::Const(_) | Operand::Member(_) => None,
+        }
+    }
+
+    /// 積み場から読むか。
+    pub fn on_stack(self) -> bool {
+        self == Operand::Stack
+    }
+}
+
 /// `"list[T]"` から要素型 `"T"` を取り出す（#43）。`"list"` や他の型は `None`。
 /// ⚠ `Interpreter::check_loop_yield_type` が実行時にしている抽出と**同じ規則**。
 /// こちらはコンパイル時に 1 回だけ行う。
@@ -98,6 +136,10 @@ pub enum Op {
     Nil,
     /// locals[slot] を push する（Resolution::Local / パラメータ / base ローカル読み）。
     LoadLocal(u16),
+    /// locals[slot] の値を**取り出して** push する（欄には `None` が残る・speed_plan.md 3-3）。ブロック式・内包の結果を入れた一時の欄の、
+    /// 最後の読みにだけ出す。`LoadLocal` だと欄が参照を 1 つ持ち続け、束縛が「共有している」とみなして結果を丸ごと写した
+    /// （`let ys = [f(x) for x in xs]` の 2 割）。
+    TakeLocal(u16),
     /// グローバル変数/関数の読み出し（呼び先の解決・#11 索引化）。未定義なら NameError。フィールド (name_idx, cache_idx)。
     /// `chunk.global_caches[cache_idx]` に `(slot_epoch, scopes[0] index)` を焼き、以後は名前ハッシュ
     /// 引きを飛ばして `scopes[0].slot(idx)` へ直接アクセスする（`freeze` で epoch が進めば自動再解決）。
@@ -201,6 +243,12 @@ pub enum Op {
     BinLocalLocal(u16, u16, BinOp),
     /// 超命令: `local[a] <op> consts[idx]` を融合。`LoadLocal(a); Const(idx); Bin(op)` と同一。
     BinLocalConst(u16, u32, BinOp),
+    /// `左 <op> 右` の `==` / `!=` / `in` / `not in`（speed_plan.md 3-14・[`BinOp`] はこの 4 つだけ）: 左・右（[`Operand`]）を借りて
+    /// 読み、結果の真偽値を push する。`左; 右; Bin(op)` と同じ結果で、局所変数・定数を写して積まない（`Rc` の増減と命令の振り分けが
+    /// 消える）。借りたまま決まる形（`eq_fast` / `contains_fast`）だけを計算し、ほか（演算子のメソッド・CPython の物・誤り）は値を
+    /// 写して `apply_binop_dyn`（型検査の注釈は使わない）。
+    /// ⚠ 左を積まない形は、右の評価が局所変数を束縛し直せないときだけ出す（`Compiler::may_rebind_locals`）。
+    Test(BinOp, Operand, Operand),
     // ── 型特化二項演算（#16 段階(b)/plan A）──
     // 型検査が両オペランド int/float と確定した箇所で emit。オペランドを **clone せず参照で読み**、
     // op ディスパッチと汎用フォールバックを畳んだ直接算術を行う（意味論は apply_bin_fast と同一）。
@@ -238,13 +286,16 @@ pub enum Op {
     Un(UnaryOp),
     /// 属性（フィールド）読み: pop obj, push get_attr_val(obj, names[name_idx], attr_caches[cache_idx])。
     GetAttr(u32, u32),
-    /// 属性（フィールド）書き: スタックは `[obj, value]`。value・obj を pop し、
+    /// 属性（フィールド）書き: スタックは `[obj, value]`（コンパイラは値 → 受け手 → `Swap` の順に積む・known_bugs.md #70）。value・obj を pop し、
     /// `attr_assign_evaled(obj, names[name_idx], value)` で代入する（値は push しない）。
     /// obj が Instance であることはコンパイル時に保証済み（`self` または instance 型注釈）。
     SetAttr(u32, u32),
+    /// 超命令（speed_plan.md 3-2）: `local[slot].attr = value` の書き。スタックは `[value]`。value を pop し、受け手は frame から
+    /// **参照で**読む（`Rc` の増減と `LoadLocal` の振り分けが消える）。`SetAttr` と同一意味論で、`(slot, name_idx)` の名前の番号が
+    /// IC の番号も兼ねる。受け手は値の**後に**読む（代入は値が先・known_bugs.md #70）。
+    SetAttrLocal(u16, u32),
     /// スタックトップ2つを入れ替える（複合属性代入で rhs を先に評価しつつ演算順を保つため）。
     Swap,
-    /// 型判定: pop v, push Bool(value_is_type(v, names[name_idx]))（match の `is TypeName` パターン）。
     /// 超命令（#16 段階(b)(i)）: `local[slot].method(args)` を融合。
     /// `LoadLocal(slot); ...args...; CallMethod(..)` と同一意味論だが、レシーバをスタックへ
     /// 積まず frame から直接取るので op ディスパッチ 1 回と push/pop 1 組が消える。
@@ -256,12 +307,19 @@ pub enum Op {
     /// 観測されるレシーバは同一。
     /// (slot, name_idx, argc, mut_mask, node_id)。`node_id` は FFI 境界検査のキー（#27-b）。
     /// `mut_mask` の bit 31 は受け手の可変性（[`MASK_RECV_LET`]・6-1）。
-    CallMethodLocal(u16, u32, u16, u32, u32),
+    /// 最後の欄は番号で呼ぶ組み込みの値のメソッド（[`FastMethod`]・speed_plan.md 2-4）: 番号があれば、名前の入口より先に試す。
+    CallMethodLocal(u16, u32, u16, u32, u32, FastMethod),
     /// 超命令（#16 段階(b)(i)）: `local[slot].attr` を融合。`LoadLocal(slot); GetAttr(..)` と同一意味論。
     /// **レシーバをスタックへ clone せず frame から参照で読む**ので `Rc` の refcount 増減が消える。
     /// 引数は `(slot, name_idx, cache_idx)`。
     GetAttrLocal(u16, u32, u32),
-    IsType(u32),
+    /// 超命令（speed_plan.md 3-2）: `local[slot].a.b` を融合。`GetAttrLocal(slot, a, a); GetAttr(b, b)` と同一意味論。引数は
+    /// `(slot, a の名前の番号, b の名前の番号)`（名前の番号が IC の番号も兼ねる）。途中のインスタンス `local.a` を写してスタックへ積まず、
+    /// 両方の IC が当たれば借用したまま `b` を読む。外れたら 2 命令と同じ手順（`get_attr_local_value` → `get_attr_value`）。
+    GetAttrLocal2(u16, u32, u32),
+    /// `x is T` / `x is not T`（`match` の `is T:` の腕も）: 値（[`Operand`]）を借りて判定し、真偽値を push する。`chunk.type_tests[idx]`
+    /// が T の名前・否定・覚えた答えを持つ（speed_plan.md 3-14・`value_is_type` と同じ答え）。
+    IsType(Operand, u32),
     // ── 動的型検査（#16 段階(b)(ii)・`CheckBefore` 指示の消費）──
     // 型検査が「使用前に動的検査が要る」と印を付けたノードに対応する op。
     // これらが無い間は `mustbe`/`=>` を含む関数が**丸ごとツリーウォークへ bail** していた。
@@ -272,7 +330,18 @@ pub enum Op {
     Cast(u32),
     /// 純粋・共通な組み込み呼び出し（print/range/len）: argc 個の評価済み引数を pop し、
     /// `eval_builtin_evaled(names[name_idx], args)` で実行して結果を push する。
-    CallBuiltin(u32, u16),
+    /// 番号を持つ組み込み（[`FastBuiltin`]）なら、名前で引く前に `builtin_fast` で計算する（speed_plan.md 2-13）。
+    /// フィールド: (name_idx, argc, 番号)。
+    CallBuiltin(u32, u16, FastBuiltin),
+    /// 番号を持つ組み込みの、引数が局所変数かリテラル 1 つの呼び出し（`len(xs)` など・speed_plan.md 3-3）: 値を積まずに借りて計算し、
+    /// 結果を push する。決まらなければ（誤り・特殊メソッド・利用者の束縛）、値を積んで `CallBuiltin` と同じ。
+    /// フィールド: (番号, 値の場所, name_idx)。
+    CallBuiltin1(FastBuiltin, Operand, u32),
+    /// 型の名前の 1 引数の呼び出し（`int(x)` / `float(x)` / `str(x)` / `bool(x)`・speed_plan.md 2-13）: pop v, push 変換した値。
+    /// 以前は `LoadGlobal`（型の値の複製＝文字列の確保）＋ `Call` で、`call_type_constructor_evaled` が名前の並びを総当たりして
+    /// いた。大域に同名の利用者の束縛があれば、それを `Call` と同じ形で呼ぶ。
+    /// フィールド: (番号, name_idx, mut_mask, span_idx, node_id)（後ろの 4 つは `Call` と同じ意味・利用者の束縛を呼ぶときに使う）。
+    CallType(FastBuiltin, u32, u32, u32, u32),
     /// イテレータ取得: pop iterable, push make_for_iterator(iterable)（`for` ループの入口）。
     GetIter,
     /// `GetIter` に、CPython の物から取り出す要素の照合を付けたもの（`for x in pl`・`pl: py_list[int]`・pandas_import_plan.md の
@@ -283,6 +352,33 @@ pub enum Op {
     /// `EndOfIteration` なら `exit_ip` へジャンプ、要素があれば `locals[target_slot]` へ束縛して継続。
     /// フィールドは (iter_slot, target_slot, exit_ip)。
     ForIter(u16, u16, u32),
+    /// `for a, b in ..` の 1 歩（speed_plan.md 3-7）: `locals[iter_slot]` の反復子を進めて 2 つの値を**順に push** し、尽きたら
+    /// `exit_ip` へジャンプ（呼び出し側は `UnpackTuple` の後と同じく逆順に受ける）。`enumerate` / `zip` のように組を 1 つずつ作る
+    /// 反復子（`GeneratorState::pairs`）なら、組を作らずに 2 つの値を受ける。ほかは `ForIter` ＋ `UnpackTuple` と同じ（要素を
+    /// `locals[sink_slot]` に受けて分解する・誤りの文言も同じ）。フィールドは (iter_slot, sink_slot, exit_ip)。
+    ForIterPair(u16, u16, u32),
+    /// `for k, v in <式>.items()` の入口（speed_plan.md 3-7）: スタックの頂上（受け手）が辞書なら、キーと値の組を 1 つずつ作る
+    /// 反復子に置き換えて、飛び先へジャンプ（飛び越えるのは `CallMethod` と `GetIter`）。辞書でなければ何もしない（受け手を残す）。
+    /// ⚠ `d.items()` はその時点の写しのリストを返す。このリストはほかから見えないので、反復子に置き換えても同じ。
+    DictItems(u32),
+    /// `for t in range(..)` の入口（speed_plan.md 3-8・リストを作らない）: 引数 `argc` 個（1〜3）を pop し、組み込みの `range` で
+    /// 引数が数なら `locals[slot] = start`・`locals[slot + 1] = stop`・`locals[slot + 2] = step`（どれも `Int`・規則は
+    /// `range_bounds`）を書く。ほか（利用者が大域に `range` を束縛している・引数が数でない）は `CallBuiltin` + `GetIter` と同じく
+    /// 呼んで反復子を作り（誤りの文言も同じ）、`locals[slot]` に反復子、`locals[slot + 1]` に `None` を書く（`ForRange` は
+    /// `ForIter` と同じ道で回す）。フィールドは (slot, argc)。
+    ForRangePrep(u16, u16),
+    /// `for t in range(..)` の 1 歩（`ForRangePrep` の後・3-8）: `locals[slot..slot + 3]` が数なら、並びの中にある間は
+    /// `locals[target_slot]` へ今の数を束縛して `locals[slot]` を進め、尽きたら `exit_ip` へジャンプ。数でなければ `ForIter` と
+    /// 同じ（`locals[slot]` の反復子を進める）。フィールドは (slot, target_slot, exit_ip)。
+    ForRange(u16, u16, u32),
+    /// 超命令（speed_plan.md 3-8）: `locals[slot][key]`。スタックは `[key]`（→ `[value]`）。`LoadLocal(slot); <key>; Subscript` と
+    /// 同じ結果で、容器を写さずに frame から借りて読む。⚠ 容器は鍵の**後に**読むので、コンパイラは鍵の評価が局所変数を
+    /// 束縛し直せない形（`Compiler::may_rebind_locals`）でだけ出す（そのとき容器は前後で同じ）。
+    SubscriptLocal(u16),
+    /// 超命令（speed_plan.md 3-8）: `locals[slot][key] = value`。スタックは `[value, key]`（→ `[]`）。`LoadLocal(slot); <key>; <value>;
+    /// SetIndex` と同じ書き込みで、容器を写さずに frame から借りて書く。⚠ 容器は鍵の**後に**読むので、コンパイラは鍵の評価が
+    /// 局所変数を束縛し直せない形（`Compiler::may_rebind_locals`）でだけ出す（値は今までどおり先に評価する）。
+    SetIndexLocal(u16),
     /// 無条件ジャンプ（絶対 index）。
     Jump(u32),
     /// pop した値が偽ならジャンプ（if/while の条件分岐）。
@@ -307,17 +403,19 @@ pub enum Op {
     /// (name_idx, argc, mut_mask, node_id)。`node_id` は FFI 境界検査のキー（#27-b）。
     /// これが無いと `mod.func()` 等の戻り値検査が **VM 経路だけ素通り**する（#22-a と同型の穴）。
     /// `mut_mask` の bit 31 は受け手の可変性（[`MASK_RECV_LET`]・6-1）。
-    CallMethod(u32, u16, u32, u32),
+    CallMethod(u32, u16, u32, u32, FastMethod),
     /// スタックトップを関数戻り値として返す。
     Return,
     /// `None` を関数戻り値として返す（本体末尾のフォールオフ）。
     ReturnNil,
     // ── 例外処理（Phase V-C） ──
-    /// try 本体の入口: 例外ハンドラ（handler_ip）と現在のオペランドスタック深さを
-    /// VM のハンドラスタックに push する。
-    SetupTry(u32),
-    /// try 本体が正常終了したときにハンドラを1つ pop する。
-    PopTry,
+    /// `try` の本体の入口のオペランドの深さがコンパイルのときに分からないとき（`for` / `while` の式の本体の中）だけ、本体の入口で
+    /// 積み場の長さを局所変数の欄 `slot` に書く（[`super::chunk::TryDepth::Slot`]・speed_plan.md 3-12）。
+    /// ⚠ `try` の本体そのものは命令を持たない（例外の表 `Chunk::try_ranges`）。以前の `SetupTry` / `PopTry` は無くした。
+    SaveStackLen(u16),
+    /// 例外の処理（`except` の照合と本体・`finally` の例外の道）を終える: ハンドラのスタックの印を 1 つ降ろし、外側で処理していた
+    /// 例外を戻す（`vm_end_handling`・known_bugs.md #63）。
+    EndHandling,
     /// `raise expr`: pop した例外値に `spans[idx]` を焼き、current_exception を設定して伝播する。
     Raise(u32),
     /// bare `raise`（再送出）／どの except にもマッチしなかったときの再伝播。
@@ -390,6 +488,11 @@ pub enum Op {
     /// 束縛先が slot かグローバル宣言かは `TupleDecl::slots` が持つ。検査・エラー文言・
     /// `let` の freeze / `mut` の deep_copy はツリーウォークと同じ `let_tuple_values`。
     LetTuple(u32),
+    /// `let a, b = (x, y)`（右辺が組の表示・speed_plan.md 3-7）: `BuildTuple(n); LetTuple(idx)` と同じ結果。値が全部、数・文字列・
+    /// 真偽値・`None` なら、組を作らずに束縛先へ動かす（どれも写しても同じ値で、凍らせる物も無い）。ほかは組を作って `LetTuple` と
+    /// 同じ道を通る。コンパイラは、束縛先が全部この関数の中で（`TupleDecl::exact`）、数が `n` と同じときだけ出す。
+    /// フィールドは (tuple_decls の番号, n)。
+    LetTupleParts(u32, u16),
     /// `freeze x`（#27-c）。フィールドは (name_idx, span_idx)。
     ///
     /// 値はスタックに載せない。`exec_freeze` をそのまま呼ぶ（`__freeze__` の呼び出しや
@@ -435,8 +538,8 @@ pub enum Op {
     /// メソッド本体の `Self`（#27）: レシーバのクラスを `Value::Class` として push する。
     ///
     /// ツリーウォークは `exec_fn_evaled` が `Self` をスコープへ宣言するが、VM のフレームは
-    /// フラットバッファでスコープを持たない。値の出どころは同じ `current_class`
-    /// （`run_vm_method` がレシーバから設定済み）なので意味論は一致する。
+    /// フラットバッファでスコープを持たない。値の出どころは同じレシーバ
+    /// （`Interpreter::class_context` がレシーバのクラスを返す）なので意味論は一致する。
     /// コンパイラは `self` パラメータを持つ本体でのみ emit する。
     LoadSelfClass,
     /// `obj::Trait.attr` の読み（#27）: pop obj, push `trait_access_evaled(obj, names[t], names[a])`。
@@ -457,6 +560,20 @@ pub enum Op {
     /// CPython の物から読んだ値（`Subscript` の直後・`pl[i]` / `d[k]`）を、型検査が載せた宣言の型と照合する（pandas_import_plan.md
     /// の 2-12）。中身は添字の node-id（注釈 `py_reads` を引く）。pop v, push 照合した v（`float` へ寄せることがある）。
     CheckPyRead(u32),
+    /// CPython の物の属性の読み（`GetAttr` などの直後・`pm.v` / `obj.n`・Python のモジュールの変数・属性・property）を、型検査が
+    /// 載せた宣言の型と照合する（open_bugs.md の #21）。フィールドは (宣言の型の番号〔`Chunk::py_attr_checks`〕, 属性の名前の
+    /// name_idx〔誤りの文に出す〕)。pop v, push 照合した v（数・文字列・真偽値がそのまま合うなら積み場に触れない）。
+    CheckPyAttr(u32, u32),
+    /// 文字列の連結の連なり（`name + "#" + str(i)`・f 文字列・speed_plan.md 3-4）: 積み場の上の `n` 個（3 以上）を左からつないだ 1 つの
+    /// 文字列にする。どれも文字列なら長さを先に足して 1 回の確保で作る（途中の文字列を作らない）。文字列でない値があれば、`+` を左から
+    /// 順に行う（同じ値・同じ誤り）。⚠ コンパイラは、部分がどれも静的に `str` の連なりにだけ出す。
+    StrConcat(u16),
+    /// `s += <右辺>`（`s` は局所変数の欄 `slot`・右辺は静的に `str`・speed_plan.md 3-4）: pop した右辺を欄の文字列の後ろへ足す（欄の箱に余白が
+    /// あればそこへ書き足す・`concat2`）。どちらかが文字列でなければ `s = s + 右辺` と同じ汎用の `+`。
+    StrAppendLocal(u16),
+    /// 切り出し `obj[b:e:s]`（speed_plan.md 2-21）: スタックは `[obj, begin, end, step]`（省略は `Nil`）。4 つを pop して結果を push する。
+    /// `BuildSlice; Subscript` と同じ結果で、組み込みの値ならスライスの値を作らない。
+    SubscriptSlice,
     /// 添字書き: pop value, pop key, pop obj, `eval_setitem(obj, key, value)`（`obj[key] = value`）。
     SetIndex,
     /// `^名前` — メタ情報を引く（設計書 §1.5 / タスク 4-0）。
@@ -519,6 +636,20 @@ pub enum Op {
     // ⚠⚠ **新しい op は必ずここ（末尾）へ足す。** `vm/op_prof.rs` が
     //    **宣言順のインデックス表**（`--features prof` 専用・自動生成）を持っており、
     //    途中へ挿すと以降の採番が全部ずれる。
+    /// 超命令（call_speed_plan.md 3-1）: 局所変数の関数を呼ぶ。`LoadLocal(slot); ...args...; Call(..)` と同じ結果だが、関数の値を
+    /// 積まずに frame から読む（関数の値の複製・捨てる手間と命令 1 つが消える）。スタックは `[arg0, .., argN-1]`（→ `[result]`）。
+    /// フィールド: (slot, argc, name_idx, mut_mask, span_idx, node_id)。`name_idx` は `u16`（`Op` の大きさを 20 バイトに保つ。
+    /// 入らなければコンパイラは `Call` を出す）。
+    /// ⚠ 関数は引数の**後に**読むので、コンパイラは引数の評価が局所変数を束縛し直せない形（`Compiler::may_rebind_locals`）でだけ出す。
+    CallLocal(u16, u16, u16, u32, u32, u32),
+    /// 超命令（call_speed_plan.md 3-1）: 大域の関数を呼ぶ。`LoadGlobal(name_idx, cache_idx); ...args...; Call(..)` と同じ結果だが、
+    /// 関数の値を積まずに大域から読む。スタックは `[arg0, .., argN-1]`（→ `[result]`）。
+    /// フィールド: (argc, name_idx, cache_idx, mut_mask, span_idx, node_id)。`name_idx` / `cache_idx` は `u16`（`Op` を 20 バイトに保つ）。
+    /// ⚠ 関数は引数の**後に**読む（`LoadGlobal` は先に読む）ので、コンパイラは引数が定数と局所変数の読み出しだけの呼び出しにだけ出す
+    ///   （引数の評価が大域を書き換えない・誤りを出さないので、名前が無いときの `NameError` も同じ順で出る）。
+    /// ⚠ 型検査が関数と見た名前にだけ出す（クラスの生成などは外れの道が `LoadGlobal` + `Call` より遅い）。型は命令を選ぶ手がかり
+    ///   だけで、どの値が来ても結果は同じ。
+    CallGlobal(u16, u16, u16, u32, u32, u32),
 }
 
 
@@ -553,66 +684,7 @@ pub enum DeclKind {
 }
 
 #[cfg(test)]
-mod type_tag_tests {
-    use super::*;
-    use crate::interpreter::ops::typecheck::primitive_ann_matches;
-    use crate::interpreter::Value;
-
-    /// **`TypeTag` と実行時の表がずれていないこと**（タスク 6.1）。
-    ///
-    /// ⚠⚠ これがこのタスクの本体。`TypeTag::matches`（VM のホットパス・直書き）と
-    /// `primitive_ann_matches`（実行時の唯一の表）は**同じ答えを返さなければならない**が、
-    /// 別々に書いてある以上ずれうる。実際 `uint` では
-    /// 「`x is uint` は False・`block ->uint` は TypeError・フィールドは通る」という
-    /// **3 者不一致**が起きていた。
-    ///
-    /// ⇒ 片方を直したらここが落ちる。**2 本あることを許す代わりに、ずれを検出する網**。
-    #[test]
-    fn tag_agrees_with_runtime_table() {
-        let values = [
-            Value::Int(1),
-            Value::UInt(1),
-            Value::Float(1.0),
-            Value::Str("a".into()),
-            Value::Bool(true),
-            Value::None,
-        ];
-        // `TypeTag::of` が `Other` 以外を返す名前だけが対象（`Other` は
-        // 呼び出し側が一般判定へ落とすので、表と一致する必要は無い）。
-        for ann in ["Any", "int", "uint", "float", "str", "bool"] {
-            let tag = TypeTag::of(ann);
-            assert!(!matches!(tag, TypeTag::Other), "{ann} should have a tag");
-            for v in &values {
-                let from_table = primitive_ann_matches(ann, v)
-                    .unwrap_or_else(|| panic!("table does not know `{ann}`"));
-                assert_eq!(
-                    tag.matches(v),
-                    from_table,
-                    "TypeTag::matches と primitive_ann_matches がずれている: ann={ann} value={v:?}"
-                );
-            }
-        }
-    }
-}
+mod type_tag_tests;
 
 #[cfg(test)]
-mod size_tests {
-    use super::*;
-
-    /// `Op` のサイズは `Vec<Op>`（Chunk の `code`）のキャッシュ密度そのもの。
-    ///
-    /// 最大 variant は `Call(u16,u32,u32,u32,u32)`。新しい op がこれを超えると
-    /// **命令列全体**が太るので、意図せず起きていないかをここで固定する。
-    ///
-    /// ⚠ この数値が変わったら「速くなったか」を必ず A/B で測ること。ただし
-    /// **この規模の変更は E2E ベンチを ±5% 揺らす**（#28 の実測）ので、
-    /// 数 % の差を根拠に良し悪しを判断しないこと。
-    #[test]
-    fn op_size_is_pinned() {
-        assert_eq!(
-            std::mem::size_of::<Op>(),
-            20,
-            "Op のサイズが変わった: 命令列全体のキャッシュ密度に効くので意図を確認すること"
-        );
-    }
-}
+mod size_tests;

@@ -2,6 +2,7 @@
 #
 #   ./scripts/prof_stacks.ps1                                   # 速度の調査のベンチの 6 区間を、コンパイル済みと VM で
 #   ./scripts/prof_stacks.ps1 -Modes native -Kernels k2,k3      # モード・区間を絞る
+#   ./scripts/prof_stacks.ps1 -Ops list_get,dict_get_int        # ops.ar / micro.ar の 1 操作ずつ（speed_plan.md 1-3・名前は speed_vs_python の表）
 #   ./scripts/prof_stacks.ps1 -Script examples/apps/foo.ar      # 任意の .ar を測る（その場で走らせる）
 #   ./scripts/prof_stacks.ps1 -Incl deep_copy_value,bind_copy   # 包括時間を見たい関数（名前の一部）
 #   ./scripts/prof_stacks.ps1 -Exe <arrow.exe>                  # 測る exe を指定する（PDB が隣にあること）
@@ -25,6 +26,9 @@
 #
 # ⚠ **デバッグ情報なしの exe を -Exe に渡さない。** PDB に内部の関数の記号が無く、近くの関数の名前に化ける
 #   （調査で `get_var` / `ar_write_handle` に化けた）。
+# * 環境変数 STACK_PROF_DETAIL=1 を付けると、記号を細かくする（PDB の無い DLL は「名前+0x<モジュールの中の位置>」・exe は「関数@ファイル:行+0x<exe の中の位置>」。
+#   記号の無い DLL の近い名前に化けたもの〔`vcruntime140!_NLG_Return2` が実は `memmove`〕の正体を `dumpbin /exports` と突き合わせて決める。
+#   行はインライン展開の呼び出し元の行になる。call_speed_plan.md 2-3）
 # ⚠ 止めて歩く分だけ遅くなる（1 標本 約 2〜3 ms）。**経過時間は測らない**（速度は speed_modes.ps1）。見るのは割合。
 # ⚠ `powershell -File` 経由だと -Kernels a,b が 1 要素に潰れるので -Command で呼ぶこと。
 
@@ -33,6 +37,8 @@ param(
     [string[]]$Modes = @('native', 'interp'),
     [string[]]$Kernels = @('k1', 'k2', 'k3', 'k4', 'k5', 'k6'),
     [string]$Script = '',
+    [string[]]$Ops = @(),
+    [double]$OpSec = 4.0,
     [int]$M = 0,
     [int]$Top = 20,
     [string]$Incl = 'deep_copy_value,copy_value,bind_copy',
@@ -132,6 +138,40 @@ if ($Script -ne '') {
     $full = (Resolve-Path $Script).Path
     $mm = if ($M -gt 0) { $M } else { 1 }
     Measure-One ([System.IO.Path]::GetFileNameWithoutExtension($full)) (Split-Path $full -Parent) (Split-Path $full -Leaf) $mm
+    Write-Host 'PROF-STACKS-DONE'
+    exit 0
+}
+
+# ── 1 操作ずつ（ops.ar。AR_BENCH_ONLY で 1 つに絞り、-OpSec 秒くらいになる回数を先に測って AR_PROF_M にする） ──
+if ($Ops.Count -gt 0) {
+    $bench = Join-Path $repo 'examples\bench\speed_modes'
+    foreach ($mode in $Modes) {
+        if ($mode -notin 'native', 'interp') { throw "unknown mode '$mode' (native / interp)" }
+        $dir = Join-Path $WorkDir "ops_$mode"
+        if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        foreach ($f in 'ops.ar', 'ops_core.ar', 'micro_core.ar') { Copy-Item (Join-Path $bench $f) $dir }
+        Copy-Item (Join-Path $profDir 'kernels\p_micro.ar') $dir
+        if ($mode -eq 'native') {
+            foreach ($core in 'ops_core', 'micro_core') {
+                $c = Invoke-Bounded $Exe @('--compile', (Join-Path $dir "$core.ar")) $repo 300 @{} "--compile $core"
+                if (($c.Out + $c.Err) -notmatch 'embedded') { throw "COMPILE-NO-DLL:`n$($c.Out)`n$($c.Err)" }
+            }
+        }
+        $micro = Get-Content (Join-Path $profDir 'kernels\p_micro.ar') -Raw -Encoding utf8
+        foreach ($op in $Ops) {
+            $driver = if ($micro -match "name == `"$op`"") { 'p_micro.ar' } else { 'ops.ar' }
+            $env:AR_BENCH_ONLY = $op
+            $r = Invoke-Bounded $Exe @('-src', (Join-Path $dir $driver)) $dir 300 @{ AR_PROF_M = 1 } "ops $op"
+            if ($r.Out -notmatch "MICRO $op (\S+)") { throw "no such operation: $op`n$($r.Err)" }
+            $ns = [double]$Matches[1]
+            if ($r.Out -notmatch "COUNT $op (\d+)") { throw "no COUNT line: $op" }
+            $once = [math]::Max($ns, 1.0) * [double]$Matches[1] / 1e9
+            $mm = if ($M -gt 0) { $M } else { [int][math]::Max(1, [math]::Ceiling($OpSec / $once)) }
+            Measure-One "ops_${mode}_$op" $dir $driver $mm
+        }
+    }
+    $env:AR_BENCH_ONLY = ''
     Write-Host 'PROF-STACKS-DONE'
     exit 0
 }

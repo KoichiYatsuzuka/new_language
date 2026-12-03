@@ -107,10 +107,12 @@ impl Interpreter {
                     | (_, B::Object | B::Ellipsis | B::NotImplemented) => return Ok(false),
                 }
                 if a_borrow.class.enum_of.is_some() && a_borrow.class.enum_of == b_borrow.class.enum_of {
-                    let get_value = |inst: &crate::interpreter::InstanceData| {
-                        inst.class.field_index.get("value").and_then(|&idx| inst.field_value(idx))
-                    };
-                    match (get_value(&a_borrow), get_value(&b_borrow)) {
+                    let slot = |inst: &crate::interpreter::InstanceData| inst.class.field_index.get("value").copied();
+                    let a_slot = slot(&a_borrow);
+                    // 同じクラスなら同じ欄（2-16）
+                    let b_slot = if a_borrow.class.class_id == b_borrow.class.class_id { a_slot } else { slot(&b_borrow) };
+                    let value = |inst: &crate::interpreter::InstanceData, slot: Option<usize>| slot.and_then(|i| inst.field_value(i));
+                    match (value(&a_borrow, a_slot), value(&b_borrow, b_slot)) {
                         (Some(va), Some(vb)) => Self::values_eq_at(&va, &vb, d)?,
                         _ => false,
                     }
@@ -424,6 +426,16 @@ impl Interpreter {
     ///
     /// ⚠ クロージャの中では `?` が使えないので、`.any(|v| values_eq(..))` の代わりに使う
     /// （`values_eq` が `Result` を返す理由は同関数の doc・B2-a）。
+    /// set に `needle` が含まれるか（[`Self::contains_eq`] と同じ規則）。数と文字列だけの大きな set は索引で引く（speed_plan.md 2-19）。
+    pub(crate) fn set_contains(&self, set: &crate::interpreter::SetData, needle: &Value) -> Result<bool, String> {
+        if let Some(h) = set.may_index().then(|| crate::interpreter::value::set_hash(needle)).flatten() {
+            if let Some(r) = set.find_indexed(h, |v| self.values_eq_expr(v, needle)) {
+                return r.map(|p| p.is_some());
+            }
+        }
+        self.contains_eq(set, needle)
+    }
+
     pub(crate) fn contains_eq(&self, hay: &[Value], needle: &Value) -> Result<bool, String> {
         for v in hay {
             if self.values_eq_expr(v, needle)? {
@@ -579,54 +591,4 @@ impl Interpreter {
 /// 「型が決まらない値どうしの比較は実行時に `False` を返す」が**書けなくなった**ため、
 /// 実行時の答えをこちらへ移した。例題側からはこのモジュール名で参照している。
 #[cfg(test)]
-mod eq_expr_rules {
-    use crate::interpreter::{Interpreter, Value};
-
-    /// ⚠ **実際の経路をそのまま呼ぶ**（規則を書き写さない）。`Interpreter::new()` は
-    /// async のワーカーが 1 スレッドに 1 つ建てているので、テストで建てても軽い。
-    fn eq(a: Value, b: Value) -> bool {
-        let interp = Interpreter::new();
-        interp.values_eq_expr(&a, &b).expect("no recursion involved")
-    }
-
-    fn s(v: &str) -> Value {
-        Value::Str(v.into())
-    }
-
-    /// 異型の比較は**実行時エラーにならず `False`** を返す。
-    #[test]
-    fn cross_type_is_false_not_an_error() {
-        assert!(!eq(Value::Int(1), s("a")));
-        assert!(!eq(s("a"), Value::Int(1)));
-        assert!(!eq(Value::Int(1), Value::None));
-        assert!(!eq(Value::Bool(true), s("x")));
-    }
-
-    /// 数値族（`int` / `uint` / `float`）は**昇格ラティスを通して**比べる。
-    #[test]
-    fn numeric_family_is_promoted() {
-        assert!(eq(Value::Int(1), Value::Float(1.0)));
-        assert!(eq(Value::Float(1.0), Value::Int(1)));
-        assert!(eq(Value::Int(1), Value::UInt(1)));
-        assert!(eq(Value::UInt(1), Value::Float(1.0)));
-        assert!(!eq(Value::Int(1), Value::Float(1.5)));
-    }
-
-    /// ⚠ `bool` は数値の昇格ラティスの**対象外**（`True == 1` は `False`）。
-    #[test]
-    fn bool_is_outside_the_numeric_lattice() {
-        assert!(!eq(Value::Bool(true), Value::Int(1)));
-        assert!(!eq(Value::Int(1), Value::Bool(true)));
-    }
-
-    /// ⚠ 昇格は**比較のオペランドにだけ**掛かり、コンテナの中までは再帰しない。
-    /// `1 == 1.0` は `True` だが `[1] == [1.0]` は `False`。
-    #[test]
-    fn promotion_does_not_recurse_into_containers() {
-        use std::{cell::RefCell, rc::Rc};
-        let a = Value::List(Rc::new(RefCell::new(vec![Value::Int(1)])));
-        let b = Value::List(Rc::new(RefCell::new(vec![Value::Float(1.0)])));
-        assert!(eq(Value::Int(1), Value::Float(1.0)));
-        assert!(!eq(a, b));
-    }
-}
+mod eq_expr_rules;

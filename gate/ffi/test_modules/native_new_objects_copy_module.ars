@@ -1,0 +1,46 @@
+class Copied:
+    mut name: str
+    mut n: int
+    fn __copy__(self) -> Copied:
+        ...
+    fn __init__(mut self, name: str, n: int) -> None:
+        ...
+
+
+class Holds:
+    mut label: str
+    mut c: Copied
+    fn __init__(mut self, label: str, c: Copied) -> None:
+        ...
+
+
+class P:
+    mut x: float
+    fn __add__(self, o: P) -> P:
+        ...
+    fn __sub__(self, o: P) -> P:
+        ...
+    fn __init__(mut self, x: float) -> None:
+        ...
+
+
+class Q:
+    mut name: str
+    mut x: float
+    fn __sub__(self, o: Q) -> Q:
+        ...
+    fn __init__(mut self, name: str, x: float) -> None:
+        ...
+
+
+fn copies() -> list[Any]:
+    ...
+
+fn adds() -> list[float]:
+    ...
+
+fn subs(a: Q, b: Q) -> list[str]:
+    ...
+
+fn subs_new() -> list[str]:
+    ...
