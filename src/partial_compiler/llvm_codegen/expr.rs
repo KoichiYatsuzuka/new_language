@@ -201,6 +201,10 @@ impl<'a> GenCtx<'a> {
                     let (f, all) = super::lift::lifted_call_parts(&symbol, &captures, args);
                     return self.gen_call_expr(&f, &all, CallSite { node_id: *node_id, span, written: all.len() });
                 }
+                // `twice[int](..)` / `Box[int](..)`: 展開が具体化を宣言した名前を呼ぶ（open_bugs.md の #11）
+                if let Some(inst) = template_instance_ident(func) {
+                    return self.gen_call_expr(&inst, args, CallSite { node_id: *node_id, span, written: args.len() });
+                }
                 self.gen_call_expr(func, args, CallSite { node_id: *node_id, span, written: args.len() })
             }
 
@@ -418,7 +422,12 @@ impl<'a> GenCtx<'a> {
                 (r, Ty::Handle)
             }
 
-            Expr::TemplateInstantiate { base, .. } => self.gen_expr(base),
+            // 具体化を値として読む（`let make = Box[int]`）: 展開が宣言した名前（VM の `compile_expr` と同じ・open_bugs.md の #11）。
+            // ⚠ 以前は `base`（テンプレートそのもの）を読み、型引数を黙って捨てていた。`base` が識別子でない形は `expr_eligible` が外す
+            Expr::TemplateInstantiate { .. } => match template_instance_ident(expr) {
+                Some(inst) => self.gen_expr(&inst),
+                None => unreachable!("expr_eligible keeps only `Name[..]`"),
+            },
 
             // ── Control-flow expressions ──────────────────────────────────────
 

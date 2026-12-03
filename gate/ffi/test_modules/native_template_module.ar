@@ -1,0 +1,42 @@
+# native_template_module.ar — テンプレートを具体化して使うモジュールもコンパイルできる（open_bugs.md の #11）
+#
+# 具体化した関数（`twice[int]`）・テンプレートクラスのメソッド（`Box[int].get`）・ASCII でない名前の関数（`三倍`）は、
+# DLL の記号名を LLVM IR に引用符なしで書けないので対象外にして VM で動かし、ほかの関数はコンパイルする。
+# 具体化の呼び出し（`twice[int](..)` / `Box[int](..)`）と値としての読み（`let make = Box[int]`）は、展開が具体化を宣言した
+# 名前を読む。
+# ⚠ 以前は clang が `@twice[int]_impl` で止まり、モジュール全体がネイティブにならなかった。モジュールが VM で動いていた
+#   間は、コンパイル済みコードが具体化の型引数を捨てる不具合（`TemplateError`）も表に出なかった。
+#
+# Compile with:
+#   cargo run --release -- --compile gate/ffi/test_modules/native_template_module.ar
+
+fn twice[T](let x: T) -> list[T]:
+    return [x, x]
+
+class Box[T]:
+    mut v: T
+
+    fn get(let self) -> T:
+        return self.v
+
+fn 三倍(let n: int) -> int:
+    return n * 3
+
+# 具体化した関数を呼ぶ
+fn use_twice(let n: int) -> list[int]:
+    return twice[int](n)
+
+# テンプレートクラスを生成してメソッドを呼ぶ
+fn use_box(let n: int) -> int:
+    let b = Box[int](n)
+    return b.get() + 1
+
+# 具体化を値として読む
+fn make_box(let s: str) -> str:
+    let make = Box[str]
+    let b = make(s)
+    return b.get()
+
+# ASCII でない名前の関数を呼ぶ
+fn use_triple(let n: int) -> int:
+    return 三倍(n) + 1

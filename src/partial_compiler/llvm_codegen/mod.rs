@@ -1850,7 +1850,8 @@ fn expr_eligible<'s>(expr: &'s Expr, sc: &mut EligScope<'s>) -> bool {
                 }
         }
         Expr::IsType { expr, .. } => expr_eligible(expr, sc),
-        Expr::TemplateInstantiate { base, .. } => expr_eligible(base, sc),
+        // `Name[T, ..]` だけ（展開が宣言した名前を読む・[`template_instance_ident`]）。ほかの形は VM が動かす
+        Expr::TemplateInstantiate { .. } => template_instance_ident(expr).is_some(),
         // Control-flow expressions (block_return / loop_yield inside these is also handled)
         Expr::Block { stmts, .. } => body_eligible(stmts, sc),
         Expr::IfExpr { branches, else_body, .. } =>
@@ -2104,6 +2105,37 @@ struct EligibleFn<'a> {
     internal:    bool,
 }
 
+/// `Name[T, ..]`（`Expr::TemplateInstantiate` の `base` が識別子）なら、展開が具体化を宣言した名前（`template_subst::instance_name`・
+/// `twice[int]` / `Box[int]`）の識別子。VM の `compile_expr` が具体化を値として読む形と同じ（open_bugs.md の #11）。
+/// ⚠ 以前は `base`（テンプレートそのもの）を読んで型引数を捨てていたので、`twice[int](1)` が実行時に
+///   `TemplateError: template must be called with explicit type arguments` になった（具体化した関数が `#11` でモジュールごと
+///   コンパイルに失敗していた間は、この道を通らなかった）。
+pub(super) fn template_instance_ident(e: &Expr) -> Option<Expr> {
+    let Expr::TemplateInstantiate { base, type_args } = e else { return None };
+    let Expr::Ident { name, node_id, span, .. } = &**base else { return None };
+    Some(Expr::Ident {
+        name: crate::template_subst::instance_name(name, type_args),
+        node_id: *node_id,
+        konst: Default::default(),
+        res: crate::ast::Resolution::Unresolved,
+        span: span.clone(),
+    })
+}
+
+/// 記号名 `symbol` を LLVM IR に引用符なしで書けるか（`[-a-zA-Z$._][-a-zA-Z$._0-9]*`）。
+///
+/// IR は関数を `@{symbol}_impl` / `_pre` / `_fast` / `_tl` / `_typed` と引用符なしで書き、読み込む側は `{名前}_tl` などで DLL から
+/// 引く。書けない名前の関数は [`eligible_fn`] が対象外にする（VM で動く）。
+/// ⚠ 以前は対象にしていたので、clang が `expected '(' in function argument list` で止まり、**モジュール全体が**ネイティブに
+///   ならなかった（`--compile` は「skipped」と出して DLL の無い `.arc` を書く・open_bugs.md の #11）。当たるのは、具体化した
+///   テンプレート関数（`twice[int]`）・テンプレートクラスのメソッド（`Box[int]__get`）・ASCII でない名前（`三倍`）。
+///   ネイティブに載せるなら、記号を引用符で囲む（`@"twice[int]_impl"`）か名前を変換し、IR を作る側の全部と読み込む側
+///   （`{名前}_tl` / `_typed` を引くところ）をそろえる。
+fn is_plain_llvm_symbol(symbol: &str) -> bool {
+    let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '$' | '.' | '_');
+    symbol.chars().next().is_some_and(|c| ok(c) && !c.is_ascii_digit()) && symbol.chars().all(ok)
+}
+
 /// `FnDef` / `GenDef` がネイティブ codegen の対象かを判定し、対象なら [`EligibleFn`] を組む（#82）。
 ///
 /// `class_name` が `Some` ならメソッド（シンボルを [`method_symbol`] でクラス修飾する）、
@@ -2127,6 +2159,12 @@ fn eligible_fn<'a>(
         Some(c) => method_symbol(c, name),
         None => name.to_string(),
     };
+    // 記号名を IR に引用符なしで書けない関数は対象外（VM で動く・open_bugs.md の #11）
+    if let Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. } = stmt {
+        if !is_plain_llvm_symbol(&symbolize(name)) {
+            return None;
+        }
+    }
     match stmt {
         Stmt::FnDef { name, template_params, params, body, is_abstract, return_type, .. } => {
             let mut sc = EligScope::new(params, fns);

@@ -1,0 +1,44 @@
+fn twice[T](x: T) -> list[T]:
+    ...
+
+class Box[T]:
+    mut v: T
+    fn get(self) -> T:
+        ...
+    fn __init__(mut self, v: T) -> None:
+        ...
+
+
+fn 三倍(n: int) -> int:
+    ...
+
+fn twice[int](x: int) -> list[int]:
+    ...
+
+fn use_twice(n: int) -> list[int]:
+    ...
+
+class Box[int]:
+    mut v: int
+    fn get(self) -> int:
+        ...
+    fn __init__(mut self, v: int) -> None:
+        ...
+
+
+fn use_box(n: int) -> int:
+    ...
+
+class Box[str]:
+    mut v: str
+    fn get(self) -> str:
+        ...
+    fn __init__(mut self, v: str) -> None:
+        ...
+
+
+fn make_box(s: str) -> str:
+    ...
+
+fn use_triple(n: int) -> int:
+    ...
