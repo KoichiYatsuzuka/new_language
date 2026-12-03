@@ -58,6 +58,35 @@ fn whitespace_split_with_a_limit_is_the_one_of_cpython() {
     }
 }
 
+/// 空白の集合は CPython 3.12 の `str.isspace()` と同じ（全部の文字を突き合わせた結果・open_bugs.md の #27）。
+#[test]
+fn spaces_are_the_ones_of_cpython() {
+    let want: Vec<u32> = (0x09..=0x0d)
+        .chain(0x1c..=0x20)
+        .chain([0x85, 0xa0, 0x1680])
+        .chain(0x2000..=0x200a)
+        .chain([0x2028, 0x2029, 0x202f, 0x205f, 0x3000])
+        .collect();
+    let got: Vec<u32> = (0..=0x10ffffu32).filter(|&c| char::from_u32(c).is_some_and(is_py_space)).collect();
+    assert_eq!(got, want);
+    let fs = "a\u{1c}b\u{1f} c\u{3000}";
+    assert_eq!(py_split_whitespace(fs).collect::<Vec<_>>(), ["a", "b", "c"]);
+    assert_eq!(py_strip("\u{1f} a\u{1c}"), "a");
+    assert_eq!(split_whitespace_limit(" a\u{1c}b\u{1d} c ", 1, false), ["a", "b\u{1d} c "]);
+}
+
+/// 期待は CPython 3.12 の `s.splitlines()` / `s.splitlines(True)`（open_bugs.md の #27）。
+#[test]
+fn lines_are_split_as_cpython() {
+    let s = "a\rb\u{b}c\u{c}d\u{1c}e\u{1d}f\u{1e}g\u{1f}h\u{85}i\u{2028}j\u{2029}k\r\nl\n";
+    assert_eq!(split_lines(s, false), ["a", "b", "c", "d", "e", "f", "g\u{1f}h", "i", "j", "k", "l"]);
+    assert_eq!(split_lines("x\r\ny\rz\n", true), ["x\r\n", "y\r", "z\n"]);
+    assert_eq!(split_lines("", false), Vec::<&str>::new());
+    assert_eq!(split_lines("a\n\nb", false), ["a", "", "b"]);
+    assert_eq!(split_lines("x\r", false), ["x"]);
+    assert_eq!(split_lines("no break", true), ["no break"]);
+}
+
 #[test]
 #[should_panic(expected = "the text must have the length")]
 fn a_text_that_is_too_short_stops() {

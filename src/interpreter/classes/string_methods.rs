@@ -195,21 +195,22 @@ impl Interpreter {
             "strip" => {
                 let chars_arg = arg_opt_str!(0);
                 Ok(Value::str(match chars_arg {
-                    None => s.trim().to_string(),
+                    // 空白は CPython と同じ（`text::is_py_space`・open_bugs.md の #27）
+                    None => text::py_strip(&s).to_string(),
                     Some(ref ch) => s.trim_matches(|c: char| ch.contains(c)).to_string(),
                 }))
             }
             "lstrip" => {
                 let chars_arg = arg_opt_str!(0);
                 Ok(Value::str(match chars_arg {
-                    None => s.trim_start().to_string(),
+                    None => text::py_lstrip(&s).to_string(),
                     Some(ref ch) => s.trim_start_matches(|c: char| ch.contains(c)).to_string(),
                 }))
             }
             "rstrip" => {
                 let chars_arg = arg_opt_str!(0);
                 Ok(Value::str(match chars_arg {
-                    None => s.trim_end().to_string(),
+                    None => text::py_rstrip(&s).to_string(),
                     Some(ref ch) => s.trim_end_matches(|c: char| ch.contains(c)).to_string(),
                 }))
             }
@@ -229,7 +230,7 @@ impl Interpreter {
                 let parts: Vec<Value> = match sep {
                     None => {
                         if maxsplit < 0 {
-                            s.split_whitespace()
+                            text::py_split_whitespace(&s)
                                 .map(|p| Value::str(p.to_string()))
                                 .collect()
                         } else {
@@ -263,7 +264,7 @@ impl Interpreter {
                 let parts: Vec<Value> = match sep {
                     None => {
                         if maxsplit < 0 {
-                            s.split_whitespace()
+                            text::py_split_whitespace(&s)
                                 .map(|p| Value::str(p.to_string()))
                                 .collect()
                         } else {
@@ -291,8 +292,24 @@ impl Interpreter {
                 };
                 Ok(Value::List(crate::interpreter::ListRef::new(parts)))
             }
+            // 改行の表と `keepends` は CPython と同じ（`text::split_lines`・open_bugs.md の #27）。`keepends` は名前で渡しても
+            // 位置の値に入る（このメソッドの名前つきの引数は `keepends` だけ）
             "splitlines" => {
-                let parts: Vec<Value> = s.lines().map(|p| Value::str(p.to_string())).collect();
+                let keepends = match vals.as_slice() {
+                    [] => false,
+                    [Value::Bool(b)] => *b,
+                    [Value::Int(n)] => *n != 0,
+                    [other] => {
+                        return Err(format!(
+                            "TypeError: '{}' object cannot be interpreted as an integer",
+                            self.type_name(other)
+                        ))
+                    }
+                    more => {
+                        return Err(format!("TypeError: splitlines() takes at most 1 argument ({} given)", more.len()))
+                    }
+                };
+                let parts: Vec<Value> = text::split_lines(&s, keepends).into_iter().map(Value::str).collect();
                 Ok(Value::List(crate::interpreter::ListRef::new(parts)))
             }
 
@@ -432,7 +449,7 @@ impl Interpreter {
                 !s.is_empty() && s.chars().all(|c| c.is_alphanumeric()),
             )),
             "isspace" => Ok(Value::Bool(
-                !s.is_empty() && s.chars().all(|c| c.is_whitespace()),
+                !s.is_empty() && s.chars().all(text::is_py_space),
             )),
             "isupper" => Ok(Value::Bool(
                 !s.is_empty()

@@ -1,0 +1,45 @@
+# str_whitespace_cpython.ar — `str` の空白と改行の判定が CPython と同じ（open_bugs.md の #27）
+#
+# 空白（`split()` / `rsplit()` / `strip()` 系 / `isspace()`）は Unicode の White_Space に `\x1c`〜`\x1f` を足したもの。
+# 改行（`splitlines()`）は別の表で、`\r` / `\v` / `\f` / `\x1c`〜`\x1e` / `\x85` / ` ` / ` ` でも分ける（`\x1f` は空白だが
+# 改行ではない）。`splitlines(True)` は改行を残す。期待はどれも CPython 3.12 の結果。
+# ⚠ 以前は空白が Rust の `char::is_whitespace`（`\x1c`〜`\x1f` を含まない）、`splitlines` が Rust の `lines()`（`\n` と `\r\n` だけ）
+#   で、`keepends` の引数を黙って捨てていた。
+# ⚠ `int()` / `float()` の前後の空白は CPython も `\x1c` を除かない（`int(" 7\x1c")` は `ValueError`）ので変えていない。
+# 見えない文字をソースに書かないよう、文字は chr で作る。
+from ...lib.check import check_eq
+
+let fs = chr(28)
+let gs = chr(29)
+let rs = chr(30)
+let us = chr(31)
+
+# 空白
+check_eq(("a" + fs + "b" + us + "c").split(), ["a", "b", "c"], "split by the information separators")
+check_eq(("a" + fs + "b" + us + "c").rsplit(None, 1), ["a" + fs + "b", "c"], "rsplit with a limit")
+check_eq((" a" + gs + "b" + rs + " c ").split(None, 1), ["a", "b" + rs + " c "], "split with a limit")
+check_eq([(us + " a" + fs).strip(), (us + "a" + us).lstrip(), (fs + "a" + fs).rstrip()], ["a", "a" + us, fs + "a"], "strip")
+check_eq([fs.isspace(), (gs + rs + us + " ").isspace(), "a".isspace(), "".isspace()], [True, True, False, False], "isspace")
+
+# 改行
+let src = "a" + chr(13) + "b" + chr(11) + "c" + chr(12) + "d" + fs + "e" + gs + "f" + rs + "g" + us + "h" + chr(133) + "i" + chr(8232) + "j" + chr(8233) + "k" + chr(13) + chr(10) + "l" + chr(10)
+check_eq(src.splitlines(), ["a", "b", "c", "d", "e", "f", "g" + us + "h", "i", "j", "k", "l"], "splitlines uses CPython's line boundaries")
+let crlf = "x" + chr(13) + chr(10) + "y" + chr(13) + "z" + chr(10)
+check_eq(crlf.splitlines(True), ["x" + chr(13) + chr(10), "y" + chr(13), "z" + chr(10)], "splitlines keeps the line breaks")
+check_eq(crlf.splitlines(keepends=True), ["x" + chr(13) + chr(10), "y" + chr(13), "z" + chr(10)], "keepends by name")
+check_eq([crlf.splitlines(False), "".splitlines(), "a\n\nb".splitlines()], [["x", "y", "z"], [], ["a", "", "b"]], "splitlines without keepends")
+
+# 関数の中（VM の番号の道・`split()` / `strip()` は引数なしで番号の道に載る）
+fn parts(let s: str) -> list[Any]:
+    return [s.split(), s.strip(), s.lstrip(), s.rstrip()]
+
+check_eq(parts(fs + "a " + us + "b" + fs), [["a", "b"], "a " + us + "b", "a " + us + "b" + fs, fs + "a " + us + "b"], "the numbered path in a function")
+
+# int() は CPython と同じく \x1c を除かない（変えていない）
+mut raised = False
+try:
+    let n = int(" 7" + fs)
+except ValueError:
+    raised = True
+check_eq(raised, True, "int() does not strip the information separators")
+check_eq(int(chr(12288) + "7" + chr(12288)), 7, "int() strips the ideographic space")

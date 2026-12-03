@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (419 files, 184489 lines)
+src/  (419 files, 184593 lines)
   alloc.rs (96)
   ar_config.rs (301)
   arc_format.rs (243)
@@ -218,7 +218,7 @@ src/  (419 files, 184489 lines)
       bytes_methods.rs (392)
       class_methods.rs (144)
       dict_methods.rs (137)
-      fast_methods.rs (209)
+      fast_methods.rs (210)
       freeze.rs (240)
       frozen_list_methods.rs (86)
       instantiate.rs (526)
@@ -228,7 +228,7 @@ src/  (419 files, 184489 lines)
       object_methods.rs (441)
       ptr_methods.rs (89)
       set_methods.rs (216)
-      string_methods.rs (707)
+      string_methods.rs (724)
       fast_methods/
         tests.rs (141)
     cpp_bridge/
@@ -302,7 +302,7 @@ src/  (419 files, 184489 lines)
       key_hash.rs (249)
       mod.rs (302)
       operators.rs (927)
-      text.rs (148)
+      text.rs (205)
       type_test.rs (241)
       typecheck.rs (691)
       unicode_printable.rs (158)
@@ -311,7 +311,7 @@ src/  (419 files, 184489 lines)
       item_fast/
         tests.rs (437)
       text/
-        tests.rs (71)
+        tests.rs (100)
       type_test/
         tests.rs (116)
     py_interop/
@@ -769,7 +769,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
   IMPORT_RESOLUTION_PLAN.md (103)
-  known_bugs.md (172)
+  known_bugs.md (173)
   KNOWN_BUGS_LOG.md (285)
   known_problems.md (12)
   name_scope_plan.md (605)

@@ -166,10 +166,11 @@ fn str_method_fast(id: FastMethod, s: &str, args: &[&Value]) -> Option<Value> {
     match (id, args) {
         (FastMethod::Upper, []) => Some(Value::Str(text::upper(s))),
         (FastMethod::Lower, []) => Some(Value::Str(text::lower(s))),
-        (FastMethod::Strip, []) => text(s.trim()),
-        (FastMethod::LStrip, []) => text(s.trim_start()),
-        (FastMethod::RStrip, []) => text(s.trim_end()),
-        (FastMethod::Split, []) => Some(text_list(s.split_whitespace().map(text_value).collect())),
+        // 空白は CPython と同じ（`text::is_py_space`・名前の道と同じ・open_bugs.md の #27）
+        (FastMethod::Strip, []) => text(text::py_strip(s)),
+        (FastMethod::LStrip, []) => text(text::py_lstrip(s)),
+        (FastMethod::RStrip, []) => text(text::py_rstrip(s)),
+        (FastMethod::Split, []) => Some(text_list(text::py_split_whitespace(s).map(text_value).collect())),
         (FastMethod::Split, [Value::Str(sep)]) if !sep.is_empty() => Some(text_list(text::split_parts(s, sep, text_value))),
         (FastMethod::Join, [Value::List(items)]) => items.borrow().with_slice(|xs| join_texts(s, xs)),
         (FastMethod::Join, [Value::Tuple(t)]) => join_texts(s, t.all_values()),
