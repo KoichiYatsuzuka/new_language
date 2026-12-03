@@ -388,6 +388,10 @@ impl TypeChecker {
                     Some((MemberOwner::Class(c), _)) if self.is_const_member(&c, attr) => {
                         return Some(ReadOnly::Const { owner: c, member: attr.clone() });
                     }
+                    // インスタンスの `let` フィールド: 中身も書き換えられない（embedded_let_plan.md D-1）
+                    Some((MemberOwner::Class(c), false)) if self.registry.field_is_mutable(&c, attr) == Some(false) => {
+                        return Some(ReadOnly::LetField { class_name: c, field_name: attr.clone() });
+                    }
                     Some((MemberOwner::Module { vars, .. }, _)) => {
                         match vars.attrs.get(attr.as_str()) {
                             Some(VarAttr::Const) => {
@@ -467,6 +471,10 @@ impl TypeChecker {
                 });
                 return;
             }
+            Some(ro @ ReadOnly::LetField { .. }) => {
+                self.report_error(StaticTypeError { kind: ro.modify_error(), span: Some(span.clone()) });
+                return;
+            }
             None => {}
         }
         if self.path_is_mutable(object) != Some(false) {
@@ -508,6 +516,14 @@ impl TypeChecker {
             return;
         };
         if !Self::all_sigs_mutate_self(sigs) {
+            return;
+        }
+        // `let` フィールドの先（`p.a.bump()`）は、根の変数ではなくそのフィールドを示す（embedded_let_plan.md D-1）
+        if let Some(ReadOnly::LetField { class_name, field_name }) = self.readonly_on_path(object) {
+            self.report_error(StaticTypeError {
+                kind: TypeErrorKind::ModifyLetField { class_name, field_name },
+                span: Some(span.clone()),
+            });
             return;
         }
         if self.path_is_mutable(object) != Some(false) {
@@ -651,16 +667,9 @@ impl TypeChecker {
                 return;
             }
         }
-        match self.readonly_on_path(object) {
-            Some(ReadOnly::Const { owner, member }) => {
-                self.report_error(StaticTypeError { kind: TypeErrorKind::ModifyConst { owner, member }, span });
-                return;
-            }
-            Some(ReadOnly::Immutable { name }) => {
-                self.report_error(StaticTypeError { kind: TypeErrorKind::AssignToImmutable { name }, span });
-                return;
-            }
-            None => {}
+        if let Some(ro) = self.readonly_on_path(object) {
+            self.report_error(StaticTypeError { kind: ro.modify_error(), span });
+            return;
         }
         let (Some((MemberOwner::Class(class_name), via_type_value)), Some(attr)) = (owner, attr) else {
             return;
@@ -740,4 +749,17 @@ pub(super) enum ReadOnly {
     Const { owner: String, member: String },
     /// 中身を書き換えられない変数（モジュールの `let`・取り込んだ名前）。`name` は `g.LL` の形。
     Immutable { name: String },
+    /// インスタンスの `let` フィールド（`class_name.field_name`・embedded_let_plan.md D-1）。
+    LetField { class_name: String, field_name: String },
+}
+
+impl ReadOnly {
+    /// 経路の途中のこれを書き換えようとしたときの誤り。
+    pub(super) fn modify_error(self) -> TypeErrorKind {
+        match self {
+            ReadOnly::Const { owner, member } => TypeErrorKind::ModifyConst { owner, member },
+            ReadOnly::Immutable { name } => TypeErrorKind::AssignToImmutable { name },
+            ReadOnly::LetField { class_name, field_name } => TypeErrorKind::ModifyLetField { class_name, field_name },
+        }
+    }
 }

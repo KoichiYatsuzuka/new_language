@@ -161,6 +161,13 @@ pub enum TypeErrorKind {
         owner: String,
         member: String,
     },
+    /// **`let` フィールドの中身**の書き換え（`p.a.x = ..` / `p.items[0] = ..` / `p.items.append(..)` / `p.a.bump()`〔`mut self`〕・
+    /// `mut` の仮引数に渡すのは `CallMutParamWithImmutableArg`）。`let` フィールドは付け替えだけでなく中身も不変
+    /// （利用者の決定 2026-12-03・embedded_let_plan.md D-1。`__init__` の中でも、最初の代入の後は書き換えられない）。
+    ModifyLetField {
+        class_name: String,
+        field_name: String,
+    },
     /// `let`/`mut`/`const` の型注釈と初期化子の型が食い違う（0-1）。
     VarTypeMismatch {
         name: String,
@@ -951,6 +958,9 @@ impl StaticTypeError {
                 "cannot modify the contents of const {}",
                 hl_q(&format!("{owner}.{member}"))
             ),
+            TypeErrorKind::ModifyLetField { class_name, field_name } => format!(
+                "cannot modify the contents of immutable field {} of class {}", hl_q(field_name), hl_q(class_name)
+            ),
             TypeErrorKind::VarTypeMismatch { name, expected, got } => format!(
                 "{} is declared {} but initialized with {}",
                 hl_q(name),
@@ -1321,6 +1331,7 @@ impl TypeErrorKind {
             Self::AssignToImmutableField { .. } => "AssignToImmutableField",
             Self::AssignToConst { .. } => "AssignToConst",
             Self::ModifyConst { .. } => "ModifyConst",
+            Self::ModifyLetField { .. } => "ModifyLetField",
             Self::VarTypeMismatch { .. } => "VarTypeMismatch",
             Self::ReturnTypeMismatch { .. } => "ReturnTypeMismatch",
             Self::FieldTypeMismatch { .. } => "FieldTypeMismatch",
