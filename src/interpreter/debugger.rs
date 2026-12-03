@@ -52,6 +52,36 @@ thread_local! {
     pub(super) static DBG_STEP_INTO_SKIP: RefCell<usize> = const { RefCell::new(0) };
     /// Whether we are currently inside the REPL (to avoid re-entering).
     static IN_REPL: RefCell<bool> = const { RefCell::new(false) };
+    /// 真なら、次に始まる VM のステップ判定つきループ（`run_stepping`）は、入口の文境界で停止を判定しない
+    /// （[`skip_vm_entry_pause`]・open_bugs.md の #4）。
+    static DBG_SKIP_VM_ENTRY: RefCell<bool> = const { RefCell::new(false) };
+}
+
+/// 次に始まる VM のループの入口の文境界で、停止を判定させない（`try_run_toplevel_stmt` が呼ぶ・open_bugs.md の #4）。
+///
+/// 最上位の文は `exec()` の冒頭で停止を判定してから、その文だけの Chunk を VM で走らせる。Chunk の入口は同じ文の文境界
+/// なので、もう一度判定すると**同じ文で 2 回止まり**（`mut z = add(x, y)` の行で `10 → 10`）、ステップインの飛ばす数
+/// （`DBG_STEP_INTO_SKIP`）も 2 回目の判定が使ってしまう。
+/// ⚠ 飛ばすのは入口の 1 回だけ。`while` が条件（Chunk の先頭）へ戻ったときの判定は残す（毎周 `while` の行で止まる）。
+/// ⚠ import したモジュールの文（`try_run_module_stmt`）は `exec()` を通らず、VM の判定だけなので呼ばない。
+pub(crate) fn skip_vm_entry_pause(on: bool) {
+    DBG_SKIP_VM_ENTRY.with(|s| *s.borrow_mut() = on);
+}
+
+/// [`skip_vm_entry_pause`] の印を取り出して消す（`run_stepping` の入口で 1 回だけ）。
+pub(crate) fn take_vm_entry_pause_skip() -> bool {
+    DBG_SKIP_VM_ENTRY.with(|s| std::mem::take(&mut *s.borrow_mut()))
+}
+
+/// デバッガがどこで止まったか（ステップイン `e` の飛ばす数を決める・open_bugs.md の #4）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PauseAt {
+    /// `break_point` の文を実行して止まった。その行はもう済んだので、`e` は次の文を走らせてその中の呼び出しへ入る
+    /// （同じ深さの判定を 1 回飛ばす）。
+    BreakStmt,
+    /// ステップ実行で、文を実行する前に止まった。`e` はこの文の中の呼び出しへ入り、呼び出しが無ければ次の文で止まる
+    /// （飛ばさない）。⚠ 以前は飛ばしていたので、関数の中で呼び出しの無い行で `e` を押すと次の行を飛ばした。
+    BeforeStmt,
 }
 
 /// デバッガがアクティブ（ステップ実行中）かを返す。
@@ -206,7 +236,8 @@ pub(super) struct DebugState {
 
 impl Interpreter {
     /// `Stmt::BreakPoint` または ステップ実行時に `exec()` から呼ばれるデバッガ REPL エントリポイント。
-    pub(super) fn exec_breakpoint(&mut self, span: &Span) -> Result<ExecResult, String> {
+    /// `at` はどこで止まったか（ステップイン `e` の飛ばす数を決める）。
+    pub(super) fn exec_breakpoint(&mut self, span: &Span, at: PauseAt) -> Result<ExecResult, String> {
         // Prevent re-entrancy (e.g. if the REPL itself triggers exec_breakpoint)
         let already_in = IN_REPL.with(|r| *r.borrow());
         if already_in {
@@ -245,16 +276,20 @@ impl Interpreter {
             }
             ReplCmd::StepInto => {
                 DBG_MODE.with(|m| *m.borrow_mut() = DbgMode::StepInto);
-                // Skip the immediate next same-depth exec() call so the
-                // statement containing the function call gets to execute first.
-                DBG_STEP_INTO_SKIP.with(|s| *s.borrow_mut() = 1);
+                // `break_point` の文で止まったときは、次の同じ深さの判定（次の文）を 1 回飛ばし、その文の中の呼び出しへ入る。
+                // 文の前で止まったときは飛ばさない（この文の中の呼び出しは深い判定で止まり、無ければ次の文で止まる）。
+                let skip = match at {
+                    PauseAt::BreakStmt => 1,
+                    PauseAt::BeforeStmt => 0,
+                };
+                DBG_STEP_INTO_SKIP.with(|s| *s.borrow_mut() = skip);
             }
             ReplCmd::StepOut => {
                 if entry_depth == 0 {
                     println!("  [dbg] Not inside a function — cannot step out.");
                     // Stay in the REPL
                     IN_REPL.with(|r| *r.borrow_mut() = false);
-                    return self.exec_breakpoint(span);
+                    return self.exec_breakpoint(span, at);
                 }
                 DBG_MODE.with(|m| {
                     *m.borrow_mut() = DbgMode::StepOut {
@@ -477,6 +512,7 @@ impl Interpreter {
         base: usize,
         span: &Span,
         declared: &[bool],
+        at: PauseAt,
     ) -> Result<(), String> {
         let saved_floor = self.frame_floor;
         let saved_len = self.scopes.len();
@@ -496,7 +532,7 @@ impl Interpreter {
                 self.declare_var(name.clone(), Var::new(v.clone(), false));
             }
         }
-        let r = self.exec_breakpoint(span);
+        let r = self.exec_breakpoint(span, at);
         // 例外で抜けても必ず戻す。
         self.scopes.truncate(saved_len);
         self.frame_floor = saved_floor;

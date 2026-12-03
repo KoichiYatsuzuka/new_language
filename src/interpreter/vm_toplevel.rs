@@ -95,7 +95,16 @@ impl Interpreter {
         let mut buf = std::mem::take(&mut self.vm_stack);
         let base = buf.len();
         buf.resize(base + chunk.n_locals, Value::None);
+        // この文の停止は `exec()` の冒頭で判定した。Chunk の入口でもう一度判定させない（同じ行で 2 回止まった・open_bugs.md の #4）
+        let stepping = crate::interpreter::debugger::dbg_active();
+        if stepping {
+            crate::interpreter::debugger::skip_vm_entry_pause(true);
+        }
         let result = crate::vm::run(self, &chunk, &mut buf, base, None);
+        if stepping {
+            // 入口へ届かずに終わったとき（`run_stepping` に入らなかった）の印を残さない
+            crate::interpreter::debugger::skip_vm_entry_pause(false);
+        }
         buf.truncate(base);
         self.vm_stack = buf;
         // 最上位文は値を返さない（`ReturnNil`）。制御は必ず次の文へ進む。

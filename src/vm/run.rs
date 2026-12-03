@@ -935,16 +935,21 @@ fn run_stepping(
     mut handlers: Vec<Handler>,
     cells: Vec<Rc<RefCell<Value>>>,
 ) -> Result<RunOutcome, String> {
+    // 最上位の文の Chunk は、入口の文境界を `exec()` がもう判定した（`skip_vm_entry_pause`・open_bugs.md の #4）
+    let mut skip_entry = crate::interpreter::debugger::take_vm_entry_pause_skip();
     loop {
         // 文の先頭か？（行テーブルは code と 1:1 なので O(1)）
         // 命令を持たない文（`try:`）が先・その位置の命令の文が後（`Chunk::bare_stmt_starts`）
-        let bare = chunk.bare_stmt_starts.partition_point(|&(at, _)| (at as usize) < ip);
-        let here = chunk.bare_stmt_starts[bare..].iter().take_while(|&&(at, _)| at as usize == ip).map(|&(_, s)| s);
-        for span_idx in here.chain(chunk.stmt_spans.get(ip).copied()) {
-            if span_idx != super::chunk::NOT_STMT {
-                if let Some(span) = interp.vm_should_pause(chunk, span_idx) {
-                    let declared = declared_slots(chunk, ip);
-                    interp.vm_debug_pause(chunk, buf, base, &span, &declared)?;
+        if !std::mem::take(&mut skip_entry) {
+            let bare = chunk.bare_stmt_starts.partition_point(|&(at, _)| (at as usize) < ip);
+            let here = chunk.bare_stmt_starts[bare..].iter().take_while(|&&(at, _)| at as usize == ip).map(|&(_, s)| s);
+            for span_idx in here.chain(chunk.stmt_spans.get(ip).copied()) {
+                if span_idx != super::chunk::NOT_STMT {
+                    if let Some(span) = interp.vm_should_pause(chunk, span_idx) {
+                        let declared = declared_slots(chunk, ip);
+                        let at = crate::interpreter::debugger::PauseAt::BeforeStmt;
+                        interp.vm_debug_pause(chunk, buf, base, &span, &declared, at)?;
+                    }
                 }
             }
         }

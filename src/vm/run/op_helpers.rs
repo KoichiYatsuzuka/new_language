@@ -500,5 +500,5 @@ pub(super) fn breakpoint_op(
     // `run_stepping` の停止と同じ経路（#1）。`declared_slots` は「この ip までに
     // 書き込み得た slot」＝ツリーウォークで宣言済みの変数に対応する。
     let declared = declared_slots(chunk, ip);
-    interp.vm_debug_pause(chunk, buf, base, &span, &declared)
+    interp.vm_debug_pause(chunk, buf, base, &span, &declared, crate::interpreter::debugger::PauseAt::BreakStmt)
 }

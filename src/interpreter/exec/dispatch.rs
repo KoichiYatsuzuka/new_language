@@ -23,7 +23,7 @@ impl Interpreter {
         // Skip the check when we're already inside a break_point (would re-enter).
         if crate::interpreter::debugger::DBG_MODE.with(|m| *m.borrow() != DbgMode::Inactive) {
             if let Some(span) = self.should_pause_at(stmt) {
-                self.exec_breakpoint(&span)?;
+                self.exec_breakpoint(&span, crate::interpreter::debugger::PauseAt::BeforeStmt)?;
             }
         }
 
@@ -224,7 +224,7 @@ impl Interpreter {
                 Ok(ExecResult::Normal)
             }
             Stmt::AsyncAssign { target, stmts, .. } => self.exec_async_assign(target, stmts),
-            Stmt::BreakPoint { span } => self.exec_breakpoint(span),
+            Stmt::BreakPoint { span } => self.exec_breakpoint(span, crate::interpreter::debugger::PauseAt::BreakStmt),
             Stmt::DebugLet(name, expr) => {
                 let value = self.eval(expr)?;
                 self.dbg.vars.insert(name.clone(), Var::new(value, false));
