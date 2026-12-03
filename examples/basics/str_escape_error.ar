@@ -1,0 +1,8 @@
+# str_escape_error.ar — 文字列のリテラルの読めないエスケープは構文の誤り（open_bugs.md の #26）
+#
+# 読むのは `\n` `\t` `\r` `\\` `\'` `\"` `\0` だけ。`\d` を正規表現として書くなら `r"\d+"`、バックスラッシュそのものなら `\\`。
+# ⚠ 以前は黙って `\` と文字のまま残した。
+# 期待: ParseError: invalid escape sequence '\d' (line 7, column 16): ...
+
+let pattern = "\d+"
+print(pattern)

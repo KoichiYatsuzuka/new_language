@@ -155,6 +155,7 @@ pub enum FStrPart {
 /// ## その他
 /// - `Unknown(char)` — 未知の文字（エラー回復用）
 /// - `InvalidInt(String)` — `int`（64 ビット）に入らない・桁の無い整数リテラル（書いた綴り）。パーサが誤りにする
+/// - `InvalidStr(String)` — 不正なエスケープを含む文字列・f-string のリテラル（誤りの文面）。パーサが誤りにする
 /// - `Eof`           — 入力終端
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token {
@@ -383,6 +384,10 @@ pub enum Token {
     /// `int`（i64）に入らない整数リテラル（`18446744073709551615`・`0xFFFF_FFFF_FFFF_FFFF`）と桁の無い `0x`。綴りのまま。
     /// ⚠ 以前は黙って `0` になっていた（known_bugs.md の #16）。
     InvalidInt(String),
+    /// 不正なエスケープ（`\q` / `\x41` …）を含む文字列・f-string のリテラル。誤りの文面（最初の 1 つ・位置つき）を持ち、パーサが誤りに
+    /// する。字句解析は文字列を閉じる引用符まで読むので、後ろのトークンは壊れない（open_bugs.md の #26）。
+    /// ⚠ 以前は知らないエスケープを黙って `\` と文字のまま残した（`len("\x41")` が 4）。
+    InvalidStr(String),
 
     // End of file
     Eof,
@@ -563,6 +568,7 @@ impl std::fmt::Display for Token {
             Token::Dedent => write!(f, "DEDENT"),
             Token::Unknown(c) => write!(f, "?{c}"),
             Token::InvalidInt(s) => write!(f, "{s}"),
+            Token::InvalidStr(e) => write!(f, "<invalid string literal: {e}>"),
             Token::Eof => write!(f, "EOF"),
             _ => unreachable!("keyword token should have been handled by keyword_str()"),
         }

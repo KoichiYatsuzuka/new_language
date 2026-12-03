@@ -47,6 +47,10 @@
   int is unbounded, so there is no Python error to copy). Shifts follow CPython otherwise: a negative count is
   `ValueError: negative shift count`, a right shift by 64 or more leaves only the sign. ⚠ `.arc` files compiled by an older
   arrow still wrap until they are recompiled.
+- **String literals read only `\n` `\t` `\r` `\\` `\'` `\"` `\0`** (f-strings also `\{` `\}`); any other `\` + character —
+  including CPython's `\x41` / `\u0041` / octal / `\a` and a `\` at the end of a line — is a `ParseError` (open_bugs.md #26,
+  decided 2026-12-04; it used to stay as `\` and the character). Use `chr(65)` or a raw string `r"\d+"`. Bytes literals read
+  CPython's escapes and reject the rest.
 - `...` is a value (`Ellipsis`) only as a subscript item (`a[..., 0]`, pandas_import_plan.md 2-3); elsewhere write
   `Ellipsis`. Subscript items may be slices (`a[1:, 0]`), and a slice may hold any bounds (`df.loc["b":"d"]`), but
   slicing an Arrow list / str / bytes / tuple still requires int bounds (static error when the type says so, otherwise

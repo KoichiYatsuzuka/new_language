@@ -6,8 +6,34 @@ use crate::token::{FStrPart, Token};
 
 use super::scan::Lexer;
 
+/// 文字列のリテラルが読むエスケープ（`docs/grammar/01_lexer.md` の表）。f-string はさらに `\{` / `\}`。
+const STR_ESCAPES: &str = r#"\n \t \r \\ \' \" \0"#;
+
 impl Lexer {
     // --- 文字列リテラル ---
+
+    /// 不正なエスケープ `\` + `esc` の誤りの文面（open_bugs.md の #26）。`at` は `\` の位置（`chars` のインデックス）。
+    /// 文字列の始まりではなくエスケープの行と列を書く（三重引用符の文字列は何行にもわたる）。
+    fn bad_escape(&self, at: usize, esc: char, fstring: bool) -> String {
+        let (line, col) = self.line_col(at);
+        let shown = match esc {
+            '\n' => "\\ at the end of a line".to_string(),
+            c => format!("'\\{c}'"),
+        };
+        let allowed = if fstring { format!(r"{STR_ESCAPES} \{{ \}}") } else { STR_ESCAPES.to_string() };
+        format!(
+            "invalid escape sequence {shown} (line {line}, column {col}): a string literal reads only {allowed} \
+             (write \\\\ for a backslash, or use a raw string r\"...\")"
+        )
+    }
+
+    /// 生の文字列（`r"..."` / `m"..."` / バイト列の下読み）の内容。エスケープを読まないので誤りは無い。
+    pub(super) fn lex_raw_string_inner(&mut self) -> String {
+        match self.lex_string_inner(true) {
+            Ok(s) => s,
+            Err(e) => unreachable!("a raw string reads no escapes: {e}"),
+        }
+    }
 
     /// 文字列の内容を読み取って `String` として返す共通ルーティン。
     ///
@@ -18,18 +44,23 @@ impl Lexer {
     /// - `raw` — `true` のときエスケープ処理をスキップする（raw 文字列モード）
     ///
     /// # 戻り値
-    /// 解析した文字列の内容
-    pub(super) fn lex_string_inner(&mut self, raw: bool) -> String {
+    /// 解析した文字列の内容。読めないエスケープ（[`STR_ESCAPES`] の外）があれば、最初の 1 つの誤りの文面を `Err` で返す。
+    /// ⚠ 誤りがあっても閉じる引用符まで読み進める（後ろのトークンを壊さない・エディタの色付けも同じ範囲）。
+    /// ⚠ 以前は知らないエスケープを黙って `\` と文字のまま残した（`len("\x41")` が 4・open_bugs.md の #26。利用者の決定
+    ///   2026-12-04: 今の 7 つのまま、ほかは誤りにする）。
+    pub(super) fn lex_string_inner(&mut self, raw: bool) -> Result<String, String> {
         let quote = self.bump().unwrap();
         let triple = self.ch() == Some(quote) && self.ch1() == Some(quote);
         if triple {
             self.pos += 2;
         }
         let mut s = String::new();
+        let mut bad: Option<String> = None;
         loop {
             match self.ch() {
                 None => break,
                 Some('\\') if !raw => {
+                    let at = self.pos;
                     self.pos += 1;
                     match self.bump() {
                         Some('n') => s.push('\n'),
@@ -40,8 +71,9 @@ impl Lexer {
                         Some('"') => s.push('"'),
                         Some('0') => s.push('\0'),
                         Some(ch) => {
-                            s.push('\\');
-                            s.push(ch);
+                            if bad.is_none() {
+                                bad = Some(self.bad_escape(at, ch, false));
+                            }
                         }
                         None => break,
                     }
@@ -75,15 +107,18 @@ impl Lexer {
                 }
             }
         }
-        s
+        match bad {
+            Some(e) => Err(e),
+            None => Ok(s),
+        }
     }
 
     /// 通常の文字列リテラル（プレフィックスなし）を解析して `Token::Str` を返す。
     /// バイト列のリテラル（`b"..."`・`raw` は `rb"..."`）を読む（known_bugs.md の #18）。Python と同じく、ASCII でない字は書けず、
-    /// エスケープは `\n` `\t` `\r` `\\` `\'` `\"` `\0`〜`\777`（8 進）`\xNN` `\a` `\b` `\f` `\v`。ほかの `\c` はそのまま
-    /// （`\u` も）。`raw` はエスケープを読まない。
+    /// エスケープは `\n` `\t` `\r` `\\` `\'` `\"` `\0`〜`\377`（8 進）`\xNN` `\a` `\b` `\f` `\v` と行末の `\`（行を続ける）。ほかの
+    /// `\c`（`\u` も）は誤り（open_bugs.md の #26）。`raw` はエスケープを読まない。
     pub(super) fn lex_bytes(&mut self, raw: bool) -> Result<Vec<u8>, String> {
-        let s = self.lex_string_inner(true);
+        let s = self.lex_raw_string_inner();
         let chars: Vec<char> = s.chars().collect();
         if let Some(c) = chars.iter().find(|c| !c.is_ascii()) {
             return Err(format!("bytes can only contain ASCII literal characters (found {c:?})"));
@@ -140,17 +175,25 @@ impl Lexer {
                     }
                     out.push(v as u8);
                 }
+                // 読めないエスケープは誤り（文字列のリテラルと同じ決まり・open_bugs.md の #26）。⚠ 以前は `\` と文字のまま残した
+                //   （CPython は残して `SyntaxWarning` を出す）
                 other => {
-                    out.push(b'\\');
-                    out.push(other as u8);
+                    return Err(format!(
+                        "invalid escape sequence '\\{other}' (a bytes literal reads \\n \\t \\r \\a \\b \\f \\v \\\\ \\' \\\" \
+                         \\xNN and octal \\0..\\377; write \\\\ for a backslash, or use rb\"...\")"
+                    ))
                 }
             }
         }
         Ok(out)
     }
 
+    /// 文字列のリテラル。不正なエスケープがあれば `Token::InvalidStr`（パーサが誤りにする・open_bugs.md の #26）。
     pub(super) fn lex_string(&mut self) -> Token {
-        Token::Str(self.lex_string_inner(false))
+        match self.lex_string_inner(false) {
+            Ok(s) => Token::Str(s),
+            Err(e) => Token::InvalidStr(e),
+        }
     }
 
     /// f-string を解析して `Token::FStr(Vec<FStrPart>)` を返す。
@@ -171,10 +214,13 @@ impl Lexer {
         }
         let mut parts: Vec<FStrPart> = Vec::new();
         let mut lit = String::new();
+        // 最初の不正なエスケープ（`lex_string_inner` と同じ・open_bugs.md の #26）。`{式}` の中の文字列は式を読み直すときに見る
+        let mut bad: Option<String> = None;
         loop {
             match self.ch() {
                 None => break,
                 Some('\\') if !raw => {
+                    let at = self.pos;
                     self.pos += 1;
                     match self.bump() {
                         Some('n') => lit.push('\n'),
@@ -187,8 +233,9 @@ impl Lexer {
                         Some('{') => lit.push('{'),
                         Some('}') => lit.push('}'),
                         Some(ch) => {
-                            lit.push('\\');
-                            lit.push(ch);
+                            if bad.is_none() {
+                                bad = Some(self.bad_escape(at, ch, true));
+                            }
                         }
                         None => break,
                     }
@@ -259,6 +306,9 @@ impl Lexer {
                     self.pos += 1;
                 }
             }
+        }
+        if let Some(e) = bad {
+            return Token::InvalidStr(e);
         }
         if !lit.is_empty() {
             parts.push(FStrPart::Lit(lit));

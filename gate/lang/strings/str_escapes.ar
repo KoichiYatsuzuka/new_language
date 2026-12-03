@@ -1,0 +1,18 @@
+# str_escapes.ar — 文字列のリテラルが読むエスケープ（open_bugs.md の #26）
+#
+# 文字列と f-string は `\n` `\t` `\r` `\\` `\'` `\"` `\0`（f-string はさらに `\{` `\}`）だけを読み、ほかは構文の誤り
+# （str_escape_error.ar ほか）。生の文字列（`r"..."`）は読まない。バイト列は CPython と同じ（`\xNN` / 8 進 / `\a` …）。
+# ⚠ 以前は知らないエスケープを黙って `\` と文字のまま残した（`len("\x41")` が 4）。
+from ...lib.check import check_eq
+
+check_eq([ord(c) for c in "\n\t\r\0"], [10, 9, 13, 0], "control escapes")
+check_eq([len("\\"), len("\'"), len("\""), len('\"')], [1, 1, 1, 1], "backslash and quotes")
+check_eq("a\\qb", "a" + chr(92) + "qb", "an escaped backslash before another letter")
+let n = 3
+check_eq(f"{n}\{x\}\t", "3{x}" + chr(9), "f-string escapes")
+check_eq(r"\d+\q\x41", chr(92) + "d+" + chr(92) + "q" + chr(92) + "x41", "a raw string reads no escapes")
+check_eq(rf"\d{n}", chr(92) + "d3", "a raw f-string reads no escapes")
+check_eq("""a\tb
+c\\d""", "a" + chr(9) + "b" + chr(10) + "c" + chr(92) + "d", "triple-quoted")
+check_eq(b"\x41\101\a\v\f", bytes([65, 65, 7, 11, 12]), "bytes escapes")
+check_eq(rb"\q", bytes([92, 113]), "a raw bytes literal reads no escapes")

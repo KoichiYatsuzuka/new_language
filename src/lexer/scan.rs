@@ -210,9 +210,9 @@ impl Lexer {
                 self.pos += 1;
                 let tok = match ch {
                     'f' => self.lex_fstring(false),
-                    'r' => Token::Str(self.lex_string_inner(true)),
+                    'r' => Token::Str(self.lex_raw_string_inner()),
                     // Math strings use raw mode so \alpha, \times etc. reach render_math_str intact
-                    'm' => Token::Str(render_math_str(&self.lex_string_inner(true))),
+                    'm' => Token::Str(render_math_str(&self.lex_raw_string_inner())),
                     // ⚠ 以前は `b` を読み捨てて `str` にしていた（`type(b"ab")` が `str`・known_bugs.md の #18）
                     _ => Token::Bytes(self.lex_bytes(false)),
                 };
@@ -284,8 +284,13 @@ impl Lexer {
     ///
     /// # 戻り値
     /// `char_pos` に対応するファイル名・行番号・列番号を持つ `Span`
+    /// `chars` のインデックスに対応する 1 始まりの (行, 列)（不正なエスケープの誤りの文面が使う・open_bugs.md の #26）。
+    pub(super) fn line_col(&self, char_pos: usize) -> (usize, usize) {
+        self.positions.get(char_pos).copied().unwrap_or((1, 1))
+    }
+
     fn span_at(&self, char_pos: usize) -> Span {
-        let (line, col) = self.positions.get(char_pos).copied().unwrap_or((1, 1));
+        let (line, col) = self.line_col(char_pos);
         Span {
             file: self.filename.clone(),
             line,

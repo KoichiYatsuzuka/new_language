@@ -352,6 +352,31 @@
         assert_ne!(lex("let x = 1\n\u{feff}let y = 2\n"), lex("let x = 1\nlet y = 2\n"));
     }
 
+    /// 文字列・f-string の読めないエスケープは `Token::InvalidStr`（パーサが誤りにする・open_bugs.md の #26）。文面はエスケープの行と列、
+    /// トークンの位置は文字列の始まり。文字列は閉じる引用符まで読むので、後ろのトークンは壊れない。生の文字列は読まない。
+    #[test]
+    fn test_invalid_escapes_are_errors() {
+        let spanned = Lexer::new("let s = \"\"\"a\nb \\q\"\"\" + x\n", "").tokenize();
+        let Token::InvalidStr(e) = &spanned[3].token else { panic!("{:?}", spanned[3].token) };
+        assert!(e.starts_with("invalid escape sequence '\\q' (line 2, column 3)"), "{e}");
+        assert_eq!((spanned[3].span.line, spanned[3].span.col), (1, 9));
+        assert_eq!(spanned[4].token, Token::Plus);
+        assert_eq!(spanned[5].token, Token::Ident("x".to_string()));
+        // f-string・最初の 1 つだけ
+        let Token::InvalidStr(e) = &lex("f\"{a}\\d\\w\"")[0] else { panic!() };
+        assert!(e.starts_with("invalid escape sequence '\\d' (line 1, column 6)") && e.contains("\\{ \\}"), "{e}");
+        // `\x` / `\u` / 行末の `\` も
+        assert!(matches!(&lex("\"\\x41\"")[0], Token::InvalidStr(e) if e.contains("'\\x'")));
+        assert!(matches!(&lex("\"a\\\nb\"")[0], Token::InvalidStr(e) if e.contains("\\ at the end of a line")));
+        // 読むもの・生の文字列
+        assert_eq!(lex("\"\\n\\t\\r\\\\\\'\\\"\\0\"")[0], Token::Str("\n\t\r\\'\"\0".to_string()));
+        assert_eq!(lex("r\"\\d\\q\"")[0], Token::Str("\\d\\q".to_string()));
+        assert_eq!(lex("f\"\\{x\\}\"")[0], Token::FStr(vec![crate::token::FStrPart::Lit("{x}".to_string())]));
+        // バイト列は CPython のエスケープを読み、ほかは誤り
+        assert_eq!(lex("b\"\\x41\\101\"")[0], Token::Bytes(Ok(vec![65, 65])));
+        assert!(matches!(&lex("b\"\\q\"")[0], Token::Bytes(Err(e)) if e.contains("'\\q'")));
+    }
+
     /// ソースの改行（`\r\n` と単独の `\r`）は `\n` にそろえる（CPython と同じ・open_bugs.md の #2）。トークン・文字列の中身・
     /// 位置（行と列）が LF のソースと同じになる。
     /// ⚠ 以前は三重引用符の中に `\r` が残り（CRLF の `"""a<改行>b"""` が `'a\r\nb'`）、単独の `\r` のファイルは位置が全部 1 行目だった。

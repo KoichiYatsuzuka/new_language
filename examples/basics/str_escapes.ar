@@ -1,0 +1,11 @@
+# str_escapes.ar — 文字列のリテラルが読むエスケープ（open_bugs.md の #26）
+#
+# 文字列と f-string が読むのは `\n` `\t` `\r` `\\` `\'` `\"` `\0`（f-string はさらに `\{` `\}`）だけで、ほかの `\` + 文字は
+# 構文の誤り（str_escape_error.ar）。正規表現やパスなどバックスラッシュをそのまま書きたいときは生の文字列 `r"..."`。
+# 文字を番号で作るなら `chr(65)`。バイト列（`b"..."`）は Python と同じく `\x41` や 8 進も読む。
+
+print(repr("tab:\t newline:\n quote:\" backslash:\\"))   # 'tab:\t newline:\n quote:" backslash:\\'
+let n = 3
+print(f"{n} \{braces\}")                                   # 3 {braces}
+print(r"C:\temp\data \d+")                                 # C:\temp\data \d+
+print(chr(65), b"\x41\101")                                # A b'AA'

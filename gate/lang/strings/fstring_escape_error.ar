@@ -1,0 +1,8 @@
+# fstring_escape_error.ar — f-string の読めないエスケープも構文の誤り（open_bugs.md の #26）
+#
+# f-string は文字列と同じ 7 つに `\{` `\}` を足したものだけを読む。`{式}` の中の文字列は、式を読み直すときに同じ決まりで見る。
+# 正規表現などでバックスラッシュを書くなら `rf"..."`。
+# ⚠ 以前は黙って `\` と文字のまま残した。
+
+let n = 1
+let s = f"{n}\d"   # expect: parse - "invalid escape sequence '\d'"

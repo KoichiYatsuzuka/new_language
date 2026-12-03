@@ -1,0 +1,7 @@
+# bytes_escape_error.ar — バイト列のリテラルの読めないエスケープも構文の誤り（open_bugs.md の #26）
+#
+# バイト列は CPython と同じエスケープ（`\n` `\t` `\r` `\a` `\b` `\f` `\v` `\\` `\'` `\"` `\xNN` と 8 進）を読む。ほかは誤り
+# （CPython は `\` と文字のまま残して `SyntaxWarning` を出す）。
+# ⚠ 以前は黙って `\` と文字のまま残した。
+
+let b = b"a\db"   # expect: parse - "invalid bytes literal: invalid escape sequence '\d'"

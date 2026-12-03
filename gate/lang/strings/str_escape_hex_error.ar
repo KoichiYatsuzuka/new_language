@@ -1,0 +1,7 @@
+# str_escape_hex_error.ar — `\xNN` は文字列のリテラルでは読まない（構文の誤り・open_bugs.md の #26）
+#
+# CPython は `"\x41"` を `'A'` と読むが、Arrow の文字列は `\n` `\t` `\r` `\\` `\'` `\"` `\0` だけ（利用者の決定 2026-12-04）。
+# 文字を番号で作るなら `chr(65)`。バイト列（`b"\x41"`）は読む。
+# ⚠ 以前は黙って `\x41` の 4 文字のまま残した（`len("\x41")` が 4）。
+
+let s = "\x41"   # expect: parse - "invalid escape sequence '\x'"

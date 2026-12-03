@@ -946,10 +946,13 @@ impl Parser {
                 self.advance();
                 Ok(Expr::Str(SharedText::from(s.as_str())))
             }
+            // 不正なエスケープ（open_bugs.md の #26）。進めずに止まるので、誤りの位置は文字列の始まり（文面はエスケープの行と列を持つ）
+            Token::InvalidStr(e) => Err(e),
             // `b"..."` は組み込みの `bytes([..])` の呼び出し（f-string の脱糖と同じ形・known_bugs.md の #18）
             Token::Bytes(bytes) => {
-                self.advance();
+                // 誤りは進める前に返す（位置がリテラルの始まりになる・文字列の `InvalidStr` と同じ）
                 let bytes = bytes.map_err(|e| format!("invalid bytes literal: {e}"))?;
+                self.advance();
                 let items = bytes.into_iter().map(|b| crate::ast::SeqEntry::Item(Expr::Int(i64::from(b)))).collect();
                 Ok(self.fstring_call("bytes", vec![Expr::List(items, Default::default())], &Span::unknown()))
             }
