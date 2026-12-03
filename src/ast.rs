@@ -132,6 +132,15 @@ pub enum ConstLit {
     Bool(bool),
 }
 
+/// 名前つき引数の呼び出しを位置引数に並べ直したときの、仮引数 1 つに渡すもの（`AstAnnotations::arg_order`・call_speed_plan.md 7-1）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ArgSource {
+    /// 書いた引数の番号（書いた順・位置引数も名前つき引数も数える）。
+    Written(u8),
+    /// 省いた仮引数の既定値（数・真偽値の文字どおりの値）。
+    Baked(ConstLit),
+}
+
 /// 識別子の読みが指す `const` の値の置き場（speed_plan.md 2-14）。型検査が、名前がモジュールの最上位の `const` を指し、その宣言が
 /// この読みを含む最上位の文より**前**にあると分かったときだけ書く（`const` は書き換えられず、最上位の文は順に走るので、読むときには
 /// 必ず束縛されている）。VM のコンパイラと生成コードは、大域を引く代わりにこの値を使う。

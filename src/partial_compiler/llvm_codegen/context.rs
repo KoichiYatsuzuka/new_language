@@ -295,8 +295,7 @@ impl<'a> GenCtx<'a> {
         }
         // 作りたての値を積んだばかりの欄（`fresh_regs`）は、誰とも共有していなければ複製しない（2-4・`ar_copy_fresh`）
         if self.fresh_regs.contains(h) {
-            self.note_lazy_save();
-            return self.call_cb(CB_COPY_FRESH, &[format!("i64 {h}"), format!("i32 {}", i32::from(is_self))]);
+            return self.call_copy_cb(CB_COPY_FRESH, &[format!("i64 {h}"), format!("i32 {}", i32::from(is_self))]);
         }
         // 呼ぶ関数が読むだけなら複製しない（4-4・`ar_borrow_or_copy`）。読むだけかは実行時に、プログラム全体の
         // 判定（`Interpreter::readonly_fns`）を呼ぶ関数の名前で引く（箇所ごとのセルに覚える）。そうでなければ
@@ -310,8 +309,7 @@ impl<'a> GenCtx<'a> {
         // 無ければ、コールバックを呼ばずに同じハンドルを使う（コールバックと同じ判定・値を見ないので `__copy__` の印は
         // プロセス全体で見る）。ほかは今までどおりコールバックが判定し、必要なら複製する（セルを埋めるのもこちら）。
         if self.terminated {
-            self.note_lazy_save();
-            return self.call_cb(CB_BORROW_OR_COPY, &[
+            return self.call_copy_cb(CB_BORROW_OR_COPY, &[
                 format!("i64 {h}"), format!("i32 {kind}"), name_ptr, format!("i32 {}", name.len()), cell,
             ]);
         }
@@ -340,8 +338,7 @@ impl<'a> GenCtx<'a> {
         self.start_block(&bfast);
         self.br(&bdone);
         self.start_block(&bslow);
-        self.note_lazy_save();
-        let copied = self.call_cb(CB_BORROW_OR_COPY, &[
+        let copied = self.call_copy_cb(CB_BORROW_OR_COPY, &[
             format!("i64 {h}"), format!("i32 {kind}"), name_ptr, format!("i32 {}", name.len()), cell,
         ]);
         let bslow = self.cur_blk.clone();
@@ -349,6 +346,20 @@ impl<'a> GenCtx<'a> {
         self.start_block(&bdone);
         let r = self.fresh_reg();
         self.ec(&format!("{r} = phi i64 [ {h}, %{bfast} ], [ {copied}, %{bslow} ]"));
+        r
+    }
+
+    /// [`Self::copy_for_let`] の、`let` で受ける値を写しうるコールバック（`CB_COPY_FRESH` / `CB_BORROW_OR_COPY`）を、組み立て中の
+    /// 呼び出しの保存点を取ってから呼ぶ。写した値は、この呼び出しの後の巻き戻し（[`Self::rewind_after_call`]・どの道でも呼ぶ）が
+    /// 必ず捨てるので、アリーナへ積む箇所（`push_sites`）に数えない（call_speed_plan.md 7-4）。⚠ 数えると、`let self` のメソッドを
+    /// 呼ぶループが、写しの道を通らない周でも周の終わりに `CB_COMPACT_MANY` を呼び（1 周 11 ns の 22%）、呼ぶ関数も「積む関数」
+    /// （`pushing_fns`）になって、その呼び出しの前後で保存点を取っていた。
+    fn call_copy_cb(&mut self, field: usize, args: &[String]) -> String {
+        self.note_lazy_save();
+        debug_assert!(self.pending_save.is_some(), "a let copy outside a call that rewinds after it");
+        let before = self.push_sites;
+        let r = self.call_cb(field, args);
+        self.push_sites = before;
         r
     }
 

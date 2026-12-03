@@ -239,12 +239,15 @@ fn read_ic_num<T>(obj_h: i64, cell: *mut u64, name_ptr: *const u8, name_len: i32
     // SAFETY: `read_attr_ic` と同じ（生成コードが渡すのは DLL 内の `i64` の大域で、`AtomicU64` と同じ並び）
     let packed = unsafe { &*(cell as *const AtomicU64) }.load(Ordering::Relaxed);
     with_state(|s| {
-        let st = s.borrow();
+        // 状態もインスタンスも借りずに読む（`ar_num_field_read_ptr` と同じ・speed_plan.md 5-1 / call_speed_plan.md 7-4）。可変に
+        // 借りられていれば外れ（呼ぶ側の今までの道が借りて読む）。⚠ `take` は値を数に直すだけ（`float_of` / `int_of`）
+        // SAFETY: 読み終わるまで状態もインスタンスも書く者はいない（このコールバックは利用者のコードも、状態を書く関数も呼ばない）
+        let st = unsafe { s.try_borrow_unguarded() }.ok()?;
         if st.error.is_some() {
             return None;
         }
         let Some(Value::Instance(rc)) = st.arena.get(obj_h as usize) else { return None };
-        let inst = rc.borrow();
+        let inst = unsafe { rc.try_borrow_unguarded() }.ok()?;
         let (idx, _) = inst.ic_slot(packed, || debug_field_name(name_ptr, name_len))?;
         inst.with_field(idx, take)?
     })

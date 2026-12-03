@@ -1,0 +1,76 @@
+# disjoint_arg_bits.ar — 「受け手・ほかの引数と重ならない引数」の印（copy_alloc_speed_plan.md 4-6）を、引数が 14 個以下の呼び出しでは
+# 命令の `mut_mask` に詰めて運び、15 個以上なら今までどおり表を引く（call_speed_plan.md 7-2）。どちらでも、重ならない引数だけ写しを省き、
+# 受け手と同じ値を指す引数は写すこと。印が別の引数の位置にずれると、受け手と同じ値を指す引数の写しが省かれ、呼ばれた関数が受け手を
+# 書き換えた後に読む値が変わる（`y` が 3 でなく 23 になる）。
+# ⚠ 整数の引数は `let` の局所変数で渡す（文字どおりの値はほかの引数を「重ならない」にできない・`arg_is_disjoint`）。
+# 形: メソッド（受け手 + 引数 14 個・15 個）・関数（引数 14 個・15 個）・焼き入れた既定値で 14 個を越える関数・引数が少ない形。
+from ...lib.check import check_eq
+
+class V2:
+    mut x: int
+    mut y: int
+
+    # 引数 14 個（印を詰める）: `a` は受け手と重ならない、`b` は受け手そのもの（写しを受け取る）
+    fn mix14(mut self, let i1: int, let i2: int, let i3: int, let i4: int, let i5: int, let i6: int, let i7: int, let i8: int, let i9: int, let i10: int, let i11: int, let i12: int, let a: V2, let b: V2) -> None:
+        self.x = self.x + a.y + i1 + i12
+        self.y = self.y + b.x
+
+    # 引数 15 個（表を引く）
+    fn mix15(mut self, let i1: int, let i2: int, let i3: int, let i4: int, let i5: int, let i6: int, let i7: int, let i8: int, let i9: int, let i10: int, let i11: int, let i12: int, let i13: int, let a: V2, let b: V2) -> None:
+        self.x = self.x + a.y + i1 + i13
+        self.y = self.y + b.x
+
+    # 引数 2 個
+    fn mix2(mut self, let a: V2, let b: V2) -> None:
+        self.x = self.x + a.y
+        self.y = self.y + b.x
+
+class Pair:
+    mut pos: V2
+    mut vel: V2
+
+fn fmix14(mut t: V2, let i1: int, let i2: int, let i3: int, let i4: int, let i5: int, let i6: int, let i7: int, let i8: int, let i9: int, let i10: int, let i11: int, let a: V2, let b: V2) -> None:
+    t.x = t.x + a.y + i1 + i11
+    t.y = t.y + b.x
+
+fn fmix15(mut t: V2, let i1: int, let i2: int, let i3: int, let i4: int, let i5: int, let i6: int, let i7: int, let i8: int, let i9: int, let i10: int, let i11: int, let i12: int, let a: V2, let b: V2) -> None:
+    t.x = t.x + a.y + i1 + i12
+    t.y = t.y + b.x
+
+# 書いた引数は 14 個、焼き入れた既定値で命令の引数は 16 個（詰めない）
+fn fmix_baked(mut t: V2, let i1: int, let i2: int, let i3: int, let i4: int, let i5: int, let i6: int, let i7: int, let i8: int, let i9: int, let i10: int, let i11: int, let a: V2, let b: V2, let k1: int = 0, let k2: int = 0) -> None:
+    t.x = t.x + a.y + i1 + i11 + k1 + k2
+    t.y = t.y + b.x
+
+fn run(let n: int) -> list[Any]:
+    mut out: list[Any] = []
+    let z = 0
+    mut i = 0
+    while i < n:
+        out = []
+        mut p = Pair(V2(1, 2), V2(10, 20))
+        p.pos.mix14(z, z, z, z, z, z, z, z, z, z, z, z, p.vel, p.pos)
+        out.append([p.pos.x, p.pos.y])
+        p = Pair(V2(1, 2), V2(10, 20))
+        p.pos.mix15(z, z, z, z, z, z, z, z, z, z, z, z, z, p.vel, p.pos)
+        out.append([p.pos.x, p.pos.y])
+        p = Pair(V2(1, 2), V2(10, 20))
+        p.pos.mix2(p.vel, p.pos)
+        out.append([p.pos.x, p.pos.y])
+        p = Pair(V2(1, 2), V2(10, 20))
+        fmix14(p.pos, z, z, z, z, z, z, z, z, z, z, z, p.vel, p.pos)
+        out.append([p.pos.x, p.pos.y])
+        p = Pair(V2(1, 2), V2(10, 20))
+        fmix15(p.pos, z, z, z, z, z, z, z, z, z, z, z, z, p.vel, p.pos)
+        out.append([p.pos.x, p.pos.y])
+        p = Pair(V2(1, 2), V2(10, 20))
+        fmix_baked(p.pos, z, z, z, z, z, z, z, z, z, z, z, p.vel, p.pos)
+        out.append([p.pos.x, p.pos.y])
+        # 受け手と重ならない引数だけ（写しを省いてよい）
+        p = Pair(V2(1, 2), V2(10, 20))
+        p.pos.mix2(p.vel, p.vel)
+        out.append([p.pos.x, p.pos.y, p.vel.x, p.vel.y])
+        i += 1
+    return out
+
+check_eq(run(3), [[21, 3], [21, 3], [21, 3], [21, 3], [21, 3], [21, 3], [21, 12, 10, 20]], "only the arguments that do not overlap the receiver skip the copy")

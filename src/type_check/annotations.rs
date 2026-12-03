@@ -126,6 +126,13 @@ pub struct AstAnnotations {
     /// 仮引数の型と同じ（`float` の仮引数への `int` の昇格も無い）。写し（`let` / `mut`）・キャスト・Python の物の確かめが要らない。
     /// ⚠ 実行時はこれを信じて引数の走査と束縛のループを飛ばす（debug ビルドは今までの確かめと突き合わせる・利用者の決定 2026-11-29）。
     trivial_binds: std::collections::HashSet<u32>,
+    /// 名前つき引数の呼び出しの、仮引数の順の並び（Call の node_id → 仮引数ごとに渡すもの・call_speed_plan.md 7-1）と、
+    /// 並びを決めたときの仮引数の名前（debug ビルドの突き合わせ用）。呼び先が静的に 1 つに決まり（[`Self::baked_defaults`] と同じ
+    /// 条件）、名前つき引数が 1 つ以上あり、省いた仮引数の既定値が全部文字どおりの値で、並べ直しても引数の式を評価する順が
+    /// 変わらない（動かしてよいのは文字どおりの値と、名前の読みどうしだけ）ときに載る。
+    /// ⚠ VM のコンパイラはこれを信じて位置引数の呼び出しを出す（利用者の決定 2026-12-04・5-4 と同じ扱い）。debug ビルドは、
+    ///   実際に呼んだ関数の仮引数の名前と突き合わせて止まる（`Interpreter::vm_enter_fn_owned`）。
+    arg_orders: HashMap<u32, (Vec<crate::ast::ArgSource>, Vec<String>)>,
 }
 
 /// `binop_kind` が付かなかった二項演算の理由別件数（診断用）。
@@ -261,6 +268,21 @@ impl AstAnnotations {
     /// 呼び出しで省いた既定値を焼き入れる値（[`Self::set_baked_defaults`]）。載っていなければ `None`。
     pub fn baked_defaults(&self, node_id: u32) -> Option<&[crate::ast::ConstLit]> {
         self.baked_defaults.get(&node_id).map(|v| v.as_slice())
+    }
+
+    /// 名前つき引数の呼び出しの、仮引数の順の並びを記録する（[`Self::arg_order`]・node_id==0 は無視・call_speed_plan.md 7-1）。
+    pub fn set_arg_order(&mut self, node_id: u32, order: Vec<crate::ast::ArgSource>, param_names: Vec<String>) {
+        if node_id != 0 && !order.is_empty() {
+            self.arg_orders.insert(node_id, (order, param_names));
+        }
+    }
+
+    /// 名前つき引数の呼び出しの、仮引数の順の並び（[`Self::set_arg_order`]）と、決めたときの仮引数の名前。載っていなければ `None`。
+    pub fn arg_order(&self, node_id: u32) -> Option<(&[crate::ast::ArgSource], &[String])> {
+        if node_id == 0 {
+            return None;
+        }
+        self.arg_orders.get(&node_id).map(|(o, n)| (o.as_slice(), n.as_slice()))
     }
 
     /// 呼び出しの「重ならない引数」の印（bit i = 位置引数 i）。載っていなければ 0（どれも重なりうる）。

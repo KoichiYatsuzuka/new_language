@@ -17,7 +17,23 @@ pub(crate) const MASK_RECV_LET: u32 = 1 << 31;
 /// この呼び出しに「受け手・ほかの引数と重ならない引数」の印がある（型検査の注釈 `AstAnnotations::disjoint_args`・
 /// copy_alloc_speed_plan.md 4-6）。立っていれば、実行時に呼び出しの `node_id` で印を引く（立っていない呼び出しは
 /// 表を引かない）。⚠ 引数が 30 個以上の呼び出しでは bit 30 は引数のものなので立てない。
+/// 引数が [`DISJOINT_PACK_MAX`] 個以下の呼び出しは、印そのものを `mut_mask` のビット [`DISJOINT_SHIFT`] から上に詰めて運び、
+/// 表を引かない（[`packed_disjoint`]・call_speed_plan.md 7-2）。
 pub(crate) const MASK_DISJOINT_INFO: u32 = 1 << 30;
+
+/// 重ならない引数の印を `mut_mask` に詰める位置（ビット 14〜27・call_speed_plan.md 7-2）。引数ごとの `mut` の値かの印（ビット 0〜）は
+/// 引数が [`DISJOINT_PACK_MAX`] 個以下なら 13 までしか使わず、旗（ビット 29〜31）とも重ならない。
+pub(crate) const DISJOINT_SHIFT: u32 = 14;
+
+/// 重ならない引数の印を `mut_mask` に詰める呼び出しの引数の数の上限（[`DISJOINT_SHIFT`]）。⚠ 引数の数は命令の数（焼き入れた既定値を含む）。
+pub(crate) const DISJOINT_PACK_MAX: usize = 14;
+
+/// `mut_mask` に詰めた重ならない引数の印（[`MASK_DISJOINT_INFO`] が立ち、引数が [`DISJOINT_PACK_MAX`] 個以下の呼び出し）。
+/// 詰めていない呼び出し（引数が多い）は `None` で、呼ぶ側が今までどおり `AstAnnotations::disjoint_args` を引く。
+#[inline(always)]
+pub(crate) fn packed_disjoint(mut_mask: u32, argc: usize) -> Option<u32> {
+    (argc <= DISJOINT_PACK_MAX).then(|| (mut_mask >> DISJOINT_SHIFT) & ((1u32 << argc) - 1))
+}
 
 /// この呼び出しは束縛で何もしない（型検査の注釈 `AstAnnotations::trivial_binds`・call_speed_plan.md 5-4）: 呼び先が静的に決まり、
 /// どの引数も数・真偽値・文字列で仮引数の型と同じ。立っていれば、段を積むとき引数の走査と仮引数ごとの束縛を飛ばす（debug ビルドは

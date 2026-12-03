@@ -893,16 +893,25 @@ fn note_disjoint_args(
     if mut_mask & crate::vm::op::MASK_DISJOINT_INFO == 0 {
         return None;
     }
-    Some(note_disjoint_args_slow(interp, evaled, node_id))
+    Some(note_disjoint_args_slow(interp, mut_mask, evaled, node_id))
 }
 
 #[inline(never)]
 fn note_disjoint_args_slow(
     interp: &mut Interpreter,
+    mut_mask: u32,
     evaled: &[(Option<String>, Value, bool)],
     node_id: u32,
 ) -> DisjointArgsGuard {
-    interp.pending_disjoint = (evaled.as_ptr() as usize, interp.annotations.disjoint_args(node_id));
+    // 引数が少ない呼び出しは、コンパイラが印を `mut_mask` に詰めている（`evaled` は命令の引数そのもの・call_speed_plan.md 7-2）
+    let disjoint = match crate::vm::op::packed_disjoint(mut_mask, evaled.len()) {
+        Some(d) => {
+            debug_assert_eq!(d, interp.annotations.disjoint_args(node_id) & ((1u32 << evaled.len()) - 1), "packed disjoint_args of node {node_id}");
+            d
+        }
+        None => interp.annotations.disjoint_args(node_id),
+    };
+    interp.pending_disjoint = (evaled.as_ptr() as usize, disjoint);
     DisjointArgsGuard(interp as *mut Interpreter)
 }
 

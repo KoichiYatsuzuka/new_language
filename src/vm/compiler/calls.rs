@@ -114,11 +114,19 @@ impl Compiler {
         }
     }
 
+    /// 引数が [`crate::vm::op::DISJOINT_PACK_MAX`] 個以下なら、印そのものも `mut_mask` に詰める（実行時に表を引かない・
+    /// call_speed_plan.md 7-2）。⚠ `argc` は命令の引数の数（焼き入れた既定値を含む）。詰めた印が `mut` の値かの印（ビット 0〜argc-1）と
+    /// 重ならないように、命令の数で決める。
     pub(super) fn disjoint_info_bit(&self, argc: usize, node_id: u32) -> u32 {
-        if argc < 30 && self.annotations.disjoint_args(node_id) != 0 {
-            crate::vm::op::MASK_DISJOINT_INFO
+        use crate::vm::op::{DISJOINT_PACK_MAX, DISJOINT_SHIFT, MASK_DISJOINT_INFO};
+        let disjoint = self.annotations.disjoint_args(node_id);
+        if argc >= 30 || disjoint == 0 {
+            return 0;
+        }
+        if argc <= DISJOINT_PACK_MAX {
+            MASK_DISJOINT_INFO | ((disjoint & ((1u32 << argc) - 1)) << DISJOINT_SHIFT)
         } else {
-            0
+            MASK_DISJOINT_INFO
         }
     }
 
@@ -406,6 +414,14 @@ impl Compiler {
             self.annotations.resolved_type(callee_node),
             Some(crate::type_check::InferredType::Function { .. })
         );
+        // 名前つき引数は、型検査が決めた仮引数の順に積んで位置引数の呼び出しにする（call_speed_plan.md 7-1）。⚠ デバッガの REPL は
+        // 止まった段の局所変数を名前で引くので、型検査が見た関数と違う関数が来うる（使わない）
+        if !self.mode.is_debug_repl() {
+            if let Some((order, _)) = self.annotations.arg_order(node_id) {
+                let order = order.to_vec();
+                return self.compile_ordered_global_call(name, is_fn, args, &order, site, node_id);
+            }
+        }
         let pure = is_fn
             && !self.reads_by_name()
             && args.iter().all(|a| match a {
@@ -424,7 +440,7 @@ impl Compiler {
                 let (mask, kw) = self.compile_call_args(args, Some(node_id))?;
                 Self::no_kw(kw)?; // 位置引数だけ
                 let (argc, mask) = self.push_baked_defaults(node_id, args.len(), mask);
-                let mask = mask | self.disjoint_info_bit(args.len(), node_id) | self.trivial_bind_bit(argc, node_id);
+                let mask = mask | self.disjoint_info_bit(argc, node_id) | self.trivial_bind_bit(argc, node_id);
                 self.emit(Op::CallGlobal(argc as u16, ni16, ci16, mask, site, node_id));
             }
             _ => {
@@ -439,6 +455,78 @@ impl Compiler {
         Some(())
     }
 
+    /// 名前つき引数の呼び出しを、型検査が決めた仮引数の順の並び `order`（`AstAnnotations::arg_order`・call_speed_plan.md 7-1）で
+    /// 位置引数の呼び出しとして出す（[`Self::compile_global_call`] の位置引数の形と同じ命令: `CallGlobal` か `LoadGlobal` + `Call`）。
+    /// 引数の式は `order` の順に評価する（型検査が、書いた順と変わらない並びのときだけ載せる）。
+    /// ⚠ 重ならない引数の印（4-6）は位置引数だけの呼び出しにしか付かないので、ここでは使わない。
+    fn compile_ordered_global_call(
+        &mut self,
+        name: &str,
+        is_fn: bool,
+        args: &[CallArg],
+        order: &[crate::ast::ArgSource],
+        site: u32,
+        node_id: u32,
+    ) -> Option<()> {
+        let pure = is_fn
+            && !self.reads_by_name()
+            && args.iter().all(|a| {
+                let e = a.expr();
+                Self::as_const_lit(e).is_some() || matches!(e, Expr::Str(_) | Expr::None) || self.as_local(e).is_some()
+            });
+        let argc = order.len();
+        let ni = u16::try_from(self.chunk.names.len()).ok();
+        let ci = u16::try_from(self.chunk.global_caches.len()).ok();
+        match (pure, ni, ci) {
+            (true, Some(ni16), Some(ci16)) => {
+                let ni = self.add_name(name);
+                debug_assert_eq!(ni, u32::from(ni16));
+                self.chunk.global_caches.push(crate::ast::SlotCache::default());
+                let mask = self.compile_ordered_args(args, order, node_id)? | self.trivial_bind_bit(argc, node_id);
+                self.emit(Op::CallGlobal(argc as u16, ni16, ci16, mask, site, node_id));
+            }
+            _ => {
+                self.emit_callee_load(name);
+                let ni = self.add_name(name);
+                let mask = self.compile_ordered_args(args, order, node_id)? | self.trivial_bind_bit(argc, node_id);
+                self.emit_call(argc, mask, ni, site, node_id, None)?;
+            }
+        }
+        Some(())
+    }
+
+    /// [`Self::compile_ordered_global_call`] の引数を仮引数の順に積み、`mut` の値かの印を返す（焼き入れた既定値は
+    /// [`Self::push_baked_defaults`] と同じく `mut` の値の扱い）。書き戻し先（#48）は位置引数だけを書いた順の番号で記録する
+    /// （位置引数は名前つき引数より前に書くので、仮引数の順に並べても番号は変わらない）。
+    fn compile_ordered_args(&mut self, args: &[CallArg], order: &[crate::ast::ArgSource], node_id: u32) -> Option<u32> {
+        if order.len() >= 30 {
+            bail("ordered-args", None);
+            return None;
+        }
+        self.record_wb_targets(node_id, args);
+        let mut mask = 0u32;
+        for (i, src) in order.iter().enumerate() {
+            match *src {
+                crate::ast::ArgSource::Written(j) => {
+                    let Some(e) = args.get(j as usize).map(|a| a.expr()) else {
+                        bail("ordered-args", None);
+                        return None;
+                    };
+                    if self.arg_is_mutable(e) {
+                        mask |= 1 << i;
+                    }
+                    self.compile_expr(e)?;
+                }
+                crate::ast::ArgSource::Baked(lit) => {
+                    let ci = self.add_const(const_lit_value(lit));
+                    self.emit(Op::Const(ci));
+                    mask |= 1 << i;
+                }
+            }
+        }
+        Some(mask)
+    }
+
     /// 型検査が焼き入れた既定値（`AstAnnotations::baked_defaults`・call_speed_plan.md 5-1）を、書いた引数の後ろに定数として積む。
     /// 返すのは（積んだ後の引数の数, `mut` の値かの印）。焼き入れた引数は `mut` の値と同じ扱い（一般の道で省いた既定値と同じ・
     /// `apply_shape`）。⚠ 印が `MASK_DISJOINT_INFO` などの上のビットに届く呼び出し（引数 30 個以上）には積まない。
@@ -449,12 +537,7 @@ impl Compiler {
         }
         let mut mask = mask;
         for (j, lit) in baked.iter().enumerate() {
-            let v = match *lit {
-                crate::ast::ConstLit::Int(n) => crate::interpreter::Value::Int(n),
-                crate::ast::ConstLit::Float(f) => crate::interpreter::Value::Float(f),
-                crate::ast::ConstLit::Bool(b) => crate::interpreter::Value::Bool(b),
-            };
-            let ci = self.add_const(v);
+            let ci = self.add_const(const_lit_value(*lit));
             self.emit(Op::Const(ci));
             mask |= 1 << (argc + j);
         }
@@ -499,5 +582,14 @@ impl Compiler {
         }
         self.emit(Op::AsyncSubmit(idx));
         Some(())
+    }
+}
+
+/// 文字どおりの既定値（`ConstLit`）の値（焼き入れた既定値を定数として積む・call_speed_plan.md 5-1 / 7-1）。
+fn const_lit_value(lit: crate::ast::ConstLit) -> crate::interpreter::Value {
+    match lit {
+        crate::ast::ConstLit::Int(n) => crate::interpreter::Value::Int(n),
+        crate::ast::ConstLit::Float(f) => crate::interpreter::Value::Float(f),
+        crate::ast::ConstLit::Bool(b) => crate::interpreter::Value::Bool(b),
     }
 }

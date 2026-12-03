@@ -748,6 +748,15 @@ impl Interpreter {
         span_idx: u32,
         call_span: Option<&Span>,
     ) -> Result<crate::vm::run::EnterCall, String> {
+        // 名前つき引数を型検査が決めた並びで位置引数にした呼び出し（call_speed_plan.md 7-1）は、release では並びを信じる。debug ビルドは
+        // 並びを決めたときの仮引数の名前と、実際に呼ぶ関数の仮引数の名前を突き合わせる（`trivial_bind_chunk` と同じ扱い）
+        debug_assert!(
+            self.annotations.arg_order(node_id).is_none_or(|(_, names)| {
+                names.len() == fv.params.len() && names.iter().zip(&fv.params).all(|(n, p)| *n == p.name)
+            }),
+            "AstAnnotations::arg_order of a call to '{}' does not match its parameters",
+            fv.name
+        );
         let (chunk, plain) = match self.trivial_bind_chunk(&fv, &buf[split..], 0, mut_mask) {
             Some(c) => (c, PLAIN_NO_BIND),
             None => match Self::plain_chunk(&fv, &self.annotations, &buf[split..], 0) {
@@ -1520,7 +1529,14 @@ impl Interpreter {
         let wants_copy = (skip == 1 && !params[0].mutable && recv_mut)
             || params[skip..].iter().zip(args.iter()).enumerate().any(|(i, (p, v))| Self::arg_wants_copy(p, v, arg_mut(i)));
         let disjoint = if wants_copy && mut_mask & crate::vm::op::MASK_DISJOINT_INFO != 0 && params.len() - skip < 30 {
-            self.annotations.disjoint_args(node_id)
+            // 引数が少ない呼び出しは、コンパイラが印を `mut_mask` に詰めている（表を引かない・call_speed_plan.md 7-2）
+            match crate::vm::op::packed_disjoint(mut_mask, args.len()) {
+                Some(d) => {
+                    debug_assert_eq!(d, self.annotations.disjoint_args(node_id) & ((1u32 << args.len()) - 1), "packed disjoint_args of node {node_id}");
+                    d
+                }
+                None => self.annotations.disjoint_args(node_id),
+            }
         } else {
             0
         };
