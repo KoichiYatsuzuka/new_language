@@ -130,6 +130,10 @@ pub fn call_py_module_fn(
     Err(unavailable("calling a Python function"))
 }
 
+pub fn py_next_item(_handle: &PyObjHandle) -> Result<Option<Value>, String> {
+    Err(unavailable("iterating a Python object"))
+}
+
 pub fn py_iter_next(_handle: &PyObjHandle) -> Result<Option<Value>, String> {
     Err(unavailable("iterating a Python object"))
 }

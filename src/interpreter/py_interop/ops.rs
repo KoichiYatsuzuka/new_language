@@ -158,6 +158,18 @@ pub fn py_iter_next(handle: &PyObjHandle) -> Result<Option<Value>, String> {
     })
 }
 
+/// `next(obj)` の CPython の物（open_bugs.md の #23）: 反復子（`__next__` を持つ・`PyIter_Check`）なら [`py_iter_next`] で 1 つ
+/// 取り出す（尽きたら `None`・`__next__` が出した `StopIteration` も尽きた扱い・CPython の `next` と同じ）。反復子でなければ
+/// CPython と同じ `TypeError: 'list' object is not an iterator`（`iter()` はしない）。
+/// ⚠ 以前は組み込みの `next` に CPython の物の腕が無く、`'object' object is not an iterator` になった（`for v in g` は回せた）。
+pub fn py_next_item(handle: &PyObjHandle) -> Result<Option<Value>, String> {
+    let is_iterator = with_py(|py| unsafe { ffi::PyIter_Check(handle.bind(py).as_ptr()) } != 0);
+    if !is_iterator {
+        return Err(format!("TypeError: '{}' object is not an iterator", py_type_name(handle)));
+    }
+    py_iter_next(handle)
+}
+
 /// `and` / `or` は Python の演算子メソッドに写せない（Arrow 側の誤り）。
 const NO_LOGICAL_BINOP: &str = "TypeError: cannot apply 'and'/'or' to Python objects via binop";
 

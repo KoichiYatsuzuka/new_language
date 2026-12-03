@@ -853,6 +853,12 @@ impl Interpreter {
                     (r, _) => r,
                 }
             }
+            // CPython の反復子（型を宣言していない Python の関数が返したジェネレータなど・open_bugs.md の #23）。要素は `for` と同じく
+            // Arrow の値にする。尽きたら CPython と同じ `StopIteration`（`default` があればそれ）
+            Value::PyObject(h) => match crate::interpreter::py_interop::py_next_item(&h)? {
+                Some(v) => Ok(v),
+                None => default.ok_or_else(|| "StopIteration".to_string()),
+            },
             other => Err(format!("TypeError: '{}' object is not an iterator", self.type_name(&other))),
         }
     }

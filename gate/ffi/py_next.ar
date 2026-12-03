@@ -1,0 +1,54 @@
+# py_next.ar — 型を宣言していない Python の反復子に `next()` を使える（CPython の `next` と同じ・open_bugs.md の #23）
+#
+# 反復子（`__next__` を持つ）なら 1 つ取り出し、要素は `for` と同じく Arrow の値になる。尽きたら `StopIteration`
+# （`default` があればそれ）、`__next__` が出したほかの例外はそのまま、反復子でなければ
+# `TypeError: 'list' object is not an iterator`（`iter()` はしない）。
+# ⚠ 以前は組み込みの `next` に CPython の物の腕が無く、`TypeError: 'object' object is not an iterator` だった
+#   （`for v in g` は回せた。`Iterator[T]` を宣言した関数の戻り値は open_bugs.md の #21 で Arrow のジェネレータに包むので使えた）。
+from ..lib.check import check, check_eq
+
+import[py] py_next_mod as pm
+
+# ジェネレータ: 取り出し・尽きたら StopIteration
+mut g = pm.gen()
+check_eq([next(g), next(g)], [1, "two"], "next of a Python generator")
+mut stopped = False
+try:
+    let v = next(g)
+except StopIteration as e:
+    stopped = True
+    check_eq(repr(e), "StopIteration()", "StopIteration as CPython")
+check(stopped, "an exhausted generator raises StopIteration")
+
+# default
+mut it = pm.from_list()
+check_eq([next(it), next(it, -1), next(it, -1)], [10, 20, -1], "next with a default")
+
+# 手書きの反復子（__next__ が StopIteration を出す）
+mut c = pm.Count()
+check_eq([next(c), next(c), next(c, 0)], [1, 2, 0], "a hand-written iterator")
+
+# __next__ が出したほかの例外はそのまま
+mut b = pm.Broken()
+mut broken = ""
+try:
+    let v = next(b, 0)
+except ValueError as e:
+    broken = str(e)
+check_eq(broken, "broken next", "an exception from __next__ propagates even with a default")
+
+# 反復子でない物
+mut xs = pm.a_list()
+mut not_iter = ""
+try:
+    let v = next(xs)
+except TypeError as e:
+    not_iter = str(e)
+check_eq(not_iter, "'list' object is not an iterator", "a Python list is not an iterator")
+
+# 関数の中（VM の関数の道）
+fn first_two(mut src: Any) -> list[Any]:
+    return [next(src), next(src)]
+
+mut g2 = pm.gen()
+check_eq(first_two(g2), [1, "two"], "next inside a function")
