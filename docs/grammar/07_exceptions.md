@@ -37,7 +37,7 @@ struct ExceptHandler {
 `ValueError` の派生を捕まえたとき。文言に元の例外を含める）。Arrow の例外・Python の組み込みの例外（同じ名前の Arrow の
 例外になる・2-1）は今までどおり `as e` で受けられます。
 
-**実行**（VM の `SetupTry` / `ExcMatch`）:
+**実行**（VM の例外の表〔`try` の本体の命令の範囲 → landing pad・`Chunk::try_ranges`〕と `ExcMatch`。本体は命令を持たないので、例外が起きなければ `try` の費用は 0）:
 1. `try` ボディを実行
 2. 例外が発生した場合 (`RAISE_SENTINEL` または `ExecResult::Raise`):
    - 各 `except` ハンドラを上から順に評価

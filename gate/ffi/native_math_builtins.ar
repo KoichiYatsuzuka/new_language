@@ -22,7 +22,13 @@ check("sqrt of an int", m.sq_int(49) == 7.0 and m.sq_int(2) == sqrt(2))
 check("exp / exp2 / exp10", m.grow(1.5) == exp(1.5) + exp2(1.5) + exp10(1.5) and m.ex10(3.0) == 1000.0)
 check("log / log2 / log10", m.logs(37.0) == log(37.0) + log2(37.0) + log10(37.0))
 check("abs of int / float", m.abs_i(-7) == 7 and m.abs_f(-2.5) == 2.5 and m.abs_f(-0.0) == 0.0)
-check("abs of the smallest int wraps", m.abs_i(-9223372036854775807 - 1) == -9223372036854775807 - 1)
+# いちばん小さい int の abs は 64 bit に入らない（VM と同じく OverflowError・open_bugs.md の #22。以前は折り返した）
+mut abs_min = ""
+try:
+    abs_min = str(m.abs_i(-9223372036854775807 - 1))
+except OverflowError as e:
+    abs_min = str(e)
+check("abs of the smallest int overflows", abs_min == "the result of abs() does not fit in `int` (64-bit)")
 check("special values", m.ex(-2000.0) == 0.0 and m.sq(0.0) == 0.0 and m.lg(1.0) == 0.0)
 
 let inf: float = 1e300 * 1e300
@@ -81,7 +87,7 @@ check_output([
     "exp / exp2 / exp10 OK",
     "log / log2 / log10 OK",
     "abs of int / float OK",
-    "abs of the smallest int wraps OK",
+    "abs of the smallest int overflows OK",
     "special values OK",
     "inf / nan pass through OK",
     "list of floats OK",

@@ -148,10 +148,12 @@ impl<'a> GenCtx<'a> {
             Expr::UnaryOp { op, operand } => {
                 let op_code = match op { UnaryOp::Neg => 0i32, UnaryOp::Not => 1, UnaryOp::BitNot => 2 };
                 let (v, vt) = self.gen_expr(operand);
-                // 数の `-x` / `~n` は命令 1 つ（speed_plan.md 2-14。VM と同じく `int` は折り返す）
+                // 数の `-x` / `~n` は命令 1 つ（speed_plan.md 2-14）。`int` の `-i64::MIN` は `OverflowError`（open_bugs.md の #22）
                 let (v, vt) = self.unbox_num(&v, vt);
+                if let (UnaryOp::Neg, Ty::Int) = (op, vt) {
+                    return (self.emit_checked_int("ssub", "0", &v, 6), Ty::Int);
+                }
                 let native = match (op, vt) {
-                    (UnaryOp::Neg, Ty::Int) => Some((format!("sub i64 0, {v}"), Ty::Int)),
                     (UnaryOp::Neg, Ty::Float) => Some((format!("fneg double {v}"), Ty::Float)),
                     (UnaryOp::BitNot, Ty::Int) => Some((format!("xor i64 {v}, -1"), Ty::Int)),
                     _ => None,
@@ -178,6 +180,17 @@ impl<'a> GenCtx<'a> {
             Expr::Attr { object, attr, node_id, .. } => {
                 // このモジュールの enum のメンバー（2-16）
                 if let Some(r) = self.emit_enum_member(object, attr) {
+                    return (r, Ty::Handle);
+                }
+                // CPython の物から読む属性: 箱のまま読んで宣言の型と照合する（VM の `CheckPyAttr`・open_bugs.md の #21）。
+                // ⚠ 数として直接読む道（宣言の型が `int` でも値は 64 bit に入らない Python の int でありうる）は使わない
+                if let Some(declared) = self.annotations.py_read(*node_id).map(|d| d.to_string()) {
+                    let (obj, ot) = self.gen_expr(object);
+                    let h = self.to_handle(&obj, ot);
+                    let (v, _) = self.emit_attr_read(&h, attr, None);
+                    let info = format!("{attr}\x1f{declared}");
+                    let ptr = self.str_const(info.as_bytes());
+                    let r = self.call_cb(CB_CHECK_PY_ATTR, &[format!("i64 {v}"), ptr, format!("i32 {}", info.len())]);
                     return (r, Ty::Handle);
                 }
                 // 番地で呼ぶ変種の本体の `self.f`（`mut self` を番地で受けた・7-14）: 検査なしで読む

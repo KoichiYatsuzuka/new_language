@@ -110,9 +110,9 @@ mod native_api;
 //    タスク 6.1）を引いて `TypeTag` とのずれを検査する。
 #[path = "interpreter/ops/mod.rs"]
 pub(crate) mod ops;
-pub(crate) use eval::FastBuiltin;
+pub(crate) use eval::{fast_len, FastBuiltin};
 pub(crate) use eval::{range_bounds, range_has};
-pub(crate) use classes::FastMethod;
+pub(crate) use classes::{method_fast_borrowed, FastMethod};
 #[path = "interpreter/py_interop.rs"]
 // ⚠ Python 相互運用（pyo3）。評価コアビルドでは同名スタブへ差し替える
 // （評価コア切り出し #2）。`Value::PyObject` の match アームが 10 箇所以上に散っているので、
@@ -252,6 +252,9 @@ pub(crate) type ClassIdMap<V> = HashMap<u32, V, FxBuildHasher>;
 /// 名前で引く表（クラスのメンバー・大域の変数など・speed_plan.md 2-16）。以前は既定の SipHash で、短い名前 1 つに 15〜20 ns かかり、
 /// trait の受け手の呼び出し・演算子のメソッド・enum のメンバー・例外の 1〜2 割を占めていた。
 pub type NameMap<V> = HashMap<String, V, ops::key_hash::NameBuildHasher>;
+
+/// [`NameMap`] に、入れた順の番号でも引けるようにしたもの（クラスの `const` のクラス変数・enum のメンバー・speed_plan.md 3-14）。
+pub type NameIndexMap<V> = indexmap::IndexMap<String, V, ops::key_hash::NameBuildHasher>;
 pub type NameSet = std::collections::HashSet<String, ops::key_hash::NameBuildHasher>;
 
 /// スコープ1段分の変数ストレージ（Phase R / R0）。
@@ -577,7 +580,7 @@ pub struct Interpreter {
     /// ファイル名 → ソース行リスト のマップ（トレースバックのコンテキスト抽出用）。
     pub(self) source_map: HashMap<String, Vec<String>>,
     /// 送出の箇所のファイル名の値と、行ごとの前後の 5 行（`raise_site_texts`・speed_plan.md 2-28）。
-    pub(self) raise_texts: std::cell::RefCell<HashMap<std::sync::Arc<str>, (Value, HashMap<usize, Rc<str>>)>>,
+    pub(self) raise_texts: std::cell::RefCell<HashMap<std::sync::Arc<str>, (Value, HashMap<usize, crate::shared_text::SharedText>)>>,
     /// 関数名のコールスタック（一般の道の呼び出しとジェネレータの再開だけ）。関数実行前後で push / pop される。
     /// 2 つ目は積んだときの `vm_frames.len()`（それより上の段は、この名前より内側の呼び出し）。
     ///
@@ -679,7 +682,7 @@ pub struct Interpreter {
     pub(self) trait_field_order: HashMap<String, Vec<(String, bool, String)>>,
     /// プロトコル名 → 必須メンバー名リスト（ProtocolDef 実行時に収集）。
     /// `is Protocol` 実行時チェックで使用する。
-    pub(self) protocol_required_members: HashMap<String, Vec<String>>,
+    pub(self) protocol_required_members: NameMap<Vec<String>>,
     /// ロード済みのネイティブ共有ライブラリ。キーは DLL の絶対パス。
     /// ライブラリはインタープリタの生存期間を通じて保持される（アンロードしない）。
     /// **コンパイル時展開の最中か**（設計書 §4.1 / タスク 3-4）。
@@ -725,9 +728,6 @@ pub struct Interpreter {
     /// copy_alloc_speed_plan.md 4-6）。VM の呼び出し命令が置き、束縛（`try_fast_bind`）が**並びの番地が同じときだけ**使う。
     /// 呼び出しを抜けると (0, 0) に戻る。
     pub(crate) pending_disjoint: (usize, u32),
-    /// クラスの番号ごとの、パーサが合成した `__init__` を呼ばずに格納する計画（native_object_access_plan.md 10-3・D-11）。
-    /// 初めて生成するときに作る（`None` = 直接格納しない）。`classes/instantiate.rs` の `auto_init_plan`。
-    pub(self) auto_inits: ClassIdMap<Option<Rc<crate::interpreter::classes::AutoInitPlan>>>,
     /// デバッガの状態 2 本（#67 で `debugger::DebugState` へ束ねた）。
     pub(self) dbg: debugger::DebugState,
     /// イベントループの状態 4 本（#67 で `event_loop::EventState` へ束ねた）。
@@ -862,7 +862,6 @@ impl Interpreter {
             native_classes: ClassIdMap::default(),
             readonly_fns: Rc::new(crate::readonly_fns::ReadonlyFns::default()),
             pending_disjoint: (0, 0),
-            auto_inits: ClassIdMap::default(),
             dbg: debugger::DebugState::default(),
             events: event_loop::EventState::new(el_data),
         }
@@ -962,11 +961,14 @@ impl Interpreter {
         if !matches!(crate::vm::op::TypeTag::of(type_ann), crate::vm::op::TypeTag::Other) {
             return FieldCheck::None;
         }
-        // 型引数つき（`list[int]` / `Union[...]` / `Box[int]`）は対象外。要素型まで見るのは
+        // 型引数つき（`list[int]` / `Union[...]` / `Box[int]`）は Arrow の格納では照合しない。要素型まで見るのは
         // 代入ごとには重く、`Box[int]` は実体化後のクラス名が `Box[int]` とは別なので
-        // 名前一致でも判定できない。
+        // 名前一致でも判定できない。宣言の型は、Python が書いた値の照合のために持つ（`FieldCheck::Typed`・#21）。
         if type_ann.contains('[') {
-            return FieldCheck::None;
+            return match crate::type_check::InferredType::from_ann(type_ann) {
+                Some(t) => FieldCheck::Typed(Rc::new(t)),
+                None => FieldCheck::None,
+            };
         }
         if let Some(req) = self.protocol_required_members.get(type_ann) {
             return FieldCheck::Protocol(req.clone().into());

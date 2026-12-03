@@ -28,7 +28,12 @@ pub(super) extern "C" fn ar_attr_blocks(parent_h: i64, n: i32, reqs: *const Attr
         return;
     }
     with_state_once(|s| {
-        let st = s.borrow();
+        // 状態も借りずに読む（speed_plan.md 5-1）。可変に借りられていれば全部空
+        // SAFETY: 読み終わるまで状態を書く者はいない（このコールバックは利用者のコードも、状態を書く関数も呼ばない）
+        let Ok(st) = (unsafe { s.try_borrow_unguarded() }) else {
+            clear(out);
+            return;
+        };
         if st.error.is_some() {
             clear(out);
             return;
@@ -89,7 +94,10 @@ fn num_field_ptr<const WRITE: bool>(obj_h: i64, name_ptr: *const u8, name_len: i
         return std::ptr::null_mut();
     }
     with_state_once(|s| {
-        let st = s.borrow();
+        // 状態も借りずに読む（speed_plan.md 5-1）。可変に借りられていれば空。⚠ インスタンスは借りる（書き込む番地を返すので、
+        // 誰も借りていないことを `try_borrow_mut` で確かめる）
+        // SAFETY: 読み終わるまで状態を書く者はいない（このコールバックは利用者のコードも、状態を書く関数も呼ばない）
+        let Ok(st) = (unsafe { s.try_borrow_unguarded() }) else { return std::ptr::null_mut() };
         if st.error.is_some() {
             return std::ptr::null_mut();
         }

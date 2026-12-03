@@ -419,6 +419,67 @@ impl<'a> GenCtx<'a> {
         (r, ret)
     }
 
+    /// 番号で呼ぶメソッドの呼び出しなら、その番号（受け手の静的な型が組み込みの値で、位置引数だけ・speed_plan.md 2-4）。
+    /// [`Self::emit_fast_method`] と [`Self::gen_fast_method_lit`] が同じ判定を使う。
+    fn fast_method_id(&self, key: &str, object: &Expr, args: &[CallArg]) -> Option<crate::interpreter::FastMethod> {
+        use crate::interpreter::FastMethod as M;
+        let id = M::from_name(key);
+        let positional = args.iter().all(|a| matches!(a, CallArg::Positional(_)));
+        (id != M::Other && positional && self.builtin_receiver(object)).then_some(id)
+    }
+
+    /// 番号で呼ぶメソッドの**文字列のリテラルの引数を評価せずに**渡す（`s.replace(",", ";")`・`CB_CALL_METHOD_FAST_LIT`・
+    /// speed_plan.md 2-29）。リテラルは箇所ごとの `{ セル, 番地, 長さ }` の大域（`ArStrLit`）の番地で渡し、コールバックがスレッドの
+    /// 定数表から借りる（周ごとにアリーナへ積まない）。評価の順は今までと同じ（引数 → 受け手。リテラルの評価に副作用は無い）。
+    /// 当てはまらなければ何も評価せずに `None`（`gen_call` が今までどおり評価する）。
+    pub(in crate::partial_compiler::llvm_codegen) fn gen_fast_method_lit(
+        &mut self,
+        func: &Expr,
+        args: &[CallArg],
+        site: CallSite<'_>,
+    ) -> Option<String> {
+        use crate::interpreter::FastMethod as M;
+        let Expr::Attr { object, attr, .. } = func else { return None };
+        let id = self.fast_method_id(attr, object, args)?;
+        // `append` はリストへの専用の道（`emit_fast_method`）・既定値を埋めた呼び出しは名前の道へ渡す分が違う・
+        // 受け手のクラスが分かるなら直接呼ぶ道（`gen_call`）
+        let has_lit = args.iter().any(|a| matches!(a.expr(), Expr::Str(_)));
+        if id == M::Append || args.len() > 2 || !has_lit || site.written != args.len() || self.receiver_class(object).is_some() {
+            return None;
+        }
+        let mut handles = Vec::with_capacity(args.len());
+        let mut lit_mask = 0u32;
+        for (i, a) in args.iter().enumerate() {
+            if let Expr::Str(s) = a.expr() {
+                handles.push(self.str_lit_arg(s));
+                lit_mask |= 1 << i;
+            } else {
+                let (v, vt) = self.gen_expr(a.expr());
+                handles.push(self.to_handle(&v, vt));
+            }
+        }
+        let (ov, ot) = self.gen_expr(object);
+        let oh = self.to_handle(&ov, ot);
+        let mask = self.method_mut_mask(object, args);
+        let arr = self.spill_handle_array(&handles, "margs");
+        Some(self.call_cb(CB_CALL_METHOD_FAST_LIT, &[
+            format!("i32 {}", id as i32), format!("i64 {oh}"), format!("ptr {arr}"), format!("i32 {}", handles.len()),
+            format!("i32 {mask}"), format!("i32 {lit_mask}"),
+        ]))
+    }
+
+    /// 文字列のリテラル `s` の `ArStrLit`（`{ セル, 番地, 長さ }`）を DLL の大域に置き、その番地を `i64` の定数式で返す。
+    fn str_lit_arg(&mut self, s: &str) -> String {
+        let ptr = self.str_const(s.as_bytes());
+        let name = format!("_ml{}", self.ic_ctr);
+        self.ic_ctr += 1;
+        self.str_globals.push_str(&format!(
+            "@{name} = internal global {{ i64, ptr, i64 }} {{ i64 0, {ptr}, i64 {} }}, align 8\n",
+            s.len()
+        ));
+        format!("ptrtoint (ptr @{name} to i64)")
+    }
+
     /// 受け手の静的な型が組み込みの値で、番号を持つメソッドの呼び出し（位置引数だけ）なら、番号で呼ぶ（speed_plan.md 2-4）。
     /// リストへの `append` は何も積まない専用のコールバック（数は箱に入れない）。当てはまらなければ何も出さずに `None`。
     fn emit_fast_method(
@@ -430,10 +491,7 @@ impl<'a> GenCtx<'a> {
         arg_exprs: &[(String, Ty)],
     ) -> Option<String> {
         use crate::interpreter::FastMethod as M;
-        let id = M::from_name(key);
-        if id == M::Other || !self.builtin_receiver(object) || args.iter().any(|a| !matches!(a, CallArg::Positional(_))) {
-            return None;
-        }
+        let id = self.fast_method_id(key, object, args)?;
         let is_list = matches!(self.value_ty(object), Some(crate::type_check::InferredType::ListOf(_)));
         if let (M::Append, true, [(v, vt)]) = (id, is_list, arg_exprs) {
             match vt {

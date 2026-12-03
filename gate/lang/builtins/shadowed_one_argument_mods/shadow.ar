@@ -1,0 +1,8 @@
+# shadowed_one_argument.ar が import する: モジュールの中の関数は、モジュールで定義した `abs` を呼ぶ
+fn abs(let x: int) -> int:
+    if x == 0:
+        raise ValueError("abs of the module")
+    return x * 100
+
+fn use(let x: int) -> list[int]:
+    return [abs(x), abs(3)]

@@ -5,7 +5,7 @@ use super::*;
 /// 値を捨てる（speed_plan.md 3-8）。数・真偽値・`None` は何も持たないので、`Value` を捨てる関数（`drop_in_place::<Value>`。
 /// 種類が多く大きいので腕に展開されず、数を捨てるだけでも呼び出しになる）を呼ばずに忘れる。ほかの種類は今までどおり捨てる。
 /// ⚠ 忘れてよいのは何も持たない種類だけ（`Rc` を持つ種類を忘れると漏れる）。種類を足すときは、この並びに入れるか確かめる。
-/// 文字列は `Rc<str>` だけを捨てる（数を 1 つ減らし、0 になったときだけ放す関数を呼ぶ・小さいのでその場に展開される）。
+/// 文字列は `SharedText` だけを捨てる（数を 1 つ減らし、0 になったときだけ放す関数を呼ぶ・小さいのでその場に展開される）。
 #[inline(always)]
 pub(crate) fn drop_value(v: Value) {
     match v {
@@ -334,13 +334,17 @@ pub(super) fn replace_top2(buf: &mut Vec<Value>, v: ScalarImg) {
 }
 
 /// int 型特化二項演算（plan A）。`apply_bin_fast` の (Int,Int) アームと同一意味論。
-/// Add/Sub/Mul と比較のみ対応（Div/Mod/Pow/bit・ゼロ除算しうる op は `None`＝汎用へ委譲）。
-#[inline(always)]
+/// ゼロ除算・64 bit に入らない結果・負のシフト量は `None`（汎用の `apply_binop` が誤りにする・文言を 1 か所に保つ・
+/// open_bugs.md の #22。以前は折り返した）。
+/// ⚠ debug ビルドでは展開しない: 展開した先（`run_normal` の命令の腕ごと）に `?` の一時の欄が積もり、ループの関数の枠が大きくなって、
+///   入れ子のジェネレータの再帰（`gate/lang/functions/recursion_limit.ar`）が上限 1000 より前にスタックを使い切った。
+#[cfg_attr(not(debug_assertions), inline(always))]
+#[cfg_attr(debug_assertions, inline(never))]
 pub(super) fn int_binop_specialized(x: i64, y: i64, op: &BinOp) -> Option<ScalarImg> {
     Some(match op {
-        BinOp::Add => ScalarImg::int(x + y),
-        BinOp::Sub => ScalarImg::int(x - y),
-        BinOp::Mul => ScalarImg::int(x * y),
+        BinOp::Add => ScalarImg::int(x.checked_add(y)?),
+        BinOp::Sub => ScalarImg::int(x.checked_sub(y)?),
+        BinOp::Mul => ScalarImg::int(x.checked_mul(y)?),
         // ゼロ除算は `None` を返して汎用パスへ委ねる。エラーメッセージ（`ZeroDivisionError: …` の
         // 3 種の文言）を `apply_binop` の一箇所に保つため、ここでは複製しない。
         BinOp::Div => {
@@ -353,7 +357,7 @@ pub(super) fn int_binop_specialized(x: i64, y: i64, op: &BinOp) -> Option<Scalar
             if y == 0 {
                 return None;
             }
-            ScalarImg::int(crate::interpreter::ops::py_floor_div(x, y))
+            ScalarImg::int(crate::interpreter::ops::py_floor_div(x, y)?)
         }
         BinOp::Mod => {
             if y == 0 {
@@ -364,7 +368,7 @@ pub(super) fn int_binop_specialized(x: i64, y: i64, op: &BinOp) -> Option<Scalar
         // 指数が非負なら整数冪、負なら float（`apply_binop` の Int/Int アームと同一）。
         BinOp::Pow => {
             if y >= 0 {
-                ScalarImg::int(x.pow(y as u32))
+                ScalarImg::int(crate::interpreter::ops::int_pow(x, y)?)
             } else {
                 ScalarImg::float((x as f64).powi(y as i32))
             }
@@ -372,8 +376,8 @@ pub(super) fn int_binop_specialized(x: i64, y: i64, op: &BinOp) -> Option<Scalar
         BinOp::BitAnd => ScalarImg::int(x & y),
         BinOp::BitOr => ScalarImg::int(x | y),
         BinOp::BitXor => ScalarImg::int(x ^ y),
-        BinOp::LShift => ScalarImg::int(x << y),
-        BinOp::RShift => ScalarImg::int(x >> y),
+        BinOp::LShift if y >= 0 => ScalarImg::int(crate::interpreter::ops::int_shl(x, y)?),
+        BinOp::RShift if y >= 0 => ScalarImg::int(crate::interpreter::ops::int_shr(x, y)),
         BinOp::Lt => ScalarImg::bool(x < y),
         BinOp::Gt => ScalarImg::bool(x > y),
         BinOp::LtEq => ScalarImg::bool(x <= y),
@@ -405,6 +409,65 @@ pub(super) fn float_binop_specialized(x: f64, y: f64, op: &BinOp) -> Option<Scal
     })
 }
 
+/// `Op::StrConcat(n)`（speed_plan.md 3-4）: 積み場の上の `n` 個の文字列を左からつなぐ。どれも文字列なら、先頭の文字列の後ろに残りの長さを
+/// 足した 1 つの文字列を 1 回で作る（先頭の箱に余白があればそこへ書き足す・`SharedText::join`）。文字列でない値があれば `+` を左から
+/// 順に行う（`apply_binop_dyn`・同じ値・同じ誤り。違うのは、誤りのとき後ろの部分も評価済みであることだけ）。
+/// ⚠ `#[inline(never)]`（`exec_op` の腕に重い本体を置かない）。
+#[inline(never)]
+pub(super) fn str_concat_op(interp: &mut Interpreter, buf: &mut Vec<Value>, n: usize) -> Result<(), String> {
+    let at = buf.len() - n;
+    let parts = &buf[at..];
+    if let [Value::Str(head), rest @ ..] = parts {
+        let mut added = 0;
+        for p in rest {
+            match p {
+                Value::Str(t) => added += t.len(),
+                _ => return str_concat_slow(interp, buf, at),
+            }
+        }
+        let joined = crate::shared_text::SharedText::join(Some(head), added, |w| {
+            for p in rest {
+                if let Value::Str(t) = p {
+                    w.push(t);
+                }
+            }
+        });
+        buf.truncate(at);
+        buf.push(Value::Str(joined));
+        return Ok(());
+    }
+    str_concat_slow(interp, buf, at)
+}
+
+/// `Op::StrAppendLocal`（speed_plan.md 3-4）: pop した右辺を欄 `at` の文字列の後ろへ足す。どちらかが文字列でなければ、欄の値と右辺の
+/// 汎用の `+`（`apply_bin_fast`・`s = s + 右辺` と同じ値・同じ誤り）。⚠ `#[inline(never)]`（`exec_op` の腕に重い本体を置かない）。
+#[inline(never)]
+pub(super) fn str_append_local_op(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize) -> Result<(), String> {
+    let rhs = buf.pop().expect("the right-hand side");
+    if let (Value::Str(cur), Value::Str(add)) = (&buf[at], &rhs) {
+        let joined = crate::interpreter::ops::text::concat2(cur, add);
+        buf[at] = Value::Str(joined);
+        return Ok(());
+    }
+    let cur = buf[at].clone();
+    let v = apply_bin_fast(interp, &BinOp::Add, cur, rhs)?;
+    buf[at] = v;
+    Ok(())
+}
+
+/// [`str_concat_op`] の文字列でない値があったときの道: `buf[at..]` を `+` で左から順に。
+#[cold]
+fn str_concat_slow(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize) -> Result<(), String> {
+    let mut parts = buf.drain(at..);
+    let mut acc = parts.next().expect("at least one part");
+    let rest: Vec<Value> = parts.collect();
+    for v in rest {
+        acc = interp.apply_binop_dyn(&BinOp::Add, acc, v)?;
+    }
+    buf.push(acc);
+    Ok(())
+}
+
 /// int/float の算術・順序比較を高速パスで処理し、それ以外は `apply_binop_dyn` へ委譲する。
 /// 高速パスは `apply_binop` の該当アームと同一セマンティクス。
 #[inline]
@@ -416,15 +479,16 @@ pub(super) fn apply_bin_fast(
 ) -> Result<Value, String> {
     use Value::{Float, Int};
     let r = match (op, &a, &b) {
-        (BinOp::Add, Int(x), Int(y)) => Int(*x + *y),
+        // ⚠ int の加減乗は 64 bit に入るときだけ（入らなければ汎用の道が `OverflowError`・open_bugs.md の #22）
+        (BinOp::Add, Int(x), Int(y)) if x.checked_add(*y).is_some() => Int(*x + *y),
         (BinOp::Add, Float(x), Float(y)) => Float(*x + *y),
         (BinOp::Add, Int(x), Float(y)) => Float(*x as f64 + *y),
         (BinOp::Add, Float(x), Int(y)) => Float(*x + *y as f64),
-        (BinOp::Sub, Int(x), Int(y)) => Int(*x - *y),
+        (BinOp::Sub, Int(x), Int(y)) if x.checked_sub(*y).is_some() => Int(*x - *y),
         (BinOp::Sub, Float(x), Float(y)) => Float(*x - *y),
         (BinOp::Sub, Int(x), Float(y)) => Float(*x as f64 - *y),
         (BinOp::Sub, Float(x), Int(y)) => Float(*x - *y as f64),
-        (BinOp::Mul, Int(x), Int(y)) => Int(*x * *y),
+        (BinOp::Mul, Int(x), Int(y)) if x.checked_mul(*y).is_some() => Int(*x * *y),
         (BinOp::Mul, Float(x), Float(y)) => Float(*x * *y),
         (BinOp::Mul, Int(x), Float(y)) => Float(*x as f64 * *y),
         (BinOp::Mul, Float(x), Int(y)) => Float(*x * *y as f64),
@@ -468,5 +532,35 @@ pub(super) fn truthy_fast(interp: &mut Interpreter, v: &Value) -> Result<bool, S
     match v {
         Value::Bool(b) => Ok(*b),
         _ => interp.eval_truthy(v),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 連結の連なり（`Op::StrConcat`）と `s += <str>`（`Op::StrAppendLocal`・speed_plan.md 3-4）: 文字列ならつなぎ、文字列でない値が
+    /// 来たら `+` を左から順に行う（型検査を通った Arrow のコードからは届かない道なので、ここで直接確かめる）。
+    #[test]
+    fn string_concatenation_falls_back_to_plus() {
+        let mut interp = Interpreter::new();
+        let mut buf = vec![Value::str("x"), Value::str("ü"), Value::str("z")];
+        str_concat_op(&mut interp, &mut buf, 3).unwrap();
+        assert!(matches!(&buf[..], [Value::Str(t)] if &**t == "xüz"), "{buf:?}");
+        // 文字列でない値: 同じ誤り
+        let want = interp.apply_binop_dyn(&BinOp::Add, Value::str("a"), Value::Int(1)).unwrap_err();
+        let mut buf = vec![Value::str("a"), Value::Int(1), Value::str("b")];
+        assert_eq!(str_concat_op(&mut interp, &mut buf, 3).unwrap_err(), want);
+        // `+` が通る値なら同じ値（int + int + int）
+        let mut buf = vec![Value::Int(1), Value::Int(2), Value::Int(3)];
+        str_concat_op(&mut interp, &mut buf, 3).unwrap();
+        assert!(matches!(&buf[..], [Value::Int(6)]), "{buf:?}");
+        // `s += <str>`: 欄の文字列へ足す。欄が文字列でなければ汎用の `+`
+        let mut buf = vec![Value::str("ab"), Value::str("c")];
+        str_append_local_op(&mut interp, &mut buf, 0).unwrap();
+        assert!(matches!(&buf[..], [Value::Str(t)] if &**t == "abc"), "{buf:?}");
+        let mut buf = vec![Value::Int(1), Value::str("c")];
+        let want = interp.apply_binop_dyn(&BinOp::Add, Value::Int(1), Value::str("c")).unwrap_err();
+        assert_eq!(str_append_local_op(&mut interp, &mut buf, 0).unwrap_err(), want);
     }
 }

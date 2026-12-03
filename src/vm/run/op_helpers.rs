@@ -1,6 +1,7 @@
 // vm/run/op_helpers.rs — `exec_op` から呼ぶ、まれな命令・遅い経路の本体。
 
 use super::*;
+use crate::vm::chunk::TupleDecl;
 
 /// 停止位置 `ip` の時点で「もう宣言されている」ローカル slot を返す（#1・デバッガ表示用）。
 ///
@@ -32,7 +33,7 @@ pub(super) fn declared_slots(chunk: &Chunk, ip: usize) -> Vec<bool> {
             | Op::StoreLocalFromIdent(s, _)
             | Op::StoreLocalImplicit(s, _)
             | Op::ListAppendLocal(s) => *s as usize,
-            Op::ForIter(_, target, _) | Op::ForRange(_, target, _) => *target as usize,
+            Op::ForIter(_, target, _) | Op::ForIterPair(_, target, _) | Op::ForRange(_, target, _) => *target as usize,
             _ => continue,
         };
         if let Some(d) = declared.get_mut(slot) {
@@ -380,6 +381,16 @@ pub(super) fn let_tuple(
     v: Value,
 ) -> Result<(), String> {
     let decl = &chunk.tuple_decls[idx as usize];
+    // 数・文字列などだけの組で数も合えば、写しても同じ値で凍らせる物も無いので、そのまま束縛する（3-7・値の並びを作らない）
+    if let (true, Value::Tuple(t)) = (decl.exact, &v) {
+        let values = t.all_values();
+        if values.len() == decl.targets.len() && values.iter().all(Interpreter::is_plain_scalar) {
+            for (i, val) in values.iter().enumerate() {
+                store_tuple_part(decl, buf, base, cells, i, val.clone());
+            }
+            return Ok(());
+        }
+    }
     let share = decl.share.shares(interp, &chunk.names);
     if decl.slots.is_empty() {
         // 最上位の宣言文: スコープへ宣言する（「既に宣言済み」検査もそちらが行う）。
@@ -387,13 +398,44 @@ pub(super) fn let_tuple(
         return Ok(());
     }
     for (i, val) in interp.let_tuple_values(&decl.targets, v, share)? {
-        if let Some(slot) = decl.slots[i] {
-            buf[base + slot as usize] = val;
-        } else if let Some(cell) = decl.cells[i] {
-            *cells[cell as usize].borrow_mut() = val;
-        }
+        store_tuple_part(decl, buf, base, cells, i, val);
     }
     Ok(())
+}
+
+/// 分解した `i` 番目の値を束縛先（欄かセル・`_` なら捨てる）へ入れる。
+#[inline(always)]
+fn store_tuple_part(decl: &TupleDecl, buf: &mut [Value], base: usize, cells: &[Rc<RefCell<Value>>], i: usize, val: Value) {
+    if let Some(slot) = decl.slots[i] {
+        set_slot(&mut buf[base + slot as usize], val);
+    } else if let Some(cell) = decl.cells[i] {
+        *cells[cell as usize].borrow_mut() = val;
+    }
+}
+
+/// `Op::LetTupleParts` の本体（speed_plan.md 3-7）。
+#[inline(never)]
+pub(super) fn let_tuple_parts(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    cells: &[Rc<RefCell<Value>>],
+    idx: u32,
+    n: u16,
+) -> Result<(), String> {
+    let split = buf.len() - n as usize;
+    if buf[split..].iter().all(Interpreter::is_plain_scalar) {
+        let decl = &chunk.tuple_decls[idx as usize];
+        for i in (0..n as usize).rev() {
+            let val = buf.pop().expect("the parts are on the stack");
+            store_tuple_part(decl, buf, base, cells, i, val);
+        }
+        return Ok(());
+    }
+    let parts = buf.split_off(split);
+    let tuple = interp.vm_build_tuple(parts);
+    let_tuple(interp, chunk, buf, base, cells, idx, tuple)
 }
 
 /// `Op::DeclareGlobal` の本体（#10-c）。ツリーウォークと同じ `vm_declare_global` へ委譲する。

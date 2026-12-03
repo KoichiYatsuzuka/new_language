@@ -9,7 +9,7 @@ use crate::ast::{
 };
 use crate::interpreter::Value;
 
-use crate::vm::op::Op;
+use crate::vm::op::{Op, Operand};
 use super::*;
 
 
@@ -249,6 +249,41 @@ impl Compiler {
             crate::type_check::InferredType::Int => Some("int"),
             crate::type_check::InferredType::Float => Some("float"),
             _ => None,
+        }
+    }
+
+    /// 文字列の連結の連なり（`a + "#" + str(n)`・f 文字列）の部分を左から並べる（speed_plan.md 3-4）。`e` 自身が連なりでなければ空。
+    /// 連なりは `+` の両辺がどれも静的に `str`（リテラルか、型検査が `str` を焼いた式）の `+` だけをたどる。
+    /// ⚠ 型は最適化のヒント（`Op::StrConcat` は文字列でない値が来ても `+` を左から順に行う）。
+    pub(super) fn str_concat_leaves<'e>(&self, e: &'e Expr) -> Vec<&'e Expr> {
+        fn walk<'e>(c: &Compiler, e: &'e Expr, out: &mut Vec<&'e Expr>) {
+            match e {
+                Expr::BinOp { op: BinOp::Add, left, right, .. } if c.static_str(left) && c.static_str(right) => {
+                    walk(c, left, out);
+                    walk(c, right, out);
+                }
+                e => out.push(e),
+            }
+        }
+        let mut out = Vec::new();
+        if let Expr::BinOp { op: BinOp::Add, left, right, .. } = e {
+            if self.static_str(left) && self.static_str(right) {
+                walk(self, e, &mut out);
+            }
+        }
+        out
+    }
+
+    /// 式の静的な型が `str` か（文字列のリテラル・型検査が `str` を焼いた式・その連結）。
+    pub(super) fn static_str(&self, e: &Expr) -> bool {
+        match e {
+            Expr::Str(_) => true,
+            Expr::BinOp { op: BinOp::Add, left, right, .. } => self.static_str(left) && self.static_str(right),
+            e => e
+                .node_id()
+                .filter(|n| *n != 0)
+                .and_then(|n| self.annotations.resolved_type(n))
+                .is_some_and(|t| matches!(t, crate::type_check::InferredType::Str)),
         }
     }
 
@@ -496,6 +531,142 @@ impl Compiler {
         // それまでは `LoadGlobal; LoadGlobal; IntBinSS` の 3 命令に落ちており、
         // 同じループが fn の中より **2.3〜2.5x 遅かった**（`bench_toplevel_loop.ar`）。
         self.try_emit_bin_fused_global(left, right, op, node_id)
+    }
+
+    /// 命令が借りて読む場所（[`Operand`]・speed_plan.md 3-14）: 局所変数か定数なら、その場所（何も出さない）。ほかは `None`。
+    pub(super) fn direct_operand(&mut self, e: &Expr) -> Option<Operand> {
+        if let Some(slot) = self.as_local(e) {
+            return Some(Operand::Local(slot));
+        }
+        let value = match e {
+            Expr::Str(s) => Value::Str(s.clone()),
+            Expr::None => Value::None,
+            e => Self::as_const_lit(e)?,
+        };
+        // 定数の番号が収まらない巨大な関数は積む
+        let at = u16::try_from(self.chunk.consts.len()).ok()?;
+        self.add_const(value);
+        Some(Operand::Const(at))
+    }
+
+    /// `e` が [`Operand::Member`] で読める式（`大域の名前.属性`）なら、名前と属性（何も出さない）。
+    fn member_parts<'a>(&self, e: &'a Expr) -> Option<(&'a str, &'a str)> {
+        match e {
+            // ⚠ CPython の物から読んで照合する属性（#21）は `CheckPyAttr` を通すので、ここでは読まない
+            Expr::Attr { object, attr, node_id, .. } if self.annotations.py_read(*node_id).is_none() => {
+                Some((self.load_global_name(object)?, attr))
+            }
+            _ => None,
+        }
+    }
+
+    /// [`Self::direct_operand`] か、`大域の名前.属性`（`Operand::Member`）。⚠ 後者は読むのに失敗しうるので、書いた順に読めるところで
+    /// だけ使う。
+    fn last_operand(&mut self, e: &Expr) -> Option<Operand> {
+        if let Some((name, attr)) = self.member_parts(e) {
+            let at = u16::try_from(self.chunk.global_members.len()).ok()?;
+            let global = self.add_global_ref(name);
+            let attr = self.add_name(attr);
+            self.chunk.global_members.push(crate::vm::chunk::GlobalMember {
+                global,
+                attr,
+                class_id: Default::default(),
+                at: Default::default(),
+            });
+            return Some(Operand::Member(at));
+        }
+        self.direct_operand(e)
+    }
+
+    /// 識別子の読みが `LoadGlobal` になるなら、その名前（何も出さない）。
+    /// ⚠⚠ `compile_expr` の `Expr::Ident` の腕と同じ順・同じ判定に保つこと（違えば別の記憶域を読む）。分からない形は `None`
+    ///   （融合しない側）に倒す。
+    fn load_global_name<'a>(&self, e: &'a Expr) -> Option<&'a str> {
+        let Expr::Ident { name, res, .. } = e else { return None };
+        let elsewhere = self.mode.is_debug_repl()
+            || self.is_unbound_local(name)
+            || self.cells.contains_key(name)
+            || self.statics.contains_key(name)
+            || self.released_for_targets.contains(name)
+            || Self::as_const_lit(e).is_some();
+        let global = match res {
+            Resolution::Local(_) => false,
+            Resolution::Global(_) => true,
+            Resolution::Unresolved => !self.slots.contains_key(name) && !self.reads_by_name() && name != "Self",
+        };
+        (!elsewhere && global).then_some(name)
+    }
+
+    /// `==` / `!=` / `in` / `not in` を [`Op::Test`] として出せれば出して `true`（speed_plan.md 3-14）。ほかの演算子と、型が `int` /
+    /// `float` に決まった比較（`specialized_bin_kind`・内側のループが扱う）は何も出さずに `false`。
+    /// `pending` は `compile_expr` と同じ（この式を評価するときの積み場の深さ）。
+    pub(super) fn try_emit_test(&mut self, left: &Expr, right: &Expr, op: &BinOp, node_id: u32, pending: Option<u16>) -> Option<bool> {
+        if !matches!(op, BinOp::Eq | BinOp::NotEq | BinOp::In | BinOp::NotIn)
+            || self.specialized_bin_kind(op, node_id, left, right).is_some()
+        {
+            return Some(false);
+        }
+        // 左を積まずに右の後で読むのは、右の評価が局所変数を束縛し直せないときだけ（`大域.属性` は、右も積まずに読むときだけ）
+        // ⚠ 番号が収まらない巨大な関数では、右を積まずに読めるとは限らない
+        let fits = |n: usize| n < usize::from(u16::MAX);
+        let right_is_direct = fits(self.chunk.consts.len() + 1)
+            && fits(self.chunk.global_members.len() + 1)
+            && (self.as_local(right).is_some()
+                || self.member_parts(right).is_some()
+                || matches!(right, Expr::Str(_) | Expr::None)
+                || Self::as_const_lit(right).is_some());
+        let a = if right_is_direct {
+            self.last_operand(left)
+        } else if Self::may_rebind_locals(right) {
+            None
+        } else {
+            self.direct_operand(left)
+        };
+        if a.is_none() {
+            self.pending = pending;
+            self.compile_expr(left)?;
+        }
+        let b = self.last_operand(right);
+        if b.is_none() {
+            self.pending = pending.map(|d| d + a.is_none() as u16);
+            self.compile_expr(right)?;
+        }
+        self.emit(Op::Test(op.clone(), a.unwrap_or(Operand::Stack), b.unwrap_or(Operand::Stack)));
+        Some(true)
+    }
+
+    /// `x is T` / `x is not T` を出す（結果の真偽値を積む）。`at` は値の場所。
+    pub(super) fn emit_type_test(&mut self, at: Operand, type_name: &str, negated: bool) {
+        let name = self.add_name(type_name);
+        let idx = self.chunk.type_tests.len() as u32;
+        self.chunk.type_tests.push(crate::interpreter::ops::type_test::TypeTest::new(name, negated));
+        self.emit(Op::IsType(at, idx));
+    }
+
+    /// `match` の `case <式>:` の照合 `subject == 式` を出す（結果の真偽値を積む）。`subject` は値を入れた一時の欄。文と式の `match` が
+    /// 共有する。
+    /// 整数・小数のリテラルなら型特化の命令にする（内側のループが扱う・speed_plan.md 3-14。値の種類が違えば今までと同じ比較）。
+    pub(super) fn emit_case_test(&mut self, subject: u16, pattern: &Expr) -> Option<()> {
+        match Self::as_const_lit(pattern) {
+            Some(v @ Value::Int(_)) => {
+                let c = self.add_const(v);
+                self.emit(Op::IntBinLC(subject, c, BinOp::Eq));
+                return Some(());
+            }
+            Some(v @ Value::Float(_)) => {
+                let c = self.add_const(v);
+                self.emit(Op::FloatBinLC(subject, c, BinOp::Eq));
+                return Some(());
+            }
+            _ => {}
+        }
+        let b = self.last_operand(pattern);
+        if b.is_none() {
+            self.compile_expr(pattern)?;
+        }
+        // 一時の欄はパターンの評価で変わらない（名前が無い）
+        self.emit(Op::Test(BinOp::Eq, Operand::Local(subject), b.unwrap_or(Operand::Stack)));
+        Some(())
     }
 
     /// 式が **`LoadGlobal` に落ちる読み**なら、その名前を返す（**副作用なし**・#70）。

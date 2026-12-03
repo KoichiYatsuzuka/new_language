@@ -21,8 +21,8 @@
 // ```
 //
 // ⚠ **命令を消すとインデックスがずれるので、コード索引を持つ op を全て再マップする必要がある**。
-// 再マップ対象は「飛び先を持つ op」だけではない: `ForIter` の exit_ip と `SetupTry` の
-// handler_ip も**コード索引**なので、漏らすと例外ハンドラやループ脱出が壊れる。
+// 再マップ対象は「飛び先を持つ op」だけではない: `ForIter` の exit_ip と、例外の表（`Chunk::try_ranges`・`try` の本体の範囲と
+// landing pad・speed_plan.md 3-12）も**コード索引**なので、漏らすと例外ハンドラやループ脱出が壊れる。
 // 新しくコード索引を持つ op を足したら **`code_target_mut` に登録すること**（唯一の窓口）。
 // ⚠ 忘れてもテストも例題も通ってしまう（#27-d: `StaticInit` の飛び先を忘れた実例）。
 //
@@ -45,7 +45,7 @@ const MAX_PASSES: usize = 8;
 /// コード索引を持つ op を一箇所に集約するための関数。飛び先の書き換えは必ずここを通す。
 ///
 /// ⚠⚠ **`match` は exhaustive**（#87）。`_ => None` だった頃は
-/// **op を足しても何も強制されず**、`ForIter` の exit・`SetupTry` の handler・
+/// **op を足しても何も強制されず**、`ForIter` の exit・（以前の）`SetupTry` の handler・
 /// `StaticInit` の after を登録し忘れても **テストも例題も通ってしまった**（#27-d が実例）。
 /// ⇒ 今は op を足すとここが止まり、「**この op は飛び先を持つのか**」を必ず決めさせられる。
 /// ⚠ **`_` を書き足してこの仕掛けを無効化しないこと。** 持たないなら列挙側へ足す。
@@ -62,10 +62,11 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::JumpIfFalse(t)
         | Op::JumpIfFalseOrPop(t)
         | Op::JumpIfTrueOrPop(t)
-        | Op::SetupTry(t)
         => Some(t),
         Op::StaticInit(_, t) => Some(t),
         Op::ForIter(_, _, t) => Some(t),
+        Op::ForIterPair(_, _, t) => Some(t),
+        Op::DictItems(t) => Some(t),
         Op::ForRange(_, _, t) => Some(t),
         // ── コード索引を持たない op ──
         // ⚠⚠ **`_` を書かない**。op を足すとここが止まり、
@@ -79,6 +80,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::MetaInfo(_)
         | Op::Nil
         | Op::LoadLocal(_)
+        | Op::TakeLocal(_)
         | Op::LoadGlobal(_, _)
         | Op::StoreGlobal(_, _)
         | Op::StoreName(_)
@@ -101,6 +103,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::Bin(_)
         | Op::BinLocalLocal(_, _, _)
         | Op::BinLocalConst(_, _, _)
+        | Op::Test(_, _, _)
         | Op::IntBinLL(_, _, _)
         | Op::IntBinLC(_, _, _)
         | Op::IntBinGG(_, _, _)
@@ -117,22 +120,27 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::CallMethodLocal(_, _, _, _, _, _)
         | Op::GetAttrLocal(_, _, _)
         | Op::GetAttrLocal2(_, _, _)
-        | Op::IsType(_)
+        | Op::IsType(_, _)
         | Op::MustBe(_, _)
         | Op::Cast(_)
         | Op::CallBuiltin(_, _, _)
+        | Op::CallBuiltin1(_, _, _)
         | Op::CallType(_, _, _, _, _)
         | Op::GetIter
         | Op::GetIterChecked(_)
         | Op::ForRangePrep(_, _)
         | Op::CheckPyRead(_)
+        | Op::CheckPyAttr(..)
+        | Op::StrConcat(_)
+        | Op::StrAppendLocal(_)
         | Op::Call(_, _, _, _, _)
         | Op::CallLocal(_, _, _, _, _, _)
         | Op::CallGlobal(_, _, _, _, _, _)
         | Op::CallMethod(_, _, _, _, _)
         | Op::Return
         | Op::ReturnNil
-        | Op::PopTry
+        | Op::EndHandling
+        | Op::SaveStackLen(_)
         | Op::Raise(_)
         | Op::Reraise
         | Op::Dup
@@ -149,6 +157,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::EnumDef(_)
         | Op::UnpackTuple(_, _)
         | Op::LetTuple(_)
+        | Op::LetTupleParts(_, _)
         | Op::FreezeVar(_, _)
         | Op::EventSubscribe(_, _)
         | Op::EventUnsubscribe
@@ -184,19 +193,26 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
 /// **同じ写像で一緒に詰め直す**。呼び出し側が行テーブルを持たない場合は空スライスでよい。
 #[cfg(test)]
 pub fn optimize(code: &mut Vec<Op>, stmt_spans: &mut Vec<u32>) {
-    optimize_with(code, stmt_spans, &mut Vec::new());
+    optimize_with(code, stmt_spans, &mut [], &mut []);
 }
 
-/// [`optimize`] に、命令の位置を鍵に持つ副表（`Chunk::implicit_for_targets`・(位置, 値)）を足したもの。命令を消すと
-/// 位置がずれるので、`stmt_spans` と同じ写像で位置を書き換える（鍵の命令は `ForIter` で、消されない）。
-pub fn optimize_with(code: &mut Vec<Op>, stmt_spans: &mut Vec<u32>, ip_keyed: &mut Vec<(u32, u32)>) {
+/// [`optimize`] に、命令の位置を鍵に持つ副表（`Chunk::implicit_for_targets`・`Chunk::bare_stmt_starts`・(位置, 値)）を足したもの。
+/// 命令を消すと位置がずれるので、`stmt_spans` と同じ写像で位置を書き換える。
+/// `try_ranges`（例外の表・speed_plan.md 3-12）の本体の範囲と landing pad も同じ写像で書き換える（landing pad は飛び先と同じく
+/// 無条件 `JUMP` を短絡する）。
+pub fn optimize_with(
+    code: &mut Vec<Op>,
+    stmt_spans: &mut Vec<u32>,
+    ip_keyed: &mut [&mut Vec<(u32, u32)>],
+    try_ranges: &mut [super::chunk::TryRange],
+) {
     debug_assert!(
         stmt_spans.is_empty() || stmt_spans.len() == code.len(),
         "stmt_spans は code と 1:1 か空のいずれかであること"
     );
     for _ in 0..MAX_PASSES {
-        let collapsed = collapse_jump_chains(code);
-        let removed = remove_jumps_to_next(code, stmt_spans, ip_keyed);
+        let collapsed = collapse_jump_chains(code, try_ranges);
+        let removed = remove_jumps_to_next(code, stmt_spans, ip_keyed, try_ranges);
         if !collapsed && !removed {
             break;
         }
@@ -205,10 +221,10 @@ pub fn optimize_with(code: &mut Vec<Op>, stmt_spans: &mut Vec<u32>, ip_keyed: &m
 
 /// `JUMP a` の飛び先が無条件 `JUMP b` なら `b` へ直接向ける（推移的に追う）。
 ///
-/// 条件付きジャンプ・`ForIter` の exit・`SetupTry` のハンドラ入口についても、
+/// 条件付きジャンプ・`ForIter` の exit・例外の表の landing pad についても、
 /// 飛び先が無条件 `JUMP` なら同様に短絡してよい（`Jump` はスタックに触れないため、
 /// 途中を飛ばしても観測される状態は同じ）。
-fn collapse_jump_chains(code: &mut [Op]) -> bool {
+fn collapse_jump_chains(code: &mut [Op], try_ranges: &mut [super::chunk::TryRange]) -> bool {
     let n = code.len();
     // 各索引の「最終的な飛び先」を先に求めてから書き戻す（借用の都合と、
     // 途中結果を読んで結論が変わるのを避けるため）。
@@ -237,11 +253,24 @@ fn collapse_jump_chains(code: &mut [Op]) -> bool {
             }
         }
     }
+    for r in try_ranges.iter_mut() {
+        if let Some(&dest) = final_target.get(r.handler as usize) {
+            if dest != r.handler {
+                r.handler = dest;
+                changed = true;
+            }
+        }
+    }
     changed
 }
 
 /// `i: JUMP i+1`（次命令へ跳ぶだけ）を除去し、全てのコード索引と行テーブルを詰め直す。
-fn remove_jumps_to_next(code: &mut Vec<Op>, stmt_spans: &mut Vec<u32>, ip_keyed: &mut [(u32, u32)]) -> bool {
+fn remove_jumps_to_next(
+    code: &mut Vec<Op>,
+    stmt_spans: &mut Vec<u32>,
+    ip_keyed: &mut [&mut Vec<(u32, u32)>],
+    try_ranges: &mut [super::chunk::TryRange],
+) -> bool {
     let n = code.len();
     let remove: Vec<bool> = code
         .iter()
@@ -300,9 +329,17 @@ fn remove_jumps_to_next(code: &mut Vec<Op>, stmt_spans: &mut Vec<u32>, ip_keyed:
         }
     }
     // 位置を鍵に持つ副表も同じ写像で（順序は保たれる: 写像は単調）
-    for (at, _) in ip_keyed.iter_mut() {
+    for (at, _) in ip_keyed.iter_mut().flat_map(|table| table.iter_mut()) {
         if let Some(&mapped) = new_idx.get(*at as usize) {
             *at = mapped;
+        }
+    }
+    // 例外の表: 範囲の両端（`end` はコード終端を指しうる・`new_idx` は n+1 個）と landing pad
+    for r in try_ranges.iter_mut() {
+        for at in [&mut r.start, &mut r.end, &mut r.handler] {
+            if let Some(&mapped) = new_idx.get(*at as usize) {
+                *at = mapped;
+            }
         }
     }
     *code = out;
@@ -346,12 +383,13 @@ mod tests {
         assert!(matches!(code[2], Op::Jump(0)));
     }
 
-    /// **コード索引を持つのは飛び先だけではない**: `ForIter` の exit と `SetupTry` の
-    /// ハンドラ入口も再マップされること（漏らすとループ脱出・例外ハンドラが壊れる）。
+    /// **コード索引を持つのは飛び先だけではない**: `ForIter` の exit と例外の表（`try` の本体の範囲と landing pad・
+    /// speed_plan.md 3-12）も再マップされること（漏らすとループ脱出・例外ハンドラが壊れる）。
     #[test]
-    fn remaps_for_iter_exit_and_setup_try_handler() {
+    fn remaps_for_iter_exit_and_try_ranges() {
+        use crate::vm::chunk::{TryDepth, TryRange};
         let mut code = vec![
-            Op::SetupTry(6),       // 0 → ハンドラは索引 6
+            Op::Nil,               // 0
             Op::ForIter(0, 1, 6),  // 1 → 脱出先は索引 6
             // ⚠⚠ `StaticInit` の第 2 引数は**飛び先**（#27-d で登録し忘れた実例）。
             // ここに入れる前は、`code_target_mut` から `StaticInit` を外しても
@@ -362,9 +400,11 @@ mod tests {
             Op::Jump(6),           // 5 ← 除去対象（次命令へ）
             Op::Return,            // 6 ← 除去後は索引 4
         ];
-        optimize(&mut code, &mut Vec::new());
+        // 本体は 1〜4（除去される 3 を含む）、landing pad は 6
+        let mut ranges = [TryRange { start: 1, end: 5, handler: 6, depth: TryDepth::Fixed(0), id: 0, body_last: 0 }];
+        optimize_with(&mut code, &mut Vec::new(), &mut [], &mut ranges);
         assert_eq!(code.len(), 5, "{code:?}");
-        assert!(matches!(code[0], Op::SetupTry(4)), "{code:?}");
+        assert_eq!((ranges[0].start, ranges[0].end, ranges[0].handler), (1, 4, 4), "{ranges:?}");
         assert!(matches!(code[1], Op::ForIter(0, 1, 4)), "{code:?}");
         // ⚠ 第 1 引数（span 索引）は**コード索引ではない**ので動いてはいけない。
         assert!(matches!(code[2], Op::StaticInit(0, 4)), "{code:?}");

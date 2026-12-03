@@ -1,0 +1,41 @@
+# mem_core.ar - memory of strings made by joining (speed_plan.md 2-32)
+
+# Keeps `count` strings of `size + 1` characters, each made by one append. Returns the number of characters.
+fn keep_appended(let count: int, let size: int) -> int:
+    let head = "x" * size
+    mut kept: list[str] = []
+    mut i = 0
+    while i < count:
+        mut s = head
+        s += "y"
+        kept.append(s)
+        i += 1
+    return len(kept) * len(kept[0])
+
+# Same with `a + b`.
+fn keep_joined(let count: int, let size: int) -> int:
+    let head = "x" * size
+    let tail = "yz"
+    mut kept: list[str] = []
+    mut i = 0
+    while i < count:
+        kept.append(head + tail)
+        i += 1
+    return len(kept) * len(kept[0])
+
+# Grows a string to `size` characters and keeps only its value at `size // 2`, `count` times.
+fn keep_prefix(let count: int, let size: int) -> int:
+    mut kept: list[str] = []
+    mut i = 0
+    while i < count:
+        mut s = ""
+        mut half = ""
+        mut j = 0
+        while j < size:
+            s += "x"
+            j += 1
+            if j == size // 2:
+                half = s
+        kept.append(half)
+        i += 1
+    return len(kept) * len(kept[0])

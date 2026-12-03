@@ -191,7 +191,7 @@ pub(super) extern "C" fn ar_iter_begin_items(obj_h: i64, key_kind: i32, val_kind
             let (Some(k), Some(v)) = (d.key_at(i), d.value_at(i)) else { break };
             for (v, kind) in [(k, key_kind), (v, val_kind)] {
                 run.push(match kind {
-                    0 => st.push_value(v.clone()),
+                    0 => push_clone(&mut st.arena, v),
                     kind => match num_bits(v, kind - 1) {
                         Some(b) => b,
                         None => return Some((kind - 1, crate::interpreter::ops::typecheck::runtime_type_name(v).to_string())),

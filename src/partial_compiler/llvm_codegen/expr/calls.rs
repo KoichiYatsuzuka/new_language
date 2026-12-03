@@ -371,7 +371,7 @@ impl<'a> GenCtx<'a> {
                                 // 被演算子を複製したとき（1-15・7-12）・呼ばれた側が積むとき（9-2）に巻き戻す
                                 self.rewind_after_call(save, None);
                                 // `_fast` の本体が例外を出しうるなら確かめる（`_impl` とは別に決める・#28）
-                                self.check_exc_after_call(&fast_fail_key(&sym));
+                                self.check_exc_after_call(&fast_fail_key(&sym), (&r, Ty::Float));
                                 return Some((r, Ty::Float));
                             }
                             // `build_fast_call_args` は被演算子を作る前にしか `None` を返さない（作った複製は無い）
@@ -405,6 +405,10 @@ impl<'a> GenCtx<'a> {
     }
 
     pub(in crate::partial_compiler::llvm_codegen) fn gen_call(&mut self, func: &Expr, args: &[CallArg], site: CallSite<'_>) -> String {
+        // 番号で呼ぶメソッドの文字列のリテラルの引数は評価せずに渡す（speed_plan.md 2-29）
+        if let Some(r) = self.gen_fast_method_lit(func, args, site) {
+            return r;
+        }
         let arg_exprs: Vec<(String, Ty)> = args.iter()
             .map(|a| self.gen_expr(a.expr()))
             .collect();

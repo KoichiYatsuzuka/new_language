@@ -573,6 +573,17 @@ impl InferredType {
         (!matches!(self, Self::Any | Self::Unresolved | Self::Never)).then(|| shallow(self))
     }
 
+    /// 外側が Arrow の list / dict / set（`Optional` / `Union` の選択肢を含む）か。CPython の物の照合の誤りに書き方を添えるのに使う
+    /// （`Interpreter::check_python_value`・open_bugs.md の #21）。
+    pub fn arrow_collection_in_python_place(&self) -> bool {
+        match self {
+            Self::List | Self::ListOf(_) | Self::FixedList | Self::FixedListOf(_) | Self::ListLike | Self::ListLikeOf(_)
+            | Self::Dict | Self::DictOf(..) | Self::Set | Self::SetOf(_) => true,
+            Self::Union(ts) => ts.iter().any(Self::arrow_collection_in_python_place),
+            _ => false,
+        }
+    }
+
     /// 型の中に、CPython の list / dict / set（`py_list` など）の要素に**置けない** Arrow のコレクション
     /// （`list` / `dict` / `set` / `fixed_list`）があれば、その型（D-12・2-7）。`py_list[list[int]]` は `py_list[py_list[int]]` と書く。
     /// ⚠ 置けるかは Python の物の要素の位置だけで見る（`list[py_list[int]]` の外側は Arrow の list なのでよい）。

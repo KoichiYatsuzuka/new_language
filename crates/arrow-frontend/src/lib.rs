@@ -64,6 +64,9 @@ pub mod cpp_header;
 // Rust crate のソースから型の情報を読む部分（`import[rs]` の型の出所・2-2）。
 #[path = "../../../src/rs_crate/mod.rs"]
 pub mod rs_crate;
+// 文字列の値の中身（AST の文字列リテラルとインタープリタの `Value::Str`・speed_plan.md 2-32）
+#[path = "../../../src/shared_text.rs"]
+pub mod shared_text;
 #[path = "../../../src/lexer/mod.rs"]
 pub mod lexer;
 #[path = "../../../src/parser/mod.rs"]

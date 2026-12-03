@@ -1,13 +1,21 @@
 // vm/disasm.rs — Chunk の逆アセンブラ（開発・デバッグ用, Phase V）。
 
 use super::chunk::Chunk;
-use super::op::Op;
+use super::op::{Op, Operand};
 
 /// Chunk を人間可読な逆アセンブル文字列にする（`AR_VM_DUMP=1` の出力）。
 pub fn disassemble(chunk: &Chunk, name: &str) -> String {
     let mut out = format!("== chunk {name} (n_locals={}) ==\n", chunk.n_locals);
     for (i, op) in chunk.code.iter().enumerate() {
         out.push_str(&format!("{i:4}  {}\n", fmt_op(op, chunk)));
+    }
+    // 例外の表（speed_plan.md 3-12）: 本体の範囲 → landing pad
+    for r in &chunk.try_ranges {
+        let depth = match r.depth {
+            super::chunk::TryDepth::Fixed(d) => format!("depth={d}"),
+            super::chunk::TryDepth::Slot(s) => format!("depth=local[{s}]"),
+        };
+        out.push_str(&format!("  try [{}, {}) -> {} {depth} id={} body_last={}\n", r.start, r.end, r.handler, r.id, r.body_last));
     }
     out
 }
@@ -22,11 +30,29 @@ fn split_recv(mask: u32, argc: u16) -> (u32, &'static str) {
     }
 }
 
+/// 命令が値を読む場所（[`Operand`]）の表示。
+fn operand(o: Operand, chunk: &Chunk) -> String {
+    let name = |i: u32| chunk.names.get(i as usize).map_or("?", String::as_str);
+    match o {
+        Operand::Member(i) => match chunk.global_members.get(i as usize) {
+            Some(m) => {
+                let global = chunk.global_refs.get(m.global as usize).map_or("?", |(n, _)| name(*n));
+                format!("global[{global}.{}]", name(m.attr))
+            }
+            None => format!("global[<bad idx {i}>]"),
+        },
+        Operand::Stack => "stack".to_string(),
+        Operand::Local(s) => format!("local[{s}]"),
+        Operand::Const(i) => format!("const[{i}]"),
+    }
+}
+
 fn fmt_op(op: &Op, chunk: &Chunk) -> String {
     match op {
         Op::Const(i) => format!("CONST {i} = {:?}", chunk.consts.get(*i as usize)),
         Op::Nil => "NIL".to_string(),
         Op::LoadLocal(s) => format!("LOAD_LOCAL {s}"),
+        Op::TakeLocal(s) => format!("TAKE_LOCAL {s}"),
         Op::LoadGlobal(n, _) => format!("LOAD_GLOBAL {:?}", chunk.names.get(*n as usize)),
         Op::StoreGlobal(n, _) => format!("STORE_GLOBAL {:?}", chunk.names.get(*n as usize)),
         Op::Call(argc, mask, n, _, _) => {
@@ -83,6 +109,7 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::Bin(o) => format!("BIN {o:?}"),
         Op::BinLocalLocal(a, b, o) => format!("BIN_LL {a} {b} {o:?}"),
         Op::BinLocalConst(a, c, o) => format!("BIN_LC {a} const[{c}] {o:?}"),
+        Op::Test(o, a, b) => format!("TEST {} {} {o:?}", operand(*a, chunk), operand(*b, chunk)),
         Op::IntBinLL(a, b, o) => format!("IBIN_LL {a} {b} {o:?}"),
         Op::IntBinLC(a, c, o) => format!("IBIN_LC {a} const[{c}] {o:?}"),
         // #70: グローバル融合。`global_refs` の index から名前を引いて表示する
@@ -113,9 +140,18 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::SetAttr(n, c) => format!("SET_ATTR {:?} cache={c}", chunk.names.get(*n as usize)),
         Op::SetAttrLocal(s, n) => format!("SET_ATTR_L {s} {:?} cache={n}", chunk.names.get(*n as usize)),
         Op::Swap => "SWAP".to_string(),
-        Op::IsType(n) => format!("IS_TYPE {:?}", chunk.names.get(*n as usize)),
+        Op::IsType(a, i) => match chunk.type_tests.get(*i as usize) {
+            Some(t) => {
+                let not = if t.negated { "not " } else { "" };
+                format!("IS_TYPE {} {not}{:?}", operand(*a, chunk), chunk.names.get(t.name as usize))
+            }
+            None => format!("IS_TYPE <bad idx {i}>"),
+        },
         Op::CallBuiltin(n, argc, _) => {
             format!("CALL_BUILTIN {:?} argc={argc}", chunk.names.get(*n as usize))
+        }
+        Op::CallBuiltin1(_, a, n) => {
+            format!("CALL_BUILTIN1 {:?} {}", chunk.names.get(*n as usize), operand(*a, chunk))
         }
         Op::CallType(_, n, mask, _, _) => {
             format!("CALL_TYPE {:?} mut_mask={mask:#x}", chunk.names.get(*n as usize))
@@ -125,7 +161,15 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::GetIter => "GET_ITER".to_string(),
         Op::GetIterChecked(n) => format!("GET_ITER_CHECKED node={n}"),
         Op::CheckPyRead(n) => format!("CHECK_PY_READ node={n}"),
+        Op::StrConcat(n) => format!("STR_CONCAT {n}"),
+        Op::StrAppendLocal(s) => format!("STR_APPEND_LOCAL {s}"),
+        Op::CheckPyAttr(n, a) => format!(
+            "CHECK_PY_ATTR {} {:?}",
+            chunk.py_attr_checks.get(*n as usize).map_or("<bad idx>".to_string(), |t| t.to_string()),
+            chunk.names.get(*a as usize)
+        ),
         Op::ForIter(it, tgt, exit) => format!("FOR_ITER iter={it} target={tgt} exit={exit}"),
+        Op::ForIterPair(it, sink, exit) => format!("FOR_ITER_PAIR iter={it} sink={sink} exit={exit}"),
         Op::ForRangePrep(s, argc) => format!("FOR_RANGE_PREP slot={s} argc={argc}"),
         Op::ForRange(s, tgt, exit) => format!("FOR_RANGE slot={s} target={tgt} exit={exit}"),
         Op::SubscriptLocal(s) => format!("SUBSCRIPT_L {s}"),
@@ -136,8 +180,8 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::JumpIfTrueOrPop(t) => format!("JUMP_IF_TRUE_OR_POP {t}"),
         Op::Return => "RETURN".to_string(),
         Op::ReturnNil => "RETURN_NIL".to_string(),
-        Op::SetupTry(h) => format!("SETUP_TRY {h}"),
-        Op::PopTry => "POP_TRY".to_string(),
+        Op::SaveStackLen(s) => format!("SAVE_STACK_LEN {s}"),
+        Op::EndHandling => "END_HANDLING".to_string(),
         Op::Raise(s) => format!("RAISE span={s}"),
         Op::Reraise => "RERAISE".to_string(),
         Op::Dup => "DUP".to_string(),
@@ -177,6 +221,8 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::SubscriptSlice => "SUBSCRIPT_SLICE".to_string(),
         Op::FreezeVar(n, _) => format!("FREEZE_VAR #{n}"),
         Op::LetTuple(i) => format!("LET_TUPLE decl#{i}"),
+        Op::LetTupleParts(i, n) => format!("LET_TUPLE_PARTS decl#{i} n={n}"),
+        Op::DictItems(t) => format!("DICT_ITEMS {t}"),
         Op::EventSubscribe(once, is_async) => format!("EVENT_SUBSCRIBE once={once} async={is_async}"),
         Op::EventUnsubscribe => "EVENT_UNSUBSCRIBE".to_string(),
         Op::CallTemplate(t, argc, _) => format!("CALL_TEMPLATE tmpl#{t} argc={argc}"),

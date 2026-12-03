@@ -325,6 +325,9 @@ impl BoundaryChecker for PythonChecker {
     }
 
     fn check(&self, value: &Value, declared: &InferredType) -> Verdict {
+        if let (Some(elem), Value::PyObject(h)) = (iterator_elem(declared), value) {
+            return python_iterator(h, elem, value);
+        }
         // PEP 484 の数の塔: `float` を宣言した場所の int は float へ寄せる（7-30。`def scale(x: float) -> float: return x * 2`
         // に 2 を渡すと Python は int を返す。以前は FfiTypeError）。逆向き（float → int）は寄せない
         let verdict = match coerce_numbers(value, declared, NumberRepr::Python) {
@@ -341,6 +344,35 @@ impl BoundaryChecker for PythonChecker {
             Value::PyObject(h) => crate::interpreter::py_interop::py_int_text(h),
             _ => None,
         })
+    }
+}
+
+/// `Iterator[T]`（組み込みの protocol・ジェネレータの型）の `T`。
+fn iterator_elem(declared: &InferredType) -> Option<&InferredType> {
+    match declared {
+        InferredType::IteratorOf(elem) => Some(elem),
+        InferredType::Protocol(name, args) | InferredType::GenericInstance { name, args } if name == "Iterator" && args.len() == 1 => {
+            args.first()
+        }
+        _ => None,
+    }
+}
+
+/// `Iterator[T]` を宣言した場所に来た CPython の物（ジェネレータなど）: 要素を取り出すたびに `T` と照合する Arrow のジェネレータへ
+/// 包む（open_bugs.md の #21）。以前は照合せず、`Iterator[int]` のジェネレータの `10 ** 30` が `int` の型のまま Arrow へ入った。
+/// `for` / `list(..)` / `next(..)` のどれで取り出しても照合する（`GeneratorState::py_check`・`Interpreter::gen_next`）。
+/// ⚠ 包むと Python のジェネレータの `send` / `throw` などは使えない（宣言が約束するのは反復だけ）。回せない物は不一致。
+fn python_iterator(handle: &crate::interpreter::value::PyObjHandle, elem: &InferredType, value: &Value) -> Verdict {
+    let Some(check) = elem.python_read_check() else {
+        return Verdict::Ok;
+    };
+    match crate::interpreter::py_interop::py_get_iter(handle) {
+        Ok(it) => {
+            let mut state = crate::interpreter::value::GeneratorState::python(it);
+            state.py_check = Some(std::rc::Rc::new(check));
+            Verdict::Coerce(Value::Generator(std::rc::Rc::new(std::cell::RefCell::new(state))))
+        }
+        Err(_) => mismatch(value),
     }
 }
 

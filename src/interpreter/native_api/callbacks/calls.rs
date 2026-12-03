@@ -379,34 +379,119 @@ pub(super) extern "C" fn ar_call_method_ic(
     call_method_common(obj_h, name, args_ptr, n_args, Some(mut_mask), info, fresh)
 }
 
-/// field 100（speed_plan.md 2-4）: 番号で呼ぶ組み込みの値のメソッド。結果が決まる形は `method_fast` がその場で計算し、ほか（誤り・
-/// 静的な型と違う受け手・珍しい引数）は field 73 と同じ道へ渡す。
+/// field 100（speed_plan.md 2-4）: 番号で呼ぶ組み込みの値のメソッド。結果が決まる形は `method_fast_borrowed`（`append` は
+/// `method_fast`）がその場で計算し、ほか（誤り・静的な型と違う受け手・珍しい引数）は field 73 と同じ道へ渡す。
 pub(super) extern "C" fn ar_call_method_fast(code: i32, obj_h: i64, args_ptr: *const i64, n_args: i32, mut_mask: u32) -> i64 {
-    let (has_err, obj, interp_ptr) = with_state(|s| {
-        let st = s.borrow();
-        (st.error.is_some(), st.clone_value(obj_h), st.interp_ptr)
-    });
-    if has_err { return TL_NONE; }
-    let Some(id) = crate::interpreter::FastMethod::from_code(code) else {
+    use crate::interpreter::FastMethod;
+    if let Some(h) = method_fast_in_arena::<false>(code, obj_h, args_ptr, n_args, 0) {
+        return h;
+    }
+    let Some(id) = FastMethod::from_code(code) else {
         set_native_error(format!("NativeError: unknown method number {code}"));
         return TL_NONE;
     };
-    // 引数 2 つまでは並びを確保しない。⚠ `append` は引数の値を取り出すが、ここで写した値なので欄は変わらない
-    if !interp_ptr.is_null() {
+    let (obj, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.clone_value(obj_h), st.interp_ptr)
+    });
+    // `append`（受け手が静的にはリストと分からないとき）。⚠ 引数の値を取り出すが、ここで写した値なので欄は変わらない
+    if id == FastMethod::Append && n_args == 1 && !interp_ptr.is_null() {
         let interp = unsafe { &*interp_ptr };
-        let arg = |i: usize| clone_value_at(unsafe { *args_ptr.add(i) });
-        let fast = match n_args {
-            0 => interp.method_fast(id, &obj, &mut []),
-            1 => interp.method_fast(id, &obj, &mut [arg(0)]),
-            2 => interp.method_fast(id, &obj, &mut [arg(0), arg(1)]),
-            _ => None,
-        };
-        if let Some(v) = fast {
+        if let Some(v) = interp.method_fast(id, &obj, &mut [clone_value_at(unsafe { *args_ptr })]) {
             return push_handle(v);
         }
     }
     drop(obj);
     call_method_common(obj_h, id.name(), args_ptr, n_args, Some(mut_mask), None, 0)
+}
+
+/// field 126（speed_plan.md 2-29）: field 100 の、文字列のリテラルの引数（`lit_mask` の位）を [`ArStrLit`] の番地で受ける版。
+/// リテラルはこのスレッドの定数表（field 72 と同じ表）から借りる。決まらないとき（その箇所を初めて通る・別のスレッド・結果が
+/// 決まらない形）は、リテラルを field 72 と同じく作ってハンドルにし、field 100 へ渡す（同じ値・同じ誤り）。
+pub(super) extern "C" fn ar_call_method_fast_lit(
+    code: i32,
+    obj_h: i64,
+    args_ptr: *const i64,
+    n_args: i32,
+    mut_mask: u32,
+    lit_mask: u32,
+) -> i64 {
+    if let Some(h) = method_fast_in_arena::<true>(code, obj_h, args_ptr, n_args, lit_mask) {
+        return h;
+    }
+    // 生成コードはリテラルの引数を 2 つまでの呼び出しにしか使わない（`gen_fast_method_lit`）
+    if !(0..=2).contains(&n_args) {
+        set_native_error(format!("NativeError: {n_args} argument(s) with string literals"));
+        return TL_NONE;
+    }
+    let mut handles = [TL_NONE; 2];
+    for (i, h) in handles.iter_mut().enumerate().take(n_args as usize) {
+        let raw = unsafe { *args_ptr.add(i) };
+        *h = if lit_mask & (1 << i) == 0 {
+            raw
+        } else {
+            let lit = raw as *mut ArStrLit;
+            // SAFETY: 位の立った引数は生成コードが置いた `ArStrLit` の大域の番地
+            unsafe { ar_make_str_ic(std::ptr::addr_of_mut!((*lit).cell), (*lit).ptr, (*lit).len as i32) }
+        };
+    }
+    ar_call_method_fast(code, obj_h, handles.as_ptr(), n_args, mut_mask)
+}
+
+/// field 100 / 126 の速い道（speed_plan.md 2-29）: `append` 以外は、受け手と引数をアリーナから**借りたまま**計算し、結果を同じ借用の
+/// 中で積む（写さず・捨てず・状態を借りるのは 1 回）。`lit_mask` の位の引数は [`ArStrLit`] の番地で、文字列はこのスレッドの定数表
+/// から借りる（表にまだ無ければ決めない）。`Some` は決まった結果の持ち手（先に誤りが積まれていれば `TL_NONE`）、`None` は呼ぶ側の
+/// 遅い道へ。
+/// ⚠ 入口ごとに別の実体にする（`LIT`）。1 つの関数を 2 つの入口が共有すると、借用の中の閉包が展開されずに呼び出しになり、
+///   リテラルを持たない `append` / `pop` が 24 → 35 ns になった。`LIT` が偽なら `lit_mask` の確かめも消える。
+#[inline(always)]
+fn method_fast_in_arena<const LIT: bool>(code: i32, obj_h: i64, args_ptr: *const i64, n_args: i32, lit_mask: u32) -> Option<i64> {
+    use crate::interpreter::FastMethod;
+    with_state(|s| {
+        let mut st = s.borrow_mut();
+        if st.error.is_some() {
+            return Some(TL_NONE);
+        }
+        let id = FastMethod::from_code(code)?;
+        if id == FastMethod::Append || !(0..=2).contains(&n_args) {
+            return None;
+        }
+        let r = {
+            let st = &*st;
+            let arg = |i: usize| arena_arg(st, unsafe { *args_ptr.add(i) }, LIT && lit_mask & (1 << i) != 0);
+            let obj = arena_arg(st, obj_h, false)?;
+            match n_args {
+                0 => crate::interpreter::method_fast_borrowed(id, obj, &[]),
+                1 => crate::interpreter::method_fast_borrowed(id, obj, &[arg(0)?]),
+                _ => crate::interpreter::method_fast_borrowed(id, obj, &[arg(0)?, arg(1)?]),
+            }
+        };
+        // 決まった持ち手の値（`None`・真偽値・小さい整数）は、結果を**写す前に**見て、写さずに返す。⚠ 値を変数へ移してから見ると、
+        // 返ったばかりの値を 16 バイトずつ写し直し、書いた直後の値を待つ（`set.add` の 2〜3 割・2-27 と同じ形）。タグと中身の
+        // 読みは待たない
+        if let Some(h) = fixed_handle(r.as_ref()?) {
+            // 持ち物の無い値なので、捨てる処理（`drop_in_place` の呼び出し）は要らない
+            std::mem::forget(r);
+            return Some(h);
+        }
+        let v = r?;
+        let h = st.arena.len() as i64;
+        st.arena.push(v);
+        Some(h)
+    })
+}
+
+/// [`method_fast_in_arena`] の受け手・引数 1 つ。`lit` ならハンドルではなく [`ArStrLit`] の番地で、文字列をこのスレッドの定数表から
+/// 借りる（表にまだ無ければ `None`）。アリーナの 0〜2 は `None`・`True`・`False` そのもの（mod.rs の「Integer handle cache」）。
+/// 負の数（反復子）・アリーナの外の持ち手は `None`（呼ぶ側の遅い道が扱う）。
+#[inline(always)]
+fn arena_arg(st: &NativeCallState, raw: i64, lit: bool) -> Option<&Value> {
+    if !lit {
+        return usize::try_from(raw).ok().and_then(|i| st.arena.get(i));
+    }
+    // SAFETY: 位の立った引数は生成コードが置いた `ArStrLit` の大域の番地
+    let cell = unsafe { std::ptr::addr_of_mut!((*(raw as *mut ArStrLit)).cell) };
+    st.str_consts.get(site_index(cell))?.as_ref()
 }
 
 /// field 101（speed_plan.md 2-4）: `xs.append(v)`。受け手が `list` でなければ（静的な型と違う値）名前の入口へ渡す。

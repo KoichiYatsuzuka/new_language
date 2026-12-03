@@ -113,6 +113,13 @@ fn in_str(let k: str, let l: list[Any], let s: set[Any]) -> list[bool]:
         out.append(True)
     return out
 
+# 長さの同じキー（speed_plan.md 2-35: 16 バイトまでは語で比べる・引く文字列とキーは別の領域）
+fn same_length(let k: str, let d: dict[str, int], let l: list[str], let s: set[str]) -> list[bool]:
+    return [k in d, k in l, k in s, k not in d]
+
+fn same_length_lit(let d: dict[str, int]) -> list[bool]:
+    return ["gamma" in d, "gammb" in d, "abcdefghijklmnoq" in d, "abcdefghijklmnop" in d, "abcdefghijklmnopq" in d]
+
 fn in_bool(let k: bool, let l: list[Any], let s: set[Any]) -> list[bool]:
     return [k in l, k in s]
 
@@ -138,6 +145,22 @@ fn vowels(let s: str) -> int:
         if c in "aeiou":
             n += 1
     return n
+
+# 文字列の部分列（speed_plan.md 2-31: 短い文字列は先頭と末尾のバイトで当たりを付ける・長い文字列は今までの探し方）
+fn finds(let hay: str, let needles: list[str]) -> list[bool]:
+    mut out: list[bool] = []
+    for n in needles:
+        out.append(n in hay)
+        if n not in hay:
+            out.append(False)
+    return out
+
+fn long_lit(let s: str) -> list[bool]:
+    return ["end" in s, "ënd" in s, "x" in s]
+
+# 式の結果の 1 文字（VM の `Subscript`・局所変数でない容器）
+fn char_of_expr(let s: str, let i: int) -> str:
+    return (s + "!")[i]
 
 # ── `get` / `add` ──
 fn gets(let d: dict[str, int]) -> list[Any]:
@@ -246,6 +269,16 @@ check_eq([in_int(1, l1, s1), in_int(2, l1, s1), in_int(3, l1, s1), in_int(0, l1,
          [[True, True, True], [True, False, True, False], [False, False, False], [False, False, False]], "int in")
 check_eq([in_float(1.0, l1, s1), in_float(2.5, l1, s1), in_float(2.0, l1, s1)], [[True, True, True], [False, True], [True, False, True]], "float in")
 check_eq([in_str("a", l1, s1), in_str("b", l1, s1), in_str("x", l1, s1)], [[True, False], [False, True, True], [False, False]], "str in")
+let sl_d: dict[str, int] = {"alpha": 1, "gamma": 2, "abcdefghijklmnop": 3, "abcdefghijklmnopq": 4, "日本語": 5}
+let sl_l = ["alpha", "gamma", "abcdefghijklmnop"]
+let sl_s = {"alpha", "gamma", "日本語"}
+let sl_gamma = "gam" + str(len("ab")).replace("2", "ma")
+check_eq([same_length(sl_gamma, sl_d, sl_l, sl_s), same_length("gam" + "mb", sl_d, sl_l, sl_s),
+          same_length("日本" + "語", sl_d, sl_l, sl_s), same_length("日本" + "人", sl_d, sl_l, sl_s),
+          same_length("abcdefghijklmno" + "p", sl_d, sl_l, sl_s), same_length("abcdefghijklmnop" + "r", sl_d, sl_l, sl_s)],
+         [[True, True, True, False], [False, False, False, True], [True, False, True, False], [False, False, False, True],
+          [True, True, False, False], [False, False, False, True]], "keys of the same length")
+check_eq(same_length_lit(sl_d), [True, False, False, True, True], "literal keys of the same length")
 check_eq([in_int(1, [True], {True}), in_int(0, [False, 0.5], {"0"})], [[False, False, False], [False, False, False]], "int is not bool")
 check_eq([in_bool(True, l1, s1), in_bool(False, l1, s1), in_bool(True, [1], s1)], [[True, False], [False, False], [False, False]], "bool in")
 let l2: list[Any] = [[1], Eq(3), 4]
@@ -255,6 +288,29 @@ check_eq([in_int(3, l2, s2), in_int(4, l2, s2), in_str("a", l2, s2), in_float(fl
 check_eq([in_eq(Eq(1), [1, 2], {5}), in_eq(Eq(7), [1, 2], {7}), in_eq(Eq(3), l2, s2)],
          [[True, False, True], [False, True], [True, False, True]], "in with __eq__")
 check_eq([sub("abcd"), vowels("education")], [[True, True, True], 5], "substrings")
+
+# 文字列の部分列（speed_plan.md 2-31）
+mut long_hay = ""
+for i in range(70):
+    long_hay += "x"
+long_hay += "end"
+mut hay64 = ""
+for i in range(61):
+    hay64 += "y"
+hay64 += "abc"
+check_eq([len(long_hay), len(hay64)], [73, 64], "the long haystacks")
+check_eq(finds("the quick brown fox", ["brown", "browm", "fox", "the", "the quick brown fox", "the quick brown fox!", "", "q", "Z", "bn", "kb"]),
+         [True, False, False, True, True, True, False, False, True, True, False, False, False, False, False, False], "substrings of a short string")
+check_eq([finds("aaaab", ["aab", "aaab", "aaaaab", "ab", "b", "ba"]), finds("abcd", ["abXd", "abcd", "bc", "ad"])],
+         [[True, True, False, False, True, True, False, False], [False, False, True, True, False, False]], "first and last bytes")
+check_eq(finds("日本語のテキスト", ["本語", "語の", "キスト", "本の", "ト", "日本語のテキストを"]),
+         [True, True, True, False, False, True, False, False], "non-ASCII substrings")
+check_eq([finds(long_hay, ["end", "xend", "xxe", "ënd", "x", "y", "dx"]), finds(hay64, ["abc", "yab", "abd"]), long_lit(long_hay)],
+         [[True, True, True, False, False, True, False, False, False, False], [True, True, False, False], [True, False, True]], "long strings")
+check_eq([char_of_expr("héllo", 5), char_of_expr("日本", -2), char_of_expr("ab", 1)], ["!", "本", "b"], "a character of an expression")
+fn no_char_of_expr() -> Any:
+    return char_of_expr("ab", 3)
+check_eq(fails(no_char_of_expr), "IndexError: string index 3 out of range", "a character of an expression out of range")
 
 # `get` / `add`
 check_eq([gets(named), counts(["a", "b", "a"])], [[1, None, 7, 2], {"a": 2, "b": 1}], "get")

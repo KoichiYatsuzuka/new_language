@@ -119,17 +119,19 @@ struct Compiler {
     /// 伝播するのは「末尾にブロック式が来られる」式だけでよい（`BinOp` の左右・`UnaryOp`）。
     /// カッコの中（呼び出し引数・リテラル・添字）にブロック式は**構文上置けない**ので不要。
     pending: Option<u16>,
-    /// **現在開いている `SetupTry` のスタック**（#34/#37）。各要素は種類（`TryKind`。
-    /// `try/finally` は `finally` 本体を持つ）。
+    /// **現在開いている `try` のスタック**（#34/#37）。各要素は種類（`TryKind`。
+    /// `try/finally` は `finally` 本体を持つ）。本体は例外の表の範囲（`TryBody`・speed_plan.md 3-12）。
     ///
     /// ⚠ オペランドスタックと**同じ問題がハンドラスタックにもある**。`break` が try 本体から
-    /// 外側ループへ跳ぶと `PopTry` を通らず、**ハンドラが残って後続の例外を横取りする**
+    /// 外側ループへ跳ぶと（以前の）`PopTry` を通らず、**ハンドラが残って後続の例外を横取りする**
     /// （実際に踏んだ: ループを抜けた後の `raise` がループ内の `except` に捕まった）。
     /// さらに `finally` は**全出口で走らねばならない**ので、跳ぶ経路にも本体を複製する。
     ///
     /// ⚠ **式の中の `break` を見る静的判定は存在しない**（`block_body_bails` は `break`/`continue`
     /// を見ない = #34 の「2 つ目の walker を持たない」方針）。ここを数えるのが唯一の防波堤。
     try_stack: Vec<TryEntry>,
+    /// 次に開く `try` の本体の番号（`TryRange::id`・コンパイルで出会った順・speed_plan.md 3-12）。
+    next_try_id: u32,
     /// `finally` 本体（脱出経路への複製を含む）をコンパイル中かどうか（#37）。
     /// **1 以上なら脱出制御は bail する**（finally の中から跳ぶのは未対応）。
     in_finally: usize,
@@ -306,6 +308,20 @@ struct LoopCtx {
     entry_base: Option<u16>,
 }
 
+/// 開いている `try` の本体の、例外の表（`Chunk::try_ranges`）に書く範囲の記録（speed_plan.md 3-12）。
+///
+/// - `id`: `try` の番号（`TryRange::id`）
+/// - `depth`: 本体の入口のオペランドの深さ
+/// - `open_at`: 今の範囲の始まり。`None` は閉じている間（本体から抜ける道の `finally` の写しの間・`emit_unwind_tries`）
+/// - `ranges`: 書いた範囲（`Chunk::try_ranges` の添字）。本体を閉じたら `body_last`、landing pad の位置が決まったら `handler` を書く
+#[derive(Clone)]
+struct TryBody {
+    id: u32,
+    depth: crate::vm::chunk::TryDepth,
+    open_at: Option<u32>,
+    ranges: Vec<usize>,
+}
+
 #[derive(Clone)]
 enum TryKind {
     /// `try/except` の本体
@@ -316,10 +332,12 @@ enum TryKind {
     Handling,
 }
 
-/// 開いている `try` 1 つ分（#34/#37）: 本体の間の `SetupTry`・例外の処理中の印のどちらも、実行時のハンドラのスタックに 1 つ積まれている。
+/// 開いている `try` 1 つ分（#34/#37）: 本体（例外の表の範囲）か、例外の処理の中（実行時のハンドラのスタックに印が 1 つ積まれている）。
 #[derive(Clone)]
 struct TryEntry {
     kind: TryKind,
+    /// 本体（`Except` / `Finally`）なら、例外の表に書く範囲の記録。例外の処理の中（`Handling`）は `None`
+    body: Option<TryBody>,
     /// 入ったときの `loops` / `block_ctxs` の長さ。`finally` の複製の中の `break` / `block_return` は、ここより内側のループ・式を
     /// 見ない（known_bugs.md #64）。
     loops: usize,
@@ -376,6 +394,7 @@ impl Compiler {
             // `Some(0)` を要るのは「Chunk の先頭がそのまま式」の入口だけ（`DefinitionExpr`）。
             pending: None,
             try_stack: Vec::new(),
+            next_try_id: 0,
             in_finally: 0,
             mode,
             named_locals: 0,
@@ -409,7 +428,8 @@ impl Compiler {
         super::peephole::optimize_with(
             &mut self.chunk.code,
             &mut self.chunk.stmt_spans,
-            &mut self.chunk.implicit_for_targets,
+            &mut [&mut self.chunk.implicit_for_targets, &mut self.chunk.bare_stmt_starts],
+            &mut self.chunk.try_ranges,
         );
         self.into_chunk(meta)
     }
@@ -498,8 +518,10 @@ fn verify_storage_indices(chunk: &Chunk, local_names: &[String], n_params: usize
 fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 2]) {
     use crate::vm::op::Op;
         match op {
-            Op::LoadLocal(a0) => ([Some(*a0), None], [None, None]),
+            Op::LoadLocal(a0) | Op::TakeLocal(a0) => ([Some(*a0), None], [None, None]),
             Op::StoreLocal(a0) => ([Some(*a0), None], [None, None]),
+            Op::StrAppendLocal(a0) => ([Some(*a0), None], [None, None]),
+            Op::SaveStackLen(a0) => ([Some(*a0), None], [None, None]),
             Op::StoreLocalDeepCopy(a0) => ([Some(*a0), None], [None, None]),
             Op::StoreLocalCopyFreeze(a0) => ([Some(*a0), None], [None, None]),
             Op::StoreLocalFreezeInstance(a0) => ([Some(*a0), None], [None, None]),
@@ -507,6 +529,8 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             Op::StoreLocalImplicit(a0, _) => ([Some(*a0), None], [None, None]),
             Op::BinLocalLocal(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
             Op::BinLocalConst(a0, _, _) => ([Some(*a0), None], [None, None]),
+            Op::Test(_, a, b) => ([a.slot(), b.slot()], [None, None]),
+            Op::IsType(a, _) | Op::CallBuiltin1(_, a, _) => ([a.slot(), None], [None, None]),
             Op::IntBinLL(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
             Op::IntBinLC(a0, _, _) => ([Some(*a0), None], [None, None]),
             Op::FloatBinLL(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
@@ -516,7 +540,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             Op::GetAttrLocal(a0, _, _) => ([Some(*a0), None], [None, None]),
             Op::GetAttrLocal2(a0, _, _) => ([Some(*a0), None], [None, None]),
             Op::SetAttrLocal(a0, _) => ([Some(*a0), None], [None, None]),
-            Op::ForIter(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
+            Op::ForIter(a0, a1, _) | Op::ForIterPair(a0, a1, _) => ([Some(*a0), Some(*a1)], [None, None]),
             // 数の欄は 3 つ続き（`slot..slot + 3`）なので、いちばん上を範囲の検査に出す
             Op::ForRangePrep(a0, _) => ([Some(*a0 + 2), None], [None, None]),
             Op::ForRange(a0, a1, _) => ([Some(*a0 + 2), Some(*a1)], [None, None]),
@@ -555,7 +579,6 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             | Op::GetAttr(_, _)
             | Op::SetAttr(_, _)
             | Op::Swap
-            | Op::IsType(_)
             | Op::MustBe(_, _)
             | Op::Cast(_)
             | Op::CallBuiltin(_, _, _)
@@ -563,6 +586,8 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             | Op::GetIter
             | Op::GetIterChecked(_)
             | Op::CheckPyRead(_)
+            | Op::CheckPyAttr(..)
+            | Op::StrConcat(_)
             | Op::Jump(_)
             | Op::JumpIfFalse(_)
             | Op::JumpIfFalseOrPop(_)
@@ -572,8 +597,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             | Op::CallMethod(_, _, _, _, _)
             | Op::Return
             | Op::ReturnNil
-            | Op::SetupTry(_)
-            | Op::PopTry
+            | Op::EndHandling
             | Op::Raise(_)
             | Op::Reraise
             | Op::Dup
@@ -588,6 +612,8 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             | Op::MakeFn(_)
             | Op::EnumDef(_)
             | Op::LetTuple(_)
+            | Op::LetTupleParts(_, _)
+            | Op::DictItems(_)
             | Op::FreezeVar(_, _)
             | Op::EventSubscribe(_, _)
             | Op::EventUnsubscribe

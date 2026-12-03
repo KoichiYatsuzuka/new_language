@@ -1,8 +1,9 @@
 // native_api/callbacks/attrs.rs — 属性・添字・グローバルの読み書きのコールバック。
 
 use super::*;
-use crate::interpreter::ops::item_fast::{char_at, contains_fast, item_fast, num_item_ptr, replace_item_fast, slice_bound_fast, slice_fast};
+use crate::interpreter::ops::item_fast::{char_at, contains_fast_inline, item_fast, list_slice_fast, num_item_ptr, replace_item_fast, slice_bound_fast, slice_fast};
 use crate::interpreter::KeyRef;
+use crate::shared_text::SharedText;
 
 pub(super) extern "C" fn ar_get_attr(obj_h: i64, name_ptr: *const u8, name_len: i32) -> i64 {
     let Some(name) = native_str(name_ptr, name_len, "attribute name") else { return TL_NONE };
@@ -349,7 +350,7 @@ pub(super) extern "C" fn ar_contains_key(obj_h: i64, key_kind: i32, a: i64, b: i
         if st.error.is_some() {
             return Some(false);
         }
-        contains_fast(real_value(&st, obj_h)?, key.as_ref(&st)?)
+        contains_fast_inline(real_value(&st, obj_h)?, key.as_ref(&st)?)
     });
     match fast {
         Some(found) => i32::from(found),
@@ -493,18 +494,24 @@ pub(super) extern "C" fn ar_elem_num_ptr(obj_h: i64, key_kind: i32, a: i64, b: i
 
 /// field 118（speed_plan.md 2-21）: 切り出し。組み込みの値で境界が整数か省略なら、スライスの値を作らない。
 pub(super) extern "C" fn ar_subscript_slice(obj_h: i64, kinds: i32, b: i64, e: i64, s: i64) -> i64 {
+    // 状態を 1 回だけ借りてその場で積む（speed_plan.md 2-33）。リストは結果の箱を欄へ直接書く（[`push_with`]）
     let fast = with_state(|st| {
-        let st = st.borrow();
+        let mut st = st.borrow_mut();
         if st.error.is_some() {
-            return None;
+            return Some(TL_NONE);
         }
         let obj = real_value(&st, obj_h)?;
         let bounds = [(0, b), (2, e), (4, s)].map(|(shift, v)| slice_word(&st, kinds >> shift & 3, v));
         let [Some(b), Some(e), Some(s)] = bounds else { return None };
-        slice_fast(obj, b, e, s.unwrap_or(1))
+        if let Value::List(items) = obj {
+            let rc = list_slice_fast(items, b, e, s.unwrap_or(1))?;
+            return Some(push_with(&mut st.arena, || Value::List(rc)));
+        }
+        let v = slice_fast(obj, b, e, s.unwrap_or(1))?;
+        Some(st.push_value(v))
     });
-    if let Some(v) = fast {
-        return push_handle(v);
+    if let Some(h) = fast {
+        return h;
     }
     let Some((interp, obj, key)) = slice_operands(obj_h, kinds, [b, e, s]) else { return TL_NONE };
     match interp.eval_subscript(obj, key) {
@@ -570,33 +577,47 @@ fn slice_operands(obj_h: i64, kinds: i32, words: [i64; 3]) -> Option<(&'static m
 }
 
 fn subscript_with(obj_h: i64, key: NativeKey) -> i64 {
-    enum Fast {
-        Failed,
-        Done(Value),
-        Slow,
-    }
+    // 状態を 1 回だけ借り、結果をその場でアリーナへ積む（speed_plan.md 2-31）。⚠ 以前は借用の中で値を作って返し、借用の外の
+    // `push_handle` でもう一度借りていた。返ったばかりの 32 バイトの値を 16 バイトずつ読み直して書いた直後の値を待ち（2-27・2-29 と
+    // 同じ形）、`s[2]` の自己時間の 5 割がここだった
     let fast = with_state(|s| {
-        let st = s.borrow();
+        let mut st = s.borrow_mut();
         if st.error.is_some() {
-            return Fast::Failed;
+            return Some(TL_NONE);
         }
-        let item = |(obj, key): (&Value, KeyRef<'_>)| match (obj, key) {
-            (Value::Str(s), KeyRef::Int(i)) => char_at(s, i).map(Value::Str),
-            (obj, key) => item_fast(obj, key, Value::clone),
-        };
-        match real_value(&st, obj_h).zip(key.as_ref(&st)).and_then(item) {
-            Some(v) => Fast::Done(v),
-            None => Fast::Slow,
+        let (obj, key) = real_value(&st, obj_h).zip(key.as_ref(&st))?;
+        // 文字列の 1 文字は、結果（`SharedText`）をアリーナの欄へ直接書く。⚠ ほかの腕と `Option<Value>` で合流させると、
+        // 値をスタックで組み立てて（詰め物のバイトまで 1・2・4 バイトずつ）から 16 バイトずつ写し、書いた直後の値を待った
+        // （積むのは別の関数: 同じ関数に置くと、LLVM が下の腕の積む処理とまとめてスタックを通した）
+        if let (Value::Str(s), KeyRef::Int(i)) = (obj, key) {
+            let c = char_at(s, i)?;
+            return Some(push_str_handle(&mut st.arena, c));
         }
+        let r = item_fast(obj, key, Value::clone);
+        // 決まった持ち手の値（`None`・真偽値・小さい整数）は、結果を写す前に見て積まない（`method_fast_in_arena` と同じ）
+        if let Some(h) = fixed_handle(r.as_ref()?) {
+            // 持ち物の無い値なので、捨てる処理は要らない
+            std::mem::forget(r);
+            return Some(h);
+        }
+        let v = r?;
+        let h = st.arena.len() as i64;
+        st.arena.push(v);
+        Some(h)
     });
     match fast {
-        Fast::Failed => TL_NONE,
-        Fast::Done(v) => push_handle(v),
-        Fast::Slow => match subscript_slow(obj_h, key) {
+        Some(h) => h,
+        None => match subscript_slow(obj_h, key) {
             Some(v) => push_handle(v),
             None => TL_NONE,
         },
     }
+}
+
+/// 文字列をアリーナへ積む（[`subscript_with`] の 1 文字）。`s` はレジスタで渡り、欄へ直接書く（[`push_with`]）。
+#[inline(never)]
+fn push_str_handle(arena: &mut Vec<Value>, s: SharedText) -> i64 {
+    push_with(arena, || Value::Str(s))
 }
 
 /// 今までの添字（範囲外・キーなしの誤り・`__getitem__`）。誤りは積んで `None`。

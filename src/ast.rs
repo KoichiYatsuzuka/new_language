@@ -1,4 +1,4 @@
-use {crate::token::Span, std::rc::Rc};
+use {crate::shared_text::SharedText, crate::token::Span};
 
 /// テンプレート型パラメータ（型変数とそのトレイト制約）。
 ///
@@ -585,7 +585,7 @@ pub enum DictEntry {
 /// # バリアント
 /// - `Int(i64)`       : 整数リテラル。
 /// - `Float(f64)`     : 浮動小数点リテラル。
-/// - `Str(Rc<str>)`   : 文字列リテラル。
+/// - `Str(SharedText)`: 文字列リテラル。
 /// - `Bool(bool)`     : 真偽値リテラル (`True` / `False`)。
 /// - `None`           : `None` リテラル。
 /// - `Ident(String)`  : 変数名・識別子。スコープから値をルックアップする。
@@ -609,10 +609,10 @@ pub enum Expr {
     ImaginaryLit(f64),
     /// 文字列リテラル（シングル・ダブル・トリプルクォート対応）。
     ///
-    /// `Rc<str>` なのは、ツリーウォークが評価のたびに `Value::Str(s.clone())` で
+    /// `SharedText` なのは、ツリーウォークが評価のたびに `Value::Str(s.clone())` で
     /// ヒープ確保するのを避けるため（#15 / §7.4-1）。リテラルのバッファは AST に 1 本だけ持ち、
     /// 評価は参照カウント加算で済む。
-    Str(Rc<str>),
+    Str(SharedText),
     /// 真偽値リテラル (`True` / `False`)。
     Bool(bool),
     /// `None` リテラル。

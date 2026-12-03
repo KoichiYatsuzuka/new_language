@@ -36,6 +36,52 @@ fn values() -> Vec<Value> {
     ]
 }
 
+/// `==` の速い道は、今までの入口（`apply_binop_dyn`）と同じ答え（speed_plan.md 3-14）: 値の種類の総当たりと、インスタンス
+/// （演算子のメソッドなし・あり）・enum のメンバー（同じ enum の同じ値・違う値、違う enum）。
+#[test]
+fn eq_fast_agrees_with_the_entry() {
+    use crate::interpreter::value::alloc_class_id;
+    let mut interp = Interpreter::new();
+    let instance = |class: &Rc<ClassValue>| Value::Instance(Rc::new(RefCell::new(InstanceData::new_empty(class.clone(), 0))));
+    let plain_class = Rc::new(ClassValue::synthetic("Plain", alloc_class_id()));
+    let mut all = values();
+    all.extend([instance(&plain_class), instance(&plain_class)]);
+    all.push(Value::Set(Rc::new(RefCell::new(vec![Value::Int(1)].into()))));
+    let ran = crate::interpreter::tests::run_interp(
+        "enum First:
+    A
+    B
+enum Second:
+    A
+class Eq:
+    mut n: int
+    fn __eq__(self, let other: Any) -> bool:
+        return True
+let ms: list[Any] = [First.A, First.B, Second.A]
+let e = Eq(1)
+",
+    );
+    let Some(Value::List(members)) = ran.get_val("ms") else { panic!("ms") };
+    all.extend(members.borrow().iter().cloned());
+    let mut decided = 0;
+    for a in &all {
+        for b in &all {
+            let slow = interp.apply_binop_dyn(&BinOp::Eq, a.clone(), b.clone()).unwrap();
+            if let Some(eq) = eq_fast(a, b) {
+                assert!(matches!(slow, Value::Bool(s) if s == eq), "{a:?} == {b:?}: {eq}, {slow:?}");
+                decided += 1;
+            }
+        }
+    }
+    assert!(decided > 150, "the fast path is used ({decided})");
+    // `None` と比べるインスタンスも、演算子のメソッドがあればメソッドへ
+    assert_eq!(eq_fast(&instance(&plain_class), &Value::None), Some(false));
+    let e = ran.get_val("e").unwrap();
+    for other in [Value::None, Value::Int(1), e.clone()] {
+        assert_eq!((eq_fast(&e, &other), eq_fast(&other, &e)), (None, None), "{other:?}");
+    }
+}
+
 /// `in` の速い道は、要素を順に比べた答え（`contains_eq`）・辞書の一般の道と同じ。
 #[test]
 fn contains_fast_agrees_with_the_entry() {
@@ -54,6 +100,8 @@ fn contains_fast_agrees_with_the_entry() {
                     Value::Tuple(Rc::new(crate::interpreter::TupleData::new(items.clone()))),
                 ];
                 for hay in &hays {
+                    // 展開する形（コンパイル済みのコールバック・2-35）も同じ答え
+                    assert_eq!(contains_fast_inline(hay, KeyRef::of(needle)), contains_fast(hay, KeyRef::of(needle)));
                     if let Some(found) = contains_fast(hay, KeyRef::of(needle)) {
                         assert_eq!(found, slow, "{needle:?} in {hay:?}");
                         decided += 1;
@@ -62,6 +110,7 @@ fn contains_fast_agrees_with_the_entry() {
             }
         }
         for hay in ["", "a", "xaby", "1"] {
+            assert_eq!(contains_fast_inline(&Value::str(hay), KeyRef::of(needle)), contains_fast(&Value::str(hay), KeyRef::of(needle)));
             if let Some(found) = contains_fast(&Value::str(hay), KeyRef::of(needle)) {
                 let slow = interp.apply_binop(&BinOp::In, needle.clone(), Value::str(hay)).unwrap();
                 assert!(matches!(slow, Value::Bool(b) if b == found), "{needle:?} in {hay:?}");
@@ -73,6 +122,76 @@ fn contains_fast_agrees_with_the_entry() {
     assert_eq!(contains_fast(&Value::Int(1), KeyRef::Int(1)), None);
     assert_eq!(any_equal(&[list(vec![]), Value::Int(1)], KeyRef::Int(1)), None, "containers are left to the entry");
     assert_eq!(any_equal(&[Value::Int(1), list(vec![])], KeyRef::Int(1)), Some(true), "found before it");
+}
+
+/// 文字列の部分列（speed_plan.md 2-31）は `str::contains` と同じ答え: 短い文字列（先頭と末尾のバイトで当たりを付ける）・64 バイトの
+/// 境目・長い文字列・非 ASCII。針はそれぞれの部分列の全部と、その 1 バイトを変えたもの・長いもの。
+#[test]
+fn str_contains_agrees_with_std() {
+    let long = "x".repeat(70) + "end";
+    let at64 = "y".repeat(61) + "abc";
+    let at65 = "y".repeat(62) + "abc";
+    let hays = ["", "a", "ab", "aaaab", "abcd", "the quick brown fox", "日本語のテキスト", "héllo wörld", &long, &at64, &at65];
+    let mut checked = 0;
+    for hay in hays {
+        let mut needles: Vec<String> = vec![String::new(), "Z".into(), "ënd".into(), format!("{hay}!"), format!("!{hay}")];
+        for (i, _) in hay.char_indices() {
+            for (j, _) in hay[i..].char_indices().skip(1).chain([(hay.len() - i, ' ')]) {
+                let sub = &hay[i..i + j];
+                needles.push(sub.to_string());
+                // 間の 1 文字を変える（先頭と末尾は同じまま）
+                let mut cs: Vec<char> = sub.chars().collect();
+                if cs.len() >= 3 {
+                    cs[1] = if cs[1] == 'q' { 'r' } else { 'q' };
+                    needles.push(cs.into_iter().collect());
+                }
+            }
+        }
+        for n in &needles {
+            assert_eq!(str_contains(hay, n), hay.contains(n.as_str()), "{n:?} in {hay:?}");
+            checked += 1;
+        }
+    }
+    assert!(checked > 5000, "{checked}");
+}
+
+/// 短い文字列の等しさ（speed_plan.md 2-35・16 バイトまでは語で比べる）は `==` と同じ答え: 長さ 0〜24 のすべての長さで、同じ文字列・
+/// 1 バイトずつ違う文字列（どの位置も）・長さの違う文字列・非 ASCII。
+#[test]
+fn text_eq_agrees_with_std() {
+    let base: String = "abcdefghijklmnopqrstuvwx".into();
+    let mut checked = 0;
+    for n in 0..=base.len() {
+        let a = &base[..n];
+        assert!(text_eq(a, &a.to_string()), "{a:?}");
+        for i in 0..n {
+            let mut b = a.as_bytes().to_vec();
+            b[i] = b'Z';
+            let b = String::from_utf8(b).unwrap();
+            assert!(!text_eq(a, &b) && !text_eq(&b, a), "{a:?} / {b:?}");
+            checked += 1;
+        }
+        for m in 0..=base.len() {
+            assert_eq!(text_eq(a, &base[..m]), n == m, "{n} / {m}");
+        }
+    }
+    for (a, b) in [("日本", "日本"), ("日本", "日米"), ("héllo", "hello"), ("ab", "ab\0"), ("\0\0\0\0\0", "\0\0\0\0\0")] {
+        assert_eq!(text_eq(a, b), a == b, "{a:?} / {b:?}");
+    }
+    assert!(checked > 250, "{checked}");
+    // 辞書のキーの照合（小さい辞書は前から比べる）: 長さの同じキーが並ぶ。引く文字列は別の領域（番地では一致しない）
+    for n in [1usize, 3, 4, 7, 8, 9, 16, 17] {
+        let names: Vec<String> = (0..n).map(|i| format!("{}{}", &base[..n - 1], (b'A' + i as u8) as char)).collect();
+        let keys: Vec<Value> = names.iter().map(|s| Value::str(s.clone())).collect();
+        let d = dict_of(&keys);
+        for (i, name) in names.iter().enumerate() {
+            let probe = name.clone();
+            assert_eq!(d.borrow().find_simple(KeyRef::Str(&probe)), Some(Some(i)), "{probe:?}");
+            assert_eq!(contains_fast_inline(&Value::Dict(d.clone()), KeyRef::Str(&probe)), Some(true));
+        }
+        let missing = format!("{}z", &base[..n - 1]);
+        assert_eq!(d.borrow().find_simple(KeyRef::Str(&missing)), Some(None), "{missing:?}");
+    }
 }
 
 fn dict_of(keys: &[Value]) -> Rc<RefCell<DictData>> {
@@ -97,6 +216,7 @@ fn simple_keys_are_found_strictly_in_dicts_of_every_size() {
             let d = dict_of(&all[..n]);
             for (i, k) in all.iter().enumerate() {
                 let got = d.borrow().find_simple(KeyRef::of(k));
+                assert_eq!(d.borrow().find_simple_inline(KeyRef::of(k)), got, "{k:?} (the inlined form, 2-35)");
                 let simple = matches!(k, Value::Int(_) | Value::Str(_));
                 assert_eq!(got, simple.then_some((i < n).then_some(i)), "{k:?} of {n} (+{extra})");
             }

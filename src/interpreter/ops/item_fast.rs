@@ -10,6 +10,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::shared_text::SharedText;
 use crate::interpreter::{ClassValue, InstanceData, Interpreter, KeyRef, Value};
 
 /// `obj[key]` の値を借りて `f` に渡す。
@@ -34,7 +35,7 @@ pub(crate) fn item_fast<R>(obj: &Value, key: KeyRef<'_>, f: impl FnOnce(&Value) 
 ///
 /// ASCII の 1 文字は作り置き（CPython と同じ）。⚠ 以前は文字を全部 `Vec<char>` に並べてから取り出していた（文字列の長さに比例する
 /// 確保）。`i` までが ASCII なら番号とバイトの位置が同じなので、そこまでを見るだけでよい。
-pub(crate) fn char_at(s: &str, i: i64) -> Option<Rc<str>> {
+pub(crate) fn char_at(s: &str, i: i64) -> Option<SharedText> {
     let of = Value::char_rc;
     let b = s.as_bytes();
     if i >= 0 {
@@ -75,14 +76,7 @@ pub(crate) fn slice_fast(obj: &Value, begin: Option<i64>, end: Option<i64>, step
     }
     let pick = |len: usize| compute_slice_indices(len as i64, begin, end, step);
     Some(match obj {
-        Value::List(items) => {
-            let items = items.try_borrow().ok()?;
-            let out = match step {
-                1 => items[contiguous_slice(items.len(), begin, end)].to_vec(),
-                _ => pick(items.len()).into_iter().map(|i| items[i].clone()).collect(),
-            };
-            Value::List(Rc::new(RefCell::new(out)))
-        }
+        Value::List(items) => Value::List(list_slice_fast(items, begin, end, step)?),
         Value::Str(s) if s.is_ascii() => match step {
             1 => {
                 let r = contiguous_slice(s.len(), begin, end);
@@ -110,6 +104,22 @@ pub(crate) fn slice_fast(obj: &Value, begin: Option<i64>, end: Option<i64>, step
         }
         _ => return None,
     })
+}
+
+/// リストの切り出し（[`slice_fast`] のリストの腕）。結果の箱をレジスタで返すので、呼ぶ側が欄へ直接書ける（speed_plan.md 2-33:
+/// `Value` で返すと、値を書いた直後に 16 バイトずつ読み直して待つ）。`step` が 0・借りられない（書き込み中）なら `None`。
+#[inline]
+pub(crate) fn list_slice_fast(items: &RefCell<Vec<Value>>, begin: Option<i64>, end: Option<i64>, step: i64) -> Option<Rc<RefCell<Vec<Value>>>> {
+    use crate::interpreter::eval::{compute_slice_indices, contiguous_slice};
+    if step == 0 {
+        return None;
+    }
+    let items = items.try_borrow().ok()?;
+    let out = match step {
+        1 => items[contiguous_slice(items.len(), begin, end)].to_vec(),
+        _ => compute_slice_indices(items.len() as i64, begin, end, step).into_iter().map(|i| items[i].clone()).collect(),
+    };
+    Some(Rc::new(RefCell::new(out)))
 }
 
 /// リスト・辞書の今ある要素を、写す必要のない値（[`Interpreter::is_plain_scalar`]）に差し替え、元の値を返す（捨てるのは呼ぶ側 ＝
@@ -240,6 +250,29 @@ pub(crate) fn enum_eq_fast(a: &Rc<RefCell<InstanceData>>, b: &Rc<RefCell<Instanc
     }
 }
 
+/// `a == b`（`apply_binop_dyn` と同じ答え: 式としての等値 `values_eq_expr`・enum のメンバー）。演算子のメソッドを持つインスタンス・
+/// CPython の物・中身を比べる値（容器・enum でないインスタンスどうし）は `None`（今までの入口が比べる・speed_plan.md 3-14）。
+#[inline]
+pub(crate) fn eq_fast(a: &Value, b: &Value) -> Option<bool> {
+    Some(match (a, b) {
+        (Value::Str(x), Value::Str(y)) => x == y,
+        (Value::Int(x), Value::Int(y)) => x == y,
+        (Value::Float(x), Value::Float(y)) => x == y,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Int(x), Value::Float(y)) | (Value::Float(y), Value::Int(x)) => *x as f64 == *y,
+        (Value::Instance(x), Value::Instance(y)) => return enum_eq_fast(x, y),
+        (Value::None, Value::None) => true,
+        // `x == None`: 演算子のメソッドが無ければ、`None` と等しいのは `None` だけ
+        (Value::None, v) | (v, Value::None) => match v {
+            Value::Instance(x) if x.try_borrow().ok()?.class.has_operator_method() => return None,
+            Value::Instance(_) | Value::List(_) | Value::Dict(_) | Value::Set(_) | Value::Tuple(_) => false,
+            v if plain(v) => false,
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
 /// クラスから読む `const` のクラス変数・enum のメンバー（`get_attr_val` の `Value::Class` の腕と同じ値）。特別な名前
 /// （`__name__` など）とディスクリプタは `None`。
 #[inline(never)]
@@ -258,7 +291,30 @@ pub(crate) fn class_member_fast(cls: &ClassValue, name: &str) -> Option<Value> {
 #[inline(never)]
 pub(crate) fn contains_fast(hay: &Value, needle: KeyRef<'_>) -> Option<bool> {
     match hay {
-        Value::Dict(d) => d.try_borrow().ok()?.find_simple(needle).map(|i| i.is_some()),
+        Value::Str(s) => match needle {
+            KeyRef::Str(t) => Some(str_contains(s, t)),
+            _ => None,
+        },
+        _ => contains_in_container(hay, needle),
+    }
+}
+
+/// [`contains_fast`] と同じ答えを、呼ぶ側に展開する形（コンパイル済みのコールバック `ar_cond_binop`・`ar_contains_key` だけが使う）。
+/// ⚠ speed_plan.md 2-35: コールバック → `contains_fast` → `any_equal` の 3 段の呼び出しと入口の退避が、`4 in s`（5 個の set）・
+///   `"gamma" in d` の半分ほどだった。容器（dict・list・set・タプル）だけを展開し、文字列の部分列は今までどおり [`contains_fast`]
+///   （探索をその場に置くと、呼ぶ側の枠が大きくなり、文字列の `in` が 2 ns 遅くなった）。
+#[inline(always)]
+pub(crate) fn contains_fast_inline(hay: &Value, needle: KeyRef<'_>) -> Option<bool> {
+    match hay {
+        Value::Str(_) => contains_fast(hay, needle),
+        _ => contains_in_container(hay, needle),
+    }
+}
+
+#[inline(always)]
+fn contains_in_container(hay: &Value, needle: KeyRef<'_>) -> Option<bool> {
+    match hay {
+        Value::Dict(d) => d.try_borrow().ok()?.find_simple_inline(needle).map(|i| i.is_some()),
         Value::List(items) => any_equal(&items.try_borrow().ok()?, needle),
         // 小さい set は前から比べる（索引の道を通らない・2-19）
         Value::Set(items) => {
@@ -268,11 +324,29 @@ pub(crate) fn contains_fast(hay: &Value, needle: KeyRef<'_>) -> Option<bool> {
         Value::FrozenSet(items) if items.may_index() => set_any_equal(items, needle),
         Value::FrozenSet(items) => any_equal(items, needle),
         Value::Tuple(t) => any_equal(t.all_values(), needle),
-        Value::Str(s) => match needle {
-            KeyRef::Str(t) => Some(s.contains(t)),
-            _ => None,
-        },
         _ => None,
+    }
+}
+
+/// `needle in hay`（文字列の部分列・`str.__contains__`）。
+///
+/// 短い文字列は、先頭と末尾のバイトで当たりを付けてから間を比べる（speed_plan.md 2-31）。⚠ `str::contains` は、針が 2 バイト以上で
+/// 文字列が針より 16 バイトほど長くないと、呼ぶたびに探索器（Two-Way）を作り、`"brown" in "the quick brown fox"` の 6 割がそこだった。
+/// 長い文字列は今までどおり `str::contains`（SIMD）。UTF-8 は文字の区切りがバイトから分かるので、バイトで一致すれば文字で一致する。
+#[inline]
+pub(crate) fn str_contains(hay: &str, needle: &str) -> bool {
+    /// これより長い文字列は `str::contains` が速い（比べる回数が `hay.len() × needle.len()` で増えない）
+    const SHORT: usize = 64;
+    let (h, n) = (hay.as_bytes(), needle.as_bytes());
+    match n.len() {
+        0 => true,
+        1 => h.contains(&n[0]),
+        m if m > h.len() => false,
+        m if h.len() <= SHORT => {
+            let (first, last, mid) = (n[0], n[m - 1], &n[1..m - 1]);
+            (0..=h.len() - m).any(|i| h[i] == first && h[i + m - 1] == last && h[i + 1..i + m - 1] == *mid)
+        }
+        _ => hay.contains(needle),
     }
 }
 
@@ -290,6 +364,8 @@ pub(crate) fn set_any_equal(set: &crate::interpreter::SetData, needle: KeyRef<'_
     any_equal(set, needle)
 }
 
+/// ⚠ 整数のキーの走査だけを呼ぶ側に展開する（speed_plan.md 2-35・`4 in s`）。ほかのキーは [`any_equal_other`]。
+#[inline(always)]
 pub(crate) fn any_equal(items: &[Value], needle: KeyRef<'_>) -> Option<bool> {
     match needle {
         KeyRef::Int(n) => scan(items, |v| match v {
@@ -298,8 +374,16 @@ pub(crate) fn any_equal(items: &[Value], needle: KeyRef<'_>) -> Option<bool> {
             Value::UInt(u) => Some(n >= 0 && n as u64 == *u),
             v => plain(v).then_some(false),
         }),
+        _ => any_equal_other(items, needle),
+    }
+}
+
+#[inline(never)]
+fn any_equal_other(items: &[Value], needle: KeyRef<'_>) -> Option<bool> {
+    match needle {
+        KeyRef::Int(_) => any_equal(items, needle),
         KeyRef::Str(s) => scan(items, |v| match v {
-            Value::Str(t) => Some(**t == *s),
+            Value::Str(t) => Some(text_eq(t, s)),
             v => plain(v).then_some(false),
         }),
         KeyRef::Val(Value::Float(x)) => scan(items, |v| match v {
@@ -324,6 +408,31 @@ fn scan(items: &[Value], eq: impl Fn(&Value) -> Option<bool>) -> Option<bool> {
         }
     }
     Some(false)
+}
+
+/// 文字列の等しさ（`a == b` と同じ答え）。16 バイトまでは C の memcmp を呼ばずに、先頭と末尾の語（重なってよい）を比べる
+/// （speed_plan.md 2-35: 小さい辞書のキーの照合と `in` の走査で、長さの同じキーごとに C の memcmp の呼び出しが 2〜3 ns かかっていた）。
+#[inline(always)]
+pub(crate) fn text_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let n = a.len();
+    if n != b.len() {
+        return false;
+    }
+    match n {
+        0 => true,
+        // 3 バイトまでは先頭・真ん中・末尾で全部の位置を覆う
+        1..=3 => a[0] == b[0] && a[n / 2] == b[n / 2] && a[n - 1] == b[n - 1],
+        4..=7 => {
+            let w = |s: &[u8], i: usize| u32::from_ne_bytes(s[i..i + 4].try_into().expect("4 bytes"));
+            w(a, 0) == w(b, 0) && w(a, n - 4) == w(b, n - 4)
+        }
+        8..=16 => {
+            let w = |s: &[u8], i: usize| u64::from_ne_bytes(s[i..i + 8].try_into().expect("8 bytes"));
+            w(a, 0) == w(b, 0) && w(a, n - 8) == w(b, n - 8)
+        }
+        _ => a == b,
+    }
 }
 
 /// 種類が違えば必ず等しくない値（数・文字列・真偽値・`None`・バイト列）。

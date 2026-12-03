@@ -9,6 +9,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::shared_text::SharedText;
+
 use super::{ClassValue, InstanceData, Interpreter, RaisedError, Value};
 
 impl Interpreter {
@@ -21,7 +23,7 @@ impl Interpreter {
     /// 戻り値: 該当行が存在する場合は複数行の文字列（`\n` 区切り）、存在しない場合は空文字列
     /// 送出の箇所 `span` のファイル名の値と、前後の 5 行（[`Self::get_context_lines`]）。ファイル・行ごとに 1 度だけ作って共有する
     /// （speed_plan.md 2-28・⚠ 以前は送出のたびにファイル名を 3 回・文脈を 3 回作っていた）。
-    pub(crate) fn raise_site_texts(&self, span: &crate::token::Span) -> (Value, Rc<str>) {
+    pub(crate) fn raise_site_texts(&self, span: &crate::token::Span) -> (Value, SharedText) {
         let mut cache = self.raise_texts.borrow_mut();
         let entry = match cache.get_mut(&*span.file) {
             Some(e) => e,
@@ -31,7 +33,7 @@ impl Interpreter {
         let context = match entry.1.get(&span.line) {
             Some(c) => c.clone(),
             None => {
-                let c: Rc<str> = self.get_context_lines(&span.file, span.line, 5).into();
+                let c: SharedText = self.get_context_lines(&span.file, span.line, 5).into();
                 entry.1.insert(span.line, c.clone());
                 c
             }

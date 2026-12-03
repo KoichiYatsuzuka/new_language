@@ -1,69 +1,35 @@
-// ops/text.rs — 文字列の値（`Rc<str>`）を作る部品（speed_plan.md 2-4・2-2）。
+// ops/text.rs — 文字列の値（`SharedText`）を作る部品（speed_plan.md 2-4・2-2・2-32）。
 //
-// `Value::str(String)` は、`String` を作ってから `Rc<str>` へ写すので、確保を 2 回・写しを 1 回する。短い文字列を作る操作では
-// それが時間の大半になる。ここは長さを先に決めて `Rc<str>` を 1 回の確保で作る。
+// `Value::str(String)` は、`String` を作ってから `SharedText` へ写すので、確保を 2 回・写しを 1 回する。短い文字列を作る操作では
+// それが時間の大半になる。ここは長さを先に決めて 1 回の確保で作る。
 
-use std::mem::MaybeUninit;
-use std::rc::Rc;
+use crate::shared_text::{SharedText, TextWriter};
 
-/// 組み立て先（[`build_text`]）。書いた長さを数える。
-pub(crate) struct TextWriter<'a> {
-    buf: &'a mut [MaybeUninit<u8>],
-    len: usize,
-}
-
-impl TextWriter<'_> {
-    #[inline]
-    pub(crate) fn push(&mut self, s: &str) {
-        // ⚠ 確保した長さを超える書き込みはここで止まる（スライスの範囲外）
-        let dst = &mut self.buf[self.len..self.len + s.len()];
-        // SAFETY: 長さの同じ重ならない領域（`s` は呼び出し側の文字列、`dst` は確保したばかりの領域）。
-        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), dst.as_mut_ptr().cast::<u8>(), s.len()) };
-        self.len += s.len();
-    }
-}
-
-/// 長さ `len` バイトの文字列を、1 回の確保で作る。`fill` は UTF-8 の文字列の並びをちょうど `len` バイト書くこと。
+/// 長さ `len` バイトの文字列を、1 回の確保で作る（余白なし）。`fill` は UTF-8 の文字列の並びをちょうど `len` バイト書くこと。
 /// ⚠ 書いた長さが合わなければパニックする（壊れた文字列を作らない）。
-pub(crate) fn build_text(len: usize, fill: impl FnOnce(&mut TextWriter<'_>)) -> Rc<str> {
-    let mut rc = Rc::<[u8]>::new_uninit_slice(len);
-    let buf = Rc::get_mut(&mut rc).expect("just allocated");
-    let mut w = TextWriter { buf, len: 0 };
-    fill(&mut w);
-    assert_eq!(w.len, len, "the text must have the length it was allocated with");
-    // SAFETY: 全部のバイトを書いた（上の照合）。中身は `&str` を並べたものなので UTF-8。`Rc<[u8]>` と `Rc<str>` は同じ配置。
-    unsafe {
-        let bytes: Rc<[u8]> = rc.assume_init();
-        Rc::from_raw(Rc::into_raw(bytes) as *const str)
-    }
+pub(crate) fn build_text(len: usize, fill: impl FnOnce(&mut TextWriter<'_>)) -> SharedText {
+    SharedText::build(len, len, fill)
 }
 
-/// 文字列をつなぐ。
+/// 文字列をつなぐ。`a` の箱に余白があれば書き足す（[`SharedText::append`]。`a` は変わらない）。
 #[inline]
-pub(crate) fn concat2(a: &str, b: &str) -> Rc<str> {
-    build_text(a.len() + b.len(), |w| {
-        w.push(a);
-        w.push(b);
-    })
+pub(crate) fn concat2(a: &SharedText, b: &str) -> SharedText {
+    a.append(b.len(), |w| w.push(b))
 }
 
 /// 大文字・小文字にする（`str.upper` / `str.lower`）。ASCII だけの文字列は 1 バイトずつ、ほかは Unicode の規則。
-pub(crate) fn upper(s: &str) -> Rc<str> {
+pub(crate) fn upper(s: &str) -> SharedText {
     if !s.is_ascii() {
-        return Rc::from(s.to_uppercase());
+        return SharedText::from(s.to_uppercase());
     }
-    let mut r: Rc<str> = Rc::from(s);
-    Rc::get_mut(&mut r).expect("just allocated").make_ascii_uppercase();
-    r
+    build_text(s.len(), |w| w.push_ascii(s, u8::to_ascii_uppercase))
 }
 
-pub(crate) fn lower(s: &str) -> Rc<str> {
+pub(crate) fn lower(s: &str) -> SharedText {
     if !s.is_ascii() {
-        return Rc::from(s.to_lowercase());
+        return SharedText::from(s.to_lowercase());
     }
-    let mut r: Rc<str> = Rc::from(s);
-    Rc::get_mut(&mut r).expect("just allocated").make_ascii_lowercase();
-    r
+    build_text(s.len(), |w| w.push_ascii(s, u8::to_ascii_lowercase))
 }
 
 /// 1 文字の文字列ならその文字（1 文字の検索は、文字で探すほうが速い: 文字列の検索は毎回の準備がある）。
@@ -85,11 +51,11 @@ pub(crate) fn split_parts<T>(s: &str, sep: &str, make: impl FnMut(&str) -> T) ->
 }
 
 /// `s.replace(old, new)`。
-pub(crate) fn replace(s: &str, old: &str, new: &str) -> Rc<str> {
-    let Some(c) = single_char(old) else { return Rc::from(s.replace(old, new)) };
+pub(crate) fn replace(s: &str, old: &str, new: &str) -> SharedText {
+    let Some(c) = single_char(old) else { return SharedText::from(s.replace(old, new)) };
     let hits = s.matches(c).count();
     if hits == 0 {
-        return Rc::from(s);
+        return SharedText::from(s);
     }
     build_text(s.len() - hits * old.len() + hits * new.len(), |w| {
         let mut first = true;
@@ -112,10 +78,10 @@ pub(crate) fn find(s: &str, sub: &str) -> Option<usize> {
 }
 
 /// `sep.join(parts)`。
-pub(crate) fn join<'a>(sep: &str, parts: impl Iterator<Item = &'a str> + Clone) -> Rc<str> {
+pub(crate) fn join<'a>(sep: &str, parts: impl Iterator<Item = &'a str> + Clone) -> SharedText {
     let (n, bytes) = parts.clone().fold((0usize, 0usize), |(n, b), p| (n + 1, b + p.len()));
     if n == 0 {
-        return Rc::from("");
+        return SharedText::from("");
     }
     build_text(bytes + sep.len() * (n - 1), |w| {
         for (i, p) in parts.enumerate() {

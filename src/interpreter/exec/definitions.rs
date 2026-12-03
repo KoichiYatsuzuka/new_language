@@ -306,7 +306,7 @@ impl Interpreter {
     /// プロトコルは静的型チェック専用で、インスタンス化できない。
     /// 組み込みの protocol（`builtins.ars` の `Iterable` / `Sized` …・pandas_import_plan.md の 6-7）の必須メンバー。
     /// `Interpreter::new` が `protocol_required_members` の初めの中身にする（型検査器と同じ宣言を読む）。
-    pub(crate) fn builtin_protocol_members() -> std::collections::HashMap<String, Vec<String>> {
+    pub(crate) fn builtin_protocol_members() -> crate::interpreter::NameMap<Vec<String>> {
         crate::type_check::builtins::type_decls()
             .iter()
             .filter_map(|s| match s {
@@ -546,7 +546,7 @@ impl Interpreter {
         // ⚠ ここで `declare_var` はしない（#68）。記憶域は呼び出し元が決める。
 
         // 各バリアントの値を計算し、enum クラスの const クラス変数として登録する
-        let mut class_vars: NameMap<Value> = Default::default();
+        let mut class_vars: crate::interpreter::NameIndexMap<Value> = Default::default();
         let mut next_value: i64 = 0;
         for (variant_name, value_expr) in variants {
             let int_val = if let Some(expr) = value_expr {
@@ -610,7 +610,7 @@ impl Interpreter {
         let mut methods: NameMap<Vec<Rc<FnValue>>> = Default::default();
         let mut gen_methods: NameMap<Rc<GeneratorFnValue>> = Default::default();
         let mut field_defaults = Vec::new();
-        let mut class_vars: NameMap<Value> = Default::default();
+        let mut class_vars: crate::interpreter::NameIndexMap<Value> = Default::default();
         let mut field_mutability: NameMap<bool> = Default::default();
         let mut own_field_order: Vec<(String, bool, String)> = Vec::new();
         let mut own_field_types: Vec<(String, String)> = Vec::new();

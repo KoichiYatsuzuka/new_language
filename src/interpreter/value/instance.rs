@@ -200,7 +200,7 @@ impl RawLayout {
 ///   slot 1.. にプリミティブフィールドが C ABI レイアウト（宣言順）で続く。
 ///   外部言語へは `raw.as_ptr() + 8` を構造体先頭として渡せる（Case C レイアウト）。
 /// - `class`: このインスタンスが属するクラスの定義（メソッド解決などに使用）
-/// - `boxed_fields`: raw レイアウトを持たないクラスのフィールドスロット Vec。
+/// - `boxed_fields`: raw レイアウトを持たないクラスのフィールドスロット（[`FieldSlots`]）。
 ///   `None` = 未初期化スロット。`Some((val, mutable))` = 初期化済み。
 ///   raw レイアウトを持つクラスでは空。
 #[derive(Debug)]
@@ -209,8 +209,18 @@ pub struct InstanceData {
     pub raw: Box<[u64]>,
     pub class: Rc<ClassValue>,
     /// 従来形式のフィールドスロット（raw レイアウトなしのクラス用）。
-    pub boxed_fields: Vec<Option<(Value, bool)>>,
+    pub boxed_fields: FieldSlots,
 }
+
+/// フィールドスロットの並び。数はクラスで決まり、作った後で増減しない。
+/// ⚠ `Vec` ではなく `Box<[..]>`（speed_plan.md 3-6）: 容量の 8 バイトが無いので、`Rc<RefCell<InstanceData>>` の確保が 72 → 64 バイトに
+///   なり、mimalloc の 64 バイトの区分に入って 1 本のキャッシュ行に収まる（72 バイトは 80 バイトの区分で、確かめた 1 万個がすべて 2 行に
+///   またがった）。大きさは下の `const _` が確かめる。
+pub type FieldSlots = Box<[Option<(Value, bool)>]>;
+
+// `Rc` の箱（参照の数 16 バイト + `RefCell`）が 64 バイト（⚠ 64 ビットの対象だけ・wasm32 のフロントエンドも同じコードをビルドする）
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(16 + std::mem::size_of::<std::cell::RefCell<InstanceData>>() == 64);
 
 
 impl InstanceData {
@@ -225,7 +235,7 @@ impl InstanceData {
         let (raw, boxed_fields) = match &class.raw_layout {
             Some(l) => (
                 Self::make_raw_block(class.class_id, flags, l.total_bytes),
-                Vec::new(),
+                FieldSlots::default(),
             ),
             None => (
                 Self::make_raw_block(class.class_id, flags, 0),

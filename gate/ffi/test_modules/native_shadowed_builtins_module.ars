@@ -13,6 +13,9 @@ class sqrt:
 fn len(a: list[int]) -> int:
     ...
 
+fn sorted(xs: list[int]) -> list[int]:
+    ...
+
 fn use_bool(s: str) -> str:
     ...
 
@@ -23,6 +26,9 @@ fn use_sqrt(n: int) -> int:
     ...
 
 fn use_len(xs: list[int]) -> int:
+    ...
+
+fn use_sorted(xs: list[int]) -> list[int]:
     ...
 
 fn use_float(n: int) -> float:

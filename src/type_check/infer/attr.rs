@@ -234,7 +234,30 @@ impl TypeChecker {
         };
         let resolved = field.or(bound).unwrap_or(fallback);
         self.annotations.set_resolved(node_id, resolved.clone());
+        // CPython の物から読む値（Python のモジュールの変数・Python のクラスとインスタンスの属性・property）は、読むたびに宣言の
+        // 型と照合する（`py_reads`・関数の戻り値と同じ規則・open_bugs.md の #21）。以前は照合せず、`v: int = "text"` や
+        // `10 ** 30` が `int` の型のまま Arrow へ入った。呼ぶ形（`pm.f(..)`）は戻り値を照合し、代入の左辺は読みではない。
+        if !is_callee && !is_assign_target && self.is_python_value(&obj_ty) {
+            if let Some(check) = resolved.python_read_check().filter(Self::is_checkable_python_read) {
+                self.annotations.set_py_read(node_id, check);
+            }
+        }
         resolved
+    }
+
+    /// CPython の物から読んだ値を照合する意味がある宣言の型か（[`Self::infer_attr`]・open_bugs.md の #21）。
+    /// 関数・クラス・モジュールは照合できない（`ffi_boundary::check_common` が `Unverifiable` を返す）ので、命令を足さない。
+    fn is_checkable_python_read(ty: &InferredType) -> bool {
+        !matches!(
+            ty,
+            InferredType::Function { .. }
+                | InferredType::TypeVal
+                | InferredType::TypeValOf(_)
+                | InferredType::Namespace(..)
+                | InferredType::PyNamespace(..)
+                | InferredType::NamedInstance(_)
+                | InferredType::GenericInstance { .. }
+        )
     }
 
     /// クラス側（`static mut` / `const`）に置いた**ディスクリプタ**（python_builtins_plan.md のタスク 1-12）。

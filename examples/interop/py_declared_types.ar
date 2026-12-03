@@ -1,0 +1,32 @@
+# py_declared_types.ar — Python から届く値は注釈（宣言の型）と照合してから Arrow へ入る（open_bugs.md の #21）
+#
+# 照合する入り口: Python のモジュールの変数・Python の物の属性と property・Python が呼んだ Arrow の関数の引数・
+# `Iterator[T]` の要素・Python が Arrow の物のフィールドへ書いた値。合わなければ FfiTypeError、`int` に入らない整数は
+# OverflowError（Python の関数の戻り値と同じ）。`float` の注釈の int は float になる。
+# 対になる誤りの例: py_declared_types_error.ar
+import[py] py_declared_types as pd
+
+print(pd.count + 1)                        # 4
+mut s = pd.Sensor()
+print(s.reading)                           # 20.0（float になる）
+print([r for r in pd.readings()])          # [1.0, 2.5]
+
+fn double(mut x: int) -> int:
+    return x * 2
+
+print(pd.apply(double, 21))                # 42
+
+try:
+    mut h: int = pd.huge
+except OverflowError as e:
+    print("OverflowError:", e)             # python attribute `huge` is 1000…, which does not fit in `int`
+
+try:
+    mut t: str = pd.label
+except FfiTypeError as e:
+    print("FfiTypeError:", e)              # python attribute `label` is declared `str` but is `int`
+
+try:
+    let r = pd.apply(double, pd.big())
+except OverflowError as e:
+    print("OverflowError:", e)             # argument `x` of the Arrow function `double` called from Python …

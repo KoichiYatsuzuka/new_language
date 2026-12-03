@@ -135,6 +135,31 @@ fn fixed_handle(v: &Value) -> Option<i64> {
     }
 }
 
+/// アリーナの新しい欄へ `make` の値を書いて、その持ち手を返す（決まった持ち手の値かは見ない: リスト・文字列など、必ず積む値に使う）。
+///
+/// 先に欄を取り、それから値を作って書く（speed_plan.md 2-31・2-33）。⚠ `Vec::push(v)` は、確保（伸長）が巻き戻すときに捨てられるよう
+/// 値をスタックで組み立て、それを 16 バイトずつ写すので、書いた直後の値を待った（`s[2]` の自己時間の 3 割）。`make` の中の値
+/// （レジスタにある箱の番地など）は欄へ直接書かれる。
+#[inline(always)]
+fn push_with(arena: &mut Vec<Value>, make: impl FnOnce() -> Value) -> i64 {
+    arena.reserve(1);
+    let h = arena.len();
+    arena.spare_capacity_mut()[0].write(make());
+    // SAFETY: 直前に `h` 番目の欄へ書いた
+    unsafe { arena.set_len(h + 1) };
+    h as i64
+}
+
+/// `v` の写しをアリーナへ積む（決まった持ち手の値は積まない）。写しは新しい欄へ直接作る（[`push_with`]）。
+/// 例: `push_clone(&mut st.arena, v)`。
+#[inline]
+fn push_clone(arena: &mut Vec<Value>, v: &Value) -> i64 {
+    match fixed_handle(v) {
+        Some(h) => h,
+        None => push_with(arena, || v.clone()),
+    }
+}
+
 // ── Consolidated thread-local state ─────────────────────────────────────────
 //
 // All previously separate thread_local! variables are combined here so that
@@ -197,14 +222,16 @@ struct NativeCallState {
     native_methods: crate::interpreter::ClassIdMap<crate::interpreter::NameMap<(usize, u32)>>,
     /// 文字列のリテラルの表（11-2・D-12）: 呼び出し箇所のセルに入れた番号 − 1 → 1 度だけ作った文字列。VM の定数表と同じく、
     /// 評価のたびに作り直さず参照数の加算で使う。番号はプロセスで一意（`ar_make_str_ic`）、表はスレッドごと
-    /// （`Rc<str>` はスレッドをまたげないので、非同期タスクのワーカーは自分の表に作る）。いちばん外の呼び出しを抜けても捨てない。
+    /// （`SharedText` はスレッドをまたげないので、非同期タスクのワーカーは自分の表に作る）。いちばん外の呼び出しを抜けても捨てない。
     str_consts: Vec<Option<Value>>,
     /// 生成コードの箇所ごとに覚えた enum のメンバー（field 109）と、覚えたインタープリタの番号（`Interpreter::uid`）。違う
     /// インタープリタから呼ばれたら捨てる（同じ DLL を 2 つのインタープリタが読み込むと、enum のクラスは別物）。
     enum_consts: Vec<Option<Value>>,
     enum_consts_uid: u64,
-    /// 文字列の連結（field 103）の置き場（使い回して、途中の確保をなくす・speed_plan.md 2-2）。
-    text_scratch: String,
+    /// 文字列の連結（field 103）の、数の文字列の置き場（使い回す・speed_plan.md 2-2）。数ごとに「長さの 1 バイト ＋ 文字列（ASCII）」。
+    /// ⚠ つなぐ文字列そのものは置かない（2-32）。以前は全部をここに並べてから値へ写し、64 KiB を超えると置き場を捨てて
+    ///   いたので、長い文字列への `s += "x"` が毎回置き場を伸ばし直した（10 万文字で 1 回 15 µs・VM の 17 倍）。
+    number_scratch: Vec<u8>,
     /// 次の `ar_construct_ic` / `ar_call_method_ic` の引数のうち、「作りたての値を積んだばかりの欄」の印
     /// （bit i+1 = 引数 i・`ar_set_fresh` が入れ、次の呼び出しが入口で必ず読んで 0 に戻す・copy_alloc_speed_plan.md 2-4）。
     fresh_mask: u32,
@@ -349,7 +376,7 @@ thread_local! {
             str_consts: Vec::new(),
             enum_consts: Vec::new(),
             enum_consts_uid: 0,
-            text_scratch: String::new(),
+            number_scratch: Vec::new(),
             fresh_mask: 0,
         }
     });
@@ -434,6 +461,13 @@ pub fn push_handle(v: Value) -> i64 {
         st.arena.push(v);
         h
     })
+}
+
+/// `make` が作る値（決まった持ち手の値ではない）を、状態を借りてアリーナの新しい欄へ直接書き、その持ち手を返す（[`push_with`]）。
+/// ⚠ `make` は状態を借りたまま呼ぶので、状態を使ってはいけない。例: `push_built(|| Value::Float(f))`。
+#[inline(always)]
+fn push_built(make: impl FnOnce() -> Value) -> i64 {
+    with_state_once(|s| push_with(&mut s.borrow_mut().arena, make))
 }
 
 /// 値をアリーナに**常に新規スロット**としてプッシュしてハンドルを返す（cpp-bridge write-back 用）。
@@ -1080,6 +1114,36 @@ pub struct ArCallbacks {
     /// このスレッドの「誤りが積まれている」印（`exc_pending` と同じ 0 / 1）の番地。`try` を持つ関数が入口で 1 度だけ取り、確かめは
     /// 番地から読む。スレッドが終わるまで動かない。
     pub pending_flag: extern "C" fn() -> *const std::sync::atomic::AtomicU32,
+
+    // ── 文字列のリテラルを引数に持つ番号で呼ぶメソッド（field 126・speed_plan.md 2-29） ──
+    /// field 100（`call_method_fast`）と同じ (番号, 受け手, 引数の並び, 個数, `mut` の位) に、`lit` の位を足したもの。位の立った
+    /// 引数はハンドルではなく [`ArStrLit`] の番地で、文字列をこのスレッドの定数表から借りる（アリーナに積まない）。
+    pub call_method_fast_lit: extern "C" fn(i32, i64, *const i64, i32, u32, u32) -> i64,
+
+    // ── CPython の物から読んだ値の照合（field 127・open_bugs.md の #21） ──
+    /// (値, 情報, 長さ) → 照合した値（`float` へ寄せることがある）。情報は `属性の名前 \x1f 宣言型`（生成コードが箇所ごとに埋め込む・
+    /// 宣言型は `InferredType::from_ann` で読み戻せることをコンパイルのときに確かめてある）。VM の `CheckPyAttr` と同じ照合・同じ文言。
+    /// 合わなければ誤りを積む。
+    pub check_py_attr: extern "C" fn(i64, *const u8, i32) -> i64,
+
+    // ── int のあふれ（field 128・open_bugs.md の #22） ──
+    /// (種類) → `OverflowError` を積む。種類は `ops::INT_OVERFLOW_MESSAGES` の番号（`+` / `-` / `*` / `<<` / `//` / 単項 `-` /
+    /// `abs()`）。生成コードは呼んだらすぐ戻る（field 89 の `zero_div` と同じ）。
+    pub int_overflow: extern "C" fn(i32),
+
+    // ── データの番地（field 129・speed_plan.md 5-2） ──
+    /// private / protected のメンバーを持つクラスが定義されたかの印（`value::RESTRICTED_MEMBERS`）の番地。⚠ 関数ではなく
+    /// データの番地。生成コードは印が立っていない間、メソッドの文脈の切り替え（field 62 / 63）を呼ばない（呼んでもすぐ戻るだけ）。
+    pub restricted_members: *const std::sync::atomic::AtomicBool,
+}
+
+/// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く
+/// （`{ i64, ptr, i64 }`）。`cell` は field 72（`make_str_ic`）の箇所のセルと同じ使い方（初期値 0・定数表の番号を入れる）。
+#[repr(C)]
+pub struct ArStrLit {
+    pub cell: u64,
+    pub ptr: *const u8,
+    pub len: i64,
 }
 
 /// field 112（`construct_args`）の引数・field 120（`make_seq`）の要素 1 つ（生成コードがスタックか定数に並べる・`{ i64, i64 }`）。

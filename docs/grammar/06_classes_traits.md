@@ -56,9 +56,16 @@ class Config:
 | フィールド種別 | キーワード | 意味 |
 |---|---|---|
 | `FieldKind::Mut` | `mut` | 可変インスタンス変数。`__init__` 後も再代入可能 |
-| `FieldKind::Let` | `let` | 不変インスタンス変数。`__init__` 内でのみ代入可能 |
+| `FieldKind::Let` | `let` | 不変インスタンス変数。`__init__` 内でのみ代入可能。**中身も書き換えられない**（下の「`let` フィールドの中身」） |
 | `FieldKind::Const` | `const` | クラス変数。全インスタンスで共有。代入不可（静的エラー `AssignToConst`） |
 | `FieldKind::StaticMut` | `static mut` | 可変クラス変数。全インスタンスで共有 |
+
+**`let` フィールドの中身**も不変（embedded_let_plan.md D-1・2026-12-03）: 根の変数が `mut` でも、`let` フィールドの先の
+代入（`p.a.x = ..`・`p.items[0] = ..`・複合代入）と書き換えるメソッド（`p.items.append(..)`・`mut self` のメソッド
+`p.a.bump()`）は静的エラー `cannot modify the contents of immutable field 'a' of class 'P'`（`ModifyLetField`）、`mut` の
+仮引数に渡すのは `CallMutParamWithImmutableArg`。メソッドの中（`self.a.x = ..`）と、`__init__` の中で最初に代入した後も同じ。
+読む・写しを作る（`mut w = p.a`）・`let` の仮引数に渡すのは通る（`gate/lang/classes/let_field_contents.ar`）。
+⚠ 実行時はまだ見ない（`Any` を通した書き換えは通る・embedded_let_plan.md 3-2）。
 
 **`const` は値ごと不変**（クラス・trait・enum のメンバー・モジュールの `const` のどれでも同じ）。
 書き換えられるかは**型ではなく属性**（`const` / `let` / `mut`）で決まる

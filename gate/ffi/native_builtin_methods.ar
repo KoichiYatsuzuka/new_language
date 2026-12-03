@@ -52,3 +52,23 @@ check_eq(m.count_prefix(["ab", "abz", "b", "a"], "a"), 2, "methods in conditions
 check_eq(m.chain("  banana "), "B-a>N-a>N-a>", "chain")
 check_eq(m.concat("a", "é", 2), ["aé", "aé", "aéaé", "", "a2é"], "concatenation")
 check_eq(m.bytes_methods(b"a-b"), [b"A-B", [b"a", b"b"], 2], "bytes are another receiver")
+
+# 文字列のリテラルの引数（speed_plan.md 2-29）
+check_eq(m.literal_args("a,b,é"), ["a;b;é", ["a", "b", "é"], True, True, 4, "abé"], "literal arguments")
+check_eq(m.literal_args("x"), ["x", ["x"], False, False, -1, "x"], "literal arguments not found")
+check_eq(m.literal_undecided("-aé-"), ["aé", "_-_a_é_-_", "-aé-"], "literal arguments the numbered path leaves")
+check_eq(m.literal_loop(["a-b", "b", "c-c-c"]), 7, "the same literal site many times")
+mut d = {"a": 3}
+check_eq(m.literal_dict(d), [3, -1, None], "literal keys")
+mut st: set[str] = {"y"}
+check_eq(m.literal_set(st), 3, "literal set elements")
+check_eq(st == {"y", "x", "é"}, True, "literal set elements are the texts")
+# 非同期のタスクのワーカーは自分の定数表を作る
+mut mng = AsyncManager(num_thread=2)
+mng <- async->list[Any]:
+    block_return m.literal_args("a,b,é")
+mng <- async->int:
+    block_return m.literal_loop(["a-b", "b", "c-c-c"])
+mng.wait_for_finish()
+check_eq(mng.error_list, [None, None], "literal arguments in tasks")
+check_eq(mng.results, [["a;b;é", ["a", "b", "é"], True, True, 4, "abé"], 7], "literal arguments in tasks give the same values")

@@ -186,6 +186,10 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     exc_match: ar_exc_match,
     end_handling: ar_end_handling,
     pending_flag: ar_pending_flag,
+    call_method_fast_lit: ar_call_method_fast_lit,
+    check_py_attr: ar_check_py_attr,
+    int_overflow: ar_int_overflow,
+    restricted_members: &crate::interpreter::value::RESTRICTED_MEMBERS,
 };
 
 #[cfg(test)]

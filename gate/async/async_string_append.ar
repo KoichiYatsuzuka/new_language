@@ -1,0 +1,35 @@
+# async_string_append.ar — 非同期タスクの中と、タスクが走っている間の文字列の書き足し（speed_plan.md 2-32）
+# 箱の余白は、走っているタスクがあれば使わない（使わなくても結果は同じ）。
+from ..lib.check import check_eq
+
+fn grow(let start: str, let piece: str, let n: int) -> str:
+    mut s = start
+    mut i = 0
+    while i < n:
+        let before = s
+        s += piece
+        s = s + str(i % 10)
+        if not s.startswith(before) or len(s) != len(before) + len(piece) + 1:
+            return "broken at " + str(i)
+        i += 1
+    return s
+
+fn expected(let start: str, let piece: str, let n: int) -> str:
+    return start + "".join([piece + str(i % 10) for i in range(n)])
+
+let base = "shared-" + "text"
+mut mng = AsyncManager(num_thread=4)
+mng <- async->str:
+    block_return grow(base, "a", 2000)
+mng <- async->str:
+    block_return grow(base, "é", 2000)
+mng <- async->str:
+    block_return grow(base, "", 2000)
+let in_main = grow(base, "main", 2000)
+mng.wait_for_finish()
+
+check_eq(mng.error_list, [None, None, None], "no task failed")
+check_eq(mng.results, [expected(base, "a", 2000), expected(base, "é", 2000), expected(base, "", 2000)], "texts built in tasks")
+check_eq(in_main, expected(base, "main", 2000), "text built while tasks run")
+check_eq(grow(base, "after", 2000), expected(base, "after", 2000), "text built after the tasks")
+check_eq(base, "shared-text", "the shared start")

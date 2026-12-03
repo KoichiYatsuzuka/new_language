@@ -1,0 +1,205 @@
+# py_declared_reads.ar — Python から届く値は、注釈（宣言の型）と照合してから Arrow へ入る（open_bugs.md の #21）
+# 入り口: ① Python のモジュールの変数 ② Python の物の属性・property・クラスの属性 ③ Python が呼んだ Arrow の関数・メソッド・
+# クラスの引数 ④ Python のジェネレータ（`Iterator[T]`）の要素 ⑤ Python が Arrow の物のフィールドへ書いた値。
+# 合わなければ FfiTypeError、`int` に入らない整数は OverflowError（Python の関数の戻り値と同じ規則）。`float` には int も入る。
+# 以前は照合せず、`int` の型のまま str や 10 ** 30 が入った。コンパイル済みコードは native_py_declared_reads.ar が同じ値を確かめる。
+from ..lib.check import check, check_eq
+
+import[py] py_declared_reads_mod as pm
+
+mut seen: list[str] = []
+
+fn note(let what: str, let kind: str, let text: str, let part: str) -> None:
+    check(part in text, what + ": " + text)
+    seen.append(what + ":" + kind)
+
+# ── ① モジュールの変数 ──
+fn module_variables() -> None:
+    check_eq(pm.small + 1, 4, "an int variable")
+    mut w: float = pm.whole
+    check_eq(w, 2.0, "an int in a float variable becomes a float")
+    try:
+        mut a: int = pm.wrong_value
+        seen.append("wrong_value: not stopped")
+    except FfiTypeError as e:
+        note("wrong_value", "FfiTypeError", str(e), "python attribute `wrong_value` is declared `int` but is `str`")
+    try:
+        mut b = pm.big_value
+        seen.append("big_value: not stopped")
+    except OverflowError as e:
+        note("big_value", "OverflowError", str(e), "python attribute `big_value` is 1000000000000000000000000000000")
+    try:
+        mut c: str = pm.wrong_object
+        seen.append("wrong_object: not stopped")
+    except FfiTypeError as e:
+        note("wrong_object", "FfiTypeError", str(e), "declared `str` but is `py_declared_reads_mod.Box`")
+    # 比較の被演算子（大域の名前の属性を直接読む道）も照合する
+    try:
+        if pm.big_value == 3:
+            seen.append("compare: equal")
+        seen.append("compare: not stopped")
+    except OverflowError as e:
+        note("compare", "OverflowError", str(e), "`big_value`")
+    # 文字列の比較は被演算子を積まずに読む命令（`Test`）になりうる
+    try:
+        if pm.wrong_object == "x":
+            seen.append("compare str: equal")
+        seen.append("compare str: not stopped")
+    except FfiTypeError as e:
+        note("compare str", "FfiTypeError", str(e), "`wrong_object`")
+
+# ── ② 属性・property・クラスの属性 ──
+fn attributes() -> None:
+    mut h = pm.Holder()
+    check_eq(h.good, 7, "a property")
+    mut r: float = h.ratio
+    check_eq(r, 2.0, "an int in a float attribute becomes a float")
+    try:
+        mut n = h.n
+        seen.append("h.n: not stopped")
+    except OverflowError as e:
+        note("h.n", "OverflowError", str(e), "python attribute `n`")
+    try:
+        mut p = h.prop
+        seen.append("h.prop: not stopped")
+    except OverflowError as e:
+        note("h.prop", "OverflowError", str(e), "python attribute `prop`")
+    try:
+        mut s = h.name
+        seen.append("h.name: not stopped")
+    except FfiTypeError as e:
+        note("h.name", "FfiTypeError", str(e), "python attribute `name` is declared `str`")
+    try:
+        mut k = pm.Holder.limit
+        seen.append("Holder.limit: not stopped")
+    except OverflowError as e:
+        note("Holder.limit", "OverflowError", str(e), "python attribute `limit`")
+    # 呼ぶ形（`pm.Box(..)`）と、注釈の無い属性は照合しない
+    mut b = pm.Box(5)
+    check_eq(b.n, 5, "an attribute without a declared type")
+
+module_variables()
+attributes()
+check_eq(seen, ["wrong_value:FfiTypeError", "big_value:OverflowError", "wrong_object:FfiTypeError", "compare:OverflowError",
+                "compare str:FfiTypeError", "h.n:OverflowError", "h.prop:OverflowError", "h.name:FfiTypeError", "Holder.limit:OverflowError"], "reads")
+seen = []
+
+# ── ③ Python が呼んだ Arrow の関数・メソッド・クラスの引数 ──
+fn twice(mut x: int) -> int:
+    return x * 2
+
+fn shout(mut s: str) -> str:
+    return s.upper()
+
+fn half(mut x: float) -> float:
+    return x / 2.0
+
+fn total(mut xs: list[int]) -> int:
+    return sum(xs)
+
+fn py_total(mut xs: py_list[int]) -> int:
+    mut t = 0
+    for x in xs:
+        t += x
+    return t
+
+class Money:
+    mut cents: int
+    fn __add__(let self, let other: int) -> int:
+        return self.cents + other
+
+class Pair:
+    mut a: int
+    mut b: str
+
+fn arguments() -> None:
+    check_eq(pm.call_with(twice, 21), 42, "an int argument")
+    check_eq(pm.call_with(half, 3), 1.5, "an int argument for a float parameter becomes a float")
+    check_eq(pm.call_with(py_total, pm.py_list_of(1, 2, 3)), 6, "a Python list for a py_list parameter")
+    try:
+        let r = pm.call_with(twice, pm.huge())
+        seen.append("big argument: not stopped")
+    except OverflowError as e:
+        note("big argument", "OverflowError", str(e), "argument `x` of the Arrow function `twice` called from Python")
+    try:
+        let r = pm.call_kw(shout, "s", pm.Box(1))
+        seen.append("keyword argument: not stopped")
+    except FfiTypeError as e:
+        note("keyword argument", "FfiTypeError", str(e), "argument `s` of the Arrow function `shout`")
+    try:
+        let r = pm.call_with(total, pm.py_list_of(1, 2))
+        seen.append("list argument: not stopped")
+    except FfiTypeError as e:
+        note("list argument", "FfiTypeError", str(e), "is a `py_list` / `py_dict` / `py_set` in Arrow")
+    mut m = Money(5)
+    check_eq(pm.add_to(m, 3), 8, "a special method")
+    try:
+        let r = pm.add_to(m, pm.huge())
+        seen.append("special method: not stopped")
+    except OverflowError as e:
+        note("special method", "OverflowError", str(e), "argument `other` of the method `Money.__add__`")
+    mut q = pm.make(Pair, 1, "x") mustbe Pair
+    check_eq(q.b, "x", "a class made by Python")
+    try:
+        let r = pm.make(Pair, 1, pm.Box(2))
+        seen.append("constructor: not stopped")
+    except FfiTypeError as e:
+        note("constructor", "FfiTypeError", str(e), "argument `b` of the Arrow function `Pair`")
+
+arguments()
+check_eq(seen, ["big argument:OverflowError", "keyword argument:FfiTypeError", "list argument:FfiTypeError",
+                "special method:OverflowError", "constructor:FfiTypeError"], "arguments")
+seen = []
+
+# ── ④ ジェネレータの要素 ──
+fn elements() -> None:
+    mut t = 0
+    for v in pm.numbers():
+        t += v
+    check_eq(t, 3, "for over a Python generator")
+    check_eq(list(pm.numbers()), [1, 2], "list() of a Python generator")
+    let g = pm.numbers()
+    check_eq(next(g), 1, "next() of a Python generator")
+    check_eq([f for f in pm.floats()], [1.0, 2.5], "int elements of an Iterator[float] become floats")
+    try:
+        for mut v in pm.big_numbers():
+            t += 0
+        seen.append("big element: not stopped")
+    except OverflowError as e:
+        note("big element", "OverflowError", str(e), "an element read from Python is 1000000000000000000000000000000")
+    try:
+        let xs = list(pm.wrong_numbers())
+        seen.append("wrong element: not stopped")
+    except FfiTypeError as e:
+        note("wrong element", "FfiTypeError", str(e), "declared `int` but is `str`")
+
+elements()
+check_eq(seen, ["big element:OverflowError", "wrong element:FfiTypeError"], "elements")
+seen = []
+
+# ── ⑤ Python が Arrow の物のフィールドへ書いた値 ──
+class Slots:
+    mut n: int
+    mut r: float
+    mut xs: list[int]
+
+fn fields() -> None:
+    mut o = Slots(1, 1.0, [1])
+    pm.set_attr(o, "n", 2)
+    pm.set_attr(o, "r", 3)
+    check_eq([o.n, o.r], [2, 3.0], "Python writes fields")
+    try:
+        pm.set_attr(o, "n", pm.huge())
+        seen.append("int field: not stopped")
+    except OverflowError as e:
+        note("int field", "OverflowError", str(e), "the value Python assigned to field `n` of the Arrow object `Slots`")
+    try:
+        pm.set_attr(o, "xs", pm.py_list_of(1, 2))
+        seen.append("list field: not stopped")
+    except FfiTypeError as e:
+        note("list field", "FfiTypeError", str(e), "field `xs` of the Arrow object `Slots` is declared `list[int]`")
+    check_eq([o.n, o.xs], [2, [1]], "rejected writes leave the fields as they were")
+
+fields()
+check_eq(seen, ["int field:OverflowError", "list field:FfiTypeError"], "fields")
+print("ok")

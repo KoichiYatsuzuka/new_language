@@ -155,14 +155,14 @@ impl<'a> GenCtx<'a> {
                 // 生値なので残すハンドルは無い（TL_NONE を渡して巻き戻すだけ）
                 self.rewind_after_call(save, None);
                 // 呼ばれた側が例外を積んだらすぐ戻る（巻き戻しの後・known_bugs.md #28）
-                self.check_exc_after_call(sym);
+                self.check_exc_after_call(sym, (&r, ret));
                 (r, ret)
             }
             _ => {
                 let raw = self.fresh_reg();
                 self.ec(&format!("{raw} = call i64 {callee}({params})"));
                 let h = self.rewind_after_call(save, Some(&raw));
-                self.check_exc_after_call(sym);
+                self.check_exc_after_call(sym, (&raw, Ty::Handle));
                 // 呼ばれた側が作りたての値を返したなら、結果の欄を指すのはこのハンドルだけ（2-6）
                 if self.fresh_fns.contains(sym) {
                     self.fresh_regs.insert(h.clone());
@@ -224,20 +224,46 @@ impl<'a> GenCtx<'a> {
     /// 呼ぶ側（今コンパイル中の関数のクラス・自由関数なら無し）と同じクラスなら何もしない（`self.m()` の大半）。
     /// 違えば `CB_ENTER_METHOD_CTX` で `current_class` を受け手のクラスにし、その印を返す。
     /// ⚠ `_fast` 変種はコールバックを呼ばない（アクセスの検査が無い）ので包まない。
+    /// ⚠ private / protected のメンバーを持つクラスが 1 つも無い間（`value::RESTRICTED_MEMBERS` が立っていない）は、文脈を読む者が
+    ///   いないので切り替えない。その印を番地から読んで、立っていなければコールバックを呼ばずに印 `-1`（`CTX_UNCHANGED`・切り替えて
+    ///   いない）にする（speed_plan.md 5-2。以前は毎回呼び、すぐ戻るだけの呼び出しがコンパイル済みの k1 の 5% だった）。印が呼び出しの
+    ///   途中で立つことは無い（立てるクラスの定義が、コンパイル済みコードの呼び出しの中なら誤りになる・`exec_class_def`）。
     pub(super) fn enter_callee_ctx(&mut self, callee_class: &str, receiver_h: &str) -> Option<String> {
         if self.current_class.as_deref() == Some(callee_class) {
             return None;
         }
-        let token = self.call_cb(CB_ENTER_METHOD_CTX, &[format!("i64 {receiver_h}")]);
+        let slot = format!("%_ctx{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{slot} = alloca i64, align 8"));
+        self.ec(&format!("store i64 -1, ptr {slot}"));
+        let flag = self.load_cb_data("i8", CB_RESTRICTED_MEMBERS);
+        let on = self.fresh_reg();
+        self.ec(&format!("{on} = icmp ne i8 {flag}, 0"));
+        let (enter, join) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&on, &enter, &join);
+        self.start_block(&enter);
+        let entered = self.call_cb(CB_ENTER_METHOD_CTX, &[format!("i64 {receiver_h}")]);
+        self.ec(&format!("store i64 {entered}, ptr {slot}"));
+        self.br(&join);
+        self.start_block(&join);
+        let token = self.fresh_reg();
+        self.ec(&format!("{token} = load i64, ptr {slot}"));
         self.ctx_tokens.push(token.clone());
         Some(token)
     }
 
-    /// [`Self::enter_callee_ctx`] の後始末（呼び出しの直後・エラーがあっても必ず通る）。
+    /// [`Self::enter_callee_ctx`] の後始末（呼び出しの直後・エラーがあっても必ず通る）。切り替えていなければ（印 `-1`）呼ばない。
     pub(super) fn leave_callee_ctx(&mut self, token: Option<String>) {
         if let Some(t) = token {
             self.ctx_tokens.pop();
+            let changed = self.fresh_reg();
+            self.ec(&format!("{changed} = icmp ne i64 {t}, -1"));
+            let (leave, done) = (self.fresh_blk(), self.fresh_blk());
+            self.br_cond(&changed, &leave, &done);
+            self.start_block(&leave);
             self.call_cb(CB_LEAVE_METHOD_CTX, &[format!("i64 {t}")]);
+            self.br(&done);
+            self.start_block(&done);
         }
     }
 }

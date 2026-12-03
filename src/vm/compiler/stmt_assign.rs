@@ -61,6 +61,11 @@ impl Compiler {
     ) -> Option<()> {
         use crate::type_check::BinOperandKind as K;
         match self.store_target(name)? {
+            // 文字列を足す `s += <str>`: 欄の文字列へ直接書き足す（speed_plan.md 3-4）
+            StoreTarget::Local(slot) if matches!(op, BinOp::Add) && self.static_str(value) => {
+                self.compile_expr(value)?;
+                self.emit(Op::StrAppendLocal(slot));
+            }
             StoreTarget::Local(slot) => {
                 let kind = self.specialized_bin_kind_slot(op, node_id, slot, value);
                 if !self.emit_bin_fused_slot(slot, kind, value, op) {

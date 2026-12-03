@@ -112,6 +112,13 @@ fn in_str(let k: str, let l: list[Any], let s: set[Any]) -> list[bool]:
         out.append(True)
     return out
 
+# 長さの同じキー（speed_plan.md 2-35: 16 バイトまでは語で比べる・引く文字列とキーは別の領域）
+fn same_length(let k: str, let d: dict[str, int], let l: list[str], let s: set[str]) -> list[bool]:
+    return [k in d, k in l, k in s, k not in d]
+
+fn same_length_lit(let d: dict[str, int]) -> list[bool]:
+    return ["gamma" in d, "gammb" in d, "abcdefghijklmnoq" in d, "abcdefghijklmnop" in d, "abcdefghijklmnopq" in d]
+
 fn in_bool(let k: bool, let l: list[Any], let s: set[Any]) -> list[bool]:
     return [k in l, k in s]
 
@@ -137,6 +144,22 @@ fn vowels(let s: str) -> int:
         if c in "aeiou":
             n += 1
     return n
+
+# 文字列の部分列（speed_plan.md 2-31: 短い文字列は先頭と末尾のバイトで当たりを付ける・長い文字列は今までの探し方）
+fn finds(let hay: str, let needles: list[str]) -> list[bool]:
+    mut out: list[bool] = []
+    for n in needles:
+        out.append(n in hay)
+        if n not in hay:
+            out.append(False)
+    return out
+
+fn long_lit(let s: str) -> list[bool]:
+    return ["end" in s, "ënd" in s, "x" in s]
+
+# 式の結果の 1 文字（VM の `Subscript`・局所変数でない容器）
+fn char_of_expr(let s: str, let i: int) -> str:
+    return (s + "!")[i]
 
 # ── `get` / `add` ──
 fn gets(let d: dict[str, int]) -> list[Any]:

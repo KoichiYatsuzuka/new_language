@@ -50,3 +50,9 @@ check_eq(m.comp_in_loop(4), 22, "comprehensions in a loop")
 mut holder = m.Holder([5], m.Box(1, "in"), "h")
 check_eq(m.fields(holder), ["[5][5, 70]1h", "[5, 0][5, 0, 70]11h+"], "fields bound in a loop are copies")
 check_eq(str(holder.items) + str(holder.box.n) + holder.name, "[5, 0, 1]21h++", "the fields themselves")
+
+# 周の終わりの巻き戻しの形（speed_plan.md 2-30）
+check_eq(m.kept_shapes(3), ["outer3", "a012", "a012", "True", "4", "1003", "[0, 0, 1, 2, 2, 4]"], "kept values of several shapes")
+check_eq(m.kept_shapes(0), ["outer0", "a", "b", "False", "0", "1000", "[]"], "kept values without rounds")
+check_eq(m.nested_kept(2), "r00r01r0!r10r11r1!", "a value declared in the outer round")
+check_eq([m.many_kept(2), m.many_kept(0)], ["a01b01c01d01e01f01g01h01i01j01k01l01m01n01o01p01q01r01", "abcdefghijklmnopqr"], "more than 16 kept values")

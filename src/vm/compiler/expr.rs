@@ -9,7 +9,7 @@ use crate::ast::{
 };
 use crate::interpreter::{FastBuiltin, FastMethod, Value};
 
-use crate::vm::op::Op;
+use crate::vm::op::{Op, Operand};
 use super::*;
 
 
@@ -341,10 +341,22 @@ impl Compiler {
                     let end = self.here();
                     self.patch_jump(j, end);
                 }
+                // 文字列の連結の連なり（3 つ以上・f 文字列）は 1 命令でつなぐ（speed_plan.md 3-4）
+                BinOp::Add if self.str_concat_leaves(expr).len() >= 3 => {
+                    let leaves = self.str_concat_leaves(expr);
+                    for (i, leaf) in leaves.iter().enumerate() {
+                        // `i` 番目の部分の評価中は、前の部分が積まれている（#34）
+                        self.pending = pending.map(|d| d + i as u16);
+                        self.compile_expr(leaf)?;
+                    }
+                    self.emit(Op::StrConcat(u16::try_from(leaves.len()).ok()?));
+                }
                 _ => {
                     // 超命令融合（#2）＋型特化（plan A）: 単純オペランドなら LoadLocal…+Bin を1命令に。
                     // ⚠ 融合対象は単純オペランドだけなのでブロック式は来ない（深さ伝播は不要）。
-                    if !self.try_emit_bin_fused(left, right, op, *node_id) {
+                    if !self.try_emit_test(left, right, op, *node_id, pending)?
+                        && !self.try_emit_bin_fused(left, right, op, *node_id)
+                    {
                         use crate::type_check::BinOperandKind as K;
                         self.pending = pending;
                         self.compile_expr(left)?;
@@ -361,15 +373,20 @@ impl Compiler {
                     }
                 }
             },
-            Expr::Attr { object, attr, .. } => {
+            Expr::Attr { object, attr, node_id, .. } => {
                 let name_idx = self.add_name(attr);
                 // 超命令融合（#16 段階(b)(i)）: レシーバが局所変数なら frame から参照読みする
                 // 専用 op に落とし、`Value` clone（Rc refcount 増減）と push/pop を省く。
                 if let Some(slot) = self.as_local(object) {
                     self.emit(Op::GetAttrLocal(slot, name_idx, name_idx));
                 } else if let Some((slot, inner)) = match object.as_ref() {
-                    // `local.a.b`: 途中のインスタンスを積まずに 1 命令で読む（`GetAttrLocal2`・speed_plan.md 3-2）
-                    Expr::Attr { object: base, attr: inner, .. } => self.as_local(base).map(|s| (s, inner)),
+                    // `local.a.b`: 途中のインスタンスを積まずに 1 命令で読む（`GetAttrLocal2`・speed_plan.md 3-2）。
+                    // ⚠ 途中の読みを照合する（CPython の物から読む・#21）なら融合しない
+                    Expr::Attr { object: base, attr: inner, node_id: inner_id, .. }
+                        if self.annotations.py_read(*inner_id).is_none() =>
+                    {
+                        self.as_local(base).map(|s| (s, inner))
+                    }
                     _ => None,
                 } {
                     let inner_idx = self.add_name(inner);
@@ -377,6 +394,12 @@ impl Compiler {
                 } else {
                     self.compile_expr(object)?;
                     self.emit(Op::GetAttr(name_idx, name_idx));
+                }
+                // CPython の物から読んだ値の照合（型検査が載せたときだけ・open_bugs.md の #21）
+                if let Some(ty) = self.annotations.py_read(*node_id).cloned() {
+                    let at = self.chunk.py_attr_checks.len() as u32;
+                    self.chunk.py_attr_checks.push(ty);
+                    self.emit(Op::CheckPyAttr(at, name_idx));
                 }
             }
             // 関数呼び出し `func(args)` / メソッド呼び出し `obj.method(args)`。
@@ -456,6 +479,15 @@ impl Compiler {
                     // ── VM 対応組み込み（print/range/len）── 評価済み引数で直接呼ぶ。
                     // ローカル slot に同名（シャドウ）がなければ組み込みとして扱う。
                     if is_vm_builtin(name) && !self.slots.contains_key(name) {
+                        // 引数が局所変数かリテラル 1 つなら、積まずに借りて計算する（speed_plan.md 3-3）
+                        let id = FastBuiltin::from_name(name);
+                        if let (true, [crate::ast::CallArg::Positional(x)]) = (id != FastBuiltin::Other, &args[..]) {
+                            if let Some(at) = self.direct_operand(x) {
+                                let ni = self.add_name(name);
+                                self.emit(Op::CallBuiltin1(id, at, ni));
+                                return Some(());
+                            }
+                        }
                         // 組み込みは mut_mask 不要。
                         // 組み込みは `mut` ポインタ引数を取らないので書き戻し記録は不要（#48）。
                         let (_, kw) = self.compile_call_args(args, None)?;
@@ -715,13 +747,11 @@ impl Compiler {
             // 型検査が付けた `CheckBefore` 指示を消費して検査 op を出す。
             // 指示が無い（＝未採番ノード等）場合も**保守的に検査を出す**: 検査を落とす方向へは倒さない。
             Expr::IsType { expr, negated, type_name, .. } => {
-                self.compile_expr(expr)?;
-                let ni = self.add_name(type_name);
-                self.emit(Op::IsType(ni));
-                if *negated {
-                    // `Op::Un(Not)` は Bool に対し `!b` を返す（eval の negated 分岐と同一）。
-                    self.emit(Op::Un(crate::ast::UnaryOp::Not));
+                let at = self.direct_operand(expr);
+                if at.is_none() {
+                    self.compile_expr(expr)?;
                 }
+                self.emit_type_test(at.unwrap_or(Operand::Stack), type_name, *negated);
             }
             // ⚠ 型検査は `mustbe` / `=>` にいつも `CheckBefore` を付ける。付いていない（注釈の無いコンパイル）なら検査が
             //   要るか判らないので、**検査する**（ツリーウォークと同じ・省く方へは倒さない）。⚠ 以前はここで諦めていた。

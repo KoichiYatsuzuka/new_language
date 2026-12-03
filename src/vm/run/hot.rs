@@ -12,11 +12,16 @@ use super::*;
 use crate::interpreter::range_has;
 
 /// [`run_hot`] が扱う命令か（入っても何もせず抜ける出入りを、重い命令が続く所で省く）。
+/// ⚠ 3-13 で足した腕（`STORE_LOCAL_FREEZE_INST`・`CHECK_BLOCK_RETURN`・`SUBSCRIPT_L`・`SET_ATTR_L`・`SET_INDEX_L`）もここから入る。何かを
+///   持つ値（文字列の束縛・文字列の鍵・辞書）では入ってすぐ抜けるので、`s[2]`・`d["k"]` は 2〜3 ns 遅くなる。⚠ それでも入れておく: 入らない
+///   版は呼び出しから戻った直後のこれらの命令から内側のループに入れず区間が遅くなり（k1 0.96 → 1.02・k6 0.97 → 1.03）、積み場の値を
+///   見てから入る版は振り分けのたびの判定で全体が遅くなった（60 操作の幾何平均 0.97 → 1.03・空のループ 12.4 → 14.7 ns）。
 #[inline(always)]
 pub(super) fn starts_hot(op: &Op) -> bool {
     matches!(
         op,
         Op::LoadLocal(_)
+            | Op::TakeLocal(_)
             | Op::StoreLocal(_)
             | Op::Pop
             | Op::Const(_)
@@ -34,6 +39,11 @@ pub(super) fn starts_hot(op: &Op) -> bool {
             | Op::Swap
             | Op::Dup
             | Op::StoreLocalDeepCopy(_)
+            | Op::StoreLocalFreezeInstance(_)
+            | Op::CheckBlockReturn(..)
+            | Op::SubscriptLocal(_)
+            | Op::SetAttrLocal(..)
+            | Op::SetIndexLocal(_)
             | Op::ForRange(..)
             | Op::GetAttrLocal(..)
             | Op::GetAttrLocal2(..)
@@ -87,7 +97,8 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
         loop {
             debug_assert!(ip < code_p.add(code.len()));
             match &*ip {
-                Op::LoadLocal(s) => {
+                // 何も持たない値なら、取り出しても写しても同じ（欄に残った数は読まれない）
+                Op::LoadLocal(s) | Op::TakeLocal(s) => {
                     let src = local!(*s);
                     if sp == limit || !is_plain(&*src) {
                         break;
@@ -237,7 +248,8 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     sp = sp.add(1);
                 }
                 // 何も持たない値の深い写しはその値（`bind_copy_fast` と同じ・⚠ `copy_stats` の計測では入口を数えるので通らない）
-                Op::StoreLocalDeepCopy(s) if !cfg!(feature = "copy_stats") => {
+                // `let` の束縛（`STORE_LOCAL_FREEZE_INST`）も、何も持たない値なら写すだけ（`bind_copy_fast` の速い道と同じ・3-13）
+                Op::StoreLocalDeepCopy(s) | Op::StoreLocalFreezeInstance(s) if !cfg!(feature = "copy_stats") => {
                     let dst = local!(*s);
                     let top = sp.sub(1);
                     if !(is_plain(&*top) && is_plain(&*dst)) {
@@ -245,6 +257,31 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     }
                     copy_plain(top, dst);
                     sp = top;
+                }
+                // `block_return` の値の型の確かめ: 種類が合えば何もしない（`exec_op` の腕の速い道と同じ・外れたら抜けて同じ誤り・3-13）
+                Op::CheckBlockReturn(_, tag) => {
+                    if !tag.matches(&*sp.sub(1)) {
+                        break;
+                    }
+                }
+                // `xs[i]`（局所変数のリストを整数で引き、要素が何も持たない値のときだけ・`item_fast` のリストの道と同じ位置の決め方・3-13）。
+                // 範囲外・リストでない・借りられない・何かを持つ要素は抜けて、`exec_op` が同じ答えか同じ誤りにする
+                Op::SubscriptLocal(s) => {
+                    let top = sp.sub(1);
+                    let Value::Int(i) = &*top else { break };
+                    let Value::List(list) = &*local!(*s) else { break };
+                    let Ok(items) = list.try_borrow() else { break };
+                    let len = items.len() as i64;
+                    let i = if *i < 0 { *i + len } else { *i };
+                    if !(0..len).contains(&i) {
+                        break;
+                    }
+                    let e = items.as_ptr().add(i as usize);
+                    if !is_plain(&*e) {
+                        break;
+                    }
+                    // 頂上の鍵（整数）は何も持たないので、捨てずに上書きしてよい
+                    copy_plain(e, top);
                 }
                 // IC が当たり、欄の値を外の関数を呼ばずに写せるときだけ（`exec_op` の `GET_ATTR_L` の速い道と同じ結果・4-4）。
                 // ⚠ 借用は `try_borrow`（書いている途中なら抜けて、`exec_op` が同じ借用で同じ誤りにする）
@@ -281,6 +318,52 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                         break;
                     }
                     sp = sp.add(1);
+                }
+                // `xs[i] = v`（局所変数のリスト・3-13）: 鍵が整数で、値と古い要素が何も持たない値のときだけ（`replace_item_fast` のリストの道と
+                // 同じ位置の決め方。リストの要素は実行時に型を確かめない）。古い要素と鍵は何も持たないので捨てずに上書きする。
+                // ⚠ `copy_stats` の計測では格納を数えるので通らない
+                Op::SetIndexLocal(s) if !cfg!(feature = "copy_stats") => {
+                    let (val, key) = (sp.sub(2), sp.sub(1));
+                    let Value::Int(i) = &*key else { break };
+                    if !is_plain(&*val) {
+                        break;
+                    }
+                    let Value::List(list) = &*local!(*s) else { break };
+                    let Ok(mut items) = list.try_borrow_mut() else { break };
+                    let len = items.len() as i64;
+                    let i = if *i < 0 { *i + len } else { *i };
+                    if !(0..len).contains(&i) {
+                        break;
+                    }
+                    let slot = items.as_mut_ptr().add(i as usize);
+                    if !is_plain(&*slot) {
+                        break;
+                    }
+                    copy_plain(val, slot);
+                    sp = val;
+                }
+                // `local.f = v`（3-13）: IC が当たり、値の箱の欄が初期化済みで書き換えられ（欄の印もクラスの表も可変）、古い値と新しい値が
+                // 同じ種類の何も持たない値のときだけ。`store_field_checked` の確かめはどれも通る（古い値が欄の型の確かめを通っているので、
+                // 同じ種類の値は同じ確かめを通る・昇格〔`int` → `float`〕は種類が変わるので抜ける）。古い値は何も持たないので捨てずに上書きする。
+                // ⚠ `copy_stats` の計測では格納を数えるので通らない
+                Op::SetAttrLocal(slot, name_idx) if !cfg!(feature = "copy_stats") => {
+                    let top = sp.sub(1);
+                    if !is_plain(&*top) {
+                        break;
+                    }
+                    let Value::Instance(inst_rc) = &*local!(*slot) else { break };
+                    let Ok(mut inst) = inst_rc.try_borrow_mut() else { break };
+                    let cache = &chunk.attr_caches[*name_idx as usize];
+                    let Some((idx, _)) = inst.ic_slot(cache.0.get(), || &chunk.names[*name_idx as usize]) else { break };
+                    if inst.has_raw_layout() || !inst.class.field_mutability_vec.get(idx).copied().unwrap_or(true) {
+                        break;
+                    }
+                    let Some(Some((old, true))) = inst.boxed_fields.get_mut(idx) else { break };
+                    if std::mem::discriminant(old) != std::mem::discriminant(&*top) {
+                        break;
+                    }
+                    copy_plain(top, old);
+                    sp = top;
                 }
                 // `exec_op` の `FOR_RANGE` の数の道と同じ（次の数が i64 を越えるなら `stop`）
                 Op::ForRange(slot, target_slot, exit_ip) => {

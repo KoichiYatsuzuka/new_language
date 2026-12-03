@@ -1,0 +1,13 @@
+# int_overflow_error.ar — 64 bit に入らない int の結果は OverflowError（open_bugs.md の #22）
+#
+# 対になる正常系: int_overflow.ar
+#
+# 期待されるエラー（実行時）:
+#   OverflowError: the result of `*` does not fit in `int` (64-bit)
+#
+# ⚠ 以前は黙って折り返し、負の数が出た（-2）。
+
+fn double(let n: int) -> int:
+    return n * 2                           # ⛔ 9223372036854775807 * 2 は入らない
+
+print(double(9223372036854775807))

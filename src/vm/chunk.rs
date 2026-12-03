@@ -174,8 +174,24 @@ impl LetShare {
     }
 }
 
+/// `大域の名前.属性` を読む場所 1 つ分（`Operand::Member`・speed_plan.md 3-14）。
+///
+/// - `global`: 大域の名前（`Chunk::global_refs` の番号・欄の番号も覚える）
+/// - `attr`: 属性の名前（`Chunk::names` の番号）
+/// - `class_id` / `at`: 大域の値がクラスで、属性が `const` のクラス変数・enum のメンバーだったときの、クラスの番号（0 なら空）と
+///   `ClassValue::class_vars` の番号。大域の欄が同じ番号のクラスを指す間だけ使う（`Interpreter::class_member_at`）
+pub struct GlobalMember {
+    pub global: u32,
+    pub attr: u32,
+    pub class_id: std::cell::Cell<u32>,
+    pub at: std::cell::Cell<u32>,
+}
+
 /// `let a, b = t` 1 件ぶんの分解情報（#27-c）。
 pub struct TupleDecl {
+    /// 束縛先が全部この関数の中（`slots` が空でない）で、`Wildcard` が無い（値の数が `targets` と同じでなければ誤り・
+    /// speed_plan.md 3-7）。
+    pub exact: bool,
     /// `let` の要素を共有するか写すか（known_bugs.md #59 の ②）。
     pub share: LetShare,
     pub targets: Vec<crate::ast::TupleTarget>,
@@ -367,6 +383,15 @@ pub struct Chunk {
     /// `TypeError`（[`Op::StoreLocalImplicit`] と同じ規則）。位置の順に並ぶ（コンパイルした順）。
     /// ⚠ 普通の値のループでは引かない（副表にしたのは、全命令を太らせず普通のループに命令を足さないため）。
     pub implicit_for_targets: Vec<(u32, u32)>,
+    /// 例外の表: `try` の本体の範囲（[`TryRange`]・閉じた順・speed_plan.md 3-12）。例外が起きたときだけ引く。
+    pub try_ranges: Vec<TryRange>,
+    /// CPython の物の属性の読みを照合する宣言の型（`Op::CheckPyAttr` の 1 つ目が番号・open_bugs.md の #21）。注釈の表を読むたびに
+    /// 引かないよう、コンパイルのときに写しておく。
+    pub py_attr_checks: Vec<crate::type_check::InferredType>,
+    /// 命令を持たない文の先頭（位置, `stmt_spans` と同じ値）。位置の順に並ぶ。今は `try:` だけ（本体は命令を持たないので、
+    /// `try` の文と本体の最初の文が同じ位置から始まる・speed_plan.md 3-12）。`stmt_spans` は 1 つの位置に 1 つの文しか持てないので、
+    /// ここに分けて持つ。⚠ デバッガのステップ実行だけが読む（その位置の命令の前に、`stmt_spans` の文より先に止まる）。
+    pub bare_stmt_starts: Vec<(u32, u32)>,
     /// 呼んだ側の大域で走る組み込みの実装（`GLOBALS_OF_CALLER`・`py_lazy_prelude` の `enumerate` / `zip` など）の本体か。
     /// 暗黙の束縛の検査（D-11）をしない: 渡された要素をそのまま流す実装で、利用者の束縛ではない（仮引数の検査を飛ばす
     /// `check_param_binding` の呼び出し側と同じ判断）。⚠ 以前は `for mut i, fr in enumerate(..)` が実装の中の `for x in it`
@@ -395,6 +420,10 @@ pub struct Chunk {
     pub type_arg_lists: Vec<Vec<String>>,
     /// `let a, b = t` の分解（#27-c）。`Op::LetTuple(idx)` が参照する。
     pub tuple_decls: Vec<TupleDecl>,
+    /// `大域の名前.属性` を読む場所（`Operand::Member(idx)` が参照する・speed_plan.md 3-14）。
+    pub global_members: Vec<GlobalMember>,
+    /// `x is T` を書いた場所（T の名前と、覚えた答え）。`Op::IsType(_, idx)` が参照する（speed_plan.md 3-14）。
+    pub type_tests: Vec<crate::interpreter::ops::type_test::TypeTest>,
     /// キーワード/可変長引数つき呼び出し（#27-c）。`Op::CallKw(idx)` が参照する。
     pub kw_calls: Vec<KwCall>,
     /// フレームの**セル表**の大きさ（#27-d 段階 2b）。0 なら確保しない（大多数の関数）。
@@ -430,4 +459,55 @@ impl Chunk {
             d.qualname = Some(std::rc::Rc::from(format!("{outer}.<locals>.{}", d.name)));
         }
     }
+
+    /// `ip` の命令を囲む `try` の本体の範囲のうち、いちばん内側のもの（無ければ `None`・speed_plan.md 3-12）。
+    ///
+    /// 範囲は閉じた順に並ぶので（内側の `try` が先に閉じる）、最初に見つかったものがいちばん内側。
+    /// 例: `try: <A> except E: <B>` の `<A>` の命令の位置なら、その `try` の範囲を返す。`<B>` の位置なら外側の `try` の範囲か `None`。
+    pub fn try_range_at(&self, ip: usize) -> Option<&TryRange> {
+        self.try_ranges.iter().find(|r| (r.start as usize) <= ip && ip < r.end as usize)
+    }
+}
+
+/// `try` の本体の命令の範囲 1 つ分（例外の表の 1 行・speed_plan.md 3-12）。
+///
+/// 例外が起きたとき、その命令の位置を含む範囲を引き、`handler` へ跳ぶ（CPython 3.11 以降の例外の表と同じ）。以前は本体の
+/// 入口と出口に `SetupTry` / `PopTry` を置いてハンドラのスタックに積み降ろししていたので、投げないときも 1 周ごとに費用が
+/// かかった（例外を投げない `try` のループで 1 周 13 ns・計画書の 1-4）。今は投げないときは命令が 0 個。
+///
+/// 1 つの `try` が複数の範囲を持つことがある: 本体から `break` / `continue` / `return` / `block_return` で抜ける道に
+/// `finally` の写しを置くと、その写しは `try` の外なので、範囲はそこで切れて写しの後から続く。
+///
+/// - `start` / `end`: 本体の命令の位置 `[start, end)`
+/// - `handler`: 例外を受ける場所（landing pad。スタックの頂上に例外の値を積んで跳ぶ）
+/// - `depth`: 本体の入口のオペランドの深さ（例外のときここまで捨てる）
+/// - `id`: `try` の番号（コンパイルで出会った順）。`body_last` は本体の中の `try` の番号の最大（無ければ `id`）。例外の処理の中の印
+///   （[`crate::vm::run::Handler`]）が、この範囲より内側かを決めるのに使う（`id < 印の番号 <= body_last` なら内側）
+///
+/// ⚠ 命令を消す最適化（[peephole](super::peephole)）は、`start` / `end` / `handler` も同じ写像で詰め直す。
+#[derive(Debug, Clone, Copy)]
+pub struct TryRange {
+    pub start: u32,
+    pub end: u32,
+    pub handler: u32,
+    pub depth: TryDepth,
+    pub id: u32,
+    pub body_last: u32,
+}
+
+impl TryRange {
+    /// 例外の処理の中の印（番号 `try_id` の `try`）が、この範囲の本体の中の `try` のものか。
+    pub fn encloses(&self, try_id: u32) -> bool {
+        self.id < try_id && try_id <= self.body_last
+    }
+}
+
+/// `try` の本体の入口のオペランドの深さ（[`TryRange::depth`]）。
+///
+/// - `Fixed(d)`: 局所変数の上に `d` 個（コンパイルのときに分かった・ふつうはこちら）
+/// - `Slot(s)`: 分からなかった（`for` / `while` の式の本体の中）。入口の `Op::SaveStackLen(s)` が欄 `s` に積み場の長さを書く
+#[derive(Debug, Clone, Copy)]
+pub enum TryDepth {
+    Fixed(u16),
+    Slot(u16),
 }

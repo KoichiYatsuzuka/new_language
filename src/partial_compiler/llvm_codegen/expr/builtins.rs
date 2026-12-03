@@ -67,7 +67,8 @@ impl<'a> GenCtx<'a> {
     /// - 誤りはインタープリタ（`py_sqrt` / `py_exp_log`）と同じ: 定義域（`sqrt` の負数・`log` の 0 以下）は `ValueError`、
     ///   `exp` 系の溢れは `OverflowError`。インライン化した道の外れ側は、typed モードなら ErrSlot へ書いて `ret i32 1`、
     ///   そうでなければ同じ引数で組み込み関数を呼び直して**インタープリタに例外を作らせる**（文言を 1 か所に保つ）。
-    /// - `abs`: `int` は `llvm.abs.i64`（`i64::MIN` はそのまま・`wrapping_abs` と同じ）、`float` は `llvm.fabs.f64`。
+    /// - `abs`: `int` は `llvm.abs.i64`（`i64::MIN` は 64 bit に入らないので `OverflowError`・open_bugs.md の #22）、`float` は
+    ///   `llvm.fabs.f64`。
     /// - 底つきの 2 引数形（`exp(x, base)` / `log(x, base)`）は対象外（今までの道）。
     pub(super) fn gen_math_builtin(&mut self, func: &Expr, args: &[CallArg]) -> Option<(String, Ty)> {
         const MATH_BUILTINS: &[&str] = &["abs", "sqrt", "cbrt", "exp", "exp2", "exp10", "log", "log2", "log10"];
@@ -79,6 +80,10 @@ impl<'a> GenCtx<'a> {
                 Ty::Int => {
                     let r = self.fresh_reg();
                     self.ec(&format!("{r} = call i64 @llvm.abs.i64(i64 {v}, i1 false)"));
+                    // 結果が負なのは `abs(i64::MIN)` だけ
+                    let bad = self.fresh_reg();
+                    self.ec(&format!("{bad} = icmp slt i64 {r}, 0"));
+                    self.emit_overflow_guard(&bad, 7);
                     return Some((r, Ty::Int));
                 }
                 Ty::Float => {

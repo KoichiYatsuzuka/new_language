@@ -167,6 +167,25 @@ pub(crate) fn primitive_ann_matches(ann: &str, val: &Value) -> Option<bool> {
     Some(r)
 }
 
+/// インスタンスが型の名前に合うかの答えと、その決まり方（[`Interpreter::instance_is_type`]）。書いた場所に答えを覚える
+/// `type_test` が使う（speed_plan.md 3-14）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TypeAnswer {
+    /// クラスと名前（と、書いた場所のモジュール）だけで決まる。次も同じ答えになる
+    Fixed(bool),
+    /// 名前が今何に束縛されているかで決めた
+    Bound(bool),
+}
+
+impl TypeAnswer {
+    /// 答え。
+    pub(crate) fn answer(self) -> bool {
+        match self {
+            TypeAnswer::Fixed(b) | TypeAnswer::Bound(b) => b,
+        }
+    }
+}
+
 /// `val` が CPython の `kind`（`list` / `dict` / `set`）か（`py_list` などの型の照合・D-12）。
 fn py_collection_is(val: &Value, kind: &str) -> bool {
     match val {
@@ -416,51 +435,7 @@ impl Interpreter {
         }
         // ここへ来るのは**組み込みでない名前**だけ（クラス・trait・`FileObject` など）。
         match val {
-            Value::Instance(inst_rc) => {
-                let inst = inst_rc.borrow();
-                // ⚠ 単相化したクラスは `name` がテンプレートの名前（`Stack`）なので、`is Stack` は
-                //   どの具体化にも真、`is Stack[int]` は具体化の名前で見る（フェーズ10 10-10）。
-                // 基底・`Exception`（すべての例外の基底・10-19）は `ClassValue::is_a` で見る。
-                if inst.class.is_a(type_name) || inst.class.instance_name.as_deref() == Some(type_name) {
-                    // ⚠ 自分の名前で一致したときは、その名前を今の場所で引いたクラスと同じクラスか見る（known_bugs.md #30・
-                    //   `ar_method_guard` と同じ照合）。実行時のクラスの名前はモジュールで修飾しないので、名前だけだと
-                    //   モジュールの `V` と本体の同じ名前の `V` が区別できず、`x is V` / `mustbe V` / `is V:` の腕 /
-                    //   `except V` が別のクラスを通していた。基底（`is LookupError`）・`Exception` での一致は名前のまま。
-                    let own = inst.class.name == type_name || inst.class.instance_name.as_deref() == Some(type_name);
-                    if !own || !self.names_another_class(&inst.class, type_name) {
-                        return true;
-                    }
-                    return inst.class.bases.iter().any(|b| b == type_name);
-                }
-                // モジュールのクラス（`tags.Tag`・10-8）。
-                if !type_name.contains('.') {
-                    return false;
-                }
-                if Self::qualified_class_matches(&inst.class, type_name) {
-                    return true;
-                }
-                // 書いたとおりの別名（`t.Tag`）は名前空間を引いて、同じクラスか・その派生か見る。
-                // ⚠ enum のメンバーのクラスは、引いた `Name` クラス（メンバーを持つ方）とは別のクラス
-                //   （`build_enum_classes`）。`Self::same_class` が同じ enum かで見る。
-                drop(inst);
-                let target = match self.dotted_value(type_name) {
-                    Some(Value::Class(c)) => c,
-                    // 別名を通したテンプレート（`x is m.Box`）は、どの具体化にも真（素の `is Box` と同じ・known_bugs.md #39）。
-                    // ⚠ 以前は `dotted_class` がテンプレートを返さず、いつも偽だった。
-                    Some(Value::TemplateClass(t)) => return self.is_instantiation_of(&inst_rc.borrow().class, &t),
-                    _ => return false,
-                };
-                if Self::same_class(&inst_rc.borrow().class, &target) {
-                    return true;
-                }
-                // ⚠ 基底（Python のクラスの継承・`d is z.Animal`）。祖先は修飾名で `bases` に載っている
-                //   （`exec_class_def`・python_builtins_plan.md の 6 節）。以前は同じクラスしか見ず、派生は偽だった。
-                let qualified = match target.module_name.as_deref() {
-                    Some(m) => format!("{m}.{}", target.name),
-                    None => target.name.clone(),
-                };
-                inst_rc.borrow().class.is_a(&qualified)
-            }
+            Value::Instance(inst_rc) => self.instance_class_is(inst_rc, type_name).answer(),
             Value::Class(cls) => cls.name == type_name,
             Value::FileObject(_) => type_name == "FileObject",
             // C# のオブジェクト（cs-dll / cs-proc）。⚠ 以前はこのアームが無く、`x is Person` / `mustbe Person` /
@@ -506,6 +481,70 @@ impl Interpreter {
         }
     }
 
+    /// インスタンスの `value_is_type`（答えと決まり方）。**名前が protocol でないとき**だけ呼ぶ。
+    pub(crate) fn instance_is_type(&self, inst: &std::rc::Rc<std::cell::RefCell<crate::interpreter::InstanceData>>, type_name: &str) -> TypeAnswer {
+        debug_assert!(!self.protocol_required_members.contains_key(type_name));
+        // 組み込みの型の名前（`object` / `function` …）は、値の種類とクラスのメンバーだけで決まる
+        match primitive_ann_matches(type_name, &Value::Instance(inst.clone())) {
+            Some(answer) => TypeAnswer::Fixed(answer),
+            None => self.instance_class_is(inst, type_name),
+        }
+    }
+
+    /// インスタンスのクラスが `type_name` か（`value_is_type` のインスタンスの腕・組み込みの型でも protocol でもない名前）。
+    fn instance_class_is(&self, inst_rc: &std::rc::Rc<std::cell::RefCell<crate::interpreter::InstanceData>>, type_name: &str) -> TypeAnswer {
+        use TypeAnswer::{Bound, Fixed};
+        let inst = inst_rc.borrow();
+        // ⚠ 単相化したクラスは `name` がテンプレートの名前（`Stack`）なので、`is Stack` は
+        //   どの具体化にも真、`is Stack[int]` は具体化の名前で見る（フェーズ10 10-10）。
+        // 基底・`Exception`（すべての例外の基底・10-19）は `ClassValue::is_a` で見る。
+        if inst.class.is_a(type_name) || inst.class.instance_name.as_deref() == Some(type_name) {
+            // ⚠ 自分の名前で一致したときは、その名前を今の場所で引いたクラスと同じクラスか見る（known_bugs.md #30・
+            //   `ar_method_guard` と同じ照合）。実行時のクラスの名前はモジュールで修飾しないので、名前だけだと
+            //   モジュールの `V` と本体の同じ名前の `V` が区別できず、`x is V` / `mustbe V` / `is V:` の腕 /
+            //   `except V` が別のクラスを通していた。基底（`is LookupError`）・`Exception` での一致は名前のまま。
+            let own = inst.class.name == type_name || inst.class.instance_name.as_deref() == Some(type_name);
+            if !own || self.defined_here(&inst.class) {
+                return Fixed(true);
+            }
+            return Bound(!self.names_another_class(&inst.class, type_name) || inst.class.bases.iter().any(|b| b == type_name));
+        }
+        // モジュールのクラス（`tags.Tag`・10-8）。
+        if !type_name.contains('.') {
+            return Fixed(false);
+        }
+        if Self::qualified_class_matches(&inst.class, type_name) {
+            return Fixed(true);
+        }
+        // 書いたとおりの別名（`t.Tag`）は名前空間を引いて、同じクラスか・その派生か見る。
+        // ⚠ enum のメンバーのクラスは、引いた `Name` クラス（メンバーを持つ方）とは別のクラス
+        //   （`build_enum_classes`）。`Self::same_class` が同じ enum かで見る。
+        drop(inst);
+        let target = match self.dotted_value(type_name) {
+            Some(Value::Class(c)) => c,
+            // 別名を通したテンプレート（`x is m.Box`）は、どの具体化にも真（素の `is Box` と同じ・known_bugs.md #39）。
+            // ⚠ 以前は `dotted_class` がテンプレートを返さず、いつも偽だった。
+            Some(Value::TemplateClass(t)) => return Bound(self.is_instantiation_of(&inst_rc.borrow().class, &t)),
+            _ => return Bound(false),
+        };
+        if Self::same_class(&inst_rc.borrow().class, &target) {
+            return Bound(true);
+        }
+        // ⚠ 基底（Python のクラスの継承・`d is z.Animal`）。祖先は修飾名で `bases` に載っている
+        //   （`exec_class_def`・python_builtins_plan.md の 6 節）。以前は同じクラスしか見ず、派生は偽だった。
+        let qualified = match target.module_name.as_deref() {
+            Some(m) => format!("{m}.{}", target.name),
+            None => target.name.clone(),
+        };
+        Bound(inst_rc.borrow().class.is_a(&qualified))
+    }
+
+    /// `class` が今の大域のモジュールで定義した（組み込みでない）クラスか。
+    fn defined_here(&self, class: &crate::interpreter::ClassValue) -> bool {
+        let here = self.global_module_names.get(self.cur_globals as usize).and_then(|n| n.as_deref());
+        class.module_name.as_deref() == here && !crate::interpreter::value::is_builtin_class_id(class.class_id)
+    }
+
     /// 裸の名前 `name` を今の大域で引くと、`class` とは別のクラスか（known_bugs.md #30）。
     ///
     /// ⚠ 名前がクラスに束縛されていなければ `false`（名前での一致をそのまま使う）。テンプレート（`TemplateClass`・
@@ -518,8 +557,7 @@ impl Interpreter {
         // ⚠ 対話 REPL でクラスを定義し直すと、前のクラスのインスタンスも名前で一致する（以前と同じ）。
         // ⚠ 組み込みのクラス（`module_name` は本体と同じ `None`）は近道しない（本体の `class KeyError` と、モジュールの中で出た
         //   組み込みの `KeyError` を取り違える）。
-        let here = self.global_module_names.get(self.cur_globals as usize).and_then(|n| n.as_deref());
-        if class.module_name.as_deref() == here && !crate::interpreter::value::is_builtin_class_id(class.class_id) {
+        if self.defined_here(class) {
             return false;
         }
         // ⚠ 今の大域（`scopes[0]`）だけを引く。クラスとその `import` は最上位にしか書けない（10-16）ので、型の名前は大域の

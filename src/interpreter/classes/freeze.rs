@@ -138,33 +138,46 @@ impl Interpreter {
         }
     }
 
+    /// 容器の要素のインスタンスを、容器を借りたままその場で不変にする。`__freeze__` を持つクラスのインスタンスがあれば、何もせずに
+    /// 偽（フックは利用者のコードで、同じ容器に触りうるので、呼ぶ側が中身を写してから回す）。
+    fn freeze_elements<'v>(items: impl Iterator<Item = &'v Value> + Clone) -> bool {
+        let hooked = |v: &Value| matches!(v, Value::Instance(i) if i.borrow().class.has_freeze_method());
+        if items.clone().any(hooked) {
+            return false;
+        }
+        for v in items {
+            if let Value::Instance(i) = v {
+                Self::freeze_instance(i);
+            }
+        }
+        true
+    }
+
     /// 値を**その場で**不変にする（`let` / `freeze` の束縛 [`Self::bind_copy`] の `CopyFreeze` が複製のあとで呼ぶ）。
     ///
     /// - インスタンス: `__freeze__` を呼び、フィールドをすべて不変にする
     /// - list / set / dict の値 / tuple: 中のインスタンスに同じことをする（1 段）
     /// - fixed_list: 使っていない確保分を切り詰める（`allocated_size()` が `len` になる）
     pub(crate) fn freeze_value_in_place(&mut self, val: &Value) -> Result<(), String> {
-        let is_instance = |v: &Value| matches!(v, Value::Instance(_));
         match val {
             Value::Instance(_) => self.apply_freeze_to_value(val, true),
-            // 中身を写すのは、インスタンスがあるときだけ（`__freeze__` が同じ容器に触りうるので、借りたまま回さない。
-            // 数や文字列だけの容器は何も起きない）
+            // 中身を写すのは、`__freeze__` を呼ぶときだけ（`freeze_elements`・speed_plan.md 3-3。以前はインスタンスがあれば写した）
             Value::List(rc) => {
-                if !rc.borrow().iter().any(is_instance) {
+                if Self::freeze_elements(rc.borrow().iter()) {
                     return Ok(());
                 }
                 let items = rc.borrow().clone();
                 items.iter().try_for_each(|item| self.apply_freeze_to_value(item, true))
             }
             Value::Set(rc) => {
-                if !rc.borrow().iter().any(is_instance) {
+                if Self::freeze_elements(rc.borrow().iter()) {
                     return Ok(());
                 }
                 let items = rc.borrow().clone();
                 items.iter().try_for_each(|item| self.apply_freeze_to_value(item, true))
             }
             Value::Dict(rc) => {
-                if !rc.borrow().iter().any(|(_, v)| is_instance(v)) {
+                if Self::freeze_elements(rc.borrow().values()) {
                     return Ok(());
                 }
                 let vals = rc.borrow().all_items();

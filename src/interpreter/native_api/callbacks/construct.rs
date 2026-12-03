@@ -65,10 +65,16 @@ pub(super) extern "C" fn ar_method_guard(obj_h: i64, class_ptr: *const u8, class
         return 0;
     }
     let probe = with_state_once(|s| {
-        let st = s.borrow();
+        // 状態も借りずに読む（speed_plan.md 5-1）。可変に借りられていれば外れ
+        // SAFETY: 読み終わるまで状態を書く者はいない（このコールバックは利用者のコードも、状態を書く関数も呼ばない）
+        let st = unsafe { s.try_borrow_unguarded() }.ok()?;
         match st.arena.get(obj_h as usize) {
             Some(Value::Instance(rc)) => {
-                let inst = rc.borrow();
+                // 借りずに読む（speed_plan.md 5-1・`ar_attr_blocks` の 7-22 と同じ）: 読むだけで、読み終わるまで誰も可変に借りない
+                // （コールバックの中で利用者のコードを呼ばない）。以前は `borrow()` で借用の印を書いて戻していた（借りられていたら
+                // panic だった）。可変に借りられていたら外れ（名前による呼び出しへ）
+                // SAFETY: 上のとおり
+                let inst = unsafe { rc.try_borrow_unguarded() }.ok()?;
                 Some((inst.class.class_id, inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0, st.interp_ptr))
             }
             _ => None,
@@ -480,7 +486,7 @@ pub(super) extern "C" fn ar_new_instance(
     // SAFETY: 塊（`Box<[u64]>`）はインスタンスが生きている間動かない。インスタンスはすぐ下でアリーナの欄に置き、生成コードは
     // 次にコールバックを呼ぶ前に書き終える（その間インスタンスを借りている者はいない・D-13 ④）。
     let block = unsafe { (*rc.as_ptr()).raw.as_mut_ptr() };
-    let h = push_handle(Value::Instance(rc));
+    let h = push_built(|| Value::Instance(rc));
     unsafe { *out = block };
     h
 }

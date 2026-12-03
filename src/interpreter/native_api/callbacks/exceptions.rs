@@ -82,7 +82,7 @@ pub(super) extern "C" fn ar_catch_exception() -> i64 {
     -1
 }
 
-/// field 124（speed_plan.md 2-23）: 例外の処理を抜ける（VM の `PopTry` と同じ `vm_end_handling`）。誤りが積まれていても戻す。
+/// field 124（speed_plan.md 2-23）: 例外の処理を抜ける（VM の `EndHandling` と同じ `vm_end_handling`）。誤りが積まれていても戻す。
 pub(super) extern "C" fn ar_end_handling() {
     let interp_ptr = with_state(|s| s.borrow().interp_ptr);
     if !interp_ptr.is_null() {
@@ -95,6 +95,33 @@ pub(super) extern "C" fn ar_end_handling() {
 pub(super) extern "C" fn ar_pending_flag() -> *const std::sync::atomic::AtomicU32 {
     // SAFETY: 番地を作るだけ。`STATE` はスレッドが終わるまで動かない（`with_state`）
     with_state(|s| unsafe { &raw const (*s.as_ptr()).error.flag })
+}
+
+/// field 127（open_bugs.md の #21）: CPython の物から読んだ属性の値を宣言の型と照合する（VM の `CheckPyAttr` と同じ
+/// `check_python_attr_value`）。`info` は `属性の名前 \x1f 宣言型`。照合した値を積んで返す。合わなければ誤りを積む。
+pub(super) extern "C" fn ar_check_py_attr(h: i64, info_ptr: *const u8, info_len: i32) -> i64 {
+    let (value, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.clone_value(h), st.interp_ptr)
+    });
+    let Some(info) = native_str(info_ptr, info_len, "python attribute") else { return TL_NONE };
+    if interp_ptr.is_null() {
+        set_native_error("NativeError: interpreter not set for a python attribute".to_string());
+        return TL_NONE;
+    }
+    let (attr, decl) = info.split_once('\x1f').unwrap_or((info, ""));
+    let Some(declared) = crate::type_check::InferredType::from_ann(decl) else {
+        set_native_error(format!("NativeError: the declared type `{decl}` of `{attr}` from native code cannot be read"));
+        return TL_NONE;
+    };
+    // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）
+    match unsafe { &mut *interp_ptr }.check_python_attr_value(value, &declared, attr) {
+        Ok(v) => push_handle(v),
+        Err(e) => {
+            set_native_error(e);
+            TL_NONE
+        }
+    }
 }
 
 /// field 123（speed_plan.md 2-23）: `except E [as e]`（VM の `ExcMatch` と同じ `vm_exc_matches`・束縛の検査は `StoreLocalImplicit` と同じ）。
@@ -178,6 +205,16 @@ pub(super) extern "C" fn ar_zero_div(kind: i32) {
         .copied()
         .unwrap_or("division by zero (unknown kind of division in native code)");
     set_argument_error(format!("ZeroDivisionError: {msg}"));
+}
+
+/// field 128（open_bugs.md の #22）: int の演算の結果が 64 bit に入らなかった（`OverflowError`・VM の `apply_binop` と同じ文言）。
+pub(super) extern "C" fn ar_int_overflow(kind: i32) {
+    let msg = usize::try_from(kind)
+        .ok()
+        .and_then(|k| crate::interpreter::ops::INT_OVERFLOW_MESSAGES.get(k))
+        .copied()
+        .unwrap_or("an int result does not fit in 64 bits (unknown kind of operation in native code)");
+    set_argument_error(format!("OverflowError: {msg}"));
 }
 
 /// field 88（known_bugs.md #28）: このスレッドに誤りか `raise` した例外が積まれていれば 1。生成コードが、例外を出しうる

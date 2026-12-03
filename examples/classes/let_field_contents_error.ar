@@ -1,0 +1,32 @@
+# let_field_contents_error.ar — `let` フィールドは中身も書き換えられない
+#
+# 対になる正常系: let_field_contents.ar
+#
+# `let` フィールドは付け替え（`p.a = ..`）だけでなく、中身の書き換えも静的エラー（根の変数が `mut` でも）。
+#   Expected errors (StaticTypeError):
+#     cannot modify the contents of immutable field 'a' of class 'Particle'
+#     cannot modify the contents of immutable field 'tags' of class 'Particle'
+#     parameter 'v' of 'grow' expects a mutable argument, but got an immutable value
+
+class Vec2:
+    mut x: float
+    mut y: float
+
+    fn scale(mut self, let k: float) -> None:
+        self.x = self.x * k
+        self.y = self.y * k
+
+class Particle:
+    let origin: Vec2
+    let tags: list[str]
+    mut pos: Vec2
+
+fn grow(mut v: Vec2) -> None:
+    v.scale(2.0)
+
+mut p = Particle(Vec2(0.0, 0.0), ["a"], Vec2(1.0, 1.0))
+p.pos.x = 5.0              # OK: mut フィールドの中身
+p.origin.x = 5.0           # StaticTypeError: let フィールドの中身への代入
+p.origin.scale(2.0)        # StaticTypeError: mut self のメソッド
+p.tags.append("b")         # StaticTypeError: 書き換えるメソッド
+grow(p.origin)             # StaticTypeError: mut の仮引数

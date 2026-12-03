@@ -164,9 +164,70 @@ pub struct GeneratorState {
     /// `py_iter` から取り出した要素を照合する宣言の型（`for x in pl`・`pl: py_list[int]`・pandas_import_plan.md の 2-12）。
     /// 型検査が回す式に載せた型（注釈の `py_iters`）を、反復子を作るときに付ける（`Interpreter::make_for_iterator_checked`）。
     pub(crate) py_check: Option<Rc<crate::type_check::InferredType>>,
+    /// 2 つの値の組を 1 つずつ作る反復子（`enumerate`・2 つの列の `zip`・`for k, v in d.items()`・speed_plan.md 3-7）。
+    /// **尽きたら `None`**。
+    /// 進めるのは `Interpreter::gen_next_pair` だけ（進めている間は取り出してあり、`running` が真）。
+    pub(crate) pairs: Option<Box<PairSource>>,
+}
+
+/// 2 つの値の組を 1 つずつ作る反復子（[`GeneratorState::pairs`]）。組（`tuple`）を作るかは取り出す側が決める
+/// （`for a, b in ..` は作らない）。
+///
+/// 渡した値は持たない。以前は Arrow で書いたジェネレータで、止まっている本体の変数が最後の要素を持っていたが、共有の数で変わるのは
+/// 写しを省くかだけで、`__copy__` を持つクラスの値は省かない（`copy_value_held`）ので、呼ばれる回数は変わらない。
+#[derive(Debug)]
+pub(crate) enum PairSource {
+    /// `enumerate(source, start)`: `next` は次の番号。
+    Enumerate { source: Rc<RefCell<GeneratorState>>, next: i64 },
+    /// `zip(first, second)`。`first` が尽きたら `second` は進めない。
+    Zip { first: Rc<RefCell<GeneratorState>>, second: Rc<RefCell<GeneratorState>> },
+    /// `for k, v in d.items()` の、回り始めたときの辞書の写し（`d.items()` のリストと同じく、途中で辞書を変えても変わらない）。
+    /// `index` は次の位置。
+    Items { entries: Vec<(Value, Value)>, index: usize },
+}
+
+impl PairSource {
+    /// 手元に並んでいる値だけで 1 つ進められるなら（利用者のコードも CPython も呼ばない）、2 つの値を `out` の後ろへ足して真。
+    /// 偽なら何も進めていない（呼ぶ側が `Interpreter::gen_next_pair` の一般の道で進める。尽きたときもこちら）。
+    #[inline]
+    pub(crate) fn step_ready(&mut self, out: &mut Vec<Value>) -> bool {
+        match self {
+            PairSource::Items { entries, index } => {
+                let Some((k, v)) = entries.get(*index) else { return false };
+                out.push(k.clone());
+                out.push(v.clone());
+                *index += 1;
+            }
+            PairSource::Enumerate { source, next } => {
+                let Ok(mut s) = source.try_borrow_mut() else { return false };
+                let Some(x) = s.take_ready() else { return false };
+                out.push(Value::Int(*next));
+                out.push(x.clone());
+                *next = next.wrapping_add(1);
+            }
+            PairSource::Zip { .. } => return false,
+        }
+        true
+    }
 }
 
 impl GeneratorState {
+    /// 手元に並んでいる次の値（あれば位置を進める）。⚠ 並んでいる値を先に渡す規則はここだけ（`Interpreter::gen_next` も使う）。
+    #[inline]
+    pub(crate) fn take_ready(&mut self) -> Option<&Value> {
+        if self.poisoned {
+            return None;
+        }
+        let v = self.values.get(self.index)?;
+        self.index += 1;
+        Some(v)
+    }
+
+    /// 2 つの値の組を 1 つずつ作る反復子（3-7）。
+    pub(crate) fn pairs(source: PairSource) -> Self {
+        GeneratorState { pairs: Some(Box::new(source)), ..Self::materialized(Vec::new()) }
+    }
+
     /// CPython の反復子から 1 つずつ取り出すイテレータ（2-4）。
     pub(crate) fn python(iterator: PyObjHandle) -> Self {
         GeneratorState { py_iter: Some(iterator), ..Self::materialized(Vec::new()) }
@@ -177,7 +238,7 @@ impl GeneratorState {
     /// ⚠ フィールドを直接並べる形は 14 箇所あり、B13 だけで 3 回（`producer` /
     /// `running` / `poisoned`）全箇所を触った。**新しいフィールドはここだけ**で済ませる。
     pub(crate) fn materialized(values: Vec<Value>) -> Self {
-        GeneratorState { values, index: 0, producer: None, running: false, poisoned: false, py_iter: None, py_check: None }
+        GeneratorState { values, index: 0, producer: None, running: false, poisoned: false, py_iter: None, py_check: None, pairs: None }
     }
 }
 
@@ -357,7 +418,7 @@ fn receiver_ptr(v: &Value) -> Option<*const ()> {
         Value::Bytes(b) => Some(Rc::as_ptr(b) as *const u8 as *const ()),
         Value::Generator(r) => Some(Rc::as_ptr(r) as *const ()),
         Value::FrozenList { state, .. } => Some(Rc::as_ptr(state) as *const ()),
-        Value::Str(s) => Some(Rc::as_ptr(s) as *const u8 as *const ()),
+        Value::Str(s) => Some(s.identity_ptr()),
         _ => None,
     }
 }
@@ -454,6 +515,10 @@ pub enum FieldCheck {
     Trait(std::rc::Rc<str>),
     /// protocol 型。**構造的**に満たすかを見る（必須メンバーが全て在ること）。
     Protocol(std::rc::Rc<[String]>),
+    /// 型引数つきの型（`list[int]` / `Union[...]` / `dict[str, int]`）。Arrow の格納では照合しない（`None` と同じ・要素まで見るのは
+    /// 代入ごとには重い）。Python がフィールドへ書いた値だけを、この宣言の型と照合する（`Interpreter::check_python_field`・
+    /// open_bugs.md の #21。Python の値は型検査を通っていない）。
+    Typed(std::rc::Rc<crate::type_check::InferredType>),
 }
 
 impl FieldCheck {
@@ -464,6 +529,7 @@ impl FieldCheck {
             FieldCheck::Class(n) => FieldCheck::Class(std::rc::Rc::from(&**n)),
             FieldCheck::Trait(n) => FieldCheck::Trait(std::rc::Rc::from(&**n)),
             FieldCheck::Protocol(ms) => FieldCheck::Protocol(std::rc::Rc::from(ms.to_vec())),
+            FieldCheck::Typed(t) => FieldCheck::Typed(std::rc::Rc::new((**t).clone())),
         }
     }
 }
@@ -514,7 +580,8 @@ pub struct ClassValue {
     /// 初期値付き `mut`/`let` フィールドの (名前, デフォルト値, 可変フラグ) リスト。
     pub field_defaults: Vec<(String, Value, bool)>,
     /// `const` クラス変数。全インスタンスで共有され、代入は不可。
-    pub class_vars: crate::interpreter::NameMap<Value>,
+    /// ⚠ クラスを作った後は増減しないので、クラスの番号と入れた順の番号で 1 つに決まる（`Interpreter::class_member_at`）。
+    pub class_vars: crate::interpreter::NameIndexMap<Value>,
     /// フィールド名 → 可変フラグ のマップ。初期値なしフィールドを初回代入するときに参照する。
     pub field_mutability: crate::interpreter::NameMap<bool>,
     /// フィールド名 → Vec インデックス のマップ。own フィールド名・trait 修飾名（`"Trait::field"`）の両方を含む。
@@ -635,6 +702,9 @@ pub struct ClassSlots {
     pub exc_trusted: bool,
     /// メソッドもクラス変数も持たない組み込みの例外（`OSError` の系統を除く）: 生成は引数を `args` と `message` にするだけ
     pub plain_exception: bool,
+    /// パーサが合成した `__init__` を呼ばずに格納する計画（native_object_access_plan.md 10-3・D-11。`None` = 直接格納しない）。
+    /// ⚠ 以前はインタープリタの表をクラスの番号で引いていた（speed_plan.md 3-5）。
+    pub(crate) auto_init: Option<Box<crate::interpreter::classes::AutoInitPlan>>,
 }
 
 
@@ -769,6 +839,7 @@ impl ClassValue {
                     && matches!(self.builtin, BuiltinClass::Ordinary)
                     && !self.field_index.contains_key("errno")
                     && (self.name == "BaseException" || self.bases.iter().any(|b| b == "BaseException")),
+                auto_init: crate::interpreter::Interpreter::build_auto_init_plan(self),
             })
         })
     }

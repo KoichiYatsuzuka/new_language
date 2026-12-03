@@ -1,0 +1,5 @@
+# int_overflow_error.ar — 64 bit に入らない int の結果は OverflowError（open_bugs.md の #22・1 件 1 ファイル・README 3.3）
+fn twice(let a: int) -> int:
+    return a * 2                           # expect: runtime OverflowError
+
+print(twice(9223372036854775807))

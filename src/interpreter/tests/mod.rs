@@ -90,7 +90,7 @@ fn eval_expr(src: &str) -> Value {
 
 /// テストソースを**本番と同じ配線**で実行し、実行後のインタプリタを返す（#36）。
 /// 複数の変数を読む／エラー後の状態を見るテスト用（`run_get` は 1 変数だけ）。
-fn run_interp(src: &str) -> Interpreter {
+pub(crate) fn run_interp(src: &str) -> Interpreter {
     let (stmts, mut interp) = prepare(src).unwrap();
     for stmt in &stmts {
         interp.exec(stmt).unwrap();
@@ -126,7 +126,7 @@ fn run_get(src: &str, var: &str) -> Value {
 ///   （`editor_import_resolution_plan.md` 1-2）、型の出所（`py_calculator.py`）は構文解析の時点で
 ///   見つからなければならない。以前は構文解析が見つけられず、黙って型なしで通っていた。
 #[cfg(feature = "native")]
-fn run_py_get(src: &str, var: &str) -> Value {
+pub(crate) fn run_py_get(src: &str, var: &str) -> Value {
     let (stmts, mut interp) =
         prepare_at(src, Some(std::path::PathBuf::from("examples/interop/test_modules"))).unwrap();
     interp.add_python_search_dir(std::path::PathBuf::from("examples"));
@@ -493,10 +493,90 @@ mod bin_specialization_invariants {
             .filter(|o| {
                 matches!(
                     o,
-                    Op::Bin(_) | Op::BinLocalLocal(..) | Op::BinLocalConst(..)
+                    Op::Bin(_) | Op::BinLocalLocal(..) | Op::BinLocalConst(..) | Op::Test(..)
                 )
             })
             .count()
+    }
+
+    /// 番号を持つ組み込みの、引数が局所変数かリテラル 1 つの呼び出しは、引数を積まない（speed_plan.md 3-3）。ほかの引数・
+    /// 番号の無い組み込み・同じ名前のローカルは、今までの呼び出し。
+    #[test]
+    fn one_argument_builtins_read_their_argument_in_place() {
+        use crate::vm::op::Operand::{Const, Local};
+        let ops = |body: &str| {
+            let src = format!("class K:\n    mut s: str\nfn f(let s: str, let xs: list[int], let k: K, let n: int) -> Any:\n    return {body}\n");
+            compile(&src, "f")
+        };
+        for (body, at) in [("len(s)", Local(0)), ("len(xs)", Local(1)), ("sorted(xs)", Local(1)), ("abs(n)", Local(3)), ("len(\"abc\")", Const(0))] {
+            let code = ops(body);
+            assert!(code.iter().any(|o| matches!(o, Op::CallBuiltin1(_, x, _) if *x == at)), "{body}: {code:?}");
+            assert!(!code.iter().any(|o| matches!(o, Op::LoadLocal(_) | Op::Const(_))), "{body}: {code:?}");
+        }
+        for body in ["len(k.s)", "max(n, 1)", "sum(xs)", "len(s + s)"] {
+            let code = ops(body);
+            assert!(!code.iter().any(|o| matches!(o, Op::CallBuiltin1(..))), "{body}: {code:?}");
+        }
+    }
+
+    /// ブロック式・内包の結果は、一時の欄から取り出す（`TakeLocal`・speed_plan.md 3-3）。写して読むと、欄が参照を持ち続けて、
+    /// 束縛が結果を丸ごと写す。変数の読みは今までどおり写す。
+    #[test]
+    fn results_of_block_expressions_are_taken_out_of_their_slot() {
+        let bodies = [
+            ("[x for x in xs]", 2),
+            ("if n == 1 ->int:\n        block_return 1\n    else:\n        block_return 2", 1),
+            ("block ->int:\n        block_return n", 2),
+            ("match n ->int:\n        case 1:\n            block_return 2\n        case _:\n            block_return 3", 1),
+            ("for x in xs ->list[int]:\n        loop_yield x", 2),
+            ("while n < 0 ->list[int]:\n        loop_yield n", 2),
+            ("xs", 0),
+        ];
+        for (body, count) in bodies {
+            let code = compile(&format!("fn f(let xs: list[int], let n: int) -> Any:\n    let r = {body}\n    return r\n"), "f");
+            assert_eq!(code.iter().filter(|o| matches!(o, Op::TakeLocal(_))).count(), count, "{body}: {code:?}");
+        }
+    }
+
+    /// 判定の命令は、局所変数・リテラル・`大域.属性` を積まずに読む（speed_plan.md 3-14）。`Stack` になるのは、ほかの式と、
+    /// 右の評価が局所変数を束縛し直せるときの左・右を積むときの左の `大域.属性`。
+    #[test]
+    fn tests_read_operands_in_place() {
+        use crate::ast::BinOp;
+        use crate::vm::op::Operand::{Const, Local, Member, Stack};
+        let test_of = |body: &str| {
+            let src = format!(
+                "enum Color:\n    RED\nclass K:\n    mut s: str\nfn g() -> Color:\n    return Color.RED\n\
+                 fn f(let c: Color, let s: str, let t: str, let d: dict[str, int], let k: K, let n: int) -> Any:\n    return {body}\n"
+            );
+            let found: Vec<Op> = compile(&src, "f").into_iter().filter(|o| matches!(o, Op::Test(..) | Op::IsType(..))).collect();
+            let [op] = &found[..] else { panic!("{body}: {found:?}") };
+            op.clone()
+        };
+        let cases = [
+            ("s == t", BinOp::Eq, Local(1), Local(2)),
+            ("s != \"a\"", BinOp::NotEq, Local(1), Const(0)),
+            ("\"a\" in d", BinOp::In, Const(0), Local(3)),
+            ("s not in d", BinOp::NotIn, Local(1), Local(3)),
+            ("k.s == s", BinOp::Eq, Stack, Local(1)),
+            ("s == k.s", BinOp::Eq, Local(1), Stack),
+            ("k.s == k.s", BinOp::Eq, Stack, Stack),
+            ("c == Color.RED", BinOp::Eq, Local(0), Member(0)),
+            ("Color.RED == c", BinOp::Eq, Member(0), Local(0)),
+            ("Color.RED == Color.RED", BinOp::Eq, Member(0), Member(1)),
+            // `大域.属性` は失敗しうるので、右を積む前には読まず、右の後に回しもしない
+            ("Color.RED == g()", BinOp::Eq, Stack, Stack),
+            ("g() == Color.RED", BinOp::Eq, Stack, Member(0)),
+            ("s == block ->str:\n        block_return t", BinOp::Eq, Stack, Stack),
+        ];
+        for (body, op, a, b) in cases {
+            let got = test_of(body);
+            assert!(matches!(&got, Op::Test(o, x, y) if (o, x, y) == (&op, &a, &b)), "{body}: {got:?}");
+        }
+        assert!(matches!(test_of("c is not Color"), Op::IsType(Local(0), 0)));
+        assert!(matches!(test_of("k.s is str"), Op::IsType(Stack, 0)));
+        // 型が数に決まった比較は、今までどおり型特化の命令
+        assert!(compile("fn f(let n: int) -> bool:\n    return n == 1\n", "f").iter().any(|o| matches!(o, Op::IntBinLC(0, _, BinOp::Eq))));
     }
 
     #[test]

@@ -1,0 +1,29 @@
+# native_string_append.ar — コンパイル済みの文字列の書き足し（speed_plan.md 2-32）
+# `s + x` は `s` の箱の余白へ書き足す。同じ箱を指すほかの変数・要素・フィールド・鍵の中身は変わらない。
+# VM 側は gate/lang/builtins/string_append.ar。
+import test_modules.native_string_append_module as m
+from ..lib.check import check_eq, check
+
+check_eq(m.branches("ab"), ["ab", "abc", "abcdéabcdé", "abcX", "abcY", "abcZabcX"], "branches of one string")
+check_eq(m.branches(""), ["", "c", "cdécdé", "cX", "cY", "cZcX"], "branches of an empty string")
+check_eq(m.branches("日本"), ["日本", "日本c", "日本cdé日本cdé", "日本cX", "日本cY", "日本cZ日本cX"], "branches of a non-ASCII string")
+for size in [15, 16, 47, 48, 111, 112, 5000]:
+    let start = "x" * size
+    check_eq(m.branches(start), [start, start + "c", (start + "cdé") * 2, start + "cX", start + "cY", start + "cZ" + start + "cX"], "branches at " + str(size))
+
+let pieces = ["a", "é", "", "日本語"]
+let kept = m.prefixes(pieces, 400)
+let whole = "".join([pieces[i % 4] for i in range(400)])
+check_eq(kept[400], whole, "the whole text")
+mut length = 0
+for i in range(400):
+    check_eq(kept[i], whole[0:length], "prefix " + str(i))
+    length += len(pieces[i % 4])
+
+check_eq(m.numbers(3), "0,0.0;0|1,0.25;1|2,0.5;2|", "numbers")
+check_eq(m.numbers(300), "".join([str(i) + "," + str(float(i) / 4.0) + ";" + str(i) + "|" for i in range(300)]), "many numbers")
+check_eq(m.holders(), ["key-end", "key-xxx", "key-a", "key-", "key-b", "key-bc", "key-bc", "1", "2", "2"], "other holders keep their text")
+
+let long = m.long_text(50000)
+check_eq(long[0], 150000, "the length of a long text")
+check(long[1] == long[2] and long[1] == 225000, "the digits of a long text")

@@ -1,0 +1,48 @@
+# async_type_tests.ar — 非同期タスクの中の `is T` と、`大域.属性` との比較（speed_plan.md 3-14）
+# タスクは別のインタープリタで走り、クラスは写し（番号は同じ）になる。答えを覚える場所も別で、答えは本体の中と同じになる。
+from ..lib.check import check_eq
+
+enum Color:
+    RED
+    GREEN
+
+class A:
+    mut n: int
+
+class B:
+    mut n: int
+
+fn describe(let v: Any) -> str:
+    mut out = ""
+    for k in range(2):
+        for hit, name in [(v is A, "A"), (v is B, "B"), (v is Color, "C"), (v is int, "i")]:
+            if hit:
+                out += name
+            else:
+                out += "-"
+        if v is Color:
+            out += str(v == Color.GREEN)
+    return out
+
+let values: list[Any] = [A(1), B(2), Color.GREEN, Color.RED, 3]
+let expected = ["A---A---", "-B---B--", "--C-True--C-True", "--C-False--C-False", "---i---i"]
+check_eq([describe(v) for v in values], expected, "outside tasks")
+mut mng = AsyncManager(num_thread=2)
+for k in range(4):
+    mng <- async->list[str]:
+        block_return [describe(v) for v in values]
+mng.wait_for_finish()
+for r in mng.results:
+    check_eq(r, expected, "inside a task")
+check_eq(len(mng.results), 4, "all tasks ran")
+let direct = A(5)
+mng <- async->list[bool]:
+    mut out: list[bool] = []
+    for k in range(2):
+        out.append(direct is A)
+        out.append(direct is B)
+        out.append(Color.RED == Color.RED)
+    block_return out
+mng.wait_for_finish()
+check_eq(mng.results[-1], [True, False, True] * 2, "the body of a task")
+print("ok")

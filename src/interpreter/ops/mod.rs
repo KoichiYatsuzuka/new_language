@@ -28,12 +28,69 @@ fn format_fn_params(params: &[Param]) -> String {
 /// ⚠ `div_euclid` ではない。ユークリッド除算は余りを常に非負にするので、割る数が負のとき
 ///   CPython と食い違う（`-7 // -2` が `4`。CPython は `3`）。ネイティブ codegen の `@_tl_idiv` と同じ式。
 /// ⚠ ゼロ除算は呼び出し側で弾くこと（エラーの文言を `apply_binop` の 1 か所に保つため）。
-/// `i64::MIN // -1` は `+` などのあふれと同じく折り返す（パニックしない）。
+/// 64 bit に入らない `i64::MIN // -1` は `None`（呼び出し側が `OverflowError`・open_bugs.md の #22。以前は折り返した）。
 #[inline]
-pub(crate) fn py_floor_div(a: i64, b: i64) -> i64 {
-    let q = a.wrapping_div(b);
+pub(crate) fn py_floor_div(a: i64, b: i64) -> Option<i64> {
+    let q = a.checked_div(b)?;
     let r = a.wrapping_rem(b);
-    if r != 0 && ((r < 0) != (b < 0)) { q - 1 } else { q }
+    Some(if r != 0 && ((r < 0) != (b < 0)) { q - 1 } else { q })
+}
+
+/// int の演算の結果が 64 bit に入らなかったときの文言（`OverflowError`・open_bugs.md の #22）。番号はコンパイル済みコードの
+/// field 128（`int_overflow`）にも焼き込まれるので、**足すときは末尾へ**（並べ替えない）。
+/// 以前は黙って折り返した（`10 ** 30` が `5076944270305263616`）。CPython の int は大きさに上限が無いので、64 bit の Arrow では
+/// Python から届く大きな整数（open_bugs.md の #21）と同じく `OverflowError` にする。
+pub(crate) const INT_OVERFLOW_MESSAGES: [&str; 8] = [
+    "the result of `+` does not fit in `int` (64-bit)",
+    "the result of `-` does not fit in `int` (64-bit)",
+    "the result of `*` does not fit in `int` (64-bit)",
+    "the result of `**` does not fit in `int` (64-bit)",
+    "the result of `<<` does not fit in `int` (64-bit)",
+    "the result of `//` does not fit in `int` (64-bit)",
+    "the result of unary `-` does not fit in `int` (64-bit)",
+    "the result of abs() does not fit in `int` (64-bit)",
+];
+
+/// [`INT_OVERFLOW_MESSAGES`] の `kind` 番の `OverflowError` の誤り。
+#[cold]
+pub(crate) fn int_overflow(kind: usize) -> String {
+    format!("OverflowError: {}", INT_OVERFLOW_MESSAGES[kind])
+}
+
+/// 負のシフト量の誤り（CPython と同じ文言）。
+#[cold]
+pub(crate) fn negative_shift() -> String {
+    "ValueError: negative shift count".to_string()
+}
+
+/// 整数の `**`（指数は非負）。64 bit に入らなければ `None`。指数が大きくても底が 0 / 1 / -1 なら入る。
+#[inline]
+pub(crate) fn int_pow(x: i64, e: i64) -> Option<i64> {
+    match x {
+        0 => Some((e == 0) as i64),
+        1 => Some(1),
+        -1 => Some(if e % 2 == 0 { 1 } else { -1 }),
+        _ => x.checked_pow(u32::try_from(e).ok()?),
+    }
+}
+
+/// 整数の `<<`（量は非負）。64 bit に入らなければ（上の桁が落ちるなら）`None`。CPython と同じく値で決める（`0 << 100` は 0）。
+#[inline]
+pub(crate) fn int_shl(x: i64, s: i64) -> Option<i64> {
+    if x == 0 {
+        return Some(0);
+    }
+    if s >= 64 {
+        return None;
+    }
+    let r = x << s;
+    (r >> s == x).then_some(r)
+}
+
+/// 整数の `>>`（量は非負）。CPython と同じく 64 以上の量は符号だけが残る（以前は量の下位 6 bit を使った）。
+#[inline]
+pub(crate) fn int_shr(x: i64, s: i64) -> i64 {
+    if s >= 64 { x >> 63 } else { x >> s }
 }
 
 /// 整数の `%`。CPython と同じく余りは**割る数と同じ符号**になる（`7 % -2` は `-1`）。
@@ -232,6 +289,7 @@ pub(crate) fn py_str_repr(s: &str) -> String {
 
 pub(crate) mod text;
 pub(crate) mod typecheck;
+pub(crate) mod type_test;
 mod display;
 mod operators;
 pub(crate) use operators::{dunder_pair, OPERATOR_METHODS};

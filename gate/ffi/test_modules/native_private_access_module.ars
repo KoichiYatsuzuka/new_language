@@ -8,11 +8,24 @@ public:
         ...
     fn level_of(self) -> int:
         ...
+    fn peek(self) -> int:
+        ...
 private:
     fn bump_level(mut self) -> None:
         ...
 public:
     fn __init__(mut self, secret: int, level: int, opened: int) -> None:
+        ...
+
+
+class Auditor:
+private:
+    mut note: int
+public:
+    mut seen: int
+    fn audit(mut self, mut v: Vault) -> int:
+        ...
+    fn __init__(mut self, note: int, seen: int) -> None:
         ...
 
 

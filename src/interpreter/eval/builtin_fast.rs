@@ -12,9 +12,9 @@
 // - ⚠ 番号はコンパイル済みモジュール（`.arc`）の生成コードに焼き込まれる。**並べ替えず、末尾に足すだけ**にすること
 //   （`builtin_numbers_are_stable` が固定している）
 
-use std::rc::Rc;
 
 use crate::interpreter::{Interpreter, Value};
+use crate::shared_text::SharedText;
 
 /// 番号で呼ぶ組み込み。`Other` は番号を持たない名前（名前の入口で呼ぶ）。
 #[repr(u8)]
@@ -34,11 +34,13 @@ pub(crate) enum FastBuiltin {
     /// 引数 1 つの `format(x)`（f-string の `{x}`）。書式つきは名前の入口
     Format = 11,
     Sqrt = 12,
+    /// 引数 1 つの `sorted(xs)`（数だけ・文字列だけのリスト・組。speed_plan.md 2-33）。`key=` / `reverse=` は名前の入口
+    Sorted = 13,
 }
 
 impl FastBuiltin {
     /// 番号を持つもの全部（番号の順）。
-    pub(crate) const ALL: [FastBuiltin; 12] = [
+    pub(crate) const ALL: [FastBuiltin; 13] = [
         FastBuiltin::Int,
         FastBuiltin::Float,
         FastBuiltin::Str,
@@ -51,6 +53,7 @@ impl FastBuiltin {
         FastBuiltin::Chr,
         FastBuiltin::Format,
         FastBuiltin::Sqrt,
+        FastBuiltin::Sorted,
     ];
 
     /// 名前の番号（無ければ `Other`）。
@@ -68,6 +71,7 @@ impl FastBuiltin {
             "chr" => FastBuiltin::Chr,
             "format" => FastBuiltin::Format,
             "sqrt" => FastBuiltin::Sqrt,
+            "sorted" => FastBuiltin::Sorted,
             _ => FastBuiltin::Other,
         }
     }
@@ -88,6 +92,7 @@ impl FastBuiltin {
             FastBuiltin::Chr => "chr",
             FastBuiltin::Format => "format",
             FastBuiltin::Sqrt => "sqrt",
+            FastBuiltin::Sorted => "sorted",
         }
     }
 
@@ -135,7 +140,8 @@ impl Interpreter {
             },
             FastBuiltin::Len => fast_len(x).map(Value::Int),
             FastBuiltin::Abs => match x {
-                Value::Int(n) => Some(Value::Int(n.wrapping_abs())),
+                // `abs(i64::MIN)` は 64 bit に入らない: 遅い道（`py_abs`）が `OverflowError`（open_bugs.md の #22）
+                Value::Int(n) => n.checked_abs().map(Value::Int),
                 Value::Float(f) => Some(Value::Float(f.abs())),
                 _ => None,
             },
@@ -143,7 +149,7 @@ impl Interpreter {
             FastBuiltin::Chr => match x {
                 Value::Int(n) => u32::try_from(*n).ok().and_then(char::from_u32).map(|c| {
                     let mut buf = [0u8; 4];
-                    Value::Str(Rc::from(&*c.encode_utf8(&mut buf)))
+                    Value::Str(SharedText::from(&*c.encode_utf8(&mut buf)))
                 }),
                 _ => None,
             },
@@ -158,6 +164,13 @@ impl Interpreter {
                 Value::List(items) => fast_min_max(id, &items.borrow()),
                 _ => None,
             },
+            // 混ざった型・NaN・容器・イテレータは名前の入口（`py_sorted`: 比べられない値の誤りもそちら）
+            FastBuiltin::Sorted => match x {
+                Value::List(items) => super::py_builtins::sort_plain_copy(&items.borrow(), false),
+                Value::Tuple(t) => super::py_builtins::sort_plain_copy(t.all_values(), false),
+                _ => None,
+            }
+            .map(|out| Value::List(std::rc::Rc::new(std::cell::RefCell::new(out)))),
             FastBuiltin::Other => None,
         }
     }
@@ -187,13 +200,13 @@ pub(crate) fn fast_float(x: &Value) -> Option<f64> {
 }
 
 /// `str(x)`（数・文字列・真偽値・`None`）。結果は `display` と同じ。
-pub(crate) fn fast_str(x: &Value) -> Option<Rc<str>> {
+pub(crate) fn fast_str(x: &Value) -> Option<SharedText> {
     match x {
         Value::Str(s) => Some(s.clone()),
         Value::Int(n) => Some(int_text(*n)),
         Value::Float(f) => Some(float_text(*f)),
-        Value::Bool(b) => Some(Rc::from(if *b { "True" } else { "False" })),
-        Value::None => Some(Rc::from("None")),
+        Value::Bool(b) => Some(SharedText::from(if *b { "True" } else { "False" })),
+        Value::None => Some(SharedText::from("None")),
         _ => None,
     }
 }
@@ -260,8 +273,8 @@ fn fast_min_max(id: FastBuiltin, items: &[Value]) -> Option<Value> {
 }
 
 /// 整数の 10 進の文字列（`i64::to_string` と同じ）。
-pub(crate) fn int_text(n: i64) -> Rc<str> {
-    Rc::from(int_digits(n, &mut [0u8; 20]))
+pub(crate) fn int_text(n: i64) -> SharedText {
+    SharedText::from(int_digits(n, &mut [0u8; 20]))
 }
 
 /// [`int_text`] の文字列を `buf` に書いて返す（連結の途中で文字列を作らない・speed_plan.md 2-2）。
@@ -285,9 +298,9 @@ pub(crate) fn int_digits(n: i64, buf: &mut [u8; 20]) -> &str {
 }
 
 /// 小数の文字列（`repr` と同じ・[`crate::interpreter::ops::py_float_repr`]）。
-pub(crate) fn float_text(f: f64) -> Rc<str> {
+pub(crate) fn float_text(f: f64) -> SharedText {
     let mut buf = crate::interpreter::ops::FloatBuf::new();
-    Rc::from(crate::interpreter::ops::write_py_float(f, true, &mut buf))
+    SharedText::from(crate::interpreter::ops::write_py_float(f, true, &mut buf))
 }
 
 #[cfg(test)]

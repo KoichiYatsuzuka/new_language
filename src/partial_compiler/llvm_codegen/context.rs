@@ -53,6 +53,9 @@ impl<'a> GenCtx<'a> {
             cur_fn:          String::new(),
             fn_fails:        HashSet::new(),
             fail_sites:      0,
+            overflow_fns:    HashSet::new(),
+            fn_overflows:    HashSet::new(),
+            overflow_sites:  0,
             handle_store_log: Vec::new(),
             top_names:       HashSet::new(),
             top_vars:        HashSet::new(),
@@ -710,6 +713,14 @@ impl<'a> GenCtx<'a> {
         }
     }
 
+    /// [`Self::note_fail_site`] の、int のあふれ（と、あふれうる関数の印を見る確かめ）だけの版（speed_plan.md 3-15・`overflow_fns`）:
+    /// 誤りの印を返してすぐ戻る道なので、呼ぶ側は戻り値で見分けられる。
+    pub(super) fn note_overflow_site(&mut self) {
+        if !self.in_try_body() {
+            self.overflow_sites += 1;
+        }
+    }
+
     /// 囲む `try` を飛ばして、この関数から戻る（例外にできない誤り）。
     pub(super) fn emit_uncatchable_return(&mut self) {
         self.fail_sites += 1;
@@ -754,7 +765,11 @@ impl<'a> GenCtx<'a> {
     /// typed 変種（zero-TLS）は `_impl` を呼ばず、`_typed` どうしの呼び出しが例外を `ErrSlot` の status で伝える
     /// （`gen_typed_call`）ので何も足さない。番地で呼ぶ変種（`blk_mode`）で出すと、コールバックを使ったのでその変種が
     /// 捨てられる（`call_cb` の `blk_failed`）。それが正しい: その変種は例外を伝えられない。
-    pub(super) fn check_exc_after_call(&mut self, sym: &str) {
+    ///
+    /// `result` は呼び出しの結果（レジスタと型・ハンドルは巻き戻す前の値）。呼ばれた側があふれでだけ誤りになる（`overflow_fns`）なら、
+    /// 結果が誤りの印（`int` / ハンドルは `-2`・`float` は `0.0`）のときだけ確かめる（speed_plan.md 3-15。印でない値は誤りでない。
+    /// 印と同じ値を正しく返したときは、確かめて積まれていないので続ける）。
+    pub(super) fn check_exc_after_call(&mut self, sym: &str, result: (&str, Ty)) {
         // 直接の呼び出しの記録（#53）
         if !self.typed_mode {
             self.fn_calls.entry(self.cur_fn.clone()).or_default().insert(sym.to_string());
@@ -763,13 +778,32 @@ impl<'a> GenCtx<'a> {
             }
         }
         // `try` の中では、誤りを積みうる関数も全部確かめる（2-23）
-        let may_fail = self.failing_fns.contains(sym) || (self.cb_fns.contains(sym) && self.in_try_body());
-        if self.typed_mode || self.terminated || !may_fail {
+        let in_try = self.in_try_body();
+        let overflows = self.overflow_fns.contains(sym);
+        let may_fail = self.failing_fns.contains(sym) || ((self.cb_fns.contains(sym) || overflows) && in_try);
+        if self.typed_mode || self.terminated || !(may_fail || overflows) {
             return;
         }
-        // 確かめて戻る道を持つので、この関数も `raise` しうる関数になる（呼ぶ側も確かめる）
-        self.note_fail_site();
+        if may_fail {
+            // 確かめて戻る道を持つので、この関数も `raise` しうる関数になる（呼ぶ側も確かめる）
+            self.note_fail_site();
+            self.emit_pending_now();
+            return;
+        }
+        // あふれでだけ誤りになる関数: 戻り値が印のときだけ確かめる。この関数も印を返して戻るので、あふれうる関数のまま
+        let (r, ty) = result;
+        let marked = self.fresh_reg();
+        match ty {
+            Ty::Float => self.ec(&format!("{marked} = fcmp oeq double {r}, 0.0")),
+            _ => self.ec(&format!("{marked} = icmp eq i64 {r}, -2")),
+        }
+        let (check, cont) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&marked, &check, &cont);
+        self.start_block(&check);
+        self.note_overflow_site();
         self.emit_pending_now();
+        self.br(&cont);
+        self.start_block(&cont);
     }
 
     /// 誤り・例外が積まれていたらすぐ戻る確かめを、`ctr`（`i32` の置き場）で数えて [`PENDING_CHECK_EVERY`] 回に 1 回だけ行う
@@ -1903,7 +1937,7 @@ impl<'a> GenCtx<'a> {
             self.ec(&format!("{r} = call {fn_ty} {fn_}({args_str})"));
             // 結果を必ず新しい欄に積むコールバック（`push_handle` で返す・12-1）
             if matches!(field, CB_CONSTRUCT_IC | CB_CONSTRUCT | CB_CONSTRUCT_ARGS | CB_BINOP | CB_MAKE_LIST | CB_MAKE_TUPLE | CB_MAKE_DICT | CB_CALL_BUILTIN
-                | CB_CALL_FAST_BUILTIN | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_CALL_METHOD_FAST | CB_STR_CONCAT | CB_SUBSCRIPT_SLICE | CB_MAKE_SEQ) {
+                | CB_CALL_FAST_BUILTIN | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_CALL_METHOD_FAST | CB_CALL_METHOD_FAST_LIT | CB_STR_CONCAT | CB_SUBSCRIPT_SLICE | CB_MAKE_SEQ) {
                 self.fresh_regs.insert(r.clone());
             }
             self.check_in_try(field);

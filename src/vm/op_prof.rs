@@ -12,7 +12,7 @@
 use super::op::Op;
 
 /// 宣言順の op 名（`op_index` の戻り値でそのまま索引できる）。
-pub const OP_NAMES: [&str; 108] = [
+pub const OP_NAMES: [&str; 117] = [
     "Const",
     "Nil",
     "LoadLocal",
@@ -65,8 +65,8 @@ pub const OP_NAMES: [&str; 108] = [
     "CallMethod",
     "Return",
     "ReturnNil",
-    "SetupTry",
-    "PopTry",
+    "SaveStackLen",
+    "EndHandling",
     "Raise",
     "Reraise",
     "Dup",
@@ -121,6 +121,15 @@ pub const OP_NAMES: [&str; 108] = [
     "SetIndexLocal",
     "CallLocal",
     "CallGlobal",
+    "ForIterPair",
+    "DictItems",
+    "LetTupleParts",
+    "Test",
+    "TakeLocal",
+    "CallBuiltin1",
+    "CheckPyAttr",
+    "StrConcat",
+    "StrAppendLocal",
 ];
 
 /// `Op` を宣言順のインデックスへ落とす。
@@ -181,8 +190,8 @@ pub fn op_index(op: &Op) -> u8 {
         Op::CallMethod { .. } => 49,
         Op::Return => 50,
         Op::ReturnNil => 51,
-        Op::SetupTry { .. } => 52,
-        Op::PopTry => 53,
+        Op::SaveStackLen { .. } => 52,
+        Op::EndHandling => 53,
         Op::Raise { .. } => 54,
         Op::Reraise => 55,
         Op::Dup => 56,
@@ -240,5 +249,14 @@ pub fn op_index(op: &Op) -> u8 {
         Op::SetIndexLocal { .. } => 105,
         Op::CallLocal { .. } => 106,
         Op::CallGlobal { .. } => 107,
+        Op::ForIterPair { .. } => 108,
+        Op::DictItems { .. } => 109,
+        Op::LetTupleParts { .. } => 110,
+        Op::Test { .. } => 111,
+        Op::TakeLocal { .. } => 112,
+        Op::CallBuiltin1 { .. } => 113,
+        Op::CheckPyAttr { .. } => 114,
+        Op::StrConcat { .. } => 115,
+        Op::StrAppendLocal { .. } => 116,
     }
 }

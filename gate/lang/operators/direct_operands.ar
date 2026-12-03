@@ -1,0 +1,239 @@
+# direct_operands.ar — 値を写さずに借りて比べる `==` / `!=` / `in` / `not in`（speed_plan.md 3-14）
+# 局所変数・リテラル・`大域.属性` を積まずに読む形が、左から順に読んで比べる形と同じ答え・同じ順になることを確かめる。
+# （値の種類の総当たりは単体テスト `eq_fast_agrees_with_the_entry`）
+from ...lib.check import check, check_eq
+
+enum Color:
+    RED
+    GREEN = 5
+
+class Cents:
+    mut n: int
+    fn __init__(mut self, let n: int) -> None:
+        self.n = n
+    fn __eq__(self, let other: Any) -> bool:
+        if other is int:
+            return self.n == other * 100
+        if other is Cents:
+            return self.n == other.n
+        return other is None
+
+class Point:
+    mut x: int
+    mut y: int
+    fn __init__(mut self, let x: int, let y: int) -> None:
+        self.x = x
+        self.y = y
+
+class Config:
+    const NAMES: list[str] = ["a", "b"]
+    const TITLE: str = "cfg"
+    static mut count: int = 0
+
+const TOP: int = 7
+mut log: list[str] = []
+
+fn noted[T](let name: str, let v: T) -> T:
+    log.append(name)
+    return v
+
+fn same[T](let a: T, let b: T) -> bool:
+    let r = a == b
+    check_eq(a != b, not r, "!= is the opposite of ==")
+    return r
+
+# ── 数・文字列・容器・インスタンス ──
+fn kinds() -> None:
+    let one = 1
+    let half = 0.5
+    let word = "ab"
+    check_eq([one == 1, one == 1.0, 1.0 == one, half == 0.5, one != 1.5, half == one], [True, True, True, True, True, False], "numbers")
+    let nan = float("nan")
+    check_eq([nan == nan, nan != nan, nan in [nan], 2 ** 53 + 1 == float(2 ** 53)], [False, True, False, True], "floats")
+    let u = uint(3)
+    check_eq([u == 3, 3 == u, u == 3.0, u == uint(4)], [True, True, True, False], "uint")
+    check_eq([word == "ab", word == "a", word != "ac", "" == "", "é" == word], [True, False, True, True, False], "strings")
+    check_eq([same[str]("x", "x"), same[str]("x", "y"), same[bool](True, True), same[float](0.0, -0.0)], [True, False, True, True], "templates")
+    check_eq([same[list[int]]([1], [1]), same[list[int]]([1], [2]), same[tuple[int, str]]((1, "a"), (1, "a"))], [True, False, True], "containers")
+    let p = Point(1, 2)
+    let q = Point(1, 2)
+    check_eq([p == q, p == p, p == Point(2, 1), p != q], [True, True, False, False], "instances without __eq__")
+    let c = Cents(300)
+    let three = 3
+    check_eq([c == three, c == 3, c != 3, c == Cents(300), c == None, c != None], [True, True, False, True, True, False], "__eq__")
+    check_eq([c in [Cents(1), Cents(300)], c not in [Cents(4)]], [True, True], "__eq__ with in")
+
+# ── enum のメンバー・クラスの定数（`大域.属性`）──
+fn members() -> None:
+    mut hits: list[bool] = []
+    for k in range(2):
+        let c = Color.GREEN
+        hits.append(c == Color.GREEN)
+        hits.append(Color.RED == c)
+        hits.append(Color.RED != Color.GREEN)
+        hits.append(c in [Color.RED, Color.GREEN])
+        hits.append(Color.GREEN.value == 5)
+    check_eq(hits, [True, False, True, True, True, True, False, True, True, True], "enum members")
+    mut got: list[bool] = []
+    for name in ["a", "z"]:
+        got.append(name in Config.NAMES)
+        got.append(name not in Config.NAMES)
+        got.append(Config.TITLE == name)
+    check_eq(got, [True, False, False, False, True, False], "class constants")
+    check_eq(["cfg" == Config.TITLE, Config.TITLE == "cfg", "f" in Config.TITLE, Config.TITLE in Config.NAMES], [True, True, True, False], "a constant on either side")
+    # `static mut` は書き換わる
+    mut counts: list[bool] = []
+    let one = 1.0
+    for k in range(3):
+        counts.append(one == Config.count)
+        Config.count = Config.count + 1
+    check_eq(counts, [False, True, False], "a static field is read every time")
+
+# 同じ名前のローカルは大域のクラスではない（仮引数は大域と同じ名前でもよい）
+class Holder:
+    mut TITLE: str
+    fn __init__(mut self, let g: str) -> None:
+        self.TITLE = g
+
+fn shadowed(let Config: Holder, let want: str) -> bool:
+    return want == Config.TITLE
+
+fn captured(mut Config: Holder, let want: str) -> bool:
+    fn change() -> None:
+        Config = Holder("d")
+    let before = want == Config.TITLE
+    change()
+    return before or want == Config.TITLE
+
+# 内側の関数から読む（名前は解決されておらず、セルにある）
+fn captured_inside(mut Config: Holder, let want: str) -> list[bool]:
+    fn check_then_change() -> bool:
+        let r = want == Config.TITLE
+        Config = Holder("d")
+        return r
+    let before = check_then_change()
+    return [before, check_then_change()]
+
+fn shadows() -> None:
+    check_eq([shadowed(Holder("a"), "a"), shadowed(Holder("a"), "cfg")], [True, False], "a parameter hides the class")
+    check_eq([captured(Holder("c"), "c"), captured(Holder("c"), "d"), captured(Holder("c"), "cfg")], [True, True, False], "a captured parameter hides the class")
+    check_eq([captured_inside(Holder("c"), "c"), captured_inside(Holder("c"), "cfg"), captured_inside(Holder("c"), "d")], [[True, False], [False, False], [False, True]], "a captured parameter hides the class in the inner function")
+
+# ── 読む順 ──
+fn order() -> None:
+    mut x = "a"
+    # 左の `x` は、右で書き換える前の値
+    let first = x == block ->str:
+        x = "b"
+        block_return "a"
+    check_eq([first, x == "b"], [True, True], "the left operand is read first (==)")
+    let second = x in block ->list[str]:
+        x = "c"
+        block_return ["b", "d"]
+    check_eq([second, x == "c"], [True, True], "the left operand is read first (in)")
+    let third = x != if len(log) == 0 ->str:
+        x = "d"
+        block_return "c"
+    else:
+        block_return "e"
+    check_eq([third, x == "d"], [False, True], "the left operand is read first (!=)")
+    check_eq([noted[str]("l", "1") == noted[str]("r", "1"), noted[str]("l2", "1") in [noted[str]("r2", "1")]], [True, True], "calls")
+    check_eq(log, ["l", "r", "l2", "r2"], "the order of calls")
+    check_eq([noted[Color]("m", Color.RED) == Color.RED, x == noted[str]("n", "d"), Color.RED == noted[Color]("o", Color.GREEN)], [True, True, False], "a call with a member, a local")
+    check_eq(log[4:], ["m", "n", "o"], "each call ran once")
+
+# ── `in` の容器 ──
+fn containers() -> None:
+    let d: dict[str, int] = {"a": 1, "b": 2}
+    mut big: dict[int, int] = {}
+    for k in range(40):
+        big[k] = k
+    let s: set[int] = {1, 2, 3}
+    let t = ("a", "b")
+    let xs: list[float] = [1.0, 2.5]
+    let key = "b"
+    let forty = 40
+    check_eq([key in d, "z" in d, "z" not in d, 39 in big, forty in big], [True, False, True, True, False], "dict")
+    check_eq([2 in s, forty in s, 4 not in s], [True, False, True], "set")
+    check_eq([key in t, "c" in t], [True, False], "tuple")
+    check_eq([1.0 in xs, 2.5 in xs, 3.0 in xs], [True, True, False], "list")
+    check_eq(["" in key, "b" in key, "bb" in key, key in "abc", key not in "xyz"], [True, True, False, True, True], "str")
+    check_eq([b"a" in b"cat", 99 in b"cat", 100 in b"cat"], [True, True, False], "bytes")
+    check_eq([3 in range(5), 5 in range(5), TOP in [6, 7], TOP == 7], [True, False, True, True], "range and a const")
+
+# ── `match` の腕（整数・小数のリテラルは専用の命令・ほかは借りて比べる）──
+fn arm_of_int(let v: int) -> str:
+    match v:
+        case 0:
+            return "zero"
+        case 1.5:
+            return "one and a half"
+        case 2.0:
+            return "two"
+        case -1:
+            return "minus one"
+        case TOP:
+            return "top"
+        case _:
+            return "other"
+
+fn arm_of_float(let v: float) -> str:
+    match v:
+        case 0:
+            return "zero"
+        case 1.5:
+            return "one and a half"
+        case _:
+            return "other"
+
+fn arm_of_str(let v: str) -> str:
+    let wanted = "local"
+    match v:
+        case "a":
+            return "A"
+        case Config.TITLE:
+            return "title"
+        case wanted:
+            return "wanted"
+        case _:
+            return "other"
+
+fn arm_of_color(let v: Color) -> int:
+    return match v ->int:
+        case Color.RED:
+            block_return 1
+        case Color.GREEN:
+            block_return 2
+
+fn arm_of_cents(let v: Cents) -> str:
+    match v:
+        case 2:
+            return "two hundred"
+        case 3:
+            return "three hundred"
+        case _:
+            return "other"
+
+fn matches() -> None:
+    check_eq([arm_of_int(v) for v in [0, 1, 2, -1, 7, 8]], ["zero", "other", "two", "minus one", "top", "other"], "an int subject")
+    check_eq([arm_of_float(v) for v in [0.0, -0.0, 1.5, 2.0]], ["zero", "zero", "one and a half", "other"], "a float subject")
+    check_eq([arm_of_str(v) for v in ["a", "cfg", "local", "wanted"]], ["A", "title", "wanted", "other"], "a str subject")
+    check_eq([arm_of_color(Color.RED), arm_of_color(Color.GREEN)], [1, 2], "an enum subject")
+    check_eq([arm_of_cents(Cents(n)) for n in [200, 300, 400]], ["two hundred", "three hundred", "other"], "a subject with __eq__")
+
+kinds()
+members()
+shadows()
+order()
+containers()
+matches()
+
+# 最上位の式も同じ
+mut seen: list[bool] = []
+for k in range(2):
+    let c = Color.GREEN
+    seen.append(c == Color.GREEN)
+    seen.append("a" in Config.NAMES)
+    seen.append(k == 1)
+check_eq(seen, [True, True, False, True, True, True], "top-level code")
+print("ok")

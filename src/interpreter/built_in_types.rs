@@ -259,7 +259,7 @@ pub(super) fn make_builtin_enum_class(name: &str, variants: &[(&str, i64)]) -> R
         ..ClassValue::synthetic(name.to_string(), item_cls_id)
     });
     // 各バリアントをインスタンスとして生成し class_vars に登録
-    let mut class_vars: NameMap<Value> = Default::default();
+    let mut class_vars: crate::interpreter::NameIndexMap<Value> = Default::default();
     for (variant_name, int_val) in variants {
         let mut data = InstanceData::new_empty(item_cls.clone(), 0);
         data.store_field(0, Value::Int(*int_val), false);

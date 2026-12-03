@@ -16,14 +16,14 @@ use super::*;
 /// - `context`: `line` を中心とした最大5行のソースコンテキスト文字列。取得不可能な場合は空文字列
 #[derive(Debug, Clone)]
 pub struct StackFrame {
-    /// ⚠ 共有の形（`Arc<str>` / `Rc<str>`）。例外を送出するたびに作り直さない（speed_plan.md 2-28）
+    /// ⚠ 共有の形（`Arc<str>` / `SharedText`）。例外を送出するたびに作り直さない（speed_plan.md 2-28）
     pub file: std::sync::Arc<str>,
     pub line: usize,
     pub col: usize,
     /// raise（または伝播）が発生した関数名。トップレベルは `<module>`。
     pub fn_name: String,
     /// `line` を中心とした最大5行のソースコンテキスト。取得不可能な場合は空文字列。
-    pub context: std::rc::Rc<str>,
+    pub context: crate::shared_text::SharedText,
 }
 
 

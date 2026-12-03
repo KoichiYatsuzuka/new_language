@@ -1,0 +1,4 @@
+# type_test_sites.ar が import する（second.ar と同じ名前のクラス）
+class Same:
+    const TAG: str = "first"
+    mut a: int

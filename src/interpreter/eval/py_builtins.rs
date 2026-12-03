@@ -3,7 +3,7 @@
 // 振り分けは `eval/builtins.rs` の `eval_builtin_evaled` の腕。ここには本体だけを置く。
 // 名前は 3 つの表に載せること（`BUILTIN_VALUE_NAMES`・`VM_BUILTIN_NAMES`・型検査の `RUNTIME_BUILTIN_NAMES`）。
 
-use crate::interpreter::{ClassValue, Interpreter, Value};
+use crate::interpreter::{ClassValue, Interpreter, PairSource, Value};
 
 impl Interpreter {
     /// `isinstance(x, spec)`（タスク 2-1）。CPython の `object_recursive_isinstance` と同じ考え方:
@@ -452,6 +452,8 @@ impl Interpreter {
             .try_into()
             .map_err(|a: Vec<Value>| format!("TypeError: abs() takes exactly one argument ({} given)", a.len()))?;
         match &x {
+            // 速い道に乗らなかった int は `abs(i64::MIN)`（open_bugs.md の #22）
+            Value::Int(n) => n.checked_abs().map(Value::Int).ok_or_else(|| crate::interpreter::ops::int_overflow(7)),
             Value::UInt(n) => Ok(Value::UInt(*n)),
             Value::Bool(b) => Ok(Value::Int(*b as i64)),
             Value::Complex(re, im) => Ok(Value::Float(re.hypot(*im))),
@@ -628,7 +630,8 @@ impl Interpreter {
             if y == 0 {
                 return Err("ZeroDivisionError: integer division or modulo by zero".to_string());
             }
-            let (q, r) = (crate::interpreter::ops::py_floor_div(x, y), crate::interpreter::ops::py_mod(x, y));
+            let q = crate::interpreter::ops::py_floor_div(x, y).ok_or_else(|| crate::interpreter::ops::int_overflow(5))?;
+            let r = crate::interpreter::ops::py_mod(x, y);
             return Ok(self.vm_build_tuple(vec![Value::Int(q), Value::Int(r)]));
         }
         if let (Some(x), Some(y)) = (as_float(&a), as_float(&b)) {
@@ -705,9 +708,11 @@ impl Interpreter {
     /// `reverse=True` は CPython と同じく「逆にして並べ、また逆にする」ので、等しいものの順は保たれる。
     /// ⚠ 並べ方はボトムアップのマージソート（CPython は timsort）。全順序なら結果は同じ。比べられない値に
     ///   当たったら、その比較の `TypeError` で止まる。比べる値が全部同じ組み込みの型なら [`sort_plain`]。
-    pub(crate) fn py_sort_values(&mut self, mut items: Vec<Value>, key: Option<Value>, reverse: bool) -> Result<Vec<Value>, String> {
-        if key.is_none() && sort_plain(&mut items, |v| v, reverse) {
-            return Ok(items);
+    pub(crate) fn py_sort_values(&mut self, items: Vec<Value>, key: Option<Value>, reverse: bool) -> Result<Vec<Value>, String> {
+        if key.is_none() {
+            if let Some(out) = sort_plain_copy(&items, reverse) {
+                return Ok(out);
+            }
         }
         let mut pairs: Vec<(Value, Value)> = Vec::with_capacity(items.len());
         for item in items {
@@ -763,6 +768,17 @@ impl Interpreter {
             None => false,
         };
         reject_extra_kw("sorted", &kw)?;
+        // 数だけ・文字列だけの列は、並びを写さずに鍵だけを並べる（`builtin_fast` の `sorted` と同じ）
+        if key.is_none() {
+            let fast = match &it {
+                Value::List(l) => sort_plain_copy(&l.borrow(), reverse),
+                Value::Tuple(t) => sort_plain_copy(t.all_values(), reverse),
+                _ => None,
+            };
+            if let Some(out) = fast {
+                return Ok(Value::List(std::rc::Rc::new(std::cell::RefCell::new(out))));
+            }
+        }
         // 組み込みの列は、要素の並びをそのまま写す（イテレータで 1 つずつ取り出さない）
         let items = match it {
             Value::List(l) => l.borrow().clone(),
@@ -793,19 +809,27 @@ impl Interpreter {
     /// 途中で抜ければ残りは取り出さない・元と位置を共有する（`enumerate(g)` の後で `next(g)` は続き）・無限の列も使える。
     /// ⚠ 以前は元を**先に全部取り出して**から組の列を作っていた（無限の列で終わらず、元は空になっていた）。
     pub(crate) fn py_enumerate(&mut self, iterable: Value, start: i64) -> Result<Value, String> {
-        let src = self.py_eager_iter(iterable)?;
-        self.py_call_lazy("__py_enumerate", vec![src, Value::Int(start)], "enumerate")
+        let source = self.py_iter_state(iterable)?;
+        Ok(Self::pair_iterator(PairSource::Enumerate { source, next: start }))
+    }
+
+    /// 2 つの値の組を作る反復子の値（`enumerate` / `zip` / `for k, v in d.items()`・speed_plan.md 3-7）。
+    /// ⚠ `enumerate` / `zip` は、以前は Arrow で書いたジェネレータ（`__py_enumerate` / `__py_zip2`）で、1 つ取り出すたびに本体を再開していた。
+    pub(crate) fn pair_iterator(source: PairSource) -> Value {
+        Value::Generator(std::rc::Rc::new(std::cell::RefCell::new(crate::interpreter::GeneratorState::pairs(source))))
     }
 
     /// `zip(*iterables)`。**遅延**のジェネレータ（タスク 3-5）。取り出すたびに各列を前から順に 1 つ進め、どれかが
     /// 尽きたらそこで終わる（それより後ろの列は進めない・CPython と同じ）。
     /// ⚠ 以前は全部の列を**先に最後まで取り出して**いた（長い方・無限の列も回し切った）。
     pub(crate) fn py_zip(&mut self, iterables: Vec<Value>) -> Result<Value, String> {
-        let its = iterables.into_iter().map(|v| self.py_eager_iter(v)).collect::<Result<Vec<_>, _>>()?;
-        // 2 つの列（いちばん多い形）は専用の本体（行のリストと `tuple` を作らないぶん倍ほど速い・同じ意味）。
-        if let [a, b] = its.as_slice() {
-            return self.py_call_lazy("__py_zip2", vec![a.clone(), b.clone()], "zip");
+        let its = iterables.into_iter().map(|v| self.py_iter_state(v)).collect::<Result<Vec<_>, _>>()?;
+        // 2 つの列（いちばん多い形）は、組を作る Rust の反復子（3-7）。ほかは Arrow で書いたジェネレータ。
+        if let [first, second] = its.as_slice() {
+            let (first, second) = (first.clone(), second.clone());
+            return Ok(Self::pair_iterator(PairSource::Zip { first, second }));
         }
+        let its = its.into_iter().map(Value::Generator).collect();
         self.py_call_lazy(
             "__py_zip",
             vec![Value::List(std::rc::Rc::new(std::cell::RefCell::new(its)))],
@@ -835,7 +859,7 @@ impl Interpreter {
 
     /// 誤りが `StopIteration`（その子の `EndOfIteration` を含む）か。送出した例外（`raise StopIteration`）なら
     /// それを取り除く（`next(it, default)` が受け止めるので）。
-    fn is_stop_iteration(&mut self, e: &str) -> bool {
+    pub(crate) fn is_stop_iteration(&mut self, e: &str) -> bool {
         if e == crate::interpreter::RAISE_SENTINEL {
             let is_stop = matches!(
                 self.current_exception.as_ref().map(|r| &r.exception),
@@ -1289,21 +1313,6 @@ gen __py_iter_call(f, sentinel) -> Any:
     while v != sentinel:
         yield v
         v = f()
-
-gen __py_enumerate(it, start) -> Any:
-    mut i = start
-    for x in it:
-        yield (i, x)
-        i = i + 1
-
-gen __py_zip2(a, b) -> Any:
-    for x in a:
-        mut y = None
-        try:
-            y = next(b)
-        except StopIteration:
-            break
-        yield (x, y)
 
 gen __py_zip(its) -> Any:
     mut going = len(its) > 0
@@ -1817,6 +1826,62 @@ pub(crate) fn py_open_form(
 ///
 /// 比べる型を 1 回だけ決めるので、比較のたびに `apply_binop_dyn`（値の写し・演算子の振り分け）を通らない。安定な並べ替えで、
 /// `reverse` でも等しいものの順は元のまま（CPython と同じ）。⚠ NaN は全順序でないので対象外（マージソートの比べる順で結果が決まる）。
+/// 数だけ・文字列だけの並び（`key` なし）を並べた新しい並び。ほかの並び（混ざった型・NaN・容器）は `None`（[`sort_plain`] と同じ対象・
+/// 同じ結果）。
+///
+/// 値の並びを写して 32 バイトの値ごと並べ替えず、鍵（`i64` / `f64` / 文字列への参照）だけを取り出して並べ、値を作り直す
+/// （speed_plan.md 2-33）。⚠ 以前は `sorted(xs)` が並びを写してから値ごと並べていた（16 個の `int` で、写しと並べ替えの本体が 4 割）。
+/// `int` は等しい値どうしを区別できないので安定でない並べ替え、`float`（`0.0` と `-0.0`）と文字列は安定な並べ替え（`reverse` も
+/// 等しいものの順を保つ: `sort_plain` と同じ）。
+pub(crate) fn sort_plain_copy(items: &[Value], reverse: bool) -> Option<Vec<Value>> {
+    match items.first() {
+        None => Some(Vec::new()),
+        Some(Value::Int(_)) => {
+            let mut ks = Vec::with_capacity(items.len());
+            for v in items {
+                let Value::Int(k) = v else { return None };
+                ks.push(*k);
+            }
+            if reverse {
+                ks.sort_unstable_by(|a, b| b.cmp(a));
+            } else {
+                ks.sort_unstable();
+            }
+            Some(ks.into_iter().map(Value::Int).collect())
+        }
+        Some(Value::Float(_)) => {
+            let mut ks = Vec::with_capacity(items.len());
+            for v in items {
+                match v {
+                    Value::Float(f) if !f.is_nan() => ks.push(*f),
+                    _ => return None,
+                }
+            }
+            let cmp = |a: &f64, b: &f64| a.partial_cmp(b).expect("no NaN");
+            if reverse {
+                ks.sort_by(|a, b| cmp(b, a));
+            } else {
+                ks.sort_by(cmp);
+            }
+            Some(ks.into_iter().map(Value::Float).collect())
+        }
+        Some(Value::Str(_)) => {
+            let mut ks: Vec<&crate::shared_text::SharedText> = Vec::with_capacity(items.len());
+            for v in items {
+                let Value::Str(s) = v else { return None };
+                ks.push(s);
+            }
+            if reverse {
+                ks.sort_by(|a, b| b.cmp(a));
+            } else {
+                ks.sort();
+            }
+            Some(ks.into_iter().map(|s| Value::Str(s.clone())).collect())
+        }
+        Some(_) => None,
+    }
+}
+
 fn sort_plain<T>(items: &mut [T], key_of: impl Fn(&T) -> &Value, reverse: bool) -> bool {
     use std::cmp::Ordering;
     fn by<T>(items: &mut [T], key_of: impl Fn(&T) -> &Value, reverse: bool, cmp: impl Fn(&Value, &Value) -> Ordering) {
@@ -1901,6 +1966,63 @@ mod sort_tests {
             let mut items = mixed.clone();
             assert!(!sort_plain(&mut items, |v| v, false));
             assert_eq!(format!("{items:?}"), format!("{mixed:?}"));
+        }
+    }
+
+    /// 鍵だけを並べる道（speed_plan.md 2-33）は、安定な挿入法と同じ並び（`float` は `0.0` / `-0.0` の順まで・ビットで比べる）。
+    /// 混ざった型・NaN・ほかの種類は `None`。
+    #[test]
+    fn plain_sort_copy_agrees_with_the_stable_order() {
+        let mut seed = 777u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as i64
+        };
+        let bits = |v: &Value| match v {
+            Value::Int(n) => format!("i{n}"),
+            Value::Float(f) => format!("f{:x}", f.to_bits()),
+            Value::Str(s) => format!("s{s}"),
+            other => panic!("{other:?}"),
+        };
+        for n in [0usize, 1, 2, 15, 16, 20, 21, 33, 64, 500] {
+            for kind in 0..3 {
+                let keys: Vec<Value> = (0..n)
+                    .map(|_| match kind {
+                        0 => Value::Int(next() % 10 - 5),
+                        1 => Value::Float([0.0, -0.0, 1.5, -2.5, f64::INFINITY, f64::NEG_INFINITY][(next() % 6) as usize]),
+                        _ => Value::str(["", "a", "aa", "b", "é", "日"][(next() % 6) as usize]),
+                    })
+                    .collect();
+                let less = |a: &Value, b: &Value| match (a, b) {
+                    (Value::Int(a), Value::Int(b)) => a < b,
+                    (Value::Float(a), Value::Float(b)) => a < b,
+                    (Value::Str(a), Value::Str(b)) => a < b,
+                    _ => unreachable!(),
+                };
+                for reverse in [false, true] {
+                    let got = sort_plain_copy(&keys, reverse).expect("plain values");
+                    let mut expected: Vec<Value> = Vec::new();
+                    for x in keys.iter().cloned() {
+                        let at = expected.iter().position(|k| if reverse { less(k, &x) } else { less(&x, k) }).unwrap_or(expected.len());
+                        expected.insert(at, x);
+                    }
+                    let shown = |v: &[Value]| v.iter().map(bits).collect::<Vec<_>>();
+                    assert_eq!(shown(&got), shown(&expected), "kind {kind} of {n}, reverse {reverse}");
+                }
+            }
+        }
+        for mixed in [
+            vec![Value::Int(2), Value::Float(1.0)],
+            vec![Value::Float(1.0), Value::Int(2)],
+            vec![Value::Float(2.0), Value::Float(f64::NAN), Value::Float(1.0)],
+            vec![Value::Float(f64::NAN)],
+            vec![Value::str("b"), Value::Int(1)],
+            vec![Value::Int(1), Value::Bool(true)],
+            vec![Value::Bool(true), Value::Bool(false)],
+            vec![Value::None, Value::None],
+        ] {
+            assert!(sort_plain_copy(&mixed, false).is_none(), "{mixed:?}");
+            assert!(sort_plain_copy(&mixed, true).is_none(), "{mixed:?}");
         }
     }
 }
