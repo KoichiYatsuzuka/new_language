@@ -30,7 +30,7 @@ let vs: list[Any] = [A(1, 1), B(1, 1), C(1), D(1), E(), Color.RED, Box[int](1), 
 ",
     );
     let Some(Value::List(vs)) = interp.get_val("vs") else { panic!("vs") };
-    let vs = vs.borrow().clone();
+    let vs = vs.borrow().to_vec();
     let names = [
         "A", "B", "C", "D", "E", "T", "Color", "Box", "Box[int]", "HasA", "KeyError", "LookupError", "Exception", "Sized", "object", "Any",
         "function", "int", "uint", "float", "str", "bool", "None", "list", "list[int]", "dict", "set", "frozenset", "tuple", "bytes", "a.B", "Nothing",

@@ -46,7 +46,7 @@ impl Interpreter {
                 let parts: Vec<String> = items
                     .borrow()
                     .iter()
-                    .map(|v| self.display_repr(v))
+                    .map(|v| self.display_repr(&v))
                     .collect();
                 format!("[{}]", parts.join(", "))
             }
@@ -139,7 +139,7 @@ impl Interpreter {
                 if vals.len() == 1 {
                     format!("({},)", self.display_repr(&vals[0]))
                 } else {
-                    let parts: Vec<String> = vals.iter().map(|v| self.display_repr(v)).collect();
+                    let parts: Vec<String> = vals.iter().map(|v| self.display_repr(&v)).collect();
                     format!("({})", parts.join(", "))
                 }
             }
@@ -148,7 +148,7 @@ impl Interpreter {
                 if s.is_empty() {
                     "set()".to_string()
                 } else {
-                    let parts: Vec<String> = s.iter().map(|v| self.display_repr(v)).collect();
+                    let parts: Vec<String> = s.iter().map(|v| self.display_repr(&v)).collect();
                     format!("{{{}}}", parts.join(", "))
                 }
             }
@@ -157,7 +157,7 @@ impl Interpreter {
                 if s.is_empty() {
                     "frozenset()".to_string()
                 } else {
-                    let parts: Vec<String> = s.iter().map(|v| self.display_repr(v)).collect();
+                    let parts: Vec<String> = s.iter().map(|v| self.display_repr(&v)).collect();
                     format!("frozenset({{{}}})", parts.join(", "))
                 }
             }
@@ -244,7 +244,7 @@ impl Interpreter {
                 let parts: Vec<String> = items
                     .borrow()
                     .iter()
-                    .map(|v| self.display_repr(v))
+                    .map(|v| self.display_repr(&v))
                     .collect();
                 format!("[{}]", parts.join(", "))
             }
@@ -253,7 +253,7 @@ impl Interpreter {
             Value::Instance(i) if Self::in_exception_hierarchy(&i.borrow().class) => {
                 let inst = i.borrow();
                 let parts: Vec<String> = match Self::exc_args_of(&inst) {
-                    Some(Value::Tuple(t)) => t.values.iter().map(|v| self.display_repr(v)).collect(),
+                    Some(Value::Tuple(t)) => t.values.iter().map(|v| self.display_repr(&v)).collect(),
                     _ => Vec::new(),
                 };
                 format!("{}({})", inst.class.name, parts.join(", "))
@@ -286,7 +286,7 @@ impl Interpreter {
         match val {
             // コレクション: 各要素に repr_val を再帰適用
             Value::List(items) => {
-                let items_clone: Vec<Value> = items.borrow().clone();
+                let items_clone: Vec<Value> = items.borrow().to_vec();
                 let parts: Result<Vec<String>, _> =
                     items_clone.iter().map(|v| self.repr_val(v)).collect();
                 Ok(format!("[{}]", parts?.join(", ")))

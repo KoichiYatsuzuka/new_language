@@ -120,7 +120,7 @@ impl Interpreter {
             ));
         };
         let items = self.drain_iterable(src)?;
-        dl.borrow_mut().extend(items);
+        dl.borrow_mut().extend(items)?;
         Ok(())
     }
 
@@ -135,11 +135,11 @@ impl Interpreter {
         match kind {
             0 => Ok(Value::List(l)),
             1 => {
-                let values = l.borrow().clone();
+                let values = l.borrow().to_vec();
                 Ok(Value::Tuple(Rc::new(crate::interpreter::TupleData::new(values))))
             }
             _ => {
-                let raw = l.borrow().clone();
+                let raw = l.borrow().to_vec();
                 let mut vals: crate::interpreter::SetData = Default::default();
                 for v in raw {
                     set_insert(&mut vals, v, self)?;

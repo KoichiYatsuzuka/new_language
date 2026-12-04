@@ -108,7 +108,7 @@ fn struct_list_as_protocol_argument() {
     xs[3] = 40;
     a.finish();
     let Value::List(items) = &list else { unreachable!() };
-    let Value::Instance(second) = &items.borrow()[1] else { unreachable!() };
+    let Value::Instance(second) = &items.borrow().value_at(1) else { unreachable!() };
     assert!(matches!(second.borrow().field_value(1), Some(Value::Int(40))));
 }
 

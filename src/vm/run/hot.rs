@@ -276,7 +276,8 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     if !(0..len).contains(&i) {
                         break;
                     }
-                    let e = items.as_ptr().add(i as usize);
+                    let Some(vals) = items.values() else { break };
+                    let e = vals.as_ptr().add(i as usize);
                     if !is_plain(&*e) {
                         break;
                     }
@@ -335,7 +336,8 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     if !(0..len).contains(&i) {
                         break;
                     }
-                    let slot = items.as_mut_ptr().add(i as usize);
+                    let Some(vals) = items.values_mut() else { break };
+                    let slot = vals.as_mut_ptr().add(i as usize);
                     if !is_plain(&*slot) {
                         break;
                     }

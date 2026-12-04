@@ -139,7 +139,11 @@ fn call_method_fast(interp: &Interpreter, buf: &mut Vec<Value>, local: Option<us
     // `method_fast` と同じ結果。数・文字列は写さずに入る。⚠ `copy_stats` の計測では入口を数えるので通らない）
     if let (FastMethod::Append, Some(i), [v]) = (id, local, &mut *args) {
         if let (Value::List(items), true) = (&below[i], !cfg!(feature = "copy_stats") && Interpreter::is_plain_scalar(v)) {
-            items.borrow_mut().push(std::mem::replace(v, Value::None));
+            // 並びに入らない値（型の穴）は名前の入口へ（そちらが誤りにする）。値はそのまま
+            if let Err(back) = items.borrow_mut().try_push(std::mem::replace(v, Value::None)) {
+                *v = back;
+                return false;
+            }
             return true;
         }
     }
@@ -1824,7 +1828,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 // ⚠ 格納する値は複製する（L4）。ツリーウォークの `append` と同じ規則で
                 //    ないと、VM 経路だけ共有が残る。Python のコードの中は写さない（known_bugs.md の #1）。
                 let copied = interp.copy_for_store(v);
-                list.borrow_mut().push(copied);
+                list.borrow_mut().push(copied)?;
             }
         }
         Op::ListOrNone => {

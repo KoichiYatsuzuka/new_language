@@ -161,12 +161,12 @@ impl Interpreter {
             },
             // 引数 1 つの `min` / `max` は並びを回す（`key=` などはここに来ない）
             FastBuiltin::Min | FastBuiltin::Max => match x {
-                Value::List(items) => fast_min_max(id, &items.borrow()),
+                Value::List(items) => items.borrow().with_slice(|xs| fast_min_max(id, xs)),
                 _ => None,
             },
             // 混ざった型・NaN・容器・イテレータは名前の入口（`py_sorted`: 比べられない値の誤りもそちら）
             FastBuiltin::Sorted => match x {
-                Value::List(items) => super::py_builtins::sort_plain_copy(&items.borrow(), false),
+                Value::List(items) => items.borrow().with_slice(|xs| super::py_builtins::sort_plain_copy(xs, false)),
                 Value::Tuple(t) => super::py_builtins::sort_plain_copy(t.all_values(), false),
                 _ => None,
             }

@@ -277,7 +277,7 @@ impl Interpreter {
                 match method_name {
                     "__iter__" => {
                         Self::expect_no_args_evaled(&evaled, "list", "__iter__")?;
-                        return Ok(Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items.borrow().clone())))));
+                        return Ok(Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items.borrow().to_vec())))));
                     }
                     "append" => {
                         let item = Self::one_arg_evaled(evaled, "list", "append")?;
@@ -290,7 +290,7 @@ impl Interpreter {
                         //    渡された瞬間に `RefCell already mutably borrowed` でパニックする
                         //    （set の `add` で踏んだのと同型）。
                         let copied = self.copy_for_store(item);
-                        items.borrow_mut().push(copied);
+                        items.borrow_mut().push(copied)?;
                         return Ok(Value::None);
                     }
                     // `xs.sort(key=None, reverse=False)`（python_builtins_plan.md のタスク 3-2）。
@@ -311,9 +311,9 @@ impl Interpreter {
                                 None => return Err("TypeError: sort() takes no positional arguments".to_string()),
                             }
                         }
-                        let current = items.borrow().clone();
+                        let current = items.borrow().to_vec();
                         let sorted = self.py_sort_values(current, key, reverse)?;
-                        *items.borrow_mut() = sorted;
+                        items.borrow_mut().replace_all(sorted)?;
                         return Ok(Value::None);
                     }
                     "pop" => {

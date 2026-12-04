@@ -11,15 +11,15 @@
 use std::cell::{BorrowError, BorrowMutError, Ref, RefCell, RefMut};
 use std::rc::Rc;
 
-use super::{DictData, Value};
+use super::{DictData, ListData};
 
 /// 中身 `$inner` への共有・可変の参照の型 `$name` を作る。メソッドは `InstRef` と同じ組
 /// （`new` / `borrow` / `borrow_mut` / `try_borrow` / `try_borrow_mut` / `try_borrow_unguarded` / `replace` / `data_ptr` /
 /// `increment_strong_count` / `ptr_eq` / `addr` / `strong_count` / `weak_count`・`Clone`・`Debug`）。
 ///
-/// 例: `shared_coll_ref!(/** 説明 */ ListRef, Vec<Value>);`
+/// 例: `shared_coll_ref!(/** 説明 */ ListRef, ListData, Vec<Value>);`（中身の型・`new` の引数の型）
 macro_rules! shared_coll_ref {
-    ($(#[$meta:meta])* $name:ident, $inner:ty) => {
+    ($(#[$meta:meta])* $name:ident, $inner:ty, $arg:ty) => {
         $(#[$meta])*
         #[repr(transparent)]
         #[derive(Clone)]
@@ -29,9 +29,15 @@ macro_rules! shared_coll_ref {
         //   ときに呼ぶ側を変えずに済むようにするため）。
         #[allow(dead_code)]
         impl $name {
-            /// 中身 `data` から、参照の数 1 の参照を作る。
+            /// 中身 `data`（`list` は要素の `Vec<Value>`・どの値も入る並び）から、参照の数 1 の参照を作る。
             #[inline]
-            pub fn new(data: $inner) -> $name {
+            pub fn new(data: $arg) -> $name {
+                $name(Rc::new(RefCell::new(<$inner>::from(data))))
+            }
+
+            /// 作った中身 `data` から、参照の数 1 の参照を作る（`list` の要素の並びの種類を決めて作ったとき・D-16）。
+            #[inline]
+            pub fn from_data(data: $inner) -> $name {
                 $name(Rc::new(RefCell::new(data)))
             }
 
@@ -152,7 +158,8 @@ shared_coll_ref!(
     /// assert_eq!(xs.borrow().len(), 2);
     /// ```
     ListRef,
-    Vec<Value>
+    ListData,
+    Vec<super::Value>
 );
 
 shared_coll_ref!(
@@ -167,6 +174,7 @@ shared_coll_ref!(
     /// let n = d.borrow().len();
     /// ```
     DictRef,
+    DictData,
     DictData
 );
 

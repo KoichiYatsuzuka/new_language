@@ -425,7 +425,8 @@ fn copied_protocol_arg(v: &super::Value, writable: bool, empty_elem: Option<&str
             if items.is_empty() {
                 return Err("TypeError: an empty list cannot be passed as `ArPtrProtocol` (its element type is unknown)".to_string());
             }
-            let kind = match &items[0] {
+            let first = items.value_at(0);
+            let kind = match &first {
                 Value::Int(_) => ListKind::Int,
                 Value::Float(_) => ListKind::Float,
                 Value::Instance(inst) => {
@@ -449,7 +450,7 @@ fn copied_protocol_arg(v: &super::Value, writable: bool, empty_elem: Option<&str
             };
             let mut data = Vec::new();
             for (i, x) in items.iter().enumerate() {
-                match (&kind, x) {
+                match (&kind, &*x) {
                     (ListKind::Int, Value::Int(n)) => data.extend_from_slice(&n.to_le_bytes()),
                     (ListKind::Float, Value::Float(f)) => data.extend_from_slice(&f.to_le_bytes()),
                     (ListKind::Struct(class, size), Value::Instance(inst)) if std::rc::Rc::ptr_eq(&inst.borrow().class, class) => {
@@ -458,7 +459,7 @@ fn copied_protocol_arg(v: &super::Value, writable: bool, empty_elem: Option<&str
                     _ => {
                         return Err(format!(
                             "TypeError: element {i} of the list does not match the first element ('{}'); an `ArPtrProtocol` holds one element type",
-                            crate::interpreter::ops::typecheck::runtime_type_name(x)
+                            crate::interpreter::ops::typecheck::runtime_type_name(&x)
                         ))
                     }
                 }
@@ -551,7 +552,9 @@ impl PtrProtocolArg {
             }
             let bytes = unsafe { std::slice::from_raw_parts(self.buf.as_ptr() as *const u8, self.buf.len() * 8) };
             let mut items = wb.list.borrow_mut();
-            for (i, item) in items.iter_mut().enumerate() {
+            // ⚠ 写しを作ったのは `Value` の並びだけ（数の並び〔D-16〕は写さずに番地を渡す形にする・2-4 の ②）
+            let vals = items.values_mut().expect("an ArPtrProtocol copy is made only from a list of values");
+            for (i, item) in vals.iter_mut().enumerate() {
                 match &wb.kind {
                     ListKind::Int => {
                         let mut b = [0u8; 8];

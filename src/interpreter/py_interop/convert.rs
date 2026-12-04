@@ -83,7 +83,7 @@ fn arrow_collection_to_python(kind: &str) -> PyErr {
 pub(super) fn exception_arg_to_py(py: Python<'_>, val: &Value) -> PyResult<PyObject> {
     let items = |vs: &[Value]| vs.iter().map(|v| exception_arg_to_py(py, v)).collect::<PyResult<Vec<_>>>();
     match val {
-        Value::List(xs) => Ok(PyList::new_bound(py, items(&xs.borrow())?).into_any().unbind()),
+        Value::List(xs) => Ok(PyList::new_bound(py, xs.borrow().with_slice(|s| items(s))?).into_any().unbind()),
         Value::Set(xs) => Ok(PySet::new_bound(py, &items(&xs.borrow())?)?.into_any().unbind()),
         Value::Tuple(td) => Ok(PyTuple::new_bound(py, items(td.all_values())?).into_any().unbind()),
         Value::Dict(d) => {

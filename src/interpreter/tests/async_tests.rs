@@ -48,7 +48,7 @@ fn test_async_single_task_result() {
         "r",
     );
     if let Value::List(items) = val {
-        let items = items.borrow();
+        let items = items.borrow().to_vec();
         assert_eq!(items.len(), 1);
         assert!(matches!(items[0], Value::Int(42)));
     } else {
@@ -85,7 +85,7 @@ let r = mng.results
 ";
     let val = run_get(src, "r");
     if let Value::List(items) = val {
-        let items = items.borrow();
+        let items = items.borrow().to_vec();
         assert_eq!(items.len(), 1);
         assert!(matches!(items[0], Value::Int(100)));
     } else {
@@ -105,7 +105,7 @@ let errs = mng.error_list
 ";
     let val = run_get(src, "errs");
     if let Value::List(items) = val {
-        let items = items.borrow();
+        let items = items.borrow().to_vec();
         assert_eq!(items.len(), 1);
         assert!(!matches!(items[0], Value::None));
     } else {
@@ -125,7 +125,7 @@ let errs = mng.error_list
 ";
     let val = run_get(src, "errs");
     if let Value::List(items) = val {
-        let items = items.borrow();
+        let items = items.borrow().to_vec();
         assert_eq!(items.len(), 1);
         assert!(matches!(items[0], Value::None));
     } else {
@@ -273,12 +273,12 @@ fn test_template_instance_in_a_task_matches_its_template() {
     );
     let interp = run_interp(src);
     let errors = match interp.get_val("errors") {
-        Some(Value::List(l)) => l.borrow().clone(),
+        Some(Value::List(l)) => l.borrow().to_vec(),
         other => panic!("expected the error list, got {other:?}"),
     };
     assert!(matches!(errors.as_slice(), [Value::None]), "the task failed: {errors:?}");
     let results = match interp.get_val("results") {
-        Some(Value::List(l)) => l.borrow().clone(),
+        Some(Value::List(l)) => l.borrow().to_vec(),
         other => panic!("expected the results, got {other:?}"),
     };
     assert!(matches!(results.as_slice(), [Value::Int(7)]), "unexpected results: {results:?}");
@@ -303,7 +303,7 @@ fn test_task_body_closure_over_a_mut_local() {
     );
     let interp = run_interp(src);
     let list = |name: &str| match interp.get_val(name) {
-        Some(Value::List(l)) => l.borrow().clone(),
+        Some(Value::List(l)) => l.borrow().to_vec(),
         other => panic!("{name}: expected a list, got {other:?}"),
     };
     assert!(matches!(list("errors").as_slice(), [Value::None]), "{:?}", list("errors"));

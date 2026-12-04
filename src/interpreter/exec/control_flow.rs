@@ -29,7 +29,7 @@ impl Interpreter {
 
     pub(crate) fn make_for_iterator(&mut self, iter_val: Value) -> Result<Value, String> {
         let generator = match iter_val {
-            Value::List(items) => Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items.borrow().clone())))),
+            Value::List(items) => Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items.borrow().to_vec())))),
             Value::FrozenList { ref state, ref layout } => {
                 let st = state.borrow();
                 let values = (0..st.len).map(|i| layout.reconstruct_item(&st.data, i)).collect();

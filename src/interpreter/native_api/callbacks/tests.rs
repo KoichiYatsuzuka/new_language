@@ -111,7 +111,7 @@ fn iter_next_at_rewinds_and_takes_elements_from_the_copy() {
     assert_eq!(ar_iter_next_at(it, save as i64), TL_STOP_ITER);
     assert_eq!(len(), save);
     // 元のリストは要素を持ったまま（取り出したのは写しから）
-    let kept: Vec<String> = items.borrow().iter().map(|v| match v {
+    let kept: Vec<String> = items.borrow().iter().map(|v| match &*v {
         Value::Str(s) => s.to_string(),
         other => panic!("not a str: {other:?}"),
     }).collect();
@@ -158,7 +158,7 @@ fn iter_begin_pushes_every_element_and_returns_the_handle_run() {
     assert!(matches!(clone_value_at(run[4]), Value::Str(ref s) if &**s == "s"));
     assert!(matches!(clone_value_at(run[5]), Value::List(ref l) if crate::interpreter::ListRef::ptr_eq(l, &inner)), "the element itself");
     // 後でリストを変えても並びの値は変わらない（入口で要素の参照を足してある）
-    items.borrow_mut().clear();
+    items.borrow_mut().replace_all(Vec::new()).unwrap();
     assert!(matches!(clone_value_at(run[4]), Value::Str(ref s) if &**s == "s"));
     // 並びを field 84 で進めない
     assert_eq!(ar_iter_next_at(it, -1), TL_STOP_ITER);
@@ -508,7 +508,7 @@ fn methods_by_number_answer_like_the_ones_by_name() {
     assert_eq!(shown(xs).1, "[7, -2.5, [1], [2], True, [7, -2.5, [1], [2], True]]");
     // 共有している値は写す
     if let (Value::List(a), Value::List(b)) = (clone_value_at(item), clone_value_at(xs)) {
-        let stored = b.borrow()[2].clone();
+        let stored = b.borrow().value_at(2);
         assert!(!matches!(stored, Value::List(p) if crate::interpreter::ListRef::ptr_eq(&p, &a)), "a shared list is copied");
     } else {
         panic!("lists");
@@ -913,7 +913,7 @@ fn number_callbacks_take_only_values_of_the_static_type() {
     let mut out = [7i64; 2];
     let it = ar_iter_begin_num(lh, 1, out.as_mut_ptr());
     assert!(it <= -2);
-    items.borrow_mut().clear();
+    items.borrow_mut().replace_all(Vec::new()).unwrap();
     let run: Vec<f64> = unsafe { std::slice::from_raw_parts(out[0] as *const f64, out[1] as usize) }.to_vec();
     assert_eq!(run, [1.0, 2.0]);
     ar_iter_drop(it);
@@ -2054,7 +2054,7 @@ fn item_assignment_agrees_with_the_interpreter() {
     let xs = list(vec![Value::None]);
     let h = push_handle(xs.clone());
     let inner = |xs: &Value| match xs {
-        Value::List(l) => match &l.borrow()[0] {
+        Value::List(l) => match &l.borrow().value_at(0) {
             Value::List(i) => i.addr(),
             other => panic!("{other:?}"),
         },
@@ -2336,7 +2336,7 @@ fn sequence_literals_take_unboxed_numbers() {
     let l = make(0, &[h(a), h(b)], 1 << 1);
     assert!(matches!(clone_value_at(a), Value::None) && matches!(clone_value_at(b), Value::List(_)));
     match clone_value_at(l) {
-        Value::List(l) => assert!(l.borrow().iter().all(|v| matches!(v, Value::List(_)))),
+        Value::List(l) => assert!(l.borrow().iter().all(|v| matches!(&*v, Value::List(_)))),
         other => panic!("{other:?}"),
     }
     // 先に積まれた誤り
@@ -2373,7 +2373,7 @@ fn compact_keeps_the_values_without_copying() {
                 Ok(u) if u < arena.len() => format!("{:?}", arena[u]),
                 _ => format!("{:?}", Value::None),
             }).collect();
-            let weak: Vec<Weak<RefCell<Vec<Value>>>> = lists.iter().map(crate::interpreter::ListRef::downgrade).collect();
+            let weak: Vec<Weak<RefCell<crate::interpreter::ListData>>> = lists.iter().map(crate::interpreter::ListRef::downgrade).collect();
             drop(lists);
             let mut outs = vec![0i64; ins.len()];
             super::arena::compact_kept(&mut arena, &ins, &mut outs, save);

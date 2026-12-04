@@ -171,7 +171,7 @@ pub(super) extern "C" fn ar_get_cell(cell_h: i64) -> i64 {
         }
     });
     if let Some(list_rc) = maybe_list {
-        if let Some(v) = list_rc.borrow().first().cloned() {
+        if let Some(v) = list_rc.borrow().first().map(|v| v.to_value()) {
             return push_handle(v);
         }
     }
@@ -190,8 +190,12 @@ pub(super) extern "C" fn ar_set_cell(cell_h: i64, val_h: i64) {
         (val, maybe_list)
     });
     if let Some(list_rc) = maybe_list {
-        if let Some(slot) = list_rc.borrow_mut().first_mut() {
-            *slot = val;
+        let mut cell = list_rc.borrow_mut();
+        if !cell.is_empty() {
+            // 箱にしたセルは `Value` の並び（どの値も入る）なので、入らないことは無い。入らなければ誤りを積む（黙って捨てない）
+            if let Err(e) = cell.set(0, val) {
+                set_argument_error(e);
+            }
         }
     }
 }

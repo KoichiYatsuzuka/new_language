@@ -531,7 +531,9 @@ pub(super) extern "C" fn ar_list_append(list_h: i64, item_h: i64) -> i64 {
     });
     if has_err { return list_h; }
     if let Some(list_rc) = maybe_list {
-        list_rc.borrow_mut().push(item);
+        if let Err(e) = list_rc.borrow_mut().push(item) {
+            set_argument_error(e);
+        }
     }
     list_h
 }

@@ -511,7 +511,9 @@ pub(super) extern "C" fn ar_list_push(list_h: i64, item_h: i64, fresh: i32) {
         Some(items) if !interp_ptr.is_null() => {
             let item = arg_value(&item_h, 0, fresh);
             let copied = unsafe { &*interp_ptr }.copy_for_store(item);
-            items.borrow_mut().push(copied);
+            if let Err(e) = items.borrow_mut().push(copied) {
+                set_argument_error(e);
+            }
         }
         _ => {
             call_method_common(list_h, "append", &item_h, 1, Some(u32::MAX), None, fresh);
@@ -528,10 +530,8 @@ pub(super) extern "C" fn ar_list_push_num(list_h: i64, bits: i64, kind: i32) {
             return true;
         }
         match st.arena.get(list_h as usize) {
-            Some(Value::List(rc)) => {
-                rc.borrow_mut().push(v());
-                true
-            }
+            // 並びに入らない数（型の穴）は名前の呼び出しへ（そちらが誤りにする）
+            Some(Value::List(rc)) => rc.borrow_mut().try_push(v()).is_ok(),
             _ => false,
         }
     });

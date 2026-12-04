@@ -231,7 +231,7 @@ impl Interpreter {
                     for (i, item) in self.drain_iterable(other)?.into_iter().enumerate() {
                         let elems = match &item {
                             Value::Tuple(t) => t.all_values().to_vec(),
-                            Value::List(l) => l.borrow().clone(),
+                            Value::List(l) => l.borrow().to_vec(),
                             _ => {
                                 return Err(format!(
                                     "TypeError: cannot convert dictionary update sequence element #{i} to a sequence"
@@ -425,7 +425,7 @@ impl Interpreter {
             .try_into()
             .map_err(|a: Vec<Value>| format!("TypeError: reversed expected 1 argument, got {}", a.len()))?;
         let items: Vec<Value> = match &seq {
-            Value::List(l) => l.borrow().iter().rev().cloned().collect(),
+            Value::List(l) => l.borrow().iter_values().rev().collect(),
             Value::Tuple(t) => t.all_values().iter().rev().cloned().collect(),
             Value::Str(s) => s.chars().rev().map(|c| Value::char_str(c)).collect(),
             Value::Bytes(b) => b.iter().rev().map(|&x| Value::Int(x as i64)).collect(),
@@ -769,7 +769,7 @@ impl Interpreter {
         // 数だけ・文字列だけの列は、並びを写さずに鍵だけを並べる（`builtin_fast` の `sorted` と同じ）
         if key.is_none() {
             let fast = match &it {
-                Value::List(l) => sort_plain_copy(&l.borrow(), reverse),
+                Value::List(l) => l.borrow().with_slice(|xs| sort_plain_copy(xs, reverse)),
                 Value::Tuple(t) => sort_plain_copy(t.all_values(), reverse),
                 _ => None,
             };
@@ -779,7 +779,7 @@ impl Interpreter {
         }
         // 組み込みの列は、要素の並びをそのまま写す（イテレータで 1 つずつ取り出さない）
         let items = match it {
-            Value::List(l) => l.borrow().clone(),
+            Value::List(l) => l.borrow().to_vec(),
             Value::Tuple(t) => t.all_values().to_vec(),
             it => self.drain_iterable(it)?,
         };

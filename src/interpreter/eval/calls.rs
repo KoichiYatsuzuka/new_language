@@ -564,7 +564,7 @@ impl Interpreter {
             return match obj {
                 Value::FrozenList { .. } => Ok(obj),  // already a fixed_list
                 Value::List(ref rc) => {
-                    let items = rc.borrow().clone();
+                    let items = rc.borrow().to_vec();
                     Self::try_flat_freeze(&items).ok_or_else(|| {
                         "CastError: cannot cast list to fixed_list: \
                          elements must be homogeneous class instances \

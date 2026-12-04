@@ -174,7 +174,7 @@ impl Interpreter {
         // ⚠ 要素の比較に演算子メソッド（`__eq__` / `__lt__`）が要るので `&mut self` のここに置く。
         if matches!(op, BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq) {
             let seqs = match (&lv, &rv) {
-                (Value::List(a), Value::List(b)) => Some((a.borrow().clone(), b.borrow().clone())),
+                (Value::List(a), Value::List(b)) => Some((a.borrow().to_vec(), b.borrow().to_vec())),
                 (Value::Tuple(a), Value::Tuple(b)) => Some((a.all_values().to_vec(), b.all_values().to_vec())),
                 _ => None,
             };
@@ -363,7 +363,7 @@ impl Interpreter {
     /// 要素を列挙できない容れ物（`str` / `dict` / 非コンテナ）は `None`。
     pub(crate) fn membership_items(&self, container: &Value) -> Option<Vec<Value>> {
         match container {
-            Value::List(rc) => Some(rc.borrow().clone()),
+            Value::List(rc) => Some(rc.borrow().to_vec()),
             Value::Set(rc) => Some(rc.borrow().to_vec()),
             Value::FrozenSet(s) => Some(s.to_vec()),
             Value::Tuple(t) => Some(t.all_values().to_vec()),
@@ -520,7 +520,7 @@ impl Interpreter {
             }
             // 包含検査 `in` / `not in`
             (BinOp::In, item, Value::List(lst)) => {
-                Ok(Value::Bool(self.contains_eq(&lst.borrow(), item)?))
+                Ok(Value::Bool(lst.borrow().with_slice(|xs| self.contains_eq(xs, item))?))
             }
             (BinOp::In, item, Value::FrozenList { state, layout }) => {
                 let st = state.borrow();
@@ -548,7 +548,7 @@ impl Interpreter {
                 Ok(Value::Bool(self.contains_eq(t.all_values(), item)?))
             }
             (BinOp::NotIn, item, Value::List(lst)) => {
-                Ok(Value::Bool(!self.contains_eq(&lst.borrow(), item)?))
+                Ok(Value::Bool(!lst.borrow().with_slice(|xs| self.contains_eq(xs, item))?))
             }
             (BinOp::NotIn, item, Value::FrozenList { state, layout }) => {
                 let st = state.borrow();
@@ -638,10 +638,11 @@ impl Interpreter {
             //    `xs` を共有している別名にまで波及する。
             // ⚠ 要素は `clone`（`Rc` の共有）で運ぶ。`str` の連結と同じで、
             //    連結そのものは要素を複製しない。
+            // ⚠ 結果の並びの種類は左辺と同じ（同じ静的な型どうしの連結・D-16）
             (BinOp::Add, Value::List(a), Value::List(b)) => {
                 let mut out = a.borrow().clone();
-                out.extend(b.borrow().iter().cloned());
-                Ok(Value::List(crate::interpreter::ListRef::new(out)))
+                out.extend(b.borrow().iter_values())?;
+                Ok(Value::List(crate::interpreter::ListRef::from_data(out)))
             }
             (BinOp::Add, Value::Tuple(a), Value::Tuple(b)) => {
                 let mut vals = a.all_values().to_vec();
@@ -653,11 +654,12 @@ impl Interpreter {
             | (BinOp::Mul, Value::Int(n), Value::List(l)) => {
                 let src = l.borrow();
                 let times = (*n).max(0) as usize;
-                let mut out: Vec<Value> = Vec::with_capacity(src.len() * times);
+                // ⚠ 結果の並びの種類は元と同じ（D-16）
+                let mut out = src.empty_like(src.len() * times);
                 for _ in 0..times {
-                    out.extend(src.iter().cloned());
+                    out.extend(src.iter_values())?;
                 }
-                Ok(Value::List(crate::interpreter::ListRef::new(out)))
+                Ok(Value::List(crate::interpreter::ListRef::from_data(out)))
             }
             (BinOp::Mul, Value::Tuple(t), Value::Int(n))
             | (BinOp::Mul, Value::Int(n), Value::Tuple(t)) => {

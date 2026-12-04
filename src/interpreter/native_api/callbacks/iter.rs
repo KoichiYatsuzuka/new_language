@@ -24,7 +24,7 @@ pub(super) extern "C" fn ar_iter_from(obj_h: i64) -> i64 {
 /// （[`protocol_iter`] で 1 つずつ取る）。反復の途中のリストの変更は反復に効かない（VM と同じ）。
 fn snapshot_items(obj: &Value) -> Option<Vec<Value>> {
     match obj {
-        Value::List(l) => Some(l.borrow().clone()),
+        Value::List(l) => Some(l.borrow().to_vec()),
         Value::FrozenList { state, layout } => {
             let fst = state.borrow();
             Some((0..fst.len).map(|i| layout.reconstruct_item(&fst.data, i)).collect())
@@ -99,7 +99,7 @@ pub(super) extern "C" fn ar_iter_begin(obj_h: i64, out: *mut i64) -> i64 {
         // リストは写しの `Vec` を作らずに要素の参照を足して積む（ほかの型は `iter_from` と同じ写しから）
         Value::List(l) => {
             let l = l.borrow();
-            with_state(|s| push_run(&mut s.borrow_mut(), l.len(), l.iter(), write_clone))
+            with_state(|s| l.with_slice(|xs| push_run(&mut s.borrow_mut(), xs.len(), xs.iter(), write_clone)))
         }
         _ => match snapshot_items(&obj) {
             Some(items) => with_state(|s| {
@@ -148,10 +148,10 @@ pub(super) extern "C" fn ar_iter_begin_num(obj_h: i64, kind: i32, out: *mut i64)
     let l = l.borrow();
     let mut bits: Vec<i64> = Vec::with_capacity(l.len());
     for v in l.iter() {
-        match num_bits(v, kind) {
+        match num_bits(&v, kind) {
             Some(b) => bits.push(b),
             None => {
-                set_num_mismatch(kind, crate::interpreter::ops::typecheck::runtime_type_name(v));
+                set_num_mismatch(kind, crate::interpreter::ops::typecheck::runtime_type_name(&v));
                 return TL_NONE;
             }
         }

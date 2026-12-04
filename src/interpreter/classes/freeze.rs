@@ -163,10 +163,10 @@ impl Interpreter {
             Value::Instance(_) => self.apply_freeze_to_value(val, true),
             // 中身を写すのは、`__freeze__` を呼ぶときだけ（`freeze_elements`・speed_plan.md 3-3。以前はインスタンスがあれば写した）
             Value::List(rc) => {
-                if Self::freeze_elements(rc.borrow().iter()) {
+                if rc.borrow().with_slice(|xs| Self::freeze_elements(xs.iter())) {
                     return Ok(());
                 }
-                let items = rc.borrow().clone();
+                let items = rc.borrow().to_vec();
                 items.iter().try_for_each(|item| self.apply_freeze_to_value(item, true))
             }
             Value::Set(rc) => {

@@ -118,7 +118,7 @@ fn javascript_coerces_list_elements_recursively() {
     let floats = InferredType::ListOf(Box::new(InferredType::Float));
     match c.check(&list(vec![Value::Int(1), Value::Float(2.5)]), &floats) {
         Verdict::Coerce(Value::List(items)) => {
-            let got: Vec<Value> = items.borrow().clone();
+            let got: Vec<Value> = items.borrow().to_vec();
             assert!(matches!(got.as_slice(), [Value::Float(a), Value::Float(b)] if *a == 1.0 && *b == 2.5));
         }
         other => panic!("expected coerced float list, got {other:?}"),

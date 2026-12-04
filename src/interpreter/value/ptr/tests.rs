@@ -238,7 +238,7 @@ fn lists_and_bytes_as_protocol_arguments() {
     let w = protocol_arg(&Value::List(list.clone()), true).unwrap();
     unsafe { *(w.raw.address as usize as *mut i64).add(1) = 40 };
     w.finish();
-    assert!(matches!(list.borrow()[1], Value::Int(40)));
+    assert!(matches!(list.borrow().value_at(1), Value::Int(40)));
 }
 
 /// 宣言から要素の型が分かる呼び出し（cs-dll の配列・5-5）は、空の list を宣言の要素型の長さ 0 にする。

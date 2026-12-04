@@ -149,7 +149,7 @@ pub(crate) fn check_common(value: &Value, declared: &InferredType) -> Verdict {
         }
         InferredType::FixedList => prim(matches!(value, Value::FrozenList { .. }), value),
         InferredType::ListOf(elem) | InferredType::ListLikeOf(elem) => match value {
-            Value::List(items) => check_elems(&items.borrow(), elem, value),
+            Value::List(items) => items.borrow().with_slice(|xs| check_elems(xs, elem, value)),
             Value::FrozenList { .. } => Verdict::Ok, // flat 表現は要素型が構築時に保証済み
             _ => mismatch(value),
         },
@@ -400,7 +400,7 @@ fn oversized_int(value: &Value, declared: &InferredType, oversized: &dyn Fn(&Val
         InferredType::Int => oversized(value),
         InferredType::Union(types) => types.iter().find_map(|t| oversized_int(value, t, oversized)),
         InferredType::ListOf(elem) | InferredType::ListLikeOf(elem) | InferredType::SetOf(elem) => match value {
-            Value::List(items) => items.borrow().iter().find_map(|v| oversized_int(v, elem, oversized)),
+            Value::List(items) => items.borrow().iter().find_map(|v| oversized_int(&v, elem, oversized)),
             Value::Set(items) => items.borrow().iter().find_map(|v| oversized_int(v, elem, oversized)),
             _ => None,
         },
@@ -500,12 +500,12 @@ fn coerce_numbers(value: &Value, declared: &InferredType, repr: NumberRepr) -> R
             let mut changed = false;
             let mut out = Vec::with_capacity(items.len());
             for v in items.iter() {
-                match recur(v, elem)? {
+                match recur(&v, elem)? {
                     Some(c) => {
                         changed = true;
                         out.push(c);
                     }
-                    None => out.push(v.clone()),
+                    None => out.push(v.to_value()),
                 }
             }
             Ok(changed.then(|| Value::List(crate::interpreter::ListRef::new(out))))
@@ -547,7 +547,7 @@ fn coerce_numbers(value: &Value, declared: &InferredType, repr: NumberRepr) -> R
             let items = items.borrow();
             let mut vals = Vec::with_capacity(items.len());
             for (v, t) in items.iter().zip(types) {
-                vals.push(recur(v, t)?.unwrap_or_else(|| v.clone()));
+                vals.push(recur(&v, t)?.unwrap_or_else(|| v.to_value()));
             }
             Ok(Some(Value::Tuple(std::rc::Rc::new(crate::interpreter::value::TupleData::new(vals)))))
         }

@@ -68,7 +68,7 @@ pub(crate) fn encode(v: &Value, peer: &Peer) -> Result<serde_json::Value, Encode
         Value::Bool(b) => serde_json::json!({"t": "b", "v": b}),
         Value::Str(s) => serde_json::json!({"t": "s", "v": &**s}),
         Value::None => serde_json::json!({"t": "n"}),
-        Value::List(rc) => serde_json::json!({"t": "a", "v": all(&rc.borrow())?}),
+        Value::List(rc) => serde_json::json!({"t": "a", "v": rc.borrow().with_slice(|xs| all(xs))?}),
         Value::Tuple(td) => serde_json::json!({"t": "u", "v": all(td.all_values())?}),
         Value::Set(rc) => serde_json::json!({"t": "e", "v": all(&rc.borrow())?}),
         Value::Dict(rc) => {

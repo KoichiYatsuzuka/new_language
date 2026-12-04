@@ -80,7 +80,7 @@ fn to_python_as(py: Python<'_>, val: &Value, ty: &crate::type_check::InferredTyp
     use crate::type_check::InferredType as T;
     let items_of = |v: &Value| -> Option<Vec<Value>> {
         match v {
-            Value::List(items) => Some(items.borrow().clone()),
+            Value::List(items) => Some(items.borrow().to_vec()),
             Value::FrozenList { state, layout } => {
                 let st = state.borrow();
                 Some((0..st.len).map(|i| layout.reconstruct_item(&st.data, i)).collect())

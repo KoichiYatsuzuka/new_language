@@ -403,7 +403,7 @@ impl Value {
             Value::None => Value::None,
             Value::Undefined => Value::Undefined,
             Value::List(rc) => {
-                let v = rc.borrow().iter().map(|x| x.deep_clone()).collect();
+                let v = rc.borrow().iter().map(|x| x.deep_clone()).collect::<Vec<Value>>();
                 Value::List(crate::interpreter::ListRef::new(v))
             }
             Value::FrozenList { state, layout } => {

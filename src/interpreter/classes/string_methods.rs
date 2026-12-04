@@ -303,7 +303,7 @@ impl Interpreter {
                     .first()
                     .ok_or_else(|| "TypeError: join() missing argument 'iterable'".to_string())?;
                 let items = match iterable {
-                    Value::List(lst) => lst.borrow().clone(),
+                    Value::List(lst) => lst.borrow().to_vec(),
                     Value::Tuple(t) => t.all_values().to_vec(),
                     Value::Generator(g) => g.borrow().values[g.borrow().index..].to_vec(),
                     other => {

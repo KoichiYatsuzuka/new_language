@@ -18,7 +18,8 @@ pub(crate) fn item_fast<R>(obj: &Value, key: KeyRef<'_>, f: impl FnOnce(&Value) 
     match (obj, key) {
         (Value::List(items), KeyRef::Int(i)) => {
             let items = items.try_borrow().ok()?;
-            at(&items, i).map(f)
+            let at = items.index_of(i)?;
+            items.get(at).map(|v| f(&v))
         }
         (Value::Dict(d), key) => {
             let d = d.try_borrow().ok()?;
@@ -114,11 +115,12 @@ pub(crate) fn list_slice_fast(items: &crate::interpreter::ListRef, begin: Option
         return None;
     }
     let items = items.try_borrow().ok()?;
+    // 結果の並びの種類は元と同じ（D-16）
     let out = match step {
-        1 => items[contiguous_slice(items.len(), begin, end)].to_vec(),
-        _ => compute_slice_indices(items.len() as i64, begin, end, step).into_iter().map(|i| items[i].clone()).collect(),
+        1 => items.slice_range(contiguous_slice(items.len(), begin, end)),
+        _ => items.select(compute_slice_indices(items.len() as i64, begin, end, step)),
     };
-    Some(crate::interpreter::ListRef::new(out))
+    Some(crate::interpreter::ListRef::from_data(out))
 }
 
 /// リスト・辞書の今ある要素を、写す必要のない値（[`Interpreter::is_plain_scalar`]）に差し替え、元の値を返す（捨てるのは呼ぶ側 ＝
@@ -128,8 +130,8 @@ pub(crate) fn replace_item_fast(obj: &Value, key: KeyRef<'_>, value: Value) -> R
     debug_assert!(Interpreter::is_plain_scalar(&value));
     let stored = match (obj, key) {
         (Value::List(items), KeyRef::Int(i)) => match items.try_borrow_mut() {
-            Ok(mut items) => match at_mut(&mut items, i) {
-                Some(slot) => Ok(std::mem::replace(slot, value)),
+            Ok(mut items) => match items.index_of(i) {
+                Some(at) => items.replace_at(at, value),
                 None => Err(value),
             },
             Err(_) => Err(value),
@@ -167,7 +169,11 @@ pub(crate) fn num_item_ptr(obj: &Value, key: KeyRef<'_>, float: bool) -> Option<
         Some(p)
     }
     match (obj, key) {
-        (Value::List(items), KeyRef::Int(i)) => payload(at_mut(&mut items.try_borrow_mut().ok()?, i)?, float),
+        (Value::List(items), KeyRef::Int(i)) => {
+            let mut items = items.try_borrow_mut().ok()?;
+            let at = items.index_of(i)?;
+            payload(items.values_mut()?.get_mut(at)?, float)
+        }
         (Value::Dict(d), key) => {
             let mut d = d.try_borrow_mut().ok()?;
             let i = d.find_simple(key)??;
@@ -178,13 +184,6 @@ pub(crate) fn num_item_ptr(obj: &Value, key: KeyRef<'_>, float: bool) -> Option<
         }
         _ => None,
     }
-}
-
-/// [`at`] の書き込み用。
-#[inline]
-fn at_mut(items: &mut [Value], i: i64) -> Option<&mut Value> {
-    let i = if i < 0 { i + items.len() as i64 } else { i };
-    usize::try_from(i).ok().and_then(|i| items.get_mut(i))
 }
 
 impl Interpreter {
@@ -204,7 +203,9 @@ impl Interpreter {
                     return Err(value);
                 }
                 let value = self.copy_for_store(value);
-                items.borrow_mut()[at as usize] = value;
+                // 並びに入らない値（型の穴）は今までの入口へ（そちらが誤りにする）。前の値は借用の外で捨てる
+                let old = items.borrow_mut().replace_at(at as usize, value)?;
+                drop(old);
                 Ok(())
             }
             (Value::Dict(d), key) => {
@@ -314,7 +315,7 @@ pub(crate) fn contains_fast_inline(hay: &Value, needle: KeyRef<'_>) -> Option<bo
 fn contains_in_container(hay: &Value, needle: KeyRef<'_>) -> Option<bool> {
     match hay {
         Value::Dict(d) => d.try_borrow().ok()?.find_simple_inline(needle).map(|i| i.is_some()),
-        Value::List(items) => any_equal(&items.try_borrow().ok()?, needle),
+        Value::List(items) => items.try_borrow().ok()?.with_slice(|xs| any_equal(xs, needle)),
         // 小さい set は前から比べる（索引の道を通らない・2-19）
         Value::Set(items) => {
             let items = items.try_borrow().ok()?;

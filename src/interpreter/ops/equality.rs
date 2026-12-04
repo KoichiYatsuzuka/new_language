@@ -179,7 +179,7 @@ impl Interpreter {
                 if ar.len() != br.len() {
                     return Ok(false);
                 }
-                Self::seq_eq(ar.iter().zip(br.iter()), d)?
+                ar.with_slice(|xa| br.with_slice(|xb| Self::seq_eq(xa.iter().zip(xb.iter()), d)))?
             }
             // `fixed_list` も**リストとして**構造比較する（`List` と規則を揃える）。
             // 要素はフラットバイト列なので、`reconstruct_item` で復元してから比べる。

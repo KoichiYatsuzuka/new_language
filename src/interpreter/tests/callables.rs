@@ -741,7 +741,7 @@ fn test_python_object_truthiness_uses_len() {
     );
     match run_py_get(src, "r") {
         Value::List(items) => {
-            let got: Vec<bool> = items.borrow().iter().map(|v| matches!(v, Value::Bool(true))).collect();
+            let got: Vec<bool> = items.borrow().iter().map(|v| matches!(&*v, Value::Bool(true))).collect();
             assert_eq!(got, vec![false, true, true, false]);
         }
         other => panic!("expected a list of bools, got {other:?}"),
@@ -825,7 +825,7 @@ fn test_arrow_instance_is_shared_with_python() {
     );
     match run_py_get(src, "r") {
         Value::List(items) => {
-            let got: Vec<i64> = items.borrow().iter().map(|v| if let Value::Int(n) = v { *n } else { -1 }).collect();
+            let got: Vec<i64> = items.borrow().iter().map(|v| if let Value::Int(n) = &*v { *n } else { -1 }).collect();
             assert_eq!(got, vec![5, 5, 2]);
         }
         other => panic!("expected a list of ints, got {other:?}"),

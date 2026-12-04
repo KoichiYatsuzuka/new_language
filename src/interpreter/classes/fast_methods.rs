@@ -101,8 +101,13 @@ impl Interpreter {
             (Value::List(items), FastMethod::Append, [slot]) => {
                 // ⚠ 格納する値は複製する（L4）。複製は借用の外で行う（`xs.append(xs)` で二重の借用にしない）
                 let item = std::mem::replace(slot, Value::None);
+                // 並びに入らない値（型の穴）は名前の入口へ（そちらが誤りにする）。引数は元に戻す
+                if !items.borrow().fits(&item) {
+                    *slot = item;
+                    return None;
+                }
                 let copied = self.copy_for_store(item);
-                items.borrow_mut().push(copied);
+                items.borrow_mut().try_push(copied).ok()?;
                 Some(Value::None)
             }
             (_, _, []) => method_fast_borrowed(id, obj, &[]),
@@ -163,7 +168,7 @@ fn str_method_fast(id: FastMethod, s: &str, args: &[&Value]) -> Option<Value> {
         (FastMethod::RStrip, []) => text(s.trim_end()),
         (FastMethod::Split, []) => Some(text_list(s.split_whitespace().map(text_value).collect())),
         (FastMethod::Split, [Value::Str(sep)]) if !sep.is_empty() => Some(text_list(text::split_parts(s, sep, text_value))),
-        (FastMethod::Join, [Value::List(items)]) => join_texts(s, &items.borrow()),
+        (FastMethod::Join, [Value::List(items)]) => items.borrow().with_slice(|xs| join_texts(s, xs)),
         (FastMethod::Join, [Value::Tuple(t)]) => join_texts(s, t.all_values()),
         (FastMethod::Replace, [Value::Str(old), Value::Str(new)]) => Some(Value::Str(text::replace(s, old, new))),
         (FastMethod::StartsWith, [Value::Str(p)]) => Some(Value::Bool(s.starts_with(&**p))),

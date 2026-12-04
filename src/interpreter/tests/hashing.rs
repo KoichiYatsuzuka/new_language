@@ -202,7 +202,7 @@ fn test_instance_without_dunder_hash_is_structural() {
     );
     let (list, interp) = run_last(src);
     let Value::List(items) = list else { panic!("not a list") };
-    let items = items.borrow();
+    let items = items.borrow().to_vec();
     let (a, b) = (&items[0], &items[1]);
     assert!(interp.values_eq(a, b).unwrap(), "別オブジェクトだが構造的に等値");
     assert_eq!(
@@ -268,7 +268,7 @@ fn test_dict_round_trip_for_every_key_kind() {
     let got: Vec<i64> = items
         .borrow()
         .iter()
-        .map(|v| match v {
+        .map(|v| match &*v {
             Value::Int(n) => *n,
             other => panic!("not an int: {other:?}"),
         })
@@ -358,7 +358,7 @@ fn test_dict_rejects_eq_without_hash() {
 fn test_self_append_does_not_create_a_cycle() {
     let (v, _interp) = run_last("mut a = [1]\na.append(a)\na");
     let Value::List(items) = v else { panic!("not a list") };
-    let items = items.borrow();
+    let items = items.borrow().to_vec();
     assert_eq!(items.len(), 2, "1 要素追加されている");
     // 2 番目は「追加時点の a」＝ `[1]` のコピー。自分自身ではない。
     let Value::List(inner) = &items[1] else { panic!("not a list") };

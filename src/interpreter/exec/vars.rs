@@ -131,7 +131,7 @@ impl Interpreter {
         };
         match value {
             Value::PyObject(_) => true,
-            Value::List(items) => items.borrow().iter().any(any),
+            Value::List(items) => items.borrow().iter().any(|v| any(&v)),
             Value::Set(items) => items.borrow().iter().any(any),
             Value::FrozenSet(items) => items.iter().any(any),
             Value::Tuple(t) => t.all_values().iter().any(any),
@@ -217,7 +217,7 @@ impl Interpreter {
     fn plain_list_alone(rc: &crate::interpreter::ListRef, held: usize) -> bool {
         rc.strong_count() <= 1 + held
             && rc.weak_count() == 0
-            && rc.try_borrow().is_ok_and(|xs| xs.iter().all(Self::is_plain_scalar))
+            && rc.try_borrow().is_ok_and(|xs| xs.iter().all(|v| Self::is_plain_scalar(&v)))
     }
 
     /// 作りたての値（持ち手が 1 つ）を、写さずにその場で束縛できるなら行って真（[`Self::bind_copy_held`] と同じ結果・speed_plan.md 2-6）。
@@ -236,7 +236,7 @@ impl Interpreter {
             }
             Value::List(rc) => {
                 let alone = rc.strong_count() == 1 && rc.weak_count() == 0;
-                let plain = alone && rc.try_borrow().is_ok_and(|xs| xs.iter().all(Self::is_plain_scalar));
+                let plain = alone && rc.try_borrow().is_ok_and(|xs| xs.iter().all(|v| Self::is_plain_scalar(&v)));
                 if !plain {
                     return false;
                 }

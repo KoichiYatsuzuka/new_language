@@ -55,7 +55,7 @@ impl Interpreter {
                 let new_dict = Self::dict_copy_with(&d.borrow(), Self::deep_copy_value);
                 Value::Dict(crate::interpreter::DictRef::new(new_dict))
             }
-            Value::List(items) => Value::List(crate::interpreter::ListRef::new(items.borrow().iter().map(Self::deep_copy_elem).collect())),
+            Value::List(items) => Value::List(crate::interpreter::ListRef::new(items.borrow().iter().map(|v| Self::deep_copy_elem(&v)).collect())),
             // ⚠⚠ **`Set` と `Tuple` の腕が無く、共有されていた**（bug_fix.md B9）。
             //
             // `Tuple` については「`TupleData` は不変なので共有で問題なし」と書かれていたが、
@@ -131,7 +131,7 @@ impl Interpreter {
                         })
                     })
             }
-            Value::List(rc) => rc.strong_count() <= outer && rc.weak_count() == 0 && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),
+            Value::List(rc) => rc.strong_count() <= outer && rc.weak_count() == 0 && rc.try_borrow().is_ok_and(|xs| xs.iter().all(|v| elem(&v))),
             Value::Set(rc) => alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),
             // ⚠ 以前は frozenset の腕が無く、いつも「共有していない」とみなした（open_bugs.md の #19: 写さずにフリーズしたので、
             //   `let g = fs` が `mut` の元の要素まで不変にした）
@@ -186,12 +186,7 @@ impl Interpreter {
                 Value::Dict(crate::interpreter::DictRef::new(new_dict))
             }
             Value::List(items) => Value::List(crate::interpreter::ListRef::new(
-                items
-                    .borrow()
-                    .iter()
-                    .cloned()
-                    .map(Self::deep_copy_unfrozen)
-                    .collect(),
+                items.borrow().iter_values().map(Self::deep_copy_unfrozen).collect(),
             )),
             // ⚠ `deep_copy_value` と**同じ理由**で `Set` / `Tuple` も複製する（B9）。
             //   片方だけ直すと「`copy()` では独立するのに `let` 束縛では共有される」
@@ -246,12 +241,12 @@ impl Interpreter {
             }
             Value::List(rc) => {
                 if let Ok(xs) = rc.try_borrow() {
-                    xs.iter().for_each(Self::unfreeze_in_place);
+                    xs.iter().for_each(|v| Self::unfreeze_in_place(&v));
                 }
             }
             Value::Set(rc) => {
                 if let Ok(xs) = rc.try_borrow() {
-                    xs.iter().for_each(Self::unfreeze_in_place);
+                    xs.iter().for_each(|v| Self::unfreeze_in_place(&v));
                 }
             }
             Value::Dict(rc) => {

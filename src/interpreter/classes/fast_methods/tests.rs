@@ -78,7 +78,7 @@ fn fast_methods_agree_with_the_entry_by_name() {
             for a in &args {
                 // 受け手を書き換えるメソッドのため、それぞれ写しで
                 let fresh = |v: &Value| match v {
-                    Value::List(items) => list(items.borrow().clone()),
+                    Value::List(items) => list(items.borrow().to_vec()),
                     other => other.clone(),
                 };
                 let (r1, r2) = (fresh(r), fresh(r));
@@ -112,7 +112,7 @@ fn append_copies_what_is_shared() {
     let same = |a: &Value, b: &Value| matches!((a, b), (Value::List(p), Value::List(q)) if crate::interpreter::ListRef::ptr_eq(p, q));
     let xs = list(vec![]);
     let last = |xs: &Value| match xs {
-        Value::List(items) => items.borrow().last().cloned().expect("an element"),
+        Value::List(items) => items.borrow().to_vec().last().cloned().expect("an element"),
         _ => unreachable!(),
     };
     // 共有していない

@@ -129,8 +129,8 @@ fn unfreezing_in_place_matches_the_unfrozen_copy() {
                 out.push(inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0);
                 out.extend(inst.boxed_fields().iter().flatten().map(|(_, mutable)| !*mutable));
             }
-            Value::List(rc) => rc.borrow().iter().for_each(|v| frozen_marks(v, out)),
-            Value::Set(rc) => rc.borrow().iter().for_each(|v| frozen_marks(v, out)),
+            Value::List(rc) => rc.borrow().iter().for_each(|v| frozen_marks(&v, out)),
+            Value::Set(rc) => rc.borrow().iter().for_each(|v| frozen_marks(&v, out)),
             Value::FrozenSet(items) => items.iter().for_each(|v| frozen_marks(v, out)),
             Value::Tuple(t) => t.all_values().iter().for_each(|v| frozen_marks(v, out)),
             Value::Dict(rc) => rc.borrow().iter().for_each(|(k, v)| {

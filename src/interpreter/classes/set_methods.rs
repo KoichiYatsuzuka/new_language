@@ -213,7 +213,7 @@ impl Interpreter {
         match other {
             Value::Set(o) => Ok(o.borrow().to_vec()),
             Value::FrozenSet(o) => Ok(o.to_vec()),
-            Value::List(l) => Ok(l.borrow().clone()),
+            Value::List(l) => Ok(l.borrow().to_vec()),
             other => self.drain_iterable(other),
         }
     }

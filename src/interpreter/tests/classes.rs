@@ -795,7 +795,7 @@ fn str_methods_have_result_types() {
         match (v, t) {
             (Value::Str(_), T::Str) | (Value::Int(_), T::Int) | (Value::Bool(_), T::Bool) | (Value::Bytes(_), T::Bytes) => true,
             (Value::None, T::None) | (Value::Generator(_), T::IteratorOf(_)) => true,
-            (Value::List(items), T::ListOf(e)) => items.borrow().iter().all(|x| fits(x, e)),
+            (Value::List(items), T::ListOf(e)) => items.borrow().iter().all(|x| fits(&x, e)),
             (Value::Tuple(items), T::Tuple(ts)) => {
                 items.len() == ts.len() && items.all_values().iter().zip(ts).all(|(x, t)| fits(x, t))
             }

@@ -143,7 +143,7 @@ let items = for i in range(1, 4) ->list[int]:
     loop_yield i
 ";
     if let Value::List(lst) = run_get(src, "items") {
-        let borrow = lst.borrow();
+        let borrow = lst.borrow().to_vec();
         assert_eq!(borrow.len(), 3);
         assert!(matches!(borrow[0], Value::Int(1)));
         assert!(matches!(borrow[1], Value::Int(2)));
@@ -163,7 +163,7 @@ let evens = for i in range(6) ->list[int]:
         loop_yield i
 ";
     if let Value::List(lst) = run_get(src, "evens") {
-        let borrow = lst.borrow();
+        let borrow = lst.borrow().to_vec();
         assert_eq!(borrow.len(), 3);
         assert!(matches!(borrow[0], Value::Int(0)));
         assert!(matches!(borrow[1], Value::Int(2)));

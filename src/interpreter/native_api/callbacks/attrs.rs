@@ -663,7 +663,7 @@ pub(super) extern "C" fn ar_subscript_num(obj_h: i64, key: i64, key_kind: i32, k
             if let Ok(items) = l.try_borrow() {
                 let i = if i < 0 { i + items.len() as i64 } else { i };
                 if i >= 0 {
-                    if let Some(bits) = items.get(i as usize).and_then(|v| num_bits(v, kind)) {
+                    if let Some(bits) = items.get(i as usize).and_then(|v| num_bits(&v, kind)) {
                         return Fast::Done(bits);
                     }
                 }

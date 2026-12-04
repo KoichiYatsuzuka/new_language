@@ -105,7 +105,7 @@ impl Interpreter {
                 if actual < 0 || actual >= len {
                     return Err(format!("IndexError: list index {} out of range", idx));
                 }
-                Ok(borrowed[actual as usize].clone())
+                Ok(borrowed.value_at(actual as usize))
             }
             Value::FrozenList { ref state, ref layout } => {
                 let idx = value_as_index(&key).ok_or_else(|| {
@@ -258,7 +258,7 @@ impl Interpreter {
                     let stop = normalize_slice_bound_stop(end, len);
                     // start > stop のときは空スライスへの挿入（Python の動作と一致）
                     let stop = stop.max(start);
-                    borrowed.splice(start..stop, new_vals);
+                    borrowed.splice(start..stop, new_vals)?;
                 } else {
                     // step≠1: 拡張スライス。代入元の要素数がスライスの要素数と一致しなければならない。
                     let indices = compute_slice_indices(len, begin, end, step);
@@ -269,7 +269,7 @@ impl Interpreter {
                         ));
                     }
                     for (new_val, &idx) in new_vals.into_iter().zip(indices.iter()) {
-                        borrowed[idx] = new_val;
+                        borrowed.set(idx, new_val)?;
                     }
                 }
                 Ok(())
@@ -312,7 +312,7 @@ impl Interpreter {
                         idx
                     ));
                 }
-                borrowed[actual as usize] = rhs;
+                borrowed.set(actual as usize, rhs)?;
                 Ok(())
             }
             Value::Dict(d) => {

@@ -174,7 +174,7 @@ fn assert_int(val: Value, expected: i64) {
 /// `val` が `List([Int(...)])` であることを表明するテストヘルパー。各要素の整数値を検証する。
 fn assert_int_list(val: Value, expected: &[i64]) {
     if let Value::List(rc) = val {
-        let list = rc.borrow();
+        let list = rc.borrow().to_vec();
         assert_eq!(list.len(), expected.len(), "list length mismatch");
         for (i, (v, e)) in list.iter().zip(expected.iter()).enumerate() {
             if let Value::Int(n) = v {

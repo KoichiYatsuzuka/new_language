@@ -293,7 +293,7 @@ impl Interpreter {
                 let items = rc.borrow();
                 h.write_usize(items.len());
                 for x in items.iter() {
-                    Self::hash_into(x, h, d, disp)?;
+                    Self::hash_into(&x, h, d, disp)?;
                 }
             }
             Value::FrozenList { state, layout } => {

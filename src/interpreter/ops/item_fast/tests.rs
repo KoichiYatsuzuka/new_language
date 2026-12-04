@@ -62,7 +62,7 @@ let e = Eq(1)
 ",
     );
     let Some(Value::List(members)) = ran.get_val("ms") else { panic!("ms") };
-    all.extend(members.borrow().iter().cloned());
+    all.extend(members.borrow().iter_values());
     let mut decided = 0;
     for a in &all {
         for b in &all {
@@ -267,7 +267,7 @@ fn items_agree_with_the_entry() {
                     assert_eq!(text(&a), text(&b), "{obj:?}[{key:?}] = ..");
                     // 格納した値は写し
                     if let Value::List(v) = &value {
-                        v.borrow_mut().push(Value::Int(8));
+                        v.borrow_mut().push(Value::Int(8)).unwrap();
                     }
                     assert_eq!(text(&a), text(&b));
                 }

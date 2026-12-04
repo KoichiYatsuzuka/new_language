@@ -386,7 +386,7 @@ fn test_str_split_join() {
     let src = r#"let parts = "a,b,c".split(",")"#;
     let val = run_get(src, "parts");
     if let Value::List(lst) = val {
-        let items = lst.borrow();
+        let items = lst.borrow().to_vec();
         assert_eq!(items.len(), 3);
         assert!(matches!(&items[0], Value::Str(s) if &**s == "a"));
         assert!(matches!(&items[1], Value::Str(s) if &**s == "b"));
@@ -556,7 +556,7 @@ fn test_str_regex_findall() {
     let src = r#"let ms = "abc 123 def 456".findall(r"\d+")"#;
     let val = run_get(src, "ms");
     if let Value::List(lst) = val {
-        let items = lst.borrow();
+        let items = lst.borrow().to_vec();
         assert_eq!(items.len(), 2);
         assert!(matches!(&items[0], Value::Str(s) if &**s == "123"));
         assert!(matches!(&items[1], Value::Str(s) if &**s == "456"));
