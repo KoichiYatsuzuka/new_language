@@ -162,7 +162,8 @@ management word, word 1 the class descriptor address `ClassPtr::addr`, word 2 th
 built for another layout would read the wrong words. `arc_format::parse` refuses a file whose layout differs
 ("compiled by an older / a newer arrow (its native code uses object layout N …); recompile it with `arrow --compile`")
 and treats a v1 / v3 DLL as layout 0. ⚠ When you change an object layout, bump `OBJECT_LAYOUT` and recompile the
-committed `.arc` files (`gate_fresh_arc.ps1 -Keep`, then the examples). `gate/ffi/native_older_arc_error.ar` /
+`.arc` files (`scripts/compile_arcs.ps1 -Force`; `.arc` files are not tracked by git since 2-1 — the modules to
+compile are listed in `gate/arc_modules.txt` / `examples/arc_modules.txt`, only the deliberately mismatched fixtures are tracked). `gate/ffi/native_older_arc_error.ar` /
 `native_newer_arc_error.ar` (and `examples/interop/older_arc_error.ar` / `newer_arc_error.ar`) are the refusals.
 
 ⚠ **Version 2 is skipped** and still refused: a v2 format carrying LLVM bitcode existed for the removed inkwell

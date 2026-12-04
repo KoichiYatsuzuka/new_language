@@ -75,7 +75,7 @@ python -m impl_python examples/basics/control_flow.ar
 
 | Script | What it checks | Run it when |
 |---|---|---|
-| **`gates_every_time.ps1`** | **「毎回」のゲートの入口**: `test_build_gate` → `gate/` のテストを 1 回だけ走らせる（並列・約 30 秒）→ 判定（下の `gate_expect` / `force_gate` / `gate_kinds` と同じ）。1 つでも落ちたら exit 1。最後の行は `GATES-EVERY-TIME: OK` | **毎回**（言語を変えたら必ず） |
+| **`gates_every_time.ps1`** | **「毎回」のゲートの入口**: `test_build_gate` → `gate/` の `.arc` を作る（`compile_arcs`・`-SkipArcs` で飛ばす）→ `gate/` のテストを 1 回だけ走らせる（並列・約 30 秒）→ 判定（下の `gate_expect` / `force_gate` / `gate_kinds` と同じ）。1 つでも落ちたら exit 1。最後の行は `GATES-EVERY-TIME: OK` | **毎回**（言語を変えたら必ず） |
 | `test_build_gate.ps1` | **`cargo test`（debug）がビルドできるか**（`cargo test --no-run`）と、**評価コア**（`cargo check --no-default-features`・`target/nodefault`）がビルドできるか | **毎回**（`gates_every_time` / `scan_examples` / `force_gate` が前段で自動実行。`-SkipTestBuild` で飛ばせる） |
 | `gate_expect.ps1` | `gate/` のテストを照らす: 正常系は exit 0 で診断 0 件（結果はテストのコードの中で確かめる）、禁止の形（`_error`）は**期待した行で期待した段階・種類の誤りが出て、ほかの誤りが出ない**こと | **毎回**（`gates_every_time` に含む） |
 | `scan_examples.ps1` | `gate/` の正常系が失敗しないか（タイムアウト付き）。`-Root examples` で利用者向けの例題 | **毎回**（`gates_every_time` の判定が含む） |
@@ -90,7 +90,8 @@ python -m impl_python examples/basics/control_flow.ar
 | `compare_import_paths.ps1 -A <base.exe>` | import 系 13 件（`gate/ffi/`）の出力が同一か | **import / FFI** を触ったとき（全件の `compare_outputs` より先に短く回す） |
 | `dump_native_ir.ps1 -OutDir <dir>` | 生成 LLVM IR が byte-identical か | **ネイティブ codegen** を触ったとき（最強の検査） |
 | `check_native_ir_abi.ps1` | 例題の .arc の元を全部コンパイルし直し、生成 IR の**直接呼び出し（`@X_impl` / `@X_fast`）が定義と同じ型か**・**DLL が埋め込まれたか** | **ネイティブ codegen の呼び出し規約・適格判定**を触ったとき（型の違う直接呼び出しは clang が通し、実行時にごみを読む） |
-| `gate_fresh_arc.ps1` | `gate/` の `.arc`（古い生成コードを埋め込んだまま）を**今の exe で作り直した状態**で `gate/` 全部が通るか（終わったら元に戻す・約 1 分） | **ネイティブ codegen の意味**を触ったとき（ふだんのゲートは今の生成コードを通らない） |
+| `compile_arcs.ps1` | コンパイル済みモジュール（`.arc`）を一覧（`gate/arc_modules.txt`・`examples/arc_modules.txt`）の `.ar` から今の exe で作る（無い・`.ar` か exe より古いものだけ。`-Force` で全部・並列）。⚠ **`.arc` は git で追跡しない**（2026-12-04・利用者の決定・`.gitignore`）。モジュールを足したら一覧にも足す | `gates_every_time` / `check_examples` が前段で自動実行。手で作るときと A/B の基準の exe で作るとき |
+| `gate_fresh_arc.ps1` | `gate/` の `.arc` を**今の exe で全部作り直して**（`compile_arcs -Force`）`gate/` 全部が通るか | **ネイティブ codegen の意味**を触ったとき（`gates_every_time` も古い `.arc` は作り直すので、ほぼ同じ。強制したいとき） |
 | `repl_session.ps1` | 対話 REPL の golden（`gate/repl/` の `.in` / `.out` の対を全部） | **REPL / 最上位実行**を触ったとき |
 | `debug_session.ps1` | デバッガのステッピングの golden（`gate/debugger/`） | **デバッガ / 行テーブル**を触ったとき |
 | `tw_stats.ps1` | ツリーウォークが定義文だけかの内訳（`gate/`） | **VM の適格範囲**を触ったとき |

@@ -27,12 +27,12 @@ New-Item -ItemType Directory -Force $work | Out-Null
 $llDir = Join-Path $work '_ll'
 New-Item -ItemType Directory -Force $llDir | Out-Null
 
-# .arc を持つ例題だけを写す。stale_arc は「古い .arc を読まない」例題、archived / practical_examples は
-# 例題のゲートの対象外（CLAUDE.md・後者は DxLib など外部の資源が要る）なので除く。
-$sources = Get-ChildItem -Recurse (Join-Path $repo 'examples') -Filter *.arc |
-    Where-Object { $_.FullName -notmatch '\\archived\\|\\practical_examples\\|\\stale_arc\\' } |
-    ForEach-Object { [IO.Path]::ChangeExtension($_.FullName, '.ar') } |
-    Where-Object { Test-Path $_ }
+# .arc の元の一覧（examples/arc_modules.txt・.arc は git で追跡しない）の例題だけを写す。stale_arc は「古い .arc を読まない」
+# 例題、practical_examples は例題のゲートの対象外（CLAUDE.md・DxLib など外部の資源が要る）なので除く。
+$sources = [IO.File]::ReadAllLines((Join-Path $repo 'examples\arc_modules.txt'), [Text.Encoding]::UTF8) |
+    Where-Object { $_.Trim() -ne '' -and -not $_.Trim().StartsWith('#') } |
+    ForEach-Object { Join-Path $repo ((($_.Trim() -split '\s+', 2)[1]) -replace '/', '\') } |
+    Where-Object { $_ -notmatch '\\archived\\|\\practical_examples\\|\\stale_arc\\' -and (Test-Path $_) }
 
 $failed = 0
 $n = 0
