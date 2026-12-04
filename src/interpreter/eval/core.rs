@@ -2,7 +2,6 @@
 
 use crate::ast::Resolution;
 use {
-    std::cell::RefCell, std::rc::Rc,
     crate::ast::{BinOp, Expr},
     crate::interpreter::{
         DictData,
@@ -57,7 +56,7 @@ impl Interpreter {
 
     /// VM: リテラルから Tuple を構築する（`Expr::Tuple` と同一）。
     pub(crate) fn vm_build_tuple(&self, vals: Vec<Value>) -> Value {
-        Value::Tuple(Rc::new(TupleData::new(vals)))
+        Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(vals)))
     }
 
     /// VM: リテラルから Set を構築する（`Expr::Set` と同一・`set_insert` で重複排除）。
@@ -68,7 +67,7 @@ impl Interpreter {
         for v in vals {
             set_insert(&mut out, v, self)?;
         }
-        Ok(Value::Set(Rc::new(RefCell::new(out.into()))))
+        Ok(Value::Set(crate::interpreter::SetRef::new(out.into())))
     }
 
     /// VM: リテラルから Dict を構築する（`Expr::Dict` と同一）。`flat` は `[k0,v0,k1,v1,..]`。
@@ -136,7 +135,7 @@ impl Interpreter {
             0 => Ok(Value::List(l)),
             1 => {
                 let values = l.borrow().to_vec();
-                Ok(Value::Tuple(Rc::new(crate::interpreter::TupleData::new(values))))
+                Ok(Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(values))))
             }
             _ => {
                 let raw = l.borrow().to_vec();
@@ -144,7 +143,7 @@ impl Interpreter {
                 for v in raw {
                     set_insert(&mut vals, v, self)?;
                 }
-                Ok(Value::Set(Rc::new(RefCell::new(vals.into()))))
+                Ok(Value::Set(crate::interpreter::SetRef::new(vals.into())))
             }
         }
     }
@@ -272,7 +271,7 @@ impl Interpreter {
             }
             Expr::Tuple(exprs) => {
                 let values = self.eval_seq_entries(exprs)?;
-                Ok(Value::Tuple(Rc::new(TupleData::new(values))))
+                Ok(Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(values))))
             }
             Expr::Dict(entries, elem_kind) => {
                 // 値の並びの種類は型検査が決めた種類（`dict[str, float]` は `f64` の並び・VM の `PackElems` と同じ・2-4 の ③）
@@ -314,7 +313,7 @@ impl Interpreter {
                 for v in raw {
                     set_insert(&mut vals, v, self)?;
                 }
-                Ok(Value::Set(Rc::new(RefCell::new(vals.into()))))
+                Ok(Value::Set(crate::interpreter::SetRef::new(vals.into())))
             }
             Expr::Subscript { object, index, node_id } => {
                 let obj = self.eval(object)?;
@@ -558,7 +557,7 @@ impl Interpreter {
         step: Value,
     ) -> Result<Value, String> {
         let part = |v: Value| if matches!(v, Value::None) { None } else { Some(v) };
-        Ok(Value::Slice(Rc::new(SliceValue { begin: part(begin), end: part(end), step: part(step) })))
+        Ok(Value::Slice(crate::interpreter::ShRc::new(SliceValue { begin: part(begin), end: part(end), step: part(step) })))
     }
 
     /// 二項演算式を評価する。`And` / `Or` は短絡評価、それ以外は両辺を評価して `apply_binop` に渡す。

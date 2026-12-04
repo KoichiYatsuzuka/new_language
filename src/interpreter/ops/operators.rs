@@ -1,7 +1,7 @@
 // ops/operators.rs — 単項・二項演算子の適用と真偽値/文字列評価: apply_unary(_dyn) / apply_binop(_dyn) / eval_truthy / display_str。
 
 use {
-    std::cell::RefCell, std::rc::Rc,
+    std::rc::Rc,
     crate::ast::{BinOp, UnaryOp},
     crate::interpreter::str_methods::{percent_format, PercentText},
     crate::interpreter::{Interpreter, Value},
@@ -500,9 +500,9 @@ impl Interpreter {
                     }
                 };
                 Ok(if matches!(l, Value::FrozenSet(_)) {
-                    Value::FrozenSet(Rc::new(result.into()))
+                    Value::FrozenSet(crate::interpreter::ShRc::new(result.into()))
                 } else {
-                    Value::Set(Rc::new(RefCell::new(result.into())))
+                    Value::Set(crate::interpreter::SetRef::new(result.into()))
                 })
             }
             // 集合の大小比較は包含関係（`a <= b` は部分集合・`a < b` は真部分集合・CPython と同じ・タスク 3-1）。

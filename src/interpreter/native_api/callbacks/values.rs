@@ -202,7 +202,7 @@ pub(super) extern "C" fn ar_make_seq(kind: i32, args: *const ArArg, n: i32, fres
         // 箱を欄へ直接書く（`push_with`・speed_plan.md 2-33）
         match kind {
             0 => Ok(push_with(&mut st.arena, || Value::List(crate::interpreter::ListRef::new(items)))),
-            1 => Ok(push_with(&mut st.arena, || Value::Tuple(Rc::new(TupleData::new(items))))),
+            1 => Ok(push_with(&mut st.arena, || Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(items))))),
             _ => Err((items, st.interp_ptr)),
         }
     });
@@ -230,7 +230,7 @@ pub(super) extern "C" fn ar_make_tuple(items_ptr: *const i64, n: i32) -> i64 {
         let elements: Vec<Value> = (0..n as usize)
             .map(|i| st.clone_value(unsafe { *items_ptr.add(i) }))
             .collect();
-        let tuple = Rc::new(TupleData::new(elements));
+        let tuple = crate::interpreter::ShRc::new(TupleData::new(elements));
         st.push_value(Value::Tuple(tuple))
     })
 }

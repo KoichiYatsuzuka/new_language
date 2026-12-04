@@ -1,7 +1,6 @@
 // eval/subscript.rs — 添字アクセス・代入: value_matches_type、subscript 取得(スライス含む)、setitem、反復対象の収集。
 
 use {
-    std::rc::Rc,
     crate::interpreter::{
         Interpreter, SliceValue, Value,
     },
@@ -89,7 +88,7 @@ impl Interpreter {
     /// `key` が `Value::Slice` の場合はスライス処理を行い、新たなリスト/文字列/タプルを返す。
     pub(crate) fn eval_subscript(&mut self, obj: Value, key: Value) -> Result<Value, String> {
         if let Value::Slice(s) = &key {
-            return self.eval_subscript_slice(obj, Rc::clone(s));
+            return self.eval_subscript_slice(obj, s.clone());
         }
         match obj {
             Value::List(items) => {
@@ -189,7 +188,7 @@ impl Interpreter {
 
     /// スライス添字 `obj[begin:end:step]` を評価する。
     /// リスト → 新しいリスト、文字列 → 新しい文字列、タプル → 新しいタプルを返す。
-    pub(crate) fn eval_subscript_slice(&mut self, obj: Value, s: Rc<SliceValue>) -> Result<Value, String> {
+    pub(crate) fn eval_subscript_slice(&mut self, obj: Value, s: crate::interpreter::ShRc<SliceValue>) -> Result<Value, String> {
         match obj {
             // スライスをそのまま渡す（境界を決めるのは相手・CPython と同じ・2-3）。
             // カスタムクラス: __getitem__ にスライスオブジェクトを渡して委譲する
@@ -219,7 +218,7 @@ impl Interpreter {
     pub(crate) fn eval_setitem_slice(
         &mut self,
         obj: Value,
-        s: Rc<SliceValue>,
+        s: crate::interpreter::ShRc<SliceValue>,
         rhs: Value,
     ) -> Result<(), String> {
         match obj {

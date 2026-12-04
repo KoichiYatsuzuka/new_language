@@ -10,9 +10,7 @@
 // ⚠ 以前は数値・文字列・bool・None・リスト（js-proc だけ）しか運べず、dict / tuple / set / bytes は TypeError
 //   （2-1・2-3 で黙って null にしていたのを止めた段階）だった。`Ptr` は別プロセスでは意味が無いので TypeError。
 
-use std::cell::RefCell;
 use std::path::Path;
-use std::rc::Rc;
 
 use super::value::{DictData, TupleData};
 use super::Value;
@@ -125,7 +123,7 @@ pub(crate) fn decode_float(v: Option<&serde_json::Value>) -> Option<f64> {
 
 /// 受け取った要素から tuple を作る。
 pub(crate) fn make_tuple(items: Vec<Value>) -> Value {
-    Value::Tuple(Rc::new(TupleData::new(items)))
+    Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(items)))
 }
 
 /// 受け取ったキーと値の組から dict を作る。キーにできない値（None / NaN …）は TypeError。
@@ -155,7 +153,7 @@ pub(crate) fn make_set(items: Vec<Value>) -> Result<Value, String> {
             out.push(v);
         }
     }
-    Ok(Value::Set(Rc::new(RefCell::new(out.into()))))
+    Ok(Value::Set(crate::interpreter::SetRef::new(out.into())))
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

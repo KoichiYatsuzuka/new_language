@@ -511,7 +511,7 @@ impl Interpreter {
                     Some(i) => (&s[..i], sep.as_str(), &s[i + sep.len()..]),
                     None => (&*s, "", ""),
                 };
-                Ok(Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vec![
+                Ok(Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vec![
                     Value::str(a.to_string()),
                     Value::str(b.to_string()),
                     Value::str(c.to_string()),
@@ -526,7 +526,7 @@ impl Interpreter {
                     Some(i) => (&s[..i], sep.as_str(), &s[i + sep.len()..]),
                     None => ("", "", &*s),
                 };
-                Ok(Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vec![
+                Ok(Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vec![
                     Value::str(a.to_string()),
                     Value::str(b.to_string()),
                     Value::str(c.to_string()),

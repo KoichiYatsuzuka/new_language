@@ -7,7 +7,6 @@
 //   `None` で、呼ぶ側が今までの入口へ進む（誤りの文言と特別な規則は 1 か所に保つ）
 // - 比べ方は入口と同じ: 辞書のキーは型厳密（`values_eq_key`）、`in` の要素は式としての比較（`values_eq_expr`・`1 in [1.0]` は真）
 
-use std::rc::Rc;
 
 use crate::shared_text::SharedText;
 use crate::interpreter::{ClassValue, Interpreter, KeyRef, Value};
@@ -101,7 +100,7 @@ pub(crate) fn slice_fast(obj: &Value, begin: Option<i64>, end: Option<i64>, step
         }),
         Value::Tuple(t) => {
             let vals = t.all_values();
-            Value::Tuple(Rc::new(crate::interpreter::TupleData::new(match step {
+            Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(match step {
                 1 => vals[contiguous_slice(vals.len(), begin, end)].to_vec(),
                 _ => pick(vals.len()).into_iter().map(|i| vals[i].clone()).collect(),
             })))

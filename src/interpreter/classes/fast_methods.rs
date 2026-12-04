@@ -10,7 +10,6 @@
 // - ⚠ 番号はコンパイル済みモジュール（`.arc`）の生成コードに焼き込まれる。**並べ替えず、末尾に足すだけ**にすること
 //   （`method_numbers_are_stable` が固定している）
 
-use std::cell::RefCell;
 
 
 use crate::interpreter::ops::text;
@@ -149,9 +148,13 @@ fn dict_get_fast(d: &DictData, args: &[&Value]) -> Option<Value> {
 
 /// `s.add(v)`（数・文字列・真偽値）。
 #[inline(never)]
-fn set_add_fast(items: &RefCell<crate::interpreter::SetData>, args: &[&Value]) -> Option<Value> {
+fn set_add_fast(items: &crate::interpreter::SetRef, args: &[&Value]) -> Option<Value> {
     let [slot] = *args else { return None };
-    if !crate::interpreter::ops::item_fast::set_any_equal(&items.borrow(), KeyRef::of(slot))? {
+    // 借用の印を立てずに読む: 比べるのは数・文字列・真偽値だけで、読んでいる間に誰も書かない（Arrow のコードを呼ばない）。
+    // ⚠ 読みの借用（管理用の語を 2 回書く）を取ると、コンパイル済みの `s.add(v)` が 19 → 27 ns になった（object_memory_plan.md 2-10）
+    // SAFETY: 上のとおり、返した参照を使い終わるまで誰も書くために借りない
+    let Ok(set) = (unsafe { items.try_borrow_unguarded() }) else { return None };
+    if !crate::interpreter::ops::item_fast::set_any_equal(set, KeyRef::of(slot))? {
         // 借りたまま比べられる値（数・文字列・真偽値）は、複製しても同じ値（索引を保って足す・2-19）
         items.borrow_mut().push_new(slot.clone());
     }

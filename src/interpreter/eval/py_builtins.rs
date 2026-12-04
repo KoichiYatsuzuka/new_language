@@ -1627,7 +1627,7 @@ impl Interpreter {
             if encoding.is_some() || errors.is_some() {
                 return Err("TypeError: encoding without a string argument".to_string());
             }
-            return Ok(Value::Bytes(std::rc::Rc::from(&[][..])));
+            return Ok(Value::bytes(&[][..]));
         };
         if let Value::Str(s) = &source {
             let Some(enc) = encoding else {

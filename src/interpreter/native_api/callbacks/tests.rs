@@ -1,4 +1,5 @@
 use super::*;
+use std::rc::Rc;
 
 /// field 85（copy_alloc_speed_plan.md 7-16）: 数値のフィールドの値の番地。返すのは IC が当たり（public）、スロットが
 /// 初期化済みで可変の印が立ち、種類どおりの `Int` / `Float` を持つときだけ。番地へ書いた値はフィールドの値になる。
@@ -171,7 +172,7 @@ fn iter_begin_pushes_every_element_and_returns_the_handle_run() {
     assert!(it <= -2 && out[1] == 0, "{it} {out:?}");
     ar_iter_drop(it);
     // 写さない型（集合）は 1 つずつ（反復プロトコルはインタープリタを呼ぶ）
-    let set = Value::Set(std::rc::Rc::new(RefCell::new(vec![Value::Int(1), Value::Int(2), Value::Int(3)].into())));
+    let set = Value::Set(crate::interpreter::SetRef::new(vec![Value::Int(1), Value::Int(2), Value::Int(3)].into()));
     let mut interp = crate::interpreter::Interpreter::new();
     let outermost = super::enter_native_call(&mut interp as *mut _);
     let sh = push_handle(set);
@@ -256,7 +257,7 @@ fn iter_begin_writes_each_kind_into_its_own_slot() {
     assert_eq!(crate::shared_text::SharedText::ref_count(&s), str_rc);
     assert_eq!(inner.strong_count(), list_rc);
     // 写しから積む型（タプル）: 同じハンドルの並びになる
-    let th = push_handle(Value::Tuple(Rc::new(crate::interpreter::TupleData::new(items))));
+    let th = push_handle(Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(items))));
     let before = len() as i64;
     let it = ar_iter_begin(th, out.as_mut_ptr());
     assert!(it <= -2 && out[1] == 10, "{it} {out:?}");
@@ -451,7 +452,7 @@ fn methods_by_number_answer_like_the_ones_by_name() {
         }
         push_handle(Value::Dict(crate::interpreter::DictRef::new(d)))
     };
-    let set_h = |items: Vec<Value>| push_handle(Value::Set(Rc::new(RefCell::new(items.into()))));
+    let set_h = |items: Vec<Value>| push_handle(Value::Set(crate::interpreter::SetRef::new(items.into())));
     // 受け手は書き換わるので、そのつど作る
     let receivers = || {
         vec![
@@ -551,7 +552,7 @@ fn literal_method_arguments_answer_like_handles() {
         crate::interpreter::Interpreter::dict_set_pure(&mut d, Value::str("-"), Value::Int(1)).unwrap();
         push_handle(Value::Dict(crate::interpreter::DictRef::new(d)))
     };
-    let set_h = || push_handle(Value::Set(Rc::new(RefCell::new(vec![Value::str("é")].into()))));
+    let set_h = || push_handle(Value::Set(crate::interpreter::SetRef::new(vec![Value::str("é")].into())));
     // 受け手は書き換わるので、そのつど作る
     let receivers = || vec![str_h("a-é-b"), str_h(""), dict_h(), set_h(), push_handle(Value::Int(5)), TL_NONE];
     let texts = ["-", "é"];
@@ -1605,9 +1606,9 @@ fn raw_keys_agree_with_boxed_keys() {
     let objs = [
         list(vec![Value::Int(10), Value::Float(1.5), Value::str("a")]),
         Value::Dict(crate::interpreter::DictRef::new(d)),
-        Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vec![Value::Int(3), Value::str("x")]))),
+        Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vec![Value::Int(3), Value::str("x")]))),
         Value::str("aé"),
-        Value::Set(Rc::new(RefCell::new(vec![Value::Int(7), Value::str("a")].into()))),
+        Value::Set(crate::interpreter::SetRef::new(vec![Value::Int(7), Value::str("a")].into())),
         Value::Int(5),
         Value::None,
         // 決まった持ち手で返る値（2-31: 積まずに返す）・非 ASCII の文字（1 文字の道）
@@ -2009,7 +2010,7 @@ fn item_assignment_agrees_with_the_interpreter() {
     // (容器, キー, 値): 箱で渡した field 114 と、VM の入口
     let keys = [Value::Int(0), Value::Int(-1), Value::Int(3), Value::Int(-4), Value::str("a"), Value::str("new"), Value::Bool(true), Value::Float(1.0)];
     let values = [Value::Int(7), Value::Float(1.25), Value::str("v"), Value::Bool(false), Value::None, list(vec![Value::Int(9)])];
-    for make in [&typed_list as &dyn Fn() -> Value, &dict, &|| Value::Int(3), &|| Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vec![Value::Int(1)])))] {
+    for make in [&typed_list as &dyn Fn() -> Value, &dict, &|| Value::Int(3), &|| Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vec![Value::Int(1)])))] {
         for key in &keys {
             for value in &values {
                 let want = {
@@ -2117,7 +2118,7 @@ fn unpacking_checks_and_binds_like_the_interpreter() {
     use crate::ast::TupleTarget as T;
     let mut interp = crate::interpreter::Interpreter::new();
     let outermost = super::enter_native_call(&mut interp as *mut _);
-    let tuple = |vs: Vec<Value>| Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vs)));
+    let tuple = |vs: Vec<Value>| Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vs)));
     let run = |v: &Value, spec: &[u8], n: usize| {
         let h = push_handle(v.clone());
         let names = b"a\x1fb\x1fc";
@@ -2239,7 +2240,7 @@ fn slices_agree_with_the_interpreter() {
         &|| Value::str("abcde"),
         &|| Value::str("aあbい"),
         &|| Value::bytes(b"abcde".to_vec()),
-        &|| Value::Tuple(Rc::new(crate::interpreter::TupleData::new(ints(4)))),
+        &|| Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(ints(4)))),
         &|| Value::Int(3),
         &|| Value::None,
     ];

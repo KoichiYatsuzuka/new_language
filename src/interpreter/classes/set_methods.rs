@@ -25,7 +25,7 @@ impl Interpreter {
     /// 集合演算は線形走査）。`add` / `union` の重複排除もこれに依存している。
     pub(crate) fn eval_set_method(
         &mut self,
-        s: Rc<RefCell<crate::interpreter::SetData>>,
+        s: crate::interpreter::SetRef,
         method_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
@@ -103,7 +103,7 @@ impl Interpreter {
     }
 
     /// 索引で引けるなら（数と文字列だけの大きな set・数か文字列の鍵）、`item` の位置。引けなければ `None`（2-19）。
-    fn indexed_position(&self, s: &RefCell<crate::interpreter::SetData>, item: &Value) -> Option<Result<Option<usize>, String>> {
+    fn indexed_position(&self, s: &crate::interpreter::SetRef, item: &Value) -> Option<Result<Option<usize>, String>> {
         let set = s.borrow();
         let h = set.may_index().then(|| crate::interpreter::value::set_hash(item)).flatten()?;
         set.find_indexed(h, |v| self.values_eq_expr(v, item))
@@ -113,7 +113,7 @@ impl Interpreter {
     /// ⚠ `add` などは CPython と同じ `AttributeError: 'frozenset' object has no attribute 'add'`。
     pub(crate) fn eval_frozenset_method(
         &mut self,
-        s: Rc<crate::interpreter::SetData>,
+        s: crate::interpreter::ShRc<crate::interpreter::SetData>,
         method_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
@@ -143,9 +143,9 @@ impl Interpreter {
         let kind = if frozen { "frozenset" } else { "set" };
         let make = |v: Vec<Value>| {
             if frozen {
-                Value::FrozenSet(Rc::new(v.into()))
+                Value::FrozenSet(crate::interpreter::ShRc::new(v.into()))
             } else {
-                Value::Set(Rc::new(RefCell::new(v.into())))
+                Value::Set(crate::interpreter::SetRef::new(v.into()))
             }
         };
         match method_name {

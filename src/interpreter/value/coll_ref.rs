@@ -1,4 +1,5 @@
-// value/coll_ref.rs — `list` / `dict` を指す型 `ListRef` / `DictRef`（object_memory_plan.md 1-2・2-4 の ② ⅳ・D-5）。
+// value/coll_ref.rs — `list` / `dict` / `set` を指す型 `ListRef` / `DictRef` / `SetRef`（object_memory_plan.md 1-2・2-4 の ② ⅳ・
+// 2-10・D-5）。
 //
 // `Value::List` / `Value::Dict` が持つ「中身への参照」を型に包み、参照の数・借用・同一性・生成の操作をすべてこの型の
 // メソッドに集める（インスタンスの `InstRef`〔`inst_ref.rs`〕と同じ形）。
@@ -114,6 +115,18 @@ pub type ListRef = SharedColl<ListData>;
 
 /// Arrow の `dict` の中身（[`DictData`]）への参照（共有・可変）。`Value::Dict` の中身。
 pub type DictRef = SharedColl<DictData>;
+
+/// Arrow の `set` の中身（[`SetData`]）への参照（共有・可変）。`Value::Set` の中身（object_memory_plan.md 2-10。以前は
+/// `Rc<RefCell<SetData>>` で、共有中の印を持てなかった）。
+pub type SetRef = SharedColl<super::SetData>;
+
+impl SetRef {
+    /// 中身 `data` から、参照の数 1 の参照を作る。
+    #[inline]
+    pub fn new(data: super::SetData) -> SetRef {
+        Self::from_data(data)
+    }
+}
 
 impl ListRef {
     /// 要素の `Vec<Value>`（どの値も入る並び）から、参照の数 1 の参照を作る。

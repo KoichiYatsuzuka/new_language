@@ -323,7 +323,7 @@ impl Interpreter {
                 drop(s);
                 let mut pair = Vec::with_capacity(2);
                 return Ok(match self.gen_next_pair(state, &mut pair)? {
-                    Some(true) => Some(Value::Tuple(Rc::new(crate::interpreter::TupleData::new(pair)))),
+                    Some(true) => Some(Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(pair)))),
                     _ => None,
                 });
             }

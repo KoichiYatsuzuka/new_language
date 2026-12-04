@@ -583,7 +583,7 @@ fn coerce_numbers(value: &Value, declared: &InferredType, repr: NumberRepr) -> R
                 changed |= c.is_some();
                 out.push(c.unwrap_or_else(|| v.clone()));
             }
-            Ok(changed.then(|| Value::Set(std::rc::Rc::new(std::cell::RefCell::new(out.into())))))
+            Ok(changed.then(|| Value::Set(crate::interpreter::SetRef::new(out.into()))))
         }
         // JS にタプルは無い（配列で返る）ので、宣言がタプルなら同じ長さの配列をタプルにする（5-2）
         (InferredType::Tuple(types), Value::List(items))
@@ -594,7 +594,7 @@ fn coerce_numbers(value: &Value, declared: &InferredType, repr: NumberRepr) -> R
             for (v, t) in items.iter().zip(types) {
                 vals.push(recur(&v, t)?.unwrap_or_else(|| v.to_value()));
             }
-            Ok(Some(Value::Tuple(std::rc::Rc::new(crate::interpreter::value::TupleData::new(vals)))))
+            Ok(Some(Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::value::TupleData::new(vals)))))
         }
         // `Option[float]` など: 値に合う選択肢があればそのまま、寄せれば合う選択肢があれば寄せる
         (InferredType::Union(variants), _) => {

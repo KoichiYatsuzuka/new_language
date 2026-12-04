@@ -641,6 +641,21 @@ impl SetData {
         Ok(None)
     }
 
+    /// 索引を使う大きさなら、今のうちに作っておく（object_memory_plan.md 2-10）。共有中（D-2）の set は複数のスレッドが同時に
+    /// 読むので、読みの途中で索引を作る（`OnceCell` を書く）と競合する。印を立てるとき（このスレッドだけが持つ）と、共有中の
+    /// set の書く借用を返すとき（ほかに借りている者はいない）に呼ぶ。
+    pub(crate) fn prepare_shared_reads(&self) {
+        if self.may_index() {
+            self.index();
+        }
+    }
+
+    /// 索引を作ってあるか（テストだけ）。
+    #[cfg(test)]
+    pub(crate) fn has_index(&self) -> bool {
+        matches!(self.index.get(), Some(Some(_)))
+    }
+
     /// 索引を使いうる大きさか（小さい set は鍵のハッシュも計算しない）。
     #[inline]
     pub(crate) fn may_index(&self) -> bool {

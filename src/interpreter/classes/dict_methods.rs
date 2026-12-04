@@ -111,7 +111,7 @@ impl Interpreter {
 
     /// `(キー, 値)` の組（`items()` / `popitem()`）。
     fn pair_tuple(&self, k: Value, v: Value) -> Value {
-        Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vec![k, v])))
+        Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vec![k, v])))
     }
 
     /// `get` / `pop` / `setdefault` の引数（キーと、あれば既定値）。位置引数だけ（CPython と同じ文言）。

@@ -182,7 +182,7 @@ fn from_python_as(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_check
                 }
                 items.push(v);
             }
-            Ok(Value::Set(Rc::new(RefCell::new(items.into()))))
+            Ok(Value::Set(crate::interpreter::SetRef::new(items.into())))
         }
         T::DictOf(kt, vt) => {
             let d = obj.downcast::<PyDict>().map_err(|_| kind_err())?;
@@ -201,7 +201,7 @@ fn from_python_as(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_check
                 return Err(kind_err());
             }
             let values: Vec<Value> = tup.iter().zip(ts).map(|(x, t)| from_python_as(py, &x, t)).collect::<Result<_, _>>()?;
-            Ok(Value::Tuple(Rc::new(TupleData::new(values))))
+            Ok(Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(values))))
         }
         T::Union(ts) => ts.iter().find_map(|t| from_python_as(py, obj, t).ok()).ok_or_else(kind_err),
         _ => {

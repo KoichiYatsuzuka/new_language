@@ -219,7 +219,7 @@ fn adopt_declared_layout_packs_nested_containers() {
     d.push_prehashed(1, Value::str("a"), Value::Int(1));
     let dict = Value::Dict(crate::interpreter::DictRef::new(d));
     let ints = list(vec![Value::Int(3)]);
-    let tup = Value::Tuple(std::rc::Rc::new(crate::interpreter::TupleData::new(vec![dict.clone(), ints.clone()])));
+    let tup = Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vec![dict.clone(), ints.clone()])));
     adopt_declared_layout(&tup, &T::Tuple(vec![T::DictOf(Box::new(T::Str), Box::new(T::Int)), T::ListOf(Box::new(T::Int))]));
     assert_eq!(kind(&dict), ListElemKind::I64);
     assert_eq!(kind(&ints), ListElemKind::I64);

@@ -2,7 +2,7 @@
 // それらを束ねる `CALLBACKS` テーブル。全ての重い操作はインタープリタ経由でルーティングする。
 
 use {
-    std::cell::RefCell, std::rc::Rc,
+    std::cell::RefCell,
     crate::interpreter::{DictData, TupleData, Value},
 };
 use super::*;

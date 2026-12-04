@@ -1,8 +1,7 @@
 // functions/deepcopy.rs — 値のディープコピー: deep_copy_value / deep_copy_unfrozen。
 
-use crate::interpreter::InstRef;
+use crate::interpreter::{InstRef, ShRc};
 use {
-    std::cell::RefCell, std::rc::Rc,
     crate::interpreter::{
         InstanceData,
         Interpreter, Value,
@@ -65,16 +64,16 @@ impl Interpreter {
             // `Set` は容れ物そのものが可変なので、共有すると
             // `let s = {1}; mut t = s; t.add(9)` で **`let` の `s` が変わる**（実測）。
             // ⇒ どちらも**要素を再帰コピーして新しい実体**にする。
-            Value::Set(items) => Value::Set(Rc::new(RefCell::new(
+            Value::Set(items) => Value::Set(crate::interpreter::SetRef::new(
                 items.borrow().iter().map(Self::deep_copy_elem).collect(),
-            ))),
+            )),
             // frozenset も `Tuple` と同じ（容れ物は不変でも要素のインスタンスは可変・タスク 3-1）。
             Value::FrozenSet(items) => {
-                Value::FrozenSet(Rc::new(items.iter().map(Self::deep_copy_elem).collect()))
+                Value::FrozenSet(crate::interpreter::ShRc::new(items.iter().map(Self::deep_copy_elem).collect()))
             }
             Value::Tuple(t) => {
                 let vals: Vec<Value> = t.all_values().iter().map(Self::deep_copy_elem).collect();
-                Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vals)))
+                Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vals)))
             }
             // プリミティブ・関数・クラス等はそのまま返す
             other => other,
@@ -109,9 +108,6 @@ impl Interpreter {
     /// インスタンスの欄の中は見ない）。
     /// ⚠ 偽を返したとき、`has_instance` は途中までの値（使わない）。
     pub(crate) fn walk_unshared<const NO_PYTHON: bool>(val: &Value, outer: usize, has_instance: &mut bool) -> bool {
-        fn alone<T>(rc: &Rc<T>, n: usize) -> bool {
-            Rc::strong_count(rc) <= n && Rc::weak_count(rc) == 0
-        }
         // 要素は、下の腕のある種類だけ呼び直す（ほかは下の腕と同じ。⚠ 要素ごとに呼び直すと、`let ys = xs[2:6]` の
         // 束縛の 1 割近くがここだった・speed_plan.md 2-33）
         let mut elem = |v: &Value| match v {
@@ -137,11 +133,11 @@ impl Interpreter {
                 rc.strong_count() <= outer
                     && rc.try_borrow().is_ok_and(|xs| xs.is_numeric() || xs.iter().all(|v| elem(&v)))
             }
-            Value::Set(rc) => alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),
+            Value::Set(rc) => rc.strong_count() <= outer && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),
             // ⚠ 以前は frozenset の腕が無く、いつも「共有していない」とみなした（open_bugs.md の #19: 写さずにフリーズしたので、
             //   `let g = fs` が `mut` の元の要素まで不変にした）
-            Value::FrozenSet(items) => alone(items, outer) && items.iter().all(elem),
-            Value::Tuple(t) => alone(t, outer) && t.all_values().iter().all(elem),
+            Value::FrozenSet(items) => ShRc::strong_count(items) <= outer && items.iter().all(elem),
+            Value::Tuple(t) => ShRc::strong_count(t) <= outer && t.all_values().iter().all(elem),
             Value::Dict(rc) => {
                 rc.strong_count() <= outer && rc.try_borrow().is_ok_and(|d| d.iter().all(|(k, v)| elem(&k.key) && elem(&v)))
             }
@@ -180,16 +176,16 @@ impl Interpreter {
             // ⚠ `deep_copy_value` と**同じ理由**で `Set` / `Tuple` も複製する（B9）。
             //   片方だけ直すと「`copy()` では独立するのに `let` 束縛では共有される」
             //   という食い違いになる。
-            Value::Set(items) => Value::Set(Rc::new(RefCell::new(
+            Value::Set(items) => Value::Set(crate::interpreter::SetRef::new(
                 items.borrow().iter().cloned().map(Self::deep_copy_unfrozen).collect(),
-            ))),
+            )),
             Value::FrozenSet(items) => {
-                Value::FrozenSet(Rc::new(items.iter().cloned().map(Self::deep_copy_unfrozen).collect()))
+                Value::FrozenSet(crate::interpreter::ShRc::new(items.iter().cloned().map(Self::deep_copy_unfrozen).collect()))
             }
             Value::Tuple(t) => {
                 let vals: Vec<Value> =
                     t.all_values().iter().cloned().map(Self::deep_copy_unfrozen).collect();
-                Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vals)))
+                Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vals)))
             }
             other => other,
         }
@@ -201,10 +197,10 @@ impl Interpreter {
         match (a, b) {
             (Value::Instance(x), Value::Instance(y)) => InstRef::ptr_eq(x, y),
             (Value::List(x), Value::List(y)) => crate::interpreter::ListRef::ptr_eq(x, y),
-            (Value::Set(x), Value::Set(y)) => Rc::ptr_eq(x, y),
+            (Value::Set(x), Value::Set(y)) => crate::interpreter::SetRef::ptr_eq(x, y),
             (Value::Dict(x), Value::Dict(y)) => crate::interpreter::DictRef::ptr_eq(x, y),
-            (Value::Tuple(x), Value::Tuple(y)) => Rc::ptr_eq(x, y),
-            (Value::FrozenSet(x), Value::FrozenSet(y)) => Rc::ptr_eq(x, y),
+            (Value::Tuple(x), Value::Tuple(y)) => crate::interpreter::ShRc::ptr_eq(x, y),
+            (Value::FrozenSet(x), Value::FrozenSet(y)) => crate::interpreter::ShRc::ptr_eq(x, y),
             _ => false,
         }
     }

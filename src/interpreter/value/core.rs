@@ -102,7 +102,7 @@ pub enum Value {
     /// 等値・ハッシュは中身で決まる（`str` と同じ値の型）。⚠ `deep_clone` は `Str` と同じく独立バッファを作ること。
     /// `bytes(..)` / `"s".encode()` / Python の `b".."` で作る。添字は `int`（0〜255）、スライスは `bytes`、
     /// 表示は CPython と同じ `b'..'`（python_builtins_plan.md のタスク 3-1）。
-    Bytes(Rc<[u8]>),
+    Bytes(SharedBytes),
     /// 真偽値プリミティブ値（`true` / `false`）。
     Bool(bool),
     /// `None` リテラル。Python の `None` に相当する。
@@ -159,14 +159,14 @@ pub enum Value {
     /// 型付きまたは型なし（Any）のキー・値を持つ辞書値。
     Dict(DictRef),
     /// 不変・固定長のシーケンス。各要素に型情報を保持する。
-    Tuple(Rc<TupleData>),
+    Tuple(ShRc<TupleData>),
     /// 重複なしの可変コレクション。要素の順序は保証しない。
-    Set(Rc<RefCell<SetData>>),
+    Set(SetRef),
     /// 不変でハッシュできる集合（`frozenset(..)`・python_builtins_plan.md のタスク 3-1）。
     /// ⚠ `Set` と同じく線形の `Vec`（重複は `values_eq_expr` で除く）。不変なので `RefCell` を持たない。
     /// ⚠ `values_eq` は型厳密なので `Set` とは等値にならない。`frozenset({1}) == {1}` が真になるのは
     ///   式としての `==`（`values_eq_expr`）の規則（数値の昇格と同じ層）。
-    FrozenSet(Rc<SetData>),
+    FrozenSet(ShRc<SetData>),
     /// import されたモジュールまたは名前空間。`.` でメンバにアクセスする。
     Namespace(Rc<NamespaceData>),
     /// PyO3 経由で保持する Python オブジェクトへの参照。
@@ -187,7 +187,7 @@ pub enum Value {
     Ptr(Arc<super::PtrHandle>),
     /// スライス値: `obj[begin:end:step]` または `slice(begin, end, step)` で生成される。
     /// begin/end は Optional[Index]、step は Optional[int]。
-    Slice(Rc<SliceValue>),
+    Slice(ShRc<SliceValue>),
     /// AsyncManager インスタンス。`AsyncManager(num_thread=N)` で生成される。
     AsyncManager(Rc<RefCell<async_mgr::AsyncManagerData>>),
     /// Async 列挙型の値 (Async.Waiting / Async.Running / Async.Done)。
@@ -383,7 +383,7 @@ impl Value {
     }
 
     /// バイト列の値を作る（3-1）。
-    pub fn bytes(b: impl Into<Rc<[u8]>>) -> Value {
+    pub fn bytes(b: impl Into<SharedBytes>) -> Value {
         Value::Bytes(b.into())
     }
 
@@ -398,7 +398,7 @@ impl Value {
             // Rc の参照カウントは非アトミック。スレッド間送出では共有せず必ず複製する（#15）。
             Value::Str(s) => Value::Str(SharedText::from(&**s)),
             // ⚠ `str` と同じく独立したバッファにする（下の `other => other.clone()` だと `Rc` を共有したまま送る）
-            Value::Bytes(b) => Value::Bytes(Rc::from(&**b)),
+            Value::Bytes(b) => Value::bytes(&**b),
             Value::Bool(b) => Value::Bool(*b),
             Value::None => Value::None,
             Value::Undefined => Value::Undefined,
@@ -425,9 +425,9 @@ impl Value {
             }
             Value::Set(rc) => {
                 let v = rc.borrow().iter().map(|x| x.deep_clone()).collect();
-                Value::Set(Rc::new(RefCell::new(v)))
+                Value::Set(SetRef::new(v))
             }
-            Value::FrozenSet(items) => Value::FrozenSet(Rc::new(items.iter().map(|x| x.deep_clone()).collect())),
+            Value::FrozenSet(items) => Value::FrozenSet(ShRc::new(items.iter().map(|x| x.deep_clone()).collect())),
             Value::Dict(rc) => {
                 // ⚠ `deep_clone` は関数等の `Rc` を作り直すので**ハッシュを取り直す**必要が
                 //    ある（`dict_copy_with` の doc を参照）。
@@ -439,9 +439,9 @@ impl Value {
             }
             Value::Tuple(rc) => {
                 let vals = rc.all_values().iter().map(|x| x.deep_clone()).collect();
-                Value::Tuple(Rc::new(TupleData::new(vals)))
+                Value::Tuple(ShRc::new(TupleData::new(vals)))
             }
-            Value::Slice(s) => Value::Slice(Rc::new(SliceValue {
+            Value::Slice(s) => Value::Slice(ShRc::new(SliceValue {
                 begin: s.begin.as_ref().map(|v| v.deep_clone()),
                 end: s.end.as_ref().map(|v| v.deep_clone()),
                 step: s.step.as_ref().map(|v| v.deep_clone()),

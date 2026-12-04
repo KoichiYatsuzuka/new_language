@@ -154,7 +154,7 @@ impl Interpreter {
             // ── 順序ありの複合 ────────────────────────────────────────────────
             // タプルは要素数と各要素を再帰的に比較
             (Value::Tuple(a), Value::Tuple(b)) => {
-                if Rc::ptr_eq(a, b) {
+                if crate::interpreter::ShRc::ptr_eq(a, b) {
                     return Ok(true);
                 }
                 let av = a.all_values();
@@ -210,14 +210,14 @@ impl Interpreter {
             // ── 順序なしの複合 ────────────────────────────────────────────────
             // セットは要素数と各要素の包含関係で比較（順序無関係）
             (Value::Set(a), Value::Set(b)) => {
-                if Rc::ptr_eq(a, b) {
+                if crate::interpreter::SetRef::ptr_eq(a, b) {
                     return Ok(true);
                 }
                 Self::unordered_eq(&a.borrow(), &b.borrow(), d)?
             }
             // frozenset どうし（タスク 3-1）。`Set` と `FrozenSet` は型厳密に別物（`values_eq_expr` の doc）。
             (Value::FrozenSet(a), Value::FrozenSet(b)) => {
-                if Rc::ptr_eq(a, b) {
+                if crate::interpreter::ShRc::ptr_eq(a, b) {
                     return Ok(true);
                 }
                 Self::unordered_eq(a, b, d)?
@@ -261,7 +261,7 @@ impl Interpreter {
                 Value::ResultVal { ok: ob, inner: ib },
             ) => oa == ob && Self::values_eq_at(ia, ib, d)?,
             (Value::Slice(a), Value::Slice(b)) => {
-                if Rc::ptr_eq(a, b) {
+                if crate::interpreter::ShRc::ptr_eq(a, b) {
                     return Ok(true);
                 }
                 Self::opt_eq(&a.begin, &b.begin, d)?
@@ -557,7 +557,7 @@ impl Interpreter {
             (Value::Class(a), Value::Class(b)) => Rc::ptr_eq(a, b),
             (Value::List(a), Value::List(b)) => crate::interpreter::ListRef::ptr_eq(a, b),
             (Value::Dict(a), Value::Dict(b)) => crate::interpreter::DictRef::ptr_eq(a, b),
-            (Value::Set(a), Value::Set(b)) => Rc::ptr_eq(a, b),
+            (Value::Set(a), Value::Set(b)) => crate::interpreter::SetRef::ptr_eq(a, b),
             // 別の種類の値は同じ物ではない（`values_eq_expr` は set と frozenset を等しいとする・タスク 3-1）。
             (Value::Set(_), Value::FrozenSet(_)) | (Value::FrozenSet(_), Value::Set(_)) => false,
             // CPython の物は同じオブジェクトか（Python の `is`・`__eq__` は呼ばない・pandas_import_plan.md の D-4・5-1）。

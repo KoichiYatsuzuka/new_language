@@ -330,6 +330,6 @@ impl Interpreter {
 
     /// 値の列を組にする。
     fn tuple_of(&self, values: Vec<Value>) -> Value {
-        Value::Tuple(Rc::new(crate::interpreter::TupleData::new(values)))
+        Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(values)))
     }
 }

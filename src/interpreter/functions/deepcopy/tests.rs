@@ -24,10 +24,10 @@ fn containers(inner: &dyn Fn() -> Value) -> Vec<Value> {
     let one: Vec<Value> = vec![
         list(vec![Value::Int(1), inner()]),
         dict(Value::Int(1), inner()),
-        dict(Value::Tuple(Rc::new(TupleData::new(vec![inner()]))), Value::Int(1)),
-        Value::Tuple(Rc::new(TupleData::new(vec![Value::None, inner()]))),
-        Value::Set(Rc::new(RefCell::new(vec![inner()].into()))),
-        Value::FrozenSet(Rc::new(vec![inner()].into())),
+        dict(Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(vec![inner()]))), Value::Int(1)),
+        Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(vec![Value::None, inner()]))),
+        Value::Set(crate::interpreter::SetRef::new(vec![inner()].into())),
+        Value::FrozenSet(crate::interpreter::ShRc::new(vec![inner()].into())),
     ];
     let mut all: Vec<Value> = one.iter().map(|v| list(vec![Value::str("a"), Interpreter::deep_copy_value(v.clone())])).collect();
     all.extend(one);
@@ -44,10 +44,10 @@ fn shared_values_are_found_everywhere() {
         for v in [
             list(vec![shared()]),
             dict(Value::Int(1), shared()),
-            dict(Value::Tuple(Rc::new(TupleData::new(vec![shared()]))), Value::Int(1)),
-            Value::Tuple(Rc::new(TupleData::new(vec![shared()]))),
-            Value::Set(Rc::new(RefCell::new(vec![shared()].into()))),
-            Value::FrozenSet(Rc::new(vec![shared()].into())),
+            dict(Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(vec![shared()]))), Value::Int(1)),
+            Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(vec![shared()]))),
+            Value::Set(crate::interpreter::SetRef::new(vec![shared()].into())),
+            Value::FrozenSet(crate::interpreter::ShRc::new(vec![shared()].into())),
             list(vec![list(vec![dict(Value::Int(1), shared())])]),
         ] {
             assert!(!Interpreter::is_unshared(&v, 1), "{v:?}");

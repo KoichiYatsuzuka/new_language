@@ -1,4 +1,4 @@
-// value/share_mark.rs — 共有中の印（object_memory_plan.md D-2・2-7）。
+// value/share_mark.rs — 共有中の印（object_memory_plan.md D-2・2-7・2-10）。
 //
 // 非同期タスクへ `mut` のまま渡す値（`async_mgr::clone_for_task`）と、そこから届く値すべてに共有中の bit を立てる。立った値の
 // 参照の数・借用の増減は原子的な命令で行う（`inst_ref::mgmt`・`SharedText`）。一度立てたら下ろさない。
@@ -9,15 +9,21 @@
 //   `Drop`）か、格納のメソッドが入れる値に立てる（`CollWriteGuard::push` など）
 //
 // ⚠ 印を立てるのは、その値を持つスレッドが 1 つだけのとき（まだ共有していない値・書く借用を持つ容器の中の値）。
-// ⚠ 印を持たない値（`Rc` で数える: タプル・`set`・関数・クラス・ジェネレータ……）は印を立てられない（中の値はたどる）。
-//   ⇒ それらを 2 つのスレッドから増減する競合は残る（open_bugs.md）。
+// ⚠ 印を持つ値: `str`・`list`・`dict`・インスタンス（2-7）、タプル・`set` / `frozenset`・`bytes`・スライス（2-10・`ShRc` /
+//   `SharedColl`）。印を持たない値（関数・クラス・ジェネレータ……）は 2-10 の残り（object_memory_plan.md 2-10 の行）。
 //
 // 関数:
 // - [`Value::mark_shared`]: 値と、そこから届く値に印を立てる
 // - [`mark_value_cold`]: 同じ（格納の速い道から呼ぶ・呼ぶ所に展開させない）
-// - [`mark_list_contents`] / [`mark_dict_contents`] / [`mark_inst_contents`]: 容器・インスタンスの中の値に印を立てる
+// - [`mark_list_contents`] / [`mark_dict_contents`] / [`mark_inst_contents`] / [`mark_set_contents`]: 容器・インスタンスの中の
+//   値に印を立てる
 
-use super::{DictData, InstanceData, ListData, Value};
+use std::sync::OnceLock;
+
+use super::class_ptr::ClassPtr;
+use super::coll_ref::CollKind;
+use super::sh_rc::ShKind;
+use super::{DictData, InstanceData, ListData, SetData, SliceValue, TupleData, Value};
 
 impl Value {
     /// この値と、ここから届く値すべてに共有中の印を立てる（D-2・2-7）。もう立っている容器・インスタンスの中はたどらない
@@ -44,6 +50,14 @@ impl Value {
                     }
                 }
             }
+            Value::Set(r) => {
+                if r.mark_shared() {
+                    // 借りられないときは上と同じ
+                    if let Ok(d) = r.try_borrow() {
+                        mark_set_contents(&d);
+                    }
+                }
+            }
             Value::Instance(r) => {
                 if r.mark_shared() {
                     // 借りられないときは、その書く借用を返すときに中を走査する（`InstWriteGuard` は共有中なら毎回走査する）
@@ -52,14 +66,12 @@ impl Value {
                     }
                 }
             }
-            // 印を持たない（`Rc` で数える）が、中の値はたどる
-            Value::Tuple(t) => t.all_values().iter().for_each(Value::mark_shared),
-            Value::FrozenSet(s) => s.iter().for_each(Value::mark_shared),
-            Value::Set(s) => {
-                if let Ok(items) = s.try_borrow() {
-                    items.iter().for_each(Value::mark_shared);
-                }
-            }
+            Value::Tuple(t) => t.mark_shared(),
+            Value::FrozenSet(s) => s.mark_shared(),
+            Value::Bytes(b) => b.mark_shared(),
+            Value::Slice(s) => s.mark_shared(),
+            // 中の値をたどる（箱は写しで共有しない）
+            Value::ResultVal { inner, .. } => inner.mark_shared(),
             // 数・真偽値・None など中に何も持たない値と、印を持たない値（関数・クラス・ジェネレータ……。モジュールの先頭を参照）
             _ => {}
         }
@@ -95,5 +107,62 @@ pub(crate) fn mark_dict_contents(d: &DictData) {
 pub(crate) fn mark_inst_contents(inst: &InstanceData) {
     for v in inst.held_values() {
         v.mark_shared();
+    }
+}
+
+/// set / frozenset の要素すべてに印を立て、索引を作っておく（共有中は読みの途中で作らない・`SetData::prepare_shared_reads`）。
+pub(crate) fn mark_set_contents(d: &SetData) {
+    d.iter().for_each(Value::mark_shared);
+    d.prepare_shared_reads();
+}
+
+/// 組み込みの型の記述を 1 度だけ作る（`ShKind::desc` / `CollKind::desc`）。
+fn builtin_desc(cell: &'static OnceLock<ClassPtr>, key: &str) -> ClassPtr {
+    *cell.get_or_init(|| ClassPtr::builtin(key))
+}
+
+impl ShKind for TupleData {
+    #[inline]
+    fn desc() -> ClassPtr {
+        static DESC: OnceLock<ClassPtr> = OnceLock::new();
+        builtin_desc(&DESC, "tuple")
+    }
+    fn mark_contents(&self) {
+        self.all_values().iter().for_each(Value::mark_shared);
+    }
+}
+
+/// `frozenset`（`Value::FrozenSet` の中身）。⚠ `set`（`Value::Set`・下の `CollKind`）とは型の記述が別。
+impl ShKind for SetData {
+    #[inline]
+    fn desc() -> ClassPtr {
+        static DESC: OnceLock<ClassPtr> = OnceLock::new();
+        builtin_desc(&DESC, "frozenset")
+    }
+    fn mark_contents(&self) {
+        mark_set_contents(self);
+    }
+}
+
+impl ShKind for SliceValue {
+    #[inline]
+    fn desc() -> ClassPtr {
+        static DESC: OnceLock<ClassPtr> = OnceLock::new();
+        builtin_desc(&DESC, "slice")
+    }
+    fn mark_contents(&self) {
+        [&self.begin, &self.end, &self.step].into_iter().flatten().for_each(Value::mark_shared);
+    }
+}
+
+/// `set`（`Value::Set` の中身・書ける）。
+impl CollKind for SetData {
+    #[inline]
+    fn desc() -> ClassPtr {
+        static DESC: OnceLock<ClassPtr> = OnceLock::new();
+        builtin_desc(&DESC, "set")
+    }
+    fn mark_contents(&self) {
+        mark_set_contents(self);
     }
 }

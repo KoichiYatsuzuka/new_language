@@ -44,7 +44,7 @@ fn bind_args(
 }
 
 /// bytes を求める位置の引数（`replace` / `split` / `strip` / `startswith` …）。
-fn bytes_arg(v: &Value, interp: &Interpreter) -> Result<Rc<[u8]>, String> {
+fn bytes_arg(v: &Value, interp: &Interpreter) -> Result<crate::interpreter::SharedBytes, String> {
     match v {
         Value::Bytes(b) => Ok(b.clone()),
         other => Err(format!("TypeError: a bytes-like object is required, not '{}'", interp.type_name(other))),
@@ -102,7 +102,7 @@ impl Interpreter {
     /// 読める名前は `type_check::names::BUILTIN_VALUE_METHODS` の `bytes` の行（片方だけ足さないこと）。
     pub(crate) fn eval_bytes_method(
         &mut self,
-        b: Rc<[u8]>,
+        b: crate::interpreter::SharedBytes,
         method_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
@@ -203,7 +203,7 @@ impl Interpreter {
                 })?;
                 let (s, e) = norm_range(b.len(), a[1].as_ref(), a[2].as_ref())?;
                 let part: &[u8] = if s > e { &[] } else { &b[s..e] };
-                let options: Vec<Rc<[u8]>> = match cand {
+                let options: Vec<crate::interpreter::SharedBytes> = match cand {
                     Value::Tuple(t) => t.all_values().iter().map(|v| bytes_arg(v, self)).collect::<Result<_, _>>()?,
                     other => vec![bytes_arg(other, self).map_err(|_| {
                         format!(

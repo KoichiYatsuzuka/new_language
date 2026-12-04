@@ -1,4 +1,5 @@
 use super::*;
+use std::rc::Rc;
 use crate::ast::BinOp;
 use crate::interpreter::DictData;
 use std::cell::RefCell;
@@ -32,7 +33,7 @@ fn values() -> Vec<Value> {
         Value::str("1"),
         Value::Bytes(b"a".to_vec().into()),
         list(vec![Value::Int(1)]),
-        Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vec![Value::Int(1)]))),
+        Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vec![Value::Int(1)]))),
     ]
 }
 
@@ -46,7 +47,7 @@ fn eq_fast_agrees_with_the_entry() {
     let plain_class = Rc::new(ClassValue::synthetic("Plain", ClassPtr::new_user("Plain")));
     let mut all = values();
     all.extend([instance(&plain_class), instance(&plain_class)]);
-    all.push(Value::Set(Rc::new(RefCell::new(vec![Value::Int(1)].into()))));
+    all.push(Value::Set(crate::interpreter::SetRef::new(vec![Value::Int(1)].into())));
     let ran = crate::interpreter::tests::run_interp(
         "enum First:
     A
@@ -95,9 +96,9 @@ fn contains_fast_agrees_with_the_entry() {
                 let slow = interp.contains_eq(&items, needle).unwrap();
                 let hays = [
                     list(items.clone()),
-                    Value::Set(Rc::new(RefCell::new(items.clone().into()))),
-                    Value::FrozenSet(Rc::new(items.clone().into())),
-                    Value::Tuple(Rc::new(crate::interpreter::TupleData::new(items.clone()))),
+                    Value::Set(crate::interpreter::SetRef::new(items.clone().into())),
+                    Value::FrozenSet(crate::interpreter::ShRc::new(items.clone().into())),
+                    Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(items.clone()))),
                 ];
                 for hay in &hays {
                     // 展開する形（コンパイル済みのコールバック・2-35）も同じ答え
@@ -245,7 +246,7 @@ fn items_agree_with_the_entry() {
     let objs = [
         list(vec![Value::Int(10), Value::str("x"), Value::Float(2.5)]),
         list(vec![]),
-        Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vec![Value::Int(1), Value::str("t")]))),
+        Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vec![Value::Int(1), Value::str("t")]))),
         dict,
         Value::str("héy"),
         Value::Int(3),

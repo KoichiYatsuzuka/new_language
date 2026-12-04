@@ -805,7 +805,7 @@ impl Interpreter {
                 }
             }
             "set" => match vals {
-                ref v if v.is_empty() => Ok(Value::Set(Rc::new(RefCell::new(crate::interpreter::SetData::default())))),
+                ref v if v.is_empty() => Ok(Value::Set(crate::interpreter::SetRef::new(crate::interpreter::SetData::default()))),
                 _ if vals.len() == 1 => {
                     let arg = vals.into_iter().next().unwrap();
                     // ⚠ どのイテラブルも `for` と同じ規則で回す（辞書はキー・遅延のジェネレータ・タスク 3-3）。
@@ -819,7 +819,7 @@ impl Interpreter {
                     for v in items {
                         set_insert(&mut result, v, self)?;
                     }
-                    Ok(Value::Set(Rc::new(RefCell::new(result.into()))))
+                    Ok(Value::Set(crate::interpreter::SetRef::new(result.into())))
                 }
                 _ => Err("TypeError: set() takes at most 1 argument".to_string()),
             },
@@ -828,7 +828,7 @@ impl Interpreter {
             // `frozenset()` / `frozenset(iterable)`（python_builtins_plan.md のタスク 3-1）。`set(..)` と同じく
             // 重複を除き、作った順に並べる。frozenset を渡せばそのまま返す（CPython も同じものを返す）。
             "frozenset" => match vals.len() {
-                0 => Ok(Value::FrozenSet(Rc::new(crate::interpreter::SetData::default()))),
+                0 => Ok(Value::FrozenSet(crate::interpreter::ShRc::new(crate::interpreter::SetData::default()))),
                 1 => {
                     let arg = vals.into_iter().next().expect("checked length");
                     if let Value::FrozenSet(_) = arg {
@@ -842,7 +842,7 @@ impl Interpreter {
                     for v in items {
                         set_insert(&mut result, v, self)?;
                     }
-                    Ok(Value::FrozenSet(Rc::new(result.into())))
+                    Ok(Value::FrozenSet(crate::interpreter::ShRc::new(result.into())))
                 }
                 n => Err(format!("TypeError: frozenset expected at most 1 argument, got {n}")),
             },
@@ -878,7 +878,7 @@ impl Interpreter {
                     Value::OverloadedFn(v) => v.as_ptr() as u64,
                     Value::Generator(rc) => Rc::as_ptr(rc) as u64,
                     Value::GeneratorFn(rc) => Rc::as_ptr(rc) as u64,
-                    Value::Tuple(rc) => Rc::as_ptr(rc) as u64,
+                    Value::Tuple(rc) => rc.addr() as u64,
                     Value::Int(n) => *n as u64,
                     Value::UInt(n) => *n,
                     Value::Float(f) => f.to_bits(),
