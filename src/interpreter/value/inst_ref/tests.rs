@@ -117,3 +117,50 @@ fn inst_ref_has_the_size_of_a_pointer() {
     assert_eq!(std::mem::size_of::<InstRef>(), std::mem::size_of::<usize>());
     assert_eq!(std::mem::size_of::<Option<InstRef>>(), std::mem::size_of::<usize>());
 }
+
+/// 共有中の印（object_memory_plan.md 2-7）: 印を立てたインスタンスは中のフィールドの値にも印が立ち、2 つのスレッドから同時に
+/// 複製・解放・読む借用をしても数と借用の印が合う。共有中のインスタンスへ書いた値には、書く借用を返すときに印が立つ。
+#[test]
+fn a_shared_instance_counts_atomically_across_threads() {
+    let mut class = ClassValue::synthetic("Holder", ClassPtr::new_user("Holder"));
+    class.field_index.insert("v".to_string(), 0);
+    class.field_count = 1;
+    class.field_mutability_vec = vec![true];
+    class.field_tags = vec![crate::vm::op::TypeTag::Other];
+    class.field_checks = vec![crate::interpreter::value::FieldCheck::None];
+    let class = Rc::new(class);
+    let inner = empty_instance();
+    let holder = {
+        let mut h = InstanceData::new_empty(class, 0);
+        h.store_field(0, Value::Instance(inner.clone()), true);
+        InstRef::new(h)
+    };
+    Value::Instance(holder.clone()).mark_shared();
+    assert!(holder.is_shared() && inner.is_shared());
+    let later = empty_instance();
+    holder.borrow_mut().store_field(0, Value::Instance(later.clone()), true);
+    assert!(later.is_shared(), "a value written into a shared instance is marked");
+
+    struct SendPtr(*const InstRef);
+    // SAFETY: 印を立てたインスタンスの参照の数・借用は原子的に数える（このテストが確かめること）。join まで生きている
+    unsafe impl Send for SendPtr {}
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            let p = SendPtr(&later);
+            std::thread::spawn(move || {
+                let p = p;
+                // SAFETY: 上と同じ
+                let r = unsafe { &*p.0 };
+                for _ in 0..100_000 {
+                    let c = r.clone();
+                    let _g = c.borrow();
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+    assert_eq!(later.strong_count(), 2, "this test and the holder's field");
+    assert_eq!(mgmt::load(later.block_ptr()) & (mgmt::WRITE | mgmt::READ_MASK), 0);
+}

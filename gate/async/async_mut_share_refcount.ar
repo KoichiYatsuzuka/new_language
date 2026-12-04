@@ -1,0 +1,83 @@
+# async_mut_share_refcount.ar — タスクと呼び出し元が同じ `mut` の値を読み続ける（object_memory_plan.md 2-7・D-2）
+#
+# `mut` の値は参照のまま非同期タスクへ渡る（ffi_value_exchange_plan.md 7-20）。読むたびに要素の文字列・インスタンスの
+# 参照の数が増減し、list / dict / インスタンスの読みの借用も増減する。2-7 の前はこれらが原子的でない命令で、2 つの
+# スレッドから同時に増減すると数が壊れた（解放済みのメモリを読む・二重に解放する・借用の印が残る）。
+# 2-7 で、タスクへ渡す `mut` の値と、そこから届く値に共有中の印を立て、印の立った値は原子的に数える。
+#
+# 期待: 何度走らせても同じ結果で、落ちないこと。最後に元の値が壊れていないこと。
+# ⚠ 同じ値を同時に書き換える形は書かない（書く借用が重なると誤りになる・7-20 の仕様どおりのデータ競合）。タスクが書くのは
+#   そのタスクだけが触る `mut` の list（共有中の容器へ入れた値にも印が立つことを見る）。
+from ..lib.check import emit, check_output, check_eq
+
+class Person:
+    mut name: str
+    mut tags: list[str]
+
+# ⚠ `p` は `mut` で受ける（写さない）: `let` で受けるとタスクが走っている間はインスタンスを写し、写しがクラスの `Rc` を
+#   数える。クラス（`Rc`）は共有中の印を持てず、その数は 2-7 の後も原子的でない（object_memory_plan.md 2-7 の行）
+fn read_all(let names: list[str], let ages: dict[str, int], mut p: Person, let n: int) -> int:
+    mut total = 0
+    mut i = 0
+    while i < n:
+        let a = names[i % 4]
+        let b = p.name
+        let c = p.tags[i % 2]
+        total += len(a) + len(b) + len(c) + ages[a]
+        i += 1
+    return total
+
+mut names = ["alice", "bob", "carol", "dave"]
+mut ages = {"alice": 1, "bob": 2, "carol": 3, "dave": 4}
+mut person = Person("eve-the-shared-person", ["tag-one", "tag-two"])
+mut log1: list[str] = []
+mut log2: list[str] = []
+
+let REPS = 20000
+
+mut mng = AsyncManager(num_thread=4)
+
+mng <- async->int:
+    block_return read_all(names, ages, person, REPS)
+mng <- async->int:
+    block_return read_all(names, ages, person, REPS)
+mng <- async->int:
+    # 共有中の list へ、タスクが作った文字列を入れる（入れた値にも印が立つ）
+    mut k = 0
+    while k < 1000:
+        log1.append("task-" + str(k))
+        k += 1
+    block_return read_all(names, ages, person, REPS)
+mng <- async->int:
+    mut k = 0
+    while k < 1000:
+        log2.append(names[k % 4] + "/" + person.name)
+        k += 1
+    block_return read_all(names, ages, person, REPS)
+
+# 呼び出し元もタスクが走っている間に同じ値を読む
+let mine = read_all(names, ages, person, REPS)
+
+mng.wait_for_finish()
+
+# 1 周（4 回）で: 名前の長さ 5+3+5+4=17、人の名前 21×4、札 7×4、年 1+2+3+4=10 ⇒ 17+84+28+10 = 139
+let expected = 139 * (REPS // 4)
+check_eq(mine, expected, "caller total")
+check_eq(mng.results, [expected, expected, expected, expected], "task totals")
+check_eq(mng.error_list, [None, None, None, None], "task errors")
+
+# 元の値が壊れていないこと・タスクが入れた値を読めること
+check_eq(names, ["alice", "bob", "carol", "dave"], "names intact")
+check_eq(ages, {"alice": 1, "bob": 2, "carol": 3, "dave": 4}, "ages intact")
+check_eq(person.name, "eve-the-shared-person", "person name intact")
+check_eq(person.tags, ["tag-one", "tag-two"], "person tags intact")
+check_eq(len(log1), 1000, "log1 length")
+check_eq(log1[999], "task-999", "log1 last")
+check_eq(len(log2), 1000, "log2 length")
+check_eq(log2[3], "dave/eve-the-shared-person", "log2 element")
+
+emit([str("done")])
+check_output([
+    "done",
+    "",
+], "async_mut_share_refcount")

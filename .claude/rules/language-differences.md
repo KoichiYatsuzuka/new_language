@@ -215,6 +215,11 @@
   list, while rebinding (`n = 5`) does not propagate (decided in `implementation_logs/ffi_value_exchange_plan.md` 7-20).
   - ⚠ The shared contents are **not synchronised** — mutating the same `mut` value from the caller and a task at the same
     time is a data race. Return results with `block_return` instead.
+  - Reading the same `mut` list / dict / instance / str from the caller and tasks at the same time is safe: a value
+    passed to a task as `mut`, everything reachable from it, and values later stored into it are marked shared, and
+    their reference counts and borrow flags are then atomic (object_memory_plan.md D-2 / 2-7, `value/share_mark.rs`).
+    ⚠ Values counted by `Rc` cannot carry the mark — tuples, sets, bytes, functions, and the class of an instance
+    (copying a shared instance counts its class) — so sharing those through `mut` is still racy.
   - ⚠ Thread-bound values (file objects, `AsyncManager`, `Signal`) are never shared, even through `mut`: the task gets a
     detached copy and using it is a `RuntimeError`; `EventLoop` is the task's own loop (7-19).
   - Python objects (`import[py]`) are shared with a task like `mut` values; their operations run one at a time under

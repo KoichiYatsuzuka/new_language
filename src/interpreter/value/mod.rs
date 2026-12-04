@@ -8,6 +8,7 @@ mod callables;
 mod instance;
 mod inst_ref;
 mod coll_ref;
+mod share_mark;
 mod class_ptr;
 mod list_data;
 mod collections;

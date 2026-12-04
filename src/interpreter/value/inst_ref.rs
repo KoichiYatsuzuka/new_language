@@ -30,16 +30,178 @@ use std::ptr::NonNull;
 
 use super::InstanceData;
 
-/// 管理用の語の bit（D-1）。
+/// 管理用の語の bit と、語を増減する手続き（D-1・D-2・インスタンス・`list` / `dict` で共通）。
+///
+/// 共有中の bit（D-2・object_memory_plan.md 2-7）が立った語は、非同期タスクのスレッドと呼び出し元のスレッドが同時に増減しうるので、
+/// 原子的な命令で増減する。立っていない語は 1 つのスレッドしか触らないので、ふつうの命令で増減する。⚠ どちらの場合も語は
+/// `AtomicU64` として読み書きする（x86 では `Relaxed` の読み書きはふつうの命令と同じ）: 立っているかを見る読みが、別のスレッドの
+/// 原子的な書き込みと重なりうるため。⚠ bit は一度立てたら下ろさない（[`mark`]）。
 pub(crate) mod mgmt {
+    use std::sync::atomic::{fence, AtomicU64, Ordering};
+
     /// 書くために借りている。
     pub const WRITE: u64 = 1 << 63;
+    /// 共有中（非同期タスクへ渡した値・そこから届く値・D-2）。
+    pub const SHARED: u64 = 1 << 62;
     /// 読むために借りている数の 1。
     pub const READ1: u64 = 1 << 48;
     /// 読むために借りている数の bit。
     pub const READ_MASK: u64 = 0x3FFF << 48;
     /// 参照の数の bit。
     pub const COUNT: u64 = (1 << 48) - 1;
+
+    #[inline(always)]
+    fn atom<'a>(p: *mut u64) -> &'a AtomicU64 {
+        // SAFETY: 呼ぶ側が生きている語（8 バイト境界）を渡す。`AtomicU64` は `u64` と同じ並び
+        unsafe { AtomicU64::from_ptr(p) }
+    }
+
+    /// 語を読む。
+    #[inline(always)]
+    pub fn load(p: *mut u64) -> u64 {
+        atom(p).load(Ordering::Relaxed)
+    }
+
+    /// 参照の数を 1 足す（あふれたら止める・`Rc` と同じ）。
+    #[inline(always)]
+    pub fn inc(p: *mut u64) {
+        let w = load(p);
+        if w & SHARED != 0 {
+            if atom(p).fetch_add(1, Ordering::Relaxed) & COUNT == COUNT {
+                std::process::abort();
+            }
+            return;
+        }
+        if w & COUNT == COUNT {
+            std::process::abort();
+        }
+        atom(p).store(w + 1, Ordering::Relaxed);
+    }
+
+    /// 参照の数を 1 減らし、最後の参照だったら真（呼ぶ側が解放する）。
+    #[inline(always)]
+    pub fn dec_is_last(p: *mut u64) -> bool {
+        let w = load(p);
+        if w & SHARED != 0 {
+            return dec_shared(p);
+        }
+        if w & COUNT != 1 {
+            atom(p).store(w - 1, Ordering::Relaxed);
+            return false;
+        }
+        true
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn dec_shared(p: *mut u64) -> bool {
+        if atom(p).fetch_sub(1, Ordering::Release) & COUNT != 1 {
+            return false;
+        }
+        // 解放の前に、ほかのスレッドがこの値に行った書き込みを見る（`Arc` と同じ）
+        fence(Ordering::Acquire);
+        true
+    }
+
+    /// 読むために借りる（書くために借りている者がいれば偽）。読みの数があふれたら止める。
+    #[inline(always)]
+    pub fn try_read(p: *mut u64) -> bool {
+        let w = load(p);
+        if w & SHARED != 0 {
+            return try_read_shared(p);
+        }
+        if w & WRITE != 0 {
+            return false;
+        }
+        if w & READ_MASK == READ_MASK {
+            super::borrow_failed("too many simultaneous reads");
+        }
+        atom(p).store(w + READ1, Ordering::Relaxed);
+        true
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn try_read_shared(p: *mut u64) -> bool {
+        let mut w = load(p);
+        loop {
+            if w & WRITE != 0 {
+                return false;
+            }
+            if w & READ_MASK == READ_MASK {
+                super::borrow_failed("too many simultaneous reads");
+            }
+            match atom(p).compare_exchange_weak(w, w + READ1, Ordering::Acquire, Ordering::Relaxed) {
+                Ok(_) => return true,
+                Err(now) => w = now,
+            }
+        }
+    }
+
+    /// 書くために借りる（誰かが借りていれば偽）。
+    #[inline(always)]
+    pub fn try_write(p: *mut u64) -> bool {
+        let w = load(p);
+        if w & (WRITE | READ_MASK) != 0 {
+            return false;
+        }
+        if w & SHARED != 0 {
+            return atom(p).compare_exchange(w, w | WRITE, Ordering::Acquire, Ordering::Relaxed).is_ok()
+                || try_write_shared(p);
+        }
+        atom(p).store(w | WRITE, Ordering::Relaxed);
+        true
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn try_write_shared(p: *mut u64) -> bool {
+        let mut w = load(p);
+        loop {
+            if w & (WRITE | READ_MASK) != 0 {
+                return false;
+            }
+            match atom(p).compare_exchange_weak(w, w | WRITE, Ordering::Acquire, Ordering::Relaxed) {
+                Ok(_) => return true,
+                Err(now) => w = now,
+            }
+        }
+    }
+
+    /// 読む借用を返す。
+    #[inline(always)]
+    pub fn end_read(p: *mut u64) {
+        let w = load(p);
+        if w & SHARED != 0 {
+            atom(p).fetch_sub(READ1, Ordering::Release);
+        } else {
+            atom(p).store(w - READ1, Ordering::Relaxed);
+        }
+    }
+
+    /// 書く借用を返す。
+    #[inline(always)]
+    pub fn end_write(p: *mut u64) {
+        let w = load(p);
+        if w & SHARED != 0 {
+            atom(p).fetch_and(!WRITE, Ordering::Release);
+        } else {
+            atom(p).store(w & !WRITE, Ordering::Relaxed);
+        }
+    }
+
+    /// 共有中でない語 `w`（[`load`] で読んだもの）の書く借用を返す（読み直さない）。
+    #[inline(always)]
+    pub fn end_write_unshared(p: *mut u64, w: u64) {
+        debug_assert_eq!(w & SHARED, 0);
+        atom(p).store(w & !WRITE, Ordering::Relaxed);
+    }
+
+    /// 共有中の bit を立てる。新しく立てたら真（中の値もたどる）、もう立っていたら偽。
+    #[inline]
+    pub fn mark(p: *mut u64) -> bool {
+        load(p) & SHARED == 0 && atom(p).fetch_or(SHARED, Ordering::AcqRel) & SHARED == 0
+    }
 }
 
 /// 接頭部の大きさ（塊はこの直後・8 バイト境界）。
@@ -50,7 +212,7 @@ const _: () = assert!(PREFIX % 8 == 0 && std::mem::align_of::<InstanceData>() <=
 #[cold]
 #[inline(never)]
 #[track_caller]
-fn borrow_failed(what: &str) -> ! {
+pub(crate) fn borrow_failed(what: &str) -> ! {
     panic!("{what}")
 }
 
@@ -172,14 +334,20 @@ impl InstRef {
 
     #[inline(always)]
     fn word(&self) -> u64 {
-        // SAFETY: 語 0 は生きている確保の中。この型だけが読み書きする
-        unsafe { self.block.as_ptr().read() }
+        mgmt::load(self.block.as_ptr())
     }
 
-    #[inline(always)]
-    fn set_word(&self, w: u64) {
-        // SAFETY: 同上
-        unsafe { self.block.as_ptr().write(w) }
+    /// 共有中の bit を立てる（D-2・2-7）。新しく立てたら真。
+    #[inline]
+    pub(crate) fn mark_shared(&self) -> bool {
+        mgmt::mark(self.block.as_ptr())
+    }
+
+    /// 共有中の bit が立っているか（テストが見る）。
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[inline]
+    pub(crate) fn is_shared(&self) -> bool {
+        self.word() & mgmt::SHARED != 0
     }
 
     #[inline(always)]
@@ -224,14 +392,9 @@ impl InstRef {
     /// 例: `let Ok(inst) = r.try_borrow() else { return None };`
     #[inline]
     pub fn try_borrow(&self) -> Result<InstReadGuard<'_>, InstBorrowError> {
-        let w = self.word();
-        if w & mgmt::WRITE != 0 {
+        if !mgmt::try_read(self.block.as_ptr()) {
             return Err(InstBorrowError);
         }
-        if w & mgmt::READ_MASK == mgmt::READ_MASK {
-            borrow_failed("too many simultaneous reads of an instance");
-        }
-        self.set_word(w + mgmt::READ1);
         Ok(InstReadGuard { data: self.prefix_nn(), block: self.block, _life: PhantomData })
     }
 
@@ -240,11 +403,9 @@ impl InstRef {
     /// 例: `let Ok(mut inst) = r.try_borrow_mut() else { return false };`
     #[inline]
     pub fn try_borrow_mut(&self) -> Result<InstWriteGuard<'_>, InstBorrowError> {
-        let w = self.word();
-        if w & (mgmt::WRITE | mgmt::READ_MASK) != 0 {
+        if !mgmt::try_write(self.block.as_ptr()) {
             return Err(InstBorrowError);
         }
-        self.set_word(w | mgmt::WRITE);
         Ok(InstWriteGuard { data: self.prefix_nn(), block: self.block, _life: PhantomData })
     }
 
@@ -286,11 +447,7 @@ impl InstRef {
     /// 例: `unsafe { r.increment_strong_count(); std::ptr::read(v) }`（`v: &Value` が `r` を持つ）
     #[inline(always)]
     pub unsafe fn increment_strong_count(&self) {
-        let w = self.word();
-        if w & mgmt::COUNT == mgmt::COUNT {
-            std::process::abort();
-        }
-        self.set_word(w + 1);
+        mgmt::inc(self.block.as_ptr());
     }
 
     /// `a` と `b` が同じインスタンスを指すか（`===`・写しの判定）。
@@ -333,9 +490,7 @@ impl Drop for InstRef {
     /// 参照を 1 つ減らし、0 になったら接頭部の中身（クラス・フィールドの値）を捨てて確保を返す（[`InstRef::free`]）。
     #[inline]
     fn drop(&mut self) {
-        let w = self.word();
-        if w & mgmt::COUNT != 1 {
-            self.set_word(w - 1);
+        if !mgmt::dec_is_last(self.block.as_ptr()) {
             return;
         }
         // SAFETY: 最後の参照
@@ -397,8 +552,7 @@ impl std::ops::Deref for InstReadGuard<'_> {
 impl Drop for InstReadGuard<'_> {
     #[inline(always)]
     fn drop(&mut self) {
-        // SAFETY: 語 0 は生きている確保の中（`InstRef` だけが読み書きする）
-        unsafe { *self.block.as_ptr() -= mgmt::READ1 };
+        mgmt::end_read(self.block.as_ptr());
     }
 }
 
@@ -426,11 +580,27 @@ impl std::ops::DerefMut for InstWriteGuard<'_> {
     }
 }
 
+impl InstWriteGuard<'_> {
+    /// 共有中（D-2・2-7）のインスタンスの書く借用を返す: フィールドの値すべてに共有中の印を立ててから書きの印を下ろす（書いた
+    /// 値が共有中の値から届くようになった）。フィールドの数だけなので、何を書いたかは覚えない。
+    #[cold]
+    #[inline(never)]
+    fn end_write_shared(&mut self) {
+        // SAFETY: まだ書きの印を立ててある
+        super::share_mark::mark_inst_contents(unsafe { self.data.as_ref() });
+        mgmt::end_write(self.block.as_ptr());
+    }
+}
+
 impl Drop for InstWriteGuard<'_> {
     #[inline(always)]
     fn drop(&mut self) {
-        // SAFETY: 語 0 は生きている確保の中
-        unsafe { *self.block.as_ptr() &= !mgmt::WRITE };
+        let w = mgmt::load(self.block.as_ptr());
+        if w & mgmt::SHARED != 0 {
+            self.end_write_shared();
+        } else {
+            mgmt::end_write_unshared(self.block.as_ptr(), w);
+        }
     }
 }
 

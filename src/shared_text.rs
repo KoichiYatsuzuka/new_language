@@ -201,7 +201,14 @@ impl SharedText {
     #[cfg(test)]
     pub(crate) fn ref_count(this: &SharedText) -> usize {
         // SAFETY: `this` が箱を生かしている
-        unsafe { this.head.as_ref() }.refs.get()
+        unsafe { this.head.as_ref() }.refs.get() & !TEXT_SHARED
+    }
+
+    /// 共有中の bit が立っているか（テスト用）。
+    #[cfg(test)]
+    pub(crate) fn is_shared(this: &SharedText) -> bool {
+        // SAFETY: `this` が箱を生かしている
+        unsafe { this.head.as_ref() }.refs.get() & TEXT_SHARED != 0
     }
 
     /// 中身の先頭。
@@ -230,13 +237,41 @@ fn release(head: NonNull<TextHead>) {
     }
 }
 
+/// 参照の数の語の、共有中の bit（非同期タスクへ渡した文字列・object_memory_plan.md D-2・2-7）。立っていれば数を原子的な命令で
+/// 増減する（`interpreter::value::inst_ref::mgmt` と同じ考え）。一度立てたら下ろさない。
+const TEXT_SHARED: usize = 1 << (usize::BITS - 1);
+
+impl SharedText {
+    /// 参照の数の語（`AtomicUsize` として読み書きする: 共有中の文字列は別のスレッドが同時に増減しうる）。
+    #[inline(always)]
+    fn refs(&self) -> &std::sync::atomic::AtomicUsize {
+        // SAFETY: `self` が箱を生かしている。`AtomicUsize` は `usize` と同じ並び
+        unsafe { std::sync::atomic::AtomicUsize::from_ptr(self.head.as_ref().refs.as_ptr()) }
+    }
+
+    /// 共有中の bit を立てる（D-2・2-7）。
+    #[inline]
+    pub(crate) fn mark_shared(&self) {
+        let refs = self.refs();
+        if refs.load(std::sync::atomic::Ordering::Relaxed) & TEXT_SHARED == 0 {
+            refs.fetch_or(TEXT_SHARED, std::sync::atomic::Ordering::AcqRel);
+        }
+    }
+}
+
 impl Clone for SharedText {
     #[inline(always)]
     fn clone(&self) -> SharedText {
-        // SAFETY: `self` が箱を生かしている
-        let refs = &unsafe { self.head.as_ref() }.refs;
-        let count = refs.get().wrapping_add(1);
-        refs.set(count);
+        use std::sync::atomic::Ordering;
+        let refs = self.refs();
+        let w = refs.load(Ordering::Relaxed);
+        let count = if w & TEXT_SHARED != 0 {
+            refs.fetch_add(1, Ordering::Relaxed).wrapping_add(1) & !TEXT_SHARED
+        } else {
+            let n = w.wrapping_add(1);
+            refs.store(n, Ordering::Relaxed);
+            n
+        };
         // 溢れたら止める（`Rc` と同じ。使っている箱を放さないため）
         if count == 0 {
             std::process::abort();
@@ -248,11 +283,18 @@ impl Clone for SharedText {
 impl Drop for SharedText {
     #[inline(always)]
     fn drop(&mut self) {
-        // SAFETY: `self` が箱を生かしている
-        let refs = &unsafe { self.head.as_ref() }.refs;
-        let count = refs.get() - 1;
-        refs.set(count);
-        if count == 0 {
+        use std::sync::atomic::Ordering;
+        let refs = self.refs();
+        let w = refs.load(Ordering::Relaxed);
+        if w & TEXT_SHARED != 0 {
+            if refs.fetch_sub(1, Ordering::Release) & !TEXT_SHARED == 1 {
+                std::sync::atomic::fence(Ordering::Acquire);
+                release(self.head);
+            }
+            return;
+        }
+        refs.store(w - 1, Ordering::Relaxed);
+        if w == 1 {
             release(self.head);
         }
     }

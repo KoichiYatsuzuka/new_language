@@ -36,10 +36,12 @@ struct CollBlock<T> {
     data: T,
 }
 
-/// 中身の型ごとの組み込みの型の記述（D-13）。
+/// 中身の型ごとの組み込みの型の記述（D-13）と、共有中の印をたどる走査（D-2・2-7）。
 pub trait CollKind {
     /// 組み込みの型の記述（プロセスで 1 つ）。
     fn desc() -> ClassPtr;
+    /// 中の値すべてに共有中の印を立てる（`super::share_mark`）。共有中の容器を書いた借用を返すときに呼ぶ。
+    fn mark_contents(&self);
 }
 
 impl CollKind for ListData {
@@ -48,6 +50,9 @@ impl CollKind for ListData {
         static DESC: OnceLock<ClassPtr> = OnceLock::new();
         *DESC.get_or_init(|| ClassPtr::builtin("list"))
     }
+    fn mark_contents(&self) {
+        super::share_mark::mark_list_contents(self)
+    }
 }
 
 impl CollKind for DictData {
@@ -55,6 +60,9 @@ impl CollKind for DictData {
     fn desc() -> ClassPtr {
         static DESC: OnceLock<ClassPtr> = OnceLock::new();
         *DESC.get_or_init(|| ClassPtr::builtin("dict"))
+    }
+    fn mark_contents(&self) {
+        super::share_mark::mark_dict_contents(self)
     }
 }
 
@@ -149,14 +157,19 @@ impl<T: CollKind> SharedColl<T> {
 
     #[inline(always)]
     fn word(&self) -> u64 {
-        // SAFETY: 語 0 は生きている確保の中。この型と借用の守りだけが読み書きする
-        unsafe { self.word_ptr().read() }
+        mgmt::load(self.word_ptr())
     }
 
-    #[inline(always)]
-    fn set_word(&self, w: u64) {
-        // SAFETY: 同上
-        unsafe { self.word_ptr().write(w) }
+    /// 共有中の bit を立てる（D-2・2-7）。新しく立てたら真。
+    #[inline]
+    pub(crate) fn mark_shared(&self) -> bool {
+        mgmt::mark(self.word_ptr())
+    }
+
+    /// 共有中の bit が立っているか。
+    #[inline]
+    pub(crate) fn is_shared(&self) -> bool {
+        self.word() & mgmt::SHARED != 0
     }
 
     /// 最後の参照を捨てるときの、中身を捨てて確保を返す道。⚠ 呼ぶ所に展開させない（`InstRef::free` と同じ理由）。
@@ -194,26 +207,22 @@ impl<T: CollKind> SharedColl<T> {
     /// 読むために借りる。書くために借りている者がいれば `Err`（パニックしない）。読みの数が 14 bit を超えるならパニックする。
     #[inline]
     pub fn try_borrow(&self) -> Result<CollReadGuard<'_, T>, CollBorrowError> {
-        let w = self.word();
-        if w & mgmt::WRITE != 0 {
+        if !mgmt::try_read(self.word_ptr()) {
             return Err(CollBorrowError);
         }
-        if w & mgmt::READ_MASK == mgmt::READ_MASK {
-            borrow_failed("too many simultaneous reads of a collection");
-        }
-        self.set_word(w + mgmt::READ1);
         Ok(CollReadGuard { data: self.data_nn(), word: self.word_ptr(), _life: PhantomData })
     }
 
     /// 書くために借りる。誰かが借りていれば `Err`（パニックしない）。
     #[inline]
     pub fn try_borrow_mut(&self) -> Result<CollWriteGuard<'_, T>, CollBorrowError> {
-        let w = self.word();
-        if w & (mgmt::WRITE | mgmt::READ_MASK) != 0 {
+        if !mgmt::try_write(self.word_ptr()) {
             return Err(CollBorrowError);
         }
-        self.set_word(w | mgmt::WRITE);
-        Ok(CollWriteGuard { data: self.data_nn(), word: self.word_ptr(), _life: PhantomData })
+        // 借りた時点で共有中でなければ、返すときに共有中になっていたら中を走査する（借りている間に共有中の容器へ入った・
+        // タスクへ渡した: 印を立てた側は書く借用のため中をたどれない）
+        let scan = self.word() & mgmt::SHARED == 0;
+        Ok(CollWriteGuard { data: self.data_nn(), word: self.word_ptr(), scan, _life: PhantomData })
     }
 
     /// 借用の印を立てずに読む（`RefCell::try_borrow_unguarded` と同じ）。書くために借りている者がいれば `Err`。
@@ -250,11 +259,7 @@ impl<T: CollKind> SharedColl<T> {
     /// メモリを使う）。
     #[inline(always)]
     pub unsafe fn increment_strong_count(&self) {
-        let w = self.word();
-        if w & mgmt::COUNT == mgmt::COUNT {
-            std::process::abort();
-        }
-        self.set_word(w + 1);
+        mgmt::inc(self.word_ptr());
     }
 
     /// `a` と `b` が同じ中身を指すか（`===`・写しの判定）。
@@ -308,9 +313,7 @@ impl<T: CollKind> SharedColl<T> {
     /// 参照を 1 つ減らす（[`Drop`] の本体・呼ぶ所に展開させない）。
     #[inline(never)]
     fn release(&mut self) {
-        let w = self.word();
-        if w != 1 {
-            self.set_word(w - 1);
+        if !mgmt::dec_is_last(self.word_ptr()) {
             return;
         }
         // SAFETY: 最後の参照
@@ -348,8 +351,7 @@ impl<T> std::ops::Deref for CollReadGuard<'_, T> {
 impl<T> Drop for CollReadGuard<'_, T> {
     #[inline(always)]
     fn drop(&mut self) {
-        // SAFETY: 語 0 は生きている確保の中
-        unsafe { *self.word -= mgmt::READ1 };
+        mgmt::end_read(self.word);
     }
 }
 
@@ -360,13 +362,20 @@ impl<T: std::fmt::Debug> std::fmt::Debug for CollReadGuard<'_, T> {
 }
 
 /// 書くための借用（`std::cell::RefMut` に当たる）。捨てると書きの印を下ろす。
-pub struct CollWriteGuard<'a, T> {
+///
+/// 共有中（D-2・2-7）の容器へ入れた値には共有中の印を立てる: 書いた借用を返すとき、容器が共有中なら中を走査する（`scan`）。
+/// `push` / `set` などの格納（下の `impl CollWriteGuard<'_, ListData>` / `<'_, DictData>`）は入れる値だけに印を立て、走査を
+/// 起こさない（共有中の list へ足し続けるループが要素の数の 2 乗にならない）。
+///
+/// - `scan`: 返すときに中を走査するか。中身を `&mut` で触った（`deref_mut`）か、借りた時点で共有中でなかったら真
+pub struct CollWriteGuard<'a, T: CollKind> {
     data: NonNull<T>,
     word: *mut u64,
+    scan: bool,
     _life: PhantomData<&'a T>,
 }
 
-impl<T> std::ops::Deref for CollWriteGuard<'_, T> {
+impl<T: CollKind> std::ops::Deref for CollWriteGuard<'_, T> {
     type Target = T;
     #[inline(always)]
     fn deref(&self) -> &T {
@@ -375,23 +384,105 @@ impl<T> std::ops::Deref for CollWriteGuard<'_, T> {
     }
 }
 
-impl<T> std::ops::DerefMut for CollWriteGuard<'_, T> {
+impl<T: CollKind> std::ops::DerefMut for CollWriteGuard<'_, T> {
     #[inline(always)]
     fn deref_mut(&mut self) -> &mut T {
+        self.scan = true;
         // SAFETY: 同上
         unsafe { self.data.as_mut() }
     }
 }
 
-impl<T> Drop for CollWriteGuard<'_, T> {
+impl<T: CollKind> CollWriteGuard<'_, T> {
+    /// 共有中の容器へ入れる値に共有中の印を立てる（容器が共有中でなければ何もしない）。
     #[inline(always)]
-    fn drop(&mut self) {
-        // SAFETY: 語 0 は生きている確保の中
-        unsafe { *self.word &= !mgmt::WRITE };
+    fn mark_stored(&self, v: &super::Value) {
+        if mgmt::load(self.word) & mgmt::SHARED != 0 {
+            super::share_mark::mark_value_cold(v);
+        }
+    }
+
+    /// 中身への `&mut`（走査の要否を変えない: 呼ぶ側が入れる値に印を立てた）。
+    #[inline(always)]
+    fn data_mut(&mut self) -> &mut T {
+        // SAFETY: 書きの印を立ててあるので、ほかに借りている者はいない
+        unsafe { self.data.as_mut() }
+    }
+
+    /// 共有中の容器の書く借用を返す（中を走査してから書きの印を下ろす）。
+    #[cold]
+    #[inline(never)]
+    fn end_write_shared(&mut self) {
+        if self.scan {
+            // SAFETY: まだ書きの印を立ててある
+            unsafe { self.data.as_ref() }.mark_contents();
+        }
+        mgmt::end_write(self.word);
     }
 }
 
-impl<T: std::fmt::Debug> std::fmt::Debug for CollWriteGuard<'_, T> {
+/// 格納（D-2・2-7: 入れる値だけに印を立てる・`ListData` の同じ名前のメソッドを覆う）。
+impl CollWriteGuard<'_, ListData> {
+    #[inline(always)]
+    pub fn push(&mut self, v: super::Value) {
+        self.mark_stored(&v);
+        self.data_mut().push(v)
+    }
+
+    #[inline(always)]
+    pub fn try_push(&mut self, v: super::Value) -> Result<(), super::Value> {
+        self.mark_stored(&v);
+        self.data_mut().try_push(v)
+    }
+
+    #[inline(always)]
+    pub fn set(&mut self, i: usize, v: super::Value) -> super::Value {
+        self.mark_stored(&v);
+        self.data_mut().set(i, v)
+    }
+
+    #[inline(always)]
+    pub fn replace_at(&mut self, i: usize, v: super::Value) -> Result<super::Value, super::Value> {
+        self.mark_stored(&v);
+        self.data_mut().replace_at(i, v)
+    }
+}
+
+/// 格納（上と同じ・`DictData` の同じ名前のメソッドを覆う）。
+impl CollWriteGuard<'_, DictData> {
+    #[inline(always)]
+    pub(crate) fn push_prehashed(&mut self, hash: u64, key: super::Value, value: super::Value) {
+        self.mark_stored(&key);
+        self.mark_stored(&value);
+        self.data_mut().push_prehashed(hash, key, value)
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_at(&mut self, idx: usize, value: super::Value) {
+        self.mark_stored(&value);
+        self.data_mut().set_at(idx, value)
+    }
+
+    #[inline(always)]
+    pub(crate) fn replace_at(&mut self, idx: usize, value: super::Value) -> Result<super::Value, super::Value> {
+        self.mark_stored(&value);
+        self.data_mut().replace_at(idx, value)
+    }
+}
+
+impl<T: CollKind> Drop for CollWriteGuard<'_, T> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        let w = mgmt::load(self.word);
+        if w & mgmt::SHARED != 0 {
+            self.end_write_shared();
+        } else {
+            mgmt::end_write_unshared(self.word, w);
+        }
+    }
+}
+
+impl<T: CollKind + std::fmt::Debug> std::fmt::Debug for CollWriteGuard<'_, T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Debug::fmt(&**self, f)
     }

@@ -40,6 +40,10 @@ pub enum AsyncStatus {
 // a task mutating a `mut` list changes the caller's list. Nothing synchronises that sharing, so the caller and a task
 // mutating the same value at the same time is a data race — SendableEnv only asserts Send, it does not make the
 // sharing safe. Thread-bound values (files, AsyncManager, Signal, EventLoop) are never shared (7-19).
+// The reference counts and borrow flags of shared values are kept atomic (object_memory_plan.md D-2 / 2-7):
+// `clone_for_task` marks a `mut` value and everything reachable from it as shared, and values stored into a shared
+// list / dict / instance are marked too (`value/share_mark.rs`). Values counted by `Rc` (tuples, sets, functions,
+// classes) cannot carry the mark; their counts are still racy (open_bugs.md).
 // ---------------------------------------------------------------------------
 
 /// 走っている非同期タスクのスレッドの数（プロセスに 1 つ・copy_alloc_speed_plan.md D-8）。
@@ -486,7 +490,9 @@ pub(super) fn clone_for_task(var: &Var) -> Value {
         Value::FileObject(_) | Value::AsyncManager(_) | Value::Signal(_) | Value::EventLoop(_)
     );
     if var.is_mutable() && !thread_bound {
-        value.clone()
+        // 共有中の印を立てる（object_memory_plan.md D-2・2-7）: 以後、この値と届く値の参照の数・借用は原子的に数える
+        value.mark_shared();
+        value
     } else {
         value.deep_clone()
     }

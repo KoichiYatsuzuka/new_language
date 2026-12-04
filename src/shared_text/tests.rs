@@ -137,3 +137,34 @@ fn a_text_of_4_gib_stops() {
 fn push_ascii_takes_only_ascii() {
     SharedText::build("é".len(), "é".len(), |w| w.push_ascii("é", u8::to_ascii_uppercase));
 }
+
+/// 共有中の印（object_memory_plan.md 2-7）: 立てた箱は 2 つのスレッドから同時に複製・解放しても数が合う。
+#[test]
+fn shared_text_counts_atomically_across_threads() {
+    let t = SharedText::from("shared across threads");
+    t.mark_shared();
+    assert!(SharedText::is_shared(&t));
+    assert_eq!(SharedText::ref_count(&t), 1);
+    struct SendPtr(*const SharedText);
+    // SAFETY: 印を立てた箱は原子的に数える（このテストが確かめること）。`t` は join まで生きている
+    unsafe impl Send for SendPtr {}
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            let p = SendPtr(&t);
+            std::thread::spawn(move || {
+                let p = p;
+                // SAFETY: 上と同じ
+                let t = unsafe { &*p.0 };
+                for _ in 0..100_000 {
+                    let c = t.clone();
+                    assert_eq!(&*c, "shared across threads");
+                    drop(c);
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+    assert_eq!(SharedText::ref_count(&t), 1);
+}

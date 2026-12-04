@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (373 files, 160012 lines)
+src/  (374 files, 160593 lines)
   alloc.rs (96)
   ar_config.rs (301)
   arc_format.rs (195)
@@ -132,7 +132,7 @@ src/  (373 files, 160012 lines)
   py_stubs_generated.rs (90)
   readonly_fns.rs (544)
   repl.rs (142)
-  shared_text.rs (343)
+  shared_text.rs (385)
   stmt_walk.rs (288)
   syntax_cov.rs (383)
   template_subst.rs (838)
@@ -182,7 +182,7 @@ src/  (373 files, 160012 lines)
       variables.rs (824)
   interpreter/
     ast_value.rs (811)
-    async_mgr.rs (542)
+    async_mgr.rs (548)
     built_in_types.rs (425)
     copy_stats.rs (168)
     cs_dll_runtime.rs (532)
@@ -346,28 +346,29 @@ src/  (373 files, 160012 lines)
     value/
       callables.rs (1008)
       class_ptr.rs (138)
-      coll_ref.rs (402)
+      coll_ref.rs (493)
       collections.rs (682)
       core.rs (654)
       exceptions.rs (42)
       flat.rs (107)
-      inst_ref.rs (439)
-      instance.rs (1378)
+      inst_ref.rs (609)
+      instance.rs (1381)
       list_data.rs (557)
       meta.rs (93)
       meta_projection.rs (568)
-      mod.rs (34)
+      mod.rs (35)
       native.rs (616)
       objects.rs (248)
       ptr.rs (819)
+      share_mark.rs (99)
       class_ptr/
         tests.rs (44)
       coll_ref/
-        tests.rs (82)
+        tests.rs (173)
       core/
         size_tests.rs (8)
       inst_ref/
-        tests.rs (119)
+        tests.rs (166)
       instance/
         c_size_tests.rs (16)
         direct_access_tests.rs (137)
@@ -473,7 +474,7 @@ src/  (373 files, 160012 lines)
     parse/
       probe_tests.rs (80)
   shared_text/
-    tests.rs (139)
+    tests.rs (170)
   type_check/
     annotations.rs (451)
     binop.rs (973)
@@ -687,7 +688,7 @@ scripts/  (検証・計測スクリプト。何をいつ走らせるかは CLAUD
   speed_milestones.ps1 (155)
   speed_modes.ps1 (425)
   speed_vs_python.ps1 (188)
-  stale_doc_refs.ps1 (167)
+  stale_doc_refs.ps1 (169)
   str_append_bench.ps1 (31)
   syntax_cov.ps1 (220)
   test_build_gate.ps1 (72)
@@ -743,5 +744,5 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   CLAUDE.md (200)
   README.md (317)
 ```
-_Generated 2026-12-04 by generate-codebase-map.ps1_
+_Generated 2026-12-05 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->
