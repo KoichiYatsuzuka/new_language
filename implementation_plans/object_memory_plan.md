@@ -12,7 +12,7 @@
 - 以前の計画で「やらないこと」にしていた「値をハンドルではなく番地で受け渡す全面的な切り替え」
   （copy_alloc_speed_plan.md §6・native_object_access_plan.md §6）を、この計画で行う（利用者の決定 2026-12-03）。
 - 番号はこのファイルの中だけで決める。
-- 状態: 1-1・1-2 済（2026-12-03）。次は 1-3。未決事項なし（U-1 は D-10、U-2 は D-13、U-3 は D-11、U-4 は D-12 で決定・2026-12-03）。
+- 状態: 1-1・1-2 済（2026-12-03）。1-3 測定済み（2026-12-04）: フェーズ 2 へ進むかは利用者の判断待ち。未決事項なし（U-1 は D-10、U-2 は D-13、U-3 は D-11、U-4 は D-12 で決定・2026-12-03）。
 
 ## 0. 今の位置（2026-12-03・`12521ae0`）
 
@@ -118,7 +118,7 @@
 |---|---|---|---|
 | 1-1 | インスタンスを指す型を包むだけの型（`InstRef`）にし、`borrow` / `borrow_mut` / `try_borrow_mut`・同一性（`Rc::ptr_eq` / `Rc::as_ptr`）・`strong_count`・生成を全部その型のメソッドに集める。中身は `Rc<RefCell<InstanceData>>` のまま ✅ 済（2026-12-03・7730U）。`src/interpreter/value/inst_ref.rs` の `InstRef`（`#[repr(transparent)]`・`Deref` なし）に、`new` / `borrow` / `borrow_mut` / `try_borrow` / `try_borrow_mut` / `try_borrow_unguarded` / `replace` / `data_ptr`（`RefCell::as_ptr`）/ `ptr_eq` / `addr`（同一性の鍵）/ `strong_count` / `weak_count` / `increment_strong_count`（`Value::clone` を通さない速い写しの 2 か所）を置き、`Value::Instance` の中身をこの型にした。`Rc` / `RefCell` の API はこの型の外から呼べない（31 ファイル）。単体テスト 4 本（`inst_ref/tests.rs`）。`compare_outputs -A`（`83d43b4b` の exe）928 / 928 一致・負の対照 928 / 928・`gates_every_time` OK・`cargo test` 1486 本（前 1482 本＋4・失敗は 7730U に `DxLib.h` が無い既知の 1 本）・`hash_eq_identity`・`stale_doc_refs` OK | − | `compare_outputs -A`（全部同じ）・`cargo test` の本数 |
 | 1-2 | `list` / `dict` も同じく包む（`ListRef` / `DictRef`）。`str`（`SharedText`）は既に 1 つの型 ✅ 済（2026-12-03・7730U）。`src/interpreter/value/coll_ref.rs` に `InstRef` と同じメソッドの組をマクロ（`shared_coll_ref!`）で作り、`Value::List` / `Value::Dict` の中身をこの型にした（辞書の関数・リストの切り出し・`ArPtrProtocol` の書き戻しの型も）。弱い参照を確かめるテスト 2 本のために、テストだけの`downgrade` を置いた（D-3 で一緒に消す）。単体テスト 4 本（`coll_ref/tests.rs`）。`compare_outputs -A`（`1b0f01ff` の exe）928 / 928 一致・負の対照 928 / 928・`compare_import_paths -A` 13 / 13・`gates_every_time` OK・`cargo test` 1490 本（前 1486 本＋4・失敗は既知の 1 本）・`hash_eq_identity`・`stale_doc_refs` OK | − | 同上 |
-| 1-3 | 上限の実験（試作・コミットしない）: sim_core の `Body`（`name: str`・`pos` / `vel: Vec3`・`trail: list[float]`）を D-4・D-5 の並びで持たせ、生成コードが番地で読み書きする形で、区間 k1・k3・k5・k6 と単価を測る。続けるかを決める | − | 区間・単価（同じ exe の対照つき） |
+| 1-3 | 上限の実験（試作・コミットしない）: sim_core の `Body`（`name: str`・`pos` / `vel: Vec3`・`trail: list[float]`）を D-4・D-5 の並びで持たせ、生成コードが番地で読み書きする形で、区間 k1・k3・k5・k6 と単価を測る。続けるかを決める ✅ 測定済み（2026-12-04・7730U・続けるかは利用者の判断待ち）。`sim_core` を計画の並びの生成コードの形で C に手で書き（確保・解放・伸長・文字列はコールバックの表越し・mimalloc・状態の戻り値・clang `-O3`）、CHECK は 6 区間とも `.arc` と一致。k1〜k5 の合計は今の `.arc` の 130 ms に対し、確かめを省いた形（L1）で 22 ms（1/5.9・C++ のヒープ版 36 ms より速い）、素直な形（L2）で 28 ms。k6 は VM → コンパイル済みのメソッドの呼び出しの境界（1 回約 250 ns・VM の側の引数の組み立て・確保）が 9 割で、この計画では −9% の見込み。記録と表は [object_memory_1_3_upper_bound.md](../implementation_logs/object_memory_1_3_upper_bound.md)、試作は 7730U の `%LOCALAPPDATA%\arrow-dev\tools\proto_1_3` | − | 区間・単価（同じ exe の対照つき） |
 | 1-4 | ~~U-2 を決める~~ 不要になった（起票の日に D-13 で決めた・2026-12-03） | − | − |
 
 ### フェーズ 2: 並びを替える（インタープリタ側）
