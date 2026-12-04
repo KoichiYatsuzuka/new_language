@@ -790,6 +790,15 @@ impl Interpreter {
         // ⚠ 判定は `RawLayout::for_class` の 1 つ（コンパイル済みコードの静的な並びと同じ関数・copy_alloc_speed_plan.md 8-2）。
         let raw_layout =
             crate::interpreter::value::RawLayout::for_class(bases.is_empty(), &own_field_types, field_count).map(Rc::new);
+        // 欄の並び（raw レイアウトを持たないクラスだけ・object_memory_plan.md 2-6 の ⅲ）。番地の欄にするのは、宣言の型が Arrow の
+        // 利用者のクラス（例外・組み込みのクラスでない）のフィールドだけ（ほかのクラス名の欄は Python の物などが入りうる）
+        let slot_descs: Rc<[crate::interpreter::value::SlotDesc]> = if raw_layout.is_some() {
+            Rc::from(Vec::new())
+        } else {
+            crate::interpreter::value::SlotDesc::for_fields(&field_tags, &field_checks, |n| {
+                matches!(self.get_val(n), Some(Value::Class(c)) if !c.desc.is_builtin() && !c.is_exception)
+            })
+        };
 
         // private / protected のメンバーを持つ最初のクラスなら、コンパイル済みコードが文脈の切り替えを省くのをやめる
         // （copy_alloc_speed_plan.md 7-3）。⚠ 省いた呼び出しの途中で立つと、その呼び出しの残りが違う文脈で走る。
@@ -830,6 +839,7 @@ impl Interpreter {
             class_method_names,
             static_vars,
             raw_layout,
+            slot_descs,
             // ⚠⚠ 単相化したクラス（`Box[int]`）の値の名前はテンプレートの名前（タスク 2-8）。
             //   以前の実行時の具体化（削除済み）と同じにする —— `<Box object>` の表示・
             //   型引数を省いた `Box` 注釈との照合（`mut bare: Box = Box[str](..)`）が変わらないように。

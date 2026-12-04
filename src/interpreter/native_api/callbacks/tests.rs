@@ -1889,6 +1889,8 @@ fn assign_attr_fresh_takes_the_value() {
     let before = len();
     assign("xs", TL_NONE);
     assert_eq!(len(), before);
+    // `None` は `list[int]` の欄に入らない（2-6 の ⅲ で番地の欄にした・静的にも誤り）
+    assert!(take_error().is_some());
     assign("xs", new_list());
     assert!(take_error().is_none());
     // `let` のフィールド・違う型は誤り（field 61 と同じ）

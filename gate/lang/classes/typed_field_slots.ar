@@ -1,0 +1,87 @@
+# typed_field_slots.ar — フィールドを宣言の型ごとの大きさの欄に置いても、値が今までどおり読み書き・写し・凍らせられること
+# （object_memory_plan.md 2-6 の ⅲ）
+#
+# 2-6 の ⅲ で raw レイアウトを持たないクラスの欄を型ごとにした: `float` / `int` / `bool` は 8 バイトの生の値、`str` は 16 バイト、
+# `list` / `dict` / Arrow のクラスは 8 バイトの番地、ほか（`Any`・Union・`Union[Leaf, None]`・タプルなど）は `Value` の欄。このテストは:
+# ① 欄の種類ごとに読み書きする（`+=`・付け替え・中身の書き換え）
+# ② 深い写し（`let` の束縛・`mut` の束縛）は欄ごとに写し、元と共有しない
+# ③ 凍らせた値は書けず、その `copy()` は書ける
+# ④ 非同期タスクへ送った写しが全部の欄を読める
+from ...lib.check import check_eq
+
+class Leaf:
+    mut v: int
+
+class Mixed:
+    mut f: float
+    mut n: int
+    mut b: bool
+    mut s: str
+    mut xs: list[float]
+    mut d: dict[str, int]
+    mut leaf: Leaf
+    mut any: Any
+    mut opt: Union[Leaf, None]
+    mut pair: tuple[int, str]
+
+fn make() -> Mixed:
+    return Mixed(1.5, 2, True, "s", [1.0], {"a": 1}, Leaf(7), "anything", None, (1, "p"))
+
+fn bump(mut m: Mixed) -> None:
+    m.f += 1.0
+    m.n += 1
+    m.b = not m.b
+    m.s += "!"
+    m.xs.append(2.0)
+    m.d["b"] = 2
+    m.leaf.v += 1
+    m.any = 3
+    m.opt = Leaf(9)
+
+# ① 読み書き
+mut m = make()
+bump(m)
+check_eq(m.f + float(m.n), 5.5, "float and int slots")
+check_eq(m.b, False, "bool slot")
+check_eq(m.s, "s!", "str slot")
+check_eq(m.xs, [1.0, 2.0], "list slot")
+check_eq(m.d, {"a": 1, "b": 2}, "dict slot")
+check_eq(m.leaf.v, 8, "instance slot")
+check_eq(m.any, 3, "Any slot")
+check_eq(m.opt is None, False, "Optional slot")
+check_eq(m.pair[1], "p", "tuple slot")
+m.xs = [9.0]
+m.leaf = Leaf(1)
+m.d = {}
+check_eq(len(m.xs) + m.leaf.v + len(m.d), 2, "slots rebound to new values")
+
+# ② 深い写し
+mut src = make()
+let snap = src
+mut other = src
+src.xs.append(5.0)
+src.leaf.v = 100
+src.d["z"] = 26
+src.s = "changed"
+check_eq(snap.xs, [1.0], "a let copy keeps its list")
+check_eq(other.leaf.v, 7, "a mut copy keeps its instance")
+check_eq(len(snap.d) + len(other.d), 2, "copies keep their dict")
+check_eq(snap.s + other.s, "ss", "copies keep their str")
+
+# ③ 凍らせた値と copy()
+mut fz = make()
+freeze fz
+mut th = fz.copy()
+th.f = 0.25
+th.xs.append(3.0)
+th.leaf.v = 70
+check_eq(th.f + th.xs[1] + float(th.leaf.v), 73.25, "a copy of a frozen value is writable")
+check_eq(fz.f + float(fz.leaf.v), 8.5, "the frozen value is unchanged")
+
+# ④ 非同期タスクへ送った写し
+let sent = make()
+mut mng = AsyncManager(num_thread=1)
+mng <- async->str:
+    block_return str(sent.f) + str(sent.n) + str(sent.b) + sent.s + str(sent.xs) + str(sent.d["a"]) + str(sent.leaf.v) + str(sent.pair)
+mng.wait_for_finish()
+check_eq(mng.results, ["1.52Trues[1.0]17(1, 'p')"], "a task reads every slot")

@@ -94,9 +94,42 @@ pub(crate) unsafe fn write_field(inst: &crate::interpreter::value::InstanceData,
         unsafe { img.write(dst) };
         return true;
     }
-    let Some(v) = inst.field_ref(idx) else { return false };
+    let Some((kind, p)) = inst.slot_at(idx) else { return false };
+    // SAFETY: 呼ぶ側の約束。`p` は初期化済みの欄（種類 `kind`）
+    unsafe { write_slot_value::<false>(kind, p, dst) }
+}
+
+/// 欄 `p`（種類 `kind`・初期化済み）の値を `dst` に置く（[`write_clone`] と同じ結果・型ごとの欄は値を作って 1 回で置く・
+/// object_memory_plan.md 2-6 の ⅲ）。`LIGHT` なら外の関数を呼ばない種類（数・真偽値・`None`・インスタンス）だけで、ほかは偽。
+/// SAFETY: `p` は初期化済みの欄で、`dst` は `Value` を置ける欄（重ならない）
+#[inline(always)]
+unsafe fn write_slot_value<const LIGHT: bool>(kind: crate::interpreter::value::SlotKind, p: *mut u64, dst: *mut Value) -> bool {
+    use crate::interpreter::value::SlotKind;
     // SAFETY: 呼ぶ側の約束
-    unsafe { write_clone(&v, dst) };
+    unsafe {
+        match kind {
+            SlotKind::F64 => std::ptr::write(dst, Value::Float(*(p as *const f64))),
+            SlotKind::I64 => std::ptr::write(dst, Value::Int(*(p as *const i64))),
+            SlotKind::Bool => std::ptr::write(dst, Value::Bool(*p != 0)),
+            SlotKind::Inst => {
+                let r = &*(p as *const crate::interpreter::InstRef);
+                std::ptr::write(dst, Value::Instance(r.clone()));
+            }
+            SlotKind::Val => {
+                let v = &*(p as *const Value);
+                if LIGHT && !matches!(v, Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None | Value::Instance(_)) {
+                    return false;
+                }
+                write_clone(v, dst);
+            }
+            SlotKind::Str if !LIGHT => {
+                std::ptr::write(dst, Value::Str((*(p as *const crate::shared_text::SharedText)).clone()))
+            }
+            SlotKind::List if !LIGHT => std::ptr::write(dst, Value::List((*(p as *const crate::interpreter::ListRef)).clone())),
+            SlotKind::Dict if !LIGHT => std::ptr::write(dst, Value::Dict((*(p as *const crate::interpreter::DictRef)).clone())),
+            SlotKind::Str | SlotKind::List | SlotKind::Dict => return false,
+        }
+    }
     true
 }
 
@@ -111,13 +144,9 @@ pub(crate) unsafe fn write_field_light(inst: &crate::interpreter::value::Instanc
         unsafe { img.write(dst) };
         return true;
     }
-    let Some(v) = inst.field_ref(idx) else { return false };
-    match &*v {
-        // SAFETY: 呼ぶ側の約束（`write_clone` と同じ写し）
-        Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None | Value::Instance(_) => unsafe { write_clone(&v, dst) },
-        _ => return false,
-    }
-    true
+    let Some((kind, p)) = inst.slot_at(idx) else { return false };
+    // SAFETY: 呼ぶ側の約束。`p` は初期化済みの欄（種類 `kind`）
+    unsafe { write_slot_value::<true>(kind, p, dst) }
 }
 
 /// `v.clone()` を `dst` に置く（[`write_field`] の注意: なるべく 16 バイトの 1 回の書き込みで）。

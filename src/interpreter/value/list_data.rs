@@ -57,8 +57,9 @@ impl Default for Store {
 /// 例: `if let Some(v) = xs.get(0) { print(&*v) }`
 pub enum ElemRef<'a> {
     Ref(&'a Value),
-    /// 数の並びから作った値（`int` / `float` だけ・[`ElemRef::num`] で作る）。⚠ 数は何も持たないので捨てない（`ManuallyDrop`）:
-    /// `ElemRef` を捨てるたびに `Value` を捨てる呼び出しが残り、辞書・リストの速い道の 1 割を食った。
+    /// 並びの中の数から作った値（`int` / `float`・[`ElemRef::num`]）か、欄の値を参照の数を足さずに見せる値（インスタンスの型ごとの
+    /// 欄・[`ElemRef::view`]・object_memory_plan.md 2-6 の ⅲ）。⚠ どちらも捨てない（`ManuallyDrop`）: 数は何も持たず、見せる値の参照は
+    /// 欄が持っている。`ElemRef` を捨てるたびに `Value` を捨てる呼び出しが残ると、辞書・リストの速い道の 1 割を食った。
     Own(std::mem::ManuallyDrop<Value>),
 }
 
@@ -78,6 +79,15 @@ impl ElemRef<'_> {
     #[inline(always)]
     pub(crate) fn num(v: Value) -> Self {
         debug_assert!(matches!(v, Value::Int(_) | Value::Float(_)));
+        ElemRef::Own(std::mem::ManuallyDrop::new(v))
+    }
+
+    /// 欄が持つ値を、参照の数を足さずに見せる `ElemRef`（捨てない）。
+    ///
+    /// # Safety
+    /// `v` の中の参照（番地）は、`ElemRef` を使い終わるまで欄が持ち続けること（`v` はその欄の値をビットのまま写したもの）。
+    #[inline(always)]
+    pub(crate) unsafe fn view(v: Value) -> Self {
         ElemRef::Own(std::mem::ManuallyDrop::new(v))
     }
 

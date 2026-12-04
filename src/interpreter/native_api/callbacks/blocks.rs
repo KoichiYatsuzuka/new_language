@@ -57,10 +57,8 @@ pub(super) extern "C" fn ar_attr_blocks(parent_h: i64, n: i32, reqs: *const Attr
             let Some((idx, _)) = inst.ic_slot(packed, || debug_field_name(r.name, r.name_len as i32)) else {
                 continue;
             };
-            if let Some(v) = inst.field_ref(idx) {
-                if let Value::Instance(child) = &*v {
-                    *slot = instance_block(child, r.desc, r.class_cell);
-                }
+            if let Some(child) = inst.field_instance(idx) {
+                *slot = instance_block(child, r.desc, r.class_cell);
             }
         }
     })
@@ -205,9 +203,9 @@ pub(super) extern "C" fn ar_attr_block(
             return std::ptr::null_mut();
         };
         // インスタンスを持てるのは raw レイアウトでないクラスの slot だけ（raw レイアウトのフィールドは数値）
-        match inst.field_ref(idx).as_deref() {
-            Some(Value::Instance(child)) => instance_block(child, desc, class_cell),
-            _ => std::ptr::null_mut(),
+        match inst.field_instance(idx) {
+            Some(child) => instance_block(child, desc, class_cell),
+            None => std::ptr::null_mut(),
         }
     })
 }

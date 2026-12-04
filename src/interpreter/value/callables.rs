@@ -642,6 +642,10 @@ pub struct ClassValue {
     /// Some のときインスタンスは `INST_HAS_RAW_LAYOUT` で生成され、フィールドは
     /// `InstanceData.raw` の C ABI レイアウト領域に格納される。
     pub raw_layout: Option<Rc<RawLayout>>,
+    /// raw レイアウトを持たないクラスの欄の並び（フィールドごとの種類と位置・object_memory_plan.md 2-6 の ⅲ）。宣言の型が数・`str`・
+    /// `list` / `dict`・Arrow のクラスのフィールドは型ごとの大きさの欄（8 / 16 バイト）、ほかは `Value`（32 バイト）。
+    /// 空なら全部のフィールドが `Value` の欄（組み込みのクラスなど・`SlotDesc::value_at`）。
+    pub slot_descs: Rc<[super::SlotDesc]>,
     /// cpp のヘッダの構造体で `raw_layout` を持たない（ポインタのフィールドがある）もののとき、C のレイアウト（`Ok`）か
     /// 配列を展開できない理由（`Err`）。`Ptr[構造体].to_list()` が使う（ffi_value_exchange_plan.md 7-14）。ほかのクラスは `None`。
     /// ⚠ `Arc`（非同期タスクへ送るクラスの写しと共有しても参照カウントが壊れない・中身は読むだけ）。
@@ -775,6 +779,7 @@ impl ClassValue {
             new_type_base: None,
             is_exception: false,
             raw_layout: None,
+            slot_descs: Rc::from(Vec::new()),
             c_struct: None,
             instance_name: None,
             module_name: None,
@@ -988,6 +993,7 @@ impl ClassValue {
             is_exception: self.is_exception,
             // ⚠ `Rc<RawLayout>` も作り直す（7-26）。`c_struct` は `Arc` なので共有してよい（中身は読むだけ）
             raw_layout: self.raw_layout.as_ref().map(|l| Rc::new((**l).clone())),
+            slot_descs: Rc::from(&*self.slot_descs),
             c_struct: self.c_struct.clone(),
             instance_name: self.instance_name.clone(),
             // ⚠ `Rc` をスレッドへ持ち出さない（#15）。

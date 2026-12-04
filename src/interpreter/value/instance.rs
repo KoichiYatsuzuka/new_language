@@ -239,19 +239,176 @@ impl RawLayout {
 pub struct InstanceData {
     pub class: Rc<ClassValue>,
     block: std::ptr::NonNull<u64>,
-    words: usize,
-    /// 塊の中の欄（`Value`）の数（下位 32 bit）と、接頭部の前の bit の並びの語の数（上位 32 bit）
-    counts: usize,
+    /// 塊の語の数（下位 32 bit）・欄の数（bit 32〜47）・接頭部の前の bit の並びの語の数（bit 48〜63）
+    sizes: u64,
+    /// クラスの欄の並び（[`ClassValue::slot_descs`] の先頭・空なら null）。クラスを引かずに欄の位置を求める（2-6 の ⅲ。`class` が
+    /// 並びを生かしている）
+    descs: *const SlotDesc,
 }
 
-/// raw レイアウトを持たないクラスのフィールドの欄（塊の中・数はクラスで決まり、作った後で増減しない）。初期化したかは語 2
-/// （48 番目から先は接頭部の前の bit の並び）、可変かは接頭部の前の bit の並びが持つ（2-6 の ⅱ）。未初期化の欄は `Value::None`。
-/// ⚠ 2-3〜2-6 の ⅰ は `Option<(Value, bool)>`（40 バイト）だった。番地（8 バイト）・札つきの 16 バイトに縮めるのは 2-6 の ⅲ。
-type FieldSlot = Value;
+/// raw レイアウトを持たないクラスのフィールドの欄の種類（object_memory_plan.md 2-6 の ⅲ）。欄は塊の先頭の語の直後に、クラスの
+/// [`ClassValue::slot_descs`] の並びで置く。初期化したかは語 2（48 番目から先は接頭部の前の bit の並び）、可変かは接頭部の前の bit の
+/// 並び（2-6 の ⅱ）。⚠ 未初期化の欄の中身は 0 のまま（読まない・捨てない）。
+/// ⚠ 2-3〜2-6 の ⅰ は全部の欄が `Option<(Value, bool)>`（40 バイト）、2-6 の ⅱ は `Value`（32 バイト）だった。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SlotKind {
+    /// どの値も入る欄（`Value`・32 バイト）。型の決まらない欄の札つきの 16 バイト（D-13）はまだ。
+    Val = 0,
+    /// `float`（`f64`）
+    F64 = 1,
+    /// `int`（`i64`）
+    I64 = 2,
+    /// `bool`（0 / 1 の語）
+    Bool = 3,
+    /// `str`（今の 16 バイトの文字列・D-11 の 8 バイトは 3-6）
+    Str = 4,
+    /// `list[T]`（`ListRef`・8 バイトの番地）
+    List = 5,
+    /// `dict[K, V]`（`DictRef`・8 バイトの番地）
+    Dict = 6,
+    /// Arrow の利用者のクラス（`InstRef`・8 バイトの番地）
+    Inst = 7,
+}
 
-/// 欄 1 つの語の数（塊の中で 8 バイト境界に並べる）。
-const SLOT_WORDS: usize = std::mem::size_of::<FieldSlot>() / 8;
-const _: () = assert!(std::mem::size_of::<FieldSlot>() % 8 == 0 && std::mem::align_of::<FieldSlot>() <= 8);
+impl SlotKind {
+    /// 欄の語の数。
+    #[inline(always)]
+    pub const fn words(self) -> usize {
+        match self {
+            SlotKind::Val => 4,
+            SlotKind::Str => 2,
+            _ => 1,
+        }
+    }
+}
+
+const _: () = assert!(std::mem::size_of::<Value>() == 32 && std::mem::size_of::<crate::shared_text::SharedText>() == 16);
+const _: () = assert!(std::mem::size_of::<InstRef>() == 8 && std::mem::size_of::<ListRef>() == 8 && std::mem::size_of::<DictRef>() == 8);
+
+/// フィールド 1 つの欄（種類と、欄の並びの先頭からの語の位置）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlotDesc {
+    pub kind: SlotKind,
+    pub word: u32,
+}
+
+impl SlotDesc {
+    /// 欄の並びを持たないクラス（全部が `Value` の欄）のフィールド `idx` の欄。
+    #[inline(always)]
+    pub const fn value_at(idx: usize) -> SlotDesc {
+        SlotDesc { kind: SlotKind::Val, word: (idx * 4) as u32 }
+    }
+
+    /// クラスのフィールドの型の印（`field_tags` / `field_checks`）から欄の並びを決める。全部が `Value` の欄なら空（[`Self::value_at`]）。
+    /// `is_arrow_class`: クラス名が Arrow の利用者のクラスか（その欄には `Value::Instance` しか入らない）。
+    ///
+    /// 例: `SlotDesc::for_fields(&[TypeTag::Float, TypeTag::Str], &[FieldCheck::None, FieldCheck::None], |_| false)`
+    pub fn for_fields(
+        tags: &[crate::vm::op::TypeTag],
+        checks: &[FieldCheck],
+        is_arrow_class: impl Fn(&str) -> bool,
+    ) -> Rc<[SlotDesc]> {
+        use crate::type_check::InferredType;
+        use crate::vm::op::TypeTag;
+        let mut word = 0usize;
+        let descs: Vec<SlotDesc> = tags
+            .iter()
+            .zip(checks)
+            .map(|(tag, check)| {
+                let kind = match (tag, check) {
+                    (TypeTag::Float, _) => SlotKind::F64,
+                    (TypeTag::Int, _) => SlotKind::I64,
+                    (TypeTag::Bool, _) => SlotKind::Bool,
+                    (TypeTag::Str, _) => SlotKind::Str,
+                    (TypeTag::Other, FieldCheck::Typed(t)) if matches!(**t, InferredType::ListOf(_)) => SlotKind::List,
+                    (TypeTag::Other, FieldCheck::Typed(t)) if matches!(**t, InferredType::DictOf(..)) => SlotKind::Dict,
+                    (TypeTag::Other, FieldCheck::Class(n)) if is_arrow_class(n) => SlotKind::Inst,
+                    _ => SlotKind::Val,
+                };
+                let d = SlotDesc { kind, word: word as u32 };
+                word += kind.words();
+                d
+            })
+            .collect();
+        if descs.iter().all(|d| d.kind == SlotKind::Val) {
+            return Rc::from(Vec::new());
+        }
+        Rc::from(descs)
+    }
+}
+
+/// クラス `class` の欄の並びの語の数。
+fn slot_words_of(class: &ClassValue) -> usize {
+    match class.slot_descs.last() {
+        Some(d) => d.word as usize + d.kind.words(),
+        None => class.field_count * 4,
+    }
+}
+
+/// 欄 `p`（種類 `kind`）の値を捨てる（数は何もしない）。
+///
+/// # Safety
+/// `p` は初期化済みの欄（`kind` の値が入っている）で、この後で読まない・捨てないこと。
+#[inline]
+unsafe fn drop_slot(p: *mut u64, kind: SlotKind) {
+    // SAFETY: 呼ぶ側の約束
+    unsafe {
+        match kind {
+            SlotKind::Val => std::ptr::drop_in_place(p as *mut Value),
+            SlotKind::Str => std::ptr::drop_in_place(p as *mut crate::shared_text::SharedText),
+            SlotKind::List => std::ptr::drop_in_place(p as *mut ListRef),
+            SlotKind::Dict => std::ptr::drop_in_place(p as *mut DictRef),
+            SlotKind::Inst => std::ptr::drop_in_place(p as *mut InstRef),
+            SlotKind::F64 | SlotKind::I64 | SlotKind::Bool => {}
+        }
+    }
+}
+
+/// 空の欄 `p`（種類 `kind`）に `v` を置く。欄に入らない種類の値なら置かずに `v` を返す（`int` は `float` の欄に昇格して入る）。
+///
+/// # Safety
+/// `p` は空の欄（未初期化か、中身を捨てた）であること。
+#[inline]
+unsafe fn write_slot(p: *mut u64, kind: SlotKind, v: Value) -> Result<(), Value> {
+    // SAFETY: 呼ぶ側の約束（欄は `kind` の大きさで、8 バイト境界）
+    unsafe {
+        match (kind, v) {
+            (SlotKind::Val, v) => std::ptr::write(p as *mut Value, v),
+            (SlotKind::F64, Value::Float(f)) => *(p as *mut f64) = f,
+            (SlotKind::F64, Value::Int(n)) => *(p as *mut f64) = n as f64,
+            (SlotKind::I64, Value::Int(n)) => *(p as *mut i64) = n,
+            (SlotKind::Bool, Value::Bool(b)) => *p = b as u64,
+            (SlotKind::Str, Value::Str(s)) => std::ptr::write(p as *mut crate::shared_text::SharedText, s),
+            (SlotKind::List, Value::List(l)) => std::ptr::write(p as *mut ListRef, l),
+            (SlotKind::Dict, Value::Dict(d)) => std::ptr::write(p as *mut DictRef, d),
+            (SlotKind::Inst, Value::Instance(r)) => std::ptr::write(p as *mut InstRef, r),
+            (_, v) => return Err(v),
+        }
+    }
+    Ok(())
+}
+
+/// 欄 `p`（種類 `kind`・初期化済み）の値を、写さずに見せる（[`ElemRef`]）。
+///
+/// # Safety
+/// `p` は初期化済みの欄で、返した値を使い終わるまで書き換えないこと（`'a` はインスタンスの借用）。
+#[inline(always)]
+unsafe fn view_slot<'a>(p: *mut u64, kind: SlotKind) -> ElemRef<'a> {
+    // SAFETY: 呼ぶ側の約束。番地の欄は参照の数を足さずに値の形で見せる（捨てない・`ElemRef::view`）
+    unsafe {
+        match kind {
+            SlotKind::Val => ElemRef::Ref(&*(p as *const Value)),
+            SlotKind::F64 => ElemRef::num(Value::Float(*(p as *const f64))),
+            SlotKind::I64 => ElemRef::num(Value::Int(*(p as *const i64))),
+            SlotKind::Bool => ElemRef::view(Value::Bool(*p != 0)),
+            SlotKind::Str => ElemRef::view(Value::Str(std::ptr::read(p as *const crate::shared_text::SharedText))),
+            SlotKind::List => ElemRef::view(Value::List(std::ptr::read(p as *const ListRef))),
+            SlotKind::Dict => ElemRef::view(Value::Dict(std::ptr::read(p as *const DictRef))),
+            SlotKind::Inst => ElemRef::view(Value::Instance(std::ptr::read(p as *const InstRef))),
+        }
+    }
+}
 
 // 接頭部は 32 バイト（⚠ 64 ビットの対象だけ・wasm32 のフロントエンドも同じコードをビルドする）。フィールドの無い塊（3 語）と
 // 合わせて 56 バイト（2-2 より前は `Rc` の箱 64 バイトと塊の 2 回、2-3 より前は欄の並びも別の確保）
@@ -267,8 +424,13 @@ fn ext_words_for(slots: usize) -> usize {
 impl Drop for InstanceData {
     /// 塊の中の欄の値を捨てる（接頭部の `class` は自動で捨てる）。`InstRef` が最後の参照を捨てるときだけ呼ばれる。
     fn drop(&mut self) {
-        // SAFETY: 欄は `alloc` の `init` が全部書いた（未初期化の欄は `Value::None`）。これより後に読む者はいない
-        unsafe { std::ptr::drop_in_place(self.boxed_fields_mut() as *mut [FieldSlot]) }
+        for idx in 0..self.slots() {
+            if self.slot_initialized(idx) {
+                let d = self.slot_desc(idx);
+                // SAFETY: 初期化済みの欄。これより後に読む者はいない
+                unsafe { drop_slot(self.slot_ptr(d), d.kind) };
+            }
+        }
     }
 }
 
@@ -277,13 +439,12 @@ impl std::fmt::Debug for InstanceData {
     /// `Option<(値, 可変か)>` の形で出す。
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // ⚠ 欄の並びは `raw` に入れない（2-3 より前と同じく、`raw` は先頭の語と raw レイアウトのフィールドだけ）
-        let raw_words = self.words - self.slots() * SLOT_WORDS;
+        let raw_words = if self.slots() > 0 { block::HEAD_WORDS } else { self.words() };
         let mut raw = Vec::with_capacity(raw_words);
         raw.push(0u64);
         raw.extend((1..raw_words).map(|i| self.word(i)));
-        let boxed: Vec<Option<(&Value, bool)>> = (0..self.slots())
-            .map(|i| self.slot_initialized(i).then(|| (&self.boxed_fields()[i], self.mut_bit(i))))
-            .collect();
+        let boxed: Vec<Option<(Value, bool)>> =
+            (0..self.slots()).map(|i| self.field_ref(i).map(|v| (v.to_value(), self.mut_bit(i)))).collect();
         f.debug_struct("InstanceData").field("raw", &raw).field("class", &self.class).field("boxed_fields", &boxed).finish()
     }
 }
@@ -291,34 +452,75 @@ impl std::fmt::Debug for InstanceData {
 impl InstanceData {
     /// 接頭部の中身（[`InstRef`] の確保が使う）。
     pub(super) fn from_parts(class: Rc<ClassValue>, block: std::ptr::NonNull<u64>, words: usize, slots: usize, ext: usize) -> Self {
-        InstanceData { class, block, words, counts: slots | (ext << 32) }
+        assert!(words <= u32::MAX as usize && slots <= 0xFFFF && ext <= 0xFFFF, "an instance has too many fields");
+        let descs = if class.slot_descs.is_empty() { std::ptr::null() } else { class.slot_descs.as_ptr() };
+        InstanceData { class, block, sizes: words as u64 | (slots as u64) << 32 | (ext as u64) << 48, descs }
     }
 
     /// 塊の中の欄の数。
     #[inline(always)]
     fn slots(&self) -> usize {
-        self.counts & 0xFFFF_FFFF
+        ((self.sizes >> 32) & 0xFFFF) as usize
     }
 
     /// 接頭部の前の bit の並びの語の数。
     #[inline(always)]
     pub(super) fn ext_words(&self) -> usize {
-        self.counts >> 32
+        (self.sizes >> 48) as usize
     }
 
-    /// raw レイアウトを持たないクラスの欄の並び（raw レイアウトのクラスは空）。⚠ 未初期化の欄も `Value::None` として並ぶ
-    /// （初期化したかは [`Self::slot_initialized`]）。
+    /// フィールド `idx`（欄を持つクラス・範囲の内）の欄。
     #[inline(always)]
-    fn boxed_fields(&self) -> &[FieldSlot] {
-        // SAFETY: 欄は塊の先頭の語の直後に `slots` 個（`alloc` の `init` が全部書いた）。語 0 を含まない
-        unsafe { std::slice::from_raw_parts(self.block.as_ptr().add(block::HEAD_WORDS) as *const FieldSlot, self.slots()) }
+    fn slot_desc(&self, idx: usize) -> SlotDesc {
+        debug_assert!(idx < self.slots());
+        if self.descs.is_null() {
+            return SlotDesc::value_at(idx);
+        }
+        // SAFETY: 並びはクラスの欄の数（= `slots`）だけあり、`class` が生かしている。`idx` は範囲の内（呼ぶ側が確かめた）
+        unsafe { *self.descs.add(idx) }
     }
 
-    /// [`Self::boxed_fields`] を書くために。
+    /// 欄 `d` の番地（塊の中）。
     #[inline(always)]
-    fn boxed_fields_mut(&mut self) -> &mut [FieldSlot] {
-        // SAFETY: 同上（書くために借りているか作りたて）
-        unsafe { std::slice::from_raw_parts_mut(self.block.as_ptr().add(block::HEAD_WORDS) as *mut FieldSlot, self.slots()) }
+    fn slot_ptr(&self, d: SlotDesc) -> *mut u64 {
+        // SAFETY: 欄は塊の先頭の語の直後（`new_empty` がクラスの欄の並びの大きさで確保した）
+        unsafe { self.block.as_ptr().add(block::HEAD_WORDS + d.word as usize) }
+    }
+
+    /// 欄を持つクラスのフィールド `idx` に `val` を置く（初期化済みなら古い値を捨ててから）。欄に入らない種類の値なら置かずに
+    /// `val` を返す。初期化の印・可変の印も書く。
+    fn put_slot(&mut self, idx: usize, val: Value, mutable: bool) -> Result<(), Value> {
+        if idx >= self.slots() {
+            return Err(val);
+        }
+        let d = self.slot_desc(idx);
+        let p = self.slot_ptr(d);
+        if self.slot_initialized(idx) {
+            // 入るかを先に見る（入らない値で古い値を捨てない）
+            let fits = matches!(
+                (d.kind, &val),
+                (SlotKind::Val, _)
+                    | (SlotKind::F64, Value::Float(_) | Value::Int(_))
+                    | (SlotKind::I64, Value::Int(_))
+                    | (SlotKind::Bool, Value::Bool(_))
+                    | (SlotKind::Str, Value::Str(_))
+                    | (SlotKind::List, Value::List(_))
+                    | (SlotKind::Dict, Value::Dict(_))
+                    | (SlotKind::Inst, Value::Instance(_))
+            );
+            if !fits {
+                return Err(val);
+            }
+            // SAFETY: 初期化済みの欄の古い値を捨て、すぐ下で置き直す
+            unsafe { drop_slot(p, d.kind) };
+        }
+        // SAFETY: 空の欄（未初期化か、捨てた）
+        if let Err(v) = unsafe { write_slot(p, d.kind, val) } {
+            return Err(v);
+        }
+        self.mark_initialized(idx);
+        self.set_mut_bit(idx, mutable);
+        Ok(())
     }
 
     /// 接頭部の前の bit の並びの語 `w` の番地（語 0〜: 可変の印、その後ろ: 48 番目から先の初期化の印）。
@@ -368,13 +570,13 @@ impl InstanceData {
     /// 塊の語の数。
     #[inline]
     pub(super) fn words(&self) -> usize {
-        self.words
+        (self.sizes & 0xFFFF_FFFF) as usize
     }
 
     /// 塊の語 `i`（1 以上）。
     #[inline(always)]
     fn word(&self, i: usize) -> u64 {
-        debug_assert!(i >= 1 && i < self.words);
+        debug_assert!(i >= 1 && i < self.words());
         // SAFETY: 塊は同じ確保の中で `words` 語。語 0 は読まない
         unsafe { self.block.as_ptr().add(i).read() }
     }
@@ -382,7 +584,7 @@ impl InstanceData {
     /// 塊の語 `i`（1 以上）を書く。
     #[inline(always)]
     fn set_word(&mut self, i: usize, v: u64) {
-        debug_assert!(i >= 1 && i < self.words);
+        debug_assert!(i >= 1 && i < self.words());
         // SAFETY: 同上（書くために借りているか作りたて）
         unsafe { self.block.as_ptr().add(i).write(v) }
     }
@@ -406,20 +608,16 @@ impl InstanceData {
             | if class.raw_layout.is_some() { INST_HAS_RAW_LAYOUT } else { 0 };
         let (extra_words, slots) = match &class.raw_layout {
             Some(l) => (l.total_bytes.div_ceil(8), 0),
-            None => (class.field_count * SLOT_WORDS, class.field_count),
+            None => (slot_words_of(&class), class.field_count),
         };
         let cls = class.desc.addr() as u64;
         let fl = (flags >> block::FLAGS_DOWN) as u64;
-        // 語 1 から先（語 0 は `alloc` が書く）。bit の並びは 0（未初期化・不変）
+        // 語 1 から先（語 0 は `alloc` が書く）。bit の並びは 0（未初期化・不変）。欄は 0 のまま（未初期化の欄は読まない）
         InstRef::alloc(class, block::HEAD_WORDS + extra_words, slots, ext_words_for(slots), |b| {
-            // SAFETY: 塊は `HEAD_WORDS + extra_words` 語。欄は先頭の語の直後に `slots` 個
+            // SAFETY: 塊は `HEAD_WORDS + extra_words` 語
             unsafe {
                 b.add(block::CLASS_WORD).write(cls);
                 b.add(block::FLAGS_WORD).write(fl);
-                let s = b.add(block::HEAD_WORDS) as *mut FieldSlot;
-                for i in 0..slots {
-                    s.add(i).write(Value::None);
-                }
             }
         })
     }
@@ -428,17 +626,21 @@ impl InstanceData {
     /// 接頭部のクラスは `class`、初期化済みの欄の値は `map` で写す（未初期化の欄は `Value::None`）。深いコピー・スレッドへ送る写しが
     /// 使う（raw ブロックは POD なので写すだけ）。
     fn copy_of(src: &InstanceData, class: Rc<ClassValue>, mut map: impl FnMut(&Value) -> Value) -> NewInstance {
-        let (words, n, ext) = (src.words, src.slots(), src.ext_words());
-        let head_and_raw = words - n * SLOT_WORDS;
+        let (words, n, ext) = (src.words(), src.slots(), src.ext_words());
+        let head_and_raw = if n > 0 { block::HEAD_WORDS } else { words };
         let inst = InstRef::alloc(class, words, n, ext, |b| {
-            // SAFETY: `src` の塊の語 1 から先頭の語と raw フィールド（語 0 と欄は写さない）。欄は `n` 個を全部書く
-            // （`map` がパニックしたら、書きかけの塊は捨てずに漏らす: 欄の値を全部書く前に捨てると、中身の無い値を捨てる）
+            // SAFETY: `src` の塊の語 1 から先頭の語と raw フィールド（語 0 と欄は写さない）。初期化済みの欄を全部書く
+            // （`map` がパニックしたら、書きかけの塊は捨てずに漏らす: 印のある欄を全部書く前に捨てると、中身の無い値を捨てる）
             unsafe {
                 std::ptr::copy_nonoverlapping(src.block.as_ptr().add(1), b.add(1), head_and_raw - 1);
-                let s = b.add(block::HEAD_WORDS) as *mut FieldSlot;
                 for i in 0..n {
-                    let v = if src.slot_initialized(i) { map(&src.boxed_fields()[i]) } else { Value::None };
-                    s.add(i).write(v);
+                    if src.slot_initialized(i) {
+                        let d = src.slot_desc(i);
+                        let v = map(&view_slot(src.slot_ptr(d), d.kind));
+                        if write_slot(b.add(block::HEAD_WORDS + d.word as usize), d.kind, v).is_err() {
+                            panic!("copy_of: the copied value of field {i} does not fit its slot");
+                        }
+                    }
                 }
             }
         });
@@ -487,7 +689,7 @@ impl InstanceData {
     /// 塊の語 1 から先（クラスの記述・flags・raw フィールド）が `other` と同じか（テスト用の比較・欄を持たないクラス）。
     #[cfg(test)]
     pub(crate) fn same_block(&self, other: &InstanceData) -> bool {
-        self.slots() == 0 && other.slots() == 0 && self.words == other.words && (1..self.words).all(|i| self.word(i) == other.word(i))
+        self.slots() == 0 && other.slots() == 0 && self.words() == other.words() && (1..self.words()).all(|i| self.word(i) == other.word(i))
     }
 
     /// flags（`INST_*` の u32）。⚠ 初期化の印は含まない（[`Self::slot_initialized`]）。
@@ -517,7 +719,7 @@ impl InstanceData {
     /// raw レイアウトのフィールドのバイト数（欄を持つクラスは 0: 塊の後ろは欄の並びで、バイトとして見せない）。
     #[inline(always)]
     fn raw_len(&self) -> usize {
-        if self.slots() == 0 { (self.words - block::HEAD_WORDS) * 8 } else { 0 }
+        if self.slots() == 0 { (self.words() - block::HEAD_WORDS) * 8 } else { 0 }
     }
 
     /// raw フィールド領域（ヘッダ直後）へのバイトスライス。raw レイアウトを持たないクラスは空。
@@ -600,7 +802,7 @@ impl InstanceData {
                 RawWidth::F64 => Value::Float(f64::from_le_bytes(bytes[o..o + 8].try_into().unwrap())),
             })
         } else {
-            self.slot_initialized(idx).then(|| self.boxed_fields()[idx].clone())
+            self.field_ref(idx).map(|v| v.to_value())
         }
     }
 
@@ -609,7 +811,19 @@ impl InstanceData {
     pub(crate) fn with_field<R>(&self, idx: usize, f: impl FnOnce(&Value) -> R) -> Option<R> {
         match self.has_raw_layout() {
             true => self.field_value(idx).map(|v| f(&v)),
-            false => self.slot_initialized(idx).then(|| f(&self.boxed_fields()[idx])),
+            // 数の欄は値を作って渡す（見せる値を作らない・2-6 の ⅲ）
+            false => {
+                let (kind, p) = self.slot_at(idx)?;
+                // SAFETY: `slot_at` は初期化済みの欄（種類 `kind`）の番地を返す。値はこの借用の間だけ使う
+                Some(unsafe {
+                    match kind {
+                        SlotKind::F64 => f(&Value::Float(*(p as *const f64))),
+                        SlotKind::I64 => f(&Value::Int(*(p as *const i64))),
+                        SlotKind::Val => f(&*(p as *const Value)),
+                        kind => f(&view_slot(p, kind)),
+                    }
+                })
+            }
         }
     }
 
@@ -755,10 +969,7 @@ impl InstanceData {
                     return false;
                 }
             }
-            self.boxed_fields_mut()[idx] = val;
-            self.mark_initialized(idx);
-            self.set_mut_bit(idx, mutable);
-            true
+            self.put_slot(idx, val, mutable).is_ok()
         }
     }
 
@@ -768,10 +979,9 @@ impl InstanceData {
     pub fn store_field_trusted(&mut self, idx: usize, val: Value, mutable: bool) {
         if self.has_raw_layout() {
             self.store_field(idx, val, mutable);
-        } else if idx < self.slots() {
-            self.boxed_fields_mut()[idx] = val;
-            self.mark_initialized(idx);
-            self.set_mut_bit(idx, mutable);
+        } else {
+            // ⚠ 確かめなしでも、欄に入らない種類の値は置かない（呼ぶ側が欄の型そのものと分かっている値だけを渡す）
+            let _ = self.put_slot(idx, val, mutable);
         }
     }
 
@@ -794,10 +1004,39 @@ impl InstanceData {
         if self.has_raw_layout() {
             return self.field_value(idx).map(ElemRef::num);
         }
-        if !self.slot_initialized(idx) {
+        if !self.slot_initialized(idx) || idx >= self.slots() {
             return None;
         }
-        self.boxed_fields().get(idx).map(ElemRef::Ref)
+        let d = self.slot_desc(idx);
+        // SAFETY: 初期化済みの欄。返す値の寿命はこの借用
+        Some(unsafe { view_slot(self.slot_ptr(d), d.kind) })
+    }
+
+    /// raw レイアウトでないクラスの、初期化済みのフィールド `idx` の欄の種類と番地（VM が値を行き先へ直接置く速い道・
+    /// `vm::run::scalar_ops::write_field`）。未初期化・範囲の外・raw レイアウトのクラスは `None`。
+    /// ⚠ 番地は、次にインスタンスを書き換えるまで（読むだけ）。
+    #[inline(always)]
+    pub(crate) fn slot_at(&self, idx: usize) -> Option<(SlotKind, *mut u64)> {
+        if !self.slot_initialized(idx) || idx >= self.slots() {
+            return None;
+        }
+        let d = self.slot_desc(idx);
+        Some((d.kind, self.slot_ptr(d)))
+    }
+
+    /// raw レイアウトでないクラスの、初期化済みのフィールド `idx` がインスタンスなら、そのインスタンス（参照の数は足さない・
+    /// 生成コードへ子の塊の番地を渡す道 `ar_attr_block`）。
+    #[inline(always)]
+    pub(crate) fn field_instance(&self, idx: usize) -> Option<&InstRef> {
+        match self.slot_at(idx)? {
+            // SAFETY: 初期化済みの番地の欄。参照はこの借用の間だけ使う
+            (SlotKind::Inst, p) => Some(unsafe { &*(p as *const InstRef) }),
+            (SlotKind::Val, p) => match unsafe { &*(p as *const Value) } {
+                Value::Instance(r) => Some(r),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     /// 初期化済みのフィールドのうち、値として持つもの（raw レイアウトの数のフィールドは含まない: 中に何も持たないので、写すか・
@@ -806,7 +1045,7 @@ impl InstanceData {
     /// 例: `inst.held_values().all(|v| Interpreter::is_plain_scalar(&v))`
     #[inline]
     pub fn held_values(&self) -> impl Iterator<Item = ElemRef<'_>> + '_ {
-        self.boxed_fields().iter().enumerate().filter(|(i, _)| self.slot_initialized(*i)).map(|(_, v)| ElemRef::Ref(v))
+        (0..self.slots()).filter_map(move |i| self.field_ref(i))
     }
 
     /// インスタンスを凍らせる（不変の印を立て、全部のフィールドの可変の印を下ろす・`freeze` / `let` の束縛）。
@@ -847,9 +1086,19 @@ impl InstanceData {
         if !self.slot_initialized(idx) || (write && !self.mut_bit(idx)) {
             return None;
         }
-        match (float, self.boxed_fields_mut().get_mut(idx)?) {
-            (false, Value::Int(n)) => Some((n as *mut i64).cast()),
-            (true, Value::Float(f)) => Some((f as *mut f64).cast()),
+        if idx >= self.slots() {
+            return None;
+        }
+        let d = self.slot_desc(idx);
+        let p = self.slot_ptr(d);
+        match (float, d.kind) {
+            (true, SlotKind::F64) | (false, SlotKind::I64) => Some(p),
+            // SAFETY: 初期化済みの `Value` の欄
+            (_, SlotKind::Val) => match (float, unsafe { &mut *(p as *mut Value) }) {
+                (false, Value::Int(n)) => Some((n as *mut i64).cast()),
+                (true, Value::Float(f)) => Some((f as *mut f64).cast()),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -864,13 +1113,25 @@ impl InstanceData {
         if idx >= self.slots() || !self.slot_initialized(idx) || !self.mut_bit(idx) {
             return false;
         }
-        let old = &mut self.boxed_fields_mut()[idx];
-        // SAFETY: 呼ぶ側の約束（`src` は読める値の欄）
-        if std::mem::discriminant(old) != std::mem::discriminant(unsafe { &*src }) {
-            return false;
+        let d = self.slot_desc(idx);
+        let p = self.slot_ptr(d);
+        // SAFETY: 呼ぶ側の約束（`src` は読める何も持たない値の欄）。数の欄は同じ種類の数だけを書く
+        unsafe {
+            match (d.kind, &*src) {
+                (SlotKind::F64, Value::Float(f)) => *(p as *mut f64) = *f,
+                (SlotKind::I64, Value::Int(n)) => *(p as *mut i64) = *n,
+                (SlotKind::Bool, Value::Bool(b)) => *p = *b as u64,
+                (SlotKind::Val, v) => {
+                    let old = &mut *(p as *mut Value);
+                    if std::mem::discriminant(old) != std::mem::discriminant(v) {
+                        return false;
+                    }
+                    // 古い値は同じ種類の何も持たない値なので、捨てずに上書きしてよい（`scalar_ops::copy_plain` と同じ）
+                    std::ptr::copy_nonoverlapping(src.cast::<u8>(), (old as *mut Value).cast::<u8>(), 16);
+                }
+                _ => return false,
+            }
         }
-        // SAFETY: 古い値は同じ種類の何も持たない値なので、捨てずに上書きしてよい（`scalar_ops::copy_plain` と同じ）
-        unsafe { std::ptr::copy_nonoverlapping(src.cast::<u8>(), (old as *mut Value).cast::<u8>(), 16) };
         true
     }
 
@@ -880,10 +1141,7 @@ impl InstanceData {
         if idx >= self.slots() || self.slot_initialized(idx) {
             return Err(val);
         }
-        self.boxed_fields_mut()[idx] = val;
-        self.mark_initialized(idx);
-        self.set_mut_bit(idx, mutable);
-        Ok(())
+        self.put_slot(idx, val, mutable)
     }
 }
 
