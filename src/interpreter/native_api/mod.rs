@@ -552,7 +552,7 @@ pub fn try_dispatch_native_method(
     arg_vals: Vec<Value>,
 ) -> Option<Result<Value, String>> {
     let class = match &obj {
-        Value::Instance(rc) => rc.borrow().class.clone(),
+        Value::Instance(rc) => rc.borrow().class().clone(),
         _ => return None,
     };
     let (fn_ptr, globals) = lookup_native_method(class.desc, method_name)?;
@@ -607,7 +607,7 @@ pub fn try_dispatch_native_method_evaled(
     recv_mut: bool,
 ) -> Option<Result<Value, String>> {
     let class = match &obj {
-        Value::Instance(rc) => rc.borrow().class.clone(),
+        Value::Instance(rc) => rc.borrow().class().clone(),
         _ => return None,
     };
     let (fn_ptr, globals) = lookup_native_method(class.desc, method_name)?;

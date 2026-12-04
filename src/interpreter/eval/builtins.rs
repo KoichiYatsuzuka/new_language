@@ -1053,7 +1053,7 @@ impl Interpreter {
             return Ok(Value::Int(n));
         }
         let has_instance_len = match &val {
-            Value::Instance(inst_rc) => inst_rc.borrow().class.methods.contains_key("__len__"),
+            Value::Instance(inst_rc) => inst_rc.borrow().class().methods.contains_key("__len__"),
             _ => false,
         };
         if has_instance_len {

@@ -220,7 +220,8 @@ impl RawLayout {
 /// [`Self::new_empty`] / [`Self::from_c_bytes`] / [`Self::copy_of`] で、作りたてのインスタンス [`NewInstance`] を返す）。
 ///
 /// メンバー:
-/// - `class`（`Rc<ClassValue>`）: このインスタンスが属するクラスの定義（メソッド解決などに使用。スレッドごとの写し）
+/// - `prefix_class`（`Rc<ClassValue>`・private）: このインスタンスを作ったスレッドのクラスの定義。読むのは [`Self::class`]
+///   （共有中のインスタンスは、使うスレッドの写しを引く・object_memory_plan.md 2-10・`thread_classes`）
 /// - `block`（`NonNull<u64>`・private）: 塊の語 0 の番地（同じ確保の中・この構造体の直後）
 /// - `words`（`usize`・private）: 塊の語の数（[`block::HEAD_WORDS`] 以上）
 /// - `slots`（`usize`・private）: 塊の中の欄（[`FieldSlot`]）の数。raw レイアウトのクラスは 0
@@ -237,7 +238,9 @@ impl RawLayout {
 ///   同じコードをビルドする）。
 #[repr(C, align(8))]
 pub struct InstanceData {
-    pub class: Rc<ClassValue>,
+    /// ⚠ 共有中（D-2）のインスタンスでは、作ったスレッドのほかは読まない・数えない（[`Self::class`]）。捨てるときも、共有中なら
+    ///   参照を返さない（`Drop`: ほかのスレッドが作ったクラスの数に触らない・クラスは解放しない D-12 と同じ扱い）
+    prefix_class: std::mem::ManuallyDrop<Rc<ClassValue>>,
     block: std::ptr::NonNull<u64>,
     /// 塊の語の数（下位 32 bit）・欄の数（bit 32〜47）・接頭部の前の bit の並びの語の数（bit 48〜63）
     sizes: u64,
@@ -425,7 +428,9 @@ fn ext_words_for(slots: usize) -> usize {
 }
 
 impl Drop for InstanceData {
-    /// 塊の中の欄の値を捨てる（接頭部の `class` は自動で捨てる）。`InstRef` が最後の参照を捨てるときだけ呼ばれる。
+    /// 塊の中の欄の値と、接頭部のクラスの参照を捨てる。`InstRef` が最後の参照を捨てるときだけ呼ばれる。
+    /// ⚠ 共有中（D-2）のインスタンスのクラスの参照は返さない: 最後の参照を捨てるのは作ったスレッドとは限らず、そのクラスの参照の
+    ///   数は作ったスレッドだけが数える（object_memory_plan.md 2-10）。クラスはプロセスの終わりまで残る（D-12 と同じ）。
     fn drop(&mut self) {
         for idx in 0..self.slots() {
             if self.slot_initialized(idx) {
@@ -433,6 +438,10 @@ impl Drop for InstanceData {
                 // SAFETY: 初期化済みの欄。これより後に読む者はいない
                 unsafe { drop_slot(self.slot_ptr(d), d.kind) };
             }
+        }
+        if !self.is_shared() {
+            // SAFETY: 捨てるのはここだけで、これより後に読まない
+            unsafe { std::mem::ManuallyDrop::drop(&mut self.prefix_class) };
         }
     }
 }
@@ -448,7 +457,7 @@ impl std::fmt::Debug for InstanceData {
         raw.extend((1..raw_words).map(|i| self.word(i)));
         let boxed: Vec<Option<(Value, bool)>> =
             (0..self.slots()).map(|i| self.field_ref(i).map(|v| (v.to_value(), self.mut_bit(i)))).collect();
-        f.debug_struct("InstanceData").field("raw", &raw).field("class", &self.class).field("boxed_fields", &boxed).finish()
+        f.debug_struct("InstanceData").field("raw", &raw).field("class", self.class()).field("boxed_fields", &boxed).finish()
     }
 }
 
@@ -457,7 +466,60 @@ impl InstanceData {
     pub(super) fn from_parts(class: Rc<ClassValue>, block: std::ptr::NonNull<u64>, words: usize, slots: usize, ext: usize) -> Self {
         assert!(words <= u32::MAX as usize && slots <= 0xFFFF && ext <= 0xFFFF, "an instance has too many fields");
         let descs = if class.slot_descs.is_empty() { std::ptr::null() } else { class.slot_descs.as_ptr() };
-        InstanceData { class, block, sizes: words as u64 | (slots as u64) << 32 | (ext as u64) << 48, descs }
+        InstanceData {
+            prefix_class: std::mem::ManuallyDrop::new(class),
+            block,
+            sizes: words as u64 | (slots as u64) << 32 | (ext as u64) << 48,
+            descs,
+        }
+    }
+
+    /// このインスタンスのクラス（メソッドを引く・型を調べる）。共有中（D-2）のインスタンスは、このスレッドの写し
+    /// （`thread_classes::class_for_thread`・同じ記述を持つ）を返す: 作ったスレッドのクラスの参照の数・メソッドのキャッシュに
+    /// ほかのスレッドから触らない（object_memory_plan.md 2-10）。
+    ///
+    /// 例: `let cls = inst_rc.borrow().class().clone();`
+    #[inline(always)]
+    pub fn class(&self) -> &Rc<ClassValue> {
+        if self.is_shared() {
+            return super::thread_classes::class_for_thread(&self.prefix_class);
+        }
+        &self.prefix_class
+    }
+
+    /// このインスタンスのクラスの記述（型の判定・IC の照合）。[`Self::class`] と同じ記述だが、共有中かを見ずに接頭部のクラスから
+    /// 読む: 記述は作った後に変えない欄で、接頭部のクラスはインスタンスが生きている間は解放しない（共有中なら捨てない）。
+    ///
+    /// 例: `if inst.class_desc() == want { .. }`
+    #[inline(always)]
+    pub fn class_desc(&self) -> super::ClassPtr {
+        self.prefix_class.desc
+    }
+
+    /// 欄の並び（`field_index`・`raw_layout`・`field_mutability_vec`・`field_checks`・`field_count`）を読むためのクラス。
+    /// 共有中かを見ずに接頭部のクラスを返す: これらは作った後に変えない欄で、写しと同じ中身。⚠ 読むのは `Rc` / `Cell` /
+    /// `RefCell` を数えも書きもしない欄だけ（メソッド・`static mut`・キャッシュは [`Self::class`]）。
+    #[inline(always)]
+    fn shape(&self) -> &ClassValue {
+        &self.prefix_class
+    }
+
+    /// 接頭部 `prefix` のクラス（作ったスレッドのもの）を、借用を取らずに読む。共有中の印を立てる前（作ったスレッドの中）だけ
+    /// 使う（`InstRef::mark_shared` → `thread_classes::prepare_for_sharing`）。
+    ///
+    /// # Safety
+    /// `prefix` は生きているインスタンスの接頭部で、このスレッドだけが持つ（共有中でない）こと。返す参照はインスタンスより長く
+    /// 使わないこと。`prefix_class` は作った後に書かない欄なので、このスレッドが書く借用を持っていても読める。
+    #[inline]
+    pub(super) unsafe fn own_class_of<'a>(prefix: *const InstanceData) -> &'a Rc<ClassValue> {
+        // SAFETY: 呼ぶ側の約束。欄の番地から読む（接頭部全体への参照は作らない）
+        unsafe { &*std::ptr::addr_of!((*prefix).prefix_class).cast::<Rc<ClassValue>>() }
+    }
+
+    /// 共有中の印（D-2）が立っているか（塊の語 0 を読む）。
+    #[inline(always)]
+    fn is_shared(&self) -> bool {
+        super::inst_ref::mgmt::load(self.block.as_ptr()) & super::inst_ref::mgmt::SHARED != 0
     }
 
     /// 塊の中の欄の数。
@@ -771,12 +833,12 @@ impl InstanceData {
         packed: u64,
         name: impl FnOnce() -> &'n str,
     ) -> Option<(usize, u8)> {
-        let (idx, access) = crate::ast::AttrCache::probe(packed, self.class.desc.ic_key())?;
+        let (idx, access) = crate::ast::AttrCache::probe(packed, self.class_desc().ic_key())?;
         debug_assert_eq!(
-            self.class.field_index.get(name()).copied(),
+            self.shape().field_index.get(name()).copied(),
             Some(idx),
             "attr IC slot mismatch on class {:?}",
-            self.class.desc
+            self.class_desc()
         );
         Some((idx, access))
     }
@@ -787,7 +849,7 @@ impl InstanceData {
             if !self.slot_initialized(idx) {
                 return None;
             }
-            let layout = self.class.raw_layout.as_ref()?;
+            let layout = self.shape().raw_layout.as_ref()?;
             let desc = layout.fields.get(idx)?;
             let bytes = self.raw_bytes();
             let o = desc.byte_offset;
@@ -839,7 +901,7 @@ impl InstanceData {
             if self.flags() & INST_IMMUTABLE != 0 {
                 return Some(false);
             }
-            Some(self.class.field_mutability_vec.get(idx).copied().unwrap_or(true))
+            Some(self.shape().field_mutability_vec.get(idx).copied().unwrap_or(true))
         } else {
             self.slot_initialized(idx).then(|| self.mut_bit(idx))
         }
@@ -850,7 +912,7 @@ impl InstanceData {
     pub fn store_field(&mut self, idx: usize, val: Value, mutable: bool) -> bool {
         if self.has_raw_layout() {
             // 記述子（`Copy`）だけを写す（並びの `Rc` を写さない・copy_alloc_speed_plan.md 7-10）
-            let Some(desc) = self.class.raw_layout.as_ref().and_then(|l| l.fields.get(idx).copied()) else { return false };
+            let Some(desc) = self.shape().raw_layout.as_ref().and_then(|l| l.fields.get(idx).copied()) else { return false };
             let o = desc.byte_offset;
             {
                 let bytes = self.raw_bytes_mut();
@@ -901,7 +963,7 @@ impl InstanceData {
             //    `Any` は通す — 誤検知で正しいコードを落とすより取りこぼす方へ倒す
             //    （`ffi_boundary` の「保守的側」と同じ方針）。
             let tag = self
-                .class
+                .class()
                 .field_tags
                 .get(idx)
                 .copied()
@@ -943,27 +1005,27 @@ impl InstanceData {
             // ⚠ **判定するのは値が `Value::Instance` のときだけ。** `CsObject`・
             //    ネイティブハンドル・`None` などは判定材料が無いので通す（取りこぼす方へ倒す）。
             if let Value::Instance(v_rc) = &val {
-                let ok = match self.class.field_checks.get(idx) {
+                let ok = match self.shape().field_checks.get(idx) {
                     // ⚠ Arrow はクラス継承を許さない（trait だけが base）ので基本は完全一致。
                     //   ⚠ ただし `Exception` の欄はすべての例外を受ける（`ClassValue::is_a`・10-19）。
                     Some(FieldCheck::Class(expected)) => {
                         let vb = v_rc.borrow();
-                        vb.class.is_a(expected)
+                        vb.class().is_a(expected)
                             // new_type ラッパは基底名でも受ける（`new_type M: Dog` を Dog へ）。
-                            || vb.class.new_type_base.as_deref() == Some(&**expected)
+                            || vb.class().new_type_base.as_deref() == Some(&**expected)
                     }
                     // trait 型は実装クラスを受ける（自身が同名のこともある）。
                     Some(FieldCheck::Trait(expected)) => {
                         let vb = v_rc.borrow();
-                        vb.class.name.as_str() == &**expected
-                            || vb.class.bases.iter().any(|b| b.as_str() == &**expected)
+                        vb.class().name.as_str() == &**expected
+                            || vb.class().bases.iter().any(|b| b.as_str() == &**expected)
                     }
                     // protocol は**構造的**に見る（必須メンバーが全て在るか）。
                     Some(FieldCheck::Protocol(req)) => {
                         let vb = v_rc.borrow();
                         req.iter().all(|m| {
-                            vb.class.field_index.contains_key(m.as_str())
-                                || vb.class.methods.contains_key(m)
+                            vb.class().field_index.contains_key(m.as_str())
+                                || vb.class().methods.contains_key(m)
                         })
                     }
                     _ => true,
@@ -991,7 +1053,7 @@ impl InstanceData {
     /// フィールドスロット総数。
     #[inline]
     pub fn field_count(&self) -> usize {
-        self.class.field_count
+        self.shape().field_count
     }
 
     // ── フィールドを読み書きする入口（object_memory_plan.md 2-6 の ⅰ）──────────────────────────────────────────────
@@ -1066,7 +1128,7 @@ impl InstanceData {
     pub fn unfreeze_fields(&mut self) {
         let unfrozen = self.flags() & !INST_IMMUTABLE;
         self.set_flags(unfrozen);
-        let class = self.class.clone();
+        let class = self.class().clone();
         for idx in 0..self.slots() {
             if self.slot_initialized(idx) {
                 self.set_mut_bit(idx, class.field_mutability_vec.get(idx).copied().unwrap_or(true));
@@ -1077,7 +1139,7 @@ impl InstanceData {
     /// `src` と同じ塊（クラスの記述・flags・raw フィールド）で、フィールドの値を `map` で写した新しいインスタンス（可変の印は
     /// `src` と同じ）。接頭部のクラスは `class`。深いコピー・スレッドへ送る写しが使う。
     ///
-    /// 例: `InstanceData::copy_mapped(&inst, inst.class.clone(), Interpreter::deep_copy_elem)`
+    /// 例: `InstanceData::copy_mapped(&inst, inst.class().clone(), Interpreter::deep_copy_elem)`
     pub fn copy_mapped(src: &InstanceData, class: Rc<ClassValue>, map: impl FnMut(&Value) -> Value) -> NewInstance {
         Self::copy_of(src, class, map)
     }

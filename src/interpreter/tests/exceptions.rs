@@ -10,9 +10,9 @@ fn test_raise_uncaught_reaches_caller() {
     let raised = run_exc("raise ValueError(\"oops\")\n").unwrap();
     let raised = raised.expect("expected a raised exception");
     if let Value::Instance(inst) = &raised.exception {
-        assert_eq!(inst.borrow().class.name, "ValueError");
+        assert_eq!(inst.borrow().class().name, "ValueError");
         let b = inst.borrow();
-        let msg = b.class.field_index.get("message").and_then(|&idx| {
+        let msg = b.class().field_index.get("message").and_then(|&idx| {
             match b.field_value(idx) {
                 Some(Value::Str(s)) => Some(s),
                 _ => None,
@@ -56,7 +56,7 @@ fn test_try_except_does_not_catch_different_type() {
     );
     if let Some(r) = raised {
         if let Value::Instance(inst) = &r.exception {
-            assert_eq!(inst.borrow().class.name, "TypeError");
+            assert_eq!(inst.borrow().class().name, "TypeError");
         }
     }
 }
@@ -448,7 +448,7 @@ fn test_bridge_error_strings_become_exceptions() {
     ] {
         let raised = interp.make_internal_raised_error(msg).unwrap_or_else(|| panic!("not an exception: {msg}"));
         match &raised.exception {
-            Value::Instance(i) => assert_eq!(i.borrow().class.name, class, "{msg}"),
+            Value::Instance(i) => assert_eq!(i.borrow().class().name, class, "{msg}"),
             other => panic!("{msg}: expected an exception instance, got {other:?}"),
         }
     }
@@ -486,7 +486,7 @@ fn test_error_args_are_used_only_for_the_same_message() {
     let args_of = |interp: &mut Interpreter, msg: &str| -> String {
         let raised = interp.make_internal_raised_error(msg).expect("an exception");
         let Value::Instance(i) = &raised.exception else { panic!("{msg}") };
-        let idx = i.borrow().class.field_index["args"];
+        let idx = i.borrow().class().field_index["args"];
         let args = i.borrow().field_value(idx).expect("args");
         interp.display_repr(&args)
     };

@@ -175,7 +175,7 @@ fn raw_field_img(inst: &crate::interpreter::value::InstanceData, idx: usize) -> 
     if !inst.slot_initialized(idx) {
         return None;
     }
-    let desc = inst.class.raw_layout.as_ref()?.fields.get(idx)?;
+    let desc = inst.class().raw_layout.as_ref()?.fields.get(idx)?;
     let bytes = inst.raw_bytes();
     let o = desc.byte_offset;
     Some(match desc.width {

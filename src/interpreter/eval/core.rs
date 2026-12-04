@@ -31,7 +31,7 @@ impl Interpreter {
         // 名前が同じ別のクラス（モジュールの `V` と本体の `V`・known_bugs.md #30）。クラスの名前は修飾しない（利用者の決定）
         // ので、`expected `V`, got `V`` だけでは分からない。どこで定義したクラスかを添える。
         let same_name_note = match &val {
-            Value::Instance(inst) if actual == outer => match inst.borrow().class.module_name.as_deref() {
+            Value::Instance(inst) if actual == outer => match inst.borrow().class().module_name.as_deref() {
                 Some(m) => format!(" (another class of the same name, defined in module `{m}`)"),
                 None => " (another class of the same name, defined in the main program)".to_string(),
             },
@@ -473,14 +473,14 @@ impl Interpreter {
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
                 let key = format!("{}::{}", trait_name, attr);
-                if let Some(&idx) = inst.class.field_index.get(&key) {
+                if let Some(&idx) = inst.class().field_index.get(&key) {
                     if let Some(v) = inst.field_value(idx) {
                         return Ok(v);
                     }
                 }
                 Err(format!(
                     "AttributeError: trait field '{trait_name}::{attr}' not found on '{}'",
-                    inst.class.name
+                    inst.class().name
                 ))
             }
             _ => Err("AttributeError: cannot access trait field on non-instance".to_string()),
@@ -509,7 +509,7 @@ impl Interpreter {
                 if access == crate::ast::AttrCache::PUBLIC {
                     return Ok(v);
                 }
-                let cls = inst.class.clone();
+                let cls = inst.class().clone();
                 drop(inst);
                 self.check_access_level(&cls, access, attr)?;
                 return Ok(v);

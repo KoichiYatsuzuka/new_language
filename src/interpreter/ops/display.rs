@@ -59,7 +59,7 @@ impl Interpreter {
                     return format!("<built-in method {name} of {} object at 0x{addr:x}>", self.type_name(&b.receiver));
                 }
                 let owner = match &b.receiver {
-                    Value::Instance(i) => i.borrow().class.name.clone(),
+                    Value::Instance(i) => i.borrow().class().name.clone(),
                     other => self.type_name(other).to_string(),
                 };
                 format!("<bound method {owner}.{} of {}>", fn_rc.name, self.display_repr(&b.receiver))
@@ -83,7 +83,7 @@ impl Interpreter {
             Value::Instance(i) => {
                 let inst = i.borrow();
                 // 唯一の値の名前（`Ellipsis` / `NotImplemented`・タスク 6-11 / 6-12）。`str` も `repr` も同じ（CPython と同じ）。
-                match inst.class.builtin {
+                match inst.class().builtin {
                     crate::interpreter::BuiltinClass::Ellipsis => return "Ellipsis".to_string(),
                     crate::interpreter::BuiltinClass::NotImplemented => return "NotImplemented".to_string(),
                     crate::interpreter::BuiltinClass::Ordinary | crate::interpreter::BuiltinClass::Object => {}
@@ -91,10 +91,10 @@ impl Interpreter {
                 // 例外はメッセージ（Python の `str(e)` と同じ）。⚠ 以前は `<ValueError object at 0x…>` で、アドレスが
                 //   実行のたびに変わった（ffi_value_exchange_plan.md 7-3）。メッセージが無い（`ValueError()`）ときは空文字列。
                 // 組み込みの例外の階層（`GeneratorExit` も）は `message` に CPython の `str(e)` が入れてある（タスク 4-2）。
-                if Self::in_exception_hierarchy(&inst.class) || inst.class.is_a("Exception") {
+                if Self::in_exception_hierarchy(&inst.class()) || inst.class().is_a("Exception") {
                     return exception_message(&inst).map(|m| self.display(&m)).unwrap_or_default();
                 }
-                let class_name = inst.class.name.clone();
+                let class_name = inst.class().name.clone();
                 let addr = i.addr();
                 format!("<{} object at 0x{:x}>", class_name, addr)
             }
@@ -250,19 +250,19 @@ impl Interpreter {
             }
             Value::Dict(_) | Value::Tuple(_) | Value::Slice(_) => self.display(val),
             // 組み込みの例外の階層は CPython の `repr(e)`（`ValueError('a', 1)`・タスク 4-2）。
-            Value::Instance(i) if Self::in_exception_hierarchy(&i.borrow().class) => {
+            Value::Instance(i) if Self::in_exception_hierarchy(&i.borrow().class()) => {
                 let inst = i.borrow();
                 let parts: Vec<String> = match Self::exc_args_of(&inst) {
                     Some(Value::Tuple(t)) => t.values.iter().map(|v| self.display_repr(&v)).collect(),
                     _ => Vec::new(),
                 };
-                format!("{}({})", inst.class.name, parts.join(", "))
+                format!("{}({})", inst.class().name, parts.join(", "))
             }
             // 利用者の例外は `MyError('bad value')`（7-3）。メッセージが無ければ `MyError()`
-            Value::Instance(i) if i.borrow().class.is_a("Exception") => {
+            Value::Instance(i) if i.borrow().class().is_a("Exception") => {
                 let inst = i.borrow();
                 let message = exception_message(&inst).map(|m| self.display_repr(&m)).unwrap_or_default();
-                format!("{}({message})", inst.class.name)
+                format!("{}({message})", inst.class().name)
             }
             // CPython の物は CPython の `repr`（`print` / `str` の `display` は `str`）
             #[cfg(feature = "native")]
@@ -337,14 +337,14 @@ impl Interpreter {
             }
             // インスタンス: new_type_base または __repr__ を優先して使用
             Value::Instance(inst_rc) => {
-                let class = inst_rc.borrow().class.clone();
+                let class = inst_rc.borrow().class().clone();
 
                 // new_type でプリミティブを基底とする場合: ClassName(repr_of_value)
                 if let Some(ref base) = class.new_type_base {
                     if matches!(base.as_str(), "int" | "float" | "str" | "bool" | "uint") {
                         let inner_val = {
                             let b = inst_rc.borrow();
-                            b.class.field_index.get("value").and_then(|&idx| b.field_value(idx))
+                            b.class().field_index.get("value").and_then(|&idx| b.field_value(idx))
                         };
                         if let Some(v) = inner_val {
                             let inner = self.repr_val(&v)?;
@@ -386,7 +386,7 @@ impl Interpreter {
 
 /// 例外のメッセージ（`message` 欄・7-3）。まだ入っていなければ `None`。
 fn exception_message(inst: &crate::interpreter::InstanceData) -> Option<Value> {
-    let idx = *inst.class.field_index.get("message")?;
+    let idx = *inst.class().field_index.get("message")?;
     inst.field_value(idx)
 }
 

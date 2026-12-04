@@ -1026,7 +1026,7 @@ fn new_instance_makes_only_instances_of_the_described_synthesized_init() {
     let h = call("V2", &tv, &[0, 1], &mut cells, &mut out);
     assert!(h >= 3 && !out.is_null());
     let Value::Instance(rc) = clone_value_at(h) else { panic!("not an instance") };
-    let id1 = rc.borrow().class.desc.addr() as u64;
+    let id1 = rc.borrow().class_desc().addr() as u64;
     assert_eq!(cells, (id1, id1));
     assert_eq!(rc.block_ptr(), out);
     // 塊の語 1 はクラスの記述の番地、語 2 は flags（object_memory_plan.md 2-1）
@@ -1679,7 +1679,7 @@ fn enum_members_are_remembered_per_interpreter() {
         interp
     };
     let class_of = |h: i64| match clone_value_at(h) {
-        Value::Instance(i) => i.borrow().class.desc,
+        Value::Instance(i) => i.borrow().class_desc(),
         other => panic!("{other:?}"),
     };
     let mut cells = [0u64; 4];

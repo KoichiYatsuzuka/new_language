@@ -449,7 +449,7 @@ impl Value {
             Value::Instance(rc) => {
                 let b = rc.borrow();
                 // raw ブロックは POD なので写すだけ（クラスの記述・flags・raw フィールドすべて保持。写したクラスも同じ記述）
-                Value::Instance(InstRef::new(InstanceData::copy_mapped(&b, Rc::new(b.class.deep_clone()), |v| v.deep_clone())))
+                Value::Instance(InstRef::new(InstanceData::copy_mapped(&b, Rc::new(b.class().deep_clone()), |v| v.deep_clone())))
             }
             Value::Function(rc) => Value::Function(Rc::new(FnValue {
                 native: Default::default(),

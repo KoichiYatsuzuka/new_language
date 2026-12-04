@@ -359,7 +359,7 @@ impl Interpreter {
             let f = self.vm_frames.last().expect("above the floor");
             // 受け手の無い段は、メソッドの中で定義した関数なら定義したときのクラスを持つ（`CallFrame::self_val`）
             return match &f.self_val {
-                Some(Value::Instance(inst)) => Some(inst.borrow().class.clone()),
+                Some(Value::Instance(inst)) => Some(inst.borrow().class().clone()),
                 Some(Value::Class(c)) => Some(Rc::clone(c)),
                 _ => None,
             };

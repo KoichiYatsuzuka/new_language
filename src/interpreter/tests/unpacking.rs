@@ -611,11 +611,11 @@ fn test_cast_primitive_to_new_type_int() {
     let val = run_get(src, "x");
     if let Value::Instance(rc) = val {
         let b = rc.borrow();
-        let inner = b.class.field_index.get("value").and_then(|&idx| {
+        let inner = b.class().field_index.get("value").and_then(|&idx| {
             b.field_value(idx)
         });
         assert!(matches!(inner, Some(Value::Int(4))));
-        assert_eq!(b.class.name, "MyInt");
+        assert_eq!(b.class().name, "MyInt");
     } else {
         panic!("expected Instance, got {:?}", val);
     }
@@ -628,11 +628,11 @@ fn test_cast_primitive_to_new_type_float() {
     let val = run_get(src, "m");
     if let Value::Instance(rc) = val {
         let b = rc.borrow();
-        let inner = b.class.field_index.get("value").and_then(|&idx| {
+        let inner = b.class().field_index.get("value").and_then(|&idx| {
             b.field_value(idx)
         });
         assert!(matches!(inner, Some(Value::Float(f)) if (f - 2.5).abs() < 1e-10));
-        assert_eq!(b.class.name, "Meters");
+        assert_eq!(b.class().name, "Meters");
     } else {
         panic!("expected Instance");
     }
@@ -663,8 +663,8 @@ fn test_cast_cross_new_type_same_base() {
     let val = run_get(src, "a");
     if let Value::Instance(rc) = val {
         let b = rc.borrow();
-        assert_eq!(b.class.name, "YourInt");
-        let inner = b.class.field_index.get("value").and_then(|&idx| {
+        assert_eq!(b.class().name, "YourInt");
+        let inner = b.class().field_index.get("value").and_then(|&idx| {
             b.field_value(idx)
         });
         assert!(

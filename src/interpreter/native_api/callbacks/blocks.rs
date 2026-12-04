@@ -259,7 +259,7 @@ fn instance_block(
     let Ok(inst) = (unsafe { rc.try_borrow_unguarded() }) else { return std::ptr::null_mut() };
     // ⚠ クラスは `inst.class` の記述で見る。塊の先頭の語の番号で見る形を試すと k1 が 0.94x になった（`class` は
     //   どのインスタンスでも同じで速い記憶にあるが、塊はインスタンスごとの行で、ここでその行を待つことになる・7-22）
-    let want = direct_cell_value(inst.class.desc);
+    let want = direct_cell_value(inst.class_desc());
     if cell.load(Ordering::Relaxed) != want && !fill_direct_cell(inst, desc, cell, want) {
         return std::ptr::null_mut();
     }
@@ -279,7 +279,7 @@ fn fill_direct_cell(
 ) -> bool {
     // SAFETY: `desc` は生成コードが DLL の中に置いた表
     let Some((name, fields)) = (unsafe { read_direct_desc(desc) }) else { return false };
-    if !inst.class.matches_direct_desc(name, &fields) {
+    if !inst.class().matches_direct_desc(name, &fields) {
         return false;
     }
     cell.store(want, std::sync::atomic::Ordering::Relaxed);

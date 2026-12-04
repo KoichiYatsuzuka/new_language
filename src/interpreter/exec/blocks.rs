@@ -101,7 +101,7 @@ impl Interpreter {
             }
             Value::Class(cls) => self.instantiate_evaled(cls, evaled),
             Value::Instance(ref inst_rc) => {
-                let class = inst_rc.borrow().class.clone();
+                let class = inst_rc.borrow().class().clone();
                 let overloads =
                     self.lookup_method_in_class(&class, "__call__")
                         .ok_or_else(|| {

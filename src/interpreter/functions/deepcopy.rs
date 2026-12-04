@@ -46,7 +46,7 @@ impl Interpreter {
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
                 // raw ブロックは POD なので写すだけ（flags・raw フィールドすべて保持）。欄は写しながら新しい塊へ置く
-                Value::Instance(InstRef::new(InstanceData::copy_mapped(&inst, inst.class.clone(), Self::deep_copy_elem)))
+                Value::Instance(InstRef::new(InstanceData::copy_mapped(&inst, inst.class().clone(), Self::deep_copy_elem)))
             }
             Value::Dict(d) => {
                 let new_dict = Self::dict_copy_with(&d.borrow(), Self::deep_copy_value);
@@ -159,7 +159,7 @@ impl Interpreter {
             Value::Instance(inst_rc) if Self::shares_instance(&inst_rc) => Value::Instance(inst_rc),
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
-                let class = inst.class.clone();
+                let class = inst.class().clone();
                 // フリーズを解除した新鮮なコピー: INST_IMMUTABLE を除いた既存フラグを継承し、フィールドの可変の印をクラスの
                 // 宣言から戻す（raw クラスの可変性は field_mutability_vec + フラグで表すので、フラグを下ろすだけで戻る）
                 let mut new_inst = InstanceData::copy_mapped(&inst, class, |v| Self::deep_copy_unfrozen(v.clone()));
@@ -250,7 +250,7 @@ impl Interpreter {
     /// 違いは見えない。写すと別の物になり、番兵として働かない（フィールドに入れた `object()` が `is` で偽になる）。
     /// ⚠ スレッドへ送る複製（`Value::deep_clone`）は `Rc` を共有できないので、ここを通らず作り直す。
     fn shares_instance(inst: &InstRef) -> bool {
-        match inst.borrow().class.builtin {
+        match inst.borrow().class().builtin {
             crate::interpreter::BuiltinClass::Ordinary => false,
             crate::interpreter::BuiltinClass::Object
             | crate::interpreter::BuiltinClass::Ellipsis

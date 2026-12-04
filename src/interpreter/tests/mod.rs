@@ -377,7 +377,7 @@ mod a_axis_invariants {
         for (name, var) in scope.iter() {
             let is_enum = matches!(var.get_value(), crate::interpreter::Value::Class(c)
                 if c.class_vars.values().any(|m| matches!(m, crate::interpreter::Value::Instance(i)
-                    if i.borrow().class.enum_of.as_deref() == Some(name.as_str()))));
+                    if i.borrow().class().enum_of.as_deref() == Some(name.as_str()))));
             if !is_enum {
                 continue;
             }

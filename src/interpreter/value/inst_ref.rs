@@ -338,8 +338,16 @@ impl InstRef {
     }
 
     /// 共有中の bit を立てる（D-2・2-7）。新しく立てたら真。
+    /// 立てる前に、クラスをほかのスレッドが引けるようにする（object_memory_plan.md 2-10・`thread_classes`: 共有中のインスタンスの
+    /// クラスは、使うスレッドの写しを引く）。
     #[inline]
     pub(crate) fn mark_shared(&self) -> bool {
+        if self.word() & mgmt::SHARED != 0 {
+            return false;
+        }
+        // SAFETY: まだ共有中でないので、このスレッドだけが持つ。クラスの欄は作った後に書かない
+        let class = unsafe { InstanceData::own_class_of(self.prefix()) };
+        super::thread_classes::prepare_for_sharing(class);
         mgmt::mark(self.block.as_ptr())
     }
 

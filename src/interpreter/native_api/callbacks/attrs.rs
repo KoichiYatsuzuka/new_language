@@ -148,7 +148,7 @@ pub(super) fn assign_number_ic_hit(obj_h: i64, name_ptr: *const u8, name_len: i3
             let Some((idx, _)) = inst.ic_slot(packed, || debug_field_name(name_ptr, name_len)) else {
                 return false;
             };
-            let is_mutable = inst.class.field_mutability_vec.get(idx).copied().unwrap_or(true);
+            let is_mutable = inst.class().field_mutability_vec.get(idx).copied().unwrap_or(true);
             // 複製の診断（`copy_stats`）は今までの道と同じ数え方にする（格納の入口を 1 回・写していない）
             crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &val, true);
             // SAFETY: セルが埋まっている箇所の名前は、埋める前に `native_str` が UTF-8 として検査した（`site_name` と同じ）

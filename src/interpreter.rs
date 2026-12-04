@@ -1379,8 +1379,8 @@ impl Interpreter {
         match &raised.exception {
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
-                let class_name = inst.class.name.clone();
-                let message = inst.class.field_index.get("message").and_then(|&idx| {
+                let class_name = inst.class().name.clone();
+                let message = inst.class().field_index.get("message").and_then(|&idx| {
                     inst.field_value(idx).map(|v| match v {
                         Value::Str(s) => s.to_string(),
                         Value::Int(n) => n.to_string(),

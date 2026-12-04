@@ -100,17 +100,17 @@ impl Interpreter {
                 // タスク 6-11 / 6-12）。
                 // ⚠ `hash_into` の同じ分岐（アドレス・種類でハッシュする）と対になっている。
                 use crate::interpreter::BuiltinClass as B;
-                match (a_borrow.class.builtin, b_borrow.class.builtin) {
+                match (a_borrow.class().builtin, b_borrow.class().builtin) {
                     (B::Ordinary, B::Ordinary) => {}
                     (B::Ellipsis, B::Ellipsis) | (B::NotImplemented, B::NotImplemented) => return Ok(true),
                     (B::Object | B::Ellipsis | B::NotImplemented, _)
                     | (_, B::Object | B::Ellipsis | B::NotImplemented) => return Ok(false),
                 }
-                if a_borrow.class.enum_of.is_some() && a_borrow.class.enum_of == b_borrow.class.enum_of {
-                    let slot = |inst: &crate::interpreter::InstanceData| inst.class.field_index.get("value").copied();
+                if a_borrow.class().enum_of.is_some() && a_borrow.class().enum_of == b_borrow.class().enum_of {
+                    let slot = |inst: &crate::interpreter::InstanceData| inst.class().field_index.get("value").copied();
                     let a_slot = slot(&a_borrow);
                     // 同じクラスなら同じ欄（2-16）
-                    let b_slot = if a_borrow.class.desc == b_borrow.class.desc { a_slot } else { slot(&b_borrow) };
+                    let b_slot = if a_borrow.class_desc() == b_borrow.class_desc() { a_slot } else { slot(&b_borrow) };
                     let value = |inst: &crate::interpreter::InstanceData, slot: Option<usize>| slot.and_then(|i| inst.field_value(i));
                     match (value(&a_borrow, a_slot), value(&b_borrow, b_slot)) {
                         (Some(va), Some(vb)) => Self::values_eq_at(&va, &vb, d)?,
@@ -118,7 +118,7 @@ impl Interpreter {
                     }
                 } else {
                     // 構造的等値: 同じクラス名かつ全スロットが等値
-                    if a_borrow.class.name != b_borrow.class.name
+                    if a_borrow.class().name != b_borrow.class().name
                         || a_borrow.field_count() != b_borrow.field_count()
                     {
                         return Ok(false);
@@ -489,7 +489,7 @@ impl Interpreter {
     /// ⚠ `__eq__` は `==` 演算子と同じ手順で探す（左が `NotImplemented` を返せば右の `__eq__`、最後は同一性・
     ///   タスク 6-12）。答えは真偽で読む（CPython の `PyObject_RichCompareBool`）。
     pub(crate) fn values_eq_dyn(&mut self, a: &Value, b: &Value) -> Result<bool, String> {
-        let has_eq = |v: &Value| matches!(v, Value::Instance(i) if i.borrow().class.methods.contains_key("__eq__"));
+        let has_eq = |v: &Value| matches!(v, Value::Instance(i) if i.borrow().class().methods.contains_key("__eq__"));
         if has_eq(a) || has_eq(b) {
             let r = self.apply_binop_dyn(&crate::ast::BinOp::Eq, a.clone(), b.clone())?;
             return self.eval_truthy(&r);
@@ -505,7 +505,7 @@ impl Interpreter {
     ///    がまれに落ち、`test_dict_keys_stay_strict_across_seeds` は必ず落ちた）。
     pub(crate) fn values_eq_key(&mut self, a: &Value, b: &Value) -> Result<bool, String> {
         if let Value::Instance(inst) = a {
-            if inst.borrow().class.methods.contains_key("__eq__") {
+            if inst.borrow().class().methods.contains_key("__eq__") {
                 return self.values_eq_dyn(a, b);
             }
         }
@@ -550,7 +550,7 @@ impl Interpreter {
             // 唯一の値（`Ellipsis`・タスク 6-11）は種類が同じなら同じ物（スレッドへ送った複製は別の `Rc` になる）。
             (Value::Instance(a), Value::Instance(b)) => {
                 crate::interpreter::InstRef::ptr_eq(a, b) || {
-                    let (ka, kb) = (a.borrow().class.builtin, b.borrow().class.builtin);
+                    let (ka, kb) = (a.borrow().class().builtin, b.borrow().class().builtin);
                     ka == kb && Self::is_singleton_kind(ka)
                 }
             }
@@ -580,7 +580,7 @@ impl Interpreter {
     /// `NotImplemented`（演算子メソッドが「答えない」と返した値・タスク 6-12）か。
     pub(crate) fn is_not_implemented(v: &Value) -> bool {
         matches!(v, Value::Instance(i)
-            if i.borrow().class.builtin == crate::interpreter::BuiltinClass::NotImplemented)
+            if i.borrow().class().builtin == crate::interpreter::BuiltinClass::NotImplemented)
     }
 }
 

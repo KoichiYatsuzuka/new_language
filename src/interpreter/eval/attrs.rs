@@ -166,7 +166,7 @@ impl Interpreter {
     pub(crate) fn descriptor_kind(v: &Value) -> Option<bool> {
         let Value::Instance(i) = v else { return None };
         let inst = i.borrow();
-        let methods = &inst.class.methods;
+        let methods = &inst.class().methods;
         methods
             .contains_key("__get__")
             .then(|| methods.contains_key("__set__") || methods.contains_key("__delete__"))
@@ -182,7 +182,7 @@ impl Interpreter {
     /// CPython と同じ `AttributeError: __set__`。
     fn descriptor_set(&mut self, desc: Value, instance: Value, value: Value) -> Result<(), String> {
         let has_set =
-            matches!(&desc, Value::Instance(d) if d.borrow().class.methods.contains_key("__set__"));
+            matches!(&desc, Value::Instance(d) if d.borrow().class().methods.contains_key("__set__"));
         if !has_set {
             return Err("AttributeError: __set__".to_string());
         }
@@ -254,7 +254,7 @@ impl Interpreter {
         match &obj {
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
-                let cls = inst.class.clone();
+                let cls = inst.class().clone();
                 // ① クラス側のデータディスクリプタ（property など）はフィールドより先（タスク 1-12）。
                 if let Some(desc) = Self::class_level_value(&cls, attr) {
                     if Self::descriptor_kind(&desc) == Some(true) {
@@ -602,7 +602,7 @@ impl Interpreter {
         let val = self.copy_for_store(val);
         match obj {
             Value::Instance(inst_rc) => {
-                let inst_class = inst_rc.borrow().class.clone();
+                let inst_class = inst_rc.borrow().class().clone();
                 // クラス側のデータディスクリプタは `__set__`（`attr_assign_evaled` と同じ・タスク 1-12）。
                 if let Some(desc) = Self::class_level_value(&inst_class, attr) {
                     if Self::descriptor_kind(&desc) == Some(true) {
@@ -698,13 +698,13 @@ impl Interpreter {
             if let Some(idx) = hit {
                 let mut inst = inst_rc.borrow_mut();
                 // 埋めるときに名前の表と一致することを確かめてある（下の `fill`）
-                let is_mutable = inst.class.field_mutability_vec.get(idx).copied().unwrap_or(true);
+                let is_mutable = inst.class().field_mutability_vec.get(idx).copied().unwrap_or(true);
                 return Self::store_field_checked(&mut inst, idx, attr, rhs, is_mutable);
             }
         }
         match obj {
             Value::Instance(inst_rc) => {
-                let inst_class = inst_rc.borrow().class.clone();
+                let inst_class = inst_rc.borrow().class().clone();
                 // クラス側のデータディスクリプタへの代入は `__set__(obj, v)`（property の setter・タスク 1-12）。
                 // `static mut` の書き換え・フィールドより先（CPython の `object.__setattr__` と同じ）。
                 // 非データディスクリプタ（`__get__` だけ）と同じ名前のフィールドがあれば、代入はフィールドへ
@@ -757,7 +757,7 @@ impl Interpreter {
                     return Err(Self::no_field_to_assign(&inst_class, attr));
                 };
                 let mut inst = inst_rc.borrow_mut();
-                let is_mutable = inst.class.field_mutability.get(attr).copied().unwrap_or(true);
+                let is_mutable = inst.class().field_mutability.get(attr).copied().unwrap_or(true);
                 Self::store_field_checked(&mut inst, idx, attr, rhs, is_mutable)?;
                 // IC を埋めるのは public のふつうのフィールドで、slot の可変性（命中経路が引く）が名前の表と
                 // 一致するときだけ（組み込みの例外クラスは slot の表だけが `false`）。
@@ -942,7 +942,7 @@ impl Interpreter {
                 Value::Instance(inst_rc) => {
                     // Trait fields are stored with a namespaced key "TraitName::field"
                     let key = format!("{}::{}", trait_name, attr);
-                    let inst_class = inst_rc.borrow().class.clone();
+                    let inst_class = inst_rc.borrow().class().clone();
                     // アクセス制御チェック（トレイトフィールドのキーで検索）
                     self.check_member_access(&inst_class, &key, attr)?;
                     let Some(&idx) = inst_class.field_index.get(&key) else {

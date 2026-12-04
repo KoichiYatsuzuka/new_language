@@ -25,7 +25,7 @@ impl Interpreter {
             Value::Instance(rc) => rc.clone(),
             _ => return None,
         };
-        let class = first_rc.borrow().class.clone();
+        let class = first_rc.borrow().class().clone();
         let class_name = class.name.clone();
 
         let layout = {
@@ -40,7 +40,7 @@ impl Interpreter {
                 _ => return None,
             };
             let inst = inst_rc.borrow();
-            if inst.class.name != class_name { return None; }
+            if inst.class().name != class_name { return None; }
             Self::write_flat_instance(&inst, &layout.fields, &mut data)?;
         }
 
@@ -61,7 +61,7 @@ impl Interpreter {
         class: Rc<ClassValue>,
     ) -> Option<crate::interpreter::value::FlatLayout> {
         // Build (slot_idx, name, ty) triples from the field_index map + field slots
-        let mut flds_idx: Vec<(usize, String, crate::interpreter::value::FlatFieldTy)> = inst.class.field_index
+        let mut flds_idx: Vec<(usize, String, crate::interpreter::value::FlatFieldTy)> = inst.class().field_index
             .iter()
             .filter(|(k, _)| !k.contains("::"))  // skip qualified aliases
             .filter_map(|(name, &idx)| {
@@ -71,7 +71,7 @@ impl Interpreter {
             })
             .collect::<Vec<_>>();
         // Return None if any field is not flat-convertible (already filtered via filter_map, so check emptiness)
-        if inst.class.field_count > 0 && flds_idx.len() != inst.class.field_index.iter().filter(|(k, _)| !k.contains("::")).count() {
+        if inst.class().field_count > 0 && flds_idx.len() != inst.class().field_index.iter().filter(|(k, _)| !k.contains("::")).count() {
             return None;
         }
         if flds_idx.is_empty() { return None; }
@@ -95,7 +95,7 @@ impl Interpreter {
             Value::Float(_) => Some(crate::interpreter::value::FlatFieldTy::Float),
             Value::Instance(rc) => {
                 let inst = rc.borrow();
-                let sub = Self::build_flat_layout_from_instance(&inst, inst.class.clone())?;
+                let sub = Self::build_flat_layout_from_instance(&inst, inst.class().clone())?;
                 Some(crate::interpreter::value::FlatFieldTy::Struct(Rc::new(sub)))
             }
             _ => None,
@@ -109,7 +109,7 @@ impl Interpreter {
         data: &mut Vec<u8>,
     ) -> Option<()> {
         for (field_name, field_ty) in layout_fields {
-            let &idx = inst.class.field_index.get(field_name.as_str())?;
+            let &idx = inst.class().field_index.get(field_name.as_str())?;
             let val = inst.field_value(idx)?;
             match (field_ty, &val) {
                 (crate::interpreter::value::FlatFieldTy::Int, Value::Int(n)) => {
@@ -120,7 +120,7 @@ impl Interpreter {
                 }
                 (crate::interpreter::value::FlatFieldTy::Struct(sub_layout), Value::Instance(rc)) => {
                     let sub = rc.borrow();
-                    if sub.class.name != sub_layout.class_name { return None; }
+                    if sub.class().name != sub_layout.class_name { return None; }
                     Self::write_flat_instance(&sub, &sub_layout.fields, data)?;
                 }
                 _ => return None,
@@ -136,7 +136,7 @@ impl Interpreter {
     /// 容器の要素のインスタンスを、容器を借りたままその場で不変にする。`__freeze__` を持つクラスのインスタンスがあれば、何もせずに
     /// 偽（フックは利用者のコードで、同じ容器に触りうるので、呼ぶ側が中身を写してから回す）。
     fn freeze_elements<'v>(items: impl Iterator<Item = &'v Value> + Clone) -> bool {
-        let hooked = |v: &Value| matches!(v, Value::Instance(i) if i.borrow().class.has_freeze_method());
+        let hooked = |v: &Value| matches!(v, Value::Instance(i) if i.borrow().class().has_freeze_method());
         if items.clone().any(hooked) {
             return false;
         }
@@ -213,7 +213,7 @@ impl Interpreter {
             // `__freeze__` を持たないクラス（ほとんど）は名前で引かない（クラスごとの印・7-1）
             let hooked = {
                 let inst = inst_rc.borrow();
-                inst.class.has_freeze_method().then(|| inst.class.clone())
+                inst.class().has_freeze_method().then(|| inst.class().clone())
             };
             if let Some(overloads) = hooked.and_then(|class| self.lookup_method_in_class(&class, "__freeze__")) {
                 if overloads.len() == 1 {

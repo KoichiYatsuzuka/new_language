@@ -584,13 +584,13 @@ fn call_method_common(
 
     // Native dispatch: check NATIVE_METHODS table first.
     if let Value::Instance(ref inst_rc) = obj {
-        let native = crate::interpreter::native_api::lookup_native_method(inst_rc.borrow().class.desc, name);
+        let native = crate::interpreter::native_api::lookup_native_method(inst_rc.borrow().class_desc(), name);
         let fn_ptr = native.map(|(ptr, _)| ptr);
         // 値渡しの複製（mask があるとき）に要る呼ばれた側の仮引数の可変性。オーバーロードがあれば
         // どれが呼ばれるか分からないので、ネイティブへ直行せずインタープリタの振り分けへ回す。
         let callee_params: Option<Vec<bool>> = match (mut_mask, fn_ptr) {
             (Some(_), Some(_)) => {
-                let cls = inst_rc.borrow().class.clone();
+                let cls = inst_rc.borrow().class().clone();
                 match cls.methods.get(name) {
                     Some(ov) if ov.len() == 1 => Some(ov[0].params.iter().map(|p| p.mutable).collect()),
                     _ => None,
@@ -601,7 +601,7 @@ fn call_method_common(
         // ⚠ 個数が宣言と合わない（既定値を省いた・1-11）呼び出しはインタープリタの振り分けへ回す（宣言どおりに束縛
         //   する）。生成した `_tl` は渡された個数を見ずに仮引数の数だけ読むので、直行すると引数の配列の外を読む。
         let arity_ok = {
-            let cls = inst_rc.borrow().class.clone();
+            let cls = inst_rc.borrow().class().clone();
             match cls.methods.get(name) {
                 Some(ov) if ov.len() == 1 => ov[0].params.len() == n_args as usize + 1,
                 _ => false,
@@ -677,7 +677,7 @@ fn call_method_common(
                 return TL_NONE;
             }
             let Some((_, globals)) = native else { unreachable!("`ptr` comes from `native`") };
-            let class = inst_rc.borrow().class.clone();
+            let class = inst_rc.borrow().class().clone();
             let prev = unsafe { &mut *interp_ptr }.enter_native_method(globals, class);
             let r = unsafe {
                 let func: unsafe extern "C" fn(*const i64, i32) -> i64 = std::mem::transmute(ptr);

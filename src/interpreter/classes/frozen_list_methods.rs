@@ -48,10 +48,10 @@ impl Interpreter {
                 match item {
                     Value::Instance(inst_rc) => {
                         let inst = inst_rc.borrow();
-                        if inst.class.name != layout.class_name {
+                        if inst.class().name != layout.class_name {
                             return Err(format!(
                                 "TypeError: fixed_list.append(): expected instance of '{}', got '{}'",
-                                layout.class_name, inst.class.name
+                                layout.class_name, inst.class().name
                             ));
                         }
                         let mut st = state.borrow_mut();

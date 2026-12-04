@@ -18,8 +18,8 @@ fn test_enum_member_access_value() {
     let val = run_get(src, "x");
     if let Value::Instance(inst_rc) = val {
         let inst = inst_rc.borrow();
-        assert_eq!(inst.class.name, "Color");
-        let &idx = inst.class.field_index.get("value").unwrap();
+        assert_eq!(inst.class().name, "Color");
+        let &idx = inst.class().field_index.get("value").unwrap();
         let v = inst.field_value(idx).unwrap();
         assert!(matches!(v, Value::Int(0)));
     } else {
@@ -36,7 +36,7 @@ fn test_enum_auto_numbering() {
         let val = run_get(src, var);
         if let Value::Instance(inst_rc) = val {
             let inst = inst_rc.borrow();
-            let &idx = inst.class.field_index.get("value").unwrap();
+            let &idx = inst.class().field_index.get("value").unwrap();
             let v = inst.field_value(idx).unwrap();
             if let Value::Int(n) = v {
                 assert_eq!(n, expected);
@@ -57,7 +57,7 @@ fn test_enum_explicit_value() {
     let c = run_get(src, "xc");
     if let Value::Instance(inst_rc) = b {
         let inst = inst_rc.borrow();
-        let &idx = inst.class.field_index.get("value").unwrap();
+        let &idx = inst.class().field_index.get("value").unwrap();
         let v = inst.field_value(idx).unwrap();
         if let Value::Int(n) = v {
             assert_eq!(n, 5);
@@ -70,7 +70,7 @@ fn test_enum_explicit_value() {
     // c は b=5 の次なので 6
     if let Value::Instance(inst_rc) = c {
         let inst = inst_rc.borrow();
-        let &idx = inst.class.field_index.get("value").unwrap();
+        let &idx = inst.class().field_index.get("value").unwrap();
         let v = inst.field_value(idx).unwrap();
         if let Value::Int(n) = v {
             assert_eq!(n, 6);
@@ -121,8 +121,8 @@ fn test_enum_member_class_is_the_enum() {
     let val = run_get(src, "x");
     if let Value::Instance(inst_rc) = val {
         let inst = inst_rc.borrow();
-        assert_eq!(inst.class.name, "Color");
-        assert_eq!(inst.class.enum_of.as_deref(), Some("Color"));
+        assert_eq!(inst.class().name, "Color");
+        assert_eq!(inst.class().enum_of.as_deref(), Some("Color"));
     } else {
         panic!("expected Instance");
     }

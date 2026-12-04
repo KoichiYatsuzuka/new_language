@@ -99,7 +99,7 @@ impl Interpreter {
                 UnaryOp::Not => None,
             };
             if let Some(m) = method_name {
-                if inst_rc.borrow().class.methods.contains_key(m) {
+                if inst_rc.borrow().class().methods.contains_key(m) {
                     return self.eval_method_call_evaled(val, m, vec![]);
                 }
             }
@@ -160,7 +160,7 @@ impl Interpreter {
                 return Ok(Value::Bool(found == matches!(op, BinOp::In)));
             }
             if let Value::Instance(ref inst_rc) = lv {
-                let has_eq = inst_rc.borrow().class.methods.contains_key("__eq__");
+                let has_eq = inst_rc.borrow().class().methods.contains_key("__eq__");
                 if has_eq {
                     if let Some(items) = self.membership_items(&rv) {
                         let found = self.contains_eq_dyn(&items, &lv)?;
@@ -198,7 +198,7 @@ impl Interpreter {
     fn percent_rhs_is_mapping(rv: &Value) -> bool {
         match rv {
             Value::List(_) | Value::FrozenList { .. } | Value::Dict(_) | Value::Bytes(_) => true,
-            Value::Instance(inst) => inst.borrow().class.methods.contains_key("__getitem__"),
+            Value::Instance(inst) => inst.borrow().class().methods.contains_key("__getitem__"),
             Value::PyObject(h) => crate::interpreter::py_interop::py_getattr(h, "__getitem__").is_ok(),
             _ => false,
         }
@@ -222,13 +222,13 @@ impl Interpreter {
     fn binop_by_dunders(&mut self, op: &BinOp, lv: &Value, rv: &Value) -> Result<Option<Value>, String> {
         // 等値は、どちらのクラスも演算子のメソッドを持たなければ、今までの規則（中身・同一性）へ（名前の表を引かない・2-16）
         if let BinOp::Eq | BinOp::NotEq = op {
-            let has = |v: &Value| matches!(v, Value::Instance(i) if i.borrow().class.has_operator_method());
+            let has = |v: &Value| matches!(v, Value::Instance(i) if i.borrow().class().has_operator_method());
             if !has(lv) && !has(rv) {
                 return Ok(None);
             }
         }
         let class_of = |v: &Value| match v {
-            Value::Instance(i) => Some(i.borrow().class.clone()),
+            Value::Instance(i) => Some(i.borrow().class().clone()),
             _ => None,
         };
         let (lcls, rcls) = (class_of(lv), class_of(rv));
@@ -284,7 +284,8 @@ impl Interpreter {
     fn call_op_dunder(&mut self, recv: &Value, m: &str, arg: &Value, ne: bool) -> Result<Value, String> {
         let (has_m, has_eq) = match recv {
             Value::Instance(i) => {
-                let methods = &i.borrow().class.methods;
+                let inst = i.borrow();
+                let methods = &inst.class().methods;
                 (methods.contains_key(m), methods.contains_key("__eq__"))
             }
             _ => (false, false),
@@ -307,7 +308,7 @@ impl Interpreter {
     /// `unsupported operand type(s) for +: ..`（左が str / list / tuple の `+` / `*` は列の文言）。
     fn binop_declined(&self, op: &BinOp, lv: &Value, rv: &Value) -> Result<Value, String> {
         let name = |v: &Value| match v {
-            Value::Instance(i) => i.borrow().class.name.clone(),
+            Value::Instance(i) => i.borrow().class().name.clone(),
             other => self.type_name(other).to_string(),
         };
         let seq = |v: &Value| match v {
@@ -383,7 +384,7 @@ impl Interpreter {
             return crate::interpreter::py_interop::py_truthy(h);
         }
         if let Value::Instance(inst_rc) = val {
-            if inst_rc.borrow().class.methods.contains_key("__bool__") {
+            if inst_rc.borrow().class().methods.contains_key("__bool__") {
                 let result = self.eval_method_call_evaled(val.clone(), "__bool__", vec![])?;
                 return match result {
                     Value::Bool(b) => Ok(b),
@@ -399,7 +400,7 @@ impl Interpreter {
 
     /// 例外のインスタンスの `args`（組み込みの例外の階層だけが持つ・タスク 4-2）。
     pub(crate) fn exc_args_of(inst: &crate::interpreter::InstanceData) -> Option<Value> {
-        inst.class.field_index.get("args").and_then(|&idx| inst.field_value(idx))
+        inst.class().field_index.get("args").and_then(|&idx| inst.field_value(idx))
     }
 
     /// `str(x)` / `print(x)` の文字列（CPython の `str`）。
@@ -413,8 +414,8 @@ impl Interpreter {
             Value::Instance(inst_rc) => {
                 let (has_str, is_exc) = {
                     let inst = inst_rc.borrow();
-                    let is_exc = Self::in_exception_hierarchy(&inst.class) || inst.class.is_a("Exception");
-                    (inst.class.methods.contains_key("__str__"), is_exc)
+                    let is_exc = Self::in_exception_hierarchy(&inst.class()) || inst.class().is_a("Exception");
+                    (inst.class().methods.contains_key("__str__"), is_exc)
                 };
                 if has_str {
                     let result = self.eval_method_call_evaled(val.clone(), "__str__", vec![])?;

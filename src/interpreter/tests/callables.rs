@@ -518,7 +518,7 @@ fn test_deep_clone_does_not_share_method_body_rc() {
     let original = interp.get_val("c").expect("c must exist");
     let cloned = original.deep_clone();
     let (ca, cb) = match (&original, &cloned) {
-        (V::Instance(a), V::Instance(b)) => (a.borrow().class.clone(), b.borrow().class.clone()),
+        (V::Instance(a), V::Instance(b)) => (a.borrow().class().clone(), b.borrow().class().clone()),
         _ => panic!("expected Value::Instance on both sides"),
     };
     let mut checked = 0;

@@ -227,7 +227,7 @@ impl Interpreter {
         let freezes = mode == BindCopy::CopyFreeze;
         match value {
             Value::Instance(rc) => {
-                if !Self::is_unshared(value, 1) || (freezes && rc.borrow().class.has_freeze_method()) {
+                if !Self::is_unshared(value, 1) || (freezes && rc.borrow().class().has_freeze_method()) {
                     return false;
                 }
                 if freezes {

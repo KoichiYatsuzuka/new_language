@@ -435,7 +435,7 @@ pub fn resolve_typed_ptr_arg(
     // 3. インスタンスの raw レイアウトが対象 `layout` と構造的に完全一致 → ゼロコピー。
     //    フィールドの領域（`raw_bytes()`・ヘッダの後ろの `block::FIELDS_OFFSET` から）が C 構造体先頭。
     if inst.has_raw_layout() {
-        if let Some(inst_layout) = inst.class.raw_layout.as_ref() {
+        if let Some(inst_layout) = inst.class().raw_layout.as_ref() {
             if raw_layouts_compatible(inst_layout, layout) {
                 // raw_bytes() はヘッダ（`block::FIELDS_OFFSET` バイト）を既にスキップ済み
                 // （= C 構造体先頭）。ここでさらにヘッダの分を足すとずれた

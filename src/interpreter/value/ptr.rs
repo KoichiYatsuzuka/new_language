@@ -471,7 +471,7 @@ fn copied_protocol_arg(v: &super::Value, writable: bool, empty_elem: Option<&str
                 Value::Int(_) => ListKind::Int,
                 Value::Float(_) => ListKind::Float,
                 Value::Instance(inst) => {
-                    let class = inst.borrow().class.clone();
+                    let class = inst.borrow().class().clone();
                     match &class.raw_layout {
                         Some(l) => ListKind::Struct(class.clone(), l.c_size()),
                         None => {
@@ -494,7 +494,7 @@ fn copied_protocol_arg(v: &super::Value, writable: bool, empty_elem: Option<&str
                 match (&kind, &*x) {
                     (ListKind::Int, Value::Int(n)) => data.extend_from_slice(&n.to_le_bytes()),
                     (ListKind::Float, Value::Float(f)) => data.extend_from_slice(&f.to_le_bytes()),
-                    (ListKind::Struct(class, size), Value::Instance(inst)) if std::rc::Rc::ptr_eq(&inst.borrow().class, class) => {
+                    (ListKind::Struct(class, size), Value::Instance(inst)) if std::rc::Rc::ptr_eq(&inst.borrow().class(), class) => {
                         data.extend_from_slice(&inst.borrow().raw_bytes()[..*size]);
                     }
                     _ => {

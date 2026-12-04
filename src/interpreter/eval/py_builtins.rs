@@ -26,7 +26,7 @@ impl Interpreter {
             // すべての値は `object` の派生（タスク 6-10・`int` / `None` / 関数なども）。
             Value::Class(c) if Self::is_object_class(c) => Ok(true),
             Value::Class(c) => Ok(match x {
-                Value::Instance(inst) => Self::class_is_subclass(&inst.borrow().class, c),
+                Value::Instance(inst) => Self::class_is_subclass(&inst.borrow().class(), c),
                 _ => false,
             }),
             Value::Type(name) if !super::is_builtin_function_name(name) => Ok(match name.as_str() {
@@ -50,7 +50,7 @@ impl Interpreter {
     /// ⚠ 3 引数の `type(name, bases, dict)`（実行時にクラスを作る）は対象外（`call_type_by_name_evaled` が誤りにする）。
     pub(crate) fn py_type_of(&self, x: &Value) -> Value {
         let name = match x {
-            Value::Instance(inst) => return Value::Class(inst.borrow().class.clone()),
+            Value::Instance(inst) => return Value::Class(inst.borrow().class().clone()),
             // CPython の物は CPython の `type(x)`（そのクラスの値・`type(df).__name__` は `DataFrame`・pandas_import_plan.md 3-1）。
             // ⚠ 以前は Arrow の型の名前で `<class 'object'>` だった
             Value::PyObject(_) => {
@@ -194,7 +194,7 @@ impl Interpreter {
             | Value::Class(_)
             | Value::TemplateClass(_)
             | Value::Type(_) => true,
-            Value::Instance(inst) => inst.borrow().class.methods.contains_key("__call__"),
+            Value::Instance(inst) => inst.borrow().class().methods.contains_key("__call__"),
             Value::PyObject(h) => crate::interpreter::py_interop::py_is_callable(h),
             _ => false,
         }
@@ -431,7 +431,7 @@ impl Interpreter {
             Value::Bytes(b) => b.iter().rev().map(|&x| Value::Int(x as i64)).collect(),
             Value::Dict(d) => d.borrow().all_keys().into_iter().rev().collect(),
             Value::FrozenList { .. } => self.drain_iterable(seq.clone())?.into_iter().rev().collect(),
-            Value::Instance(inst) if inst.borrow().class.methods.contains_key("__reversed__") => {
+            Value::Instance(inst) if inst.borrow().class().methods.contains_key("__reversed__") => {
                 return self.eval_method_call_evaled(seq.clone(), "__reversed__", vec![]);
             }
             other => return Err(format!("TypeError: '{}' object is not reversible", self.type_name(other))),
@@ -455,7 +455,7 @@ impl Interpreter {
             Value::UInt(n) => Ok(Value::UInt(*n)),
             Value::Bool(b) => Ok(Value::Int(*b as i64)),
             Value::Complex(re, im) => Ok(Value::Float(re.hypot(*im))),
-            Value::Instance(inst) if inst.borrow().class.methods.contains_key("__abs__") => {
+            Value::Instance(inst) if inst.borrow().class().methods.contains_key("__abs__") => {
                 self.eval_method_call_evaled(x.clone(), "__abs__", vec![])
             }
             other => Err(format!("TypeError: bad operand type for abs(): '{}'", self.type_name(other))),
@@ -567,7 +567,7 @@ impl Interpreter {
         }
         reject_extra_kw("round", &kw)?;
         if let Value::Instance(inst) = &x {
-            if inst.borrow().class.methods.contains_key("__round__") {
+            if inst.borrow().class().methods.contains_key("__round__") {
                 let mut a = Vec::new();
                 if let Some(d) = nd {
                     a.push((None, d, false));
@@ -640,7 +640,7 @@ impl Interpreter {
             return Ok(self.vm_build_tuple(vec![Value::Float(q), Value::Float(r)]));
         }
         if let Value::Instance(inst) = &a {
-            if inst.borrow().class.methods.contains_key("__divmod__") {
+            if inst.borrow().class().methods.contains_key("__divmod__") {
                 return self.eval_method_call_evaled(a.clone(), "__divmod__", vec![(None, b, false)]);
             }
         }
@@ -863,7 +863,7 @@ impl Interpreter {
         if e == crate::interpreter::RAISE_SENTINEL {
             let is_stop = matches!(
                 self.current_exception.as_ref().map(|r| &r.exception),
-                Some(Value::Instance(i)) if i.borrow().class.is_a("StopIteration")
+                Some(Value::Instance(i)) if i.borrow().class().is_a("StopIteration")
             );
             if is_stop {
                 self.current_exception = None;
@@ -882,7 +882,7 @@ impl Interpreter {
         if e == crate::interpreter::RAISE_SENTINEL {
             let is_attr = matches!(
                 self.current_exception.as_ref().map(|r| &r.exception),
-                Some(Value::Instance(i)) if i.borrow().class.is_a("AttributeError")
+                Some(Value::Instance(i)) if i.borrow().class().is_a("AttributeError")
             );
             if is_attr {
                 self.current_exception = None;
@@ -1018,7 +1018,7 @@ impl Interpreter {
         match x {
             Value::Int(i) => Ok(*i),
             Value::Bool(b) => Ok(*b as i64),
-            Value::Instance(inst) if inst.borrow().class.methods.contains_key("__index__") => {
+            Value::Instance(inst) if inst.borrow().class().methods.contains_key("__index__") => {
                 match self.eval_method_call_evaled(x.clone(), "__index__", vec![])? {
                     Value::Int(i) => Ok(i),
                     other => Err(format!(
@@ -1388,11 +1388,11 @@ impl Interpreter {
     pub(crate) fn format_value(&mut self, v: &Value, spec: &str) -> Result<String, String> {
         use crate::interpreter::ops::format_spec as fs;
         let type_name = match v {
-            Value::Instance(i) => i.borrow().class.name.clone(),
+            Value::Instance(i) => i.borrow().class().name.clone(),
             other => self.type_name(other).to_string(),
         };
         match v {
-            Value::Instance(i) if i.borrow().class.methods.contains_key("__format__") => {
+            Value::Instance(i) if i.borrow().class().methods.contains_key("__format__") => {
                 match self.eval_method_call_evaled(v.clone(), "__format__", vec![(None, Value::str(spec), false)])? {
                     Value::Str(s) => Ok(s.to_string()),
                     other => Err(format!("TypeError: __format__ must return a str, not {}", self.type_name(&other))),

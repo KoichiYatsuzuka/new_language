@@ -149,7 +149,7 @@ impl Interpreter {
     #[inline(always)]
     fn known_answer(&self, t: &TypeTest, v: &Value) -> Option<bool> {
         if let Value::Instance(inst) = v {
-            let code = t.class_code(inst.try_borrow().ok()?.class.desc)?;
+            let code = t.class_code(inst.try_borrow().ok()?.class_desc())?;
             if code & TypeTest::BOUND != 0 && !self.binding_holds(t) {
                 return None;
             }
@@ -217,7 +217,7 @@ impl Interpreter {
             }
             return answer;
         };
-        let desc = inst.borrow().class.desc;
+        let desc = inst.borrow().class_desc();
         let (answer, bound) = match self.instance_is_type(inst, name) {
             TypeAnswer::Fixed(answer) => (answer, 0),
             TypeAnswer::Bound(answer) => {

@@ -82,7 +82,7 @@ impl Interpreter {
             Value::Instance(rc) => {
                 // ⚠ 以前は `lookup_method_in_class` が候補の `Vec` を写していた（呼び出しのたびに確保・6-3）。
                 //   その後も名前で引いていた（`contains_key`）のを、クラスごとの印にした（7-1）
-                rc.borrow().class.has_copy_method()
+                rc.borrow().class().has_copy_method()
             }
             _ => false,
         }
@@ -94,7 +94,7 @@ impl Interpreter {
         let hooked = match &val {
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
-                inst.class.has_copy_method().then(|| inst.class.clone())
+                inst.class().has_copy_method().then(|| inst.class().clone())
             }
             _ => None,
         };

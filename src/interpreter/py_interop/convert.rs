@@ -43,11 +43,11 @@ pub fn ar_to_py(py: Python<'_>, val: &Value) -> PyResult<PyObject> {
         // 唯一の値（`...` / `Ellipsis`・`NotImplemented`）は CPython の同じ値（`a[..., 0]`・2-3）
         Value::Instance(inst)
             if matches!(
-                inst.borrow().class.builtin,
+                inst.borrow().class().builtin,
                 crate::interpreter::BuiltinClass::Ellipsis | crate::interpreter::BuiltinClass::NotImplemented
             ) =>
         {
-            Ok(if inst.borrow().class.builtin == crate::interpreter::BuiltinClass::Ellipsis {
+            Ok(if inst.borrow().class().builtin == crate::interpreter::BuiltinClass::Ellipsis {
                 py.Ellipsis()
             } else {
                 py.NotImplemented()

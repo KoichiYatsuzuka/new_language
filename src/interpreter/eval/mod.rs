@@ -77,8 +77,8 @@ fn value_as_index(val: &Value) -> Option<i64> {
         Value::Int(n) => Some(*n),
         Value::Instance(inst) => {
             let b = inst.borrow();
-            if b.class.name == "Index" {
-                if let Some(&idx) = b.class.field_index.get("value") {
+            if b.class().name == "Index" {
+                if let Some(&idx) = b.class().field_index.get("value") {
                     if let Some(Value::Int(n)) = b.field_value(idx) {
                         return Some(n);
                     }
@@ -148,8 +148,8 @@ fn extract_path_str(val: &Value) -> Result<String, String> {
         Value::Str(s) => Ok(s.to_string()),
         Value::Instance(inst_rc) => {
             let inst = inst_rc.borrow();
-            if inst.class.name == "Path" {
-                if let Some(&idx) = inst.class.field_index.get("value") {
+            if inst.class().name == "Path" {
+                if let Some(&idx) = inst.class().field_index.get("value") {
                     if let Some(Value::Str(s)) = inst.field_value(idx) {
                         return Ok(s.to_string());
                     }
@@ -157,7 +157,7 @@ fn extract_path_str(val: &Value) -> Result<String, String> {
             }
             Err(format!(
                 "TypeError: open() 'file_path' must be str or Path, got instance of '{}'",
-                inst.class.name
+                inst.class().name
             ))
         }
         other => Err(format!(
@@ -178,8 +178,8 @@ fn extract_path_str(val: &Value) -> Result<String, String> {
 fn extract_enum_int(val: &Value, expected_enum: &str) -> Result<i64, String> {
     if let Value::Instance(inst_rc) = val {
         let inst = inst_rc.borrow();
-        if inst.class.enum_of.as_deref() == Some(expected_enum) {
-            if let Some(&idx) = inst.class.field_index.get("value") {
+        if inst.class().enum_of.as_deref() == Some(expected_enum) {
+            if let Some(&idx) = inst.class().field_index.get("value") {
                 if let Some(Value::Int(n)) = inst.field_value(idx) {
                     return Ok(n);
                 }
@@ -187,7 +187,7 @@ fn extract_enum_int(val: &Value, expected_enum: &str) -> Result<i64, String> {
         }
         return Err(format!(
             "TypeError: expected {expected_enum} instance, got instance of '{}'",
-            inst.class.name
+            inst.class().name
         ));
     }
     Err(format!("TypeError: expected {expected_enum} instance"))

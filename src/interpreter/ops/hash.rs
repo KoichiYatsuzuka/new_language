@@ -205,7 +205,7 @@ impl Interpreter {
             Value::Instance(rc) => {
                 // `object()` はアドレスでハッシュする（タスク 6-10）。`values_eq` が同一性で比べる（写さずに共有するので
                 // 同じ物はいつも同じ `Rc`）のと対。⚠ スレッドへ送る複製は別の物になる（`dict_copy_with` が取り直す）。
-                match rc.borrow().class.builtin {
+                match rc.borrow().class().builtin {
                     crate::interpreter::BuiltinClass::Ordinary => {}
                     crate::interpreter::BuiltinClass::Object => {
                         ptr_hash(h, rc.addr() as *const ());
@@ -226,7 +226,7 @@ impl Interpreter {
                 }
                 // ⚠⚠ `__hash__` の呼び出しはインタプリタを回すので、**借用を解いてから**渡す。
                 //    握ったままだと、ハンドラが自分自身を読んだ瞬間に `RefCell` が壊れる。
-                let has_dunder = rc.borrow().class.methods.contains_key("__hash__");
+                let has_dunder = rc.borrow().class().methods.contains_key("__hash__");
                 if has_dunder {
                     let hv = disp(v)?;
                     h.write_u8(Tag::DunderHash as u8);
@@ -234,19 +234,19 @@ impl Interpreter {
                     return Ok(());
                 }
                 let inst = rc.borrow();
-                if inst.class.enum_of.is_some() {
+                if inst.class().enum_of.is_some() {
                     // enum のメンバーは `values_eq` が `value` フィールドだけを見る。
                     // ⚠ メンバーのクラス名は enum の名前から一意に決まるので、`enum_of` が等しい 2 値は
                     //   書き込む名前も等しい（等値の判定とずれない）。
                     h.write_u8(Tag::EnumItem as u8);
-                    h.write(inst.class.name.as_bytes());
-                    match inst.class.field_index.get("value").and_then(|&i| inst.field_value(i)) {
+                    h.write(inst.class().name.as_bytes());
+                    match inst.class().field_index.get("value").and_then(|&i| inst.field_value(i)) {
                         Some(val) => Self::hash_into(&val, h, d, disp)?,
                         None => h.write_u8(Tag::Absent as u8),
                     }
                 } else {
                     h.write_u8(Tag::Instance as u8);
-                    h.write(inst.class.name.as_bytes());
+                    h.write(inst.class().name.as_bytes());
                     h.write_usize(inst.field_count());
                     // ⚠ `values_eq` は未初期化スロット（`None`）も突き合わせるので、こちらも
                     //   「無い」ことを混ぜる。片方だけ見ると等値な組でハッシュがずれる。

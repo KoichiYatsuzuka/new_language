@@ -176,8 +176,8 @@ impl Interpreter {
     pub(crate) fn new_type_value(v: Value) -> Result<Value, String> {
         if let Value::Instance(inst_rc) = &v {
             let inst = inst_rc.borrow();
-            if inst.class.new_type_base.is_some() {
-                if let Some(inner) = inst.class.field_index.get("value").and_then(|&idx| inst.field_value(idx)) {
+            if inst.class().new_type_base.is_some() {
+                if let Some(inner) = inst.class().field_index.get("value").and_then(|&idx| inst.field_value(idx)) {
                     return Ok(inner);
                 }
             }
@@ -254,8 +254,8 @@ impl Interpreter {
         // メソッドの `Rc` だけを持ち出す（インスタンスを借りたまま照合しない・仮引数は写さない）
         let (m, class_name) = {
             let inst = rc.borrow();
-            match inst.class.methods.get(method).map(Vec::as_slice) {
-                Some([m]) => (m.clone(), inst.class.name.clone()),
+            match inst.class().methods.get(method).map(Vec::as_slice) {
+                Some([m]) => (m.clone(), inst.class().name.clone()),
                 _ => return Ok(()),
             }
         };
@@ -312,7 +312,7 @@ impl Interpreter {
         let Value::Instance(rc) = obj else { return Ok(value) };
         let (declared, class_name) = {
             let inst = rc.borrow();
-            let class = &inst.class;
+            let class = &inst.class();
             let Some(&idx) = class.field_index.get(name) else { return Ok(value) };
             let declared = match (class.field_checks.get(idx), class.field_tags.get(idx)) {
                 (Some(FieldCheck::Typed(t)), _) => (**t).clone(),
@@ -533,8 +533,8 @@ impl Interpreter {
         // new_type インスタンスなら内部値を先に取り出しておく
         let inner_val = if let Value::Instance(ref inst_rc) = obj {
             let b = inst_rc.borrow();
-            if b.class.new_type_base.is_some() {
-                b.class.field_index.get("value").and_then(|&idx| b.field_value(idx))
+            if b.class().new_type_base.is_some() {
+                b.class().field_index.get("value").and_then(|&idx| b.field_value(idx))
             } else {
                 None
             }
@@ -612,13 +612,13 @@ impl Interpreter {
         // --- インスタンスの __cast__[TypeName] メソッド呼び出し ---
         match &obj {
             Value::Instance(inst_rc) => {
-                let class = inst_rc.borrow().class.clone();
+                let class = inst_rc.borrow().class().clone();
 
                 // new_type インスタンスをそのベース型にキャスト: .value を返す
                 if let Some(ref base) = class.new_type_base {
                     if base == type_name {
                         let b = inst_rc.borrow();
-                        let val = b.class.field_index.get("value").and_then(|&idx| b.field_value(idx));
+                        let val = b.class().field_index.get("value").and_then(|&idx| b.field_value(idx));
                         return val.ok_or_else(|| {
                             format!("TypeError: '{}' has no 'value' field", class.name)
                         });

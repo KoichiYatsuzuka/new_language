@@ -8,7 +8,7 @@ pub(super) extern "C" fn ar_raise_exc(type_h: i64, msg_h: i64) -> i64 {
         let tn = match st.clone_value(type_h) {
             Value::Str(s) => s.to_string(),
             Value::Class(c) => c.name.clone(),
-            Value::Instance(inst) => inst.borrow().class.name.clone(),
+            Value::Instance(inst) => inst.borrow().class().name.clone(),
             _ => "Exception".to_string(),
         };
         let m = match st.clone_value(msg_h) {
@@ -16,7 +16,7 @@ pub(super) extern "C" fn ar_raise_exc(type_h: i64, msg_h: i64) -> i64 {
             Value::None => String::new(),
             Value::Instance(inst) => {
                 let b = inst.borrow();
-                b.class.field_index.get("message").and_then(|&idx| {
+                b.class().field_index.get("message").and_then(|&idx| {
                     match b.field_value(idx) {
                         Some(Value::Str(s)) => Some(s.to_string()),
                         _ => None,

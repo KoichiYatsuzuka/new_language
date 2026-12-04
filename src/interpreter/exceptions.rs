@@ -210,7 +210,7 @@ impl Interpreter {
         inst: &InstRef,
         args: Vec<Value>,
     ) -> Result<(), String> {
-        let cls = inst.borrow().class.clone();
+        let cls = inst.borrow().class().clone();
         // `OSError` の系統の `OSError(errno, strerror[, filename])`（known_bugs.md の #9）。
         if let Some(os) = Self::os_error_args(&cls, &args)? {
             let message = self.os_error_message(&os)?;
@@ -295,7 +295,7 @@ impl Interpreter {
     fn store_os_error_attrs(data: &mut InstanceData, os: &OsErrorArgs) {
         let values = [&os.errno, &os.strerror, &os.filename, &os.filename2];
         for (name, v) in super::built_in_types::OS_ERROR_FIELDS.iter().zip(values) {
-            if let Some(&idx) = data.class.field_index.get(*name) {
+            if let Some(&idx) = data.class().field_index.get(*name) {
                 data.store_field(idx, v.clone(), true);
             }
         }

@@ -76,7 +76,7 @@ impl Interpreter {
         let (file, context) = self.raise_site_texts(span);
 
         if let Value::Instance(ref inst_rc) = exc_val {
-            let cls = inst_rc.borrow().class.clone();
+            let cls = inst_rc.borrow().class().clone();
             let slots = cls.slots();
             let mut inst = inst_rc.borrow_mut();
             for (idxs, val) in [
@@ -194,7 +194,7 @@ impl Interpreter {
             if type_name.contains('.') {
                 return self.value_is_type(exc, type_name);
             }
-            let class = inst_rc.borrow().class.clone();
+            let class = inst_rc.borrow().class().clone();
             if !Self::exc_matches(&class, type_name) {
                 return false;
             }

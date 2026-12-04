@@ -399,13 +399,13 @@ fn first_error(src: &str) -> String {
             Value::Instance(inst) => {
                 let b = inst.borrow();
                 let fields: Vec<String> = b
-                    .class
+                    .class()
                     .field_index
                     .values()
                     .filter_map(|&i| b.field_value(i))
                     .map(|v| format!("{v:?}"))
                     .collect();
-                format!("{}: {}", b.class.name, fields.join(" "))
+                format!("{}: {}", b.class().name, fields.join(" "))
             }
             other => format!("{other:?}"),
         },

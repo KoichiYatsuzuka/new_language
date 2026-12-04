@@ -113,7 +113,7 @@ pub(super) extern "C" fn ar_enum_member_ic(cell: *mut u64, enum_ptr: *const u8, 
     match interp.get_attr_val(class, name, None) {
         Ok(v) => with_state(|s| {
             let mut st = s.borrow_mut();
-            let member = matches!(&v, Value::Instance(i) if i.borrow().class.enum_of.is_some());
+            let member = matches!(&v, Value::Instance(i) if i.borrow().class().enum_of.is_some());
             if let (Some(i), true) = (idx, member) {
                 if st.enum_consts.len() <= i {
                     st.enum_consts.resize(i + 1, None);
@@ -462,7 +462,7 @@ pub(super) fn cond_binop_slow(op: i32, a: i64, b: i64) -> i32 {
 pub(super) extern "C" fn ar_is_type_ic(cell: *mut u64, obj_h: i64, name_ptr: *const u8, name_len: i32) -> i32 {
     use std::sync::atomic::{AtomicU64, Ordering};
     let class_addr = with_state(|s| match s.borrow().arena.get(obj_h as usize) {
-        Some(Value::Instance(rc)) => rc.try_borrow().ok().map(|i| i.class.desc.addr() as u64),
+        Some(Value::Instance(rc)) => rc.try_borrow().ok().map(|i| i.class_desc().addr() as u64),
         _ => None,
     });
     let known = match class_addr {

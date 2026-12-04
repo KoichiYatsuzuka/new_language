@@ -48,7 +48,7 @@ impl Interpreter {
             }
             _ => {
                 if let Value::Instance(inst) = val {
-                    inst.borrow().class.name == type_name
+                    inst.borrow().class().name == type_name
                 } else {
                     false
                 }

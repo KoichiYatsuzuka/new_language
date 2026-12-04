@@ -160,7 +160,7 @@ fn to_py_shared(py: Python<'_>, val: &Value, writable: bool) -> PyResult<PyObjec
 /// CPython の同じ値に写す唯一の値（`...` / `NotImplemented`・2-3）か。包まない。
 fn is_singleton(val: &Value) -> bool {
     matches!(val, Value::Instance(inst) if matches!(
-        inst.borrow().class.builtin,
+        inst.borrow().class().builtin,
         crate::interpreter::BuiltinClass::Ellipsis | crate::interpreter::BuiltinClass::NotImplemented
     ))
 }
@@ -334,8 +334,8 @@ pub(super) fn wrap_arrow_object(py: Python<'_>, val: &Value, writable: bool) -> 
     }
     let (desc, class_name, specials) = {
         let i = inst.borrow();
-        let specials: Vec<&str> = SPECIAL_METHODS.iter().copied().filter(|m| i.class.methods.contains_key(*m)).collect();
-        (i.class.desc, i.class.name.clone(), specials)
+        let specials: Vec<&str> = SPECIAL_METHODS.iter().copied().filter(|m| i.class().methods.contains_key(*m)).collect();
+        (i.class_desc(), i.class().name.clone(), specials)
     };
     let ty = proxy_type(py, desc, &class_name, &specials)?;
     let id = store_arrow_value(val);
@@ -360,7 +360,7 @@ pub(super) fn wrap_arrow_object(py: Python<'_>, val: &Value, writable: bool) -> 
 fn method_mutates_self(obj: &Value, name: &str) -> bool {
     let Value::Instance(inst) = obj else { return false };
     inst.borrow()
-        .class
+        .class()
         .methods
         .get(name)
         .and_then(|fs| fs.first())
@@ -465,7 +465,7 @@ impl ArrowObject {
         let (obj, _) = self.target()?;
         let Value::Instance(inst) = obj else { return Ok(Vec::new()) };
         let inst = inst.borrow();
-        let mut names: Vec<String> = inst.class.field_index.keys().chain(inst.class.methods.keys()).cloned().collect();
+        let mut names: Vec<String> = inst.class().field_index.keys().chain(inst.class().methods.keys()).cloned().collect();
         names.sort();
         names.dedup();
         Ok(names)
@@ -576,8 +576,8 @@ fn arrow_error_to_py(py: Python<'_>, interp: &mut crate::interpreter::Interprete
         Value::PyObject(h) => return PyErr::from_value_bound(h.bind(py).to_owned()),
         Value::Instance(inst) => {
             let inst = inst.borrow();
-            let name = inst.class.name.clone();
-            let builtin = crate::interpreter::Interpreter::in_exception_hierarchy(&inst.class)
+            let name = inst.class().name.clone();
+            let builtin = crate::interpreter::Interpreter::in_exception_hierarchy(&inst.class())
                 && crate::interpreter::built_in_types::builtin_exception_of(&name) == Some(name.as_str());
             let args = crate::interpreter::Interpreter::exc_args_of(&inst);
             (name, builtin, args)

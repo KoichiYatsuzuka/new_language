@@ -368,6 +368,11 @@ fn run_task(
     crate::interpreter::cs_values::register_task_classes(
         env.globals.iter().flatten().chain(env.vars.iter()).map(|(_, v, _)| v),
     );
+    // 共有中のインスタンス（`mut` で渡したもの）のクラスは、このスレッドの写しを引く。送られてきたクラスを写しとして登録する
+    // （object_memory_plan.md 2-10・`thread_classes`。タスクの中で作ったインスタンスと同じクラスになる）
+    crate::interpreter::value::register_task_classes(
+        env.globals.iter().flatten().chain(env.vars.iter()).map(|(_, v, _)| v),
+    );
     // 各モジュールの大域を同じ添字に置き、タスクを出したコードの大域へ切り替える（`TaskEnv` の doc）。
     interp.install_task_globals(env.globals, env.cur_globals, env.module_names);
     // タスクの本体は段の無い入口から走る（段の数 0 が入口の高さ）

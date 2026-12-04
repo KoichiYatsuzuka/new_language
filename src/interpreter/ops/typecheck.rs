@@ -15,7 +15,7 @@ fn extract_list_elem_type(ann: &str) -> Option<&str> {
 pub(crate) fn element_type_name(val: &Value) -> String {
     match val {
         Value::None => "NoneType".to_string(),
-        Value::Instance(inst) => inst.borrow().class.name.clone(),
+        Value::Instance(inst) => inst.borrow().class().name.clone(),
         Value::CsObject(o) => o.class_name.clone(),
         other => runtime_type_name(other).to_string(),
     }
@@ -136,7 +136,7 @@ pub(crate) fn primitive_ann_matches(ann: &str, val: &Value) -> Option<bool> {
             | Value::GeneratorFn(_)
             | Value::NativeFunction(_)
             | Value::JsProcFn(_) => true,
-            Value::Instance(inst) => inst.borrow().class.methods.contains_key("__call__"),
+            Value::Instance(inst) => inst.borrow().class().methods.contains_key("__call__"),
             Value::Class(cls) => cls.methods.contains_key("__call__"),
             _ => false,
         },
@@ -418,7 +418,7 @@ impl Interpreter {
                     let inst = inst_rc.borrow();
                     required
                         .iter()
-                        .all(|m| inst.class.field_index.contains_key(m.as_str()) || inst.class.methods.contains_key(m))
+                        .all(|m| inst.class().field_index.contains_key(m.as_str()) || inst.class().methods.contains_key(m))
                 }
                 // CPython の物は CPython 3.12 の `isinstance(x, Protocol)` と同じく、属性を静的に引く（6-6）
                 Value::PyObject(h) => {
@@ -498,22 +498,22 @@ impl Interpreter {
         // ⚠ 単相化したクラスは `name` がテンプレートの名前（`Stack`）なので、`is Stack` は
         //   どの具体化にも真、`is Stack[int]` は具体化の名前で見る（フェーズ10 10-10）。
         // 基底・`Exception`（すべての例外の基底・10-19）は `ClassValue::is_a` で見る。
-        if inst.class.is_a(type_name) || inst.class.instance_name.as_deref() == Some(type_name) {
+        if inst.class().is_a(type_name) || inst.class().instance_name.as_deref() == Some(type_name) {
             // ⚠ 自分の名前で一致したときは、その名前を今の場所で引いたクラスと同じクラスか見る（known_bugs.md #30・
             //   `ar_method_guard` と同じ照合）。実行時のクラスの名前はモジュールで修飾しないので、名前だけだと
             //   モジュールの `V` と本体の同じ名前の `V` が区別できず、`x is V` / `mustbe V` / `is V:` の腕 /
             //   `except V` が別のクラスを通していた。基底（`is LookupError`）・`Exception` での一致は名前のまま。
-            let own = inst.class.name == type_name || inst.class.instance_name.as_deref() == Some(type_name);
-            if !own || self.defined_here(&inst.class) {
+            let own = inst.class().name == type_name || inst.class().instance_name.as_deref() == Some(type_name);
+            if !own || self.defined_here(&inst.class()) {
                 return Fixed(true);
             }
-            return Bound(!self.names_another_class(&inst.class, type_name) || inst.class.bases.iter().any(|b| b == type_name));
+            return Bound(!self.names_another_class(&inst.class(), type_name) || inst.class().bases.iter().any(|b| b == type_name));
         }
         // モジュールのクラス（`tags.Tag`・10-8）。
         if !type_name.contains('.') {
             return Fixed(false);
         }
-        if Self::qualified_class_matches(&inst.class, type_name) {
+        if Self::qualified_class_matches(&inst.class(), type_name) {
             return Fixed(true);
         }
         // 書いたとおりの別名（`t.Tag`）は名前空間を引いて、同じクラスか・その派生か見る。
@@ -524,10 +524,10 @@ impl Interpreter {
             Some(Value::Class(c)) => c,
             // 別名を通したテンプレート（`x is m.Box`）は、どの具体化にも真（素の `is Box` と同じ・known_bugs.md #39）。
             // ⚠ 以前は `dotted_class` がテンプレートを返さず、いつも偽だった。
-            Some(Value::TemplateClass(t)) => return Bound(self.is_instantiation_of(&inst_rc.borrow().class, &t)),
+            Some(Value::TemplateClass(t)) => return Bound(self.is_instantiation_of(&inst_rc.borrow().class(), &t)),
             _ => return Bound(false),
         };
-        if Self::same_class(&inst_rc.borrow().class, &target) {
+        if Self::same_class(&inst_rc.borrow().class(), &target) {
             return Bound(true);
         }
         // ⚠ 基底（Python のクラスの継承・`d is z.Animal`）。祖先は修飾名で `bases` に載っている
@@ -536,7 +536,7 @@ impl Interpreter {
             Some(m) => format!("{m}.{}", target.name),
             None => target.name.clone(),
         };
-        Bound(inst_rc.borrow().class.is_a(&qualified))
+        Bound(inst_rc.borrow().class().is_a(&qualified))
     }
 
     /// `class` が今の大域のモジュールで定義した（組み込みでない）クラスか。
@@ -675,7 +675,7 @@ impl Interpreter {
             Value::NativeFunction(n) => format!("function({})", n.fn_name),
             Value::Ptr(p) => format!("Ptr[{}]", p.elem_type()),
             Value::Class(c) => format!("class({})", c.name),
-            Value::Instance(i) => i.borrow().class.name.clone(),
+            Value::Instance(i) => i.borrow().class().name.clone(),
             Value::CsObject(o) => o.class_name.clone(),
             Value::Slice(_) => "slice".to_string(),
             // Python のオブジェクトはそのクラスの名前（`mustbe` の誤りに出す・7-27）

@@ -376,7 +376,7 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     let Ok(mut inst) = inst_rc.try_borrow_mut() else { break };
                     let cache = &chunk.attr_caches[*name_idx as usize];
                     let Some((idx, _)) = inst.ic_slot(cache.0.get(), || &chunk.names[*name_idx as usize]) else { break };
-                    if inst.has_raw_layout() || !inst.class.field_mutability_vec.get(idx).copied().unwrap_or(true) {
+                    if inst.has_raw_layout() || !inst.class().field_mutability_vec.get(idx).copied().unwrap_or(true) {
                         break;
                     }
                     if !inst.write_plain_field(idx, top) {

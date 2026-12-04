@@ -230,18 +230,18 @@ impl Interpreter {
 /// `value` が整数でも文字列でもないものは `None`（今までの入口が比べる）。
 pub(crate) fn enum_eq_fast(a: &crate::interpreter::InstRef, b: &crate::interpreter::InstRef) -> Option<bool> {
     let x = a.try_borrow().ok()?;
-    if x.class.enum_of.is_none() || x.class.has_operator_method() {
+    if x.class().enum_of.is_none() || x.class().has_operator_method() {
         return None;
     }
     if crate::interpreter::InstRef::ptr_eq(a, b) {
         return Some(true);
     }
     let y = b.try_borrow().ok()?;
-    if x.class.desc != y.class.desc {
+    if x.class_desc() != y.class_desc() {
         return None;
     }
     // メンバーのクラスは欄が 1 つ（`value`）で、raw レイアウトではない
-    if x.class.field_count != 1 || x.has_raw_layout() {
+    if x.class().field_count != 1 || x.has_raw_layout() {
         return None;
     }
     let (Some(a), Some(b)) = (x.field_ref(0), y.field_ref(0)) else { return None };
@@ -266,7 +266,7 @@ pub(crate) fn eq_fast(a: &Value, b: &Value) -> Option<bool> {
         (Value::None, Value::None) => true,
         // `x == None`: 演算子のメソッドが無ければ、`None` と等しいのは `None` だけ
         (Value::None, v) | (v, Value::None) => match v {
-            Value::Instance(x) if x.try_borrow().ok()?.class.has_operator_method() => return None,
+            Value::Instance(x) if x.try_borrow().ok()?.class().has_operator_method() => return None,
             Value::Instance(_) | Value::List(_) | Value::Dict(_) | Value::Set(_) | Value::Tuple(_) => false,
             v if plain(v) => false,
             _ => return None,
@@ -284,7 +284,7 @@ pub(crate) fn class_member_fast(cls: &ClassValue, name: &str) -> Option<Value> {
     }
     let v = cls.class_vars.get(name)?;
     match v {
-        Value::Instance(i) if i.borrow().class.methods.contains_key("__get__") => None,
+        Value::Instance(i) if i.borrow().class().methods.contains_key("__get__") => None,
         v => Some(v.clone()),
     }
 }

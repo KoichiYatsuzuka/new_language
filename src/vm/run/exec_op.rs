@@ -606,7 +606,7 @@ fn set_attr_fast(obj: &Value, name: &str, cache: &crate::ast::AttrCache, value: 
         let mut inst = inst_rc.borrow_mut();
         if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || name) {
             crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &value, true);
-            let is_mutable = inst.class.field_mutability_vec.get(idx).copied().unwrap_or(true);
+            let is_mutable = inst.class().field_mutability_vec.get(idx).copied().unwrap_or(true);
             return Ok(Interpreter::store_field_checked(&mut inst, idx, name, value, is_mutable));
         }
     }

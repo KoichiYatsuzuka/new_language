@@ -727,7 +727,7 @@ f()
     let Value::Instance(inst) = &raised.exception else {
         panic!("expected an exception instance, got {:?}", raised.exception);
     };
-    assert_eq!(inst.borrow().class.name, "NameError");
+    assert_eq!(inst.borrow().class().name, "NameError");
 }
 
 // ---------------------------------------------------------------------------

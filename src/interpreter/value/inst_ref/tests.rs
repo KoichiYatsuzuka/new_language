@@ -71,7 +71,7 @@ fn the_management_word_holds_the_count_and_the_borrows() {
     }
     assert_eq!(word0(), 2);
     let class_word = unsafe { a.block_ptr().add(block::CLASS_WORD).read() };
-    assert_eq!(class_word, a.borrow().class.desc.addr() as u64);
+    assert_eq!(class_word, a.borrow().class_desc().addr() as u64);
     drop(b);
     assert_eq!(word0(), 1);
 }

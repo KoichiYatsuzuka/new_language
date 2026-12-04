@@ -30,7 +30,7 @@ pub(super) extern "C" fn ar_enter_method_ctx(obj_h: i64) -> i64 {
         return CTX_UNCHANGED;
     }
     let interp = unsafe { &mut *interp_ptr };
-    let class = rc.borrow().class.clone();
+    let class = rc.borrow().class().clone();
     let prev = interp.enter_class(Some(class));
     Box::into_raw(Box::new(prev)) as i64
 }
@@ -75,7 +75,7 @@ pub(super) extern "C" fn ar_method_guard(obj_h: i64, class_ptr: *const u8, class
                 // panic だった）。可変に借りられていたら外れ（名前による呼び出しへ）
                 // SAFETY: 上のとおり
                 let inst = unsafe { rc.try_borrow_unguarded() }.ok()?;
-                Some((inst.class.desc.addr() as u64, inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0, st.interp_ptr))
+                Some((inst.class_desc().addr() as u64, inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0, st.interp_ptr))
             }
             _ => None,
         }

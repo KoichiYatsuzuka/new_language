@@ -270,12 +270,12 @@ impl DictData {
             //    した時点で**弾く。
             Value::Instance(rc) => {
                 let inst = rc.borrow();
-                let has_eq = inst.class.methods.contains_key("__eq__");
-                let has_hash = inst.class.methods.contains_key("__hash__");
+                let has_eq = inst.class().methods.contains_key("__eq__");
+                let has_hash = inst.class().methods.contains_key("__hash__");
                 if has_eq && !has_hash {
                     return Some(format!(
                         "TypeError: class '{}' defines __eq__ without __hash__, so it cannot be a dict key",
-                        inst.class.name
+                        inst.class().name
                     ));
                 }
                 // `__hash__` を持つならユーザーの規則に従うので、中身は覗かない。

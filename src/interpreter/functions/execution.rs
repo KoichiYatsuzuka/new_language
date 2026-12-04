@@ -516,7 +516,7 @@ impl Interpreter {
                         Some(exc) => {
                             let hit = matches!(
                                 &exc.exception,
-                                Value::Instance(i) if i.borrow().class.name == "GeneratorExit"
+                                Value::Instance(i) if i.borrow().class().name == "GeneratorExit"
                             );
                             if !hit {
                                 // 別の例外はそのまま伝播させるので戻す。
@@ -554,7 +554,7 @@ impl Interpreter {
         // （アクセス制御・Self 依存ディスパッチのため）。
         // ⚠ メソッドの中で作った入れ子の `gen` は、定義したときのクラスの文脈で走る（10-6）。
         let self_class = match self_val {
-            Some(Value::Instance(inst_rc)) => Some(inst_rc.borrow().class.clone()),
+            Some(Value::Instance(inst_rc)) => Some(inst_rc.borrow().class().clone()),
             _ => gen_fn.owner_class.clone(),
         };
         // 不変キャプチャは slot へ書き込む（`bind_captures` と同じ位置づけ・B13 段階 E）。
@@ -646,7 +646,7 @@ impl Interpreter {
     ) -> crate::interpreter::vm_toplevel::EntryClass {
         match self_val {
             Some(Value::Instance(inst_rc)) => {
-                let class = inst_rc.borrow().class.clone();
+                let class = inst_rc.borrow().class().clone();
                 self.enter_class(Some(class))
             }
             _ => self.enter_class(owner),
@@ -1422,7 +1422,7 @@ impl Interpreter {
         if let Some(site) = site {
             let inst = inst_rc.borrow();
             let hit = match &*site.borrow() {
-                Some((class, f)) if std::ptr::eq(class.as_ptr(), Rc::as_ptr(&inst.class)) => f.upgrade(),
+                Some((class, f)) if std::ptr::eq(class.as_ptr(), Rc::as_ptr(&inst.class())) => f.upgrade(),
                 _ => None,
             };
             if let Some(f) = hit {
@@ -1434,7 +1434,7 @@ impl Interpreter {
         }
         let f = Self::direct_method_lookup(recv, method_name, cache)?;
         if let (Some(site), Value::Instance(inst_rc)) = (site, recv) {
-            *site.borrow_mut() = Some((Rc::downgrade(&inst_rc.borrow().class), Rc::downgrade(&f)));
+            *site.borrow_mut() = Some((Rc::downgrade(&inst_rc.borrow().class()), Rc::downgrade(&f)));
         }
         Some(f)
     }
@@ -1448,8 +1448,8 @@ impl Interpreter {
         let inst = inst_rc.borrow();
         // ⚠ アクセスレベルは見ない（`private` / `protected` は型検査が確かめた・call_speed_plan.md 5-5。以前は非公開のメソッドを
         //   検査のある一般の道へ回していた）
-        cache.get(inst.class.desc.ic_key())?;
-        let overloads = inst.class.methods.get(method_name)?;
+        cache.get(inst.class_desc().ic_key())?;
+        let overloads = inst.class().methods.get(method_name)?;
         if overloads.len() != 1 {
             return None;
         }
@@ -1834,7 +1834,7 @@ impl Interpreter {
     /// （`bind_args` の後の自動キャスト）へ回す（`try_fast_bind` と 10-3 が共有する判定）。
     pub(crate) fn may_cast_on_bind(p: &crate::ast::Param, v: &Value) -> bool {
         !p.mutable
-            && matches!((&p.type_ann, v), (Some(ta), Value::Instance(rc)) if &rc.borrow().class.name != ta)
+            && matches!((&p.type_ann, v), (Some(ta), Value::Instance(rc)) if &rc.borrow().class().name != ta)
     }
 
     /// クロージャの不変キャプチャをフレームの slot へ書き込む（#27-d）。
@@ -2266,7 +2266,7 @@ impl Interpreter {
                     .find(|p| &p.name == name)
                     .and_then(|p| p.type_ann.as_deref());
                 if let (Some(type_ann), Value::Instance(inst_rc)) = (type_ann, val) {
-                    let class = inst_rc.borrow().class.clone();
+                    let class = inst_rc.borrow().class().clone();
                     if class.name != type_ann {
                         let method_key = format!("__cast__[{}]", type_ann);
                         if self.lookup_method_in_class(&class, &method_key).is_some() {
@@ -2278,7 +2278,7 @@ impl Interpreter {
             // 第2パス: 実際にキャストを実行して binding を更新する
             for (idx, type_ann, val) in cast_targets {
                 let class = match &bindings[idx].1 {
-                    Value::Instance(rc) => rc.borrow().class.clone(),
+                    Value::Instance(rc) => rc.borrow().class().clone(),
                     _ => continue,
                 };
                 let method_key = format!("__cast__[{}]", type_ann);
@@ -2354,7 +2354,7 @@ impl Interpreter {
             return result;
         }
         if let Value::Instance(inst_rc) = &receiver {
-            let class = inst_rc.borrow().class.clone();
+            let class = inst_rc.borrow().class().clone();
             if inst_rc.borrow().flags() & crate::interpreter::value::INST_IMMUTABLE != 0 {
                 let callable: Vec<Rc<FnValue>> = methods
                     .iter()
