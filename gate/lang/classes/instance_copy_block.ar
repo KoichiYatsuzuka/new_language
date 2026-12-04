@@ -1,0 +1,69 @@
+# instance_copy_block.ar — インスタンスを写す道が、塊（数値のフィールド・flags）と数値以外のフィールドを写すこと
+# （object_memory_plan.md 2-2）
+#
+# 2-2 でインスタンスを 1 回の確保（インタープリタだけが使う接頭部＋塊・塊の語 0 が参照の数と借用）にし、写す道
+# （`let` の深いコピー・凍らせたものの `copy()`・非同期タスクへ送る写し）は塊の語 1 から先を写すようにした。このテストは:
+# ① 数値だけのクラス（raw レイアウト・フィールドは塊）と、文字列・リスト・入れ子のインスタンスを持つクラスを写し、
+#    写しを書き換えても元が変わらない（逆も）
+# ② `freeze` した値の `copy()` は書き換えられる（flags の不変の印だけを下ろす）
+# ③ 非同期タスクへ送った写しのフィールドが読める（スレッドへの写し）
+# ④ 同じインスタンスを指す名前（`mut` の引数・`for` の変数）からの書き換えは見える（写さない）
+from ...lib.check import check_eq
+
+class P:
+    mut x: float
+    mut n: int
+
+class Box:
+    mut name: str
+    mut p: P
+    mut items: list[int]
+
+fn bump(mut b: Box) -> None:
+    b.p.x += 1.0
+    b.items.append(9)
+
+# ① 数値だけのクラスと、混ざったクラスの深いコピー
+mut a = P(1.5, 2)
+let a_copy = a
+a.x = 10.0
+check_eq(a_copy.x, 1.5, "the copy of a raw-layout instance keeps its float")
+check_eq(a_copy.n, 2, "the copy of a raw-layout instance keeps its int")
+
+mut b = Box("b", P(0.5, 1), [1, 2])
+let b_copy = b
+b.name = "changed"
+b.p.n = 7
+b.items.append(3)
+check_eq(b_copy.name, "b", "the copied str field")
+check_eq(b_copy.p.n, 1, "the copied nested instance")
+check_eq(b_copy.items, [1, 2], "the copied list field")
+
+# ② freeze した値の copy() は書き換えられる
+mut f = P(3.0, 4)
+freeze f
+mut g = f.copy()
+g.x = 30.0
+g.n += 1
+check_eq(g.x, 30.0, "a copy of a frozen instance is writable")
+check_eq(g.n, 5, "a copy of a frozen instance keeps its int")
+check_eq(f.x, 3.0, "the frozen instance is unchanged")
+
+# ③ 非同期タスクへ送った写し
+let sent = Box("sent", P(2.5, 6), [4, 5])
+mut mng = AsyncManager(num_thread=1)
+mng <- async->str:
+    block_return sent.name + ":" + str(sent.p.x) + ":" + str(sent.p.n) + ":" + str(len(sent.items))
+mng.wait_for_finish()
+check_eq(mng.results, ["sent:2.5:6:2"], "the copy sent to a task reads every field")
+check_eq(mng.error_list, [None], "the task raised nothing")
+
+# ④ 写さない名前からの書き換えは見える
+mut c = Box("c", P(0.0, 0), [])
+bump(c)
+check_eq(c.p.x, 1.0, "a mut argument writes the caller's nested instance")
+check_eq(c.items, [9], "a mut argument writes the caller's list field")
+mut ps: list[P] = [P(1.0, 1), P(2.0, 2)]
+for q in ps:
+    q.n += 10
+check_eq(ps[0].n + ps[1].n, 23, "the for variable writes the element in place")

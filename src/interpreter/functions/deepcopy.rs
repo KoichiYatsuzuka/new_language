@@ -51,12 +51,8 @@ impl Interpreter {
                     .iter()
                     .map(|slot| slot.as_ref().map(|(v, m)| (Self::deep_copy_elem(v), *m)))
                     .collect();
-                // raw ブロックは POD なので clone = memcpy（flags・raw フィールドすべて保持）
-                Value::Instance(InstRef::new(InstanceData {
-                    raw: inst.raw.clone(),
-                    class: inst.class.clone(),
-                    boxed_fields: new_boxed,
-                }))
+                // raw ブロックは POD なので写すだけ（flags・raw フィールドすべて保持）
+                Value::Instance(InstRef::new(InstanceData::copy_of(&inst, inst.class.clone(), new_boxed)))
             }
             Value::Dict(d) => {
                 let new_dict = Self::dict_copy_with(&d.borrow(), Self::deep_copy_value);
@@ -131,7 +127,7 @@ impl Interpreter {
         match val {
             Value::Instance(rc) => {
                 *has_instance = true;
-                rc.strong_count() <= outer && rc.weak_count() == 0
+                rc.strong_count() <= outer
                     && rc.try_borrow().is_ok_and(|inst| {
                         inst.boxed_fields.iter().flatten().all(|(v, _)| {
                             Self::is_plain_scalar(v) || Self::walk_unshared::<false>(v, 1, &mut false)
@@ -145,7 +141,7 @@ impl Interpreter {
             Value::FrozenSet(items) => alone(items, outer) && items.iter().all(elem),
             Value::Tuple(t) => alone(t, outer) && t.all_values().iter().all(elem),
             Value::Dict(rc) => {
-                rc.strong_count() <= outer && rc.weak_count() == 0 && rc.try_borrow().is_ok_and(|d| d.iter().all(|(k, v)| elem(&k.key) && elem(v)))
+                rc.strong_count() <= outer && rc.try_borrow().is_ok_and(|d| d.iter().all(|(k, v)| elem(&k.key) && elem(v)))
             }
             Value::PyObject(_) => !NO_PYTHON,
             // `deep_copy_value` が作り直さないもの（そのまま共有する）
@@ -184,11 +180,7 @@ impl Interpreter {
                 // フリーズを解除した新鮮なコピー: INST_IMMUTABLE を除いた既存フラグを継承。
                 // raw クラスの可変性は field_mutability_vec + フラグで表現されるため
                 // ブロックの memcpy + フラグ操作だけで復元される。
-                let mut new_inst = InstanceData {
-                    raw: inst.raw.clone(),
-                    class,
-                    boxed_fields: new_boxed,
-                };
+                let mut new_inst = InstanceData::copy_of(&inst, class, new_boxed);
                 let unfrozen = new_inst.flags() & !crate::interpreter::value::INST_IMMUTABLE;
                 new_inst.set_flags(unfrozen);
                 Value::Instance(InstRef::new(new_inst))

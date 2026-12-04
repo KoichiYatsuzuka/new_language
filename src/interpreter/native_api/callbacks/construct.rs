@@ -493,9 +493,9 @@ pub(super) extern "C" fn ar_new_instance(
         checked.store(id1, Ordering::Relaxed);
     }
     let rc = crate::interpreter::InstRef::new(crate::interpreter::Interpreter::new_instance_data(&cls));
-    // SAFETY: 塊（`Box<[u64]>`）はインスタンスが生きている間動かない。インスタンスはすぐ下でアリーナの欄に置き、生成コードは
+    // 塊はインスタンスが生きている間動かない（接頭部と同じ確保・2-2）。インスタンスはすぐ下でアリーナの欄に置き、生成コードは
     // 次にコールバックを呼ぶ前に書き終える（その間インスタンスを借りている者はいない・D-13 ④）。
-    let block = unsafe { (*rc.data_ptr()).raw.as_mut_ptr() };
+    let block = rc.block_ptr();
     let h = push_built(|| Value::Instance(rc));
     unsafe { *out = block };
     h

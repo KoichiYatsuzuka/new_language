@@ -261,9 +261,9 @@ fn instance_block(
     if cell.load(Ordering::Relaxed) != want && !fill_direct_cell(inst, desc, cell, want) {
         return std::ptr::null_mut();
     }
-    // SAFETY: 塊（`Box<[u64]>`）はインスタンスが生きている間動かない（作るのは生成と深いコピーだけ）。
+    // 塊はインスタンスが生きている間動かない（接頭部と同じ確保・2-2）。
     // 生成コードは、この番地を使う間そのインスタンスを借りている者がいない所でだけ読み書きする（D-13 ④）。
-    unsafe { (*rc.data_ptr()).raw.as_mut_ptr() }
+    rc.block_ptr()
 }
 
 /// [`instance_block`] のセルが外れたとき: 生成コードの表とクラスを突き合わせ、合えばセルを埋めて `true`。

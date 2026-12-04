@@ -950,7 +950,7 @@ fn method_guard_reads_the_class_name_only_to_fill_the_cell() {
     let inst = |immutable: bool| {
         let mut d = InstanceData::new_empty(cls.clone(), 0);
         if immutable {
-            d.set_flags(d.flags() | INST_IMMUTABLE);
+            d.flags_or(INST_IMMUTABLE);
         }
         push_handle(Value::Instance(crate::interpreter::InstRef::new(d)))
     };
@@ -1027,7 +1027,7 @@ fn new_instance_makes_only_instances_of_the_described_synthesized_init() {
     let Value::Instance(rc) = clone_value_at(h) else { panic!("not an instance") };
     let id1 = rc.borrow().class.desc.addr() as u64;
     assert_eq!(cells, (id1, id1));
-    assert_eq!(unsafe { (*rc.data_ptr()).raw.as_mut_ptr() }, out);
+    assert_eq!(rc.block_ptr(), out);
     // 塊の語 1 はクラスの記述の番地、語 2 は flags（object_memory_plan.md 2-1）
     assert_eq!(unsafe { *out.add(block::CLASS_WORD) }, id1);
     let head = unsafe { *out.add(block::FLAGS_WORD) };
@@ -1377,7 +1377,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
     ic = cache.0.get();
     let arena_len = with_state(|s| s.borrow().arena.len());
     let cp = ar_attr_block(ph, "p".as_ptr(), 1, &mut ic, desc, &mut ccell);
-    assert_eq!(cp, unsafe { (*child.data_ptr()).raw.as_mut_ptr() }, "the block of the instance the field holds");
+    assert_eq!(cp, child.block_ptr(), "the block of the instance the field holds");
     assert_eq!(with_state(|s| s.borrow().arena.len()), arena_len, "nothing is pushed");
     // slot が持っている値がインスタンスでない・親が別のクラス（IC が外れる）・親がインスタンスでない
     cache.fill(holder.desc.ic_key(), 1, crate::ast::AttrCache::PUBLIC);

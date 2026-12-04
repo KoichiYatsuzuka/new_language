@@ -101,37 +101,37 @@ fn direct_access_matches_field_value() {
     for v in &samples {
         let mut inst = InstanceData::new_empty(cls.clone(), 0);
         for idx in 0..ANNS.len() {
-            assert!(same(&direct_read(inst.raw.as_ptr(), idx, infos[idx]), &None), "{} starts uninitialized", ANNS[idx]);
+            assert!(same(&direct_read(inst.block_ptr(), idx, infos[idx]), &None), "{} starts uninitialized", ANNS[idx]);
             if !inst.store_field(idx, v.clone(), true) {
                 continue; // `float` の値は整数のフィールドに入らない
             }
-            let direct = direct_read(inst.raw.as_ptr(), idx, infos[idx]);
+            let direct = direct_read(inst.block_ptr(), idx, infos[idx]);
             assert!(same(&direct, &inst.field_value(idx)), "{} <- {v:?}: direct {direct:?}", ANNS[idx]);
         }
     }
 
     // 2. 直接書いたものを `field_value` で読む（`store_field` で書いたインスタンスと同じ値・同じ可否）
     for v in &samples {
-        let mut a = InstanceData::new_empty(cls.clone(), 0);
+        let a = InstanceData::new_empty(cls.clone(), 0);
         let mut b = InstanceData::new_empty(cls.clone(), 0);
         for idx in 0..ANNS.len() {
-            let wrote = direct_write(a.raw.as_mut_ptr(), idx, infos[idx], v);
+            let wrote = direct_write(a.block_ptr(), idx, infos[idx], v);
             assert_eq!(wrote, b.store_field(idx, v.clone(), true), "{} <- {v:?}", ANNS[idx]);
             assert!(same(&a.field_value(idx), &b.field_value(idx)), "{} <- {v:?}", ANNS[idx]);
             assert_eq!(a.slot_initialized(idx), wrote);
         }
-        assert_eq!(a.raw, b.raw, "the whole block agrees after writing {v:?}");
+        assert!(a.same_block(&b), "the whole block agrees after writing {v:?}");
     }
 
     // 3. 不変のインスタンス・`let` のフィールドへは直接書かない（今までのコールバックがエラーにする）
-    let mut frozen = InstanceData::new_empty(cls.clone(), INST_IMMUTABLE);
-    assert!(!direct_write(frozen.raw.as_mut_ptr(), 0, infos[0], &Value::Int(1)));
+    let frozen = InstanceData::new_empty(cls.clone(), INST_IMMUTABLE);
+    assert!(!direct_write(frozen.block_ptr(), 0, infos[0], &Value::Int(1)));
     assert!(!frozen.slot_initialized(0));
     let mut inst = InstanceData::new_empty(cls.clone(), 0);
     let let_info = direct_field_info(layout.fields[0], false);
-    assert!(!direct_write(inst.raw.as_mut_ptr(), 0, let_info, &Value::Int(1)));
+    assert!(!direct_write(inst.block_ptr(), 0, let_info, &Value::Int(1)));
     // 不変でも読み出しは直接できる
     assert!(inst.store_field(3, Value::Int(9), true));
     inst.flags_or(INST_IMMUTABLE);
-    assert!(same(&direct_read(inst.raw.as_ptr(), 3, infos[3]), &Some(Value::Int(9))));
+    assert!(same(&direct_read(inst.block_ptr(), 3, infos[3]), &Some(Value::Int(9))));
 }

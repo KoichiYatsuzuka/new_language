@@ -452,12 +452,8 @@ impl Value {
                     .iter()
                     .map(|slot| slot.as_ref().map(|(v, m)| (v.deep_clone(), *m)))
                     .collect();
-                // raw ブロックは POD なので clone = memcpy（class_id/flags/raw フィールドすべて保持）
-                Value::Instance(InstRef::new(InstanceData {
-                    raw: b.raw.clone(),
-                    class: Rc::new(b.class.deep_clone()),
-                    boxed_fields,
-                }))
+                // raw ブロックは POD なので写すだけ（クラスの記述・flags・raw フィールドすべて保持。写したクラスも同じ記述）
+                Value::Instance(InstRef::new(InstanceData::copy_of(&b, Rc::new(b.class.deep_clone()), boxed_fields)))
             }
             Value::Function(rc) => Value::Function(Rc::new(FnValue {
                 native: Default::default(),

@@ -54,7 +54,7 @@ pub struct Interpreter {
 }
 ```
 
-`Value` enum covers: `Int(i64)`, `UInt(u64)`, `Float(f64)`, `Bool(bool)`, `Str(String)`, `Bytes(Rc<[u8]>)` (immutable byte string — codecs in `ops/codecs.rs`, methods in `classes/bytes_methods.rs`), `None`, `List(Rc<RefCell<Vec<Value>>>)`, `Dict(Rc<RefCell<DictData>>)`, `Tuple(Rc<TupleData>)`, `Set(Rc<RefCell<Vec<Value>>>)`, `Slice(SliceValue)`, `Function(Rc<FnValue>)`, `OverloadedFn(...)`, `GeneratorFn(...)`, `Generator(Rc<RefCell<GeneratorState>>)`, `Class(Rc<ClassValue>)`, `Instance(Rc<RefCell<InstanceData>>)`, `Namespace(Rc<NamespaceData>)`, `NativeFn(Rc<NativeFnRef>)`, `Ptr(Arc<PtrHandle>)` (external memory — `value/ptr.rs`; copies share, released once by `Drop` or `release()`, eq/hash by identity, the address is never exposed), `PyObject(...)`, `...`
+`Value` enum covers: `Int(i64)`, `UInt(u64)`, `Float(f64)`, `Bool(bool)`, `Str(String)`, `Bytes(Rc<[u8]>)` (immutable byte string — codecs in `ops/codecs.rs`, methods in `classes/bytes_methods.rs`), `None`, `List(Rc<RefCell<Vec<Value>>>)`, `Dict(Rc<RefCell<DictData>>)`, `Tuple(Rc<TupleData>)`, `Set(Rc<RefCell<Vec<Value>>>)`, `Slice(SliceValue)`, `Function(Rc<FnValue>)`, `OverloadedFn(...)`, `GeneratorFn(...)`, `Generator(Rc<RefCell<GeneratorState>>)`, `Class(Rc<ClassValue>)`, `Instance(InstRef)` (one allocation: the `InstanceData` prefix followed by the block whose word 0 holds the reference count and borrow bits — `value/inst_ref.rs`, object_memory_plan.md 2-2), `Namespace(Rc<NamespaceData>)`, `NativeFn(Rc<NativeFnRef>)`, `Ptr(Arc<PtrHandle>)` (external memory — `value/ptr.rs`; copies share, released once by `Drop` or `release()`, eq/hash by identity, the address is never exposed), `PyObject(...)`, `...`
 
 `Var` wraps a `Value` plus a mutability flag; mutable variables may store a shared `Rc<RefCell<Value>>` cell for closure capture.
 
@@ -187,12 +187,17 @@ If a `let` parameter has a type annotation and the argument is an instance of a 
 ### InstanceData layout
 
 ```rust
-pub struct InstanceData {
-    pub raw:          Box<[u64]>,   // 語 0 管理用・語 1 クラスの記述の番地・語 2 flags・語 3〜 raw フィールド（`value::instance::block`）
+// 1 回の確保（object_memory_plan.md 2-2・D-14）: [接頭部 InstanceData][塊]
+pub struct InstanceData {          // 接頭部（インタープリタだけが使う）
     pub class:        Rc<ClassValue>,
     pub boxed_fields: FieldSlots,   // raw レイアウトでないクラスのフィールド（値, 可変フラグ）
+    block: NonNull<u64>,            // 直後の塊の語 0
+    words: usize,                   // 塊の語の数
 }
+// 塊: 語 0 管理用の語（参照の数・借用の印・`InstRef` だけが触る）・語 1 クラスの記述の番地・語 2 flags・語 3〜 raw フィールド
 ```
+値として作らない: `InstanceData::new_empty` / `from_c_bytes` / `copy_of` は作りたての `NewInstance`（借用の印なしで読み書きできる）を返し、
+`InstRef::new(..)` で共有できる参照にする。
 
 **flags ビット定数** (`src/interpreter/value.rs`):
 

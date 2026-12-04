@@ -1,5 +1,6 @@
 use super::*;
-use crate::interpreter::value::{ClassPtr, ClassValue, INST_IMMUTABLE};
+use crate::interpreter::value::{block, ClassPtr, ClassValue, Value, INST_IMMUTABLE};
+use std::rc::Rc;
 
 /// テスト用の空のインスタンス（フィールドなしの合成クラス）。
 fn empty_instance() -> InstRef {
@@ -12,7 +13,6 @@ fn empty_instance() -> InstRef {
 fn clone_shares_the_instance() {
     let a = empty_instance();
     assert_eq!(a.strong_count(), 1);
-    assert_eq!(a.weak_count(), 0);
     let b = a.clone();
     assert_eq!(a.strong_count(), 2);
     assert!(InstRef::ptr_eq(&a, &b));
@@ -51,7 +51,67 @@ fn borrows_follow_refcell_rules() {
     assert!(a.try_borrow_mut().is_ok());
 }
 
-/// 包んでも大きさは `Rc` と同じ（`Value` の大きさ 32 バイトを保つ・`size_tests.rs`）。
+/// 参照の数と借用は塊の語 0（D-1）にあり、借用を返すと語 0 は参照の数だけに戻る。生成コードが読む語 1（クラスの記述）・
+/// 語 2（flags）は借用で変わらない。
+#[test]
+fn the_management_word_holds_the_count_and_the_borrows() {
+    let a = empty_instance();
+    let word0 = || unsafe { a.block_ptr().read() };
+    assert_eq!(word0(), 1);
+    let b = a.clone();
+    assert_eq!(word0(), 2);
+    {
+        let _r1 = a.borrow();
+        let _r2 = b.borrow();
+        assert_eq!(word0(), 2 | (2 * mgmt::READ1));
+    }
+    {
+        let _w = a.borrow_mut();
+        assert_eq!(word0(), 2 | mgmt::WRITE);
+    }
+    assert_eq!(word0(), 2);
+    let class_word = unsafe { a.block_ptr().add(block::CLASS_WORD).read() };
+    assert_eq!(class_word, a.borrow().class.desc.addr() as u64);
+    drop(b);
+    assert_eq!(word0(), 1);
+}
+
+/// 最後の参照を捨てると、接頭部の中身（フィールドの値）も捨てる。
+#[test]
+fn the_last_reference_frees_the_fields() {
+    let mut class = ClassValue::synthetic("Holder", ClassPtr::new_user("Holder"));
+    class.field_index.insert("v".to_string(), 0);
+    class.field_count = 1;
+    class.field_mutability_vec = vec![true];
+    class.field_tags = vec![crate::vm::op::TypeTag::Other];
+    class.field_checks = vec![crate::interpreter::value::FieldCheck::None];
+    let class = Rc::new(class);
+    let inner = empty_instance();
+    let holder = {
+        let mut h = InstanceData::new_empty(class, 0);
+        h.store_field(0, Value::Instance(inner.clone()), true);
+        InstRef::new(h)
+    };
+    assert_eq!(inner.strong_count(), 2, "the field holds one reference");
+    let h2 = holder.clone();
+    drop(holder);
+    assert_eq!(inner.strong_count(), 2, "the holder is still alive");
+    drop(h2);
+    assert_eq!(inner.strong_count(), 1, "freeing the holder dropped its field");
+}
+
+/// `Debug` は包む前（`Rc<RefCell<InstanceData>>`）と同じ形で、語 0 は 0 と出す。
+#[test]
+fn debug_keeps_the_refcell_shape() {
+    let a = empty_instance();
+    let _b = a.clone();
+    let text = format!("{a:?}");
+    assert!(text.starts_with("RefCell { value: InstanceData { raw: [0, "), "{text}");
+    let _w = a.borrow_mut();
+    assert_eq!(format!("{a:?}"), "RefCell { value: <borrowed> }");
+}
+
+/// 包んでも大きさはポインタ 1 つ（`Value` の大きさ 32 バイトを保つ・`size_tests.rs`）。
 #[test]
 fn inst_ref_has_the_size_of_a_pointer() {
     assert_eq!(std::mem::size_of::<InstRef>(), std::mem::size_of::<usize>());

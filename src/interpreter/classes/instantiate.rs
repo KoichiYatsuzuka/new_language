@@ -176,10 +176,13 @@ impl Interpreter {
         // 合成した `__init__` の例外クラス（ふつうのクラスは入口で済ませた）
         if let (Some(plan), Value::Instance(rc)) = (Self::auto_init_plan(&class), &inst_val) {
             if Self::auto_init_accepts(plan, &evaled) {
-                // ⚠ 束縛は利用者の `__copy__` を呼びうるので、インスタンスを借りたまま回さない
-                let mut inst = rc.replace(InstanceData::new_empty(class.clone(), 0));
-                let r = self.store_auto_init(&plan.slots, &mut inst, |i| take_arg(&mut evaled, i));
-                rc.replace(inst);
+                // ⚠ 束縛は利用者の `__copy__` を呼びうる。インスタンスは作ったばかりで、利用者のコードからは届かないので、
+                //   書くために借りたまま回してよい（以前は `RefCell::replace` で中身を取り出していた。2-2 で中身は確保の中に
+                //   置いたので取り出せない。万一届けば、借用の誤りになる〔黙って壊れない〕）
+                let r = {
+                    let mut inst = rc.borrow_mut();
+                    self.store_auto_init(&plan.slots, &mut inst, |i| take_arg(&mut evaled, i))
+                };
                 self.recycle_evaled(evaled);
                 return r.map(|()| inst_val);
             }
@@ -296,7 +299,7 @@ impl Interpreter {
     /// 直接の生成（`ar_new_instance`・7-11）が共有する。
     /// ⚠ 既定値の欄は覚えた番号（`ClassSlots::defaults`）へ。既定値がどれも欄の型そのものなら確かめずに入れる（組み込みの例外の生成と
     ///   同じ・speed_plan.md 3-5。以前は既定値ごとに名前の表を引いていた）。
-    pub(crate) fn new_instance_data(class: &Rc<ClassValue>) -> InstanceData {
+    pub(crate) fn new_instance_data(class: &Rc<ClassValue>) -> crate::interpreter::NewInstance {
         let mut inst = InstanceData::new_empty(class.clone(), 0);
         if class.field_defaults.is_empty() {
             return inst;
