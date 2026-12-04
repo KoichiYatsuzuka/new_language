@@ -130,12 +130,7 @@ impl Interpreter {
     }
 
     pub(crate) fn freeze_instance(inst_rc: &crate::interpreter::InstRef) {
-        let mut inst = inst_rc.borrow_mut();
-        inst.flags_or(crate::interpreter::value::INST_IMMUTABLE);
-        // すべてのフィールドを不変に変更する（raw クラスは INST_IMMUTABLE フラグのみで足りる）
-        for (_, mutable) in inst.boxed_fields_mut().iter_mut().flatten() {
-            *mutable = false;
-        }
+        inst_rc.borrow_mut().freeze_fields();
     }
 
     /// 容器の要素のインスタンスを、容器を借りたままその場で不変にする。`__freeze__` を持つクラスのインスタンスがあれば、何もせずに

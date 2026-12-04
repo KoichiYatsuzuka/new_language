@@ -107,9 +107,8 @@ fn python_objects_are_found_in_containers_but_not_in_fields() {
         let Value::Instance(rc) = &v else { unreachable!() };
         {
             let mut inst = rc.borrow_mut();
-            let slots = inst.boxed_fields_mut();
-            slots[0] = Some((py.clone(), true));
-            slots[1] = Some((list(vec![py.clone()]), true));
+            assert!(inst.store_field(0, py.clone(), true));
+            assert!(inst.store_field(1, list(vec![py.clone()]), true));
         }
         v
     };
@@ -127,7 +126,7 @@ fn unfreezing_in_place_matches_the_unfrozen_copy() {
             Value::Instance(rc) => {
                 let inst = rc.borrow();
                 out.push(inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0);
-                out.extend(inst.boxed_fields().iter().flatten().map(|(_, mutable)| !*mutable));
+                out.extend((0..inst.field_count()).filter_map(|i| inst.field_mutable(i)).map(|mutable| !mutable));
             }
             Value::List(rc) => rc.borrow().iter().for_each(|v| frozen_marks(&v, out)),
             Value::Set(rc) => rc.borrow().iter().for_each(|v| frozen_marks(&v, out)),

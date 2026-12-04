@@ -540,7 +540,8 @@ fn get_attr_local2_op(
             if outer.has_raw_layout() {
                 break 'fast false;
             }
-            let Some(Some((Value::Instance(inner_rc), _))) = outer.boxed_fields().get(ia) else { break 'fast false };
+            let Some(field) = outer.field_ref(ia) else { break 'fast false };
+            let Value::Instance(inner_rc) = &*field else { break 'fast false };
             let inner = inner_rc.borrow();
             let Some((ib, _)) = inner.ic_slot(chunk.attr_caches[b_idx as usize].0.get(), || &chunk.names[b_idx as usize]) else {
                 break 'fast false;

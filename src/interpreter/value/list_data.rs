@@ -76,7 +76,7 @@ impl std::ops::Deref for ElemRef<'_> {
 impl ElemRef<'_> {
     /// 数の並びから作った値の `ElemRef`（`v` は `int` か `float`）。
     #[inline(always)]
-    fn num(v: Value) -> Self {
+    pub(crate) fn num(v: Value) -> Self {
         debug_assert!(matches!(v, Value::Int(_) | Value::Float(_)));
         ElemRef::Own(std::mem::ManuallyDrop::new(v))
     }

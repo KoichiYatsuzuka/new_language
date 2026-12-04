@@ -242,11 +242,11 @@ pub(crate) fn enum_eq_fast(a: &crate::interpreter::InstRef, b: &crate::interpret
         return None;
     }
     // メンバーのクラスは欄が 1 つ（`value`）で、raw レイアウトではない
-    let (Some(Some((a, _))), Some(Some((b, _)))) = (x.boxed_fields().first(), y.boxed_fields().first()) else { return None };
-    if x.class.field_count != 1 {
+    if x.class.field_count != 1 || x.has_raw_layout() {
         return None;
     }
-    match (a, b) {
+    let (Some(a), Some(b)) = (x.field_ref(0), y.field_ref(0)) else { return None };
+    match (&*a, &*b) {
         (Value::Int(a), Value::Int(b)) => Some(a == b),
         (Value::Str(a), Value::Str(b)) => Some(a == b),
         _ => None,

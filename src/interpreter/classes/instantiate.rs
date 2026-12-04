@@ -409,10 +409,15 @@ impl Interpreter {
                     }
                     continue;
                 }
-                match inst.boxed_fields_mut().get_mut(s.idx) {
-                    Some(field @ None) if boxed && fits => *field = Some((v, s.is_mutable)),
-                    _ => Self::store_field_checked(inst, s.idx, &s.param.name, v, s.is_mutable)?,
-                }
+                let v = if boxed && fits {
+                    match inst.fill_empty_field(s.idx, v, s.is_mutable) {
+                        Ok(()) => continue,
+                        Err(v) => v,
+                    }
+                } else {
+                    v
+                };
+                Self::store_field_checked(inst, s.idx, &s.param.name, v, s.is_mutable)?;
                 continue;
             }
             Self::check_param_binding(s.param.mutable, &s.param.name, &v)?;

@@ -94,9 +94,9 @@ pub(crate) unsafe fn write_field(inst: &crate::interpreter::value::InstanceData,
         unsafe { img.write(dst) };
         return true;
     }
-    let Some(Some((v, _))) = inst.boxed_fields().get(idx) else { return false };
+    let Some(v) = inst.field_ref(idx) else { return false };
     // SAFETY: 呼ぶ側の約束
-    unsafe { write_clone(v, dst) };
+    unsafe { write_clone(&v, dst) };
     true
 }
 
@@ -111,10 +111,10 @@ pub(crate) unsafe fn write_field_light(inst: &crate::interpreter::value::Instanc
         unsafe { img.write(dst) };
         return true;
     }
-    let Some(Some((v, _))) = inst.boxed_fields().get(idx) else { return false };
-    match v {
+    let Some(v) = inst.field_ref(idx) else { return false };
+    match &*v {
         // SAFETY: 呼ぶ側の約束（`write_clone` と同じ写し）
-        Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None | Value::Instance(_) => unsafe { write_clone(v, dst) },
+        Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None | Value::Instance(_) => unsafe { write_clone(&v, dst) },
         _ => return false,
     }
     true

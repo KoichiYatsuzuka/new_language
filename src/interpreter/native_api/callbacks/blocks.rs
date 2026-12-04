@@ -57,8 +57,10 @@ pub(super) extern "C" fn ar_attr_blocks(parent_h: i64, n: i32, reqs: *const Attr
             let Some((idx, _)) = inst.ic_slot(packed, || debug_field_name(r.name, r.name_len as i32)) else {
                 continue;
             };
-            if let Some(Some((Value::Instance(child), _))) = inst.boxed_fields().get(idx) {
-                *slot = instance_block(child, r.desc, r.class_cell);
+            if let Some(v) = inst.field_ref(idx) {
+                if let Value::Instance(child) = &*v {
+                    *slot = instance_block(child, r.desc, r.class_cell);
+                }
             }
         }
     })
@@ -109,17 +111,19 @@ fn num_field_ptr<const WRITE: bool>(obj_h: i64, name_ptr: *const u8, name_len: i
         let Some((idx, _)) = inst.ic_slot(packed, || debug_field_name(name_ptr, name_len)) else {
             return std::ptr::null_mut();
         };
-        let p = match (kind, inst.boxed_fields_mut().get_mut(idx)) {
-            (0, Some(Some((Value::Int(n), mutable)))) if *mutable || !WRITE => (n as *mut i64).cast::<u64>(),
-            (1, Some(Some((Value::Float(f), mutable)))) if *mutable || !WRITE => (f as *mut f64).cast::<u64>(),
-            _ => return std::ptr::null_mut(),
+        let p = match kind {
+            0 | 1 => inst.num_field_ptr(idx, kind == 1, WRITE),
+            _ => None,
         };
+        let Some(p) = p else { return std::ptr::null_mut() };
         if !WRITE {
             return p;
         }
         // 格納の入口の数え方は今までの道（`assign_number_ic_hit`）と同じにする（数値は写さない・番地を返すときだけ数える）
-        if let Some(Some((v, _))) = inst.boxed_fields().get(idx) {
-            crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, v, true);
+        if cfg!(feature = "copy_stats") {
+            if let Some(v) = inst.field_ref(idx) {
+                crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &v, true);
+            }
         }
         p
     })
@@ -201,8 +205,8 @@ pub(super) extern "C" fn ar_attr_block(
             return std::ptr::null_mut();
         };
         // インスタンスを持てるのは raw レイアウトでないクラスの slot だけ（raw レイアウトのフィールドは数値）
-        match inst.boxed_fields().get(idx) {
-            Some(Some((Value::Instance(child), _))) => instance_block(child, desc, class_cell),
+        match inst.field_ref(idx).as_deref() {
+            Some(Value::Instance(child)) => instance_block(child, desc, class_cell),
             _ => std::ptr::null_mut(),
         }
     })

@@ -235,7 +235,7 @@ pub struct InstanceData {
 /// raw レイアウトを持たないクラスのフィールドの欄（塊の中・数はクラスで決まり、作った後で増減しない）。`None` = 未初期化、
 /// `Some((値, 可変か))` = 初期化済み。可変の印は `freeze` が下ろし、凍らせたものの `copy()` がクラスの宣言から戻す。
 /// ⚠ 2-3 では今の `Value`（40 バイトの欄）のまま塊に置いた。番地（8 バイト）・札つきの 16 バイトに縮めるのは 2-6（D-14）。
-pub type FieldSlot = Option<(Value, bool)>;
+type FieldSlot = Option<(Value, bool)>;
 
 /// 欄 1 つの語の数（塊の中で 8 バイト境界に並べる）。
 const SLOT_WORDS: usize = std::mem::size_of::<FieldSlot>() / 8;
@@ -280,14 +280,14 @@ impl InstanceData {
     ///
     /// 例: `if let Some(Some((v, _))) = inst.boxed_fields().get(idx) { .. }`
     #[inline(always)]
-    pub fn boxed_fields(&self) -> &[FieldSlot] {
+    fn boxed_fields(&self) -> &[FieldSlot] {
         // SAFETY: 欄は塊の先頭の語の直後に `slots` 個（`alloc` の `init` が全部書いた）。語 0 を含まない
         unsafe { std::slice::from_raw_parts(self.block.as_ptr().add(block::HEAD_WORDS) as *const FieldSlot, self.slots) }
     }
 
     /// [`Self::boxed_fields`] を書くために。
     #[inline(always)]
-    pub fn boxed_fields_mut(&mut self) -> &mut [FieldSlot] {
+    fn boxed_fields_mut(&mut self) -> &mut [FieldSlot] {
         // SAFETY: 同上（書くために借りているか作りたて）
         unsafe { std::slice::from_raw_parts_mut(self.block.as_ptr().add(block::HEAD_WORDS) as *mut FieldSlot, self.slots) }
     }
@@ -356,7 +356,7 @@ impl InstanceData {
     /// ⚠ `slots` が `src` の欄の数と違えば内部の誤り（パニック）。
     ///
     /// 例: `let copy = InstRef::new(InstanceData::copy_of(&inst, inst.class.clone(), inst.boxed_fields().iter().cloned()));`
-    pub fn copy_of(src: &InstanceData, class: Rc<ClassValue>, slots: impl IntoIterator<Item = FieldSlot>) -> NewInstance {
+    fn copy_of(src: &InstanceData, class: Rc<ClassValue>, slots: impl IntoIterator<Item = FieldSlot>) -> NewInstance {
         let (words, n) = (src.words, src.slots);
         let head_and_raw = words - n * SLOT_WORDS;
         let mut slots = slots.into_iter();
@@ -692,6 +692,102 @@ impl InstanceData {
     #[inline]
     pub fn field_count(&self) -> usize {
         self.class.field_count
+    }
+
+    // ── フィールドを読み書きする入口（object_memory_plan.md 2-6 の ⅰ）──────────────────────────────────────────────
+    //
+    // ⚠ 欄の並び（`FieldSlot` の並び・raw レイアウトのバイト）はこの型の外へ出さない。2-6 で欄を型ごとに縮める（番地・札つきの
+    //   16 バイト）とき、呼ぶ側を変えずに済むように、読み書きはここのメソッドだけで行う（2-4 の `ListData` と同じ考え）。
+
+    /// フィールド `idx` の値（未初期化・範囲の外は `None`）。`&Value` として読む（[`ElemRef`]・raw レイアウトの数は作った値）。
+    ///
+    /// 例: `if let Some(v) = inst.field_ref(0) { print(&*v) }`
+    #[inline(always)]
+    pub fn field_ref(&self, idx: usize) -> Option<ElemRef<'_>> {
+        if self.has_raw_layout() {
+            return self.field_value(idx).map(ElemRef::num);
+        }
+        self.boxed_fields().get(idx)?.as_ref().map(|(v, _)| ElemRef::Ref(v))
+    }
+
+    /// 初期化済みのフィールドのうち、値として持つもの（raw レイアウトの数のフィールドは含まない: 中に何も持たないので、写すか・
+    /// 凍らせるか・共有しているかを見る走査は飛ばしてよい）。
+    ///
+    /// 例: `inst.held_values().all(|v| Interpreter::is_plain_scalar(&v))`
+    #[inline]
+    pub fn held_values(&self) -> impl Iterator<Item = ElemRef<'_>> + '_ {
+        self.boxed_fields().iter().flatten().map(|(v, _)| ElemRef::Ref(v))
+    }
+
+    /// インスタンスを凍らせる（不変の印を立て、全部のフィールドの可変の印を下ろす・`freeze` / `let` の束縛）。
+    pub fn freeze_fields(&mut self) {
+        self.flags_or(INST_IMMUTABLE);
+        // raw レイアウトのクラスは不変の印だけで足りる（可変の印を持たない）
+        for (_, mutable) in self.boxed_fields_mut().iter_mut().flatten() {
+            *mutable = false;
+        }
+    }
+
+    /// 凍らせたインスタンスを解く（不変の印を下ろし、初期化済みのフィールドの可変の印をクラスの宣言から戻す・凍らせた値の
+    /// `copy()`）。
+    pub fn unfreeze_fields(&mut self) {
+        let unfrozen = self.flags() & !INST_IMMUTABLE;
+        self.set_flags(unfrozen);
+        let class = self.class.clone();
+        for (idx, slot) in self.boxed_fields_mut().iter_mut().enumerate() {
+            if let Some((_, m)) = slot {
+                *m = class.field_mutability_vec.get(idx).copied().unwrap_or(true);
+            }
+        }
+    }
+
+    /// `src` と同じ塊（クラスの記述・flags・raw フィールド）で、フィールドの値を `map` で写した新しいインスタンス（可変の印は
+    /// `src` と同じ）。接頭部のクラスは `class`。深いコピー・スレッドへ送る写しが使う。
+    ///
+    /// 例: `InstanceData::copy_mapped(&inst, inst.class.clone(), Interpreter::deep_copy_elem)`
+    pub fn copy_mapped(src: &InstanceData, class: Rc<ClassValue>, mut map: impl FnMut(&Value) -> Value) -> NewInstance {
+        let slots = src.boxed_fields().iter().map(|slot| slot.as_ref().map(|(v, m)| (map(v), *m)));
+        Self::copy_of(src, class, slots)
+    }
+
+    /// raw レイアウトでないクラスの、初期化済みのフィールド `idx` が種類どおりの数（`float` なら `float`・偽なら `int`）なら、その数の
+    /// 番地。`write` なら可変の印が立っているときだけ。⚠ 番地は、次にインスタンスを書き換えるまで。
+    #[inline]
+    pub(crate) fn num_field_ptr(&mut self, idx: usize, float: bool, write: bool) -> Option<*mut u64> {
+        match (float, self.boxed_fields_mut().get_mut(idx)?) {
+            (false, Some((Value::Int(n), mutable))) if *mutable || !write => Some((n as *mut i64).cast()),
+            (true, Some((Value::Float(f), mutable))) if *mutable || !write => Some((f as *mut f64).cast()),
+            _ => None,
+        }
+    }
+
+    /// raw レイアウトでないクラスの、初期化済みで可変の印が立ったフィールド `idx` の今の値と、`src` の値が同じ種類の何も持たない値
+    /// （数・真偽値・`None`）なら、`src` を写して真（VM の `local.f = v` の速い道・3-13）。ほかは何もせず偽。
+    ///
+    /// # Safety
+    /// `src` は何も持たない値の欄（`vm::run::scalar_ops::is_plain`）を指すこと。
+    #[inline(always)]
+    pub(crate) unsafe fn write_plain_field(&mut self, idx: usize, src: *const Value) -> bool {
+        let Some(Some((old, true))) = self.boxed_fields_mut().get_mut(idx) else { return false };
+        // SAFETY: 呼ぶ側の約束（`src` は読める値の欄）
+        if std::mem::discriminant(old) != std::mem::discriminant(unsafe { &*src }) {
+            return false;
+        }
+        // SAFETY: 古い値は同じ種類の何も持たない値なので、捨てずに上書きしてよい（`scalar_ops::copy_plain` と同じ）
+        unsafe { std::ptr::copy_nonoverlapping(src.cast::<u8>(), (old as *mut Value).cast::<u8>(), 16) };
+        true
+    }
+
+    /// raw レイアウトでないクラスの、まだ空のフィールド `idx` に `val` を入れる（確かめなし・自動の `__init__` が、型の確かめを
+    /// 通った値だけを渡す）。空でない・raw レイアウトのクラスなら入れずに `val` を返す。
+    pub(crate) fn fill_empty_field(&mut self, idx: usize, val: Value, mutable: bool) -> Result<(), Value> {
+        match self.boxed_fields_mut().get_mut(idx) {
+            Some(slot @ None) => {
+                *slot = Some((val, mutable));
+                Ok(())
+            }
+            _ => Err(val),
+        }
     }
 }
 

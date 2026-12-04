@@ -319,7 +319,8 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     if outer.has_raw_layout() {
                         break;
                     }
-                    let Some(Some((Value::Instance(inner_rc), _))) = outer.boxed_fields().get(ia) else { break };
+                    let Some(field) = outer.field_ref(ia) else { break };
+                    let Value::Instance(inner_rc) = &*field else { break };
                     let Ok(inner) = inner_rc.try_borrow() else { break };
                     let cb = &chunk.attr_caches[*b_idx as usize];
                     let Some((ib, _)) = inner.ic_slot(cb.0.get(), || &chunk.names[*b_idx as usize]) else { break };
@@ -378,11 +379,9 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     if inst.has_raw_layout() || !inst.class.field_mutability_vec.get(idx).copied().unwrap_or(true) {
                         break;
                     }
-                    let Some(Some((old, true))) = inst.boxed_fields_mut().get_mut(idx) else { break };
-                    if std::mem::discriminant(old) != std::mem::discriminant(&*top) {
+                    if !inst.write_plain_field(idx, top) {
                         break;
                     }
-                    copy_plain(top, old);
                     sp = top;
                 }
                 // `exec_op` の `FOR_RANGE` の数の道と同じ（次の数が i64 を越えるなら `stop`）
