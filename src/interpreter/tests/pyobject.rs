@@ -211,3 +211,48 @@ bad()
     assert!(run(src).is_err());
 }
 
+// ---------------------------------------------------------------------------
+// 外から届いた list / dict の並び（object_memory_plan.md D-16・2-8）
+// ---------------------------------------------------------------------------
+
+/// `=> list[float]` / `=> list[int]` / `=> dict[str, int]` と数値のバッファ（`array.array`）の写しは、宣言の型の並び
+/// （`f64` / `i64`）で作る。`list[Any]` は `Value` の並び。値は今までどおり読める。
+#[cfg(feature = "native")]
+#[test]
+fn test_python_casts_build_the_declared_layout() {
+    use crate::ast::ListElemKind;
+    let src = concat!(
+        "import[py] array as arr\n",
+        "mut pf = [1.5, 2.5] => py_list[float]\n",
+        "let fs = pf => list[float]\n",
+        "mut pi = [1, 2, 3] => py_list[int]\n",
+        "let ns = pi => list[int]\n",
+        "let anys = pi => list[Any]\n",
+        "mut pd = {\"a\": 1, \"b\": 2} => py_dict[str, int]\n",
+        "let d = pd => dict[str, int]\n",
+        "mut buf = arr.array(\"d\", [0.5, 1.0] => py_list[float])\n",
+        "let bs = buf => list[float]\n",
+        "mut ibuf = arr.array(\"q\", [7, 8] => py_list[int])\n",
+        "let is_ = ibuf => list[int]\n",
+        "let as_float = ibuf => list[float]\n",
+    );
+    let kind = |name: &str| match run_py_get(src, name) {
+        Value::List(l) => l.borrow().kind(),
+        Value::Dict(d) => d.borrow().value_list().kind(),
+        other => panic!("{name}: expected a list or dict, got {other:?}"),
+    };
+    assert_eq!(kind("fs"), ListElemKind::F64);
+    assert_eq!(kind("ns"), ListElemKind::I64);
+    assert_eq!(kind("anys"), ListElemKind::Val);
+    assert_eq!(kind("d"), ListElemKind::I64);
+    assert_eq!(kind("bs"), ListElemKind::F64);
+    assert_eq!(kind("is_"), ListElemKind::I64);
+    assert_eq!(kind("as_float"), ListElemKind::F64);
+    match run_py_get(src, "as_float") {
+        Value::List(l) => {
+            let got: Vec<f64> = l.borrow().iter().map(|v| if let Value::Float(f) = &*v { *f } else { -1.0 }).collect();
+            assert_eq!(got, vec![7.0, 8.0]);
+        }
+        other => panic!("expected a list, got {other:?}"),
+    }
+}

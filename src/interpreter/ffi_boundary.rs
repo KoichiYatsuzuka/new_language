@@ -78,6 +78,51 @@ pub(crate) fn checker_for(lang: &str) -> Option<&'static dyn BoundaryChecker> {
     }
 }
 
+// ── 外から届いた容器の並び ───────────────────────────────────────────────────
+
+/// 外部言語から届いた `list` / `dict`（とその入れ子）の要素の並びを、宣言の型で決まる並びにする（object_memory_plan.md D-16・2-8）。
+/// `list[float]` と宣言した戻り値は `f64` の並び、`dict[str, int]` の値は `i64` の並び。宣言と照合した後に呼ぶ。
+///
+/// ⚠ 並びの種類は値の意味を変えない（`ListData`: 入らない値を書けば `Value` の並びに広げる）。⇒ 要素が並びに入らない
+///   （`list[float]` に `int` が混ざる宣言の外の値）・借りられない（誰かが借りている）ときは、そのままの並びで残す（遅いだけ）。
+///
+/// 例: JS の関数 `-> list[float]` の結果を `f64` の並びにする（`Interpreter::check_ffi_return_declared`）。
+pub(crate) fn adopt_declared_layout(value: &Value, declared: &InferredType) {
+    use crate::type_check::list_elem_kind;
+    match (declared, value) {
+        (InferredType::ListOf(e), Value::List(l)) => {
+            let Ok(mut items) = l.try_borrow_mut() else { return };
+            items.pack(list_elem_kind(declared));
+            if holds_containers(e) {
+                for v in items.iter() {
+                    adopt_declared_layout(&v, e);
+                }
+            }
+        }
+        (InferredType::DictOf(_, vt), Value::Dict(d)) => {
+            let Ok(mut entries) = d.try_borrow_mut() else { return };
+            entries.pack_values(list_elem_kind(declared));
+            if holds_containers(vt) {
+                for (_, v) in entries.iter() {
+                    adopt_declared_layout(&v, vt);
+                }
+            }
+        }
+        (InferredType::Tuple(ts), Value::Tuple(t)) if ts.len() == t.len() => {
+            for (v, ty) in t.all_values().iter().zip(ts) {
+                adopt_declared_layout(v, ty);
+            }
+        }
+        // ほかの宣言（数・文字列・Union・Any……）の並びは要素の型で決まらない（D-16: `Value` の並び）
+        _ => {}
+    }
+}
+
+/// 型 `ty` の値が、並びを決める容器を中に持ちうるか（[`adopt_declared_layout`] が要素をたどるか）。
+fn holds_containers(ty: &InferredType) -> bool {
+    matches!(ty, InferredType::ListOf(_) | InferredType::DictOf(..) | InferredType::Tuple(_))
+}
+
 // ── 共通判定 ─────────────────────────────────────────────────────────────────
 
 /// 言語非依存の突き合わせ。各言語の実装はこれを土台にして固有の緩和だけを足す。

@@ -74,9 +74,16 @@ impl Interpreter {
             return Ok(value);
         };
 
+        // 届いた `list` / `dict` の並びは宣言の型で決める（object_memory_plan.md D-16・2-8）
         let what = match checker.check(&value, declared) {
-            Verdict::Ok | Verdict::Unverifiable => return Ok(value),
-            Verdict::Coerce(v) => return Ok(v),
+            Verdict::Ok | Verdict::Unverifiable => {
+                crate::interpreter::ffi_boundary::adopt_declared_layout(&value, declared);
+                return Ok(value);
+            }
+            Verdict::Coerce(v) => {
+                crate::interpreter::ffi_boundary::adopt_declared_layout(&v, declared);
+                return Ok(v);
+            }
             Verdict::Mismatch { actual } => format!(
                 "FfiTypeError: {} function `{}` is declared to return `{}` but returned `{}`",
                 checker.lang(),

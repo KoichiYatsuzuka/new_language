@@ -74,7 +74,13 @@ impl Interpreter {
                         items
                     }
                 };
-                Ok(Value::List(crate::interpreter::ListRef::new(items)))
+                // 数の要素は数の並びで作る（`Ptr[float64].to_list()` は `list[float]`・object_memory_plan.md D-16・2-8）
+                let kind = match elem.as_str() {
+                    "float32" | "float64" => crate::ast::ListElemKind::F64,
+                    e if crate::interpreter::value::is_num_elem(e) => crate::ast::ListElemKind::I64,
+                    _ => crate::ast::ListElemKind::Val,
+                };
+                Ok(Value::List(crate::interpreter::ListRef::from_data(crate::interpreter::ListData::packed(items, kind))))
             }
             "to_bytes" => Ok(Value::bytes(p.read_bytes()?)),
             _ => Err(format!("AttributeError: 'Ptr[{}]' object has no method '{method_name}'", p.elem_type())),

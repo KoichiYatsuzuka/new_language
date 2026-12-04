@@ -142,6 +142,16 @@ pub(crate) enum CsKind {
     Ptr(String),
 }
 
+/// 要素の宣言 `e` の `list` / `dict` の値の並び（`float` は `f64`・`int` は `i64`・ほかは `Value` の並び・object_memory_plan.md D-16・2-8）。
+/// ⚠ `Option[float]` の要素は `None` が入るので `Value` の並び（入らなければ `ListData::packed` が `Value` の並びのまま残す）。
+fn elem_layout(e: &CsDecl) -> crate::ast::ListElemKind {
+    match (&e.kind, e.optional) {
+        (CsKind::Float, false) => crate::ast::ListElemKind::F64,
+        (CsKind::Int, false) => crate::ast::ListElemKind::I64,
+        _ => crate::ast::ListElemKind::Val,
+    }
+}
+
 /// 宣言された型（`Option[T]` / `T | None` なら `optional`）。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CsDecl {
@@ -337,7 +347,11 @@ pub(crate) fn decode_tagged(
             object_result(decl, bridge, is_proc, h, what)
         }
         // コピーで運んだコレクション・bytes（5-2）
-        ("a", CsKind::List(e)) => Ok(Value::List(crate::interpreter::ListRef::new(each(items()?, e)?))),
+        // 並びは宣言の要素の型で決める（`list[float]` は `f64` の並び・object_memory_plan.md D-16・2-8）
+        ("a", CsKind::List(e)) => Ok(Value::List(crate::interpreter::ListRef::from_data(crate::interpreter::ListData::packed(
+            each(items()?, e)?,
+            elem_layout(e),
+        )))),
         ("a", CsKind::Any) => Ok(Value::List(crate::interpreter::ListRef::new(each(items()?, &any_decl)?))),
         ("u", CsKind::Tuple(es)) => {
             let xs = items()?;
@@ -362,7 +376,12 @@ pub(crate) fn decode_tagged(
                     _ => Err(malformed()),
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            super::proc_values::make_dict(pairs)
+            let dict = super::proc_values::make_dict(pairs)?;
+            // 値の並びは宣言の値の型で決める（上の `list` と同じ）
+            if let Value::Dict(d) = &dict {
+                d.borrow_mut().pack_values(elem_layout(vd));
+            }
+            Ok(dict)
         }
         ("y", CsKind::Bytes | CsKind::Any) => {
             let b = super::proc_values::base64_decode(val.and_then(|v| v.as_str()).ok_or_else(malformed)?)

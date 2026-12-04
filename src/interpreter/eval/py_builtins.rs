@@ -1826,9 +1826,7 @@ pub(crate) fn py_open_form(
 ///
 /// 例: `packed_list(vec![Value::Float(1.0)], ListElemKind::F64)`
 pub(crate) fn packed_list(vals: Vec<Value>, kind: crate::ast::ListElemKind) -> crate::interpreter::ListRef {
-    let mut data = crate::interpreter::ListData::from(vals);
-    data.pack(kind);
-    crate::interpreter::ListRef::from_data(data)
+    crate::interpreter::ListRef::from_data(crate::interpreter::ListData::packed(vals, kind))
 }
 
 /// `v` が `list` ならその並びの種類（ほかは `Val`）。

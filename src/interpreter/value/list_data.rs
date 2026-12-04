@@ -192,6 +192,15 @@ impl ListData {
         ListData { store }
     }
 
+    /// 値の列 `items` を種類 `kind` の並びにした `list`（入らない値があれば `Value` の並びのまま・[`Self::pack`]）。
+    ///
+    /// 例: `ListData::packed(vec![Value::Float(1.0)], ListElemKind::F64)`
+    pub fn packed(items: Vec<Value>, kind: ListElemKind) -> Self {
+        let mut data = ListData::from(items);
+        data.pack(kind);
+        data
+    }
+
     /// 並びの種類。
     #[inline]
     pub fn kind(&self) -> ListElemKind {
