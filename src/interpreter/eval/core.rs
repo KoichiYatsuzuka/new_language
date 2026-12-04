@@ -265,7 +265,7 @@ impl Interpreter {
             }
             Expr::List(items, elem_kind) => {
                 let vals = self.eval_seq_entries(items)?;
-                // 型検査が決めた並びの種類（`list[float]` は `f64` の並び・VM の `PackList` と同じ・2-4 の ②）
+                // 型検査が決めた並びの種類（`list[float]` は `f64` の並び・VM の `PackElems` と同じ・2-4 の ②）
                 let mut data = crate::interpreter::ListData::from(vals);
                 data.pack(elem_kind.get());
                 Ok(Value::List(crate::interpreter::ListRef::from_data(data)))
@@ -274,8 +274,11 @@ impl Interpreter {
                 let values = self.eval_seq_entries(exprs)?;
                 Ok(Value::Tuple(Rc::new(TupleData::new(values))))
             }
-            Expr::Dict(entries) => {
-                let d = crate::interpreter::DictRef::new(DictData::new("Any".to_string(), "Any".to_string()));
+            Expr::Dict(entries, elem_kind) => {
+                // 値の並びの種類は型検査が決めた種類（`dict[str, float]` は `f64` の並び・VM の `PackElems` と同じ・2-4 の ③）
+                let mut data = DictData::new("Any".to_string(), "Any".to_string());
+                data.pack_values(elem_kind.get());
+                let d = crate::interpreter::DictRef::new(data);
                 for entry in entries {
                     match entry {
                         crate::ast::DictEntry::Pair(key_expr, val_expr) => {

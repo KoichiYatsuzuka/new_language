@@ -309,7 +309,7 @@ impl<'a> GenCtx<'a> {
                 (self.gen_seq_literal(kind, &items), Ty::Handle)
             }
 
-            Expr::Dict(pairs) => {
+            Expr::Dict(pairs, _) => {
                 if pairs.is_empty() {
                     let r = self.call_cb(CB_MAKE_DICT, &["ptr null".to_string(), "ptr null".to_string(), "i32 0".to_string()]);
                     return (r, Ty::Handle);

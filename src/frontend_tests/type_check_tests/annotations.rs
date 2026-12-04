@@ -367,7 +367,7 @@ fn list_kinds(src: &str) -> Vec<crate::ast::ListElemKind> {
             _ => None,
         })
         .filter_map(|e| match e {
-            Expr::List(_, k) => Some(k.get()),
+            Expr::List(_, k) | Expr::Dict(_, k) => Some(k.get()),
             Expr::ForExpr { elem_kind, .. } => Some(elem_kind.get()),
             _ => None,
         })
@@ -394,4 +394,12 @@ fn declared_type_overrides_the_literal_kind() {
     // `list[Any]` / Union の宣言は `Value` の並び（D-16）・内包は要素の式の型
     let src = "let a: list[Any] = [1.0]\nlet b: list[Union[float, None]] = [1.0]\nlet xs: list[float] = [1.0]\nlet c = [x * 2.0 for x in xs]\n";
     assert_eq!(list_kinds(src), vec![Val, Val, F64, F64]);
+}
+
+#[test]
+fn dict_value_kinds_follow_the_static_value_type() {
+    use crate::ast::ListElemKind::{F64, I64, Val};
+    // 2-4 の ③: `dict` の値の並び（リテラルは自分の型・空の `{}` と広い宣言は受ける所の型）
+    let src = "let a = {\"k\": 1.0}\nmut b: dict[str, int] = {}\nlet c: dict[str, Any] = {\"k\": 1.0}\nlet d = {\"k\": \"s\"}\n";
+    assert_eq!(list_kinds(src), vec![F64, I64, Val, Val]);
 }

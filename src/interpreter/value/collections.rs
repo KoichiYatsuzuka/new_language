@@ -461,6 +461,11 @@ impl DictData {
         Some((k.key, v))
     }
 
+    /// 値の並びを種類 `kind` に詰め直す（作る所が、型検査の書いた種類で呼ぶ・2-4 の ③・[`ListData::pack`]）。
+    pub(crate) fn pack_values(&mut self, kind: crate::ast::ListElemKind) {
+        self.vals.pack(kind);
+    }
+
     /// すべてのエントリを取り除く（`d.clear()`・タスク 3-6・値の並びの種類は保つ）。
     pub(crate) fn clear(&mut self) {
         self.map.clear();

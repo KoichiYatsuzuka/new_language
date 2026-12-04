@@ -1,0 +1,75 @@
+# dict_numeric_store.ar — 値の型が数の `dict` を数の並び（`f64` / `i64`）で持っても、値が今までどおり読み書きできること
+# （object_memory_plan.md D-16・2-4 の ③）
+#
+# 2-4 の ③ で `dict` の値をキーと別の並びに置き、`dict[K, float]` は値を `f64` の並び、`dict[K, int]` は `i64` の並びで持つように
+# した。並びは作る所（リテラル・型の付いた空の `{}`）で型検査が決め、写し（`let` / `mut` の束縛）は種類を保つ。静的な型が広い写し
+# （`dict[str, Any]`）に別の型の値を入れると、値の並びを `Value` の並びに広げて書く。このテストは:
+# ① リテラル・型の付いた空の `{}`・関数の局所変数の辞書を読み書きする（`d[k]`・`d[k] = v`・`d[k] += v`・`get`・`pop`・`popitem`・`clear`）
+# ② `values()` / `items()` / `for`・`==`・`in`
+# ③ `dict[str, float]` を `dict[str, Any]` へ写して別の型を入れる（写しは広がり、元は変わらない）
+# ④ 写す道（`let` の束縛・非同期タスクへ送る写し）と、写さない道（`mut` の引数）
+from ...lib.check import check_eq
+
+fn tally(let words: list[str]) -> dict[str, int]:
+    mut counts: dict[str, int] = {}
+    for w in words:
+        if w in counts:
+            counts[w] += 1
+        else:
+            counts[w] = 1
+    return counts
+
+fn scale(mut d: dict[str, float], let k: float) -> None:
+    for key in d.keys():
+        d[key] *= k
+
+# ① 作る所ごとの読み書き
+let prices: dict[str, float] = {"apple": 1.5, "pear": 2.0}
+check_eq(prices["apple"] + prices["pear"], 3.5, "a float-valued literal")
+mut m: dict[str, float] = {}
+m["a"] = 0.5
+m["b"] = 2.0
+m["a"] += 1.0
+check_eq(m, {"a": 1.5, "b": 2.0}, "a typed empty dict takes floats")
+check_eq(m.get("b"), 2.0, "get")
+check_eq(m.get("z", 0.0), 0.0, "get with a default")
+check_eq(tally(["x", "y", "x", "x"]), {"x": 3, "y": 1}, "an int-valued dict built in a function")
+mut ids: dict[int, int] = {1: 10, 2: 20, 3: 30}
+check_eq(ids.pop(2), 20, "pop returns the int value")
+check_eq(ids, {1: 10, 3: 30}, "pop keeps keys and values together")
+check_eq(ids.popitem(), (3, 30), "popitem")
+ids.clear()
+ids[7] = 70
+check_eq(ids, {7: 70}, "a cleared dict takes ints again")
+
+# ② 読む道
+check_eq(sum(prices.values()), 3.5, "values")
+mut seen = ""
+for k, v in prices.items():
+    seen += k + "=" + str(v) + ";"
+check_eq(seen, "apple=1.5;pear=2.0;", "items keeps the insertion order")
+check_eq(prices == {"apple": 1.5, "pear": 2.0}, True, "equality")
+check_eq("pear" in prices, True, "in")
+check_eq(str(prices), "{'apple': 1.5, 'pear': 2.0}", "display keeps the float form")
+
+# ③ 広い型の写しに別の型の値を入れる
+mut wide: dict[str, Any] = prices
+wide["note"] = "fresh"
+wide["none"] = None
+check_eq(str(wide), "{'apple': 1.5, 'pear': 2.0, 'note': 'fresh', 'none': None}", "a dict[str, Any] copy takes other values")
+check_eq(str(prices), "{'apple': 1.5, 'pear': 2.0}", "the original float dict is unchanged")
+
+# ④ 写す道と写さない道
+mut src: dict[str, float] = {"a": 1.0}
+let snap = src
+src["b"] = 2.0
+check_eq(snap, {"a": 1.0}, "a let binding copies the float dict")
+mut shared: dict[str, float] = {"a": 1.0, "b": 3.0}
+scale(shared, 2.0)
+check_eq(shared, {"a": 2.0, "b": 6.0}, "a mut argument writes the caller's dict")
+let sent: dict[str, float] = {"a": 0.25, "b": 0.75}
+mut mng = AsyncManager(num_thread=1)
+mng <- async->float:
+    block_return sent["a"] + sent["b"]
+mng.wait_for_finish()
+check_eq(mng.results, [1.0], "a float dict sent to a task")

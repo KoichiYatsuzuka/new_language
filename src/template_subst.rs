@@ -312,7 +312,7 @@ pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Exp
             end: end.as_ref().map(|e| Box::new(subst_expr(e, type_map))),
             step: step.as_ref().map(|e| Box::new(subst_expr(e, type_map))),
         },
-        Expr::Dict(entries) => Expr::Dict(
+        Expr::Dict(entries, _) => Expr::Dict(
             entries
                 .iter()
                 .map(|e| match e {
@@ -325,6 +325,7 @@ pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Exp
                     }
                 })
                 .collect(),
+            Default::default(),
         ),
         Expr::Tuple(items) => Expr::Tuple(
             items

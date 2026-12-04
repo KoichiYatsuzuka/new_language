@@ -1321,7 +1321,7 @@ impl Parser {
             entries.push(self.parse_dict_entry()?);
         }
         self.eat(&Token::RBrace)?;
-        Ok(Expr::Dict(entries))
+        Ok(Expr::Dict(entries, Default::default()))
     }
 
     /// 辞書リテラルの 1 要素（`key: value` または `**expr`）を読む。
@@ -1341,7 +1341,7 @@ impl Parser {
                         // Empty braces → empty dict
         if *self.current() == Token::RBrace {
             self.advance();
-            return Ok(Expr::Dict(vec![]));
+            return Ok(Expr::Dict(vec![], Default::default()));
         }
         // ★ 先頭が `**expr` なら**辞書の合成**（`{**a, "x": 1}`）。
         //   セットには `**` が無いので、これが来た時点で辞書と確定する。

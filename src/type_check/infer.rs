@@ -386,7 +386,7 @@ impl TypeChecker {
             }
 
             // --- 辞書・サブスクリプト ---
-            Expr::Dict(entries) => {
+            Expr::Dict(entries, elem_kind) => {
                 if entries.is_empty() {
                     InferredType::DictOf(
                         Box::new(InferredType::Never),
@@ -413,10 +413,15 @@ impl TypeChecker {
                             }
                         }
                     }
-                    InferredType::DictOf(
+                    let t = InferredType::DictOf(
                         Box::new(self.join_elem_types(key_types)),
                         Box::new(self.join_elem_types(val_types)),
-                    )
+                    );
+                    // 作る値の並びの種類（2-4 の ③）。⚠ 受ける所の型で決めた種類（`note_list_kind`）は上書きしない
+                    if elem_kind.get() == crate::ast::ListElemKind::Val {
+                        elem_kind.set(list_elem_kind(&t));
+                    }
+                    t
                 }
             }
             Expr::Subscript { object, index, node_id } => {
@@ -648,8 +653,8 @@ impl TypeChecker {
                 } else {
                     Self::ann_or_unresolved(return_type)
                 };
-                // 作る並びの種類（2-4 の ②・`Expr::List` と同じ）
-                if elem_kind.get() == crate::ast::ListElemKind::Val {
+                // 作る並びの種類（2-4 の ②・`Expr::List` と同じ。蓄積先は `list` なので `list` の型のときだけ）
+                if elem_kind.get() == crate::ast::ListElemKind::Val && matches!(t, InferredType::ListOf(_)) {
                     elem_kind.set(list_elem_kind(&t));
                 }
                 t
@@ -729,13 +734,14 @@ impl TypeChecker {
     }
 }
 
-/// 静的な型が `list[float]` / `list[int]` なら、その `list` の並びの種類（object_memory_plan.md D-16・2-4 の ②）。ほかは `Val`。
+/// 静的な型が `list[float]` / `list[int]` なら、その `list` の並びの種類（object_memory_plan.md D-16・2-4 の ②）。`dict[K, float]` /
+/// `dict[K, int]` は値の並びの種類（2-4 の ③）。ほかは `Val`。
 ///
 /// 例: `list_elem_kind(&InferredType::ListOf(Box::new(InferredType::Float))) == ListElemKind::F64`
 pub(crate) fn list_elem_kind(ty: &InferredType) -> crate::ast::ListElemKind {
     use crate::ast::ListElemKind;
     match ty {
-        InferredType::ListOf(e) => match **e {
+        InferredType::ListOf(e) | InferredType::DictOf(_, e) => match **e {
             InferredType::Float => ListElemKind::F64,
             InferredType::Int => ListElemKind::I64,
             _ => ListElemKind::Val,
@@ -750,8 +756,18 @@ pub(crate) fn list_elem_kind(ty: &InferredType) -> crate::ast::ListElemKind {
 ///
 /// 例: `let xs: list[float] = []` の `[]` は `f64` の並びで作る。
 pub(crate) fn note_list_kind(expr: &Expr, expected: &InferredType) {
-    let InferredType::ListOf(elem) = expected else { return };
     let kind = list_elem_kind(expected);
+    // `dict` のリテラルは値の並び（2-4 の ③・値の入れ子のリテラルにも）
+    if let (InferredType::DictOf(_, vt), Expr::Dict(entries, cell)) = (expected, expr) {
+        cell.set(kind);
+        for e in entries {
+            if let crate::ast::DictEntry::Pair(_, v) = e {
+                note_list_kind(v, vt);
+            }
+        }
+        return;
+    }
+    let InferredType::ListOf(elem) = expected else { return };
     match expr {
         Expr::List(items, cell) => {
             cell.set(kind);

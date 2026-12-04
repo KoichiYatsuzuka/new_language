@@ -431,11 +431,15 @@ fn new_type_value_top(buf: &mut [Value]) -> Result<(), String> {
     Ok(())
 }
 
-/// `Op::PackList` の本体（呼ぶ所に展開しない・object_memory_plan.md 2-4 の ②）: 頂上の `list` を種類 `kind` の並びに詰め直す。
+/// `Op::PackElems` の本体（呼ぶ所に展開しない・object_memory_plan.md 2-4 の ② / ③）: 頂上の `list` の要素・`dict` の値を種類 `kind` の
+/// 並びに詰め直す。
 #[inline(never)]
-fn pack_list_top(buf: &mut [Value], kind: u8) {
-    if let Some(Value::List(list)) = buf.last() {
-        list.borrow_mut().pack(crate::ast::ListElemKind::from_u8(kind));
+fn pack_elems_top(buf: &mut [Value], kind: u8) {
+    let kind = crate::ast::ListElemKind::from_u8(kind);
+    match buf.last() {
+        Some(Value::List(list)) => list.borrow_mut().pack(kind),
+        Some(Value::Dict(d)) => d.borrow_mut().pack_values(kind),
+        _ => {}
     }
 }
 
@@ -2118,7 +2122,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
             let acc = buf.pop().expect("SeqFinish: 蓄積リストがスタックに無い");
             buf.push(interp.vm_seq_finish(acc, *kind)?);
         }
-        Op::PackList(kind) => pack_list_top(buf, *kind),
+        Op::PackElems(kind) => pack_elems_top(buf, *kind),
         Op::NewTypeValue => new_type_value_top(buf)?,
         Op::BuildEmptyListOf(kind) => buf.push(Value::List(crate::interpreter::ListRef::from_data(
             crate::interpreter::ListData::with_kind(crate::ast::ListElemKind::from_u8(*kind), 0),

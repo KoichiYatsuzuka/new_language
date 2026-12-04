@@ -462,7 +462,7 @@ impl Ctx<'_> {
             Expr::List(items, _) | Expr::Tuple(items) | Expr::Set(items) => items.iter().all(|it| match it {
                 SeqEntry::Item(e) | SeqEntry::Spread(e) => self.expr_ok(e),
             }),
-            Expr::Dict(entries) => {
+            Expr::Dict(entries, _) => {
                 let mut ok = true;
                 for en in entries {
                     ok = ok && self.dict_entry_ok(en);

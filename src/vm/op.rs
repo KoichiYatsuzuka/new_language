@@ -632,11 +632,11 @@ pub enum Op {
     /// ⚠ 展開が無い列リテラルは従来どおり `BuildList` / `BuildTuple` / `BuildSet` の
     /// 1 命令なので、**既存のバイトコードは変わらない**。
     SeqFinish(u8),
-    /// 頂上の `list` を、型検査が書いた並びの種類（`ast::ListElemKind` の数・1 = `f64`・2 = `i64`）に詰め直す（リテラル・内包・
-    /// 型の付いた空の `[]` を作った直後・object_memory_plan.md 2-4 の ②）。要素が入らなければ何もしない（`ListData::pack`）。
-    PackList(u8),
+    /// 頂上の `list` の要素・`dict` の値を、型検査が書いた並びの種類（`ast::ListElemKind` の数・1 = `f64`・2 = `i64`）に詰め直す
+    /// （リテラル・内包・型の付いた空の `[]` / `{}` を作った直後・object_memory_plan.md 2-4 の ② / ③）。入らなければ何もしない（`ListData::pack`）。
+    PackElems(u8),
     /// 種類 `u8`（`ast::ListElemKind` の数）の並びの空の `list` を push する（型の付いた空の `[]`・内包の蓄積先・2-4 の ②）。
-    /// `BuildList(0)` / `BuildEmptyList` ＋ `PackList` の 1 命令版（空の `list` を作るたびに 2 命令を回さない）。
+    /// `BuildList(0)` / `BuildEmptyList` ＋ `PackElems` の 1 命令版（空の `list` を作るたびに 2 命令を回さない）。
     BuildEmptyListOf(u8),
     /// 頂上の値が `new_type` のインスタンスなら、値の部分（基の型の値）に替える（`list[float]` の要素へ入れる `Meter`・
     /// 型検査の `as_base` の印・object_memory_plan.md D-17・2-4 の ② ⅲ）。

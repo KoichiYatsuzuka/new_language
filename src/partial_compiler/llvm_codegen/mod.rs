@@ -234,7 +234,7 @@ fn harvest_local_slots(body: &[Stmt]) -> HashMap<String, u16> {
                     walk_expr(x.expr(), out);
                 }
             }
-            Expr::Dict(entries) => {
+            Expr::Dict(entries, _) => {
                 for e in entries {
                     match e {
                         crate::ast::DictEntry::Pair(k, v) => {
@@ -1454,7 +1454,7 @@ fn expr_eligible<'s>(expr: &'s Expr, sc: &mut EligScope<'s>) -> bool {
             .all(|e| !e.is_spread() && expr_eligible(e.expr(), sc)),
         // ⚠ `**other` を含む辞書リテラルは**ネイティブ非適格**にする（合成は実行時の
         //   辞書操作で、`gen_expr` の「キー配列 / 値配列を alloca して渡す」形に載らない）。
-        Expr::Dict(entries) => entries.iter().all(|e| match e {
+        Expr::Dict(entries, _) => entries.iter().all(|e| match e {
             crate::ast::DictEntry::Pair(k, v) => expr_eligible(k, sc) && expr_eligible(v, sc),
             crate::ast::DictEntry::Spread(_) => false,
         }),

@@ -665,7 +665,7 @@ impl Compiler {
                 }
                 // 型検査が決めた並びの種類（`list[float]` は `f64` の並び・2-4 の ②）
                 if !items.is_empty() && elem_kind.get() != crate::ast::ListElemKind::Val {
-                    self.emit(Op::PackList(elem_kind.get() as u8));
+                    self.emit(Op::PackElems(elem_kind.get() as u8));
                 }
             }
             Expr::Tuple(items) => {
@@ -694,7 +694,7 @@ impl Compiler {
                     self.emit(Op::BuildSet(n));
                 }
             }
-            Expr::Dict(entries) => {
+            Expr::Dict(entries, elem_kind) => {
                 use crate::ast::DictEntry;
                 // 展開が無ければ従来どおり 1 命令（**バイトコードを変えない**）。
                 if entries.iter().all(|e| matches!(e, DictEntry::Pair(..))) {
@@ -736,6 +736,10 @@ impl Compiler {
                         }
                     }
                     flush(self, &mut run)?;
+                }
+                // 型検査が決めた値の並びの種類（`dict[str, float]` は `f64` の並び・2-4 の ③）
+                if elem_kind.get() != crate::ast::ListElemKind::Val {
+                    self.emit(Op::PackElems(elem_kind.get() as u8));
                 }
             }
             // ── ブロック式（値を産む制御構文, Phase V-C） ──

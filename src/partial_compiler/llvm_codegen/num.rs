@@ -461,7 +461,7 @@ impl<'a> GenCtx<'a> {
             Eq | NotEq | Lt | LtEq | Gt | GtEq => self.plain_operand(left) && self.plain_operand(right),
             // 右辺が組み込みのコンテナ・文字列（クラスの `__contains__` の戻り値は今までの道で受ける）
             In | NotIn => {
-                self.builtin_receiver(right) || matches!(right, Expr::Str(_) | Expr::List(..) | Expr::Dict(_) | Expr::Tuple(_))
+                self.builtin_receiver(right) || matches!(right, Expr::Str(_) | Expr::List(..) | Expr::Dict(..) | Expr::Tuple(_))
             }
             _ => false,
         }
@@ -470,7 +470,7 @@ impl<'a> GenCtx<'a> {
     /// 値が組み込みの型と言える式か（[`Self::bool_result_is_sound`]）。
     fn plain_operand(&self, e: &Expr) -> bool {
         match e {
-            Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::None | Expr::Str(_) | Expr::List(..) | Expr::Dict(_) => true,
+            Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::None | Expr::Str(_) | Expr::List(..) | Expr::Dict(..) => true,
             e => matches!(
                 self.static_type(e),
                 Some(

@@ -641,7 +641,7 @@ fn rewrite_expr(expr: &mut Expr, base: &HashMap<String, u32>,
                 rewrite_expr(e, base, globals);
             }
         }
-        Expr::Dict(entries) => {
+        Expr::Dict(entries, _) => {
             for e in entries.iter_mut() {
                 match e {
                     crate::ast::DictEntry::Pair(k, v) => {

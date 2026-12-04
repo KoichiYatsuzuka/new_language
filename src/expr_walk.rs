@@ -169,7 +169,7 @@ pub fn each_subpart(expr: &Expr, f: &mut impl FnMut(SubPart<'_>)) {
                 }));
             }
         }
-        Expr::Dict(entries) => {
+        Expr::Dict(entries, _) => {
             for e in entries {
                 match e {
                     crate::ast::DictEntry::Pair(k, v) => {

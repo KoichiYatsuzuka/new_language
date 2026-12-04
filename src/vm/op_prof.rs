@@ -130,7 +130,7 @@ pub const OP_NAMES: [&str; 120] = [
     "CheckPyAttr",
     "StrConcat",
     "StrAppendLocal",
-    "PackList",
+    "PackElems",
     "BuildEmptyListOf",
     "NewTypeValue",
 ];
@@ -261,7 +261,7 @@ pub fn op_index(op: &Op) -> u8 {
         Op::CheckPyAttr { .. } => 114,
         Op::StrConcat { .. } => 115,
         Op::StrAppendLocal { .. } => 116,
-        Op::PackList { .. } => 117,
+        Op::PackElems { .. } => 117,
         Op::BuildEmptyListOf { .. } => 118,
         Op::NewTypeValue => 119,
     }

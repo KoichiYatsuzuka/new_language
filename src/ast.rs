@@ -796,7 +796,8 @@ pub enum Expr {
     /// ⚠ 要素は `DictEntry`（ペア or 展開）。`**other` を**別の `Expr` 変種**にせず
     /// ここに畳んだのは、「同じ木を歩く walker が 2 つあると必ずずれる」ため
     /// （`language-dev-principles`）。網羅 `match` が全消費者を止める。
-    Dict(Vec<DictEntry>),
+    /// 2 つ目は作る `dict` の値の並びの種類（型検査が書く・[`ElemKindCell`]・object_memory_plan.md 2-4 の ③）。
+    Dict(Vec<DictEntry>, ElemKindCell),
     /// タプルリテラル: `(val, val, ...)` — 評価結果は `tuple[T1, T2, ...]` 型の値になる。
     /// 空タプル `()` や単要素タプル `(val,)` も含む。`(expr)` はタプルではなくグループ式。
     Tuple(Vec<SeqEntry>),
