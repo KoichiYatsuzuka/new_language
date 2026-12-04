@@ -142,7 +142,7 @@ fn dict_get_fast(d: &DictData, args: &[&Value]) -> Option<Value> {
         _ => return None,
     };
     match d.find_simple(KeyRef::of(key))? {
-        Some(i) => d.value_at(i).cloned(),
+        Some(i) => d.value_at(i).map(|v| v.to_value()),
         None => Some(default.map_or(Value::None, Value::clone)),
     }
 }

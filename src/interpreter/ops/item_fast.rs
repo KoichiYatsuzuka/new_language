@@ -24,7 +24,11 @@ pub(crate) fn item_fast<R>(obj: &Value, key: KeyRef<'_>, f: impl FnOnce(&Value) 
         (Value::Dict(d), key) => {
             let d = d.try_borrow().ok()?;
             let i = d.find_simple(key)??;
-            d.value_at(i).map(f)
+            // `Value` の並びは参照のまま渡す（数の並びは作った値・2-4 の ③）
+            match d.value_list().values() {
+                Some(vals) => vals.get(i).map(f),
+                None => d.value_at(i).map(|v| f(&v)),
+            }
         }
         (Value::Tuple(t), KeyRef::Int(i)) => at(t.all_values(), i).map(f),
         _ => None,
@@ -138,10 +142,7 @@ pub(crate) fn replace_item_fast(obj: &Value, key: KeyRef<'_>, value: Value) -> R
         },
         (Value::Dict(d), key) => match d.try_borrow_mut() {
             Ok(mut d) => match d.find_simple(key) {
-                Some(Some(i)) if Interpreter::value_matches_type(&value, &d.item_type) => match d.value_at_mut(i) {
-                    Some(slot) => Ok(std::mem::replace(slot, value)),
-                    None => Err(value),
-                },
+                Some(Some(i)) if Interpreter::value_matches_type(&value, &d.item_type) => d.replace_at(i, value),
                 _ => Err(value),
             },
             Err(_) => Err(value),
@@ -158,36 +159,31 @@ pub(crate) fn replace_item_fast(obj: &Value, key: KeyRef<'_>, value: Value) -> R
 /// リスト・辞書の今ある要素が、種類どおりの数（`int` / `float`）なら、その値の番地。書けるのは同じ種類の数だけ（辞書の値の型の検査は、
 /// 今の値と同じ種類なら通る）。⚠ 番地は、次に容器に触るまで。
 pub(crate) fn num_item_ptr(obj: &Value, key: KeyRef<'_>, float: bool) -> Option<*mut u64> {
-    fn payload(v: &mut Value, float: bool) -> Option<*mut u64> {
-        let p = match v {
-            Value::Int(n) if !float => (n as *mut i64).cast(),
-            Value::Float(f) if float => (f as *mut f64).cast(),
-            _ => return None,
-        };
-        // 格納の入口の数え方は今までの道と同じ（数は写さない・番地を返すときだけ数える）
-        crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, v, true);
-        Some(p)
+    // 格納の入口の数え方は今までの道と同じ（数は写さない・番地を返すときだけ数える）
+    // ⚠ 計測の無いビルドでは値を作らない（作った `Value` を捨てる呼び出しが残る）
+    #[inline(always)]
+    fn record(float: bool) {
+        if cfg!(feature = "copy_stats") {
+            let v = if float { Value::Float(0.0) } else { Value::Int(0) };
+            crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &v, true);
+        }
     }
     match (obj, key) {
         (Value::List(items), KeyRef::Int(i)) => {
             let mut items = items.try_borrow_mut().ok()?;
             let at = items.index_of(i)?;
-            // 数の並び（2-4 の ②）でも `Value` の並びでも、種類どおりの数の番地（格納の入口の数え方は `payload` と同じ）
+            // 数の並び（2-4 の ②）でも `Value` の並びでも、種類どおりの数の番地
             let p = items.num_slot_ptr(at, float)?;
-            crate::interpreter::copy_stats::record(
-                crate::interpreter::copy_stats::CopyKind::Store,
-                &if float { Value::Float(0.0) } else { Value::Int(0) },
-                true,
-            );
+            record(float);
             Some(p)
         }
         (Value::Dict(d), key) => {
             let mut d = d.try_borrow_mut().ok()?;
             let i = d.find_simple(key)??;
-            if !Interpreter::value_matches_type(d.value_at(i)?, &d.item_type) {
-                return None;
-            }
-            payload(d.value_at_mut(i)?, float)
+            // 値の並び（2-4 の ③）の種類どおりの数の番地（今の値で値の型名を確かめる）
+            let p = d.num_slot_ptr(i, float)?;
+            record(float);
+            Some(p)
         }
         _ => None,
     }

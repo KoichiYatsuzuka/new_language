@@ -57,8 +57,9 @@ impl Default for Store {
 /// 例: `if let Some(v) = xs.get(0) { print(&*v) }`
 pub enum ElemRef<'a> {
     Ref(&'a Value),
-    /// 数の並びから作った値
-    Own(Value),
+    /// 数の並びから作った値（`int` / `float` だけ・[`ElemRef::num`] で作る）。⚠ 数は何も持たないので捨てない（`ManuallyDrop`）:
+    /// `ElemRef` を捨てるたびに `Value` を捨てる呼び出しが残り、辞書・リストの速い道の 1 割を食った。
+    Own(std::mem::ManuallyDrop<Value>),
 }
 
 impl std::ops::Deref for ElemRef<'_> {
@@ -73,6 +74,13 @@ impl std::ops::Deref for ElemRef<'_> {
 }
 
 impl ElemRef<'_> {
+    /// 数の並びから作った値の `ElemRef`（`v` は `int` か `float`）。
+    #[inline(always)]
+    fn num(v: Value) -> Self {
+        debug_assert!(matches!(v, Value::Int(_) | Value::Float(_)));
+        ElemRef::Own(std::mem::ManuallyDrop::new(v))
+    }
+
     /// 写した値。
     #[inline]
     pub fn to_value(&self) -> Value {
@@ -87,10 +95,12 @@ impl std::fmt::Debug for ElemRef<'_> {
 }
 
 /// [`ListData::iter`] の反復子（要素を前から [`ElemRef`] で）。
+#[derive(Clone)]
 pub struct ListIter<'a> {
     inner: IterInner<'a>,
 }
 
+#[derive(Clone)]
 enum IterInner<'a> {
     Val(std::slice::Iter<'a, Value>),
     F64(std::slice::Iter<'a, f64>),
@@ -103,8 +113,8 @@ impl<'a> Iterator for ListIter<'a> {
     fn next(&mut self) -> Option<ElemRef<'a>> {
         match &mut self.inner {
             IterInner::Val(it) => it.next().map(ElemRef::Ref),
-            IterInner::F64(it) => it.next().map(|f| ElemRef::Own(Value::Float(*f))),
-            IterInner::I64(it) => it.next().map(|n| ElemRef::Own(Value::Int(*n))),
+            IterInner::F64(it) => it.next().map(|f| ElemRef::num(Value::Float(*f))),
+            IterInner::I64(it) => it.next().map(|n| ElemRef::num(Value::Int(*n))),
         }
     }
     #[inline]
@@ -122,8 +132,8 @@ impl DoubleEndedIterator for ListIter<'_> {
     fn next_back(&mut self) -> Option<Self::Item> {
         match &mut self.inner {
             IterInner::Val(it) => it.next_back().map(ElemRef::Ref),
-            IterInner::F64(it) => it.next_back().map(|f| ElemRef::Own(Value::Float(*f))),
-            IterInner::I64(it) => it.next_back().map(|n| ElemRef::Own(Value::Int(*n))),
+            IterInner::F64(it) => it.next_back().map(|f| ElemRef::num(Value::Float(*f))),
+            IterInner::I64(it) => it.next_back().map(|n| ElemRef::num(Value::Int(*n))),
         }
     }
 }
@@ -257,8 +267,8 @@ impl ListData {
     pub fn get(&self, i: usize) -> Option<ElemRef<'_>> {
         match &self.store {
             Store::Val(v) => v.get(i).map(ElemRef::Ref),
-            Store::F64(v) => v.get(i).map(|f| ElemRef::Own(Value::Float(*f))),
-            Store::I64(v) => v.get(i).map(|n| ElemRef::Own(Value::Int(*n))),
+            Store::F64(v) => v.get(i).map(|f| ElemRef::num(Value::Float(*f))),
+            Store::I64(v) => v.get(i).map(|n| ElemRef::num(Value::Int(*n))),
         }
     }
 
@@ -369,11 +379,36 @@ impl ListData {
     /// 入口が広げて書く）。
     #[inline]
     pub fn replace_at(&mut self, i: usize, v: Value) -> Result<Value, Value> {
-        match (&mut self.store, v) {
-            (Store::Val(items), v) => Ok(std::mem::replace(&mut items[i], v)),
-            (Store::F64(items), Value::Float(f)) => Ok(Value::Float(std::mem::replace(&mut items[i], f))),
-            (Store::I64(items), Value::Int(n)) => Ok(Value::Int(std::mem::replace(&mut items[i], n))),
-            (_, v) => Err(v),
+        // ⚠ 並びの種類で先に分ける（値と組にして照らすと、`Value` の並びの道でも値を余計に動かす）
+        match &mut self.store {
+            Store::Val(items) => Ok(std::mem::replace(&mut items[i], v)),
+            Store::F64(items) => match v {
+                Value::Float(f) => Ok(Value::Float(std::mem::replace(&mut items[i], f))),
+                v => Err(v),
+            },
+            Store::I64(items) => match v {
+                Value::Int(n) => Ok(Value::Int(std::mem::replace(&mut items[i], n))),
+                v => Err(v),
+            },
+        }
+    }
+
+    /// [`Self::replace_at`] の、範囲の外も `v` を返す形（辞書の速い道が使う・範囲の確かめを 1 回で済ませる）。
+    #[inline]
+    pub fn try_replace_at(&mut self, i: usize, v: Value) -> Result<Value, Value> {
+        match &mut self.store {
+            Store::Val(items) => match items.get_mut(i) {
+                Some(slot) => Ok(std::mem::replace(slot, v)),
+                None => Err(v),
+            },
+            Store::F64(items) => match (items.get_mut(i), v) {
+                (Some(slot), Value::Float(f)) => Ok(Value::Float(std::mem::replace(slot, f))),
+                (_, v) => Err(v),
+            },
+            Store::I64(items) => match (items.get_mut(i), v) {
+                (Some(slot), Value::Int(n)) => Ok(Value::Int(std::mem::replace(slot, n))),
+                (_, v) => Err(v),
+            },
         }
     }
 
@@ -398,11 +433,17 @@ impl ListData {
     /// 末尾に足す。今の並びに入らない値なら足さずに `v` を返す（速い道が今までの入口へ回す・入口が広げて足す）。
     #[inline]
     pub fn try_push(&mut self, v: Value) -> Result<(), Value> {
-        match (&mut self.store, v) {
-            (Store::Val(items), v) => items.push(v),
-            (Store::F64(items), Value::Float(f)) => items.push(f),
-            (Store::I64(items), Value::Int(n)) => items.push(n),
-            (_, v) => return Err(v),
+        // ⚠ 並びの種類で先に分ける（`replace_at` と同じ理由）
+        match &mut self.store {
+            Store::Val(items) => items.push(v),
+            Store::F64(items) => match v {
+                Value::Float(f) => items.push(f),
+                v => return Err(v),
+            },
+            Store::I64(items) => match v {
+                Value::Int(n) => items.push(n),
+                v => return Err(v),
+            },
         }
         Ok(())
     }
@@ -444,6 +485,15 @@ impl ListData {
                     _ => unreachable!("checked by fits"),
                 }));
             }
+        }
+    }
+
+    /// 位置 `i`（範囲の内）の要素を取り除いて返す（残りの順は保つ・辞書の `pop(k)` が使う）。
+    pub fn remove(&mut self, i: usize) -> Value {
+        match &mut self.store {
+            Store::Val(items) => items.remove(i),
+            Store::F64(items) => Value::Float(items.remove(i)),
+            Store::I64(items) => Value::Int(items.remove(i)),
         }
     }
 

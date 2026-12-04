@@ -528,7 +528,7 @@ impl Interpreter {
         key: &Value,
     ) -> Result<Option<Value>, String> {
         if let Some(found) = Self::dict_find_simple(d, key) {
-            return Ok(found.and_then(|i| d.borrow().value_at(i).cloned()));
+            return Ok(found.and_then(|i| d.borrow().value_at(i).map(|v| v.to_value())));
         }
         if let Some(why) = DictData::reject_key(key) {
             return Err(why);
@@ -679,11 +679,12 @@ impl Interpreter {
     /// 呼べない）ので、保存済みハッシュを引き継ぐ。`__hash__` はフィールドから計算する
     /// ユーザーコードで、複製は構造を保つので実用上は同じ値になる。
     pub(crate) fn dict_copy_with(src: &DictData, mut f: impl FnMut(Value) -> Value) -> DictData {
-        let mut out = DictData::new(src.key_type.clone(), src.item_type.clone());
+        // 値の並びの種類を保つ（2-4 の ③）
+        let mut out = DictData::empty_like(src);
         for (hk, v) in src.iter() {
             let new_key = f(hk.key.clone());
             let hash = Self::default_hash(&new_key).unwrap_or(hk.hash);
-            out.push_prehashed(hash, new_key, f(v.clone()));
+            out.push_prehashed(hash, new_key, f(v.to_value()));
         }
         out
     }

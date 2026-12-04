@@ -135,7 +135,7 @@ impl Interpreter {
             Value::Set(items) => items.borrow().iter().any(any),
             Value::FrozenSet(items) => items.iter().any(any),
             Value::Tuple(t) => t.all_values().iter().any(any),
-            Value::Dict(d) => d.borrow().iter().any(|(k, v)| any(&k.key) || any(v)),
+            Value::Dict(d) => d.borrow().iter().any(|(k, v)| any(&k.key) || any(&v)),
             _ => false,
         }
     }

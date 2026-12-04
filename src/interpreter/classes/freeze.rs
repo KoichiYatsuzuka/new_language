@@ -178,7 +178,13 @@ impl Interpreter {
                 items.iter().try_for_each(|item| self.apply_freeze_to_value(item, true))
             }
             Value::Dict(rc) => {
-                if Self::freeze_elements(rc.borrow().values()) {
+                // 値の並び（2-4 の ③）: 数の並びは中に凍らせるものを持たない
+                let vals_done = {
+                    let d = rc.borrow();
+                    let vals = d.value_list();
+                    vals.is_numeric() || vals.with_slice(|xs| Self::freeze_elements(xs.iter()))
+                };
+                if vals_done {
                     return Ok(());
                 }
                 let vals = rc.borrow().all_items();

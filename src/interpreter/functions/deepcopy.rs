@@ -146,7 +146,7 @@ impl Interpreter {
             Value::FrozenSet(items) => alone(items, outer) && items.iter().all(elem),
             Value::Tuple(t) => alone(t, outer) && t.all_values().iter().all(elem),
             Value::Dict(rc) => {
-                rc.strong_count() <= outer && rc.try_borrow().is_ok_and(|d| d.iter().all(|(k, v)| elem(&k.key) && elem(v)))
+                rc.strong_count() <= outer && rc.try_borrow().is_ok_and(|d| d.iter().all(|(k, v)| elem(&k.key) && elem(&v)))
             }
             Value::PyObject(_) => !NO_PYTHON,
             // `deep_copy_value` が作り直さないもの（そのまま共有する）
@@ -264,7 +264,7 @@ impl Interpreter {
                 if let Ok(d) = rc.try_borrow() {
                     d.iter().for_each(|(k, v)| {
                         Self::unfreeze_in_place(&k.key);
-                        Self::unfreeze_in_place(v);
+                        Self::unfreeze_in_place(&v);
                     });
                 }
             }

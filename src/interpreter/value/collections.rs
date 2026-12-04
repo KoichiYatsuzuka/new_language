@@ -81,13 +81,21 @@ impl TupleData {
 ///
 /// - `key_type`: 有効なキーの型名。型なし辞書は `"Any"`
 /// - `item_type`: 有効な値の型名。型なし辞書は `"Any"`
+///
+/// ## 値の並び（object_memory_plan.md D-5・D-16・2-4 の ③）
+///
+/// キー（と保存したハッシュ）は `IndexMap<HKey, ()>`、値は挿入順に並べた別の並び `vals`（[`ListData`]）に置く。`map` の位置 `i` の
+/// キーの値は `vals` の位置 `i`（`IndexMap` は位置で並びを保つ）。値の並びは `list` と同じく静的な型で決め（`dict[str, float]` は
+/// `f64` の並び）、入らない値を書くと `Value` の並びに広げる（`ListData` の頭の説明）。⚠ 値は [`ElemRef`] で読む（数の並びは
+/// 作った値）。⚠ `map` と `vals` を別々に書き換えない（位置がずれる）: 足す・取り除く・空にするはこの型のメソッドだけが行う。
 #[derive(Debug)]
 pub struct DictData {
     /// 有効なキーの型名。型なし辞書は `"Any"`。
     pub key_type: String,
     /// 有効な値の型名。型なし辞書は `"Any"`。
     pub item_type: String,
-    map: IndexMap<HKey, Value>,
+    map: IndexMap<HKey, ()>,
+    vals: ListData,
 }
 
 
@@ -193,6 +201,17 @@ impl DictData {
             key_type,
             item_type,
             map: IndexMap::new(),
+            vals: ListData::default(),
+        }
+    }
+
+    /// `src` と同じ型名・同じ値の並びの種類の、空の辞書（写す道が使う・2-4 の ③）。
+    pub fn empty_like(src: &DictData) -> Self {
+        Self {
+            key_type: src.key_type.clone(),
+            item_type: src.item_type.clone(),
+            map: IndexMap::with_capacity(src.len()),
+            vals: src.vals.empty_like(src.len()),
         }
     }
 
@@ -293,20 +312,21 @@ impl DictData {
         // `|_| false` なので必ず Vacant になる（複製元でキーは一意）。
         match self.map.raw_entry_mut_v1().from_hash(hash, |_| false) {
             RawEntryMut::Vacant(v) => {
-                v.insert_hashed_nocheck(hash, HKey { hash, key }, value);
+                v.insert_hashed_nocheck(hash, HKey { hash, key }, ());
+                self.vals.push(value);
             }
             RawEntryMut::Occupied(_) => unreachable!("`|_| false` は必ず Vacant を返す"),
         }
     }
 
-    /// キー・値のペアを挿入順で走査するイテレータ。
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&HKey, &Value)> {
-        self.map.iter()
+    /// キー・値のペアを挿入順で走査するイテレータ（値は [`ElemRef`]）。
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&HKey, ElemRef<'_>)> {
+        self.map.keys().zip(self.vals.iter())
     }
 
-    /// 値を挿入順に走査するイテレータ（写さない）。
-    pub(crate) fn values(&self) -> impl Iterator<Item = &Value> + Clone {
-        self.map.values()
+    /// 値の並び（読むだけ・2-4 の ③）。
+    pub(crate) fn value_list(&self) -> &ListData {
+        &self.vals
     }
 
     /// すべてのキーを `Value` リストとして返す（挿入順）。
@@ -316,7 +336,7 @@ impl DictData {
 
     /// すべての値をクローンしてリストとして返す（挿入順）。
     pub fn all_items(&self) -> Vec<Value> {
-        self.map.values().cloned().collect()
+        self.vals.to_vec()
     }
 
     /// すべての `(キー, 値)` を**組**にして返す（挿入順）。
@@ -325,7 +345,7 @@ impl DictData {
     /// —— 要素のランタイム型名は `Interpreter::type_name` でしか取れないため、
     /// `zip` / `enumerate` と同じく**ディスパッチ側**で組む。
     pub fn all_pairs(&self) -> Vec<(Value, Value)> {
-        self.map.iter().map(|(k, v)| (k.key.clone(), v.clone())).collect()
+        self.iter().map(|(k, v)| (k.key.clone(), v.to_value())).collect()
     }
 
     /// エントリ数を返す。
@@ -351,7 +371,7 @@ impl DictData {
         use indexmap::map::raw_entry_v1::RawEntryApiV1;
         // ⚠ クロージャの中で `?` が使えないので、エラーを外に持ち出して後で返す。
         let mut err: Option<String> = None;
-        let found = self.map.raw_entry_v1().from_hash(hash, |k| match eq(&k.key) {
+        let found = self.map.raw_entry_v1().index_from_hash(hash, |k| match eq(&k.key) {
             Ok(b) => b,
             Err(e) => {
                 if err.is_none() {
@@ -363,7 +383,7 @@ impl DictData {
         if let Some(e) = err {
             return Err(e);
         }
-        Ok(found.map(|(_, v)| v.clone()))
+        Ok(found.map(|i| self.vals.value_at(i)))
     }
 
     /// ハッシュと等値判定を**外から与えて**、一致するエントリの索引を返す。
@@ -395,41 +415,56 @@ impl DictData {
     }
 
     /// 索引で値を読む（`index_of_with` が見つけた位置）。
-    pub(crate) fn value_at(&self, idx: usize) -> Option<&Value> {
-        self.map.get_index(idx).map(|(_, v)| v)
+    pub(crate) fn value_at(&self, idx: usize) -> Option<ElemRef<'_>> {
+        self.vals.get(idx)
     }
 
-    /// 索引のキー。
-    pub(crate) fn key_at(&self, idx: usize) -> Option<&Value> {
-        self.map.get_index(idx).map(|(k, _)| &k.key)
-    }
-
-    /// 索引の値（書き込み用）。
-    pub(crate) fn value_at_mut(&mut self, idx: usize) -> Option<&mut Value> {
-        self.map.get_index_mut(idx).map(|(_, v)| v)
-    }
-
-    /// 索引で値を差し替える（`index_of_with` が見つけた位置に書く）。
+    /// 索引で値を差し替える（`index_of_with` が見つけた位置に書く・値の並びに入らなければ広げてから）。範囲の外は何もしない。
     pub(crate) fn set_at(&mut self, idx: usize, value: Value) {
-        if let Some((_, v)) = self.map.get_index_mut(idx) {
-            *v = value;
+        if idx < self.vals.len() {
+            self.vals.set(idx, value);
         }
+    }
+
+    /// 索引（範囲の内）の値を `value` に替え、前の値を返す。値の並びに入らなければ替えずに `value` を返す（速い道が今までの入口へ
+    /// 回す・[`ListData::replace_at`]）。範囲の外も `value` を返す。
+    #[inline]
+    pub(crate) fn replace_at(&mut self, idx: usize, value: Value) -> Result<Value, Value> {
+        self.vals.try_replace_at(idx, value)
+    }
+
+    /// 索引の値が種類どおりの数（`float` なら `float`・偽なら `int`）で、値の型名（`item_type`）の確かめを通るなら、その数の番地
+    /// （[`ListData::num_slot_ptr`]・⚠ 番地は次に辞書に触るまで）。同じ種類の数を書くなら型名の確かめも同じ答えなので、今の値で確かめる。
+    #[inline]
+    pub(crate) fn num_slot_ptr(&mut self, idx: usize, float: bool) -> Option<*mut u64> {
+        let item_type = &self.item_type;
+        let p = self.vals.num_slot_ptr(idx, float)?;
+        // SAFETY: `num_slot_ptr` は種類どおりの数の番地を返す（`float` なら f64・偽なら i64）
+        // ⚠ 数の値は何も持たないので捨てない（`Value` を捨てる呼び出しが残ると、この速い道の 1 割を食った）
+        let now = std::mem::ManuallyDrop::new(unsafe {
+            if float { Value::Float(*(p as *const f64)) } else { Value::Int(*(p as *const i64)) }
+        });
+        crate::interpreter::Interpreter::value_matches_type(&now, item_type).then_some(p)
     }
 
     /// 索引のエントリを取り除いて `(キー, 値)` を返す（`d.pop(k)`・python_builtins_plan.md のタスク 3-6）。
     /// ⚠ 残りの挿入順を保つ（CPython の dict と同じ）ので `shift_remove_index`（O(n)）。
     pub(crate) fn remove_at(&mut self, idx: usize) -> Option<(Value, Value)> {
-        self.map.shift_remove_index(idx).map(|(k, v)| (k.key, v))
+        let (k, ()) = self.map.shift_remove_index(idx)?;
+        Some((k.key, self.vals.remove(idx)))
     }
 
     /// 最後に入れたエントリを取り除いて返す（`d.popitem()`・CPython と同じ LIFO・タスク 3-6）。
     pub(crate) fn pop_last(&mut self) -> Option<(Value, Value)> {
-        self.map.pop().map(|(k, v)| (k.key, v))
+        let (k, ()) = self.map.pop()?;
+        let v = self.vals.pop().expect("dict keys and values have the same length");
+        Some((k.key, v))
     }
 
-    /// すべてのエントリを取り除く（`d.clear()`・タスク 3-6）。
+    /// すべてのエントリを取り除く（`d.clear()`・タスク 3-6・値の並びの種類は保つ）。
     pub(crate) fn clear(&mut self) {
         self.map.clear();
+        self.vals = self.vals.empty_like(0);
     }
 }
 

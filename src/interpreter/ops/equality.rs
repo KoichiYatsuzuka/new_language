@@ -243,7 +243,7 @@ impl Interpreter {
                         Self::values_eq_at(&hk.key, stored, d)
                     })?;
                     let same = match idx.and_then(|i| br.value_at(i)) {
-                        Some(vb) => Self::values_eq_at(va, vb, d)?,
+                        Some(vb) => Self::values_eq_at(&va, &vb, d)?,
                         None => false,
                     };
                     if !same {

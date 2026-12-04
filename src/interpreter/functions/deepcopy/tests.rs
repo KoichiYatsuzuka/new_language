@@ -135,7 +135,7 @@ fn unfreezing_in_place_matches_the_unfrozen_copy() {
             Value::Tuple(t) => t.all_values().iter().for_each(|v| frozen_marks(v, out)),
             Value::Dict(rc) => rc.borrow().iter().for_each(|(k, v)| {
                 frozen_marks(&k.key, out);
-                frozen_marks(v, out);
+                frozen_marks(&v, out);
             }),
             _ => {}
         }
