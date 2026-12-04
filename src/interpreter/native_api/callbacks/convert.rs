@@ -106,7 +106,7 @@ pub(super) extern "C" fn ar_ptr_arg(h: i64, elem: *const u8, elem_len: i32) -> u
 /// `ArPtrProtocol` の引数（ハンドル経路・4-4）。`Ptr` か `None` から構造体を組み立てて `out` へ書く（規則は型つき経路と共有の
 /// `value::protocol_arg`）。要素の型名の文字列は最外のネイティブ呼び出しが終わるまで生かす。
 pub(super) extern "C" fn ar_protocol_arg(h: i64, out: *mut u8, writable: i32) {
-    match crate::interpreter::value::protocol_arg(&clone_value_at(h), writable != 0) {
+    match crate::interpreter::value::protocol_arg_handle(&clone_value_at(h), writable != 0) {
         Ok(arg) => {
             // SAFETY: `out` は中継コードの `_ArPtrProtocol`（`PtrProtocolRaw` と同じ並び・単体テストが守る）を指す
             unsafe { *(out as *mut crate::interpreter::value::PtrProtocolRaw) = *arg.raw };

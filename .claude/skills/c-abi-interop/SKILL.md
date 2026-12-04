@@ -364,7 +364,10 @@ Arrow → C（4-7・D-14）: `ArPtrProtocol` の引数へ `list` / `bytes` を�
 間だけのコピーを作る（要素の型は中身で決める: int → `int64`・float → `float64`・C の構造体のインスタンス → 構造体名で
 `RawLayout::c_size` ずつ並べる・bytes → `uint8`。空・混在は TypeError。解放関数は NULL）。`ArPtrProtocol*` へ `mut` の list を
 渡すと、`address` が変わっていなければ呼び出しの後で中身を list へ書き戻す（`ListWriteBack`）。ハンドル経路ではコピーを
-`STATE.protocol_args` が最も外側の呼び出しを抜けるまで持つ。`char*`（非 const）は出力バッファ: `mut` の `bytes` のコピーを
+`STATE.protocol_args` が最も外側の呼び出しを抜けるまで持つ。⚠ 数の並び（`f64` / `i64`・object_memory_plan.md D-16）の list は
+写さずに要素の領域の番地を渡す（`direct_numeric_arg`・2-8 の ⅱ）: 呼び出しの間は list を借りておき（書き込み用は書く借用）、
+C が書いた中身はそのまま要素になる（書き戻さない）。借りられない（同じ list を書ける引数と重ねて渡した）・空・ハンドル経路の
+読むだけの引数（`protocol_done` が呼ばれず最外まで生きる・`protocol_arg_handle`）はコピーの道。`char*`（非 const）は出力バッファ: `mut` の `bytes` のコピーを
 渡し（`bytes_buf_arg`）、呼び出しの後で同じ長さの `bytes` として変数へ書き戻す（`bytes(n)` で用意する）。どちらも
 型スタブで `mut` を求める（`writable_ref`）ので、`let` を渡すと静的エラー。
 ⚠ 型検査は cpp のスタブの戻り値の型を `InferredType::from_ann` で読む（`collect_module_types`・4-7）。以前はプリミティブしか

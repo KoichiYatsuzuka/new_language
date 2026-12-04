@@ -308,3 +308,41 @@ fn reads_c_struct_fields_with_pointers() {
     // 足りないバイト列は誤り（読み越さない）
     assert!(unsafe { read_c_struct_fields(&bytes[..8], &layout) }.is_err());
 }
+
+/// 数の並び（`f64` / `i64`）の `list` は写さずに要素の領域の番地を渡し、呼び出しが終わるまで借りておく（object_memory_plan.md
+/// 2-8 の ⅱ）。C が書いた中身はそのまま要素になる。同じ `list` を書ける引数と重ねて渡したとき・ハンドル経路の読むだけの引数は
+/// 写す道へ回す。
+#[test]
+fn numeric_lists_are_passed_without_copying() {
+    use super::super::Value;
+    use crate::ast::ListElemKind;
+    let packed = |vals: Vec<Value>, kind| crate::interpreter::ListRef::from_data(crate::interpreter::ListData::packed(vals, kind));
+    let floats = packed(vec![Value::Float(0.5), Value::Float(1.5)], ListElemKind::F64);
+    let data = floats.borrow().num_data_ptr().unwrap() as u64;
+    let r = protocol_arg(&Value::List(floats.clone()), false).unwrap();
+    assert_eq!((r.raw.address, r.raw.length, r.raw.flags), (data, 2, PTR_FLAG_CONST));
+    assert!(floats.try_borrow().is_ok(), "reading is still allowed");
+    assert!(floats.try_borrow_mut().is_err(), "the list cannot grow while C holds its address");
+    r.finish();
+    assert!(floats.try_borrow_mut().is_ok(), "the borrow ends with the call");
+
+    let ints = packed(vec![Value::Int(1), Value::Int(2)], ListElemKind::I64);
+    let idata = ints.borrow().num_data_ptr().unwrap() as u64;
+    let w = protocol_arg(&Value::List(ints.clone()), true).unwrap();
+    assert_eq!(w.raw.address, idata);
+    assert!(ints.try_borrow().is_err(), "written by C: no reads either");
+    unsafe { *(w.raw.address as usize as *mut i64).add(1) = 40 };
+    w.finish();
+    assert!(matches!(ints.borrow().value_at(1), Value::Int(40)));
+    assert_eq!(ints.borrow().kind(), ListElemKind::I64);
+
+    // 同じ list を書ける引数と重ねて渡す: 2 つ目は写す
+    let first = protocol_arg(&Value::List(ints.clone()), true).unwrap();
+    let second = protocol_arg(&Value::List(ints.clone()), false).unwrap();
+    assert_ne!(first.raw.address, second.raw.address);
+    drop((first, second));
+    // ハンドル経路の読むだけの引数は写す（最外の呼び出しまで生きるので借りたままにしない）
+    let h = protocol_arg_handle(&Value::List(floats.clone()), false).unwrap();
+    assert_ne!(h.raw.address, data);
+    assert!(floats.try_borrow_mut().is_ok());
+}

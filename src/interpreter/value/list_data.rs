@@ -542,6 +542,27 @@ impl ListData {
         }
     }
 
+    /// 数の並び（`f64` / `i64`）なら、要素の領域の先頭の番地（8 バイトの要素が `len()` 個続く）。`Value` の並びは `None`。
+    /// C の関数へ写さずに渡す道（`ArPtrProtocol`・object_memory_plan.md 2-8 の ⅱ）が使う。書くなら [`Self::num_data_ptr_mut`]。
+    #[inline]
+    pub fn num_data_ptr(&self) -> Option<*const u64> {
+        match &self.store {
+            Store::Val(_) => None,
+            Store::F64(items) => Some(items.as_ptr().cast()),
+            Store::I64(items) => Some(items.as_ptr().cast()),
+        }
+    }
+
+    /// [`Self::num_data_ptr`] の、書くための番地。
+    #[inline]
+    pub fn num_data_ptr_mut(&mut self) -> Option<*mut u64> {
+        match &mut self.store {
+            Store::Val(_) => None,
+            Store::F64(items) => Some(items.as_mut_ptr().cast()),
+            Store::I64(items) => Some(items.as_mut_ptr().cast()),
+        }
+    }
+
     /// `Value` の並びなら、その要素の並び（数の並びは `None`）。番地で要素を読む速い道（VM の `xs[i]`）が使う。
     #[inline]
     pub fn values(&self) -> Option<&[Value]> {

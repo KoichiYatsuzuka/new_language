@@ -343,9 +343,21 @@ pub(crate) fn c_string_arg(v: &super::Value) -> Result<Option<Vec<u8>>, String> 
 /// - 返す `PtrProtocolArg` は呼び出しが終わるまで生かしておく（構造体と要素の型名の文字列を指すため）。`writable` なら
 ///   呼び出しの後で `finish` を呼ぶ（C が `address` を 0 に書き戻していたら、その `Ptr` を使えなくする・D-3）
 pub(crate) fn protocol_arg(v: &super::Value, writable: bool) -> Result<PtrProtocolArg, String> {
-    // Arrow の `list` / `bytes` は呼び出しの間だけ有効なコピーとして渡す（4-7・D-15）
+    protocol_arg_with(v, writable, true)
+}
+
+/// [`protocol_arg`] の、ハンドル経路の中継コード（`ar_protocol_arg`）用。数の並びの `list` を写さずに渡すのは `writable` のときだけ
+/// （中継コードは `ArPtrProtocol*` の書き込み用ポインタの後でだけ `protocol_done` を呼ぶ。ほかの引数は最外のネイティブ呼び出しが
+/// 終わるまで生きるので、`list` を借りたままにすると、その間の Arrow のコードがその `list` を書けなくなる）。
+pub(crate) fn protocol_arg_handle(v: &super::Value, writable: bool) -> Result<PtrProtocolArg, String> {
+    protocol_arg_with(v, writable, writable)
+}
+
+/// [`protocol_arg`] の本体。`direct` は数の並びの `list` を写さずに渡してよいか（呼び出しのすぐ後で捨てられる）。
+fn protocol_arg_with(v: &super::Value, writable: bool, direct: bool) -> Result<PtrProtocolArg, String> {
+    // Arrow の `list` / `bytes` は呼び出しの間だけ有効なコピーとして渡す（4-7・D-15）。数の並びの `list` は写さずに番地を渡す（2-8 の ⅱ）
     if let super::Value::List(_) | super::Value::Bytes(_) = v {
-        return copied_protocol_arg(v, writable, None);
+        return copied_protocol_arg(v, writable, None, direct);
     }
     let (raw, elem, ptr) = match v {
         super::Value::None => (
@@ -387,7 +399,7 @@ pub(crate) fn protocol_arg(v: &super::Value, writable: bool) -> Result<PtrProtoc
             ))
         }
     };
-    Ok(PtrProtocolArg { raw: Box::new(raw), _elem: elem, ptr, buf: Vec::new(), writeback: None })
+    Ok(PtrProtocolArg { raw: Box::new(raw), _elem: elem, ptr, buf: Vec::new(), writeback: None, held: None })
 }
 
 /// Arrow の `list` / `bytes` を、呼び出しの間だけ有効なコピーの `ArPtrProtocol` にする（4-7・D-15）。
@@ -400,12 +412,12 @@ pub(crate) fn protocol_arg(v: &super::Value, writable: bool) -> Result<PtrProtoc
 /// （[`protocol_arg`] は要素の型が決まらないので TypeError）。
 pub(crate) fn protocol_arg_declared(v: &super::Value, writable: bool, elem: &str) -> Result<PtrProtocolArg, String> {
     match v {
-        super::Value::List(items) if items.borrow().is_empty() => copied_protocol_arg(v, writable, Some(elem)),
+        super::Value::List(items) if items.borrow().is_empty() => copied_protocol_arg(v, writable, Some(elem), false),
         _ => protocol_arg(v, writable),
     }
 }
 
-fn copied_protocol_arg(v: &super::Value, writable: bool, empty_elem: Option<&str>) -> Result<PtrProtocolArg, String> {
+fn copied_protocol_arg(v: &super::Value, writable: bool, empty_elem: Option<&str>, direct: bool) -> Result<PtrProtocolArg, String> {
     use super::Value;
     let (elem, data, count, writeback): (String, Vec<u8>, usize, Option<ListWriteBack>) = match v {
         Value::Bytes(b) => {
@@ -418,6 +430,12 @@ fn copied_protocol_arg(v: &super::Value, writable: bool, empty_elem: Option<&str
             ("uint8".to_string(), b.to_vec(), b.len(), None)
         }
         Value::List(items_rc) => {
+            // 数の並びの `list` は写さずに要素の領域の番地を渡す（2-8 の ⅱ）
+            if direct {
+                if let Some(arg) = direct_numeric_arg(items_rc, writable)? {
+                    return Ok(arg);
+                }
+            }
             let items = items_rc.borrow();
             if let (true, Some(elem)) = (items.is_empty(), empty_elem) {
                 return finish_copied(elem.to_string(), Vec::new(), 0, None, writable);
@@ -478,6 +496,77 @@ fn copied_protocol_arg(v: &super::Value, writable: bool, empty_elem: Option<&str
     finish_copied(elem, data, count, writeback, writable)
 }
 
+/// 数の並び（`f64` / `i64`・D-16）の `list` を、写さずに要素の領域の番地で `ArPtrProtocol` にする（object_memory_plan.md 2-8 の ⅱ）。
+/// 要素の型は `float64` / `int64`（写す道と同じ）。C が `ArPtrProtocol*` へ書いた中身はそのまま `list` の要素になる（書き戻さない）。
+///
+/// 呼び出しの間は `list` を借りておく（`writable` なら書くため、ほかは読むため）: C が番地を使っている間に要素の数が変わって
+/// 領域が動かないように（C が呼び返した Arrow のコードが `append` すれば借用の誤りになる）。
+///
+/// 写す道（[`copied_protocol_arg`]）へ回す（`None`）のは: `Value` の並び・空の `list`（宣言の要素の型で長さ 0 にする道がある）・
+/// 借りられないとき（同じ `list` を書ける引数と別の引数に重ねて渡した: 写せば今までどおり別々の領域になる）。
+fn direct_numeric_arg(list: &super::ListRef, writable: bool) -> Result<Option<PtrProtocolArg>, String> {
+    let held = if writable {
+        let Ok(mut g) = list.try_borrow_mut() else { return Ok(None) };
+        if g.is_empty() {
+            return Ok(None);
+        }
+        let Some(address) = g.num_data_ptr_mut() else { return Ok(None) };
+        // SAFETY: 守りは塊の番地だけを持ち、`HeldList::_list` が塊を生かす（`HeldList` の doc）
+        (HeldGuard::Write(unsafe { std::mem::transmute::<super::CollWriteGuard<'_, super::ListData>, super::CollWriteGuard<'static, super::ListData>>(g) }), address as u64)
+    } else {
+        let Ok(g) = list.try_borrow() else { return Ok(None) };
+        if g.is_empty() {
+            return Ok(None);
+        }
+        let Some(address) = g.num_data_ptr() else { return Ok(None) };
+        // SAFETY: 同上
+        (HeldGuard::Read(unsafe { std::mem::transmute::<super::CollReadGuard<'_, super::ListData>, super::CollReadGuard<'static, super::ListData>>(g) }), address as u64)
+    };
+    let (guard, address) = held;
+    let (elem, len) = match &guard {
+        HeldGuard::Read(g) => (g.kind(), g.len()),
+        HeldGuard::Write(g) => (g.kind(), g.len()),
+    };
+    let elem = match elem {
+        crate::ast::ListElemKind::F64 => "float64",
+        crate::ast::ListElemKind::I64 => "int64",
+        crate::ast::ListElemKind::Val => unreachable!("num_data_ptr is None for the Value layout"),
+    };
+    let elem_c = std::ffi::CString::new(elem).expect("no NUL in an element type name");
+    let raw = PtrProtocolRaw {
+        address,
+        elem_type: elem_c.as_ptr(),
+        flags: if writable { 0 } else { PTR_FLAG_CONST },
+        _reserved: 0,
+        length: len as i64,
+        release: None,
+        release_ctx: std::ptr::null_mut(),
+    };
+    Ok(Some(PtrProtocolArg {
+        raw: Box::new(raw),
+        _elem: Some(elem_c),
+        ptr: None,
+        buf: Vec::new(),
+        writeback: None,
+        held: Some(HeldList { guard, _list: list.clone() }),
+    }))
+}
+
+/// 写さずに渡した `list` の借用（[`direct_numeric_arg`]・呼び出しが終わるまで生かす）。
+///
+/// ⚠ 欄の順が意味を持つ: 守り（`guard`）を先に捨て、そのあとで `list` の参照（`_list`）を捨てる（Rust は宣言の順に捨てる）。守りの
+///   寿命は `'static` に書き換えてあるが、実際に指すのは `_list` が生かす塊なので、`_list` より先に捨てなければならない。
+struct HeldList {
+    guard: HeldGuard,
+    _list: super::ListRef,
+}
+
+/// 読むための借用か、書くための借用。
+enum HeldGuard {
+    Read(super::CollReadGuard<'static, super::ListData>),
+    Write(super::CollWriteGuard<'static, super::ListData>),
+}
+
 /// コピーしたバイト列を `ArPtrProtocol` にする（[`copied_protocol_arg`] の後半）。
 fn finish_copied(
     elem: String,
@@ -500,7 +589,7 @@ fn finish_copied(
         release: None,
         release_ctx: std::ptr::null_mut(),
     };
-    Ok(PtrProtocolArg { raw: Box::new(raw), _elem: Some(elem_c), ptr: None, buf, writeback })
+    Ok(PtrProtocolArg { raw: Box::new(raw), _elem: Some(elem_c), ptr: None, buf, writeback, held: None })
 }
 
 /// `list` の要素の種類（`ArPtrProtocol` へのコピーと書き戻し・4-7）。
@@ -529,6 +618,8 @@ pub struct PtrProtocolArg {
     buf: Vec<u64>,
     /// 呼び出しの後で `list` へ書き戻すもの（`ArPtrProtocol*` に `list` を渡したとき・4-7）。
     writeback: Option<ListWriteBack>,
+    /// 写さずに番地を渡した数の並びの `list` の借用（2-8 の ⅱ・呼び出しが終わって捨てるときに返す）。
+    held: Option<HeldList>,
 }
 
 impl PtrProtocolArg {
@@ -552,8 +643,8 @@ impl PtrProtocolArg {
             }
             let bytes = unsafe { std::slice::from_raw_parts(self.buf.as_ptr() as *const u8, self.buf.len() * 8) };
             let mut items = wb.list.borrow_mut();
-            // 要素の数は変えない（C が書けるのは渡した数だけ）。数の並び（D-16・2-4 の ②）にも `Value` の並びにも `set` で書く
-            // （写さずに番地を渡す形は 2-8）
+            // 要素の数は変えない（C が書けるのは渡した数だけ）。`set` で書く（数の並びの `list` は写さずに番地を渡すので
+            // ここへは来ない・2-8 の ⅱ。来るのは `Value` の並びの `list`）
             for i in 0..items.len() {
                 let word = |i: usize| {
                     let mut b = [0u8; 8];
