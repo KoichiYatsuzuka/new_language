@@ -113,7 +113,7 @@ fn measure(val: &Value, nodes: &mut u64, elems: &mut u64) {
         Value::Instance(rc) => {
             *nodes += 1;
             if let Ok(inst) = rc.try_borrow() {
-                for (v, _) in inst.boxed_fields.iter().flatten() {
+                for (v, _) in inst.boxed_fields().iter().flatten() {
                     *elems += 1;
                     measure(v, nodes, elems);
                 }

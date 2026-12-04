@@ -188,13 +188,14 @@ If a `let` parameter has a type annotation and the argument is an instance of a 
 
 ```rust
 // 1 回の確保（object_memory_plan.md 2-2・D-14）: [接頭部 InstanceData][塊]
-pub struct InstanceData {          // 接頭部（インタープリタだけが使う）
-    pub class:        Rc<ClassValue>,
-    pub boxed_fields: FieldSlots,   // raw レイアウトでないクラスのフィールド（値, 可変フラグ）
+pub struct InstanceData {          // 接頭部（インタープリタだけが使う・32 バイト）
+    pub class: Rc<ClassValue>,
     block: NonNull<u64>,            // 直後の塊の語 0
     words: usize,                   // 塊の語の数
+    slots: usize,                   // 塊の中の欄の数（raw レイアウトのクラスは 0）
 }
-// 塊: 語 0 管理用の語（参照の数・借用の印・`InstRef` だけが触る）・語 1 クラスの記述の番地・語 2 flags・語 3〜 raw フィールド
+// 塊: 語 0 管理用の語（参照の数・借用の印・`InstRef` だけが触る）・語 1 クラスの記述の番地・語 2 flags・語 3〜 フィールド
+// （raw レイアウトなら C の並びの数、ほかは欄 `FieldSlot = Option<(Value, bool)>` の並び〔`boxed_fields()` / `boxed_fields_mut()`〕・2-3）
 ```
 値として作らない: `InstanceData::new_empty` / `from_c_bytes` / `copy_of` は作りたての `NewInstance`（借用の印なしで読み書きできる）を返し、
 `InstRef::new(..)` で共有できる参照にする。

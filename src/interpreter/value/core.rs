@@ -447,11 +447,7 @@ impl Value {
             })),
             Value::Instance(rc) => {
                 let b = rc.borrow();
-                let boxed_fields: crate::interpreter::value::FieldSlots = b
-                    .boxed_fields
-                    .iter()
-                    .map(|slot| slot.as_ref().map(|(v, m)| (v.deep_clone(), *m)))
-                    .collect();
+                let boxed_fields = b.boxed_fields().iter().map(|slot| slot.as_ref().map(|(v, m)| (v.deep_clone(), *m)));
                 // raw ブロックは POD なので写すだけ（クラスの記述・flags・raw フィールドすべて保持。写したクラスも同じ記述）
                 Value::Instance(InstRef::new(InstanceData::copy_of(&b, Rc::new(b.class.deep_clone()), boxed_fields)))
             }

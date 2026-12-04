@@ -46,12 +46,9 @@ impl Interpreter {
             Value::Instance(inst_rc) if Self::shares_instance(&inst_rc) => Value::Instance(inst_rc),
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
-                let new_boxed = inst
-                    .boxed_fields
-                    .iter()
-                    .map(|slot| slot.as_ref().map(|(v, m)| (Self::deep_copy_elem(v), *m)))
-                    .collect();
-                // raw ブロックは POD なので写すだけ（flags・raw フィールドすべて保持）
+                let new_boxed =
+                    inst.boxed_fields().iter().map(|slot| slot.as_ref().map(|(v, m)| (Self::deep_copy_elem(v), *m)));
+                // raw ブロックは POD なので写すだけ（flags・raw フィールドすべて保持）。欄は写しながら新しい塊へ置く
                 Value::Instance(InstRef::new(InstanceData::copy_of(&inst, inst.class.clone(), new_boxed)))
             }
             Value::Dict(d) => {
@@ -129,7 +126,7 @@ impl Interpreter {
                 *has_instance = true;
                 rc.strong_count() <= outer
                     && rc.try_borrow().is_ok_and(|inst| {
-                        inst.boxed_fields.iter().flatten().all(|(v, _)| {
+                        inst.boxed_fields().iter().flatten().all(|(v, _)| {
                             Self::is_plain_scalar(v) || Self::walk_unshared::<false>(v, 1, &mut false)
                         })
                     })
@@ -162,21 +159,20 @@ impl Interpreter {
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
                 let class = inst.class.clone();
-                let new_boxed: crate::interpreter::value::FieldSlots = inst
-                    .boxed_fields
+                let new_boxed = inst
+                    .boxed_fields()
                     .iter()
                     .enumerate()
                     .map(|(idx, slot)| {
                         slot.as_ref().map(|(v, _)| {
                             // クラス定義の可変性を復元する: field_mutability_vec の元の値を使う
-                            let orig_mutable = class.field_mutability_vec
+                            let orig_mutable = inst.class.field_mutability_vec
                                 .get(idx)
                                 .copied()
                                 .unwrap_or(true);
                             (Self::deep_copy_unfrozen(v.clone()), orig_mutable)
                         })
-                    })
-                    .collect();
+                    });
                 // フリーズを解除した新鮮なコピー: INST_IMMUTABLE を除いた既存フラグを継承。
                 // raw クラスの可変性は field_mutability_vec + フラグで表現されるため
                 // ブロックの memcpy + フラグ操作だけで復元される。
@@ -241,7 +237,7 @@ impl Interpreter {
                 let class = inst.class.clone();
                 let unfrozen = inst.flags() & !crate::interpreter::value::INST_IMMUTABLE;
                 inst.set_flags(unfrozen);
-                for (idx, slot) in inst.boxed_fields.iter_mut().enumerate() {
+                for (idx, slot) in inst.boxed_fields_mut().iter_mut().enumerate() {
                     if let Some((v, m)) = slot {
                         *m = class.field_mutability_vec.get(idx).copied().unwrap_or(true);
                         Self::unfreeze_in_place(v);

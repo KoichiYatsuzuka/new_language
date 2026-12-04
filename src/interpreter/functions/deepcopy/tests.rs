@@ -105,7 +105,12 @@ fn python_objects_are_found_in_containers_but_not_in_fields() {
         let interp = run_interp("class Q:\n    mut v: Any\n    mut w: Any\nmut q = Q(1, 2)\n");
         let v = Interpreter::deep_copy_value(interp.get_val("q").unwrap());
         let Value::Instance(rc) = &v else { unreachable!() };
-        rc.borrow_mut().boxed_fields = vec![Some((py.clone(), true)), Some((list(vec![py.clone()]), true))].into();
+        {
+            let mut inst = rc.borrow_mut();
+            let slots = inst.boxed_fields_mut();
+            slots[0] = Some((py.clone(), true));
+            slots[1] = Some((list(vec![py.clone()]), true));
+        }
         v
     };
     for v in containers(&held).into_iter().chain([held()]) {
@@ -122,7 +127,7 @@ fn unfreezing_in_place_matches_the_unfrozen_copy() {
             Value::Instance(rc) => {
                 let inst = rc.borrow();
                 out.push(inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0);
-                out.extend(inst.boxed_fields.iter().flatten().map(|(_, mutable)| !*mutable));
+                out.extend(inst.boxed_fields().iter().flatten().map(|(_, mutable)| !*mutable));
             }
             Value::List(rc) => rc.borrow().iter().for_each(|v| frozen_marks(v, out)),
             Value::Set(rc) => rc.borrow().iter().for_each(|v| frozen_marks(v, out)),

@@ -238,7 +238,7 @@ pub(crate) fn enum_eq_fast(a: &crate::interpreter::InstRef, b: &crate::interpret
         return None;
     }
     // メンバーのクラスは欄が 1 つ（`value`）で、raw レイアウトではない
-    let (Some(Some((a, _))), Some(Some((b, _)))) = (x.boxed_fields.first(), y.boxed_fields.first()) else { return None };
+    let (Some(Some((a, _))), Some(Some((b, _)))) = (x.boxed_fields().first(), y.boxed_fields().first()) else { return None };
     if x.class.field_count != 1 {
         return None;
     }

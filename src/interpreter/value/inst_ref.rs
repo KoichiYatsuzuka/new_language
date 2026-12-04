@@ -3,8 +3,11 @@
 // インスタンスは 1 回の確保に置く（2-2・D-14）:
 //
 // ```text
-// [接頭部 InstanceData（インタープリタだけが使う: Rc<ClassValue>・boxed_fields・塊の番地と語の数）]
-// [塊: 語 0 = 管理用の語（D-1）・語 1 = クラスの記述の番地・語 2 = flags・語 3〜 = raw フィールド（instance::block）]
+// [接頭部 InstanceData（インタープリタだけが使う: Rc<ClassValue>・塊の番地・語の数・欄の数）]
+// [塊: 語 0 = 管理用の語（D-1）・語 1 = クラスの記述の番地・語 2 = flags・語 3〜 = フィールド（instance::block）]
+//
+// フィールドは、raw レイアウトのクラスなら C の並びの数、ほかのクラスなら欄（`FieldSlot` = `Option<(Value, bool)>`・40 バイト）の
+// 並び（2-3。型ごとに縮めるのは 2-6）。
 // ```
 //
 // `InstRef` は塊の語 0 の番地を持つ。参照の数と借用の印は語 0（D-1）:
@@ -105,14 +108,16 @@ pub struct NewInstance(InstRef);
 impl InstRef {
     /// 接頭部と塊を 1 回で確保して、参照の数 1 の参照を作る（`instance.rs` の作る関数が使う）。
     ///
-    /// - `class` / `boxed_fields`: 接頭部の中身
+    /// - `class`: 接頭部のクラス
     /// - `words`: 塊の語の数（`block::HEAD_WORDS` 以上）
-    /// - `init`: 語 1 から先（`words - 1` 語・0 で埋めてある）を書く
+    /// - `slots`: 塊の中の欄（`FieldSlot`）の数（raw レイアウトのクラスは 0）
+    /// - `init`: 塊の語 0 の番地を受け取り、語 1 から先を書く（0 で埋めてある）。欄があれば**全部の欄を書く**こと
+    ///   （0 のバイト列は `None` ではない。書かないと、捨てるときに中身の無い値を捨てる）
     pub(super) fn alloc(
         class: std::rc::Rc<super::ClassValue>,
-        boxed_fields: super::FieldSlots,
         words: usize,
-        init: impl FnOnce(&mut [u64]),
+        slots: usize,
+        init: impl FnOnce(*mut u64),
     ) -> NewInstance {
         assert!(words >= super::block::HEAD_WORDS, "an instance block has at least the head words");
         let layout = Self::layout(words);
@@ -126,13 +131,13 @@ impl InstRef {
         // SAFETY: 塊は `words` 語で、0 で埋めてある。語 0 は参照の数 1、語 1 から先は呼ぶ側が書く
         unsafe {
             block.as_ptr().write(1);
-            init(std::slice::from_raw_parts_mut(block.as_ptr().add(1), words - 1));
-            base.cast::<InstanceData>().write(InstanceData::from_parts(class, boxed_fields, block, words));
+            init(block.as_ptr());
+            base.cast::<InstanceData>().write(InstanceData::from_parts(class, block, words, slots));
         }
         NewInstance(InstRef { block, _not_send: PhantomData })
     }
 
-    /// 最後の参照を捨てるときの、接頭部の中身（クラス・フィールドの値）を捨てて確保を返す道。
+    /// 最後の参照を捨てるときの、接頭部の中身（クラス・欄の値〔`InstanceData` の `Drop`〕）を捨てて確保を返す道。
     /// ⚠ 呼ぶ所に展開させない（`Rc` の `drop_slow` と同じ）。展開すると `Value` を捨てる所すべてに値の解放が入り、VM の
     ///   実行の環が太る（2-2 の初めの形で、VM の k1・k3 が 5〜8% 遅くなった）。
     ///
@@ -189,7 +194,7 @@ impl InstRef {
 
     /// 読むために借りる。書くために借りている者がいればパニックする（`RefCell::borrow` と同じ）。
     ///
-    /// 例: `let n = r.borrow().boxed_fields.len();`
+    /// 例: `let n = r.borrow().boxed_fields().len();`
     #[inline]
     #[track_caller]
     pub fn borrow(&self) -> InstReadGuard<'_> {

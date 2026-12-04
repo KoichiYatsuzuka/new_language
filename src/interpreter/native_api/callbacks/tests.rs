@@ -1793,7 +1793,7 @@ fn construct_args_agrees_with_construct_ic() {
     // `let` のフィールドは書けない印
     let l = args_call(&mut 0u64, "L", &[h(name), int(4), h(xs)], 0, 0);
     let Value::Instance(l) = clone_value_at(l) else { panic!() };
-    assert_eq!(l.borrow().boxed_fields.iter().flatten().map(|(_, m)| *m).collect::<Vec<_>>(), [true, false, false]);
+    assert_eq!(l.borrow().boxed_fields().iter().flatten().map(|(_, m)| *m).collect::<Vec<_>>(), [true, false, false]);
     // 作りたての印: 値を取り出して写さない。印が無ければ写す
     let list_of = |b: i64| match clone_value_at(b) {
         Value::Instance(i) => match i.borrow().field_value(3) {
@@ -1938,7 +1938,7 @@ fn binding_a_fresh_instance_in_place() {
     };
     let frozen = |rc: &crate::interpreter::InstRef| {
         let i = rc.borrow();
-        (i.flags() & crate::interpreter::value::INST_IMMUTABLE != 0, i.boxed_fields.iter().flatten().all(|(_, m)| !m))
+        (i.flags() & crate::interpreter::value::INST_IMMUTABLE != 0, i.boxed_fields().iter().flatten().all(|(_, m)| !m))
     };
     // 今までの束縛（写すだけ）の結果の印
     let bound_marks = |interp: &mut Interpreter, mode: BindCopy, rc: &crate::interpreter::InstRef| {
