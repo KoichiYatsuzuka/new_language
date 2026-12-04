@@ -309,8 +309,8 @@ fn add_capture_markers(v: &mut Value, markers: Vec<(String, crate::interpreter::
         return;
     }
     let env = match v {
-        Value::Function(rc) => Rc::get_mut(rc).map(|f| &mut f.captured_env),
-        Value::GeneratorFn(rc) => Rc::get_mut(rc).map(|g| &mut g.captured_env),
+        Value::Function(rc) => crate::interpreter::PtRef::get_mut(rc).map(|f| &mut f.captured_env),
+        Value::GeneratorFn(rc) => crate::interpreter::PtRef::get_mut(rc).map(|g| &mut g.captured_env),
         _ => None,
     };
     if let Some(env) = env {
@@ -338,8 +338,8 @@ fn link_fn_group(chunk: &Chunk, buf: &mut [Value], base: usize, first: u32, len:
     let group = Rc::new(FnGroup { members });
     for &s in &slots {
         match &mut buf[s] {
-            Value::Function(f) => Rc::make_mut(f).group = Some(group.clone()),
-            Value::GeneratorFn(g) => Rc::make_mut(g).group = Some(group.clone()),
+            Value::Function(f) => crate::interpreter::PtRef::make_mut(f).group = Some(group.clone()),
+            Value::GeneratorFn(g) => crate::interpreter::PtRef::make_mut(g).group = Some(group.clone()),
             _ => {}
         }
     }

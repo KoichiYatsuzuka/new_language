@@ -283,15 +283,15 @@ impl Interpreter {
             // ⚠ これらの腕が**丸ごと無かった**ため、`_ => false` に落ちて
             //   **`f == f` すら False** だった（実測）。「あらゆる型を dict のキーに」の前提。
             // 束縛メソッド（タスク 1-8）は読むたびに作り直すので「同じ受け手の同じメソッド」で比べる。
-            (Value::Function(a), Value::Function(b)) => Rc::ptr_eq(a, b) || crate::interpreter::FnValue::same_binding(a, b),
+            (Value::Function(a), Value::Function(b)) => crate::interpreter::PtRef::ptr_eq(a, b) || crate::interpreter::FnValue::same_binding(a, b),
             (Value::OverloadedFn(a), Value::OverloadedFn(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| Rc::ptr_eq(x, y))
             }
-            (Value::GeneratorFn(a), Value::GeneratorFn(b)) => Rc::ptr_eq(a, b),
+            (Value::GeneratorFn(a), Value::GeneratorFn(b)) => crate::interpreter::PtRef::ptr_eq(a, b),
             (Value::Generator(a), Value::Generator(b)) => Rc::ptr_eq(a, b),
-            (Value::TemplateFn(a), Value::TemplateFn(b)) => Rc::ptr_eq(a, b),
-            (Value::TemplateClass(a), Value::TemplateClass(b)) => Rc::ptr_eq(a, b),
-            (Value::TemplateGenFn(a), Value::TemplateGenFn(b)) => Rc::ptr_eq(a, b),
+            (Value::TemplateFn(a), Value::TemplateFn(b)) => crate::interpreter::PtRef::ptr_eq(a, b),
+            (Value::TemplateClass(a), Value::TemplateClass(b)) => crate::interpreter::PtRef::ptr_eq(a, b),
+            (Value::TemplateGenFn(a), Value::TemplateGenFn(b)) => crate::interpreter::PtRef::ptr_eq(a, b),
             (Value::Namespace(a), Value::Namespace(b)) => Rc::ptr_eq(a, b),
             (Value::FileObject(a), Value::FileObject(b)) => Rc::ptr_eq(a, b),
             (Value::AsyncManager(a), Value::AsyncManager(b)) => Rc::ptr_eq(a, b),
@@ -554,7 +554,7 @@ impl Interpreter {
                     ka == kb && Self::is_singleton_kind(ka)
                 }
             }
-            (Value::Class(a), Value::Class(b)) => Rc::ptr_eq(a, b),
+            (Value::Class(a), Value::Class(b)) => crate::interpreter::PtRef::ptr_eq(a, b),
             (Value::List(a), Value::List(b)) => crate::interpreter::ListRef::ptr_eq(a, b),
             (Value::Dict(a), Value::Dict(b)) => crate::interpreter::DictRef::ptr_eq(a, b),
             (Value::Set(a), Value::Set(b)) => crate::interpreter::SetRef::ptr_eq(a, b),

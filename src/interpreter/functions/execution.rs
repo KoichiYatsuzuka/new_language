@@ -563,7 +563,7 @@ impl Interpreter {
             let v = match gen_fn.captured_env.get(cname) {
                 Some(CapturedVar::Immutable(v)) => v.clone(),
                 // 自分（自己再帰する入れ子の `gen`）・組の相手（name_scope_plan.md の 3-3）。
-                Some(CapturedVar::SelfFn) => Value::GeneratorFn(gen_fn.clone()),
+                Some(CapturedVar::SelfFn) => Value::GeneratorFn(crate::interpreter::PtRef::new(gen_fn.clone())),
                 Some(CapturedVar::Sibling(j)) => match &gen_fn.group {
                     Some(g) => g.member_value(*j),
                     None => continue,
@@ -727,7 +727,7 @@ impl Interpreter {
             }
             return self.vm_enter_fn_shaped(buf, split, mut_mask, fn_name, span_idx, call_span, None);
         }
-        let fv = Rc::clone(fv);
+        let fv = Rc::clone(fv.rc());
         let result_at = if LOCAL { split } else { split - 1 };
         self.vm_enter_fn_owned(buf, fv, split, result_at, mut_mask, node_id, fn_name, span_idx, call_span)
     }
@@ -795,9 +795,9 @@ impl Interpreter {
         use crate::interpreter::Var;
         let Some(idx) = cache.get(self.vm_slot_epoch()) else { return Ok(crate::vm::run::EnterCall::NotTaken) };
         let fv = match self.scopes[0].slot(idx) {
-            Some(Var::Immutable(Value::Function(f)) | Var::Mutable(Value::Function(f))) => Rc::clone(f),
+            Some(Var::Immutable(Value::Function(f)) | Var::Mutable(Value::Function(f))) => Rc::clone(f.rc()),
             Some(Var::Cell(rc) | Var::SlotCell(rc)) => match &*rc.borrow() {
-                Value::Function(f) => Rc::clone(f),
+                Value::Function(f) => Rc::clone(f.rc()),
                 _ => return Ok(crate::vm::run::EnterCall::NotTaken),
             },
             _ => return Ok(crate::vm::run::EnterCall::NotTaken),
@@ -839,7 +839,7 @@ impl Interpreter {
             _ => None,
         };
         let member = match hit {
-            Some(f) => Value::Function(f),
+            Some(f) => Value::Function(crate::interpreter::PtRef::new(f)),
             None => {
                 if matches!(ns.live, Some(crate::interpreter::value::NsLive::Python(_)))
                     || Self::foreign_call_lang(&buf[split - 1], name).is_some()
@@ -851,7 +851,7 @@ impl Interpreter {
                 };
                 let live = matches!(&ns.live, Some(crate::interpreter::value::NsLive::Globals(_, names)) if names.contains(name));
                 if let (false, Value::Function(f), Some(c)) = (live, &member, cache) {
-                    *c.borrow_mut() = Some((Rc::downgrade(ns), Rc::downgrade(f)));
+                    *c.borrow_mut() = Some((Rc::downgrade(ns), Rc::downgrade(f.rc())));
                 }
                 member
             }
@@ -896,7 +896,7 @@ impl Interpreter {
             return Ok(crate::vm::run::EnterCall::NotTaken);
         }
         let Some(Some(chunk)) = shared.lookup(&self.annotations) else { return Ok(crate::vm::run::EnterCall::NotTaken) };
-        let fv = Rc::clone(fv);
+        let fv = Rc::clone(fv.rc());
         // ここから先は引き返さない
         let (mask, missing) = Self::apply_shape(buf, split, argc, fv.params.len(), &order, mut_mask, kw.is_none());
         // 一般の道（`exec_fn_evaled_recv`）と同じ大域。クラスの文脈は張らない（`vm_enter_fn_owned` と同じ）
@@ -1230,7 +1230,7 @@ impl Interpreter {
         let self_val = if HAS_SELF {
             self_val
         } else {
-            fn_val.owner_class.as_ref().map(|c| Value::Class(Rc::clone(c)))
+            fn_val.owner_class.as_ref().map(|c| Value::Class(crate::interpreter::PtRef::new(Rc::clone(c))))
         };
         // ⚠ 欄ごとに直接書く（`vm_frames.push(CallFrame { .. })` は一時領域から `memcpy` で写す形になって止まる・call_speed_plan.md 2-3）
         crate::vm::run::CallFrame::push_in_place(
@@ -1890,7 +1890,7 @@ impl Interpreter {
                 crate::interpreter::value::CaptureSource::Value(v) => v.clone(),
                 // 自分の名前（自己再帰）は呼ばれている関数そのもの、組の相手は組から作る（name_scope_plan.md の 3-3）。
                 // ⚠ どちらも呼び出しのフレームが持つだけなので循環しない。
-                crate::interpreter::value::CaptureSource::SelfFn => Value::Function(fn_val.clone()),
+                crate::interpreter::value::CaptureSource::SelfFn => Value::Function(crate::interpreter::PtRef::new(fn_val.clone())),
                 crate::interpreter::value::CaptureSource::Sibling(j) => match &fn_val.group {
                     Some(g) => g.member_value(*j),
                     None => continue,
@@ -1909,7 +1909,7 @@ impl Interpreter {
         for (name, slot) in &chunk.captured_slots {
             let v = match fn_val.captured_env.get(name) {
                 Some(CapturedVar::Immutable(v)) => v.clone(),
-                Some(CapturedVar::SelfFn) => Value::Function(fn_val.clone()),
+                Some(CapturedVar::SelfFn) => Value::Function(crate::interpreter::PtRef::new(fn_val.clone())),
                 Some(CapturedVar::Sibling(j)) => match &fn_val.group {
                     Some(g) => g.member_value(*j),
                     None => continue,
@@ -2500,7 +2500,7 @@ fn insert_value(buf: &mut Vec<Value>, at: usize, v: Option<Rc<FnValue>>) {
         std::ptr::copy(p.add(at), p.add(at + 1), n - at);
         match v {
             None => std::ptr::write(p.add(at), Value::None),
-            Some(f) => std::ptr::write(p.add(at), Value::Function(f)),
+            Some(f) => std::ptr::write(p.add(at), Value::Function(crate::interpreter::PtRef::new(f))),
         }
         buf.set_len(n + 1);
     }

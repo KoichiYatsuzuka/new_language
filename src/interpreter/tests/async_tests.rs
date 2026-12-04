@@ -198,7 +198,7 @@ fn test_deep_clone_of_cs_object_keeps_the_handle_and_shares_no_rc() {
         class_name: "Person".to_string(),
         handle: 42,
         bridge_path: std::path::PathBuf::from("bridge.dll"),
-        class,
+        class: class.rc().clone(),
         is_proc: true,
     }));
     let cloned = original.deep_clone();
@@ -240,14 +240,13 @@ fn test_deep_clone_detaches_thread_bound_values() {
 /// テンプレートの値もタスクへ送るときに `Rc` を別に作る（7-19。以前は明示的に `rc.clone()` で共有していた）。
 #[test]
 fn test_deep_clone_of_template_fn_shares_no_rc() {
-    use std::rc::Rc;
     let interp = run_interp("fn show[T](let x: T) -> str:\n    return str(x)\n");
     let original = interp.get_val("show").expect("show must exist");
     match (&original, &original.deep_clone()) {
         (Value::TemplateFn(a), Value::TemplateFn(b)) => {
             assert_eq!(a.name, b.name);
             assert_eq!(a.template_params.len(), b.template_params.len());
-            assert!(!Rc::ptr_eq(a, b), "deep_clone shared the template Rc");
+            assert!(!crate::interpreter::PtRef::ptr_eq(a, b), "deep_clone shared the template Rc");
         }
         _ => panic!("expected Value::TemplateFn on both sides"),
     }

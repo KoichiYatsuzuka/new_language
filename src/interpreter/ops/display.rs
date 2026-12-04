@@ -55,7 +55,7 @@ impl Interpreter {
             Value::Function(fn_rc) if fn_rc.bound.is_some() => {
                 let b = fn_rc.bound.as_ref().expect("guarded");
                 if let crate::interpreter::value::BoundTarget::Builtin(name) = &b.target {
-                    let addr = fn_rc.identity_ptr() as usize;
+                    let addr = fn_rc.rc().identity_ptr() as usize;
                     return format!("<built-in method {name} of {} object at 0x{addr:x}>", self.type_name(&b.receiver));
                 }
                 let owner = match &b.receiver {
@@ -65,7 +65,7 @@ impl Interpreter {
                 format!("<bound method {owner}.{} of {}>", fn_rc.name, self.display_repr(&b.receiver))
             }
             Value::Function(fn_rc) => {
-                let addr = Rc::as_ptr(fn_rc) as usize;
+                let addr = fn_rc.addr();
                 let sig = format_fn_params(&fn_rc.params);
                 format!("<function '{}'({}) at 0x{:x}>", fn_rc.name, sig, addr)
             }

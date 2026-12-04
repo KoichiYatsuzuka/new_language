@@ -394,19 +394,19 @@ impl Interpreter {
             // ⚠ メタ情報も参照の同一性（`values_eq` 側と対。`hash_eq_identity` が見る）。
             Value::Meta(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
             // 束縛メソッドはメソッドの実体のポインタ（`values_eq` の `same_binding` と揃える・タスク 1-8）。
-            Value::Function(rc) => ptr_hash(h, crate::interpreter::FnValue::identity_ptr(rc)),
+            Value::Function(rc) => ptr_hash(h, rc.identity_ptr()),
             Value::OverloadedFn(v) => {
                 h.write_u8(Tag::Pointer as u8);
                 h.write_usize(v.len());
-                for f in v {
+                for f in v.iter() {
                     h.write_usize(std::rc::Rc::as_ptr(f) as *const () as usize);
                 }
             }
-            Value::GeneratorFn(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
+            Value::GeneratorFn(rc) => ptr_hash(h, rc.addr() as *const ()),
             Value::Generator(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
-            Value::TemplateFn(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
-            Value::TemplateClass(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
-            Value::TemplateGenFn(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
+            Value::TemplateFn(rc) => ptr_hash(h, rc.addr() as *const ()),
+            Value::TemplateClass(rc) => ptr_hash(h, rc.addr() as *const ()),
+            Value::TemplateGenFn(rc) => ptr_hash(h, rc.addr() as *const ()),
             Value::Namespace(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
             Value::FileObject(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
             Value::AsyncManager(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),

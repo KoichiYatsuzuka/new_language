@@ -132,11 +132,11 @@ pub enum Value {
     /// `mut` 変数として宣言すれば `append` で要素を追加でき、`freeze` で余剰確保を解放する。
     FrozenList { state: Rc<RefCell<FlatListData>>, layout: Rc<FlatLayout> },
     /// 通常の関数値（`fn` キーワードで定義された関数）。
-    Function(Rc<FnValue>),
+    Function(PtRef<FnValue>),
     /// 同スコープに同名で2つ以上のオーバーロードが定義された関数値。
-    OverloadedFn(Vec<Rc<FnValue>>),
+    OverloadedFn(PtRef<OverloadSet>),
     /// クラス定義値。コンストラクタとして呼び出すとインスタンスを生成する。
-    Class(Rc<ClassValue>),
+    Class(PtRef<ClassValue>),
     /// クラスインスタンス値。[`InstRef`] により共有・可変参照する（object_memory_plan.md 1-1）。
     Instance(InstRef),
     /// 組み込み型名を保持する型値（`int`, `str`, `float`, `bool`）。
@@ -147,13 +147,13 @@ pub enum Value {
     /// 宣言された protocol の実行時表現（型チェック専用; インスタンス化は不可）。
     Protocol(String),
     /// 型変数でパラメータ化された未実体化のテンプレート関数。
-    TemplateFn(Rc<TemplateFnValue>),
+    TemplateFn(PtRef<TemplateFnValue>),
     /// 型変数でパラメータ化された未実体化のテンプレートクラス。
-    TemplateClass(Rc<TemplateClassValue>),
+    TemplateClass(PtRef<TemplateClassValue>),
     /// ジェネレータ関数（呼び出すと `Generator` を生成して返す）。
-    GeneratorFn(Rc<GeneratorFnValue>),
+    GeneratorFn(PtRef<GeneratorFnValue>),
     /// 型変数でパラメータ化された未実体化のテンプレートジェネレータ関数。
-    TemplateGenFn(Rc<TemplateGenFnValue>),
+    TemplateGenFn(PtRef<TemplateGenFnValue>),
     /// 実体化済みジェネレータ。すべての yield 値を一括収集して保持する。
     Generator(Rc<RefCell<GeneratorState>>),
     /// 型付きまたは型なし（Any）のキー・値を持つ辞書値。
@@ -318,17 +318,114 @@ fn deep_clone_group(g: &Rc<super::FnGroup>) -> Rc<super::FnGroup> {
         .members
         .iter()
         .map(|m| match m {
-            M::Fn(f) => match Value::Function(f.clone()).deep_clone() {
-                Value::Function(f) => M::Fn(f),
-                _ => unreachable!("deep_clone keeps the variant"),
-            },
-            M::Gen(f) => match Value::GeneratorFn(f.clone()).deep_clone() {
-                Value::GeneratorFn(f) => M::Gen(f),
-                _ => unreachable!("deep_clone keeps the variant"),
-            },
+            M::Fn(f) => M::Fn(Rc::new(copy_fn_value(f, false, Value::deep_clone))),
+            M::Gen(f) => M::Gen(Rc::new(f.thread_copy())),
         })
         .collect();
     Rc::new(super::FnGroup { members })
+}
+
+/// 関数の値の深い写し（ほかの値と `Rc` を共有しない）。スレッドへ送る `deep_clone` と、共有中の関数のスレッドごとの写し
+/// （`thread_values`）が使う。
+///
+/// - `keep_return_type`: 戻り値の型の文字列を写すか（`deep_clone` の単独の関数は写さない・多重定義は写す: 以前のまま）
+/// - `receiver`: 束縛メソッドの受け手の写し方（`deep_clone` は深く写す・スレッドごとの写しは共有中の受け手を指す）
+///
+/// 例: `let f2 = copy_fn_value(&f, false, Value::deep_clone);`
+pub(crate) fn copy_fn_value(rc: &FnValue, keep_return_type: bool, receiver: fn(&Value) -> Value) -> FnValue {
+    FnValue {
+        native: Default::default(),
+        capture_plan: Default::default(),
+        globals: rc.globals,
+        owner_class: rc.owner_class.as_ref().map(|c| Rc::new(c.deep_clone())),
+        name: rc.name.clone(),
+        params: crate::template_subst::unshare_params(&rc.params),
+        // ⚠ **`Rc` を clone してはいけない**（#45）。`Rc<[Stmt]>` の参照カウントは非アトミックなので、スレッドへ送る複製で
+        // 共有すると親と競合する（#15）。中身を複製して**独立した Rc** を作る。
+        body: std::rc::Rc::from(crate::template_subst::unshare_stmts(&rc.body)),
+        captured_env: deep_clone_captured_env(&rc.captured_env),
+        return_type: if keep_return_type { rc.return_type.clone() } else { None },
+        // ⚠ スレッドへ送る複製では定義サイトの `Rc` を持ち出さない（#15/#30）。
+        vm_chunk: None,
+        // 束縛メソッド（タスク 1-8）は受け手もメソッドの実体も複製する（受け手は `receiver` の写し方）。
+        bound: rc.bound.as_ref().map(|b| {
+            use super::BoundTarget as T;
+            let target = match &b.target {
+                T::Methods(ms) => T::Methods(ms.iter().map(|m| Rc::new(copy_fn_value(m, false, receiver))).collect()),
+                T::Gen(g) => T::Gen(Rc::new(g.thread_copy())),
+                T::Builtin(n) => T::Builtin(n.clone()),
+            };
+            Rc::new(super::BoundMethod { receiver: receiver(&b.receiver), target })
+        }),
+        // ⚠ `Rc<str>` も共有しない（作り直す）。
+        qualname: rc.qualname.as_deref().map(Rc::from),
+        // 組も複製する（相手を組から作るので、捨てると呼べなくなる・3-3）。
+        group: rc.group.as_ref().map(deep_clone_group),
+    }
+}
+
+/// 共有中の関数のスレッドごとの写しで、束縛メソッドの受け手を写さずに指してよいか（共有中の印を持てる値）。持てない値は写す。
+fn kept_receiver(v: &Value) -> Value {
+    match v {
+        Value::Instance(_) | Value::List(_) | Value::Dict(_) | Value::Set(_) | Value::Str(_) | Value::Tuple(_)
+        | Value::FrozenSet(_) | Value::Bytes(_) | Value::Slice(_) => v.clone(),
+        _ => v.deep_clone(),
+    }
+}
+
+/// 共有中の関数の値のスレッドごとの写し（`thread_values`）。受け手は写さずに指す（印は [`ThreadCopy::mark_kept`] が立てる）。
+impl ThreadCopy for FnValue {
+    fn thread_copy(&self) -> Self {
+        copy_fn_value(self, false, kept_receiver)
+    }
+    fn mark_kept(&self) {
+        if let Some(b) = &self.bound {
+            b.receiver.mark_shared();
+        }
+    }
+}
+
+impl ThreadCopy for OverloadSet {
+    fn thread_copy(&self) -> Self {
+        OverloadSet(self.0.iter().map(|f| Rc::new(copy_fn_value(f, true, kept_receiver))).collect())
+    }
+}
+
+impl ThreadCopy for GeneratorFnValue {
+    fn thread_copy(&self) -> Self {
+        GeneratorFnValue {
+            globals: self.globals,
+            owner_class: self.owner_class.as_ref().map(|c| Rc::new(c.deep_clone())),
+            name: self.name.clone(),
+            params: crate::template_subst::unshare_params(&self.params),
+            body: crate::template_subst::unshare_stmts(&self.body),
+            captured_env: deep_clone_captured_env(&self.captured_env),
+            qualname: self.qualname.as_deref().map(Rc::from),
+            group: self.group.as_ref().map(deep_clone_group),
+        }
+    }
+}
+
+impl ThreadCopy for TemplateFnValue {
+    fn thread_copy(&self) -> Self {
+        TemplateFnValue { name: self.name.clone(), template_params: self.template_params.clone() }
+    }
+}
+
+impl ThreadCopy for TemplateClassValue {
+    fn thread_copy(&self) -> Self {
+        TemplateClassValue {
+            name: self.name.clone(),
+            template_params: self.template_params.clone(),
+            module_name: self.module_name.as_deref().map(Rc::from),
+        }
+    }
+}
+
+impl ThreadCopy for TemplateGenFnValue {
+    fn thread_copy(&self) -> Self {
+        TemplateGenFnValue { name: self.name.clone(), template_params: self.template_params.clone() }
+    }
 }
 
 /// Deep-clone a CapturedVar environment map so no Rc is shared across threads.
@@ -451,80 +548,11 @@ impl Value {
                 // raw ブロックは POD なので写すだけ（クラスの記述・flags・raw フィールドすべて保持。写したクラスも同じ記述）
                 Value::Instance(InstRef::new(InstanceData::copy_mapped(&b, Rc::new(b.class().deep_clone()), |v| v.deep_clone())))
             }
-            Value::Function(rc) => Value::Function(Rc::new(FnValue {
-                native: Default::default(),
-                capture_plan: Default::default(),
-                globals: rc.globals,
-                owner_class: rc.owner_class.as_ref().map(|c| Rc::new(c.deep_clone())),
-                name: rc.name.clone(),
-                params: crate::template_subst::unshare_params(&rc.params),
-                // ⚠ **`Rc` を clone してはいけない**（#45）。`Rc<[Stmt]>` の参照カウントは
-                // 非アトミックなので、スレッドへ送る複製で共有すると親と競合する（#15）。
-                // 中身を複製して**独立した Rc** を作る。
-                body: std::rc::Rc::from(crate::template_subst::unshare_stmts(&rc.body)),
-                captured_env: deep_clone_captured_env(&rc.captured_env),
-            return_type: None,
-            // ⚠ スレッドへ送る複製では定義サイトの `Rc` を持ち出さない（#15/#30）。
-            vm_chunk: None,
+            // ⚠ **`Rc` を clone してはいけない**（#45 / #15）。中身を複製して独立した `Rc` を作る（`copy_fn_value`）。
             // 束縛メソッド（タスク 1-8）は受け手もメソッドの実体も複製する。
-            bound: rc.bound.as_ref().map(|b| {
-                use super::BoundTarget as T;
-                let clone_all = |ms: &Vec<Rc<super::FnValue>>| -> Vec<Rc<super::FnValue>> {
-                    ms.iter()
-                        .map(|m| match Value::Function(m.clone()).deep_clone() {
-                            Value::Function(f) => f,
-                            _ => unreachable!("deep_clone keeps the variant"),
-                        })
-                        .collect()
-                };
-                let target = match &b.target {
-                    T::Methods(ms) => T::Methods(clone_all(ms)),
-                    T::Gen(g) => match Value::GeneratorFn(g.clone()).deep_clone() {
-                        Value::GeneratorFn(f) => T::Gen(f),
-                        _ => unreachable!("deep_clone keeps the variant"),
-                    },
-                    T::Builtin(n) => T::Builtin(n.clone()),
-                };
-                Rc::new(super::BoundMethod { receiver: b.receiver.deep_clone(), target })
-            }),
-            // ⚠ `Rc<str>` も共有しない（作り直す）。
-            qualname: rc.qualname.as_deref().map(Rc::from),
-                // 組も複製する（相手を組から作るので、捨てると呼べなくなる・3-3）。
-                group: rc.group.as_ref().map(deep_clone_group),
-            })),
-            Value::OverloadedFn(fns) => Value::OverloadedFn(
-                fns.iter()
-                    .map(|rc| {
-                        Rc::new(FnValue {
-                            native: Default::default(),
-                            capture_plan: Default::default(),
-                            globals: rc.globals,
-                            owner_class: rc.owner_class.as_ref().map(|c| Rc::new(c.deep_clone())),
-                            name: rc.name.clone(),
-                            params: crate::template_subst::unshare_params(&rc.params),
-                            // ⚠ **`Rc` を clone してはいけない**（#45/#15）。上と同じ理由。
-                            body: std::rc::Rc::from(crate::template_subst::unshare_stmts(&rc.body)),
-                            captured_env: deep_clone_captured_env(&rc.captured_env),
-                            return_type: rc.return_type.clone(),
-                            // ⚠ スレッドへ送る複製では定義サイトの `Rc` を持ち出さない（#15/#30）。
-                            vm_chunk: None,
-                            bound: None,
-                            qualname: rc.qualname.as_deref().map(Rc::from),
-                            group: None,
-                        })
-                    })
-                    .collect(),
-            ),
-            Value::GeneratorFn(rc) => Value::GeneratorFn(Rc::new(GeneratorFnValue {
-                globals: rc.globals,
-                owner_class: rc.owner_class.as_ref().map(|c| Rc::new(c.deep_clone())),
-                name: rc.name.clone(),
-                params: crate::template_subst::unshare_params(&rc.params),
-                body: crate::template_subst::unshare_stmts(&rc.body),
-                captured_env: deep_clone_captured_env(&rc.captured_env),
-                qualname: rc.qualname.as_deref().map(Rc::from),
-                group: rc.group.as_ref().map(deep_clone_group),
-            })),
+            Value::Function(f) => Value::Function(PtRef::new(Rc::new(copy_fn_value(f, false, Value::deep_clone)))),
+            Value::OverloadedFn(fns) => Value::OverloadedFn(PtRef::new(Rc::new(fns.thread_copy()))),
+            Value::GeneratorFn(f) => Value::GeneratorFn(PtRef::new(Rc::new(f.thread_copy()))),
             Value::Generator(rc) => {
                 let b = rc.borrow();
                 let vals = b.values.iter().map(|v| v.deep_clone()).collect();
@@ -546,7 +574,7 @@ impl Value {
                     pairs: None,
                 })))
             }
-            Value::Class(rc) => Value::Class(Rc::new(rc.deep_clone())),
+            Value::Class(rc) => Value::Class(PtRef::new(Rc::new(rc.deep_clone()))),
             Value::Namespace(rc) => {
                 let members = rc
                     .members
@@ -566,21 +594,10 @@ impl Value {
                     }),
                 }))
             }
-            // TemplateFn / TemplateClass / TemplateGenFn contain only Clone data (no RefCell)
-            // ⚠ テンプレートも `Rc` を別に作る（7-19。以前は `rc.clone()` で共有したまま送っていた）
-            Value::TemplateFn(rc) => Value::TemplateFn(Rc::new(TemplateFnValue {
-                name: rc.name.clone(),
-                template_params: rc.template_params.clone(),
-            })),
-            Value::TemplateClass(rc) => Value::TemplateClass(Rc::new(TemplateClassValue {
-                name: rc.name.clone(),
-                template_params: rc.template_params.clone(),
-                module_name: rc.module_name.as_deref().map(Rc::from),
-            })),
-            Value::TemplateGenFn(rc) => Value::TemplateGenFn(Rc::new(TemplateGenFnValue {
-                name: rc.name.clone(),
-                template_params: rc.template_params.clone(),
-            })),
+            // テンプレートも `Rc` を別に作る（7-19。以前は `rc.clone()` で共有したまま送っていた）
+            Value::TemplateFn(rc) => Value::TemplateFn(PtRef::new(Rc::new(rc.thread_copy()))),
+            Value::TemplateClass(rc) => Value::TemplateClass(PtRef::new(Rc::new(rc.thread_copy()))),
+            Value::TemplateGenFn(rc) => Value::TemplateGenFn(PtRef::new(Rc::new(rc.thread_copy()))),
             // Arc-wrapped types: atomic refcount, safe to share across threads
             // CPython の参照を 1 つ増やす（D-5。GIL が無ければ待ち行列へ・`py_interop`）
             // ⚠ 評価コアと拡張（`native` 無効）では `PyObjHandle` が構築できない型なので、この腕は届かない（警告を黙らせる）

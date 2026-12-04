@@ -291,7 +291,7 @@ pub(super) fn register_builtin_globals(global: &mut super::ScopeMap) {
     global.insert(
         "pointer".to_string(),
         Var::new(
-            Value::Class(make_primitive_wrapper_class("pointer", "uint")),
+            Value::Class(crate::interpreter::PtRef::new(make_primitive_wrapper_class("pointer", "uint"))),
             false,
         ),
     );
@@ -322,7 +322,7 @@ pub(super) fn register_builtin_globals(global: &mut super::ScopeMap) {
     for (class_name, _) in crate::type_check::names::BUILTIN_EXCEPTIONS {
         let bases = crate::type_check::names::builtin_exception_bases(class_name, true);
         let cls = make_error_class(class_name, bases);
-        global.insert(class_name.to_string(), Var::new(Value::Class(cls), false));
+        global.insert(class_name.to_string(), Var::new(Value::Class(crate::interpreter::PtRef::new(cls)), false));
     }
 
     // 組み込み new_type ラッパークラスを登録する
@@ -333,7 +333,7 @@ pub(super) fn register_builtin_globals(global: &mut super::ScopeMap) {
         global.insert(
             cls_name.to_string(),
             Var::new(
-                Value::Class(make_primitive_wrapper_class(cls_name, prim_type)),
+                Value::Class(crate::interpreter::PtRef::new(make_primitive_wrapper_class(cls_name, prim_type))),
                 false,
             ),
         );
@@ -343,7 +343,7 @@ pub(super) fn register_builtin_globals(global: &mut super::ScopeMap) {
     let index_cls = make_primitive_wrapper_class("Index", "int");
     global.insert(
         "Index".to_string(),
-        Var::new(Value::Class(index_cls.clone()), false),
+        Var::new(Value::Class(crate::interpreter::PtRef::new(index_cls.clone())), false),
     );
 
     // 組み込み定数: begin = Index(0)、last = Index(-1)
@@ -380,7 +380,7 @@ pub(super) fn register_builtin_globals(global: &mut super::ScopeMap) {
         let enum_cls = make_builtin_enum_class(enum_name, &variants);
         global.insert(
             enum_name.to_string(),
-            Var::new(Value::Class(enum_cls), false),
+            Var::new(Value::Class(crate::interpreter::PtRef::new(enum_cls)), false),
         );
     }
 

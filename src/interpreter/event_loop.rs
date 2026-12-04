@@ -88,7 +88,7 @@ impl SignalData {
                 self.handlers.retain(|h| {
                     if let Value::Function(hf) = &h.func {
                         // 束縛メソッド（`sig off obj.handle`・タスク 1-8）は読むたびに作り直すので同じ照合で。
-                        !(Rc::ptr_eq(hf, target) || crate::interpreter::FnValue::same_binding(hf, target))
+                        !(crate::interpreter::PtRef::ptr_eq(hf, target) || crate::interpreter::FnValue::same_binding(hf, target))
                     } else {
                         true
                     }
@@ -97,7 +97,7 @@ impl SignalData {
             Value::OverloadedFn(targets) => {
                 self.handlers.retain(|h| {
                     if let Value::Function(hf) = &h.func {
-                        !targets.iter().any(|t| Rc::ptr_eq(hf, t))
+                        !targets.iter().any(|t| Rc::ptr_eq(hf.rc(), t))
                     } else {
                         true
                     }

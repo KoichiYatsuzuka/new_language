@@ -646,7 +646,7 @@ impl Interpreter {
     /// `t.Tag`（名前空間を通した型名）が指すクラス（10-8）。引けなければ `None`。
     fn dotted_class(&self, type_name: &str) -> Option<std::rc::Rc<crate::interpreter::ClassValue>> {
         match self.dotted_value(type_name)? {
-            Value::Class(c) => Some(c),
+            Value::Class(c) => Some(c.rc().clone()),
             _ => None,
         }
     }

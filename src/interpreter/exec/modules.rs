@@ -398,7 +398,7 @@ impl Interpreter {
                 new_cls
                     .class_vars
                     .insert(key.to_string(), Value::str(value.to_string()));
-                *val = Value::Class(Rc::new(new_cls));
+                *val = Value::Class(crate::interpreter::PtRef::new(Rc::new(new_cls)));
             }
         }
         Rc::new(patched)
@@ -1127,7 +1127,7 @@ impl Interpreter {
                 ..ClassValue::synthetic(sdef.name.clone(), crate::interpreter::value::ClassPtr::new_user(&sdef.name))
             });
 
-            members.insert(sdef.name.clone(), Value::Class(cls));
+            members.insert(sdef.name.clone(), Value::Class(crate::interpreter::PtRef::new(cls)));
         }
 
         for sig in sigs {

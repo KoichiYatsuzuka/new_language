@@ -1577,7 +1577,7 @@ fn typed_variant_of_a_function_value() {
         owner_class: None,
         group: None,
     });
-    let h = push_handle(Value::Function(plain.clone()));
+    let h = push_handle(Value::Function(crate::interpreter::PtRef::new(plain.clone())));
     assert_eq!(ar_fn_typed_ptr(h, ii_i), 0);
     let _ = plain.native.set(native(vec![AbiTy::I64, AbiTy::I64], AbiTy::I64, Some(0), 0x40));
     assert_eq!(ar_fn_typed_ptr(h, ii_i), 0x40);

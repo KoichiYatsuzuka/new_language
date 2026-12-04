@@ -50,8 +50,8 @@ impl Binding {
     #[inline]
     fn is(&self, v: &Value) -> bool {
         match (self, v) {
-            (Binding::Class(w), Value::Class(c)) => std::ptr::eq(w.as_ptr(), Rc::as_ptr(c)),
-            (Binding::Template(w), Value::TemplateClass(t)) => std::ptr::eq(w.as_ptr(), Rc::as_ptr(t)),
+            (Binding::Class(w), Value::Class(c)) => std::ptr::eq(w.as_ptr(), Rc::as_ptr(c.rc())),
+            (Binding::Template(w), Value::TemplateClass(t)) => std::ptr::eq(w.as_ptr(), Rc::as_ptr(t.rc())),
             (Binding::Module(w), Value::Namespace(n)) => std::ptr::eq(w.as_ptr(), Rc::as_ptr(n)),
             _ => false,
         }
@@ -178,8 +178,8 @@ impl Interpreter {
         let slot = self.scopes[0].slot_of(first)?;
         let Some(Var::Immutable(value)) = self.scopes[0].slot(slot) else { return None };
         let binding = match (value, member) {
-            (Value::Class(c), None) => Binding::Class(Rc::downgrade(c)),
-            (Value::TemplateClass(t), None) => Binding::Template(Rc::downgrade(t)),
+            (Value::Class(c), None) => Binding::Class(Rc::downgrade(c.rc())),
+            (Value::TemplateClass(t), None) => Binding::Template(Rc::downgrade(t.rc())),
             (Value::Namespace(ns), Some(member)) => {
                 // 読むたびに元から引く名前（`Interpreter::namespace_member`）は変わりうる
                 let live = match &ns.live {

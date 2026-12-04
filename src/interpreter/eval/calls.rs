@@ -397,11 +397,11 @@ impl Interpreter {
                         // キャッシュした呼び先が、名前引き解決と一致することを検証する。
                         let live = self.get_val(name);
                         debug_assert!(
-                            matches!(&live, Some(Value::Function(lf)) if Rc::ptr_eq(lf, &f)),
+                            matches!(&live, Some(Value::Function(lf)) if crate::interpreter::PtRef::ptr_eq(lf, &f)),
                             "R4 callee cache mismatch for '{name}'"
                         );
                     }
-                    return self.exec_fn(f, args, None, name, Some(call_span.clone()));
+                    return self.exec_fn(f.rc().clone(), args, None, name, Some(call_span.clone()));
                 }
                 // 想定外（束縛が変わった等）は通常経路へ委譲する。
             }
@@ -472,7 +472,7 @@ impl Interpreter {
                         }
                     }
                 }
-                self.exec_fn(fn_val, args, None, call_name, Some(call_span.clone()))
+                self.exec_fn(fn_val.rc().clone(), args, None, call_name, Some(call_span.clone()))
             }
             // **C 軸へ渡せない唯一の呼び先**: ネイティブ関数。
             // `mut` ポインタ引数の write-back は「どの変数に書き戻すか」を知る必要があり、
@@ -549,7 +549,7 @@ impl Interpreter {
                 if cls.new_type_base.is_some() {
                     let cls_rc = cls.clone();
                     let arg = inner_val.unwrap_or(obj);
-                    return self.instantiate_evaled(cls_rc, vec![(None, arg, true)]);
+                    return self.instantiate_evaled(cls_rc.rc().clone(), vec![(None, arg, true)]);
                 }
             }
         }
@@ -874,10 +874,10 @@ impl Interpreter {
                     Value::Instance(rc) => rc.addr() as u64,
                     Value::List(rc) => rc.addr() as u64,
                     Value::Dict(rc) => rc.addr() as u64,
-                    Value::Function(rc) => Rc::as_ptr(rc) as u64,
+                    Value::Function(rc) => Rc::as_ptr(rc.rc()) as u64,
                     Value::OverloadedFn(v) => v.as_ptr() as u64,
                     Value::Generator(rc) => Rc::as_ptr(rc) as u64,
-                    Value::GeneratorFn(rc) => Rc::as_ptr(rc) as u64,
+                    Value::GeneratorFn(rc) => Rc::as_ptr(rc.rc()) as u64,
                     Value::Tuple(rc) => rc.addr() as u64,
                     Value::Int(n) => *n as u64,
                     Value::UInt(n) => *n,
@@ -896,7 +896,7 @@ impl Interpreter {
                     Some(Value::Class(cls)) => cls,
                     _ => return Err("RuntimeError: 'pointer' type is not defined".to_string()),
                 };
-                let mut inst = crate::interpreter::InstanceData::new_empty(pointer_cls, 0);
+                let mut inst = crate::interpreter::InstanceData::new_empty(pointer_cls.rc().clone(), 0);
                 inst.store_field(0, Value::UInt(raw), true);
                 Ok(Value::Instance(InstRef::new(inst)))
             }
@@ -967,17 +967,17 @@ impl Interpreter {
     ) -> Result<Value, String> {
         match callee {
             Value::Function(fn_val) => {
-                let r = self.exec_fn_evaled(fn_val, &evaled, None, fn_name, call_span);
+                let r = self.exec_fn_evaled(fn_val.rc().clone(), &evaled, None, fn_name, call_span);
                 self.recycle_evaled(evaled);
                 r
             }
             Value::OverloadedFn(candidates) => {
-                self.dispatch_overload_evaled(candidates, evaled, None, fn_name, call_span)
+                self.dispatch_overload_evaled(candidates.to_vec(), evaled, None, fn_name, call_span)
             }
-            Value::Class(cls) => self.instantiate_evaled(cls, evaled),
+            Value::Class(cls) => self.instantiate_evaled(cls.rc().clone(), evaled),
             // ジェネレータ関数呼び出し（VM の Call op 用）。ツリーウォークの `eval_call` の
             // `GeneratorFn => exec_generator` に対応。本体は eager 実行し `Value::Generator` を返す。
-            Value::GeneratorFn(gen_fn) => self.exec_generator_evaled(gen_fn, evaled, None, true),
+            Value::GeneratorFn(gen_fn) => self.exec_generator_evaled(gen_fn.rc().clone(), evaled, None, true),
             Value::NativeFunction(fn_ref) => self.dispatch_native_evaled_flags(&fn_ref, evaled),
             // #22-c: キーワード引数を保持したまま渡すので `AsyncManager`/`Signal` も扱える。
             Value::Type(type_name) => self.call_type_constructor_evaled(&type_name, evaled),

@@ -111,7 +111,7 @@ impl Interpreter {
 
         if cls.class_method_names.contains(method_name) {
             // ⚠ `class_method` は**第 1 引数にクラス自身**を渡す（`self` の代わり）。
-            let cls_val = Value::Class(cls.clone());
+            let cls_val = Value::Class(crate::interpreter::PtRef::new(cls.clone()));
             let mut all_evaled: Vec<(Option<String>, Value, bool)> = vec![(None, cls_val, true)];
             all_evaled.extend(evaled);
             return if overloads.len() == 1 {

@@ -48,7 +48,7 @@ impl Interpreter {
                         p.read_struct_elements(layout.c_size())?
                             .into_iter()
                             .map(|b| {
-                                crate::interpreter::InstanceData::from_c_bytes(class.clone(), &b)
+                                crate::interpreter::InstanceData::from_c_bytes((class.clone()).rc().clone(), &b)
                                     .map(|i| Value::Instance(InstRef::new(i)))
                             })
                             .collect::<Result<Vec<_>, _>>()?
@@ -65,7 +65,7 @@ impl Interpreter {
                             // SAFETY: 要素は `PtrProtocol` が並べた C の構造体（D-15）。ポインタのフィールドは C の側の規約で NULL か
                             // 読めるメモリ（生のヘッダの戻り値と同じ前提・D-7）
                             let values = unsafe { crate::interpreter::value::read_c_struct_fields(&b, layout)? };
-                            let mut inst = crate::interpreter::InstanceData::new_empty(class.clone(), 0);
+                            let mut inst = crate::interpreter::InstanceData::new_empty((class.clone()).rc().clone(), 0);
                             for (i, v) in values.into_iter().enumerate() {
                                 inst.store_field(i, v, true);
                             }

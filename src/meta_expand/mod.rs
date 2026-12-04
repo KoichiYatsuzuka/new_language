@@ -732,7 +732,7 @@ impl Expander {
         self.interp.exec(&as_fn)?;
         if *is_placing {
             if let Some(Value::Function(f)) = self.interp.vm_load_name(name) {
-                self.placing_fns.push(f);
+                self.placing_fns.push(f.rc().clone());
             }
         }
         Ok(())
@@ -787,7 +787,7 @@ impl Expander {
         //   ⚠⚠ **呼んだ後は必ず下ろす。** 入口の手前で失敗すると（引数の数違いなど）旗が
         //   立ったまま残り、次に式の中から呼ばれた配置メタ関数が素通りしてしまう。
         let armed = matches!(&callee, Value::Function(f)
-            if self.placing_fns.iter().any(|p| std::rc::Rc::ptr_eq(p, f)));
+            if self.placing_fns.iter().any(|p| std::rc::Rc::ptr_eq(p, f.rc())));
         if armed {
             self.interp
                 .meta_assign_main_global(PLACING_ARMED, Value::Bool(true))

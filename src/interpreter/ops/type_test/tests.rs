@@ -90,7 +90,7 @@ fn answers_are_dropped_when_the_binding_changes() {
     let bind = |interp: &mut Interpreter, v: Value| drop(interp.scopes[0].insert("A".to_string(), Var::Immutable(v)));
 
     let t = TypeTest::new(0, false);
-    bind(&mut interp, Value::Class(foreign.clone()));
+    bind(&mut interp, Value::Class(crate::interpreter::PtRef::new(foreign.clone())));
     assert!(interp.test_type(&t, &inst, "A"));
     assert_eq!(t.class_code(foreign.desc), Some(TypeTest::YES | TypeTest::BOUND));
     assert_eq!(interp.known_answer(&t, &inst), Some(true));
@@ -99,7 +99,7 @@ fn answers_are_dropped_when_the_binding_changes() {
     assert_eq!(interp.known_answer(&t, &inst), None, "the binding changed");
     assert!(!interp.test_type(&t, &inst, "A"));
     assert_eq!(interp.known_answer(&t, &inst), Some(false));
-    bind(&mut interp, Value::Class(foreign.clone()));
+    bind(&mut interp, Value::Class(crate::interpreter::PtRef::new(foreign.clone())));
     assert!(interp.test_type(&t, &inst, "A"));
     // クラスに束縛されていなければ覚えない
     bind(&mut interp, Value::Int(1));

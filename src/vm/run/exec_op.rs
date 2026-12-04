@@ -986,7 +986,7 @@ fn call_op<const FRAMES: bool>(
     let (head, args) = buf.split_at_mut(split);
     if let (false, Value::Function(fv)) = (FRAMES, &head[split - 1]) {
         let span = &chunk.spans[span_idx as usize];
-        match interp.try_call_fn_direct(fv, args, mut_mask, *node_id, &chunk.names[name_idx as usize], span) {
+        match interp.try_call_fn_direct(fv.rc(), args, mut_mask, *node_id, &chunk.names[name_idx as usize], span) {
             Ok(Some(r)) => {
                 buf.truncate(split - 1);
                 buf.push(r);
@@ -1083,7 +1083,7 @@ fn construct_from_stack_op(
 ) -> Result<bool, String> {
     let Value::Class(cls) = callee.unwrap_or(&buf[split - 1]) else { return Ok(false) };
     let cls = cls.clone();
-    let Some(r) = interp.construct_from_stack(&cls, &mut buf[split..], mut_mask) else { return Ok(false) };
+    let Some(r) = interp.construct_from_stack(cls.rc(), &mut buf[split..], mut_mask) else { return Ok(false) };
     buf.truncate(if callee.is_some() { split } else { split - 1 });
     buf.push(r?);
     Ok(true)

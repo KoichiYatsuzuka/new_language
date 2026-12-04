@@ -30,7 +30,7 @@ impl Interpreter {
             _ => None,
         };
         match sub.and_then(|name| self.get_val(name)) {
-            Some(Value::Class(c)) => c,
+            Some(Value::Class(c)) => c.rc().clone(),
             _ => class,
         }
     }

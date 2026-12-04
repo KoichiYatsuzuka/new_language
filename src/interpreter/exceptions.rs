@@ -156,7 +156,7 @@ impl Interpreter {
         // 既定の欄（`make_error_class` の `field_defaults`・`OSError` の系統は `errno` … が `None`）を入れてから、
         // 文言と `args` を入れる。フィールドレイアウト: message=0, code_context=1, file=2, line=3, col=4, args=5
         let args_idx = cls.field_index.get("args").copied();
-        let mut data = InstanceData::new_empty(cls.clone(), 0);
+        let mut data = InstanceData::new_empty((cls.clone()).rc().clone(), 0);
         for (name, default, mutable) in &cls.field_defaults {
             if let Some(&idx) = cls.field_index.get(name.as_str()) {
                 data.store_field(idx, default.clone(), *mutable);

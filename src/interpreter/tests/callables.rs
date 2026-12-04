@@ -371,7 +371,6 @@ fn test_closure_chunk_shared_mixed_captures() {
 /// **決定的に押さえるのはこのテストだけ**なので消さないこと。
 #[test]
 fn test_deep_clone_does_not_share_fn_body_rc() {
-    use std::rc::Rc;
     let src = concat!(
         "fn make_adder(let x: int) -> function[let int]->int:
 ",
@@ -403,7 +402,7 @@ fn test_deep_clone_does_not_share_fn_body_rc() {
         "deep_clone shared the body Rc across the copy (non-atomic refcount would race across threads)"
     );
     // 外側の `Rc<FnValue>` も当然別物
-    assert!(!Rc::ptr_eq(a, b), "deep_clone returned the same FnValue");
+    assert!(!crate::interpreter::PtRef::ptr_eq(a, b), "deep_clone returned the same FnValue");
 }
 
 /// 関数の値の `deep_clone` は、本体の中の**文字列リテラル**の箱（`SharedText`）も作り直す（ffi_value_exchange_plan.md 7-21）。

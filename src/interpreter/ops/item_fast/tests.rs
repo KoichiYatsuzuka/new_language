@@ -354,7 +354,7 @@ fn enum_members_and_class_constants_agree_with_the_entry() {
         }
     }
     assert_eq!(members.len(), 6, "RED, BLUE, AGAIN, RED, K, L");
-    members.push(interp.instantiate_evaled(c.clone(), vec![(None, Value::Int(1), true)]).unwrap());
+    members.push(interp.instantiate_evaled((c.clone()).rc().clone(), vec![(None, Value::Int(1), true)]).unwrap());
     members.push(Interpreter::deep_copy_value(members[0].clone()));
     let mut decided = 0;
     for a in &members {

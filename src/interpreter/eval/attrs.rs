@@ -204,9 +204,9 @@ impl Interpreter {
             Value::Function(fv) => match fv.bound.as_deref() {
                 Some(b) => match &b.target {
                     BoundTarget::Methods(ms) => {
-                        return self.function_attr(&Value::Function(ms[0].clone()), attr)
+                        return self.function_attr(&Value::Function(crate::interpreter::PtRef::new(ms[0].clone())), attr)
                     }
-                    BoundTarget::Gen(g) => return self.function_attr(&Value::GeneratorFn(g.clone()), attr),
+                    BoundTarget::Gen(g) => return self.function_attr(&Value::GeneratorFn(crate::interpreter::PtRef::new(g.clone())), attr),
                     BoundTarget::Builtin(n) => {
                         return match attr {
                             "__name__" => Value::str(n.as_str()),
@@ -219,7 +219,7 @@ impl Interpreter {
                     (fv.name.as_str(), fv.qualname.as_deref(), &fv.body)
                 }
             },
-            Value::OverloadedFn(fns) => return self.function_attr(&Value::Function(fns[0].clone()), attr),
+            Value::OverloadedFn(fns) => return self.function_attr(&Value::Function(crate::interpreter::PtRef::new(fns[0].clone())), attr),
             Value::GeneratorFn(g) => (g.name.as_str(), g.qualname.as_deref(), &g.body),
             Value::NativeFunction(r) => (r.fn_name.as_str(), None, &[]),
             Value::TemplateFn(t) => (t.name.as_str(), None, &[]),
@@ -260,7 +260,7 @@ impl Interpreter {
                     if Self::descriptor_kind(&desc) == Some(true) {
                         drop(inst);
                         self.check_member_access(&cls, attr, attr)?;
-                        return self.descriptor_get(desc, obj.clone(), Value::Class(cls));
+                        return self.descriptor_get(desc, obj.clone(), Value::Class(crate::interpreter::PtRef::new(cls)));
                     }
                 }
                 if let Some(&idx) = cls.field_index.get(attr) {
@@ -322,7 +322,7 @@ impl Interpreter {
                     self.check_member_access(&cls, attr, attr)?;
                     // ③ 非データディスクリプタ（`__get__` だけ）はフィールドの後（タスク 1-12）。
                     if Self::descriptor_kind(&v).is_some() {
-                        return self.descriptor_get(v, obj.clone(), Value::Class(cls));
+                        return self.descriptor_get(v, obj.clone(), Value::Class(crate::interpreter::PtRef::new(cls)));
                     }
                     return Ok(v);
                 }
@@ -331,7 +331,7 @@ impl Interpreter {
                     self.check_member_access(&cls, attr, attr)?;
                     let v = cell.borrow().clone();
                     if Self::descriptor_kind(&v).is_some() {
-                        return self.descriptor_get(v, obj.clone(), Value::Class(cls));
+                        return self.descriptor_get(v, obj.clone(), Value::Class(crate::interpreter::PtRef::new(cls)));
                     }
                     return Ok(v);
                 }
@@ -356,19 +356,19 @@ impl Interpreter {
                     let overloads = cls.methods.get(attr).unwrap().clone();
                     drop(inst);
                     self.check_member_access(&cls, attr, attr)?;
-                    return Ok(Value::Function(crate::interpreter::FnValue::bind(
+                    return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
                         obj.clone(),
                         crate::interpreter::value::BoundTarget::Methods(overloads),
-                    )));
+                    ))));
                 }
                 // `gen` メソッド（タスク 1-10）。呼ぶとジェネレータ（`obj.gen_m(..)` と同じ）。
                 if let Some(gen_fn) = cls.gen_methods.get(attr).cloned() {
                     drop(inst);
                     self.check_member_access(&cls, attr, attr)?;
-                    return Ok(Value::Function(crate::interpreter::FnValue::bind(
+                    return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
                         obj.clone(),
                         crate::interpreter::value::BoundTarget::Gen(gen_fn),
-                    )));
+                    ))));
                 }
                 Err(format!(
                     "AttributeError: '{}' object has no attribute '{attr}'",
@@ -382,7 +382,7 @@ impl Interpreter {
                     return Ok(Value::str(cls.name.as_str()));
                 }
                 // クラスから読むディスクリプタは `__get__(None, C)`（property は自分自身を返す・タスク 1-12）。
-                if let Some(v) = Self::lookup_class_var(cls, attr) {
+                if let Some(v) = Self::lookup_class_var(cls.rc(), attr) {
                     if Self::descriptor_kind(&v).is_some() {
                         return self.descriptor_get(v, Value::None, obj.clone());
                     }
@@ -397,9 +397,9 @@ impl Interpreter {
                 }
                 if let Some(overloads) = cls.methods.get(attr) {
                     return Ok(if overloads.len() == 1 {
-                        Value::Function(overloads[0].clone())
+                        Value::Function(crate::interpreter::PtRef::new(overloads[0].clone()))
                     } else {
-                        Value::OverloadedFn(overloads.clone())
+                        Value::OverloadedFn(crate::interpreter::PtRef::new(std::rc::Rc::new(crate::interpreter::OverloadSet(overloads.clone()))))
                     });
                 }
                 // Arrow の `C.name`（クラスの名前）は、同じ名前のメンバーが無いときだけ（タスク 6-1）。
@@ -569,10 +569,10 @@ impl Interpreter {
                 // 読める名前は型検査と同じ表（`names::BUILTIN_VALUE_METHODS`）。呼ぶと `eval_method_call_full`。
                 let kind = self.type_name(&obj);
                 if crate::type_check::names::is_builtin_value_method(kind, attr) {
-                    return Ok(Value::Function(crate::interpreter::FnValue::bind(
+                    return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
                         obj.clone(),
                         crate::interpreter::value::BoundTarget::Builtin(attr.to_string()),
-                    )));
+                    ))));
                 }
                 Err(format!("AttributeError: '{kind}' object has no attribute '{attr}'"))
             }
@@ -781,7 +781,7 @@ impl Interpreter {
                     *cell.borrow_mut() = rhs;
                     return Ok(());
                 }
-                if Self::lookup_class_var(&cls, attr).is_some() {
+                if Self::lookup_class_var(cls.rc(), attr).is_some() {
                     return Err(format!(
                         "TypeError: cannot assign to class variable '{attr}' (declared const)"
                     ));

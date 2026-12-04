@@ -23,12 +23,13 @@ impl Interpreter {
     /// 「同じ判断をする 2 実装は片方を委譲にして畳む」（#22 系列）。
     pub(crate) fn merge_fn_overload(fn_val: Rc<FnValue>, existing: Option<Value>) -> Value {
         match existing {
-            Some(Value::Function(prev)) => Value::OverloadedFn(vec![prev, fn_val]),
-            Some(Value::OverloadedFn(mut fns)) => {
+            Some(Value::Function(prev)) => Value::overloads(vec![prev.rc().clone(), fn_val]),
+            Some(Value::OverloadedFn(fns)) => {
+                let mut fns = fns.to_vec();
                 fns.push(fn_val);
-                Value::OverloadedFn(fns)
+                Value::overloads(fns)
             }
-            _ => Value::Function(fn_val),
+            _ => Value::Function(crate::interpreter::PtRef::new(fn_val)),
         }
     }
 
@@ -69,16 +70,16 @@ impl Interpreter {
         for (n, c) in cell_captured {
             env.insert(n, CapturedVar::Mutable(c));
         }
-        Value::GeneratorFn(Rc::new(GeneratorFnValue {
+        Value::GeneratorFn(crate::interpreter::PtRef::new(Rc::new(GeneratorFnValue {
             globals: self.cur_globals,
             owner_class: self.class_context(),
             name: name.to_string(),
             params: params.to_vec(),
             body: body.to_vec(),
             captured_env: env,
-            qualname,
+            qualname,
             group: None,
-        }))
+        })))
     }
 
     pub(crate) fn make_nested_fn_value(
@@ -147,7 +148,7 @@ impl Interpreter {
             self.scopes
                 .last_mut()
                 .unwrap()
-                .insert(name.to_string(), Var::new(Value::TemplateFn(tmpl), false));
+                .insert(name.to_string(), Var::new(Value::TemplateFn(crate::interpreter::PtRef::new(tmpl)), false));
             return Ok(ExecResult::Normal);
         }
 
@@ -180,7 +181,7 @@ impl Interpreter {
         // 単相化した関数は、このスコープのテンプレートの具体化として登録する（タスク 2-15）。
         // ⚠ 置換で型が区別されるので、単相化した関数どうしが多重定義に合成されることは無い。
         if name.ends_with(']') {
-            self.register_mono_instance(name, &Value::Function(Rc::clone(&fn_val)));
+            self.register_mono_instance(name, &Value::Function(crate::interpreter::PtRef::new(Rc::clone(&fn_val))));
         }
         if decorators.is_empty() {
             let existing = self
@@ -194,7 +195,7 @@ impl Interpreter {
                 .unwrap()
                 .insert(name.to_string(), Var::new(new_value, false));
         } else {
-            let mut value = Value::Function(fn_val);
+            let mut value = Value::Function(crate::interpreter::PtRef::new(fn_val));
             for dec_expr in decorators.iter().rev() {
                 let dec = self.eval_definition_expr(dec_expr)?;
                 value = self.apply_value_call(dec, value, name)?;
@@ -222,7 +223,7 @@ impl Interpreter {
             });
             self.scopes.last_mut().unwrap().insert(
                 name.to_string(),
-                Var::new(Value::TemplateGenFn(tmpl), false),
+                Var::new(Value::TemplateGenFn(crate::interpreter::PtRef::new(tmpl)), false),
             );
         } else {
             let captured_env = if self.scopes.len() > 1 {
@@ -238,15 +239,15 @@ impl Interpreter {
                 params: params.to_vec(),
                 body: body.to_vec(),
                 captured_env,
-                qualname: None,
+                qualname: None,
                 group: None,
             });
             if name.ends_with(']') {
-                self.register_mono_instance(name, &Value::GeneratorFn(Rc::clone(&gen_fn)));
+                self.register_mono_instance(name, &Value::GeneratorFn(crate::interpreter::PtRef::new(Rc::clone(&gen_fn))));
             }
             self.scopes.last_mut().unwrap().insert(
                 name.to_string(),
-                Var::new(Value::GeneratorFn(gen_fn), false),
+                Var::new(Value::GeneratorFn(crate::interpreter::PtRef::new(gen_fn)), false),
             );
         }
         Ok(ExecResult::Normal)
@@ -369,7 +370,7 @@ impl Interpreter {
                     raw_layout: orig_cls.raw_layout.clone(),
                     ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::new_user(name))
                 });
-                self.declare_var(name.to_string(), Var::new(Value::Class(new_cls), false));
+                self.declare_var(name.to_string(), Var::new(Value::Class(crate::interpreter::PtRef::new(new_cls)), false));
             }
             Value::Type(type_name) => {
                 // `new_type Meters: int` → `class Meters: mut value: int` と等価
@@ -426,7 +427,7 @@ impl Interpreter {
                     new_type_base: Some(type_name.clone()),
                     ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::new_user(name))
                 });
-                self.declare_var(name.to_string(), Var::new(Value::Class(new_cls), false));
+                self.declare_var(name.to_string(), Var::new(Value::Class(crate::interpreter::PtRef::new(new_cls)), false));
             }
             _ => {
                 return Err(format!(
@@ -444,7 +445,7 @@ impl Interpreter {
         variants: &[(String, Option<Expr>)],
     ) -> Result<ExecResult, String> {
         let enum_cls = self.build_enum_classes(name, variants)?;
-        self.declare_var(name.to_string(), Var::new(Value::Class(enum_cls), false));
+        self.declare_var(name.to_string(), Var::new(Value::Class(crate::interpreter::PtRef::new(enum_cls)), false));
         Ok(ExecResult::Normal)
     }
 
@@ -455,7 +456,7 @@ impl Interpreter {
         name: &str,
         variants: &[(String, Option<Expr>)],
     ) -> Result<Value, String> {
-        Ok(Value::Class(self.build_enum_classes(name, variants)?))
+        Ok(Value::Class(crate::interpreter::PtRef::new(self.build_enum_classes(name, variants)?)))
     }
 
     /// `enum` 定義から、メンバーのクラスと `Name` クラスの 2 つを組み立てて `Name` クラスを返す（#68）。
@@ -602,7 +603,7 @@ impl Interpreter {
             });
             self.declare_var(
                 name.to_string(),
-                Var::new(Value::TemplateClass(tmpl), false),
+                Var::new(Value::TemplateClass(crate::interpreter::PtRef::new(tmpl)), false),
             );
             return Ok(ExecResult::Normal);
         }
@@ -678,14 +679,14 @@ impl Interpreter {
                     if mdecs.is_empty() {
                         methods.entry(storage_name).or_default().push(fn_val);
                     } else {
-                        let mut value = Value::Function(fn_val);
+                        let mut value = Value::Function(crate::interpreter::PtRef::new(fn_val));
                         for dec_expr in mdecs.iter().rev() {
                             let dec = self.eval_definition_expr(dec_expr)?;
                             value = self.apply_value_call(dec, value, mname)?;
                         }
                         match value {
                             Value::Function(f) => {
-                                methods.entry(storage_name).or_default().push(f)
+                                methods.entry(storage_name).or_default().push(f.rc().clone())
                             }
                             other => return Err(format!(
                                 "TypeError: method decorator on '{}' must return a function, got '{}'",
@@ -714,7 +715,7 @@ impl Interpreter {
                             params: params.clone(),
                             body: mbody.clone(),
                             captured_env: HashMap::new(),
-                            qualname: Some(self.method_qualname(name, mname)),
+                            qualname: Some(self.method_qualname(name, mname)),
                             group: None,
                         }),
                     );
@@ -849,7 +850,7 @@ impl Interpreter {
                 crate::interpreter::value::ClassPtr::new_user(name),
             )
         });
-        let mut value = Value::Class(cls);
+        let mut value = Value::Class(crate::interpreter::PtRef::new(cls));
         for dec_expr in decorators.iter().rev() {
             let dec = self.eval_definition_expr(dec_expr)?;
             value = self.apply_value_call(dec, value, name)?;

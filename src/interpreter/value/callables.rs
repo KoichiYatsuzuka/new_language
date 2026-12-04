@@ -51,9 +51,9 @@ impl FnGroup {
     /// `j` 番目のメンバーの、組つきの関数の値。
     pub fn member_value(self: &Rc<Self>, j: usize) -> Value {
         match &self.members[j] {
-            GroupMember::Fn(f) => Value::Function(Rc::new(FnValue { native: Default::default(), group: Some(self.clone()), ..(**f).clone() })),
+            GroupMember::Fn(f) => Value::Function(crate::interpreter::PtRef::new(Rc::new(FnValue { native: Default::default(), group: Some(self.clone()), ..(**f).clone() }))),
             GroupMember::Gen(g) => {
-                Value::GeneratorFn(Rc::new(GeneratorFnValue { group: Some(self.clone()), ..(**g).clone() }))
+                Value::GeneratorFn(crate::interpreter::PtRef::new(Rc::new(GeneratorFnValue { group: Some(self.clone()), ..(**g).clone() })))
             }
         }
     }
@@ -338,6 +338,36 @@ pub struct FnValue {
     pub capture_plan: std::cell::RefCell<Option<CapturePlan>>,
 }
 
+/// 同じ名前の関数の多重定義（`Value::OverloadedFn` の中身・宣言順）。`Vec` として読む。
+///
+/// 例: `let v = Value::OverloadedFn(PtRef::new(Rc::new(OverloadSet(fns))));`
+#[derive(Debug)]
+pub struct OverloadSet(pub Vec<Rc<FnValue>>);
+
+impl std::ops::Deref for OverloadSet {
+    type Target = Vec<Rc<FnValue>>;
+    #[inline]
+    fn deref(&self) -> &Vec<Rc<FnValue>> {
+        &self.0
+    }
+}
+
+impl Value {
+    /// 多重定義の関数の値（`fns` は宣言順）。
+    ///
+    /// 例: `Value::overloads(vec![f1, f2])`
+    pub fn overloads(fns: Vec<Rc<FnValue>>) -> Value {
+        Value::OverloadedFn(super::PtRef::new(Rc::new(OverloadSet(fns))))
+    }
+
+    /// クラスの値（`Rc<ClassValue>` を包む）。
+    ///
+    /// 例: `Value::class(cls.clone())`
+    #[inline]
+    pub fn class(c: Rc<ClassValue>) -> Value {
+        Value::Class(super::PtRef::new(c))
+    }
+}
 /// 捕捉した変数を枠へ置く表（[`FnValue::capture_plan`]）。呼ぶたびに `captured_env`（`HashMap<String, _>`）を名前で引くと、
 /// 文字列の SipHash だけでクロージャの呼び出しの約 25% だった（call_speed_plan.md 5-1）。
 /// 項目は `Chunk::captured_slots` と同じ並びで、作ったときのチャンクの名前の番地を持つ（違うチャンクには使わない）。

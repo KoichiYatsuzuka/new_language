@@ -490,9 +490,12 @@ pub(super) fn clone_for_task(var: &Var) -> Value {
     let value = var.get_value();
     // ⚠ スレッドに縛られる値は `mut` でも共有しない（7-19）。`mut mng = AsyncManager(..)` が全タスクへ `Rc` を
     //   共有したまま送られ、ワーカーの終了時に別スレッドで参照カウントを減らしていた
+    // ⚠ ジェネレータも共有しない（object_memory_plan.md 2-10 の ⅲ・利用者の決定 2026-12-05: 状態を持ち写せないので、`mut` で
+    //   共有しようとすると誤り）。`deep_clone` は止まっている本体を写せない印を付け、タスクの中で取り出すと誤りになる
+    //   （作り終えた値の列だけのジェネレータは写せる）。以前は `Rc` を共有したまま送り、数が競合していた
     let thread_bound = matches!(
         value,
-        Value::FileObject(_) | Value::AsyncManager(_) | Value::Signal(_) | Value::EventLoop(_)
+        Value::FileObject(_) | Value::AsyncManager(_) | Value::Signal(_) | Value::EventLoop(_) | Value::Generator(_)
     );
     if var.is_mutable() && !thread_bound {
         // 共有中の印を立てる（object_memory_plan.md D-2・2-7）: 以後、この値と届く値の参照の数・借用は原子的に数える

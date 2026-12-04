@@ -48,7 +48,7 @@ fn a_class_registered_at_task_start_is_used_and_spared() {
     let sent = std::thread::spawn(move || {
         let task_copy = task_copy;
         let copy = Rc::new(task_copy.0);
-        register_task_classes(std::iter::once(&Value::Class(copy.clone())));
+        register_task_classes(std::iter::once(&Value::Class(crate::interpreter::PtRef::new(copy.clone()))));
         let inst = InstRef::new(InstanceData::new_empty(copy.clone(), 0));
         assert!(inst.mark_shared());
         assert!(Rc::ptr_eq(inst.borrow().class(), &copy), "the task uses the class it registered");

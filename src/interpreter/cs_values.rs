@@ -38,7 +38,7 @@ pub(crate) fn register_classes(bridge: &Path, ns: &NamespaceData) {
         .members
         .iter()
         .filter_map(|(k, v)| match v {
-            Value::Class(c) => Some((k.clone(), c.clone())),
+            Value::Class(c) => Some((k.clone(), c.rc().clone())),
             _ => None,
         })
         .collect();
@@ -65,7 +65,7 @@ pub(crate) fn register_task_classes<'a>(values: impl Iterator<Item = &'a Value>)
             Value::Class(c) => {
                 if let Some(path) = bridge_path_of(c) {
                     CS_CLASSES.with(|m| {
-                        m.borrow_mut().entry(canon(&path)).or_default().insert(c.name.clone(), c.clone());
+                        m.borrow_mut().entry(canon(&path)).or_default().insert(c.name.clone(), (c.clone()).rc().clone());
                     });
                 }
             }

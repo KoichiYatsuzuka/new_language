@@ -11,7 +11,11 @@
 // ⚠ 印を立てるのは、その値を持つスレッドが 1 つだけのとき（まだ共有していない値・書く借用を持つ容器の中の値）。
 // ⚠ 印を持つ値: `str`・`list`・`dict`・インスタンス（2-7）、タプル・`set` / `frozenset`・`bytes`・スライス（2-10・`ShRc` /
 //   `SharedColl`）。インスタンスに印を立てるときは、そのクラスをほかのスレッドが写しで引けるようにする（`InstRef::mark_shared`・
-//   `thread_classes`）。印を持たない値（関数・クラス・ジェネレータの値）は 2-10 の ⅲ（object_memory_plan.md 2-10 の行）。
+//   `thread_classes`）。関数・クラス・テンプレートの値（`PtRef`）は、印を立てるとほかのスレッドが自分の写しを使う
+//   （`thread_values`・2-10 の ⅲ）。
+// ⚠ 印を持たない値: ジェネレータ（タスクへ `mut` で直に渡すと、スレッドに縛られる値と同じく切り離した写しを送る・
+//   `async_mgr::clone_for_task`）・名前空間・`FrozenList`・ファイルなど。共有中の容器の中に入れたときは、まだ数が競合する
+//   （object_memory_plan.md 2-10 の行の「残り」）。
 //
 // 関数:
 // - [`Value::mark_shared`]: 値と、そこから届く値に印を立てる
@@ -71,9 +75,17 @@ impl Value {
             Value::FrozenSet(s) => s.mark_shared(),
             Value::Bytes(b) => b.mark_shared(),
             Value::Slice(s) => s.mark_shared(),
+            // 関数・クラスの値は、ほかのスレッドが自分の写しを使う（`thread_values`・2-10 の ⅲ）
+            Value::Function(f) => f.mark_shared(),
+            Value::OverloadedFn(f) => f.mark_shared(),
+            Value::GeneratorFn(f) => f.mark_shared(),
+            Value::Class(c) => c.mark_shared(),
+            Value::TemplateFn(f) => f.mark_shared(),
+            Value::TemplateClass(c) => c.mark_shared(),
+            Value::TemplateGenFn(f) => f.mark_shared(),
             // 中の値をたどる（箱は写しで共有しない）
             Value::ResultVal { inner, .. } => inner.mark_shared(),
-            // 数・真偽値・None など中に何も持たない値と、印を持たない値（関数・クラス・ジェネレータ……。モジュールの先頭を参照）
+            // 数・真偽値・None など中に何も持たない値と、印を持たない値（ジェネレータ・名前空間……。モジュールの先頭を参照）
             _ => {}
         }
     }

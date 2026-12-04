@@ -118,7 +118,7 @@ impl Interpreter {
     pub(crate) fn builtin_value(&mut self, name: &str) -> Option<Value> {
         // 組み込みのクラス `object`（タスク 6-10）。⚠ 呼んでも作れない（Python のコードの `object()` は CPython の物）。
         if name == "object" {
-            return Some(Value::Class(self.object_class()));
+            return Some(Value::Class(crate::interpreter::PtRef::new(self.object_class())));
         }
         // 唯一の値 `Ellipsis`（CPython の `Ellipsis` もこれになる・`py_to_tl`・タスク 6-11）。
         if name == "Ellipsis" {
@@ -802,7 +802,7 @@ impl Interpreter {
                         crate::interpreter::value::FlatFieldTy::Int,
                     )],
                     stride: 8,
-                    class: cell_class,
+                    class: cell_class.rc().clone(),
                 };
                 Ok(Value::FrozenList {
                     state: Rc::new(RefCell::new(flat_data)),

@@ -180,7 +180,7 @@ pub(super) extern "C" fn ar_protocol_ret(raw: *const u8, structs: *const u8, str
 /// クラスのハンドルから C の構造体のクラスを取り出す（4-6）。
 fn struct_class_at(cls_h: i64) -> Result<std::rc::Rc<crate::interpreter::ClassValue>, String> {
     match clone_value_at(cls_h) {
-        Value::Class(c) => Ok(c),
+        Value::Class(c) => Ok(c.rc().clone()),
         other => Err(format!(
             "RuntimeError: expected the class of a C struct, got '{}'",
             crate::interpreter::ops::typecheck::runtime_type_name(&other)

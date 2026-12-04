@@ -75,7 +75,7 @@ pub(crate) fn prepare_for_sharing(class: &Rc<ClassValue>) {
 pub(crate) fn register_task_classes<'a>(values: impl Iterator<Item = &'a Value>) {
     for v in values {
         if let Value::Class(c) = v {
-            register(c);
+            register(c.rc());
         }
     }
 }
@@ -86,15 +86,22 @@ pub(crate) fn register_task_classes<'a>(values: impl Iterator<Item = &'a Value>)
 /// # Panics
 /// 表にも予備にも無いとき（印を立てるときに [`prepare_for_sharing`] を呼ばなかった: 内部の誤り）。
 pub(crate) fn class_for_thread(foreign: &Rc<ClassValue>) -> &Rc<ClassValue> {
-    let desc = foreign.desc.addr();
-    let found = OWN.with(|own| own.borrow().get(&desc).map(|b| &**b as *const Rc<ClassValue>));
-    let ptr = match found {
-        Some(p) => p,
-        None => adopt_spare(desc),
-    };
     // SAFETY: 表の項目は `Box` で、スレッドが終わるまで消さない（モジュールの先頭）。返す参照は、呼ぶ側のインスタンスの借用
     //   （このスレッドの中）より長く生きない
-    unsafe { &*ptr }
+    unsafe { &*class_ptr_for_desc(foreign.desc.addr()) }
+}
+
+/// 記述の番地 `desc` のクラスの、このスレッドの写しの番地（表の項目・スレッドが終わるまで動かない）。共有中のクラスの値
+/// （`Value::Class`・`thread_values`）も引く。
+///
+/// # Panics
+/// 表にも予備にも無いとき（[`prepare_for_sharing`] を呼ばなかった: 内部の誤り）。
+pub(crate) fn class_ptr_for_desc(desc: usize) -> *const Rc<ClassValue> {
+    let found = OWN.with(|own| own.borrow().get(&desc).map(|b| &**b as *const Rc<ClassValue>));
+    match found {
+        Some(p) => p,
+        None => adopt_spare(desc),
+    }
 }
 
 /// 予備をこのスレッドで深く写して表に入れ、その項目の番地を返す。

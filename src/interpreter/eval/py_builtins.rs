@@ -50,7 +50,7 @@ impl Interpreter {
     /// ⚠ 3 引数の `type(name, bases, dict)`（実行時にクラスを作る）は対象外（`call_type_by_name_evaled` が誤りにする）。
     pub(crate) fn py_type_of(&self, x: &Value) -> Value {
         let name = match x {
-            Value::Instance(inst) => return Value::Class(inst.borrow().class().clone()),
+            Value::Instance(inst) => return Value::Class(crate::interpreter::PtRef::new(inst.borrow().class().clone())),
             // CPython の物は CPython の `type(x)`（そのクラスの値・`type(df).__name__` は `DataFrame`・pandas_import_plan.md 3-1）。
             // ⚠ 以前は Arrow の型の名前で `<class 'object'>` だった
             Value::PyObject(_) => {
@@ -1354,7 +1354,7 @@ fn py_lazy_prelude(name: &str) -> Result<Value, String> {
             let mut table = std::collections::HashMap::new();
             for st in stmts {
                 if let crate::ast::Stmt::GenDef { name, params, body, .. } = st {
-                    let value = Value::GeneratorFn(std::rc::Rc::new(crate::interpreter::GeneratorFnValue {
+                    let value = Value::GeneratorFn(crate::interpreter::PtRef::new(std::rc::Rc::new(crate::interpreter::GeneratorFnValue {
                         globals: crate::interpreter::value::GLOBALS_OF_CALLER,
                         owner_class: None,
                         name: name.clone(),
@@ -1364,7 +1364,7 @@ fn py_lazy_prelude(name: &str) -> Result<Value, String> {
                         qualname: None,
                         // ⚠ 前置き（`PY_LAZY_PRELUDE`）は Arrow の構文で書いた Arrow のコード。
                         group: None,
-                    }));
+                    })));
                     table.insert(name, value);
                 }
             }

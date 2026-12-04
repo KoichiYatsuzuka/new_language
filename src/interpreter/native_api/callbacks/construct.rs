@@ -353,8 +353,8 @@ fn construct_by_name(
     let interp = unsafe { &mut *interp_ptr };
     match interp.get_var(name).map(|v| v.get_value()) {
         Some(Value::Class(cls)) => {
-            remember_site_class(interp, cell, &cls);
-            construct_class(interp, cls, args_ptr, n_args, mut_mask, fresh)
+            remember_site_class(interp, cell, cls.rc());
+            construct_class(interp, cls.rc().clone(), args_ptr, n_args, mut_mask, fresh)
         }
         Some(other) => {
             let args: Vec<Value> = (0..n_args as usize).map(|i| clone_value_at(unsafe { *args_ptr.add(i) })).collect();
@@ -438,8 +438,8 @@ fn site_class(
     let name = native_str(name_ptr, name_len, "class name")?;
     match interp.get_var(name).map(|v| v.get_value()) {
         Some(Value::Class(cls)) => {
-            remember_site_class(interp, cell, &cls);
-            Some(cls)
+            remember_site_class(interp, cell, cls.rc());
+            Some(cls.rc().clone())
         }
         _ => None,
     }

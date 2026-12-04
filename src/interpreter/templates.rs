@@ -136,7 +136,7 @@ impl Interpreter {
                 // テンプレート関数: 制約を検証し、展開時に作った具体化（普通の関数）を実行する。
                 // 制約検証は毎回行う（安価・エラー意味論を保つ）。
                 self.check_template_constraints(&tmpl.template_params, type_args)?;
-                let key = (Rc::as_ptr(&tmpl) as usize, type_args.to_vec());
+                let key = (Rc::as_ptr(tmpl.rc()) as usize, type_args.to_vec());
                 // ⚠⚠ **具体化は展開時に作る**（D36・タスク 2-16）。展開器が置いた宣言は、定義された
                 //   時点でこのキャッシュに入る（`register_mono_instance`）。実行時には作らない。
                 let Some(fn_val) = self.template_fn_cache.get(&key).cloned() else {
@@ -152,7 +152,7 @@ impl Interpreter {
                 // ⚠ 同じ型引数の具体化は**同じクラス**（展開時に 1 回だけ作る）。`Value::Class` の等値
                 //    （クラスの記述の比較）も R3 の属性 IC もこれを前提にしている（D3）。
                 self.check_template_constraints(&tmpl.template_params, type_args)?;
-                let key = (Rc::as_ptr(&tmpl) as usize, type_args.to_vec());
+                let key = (Rc::as_ptr(tmpl.rc()) as usize, type_args.to_vec());
                 // ⚠⚠ **具体化は展開時に作る**（D36・タスク 2-16）。展開器が置いたクラスは、定義された
                 //   時点でこのキャッシュに入る（`register_mono_instance`）。実行時には作らない。
                 //   クラス変数の初期化もその定義で済んでいる。
@@ -167,7 +167,7 @@ impl Interpreter {
             Value::TemplateGenFn(tmpl) => {
                 // テンプレートジェネレータ関数: 展開時に作った具体化をジェネレータとして実行する。
                 self.check_template_constraints(&tmpl.template_params, type_args)?;
-                let key = (Rc::as_ptr(&tmpl) as usize, type_args.to_vec());
+                let key = (Rc::as_ptr(tmpl.rc()) as usize, type_args.to_vec());
                 // ⚠⚠ **具体化は展開時に作る**（D36・タスク 2-16・関数と同じ）。
                 let Some(gen_fn) = self.template_gen_cache.get(&key).cloned() else {
                     return Err(Self::not_instantiated(&tmpl.name, type_args));
@@ -279,13 +279,13 @@ impl Interpreter {
             .or_else(|| self.vm_load_name(base));
         match (tmpl, value) {
             (Some(Value::TemplateClass(t)), Value::Class(c)) => {
-                self.template_class_cache.insert((Rc::as_ptr(&t) as usize, args), c.clone());
+                self.template_class_cache.insert((Rc::as_ptr(t.rc()) as usize, args), (c.clone()).rc().clone());
             }
             (Some(Value::TemplateFn(t)), Value::Function(f)) => {
-                self.template_fn_cache.insert((Rc::as_ptr(&t) as usize, args), f.clone());
+                self.template_fn_cache.insert((Rc::as_ptr(t.rc()) as usize, args), (f.clone()).rc().clone());
             }
             (Some(Value::TemplateGenFn(t)), Value::GeneratorFn(g)) => {
-                self.template_gen_cache.insert((Rc::as_ptr(&t) as usize, args), g.clone());
+                self.template_gen_cache.insert((Rc::as_ptr(t.rc()) as usize, args), (g.clone()).rc().clone());
             }
             _ => {}
         }
