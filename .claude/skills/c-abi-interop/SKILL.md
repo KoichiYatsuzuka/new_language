@@ -72,8 +72,8 @@ slot 3..    : フィールド（C ABI レイアウト: 宣言順 + C アライ�
 - Arrow コンパイル済みコード → slot 1 のクラスの番地でクラスを確かめる（ガード）
 - 外部ライブラリ → `ptr + block::FIELDS_OFFSET`（`raw_bytes()`）を構造体先頭として使用
 - ⚠ 2-1 より前は slot 0 に `[class_id: u32][flags: u32]`（削除済み）を詰め、フィールドは slot 1 からだった
-- `INST_HAS_RAW_LAYOUT` フラグ + `field_init_bitmap`（bits 23-0、最大24スロット）は
-  既存の flags 設計をそのまま使用
+- `INST_HAS_RAW_LAYOUT` フラグ + 初期化の印（語 2 の bit 16〜・`block::init_bit`・raw レイアウトは最大 24 スロット・
+  object_memory_plan.md 2-6 の ⅱ で flags を語 2 の下位 16 bit へ移した）
 - アラインメント ≥16 の C 構造体（SSE 型）は対象外（フィールドの始まりは 8B 境界まで）
 
 **P1 実装詳細**（`src/interpreter/value.rs`）:

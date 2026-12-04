@@ -187,20 +187,24 @@ If a `let` parameter has a type annotation and the argument is an instance of a 
 ### InstanceData layout
 
 ```rust
-// 1 回の確保（object_memory_plan.md 2-2・D-14）: [接頭部 InstanceData][塊]
+// 1 回の確保（object_memory_plan.md 2-2・D-14・2-6 の ⅱ）: [bit の並び][接頭部 InstanceData][塊]
 pub struct InstanceData {          // 接頭部（インタープリタだけが使う・32 バイト）
     pub class: Rc<ClassValue>,
     block: NonNull<u64>,            // 直後の塊の語 0
     words: usize,                   // 塊の語の数
-    slots: usize,                   // 塊の中の欄の数（raw レイアウトのクラスは 0）
+    counts: usize,                  // 欄の数（下位 32 bit・raw レイアウトのクラスは 0）・bit の並びの語の数（上位 32 bit）
 }
-// 塊: 語 0 管理用の語（参照の数・借用の印・`InstRef` だけが触る）・語 1 クラスの記述の番地・語 2 flags・語 3〜 フィールド
-// （raw レイアウトなら C の並びの数、ほかは欄 `FieldSlot = Option<(Value, bool)>` の並び〔`boxed_fields()` / `boxed_fields_mut()`〕・2-3）
+// bit の並び: 欄ごとの可変の印・48 番目から先の初期化の印（インタープリタだけが使う）
+// 塊: 語 0 管理用の語（参照の数・借用の印・`InstRef` だけが触る）・語 1 クラスの記述の番地・語 2 = flags（下位 16 bit）と
+// フィールド 0〜47 の初期化の印（上位 48 bit・`block::init_bit`）・語 3〜 フィールド（raw レイアウトなら C の並びの数、ほかは欄 `Value`
+// の並び〔未初期化は `Value::None`〕）。フィールドは `field_ref` / `held_values` / `store_field` などのメソッドだけで読み書きする（2-6 の ⅰ）
 ```
 値として作らない: `InstanceData::new_empty` / `from_c_bytes` / `copy_of` は作りたての `NewInstance`（借用の印なしで読み書きできる）を返し、
 `InstRef::new(..)` で共有できる参照にする。
 
 **flags ビット定数** (`src/interpreter/value.rs`):
+
+`flags()` は u32 で返す（下の bit）。語 2 にはこの u32 を 16 bit 下げて下位 16 bit に置く（`block::FLAGS_DOWN`・2-6 の ⅱ）。
 
 | 定数 | ビット | 意味 |
 |---|---|---|

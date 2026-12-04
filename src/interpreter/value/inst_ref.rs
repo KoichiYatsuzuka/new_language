@@ -110,29 +110,31 @@ impl InstRef {
     ///
     /// - `class`: 接頭部のクラス
     /// - `words`: 塊の語の数（`block::HEAD_WORDS` 以上）
-    /// - `slots`: 塊の中の欄（`FieldSlot`）の数（raw レイアウトのクラスは 0）
+    /// - `slots`: 塊の中の欄（`Value`）の数（raw レイアウトのクラスは 0）
+    /// - `ext`: 接頭部の前に置く bit の並びの語の数（可変の印・48 番目から先の初期化の印・2-6 の ⅱ。0 で埋めてある）
     /// - `init`: 塊の語 0 の番地を受け取り、語 1 から先を書く（0 で埋めてある）。欄があれば**全部の欄を書く**こと
-    ///   （0 のバイト列は `None` ではない。書かないと、捨てるときに中身の無い値を捨てる）
+    ///   （0 のバイト列は `Value` ではない。書かないと、捨てるときに中身の無い値を捨てる）
     pub(super) fn alloc(
         class: std::rc::Rc<super::ClassValue>,
         words: usize,
         slots: usize,
+        ext: usize,
         init: impl FnOnce(*mut u64),
     ) -> NewInstance {
         assert!(words >= super::block::HEAD_WORDS, "an instance block has at least the head words");
-        let layout = Self::layout(words);
+        let layout = Self::layout(ext, words);
         // SAFETY: 大きさは 0 でない（接頭部がある）
         let base = unsafe { std::alloc::alloc_zeroed(layout) };
         if base.is_null() {
             std::alloc::handle_alloc_error(layout);
         }
-        // SAFETY: 確保した領域の中（接頭部の直後・8 バイト境界）
-        let block = unsafe { NonNull::new_unchecked(base.add(PREFIX).cast::<u64>()) };
+        // SAFETY: 確保した領域の中（bit の並び・接頭部の直後・8 バイト境界）
+        let block = unsafe { NonNull::new_unchecked(base.add(ext * 8 + PREFIX).cast::<u64>()) };
         // SAFETY: 塊は `words` 語で、0 で埋めてある。語 0 は参照の数 1、語 1 から先は呼ぶ側が書く
         unsafe {
             block.as_ptr().write(1);
             init(block.as_ptr());
-            base.cast::<InstanceData>().write(InstanceData::from_parts(class, block, words, slots));
+            base.add(ext * 8).cast::<InstanceData>().write(InstanceData::from_parts(class, block, words, slots, ext));
         }
         NewInstance(InstRef { block, _not_send: PhantomData })
     }
@@ -150,14 +152,14 @@ impl InstRef {
         let prefix = self.prefix();
         // SAFETY: 最後の参照。接頭部は `alloc` が書いた `InstanceData`、確保は同じ大きさで返す
         unsafe {
-            let words = (*prefix).words();
+            let (words, ext) = ((*prefix).words(), (*prefix).ext_words());
             std::ptr::drop_in_place(prefix);
-            std::alloc::dealloc(prefix.cast::<u8>(), Self::layout(words));
+            std::alloc::dealloc(prefix.cast::<u8>().sub(ext * 8), Self::layout(ext, words));
         }
     }
 
-    fn layout(words: usize) -> std::alloc::Layout {
-        std::alloc::Layout::from_size_align(PREFIX + words * 8, 8).expect("instance layout")
+    fn layout(ext: usize, words: usize) -> std::alloc::Layout {
+        std::alloc::Layout::from_size_align(ext * 8 + PREFIX + words * 8, 8).expect("instance layout")
     }
 
     /// 作りたてのインスタンスを共有できる参照にする（写さない）。

@@ -81,7 +81,8 @@ pub const VERSION_V4: u32 = 4;
 ///   （object_memory_plan.md D-9）。
 /// - 0: version 1 / 3 の `.arc`（先頭の語にクラスの番号〔削除済みの class_id〕と flags）
 /// - 1: 2-1（語 0 は管理用の語・語 1 はクラスの記述の番地・語 2 は flags・フィールドは語 3 から）
-pub const OBJECT_LAYOUT: u32 = 1;
+/// - 2: 2-6 の ⅱ（語 2 の下位 16 bit が flags・上位 48 bit が初期化の印）
+pub const OBJECT_LAYOUT: u32 = 2;
 
 /// この arrow のコールバックの表の欄の数（`interpreter::native_api::ArCallbacks` の欄の数）。version 3 の `.arc` の
 /// DLL がこれより大きい表を前提にすれば、読み取りが誤りにする（known_bugs.md #29）。

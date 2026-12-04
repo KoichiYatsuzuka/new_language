@@ -1,0 +1,178 @@
+# many_fields.ar — フィールドが 48 個・64 個を超えるクラスの初期化の印と可変の印（object_memory_plan.md 2-6 の ⅱ）
+#
+# 2-6 の ⅱ でフィールドの初期化の印を塊の語 2（0〜47 番）に、48 番から先と可変の印を接頭部の前の bit の並びに置いた。
+# このテストは 70 個のフィールドを持つクラスで: ① 全部のフィールドを読み書きする ② 凍らせた写しは書けず、その `copy()` は
+# 書ける ③ 非同期タスクへ送った写しが 64 番から先も読める
+from ...lib.check import check_eq
+
+class Wide:
+    mut f0: int
+    mut f1: int
+    mut f2: int
+    mut f3: int
+    mut f4: int
+    mut f5: int
+    mut f6: int
+    mut f7: int
+    mut f8: int
+    let f9: int
+    mut f10: int
+    mut f11: int
+    mut f12: int
+    mut f13: int
+    mut f14: int
+    mut f15: int
+    mut f16: int
+    mut f17: int
+    mut f18: int
+    let f19: int
+    mut f20: int
+    mut f21: int
+    mut f22: int
+    mut f23: int
+    mut f24: int
+    mut f25: int
+    mut f26: int
+    mut f27: int
+    mut f28: int
+    let f29: int
+    mut f30: int
+    mut f31: int
+    mut f32: int
+    mut f33: int
+    mut f34: int
+    mut f35: int
+    mut f36: int
+    mut f37: int
+    mut f38: int
+    let f39: int
+    mut f40: int
+    mut f41: int
+    mut f42: int
+    mut f43: int
+    mut f44: int
+    mut f45: int
+    mut f46: int
+    mut f47: int
+    mut f48: int
+    let f49: int
+    mut f50: int
+    mut f51: int
+    mut f52: int
+    mut f53: int
+    mut f54: int
+    mut f55: int
+    mut f56: int
+    mut f57: int
+    mut f58: int
+    let f59: int
+    mut f60: int
+    mut f61: int
+    mut f62: int
+    mut f63: int
+    mut f64: int
+    mut f65: int
+    mut f66: int
+    mut f67: int
+    mut f68: int
+    let f69: int
+
+    fn __init__(mut self, let base: int) -> None:
+        self.f0 = base + 0
+        self.f1 = base + 1
+        self.f2 = base + 2
+        self.f3 = base + 3
+        self.f4 = base + 4
+        self.f5 = base + 5
+        self.f6 = base + 6
+        self.f7 = base + 7
+        self.f8 = base + 8
+        self.f9 = base + 9
+        self.f10 = base + 10
+        self.f11 = base + 11
+        self.f12 = base + 12
+        self.f13 = base + 13
+        self.f14 = base + 14
+        self.f15 = base + 15
+        self.f16 = base + 16
+        self.f17 = base + 17
+        self.f18 = base + 18
+        self.f19 = base + 19
+        self.f20 = base + 20
+        self.f21 = base + 21
+        self.f22 = base + 22
+        self.f23 = base + 23
+        self.f24 = base + 24
+        self.f25 = base + 25
+        self.f26 = base + 26
+        self.f27 = base + 27
+        self.f28 = base + 28
+        self.f29 = base + 29
+        self.f30 = base + 30
+        self.f31 = base + 31
+        self.f32 = base + 32
+        self.f33 = base + 33
+        self.f34 = base + 34
+        self.f35 = base + 35
+        self.f36 = base + 36
+        self.f37 = base + 37
+        self.f38 = base + 38
+        self.f39 = base + 39
+        self.f40 = base + 40
+        self.f41 = base + 41
+        self.f42 = base + 42
+        self.f43 = base + 43
+        self.f44 = base + 44
+        self.f45 = base + 45
+        self.f46 = base + 46
+        self.f47 = base + 47
+        self.f48 = base + 48
+        self.f49 = base + 49
+        self.f50 = base + 50
+        self.f51 = base + 51
+        self.f52 = base + 52
+        self.f53 = base + 53
+        self.f54 = base + 54
+        self.f55 = base + 55
+        self.f56 = base + 56
+        self.f57 = base + 57
+        self.f58 = base + 58
+        self.f59 = base + 59
+        self.f60 = base + 60
+        self.f61 = base + 61
+        self.f62 = base + 62
+        self.f63 = base + 63
+        self.f64 = base + 64
+        self.f65 = base + 65
+        self.f66 = base + 66
+        self.f67 = base + 67
+        self.f68 = base + 68
+        self.f69 = base + 69
+
+fn total(let w: Wide) -> int:
+    return w.f0 + w.f1 + w.f2 + w.f3 + w.f4 + w.f5 + w.f6 + w.f7 + w.f8 + w.f9 + w.f10 + w.f11 + w.f12 + w.f13 + w.f14 + w.f15 + w.f16 + w.f17 + w.f18 + w.f19 + w.f20 + w.f21 + w.f22 + w.f23 + w.f24 + w.f25 + w.f26 + w.f27 + w.f28 + w.f29 + w.f30 + w.f31 + w.f32 + w.f33 + w.f34 + w.f35 + w.f36 + w.f37 + w.f38 + w.f39 + w.f40 + w.f41 + w.f42 + w.f43 + w.f44 + w.f45 + w.f46 + w.f47 + w.f48 + w.f49 + w.f50 + w.f51 + w.f52 + w.f53 + w.f54 + w.f55 + w.f56 + w.f57 + w.f58 + w.f59 + w.f60 + w.f61 + w.f62 + w.f63 + w.f64 + w.f65 + w.f66 + w.f67 + w.f68 + w.f69
+
+# ① 読み書き
+mut w = Wide(0)
+check_eq(total(w), 2415, "every field is initialized")
+w.f47 += 100
+w.f48 += 100
+w.f63 += 100
+w.f64 += 100
+w.f68 = -1
+check_eq(w.f47 + w.f48 + w.f63 + w.f64 + w.f68, 47 + 48 + 63 + 64 + 400 - 1, "fields on both sides of 48 and 64 are written")
+check_eq(w.f69, 69, "a let field past 64 reads back")
+
+# ② 凍らせた写しと、その mut の写し
+let frozen = w
+mut thawed = frozen.copy()
+thawed.f66 = 6600
+check_eq(thawed.f66 + frozen.f66, 6600 + 66, "a mut copy of a frozen instance writes past 64")
+
+# ③ 非同期タスクへ送った写し
+let sent = w
+mut mng = AsyncManager(num_thread=1)
+mng <- async->int:
+    block_return sent.f65 + sent.f69
+mng.wait_for_finish()
+check_eq(mng.results, [65 + 69], "a task reads fields past 64")
