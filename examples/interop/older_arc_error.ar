@@ -1,0 +1,16 @@
+# older_arc_error.ar — オブジェクトの並びを変える前の arrow でコンパイルした `.arc` を読むと誤りになる（object_memory_plan.md 2-1）
+#
+# コンパイル済みのコードはインスタンスの先頭の塊を番地で読み書きするので、並び（どの語にクラス・flags・フィールドを置くか）の
+# 違う arrow が作った DLL を呼ぶと、別の語を読んでしまう。`.arc` の version 4 は並びの版を持ち、読み取り（`arc_format::parse`）が
+# この arrow の版と照らして、違えば import の静的な誤り（ParseError）にする（何も実行しない・VS Code 拡張も同じ）:
+#   cannot load compiled module 'older_arc.older': it was compiled by an older arrow
+#   (its native code uses object layout 0, this arrow uses 1); recompile it with `arrow --compile`
+# version 1 / 3 の `.arc`（並びを変える前の arrow が作ったもの）は版 0 として扱う。埋め込みソースだけの `.arc` は読める。
+#
+# `older_arc/older.arc` は `fn twice` を並びを変える前の arrow で `--compile` した version 3 の `.arc`（元の `.ar` は置かない:
+# 隣に `.ar` があると、埋め込みソースと照らして `.ar` を使うことがある・stale_arc_check.ar）。
+# ⚠ 今の arrow で作り直すと誤りにならなくなる。直すときは `arrow --compile <元の .ar>` で作り直す。
+
+import older_arc.older as o
+
+print(o.twice(21))

@@ -1448,7 +1448,7 @@ impl Interpreter {
         let inst = inst_rc.borrow();
         // ⚠ アクセスレベルは見ない（`private` / `protected` は型検査が確かめた・call_speed_plan.md 5-5。以前は非公開のメソッドを
         //   検査のある一般の道へ回していた）
-        cache.get(inst.class.class_id)?;
+        cache.get(inst.class.desc.ic_key())?;
         let overloads = inst.class.methods.get(method_name)?;
         if overloads.len() != 1 {
             return None;

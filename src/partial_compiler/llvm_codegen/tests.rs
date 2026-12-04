@@ -354,7 +354,7 @@ fn rebinds(mut h: H, mut k: H) -> float:
 /// raw レイアウトのクラスのメソッドは、番地で呼ぶ変種（`@X_blk`）を持つ（copy_alloc_speed_plan.md 7-14）。`mut self` は
 /// 番地、`let self` と `let` のクラスの仮引数は数値のフィールドの生値で受け、本体は何も呼ばない。コールバックを使う
 /// メソッドには作らない。呼ぶ側は、番地が空でない・全フィールドの初期化の印・`mut self` なら不変の印・ガード付きの
-/// 受け手なら `class_id` を確かめてから呼び、外れたら今までの呼び出し（`_impl`）。
+/// 受け手ならクラスの記述（塊の語 1）を確かめてから呼び、外れたら今までの呼び出し（`_impl`）。
 /// ⚠ 以前は `h.v.bump(1.0)` が `h.v` をアリーナに積み、ガード・文脈の切り替え・呼ばれた側の番地の取得を通っていた。
 #[test]
 fn methods_of_raw_classes_get_a_block_variant() {
@@ -412,12 +412,19 @@ fn drive(mut h: H) -> float:
     assert!(drive.contains("call i64 @V__bump_blk(ptr "), "{drive}");
     assert!(drive.contains("call double @V__dot_blk(double "), "{drive}");
     assert!(drive.contains("@V__bump_impl(") && drive.contains("@V__dot_impl("), "the slow paths remain:\n{drive}");
-    // 検査: 全フィールドの初期化の印（2 つ）・`mut self` は不変の印も・ガード付きの受け手の `class_id`
+    // 検査: 全フィールドの初期化の印（2 つ）・`mut self` は不変の印も（flags の語）・ガード付きの受け手のクラスの記述（語 1）
     let init = (block::init_bit(0) | block::init_bit(1)) as i64;
     let with_imm = (block::init_bit(0) | block::init_bit(1) | block::IMMUTABLE) as i64;
     assert!(drive.contains(&format!(", {with_imm}\n")), "bump checks the immutable flag:\n{drive}");
     assert!(drive.contains(&format!(", {init}\n")), "dot checks the init bits:\n{drive}");
-    assert!(drive.contains(&format!(", {}\n", block::CLASS_ID_MASK as i64)), "the guarded receiver's class id is compared:\n{drive}");
+    assert!(
+        drive.contains(&format!(", i64 {}\n", block::FLAGS_OFFSET)),
+        "the flags word is read at its offset:\n{drive}"
+    );
+    assert!(
+        drive.contains(&format!(", i64 {}\n", block::CLASS_OFFSET)),
+        "the guarded receiver's class (word 1) is compared:\n{drive}"
+    );
 }
 
 /// `for` の周の終わりに残す値が無いループは、アリーナの巻き戻しを次の周の頭の取り出し（`CB_ITER_NEXT_AT`）にまとめる

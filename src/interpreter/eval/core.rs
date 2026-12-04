@@ -473,7 +473,7 @@ impl Interpreter {
 
     /// 属性アクセス式 `obj.attr` を評価する。
     ///
-    /// R3 インラインキャッシュ: インスタンスの own/unqualified フィールドで `class_id` が
+    /// R3 インラインキャッシュ: インスタンスの own/unqualified フィールドでクラスの鍵が
     /// キャッシュと一致すれば、`field_index` の辞書引き・アクセスキー走査・`format!` 確保を
     /// 飛ばして slot を直接読む。ミス時は `get_attr_val` で解決してキャッシュを更新する。
     pub(crate) fn eval_attr(

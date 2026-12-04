@@ -1739,6 +1739,31 @@ impl<'a> GenCtx<'a> {
         }
     }
 
+    /// インスタンスの先頭の塊 `p` の flags の語（初期化の印・不変の印・`block::FLAGS_WORD`）の番地を出す。
+    /// ⚠ 塊の先頭は管理用の語で、flags は語 2（object_memory_plan.md 2-1）。flags を読み書きするコードは必ずここを通すこと。
+    ///
+    /// 例: `let fp = self.block_flags_ptr(&p); self.ec(&format!("{head} = load i64, ptr {fp}, align 8"));`
+    pub(super) fn block_flags_ptr(&mut self, p: &str) -> String {
+        let r = self.fresh_reg();
+        self.ec(&format!(
+            "{r} = getelementptr inbounds i8, ptr {p}, i64 {}",
+            crate::interpreter::value::block::FLAGS_OFFSET
+        ));
+        r
+    }
+
+    /// インスタンスの先頭の塊 `p` のクラスの記述の番地（`block::CLASS_WORD`）を `i64` で読む（ガードの照合・2-1）。
+    pub(super) fn load_block_class(&mut self, p: &str) -> String {
+        let cp = self.fresh_reg();
+        self.ec(&format!(
+            "{cp} = getelementptr inbounds i8, ptr {p}, i64 {}",
+            crate::interpreter::value::block::CLASS_OFFSET
+        ));
+        let r = self.fresh_reg();
+        self.ec(&format!("{r} = load i64, ptr {cp}, align 8"));
+        r
+    }
+
     /// `obj.attr`（数値のフィールド）を**番地から直接読む**（copy_alloc_speed_plan.md 8-3・D-9・D-13）。出せなければ
     /// 何も出さずに `None`（呼ぶ側が [`Self::emit_attr_read`] を使う）。
     ///
@@ -1765,8 +1790,9 @@ impl<'a> GenCtx<'a> {
         self.br_cond(&isnull, &bslow, &bchk);
 
         self.start_block(&bchk);
+        let flp = self.block_flags_ptr(&p);
         let head = self.fresh_reg();
-        self.ec(&format!("{head} = load i64, ptr {p}, align 8"));
+        self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
         let bit = self.fresh_reg();
         self.ec(&format!("{bit} = and i64 {head}, {init_bit}"));
         let inited = self.fresh_reg();
@@ -1827,8 +1853,9 @@ impl<'a> GenCtx<'a> {
         self.br_cond(&isnull, &bslow, &bchk);
 
         self.start_block(&bchk);
+        let flp = self.block_flags_ptr(&p);
         let head = self.fresh_reg();
-        self.ec(&format!("{head} = load i64, ptr {p}, align 8"));
+        self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
         let imm = self.fresh_reg();
         // LLVM の整数の定数は符号つきの 10 進で書く
         self.ec(&format!("{imm} = and i64 {head}, {}", block::IMMUTABLE as i64));
@@ -1850,7 +1877,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("store {ity} {stored}, ptr {fp}, align {}", desc.width.byte_width()));
         let head2 = self.fresh_reg();
         self.ec(&format!("{head2} = or i64 {head}, {init_bit}"));
-        self.ec(&format!("store i64 {head2}, ptr {p}, align 8"));
+        self.ec(&format!("store i64 {head2}, ptr {flp}, align 8"));
         self.br(&bdone);
 
         self.start_block(&bslow);

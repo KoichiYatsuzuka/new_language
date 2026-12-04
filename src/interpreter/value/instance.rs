@@ -35,21 +35,33 @@ pub const INST_IS_NEW_TYPE: u32 = 0x10000000;
 /// `store_field` の一致を見ている）。
 ///
 /// ```text
-/// 語 0:  bit 0〜31 = class_id ・ bit 32〜63 = flags
+/// 語 0:  管理用の語（object_memory_plan.md D-1。2-2 で参照の数・借用を置く。今は 0）
+/// 語 1:  クラスの型の記述への番地（`ClassPtr::addr`・D-4・2-1）
+/// 語 2:  bit 32〜63 = flags ・ bit 0〜31 は空き
 ///        flags: bit 31 不変 ・ bit 30 raw レイアウト ・ bit 29 例外 ・ bit 28 new_type ・ bit 0〜23 初期化の印
-/// 語 1〜: raw レイアウトのクラスのフィールド（C の並び・宣言順）
+/// 語 3〜: raw レイアウトのクラスのフィールド（C の並び・宣言順）
 /// ```
+/// ⚠ 2-1 より前は語 0 に `class_id`（下位 32 bit）と flags（上位 32 bit）を詰め、フィールドは語 1 からだった。並びを変えたら
+///   `.arc` の並びの版（`arc_format::OBJECT_LAYOUT`）を上げること（古い生成コードは古い位置を読む）。
 pub mod block {
-    /// 先頭の語のうち `flags` が始まる bit。
+    /// 先頭の語の数（フィールドの前）。
+    pub const HEAD_WORDS: usize = 3;
+    /// クラスの型の記述への番地を置く語。
+    pub const CLASS_WORD: usize = 1;
+    /// flags の語。
+    pub const FLAGS_WORD: usize = 2;
+    /// クラスの番地の位置（塊の先頭からのバイト数）。
+    pub const CLASS_OFFSET: usize = CLASS_WORD * 8;
+    /// flags の語の位置（塊の先頭からのバイト数）。
+    pub const FLAGS_OFFSET: usize = FLAGS_WORD * 8;
+    /// flags の語のうち `flags` が始まる bit。
     pub const FLAGS_SHIFT: u32 = 32;
-    /// 先頭の語のうち `class_id` の部分。
-    pub const CLASS_ID_MASK: u64 = 0xFFFF_FFFF;
     /// フィールドの領域が始まる位置（塊の先頭からのバイト数）。
-    pub const FIELDS_OFFSET: usize = 8;
-    /// 先頭の語の「不変のインスタンス」の bit（`INST_IMMUTABLE`）。語を符号つきで読むと負になる。
+    pub const FIELDS_OFFSET: usize = HEAD_WORDS * 8;
+    /// flags の語の「不変のインスタンス」の bit（`INST_IMMUTABLE`）。語を符号つきで読むと負になる。
     pub const IMMUTABLE: u64 = (super::INST_IMMUTABLE as u64) << FLAGS_SHIFT;
 
-    /// 先頭の語の、フィールド `idx` の初期化の印。
+    /// flags の語の、フィールド `idx` の初期化の印。
     #[inline]
     pub const fn init_bit(idx: usize) -> u64 {
         1u64 << (FLAGS_SHIFT as usize + idx)
@@ -195,17 +207,16 @@ impl RawLayout {
 
 /// クラスインスタンスの実行時データ。[`InstRef`]（今の中身は `Rc<RefCell<InstanceData>>`）で共有・可変参照する。
 ///
-/// - `raw`: 連続ブロック。slot 0 = `[class_id: u32][flags: u32]`（リトルエンディアン
-///   パッキング: バイト 0-3 = class_id, 4-7 = flags）。raw レイアウトを持つクラスでは
-///   slot 1.. にプリミティブフィールドが C ABI レイアウト（宣言順）で続く。
-///   外部言語へは `raw.as_ptr() + 8` を構造体先頭として渡せる（Case C レイアウト）。
+/// - `raw`: 連続ブロック。先頭の [`block::HEAD_WORDS`] 語が管理用の語・クラスの番地・flags（並びは [`block`]）。
+///   raw レイアウトを持つクラスでは、その後ろにプリミティブフィールドが C ABI レイアウト（宣言順）で続く。
+///   外部言語へは `raw.as_ptr() + block::FIELDS_OFFSET` を構造体先頭として渡せる（Case C レイアウト・[`Self::raw_bytes`]）。
 /// - `class`: このインスタンスが属するクラスの定義（メソッド解決などに使用）
 /// - `boxed_fields`: raw レイアウトを持たないクラスのフィールドスロット（[`FieldSlots`]）。
 ///   `None` = 未初期化スロット。`Some((val, mutable))` = 初期化済み。
 ///   raw レイアウトを持つクラスでは空。
 #[derive(Debug)]
 pub struct InstanceData {
-    /// ヘッダ + raw フィールドの連続ブロック。最低 1 スロット（ヘッダ）。
+    /// ヘッダ + raw フィールドの連続ブロック。最低 [`block::HEAD_WORDS`] 語（ヘッダ）。
     pub raw: Box<[u64]>,
     pub class: Rc<ClassValue>,
     /// 従来形式のフィールドスロット（raw レイアウトなしのクラス用）。
@@ -234,11 +245,11 @@ impl InstanceData {
             | if class.raw_layout.is_some() { INST_HAS_RAW_LAYOUT } else { 0 };
         let (raw, boxed_fields) = match &class.raw_layout {
             Some(l) => (
-                Self::make_raw_block(class.class_id, flags, l.total_bytes),
+                Self::make_raw_block(class.desc, flags, l.total_bytes),
                 FieldSlots::default(),
             ),
             None => (
-                Self::make_raw_block(class.class_id, flags, 0),
+                Self::make_raw_block(class.desc, flags, 0),
                 // `vec![None; n]` は要素ごとに `clone` する（speed_plan.md 2-6）
                 std::iter::repeat_with(|| None).take(class.field_count).collect(),
             ),
@@ -280,20 +291,23 @@ impl InstanceData {
         Ok(inst)
     }
 
-    /// ヘッダブロックを構築する（raw フィールド領域 `extra_bytes` バイト付き）。
+    /// ヘッダブロックを構築する（raw フィールド領域 `extra_bytes` バイト付き）。並びは [`block`]。
     #[inline]
-    pub fn make_raw_block(class_id: u32, flags: u32, extra_bytes: usize) -> Box<[u64]> {
-        let head = (class_id as u64) | ((flags as u64) << block::FLAGS_SHIFT);
+    pub fn make_raw_block(desc: super::ClassPtr, flags: u32, extra_bytes: usize) -> Box<[u64]> {
+        const _: () = assert!(block::HEAD_WORDS == 3 && block::CLASS_WORD == 1 && block::FLAGS_WORD == 2);
+        let cls = desc.addr() as u64;
+        let fl = (flags as u64) << block::FLAGS_SHIFT;
         // 小さい塊（ほとんど）は大きさの決まった配列として確保する（0 で埋める確保と、`Vec` からの変換を通らない・2-6）
         match extra_bytes.div_ceil(8) {
-            0 => Box::new([head]),
-            1 => Box::new([head, 0]),
-            2 => Box::new([head, 0, 0]),
-            3 => Box::new([head, 0, 0, 0]),
-            4 => Box::new([head, 0, 0, 0, 0]),
+            0 => Box::new([0, cls, fl]),
+            1 => Box::new([0, cls, fl, 0]),
+            2 => Box::new([0, cls, fl, 0, 0]),
+            3 => Box::new([0, cls, fl, 0, 0, 0]),
+            4 => Box::new([0, cls, fl, 0, 0, 0, 0]),
             n => {
-                let mut v = vec![0u64; 1 + n];
-                v[0] = head;
+                let mut v = vec![0u64; block::HEAD_WORDS + n];
+                v[block::CLASS_WORD] = cls;
+                v[block::FLAGS_WORD] = fl;
                 v.into_boxed_slice()
             }
         }
@@ -301,12 +315,13 @@ impl InstanceData {
 
     #[inline]
     pub fn flags(&self) -> u32 {
-        (self.raw[0] >> block::FLAGS_SHIFT) as u32
+        (self.raw[block::FLAGS_WORD] >> block::FLAGS_SHIFT) as u32
     }
 
     #[inline]
     pub fn set_flags(&mut self, f: u32) {
-        self.raw[0] = (self.raw[0] & block::CLASS_ID_MASK) | ((f as u64) << block::FLAGS_SHIFT);
+        let low = self.raw[block::FLAGS_WORD] & ((1u64 << block::FLAGS_SHIFT) - 1);
+        self.raw[block::FLAGS_WORD] = low | ((f as u64) << block::FLAGS_SHIFT);
     }
 
     #[inline]
@@ -324,20 +339,20 @@ impl InstanceData {
     #[inline]
     pub(crate) fn raw_bytes(&self) -> &[u8] {
         let ptr = self.raw.as_ptr() as *const u8;
-        unsafe { std::slice::from_raw_parts(ptr.add(block::FIELDS_OFFSET), (self.raw.len() - 1) * 8) }
+        unsafe { std::slice::from_raw_parts(ptr.add(block::FIELDS_OFFSET), (self.raw.len() - block::HEAD_WORDS) * 8) }
     }
 
     #[inline]
     pub(crate) fn raw_bytes_mut(&mut self) -> &mut [u8] {
         let ptr = self.raw.as_mut_ptr() as *mut u8;
-        unsafe { std::slice::from_raw_parts_mut(ptr.add(block::FIELDS_OFFSET), (self.raw.len() - 1) * 8) }
+        unsafe { std::slice::from_raw_parts_mut(ptr.add(block::FIELDS_OFFSET), (self.raw.len() - block::HEAD_WORDS) * 8) }
     }
 
     /// スロット `idx` が初期化済みかどうか（raw クラスは init ビットマップ、boxed は Some 判定）。
     #[inline]
     pub fn slot_initialized(&self, idx: usize) -> bool {
         if self.has_raw_layout() {
-            self.raw[0] & block::init_bit(idx) != 0
+            self.raw[block::FLAGS_WORD] & block::init_bit(idx) != 0
         } else {
             matches!(self.boxed_fields.get(idx), Some(Some(_)))
         }
@@ -346,7 +361,7 @@ impl InstanceData {
     /// 属性読み出しの IC の命中判定（**唯一の実装**・native_object_access_plan.md 2-1）。
     ///
     /// `packed` は `AttrCache` の中身（VM・ツリーウォークは `Cell`、ネイティブは DLL 内の `AtomicU64`）。
-    /// class_id が当たれば `(slot, アクセスレベル)`、ほかは `None`（呼ぶ側が `get_attr_val` のミス経路へ回す）。
+    /// クラスの鍵（`ClassPtr::ic_key`）が当たれば `(slot, アクセスレベル)`、ほかは `None`（呼ぶ側が `get_attr_val` のミス経路へ回す）。
     /// ⚠ アクセスレベルにかかわらず当てる（`private` / `protected` は型検査が確かめたので実行時は見ない・call_speed_plan.md 5-5。
     /// 以前は VM・ネイティブが public 以外を当てず、検査のあるミス経路へ回していた）。値は呼ぶ側が [`Self::field_value`] で読む
     /// （未初期化の slot は `None` でミス経路へ）。
@@ -360,12 +375,12 @@ impl InstanceData {
         packed: u64,
         name: impl FnOnce() -> &'n str,
     ) -> Option<(usize, u8)> {
-        let (idx, access) = crate::ast::AttrCache::probe(packed, self.class.class_id)?;
+        let (idx, access) = crate::ast::AttrCache::probe(packed, self.class.desc.ic_key())?;
         debug_assert_eq!(
             self.class.field_index.get(name()).copied(),
             Some(idx),
-            "attr IC slot mismatch on class_id {}",
-            self.class.class_id
+            "attr IC slot mismatch on class {:?}",
+            self.class.desc
         );
         Some((idx, access))
     }
@@ -458,7 +473,7 @@ impl InstanceData {
                     _ => return false,
                 }
             }
-            self.raw[0] |= block::init_bit(idx); // 初期化の印
+            self.raw[block::FLAGS_WORD] |= block::init_bit(idx); // 初期化の印
             true
         } else {
             if idx >= self.boxed_fields.len() {

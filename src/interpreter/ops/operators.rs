@@ -246,7 +246,7 @@ impl Interpreter {
         let can = |c: &Option<Rc<crate::interpreter::ClassValue>>, m: &str| {
             c.as_ref().is_some_and(|c| c.methods.contains_key(m) || (ne && c.methods.contains_key("__eq__")))
         };
-        let same = matches!((&lcls, &rcls), (Some(a), Some(b)) if a.class_id == b.class_id);
+        let same = matches!((&lcls, &rcls), (Some(a), Some(b)) if a.desc == b.desc);
         let l_has = can(&lcls, fwd);
         let r_has = !same && can(&rcls, refl);
         if !l_has && !r_has {

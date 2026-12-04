@@ -19,7 +19,7 @@ impl Interpreter {
     ///   [`Interpreter::values_eq_expr`] がそれを担う（`==` / `in` などはそちらを通る）。
     ///   ここを厳密にしておかないと、辞書のキーやハッシュと規則が食い違う。
     /// - `Instance` は参照が同一なら真、違えば同じクラス名＋全フィールドを再帰比較
-    /// - `Class` は **`class_id`** で判定（下記の警告を参照）
+    /// - `Class` は**クラスの記述**（`ClassValue::desc`）で判定（下記の警告を参照）
     /// - `Tuple` / `List` / `Set` / `Dict` / `FrozenList` は要素を再帰的に比較
     /// - 関数・ジェネレータ・ハンドル類は**参照の同一性**で比較
     /// - 異なる型同士（例: int と str）は常に `false`
@@ -110,7 +110,7 @@ impl Interpreter {
                     let slot = |inst: &crate::interpreter::InstanceData| inst.class.field_index.get("value").copied();
                     let a_slot = slot(&a_borrow);
                     // 同じクラスなら同じ欄（2-16）
-                    let b_slot = if a_borrow.class.class_id == b_borrow.class.class_id { a_slot } else { slot(&b_borrow) };
+                    let b_slot = if a_borrow.class.desc == b_borrow.class.desc { a_slot } else { slot(&b_borrow) };
                     let value = |inst: &crate::interpreter::InstanceData, slot: Option<usize>| slot.and_then(|i| inst.field_value(i));
                     match (value(&a_borrow, a_slot), value(&b_borrow, b_slot)) {
                         (Some(va), Some(vb)) => Self::values_eq_at(&va, &vb, d)?,
@@ -147,9 +147,9 @@ impl Interpreter {
             //    クラスを複製する経路が実在し（async は share-nothing で全値を `deep_clone`
             //    する）、**スレッドを跨いだ瞬間に `C == C` が False になる**。実測で確認済み:
             //    同一スレッドでは True、`mng <- async->bool: block_return C == K` では False。
-            //    `class_id` は `alloc_class_id()` が発行する一意 ID で、`deep_clone` が
+            //    クラスの記述（`ClassPtr`）はクラスの定義ごとに 1 つで、`deep_clone` が
             //    そのまま引き継ぐ（`ClassValue::deep_clone` を参照）ので、複製を跨いで安定する。
-            (Value::Class(a), Value::Class(b)) => a.class_id == b.class_id,
+            (Value::Class(a), Value::Class(b)) => a.desc == b.desc,
 
             // ── 順序ありの複合 ────────────────────────────────────────────────
             // タプルは要素数と各要素を再帰的に比較

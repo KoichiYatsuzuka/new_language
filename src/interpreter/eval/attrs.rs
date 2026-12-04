@@ -241,7 +241,7 @@ impl Interpreter {
     /// Used by both `eval_attr` (from AST) and native callbacks (`ar_get_attr`).
     ///
     /// `cache` が `Some` かつインスタンスの own/unqualified フィールドに解決できた場合、
-    /// `(class_id, slot, アクセスレベル)` を焼き込む（R3・以後は `eval_attr` の高速経路が使う）。
+    /// `(クラスの鍵, slot, アクセスレベル)` を焼き込む（R3・以後は `eval_attr` の高速経路が使う）。
     ///
     pub(crate) fn get_attr_val(
         &mut self,
@@ -287,7 +287,7 @@ impl Interpreter {
                             Self::access_level(&acc)
                         };
                         if let Some(c) = cache {
-                            c.fill(cls.class_id, idx, level);
+                            c.fill(cls.desc.ic_key(), idx, level);
                         }
                         drop(inst);
                         self.check_access_level(&cls, level, attr)?;
@@ -733,7 +733,7 @@ impl Interpreter {
                 // ⚠ ネイティブ側からの `set_attr`（写しの更新）は `set_attr_val` を通るので、ここへは来ない（再入しない）。
                 if inst_class.field_index.contains_key("__rs_handle__") && attr != "__rs_handle__" {
                     let setter = format!("set_{attr}");
-                    if crate::interpreter::native_api::lookup_native_method_ptr(inst_class.class_id, &setter).is_some() {
+                    if crate::interpreter::native_api::lookup_native_method_ptr(inst_class.desc, &setter).is_some() {
                         self.check_member_access(&inst_class, attr, attr)?;
                         return match crate::interpreter::native_api::try_dispatch_native_method(
                             self,
@@ -770,7 +770,7 @@ impl Interpreter {
                     let same_mutability =
                         inst_class.field_mutability_vec.get(idx).copied().unwrap_or(true) == is_mutable;
                     if public && same_mutability {
-                        c.fill(inst_class.class_id, idx, crate::ast::AttrCache::PUBLIC);
+                        c.fill(inst_class.desc.ic_key(), idx, crate::ast::AttrCache::PUBLIC);
                     }
                 }
                 Ok(())

@@ -55,8 +55,8 @@ impl Interpreter {
         // ⚠ `mut self` のメソッドは、受け手が不変（`let` の束縛・`freeze` の後）なら当たりにしない（下の遅い道が誤りを出す）。
         //   以前は `mut self` を IC に載せず、呼ぶたびにネイティブのメソッドの表・`gen` の表を引いていた（speed_plan.md 3-1）。
         if let Some(c) = cache {
-            let class_id = inst_rc.borrow().class.class_id;
-            if let Some((_, level)) = c.get(class_id) {
+            let class_key = inst_rc.borrow().class.desc.ic_key();
+            if let Some((_, level)) = c.get(class_key) {
                 let class = inst_rc.borrow().class.clone();
                 if level != crate::ast::AttrCache::PUBLIC {
                     self.check_access_level(&class, level, method_name)?;
@@ -195,9 +195,9 @@ impl Interpreter {
         method_name: &str,
     ) {
         if n_overloads == 1
-            && crate::interpreter::native_api::lookup_native_method_ptr(class.class_id, method_name).is_none()
+            && crate::interpreter::native_api::lookup_native_method_ptr(class.desc, method_name).is_none()
         {
-            c.fill(class.class_id, 0, level);
+            c.fill(class.desc.ic_key(), 0, level);
         }
     }
 

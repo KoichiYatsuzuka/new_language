@@ -35,8 +35,8 @@ pub struct NativeCallCache(
     pub SlotCache,
     /// メソッド呼び出し（`obj.method(args)`）のインラインキャッシュ（method IC）。
     /// 呼び先が「単一オーバーロードのインスタンスメソッド
-    /// （gen/native/static/class_method でない）」と解決されたとき `class_id` を焼き込む
-    /// （`AttrCache` の class_id パッキングを流用、slot/access は未使用）。以後の同一 `class_id`
+    /// （gen/native/static/class_method でない）」と解決されたときクラスの鍵を焼き込む
+    /// （`AttrCache` のパッキングを流用、slot/access は未使用）。以後の同じクラス
     /// は gen_methods/native/static/class_method 判定を跳ばして直接ディスパッチする。
     /// `mut self` のメソッドも載せ、当たりの道が受け手の可変性を見る（不変なら遅い道が誤りを出す・speed_plan.md 3-1）。
     /// `Cell<u64>` なので Send 安全。
@@ -209,14 +209,21 @@ impl std::fmt::Debug for SlotCache {
 /// 属性アクセスのインラインキャッシュ（Phase R / R3）。
 ///
 /// `Expr::Attr`（`obj.attr`）が具象クラスのインスタンスフィールドに解決されたとき、
-/// `(class_id, フィールド slot, アクセスレベル)` を焼き込む。次回同じ `class_id` の
+/// `(クラスの鍵, フィールド slot, アクセスレベル)` を焼き込む。次回同じクラスの
 /// インスタンスなら、`field_index` の辞書引き・アクセスキーの走査・`format!` 確保を
 /// すべて省いて slot を直接読める（[eval/attrs.rs] `eval_attr`）。
-/// 多相な呼び出し点（毎回別クラス）では `class_id` 不一致でミスし、その都度再解決＋更新する
+/// 多相な呼び出し点（毎回別クラス）ではクラスの鍵の不一致でミスし、その都度再解決＋更新する
 /// （単相 IC）。
 ///
-/// パック形式: 上位 32bit = class_id（1 始まり・0=未解決）、bit 30-31 = アクセスレベル
-/// （0=Public / 1=Private / 2=Protected）、下位 30bit = slot インデックス。
+/// クラスの鍵は、クラスの型の記述の番地を 64 で割ったもの（`ClassPtr::ic_key`・object_memory_plan.md 2-1）。
+/// ⚠ このファイルは VS Code 拡張の wasm にも入るので、インタープリタの型（`ClassPtr`）を受けず、鍵（`u64`）を受ける。
+///
+/// パック形式: bit 23〜63 = クラスの鍵（[`Self::KEY_BITS`] bit・0 = 未解決）、bit 21〜22 = アクセスレベル
+/// （0=Public / 1=Private / 2=Protected）、bit 0〜20 = slot インデックス（[`Self::IDX_BITS`] bit）。
+/// 1 つの `u64` に詰めるのは、ネイティブの生成コードが DLL の中の `AtomicU64` に同じ形で持ち、スレッドから読むため
+/// （2 語に分けると、別のクラスの鍵と slot を組み合わせて読みうる）。
+/// ⚠ 鍵が 0 か [`Self::KEY_BITS`] bit に収まらない（記述の番地が 2^47 以上）か、slot が収まらなければ**埋めない**（毎回遅い道で
+///   正しく引く）。収まらない鍵は、詰めた値の鍵の部分（`KEY_BITS` bit）とどれも一致しないので、照合でも当たらない。
 /// `Clone` は空キャッシュを返す（AST コピーごとに再解決）。
 #[derive(Default)]
 pub struct AttrCache(pub std::cell::Cell<u64>);
@@ -224,18 +231,33 @@ pub struct AttrCache(pub std::cell::Cell<u64>);
 impl AttrCache {
     /// アクセスレベル定数。
     pub const PUBLIC: u8 = 0;
+    /// クラスの鍵の bit 数（番地 2^47 未満・64 バイト境界の記述なら収まる）。
+    pub const KEY_BITS: u32 = 41;
+    /// slot の bit 数。
+    pub const IDX_BITS: u32 = 21;
+    const ACCESS_SHIFT: u32 = Self::IDX_BITS;
+    const KEY_SHIFT: u32 = Self::IDX_BITS + 2;
 
-    /// (class_id, slot, access) をパックして格納する。
+    /// (クラスの鍵, slot, access) を詰めた値。鍵が 0 か、鍵・slot が収まらなければ `None`（埋めない）。
     #[inline]
-    pub fn fill(&self, class_id: u32, idx: usize, access: u8) {
-        let packed =
-            ((class_id as u64) << 32) | (((access & 0x3) as u64) << 30) | (idx as u64 & 0x3FFF_FFFF);
-        self.0.set(packed);
+    pub fn pack(class_key: u64, idx: usize, access: u8) -> Option<u64> {
+        if class_key == 0 || class_key >> Self::KEY_BITS != 0 || (idx as u64) >> Self::IDX_BITS != 0 {
+            return None;
+        }
+        Some((class_key << Self::KEY_SHIFT) | (((access & 0x3) as u64) << Self::ACCESS_SHIFT) | idx as u64)
+    }
+
+    /// (クラスの鍵, slot, access) をパックして格納する（収まらなければ何もしない・[`Self::pack`]）。
+    #[inline]
+    pub fn fill(&self, class_key: u64, idx: usize, access: u8) {
+        if let Some(packed) = Self::pack(class_key, idx, access) {
+            self.0.set(packed);
+        }
     }
 
     /// キャッシュがまだ一度も埋まっていないか（Phase R3 の計測用）。
     ///
-    /// ミスを **cold**（空＝初回）と **polymorphic**（埋まっているが class_id 違い＝
+    /// ミスを **cold**（空＝初回）と **polymorphic**（埋まっているがクラス違い＝
     /// 呼び出し点が多相）に分けるために要る。多相化で救えるのは後者だけなので、
     /// 分けずに「ミス率」だけ見ても規模の判断ができない。
     /// ⚠ 読み手は `--features prof` のときだけ（既定ビルドでは未使用になる）。
@@ -245,19 +267,20 @@ impl AttrCache {
         self.0.get() == 0
     }
 
-    /// `class_id` が一致すれば `(slot, access)` を返す。
+    /// クラスの鍵が一致すれば `(slot, access)` を返す。
     #[inline]
-    pub fn get(&self, class_id: u32) -> Option<(usize, u8)> {
-        Self::probe(self.0.get(), class_id)
+    pub fn get(&self, class_key: u64) -> Option<(usize, u8)> {
+        Self::probe(self.0.get(), class_key)
     }
 
     /// 詰めた値（[`Self::fill`] の形）の照合。**唯一の実装**で、`get` と、`Cell` ではなく DLL 内の
     /// `AtomicU64` に IC を持つネイティブの生成コード（native_object_access_plan.md 2-1 / 2-2）が使う。
+    /// ⚠ 鍵 0 のクラス（詰められない）は、埋めた値の鍵が 0 にならないので当たらない。
     #[inline(always)]
-    pub fn probe(packed: u64, class_id: u32) -> Option<(usize, u8)> {
-        if packed != 0 && (packed >> 32) as u32 == class_id {
-            let access = ((packed >> 30) & 0x3) as u8;
-            let idx = (packed & 0x3FFF_FFFF) as usize;
+    pub fn probe(packed: u64, class_key: u64) -> Option<(usize, u8)> {
+        if packed != 0 && packed >> Self::KEY_SHIFT == class_key {
+            let access = ((packed >> Self::ACCESS_SHIFT) & 0x3) as u8;
+            let idx = (packed & ((1 << Self::IDX_BITS) - 1)) as usize;
             Some((idx, access))
         } else {
             None

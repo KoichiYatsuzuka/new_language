@@ -586,7 +586,7 @@ fn call_method_common(
 
     // Native dispatch: check NATIVE_METHODS table first.
     if let Value::Instance(ref inst_rc) = obj {
-        let native = crate::interpreter::native_api::lookup_native_method(inst_rc.borrow().class.class_id, name);
+        let native = crate::interpreter::native_api::lookup_native_method(inst_rc.borrow().class.desc, name);
         let fn_ptr = native.map(|(ptr, _)| ptr);
         // 値渡しの複製（mask があるとき）に要る呼ばれた側の仮引数の可変性。オーバーロードがあれば
         // どれが呼ばれるか分からないので、ネイティブへ直行せずインタープリタの振り分けへ回す。

@@ -570,7 +570,7 @@ impl Compiler {
             self.chunk.global_members.push(crate::vm::chunk::GlobalMember {
                 global,
                 attr,
-                class_id: Default::default(),
+                class_addr: Default::default(),
                 at: Default::default(),
             });
             return Some(Operand::Member(at));

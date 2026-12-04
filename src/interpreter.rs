@@ -231,7 +231,7 @@ impl std::hash::Hasher for FxHasher {
     }
 }
 
-/// `FxHasher` の BuildHasher。`ScopeMap::default()` と [`ClassIdMap`] で使用する。
+/// `FxHasher` の BuildHasher。`ScopeMap::default()` と [`ClassMap`] で使用する。
 #[derive(Default, Clone, Copy)]
 pub(crate) struct FxBuildHasher;
 
@@ -243,11 +243,11 @@ impl std::hash::BuildHasher for FxBuildHasher {
     }
 }
 
-/// クラスの番号（`value::alloc_class_id`）で引く表（copy_alloc_speed_plan.md 7-10）。キーは処理系が振る番号で
-/// 利用者の入力ではないので、既定の SipHash の代わりに FxHash を使う。以前は生成のたびに 2 つの表（合成した
-/// `__init__` の計画・コンパイル済みコードが作るクラス）をこの番号で SipHash で引いていて、ハッシュの計算が
+/// クラス（型の記述の番地・`value::ClassPtr`・object_memory_plan.md 2-1）で引く表（copy_alloc_speed_plan.md 7-10）。
+/// キーは処理系が作る番地で利用者の入力ではないので、既定の SipHash の代わりに FxHash を使う。以前は生成のたびに
+/// 2 つの表（合成した `__init__` の計画・コンパイル済みコードが作るクラス）を SipHash で引いていて、ハッシュの計算が
 /// コンパイル済みの `Vec3` の生成の 5% だった。
-pub(crate) type ClassIdMap<V> = HashMap<u32, V, FxBuildHasher>;
+pub(crate) type ClassMap<V> = HashMap<value::ClassPtr, V, FxBuildHasher>;
 
 /// 名前で引く表（クラスのメンバー・大域の変数など・speed_plan.md 2-16）。以前は既定の SipHash で、短い名前 1 つに 15〜20 ns かかり、
 /// trait の受け手の呼び出し・演算子のメソッド・enum のメンバー・例外の 1〜2 割を占めていた。
@@ -716,11 +716,11 @@ pub struct Interpreter {
     /// 読み込んだ DLL。⚠ `Arc` なのは、DLL の中のメモリを指す `Ptr`（3-2）が DLL を生かしておくため
     /// （`PtrHandle` の `lib`。インタプリタより長く残った `Ptr` が解放関数を呼ぶ）。
     pub(self) native_libs: HashMap<PathBuf, std::sync::Arc<NativeLibWrapper>>,
-    /// コンパイル済みコードが生成したクラス（`class_id` → クラス）。生成の呼び出し箇所ごとのセル（DLL の中・プロセスに
-    /// 1 つ）には `class_id` だけを入れ、クラスはインタープリタごとのこの表から引く（native_object_access_plan.md 10-2）。
-    /// ⚠ セルに表の添字を入れないのは、非同期タスクのワーカーが別のインタープリタで同じ DLL を使うため（`class_id` は
-    ///   プロセス全体で一意で、ワーカーへの複製も同じ番号を保つ）。ワーカーの表は空から始まり、最初は名前で引いて埋める。
-    pub(self) native_classes: ClassIdMap<Rc<ClassValue>>,
+    /// コンパイル済みコードが生成したクラス（記述の番地 → クラス）。生成の呼び出し箇所ごとのセル（DLL の中・プロセスに
+    /// 1 つ）には記述の番地（`ClassPtr::addr`）だけを入れ、クラスはインタープリタごとのこの表から引く（native_object_access_plan.md 10-2）。
+    /// ⚠ セルに表の添字を入れないのは、非同期タスクのワーカーが別のインタープリタで同じ DLL を使うため（記述は
+    ///   プロセス全体で一意で、ワーカーへの複製も同じ記述を指す）。ワーカーの表は空から始まり、最初は名前で引いて埋める。
+    pub(self) native_classes: ClassMap<Rc<ClassValue>>,
     /// 読むだけの関数の名前（`crate::readonly_fns`・copy_alloc_speed_plan.md 4-1）。型検査のあとで `main` が入れる。
     /// 入れていなければ空（どの関数も読むだけとみなさない＝今までどおり複製する）。
     pub(crate) readonly_fns: Rc<crate::readonly_fns::ReadonlyFns>,
@@ -859,7 +859,7 @@ impl Interpreter {
             meta_decls: std::collections::HashMap::new(),
             meta_prefix: Rc::new(RefCell::new(Vec::new())),
             native_libs: HashMap::new(),
-            native_classes: ClassIdMap::default(),
+            native_classes: ClassMap::default(),
             readonly_fns: Rc::new(crate::readonly_fns::ReadonlyFns::default()),
             pending_disjoint: (0, 0),
             dbg: debugger::DebugState::default(),

@@ -367,7 +367,7 @@ impl Interpreter {
                     new_type_base: orig_cls.new_type_base.clone(),
                     is_exception: orig_cls.is_exception,
                     raw_layout: orig_cls.raw_layout.clone(),
-                    ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::alloc_class_id())
+                    ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::new_user(name))
                 });
                 self.declare_var(name.to_string(), Var::new(Value::Class(new_cls), false));
             }
@@ -424,7 +424,7 @@ impl Interpreter {
                     field_count: 1,
                     field_mutability_vec: vec![true],
                     new_type_base: Some(type_name.clone()),
-                    ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::alloc_class_id())
+                    ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::new_user(name))
                 });
                 self.declare_var(name.to_string(), Var::new(Value::Class(new_cls), false));
             }
@@ -529,7 +529,7 @@ impl Interpreter {
         });
         let mut item_methods: NameMap<_> = Default::default();
         item_methods.insert("__init__".to_string(), vec![init_fn]);
-        let item_cls_id = crate::interpreter::value::alloc_class_id();
+        let item_cls_desc = crate::interpreter::value::ClassPtr::new_user(name);
         // ⚠⚠ **`value` は不変**。メンバーは値なので中身を書き換えられない（`Color.BLUE.value = 5` は
         //    `TypeError`）。以前は可変で、**共有のメンバーそのものが書き換わっていた**。
         //    `__init__` の中の最初の代入（`self.value = value`）は `let` フィールドと同じく通る。
@@ -541,7 +541,7 @@ impl Interpreter {
             field_mutability_vec: vec![false],
             module_name: module_name.clone(),
             enum_of: Some(name.to_string()),
-            ..crate::interpreter::ClassValue::synthetic(name.to_string(), item_cls_id)
+            ..crate::interpreter::ClassValue::synthetic(name.to_string(), item_cls_desc)
         });
         // ⚠ ここで `declare_var` はしない（#68）。記憶域は呼び出し元が決める。
 
@@ -572,7 +572,7 @@ impl Interpreter {
         Ok(Rc::new(crate::interpreter::ClassValue {
             class_vars,
             module_name,
-            ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::alloc_class_id())
+            ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::new_user(name))
         }))
     }
 
@@ -836,7 +836,7 @@ impl Interpreter {
             //   束縛名は `Box[int]` のまま（`declare_var` は `name` を使う）。
             ..crate::interpreter::ClassValue::synthetic(
                 crate::template_subst::display_name(name).to_string(),
-                crate::interpreter::value::alloc_class_id(),
+                crate::interpreter::value::ClassPtr::new_user(name),
             )
         });
         let mut value = Value::Class(cls);

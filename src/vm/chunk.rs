@@ -178,12 +178,12 @@ impl LetShare {
 ///
 /// - `global`: 大域の名前（`Chunk::global_refs` の番号・欄の番号も覚える）
 /// - `attr`: 属性の名前（`Chunk::names` の番号）
-/// - `class_id` / `at`: 大域の値がクラスで、属性が `const` のクラス変数・enum のメンバーだったときの、クラスの番号（0 なら空）と
-///   `ClassValue::class_vars` の番号。大域の欄が同じ番号のクラスを指す間だけ使う（`Interpreter::class_member_at`）
+/// - `class_addr` / `at`: 大域の値がクラスで、属性が `const` のクラス変数・enum のメンバーだったときの、クラスの記述の番地（`ClassPtr::addr`・0 なら空）と
+///   `ClassValue::class_vars` の番号。大域の欄が同じクラスを指す間だけ使う（`Interpreter::class_member_at`）
 pub struct GlobalMember {
     pub global: u32,
     pub attr: u32,
-    pub class_id: std::cell::Cell<u32>,
+    pub class_addr: std::cell::Cell<usize>,
     pub at: std::cell::Cell<u32>,
 }
 

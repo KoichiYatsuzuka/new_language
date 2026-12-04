@@ -234,7 +234,7 @@ pub(crate) fn enum_eq_fast(a: &crate::interpreter::InstRef, b: &crate::interpret
         return Some(true);
     }
     let y = b.try_borrow().ok()?;
-    if x.class.class_id != y.class.class_id {
+    if x.class.desc != y.class.desc {
         return None;
     }
     // メンバーのクラスは欄が 1 つ（`value`）で、raw レイアウトではない

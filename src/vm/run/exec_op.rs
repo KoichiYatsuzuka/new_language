@@ -668,7 +668,7 @@ fn operand_ref<'v>(interp: &'v Interpreter, chunk: &'v Chunk, buf: &'v [Value], 
         Operand::Member(i) => {
             let m = &chunk.global_members[i as usize];
             let slot = chunk.global_refs[m.global as usize].1.get(interp.vm_slot_epoch())?;
-            return interp.class_member_at(slot, m.class_id.get(), m.at.get() as usize);
+            return interp.class_member_at(slot, m.class_addr.get(), m.at.get() as usize);
         }
     })
 }
@@ -687,7 +687,7 @@ fn load_operand(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, b
             let name = &chunk.names[m.attr as usize];
             if let Some(v) = class_member_fast(cls, name) {
                 if let Some(at) = cls.class_vars.get_index_of(name.as_str()).and_then(|at| u32::try_from(at).ok()) {
-                    m.class_id.set(cls.class_id);
+                    m.class_addr.set(cls.desc.addr());
                     m.at.set(at);
                 }
                 return Ok(v);
@@ -1462,7 +1462,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 if let Value::Instance(inst_rc) = &obj {
                     let inst = inst_rc.borrow();
                     #[cfg(feature = "prof")]
-                    crate::prof::note_ic(cache.get(inst.class.class_id).is_some(), cache.is_empty());
+                    crate::prof::note_ic(cache.get(inst.class.desc.ic_key()).is_some(), cache.is_empty());
                     if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || &chunk.names[*name_idx as usize]) {
                         if let Some(fv) = inst.field_value(idx) {
                             break 'get fv;
@@ -1495,7 +1495,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 if let Value::Instance(inst_rc) = &*p.add(base + *slot as usize) {
                     let inst = inst_rc.borrow();
                     #[cfg(feature = "prof")]
-                    crate::prof::note_ic(cache.get(inst.class.class_id).is_some(), cache.is_empty());
+                    crate::prof::note_ic(cache.get(inst.class.desc.ic_key()).is_some(), cache.is_empty());
                     if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || &chunk.names[*name_idx as usize]) {
                         if write_field(&inst, idx, p.add(n)) {
                             drop(inst);

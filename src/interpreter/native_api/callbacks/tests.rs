@@ -6,7 +6,7 @@ use super::*;
 /// 誤りは空（生成コードは今までの道へ回る）。
 #[test]
 fn num_field_ptr_only_for_initialized_mutable_numbers() {
-    use crate::interpreter::value::{alloc_class_id, ClassValue, InstanceData};
+    use crate::interpreter::value::{ClassPtr, ClassValue, InstanceData};
     let cls = Rc::new(ClassValue {
         field_index: [("hits", 0usize), ("mass", 1), ("id", 2), ("unset", 3)]
             .into_iter()
@@ -14,7 +14,7 @@ fn num_field_ptr_only_for_initialized_mutable_numbers() {
             .collect(),
         field_count: 4,
         field_mutability_vec: vec![true, true, false, true],
-        ..ClassValue::synthetic("Counter", alloc_class_id())
+        ..ClassValue::synthetic("Counter", ClassPtr::new_user("Counter"))
     });
     let new_counter = || {
         let mut inst = InstanceData::new_empty(cls.clone(), 0);
@@ -25,7 +25,7 @@ fn num_field_ptr_only_for_initialized_mutable_numbers() {
     };
     let cell = |idx: usize, access: u8| {
         let c = crate::ast::AttrCache::default();
-        c.fill(cls.class_id, idx, access);
+        c.fill(cls.desc.ic_key(), idx, access);
         c.0.get()
     };
     let field = |rc: &crate::interpreter::InstRef, idx: usize| rc.borrow().field_value(idx);
@@ -206,8 +206,8 @@ fn iter_begin_pushes_every_element_and_returns_the_handle_run() {
 /// 写しから積む型（タプル）は写しの要素を動かして積む。
 #[test]
 fn iter_begin_writes_each_kind_into_its_own_slot() {
-    use crate::interpreter::value::{alloc_class_id, ClassValue, InstanceData};
-    let cls = Rc::new(ClassValue::synthetic("Item", alloc_class_id()));
+    use crate::interpreter::value::{ClassPtr, ClassValue, InstanceData};
+    let cls = Rc::new(ClassValue::synthetic("Item", ClassPtr::new_user("Item")));
     let inst = crate::interpreter::InstRef::new(InstanceData::new_empty(cls, 0));
     let s = crate::shared_text::SharedText::from("text");
     let inner = crate::interpreter::ListRef::new(vec![Value::Int(1)]);
@@ -765,7 +765,7 @@ fn builtins_by_number_answer_like_the_ones_by_name() {
 /// `x is T` はクラスごとの答えを箇所のセルに覚え、別のクラスの値が来たら判定し直す。
 #[test]
 fn truth_callbacks_answer_like_the_boxed_operations() {
-    use crate::interpreter::value::{alloc_class_id, ClassValue, InstanceData};
+    use crate::interpreter::value::{ClassPtr, ClassValue, InstanceData};
     let mut interp = crate::interpreter::Interpreter::new();
     with_state(|s| s.borrow_mut().interp_ptr = &mut interp);
     let str_h = |t: &str| ar_make_str(t.as_ptr(), t.len() as i32);
@@ -801,8 +801,8 @@ fn truth_callbacks_answer_like_the_boxed_operations() {
 
     // `x is T`
     let (v, w) = (
-        Rc::new(ClassValue::synthetic("Vee", alloc_class_id())),
-        Rc::new(ClassValue::synthetic("Wye", alloc_class_id())),
+        Rc::new(ClassValue::synthetic("Vee", ClassPtr::new_user("Vee"))),
+        Rc::new(ClassValue::synthetic("Wye", ClassPtr::new_user("Wye"))),
     );
     let inst = |c: &Rc<ClassValue>| push_handle(Value::Instance(crate::interpreter::InstRef::new(InstanceData::new_empty(c.clone(), 0))));
     let (hv, hw) = (inst(&v), inst(&w));
@@ -944,9 +944,9 @@ fn number_callbacks_take_only_values_of_the_static_type() {
 /// 検査し、正しくない UTF-8 ならエラー
 #[test]
 fn method_guard_reads_the_class_name_only_to_fill_the_cell() {
-    use crate::interpreter::value::{alloc_class_id, ClassValue, InstanceData, INST_IMMUTABLE};
+    use crate::interpreter::value::{ClassPtr, ClassValue, InstanceData, INST_IMMUTABLE};
     use std::rc::Rc;
-    let cls = Rc::new(ClassValue::synthetic("Vec2", alloc_class_id()));
+    let cls = Rc::new(ClassValue::synthetic("Vec2", ClassPtr::new_user("Vec2")));
     let inst = |immutable: bool| {
         let mut d = InstanceData::new_empty(cls.clone(), 0);
         if immutable {
@@ -955,7 +955,7 @@ fn method_guard_reads_the_class_name_only_to_fill_the_cell() {
         push_handle(Value::Instance(crate::interpreter::InstRef::new(d)))
     };
     let bad = [0xFFu8, 0xFE];
-    let mut cell = cls.class_id as u64;
+    let mut cell = cls.desc.addr() as u64;
     // セルが当たる: 名前（正しくない UTF-8）は読まず、エラーにもならない
     assert_eq!(ar_method_guard(inst(false), bad.as_ptr(), 2, &mut cell, 0), 1);
     assert_eq!(ar_method_guard(inst(false), bad.as_ptr(), 2, &mut cell, 1), 1);
@@ -1025,11 +1025,12 @@ fn new_instance_makes_only_instances_of_the_described_synthesized_init() {
     let h = call("V2", &tv, &[0, 1], &mut cells, &mut out);
     assert!(h >= 3 && !out.is_null());
     let Value::Instance(rc) = clone_value_at(h) else { panic!("not an instance") };
-    let id1 = u64::from(rc.borrow().class.class_id) + 1;
+    let id1 = rc.borrow().class.desc.addr() as u64;
     assert_eq!(cells, (id1, id1));
     assert_eq!(unsafe { (*rc.data_ptr()).raw.as_mut_ptr() }, out);
-    let head = unsafe { *out };
-    assert_eq!((head & block::CLASS_ID_MASK) as u32, rc.borrow().class.class_id);
+    // 塊の語 1 はクラスの記述の番地、語 2 は flags（object_memory_plan.md 2-1）
+    assert_eq!(unsafe { *out.add(block::CLASS_WORD) }, id1);
+    let head = unsafe { *out.add(block::FLAGS_WORD) };
     assert_eq!(head & (block::init_bit(0) | block::init_bit(1)), 0);
     assert!(rc.borrow().field_value(0).is_none());
     // 2 回目はセルから（名前は読まない: 正しくない UTF-8 でも作れる）
@@ -1067,7 +1068,7 @@ fn new_instance_makes_only_instances_of_the_described_synthesized_init() {
 #[test]
 fn attr_blocks_match_attr_block_for_each_request() {
     use crate::interpreter::value::{
-        alloc_class_id, direct_field_info, ClassValue, DirectClassDesc, DirectFieldDesc, InstanceData, RawLayout,
+        ClassPtr, direct_field_info, ClassValue, DirectClassDesc, DirectFieldDesc, InstanceData, RawLayout,
     };
     let make_raw = |name: &str, fields: &[(&str, &str)]| -> Rc<ClassValue> {
         let own: Vec<(String, String)> = fields.iter().map(|(n, a)| (n.to_string(), a.to_string())).collect();
@@ -1076,7 +1077,7 @@ fn attr_blocks_match_attr_block_for_each_request() {
             field_count: fields.len(),
             field_mutability_vec: vec![true; fields.len()],
             raw_layout: RawLayout::for_class(true, &own, own.len()).map(Rc::new),
-            ..ClassValue::synthetic(name, alloc_class_id())
+            ..ClassValue::synthetic(name, ClassPtr::new_user(name))
         })
     };
     let new_inst = |cls: &Rc<ClassValue>| {
@@ -1093,7 +1094,7 @@ fn attr_blocks_match_attr_block_for_each_request() {
         field_index: [("v", 0usize), ("w", 1), ("s", 2), ("k", 3)].into_iter().map(|(n, i)| (n.to_string(), i)).collect(),
         field_count: 4,
         field_mutability_vec: vec![true; 4],
-        ..ClassValue::synthetic("H", alloc_class_id())
+        ..ClassValue::synthetic("H", ClassPtr::new_user("H"))
     });
     let mut pinst = InstanceData::new_empty(parent.clone(), 0);
     let v_child = new_inst(&vec2);
@@ -1117,7 +1118,7 @@ fn attr_blocks_match_attr_block_for_each_request() {
     let desc = &table.0 as *const DirectClassDesc;
     let ic = |idx: usize| {
         let c = crate::ast::AttrCache::default();
-        c.fill(parent.class_id, idx, 0);
+        c.fill(parent.desc.ic_key(), idx, 0);
         c.0.get()
     };
     // 件ごとの (名前, 読み出しの IC のセル, クラスのセル)。field 79 と同じ値を比べるため、セルは件ごとに別に持つ
@@ -1192,7 +1193,7 @@ fn attr_blocks_match_attr_block_for_each_request() {
 #[test]
 fn inst_block_returns_the_block_only_for_the_described_class() {
     use crate::interpreter::value::{
-        alloc_class_id, block, direct_field_info, ClassValue, DirectClassDesc, DirectFieldDesc, InstanceData,
+        ClassPtr, block, direct_field_info, ClassValue, DirectClassDesc, DirectFieldDesc, InstanceData,
         RawLayout,
     };
     use std::rc::Rc;
@@ -1203,7 +1204,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
             field_count: fields.len(),
             field_mutability_vec: fields.iter().map(|(_, _, m)| *m).collect(),
             raw_layout: RawLayout::for_class(true, &own, own.len()).map(Rc::new),
-            ..ClassValue::synthetic(name, alloc_class_id())
+            ..ClassValue::synthetic(name, ClassPtr::new_user(name))
         })
     };
     let new_inst = |cls: &Rc<ClassValue>| {
@@ -1228,13 +1229,13 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
     let desc = &table.0 as *const DirectClassDesc;
     let mut cell = 0u64;
 
-    // 表のとおりのクラス: 番地が返り、セルが埋まる。番地の先頭の語は class_id、フィールドは表の位置にある
+    // 表のとおりのクラス: 番地が返り、セルが埋まる。塊の語 1 はクラスの記述の番地、フィールドは表の位置にある
     let h = new_inst(&vec2);
     let p = ar_inst_block(h, desc, &mut cell);
     assert!(!p.is_null());
-    assert_eq!(cell, direct_cell_value(vec2.class_id));
-    let head = unsafe { *p };
-    assert_eq!((head & block::CLASS_ID_MASK) as u32, vec2.class_id);
+    assert_eq!(cell, direct_cell_value(vec2.desc));
+    assert_eq!(unsafe { *p.add(block::CLASS_WORD) }, vec2.desc.addr() as u64);
+    let head = unsafe { *p.add(block::FLAGS_WORD) };
     assert_ne!(head & block::init_bit(0), 0);
     let x_at = (table.1[0].info & 0xFFFF) as usize;
     assert_eq!(unsafe { (p as *const u8).add(x_at).cast::<f64>().read_unaligned() }, 1.5);
@@ -1254,7 +1255,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
     ] {
         let h = new_inst(&other);
         assert!(ar_inst_block(h, desc, &mut cell).is_null(), "class {:?} must not match", other.field_index);
-        assert_eq!(cell, direct_cell_value(vec2.class_id));
+        assert_eq!(cell, direct_cell_value(vec2.desc));
     }
 
     // インスタンスでない値・小さい番号・空の引数
@@ -1289,7 +1290,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
             field_count: 4,
             field_mutability_vec: vec![true, true, true, false],
             field_tags: vec![TypeTag::Str, TypeTag::Float, TypeTag::Int, TypeTag::Int],
-            ..ClassValue::synthetic("Body", alloc_class_id())
+            ..ClassValue::synthetic("Body", ClassPtr::new_user("Body"))
         });
         let new_body = |flags: u32| {
             let mut inst = InstanceData::new_empty(body.clone(), 0);
@@ -1306,7 +1307,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
         };
         let cell_for = |idx: usize| {
             let c = crate::ast::AttrCache::default();
-            c.fill(body.class_id, idx, crate::ast::AttrCache::PUBLIC);
+            c.fill(body.desc.ic_key(), idx, crate::ast::AttrCache::PUBLIC);
             c.0.get()
         };
         let (mut mass, mut hits, mut id) = (cell_for(1), cell_for(2), cell_for(3));
@@ -1357,7 +1358,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
         field_index: [("p".to_string(), 0usize), ("tag".to_string(), 1)].into_iter().collect(),
         field_count: 2,
         field_mutability_vec: vec![true, true],
-        ..ClassValue::synthetic("Holder", alloc_class_id())
+        ..ClassValue::synthetic("Holder", ClassPtr::new_user("Holder"))
     });
     let child = match clone_value_at(new_inst(&vec2)) {
         Value::Instance(rc) => rc,
@@ -1372,14 +1373,14 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
     // 読み出しの IC のセルが空のうちは空（生成コードが field 58 で読んでセルを埋める）
     assert!(ar_attr_block(ph, "p".as_ptr(), 1, &mut ic, desc, &mut ccell).is_null());
     let cache = crate::ast::AttrCache::default();
-    cache.fill(holder.class_id, 0, crate::ast::AttrCache::PUBLIC);
+    cache.fill(holder.desc.ic_key(), 0, crate::ast::AttrCache::PUBLIC);
     ic = cache.0.get();
     let arena_len = with_state(|s| s.borrow().arena.len());
     let cp = ar_attr_block(ph, "p".as_ptr(), 1, &mut ic, desc, &mut ccell);
     assert_eq!(cp, unsafe { (*child.data_ptr()).raw.as_mut_ptr() }, "the block of the instance the field holds");
     assert_eq!(with_state(|s| s.borrow().arena.len()), arena_len, "nothing is pushed");
     // slot が持っている値がインスタンスでない・親が別のクラス（IC が外れる）・親がインスタンスでない
-    cache.fill(holder.class_id, 1, crate::ast::AttrCache::PUBLIC);
+    cache.fill(holder.desc.ic_key(), 1, crate::ast::AttrCache::PUBLIC);
     let mut ic_tag = cache.0.get();
     assert!(ar_attr_block(ph, "tag".as_ptr(), 3, &mut ic_tag, desc, &mut ccell).is_null());
     assert!(ar_attr_block(h, "p".as_ptr(), 1, &mut ic, desc, &mut ccell).is_null());
@@ -1677,7 +1678,7 @@ fn enum_members_are_remembered_per_interpreter() {
         interp
     };
     let class_of = |h: i64| match clone_value_at(h) {
-        Value::Instance(i) => i.borrow().class.class_id,
+        Value::Instance(i) => i.borrow().class.desc,
         other => panic!("{other:?}"),
     };
     let mut cells = [0u64; 4];

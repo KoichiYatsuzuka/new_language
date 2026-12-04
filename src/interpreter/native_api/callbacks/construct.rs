@@ -52,9 +52,9 @@ pub(super) extern "C" fn ar_leave_method_ctx(token: i64) {
 /// 型検査の注釈で受け手のクラスを決めた直接呼び出しの前のガード（field 64・native_object_access_plan.md 3-2・D-2）。
 ///
 /// 注釈はヒントであって意味論の根拠ではない（`list[T]` の要素・`new_type` など、実行時に保証されない型がある）
-/// ので、受け手が本当にそのクラスのインスタンスか（class_id）と、`mut self` のメソッドなら不変インスタンスでないかを
+/// ので、受け手が本当にそのクラスのインスタンスか（クラスの記述）と、`mut self` のメソッドなら不変インスタンスでないかを
 /// 確かめる。外れたら 0 を返し、生成コードは名前による呼び出し（`ar_call_method_m`）へ回る（そちらが正しく
-/// 振り分け、必要ならエラーを出す）。クラスの class_id は箇所ごとのセルに 1 回だけ名前で引いて覚える（0 = まだ）。
+/// 振り分け、必要ならエラーを出す）。クラスの記述の番地は箇所ごとのセルに 1 回だけ名前で引いて覚える（0 = まだ）。
 /// 名前で引けなければ（シャドウなど）0 のまま返す＝毎回名前による呼び出し（遅いが正しい）。
 pub(super) extern "C" fn ar_method_guard(obj_h: i64, class_ptr: *const u8, class_len: i32, cell: *mut u64, need_mutable: i32) -> i32 {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -75,12 +75,12 @@ pub(super) extern "C" fn ar_method_guard(obj_h: i64, class_ptr: *const u8, class
                 // panic だった）。可変に借りられていたら外れ（名前による呼び出しへ）
                 // SAFETY: 上のとおり
                 let inst = unsafe { rc.try_borrow_unguarded() }.ok()?;
-                Some((inst.class.class_id, inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0, st.interp_ptr))
+                Some((inst.class.desc.addr() as u64, inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0, st.interp_ptr))
             }
             _ => None,
         }
     });
-    let Some((class_id, immutable, interp_ptr)) = probe else { return 0 };
+    let Some((class_addr, immutable, interp_ptr)) = probe else { return 0 };
     // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じ並び。
     let cell = unsafe { &*(cell as *const AtomicU64) };
     let mut want = cell.load(Ordering::Relaxed);
@@ -93,15 +93,15 @@ pub(super) extern "C" fn ar_method_guard(obj_h: i64, class_ptr: *const u8, class
         // ⚠ 今の大域（このモジュールの大域・`enter_native_globals`）だけを引く（known_bugs.md #30・型の照合の
         //   `names_another_class` と同じ）。`get_var` はローカルの枠を先に見るので、非同期タスクの本体が見ていた
         //   本体の同じ名前のクラスを引いて、セルに別のクラスを焼きうる。
-        match interp.global_class_id(class_name) {
-            Some(id) => {
-                want = id as u64;
+        match interp.global_class_desc(class_name) {
+            Some(desc) => {
+                want = desc.addr() as u64;
                 cell.store(want, Ordering::Relaxed);
             }
             None => return 0,
         }
     }
-    i32::from(class_id as u64 == want && !(need_mutable != 0 && immutable))
+    i32::from(class_addr == want && !(need_mutable != 0 && immutable))
 }
 
 /// モジュール内のクラスの生成（field 67・native_object_access_plan.md 5-1・D-4）。VM の `Call`（呼び先がクラス）と
@@ -115,7 +115,7 @@ pub(super) extern "C" fn ar_construct(name_ptr: *const u8, name_len: i32, args_p
 }
 
 /// `Class(args)` の呼び出し箇所ごとのセルつき版（field 70・native_object_access_plan.md 10-2・D-11）。セルに前回の
-/// クラスの `class_id + 1` が入っていて、インタープリタの表（`native_classes`）にあれば、名前の検査も名前で引くことも
+/// クラスの記述の番地（`ClassPtr::addr`）が入っていて、インタープリタの表（`native_classes`）にあれば、名前の検査も名前で引くことも
 /// しない。無ければ（最初の 1 回・ワーカーの最初の 1 回）`ar_construct` と同じく名前で引き、表とセルを埋める。
 /// ⚠ 以前（field 67）は生成のたびに名前を UTF-8 として検査し、`get_var` で引いていた（1 回 約 80 ns）。
 /// 同じ箇所の名前はいつも同じクラスを指す（モジュールの最上位のクラスは束縛し直せない・ローカルに同名があれば
@@ -143,7 +143,7 @@ pub(super) extern "C" fn ar_construct_ic(
             }
             if !interp_ptr.is_null() {
                 let interp = unsafe { &mut *interp_ptr };
-                if let Some(cls) = interp.native_classes.get(&((packed - 1) as u32)).cloned() {
+                if let Some(cls) = cell_class(interp, packed).cloned() {
                     return construct_class(interp, cls, args_ptr, n_args, mut_mask, fresh);
                 }
             }
@@ -177,7 +177,7 @@ pub(super) extern "C" fn ar_construct_args(
     let packed = if cell.is_null() { 0 } else { unsafe { &*(cell as *const AtomicU64) }.load(Ordering::Relaxed) };
     if packed != 0 && !interp_ptr.is_null() {
         let interp = unsafe { &mut *interp_ptr };
-        if let Some(cls) = interp.native_classes.get(&((packed - 1) as u32)).cloned() {
+        if let Some(cls) = cell_class(interp, packed).cloned() {
             let casts = |i: usize, p: &crate::ast::Param| {
                 args[i].kind == 0
                     && with_state_once(|s| {
@@ -395,6 +395,16 @@ fn finish_construct(r: Result<Value, String>) -> i64 {
     }
 }
 
+/// 生成の箇所のセルの値 `packed`（0 でないこと）のクラス（インタープリタの表 `native_classes` にあれば）。
+fn cell_class(
+    interp: &crate::interpreter::Interpreter,
+    packed: u64,
+) -> Option<&std::rc::Rc<crate::interpreter::ClassValue>> {
+    // SAFETY: セルに入れるのは [`remember_site_class`] が書いた `ClassPtr::addr` だけ（記述は解放しない）
+    let desc = unsafe { crate::interpreter::ClassPtr::from_addr(packed as usize) }?;
+    interp.native_classes.get(&desc)
+}
+
 /// 生成の箇所のセルとインタープリタの表に、名前で引いたクラスを覚える（2 回目からは名前で引かない・10-2）。
 fn remember_site_class(
     interp: &mut crate::interpreter::Interpreter,
@@ -403,9 +413,9 @@ fn remember_site_class(
 ) {
     use std::sync::atomic::{AtomicU64, Ordering};
     if !cell.is_null() {
-        interp.native_classes.insert(cls.class_id, cls.clone());
+        interp.native_classes.insert(cls.desc, cls.clone());
         // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（IC のセルと同じ）
-        unsafe { &*(cell as *const AtomicU64) }.store(u64::from(cls.class_id) + 1, Ordering::Relaxed);
+        unsafe { &*(cell as *const AtomicU64) }.store(cls.desc.addr() as u64, Ordering::Relaxed);
     }
 }
 
@@ -421,7 +431,7 @@ fn site_class(
     // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（IC のセルと同じ）
     let packed = unsafe { &*(cell as *const AtomicU64) }.load(Ordering::Relaxed);
     if packed != 0 {
-        if let Some(cls) = interp.native_classes.get(&((packed - 1) as u32)) {
+        if let Some(cls) = cell_class(interp, packed) {
             return Some(cls.clone());
         }
     }
@@ -442,7 +452,7 @@ fn site_class(
 /// `InstanceData::store_field` と同じ規則で行う。
 /// クラスは `ar_construct_ic` と同じセル・同じ引き方（[`site_class`]）で決め、生成コードの表（`DirectClassDesc`）のとおりか
 /// （並び・幅・`mut`・全部 public）と、合成した `__init__` の格納の順が `slots` と同じか（`Interpreter::auto_init_direct_ok`）を
-/// 確かめる。確かめたクラスは照合のセル `checked` に番号 + 1 で覚え、2 回目からは照合しない（答えはクラスと、箇所ごとに
+/// 確かめる。確かめたクラスは照合のセル `checked` に記述の番地で覚え、2 回目からは照合しない（答えはクラスと、箇所ごとに
 /// 決まった表と順だけで決まる。`ar_inst_block` のセルと同じ考え）。外れ・先に積まれたエラーは 0 を返して何もしない
 /// （生成コードは今までの `ar_construct_ic` へ回り、結果もエラーも今までどおり）。
 #[allow(clippy::too_many_arguments)]
@@ -471,7 +481,7 @@ pub(super) extern "C" fn ar_new_instance(
     let Some(cls) = site_class(interp, cell, name_ptr, name_len) else { return 0 };
     // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（IC のセルと同じ）
     let checked = unsafe { &*(checked as *const AtomicU64) };
-    let id1 = u64::from(cls.class_id) + 1;
+    let id1 = cls.desc.addr() as u64;
     if checked.load(Ordering::Relaxed) != id1 {
         // SAFETY: `desc` は生成コードが DLL の中に置いた表
         let Some((cname, fields)) = (unsafe { read_direct_desc(desc) }) else { return 0 };

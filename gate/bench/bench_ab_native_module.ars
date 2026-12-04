@@ -10,7 +10,7 @@ fn hot_int(n: int) -> int:
 fn hot_float(n: int) -> float:
     ...
 
-class Item->Item:
+class Item:
     mut v: int
     fn __init__(mut self, v: int) -> None:
         ...

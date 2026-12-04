@@ -210,9 +210,9 @@ pub(super) extern "C" fn ar_attr_block(
 
 // ── 番地から直接読み書きする道（field 78・copy_alloc_speed_plan.md 8-2・D-13） ──────────────
 
-/// セルに覚える値: 確かめたクラスの番号に印を付けたもの（0 は「まだ」なので、番号 0 のクラスと区別する）。
-pub(super) fn direct_cell_value(class_id: u32) -> u64 {
-    (1u64 << 32) | class_id as u64
+/// セルに覚える値: 確かめたクラスの記述の番地（0 にならないので、0 の「まだ」と区別できる・object_memory_plan.md 2-1）。
+pub(super) fn direct_cell_value(desc: crate::interpreter::ClassPtr) -> u64 {
+    desc.addr() as u64
 }
 
 /// 生成コードの表を読む: (クラスの名前, フィールドごとの (名前, `direct_field_info`))。UTF-8 でない名前・負の長さは `None`。
@@ -255,9 +255,9 @@ fn instance_block(
     let cell = unsafe { &*(cell as *const AtomicU64) };
     // SAFETY: 読むだけで、読み終わるまで誰も可変に借りない
     let Ok(inst) = (unsafe { rc.try_borrow_unguarded() }) else { return std::ptr::null_mut() };
-    // ⚠ クラスは `inst.class` の番号で見る。塊の先頭の語の番号で見る形を試すと k1 が 0.94x になった（`class` は
+    // ⚠ クラスは `inst.class` の記述で見る。塊の先頭の語の番号で見る形を試すと k1 が 0.94x になった（`class` は
     //   どのインスタンスでも同じで速い記憶にあるが、塊はインスタンスごとの行で、ここでその行を待つことになる・7-22）
-    let want = direct_cell_value(inst.class.class_id);
+    let want = direct_cell_value(inst.class.desc);
     if cell.load(Ordering::Relaxed) != want && !fill_direct_cell(inst, desc, cell, want) {
         return std::ptr::null_mut();
     }

@@ -455,22 +455,21 @@ pub(super) fn cond_binop_slow(op: i32, a: i64, b: i64) -> i32 {
 
 /// field 94（speed_plan.md 2-11）: `x is T`。判定は [`ar_is_type`] と同じ `value_is_type`。
 ///
-/// 値がクラスのインスタンスなら、クラスの番号ごとの答えを箇所のセルに覚える（答えはクラスと型の名前だけで決まる: 名前は
+/// 値がクラスのインスタンスなら、クラスごとの答えを箇所のセルに覚える（答えはクラスと型の名前だけで決まる: 名前は
 /// このモジュールの大域のクラス・trait・protocol で、実行中に別のものへ束縛し直せない。[`ar_method_guard`] と同じ）。セルの
-/// 下位 1 bit が答え、上位がクラスの番号 + 1。⚠ インスタンスでない値は覚えない（組み込みの型は値の種類を見るだけ、CPython の
+/// 下位 1 bit が答え、残りがクラスの記述の番地（64 バイト境界なので下位 bit は 0・object_memory_plan.md 2-1）。⚠ インスタンスでない値は覚えない（組み込みの型は値の種類を見るだけ、CPython の
 /// 物は物ごとに違う）。
 pub(super) extern "C" fn ar_is_type_ic(cell: *mut u64, obj_h: i64, name_ptr: *const u8, name_len: i32) -> i32 {
     use std::sync::atomic::{AtomicU64, Ordering};
-    let class_id = with_state(|s| match s.borrow().arena.get(obj_h as usize) {
-        Some(Value::Instance(rc)) => rc.try_borrow().ok().map(|i| i.class.class_id),
+    let class_addr = with_state(|s| match s.borrow().arena.get(obj_h as usize) {
+        Some(Value::Instance(rc)) => rc.try_borrow().ok().map(|i| i.class.desc.addr() as u64),
         _ => None,
     });
-    let known = match class_id {
-        Some(id) if !cell.is_null() => {
+    let known = match class_addr {
+        Some(key) if !cell.is_null() => {
             // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じ並び。
             let cell = unsafe { &*(cell as *const AtomicU64) };
             let v = cell.load(Ordering::Relaxed);
-            let key = (id as u64 + 1) << 1;
             if v & !1 == key {
                 return (v & 1) as i32;
             }

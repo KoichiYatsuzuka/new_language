@@ -5,7 +5,7 @@ use super::*;
 /// メソッド呼び出しの受け手のクラス（[`GenCtx::receiver_class`] の答え・3-1）。
 pub(in crate::partial_compiler::llvm_codegen) struct Receiver {
     pub(in crate::partial_compiler::llvm_codegen) class: String,
-    /// 型検査の注釈で決めた（実行時に class_id を確かめてから直接呼ぶ・3-2・D-2）
+    /// 型検査の注釈で決めた（実行時にクラスの記述を確かめてから直接呼ぶ・3-2・D-2）
     pub(in crate::partial_compiler::llvm_codegen) guarded: bool,
 }
 

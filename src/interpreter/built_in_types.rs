@@ -1,4 +1,4 @@
-﻿// built_in_types.rs — 組み込み型・例外クラス・列挙型の初期化
+// built_in_types.rs — 組み込み型・例外クラス・列挙型の初期化
 //
 // インタープリタ起動時にグローバルスコープへ登録する組み込み値を構築する。
 // Interpreter::new() から呼ばれる register_builtin_globals がエントリポイント。
@@ -151,8 +151,8 @@ pub(super) fn make_error_class(class_name: &str, bases: Vec<String>) -> Rc<Class
         field_index,
         field_mutability_vec,
         is_exception: true,
-        // ⚠ ID は名前ごとに 1 つ（どの大域の `ValueError` も同じクラス・known_bugs.md #30）
-        ..ClassValue::synthetic(class_name.to_string(), crate::interpreter::value::builtin_class_id(class_name))
+        // ⚠ クラスの記述は名前ごとに 1 つ（どの大域の `ValueError` も同じクラス・known_bugs.md #30）
+        ..ClassValue::synthetic(class_name.to_string(), crate::interpreter::value::ClassPtr::builtin(class_name))
     })
 }
 
@@ -233,8 +233,8 @@ pub(super) fn make_primitive_wrapper_class(name: &str, prim_type: &str) -> Rc<Cl
         field_index: NameMap::from_iter([("value".to_string(), 0usize)]),
         field_count: 1,
         field_mutability_vec: vec![true],
-        // ⚠ ID は名前ごとに 1 つ（known_bugs.md #30・`builtin_class_id`）
-        ..ClassValue::synthetic(name.to_string(), crate::interpreter::value::builtin_class_id(name))
+        // ⚠ クラスの記述は名前ごとに 1 つ（known_bugs.md #30・`ClassPtr::builtin`）
+        ..ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::builtin(name))
     })
 }
 
@@ -248,15 +248,15 @@ pub(super) fn make_primitive_wrapper_class(name: &str, prim_type: &str) -> Rc<Cl
 /// （`enum_item_Name` は廃止した名前・`implementation_plans/enum_member_type_plan.md` 1-2）。
 pub(super) fn make_builtin_enum_class(name: &str, variants: &[(&str, i64)]) -> Rc<ClassValue> {
     // メンバーのクラス: value フィールドを持つだけ。⚠ `value` は不変（メンバーは値・`build_enum_classes`）
-    // ⚠ ID は名前ごとに 1 つ（known_bugs.md #30・`builtin_class_id`）。メンバーのクラスは enum と同じ名前なので鍵を分ける
-    let item_cls_id = crate::interpreter::value::builtin_class_id(&format!("{name}.<member>"));
+    // ⚠ クラスの記述は名前ごとに 1 つ（known_bugs.md #30・`ClassPtr::builtin`）。メンバーのクラスは enum と同じ名前なので鍵を分ける
+    let item_cls_desc = crate::interpreter::value::ClassPtr::builtin(format!("{name}.<member>").as_str());
     let item_cls = Rc::new(ClassValue {
         field_mutability: NameMap::from_iter([("value".to_string(), false)]),
         field_index: NameMap::from_iter([("value".to_string(), 0usize)]),
         field_count: 1,
         field_mutability_vec: vec![false],
         enum_of: Some(name.to_string()),
-        ..ClassValue::synthetic(name.to_string(), item_cls_id)
+        ..ClassValue::synthetic(name.to_string(), item_cls_desc)
     });
     // 各バリアントをインスタンスとして生成し class_vars に登録
     let mut class_vars: crate::interpreter::NameIndexMap<Value> = Default::default();
@@ -268,7 +268,7 @@ pub(super) fn make_builtin_enum_class(name: &str, variants: &[(&str, i64)]) -> R
     // enum クラス本体（バリアントのみ保持、インスタンス化不可）
     Rc::new(ClassValue {
         class_vars,
-        ..ClassValue::synthetic(name.to_string(), crate::interpreter::value::builtin_class_id(name))
+        ..ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::builtin(name))
     })
 }
 

@@ -1730,8 +1730,9 @@ impl<'a> GenCtx<'a> {
             let b_chk = self.fresh_blk();
             self.br_cond(&nonnull, &b_chk, &b_slow);
             self.start_block(&b_chk);
+            let flp = self.block_flags_ptr(p);
             let head = self.fresh_reg();
-            self.ec(&format!("{head} = load i64, ptr {p}, align 8"));
+            self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
             let masked = self.fresh_reg();
             // LLVM の整数の定数は符号つきの 10 進で書く。不変の印は立っていないこと・初期化の印は立っていること
             self.ec(&format!("{masked} = and i64 {head}, {}", b.mask as i64));
@@ -1760,11 +1761,13 @@ impl<'a> GenCtx<'a> {
         let fp = self.fresh_reg();
         self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {tp}, i64 {}", block::field_offset(tdesc.byte_offset)));
         self.ec(&format!("store {tity} {stored}, ptr {fp}, align {}", tdesc.width.byte_width()));
+        let tp = tp.clone();
+        let flp = self.block_flags_ptr(&tp);
         let head = self.fresh_reg();
-        self.ec(&format!("{head} = load i64, ptr {tp}, align 8"));
+        self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
         let head2 = self.fresh_reg();
         self.ec(&format!("{head2} = or i64 {head}, {}", block::init_bit(tidx)));
-        self.ec(&format!("store i64 {head2}, ptr {tp}, align 8"));
+        self.ec(&format!("store i64 {head2}, ptr {flp}, align 8"));
         self.br(&b_join);
 
         // ── 5) 遅い道: 今までの道 ──

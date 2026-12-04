@@ -1,4 +1,4 @@
-﻿// templates.rs — テンプレートの具体化の呼び出し
+// templates.rs — テンプレートの具体化の呼び出し
 // (check_template_constraints / type_satisfies_trait / instantiate_template / register_mono_instance)
 //
 // ⚠⚠ **具体化は展開時に作る**（D36・タスク 2-16）。展開器（`meta_expand::monomorph`）が
@@ -150,7 +150,7 @@ impl Interpreter {
                 //
                 // ⚠ 制約検証は**キャッシュ引きの前に毎回**行う（関数側と同じ・エラー意味論を保つ）。
                 // ⚠ 同じ型引数の具体化は**同じクラス**（展開時に 1 回だけ作る）。`Value::Class` の等値
-                //    （class_id 比較）も R3 の属性 IC もこれを前提にしている（D3）。
+                //    （クラスの記述の比較）も R3 の属性 IC もこれを前提にしている（D3）。
                 self.check_template_constraints(&tmpl.template_params, type_args)?;
                 let key = (Rc::as_ptr(&tmpl) as usize, type_args.to_vec());
                 // ⚠⚠ **具体化は展開時に作る**（D36・タスク 2-16）。展開器が置いたクラスは、定義された

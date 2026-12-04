@@ -51,7 +51,7 @@ impl<'a> GenCtx<'a> {
         let n = order.len();
         let table = self.direct_class_desc(class)?;
         let ord = format!("{table}_ord");
-        // セルは今までの道（`CB_CONSTRUCT_IC`）と共有する（どちらもクラスの番号 + 1 を入れる）。照合のセルは別（確かめた
+        // セルは今までの道（`CB_CONSTRUCT_IC`）と共有する（どちらもクラスの記述の番地を入れる）。照合のセルは別（確かめた
         // クラスを覚える）
         let cell = self.ic_cell();
         let checked = self.ic_cell();
@@ -84,12 +84,13 @@ impl<'a> GenCtx<'a> {
             self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {}", block::field_offset(desc.byte_offset)));
             self.ec(&format!("store {ity} {stored}, ptr {fp}, align {}", desc.width.byte_width()));
         }
+        let flp = self.block_flags_ptr(&p);
         let head = self.fresh_reg();
-        self.ec(&format!("{head} = load i64, ptr {p}, align 8"));
+        self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
         let head2 = self.fresh_reg();
         // LLVM の整数の定数は符号つきの 10 進で書く
         self.ec(&format!("{head2} = or i64 {head}, {}", init_bits as i64));
-        self.ec(&format!("store i64 {head2}, ptr {p}, align 8"));
+        self.ec(&format!("store i64 {head2}, ptr {flp}, align 8"));
         self.br(&bdone);
 
         self.start_block(&bslow);

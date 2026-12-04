@@ -38,7 +38,7 @@ emit([str(len == len)])      # True
 emit([str(len == str)])      # False
 
 emit([str("=== クラス ===")])
-# ⚠ クラスは `class_id`（`alloc_class_id()` の一意 ID）で比べる。
+# ⚠ クラスはクラスの型の記述（`ClassPtr`・object_memory_plan.md 2-1。以前は通し番号の class_id〔削除済み〕）で比べる。
 #   `Rc::ptr_eq` にすると、async の share-nothing deep-clone で複製された瞬間に
 #   `C == C` が False になる（実測で確認済みのバグだった）。
 let K = C

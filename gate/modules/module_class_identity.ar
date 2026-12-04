@@ -1,7 +1,7 @@
 # module_class_identity.ar — モジュールのクラスと、本体の同じ名前のクラスは別のクラス（known_bugs.md #30）
 #
 # 実行時の `x is V` / `isinstance(x, V)` / `match` の `is V:` の腕 / `x mustbe V` / `except E:` は、その名前を
-# 今の場所で引いたクラスと同じクラスかで決まる（`class_id` で比べる・`ar_method_guard` と同じ）。
+# 今の場所で引いたクラスと同じクラスかで決まる（クラスの記述 `ClassValue::desc` で比べる・`ar_method_guard` と同じ）。
 # ⚠ 以前は名前の文字列で比べていたので、モジュールの中の照合が本体の `V` を通し、本体の `except E:` がモジュールの
 #   `E` を捕まえていた。組み込みのクラス（`ValueError`・enum）はどのモジュールでも同じクラスのまま。
 # 例題は examples/basics/module_class_identity.ar（gate/ のテストは examples/ を参照しない）。

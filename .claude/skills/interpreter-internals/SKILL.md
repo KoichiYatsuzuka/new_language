@@ -188,10 +188,9 @@ If a `let` parameter has a type annotation and the argument is an instance of a 
 
 ```rust
 pub struct InstanceData {
-    pub class_id: u32,   // クラスの一意 ID（宣言時に alloc_class_id() で発行）
-    pub flags:    u32,   // INST_IMMUTABLE | INST_IS_EXCEPTION | INST_IS_NEW_TYPE …
-    pub class:    Rc<ClassValue>,
-    pub fields:   Vec<Option<(Value, bool)>>,  // (値, 可変フラグ)
+    pub raw:          Box<[u64]>,   // 語 0 管理用・語 1 クラスの記述の番地・語 2 flags・語 3〜 raw フィールド（`value::instance::block`）
+    pub class:        Rc<ClassValue>,
+    pub boxed_fields: FieldSlots,   // raw レイアウトでないクラスのフィールド（値, 可変フラグ）
 }
 ```
 
@@ -205,22 +204,24 @@ pub struct InstanceData {
 | `INST_IS_NEW_TYPE` | 28 | `new_type` ラッパー |
 
 **ポインタレイアウト（外部ライブラリ向け）**:
-- Arrow コンパイル済みコード → `ptr + 0` で `class_id` 読み取り
-- 外部 C/Rust ライブラリ → `ptr + 8` をフィールド先頭として渡す（8 バイトヘッダスキップ）
+- Arrow コンパイル済みコード → 語 1（`block::CLASS_OFFSET`）でクラスの記述の番地を読む・語 2（`block::FLAGS_OFFSET`）で flags
+- 外部 C/Rust ライブラリ → `ptr + block::FIELDS_OFFSET` をフィールド先頭として渡す（`raw_bytes()`・ヘッダをスキップ）
 
 For the full raw-block / C ABI layout design, see the `c-abi-interop` skill.
 
-### ClassValue の class_id
+### ClassValue のクラスの記述（`desc: ClassPtr`）
 
-`ClassValue` も `class_id: u32` と `is_exception: bool` を持ちます。
-`alloc_class_id()` はグローバル `AtomicU32` カウンタで、クラス宣言・テンプレート実体化・
-`new_type` 宣言のたびに一意な ID を発行します。`deep_clone` 時は ID を引き継ぎます。
+クラスの同一性は `ClassValue::desc`（`value::ClassPtr` = 解放しない型の記述 `ClassDesc` への番地・object_memory_plan.md 2-1）で決まる。
+`ClassPtr::new_user` はクラス宣言・テンプレート実体化・`new_type`・enum のたびに新しい記述を作り、`ClassPtr::builtin(key)` は
+組み込みのクラスに鍵ごとに 1 つの記述を返す。`deep_clone`（非同期タスクへ送る写し）は同じ記述を持つ。
+属性の IC のセル（`ast::AttrCache`）は記述の番地を 64 で割った鍵（`ClassPtr::ic_key`）を詰め、クラスごとの表（`ClassMap`）は
+`ClassPtr` を鍵にする。以前の通し番号 `class_id`（`alloc_class_id` / `builtin_class_id`）は削除済み。
 
 ### Instantiation (`instantiate`)
 
 1. `class_val.field_defaults` の初期値を評価してフィールド Vec を構築
 2. 初期 `flags` を計算（`is_exception` → `INST_IS_EXCEPTION`、`new_type_base.is_some()` → `INST_IS_NEW_TYPE`）
-3. `InstanceData { class_id: class.class_id, flags, class, fields }` を `Rc<RefCell<...>>` で生成
+3. `InstanceData::new_empty(class, flags)`（塊にクラスの記述の番地と flags を書く）を `InstRef` で生成
 4. `__init__` を検索して実行
 5. `Value::Instance(...)` を返す
 
@@ -260,14 +261,14 @@ Violation raises `AccessError`.
 ## Exceptions (`exceptions.rs`)
 
 Built-in exception classes (60: CPython 3.12's hierarchy plus `AccessError`) are constructed by `make_error_class` (`built_in_types.rs`) from the single table `type_check::names::BUILTIN_EXCEPTIONS`, with all ancestors flattened into `bases` (`ClassValue::is_a` does not walk). They have no `__init__`: `instantiate_evaled` stores the positional arguments in `args` and CPython's `str(e)` in `message` (`exc_set_args`), and `super().__init__(..)` reaches `eval_class_method`. Internal error strings (`"KeyError: 'k'"`) become instances in `make_internal_raised_error`; `except m.Err` uses `value_is_type`.
-Built-in classes get one `class_id` per name for the whole process (`value::builtin_class_id`, ids from `BUILTIN_CLASS_ID_BASE`), although every global scope (main and each module) rebuilds them.
+Built-in classes get one class descriptor per name for the whole process (`value::ClassPtr::builtin`, `ClassPtr::is_builtin`), although every global scope (main and each module) rebuilds them.
 
 **The VM remembers the answers of `x is T` per place** (`ops/type_test.rs`, `Chunk::type_tests`, speed_plan.md 3-14). The rule stays in `value_is_type` / `instance_is_type`, which also says whether the answer is fixed (`TypeAnswer::Fixed`) or depends on what the name is bound to (`TypeAnswer::Bound`, used only while the binding is the same object). Change the rule there, and return `Bound` whenever something other than the class and the module decides; debug builds compare every remembered answer with `value_is_type`.
 
-**Runtime type tests compare classes, not names** (known_bugs.md #30). `value_is_type` (`is` / `mustbe` / `is T:` arms / compiled `is`), `vm_exc_matches` (`except T:`) and `class_is_subclass` (`isinstance`) first match by name. When the instance's **own** name matched, `names_another_class` looks the name up in the current globals (`scopes[0]` only, never local frames). If that name is bound to a different class (`same_class`: same `class_id`, or an enum member's class vs its enum), the match fails. Without the check, a module's `V` and the main program's `V` both pass.
+**Runtime type tests compare classes, not names** (known_bugs.md #30). `value_is_type` (`is` / `mustbe` / `is T:` arms / compiled `is`), `vm_exc_matches` (`except T:`) and `class_is_subclass` (`isinstance`) first match by name. When the instance's **own** name matched, `names_another_class` looks the name up in the current globals (`scopes[0]` only, never local frames). If that name is bound to a different class (`same_class`: same class descriptor `desc`, or an enum member's class vs its enum), the match fails. Without the check, a module's `V` and the main program's `V` both pass.
 - Shortcut: the lookup is skipped when the class was defined in the current globals' module (`global_module_names`), unless it is a built-in class.
 - Async workers receive the module names (`TaskEnv::module_names`) so that this shortcut stays correct.
-- `ar_method_guard` resolves its cell with the same lookup (`global_class_id`).
+- `ar_method_guard` resolves its cell with the same lookup (`global_class_desc`).
 - Templates (known_bugs.md #39): a name bound to a `TemplateClass`, written bare (`is Box`) or qualified (`is m.Box`),
   matches its instantiations. `is_instantiation_of` checks that the class has an `instance_name` and the same `name` and
   `module_name` as the template (`TemplateClassValue::module_name`).

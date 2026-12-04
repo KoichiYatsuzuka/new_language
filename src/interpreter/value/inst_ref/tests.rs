@@ -1,9 +1,9 @@
 use super::*;
-use crate::interpreter::value::{alloc_class_id, ClassValue, INST_IMMUTABLE};
+use crate::interpreter::value::{ClassPtr, ClassValue, INST_IMMUTABLE};
 
 /// テスト用の空のインスタンス（フィールドなしの合成クラス）。
 fn empty_instance() -> InstRef {
-    let class = Rc::new(ClassValue::synthetic("Probe", alloc_class_id()));
+    let class = Rc::new(ClassValue::synthetic("Probe", ClassPtr::new_user("Probe")));
     InstRef::new(InstanceData::new_empty(class, 0))
 }
 

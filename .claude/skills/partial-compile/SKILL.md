@@ -10,7 +10,7 @@ This produces two files next to the source:
 
 | Output file | Contents |
 |-------------|----------|
-| `{stem}.arc` | Compiled module: binary header + embedded source text, optionally with a native shared library embedded (v3 format; v1 is still read) |
+| `{stem}.arc` | Compiled module: binary header + embedded source text, optionally with a native shared library embedded (v4 format; a v1 / v3 file with a DLL is refused — older object layout) |
 | `{stem}.ars` | Type stub: function/class/trait signatures with `...` bodies (used by the VS Code extension and the static type checker) |
 
 ## Canonical demo
@@ -69,7 +69,7 @@ This section describes the partial compile subsystem (`src/partial_compiler/`) i
 
 There is a single native backend, with a source-only fallback:
 
-1. **clang** — emits LLVM IR text, then shells out to `clang -O3 -shared` → v3 `.arc` (DLL embedded)
+1. **clang** — emits LLVM IR text, then shells out to `clang -O3 -shared` → v4 `.arc` (DLL embedded)
 2. **Source-only** — writes a v0 `.arc` (no native code) with a warning
 
 (An inkwell/JIT backend existed behind `feature = "llvm"`; it was removed — building it
@@ -123,7 +123,8 @@ for each fn:
 [dll_len]  dll_bytes: raw shared-library bytes
 ```
 
-Still read (written by arrows before known_bugs.md #29); no longer written.
+Written by arrows before known_bugs.md #29; no longer written. Its DLL is refused now (object layout 0, see version 4);
+a v0 file (source only) is still read.
 
 ### Version 3 — DLL embedded, with the callback-table size
 
@@ -142,6 +143,27 @@ VS Code extension alike). The table only grows at the end, so before #29 an olde
 called past its table and crashed (0xC0000005). ⚠ When you add a callback field, bump
 `CALLBACK_TABLE_LEN` — a compile-time `assert!` in `native_api/mod.rs` stops the build otherwise.
 Exes before v3 refuse v3 files (`unsupported .arc version 3`) instead of crashing.
+No longer written; a v3 DLL is refused now (object layout 0, see version 4).
+
+### Version 4 — DLL embedded, with the callback-table size and the object layout
+
+v3 plus the **object layout** the generated code assumes (`arc_format::OBJECT_LAYOUT`, object_memory_plan.md 2-1),
+right after `n_callbacks`:
+
+```
+... (v0 header, version 4) ...
+[4 bytes]  n_callbacks   : u32 LE
+[4 bytes]  object_layout : u32 LE
+... (v1 from n_fns on) ...
+```
+
+The generated code reads and writes instance blocks by address (`interpreter::value::instance::block`: word 0 the
+management word, word 1 the class descriptor address `ClassPtr::addr`, word 2 the flags, fields from word 3), so a DLL
+built for another layout would read the wrong words. `arc_format::parse` refuses a file whose layout differs
+("compiled by an older / a newer arrow (its native code uses object layout N …); recompile it with `arrow --compile`")
+and treats a v1 / v3 DLL as layout 0. ⚠ When you change an object layout, bump `OBJECT_LAYOUT` and recompile the
+committed `.arc` files (`gate_fresh_arc.ps1 -Keep`, then the examples). `gate/ffi/native_older_arc_error.ar` /
+`native_newer_arc_error.ar` (and `examples/interop/older_arc_error.ar` / `newer_arc_error.ar`) are the refusals.
 
 ⚠ **Version 2 is skipped** and still refused: a v2 format carrying LLVM bitcode existed for the removed inkwell
 JIT backend (dropped in `a8035d95`), so a leftover file must not be misread as the new layout.
@@ -156,7 +178,7 @@ Entry point called by `main.rs` when `--compile` is given.
 
 1. **Stub** — always runs first: calls `stub_gen::generate_stub(stmts)` and writes `{stem}.ars`.
 2. **Native** — calls `compile_native(stmts)`: `llvm_codegen::generate_llvm_module(stmts)` → `clang` → `NativePayload::Dll`
-3. **Write** — calls `write_tlc_native(…)` (v3) or `write_tlc_v0` (source-only) depending on outcome.
+3. **Write** — calls `write_tlc_native(…)` (v4) or `write_tlc_v0` (source-only) depending on outcome.
 4. Returns `(hvc_path, hvs_path)`.
 
 ### `load_tlc(path)`
@@ -164,7 +186,7 @@ Entry point called by `main.rs` when `--compile` is given.
 Called by the parser/importer when a `.arc` file is found.
 
 1. Reads and parses binary data via `parse_tlc`.
-2. If v1 or v3: inserts `(exports, NativePayload)` into `NATIVE_CACHE`.
+2. If it carries a DLL (v4 with this layout): inserts `(exports, NativePayload)` into `NATIVE_CACHE`.
 3. Returns `(module_name, source_text)` — the source is then parsed and type-checked normally.
 
 ### Thread-local cache
@@ -381,7 +403,8 @@ from `blk_ok`, which `generate_llvm_module` re-generates around) if the body nee
 
 Call sites (`emit_blk_method_call`): receiver and class args must be locals or `local.attr`; numeric args must be
 `numeric_leaf`. The code fetches each block (remembered `%_ip_x` / `%_apN`), then checks: non-null; all init bits set;
-for `mut self` the IMMUTABLE bit clear; for a guarded receiver the head's `class_id` equals the guard cell (the desc
+for `mut self` the IMMUTABLE bit clear (init / IMMUTABLE are read from the flags word, `block::FLAGS_OFFSET`); for a guarded
+receiver the block's class word (`block::CLASS_OFFSET`, the `ClassPtr` address) equals the guard cell (the desc
 match alone cannot tell the main program's `V` from a module's `V` with the same fields); if a flattened non-receiver
 arg is a `mut` value, no `__copy__` class exists (`CB_COPY_HOOKS`). Pass → `call @X_blk`; fail → the normal path
 (`gen_method_call_expr`), which first fills the IC cells of null nested blocks and the empty guard cell so later

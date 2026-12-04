@@ -1,9 +1,9 @@
 use super::*;
 
-/// 生成コードが出すのと同じ手順の読み出し（8-3 の IR はこの順）: 先頭の語の初期化の印を見て、立っていれば
+/// 生成コードが出すのと同じ手順の読み出し（8-3 の IR はこの順）: flags の語（`block::FLAGS_WORD`）の初期化の印を見て、立っていれば
 /// 塊の先頭から `info` の位置を幅どおりに読む。立っていなければ `None`（生成コードは今までのコールバックへ回す）。
 fn direct_read(blk: *const u64, idx: usize, info: u64) -> Option<Value> {
-    let head = unsafe { *blk };
+    let head = unsafe { *blk.add(block::FLAGS_WORD) };
     if head & block::init_bit(idx) == 0 {
         return None;
     }
@@ -31,7 +31,7 @@ fn direct_read(blk: *const u64, idx: usize, info: u64) -> Option<Value> {
 /// 同じく書き込み: 不変の印が立っているか `mut` のフィールドでなければ書かない（`false`・今までのコールバックへ）。
 /// 書いたら初期化の印を立てる。`int` の値を `float` のフィールドへ書くときは変換する。
 fn direct_write(blk: *mut u64, idx: usize, info: u64, val: &Value) -> bool {
-    let head = unsafe { *blk };
+    let head = unsafe { *blk.add(block::FLAGS_WORD) };
     if head & block::IMMUTABLE != 0 || info & (1 << 20) == 0 {
         return false;
     }
@@ -52,7 +52,7 @@ fn direct_write(blk: *mut u64, idx: usize, info: u64, val: &Value) -> bool {
         (10, Value::Int(n)) => wr!(f64, *n as f64),
         _ => return false,
     }
-    unsafe { *blk = head | block::init_bit(idx) };
+    unsafe { *blk.add(block::FLAGS_WORD) = head | block::init_bit(idx) };
     true
 }
 
@@ -76,7 +76,7 @@ fn all_widths_class() -> Rc<ClassValue> {
         field_count: own.len(),
         field_mutability_vec: vec![true; own.len()],
         raw_layout: RawLayout::for_class(true, &own, own.len()).map(Rc::new),
-        ..ClassValue::synthetic("AllWidths", alloc_class_id())
+        ..ClassValue::synthetic("AllWidths", ClassPtr::new_user("AllWidths"))
     })
 }
 

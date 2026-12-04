@@ -272,11 +272,11 @@ impl Interpreter {
                 h.write_u8(Tag::Protocol as u8);
                 h.write(s.as_bytes());
             }
-            // ⚠ `values_eq` が `class_id` で比べる（`Rc::ptr_eq` は async の deep-clone で
-            //   壊れる）ので、こちらも `class_id`。ポインタにすると規則がずれる。
+            // ⚠ `values_eq` がクラスの記述で比べる（`Rc::ptr_eq` は async の deep-clone で
+            //   壊れる）ので、こちらも記述。`ClassValue` の番地にすると規則がずれる。
             Value::Class(c) => {
                 h.write_u8(Tag::Class as u8);
-                h.write_u32(c.class_id);
+                h.write_u64(c.desc.addr() as u64);
             }
 
             // ── 順序ありの複合（位置依存）────────────────────────────────────

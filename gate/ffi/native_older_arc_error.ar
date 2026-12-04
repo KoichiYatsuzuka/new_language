@@ -1,0 +1,12 @@
+# native_older_arc_error.ar — オブジェクトの並びを変える前の arrow でコンパイルした `.arc` を読むと誤りになる（負例・
+# object_memory_plan.md 2-1・D-9）
+#
+# 生成コードはインスタンスの先頭の塊を番地で読み書きするので、並びの違う arrow が作った DLL を呼ぶと別の語を読む。
+# `.arc` の version 4 は並びの版（`arc_format::OBJECT_LAYOUT`）を持ち、読み取りがこの arrow の版と違えば import の誤りにする
+# （何も実行しない）。version 1 / 3 の DLL は版 0（並びを変える前）として誤りにする。VS Code 拡張も同じ読み取りなので同じ誤りを出す。
+# `older_arc/older.arc` は `fn twice` を並びの版 0 の arrow（`c0f3e88d`）で `--compile` した version 3 の `.arc`（元の `.ar` は
+# 置かない: 隣に `.ar` があると埋め込みソースと照らして `.ar` を使うことがある）。⚠ 作り直すと誤りにならなくなる。
+
+import older_arc.older as o   # expect: parse - "compiled by an older arrow"
+
+print("unreachable:", o.twice(21))

@@ -23,7 +23,7 @@ impl<'a> GenCtx<'a> {
     /// 何も起こさない）のとき。出すコード:
     /// 1. 受け手と引数の番地を取る（覚えた番地 `%_ip_x` / `%_apN`・8-5 / 7-13）
     /// 2. 番地ごとに: 空でない・全フィールドの初期化の印が立っている・`mut self` なら不変の印が立っていない。ガード付きの
-    ///    受け手は塊の `class_id` がガードのセル（名前で引いたクラスの番号・0 はまだ）と同じ（番地を返すコールバックの表の
+    ///    受け手は塊の語 1（クラスの記述の番地）がガードのセル（名前で引いたクラスの記述の番地・0 はまだ）と同じ（番地を返すコールバックの表の
     ///    照合は名前と並びだけで、本体とモジュールの同じ名前・同じ並びのクラスを区別しない）
     /// 3. 平たくして渡す引数（受け手を除く）が `mut` の値なら、`__copy__` を持つクラスが無い（`let` で受ける写しが呼ぶ）
     /// 4. そろえば平たくするフィールドを読み（呼んだときの写し）、`@X_blk` を呼ぶ。外れたら今までの呼び出し
@@ -125,8 +125,9 @@ impl<'a> GenCtx<'a> {
             let n_fields = self.raw_classes.get(c).map_or(0, |rc| rc.layout.fields.len());
             let init = (0..n_fields).fold(0u64, |m, k| m | block::init_bit(k));
             let mask = if matches!(want, BlkOp::Ptr(_)) { init | block::IMMUTABLE } else { init };
+            let flp = self.block_flags_ptr(p);
             let head = self.fresh_reg();
-            self.ec(&format!("{head} = load i64, ptr {p}, align 8"));
+            self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
             let masked = self.fresh_reg();
             // LLVM の整数の定数は符号つきの 10 進で書く
             self.ec(&format!("{masked} = and i64 {head}, {}", mask as i64));
@@ -134,8 +135,8 @@ impl<'a> GenCtx<'a> {
             self.ec(&format!("{ok} = icmp eq i64 {masked}, {}", init as i64));
             if let (0, Some(cell)) = (i, &guard_cell) {
                 let cell_ref = cell.trim_start_matches("ptr ").to_string();
-                let cid = self.fresh_reg();
-                self.ec(&format!("{cid} = and i64 {head}, {}", block::CLASS_ID_MASK as i64));
+                // 塊の語 1（クラスの記述の番地）をガードのセル（名前で引いたクラスの記述の番地）と比べる（2-1）
+                let cid = self.load_block_class(p);
                 let want_id = self.fresh_reg();
                 self.ec(&format!("{want_id} = load atomic i64, ptr {cell_ref} monotonic, align 8"));
                 let same = self.fresh_reg();

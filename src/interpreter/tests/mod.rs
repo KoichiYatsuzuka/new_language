@@ -229,11 +229,11 @@ mod modules;
 mod a_axis_invariants {
     use crate::interpreter::Interpreter;
 
-    /// 大域を作り直しても（メインと各モジュールの大域）、組み込みのクラスは同じ `class_id`（known_bugs.md #30）。
-    /// ⚠ 型の照合はクラスを `class_id` で比べるので、ずれるとモジュールの中で出た `ValueError` を本体の
+    /// 大域を作り直しても（メインと各モジュールの大域）、組み込みのクラスは同じクラスの記述（known_bugs.md #30）。
+    /// ⚠ 型の照合はクラスを記述（`ClassValue::desc`）で比べるので、ずれるとモジュールの中で出た `ValueError` を本体の
     ///   `e is ValueError` が偽にする。
     #[test]
-    fn builtin_classes_keep_their_class_id_across_global_scopes() {
+    fn builtin_classes_keep_their_class_desc_across_global_scopes() {
         let a = Interpreter::builtin_global_scope(&crate::interpreter::Value::None);
         let b = Interpreter::builtin_global_scope(&crate::interpreter::Value::None);
         let mut classes = 0;
@@ -242,7 +242,8 @@ mod a_axis_invariants {
                 let Some(crate::interpreter::Value::Class(cb)) = b.get(name.as_str()).map(|v| v.get_value()) else {
                     panic!("'{name}' is a class in one scope only");
                 };
-                assert_eq!(ca.class_id, cb.class_id, "'{name}' got another class_id in a new global scope");
+                assert_eq!(ca.desc, cb.desc, "'{name}' got another class desc in a new global scope");
+                assert!(ca.desc.is_builtin(), "'{name}' is a built-in class");
                 classes += 1;
             }
         }

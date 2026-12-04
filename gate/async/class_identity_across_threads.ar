@@ -8,8 +8,8 @@
 #     同一スレッド : True
 #     async タスク : False        ← 修正前
 #
-# ⇒ `class_id`（`alloc_class_id()` が発行する一意 ID）で比べる。`deep_clone` が
-#   そのまま引き継ぐので複製を跨いで安定する。
+# ⇒ クラスの型の記述（`ClassPtr`・解放しない・object_memory_plan.md 2-1。以前は通し番号の class_id〔削除済み〕）で比べる。
+#   `deep_clone` がそのまま引き継ぐので複製を跨いで安定する。
 # ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/async/class_identity_across_threads.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output

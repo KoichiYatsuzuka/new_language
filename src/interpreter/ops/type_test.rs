@@ -63,6 +63,8 @@ impl TypeTest {
     const WAYS: usize = 4;
     const YES: u32 = 1;
     const BOUND: u32 = 2;
+    /// 覚えた値のうち答えの bit（記述の番地の下位 6 bit・いつも 0）。
+    const CODE_MASK: u64 = 63;
 
     /// まだ何も覚えていない 1 つ。
     pub fn new(name: u32, negated: bool) -> Self {
@@ -77,17 +79,20 @@ impl TypeTest {
         }
     }
 
-    /// クラス `class_id` の答え（`YES` / `BOUND` の組）。覚えていなければ `None`。
+    /// クラス `desc` の答え（`YES` / `BOUND` の組）。覚えていなければ `None`。
+    /// 覚えた値は「記述の番地 | 答え」（記述は 64 バイト境界なので、下位 6 bit に答えを詰められる・object_memory_plan.md 2-1）。
     #[inline(always)]
-    fn class_code(&self, class_id: u32) -> Option<u32> {
-        self.classes.iter().map(Cell::get).find(|c| (c >> 32) as u32 == class_id).map(|c| c as u32)
+    fn class_code(&self, desc: crate::interpreter::ClassPtr) -> Option<u32> {
+        let addr = desc.addr() as u64;
+        self.classes.iter().map(Cell::get).find(|c| c & !Self::CODE_MASK == addr).map(|c| (c & Self::CODE_MASK) as u32)
     }
 
-    /// クラス `class_id` の答えを覚える（同じクラス → 空き → 番号で決まる 1 つ、の順に場所を選ぶ）。
-    fn remember_class(&self, class_id: u32, code: u32) {
-        let holder = |id: u32| self.classes.iter().find(|c| (c.get() >> 32) as u32 == id);
-        let place = holder(class_id).or_else(|| holder(0)).unwrap_or(&self.classes[class_id as usize % Self::WAYS]);
-        place.set((class_id as u64) << 32 | code as u64);
+    /// クラス `desc` の答えを覚える（同じクラス → 空き → 番地で決まる 1 つ、の順に場所を選ぶ）。
+    fn remember_class(&self, desc: crate::interpreter::ClassPtr, code: u32) {
+        let addr = desc.addr() as u64;
+        let holder = |a: u64| self.classes.iter().find(|c| c.get() & !Self::CODE_MASK == a);
+        let place = holder(addr).or_else(|| holder(0)).unwrap_or(&self.classes[(addr >> 6) as usize % Self::WAYS]);
+        place.set(addr | code as u64);
     }
 
     /// 全部忘れる。
@@ -144,7 +149,7 @@ impl Interpreter {
     #[inline(always)]
     fn known_answer(&self, t: &TypeTest, v: &Value) -> Option<bool> {
         if let Value::Instance(inst) = v {
-            let code = t.class_code(inst.try_borrow().ok()?.class.class_id)?;
+            let code = t.class_code(inst.try_borrow().ok()?.class.desc)?;
             if code & TypeTest::BOUND != 0 && !self.binding_holds(t) {
                 return None;
             }
@@ -212,7 +217,7 @@ impl Interpreter {
             }
             return answer;
         };
-        let id = inst.borrow().class.class_id;
+        let desc = inst.borrow().class.desc;
         let (answer, bound) = match self.instance_is_type(inst, name) {
             TypeAnswer::Fixed(answer) => (answer, 0),
             TypeAnswer::Bound(answer) => {
@@ -225,7 +230,7 @@ impl Interpreter {
                 (answer, TypeTest::BOUND)
             }
         };
-        t.remember_class(id, bound | if answer { TypeTest::YES } else { 0 });
+        t.remember_class(desc, bound | if answer { TypeTest::YES } else { 0 });
         answer
     }
 }

@@ -1056,7 +1056,7 @@ impl Interpreter {
 
     /// クラス `c` が `base` 自身か、その派生か（`isinstance` / `issubclass` の**唯一の**判定・タスク 2-1 / 2-4）。
     ///
-    /// 同じクラスは `class_id` で見る。派生は祖先の名前（`bases`）で見る。モジュールで定義した基底は
+    /// 同じクラスはクラスの記述（`ClassValue::desc`）で見る。派生は祖先の名前（`bases`）で見る。モジュールで定義した基底は
     /// 修飾名（`zoo.Animal`）で載っている（`exec_class_def`）ので、別のモジュールの同名クラスと取り違えない。
     /// ⚠ メインのクラス・組み込みの例外（`ValueError` など）は素の名前。`Exception` はすべての例外の基底
     ///   （`ClassValue::is_a`・10-19）。
@@ -1551,7 +1551,7 @@ impl Interpreter {
             .get_or_insert_with(|| {
                 std::rc::Rc::new(ClassValue {
                     builtin: crate::interpreter::BuiltinClass::Object,
-                    ..ClassValue::synthetic("object", crate::interpreter::value::alloc_class_id())
+                    ..ClassValue::synthetic("object", crate::interpreter::value::ClassPtr::new_user("object"))
                 })
             })
             .clone()
@@ -1574,7 +1574,7 @@ impl Interpreter {
         slot.get_or_insert_with(|| {
             let class = std::rc::Rc::new(ClassValue {
                 builtin: kind,
-                ..ClassValue::synthetic(class_name, crate::interpreter::value::alloc_class_id())
+                ..ClassValue::synthetic(class_name, crate::interpreter::value::ClassPtr::new_user(class_name))
             });
             let inst = crate::interpreter::InstanceData::new_empty(class, 0);
             Value::Instance(InstRef::new(inst))

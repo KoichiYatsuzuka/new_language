@@ -16,7 +16,7 @@ fn loop_direct_call(n: int) -> int:
 fn loop_function_param(f: function{let x:int}->int, n: int) -> int:
     ...
 
-class Item->Item:
+class Item:
     mut v: int
     fn __init__(mut self, v: int) -> None:
         ...

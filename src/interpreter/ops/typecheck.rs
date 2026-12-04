@@ -474,7 +474,7 @@ impl Interpreter {
                 // 名前空間を通した型名（`cp.Person`）
                 type_name.contains('.')
                     && self.dotted_class(type_name).is_some_and(|cls| {
-                        std::rc::Rc::ptr_eq(&cls, &o.class) || cls.class_id == o.class.class_id
+                        std::rc::Rc::ptr_eq(&cls, &o.class) || cls.desc == o.class.desc
                     })
             }
             _ => false,
@@ -542,7 +542,7 @@ impl Interpreter {
     /// `class` が今の大域のモジュールで定義した（組み込みでない）クラスか。
     fn defined_here(&self, class: &crate::interpreter::ClassValue) -> bool {
         let here = self.global_module_names.get(self.cur_globals as usize).and_then(|n| n.as_deref());
-        class.module_name.as_deref() == here && !crate::interpreter::value::is_builtin_class_id(class.class_id)
+        class.module_name.as_deref() == here && !class.desc.is_builtin()
     }
 
     /// 裸の名前 `name` を今の大域で引くと、`class` とは別のクラスか（known_bugs.md #30）。
@@ -590,22 +590,22 @@ impl Interpreter {
             && class.module_name.as_deref() == tmpl.module_name.as_deref()
     }
 
-    /// 今の大域（`scopes[0]`）で `name` に束縛されたクラスの `class_id`（クラスでなければ `None`）。
+    /// 今の大域（`scopes[0]`）で `name` に束縛されたクラスの記述（クラスでなければ `None`）。
     /// コンパイル済みコードのガード（`ar_method_guard`）が使う。⚠ ローカルの枠は見ない（`names_another_class` と同じ理由）。
-    pub(crate) fn global_class_id(&self, name: &str) -> Option<u32> {
+    pub(crate) fn global_class_desc(&self, name: &str) -> Option<crate::interpreter::ClassPtr> {
         self.scopes[0].get(name).and_then(|var| {
             var.with_value(|v| match v {
-                Value::Class(cls) => Some(cls.class_id),
+                Value::Class(cls) => Some(cls.desc),
                 _ => None,
             })
         })
     }
 
-    /// `class` が、名前で引いたクラス `target` と同じクラスか: `class_id` が同じか、`class` が enum のメンバーの
-    /// クラスで `target` がその enum（`build_enum_classes` はメンバーごとに別のクラスを作るので `class_id` が違う。
+    /// `class` が、名前で引いたクラス `target` と同じクラスか: クラスの記述が同じか、`class` が enum のメンバーの
+    /// クラスで `target` がその enum（`build_enum_classes` はメンバーごとに別のクラスを作るので記述が違う。
     /// 同じモジュールの同じ名前の enum かで見る）。
     pub(crate) fn same_class(class: &crate::interpreter::ClassValue, target: &crate::interpreter::ClassValue) -> bool {
-        target.class_id == class.class_id
+        target.desc == class.desc
             || class.enum_of.as_ref().is_some_and(|e| {
                 target.enum_of.is_none() && &target.name == e && target.module_name == class.module_name
             })

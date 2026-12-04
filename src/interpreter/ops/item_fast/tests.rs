@@ -40,10 +40,10 @@ fn values() -> Vec<Value> {
 /// （演算子のメソッドなし・あり）・enum のメンバー（同じ enum の同じ値・違う値、違う enum）。
 #[test]
 fn eq_fast_agrees_with_the_entry() {
-    use crate::interpreter::value::alloc_class_id;
+    use crate::interpreter::value::ClassPtr;
     let mut interp = Interpreter::new();
     let instance = |class: &Rc<ClassValue>| Value::Instance(crate::interpreter::InstRef::new(crate::interpreter::InstanceData::new_empty(class.clone(), 0)));
-    let plain_class = Rc::new(ClassValue::synthetic("Plain", alloc_class_id()));
+    let plain_class = Rc::new(ClassValue::synthetic("Plain", ClassPtr::new_user("Plain")));
     let mut all = values();
     all.extend([instance(&plain_class), instance(&plain_class)]);
     all.push(Value::Set(Rc::new(RefCell::new(vec![Value::Int(1)].into()))));
