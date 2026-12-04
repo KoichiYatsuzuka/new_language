@@ -10,7 +10,7 @@ fn list_clone_shares_the_items() {
     assert_eq!(a.strong_count(), 2);
     assert!(ListRef::ptr_eq(&a, &b));
     assert_eq!(a.addr(), b.addr());
-    b.borrow_mut().push(Value::Int(2)).unwrap();
+    b.borrow_mut().push(Value::Int(2));
     assert_eq!(a.borrow().len(), 2);
     drop(b);
     assert_eq!(a.strong_count(), 1);

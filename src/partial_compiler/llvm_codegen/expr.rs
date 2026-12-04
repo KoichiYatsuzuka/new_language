@@ -292,7 +292,7 @@ impl<'a> GenCtx<'a> {
                 }
             }
 
-            Expr::List(items) | Expr::Tuple(items) | Expr::Set(items) => {
+            Expr::List(items, _) | Expr::Tuple(items) | Expr::Set(items) => {
                 // ⚠ `*other` は `expr_eligible` が弾いているのでここには来ない。来たら黙って落とさず panic させる
                 let items: Vec<&Expr> = items
                     .iter()
@@ -302,7 +302,7 @@ impl<'a> GenCtx<'a> {
                     })
                     .collect();
                 let kind = match expr {
-                    Expr::List(_) => 0,
+                    Expr::List(..) => 0,
                     Expr::Tuple(_) => 1,
                     _ => 2,
                 };

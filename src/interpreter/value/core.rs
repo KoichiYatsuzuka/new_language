@@ -403,8 +403,9 @@ impl Value {
             Value::None => Value::None,
             Value::Undefined => Value::Undefined,
             Value::List(rc) => {
-                let v = rc.borrow().iter().map(|x| x.deep_clone()).collect::<Vec<Value>>();
-                Value::List(crate::interpreter::ListRef::new(v))
+                // 並びの種類を保つ（数の並びは数を写すだけ・2-4 の ②）
+                let v = rc.borrow().map_copy(|x| x.deep_clone());
+                Value::List(crate::interpreter::ListRef::from_data(v))
             }
             Value::FrozenList { state, layout } => {
                 let old = state.borrow();

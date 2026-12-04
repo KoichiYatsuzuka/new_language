@@ -511,9 +511,7 @@ pub(super) extern "C" fn ar_list_push(list_h: i64, item_h: i64, fresh: i32) {
         Some(items) if !interp_ptr.is_null() => {
             let item = arg_value(&item_h, 0, fresh);
             let copied = unsafe { &*interp_ptr }.copy_for_store(item);
-            if let Err(e) = items.borrow_mut().push(copied) {
-                set_argument_error(e);
-            }
+            items.borrow_mut().push(copied);
         }
         _ => {
             call_method_common(list_h, "append", &item_h, 1, Some(u32::MAX), None, fresh);

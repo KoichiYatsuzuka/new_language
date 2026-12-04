@@ -158,7 +158,7 @@ fn iter_begin_pushes_every_element_and_returns_the_handle_run() {
     assert!(matches!(clone_value_at(run[4]), Value::Str(ref s) if &**s == "s"));
     assert!(matches!(clone_value_at(run[5]), Value::List(ref l) if crate::interpreter::ListRef::ptr_eq(l, &inner)), "the element itself");
     // 後でリストを変えても並びの値は変わらない（入口で要素の参照を足してある）
-    items.borrow_mut().replace_all(Vec::new()).unwrap();
+    items.borrow_mut().replace_all(Vec::new());
     assert!(matches!(clone_value_at(run[4]), Value::Str(ref s) if &**s == "s"));
     // 並びを field 84 で進めない
     assert_eq!(ar_iter_next_at(it, -1), TL_STOP_ITER);
@@ -913,7 +913,7 @@ fn number_callbacks_take_only_values_of_the_static_type() {
     let mut out = [7i64; 2];
     let it = ar_iter_begin_num(lh, 1, out.as_mut_ptr());
     assert!(it <= -2);
-    items.borrow_mut().replace_all(Vec::new()).unwrap();
+    items.borrow_mut().replace_all(Vec::new());
     let run: Vec<f64> = unsafe { std::slice::from_raw_parts(out[0] as *const f64, out[1] as usize) }.to_vec();
     assert_eq!(run, [1.0, 2.0]);
     ar_iter_drop(it);

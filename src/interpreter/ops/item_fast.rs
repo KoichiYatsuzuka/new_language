@@ -172,7 +172,14 @@ pub(crate) fn num_item_ptr(obj: &Value, key: KeyRef<'_>, float: bool) -> Option<
         (Value::List(items), KeyRef::Int(i)) => {
             let mut items = items.try_borrow_mut().ok()?;
             let at = items.index_of(i)?;
-            payload(items.values_mut()?.get_mut(at)?, float)
+            // 数の並び（2-4 の ②）でも `Value` の並びでも、種類どおりの数の番地（格納の入口の数え方は `payload` と同じ）
+            let p = items.num_slot_ptr(at, float)?;
+            crate::interpreter::copy_stats::record(
+                crate::interpreter::copy_stats::CopyKind::Store,
+                &if float { Value::Float(0.0) } else { Value::Int(0) },
+                true,
+            );
+            Some(p)
         }
         (Value::Dict(d), key) => {
             let mut d = d.try_borrow_mut().ok()?;

@@ -192,10 +192,7 @@ pub(super) extern "C" fn ar_set_cell(cell_h: i64, val_h: i64) {
     if let Some(list_rc) = maybe_list {
         let mut cell = list_rc.borrow_mut();
         if !cell.is_empty() {
-            // 箱にしたセルは `Value` の並び（どの値も入る）なので、入らないことは無い。入らなければ誤りを積む（黙って捨てない）
-            if let Err(e) = cell.set(0, val) {
-                set_argument_error(e);
-            }
+            cell.set(0, val);
         }
     }
 }

@@ -82,7 +82,7 @@ impl TypeChecker {
             //      let xs: list[str]   = [1, "s"]   # 通っていた
             //      let xs: list[float] = [1, "s"]   # 通っていた
             //    ⇒ 混在は `Union` へ合成する（`join_elem_types`）。
-            Expr::List(elems) => {
+            Expr::List(elems, elem_kind) => {
                 if elems.is_empty() {
                     // ⚠⚠ 空リテラルの要素型は **`Never`（⊥）**（D-11・タスク 4.1）。
                     //    `Never` はあらゆる型へアップキャストできるので
@@ -93,7 +93,12 @@ impl TypeChecker {
                     InferredType::ListOf(Box::new(InferredType::Never))
                 } else {
                     let types = self.seq_entry_elem_types(elems);
-                    InferredType::ListOf(Box::new(self.join_elem_types(types)))
+                    let t = InferredType::ListOf(Box::new(self.join_elem_types(types)));
+                    // 作る並びの種類（2-4 の ②）。⚠ 受ける所の型で決めた種類（`note_list_kind`）は上書きしない
+                    if elem_kind.get() == crate::ast::ListElemKind::Val {
+                        elem_kind.set(list_elem_kind(&t));
+                    }
+                    t
                 }
             }
             Expr::Set(elems) => {
@@ -514,6 +519,7 @@ impl TypeChecker {
                 body,
                 return_type,
                 comprehension,
+                elem_kind,
             } => {
                 let iter_ty = self.infer(iter);
                 // ⚠ 反復できない型を弾く（タスク 7.1・検体 `K3`）。文と同じ検査を通す。
@@ -583,10 +589,16 @@ impl TypeChecker {
                     }
                 });
                 // 内包表記の型は要素の式の型から（known_bugs.md の #15・`Expr::ForExpr` の `comprehension`）
-                if *comprehension && !yields.is_empty() {
-                    return InferredType::ListOf(Box::new(self.join_elem_types(yields)));
+                let t = if *comprehension && !yields.is_empty() {
+                    InferredType::ListOf(Box::new(self.join_elem_types(yields)))
+                } else {
+                    Self::ann_or_unresolved(return_type)
+                };
+                // 作る並びの種類（2-4 の ②・`Expr::List` と同じ）
+                if elem_kind.get() == crate::ast::ListElemKind::Val {
+                    elem_kind.set(list_elem_kind(&t));
                 }
-                Self::ann_or_unresolved(return_type)
+                t
             }
             Expr::WhileExpr {
                 cond,
@@ -663,6 +675,42 @@ impl TypeChecker {
     }
 }
 
+/// 静的な型が `list[float]` / `list[int]` なら、その `list` の並びの種類（object_memory_plan.md D-16・2-4 の ②）。ほかは `Val`。
+///
+/// 例: `list_elem_kind(&InferredType::ListOf(Box::new(InferredType::Float))) == ListElemKind::F64`
+pub(crate) fn list_elem_kind(ty: &InferredType) -> crate::ast::ListElemKind {
+    use crate::ast::ListElemKind;
+    match ty {
+        InferredType::ListOf(e) => match **e {
+            InferredType::Float => ListElemKind::F64,
+            InferredType::Int => ListElemKind::I64,
+            _ => ListElemKind::Val,
+        },
+        _ => ListElemKind::Val,
+    }
+}
+
+/// `expr` がリストのリテラルか内包なら、それを受ける所の静的な型 `expected`（宣言・代入・戻り値・引数の型）から、作る並びの種類を
+/// 書く（入れ子のリテラルにも・2-4 の ②）。空の `[]` は自分の型（`list[Never]`）では決まらないので、ここで決まる。
+/// ⚠ 受ける型が `list` でなければ何もしない。⚠ 並びの種類は値の意味を変えない（`ListData`）ので、外れても遅いだけ。
+///
+/// 例: `let xs: list[float] = []` の `[]` は `f64` の並びで作る。
+pub(crate) fn note_list_kind(expr: &Expr, expected: &InferredType) {
+    let InferredType::ListOf(elem) = expected else { return };
+    let kind = list_elem_kind(expected);
+    match expr {
+        Expr::List(items, cell) => {
+            cell.set(kind);
+            for it in items {
+                if let crate::ast::SeqEntry::Item(e) = it {
+                    note_list_kind(e, elem);
+                }
+            }
+        }
+        Expr::ForExpr { elem_kind, .. } => elem_kind.set(kind),
+        _ => {}
+    }
+}
 /// 式の種類名（#16 段階 D の診断用）。`Unresolved` を生んだ式の分布を取るために使う。
 fn expr_kind_name(e: &Expr) -> &'static str {
     match e {

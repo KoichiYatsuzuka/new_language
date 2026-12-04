@@ -637,17 +637,24 @@ impl Compiler {
                 self.compile_slice_parts([begin, end, step])?;
                 self.emit(Op::BuildSlice);
             }
-            Expr::List(items) => {
+            Expr::List(items, elem_kind) => {
                 // 展開が無ければ従来どおり 1 命令（**バイトコードを変えない**）。
                 if items.iter().any(|e| e.is_spread()) {
                     self.compile_seq_spread(items)?;
                     self.emit(Op::SeqFinish(0));
+                } else if items.is_empty() && elem_kind.get() != crate::ast::ListElemKind::Val {
+                    // 型の付いた空の `[]`（`mut xs: list[float] = []`・2-4 の ②）
+                    self.emit(Op::BuildEmptyListOf(elem_kind.get() as u8));
                 } else {
                     let n = u16::try_from(items.len()).ok()?;
                     for it in items {
                         self.compile_expr(it.expr())?;
                     }
                     self.emit(Op::BuildList(n));
+                }
+                // 型検査が決めた並びの種類（`list[float]` は `f64` の並び・2-4 の ②）
+                if !items.is_empty() && elem_kind.get() != crate::ast::ListElemKind::Val {
+                    self.emit(Op::PackList(elem_kind.get() as u8));
                 }
             }
             Expr::Tuple(items) => {
@@ -734,9 +741,9 @@ impl Compiler {
                 self.compile_match_expr(subject, arms, pending, ann)?
             }
             // `comprehension` は型検査だけが見る（実行は `return_type` の `list[Any]` のまま）
-            Expr::ForExpr { targets, mut_targets, iter, body, return_type, comprehension: _ } => {
+            Expr::ForExpr { targets, mut_targets, iter, body, return_type, comprehension: _, elem_kind } => {
                 let ann = self.add_return_type(return_type);
-                self.compile_for_expr(targets, *mut_targets, iter, body, ann)?
+                self.compile_for_expr(targets, *mut_targets, iter, body, ann, elem_kind.get())?
             }
             Expr::WhileExpr { cond, body, return_type } => {
                 let ann = self.add_return_type(return_type);

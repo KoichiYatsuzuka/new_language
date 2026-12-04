@@ -704,7 +704,7 @@ impl TypeChecker {
             _ => return,
         };
         let elems = match value {
-            Expr::List(es) | Expr::Set(es) => es,
+            Expr::List(es, _) | Expr::Set(es) => es,
             _ => return,
         };
         for entry in elems {
@@ -1043,6 +1043,8 @@ impl TypeChecker {
                 span: None,
             });
         }
+        // 右辺がリストのリテラル・内包なら、作る並びの種類を宣言の型で決める（`mut xs: list[float] = []`・2-4 の ②）
+        crate::type_check::infer::note_list_kind(rhs, &declared);
         // ⚠ **注釈の型で束縛する**（照合を足すだけでは足りない）。
         //    これが右辺の推論型より情報量が多いケースが実在する:
         //      `mut xs: list[int] = []`      … 右辺は要素型なしの `List`

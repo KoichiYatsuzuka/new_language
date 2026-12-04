@@ -55,7 +55,10 @@ impl Interpreter {
                 let new_dict = Self::dict_copy_with(&d.borrow(), Self::deep_copy_value);
                 Value::Dict(crate::interpreter::DictRef::new(new_dict))
             }
-            Value::List(items) => Value::List(crate::interpreter::ListRef::new(items.borrow().iter().map(|v| Self::deep_copy_elem(&v)).collect())),
+            // 並びの種類を保つ（数の並びは数を写すだけ・2-4 の ②）
+            Value::List(items) => {
+                Value::List(crate::interpreter::ListRef::from_data(items.borrow().map_copy(|v| Self::deep_copy_elem(&v))))
+            }
             // ⚠⚠ **`Set` と `Tuple` の腕が無く、共有されていた**（bug_fix.md B9）。
             //
             // `Tuple` については「`TupleData` は不変なので共有で問題なし」と書かれていたが、
@@ -131,7 +134,12 @@ impl Interpreter {
                         })
                     })
             }
-            Value::List(rc) => rc.strong_count() <= outer && rc.weak_count() == 0 && rc.try_borrow().is_ok_and(|xs| xs.iter().all(|v| elem(&v))),
+            // 数の並び（2-4 の ②）の要素は数なので見ない
+            Value::List(rc) => {
+                rc.strong_count() <= outer
+                    && rc.weak_count() == 0
+                    && rc.try_borrow().is_ok_and(|xs| xs.is_numeric() || xs.iter().all(|v| elem(&v)))
+            }
             Value::Set(rc) => alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),
             // ⚠ 以前は frozenset の腕が無く、いつも「共有していない」とみなした（open_bugs.md の #19: 写さずにフリーズしたので、
             //   `let g = fs` が `mut` の元の要素まで不変にした）
@@ -185,9 +193,9 @@ impl Interpreter {
                 let new_dict = Self::dict_copy_with(&d.borrow(), Self::deep_copy_unfrozen);
                 Value::Dict(crate::interpreter::DictRef::new(new_dict))
             }
-            Value::List(items) => Value::List(crate::interpreter::ListRef::new(
-                items.borrow().iter_values().map(Self::deep_copy_unfrozen).collect(),
-            )),
+            Value::List(items) => {
+                Value::List(crate::interpreter::ListRef::from_data(items.borrow().map_copy(Self::deep_copy_unfrozen)))
+            }
             // ⚠ `deep_copy_value` と**同じ理由**で `Set` / `Tuple` も複製する（B9）。
             //   片方だけ直すと「`copy()` では独立するのに `let` 束縛では共有される」
             //   という食い違いになる。
@@ -240,8 +248,11 @@ impl Interpreter {
                 }
             }
             Value::List(rc) => {
+                // 数の並び（2-4 の ②）は中に凍らせたものを持たない
                 if let Ok(xs) = rc.try_borrow() {
-                    xs.iter().for_each(|v| Self::unfreeze_in_place(&v));
+                    if !xs.is_numeric() {
+                        xs.iter().for_each(|v| Self::unfreeze_in_place(&v));
+                    }
                 }
             }
             Value::Set(rc) => {

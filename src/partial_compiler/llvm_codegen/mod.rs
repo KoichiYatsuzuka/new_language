@@ -229,7 +229,7 @@ fn harvest_local_slots(body: &[Stmt]) -> HashMap<String, u16> {
                     }
                 }
             }
-            Expr::List(items) | Expr::Tuple(items) | Expr::Set(items) => {
+            Expr::List(items, _) | Expr::Tuple(items) | Expr::Set(items) => {
                 for x in items {
                     walk_expr(x.expr(), out);
                 }
@@ -1449,7 +1449,7 @@ fn expr_eligible<'s>(expr: &'s Expr, sc: &mut EligScope<'s>) -> bool {
         Expr::UnaryOp { operand, .. } => expr_eligible(operand, sc),
         // ⚠ `*other` を含む列リテラルは**ネイティブ非適格**（展開後の長さが実行時決定で、
         //   「N 要素を alloca して渡す」形に載らない）。`Dict` の `**` と同じ判断。
-        Expr::List(items) | Expr::Tuple(items) | Expr::Set(items) => items
+        Expr::List(items, _) | Expr::Tuple(items) | Expr::Set(items) => items
             .iter()
             .all(|e| !e.is_spread() && expr_eligible(e.expr(), sc)),
         // ⚠ `**other` を含む辞書リテラルは**ネイティブ非適格**にする（合成は実行時の

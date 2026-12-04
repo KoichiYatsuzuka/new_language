@@ -251,6 +251,7 @@ impl Compiler {
         iter: &Expr,
         body: &[Stmt],
         ann: Option<u32>,
+        elem_kind: crate::ast::ListElemKind,
     ) -> Option<()> {
         if block_body_bails(body) {
             bail("loopexpr-escape", None);
@@ -259,7 +260,7 @@ impl Compiler {
         // 自身が最内ループになるので本体の基準深さは 0（#34）。
         // 本体内の `break` はこの式の NORMAL_END（= 蓄積リストを push する位置）へ跳ぶ。
         let saved_base = self.stmt_base.replace(0);
-        let r = self.compile_for_expr_inner(targets, mut_targets, iter, body, ann);
+        let r = self.compile_for_expr_inner(targets, mut_targets, iter, body, ann, elem_kind);
         self.stmt_base = saved_base;
         r
     }
@@ -271,6 +272,7 @@ impl Compiler {
         iter: &Expr,
         body: &[Stmt],
         ann: Option<u32>,
+        elem_kind: crate::ast::ListElemKind,
     ) -> Option<()> {
         if targets.is_empty() {
             bail("forexpr-no-target", None);
@@ -315,7 +317,11 @@ impl Compiler {
             }
         }
         let yield_slot = self.alloc_temp()?;
-        self.emit(Op::BuildEmptyList);
+        // 型検査が決めた並びの種類（`[x * 2.0 for x in xs]` は `f64` の並び・2-4 の ②）
+        match elem_kind {
+            crate::ast::ListElemKind::Val => self.emit(Op::BuildEmptyList),
+            k => self.emit(Op::BuildEmptyListOf(k as u8)),
+        };
         self.emit(Op::StoreLocal(yield_slot));
         let result_slot = self.alloc_temp()?;
         // 反復子（組み込みの `range(..)` なら数の欄・`compile_for` と同じ `emit_for_head`）

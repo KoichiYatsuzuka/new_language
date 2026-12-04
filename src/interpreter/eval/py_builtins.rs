@@ -774,9 +774,11 @@ impl Interpreter {
                 _ => None,
             };
             if let Some(out) = fast {
-                return Ok(Value::List(crate::interpreter::ListRef::new(out)));
+                return Ok(Value::List(packed_list(out, list_kind(&it))));
             }
         }
+        // 並べた `list` は元の並びの種類を保つ（2-4 の ②）
+        let kind = list_kind(&it);
         // 組み込みの列は、要素の並びをそのまま写す（イテレータで 1 つずつ取り出さない）
         let items = match it {
             Value::List(l) => l.borrow().to_vec(),
@@ -784,7 +786,7 @@ impl Interpreter {
             it => self.drain_iterable(it)?,
         };
         let out = self.py_sort_values(items, key, reverse)?;
-        Ok(Value::List(crate::interpreter::ListRef::new(out)))
+        Ok(Value::List(packed_list(out, kind)))
     }
 
     // ── 変換・遅延の組み込み（タスク 3-3）──────────────────────────────────────
@@ -1819,6 +1821,23 @@ pub(crate) fn py_open_form(
 // ---------------------------------------------------------------------------
 // 並べ替えの速い道（speed_plan.md 2-15）
 // ---------------------------------------------------------------------------
+
+/// `vals` を並びの種類 `kind` に詰めた `list`（元の `list` の種類を保つ結果・object_memory_plan.md 2-4 の ②）。
+///
+/// 例: `packed_list(vec![Value::Float(1.0)], ListElemKind::F64)`
+pub(crate) fn packed_list(vals: Vec<Value>, kind: crate::ast::ListElemKind) -> crate::interpreter::ListRef {
+    let mut data = crate::interpreter::ListData::from(vals);
+    data.pack(kind);
+    crate::interpreter::ListRef::from_data(data)
+}
+
+/// `v` が `list` ならその並びの種類（ほかは `Val`）。
+fn list_kind(v: &Value) -> crate::ast::ListElemKind {
+    match v {
+        Value::List(l) => l.borrow().kind(),
+        _ => crate::ast::ListElemKind::Val,
+    }
+}
 
 /// 比べる値（`key_of`）が全部 `int`・全部 `float`（NaN なし）・全部 `str` なら、並べて真。ほかは何もせずに偽。
 ///

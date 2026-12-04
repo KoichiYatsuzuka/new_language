@@ -290,7 +290,7 @@ impl Interpreter {
                         //    渡された瞬間に `RefCell already mutably borrowed` でパニックする
                         //    （set の `add` で踏んだのと同型）。
                         let copied = self.copy_for_store(item);
-                        items.borrow_mut().push(copied)?;
+                        items.borrow_mut().push(copied);
                         return Ok(Value::None);
                     }
                     // `xs.sort(key=None, reverse=False)`（python_builtins_plan.md のタスク 3-2）。
@@ -313,7 +313,7 @@ impl Interpreter {
                         }
                         let current = items.borrow().to_vec();
                         let sorted = self.py_sort_values(current, key, reverse)?;
-                        items.borrow_mut().replace_all(sorted)?;
+                        items.borrow_mut().replace_all(sorted);
                         return Ok(Value::None);
                     }
                     "pop" => {

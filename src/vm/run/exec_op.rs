@@ -422,6 +422,14 @@ fn for_iter_ready(buf: &mut [Value], iter_idx: usize, target_idx: usize) -> bool
     true
 }
 
+/// `Op::PackList` の本体（呼ぶ所に展開しない・object_memory_plan.md 2-4 の ②）: 頂上の `list` を種類 `kind` の並びに詰め直す。
+#[inline(never)]
+fn pack_list_top(buf: &mut [Value], kind: u8) {
+    if let Some(Value::List(list)) = buf.last() {
+        list.borrow_mut().pack(crate::ast::ListElemKind::from_u8(kind));
+    }
+}
+
 /// [`for_iter_next`] の腕に展開しない版（`ForRange` で利用者の `range` を回すときだけ通る）。
 #[inline(never)]
 fn for_iter_next_cold(
@@ -1828,7 +1836,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 // ⚠ 格納する値は複製する（L4）。ツリーウォークの `append` と同じ規則で
                 //    ないと、VM 経路だけ共有が残る。Python のコードの中は写さない（known_bugs.md の #1）。
                 let copied = interp.copy_for_store(v);
-                list.borrow_mut().push(copied)?;
+                list.borrow_mut().push(copied);
             }
         }
         Op::ListOrNone => {
@@ -2101,6 +2109,10 @@ pub(super) fn exec_op<const FRAMES: bool>(
             let acc = buf.pop().expect("SeqFinish: 蓄積リストがスタックに無い");
             buf.push(interp.vm_seq_finish(acc, *kind)?);
         }
+        Op::PackList(kind) => pack_list_top(buf, *kind),
+        Op::BuildEmptyListOf(kind) => buf.push(Value::List(crate::interpreter::ListRef::from_data(
+            crate::interpreter::ListData::with_kind(crate::ast::ListElemKind::from_u8(*kind), 0),
+        ))),
         Op::SeqExtend => {
             let src = buf.pop().expect("SeqExtend: 展開元がスタックに無い");
             let dest = buf.last().expect("SeqExtend: 追加先がスタックに無い").clone();

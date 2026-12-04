@@ -651,7 +651,7 @@ fn expr_to_value(expr: &Expr) -> Value {
             ns("ExprIdent", vec![("name", Value::str(name.as_str()))])
         }
 
-        Expr::List(elements) => ns("ExprList", vec![("elements", seq_entries_list(elements))]),
+        Expr::List(elements, _) => ns("ExprList", vec![("elements", seq_entries_list(elements))]),
         Expr::Dict(entries) => {
             // ⚠ `**other` は「キーが `None`」の組で表す（`eval()`/`exec()` のツール用
             //   ビューなので、往復できることより形が読めることを優先する）。

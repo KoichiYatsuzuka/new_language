@@ -243,7 +243,7 @@ pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Exp
             res: res.clone(),
             span: span.clone(),
         },
-        Expr::List(items) => Expr::List(
+        Expr::List(items, _) => Expr::List(
             items
                 .iter()
                 .map(|x| match x {
@@ -255,6 +255,7 @@ pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Exp
                     }
                 })
                 .collect(),
+            Default::default(),
         ),
         Expr::Attr { object, attr, span, attr_span, node_id, .. } => Expr::Attr {
             object: Box::new(subst_expr(object, type_map)),
@@ -374,6 +375,7 @@ pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Exp
             body,
             return_type,
             comprehension,
+            elem_kind: _,
         } => Expr::ForExpr {
             targets: targets.clone(),
             mut_targets: *mut_targets,
@@ -381,6 +383,7 @@ pub(crate) fn subst_expr(expr: &Expr, type_map: &HashMap<String, String>) -> Exp
             body: subst_stmts(body, type_map),
             return_type: return_type.as_ref().map(|t| subst_type(t, type_map)),
             comprehension: *comprehension,
+            elem_kind: Default::default(),
         },
         Expr::WhileExpr {
             cond,

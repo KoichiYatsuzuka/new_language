@@ -352,3 +352,46 @@ fn python_reads_are_annotated_only_for_python_collections() {
     let (read, iter) = check("let xs = [1, 2]\nlet v = xs[0]\nfor x in xs:\n    pass\n");
     assert_eq!((read, iter), (None, None));
 }
+
+/// 2-4 の ②: 型検査が、作る `list` の並びの種類をリテラル・内包のノードに書くこと（`ElemKindCell`）。
+/// 最上位の `let` / `mut` の右辺のリテラルの種類を順に返す（内包は `ForExpr` の種類）。
+fn list_kinds(src: &str) -> Vec<crate::ast::ListElemKind> {
+    let tokens = Lexer::new(src, "").tokenize();
+    let stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _warnings, _ann) = TypeChecker::check_program(&stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    stmts
+        .iter()
+        .filter_map(|s| match s {
+            Stmt::Let(_, _, e, _) | Stmt::Mut(_, _, e, _) => Some(e),
+            _ => None,
+        })
+        .filter_map(|e| match e {
+            Expr::List(_, k) => Some(k.get()),
+            Expr::ForExpr { elem_kind, .. } => Some(elem_kind.get()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn list_literal_kinds_follow_the_static_element_type() {
+    use crate::ast::ListElemKind::{F64, I64, Val};
+    let src = "let a = [1.0, 2.0]\nlet b = [1, 2]\nlet c = [1, 2.0]\nlet d = [\"s\"]\nlet e = [True]\n";
+    assert_eq!(list_kinds(src), vec![F64, I64, Val, Val, Val]);
+}
+
+#[test]
+fn empty_list_kind_comes_from_the_declared_type() {
+    use crate::ast::ListElemKind::{F64, I64, Val};
+    let src = "mut a: list[float] = []\nmut b: list[int] = []\nmut c: list[str] = []\nmut d = []\n";
+    assert_eq!(list_kinds(src), vec![F64, I64, Val, Val]);
+}
+
+#[test]
+fn declared_type_overrides_the_literal_kind() {
+    use crate::ast::ListElemKind::{F64, Val};
+    // `list[Any]` / Union の宣言は `Value` の並び（D-16）・内包は要素の式の型
+    let src = "let a: list[Any] = [1.0]\nlet b: list[Union[float, None]] = [1.0]\nlet xs: list[float] = [1.0]\nlet c = [x * 2.0 for x in xs]\n";
+    assert_eq!(list_kinds(src), vec![Val, Val, F64, F64]);
+}

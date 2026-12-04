@@ -641,7 +641,7 @@ impl Interpreter {
             // ⚠ 結果の並びの種類は左辺と同じ（同じ静的な型どうしの連結・D-16）
             (BinOp::Add, Value::List(a), Value::List(b)) => {
                 let mut out = a.borrow().clone();
-                out.extend(b.borrow().iter_values())?;
+                out.extend(b.borrow().iter_values());
                 Ok(Value::List(crate::interpreter::ListRef::from_data(out)))
             }
             (BinOp::Add, Value::Tuple(a), Value::Tuple(b)) => {
@@ -657,7 +657,7 @@ impl Interpreter {
                 // ⚠ 結果の並びの種類は元と同じ（D-16）
                 let mut out = src.empty_like(src.len() * times);
                 for _ in 0..times {
-                    out.extend(src.iter_values())?;
+                    out.extend(src.iter_values());
                 }
                 Ok(Value::List(crate::interpreter::ListRef::from_data(out)))
             }

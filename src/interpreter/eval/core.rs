@@ -120,7 +120,7 @@ impl Interpreter {
             ));
         };
         let items = self.drain_iterable(src)?;
-        dl.borrow_mut().extend(items)?;
+        dl.borrow_mut().extend(items);
         Ok(())
     }
 
@@ -252,9 +252,12 @@ impl Interpreter {
                 // CPython の物から読んだ値は宣言の型と照合する（型検査が載せた注釈・open_bugs.md の #21）
                 self.check_python_attr_at(v, *node_id, attr)
             }
-            Expr::List(items) => {
+            Expr::List(items, elem_kind) => {
                 let vals = self.eval_seq_entries(items)?;
-                Ok(Value::List(crate::interpreter::ListRef::new(vals)))
+                // 型検査が決めた並びの種類（`list[float]` は `f64` の並び・VM の `PackList` と同じ・2-4 の ②）
+                let mut data = crate::interpreter::ListData::from(vals);
+                data.pack(elem_kind.get());
+                Ok(Value::List(crate::interpreter::ListRef::from_data(data)))
             }
             Expr::Tuple(exprs) => {
                 let values = self.eval_seq_entries(exprs)?;

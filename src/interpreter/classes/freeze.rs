@@ -163,7 +163,8 @@ impl Interpreter {
             Value::Instance(_) => self.apply_freeze_to_value(val, true),
             // 中身を写すのは、`__freeze__` を呼ぶときだけ（`freeze_elements`・speed_plan.md 3-3。以前はインスタンスがあれば写した）
             Value::List(rc) => {
-                if rc.borrow().with_slice(|xs| Self::freeze_elements(xs.iter())) {
+                // 数の並びは中に凍らせるものを持たない（2-4 の ②）
+                if rc.borrow().is_numeric() || rc.borrow().with_slice(|xs| Self::freeze_elements(xs.iter())) {
                     return Ok(());
                 }
                 let items = rc.borrow().to_vec();

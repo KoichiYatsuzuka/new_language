@@ -267,7 +267,7 @@ fn items_agree_with_the_entry() {
                     assert_eq!(text(&a), text(&b), "{obj:?}[{key:?}] = ..");
                     // 格納した値は写し
                     if let Value::List(v) = &value {
-                        v.borrow_mut().push(Value::Int(8)).unwrap();
+                        v.borrow_mut().push(Value::Int(8));
                     }
                     assert_eq!(text(&a), text(&b));
                 }

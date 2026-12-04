@@ -232,5 +232,7 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::DictMerge => "DICT_MERGE".to_string(),
         Op::SeqExtend => "SEQ_EXTEND".to_string(),
         Op::SeqFinish(k) => format!("SEQ_FINISH {k}"),
+        Op::PackList(k) => format!("PACK_LIST {k}"),
+        Op::BuildEmptyListOf(k) => format!("BUILD_EMPTY_LIST_OF {k}"),
     }
 }

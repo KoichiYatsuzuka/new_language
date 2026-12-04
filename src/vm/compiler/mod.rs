@@ -640,6 +640,9 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             | Op::DictMerge
             | Op::SeqExtend
             | Op::SeqFinish(_)
+            // `PackList` の `u8` は並びの種類（`ast::ListElemKind`）＝ slot でも cell でもない
+            | Op::PackList(_)
+            | Op::BuildEmptyListOf(_)
             => ([None, None], [None, None]),
         }
 }

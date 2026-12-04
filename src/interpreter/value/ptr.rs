@@ -552,23 +552,26 @@ impl PtrProtocolArg {
             }
             let bytes = unsafe { std::slice::from_raw_parts(self.buf.as_ptr() as *const u8, self.buf.len() * 8) };
             let mut items = wb.list.borrow_mut();
-            // ⚠ 写しを作ったのは `Value` の並びだけ（数の並び〔D-16〕は写さずに番地を渡す形にする・2-4 の ②）
-            let vals = items.values_mut().expect("an ArPtrProtocol copy is made only from a list of values");
-            for (i, item) in vals.iter_mut().enumerate() {
+            // 要素の数は変えない（C が書けるのは渡した数だけ）。数の並び（D-16・2-4 の ②）にも `Value` の並びにも `set` で書く
+            // （写さずに番地を渡す形は 2-8）
+            for i in 0..items.len() {
+                let word = |i: usize| {
+                    let mut b = [0u8; 8];
+                    b.copy_from_slice(&bytes[i * 8..i * 8 + 8]);
+                    b
+                };
                 match &wb.kind {
                     ListKind::Int => {
-                        let mut b = [0u8; 8];
-                        b.copy_from_slice(&bytes[i * 8..i * 8 + 8]);
-                        *item = super::Value::Int(i64::from_le_bytes(b));
+                        items.set(i, super::Value::Int(i64::from_le_bytes(word(i))));
                     }
                     ListKind::Float => {
-                        let mut b = [0u8; 8];
-                        b.copy_from_slice(&bytes[i * 8..i * 8 + 8]);
-                        *item = super::Value::Float(f64::from_le_bytes(b));
+                        items.set(i, super::Value::Float(f64::from_le_bytes(word(i))));
                     }
                     ListKind::Struct(_, size) => {
-                        if let super::Value::Instance(inst) = item {
-                            inst.borrow_mut().raw_bytes_mut()[..*size].copy_from_slice(&bytes[i * size..(i + 1) * size]);
+                        if let Some(item) = items.get(i) {
+                            if let super::Value::Instance(inst) = &*item {
+                                inst.borrow_mut().raw_bytes_mut()[..*size].copy_from_slice(&bytes[i * size..(i + 1) * size]);
+                            }
                         }
                     }
                 }

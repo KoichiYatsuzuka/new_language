@@ -1,13 +1,21 @@
 // value/list_data.rs — Arrow の `list` の中身 `ListData`（object_memory_plan.md 2-4 の ②・D-16）。
 //
 // 要素の並びは静的な型で決める（D-16）: `list[float]` は `f64` の並び、`list[int]` は `i64` の並び、ほかは `Value` の並び。
+// 作る所（リテラル・内包・型の付いた空の `[]`）で型検査が書いた種類（`ast::ElemKindCell`）を見て [`ListData::pack`] する。
+// 連結・繰り返し・切り出し・写しは元の並びの種類を保つ。
 // ⚠ 中身の並び（`Vec<Value>` など）はこの型の外へ出さない。要素はこの型のメソッド越しに読み書きする（並びを替えても
 //   呼ぶ側を変えずに済むように・2-2 の `InstanceData` と同じ考え）。
 //   - 読む: `get` / `iter` は [`ElemRef`]（`Value` の参照か、数から作った `Value`。`Deref` で `&Value` として使える）
-//   - 書く: `push` / `set` / `insert` / `extend` / `splice` は並びの型に合わない値を誤り（`TypeError`）にする（静的な型が
-//     入れさせないので、来るのは型の穴だけ・regulations.md「黙って置き換えない」）
+//   - 書く: `push` / `set` / `insert` / `extend` / `splice` / `replace_all`。数の並びに入らない値を書くと、並びを `Value` の並びに
+//     広げてから書く（[`ListData::widen`]）。
+//
+// ⚠ 広げるのは値を置き換えることではない（要素の値はそのまま・並びの表現だけが変わる）ので、regulations.md の「黙って置き換えない」
+//   には当たらない。広がるのは、静的な型が広い写し（`let a: list[float]` を `mut e: list[Any] = a` で写すと、写しは `list[Any]` に
+//   なり `str` を入れてよい・D-16 の共変）に、その型の値を入れたときだけ。共有する `mut` 仮引数へは要素の型が同じ容器しか渡せない
+//   （2-4 の ①）ので、`list[float]` として共有している並びが広がることは無い。
 
 use super::Value;
+pub use crate::ast::ListElemKind;
 
 /// `list` の中身（要素の並び）。
 ///
@@ -16,10 +24,11 @@ use super::Value;
 ///
 /// 例:
 /// ```ignore
-/// let mut xs = ListData::from(vec![Value::Int(1)]);
-/// xs.push(Value::Int(2)).unwrap();
+/// let mut xs = ListData::from(vec![Value::Float(1.0)]);
+/// xs.pack(ListElemKind::F64);
+/// xs.push(Value::Float(2.0));
 /// assert_eq!(xs.len(), 2);
-/// assert!(matches!(*xs.get(1).unwrap(), Value::Int(2)));
+/// assert!(matches!(*xs.get(1).unwrap(), Value::Float(f) if f == 2.0));
 /// ```
 #[derive(Default, Clone)]
 pub struct ListData {
@@ -31,6 +40,10 @@ pub struct ListData {
 enum Store {
     /// どの値も入る並び（要素の型が `Any` / trait / Union / Protocol・クラス・`str` など）
     Val(Vec<Value>),
+    /// `list[float]` の並び
+    F64(Vec<f64>),
+    /// `list[int]` の並び
+    I64(Vec<i64>),
 }
 
 impl Default for Store {
@@ -44,8 +57,7 @@ impl Default for Store {
 /// 例: `if let Some(v) = xs.get(0) { print(&*v) }`
 pub enum ElemRef<'a> {
     Ref(&'a Value),
-    /// 数の並び（2-4 の ② の後段）から作った値
-    #[allow(dead_code)]
+    /// 数の並びから作った値
     Own(Value),
 }
 
@@ -76,25 +88,43 @@ impl std::fmt::Debug for ElemRef<'_> {
 
 /// [`ListData::iter`] の反復子（要素を前から [`ElemRef`] で）。
 pub struct ListIter<'a> {
-    inner: std::slice::Iter<'a, Value>,
+    inner: IterInner<'a>,
+}
+
+enum IterInner<'a> {
+    Val(std::slice::Iter<'a, Value>),
+    F64(std::slice::Iter<'a, f64>),
+    I64(std::slice::Iter<'a, i64>),
 }
 
 impl<'a> Iterator for ListIter<'a> {
     type Item = ElemRef<'a>;
     #[inline]
     fn next(&mut self) -> Option<ElemRef<'a>> {
-        self.inner.next().map(ElemRef::Ref)
+        match &mut self.inner {
+            IterInner::Val(it) => it.next().map(ElemRef::Ref),
+            IterInner::F64(it) => it.next().map(|f| ElemRef::Own(Value::Float(*f))),
+            IterInner::I64(it) => it.next().map(|n| ElemRef::Own(Value::Int(*n))),
+        }
     }
     #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.inner.size_hint()
+        match &self.inner {
+            IterInner::Val(it) => it.size_hint(),
+            IterInner::F64(it) => it.size_hint(),
+            IterInner::I64(it) => it.size_hint(),
+        }
     }
 }
 
 impl DoubleEndedIterator for ListIter<'_> {
     #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
-        self.inner.next_back().map(ElemRef::Ref)
+        match &mut self.inner {
+            IterInner::Val(it) => it.next_back().map(ElemRef::Ref),
+            IterInner::F64(it) => it.next_back().map(|f| ElemRef::Own(Value::Float(*f))),
+            IterInner::I64(it) => it.next_back().map(|n| ElemRef::Own(Value::Int(*n))),
+        }
     }
 }
 
@@ -119,12 +149,91 @@ impl std::fmt::Debug for ListData {
     }
 }
 
+/// 値 `v` が種類 `kind` の並びに入るか。
+#[inline(always)]
+fn fits_kind(store: &Store, v: &Value) -> bool {
+    match store {
+        Store::Val(_) => true,
+        Store::F64(_) => matches!(v, Value::Float(_)),
+        Store::I64(_) => matches!(v, Value::Int(_)),
+    }
+}
+
 impl ListData {
+    /// 種類 `kind` の空の並び（要素 `n` 個分の領域を先に取る）。
+    ///
+    /// 例: `let xs = ListData::with_kind(ListElemKind::F64, 4);`
+    pub fn with_kind(kind: ListElemKind, n: usize) -> Self {
+        let store = match kind {
+            ListElemKind::Val => Store::Val(Vec::with_capacity(n)),
+            ListElemKind::F64 => Store::F64(Vec::with_capacity(n)),
+            ListElemKind::I64 => Store::I64(Vec::with_capacity(n)),
+        };
+        ListData { store }
+    }
+
+    /// 並びの種類。
+    #[inline]
+    pub fn kind(&self) -> ListElemKind {
+        match &self.store {
+            Store::Val(_) => ListElemKind::Val,
+            Store::F64(_) => ListElemKind::F64,
+            Store::I64(_) => ListElemKind::I64,
+        }
+    }
+
+    /// `Value` の並びを種類 `kind` の並びに詰め直す（作る所が、型検査の書いた種類で呼ぶ・D-16）。要素が全部その種類に入るときだけ
+    /// 詰め、入らない要素があれば `Value` の並びのまま（静的な型が `list[float]` なら全部入る。入らないのは型検査を通らない合成した
+    /// AST だけで、並びの種類は値の意味を変えないので、遅いだけで結果は同じ）。数の並びは何もしない。
+    ///
+    /// 例: `xs.pack(ListElemKind::F64)`
+    pub fn pack(&mut self, kind: ListElemKind) {
+        let Store::Val(items) = &self.store else { return };
+        let packed = match kind {
+            ListElemKind::Val => return,
+            ListElemKind::F64 => {
+                let mut out = Vec::with_capacity(items.capacity());
+                for v in items {
+                    let Value::Float(f) = v else { return };
+                    out.push(*f);
+                }
+                Store::F64(out)
+            }
+            ListElemKind::I64 => {
+                let mut out = Vec::with_capacity(items.capacity());
+                for v in items {
+                    let Value::Int(n) = v else { return };
+                    out.push(*n);
+                }
+                Store::I64(out)
+            }
+        };
+        self.store = packed;
+    }
+
+    /// 数の並びを `Value` の並びに広げる（入らない値を書く前・モジュールの頭の説明）。
+    #[cold]
+    #[inline(never)]
+    fn widen(&mut self) {
+        let vals: Vec<Value> = match &self.store {
+            Store::Val(_) => return,
+            Store::F64(v) => v.iter().map(|f| Value::Float(*f)).collect(),
+            Store::I64(v) => v.iter().map(|n| Value::Int(*n)).collect(),
+        };
+        self.store = Store::Val(vals);
+    }
+
+    /// 値 `v` を書く前に、入らなければ広げる。
+    #[inline(always)]
+    fn make_room_for(&mut self, v: &Value) {
+        if !fits_kind(&self.store, v) {
+            self.widen();
+        }
+    }
+
     /// 同じ種類の並びの、空の `list`（要素 `n` 個分の領域を先に取る）。連結・繰り返しの結果が元の並びの種類を保つ（D-16）。
     pub fn empty_like(&self, n: usize) -> Self {
-        match &self.store {
-            Store::Val(_) => ListData { store: Store::Val(Vec::with_capacity(n)) },
-        }
+        Self::with_kind(self.kind(), n)
     }
 
     /// 要素の数。
@@ -132,6 +241,8 @@ impl ListData {
     pub fn len(&self) -> usize {
         match &self.store {
             Store::Val(v) => v.len(),
+            Store::F64(v) => v.len(),
+            Store::I64(v) => v.len(),
         }
     }
 
@@ -146,6 +257,8 @@ impl ListData {
     pub fn get(&self, i: usize) -> Option<ElemRef<'_>> {
         match &self.store {
             Store::Val(v) => v.get(i).map(ElemRef::Ref),
+            Store::F64(v) => v.get(i).map(|f| ElemRef::Own(Value::Float(*f))),
+            Store::I64(v) => v.get(i).map(|n| ElemRef::Own(Value::Int(*n))),
         }
     }
 
@@ -158,9 +271,12 @@ impl ListData {
     /// 要素を前から。
     #[inline]
     pub fn iter(&self) -> ListIter<'_> {
-        match &self.store {
-            Store::Val(v) => ListIter { inner: v.iter() },
-        }
+        let inner = match &self.store {
+            Store::Val(v) => IterInner::Val(v.iter()),
+            Store::F64(v) => IterInner::F64(v.iter()),
+            Store::I64(v) => IterInner::I64(v.iter()),
+        };
+        ListIter { inner }
     }
 
     /// 要素を写しながら前から（`iter().map(|v| v.to_value())` と同じ）。
@@ -186,19 +302,32 @@ impl ListData {
     pub fn with_slice<R>(&self, f: impl FnOnce(&[Value]) -> R) -> R {
         match &self.store {
             Store::Val(items) => f(items),
+            Store::F64(_) | Store::I64(_) => f(&self.to_vec()),
         }
     }
 
-    /// 要素を全部 `vals` に替える（並びの種類は保つ）。並びの型に合わない値があれば `TypeError`（替えない）。
-    /// 並べ替えた結果を戻す道（`sort`）が使う。
-    pub fn replace_all(&mut self, vals: Vec<Value>) -> Result<(), String> {
-        for v in &vals {
-            self.accepts(v)?;
+    /// 要素ごとに `f` で写した、同じ種類の並びの `list`（深い写し）。数の並びは数をそのまま写す（数の写しは同じ数なので `f` を
+    /// 呼ばない）。
+    ///
+    /// 例: `let copy = xs.map_copy(Interpreter::deep_copy_value);`
+    pub fn map_copy(&self, f: impl FnMut(Value) -> Value) -> ListData {
+        match &self.store {
+            Store::Val(items) => ListData { store: Store::Val(items.iter().cloned().map(f).collect()) },
+            Store::F64(_) | Store::I64(_) => self.clone(),
         }
-        match &mut self.store {
-            Store::Val(items) => *items = vals,
-        }
-        Ok(())
+    }
+
+    /// 数だけの並びか（中にインスタンスなどを持たない・凍らせるときに中を見なくてよい）。
+    #[inline]
+    pub fn is_numeric(&self) -> bool {
+        !matches!(self.store, Store::Val(_))
+    }
+
+    /// 要素を全部 `vals` に替える（並びの種類は保つ。入らない値があれば広げる）。並べ替えた結果を戻す道（`sort`）が使う。
+    pub fn replace_all(&mut self, vals: Vec<Value>) {
+        let kind = self.kind();
+        self.store = Store::Val(vals);
+        self.pack(kind);
     }
 
     /// 位置 `i`（負なら後ろから）を、範囲の内なら添字にする。
@@ -212,32 +341,39 @@ impl ListData {
 
     /// 範囲 `range` の要素を写した、同じ種類の並びの `list`（切り出し・範囲は呼ぶ側が確かめる・D-16）。
     pub fn slice_range(&self, range: std::ops::Range<usize>) -> ListData {
-        match &self.store {
-            Store::Val(v) => ListData { store: Store::Val(v[range].to_vec()) },
-        }
+        let store = match &self.store {
+            Store::Val(v) => Store::Val(v[range].to_vec()),
+            Store::F64(v) => Store::F64(v[range].to_vec()),
+            Store::I64(v) => Store::I64(v[range].to_vec()),
+        };
+        ListData { store }
     }
 
     /// 添字の並び `idx` の要素を写した、同じ種類の並びの `list`（飛び飛びの切り出し・添字は呼ぶ側が確かめる・D-16）。
     pub fn select(&self, idx: impl IntoIterator<Item = usize>) -> ListData {
-        match &self.store {
-            Store::Val(v) => ListData { store: Store::Val(idx.into_iter().map(|i| v[i].clone()).collect()) },
-        }
+        let store = match &self.store {
+            Store::Val(v) => Store::Val(idx.into_iter().map(|i| v[i].clone()).collect()),
+            Store::F64(v) => Store::F64(idx.into_iter().map(|i| v[i]).collect()),
+            Store::I64(v) => Store::I64(idx.into_iter().map(|i| v[i]).collect()),
+        };
+        ListData { store }
     }
 
-    /// 値 `v` がこの並びに入るか。
+    /// 値 `v` が今の並びに（広げずに）入るか。
     #[inline]
     pub fn fits(&self, v: &Value) -> bool {
-        self.accepts(v).is_ok()
+        fits_kind(&self.store, v)
     }
 
-    /// 要素 `i`（範囲の内）を `v` に替え、前の値を返す。並びに入らない値なら替えずに `v` を返す（速い道が今までの入口へ回す）。
+    /// 要素 `i`（範囲の内）を `v` に替え、前の値を返す。今の並びに入らない値なら替えずに `v` を返す（速い道が今までの入口へ回す・
+    /// 入口が広げて書く）。
     #[inline]
     pub fn replace_at(&mut self, i: usize, v: Value) -> Result<Value, Value> {
-        if !self.fits(&v) {
-            return Err(v);
-        }
-        match &mut self.store {
-            Store::Val(items) => Ok(std::mem::replace(&mut items[i], v)),
+        match (&mut self.store, v) {
+            (Store::Val(items), v) => Ok(std::mem::replace(&mut items[i], v)),
+            (Store::F64(items), Value::Float(f)) => Ok(Value::Float(std::mem::replace(&mut items[i], f))),
+            (Store::I64(items), Value::Int(n)) => Ok(Value::Int(std::mem::replace(&mut items[i], n))),
+            (_, v) => Err(v),
         }
     }
 
@@ -245,66 +381,70 @@ impl ListData {
     pub fn to_vec(&self) -> Vec<Value> {
         match &self.store {
             Store::Val(v) => v.clone(),
+            Store::F64(v) => v.iter().map(|f| Value::Float(*f)).collect(),
+            Store::I64(v) => v.iter().map(|n| Value::Int(*n)).collect(),
         }
     }
 
-    /// 値 `v` がこの並びに入るか（入らなければ誤りの文面）。
-    #[inline(always)]
-    fn accepts(&self, _v: &Value) -> Result<(), String> {
-        match &self.store {
-            Store::Val(_) => Ok(()),
-        }
-    }
-
-    /// 末尾に足す。並びの型に合わなければ `TypeError`。
+    /// 末尾に足す（入らない値なら並びを広げてから）。
     #[inline]
-    pub fn push(&mut self, v: Value) -> Result<(), String> {
-        self.accepts(&v)?;
-        match &mut self.store {
-            Store::Val(items) => items.push(v),
+    pub fn push(&mut self, v: Value) {
+        if let Err(v) = self.try_push(v) {
+            self.widen();
+            self.try_push(v).unwrap_or_else(|_| unreachable!("a list of values takes any value"));
         }
-        Ok(())
     }
 
-    /// 末尾に足す。並びに入らない値なら足さずに `v` を返す（速い道が今までの入口へ回す・入口が誤りにする）。
+    /// 末尾に足す。今の並びに入らない値なら足さずに `v` を返す（速い道が今までの入口へ回す・入口が広げて足す）。
     #[inline]
     pub fn try_push(&mut self, v: Value) -> Result<(), Value> {
-        if !self.fits(&v) {
-            return Err(v);
-        }
-        match &mut self.store {
-            Store::Val(items) => items.push(v),
+        match (&mut self.store, v) {
+            (Store::Val(items), v) => items.push(v),
+            (Store::F64(items), Value::Float(f)) => items.push(f),
+            (Store::I64(items), Value::Int(n)) => items.push(n),
+            (_, v) => return Err(v),
         }
         Ok(())
     }
 
-    /// 要素 `i`（範囲の内）を `v` に替え、前の値を返す。並びの型に合わなければ `TypeError`（替えない）。
-    pub fn set(&mut self, i: usize, v: Value) -> Result<Value, String> {
-        self.accepts(&v)?;
-        match &mut self.store {
-            Store::Val(items) => Ok(std::mem::replace(&mut items[i], v)),
+    /// 要素 `i`（範囲の内）を `v` に替え、前の値を返す（入らない値なら並びを広げてから）。
+    pub fn set(&mut self, i: usize, v: Value) -> Value {
+        self.make_room_for(&v);
+        match self.replace_at(i, v) {
+            Ok(old) => old,
+            Err(_) => unreachable!("make_room_for widened the list"),
         }
     }
 
-    /// 末尾に並べて足す。並びの型に合わない値があれば `TypeError`（それまでの値は足したまま）。
-    pub fn extend(&mut self, vals: impl IntoIterator<Item = Value>) -> Result<(), String> {
+    /// 末尾に並べて足す（入らない値があれば並びを広げてから）。
+    pub fn extend(&mut self, vals: impl IntoIterator<Item = Value>) {
         for v in vals {
-            self.push(v)?;
+            self.push(v);
         }
-        Ok(())
     }
 
-    /// 範囲 `range` を `vals` に置き換える（範囲は呼ぶ側が確かめる）。並びの型に合わない値があれば `TypeError`（置き換えない）。
-    pub fn splice(&mut self, range: std::ops::Range<usize>, vals: Vec<Value>) -> Result<(), String> {
-        for v in &vals {
-            self.accepts(v)?;
+    /// 範囲 `range` を `vals` に置き換える（範囲は呼ぶ側が確かめる・入らない値があれば並びを広げてから）。
+    pub fn splice(&mut self, range: std::ops::Range<usize>, vals: Vec<Value>) {
+        if vals.iter().any(|v| !self.fits(v)) {
+            self.widen();
         }
         match &mut self.store {
             Store::Val(items) => {
                 items.splice(range, vals);
             }
+            Store::F64(items) => {
+                items.splice(range, vals.into_iter().map(|v| match v {
+                    Value::Float(f) => f,
+                    _ => unreachable!("checked by fits"),
+                }));
+            }
+            Store::I64(items) => {
+                items.splice(range, vals.into_iter().map(|v| match v {
+                    Value::Int(n) => n,
+                    _ => unreachable!("checked by fits"),
+                }));
+            }
         }
-        Ok(())
     }
 
     /// 末尾を取り出す。
@@ -312,22 +452,46 @@ impl ListData {
     pub fn pop(&mut self) -> Option<Value> {
         match &mut self.store {
             Store::Val(items) => items.pop(),
+            Store::F64(items) => items.pop().map(Value::Float),
+            Store::I64(items) => items.pop().map(Value::Int),
         }
     }
 
-    /// `Value` の並びなら、その要素の並び（数の並びは `None`）。番地で要素を読む速い道（VM の `for`）が使う。
+    /// 要素 `i`（範囲の内）が種類どおりの数（`float` なら `float`・偽なら `int`）なら、その数の番地。⚠ 番地は、次に並びに触るまで。
+    /// 生成コードがその場で数を読み書きする道（`ops::item_fast::num_item_ptr`）が使う。
+    #[inline]
+    pub fn num_slot_ptr(&mut self, i: usize, float: bool) -> Option<*mut u64> {
+        match &mut self.store {
+            Store::Val(items) => match items.get_mut(i)? {
+                Value::Int(n) if !float => Some((n as *mut i64).cast()),
+                Value::Float(f) if float => Some((f as *mut f64).cast()),
+                _ => None,
+            },
+            Store::F64(items) if float => items.get_mut(i).map(|f| (f as *mut f64).cast()),
+            Store::I64(items) if !float => items.get_mut(i).map(|n| (n as *mut i64).cast()),
+            _ => None,
+        }
+    }
+
+    /// `Value` の並びなら、その要素の並び（数の並びは `None`）。番地で要素を読む速い道（VM の `xs[i]`）が使う。
     #[inline]
     pub fn values(&self) -> Option<&[Value]> {
         match &self.store {
             Store::Val(items) => Some(items),
+            _ => None,
         }
     }
 
-    /// `Value` の並びなら、その要素の並びを書くために（数の並びは `None`）。⚠ 並びの型に合わない値を書かないこと。
+    /// `Value` の並びなら、その要素の並びを書くために（数の並びは `None`）。
     #[inline]
     pub fn values_mut(&mut self) -> Option<&mut [Value]> {
         match &mut self.store {
             Store::Val(items) => Some(items),
+            _ => None,
         }
     }
 }
+
+#[cfg(test)]
+#[path = "list_data/tests.rs"]
+mod tests;

@@ -160,6 +160,49 @@ impl ConstCell {
     }
 }
 
+/// `list` の要素の並びの種類（object_memory_plan.md D-16・2-4 の ②）。`list[float]` は `f64` の並び、`list[int]` は `i64` の
+/// 並び、ほかは `Value` の並び。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum ListElemKind {
+    /// どの値も入る並び（要素の型が数でない・決まらない）
+    #[default]
+    Val = 0,
+    /// `f64` の並び（`list[float]`）
+    F64 = 1,
+    /// `i64` の並び（`list[int]`）
+    I64 = 2,
+}
+
+impl ListElemKind {
+    /// `u8` から（VM の命令の被演算子）。知らない数は `Val`（並びの種類は意味を変えないので、遅い側へ倒す）。
+    pub fn from_u8(n: u8) -> Self {
+        match n {
+            1 => Self::F64,
+            2 => Self::I64,
+            _ => Self::Val,
+        }
+    }
+}
+
+/// リストのリテラル・内包が作る `list` の並びの種類の置き場（2-4 の ②）。型検査が、作る値の静的な型（`list[float]` など）から書き、
+/// VM のコンパイラとツリーウォークが、作るときの並びをこれで決める。
+///
+/// ⚠ [`ConstCell`] と同じ理由でノード自身に持つ。⚠ 書かれていなければ `Val`（型検査を通らない合成した AST）。並びの種類は値の
+///   意味を変えない（入らない値を入れると並びが `Value` に広がる・`ListData`）ので、ここが外れても遅いだけで結果は同じ。
+#[derive(Debug, Default, Clone)]
+pub struct ElemKindCell(std::cell::Cell<ListElemKind>);
+
+impl ElemKindCell {
+    pub fn get(&self) -> ListElemKind {
+        self.0.get()
+    }
+
+    pub fn set(&self, k: ListElemKind) {
+        self.0.set(k);
+    }
+}
+
 impl Clone for SlotCache {
     fn clone(&self) -> Self {
         Self::default()
@@ -689,7 +732,8 @@ pub enum Expr {
     /// ⚠ **`^^` は廃止**（D10）。記号の個数で意味を分けるのをやめ、射影で辿る。
     MetaInfo(Box<Expr>),
     /// リストリテラル `[a, b, c]`。要素の式を順に評価して `Value::List` を生成する。
-    List(Vec<SeqEntry>),
+    /// 2 つ目は作る `list` の並びの種類（型検査が書く・[`ElemKindCell`]・object_memory_plan.md 2-4 の ②）。
+    List(Vec<SeqEntry>, ElemKindCell),
     /// 属性アクセス `object.attr`。インスタンスフィールドやクラス変数の読み取りに使用する。
     /// `cache` はインスタンスフィールド解決のインラインキャッシュ（R3・初回解決時に焼き込み）。
     Attr {
@@ -799,6 +843,8 @@ pub enum Expr {
         /// 要素を照合してしまう）。以前は型も `list[Any]` で、`let ys: list[int] = [v for v in xs]` が誤りだった
         /// （known_bugs.md の #15）。
         comprehension: bool,
+        /// 作る `list` の並びの種類（型検査が書く・[`ElemKindCell`]・2-4 の ②）。
+        elem_kind: ElemKindCell,
     },
     /// while 式: `while cond [->Type]: body`。
     ///
@@ -1798,6 +1844,7 @@ pub fn build_list_comprehension(elt: Expr, clauses: Vec<ComprehensionClause>) ->
                 body,
                 return_type: Some("list[Any]".to_string()),
                 comprehension: true,
+                elem_kind: ElemKindCell::default(),
             });
         }
         body = vec![Stmt::For {

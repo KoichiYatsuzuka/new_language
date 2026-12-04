@@ -275,6 +275,8 @@ impl TypeChecker {
             self.check_compound_assign(&target_desc, op, &expected, &value_ty, Some(value), Some(span.clone()));
             return;
         }
+        // 値がリストのリテラル・内包なら、作る並びの種類をフィールドの型で決める（`self.xs = []`・2-4 の ②）
+        crate::type_check::infer::note_list_kind(value, &expected);
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
         let ctx = format!("field `{attr}` of class `{class_name}`");
         if self.check_expected(&value_ty, &expected, false, &ctx) {

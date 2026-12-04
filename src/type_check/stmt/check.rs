@@ -192,6 +192,8 @@ impl TypeChecker {
                         && !self.mentions_type_param(&declared)
                     {
                         let ctx = format!("variable `{name}`");
+                        // 右辺がリストのリテラル・内包なら、作る並びの種類を変数の型で決める（`xs = []`・2-4 の ②）
+                        crate::type_check::infer::note_list_kind(value, &declared);
                         if !self.with_anchor_at(value, |c| c.check_expected(&rhs_ty, &declared, false, &ctx)) {
                             self.report_error_at(value, StaticTypeError {
                                 kind: TypeErrorKind::VarTypeMismatch {
@@ -486,6 +488,10 @@ impl TypeChecker {
             Stmt::Return(expr, _) => {
                 if let Some(e) = expr {
                     let got = self.infer(e);
+                    // 戻り値がリストのリテラル・内包なら、作る並びの種類を戻り値の型で決める（`return []`・2-4 の ②）
+                    if let Some(ret) = self.state.current_fn_return() {
+                        crate::type_check::infer::note_list_kind(e, ret);
+                    }
                     // 不一致は戻り値の式を指す（3-3）。
                     self.with_anchor_at(e, |c| c.check_return_type(&got));
                 }
@@ -574,6 +580,8 @@ impl TypeChecker {
                         && !self.mentions_type_param(&ty)
                     {
                         let ctx = format!("default value of field `{name}` of `{class_name}`");
+                        // 既定値がリストのリテラル・内包なら、作る並びの種類をフィールドの型で決める（2-4 の ②）
+                        crate::type_check::infer::note_list_kind(expr, &ty);
                         // 不一致は既定値の式を指す（3-3）。
                         if !self.with_anchor_at(expr, |c| c.check_expected(&got, &ty, false, &ctx)) {
                             self.report_error_at(expr, StaticTypeError {
