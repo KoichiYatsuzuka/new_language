@@ -161,6 +161,23 @@ impl Interpreter {
         }
     }
 
+    /// `new_type` の値の部分（基の型の値）。`list[float]` の要素へ入れる `Meter` を、要素として入れる値にする（型検査の
+    /// `as_base` の印・object_memory_plan.md D-17・2-4 の ② ⅲ。VM の `Op::NewTypeValue` とツリーウォークが呼ぶ）。
+    /// ⚠ 型検査は `new_type` の値の式にだけ印を付けるので、`new_type` のインスタンスでない値は `TypeError`（型の穴）。
+    ///
+    /// 例: `Meter(1.5)` は `Value::Float(1.5)`。
+    pub(crate) fn new_type_value(v: Value) -> Result<Value, String> {
+        if let Value::Instance(inst_rc) = &v {
+            let inst = inst_rc.borrow();
+            if inst.class.new_type_base.is_some() {
+                if let Some(inner) = inst.class.field_index.get("value").and_then(|&idx| inst.field_value(idx)) {
+                    return Ok(inner);
+                }
+            }
+        }
+        Err(format!("TypeError: internal: expected a new_type value to store as its base value, got '{}'", crate::interpreter::ops::typecheck::runtime_type_name(&v)))
+    }
+
     /// CPython の物の属性の読み（Python のモジュールの変数・Python のクラスとインスタンスの属性・property）を、型検査が載せた
     /// 宣言の型（注釈の `py_reads`・属性の node-id）と照合する（VM の `CheckPyAttr`・open_bugs.md の #21）。`attr` は属性の名前。
     /// 載っていなければそのまま返す。

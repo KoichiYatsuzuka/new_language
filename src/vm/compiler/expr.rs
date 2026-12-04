@@ -70,7 +70,18 @@ impl Compiler {
         Some(())
     }
 
+    /// 式をコンパイルする。`list[float]` の要素へ入れる `new_type` の値（型検査の `as_base` の印・D-17・2-4 の ② ⅲ）は、
+    /// 評価した後で値の部分を取り出す（`Op::NewTypeValue`）。
     pub(super) fn compile_expr(&mut self, expr: &Expr) -> Option<()> {
+        if self.annotations.has_as_base() && expr.node_id().is_some_and(|id| self.annotations.is_as_base(id)) {
+            self.compile_expr_inner(expr)?;
+            self.emit(Op::NewTypeValue);
+            return Some(());
+        }
+        self.compile_expr_inner(expr)
+    }
+
+    fn compile_expr_inner(&mut self, expr: &Expr) -> Option<()> {
         // #34: 親が「この式が始まる深さ」を伝えていれば受け取る。ここで奪うので、
         // 明示的に伝え直さない限り子の式は `None`（＝ブロック式内 `break` が bail）になる。
         let pending = self.pending.take();

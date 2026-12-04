@@ -1,0 +1,24 @@
+# new_type_in_numeric_list.ar — `float` / `int` を基にした `new_type` の値を `list[float]` / `list[int]` に入れる
+# （object_memory_plan.md D-17・2-4 の ② ⅲ）
+#
+# `new_type` は、値の部分の並びが基の型と同じサブクラスとして扱う。`list[float]` の要素へ入れると値の部分が入り、
+# 要素として取り出すと親の型（`float`）の値になる。入れられる所は、リテラルの要素・`append` の引数・`xs[i] = v` の値。
+# `list[Any]` や `list[Meters]` へ入れた値は `Meters` のまま。
+
+new_type Meters: float
+new_type Count: int
+
+let legs: list[float] = [Meters(1.5), 2.0]
+mut route: list[float] = []
+route.append(Meters(3.0))
+route.append(legs[0] + legs[1])
+route[0] = Meters(0.5)
+print(route, sum(route))            # [0.5, 3.5] 4.0
+
+mut counts: list[int] = [Count(2)]
+counts.append(Count(5))
+print(counts[0] + counts[1])        # 7
+
+mut tagged: list[Any] = legs
+tagged.append(Meters(1.0))
+print(tagged)                       # [1.5, 2.0, Meters(1.0)]

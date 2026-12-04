@@ -29,6 +29,11 @@
   wins. Type tests take the bare name only (`x is Iterable`; `x is Iterable[int]` is a static error, as in CPython).
   The same names in a Python module's annotations (`typing` / `collections.abc`) are these protocols (6-8), and a Python
   class that inherits the abstract class (`class Bag(Sequence)`) satisfies it nominally.
+- **A `new_type` is a subclass whose value part has the base type's layout** (object_memory_plan.md D-17, decided 2026-12-04).
+  So far only one place uses it (2-4 ② ⅲ): a `float` / `int` `new_type` value (`Meters`) may go into a `list[float]` /
+  `list[int]` element — a literal element, the argument of `append`, the value of `xs[i] = v` — and reading the element gives
+  the base type (`float`); a `list[Any]` / `list[Meters]` keeps `Meters`. The general rule (variables, parameters, fields, other
+  base types) is task 2-9; until then `let f: float = m` is still a static error.
 - **`int ** int` is `int` only when the exponent is a non-negative int literal** (`b ** 2`, `x **= 3`); otherwise its
   static type is `Union[int, float]` (known_bugs.md #44, decided 2026-11-26). The value follows CPython (`2 ** -1` is `0.5`),
   so storing it in an `int` needs narrowing (`if v is int:`) or an explicit downcast.

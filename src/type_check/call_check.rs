@@ -311,7 +311,7 @@ impl TypeChecker {
         // ⚠ 組み込みコレクションメソッドの引数型（タスク 5.2c・検体 `L14`）。
         let mut builtin_ret: Option<InferredType> = None;
         if let Some((recv_ty, method, span)) = builtin_recv {
-            self.check_builtin_collection_method_args(&recv_ty, &method, &arg_data, &span);
+            self.check_builtin_collection_method_args(&recv_ty, &method, &arg_data, args, &span);
             // ★ 戻り値型も分かる範囲で付ける。
             builtin_ret = Self::builtin_collection_method_return(&recv_ty, &method, &arg_data);
             // 表のメンバー（特殊メソッドと `count` / `index`・6-6）は、表のシグネチャで引数と戻り値を検査する

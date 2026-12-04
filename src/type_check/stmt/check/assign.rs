@@ -109,7 +109,7 @@ impl TypeChecker {
                 _ if index_is_slice => {}
                 None => {
                     let container = self.infer_container_desc(object);
-                    self.check_subscript_assign(&value_ty, &target_ty, &container);
+                    self.check_subscript_assign(value, &value_ty, &target_ty, &container);
                 }
                 // `xs[i] op= v` も二段検査（D-8・known_bugs.md #56）。以前は丸ごと検査が無く、`list[int]` の要素への `/= 2` が
                 // 黙って `float` を入れ、`d["a"] += "x"` は実行時まで判らなかった
@@ -279,7 +279,8 @@ impl TypeChecker {
         crate::type_check::infer::note_list_kind(value, &expected);
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
         let ctx = format!("field `{attr}` of class `{class_name}`");
-        if self.check_expected(&value_ty, &expected, false, &ctx) {
+        // `list[float]` のリテラルの要素の `Meter` は値の部分を入れる（D-17・2-4 の ② ⅲ）
+        if self.check_expected(&value_ty, &expected, false, &ctx) || self.adopt_new_type_elems(value, &expected).is_some() {
             return;
         }
         self.report_error(StaticTypeError {
@@ -372,6 +373,7 @@ impl TypeChecker {
     /// （`Any`・`Unresolved`・型変数）は照合しない。
     fn check_subscript_assign(
         &mut self,
+        value: &Expr,
         value_ty: &InferredType,
         expected: &InferredType,
         container: &str,
@@ -388,7 +390,8 @@ impl TypeChecker {
         }
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
         let ctx = format!("element of {container}");
-        if self.check_expected(value_ty, expected, false, &ctx) {
+        // `list[float]` の要素へ入れる `Meter`（`float` の `new_type`）は値の部分を入れる（D-17・2-4 の ② ⅲ）
+        if self.check_expected(value_ty, expected, false, &ctx) || self.accept_new_type_elem(value, value_ty, expected) {
             return;
         }
         self.report_error(StaticTypeError {

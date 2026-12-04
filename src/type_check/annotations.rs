@@ -126,6 +126,13 @@ pub struct AstAnnotations {
     /// 仮引数の型と同じ（`float` の仮引数への `int` の昇格も無い）。写し（`let` / `mut`）・キャスト・Python の物の確かめが要らない。
     /// ⚠ 実行時はこれを信じて引数の走査と束縛のループを飛ばす（debug ビルドは今までの確かめと突き合わせる・利用者の決定 2026-11-29）。
     trivial_binds: std::collections::HashSet<u32>,
+    /// **`new_type` の値を基の型の値として入れる式**（object_memory_plan.md D-17・2-4 の ② ⅲ）: `list[float]` / `list[int]` の
+    /// 要素を入れる所（リテラルの要素・`append` の引数・`xs[i] = v` の値）に書いた、型が `float` / `int` を基にした
+    /// `new_type`（`Meter`）の式。値の部分は基の型と同じ並びなので、要素にはその値の部分を入れる（要素として取り出すと親の
+    /// 型の値）。⚠ 印は入れる所の静的な型で付ける（並びの種類では決めない: `list[Any]` へ写した直後の `list` も数の並びの
+    /// ことがあり、そこへ入れる `Meter` は `Meter` のまま残す）。VM は `Op::NewTypeValue`、ツリーウォークは評価の後で
+    /// 値の部分を取り出す。生成コードはこの印を持つ関数をコンパイルしない。
+    as_base: std::collections::HashSet<u32>,
     /// 名前つき引数の呼び出しの、仮引数の順の並び（Call の node_id → 仮引数ごとに渡すもの・call_speed_plan.md 7-1）と、
     /// 並びを決めたときの仮引数の名前（debug ビルドの突き合わせ用）。呼び先が静的に 1 つに決まり（[`Self::baked_defaults`] と同じ
     /// 条件）、名前つき引数が 1 つ以上あり、省いた仮引数の既定値が全部文字どおりの値で、並べ直しても引数の式を評価する順が
@@ -263,6 +270,23 @@ impl AstAnnotations {
     /// 束縛で何もしない呼び出しか（`trivial_binds`・call_speed_plan.md 5-4）。
     pub fn is_trivial_bind(&self, node_id: u32) -> bool {
         node_id != 0 && self.trivial_binds.contains(&node_id)
+    }
+
+    /// `new_type` の値を基の型の値として入れる式を記録する（[`Self::is_as_base`]・node_id==0 は無視）。
+    pub fn set_as_base(&mut self, node_id: u32) {
+        if node_id != 0 {
+            self.as_base.insert(node_id);
+        }
+    }
+
+    /// `new_type` の値を基の型の値として入れる式か（`as_base`・2-4 の ② ⅲ）。
+    pub fn is_as_base(&self, node_id: u32) -> bool {
+        node_id != 0 && !self.as_base.is_empty() && self.as_base.contains(&node_id)
+    }
+
+    /// `new_type` の値を基の型の値として入れる式が 1 つでもあるか（無ければ引かずに済ませる）。
+    pub fn has_as_base(&self) -> bool {
+        !self.as_base.is_empty()
     }
 
     /// 呼び出しで省いた既定値を焼き入れる値（[`Self::set_baked_defaults`]）。載っていなければ `None`。

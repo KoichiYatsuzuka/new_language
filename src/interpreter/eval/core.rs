@@ -178,6 +178,17 @@ impl Interpreter {
 
     /// 式（`Expr`）を評価して `Value` を返す。各バリアントを専用メソッドに委譲する薄いディスパッチャ。
     pub fn eval(&mut self, expr: &Expr) -> Result<Value, String> {
+        // `list[float]` の要素へ入れる `new_type` の値は、値の部分を入れる（型検査の `as_base` の印・VM の
+        // `NewTypeValue` と同じ・2-4 の ② ⅲ）
+        if self.annotations.has_as_base() && expr.node_id().is_some_and(|id| self.annotations.is_as_base(id)) {
+            let v = self.eval_plain(expr)?;
+            return Self::new_type_value(v);
+        }
+        self.eval_plain(expr)
+    }
+
+    /// [`Self::eval`] の本体（`new_type` の値の部分を取り出す印を見ない）。
+    fn eval_plain(&mut self, expr: &Expr) -> Result<Value, String> {
         // 式評価がツリーウォークで走っているかの計測（#55）。既定ビルドでは消える。
         crate::interpreter::tw_stats::record_eval();
         match expr {

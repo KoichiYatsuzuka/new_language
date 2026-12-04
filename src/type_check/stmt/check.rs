@@ -194,7 +194,10 @@ impl TypeChecker {
                         let ctx = format!("variable `{name}`");
                         // 右辺がリストのリテラル・内包なら、作る並びの種類を変数の型で決める（`xs = []`・2-4 の ②）
                         crate::type_check::infer::note_list_kind(value, &declared);
-                        if !self.with_anchor_at(value, |c| c.check_expected(&rhs_ty, &declared, false, &ctx)) {
+                        // `list[float]` のリテラルの要素の `Meter` は値の部分を入れる（D-17・2-4 の ② ⅲ）
+                        if !self.with_anchor_at(value, |c| c.check_expected(&rhs_ty, &declared, false, &ctx))
+                            && self.adopt_new_type_elems(value, &declared).is_none()
+                        {
                             self.report_error_at(value, StaticTypeError {
                                 kind: TypeErrorKind::VarTypeMismatch {
                                     name: name.clone(),
@@ -487,10 +490,16 @@ impl TypeChecker {
             // --- ジャンプ文 ---
             Stmt::Return(expr, _) => {
                 if let Some(e) = expr {
-                    let got = self.infer(e);
+                    let mut got = self.infer(e);
                     // 戻り値がリストのリテラル・内包なら、作る並びの種類を戻り値の型で決める（`return []`・2-4 の ②）
-                    if let Some(ret) = self.state.current_fn_return() {
-                        crate::type_check::infer::note_list_kind(e, ret);
+                    if let Some(ret) = self.state.current_fn_return().cloned() {
+                        crate::type_check::infer::note_list_kind(e, &ret);
+                        // `list[float]` のリテラルの要素の `Meter` は値の部分を入れる（D-17・2-4 の ② ⅲ）
+                        if !self.types_compatible(&got, &ret, crate::type_check::type_utils::Site::Other) {
+                            if let Some(t) = self.adopt_new_type_elems(e, &ret) {
+                                got = t;
+                            }
+                        }
                     }
                     // 不一致は戻り値の式を指す（3-3）。
                     self.with_anchor_at(e, |c| c.check_return_type(&got));
@@ -583,7 +592,10 @@ impl TypeChecker {
                         // 既定値がリストのリテラル・内包なら、作る並びの種類をフィールドの型で決める（2-4 の ②）
                         crate::type_check::infer::note_list_kind(expr, &ty);
                         // 不一致は既定値の式を指す（3-3）。
-                        if !self.with_anchor_at(expr, |c| c.check_expected(&got, &ty, false, &ctx)) {
+                        // `list[float]` のリテラルの要素の `Meter` は値の部分を入れる（D-17・2-4 の ② ⅲ）
+                        if !self.with_anchor_at(expr, |c| c.check_expected(&got, &ty, false, &ctx))
+                            && self.adopt_new_type_elems(expr, &ty).is_none()
+                        {
                             self.report_error_at(expr, StaticTypeError {
                                 kind: TypeErrorKind::FieldTypeMismatch {
                                     field_name: name.clone(),

@@ -1842,11 +1842,18 @@ fn ffi_type_needs_check(declared: &crate::type_check::InferredType) -> bool {
 
 /// 名前によるメソッド呼び出しの宣言型を、実行時に `InferredType::from_ann` で読み戻せない呼び出しを探す（11-3）。
 /// そういう呼び出しを含む関数はコンパイルしない（FFI の検査の宣言型を生成コードに埋め込めないので、黙って検査を
-/// 省く代わりにインタープリタで動かす）。見つけたら、その型の表示を返す。
+/// 省く代わりにインタープリタで動かす）。見つけたら、その型の表示を返す。`new_type` の値を基の型の `list` の要素へ入れる式
+/// （型検査の `as_base` の印・2-4 の ② ⅲ）を見つけたら [`NEW_TYPE_AS_BASE`] を返す（生成コードは値の部分を取り出さない）。
 fn unembeddable_ffi_type(body: &[Stmt], annotations: &AstAnnotations) -> Option<String> {
     fn walk_expr(e: &Expr, a: &AstAnnotations, out: &mut Option<String>) {
         use crate::expr_walk::SubPart;
         if out.is_some() {
+            return;
+        }
+        // `list[float]` の要素へ入れる `new_type` の値（型検査の `as_base` の印・2-4 の ② ⅲ）は、生成コードが値の部分を
+        // 取り出さないので、その関数はコンパイルしない（VM で動かす）
+        if e.node_id().is_some_and(|id| a.is_as_base(id)) {
+            *out = Some(NEW_TYPE_AS_BASE.to_string());
             return;
         }
         // CPython の物から読む属性の照合（open_bugs.md の #21）も宣言型を埋め込む
@@ -1898,10 +1905,20 @@ fn unembeddable_ffi_type(body: &[Stmt], annotations: &AstAnnotations) -> Option<
     out
 }
 
+/// [`unembeddable_ffi_type`] が、`new_type` の値を基の型の `list` の要素へ入れる式（2-4 の ② ⅲ）を見つけたときに返す印。
+const NEW_TYPE_AS_BASE: &str = "<new_type stored as its base>";
+
 /// [`unembeddable_ffi_type`] が見つけた関数を外し、外したことを出す（黙って外さない）。
 fn ffi_embeddable(e: &EligibleFn<'_>, annotations: &AstAnnotations) -> bool {
     match unembeddable_ffi_type(e.body, annotations) {
         None => true,
+        Some(t) if t == NEW_TYPE_AS_BASE => {
+            eprintln!(
+                "NativeLib: `{}` stays interpreted: it stores a new_type value into a list of its base type",
+                e.symbol
+            );
+            false
+        }
         Some(t) => {
             eprintln!(
                 "NativeLib: `{}` stays interpreted: the declared type `{t}` of a method call cannot be passed to compiled code \

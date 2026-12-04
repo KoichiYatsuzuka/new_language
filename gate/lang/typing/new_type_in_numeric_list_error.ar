@@ -1,0 +1,15 @@
+# new_type_in_numeric_list_error.ar — 基の型が違う `new_type` の値は `list[float]` / `list[int]` の要素に入れられない
+# （object_memory_plan.md D-17・2-4 の ② ⅲ）
+#
+# 正常系は new_type_in_numeric_list.ar。`list[float]` に入れてよいのは `float` を基にした `new_type` だけで、`int` を基にした
+# `new_type` は入れられない（逆も同じ）。
+
+new_type Meters: float
+new_type Count: int
+
+let bad: list[int] = [Meters(1.0)]          # ⛔ 基は float   # expect: static VarTypeMismatch
+mut fs: list[float] = []
+fs.append(Count(1))                         # ⛔ 基は int     # expect: static SubscriptTypeMismatch
+mut ns: list[int] = [0]
+ns[0] = Meters(2.0)                         # ⛔ 基は float   # expect: static SubscriptTypeMismatch
+print(bad, fs, ns)

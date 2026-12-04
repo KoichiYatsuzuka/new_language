@@ -1,0 +1,12 @@
+# new_type_in_numeric_list_error.ar — 基の型が違う `new_type` の値は数の `list` に入れられない（2-4 の ② ⅲ）
+#
+# 正常系は new_type_in_numeric_list.ar。`list[float]` に入れてよいのは `float` を基にした `new_type` だけ。
+#
+# 期待されるエラー:
+#   StaticTypeError  argument of `list[float].append()` expects 'float' but got 'Count'
+
+new_type Count: int
+
+mut fs: list[float] = []
+fs.append(Count(1))                 # ⛔ 基は int
+print(fs)

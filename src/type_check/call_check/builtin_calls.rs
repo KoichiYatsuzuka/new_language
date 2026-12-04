@@ -352,6 +352,7 @@ impl TypeChecker {
         recv_ty: &InferredType,
         method: &str,
         arg_data: &[(Option<String>, InferredType)],
+        args: &[crate::ast::CallArg],
         span: &crate::token::Span,
     ) {
         use InferredType as T;
@@ -379,6 +380,14 @@ impl TypeChecker {
         let ctx = format!("argument of `{method}`");
         if self.check_expected(got, elem, false, &ctx) {
             return;
+        }
+        // `list[float]` へ足す `Meter`（`float` の `new_type`）は値の部分を入れる（D-17・2-4 の ② ⅲ・`list` の `append` だけ）
+        if matches!(recv_ty, T::ListOf(_)) && method == "append" {
+            if let Some(arg) = Self::arg_expr(args, 0) {
+                if self.accept_new_type_elem(arg, got, elem) {
+                    return;
+                }
+            }
         }
         self.report_error(StaticTypeError {
             kind: TypeErrorKind::SubscriptTypeMismatch {

@@ -638,6 +638,9 @@ pub enum Op {
     /// 種類 `u8`（`ast::ListElemKind` の数）の並びの空の `list` を push する（型の付いた空の `[]`・内包の蓄積先・2-4 の ②）。
     /// `BuildList(0)` / `BuildEmptyList` ＋ `PackList` の 1 命令版（空の `list` を作るたびに 2 命令を回さない）。
     BuildEmptyListOf(u8),
+    /// 頂上の値が `new_type` のインスタンスなら、値の部分（基の型の値）に替える（`list[float]` の要素へ入れる `Meter`・
+    /// 型検査の `as_base` の印・object_memory_plan.md D-17・2-4 の ② ⅲ）。
+    NewTypeValue,
     // ── ジェネレータ（タスク #8） ──
     /// `yield expr`: pop した値を産出して**本体を中断する**（bug_fix.md B13）。以前は共有バッファへ積むだけで本体は最後まで走っていた（先行評価）。
     /// （eager 収集・ツリーウォークの `Stmt::Yield` と同一意味論。値は産出するだけで制御は継続）。

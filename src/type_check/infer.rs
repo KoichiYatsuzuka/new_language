@@ -25,6 +25,60 @@ pub(crate) struct ClassDescriptor {
 }
 
 impl TypeChecker {
+    /// `list[float]` / `list[int]` の要素（型 `elem`）を入れる所で、入れる式 `expr`（型 `got`）が `elem` を基にした `new_type`
+    /// （`new_type Meter: float`）なら、値の部分をそのまま要素にする印（`AstAnnotations::set_as_base`）を付けて真
+    /// （object_memory_plan.md D-17・2-4 の ② ⅲ）。`new_type` は値の部分の並びが基の型と同じサブクラスで、要素として取り出すと
+    /// 親の型（`float`）の値。⚠ 印を付けられない式（node-id を持たない式）は偽（今までどおり静的な誤り）。⚠ 一般の規則（変数・
+    /// 仮引数・フィールド・`float` 以外の基の型）は 2-9。
+    ///
+    /// 例: `xs.append(m)`（`xs: list[float]`・`m: Meter`）は `m` に印を付けて通す。
+    pub(super) fn accept_new_type_elem(&mut self, expr: &Expr, got: &InferredType, elem: &InferredType) -> bool {
+        let base = match elem {
+            InferredType::Float => "float",
+            InferredType::Int => "int",
+            _ => return false,
+        };
+        let InferredType::NamedInstance(name) = got else { return false };
+        // `new_type` の連鎖を根まで辿る（`Km: Meter: float` → `float`・`check_new_type_arg` と同じ）
+        let mut root: Option<String> = None;
+        let mut seen = std::collections::HashSet::new();
+        let mut cur = name.clone();
+        while let Some(next) = self.registry.new_type_original(&cur).map(str::to_string) {
+            if !seen.insert(next.clone()) {
+                break;
+            }
+            root = Some(next.clone());
+            cur = next;
+        }
+        if root.as_deref() != Some(base) {
+            return false;
+        }
+        let Some(id) = expr.node_id().filter(|&id| id != 0) else { return false };
+        self.annotations.set_as_base(id);
+        true
+    }
+
+    /// 型 `expected`（`list[float]` / `list[int]`）の所に置くリストのリテラル `expr` の要素が、基の型か、その型を基にした
+    /// `new_type`（印を付けられる式）だけなら、リテラルの型を `expected` として返す（[`Self::accept_new_type_elem`]・2-4 の ② ⅲ）。
+    /// ほかは `None`（呼ぶ側は今までどおり誤りにする）。⚠ 照合が通らなかったときだけ呼ぶ（要素を推論し直すので）。
+    ///
+    /// 例: `let xs: list[float] = [m, 2.0]` の右辺は `list[float]`。
+    pub(super) fn adopt_new_type_elems(&mut self, expr: &Expr, expected: &InferredType) -> Option<InferredType> {
+        let InferredType::ListOf(elem) = expected else { return None };
+        let Expr::List(items, _) = expr else { return None };
+        if !matches!(**elem, InferredType::Float | InferredType::Int) || items.is_empty() {
+            return None;
+        }
+        for it in items {
+            let crate::ast::SeqEntry::Item(e) = it else { return None };
+            let t = self.infer_quietly(e);
+            if t != **elem && !self.accept_new_type_elem(e, &t, elem) {
+                return None;
+            }
+        }
+        Some(expected.clone())
+    }
+
     /// 部分木を歩いて診断を出すだけ。**この地点に型義務は無い**（タスク 3.1）。
     ///
     /// ⚠⚠ `infer` は「型を返す」と「部分木を歩いて診断を出す」を兼ねていたため、
