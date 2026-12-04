@@ -436,7 +436,30 @@ fn copied_protocol_arg(v: &super::Value, writable: bool, empty_elem: Option<&str
                     return Ok(arg);
                 }
             }
-            let items = items_rc.borrow();
+            // 同じ呼び出しの前の引数が書くために借りている（写さずに渡した）`list` は、借りずに読んで写す: C はまだ呼んでおらず、
+            // 借りている者（`HeldList`）は中身を変えていない。書き込み用の引数としての重ね渡しは、書き戻しが前の引数の借用と
+            // ぶつかるので誤りにする（以前は `borrow()` がパニックした・2-8 の ⅱ の取りこぼし）
+            let guard;
+            let items: &super::ListData = match items_rc.try_borrow() {
+                Ok(g) => {
+                    guard = g;
+                    &guard
+                }
+                Err(_) if held_for_writing(items_rc) => {
+                    if writable {
+                        return Err(
+                            "TypeError: the same list is passed to two `ArPtrProtocol*` arguments that C may write".to_string()
+                        );
+                    }
+                    // SAFETY: 書く借用を持つのはこの呼び出しの前の引数だけで、C を呼ぶまで誰も書かない（上）。写し終えてから C を呼ぶ
+                    unsafe { &*items_rc.data_ptr() }
+                }
+                // ほかの借用（呼び返した Arrow のコードが書いている）は今までどおりパニックする
+                Err(_) => {
+                    guard = items_rc.borrow();
+                    &guard
+                }
+            };
             if let (true, Some(elem)) = (items.is_empty(), empty_elem) {
                 return finish_copied(elem.to_string(), Vec::new(), 0, None, writable);
             }
@@ -488,7 +511,6 @@ fn copied_protocol_arg(v: &super::Value, writable: bool, empty_elem: Option<&str
                 ListKind::Struct(class, _) => class.name.clone(),
             };
             let n = items.len();
-            drop(items);
             (elem, data, n, writable.then(|| ListWriteBack { list: items_rc.clone(), kind }))
         }
         _ => unreachable!("copied_protocol_arg takes a list or bytes"),
@@ -523,6 +545,9 @@ fn direct_numeric_arg(list: &super::ListRef, writable: bool) -> Result<Option<Pt
         (HeldGuard::Read(unsafe { std::mem::transmute::<super::CollReadGuard<'_, super::ListData>, super::CollReadGuard<'static, super::ListData>>(g) }), address as u64)
     };
     let (guard, address) = held;
+    if writable {
+        HELD_FOR_WRITING.with(|h| h.borrow_mut().push(list.addr()));
+    }
     let (elem, len) = match &guard {
         HeldGuard::Read(g) => (g.kind(), g.len()),
         HeldGuard::Write(g) => (g.kind(), g.len()),
@@ -559,6 +584,31 @@ fn direct_numeric_arg(list: &super::ListRef, writable: bool) -> Result<Option<Pt
 struct HeldList {
     guard: HeldGuard,
     _list: super::ListRef,
+}
+
+impl Drop for HeldList {
+    fn drop(&mut self) {
+        if matches!(self.guard, HeldGuard::Write(_)) {
+            let addr = self._list.addr();
+            HELD_FOR_WRITING.with(|h| {
+                let mut h = h.borrow_mut();
+                if let Some(i) = h.iter().rposition(|&a| a == addr) {
+                    h.swap_remove(i);
+                }
+            });
+        }
+    }
+}
+
+thread_local! {
+    /// 写さずに渡し、C が書くために借りている `list` の塊の番地（[`direct_numeric_arg`] が足し、[`HeldList`] の `Drop` が除く）。
+    static HELD_FOR_WRITING: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// `list` を、写さずに渡した前の引数が書くために借りているか（[`copied_protocol_arg`] が借りずに読んでよいか）。
+fn held_for_writing(list: &super::ListRef) -> bool {
+    let addr = list.addr();
+    HELD_FOR_WRITING.with(|h| h.borrow().contains(&addr))
 }
 
 /// 読むための借用か、書くための借用。

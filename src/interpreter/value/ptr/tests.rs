@@ -340,7 +340,14 @@ fn numeric_lists_are_passed_without_copying() {
     let first = protocol_arg(&Value::List(ints.clone()), true).unwrap();
     let second = protocol_arg(&Value::List(ints.clone()), false).unwrap();
     assert_ne!(first.raw.address, second.raw.address);
+    // C が書きうる引数として 2 度渡すのは誤り（書き戻しが前の引数の借用とぶつかる）
+    let twice = protocol_arg(&Value::List(ints.clone()), true);
+    assert!(twice.as_ref().is_err_and(|e| e.contains("two `ArPtrProtocol*` arguments")), "{:?}", twice.err());
     drop((first, second));
+    assert!(ints.try_borrow_mut().is_ok(), "the borrow ends with the call");
+    let again = protocol_arg(&Value::List(ints.clone()), true).unwrap();
+    assert_eq!(again.raw.address, idata, "written directly again after the earlier call");
+    drop(again);
     // ハンドル経路の読むだけの引数は写す（最外の呼び出しまで生きるので借りたままにしない）
     let h = protocol_arg_handle(&Value::List(floats.clone()), false).unwrap();
     assert_ne!(h.raw.address, data);
