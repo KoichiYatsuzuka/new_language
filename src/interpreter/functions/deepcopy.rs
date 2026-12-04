@@ -137,7 +137,6 @@ impl Interpreter {
             // 数の並び（2-4 の ②）の要素は数なので見ない
             Value::List(rc) => {
                 rc.strong_count() <= outer
-                    && rc.weak_count() == 0
                     && rc.try_borrow().is_ok_and(|xs| xs.is_numeric() || xs.iter().all(|v| elem(&v)))
             }
             Value::Set(rc) => alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),

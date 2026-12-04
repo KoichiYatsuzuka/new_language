@@ -5,7 +5,7 @@ use crate::interpreter::Value;
 #[test]
 fn list_clone_shares_the_items() {
     let a = ListRef::new(vec![Value::Int(1)]);
-    assert_eq!((a.strong_count(), a.weak_count()), (1, 0));
+    assert_eq!(a.strong_count(), 1);
     let b = a.clone();
     assert_eq!(a.strong_count(), 2);
     assert!(ListRef::ptr_eq(&a, &b));
@@ -47,6 +47,30 @@ fn borrows_and_replace_follow_refcell_rules() {
     let old = a.replace(ListData::from(vec![Value::Int(5), Value::Int(6)]));
     assert_eq!(old.len(), 1);
     assert_eq!(a.borrow().len(), 2);
+}
+
+/// 塊の頭は 2 語（管理用の語・型の記述）で、語 1 は組み込みの型の記述（D-5・D-13・2-4 の ② ⅳ）。
+#[test]
+fn coll_block_head_is_the_word_and_the_type_descriptor() {
+    let a = ListRef::new(vec![]);
+    let d = DictRef::new(DictData::new("Any".to_string(), "Any".to_string()));
+    assert_eq!(a.desc_addr(), crate::interpreter::ClassPtr::builtin("list").addr());
+    assert_eq!(d.desc_addr(), crate::interpreter::ClassPtr::builtin("dict").addr());
+    assert_eq!(a.data_ptr() as usize - a.addr(), 16, "the items start at word 2");
+    assert_eq!(std::mem::size_of::<CollBlock<ListData>>(), 48, "an empty list is one 48-byte allocation");
+}
+
+/// 最後の参照を捨てると中身を捨てる（要素の参照の数が減る）。
+#[test]
+fn dropping_the_last_reference_drops_the_items() {
+    let inner = ListRef::new(vec![Value::Int(1)]);
+    let outer = ListRef::new(vec![Value::List(inner.clone())]);
+    assert_eq!(inner.strong_count(), 2);
+    let outer2 = outer.clone();
+    drop(outer);
+    assert_eq!(inner.strong_count(), 2, "one reference to the outer list is left");
+    drop(outer2);
+    assert_eq!(inner.strong_count(), 1);
 }
 
 /// 包んでも大きさは `Rc` と同じ（`Value` の大きさ 32 バイトを保つ）。

@@ -2354,7 +2354,6 @@ fn sequence_literals_take_unboxed_numbers() {
 /// 写さない（参照の数が増えない）。一時的な値は捨て、欄は残した値の数だけ。決まった持ち手・保存点より下・範囲の外・負の数・同じ持ち手の重なり。
 #[test]
 fn compact_keeps_the_values_without_copying() {
-    use std::rc::Weak;
     let list = |n: i64| crate::interpreter::ListRef::new(vec![Value::Int(n)]);
     let save = INT_CACHE_BASE + 2;
     let candidates: [i64; 13] = [1, 10, -5, 9999, 259, 260, 261, 262, 263, 264, 265, 266, 267];
@@ -2373,7 +2372,8 @@ fn compact_keeps_the_values_without_copying() {
                 Ok(u) if u < arena.len() => format!("{:?}", arena[u]),
                 _ => format!("{:?}", Value::None),
             }).collect();
-            let weak: Vec<Weak<RefCell<crate::interpreter::ListData>>> = lists.iter().map(crate::interpreter::ListRef::downgrade).collect();
+            // 値が残ったかは、手元に 1 つ持った参照の数で見る（`list` に弱い参照は無い・D-3）
+            let probes: Vec<crate::interpreter::ListRef> = lists.clone();
             drop(lists);
             let mut outs = vec![0i64; ins.len()];
             super::arena::compact_kept(&mut arena, &ins, &mut outs, save);
@@ -2384,10 +2384,10 @@ fn compact_keeps_the_values_without_copying() {
             kept.sort_unstable();
             kept.dedup();
             assert_eq!(arena.len(), save + kept.len(), "{ins:?}");
-            for (k, w) in weak.iter().enumerate() {
+            for (k, w) in probes.iter().enumerate() {
                 let alive = [259, 261, 265, 267][k.min(3)];
                 let wanted = k == 0 || (k < 4 && ins.contains(&alive));
-                assert_eq!(w.strong_count(), usize::from(wanted && k != 4), "list {k} for {ins:?}");
+                assert_eq!(w.strong_count() - 1, usize::from(wanted && k != 4), "list {k} for {ins:?}");
             }
             for (&h, &o) in ins.iter().zip(&outs) {
                 if (0..INT_CACHE_BASE as i64).contains(&h) || (259..save as i64).contains(&h) {
@@ -2431,12 +2431,6 @@ fn plain_list_binding_copies_only_when_shared() {
         let copied = bind(&mut interp, mode, extra.clone(), None);
         assert_ne!(copied.addr(), p, "held is unknown");
         drop(extra);
-        // 弱い参照がある
-        let weak_one = list(vec![Value::Int(1)]);
-        let w = weak_one.downgrade();
-        let q = weak_one.addr();
-        assert_ne!(bind(&mut interp, mode, weak_one, Some(0)).addr(), q, "a weak reference");
-        drop(w);
         // 入れ子（今までの道: 中も共有していなければ写さない・中を共有していれば写す）
         let inner = list(vec![Value::Int(1)]);
         let nested = list(vec![Value::List(inner.clone())]);

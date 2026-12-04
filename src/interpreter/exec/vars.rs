@@ -215,8 +215,8 @@ impl Interpreter {
     /// [`Self::bind_copy_held`] の最初の道: `rc` が `held` 個のほかに参照されず、要素が数・文字列だけか。
     #[inline(never)]
     fn plain_list_alone(rc: &crate::interpreter::ListRef, held: usize) -> bool {
+        // ⚠ `list` に弱い参照は無い（D-3・2-4 の ② ⅳ）
         rc.strong_count() <= 1 + held
-            && rc.weak_count() == 0
             && rc.try_borrow().is_ok_and(|xs| xs.iter().all(|v| Self::is_plain_scalar(&v)))
     }
 
@@ -235,7 +235,7 @@ impl Interpreter {
                 }
             }
             Value::List(rc) => {
-                let alone = rc.strong_count() == 1 && rc.weak_count() == 0;
+                let alone = rc.strong_count() == 1;
                 let plain = alone && rc.try_borrow().is_ok_and(|xs| xs.iter().all(|v| Self::is_plain_scalar(&v)));
                 if !plain {
                     return false;
