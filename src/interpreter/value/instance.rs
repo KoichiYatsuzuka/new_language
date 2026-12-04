@@ -225,7 +225,7 @@ impl RawLayout {
 /// - `words`（`usize`・private）: 塊の語の数（[`block::HEAD_WORDS`] 以上）
 /// - `slots`（`usize`・private）: 塊の中の欄（[`FieldSlot`]）の数。raw レイアウトのクラスは 0
 ///
-/// 関数（フィールドの置き場）: [`Self::boxed_fields`] / [`Self::boxed_fields_mut`]（raw レイアウトを持たないクラスの欄・
+/// 関数（フィールドの置き場）: [`Self::field_ref`] / [`Self::slot_at`]（raw レイアウトを持たないクラスの型ごとの欄・
 /// 初期化の印は語 2 と bit の並び・可変の印は bit の並び）、[`Self::raw_bytes`] / [`Self::raw_bytes_mut`]（raw レイアウトの数）。
 /// 確保の並び: [bit の並び（`ext_words` 語）][この構造体][塊]（2-6 の ⅱ）。
 ///
@@ -283,7 +283,10 @@ impl SlotKind {
     }
 }
 
+// 欄の語の数は 64 ビットの大きさ（⚠ 64 ビットの対象だけ: wasm32 のフロントエンドも同じコードをビルドするが、値を作らない）
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<Value>() == 32 && std::mem::size_of::<crate::shared_text::SharedText>() == 16);
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<InstRef>() == 8 && std::mem::size_of::<ListRef>() == 8 && std::mem::size_of::<DictRef>() == 8);
 
 /// フィールド 1 つの欄（種類と、欄の並びの先頭からの語の位置）。
