@@ -66,14 +66,13 @@ Rust / Python との対照表は [language_comparison.md](language_comparison.md
 | [07_exceptions.md](grammar/07_exceptions.md) | `try` / `except` / `finally`、`raise`、組み込みの例外（CPython の階層・`args`・`OSError` の欄）、利用者の例外クラス（`Error` trait）、例外の伝わり方、`assert`、スタックトレース |
 | [08_type_system.md](grammar/08_type_system.md) | 型注釈の書き方、基本型（`bytes` を含む）、コレクション型、`Ptr[T]`、`Any` / `Union` / `Intersection` / `Option` / `Result` / `type[T]` / `function` / `Self`、`mustbe`、型ガードによる絞り込み、属性の型、型検査が走る時点、静的な誤りと警告の種類、型推論 |
 | [09_imports.md](grammar/09_imports.md) | `import` / `from import` の構文、言語タグ、探索規則、相対 import、束縛（`import a.b` は `a`）、パッケージ、名前空間とモジュールの大域変数、モジュールの同一性、import 先の静的な誤り、`.ar` と `.arc` の選び方。言語ごとの節: Python（`[py]`・値の受け渡し・`py_list` など）、Rust（`[rs]`）、C / C++（`[cpp-dll]` / `[cpp-lib]`）、C#（`[cs-dll]` / `[cs-proc]`）、Node.js（`[js-proc]`） |
-| [10_special_features.md](grammar/10_special_features.md) | `block_return` / `loop_yield` / `yield` の動き、非同期タスク（`<-`・何を写し何を共有するか・スレッドに縛られる値）、デバッガ（`break_point` と `dbg::` 変数）、数式の文字列（`m"..."` / `$...$`）、f-string の書式、`@` 演算子、`:=`、`::`、`assert` |
+| [10_special_features.md](grammar/10_special_features.md) | 非同期タスク（`AsyncManager` と `<-`・何を写し何を共有するか・結果と誤りの読み方・外部言語とスレッドに縛られる値）、デバッガ（`break_point` のコマンドと `dbg::` 変数）、数式の文字列（`m"..."` / `$...$`）、trait 修飾アクセス `::`、Python にあって Arrow の構文に無いもの（`assert` / `@` / `:=`）。`block_return` などほかの文書にある機能への案内 |
 | [11_events.md](grammar/11_events.md) | `Signal[T]` と購読（`on` / `once` / `off`）、発火（`emit` / `emit_async`）、`EventLoop`、C# からの発火（`external_id`）、静的な検査と制限 |
 | [12_builtins.md](grammar/12_builtins.md) | Arrow の組み込み関数（`print`・`open` とファイルのメソッド・文字列の `repr` と長さ）、型の値（`bytes` など）、Python 互換の組み込み（`format` の書式・組み込みの名前を値として使う）、対応していない組み込み |
 | [13_metafunctions.md](grammar/13_metafunctions.md) | メタ関数（純粋・配置）、`code:` と `Code`、`quote`、スプライス `<! !>`、メタ情報 `^` と射影、型の値、`!装飾子`、展開の順序と使える組み込み、`gensym` / `compile_error`、テンプレートの展開時の具体化、モジュール、誤りの一覧 |
 
-⚠ grammar/ のファイルには、実装の説明（AST の形・実行する関数の名前）も混ざっています。そのうち 10 の
-実行の説明には、ツリーウォーク実行だった頃の記述が残っています（例: ジェネレータを一度に全部実行する、という記述は今は誤り）。
-言語の規則の部分はそのまま読めます。
+⚠ grammar/ のファイルには、実装の説明（AST の形・実行する関数の名前）も混ざっていて、今の実装と合わないものがあります
+（例: 02 の「インスタンスのメモリ表現」・06 のテンプレートクラスの実行）。言語の規則の部分はそのまま読めます。
 
 ### docs/ のほかのファイル
 

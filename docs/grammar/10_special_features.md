@@ -1,260 +1,182 @@
 # 特殊機能
 
----
+並行処理（`AsyncManager` と `<-`）、デバッガ（`break_point`）、数式の文字列、trait 修飾アクセス `::` をまとめます。
+最後に、Python にあって Arrow の構文に無いもの（`assert` / `@` / `:=`）を挙げます。
 
-## block_return
+ほかの文書にある機能:
 
-`block:` / `if` / `match` / `for` / `while` の各式から値を返します。
-
-```ar
-let result = block ->int:
-    mut x = 0
-    for i in range(5):
-        x += i
-    block_return x   # 10 を返してブロックを終了
-
-let label = if score >= 90 ->str:
-    block_return "A"
-elif score >= 80:
-    block_return "B"
-else:
-    block_return "C"
-```
-
-`Stmt::BlockReturn(expr, span)`
-
-**実行**:
-1. `expr` を評価して値 `v` を取得
-2. スレッドローカル `BLOCK_RETURN_EXPECTED_TYPE` で型アノテーションと照合 (型注釈あり時)
-3. `ExecResult::BlockReturn(v)` を返してブロック式の実行を終了
-
-`block_return` は `for`/`while` 式の**直下ボディ**では使えません。  
-その場合は静的型エラー `BlockReturnInLoopExpr`。内側に `block:` / `if` を挟んでください。
+| 機能 | 場所 |
+|---|---|
+| `block_return` / `loop_yield`（制御構文を式として使う） | [04_control_flow.md](04_control_flow.md) の「制御構文を式として使う」 |
+| `yield`（ジェネレータ） | [05_functions.md](05_functions.md) の「ジェネレータ」 |
+| f-string と書式指定 | [03_expressions.md](03_expressions.md) の「f-string」、[12_builtins.md](12_builtins.md) の「`format`」 |
+| イベント（`Signal` / `on` / `EventLoop`） | [11_events.md](11_events.md) |
+| メタ関数（展開時のコード生成） | [13_metafunctions.md](13_metafunctions.md) |
 
 ---
 
-## loop_yield
+## 非同期タスク（`AsyncManager` と `<-`）
 
-`for`/`while` 式の中で値を蓄積してリストを構築します。
-
-```ar
-let squares = for i in range(10) ->list[int]:
-    loop_yield i * i
-
-let filtered = for x in data ->list[float]:
-    if x > 0.0:
-        loop_yield x
-```
-
-`Stmt::LoopYield(expr)`
-
-**実行**:
-1. スレッドローカル `BLOCK_YIELDS` に値を追加
-2. `ExecResult::BlockYield(v)` を返して実行を**継続** (ループは続く)
-3. `for`/`while` 式のループが終了したとき、`BLOCK_YIELDS` に蓄積されたリストを返す
-
-`loop_yield` が `for`/`while` 式の外で使われた場合は `RuntimeError`。
-
----
-
-## yield (ジェネレータ)
-
-ジェネレータ関数 (`gen`) の中で値を産出します。
+`AsyncManager` はスレッドの組です。`mng <- async ->T:` でタスクを渡すと、別のスレッドで本体を実行し、
+`block_return` の値を結果として集めます。
 
 ```ar
-gen fibonacci() -> int:
-    mut a, mut b = 0, 1
-    while True:
-        yield a
-        let temp = a
-        a = b
-        b = temp + b
-```
+fn slow_add(a: int, b: int) -> int:
+    return a + b
 
-`Stmt::Yield(expr)`
-
-**実行**:
-1. スレッドローカル `GENERATOR_YIELDS` に値を追加
-2. `ExecResult::Normal` を返してジェネレータ本体の実行を**継続**
-3. ジェネレータ本体の実行が終了したとき、全 yield 値を `GeneratorState` に格納
-
-現在の実装では本物の遅延評価ではなく、呼び出し時に**全値を一括収集**します。
-
----
-
-## 非同期タスク (`<-`)
-
-`AsyncManager` インスタンスにタスクを送信します。
-
-```ar
-let mng = AsyncManager(num_thread=4)
+let mng = AsyncManager(num_thread=3)
+let x = 10
 
 mng <- async ->int:
-    let result = heavy_computation()
-    block_return result
+    block_return slow_add(x, 20)
 
-mng <- async ->str:
-    let data = fetch_data()
-    block_return data
+mng <- async ->int:
+    block_return slow_add(1, 2)
+
+mng.wait_for_finish()
+print(mng.results)          # [30, 3]（渡した順）
 ```
 
-`Stmt::AsyncAssign { target, return_type, stmts }`
+**作る**: `AsyncManager(num_thread=N, raise_immediately=False)`
 
-**パース**: `ident '<-' 'async' ['->' type_expr] ':' block`
-
-**実行** (`exec_async_assign`):
-1. 現在のスコープ変数をキャプチャ:
-   - `mut` 変数 → 参照で共有（中身の書き換え `xs.append(..)` は呼び出し側に伝わる。再束縛 `n = 5` は伝わらない）。
-     ⚠ 同期はしないので、呼び出し側とタスクが同じ `mut` の値を同時に書き換えるとデータ競合になる。結果は `block_return` で返す
-     （`implementation_plans/ffi_value_exchange_plan.md` 7-20 で共有を仕様とした）
-   - `let` 変数 → ディープクローン
-   - タスクの本体の中で関数を定義すると、本体の `mut` 変数を読み書きできます（関数の本体と同じくセルに置く・
-     `implementation_plans/ffi_value_exchange_plan.md` 7-22。以前は `VmForceError` でタスクが失敗しました）
-2. `std::thread::spawn` で新しいスレッドを起動
-3. スレッド内で Arrow インタープリタの別インスタンスを生成してタスクを実行
-
-**結果の収集**:
-
-```ar
-mng.poll_completed()   # 完了したタスクを収集 (非ブロッキング)
-mng.wait_all()         # 全タスクの完了を待つ (ブロッキング)
-let results = mng.results
-```
-
-**注意**: `PyObject` をキャプチャすると Python の GIL により並列化されません。
-
-**外部言語の関数**: タスクの中からも呼べます。読み込んだ DLL の表はタスクのインタプリタへ渡します
-（`implementation_plans/ffi_value_exchange_plan.md` 6-1。以前はタスクの中で初めて呼ぶ C の関数が
-`native library not loaded` になっていました）。C# のブリッジ（cs-dll の DLL・cs-proc のホスト）と js-proc の
-ホストは、プロセスで 1 つのものをすべてのスレッドで使います（6-2。以前の C# の表はスレッドごとで、タスクの中の
-cs-dll の静的メソッドとコンストラクタは黙って `None` になり、cs-proc は `bridge not launched` で落ちていました）。
-C# のオブジェクトをタスクへ送ると、同じオブジェクト（同じハンドル）を指します。
-⚠ 1 つのホストへの要求は 1 つずつ順に送ります（タスクを並べても cs-proc / js-proc の処理は並列になりません）。
-
-**スレッドに縛られる値**: ファイル・`AsyncManager`・`Signal` は別のスレッドへ運べないので、タスクには切り離した複製が
-届き、タスクの中で使うと `RuntimeError` になります（`mut` の変数でも同じ。タスクの中で作ったものは使えます）。
-`EventLoop` はインタプリタに 1 つで、タスクの中の `EventLoop` はそのワーカー自身のイベントループです
-（`implementation_plans/ffi_value_exchange_plan.md` 7-19。以前は `Rc` を共有したまま送っていて、タスクの中の
-`mng.results` はメインの表を読み、メインの `Signal` のハンドラがワーカーのスレッドで呼ばれていました）。
-
----
-
-## デバッガ (`break_point`)
-
-実行を一時停止してデバッグ REPL を起動します。
-
-```ar
-mut x = compute()
-break_point   # ここで一時停止
-process(x)
-```
-
-`Stmt::BreakPoint { span }`
-
-**REPL コマンド**:
-
-| コマンド | 動作 |
-|---|---|
-| Enter (空行) | ステップオーバー (同深さの次の文へ) |
-| `e` | ステップイン (関数の中へ) |
-| `o` | ステップアウト (現在の関数から抜けるまで実行) |
-| `q` | 実行再開 (ブレークポイントを解除) |
-| 式/文 | REPL 内でコードを実行 |
-| `let dbg::name = expr` | デバッガ用一時変数を宣言 |
-
----
-
-## `Expr::DebugVar` と `Stmt::DebugLet`
-
-デバッガ REPL 内での専用変数:
-
-```ar
-# REPL 内で:
-let dbg::temp = x * 2   # デバッガ一時変数を宣言
-dbg::temp               # 参照
-```
-
-`Stmt::DebugLet(name, expr)` — デバッガ変数を `Interpreter.dbg_vars` に格納  
-`Expr::DebugVar(name)` — `dbg_vars` から値を取得  
-再開 (`q`) 時に全デバッガ変数はクリアされます。
-
----
-
-## 数学文字列
-
-LaTeX 風の記法で数学記号を Unicode として扱えます。
-
-```ar
-let phi = m"\phi"         # "φ"
-let eq  = m"E = mc^2"     # "E = mc²"
-let vec = m"\vec{v}_{n}"  # "v⃗ₙ"
-let sum = $\sum_{i=0}^{n}$  # "∑ᵢ₌₀ⁿ" (短縮記法)
-```
-
-`m"..."` / `$...$` はレキサー段階で変換されます。  
-LaTeX コマンド→ Unicode 変換は `src/lexer/math.rs` の `render_math_str` が担当。
-
----
-
-## f-string 式補間
-
-```ar
-let name = "world"
-let n = 42
-print(f"Hello, {name}! The answer is {n}.")
-print(f"Pi ≈ {3.14159:.4f}")   # 書式指定
-```
-
-**書式指定子** (`: format_spec`):
-
-| 指定子 | 例 | 説明 |
+| 引数 | 既定 | 意味 |
 |---|---|---|
-| `.Nf` | `{x:.2f}` | 小数点 N 桁の浮動小数点 |
-| `Nd` | `{n:5d}` | 幅 N の整数 (右揃え) |
-| `<N` | `{s:<10}` | 幅 N の左揃え |
-| `>N` | `{s:>10}` | 幅 N の右揃え |
-| `0N` | `{n:05}` | 0 パディング |
-| `,` / `_` | `{n:,}` | 桁区切り |
-| `!r` / `=` | `{s!r}` / `{x=}` | `repr` / 自己記述の式 |
+| `num_thread` | `1` | 同時に走らせるスレッドの数（正の `int`） |
+| `raise_immediately` | `False` | `True` なら、最初に失敗したタスクで残りを取り消し、`wait_for_finish()` が誤りを送出する |
 
-書式指定は Python の小言語そのもの（`format()` / `str.format` と同じ・[12_builtins.md](12_builtins.md) の「`format`」）。
-変換・自己記述・入れ子の書式は [03_expressions.md](03_expressions.md) の「f-string」。
+**タスクを渡す**: `mng <- async ->T:` の本体はブロックで、`block_return 値` で結果を返します。
+⚠ 今は `->T` と結果の型を照らしません（`->int` のタスクが `block_return "s"` しても誤りにならない・
+[open_bugs.md](../../implementation_plans/open_bugs.md) の #42）。
+渡した時点で、本体が読む変数を次のように受け渡します。
+
+- `let` の変数は**深く写した値**を渡します。
+- `mut` の変数は**共有**します。タスクの中で中身を書き換える（`xs.append(..)`）と呼び出し元の値も変わります。
+  再束縛（`n = 5`）は呼び出し元に伝わりません。
+  ⚠ 同期はしないので、呼び出し元とタスクが同じ `mut` の値を同時に書き換えるとデータ競合になります。結果は `block_return` で返してください。
+- タスクの本体の中で関数を定義すると、その関数は本体の `mut` 変数を読み書きできます。
+
+**結果を読む**
+
+| メソッド・属性 | 値 |
+|---|---|
+| `wait_for_finish(await_interval_msec=100)` | すべてのタスクが終わるまで待つ |
+| `all_done()` | すべて終わったか（`bool`） |
+| `results` | 各タスクの結果のリスト（渡した順。失敗したタスクは `None`） |
+| `error_list` | 各タスクの誤り（トレースバックの文字列。成功したタスクは `None`） |
+| `progress_status` | 各タスクの状態のリスト（`Async.Waiting` / `Async.Running` / `Async.Done`） |
+| `thread_status` | 実行中のタスクの番号のリスト |
+| `num_thread` / `raise_immediately` | 作ったときの設定 |
+
+⚠ `raise_immediately=True` で送出される誤りは、例外のインスタンスではなく誤りの文字列です。`except Exception` では捕まらず、
+裸の `except:` でだけ捕まります（open_bugs.md の #41）。
+
+**外部言語とスレッド**
+
+- 外部言語の関数はタスクの中からも呼べます。C# のブリッジ（cs-dll の DLL・cs-proc のホスト）と js-proc のホストは、プロセスで 1 つの
+  ものをすべてのスレッドで使います。C# のオブジェクトをタスクへ渡すと、同じオブジェクトを指します。
+  ⚠ 1 つのホストへの要求は 1 つずつ順に送ります（タスクを並べても cs-proc / js-proc の処理は並列になりません）。
+- Python の物（`import[py]`）は `mut` の値と同じく共有し、その操作は GIL の下で 1 つずつ走ります。タスクを待つ間
+  （`wait_for_finish`・`EventLoop.run`）は GIL を手放します。Arrow が Python に渡した包みは、作ったスレッドでしか使えません
+  （タスクから触ると `RuntimeError`）。
+
+**スレッドに縛られる値**: ファイル・`AsyncManager`・`Signal` は別のスレッドへ運べません。タスクには切り離した写しが届き、
+タスクの中で使うと `RuntimeError` です（`mut` の変数でも同じ。タスクの中で作ったものは使えます）。`EventLoop` はスレッドごとに 1 つで、
+タスクの中の `EventLoop` はそのタスクのスレッドのイベントループです。
+
+**ジェネレータ**: 途中まで進めたジェネレータをタスクへ渡すと、タスクの中で最初に取り出すときに
+`ValueError: cannot copy a suspended generator` になります（実行中の状態は写せません）。
 
 ---
 
-## `@` 演算子 (行列積)
+## デバッガ（`break_point`）
+
+`break_point` の文に来ると実行を止め、標準入力からコマンドを読みます。
 
 ```ar
-let c = a @ b   # 行列積 (NumPy 互換)
-a @= b          # インプレース行列積
+fn run() -> float:
+    let xs = [1, 2, 3]
+    mut acc = 0.0
+    break_point             # ここで止まる
+    acc = 1.5
+    return acc
 ```
 
-クラスに `__matmul__(self, let other)` メソッドを実装すると  
-`@` 演算子が使えます。
+止まると、前後の行と案内が出ます。
+
+```
+[break_point] Paused at app.ar:4
+   3        mut acc = 0.0
+   4 >>     break_point
+   5        acc = 1.5
+  Commands: <Enter> step | e step-into | o step-out | q resume
+  Debug vars: let dbg::x = expr  |  access: dbg::x
+(dbg)
+```
+
+| 入力 | 動作 |
+|---|---|
+| 空行（Enter） | 次の文へ進んで止まる（ステップオーバー） |
+| `e` | 呼び出す関数の中へ入って止まる（ステップイン） |
+| `o` | 今の関数から戻ったところで止まる（ステップアウト） |
+| `q` | 実行を続ける（次の `break_point` に来たらまた止まる） |
+| それ以外 | 止まった位置のスコープで式・文として実行し、式なら値を出す（`xs[1]`・`self.x` など） |
+| `let dbg::名前 = 式` | デバッガ用の一時変数を作る。`dbg::名前` で読む。`q` で全部消える |
+
+- 標準入力が終わったら（EOF）、実行を続けます。
+- ⚠ 止まった中で入力したコードには展開器が走りません（メタ関数は使えません）。
+- 例: `gate/debugger/`（`.ar` と、入力 `.in`・期待する出力 `.out` の組）。
 
 ---
 
-## `:=` 演算子 (セイウチ演算子)
+## 数式の文字列
 
-将来的なサポートのために予約されていますが現在未実装。
-
----
-
-## `::` 演算子 (トレイト修飾アクセス)
+LaTeX に似た書き方を、字句解析のときに Unicode の文字列に変えます。
 
 ```ar
-obj::TraitName.method(args)
+let phi = m"\phi"              # "φ"
+let eq  = m"E = mc^2"          # "E = mc²"
+let s   = m"\alpha + \beta"    # "α + β"
+let sum = $\sum_{i=0}^{n}$     # "∑ᵢ₌₀ⁿ"（$...$ は m"..." の短い書き方）
 ```
 
-複数の trait を実装していてメソッド名が衝突する場合に使います。
+| 書き方 | 変換 |
+|---|---|
+| `^x` / `^{...}` | 上付き文字（1 文字 / 括弧の中の全部） |
+| `_x` / `_{...}` | 下付き文字 |
+| `\名前` | ギリシャ文字・数学記号（`\alpha` → `α`、`\sum` → `∑` など。`^{}` / `_{}` の中でも使える） |
+
+- 変換の表は `src/lexer/math.rs`（`render_math_str`）にあります。
+- ⚠ 表に無いコマンド（`\vec{v}` など）は、そのままの文字で残ります。上付き・下付きの形が無い文字も同じです。
 
 ---
 
-## `assert` 文
+## trait 修飾アクセス（`::`）
+
+クラスが複数の trait を実装していて、trait の**フィールド**の名前がぶつかるとき、`対象::Trait名.フィールド` でどの trait の
+フィールドかを指定します。読み書きの両方に使えます。
 
 ```ar
-assert x > 0
-assert len(items) > 0, "items must not be empty"
+class Hero(Creature, Named):
+    ...
+    fn hit(mut self, dmg: int) -> None:
+        self::Creature.hp = self::Creature.hp - dmg
+
+p::Named.name = "bea"
 ```
 
-条件が `False` のとき `AssertionError` を送出します。
+⚠ メソッドには使えません。`self::A.hello()` は静的には通り、実行時に `AttributeError: trait field 'A::hello' not found` に
+なります（open_bugs.md の #40）。2 つの trait が同じ名前の既定の実装を持つときは、クラスでそのメソッドを上書きする必要があります
+（上書きしないと静的な誤り）。
+
+---
+
+## Python にあって Arrow の構文に無いもの
+
+| Python | Arrow |
+|---|---|
+| `assert 条件, 文面` | **無い**（`ParseError`）。`if not 条件: raise AssertionError(文面)` と書く |
+| `a @ b` / `a @= b`（行列積） | **無い**（`ParseError`。`@` はデコレータにだけ使う）。`__matmul__` を定義しても演算子では呼べない |
+| `(n := 式)`（代入式） | **無い**（`ParseError`） |
+
+`assert` / `@=` / `:=` は字句としては読みますが、構文としては受け付けません。Python のモジュール（`import[py]`）は CPython で
+動くので、その中ではどれも使えます。
