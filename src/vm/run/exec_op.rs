@@ -1489,7 +1489,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 if let Value::Instance(inst_rc) = &obj {
                     let inst = inst_rc.borrow();
                     #[cfg(feature = "prof")]
-                    crate::prof::note_ic(cache.get(inst.class.desc.ic_key()).is_some(), cache.is_empty());
+                    crate::prof::note_ic(cache.get(inst.class().desc.ic_key()).is_some(), cache.is_empty());
                     if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || &chunk.names[*name_idx as usize]) {
                         if let Some(fv) = inst.field_value(idx) {
                             break 'get fv;
@@ -1522,7 +1522,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 if let Value::Instance(inst_rc) = &*p.add(base + *slot as usize) {
                     let inst = inst_rc.borrow();
                     #[cfg(feature = "prof")]
-                    crate::prof::note_ic(cache.get(inst.class.desc.ic_key()).is_some(), cache.is_empty());
+                    crate::prof::note_ic(cache.get(inst.class().desc.ic_key()).is_some(), cache.is_empty());
                     if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || &chunk.names[*name_idx as usize]) {
                         if write_field(&inst, idx, p.add(n)) {
                             drop(inst);
