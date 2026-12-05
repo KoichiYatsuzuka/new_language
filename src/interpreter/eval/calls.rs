@@ -168,21 +168,67 @@ impl Interpreter {
         }
     }
 
-    /// `new_type` の値の部分（基の型の値）。`list[float]` の要素へ入れる `Meter` を、要素として入れる値にする（型検査の
-    /// `as_base` の印・object_memory_plan.md D-17・2-4 の ② ⅲ。VM の `Op::NewTypeValue` とツリーウォークが呼ぶ）。
-    /// ⚠ 型検査は `new_type` の値の式にだけ印を付けるので、`new_type` のインスタンスでない値は `TypeError`（型の穴）。
+    /// `new_type` の値を、`steps` 段上の親の型の値として入れる値にする（型検査の `as_base` の印・object_memory_plan.md D-17・2-9。
+    /// VM の `Op::NewTypeValue` とツリーウォークが呼ぶ）。`new_type` は値の部分の並びが基の型と同じサブクラスなので:
+    /// - `steps == 0`: 根の組み込みの型の値（包みの `value`・`Meter(1.5)` は `1.5`）
+    /// - `steps > 0`: `steps` 段上のクラス（連鎖の途中の `new_type` か、根のクラス）の、同じフィールドを持つインスタンス
+    ///   （`new_type Pos: Vec2` の `Pos(3.0, 4.0)` を `Vec2` の欄へ入れると `Vec2(3.0, 4.0)`）
     ///
-    /// 例: `Meter(1.5)` は `Value::Float(1.5)`。
-    pub(crate) fn new_type_value(v: Value) -> Result<Value, String> {
-        if let Value::Instance(inst_rc) = &v {
+    /// ⚠ 型検査は利用者の `new_type` の値の式にだけ印を付けるので、そうでない値・親を引けないクラスは `TypeError`（型の穴）。
+    ///
+    /// 例: `interp.new_type_value(Meter(1.5), 0)` は `Value::Float(1.5)`。
+    pub(crate) fn new_type_value(&self, v: Value, steps: u8) -> Result<Value, String> {
+        let hole = |v: &Value| {
+            format!(
+                "TypeError: internal: expected a new_type value to store as its parent type, got '{}'",
+                crate::interpreter::ops::typecheck::runtime_type_name(v)
+            )
+        };
+        let Value::Instance(inst_rc) = &v else { return Err(hole(&v)) };
+        if steps == 0 {
             let inst = inst_rc.borrow();
             if inst.class().new_type_base.is_some() {
                 if let Some(inner) = inst.class().field_index.get("value").and_then(|&idx| inst.field_value(idx)) {
                     return Ok(inner);
                 }
             }
+            drop(inst);
+            return Err(hole(&v));
         }
-        Err(format!("TypeError: internal: expected a new_type value to store as its base value, got '{}'", crate::interpreter::ops::typecheck::runtime_type_name(&v)))
+        let mut class = inst_rc.borrow().class().clone();
+        for _ in 0..steps {
+            let Some(parent) = class.new_type_parent.clone() else { return Err(hole(&v)) };
+            class = self.new_type_parent_class(&parent).ok_or_else(|| hole(&v))?;
+        }
+        let src = inst_rc.borrow();
+        let mut out = crate::interpreter::InstanceData::new_empty(class, 0);
+        for idx in 0..src.field_count() {
+            if let Some(val) = src.field_value(idx) {
+                let mutable = src.field_mutable(idx).unwrap_or(false);
+                if !out.store_field(idx, val, mutable) {
+                    drop(src);
+                    return Err(hole(&v));
+                }
+            }
+        }
+        Ok(Value::Instance(crate::interpreter::InstRef::new(out)))
+    }
+
+    /// `new_type` の親のクラス（[`crate::interpreter::value::NewTypeParent`]: 定義したモジュールの大域で名前を引く・`geo.Vec2` は
+    /// 名前空間をたどる）。クラスに束縛されていなければ `None`。
+    fn new_type_parent_class(&self, parent: &crate::interpreter::value::NewTypeParent) -> Option<Rc<crate::interpreter::ClassValue>> {
+        let mut parts = parent.name.split('.');
+        let mut cur = self.global_value_in(parent.globals, parts.next()?)?;
+        for seg in parts {
+            cur = match &cur {
+                Value::Namespace(ns) => self.namespace_member(ns, seg)?,
+                _ => return None,
+            };
+        }
+        match cur {
+            Value::Class(c) => Some(c.rc().clone()),
+            _ => None,
+        }
     }
 
     /// CPython の物の属性の読み（Python のモジュールの変数・Python のクラスとインスタンスの属性・property）を、型検査が載せた

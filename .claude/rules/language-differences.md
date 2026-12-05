@@ -29,11 +29,16 @@
   wins. Type tests take the bare name only (`x is Iterable`; `x is Iterable[int]` is a static error, as in CPython).
   The same names in a Python module's annotations (`typing` / `collections.abc`) are these protocols (6-8), and a Python
   class that inherits the abstract class (`class Bag(Sequence)`) satisfies it nominally.
-- **A `new_type` is a subclass whose value part has the base type's layout** (object_memory_plan.md D-17, decided 2026-12-04).
-  So far only one place uses it (2-4 ② ⅲ): a `float` / `int` `new_type` value (`Meters`) may go into a `list[float]` /
-  `list[int]` element — a literal element, the argument of `append`, the value of `xs[i] = v` — and reading the element gives
-  the base type (`float`); a `list[Any]` / `list[Meters]` keeps `Meters`. The general rule (variables, parameters, fields, other
-  base types) is task 2-9; until then `let f: float = m` is still a static error.
+- **A `new_type` is a subclass whose value part has the base type's layout** (object_memory_plan.md D-17, decided 2026-12-04;
+  task 2-9). A `new_type` value may go wherever its parent type is expected — the base type or an ancestor in the chain:
+  variables (`let f: float = m`), `let` parameters, return values, fields, container elements (literals, `append` / `add`,
+  `xs[i] = v`, comprehension elements) and `block_return` / `loop_yield` / `yield` values. The value part goes in and is read as
+  the parent type: `Meter` into `float` gives a `float`; `Km` (`new_type Km: Meter`) into `Meter` gives a `Meter`; `Pos`
+  (`new_type Pos: Vec2`) into `Vec2` gives a `Vec2` with the same fields (`v is Pos` is false).
+  - ⚠ Not into a `mut` parameter (it shares with the caller, and the value part is a different value), not a container of the
+    `new_type` as a whole (`list[Meter]` into `list[float]`), and not the other way (`let m: Meter = 1.0`).
+  - ⚠ An unannotated binding, the `new_type`'s own type and `list[Any]` keep the `new_type` value. Built-in `new_type`s
+    (`Path` / `Index` / `Size` / `pointer`) and roots that are template instances (`Box[int]`) are not covered.
 - **`int ** int` is `int` only when the exponent is a non-negative int literal** (`b ** 2`, `x **= 3`); otherwise its
   static type is `Union[int, float]` (known_bugs.md #44, decided 2026-11-26). The value follows CPython (`2 ** -1` is `0.5`),
   so storing it in an `int` needs narrowing (`if v is int:`) or an explicit downcast.

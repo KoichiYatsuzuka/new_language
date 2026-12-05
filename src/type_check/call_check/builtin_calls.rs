@@ -381,10 +381,10 @@ impl TypeChecker {
         if self.check_expected(got, elem, false, &ctx) {
             return;
         }
-        // `list[float]` へ足す `Meter`（`float` の `new_type`）は値の部分を入れる（D-17・2-4 の ② ⅲ・`list` の `append` だけ）
-        if matches!(recv_ty, T::ListOf(_)) && method == "append" {
+        // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9・Arrow の `list` の `append` と `set` の `add` / `discard` / `remove`）
+        if matches!((recv_ty, method), (T::ListOf(_), "append") | (T::SetOf(_), "add" | "discard" | "remove")) {
             if let Some(arg) = Self::arg_expr(args, 0) {
-                if self.accept_new_type_elem(arg, got, elem) {
+                if self.accept_as_base(arg, got, elem) {
                     return;
                 }
             }

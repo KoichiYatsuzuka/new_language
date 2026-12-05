@@ -1033,9 +1033,9 @@ impl TypeChecker {
         //    1.3 では手で `resolve_protocols` を 2 行足して直したが、3.3 で述語の中へ
         //    閉じ込めたので**新しい検査地点で同じ忘れ方ができない**。
         // 不一致は右辺を指す（3-3）。⚠ 上の注釈の誤り（`check_ann_not_bare` など）は注釈が位置を持たないので文の位置。
-        // `list[float]` のリテラルの要素の `Meter`（`float` の `new_type`）は値の部分を入れる（D-17・2-4 の ② ⅲ）
+        // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
         if !self.types_compatible(&rhs_ty, &declared, crate::type_check::type_utils::Site::Other)
-            && self.adopt_new_type_elems(rhs, &declared).is_none()
+            && !self.accept_as_base(rhs, &rhs_ty, &declared)
         {
             self.report_error_at(rhs, StaticTypeError {
                 kind: TypeErrorKind::VarTypeMismatch {

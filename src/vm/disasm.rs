@@ -234,6 +234,6 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::SeqFinish(k) => format!("SEQ_FINISH {k}"),
         Op::PackElems(k) => format!("PACK_ELEMS {k}"),
         Op::BuildEmptyListOf(k) => format!("BUILD_EMPTY_LIST_OF {k}"),
-        Op::NewTypeValue => "NEW_TYPE_VALUE".to_string(),
+        Op::NewTypeValue(steps) => format!("NEW_TYPE_VALUE {steps}"),
     }
 }

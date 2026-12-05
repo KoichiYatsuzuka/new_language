@@ -1,12 +1,17 @@
 # @id: Z8
-# @obligation: new_type を基底型として使う
+# @obligation: new_type を基の型が違う所へ入れる
 # @baseline: STATIC
 #
 # ⚠ この検体は**意図的に型エラーを 1 つだけ**含む。type_obligations.ps1 が実行して
 #    STATIC / RUNTIME / NONE のどれになるかを測り、@baseline と比べる。
 #    baseline より弱くなったら退行。強くなったら @baseline を更新すること。
 
+#
+# ⚠ 以前の義務は「new_type を基底型として使う」（`let f2: float = m` が誤り）だった。object_memory_plan.md D-17・2-9
+#    （利用者の決定 2026-12-04）で new_type は基の型のサブクラスになり、基の型の欄へは入れてよくなったので、
+#    残る義務（基の型が違う欄へは入れられない）に置き換えた。
+
 new_type Meters: float
 let m = Meters(1.0)
-let f2: float = m
-print(f2)
+let i: int = m
+print(i)

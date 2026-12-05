@@ -612,6 +612,19 @@ pub enum BuiltinClass {
     NotImplemented,
 }
 
+/// `new_type` の親のクラスを引く手がかり（[`ClassValue::new_type_parent`]・object_memory_plan.md 2-9）。
+///
+/// メンバー:
+/// - `globals`（`u32`）: 名前を引く大域（`new_type` を定義したモジュールの大域の番号・`Interpreter::global_value_in`）
+/// - `name`（`String`）: 親の型の名前（書いたとおり: `Vec2` / `geo.Vec2`）
+///
+/// 例: `new_type Pos: Vec2` の `Pos` は `NewTypeParent { globals: 0, name: "Vec2".into() }`。
+#[derive(Clone, Debug)]
+pub struct NewTypeParent {
+    pub globals: u32,
+    pub name: String,
+}
+
 /// クラス定義の実行時表現。インスタンス化（`instantiate`）の雛形となる。
 ///
 /// - `name`: クラス名（`new_type` では派生名に上書きされる）
@@ -691,6 +704,11 @@ pub struct ClassValue {
     /// `new_type Name: PrimType` で生成されたクラスの場合、元のプリミティブ型名を保持する。
     /// `repr()` でプリミティブ風の表示 (`Name(value)`) に使う。`None` は通常クラス。
     pub new_type_base: Option<String>,
+    /// `new_type Name: Parent` の `Parent` がクラス（利用者のクラスか、別の `new_type`）のとき、その名前と、名前を引く大域
+    /// （定義したモジュールの大域の番号）。`new_type` の値を親の型の値として入れる所（型検査の `as_base` の印の段数が 1 以上・
+    /// object_memory_plan.md D-17・2-9）が、親のクラスを引いて同じフィールドのインスタンスを作るのに使う。ほかは `None`。
+    /// ⚠ クラスの参照ではなく名前で持つ（スレッドへ送るクラスの写しが、名前と番号を写すだけで済む）。
+    pub new_type_parent: Option<NewTypeParent>,
     /// 例外クラスのとき `true`。インスタンス生成時に `INST_IS_EXCEPTION` フラグを立てる。
     pub is_exception: bool,
     /// raw ブロックレイアウト記述子（全フィールドがプリミティブ + trait 継承なしのクラスのみ）。
@@ -832,6 +850,7 @@ impl ClassValue {
             class_method_names: Default::default(),
             static_vars: Default::default(),
             new_type_base: None,
+            new_type_parent: None,
             is_exception: false,
             raw_layout: None,
             slot_descs: Rc::from(Vec::new()),
@@ -1045,6 +1064,7 @@ impl ClassValue {
             class_method_names: self.class_method_names.clone(),
             static_vars,
             new_type_base: self.new_type_base.clone(),
+            new_type_parent: self.new_type_parent.clone(),
             is_exception: self.is_exception,
             // ⚠ `Rc<RawLayout>` も作り直す（7-26）。`c_struct` は `Arc` なので共有してよい（中身は読むだけ）
             raw_layout: self.raw_layout.as_ref().map(|l| Rc::new((**l).clone())),

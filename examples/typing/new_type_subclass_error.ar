@@ -1,0 +1,12 @@
+# new_type_subclass_error.ar — `new_type` の値は、子の型や、基の型が違う所へは入れられない（object_memory_plan.md 2-9）
+#
+# 正常系は new_type_subclass.ar。入れられるのは親の型（基の型か、連鎖の途中の祖先）を期待する所だけ。呼び出し元と値を共有する
+# `mut` 仮引数へも渡せない。
+#
+# 期待されるエラー:
+#   StaticTypeError  'i' is declared 'int' but initialized with 'Meter'
+
+new_type Meter: float
+
+let i: int = Meter(1.0)                  # ⛔ 基は float
+print(i)

@@ -135,10 +135,9 @@ pub(super) fn qualify_module_body(prefix: &str, body: &[Stmt]) -> (Vec<Stmt>, Na
                 | Stmt::FnDef { name, .. }
                 | Stmt::GenDef { name, .. }
                 | Stmt::EnumDef { name, .. } => *name = q(name),
-                Stmt::NewTypeDef { name, original } => {
-                    *name = q(name);
-                    *original = q(original);
-                }
+                // ⚠ 元の型（`original`）は上の `subst_stmts` が置き換え済み。もう一度 `q` に掛けると `m.m.Vec2` に化けて、
+                //   モジュールのクラスの `new_type` が元のクラスのメソッドを引き継がず、親の型へも入らなかった（2-9 で見つけた）
+                Stmt::NewTypeDef { name, .. } => *name = q(name),
                 _ => {}
             }
             st

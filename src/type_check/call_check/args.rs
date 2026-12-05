@@ -397,7 +397,11 @@ impl TypeChecker {
                             self.check_mut_param_arg(fname, sig, param_pos, call_arg.expr());
                             if let Some(expected) = &sig.params[param_pos].1 {
                                 // ⚠ `mut` 引数（write-back）は拡大を許さない（`type_matches` の doc）。
-                                if !self.param_type_matches(sig, param_pos, arg_ty, expected) {
+                                // `new_type` の値（`Meter`）は値の部分を渡す（D-17・2-9）
+                                let mutable = sig.param_mutable.get(param_pos).copied().unwrap_or(false);
+                                if !self.param_type_matches(sig, param_pos, arg_ty, expected)
+                                    && !self.accept_as_base_arg(Some(call_arg.expr()), arg_ty, expected, mutable)
+                                {
                                     self.report_error_at(call_arg.expr(), StaticTypeError {
                                         kind: TypeErrorKind::CallArgTypeMismatch {
                                             func_name: fname.to_string(),
@@ -415,7 +419,11 @@ impl TypeChecker {
                 None => {
                     if let Some((_, Some(expected))) = sig.params.get(positional_idx) {
                         // ⚠ `mut` 引数（write-back）は拡大を許さない（`type_matches` の doc）。
-                        if !self.param_type_matches(sig, positional_idx, arg_ty, expected) {
+                        // `new_type` の値（`Meter`）は値の部分を渡す（D-17・2-9）
+                        let mutable = sig.param_mutable.get(positional_idx).copied().unwrap_or(false);
+                        if !self.param_type_matches(sig, positional_idx, arg_ty, expected)
+                            && !self.accept_as_base_arg(Some(call_arg.expr()), arg_ty, expected, mutable)
+                        {
                             self.report_error_at(call_arg.expr(), StaticTypeError {
                                 kind: TypeErrorKind::CallArgTypeMismatch {
                                     func_name: fname.to_string(),

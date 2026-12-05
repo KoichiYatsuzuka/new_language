@@ -422,12 +422,13 @@ fn for_iter_ready(buf: &mut [Value], iter_idx: usize, target_idx: usize) -> bool
     true
 }
 
-/// `Op::NewTypeValue` の本体（呼ぶ所に展開しない・2-4 の ② ⅲ）: 頂上の `new_type` の値を値の部分に替える。
+/// `Op::NewTypeValue` の本体（呼ぶ所に展開しない・2-9）: 頂上の `new_type` の値を、`steps` 段上の親の型の値に替える
+/// （[`Interpreter::new_type_value`]）。
 #[inline(never)]
-fn new_type_value_top(buf: &mut [Value]) -> Result<(), String> {
+fn new_type_value_top(interp: &Interpreter, buf: &mut [Value], steps: u8) -> Result<(), String> {
     let top = buf.last_mut().expect("NewTypeValue: 値がスタックに無い");
     let v = std::mem::replace(top, Value::None);
-    *top = Interpreter::new_type_value(v)?;
+    *top = interp.new_type_value(v, steps)?;
     Ok(())
 }
 
@@ -2124,7 +2125,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
             buf.push(interp.vm_seq_finish(acc, *kind)?);
         }
         Op::PackElems(kind) => pack_elems_top(buf, *kind),
-        Op::NewTypeValue => new_type_value_top(buf)?,
+        Op::NewTypeValue(steps) => new_type_value_top(interp, buf, *steps)?,
         Op::BuildEmptyListOf(kind) => buf.push(Value::List(crate::interpreter::ListRef::from_data(
             crate::interpreter::ListData::with_kind(crate::ast::ListElemKind::from_u8(*kind), 0),
         ))),

@@ -194,9 +194,9 @@ impl TypeChecker {
                         let ctx = format!("variable `{name}`");
                         // 右辺がリストのリテラル・内包なら、作る並びの種類を変数の型で決める（`xs = []`・2-4 の ②）
                         crate::type_check::infer::note_list_kind(value, &declared);
-                        // `list[float]` のリテラルの要素の `Meter` は値の部分を入れる（D-17・2-4 の ② ⅲ）
+                        // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
                         if !self.with_anchor_at(value, |c| c.check_expected(&rhs_ty, &declared, false, &ctx))
-                            && self.adopt_new_type_elems(value, &declared).is_none()
+                            && !self.accept_as_base(value, &rhs_ty, &declared)
                         {
                             self.report_error_at(value, StaticTypeError {
                                 kind: TypeErrorKind::VarTypeMismatch {
@@ -494,10 +494,10 @@ impl TypeChecker {
                     // 戻り値がリストのリテラル・内包なら、作る並びの種類を戻り値の型で決める（`return []`・2-4 の ②）
                     if let Some(ret) = self.state.current_fn_return().cloned() {
                         crate::type_check::infer::note_list_kind(e, &ret);
-                        // `list[float]` のリテラルの要素の `Meter` は値の部分を入れる（D-17・2-4 の ② ⅲ）
+                        // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
                         if !self.types_compatible(&got, &ret, crate::type_check::type_utils::Site::Other) {
-                            if let Some(t) = self.adopt_new_type_elems(e, &ret) {
-                                got = t;
+                            if self.accept_as_base(e, &got, &ret) {
+                                got = ret.clone();
                             }
                         }
                     }
@@ -520,7 +520,7 @@ impl TypeChecker {
                 let got = self.infer(expr);
                 let expected = self.state.block_expr_expected().cloned();
                 // 不一致は値の式を指す（3-3）。錨が無ければ文の位置（＝`block_return`）。
-                self.with_anchor_at(expr, |c| c.check_block_expr_value(&got, expected, "block_return", None));
+                self.with_anchor_at(expr, |c| c.check_block_expr_value(expr, &got, expected, "block_return", None));
             }
             // ⚠ `loop_yield` は `for`/`while` 式のものでジェネレータとは別物。制限しない。
             Stmt::LoopYield(expr, _) => {
@@ -537,7 +537,7 @@ impl TypeChecker {
                     Some(InferredType::ListOf(elem)) => Some((**elem).clone()),
                     _ => None,
                 };
-                self.with_anchor_at(expr, |c| c.check_block_expr_value(&got, expected, "loop_yield", None));
+                self.with_anchor_at(expr, |c| c.check_block_expr_value(expr, &got, expected, "loop_yield", None));
             }
             Stmt::Yield(expr, _) => {
                 // ⚠⚠ `yield` は **`gen` 本体の直下だけ**（bug_fix.md B13）。
@@ -552,7 +552,7 @@ impl TypeChecker {
                 //    照合先は `check_gen_def` が `current_fn_return` へ入れた要素型。
                 let got = self.infer(expr);
                 let expected = self.state.current_fn_return().cloned();
-                self.with_anchor_at(expr, |c| c.check_block_expr_value(&got, expected, "yield", None));
+                self.with_anchor_at(expr, |c| c.check_block_expr_value(expr, &got, expected, "yield", None));
             }
 
             // --- クラスフィールド宣言 ---
@@ -592,9 +592,9 @@ impl TypeChecker {
                         // 既定値がリストのリテラル・内包なら、作る並びの種類をフィールドの型で決める（2-4 の ②）
                         crate::type_check::infer::note_list_kind(expr, &ty);
                         // 不一致は既定値の式を指す（3-3）。
-                        // `list[float]` のリテラルの要素の `Meter` は値の部分を入れる（D-17・2-4 の ② ⅲ）
+                        // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
                         if !self.with_anchor_at(expr, |c| c.check_expected(&got, &ty, false, &ctx))
-                            && self.adopt_new_type_elems(expr, &ty).is_none()
+                            && !self.accept_as_base(expr, &got, &ty)
                         {
                             self.report_error_at(expr, StaticTypeError {
                                 kind: TypeErrorKind::FieldTypeMismatch {

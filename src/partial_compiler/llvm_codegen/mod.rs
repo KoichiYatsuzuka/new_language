@@ -1842,15 +1842,15 @@ fn ffi_type_needs_check(declared: &crate::type_check::InferredType) -> bool {
 
 /// 名前によるメソッド呼び出しの宣言型を、実行時に `InferredType::from_ann` で読み戻せない呼び出しを探す（11-3）。
 /// そういう呼び出しを含む関数はコンパイルしない（FFI の検査の宣言型を生成コードに埋め込めないので、黙って検査を
-/// 省く代わりにインタープリタで動かす）。見つけたら、その型の表示を返す。`new_type` の値を基の型の `list` の要素へ入れる式
-/// （型検査の `as_base` の印・2-4 の ② ⅲ）を見つけたら [`NEW_TYPE_AS_BASE`] を返す（生成コードは値の部分を取り出さない）。
+/// 省く代わりにインタープリタで動かす）。見つけたら、その型の表示を返す。`new_type` の値を親の型の値として入れる式
+/// （型検査の `as_base` の印・2-9）を見つけたら [`NEW_TYPE_AS_BASE`] を返す（生成コードは値の部分を取り出さない）。
 fn unembeddable_ffi_type(body: &[Stmt], annotations: &AstAnnotations) -> Option<String> {
     fn walk_expr(e: &Expr, a: &AstAnnotations, out: &mut Option<String>) {
         use crate::expr_walk::SubPart;
         if out.is_some() {
             return;
         }
-        // `list[float]` の要素へ入れる `new_type` の値（型検査の `as_base` の印・2-4 の ② ⅲ）は、生成コードが値の部分を
+        // 親の型を期待する所へ入れる `new_type` の値（型検査の `as_base` の印・2-9）は、生成コードが値の部分を
         // 取り出さないので、その関数はコンパイルしない（VM で動かす）
         if e.node_id().is_some_and(|id| a.is_as_base(id)) {
             *out = Some(NEW_TYPE_AS_BASE.to_string());
@@ -1905,7 +1905,7 @@ fn unembeddable_ffi_type(body: &[Stmt], annotations: &AstAnnotations) -> Option<
     out
 }
 
-/// [`unembeddable_ffi_type`] が、`new_type` の値を基の型の `list` の要素へ入れる式（2-4 の ② ⅲ）を見つけたときに返す印。
+/// [`unembeddable_ffi_type`] が、`new_type` の値を親の型の値として入れる式（2-9）を見つけたときに返す印。
 const NEW_TYPE_AS_BASE: &str = "<new_type stored as its base>";
 
 /// [`unembeddable_ffi_type`] が見つけた関数を外し、外したことを出す（黙って外さない）。

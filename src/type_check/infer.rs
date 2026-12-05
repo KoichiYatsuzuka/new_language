@@ -25,58 +25,110 @@ pub(crate) struct ClassDescriptor {
 }
 
 impl TypeChecker {
-    /// `list[float]` / `list[int]` の要素（型 `elem`）を入れる所で、入れる式 `expr`（型 `got`）が `elem` を基にした `new_type`
-    /// （`new_type Meter: float`）なら、値の部分をそのまま要素にする印（`AstAnnotations::set_as_base`）を付けて真
-    /// （object_memory_plan.md D-17・2-4 の ② ⅲ）。`new_type` は値の部分の並びが基の型と同じサブクラスで、要素として取り出すと
-    /// 親の型（`float`）の値。⚠ 印を付けられない式（node-id を持たない式）は偽（今までどおり静的な誤り）。⚠ 一般の規則（変数・
-    /// 仮引数・フィールド・`float` 以外の基の型）は 2-9。
+    /// 利用者の `new_type`（型 `got`）の連鎖を上って、`expected` に入る祖先までの段数（object_memory_plan.md D-17・2-9）。
+    /// `new_type` は値の部分の並びが基の型と同じサブクラスなので、基の型（か、連鎖の途中の祖先）を期待する所へ入れてよい。
+    /// 段数 `0` は根の組み込みの型（`float` / `int` / `str` / `list[int]` …・実行時は包みの `value`）、`n` > 0 は `n` 段上の
+    /// クラス（連鎖の途中の `new_type` か、根のクラス）。入らなければ `None`。
+    /// ⚠ 組み込みの `new_type`（`Path` / `Index` / `Size` / `pointer`）は対象外（組み込み関数は包まずに返すことがある）。
+    /// ⚠ 根が具体化したテンプレート（`new_type B: Box[int]`）は対象外（実行時は包みなのに、型検査は `value` を持たない
+    ///   クラスとして扱っていて、どちらの表現か決まらない）。
     ///
-    /// 例: `xs.append(m)`（`xs: list[float]`・`m: Meter`）は `m` に印を付けて通す。
-    pub(super) fn accept_new_type_elem(&mut self, expr: &Expr, got: &InferredType, elem: &InferredType) -> bool {
-        let base = match elem {
-            InferredType::Float => "float",
-            InferredType::Int => "int",
-            _ => return false,
-        };
-        let InferredType::NamedInstance(name) = got else { return false };
-        // `new_type` の連鎖を根まで辿る（`Km: Meter: float` → `float`・`check_new_type_arg` と同じ）
-        let mut root: Option<String> = None;
-        let mut seen = std::collections::HashSet::new();
-        let mut cur = name.clone();
-        while let Some(next) = self.registry.new_type_original(&cur).map(str::to_string) {
-            if !seen.insert(next.clone()) {
-                break;
-            }
-            root = Some(next.clone());
-            cur = next;
-        }
-        if root.as_deref() != Some(base) {
-            return false;
-        }
-        let Some(id) = expr.node_id().filter(|&id| id != 0) else { return false };
-        self.annotations.set_as_base(id);
-        true
-    }
-
-    /// 型 `expected`（`list[float]` / `list[int]`）の所に置くリストのリテラル `expr` の要素が、基の型か、その型を基にした
-    /// `new_type`（印を付けられる式）だけなら、リテラルの型を `expected` として返す（[`Self::accept_new_type_elem`]・2-4 の ② ⅲ）。
-    /// ほかは `None`（呼ぶ側は今までどおり誤りにする）。⚠ 照合が通らなかったときだけ呼ぶ（要素を推論し直すので）。
-    ///
-    /// 例: `let xs: list[float] = [m, 2.0]` の右辺は `list[float]`。
-    pub(super) fn adopt_new_type_elems(&mut self, expr: &Expr, expected: &InferredType) -> Option<InferredType> {
-        let InferredType::ListOf(elem) = expected else { return None };
-        let Expr::List(items, _) = expr else { return None };
-        if !matches!(**elem, InferredType::Float | InferredType::Int) || items.is_empty() {
+    /// 例: `new_type Km: Meter`・`new_type Meter: float` なら、`Km` → `float` は `Some(0)`、`Km` → `Meter` は `Some(1)`。
+    fn new_type_steps_to(&self, got: &InferredType, expected: &InferredType) -> Option<u8> {
+        let InferredType::NamedInstance(name) = got else { return None };
+        if matches!(name.as_str(), "Path" | "Index" | "Size" | "pointer") {
             return None;
         }
-        for it in items {
-            let crate::ast::SeqEntry::Item(e) = it else { return None };
-            let t = self.infer_quietly(e);
-            if t != **elem && !self.accept_new_type_elem(e, &t, elem) {
+        let mut seen = std::collections::HashSet::new();
+        let mut cur = name.clone();
+        let mut steps: u8 = 0;
+        while let Some(parent) = self.registry.new_type_original(&cur).map(str::to_string) {
+            if !seen.insert(parent.clone()) {
                 return None;
             }
+            steps = steps.checked_add(1)?;
+            let parent_ty = self.canon_type(&InferredType::from_ann(&parent)?);
+            if matches!(parent_ty, InferredType::GenericInstance { .. } | InferredType::Unresolved | InferredType::Any) {
+                return None;
+            }
+            // 親がクラス（連鎖の途中の `new_type` か、根のクラス）なら、そのクラスのインスタンスとして入れる
+            let is_class = matches!(parent_ty, InferredType::NamedInstance(_));
+            if self.types_compatible(&parent_ty, expected, super::type_utils::Site::Other) {
+                return Some(if is_class { steps } else { 0 });
+            }
+            cur = parent;
         }
-        Some(expected.clone())
+        None
+    }
+
+    /// 型 `expected` を期待する所（共有しない所: 束縛・`let` 仮引数・戻り値・フィールド・容器の要素）に置く式 `expr`（型 `got`）が、
+    /// `expected` に入る祖先を持つ利用者の `new_type` なら、値の部分を入れる印（`AstAnnotations::set_as_base`）を付けて真
+    /// （object_memory_plan.md D-17・2-9）。リスト・set・タプル・辞書のリテラルは要素ごとに見る（要素はそのまま入るか、
+    /// 印を付けて入るか）。ほかは偽（呼ぶ側は今までどおり誤りにする）。
+    /// ⚠ 照合（`check_expected` など）が通らなかったときだけ呼ぶ（リテラルの要素を推論し直すので）。
+    /// ⚠ `mut` 仮引数（呼び出し元と値を共有する）では呼ばない: 値の部分を入れると呼び出し元の `new_type` と別の値になる。
+    /// ⚠ 印を付けられない式（node-id を持たない式）は偽。
+    ///
+    /// 例: `let f: float = m`（`m: Meter`）は `m` に印を付けて通す。`let xs: list[float] = [m, 2.0]` は要素の `m` に付ける。
+    pub(super) fn accept_as_base(&mut self, expr: &Expr, got: &InferredType, expected: &InferredType) -> bool {
+        use crate::ast::{DictEntry, SeqEntry};
+        let expected = self.resolve_protocols(expected);
+        // 要素 1 つ: そのまま入るか、印を付けて入るか
+        let elem_ok = |c: &mut Self, e: &Expr, want: &InferredType| {
+            let t = c.infer_quietly(e);
+            c.types_compatible(&t, want, super::type_utils::Site::Other) || c.accept_as_base(e, &t, want)
+        };
+        match (expr, &expected) {
+            (Expr::List(items, _), InferredType::ListOf(elem))
+            | (Expr::Set(items), InferredType::SetOf(elem)) => {
+                !items.is_empty()
+                    && items.iter().all(|it| match it {
+                        SeqEntry::Item(e) => elem_ok(self, e, elem),
+                        SeqEntry::Spread(_) => false,
+                    })
+            }
+            (Expr::Tuple(items), InferredType::Tuple(elems)) => {
+                items.len() == elems.len()
+                    && items.iter().zip(elems.iter()).all(|(it, want)| match it {
+                        SeqEntry::Item(e) => elem_ok(self, e, want),
+                        SeqEntry::Spread(_) => false,
+                    })
+            }
+            // 内包（`[e for x in xs]`）: 要素の式は 1 つだけで、その型は内包の要素の型（`got`）。⚠ 要素の式はリテラルでも分けて
+            // 見ない（ループの変数は今のスコープに無く、推論し直すと型が分からず通ってしまう）
+            (Expr::ForExpr { comprehension: true, body, .. }, InferredType::ListOf(want)) => {
+                let InferredType::ListOf(t) = got else { return false };
+                let Some(elt) = comprehension_element(body) else { return false };
+                if self.types_compatible(t, want, super::type_utils::Site::Other) {
+                    return true;
+                }
+                let Some(steps) = self.new_type_steps_to(t, want) else { return false };
+                let Some(id) = elt.node_id().filter(|&id| id != 0) else { return false };
+                self.annotations.set_as_base(id, steps);
+                true
+            }
+            (Expr::Dict(entries, _), InferredType::DictOf(k, v)) => {
+                !entries.is_empty()
+                    && entries.iter().all(|en| match en {
+                        DictEntry::Pair(ke, ve) => elem_ok(self, ke, k) && elem_ok(self, ve, v),
+                        DictEntry::Spread(_) => false,
+                    })
+            }
+            _ => {
+                let Some(steps) = self.new_type_steps_to(got, &expected) else { return false };
+                let Some(id) = expr.node_id().filter(|&id| id != 0) else { return false };
+                self.annotations.set_as_base(id, steps);
+                true
+            }
+        }
+    }
+
+    /// 引数（式 `at`・型 `got`）を仮引数（型 `expected`）へ渡す所の [`Self::accept_as_base`]。`mutable`（`mut` 仮引数・呼び出し元と
+    /// 値を共有する）なら偽: 値の部分を渡すと、呼ばれた側の書き換えが呼び出し元の `new_type` に届かない（2-9）。
+    ///
+    /// 例: `fn g(let x: float)` への `g(m)`（`m: Meter`）は真、`fn h(mut x: float)` への `h(m)` は偽。
+    pub(super) fn accept_as_base_arg(&mut self, at: Option<&Expr>, got: &InferredType, expected: &InferredType, mutable: bool) -> bool {
+        !mutable && at.is_some_and(|e| self.accept_as_base(e, got, expected))
     }
 
     /// 部分木を歩いて診断を出すだけ。**この地点に型義務は無い**（タスク 3.1）。
@@ -747,6 +799,20 @@ pub(crate) fn list_elem_kind(ty: &InferredType) -> crate::ast::ListElemKind {
             _ => ListElemKind::Val,
         },
         _ => ListElemKind::Val,
+    }
+}
+
+/// 内包（[`crate::ast::build_list_comprehension`] の `for` 式）の本体から、要素の式（`loop_yield` の値・1 つだけ）を探す。
+/// 本体は `if` / `for` の入れ子と、いちばん内側の `loop_yield` だけでできている。見つからなければ `None`。
+///
+/// 例: `[v * 2 for v in xs if v > 0]` の本体からは `v * 2`。
+fn comprehension_element(body: &[crate::ast::Stmt]) -> Option<&Expr> {
+    use crate::ast::Stmt;
+    match body {
+        [Stmt::LoopYield(e, _)] => Some(e),
+        [Stmt::If { branches, else_body: None, .. }] if branches.len() == 1 => comprehension_element(&branches[0].1),
+        [Stmt::For { body, .. }] => comprehension_element(body),
+        _ => None,
     }
 }
 

@@ -107,7 +107,7 @@ impl Compiler {
         if self.mode.is_debug_repl() {
             return None;
         }
-        // `new_type` の値の部分を取り出す読み（2-4 の ② ⅲ）は `compile_expr` が `NewTypeValue` を足すので、欄を直接読まない
+        // `new_type` の値を親の型の値にする読み（2-9）は `compile_expr` が `NewTypeValue` を足すので、欄を直接読まない
         if self.annotations.has_as_base() && e.node_id().is_some_and(|id| self.annotations.is_as_base(id)) {
             return None;
         }
@@ -557,7 +557,7 @@ impl Compiler {
     fn member_parts<'a>(&self, e: &'a Expr) -> Option<(&'a str, &'a str)> {
         match e {
             // ⚠ CPython の物から読んで照合する属性（#21）は `CheckPyAttr` を通すので、ここでは読まない
-            // `new_type` の値の部分を取り出す読み（2-4 の ② ⅲ）も `compile_expr` を通す
+            // `new_type` の値を親の型の値にする読み（2-9）も `compile_expr` を通す
             Expr::Attr { object, attr, node_id, .. }
                 if self.annotations.py_read(*node_id).is_none() && !self.annotations.is_as_base(*node_id) =>
             {

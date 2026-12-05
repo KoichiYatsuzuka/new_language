@@ -403,3 +403,39 @@ fn dict_value_kinds_follow_the_static_value_type() {
     let src = "let a = {\"k\": 1.0}\nmut b: dict[str, int] = {}\nlet c: dict[str, Any] = {\"k\": 1.0}\nlet d = {\"k\": \"s\"}\n";
     assert_eq!(list_kinds(src), vec![F64, I64, Val, Val]);
 }
+/// 2-9: 親の型を期待する所へ入れる `new_type` の値の式に、祖先までの段数（`as_base_steps`）が付くこと。
+/// 根の組み込みの型は 0、連鎖の途中の `new_type` と根のクラスは段数。最上位の `let` の右辺の段数を順に返す（印が無ければ `None`）。
+fn as_base_steps_of(src: &str) -> Vec<Option<u8>> {
+    let tokens = Lexer::new(src, "").tokenize();
+    let stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _warnings, ann) = TypeChecker::check_program(&stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    stmts
+        .iter()
+        .filter_map(|s| match s {
+            Stmt::Let(_, _, e, _) => Some(e.node_id().and_then(|id| ann.as_base_steps(id))),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn new_type_value_steps_to_the_expected_parent() {
+    let src = "new_type Meter: float\nnew_type Km: Meter\nclass V:\n    let x: float\nnew_type P: V\nnew_type Q: P\n\
+               let m = Meter(1.0)\nlet k = Km(2.0)\nlet p = Q(1.0)\n\
+               let a: float = m\nlet b: float = k\nlet c: Meter = k\nlet d: V = p\nlet e: P = p\nlet f = m\nlet g: Meter = m\n";
+    assert_eq!(
+        as_base_steps_of(src),
+        vec![None, None, None, Some(0), Some(0), Some(1), Some(2), Some(1), None, None]
+    );
+}
+
+#[test]
+fn new_type_value_is_not_passed_to_a_mut_parameter() {
+    let src = "new_type Meter: float\nfn grow(mut x: float) -> None:\n    x += 1.0\nmut m = Meter(1.0)\ngrow(m)\n";
+    let tokens = Lexer::new(src, "").tokenize();
+    let stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _warnings, ann) = TypeChecker::check_program(&stmts);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(!ann.has_as_base(), "a mut parameter must not receive the value part");
+}

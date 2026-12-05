@@ -643,7 +643,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             // `PackElems` の `u8` は並びの種類（`ast::ListElemKind`）＝ slot でも cell でもない
             | Op::PackElems(_)
             | Op::BuildEmptyListOf(_)
-            | Op::NewTypeValue
+            | Op::NewTypeValue(_)
             => ([None, None], [None, None]),
         }
 }

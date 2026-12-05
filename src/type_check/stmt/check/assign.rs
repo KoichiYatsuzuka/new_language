@@ -151,7 +151,10 @@ impl TypeChecker {
                 && !matches!(target_ty, InferredType::Unresolved | InferredType::Any)
             {
                 let ctx = format!("variable `{}.{attr}`", vars.name);
-                if !self.check_expected(&value_ty, &target_ty, false, &ctx) {
+                // `new_type` の値は値の部分を入れる（D-17・2-9）
+                if !self.check_expected(&value_ty, &target_ty, false, &ctx)
+                    && !self.accept_as_base(value, &value_ty, &target_ty)
+                {
                     self.report_error(StaticTypeError {
                         kind: TypeErrorKind::VarTypeMismatch {
                             name: format!("{}.{attr}", vars.name),
@@ -279,8 +282,8 @@ impl TypeChecker {
         crate::type_check::infer::note_list_kind(value, &expected);
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
         let ctx = format!("field `{attr}` of class `{class_name}`");
-        // `list[float]` のリテラルの要素の `Meter` は値の部分を入れる（D-17・2-4 の ② ⅲ）
-        if self.check_expected(&value_ty, &expected, false, &ctx) || self.adopt_new_type_elems(value, &expected).is_some() {
+        // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
+        if self.check_expected(&value_ty, &expected, false, &ctx) || self.accept_as_base(value, &value_ty, &expected) {
             return;
         }
         self.report_error(StaticTypeError {
@@ -390,8 +393,8 @@ impl TypeChecker {
         }
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
         let ctx = format!("element of {container}");
-        // `list[float]` の要素へ入れる `Meter`（`float` の `new_type`）は値の部分を入れる（D-17・2-4 の ② ⅲ）
-        if self.check_expected(value_ty, expected, false, &ctx) || self.accept_new_type_elem(value, value_ty, expected) {
+        // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
+        if self.check_expected(value_ty, expected, false, &ctx) || self.accept_as_base(value, value_ty, expected) {
             return;
         }
         self.report_error(StaticTypeError {

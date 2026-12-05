@@ -366,6 +366,11 @@ impl Interpreter {
                     class_method_names: orig_cls.class_method_names.clone(),
                     static_vars: orig_cls.static_vars.clone(),
                     new_type_base: orig_cls.new_type_base.clone(),
+                    // 親の型の値として入れる所（2-9）が親のクラスを引く
+                    new_type_parent: Some(crate::interpreter::value::NewTypeParent {
+                        globals: self.cur_globals,
+                        name: original.to_string(),
+                    }),
                     is_exception: orig_cls.is_exception,
                     raw_layout: orig_cls.raw_layout.clone(),
                     ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::new_user(name))

@@ -70,13 +70,15 @@ impl Compiler {
         Some(())
     }
 
-    /// 式をコンパイルする。`list[float]` の要素へ入れる `new_type` の値（型検査の `as_base` の印・D-17・2-4 の ② ⅲ）は、
-    /// 評価した後で値の部分を取り出す（`Op::NewTypeValue`）。
+    /// 式をコンパイルする。親の型を期待する所へ入れる `new_type` の値（型検査の `as_base` の印・D-17・2-9）は、評価した後で
+    /// 親の型の値にする（`Op::NewTypeValue`）。
     pub(super) fn compile_expr(&mut self, expr: &Expr) -> Option<()> {
-        if self.annotations.has_as_base() && expr.node_id().is_some_and(|id| self.annotations.is_as_base(id)) {
-            self.compile_expr_inner(expr)?;
-            self.emit(Op::NewTypeValue);
-            return Some(());
+        if self.annotations.has_as_base() {
+            if let Some(steps) = expr.node_id().and_then(|id| self.annotations.as_base_steps(id)) {
+                self.compile_expr_inner(expr)?;
+                self.emit(Op::NewTypeValue(steps));
+                return Some(());
+            }
         }
         self.compile_expr_inner(expr)
     }

@@ -1,0 +1,18 @@
+# new_type_parent.ar — import したモジュールの `new_type` の値を、親の型を期待する所へ入れる（object_memory_plan.md D-17・2-9）
+#
+# `new_type` を親の型の値として入れるとき、親がクラスなら実行時に親のクラスを引く（定義したモジュールの大域で名前を引く）。
+# このテストは、モジュールで定義した `new_type Pos: Vec2` / `new_type Meter: float` を本体で親の型の欄へ入れ、親の型の値として
+# 読めることを確かめる。
+from ..lib.check import check_eq
+import .new_type_parent_mods.geo as geo
+
+fn norm2_of(let v: geo.Vec2) -> float:
+    return v.norm2()
+
+let p = geo.Pos(3.0, 4.0)
+check_eq(norm2_of(p), 25.0, "a module's Pos passed as its Vec2")
+let v: geo.Vec2 = p
+check_eq(v is geo.Vec2, True, "the stored value is a Vec2")
+check_eq(v is geo.Pos, False, "the stored value is no longer a Pos")
+let f: float = geo.Meter(2.5)
+check_eq(f * 2.0, 5.0, "a module's Meter stored as a float")

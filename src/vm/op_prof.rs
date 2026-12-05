@@ -263,6 +263,6 @@ pub fn op_index(op: &Op) -> u8 {
         Op::StrAppendLocal { .. } => 116,
         Op::PackElems { .. } => 117,
         Op::BuildEmptyListOf { .. } => 118,
-        Op::NewTypeValue => 119,
+        Op::NewTypeValue(_) => 119,
     }
 }

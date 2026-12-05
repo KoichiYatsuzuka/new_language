@@ -177,11 +177,13 @@ impl Interpreter {
 
     /// 式（`Expr`）を評価して `Value` を返す。各バリアントを専用メソッドに委譲する薄いディスパッチャ。
     pub fn eval(&mut self, expr: &Expr) -> Result<Value, String> {
-        // `list[float]` の要素へ入れる `new_type` の値は、値の部分を入れる（型検査の `as_base` の印・VM の
-        // `NewTypeValue` と同じ・2-4 の ② ⅲ）
-        if self.annotations.has_as_base() && expr.node_id().is_some_and(|id| self.annotations.is_as_base(id)) {
-            let v = self.eval_plain(expr)?;
-            return Self::new_type_value(v);
+        // 親の型を期待する所へ入れる `new_type` の値は、値の部分を入れる（型検査の `as_base` の印・VM の `NewTypeValue` と同じ・
+        // object_memory_plan.md 2-9）
+        if self.annotations.has_as_base() {
+            if let Some(steps) = expr.node_id().and_then(|id| self.annotations.as_base_steps(id)) {
+                let v = self.eval_plain(expr)?;
+                return self.new_type_value(v, steps);
+            }
         }
         self.eval_plain(expr)
     }
