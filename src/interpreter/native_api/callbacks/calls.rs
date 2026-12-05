@@ -508,23 +508,61 @@ pub(super) extern "C" fn ar_list_push(list_h: i64, item_h: i64, fresh: i32) {
         (st.error.is_some(), list, st.interp_ptr)
     });
     if has_err { return; }
-    let built = fresh == 2;
-    let fresh = if fresh != 0 { 0b10 } else { 0 };
     match list {
-        Some(items) if !interp_ptr.is_null() => {
-            let item = arg_value(&item_h, 0, fresh);
-            let copied = if built && crate::interpreter::Interpreter::is_fresh_construct_unshared(&item) {
-                crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &item, true);
-                item
-            } else {
-                unsafe { &*interp_ptr }.copy_for_store(item)
-            };
-            items.borrow_mut().push(copied);
-        }
+        Some(items) if !interp_ptr.is_null() => push_item_into(&items, item_h, fresh, interp_ptr),
         _ => {
+            let fresh = if fresh != 0 { 0b10 } else { 0 };
             call_method_common(list_h, "append", &item_h, 1, Some(u32::MAX), None, fresh);
         }
     }
+}
+
+/// [`ar_list_push`] の本体: 値のハンドル `item_h` を、VM と同じ複製（`copy_for_store`）でリスト `items` の末尾へ入れる。
+/// `fresh` は field 101 と同じ（0 / 1 / 2）。`interp_ptr` は空でないこと。
+fn push_item_into(items: &crate::interpreter::value::ListRef, item_h: i64, fresh: i32, interp_ptr: *mut crate::interpreter::Interpreter) {
+    let built = fresh == 2;
+    let item = arg_value(&item_h, 0, if fresh != 0 { 0b10 } else { 0 });
+    let copied = if built && crate::interpreter::Interpreter::is_fresh_construct_unshared(&item) {
+        crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &item, true);
+        item
+    } else {
+        unsafe { &*interp_ptr }.copy_for_store(item)
+    };
+    items.borrow_mut().push(copied);
+}
+
+/// 生成コードが渡す欄の番地（`slot`・空でない）が持つ `list` の参照を足した写し（`Value::List`）。
+///
+/// # Safety
+/// `slot` は、表で確かめた欄を持つクラスのインスタンスの、初期化済みの `list` の欄の番地（[`crate::interpreter::value::SlotKind::List`]）で、
+/// インスタンスは呼び出しの間生きていること（受け手のハンドルがアリーナにある）。
+unsafe fn list_at(slot: *const u8) -> crate::interpreter::value::ListRef {
+    // SAFETY: 呼ぶ側の約束
+    unsafe { (*(slot as *const crate::interpreter::value::ListRef)).clone() }
+}
+
+/// field 135（object_memory_plan.md 3-1 の ⅴ の ①）: `<obj>.<f>.append(v)`（`f` は欄を持つクラスの `list` の欄）。`slot` が空でなければ
+/// 欄の番地で、リストをアリーナに積まずに入れる（値の扱いは field 101 と同じ）。空なら `list_h`（生成コードが今までの読み出しで得た
+/// `<obj>.<f>` のハンドル）で field 101 と同じ。⚠ 写しの `__copy__` が利用者のコードを動かしうるので、欄のリストは参照を足して持つ
+/// （その間に欄が書き換えられても、入れる先は読んだときのリスト）。
+pub(super) extern "C" fn ar_list_push_at(slot: *const u8, list_h: i64, item_h: i64, fresh: i32) {
+    if slot.is_null() {
+        return ar_list_push(list_h, item_h, fresh);
+    }
+    let (has_err, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.interp_ptr)
+    });
+    if has_err { return; }
+    // SAFETY: 生成コードは表で確かめた塊の、初期化の印が立った `list` の欄だけを渡す
+    let items = unsafe { list_at(slot) };
+    if interp_ptr.is_null() {
+        let lh = push_handle(Value::List(items));
+        let fresh = if fresh != 0 { 0b10 } else { 0 };
+        call_method_common(lh, "append", &item_h, 1, Some(u32::MAX), None, fresh);
+        return;
+    }
+    push_item_into(&items, item_h, fresh, interp_ptr);
 }
 
 /// field 102（speed_plan.md 2-4）: `xs.append(<数>)`。数を箱に入れずに受け、何も積まない。
@@ -544,6 +582,30 @@ pub(super) extern "C" fn ar_list_push_num(list_h: i64, bits: i64, kind: i32) {
     if !done {
         let h = push_handle(v());
         call_method_common(list_h, "append", &h, 1, Some(u32::MAX), None, 0);
+    }
+}
+
+/// field 134（object_memory_plan.md 3-1 の ⅴ の ①）: `<obj>.<f>.append(<数>)`（`f` は欄を持つクラスの `list` の欄）。`slot` が空でなければ
+/// 欄の番地で、リストをアリーナに積まずに数を入れる。空なら `list_h`（今までの読み出しで得たハンドル）で field 102 と同じ。
+/// 並びに入らない数（型の穴）は、リストを積んで名前の呼び出しへ（field 102 と同じく、そちらが誤りにする）。
+pub(super) extern "C" fn ar_list_push_num_at(slot: *const u8, list_h: i64, bits: i64, kind: i32) {
+    if slot.is_null() {
+        return ar_list_push_num(list_h, bits, kind);
+    }
+    let v = || if kind == 1 { Value::Float(f64::from_bits(bits as u64)) } else { Value::Int(bits) };
+    let done = with_state(|s| {
+        if s.borrow().error.is_some() {
+            return true;
+        }
+        // SAFETY: 生成コードは表で確かめた塊の、初期化の印が立った `list` の欄だけを渡す。数を入れるだけで利用者のコードは動かない
+        let items = unsafe { &*(slot as *const crate::interpreter::value::ListRef) };
+        items.borrow_mut().try_push(v()).is_ok()
+    });
+    if !done {
+        // SAFETY: 上と同じ
+        let lh = push_handle(Value::List(unsafe { list_at(slot) }));
+        let h = push_handle(v());
+        call_method_common(lh, "append", &h, 1, Some(u32::MAX), None, 0);
     }
 }
 

@@ -1,0 +1,102 @@
+# slot_ref_fields_native_module.ar — slot_ref_fields_native.ar のコンパイル済みの側（object_memory_plan.md 3-1 の ⅴ の ①）
+#
+# 欄を持つクラスの `list` / `str` の欄を、生成コードが欄の番地のままコールバックへ渡す形: `x.f.append(v)`・`for e in x.f`（数の並び）・
+# 文字列の連結の部分 `x.f`。値をアリーナに積まずに読んでも、VM と同じ値・同じ誤りになること。連結の後ろの部分が利用者のコードを
+# 動かすとき（`self.name + self.rename(..)`）は、今までどおり先に読む（読んだ後で欄が書き換わっても、つなぐのは読んだときの値）。
+
+class Rec:
+    mut name: str
+    mut xs: list[float]
+    mut ns: list[int]
+    mut tags: list[str]
+    mut n: int
+
+    fn record(mut self, let v: float) -> None:
+        self.xs.append(v)
+
+    fn record_int(mut self, let k: int) -> None:
+        self.ns.append(k)
+
+    fn tag(mut self, let t: str) -> None:
+        self.tags.append(t)
+
+    fn tag_built(mut self, let k: int) -> None:
+        self.tags.append("t" + str(k))
+
+    fn total(let self) -> float:
+        mut s = 0.0
+        for e in self.xs:
+            s += e
+        return s
+
+    fn int_total(let self) -> int:
+        mut s = 0
+        for k in self.ns:
+            s += k
+        return s
+
+    fn label(let self) -> str:
+        return self.name + "#" + str(self.n)
+
+    fn label_twice(let self) -> str:
+        return "<" + self.name + ">" + self.name
+
+    fn label_fmt(let self) -> str:
+        return f"[{self.name}:{self.n}]"
+
+    fn rename(mut self, let s: str) -> str:
+        self.name = s + "!"
+        return s
+
+    fn label_then_rename(mut self) -> str:
+        return self.name + self.rename("z")
+
+    fn grow_while_iterating(mut self) -> float:
+        mut s = 0.0
+        for e in self.xs:
+            self.xs.append(e)
+            s += e
+        return s
+
+class Partial:
+    mut xs: list[float]
+    mut name: str
+
+    fn __init__(mut self, let fill: bool) -> None:
+        if fill:
+            self.xs = [1.0]
+            self.name = "p"
+
+    fn push(mut self, let v: float) -> None:
+        self.xs.append(v)
+
+    fn total(let self) -> float:
+        mut s = 0.0
+        for e in self.xs:
+            s += e
+        return s
+
+    fn label(let self) -> str:
+        return self.name + "?"
+
+fn push_to(mut r: Rec, let k: int) -> None:
+    mut i = 0
+    while i < k:
+        r.xs.append(float(i))
+        r.ns.append(i)
+        i += 1
+
+fn sum_of(let r: Rec) -> float:
+    mut s = 0.0
+    for x in r.xs:
+        s += x
+    return s
+
+fn push_all(mut rs: list[Rec], let v: float) -> None:
+    for r in rs:
+        r.xs.append(v)
+
+fn appended(let r: Rec, let suffix: str) -> str:
+    mut s = "x"
+    s += r.name
+    return s + suffix + r.name

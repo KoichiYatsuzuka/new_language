@@ -636,6 +636,8 @@ fn num_of_slow(h: i64, id: crate::interpreter::FastBuiltin) -> i64 {
 /// field 103（speed_plan.md 2-2・2-32）: 文字列の連結を 1 回で。状態を 1 回だけ借りて、長さを先に数えてから値を 1 つ作る。
 /// 先頭の文字列の箱に余白があれば書き足す（[`SharedText::join`]。`s += ..` も `s = s + ..` も）。
 /// 文字列でない値があれば（静的な型と違う・`s += ..` の `s` がほかの型）、今までの演算と同じ順で計算する。
+/// field 137（`str_concat_at`・object_memory_plan.md 3-1 の ⅴ の ①）も同じ関数で、部分の種類 4（欄を持つクラスの `str` の欄の番地）を
+/// 使う生成コードはこちらを呼ぶ（種類 4 を知らない前の exe が、表の大きさで `.arc` を断るように）。
 pub(super) extern "C" fn ar_str_concat(first: i64, parts: *const ArTextPart, n: i32) -> i64 {
     // SAFETY: 生成コードがスタックに並べた `n` 個。
     let parts = if n <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(parts, n as usize) } };
@@ -662,16 +664,23 @@ fn concat_parts(arena: &crate::interpreter::native_api::arena_store::Arena, numb
         Some(Value::Str(t)) => Some(t),
         _ => None,
     };
+    // 文字列の部分（種類 0 = ハンドル・4 = 欄の番地）
+    let part_text = |p: &ArTextPart| match p.kind {
+        // SAFETY: 生成コードは表で確かめた塊の、初期化の印が立った `str` の欄だけを渡す（受け手のハンドルがアリーナにあり、
+        // 呼び出しの間は利用者のコードが動かないので、欄は書き換わらない）
+        4 => Some(unsafe { &*(p.a as *const SharedText) }),
+        _ => text_at(p.a),
+    };
     let (head, rest) = match parts {
         _ if first >= 0 => (Some(text_at(first)?), parts),
-        [p, rest @ ..] if p.kind == 0 => (Some(text_at(p.a)?), rest),
+        [p, rest @ ..] if p.kind == 0 || p.kind == 4 => (Some(part_text(p)?), rest),
         _ => (None, parts),
     };
     numbers.clear();
     let mut added = 0;
     for p in rest {
         added += match p.kind {
-            0 => text_at(p.a)?.len(),
+            0 | 4 => part_text(p)?.len(),
             1 => p.b as usize,
             _ => with_part_text(p, |t| {
                 // 数の文字列は 32 バイトまで（`FloatBuf`）なので、長さは 1 バイトに収まる
@@ -685,7 +694,7 @@ fn concat_parts(arena: &crate::interpreter::native_api::arena_store::Arena, numb
         let mut numbers = numbers.as_slice();
         for p in rest {
             match p.kind {
-                0 => w.push(text_at(p.a).expect("checked when the length was counted")),
+                0 | 4 => w.push(part_text(p).expect("checked when the length was counted")),
                 1 => with_part_text(p, |t| w.push(t)),
                 _ => {
                     let (number, after) = numbers[1..].split_at(numbers[0] as usize);
@@ -727,11 +736,17 @@ fn str_concat_slow(first: i64, parts: &[ArTextPart]) -> i64 {
     let add = |interp: &mut crate::interpreter::Interpreter, l: Value, r: Value| interp.apply_binop_dyn(&crate::ast::BinOp::Add, l, r);
     let mut acc: Option<Value> = None;
     let mut result = Ok(Value::None);
-    for p in parts {
-        let v = match p.kind {
+    // 部分の値は演算（利用者の `__add__` を動かしうる）より先に全部取る（欄の番地の部分は、その後に欄が書き換わっても読んだときの値）
+    let values: Vec<Value> = parts
+        .iter()
+        .map(|p| match p.kind {
             0 => clone_value_at(p.a),
+            // SAFETY: `concat_parts` と同じ
+            4 => Value::Str(unsafe { &*(p.a as *const SharedText) }.clone()),
             _ => with_part_text(p, |t| Value::str(t)),
-        };
+        })
+        .collect();
+    for v in values {
         match acc.take() {
             None => acc = Some(v),
             Some(l) => match add(interp, l, v) {

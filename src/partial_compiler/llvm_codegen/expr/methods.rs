@@ -551,6 +551,46 @@ impl<'a> GenCtx<'a> {
         format!("ptrtoint (ptr @{name} to i64)")
     }
 
+    /// `x.f.append(v)`（`f` は `x` のクラスの欄の `list`・[`Self::gen_ref_slot_read`]）を、リストをアリーナに積まずに欄の番地で入れる
+    /// （`CB_LIST_PUSH_NUM_AT` / `CB_LIST_PUSH_AT`・object_memory_plan.md 3-1 の ⅴ の ①）。引数 `arg_exprs` は評価済み（評価の順は今までと
+    /// 同じく引数 → 受け手）。欄が使えなければコールバックが今までの読み出しのハンドルで field 101 / 102 と同じことをする。
+    /// 当てはまらなければ何も出さずに `None`。
+    pub(in crate::partial_compiler::llvm_codegen) fn emit_slot_list_append(
+        &mut self,
+        func: &Expr,
+        args: &[CallArg],
+        arg_exprs: &[(String, Ty)],
+        site: CallSite<'_>,
+    ) -> Option<String> {
+        use crate::interpreter::FastMethod as M;
+        let Expr::Attr { object, attr, .. } = func else { return None };
+        let [(v, vt)] = arg_exprs else { return None };
+        if self.fast_method_id(attr, object, args)? != M::Append || site.written != 1 {
+            return None;
+        }
+        if !matches!(self.value_ty(object), Some(crate::type_check::InferredType::ListOf(_))) {
+            return None;
+        }
+        let (a, lh) = self.gen_ref_slot_read(object, crate::interpreter::value::SlotKind::List)?;
+        match vt {
+            Ty::Int => {
+                self.call_cb(CB_LIST_PUSH_NUM_AT, &[format!("ptr {a}"), format!("i64 {lh}"), format!("i64 {v}"), "i32 0".to_string()]);
+            }
+            Ty::Float => {
+                let bits = self.fresh_reg();
+                self.ec(&format!("{bits} = bitcast double {v} to i64"));
+                self.call_cb(CB_LIST_PUSH_NUM_AT, &[format!("ptr {a}"), format!("i64 {lh}"), format!("i64 {bits}"), "i32 1".to_string()]);
+            }
+            Ty::Bool | Ty::Handle => {
+                let h = self.to_handle(v, *vt);
+                // `emit_fast_method` と同じ印（2 = 生成の結果・1 = 作りたての値）
+                let fresh = if self.built_regs.contains(&h) { 2 } else { i32::from(self.fresh_regs.contains(&h)) };
+                self.call_cb(CB_LIST_PUSH_AT, &[format!("ptr {a}"), format!("i64 {lh}"), format!("i64 {h}"), format!("i32 {fresh}")]);
+            }
+        }
+        Some("0".to_string()) // `None`
+    }
+
     /// 受け手の静的な型が組み込みの値で、番号を持つメソッドの呼び出し（位置引数だけ）なら、番号で呼ぶ（speed_plan.md 2-4）。
     /// リストへの `append` は何も積まない専用のコールバック（数は箱に入れない）。当てはまらなければ何も出さずに `None`。
     fn emit_fast_method(

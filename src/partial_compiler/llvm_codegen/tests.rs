@@ -2860,3 +2860,61 @@ fn f(let k: int) -> int:
     let incs = body.lines().filter(|l| l.contains(" = add i64 %") && l.ends_with(", 1")).count();
     assert_eq!(incs, 3, "{body}");
 }
+
+/// 欄を持つクラスの `list` / `str` の欄を番地で受け渡す（object_memory_plan.md 3-1 の ⅴ の ①）: `x.f.append(..)`・数の並びの `for`・
+/// 連結の部分は、欄の番地を新しいコールバックへ渡し、外れたときだけ今までの読み出し（`CB_GET_ATTR_IC`）。連結の後ろに利用者のコードを
+/// 動かしうる部分（メソッドの呼び出し）があれば、今までどおり先に読む。
+#[test]
+fn slot_ref_fields_are_passed_by_address() {
+    let src = "\
+class R:
+    mut name: str
+    mut xs: list[float]
+    mut tags: list[str]
+    mut n: int
+
+    fn other(let self) -> str:
+        return \"o\"
+
+fn f(mut r: R, let v: float) -> float:
+    r.xs.append(v)
+    r.tags.append(\"t\")
+    mut s = 0.0
+    for e in r.xs:
+        s += e
+    return s
+
+fn g(let r: R) -> str:
+    return r.name + \"#\" + str(r.n)
+
+fn h(let r: R) -> str:
+    return r.name + r.other()
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |name: &str| {
+        let start = ir.find(&format!("@{name}_impl(")).unwrap_or_else(|| panic!("{name} is compiled:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |body: &str, n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
+    let f = body_of("f");
+    // 数・値の append と数の並びの入口は欄の番地で。読み出しのコールバックは外れたときの道（3 か所）だけ
+    assert_eq!(
+        (calls(&f, super::CB_LIST_PUSH_NUM_AT), calls(&f, super::CB_LIST_PUSH_AT), calls(&f, super::CB_ITER_BEGIN_NUM_AT)),
+        (1, 1, 1),
+        "{f}"
+    );
+    assert_eq!((calls(&f, super::CB_LIST_PUSH_NUM), calls(&f, super::CB_LIST_PUSH), calls(&f, super::CB_ITER_BEGIN_NUM)), (0, 0, 0), "{f}");
+    assert_eq!(calls(&f, super::CB_GET_ATTR_IC), 3, "{f}");
+    // 欄の初期化の印を見てから番地を作る
+    assert!(f.contains("phi ptr ["), "{f}");
+    let g = body_of("g");
+    assert_eq!((calls(&g, super::CB_STR_CONCAT_AT), calls(&g, super::CB_STR_CONCAT)), (1, 0), "{g}");
+    assert!(g.contains("select i1 ") && g.contains(", i64 0, i64 4"), "{g}");
+    // 後ろにメソッドの呼び出しがある連結は、今までどおり先に読む
+    let h = body_of("h");
+    assert_eq!((calls(&h, super::CB_STR_CONCAT_AT), calls(&h, super::CB_STR_CONCAT)), (0, 1), "{h}");
+}

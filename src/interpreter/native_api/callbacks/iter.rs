@@ -149,6 +149,12 @@ pub(super) extern "C" fn ar_iter_begin_num(obj_h: i64, kind: i32, out: *mut i64)
         ));
         return TL_NONE;
     };
+    num_run_of(l, kind, out)
+}
+
+/// [`ar_iter_begin_num`] の本体: リスト `l` の要素の数を全部並べ、番地を `out[0]`・個数を `out[1]` へ書いて、並びを持つイテレータの
+/// ハンドルを返す。要素の型が違えば `TypeError` を積み、`out` は 0 のまま。
+fn num_run_of(l: &crate::interpreter::value::ListRef, kind: i32, out: &mut [i64]) -> i64 {
     let l = l.borrow();
     let mut bits: Vec<i64> = Vec::with_capacity(l.len());
     for v in l.iter() {
@@ -163,6 +169,25 @@ pub(super) extern "C" fn ar_iter_begin_num(obj_h: i64, kind: i32, out: *mut i64)
     out[0] = bits.as_ptr() as i64;
     out[1] = bits.len() as i64;
     push_iter(NativeIter::Run(bits))
+}
+
+/// field 136（object_memory_plan.md 3-1 の ⅴ の ①）: `for x in <obj>.<f>`（`f` は欄を持つクラスの `list[int]` / `list[float]` の欄）の入口。
+/// `slot` が空でなければ欄の番地で、リストをアリーナに積まずに読む（並べ方は field 92 と同じ）。空なら `obj_h`（今までの読み出しで
+/// 得た `<obj>.<f>` のハンドル）で field 92 と同じ。
+pub(super) extern "C" fn ar_iter_begin_num_at(slot: *const u8, obj_h: i64, kind: i32, out: *mut i64) -> i64 {
+    if slot.is_null() {
+        return ar_iter_begin_num(obj_h, kind, out);
+    }
+    // SAFETY: 生成コードは 2 個の `i64` の置き場を渡す
+    let out = unsafe { std::slice::from_raw_parts_mut(out, 2) };
+    out[0] = 0;
+    out[1] = 0;
+    if with_state(|s| s.borrow().error.is_some()) {
+        return TL_NONE;
+    }
+    // SAFETY: 生成コードは表で確かめた塊の、初期化の印が立った `list` の欄だけを渡す。数を写すだけで利用者のコードは動かない
+    let l = unsafe { &*(slot as *const crate::interpreter::value::ListRef) };
+    num_run_of(l, kind, out)
 }
 
 /// field 117（speed_plan.md 2-20）: `for k, v in d.items()` の入口。キーと値を交互に並べる（VM の `d.items()` と同じく、入口の写し。組は

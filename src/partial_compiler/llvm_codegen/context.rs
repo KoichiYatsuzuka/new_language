@@ -1327,6 +1327,60 @@ impl<'a> GenCtx<'a> {
         (d.kind == SlotKind::Inst && self.has_direct_table(class)).then(|| (idx, block::field_offset(d.word as usize * 8)))
     }
 
+    /// 欄を持つクラス `class`（全フィールドが public）の、種類が `kind`（`list` / `dict` / `str` の欄）のフィールド `attr` の
+    /// (slot, 塊の先頭からの位置)。生成コードが欄の番地をコールバックへ渡す（object_memory_plan.md 3-1 の ⅴ の ①・[`Self::emit_ref_slot_addr`]）。
+    pub(super) fn ref_slot_field(&self, class: &str, attr: &str, kind: crate::interpreter::value::SlotKind) -> Option<(usize, usize)> {
+        use crate::interpreter::value::block;
+        let sc = self.slot_classes.get(class).filter(|sc| sc.all_public)?;
+        let idx = sc.fields.iter().position(|(n, _)| n == attr)?;
+        let d = sc.slots[idx];
+        (d.kind == kind).then(|| (idx, block::field_offset(d.word as usize * 8)))
+    }
+
+    /// `obj.attr`（受け手は評価済みのハンドル `h`・クラス `class`・`attr` は [`Self::ref_slot_field`] の欄 (slot `idx`, 位置 `offset`)）の
+    /// 欄の番地を得るコードを出す（object_memory_plan.md 3-1 の ⅴ の ①）。戻り値は (番地か空 `ptr`, 空のときの値のハンドル `i64`)。
+    /// 1. 受け手の塊の番地を得る（[`Self::emit_block_ptr`]。表のとおりでなければ空）
+    /// 2. 塊があり欄の初期化の印が立っていれば、欄の番地（ハンドルは 0）
+    /// 3. ほかは今までの読み出し（`CB_GET_ATTR_IC`。結果も誤りの文面も今までと同じ）のハンドルと、空の番地
+    ///
+    /// ⚠ 番地を受けるコールバックは、欄が持つ値を受け手が生きている間だけ使う（受け手のハンドルはアリーナにある）。番地を得てから
+    ///   コールバックを呼ぶまでの間に、利用者のコードを動かすコードを出さないこと（欄が書き換わると、読む値が今までと違う）。
+    pub(super) fn emit_ref_slot_addr(&mut self, class: &str, h: &str, attr: &str, idx: usize, offset: usize) -> (String, String) {
+        use crate::interpreter::value::block;
+        let p = self.emit_block_ptr(class, h).expect("the caller checked the class table (`direct_class_desc`)");
+        let (bchk, bfast, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let isnull = self.fresh_reg();
+        self.ec(&format!("{isnull} = icmp eq ptr {p}, null"));
+        self.br_cond(&isnull, &bslow, &bchk);
+
+        self.start_block(&bchk);
+        let flp = self.block_flags_ptr(&p);
+        let head = self.fresh_reg();
+        self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
+        let bit = self.fresh_reg();
+        self.ec(&format!("{bit} = and i64 {head}, {}", block::init_bit(idx)));
+        let inited = self.fresh_reg();
+        self.ec(&format!("{inited} = icmp ne i64 {bit}, 0"));
+        self.br_cond(&inited, &bfast, &bslow);
+
+        self.start_block(&bfast);
+        let fp = self.fresh_reg();
+        self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {offset}"));
+        self.br(&bdone);
+
+        self.start_block(&bslow);
+        let (vh, _) = self.emit_attr_read(h, attr, None);
+        let bslow_end = self.cur_blk.clone();
+        self.br(&bdone);
+
+        self.start_block(&bdone);
+        let a = self.fresh_reg();
+        self.ec(&format!("{a} = phi ptr [ {fp}, %{bfast} ], [ null, %{bslow_end} ]"));
+        let hh = self.fresh_reg();
+        self.ec(&format!("{hh} = phi i64 [ 0, %{bfast} ], [ {vh}, %{bslow_end} ]"));
+        (a, hh)
+    }
+
     /// `class` のインスタンスの塊を `CB_INST_BLOCK` で取って読めるか（raw レイアウトのクラスか欄を持つクラスで、全フィールドが public）。
     pub(super) fn block_readable_class(&self, class: &str) -> bool {
         self.raw_classes.get(class).is_some_and(|rc| rc.all_public) || self.is_slot_class(class)
@@ -2261,7 +2315,7 @@ impl<'a> GenCtx<'a> {
         if ret_ty == "i64"
             && !compact_none
             && !matches!(field, CB_TO_INT | CB_ARENA_SAVE | CB_GET_INT_FIELD_IC | CB_LEN | CB_ENTER_METHOD_CTX | CB_LIST_APPEND
-                | CB_FLAT_DATA_PTR | CB_FLAT_LEN | CB_EXPECT_NUM | CB_SUBSCRIPT_NUM | CB_ITER_BEGIN_NUM | CB_NUM_OF | CB_GET_GLOBAL_NUM
+                | CB_FLAT_DATA_PTR | CB_FLAT_LEN | CB_EXPECT_NUM | CB_SUBSCRIPT_NUM | CB_ITER_BEGIN_NUM | CB_ITER_BEGIN_NUM_AT | CB_NUM_OF | CB_GET_GLOBAL_NUM
                 | CB_SUBSCRIPT_LIT_NUM)
         {
             self.push_sites += 1;

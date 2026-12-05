@@ -1165,6 +1165,16 @@ pub struct ArCallbacks {
     /// (field 83 で作ったインスタンスのハンドル, 引数の並び, 数, `mut_mask`, `fresh`, `built`, `skip`)。`skip` の bit i が 0 の引数を、合成した
     /// `__init__` と同じ規則で格納する。1 = 格納した・0 = 何もしなかった（生成コードは今までの生成の道へ）。
     pub init_slots: extern "C" fn(i64, *const ArArg, i32, u32, u32, u32, u32) -> i32,
+
+    // ── 欄の番地で受け渡す `list` / `str`（fields 134〜137・object_memory_plan.md 3-1 の ⅴ の ①） ──
+    /// (欄の番地か空, 空のときの `list` のハンドル, 数のビット, 種類 0 = `int`・1 = `float`)。field 102 の欄の番地の版。
+    pub list_push_num_at: extern "C" fn(*const u8, i64, i64, i32),
+    /// (欄の番地か空, 空のときの `list` のハンドル, 値のハンドル, `fresh`)。field 101 の欄の番地の版。
+    pub list_push_at: extern "C" fn(*const u8, i64, i64, i32),
+    /// (欄の番地か空, 空のときの `list` のハンドル, 種類, 置き場)。field 92 の欄の番地の版。
+    pub iter_begin_num_at: extern "C" fn(*const u8, i64, i32, *mut i64) -> i64,
+    /// field 103 と同じ関数。部分の種類 4（`str` の欄の番地）を使う生成コードが呼ぶ（前の exe が `.arc` を断るように）。
+    pub str_concat_at: extern "C" fn(i64, *const ArTextPart, i32) -> i64,
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く
@@ -1189,7 +1199,8 @@ pub struct ArArg {
 #[repr(C)]
 pub struct ArTextPart {
     /// 0 = 文字列の値のハンドル（`a`）・1 = 生成コードの定数の文字列（番地 `a`・長さ `b`）・2 = `int`（`a`）・
-    /// 3 = `float`（ビット `a`）。数は `str(x)` の文字列。
+    /// 3 = `float`（ビット `a`）。数は `str(x)` の文字列。4 = 欄を持つクラスの `str` の欄の番地（`a`・field 137 だけ・
+    /// object_memory_plan.md 3-1 の ⅴ の ①）。
     pub kind: i64,
     pub a: i64,
     pub b: i64,

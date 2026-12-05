@@ -866,6 +866,8 @@ impl<'a> GenCtx<'a> {
     ) {
         // 1. カウンタのループ（イテレータもループ変数の箱詰めも作らない）。
         // 載らなければ、評価済みの引数で range を作って今までの道へ（引数は 1 回だけ評価する）。
+        // 数の並びの `x.f`（欄を持つクラスの `list` の欄）は、欄の番地を入口へ渡す（object_memory_plan.md 3-1 の ⅴ の ①）
+        let mut slot_addr: Option<String> = None;
         let ih = match range_call_args(iter).filter(|_| self.plain_builtin(range_callee(iter), "range")) {
             Some(rargs) => {
                 let evaled: Vec<(String, Ty)> = rargs
@@ -884,14 +886,23 @@ impl<'a> GenCtx<'a> {
                 let handles: Vec<String> = evaled.iter().map(|(v, vt)| self.to_handle(v, *vt)).collect();
                 self.emit_builtin_call("range", &handles)
             }
-            None => {
-                let (iv, it) = self.gen_expr(iter);
-                self.to_handle(&iv, it)
-            }
+            None => match self.num_list_iter(iter).and_then(|_| self.gen_ref_slot_read(iter, crate::interpreter::value::SlotKind::List)) {
+                Some((a, h)) => {
+                    slot_addr = Some(a);
+                    h
+                }
+                None => {
+                    let (iv, it) = self.gen_expr(iter);
+                    self.to_handle(&iv, it)
+                }
+            },
         };
         // 2. 数の並び
         if let Some(t) = self.num_list_iter(iter) {
-            let fl = self.emit_num_for_begin(&ih, t);
+            let fl = match &slot_addr {
+                Some(a) => self.emit_num_for_begin_at(a, &ih, t),
+                None => self.emit_num_for_begin(&ih, t),
+            };
             let tgt_al = self.alloca_var(target, t);
             let fuse = self.new_loop_fuse_slot();
             let pre_pos = self.loop_pre_pos();

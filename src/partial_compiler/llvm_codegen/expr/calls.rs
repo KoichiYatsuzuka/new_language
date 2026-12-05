@@ -578,6 +578,10 @@ impl<'a> GenCtx<'a> {
             } else {
                 attr.clone()
             };
+            // `x.f.append(v)` の `list` の欄は番地で（object_memory_plan.md 3-1 の ⅴ の ①）
+            if let Some(r) = self.emit_slot_list_append(func, args, &arg_exprs, site) {
+                return r;
+            }
             let (ov, ot) = self.gen_expr(object);
             let oh = self.to_handle(&ov, ot);
 

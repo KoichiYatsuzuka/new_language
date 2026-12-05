@@ -59,7 +59,31 @@ impl<'a> GenCtx<'a> {
         self.concat_leaves(e, &mut leaves);
         let mut parts: Vec<[String; 3]> = Vec::with_capacity(leaves.len());
         let handle = |h: String| ["i64 0".to_string(), format!("i64 {h}"), "i64 0".to_string()];
-        for leaf in leaves {
+        // `str` の欄を番地で渡した部分があるか（部分の種類 4・`CB_STR_CONCAT_AT`・object_memory_plan.md 3-1 の ⅴ の ①）。欄はコールバックが
+        // 読むので、渡してよいのは後ろの葉の評価が利用者のコードを動かさないときだけ（[`Self::concat_leaf_inert`]）
+        let mut slot_parts = false;
+        let n_leaves = leaves.len();
+        for (li, leaf) in leaves.iter().copied().enumerate() {
+            let inert_after = || leaves[li + 1..n_leaves].iter().all(|l| self.concat_leaf_inert(l));
+            // 文字列の `str(s)` / `format(s)`（f 文字列の `{x.f}`）は元の文字列なので、引数の欄を渡す
+            let target = match self.text_call_arg(leaf) {
+                Some((_, a)) if self.value_ty(a) == Some(crate::type_check::InferredType::Str) => a,
+                _ => leaf,
+            };
+            let slot = if inert_after() { self.gen_ref_slot_read(target, crate::interpreter::value::SlotKind::Str) } else { None };
+            if let Some((a, h)) = slot {
+                let isnull = self.fresh_reg();
+                self.ec(&format!("{isnull} = icmp eq ptr {a}, null"));
+                let k = self.fresh_reg();
+                self.ec(&format!("{k} = select i1 {isnull}, i64 0, i64 4"));
+                let ai = self.fresh_reg();
+                self.ec(&format!("{ai} = ptrtoint ptr {a} to i64"));
+                let v = self.fresh_reg();
+                self.ec(&format!("{v} = select i1 {isnull}, i64 {h}, i64 {ai}"));
+                parts.push([format!("i64 {k}"), format!("i64 {v}"), "i64 0".to_string()]);
+                slot_parts = true;
+                continue;
+            }
             match leaf {
                 Expr::Str(s) if s.is_empty() => {}
                 Expr::Str(s) => {
@@ -104,7 +128,8 @@ impl<'a> GenCtx<'a> {
             }
         }
         let arr = if n > 0 { format!("ptr {arr}") } else { "ptr null".to_string() };
-        self.call_cb(CB_STR_CONCAT, &[format!("i64 {}", first.unwrap_or("-1")), arr, format!("i32 {n}")])
+        let cb = if slot_parts { CB_STR_CONCAT_AT } else { CB_STR_CONCAT };
+        self.call_cb(cb, &[format!("i64 {}", first.unwrap_or("-1")), arr, format!("i32 {n}")])
     }
 
     /// 連結の連なりの葉（左から）。
@@ -119,7 +144,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `str(x)` / 1 引数の `format(x)`（組み込みそのもの）なら、その番号と引数。
-    fn text_call_arg<'e>(&self, e: &'e Expr) -> Option<(crate::interpreter::FastBuiltin, &'e Expr)> {
+    pub(super) fn text_call_arg<'e>(&self, e: &'e Expr) -> Option<(crate::interpreter::FastBuiltin, &'e Expr)> {
         use crate::interpreter::FastBuiltin as B;
         let Expr::Call { func, args, .. } = e else { return None };
         let [CallArg::Positional(a)] = args.as_slice() else { return None };

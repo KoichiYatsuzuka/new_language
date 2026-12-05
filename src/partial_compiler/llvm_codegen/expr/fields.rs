@@ -87,6 +87,54 @@ impl<'a> GenCtx<'a> {
         self.emit_direct_read(&class, BlockSrc::Field { parent_h: &ph, attr: pattr, pclass: pclass.as_deref() }, attr, ty)
     }
 
+    /// `e` が `x.f`（`x` は名前・`f` は `x` のクラスの、種類が `kind` の欄 [`Self::ref_slot_field`]）なら、`x` を評価して欄の番地を得る
+    /// コードを出す（object_memory_plan.md 3-1 の ⅴ の ①・[`Self::emit_ref_slot_addr`]）。戻り値は (番地か空 `ptr`, 空のときの `x.f` の
+    /// ハンドル)。当てはまらなければ何も出さずに `None`（呼ぶ側が `e` を今までどおり評価する）。
+    /// ⚠ 受け手は名前だけ（評価で利用者のコードを動かさず、値がアリーナにあって欄を生かす）。番地で呼ぶ変種の本体（`self` は番地）と、
+    ///   Python の物から読む属性は今までの道。
+    pub(in crate::partial_compiler::llvm_codegen) fn gen_ref_slot_read(
+        &mut self,
+        e: &Expr,
+        kind: crate::interpreter::value::SlotKind,
+    ) -> Option<(String, String)> {
+        let Expr::Attr { object, attr, node_id, .. } = e else { return None };
+        if self.terminated || self.blk_self.is_some() || ident_name(object).is_none() || self.annotations.py_read(*node_id).is_some() {
+            return None;
+        }
+        let class = self.receiver_class(object)?.class;
+        let (idx, offset) = self.ref_slot_field(&class, attr, kind)?;
+        // 表を先に出しておく（コードを出してから引き返さない）
+        self.direct_class_desc(&class)?;
+        let (ov, ot) = self.gen_expr(object);
+        let h = self.to_handle(&ov, ot);
+        Some(self.emit_ref_slot_addr(&class, &h, attr, idx, offset))
+    }
+
+    /// 読んでも利用者のコードを動かさない文字列の連結の葉か（[`Self::gen_concat`] が、`str` の欄を番地で渡してよいかを決める・3-1 の ⅴ の ①）:
+    /// リテラル・名前・型の決まった受け手（`self` と型注釈の付いた仮引数）の宣言したフィールド、それらの組み込みの `str(..)` /
+    /// `format(..)`（値の型が `int` / `float` / `str`）。
+    pub(in crate::partial_compiler::llvm_codegen) fn concat_leaf_inert(&self, leaf: &Expr) -> bool {
+        use crate::type_check::InferredType as T;
+        let plain = |e: &Expr| match e {
+            Expr::Str(_) | Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) => true,
+            e if ident_name(e).is_some() => true,
+            Expr::Attr { object, attr, .. } => {
+                ident_name(object).is_some()
+                    && self.receiver_class(object).is_some_and(|r| {
+                        !r.guarded
+                            && (self.class_fields_ord.get(&r.class).is_some_and(|f| f.iter().any(|(n, _)| n == attr))
+                                || self.slot_classes.get(&r.class).is_some_and(|sc| sc.fields.iter().any(|(n, _)| n == attr)))
+                    })
+            }
+            _ => false,
+        };
+        if plain(leaf) {
+            return true;
+        }
+        self.text_call_arg(leaf)
+            .is_some_and(|(_, a)| plain(a) && matches!(self.value_ty(a), Some(T::Int | T::Float | T::Str)))
+    }
+
     /// `obj.attr = v` の書き込み（受け手は評価済みのハンドル `oh`・値は評価済み）。`int` / `float` の値を、このモジュールの
     /// raw レイアウトのクラスの `mut` の数値のフィールドへ書くなら番地へ直接書く（copy_alloc_speed_plan.md 8-4）。
     /// ほかは今までのコールバック（[`Self::emit_attr_assign_typed`]）。

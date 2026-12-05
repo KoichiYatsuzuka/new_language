@@ -698,6 +698,12 @@ impl<'a> GenCtx<'a> {
         self.emit_run_begin(CB_ITER_BEGIN_NUM, &[format!("i64 {ih}"), format!("i32 {}", kind_of(t))])
     }
 
+    /// [`Self::emit_num_for_begin`] の、欄の番地 `a`（空なら今までの読み出しのハンドル `ih`）で入る版（`CB_ITER_BEGIN_NUM_AT`・
+    /// object_memory_plan.md 3-1 の ⅴ の ①）。
+    pub(super) fn emit_num_for_begin_at(&mut self, a: &str, ih: &str, t: Ty) -> NumForLoop {
+        self.emit_run_begin(CB_ITER_BEGIN_NUM_AT, &[format!("ptr {a}"), format!("i64 {ih}"), format!("i32 {}", kind_of(t))])
+    }
+
     /// `for k, v in d.items()` の入口（`CB_ITER_BEGIN_ITEMS`・speed_plan.md 2-20）。種類はキー・値の型区分。
     pub(super) fn emit_items_begin(&mut self, dh: &str, kinds: [Ty; 2]) -> NumForLoop {
         let code = |t: Ty| match t {

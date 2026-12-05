@@ -1,0 +1,62 @@
+# slot_ref_fields_native.ar — `list` / `str` の欄を番地で受け渡す形（object_memory_plan.md 3-1 の ⅴ の ①）
+#
+# コンパイル済みコードの `x.f.append(v)`・`for e in x.f`（数の並び）・文字列の連結の `x.f`（`f` は欄を持つクラスの `list` / `str` の欄）は、
+# 欄の値をアリーナに積まず、欄の番地をコールバックへ渡す。次の場合も VM と同じ値・同じ誤りになること:
+#   - 数・文字列・作ったばかりの文字列を append し、VM の側から同じリストが見える
+#   - `self` の受け手・型注釈の付いた仮引数の受け手・`list[クラス]` のループ変数の受け手
+#   - ループの中で同じリストへ append（反復は入ったときの要素を回る）
+#   - 連結の `self.name` を 2 回・f-string・`s += r.name`
+#   - 連結の後ろで欄を書き換えるメソッドを呼ぶ（つなぐのは先に読んだ値）
+#   - 初期化していない欄（今までの読み出しの道で、同じ誤り）
+# 期待値はモジュールを VM で走らせた結果（.arc を消して走らせたものと同じ）。
+#
+# ⚠ 期待値と違えば check_eq が止める。
+from ..lib.check import check_eq
+
+import test_modules.slot_ref_fields_native_module as m
+
+# ① self の受け手への append と、数の並びの for
+mut r = m.Rec("a", [0.5], [1], ["s"], 3)
+r.record(1.5)
+r.record_int(4)
+r.tag("u")
+r.tag_built(7)
+check_eq([r.xs, r.ns, r.tags], [[0.5, 1.5], [1, 4], ["s", "u", "t7"]], "appends through slot addresses")
+check_eq([r.total(), r.int_total()], [2.0, 5], "numeric for loops over slot lists")
+
+# ② 仮引数の受け手・ループ変数の受け手
+m.push_to(r, 3)
+check_eq([r.xs, r.ns], [[0.5, 1.5, 0.0, 1.0, 2.0], [1, 4, 0, 1, 2]], "appends to a parameter's fields")
+check_eq(m.sum_of(r), 5.0, "a for loop over a parameter's field")
+mut rs = [m.Rec("b", [], [], [], 0), m.Rec("c", [1.0], [], [], 1)]
+m.push_all(rs, 2.5)
+check_eq([rs[0].xs, rs[1].xs], [[2.5], [1.0, 2.5]], "appends to loop variables' fields")
+
+# ③ ループの中で同じリストへ append（入ったときの要素だけ回る）
+mut g = m.Rec("g", [1.0, 2.0], [], [], 0)
+check_eq([g.grow_while_iterating(), g.xs], [3.0, [1.0, 2.0, 1.0, 2.0]], "appending while iterating")
+
+# ④ 文字列の連結
+check_eq([r.label(), r.label_twice(), r.label_fmt()], ["a#3", "<a>a", "[a:3]"], "slot strings in concatenations")
+check_eq(m.appended(r, "-"), "xa-a", "a slot string after s += and at the end")
+check_eq([r.label_then_rename(), r.name], ["az", "z!"], "a call after the slot string sees the old value")
+
+# ⑤ 初期化していない欄は今までと同じ誤り
+mut full = m.Partial(True)
+full.push(2.0)
+check_eq([full.total(), full.label()], [3.0, "p?"], "initialized fields of a class with __init__")
+mut empty = m.Partial(False)
+mut errs: list[str] = []
+try:
+    empty.push(1.0)
+except AttributeError as e:
+    errs.append("push")
+try:
+    let t = empty.total()
+except AttributeError as e:
+    errs.append("total")
+try:
+    let s = empty.label()
+except AttributeError as e:
+    errs.append("label")
+check_eq(errs, ["push", "total", "label"], "uninitialized slot fields raise AttributeError")

@@ -745,6 +745,18 @@ synthesized `__init__` rules; returns 0 without storing anything when the class/
 address slots, adding 1 to the child's count inline (the arena's reference is released at the next compaction), and ORs the
 init bits. Any miss before `init_slots` stored anything falls back to `CB_CONSTRUCT_ARGS(_BUILT)` with the same cell.
 
+**`list` / `str` slots passed by address (3-1 ⅴ ①).** For `x.f` where `x` is a name and `f` a `list` / `str` slot of a
+slot-layout class (`ref_slot_field`), `gen_ref_slot_read` (`expr/fields.rs`) evaluates `x`, takes its block
+(`emit_block_ptr`) and, if the slot's init bit is set, yields the slot's address instead of pushing the value into the arena
+(`emit_ref_slot_addr`: `(ptr addr | null, i64 handle | 0)`; on a miss it reads with `CB_GET_ATTR_IC` as before). The consumers
+take both and use the handle only when the address is null: `x.f.append(<num>)` → field 134 `list_push_num_at`,
+`x.f.append(<value>)` → 135 `list_push_at` (clones the list ref first: `__copy__` may run user code), `for e in x.f` over
+`list[int]` / `list[float]` → 136 `iter_begin_num_at`, and a concatenation part (also `str(x.f)` from an f-string) → part kind
+4 (`ArTextPart::a` = the `SharedText` slot) with field 137 `str_concat_at` (the same function as 103; a separate field only so
+that older exes refuse the `.arc`). The callback reads the slot when it runs, so a concatenation passes a slot only when every
+later leaf is inert (`concat_leaf_inert`: literals, names, declared fields of unguarded receivers, builtin `str` / `format` of
+them); `self.name + self.rename(..)` reads `self.name` first as before. Not used in `_blk` bodies or for Python attribute reads.
+
 ### Short-circuit Operators
 
 `and` and `or` generate proper LLVM basic-block structure:
