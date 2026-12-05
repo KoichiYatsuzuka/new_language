@@ -1,9 +1,8 @@
 # インポートシステム
 
-モジュールの呼び出し方は **CPython と同じ**です（2026-10-02）。探索規則の唯一の定義は
-[src/module_path.rs](../../src/module_path.rs)、パッケージの扱いは
-[src/parser/imports/packages.rs](../../src/parser/imports/packages.rs) にあります。
-仕様を決めた経緯は [implementation_logs/IMPORT_RESOLUTION_PLAN.md](../../implementation_logs/IMPORT_RESOLUTION_PLAN.md)。
+モジュールの呼び出し方は **CPython と同じ**です（2026-10-02）。読み込みの仕組み（パース時に読む・キャッシュ・ブリッジの呼び方と
+通信）は [impl_info/imports.md](../impl_info/imports.md)。仕様を決めた経緯は
+[implementation_logs/IMPORT_RESOLUTION_PLAN.md](../../implementation_logs/IMPORT_RESOLUTION_PLAN.md)。
 
 ---
 
@@ -22,24 +21,6 @@ import ..pkg.mod as m                # 相対（Arrow の拡張・CPython には
 - `import` / `from … import` は**モジュールの最上位にだけ**書けます。関数・`if` / `for` などの中では
   `ParseError` です。
 - `[lang]` タグは `import` の直後（`import[py] m`）と `from` 文の `import` の直後（`from m import[py] f`）に書きます。
-
-AST:
-
-```
-Stmt::Import     { lang, module, source_module, alias, body, origin, bind }
-Stmt::FromImport { lang, module, source_module, names, body, origin }
-```
-
-| フィールド | 内容 |
-|---|---|
-| `lang` | 言語タグ（`"ar-auto"` / `"ar"` / `"arc"` / `"py"` / `"rs"` / `"cpp-dll"` …） |
-| `module` | モジュールの名前。Arrow / py は**ファイルごとに一意な名前**（後述「モジュールの同一性」）、cpp は解決済みヘッダパス、それ以外は書いた綴り |
-| `source_module` | `module` が書いた綴りと違うときの、書いた綴り（`..util` など。エディタ用スタブの鍵） |
-| `alias` | `as` の別名 |
-| `body` | パース時に読み込んだモジュールの AST |
-| `origin` | 探索の起点（`level` = 先頭のドットの数、`base_dir` = 起点ディレクトリ、`span` = 文の位置）。実行時の探索もこれを使う |
-| `bind` | この文が束縛する名前と、そこへ入るモジュール（後述「束縛」）。`None` は束縛しない文（パッケージの連鎖を読み込むためにパーサが足した文） |
-| `names` | `(元の名前, 別名)` のリスト |
 
 ---
 
@@ -167,7 +148,6 @@ print(m.f())
 - `from a.b import x` は `x` を束縛します（`a` / `b` は束縛しません）。
 - 外部言語（`cpp-dll` / `cpp-lib` / `cs-dll` / `cs-proc` / `js-proc` / `rs`）のドット区切りは**ファイルの場所**で
   あってパッケージの階層ではないので、束縛は従来どおり**別名か最後の部分**（cpp はヘッダのファイル名）です。
-- 束縛名はパーサが 1 か所（`Stmt::Import::bind`）で決め、実行時・型検査・型レジストリ・展開器はそれを読みます。
 
 ---
 
@@ -305,18 +285,10 @@ import した Arrow のモジュール（`.ar` / `.arc`）の本体の静的な�
 
 ---
 
-## モジュールキャッシュと循環 import 検出
+## 1 回だけ読み込む・循環 import
 
-```rust
-module_cache: HashMap<(String, PathBuf), Vec<Stmt>>   // 鍵は絶対パスに正規化したファイル
-loading:      HashSet<PathBuf>
-```
-
-- 同じモジュールを複数回 import しても 1 回しかパースされません。
-- `loading` に現在ロード中のファイル（絶対パス・`..` を畳んだもの）を入れ、同じファイルが再度ロード
-  されたら循環 import エラーです。パスを正規化するので、`..` を含む相互 import も検出できます。
-- 実行時もモジュールの名前（上記の同一性）ごとに 1 回だけ本体を実行し、名前空間を共有します。
-  読み込み中のモジュールを再び読み込もうとしたら実行時の循環 import エラーです。
+- 同じモジュールは、何度 import しても 1 回だけ読み込み、本体を 1 回だけ実行して名前空間を共有します。
+- 読み込み中のモジュールをもう一度読み込もうとしたら（循環 import）誤りです。
 
 ---
 
@@ -327,7 +299,7 @@ loading:      HashSet<PathBuf>
 1. `.arc` ファイルが存在すれば `.arc` を優先
 2. なければ `.ar` を読み込む
 
-`.arc` には埋め込みソーステキストが含まれており、実行は通常どおり行われます。  
+`.arc` には埋め込みソーステキストが含まれており、実行は通常どおり行われます。
 ネイティブコンパイル済み関数は DLL から呼び出されます。
 ⚠ `.arc` の埋め込みソースが隣の `.ar` と食い違っていたら、警告を出して `.ar` を使います
 （`.ar` を直したのに古い `.arc` が使われ続けるのを防ぐため）。
@@ -535,7 +507,7 @@ let mean = np.mean(arr)
   呼ばれた側へ引き渡します。pandas の連鎖代入の警告（変数への `df["c"] = ..` は出ず、`df["a"][0] = ..` は出る）や
   numpy の `a.resize(n)` は CPython と同じに振る舞います（`examples/interop/py_int_refcount.ar`）。⚠ 以前は Arrow の束縛が
   いくつあっても CPython からは参照 1 つに見え、変数への代入まで連鎖代入の警告が出ていました
-- `Value::PyObject` として扱われる
+- Python のオブジェクトは Arrow の値に変えずにそのまま持つ（下の「値の対応」に挙げたものを除く）
 
 **値の対応**: `int` / `float` / `str` / `bool` / `None` / tuple / `frozenset`（Arrow の set）・
 bytes（Python の `bytes` / `bytearray` と、要素が 1 バイトの `memoryview` を Arrow の `bytes` にコピー・5-3。注釈の
@@ -790,7 +762,7 @@ dotnet publish {Name}.csproj -r win-x64 -c Release --self-contained          # N
   タグつきの JSON を文字列で受け渡す（`Utf8JsonWriter` / `JsonDocument` なので NativeAOT でも動く）
 
 生成したクラスは `internal` なので型スタブには出ません。`[UnmanagedCallersOnly]` の付いたメソッド（手書きの export）も
-型スタブに出しません。以下は export を手で書く場合の設計です。
+型スタブに出しません。
 
 管理 DLL (`{Name}.dll`) は探索の起点（ドット無しはエントリのディレクトリ、相対は書いたファイルから数えた場所）の
 `path/to/{Name}.dll` → `{Name}.dll` → `{Name}/{Name}.dll`（単一セグメントのとき）の順に探し、ドット無しの書き方なら
@@ -798,107 +770,10 @@ dotnet publish {Name}.csproj -r win-x64 -c Release --self-contained          # N
 ネイティブ DLL (`{Name}_native.dll`) は実行時に、同じ探索の起点（ドット無しなら `python.search_paths` も）の
 `path/to/{Name}_native.dll` → `{Name}_native.dll` の順に探します。
 
-### ブリッジ DLL の設計パターン
+### export を手で書く場合
 
-Arrow は管理 DLL の ECMA-335 メタデータを読んで Arrow 型スタブを生成します。このとき C# の戻り型 (`string` / `int` / `void` 等) が Arrow の `return_type` にマッピングされ、実行時の ABI dispatch を決定します。
-
-そのため **スタブクラス** と **ブリッジエクスポートクラス** を分離する設計を推奨します:
-
-```csharp
-// ── スタブクラス (Arrow 型スタブ生成用) ────────────────────────────────
-// C# の戻り型が Arrow の return_type になる。
-// このクラスのメソッドは実際には呼ばれない。
-public static class FormApp
-{
-    public static int    message_box(string title, string message, int buttons) => 0;
-    public static long   input_box(string title, string prompt) => 0;
-    public static string get_str(long handle) => "";
-    public static void   release(long handle) { }
-}
-
-// ── ブリッジエクスポートクラス (NativeAOT 生ポインタ ABI) ──────────────
-// [UnmanagedCallersOnly] で export 名を "FormApp_*" に揃える。
-public static unsafe class FormBridgeExports
-{
-    [UnmanagedCallersOnly(EntryPoint = "FormApp_message_box")]
-    public static long message_box(byte* title_ptr, int title_len,
-                                   byte* msg_ptr, int msg_len, long buttons) { ... }
-
-    [UnmanagedCallersOnly(EntryPoint = "FormApp_get_str")]
-    public static void get_str(long handle, byte** out_ptr, int* out_len) { ... }
-
-    [UnmanagedCallersOnly(EntryPoint = "FormApp_release")]
-    public static void release(long handle) => ObjTable.Release(handle);
-
-    // Arrow ランタイムが文字列バッファ解放に使う固定 export
-    [UnmanagedCallersOnly(EntryPoint = "arrow_bridge_free_str")]
-    public static void free_str(byte* ptr) { if (ptr != null) Marshal.FreeHGlobal((IntPtr)ptr); }
-}
-```
-
-### ABI 規約
-
-#### 引数
-
-| Arrow 型 | ブリッジへの渡し方 |
-|-----------|-------------------|
-| `int` / `bool` | `i64` 直値 |
-| `float` | `i64` ビットパターン (IEEE-754 reinterpret) |
-| `str` | `(byte* ptr, int len)` の 2 引数ペア (UTF-8)。`Option[str]` の `None` は `(NULL, -1)` |
-| C# オブジェクトハンドル | `i64` ハンドル値。`Option[クラス]` の `None` は `0` |
-
-引数の並べ方は**型スタブの宣言**で決めます（値の種類ではありません）。コンストラクタは、引数の個数で選んだ
-`__init__` の宣言で並べます。全部で 8 スロットまで（文字列は 2、文字列の戻り値の出力引数がさらに 2）で、
-超えるとエラーです。⚠ export の浮動小数の引数は `double` ではなく `long`（ビット列）で受けてください
-（Arrow は整数のレジスタで渡します）。`Option[int]` / `Option[float]` / `Option[bool]`
-の `None` を渡す取り決めはまだ無いので、渡すとエラーになります。
-
-#### エクスポート名の命名規則
-
-| 種別 | エクスポート名 |
-|------|----------------|
-| 静的メソッド | `{ClassName}_{method}` |
-| インスタンスメソッド | `{ClassName}_inst_{method}` |
-| コンストラクタ | `{ClassName}_new_{argc}` または `{ClassName}_new` |
-| 文字列バッファ解放 | `arrow_bridge_free_str(byte*)` (固定名) |
-| オブジェクト解放 | `arrow_bridge_release(i64)` (固定名) |
-| `byte[]` / list（5-5） | 文字列と同じ `(byte*, int)`（list はタグつきの JSON）。戻り値は末尾の `(byte** out_ptr, int* out_len)` |
-| 数値の配列（5-5） | 引数は `ArPtrProtocol*`（1 スロット）。戻り値は末尾の `ArPtrProtocol*` へブリッジが書く（解放関数つき） |
-| `IntPtr`（5-5） | アドレスの `i64`（Arrow では借用の `Ptr[void]`・0 は None） |
-| エラーの引き取り（任意） | `arrow_bridge_take_error(byte** out_ptr, int* out_len)`（固定名）。Arrow が呼び出しのたびに呼び、`out_ptr` が NULL でなければその文字列をエラーにする（`TypeError: ` / `ValueError: ` / `OverflowError: ` で始まればその例外）。生成した export が持つ |
-
-#### 戻り値
-
-| C# 戻り型 → Arrow `return_type` | 変換方法 |
-|----------------------------------|----------|
-| `int` / `long` → `"int"` | `i64` 直値 |
-| `float` / `double` → `"float"` | `i64` ビットパターンを `f64` に reinterpret |
-| `bool` → `"bool"` | `raw != 0` |
-| `string` → `"str"` | `(byte** out_ptr, int* out_len)` 出力引数、`arrow_bridge_free_str` で解放。null は `out_ptr = NULL`（または `out_len < 0`） |
-| `void` → `"None"` | 無視 |
-| このアセンブリのクラス → クラス名 | `i64` ハンドル (Arrow は C# のオブジェクトとして保持)。null は `0` |
-
-`object`（`Any`）と `long?` などの値型の nullable は、ハンドル・null の取り決めが無いので、呼ぶ前にエラーにします。
-
-文字列を返す関数は引数リストの末尾に `(byte** out_ptr, int* out_len)` の 2 引数を自動付加して呼び出されます。
-
-### オブジェクトライフサイクル
-
-C# 側では `Dictionary<long, object>` でオブジェクトをハンドル管理します:
-
-```csharp
-public static class ObjTable
-{
-    static readonly Dictionary<long, object> _table = new();
-    static long _next = 1;
-
-    public static long Store(object obj) { long h = _next++; _table[h] = obj; return h; }
-    public static T Get<T>(long h) => (T)_table[h];
-    public static void Release(long h) => _table.Remove(h);
-}
-```
-
-Arrow から `release(handle)` を呼ぶと `ObjTable.Release(handle)` が実行されます。
+生成せずに export を手で書くときの取り決め（引数と戻り値の渡し方・export の名前・ハンドルの表・文字列の解放）は
+[impl_info/imports.md](../impl_info/imports.md) の「`[cs-dll]` の ABI」にあります。
 
 ### プロジェクト設定 (`.csproj`)
 
@@ -920,28 +795,6 @@ dotnet publish -r win-x64 -c Release --self-contained
 # 出力: bin/Release/net8.0-windows/win-x64/publish/{Name}.dll  (NativeAOT)
 #        bin/Release/net8.0-windows/win-x64/{Name}.dll          (管理 DLL)
 ```
-
-### パーサーでの処理
-
-`import[cs-dll]` はパース時に次の処理を行います:
-
-1. `{Name}.dll` (管理 DLL) を検索
-2. ECMA-335 メタデータを解析 (`cs_assembly.rs` / `cs_assembly.py`)
-3. 各 `TypeDef` から Arrow の `ClassDef` / `TraitDef` スタブを生成  
-   — C# の戻り型が Arrow の `return_type` にマッピングされる
-4. 生成した `Vec<Stmt>` を `Stmt::Import.body` に埋め込む
-
-### インタープリターでの処理
-
-実行時は次の手順で動作します:
-
-1. `body` の実行 → `TlClass` スタブが名前空間に登録される
-2. `{Name}_native.dll` (NativeAOT DLL) を検索・ロード
-3. 名前空間内の全 `TlClass` に `__cs_bridge_path__` クラス変数を設定
-4. メソッド呼び出し時に `__cs_bridge_path__` を検出 → cs-dll dispatch へ切り替え:
-   - `TlClass.method(args)` → `call_static(bridge, ClassName, method, args, ret_type)`
-   - `TlCsObject.method(args)` → `call_instance(bridge, ClassName, handle, method, args, ret_type)`
-   - `TlClass(args)` (コンストラクタ) → `call_constructor(bridge, ClassName, args)` → `TlCsObject`
 
 ### WinForms の例
 
@@ -1012,20 +865,8 @@ print(tp.word_count())               # 2
 | `{Name}_proc.exe` または `{Name}.exe` | 子プロセスホスト (IPC ループ) |
 | `{Name}.runtimeconfig.json` | .NET ランタイム設定 |
 
-### プロトコル
-
-通信は**改行区切り JSON (NDJSON)**です。Arrow が要求を送り、ホストが応答します。
-
-```
-Request:  {"id":N,"op":"static"|"new"|"inst"|"quit","cls":"Name","mth":"method","hnd":handle,"args":[...]}
-Response: {"id":N,"ok":<value>} | {"id":N,"err":"message"}
-```
-
-引数タグ: `"i"` = int64、`"f"` = float64、`"b"` = bool、`"s"` = string、`"h"` = ハンドル、`"n"` = null。
-戻り値だけ `"o"`（int64 に入らない整数 = `ulong` の 2^63 以上。10 進の文字列）があり、Arrow は `OverflowError` にします。
+Arrow とホストの通信の約束は [impl_info/imports.md](../impl_info/imports.md) の「`[cs-proc]` / `[js-proc]` の通信」。
 戻り値は宣言された型で読みます（「C# の値の対応」）。
-1 行は UTF-8 です（ホストは 1 行のバイト列をまとめて復号します。以前は 1 バイトずつ文字にしていて、Arrow から送った
-非 ASCII の文字列が化けていました）。
 
 ### C# ホストの作成
 
@@ -1097,32 +938,6 @@ Arrow は以下の順で proc ホストと型スタブを探します：
 それぞれを `{起点}`（ドット無しなら `python.search_paths` も）の `path/to/` の下 → 直下 →
 `{Name}/` の下（単一セグメント時）の順で探します。⚠ カレントディレクトリは探しません。
 
-### `ArrowPipeHost` の dispatch 仕組み
-
-```
-Arrow                           C# Host (ArrowPipeHost)
-  │                                   │
-  │── {"op":"new","cls":"Calc"} ──────▶│ Activator.CreateInstance(type, args)
-  │◀── {"id":1,"ok":{"t":"h","v":1}} ─│ → handle=1 を ObjTable に登録
-  │                                   │
-  │── {"op":"inst","hnd":1,"mth":"increment","args":[{"t":"i","v":50}]} ──▶│
-  │                                   │ obj = ObjTable[1]
-  │                                   │ method.Invoke(obj, [50L])
-  │◀── {"id":2,"ok":{"t":"i","v":150}} ──────────────────────────────────│
-```
-
-戻り値の型変換（EncodeResult）：
-- `string` / `char` → `{"t":"s","v":"..."}`
-- `int`/`long`/`short`/`ushort`/`byte`/`sbyte`/`uint` → `{"t":"i","v":N}`
-- `ulong` → 2^63 未満は `{"t":"i","v":N}`、以上は `{"t":"o","v":"18446744073709551615"}`
-- `double`/`float` → `{"t":"f","v":N}`
-- `bool` → `{"t":"b","v":true/false}`
-- `void`/`null` → `null`
-- その他（クラスのインスタンス）→ ObjTable に登録し `{"t":"h","v":handle}`
-
-引数の変換（ConvertArg）は `long?` などの nullable な値型を受け、`char` には長さ 1 の文字列を受けます。
-タグの無い・知らない引数、表に無いハンドルはエラーです（以前は黙って `null` にしていました）。
-
 ---
 
 ## Node.js IPC サブプロセス (`[js-proc]`)
@@ -1141,7 +956,7 @@ let joined: str = js_path.join("a", "b", "c")           # → "a\b\c"
 import[js-proc] out_debug.analysis as analysis
 
 let stripped: str = analysis.stripComment("let x = 1  # comment")
-let parts: List[str] = analysis.splitComma("int, str, bool")
+let parts: list[str] = analysis.splitComma("int, str, bool")
 ```
 
 ```ar
@@ -1194,31 +1009,17 @@ let err: str = math.renderSVGToFile("\\frac{1}{2}", True, "out/frac.svg", 1.5, "
 | `import[js-proc] out_debug.analysis` | `vscode-extension/out_debug/analysis.js` |
 | `import[js-proc] lw_math` | `bridge/lw_math.cjs` |
 
-### プロトコル
+### 値の対応
 
-通信は**改行区切り JSON (NDJSON)**です。Arrow が要求を送り、ブリッジが応答します。
-
-```
-Request:  {"id":N,"op":"list"|"call"|"quit","module":"a/b","fn":"fnName","args":[...]}
-Response: {"id":N,"ok":{t,v}} | {"id":N,"err":"message"}
-```
-
-引数・戻り値の型タグ:
-
-| タグ | Arrow 型 | JavaScript 型 |
-|------|----------|---------------|
-| `"i"` | `int` | `number`（安全な整数 = 絶対値 2^53 未満） |
-| `"f"` | `float` | `number`（それ以外。NaN / ±Infinity は文字列 `"NaN"` / `"Infinity"` / `"-Infinity"`） |
-| `"b"` | `bool` | `boolean` |
-| `"s"` | `str` | `string` |
-| `"n"` | `None` | `null` / `undefined` |
-| `"a"` | `list` | `Array` |
-| `"u"` | `tuple`（引数だけ） | `Array`（JS にタプルは無い。戻り値を `tuple[…]` と宣言すれば同じ長さの配列をタプルにする） |
-| `"d"` | `dict` | キーがすべて `str` なら素のオブジェクト、それ以外は `Map`。`Map` の戻り値も `dict` |
-| `"o"` | `dict[str, …]`（戻り値だけ） | 素のオブジェクト（プロトタイプが `Object.prototype` か `null`） |
-| `"e"` | `set` | `Set` |
-| `"y"` | `bytes` | `Buffer` / `Uint8Array`（base64 で運ぶ） |
-| `"x"` | （エラー） | 関数・`Symbol`・`BigInt`・クラスのインスタンス（`Date` など）。受け取れない（`TypeError`） |
+| Arrow | JavaScript |
+|---|---|
+| `int` | `number`（安全な整数 = 絶対値 2^53 未満） |
+| `float` | `number`（それ以外。NaN / ±Infinity も運べる） |
+| `bool` / `str` / `None` | `boolean` / `string` / `null`・`undefined` |
+| `list` / `tuple`（引数だけ） | `Array`（戻り値を `tuple[…]` と宣言すれば同じ長さの配列をタプルにする） |
+| `dict` | キーがすべて `str` なら素のオブジェクト、それ以外は `Map`（`Map` の戻り値も `dict`） |
+| `set` / `bytes` | `Set` / `Buffer`・`Uint8Array` |
+| （受け取れない） | 関数・`Symbol`・`BigInt`・クラスのインスタンス（`Date` など）→ `TypeError` |
 
 JS の数値には整数と小数の区別が無いので、戻り値は `.ars` に書いた型で読みます: `-> float` の関数が `2.0`
 （整数値）を返せば `2.0`、`-> int` の関数が整数値の小数を返せば `int`。`list[float]` などコンテナの要素にも同じ
@@ -1229,25 +1030,6 @@ cs-proc のホストで投げられた C# の例外も `ForeignError`（`System.
 dict / tuple / set / bytes は中身ごとコピーして運びます（`implementation_plans/ffi_value_exchange_plan.md` 5-2）。
 Arrow のクラスのインスタンス・関数・`Ptr`（別プロセスでは意味が無い）は `TypeError` です（以前は JS 側に `null` が
 届き、オブジェクトの戻り値は `"k=v"` の文字列のリストになっていました）。
-
-### `list` 操作
-
-`import` 実行時にブリッジへ `list` 要求を送り、モジュールがエクスポートする関数名を取得します。各関数は `Value::JsProcFn` として名前空間に登録されます。
-
-### 起動フロー
-
-```
-Arrow runtime                              Node.js bridge (js_bridge.cjs)
-    │                                                  │
-    │── node js_bridge.cjs <pipe> <bridge_root> ──────▶│ パイプサーバー起動
-    │◀── "READY\n" ─────────────────────────────────── │ 名前付きパイプに接続完了
-    │                                                  │
-    │── {"op":"list","module":"path"} ────────────────▶│ require('path')
-    │◀── {"id":1,"ok":{"t":"a","v":[{"t":"s","v":"basename"},...]} │
-    │                                                  │
-    │── {"op":"call","module":"path","fn":"basename","args":[...]} ─▶│
-    │◀── {"id":2,"ok":{"t":"s","v":"file.ar"}} ────── │
-```
 
 ### `cs-proc` との比較
 
@@ -1307,8 +1089,10 @@ import[js-proc] lw_math as math
 
 fn render(name: str, formula: str) -> None:
     let err: str = math.renderSVGToFile(formula, True, "out/" + name + ".svg", 1.5, "#cdd6f4")
-    if err != "": print("ERROR:", err)
-    else: print("OK:", name + ".svg")
+    if err != "":
+        print("ERROR:", err)
+    else:
+        print("OK:", name + ".svg")
 
 render("quadratic",  "x = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}")
 render("euler",      "e^{i\\pi} + 1 = 0")
@@ -1321,15 +1105,8 @@ let html_err: str = math.renderGalleryHTML("out")
 
 ## import の実行タイミング
 
-import 文はパース時に実行されます (`parse_import_stmt`):
-
-1. 探索規則に従ってモジュールファイルを探し、読み込む
-2. 字句解析・構文解析して AST を生成（その中の import も同じ手順で再帰的に読み込む）
-3. 生成した AST を `Stmt::Import.body` に埋め込み、`module` をファイルごとの名前に書き換え、束縛（`bind`）を決める
-4. `import a.b.c` なら、パッケージ `a` / `a.b` を読み込む**束縛しない import 文**を元の文の手前に足す
-
-型検査・実行フェーズでは `body` を参照するだけです（実行時に読むのは外部言語のブリッジ・DLL・Python の
-モジュールだけ）。これにより型検査でインポート先の型情報が利用できます。
+import 先のファイルは**構文解析のときに**読みます（型検査が import 先の型を使えるように）。モジュールの本体を実行するのは、
+実行がその import 文に来たときです（外部言語のブリッジ・DLL・Python のモジュールを読み込むのもこのとき）。
 
 ---
 
@@ -1339,11 +1116,7 @@ import 文はパース時に実行されます (`parse_import_stmt`):
 from geometry import Vector, Matrix as Mat, point
 ```
 
-1. `geometry` モジュール全体の AST が `body` に格納される（パッケージの連鎖があれば手前で読み込む）
-2. 取り込む名前がモジュールの名前に無く、サブモジュール（`geometry/point.ar`）があれば、パーサがそれを
-   先に読み込む文を手前に足す
-3. 実行時に `body` を実行してモジュール名前空間を構築（読み込み済みなら共有）
-4. `names` に列挙された名前を、モジュールのメンバー（宣言・再エクスポート）→ サブモジュールの順に引いて
-   現在スコープに登録。どちらにも無ければ静的エラー（`CannotImportName`）
+1. モジュール `geometry` を読み込んで実行する（読み込み済みなら共有）
+2. 取り込む名前を、モジュールのメンバー（宣言・再エクスポート）→ サブモジュール（`geometry/point.ar`）の順に引いて束縛する。
+   どちらにも無ければ静的エラー（`CannotImportName`）
 
-`Stmt::FromImport` と `Stmt::Import` はどちらも `body` にモジュール全体の AST を持ちます。

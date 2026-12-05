@@ -528,8 +528,8 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 | `IntersectionSkippedCompile` / `ProtocolSkippedCompile` | 交差型・protocol の型を含む関数を、ネイティブコンパイルの対象から外した |
 | `ProtocolReturnType` | 戻り値の型に protocol を使った（推奨しない） |
 
-種類の一覧の正本は `src/type_check/errors.rs` の `TypeErrorKind` / `TypeWarningKind` です。種類ごとに、それを出す `gate/` のテストが
-あります（`scripts/gate_kinds.ps1` が確かめる）。
+種類ごとに、それを出す `gate/` のテストがあります（`scripts/gate_kinds.ps1` が確かめる）。一覧の正本の置き場所は
+[impl_info/runtime.md](../impl_info/runtime.md)。
 
 ---
 

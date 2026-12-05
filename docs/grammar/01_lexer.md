@@ -1,14 +1,6 @@
 # 字句解析 (Lexer)
 
-```
-src/lexer/
-├── scan.rs    — Lexer 本体・インデント処理
-├── chars.rs   — 文字参照ヘルパー (ch / ch1 / bump)
-├── keyword.rs — 識別子・キーワード解析
-├── literal.rs — 文字列・数値リテラル解析
-├── symbol.rs  — 演算子・区切り記号解析
-└── math.rs    — LaTeX 風数式文字列の Unicode 変換
-```
+ソースの文字・キーワード・演算子・リテラル・インデントの規則です。字句解析の仕組みは [impl_info/lexer.md](../impl_info/lexer.md)。
 
 ---
 
@@ -23,106 +15,41 @@ src/lexer/
 CRLF のソースの `"""a<改行>b"""` が `'a\r\nb'`、単独の `\r` のソースは位置が全部 1 行目でした）。エスケープの `\r` は
 そのまま値に入ります。
 
-## トークンの種類
+## キーワード
 
-### 変数宣言キーワード
+キーワードは変数・関数・メソッド・フィールドの名前に使えません（`let on = 1` や `mut code: int` は `ParseError`）。
 
-| トークン | ソース記号 |
+| 分類 | キーワード |
 |---|---|
-| `Let` | `let` |
-| `Mut` | `mut` |
-| `Const` | `const` |
-| `Static` | `static` |
-| `Freeze` | `freeze` |
-
-### 制御構文キーワード
-
-| トークン | ソース記号 |
-|---|---|
-| `If` / `Elif` / `Else` | `if` / `elif` / `else` |
-| `Match` / `Case` | `match` / `case` |
-| `For` / `While` | `for` / `while` |
-| `Break` / `Continue` / `Pass` | `break` / `continue` / `pass` |
-| `Return` / `Yield` / `YieldFrom` | `return` / `yield` / `yield from` |
-| `BlockReturn` | `block_return` |
-| `LoopYield` | `loop_yield` |
-| `Block` | `block` |
-
-### 例外処理キーワード
-
-| トークン | ソース記号 |
-|---|---|
-| `Try` / `Except` / `Finally` | `try` / `except` / `finally` |
-| `Raise` | `raise` |
-
-### 定義キーワード
-
-| トークン | ソース記号 |
-|---|---|
-| `Fn` | `fn` |
-| `Gen` | `gen` |
-| `Class` | `class` |
-| `Trait` | `trait` |
-| `Enum` | `enum` |
-| `Template` | `template` (予約語) |
-
-### 型関連キーワード
-
-| トークン | ソース記号 |
-|---|---|
-| `SelfType` | `Self` |
-| `NewType` | `new_type` |
-| `Any` | `Any` |
-| `Union` | `Union` |
-| `Option` | `Option` |
-
-### アクセス修飾子
-
-| トークン | ソース記号 |
-|---|---|
-| `Public` | `public` |
-| `Private` | `private` |
-| `Protected` | `protected` |
-| `ClassMethod` | `class_method` |
-
-### インポート
-
-| トークン | ソース記号 |
-|---|---|
-| `Import` | `import` |
-| `From` | `from` |
-| `As` | `as` |
-
-### リテラル値キーワード
-
-| トークン | ソース記号 |
-|---|---|
-| `True` / `False` | `True` / `False` |
-| `None` | `None` |
-
-### 論理・比較演算子キーワード
-
-| トークン | ソース記号 |
-|---|---|
-| `And` / `Or` / `Not` | `and` / `or` / `not` |
-| `In` / `NotIn` | `in` / `not in` |
-| `Is` / `IsNot` | `is` / `is not` |
-
-> `not in`・`is not` は複合キーワード。字句解析器が先読みして単一トークンに変換します。
+| 宣言 | `let` `mut` `const` `static` `freeze` `alias` |
+| 制御構文 | `if` `elif` `else` `match` `case` `for` `while` `break` `continue` `pass` `return` `yield` `block` `block_return` `loop_yield` |
+| 例外 | `try` `except` `finally` `raise` |
+| 定義 | `fn` `gen` `class` `trait` `protocol` `enum` `new_type` `class_method` |
+| アクセス制御 | `public` `private` `protected` |
+| import | `import` `from` `as` |
+| 演算子 | `and` `or` `not` `in` `is`（`not in` / `is not` は 2 語で 1 つ） `mustbe` |
+| 並行処理・イベント | `async` `on` `once` `off` |
+| メタ関数 | `exprconst` `code` `quote` |
+| デバッガ | `break_point` |
+| 値 | `True` `False` `None` `Self` |
+| 予約だけで、書くと `ParseError` | `assert` `await` `del` `global` `lambda` `nonlocal` `template` `with` `yield from` |
 
 ---
 
 ## 算術・代入・ビット演算子
 
 ```
-+   -   *   /   //  %   **  @
-+=  -=  *=  /=  //= %=  **= @=
++   -   *   /   //  %   **
++=  -=  *=  /=  //= %=  **=
 ==  !=  <   >   <=  >=
 &   |   ^   ~   <<  >>
 &=  |=  ^=  <<= >>=
-=   :=  ::
-->  <-  =>
+=   ::  ->  <-  =>
+!   <!  !>          （メタ関数・13_metafunctions.md）
 ```
+
+- `@` はデコレータにだけ使います（行列積の `@` / `@=` は無い）。`:=` も字句としては読みますが、式には書けません。
+- 前置の `^` はメタ情報の演算子（メタ関数の中と、メタ関数への実引数だけ）、中置の `^` は XOR です。
 
 ---
 
@@ -138,9 +65,7 @@ CRLF のソースの `"""a<改行>b"""` が `'a\r\nb'`、単独の `\r` のソ�
 1_000_000   # アンダースコア区切り
 ```
 
-**パース処理**:  
-先頭 `0x`/`0X` → 16進、`0o`/`0O` → 8進、`0b`/`0B` → 2進として処理。  
-アンダースコアを除去してから `i64::from_str_radix()` でパース。
+接頭辞は大文字でもよい（`0X` / `0O` / `0B`）。64 ビットに収まらない値は誤りです。
 
 ### 浮動小数点リテラル
 
@@ -150,7 +75,7 @@ CRLF のソースの `"""a<改行>b"""` が `'a\r\nb'`、単独の `\r` のソ�
 1.0e-3
 ```
 
-整数部のあとに `.数字` または `e`/`E` が続く場合に `f64` として解析。
+`.数字` か `e` / `E` を含む数は `float` です。
 
 ### 文字列リテラル
 
@@ -166,8 +91,7 @@ CRLF のソースの `"""a<改行>b"""` が `'a\r\nb'`、単独の `\r` のソ�
 | `b"\x89PNG"` / `b'..'` | バイト列（`bytes` の値・Python と同じエスケープ `\xNN` / `\n` / 8 進 `\101` など。ASCII でない字は書けない・known_bugs.md の #18） |
 | `rb"..."` / `br"..."` | 生のバイト列（エスケープを読まない） |
 
-⚠ バイト列のリテラルは構文解析で `bytes([..])` の呼び出しにする（f-string の脱糖と同じ形）。以前は `b` を読み捨てて `str` に
-していた（`type(b"ab")` が `<class 'str'>`）。`examples/basics/bytes_literal.ar`・`_error`。
+例題は `examples/basics/bytes_literal.ar`・`_error`。
 
 **エスケープシーケンス** (raw でない文字列で有効):
 
@@ -180,10 +104,9 @@ CRLF のソースの `"""a<改行>b"""` が `'a\r\nb'`、単独の `\r` のソ�
 | `\'` / `\"` | クォート |
 | `\0` | ヌル文字 |
 
-**f-string の処理**:  
-`{expr}` の部分を `FStrPart::Expr(src)` として保存し、  
-`{{` / `}}` をエスケープされた `{` / `}` として扱います。  
-`src` は `=` / `!変換` / `:書式指定` を含んだままで、パーサーが分けて展開します（[03_expressions.md](03_expressions.md) の「f-string」）。
+⚠ `str` の文字列は上の 7 つだけを読み、`\x41` / `\u0041` などはバックスラッシュごと残ります（[open_bugs.md](../../implementation_plans/open_bugs.md) の #26）。
+
+**f-string**: `{{` / `}}` は `{` / `}` の文字です。`{式}` の中の `=` / `!変換` / `:書式指定` は [03_expressions.md](03_expressions.md) の「f-string」。
 
 **数学文字列の変換例** (LaTeX → Unicode):
 
@@ -196,58 +119,17 @@ CRLF のソースの `"""a<改行>b"""` が `'a\r\nb'`、単独の `\r` のソ�
 
 ---
 
-## インデント処理 (INDENT/DEDENT)
+## インデント
 
-Python スタイルのインデントブロックをサポートします。
-
-**動作ルール**:
-1. 行頭 (`at_line_start = true`) かつ括弧深さ 0 のとき `handle_indent()` を呼ぶ
-2. 現在行のインデントレベル (スペース数、タブは8の倍数に展開) を計算
-3. 空行・コメント行はスキップ
-4. 前のレベルより **大きい** → `Token::Indent` を生成してスタックに積む
-5. 前のレベルより **小さい** → `Token::Dedent` を必要な数だけ生成してスタックを巻き戻す
-6. 変化なし → 通常トークン読み取りに進む
-7. EOF → スタックに残ったレベル分の `Token::Dedent` を生成
-
-**括弧内の改行無視**:  
-`(`/`[`/`{` の入れ子深さ (`bracket_depth`) が 1 以上のとき、  
-改行文字は読み飛ばして次のトークンを読み続けます。  
-これにより複数行の関数呼び出し・リストリテラルを記述できます。
+- ブロックは字下げで作ります（Python と同じ）。字下げの深さはスペースの数で数え、タブは 8 の倍数に切り上げます。
+- 空行とコメントだけの行は字下げを見ません。
+- 括弧（`(` / `[` / `{`）の中の改行は無視するので、呼び出しやリテラルは複数行に書けます。⚠ 行末の `\` による行の継続は書けません
+  （[open_bugs.md](../../implementation_plans/open_bugs.md) の #28）。
+- 関数・メソッドの本体は次の行から書きます（`fn f() -> int: return 1` のような 1 行の本体は `ParseError`）。
 
 ---
 
 ## コメント
 
-`#` から行末までをコメントとして読み飛ばします。  
+`#` から行末までをコメントとして読み飛ばします。
 ブロックコメントはありません。
-
----
-
-## 特殊トークン
-
-| トークン | 意味 |
-|---|---|
-| `Newline` | 論理的な行末 (括弧外の改行) |
-| `Indent` | インデントレベル増加 |
-| `Dedent` | インデントレベル減少 |
-| `Eof` | 入力終端 |
-| `Unknown(char)` | 未知の文字 (エラー回復用) |
-
----
-
-## Spanned の構造
-
-すべてのトークンは位置情報 (`Span`) を持ちます。
-
-```rust
-struct Span {
-    file: Arc<str>,  // ファイル名 (Arc で共有)
-    line: usize,     // 1 始まり行番号 (0 は位置不明)
-    col:  usize,     // 1 始まり列番号
-}
-
-struct Spanned {
-    token: Token,
-    span:  Span,
-}
-```

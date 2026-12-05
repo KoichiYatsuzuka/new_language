@@ -643,6 +643,5 @@ default_of(^Pair[str, int])
 ## 関連
 
 - 設計と決定の記録: [implementation_logs/comptime_metafn_design.md](../../implementation_logs/comptime_metafn_design.md)
-- 実装: `src/meta_expand/`（展開器・単相化）、`src/parser/stmts/metafn.rs`（構文）、
-  `src/interpreter/value/meta_projection.rs`（射影の一覧）
+- 展開の仕組み: [impl_info/pipeline.md](../impl_info/pipeline.md)（展開の段階）・`src/meta_expand/`
 - 実行時の装飾子 `@`: [05_functions.md](05_functions.md) の「デコレータ」

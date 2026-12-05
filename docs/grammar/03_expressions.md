@@ -1,7 +1,7 @@
 # 式 (Expressions)
 
-式は評価されると `Value` を返す構文要素です。  
-パーサーは優先順位の低い演算子から高い演算子へと再帰的に解析します。
+演算子・リテラル・呼び出し・属性・添字・制御構文の式の書き方と意味です。AST の形は [impl_info/ast.md](../impl_info/ast.md)、
+属性の解決の仕組みは [impl_info/runtime.md](../impl_info/runtime.md)。
 
 ---
 
@@ -32,15 +32,13 @@
 ## リテラル
 
 ```ar
-42          # Expr::Int(42)
-3.14        # Expr::Float(3.14)
-"hello"     # Expr::Str("hello")
-True        # Expr::Bool(true)
-False       # Expr::Bool(false)
-None        # Expr::None
+42
+3.14
+"hello"
+True
+False
+None
 ```
-
-**評価**: リテラルは対応する `Value` を直接返します。
 
 **float の表示**（`print` / `str` / `repr`）は CPython の `repr` と同じ最短の往復表現です。10 進の指数が
 `-4` 未満か `16` 以上なら指数表記（`1e+20` / `1e-05`）、それ以外は小数表記に `.0` を足します（`3.0`）。
@@ -55,8 +53,7 @@ x
 name
 ```
 
-`Expr::Ident(String)` として AST に記録されます。  
-**評価**: スコープスタックを末尾から先頭に向けて検索。見つからなければ `NameError`。
+見えない名前は静的な誤り `name '..' is not defined` です（[02_variables.md](02_variables.md) の「スコープ」）。
 
 ---
 
@@ -78,9 +75,8 @@ f"{name!r:>10}|{x=}|{x:{width}.{prec}f}"
 | `{x:{w}.{p}f}` | 書式指定の中の置換フィールド（f-string と同じに文字列にして連結する） |
 | `{{` / `}}` | `{` / `}` |
 
-- パーサーが文字列の連結（`"x = " + format(x) + ..`）に展開する（`Expr::FStr` は無い）。
 - 括弧と文字列の中の `!` / `:` / `=` は式の一部（`{d["a:b"]}` / `{xs[1:2]}` / `{a != b}`）。
-- ⚠ 式の後ろに読めない字句が残ると構文の誤り（`f-string: invalid expression`）。以前は `:` / `!` から後ろを黙って捨てていた。
+- ⚠ 式の後ろに読めない字句が残ると構文の誤り（`f-string: invalid expression`）。
 
 ---
 
@@ -120,29 +116,28 @@ f"{name!r:>10}|{x=}|{x:{width}.{prec}f}"
 ### リスト
 
 ```ar
-[1, 2, 3]                    # Expr::List([...])
+[1, 2, 3]
 let empty: list[int] = []    # 空リストは型アノテーション必須
 ```
 
-**評価**: 各要素を左から順に評価して `Value::List(Rc<RefCell<Vec<Value>>>)` を生成。
+要素は左から順に評価します。
 
 ### タプル
 
 ```ar
-(1, "hello", True)           # Expr::Tuple([...])
+(1, "hello", True)
 (42,)                        # 末尾カンマで 1 要素タプル
 ```
 
-**評価**: 各要素を評価して `Value::Tuple(Rc<TupleData>)` を生成。  
 `(expr)` はグループ式 (タプルではない)。
 
 ### 辞書
 
 ```ar
-{"key": value, x: y + 1}    # Expr::Dict([...])
+{"key": value, x: y + 1}
 ```
 
-**評価**: キー・値のペアを左から順に評価して `Value::Dict(Rc<RefCell<DictData>>)` を生成。
+キー・値の組を左から順に評価します。
 
 **メソッド**（CPython と同じ・python_builtins_plan.md のタスク 3-6）:
 
@@ -164,7 +159,7 @@ let empty: list[int] = []    # 空リストは型アノテーション必須
 ### セット
 
 ```ar
-{1, 2, 3}                   # Expr::Set([...])
+{1, 2, 3}
 ```
 
 辞書と同様の構文ですが、パーサーが先読みで `{val, ...}` と `{key: val, ...}` を区別します。
@@ -183,11 +178,11 @@ a % b    # 剰余
 a ** b   # べき乗 (右結合)
 ```
 
-**評価** (`apply_binop`):
+**結果の型**:
 - `int + int` → `Int`、`float + float` → `Float`、`int + float` → `Float`
 - `str + str` → `Str` (連結)
 - `list + list` → 連結した新しいリスト
-- 型が一致しない場合は `TypeError`
+- 演算できない型の組み合わせは静的な誤り `IncompatibleBinOp`（型が分からなければ実行時の `TypeError`）
 
 ### 文字列乗算
 
@@ -210,7 +205,7 @@ a ** b   # べき乗 (右結合)
 ## 比較演算子
 
 ```ar
-a == b    # 等値 (values_eq)
+a == b    # 等値
 a != b    # 非等値
 a < b
 a > b
@@ -220,8 +215,7 @@ a in b    # b が a を含む (リスト・辞書・文字列)
 a not in b
 ```
 
-**評価**: `Bool` を返します。  
-`values_eq` は型を考慮して比較 (`Int(1) == Float(1.0)` は `true`)。
+結果は `bool` です。`1 == 1.0` は `True` です。
 
 **静的検査**: 決して真にならない `==` / `!=` / `in` / `not in`（`1 == "a"`・別のクラスどうしなど）は静的な誤りです。
 trait 型の値は、それを実装するクラスの値や別の trait 型の値と比べられます（`examples/typing/trait_equality.ar`・`_error`）。
@@ -244,7 +238,7 @@ a or b    # 短絡評価: a が truthy なら a を返す、そうでなけれ�
 not a     # 論理否定: Bool を返す
 ```
 
-**評価**: `is_truthy()` で真偽判定。Python と同じ短絡評価セマンティクス。
+Python と同じく短絡評価です。⚠ `if` / `while` の条件は `bool` でなければなりません（[04_control_flow.md](04_control_flow.md)）。
 
 ---
 
@@ -275,12 +269,9 @@ if y is not None:
     y.do_something()
 ```
 
-`Expr::IsType { expr, negated, type_name, span }` として AST に記録されます。  
+実行時に値の型を確かめて `bool` を返します。`if` の分岐の中では型が絞り込まれます（[08_type_system.md](08_type_system.md) の「型ガードによる絞り込み」）。
 
-**評価**: ランタイムで `type_name(val)` を確認して `Bool` を返します。  
-**型検査**: `if` ブランチ内でオペランドの型を絞り込みます (型ガードナロイング)。
-
-`is not` は `Union` / `Optional` 型の変数にのみ使用できます。  
+`is not` は `Union` / `Optional` 型の変数にのみ使用できます。
 非 Union 型に使うと静的型エラー `IsNotOnNonUnion` が発生します。
 
 ---
@@ -291,12 +282,12 @@ if y is not None:
 let v: MyType = raw_value => MyType
 ```
 
-`Expr::Cast { object, type_name, span }` として AST に記録されます。
+1. 右が `new_type` の型 → その型の値を作る（`5.0 => Meters`）
+2. 左の値が `__cast__[T]` を持つ → それを呼ぶ
+3. Python とのやり取りの型（`xs => py_list[int]` / `pl => list[int]`）・`fixed_list[C]` → 写して変える
+4. それ以外 → 誤り（型で分かれば静的、分からなければ実行時の `TypeError`）
 
-**評価**:
-1. `type_name` が `new_type` で宣言された型 → コンストラクタ呼び出し
-2. オブジェクトが `__cast__[type_name]` テンプレートメソッドを持つ → 呼び出し
-3. それ以外 → `TypeError`
+⚠ 基本型どうしの変換（`3.7 => int`）には使えません。`int(x)` / `float(x)` を使います。
 
 ---
 
@@ -309,17 +300,7 @@ func(a, keyword=b)      # 混在
 template_fn[T](args)    # テンプレート型引数付き呼び出し
 ```
 
-`Expr::Call { func, args, span }` として記録されます。
-
-**引数の種類**:
-- `CallArg::Positional(expr)` — 位置引数
-- `CallArg::Keyword { name, value }` — キーワード引数
-
-**評価** (`eval_call_args` → `bind_args`):
-1. `func` 式を評価して呼び出し対象を決定
-2. 各引数を評価
-3. 引数を仮引数にバインド (デフォルト値の評価・自動キャスト含む)
-4. 適切な実行ルーティン (`exec_fn_evaled` / `eval_method_call` 等) に委譲
+引数は書いた順に評価します。仮引数への渡し方・既定値・可変長・展開（`*xs` / `**d`）は [05_functions.md](05_functions.md)。
 
 ---
 
@@ -331,9 +312,7 @@ self.field
 module.function
 ```
 
-`Expr::Attr { object, attr, span }` として記録されます。
-
-**評価**: オブジェクトを評価し、値の種類に応じて次の順に探します（`eval/attrs.rs` の `get_attr_val`）:
+値の種類に応じて次の順に探します:
 - `Instance`（CPython の `object.__getattribute__` と同じ順）:
   1. クラス側（`static mut` / `const`）の**データディスクリプタ**（`__get__` と `__set__` / `__delete__` を持つ値）→ `__get__(obj, C)`
   2. フィールド
@@ -345,13 +324,13 @@ module.function
   2. `const` / `static mut`（ディスクリプタなら `__get__(None, C)`。`property` は自分自身を返す）
   3. メソッド（束縛しない関数）
   4. `name`（クラスの名前。⚠ 同じ名前のメンバーがあればメンバーが先）
-- `Namespace` → `members` マップを検索
-- `Str`/`List`/`Dict`/`Set`/... → 組み込みメソッドのバインド済み関数を返す
+- モジュール → そのモジュールの名前
+- 組み込みの値（`str` / `list` / `dict` …）→ 組み込みのメソッド（受け手を束縛した関数）
 
 ディスクリプタは [06_classes_traits.md](06_classes_traits.md) の「ディスクリプタ」、組み込みの `property` は同じファイルの
 「組み込みの `property`」を参照。
 
-**代入** `obj.attr = v`（`attr_assign_evaled`）: クラス側のデータディスクリプタなら `__set__(obj, v)`、`static mut` なら
+**代入** `obj.attr = v`: クラス側のデータディスクリプタなら `__set__(obj, v)`、`static mut` なら
 共有セルを書き換え、それ以外はフィールドへ格納します（`const` への代入は `TypeError`）。`C.attr = v` は `static mut` の
 値を置き換えます（ディスクリプタの `__set__` は呼びません）。
 
@@ -359,8 +338,7 @@ module.function
 `__get__` が返す関数。[06_classes_traits.md](06_classes_traits.md) の「メソッドの検索順序」）。
 
 **アクセス制御**: `private`/`protected` 違反は静的な誤りです（`PrivateAccessError` / `ProtectedAccessError`）。
-名前を文字列で渡す `getattr` / `hasattr` / `setattr` だけは実行時に、今走っている関数のクラスの文脈と
-`field_access`/`method_access` を照合し、違反なら `AccessError` を送出します。ディスクリプタを通る読み書きも同じです。
+名前を文字列で渡す `getattr` / `hasattr` / `setattr` だけは実行時に確かめ、違反なら `AccessError` です。
 
 ---
 
@@ -371,7 +349,7 @@ obj::Trait.field
 self::Creature.hp = self::Creature.hp - dmg
 ```
 
-trait で宣言した**フィールド**を、どの trait のものかを明示して読み書きします（`Expr::TraitAccess { object, trait_name, attr }`）。
+trait で宣言した**フィールド**を、どの trait のものかを明示して読み書きします。
 `self.hp` と書くのと同じフィールドです。
 
 ⚠ 2 つの trait が同じ名前のフィールドを持つと、両方を実装するクラスは定義できません（`ParseError`。誤りの文面は `::` を
@@ -385,22 +363,21 @@ trait で宣言した**フィールド**を、どの trait のものかを明示
 ## 添字アクセスとスライス
 
 ```ar
-items[0]          # Expr::Subscript
+items[0]
 items[-1]         # 負インデックス (末尾から)
-items[1:3]        # Expr::Slice (begin=1, end=3, step=None)
-items[::2]        # Expr::Slice (step=2)
-items[1:10:2]     # Expr::Slice (begin=1, end=10, step=2)
-items[1::2]       # Expr::Slice (begin=1, step=2)
+items[1:3]        # 1 番目から 3 番目の手前まで
+items[::2]        # 1 つおき
+items[1:10:2]
+items[1::2]
 d["key"]          # 辞書アクセス
-grid[1:, 0]       # Expr::Tuple([Slice, 0])（項ごとにスライス・式・`...` を書ける）
+grid[1:, 0]       # 項ごとにスライス・式・`...` を書ける
 grid[..., 0]      # `...` は唯一の値 `Ellipsis`（添字の項だけ）
 ```
 
-**評価**:
-- `List`/`FrozenList` → インデックス (Python 互換負インデックス)
-- `Str` → 1 文字の `Str` を返す
-- `Dict` → キー検索
-- スライス → 要素のリストを返す (ステップ対応)
+- list / tuple / str / bytes → 位置（負の位置は末尾から）。str は 1 文字の str、bytes は `int`
+- dict → キー（無ければ `KeyError`）
+- スライス → 同じ種類の値（ステップも書ける）
+- `__getitem__` を持つクラス → それを呼ぶ
 
 **項を並べた添字・`...`**（pandas_import_plan.md 2-3）: `a[x, y]` は `a[(x, y)]` で、各項はスライスでも `...` でもよい
 （Python と同じ）。受け取るのは `__getitem__` / `__setitem__` を持つ物（Python の物では numpy の `a[1:, 0]`・pandas の
@@ -422,12 +399,11 @@ grid[..., 0]      # `...` は唯一の値 `Ellipsis`（添字の項だけ）
 ## テンプレート型引数適用
 
 ```ar
-Container[int]       # Expr::TemplateInstantiate
+Container[int]
 Template[int](args)  # Call の func に TemplateInstantiate を使用
 ```
 
-`Expr::TemplateInstantiate { base, type_args }` は単独では評価できません。  
-必ず `Call` の `func` として使用します。
+テンプレートの型引数は、呼び出し（`f[int](x)` / `Box[int](..)`）・注釈（`let b: Box[int]`）・型テスト（`x is Box[int]`）に書きます。
 
 ---
 
@@ -441,14 +417,10 @@ let result = block ->int:
     block_return x
 ```
 
-`Expr::Block { stmts, return_type }` として記録されます。  
-`block_return val` でブロック式を即座に終了して値を返します。  
-`block_return` なしの場合は `None` を返します。
+`block_return val` でブロック式を終えて値を返します（`block_return` に届かなければ `None`・[04_control_flow.md](04_control_flow.md)）。
 
 `block:` を**文**として書いた場合（値を受けない）、中の `return` は普通の文と同じく関数から抜けます
 （囲む `try` の `finally` も走る）。⚠ ブロック**式**の中の `return`（式の途中から関数を抜ける形）は作れません。
-⚠ 2026-10-05 までは、関数の中の `block:` 文に `return` があるだけで関数ごと `VmForceError` でした
-（Python の `with ...: return ..` の変換先も `block:` なので同じ理由で読めなかった）。
 
 ---
 
@@ -463,7 +435,6 @@ else:
     block_return "C"
 ```
 
-`Expr::IfExpr { branches, else_body, return_type }` として記録されます。
 
 ---
 
@@ -474,9 +445,7 @@ let squares = for i in range(5) ->list[int]:
     loop_yield i * i
 ```
 
-`Expr::ForExpr { target, iter, body, return_type }` として記録されます。  
-`loop_yield val` で値をリストに蓄積します。  
-`block_return val` で即座に単一値を返します。
+`loop_yield val` で値をリストに積みます（本体の直下に `block_return` は書けない・[04_control_flow.md](04_control_flow.md)）。
 
 ---
 
@@ -489,7 +458,6 @@ let found = while condition ->str:
         block_return item
 ```
 
-`Expr::WhileExpr { cond, body, return_type }` として記録されます。
 
 ---
 
@@ -505,4 +473,3 @@ let msg = match code ->str:
         block_return "Unknown"
 ```
 
-`Expr::MatchExpr { subject, arms, return_type }` として記録されます。

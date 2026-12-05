@@ -1,5 +1,7 @@
 # 例外処理
 
+例外の伝わり方・`try` の表・照合の仕組みは [impl_info/runtime.md](../impl_info/runtime.md) の「例外」。
+
 ---
 
 ## try / except / finally
@@ -18,36 +20,21 @@ finally:
     cleanup()
 ```
 
-`Stmt::Try { body, handlers: Vec<ExceptHandler>, finally_body: Option<Vec<Stmt>> }`
-
-### ExceptHandler の構造
-
-```rust
-struct ExceptHandler {
-    exc_type: Option<String>,   // 例外クラス名（`m.Err` の修飾名も）。None は bare except (全捕捉)
-    name:     Option<String>,   // as で束縛する変数名
-    name_mut: bool,             // `except E as mut e`（D-11・2-10）
-    body:     Vec<Stmt>,
-}
-```
-
 **`except E as mut e`**: Python で定義した例外（`import[py]` の CPython の物）を受けるときは `as mut e` と書きます
 （Python の物は `mut` で受ける・pandas_import_plan.md の D-3 / D-11・タスク 2-10）。書かなければ、型で分かれば静的な誤り
 （`except m.Err as e`）、分からなければ束縛するときに実行時の `TypeError`（`except ValueError as e` が Python で定義した
 `ValueError` の派生を捕まえたとき。文言に元の例外を含める）。Arrow の例外・Python の組み込みの例外（同じ名前の Arrow の
 例外になる・2-1）は今までどおり `as e` で受けられます。
 
-**実行**（VM の例外の表〔`try` の本体の命令の範囲 → landing pad・`Chunk::try_ranges`〕と `ExcMatch`。本体は命令を持たないので、例外が起きなければ `try` の費用は 0）:
-1. `try` ボディを実行
-2. 例外が発生した場合 (`RAISE_SENTINEL` または `ExecResult::Raise`):
-   - 各 `except` ハンドラを上から順に評価
-   - `exc_matches(exception, handler.exc_type)` でマッチ判定
-   - `bare except` は全例外にマッチ
-   - マッチしたハンドラの `name` に例外インスタンスをバインドしてボディを実行
-   - マッチするハンドラがなければ例外を再送出
-3. `finally` ボディを例外有無に関わらず実行
+**動き**:
+1. `try` の本体を実行する
+2. 例外が起きたら、`except` を上から順に照らし、最初に合ったものの本体を実行する（`as e` に例外を束縛する）。
+   裸の `except:` はすべてに合う。どれにも合わなければ例外はそのまま外へ伝わる
+3. `finally` は、例外があってもなくても、`break` / `continue` / `return` で抜けるときも最後に実行する
 
-### 例外マッチング (`exc_matches` / `vm_exc_matches`)
+例外が起きなければ `try` の費用はかかりません。
+
+### どの `except` で捕まるか
 
 ```ar
 try: ...
@@ -59,11 +46,9 @@ except m.Err:        # モジュールを通した名前（import m）・Python 
     ...
 ```
 
-- 照合は `ClassValue::is_a`: 例外のクラスの名前が `exc_type` か、`bases` に `exc_type` があれば当たる。
-  組み込みの例外は**祖先を `bases` に平らに並べて**持つので、親で捕まえると子も捕まる。
+- 例外のクラスがそのクラスか、その子孫なら捕まる（親で捕まえると子も捕まる・下の階層の表）。
 - `Error` を実装しただけの利用者の例外（`class MyErr(Error)`）は `Exception` / `BaseException` の派生として扱う。
-- 修飾名（`except m.Err:`）は `x is m.Err` と同じ経路（`value_is_type`）: モジュールの別名を引いて同じクラスか、
-  修飾名の基底に載っているか（`import[py]` のクラスの派生も当たる）。
+- モジュールを通した名前（`except m.Err:`）は `x is m.Err` と同じ照合です（`import[py]` のクラスの派生も当たる）。
 - `except Error` は静的な誤り（`except Exception` を書く）。知らない名前の `except` も静的な誤り（腕が永久に死ぬ）。
 
 ---
@@ -75,22 +60,15 @@ raise ValueError("invalid input")  # 例外を送出
 raise                               # 現在の例外を再送出 (bare raise)
 ```
 
-`Stmt::Raise { exc: Option<Expr>, span: Span }`
-
-**実行**:
-1. `exc` がある場合: 式を評価 → `Value::Instance` であることを確認
-2. `exc` がない場合: **今処理している例外**（いちばん内側の `except` の本体・`finally` の例外の道）を再送出。`except` の中で別の
-   例外を捕まえても、その処理が終われば元に戻る（CPython の exc_info と同じ）。処理している例外が無ければ `RuntimeError`
-3. スタックフレームを構築して `RaisedError` を作成
-4. `ExecResult::Raise(raised_error)` を返す
+- `raise 式` の式は例外のインスタンスでなければなりません（型で分かれば静的な誤り `InvalidRaiseType`）。
+- 式の無い `raise` は、**今処理している例外**（いちばん内側の `except` の本体・`finally` の中の例外）を送出し直します。
+  `except` の中で別の例外を捕まえても、その処理が終われば元に戻ります（CPython と同じ）。処理している例外が無ければ `RuntimeError`。
 
 ---
 
 ## 組み込み例外クラス
 
 すべての組み込み例外クラスは `Error` trait を実装し、**CPython 3.12 と同じ階層**を持ちます（Arrow 独自の 5 つを含めて 67 クラス）。
-表は `src/type_check/names.rs` の `BUILTIN_EXCEPTIONS`（名前と親）1 つで、実行時の登録・内部エラーの変換・
-型検査がみなここを読みます。
 
 ```
 BaseException
@@ -158,8 +136,7 @@ print(KeyError("k"))            # 'k'（KeyError は引数 1 つのとき repr�
 - `message` は CPython の `str(e)`（引数なし `''`・1 つはその `str`・2 つ以上は `args` の `repr`）。
   `print(e)` / `str(e)` はこれを、`repr(e)` は `ValueError('bad', 42)` の形を出します。
 - キーワード引数は受けません（`TypeError: ValueError() takes no keyword arguments`）。
-- 組み込みの例外は `__init__` を持たず、作るときの位置引数を `instantiate_evaled` が `args` に入れます
-  （CPython の `BaseException.__new__` と同じ位置）。`__init__` を書いた Python のクラスでも、`super().__init__` を
+- 作るときの位置引数がそのまま `args` に入ります（CPython と同じ）。`__init__` を書いた Python のクラスでも、`super().__init__` を
   呼ばなくても `args` は入り、`super().__init__(..)` を呼べば入れ直します。
 - 内部で起きた例外の `args` は文言 1 つの組です。⚠ ただし見つからないキーの `KeyError`（`d[k]` / `del d[k]` /
   `d.pop(k)` / `s.remove(x)` / `"{k}".format()`）は CPython と同じく**キーそのもの**（`args == (k,)`・`e.args[0] is k`・
@@ -212,16 +189,10 @@ except NetworkError as e:
 
 ---
 
-## 例外の伝播
+## 例外の伝わり方
 
-1. `raise` で `ExecResult::Raise(raised)` が生成される
-2. `exec` の呼び出し側が `ExecResult::Raise` を受け取ると:
-   - `try/except` の中であれば捕捉を試みる
-   - そうでなければ上位に `ExecResult::Raise` を返す (コールスタックを遡る)
-3. トップレベルに到達したら `Interpreter::format_error_report` でトレースバックを表示
-
-`eval()` 内では例外を `RAISE_SENTINEL` で伝播させ、  
-`current_exception` に `RaisedError` を格納します。
+捕まえられなかった例外は、呼び出し元へ順に伝わります。最上位まで来たら、トレースバック（下の「スタックトレース」）を出して
+終わります（exit 1）。
 
 ---
 

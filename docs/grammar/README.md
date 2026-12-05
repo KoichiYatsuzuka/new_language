@@ -1,6 +1,6 @@
 # Arrow 文法リファレンス
 
-各文法要素についての字句解析・構文解析・AST 実行の解説。
+Arrow の**使い方**（文法と規則）。処理系が**どう動くか**は [impl_info/](../impl_info/README.md) にあります。
 
 ---
 
@@ -8,8 +8,8 @@
 
 | ファイル | 内容 |
 |---|---|
-| [00_overview.md](00_overview.md) | パイプライン全体図・ファイル読み込み・CLI オプション |
-| [01_lexer.md](01_lexer.md) | 字句解析・トークン種別・インデント処理・文字列/数値リテラル |
+| [00_overview.md](00_overview.md) | 処理の流れの概要・入口ごとの違い・誤りの出方・CLI オプション |
+| [01_lexer.md](01_lexer.md) | 文字コードと改行・キーワード・演算子・リテラル（文字列・数値・f-string・数式の文字列）・インデント |
 | [02_variables.md](02_variables.md) | 変数宣言 (let/mut/const/static)・スコープ・クロージャ |
 | [03_expressions.md](03_expressions.md) | 演算子優先順位・各種式・f-string・文字列の `%` 書式・型ガード・キャスト・ブロック式 |
 | [04_control_flow.md](04_control_flow.md) | if/match/for/while/break/continue・制御構文の式としての使い方 |
@@ -35,5 +35,6 @@
 | [.claude/skills/type-checking/SKILL.md](../../.claude/skills/type-checking/SKILL.md) | 型システム実装詳細 |
 | [.claude/skills/partial-compile/SKILL.md](../../.claude/skills/partial-compile/SKILL.md) | 部分コンパイル実装詳細 |
 | [.claude/skills/c-abi-interop/SKILL.md](../../.claude/skills/c-abi-interop/SKILL.md) | C ABI 相互運用設計仕様 |
+| [impl_info/](../impl_info/README.md) | 動く仕組み（処理の流れ・AST・実行時の仕組み・import とブリッジの通信） |
 | [spec.md](../spec.md) | 言語の特徴と、各ファイルの内容の案内（言語仕様を調べるときの入口） |
 | [docs/language_comparison.md](../language_comparison.md) | Rust/Python/Arrow 比較表 |

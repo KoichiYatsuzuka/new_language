@@ -1,5 +1,7 @@
 # クラス・trait・new_type・enum
 
+属性の解決・束縛メソッド・ディスクリプタの仕組みは [impl_info/runtime.md](../impl_info/runtime.md) の「属性」。
+
 ---
 
 ## クラス定義
@@ -222,8 +224,8 @@ trait Builder:
 
 ## protocol 定義
 
-`protocol` は**構造的型付け**（ダックタイピング）のための型宣言です。  
-`trait` が明示的な継承（名前的型付け）を要求するのに対し、`protocol` は  
+`protocol` は**構造的型付け**（ダックタイピング）のための型宣言です。
+`trait` が明示的な継承（名前的型付け）を要求するのに対し、`protocol` は
 必要なメンバーを持っていれば自動的に適合とみなします（Go のインターフェースに相当）。
 
 ```ar
@@ -238,8 +240,6 @@ protocol Resizable:
         ...
 ```
 
-**パース**: `'protocol' ident ['[' type_params ']'] ':' class_body`（型引数は「総称の protocol」の節）
-
 **制限**:
 - `protocol` はインスタンス化できません（静的型エラー `ProtocolInstantiation`）
 - `protocol` を継承ベースに指定することはできません
@@ -250,8 +250,8 @@ protocol Resizable:
 
 ### protocol 適合（コンフォーマンス）
 
-クラスが protocol のすべてのメンバー（メソッド・フィールド）を持っている場合、  
-そのクラスは自動的に protocol に適合しているとみなされます。  
+クラスが protocol のすべてのメンバー（メソッド・フィールド）を持っている場合、
+そのクラスは自動的に protocol に適合しているとみなされます。
 明示的な継承宣言は不要です。
 
 メソッドは**部分型**で照合します（pandas_import_plan.md の 6-5）。戻り値は要求より狭くてよく（`-> Option[int]` の要求を
@@ -280,7 +280,7 @@ class Circle:
 
 **組み込みの値も適合する**（pandas_import_plan.md の 6-6・`examples/classes/protocol_builtin_values.ar`・`_error`）。`list` /
 `tuple` / `str` / `bytes` / `dict` / `set` / ジェネレータ / `int` / `float` / `bool` / `complex` / `None` と `py_list` などは、
-CPython の組み込みの型と同じ特殊メソッドを持つとして照合する（表は `src/type_check/builtin_members.rs` の `members_of` の 1 つだけ）。
+CPython の組み込みの型と同じ特殊メソッドを持つとして照合する。
 
 | 種類 | 持つメンバー |
 |---|---|
@@ -307,7 +307,7 @@ CPython の組み込みの型と同じ特殊メソッドを持つとして照合
 
 ### protocol 型変数への代入
 
-変数宣言時に `: ProtocolName` 型アノテーションを付けると、  
+変数宣言時に `: ProtocolName` 型アノテーションを付けると、
 代入時に静的型チェッカーが適合検査を行います。
 
 ```ar
@@ -330,7 +330,7 @@ let p: Drawable = d   # StaticTypeError: type 'Dog' does not satisfy protocol 'D
 
 ### protocol 型パラメータ
 
-関数の引数型に `protocol` 名を指定できます。  
+関数の引数型に `protocol` 名を指定できます。
 呼び出し時に適合検査が行われます。
 
 ```ar
@@ -383,7 +383,7 @@ let b: Holder[str] = IntBox()     # StaticTypeError: ... does not satisfy protoc
 ### 組み込みの protocol
 
 CPython の `typing` / `collections.abc` と同じ名前の protocol を、import せずに注釈へ書ける（pandas_import_plan.md の 6-7・
-宣言は `src/built_in_stab/builtins.ars`・`examples/typing/builtin_protocols.ar`・`_error`）。
+`examples/typing/builtin_protocols.ar`・`_error`）。
 
 | protocol | 要求するメンバー |
 |---|---|
@@ -419,7 +419,7 @@ if c is Drawable:
     print("Circle satisfies Drawable")
 ```
 
-**静的型チェック**: 条件分岐内で変数型を `Protocol(name)` に絞り込みます。  
+**静的型チェック**: 条件分岐内で変数型を `Protocol(name)` に絞り込みます。
 **実行時**: 値が protocol の全必須メンバー名を持っているか確認します（インスタンスはクラスのメンバー、組み込みの値は上の表、
 CPython の物は `inspect.getattr_static`）。
 
@@ -462,7 +462,7 @@ let d: Displayable = Dog()   # OK: Dog は display を持つ
 
 ## `Intersection` 型と trait の組み合わせ
 
-`Intersection[T1, T2, ...]` を使うと、複数の trait を**同時に**要求する型制約を表現できます。  
+`Intersection[T1, T2, ...]` を使うと、複数の trait を**同時に**要求する型制約を表現できます。
 詳細は [08_type_system.md](08_type_system.md) を参照してください。
 
 ```ar
@@ -489,8 +489,8 @@ fn demo(creature: Intersection[Flyable, Swimmable]) -> None:
 demo(Duck("Donald"))
 ```
 
-**継承によって満たされる**: `Duck(Flyable, Swimmable)` と宣言されているため、  
-`Duck` インスタンスは `Intersection[Flyable, Swimmable]` として渡せます。  
+**継承によって満たされる**: `Duck(Flyable, Swimmable)` と宣言されているため、
+`Duck` インスタンスは `Intersection[Flyable, Swimmable]` として渡せます。
 `class Foo(A, B)` の継承宣言がない場合は型チェックエラーになります。
 
 | 型 | 適合の条件 | アクセス |
@@ -644,16 +644,13 @@ print(c.get == c.get)                # True（同じ受け手の同じメソッ�
 - 表示は `<bound method Counter.add of <Counter object at 0x..>>`。シグナルの `off` も同じ照合で外れます。
 - クラスから読む `C.method` は従来どおり束縛しない関数です（`C.method(obj, ..)` で呼ぶ）。
 - `gen` メソッドも読めます（呼ぶとジェネレータ）。組み込みの値のメソッドも読めます（`push = out.append` /
-  `"s".upper` / `d.items` / `seen.add`。同じ値を書き換えます）。読める名前は `type_check/names.rs` の
-  `BUILTIN_VALUE_METHODS`（`complex` の `real` などは読めません）。表示は `<built-in method append of list object at 0x..>`。
+  `"s".upper` / `d.items` / `seen.add`。同じ値を書き換えます。`complex` の `real` のような値の属性は読めません）。表示は `<built-in method append of list object at 0x..>`。
 - **型**: `c.add` は `self` を除いたシグネチャの関数型（`function{let k: int}->int`）で、引数・戻り値を静的に検査します
   （多重定義・可変長のメソッドは型引数なしの `function`）。⚠ 異なる関数型どうしの `==` は静的な誤りです。
 - **不変の受け手**: 型検査は「不変の受け手を書き換える」印を関数型に付け、**呼んだ行**を
   `cannot call 'add' on 'c' — it is immutable`（`c.add(1)` と同じ誤り）にします。束縛した行は誤りにしません。
   型検査が追えない渡し方（関数の引数に渡して中で呼ぶ）でも、インスタンスは実行時に止まります。⚠ list / dict / set は
   実行時の不変の印を持たないので、そこは止まりません。
-- 実装: `FnValue::bound`（`BoundMethod { receiver, target }`・`target` は `Methods` / `Gen` / `Builtin`）。呼ぶと
-  `exec_fn_evaled` の入口で `call_bound_method` へ回ります（`Value` に種類は足していません）。
 
 ---
 
@@ -790,8 +787,7 @@ print(Calc().op(21))          # 42
 - ⚠ インスタンスのフィールド（`mut f: D`）に入れた値はディスクリプタとして働きません（CPython と同じ）。
 - ⚠ Arrow のソースに `del obj.x` の構文はありません。`__delete__` を呼ぶのは Python のモジュール（`import[py]`）の
   `del obj.x` です（[09_imports.md](09_imports.md) の「`del`」）。
-- 実装: `eval/attrs.rs` の `get_attr_val` / `attr_assign_evaled` / `set_attr_val`（3 つの入口だけ）。型検査は
-  `TypeChecker::class_descriptor`。例題は `examples/classes/descriptor.ar`（CPython と同じ出力）・`descriptor_error.ar`。
+- 例題は `examples/classes/descriptor.ar`（CPython と同じ出力）・`descriptor_error.ar`。
 
 ---
 
@@ -819,8 +815,6 @@ AttributeError: property of 'ReadOnly' object has no getter      # 名前を入�
 - ⚠ `property(..)` の値そのものの型は `Any` です（`property[T]` のような型は付けていません）。Arrow のクラスで型を付けたいときは、
   型を付けたディスクリプタのクラス（上の節）を書いてください。Python のクラスの `@property` は、getter の戻り値の注釈
   （`def x(self) -> float`）が Arrow から読んだ値の型になります（[09_imports.md](09_imports.md)・タスク 6-8）。
-- ⚠ Arrow で書いたクラスで（`eval/py_builtins.rs` の `PY_PROPERTY_SRC`）、名前 `property` を初めて引いたときに組み立てます。
-  CPython 3.12 の property は `__name__` を持たないので、名前は外から読めない欄に置いています。
 - ⚠ 以前は組み込みの `cached_property`（`functools.cached_property`・タスク 6-5）もありました。計算した値を入れる
   **同じ名前のフィールド**が要り、Arrow のクラスは同じ名前を 2 度宣言できないので、使えたのは Python から Arrow へ
   変換したクラスだけでした。変換器と一緒に削除しました（pandas_import_plan.md の 3-3）。Python のクラスの

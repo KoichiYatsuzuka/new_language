@@ -1,10 +1,7 @@
 # 組み込み関数
 
-宣言なしで使える関数と型の値。どの名前が組み込みかの表は `src/type_check/names.rs` の
-`RUNTIME_BUILTIN_NAMES`（型検査）と、実行時の表（`eval/builtins.rs` の `BUILTIN_VALUE_NAMES` /
-`vm::compiler::VM_BUILTIN_NAMES`）。両者はテスト `checker_knows_every_runtime_builtin_name` が突き合わせる。
-Python 互換の組み込みの本体は `src/interpreter/eval/py_builtins.rs`、計画と経緯は
-[python_builtins_plan.md](../../implementation_plans/python_builtins_plan.md)。
+宣言なしで使える関数と型の値。組み込みの表の置き場所は [impl_info/runtime.md](../impl_info/runtime.md) の
+「組み込みの表の置き場所」、計画と経緯は [python_builtins_plan.md](../../implementation_logs/python_builtins_plan.md)。
 
 ---
 
@@ -30,8 +27,7 @@ print(repr("x" + chr(0xa0)))   # 'x\xa0'（表示できない文字は \xhh / \u
 print(repr("日本"))             # '日本'（表示できる非 ASCII はそのまま）
 ```
 
-- 「表示できる」の判定は CPython の `str.isprintable()` と同じ表（`ops/unicode_printable.rs`。CPython 3.12.2 から生成）で、
-  `s.isprintable()` も同じ表を使います。
+- 「表示できる」の判定は CPython 3.12 の `str.isprintable()` と同じで、`s.isprintable()` も同じ判定です。
 
 ### 文字列の長さと位置
 
@@ -131,7 +127,7 @@ print(bytes(3), bytes("abc", "ascii"))   # b'\x00\x00\x00' b'abc'
   （BOM は付けも読みもしない。`utf-16` はバイト順が決まらないので誤り）、`shift_jis`（`cp932`）とそのほかの WHATWG の名前
   （`euc-jp` / `gbk` …）。`errors` は `strict` / `ignore` / `replace`（どの符号化でも）。失敗は
   `UnicodeDecodeError` / `UnicodeEncodeError`（`'utf-8' codec can't decode byte 0xff in position 0: invalid start byte`）。
-  知らない符号化は `LookupError: unknown encoding: ..`（本体は `src/interpreter/ops/codecs.rs`）
+  知らない符号化は `LookupError: unknown encoding: ..`
 - 演算子: `+`（bytes どうし。`b + "x"` は静的な誤り）/ `*` int / `in`（int か部分列の bytes）/ 大小は辞書順 / `==`
 - メソッド: `decode` / `hex` / `count` / `find` / `rfind` / `index` / `rindex` / `startswith` / `endswith` / `replace` /
   `split` / `join` / `strip` / `lstrip` / `rstrip` / `upper` / `lower` / `isdigit` / `isalpha` / `isalnum` / `isspace` /
@@ -164,7 +160,7 @@ print(bytes(3), bytes("abc", "ascii"))   # b'\x00\x00\x00' b'abc'
 | `iter(x)` / `iter(f, sentinel)` | `for` と同じイテレータ／`f()` が `sentinel` になるまで |
 | `hash` / `ord` / `chr` | `hash` は辞書・集合の鍵と同じ値 |
 | `hex` / `oct` / `bin` / `ascii` | 接頭辞つき（`-0b101`）／非 ASCII を `\x..` に |
-| `property(fget=None, fset=None, fdel=None, doc=None)` | クラス。`getter` / `setter` / `deleter` は写した property を返す。クラス側に置くとディスクリプタとして働く（[06_classes_traits.md](06_classes_traits.md) の「ディスクリプタ」）。⚠ Arrow で書いたクラス（`eval/py_builtins.rs` の `PY_PROPERTY_SRC`）で、名前を初めて引いたときに組み立てる |
+| `property(fget=None, fset=None, fdel=None, doc=None)` | クラス。`getter` / `setter` / `deleter` は写した property を返す。クラス側に置くとディスクリプタとして働く（[06_classes_traits.md](06_classes_traits.md) の「ディスクリプタ」） |
 | `format(value, format_spec='')` | 書式指定の小言語（下の節）。`str` を返す |
 | `object` | クラス（すべての値の基底・タスク 6-10）。`isinstance(x, object)` / `x is object` は何でも真（型の判定だけの特例）。注釈の `object` は静的には `Any` と同じ。⚠ **`object()` は Arrow のソースでは呼べない**（静的な誤り・クラスの値を呼ぶのは実行時の誤り）。Python のモジュール（`import[py]`）の `object()` は CPython の物で、Arrow の束縛を通しても写さずに共有される（番兵として使える・`examples/interop/py_object.ar`） |
 | `Ellipsis` | 唯一の値（クラス `ellipsis`・タスク 6-11）。Python の値の `...` はこれ。表示は `Ellipsis`。写さずに共有し、`is` / `==` / `hash` は種類で決まる（1 つしか無い）。`type(...)()` は `Ellipsis` を返す（CPython と同じ） |
@@ -172,8 +168,7 @@ print(bytes(3), bytes("abc", "ascii"))   # b'\x00\x00\x00' b'abc'
 
 ### `format` と書式指定の小言語
 
-`format(v, spec)` / f-string の `{v:spec}` / `"{:spec}".format(v)` は同じ解釈です（python_builtins_plan.md のタスク 3-4・
-実装は `interpreter/ops/format_spec.rs`）。CPython 3.12 と同じ規則・同じ誤りの文言:
+`format(v, spec)` / f-string の `{v:spec}` / `"{:spec}".format(v)` は同じ解釈です（python_builtins_plan.md のタスク 3-4）。CPython 3.12 と同じ規則・同じ誤りの文言:
 
 ```text
 [[fill]align][sign][z][#][0][width][grouping][.precision][type]
