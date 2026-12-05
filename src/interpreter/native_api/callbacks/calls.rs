@@ -496,6 +496,8 @@ fn arena_arg(st: &NativeCallState, raw: i64, lit: bool) -> Option<&Value> {
 
 /// field 101（speed_plan.md 2-4）: `xs.append(v)`。受け手が `list` でなければ（静的な型と違う値）名前の入口へ渡す。
 /// 値の複製は VM と同じ（`copy_for_store`）。作りたての欄（`fresh`）の値は取り出すので、誰とも共有していなければ写さない。
+/// `fresh`: 0 = ふつうの値、1 = 作りたての値（欄から取り出す）、2 = 生成の式の結果（作りたてで、入れ子の値まで共有していなければ
+/// 格納の走査を省く・3-1 の ⅳ の ①。前の exe は 1 と同じに扱う）。
 pub(super) extern "C" fn ar_list_push(list_h: i64, item_h: i64, fresh: i32) {
     let (has_err, list, interp_ptr) = with_state(|s| {
         let st = s.borrow();
@@ -506,11 +508,17 @@ pub(super) extern "C" fn ar_list_push(list_h: i64, item_h: i64, fresh: i32) {
         (st.error.is_some(), list, st.interp_ptr)
     });
     if has_err { return; }
+    let built = fresh == 2;
     let fresh = if fresh != 0 { 0b10 } else { 0 };
     match list {
         Some(items) if !interp_ptr.is_null() => {
             let item = arg_value(&item_h, 0, fresh);
-            let copied = unsafe { &*interp_ptr }.copy_for_store(item);
+            let copied = if built && crate::interpreter::Interpreter::is_fresh_construct_unshared(&item) {
+                crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &item, true);
+                item
+            } else {
+                unsafe { &*interp_ptr }.copy_for_store(item)
+            };
             items.borrow_mut().push(copied);
         }
         _ => {

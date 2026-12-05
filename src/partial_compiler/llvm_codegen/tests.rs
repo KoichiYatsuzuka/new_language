@@ -1979,13 +1979,17 @@ fn add(let a: P, let b: P) -> float:
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
     // `B(..)`: 引数 4 つ（文字列・作りたての `V`・`float`・真偽値の箱）。数は種類 2 と、ビットのまま
     // （`V(..)` は raw レイアウトの直接の生成で、外れたときの道だけが箱に入れる）
-    assert_eq!((count("make", super::CB_CONSTRUCT_ARGS), count("make", super::CB_CONSTRUCT_IC)), (1, 1));
+    // 引数 1 は生成の結果なので印つきの生成（3-1 の ⅳ の ①・`CB_CONSTRUCT_ARGS_BUILT`）
+    assert_eq!(
+        (count("make", super::CB_CONSTRUCT_ARGS_BUILT), count("make", super::CB_CONSTRUCT_ARGS), count("make", super::CB_CONSTRUCT_IC)),
+        (1, 0, 1)
+    );
     let kinds: Vec<&str> = body("make").into_iter().filter(|l| ["  store i64 0, ptr", "  store i64 1, ptr", "  store i64 2, ptr"].iter().any(|k| l.starts_with(k))).collect();
     assert_eq!(kinds.iter().filter(|l| l.starts_with("  store i64 2,")).count(), 1, "{kinds:?}");
     assert!(body("make").iter().any(|l| l.contains("bitcast double") && l.ends_with("to i64")));
-    // 作りたての印: 引数 1 の `V(..)`（bit 2）。真偽値の箱は決まった欄
+    // 作りたての印: 引数 1 の `V(..)`（bit 2）・生成の結果の印も引数 1（bit 1）。真偽値の箱は決まった欄
     let call = body("make").into_iter().rfind(|l| l.contains("(ptr") && l.contains("i32 4, i32 ")).expect("the call").to_string();
-    assert!(call.ends_with("i32 4)"), "{call}");
+    assert!(call.ends_with("i32 4, i32 2)"), "{call}");
     // 格納: 作りたての `V(..)` だけ
     assert_eq!((count("store", super::CB_ASSIGN_ATTR_FRESH), count("store", super::CB_ASSIGN_ATTR_IC)), (1, 2));
     // 束縛: `both(..)` の結果は作りたて、`either(..)` は違う
@@ -2772,4 +2776,41 @@ fn plain(let n: int) -> int:
     assert!(typed.contains(&format!("i32 {})", crate::ast::ListElemKind::Obj as u8)), "{typed}");
     assert!(typed.contains(&format!("i32 {})", crate::ast::ListElemKind::F64 as u8)), "{typed}");
     assert_eq!(calls("plain", super::CB_MAKE_SEQ_OF), 0, "{}", body_of("plain"));
+}
+
+/// 3-1 の ⅳ の ①: 生成の結果（`C(..)`）を `append` するときは `CB_LIST_PUSH` に 2 を渡し、生成の引数に生成の結果があれば
+/// `CB_CONSTRUCT_ARGS_BUILT` で印を渡す。変数の値だけなら今までどおり（`CB_CONSTRUCT_ARGS`・`CB_LIST_PUSH` に 0 / 1）。
+#[test]
+fn built_values_are_marked_for_stores() {
+    let src = "\
+class V:
+    mut x: float
+
+class H:
+    mut name: str
+    mut v: V
+
+fn f(let n: int) -> int:
+    mut hs: list[H] = []
+    hs.append(H(\"a\", V(1.0)))
+    mut w = V(2.0)
+    hs.append(H(\"b\", w))
+    mut h = H(\"c\", w)
+    hs.append(h)
+    return len(hs)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = ir.find("@f_impl(").unwrap_or_else(|| panic!("f is compiled:\n{ir}"));
+    let body = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
+    let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
+    assert_eq!((calls(super::CB_CONSTRUCT_ARGS_BUILT), calls(super::CB_CONSTRUCT_ARGS)), (1, 2), "{body}");
+    let pushes: Vec<&str> = body.lines().filter(|l| l.contains("call void (i64, i64, i32)")).collect();
+    assert_eq!(pushes.len(), 3, "{body}");
+    // 生成の結果を 2 回・変数を 1 回
+    assert_eq!(pushes.iter().filter(|l| l.ends_with("i32 2)")).count(), 2, "{pushes:?}");
+    assert_eq!(pushes.iter().filter(|l| l.ends_with("i32 0)")).count(), 1, "{pushes:?}");
 }

@@ -163,6 +163,23 @@ pub(super) extern "C" fn ar_construct_args(
     mut_mask: u32,
     fresh: u32,
 ) -> i64 {
+    ar_construct_args_built(cell, name_ptr, name_len, args, n_args, mut_mask, fresh, 0)
+}
+
+/// field 132（object_memory_plan.md 3-1 の ⅳ の ①）: [`ar_construct_args`] に、引数が生成の式の結果かの印 `built`（bit i = 引数 i・
+/// 作りたての印 `fresh` と違って bit 0 から）を足したもの。印の付いた引数は、入れ子の値まで誰とも共有していないと分かれば束縛と格納の
+/// 走査を省く（`Interpreter::store_auto_init`）。直接格納で作れないクラスは印を使わない（今までの道）。
+#[allow(clippy::too_many_arguments)]
+pub(super) extern "C" fn ar_construct_args_built(
+    cell: *mut u64,
+    name_ptr: *const u8,
+    name_len: i32,
+    args: *const ArArg,
+    n_args: i32,
+    mut_mask: u32,
+    fresh: u32,
+    built: u32,
+) -> i64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     // SAFETY: 生成コードがスタックに並べた `n_args` 個。
     let args = if n_args <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, n_args as usize) } };
@@ -193,7 +210,7 @@ pub(super) extern "C" fn ar_construct_args(
                 };
                 (v, mask_arg_is_mut(mut_mask, i))
             };
-            if let Some(r) = interp.construct_direct(&cls, args.len(), casts, take) {
+            if let Some(r) = interp.construct_direct(&cls, args.len(), casts, take, built) {
                 return finish_construct(r);
             }
         }

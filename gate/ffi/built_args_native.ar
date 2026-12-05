@@ -1,0 +1,39 @@
+# built_args_native.ar — 生成の結果を格納・生成の引数へ渡す形（object_memory_plan.md 3-1 の ⅳ の ①）
+#
+# コンパイル済みコードの `xs.append(C(..))` と `C(.., D(..), ..)` は、値が生成の式の結果だとコールバックへ知らせる。コールバックは
+# 入れ子の値まで誰とも共有していないと確かめられれば、格納の「共有していないか」の走査を省く。次の場合も VM と同じ値になること:
+#   - 生成の引数に変数の値（`mut` の list・共有する `mut` 仮引数）を混ぜる: 写すべき値は写し、後で元を変えても入った値は変わらない
+#   - 入れ子の生成（`Outer(Holder(.., V(..), ..), ..)`）: 作った後に 1 つを書き換えてもほかは変わらない
+#   - `__copy__` を持つクラスの生成の結果を `let` のフィールドへ渡す: `__copy__` は VM と同じく呼ぶ
+# 期待値はモジュールを VM で走らせた結果（.arc を消して走らせたものと同じ）。
+#
+# ⚠ 期待値と違えば check_eq が止める。
+from ..lib.check import check_eq
+
+import test_modules.built_args_native_module as m
+
+# ① 生成の結果を append し、変数の list は写す（後で足した 9.0 は入らない）
+mut b = m.build(3)
+check_eq([h.name for h in b], ["h0", "h1", "h2"], "names of built holders")
+check_eq([h.v.x for h in b], [0.0, 1.0, 2.0], "nested instances of built holders")
+check_eq([h.xs for h in b], [[0.0], [1.0], [2.0]], "a mut list argument is copied into the holder")
+b[0].v.x = 7.0
+b[0].xs.append(3.0)
+check_eq([h.v.x for h in b], [7.0, 1.0, 2.0], "writing one built holder leaves the others")
+check_eq([h.xs for h in b], [[0.0, 3.0], [1.0], [2.0]], "writing one built list leaves the others")
+
+# ② 共有する `mut` 仮引数を生成の引数に混ぜる: 入った値は写し（呼んだ側の書き換えは届かない）
+mut v = m.V(1.0, 2.0)
+let s = m.shared_arg(v)
+check_eq([s[0].v.x, v.x], [1.0, 100.0], "a shared argument is copied into the holder")
+
+# ③ 入れ子の生成
+let n = m.nested(2)
+check_eq([o.h.v.x for o in n], [50.0, 1.0], "nested built values are separate")
+check_eq([o.h.v.y for o in n], [0.0, 1.0], "nested built values keep their arguments")
+check_eq([o.k for o in n], [0, 1], "an int argument beside a built value")
+check_eq([o.h.name for o in n], ["n0", "n1"], "a str argument beside a built value")
+
+# ④ `__copy__` を持つクラスの生成の結果を `let` のフィールドへ
+let p = m.hooked()
+check_eq([p[0].a.copies, p[0].a.v.x, p[0].b.y], [1, 1.0, 4.0], "__copy__ is called as in the VM")

@@ -106,8 +106,9 @@ impl<'a> GenCtx<'a> {
         self.start_block(&bdone);
         let r = self.fresh_reg();
         self.ec(&format!("{r} = phi i64 [ {h}, %{bfast} ], [ {h2}, %{bslow} ]"));
-        // どちらの道も作りたての値を新しい欄に積む（`CB_CONSTRUCT_IC` と同じ・12-1）
+        // どちらの道も作りたての値を新しい欄に積む（`CB_CONSTRUCT_IC` と同じ・12-1）。生成の結果（3-1 の ⅳ の ①）
         self.fresh_regs.insert(r.clone());
+        self.built_regs.insert(r.clone());
         Some(r)
     }
 

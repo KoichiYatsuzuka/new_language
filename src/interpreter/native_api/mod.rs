@@ -1154,6 +1154,12 @@ pub struct ArCallbacks {
     /// field 120（`make_seq`）と同じ引数に、リストの並びの種類（`ast::ListElemKind` の数）を足したもの。リストは作った後にその種類へ
     /// 詰める（型検査が書いた種類・VM の `PackElems` と同じ）。タプル・set では種類を見ない。
     pub make_seq_of: extern "C" fn(i32, *const ArArg, i32, u32, i32) -> i64,
+
+    // ── 生成の結果を引数にした生成（field 132・object_memory_plan.md 3-1 の ⅳ の ①） ──
+    /// field 112（`construct_args`）と同じ引数に、引数が生成の式の結果か（bit i = 引数 i）を足したもの。印の付いた引数は、入れ子の
+    /// 値まで誰とも共有していないと確かめられれば、束縛と格納の「共有していないか」の走査を省く。
+    #[allow(clippy::type_complexity)]
+    pub construct_args_built: extern "C" fn(*mut u64, *const u8, i32, *const ArArg, i32, u32, u32, u32) -> i64,
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

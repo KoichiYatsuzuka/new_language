@@ -75,6 +75,7 @@ impl<'a> GenCtx<'a> {
             preread_fields:        HashMap::new(),
             binding_mut:           HashMap::new(),
             fresh_regs:            HashSet::new(),
+            built_regs:            HashSet::new(),
             known_num:             HashMap::new(),
             declared_log:          Vec::new(),
             sound_locals:          HashMap::new(),
@@ -161,17 +162,24 @@ impl<'a> GenCtx<'a> {
     }
 
     /// クラスの生成（評価済みの引数 `arg_exprs`）。数の引数は箱に入れない（`CB_CONSTRUCT_ARGS`・speed_plan.md 2-6）。
+    /// 引数に生成の結果（`built_regs`）があれば、その印も渡す（`CB_CONSTRUCT_ARGS_BUILT`・object_memory_plan.md 3-1 の ⅳ の ①）。
     pub(super) fn emit_construct_args(&mut self, cell: String, class: &str, arg_exprs: &[(String, Ty)], mut_mask: u32) -> String {
         let name = self.str_const(class.as_bytes());
         let n = arg_exprs.len();
-        let (arr, fresh) = self.spill_args(arg_exprs);
-        self.call_cb(CB_CONSTRUCT_ARGS, &[
+        let (arr, fresh, built) = self.spill_args(arg_exprs);
+        let mut args = vec![
             cell, name, format!("i32 {}", class.len()), arr, format!("i32 {n}"), format!("i32 {}", mut_mask as i32), format!("i32 {}", fresh as i32),
-        ])
+        ];
+        if built == 0 {
+            return self.call_cb(CB_CONSTRUCT_ARGS, &args);
+        }
+        args.push(format!("i32 {}", built as i32));
+        self.call_cb(CB_CONSTRUCT_ARGS_BUILT, &args)
     }
 
-    /// 値の並び（`[n x { i64, i64 }]`・`ArArg`）をスタックに作り、その引数と作りたての印を返す。数は箱に入れない。
-    fn spill_args(&mut self, vals: &[(String, Ty)]) -> (String, u32) {
+    /// 値の並び（`[n x { i64, i64 }]`・`ArArg`）をスタックに作り、その引数と作りたての印（bit i+1 = 値 i）・生成の結果の印
+    /// （bit i = 値 i・`built_regs`）を返す。数は箱に入れない。
+    fn spill_args(&mut self, vals: &[(String, Ty)]) -> (String, u32, u32) {
         let n = vals.len();
         // 箱に入れる値（真偽値・ハンドル）を先に用意する（数は入れない）
         let words: Vec<(i64, String)> = vals
@@ -192,6 +200,12 @@ impl<'a> GenCtx<'a> {
             .take(31)
             .filter(|(_, (kind, v))| *kind == 0 && self.fresh_regs.contains(v))
             .fold(0u32, |m, (i, _)| m | 1 << (i + 1));
+        let built = words
+            .iter()
+            .enumerate()
+            .take(31)
+            .filter(|(_, (kind, v))| *kind == 0 && self.built_regs.contains(v))
+            .fold(0u32, |m, (i, _)| m | 1 << i);
         let arr = if n == 0 {
             "ptr null".to_string()
         } else {
@@ -207,7 +221,7 @@ impl<'a> GenCtx<'a> {
             }
             format!("ptr {arr}")
         };
-        (arr, fresh)
+        (arr, fresh, built)
     }
 
     /// 列のリテラル（`CB_MAKE_SEQ`・speed_plan.md 2-26・2-22）。種類は 0 = リスト・1 = タプル・2 = set。要素が全部数のリテラルなら、並びは
@@ -254,7 +268,7 @@ impl<'a> GenCtx<'a> {
 
     /// 評価済みの値から列を作る（`elem` は [`Self::gen_seq_literal`] と同じ）。
     pub(super) fn make_seq(&mut self, kind: i32, elem: crate::ast::ListElemKind, vals: &[(String, Ty)]) -> String {
-        let (arr, fresh) = self.spill_args(vals);
+        let (arr, fresh, _) = self.spill_args(vals);
         self.call_make_seq(kind, elem, arr, vals.len(), fresh as i32)
     }
 
@@ -2270,7 +2284,11 @@ impl<'a> GenCtx<'a> {
             let r = self.fresh_reg();
             self.ec(&format!("{r} = call {fn_ty} {fn_}({args_str})"));
             // 結果を必ず新しい欄に積むコールバック（`push_handle` で返す・12-1）
-            if matches!(field, CB_CONSTRUCT_IC | CB_CONSTRUCT | CB_CONSTRUCT_ARGS | CB_BINOP | CB_MAKE_LIST | CB_MAKE_TUPLE | CB_MAKE_DICT | CB_CALL_BUILTIN
+            // クラスの生成の結果（3-1 の ⅳ の ①）
+            if matches!(field, CB_CONSTRUCT_IC | CB_CONSTRUCT | CB_CONSTRUCT_ARGS | CB_CONSTRUCT_ARGS_BUILT) {
+                self.built_regs.insert(r.clone());
+            }
+            if matches!(field, CB_CONSTRUCT_IC | CB_CONSTRUCT | CB_CONSTRUCT_ARGS | CB_CONSTRUCT_ARGS_BUILT | CB_BINOP | CB_MAKE_LIST | CB_MAKE_TUPLE | CB_MAKE_DICT | CB_CALL_BUILTIN
                 | CB_CALL_FAST_BUILTIN | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_CALL_METHOD_FAST | CB_CALL_METHOD_FAST_LIT | CB_STR_CONCAT | CB_SUBSCRIPT_SLICE | CB_MAKE_SEQ | CB_MAKE_SEQ_OF) {
                 self.fresh_regs.insert(r.clone());
             }

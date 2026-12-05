@@ -727,6 +727,14 @@ comprehension `ForExpr`). Generated code passes it to field 131 `make_seq_of` (f
 typed list literals, typed empty `[]` and comprehension accumulators (`GenCtx::call_make_seq` / `empty_list_of`);
 untyped lists, tuples and sets still use field 120 / 4.
 
+**Construction results as values (3-1 ⅳ ①).** `GenCtx::built_regs` holds the registers that are the result of a class
+construction (`CB_CONSTRUCT_IC` / `CB_CONSTRUCT` / `CB_CONSTRUCT_ARGS(_BUILT)` and `emit_direct_construct`). `xs.append(C(..))`
+passes 2 to `CB_LIST_PUSH` (1 = merely fresh), and a construction with such an argument calls field 132
+`construct_args_built` (field 112's arguments plus a mask, bit i = argument i). The callbacks skip the deep "shared?" walk
+(`is_unshared`) of the stored value when `Interpreter::is_fresh_construct_unshared` holds — one outer reference, and a class
+whose synthesized `__init__` stores directly (`AutoInitPlan::fresh_unshared`: every store copies a shared value, so nothing
+inside is shared). `__copy__` and un-freezing still run (`copy_value_held_known`). Older exes read `2` as `1`.
+
 ### Short-circuit Operators
 
 `and` and `or` generate proper LLVM basic-block structure:

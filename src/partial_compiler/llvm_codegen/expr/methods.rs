@@ -576,7 +576,8 @@ impl<'a> GenCtx<'a> {
                 }
                 Ty::Bool | Ty::Handle => {
                     let h = self.to_handle(v, *vt);
-                    let fresh = i32::from(self.fresh_regs.contains(&h));
+                    // 2 = 生成の結果（3-1 の ⅳ の ①・入れ子の値まで共有していなければ格納の走査を省く）・1 = 作りたての値
+                    let fresh = if self.built_regs.contains(&h) { 2 } else { i32::from(self.fresh_regs.contains(&h)) };
                     self.call_cb(CB_LIST_PUSH, &[format!("i64 {oh}"), format!("i64 {h}"), format!("i32 {fresh}")]);
                 }
             }

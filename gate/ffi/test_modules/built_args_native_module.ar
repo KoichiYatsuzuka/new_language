@@ -1,0 +1,55 @@
+# built_args_native_module.ar — built_args_native.ar のコンパイル済みの側（object_memory_plan.md 3-1 の ⅳ の ①）
+#
+# 生成の式の結果（`C(..)`）を `xs.append(..)` や別の生成の引数に渡す形。コールバックは「生成の結果」の印を受け、入れ子の値まで
+# 誰とも共有していないと確かめられれば、格納の「共有していないか」の走査を省く。省いても VM と同じ値になること（写すべき値は写す・
+# `__copy__` は呼ぶ）。
+
+class V:
+    mut x: float
+    mut y: float
+
+class Holder:
+    mut name: str
+    mut v: V
+    mut xs: list[float]
+
+class Outer:
+    mut h: Holder
+    mut k: int
+
+class Hooked:
+    mut v: V
+    mut copies: int
+
+    fn __copy__(let self) -> Hooked:
+        return Hooked(V(self.v.x, self.v.y), self.copies + 1)
+
+class Pair:
+    let a: Hooked
+    let b: V
+
+fn build(let n: int) -> list[Holder]:
+    mut out: list[Holder] = []
+    for i in range(n):
+        mut tr: list[float] = [float(i)]
+        out.append(Holder("h" + str(i), V(float(i), 1.0), tr))
+        tr.append(9.0)
+    return out
+
+fn shared_arg(mut v: V) -> list[Holder]:
+    mut out: list[Holder] = []
+    out.append(Holder("a", v, [1.0]))
+    v.x = 100.0
+    return out
+
+fn nested(let n: int) -> list[Outer]:
+    mut out: list[Outer] = []
+    for i in range(n):
+        out.append(Outer(Holder("n" + str(i), V(1.0, float(i)), [2.0]), i))
+    out[0].h.v.x = 50.0
+    return out
+
+fn hooked() -> list[Pair]:
+    mut out: list[Pair] = []
+    out.append(Pair(Hooked(V(1.0, 2.0), 0), V(3.0, 4.0)))
+    return out
