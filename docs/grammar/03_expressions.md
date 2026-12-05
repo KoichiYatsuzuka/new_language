@@ -18,11 +18,14 @@
 | 7 | `&` | 左 |
 | 8 | `<<` `>>` | 左 |
 | 9 | `+` `-` | 左 |
-| 10 | `*` `/` `//` `%` `@` | 左 |
+| 10 | `*` `/` `//` `%` | 左 |
 | 11 | `-x` `~x` (単項) | 右 |
 | 12 | `**` | 右 |
 | 13 | `=>` (キャスト) | 右 |
 | 14 | `.attr` `[idx]` `(args)` | 左 (後置) |
+
+⚠ Python の行列積 `@`（`@=`）と代入式 `:=` は Arrow の式に**ありません**（`ParseError`。`@` はデコレータにだけ使う・
+[10_special_features.md](10_special_features.md) の「Python にあって Arrow の構文に無いもの」）。
 
 ---
 
@@ -364,11 +367,18 @@ module.function
 ## トレイト修飾アクセス (`::`)
 
 ```ar
-obj::Trait.method(args)
+obj::Trait.field
+self::Creature.hp = self::Creature.hp - dmg
 ```
 
-`Expr::TraitAccess { object, trait_name, attr }` として記録されます。  
-特定のトレイト実装のメソッドを明示的に呼び出します。
+trait で宣言した**フィールド**を、どの trait のものかを明示して読み書きします（`Expr::TraitAccess { object, trait_name, attr }`）。
+`self.hp` と書くのと同じフィールドです。
+
+⚠ 2 つの trait が同じ名前のフィールドを持つと、両方を実装するクラスは定義できません（`ParseError`。誤りの文面は `::` を
+案内しますが、`::` で書き分けても通りません・[open_bugs.md](../../implementation_plans/open_bugs.md) の #43）。
+
+⚠ メソッドには使えません。`obj::Trait.method()` は静的には通り、実行時に `AttributeError: trait field '..' not found` になります
+（open_bugs.md の #40）。
 
 ---
 

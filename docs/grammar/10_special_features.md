@@ -152,20 +152,23 @@ let sum = $\sum_{i=0}^{n}$     # "∑ᵢ₌₀ⁿ"（$...$ は m"..." の短い�
 
 ## trait 修飾アクセス（`::`）
 
-クラスが複数の trait を実装していて、trait の**フィールド**の名前がぶつかるとき、`対象::Trait名.フィールド` でどの trait の
-フィールドかを指定します。読み書きの両方に使えます。
+`対象::Trait名.フィールド` で、trait で宣言したフィールドを、どの trait のものかを明示して読み書きします
+（`self.hp` と同じフィールド）。
 
 ```ar
-class Hero(Creature, Named):
-    ...
+trait Creature:
+    mut hp: int
+
+class Wolf(Creature):
     fn hit(mut self, dmg: int) -> None:
         self::Creature.hp = self::Creature.hp - dmg
-
-p::Named.name = "bea"
 ```
 
+⚠ 2 つの trait が同じ名前のフィールドを持つと、両方を実装するクラスは定義できません（`ParseError`。誤りの文面は `::` を案内しますが、
+`::` で書き分けても通りません・[open_bugs.md](../../implementation_plans/open_bugs.md) の #43）。
+
 ⚠ メソッドには使えません。`self::A.hello()` は静的には通り、実行時に `AttributeError: trait field 'A::hello' not found` に
-なります（open_bugs.md の #40）。2 つの trait が同じ名前の既定の実装を持つときは、クラスでそのメソッドを上書きする必要があります
+なります（#40）。2 つの trait が同じ名前の既定の実装を持つときは、クラスでそのメソッドを上書きする必要があります
 （上書きしないと静的な誤り）。
 
 ---

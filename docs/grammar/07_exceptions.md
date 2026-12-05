@@ -225,15 +225,18 @@ except NetworkError as e:
 
 ---
 
-## assert 文
+## `assert` は無い
+
+Arrow には `assert` 文が**ありません**（`assert` は字句としては読みますが、構文としては `ParseError`）。条件を確かめて
+`AssertionError` を送出するときは、`raise` で書きます。
 
 ```ar
-assert condition
-assert condition, "エラーメッセージ"
+if not n > 0:
+    raise AssertionError("n must be positive")
 ```
 
-条件が `False` のとき `AssertionError` を送出します。  
-メッセージ付きの場合はそのメッセージを `AssertionError.message` に設定します。
+組み込みの `AssertionError` は CPython と同じく `Exception` の子で、`except AssertionError as e:` で捕まえられます
+（`str(e)` は渡した文面）。Python のモジュール（`import[py]`）の中の `assert` は CPython が実行します。
 
 ---
 
