@@ -5,7 +5,8 @@
 # 型検査器が引数を検査していた組み込みは `range` / `len` だけで、`open("a.txt", 1)` /
 # `close("x")` / `repr(1, 2)` などは実行時まで通っていた。
 # ⇒ builtins.ars の仮引数（名前・順番・型・既定値）で、個数・キーワード引数の名前・型を検査する。
-#   `print` / `zip` は `let ...: Any`（個数自由の位置引数・キーワード引数は取らない）。
+#   `print` / `zip` は `let ...: Any`（個数自由の位置引数）。`print` はキーワード引数 `sep=` / `end=` / `flush=` も取る
+#   （gate/lang/io/print_keywords.ar）。`open` は Python の形（`open(path)` など）も受ける（python_builtins_plan.md 5-2）。
 #
 # 弾かれる例は builtin_args_error.ar
 # ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/typing/builtin_args.ar。print は emit に置き換え、

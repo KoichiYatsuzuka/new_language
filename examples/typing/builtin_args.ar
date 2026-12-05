@@ -5,7 +5,8 @@
 # 型検査器が引数を検査していた組み込みは `range` / `len` だけで、`open("a.txt", 1)` /
 # `close("x")` / `repr(1, 2)` などは実行時まで通っていた。
 # ⇒ builtins.ars の仮引数（名前・順番・型・既定値）で、個数・キーワード引数の名前・型を検査する。
-#   `print` / `zip` は `let ...: Any`（個数自由の位置引数・キーワード引数は取らない）。
+#   `print` / `zip` は `let ...: Any`（個数自由の位置引数）。`print` はキーワード引数 `sep=` / `end=` / `flush=` も取る。
+#   `open` は Python の形（`open(path)`・`open(path, "w", encoding="utf-8")`）も受ける（python_builtins_plan.md 5-1 / 5-2）。
 #
 # 弾かれる例は builtin_args_error.ar
 
@@ -19,9 +20,14 @@ let g = open(Path("examples/typing/builtin_args.ar"), FileOpenMode.read)   # Pat
 print(len(g.read_line()) > 0)       # True
 close(g)
 
+let h = open("examples/typing/builtin_args.ar")                               # open_mode を省くと読む（"r"）
+print(len(h.read_line()) > 0)       # True
+close(h)
+
 print("=== print / zip は位置引数を何個でも ===")
 
 print(1, "a", [2])                  # 1 a [2]
+print(1, 2, sep = "-")              # 1-2
 for t in zip([1, 2], ["x", "y"], [True, False]):
     print(t)                        # (1, 'x', True) / (2, 'y', False)
 
