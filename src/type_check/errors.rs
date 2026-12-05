@@ -462,8 +462,9 @@ pub enum TypeErrorKind {
     NotCallable { ty: InferredType },
     /// 反復できない型の `for`（タスク 7.1・検体 `K3`）。
     ///
-    /// ⚠⚠ 実測: **`dict` は反復できない**（Python と違う）。`list` / `fixed_list` /
-    /// `list_like` / `set` / `tuple` / `str` と、`__iter__` を持つクラスだけが反復できる。
+    /// ⚠ 静的に出すのは、確実に反復できない型（`int` / `float` / `complex` / `bool` / `None` と、`__iter__` も
+    /// `__getitem__` も要求しない protocol）だけ。`dict` は反復できる（キーが出る・Python と同じ）。
+    /// 規則の表は `TypeChecker::check_iterable`（`infer/containers.rs`）。
     NotIterable { ty: InferredType },
     /// `except` の型が例外クラスでない（タスク 7.1・検体 `E2`）。
     ///

@@ -264,20 +264,6 @@ impl TypeChecker {
         }
     }
 
-    /// `for` の反復対象が反復可能かを検査する（タスク 7.1・検体 `K3`）。
-    ///
-    /// ## 実測した実行時の規則
-    ///
-    /// | 反復できる | 反復できない |
-    /// |---|---|
-    /// | `list` / `fixed_list` / `list_like` / `set` / `tuple` / `str` | `int` ・ `float` ・ `bool` |
-    /// | `range(..)` ・ ジェネレータ | **`dict`** |
-    /// | `__iter__` を持つクラス | `__iter__` を持たないクラス（`AttributeError`） |
-    ///
-    /// ⚠⚠ **`dict` は反復できない**（`for k in d:` は `TypeError: object is not iterable`）。
-    /// Python と違うので、ここを取りこぼすと Python の癖で書いた `for k in d:` が
-    /// 実行時まで判らない。
-    /// ⚠ クラスは `__iter__` を定義できるので素通しする（持たない場合は実行時 `AttributeError`）。
     /// protocol の型の値の添字（`xs[0]`・`xs: Sequence[int]`）。`__getitem__` の要求で引数を検査して戻り値の型を返す。
     /// 要求に無ければ添字を取れない（`Sized` の値など）。
     pub(super) fn protocol_subscript(
@@ -301,6 +287,21 @@ impl TypeChecker {
         }
     }
 
+    /// `for` の反復対象が反復可能かを検査する（タスク 7.1・検体 `K3`）。
+    ///
+    /// ## 実行時の規則
+    ///
+    /// | 反復できる | 反復できない |
+    /// |---|---|
+    /// | `list` / `fixed_list` / `list_like` / `set` / `frozenset` / `tuple` / `str` / `bytes` | `int` ・ `float` ・ `complex` ・ `bool` ・ `None` |
+    /// | `dict`（キーが出る・Python と同じ） | `__iter__` を持たないクラス（実行時 `AttributeError`） |
+    /// | `range(..)` ・ ジェネレータ ・ CPython の物 | |
+    /// | `__iter__` を持つクラス | |
+    ///
+    /// ⚠ 静的に弾くのは「確実に反復できない」と分かっている型（右の列の組み込みの型と、`__iter__` も `__getitem__` も
+    ///   要求しない protocol）だけ。クラスは `__iter__` を定義できるので素通しする。
+    /// ⚠ 以前は `dict` も弾いていた（当時の実行時は `for k in d:` が `TypeError: object is not iterable` だった）。
+    ///   今の実行時はキーを返すので、`dict` は反復できる側にある（2026-12-06 にこのコメントを実装に合わせた）。
     pub(in crate::type_check) fn check_iterable(&mut self, iter_ty: &InferredType, span: Option<Span>) {
         use InferredType as T;
         // 判定できるのは「確実に反復できない」と分かっている型だけ。
