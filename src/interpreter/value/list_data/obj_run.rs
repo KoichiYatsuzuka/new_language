@@ -25,7 +25,7 @@ use super::super::InstRef;
 /// let mut run = ObjRun::with_capacity(2);
 /// run.make_mut().push(inst);
 /// let snap = run.share();        // 並びを写さずに共有する
-/// run.make_mut().pop();          // 共有しているので、先に並びを写してから書く（`snap` は変わらない）
+/// run.make_mut().pop();          // 共有しているので、先に並びを写してから書く（共有した並びは変わらない）
 /// ```
 pub(super) struct ObjRun(Arc<Vec<InstRef>>);
 

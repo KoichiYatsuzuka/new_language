@@ -227,6 +227,66 @@ pub(super) extern "C" fn ar_construct_args_built(
     ar_construct_ic(cell, name_ptr, name_len, handles.as_ptr(), n_args, mut_mask)
 }
 
+/// field 133（object_memory_plan.md 3-1 の ⅳ の ②）: `ar_new_instance`（field 83）で作ったインスタンス `h` に、生成コードが番地へ
+/// 書かない引数（`skip` の bit i が 0 の引数 i）を、合成した `__init__` と同じ規則で格納する（`Interpreter::store_auto_rest`）。
+/// 引数の並び・`mut_mask`・`fresh`・`built` は field 132（`ar_construct_args_built`）と同じ。
+/// 戻り値: 1 = 格納した（誤りが起きたら積んである）・0 = 何もしなかった（直接格納で作れないクラス・`__cast__` が起きうる引数。生成コードは
+/// 今までの生成の道へ回る。作りかけのインスタンスは捨てる）。先に積まれた誤りがあれば何もせずに 1。
+#[allow(clippy::too_many_arguments)]
+pub(super) extern "C" fn ar_init_slots(
+    h: i64,
+    args: *const ArArg,
+    n_args: i32,
+    mut_mask: u32,
+    fresh: u32,
+    built: u32,
+    skip: u32,
+) -> i32 {
+    // SAFETY: 生成コードがスタックに並べた `n_args` 個。
+    let args = if n_args <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, n_args as usize) } };
+    let (has_err, interp_ptr, inst) = with_state_once(|s| {
+        let st = s.borrow();
+        let inst = match st.arena.get(h as usize) {
+            Some(Value::Instance(rc)) => Some(rc.clone()),
+            _ => None,
+        };
+        (st.error.is_some(), st.interp_ptr, inst)
+    });
+    if has_err {
+        return 1;
+    }
+    let (Some(rc), false) = (inst, interp_ptr.is_null()) else { return 0 };
+    let interp = unsafe { &mut *interp_ptr };
+    let casts = |i: usize, p: &crate::ast::Param| {
+        args[i].kind == 0
+            && with_state_once(|s| {
+                let st = s.borrow();
+                st.arena.get(args[i].a as usize).is_some_and(|v| crate::interpreter::Interpreter::may_cast_on_bind(p, v))
+            })
+    };
+    let take = |i: usize| {
+        let v = match args[i].kind {
+            1 => Value::Int(args[i].a),
+            2 => Value::Float(f64::from_bits(args[i].a as u64)),
+            _ => with_state_once(|s| take_handle(&mut s.borrow_mut(), args[i].a, fresh & 1u32.checked_shl(i as u32 + 1).unwrap_or(0) != 0)),
+        };
+        (v, mask_arg_is_mut(mut_mask, i))
+    };
+    // ⚠ 作ったばかりのインスタンスは利用者のコードから届かないので、書くために借りたまま格納してよい（`instantiate_evaled` と同じ）
+    let r = {
+        let mut inst = rc.borrow_mut();
+        interp.store_auto_rest(&mut inst, args.len(), casts, take, built, skip)
+    };
+    match r {
+        None => 0,
+        Some(Ok(())) => 1,
+        Some(Err(e)) => {
+            with_state_once(|s| s.borrow_mut().error.set(e));
+            1
+        }
+    }
+}
+
 /// ハンドルの値。作りたての印（`fresh`）があれば欄から取り出す（決まった欄・小さい整数の欄は取り出さない）。
 pub(super) fn take_handle(st: &mut crate::interpreter::native_api::NativeCallState, h: i64, fresh: bool) -> Value {
     if fresh && h >= crate::interpreter::native_api::INT_CACHE_BASE as i64 {
@@ -509,7 +569,8 @@ pub(super) extern "C" fn ar_new_instance(
         }
         checked.store(id1, Ordering::Relaxed);
     }
-    let rc = crate::interpreter::InstRef::new(crate::interpreter::Interpreter::new_instance_data(&cls));
+    // 欄を持つクラスは計画の欄の可変の印も立てる（生成コードは書かない・3-1 の ⅳ の ②）
+    let rc = crate::interpreter::InstRef::new(crate::interpreter::Interpreter::new_direct_instance(&cls));
     // 塊はインスタンスが生きている間動かない（接頭部と同じ確保・2-2）。インスタンスはすぐ下でアリーナの欄に置き、生成コードは
     // 次にコールバックを呼ぶ前に書き終える（その間インスタンスを借りている者はいない・D-13 ④）。
     let block = rc.block_ptr();

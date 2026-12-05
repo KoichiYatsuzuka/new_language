@@ -1136,6 +1136,14 @@ impl InstanceData {
         }
     }
 
+    /// 欄を持つクラスのフィールド `idx` の可変の印を書く（欄の無いクラス・範囲の外は何もしない）。生成コードが番地へ書く生成
+    /// （`Interpreter::new_direct_instance`・object_memory_plan.md 3-1 の ⅳ の ②）が、書く前に立てておく。
+    pub(crate) fn set_slot_mutable(&mut self, idx: usize, mutable: bool) {
+        if idx < self.slots() {
+            self.set_mut_bit(idx, mutable);
+        }
+    }
+
     /// `src` と同じ塊（クラスの記述・flags・raw フィールド）で、フィールドの値を `map` で写した新しいインスタンス（可変の印は
     /// `src` と同じ）。接頭部のクラスは `class`。深いコピー・スレッドへ送る写しが使う。
     ///
@@ -1279,19 +1287,26 @@ pub fn static_class_layout(bases: &[String], body: &[crate::ast::Stmt]) -> Optio
         }
     }
     let layout = RawLayout::for_class(bases.is_empty(), &own, own.len())?;
-    // 合成した `__init__` の格納の順（7-11）。`__init__` が 1 つだけで、格納先がどれもインスタンスのフィールドのとき
-    // （`const` / `static mut` への格納は格納ではない・実行時の計画と同じ）
+    // 合成した `__init__` の格納の順（7-11）
+    let auto_init = static_auto_init(body, &fields);
+    Some(StaticRawClass { layout, fields, all_public, auto_init })
+}
+
+/// クラスの本体 `body` の `__init__` が合成したもの（[`synthesized_init_fields`]）なら、仮引数の順に格納するフィールドの slot
+/// （`fields` の位置）。`__init__` が 1 つだけで、格納先がどれもインスタンスのフィールドのとき（`const` / `static mut` への格納は
+/// 格納ではない・実行時の計画と同じ）。
+fn static_auto_init(body: &[crate::ast::Stmt], fields: &[(String, bool)]) -> Option<Vec<usize>> {
+    use crate::ast::Stmt;
     let mut inits = body.iter().filter_map(|st| match st {
         Stmt::FnDef { name, params, body, .. } if name == "__init__" => Some((params, body)),
         _ => None,
     });
-    let auto_init = match (inits.next(), inits.next()) {
+    match (inits.next(), inits.next()) {
         (Some((params, fbody)), None) => synthesized_init_fields(params, fbody).and_then(|names| {
             names.iter().map(|n| fields.iter().position(|(f, _)| f == n)).collect::<Option<Vec<usize>>>()
         }),
         _ => None,
-    };
-    Some(StaticRawClass { layout, fields, all_public, auto_init })
+    }
 }
 
 /// 生成コードが DLL の中に持つ「このクラスだと思って読み書きする」表の先頭（8-2・D-13 ②）。
@@ -1339,6 +1354,11 @@ pub struct StaticSlotClass {
     pub fields: Vec<(String, bool)>,
     pub slots: Vec<SlotDesc>,
     pub all_public: bool,
+    /// 番地の欄（[`SlotKind::Inst`]）のフィールドの宣言の型の名前（ほかの欄は `None`）。生成コードが、作ったばかりの子の塊をその欄へ
+    /// 移せるか（同じクラスか）を決める（object_memory_plan.md 3-1 の ⅳ の ②）。
+    pub inst_types: Vec<Option<String>>,
+    /// [`StaticRawClass::auto_init`] と同じ（合成した `__init__` の格納の順）。
+    pub auto_init: Option<Vec<usize>>,
 }
 
 /// フィールドの型の名前が、クラスを定義する時点で何に束縛されているか（[`static_slot_layout`] が欄の種類を決めるのに使う）。
@@ -1371,6 +1391,7 @@ pub fn static_slot_layout(
     }
     let mut fields: Vec<(String, bool)> = Vec::new();
     let mut kinds: Vec<SlotKind> = Vec::new();
+    let mut inst_types: Vec<Option<String>> = Vec::new();
     let mut all_public = true;
     for st in body {
         let Stmt::Field { name, kind, type_ann, access, .. } = st else { continue };
@@ -1396,6 +1417,7 @@ pub fn static_slot_layout(
                 FieldTypeName::Other => SlotKind::Val,
             },
         });
+        inst_types.push((kinds.last() == Some(&SlotKind::Inst)).then(|| type_ann.clone()));
     }
     if fields.is_empty() || fields.len() >= DIRECT_SLOT_FIELDS_MAX {
         return None;
@@ -1410,7 +1432,8 @@ pub fn static_slot_layout(
             d
         })
         .collect();
-    Some(StaticSlotClass { fields, slots, all_public })
+    let auto_init = static_auto_init(body, &fields);
+    Some(StaticSlotClass { fields, slots, all_public, inst_types, auto_init })
 }
 
 impl ClassValue {

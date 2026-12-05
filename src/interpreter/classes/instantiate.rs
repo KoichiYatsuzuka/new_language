@@ -82,7 +82,7 @@ impl Interpreter {
         // ふつうのクラスなら、インスタンスを包む前に格納する（speed_plan.md 2-6。以前はフィールドごとに `RefCell` を借りていた）
         if let Some(plan) = Self::auto_init_plan(&class).filter(|p| p.direct && Self::auto_init_accepts(p, &evaled)) {
             let mut inst = Self::new_instance_data(&class);
-            let r = self.store_auto_init(&plan.slots, &mut inst, |i| take_arg(&mut evaled, i), 0);
+            let r = self.store_auto_init(&plan.slots, &mut inst, |i| take_arg(&mut evaled, i), 0, 0);
             self.recycle_evaled(evaled);
             return r.map(|()| Value::Instance(InstRef::new(inst)));
         }
@@ -181,7 +181,7 @@ impl Interpreter {
                 //   置いたので取り出せない。万一届けば、借用の誤りになる〔黙って壊れない〕）
                 let r = {
                     let mut inst = rc.borrow_mut();
-                    self.store_auto_init(&plan.slots, &mut inst, |i| take_arg(&mut evaled, i), 0)
+                    self.store_auto_init(&plan.slots, &mut inst, |i| take_arg(&mut evaled, i), 0, 0)
                 };
                 self.recycle_evaled(evaled);
                 return r.map(|()| inst_val);
@@ -356,7 +356,47 @@ impl Interpreter {
             return None;
         }
         let mut inst = Self::new_instance_data(class);
-        Some(self.store_auto_init(&plan.slots, &mut inst, take, built).map(|()| Value::Instance(InstRef::new(inst))))
+        Some(self.store_auto_init(&plan.slots, &mut inst, take, built, 0).map(|()| Value::Instance(InstRef::new(inst))))
+    }
+
+    /// コンパイル済みコードが合成した `__init__` の格納を自分で行うインスタンス（field 83 `ar_new_instance`・copy_alloc_speed_plan.md 7-11・
+    /// object_memory_plan.md 3-1 の ⅳ の ②）: [`Self::new_instance_data`] に加えて、欄を持つクラスなら計画の欄の可変の印を立てておく
+    /// （生成コードは番地へ値を書いて初期化の印を立てるが、可変の印は接頭部の前にあって書かない。`store_auto_init` が欄ごとに書く印と同じ）。
+    pub(crate) fn new_direct_instance(class: &Rc<ClassValue>) -> crate::interpreter::NewInstance {
+        let mut inst = Self::new_instance_data(class);
+        if !inst.has_raw_layout() {
+            if let Some(plan) = Self::auto_init_plan(class) {
+                for s in &plan.slots {
+                    inst.set_slot_mutable(s.idx, s.is_mutable);
+                }
+            }
+        }
+        inst
+    }
+
+    /// コンパイル済みコードの生成の残り（field 133 `ar_init_slots`・3-1 の ⅳ の ②）: [`Self::new_direct_instance`] で作ったインスタンス
+    /// `inst` に、生成コードが番地へ書かなかった引数（`skip` の bit が 0 の引数）を、合成した `__init__` と同じ規則で格納する
+    /// （[`Self::store_auto_init`]）。直接格納で作れないクラス・引数の数の違い・`__cast__` が起きうる引数（`casts`）があれば、何も取り出さず
+    /// 何も書かずに `None`（呼ぶ側は今までの生成の道へ回る）。`built` は [`Self::construct_direct`] と同じ。
+    pub(crate) fn store_auto_rest(
+        &mut self,
+        inst: &mut InstanceData,
+        n_args: usize,
+        casts: impl Fn(usize, &crate::ast::Param) -> bool,
+        take: impl FnMut(usize) -> (Value, bool),
+        built: u32,
+        skip: u32,
+    ) -> Option<Result<(), String>> {
+        let class = inst.class().clone();
+        let plan = Self::auto_init_plan(&class)?;
+        let stored = |i: usize| i < 32 && skip & (1 << i) != 0;
+        if !plan.direct
+            || plan.slots.len() != n_args
+            || plan.slots.iter().enumerate().any(|(i, s)| !stored(i) && casts(i, &s.param))
+        {
+            return None;
+        }
+        Some(self.store_auto_init(&plan.slots, inst, take, built, skip))
     }
 
     /// VM の呼び出し（呼ぶ物がクラス・位置引数だけ・speed_plan.md 3-5）: 合成した `__init__` の直接格納で作れるなら、積み場の引数 `args`
@@ -376,7 +416,7 @@ impl Interpreter {
         }
         let mut inst = Self::new_instance_data(class);
         let take = |i: usize| (std::mem::replace(&mut args[i], Value::None), (mut_mask >> i) & 1 == 1);
-        Some(self.store_auto_init(&plan.slots, &mut inst, take, 0).map(|()| Value::Instance(InstRef::new(inst))))
+        Some(self.store_auto_init(&plan.slots, &mut inst, take, 0, 0).map(|()| Value::Instance(InstRef::new(inst))))
     }
 
     /// 合成した `__init__` の直接格納で作れる引数か。偽は `__init__` を呼ぶ道へ回す: 名前つき引数・個数の違い・`__cast__` が
@@ -396,17 +436,22 @@ impl Interpreter {
     ///   省いても生成は 1.3% しか速くならない
     /// - `built` の bit i（i < 32）: 引数 i は生成の式の結果（3-1 の ⅳ の ①）。[`Self::is_fresh_construct_unshared`] が真なら、
     ///   束縛と格納の「共有していないか」の入れ子の走査を省く（答えは同じ「共有していない」。`__copy__` とフリーズの解除は今までどおり）
+    /// - `skip` の bit i（i < 32）: 引数 i は生成コードが番地へ書いた（3-1 の ⅳ の ②・[`Self::store_auto_rest`]）。取り出さず、格納もしない
     fn store_auto_init(
         &mut self,
         slots: &[AutoInitSlot],
         inst: &mut InstanceData,
         mut take: impl FnMut(usize) -> (Value, bool),
         built: u32,
+        skip: u32,
     ) -> Result<(), String> {
         use crate::interpreter::copy_stats::{record, CopyKind};
         use crate::vm::op::TypeTag;
         let boxed = !inst.has_raw_layout();
         for (i, s) in slots.iter().enumerate() {
+            if i < 32 && skip & (1 << i) != 0 {
+                continue;
+            }
             let (v, arg_mut) = take(i);
             let copies = !s.param.mutable && arg_mut;
             // 作り直さない値（数・文字列）: 昇格だけ（`bind_param_value` と同じ）

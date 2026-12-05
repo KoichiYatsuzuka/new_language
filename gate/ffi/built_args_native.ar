@@ -5,6 +5,8 @@
 #   - 生成の引数に変数の値（`mut` の list・共有する `mut` 仮引数）を混ぜる: 写すべき値は写し、後で元を変えても入った値は変わらない
 #   - 入れ子の生成（`Outer(Holder(.., V(..), ..), ..)`）: 作った後に 1 つを書き換えてもほかは変わらない
 #   - `__copy__` を持つクラスの生成の結果を `let` のフィールドへ渡す: `__copy__` は VM と同じく呼ぶ
+#   - 欄を持つクラスの生成（3-1 の ⅳ の ②）: 数と作ったばかりの子は生成コードが番地へ書き、真偽値・`dict`・変数の値は
+#     コールバックが格納する。`let` のフィールドへ移した子も同じ値
 # 期待値はモジュールを VM で走らせた結果（.arc を消して走らせたものと同じ）。
 #
 # ⚠ 期待値と違えば check_eq が止める。
@@ -37,3 +39,10 @@ check_eq([o.h.name for o in n], ["n0", "n1"], "a str argument beside a built val
 # ④ `__copy__` を持つクラスの生成の結果を `let` のフィールドへ
 let p = m.hooked()
 check_eq([p[0].a.copies, p[0].a.v.x, p[0].b.y], [1, 1.0, 4.0], "__copy__ is called as in the VM")
+
+# ⑤ 真偽値・dict・変数の値と、作ったばかりの子を混ぜる（後で元の dict・変数を書き換えても入った値は変わらない）
+mut mx = m.mixed(2)
+check_eq([mx[0].flag, mx[0].d["a"], mx[0].v.y, mx[0].w.x, mx[0].n], [True, 2, 2.0, 9.0, 2], "mixed arguments of a slot class")
+check_eq([mx[1].flag, mx[1].d["a"], mx[1].v.x, mx[1].w.y, mx[1].n], [False, 2, 9.0, 3.0, 3], "a variable and a built child swapped")
+mx[0].v.x = 4.0
+check_eq([mx[0].v.x, mx[1].v.x], [4.0, 9.0], "children of separate constructions are separate")

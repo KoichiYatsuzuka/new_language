@@ -1984,8 +1984,11 @@ fn add(let a: P, let b: P) -> float:
         (count("make", super::CB_CONSTRUCT_ARGS_BUILT), count("make", super::CB_CONSTRUCT_ARGS), count("make", super::CB_CONSTRUCT_IC)),
         (1, 0, 1)
     );
+    // `B` は欄を持つクラスなので、生成コードが `V(..)` と `float` を番地へ書き、文字列と真偽値を `CB_INIT_SLOTS` へ渡す（3-1 の ⅳ の ②）。
+    // 引数の並びは `CB_INIT_SLOTS` の前と、外れたときの道の 2 回作る
+    assert_eq!((count("make", super::CB_NEW_INSTANCE), count("make", super::CB_INIT_SLOTS)), (2, 1));
     let kinds: Vec<&str> = body("make").into_iter().filter(|l| ["  store i64 0, ptr", "  store i64 1, ptr", "  store i64 2, ptr"].iter().any(|k| l.starts_with(k))).collect();
-    assert_eq!(kinds.iter().filter(|l| l.starts_with("  store i64 2,")).count(), 1, "{kinds:?}");
+    assert_eq!(kinds.iter().filter(|l| l.starts_with("  store i64 2,")).count(), 2, "{kinds:?}");
     assert!(body("make").iter().any(|l| l.contains("bitcast double") && l.ends_with("to i64")));
     // 作りたての印: 引数 1 の `V(..)`（bit 2）・生成の結果の印も引数 1（bit 1）。真偽値の箱は決まった欄
     let call = body("make").into_iter().rfind(|l| l.contains("(ptr") && l.contains("i32 4, i32 ")).expect("the call").to_string();
@@ -2813,4 +2816,47 @@ fn f(let n: int) -> int:
     // 生成の結果を 2 回・変数を 1 回
     assert_eq!(pushes.iter().filter(|l| l.ends_with("i32 2)")).count(), 2, "{pushes:?}");
     assert_eq!(pushes.iter().filter(|l| l.ends_with("i32 0)")).count(), 1, "{pushes:?}");
+}
+
+/// 3-1 の ⅳ の ②: 欄を持つクラスの生成は、数と作ったばかりの子を生成コードが番地へ書き（子は参照の数を 1 足す）、残りの引数だけを
+/// `CB_INIT_SLOTS` へ渡す。どの生成も、外れたときの今までの道（`CB_CONSTRUCT_ARGS(_BUILT)`）を持つ。
+#[test]
+fn slot_classes_are_built_in_generated_code() {
+    let src = "\
+class V:
+    mut x: float
+
+class H:
+    mut name: str
+    mut v: V
+    mut n: int
+
+class O:
+    mut h: H
+    mut s: float
+
+fn f(let k: int) -> int:
+    mut w = V(2.0)
+    let a = H(\"a\", V(1.0), k)
+    let b = H(\"b\", w, k)
+    let c = O(H(\"c\", V(1.0), k), 1.5)
+    return a.n + b.n + c.h.n
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = ir.find("@f_impl(").unwrap_or_else(|| panic!("f is compiled:\n{ir}"));
+    let body = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
+    let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
+    // `V(..)` 3 つ・`H(..)` 3 つ・`O(..)` 1 つは、どれも番地へ書いて作る
+    assert_eq!(calls(super::CB_NEW_INSTANCE), 7, "{body}");
+    // 残りの引数（文字列・変数の `V`）があるのは `H(..)` の 3 つ。`O(..)` は子を移して数を書くだけ
+    assert_eq!(calls(super::CB_INIT_SLOTS), 3, "{body}");
+    // 外れたときの道: 作ったばかりの子を引数に持つもの（`H(.., V(..), ..)` 2 つ・`O(H(..), ..)`）は印つき
+    assert_eq!((calls(super::CB_CONSTRUCT_ARGS_BUILT), calls(super::CB_CONSTRUCT_ARGS)), (3, 1), "{body}");
+    // 子を移した数だけ参照の数を足す（`H` へ `V` を 2 回・`O` へ `H` を 1 回）
+    let incs = body.lines().filter(|l| l.contains(" = add i64 %") && l.ends_with(", 1")).count();
+    assert_eq!(incs, 3, "{body}");
 }

@@ -735,6 +735,16 @@ passes 2 to `CB_LIST_PUSH` (1 = merely fresh), and a construction with such an a
 whose synthesized `__init__` stores directly (`AutoInitPlan::fresh_unshared`: every store copies a shared value, so nothing
 inside is shared). `__copy__` and un-freezing still run (`copy_value_held_known`). Older exes read `2` as `1`.
 
+**Slot classes built in generated code (3-1 ⅳ ②).** `emit_slot_construct` (`expr/calls.rs`) builds a slot-layout class
+(`slot_classes`) with a synthesized `__init__` (`StaticSlotClass::auto_init`): `CB_NEW_INSTANCE` (field 83; for slot classes it
+also sets the plan's per-slot mutability bits, `Interpreter::new_direct_instance`), then field 133 `init_slots` stores the
+arguments generated code does not write (strings, lists, dicts, bools, variables — `Interpreter::store_auto_rest`, the
+synthesized `__init__` rules; returns 0 without storing anything when the class/plan does not fit or an argument may
+`__cast__`), then generated code writes `float` / `int` arguments and **moves** children it has just built itself
+(`built_blocks`: the child's block address, null if the child took its slow path; same declared class, no `__copy__`) into the
+address slots, adding 1 to the child's count inline (the arena's reference is released at the next compaction), and ORs the
+init bits. Any miss before `init_slots` stored anything falls back to `CB_CONSTRUCT_ARGS(_BUILT)` with the same cell.
+
 ### Short-circuit Operators
 
 `and` and `or` generate proper LLVM basic-block structure:

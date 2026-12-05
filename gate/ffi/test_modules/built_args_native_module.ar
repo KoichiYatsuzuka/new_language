@@ -3,6 +3,8 @@
 # 生成の式の結果（`C(..)`）を `xs.append(..)` や別の生成の引数に渡す形。コールバックは「生成の結果」の印を受け、入れ子の値まで
 # 誰とも共有していないと確かめられれば、格納の「共有していないか」の走査を省く。省いても VM と同じ値になること（写すべき値は写す・
 # `__copy__` は呼ぶ）。
+# 3-1 の ⅳ の ②: 欄を持つクラス（`Holder` / `Outer` / `Pair` / `Mixed`）の生成は、数と作ったばかりの子（`V(..)`・`Holder(..)`）を
+# 生成コードが番地へ書き、残り（文字列・`list`・`dict`・真偽値・変数の値・`__copy__` を持つクラスの値）をコールバックが格納する。
 
 class V:
     mut x: float
@@ -23,6 +25,13 @@ class Hooked:
 
     fn __copy__(let self) -> Hooked:
         return Hooked(V(self.v.x, self.v.y), self.copies + 1)
+
+class Mixed:
+    mut flag: bool
+    mut d: dict[str, int]
+    mut v: V
+    let w: V
+    mut n: int
 
 class Pair:
     let a: Hooked
@@ -52,4 +61,14 @@ fn nested(let n: int) -> list[Outer]:
 fn hooked() -> list[Pair]:
     mut out: list[Pair] = []
     out.append(Pair(Hooked(V(1.0, 2.0), 0), V(3.0, 4.0)))
+    return out
+
+fn mixed(let k: int) -> list[Mixed]:
+    mut out: list[Mixed] = []
+    mut dd: dict[str, int] = {"a": k}
+    mut vv = V(9.0, 9.0)
+    out.append(Mixed(k > 0, dd, V(1.0, float(k)), vv, k))
+    out.append(Mixed(k < 0, dd, vv, V(2.0, 3.0), k + 1))
+    dd["a"] = 100
+    vv.x = 0.5
     return out

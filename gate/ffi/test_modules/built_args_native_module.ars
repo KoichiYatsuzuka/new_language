@@ -29,6 +29,16 @@ class Hooked:
         ...
 
 
+class Mixed:
+    mut flag: bool
+    mut d: dict[str,int]
+    mut v: V
+    let w: V
+    mut n: int
+    fn __init__(mut self, flag: bool, d: dict[str,int], v: V, w: V, n: int) -> None:
+        ...
+
+
 class Pair:
     let a: Hooked
     let b: V
@@ -46,4 +56,7 @@ fn nested(n: int) -> list[Outer]:
     ...
 
 fn hooked() -> list[Pair]:
+    ...
+
+fn mixed(k: int) -> list[Mixed]:
     ...

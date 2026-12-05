@@ -76,6 +76,8 @@ impl<'a> GenCtx<'a> {
             binding_mut:           HashMap::new(),
             fresh_regs:            HashSet::new(),
             built_regs:            HashSet::new(),
+            built_blocks:          HashMap::new(),
+            copy_hook_classes:     HashSet::new(),
             known_num:             HashMap::new(),
             declared_log:          Vec::new(),
             sound_locals:          HashMap::new(),
@@ -179,7 +181,7 @@ impl<'a> GenCtx<'a> {
 
     /// 値の並び（`[n x { i64, i64 }]`・`ArArg`）をスタックに作り、その引数と作りたての印（bit i+1 = 値 i）・生成の結果の印
     /// （bit i = 値 i・`built_regs`）を返す。数は箱に入れない。
-    fn spill_args(&mut self, vals: &[(String, Ty)]) -> (String, u32, u32) {
+    pub(super) fn spill_args(&mut self, vals: &[(String, Ty)]) -> (String, u32, u32) {
         let n = vals.len();
         // 箱に入れる値（真偽値・ハンドル）を先に用意する（数は入れない）
         let words: Vec<(i64, String)> = vals
@@ -1211,7 +1213,7 @@ impl<'a> GenCtx<'a> {
                     .zip(&sc.slots)
                     .map(|((f, m), d)| (f.clone(), *m, crate::interpreter::value::direct_slot_field_info(*d, *m)))
                     .collect();
-                (fields, None)
+                (fields, sc.auto_init.clone())
             }
         };
         let n = fields.len();

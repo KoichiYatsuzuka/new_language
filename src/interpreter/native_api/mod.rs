@@ -1160,6 +1160,11 @@ pub struct ArCallbacks {
     /// 値まで誰とも共有していないと確かめられれば、束縛と格納の「共有していないか」の走査を省く。
     #[allow(clippy::type_complexity)]
     pub construct_args_built: extern "C" fn(*mut u64, *const u8, i32, *const ArArg, i32, u32, u32, u32) -> i64,
+
+    // ── 生成コードが番地へ書かない引数の格納（field 133・object_memory_plan.md 3-1 の ⅳ の ②） ──
+    /// (field 83 で作ったインスタンスのハンドル, 引数の並び, 数, `mut_mask`, `fresh`, `built`, `skip`)。`skip` の bit i が 0 の引数を、合成した
+    /// `__init__` と同じ規則で格納する。1 = 格納した・0 = 何もしなかった（生成コードは今までの生成の道へ）。
+    pub init_slots: extern "C" fn(i64, *const ArArg, i32, u32, u32, u32, u32) -> i32,
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く
