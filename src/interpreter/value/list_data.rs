@@ -22,6 +22,29 @@ pub use crate::ast::ListElemKind;
 mod obj_run;
 use obj_run::ObjRun;
 
+#[path = "list_data/num_vec.rs"]
+mod num_vec;
+use num_vec::NumVec;
+pub(crate) use num_vec::{NUM_VEC_CAP_OFFSET, NUM_VEC_LEN_OFFSET, NUM_VEC_PTR_OFFSET};
+
+/// 並びの種類の札（[`ListData`] の先頭の語・object_memory_plan.md 3-3 の ⅰ）: `list[float]` の数の並び。生成コードが読んで比べる。
+pub(crate) const LIST_TAG_F64: u64 = 1;
+/// 並びの種類の札: `list[int]` の数の並び。
+pub(crate) const LIST_TAG_I64: u64 = 2;
+/// [`ListData`] の中の、並びの種類の札の位置（バイト・`Store` は `repr(u64)` なので先頭）。
+pub(crate) const LIST_TAG_OFFSET: usize = 0;
+/// [`ListData`] の中の、数の並び（[`NumVec`]）の位置（バイト）。`repr(u64)` の enum の変種は「札・欄」の `repr(C)` の構造体と
+/// 同じ並びなので、札の次の語（[`NumLayout`] で求める）。
+pub(crate) const LIST_NUMS_OFFSET: usize = std::mem::offset_of!(NumLayout, nums);
+
+/// `Store::F64` / `Store::I64` の並び（`repr(u64)` の enum の変種の並びの定義どおり）。位置を求めるためだけの型（作らない）。
+#[allow(dead_code)]
+#[repr(C)]
+struct NumLayout {
+    tag: u64,
+    nums: NumVec<f64>,
+}
+
 /// `list` の中身（要素の並び）。
 ///
 /// メンバー:
@@ -35,24 +58,29 @@ use obj_run::ObjRun;
 /// assert_eq!(xs.len(), 2);
 /// assert!(matches!(*xs.get(1).unwrap(), Value::Float(f) if f == 2.0));
 /// ```
+///
+/// ⚠ 並びは決めてある（`repr(C)`・3-3 の ⅰ）: 先頭の語が種類の札（[`LIST_TAG_OFFSET`]）、数の並びなら続いて [`NumVec`]
+///   （[`LIST_NUMS_OFFSET`]）。生成コードが `list[float]` / `list[int]` の欄へ容量の内で追加するときに読み書きする。
 #[derive(Default, Clone)]
+#[repr(C)]
 pub struct ListData {
     store: Store,
 }
 
-/// 要素の並びの種類（D-16）。
+/// 要素の並びの種類（D-16）。⚠ `repr(u64)`（札の値は決めてある・[`LIST_TAG_F64`] / [`LIST_TAG_I64`]）。生成コードが札を読む。
 #[derive(Clone)]
+#[repr(u64)]
 enum Store {
     /// どの値も入る並び（要素の型が `Any` / trait / Union / Protocol・クラス・`str` など）
-    Val(Vec<Value>),
+    Val(Vec<Value>) = 0,
     /// `list[float]` の並び
-    F64(Vec<f64>),
+    F64(NumVec<f64>) = LIST_TAG_F64,
     /// `list[int]` の並び
-    I64(Vec<i64>),
+    I64(NumVec<i64>) = LIST_TAG_I64,
     /// インスタンスの塊の番地の並び（要素の型がクラス・trait などの `list`・D-5・object_memory_plan.md 3-1 の ⅲ）。`InstRef` は
     /// `repr(transparent)` なので、中身は塊の番地の並び。クラスは揃えない（trait の `list` は別のクラスが混ざる）。並びは `for` の
     /// 入口と共有できる（[`ObjRun`]・3-1 の ⅲ の ④）
-    Obj(ObjRun),
+    Obj(ObjRun) = 3,
 }
 
 impl Default for Store {
@@ -214,8 +242,8 @@ impl ListData {
     pub fn with_kind(kind: ListElemKind, n: usize) -> Self {
         let store = match kind {
             ListElemKind::Val => Store::Val(Vec::with_capacity(n)),
-            ListElemKind::F64 => Store::F64(Vec::with_capacity(n)),
-            ListElemKind::I64 => Store::I64(Vec::with_capacity(n)),
+            ListElemKind::F64 => Store::F64(NumVec::with_capacity(n)),
+            ListElemKind::I64 => Store::I64(NumVec::with_capacity(n)),
             ListElemKind::Obj => Store::Obj(ObjRun::with_capacity(n)),
         };
         ListData { store }
@@ -260,7 +288,7 @@ impl ListData {
                     let Value::Float(f) = v else { return };
                     out.push(*f);
                 }
-                Store::F64(out)
+                Store::F64(out.into())
             }
             ListElemKind::I64 => {
                 let mut out = Vec::with_capacity(items.capacity());
@@ -268,7 +296,7 @@ impl ListData {
                     let Value::Int(n) = v else { return };
                     out.push(*n);
                 }
-                Store::I64(out)
+                Store::I64(out.into())
             }
         };
         self.store = packed;
@@ -444,8 +472,8 @@ impl ListData {
     pub fn slice_range(&self, range: std::ops::Range<usize>) -> ListData {
         let store = match &self.store {
             Store::Val(v) => Store::Val(v[range].to_vec()),
-            Store::F64(v) => Store::F64(v[range].to_vec()),
-            Store::I64(v) => Store::I64(v[range].to_vec()),
+            Store::F64(v) => Store::F64(v[range].to_vec().into()),
+            Store::I64(v) => Store::I64(v[range].to_vec().into()),
             Store::Obj(v) => Store::Obj(ObjRun::from_vec(v[range].to_vec())),
         };
         ListData { store }
@@ -579,18 +607,18 @@ impl ListData {
             Store::Val(items) => {
                 items.splice(range, vals);
             }
-            Store::F64(items) => {
+            Store::F64(items) => items.with_vec(|items| {
                 items.splice(range, vals.into_iter().map(|v| match v {
                     Value::Float(f) => f,
                     _ => unreachable!("checked by fits"),
                 }));
-            }
-            Store::I64(items) => {
+            }),
+            Store::I64(items) => items.with_vec(|items| {
                 items.splice(range, vals.into_iter().map(|v| match v {
                     Value::Int(n) => n,
                     _ => unreachable!("checked by fits"),
                 }));
-            }
+            }),
             Store::Obj(items) => {
                 items.make_mut().splice(range, vals.into_iter().map(|v| match v {
                     Value::Instance(r) => r,

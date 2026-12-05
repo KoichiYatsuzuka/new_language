@@ -144,3 +144,64 @@ fn obj_store_holds_instances_by_address() {
     mixed.pack(ListElemKind::Obj);
     assert_eq!(mixed.kind(), ListElemKind::Val);
 }
+
+/// 数の並びの塊の並び（object_memory_plan.md 3-3 の ⅰ）: 生成コードが読む位置（`list_block`）に、札・領域の番地・長さ・容量があり、
+/// 容量の内で書いて長さを足せば、`ListData` から同じ値が読める。
+#[test]
+fn numeric_store_layout_matches_the_generated_code_offsets() {
+    use crate::interpreter::value::{list_block, ListRef};
+    // 札の語の分は以前から持っていた（空の `list` の確保は 48 バイトのまま・2-4 の ② ⅳ）
+    assert_eq!(std::mem::size_of::<ListData>(), 32);
+    let l = ListRef::from_data(ListData::with_kind(ListElemKind::F64, 4));
+    l.borrow_mut().push(Value::Float(1.5));
+    let ints = ListRef::from_data(ListData::with_kind(ListElemKind::I64, 0));
+    let floats_lens = {
+        // `ListRef` は塊の番地 1 語（生成コードが欄から読む値）
+        let b: *mut u8 = unsafe { std::mem::transmute_copy::<ListRef, *mut u8>(&l) };
+        let rd = |off: usize| unsafe { (b.add(off) as *const u64).read() };
+        assert_eq!(rd(list_block::TAG), LIST_TAG_F64);
+        assert!(rd(list_block::WORD) < list_block::BUSY_MIN);
+        let (len, cap) = (rd(list_block::LEN), rd(list_block::CAP));
+        assert_eq!((len, cap), (1, 4));
+        // 生成コードと同じ書き方で 1 つ足す
+        let data = rd(list_block::PTR) as *mut f64;
+        unsafe {
+            data.add(len as usize).write(2.25);
+            (b.add(list_block::LEN) as *mut u64).write(len + 1);
+        }
+        // 借りている間は書けない印が立つ
+        let guard = l.borrow();
+        let busy = rd(list_block::WORD) >= list_block::BUSY_MIN;
+        drop(guard);
+        (busy, rd(list_block::LEN))
+    };
+    assert_eq!(floats_lens, (true, 2));
+    assert_eq!(format!("{:?}", &*l.borrow()), "[Float(1.5), Float(2.25)]");
+    let b: *mut u8 = unsafe { std::mem::transmute_copy::<ListRef, *mut u8>(&ints) };
+    assert_eq!(unsafe { (b.add(list_block::TAG) as *const u64).read() }, LIST_TAG_I64);
+    // 伸ばす道（容量 0 から）と取り除く道は `Vec` の操作に戻して行う
+    {
+        let mut d = ints.borrow_mut();
+        for k in 0..5 {
+            d.push(Value::Int(k));
+        }
+        d.remove(0);
+        assert_eq!(d.pop().map(|v| format!("{v:?}")), Some("Int(4)".to_string()));
+    }
+    assert_eq!(format!("{:?}", &*ints.borrow()), "[Int(1), Int(2), Int(3)]");
+}
+
+/// `NumVec` の `with_vec` は、操作の後の領域を引き取り直す（伸ばしても縮めても、元の `Vec` と同じ値・容量）。
+#[test]
+fn num_vec_round_trips_through_vec() {
+    let mut v: num_vec::NumVec<i64> = num_vec::NumVec::with_capacity(1);
+    v.push(1);
+    v.push(2);
+    v.with_vec(|x| x.splice(0..1, [7, 8, 9]).for_each(drop));
+    assert_eq!(&v[..], &[7, 8, 9, 2]);
+    assert!(v.capacity() >= 4);
+    let c = v.clone();
+    assert_eq!(&c[..], &v[..]);
+    let s: num_vec::NumVec<i64> = c.iter().rev().copied().collect();
+    assert_eq!(&s[..], &[2, 9, 8, 7]);
+}

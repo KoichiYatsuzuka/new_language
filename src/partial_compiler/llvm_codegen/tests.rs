@@ -3174,3 +3174,39 @@ fn rec_all(mut rs: list[R]) -> None:
     assert_eq!(uses(&all, super::CB_ARENA_SAVE), 1, "{all}");
     assert!(!all.contains(&format!("i32 0, i32 {}\n", super::CB_COMPACT_MANY)), "{all}");
 }
+
+/// 欄の数のリストへの `append` は、容量の内なら生成コードがその場で書き（`@_ar_list_push_num`）、書けなかった道だけ
+/// `CB_LIST_PUSH_NUM_AT` を呼ぶ（object_memory_plan.md 3-3 の ⅰ）。書く位置と札は `value::list_block` の定数。
+#[test]
+fn slot_number_appends_write_in_place() {
+    use crate::interpreter::value::{list_block, LIST_TAG_F64, LIST_TAG_I64};
+    let src = "\
+class R:
+    mut xs: list[float]
+    mut ns: list[int]
+
+    fn rec(mut self, let v: float, let k: int) -> None:
+        self.xs.append(v)
+        self.ns.append(k)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = ir.find("define internal i64 @R__rec_pre(").unwrap_or_else(|| panic!("R.rec is defined:\n{ir}"));
+    let rec = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
+    let tries: Vec<&str> = rec.lines().filter(|l| l.contains("call i1 @_ar_list_push_num(")).collect();
+    assert_eq!(tries.len(), 2, "{rec}");
+    assert!(tries[0].contains(&format!("i64 {LIST_TAG_F64}, ptr %_pfv")), "{rec}");
+    assert!(tries[1].contains(&format!("i64 {LIST_TAG_I64}, ptr %_pfv")), "{rec}");
+    // 書けなかった道のコールバックは追加ごとに 1 つ
+    let cbs = rec.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {}", super::CB_LIST_PUSH_NUM_AT))).count();
+    assert_eq!(cbs, 2, "{rec}");
+    // 書く関数は 1 度だけ定義し、決めた位置を読む
+    assert_eq!(ir.matches("define internal i1 @_ar_list_push_num(").count(), 1, "{ir}");
+    for off in [list_block::TAG, list_block::LEN, list_block::CAP, list_block::PTR] {
+        assert!(ir.contains(&format!("getelementptr inbounds i8, ptr %b, i64 {off}\n")), "{off}: {ir}");
+    }
+    assert!(ir.contains(&format!("icmp uge i64 %w, {}\n", list_block::BUSY_MIN)), "{ir}");
+}

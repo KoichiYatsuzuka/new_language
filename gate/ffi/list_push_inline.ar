@@ -1,0 +1,48 @@
+# list_push_inline.ar — 欄の数のリストへの追加をコールバックなしで書く形（object_memory_plan.md 3-3 の ⅰ）
+#
+# コンパイル済みコードの `x.f.append(<数>)`（`f` は欄を持つクラスの `list[float]` / `list[int]` の欄）は、リストが書けて（借りている者が
+# いない・共有中でない）、並びの種類が値と同じで、容量の内なら、生成コードがその場で書く。ほかはコールバック。次の場合も VM と同じ値・
+# 同じ誤りになること:
+#   - 空のリストから容量を何度も超えて伸ばす（伸ばすのはコールバック）・VM の側から同じリストが見える
+#   - 仮引数の受け手
+#   - 非同期タスクへ `mut` で渡したリスト（共有中の印が立ち、コールバックで足す）
+#   - 足す値を作る呼び出しが誤りを出す（足さない）
+# 期待値はモジュールを VM で走らせた結果（.arc を消して走らせたものと同じ）。
+#
+# ⚠ 期待値と違えば check_eq が止める。
+from ..lib.check import check_eq
+
+import test_modules.list_push_inline_module as m
+
+# ① 空のリストから伸ばす
+mut s = m.Series([], [])
+s.fill(100)
+check_eq([len(s.xs), len(s.ns), s.total(), s.int_total()], [100, 100, 2475.0, 14850], "appends that grow from an empty list")
+check_eq([s.xs[0], s.xs[99], s.ns[1], s.ns[99]], [0.0, 49.5, 3, 297], "elements written in place read back")
+s.xs.append(0.25)
+s.fill(1)
+check_eq([len(s.xs), s.xs[100], s.xs[101]], [102, 0.25, 0.0], "appends after a VM append")
+
+# ② 仮引数の受け手
+mut p = m.Series([], [7])
+m.fill_param(p, 3)
+check_eq([p.xs, p.ns], [[1.0, 1.0, 1.0], [7, -1, -1, -1]], "appends to a parameter's fields")
+
+# ③ 非同期タスクへ mut で渡したリスト（共有中）
+mut shared = m.Series([], [])
+mut mng = AsyncManager()
+mng <- async->None:
+    shared.fill(3)
+mng.wait_for_finish()
+shared.fill(2)
+check_eq([shared.xs, shared.ns], [[0.0, 0.5, 1.0, 0.0, 0.5], [0, 3, 6, 0, 3]], "appends to a list shared with a task")
+
+# ④ 足す値の呼び出しが誤りを出す
+mut c = m.Series([1.0], [])
+c.put_checked(2.0)
+mut errs: list[str] = []
+try:
+    c.put_checked(-1.0)
+except ValueError as e:
+    errs.append(str(e))
+check_eq([c.xs, errs], [[1.0, 2.0], ["negative -1.0"]], "a failing value is not appended")

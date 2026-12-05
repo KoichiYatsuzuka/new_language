@@ -2421,6 +2421,7 @@ pub fn generate_llvm_module(
     module.push_str(&ctx.str_globals);
     module.push_str(&ctx.fn_defs);
     module.push_str(&len_variant::len_helpers(&ctx.fn_defs));
+    module.push_str(&coll_inline::coll_helpers(&ctx.fn_defs));
 
     let exports: Vec<FnExport> = eligible.iter()
         .filter(|f| !f.internal)
@@ -2437,6 +2438,7 @@ mod call_args;
 mod context;
 mod lift;
 mod len_variant;
+mod coll_inline;
 mod pinned;
 mod num;
 mod expr;

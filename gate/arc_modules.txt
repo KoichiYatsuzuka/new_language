@@ -117,3 +117,4 @@ native gate/ffi/test_modules/slot_ref_fields_native_module.ar
 native gate/ffi/test_modules/loop_call_rewind_native_module.ar
 native gate/ffi/test_modules/let_self_block_native_module.ar
 native gate/ffi/test_modules/len_concat_native_module.ar
+native gate/ffi/test_modules/list_push_inline_module.ar

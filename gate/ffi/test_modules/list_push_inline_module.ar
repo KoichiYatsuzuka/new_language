@@ -1,0 +1,43 @@
+# list_push_inline_module.ar — list_push_inline.ar のコンパイル済みの側（object_memory_plan.md 3-3 の ⅰ）
+#
+# 欄を持つクラスの `list[float]` / `list[int]` の欄への `x.f.append(<数>)` を、生成コードが容量の内ならコールバックを呼ばずに書く形。
+# 容量を超える追加（伸ばすのはコールバック）・空のリストから伸ばす・
+# 非同期タスクへ `mut` で渡して共有中になったリスト（共有中はコールバック）・途中で誤りが出る呼び出しの値でも、VM と同じ値・同じ誤りになること。
+
+class Series:
+    mut xs: list[float]
+    mut ns: list[int]
+
+    fn fill(mut self, let k: int) -> None:
+        mut i = 0
+        while i < k:
+            self.xs.append(float(i) * 0.5)
+            self.ns.append(i * 3)
+            i += 1
+
+    fn checked(let self, let v: float) -> float:
+        if v < 0.0:
+            raise ValueError("negative " + str(v))
+        return v
+
+    fn put_checked(mut self, let v: float) -> None:
+        self.xs.append(self.checked(v))
+
+    fn total(let self) -> float:
+        mut s = 0.0
+        for e in self.xs:
+            s += e
+        return s
+
+    fn int_total(let self) -> int:
+        mut s = 0
+        for k in self.ns:
+            s += k
+        return s
+
+fn fill_param(mut s: Series, let k: int) -> None:
+    mut i = 0
+    while i < k:
+        s.xs.append(1.0)
+        s.ns.append(-1)
+        i += 1

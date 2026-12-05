@@ -16,7 +16,8 @@
 //   弱い参照は無くした（D-3）。空の `list` 1 つの確保が 64 → 48 バイト。
 // ⚠ 参照の数・借用の増減は原子的でない命令（`Rc` / `RefCell` と同じ・共有中の bit は 2-7）。⇒ `Send` / `Sync` でない。
 // ⚠ 語 0 は**この型だけが読み書きする**（中身への参照は語 2 から先だけを覆う）。
-// ⚠ 中身の並び（語 2 から先）はまだ Rust の型の並び。生成コードが決まった位置を読む形（長さ・領域の番地・要素の種類）にするのは 3-3。
+// ⚠ 中身の並び（語 2 から先）: `list` の数の並び（`list[float]` / `list[int]`）は、種類の札・領域の番地・長さ・容量の位置を決めてあり
+//   （[`list_block`]・3-3 の ⅰ）、生成コードが容量の内の追加をコールバックなしで行う。ほかの中身はまだ Rust の型の並び。
 
 use std::marker::PhantomData;
 use std::ptr::NonNull;
@@ -35,6 +36,36 @@ struct CollBlock<T> {
     desc: usize,
     /// 語 2〜: 中身
     data: T,
+}
+
+/// `list` の塊の中で生成コードが読み書きする位置（バイト・塊の先頭から・object_memory_plan.md 3-3 の ⅰ）。
+///
+/// - [`list_block::WORD`]: 管理用の語（D-1）。[`list_block::BUSY_MIN`] 以上なら、借りている者がいるか共有中（書かない）
+/// - [`list_block::TAG`]: 並びの種類の札（`LIST_TAG_F64` / `LIST_TAG_I64` なら数の並び）
+/// - [`list_block::PTR`] / [`list_block::LEN`] / [`list_block::CAP`]: 数の並びの領域の番地・要素の数・容量
+///
+/// 例（生成コード）: 札が `LIST_TAG_F64`・語が `BUSY_MIN` 未満・`LEN < CAP` なら、`PTR` の `LEN` 番目へ書いて `LEN` を 1 つ足す。
+pub(crate) mod list_block {
+    use super::super::list_data::{
+        LIST_NUMS_OFFSET, LIST_TAG_OFFSET, NUM_VEC_CAP_OFFSET, NUM_VEC_LEN_OFFSET, NUM_VEC_PTR_OFFSET,
+    };
+    use super::{mgmt, CollBlock, ListData};
+
+    /// 中身（`ListData`）の位置
+    const DATA: usize = std::mem::offset_of!(CollBlock<ListData>, data);
+    /// 管理用の語の位置
+    pub const WORD: usize = std::mem::offset_of!(CollBlock<ListData>, word);
+    /// 並びの種類の札の位置
+    pub const TAG: usize = DATA + LIST_TAG_OFFSET;
+    /// 数の並びの領域の番地の位置
+    pub const PTR: usize = DATA + LIST_NUMS_OFFSET + NUM_VEC_PTR_OFFSET;
+    /// 数の並びの要素の数の位置
+    pub const LEN: usize = DATA + LIST_NUMS_OFFSET + NUM_VEC_LEN_OFFSET;
+    /// 数の並びの容量の位置
+    pub const CAP: usize = DATA + LIST_NUMS_OFFSET + NUM_VEC_CAP_OFFSET;
+    /// 管理用の語がこれ以上なら書けない（読む借用の数・書く借用の印・共有中の印のどれかが立っている）
+    pub const BUSY_MIN: u64 = mgmt::READ1;
+    const _: () = assert!(mgmt::READ_MASK | mgmt::WRITE | mgmt::SHARED == !(BUSY_MIN - 1));
 }
 
 /// 中身の型ごとの組み込みの型の記述（D-13）と、共有中の印をたどる走査（D-2・2-7）。

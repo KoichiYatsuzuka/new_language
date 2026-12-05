@@ -587,13 +587,12 @@ impl<'a> GenCtx<'a> {
         // 欄が空だった道で読んだリストのハンドルは、追加した後で巻き戻す（3-1 の ⅴ の ⑥）
         let (a, lh, miss) = self.gen_ref_slot_read_saving(object, crate::interpreter::value::SlotKind::List)?;
         match vt {
-            Ty::Int => {
-                self.call_cb(CB_LIST_PUSH_NUM_AT, &[format!("ptr {a}"), format!("i64 {lh}"), format!("i64 {v}"), "i32 0".to_string()]);
-            }
+            // 容量の内ならその場で書く（object_memory_plan.md 3-3 の ⅰ・`coll_inline.rs`）
+            Ty::Int => self.emit_inline_list_push_num(&a, &lh, v, false),
             Ty::Float => {
                 let bits = self.fresh_reg();
                 self.ec(&format!("{bits} = bitcast double {v} to i64"));
-                self.call_cb(CB_LIST_PUSH_NUM_AT, &[format!("ptr {a}"), format!("i64 {lh}"), format!("i64 {bits}"), "i32 1".to_string()]);
+                self.emit_inline_list_push_num(&a, &lh, &bits, true);
             }
             Ty::Bool | Ty::Handle => {
                 let h = self.to_handle(v, *vt);

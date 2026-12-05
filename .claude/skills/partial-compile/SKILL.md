@@ -795,6 +795,15 @@ are counted from the last to the first (each compaction drops only its own and l
 miss read made an append-only method a pushing function and every caller loop compacted once per element. Checked with an exe forcing every
 slot read and every `$len` guard down the miss path (`gate/ffi/len_concat_native.ar` unchanged).
 
+**Numeric `list` contents read and written in place (3-3, `coll_inline.rs`).** `list[float]` / `list[int]` stores have a fixed
+layout: `ListData` is `repr(C)` over `Store` (`repr(u64)`, tag `LIST_TAG_F64` = 1 / `LIST_TAG_I64` = 2) and the numeric
+variants hold a `NumVec<T>` (`repr(C)` ptr / len / cap; capacity-changing operations go back through `Vec` via
+`NumVec::with_vec`). `value::list_block` gives the offsets from the list block (`WORD` / `TAG` / `PTR` / `LEN` / `CAP`) and
+`BUSY_MIN` (the mgmt word is at least this while borrowed or shared). Changing this layout bumps `arc_format::OBJECT_LAYOUT`
+(now 3). ⅰ: `x.f.append(<num>)` on a list slot calls the internal `@_ar_list_push_num(slot, bits, tag, %_pfv)` (emitted once
+per module by `coll_helpers`): non-null slot, mgmt word `< BUSY_MIN`, tag equal to the value's kind, `len < cap` and no
+pending error → store and bump `len`; otherwise field 134 `list_push_num_at` as before (growth, `Val` stores, shared lists).
+
 ### Short-circuit Operators
 
 `and` and `or` generate proper LLVM basic-block structure:
