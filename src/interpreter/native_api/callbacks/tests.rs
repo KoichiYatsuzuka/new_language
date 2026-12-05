@@ -1511,8 +1511,9 @@ fn iter_begin_pinned_walks_the_elements_without_pushing_them() {
     assert!(take_error().is_some_and(|e| e.contains("earlier")));
 }
 
-/// 3-1 の ⅲ の ③: 番地の並び（`list[クラス]`）は、留め置きの入口が並びの参照をそのまま写し（`Value` の並びと同じ結果）、今までの入口
-/// （field 87）も要素を積む。数の並びも今までの入口で数を積む（写しの並びを作らない）。
+/// 3-1 の ⅲ の ③・④: 番地の並び（`list[クラス]`）は、留め置きの入口が並びを写さずに共有し（要素の参照の数は変えない）、入口の後で
+/// リストに書くと書く側が並びを写す（共有した並びは変わらない）。今までの入口（field 87）も要素を積む。数の並びも今までの入口で数を
+/// 積む（写しの並びを作らない）。
 #[test]
 fn iter_begin_reads_address_and_numeric_stores() {
     use crate::ast::ListElemKind;
@@ -1544,20 +1545,31 @@ fn iter_begin_reads_address_and_numeric_stores() {
         .collect();
     let data = crate::interpreter::ListData::packed(elems.iter().cloned().map(Value::Instance).collect(), ListElemKind::Obj);
     assert_eq!(data.kind(), ListElemKind::Obj);
-    let lh = push_handle(Value::List(crate::interpreter::ListRef::from_data(data)));
-    // 留め置きの入口: 並びは要素の塊の番地、写しが 1 つずつ生かす
+    let list = crate::interpreter::ListRef::from_data(data);
+    let lh = push_handle(Value::List(list.clone()));
+    // 留め置きの入口: 並びは要素の塊の番地（リストの並びそのもの）。照合のセルは先頭の要素で埋まる
     let mut out = [7i64; 4];
     let it = ar_iter_begin_pinned(lh, out.as_mut_ptr(), desc, &mut cell);
     assert!(it <= -2, "an iterator handle: {it}");
     assert_eq!((out[1], out[3]), (3, PINNED_BASE));
+    assert_ne!(cell, 0, "the first element fills the cell");
+    assert_eq!(out[0], list.borrow().obj_run().map(|r| r.as_ptr() as i64).unwrap(), "the run is shared, not copied");
     // SAFETY: 並びは `iter_drop` まで動かない
     let ptrs = unsafe { std::slice::from_raw_parts(out[0] as *const *mut u64, 3) }.to_vec();
     for (p, e) in ptrs.iter().zip(&elems) {
         assert_eq!(*p, e.block_ptr());
-        assert_eq!(e.strong_count(), 3, "this test, the list and the snapshot");
+        assert_eq!(e.strong_count(), 2, "this test and the (shared) run");
     }
+    // 入口の後でリストに書くと、リストが並びを写す（共有した並びは変わらない・要素は写した並びの分だけ参照が増える）
+    list.borrow_mut().pop();
+    assert_eq!(list.borrow().len(), 2);
+    // SAFETY: 同上
+    let after = unsafe { std::slice::from_raw_parts(out[0] as *const *mut u64, 3) }.to_vec();
+    assert_eq!(after, ptrs, "the shared run is unchanged");
+    assert_eq!((elems[0].strong_count(), elems[2].strong_count()), (3, 2));
     ar_iter_drop(it);
-    assert_eq!(elems[0].strong_count(), 2);
+    assert_eq!((elems[0].strong_count(), elems[2].strong_count()), (2, 1));
+    list.borrow_mut().push(Value::Instance(elems[2].clone()));
     // 今までの入口: 要素を積む
     let mut out2 = [7i64; 2];
     let it2 = ar_iter_begin(lh, out2.as_mut_ptr());

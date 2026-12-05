@@ -18,6 +18,10 @@
 use super::{InstRef, Value};
 pub use crate::ast::ListElemKind;
 
+#[path = "list_data/obj_run.rs"]
+mod obj_run;
+use obj_run::ObjRun;
+
 /// `list` の中身（要素の並び）。
 ///
 /// メンバー:
@@ -46,8 +50,9 @@ enum Store {
     /// `list[int]` の並び
     I64(Vec<i64>),
     /// インスタンスの塊の番地の並び（要素の型がクラス・trait などの `list`・D-5・object_memory_plan.md 3-1 の ⅲ）。`InstRef` は
-    /// `repr(transparent)` なので、中身は塊の番地の並び。クラスは揃えない（trait の `list` は別のクラスが混ざる）
-    Obj(Vec<InstRef>),
+    /// `repr(transparent)` なので、中身は塊の番地の並び。クラスは揃えない（trait の `list` は別のクラスが混ざる）。並びは `for` の
+    /// 入口と共有できる（[`ObjRun`]・3-1 の ⅲ の ④）
+    Obj(ObjRun),
 }
 
 impl Default for Store {
@@ -211,7 +216,7 @@ impl ListData {
             ListElemKind::Val => Store::Val(Vec::with_capacity(n)),
             ListElemKind::F64 => Store::F64(Vec::with_capacity(n)),
             ListElemKind::I64 => Store::I64(Vec::with_capacity(n)),
-            ListElemKind::Obj => Store::Obj(Vec::with_capacity(n)),
+            ListElemKind::Obj => Store::Obj(ObjRun::with_capacity(n)),
         };
         ListData { store }
     }
@@ -283,7 +288,7 @@ impl ListData {
                 _ => unreachable!("every element is an instance (checked above)"),
             })
             .collect();
-        self.store = Store::Obj(refs);
+        self.store = Store::Obj(ObjRun::from_vec(refs));
     }
 
     /// 数・番地の並びを `Value` の並びに広げる（入らない値を書く前・モジュールの頭の説明）。
@@ -295,7 +300,7 @@ impl ListData {
             Store::F64(v) => v.iter().map(|f| Value::Float(*f)).collect(),
             Store::I64(v) => v.iter().map(|n| Value::Int(*n)).collect(),
             // 参照は移す（数を変えない）
-            Store::Obj(v) => std::mem::take(v).into_iter().map(Value::Instance).collect(),
+            Store::Obj(v) => std::mem::replace(v, ObjRun::with_capacity(0)).into_vec().into_iter().map(Value::Instance).collect(),
         };
         self.store = Store::Val(vals);
     }
@@ -441,7 +446,7 @@ impl ListData {
             Store::Val(v) => Store::Val(v[range].to_vec()),
             Store::F64(v) => Store::F64(v[range].to_vec()),
             Store::I64(v) => Store::I64(v[range].to_vec()),
-            Store::Obj(v) => Store::Obj(v[range].to_vec()),
+            Store::Obj(v) => Store::Obj(ObjRun::from_vec(v[range].to_vec())),
         };
         ListData { store }
     }
@@ -452,7 +457,7 @@ impl ListData {
             Store::Val(v) => Store::Val(idx.into_iter().map(|i| v[i].clone()).collect()),
             Store::F64(v) => Store::F64(idx.into_iter().map(|i| v[i]).collect()),
             Store::I64(v) => Store::I64(idx.into_iter().map(|i| v[i]).collect()),
-            Store::Obj(v) => Store::Obj(idx.into_iter().map(|i| v[i].clone()).collect()),
+            Store::Obj(v) => Store::Obj(ObjRun::from_vec(idx.into_iter().map(|i| v[i].clone()).collect())),
         };
         ListData { store }
     }
@@ -479,7 +484,7 @@ impl ListData {
                 v => Err(v),
             },
             Store::Obj(items) => match v {
-                Value::Instance(r) => Ok(Value::Instance(std::mem::replace(&mut items[i], r))),
+                Value::Instance(r) => Ok(Value::Instance(std::mem::replace(&mut items.make_mut()[i], r))),
                 v => Err(v),
             },
         }
@@ -501,7 +506,7 @@ impl ListData {
                 (Some(slot), Value::Int(n)) => Ok(Value::Int(std::mem::replace(slot, n))),
                 (_, v) => Err(v),
             },
-            Store::Obj(items) => match (items.get_mut(i), v) {
+            Store::Obj(items) => match (items.make_mut().get_mut(i), v) {
                 (Some(slot), Value::Instance(r)) => Ok(Value::Instance(std::mem::replace(slot, r))),
                 (_, v) => Err(v),
             },
@@ -542,7 +547,7 @@ impl ListData {
                 v => return Err(v),
             },
             Store::Obj(items) => match v {
-                Value::Instance(r) => items.push(r),
+                Value::Instance(r) => items.make_mut().push(r),
                 v => return Err(v),
             },
         }
@@ -587,7 +592,7 @@ impl ListData {
                 }));
             }
             Store::Obj(items) => {
-                items.splice(range, vals.into_iter().map(|v| match v {
+                items.make_mut().splice(range, vals.into_iter().map(|v| match v {
                     Value::Instance(r) => r,
                     _ => unreachable!("checked by fits"),
                 }));
@@ -601,7 +606,7 @@ impl ListData {
             Store::Val(items) => items.remove(i),
             Store::F64(items) => Value::Float(items.remove(i)),
             Store::I64(items) => Value::Int(items.remove(i)),
-            Store::Obj(items) => Value::Instance(items.remove(i)),
+            Store::Obj(items) => Value::Instance(items.make_mut().remove(i)),
         }
     }
 
@@ -612,7 +617,7 @@ impl ListData {
             Store::Val(items) => items.pop(),
             Store::F64(items) => items.pop().map(Value::Float),
             Store::I64(items) => items.pop().map(Value::Int),
-            Store::Obj(items) => items.pop().map(Value::Instance),
+            Store::Obj(items) => items.make_mut().pop().map(Value::Instance),
         }
     }
 
@@ -662,12 +667,13 @@ impl ListData {
         }
     }
 
-    /// 番地の並びなら、その要素（インスタンスの参照の並び・塊の番地の並び）。ほかの並びは `None`。`for` の入口が要素を写さずに
-    /// 読む道（`native_api` の `iter_begin_pinned`・3-1 の ⅲ の ③）が使う。
+    /// 番地の並びなら、その並びを写さずに共有したもの（要素の参照の数は変えない・この `list` に書くと書く側が並びを写す）。
+    /// 生成コードの `for` の入口（`iter_begin_pinned`・3-1 の ⅲ の ④）が使う。⚠ 共有した並びの要素を値として外へ出さないこと
+    /// （参照の数が並び 1 つ分しか無い・`obj_run.rs` の頭）。
     #[inline]
-    pub fn objs(&self) -> Option<&[InstRef]> {
+    pub fn obj_run(&self) -> Option<std::sync::Arc<Vec<InstRef>>> {
         match &self.store {
-            Store::Obj(items) => Some(items),
+            Store::Obj(items) => Some(items.share()),
             _ => None,
         }
     }

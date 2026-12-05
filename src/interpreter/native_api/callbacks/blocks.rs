@@ -336,21 +336,21 @@ fn begin_pinned(
     let Some(Value::List(l)) = st.arena.get(obj_h as usize) else { return None };
     // 要素を読む間だけ借りる（書いている途中のリスト〔借用中〕は今までの道へ）
     let l = l.try_borrow().ok()?;
-    // ⚠ 先に要素の数だけ確保して積む。`Option` へ集める形（`collect::<Option<Vec<_>>>()`）は個数の見込みが 0 で、伸ばし直しの
-    //   確保が入口の費用の過半だった（k1 の 9%・k2 の 16%）
-    let refs = match l.objs() {
-        // 番地の並び（`list[クラス]`・3-1 の ⅲ の ③）: 要素はもうインスタンスの参照の並び。表と照らして参照を足すだけ
-        Some(objs) => {
-            let mut refs = Vec::with_capacity(objs.len());
-            for rc in objs {
-                if instance_block(rc, desc, cell).is_null() {
-                    return None;
-                }
-                refs.push(rc.clone());
+    let refs = match l.obj_run() {
+        // 番地の並び（`list[クラス]`・3-1 の ⅲ の ④）: 並びを写さずに共有する（この `list` に書く側が並びを写す・`ObjRun`）。
+        // 要素ごとの確かめ（クラスが表のとおりか・書くために借りていないか）は、生成コードが周ごとに塊の語 1・語 0 で行う（外れた周は
+        // 変数の塊の置き場を空にして今までのコールバックの道・`emit_for_next`）。ここでは先頭の要素で照合のセルを埋める
+        // ⚠ 以前（③）は要素ごとに表と照らして参照を足して写し、ループの後で捨てていた（k1 の 15%・k2 の 3 割）
+        Some(run) => {
+            if instance_block(run.first()?, desc, cell).is_null() {
+                return None;
             }
-            refs
+            run
         }
-        None => l.values().and_then(|xs| {
+        // `Value` の並び: 要素がみな表のとおりのインスタンスのときだけ、参照を足して写す。⚠ 先に要素の数だけ確保して積む
+        // （`Option` へ集める形は個数の見込みが 0 で、伸ばし直しの確保が入口の費用の過半だった）
+        None => {
+            let xs = l.values()?;
             let mut refs = Vec::with_capacity(xs.len());
             for v in xs {
                 match v {
@@ -358,8 +358,8 @@ fn begin_pinned(
                     _ => return None,
                 }
             }
-            Some(refs)
-        })?,
+            std::sync::Arc::new(refs)
+        }
     };
     drop(l);
     let first = refs.first()?;
@@ -371,7 +371,7 @@ fn begin_pinned(
     out[2] = payload as i64;
     out[3] = crate::interpreter::native_api::PINNED_BASE + slot as i64;
     let idx = st.iter_table.len();
-    // 並びの番地は `Vec` を表へ移しても変わらない（中身の確保は動かない）
+    // 並びの番地は表へ移しても変わらない（中身の確保は動かない・共有している間は誰も書かない）
     st.iter_table.push(NativeIter::Pinned(refs));
     Some(-((idx as i64) + 2))
 }

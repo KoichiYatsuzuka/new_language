@@ -705,14 +705,18 @@ other calls; each use re-checks `slot == null || *%_pfv != 0` (the per-thread pe
 `x.attr` (read / write target) or as the receiver `x.m(..)` — no bare `x`, no rebinding, not mentioned in nested
 definitions (`pinned::uses_only_members`), and every compiled `C.m` it calls is in `GenCtx::pinned_safe` (methods that
 use `self` the same way, a fixpoint over `self.m2(..)`; methods that are not compiled are fine — the VM copies the
-receiver) — enters through field 130 `iter_begin_pinned` (`stmt.rs::pinned_loop_class`, 4-word `out`). When every
-element matches the table the callback snapshots the elements (`NativeIter::Pinned(Vec<InstRef>)`, `InstRef` is
-`repr(transparent)`, so the run is an array of block addresses) and hands out a **pinned slot**
+receiver) — enters through field 130 `iter_begin_pinned` (`stmt.rs::pinned_loop_class`, 4-word `out`). For an address
+store (`list[C]`, 3-1 ⅲ ④) the callback **shares** the list's run (`ObjRun` = `Arc<Vec<InstRef>>`; a write to the list
+copies the run first, `ObjRun::make_mut`) after checking only the first element (which fills the loop's cell); for a
+`Value` store it snapshots the elements when all match the table. Either way the iterator is
+`NativeIter::Pinned(Arc<Vec<InstRef>>)` (`InstRef` is `repr(transparent)`, so the run is an array of block addresses)
+and the callback hands out a **pinned slot**
 (`native_api/arena_store.rs`: handles `PINNED_BASE + k`, outside the arena `Vec`, never truncated or moved by
 `compact_kept`, slot = number of `Pinned` iterators below it, 64 slots). The slot's value is an unowned
 `Value::Instance` alias; each round the generated code writes the element's block address into the alias's `InstRef`
 (`out[2]`), sets `x` to the slot handle (`out[3]`) and seeds `%_ip_x` with the block (`; @for-block` marker, replaced
-in `finish_block_cache`). Otherwise (`out[2] == 0`) the run is the usual handle run. ⚠ The slot handle must never
+in `finish_block_cache`) — but only if the block's word 1 equals the loop's cell and word 0's write-borrow bit is clear;
+otherwise `%_ip_x` starts empty and the uses refetch through `CB_INST_BLOCK`. Otherwise (`out[2] == 0`) the run is the usual handle run. ⚠ The slot handle must never
 outlive the loop (the alias may dangle afterwards) — that is what the use restriction guarantees. `Arena::get_mut`
 refuses pinned handles (debug assert).
 

@@ -187,7 +187,7 @@ pub(crate) enum NativeIter {
     /// `Pinned` の数（表は積み上げで、上から捨てる）。中身は塊の番地の
     /// 並び（`InstRef` は `repr(transparent)`）で、生成コードが周ごとに読む。`Run` と同じく `iter_next` では進めず、捨てるまで
     /// 書き換えない（番地が動かない）。写しが要素を生かすので、留め置きの欄の参照の数を数えない値が要素を指してよい。
-    Pinned(#[allow(dead_code)] Vec<crate::interpreter::value::InstRef>),
+    Pinned(#[allow(dead_code)] std::sync::Arc<Vec<crate::interpreter::value::InstRef>>),
     /// インタープリタの反復プロトコル: `make_for_iterator` が作ったジェネレータを `gen_next` で進める
     /// （VM の `GetIter` / `ForIter` と同じ。`set`・`bytes`・`enumerate` / `zip`・ジェネレータ・`__iter__` を持つ
     /// インスタンスなど・native_object_access_plan.md 1-3）。⚠ 以前はこれらが「not iterable in native context」だった。

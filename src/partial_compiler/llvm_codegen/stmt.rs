@@ -1509,10 +1509,11 @@ impl<'a> GenCtx<'a> {
         self.ea(&format!("{} = alloca ptr, align 8", fl.rptr_al));
         self.ea(&format!("{} = alloca i64, align 8", fl.rlen_al));
         self.ea(&format!("{} = alloca i64, align 8", fl.ridx_al));
+        let mut pin_cell = String::new();
         let iter_h = match &table {
             Some((desc, _)) => {
-                let cell = self.ic_cell();
-                self.call_cb(CB_ITER_BEGIN_PINNED, &[format!("i64 {ih}"), format!("ptr {out}"), desc.clone(), cell])
+                pin_cell = self.ic_cell();
+                self.call_cb(CB_ITER_BEGIN_PINNED, &[format!("i64 {ih}"), format!("ptr {out}"), desc.clone(), pin_cell.clone()])
             }
             None => self.call_cb(CB_ITER_BEGIN, &[format!("i64 {ih}"), format!("ptr {out}")]),
         };
@@ -1535,7 +1536,7 @@ impl<'a> GenCtx<'a> {
             self.ec(&format!("{sp} = getelementptr inbounds [4 x i64], ptr {out}, i32 0, i32 3"));
             self.ec(&format!("{slot} = load i64, ptr {sp}"));
             self.ec(&format!("store i64 {slot}, ptr {slot_al}"));
-            fl.pinned = Some(PinnedLoop { pay_al, slot_al, class });
+            fl.pinned = Some(PinnedLoop { pay_al, slot_al, class, cell: pin_cell });
         }
         self.ec(&format!("store i64 {len}, ptr {}", fl.rlen_al));
         self.ec(&format!("store i64 0, ptr {}", fl.ridx_al));
@@ -1597,7 +1598,22 @@ impl<'a> GenCtx<'a> {
                 self.ec(&format!("store ptr {bp}, ptr {pay}"));
                 self.ec(&format!("{slot} = load i64, ptr {}", pl.slot_al));
                 self.ec(&format!("store i64 {slot}, ptr {tgt_al}"));
-                self.ec(&format!("{FOR_BLOCK_MARK} {tgt_al} {} {bp}", pl.class));
+                // 要素の確かめ（3-1 の ⅲ の ④・入口は番地の並びを確かめずに共有する）: 塊の語 1（クラスの記述）が照合のセルと同じで、
+                // 語 0 の「書くために借りている」bit（63）が立っていなければ、変数の塊の置き場をこの塊で始める。外れたら空で始める
+                // （使う所が `CB_INST_BLOCK` で取り直し、表と合わなければ今までのコールバックの道）
+                let (w1p, w1, cv, ok1, w0, ok0, ok, chk) = (
+                    self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg(),
+                    self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg(),
+                );
+                self.ec(&format!("{w1p} = getelementptr inbounds i64, ptr {bp}, i64 1"));
+                self.ec(&format!("{w1} = load i64, ptr {w1p}, align 8"));
+                self.ec(&format!("{cv} = load i64, {}, align 8", pl.cell));
+                self.ec(&format!("{ok1} = icmp eq i64 {w1}, {cv}"));
+                self.ec(&format!("{w0} = load i64, ptr {bp}, align 8"));
+                self.ec(&format!("{ok0} = icmp sge i64 {w0}, 0"));
+                self.ec(&format!("{ok} = and i1 {ok1}, {ok0}"));
+                self.ec(&format!("{chk} = select i1 {ok}, ptr {bp}, ptr null"));
+                self.ec(&format!("{FOR_BLOCK_MARK} {tgt_al} {} {chk}", pl.class));
                 self.br(&b_body);
                 self.start_block(&b_plain);
                 self.ec(&format!("store i64 {h}, ptr {tgt_al}"));
@@ -2229,4 +2245,6 @@ struct PinnedLoop {
     pay_al: String,
     slot_al: String,
     class: String,
+    /// 入口のコールバックへ渡した照合のセル（`ptr @_icN`）。周ごとに要素の塊の語 1 と比べる（3-1 の ⅲ の ④）
+    cell: String,
 }

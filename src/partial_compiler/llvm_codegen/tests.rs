@@ -2723,7 +2723,13 @@ fn via_vm(mut ps: list[P]) -> float:
     assert!(lines[to_ptr + 1].trim_start().starts_with(&format!("store ptr {bp}, ptr %_r")), "the slot's value points at the element:\n{walk}");
     let var_store = lines[to_ptr..].iter().position(|l| l.trim_start().starts_with("store i64 ") && l.ends_with(", ptr %_al_p")).unwrap() + to_ptr;
     assert_eq!(lines[var_store + 1].trim(), "store ptr null, ptr %_ip_p", "{walk}");
-    assert_eq!(lines[var_store + 2].trim(), format!("store ptr {bp}, ptr %_ip_p"), "{walk}");
+    // 周ごとに塊の語 1（クラスの記述）を照合のセルと比べ、語 0 の借用の bit を見て、合えば塊・外れたら空で始める（3-1 の ⅲ の ④）
+    assert!(lines[var_store + 2].ends_with(&format!(" = getelementptr inbounds i64, ptr {bp}, i64 1")), "{walk}");
+    let sel = lines[var_store..].iter().position(|l| l.contains("select i1 ") && l.ends_with(&format!("ptr {bp}, ptr null"))).unwrap() + var_store;
+    let chk = lines[sel].trim_start().split(' ').next().unwrap();
+    assert_eq!(lines[sel + 1].trim(), format!("store ptr {chk}, ptr %_ip_p"), "{walk}");
+    assert!(lines[var_store..sel].iter().any(|l| l.contains("= icmp sge i64 ") && l.ends_with(", 0")), "the borrow bit is checked:
+{walk}");
     // 留め置きの道に入れなかったループ（置き場が空）は並びのハンドルを変数へ
     assert!(lines.iter().filter(|l| l.trim_start().starts_with("store i64 %_r") && l.ends_with(", ptr %_al_p")).count() >= 2, "{walk}");
     assert!(!ir.contains(super::stmt::FOR_BLOCK_MARK), "no marker is left");
