@@ -183,7 +183,8 @@ impl<'a> GenCtx<'a> {
             }
             Stmt::Return(Some(expr), _) => {
                 self.escape_sites += 1;
-                let (v, vt) = self.gen_expr(expr);
+                // `$len` の変種（len_variant.rs）は `len(expr)` を返す
+                let (v, vt) = if self.len_ret { (self.gen_len_of(expr), Ty::Int) } else { self.gen_expr(expr) };
                 if self.typed_mode {
                     // ループの中の `return`: 囲む `for` のイテレータを全部捨てる（11-1）
                     self.drop_iters_from(0);

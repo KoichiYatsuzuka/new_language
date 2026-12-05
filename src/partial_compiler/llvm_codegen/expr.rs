@@ -11,6 +11,7 @@ mod builtins;
 mod fields;
 mod calls;
 mod methods;
+mod len_of;
 
 pub(super) use self::fields::*;
 pub(super) use self::calls::*;

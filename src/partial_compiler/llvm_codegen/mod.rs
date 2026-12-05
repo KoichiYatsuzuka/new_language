@@ -1010,6 +1010,15 @@ struct BlockCtx {
     list_al: Option<String>,
 }
 
+/// `str` の欄が空だったときに、欄の値を読む前に取ったアリーナの保存点（`GenCtx::slot_miss_save`・object_memory_plan.md 3-1 の ⅴ の ⑤）。
+///
+/// - `save`（`String`）: 保存点のレジスタ（欄があった道では 0・使うのは欄が空だった道だけ）
+/// - `pushes`（`usize`）: 読み（`CB_GET_ATTR_IC`）で数えた積む箇所の数。保存点まで巻き戻したら数えなかったことにする
+struct SlotMiss {
+    save: String,
+    pushes: usize,
+}
+
 /// 組み立て中の直接呼び出しの、アリーナの保存点（`GenCtx::pending_save`・native_object_access_plan.md 1-15・
 /// copy_alloc_speed_plan.md 7-12）。
 #[derive(Clone)]
@@ -1083,6 +1092,12 @@ struct GenCtx<'a> {
     /// （native_object_access_plan.md 1-15・[`CallSave`]）。呼び出しの後でここまで巻き戻し、複製を呼び出しごとに捨てる。
     /// 入れ子の呼び出しは [`Self::take_call_save`] / [`Self::finish_call_save`] で積む。
     pending_save: Option<CallSave>,
+    /// `str` の欄の読み（[`Self::emit_ref_slot_addr`]）で、欄が空だったら読む前に保存点を取るか（`Some`）と、取った保存点
+    /// （`Some(Some(..))`・[`SlotMiss`]）。`len(..)` を文字列を作らずに数える道が立てる（object_memory_plan.md 3-1 の ⅴ の ⑤・
+    /// `expr/len_of.rs`）。
+    slot_miss_save: Option<Option<SlotMiss>>,
+    /// 今の関数が `$len` の変種（`len_variant.rs`）で、`return e` が `len(e)` を `int` で返すか。
+    len_ret: bool,
     /// 今の関数で、アリーナへ値を積みうる箇所（ハンドルを返すコールバック・`float` を返す直接呼び出し）を出した数
     /// （native_object_access_plan.md 9-1）。ループの本体の前後で比べ、増えたループだけを周ごとに巻き戻す。
     push_sites: usize,
@@ -2113,6 +2128,9 @@ pub fn generate_llvm_module(
     }
 
     if eligible.is_empty() { return None; }
+    // `len(f(..))` と書かれた `str` を返す関数の `$len` の変種（object_memory_plan.md 3-1 の ⅴ の ⑤）
+    let len_fns = len_variant::len_variants(&eligible, &lifted_calls);
+    eligible.extend(len_fns);
 
     // Collect typed field information for all classes in the module.
     // class_fields_ord: declaration-order Vec (used for _fast ABI signatures)
@@ -2194,7 +2212,7 @@ pub fn generate_llvm_module(
 
     // fast_fns: symbols that will get a _fast variant (have at least one flattened class param).
     let fast_fns: HashSet<String> = eligible.iter()
-        .filter(|f| !f.is_gen && fn_sigs[&f.symbol].fast_flat.iter().any(Option::is_some))
+        .filter(|f| !f.is_gen && !len_variant::is_len_variant(&f.symbol) && fn_sigs[&f.symbol].fast_flat.iter().any(Option::is_some))
         .map(|f| f.symbol.clone())
         .collect();
 
@@ -2205,6 +2223,7 @@ pub fn generate_llvm_module(
     // 関数を外して作り直す（呼ぶ側が無い `@X_blk` を呼ばないように）。外すと呼ぶ側の速い道が消えるだけで、積む箇所の
     // 数は変わらない（遅い道は今までの呼び出しそのもの）ので、`pushing` の不動点とぶつからない。
     let blk_sigs: HashMap<String, BlkSig> = eligible.iter()
+        .filter(|f| !len_variant::is_len_variant(&f.symbol))
         .filter_map(|f| blk_sig_of(f, &raw_classes).map(|s| (f.symbol.clone(), s)))
         .collect();
     let mut blk_ok: HashSet<String> = blk_sigs.keys().cloned().collect();
@@ -2313,6 +2332,7 @@ pub fn generate_llvm_module(
         .filter(|f| {
             f.class_name.is_none()
                 && !f.is_gen
+                && !len_variant::is_len_variant(&f.symbol)
                 && matches!(ann_ty(f.return_type), Ty::Int | Ty::Float)
                 && f.params.iter().all(|p| {
                     !p.mutable && matches!(ann_ty(p.type_ann.as_deref()), Ty::Int | Ty::Float)
@@ -2400,6 +2420,7 @@ pub fn generate_llvm_module(
     module.push_str(&header);
     module.push_str(&ctx.str_globals);
     module.push_str(&ctx.fn_defs);
+    module.push_str(&len_variant::len_helpers(&ctx.fn_defs));
 
     let exports: Vec<FnExport> = eligible.iter()
         .filter(|f| !f.internal)
@@ -2415,6 +2436,7 @@ pub fn generate_llvm_module(
 mod call_args;
 mod context;
 mod lift;
+mod len_variant;
 mod pinned;
 mod num;
 mod expr;

@@ -79,6 +79,16 @@ struct TextHead {
 
 const HEAD_BYTES: usize = std::mem::size_of::<TextHead>();
 
+/// 生成コード（ネイティブ codegen の `@_ar_text_len`）が `str` の欄（`SharedText` の番地）から文字数を数えるための並び
+/// （object_memory_plan.md 3-1 の ⅴ の ⑤）: 箱の番地の位置・長さの位置（どちらも `SharedText` の先頭から）と、箱の先頭から中身までの
+/// 位置。⚠ 並びを変えたら、古い `.arc` は作り直すこと（数を埋め込んでいる）。
+#[allow(dead_code)] // VS Code 拡張の解析器（`crates/arrow-frontend`）はネイティブ codegen を持たない
+pub(crate) const TEXT_HEAD_OFFSET: usize = std::mem::offset_of!(SharedText, head);
+#[allow(dead_code)]
+pub(crate) const TEXT_LEN_OFFSET: usize = std::mem::offset_of!(SharedText, len);
+#[allow(dead_code)]
+pub(crate) const TEXT_DATA_OFFSET: usize = HEAD_BYTES;
+
 /// 中身の長さの上限。64 ビットでは u32 に収まる長さ（4 GiB 未満）、32 ビット（wasm）では箱の大きさが溢れない長さ。
 const MAX_CAPACITY: usize = if usize::BITS == 64 { u32::MAX as usize } else { (1 << 30) - 1 };
 

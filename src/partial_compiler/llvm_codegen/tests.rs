@@ -541,7 +541,7 @@ class C:
 fn total(let cs: list[C]) -> int:
     mut s = 0
     for c in cs:
-        s += len(c.tag)
+        s += len(c.tag.upper())
     return s
 
 fn keep(let cs: list[C]) -> str:
@@ -600,7 +600,7 @@ fn count(let cs: list[C]) -> int:
 fn total(let cs: list[C]) -> int:
     mut s = 0
     for c in cs:
-        s += len(c.tag)
+        s += len(c.tag.upper())
     return s
 
 fn doubled(let xs: list[str]) -> list[str]:
@@ -2983,7 +2983,8 @@ class T:
 fn loop_labels(mut ts: list[T]) -> int:
     mut n = 0
     for t in ts:
-        n += len(t.label())
+        let s = t.label()
+        n += len(s)
     return n
 
 fn loop_sizes(mut ts: list[T]) -> int:
@@ -3063,12 +3064,75 @@ fn loop_labels(mut ts: list[T]) -> int:
             .unwrap_or_else(|| panic!("{m} is called through _pre:\n{body}"))
             .to_string()
     };
-    // `let self`: 写したかを確かめる `select` の結果を渡す
-    let label = call_of("label");
+    // `let self`: 写したかを確かめる `select` の結果を渡す（`len(t.label())` は `$len` の変種・3-1 の ⅴ の ⑤）
+    let label = call_of("label$len");
     assert!(!label.contains("ptr null"), "{label}\n{body}");
     let arg = label.rsplit("ptr ").next().unwrap().trim_end_matches(')').to_string();
     assert!(body.contains(&format!("{arg} = select i1 ")), "{arg} is a select:\n{body}");
     // `mut self`: 写さないので塊をそのまま
     let rename = call_of("rename");
     assert!(!rename.contains("ptr null"), "{rename}\n{body}");
+}
+
+/// `len(..)` を文字列を作らずに数える（object_memory_plan.md 3-1 の ⅴ の ⑤）: `str` を返すメソッドを `len(x.m())` と呼ぶと `$len` の変種を
+/// 呼び、変種と `len(連結)` は部分の文字数を足す（`@_ar_text_len` / `@_ar_int_len`）。連結のコールバックを呼ばず、ループは周ごとに巻き戻さない。
+/// 変種は `.arc` の公開の表にも VM との境界（`_tl`）にも出さない。数えられない部分（`float`）があれば今までどおり作って数える。
+#[test]
+fn len_counts_text_without_building_it() {
+    let src = "class Tag:
+    mut name: str
+    mut n: int
+    mut r: float
+
+    fn label(let self) -> str:
+        return self.name + \"#\" + str(self.n)
+
+    fn label_float(let self) -> str:
+        return self.name + str(self.r)
+
+fn loop_lens(mut ts: list[Tag]) -> int:
+    mut total = 0
+    for t in ts:
+        total += len(t.label())
+    return total
+
+fn direct(let t: Tag, let k: int) -> int:
+    return len(t.name + \"-\" + str(k)) + len(t.name)
+
+fn floats(let t: Tag) -> int:
+    return len(t.label_float())
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, exports) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("define internal i64 @{f}(")).unwrap_or_else(|| panic!("{f} is defined:
+{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("
+")
+    };
+    let uses = |body: &str, n: usize| {
+        body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
+    };
+    let concat = |body: &str| uses(body, super::CB_STR_CONCAT) + uses(body, super::CB_STR_CONCAT_AT);
+    // 変種は部分の文字数を足す
+    let label = body_of("Tag__label$len_pre");
+    assert_eq!(concat(&label), 0, "{label}");
+    assert!(label.contains("call i64 @_ar_text_len(") && label.contains("call i64 @_ar_int_len("), "{label}");
+    // ループは変種を呼び、連結を出さない（`CB_LEN` はガードが外れた道の名前による呼び出しの後だけ）
+    let lp = body_of("loop_lens_impl");
+    assert!(lp.contains("call i64 @Tag__label$len_pre("), "{lp}");
+    assert_eq!((concat(&lp), uses(&lp, super::CB_LEN), uses(&lp, super::CB_CALL_METHOD_IC)), (0, 1, 1), "{lp}");
+    // `len(連結)` と `len(欄)`: 連結を作らない（欄が空のときだけ `CB_LEN`）
+    let direct = body_of("direct_impl");
+    assert_eq!((concat(&direct), uses(&direct, super::CB_LEN)), (0, 2), "{direct}");
+    // `float` の部分は作って数える
+    let fl = body_of("Tag__label_float$len_pre");
+    assert_eq!((concat(&fl), uses(&fl, super::CB_LEN)), (1, 1), "{fl}");
+    // 助けの関数は 1 つずつ・変種は境界にも公開の表にも無い
+    assert_eq!((ir.matches("define internal i64 @_ar_text_len(").count(), ir.matches("define internal i64 @_ar_int_len(").count()), (1, 1));
+    assert!(!ir.contains("$len_tl("), "{ir}");
+    assert!(exports.iter().all(|e| !e.name.contains('$')), "exports: {:?}", exports.iter().map(|e| &e.name).collect::<Vec<_>>());
 }

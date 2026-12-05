@@ -45,6 +45,8 @@ impl<'a> GenCtx<'a> {
         self.preread_fields.clear();
         self.fn_param_trampolines.clear();
         self.in_init = name.ends_with("____init__");
+        // `$len` の変種（len_variant.rs）: `return e` は `len(e)` を返す
+        self.len_ret = len_variant::is_len_variant(name);
         self.ret_counts = (0, 0);
         self.current_fn_ret = ret_ty;
         // この関数の `_impl` がアリーナへ積むかを数え始める（入口の先読みを含む・9-2）
@@ -306,11 +308,16 @@ impl<'a> GenCtx<'a> {
             _ => wrapper.push_str("  %_res = add i64 %_raw, 0\n"),
         }
         wrapper.push_str("  ret i64 %_res\n}\n");
-        self.fn_defs.push_str(&wrapper);
+        // `$len` の変種（len_variant.rs）は生成コードからしか呼ばない（VM との境界の入口は要らない）
+        if !len_variant::is_len_variant(name) {
+            self.fn_defs.push_str(&wrapper);
+        }
 
         // Emit _fast variant if there were pre-reads (class params with typed fields).
         //
-        if has_preread {
+        // `$len` の変種は `_fast` を作らない（呼ぶ側の `fast_fns` に入れていない）
+        self.len_ret = false;
+        if has_preread && !len_variant::is_len_variant(name) {
             self.emit_fn_fast(name, params, ret_ty, body);
         }
 

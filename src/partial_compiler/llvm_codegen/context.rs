@@ -36,6 +36,8 @@ impl<'a> GenCtx<'a> {
             str_ctr:         0,
             ic_ctr:          0,
             pending_save:    None,
+            slot_miss_save:  None,
+            len_ret:         false,
             push_sites:      0,
             pushing_fns:     HashSet::new(),
             fn_pushes:       HashSet::new(),
@@ -500,6 +502,8 @@ impl<'a> GenCtx<'a> {
 
     /// 直接呼び出しのシンボル（`{クラス}__{メソッド}` か関数名）から、関数・メソッドの名前を取り出す。
     pub(super) fn callee_fn_name<'s>(&self, sym: &'s str) -> &'s str {
+        // `$len` の変種（`len_variant.rs`）は元の関数の名前で引く（本体は同じ）
+        let sym = sym.strip_suffix(len_variant::LEN_SUFFIX).unwrap_or(sym);
         match sym.split_once("__") {
             Some((class, method)) if self.all_class_fields.contains_key(class) => method,
             _ => sym,
@@ -1376,7 +1380,12 @@ impl<'a> GenCtx<'a> {
         self.br(&bdone);
 
         self.start_block(&bslow);
+        // 欄が空だったら読む前に保存点を取る（`slot_miss_save` を立てた呼ぶ側が、読んだ値を使い終えたら巻き戻す・3-1 の ⅴ の ⑤）
+        let want_save = matches!(self.slot_miss_save, Some(None));
+        let save = want_save.then(|| self.call_cb(CB_ARENA_SAVE, &[]));
+        let pushes = self.push_sites;
         let (vh, _) = self.emit_attr_read(h, attr, None);
+        let read_pushes = self.push_sites - pushes;
         let bslow_end = self.cur_blk.clone();
         self.br(&bdone);
 
@@ -1385,6 +1394,11 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{a} = phi ptr [ {fp}, %{bfast} ], [ null, %{bslow_end} ]"));
         let hh = self.fresh_reg();
         self.ec(&format!("{hh} = phi i64 [ 0, %{bfast} ], [ {vh}, %{bslow_end} ]"));
+        if let Some(save) = save {
+            let sp = self.fresh_reg();
+            self.ec(&format!("{sp} = phi i64 [ 0, %{bfast} ], [ {save}, %{bslow_end} ]"));
+            self.slot_miss_save = Some(Some(SlotMiss { save: sp, pushes: read_pushes }));
+        }
         (a, hh)
     }
 

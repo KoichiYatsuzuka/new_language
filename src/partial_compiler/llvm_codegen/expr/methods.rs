@@ -353,7 +353,7 @@ impl<'a> GenCtx<'a> {
     /// `CB_METHOD_GUARD`（セルを埋める）で決める。戻り値はその塊（空でありうる・`b_direct` で呼ばれる側へ渡す）。
     /// ⚠ 以前は呼ぶたびに `CB_METHOD_GUARD` を呼んでいた（コンパイル済みの k2 の 25%）。
     #[allow(clippy::too_many_arguments)]
-    fn emit_method_guard(&mut self, sym: &str, cls: &str, oh: &str, need_mut: bool, b_direct: &str, b_name: &str) -> Option<String> {
+    pub(super) fn emit_method_guard(&mut self, sym: &str, cls: &str, oh: &str, need_mut: bool, b_direct: &str, b_name: &str) -> Option<String> {
         use crate::interpreter::value::block;
         let cell = self.ic_cell();
         let inline = !self.typed_mode

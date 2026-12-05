@@ -773,6 +773,26 @@ A `for` over such a `list` slot enters by address too (3-1 ⅴ ②, `emit_for_be
 (field 130's pinned entry; when it cannot pin it takes 139's path) and field 139 `iter_begin_at` (field 87). Unpacking `for`s
 and comprehensions still read the field.
 
+**`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
+`gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
+- a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is
+  `emit_concat_call`) also yields a `PartLen` per part: literal → char count at compile time, `str(n)` / `format(n)` of a raw
+  `int` → `@_ar_int_len` (sign + digits; `i64::MIN` via the unsigned negation), a `str` slot → `@_ar_text_len` (bytes that are
+  not `10xxxxxx` in the `SharedText`; offsets `shared_text::TEXT_HEAD_OFFSET` / `TEXT_LEN_OFFSET` / `TEXT_DATA_OFFSET` from
+  `offset_of!`, baked into the `.arc`). Any other part (`float`, a handle, an f-string) → the old concat + `CB_LEN`.
+- `len(x.f)` of a `str` slot → `@_ar_text_len`.
+- `len(f(..))` / `len(x.m(..))` (positional args only, not lifted) where the callee has a `$len` variant → call the variant.
+  `len_variants` makes `{symbol}$len` (internal, `return_type: "int"`) for every non-gen, non-internal function returning
+  `str` whose name appears as `len(<call>)` in some eligible body, that lifts no nested `fn`, ends in `return <expr>` and has no
+  bare `return`. `emit_fn` sets `len_ret`, and `return e` becomes `gen_len_of(e)`. No `_tl` wrapper, `_fast`, `_blk` or typed
+  variant; not exported. `callee_fn_name` strips `$len` (the runtime read-only lookup uses the real name). A guarded receiver
+  goes through `emit_guarded_len_call`: guard → variant, miss → by-name call + `CB_LEN` inside a fallback region.
+A `str` slot that misses (null block / init bit unset) is read with `CB_GET_ATTR_IC` as before; for `len` the read is preceded
+by `CB_ARENA_SAVE` (`GenCtx::slot_miss_save` → `SlotMiss`, a phi that is 0 on the hit path), and after `CB_LEN` of the read
+value the miss path compacts back to it and un-counts the read's push sites, so a `$len` variant stays non-pushing. Slot parts
+are counted from the last to the first (each compaction drops only its own and later reads). Checked with an exe forcing every
+slot read and every `$len` guard down the miss path (`gate/ffi/len_concat_native.ar` unchanged).
+
 ### Short-circuit Operators
 
 `and` and `or` generate proper LLVM basic-block structure:
