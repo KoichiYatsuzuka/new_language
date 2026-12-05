@@ -13,31 +13,11 @@ class Point:
         return sqrt(self.x ** 2 + self.y ** 2)
 ```
 
-`Stmt::ClassDef { name, template_params, bases, decorators, body }`
-
-**パース**: `['@' decorator]* 'class' ident ['[' template_params ']'] ['(' bases ')'] ':' class_body`
-
-Arrow のクラスは**クラス継承をサポートしません**。  
-代わりに trait を使います。
-
-### クラスの実行時表現
-
-クラス定義を実行すると `ClassValue` が生成されます:
-
-```rust
-pub struct ClassValue {
-    pub name:       String,
-    pub class_id:   u32,          // 宣言時に alloc_class_id() で発行した一意 ID
-    pub is_exception: bool,       // 組み込みの例外クラス（make_error_class 経由）なら true
-    pub field_index: HashMap<String, usize>,  // フィールド名 → Vec インデックス
-    pub field_count: usize,       // フィールドスロット総数
-    // ... methods, field_defaults, class_vars, static_vars 等
-}
-```
-
-`class_id` はインスタンスの `InstanceData.class_id` にコピーされ、コンパイル済みコードからの  
-型判定・フィールド GEP（オフセット計算）に使用されます。  
-詳細なメモリレイアウトは [02_variables.md](02_variables.md) の「インスタンスのメモリ表現」を参照してください。
+- **クラスは継承できません。** 継承できるのは trait だけです（`class Foo(TraitA, TraitB):`・下の「trait」）。
+- `class` はモジュールの最上位にだけ書けます（関数やブロックの中は `ParseError`）。
+- メンバー（フィールド・メソッド）はクラスの本体の宣言で決まり、後から足せません。存在しないメンバーは静的な誤り `NoSuchMember` です。
+- `__eq__` を持たないクラスどうしの `==` は、フィールドの中身で比べます（下の「演算子メソッドの手順」）。
+- メソッドの本体は次の行から書きます（`fn f(self) -> int: return 1` のような 1 行の本体は `ParseError`）。
 
 ---
 
@@ -45,20 +25,23 @@ pub struct ClassValue {
 
 ```ar
 class Config:
-    mut timeout: int         # 可変インスタンスフィールド
-    let name: str            # 不変インスタンスフィールド
-    const DEFAULT_PORT = 8080  # クラス変数 (全インスタンス共有)
-    static mut call_count = 0  # 静的可変クラス変数
+    mut timeout: int                  # 可変のインスタンスのフィールド
+    let name: str                     # 不変のインスタンスのフィールド
+    const DEFAULT_PORT: int = 8080    # クラスの定数（全インスタンスで共有）
+    static mut call_count: int = 0    # クラスの可変の変数（全インスタンスで共有）
+
+let c = Config(30, "main")            # mut / let のフィールドが自動の __init__ の引数になる
+Config.call_count += 1
 ```
 
-`Stmt::Field { name, kind: FieldKind, type_ann, default, access }`
+**どのフィールドも型注釈が必須**です（無ければ `ParseError`）。
 
-| フィールド種別 | キーワード | 意味 |
-|---|---|---|
-| `FieldKind::Mut` | `mut` | 可変インスタンス変数。`__init__` 後も再代入可能 |
-| `FieldKind::Let` | `let` | 不変インスタンス変数。`__init__` 内でのみ代入可能。**中身も書き換えられない**（下の「`let` フィールドの中身」） |
-| `FieldKind::Const` | `const` | クラス変数。全インスタンスで共有。代入不可（静的エラー `AssignToConst`） |
-| `FieldKind::StaticMut` | `static mut` | 可変クラス変数。全インスタンスで共有 |
+| キーワード | 意味 |
+|---|---|
+| `mut` | 可変のインスタンスのフィールド。`__init__` の後も代入できる |
+| `let` | 不変のインスタンスのフィールド。`__init__` の中でだけ代入できる。**中身も書き換えられない**（下の「`let` フィールドの中身」） |
+| `const` | クラスの定数。全インスタンスで共有。代入できない（静的エラー `AssignToConst`） |
+| `static mut` | クラスの可変の変数。全インスタンスで共有。クラスからもインスタンスからも読み書きできる |
 
 **`let` フィールドの中身**も不変（embedded_let_plan.md D-1・2026-12-03）: 根の変数が `mut` でも、`let` フィールドの先の
 代入（`p.a.x = ..`・`p.items[0] = ..`・複合代入）と書き換えるメソッド（`p.items.append(..)`・`mut self` のメソッド
@@ -82,10 +65,10 @@ class Config:
 - 読む・写しを作る（`mut copy = Counter.NAMES` の後の `copy.append(..)`）・`let` の仮引数に渡すのは通る
 - `static mut` はどの経路でも代入でき、中身も書き換えられる（`Counter.items.append(..)`）
 
-**初期値ルール**:
-- `const` フィールド → 初期値必須
-- `mut`/`let` フィールド → 初期値禁止 (静的型エラー `FieldDefaultNotAllowed`)。  
-  初期値が必要な場合は `__init__` で設定するか、デフォルト `__init__` に引数デフォルト値を渡します。
+**初期値の規則**:
+- `const` のフィールド → 初期値が必須。`static mut` → 初期値を書ける
+- `mut` / `let` のフィールド → 初期値は書けない（静的エラー `FieldDefaultNotAllowed`）。`__init__` で入れます
+- フィールドの型に自分のクラスをそのまま書くことはできません（`SelfReferentialField`）。`Option[Node]` / `list[Node]` は書けます
 
 **メンバーは裸の名前では読めない**（`implementation_plans/name_scope_plan.md` の 1-3）。フィールド・`const`・`static mut`・
 メソッドは変数ではないので、メソッドの中でもクラスの本体でも `self.x`（インスタンスのメンバー）か `C.K`（`const` /
@@ -147,59 +130,63 @@ let v = Vec3(1.0, 2.0, 3.0)
 
 ## アクセス制御
 
-クラス本体は `public:` / `private:` / `protected:` セクションで区切られます。  
-セクション宣言がない場合のデフォルトは `public`。
+クラス・trait の本体を `public:` / `private:` / `protected:` の**区切り**で分けます。区切りはメンバーと同じ字下げの行に書き、
+次の区切りまで続きます。区切りが無ければ `public` です。
 
 ```ar
 class BankAccount:
-    public:
-        let owner: str
-        fn deposit(mut self, let amount: float) -> None:
-            self.balance += amount
+    let owner: str
+    fn deposit(mut self, amount: float) -> None:
+        self.balance += amount
 
     private:
-        mut balance: float = 0.0
-        fn _validate(self) -> bool:
-            return self.balance >= 0.0
+    mut balance: float
+    fn _validate(self) -> bool:
+        return self.balance >= 0.0
 
-    protected:
-        fn _internal_transfer(mut self, let amount: float) -> None:
-            self.balance -= amount
+mut a = BankAccount("ada", 1.0)
+a.deposit(2.0)
+# a.balance           # 静的エラー: 'balance' is private and cannot be accessed outside
 ```
 
-| アクセス修飾子 | 参照可能な場所 |
-|---|---|
-| `public` (デフォルト) | どこからでも |
-| `private` | 同じクラスのメソッド内のみ |
-| `protected` | 同じクラスまたは継承した trait を実装したクラス |
+| 区切り | 読み書き・呼び出しができる場所 | 書ける場所 |
+|---|---|---|
+| `public`（既定） | どこからでも | クラス・trait |
+| `private` | そのクラスのメソッドの中だけ（trait に書いたものは、その trait を実装したクラスのメソッドの中） | クラス・trait |
+| `protected` | その trait を実装したクラスのメソッドの中 | **trait だけ**（クラスに書くと `ParseError`） |
 
-**検査**: 書いたアクセス（`obj.x`・`obj.m()`）は型検査が確かめます（違反は静的な誤り）。実行時に見るのは、名前を文字列で
-渡す `getattr` / `hasattr` / `setattr` だけです。今走っている関数のクラスの文脈（メソッドは受け手のクラス、メソッドの中で
-定義した関数は定義したときのクラス、静的メソッドはクラス経由で呼んだクラス）と `field_access`/`method_access` マップを照合し、
-違反は `AccessError` を送出します。
+- ⚠ 区切りの後のメンバーはすべてその区切りに入ります（メソッドも）。`private:` の後に公開したいメソッドを書くときは、もう一度 `public:` を書きます。
+- ⚠ 今は trait の `protected` のメンバーを、実装したクラスの外からも読めてしまいます（[open_bugs.md](../../implementation_plans/open_bugs.md) の #48）。
+- **検査**: 書いたアクセス（`obj.x`・`obj.m()`）は型検査が確かめます（違反は静的な誤り `PrivateAccessError` / `ProtectedAccessError`）。
+  実行時に見るのは、名前を文字列で渡す `getattr` / `hasattr` / `setattr` だけです（違反は `AccessError`）。
 
 ---
 
 ## trait 定義
 
-```ar
-trait Printable:
-    fn print(self) -> None: ...   # 抽象メソッド
+trait は、インスタンスを作れない抽象型です。クラスは trait だけを継承できます（複数可）。
 
+```ar
 trait Comparable:
-    fn compare(self, let other: Self) -> int: ...   # 抽象メソッド
-    
-    fn less_than(self, let other: Self) -> bool:  # デフォルト実装
+    fn compare(self, other: Self) -> int:
+        ...                                   # 本体が `...` のメソッドは実装の義務（仮想メソッド）
+
+    fn less_than(self, other: Self) -> bool:  # 既定の実装
         return self.compare(other) < 0
+
+trait Named:
+    mut name: str                             # trait はフィールドも持てる
 ```
 
-`Stmt::TraitDef { name, template_params, body }`
-
-**特徴**:
-- `...` (Ellipsis) ボディが抽象メソッド (`is_abstract: true`)
-- デフォルト実装を持つメソッドも定義可能
-- 全メソッドに戻り値型アノテーションが必須 (パースエラー)
-- 全非仮想メソッドのパラメータに型アノテーションが必須
+- 本体が `...` のメソッドは、実装するクラスが必ず定義します（無ければ `ParseError: class .. must override virtual method ..`）。
+  シグネチャが合わなければ `TraitConformanceFailed` です。
+- 既定の実装を持つメソッドは、クラスがそのまま受け継ぎます（上書きもできます）。2 つの trait が同じ名前の既定の実装を持つときは、
+  クラスで上書きしなければなりません（`ParseError`）。
+- 本体が `...` のメソッドは trait にだけ書けます（クラスに書くと `VirtualMethodInClass`）。
+- trait のフィールドは、実装するクラスのフィールドになります（自動の `__init__` の引数にも、trait のフィールドが先に並ぶ）。
+  クラスが trait のフィールドを同じ名前で宣言し直すことはできません（`ParseError`）。
+- 2 つの trait が同じ名前のフィールドを持つと、両方を実装するクラスは定義できません（⚠ 誤りの文面は `obj::Trait.field` を
+  案内しますが、通りません・open_bugs.md の #43）。
 
 ### trait の実装
 
@@ -207,26 +194,28 @@ trait Comparable:
 class Temperature(Comparable):
     let value: float
 
-    fn compare(self, let other: Self) -> int:
+    fn compare(self, other: Self) -> int:
         if self.value < other.value:
-            block_return -1
+            return -1
         elif self.value > other.value:
-            block_return 1
-        else:
-            block_return 0
+            return 1
+        return 0
+
+print(Temperature(1.0).less_than(Temperature(2.0)))   # True（既定の実装）
 ```
 
-`class ClassName(Trait1, Trait2):` の構文で実装します。  
-`bases` に trait 名が列挙されます。
+trait のフィールドは `self.name` で読み書きします。どの trait のものかを明示するときは `self::Named.name` と書けます
+（[03_expressions.md](03_expressions.md) の「トレイト修飾アクセス」）。`except` で捕まえる利用者の例外クラスは、
+組み込みの `Error` trait を実装します（[07_exceptions.md](07_exceptions.md)）。
 
 ### Self 型
 
-trait メソッド内の `Self` は、そのメソッドを実装したクラスの型を表します。
+trait のメソッドの中の `Self` は、そのメソッドを実装したクラスの型を表します。
 
 ```ar
 trait Builder:
-    fn set_name(mut self, let name: str) -> Self: ...
-    fn build(self) -> Self: ...
+    fn set_name(mut self, name: str) -> Self:
+        ...
 ```
 
 ---
@@ -248,8 +237,6 @@ protocol Resizable:
     fn resize(self, factor: float) -> None:
         ...
 ```
-
-`Stmt::ProtocolDef { name, template_params, body }`
 
 **パース**: `'protocol' ident ['[' type_params ']'] ':' class_body`（型引数は「総称の protocol」の節）
 
@@ -333,11 +320,10 @@ let d: Drawable = c   # 適合検査: Circle が Drawable を満たすか確認
 ```ar
 class Dog:
     let name: str
-    fn __init__(self, n: str) -> None: ...
-    # print_info メソッドがない
+    # draw / area が無い
 
 let d = Dog("Rex")
-let p: Printable = d  # StaticTypeError: type 'Dog' does not satisfy protocol 'Printable': missing method `print_info`
+let p: Drawable = d   # StaticTypeError: type 'Dog' does not satisfy protocol 'Drawable': missing method `draw`
 ```
 
 ---
@@ -453,7 +439,8 @@ CPython の物は `inspect.getattr_static`）。
 ```ar
 # trait → 明示的な継承が必要
 trait Printable:
-    fn print_info(self) -> None: ...
+    fn print_info(self) -> None:
+        ...
 
 class Cat(Printable):        # (Printable) の宣言が必要
     fn print_info(self) -> None:
@@ -480,16 +467,19 @@ let d: Displayable = Dog()   # OK: Dog は display を持つ
 
 ```ar
 trait Flyable:
-    fn fly(self) -> str: ...
+    fn fly(self) -> str:
+        ...
 
 trait Swimmable:
-    fn swim(self) -> str: ...
+    fn swim(self) -> str:
+        ...
 
 class Duck(Flyable, Swimmable):
     let name: str
-    fn __init__(mut self, n: str) -> None: self.name = n
-    fn fly(self) -> str: return self.name + " flies"
-    fn swim(self) -> str: return self.name + " swims"
+    fn fly(self) -> str:
+        return self.name + " flies"
+    fn swim(self) -> str:
+        return self.name + " swims"
 
 # Flyable かつ Swimmable の両方を要求するパラメータ
 fn demo(creature: Intersection[Flyable, Swimmable]) -> None:
@@ -517,62 +507,66 @@ demo(Duck("Donald"))
 class Stack[T]:
     mut items: list[T]
 
-    fn push(mut self, let item: T) -> None:
+    fn push(mut self, item: T) -> None:
         self.items.append(item)
 
     fn pop(mut self) -> T:
         return self.items.pop()
+
+mut s = Stack[int]([])      # 自動の __init__ は items を受け取る
+s.push(1)
+s.push(2)
+let top = s.pop()           # 2
+print(s is Stack[int])      # True
 ```
 
-**使用**:
-
-```ar
-let int_stack = Stack[int]()
-int_stack.push(1)
-int_stack.push(2)
-let top = int_stack.pop()   # 2
-```
-
-**実行** (`instantiate_template_class`):
-1. 型引数でテンプレートパラメータを置換した AST を構築
-2. 置換済みボディで `ClassDef` を実行して `ClassValue` を生成
+- 型パラメータは `[T]`、制約付きは `[T: Trait]` / `[T: A and B]` と書きます。使うときは型引数を明示します（`Stack[int]`）。
+- **具体化は実行の前（展開時）に行います。** 展開器が `Stack[int]` を普通のクラスとして作り、使う文の前に置きます。
+  同じ型引数の具体化は 1 つだけで、`Stack[int]` と `Stack[str]` は別の型です（互いに代入できない）。
+- 型テストは具体化の名前で書けます（`x is Stack[int]` / `match` の `is Stack[int]:`）。
+- クラスの `const` の初期化は、具体化ごとではなく、クラスを定義した時点で 1 回だけ走ります。
+- 型引数が制約を満たさなければ、展開時の `TemplateError` です。
+- ⚠ コンストラクタの引数の**型**は静的に照らしますが、**個数**は照らしません（`Stack[int]()` は実行時の `TypeError`・
+  open_bugs.md の #47）。
+- trait もテンプレートにできます（`trait Container[T]:`・`class IntBox(Container[int]):`）。
+- 具体化の仕組みは [13_metafunctions.md](13_metafunctions.md) の「テンプレートとの関係」。
 
 ---
 
 ## `new_type` 宣言
 
+既存のクラス・基本型と同じ構造で、**名前の違う別の型**を作ります（Python の `NewType` に近い）。
+
 ```ar
 new_type Celsius: float
 new_type UserId: int
 new_type AdminId: UserId
+
+let temp = Celsius(36.5)
+print(temp.value)          # 36.5（基本型から作った型は、値を `.value` に持つ）
+let uid: UserId = UserId(42)
+# temp + 1.0               # 実行時の TypeError: unsupported operand type(s) for +: 'Celsius' and 'float'
 ```
 
-`Stmt::NewTypeDef { name, original }`
+- 基本型（`int` / `float` / `str` など）から作ると、`value` フィールドを 1 つ持つクラスになります。クラスから作ると、
+  フィールドとメソッドを写した別のクラスになります。
+- 元の型とは別の型です。⚠ 元の型との演算は、今は静的な誤りにならず実行時の `TypeError` になります。
+- `new_type` の名前は再束縛できません（`ParseError`）。
 
-**動作**: `original` の型定義をコピーして `name` という別名で登録します。
-
-```ar
-let temp = Celsius(36.5)   # コンストラクタで作成
-let id: UserId = UserId(42)
-
-# Celsius と float は構造的に同一だが型名が違うため演算不可
-# temp + 1.0   # TypeError: Celsius と float の演算
-```
-
-**`Self` 型との組み合わせ**:
+**`Self` 型との組み合わせ**: 写したメソッドの `Self` は、新しい型を指します。
 
 ```ar
 class Meters:
     let value: float
 
-    fn add(self, let other: Self) -> Self:   # Meters + Meters → Meters
+    fn add(self, other: Self) -> Self:
         return Self(self.value + other.value)
 
 new_type Kilometers: Meters
-# Kilometers.add は Kilometers + Kilometers → Kilometers になる
-```
 
-`new_type` 変数への再代入はパースエラー。
+let k = Kilometers(1.0).add(Kilometers(2.0))   # Kilometers
+# Meters(1.0).add(Kilometers(1.0))             # 静的エラー: 'other' of 'add' expects 'Self' = 'Meters' but got 'Kilometers'
+```
 
 ---
 
@@ -590,12 +584,8 @@ enum Status:
     Done    = 2
 ```
 
-`Stmt::EnumDef { name, variants: Vec<(String, Option<Expr>)> }`
-
-**実行**:
-1. メンバーのクラスを作る。名前は enum と同じ `Color` で、`value: int` フィールドを 1 つ持つ（`build_enum_classes`）
-2. `Color` クラスを作成し、各バリアント（メンバーのクラスのインスタンス）を `const` フィールドとして設定
-3. 値は `0` から自動採番 (明示値がない場合)
+- 値（`value`）は `0` から順に振ります。`= 整数` で明示できます（`int` でなければ `EnumVariantNotInt`）。
+- `enum` は関数の中でも宣言できます（`class` と違う）。
 
 **型**: メンバー（`Color.Red`）の型は **enum 型 `Color` そのもの**。`let c: Color = Color.Red`・
 `c == Color.Red`・`c is Color`・`c mustbe Color`・`Color` 型の引数やフィールドがそのまま書ける。
@@ -622,20 +612,15 @@ match c:
 
 ---
 
-## インスタンス化の流れ
+## インスタンスを作る流れ
 
-`instantiate(class_val, evaled_args)`:
+`C(引数..)` を呼ぶと:
 
-1. `class_val.field_defaults` の初期値を評価してフィールドマップを構築
-2. 初期 `flags` を計算（`is_exception` → `INST_IS_EXCEPTION`、`new_type_base.is_some()` → `INST_IS_NEW_TYPE`）
-3. `InstanceData { class_id, flags, class, fields }` を `Rc<RefCell<...>>` で生成
-4. 組み込みの例外の階層のクラスなら、作るときの位置引数を `args` に、CPython の `str(e)` を `message` に入れる
+1. インスタンスを作る（フィールドは未設定）
+2. 組み込みの例外の階層のクラスなら、作るときの位置引数を `args` に、CPython の `str(e)` を `message` に入れる
    （[07_exceptions.md](07_exceptions.md) の「組み込みの例外を作る・表示する」）
-5. `__init__` メソッドを検索してバインド
-6. `exec_fn_evaled` で `__init__` を実行
-7. `Value::Instance(...)` を返す
-
-`class_id` は `ClassValue.class_id` から引き継がれます（`alloc_class_id()` で宣言時に発行済み）。
+3. `__init__` を引数で選んで（オーバーロード）呼ぶ。自動の `__init__` はフィールドを宣言順に受け取って入れる
+4. インスタンスを返す（`let` で受けると不変のインスタンスになる）
 
 ---
 
@@ -851,15 +836,19 @@ AttributeError: property of 'ReadOnly' object has no getter      # 名前を入�
 | `__repr__(self)` | `repr(obj)` / `"%r" % obj` / コンテナの中の表示（`print([obj])` / `str((obj, 1))`）/ `__str__` が無いときの `str(obj)` / `print(obj)` |
 | `__str__(self)` | `str(obj)` / `print(obj)` / `"%s" % obj`（コンテナの中では使われない。CPython と同じ・[03_expressions.md](03_expressions.md) の「文字列の `%` 書式」） |
 | `__format__(self, spec: str) -> str` | `format(obj, spec)` / `f"{obj:spec}"` / `f"{obj}"`（空の指定）/ `"{:spec}".format(obj)`。無ければ空の指定のときだけ `str(obj)`（[12_builtins.md](12_builtins.md) の「`format`」） |
-| `__len__(self)` | `len(obj)` |
-| `__iter__(self)` | `for x in obj` (gen メソッド) |
-| `__next__(self)` | イテレータの次要素取得 |
-| `__getitem__(self, let key)` | `obj[key]` |
-| `__setitem__(mut self, let key, let val)` | `obj[key] = val` |
+| `__len__(self) -> int` | `len(obj)` |
+| `__bool__(self) -> bool` | `bool(obj)`（⚠ `if obj:` は書けない。条件は `bool` だけ） |
+| `__hash__(self) -> int` | `dict` のキー・`set` の要素にしたとき（`hash(obj)` の値はこれを元にした値で、そのものではない） |
+| `gen __iter__(self) -> T` | `for x in obj`（**`gen` で書く**。⚠ `__iter__` が `self` を返して `__next__` を持つ形は今は回せない・open_bugs.md の #46） |
+| `__getitem__(self, key)` | `obj[key]` |
+| `__setitem__(mut self, key, val)` | `obj[key] = val` |
+| `__contains__(self, x) -> bool` | ⚠ `x in obj` から呼ばれない（実行時の `TypeError`・open_bugs.md の #45）。`obj.__contains__(x)` と直接呼ぶ |
+| `__call__(self, ..)` | `obj(..)` |
+| `__neg__(self)` | `-obj` |
 | `__add__(self, let other)` | `obj + other`（`__sub__` / `__mul__` / `__truediv__` / `__floordiv__` / `__mod__` / `__pow__` / `__and__` / `__or__` / `__xor__` / `__lshift__` / `__rshift__` も同じ） |
 | `__radd__(self, let other)` | `other + obj` で左が答えないとき（反対側・下の「演算子メソッドの手順」。`__rsub__` など） |
 | `__eq__` / `__ne__` / `__lt__` / `__gt__` / `__le__` / `__ge__` | 比較。`!=` は `__ne__` が無ければ `__eq__` の反対 |
-| `__cast__[T](let other: T)` | 自動キャスト |
+| `__cast__[T](self) -> T` | `obj => T` と、`T` の `let` の仮引数へ渡したときの自動キャスト（[05_functions.md](05_functions.md) の「自動キャスト」） |
 | `__freeze__(mut self)` | `freeze obj` 実行時 |
 | `__get__(self, mut obj, owner)` | クラス側に置いた値を読んだとき（ディスクリプタ・上の節。クラスから読むと `obj` は `None`） |
 | `__set__(self, mut obj, value)` | インスタンス経由で代入したとき（データディスクリプタ） |

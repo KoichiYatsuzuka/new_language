@@ -175,16 +175,19 @@ if user is not None:
 
 ```ar
 trait Flyable:
-    fn fly(self) -> str: ...
+    fn fly(self) -> str:
+        ...
 
 trait Swimmable:
-    fn swim(self) -> str: ...
+    fn swim(self) -> str:
+        ...
 
 class Duck(Flyable, Swimmable):
     let name: str
-    fn __init__(mut self, n: str) -> None: self.name = n
-    fn fly(self) -> str: return self.name + " is flying"
-    fn swim(self) -> str: return self.name + " is swimming"
+    fn fly(self) -> str:
+        return self.name + " is flying"
+    fn swim(self) -> str:
+        return self.name + " is swimming"
 
 # Flyable かつ Swimmable を同時に要求する
 fn show_abilities(creature: Intersection[Flyable, Swimmable]) -> None:

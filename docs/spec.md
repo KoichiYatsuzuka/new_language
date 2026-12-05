@@ -62,7 +62,7 @@ Rust / Python との対照表は [language_comparison.md](language_comparison.md
 | [03_expressions.md](grammar/03_expressions.md) | 演算子の優先順位、リテラル、f-string、`%` 書式、リスト・タプル・辞書・セット、算術・比較・論理・ビット演算、型ガード `is`、キャスト `=>`、呼び出し、属性、trait 修飾 `::`、添字とスライス、テンプレートの型引数、式としての `block` / `if` / `for` / `while` / `match` |
 | [04_control_flow.md](grammar/04_control_flow.md) | 条件は `bool`・Python に無い形、`if`（型ガードによる絞り込み・`Result` のガード）、`match`（`case` の値・`is` の型）、`for`（反復できるもの・ループ変数と `for mut`・内包表記）、`while`、`break` / `continue` / `pass`（式を通り抜ける）、`block:`、制御構文を式として使う形（`block_return` / `loop_yield`・置ける場所・値を返さないとき）、誤りの一覧 |
 | [05_functions.md](grammar/05_functions.md) | `fn` と仮引数（`let` / `mut`・引数の渡し方・既定値と名前つき引数・可変長 `...` と `local::args`・呼び出しでの展開 `*xs` / `**d`・Python に無い形）、`gen`（遅延評価・`next` / `close`・後始末）、オーバーロードと見分けられる条件、テンプレート関数、関数の値と関数型の注釈・`__name__` / `__qualname__` / `__doc__`、クロージャと入れ子の関数の再帰、実行時のデコレータ `@`、`__cast__` による自動キャスト、`static fn` / `class_method fn`、再帰の深さ、誤りの一覧 |
-| [06_classes_traits.md](grammar/06_classes_traits.md) | クラスとフィールドの宣言、自動の `__init__`、アクセス制御、trait と `Self`、protocol（適合・総称・組み込みの protocol・`is` による判定・trait との違い）、`Intersection`、テンプレートクラス、`new_type`、`enum`、インスタンス化の流れ、束縛メソッド、フィールドの関数の呼び出し、ディスクリプタと `property`、特殊メソッドの一覧、メソッドの検索順 |
+| [06_classes_traits.md](grammar/06_classes_traits.md) | クラスの定義（継承は trait だけ・最上位だけ）、フィールド（`mut` / `let` / `const` / `static mut`・`let` フィールドの中身・`const` は値ごと不変・メンバーは裸の名前で読めない）、自動の `__init__`、アクセス制御の区切り（`protected` は trait だけ）、trait（仮想メソッド・既定の実装・フィールド）、protocol（適合・総称・組み込みの protocol・`is` による判定・trait との違い）、`Intersection`、テンプレートクラス（展開時の具体化）、`new_type`、`enum`、インスタンスを作る流れ、束縛メソッド、属性に入れた関数の呼び出し、ディスクリプタと `property`、特殊メソッドの一覧と演算子メソッドの手順、メソッドの検索順 |
 | [07_exceptions.md](grammar/07_exceptions.md) | `try` / `except` / `finally`、`raise`、組み込みの例外（CPython の階層・`args`・`OSError` の欄）、利用者の例外クラス（`Error` trait）、例外の伝わり方、`assert` が無いこと（`raise AssertionError` で書く）、スタックトレース |
 | [08_type_system.md](grammar/08_type_system.md) | 型注釈の書き方（容器の要素の型・モジュールの型の名前）、基本型（64 ビットの `int` と `OverflowError`・`int` は `float` に自動で変わらない・`bytes`・C の幅つきの型）、コレクション型（`fixed_list` / `list_like` / `py_list` など）、`Ptr[T]`、`Any` / `Union` / `Option` / `Intersection` / `Result` / `type[T]` / `function` / `Self` / protocol、`mustbe`、型ガードによる絞り込みの範囲、属性の型（関数を入れた属性・ディスクリプタ）、検査が走る時点、静的な誤り 87 種と警告 6 種の一覧、型推論と前方参照 |
 | [09_imports.md](grammar/09_imports.md) | `import` / `from import` の構文、言語タグ、探索規則、相対 import、束縛（`import a.b` は `a`）、パッケージ、名前空間とモジュールの大域変数、モジュールの同一性、import 先の静的な誤り、`.ar` と `.arc` の選び方。言語ごとの節: Python（`[py]`・値の受け渡し・`py_list` など）、Rust（`[rs]`）、C / C++（`[cpp-dll]` / `[cpp-lib]`）、C#（`[cs-dll]` / `[cs-proc]`）、Node.js（`[js-proc]`） |
@@ -72,7 +72,7 @@ Rust / Python との対照表は [language_comparison.md](language_comparison.md
 | [13_metafunctions.md](grammar/13_metafunctions.md) | メタ関数（純粋・配置）、`code:` と `Code`、`quote`、スプライス `<! !>`、メタ情報 `^` と射影、型の値、`!装飾子`、展開の順序と使える組み込み、`gensym` / `compile_error`、テンプレートの展開時の具体化、モジュール、誤りの一覧 |
 
 ⚠ grammar/ のファイルには、実装の説明（AST の形・実行する関数の名前）も混ざっていて、今の実装と合わないものがあります
-（例: 02 の「インスタンスのメモリ表現」・06 のテンプレートクラスの実行）。言語の規則の部分はそのまま読めます。
+（例: 02 の「インスタンスのメモリ表現」）。言語の規則の部分はそのまま読めます。
 
 ### docs/ のほかのファイル
 
