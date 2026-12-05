@@ -81,9 +81,10 @@ impl<'a> GenCtx<'a> {
         let Expr::Attr { object: parent, attr: pattr, .. } = object else { return None };
         let class = self.receiver_class(object)?.class;
         self.direct_read_plan(&class, attr, ty)?;
+        let pclass = self.receiver_class(parent).map(|r| r.class);
         let (pv, pt) = self.gen_expr(parent);
         let ph = self.to_handle(&pv, pt);
-        self.emit_direct_read(&class, BlockSrc::Field { parent_h: &ph, attr: pattr }, attr, ty)
+        self.emit_direct_read(&class, BlockSrc::Field { parent_h: &ph, attr: pattr, pclass: pclass.as_deref() }, attr, ty)
     }
 
     /// `obj.attr = v` の書き込み（受け手は評価済みのハンドル `oh`・値は評価済み）。`int` / `float` の値を、このモジュールの

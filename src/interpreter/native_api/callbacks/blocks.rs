@@ -234,8 +234,9 @@ pub(super) unsafe fn read_direct_desc<'a>(
     };
     // SAFETY: 関数の契約
     let head: &DirectClassDesc = unsafe { &*desc };
-    // raw レイアウトは 24 フィールドまで（`RawLayout::from_fields`）。それを超える表は読まない
-    if !(1..=24).contains(&head.n_fields) {
+    // raw レイアウトは 24 フィールドまで（`RawLayout::from_fields`）、欄を持つクラスは初期化の印が語 2 にある数まで
+    // （`DIRECT_SLOT_FIELDS_MAX`・object_memory_plan.md 3-1 の ⅰ）。それを超える表は読まない
+    if !(1..crate::interpreter::value::DIRECT_SLOT_FIELDS_MAX as i64).contains(&head.n_fields) {
         return None;
     }
     let name = text(head.name, head.name_len)?;

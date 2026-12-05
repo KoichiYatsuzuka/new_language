@@ -137,6 +137,10 @@ impl<'a> GenCtx<'a> {
             // 幅の合わないフィールドは今までのコールバック（`emit_direct_read` の外れの道・`emit_attr_read`）。
             let handle = format!("%_h{i}");
             let block = if wanted.is_empty() { None } else { self.emit_inst_block_once(&class_name, &handle) };
+            // 本体が同じ仮引数の番地をまた取らないように、変数ごとの置き場に入れておく（object_memory_plan.md 3-1 の ⅰ）
+            if let Some(b) = &block {
+                self.seed_block_cache(&format!("%_al_{}", p.name), &class_name, b);
+            }
             for (field_name, field_ty) in wanted {
                 let direct = block.as_deref().and_then(|p| {
                     self.emit_direct_read(&class_name, BlockSrc::Block { p, h: &handle }, field_name, *field_ty)

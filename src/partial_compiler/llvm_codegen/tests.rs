@@ -273,7 +273,8 @@ fn after(mut p: P, let xs: list[int]) -> None:
 }
 
 /// 入れ子の受け手 `h.v` の番地は（変数, 属性）ごとに 1 つの置き場に覚え、置き場が空のときだけ `CB_ATTR_BLOCK` を呼ぶ
-/// （copy_alloc_speed_plan.md 7-13）。親の変数へ書いたときと、番地を取るコールバックのほかの呼び出しの後で捨てる。
+/// （copy_alloc_speed_plan.md 7-13）。親 `H` は private のフィールドを持つ（表を持たず、子を親のスロットから読む道
+/// （object_memory_plan.md 3-1 の ⅰ・`slot_classes_take_the_direct_paths`）に入らない）。親の変数へ書いたときと、番地を取るコールバックのほかの呼び出しの後で捨てる。
 /// ⚠ 以前は `h.v.x` を読むたびに `CB_ATTR_BLOCK` を呼んでいた（`Body.bounce` は 1 回の呼び出しで 6 回）。
 #[test]
 fn nested_receiver_blocks_are_remembered_per_variable_and_field() {
@@ -287,6 +288,8 @@ class H:
     mut v: V
     mut w: V
     mut tag: str
+    private:
+    mut hidden: int
 
 fn reads(let h: H) -> float:
     return h.v.x + h.v.y + h.v.x + h.w.x
@@ -349,6 +352,88 @@ fn rebinds(mut h: H, mut k: H) -> float:
         .map(|(i, _)| i)
         .expect("h = k stores into h");
     assert_eq!(rebinds[store_h + 1].trim_start(), format!("store ptr null, ptr {slot}"), "h = k drops h.v");
+}
+
+/// 数でないフィールドを混ぜたクラス（スロットの並びのクラス）も、数のフィールドを番地から読み書きする
+/// （object_memory_plan.md 3-1 の ⅰ）。クラスの記述の表を出し、先に定義したクラスのフィールド（`h.v`）の子は親のスロットから
+/// 読んで子の語 1 を照合のセルと比べる。後に定義したクラスのフィールド（`h.later`・Val のスロット）は今までの道。
+/// ⚠ 以前は全フィールドが数のクラス（raw レイアウト）だけが表を持ち、`h.m` は名前で引くコールバックを通っていた。
+#[test]
+fn slot_classes_take_the_direct_paths() {
+    let src = "\
+class V:
+    mut x: float
+    mut y: float
+
+    fn add(mut self, let o: V) -> None:
+        self.x = self.x + o.x
+
+class H:
+    mut tag: str
+    mut v: V
+    mut u: V
+    mut m: float
+    mut n: int
+    mut later: L
+
+class L:
+    mut w: float
+
+fn reads(mut h: H) -> float:
+    return h.m + float(h.n) + h.v.x
+
+fn writes(mut h: H, let a: float) -> None:
+    h.m = a
+    h.n += 1
+    h.v.y = a
+
+fn via_later(mut h: H) -> float:
+    return h.later.w
+
+fn adds(mut h: H) -> None:
+    h.v.add(h.u)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> Vec<String> {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").map(str::to_string).collect()
+    };
+    assert!(
+        ir.lines().any(|l| l.starts_with("@_dcd") && l.contains("i64 1, i64 6, [6 x")),
+        "H (6 fields) has a class description table:\n{ir}"
+    );
+    let reads = body_of("reads");
+    assert!(
+        reads.iter().any(|l| l.contains("load atomic i64, ptr @_ic")),
+        "h.v is read from the slot of h and checked against the cell:\n{}",
+        reads.join("\n")
+    );
+    // 子を親のスロットから読む受け手は、同じ親から 2 つ取ってもまとめずに 1 つずつ読む（`CB_ATTR_BLOCKS` を使わない）
+    let adds = body_of("adds");
+    let gep = |n: usize| format!(", i32 0, i32 {n}");
+    assert!(!adds.iter().any(|l| l.ends_with(&gep(super::CB_ATTR_BLOCKS))), "{}", adds.join("
+"));
+    assert!(adds.iter().filter(|l| l.contains("load atomic i64, ptr @_ic")).count() >= 2, "{}", adds.join("
+"));
+    let writes = body_of("writes");
+    let direct_stores = writes
+        .iter()
+        .filter(|l| {
+            let t = l.trim_start();
+            (t.starts_with("store double %") || t.starts_with("store i64 %")) && t.contains(", ptr %_r") && t.ends_with("align 8")
+        })
+        .count();
+    assert!(direct_stores >= 3 * 2, "h.m, h.n and h.v.y are written at their addresses (value + flags):\n{}", writes.join("\n"));
+    let later = body_of("via_later");
+    assert!(
+        !later.iter().any(|l| l.contains("load atomic i64, ptr @_ic")),
+        "a field of a class defined later is not read from the slot:\n{}",
+        later.join("\n")
+    );
 }
 
 /// raw レイアウトのクラスのメソッドは、番地で呼ぶ変種（`@X_blk`）を持つ（copy_alloc_speed_plan.md 7-14）。`mut self` は
@@ -990,7 +1075,8 @@ fn unknown(let x: Any, let y: int) -> int:
     assert!(uses(&body_of("unknown"), super::CB_BINOP), "{}", body_of("unknown"));
 }
 
-/// raw レイアウトでないクラスの数値のフィールドの複合代入は、値の番地を返すコールバック（`CB_NUM_FIELD_PTR`）の 1 回で
+/// 番地から読み書きしないクラス（raw レイアウトでも、全フィールドが public のスロットの並びでもない・object_memory_plan.md 3-1 の ⅰ）
+/// の数値のフィールドの複合代入は、値の番地を返すコールバック（`CB_NUM_FIELD_PTR`）の 1 回で
 /// 読んで演算して書く（copy_alloc_speed_plan.md 7-16）。外れたときの道に今までの読み出しと書き込みを残す。受け手が名前で
 /// ないとき・raw レイアウトのクラス（番地から直接読み書きする道）には出さない。
 /// ⚠ 以前は `self.hits += k` が `CB_GET_INT_FIELD_IC` と `CB_ASSIGN_INT_FIELD_IC` の 2 回だった。
@@ -1005,6 +1091,9 @@ class C:
     fn tick(mut self, let k: int) -> None:
         self.hits += k
         self.mass += 0.5
+
+    private:
+    mut hidden: int
 
 class R:
     mut n: int
@@ -1150,7 +1239,8 @@ fn call_labels(mut k: K) -> int:
 
 /// 同じ親の変数の入れ子の受け手を 2 つ以上取る箇所（番地で呼ぶ変種の受け手と引数・確かめてから書く代入）は、
 /// `CB_ATTR_BLOCKS` の 1 回で番地をまとめて取る（copy_alloc_speed_plan.md 7-18）。件ごとの表は DLL の定数。
-/// 同じ属性を 2 度使う・親が違うときはまとめない。
+/// 同じ属性を 2 度使う・親が違うときはまとめない。親 `H` は private のフィールドを持つ（子を親のスロットから読む
+/// クラスの子はまとめずに 1 つずつ読む・object_memory_plan.md 3-1 の ⅰ）。
 /// ⚠ 以前は `self.pos.add_scaled(self.vel, dt)` が `CB_ATTR_BLOCK` を 2 回呼んでいた（親を 2 回たどる）。
 #[test]
 fn nested_receivers_of_one_parent_are_fetched_together() {
@@ -1168,6 +1258,8 @@ class H:
     mut w: V
     mut u: V
     mut name: str
+    private:
+    mut hidden: int
 
 fn adds(mut h: H) -> None:
     h.v.add(h.w)

@@ -1318,25 +1318,130 @@ pub fn direct_field_info(desc: RawFieldDesc, mutable: bool) -> u64 {
     block::field_offset(desc.byte_offset) as u64 | (desc.width.code() << 16) | (u64::from(mutable) << 20)
 }
 
+/// [`DirectFieldDesc::info`] の、欄を持つクラスのフィールドの詰め方（**唯一の定義**・object_memory_plan.md 3-1 の ⅰ）: bit 0〜15 =
+/// 塊の先頭からの位置・bit 16〜19 = 欄の種類（[`SlotKind`] の番号）・bit 20 = `mut` のフィールド・bit 21 = 欄の印（raw レイアウトの
+/// [`direct_field_info`] と取り違えない）。
+pub fn direct_slot_field_info(desc: SlotDesc, mutable: bool) -> u64 {
+    block::field_offset(desc.word as usize * 8) as u64 | ((desc.kind as u64) << 16) | (u64::from(mutable) << 20) | (1 << 21)
+}
+
+/// 生成コードが直接読み書きできる欄を持つクラスのフィールドの数の上限（初期化の印が語 2 にある数・[`block::INIT_IN_WORD`]）。
+pub const DIRECT_SLOT_FIELDS_MAX: usize = block::INIT_IN_WORD;
+
+/// クラスの宣言から静的に求めた欄の並び（raw レイアウトを持たないクラス・object_memory_plan.md 3-1 の ⅰ）。
+///
+/// メンバー:
+/// - `fields`（`Vec<(String, bool)>`）: インスタンスのフィールド（宣言順 = slot 順）: (名前, `mut` か)
+/// - `slots`（`Vec<SlotDesc>`）: フィールドごとの欄（`fields` と同じ順・全部 `Value` の欄のクラスも [`SlotDesc::value_at`] で埋める）
+/// - `all_public`（`bool`）: インスタンスのフィールドが全部 public か（そうでないクラスの表はコールバックが必ず外す）
+#[derive(Debug, Clone)]
+pub struct StaticSlotClass {
+    pub fields: Vec<(String, bool)>,
+    pub slots: Vec<SlotDesc>,
+    pub all_public: bool,
+}
+
+/// フィールドの型の名前が、クラスを定義する時点で何に束縛されているか（[`static_slot_layout`] が欄の種類を決めるのに使う）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldTypeName {
+    /// Arrow の利用者のクラス（組み込み・例外でない・欄は番地 [`SlotKind::Inst`]）
+    ArrowClass,
+    /// ほかのもの（trait・protocol・組み込みのクラス・まだ定義していない名前など・欄は `Value`）
+    Other,
+}
+
+/// クラスの宣言（`Stmt::ClassDef` の `bases` と `body`）から欄の並びを求める（object_memory_plan.md 3-1 の ⅰ）。raw レイアウトを
+/// 持つクラス・trait を実装するクラス・フィールドが [`DIRECT_SLOT_FIELDS_MAX`] 以上のクラス・フィールドの無いクラスは `None`。
+///
+/// 実行時の規則（`Interpreter::build_field_index` → `classify_field` → [`SlotDesc::for_fields`]）を宣言から写す。`name_of` は
+/// フィールドの型の名前（`[` を含まない、組み込みの数・文字列でない名前）が定義の時点で何か（実行時は `get_val` で引く）。
+/// ⚠ 静的な答えは**ヒント**: 実行時のクラスと合っているかは番地を返すコールバックが確かめる（[`ClassValue::matches_direct_desc`]）。
+///
+/// 例: `static_slot_layout(&[], &body, |n| if n == "Vec3" { FieldTypeName::ArrowClass } else { FieldTypeName::Other })`
+pub fn static_slot_layout(
+    bases: &[String],
+    body: &[crate::ast::Stmt],
+    name_of: impl Fn(&str) -> FieldTypeName,
+) -> Option<StaticSlotClass> {
+    use crate::ast::{FieldKind, Stmt};
+    use crate::type_check::InferredType;
+    use crate::vm::op::TypeTag;
+    if !bases.is_empty() || static_class_layout(bases, body).is_some() {
+        return None;
+    }
+    let mut fields: Vec<(String, bool)> = Vec::new();
+    let mut kinds: Vec<SlotKind> = Vec::new();
+    let mut all_public = true;
+    for st in body {
+        let Stmt::Field { name, kind, type_ann, access, .. } = st else { continue };
+        if matches!(kind, FieldKind::Const | FieldKind::StaticMut) {
+            continue;
+        }
+        all_public &= *access == crate::ast::Accessibility::Public;
+        fields.push((name.clone(), *kind == FieldKind::Mut));
+        // `SlotDesc::for_fields` と同じ対応（`TypeTag` → 数・文字列、`[` つきは宣言の型、ほかは名前の束縛）
+        kinds.push(match TypeTag::of(type_ann) {
+            TypeTag::Float => SlotKind::F64,
+            TypeTag::Int => SlotKind::I64,
+            TypeTag::Bool => SlotKind::Bool,
+            TypeTag::Str => SlotKind::Str,
+            TypeTag::Any | TypeTag::UInt => SlotKind::Val,
+            TypeTag::Other if type_ann.contains('[') => match InferredType::from_ann(type_ann) {
+                Some(InferredType::ListOf(_)) => SlotKind::List,
+                Some(InferredType::DictOf(..)) => SlotKind::Dict,
+                _ => SlotKind::Val,
+            },
+            TypeTag::Other => match name_of(type_ann) {
+                FieldTypeName::ArrowClass => SlotKind::Inst,
+                FieldTypeName::Other => SlotKind::Val,
+            },
+        });
+    }
+    if fields.is_empty() || fields.len() >= DIRECT_SLOT_FIELDS_MAX {
+        return None;
+    }
+    // 全部が `Value` の欄のクラスは、実行時も 4 語ずつの並び（`SlotDesc::value_at`）
+    let mut word = 0u32;
+    let slots = kinds
+        .into_iter()
+        .map(|kind| {
+            let d = SlotDesc { kind, word };
+            word += kind.words() as u32;
+            d
+        })
+        .collect();
+    Some(StaticSlotClass { fields, slots, all_public })
+}
+
 impl ClassValue {
-    /// このクラスが、生成コードの表（`name` と `fields` = (名前, [`direct_field_info`])）のとおりか（8-2・D-13 ②）。
+    /// このクラスが、生成コードの表（`name` と `fields` = (名前, [`direct_field_info`] / [`direct_slot_field_info`])）のとおりか
+    /// （8-2・D-13 ②・object_memory_plan.md 3-1 の ⅰ）。
     ///
-    /// 番地を返すコールバックが、箇所ごとのセルに覚える前に 1 回だけ確かめる。確かめること: クラスの名前・raw レイアウトを
-    /// 持つこと・フィールドの数・フィールドごとの名前と slot・位置・幅・`mut` か・public であること。1 つでも違えば `false`
+    /// 番地を返すコールバックが、箇所ごとのセルに覚える前に 1 回だけ確かめる。確かめること: クラスの名前・raw レイアウトか欄の
+    /// 並びか・フィールドの数・フィールドごとの名前と slot・位置・幅（欄の種類）・`mut` か・public であること。1 つでも違えば `false`
     /// （生成コードは今までのコールバックの道を使う）。
     /// ⚠ 名前だけで照合しない: 別のモジュールの同じ名前のクラスが来ても、並びが 1 つでも違えば直接の道には入らない。
     pub fn matches_direct_desc(&self, name: &str, fields: &[(&str, u64)]) -> bool {
-        let Some(layout) = self.raw_layout.as_ref() else { return false };
-        if self.name.as_str() != name || layout.fields.len() != fields.len() || self.field_count != fields.len() {
+        if self.name.as_str() != name || self.field_count != fields.len() {
+            return false;
+        }
+        let info_of = |idx: usize, mutable: bool| -> Option<u64> {
+            match self.raw_layout.as_ref() {
+                Some(layout) => layout.fields.get(idx).map(|d| direct_field_info(*d, mutable)),
+                None if fields.len() < DIRECT_SLOT_FIELDS_MAX => {
+                    let d = self.slot_descs.get(idx).copied().unwrap_or(SlotDesc::value_at(idx));
+                    Some(direct_slot_field_info(d, mutable))
+                }
+                None => None,
+            }
+        };
+        if self.raw_layout.as_ref().is_some_and(|l| l.fields.len() != fields.len()) {
             return false;
         }
         fields.iter().enumerate().all(|(idx, (fname, info))| {
             self.field_index.get(*fname) == Some(&idx)
                 && !self.field_access.contains_key(*fname)
-                && self
-                    .field_mutability_vec
-                    .get(idx)
-                    .is_some_and(|m| direct_field_info(layout.fields[idx], *m) == *info)
+                && self.field_mutability_vec.get(idx).is_some_and(|m| info_of(idx, *m) == Some(*info))
         })
     }
 }

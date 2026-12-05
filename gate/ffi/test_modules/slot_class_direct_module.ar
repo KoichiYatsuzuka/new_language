@@ -1,0 +1,131 @@
+# slot_class_direct_module.ar — slot_class_direct.ar のコンパイル済みの側（object_memory_plan.md 3-1 の ⅰ）
+#
+# 数でないフィールド（str・list・インスタンス）を混ぜたクラス（スロットの並びのクラス）の数のフィールドを、コンパイル済み
+# コードが番地から読み書きする。インスタンスのフィールド（先に定義したクラス）の子は、親のスロットから直接たどる。
+
+class Vec:
+    mut x: float
+    mut y: float
+
+class Body:
+    mut name: str
+    mut pos: Vec
+    mut mass: float
+    let id: int
+    mut count: int
+    mut flag: bool
+    mut hist: list[float]
+    mut later: Later
+
+    fn bump(mut self, let k: int) -> None:
+        self.count += k
+        self.mass = self.mass * 2.0
+
+    fn weight(mut self) -> float:
+        return self.mass * float(self.count) + self.pos.x
+
+# Body より後に定義したクラス（Body の中では Val のスロット・直接の道に入らない）
+class Later:
+    mut v: float
+
+class Outer:
+    mut tag: str
+    mut b: Body
+    mut k: int
+
+# `__init__` の途中: 書かれていないフィールドを読む・書く
+class Partial:
+    mut label: str
+    mut a: float
+    mut n: int
+
+    fn __init__(mut self, let v: float) -> None:
+        self.label = "p"
+        fill(self, v)
+        self.n = int(self.a) + 1
+
+class Unset:
+    mut label: str
+    mut a: float
+
+    fn __init__(mut self, let v: float) -> None:
+        self.label = "u"
+        self.a = peek_a(self) + v
+
+fn fill(mut p: Partial, let v: float) -> None:
+    p.a = v
+    p.a += 0.5
+
+fn peek_a(mut u: Unset) -> float:
+    return u.a
+
+fn unset_text(let v: float) -> str:
+    try:
+        mut u = Unset(v)
+        return "no error: " + str(u.a)
+    except Exception as e:
+        return str(e)
+
+fn partial_text(let v: float) -> str:
+    mut p = Partial(v)
+    return str(p.a) + "/" + str(p.n)
+
+fn read_nums(mut b: Body) -> float:
+    return b.mass * 10.0 + float(b.count) + float(b.id) * 100.0
+
+fn read_child(mut b: Body) -> float:
+    return b.pos.x + b.pos.y * 10.0
+
+fn read_later(mut b: Body) -> float:
+    return b.later.v + b.mass
+
+fn read3(mut o: Outer) -> float:
+    return o.b.pos.x + o.b.mass + float(o.b.count + o.k)
+
+fn read_loop(mut bs: list[Body]) -> float:
+    mut s = 0.0
+    for b in bs:
+        s += b.mass + b.pos.y
+    return s
+
+fn write_nums(mut b: Body, let v: float, let k: int) -> None:
+    b.mass = v
+    b.count = k
+    b.count += 1
+    b.pos.x = v * 2.0
+    b.pos.y += 1.0
+
+# float のフィールドへ int を足す（複合代入）
+fn write_int_to_float(mut b: Body, let k: int) -> None:
+    b.mass += k
+    b.pos.y *= k
+
+fn write3(mut o: Outer, let v: float) -> None:
+    o.b.mass = v
+    o.b.pos.x = v + 1.0
+    o.b.count = 9
+
+# 親のフィールドを差し替えた後は、新しい子を読む
+fn replace_child(mut b: Body) -> float:
+    mut s = b.pos.x
+    b.pos = Vec(40.0, 4.0)
+    s += b.pos.x
+    b.pos.x = 41.0
+    return s + b.pos.x + b.pos.y
+
+fn method_calls(mut b: Body) -> float:
+    b.bump(2)
+    return b.weight()
+
+# `let` の写しは変わらない
+fn frozen_copy(mut b: Body) -> float:
+    let c = b
+    b.mass = 100.0
+    b.pos.x = 100.0
+    return c.mass + c.pos.x
+
+fn frozen_read(let b: Body) -> float:
+    return b.mass + b.pos.x + float(b.count)
+
+fn text(mut b: Body) -> str:
+    return b.name + " " + str(b.mass) + "/" + str(b.count) + "/" + str(b.id) + " (" + str(b.pos.x) + ", " + str(b.pos.y) + ") " + str(b.flag) + " " + str(len(b.hist)) + " " + str(b.later.v)

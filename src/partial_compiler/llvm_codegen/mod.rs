@@ -377,6 +377,29 @@ fn ann_ty(s: Option<&str>) -> Ty {
     }
 }
 
+/// モジュールのクラスのうち、欄の並びを静的に決められるもの（object_memory_plan.md 3-1 の ⅰ・[`GenCtx::slot_classes`]）。
+/// フィールドの型の名前が Arrow の利用者のクラスかは、実行時の `classify_field`（定義の時点の束縛を引く）に合わせて、
+/// **そのクラスより前に**定義したこのモジュールのクラスかで決める（後のクラスはまだ束縛されていないので `Value` の欄）。
+/// import した名前は分からないので Arrow のクラスでないとみなす（外れても、実行時の照合がその表を通さないだけ）。
+fn static_slot_classes(stmts: &[Stmt]) -> HashMap<String, crate::interpreter::value::StaticSlotClass> {
+    use crate::interpreter::value::{static_slot_layout, FieldTypeName};
+    let mut defined: HashSet<&str> = HashSet::new();
+    let mut out = HashMap::new();
+    for s in stmts {
+        let Stmt::ClassDef { name, bases, body, template_params, .. } = s else { continue };
+        if template_params.is_empty() {
+            let layout = static_slot_layout(bases, body, |n| {
+                if defined.contains(n) { FieldTypeName::ArrowClass } else { FieldTypeName::Other }
+            });
+            if let Some(l) = layout {
+                out.insert(name.clone(), l);
+            }
+            defined.insert(name.as_str());
+        }
+    }
+    out
+}
+
 /// 欄の番地を覚えてよいフィールド（[`GenCtx::slot_fields`]）。`int8` などの幅のある型は、格納のときに切り詰める規則があるので
 /// 入れない。基底（trait）のフィールドも入れない（修飾名で引く）。
 fn slot_fields_of(
@@ -644,12 +667,16 @@ const CB_RESTRICTED_MEMBERS: usize = 129;
 enum BlockSrc<'s> {
     /// 評価済みのハンドル（`CB_INST_BLOCK`。ローカル変数から読んだ値なら番地を使い回す・8-5）
     Handle(&'s str),
-    /// 親のハンドルと属性名（`a.b.x` の `a` と `b`）。子をアリーナに積まずに番地だけ取る（`CB_ATTR_BLOCK`・8-7）
-    Field { parent_h: &'s str, attr: &'s str },
+    /// 親のハンドルと属性名（`a.b.x` の `a` と `b`）。子をアリーナに積まずに番地だけ取る（`CB_ATTR_BLOCK`・8-7）。
+    /// 親のクラス `pclass` が欄を持つクラス（`GenCtx::slot_classes`）なら、親の塊の欄から子の番地を読む（object_memory_plan.md 3-1 の ⅰ）
+    Field { parent_h: &'s str, attr: &'s str, pclass: Option<&'s str> },
     /// もう取ってある番地 `p`（空のことがある）と、そのハンドル `h`。同じ受け手のフィールドを続けて読むとき
     /// （関数の入口の先読み・8-9）に、番地を 1 回だけ取って使い回す。
     Block { p: &'s str, h: &'s str },
 }
+
+/// 番地を並べて取る受け手 1 つ（[`GenCtx::emit_block_srcs`]）: (クラス, 親か変数のハンドル, 入れ子なら親の属性, 入れ子なら親のクラス)。
+type BlockItem = (String, String, Option<String>, Option<String>);
 
 /// Symbol name for a class method export: `{ClassName}__{method_name}`.
 pub fn method_symbol(class_name: &str, method_name: &str) -> String {
@@ -1158,6 +1185,9 @@ struct GenCtx<'a> {
     /// モジュールのクラスのうち raw レイアウトを持つもの（宣言から静的に求めた並び・copy_alloc_speed_plan.md 8-3・D-13 ②）。
     /// 数値のフィールドを番地から直接読むときの位置と幅はここから取る。
     raw_classes: HashMap<String, crate::interpreter::value::StaticRawClass>,
+    /// モジュールのクラスのうち欄の並びを静的に決めたもの（raw レイアウトを持たないクラス・object_memory_plan.md 3-1 の ⅰ）。
+    /// 数・子のインスタンスの欄を番地から直接読み書きする位置はここから取る。
+    slot_classes: HashMap<String, crate::interpreter::value::StaticSlotClass>,
     /// クラスごとの表（`DirectClassDesc`）を出した大域の名前。最初に使う所で 1 回だけ出す。
     direct_descs: HashMap<String, String>,
     /// 番地を覚えているローカル変数（copy_alloc_speed_plan.md 8-5）: 変数の置き場（`%_al_x`）→（番地の置き場 `%_ip_x`・
@@ -2065,6 +2095,7 @@ pub fn generate_llvm_module(
             _ => None,
         })
         .collect();
+    let slot_classes = static_slot_classes(stmts);
 
     let module_fns: HashSet<String> = eligible.iter().map(|f| f.symbol.clone()).collect();
     let fn_sigs: HashMap<String, FnSig> = eligible.iter().map(|f| {
@@ -2119,6 +2150,7 @@ pub fn generate_llvm_module(
         ctx.rec_fns = rec_fns.clone();
         ctx.pre_lists = pre_lists.clone();
         ctx.raw_classes = raw_classes.clone();
+        ctx.slot_classes = slot_classes.clone();
         ctx.slot_fields = slot_fields.clone();
         ctx.plain_fns = plain_fns.clone();
         ctx.plain_methods = plain_methods.clone();

@@ -496,3 +496,86 @@ class Empty:
         ]
     );
 }
+
+/// クラスの宣言から静的に求めた欄の並び（コンパイル済みコードが使う・object_memory_plan.md 3-1 の ⅰ）が、実行時のクラスの欄の
+/// 並びと一致する（`matches_direct_desc`。番地を返すコールバックが確かめるのと同じ照合）。フィールドの型の名前が Arrow のクラスかは、
+/// 定義の時点の束縛で決まる: 前に定義したクラスは番地の欄、後に定義するクラス・trait・組み込みのクラスは `Value` の欄。
+/// raw レイアウトのクラス・trait を実装するクラスは対象外、private のフィールドを持つクラスは並びが同じでも直接の道の対象にならない。
+#[test]
+fn test_static_slot_layout_matches_runtime_class() {
+    use crate::interpreter::value::{direct_slot_field_info, static_slot_layout, FieldTypeName};
+    let src = "trait Named:
+    fn label(let self) -> str:
+        return \"n\"
+class Vec3:
+    mut x: float
+    mut y: float
+class Body:
+    mut name: str
+    mut pos: Vec3
+    mut mass: float
+    let hits: int
+    mut alive: bool
+    mut trail: list[float]
+    mut tags: dict[str, int]
+    mut later: Later
+    mut named: Named
+    mut err: ValueError
+    mut any: Any
+    mut maybe: Union[int, str]
+    const LIMIT: int = 3
+    static mut count: int = 0
+class Later:
+    mut v: Vec3
+    mut b: Body
+class OnlyValues:
+    mut a: Any
+    mut b: tuple[int, int]
+class WithTrait(Named):
+    mut name: str
+    fn label(let self) -> str:
+        return \"t\"
+class Hidden:
+    mut name: str
+    private:
+    mut secret: int
+";
+    let (stmts, mut interp) = prepare(src).expect("parse");
+    for stmt in &stmts {
+        interp.exec(stmt).expect("run");
+    }
+    let mut defined: Vec<String> = Vec::new();
+    let mut seen = Vec::new();
+    for st in &stmts {
+        let Stmt::ClassDef { name, bases, body, .. } = st else { continue };
+        let cls = match interp.get_val(name) {
+            Some(Value::Class(c)) => c,
+            other => panic!("expected class {name}, got {other:?}"),
+        };
+        let stat = static_slot_layout(bases, body, |n| {
+            if defined.iter().any(|d| d == n) { FieldTypeName::ArrowClass } else { FieldTypeName::Other }
+        });
+        defined.push(name.clone());
+        let matches = stat.as_ref().is_some_and(|s| {
+            let table: Vec<(&str, u64)> = s
+                .fields
+                .iter()
+                .zip(&s.slots)
+                .map(|((n, m), d)| (n.as_str(), direct_slot_field_info(*d, *m)))
+                .collect();
+            cls.matches_direct_desc(name, &table)
+        });
+        seen.push((name.as_str(), stat.is_some(), matches));
+    }
+    assert_eq!(
+        seen,
+        [
+            ("Vec3", false, false),
+            ("Body", true, true),
+            ("Later", true, true),
+            ("OnlyValues", true, true),
+            ("WithTrait", false, false),
+            ("Hidden", true, false),
+        ]
+    );
+}

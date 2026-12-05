@@ -96,6 +96,7 @@ impl<'a> GenCtx<'a> {
             expr_stats:            HandleFallbackStats::default(),
             ident_stats:           IdentHandleStats::default(),
             raw_classes:           HashMap::new(),
+            slot_classes:          HashMap::new(),
             direct_descs:          HashMap::new(),
             ip_vars:               HashMap::new(),
             ap_vars:               HashMap::new(),
@@ -1147,13 +1148,32 @@ impl<'a> GenCtx<'a> {
         if let Some(g) = self.direct_descs.get(class) {
             return Some(format!("ptr @{g}"));
         }
-        let rc = self.raw_classes.get(class)?.clone();
-        let n = rc.fields.len();
+        // (名前, `mut` か, 表の `info`)。raw レイアウトのクラスは位置と幅、欄を持つクラスは位置と欄の種類（3-1 の ⅰ）
+        let (fields, auto_init): (Vec<(String, bool, u64)>, Option<Vec<usize>>) = match self.raw_classes.get(class) {
+            Some(rc) => (
+                rc.fields
+                    .iter()
+                    .zip(&rc.layout.fields)
+                    .map(|((f, m), d)| (f.clone(), *m, crate::interpreter::value::direct_field_info(*d, *m)))
+                    .collect(),
+                rc.auto_init.clone(),
+            ),
+            None => {
+                let sc = self.slot_classes.get(class)?;
+                let fields = sc
+                    .fields
+                    .iter()
+                    .zip(&sc.slots)
+                    .map(|((f, m), d)| (f.clone(), *m, crate::interpreter::value::direct_slot_field_info(*d, *m)))
+                    .collect();
+                (fields, None)
+            }
+        };
+        let n = fields.len();
         let cname = self.str_const(class.as_bytes());
         let mut items = Vec::with_capacity(n);
-        for ((fname, mutable), desc) in rc.fields.iter().zip(&rc.layout.fields) {
+        for (fname, _, info) in &fields {
             let fp = self.str_const(fname.as_bytes());
-            let info = crate::interpreter::value::direct_field_info(*desc, *mutable);
             items.push(format!("{{ ptr, i64, i64 }} {{ {fp}, i64 {}, i64 {info} }}", fname.len()));
         }
         let g = format!("_dcd{}", self.direct_descs.len());
@@ -1162,7 +1182,7 @@ impl<'a> GenCtx<'a> {
             class.len(),
             items.join(", ")
         ));
-        if let Some(order) = rc.auto_init.as_ref().filter(|o| !o.is_empty()) {
+        if let Some(order) = auto_init.as_ref().filter(|o| !o.is_empty()) {
             let k = order.len();
             let slots: Vec<String> = order.iter().map(|i| format!("i64 {i}")).collect();
             self.str_globals.push_str(&format!("@{g}_ord = private constant [{k} x i64] [{}], align 8\n", slots.join(", ")));
@@ -1173,7 +1193,8 @@ impl<'a> GenCtx<'a> {
 
     /// 数値のフィールド `class.attr` を型 `ty` として番地から直接読めるか（読めるなら slot・位置と幅・読む型と広げ方）。
     /// 読めるのは: 到達するコードで、`class` がこのモジュールの raw レイアウトのクラスで全フィールドが public、フィールドの
-    /// 幅が `ty` に合う（整数の幅 → `Int`・`float32` / `float` → `Float`。合わなければ今までの道が変換する）。
+    /// 幅が `ty` に合う（整数の幅 → `Int`・`float32` / `float` → `Float`。合わなければ今までの道が変換する）。または、全フィールドが
+    /// public のスロットの並びのクラスの `float` / `int` の欄（[`Self::slot_num_field`]・object_memory_plan.md 3-1 の ⅰ）。
     /// ⚠ コードを出す前の判定にも使う（[`Self::emit_direct_read`] はこれが `Some` なら必ず出す）。
     #[allow(clippy::type_complexity)]
     pub(super) fn direct_read_plan(
@@ -1186,6 +1207,10 @@ impl<'a> GenCtx<'a> {
         // 終わったブロックの後（到達しないコード）には分岐を出さない
         if self.terminated {
             return None;
+        }
+        if let Some((idx, desc, _)) = self.slot_num_field(class, attr, ty) {
+            let conv = if ty == Ty::Float { ("double", None) } else { ("i64", None) };
+            return Some((idx, desc, conv));
         }
         let rc = self.raw_classes.get(class).filter(|rc| rc.all_public)?;
         let idx = rc.fields.iter().position(|(n, _)| n == attr)?;
@@ -1206,15 +1231,58 @@ impl<'a> GenCtx<'a> {
         Some((idx, desc, conv))
     }
 
-    /// `class.attr` が、番地から直接書けるフィールドか（値の型を見る前の判定）: raw レイアウトのクラスで全フィールドが
-    /// public、フィールドが `mut`。
+    /// `class.attr` が、番地から直接書けるフィールドか（値の型を見る前の判定）: raw レイアウトのクラスか、スロットの並びの
+    /// クラスの `float` / `int` の欄（3-1 の ⅰ）で、全フィールドが public、フィールドが `mut`。
     pub(super) fn direct_write_field(&self, class: &str, attr: &str) -> bool {
-        !self.terminated
-            && self
-                .raw_classes
-                .get(class)
-                .filter(|rc| rc.all_public)
-                .is_some_and(|rc| rc.fields.iter().any(|(n, m)| n == attr && *m))
+        if self.terminated {
+            return false;
+        }
+        if let Some(sc) = self.slot_classes.get(class).filter(|sc| sc.all_public) {
+            return sc.fields.iter().zip(&sc.slots).any(|((n, m), d)| {
+                use crate::interpreter::value::SlotKind;
+                n == attr && *m && matches!(d.kind, SlotKind::F64 | SlotKind::I64)
+            });
+        }
+        self.raw_classes
+            .get(class)
+            .filter(|rc| rc.all_public)
+            .is_some_and(|rc| rc.fields.iter().any(|(n, m)| n == attr && *m))
+    }
+
+    /// 欄を持つクラス（[`Self::slot_classes`]・object_memory_plan.md 3-1 の ⅰ）の数の欄 `class.attr` を型 `ty` として番地から読み書き
+    /// できるか（できるなら slot・位置と幅〔`RawFieldDesc` の形・欄は 8 バイト〕・`mut` か）。数の欄は `float` が `f64`・`int` が `i64`。
+    pub(super) fn slot_num_field(&self, class: &str, attr: &str, ty: Ty) -> Option<(usize, crate::interpreter::value::RawFieldDesc, bool)> {
+        use crate::interpreter::value::{RawFieldDesc, RawWidth, SlotKind};
+        let sc = self.slot_classes.get(class).filter(|sc| sc.all_public)?;
+        let idx = sc.fields.iter().position(|(n, _)| n == attr)?;
+        let d = sc.slots[idx];
+        let width = match (d.kind, ty) {
+            (SlotKind::F64, Ty::Float) => RawWidth::F64,
+            (SlotKind::I64, Ty::Int) => RawWidth::I64,
+            _ => return None,
+        };
+        Some((idx, RawFieldDesc { byte_offset: d.word as usize * 8, width }, sc.fields[idx].1))
+    }
+
+    /// `class` が欄を持つクラスとして番地から読み書きするクラスか（[`Self::slot_classes`]）。書き込みの前に初期化の印も見る
+    /// （欄の可変の印は接頭部の前にあり生成コードは書かないので、初期化していない欄へは書かない・3-1 の ⅰ）。
+    pub(super) fn is_slot_class(&self, class: &str) -> bool {
+        self.slot_classes.get(class).is_some_and(|sc| sc.all_public)
+    }
+
+    /// 欄を持つクラス `pclass` の、子のインスタンスの欄 `attr`（宣言の型が `class`）の (slot, 塊の先頭からの位置)。番地から子の塊を読む
+    /// （3-1 の ⅰ）。
+    pub(super) fn inst_slot_of(&self, pclass: &str, attr: &str, class: &str) -> Option<(usize, usize)> {
+        use crate::interpreter::value::{block, SlotKind};
+        let sc = self.slot_classes.get(pclass).filter(|sc| sc.all_public)?;
+        let idx = sc.fields.iter().position(|(n, _)| n == attr)?;
+        let d = sc.slots[idx];
+        (d.kind == SlotKind::Inst && self.has_direct_table(class)).then(|| (idx, block::field_offset(d.word as usize * 8)))
+    }
+
+    /// `class` の表（[`Self::direct_class_desc`]）を出せるか（raw レイアウトのクラスか、欄を持つクラスで全フィールドが public）。
+    pub(super) fn has_direct_table(&self, class: &str) -> bool {
+        self.raw_classes.contains_key(class) || self.is_slot_class(class)
     }
 
     /// 型 `vt` の値を `class.attr` へ番地から直接書けるか（書けるなら slot・位置と幅・格納する型と値の変換）。
@@ -1229,6 +1297,20 @@ impl<'a> GenCtx<'a> {
         use crate::interpreter::value::RawWidth;
         if !self.direct_write_field(class, attr) {
             return None; // `let` のフィールド・private のフィールドを持つクラスなど
+        }
+        if self.is_slot_class(class) {
+            // 欄は宣言の型の幅（`f64` / `i64`）。`int` は `float` の欄へ昇格する（`write_slot` と同じ）
+            let (idx, desc, _) = match vt {
+                Ty::Int => self
+                    .slot_num_field(class, attr, Ty::Int)
+                    .or_else(|| self.slot_num_field(class, attr, Ty::Float))?,
+                _ => self.slot_num_field(class, attr, vt)?,
+            };
+            let conv = match (desc.width, vt) {
+                (crate::interpreter::value::RawWidth::F64, Ty::Int) => ("double", Some("sitofp i64")),
+                _ => raw_store_conv(desc.width, vt)?,
+            };
+            return Some((idx, desc, conv));
         }
         let rc = self.raw_classes.get(class)?;
         let idx = rc.fields.iter().position(|(n, _)| n == attr)?;
@@ -1248,7 +1330,7 @@ impl<'a> GenCtx<'a> {
     /// ⚠ 番地を使い回してよいのは、その間 `h` の欄が同じインスタンスを持っているときだけ（仮引数のハンドルは呼ぶ側の欄で、
     ///   関数の入口では動かない）。
     pub(super) fn emit_inst_block_once(&mut self, class: &str, h: &str) -> Option<String> {
-        if self.terminated || !self.raw_classes.get(class).is_some_and(|rc| rc.all_public) {
+        if self.terminated || !(self.raw_classes.get(class).is_some_and(|rc| rc.all_public) || self.is_slot_class(class)) {
             return None;
         }
         let table = self.direct_class_desc(class)?;
@@ -1264,21 +1346,92 @@ impl<'a> GenCtx<'a> {
         match src {
             BlockSrc::Handle(h) => Some((self.emit_block_ptr(class, h)?, None)),
             BlockSrc::Block { p, .. } => Some((p.to_string(), None)),
-            BlockSrc::Field { parent_h, attr } => {
+            BlockSrc::Field { parent_h, attr, pclass } => {
                 let table = self.direct_class_desc(class)?;
                 let class_cell = self.ic_cell();
                 let ic = self.ic_cell();
                 let name = self.str_const(attr.as_bytes());
                 let args = [
-                    format!("i64 {parent_h}"), name, format!("i32 {}", attr.len()), ic.clone(), table, class_cell,
+                    format!("i64 {parent_h}"), name, format!("i32 {}", attr.len()), ic.clone(), table, class_cell.clone(),
                 ];
-                let p = match self.cacheable_field(parent_h, attr, class) {
-                    Some(slot) => self.load_or_fetch_block(&slot, CB_ATTR_BLOCK, &args),
-                    None => self.call_cb(CB_ATTR_BLOCK, &args),
+                // 親が欄を持つクラスなら、親の塊の欄から子の番地を読む（3-1 の ⅰ）
+                let inline = pclass.and_then(|pc| self.inst_slot_of(pc, attr, class).map(|loc| (pc.to_string(), loc)));
+                let p = match (self.cacheable_field(parent_h, attr, class), inline) {
+                    (Some(slot), Some((pc, loc))) => {
+                        let p0 = self.fresh_reg();
+                        self.ec(&format!("{p0} = load ptr, ptr {slot}"));
+                        let empty = self.fresh_reg();
+                        self.ec(&format!("{empty} = icmp eq ptr {p0}, null"));
+                        let (bfetch, bhave) = (self.fresh_blk(), self.fresh_blk());
+                        self.br_cond(&empty, &bfetch, &bhave);
+                        self.start_block(&bfetch);
+                        let p1 = self.emit_child_block(&pc, parent_h, loc, &class_cell, &args)?;
+                        self.ec(&format!("store ptr {p1}, ptr {slot}"));
+                        self.br(&bhave);
+                        self.start_block(&bhave);
+                        let p = self.fresh_reg();
+                        self.ec(&format!("{p} = load ptr, ptr {slot}"));
+                        p
+                    }
+                    (Some(slot), None) => self.load_or_fetch_block(&slot, CB_ATTR_BLOCK, &args),
+                    (None, Some((pc, loc))) => self.emit_child_block(&pc, parent_h, loc, &class_cell, &args)?,
+                    (None, None) => self.call_cb(CB_ATTR_BLOCK, &args),
                 };
                 Some((p, Some(ic)))
             }
         }
+    }
+
+    /// 欄を持つクラス `pclass` の親（ハンドル `parent_h`）の、子のインスタンスの欄（(slot, 位置) = `loc`）が持つ子の塊の番地を、
+    /// 親の塊から読むコードを出す（object_memory_plan.md 3-1 の ⅰ）。親の塊の番地は [`Self::emit_block_ptr`]（`CB_INST_BLOCK`・
+    /// 変数ごとに覚える）。速い道に入るのは、親の塊があり（クラスが表のとおり）、欄が初期化済みで、子の語 1（クラスの記述の番地）が
+    /// 子のクラスのセル `class_cell`（`CB_ATTR_BLOCK` が子のクラスを表と照合して埋める・0 は「まだ」）と同じときだけ。ほかは今までの
+    /// `CB_ATTR_BLOCK`（`args`）で、そちらがセルを埋める。結果は `CB_ATTR_BLOCK` と同じ（子は親の欄が生かし、アリーナに積まない）。
+    fn emit_child_block(&mut self, pclass: &str, parent_h: &str, loc: (usize, usize), class_cell: &str, args: &[String]) -> Option<String> {
+        use crate::interpreter::value::block;
+        let (idx, offset) = loc;
+        let pp = self.emit_block_ptr(pclass, parent_h)?;
+        let (bchk, bload, bok, bslow, bdone) =
+            (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let isnull = self.fresh_reg();
+        self.ec(&format!("{isnull} = icmp eq ptr {pp}, null"));
+        self.br_cond(&isnull, &bslow, &bchk);
+
+        self.start_block(&bchk);
+        let flp = self.block_flags_ptr(&pp);
+        let head = self.fresh_reg();
+        self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
+        let bit = self.fresh_reg();
+        self.ec(&format!("{bit} = and i64 {head}, {}", block::init_bit(idx)));
+        let inited = self.fresh_reg();
+        self.ec(&format!("{inited} = icmp ne i64 {bit}, 0"));
+        self.br_cond(&inited, &bload, &bslow);
+
+        self.start_block(&bload);
+        let fp = self.fresh_reg();
+        self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {pp}, i64 {offset}"));
+        let child = self.fresh_reg();
+        self.ec(&format!("{child} = load ptr, ptr {fp}, align 8"));
+        let have = self.load_block_class(&child);
+        let cell_ref = class_cell.trim_start_matches("ptr ").to_string();
+        let want = self.fresh_reg();
+        self.ec(&format!("{want} = load atomic i64, ptr {cell_ref} monotonic, align 8"));
+        let same = self.fresh_reg();
+        self.ec(&format!("{same} = icmp eq i64 {have}, {want}"));
+        self.br_cond(&same, &bok, &bslow);
+
+        self.start_block(&bok);
+        self.br(&bdone);
+
+        self.start_block(&bslow);
+        let slow = self.call_cb(CB_ATTR_BLOCK, args);
+        let bslow_end = self.cur_blk.clone();
+        self.br(&bdone);
+
+        self.start_block(&bdone);
+        let r = self.fresh_reg();
+        self.ec(&format!("{r} = phi ptr [ {child}, %{bok} ], [ {slow}, %{bslow_end} ]"));
+        Some(r)
     }
 
     /// 受け手の番地を並べて取る（[`Self::emit_block_src`] の複数版・copy_alloc_speed_plan.md 7-18）。`items` は
@@ -1289,14 +1442,18 @@ impl<'a> GenCtx<'a> {
     /// （[`Self::cacheable_field`]）なら、置き場のどれかが空のとき `CB_ATTR_BLOCKS` の 1 回で全部の置き場を埋める（親を 1 回
     /// たどる。1 件ごとの結果は `CB_ATTR_BLOCK` と同じ）。ほかは 1 つずつ。番地を取るコールバックは利用者のコードを走らせない
     /// ので、まとめて取る順の違いは見分けられない。
-    pub(super) fn emit_block_srcs(&mut self, items: &[(String, String, Option<String>)]) -> Option<Vec<(String, Option<String>)>> {
-        if items.iter().any(|(c, _, _)| !self.raw_classes.contains_key(c)) {
+    pub(super) fn emit_block_srcs(&mut self, items: &[BlockItem]) -> Option<Vec<(String, Option<String>)>> {
+        if items.iter().any(|(c, _, _, _)| !self.has_direct_table(c)) {
             return None;
         }
         // 親の変数ごとの組: (変数の置き場, items の位置)。同じ (変数, 属性) は 2 つ目から 1 つずつの側（埋まった置き場を読む）
         let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
-        for (i, (class, h, a)) in items.iter().enumerate() {
+        for (i, (class, h, a, pc)) in items.iter().enumerate() {
             let Some(a) = a else { continue };
+            // 親の塊の欄から読める子はまとめない（コールバックを呼ばない・3-1 の ⅰ）
+            if pc.as_deref().is_some_and(|pc| self.inst_slot_of(pc, a, class).is_some()) {
+                continue;
+            }
             let Some(al) = self.fresh_var_of(h) else { continue };
             if self.ap_vars.get(&(al.clone(), a.clone())).is_some_and(|(_, c)| c != class) {
                 continue; // 同じ (変数, 属性) を別のクラスとして覚えている: 覚えない（1 つずつ・毎回呼ぶ）
@@ -1314,12 +1471,12 @@ impl<'a> GenCtx<'a> {
                 out[i] = Some(g);
             }
         }
-        for (i, (class, h, a)) in items.iter().enumerate() {
+        for (i, (class, h, a, pc)) in items.iter().enumerate() {
             if out[i].is_some() {
                 continue;
             }
             let src = match a {
-                Some(a) => BlockSrc::Field { parent_h: h, attr: a },
+                Some(a) => BlockSrc::Field { parent_h: h, attr: a, pclass: pc.as_deref() },
                 None => BlockSrc::Handle(h),
             };
             out[i] = Some(self.emit_block_src(class, src)?);
@@ -1330,13 +1487,13 @@ impl<'a> GenCtx<'a> {
     /// [`Self::emit_block_srcs`] の 1 つの組（同じ親の変数の、属性の違う入れ子の受け手 `idxs`）のコード: 置き場のどれかが空
     /// なら `CB_ATTR_BLOCKS` で全部埋め、置き場から番地を読む。件ごとの表（名前・IC のセル・クラスの表・クラスのセル）は DLL の
     /// 定数（`@_abN`）。外れた件は空のまま置くので、次の箇所が 1 つずつ取り直す（`load_or_fetch_block` と同じ）。
-    fn emit_grouped_field_blocks(&mut self, items: &[(String, String, Option<String>)], idxs: &[usize]) -> Vec<(String, Option<String>)> {
+    fn emit_grouped_field_blocks(&mut self, items: &[BlockItem], idxs: &[usize]) -> Vec<(String, Option<String>)> {
         let n = idxs.len();
         let mut elems = Vec::with_capacity(n);
         let mut cells = Vec::with_capacity(n);
         let mut slots = Vec::with_capacity(n);
         for &i in idxs {
-            let (class, h, a) = &items[i];
+            let (class, h, a, _) = &items[i];
             let a = a.as_deref().expect("grouped items are nested receivers");
             let table = self.direct_class_desc(class).expect("checked by emit_block_srcs");
             let class_cell = self.ic_cell();
@@ -1533,7 +1690,7 @@ impl<'a> GenCtx<'a> {
     pub(super) fn block_src_handle(&mut self, src: BlockSrc<'_>, ic: Option<String>) -> String {
         match src {
             BlockSrc::Handle(h) | BlockSrc::Block { h, .. } => h.to_string(),
-            BlockSrc::Field { parent_h, attr } => {
+            BlockSrc::Field { parent_h, attr, .. } => {
                 let cell = ic.unwrap_or_else(|| self.ic_cell());
                 let name = self.str_const(attr.as_bytes());
                 self.call_cb(CB_GET_ATTR_IC, &[format!("i64 {parent_h}"), name, format!("i32 {}", attr.len()), cell])
@@ -1575,6 +1732,27 @@ impl<'a> GenCtx<'a> {
             self.ip_vars.insert(al, (ip.clone(), class.to_string()));
         }
         Some(self.load_or_fetch_block(&ip, CB_INST_BLOCK, &args))
+    }
+
+    /// 変数の置き場 `al`（`%_al_x`）が今持っている値の塊の番地 `p`（クラス `class` として取った）を、番地の置き場（[`Self::emit_block_ptr`]）
+    /// に入れる（関数の入口で仮引数の番地を 1 回取ったとき・object_memory_plan.md 3-1 の ⅰ）。同じ変数を別のクラスで覚えていれば何もしない。
+    /// 捨てる規則は [`Self::emit_block_ptr`] と同じ（[`Self::finish_block_cache`] が、変数へ書いた後とほかの呼び出しの後に空にする）。
+    pub(super) fn seed_block_cache(&mut self, al: &str, class: &str, p: &str) {
+        if !self.locals.values().any(|(a, _)| a == al) {
+            return;
+        }
+        let ip = match self.ip_vars.get(al) {
+            Some((_, c)) if c != class => return,
+            Some((ip, _)) => ip.clone(),
+            None => {
+                let ip = format!("%_ip_{}", &al["%_al_".len()..]);
+                self.ea(&format!("{ip} = alloca ptr, align 8"));
+                self.ea(&format!("store ptr null, ptr {ip}"));
+                self.ip_vars.insert(al.to_string(), (ip.clone(), class.to_string()));
+                ip
+            }
+        };
+        self.ec(&format!("store ptr {p}, ptr {ip}"));
     }
 
     /// `h` が「ローカル変数の置き場から読んだばかりで、その後その変数へ書いていない値」なら、その置き場（`%_al_x`）。
@@ -1856,11 +2034,13 @@ impl<'a> GenCtx<'a> {
         let flp = self.block_flags_ptr(&p);
         let head = self.fresh_reg();
         self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
+        // 不変の印が倒れていること。欄を持つクラスは初期化の印も立っていること（欄の可変の印は生成コードが書かない・3-1 の ⅰ）
+        let need = if self.is_slot_class(class) { init_bit } else { 0 };
         let imm = self.fresh_reg();
         // LLVM の整数の定数は符号つきの 10 進で書く
-        self.ec(&format!("{imm} = and i64 {head}, {}", block::IMMUTABLE as i64));
+        self.ec(&format!("{imm} = and i64 {head}, {}", (block::IMMUTABLE | need) as i64));
         let frozen = self.fresh_reg();
-        self.ec(&format!("{frozen} = icmp ne i64 {imm}, 0"));
+        self.ec(&format!("{frozen} = icmp ne i64 {imm}, {}", need as i64));
         self.br_cond(&frozen, &bslow, &bfast);
 
         self.start_block(&bfast);

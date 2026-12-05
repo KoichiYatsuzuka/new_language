@@ -1,0 +1,239 @@
+# slot_class_direct.ar — スロットの並びのクラスの数のフィールドを番地から読み書きする（object_memory_plan.md 3-1 の ⅰ）
+#
+# 数でないフィールド（str・list・インスタンス）を混ぜたクラスでも、コンパイル済みコードは数のフィールドを番地から読み書きし、
+# 先に定義したクラスのフィールドの子は親のスロットから直接たどる。次の場合も VM と同じ値・同じエラーになること:
+#   - `let` のフィールドを読む・float のフィールドへ int を複合代入する・複合代入・メソッドの中の `self.mass`
+#   - 後に定義したクラスのフィールド（Val のスロット）・3 段の経路・ループ変数の先・親のフィールドを差し替えた後
+#   - `__init__` の途中で、まだ書かれていないフィールドを書く（遅い道へ）・読む（同じエラー）
+#   - `let` の写し・不変の受け手・非同期タスクのワーカー
+# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いた写し（VM）の両方で走らせて同じ値になること。
+#
+# ⚠ 期待値と違えば check_eq が止める。出力は最後の check_output で照らす（gate/README.md 2.2）。
+from ..lib.check import check_eq, check, emit, check_output
+
+import test_modules.slot_class_direct_module as m
+
+class Vec:
+    mut x: float
+    mut y: float
+
+class Body:
+    mut name: str
+    mut pos: Vec
+    mut mass: float
+    let id: int
+    mut count: int
+    mut flag: bool
+    mut hist: list[float]
+    mut later: Later
+
+    fn bump(mut self, let k: int) -> None:
+        self.count += k
+        self.mass = self.mass * 2.0
+
+    fn weight(mut self) -> float:
+        return self.mass * float(self.count) + self.pos.x
+
+# Body より後に定義したクラス（Body の中では Val のスロット・直接の道に入らない）
+class Later:
+    mut v: float
+
+class Outer:
+    mut tag: str
+    mut b: Body
+    mut k: int
+
+# `__init__` の途中: 書かれていないフィールドを読む・書く
+class Partial:
+    mut label: str
+    mut a: float
+    mut n: int
+
+    fn __init__(mut self, let v: float) -> None:
+        self.label = "p"
+        fill(self, v)
+        self.n = int(self.a) + 1
+
+class Unset:
+    mut label: str
+    mut a: float
+
+    fn __init__(mut self, let v: float) -> None:
+        self.label = "u"
+        self.a = peek_a(self) + v
+
+fn fill(mut p: Partial, let v: float) -> None:
+    p.a = v
+    p.a += 0.5
+
+fn peek_a(mut u: Unset) -> float:
+    return u.a
+
+fn unset_text(let v: float) -> str:
+    try:
+        mut u = Unset(v)
+        return "no error: " + str(u.a)
+    except Exception as e:
+        return str(e)
+
+fn partial_text(let v: float) -> str:
+    mut p = Partial(v)
+    return str(p.a) + "/" + str(p.n)
+
+fn read_nums(mut b: Body) -> float:
+    return b.mass * 10.0 + float(b.count) + float(b.id) * 100.0
+
+fn read_child(mut b: Body) -> float:
+    return b.pos.x + b.pos.y * 10.0
+
+fn read_later(mut b: Body) -> float:
+    return b.later.v + b.mass
+
+fn read3(mut o: Outer) -> float:
+    return o.b.pos.x + o.b.mass + float(o.b.count + o.k)
+
+fn read_loop(mut bs: list[Body]) -> float:
+    mut s = 0.0
+    for b in bs:
+        s += b.mass + b.pos.y
+    return s
+
+fn write_nums(mut b: Body, let v: float, let k: int) -> None:
+    b.mass = v
+    b.count = k
+    b.count += 1
+    b.pos.x = v * 2.0
+    b.pos.y += 1.0
+
+# float のフィールドへ int を足す（複合代入）
+fn write_int_to_float(mut b: Body, let k: int) -> None:
+    b.mass += k
+    b.pos.y *= k
+
+fn write3(mut o: Outer, let v: float) -> None:
+    o.b.mass = v
+    o.b.pos.x = v + 1.0
+    o.b.count = 9
+
+# 親のフィールドを差し替えた後は、新しい子を読む
+fn replace_child(mut b: Body) -> float:
+    mut s = b.pos.x
+    b.pos = Vec(40.0, 4.0)
+    s += b.pos.x
+    b.pos.x = 41.0
+    return s + b.pos.x + b.pos.y
+
+fn method_calls(mut b: Body) -> float:
+    b.bump(2)
+    return b.weight()
+
+# `let` の写しは変わらない
+fn frozen_copy(mut b: Body) -> float:
+    let c = b
+    b.mass = 100.0
+    b.pos.x = 100.0
+    return c.mass + c.pos.x
+
+fn frozen_read(let b: Body) -> float:
+    return b.mass + b.pos.x + float(b.count)
+
+fn text(mut b: Body) -> str:
+    return b.name + " " + str(b.mass) + "/" + str(b.count) + "/" + str(b.id) + " (" + str(b.pos.x) + ", " + str(b.pos.y) + ") " + str(b.flag) + " " + str(len(b.hist)) + " " + str(b.later.v)
+
+fn run_vm() -> list[str]:
+    mut out: list[str] = []
+    mut b = Body("b", Vec(1.5, 2.0), 0.5, 7, 3, True, [1.0, 2.0], Later(0.25))
+    out.append(str(read_nums(b)))
+    out.append(str(read_child(b)))
+    out.append(str(read_later(b)))
+    mut o = Outer("o", Body("i", Vec(1.0, 1.0), 2.0, 1, 4, False, [], Later(1.0)), 5)
+    out.append(str(read3(o)))
+    mut bs: list[Body] = [Body("a", Vec(0.0, 1.0), 1.0, 1, 1, True, [], Later(0.0)), Body("c", Vec(0.0, 2.0), 2.0, 2, 2, True, [], Later(0.0))]
+    out.append(str(read_loop(bs)))
+    write_nums(b, 3.0, 8)
+    out.append(text(b))
+    write_int_to_float(b, 6)
+    out.append(text(b))
+    write3(o, 0.25)
+    out.append(text(o.b))
+    mut r = Body("r", Vec(1.0, 1.0), 1.0, 1, 1, True, [], Later(0.0))
+    out.append(str(replace_child(r)))
+    out.append(str(method_calls(b)))
+    out.append(str(frozen_copy(b)))
+    out.append(text(b))
+    let fb = Body("f", Vec(2.5, 0.0), 1.0, 1, 2, True, [], Later(0.0))
+    out.append(str(frozen_read(fb)))
+    out.append(partial_text(1.0))
+    out.append(unset_text(1.0))
+    return out
+
+fn run_compiled() -> list[str]:
+    mut out: list[str] = []
+    mut b = m.Body("b", m.Vec(1.5, 2.0), 0.5, 7, 3, True, [1.0, 2.0], m.Later(0.25))
+    out.append(str(m.read_nums(b)))
+    out.append(str(m.read_child(b)))
+    out.append(str(m.read_later(b)))
+    mut o = m.Outer("o", m.Body("i", m.Vec(1.0, 1.0), 2.0, 1, 4, False, [], m.Later(1.0)), 5)
+    out.append(str(m.read3(o)))
+    mut bs: list[m.Body] = [m.Body("a", m.Vec(0.0, 1.0), 1.0, 1, 1, True, [], m.Later(0.0)), m.Body("c", m.Vec(0.0, 2.0), 2.0, 2, 2, True, [], m.Later(0.0))]
+    out.append(str(m.read_loop(bs)))
+    m.write_nums(b, 3.0, 8)
+    out.append(m.text(b))
+    m.write_int_to_float(b, 6)
+    out.append(m.text(b))
+    m.write3(o, 0.25)
+    out.append(m.text(o.b))
+    mut r = m.Body("r", m.Vec(1.0, 1.0), 1.0, 1, 1, True, [], m.Later(0.0))
+    out.append(str(m.replace_child(r)))
+    out.append(str(m.method_calls(b)))
+    out.append(str(m.frozen_copy(b)))
+    out.append(m.text(b))
+    let fb = m.Body("f", m.Vec(2.5, 0.0), 1.0, 1, 2, True, [], m.Later(0.0))
+    out.append(str(m.frozen_read(fb)))
+    out.append(m.partial_text(1.0))
+    out.append(m.unset_text(1.0))
+    return out
+
+let want: list[str] = [
+    "708.0",
+    "21.5",
+    "0.75",
+    "12.0",
+    "6.0",
+    "b 3.0/9/7 (6.0, 3.0) True 2 0.25",
+    "b 9.0/9/7 (6.0, 18.0) True 2 0.25",
+    "i 0.25/9/1 (1.25, 1.0) False 0 1.0",
+    "86.0",
+    "204.0",
+    "24.0",
+    "b 100.0/11/7 (100.0, 18.0) True 2 0.25",
+    "5.5",
+    "1.5/2",
+    "'Unset' object has no attribute 'a'",
+]
+check_eq(run_vm(), want, "slot_class_direct: vm")
+check_eq(run_compiled(), want, "slot_class_direct: compiled")
+# 同じ箇所をもう一度（1 回目は表の照合のセルを埋める道・2 回目から番地を取る道）
+check_eq(run_compiled(), want, "slot_class_direct: compiled again")
+
+# ── 非同期タスクのワーカーが同じ箇所を読み書きする ────────────────────────────
+mut mng = AsyncManager(num_thread=2)
+mng <- async->list[str]:
+    block_return run_compiled()
+mng <- async->float:
+    mut tb = m.Body("t", m.Vec(1.0, 2.0), 1.0, 1, 1, True, [], m.Later(0.0))
+    m.write_nums(tb, 2.0, 3)
+    block_return m.read_nums(tb) + m.read_child(tb)
+mng.wait_for_finish()
+let errors = mng.error_list
+check(errors[0] is None and errors[1] is None, "slot_class_direct: a task failed")
+let results = mng.results
+check_eq(results[0], want, "slot_class_direct: task run")
+check_eq(results[1], 20.0 + 4.0 + 100.0 + 4.0 + 30.0, "slot_class_direct: task write + read")
+emit([str("slot_class_direct: ok")])
+
+# ── 出力を照らす ──
+check_output([
+    "slot_class_direct: ok",
+    "",
+], "slot_class_direct")

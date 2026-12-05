@@ -106,5 +106,6 @@ native gate/ffi/test_modules/num_field_compound_module.ar
 native gate/ffi/test_modules/physics.ar
 native gate/ffi/test_modules/pre_blocks_module.ar
 native gate/ffi/test_modules/readonly_callee_module.ar
+native gate/ffi/test_modules/slot_class_direct_module.ar
 native gate/ffi/test_modules/swd_nested.ar
 native gate/ffi/test_modules/typed_abi_module.ar

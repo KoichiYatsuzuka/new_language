@@ -88,23 +88,25 @@ impl<'a> GenCtx<'a> {
         // 根（ローカル変数）を先に全部読んでから番地を取る: 同じ親の入れ子の受け手（`self.pos.add_scaled(self.vel, dt)`）は
         // `CB_ATTR_BLOCKS` の 1 回でまとめて取る（7-18）。根を読むのは何も起こさないので、順を変えても見分けられない
         type Got = (String, Option<String>, String, Option<String>);
-        let mut srcs: Vec<(usize, String, String, Option<String>)> = Vec::new();
+        let mut srcs: Vec<(usize, String, String, Option<String>, Option<String>)> = Vec::new();
         for (i, (op, want)) in operands.iter().zip(&sig.params).enumerate() {
             let (BlkOp::Ptr(c) | BlkOp::Flat(c)) = want else { continue };
-            let (src_e, a) = match op {
-                Expr::Attr { object: parent, attr: a, .. } => (parent.as_ref(), Some(a.clone())),
-                e => (*e, None),
+            let (src_e, a, pc) = match op {
+                Expr::Attr { object: parent, attr: a, .. } => {
+                    (parent.as_ref(), Some(a.clone()), self.receiver_class(parent).map(|r| r.class))
+                }
+                e => (*e, None, None),
             };
             let (v, t) = self.gen_expr(src_e);
             let h = self.to_handle(&v, t);
-            srcs.push((i, c.clone(), h, a));
+            srcs.push((i, c.clone(), h, a, pc));
         }
-        let items: Vec<(String, String, Option<String>)> =
-            srcs.iter().map(|(_, c, h, a)| (c.clone(), h.clone(), a.clone())).collect();
+        let items: Vec<BlockItem> =
+            srcs.iter().map(|(_, c, h, a, pc)| (c.clone(), h.clone(), a.clone(), pc.clone())).collect();
         // クラスは raw レイアウト（`blk_sig_of` で確かめた）なので表があり、必ず番地のコードを出す
         let blocks = self.emit_block_srcs(&items).expect("a raw-layout class has a direct class table");
         let mut got: Vec<Option<Got>> = vec![None; operands.len()];
-        for ((i, _, h, a), (p, ic)) in srcs.into_iter().zip(blocks) {
+        for ((i, _, h, a, _), (p, ic)) in srcs.into_iter().zip(blocks) {
             got[i] = Some((h, a, p, ic));
         }
 
@@ -207,7 +209,7 @@ impl<'a> GenCtx<'a> {
             let (b_fill, b_cont) = (self.fresh_blk(), self.fresh_blk());
             self.br_cond(&empty, &b_fill, &b_cont);
             self.start_block(&b_fill);
-            self.block_src_handle(BlockSrc::Field { parent_h: &h, attr: &a }, ic);
+            self.block_src_handle(BlockSrc::Field { parent_h: &h, attr: &a, pclass: None }, ic);
             self.br(&b_cont);
             self.start_block(&b_cont);
         }
@@ -221,7 +223,7 @@ impl<'a> GenCtx<'a> {
             self.br_cond(&empty, &b_fill, &b_cont);
             self.start_block(&b_fill);
             let oh = match &a {
-                Some(a) => self.block_src_handle(BlockSrc::Field { parent_h: &h, attr: a }, ic),
+                Some(a) => self.block_src_handle(BlockSrc::Field { parent_h: &h, attr: a, pclass: None }, ic),
                 None => h,
             };
             let cls = recv.class.clone();

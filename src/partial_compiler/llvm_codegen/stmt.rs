@@ -1637,10 +1637,11 @@ impl<'a> GenCtx<'a> {
         if !self.direct_write_field(&class, attr) {
             return false;
         }
+        let pclass = self.receiver_class(parent).map(|r| r.class);
         let (pv, pt) = self.gen_expr(parent);
         let ph = self.to_handle(&pv, pt);
         let (val, vt) = self.gen_expr(value);
-        let src = BlockSrc::Field { parent_h: &ph, attr: pattr };
+        let src = BlockSrc::Field { parent_h: &ph, attr: pattr, pclass: pclass.as_deref() };
         if !self.emit_direct_write(&class, src, attr, &val, vt) {
             // 値の型がフィールドに入らない（`float` を整数のフィールドへ など）: 今までの道（読んでから IC 付きで書く）
             let (oh, _) = self.emit_attr_read(&ph, pattr, None);
@@ -1685,12 +1686,14 @@ impl<'a> GenCtx<'a> {
         }
         let Some((tidx, tdesc, (tity, tconv))) = self.direct_write_plan(&tclass, attr, vt) else { return false };
         // 番地ごと（ローカル変数, 属性）に確かめる印。書き込み先が先頭（同じ番地を読むなら印をまとめる）
+        // 欄を持つクラスへは初期化した欄にだけ書く（欄の可変の印は生成コードが書かない・object_memory_plan.md 3-1 の ⅰ）
+        let tinit = if self.is_slot_class(&tclass) { block::init_bit(tidx) } else { 0 };
         let mut blks: Vec<CheckedBlock<'_>> = vec![CheckedBlock {
             recv: parent,
             name: pname.to_string(),
             attr: Some(pattr.clone()),
             class: tclass.clone(),
-            mask: block::IMMUTABLE,
+            mask: block::IMMUTABLE | tinit,
         }];
         for r in &reads {
             let bit = block::init_bit(r.idx);
@@ -1715,8 +1718,14 @@ impl<'a> GenCtx<'a> {
             let (v, t) = self.gen_expr(b.recv);
             hs.push(self.to_handle(&v, t));
         }
-        let items: Vec<(String, String, Option<String>)> =
-            blks.iter().zip(&hs).map(|(b, h)| (b.class.clone(), h.clone(), b.attr.clone())).collect();
+        let items: Vec<BlockItem> = blks
+            .iter()
+            .zip(&hs)
+            .map(|(b, h)| {
+                let pc = b.attr.as_ref().and_then(|_| self.receiver_class(b.recv)).map(|r| r.class);
+                (b.class.clone(), h.clone(), b.attr.clone(), pc)
+            })
+            .collect();
         // クラスは raw レイアウト（`direct_read_plan` / `direct_write_plan` で確かめた）なので表があり、必ず番地のコードを出す
         let blocks = self.emit_block_srcs(&items).expect("a raw-layout class has a direct class table");
         let got: Vec<(String, String, Option<String>)> =
@@ -1782,7 +1791,7 @@ impl<'a> GenCtx<'a> {
             let (b_fill, b_cont) = (self.fresh_blk(), self.fresh_blk());
             self.br_cond(&empty, &b_fill, &b_cont);
             self.start_block(&b_fill);
-            self.block_src_handle(BlockSrc::Field { parent_h: &h, attr: a }, ic);
+            self.block_src_handle(BlockSrc::Field { parent_h: &h, attr: a, pclass: None }, ic);
             self.br(&b_cont);
             self.start_block(&b_cont);
         }
