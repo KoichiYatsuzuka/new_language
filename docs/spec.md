@@ -61,7 +61,7 @@ Rust / Python との対照表は [language_comparison.md](language_comparison.md
 | [02_variables.md](grammar/02_variables.md) | `let` / `mut` / `const` / `static mut`、タプルのアンパック宣言、`freeze`、再宣言の禁止、スコープ（レキシカル・ブロック・見えない名前の誤り）、クロージャのキャプチャ、`copy()` と `__copy__`、可変性と引数の渡し方（どの値をいつ写すか） |
 | [03_expressions.md](grammar/03_expressions.md) | 演算子の優先順位、リテラル、f-string、`%` 書式、リスト・タプル・辞書・セット、算術・比較・論理・ビット演算、型ガード `is`、キャスト `=>`、呼び出し、属性、trait 修飾 `::`、添字とスライス、テンプレートの型引数、式としての `block` / `if` / `for` / `while` / `match` |
 | [04_control_flow.md](grammar/04_control_flow.md) | 条件は `bool`・Python に無い形、`if`（型ガードによる絞り込み・`Result` のガード）、`match`（`case` の値・`is` の型）、`for`（反復できるもの・ループ変数と `for mut`・内包表記）、`while`、`break` / `continue` / `pass`（式を通り抜ける）、`block:`、制御構文を式として使う形（`block_return` / `loop_yield`・置ける場所・値を返さないとき）、誤りの一覧 |
-| [05_functions.md](grammar/05_functions.md) | `fn` と仮引数（`let` / `mut`・既定値・可変長 `...` と `local::args`）、`gen`、オーバーロードと見分けられる条件、テンプレート関数、関数の値（`__name__` / `__qualname__` / `__doc__`・関数型の注釈）、入れ子の関数の再帰、実行時のデコレータ `@`、`let` の引数の自動キャスト、`static fn` / `class_method fn` |
+| [05_functions.md](grammar/05_functions.md) | `fn` と仮引数（`let` / `mut`・引数の渡し方・既定値と名前つき引数・可変長 `...` と `local::args`・呼び出しでの展開 `*xs` / `**d`・Python に無い形）、`gen`（遅延評価・`next` / `close`・後始末）、オーバーロードと見分けられる条件、テンプレート関数、関数の値と関数型の注釈・`__name__` / `__qualname__` / `__doc__`、クロージャと入れ子の関数の再帰、実行時のデコレータ `@`、`__cast__` による自動キャスト、`static fn` / `class_method fn`、再帰の深さ、誤りの一覧 |
 | [06_classes_traits.md](grammar/06_classes_traits.md) | クラスとフィールドの宣言、自動の `__init__`、アクセス制御、trait と `Self`、protocol（適合・総称・組み込みの protocol・`is` による判定・trait との違い）、`Intersection`、テンプレートクラス、`new_type`、`enum`、インスタンス化の流れ、束縛メソッド、フィールドの関数の呼び出し、ディスクリプタと `property`、特殊メソッドの一覧、メソッドの検索順 |
 | [07_exceptions.md](grammar/07_exceptions.md) | `try` / `except` / `finally`、`raise`、組み込みの例外（CPython の階層・`args`・`OSError` の欄）、利用者の例外クラス（`Error` trait）、例外の伝わり方、`assert`、スタックトレース |
 | [08_type_system.md](grammar/08_type_system.md) | 型注釈の書き方、基本型（`bytes` を含む）、コレクション型、`Ptr[T]`、`Any` / `Union` / `Intersection` / `Option` / `Result` / `type[T]` / `function` / `Self`、`mustbe`、型ガードによる絞り込み、属性の型、型検査が走る時点、静的な誤りと警告の種類、型推論 |
@@ -71,7 +71,7 @@ Rust / Python との対照表は [language_comparison.md](language_comparison.md
 | [12_builtins.md](grammar/12_builtins.md) | Arrow の組み込み関数（`print`・`open` とファイルのメソッド・文字列の `repr` と長さ）、型の値（`bytes` など）、Python 互換の組み込み（`format` の書式・組み込みの名前を値として使う）、対応していない組み込み |
 | [13_metafunctions.md](grammar/13_metafunctions.md) | メタ関数（純粋・配置）、`code:` と `Code`、`quote`、スプライス `<! !>`、メタ情報 `^` と射影、型の値、`!装飾子`、展開の順序と使える組み込み、`gensym` / `compile_error`、テンプレートの展開時の具体化、モジュール、誤りの一覧 |
 
-⚠ grammar/ のファイルには、実装の説明（AST の形・実行する関数の名前）も混ざっています。そのうち 05 / 10 の
+⚠ grammar/ のファイルには、実装の説明（AST の形・実行する関数の名前）も混ざっています。そのうち 10 の
 実行の説明には、ツリーウォーク実行だった頃の記述が残っています（例: ジェネレータを一度に全部実行する、という記述は今は誤り）。
 言語の規則の部分はそのまま読めます。
 

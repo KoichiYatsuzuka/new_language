@@ -1,47 +1,63 @@
 # 関数とジェネレータ
 
+`fn`（関数）と `gen`（ジェネレータ）の定義、仮引数と呼び出し、オーバーロード、テンプレート、関数の値とクロージャ、
+実行時のデコレータ `@` をまとめます。展開時にコードを生成する `!装飾子` とメタ関数は [13_metafunctions.md](13_metafunctions.md)、
+メソッドは [06_classes_traits.md](06_classes_traits.md) を見てください。
+
 ---
 
-## 関数定義 (`fn`)
+## 関数の定義（`fn`）
 
 ```ar
-fn greet(let name: str) -> str:
-    return "Hello, " + name
-
-fn add(let a: int, let b: int) -> int:
+fn add(a: int, b: int) -> int:
     return a + b
+
+fn greet(name: str, greeting: str = "Hello") -> None:
+    print(greeting + ", " + name)
 ```
 
-`Stmt::FnDef { name, template_params, params, return_type, body, is_abstract, is_static, is_class_method, decorators, access }`
+- **仮引数の型注釈と戻り値の型注釈は必須**です。無ければ静的な誤り（`MissingParamTypeAnn` / `MissingReturnTypeAnn`）です。
+  値を返さない関数は `-> None` と書きます。
+- `return` の値は戻り値の型と静的に照らします（`-> int` の関数が `return "a"` なら誤り、`-> None` の関数が値を返しても誤り）。
+- ⚠ 戻り値の型を宣言した関数が `return` に届かずに終わると、`None` を返します。静的な誤りになりません
+  （[open_bugs.md](../../implementation_plans/open_bugs.md) の #35）。
+- 関数は値です。同じスコープで定義した名前で呼び、変数に入れて渡せます（[関数の値](#関数の値)）。
 
-**パース**: `'fn' ident ['[' template_params ']'] '(' params ')' '->' type_expr ':' block`
+### 仮引数
 
-### パラメータ
-
-| 形式 | 意味 |
+| 形 | 意味 |
 |---|---|
-| `let name: Type` | 不変パラメータ (呼び出し元の値はコピーされない) |
-| `mut name: Type` | 可変パラメータ (呼び出し元の `mut` 変数を参照共有) |
-| `name: Type` | 修飾子なし (静的型エラー `MissingParamTypeAnn` を記録するが実行は可能) |
-| `self` | メソッドの第1引数 (型アノテーション不要) |
-| `mut self` | 可変レシーバ (インスタンスフィールドを変更するメソッド) |
+| `name: T` / `let name: T` | **不変**の仮引数（既定）。関数の中で書き換えられない（代入・`append` などの書き換えるメソッドは静的な誤り） |
+| `mut name: T` | **可変**の仮引数。呼び出し元の値を共有し、関数の中の書き換えは呼び出し元に届く |
+| `self` / `mut self` | メソッドの受け手（型注釈は要らない）。`mut self` はインスタンスを書き換えるメソッド |
+| `name: T = 既定値` | 既定値つき（`let` / `mut` と組み合わせられる） |
+| `let ...: T` | 可変長（下の「可変長の仮引数」） |
+
+**引数の渡し方**（詳しくは [02_variables.md](02_variables.md) の「ミュータビリティと値渡し」）
+
+- `let` の仮引数へ `let` の値を渡すと、写さずに共有します（変わらないことが保証されているため）。`mut` の値を渡すと**写し**を渡し、
+  呼び出し元の値は関数の中の操作で変わりません。
+- `mut` の仮引数には、書き換えられる値（`mut` の変数・一時値）を渡します。`let` の変数を渡すと静的な誤りです。
+- 数・文字列・`bool` / `None` は、どちらでも値として渡ります。
+
+### 既定値と名前つき引数
 
 ```ar
-fn scale(mut self, let factor: float) -> None:
-    self.x *= factor
-    self.y *= factor
+fn f(a: int = 1, b: int = 2) -> int:
+    return a * 10 + b
+
+f()          # 12
+f(b=3)       # 13
+f(1, b=5)    # 15
 ```
 
-### デフォルト値
+- 既定値の**無い**仮引数を、既定値のある仮引数の後に置くと `ParseError` です。
+- 既定値の型は仮引数の型と照らします。
+- 存在しない名前の名前つき引数は静的な誤り（`'f' has no parameter named 'c'`）です。
+- ⚠ Python と違い、名前つき引数の**後に**位置引数を書けます。位置引数は、まだ埋まっていない仮引数に前から入ります
+  （`fn f(a: int, b: int)` の `f(b=1, 2)` は `a = 2, b = 1`）。
 
-```ar
-fn connect(let host: str, let port: int = 8080) -> None:
-    ...
-```
-
-デフォルト値を持つパラメータの**後ろ**にデフォルト値なしのパラメータを置くとパースエラー。
-
-### 可変長パラメータ（`...` と `local::args`）
+### 可変長の仮引数（`...` と `local::args`）
 
 ```ar
 fn sum_all(let ...: int) -> int:
@@ -52,51 +68,74 @@ fn sum_all(let ...: int) -> int:
     return result
 
 print(sum_all(... = 1, 2, 3))   # 6
+print(sum_all())                # 0
 ```
 
-`...` のパラメータは 1 つの関数に 1 つまで（2 つ目はパースエラー）。渡された値は `local::args`
-（型は `Optional[list[T]]`）で読む。入れ子の関数からも外の関数の `local::args` を読める。
+- `...` の仮引数は 1 つの関数に 1 つまでです（2 つ目は `ParseError`）。普通の仮引数の後に置けます（`fn s(a: int, let ...: int)`）。
+- 呼ぶときは **`... = 値, 値, ..`** と書いて渡します。渡された値は `local::args`（型は `Option[list[T]]`）で読みます。
+  入れ子の関数からも外の関数の `local::args` を読めます。
+- ⚠ `sum_all(1, 2, 3)` のように位置引数で渡すと、静的な誤りにならず実行時の `TypeError` になります（open_bugs.md の #36）。
+- `local::` の名前空間にあるのは `local::args` だけです。ほかの名前と、`...` を持たない関数の中の `local::args` は
+  静的な誤り `UndefinedName` です。
 
-⚠ `local::` の名前空間にあるのは `local::args` だけ。ほかの名前（`local::calls` など）と、`...` の
-パラメータを持たない関数の中の `local::args` は静的な誤り `UndefinedName`（known_bugs.md #22。以前は型検査を
-通り、実行すると `VmForceError` で落ちていた）。`static mut` の変数は `calls` のように裸の名前で読む。
+### 呼び出しでの展開（`*xs` / `**d`）
 
-### 戻り値型アノテーション
+```ar
+fn f(a: int, b: int, c: int) -> int:
+    return a + b + c
 
-戻り値型アノテーション (`-> Type`) が**ない**場合、静的型検査が  
-`MissingReturnTypeAnn` エラーを報告します。  
-`-> None` を明示することを推奨します。
+let xs = [1, 2, 3]
+f(*xs)                               # 6
+f(**{"a": 1, "b": 2, "c": 3})        # 6
+```
+
+- `*` には反復できるもの（list / tuple / set / str / range / ジェネレータなど）、`**` には `dict`（キーは `str`）を渡します。
+  それ以外は静的な誤り（`SpreadArgNotIterable` など）です。
+- 展開した後の個数は実行時に決まるので、展開を含む呼び出しでは個数と位置ごとの型を静的に照らしません。合わなければ
+  実行時の `TypeError: function takes N argument(s), got M` です。
+
+### Python にあって Arrow に無いもの
+
+`lambda`、仮引数の `*args` / `**kwargs`、位置専用 `/`・名前専用 `*` の区切り、`yield from` は書けません（`ParseError`）。
+可変長は `...`、無名関数は入れ子の `fn` で書きます。
 
 ---
 
-## ジェネレータ定義 (`gen`)
+## ジェネレータ（`gen`）
 
 ```ar
-gen count_up(let start: int, let end: int) -> int:
+gen count_up(start: int, end: int) -> int:
     mut i = start
     while i < end:
         yield i
         i += 1
+
+for v in count_up(0, 3):
+    print(v)                  # 0 1 2
 ```
 
-`Stmt::GenDef { name, template_params, params, yield_type, body, access }`
+- `-> T` は `yield` する値の型です（必須）。
+- 呼ぶとジェネレータの値が返ります。**遅延評価**で、値を求められるたびに本体を次の `yield` まで進めて止まります
+  （`while True: yield i` の無限の列も書けます）。
+- 値の取り出し方: `for`、`next(it)` / `it.next()`、`next(it, 既定値)`（尽きていれば既定値）。尽きたジェネレータの
+  `next()` は `EndOfIteration`（`StopIteration` の子）です。
+- `gen` の本体に `return` は書けません（値の無い `return` も `ParseError`）。
+- `gen` の仮引数は `let` / `const` だけです（`mut` は `ParseError`）。Python の物（`import[py]`）も `let` の仮引数で受けられます。
+- テンプレート（`gen rep[T](x: T) -> T`）・メソッド（`gen __iter__(self) -> T`）・入れ子の `gen`（クロージャ）も書けます。
 
-`yield expr` でジェネレータから値を産出します。  
-呼び出すと `Value::Generator` が返ります。  
-`for` ループや `next()` で値を取り出します。
+**後始末（`finally`）**: 本体を `try` / `finally` で囲むと、次のときに `finally` が走ります。
 
-```ar
-for val in count_up(0, 5):
-    print(val)   # 0, 1, 2, 3, 4
-```
+| 形 | `finally` |
+|---|---|
+| 最後まで取り出した | その場で走る |
+| `it.close()` を呼んだ | その場で走る（止まっている位置へ `GeneratorExit` を投げ込む） |
+| 変数に持ったままプログラムが終わった | 終了時に走る |
+| 途中で捨てた（一時値・再代入で消えた） | ⚠ 走らない（Python との違い） |
 
-**実装注意**: 現在の実装では `exec_generator` がジェネレータ本体を **一括実行** して  
-すべての `yield` 値を収集してから `GeneratorState { values, index }` に格納します。  
-本物の遅延評価 (コルーチン) とは異なります。
+⇒ 後始末が要るなら `close()` を呼びます。
 
-**`gen` 内の制約**:
-- `return expr` は禁止 (パースエラー)
-- `mut` パラメータは禁止 (パースエラー)
+**誤り**: 実行中のジェネレータを自分の本体の中で取り出すと `ValueError`（CPython の `generator already executing` と同じ）。
+途中まで進めたジェネレータを写す（`async` のタスクへ渡すなど）と、最初に取り出すときに `ValueError: cannot copy a suspended generator`。
 
 ---
 
@@ -105,27 +144,26 @@ for val in count_up(0, 5):
 同じスコープ（同じブロック）に同名の関数を複数定義できます。別のブロック・ループの別の周で定義した同名の関数とはまとまりません。
 
 ```ar
-fn process(let x: int) -> str:
+fn process(x: int) -> str:
     return "int: " + str(x)
 
-fn process(let x: str) -> str:
+fn process(x: str) -> str:
     return "str: " + x
 
-fn process(let x: int, let y: int) -> str:
+fn process(x: int, y: int) -> str:
     return "pair: " + str(x) + ", " + str(y)
 ```
 
-**評価**: `Value::OverloadedFn(Vec<Rc<FnValue>>)` として格納されます。  
-呼び出し時は `dispatch_overload` が引数の数と値の型（`x is T` と同じ照合: 組み込みの型・クラス・trait・protocol・`Union`。
-容器は外側の種類だけ）を照合して、合う候補を選択します。
+呼び出すと、引数の数と値の型（`x is T` と同じ照合: 組み込みの型・クラス・trait・protocol・`Union`。容器は外側の種類だけ）を
+照らして、合う候補を書いた順に選びます。
 
 **見分けられること（静的な誤り `OverloadNotDistinguishable`）**: 組の候補どうしは、**引数の個数**か、**共通の値を持たない引数の型**で
 見分けられなければなりません。ある実引数の並びが 2 つの候補の両方に合いうるなら、後の定義が誤りです（書いた順で先の候補が
 選ばれ、後の候補はその実引数では呼ばれないため）。次はどれも誤りです。
 
 - 仮引数の型が同じで、名前・`let` / `mut`・戻り値の型だけが違う
-- 既定値で個数が重なる（`fn f(let x: int)` と `fn f(let x: int, let y: int = 0)`）
-- 型が部分型で重なる（`fn f(let x: Sized)` と `fn f(let x: list[int])`・2 つの trait を両方実装するクラスがある trait どうし）
+- 既定値で個数が重なる（`fn f(x: int)` と `fn f(x: int, y: int = 0)`）
+- 型が部分型で重なる（`fn f(x: Sized)` と `fn f(x: list[int])`・2 つの trait を両方実装するクラスがある trait どうし）
 - 要素の型だけが違う容器（`list[int]` と `list[str]`。空のリストはどちらにも合い、実行時の照合は外側しか見ない）
 - `Union` の片方が重なる（`Union[int, str]` と `str`）
 
@@ -138,59 +176,66 @@ fn process(let x: int, let y: int) -> str:
 
 ---
 
-## テンプレート (ジェネリクス)
+## テンプレート（ジェネリクス）
 
 ```ar
-fn identity[T](let x: T) -> T:
+fn identity[T](x: T) -> T:
     return x
 
-fn first[T: Printable](let items: list[T]) -> T:
-    items[0].print()
-    return items[0]
-```
+fn describe[T: Printable](item: T) -> str:
+    return item.to_str()
 
-`template_params: Vec<TemplateParam>` — 各パラメータは `name: constraints`  
-複数の制約は `and` で結合: `[T: Printable and Comparable]`
-
-**呼び出し**:
-
-```ar
 identity[int](42)
-first[Vector](vec_list)
+describe[MyInt](MyInt(1))
 ```
 
-**実行** (`instantiate_template`):
-1. テンプレートパラメータと型引数を照合して制約を検証
-2. AST 内の型変数名を具体型名に置換 (`subst_*` ファミリの関数)
-3. 置換済み `FnValue` を構築して実行
+- 型パラメータは `[T]`、制約付きは `[T: Trait]`、複数の制約は `[T: A and B]` と書きます。
+- **呼ぶときは型引数を明示します**（`identity(42)` は静的な誤り `template 'identity' must be called with explicit type arguments`）。
+- 具体化（`identity[int]`）は**実行の前（展開時）**に、普通の関数として作ります。同じ型引数の具体化は 1 つだけです
+  （[13_metafunctions.md](13_metafunctions.md) の「テンプレートとの関係」）。
+- 型引数が制約を満たさなければ、展開時の `TemplateError` で止まります。組み込みの型（`int` など）は trait を実装しないので、
+  trait の制約を持つ型パラメータには渡せません。
+- `gen` もテンプレートにできます。テンプレートクラスは [06_classes_traits.md](06_classes_traits.md)。
 
 ---
 
-## 関数値とファーストクラス関数
+## 関数の値
 
 ```ar
-fn square(let x: int) -> int:
+fn square(x: int) -> int:
     return x * x
 
-let f = square          # Value::Function を変数にバインド
-let result = f(5)       # 関数値を呼び出す
+let f = square
+f(5)                                     # 25
 
-fn apply(let func: function[let int]->int, let x: int) -> int:
+fn apply(func: function[let int]->int, x: int) -> int:
     return func(x)
 
-apply(square, 10)
+apply(square, 10)                        # 100
 ```
 
 メソッドも値として取り出せます（`let add = c.add` は受け手 `c` を束縛した関数・
 [06_classes_traits.md](06_classes_traits.md) の「メソッドを値として読む」）。組み込み関数の名前も値になります
 （`map(repr, xs)` / `key=len`・[12_builtins.md](12_builtins.md)）。
 
+### 関数型の注釈
+
+| 記法 | 意味 |
+|---|---|
+| `function` | シグネチャを問わない関数 |
+| `function[let T1, let T2]->R` | 位置引数の型と戻り値の型 |
+| `function[]->R` | 引数の無い関数 |
+| `function[mut T]->R` | `mut` の仮引数を取る関数 |
+| `function{let name: T}->R` | 名前つきで呼べる関数（`f(name=..)`） |
+
+シグネチャの合わない関数を渡すと静的な誤りです。
+
 ### 関数の名前と docstring（`__name__` / `__qualname__` / `__doc__`）
 
 関数の値は Python と同じ 3 つの属性を読めます（書き換えはできません）。
 
 ```ar
-fn area(let w: int, let h: int) -> int:
+fn area(w: int, h: int) -> int:
     "Area of a rectangle."
     return w * h
 
@@ -216,35 +261,38 @@ print(Box.get.__qualname__)         # Box.get（メソッド。束縛メソッ�
 
 - 組み込みの値のメソッドは CPython と同じ（`xs.append.__qualname__` は `list.append`、`__doc__` は `None`）。
 - ⚠ 関数の値の属性はこの 3 つだけです（任意の属性を付けることはできません）。
-- ⚠ VM に載らずツリーウォークで走る関数本体の中で定義した関数は、`__qualname__` が名前だけになります。
-
-### 関数型アノテーション
-
-| 記法 | 意味 |
-|---|---|
-| `function` | 型引数なし (任意のシグネチャ) |
-| `function[let T]->R` | 型引数 (位置引数のみ) |
-| `function{let name: T}->R` | 名前付き型引数 |
-| `function[mut T]->R` | 可変引数 |
 
 ---
 
-## クロージャとキャプチャ
+## クロージャ
+
+関数の中に `fn` / `gen` を定義できます。入れ子の関数は外側の名前を捕まえます。
 
 ```ar
-fn make_multiplier(let n: int) -> function[let int]->int:
-    fn multiply(let x: int) -> int:
-        return x * n   # n をキャプチャ
-    return multiply
+fn make_counter() -> function[]->int:
+    mut n = 0
+    fn inc() -> int:
+        n += 1              # mut の変数は共有する（外側と同じ変数）
+        return n
+    return inc
+
+let c = make_counter()
+c()                         # 1
+c()                         # 2
 ```
 
-クロージャの詳細は [02_variables.md](02_variables.md) の「クロージャとキャプチャ」を参照。
+- `let` / `const` などの不変の名前は、**定義した時点の値**を写して持ちます。
+- `mut` の変数は外側と**共有**します（入れ子の関数の書き換えは外側に見え、外側の後からの書き換えも入れ子の関数に見えます）。
+  Python の `nonlocal` は要りません（Arrow に `nonlocal` はありません）。
+- 関数の中の `static mut` の変数は、その関数のすべての呼び出しで共有する 1 つの変数です（呼び出しをまたいだ状態に使う）。
+- 外側の関数で**後から**束縛する名前は捕まえられません（静的な誤り `name '..' is not defined`。例外は下の「再帰」）。
+- 捕まえられている `mut` の変数は `freeze` できません（実行時の `TypeError`）。
+- 詳しくは [02_variables.md](02_variables.md) の「クロージャとキャプチャ」。
 
 ### 入れ子の関数の再帰（前方宣言は要らない）
 
 入れ子の関数は自分の名前を呼べます（自己再帰）。**間に別の文を挟まずに続けて書いた** `fn` / `gen` の定義は
-1 つの**組**になり、組の中では互いの名前を呼べます（相互再帰）。組は並びで決まるので、書き手は何も足しません
-（`implementation_plans/name_scope_plan.md` のフェーズ 3）。
+1 つの**組**になり、組の中では互いの名前を呼べます（相互再帰）。組は並びで決まるので、書き手は何も足しません。
 
 ```ar
 fn parity(n: int) -> str:
@@ -268,99 +316,110 @@ fn parity(n: int) -> str:
   組の残りはまだありません）。
 - ブロック（`if` / `for` / `block:` …）の中の定義の並びも同じ規則です（そのブロックの中で続けて書いたもの）。
 - 再帰する入れ子の関数を返して外で呼んでも動きます（組の片方だけを返しても、もう片方を呼べる）。
-- ⚠ 自分や組の相手を値として写さないので、関数どうしの参照の循環は作りません（呼び出すときに、自分は呼ばれている
-  関数そのもの、相手は組から作って渡す）。
-- 例題: `examples/basics/nested_fn_recursion.ar`（`_returned` / `_error`）
 
 ---
 
-## デコレータ
+## デコレータ（`@`）
 
 ```ar
+fn logger(f: function[let int]->int) -> function[let int]->int:
+    fn wrap(x: int) -> int:
+        print("call", x)
+        return f(x)
+    return wrap
+
 @logger
-fn compute(let x: int) -> int:
+fn square(x: int) -> int:
     return x * x
 
-@memoize
-@validate_input
-fn process(let data: list[int]) -> list[int]:
-    ...
+square(3)       # call 3 / 9
 ```
 
-デコレータは **上から下へ** パースされ、**下から上へ** (内側から) 適用されます。
-
-⚠ `@` は**実行時**のクロージャ装飾子です。宣言そのものを展開時に書き換える `!装飾子`（メタ関数）は
-[13_metafunctions.md](13_metafunctions.md) の「装飾子」を参照してください。
-
-**実行** (`exec_fn_def` 内):
-```
-fn_value = FnValue(...)
-for decorator in reversed(decorators):
-    dec_val = eval(decorator)
-    fn_value = apply_value_call(dec_val, fn_value)
-```
-
-**静的型検査**: デコレータが `function -> function` または `type -> type` でなければ  
-`InvalidDecorator` エラーを報告します。
+- `@式` は**実行時**のデコレータです。定義を実行するときに、デコレータを関数（またはクラス）に適用し、戻り値をその名前に束縛します。
+- 付けられるのは `fn` と `class` です。複数書くと**下から上へ**（内側から）適用します。
+- デコレータは「関数を受けて関数を返す」か「型を受けて型を返す」ものでなければなりません。合わなければ静的な誤り `InvalidDecorator` です。
+- 宣言そのもの（シグネチャ・フィールド）を書き換えたいときは、展開時の `!装飾子`（[13_metafunctions.md](13_metafunctions.md) の「装飾子」）を使います。
 
 ---
 
-## 自動キャスト (`let` パラメータ)
+## 自動キャスト（`let` の仮引数）
 
-`let` パラメータに型アノテーションがあり、渡された値のクラスが異なる場合、  
-`__cast__[TypeName]` テンプレートメソッドが定義されていれば自動的に呼び出されます。
+型 `A` に `fn __cast__[B](self) -> B` を定義すると、`A` の値を `B` の `let` の仮引数へ渡したときに、自動で `__cast__` を呼んで
+`B` に変えます。明示的には `v => B` と書きます（[03_expressions.md](03_expressions.md) の「キャスト演算子」）。
 
 ```ar
 class Point:
     let x: float
     let y: float
 
-    fn __cast__[Vec2D](let v: Vec2D) -> Self:
-        return Self(v.x, v.y)
+class Vec2:
+    let x: float
+    let y: float
+    fn __cast__[Point](self) -> Point:
+        return Point(self.x, self.y)
 
-fn distance(let p: Point) -> float:
-    return sqrt(p.x ** 2 + p.y ** 2)
+fn total(p: Point) -> float:
+    return p.x + p.y
 
-let v = Vec2D(3.0, 4.0)
-distance(v)   # 自動的に Point にキャスト
+let v = Vec2(3.0, 4.0)
+total(v)              # 7.0（Vec2 → Point に自動で変える）
+(v => Point).x        # 3.0
 ```
 
-`mut` パラメータは自動キャストされません。
+`mut` の仮引数へは自動で変えません（型が違うという静的な誤りになります）。
 
 ---
 
-## 関数実行のフロー
-
-`exec_fn_evaled` の処理:
-
-1. デフォルト値を事前評価
-2. `bind_args` で引数を仮引数にバインド (位置・キーワード・デフォルト)
-3. `let` パラメータへの自動キャスト
-4. グローバル以外のスコープを退避して新しいローカルスコープを構築
-5. キャプチャ変数をスコープに展開
-6. `self_val` があれば `self` をバインド
-7. 関数本体を実行 (`exec_block`)
-8. スコープを復元、`call_stack` を pop
-9. 例外が伝播中であればトレースバックフレームを追加
-10. `ExecResult::Return(v)` の場合は値 `v` を返す。なければ `Value::None`
-
----
-
-## `static` メソッドと `class_method`
+## `static fn` と `class_method fn`
 
 ```ar
 class MathHelper:
-    static fn square(let x: int) -> int:
+    static fn square(x: int) -> int:
         return x * x
 
     class_method fn create(cls: type[Self]) -> Self:
         return cls()
+
+MathHelper.square(3)        # 9
+let h = MathHelper.create()
 ```
 
-- `static fn` — `self` を受け取らないクラス関連の関数。クラス名で呼び出します。
-- `class_method fn` — 第1引数が `cls: type[Self]` (クラス自体)。  
-  サブクラス対応のコンストラクタに使用します。
+- `static fn` は `self` を受けない、クラスに属する関数です。クラスの名前で呼びます。インスタンスから呼ぶと静的な誤り
+  `StaticMethodOnInstance` です（型が分からないときは実行時の `AttributeError`）。
+- `class_method fn` は第 1 引数にクラス自体（`cls: type[Self]`）を受けます。
+- ⚠ `class_method` の戻り値の `Self` が呼ぶ側で解決されず、`let h: MathHelper = MathHelper.create()` が静的な誤りになります
+  （open_bugs.md の #37）。注釈を付けずに受けてください。
+- ⚠ Python のモジュール（`import[py]`）のクラスの静的メソッド・クラスメソッドは、CPython と同じくインスタンスからも
+  呼べます（[09_imports.md](09_imports.md) の「`staticmethod` / `classmethod`」）。
 
-インスタンス経由で `static` メソッドを呼び出すと静的型エラー `StaticMethodOnInstance`。
-⚠ Python のモジュール（`import[py]`）のクラスの静的メソッド・クラスメソッドは、CPython と同じくインスタンスからも
-呼べます（known_bugs.md の #5・[09_imports.md](09_imports.md) の「`staticmethod` / `classmethod`」）。
+---
+
+## 再帰の深さ
+
+呼び出しの深さの上限は **1000**（CPython の既定と同じ）です。超えると `RecursionError` になり、`try` で捕まえられます。
+
+---
+
+## 誤りの一覧
+
+| 書いたもの | 誤り |
+|---|---|
+| 仮引数・戻り値の型注釈が無い | 静的 `MissingParamTypeAnn` / `MissingReturnTypeAnn` |
+| 戻り値の型と合わない `return` | 静的 |
+| 既定値の無い仮引数を既定値のある仮引数の後に置く | `ParseError` |
+| 不変の仮引数を書き換える / `mut` の仮引数に `let` の変数を渡す | 静的 |
+| 存在しない名前つき引数 | 静的 |
+| 引数の個数・型が合わない | 静的 `CallArgCountMismatch` / `CallArgTypeMismatch` |
+| `*` / `**` に展開できない値 | 静的 `SpreadArgNotIterable` など |
+| 展開した後の個数が合わない | 実行時 `TypeError` |
+| `local::` のほかの名前 | 静的 `UndefinedName` |
+| `gen` の中の `return`・`mut` の仮引数 | `ParseError` |
+| 見分けられないオーバーロード | 静的 `OverloadNotDistinguishable` |
+| 型引数を書かずにテンプレートを呼ぶ | 静的 |
+| 型引数が制約を満たさない | 展開時 `TemplateError` |
+| デコレータの型が合わない | 静的 `InvalidDecorator` |
+| インスタンスから `static fn` を呼ぶ | 静的 `StaticMethodOnInstance` |
+| 深すぎる再帰 | 実行時 `RecursionError` |
+| `lambda`・`*args`・`/`・`yield from` | `ParseError` |
+
+テスト: `gate/lang/functions/`・`gate/lang/generators/`。
