@@ -105,19 +105,58 @@ pub(super) fn blk_sig_of(
     matches!(params.first(), Some(BlkOp::Ptr(_) | BlkOp::Flat(_) | BlkOp::Ref(_))).then_some(BlkSig { params, ret })
 }
 
-/// 本体の文面の `call` が LLVM の組み込み（`@llvm.*`）とほかの番地で呼ぶ変種（`@X_blk`・本体の中の呼び出し・
-/// object_memory_plan.md 3-1 の ⅵ の ④）だけか（7-14）。コールバックは `call_cb` が `blk_failed` を立てるが、直接呼び出し
-/// （`@X_impl` など）・関数の値の呼び出しはここで見る。
+/// 番地で呼ぶ変種の本体が呼んでよいコールバック（object_memory_plan.md 3-1 の ⅵ の ④ の ②）: 誤りを積むだけのもの。int のあふれ
+/// （`CB_INT_OVERFLOW`）と 0 での割り算（`CB_ZERO_DIV`）は、誤りの文面を作ってスレッドの状態に積むだけで、利用者のコードを走らせず、
+/// アリーナにもインスタンスにも触れない。本体は呼んだらすぐ誤りの印を返して戻り（`emit_exception_return`）、呼ぶ側が戻り値の印と
+/// 誤りの印を見て抜ける（`check_exc_after_call` と [`blk_fail_key`]）。
+pub(super) fn blk_allowed_cb(field: usize) -> bool {
+    matches!(field, CB_INT_OVERFLOW | CB_ZERO_DIV)
+}
+
+/// 番地で呼ぶ変種の本体が誤りを積みうるかを `failing_fns` / `overflow_fns` に入れるときの名前（3-1 の ⅵ の ④ の ②・
+/// [`fast_fail_key`] と同じ形。`#` は識別子に現れない）。
+pub(super) fn blk_fail_key(sym: &str) -> String {
+    format!("{sym}#blk")
+}
+
+/// モジュールの頭に置く、数だけを計算する内部の関数（Python の `//` / `%`・何も呼ばず何にも書かない）。番地で呼ぶ変種の本体から
+/// 呼んでよい（object_memory_plan.md 3-1 の ⅵ の ④ の ②）。
+const BLK_PURE_HELPERS: [&str; 4] = ["@_tl_idiv", "@_tl_imod", "@_tl_fmod", "@_tl_ffloordiv"];
+
+/// 本体の文面の `call` が LLVM の組み込み（`@llvm.*`）・数だけの内部の関数（[`BLK_PURE_HELPERS`]）・ほかの番地で呼ぶ変種（`@X_blk`・本体の中の呼び出し・
+/// object_memory_plan.md 3-1 の ⅵ の ④）・誤りを積むだけのコールバック（[`blk_allowed_cb`]・④ の ②）だけか（7-14）。
+/// コールバックは `call_cb` が `blk_failed` を立てるが、直接呼び出し（`@X_impl` など）・関数の値の呼び出しはここで見る。
+/// コールバックは表の欄の番地（`getelementptr inbounds %ArCallbacks`）から読んだレジスタを呼ぶので、その欄の番号をたどる。
 /// ⚠ 呼ぶ先を読めない `call` は「組み込みでない」に倒す。
 pub(super) fn calls_only_intrinsics(code: &str) -> bool {
+    // レジスタ → コールバックの欄の番号（欄の番地と、そこから読んだ関数の番地）
+    let mut cb_regs: HashMap<&str, usize> = HashMap::new();
     code.lines().all(|line| {
         let body = line.trim_start();
+        if let Some((dst, rest)) = body.split_once(" = ") {
+            if let Some(gep) = rest.strip_prefix("getelementptr inbounds %ArCallbacks, ptr ") {
+                if let Some(n) = gep.rsplit_once(", i32 ").and_then(|(_, n)| n.trim().parse::<usize>().ok()) {
+                    cb_regs.insert(dst, n);
+                }
+                return true;
+            }
+            if let Some(src) = rest.strip_prefix("load ptr, ptr ") {
+                if let Some(&n) = cb_regs.get(src.trim()) {
+                    cb_regs.insert(dst, n);
+                }
+                return true;
+            }
+        }
         let at = if body.starts_with("call ") { Some(0) } else { body.find(" call ").map(|i| i + 1) };
         let Some(at) = at else { return true };
         let rest = &body[at + "call ".len()..];
         let Some(s) = rest.find(['%', '@']) else { return false };
         let callee = &rest[s..];
-        callee.starts_with("@llvm.") || callee.split('(').next().is_some_and(|n| n.starts_with('@') && n.ends_with("_blk"))
+        let name = callee.split('(').next().unwrap_or("");
+        callee.starts_with("@llvm.")
+            || BLK_PURE_HELPERS.contains(&name)
+            || (name.starts_with('@') && name.ends_with("_blk"))
+            || cb_regs.get(name).is_some_and(|&n| blk_allowed_cb(n))
     })
 }
 
@@ -404,6 +443,8 @@ impl<'a> GenCtx<'a> {
         let rt = if sig.ret == Ty::Float { "double" } else { "i64" };
         let r = self.fresh_reg();
         self.ec(&format!("{r} = call {rt} @{sym}_blk({})", parts.join(", ")));
+        // 呼ぶ先が誤りを積みうるなら、戻り値の印と誤りの印を見て、この本体からも印を返して戻る（④ の ②）
+        self.check_exc_after_call(&blk_fail_key(&sym), (&r, sig.ret));
         Some((r, sig.ret))
     }
 
@@ -635,6 +676,9 @@ impl<'a> GenCtx<'a> {
         }
         let r = self.fresh_reg();
         self.ec(&format!("{r} = call {rt} @{sym}_blk({})", parts.join(", ")));
+        // 呼ぶ先が誤りを積みうるなら、戻り値の印と誤りの印を見て抜ける（④ の ②）。誤りが積まれたら関数から戻るか `except` へ
+        // 飛ぶので、覚えた塊の置き場を使う前に抜ける（`try` の中では、捕まえて印が下りてから使う。塊は差し替わっていない）
+        self.check_exc_after_call(&blk_fail_key(&sym), (&r, ret));
         self.ec(&format!("store {rt} {r}, ptr {slot}"));
         self.br(&b_join);
 
@@ -778,6 +822,8 @@ impl<'a> GenCtx<'a> {
         self.blk_self = None;
         self.blk_self_mut = false;
         self.blk_cur_reqs.clear();
+        // 本体が誤りを積みうるか（④ の ②）は、この本体の中で数えた分で決める（数は `_impl` の判定の後なので、終わったら戻す）
+        let counts_at_start = (self.fail_sites, self.overflow_sites, self.cb_sites, self.escape_sites);
         // 平たくした仮引数と番地で受けた `self` は値として表せない（使ったら `fast_failed`・`_fast` と同じ仕組み）
         self.fast_mode = true;
         self.fast_failed = false;
@@ -825,6 +871,13 @@ impl<'a> GenCtx<'a> {
 
         let ok = !self.blk_failed && !self.fast_failed && calls_only_intrinsics(&self.code_buf);
         if ok {
+            // 誤りを積みうる変種: 呼ぶ側が戻り値の印と誤りの印を見る（`check_exc_after_call`・④ の ②）
+            if self.fail_sites > counts_at_start.0 {
+                self.fn_fails.insert(blk_fail_key(name));
+            }
+            if self.overflow_sites > counts_at_start.1 {
+                self.fn_overflows.insert(blk_fail_key(name));
+            }
             // 呼ぶ側が確かめておく子（3-1 の ⅵ の ④）。`generate_llvm_module` が次の周回の `blk_reqs` にする
             let reqs = std::mem::take(&mut self.blk_cur_reqs);
             if !reqs.is_empty() {
@@ -845,6 +898,7 @@ impl<'a> GenCtx<'a> {
         self.blk_self = None;
         self.blk_self_mut = false;
         self.blk_cur_reqs.clear();
+        (self.fail_sites, self.overflow_sites, self.cb_sites, self.escape_sites) = counts_at_start;
         self.fast_mode = false;
         self.fast_failed = false;
         self.fast_flattened.clear();

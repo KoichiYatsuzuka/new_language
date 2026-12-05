@@ -829,8 +829,9 @@ impl<'a> GenCtx<'a> {
     /// ⚠ アリーナの巻き戻し（`rewind_after_call`）の**後**に置く。巻き戻しの道は `phi` で合流するので、その前で区切ると
     ///   `phi` の入り口の区画の名前がずれる。
     /// typed 変種（zero-TLS）は `_impl` を呼ばず、`_typed` どうしの呼び出しが例外を `ErrSlot` の status で伝える
-    /// （`gen_typed_call`）ので何も足さない。番地で呼ぶ変種（`blk_mode`）で出すと、コールバックを使ったのでその変種が
-    /// 捨てられる（`call_cb` の `blk_failed`）。それが正しい: その変種は例外を伝えられない。
+    /// （`gen_typed_call`）ので何も足さない。番地で呼ぶ変種（`blk_mode`）の本体では、ほかの番地で呼ぶ変種（`sym` は
+    /// `blk_fail_key`）の後にだけ出し、印を返して戻る（object_memory_plan.md 3-1 の ⅵ の ④ の ②。ほかの直接の呼び出しは
+    /// `calls_only_intrinsics` がその変種を捨てる）。
     ///
     /// `result` は呼び出しの結果（レジスタと型・ハンドルは巻き戻す前の値）。呼ばれた側があふれでだけ誤りになる（`overflow_fns`）なら、
     /// 結果が誤りの印（`int` / ハンドルは `-2`・`float` は `0.0`）のときだけ確かめる（speed_plan.md 3-15。印でない値は誤りでない。
@@ -2278,8 +2279,9 @@ impl<'a> GenCtx<'a> {
         if self.typed_mode {
             self.typed_failed = true;
         }
-        // 番地で呼ぶ変種（7-14）もコールバックを持たない（呼ぶ側が確かめた番地を、確かめずに使う）
-        if self.blk_mode {
+        // 番地で呼ぶ変種（7-14）もコールバックを持たない（呼ぶ側が確かめた番地を、確かめずに使う）。誤りを積むだけのものは
+        // 呼んでよい（呼んだらすぐ印を返して戻る・object_memory_plan.md 3-1 の ⅵ の ④ の ②）
+        if self.blk_mode && !super::blk::blk_allowed_cb(field) {
             self.blk_failed = true;
         }
         if cb_can_fail(field) {

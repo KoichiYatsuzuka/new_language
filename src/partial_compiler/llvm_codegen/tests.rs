@@ -457,6 +457,61 @@ fn adds(mut h: H) -> None:
     );
 }
 
+/// int のあふれ・0 での割り算の誤りを積みうるメソッドも番地で呼ぶ変種を持つ（object_memory_plan.md 3-1 の ⅵ の ④ の ②）。本体は
+/// 誤りを積むコールバック（`CB_INT_OVERFLOW` / `CB_ZERO_DIV`）だけを呼んですぐ印を返し、呼ぶ側（本体の中の呼び出しも）は戻り値の
+/// 印（`-2`）を見てから誤りの印を見る。ほかのコールバックを使うメソッドには今までどおり作らない。
+/// ⚠ 以前は `n += 1` のあふれの確かめ（コールバック）だけで変種を捨て、k1 の `bounce` / `step` が毎回今までの呼び出しだった。
+#[test]
+fn methods_that_may_overflow_get_a_block_variant() {
+    let src = "class C:
+    mut name: str
+    mut n: int
+
+    fn bump(mut self, let d: int) -> int:
+        self.n += d
+        return self.n
+
+    fn twice(mut self, let d: int) -> int:
+        let a = self.bump(d)
+        return a + self.bump(d)
+
+    fn ratio(let self, let d: int) -> int:
+        return self.n // d
+
+    fn loud(let self) -> int:
+        print(\"x\")
+        return self.n
+
+fn drive(mut c: C) -> int:
+    return c.twice(1) + c.ratio(2)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |head: &str| -> Option<String> {
+        let start = ir.find(head)?;
+        Some(ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("
+"))
+    };
+    let bump = body_of("define internal i64 @C__bump_blk(ptr %_bp_self, i64 %_fph1)").expect("bump has a block variant");
+    assert!(bump.contains(&format!("i32 0, i32 {}
+", super::CB_INT_OVERFLOW)), "bump raises through the overflow callback:
+{bump}");
+    let twice = body_of("define internal i64 @C__twice_blk(ptr %_bp_self, i64 %_fph1)").expect("twice has a block variant");
+    let at = twice.find("= call i64 @C__bump_blk(").unwrap_or_else(|| panic!("{twice}"));
+    assert!(twice[at..].lines().nth(1).is_some_and(|l| l.ends_with(", -2")), "twice checks the marker after bump:
+{twice}");
+    assert!(ir.contains("define internal i64 @C__ratio_blk("), "the floor division helper is allowed");
+    assert!(!ir.contains("@C__loud_blk"), "print is still a callback that drops the variant");
+    let drive = body_of("@drive_impl(").expect("drive is compiled");
+    let at = drive.find("= call i64 @C__twice_blk(").unwrap_or_else(|| panic!("{drive}"));
+    assert!(drive[at..].lines().nth(1).is_some_and(|l| l.ends_with(", -2")), "drive checks the marker after twice:
+{drive}");
+    assert!(drive.contains("call i64 @C__ratio_blk("), "{drive}");
+}
+
 /// 欄を持つクラス（文字列の欄があり raw レイアウトでない）のメソッドも番地で呼ぶ変種を持つ（object_memory_plan.md 3-1 の ⅵ の ④）。
 /// `let self` は塊の番地で受け、`self.v`（子のインスタンスの欄）は欄から子の番地を読み、本体の中の呼び出しも番地で呼ぶ変種を
 /// 呼ぶ。`self` のメソッドを呼ぶメソッドは、呼ぶ先がたどる子も確かめる物に含める。呼ぶ側は子の語 1 をセルと比べ、子の初期化の印
@@ -2686,6 +2741,8 @@ gen same(let s: str, let n: int) -> str:
 /// ガード付きのメソッド呼び出し（object_memory_plan.md 3-1 の ⅱ）: 受け手の変数の塊が取れていれば、語 1（クラスの記述）を
 /// ガードのセルと比べ（`mut self` なら不変の印も見て）、合えば `CB_METHOD_GUARD` を呼ばずに直接呼ぶ。直接呼ぶ変種には
 /// 確かめた塊を渡す（`ptr %_bps`）。合わなければ今までのコールバックのガードへ回る。
+/// ⚠ `push` は `raise`（コールバック）を持つので番地で呼ぶ変種を作らない（あふれだけなら作る・3-1 の ⅵ の ④ の ②。作ると呼び出しが
+///   その変種の速い道になり、ここで見るガードの道を通らない）。
 #[test]
 fn guarded_method_calls_check_the_receiver_block_inline() {
     use crate::interpreter::value::block;
@@ -2697,6 +2754,8 @@ class P:
     fn push(mut self, let k: float) -> None:
         self.x = self.x + k
         self.n += 1
+        if self.n < 0:
+            raise ValueError(\"negative\")
 
 fn run(mut ps: list[P]) -> float:
     mut acc = 0.0

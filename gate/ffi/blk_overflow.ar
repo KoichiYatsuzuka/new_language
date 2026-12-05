@@ -1,0 +1,122 @@
+# blk_overflow.ar — 番地で呼ぶ変種の本体の int のあふれ・0 での割り算（object_memory_plan.md 3-1 の ⅵ の ④ の ②）
+#
+# モジュールは .arc（コンパイル済み・gate/arc_modules.txt）を読む。非コンパイル（.ar）でも同じ値・同じ誤りになること。
+# 確かめること:
+#   - あふれた呼び出しは `OverflowError` になり、誤りの前に書いたフィールドは残り、後の書き込みは走らない
+#   - 本体の中で呼んだ変種・子のメソッドのあふれも同じ
+#   - 0 での割り算は `ZeroDivisionError`
+#   - 誤りの印と同じ値（-2）を正しく返す呼び出しは誤りにならない
+#   - `try` の中で捕まえた後も、同じ物のフィールドを読み書きできる
+# ⚠ 期待値と違えば raise する。出力は最後の check_output で照らす（gate/README.md 2.2）。
+from ..lib.check import emit, check_output
+
+import test_modules.blk_overflow_module as m
+
+const BIG: int = 9223372036854775806
+
+fn check(let label: str, let got: float, let want: float) -> None:
+    if got != want:
+        raise ValueError(label + ": expected " + str(want) + ", got " + str(got))
+    emit([str(label + " OK")])
+
+fn fresh(let n: int, let k: int) -> m.C:
+    return m.C("c", m.V(0.0, k), n, 0.0)
+
+for r in range(3):
+    emit([str("round " + str(r))])
+    mut c = fresh(0, 0)
+    check("bumps", float(m.bumps(c, 1, 3)), 3.0)
+    check("bumps fields", c.f * 100.0 + c.v.x, 303.0)
+
+    c = fresh(BIG, 0)
+    mut msg = ""
+    try:
+        let s = m.bumps(c, 1, 3)
+    except OverflowError as e:
+        msg = str(e)
+    emit([str("bumps raised: " + msg)])
+    check("bumps after overflow (f written twice, v.x once)", c.f * 100.0 + c.v.x, 201.0)
+    check("bumps after overflow (n)", float(c.n - BIG), 1.0)
+
+    c = fresh(BIG, 0)
+    msg = ""
+    try:
+        let s = m.bump_twices(c, 1, 3)
+    except OverflowError as e:
+        msg = str(e)
+    emit([str("bump_twices raised: " + msg)])
+    check("bump_twices after overflow", c.f, 102.0)
+
+    c = fresh(0, BIG)
+    msg = ""
+    try:
+        m.child_bumps(c, 1, 3)
+    except OverflowError as e:
+        msg = str(e)
+    emit([str("child_bumps raised: " + msg)])
+    check("child_bumps after overflow", c.f, 10.0)
+
+    c = fresh(7, 0)
+    check("ratios", float(m.ratios(c, 2, 3)), 9.0)
+    msg = ""
+    try:
+        let s = m.ratios(c, 0, 3)
+    except ZeroDivisionError as e:
+        msg = str(e)
+    emit([str("ratios raised: " + msg)])
+
+    c = fresh(1, 0)
+    check("minus_twos", float(m.minus_twos(c, 4)), -8.0)
+
+    c = fresh(BIG - 1, 0)
+    check("bumps_caught", float(m.bumps_caught(c, 1, 4)), 2.0)
+    check("bumps_caught fields", c.f * 100.0 + c.v.x, 602.0)
+
+check_output([
+    "round 0",
+    "bumps OK",
+    "bumps fields OK",
+    "bumps raised: the result of `+` does not fit in `int` (64-bit)",
+    "bumps after overflow (f written twice, v.x once) OK",
+    "bumps after overflow (n) OK",
+    "bump_twices raised: the result of `+` does not fit in `int` (64-bit)",
+    "bump_twices after overflow OK",
+    "child_bumps raised: the result of `+` does not fit in `int` (64-bit)",
+    "child_bumps after overflow OK",
+    "ratios OK",
+    "ratios raised: integer division by zero",
+    "minus_twos OK",
+    "bumps_caught OK",
+    "bumps_caught fields OK",
+    "round 1",
+    "bumps OK",
+    "bumps fields OK",
+    "bumps raised: the result of `+` does not fit in `int` (64-bit)",
+    "bumps after overflow (f written twice, v.x once) OK",
+    "bumps after overflow (n) OK",
+    "bump_twices raised: the result of `+` does not fit in `int` (64-bit)",
+    "bump_twices after overflow OK",
+    "child_bumps raised: the result of `+` does not fit in `int` (64-bit)",
+    "child_bumps after overflow OK",
+    "ratios OK",
+    "ratios raised: integer division by zero",
+    "minus_twos OK",
+    "bumps_caught OK",
+    "bumps_caught fields OK",
+    "round 2",
+    "bumps OK",
+    "bumps fields OK",
+    "bumps raised: the result of `+` does not fit in `int` (64-bit)",
+    "bumps after overflow (f written twice, v.x once) OK",
+    "bumps after overflow (n) OK",
+    "bump_twices raised: the result of `+` does not fit in `int` (64-bit)",
+    "bump_twices after overflow OK",
+    "child_bumps raised: the result of `+` does not fit in `int` (64-bit)",
+    "child_bumps after overflow OK",
+    "ratios OK",
+    "ratios raised: integer division by zero",
+    "minus_twos OK",
+    "bumps_caught OK",
+    "bumps_caught fields OK",
+    "",
+], "blk_overflow")

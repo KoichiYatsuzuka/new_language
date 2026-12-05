@@ -431,6 +431,15 @@ receiver's slot and checks: class word = a per-site cell (non-zero), all child i
 `writes`. The slow path fills an empty cell (`CB_GET_ATTR_IC` for the child, then `CB_INST_BLOCK` with the child's
 table). `calls_only_intrinsics` accepts `@*_blk` callees. Gate: `gate/ffi/blk_slot_class.ar`.
 
+**Bodies that may raise (3-1 ⅵ ④ ②).** A `_blk` body may call the callbacks that only record an error
+(`blk_allowed_cb`: `CB_INT_OVERFLOW`, `CB_ZERO_DIV`; `call_cb` does not set `blk_failed` for them) and the pure helpers
+`BLK_PURE_HELPERS` (`@_tl_idiv` …); `calls_only_intrinsics` follows the `%ArCallbacks` field registers to allow exactly
+those. After the error the body returns the marker at once (`-2` / `0.0`, `emit_exception_return`). The variant goes into
+`fn_fails` / `fn_overflows` under `blk_fail_key(sym)` (`X#blk`; `emit_fn_blk` counts its own sites and restores the
+counters), and every `_blk` call (outer fast path and inner calls) is followed by `check_exc_after_call(blk_fail_key(..))`:
+marker → pending flag → leave. The `_blk` call still keeps the remembered blocks (`cb_field_of_call`): after an error the
+code leaves (or jumps to `except`) before using them. Gate: `gate/ffi/blk_overflow.ar`.
+
 #### `@f_typed` (public — 統一 typed ABI、zero-TLS)
 
 ```llvm

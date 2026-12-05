@@ -304,7 +304,7 @@ impl<'a> GenCtx<'a> {
 
     /// int の結果があふれたら（`bad` が真なら）`OverflowError` を出して戻る（open_bugs.md の #22）。`kind` は
     /// `ops::INT_OVERFLOW_MESSAGES` の番号。typed 変種は ErrSlot へ書いて `ret i32 1`、ほかは `CB_INT_OVERFLOW` で誤りを積んで戻る
-    /// （[`Self::emit_zero_guard`] と同じ形。番地で呼ぶ変種はコールバックを持てないので捨てられる）。
+    /// （[`Self::emit_zero_guard`] と同じ形。番地で呼ぶ変種も同じ道で、印を返して戻る・object_memory_plan.md 3-1 の ⅵ の ④ の ②）。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_overflow_guard(&mut self, bad: &str, kind: usize) {
         let (bad_blk, ok) = (self.fresh_blk(), self.fresh_blk());
         self.br_cond(bad, &bad_blk, &ok);
