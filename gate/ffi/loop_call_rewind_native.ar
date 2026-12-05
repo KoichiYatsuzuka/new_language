@@ -1,0 +1,40 @@
+# loop_call_rewind_native.ar — ループの中の直接呼び出しの巻き戻しをループに任せる形（object_memory_plan.md 3-1 の ⅴ の ③）
+#
+# コンパイル済みコードは、周ごとに巻き戻すループの本体で、値を積む関数を直接呼んだ後に巻き戻さず、ループの巻き戻しに任せる。
+# 次の場合も VM と同じ値になること:
+#   - 結果をループの外の変数へ書き、次の周・ループの後で読む
+#   - `break` / `continue` / `return` / ループ式の `loop_yield` / `block` 式の `block_return` で抜ける
+#   - `try` の中で、呼ばれた側が投げた例外を受ける
+#   - 入れ子のループ（`while` の中の `for`）・作ったインスタンスを返す呼び出しの結果のメソッド
+#   - `mut` のループ変数を `let self` のメソッドへ渡す（写しもループが捨てる）
+#   - 多くの周（周ごとに巻き戻す）
+# 期待値はモジュールを VM で走らせた結果（.arc を消して走らせたものと同じ）。
+#
+# ⚠ 期待値と違えば check_eq が止める。
+from ..lib.check import check_eq
+
+import test_modules.loop_call_rewind_native_module as m
+
+mut tags = [m.Tag("a", 1), m.Tag("bb", 2), m.Tag("ccc", 3), m.Tag("d", -4)]
+
+# ① 結果をループの外の変数へ書く
+check_eq(m.last_label(tags), "a#1bb#2ccc#3|d#-4", "a call result kept across iterations")
+
+# ② break / continue / return
+check_eq([m.first_long(tags, 5), m.first_long(tags, 9)], ["ccc#3", "none"], "break keeps the last iteration's result")
+check_eq([m.skip_and_return(tags, 3), m.skip_and_return(tags, 7)], ["a#1!ccc#3", "a#1ccc#3"], "continue and return")
+
+# ③ try の中で例外を受ける
+check_eq(m.safe_labels(tags), ["a#1", "bb#2", "ccc#3", "err:negative d"], "exceptions from calls inside a loop")
+
+# ④ 入れ子のループと while・返したインスタンスのメソッド
+check_eq(m.grid(2), ["t0t0#0", "t1t1#2", "t10t10#20", "t11t11#22"], "nested loops")
+
+# ⑤ mut のループ変数を let self へ
+check_eq([m.bump_then_label(tags), tags[0].n], [["a#2", "bb#3", "ccc#4", "d#-3"], 2], "let self copies inside a loop")
+
+# ⑥ ループ式
+check_eq([m.words(3), m.find_word(5, "w3"), m.find_word(2, "w9")], [["w0", "w1", "w2"], "w3!", "none"], "loop expressions")
+
+# ⑦ 多くの周
+check_eq(m.many(100000), "w99999:588890", "many iterations")

@@ -323,7 +323,11 @@ impl<'a> GenCtx<'a> {
         // 終わるまでアリーナに残り、ループの中の呼び出しでは周の数だけ溜まった（`let self` の深いコピーで 1 GB 超）。
         // 呼ばれた側が値を積まないなら、保存点は複製しうる道（下の `note_lazy_save`）でだけ取る（7-12・`CallSave::Lazy`）。
         if self.pending_save.is_none() {
-            self.pending_save = Some(if self.pushing_fns.contains(callee) || self.terminated {
+            // ハンドルを返す呼び出しの巻き戻しをループに任せるなら（`call_impl` の `deferred` と同じ条件）、複製もループが捨てる
+            let numeric_ret = self.fn_sigs.get(callee).is_some_and(|s| matches!(s.ret, Ty::Int | Ty::Float));
+            self.pending_save = Some(if !numeric_ret && self.loop_rewinds_calls(callee) {
+                CallSave::Loop
+            } else if self.pushing_fns.contains(callee) || self.terminated {
                 CallSave::Taken(self.call_cb(CB_ARENA_SAVE, &[]))
             } else {
                 let slot = self.fresh_reg();
@@ -393,12 +397,15 @@ impl<'a> GenCtx<'a> {
     /// 必ず捨てるので、アリーナへ積む箇所（`push_sites`）に数えない（call_speed_plan.md 7-4）。⚠ 数えると、`let self` のメソッドを
     /// 呼ぶループが、写しの道を通らない周でも周の終わりに `CB_COMPACT_MANY` を呼び（1 周 11 ns の 22%）、呼ぶ関数も「積む関数」
     /// （`pushing_fns`）になって、その呼び出しの前後で保存点を取っていた。
+    /// ⚠ `CallSave::Loop` では呼び出しの後に巻き戻さず、ループが捨てるので、積む箇所に数える（数えないとループが巻き戻さない）。
     fn call_copy_cb(&mut self, field: usize, args: &[String]) -> String {
         self.note_lazy_save();
         debug_assert!(self.pending_save.is_some(), "a let copy outside a call that rewinds after it");
         let before = self.push_sites;
         let r = self.call_cb(field, args);
-        self.push_sites = before;
+        if !matches!(self.pending_save, Some(CallSave::Loop)) {
+            self.push_sites = before;
+        }
         r
     }
 
@@ -551,11 +558,11 @@ impl<'a> GenCtx<'a> {
     /// 直接呼び出しの直後に呼ぶ: [`Self::save_before_call`] の保存点まで巻き戻す。`raw` は呼び出しが返したハンドル
     /// （`int` / `float` を返す呼び出しは `None`・残すハンドルが無い）。戻り値は巻き戻した後の結果のハンドル
     /// （`raw` が `None` なら `"0"`）。保存点が無ければ何もせず `raw` のまま（呼ばれた側は何も積んでいない・7-12）。
-    /// `CallSave::Lazy` は、保存点を取ったとき（複製しうる道を通ったとき）だけ巻き戻す。
+    /// `CallSave::Lazy` は、保存点を取ったとき（複製しうる道を通ったとき）だけ巻き戻す。`CallSave::Loop` は巻き戻さない（ループが捨てる）。
     pub(super) fn rewind_after_call(&mut self, save: Option<CallSave>, raw: Option<&str>) -> String {
         let keep = format!("i64 {}", raw.unwrap_or("0"));
         match save {
-            None => raw.unwrap_or("0").to_string(),
+            None | Some(CallSave::Loop) => raw.unwrap_or("0").to_string(),
             Some(CallSave::Taken(s)) => {
                 let h = self.call_cb(CB_ARENA_COMPACT, &[keep, format!("i64 {s}")]);
                 if raw.is_some() { h } else { "0".to_string() }

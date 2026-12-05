@@ -120,8 +120,22 @@ impl<'a> GenCtx<'a> {
     ///
     /// `pre`: 番地を受け取る変種（`@{sym}_pre`・copy_alloc_speed_plan.md 7-19）へ渡すもの（[`PreArgs`]）。
     /// `self` の入れ子の受け手は、呼ぶ直前に、この関数が覚えている同じ（属性, クラス）の置き場を読んで渡す（覚えていなければ空）。
+    ///
+    /// 周ごとに巻き戻すループの本体では、ハンドルを返す呼び出しの後の巻き戻しを省き、ループの巻き戻しに任せる
+    /// （[`Self::loop_rewinds_calls`]・object_memory_plan.md 3-1 の ⅴ の ③）。
     pub(super) fn call_impl(&mut self, sym: &str, params: &str, ret: Ty, save: Option<CallSave>, pre: Option<PreArgs>) -> (String, Ty) {
-        let save = self.save_before_call(sym, save);
+        // `CallSave::Loop`: 被演算子の複製の時点で任せると決めた（`copy_for_let`）
+        let deferred = match &save {
+            Some(CallSave::Loop) => true,
+            None => !matches!(ret, Ty::Float | Ty::Int) && self.loop_rewinds_calls(sym),
+            Some(_) => false,
+        };
+        let save = if deferred { None } else { self.save_before_call(sym, save) };
+        // 巻き戻しを省いても、呼ばれた側が積んだものは残るので、積む箇所に数える（ループが巻き戻す・この関数も積む関数の
+        // まま。省かない道の `CB_ARENA_COMPACT`（残す値あり）も 1 箇所に数えていた）
+        if deferred && self.pushing_fns.contains(sym) {
+            self.push_sites += 1;
+        }
         // 置き場は呼ぶ直前に読む: 間にほかの呼び出しがあれば `finish_block_cache` がその後で空にしているので、読んだ値は
         // 呼ぶ時点で正しい（空なら呼ばれる側が取り直す）
         let (callee, params) = match pre {
@@ -174,6 +188,25 @@ impl<'a> GenCtx<'a> {
                 (h, Ty::Handle)
             }
         }
+    }
+
+    /// 積む関数 `sym` の直接呼び出しの後の巻き戻しを、囲んでいるループに任せてよいか（object_memory_plan.md 3-1 の ⅴ の ③）。
+    /// いちばん内側のループが周ごとに巻き戻す（`loop_stack` の 3 つ目）なら、呼ばれた側が積んだ値は、その周の終わり
+    /// （`CB_COMPACT_MANY`）か次の周の頭（`CB_ITER_NEXT_AT` の保存点）で捨てられる。周を越えて残す値は、今までどおり
+    /// ハンドルを書いたローカル変数（`handle_store_log`）だけで、呼び出しの結果もそこへ書けば残る。
+    /// ⚠ `break` / `return` / `block_return` は戻り口を通らないので、最後の周に積んだ値はループの外（関数の終わり・外側の
+    ///   ループの戻り口）まで残る。周ごとに増えはしない。
+    /// ⚠ 生値（`int` / `float`）を返す呼び出しは任せない: 今までの巻き戻し（残す値 0）は積む箇所に数えないので、任せると
+    ///   この関数が積む関数（`pushing_fns`）に変わり、呼ぶ側の巻き戻しが増える。
+    /// ⚠ typed 変種・番地で呼ぶ変種はコールバックを使えないので、ここでは変えない（`call_cb` が作れなかった印を付ける）。
+    ///
+    /// 例: `for b in w.bodies: total += len(b.label())`（速度の調査のベンチの k4）の `label` の呼び出しは `CB_ARENA_SAVE` / `CB_ARENA_COMPACT` を出さない。
+    pub(in crate::partial_compiler::llvm_codegen) fn loop_rewinds_calls(&self, sym: &str) -> bool {
+        self.pushing_fns.contains(sym)
+            && !self.typed_mode
+            && !self.blk_mode
+            && !self.terminated
+            && self.loop_stack.last().is_some_and(|(_, _, rewinds)| *rewinds)
     }
 
     /// モジュール内の関数を `_impl` で直接呼ぶ（内部 ABI・4-1）。結果はその型のまま返す。

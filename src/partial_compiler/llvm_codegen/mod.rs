@@ -1022,6 +1022,9 @@ enum CallSave {
     /// 複製しない呼び出し（k1 の、フィールドの値を `let` で受けるメソッドへ渡す呼び出し）も毎回 `ar_arena_save` /
     /// `ar_arena_compact` を払った。
     Lazy(String),
+    /// 保存点を取らない: 囲んでいるループが周ごとに巻き戻すので、複製も呼ばれた側が積んだ値も、その周の終わり（か次の周の頭）で
+    /// 捨てられる（`GenCtx::loop_rewinds_calls`・object_memory_plan.md 3-1 の ⅴ の ③）。複製はループの積む箇所に数える。
+    Loop,
 }
 
 // ── Code generation context ───────────────────────────────────────────────────
@@ -1041,8 +1044,10 @@ struct GenCtx<'a> {
     // Variable table: name → (alloca_reg, storage_Ty)
     locals: HashMap<String, (String, Ty)>,
 
-    // Loop stack: (header_label, exit_label)
-    loop_stack: Vec<(String, String)>,
+    /// 囲んでいるループ（外側から）: `(周の戻り口, 出口, 周ごとに巻き戻すか)`。3 つ目は、本体が積めば戻り口（か次の周の頭）で
+    /// ループに入る前の保存点まで巻き戻すループか（`gen_loop_body`: ループの前が到達し、typed 変種でない）。直接呼び出しの
+    /// 後の巻き戻しをループに任せてよいかの判定に使う（`call_impl`・object_memory_plan.md 3-1 の ⅴ の ③）。
+    loop_stack: Vec<(String, String, bool)>,
     /// 囲んでいる `try`（外側から・2-23）と、`loop_stack` の各ループに入ったときの長さ。
     try_stack: Vec<TryCtx>,
     loop_try_depth: Vec<usize>,

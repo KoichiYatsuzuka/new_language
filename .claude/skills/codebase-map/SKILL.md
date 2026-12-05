@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (385 files, 165885 lines)
+src/  (385 files, 166125 lines)
   alloc.rs (96)
   ar_config.rs (301)
   arc_format.rs (195)
@@ -272,19 +272,19 @@ src/  (385 files, 165885 lines)
         tests.rs (160)
     native_api/
       arena_store.rs (135)
-      callbacks.rs (201)
-      mod.rs (1232)
+      callbacks.rs (203)
+      mod.rs (1239)
       tests.rs (64)
       callbacks/
         arena.rs (236)
         attrs.rs (812)
-        blocks.rs (394)
+        blocks.rs (431)
         calls.rs (874)
         construct.rs (580)
         convert.rs (348)
         exceptions.rs (228)
         fields.rs (311)
-        iter.rs (502)
+        iter.rs (526)
         tests.rs (2691)
         values.rs (817)
     ops/
@@ -454,19 +454,19 @@ src/  (385 files, 165885 lines)
     stub_gen.rs (353)
     llvm_codegen/
       call_args.rs (129)
-      context.rs (2500)
+      context.rs (2507)
       expr.rs (510)
       function.rs (862)
       lift.rs (391)
-      mod.rs (2414)
+      mod.rs (2425)
       num.rs (795)
       pinned.rs (104)
-      stmt.rs (2261)
-      tests.rs (2920)
+      stmt.rs (2271)
+      tests.rs (3029)
       expr/
         builtins.rs (200)
         calls.rs (702)
-        direct_calls.rs (287)
+        direct_calls.rs (320)
         dispatch.rs (360)
         fields.rs (154)
         methods.rs (691)
@@ -759,5 +759,5 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   CLAUDE.md (200)
   README.md (317)
 ```
-_Generated 2026-12-05 by generate-codebase-map.ps1_
+_Generated 2026-12-06 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->

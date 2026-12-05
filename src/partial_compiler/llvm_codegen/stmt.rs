@@ -238,7 +238,7 @@ impl<'a> GenCtx<'a> {
             Stmt::Pass => {}
             Stmt::Break => {
                 self.escape_sites += 1;
-                if let Some((_, exit)) = self.loop_stack.last().cloned() {
+                if let Some((_, exit, _)) = self.loop_stack.last().cloned() {
                     let depth = self.loop_try_depth.last().copied().unwrap_or(0);
                     self.emit_finallys(depth, self.iter_scopes.len());
                     self.br(&exit);
@@ -246,7 +246,7 @@ impl<'a> GenCtx<'a> {
             }
             Stmt::Continue => {
                 self.escape_sites += 1;
-                if let Some((header, _)) = self.loop_stack.last().cloned() {
+                if let Some((header, _, _)) = self.loop_stack.last().cloned() {
                     let depth = self.loop_try_depth.last().copied().unwrap_or(0);
                     self.emit_finallys(depth, self.iter_scopes.len());
                     self.br(&header);
@@ -2060,7 +2060,8 @@ impl<'a> GenCtx<'a> {
         let declared_before = self.declared_log.len();
         // 見出しが巻き戻しを受け持てるループ（7-15）。本体の入れ子のループに渡さないよう、本体を出す前に取り出す
         let fuse = self.loop_fuse_slot.take();
-        self.loop_stack.push((latch.clone(), exit.to_string()));
+        // 周ごとに巻き戻すか: 下の巻き戻しの条件のうち、本体を出す前に分かるもの（積む箇所が増えたかは本体の後）
+        self.loop_stack.push((latch.clone(), exit.to_string(), pre_pos.is_some() && !self.typed_mode));
         self.loop_try_depth.push(self.try_stack.len());
         head(self);
         self.gen_stmts(body);

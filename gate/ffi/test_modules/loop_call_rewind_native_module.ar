@@ -1,0 +1,113 @@
+# loop_call_rewind_native_module.ar — loop_call_rewind_native.ar のコンパイル済みの側（object_memory_plan.md 3-1 の ⅴ の ③）
+#
+# 周ごとに巻き戻すループの本体では、値を積む関数の直接呼び出し（ハンドルを返すもの）の後の巻き戻しを省き、ループの巻き戻し
+# （周の終わりか次の周の頭）に任せる。`let self` で受けるメソッドへ `mut` の値を渡すときの写しも同じ。次の場合も VM と同じ値に
+# なること: 結果をループの外の変数へ書いて次の周や後で読む・`break` / `continue` / `return` / `block_return` で抜ける・
+# `try` の中で例外を受ける・入れ子のループ・`while` のループ・結果を入れ物へ足す・ループ式の `loop_yield`。
+
+class Tag:
+    mut name: str
+    mut n: int
+
+    fn label(let self) -> str:
+        return self.name + "#" + str(self.n)
+
+    fn bump(mut self) -> None:
+        self.n += 1
+
+    fn twin(let self) -> Tag:
+        return Tag(self.name + self.name, self.n * 2)
+
+    fn checked(let self) -> str:
+        if self.n < 0:
+            raise ValueError("negative " + self.name)
+        return self.label()
+
+fn tag_of(let i: int) -> Tag:
+    return Tag("t" + str(i), i)
+
+fn word(let i: int) -> str:
+    return "w" + str(i)
+
+# 結果をループの外の変数へ書き、次の周で読む
+fn last_label(mut tags: list[Tag]) -> str:
+    mut prev = ""
+    mut joined = ""
+    for t in tags:
+        joined += prev
+        prev = t.label()
+    return joined + "|" + prev
+
+# `break` で抜ける（最後の周の値をループの後で使う）
+fn first_long(let tags: list[Tag], let at_least: int) -> str:
+    mut found = "none"
+    for t in tags:
+        let s = t.label()
+        if len(s) >= at_least:
+            found = s
+            break
+    return found
+
+# `continue` と `return`
+fn skip_and_return(let tags: list[Tag], let stop: int) -> str:
+    mut out = ""
+    for t in tags:
+        if t.n % 2 == 0:
+            continue
+        if t.n == stop:
+            return out + "!" + t.label()
+        out += t.label()
+    return out
+
+# `try` の中で例外を受ける
+fn safe_labels(let tags: list[Tag]) -> list[str]:
+    mut out: list[str] = []
+    for t in tags:
+        try:
+            out.append(t.checked())
+        except ValueError as e:
+            out.append("err:" + str(e))
+    return out
+
+# 入れ子のループと `while`・作ったインスタンスを返す呼び出し
+fn grid(let n: int) -> list[str]:
+    mut out: list[str] = []
+    mut i = 0
+    while i < n:
+        for j in range(n):
+            let t = tag_of(i * 10 + j)
+            out.append(t.twin().label())
+        i += 1
+    return out
+
+# `mut` のループ変数を `let self` のメソッドへ渡す（写しもループが捨てる）・書き換えも見える
+fn bump_then_label(mut tags: list[Tag]) -> list[str]:
+    mut out: list[str] = []
+    for t in tags:
+        t.bump()
+        out.append(t.label())
+    return out
+
+# ループ式の `loop_yield` と `block_return`
+fn words(let n: int) -> list[str]:
+    return for i in range(n) -> list[str]:
+        loop_yield word(i)
+
+fn find_word(let n: int, let want: str) -> str:
+    let r = block -> str:
+        for i in range(n):
+            let w = word(i)
+            if w == want:
+                block_return w + "!"
+        block_return "none"
+    return r
+
+# 多くの周（ループが周ごとに巻き戻すこと・結果は最後の周のもの）
+fn many(let n: int) -> str:
+    mut keep = ""
+    mut total = 0
+    for i in range(n):
+        let w = word(i)
+        total += len(w)
+        keep = w
+    return keep + ":" + str(total)

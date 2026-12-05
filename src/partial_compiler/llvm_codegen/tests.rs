@@ -2964,3 +2964,66 @@ fn joined(let b: B) -> str:
     // 読み出しのコールバックは外れたときの道だけ（それぞれ 1 か所）
     assert_eq!((calls(&t, super::CB_GET_ATTR_IC), calls(&j, super::CB_GET_ATTR_IC)), (1, 1));
 }
+
+/// 周ごとに巻き戻すループの本体では、値を積む関数の直接呼び出し（ハンドルを返すもの）の後に巻き戻さず、ループに任せる
+/// （object_memory_plan.md 3-1 の ⅴ の ③）。`mut` のループ変数を `let self` で受けるメソッドへ渡す写しも保存点を取らない。
+/// ループの外の呼び出し・`int` を返す呼び出しは今までどおり前後で巻き戻す。
+#[test]
+fn calls_inside_rewinding_loops_leave_the_rewind_to_the_loop() {
+    let src = "\
+class T:
+    mut name: str
+
+    fn label(let self) -> str:
+        return self.name + \"!\"
+
+    fn size(let self) -> int:
+        return len(self.name + \"?\")
+
+fn loop_labels(mut ts: list[T]) -> int:
+    mut n = 0
+    for t in ts:
+        n += len(t.label())
+    return n
+
+fn loop_sizes(mut ts: list[T]) -> int:
+    mut n = 0
+    for t in ts:
+        n += t.size()
+    return n
+
+fn single(let t: T) -> str:
+    return t.label()
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |name: &str| {
+        let start = ir.find(&format!("@{name}_impl(")).unwrap_or_else(|| panic!("{name} is compiled:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |body: &str, n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
+    // ループの保存点（ループに入る前の 1 つ）と、次の周の頭の巻き戻し（残す値 0）だけ。呼び出しの前後の組は無い
+    let l = body_of("loop_labels");
+    assert!(l.contains("@T__label_"), "{l}");
+    assert_eq!(calls(&l, super::CB_ARENA_SAVE), 1, "{l}");
+    // `CB_ARENA_COMPACT` は次の周の頭の 1 つ（残す値 0）だけ
+    let lines: Vec<&str> = l.lines().collect();
+    let compacts: Vec<&str> = lines
+        .windows(3)
+        .filter(|w| w[0].ends_with(&format!("i32 0, i32 {}", super::CB_ARENA_COMPACT)))
+        .map(|w| w[2])
+        .collect();
+    assert_eq!(compacts.len(), 1, "{l}");
+    assert!(compacts[0].contains("(i64 0, "), "a rewind that keeps a call result:\n{l}");
+    // `int` を返す呼び出しは今までどおり前後で巻き戻す（ループに任せるとこの関数が積む関数に変わる）
+    let s = body_of("loop_sizes");
+    assert!(calls(&s, super::CB_ARENA_SAVE) >= 1 && calls(&s, super::CB_ARENA_COMPACT) >= 1, "{s}");
+    assert_eq!(calls(&s, super::CB_COMPACT_MANY), 0, "{s}");
+    // ループの外は今までどおり結果を残して巻き戻す
+    let o = body_of("single");
+    assert_eq!(calls(&o, super::CB_ARENA_SAVE), 1, "{o}");
+    assert_eq!(calls(&o, super::CB_ARENA_COMPACT), 1, "{o}");
+}

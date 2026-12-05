@@ -625,6 +625,16 @@ loop rewinds (`new_loop_fuse_slot` / `loop_fuse_slot`), so one callback per roun
 header, so the last round's values stay until the enclosing rewind (as before). The fetch moves the element out of the
 iterator's snapshot (`NativeIter::Items`) instead of cloning it.
 
+**Calls inside a rewinding loop (object_memory_plan.md 3-1 ⅴ ③).** `loop_stack` entries carry a third field: whether the
+loop rewinds every round (`pre_pos` reachable, not a typed variant). In such a loop body, a direct call (`call_impl`) to a
+pushing callee that returns a handle skips its own `CB_ARENA_SAVE` / `CB_ARENA_COMPACT` and counts one push site instead
+(`loop_rewinds_calls`): the callee's temporaries and the result go with the loop's rewind (latch or next fetch), and a result
+stored into an outer local is kept through `handle_store_log` like any other handle. The `let self` / `let` copy of such a
+call takes no save point either (`CallSave::Loop`, chosen in `copy_for_let`; the copy then counts as a push). Calls that
+return `int` / `float` keep their rewind (deferring would turn the caller into a pushing function), and so do calls in
+`while` conditions (outside `loop_stack`), typed / `_blk` variants and calls outside loops. `break` / `return` /
+`block_return` leave the last round's values until the enclosing rewind.
+
 **Handle runs (copy_alloc_speed_plan.md 7-20).** A `for` (statement or expression) starts with `CB_ITER_BEGIN`
 (field 87, `emit_for_begin`) instead of `iter_from`. For the types that are copied when the loop starts (list / tuple /
 str / dict keys / fixed_list — the VM also iterates over that copy) it pushes **every element to the arena** at once
