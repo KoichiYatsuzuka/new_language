@@ -2341,7 +2341,9 @@ fn sets(let n: int) -> bool:
         ir[start..].lines().take_while(|l| *l != "}").collect()
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
-    let all = |f: &str| (count(f, super::CB_MAKE_SEQ), count(f, super::CB_BIND_VALUE), count(f, super::CB_MAKE_INT) + count(f, super::CB_MAKE_FLOAT));
+    // 型の付いたリストは並びの種類つきの field 131（3-1 の ⅲ の ②）。どちらも同じ作り方
+    let seqs = |f: &str| count(f, super::CB_MAKE_SEQ) + count(f, super::CB_MAKE_SEQ_OF);
+    let all = |f: &str| (seqs(f), count(f, super::CB_BIND_VALUE), count(f, super::CB_MAKE_INT) + count(f, super::CB_MAKE_FLOAT));
     assert_eq!(all("constants"), (3, 0, 0));
     assert!(!body("constants").iter().any(|l| l.contains("%_cargs")), "the elements are a constant");
     assert!(ir.contains("= private unnamed_addr constant [3 x { i64, i64 }]"));
@@ -2725,4 +2727,43 @@ fn via_vm(mut ps: list[P]) -> float:
     // 留め置きの道に入れなかったループ（置き場が空）は並びのハンドルを変数へ
     assert!(lines.iter().filter(|l| l.trim_start().starts_with("store i64 %_r") && l.ends_with(", ptr %_al_p")).count() >= 2, "{walk}");
     assert!(!ir.contains(super::stmt::FOR_BLOCK_MARK), "no marker is left");
+}
+
+/// 3-1 の ⅲ の ②: 型の付いた `list` のリテラル・空の `[]`・内包は、型検査が書いた並びの種類を field 131（`make_seq_of`）へ渡して作る。
+/// `Value` の並びのリスト・タプルは今までの field 120 / 4。
+#[test]
+fn typed_list_literals_pass_their_kind() {
+    let src = "\
+class P:
+    mut x: float
+
+fn typed(let n: int) -> float:
+    mut ps: list[P] = []
+    mut fs: list[float] = []
+    let lit = [P(1.0)]
+    let sq = [p.x for p in ps]
+    return float(len(ps) + len(fs) + len(lit) + len(sq))
+
+fn plain(let n: int) -> int:
+    let names = [\"a\", \"b\"]
+    let pair = (1, 2.0)
+    let ss = [s + \"!\" for s in names]
+    return len(names) + len(ss)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f} is compiled:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |f: &str, n: usize| body_of(f).matches(&format!("i32 0, i32 {n}\n")).count();
+    // 空の `list[P]`・空の `list[float]`・リテラル・内包の蓄積先の 4 つ
+    assert_eq!(calls("typed", super::CB_MAKE_SEQ_OF), 4, "{}", body_of("typed"));
+    let typed = body_of("typed");
+    assert!(typed.contains(&format!("i32 {})", crate::ast::ListElemKind::Obj as u8)), "{typed}");
+    assert!(typed.contains(&format!("i32 {})", crate::ast::ListElemKind::F64 as u8)), "{typed}");
+    assert_eq!(calls("plain", super::CB_MAKE_SEQ_OF), 0, "{}", body_of("plain"));
 }

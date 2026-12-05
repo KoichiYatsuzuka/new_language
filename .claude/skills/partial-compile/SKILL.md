@@ -716,6 +716,13 @@ in `finish_block_cache`). Otherwise (`out[2] == 0`) the run is the usual handle 
 outlive the loop (the alias may dangle afterwards) — that is what the use restriction guarantees. `Arena::get_mut`
 refuses pinned handles (debug assert).
 
+**Typed list stores (3-1 ⅲ).** `ListData` keeps `list[float]` / `list[int]` as `f64` / `i64` runs and lists whose element
+type is a named type (class, trait…) as an address run (`Store::Obj(Vec<InstRef>)`, `ListElemKind::Obj`; a non-instance
+written into it widens it to `Value`s). The kind comes from the type checker (`ElemKindCell` on `Expr::List` / the
+comprehension `ForExpr`). Generated code passes it to field 131 `make_seq_of` (field 120's arguments plus the kind) for
+typed list literals, typed empty `[]` and comprehension accumulators (`GenCtx::call_make_seq` / `empty_list_of`);
+untyped lists, tuples and sets still use field 120 / 4.
+
 ### Short-circuit Operators
 
 `and` and `or` generate proper LLVM basic-block structure:

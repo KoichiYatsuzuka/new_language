@@ -212,7 +212,9 @@ impl<'a> GenCtx<'a> {
 
     /// 列のリテラル（`CB_MAKE_SEQ`・speed_plan.md 2-26・2-22）。種類は 0 = リスト・1 = タプル・2 = set。要素が全部数のリテラルなら、並びは
     /// DLL の定数にする。
-    pub(super) fn gen_seq_literal(&mut self, kind: i32, items: &[&Expr]) -> String {
+    /// 列のリテラル（`kind`: 0 = リスト・1 = タプル・2 = set）。`elem` はリストの並びの種類（型検査が書いた `ElemKindCell`・
+    /// object_memory_plan.md 3-1 の ⅲ の ②。タプル・set は `Val`）。
+    pub(super) fn gen_seq_literal(&mut self, kind: i32, elem: crate::ast::ListElemKind, items: &[&Expr]) -> String {
         let consts: Option<Vec<(i64, i64)>> = items
             .iter()
             .map(|e| match e {
@@ -236,24 +238,42 @@ impl<'a> GenCtx<'a> {
             None => {
                 let vals: Vec<(String, Ty)> = items.iter().map(|e| self.gen_expr(e)).collect();
                 let plain = items.iter().zip(&vals).all(|(e, (_, vt))| *vt != Ty::Handle || self.sound_plain(e));
-                let h = self.make_seq(kind, &vals);
+                let h = self.make_seq(kind, elem, &vals);
                 if plain && kind != 2 {
                     self.plain_seqs.insert(h.clone());
                 }
                 return h;
             }
         };
-        let h = self.call_cb(CB_MAKE_SEQ, &[format!("i32 {kind}"), arr, format!("i32 {}", items.len()), format!("i32 {}", fresh)]);
+        let h = self.call_make_seq(kind, elem, arr, items.len(), fresh);
         if kind != 2 {
             self.plain_seqs.insert(h.clone());
         }
         h
     }
 
-    /// 評価済みの値から列を作る。
-    pub(super) fn make_seq(&mut self, kind: i32, vals: &[(String, Ty)]) -> String {
+    /// 評価済みの値から列を作る（`elem` は [`Self::gen_seq_literal`] と同じ）。
+    pub(super) fn make_seq(&mut self, kind: i32, elem: crate::ast::ListElemKind, vals: &[(String, Ty)]) -> String {
         let (arr, fresh) = self.spill_args(vals);
-        self.call_cb(CB_MAKE_SEQ, &[format!("i32 {kind}"), arr, format!("i32 {}", vals.len()), format!("i32 {}", fresh as i32)])
+        self.call_make_seq(kind, elem, arr, vals.len(), fresh as i32)
+    }
+
+    /// 型検査が書いた並びの種類 `elem` の、空のリスト（内包・`loop_yield` の蓄積先・3-1 の ⅲ の ②）。
+    pub(super) fn empty_list_of(&mut self, elem: crate::ast::ListElemKind) -> String {
+        if elem == crate::ast::ListElemKind::Val {
+            return self.call_cb(CB_MAKE_LIST, &["ptr null".to_string(), "i32 0".to_string()]);
+        }
+        self.call_make_seq(0, elem, "ptr null".to_string(), 0, 0)
+    }
+
+    /// field 120 / 131 の呼び出し。リストで並びの種類が `Val` でなければ field 131（`make_seq_of`）で、作った後にその種類へ詰める。
+    fn call_make_seq(&mut self, kind: i32, elem: crate::ast::ListElemKind, arr: String, n: usize, fresh: i32) -> String {
+        let mut args = vec![format!("i32 {kind}"), arr, format!("i32 {n}"), format!("i32 {fresh}")];
+        if kind == 0 && elem != crate::ast::ListElemKind::Val {
+            args.push(format!("i32 {}", elem as u8));
+            return self.call_cb(CB_MAKE_SEQ_OF, &args);
+        }
+        self.call_cb(CB_MAKE_SEQ, &args)
     }
 
     /// 受け手の無い呼び出し（生成・5-1）の `mut_mask`: bit i+1 = 引数 i が `mut` の値か（bit 0 は使わない）。
@@ -2251,7 +2271,7 @@ impl<'a> GenCtx<'a> {
             self.ec(&format!("{r} = call {fn_ty} {fn_}({args_str})"));
             // 結果を必ず新しい欄に積むコールバック（`push_handle` で返す・12-1）
             if matches!(field, CB_CONSTRUCT_IC | CB_CONSTRUCT | CB_CONSTRUCT_ARGS | CB_BINOP | CB_MAKE_LIST | CB_MAKE_TUPLE | CB_MAKE_DICT | CB_CALL_BUILTIN
-                | CB_CALL_FAST_BUILTIN | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_CALL_METHOD_FAST | CB_CALL_METHOD_FAST_LIT | CB_STR_CONCAT | CB_SUBSCRIPT_SLICE | CB_MAKE_SEQ) {
+                | CB_CALL_FAST_BUILTIN | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_CALL_METHOD_FAST | CB_CALL_METHOD_FAST_LIT | CB_STR_CONCAT | CB_SUBSCRIPT_SLICE | CB_MAKE_SEQ | CB_MAKE_SEQ_OF) {
                 self.fresh_regs.insert(r.clone());
             }
             self.check_in_try(field);

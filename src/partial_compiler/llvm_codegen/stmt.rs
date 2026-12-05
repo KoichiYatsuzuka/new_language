@@ -838,7 +838,7 @@ impl<'a> GenCtx<'a> {
                 }
                 return;
             }
-            let h = self.make_seq(1, &vals);
+            let h = self.make_seq(1, crate::ast::ListElemKind::Val, &vals);
             return self.emit_unpack(&h, b'L', &named, None);
         }
         let kinds = self.unpack_kinds(self.value_ty(value).as_ref(), targets.len());

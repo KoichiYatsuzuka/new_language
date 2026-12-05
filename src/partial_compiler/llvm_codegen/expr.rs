@@ -302,12 +302,12 @@ impl<'a> GenCtx<'a> {
                         _ => unreachable!("`*` を含む列リテラルはネイティブ非適格（expr_eligible）"),
                     })
                     .collect();
-                let kind = match expr {
-                    Expr::List(..) => 0,
-                    Expr::Tuple(_) => 1,
-                    _ => 2,
+                let (kind, elem) = match expr {
+                    Expr::List(_, elem_kind) => (0, elem_kind.get()),
+                    Expr::Tuple(_) => (1, crate::ast::ListElemKind::Val),
+                    _ => (2, crate::ast::ListElemKind::Val),
                 };
-                (self.gen_seq_literal(kind, &items), Ty::Handle)
+                (self.gen_seq_literal(kind, elem, &items), Ty::Handle)
             }
 
             Expr::Dict(pairs, _) => {
@@ -399,7 +399,7 @@ impl<'a> GenCtx<'a> {
 
             // ⚠ 多ターゲット（`for k, v in ...`）はネイティブ非適格にしてある
             //   （`expr_eligible` 側）。ここでは先頭 1 つだけを見る。
-            Expr::ForExpr { targets, iter, body, .. } => {
+            Expr::ForExpr { targets, iter, body, elem_kind, .. } => {
                 // Accumulator list (for loop_yield) or result slot (for block_return)
                 let result_al = format!("%_for_res{}", self.blk);
                 self.blk += 1;
@@ -411,7 +411,8 @@ impl<'a> GenCtx<'a> {
                     self.blk += 1;
                     self.declared_log.push(la.clone());
                     self.alloca_buf.push_str(&format!("  {la} = alloca i64, align 8\n"));
-                    let empty = self.call_cb(CB_MAKE_LIST, &["ptr null".to_string(), "i32 0".to_string()]);
+                    // 型検査が書いた並びの種類で作る（3-1 の ⅲ の ②・VM の `BuildEmptyListOf` と同じ）
+                    let empty = self.empty_list_of(elem_kind.get());
                     self.ec(&format!("store i64 {empty}, ptr {la}"));
                     Some(la)
                 } else { None };

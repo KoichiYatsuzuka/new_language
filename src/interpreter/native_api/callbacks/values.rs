@@ -181,6 +181,18 @@ pub(super) extern "C" fn ar_make_list(items_ptr: *const i64, n: i32) -> i64 {
 /// field 120（speed_plan.md 2-26・2-22）: リスト・タプル・set のリテラル。数は箱に入れずに受け、作りたての要素は欄から取り出す。set は VM と
 /// 同じ `vm_build_set`（重なりを除く・集合に入れられない値の誤り）。先に積まれた誤りがあれば何もしない。
 pub(super) extern "C" fn ar_make_seq(kind: i32, args: *const ArArg, n: i32, fresh: u32) -> i64 {
+    make_seq_with(kind, args, n, fresh, crate::ast::ListElemKind::Val)
+}
+
+/// field 131（object_memory_plan.md 3-1 の ⅲ の ②）: [`ar_make_seq`] と同じで、リストは型検査が書いた並びの種類 `elem`
+/// （`ast::ListElemKind` の数）へ詰める（VM の `PackElems`・`BuildEmptyListOf` と同じ。入らない要素があれば `Value` の並びのまま）。
+pub(super) extern "C" fn ar_make_seq_of(kind: i32, args: *const ArArg, n: i32, fresh: u32, elem: i32) -> i64 {
+    let elem = u8::try_from(elem).map_or(crate::ast::ListElemKind::Val, crate::ast::ListElemKind::from_u8);
+    make_seq_with(kind, args, n, fresh, elem)
+}
+
+/// [`ar_make_seq`] / [`ar_make_seq_of`] の本体。`elem` はリストの並びの種類。
+fn make_seq_with(kind: i32, args: *const ArArg, n: i32, fresh: u32, elem: crate::ast::ListElemKind) -> i64 {
     // SAFETY: 生成コードが並べた `n` 個。
     let args = if n <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, n as usize) } };
     let made = with_state(|s| {
@@ -201,7 +213,9 @@ pub(super) extern "C" fn ar_make_seq(kind: i32, args: *const ArArg, n: i32, fres
         unsafe { items.set_len(args.len()) };
         // 箱を欄へ直接書く（`push_with`・speed_plan.md 2-33）
         match kind {
-            0 => Ok(push_with(&mut st.arena, || Value::List(crate::interpreter::ListRef::new(items)))),
+            0 => Ok(push_with(&mut st.arena, || {
+                Value::List(crate::interpreter::ListRef::from_data(crate::interpreter::ListData::packed(items, elem)))
+            })),
             1 => Ok(push_with(&mut st.arena, || Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(items))))),
             _ => Err((items, st.interp_ptr)),
         }

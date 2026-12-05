@@ -1,0 +1,113 @@
+# typed_lists_native.ar — 生成コードが作る `list` を型検査が書いた並びで作る（object_memory_plan.md 3-1 の ⅲ の ②）
+#
+# コンパイル済みコードが作る `list`（型の付いた空の `[]`・リテラル・内包）は、VM と同じく型検査が書いた並び（`list[float]` は
+# `f64`・`list[int]` は `i64`・`list[クラス]` はインスタンスの番地）で作る（field 131 `make_seq_of`）。次の場合も VM と同じ値になること:
+#   - コンパイル済みコードが作った `list` を VM で読む・足す・広い型（`list[Any]`）の写しへ別の型の値を入れる
+#   - VM で作った `list` をコンパイル済みコードへ渡して読む・`mut` で渡して書き足す
+#   - 入れ子の `list[list[float]]`・添字の読み書き・連結・内包
+# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いた写し（VM）の両方で走らせて同じ値になること。
+#
+# ⚠ 期待値と違えば check_eq が止める。
+from ..lib.check import check_eq
+
+import test_modules.typed_lists_native_module as m
+
+class P:
+    mut x: float
+    mut n: int
+
+    fn bump(mut self, let k: float) -> None:
+        self.x += k
+        self.n += 1
+
+fn floats(let n: int) -> list[float]:
+    mut fs: list[float] = []
+    for i in range(n):
+        fs.append(float(i) * 0.5)
+    let lit = [0.25, 0.75]
+    let sq = [f * f for f in fs]
+    return fs + lit + sq
+
+fn ints(let n: int) -> list[int]:
+    mut ns: list[int] = []
+    for i in range(n):
+        ns.append(i * 3)
+    ns[0] = -1
+    ns[1] += 10
+    let lit = [7, 8]
+    return ns + lit + [k + 1 for k in ns]
+
+fn points(let n: int) -> list[P]:
+    mut ps: list[P] = []
+    for i in range(n):
+        ps.append(P(float(i), i))
+    # ⚠ `mut` で受ける（`let` のリストの要素は不変のまま連結に入る・open_bugs.md #29）
+    mut lit = [P(10.0, 1), P(20.0, 2)]
+    mut made = [P(p.x + 0.5, p.n) for p in ps]
+    return ps + lit + made
+
+fn total(let xs: list[P]) -> float:
+    mut s = 0.0
+    for p in xs:
+        s += p.x + float(p.n)
+    return s
+
+fn bump_all(mut xs: list[P], let k: float) -> None:
+    for p in xs:
+        p.bump(k)
+
+fn grow(mut xs: list[P], let n: int) -> None:
+    for i in range(n):
+        xs.append(P(float(i) + 100.0, 0))
+
+fn grid(let n: int) -> list[list[float]]:
+    mut g: list[list[float]] = []
+    for i in range(n):
+        g.append([float(i), float(i) + 0.5])
+    g[0][1] += 1.0
+    return g
+
+fn shapes(let n: int) -> float:
+    mut ps = points(n)
+    bump_all(ps, 1.0)
+    grow(ps, 2)
+    return total(ps)
+
+fn shown(let ps: list[P]) -> list[float]:
+    return [p.x + float(p.n) * 1000.0 for p in ps]
+
+fn shown_m(let ps: list[m.P]) -> list[float]:
+    return [p.x + float(p.n) * 1000.0 for p in ps]
+
+# ① 作った値が VM の写しと同じ
+check_eq(m.floats(4), floats(4), "floats made by compiled code")
+check_eq(m.ints(3), ints(3), "ints made by compiled code")
+check_eq(shown_m(m.points(3)), shown(points(3)), "instances made by compiled code")
+check_eq(m.grid(3), grid(3), "nested float lists made by compiled code")
+check_eq(m.shapes(3), shapes(3), "a pass over a list made, bumped and grown by compiled code")
+
+# ② コンパイル済みコードが作った list を VM で読み書きする
+mut fs = m.floats(3)
+fs.append(9.5)
+fs[0] += 1.0
+check_eq(fs[0] + fs[-1], 10.5, "a compiled float list written by the VM")
+mut wide: list[Any] = m.floats(2)
+wide.append("s")
+wide.append(None)
+check_eq(str(wide), "[0.0, 0.5, 0.25, 0.75, 0.0, 0.25, 's', None]", "a list[Any] copy of a compiled float list takes other values")
+mut ns = m.ints(2)
+ns.append(4)
+check_eq(ns, [-1, 13, 7, 8, 0, 14, 4], "a compiled int list appended by the VM")
+mut ps = m.points(2)
+ps.append(m.P(5.0, 5))
+check_eq(m.total(ps), 48.0, "a compiled instance list grown by the VM")
+mut anyp: list[Any] = m.points(1)
+anyp.append(3)
+check_eq(len(anyp), 5, "a list[Any] copy of a compiled instance list takes an int")
+
+# ③ VM で作った list をコンパイル済みコードへ渡す
+mut mine: list[m.P] = [m.P(1.0, 1), m.P(2.0, 2)]
+m.bump_all(mine, 0.5)
+m.grow(mine, 1)
+check_eq(shown_m(mine), [2001.5, 3002.5, 100.0], "a VM list bumped and grown by compiled code")
+check_eq(m.total(mine), 109.0, "compiled code reads the VM list")

@@ -2477,6 +2477,42 @@ fn sequence_literals_take_unboxed_numbers() {
     super::abort_native_call(outermost);
 }
 
+/// field 131（object_memory_plan.md 3-1 の ⅲ の ②）: リストは渡した並びの種類へ詰め、入らない要素があれば `Value` の並びのまま。
+/// 要素は field 120 と同じ値。タプルは種類を見ない。
+#[test]
+fn sequence_literals_of_a_kind_pack_lists() {
+    use crate::ast::ListElemKind;
+    use crate::interpreter::value::{ClassPtr, ClassValue, InstanceData};
+    let mut interp = crate::interpreter::Interpreter::new();
+    let outermost = super::enter_native_call(&mut interp as *mut _);
+    let int = |v: i64| ArArg { kind: 1, a: v };
+    let float = |v: f64| ArArg { kind: 2, a: v.to_bits() as i64 };
+    let h = |v: i64| ArArg { kind: 0, a: v };
+    let cls = Rc::new(ClassValue::synthetic("Item", ClassPtr::new_user("Item")));
+    let inst = || push_handle(Value::Instance(crate::interpreter::InstRef::new(InstanceData::new_empty(cls.clone(), 0))));
+    let make = |kind: i32, args: &[ArArg], elem: ListElemKind| {
+        ar_make_seq_of(kind, if args.is_empty() { std::ptr::null() } else { args.as_ptr() }, args.len() as i32, 0, elem as i32)
+    };
+    let kind_of = |h: i64| match clone_value_at(h) {
+        Value::List(l) => Some(l.borrow().kind()),
+        _ => None,
+    };
+    let text = |h: i64| format!("{:?}", clone_value_at(h));
+    assert_eq!(kind_of(make(0, &[float(1.5), float(2.0)], ListElemKind::F64)), Some(ListElemKind::F64));
+    assert_eq!(kind_of(make(0, &[int(3)], ListElemKind::I64)), Some(ListElemKind::I64));
+    assert_eq!(kind_of(make(0, &[h(inst()), h(inst())], ListElemKind::Obj)), Some(ListElemKind::Obj));
+    // 空のリストも種類を持つ（内包・`loop_yield` の蓄積先・型の付いた `[]`）
+    assert_eq!(kind_of(make(0, &[], ListElemKind::F64)), Some(ListElemKind::F64));
+    assert_eq!(kind_of(make(0, &[], ListElemKind::Obj)), Some(ListElemKind::Obj));
+    // 入らない要素があれば詰めない（値は field 120 と同じ）
+    let mixed = [float(1.0), int(2)];
+    let r = make(0, &mixed, ListElemKind::F64);
+    assert_eq!((kind_of(r), text(r)), (Some(ListElemKind::Val), text(ar_make_seq(0, mixed.as_ptr(), 2, 0))));
+    // タプルは種類を見ない
+    assert!(matches!(clone_value_at(make(1, &[float(1.0)], ListElemKind::F64)), Value::Tuple(_)));
+    super::abort_native_call(outermost);
+}
+
 /// 周の巻き戻し（field 36・37・speed_plan.md 2-30）は、以前の形（残す値を写して縮め、積み直す）と同じ値の持ち手を返し、残す値を
 /// 写さない（参照の数が増えない）。一時的な値は捨て、欄は残した値の数だけ。決まった持ち手・保存点より下・範囲の外・負の数・同じ持ち手の重なり。
 #[test]

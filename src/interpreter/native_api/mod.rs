@@ -1149,6 +1149,11 @@ pub struct ArCallbacks {
     /// `out[3]` へ書く（`arena_store.rs`）。生成コードは周ごとに要素の塊の番地を `out[2]` の番地へ書き、ループ変数のハンドルを
     /// `out[3]` にする。入れなければ field 87（`iter_begin`）と同じで `out[2]` = 0。
     pub iter_begin_pinned: extern "C" fn(i64, *mut i64, *const crate::interpreter::value::DirectClassDesc, *mut u64) -> i64,
+
+    // ── 並びの種類つきの列のリテラル（field 131・object_memory_plan.md 3-1 の ⅲ の ②） ──
+    /// field 120（`make_seq`）と同じ引数に、リストの並びの種類（`ast::ListElemKind` の数）を足したもの。リストは作った後にその種類へ
+    /// 詰める（型検査が書いた種類・VM の `PackElems` と同じ）。タプル・set では種類を見ない。
+    pub make_seq_of: extern "C" fn(i32, *const ArArg, i32, u32, i32) -> i64,
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く
