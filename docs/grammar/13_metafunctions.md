@@ -1,0 +1,648 @@
+# メタ関数（コンパイル時の展開）
+
+**メタ関数**は、プログラムを実行する前（**展開時**）に走り、クラス・関数・メンバー・変数の宣言などの
+**コードを生成して差し込む**関数です。Python のデコレータやクラスの生成で行うことを、実行時ではなく
+展開時に済ませます。
+
+```ar
+exprconst !fn make_getter(name: str, value: int) -> None:
+    quote code:
+        fn <! "get_" + name !>() -> int:
+            return <! value !>
+
+make_getter("answer", 42)     # ← ここに `fn get_answer() -> int: return 42` が置かれる
+print(get_answer())           # 42
+```
+
+- 展開が終わるとメタ関数は AST から消え、残るのは**置かれた普通のコード**だけです。置かれたコードは
+  手で書いたコードと同じく型検査・実行・部分コンパイルされます。⇒ **実行時の費用はありません。**
+- 「マクロ」とは呼びません（他言語の機構を指すときだけ使う）。
+
+| 構文 | 意味 | 節 |
+|---|---|---|
+| `exprconst fn f(..) -> Code:` | 純粋メタ関数（`Code` を返す） | [1](#1-メタ関数の-2-種類) |
+| `exprconst !fn f(..) -> None:` | 配置メタ関数（呼んだ位置にコードを置く） | [1](#1-メタ関数の-2-種類) |
+| `code:` | コードの断片（`Code` 型の値）を作るブロック | [2](#2-code-型と-code-ブロック) |
+| `quote 式` | `Code` を呼んだ位置へ置き、関数を抜ける | [3](#3-quote) |
+| `<! 式 !>` | 展開時の値を `code:` の中へ差し込む（スプライス） | [4](#4-スプライス--) |
+| `^対象` | 宣言のメタ情報（`meta_class` など） | [5](#5-メタ情報演算子-) |
+| `!装飾子` | メタ関数を宣言に適用する | [7](#7-装飾子-装飾子名) |
+
+---
+
+## 0. 展開はいつ走るか
+
+```
+.ar → 字句解析 → 構文解析（import もここで読む）
+    → 展開（メタ関数・!装飾子・テンプレートの具体化）
+    → 型検査と名前の解決 → 実行（VM / コンパイル済みコード）
+```
+
+- 展開は**構文解析の後・型検査の前**に、ファイルの**先頭から順に 1 回だけ**歩きます（[8](#8-展開の順序と見えるもの)）。
+- メタ関数の本体は、通常の VM で走ります（展開のための別の評価器はありません）。ただし使える組み込みは
+  決定的なものに限られます（[8.3](#83-展開時に使える組み込み)）。
+- 展開中の誤りは `MetaError`（段階は `expand`）で、実行を始める前に止まります。
+- VS Code 拡張も同じ展開をしてから型検査します（表示される型と診断は CLI と同じ）。
+
+---
+
+## 1. メタ関数の 2 種類
+
+```ar
+exprconst fn  名前(仮引数...) -> Code:   # 純粋メタ関数。`return` で Code を返す
+exprconst !fn 名前(仮引数...) -> None:   # 配置メタ関数。`quote` で呼んだ位置へ置く
+```
+
+| | 純粋（`exprconst fn`） | 配置（`exprconst !fn`） |
+|---|---|---|
+| 結果 | `Code` を `return` する | `quote` で呼び出し位置へ置く |
+| 戻り値の型 | `Code`（装飾子ファクトリはクロージャ・[7.3](#73-引数を取る装飾子装飾子ファクトリ)） | 常に `None`（値を返さないことの表明） |
+| `return` | 使う | 使えない |
+| 通常のコードから呼ぶ | **不可**（`Code` を持ち出せない） | **可**（最上位の文としてだけ） |
+| メタ関数から呼ぶ | 可 | **不可**（置き先が無い） |
+
+```ar
+# 純粋メタ関数: Code を組み立てて返す部品
+exprconst fn call_of(fn_name: str) -> Code:
+    let frag = code:
+        print(<! fn_name !>())
+    return frag
+
+fn hello() -> str:
+    return "hello"
+
+# 配置メタ関数: 純粋メタ関数の結果をそのまま置く
+exprconst !fn say(fn_name: str) -> None:
+    quote call_of(fn_name)
+
+say("hello")      # print(hello()) が置かれる → hello
+```
+
+**定義の制約**
+
+- メタ関数は**モジュールの最上位にだけ**定義できます（関数の中は `MetaError`）。
+- テンプレート型パラメータ（`exprconst !fn f[T]()`）は持てません（`ParseError`。展開はテンプレートの具体化より
+  前に走るため。型は型の値として引数で渡す・[6](#6-型の値)）。
+- 配置メタ関数が `quote` に到達せずに抜けたら `MetaError`。何も置かないときは空の `Code` を `quote` します
+  （[2](#2-code-型と-code-ブロック)）。
+- メタ関数の中に入れ子の関数（クロージャ）を書けます。
+- メタ関数の仮引数・戻り値の型注釈は省略できます（装飾子の対象 `m` や、ファクトリの戻り値など）。
+
+---
+
+## 2. `Code` 型と `code:` ブロック
+
+`code:` ブロックは、中身を**コードの断片**として持つ `Code` 型の値を作ります。
+
+```ar
+let body = code:
+    print("inside")
+```
+
+- 中身は**その場ではパースしません**（行ごとに字句だけを持つ）。⇒ `if cond:` のような**本体の無い断片**も
+  作れます。パースは `quote` で置くときの 1 回だけです。
+- **空の `Code`** は、`code:` の次の行をインデントせずに書いて作ります。
+
+  ```ar
+  exprconst !fn nothing() -> None:
+      let empty = code:
+      quote empty          # 何も置かない
+  ```
+
+- `code:` の中に `code:` は書けません（`ParseError`）。
+- `code:` を書けるのはメタ関数の中だけ、`Code` の値もメタ関数の外へは持ち出せません（`ParseError`）。
+
+**`Code` の演算**
+
+| 演算 | 意味 |
+|---|---|
+| `a + b` | 行をつなぐ（インデントはそれぞれの断片の先頭からの相対のまま） |
+| `c.indent()` / `c.dedent()` | 全行を 1 段ずらす。**0 段より左へ出る行ができる `.dedent()` は `MetaError`** |
+| `for line in c:` | 1 行ずつ取り出す（各要素は 1 行の `Code`） |
+| `m.code()` | 宣言の**元のコード**（[5.3](#53-メソッド)） |
+
+`.indent()` はメソッドなので `+` より強く結合します（`a + b.indent()` は `a + (b.indent())`）。
+
+```ar
+exprconst !fn guarded(flag: bool) -> None:
+    let head = code:
+        if <! flag !>:
+    let body = code:
+        print("inside")
+    quote head + body.indent()     # if True: / print("inside") が置かれる
+
+guarded(True)                      # inside
+```
+
+---
+
+## 3. `quote`
+
+`quote <Code 型の式>` は、`Code` をパースして**呼び出し位置へ置き**、**関数を抜けます**。
+
+- 置いたコードの読み方は**置き先**で決まります。最上位なら文、クラス本体ならメンバー
+  （`mut x: int` はクラス本体ではフィールド宣言、最上位では初期値の無い変数宣言で誤り）。
+- 抜けるのは **`quote` を囲む最も内側の関数**です。メタ関数の中の入れ子の関数で `quote` すると、
+  その入れ子の関数が `Code` を返すだけです。
+
+  ```ar
+  exprconst !fn two_lines() -> None:
+      fn line_of(n: int) -> Code:
+          quote code:
+              print(<! n !>)
+      quote line_of(1) + line_of(2)
+
+  two_lines()       # 1 / 2
+  ```
+
+- 同じブロックの `quote` の**後ろの文**は決して走らないので `ParseError` です。`if` の枝の中の `quote` の後に、
+  その `if` より後ろの文が続くのは正常です（枝を通らなかったときに走る）。
+
+  ```ar
+  const VERBOSE = False
+
+  exprconst !fn log_line() -> None:
+      if VERBOSE:
+          quote code:
+              print("verbose build")
+      quote code:
+          print("quiet build")
+
+  log_line()        # quiet build
+  ```
+
+- `quote` を書けるのはメタ関数の中だけです（`ParseError`）。
+- 置いたコードに構文の誤りがあれば `MetaError`（置いた行の位置を指す）。
+
+---
+
+## 4. スプライス `<! !>`
+
+`code:` の中で `<! 式 !>` と書くと、式を**展開時に評価**し、その値を**字句に変えて**その位置へ差し込みます。
+
+| 値 | 差し込まれるもの |
+|---|---|
+| `str` | **識別子 1 つ**（変数名・関数名・型名）。⚠ 文字列リテラルではない |
+| `int` / `float` / `bool` | そのリテラル |
+| 型の値（`int` / `m.type` / `list[t]`） | その型（[6](#6-型の値)） |
+
+```ar
+exprconst !fn bind(name: str, value: int) -> None:
+    quote code:
+        let <! name !> = <! value !>
+
+bind("answer", 42)
+print(answer)     # 42
+```
+
+- `str` は**識別子として正しいか**を確かめます。空白・記号・予約語を含む文字列（`"a b"`・`"list[int]"`）は
+  `MetaError`。型を差し込みたいときは文字列ではなく型の値を使います。
+- 差し込みは**字句の単位**です。`<! x !>_kind` は連結されず 2 つの字句になります。名前はメタ関数の中で
+  組み立ててから差し込みます（`let n = m.name + "_kind"` → `<! n !>`）。
+- 上の表にない値（`list` など）は差し込めません（`MetaError`）。複数行の合成は `+` と `.indent()` で行います。
+- ⚠ 文字列リテラルを置く手段はまだありません（`str` は識別子になる）。
+- `<!` は `code:` の中でしか書けません（`ParseError`）。
+
+---
+
+## 5. メタ情報演算子 `^`
+
+`^対象` は、**宣言**のメタ情報を返します。返る型は対象の種類で決まります。
+
+| 対象 | 種別（型） |
+|---|---|
+| `class` / `trait` / `enum`、テンプレートの具体化（`^Box[int]`） | `meta_class` |
+| `fn` / `gen`（メソッドを含む） | `meta_function` |
+| クラスのフィールド | `meta_member` |
+| 変数の束縛（`let` / `mut` / `const` / `static`） | `meta_instance` |
+
+```ar
+class Point:
+    mut x: int
+    mut y: int
+
+exprconst !fn count_fields(m) -> None:
+    let n = m.name + "_info"
+    quote code:
+        let <! n !> = <! len(m.fields) !>
+
+count_fields(^Point)
+print(Point_info)     # 2
+```
+
+- `^` を書けるのは、**メタ関数の中**と、**メタ関数を呼ぶ実引数**だけです（それ以外は `ParseError` か `MetaError`）。
+  中置の `^`（XOR・`6 ^ 3`）とは別物です。
+- `^` は `.` より強く結合します（`^T.fields` は `(^T).fields`）。対象には `[...]` まで含みます（`^Pair[str, int]`）。
+- **前方のみ**: 自分より前に宣言されたものにしか当てられません（[8](#8-展開の順序と見えるもの)）。
+- メタ情報を持たない宣言（protocol・メタ関数・import など）に当てると `MetaError`。
+- `^^` は廃止しました（`ParseError`）。型の側は射影でたどります。
+
+### 5.1 射影（属性）
+
+種別と噛み合わない射影は **`MetaError`** です（空のリストを返して「0 個」と読めるようにはしない）。
+
+| 射影 | 使える種別 | 値 |
+|---|---|---|
+| `.name` | すべて | 名前（`str`） |
+| `.kind` | すべて | 種別の名前（`"meta_class"` など） |
+| `.params` | `meta_function` | 仮引数の列。各要素は `.name` / `.type` / `.mutable` / `.has_default` / `.variadic` |
+| `.return_type` | `meta_function` | 戻り値の型（型の値。注釈が無ければ `None`） |
+| `.is_static` / `.is_class_method` / `.is_abstract` | `meta_function` | `bool` |
+| `.access` | `meta_function` / `meta_member` | `"public"` / `"private"` / `"protected"` |
+| `.decorators` | `meta_function` | `@` 装飾子の名前の列（`!` 装飾子は展開で消えるので出ない） |
+| `.fields` | `meta_class` | フィールドの列（`meta_member`） |
+| `.methods` / `.gen_methods` | `meta_class` | メソッド・ジェネレータメソッドの列（`meta_function`） |
+| `.static_fields` | `meta_class` | `const` フィールドの列 |
+| `.template_params` | `meta_class` | テンプレート型パラメータの列（`.name` / `.constraints`） |
+| `.bases` | `meta_class` | 実装する trait の名前の列 |
+| `.variants` | `meta_class`（enum） | メンバーの名前の列 |
+| `.type` | `meta_member` / `meta_instance` | 型（型の値） |
+| `.mutable` / `.has_default` | `meta_member` | `bool`（既定値そのものはまだ取れない） |
+| `.declared_at` | `meta_class` / `meta_function` / `meta_member` | 宣言の位置（`.file` / `.line` / `.col`） |
+
+**注釈の無い変数でも `.type` は型を返します**（展開時の型推論。その時点までの文で型検査を走らせて求める）。
+推論できないときは `MetaError` です（`unknown` のような名前を返さない）。
+
+```ar
+let seed = 7
+
+exprconst !fn twin_of(m) -> None:
+    quote code:
+        let twin: <! m.type !> = 0
+
+twin_of(^seed)        # let twin: int = 0
+```
+
+### 5.2 種別による分岐
+
+`.kind` で、受け取ったメタ情報の種別を見て分岐できます。
+
+```ar
+fn area() -> int:
+    return 1
+
+exprconst !fn kinds(a, b) -> None:
+    let n = a.kind + "_" + b.kind        # "meta_class_meta_function"
+    quote code:
+        let <! n !> = 1
+
+kinds(^Point, ^area)
+print(meta_class_meta_function)          # 1
+```
+
+### 5.3 メソッド
+
+| メソッド | 使える種別 | 値 |
+|---|---|---|
+| `.code()` | `meta_class` / `meta_function` / `meta_member` | 宣言の**元のコード**（本体ごと）を `Code` で |
+| `.has_field(名前)` / `.has_method(名前)` | `meta_class` | `bool` |
+| `.implements(trait 名)` | `meta_class` | `bool` |
+
+- `.code()` は、装飾子が「元の宣言を残したまま何かを足す」のに使います（[7](#7-装飾子-装飾子名)）。
+- 合成された宣言（自動の `__init__` など）には元のコードが無いので `MetaError`。
+- ⚠ **変数の束縛は `.code()` を持ちません**（元のコードを記録しない）。束縛の装飾子は、`.name` と `.type` から
+  宣言を作り直すことになります。
+
+---
+
+## 6. 型の値
+
+`^` の射影は型を**型の値**で返します（文字列ではない）。
+
+```ar
+class Point:
+    mut x: int
+    mut label: str
+
+exprconst !fn containers(m) -> None:
+    let t = m.fields[0].type                     # 型 int
+    if t != int:
+        compile_error("first field is not int")
+    quote code:
+        let xs: <! list[t] !> = [1, 2]
+        let names: <! dict[m.fields[1].type, t] !> = {"a": 1}
+        let maybe: <! Option[t] !> = None
+
+containers(^Point)
+print(xs, maybe)      # [1, 2] None
+```
+
+- **比較**（`t == int`）、**合成**（`list[t]` / `dict[str, t]` / `Option[t]`）、**差し込み**（`<! t !>`）がそのまま書けます。
+  名前が要るときは `t.name`（`"int"`）。
+- `list` / `dict` / `Option` などの型の構築子は、展開中にだけ値として使えます。型の合成の型引数は型に限ります
+  （`list[3]` は `MetaError`）。
+- 合成した型・差し込んだ型は、型注釈と同じパーサで読めるかを確かめます（壊れた型は展開時の誤り）。
+  ⚠ 文字列をつないで型を作る道（`"list[" + t.name + "]"` を差し込む）は塞いであります。
+
+---
+
+## 7. 装飾子 `!装飾子名`
+
+`!装飾子名` を宣言の直前の行に置くと、展開時にメタ関数を呼び、**対象の宣言を、メタ関数が `quote` した
+コードで置き換えます**。
+
+- 対象は**第一引数**として渡ります。値は `^対象` と同じメタ情報です。
+- 付けられる対象は **クラス・関数・クラスのフィールド・変数の束縛**です（それ以外は `ParseError`）。
+- 装飾子に使えるのは配置メタ関数（`exprconst !fn`）、またはメタ関数が返したクロージャです
+  （宣言されていない名前・呼べないものは `MetaError`）。
+- 重ねたときは**内側（下）から**適用します。内側の装飾子が宣言を 1 つに保たなかった（2 つの文を置いた）とき、
+  外側は適用できず `MetaError` です。
+- 対象を消したいときは空の `Code` を `quote` します。
+
+⚠ **`@装飾子` は別物です。** `@` は実行時のクロージャ装飾子（[05_functions.md](05_functions.md) の「デコレータ」）で、
+今もそのまま使えます。
+
+### 7.1 宣言を置き換える・足す
+
+```ar
+# 元の関数を別名で残し、同名のラッパーを置く（Python のデコレータでいちばん多い形）
+exprconst !fn logged(m) -> None:
+    let impl_name = m.name + "_impl"
+    mut first = True
+    mut rest = code:
+    for line in m.code():          # 1 行目（fn ...:）以外が本体
+        if first:
+            first = False
+        else:
+            rest = rest + line
+    let head = code:
+        fn <! impl_name !>(x: int) -> int:
+    let wrapper = code:
+        fn <! m.name !>(x: int) -> int:
+            print("calling the wrapped function")
+            return <! impl_name !>(x)
+    quote head + rest + wrapper
+
+!logged
+fn double(x: int) -> int:
+    return x * 2
+
+print(double(21))    # calling the wrapped function / 42
+```
+
+```ar
+# 既に __eq__ があれば元のまま、無ければ何かを足す（展開時の分岐）
+exprconst !fn with_marker(m) -> None:
+    if m.has_method("__eq__"):
+        quote m.code()
+    quote m.code() + code:
+        let <! m.name + "_has_marker" !> = True
+```
+
+### 7.2 クラスのメンバーへの装飾子
+
+クラス本体のフィールド・メソッドにも付けられます。置いたコードはクラス本体として読まれます
+（置けるのはフィールドの宣言と `fn` / `gen` のメソッドだけ。`pass` などを置くと `MetaError`）。
+
+```ar
+exprconst !fn add_counter(target) -> None:
+    quote target.code() + code:
+        mut hits: int
+
+class Page:
+    mut title: str
+    !add_counter
+    mut views: int
+
+let p = Page("top", 3, 0)
+print(p.title, p.views, p.hits)     # top 3 0
+```
+
+自動で作る `__init__` は**展開の後**に作るので、装飾子が足したフィールドも引数に入ります。
+
+### 7.3 引数を取る装飾子（装飾子ファクトリ）
+
+`!repeat(3)` は `repeat(3)` を展開時に評価し、返ってきたクロージャを対象に適用します（Python の `@repeat(3)` と同じ形）。
+
+```ar
+exprconst fn repeat(times: int):
+    fn deco(m) -> None:
+        let impl_name = m.name + "_once"
+        mut first = True
+        mut rest = code:
+        for line in m.code():
+            if first:
+                first = False
+            else:
+                rest = rest + line
+        let head = code:
+            fn <! impl_name !>() -> None:
+        let wrapper = code:
+            fn <! m.name !>() -> None:
+                for i in range(<! times !>):
+                    <! impl_name !>()
+        quote head + rest + wrapper
+    return deco
+
+!repeat(2)
+fn cheer() -> None:
+    print("hooray")
+
+cheer()      # hooray / hooray
+```
+
+メタ関数を `const` に束縛して装飾子に使うこともできます（その `const` は展開の後に消えます）。
+
+---
+
+## 8. 展開の順序と見えるもの
+
+### 8.1 先頭から 1 回だけ
+
+展開は**ファイルの先頭から順に 1 回だけ**歩きます（繰り返して不動点を求めることはしません）。
+
+- メタ関数・`^`・装飾子は、**自分より前に宣言されたものだけ**を見られます。宣言より前でメタ関数を呼ぶ、
+  後ろの宣言に `^` を当てる、のはどちらも `MetaError`。
+- 通常のコードの前方参照（関数の本体から後ろの関数を呼ぶ）は影響を受けません（展開の後に集めるため）。
+- 置いたコードがさらにメタ関数を呼ぶのはかまいません（その場から歩き続けるだけ）。
+
+### 8.2 メタ関数が読める値
+
+メタ関数の本体が読めるのは、**展開時に値が決まっているもの**だけです。
+
+- リテラル
+- メタ関数の仮引数
+- 他のメタ関数の戻り値
+- それより前の **`const`**（import したモジュールの `const` も）
+- `^` で引いたメタ情報
+
+実行時の束縛（`let` / `mut`）や普通の関数（`fn`）は読めません（`MetaError`。「実行時に宣言される」と言う）。
+展開時に置くコードを選びたいときは、メタ関数の中で `const` を見て分岐します（[3](#3-quote) の `log_line`）。
+
+### 8.3 展開時に使える組み込み
+
+基準は「**決定的か**」です。結果が環境や時刻で変わるもの・I/O は禁止です（`--compile` の `.arc` のキャッシュと、
+打鍵ごとに展開するエディタを壊すため）。
+
+| | 対象 |
+|---|---|
+| 使える | `len` `range` `enumerate` `zip` `str` `int` `float` `bool` `uint` `complex` `list` `set` `repr` と、list / dict / set の純粋なメソッド、str のメソッド |
+| 出力先が変わる | `print` — 展開中は **stderr** へ出す（実行時の stdout を汚さない） |
+| 展開時だけの道具 | `gensym` / `compile_error`（[8.4](#84-gensym-と-compile_error)） |
+| 使えない（`MetaError`） | `open` `close`（I/O）・`id`（アドレス）・`getenv`（環境依存）・`parse_ar`・ファイル・非同期・イベントループ・`Signal` の操作 |
+
+```ar
+exprconst !fn trace() -> None:
+    print("[expanding]")       # 展開中 → stderr
+    quote code:
+        print("runtime")       # 実行時 → stdout
+
+trace()
+```
+
+### 8.4 `gensym` と `compile_error`
+
+**`gensym(接頭辞)`** は、呼ぶたびに違う名前（`slot__1`, `slot__2`, …）を返します。同じメタ関数を 2 回呼ぶと
+置いたコードの局所名がぶつかる（二重宣言になる）ので、そのときに使います。
+
+```ar
+exprconst !fn slot(value: int) -> None:
+    quote code:
+        let <! gensym("slot") !> = <! value !>
+
+slot(1)
+slot(2)
+print(slot__1, slot__2)     # 1 2
+```
+
+**`compile_error(文面)`** は、メタ関数が自分で展開を止めます（`MetaError` に文面と位置を添える）。
+前提の検査に使います。
+
+```ar
+exprconst !fn need_field(m, name: str) -> None:
+    if not m.has_field(name):
+        compile_error(m.name + " has no field " + name)
+    quote code:
+```
+
+`gensym` と `compile_error` は展開中にだけ存在します（実行時に呼ぶと未定義）。
+
+### 8.5 上限
+
+| 上限 | 値 | 超えたとき |
+|---|---|---|
+| 1 回の展開で歩ける文の数 | 10 万 | `MetaError`（自分の呼び出しを置き続けるメタ関数など） |
+| メタ関数が 1 文の展開で実行できる命令数 | 2,000 万 | `MetaError`（終わらないループ。CLI とエディタで同じ値） |
+| メタ関数どうしの呼び出しの深さ | 1000 | `RecursionError` |
+
+---
+
+## 9. 呼び出せる位置
+
+| 呼ぶ場所 | 純粋（`exprconst fn`） | 配置（`exprconst !fn`） |
+|---|---|---|
+| 最上位に**文として直接**書く | 不可（`MetaError`） | **可** |
+| 最上位の `if` / `for` / `while` などの本体の中 | 不可 | 不可（`MetaError`） |
+| 普通の関数・メソッドの本体の中 | 不可 | 不可（`MetaError`） |
+| 値として使う（`let x = f()`） | 不可 | 不可 |
+| 純粋メタ関数の中 | 可 | 不可（`MetaError`） |
+| 配置メタ関数の中 | 可 | 不可（`MetaError`） |
+
+- ブロックの中が不可なのは、ブロックは実行時に走るのに、メタ関数は展開時に 1 回だけ走るからです
+  （`if DEBUG:` の中に書いても「DEBUG のときだけ展開される」にはならない）。
+- クラス本体へコードを置くには、メンバーへの装飾子（[7.2](#72-クラスのメンバーへの装飾子)）を使います。
+  ⚠ クラス本体に配置メタ関数の呼び出しを直接書くのは、今は `ParseError` です（[open_bugs.md](../../implementation_plans/open_bugs.md) の #29）。
+- 展開で消えたメタ関数を実行時に呼んでしまったとき（展開されない位置での呼び出し）は、`NameError` に
+  理由が添えられます。
+
+---
+
+## 10. テンプレートとの関係（展開時の具体化）
+
+テンプレートの具体化（`Pair[str, int](..)`）も展開のときに行います。展開器が具体化に出会うと、その場で
+**普通の宣言** `Pair[str, int]` を作って使う文の前に置きます（インライン単相化）。
+
+- 同じ型引数の具体化は 1 回だけ作ります。実行時に具体化することはありません。
+- `^Pair[str, int]` で具体化のメタ情報を引けます。型変数は置換済みです（`list[T]` の中の `T` も）。
+
+```ar
+class Pair[K, V]:
+    mut key: K
+    mut value: V
+
+exprconst !fn default_of(m) -> None:
+    let t = m.fields[1].type          # V → int に置換済み
+    quote code:
+        let pair_default: <! t !> = 0
+
+default_of(^Pair[str, int])
+```
+
+- クラス変数（`const`）の初期化は、具体化ごとではなく**クラスの定義の時点で 1 回だけ**走ります。
+
+---
+
+## 11. モジュール
+
+- モジュールは**初めて読み込まれるとき**に、**モジュールごとに**展開します。同じモジュールを 2 回 import
+  しても展開は 1 回です。
+- 別のモジュールのメタ関数も使えます。
+
+  ```ar
+  import meta_modules.greeting_macros as gm
+  from meta_modules.greeting_macros import greet_times
+
+  gm.greet_times(2)       # 配置メタ関数
+  greet_times(1)
+
+  !gm.tagged              # 装飾子
+  fn helper() -> int:
+      return 7
+  ```
+
+- モジュールのメタ関数は、**そのモジュールの名前**（`const` や他のメタ関数）を読みます（呼んだ側に同じ名前があっても）。
+- メタ関数を使うモジュールは**最上位で** import します（`import` 自体が最上位にしか書けない・
+  [09_imports.md](09_imports.md)）。
+
+---
+
+## 12. 誤りの一覧
+
+| 書いたもの | 段階 | テスト（`gate/lang/metafn/`） |
+|---|---|---|
+| メタ関数の外の `^` | parse | `metafn_caret_error.ar` |
+| 普通の関数への実引数の `^` | expand | `metafn_caret_runtime_error.ar` |
+| `^` を後ろの宣言に当てる | expand | `metafn_caret_forward_error.ar` |
+| メタ情報を持たない宣言への `^` | expand | `metafn_caret_kind_error.ar` |
+| `^^` | parse | `metafn_double_caret_error.ar` |
+| 種別と合わない射影 | expand | `metafn_projection_error.ar` |
+| 型を推論できない束縛の `.type` | expand | `metafn_infer_type_error.ar` |
+| 合成された宣言の `.code()` | expand | `metafn_code_source_error.ar` |
+| メタ関数の外の `code:` | parse | `metafn_code_escape_error.ar` |
+| `code:` の入れ子 | parse | `metafn_code_nested_error.ar` |
+| メタ関数の外の `quote` | parse | `metafn_quote_outside_error.ar` |
+| 同じブロックの `quote` の後の文 | parse | `metafn_after_quote_error.ar` |
+| `quote` に到達しない配置メタ関数 | expand | `metafn_no_quote_error.ar` |
+| 置いたコードの構文の誤り | expand | `metafn_placed_parse_error.ar` |
+| クラス本体に置けないもの（`pass` など） | expand | `metafn_class_member_error.ar` |
+| `code:` の外の `<!` | parse | `metafn_splice_error.ar` |
+| 識別子でない `str` のスプライス | expand | `metafn_splice_name_error.ar` |
+| 型の構築子に型でない引数 | expand | `metafn_type_values_error.ar` |
+| テンプレート型パラメータを持つメタ関数 | parse | `metafn_template_error.ar` |
+| 関数の中のメタ関数の定義 | expand | `metafn_nested_def_error.ar` |
+| 宣言より前の呼び出し | expand | `metafn_forward_call_error.ar` |
+| 通常のコードからの純粋メタ関数の呼び出し | expand | `metafn_pure_call_error.ar` |
+| ブロックの中の配置メタ関数の呼び出し | expand | `metafn_block_call_error.ar` |
+| 普通の関数の中のメタ関数の呼び出し | expand | `metafn_ordinary_call_error.ar` |
+| メタ関数の中の配置メタ関数の呼び出し | expand | `metafn_nested_placing_error.ar` |
+| 実行時の値を読む | expand | `metafn_runtime_value_error.ar` |
+| 展開時の I/O | expand | `metafn_io_error.ar` |
+| 宣言に付けられない `!装飾子` | parse | `metafn_decorator_error.ar` |
+| 宣言されていない装飾子 | expand | `metafn_decorator_member_error.ar` |
+| 呼べないものを装飾子に使う | expand | `metafn_decorator_callable_error.ar` |
+| 重ねた装飾子の内側が 2 文を置いた | expand | `metafn_decorator_stack_error.ar` |
+| `compile_error` | expand | `metafn_compile_error.ar` |
+| 展開が終わらない（文の数） | expand | `metafn_budget_error.ar` |
+| メタ関数が終わらない（命令数） | expand | `metafn_endless_error.ar` |
+
+正常系のテストは `metafn.ar`（全体）・`metafn_type_values.ar`・`metafn_template.ar`・`metafn_expansion_print.ar` と
+`gate/modules/metafn_module.ar`。利用者向けの例題は `examples/basics/metafn*.ar`。
+
+---
+
+## 関連
+
+- 設計と決定の記録: [implementation_logs/comptime_metafn_design.md](../../implementation_logs/comptime_metafn_design.md)
+- 実装: `src/meta_expand/`（展開器・単相化）、`src/parser/stmts/metafn.rs`（構文）、
+  `src/interpreter/value/meta_projection.rs`（射影の一覧）
+- 実行時の装飾子 `@`: [05_functions.md](05_functions.md) の「デコレータ」

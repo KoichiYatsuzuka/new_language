@@ -21,6 +21,7 @@
 | [10_special_features.md](10_special_features.md) | block_return/loop_yield/yield・async・break_point・数学文字列 |
 | [11_events.md](11_events.md) | Signal[T]・on/once/off 購読・emit/emit_async・EventLoop・外部イベント |
 | [12_builtins.md](12_builtins.md) | 組み込み関数（`print` / `open` の形・Python 互換の組み込み・未対応の組み込み） |
+| [13_metafunctions.md](13_metafunctions.md) | メタ関数（コンパイル時の展開）: `exprconst fn` / `exprconst !fn`・`code:` / `Code`・`quote`・スプライス `<! !>`・メタ情報 `^`・`!装飾子`・`gensym` / `compile_error`・展開時の具体化 |
 
 ---
 

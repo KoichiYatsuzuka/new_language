@@ -289,6 +289,9 @@ fn process(let data: list[int]) -> list[int]:
 
 デコレータは **上から下へ** パースされ、**下から上へ** (内側から) 適用されます。
 
+⚠ `@` は**実行時**のクロージャ装飾子です。宣言そのものを展開時に書き換える `!装飾子`（メタ関数）は
+[13_metafunctions.md](13_metafunctions.md) の「装飾子」を参照してください。
+
 **実行** (`exec_fn_def` 内):
 ```
 fn_value = FnValue(...)
