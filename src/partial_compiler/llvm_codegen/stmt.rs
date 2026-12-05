@@ -901,6 +901,8 @@ impl<'a> GenCtx<'a> {
         // 2. 数の並び
         if let Some(t) = self.num_list_iter(iter) {
             let fl = match &slot_addr {
+                // 本体が何も動かさなければ、リストを写さずに回る（3-3 の ⅱ・`coll_inline.rs`）
+                Some(a) if self.inert_num_body(body, target) => self.emit_num_for_view_at(a, &ih, t),
                 Some(a) => self.emit_num_for_begin_at(a, &ih, t),
                 None => self.emit_num_for_begin(&ih, t),
             };
@@ -2042,7 +2044,19 @@ impl<'a> GenCtx<'a> {
         }
         let h = self.fresh_reg();
         self.ec(&format!("{h} = load i64, ptr {iter_al}"));
+        if !self.view_iters.contains(iter_al) {
+            self.call_cb(CB_ITER_DROP, &[format!("i64 {h}")]);
+            return;
+        }
+        // 写さずに回ったループ（3-3 の ⅱ）はイテレータを作っていない
+        let (b_drop, b_done) = (self.fresh_blk(), self.fresh_blk());
+        let is_view = self.fresh_reg();
+        self.ec(&format!("{is_view} = icmp eq i64 {h}, {}", super::VIEW_ITER));
+        self.br_cond(&is_view, &b_done, &b_drop);
+        self.start_block(&b_drop);
         self.call_cb(CB_ITER_DROP, &[format!("i64 {h}")]);
+        self.br(&b_done);
+        self.start_block(&b_done);
     }
 
     pub(super) fn gen_loop_body(

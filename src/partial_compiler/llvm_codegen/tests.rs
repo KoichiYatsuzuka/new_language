@@ -3210,3 +3210,53 @@ class R:
     }
     assert!(ir.contains(&format!("icmp uge i64 %w, {}\n", list_block::BUSY_MIN)), "{ir}");
 }
+
+/// 本体が数のローカル変数しか書かない `for e in self.xs`（数のリストの欄）は、リストを写さずに回る（`@_ar_list_view_num`・
+/// object_memory_plan.md 3-3 の ⅱ）。写さずに回れなかった道だけ `CB_ITER_BEGIN_NUM_AT` を呼び、捨てる所はイテレータを作ったとき
+/// だけ `CB_ITER_DROP` を呼ぶ。本体が呼び出しを含めば今までどおり写して回る。
+#[test]
+fn inert_number_loops_read_slot_lists_in_place() {
+    let src = "\
+class R:
+    mut xs: list[float]
+
+    fn total(let self, let lim: float) -> float:
+        mut s = 0.0
+        for e in self.xs:
+            if e > lim and e < 100.0:
+                break
+            s += e * 2.0
+        return s
+
+    fn grow(mut self) -> float:
+        mut s = 0.0
+        for e in self.xs:
+            self.xs.append(e)
+            s += e
+        return s
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("define internal double @{f}(")).unwrap_or_else(|| panic!("{f} is defined:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let uses = |body: &str, n: usize| {
+        body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
+    };
+    let view_checks =
+        |b: &str| b.lines().filter(|l| l.contains("= icmp eq i64 %_r") && l.ends_with(&format!(", {}", super::VIEW_ITER))).count();
+    let total = body_of("R__total_pre");
+    assert_eq!(total.matches("call i1 @_ar_list_view_num(").count(), 1, "{total}");
+    assert_eq!(uses(&total, super::CB_ITER_BEGIN_NUM_AT), 1, "{total}");
+    // 捨てる前に、写さずに回ったか（`VIEW_ITER`）を見る
+    assert_eq!(view_checks(&total), 1, "{total}");
+    let grow = body_of("R__grow_pre");
+    assert!(!grow.contains("@_ar_list_view_num("), "{grow}");
+    assert_eq!(view_checks(&grow), 0, "{grow}");
+    assert_eq!(uses(&grow, super::CB_ITER_BEGIN_NUM_AT), 1, "{grow}");
+    assert_eq!(ir.matches("define internal i1 @_ar_list_view_num(").count(), 1, "{ir}");
+}

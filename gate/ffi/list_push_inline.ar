@@ -7,6 +7,10 @@
 #   - 仮引数の受け手
 #   - 非同期タスクへ `mut` で渡したリスト（共有中の印が立ち、コールバックで足す）
 #   - 足す値を作る呼び出しが誤りを出す（足さない）
+# 3-3 の ⅱ: 本体が数のローカル変数しか書かない `for e in x.f`（数のリストの欄）は、写さずに直接回る。次の場合も VM と同じになること:
+#   - `if` / `break` / `continue` を含む本体・`int` と `float` のリスト・空のリスト・共有中のリスト（写して回る）
+#   - 本体が同じリストへ足す（写して回る・入ったときの要素だけ）
+#   - 本体の `int` の演算が OverflowError を出す（ループを抜けて誤りになり、後の呼び出しも普通に動く）
 # 期待値はモジュールを VM で走らせた結果（.arc を消して走らせたものと同じ）。
 #
 # ⚠ 期待値と違えば check_eq が止める。
@@ -46,3 +50,19 @@ try:
 except ValueError as e:
     errs.append(str(e))
 check_eq([c.xs, errs], [[1.0, 2.0], ["negative -1.0"]], "a failing value is not appended")
+
+# ⑤ 写さずに回る for（3-3 の ⅱ）
+mut v = m.Series([0.5, 2.5, 1.0, 4.0], [1, 5, 9, 12])
+check_eq([v.total(), v.int_total(), v.first_over(2.0), v.first_over(9.0), v.count_between(5, 12)], [8.0, 27, 2.5, -1.0, 2], "loops that read the list in place")
+let e0 = m.Series([], [])
+check_eq([e0.total(), e0.int_total(), e0.first_over(0.0)], [0.0, 0, -1.0], "loops over empty lists")
+check_eq([shared.total(), shared.int_total()], [2.0, 12], "loops over a list shared with a task")
+mut g = m.Series([1.0, 2.0], [])
+check_eq([g.grow_while_summing(), g.xs], [3.0, [1.0, 2.0, 1.0, 2.0]], "a loop that appends to the list it iterates")
+mut big = m.Series([], [3037000500, 1])
+mut overflow: list[str] = []
+try:
+    let q = big.int_square_sum()
+except OverflowError as e:
+    overflow.append("overflow")
+check_eq([overflow, big.int_total(), m.Series([], [3, 4]).int_square_sum()], [["overflow"], 3037000501, 25], "an error inside a loop that reads in place")

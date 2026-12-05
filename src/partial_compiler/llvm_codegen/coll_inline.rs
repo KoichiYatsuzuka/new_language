@@ -4,16 +4,22 @@
 // 長さ・容量）。生成コードはその位置を読んで、確かめが通れば自分で読み書きし、通らなければ今までのコールバックへ回す。
 //
 // - [`GenCtx::emit_inline_list_push_num`]: 欄の `list` への `append(<数>)` を、容量の内ならその場で書く（3-3 の ⅰ）
+// - [`GenCtx::inert_num_body`] と `GenCtx::emit_num_for_view_at`（`num.rs`）: 本体が何も動かさない `for e in x.f` は、欄の数の
+//   リストを写さずに直接回る（3-3 の ⅱ。読む関数は `@_ar_list_view_num`）
 //
 // ⚠ 書いてよいのは、管理用の語に借用の印も共有中の印も無く（`list_block::BUSY_MIN` 未満）、札が値の種類と同じで、このスレッドに
 //   誤りが積まれていないときだけ（コールバック `ar_list_push_num_at` が積まれた誤りで何もしないのと同じにする）。
 
-use super::{GenCtx, CB_LIST_PUSH_NUM_AT};
+use crate::ast::{BinOp, Expr, Stmt, UnaryOp};
+
+use super::{GenCtx, Ty, CB_LIST_PUSH_NUM_AT};
 
 /// 生成コードが `list` の中身を読み書きする関数（`fn_defs` が使うものだけ）。
 ///
 /// - `@_ar_list_push_num(ptr slot, i64 bits, i64 tag, ptr pf) -> i1`: 欄の番地 `slot`（空なら偽）の `list` が札 `tag` の数の並びで、
 ///   書けて（借用・共有中の印が無い）、容量の内で、誤りの印 `pf` が立っていなければ、`bits` を末尾に書いて真。ほかは何もせず偽
+/// - `@_ar_list_view_num(ptr slot, i64 tag, ptr out, ptr pf) -> i1`: 同じ確かめ（容量は見ない）が通れば、領域の番地を `out[0]`・長さを
+///   `out[1]` へ書いて真（`CB_ITER_BEGIN_NUM_AT` の `out` と同じ形）。ほかは何も書かずに偽
 ///
 /// 例: `module.push_str(&coll_helpers(&ctx.fn_defs));`
 pub(super) fn coll_helpers(fn_defs: &str) -> String {
@@ -59,10 +65,102 @@ no:
 "
         ));
     }
+    if fn_defs.contains("@_ar_list_view_num(") {
+        out.push_str(&format!(
+            "
+define internal i1 @_ar_list_view_num(ptr %slot, i64 %tag, ptr %out, ptr %pf) alwaysinline {{
+entry:
+  %nul = icmp eq ptr %slot, null
+  br i1 %nul, label %no, label %blk
+blk:
+  %b = load ptr, ptr %slot, align 8
+  %wp = getelementptr inbounds i8, ptr %b, i64 {WORD}
+  %w = load i64, ptr %wp, align 8
+  %busy = icmp uge i64 %w, {BUSY_MIN}
+  %tp = getelementptr inbounds i8, ptr %b, i64 {TAG}
+  %t = load i64, ptr %tp, align 8
+  %other = icmp ne i64 %t, %tag
+  %pv = load atomic i32, ptr %pf monotonic, align 4
+  %pend = icmp ne i32 %pv, 0
+  %bad0 = or i1 %busy, %other
+  %bad = or i1 %bad0, %pend
+  br i1 %bad, label %no, label %view
+view:
+  %dp = getelementptr inbounds i8, ptr %b, i64 {PTR}
+  %data = load ptr, ptr %dp, align 8
+  %lp = getelementptr inbounds i8, ptr %b, i64 {LEN}
+  %len = load i64, ptr %lp, align 8
+  store ptr %data, ptr %out, align 8
+  %o1 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %len, ptr %o1, align 8
+  ret i1 true
+no:
+  ret i1 false
+}}
+"
+        ));
+    }
     out
 }
 
 impl GenCtx<'_> {
+    /// `for <target> in x.f`（数のリストの欄）の本体 `body` が、リストにも外の何にも触れないか（写さずに回ってよいか・3-3 の ⅱ）。
+    /// 当てはまるのは、数のローカル変数（`target` を含む）への代入・複合代入（`+` / `-` / `*`）、条件が数の比べ（とその `and` / `or`）の `if`、`break` /
+    /// `continue` / `pass` だけからなる本体。値は数のリテラル・数のローカル変数とその `+` / `-` / `*` / 符号反転だけ。
+    /// ⚠ 呼び出し・属性・添字・宣言・入れ子のループ・`return` は入れない（利用者のコードが走るとリストが変わりうる・作り直されうる）。
+    ///
+    /// 例: `for e in self.trail: s += e` は真、`for e in self.trail: self.trail.append(e)` は偽
+    pub(super) fn inert_num_body(&self, body: &[Stmt], target: &str) -> bool {
+        body.iter().all(|st| self.inert_num_stmt(st, target))
+    }
+
+    fn inert_num_stmt(&self, st: &Stmt, target: &str) -> bool {
+        let num_local = |name: &str| {
+            name == target || self.locals.get(name).is_some_and(|(_, t)| matches!(t, Ty::Int | Ty::Float))
+        };
+        match st {
+            Stmt::Assign { name, value, .. } => num_local(name) && self.inert_num_expr(value, target),
+            Stmt::CompoundAssign { name, op, value, .. } => {
+                matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) && num_local(name) && self.inert_num_expr(value, target)
+            }
+            Stmt::If { branches, else_body, .. } => {
+                branches.iter().all(|(c, b)| self.inert_num_cond(c, target) && self.inert_num_body(b, target))
+                    && else_body.as_ref().is_none_or(|b| self.inert_num_body(b, target))
+            }
+            Stmt::Break | Stmt::Continue | Stmt::Pass => true,
+            _ => false,
+        }
+    }
+
+    /// 数の比べ（`<` / `>` / `<=` / `>=` / `==` / `!=`）で両辺が [`Self::inert_num_expr`] のもの、とその `and` / `or`。
+    fn inert_num_cond(&self, e: &Expr, target: &str) -> bool {
+        match e {
+            Expr::BinOp { op: BinOp::And | BinOp::Or, left, right, .. } => {
+                self.inert_num_cond(left, target) && self.inert_num_cond(right, target)
+            }
+            Expr::BinOp { op, left, right, .. } => {
+                matches!(op, BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq | BinOp::Eq | BinOp::NotEq)
+                    && self.inert_num_expr(left, target)
+                    && self.inert_num_expr(right, target)
+            }
+            _ => false,
+        }
+    }
+
+    /// 数のリテラル・数のローカル変数（`target` を含む）と、その `+` / `-` / `*` / 符号反転（[`GenCtx::numeric_leaf`] にループ変数を足したもの）。
+    fn inert_num_expr(&self, e: &Expr, target: &str) -> bool {
+        match e {
+            Expr::Ident { name, .. } if name == target => true,
+            Expr::UnaryOp { op: UnaryOp::Neg, operand } => self.inert_num_expr(operand, target),
+            Expr::BinOp { op, left, right, .. } => {
+                matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul)
+                    && self.inert_num_expr(left, target)
+                    && self.inert_num_expr(right, target)
+            }
+            e => self.numeric_leaf(e),
+        }
+    }
+
     /// 欄の番地 `slot`（空なら今までの道）の `list` へ数 `bits`（`i64` のビット・`float` なら `bitcast` 済み）を足す。
     /// `float_kind` は値が `float` か（偽なら `int`）。容量の内で書けるならその場で書き（[`coll_helpers`] の `@_ar_list_push_num`）、
     /// 書けなければ `CB_LIST_PUSH_NUM_AT`（`slot` が空なら `list_h` のハンドルで追加する）。

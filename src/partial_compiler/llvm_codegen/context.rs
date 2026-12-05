@@ -30,6 +30,7 @@ impl<'a> GenCtx<'a> {
             err_exits:       Vec::new(),
             escape_sites:    0,
             iter_scopes:     Vec::new(),
+            view_iters:      HashSet::new(),
             module_fns,
             fn_sigs,
             str_consts:      HashMap::new(),

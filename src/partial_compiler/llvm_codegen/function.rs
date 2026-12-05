@@ -10,6 +10,7 @@ impl<'a> GenCtx<'a> {
         // Reset per-function state
         self.alloca_buf.clear();
         self.code_buf.clear();
+        self.view_iters.clear();
         self.reg = 0;
         self.blk = 0;
         self.terminated = false;
@@ -345,6 +346,7 @@ impl<'a> GenCtx<'a> {
     pub(super) fn emit_fn_blk(&mut self, name: &str, params: &[Param], ret_ty: Ty, body: &[Stmt], sig: &BlkSig) -> bool {
         self.alloca_buf.clear();
         self.code_buf.clear();
+        self.view_iters.clear();
         self.reg = 0;
         self.blk = 0;
         self.terminated = false;
@@ -516,6 +518,7 @@ impl<'a> GenCtx<'a> {
         // Reset per-function codegen state for the fast variant
         self.alloca_buf.clear();
         self.code_buf.clear();
+        self.view_iters.clear();
         self.reg = 0;
         self.blk = 0;
         self.terminated = false;
@@ -658,6 +661,7 @@ impl<'a> GenCtx<'a> {
         // Reset per-function state
         self.alloca_buf.clear();
         self.code_buf.clear();
+        self.view_iters.clear();
         self.reg = 0;
         self.blk = 0;
         self.terminated = false;
@@ -740,6 +744,7 @@ impl<'a> GenCtx<'a> {
         // Reset per-function state
         self.alloca_buf.clear();
         self.code_buf.clear();
+        self.view_iters.clear();
         self.reg = 0; self.blk = 0; self.terminated = false;
         self.locals.clear();
         // 持ち上げた入れ子の `fn` の呼び出しを引く鍵（2-24・`lifted_call`）

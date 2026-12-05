@@ -670,6 +670,9 @@ const CB_CONSTRUCT_ARGS_BUILT: usize = 132;
 const CB_INIT_SLOTS: usize = 133;
 /// 欄の番地で受け渡す `list` / `str`（object_memory_plan.md 3-1 の ⅴ の ①）: `<obj>.<f>.append(<数>)`
 const CB_LIST_PUSH_NUM_AT: usize = 134;
+/// 写さずに回った数のリストの `for`（object_memory_plan.md 3-3 の ⅱ）がイテレータの置き場に置く値。本当のイテレータのハンドル
+/// （-2 以下）とも、作れなかったときの `TL_NONE`（0）とも違う。
+const VIEW_ITER: i64 = -1;
 /// `<obj>.<f>.append(<値>)`
 const CB_LIST_PUSH_AT: usize = 135;
 /// `for x in <obj>.<f>`（数の並び）の入口
@@ -1078,6 +1081,9 @@ struct GenCtx<'a> {
     /// 囲んでいる `for` のイテレータの alloca（外側から順）。ループを飛び出す `return` / `block_return` が、出ていく
     /// いちばん外のイテレータから先を捨てる（`CB_ITER_DROP`・11-1・D-12）
     iter_scopes: Vec<String>,
+    /// 数のリストを写さずに直接回る（`@_ar_list_view_num`・object_memory_plan.md 3-3 の ⅱ）ことがある `for` のイテレータの alloca。
+    /// 直接回ったときは [`VIEW_ITER`] を置くので、捨てる所はそれを見て `CB_ITER_DROP` を呼ばない
+    view_iters: HashSet<String>,
 
     // Module function metadata
     module_fns: &'a HashSet<String>,

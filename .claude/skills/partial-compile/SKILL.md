@@ -803,6 +803,12 @@ variants hold a `NumVec<T>` (`repr(C)` ptr / len / cap; capacity-changing operat
 (now 3). ⅰ: `x.f.append(<num>)` on a list slot calls the internal `@_ar_list_push_num(slot, bits, tag, %_pfv)` (emitted once
 per module by `coll_helpers`): non-null slot, mgmt word `< BUSY_MIN`, tag equal to the value's kind, `len < cap` and no
 pending error → store and bump `len`; otherwise field 134 `list_push_num_at` as before (growth, `Val` stores, shared lists).
+ⅱ: a `for e in x.f` over such a slot whose body is inert (`GenCtx::inert_num_body`: only assignments / `+=` `-=` `*=` to
+numeric locals, `if` on numeric comparisons with `and` / `or`, `break` / `continue` / `pass`; values are numeric literals,
+locals and `+ - *` / negation — no call, attribute, subscript, declaration, nested loop or `return`) reads the list in place:
+`emit_num_for_view_at` calls `@_ar_list_view_num(slot, tag, out, %_pfv)` (same checks minus capacity; writes data ptr / len
+into the run's `out`) and only on failure field 136 `iter_begin_num_at`; the iterator alloca holds `VIEW_ITER` (-1) on the
+view path and `emit_iter_drop` skips `CB_ITER_DROP` for it (`GenCtx::view_iters`, cleared per function).
 
 ### Short-circuit Operators
 

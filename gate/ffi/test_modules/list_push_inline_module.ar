@@ -3,6 +3,8 @@
 # 欄を持つクラスの `list[float]` / `list[int]` の欄への `x.f.append(<数>)` を、生成コードが容量の内ならコールバックを呼ばずに書く形。
 # 容量を超える追加（伸ばすのはコールバック）・空のリストから伸ばす・
 # 非同期タスクへ `mut` で渡して共有中になったリスト（共有中はコールバック）・途中で誤りが出る呼び出しの値でも、VM と同じ値・同じ誤りになること。
+# 3-3 の ⅱ: 本体が数のローカル変数しか書かない `for e in self.xs` は、リストを写さずに直接回る（`if` / `break` / `continue` を含む形・
+# 本体が同じリストへ足す形は今までどおり写して回る・本体の `int` の演算が OverflowError を出す形）。
 
 class Series:
     mut xs: list[float]
@@ -33,6 +35,36 @@ class Series:
         mut s = 0
         for k in self.ns:
             s += k
+        return s
+
+    fn first_over(let self, let lim: float) -> float:
+        mut found = -1.0
+        for e in self.xs:
+            if e > lim:
+                found = e
+                break
+            else:
+                continue
+        return found
+
+    fn count_between(let self, let lo: int, let hi: int) -> int:
+        mut n = 0
+        for k in self.ns:
+            if k >= lo and k < hi:
+                n += 1
+        return n
+
+    fn grow_while_summing(mut self) -> float:
+        mut s = 0.0
+        for e in self.xs:
+            s += e
+            self.xs.append(e)
+        return s
+
+    fn int_square_sum(let self) -> int:
+        mut s = 0
+        for k in self.ns:
+            s += k * k
         return s
 
 fn fill_param(mut s: Series, let k: int) -> None:

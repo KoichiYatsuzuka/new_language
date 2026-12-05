@@ -704,6 +704,14 @@ impl<'a> GenCtx<'a> {
         self.emit_run_begin(CB_ITER_BEGIN_NUM_AT, &[format!("ptr {a}"), format!("i64 {ih}"), format!("i32 {}", kind_of(t))])
     }
 
+    /// [`Self::emit_num_for_begin_at`] の、本体が何も動かさない（`GenCtx::inert_num_body`）ループの版（object_memory_plan.md 3-3 の ⅱ）:
+    /// 欄のリストが書けて（借用・共有中の印が無い）札が `t` の数の並びなら、その領域の番地と長さをそのまま使い（写さない・イテレータを
+    /// 作らず [`super::VIEW_ITER`] を置く）、ほかは `CB_ITER_BEGIN_NUM_AT`。本体がリストに触れないので、入ったときの要素を回る意味は同じ。
+    pub(super) fn emit_num_for_view_at(&mut self, a: &str, ih: &str, t: Ty) -> NumForLoop {
+        let args = [format!("ptr {a}"), format!("i64 {ih}"), format!("i32 {}", kind_of(t))];
+        self.emit_run_begin_with(CB_ITER_BEGIN_NUM_AT, &args, Some((a, t == Ty::Float)))
+    }
+
     /// `for k, v in d.items()` の入口（`CB_ITER_BEGIN_ITEMS`・speed_plan.md 2-20）。種類はキー・値の型区分。
     pub(super) fn emit_items_begin(&mut self, dh: &str, kinds: [Ty; 2]) -> NumForLoop {
         let code = |t: Ty| match t {
@@ -716,6 +724,11 @@ impl<'a> GenCtx<'a> {
 
     /// 並び（番地と個数）を返す入口のコールバックを呼び、置き場を作る。
     fn emit_run_begin(&mut self, cb: usize, args: &[String]) -> NumForLoop {
+        self.emit_run_begin_with(cb, args, None)
+    }
+
+    /// [`Self::emit_run_begin`] の本体。`view` が `Some((欄の番地, float か))` なら、先に `@_ar_list_view_num` で写さずに回れるかを見る。
+    fn emit_run_begin_with(&mut self, cb: usize, args: &[String], view: Option<(&str, bool)>) -> NumForLoop {
         let n = self.reg;
         self.reg += 1;
         let out = format!("%_nrunout{n}");
@@ -731,7 +744,27 @@ impl<'a> GenCtx<'a> {
         self.ea(&format!("{} = alloca i64, align 8", fl.len_al));
         self.ea(&format!("{} = alloca i64, align 8", fl.idx_al));
         let args: Vec<String> = args.iter().cloned().chain([format!("ptr {out}")]).collect();
-        let iter_h = self.call_cb(cb, &args);
+        let iter_h = match view {
+            None => self.call_cb(cb, &args),
+            Some((slot, float_kind)) => {
+                let tag = if float_kind { crate::interpreter::value::LIST_TAG_F64 } else { crate::interpreter::value::LIST_TAG_I64 };
+                let pf = self.pending_flag_ptr();
+                let ok = self.fresh_reg();
+                self.ec(&format!("{ok} = call i1 @_ar_list_view_num(ptr {slot}, i64 {tag}, ptr {out}, ptr {pf})"));
+                let (b_slow, b_join) = (self.fresh_blk(), self.fresh_blk());
+                let b_view = self.cur_blk.clone();
+                self.br_cond(&ok, &b_join, &b_slow);
+                self.start_block(&b_slow);
+                let h = self.call_cb(cb, &args);
+                let slow_end = self.cur_blk.clone();
+                self.br(&b_join);
+                self.start_block(&b_join);
+                let r = self.fresh_reg();
+                self.ec(&format!("{r} = phi i64 [ {}, %{b_view} ], [ {h}, %{slow_end} ]", super::VIEW_ITER));
+                self.view_iters.insert(fl.iter_al.clone());
+                r
+            }
+        };
         self.ec(&format!("store i64 {iter_h}, ptr {}", fl.iter_al));
         let p = self.fresh_reg();
         self.ec(&format!("{p} = load ptr, ptr {out}"));
