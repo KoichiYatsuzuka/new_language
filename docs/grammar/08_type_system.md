@@ -1,32 +1,48 @@
 # 型システムと静的型検査
 
+Arrow は**実行の前に**プログラム全体の型を検査し、誤りが 1 件でもあれば実行しません。誤りは途中で止めずに全部集め、
+表にしてまとめて出します（処理の流れは [00_overview.md](00_overview.md)）。
+
 ---
 
-## 型アノテーションの書き方
-
-型アノテーションは変数宣言・関数パラメータ・戻り値の後に `: Type` の形で付けます。
+## 型注釈の書き方
 
 ```ar
 let x: int = 42
 mut name: str = "Alice"
-fn add(let a: int, let b: int) -> int: ...
+fn add(a: int, b: int) -> int:
+    return a + b
 ```
 
-型アノテーションはオプションですが、関数の戻り値型・パラメータ型がない場合は  
-静的型エラーが報告されます。
+- **関数の仮引数と戻り値には型注釈が必須**です（`MissingParamTypeAnn` / `MissingReturnTypeAnn`）。
+- 変数の注釈は省けます（右辺から推論する・[型推論](#型推論)）。書けば右辺と照らします（`VarTypeMismatch`）。
+- `int` は `float` に自動では変わりません。`let z: float = 3`・`float` の仮引数への `3`・`list[float]` の `[1, 2]` は静的な誤りです。
+  `3.0` と書くか、`float(n)` で変えます。
+- **容器の注釈には要素の型が要ります**: `list[int]` / `dict[str, int]` / `tuple[int, str]`。素の `list` / `dict` / `set` /
+  `tuple` は注釈に書けません（`BareContainerAnnotation`）。要素の型を問わないときは `list[Any]` と明示します。
+  型テストの位置（`x is list` / `x mustbe list` / `case list:`）では素の名前を書けます（「リストかどうか」を問う）。
+- 存在しない型の名前は `UnknownTypeName`、型引数を取らない型に `[...]` を付けると `TypeTakesNoTypeArgs` です（`str[int]`）。
+- import したモジュールの型は、モジュールの名前で呼びます（`import tags as t` → `let x: t.Tag`）。import していないモジュールの型は
+  書けません（`UnimportedModuleType`・[09_imports.md](09_imports.md)）。
 
 ---
 
-## プリミティブ型
+## 基本型
 
-| 型名 | 対応する `Value` | 説明 |
-|---|---|---|
-| `int` | `Value::Int(i64)` | 64 ビット符号付き整数 |
-| `float` | `Value::Float(f64)` | 64 ビット浮動小数点 |
-| `str` | `Value::Str(String)` | Unicode 文字列 |
-| `bytes` | `Value::Bytes(Rc<[u8]>)` | 不変のバイト列（`bytes(..)` / `s.encode()`）。添字は `int`、スライス・`+`（bytes どうし）・`*` は `bytes`、反復は `int`、`x in b` は `int` か `bytes`。`str` とは混ぜられない（タスク 3-1・下の「`bytes`」） |
-| `bool` | `Value::Bool(bool)` | 真偽値 (`True` / `False`) |
-| `None` | `Value::None` | 値なし |
+| 型 | 説明 |
+|---|---|
+| `int` | 64 ビット符号付き整数。結果が収まらない演算（`+` / `-` / `*` / `**` / `<<` / 単項 `-` / `abs()` など）は `OverflowError`（黙って折り返さない） |
+| `float` | 64 ビット浮動小数点 |
+| `bool` | `True` / `False` |
+| `str` | Unicode 文字列 |
+| `bytes` | 不変のバイト列（下の節） |
+| `None` | 値なし |
+| `uint` | 符号なし整数（`id(x).value` など） |
+| `complex` | 複素数（`complex(1, 2)`） |
+| `int8` … `int64` / `uint8` … `uint64` / `float32` / `float64` | C の幅つきの型。外部の関数（C / C++）とのやり取りと `Ptr[T]` の要素に使う（[09_imports.md](09_imports.md) の C / C++ の節） |
+
+- `int ** int` の静的な型は、指数が負でない整数のリテラルのとき（`b ** 2`）だけ `int` です。それ以外は `Union[int, float]` で
+  （`2 ** -1` は `0.5`）、`int` の変数へ入れるには `is int` で絞り込むか明示的に変換します。
 
 ### `bytes` — バイト列
 
@@ -38,40 +54,36 @@ let b: bytes = "日本語".encode("shift_jis")   # str → bytes
 let s: str = b.decode("cp932")                 # bytes → str
 let raw = bytes([104, 105, 255])               # 0〜255 の int のリストから
 print(raw)                                     # b'hi\xff'
-let lit = b"hi\xff"                            # バイト列のリテラル（`raw` と同じ値・known_bugs.md の #18）
+let lit = b"hi\xff"                            # バイト列のリテラル（`raw` と同じ値）
 print(len(raw), raw[0], raw[0:2])              # 3 104 b'hi'
 for x in raw:                                  # 各要素は 0〜255 の int
     print(x)
 ```
 
-- `len` / 添字（`int`）/ スライス（`bytes`）/ 反復（`int`）/ `==` と順序比較 / `+`（連結）/ `in`（部分列、または 0〜255 の
-  `int`）。`dict` のキー・`set` の要素にもなる
+- `len` / 添字（`int`）/ スライス（`bytes`）/ 反復（`int`）/ `==` と順序比較 / `+`（連結）/ `*` / `in`（部分列、または 0〜255 の
+  `int`）。`dict` のキー・`set` の要素にもなる。`str` とは混ぜられない
 - 文字コード: `utf-8`（既定）・`utf-16-le` / `utf-16-be`・`ascii`・`latin-1`・`shift_jis`（`cp932`）・その他の WHATWG の名前
   （`euc-jp` / `gbk` / `big5` …）。変換できないバイト列・文字は `UnicodeDecodeError` / `UnicodeEncodeError`
   （`ValueError` の派生）。置き換え文字（U+FFFD・`?`）にするのは `errors="replace"` と書いたときだけ
-- `bytes(n)` は n バイトのゼロ（C の出力バッファを用意するのに使う）。`bytes(str)` は `TypeError`（`s.encode(..)` を使う）。
-  リテラルの構文（`b"..."`）はまだありません
-- ⚠ 以前の `str.encode()` は文字コードを無視して `list[int]` を返していました
+- `bytes(n)` は n バイトのゼロ（C の出力バッファを用意するのに使う）。`bytes(str)` は `TypeError`（`s.encode(..)` を使う）
 
 ---
 
 ## コレクション型
 
-| 型名 | 対応する `Value` | 説明 |
-|---|---|---|
-| `list` | `Value::List(...)` | 要素型未知のリスト |
-| `list[T]` | `Value::List(...)` | 要素型既知のリスト |
-| `fixed_list` | `Value::FrozenList` | 不変固定長リスト (freeze 後) |
-| `fixed_list[T]` | `Value::FrozenList` | 型付き不変固定長リスト |
-| `list_like` | `list` または `fixed_list` | 両方を受け入れる抽象型 |
-| `list_like[T]` | — | 型付き抽象リスト |
-| `dict` | `Value::Dict(...)` | キー型・値型未知の辞書 |
-| `dict[K, V]` | `Value::Dict(...)` | 型付き辞書 |
-| `set` | `Value::Set(...)` | 要素型未知のセット |
-| `set[T]` | `Value::Set(...)` | 型付きセット |
-| `frozenset[T]` | `Value::FrozenSet(...)` | 不変でハッシュできる集合（`frozenset(xs)` で作る）。`set[T]` とは互いに代入できない。演算子の結果は左の種類、`==` と包含の比較（`<=`）は set とも書ける |
-| `tuple[T1, T2, ...]` | `Value::Tuple(...)` | 固定長異種タプル |
-| `py_list[T]` / `py_dict[K, V]` / `py_set[T]` | `Value::PyObject`（CPython の list / dict / set） | Python とのやり取り用（pandas_import_plan.md の D-12）。操作は Python の意味で、Arrow の `list` などとは互いに代入できない。`=>` で相互に写す（`xs => py_list[int]`・`pl => list[int]`・キャスト先の型の深さまで写して要素を照合する）。要素に Arrow の list などは置けない。Python の物なので `mut` で受ける。詳しくは [09_imports.md](09_imports.md) の Python の節 |
+| 型 | 説明 |
+|---|---|
+| `list[T]` | リスト |
+| `dict[K, V]` | 辞書 |
+| `set[T]` | 集合 |
+| `frozenset[T]` | 不変でハッシュできる集合（`frozenset(xs)` で作る）。`set[T]` とは互いに代入できない。演算子の結果は左の種類、`==` と包含の比較（`<=`）は set とも書ける |
+| `tuple[T1, T2, ...]` | 固定長で要素ごとに型を持つ組 |
+| `fixed_list[T]` | 数値（`int` / `float`）のフィールドだけを持つクラスのインスタンスを、平らなメモリに並べた不変のリスト。`xs => fixed_list[C]` で作る（それ以外の要素は `CastError`）。ネイティブコンパイルしたコードから速く読むためのもの |
+| `list_like[T]` | `list[T]` と `fixed_list[T]` の両方を受ける型 |
+| `py_list[T]` / `py_dict[K, V]` / `py_set[T]` | CPython の list / dict / set（Python とのやり取り用）。操作は Python の意味で、Arrow の `list` などとは互いに代入できない。`=>` で相互に写す（`xs => py_list[int]`・`pl => list[int]`）。要素に Arrow の list などは置けない（`ArrowCollectionInPython`）。Python の物なので `mut` で受ける。詳しくは [09_imports.md](09_imports.md) の Python の節 |
+
+- 空のコレクションは `let xs: list[int] = []` のように注釈で型を付けます（`dict[str, int]()` でも空の辞書を作れます）。
+- ⚠ 注釈の無い `let xs = []` は今は誤りにならず、要素の型が決まりません（`mut ys = []` に `1` と `"a"` を入れても通ります）。
 
 ---
 
@@ -98,12 +110,12 @@ fn as_ints(let p: Ptr[void]) -> list[int]:
 ```
 
 - **`T`** は C の幅つきの型（`int8` … `int64`・`uint8` … `uint64`・`float32`・`float64`）・構造体・`void`。
-  Arrow の `int` / `float` は幅を持たないので書けません（`Ptr[int]` は静的エラー）。要素型を書かない `Ptr` も注釈には
-  書けません（`x is Ptr` のような型テストでは書けます）
+  Arrow の `int` / `float` は幅を持たないので書けません（`Ptr[int]` は静的エラー `PtrElemNotCType`）。要素型を書かない `Ptr` も
+  注釈には書けません（`x is Ptr` のような型テストでは書けます）
 - **できること**: `==`（同じ `Ptr` のコピーどうしだけが等しい）・外部の関数へ渡し返す・`p.release()`・
   `p.to_list() -> list[T]`・`p.to_bytes() -> bytes`（要素が `int8` / `uint8` / `uint16` のときだけ）。展開した値はコピーで、
   元のポインタとはつながりません
-- **できないこと**: アドレスの取得・加算、整数からの生成、中身の書き込み（静的エラー）
+- **できないこと**: アドレスの取得・加算、整数からの生成、中身の書き込み（静的エラー `PtrMethodUnavailable` など）
 - **変換**: どの `Ptr[T]` も `Ptr[void]` として渡せます。逆は `p mustbe Ptr[T]` で、作られたときの要素型と一致するときだけ
   成功します。要素型の分かっている `Ptr` どうし（`Ptr[int32]` と `Ptr[int64]`、`Ptr[Db]` と `Ptr[File]`）は別の型です
 - **解放**: 所有しているメモリは、最後の参照がなくなったとき（または `p.release()`）に 1 回だけ解放されます。コピーは同じ
@@ -114,41 +126,51 @@ fn as_ints(let p: Ptr[void]) -> list[int]:
 
 ## 特殊型
 
-### `Any` — 動的型エスケープ
+### `Any` — 何でも入る型
 
 ```ar
 let val: Any = get_unknown()
 # val.attr     → 静的型エラー OperationOnAny
 # val + 1      → 静的型エラー OperationOnAny
 if val is int:
-    let n = val   # ここでは int として扱える
+    let n = val + 1   # ここでは int として扱える
 ```
 
-`Any` 型の値に対して属性アクセス・演算子を適用すると  
-静的型エラー `OperationOnAny` が報告されます。  
-`is` 型ガードで具体型に絞り込んでから使用してください。
+`Any` の値には、属性の読み出しも演算もできません（`OperationOnAny`）。Python と違い「何でもできる型」ではなく
+「何も分からない型」です。`is` で絞り込むか `mustbe` で確かめてから使います。
+
+`object` は注釈では `Any` と同じに読みます（`object()` を呼ぶことはできません・`ObjectCallInArrow`）。
 
 ### `Union[T1, T2, ...]` — 合併型
 
 ```ar
-fn parse(let s: str) -> Union[int, None]:
-    ...
-
 let result: Union[int, str] = get_value()
 if result is int:
     let n: int = result   # int として扱える
 ```
 
-Union 型の変数に対して演算子を適用すると  
-静的型エラー `OperationOnUnion` が報告されます。
+- Union の値にはそのまま演算・属性の読み出しができません（`OperationOnUnion`）。型ガードで絞り込みます。
+- Union の値は、**どの構成型も受かる**型へ渡せます（引数・変数・戻り値）。`Option[int]` は `Union[int, str, None]` へ
+  渡せますが、`Union[int, str]` は `Option[int]` へ渡せません（`str` が来うる）。構成型の順序は問いません。
 
-Union の値は、**どの構成型も受かる**型へ渡せます（引数・変数・戻り値）。`Option[int]` は `Union[int, str, None]` へ
-渡せますが、`Union[int, str]` は `Option[int]` へ渡せません（`str` が来うる。先に `is int` / `mustbe int` で絞る）。
-構成型の順序は問いません。
+### `Option[T]` — 値が無いかもしれない型
+
+`Option[T]` は `Union[T, None]` と同じです。`is not None` で絞り込んで使います。
+
+```ar
+fn find_user(id: int) -> Option[User]:
+    ...
+
+let user = find_user(42)
+if user is not None:
+    user.greet()   # user は User 型として扱える
+```
+
+⚠ Python の `Optional[T]` は書けません（`TypeTakesNoTypeArgs`）。`Option[T]` と書きます。
 
 ### `Intersection[T1, T2, ...]` — 交差型
 
-`Intersection[T1, T2, ...]` は、値が **すべての構成型を同時に満たす** ことを表す型です。  
+`Intersection[T1, T2, ...]` は、値が **すべての構成型を同時に満たす** ことを表す型です。
 `Union` が「どれか一つ」であるのに対し、`Intersection` は「すべて」の型制約を要求します。
 
 ```ar
@@ -173,244 +195,142 @@ let duck = Duck("Donald")
 show_abilities(duck)   # Duck は Flyable と Swimmable を両方継承するので OK
 ```
 
-**ポイント**:
-- 構成型にはクラス名・trait 名・protocol 名を混在して指定できます（2 つ以上必須）
-- 変数の型が `Intersection[...]` であれば、すべての構成型のメンバーに**ダウンキャストなし**でアクセスできます
-- `Union` 型のメンバーアクセスは静的型エラーになりますが、`Intersection` はなりません
-- 関数パラメータを `Intersection[...]` で型付けすると、渡す引数はすべての構成型を継承/適合している必要があります
-
-#### 型ガードと `Intersection`
-
-```ar
-let animal: Intersection[Flyable, Swimmable] = duck
-
-# is C でガードして C 型に絞り込める（C がすべての構成型を満たす場合のみ有効）
-if animal is Duck:
-    print(animal.fly())
-```
-
-`is C` のガード型 `C` がいずれかの構成型を満たさない場合、静的型エラー `IntersectionGuardTypeFails` が報告されます。
-
-```ar
-class Bird(Flyable, Runnable):   # Swimmable を実装していない
-    ...
-
-let x: Intersection[Flyable, Swimmable] = ...
-if x is Bird:    # StaticTypeError: Bird は Swimmable を満たさない
-    ...
-```
-
-`is not` を `Intersection` 型に適用した場合は `Union`/`Option` 型と同様に  
-静的型エラー `IsNotOnNonUnion` が報告されます。
-
-#### 部分コンパイル対象外
-
-`Intersection[...]` 型を含む関数（パラメータ・戻り値いずれか）は  
-`--compile` によるネイティブコンパイルの対象外となり、警告 `IntersectionSkippedCompile` が出力されます。
-
-#### メンバー衝突の検査
-
-交差型の構成型間で同名メンバーが存在する場合、静的型検査器が衝突を検出します。
-
-| 状況 | 結果 |
-|---|---|
-| 名前・型・アクセス修飾子がすべて同一 | 警告 `IntersectionMemberDuplicate` |
-| 名前は同じだが型やシグネチャが異なる（互換性なし） | エラー `IntersectionMemberConflict` |
-
----
-
-### `Option[T]` — オプション型
-
-`Option[T]` は `Union[T, None]` の糖衣構文です。
-
-```ar
-fn find_user(let id: int) -> Option[User]:
-    ...
-
-let user = find_user(42)
-if user is not None:
-    user.greet()   # user は User 型として扱える
-```
+- 構成型にはクラス名・trait 名・protocol 名を混ぜて書けます（2 つ以上）。
+- すべての構成型のメンバーに、絞り込まずにアクセスできます。
+- 引数に渡す値は、すべての構成型を実装（protocol なら適合）していなければなりません。
+- `is C` で絞り込めるのは、`C` がすべての構成型を満たすときだけです（満たさなければ `IntersectionGuardTypeFails`）。
+  `is not` は使えません（`IsNotOnNonUnion`）。
+- 構成型どうしに同じ名前のメンバーがあるとき、名前・型・アクセスがすべて同じなら警告 `IntersectionMemberDuplicate`、
+  型やシグネチャが違えば誤り `IntersectionMemberConflict` です。
+- `Intersection` を仮引数・戻り値に含む関数は、`--compile` のネイティブコンパイルの対象外です（警告 `IntersectionSkippedCompile`）。
 
 ### `Result[T, E]` — 結果型
 
-`Result[T, E]` は成功値 `Ok(T)` または失敗値 `Err(E)` を表す特殊な合併型です。  
-エラーを例外ではなく戻り値として扱うパターンに使用します。
-
-**コンストラクタ**
-
-| 式 | 説明 |
-|---|---|
-| `Ok(value)` | 成功値を持つ Result を生成（`value` は型 `T`） |
-| `Err(error)` | 失敗値を持つ Result を生成（`error` は型 `E`） |
-
-**型ガードによる絞り込み**
-
-| 条件式 | ブロック内の変数型 |
-|---|---|
-| `if result.is_OK():` | `result` が `T`（Ok の内部値）に絞り込まれる |
-| `if result.is_ERR():` | `result` が `E`（Err の内部値）に絞り込まれる |
+`Result[T, E]` は成功値 `Ok(T)` または失敗値 `Err(E)` を表す型です。例外ではなく戻り値で失敗を返すときに使います。
 
 ```ar
 fn divide(a: int, b: int) -> Result[int, str]:
     if b == 0:
         return Err("division by zero")
-    return Ok(a / b)
+    return Ok(a // b)
 
-let r1: Result[int, str] = divide(10, 2)
-let r2: Result[int, str] = divide(10, 0)
-
-if r1.is_OK():
-    print("成功:", r1)   # r1 は int として扱える
-
-if r2.is_ERR():
-    print("失敗:", r2)   # r2 は str として扱える
+let r = divide(10, 0)
+if r.is_ERR():
+    print("失敗:", r)       # 失敗: Err(division by zero)
 ```
 
-**制約**
+- `r.is_OK()` / `r.is_ERR()`（引数なし）で成否を確かめます。ガード無しで演算・属性の読み出しをすると `OperationOnUnion` です。
+- `T` と `E` は異なる型でなければなりません（`ResultSameTypes`）。
+- ⚠ 型検査は `if r.is_OK():` の中で `r` を `T` として扱いますが、実行時の値は `Ok(..)` のままで、中身を取り出す手段もありません。
+  分岐の中で `r` を `T` として演算すると実行時の `TypeError` です（[open_bugs.md](../../implementation_plans/open_bugs.md) の #31）。
+- ⚠ `Ok(..)` / `Err(..)` の中身の型は宣言と照らされません（`-> Result[int, str]` が `Ok("s")` を返しても通る・open_bugs.md の #44）。
 
-- `T` と `E` は**異なる型**でなければなりません。同じ型を指定すると静的型エラー `ResultSameTypes` が報告されます。
-- ガード節なしで `Result` 型の変数に演算子・属性アクセスを適用すると `OperationOnUnion` が報告されます。
-- `is_OK()` / `is_ERR()` は引数なしで呼び出します。
+### `type[T]` — クラスそのもの
 
 ```ar
-# エラー例: Ok 型と Err 型が同じ
-let bad: Result[int, int] = Ok(1)   # StaticTypeError: ResultSameTypes
+fn create(cls: type[MyClass]) -> MyClass:
+    return cls(1)
 ```
 
-### `type[T]` — 型値型
-
-```ar
-fn create(let cls: type[MyClass]) -> MyClass:
-    return cls()
-```
-
-クラス自体を引数として渡すときに使用します。
+クラスを値として受け渡すときの型です。
 
 ### `function` 型
 
-```ar
-fn apply(let f: function[let int]->int, let x: int) -> int:
-    return f(x)
-```
-
-詳細は [05_functions.md](05_functions.md) を参照。
+`function[let int]->int` などの関数の型です。書き方は [05_functions.md](05_functions.md) の「関数型の注釈」を見てください。
 
 ### `Self` 型
 
-クラス・trait メソッド内でのみ有効な自己参照型。  
-そのクラスのインスタンスを表します。
+クラス・trait の中でだけ使える、そのクラス自身を表す型です。`Self(..)` はそのクラスのコンストラクタです。
+`new_type` で作った型では、`Self` はその新しい型になります（[06_classes_traits.md](06_classes_traits.md)）。
 
 ```ar
 class Node:
+    mut value: int
     fn clone(self) -> Self:
         return Self(self.value)
 ```
 
+### protocol と組み込みの protocol
+
+`protocol` は、メンバーの形だけで満たす型（構造的部分型）です。`Iterable[T]` / `Sequence[T]` / `Mapping[K, V]` / `Sized` /
+`SupportsIndex` などの組み込みの protocol もあり、組み込みの値も満たします（`list[int]` は `Sequence[int]`）。
+詳しくは [06_classes_traits.md](06_classes_traits.md) の「protocol 定義」と「組み込みの protocol」。
+
 ---
 
-## `mustbe` — 動的型アサーション
+## `mustbe` — 実行時の型の確かめ
 
-`mustbe` は式の実行時型を検査し、型が一致しなければ `TypeError` を raise します。  
-静的型検査では右辺の型情報を完全に保持するため、以降のコード解析もその型として扱われます。
+`式 mustbe 型` は、式の値がその型かを**実行時に**確かめ、合えば値をそのまま返します。合わなければ `TypeError` です。
+静的な型は右辺の型になるので、以降はその型として検査されます。
 
 ```ar
 let x: Any = compute()
-let n = x mustbe int     # 実行時に int か確認; 静的型: int
-let doubled = n * 2      # n は int なので OK
+let n = x mustbe int     # 実行時に int か確かめる。静的な型は int
+let doubled = n * 2
+
+let s: Any = "hello"
+let m = s mustbe int     # TypeError: mustbe assertion failed at ..: expected `int`, got `str`
 ```
 
-### 構文
+**実行時に確かめる範囲**
 
-```
-expr mustbe TypeExpr
-```
-
-- `TypeExpr` には `int`, `str`, `list[int]`, `function[T]->R`, `MyClass`, `MyProtocol` など、  
-  `Undefined` 以外のすべての型を記述できます。
-- `mustbe` は**式**として評価され、右辺の値をそのまま返します（型が一致した場合）。
-
-### 実行時の検査対象
-
-| `TypeExpr` | 実行時チェック |
+| 型 | 確かめること |
 |---|---|
-| プリミティブ型 (`int`, `float`, `str`, `bool`, `None`) | 値の型が一致するか |
-| コレクション型 (`list[T]`, `dict[K,V]`, `set[T]`, `tuple[...]`) | **外側のコンテナ型のみ**（要素型は非検査） |
-| `function` | 呼び出し可能か（Arrow 関数・`__call__` を持つクラスインスタンス） |
-| `function[T]->R` | 呼び出し可能かのみ（シグネチャは非検査） |
-| クラス名 | インスタンスのクラス名または継承 trait が一致するか |
-| `protocol` 名 | プロトコルが要求する全メンバーが存在するか |
-
-### 静的型の保持
+| 基本型（`int` / `float` / `str` / `bool` / `None`） | 値の型 |
+| コレクション（`list[T]` / `dict[K, V]` / `set[T]` / `tuple[..]`） | **外側の種類だけ**（要素の型は見ない・警告 `MustBeElemTypeUnchecked`） |
+| `function` / `function[..]->R` | 呼べるかだけ（シグネチャは見ない・警告 `MustBeFunctionSignatureUnchecked`） |
+| クラス名 | そのクラス（か、その trait を実装したクラス）のインスタンスか |
+| protocol 名 | protocol が求めるメンバーがすべてあるか |
 
 ```ar
-let xs: Any = get_list()
-let typed_xs = xs mustbe list[int]   # 静的型: list[int]
-let elem = typed_xs[0]               # 静的型: int (添字型推論)
-```
+fn greet() -> int:
+    return 42
 
-```ar
-fn greet() -> int: return 42
 let f: Any = greet
-let g = f mustbe function[()->int]   # 静的型: ()->int
-let r = g()                          # 静的型: int
+let g = f mustbe function[]->int     # 静的な型: function[]->int（警告: シグネチャは確かめない）
+let r = g()                          # 静的な型: int
 ```
 
-`xs mustbe list` のように要素型を書かなければ、静的型は要素型の無い `list` です。要素型の無いコンテナは、同じ種類の
-要素型つきのもの（`[1, 2]` は `list[int]`）と `==` / `!=` で比べられます（要素が合うかは実行してみないと分からないので。
-`implementation_plans/ffi_value_exchange_plan.md` 7-1。以前は「決して真にならない」の静的エラーでした）。`set` と `list[int]`
-のように種類が違えば静的エラーです。
-
-### 警告
-
-要素型付きコレクション (`list[int]` 等) やシグネチャ付き `function` を `mustbe` に使用すると  
-静的型警告が発生します。型情報は静的解析に活用されますが、実行時チェックには反映されません。
-
-```ar
-let nums = vals mustbe list[int]
-# Warning: `mustbe 'list[int]'` only checks that the value is a `list` at runtime; element type is not verified
-```
-
-### 型が一致しない場合
-
-```ar
-let s = "hello"
-let n = s mustbe int
-# TypeError: mustbe assertion failed: expected `int`, got `str`
-```
+- `xs mustbe list` のように要素の型を書かなければ、静的な型は要素の型の無い `list` です。要素の型の無い容器は、同じ種類の
+  要素の型つきのもの（`[1, 2]` は `list[int]`）と `==` / `!=` で比べられます。`set` と `list[int]` のように種類が違えば静的エラーです。
+- 決して成功しない `mustbe`（`"s" mustbe int` のように型が分かっていて合わない）は静的な誤り `MustBeCanNeverSucceed` です。
 
 ---
 
-## 型ガードナロイング
+## 型ガードによる絞り込み
 
-### `is` による絞り込み
+条件が型ガードなら、その分岐の中で変数の型が絞り込まれます（制御構文の側の説明は [04_control_flow.md](04_control_flow.md)）。
+
+| 書き方 | 分岐の中の型 |
+|---|---|
+| `if x is T:` | `T` |
+| `if x is not None:` | `Option[T]` → `T` |
+| `if x is not T:`（`x` が `Union`） | `T` を除いた残りの型 |
+| `match x:` の `is T:` の腕 | `T` |
+| `let y = x mustbe T` | `y` が `T`（絞り込みではなく、確かめた値の束縛） |
 
 ```ar
 let x: Union[int, str] = get_value()
-
 if x is int:
-    # このブロック内で x は int 型
-    let doubled = x * 2
-```
+    let doubled = x * 2       # x は int
 
-### `is not` による絞り込み
-
-```ar
 let y: Option[str] = maybe_str()
-
 if y is not None:
-    # このブロック内で y は str 型 (None が除外される)
-    print(y.upper())
+    print(y.upper())          # y は str
 ```
 
-`is not` は `Union` / `Optional` 型にのみ適用できます。  
-非 Union 型に適用すると静的型エラー `IsNotOnNonUnion`。
+- 絞り込まれるのは**その分岐の中だけ**です。⚠ `else:` の中、`if x is None: return ..` の後ろ（早期 return）、`while x is not None:`
+  の本体では元の型のままです（open_bugs.md の #33）。
+- `is not` は `Union` / `Option` の値にだけ使えます（それ以外は `IsNotOnNonUnion`）。
+- 実行時の `is` は値の外側の種類しか見ないので、要素の型つきの型テスト（`x is list[int]`）は書けません（`GuardTypeNotTestable`）。
+  テンプレートの具体化（`x is Stack[int]`）は書けます。存在しない型の名前は `UnknownGuardType` です。
 
 ---
 
 ## 属性の型
 
-`obj.x` の型はメンバーの宣言型です。次の 2 つは宣言型そのものではなく、実行時に起きることに合わせた型で検査します。
+`obj.x` の型はメンバーの宣言型です。存在しないメンバーは静的な誤り `NoSuchMember` です（クラスのメンバーはクラス本体の宣言で
+決まるため）。次の 2 つは宣言型そのものではなく、実行時に起きることに合わせた型で検査します。
 
 ### 属性に入れた関数を呼ぶ（`obj.f(x)`）
 
@@ -420,7 +340,7 @@ if y is not None:
 |---|---|
 | `function[let int]->int` など引数の分かる関数型 | 引数の数・型を検査し、戻り値の型が呼び出しの型 |
 | `type[C]`（クラス変数に入ったクラス） | `C` のインスタンス |
-| 呼べない型（`int` など） | `'int' is not callable`（値を呼ぶのと同じ誤り） |
+| 呼べない型（`int` など） | `'int' is not callable`（値を呼ぶのと同じ誤り・`NotCallable`） |
 
 ### ディスクリプタ
 
@@ -457,112 +377,186 @@ T.f = 2.5                 # StaticTypeError: field 'f' of class 'T' is declared 
 
 - ⚠ インスタンスのフィールド（`mut f: D`）はディスクリプタとして扱いません（実行時も働かない）。
 - ⚠ 組み込みの `property` を置いたメンバーは `Any` です。
-- 実装: `TypeChecker::class_descriptor`（`type_check/infer/attr.rs`）。読みは `infer_attr`、呼び出しは `call_check.rs`、
-  代入は `stmt/check.rs` の `check_assign` が使う。
 
 ---
 
-## 静的型検査のタイミング
+## 静的な検査が走る時点
 
 ```
-パース完了
+構文解析（import 先も読む）
     ↓
-TypeChecker::check(&stmts)  ← ここで全 AST を走査
+展開（メタ関数・!装飾子・テンプレートの具体化）
     ↓
-StaticTypeError のリストを収集
+型検査 ← 展開した後のプログラム全体を見る。import したモジュールの誤りも、そのモジュールの位置で一緒に出す
     ↓
-1 件以上あれば全件表示して実行せずに終了
+誤りが 1 件でもあれば、全件を表にして出し、実行せずに終わる（exit 1）。警告は出して実行を続ける
 ```
 
-静的型エラーは **最初の 1 件で停止せず、全件収集** してから一括報告します。  
-これにより 1 回の実行で複数の型エラーを修正できます。
+- 型検査は展開の**後**に走るので、メタ関数が置いたコードやテンプレートの具体化も検査されます。
+- `AR_CHECK_ONLY=1` を立てると、型検査まで行って実行しません。
+- VS Code 拡張も同じ型検査を行います（CLI と同じ診断）。
 
 ---
 
-## 静的型エラーの種類
+## 静的な誤りの種類
 
-| エラー名 | 説明 |
+誤りの表の `Error Type` は `StaticTypeError` で、種類（下の名前）は環境変数 `AR_DIAG_OUT` の JSON の `kind` に出ます。
+
+### 宣言・代入・不変
+
+| 種類 | 誤り |
 |---|---|
-| `IncompatibleComparison` | 型が合わない比較演算 |
-| `AssignToImmutable` | 不変変数への代入 |
-| `AssignToImmutableField` | 不変フィールドへの代入 |
-| `AssignToConst` | `const` なメンバー（クラス・trait の `const`・enum のメンバー・モジュールの `const`）への代入。どの経路でも（`__init__` の中も） |
-| `ModifyConst` | `const` の中身（要素・フィールド・書き換えるメソッド）の書き換え。経路のどこに `const` があっても |
-| `VariableRedeclaration` | アクセス可能なスコープに既に存在する変数名の再宣言 |
-| `CallArgCountMismatch` | 引数の数が合わない |
-| `CallArgTypeMismatch` | 引数の型が合わない |
-| `MissingParamTypeAnn` | パラメータに型アノテーションなし |
-| `MissingReturnTypeAnn` | 戻り値型アノテーションなし |
-| `UnknownKeywordArg` | 存在しないキーワード引数 |
-| `NoMatchingOverload` | マッチするオーバーロードなし |
-| `OverloadNotDistinguishable` | 同じブロックの同名の `fn` が、実引数で見分けられない（ある実引数が 2 つの候補の両方に合う） |
-| `SelfTypeMismatch` | `self` パラメータの型が不一致 |
-| `OperationOnAny` | `Any` 型への演算 |
-| `OperationOnUnion` | `Union` 型への演算 |
-| `IsNotOnNonUnion` | 非 Union 型への `is not` |
-| `CallMutParamWithImmutableArg` | 不変変数を `mut` 引数に渡す |
-| `InvalidDecorator` | 不正なデコレータ |
-| `TupleUnpackMissingQualifier` | タプルアンパックに `let`/`mut` なし |
-| `TupleUnpackArityMismatch` | タプルアンパックの要素数不一致 |
-| `PrivateAccessError` | `private` メンバへのアクセス |
-| `ProtectedAccessError` | `protected` メンバへのアクセス |
-| `StaticMethodOnInstance` | インスタンス経由での `static` メソッド呼び出し |
-| `BlockReturnInLoopExpr` | `for`/`while` 式直下での `block_return` |
-| `InvalidRaiseType` | `raise` に非インスタンス型を渡す |
-| `FieldDefaultNotAllowed` | `mut`/`let` フィールドに初期値を設定 |
-| `DirectFreezeCall` | `__freeze__` の直接呼び出し |
-| `IntersectionMemberConflict` | 交差型の構成型間でメンバーが衝突 |
-| `IntersectionGuardTypeFails` | `is` ガード型が交差型の全構成型を満たさない |
+| `VariableRedeclaration` | 見えるスコープに既にある名前をもう一度宣言した |
+| `VarTypeMismatch` | 変数の注釈と右辺の型が合わない |
+| `AssignToImmutable` | `let` / `const` の変数への代入 |
+| `MutatingMethodOnImmutable` | `let` の値に書き換えるメソッドを呼んだ（`xs.append(..)`） |
+| `AssignToImmutableField` | `let` フィールドへの代入（`__init__` の外） |
+| `ModifyLetField` | `let` フィールドの中身の書き換え（`p.items.append(..)`・`p.a.x = ..`） |
+| `AssignToConst` | `const` なメンバー（クラス・trait の `const`・enum のメンバー・モジュールの `const`）への代入 |
+| `ModifyConst` | `const` の中身（要素・フィールド・書き換えるメソッド）の書き換え |
+| `FieldTypeMismatch` | フィールドの宣言型と代入する値の型が合わない |
+| `CompoundAssignResultMismatch` | 複合代入（`x += v`）の結果が `x` の型に入らない |
+| `TupleUnpackMissingQualifier` | 組の分解の宣言に `let` / `mut` が無い |
+| `TupleUnpackArityMismatch` | 組の分解の数が合わない |
+| `AssignUndefined` | `Undefined` を変数に入れた（条件・注釈・引数にだけ使える） |
+| `ImmutablePythonObject` | Python の物（CPython のオブジェクト）を `let` / `const` / `mut` でない仮引数で受けた |
+
+### 関数と呼び出し
+
+| 種類 | 誤り |
+|---|---|
+| `MissingParamTypeAnn` / `MissingReturnTypeAnn` | 仮引数・戻り値の型注釈が無い |
+| `ParamDefaultTypeMismatch` | 既定値の型が仮引数の型と合わない |
+| `ReturnTypeMismatch` | `return` の値が戻り値の型と合わない |
+| `CallArgCountMismatch` / `CallArgTypeMismatch` | 引数の個数・型が合わない |
+| `UnknownKeywordArg` | 存在しない名前つき引数 |
+| `CallMutParamWithImmutableArg` | `mut` の仮引数に `let` / `const` の変数を渡した |
+| `SpreadArgNotIterable` / `DictSpreadNotADict` | `*xs` に反復できない値、`**d`・辞書リテラルの `**` に辞書でない値 |
+| `NoMatchingOverload` / `NoOverloadForArgTypes` | オーバーロードのどれにも引数の個数・型が合わない |
+| `OverloadNotDistinguishable` | 同じブロックの同名の `fn` が実引数で見分けられない |
+| `TemplateMissingTypeArgs` | テンプレートを型引数なしで呼んだ |
+| `InvalidDecorator` | `@` デコレータの型が合わない |
+| `StaticMethodOnInstance` | `static fn` をインスタンスから呼んだ |
+| `SelfTypeMismatch` | `Self` 型の仮引数に別のクラス（・`new_type`）の値を渡した |
+| `NotCallable` | 呼べない値を呼んだ |
+| `YieldOutsideGenerator` | `gen` の本体の外で `yield` |
+
+### 演算・比較・添字
+
+| 種類 | 誤り |
+|---|---|
+| `IncompatibleBinOp` | 算術・ビット演算の型の組み合わせが合わない（`1 + "s"`） |
+| `IncompatibleUnaryOp` | 単項演算子の型が合わない（`-` は数、`~` は `int` だけ） |
+| `IncompatibleComparison` | 大小を比べられない型の比較（`str < int`） |
+| `CrossTypeEquality` | 決して等しくならない型どうしの `==` / `!=` / `in` |
+| `OperationOnAny` / `OperationOnUnion` | `Any` / `Union` の値をそのまま演算・属性の読み出しに使った |
+| `SubscriptTypeMismatch` | 添字・スライスの境界・添字への代入の値の型が合わない |
+| `NotSubscriptable` | 添字を使えない型への `obj[i]` |
+| `NotSized` | `len()` に大きさを持たない値 |
+| `NotIterable` | 反復できない値の `for` |
+| `NoSuchMember` | 存在しないメンバー |
+
+### 制御構文・型ガード・キャスト
+
+| 種類 | 誤り |
+|---|---|
+| `ConditionNotBool` | `if` / `while` の条件が `bool` でない |
+| `BlockReturnInLoopExpr` | `for` / `while` 式の本体の直下の `block_return` |
+| `BlockExprValueMismatch` | `block_return` / `loop_yield` / `yield` の値が宣言の型と合わない |
+| `CasePatternNeverMatches` | `match` の `case` が対象と決して等しくならない |
+| `IsNotOnNonUnion` | `Union` / `Option` でない値への `is not` |
+| `GuardTypeNotTestable` | 実行時に判定できない型の型テスト（`x is list[int]`） |
+| `UnknownGuardType` | 型テストの型の名前が存在しない |
+| `IntersectionGuardTypeFails` | 交差型の `is C` の `C` が構成型を満たさない |
+| `CastCanNeverSucceed` / `MustBeCanNeverSucceed` | 決して成功しない `=>` / `mustbe` |
+| `InvalidRaiseType` | `raise` に例外のインスタンスでないもの |
+| `ExceptNotError` / `ExceptOnErrorTrait` | `except` に例外クラスでないもの / `except Error`（`except Exception` と書く） |
+
+### クラス・trait・protocol・enum
+
+| 種類 | 誤り |
+|---|---|
+| `FieldDefaultNotAllowed` | `mut` / `let` フィールドに初期値を書いた（初期値を持てるのは `const` / `static mut`） |
+| `SelfReferentialField` | フィールドが値として自分のクラスを持つ（`Option[C]` / `list[C]` は書ける） |
+| `VirtualMethodInClass` | クラスに本体が `...` のメソッドを書いた（trait だけの機能） |
+| `TraitConformanceFailed` | 実装する trait のフィールドの型・メソッドのシグネチャと合わない |
+| `ProtocolConformanceFailed` | protocol を満たさない値を protocol の型へ渡した |
+| `ProtocolInstantiation` / `ProtocolInheritance` | protocol のインスタンスを作った / クラスが protocol を継承した |
+| `ProtocolTypeArgCount` | 総称の protocol の型引数の数が合わない |
+| `PrivateAccessError` / `ProtectedAccessError` | `private` / `protected` のメンバーに外からアクセスした |
+| `DirectFreezeCall` | `__freeze__` を直接呼んだ（`freeze` 文から呼ばれる） |
+| `BareClassMember` | メソッドの中でクラスのメンバーを裸の名前で読んだ（`self.x` / `C.K` と書く） |
 | `ResultSameTypes` | `Result[T, E]` の `T` と `E` が同じ型 |
+| `IntersectionMemberConflict` | 交差型の構成型どうしでメンバーの型・シグネチャがぶつかる |
+| `EnumVariantNotInt` | `enum` のメンバーの値が `int` でない |
+| `ObjectCallInArrow` | Arrow のソースで `object()` を呼んだ |
 
-### 型警告 (TypeWarning)
+### 名前・注釈・モジュール
 
-| 警告名 | 説明 |
+| 種類 | 誤り |
 |---|---|
-| `MustBeElemTypeUnchecked` | `mustbe list[T]` 等で要素型が実行時に検証されない |
-| `MustBeFunctionSignatureUnchecked` | `mustbe function[T]->R` 等でシグネチャが実行時に検証されない |
+| `UndefinedName` | 見えない名前・どこにも無い名前を読んだ |
+| `BareContainerAnnotation` | 注釈に素の容器型（`list` / `dict` …） |
+| `UnknownTypeName` | 注釈の型の名前が存在しない |
+| `TypeTakesNoTypeArgs` | 型引数を取らない型に `[...]`（`str[int]`・`Optional[int]`） |
+| `ModuleHasNoMember` / `CannotImportName` | モジュールに無い名前を読んだ / `from .. import` した |
+| `UnimportedModuleType` | import していないモジュールの型の名前 |
+
+### 外部言語・メタ関数
+
+| 種類 | 誤り |
+|---|---|
+| `FfiUnsupported` | 今の Arrow から正しく呼べない C / C++ の関数を使った |
+| `PtrElemNotCType` / `PtrMethodUnavailable` | `Ptr[T]` の `T` が C の型でない / `Ptr` でできない操作 |
+| `ArrowCollectionInPython` | `py_list` などの要素に Arrow の list などを書いた |
+| `ArrowCollectionToPython` | Arrow の list / dict / set をキャストせずに Python へ渡した |
+| `CodeEscapesMetafunction` | `Code` の値をメタ関数の外へ持ち出した |
+| `UnexpandedMemberDecorator` | クラス本体のメンバーに `!装飾子` が展開されずに残った |
+
+### 警告
+
+警告はプログラムを止めません（`Warning: ...` を出して実行を続ける）。
+
+| 種類 | 内容 |
+|---|---|
+| `MustBeElemTypeUnchecked` | `mustbe list[T]` などの要素の型は実行時に確かめない |
+| `MustBeFunctionSignatureUnchecked` | `mustbe function[..]->R` のシグネチャは実行時に確かめない |
+| `IntersectionMemberDuplicate` | 交差型の構成型どうしに、まったく同じメンバーがある |
+| `IntersectionSkippedCompile` / `ProtocolSkippedCompile` | 交差型・protocol の型を含む関数を、ネイティブコンパイルの対象から外した |
+| `ProtocolReturnType` | 戻り値の型に protocol を使った（推奨しない） |
+
+種類の一覧の正本は `src/type_check/errors.rs` の `TypeErrorKind` / `TypeWarningKind` です。種類ごとに、それを出す `gate/` のテストが
+あります（`scripts/gate_kinds.ps1` が確かめる）。
 
 ---
 
 ## 型推論
 
-型アノテーションが省略された場合、型検査器が式から型を推論します。
+注釈の無い変数は、右辺の式から型を推論します。
 
 ```ar
-let x = 42           # InferredType::Int
-let items = [1, 2]   # InferredType::ListOf(Int)
-let d = {"a": 1}     # InferredType::DictOf(Str, Int)
+let x = 42           # int
+let items = [1, 2]   # list[int]
+let d = {"a": 1}     # dict[str, int]
+let y = x * 1.5      # float
 ```
 
-型推論は完全ではありません。型が確定できない場合は `InferredType::Unresolved` になり、  
-その変数への操作の型検査はスキップされます。
+- 推論できない値（`Any` から来たものなど）は、検査を保守的に行います（誤りにしない側に倒す）。
+- メタ関数の `^x.type` も、この推論の結果を使います（[13_metafunctions.md](13_metafunctions.md)）。
 
----
+### 前方参照
 
-## 型チェックの仕組み
-
-### シグネチャ収集 (`collect_fn_sigs`)
-
-型検査の前にトップレベルの関数・クラスシグネチャを先行スキャンします。  
-これにより前方参照が可能になります。
+関数（`fn` / `gen`）とメソッドの**本体の中**からは、後ろで定義する最上位の名前（関数・クラス・変数）を読めます。
+最上位のコードからは読めません（関数は巻き上げられない）。
 
 ```ar
-# foo が bar より先に定義されていなくても、bar を呼び出せる
 fn foo() -> int:
-    return bar()
+    return bar()        # OK: bar は後ろで定義するが、foo の本体の中なので読める
 
 fn bar() -> int:
     return 42
-```
 
-### スコープスタック
-
-型検査器も実行時と同様のスコープスタックを持ちます。  
-変数の型情報と可変フラグ (`VarInfo`) をスコープに格納します。
-
-```rust
-struct VarInfo {
-    ty:      InferredType,
-    mutable: bool,
-}
+print(baz())            # 静的な誤り: name 'baz' is not defined（最上位のコード）
+fn baz() -> int:
+    return 1
 ```
