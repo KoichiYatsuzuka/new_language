@@ -390,6 +390,8 @@ impl<'a> GenCtx<'a> {
         self.blk_mode = true;
         self.blk_failed = false;
         self.blk_self = None;
+        self.blk_self_mut = false;
+        self.blk_cur_reqs.clear();
         // 平たくした仮引数と番地で受けた `self` は値として表せない（使ったら `fast_failed`・`_fast` と同じ仕組み）
         self.fast_mode = true;
         self.fast_failed = false;
@@ -398,9 +400,10 @@ impl<'a> GenCtx<'a> {
         let mut sig_parts: Vec<String> = Vec::new();
         for (i, (p, op)) in params.iter().zip(&sig.params).enumerate() {
             match op {
-                BlkOp::Ptr(_) => {
+                BlkOp::Ptr(_) | BlkOp::Ref(_) => {
                     sig_parts.push("ptr %_bp_self".to_string());
                     self.blk_self = Some("%_bp_self".to_string());
+                    self.blk_self_mut = matches!(op, BlkOp::Ptr(_));
                     self.fast_flattened.insert(p.name.clone());
                 }
                 BlkOp::Flat(cls) => {
@@ -436,6 +439,11 @@ impl<'a> GenCtx<'a> {
 
         let ok = !self.blk_failed && !self.fast_failed && calls_only_intrinsics(&self.code_buf);
         if ok {
+            // 呼ぶ側が確かめておく子（3-1 の ⅵ の ④）。`generate_llvm_module` が次の周回の `blk_reqs` にする
+            let reqs = std::mem::take(&mut self.blk_cur_reqs);
+            if !reqs.is_empty() {
+                self.blk_reqs_found.insert(name.to_string(), reqs);
+            }
             // 印の番地を取る命令（`@_pf_get`）は誤りを積まず、子も差し替えない（呼ぶ側の覚えた番地はそのまま使える）
             self.emit_pf_prelude();
             let impl_ret = if ret_ty == Ty::Float { "double" } else { "i64" };
@@ -449,6 +457,8 @@ impl<'a> GenCtx<'a> {
         self.blk_mode = false;
         self.blk_failed = false;
         self.blk_self = None;
+        self.blk_self_mut = false;
+        self.blk_cur_reqs.clear();
         self.fast_mode = false;
         self.fast_failed = false;
         self.fast_flattened.clear();
@@ -856,8 +866,9 @@ impl<'a> GenCtx<'a> {
 
 }
 
-/// 本体の文面の `call` が LLVM の組み込み（`@llvm.*`）だけか（番地で呼ぶ変種・7-14）。コールバックは `call_cb` が
-/// `blk_failed` を立てるが、直接呼び出し（`@X_impl` など）・関数の値の呼び出しはここで見る。
+/// 本体の文面の `call` が LLVM の組み込み（`@llvm.*`）とほかの番地で呼ぶ変種（`@X_blk`・本体の中の呼び出し・
+/// object_memory_plan.md 3-1 の ⅵ の ④）だけか（7-14）。コールバックは `call_cb` が `blk_failed` を立てるが、直接呼び出し
+/// （`@X_impl` など）・関数の値の呼び出しはここで見る。
 /// ⚠ 呼ぶ先を読めない `call` は「組み込みでない」に倒す。
 fn calls_only_intrinsics(code: &str) -> bool {
     code.lines().all(|line| {
@@ -865,7 +876,9 @@ fn calls_only_intrinsics(code: &str) -> bool {
         let at = if body.starts_with("call ") { Some(0) } else { body.find(" call ").map(|i| i + 1) };
         let Some(at) = at else { return true };
         let rest = &body[at + "call ".len()..];
-        rest.find(['%', '@']).is_some_and(|s| rest[s..].starts_with("@llvm."))
+        let Some(s) = rest.find(['%', '@']) else { return false };
+        let callee = &rest[s..];
+        callee.starts_with("@llvm.") || callee.split('(').next().is_some_and(|n| n.starts_with('@') && n.ends_with("_blk"))
     })
 }
 

@@ -114,6 +114,11 @@ impl<'a> GenCtx<'a> {
                     self.emit_blk_self_write(attr, &val, vt);
                     return;
                 }
+                if let (None, Some(c)) = (trait_name, self.blk_self_child(object)) {
+                    let (val, vt) = self.gen_expr(value);
+                    self.emit_blk_child_write(c, attr, &val, vt);
+                    return;
+                }
                 // `a.b.c = v`（途中に属性が 1 段以上）で値の評価が何も起こさなければ、途中を積まない 1 回の呼び出し（12-3）
                 // `a.b.x = v` で `a.b` が raw レイアウトのクラス・値の評価が何も起こさないなら、`a.b` を積まずに番地へ書く（8-7）
                 if trait_name.is_none() && self.emit_nested_field_assign(object, attr, value) {
@@ -148,6 +153,13 @@ impl<'a> GenCtx<'a> {
                     let (old, old_t) = self.emit_blk_self_read(attr);
                     let (res, rest) = self.specialize_binop(op, &old, old_t, &rv, rt);
                     self.emit_blk_self_write(attr, &res, rest);
+                    return;
+                }
+                if let (None, Some(c)) = (trait_name, self.blk_self_child(object)) {
+                    let (rv, rt) = self.gen_expr(value);
+                    let (old, old_t) = self.emit_blk_child_read(c, attr);
+                    let (res, rest) = self.specialize_binop(op, &old, old_t, &rv, rt);
+                    self.emit_blk_child_write(c, attr, &res, rest);
                     return;
                 }
                 // ⚠⚠ ツリーウォーク・VM と同じ順で評価する: 右辺 → 受け手（**1 回**）→ 読み → 二項演算 → 書き（known_bugs.md #71・

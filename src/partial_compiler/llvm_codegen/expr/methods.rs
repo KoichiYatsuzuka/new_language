@@ -15,6 +15,168 @@ impl<'a> GenCtx<'a> {
         }
     }
 
+    /// 番地で呼ぶ変種の本体の中で、`e` が `self.c`（`self` を番地で受けた）なら `c`（object_memory_plan.md 3-1 の ⅵ の ④）。
+    pub(in crate::partial_compiler::llvm_codegen) fn blk_self_child<'e>(&self, e: &'e Expr) -> Option<&'e str> {
+        match e {
+            Expr::Attr { object, attr, .. } if self.blk_self.is_some() && ident_name(object) == Some("self") => Some(attr),
+            _ => None,
+        }
+    }
+
+    /// 番地で呼ぶ変種の本体の中のメソッド呼び出しを、呼ぶ先の番地で呼ぶ変種で呼ぶ（object_memory_plan.md 3-1 の ⅵ の ④）。
+    /// 当てはまらなければ何も出さずに `None`（呼ぶ側が今までの呼び出しを出し、コールバックを使ったので変種は捨てられる）。
+    ///
+    /// 受け手は `self`（番地で受けた・同じクラス）か `self.c`（子のインスタンスの欄）。仮引数ごとに:
+    /// - `mut self`（[`BlkOp::Ptr`]）: `mut self` の番地か、`mut self` の子の番地
+    /// - 欄を持つクラスの `let self`（[`BlkOp::Ref`]）: `self` か子の番地
+    /// - 平たくする仮引数（[`BlkOp::Flat`]）: `self` / 子の番地から数値のフィールドを読むか、この本体が平たく受けた仮引数
+    ///   （`p.f` の先読み）
+    /// - `int` / `float`（[`BlkOp::Num`]）: 式をそのまま評価（本体の中の評価は何も起こさないか、起こすなら変種が捨てられる）
+    ///
+    /// 呼ぶ先がたどる子（[`BlkChildReq`]）は、受け手が `self` ならこの本体の確かめる物に足す（この本体を呼ぶ側が確かめる）。受け手が
+    /// 子なら、呼ぶ先は子をたどらないこと（確かめるのは 1 段まで）。数の引数を先に全部評価し、その後で番地・フィールドを読む
+    /// （受ける側の写しは引数を全部評価した後で取る。番地とフィールドの読みは何も起こさない）。
+    fn emit_blk_inner_call(&mut self, object: &Expr, attr: &str, args: &[CallArg]) -> Option<(String, Ty)> {
+        /// 番地の取り方: 受けた `self` か、その子の欄
+        #[derive(Clone, Copy)]
+        enum Src<'e> {
+            SelfBlock,
+            Child(&'e str),
+            /// 平たく受けた仮引数（名前）
+            Flat(&'e str),
+        }
+        let self_class = self.current_class.clone()?;
+        let child_class = |s: &Self, c: &str| -> Option<String> {
+            let sc = s.slot_classes.get(&self_class).filter(|sc| sc.all_public)?;
+            let idx = sc.fields.iter().position(|(n, _)| n == c)?;
+            sc.inst_types.get(idx)?.clone()
+        };
+        let (recv_class, recv_src) = if ident_name(object) == Some("self") && self.blk_self.is_some() {
+            (self_class.clone(), Src::SelfBlock)
+        } else if let Some(c) = self.blk_self_child(object) {
+            (child_class(self, c)?, Src::Child(c))
+        } else {
+            return None;
+        };
+        let sym = method_symbol(&recv_class, attr);
+        if !self.blk_ok.contains(&sym) || !self.direct_callee(&sym, args.len(), true) {
+            return None;
+        }
+        let sig = self.blk_sigs.get(&sym)?.clone();
+        if sig.params.len() != args.len() + 1 || args.iter().any(|a| !matches!(a, CallArg::Positional(_))) {
+            return None;
+        }
+        let callee_reqs = self.blk_reqs.get(&sym).cloned().unwrap_or_default();
+        if matches!(recv_src, Src::Child(_)) && !callee_reqs.is_empty() {
+            return None;
+        }
+        // ── 当てはまるかを、コードを出す前に全部確かめる ──
+        let operands: Vec<&Expr> = std::iter::once(object).chain(args.iter().map(|a| a.expr())).collect();
+        let mut plan: Vec<Option<Src<'_>>> = Vec::with_capacity(operands.len());
+        for (i, (op, want)) in operands.iter().zip(&sig.params).enumerate() {
+            let src = match want {
+                BlkOp::Num(_) => None,
+                BlkOp::Ptr(c) | BlkOp::Ref(c) | BlkOp::Flat(c) => {
+                    let writes = matches!(want, BlkOp::Ptr(_));
+                    let src = if i == 0 {
+                        match recv_src {
+                            Src::SelfBlock => Src::SelfBlock,
+                            Src::Child(a) => Src::Child(a),
+                            Src::Flat(_) => unreachable!("the receiver is a block"),
+                        }
+                    } else if ident_name(op) == Some("self") && self.blk_self.is_some() {
+                        Src::SelfBlock
+                    } else if let Some(a) = self.blk_self_child(op) {
+                        Src::Child(a)
+                    } else if let Some(n) = ident_name(op).filter(|_| matches!(want, BlkOp::Flat(_))) {
+                        Src::Flat(n)
+                    } else {
+                        return None;
+                    };
+                    let class = match &src {
+                        Src::SelfBlock => self_class.clone(),
+                        Src::Child(a) => child_class(self, a)?,
+                        Src::Flat(n) => self.param_classes.get(*n)?.clone(),
+                    };
+                    if &class != c {
+                        return None;
+                    }
+                    match (&src, want) {
+                        // `mut self` の番地は書ける番地からだけ（`let self` の子へは書かない）
+                        (Src::SelfBlock | Src::Child(_), _) if writes && !self.blk_self_mut => return None,
+                        (Src::SelfBlock | Src::Child(_), BlkOp::Flat(_)) => {
+                            let fields = self.class_fields_ord.get(c)?.clone();
+                            if fields.iter().any(|(f, t)| self.direct_read_plan(c, f, *t).is_none()) {
+                                return None;
+                            }
+                        }
+                        (Src::Flat(n), BlkOp::Flat(_)) => {
+                            let fields = self.class_fields_ord.get(c)?.clone();
+                            if fields.iter().any(|(f, _)| !self.preread_fields.contains_key(&format!("{n}.{f}"))) {
+                                return None;
+                            }
+                        }
+                        (Src::Flat(_), _) => return None,
+                        _ => {}
+                    }
+                    Some(src)
+                }
+            };
+            plan.push(src);
+        }
+        // `self` を受け手に呼ぶ先がたどる子は、この本体の呼ぶ側が確かめる
+        if matches!(recv_src, Src::SelfBlock) {
+            merge_blk_reqs(&mut self.blk_cur_reqs, &callee_reqs);
+        }
+        // ── 数の引数を先に評価する ──
+        let mut nums: Vec<Option<String>> = vec![None; operands.len()];
+        for (i, (op, want)) in operands.iter().zip(&sig.params).enumerate() {
+            if let BlkOp::Num(t) = want {
+                let (v, vt) = self.gen_expr(op);
+                let v = if *t == Ty::Float { self.to_f64(&v, vt) } else { self.to_i64(&v, vt) };
+                nums[i] = Some(format!("{} {v}", llvm_ty(*t)));
+            }
+        }
+        // ── 番地とフィールドを読み、呼ぶ ──
+        let mut parts: Vec<String> = Vec::new();
+        for (i, (src, want)) in plan.iter().zip(&sig.params).enumerate() {
+            if let Some(n) = nums[i].take() {
+                parts.push(n);
+                continue;
+            }
+            let Some(src) = src else { unreachable!("a class operand has a source") };
+            let writes = matches!(want, BlkOp::Ptr(_));
+            let ptr = match src {
+                Src::SelfBlock => self.blk_self.clone(),
+                Src::Child(a) => self.emit_blk_child_ptr(a, writes).map(|(p, _)| p),
+                Src::Flat(_) => None,
+            };
+            match (want, src) {
+                (BlkOp::Ptr(_) | BlkOp::Ref(_), _) => parts.push(format!("ptr {}", ptr?)),
+                (BlkOp::Flat(c), Src::Flat(n)) => {
+                    for (f, t) in self.class_fields_ord.get(c).cloned().unwrap_or_default() {
+                        let (al, _) = self.preread_fields.get(&format!("{n}.{f}")).cloned()?;
+                        let r = self.fresh_reg();
+                        self.ec(&format!("{r} = load {}, ptr {al}", llvm_ty(t)));
+                        parts.push(format!("{} {r}", llvm_ty(t)));
+                    }
+                }
+                (BlkOp::Flat(c), _) => {
+                    let p = ptr?;
+                    for (f, t) in self.class_fields_ord.get(c).cloned().unwrap_or_default() {
+                        let (r, _) = self.emit_trusted_read(c, &p, &f, t)?;
+                        parts.push(format!("{} {r}", llvm_ty(t)));
+                    }
+                }
+                (BlkOp::Num(_), _) => unreachable!("numbers were evaluated above"),
+            }
+        }
+        let rt = if sig.ret == Ty::Float { "double" } else { "i64" };
+        let r = self.fresh_reg();
+        self.ec(&format!("{r} = call {rt} @{sym}_blk({})", parts.join(", ")));
+        Some((r, sig.ret))
+    }
+
     /// 番地で呼ぶ変種（`@X_blk`・copy_alloc_speed_plan.md 7-14）でメソッドを呼ぶ。当てはまらなければ何も出さずに `None`
     /// （呼ぶ側が今までの呼び出しを使う）。
     ///
@@ -39,6 +201,9 @@ impl<'a> GenCtx<'a> {
         site: CallSite<'_>,
     ) -> Option<(String, Ty)> {
         use crate::interpreter::value::block;
+        if self.blk_mode && !self.typed_mode && !self.terminated {
+            return self.emit_blk_inner_call(object, attr, args);
+        }
         if self.typed_mode || self.blk_mode || self.terminated {
             return None;
         }
@@ -56,7 +221,7 @@ impl<'a> GenCtx<'a> {
         // ── 1) 当てはまるかを、コードを出す前に全部確かめる ──
         for (op, want) in operands.iter().zip(&sig.params) {
             match want {
-                BlkOp::Ptr(c) | BlkOp::Flat(c) => {
+                BlkOp::Ptr(c) | BlkOp::Flat(c) | BlkOp::Ref(c) => {
                     if self.receiver_class(op).map(|r| r.class).as_ref() != Some(c) {
                         return None;
                     }
@@ -81,6 +246,19 @@ impl<'a> GenCtx<'a> {
                 }
             }
         }
+        // 呼ぶ先がたどる子（3-1 の ⅵ の ④）: 受け手はローカル変数で、子の欄が受け手のクラスの表にあること
+        let reqs = self.blk_reqs.get(&sym).cloned().unwrap_or_default();
+        let mut req_locs: Vec<(BlkChildReq, usize, usize)> = Vec::with_capacity(reqs.len());
+        if !reqs.is_empty() {
+            if matches!(object, Expr::Attr { .. }) {
+                return None;
+            }
+            for r in reqs {
+                let (idx, offset) = self.inst_slot_of(&recv.class, &r.attr, &r.class)?;
+                self.blk_block_fields(&r.class)?;
+                req_locs.push((r, idx, offset));
+            }
+        }
         let ret = sig.ret;
         let rt = if ret == Ty::Float { "double" } else { "i64" };
 
@@ -90,7 +268,7 @@ impl<'a> GenCtx<'a> {
         type Got = (String, Option<String>, String, Option<String>);
         let mut srcs: Vec<(usize, String, String, Option<String>, Option<String>)> = Vec::new();
         for (i, (op, want)) in operands.iter().zip(&sig.params).enumerate() {
-            let (BlkOp::Ptr(c) | BlkOp::Flat(c)) = want else { continue };
+            let (BlkOp::Ptr(c) | BlkOp::Flat(c) | BlkOp::Ref(c)) = want else { continue };
             let (src_e, a, pc) = match op {
                 Expr::Attr { object: parent, attr: a, .. } => {
                     (parent.as_ref(), Some(a.clone()), self.receiver_class(parent).map(|r| r.class))
@@ -103,8 +281,8 @@ impl<'a> GenCtx<'a> {
         }
         let items: Vec<BlockItem> =
             srcs.iter().map(|(_, c, h, a, pc)| (c.clone(), h.clone(), a.clone(), pc.clone())).collect();
-        // クラスは raw レイアウト（`blk_sig_of` で確かめた）なので表があり、必ず番地のコードを出す
-        let blocks = self.emit_block_srcs(&items).expect("a raw-layout class has a direct class table");
+        // クラスは raw レイアウトか欄を持つクラス（`blk_sig_of` で確かめた）なので表があり、必ず番地のコードを出す
+        let blocks = self.emit_block_srcs(&items).expect("a raw-layout or slot class has a direct class table");
         let mut got: Vec<Option<Got>> = vec![None; operands.len()];
         for ((i, _, h, a, _), (p, ic)) in srcs.into_iter().zip(blocks) {
             got[i] = Some((h, a, p, ic));
@@ -118,13 +296,13 @@ impl<'a> GenCtx<'a> {
         let guard_cell = recv.guarded.then(|| self.ic_cell());
         for (i, (g, want)) in got.iter().zip(&sig.params).enumerate() {
             let Some((_, _, p, _)) = g else { continue };
-            let (BlkOp::Ptr(c) | BlkOp::Flat(c)) = want else { continue };
+            let (BlkOp::Ptr(c) | BlkOp::Flat(c) | BlkOp::Ref(c)) = want else { continue };
             let nonnull = self.fresh_reg();
             self.ec(&format!("{nonnull} = icmp ne ptr {p}, null"));
             let b_chk = self.fresh_blk();
             self.br_cond(&nonnull, &b_chk, &b_slow);
             self.start_block(&b_chk);
-            let n_fields = self.raw_classes.get(c).map_or(0, |rc| rc.layout.fields.len());
+            let n_fields = self.blk_block_fields(c).unwrap_or(0);
             let init = (0..n_fields).fold(0u64, |m, k| m | block::init_bit(k));
             let mask = if matches!(want, BlkOp::Ptr(_)) { init | block::IMMUTABLE } else { init };
             let flp = self.block_flags_ptr(p);
@@ -155,6 +333,44 @@ impl<'a> GenCtx<'a> {
             self.br_cond(&ok, &b_next, &b_slow);
             self.start_block(&b_next);
         }
+        // 呼ぶ先がたどる子: 受け手の欄の子の語 1 がこの呼び出しのセル（0 は「まだ」）と同じ・子の全フィールドが初期化済み・
+        // 書くなら不変でない（受け手の欄の初期化は上の受け手の印が確かめた・3-1 の ⅵ の ④）
+        let recv_p = got.first().cloned().flatten().map(|(_, _, p, _)| p);
+        let mut req_cells: Vec<(BlkChildReq, String)> = Vec::with_capacity(req_locs.len());
+        for (r, _, offset) in &req_locs {
+            let p = recv_p.clone().expect("a receiver with child requirements is a local variable with a block");
+            let fp = self.fresh_reg();
+            self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {offset}"));
+            let child = self.fresh_reg();
+            self.ec(&format!("{child} = load ptr, ptr {fp}, align 8"));
+            let cell = self.ic_cell();
+            let cell_ref = cell.trim_start_matches("ptr ").to_string();
+            let cid = self.load_block_class(&child);
+            let want_id = self.fresh_reg();
+            self.ec(&format!("{want_id} = load atomic i64, ptr {cell_ref} monotonic, align 8"));
+            let same = self.fresh_reg();
+            self.ec(&format!("{same} = icmp eq i64 {cid}, {want_id}"));
+            let known = self.fresh_reg();
+            self.ec(&format!("{known} = icmp ne i64 {want_id}, 0"));
+            let n_child = self.blk_block_fields(&r.class).unwrap_or(0);
+            let init = (0..n_child).fold(0u64, |m, k| m | block::init_bit(k));
+            let mask = if r.writes { init | block::IMMUTABLE } else { init };
+            let flp = self.block_flags_ptr(&child);
+            let head = self.fresh_reg();
+            self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
+            let masked = self.fresh_reg();
+            self.ec(&format!("{masked} = and i64 {head}, {}", mask as i64));
+            let inited = self.fresh_reg();
+            self.ec(&format!("{inited} = icmp eq i64 {masked}, {}", init as i64));
+            let both = self.fresh_reg();
+            self.ec(&format!("{both} = and i1 {same}, {known}"));
+            let ok = self.fresh_reg();
+            self.ec(&format!("{ok} = and i1 {both}, {inited}"));
+            let b_next = self.fresh_blk();
+            self.br_cond(&ok, &b_next, &b_slow);
+            self.start_block(&b_next);
+            req_cells.push((r.clone(), cell));
+        }
         let flat_mut_arg = operands.iter().zip(&sig.params).skip(1)
             .any(|(op, want)| matches!(want, BlkOp::Flat(_)) && self.operand_is_mutable(op));
         if flat_mut_arg {
@@ -171,7 +387,7 @@ impl<'a> GenCtx<'a> {
         let mut parts: Vec<String> = Vec::new();
         for ((op, want), g) in operands.iter().zip(&sig.params).zip(&got) {
             match (want, g) {
-                (BlkOp::Ptr(_), Some((_, _, p, _))) => parts.push(format!("ptr {p}")),
+                (BlkOp::Ptr(_) | BlkOp::Ref(_), Some((_, _, p, _))) => parts.push(format!("ptr {p}")),
                 (BlkOp::Flat(c), Some((_, _, p, _))) => {
                     let p = p.clone();
                     for (f, t) in self.class_fields_ord.get(c).cloned().unwrap_or_default() {
@@ -212,6 +428,25 @@ impl<'a> GenCtx<'a> {
             self.block_src_handle(BlockSrc::Field { parent_h: &h, attr: &a, pclass: None }, ic);
             self.br(&b_cont);
             self.start_block(&b_cont);
+        }
+        // 呼ぶ先がたどる子のセルが空なら埋める（子を読み、`CB_INST_BLOCK` が子のクラスを表と照合して埋める）。受け手は
+        // ローカル変数（上で確かめた）なので、`h` が受け手のハンドル。子のクラスが表と違えばセルは空のまま（毎回この道）
+        if let Some(Some((h, _, _, _))) = got.first().cloned() {
+            for (r, cell) in &req_cells {
+                let cell_ref = cell.trim_start_matches("ptr ").to_string();
+                let have = self.fresh_reg();
+                self.ec(&format!("{have} = load atomic i64, ptr {cell_ref} monotonic, align 8"));
+                let empty = self.fresh_reg();
+                self.ec(&format!("{empty} = icmp eq i64 {have}, 0"));
+                let (b_fill, b_cont) = (self.fresh_blk(), self.fresh_blk());
+                self.br_cond(&empty, &b_fill, &b_cont);
+                self.start_block(&b_fill);
+                let ch = self.block_src_handle(BlockSrc::Field { parent_h: &h, attr: &r.attr, pclass: None }, None);
+                let table = self.direct_class_desc(&r.class).expect("checked by `blk_block_fields`");
+                self.call_cb(CB_INST_BLOCK, &[format!("i64 {ch}"), table, cell.clone()]);
+                self.br(&b_cont);
+                self.start_block(&b_cont);
+            }
         }
         if let (Some(cell), Some(Some((h, a, _, ic)))) = (&guard_cell, got.first().cloned()) {
             let cell_ref = cell.trim_start_matches("ptr ").to_string();

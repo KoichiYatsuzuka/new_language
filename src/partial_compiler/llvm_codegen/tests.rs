@@ -457,6 +457,83 @@ fn adds(mut h: H) -> None:
     );
 }
 
+/// 欄を持つクラス（文字列の欄があり raw レイアウトでない）のメソッドも番地で呼ぶ変種を持つ（object_memory_plan.md 3-1 の ⅵ の ④）。
+/// `let self` は塊の番地で受け、`self.v`（子のインスタンスの欄）は欄から子の番地を読み、本体の中の呼び出しも番地で呼ぶ変種を
+/// 呼ぶ。`self` のメソッドを呼ぶメソッドは、呼ぶ先がたどる子も確かめる物に含める。呼ぶ側は子の語 1 をセルと比べ、子の初期化の印
+/// （書くなら不変の印も）を確かめる。受け手が属性で子をたどるメソッドは番地で呼ばない。
+/// ⚠ 以前は raw レイアウトのクラスのメソッドだけが候補で、本体の中の呼び出しがあると変種を作らなかった。
+#[test]
+fn methods_of_slot_classes_get_a_block_variant() {
+    use crate::interpreter::value::block;
+    let src = "class V:
+    mut x: float
+    mut y: float
+
+    fn dot(let self, let o: V) -> float:
+        return self.x * o.x + self.y * o.y
+
+class B:
+    mut name: str
+    mut v: V
+    mut m: float
+
+    fn energy(let self) -> float:
+        return 0.5 * self.m * self.v.dot(self.v)
+
+    fn twice(let self) -> float:
+        return self.energy() * 2.0
+
+    fn push(mut self, let d: float) -> None:
+        self.v.x += d
+
+class Holder:
+    mut tag: str
+    mut b: B
+
+fn drive(mut b: B, mut h: Holder) -> float:
+    b.push(1.0)
+    return b.twice() + h.b.energy()
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |head: &str| -> Option<Vec<String>> {
+        let start = ir.find(head)?;
+        Some(ir[start..].lines().take_while(|l| *l != "}").map(str::to_string).collect())
+    };
+    // 呼ばれる側: `let self` も番地で受け、本体はほかの番地で呼ぶ変種だけを呼ぶ
+    let energy = body_of("define internal double @B__energy_blk(ptr %_bp_self)").expect("energy has a block variant").join("
+");
+    assert!(energy.contains("call double @V__dot_blk(double "), "{energy}");
+    let twice = body_of("define internal double @B__twice_blk(ptr %_bp_self)").expect("twice has a block variant").join("
+");
+    assert!(twice.contains("call double @B__energy_blk(ptr %_bp_self)"), "{twice}");
+    let push = body_of("define internal i64 @B__push_blk(ptr %_bp_self, double %_fph1)").expect("push has a block variant").join("
+");
+    for b in [&energy, &twice, &push] {
+        assert!(b.lines().filter(|l| l.contains(" call ")).all(|l| l.contains("_blk(")), "only block variants are called:
+{b}");
+    }
+    // 呼ぶ側: 子の語 1 をセルと比べ、子の初期化の印（`push` は不変の印も）を見てから呼ぶ
+    let drive = body_of("@drive_impl(").expect("drive is compiled").join("
+");
+    assert!(drive.contains("call i64 @B__push_blk(ptr "), "{drive}");
+    assert!(drive.contains("call double @B__twice_blk(ptr "), "{drive}");
+    let child_init = (block::init_bit(0) | block::init_bit(1)) as i64;
+    let child_imm = (block::init_bit(0) | block::init_bit(1) | block::IMMUTABLE) as i64;
+    assert!(drive.contains(&format!(", {child_imm}
+")), "push checks the child's immutable flag:
+{drive}");
+    assert!(drive.contains(&format!(", {child_init}
+")), "twice checks the child's init bits:
+{drive}");
+    // 受け手が属性（`h.b`）で子をたどるメソッドは番地で呼ばない
+    assert_eq!(drive.matches("@B__energy_blk(").count(), 0, "h.b.energy() keeps the old call:
+{drive}");
+}
+
 /// raw レイアウトのクラスのメソッドは、番地で呼ぶ変種（`@X_blk`）を持つ（copy_alloc_speed_plan.md 7-14）。`mut self` は
 /// 番地、`let self` と `let` のクラスの仮引数は数値のフィールドの生値で受け、本体は何も呼ばない。コールバックを使う
 /// メソッドには作らない。呼ぶ側は、番地が空でない・全フィールドの初期化の印・`mut self` なら不変の印・ガード付きの

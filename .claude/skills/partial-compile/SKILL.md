@@ -414,6 +414,20 @@ arg is a `mut` value, no `__copy__` class exists (`CB_COPY_HOOKS`). Pass → `ca
 (`gen_method_call_expr`), which first fills the IC cells of null nested blocks and the empty guard cell so later
 calls pass. `scripts/native_ir_abi_check.py` checks `_blk` calls too.
 
+**Slot classes and calls inside `_blk` bodies (object_memory_plan.md 3-1 ⅵ ④).** Methods of all-public static-slot
+classes (`slot_classes`) are candidates too: `mut self` → `BlkOp::Ptr`, `let self` → `BlkOp::Ref` (block address,
+read-only: `blk_self_mut` is false and `self.f = v` drops the variant). In a `_blk` body, `self.c` where `c` is an
+`Inst` slot reads the child block address straight from the slot (`emit_blk_child_ptr`; `self.c.f` reads/writes via
+`emit_blk_child_read` / `emit_blk_child_write`), and a method call on `self` / `self.c` calls the callee's `_blk`
+(`emit_blk_inner_call`: `Ptr`/`Ref` from `self` or a child, `Flat` from a block or a flattened param's pre-reads, numbers
+evaluated first). Each child the body walks is a `BlkChildReq` (attr, class, writes); a call on `self` adds the
+callee's requirements, a call on `self.c` requires a callee with none (depth 1). Requirements are found while
+generating (`blk_reqs_found`) and fed back through the `generate_llvm_module` fixpoint (`blk_reqs`, grows only). A call
+site whose callee has requirements needs a local receiver and, after the receiver checks, loads each child from the
+receiver's slot and checks: class word = a per-site cell (non-zero), all child init bits, and IMMUTABLE clear if
+`writes`. The slow path fills an empty cell (`CB_GET_ATTR_IC` for the child, then `CB_INST_BLOCK` with the child's
+table). `calls_only_intrinsics` accepts `@*_blk` callees. Gate: `gate/ffi/blk_slot_class.ar`.
+
 #### `@f_typed` (public — 統一 typed ABI、zero-TLS)
 
 ```llvm

@@ -66,6 +66,35 @@ enum BlkOp {
     Flat(String),
     /// `let` の `int` / `float`: 生値
     Num(Ty),
+    /// 欄を持つクラス（`GenCtx::slot_classes`）の `let self`: 受け手の先頭の塊の番地（`ptr`）。呼ぶ側がクラス・全フィールドの
+    /// 初期化を確かめてある。本体はコールバックを呼ばず書きもしないので、塊を読むのは呼んだときの写しを読むのと同じ
+    /// （object_memory_plan.md 3-1 の ⅵ の ④）
+    Ref(String),
+}
+
+/// 番地で呼ぶ変種の本体が `self.c`（欄を持つクラスの子のインスタンスの欄）をたどるときに、呼ぶ側が確かめておくこと
+/// （object_memory_plan.md 3-1 の ⅵ の ④）。呼ぶ側は受け手の塊の欄から子の番地を読み、子の語 1（クラスの記述）がその呼び出しの
+/// セル（`CB_INST_BLOCK` が表と照合して埋める）と同じこと・子の全フィールドの初期化の印・`writes` なら不変の印が立っていないことを
+/// 確かめる。本体は子の番地を確かめずに読み書きする。
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct BlkChildReq {
+    /// 受け手のフィールドの名前（`self.c` の `c`）
+    attr: String,
+    /// 子のクラス（フィールドの宣言の型）
+    class: String,
+    /// 本体が子へ書く（子の `mut self` のメソッドを呼ぶ・`self.c.f = v`）
+    writes: bool,
+}
+
+/// `reqs` に `add` を足す（同じ子は `writes` を「どちらか」でまとめる）。並びは名前の順。
+fn merge_blk_reqs(reqs: &mut Vec<BlkChildReq>, add: &[BlkChildReq]) {
+    for r in add {
+        match reqs.iter_mut().find(|q| q.attr == r.attr && q.class == r.class) {
+            Some(q) => q.writes |= r.writes,
+            None => reqs.push(r.clone()),
+        }
+    }
+    reqs.sort();
 }
 
 /// 番地で呼ぶ変種の並び（受け手を含む仮引数の順・戻り値）。[`blk_sig_of`] が作る。
@@ -76,17 +105,20 @@ struct BlkSig {
     ret: Ty,
 }
 
-/// このメソッドに番地で呼ぶ変種を作る候補なら、その並び（7-14）。候補は、このモジュールの raw レイアウトのクラス
-/// （全フィールドが public）のメソッドで、仮引数が `self`・`let` の `int` / `float`・`let` の raw レイアウトのクラス
-/// （本体が書き換えない）だけ、既定値なし、戻り値が `None` / `int` / `float` のもの。本体がコールバックを要するかは
-/// 生成してから決める（[`GenCtx::emit_fn_blk`]）。
+/// このメソッドに番地で呼ぶ変種を作る候補なら、その並び（7-14）。候補は、このモジュールの raw レイアウトのクラスか欄を持つ
+/// クラス（どちらも全フィールドが public・欄を持つクラスは object_memory_plan.md 3-1 の ⅵ の ④）のメソッドで、仮引数が `self`・
+/// `let` の `int` / `float`・`let` の raw レイアウトのクラス（本体が書き換えない）だけ、既定値なし、戻り値が `None` / `int` /
+/// `float` のもの。欄を持つクラスの `let self` は番地で受ける（[`BlkOp::Ref`]）。本体がコールバックを要するかは生成してから
+/// 決める（[`GenCtx::emit_fn_blk`]）。
 fn blk_sig_of(
     f: &EligibleFn<'_>,
     raw_classes: &HashMap<String, crate::interpreter::value::StaticRawClass>,
+    slot_classes: &HashMap<String, crate::interpreter::value::StaticSlotClass>,
 ) -> Option<BlkSig> {
     let cls = f.class_name.as_deref()?;
     let raw = |c: &str| raw_classes.get(c).is_some_and(|rc| rc.all_public);
-    if f.is_gen || !raw(cls) {
+    let slot = slot_classes.get(cls).is_some_and(|sc| sc.all_public);
+    if f.is_gen || !(raw(cls) || slot) {
         return None;
     }
     let ret = match f.return_type {
@@ -104,6 +136,8 @@ fn blk_sig_of(
         let op = if i == 0 && p.name == "self" {
             if p.mutable {
                 BlkOp::Ptr(cls.to_string())
+            } else if slot {
+                BlkOp::Ref(cls.to_string())
             } else if param_prereadable(p, f.body) {
                 BlkOp::Flat(cls.to_string())
             } else {
@@ -119,7 +153,7 @@ fn blk_sig_of(
         };
         params.push(op);
     }
-    matches!(params.first(), Some(BlkOp::Ptr(_) | BlkOp::Flat(_))).then_some(BlkSig { params, ret })
+    matches!(params.first(), Some(BlkOp::Ptr(_) | BlkOp::Flat(_) | BlkOp::Ref(_))).then_some(BlkSig { params, ret })
 }
 
 /// フラット配列の末端プリミティブフィールド情報。ネストしたクラスは再帰的に展開される。
@@ -1298,6 +1332,15 @@ struct GenCtx<'a> {
     blk_mode: bool,
     blk_failed: bool,
     blk_self: Option<String>,
+    /// `blk_self` が書ける番地か（`mut self` の [`BlkOp::Ptr`]。欄を持つクラスの `let self`〔[`BlkOp::Ref`]〕は読むだけ）
+    blk_self_mut: bool,
+    /// 番地で呼ぶ変種ごとの、呼ぶ側が確かめておく子（前の周回で見つけたもの・[`BlkChildReq`]・3-1 の ⅵ の ④）。
+    /// `generate_llvm_module` の不動点で増やす（増える一方なので止まる）
+    blk_reqs: HashMap<String, Vec<BlkChildReq>>,
+    /// この周回で作れた番地で呼ぶ変種の、本体がたどった子（[`Self::blk_reqs`] の次の値）
+    blk_reqs_found: HashMap<String, Vec<BlkChildReq>>,
+    /// 生成中の番地で呼ぶ変種の本体がたどった子
+    blk_cur_reqs: Vec<BlkChildReq>,
     /// 次の `gen_loop_body` のループの見出しが `CB_ITER_NEXT_AT` で読む保存点の置き場（copy_alloc_speed_plan.md 7-15）。
     /// `for` の見出しを出す側が入れ、`gen_loop_body` が取り出す。周の終わりに残す値が無ければ、巻き戻しは見出しへまとめる。
     loop_fuse_slot: Option<String>,
@@ -2230,9 +2273,11 @@ pub fn generate_llvm_module(
     // 数は変わらない（遅い道は今までの呼び出しそのもの）ので、`pushing` の不動点とぶつからない。
     let blk_sigs: HashMap<String, BlkSig> = eligible.iter()
         .filter(|f| !len_variant::is_len_variant(&f.symbol))
-        .filter_map(|f| blk_sig_of(f, &raw_classes).map(|s| (f.symbol.clone(), s)))
+        .filter_map(|f| blk_sig_of(f, &raw_classes, &slot_classes).map(|s| (f.symbol.clone(), s)))
         .collect();
     let mut blk_ok: HashSet<String> = blk_sigs.keys().cloned().collect();
+    // 番地で呼ぶ変種の本体がたどる子（3-1 の ⅵ の ④）も同じ不動点で増やす: 空から始め、見つけた子を足す
+    let mut blk_reqs: HashMap<String, Vec<BlkChildReq>> = HashMap::new();
     let mut pushing: HashSet<String> = HashSet::new();
     // `raise` しうる関数の集合（known_bugs.md #28）も同じ不動点で決める: 楽観的に空から始め、本体が `raise` する関数と、
     // その関数を直接呼んで確かめを出した関数を足して作り直す（集合は増える一方なので止まる）
@@ -2274,6 +2319,7 @@ pub fn generate_llvm_module(
         ctx.lifted_calls = std::rc::Rc::new(lifted_calls.clone());
         ctx.blk_sigs = blk_sigs.clone();
         ctx.blk_ok = blk_ok.clone();
+        ctx.blk_reqs = blk_reqs.clone();
         ctx.pinned_safe = pinned_safe.clone();
         ctx.self_block_fns = eligible
             .iter()
@@ -2305,12 +2351,18 @@ pub fn generate_llvm_module(
             ctx.current_class = None;
         }
         let rec_found = recursive_fns(&ctx.fn_calls, &ctx.fn_has_cb);
+        let mut reqs_next = blk_reqs.clone();
+        for (f, r) in &ctx.blk_reqs_found {
+            merge_blk_reqs(reqs_next.entry(f.clone()).or_default(), r);
+        }
+        reqs_next.retain(|_, r| !r.is_empty());
         if ctx.fn_pushes == pushing
             && ctx.fn_has_cb == cb_fns
             && rec_found == rec_fns
             && ctx.fn_fails == failing
             && ctx.fn_overflows == overflow
             && ctx.blk_evicted.is_empty()
+            && reqs_next == blk_reqs
             && ctx.pre_found == pre_lists
             && ctx.fn_returns_fresh == fresh_fns
         {
@@ -2324,6 +2376,7 @@ pub fn generate_llvm_module(
         rec_fns = rec_found;
         // 番地を受け取る変種の並び（7-19）: 本体の生成だけで決まる（呼ぶ側が `_pre` を呼ぶかに依らない）ので、次の周回で止まる
         pre_lists = ctx.pre_found.clone();
+        blk_reqs = reqs_next;
         for s in &ctx.blk_evicted {
             blk_ok.remove(s);
         }

@@ -199,6 +199,10 @@ impl<'a> GenCtx<'a> {
                 if self.blk_self.is_some() && ident_name(object) == Some("self") {
                     return self.emit_blk_self_read(attr);
                 }
+                // 同じく `self.c.f`（`c` は子のインスタンスの欄・3-1 の ⅵ の ④）: 子の番地を欄から読み、検査なしで読む
+                if let Some(c) = self.blk_self_child(object) {
+                    return self.emit_blk_child_read(c, attr);
+                }
                 // Fast path: check preread_fields using the full dotted path.
                 // Covers class params ("self.x", "p.x"), flat list loop vars ("item.v"),
                 // and nested flat fields ("item.start.x").
