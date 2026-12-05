@@ -57,105 +57,6 @@ struct FnSig {
     fast_flat: Vec<Option<String>>,
 }
 
-/// 番地で呼ぶ変種（`@X_blk`・copy_alloc_speed_plan.md 7-14）の仮引数 1 つの受け方。
-#[derive(Clone, Debug, PartialEq)]
-enum BlkOp {
-    /// `mut self`: 受け手の先頭の塊の番地（`ptr`）。呼ぶ側がクラス・全フィールドの初期化・不変でないことを確かめてある
-    Ptr(String),
-    /// `let self` / `let` のクラスの仮引数: そのクラスの数値のフィールドを宣言の順に生値で（呼んだときの写し・`_fast` と同じ）
-    Flat(String),
-    /// `let` の `int` / `float`: 生値
-    Num(Ty),
-    /// 欄を持つクラス（`GenCtx::slot_classes`）の `let self`: 受け手の先頭の塊の番地（`ptr`）。呼ぶ側がクラス・全フィールドの
-    /// 初期化を確かめてある。本体はコールバックを呼ばず書きもしないので、塊を読むのは呼んだときの写しを読むのと同じ
-    /// （object_memory_plan.md 3-1 の ⅵ の ④）
-    Ref(String),
-}
-
-/// 番地で呼ぶ変種の本体が `self.c`（欄を持つクラスの子のインスタンスの欄）をたどるときに、呼ぶ側が確かめておくこと
-/// （object_memory_plan.md 3-1 の ⅵ の ④）。呼ぶ側は受け手の塊の欄から子の番地を読み、子の語 1（クラスの記述）がその呼び出しの
-/// セル（`CB_INST_BLOCK` が表と照合して埋める）と同じこと・子の全フィールドの初期化の印・`writes` なら不変の印が立っていないことを
-/// 確かめる。本体は子の番地を確かめずに読み書きする。
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct BlkChildReq {
-    /// 受け手のフィールドの名前（`self.c` の `c`）
-    attr: String,
-    /// 子のクラス（フィールドの宣言の型）
-    class: String,
-    /// 本体が子へ書く（子の `mut self` のメソッドを呼ぶ・`self.c.f = v`）
-    writes: bool,
-}
-
-/// `reqs` に `add` を足す（同じ子は `writes` を「どちらか」でまとめる）。並びは名前の順。
-fn merge_blk_reqs(reqs: &mut Vec<BlkChildReq>, add: &[BlkChildReq]) {
-    for r in add {
-        match reqs.iter_mut().find(|q| q.attr == r.attr && q.class == r.class) {
-            Some(q) => q.writes |= r.writes,
-            None => reqs.push(r.clone()),
-        }
-    }
-    reqs.sort();
-}
-
-/// 番地で呼ぶ変種の並び（受け手を含む仮引数の順・戻り値）。[`blk_sig_of`] が作る。
-#[derive(Clone, Debug)]
-struct BlkSig {
-    params: Vec<BlkOp>,
-    /// `float` → `double`・`int` → 生の `i64`・`None` → `i64` の 0（`_impl` と同じ内部 ABI）
-    ret: Ty,
-}
-
-/// このメソッドに番地で呼ぶ変種を作る候補なら、その並び（7-14）。候補は、このモジュールの raw レイアウトのクラスか欄を持つ
-/// クラス（どちらも全フィールドが public・欄を持つクラスは object_memory_plan.md 3-1 の ⅵ の ④）のメソッドで、仮引数が `self`・
-/// `let` の `int` / `float`・`let` の raw レイアウトのクラス（本体が書き換えない）だけ、既定値なし、戻り値が `None` / `int` /
-/// `float` のもの。欄を持つクラスの `let self` は番地で受ける（[`BlkOp::Ref`]）。本体がコールバックを要するかは生成してから
-/// 決める（[`GenCtx::emit_fn_blk`]）。
-fn blk_sig_of(
-    f: &EligibleFn<'_>,
-    raw_classes: &HashMap<String, crate::interpreter::value::StaticRawClass>,
-    slot_classes: &HashMap<String, crate::interpreter::value::StaticSlotClass>,
-) -> Option<BlkSig> {
-    let cls = f.class_name.as_deref()?;
-    let raw = |c: &str| raw_classes.get(c).is_some_and(|rc| rc.all_public);
-    let slot = slot_classes.get(cls).is_some_and(|sc| sc.all_public);
-    if f.is_gen || !(raw(cls) || slot) {
-        return None;
-    }
-    let ret = match f.return_type {
-        None | Some("None") => Ty::Handle,
-        Some(t) => match ann_ty(Some(t)) {
-            t @ (Ty::Int | Ty::Float) => t,
-            _ => return None,
-        },
-    };
-    let mut params = Vec::with_capacity(f.params.len());
-    for (i, p) in f.params.iter().enumerate() {
-        if p.default.is_some() || p.variadic {
-            return None;
-        }
-        let op = if i == 0 && p.name == "self" {
-            if p.mutable {
-                BlkOp::Ptr(cls.to_string())
-            } else if slot {
-                BlkOp::Ref(cls.to_string())
-            } else if param_prereadable(p, f.body) {
-                BlkOp::Flat(cls.to_string())
-            } else {
-                return None;
-            }
-        } else {
-            match p.type_ann.as_deref() {
-                _ if p.mutable => return None,
-                Some(t) if matches!(ann_ty(Some(t)), Ty::Int | Ty::Float) => BlkOp::Num(ann_ty(Some(t))),
-                Some(t) if raw(t) && param_prereadable(p, f.body) => BlkOp::Flat(t.to_string()),
-                _ => return None,
-            }
-        };
-        params.push(op);
-    }
-    matches!(params.first(), Some(BlkOp::Ptr(_) | BlkOp::Flat(_) | BlkOp::Ref(_))).then_some(BlkSig { params, ret })
-}
-
 /// フラット配列の末端プリミティブフィールド情報。ネストしたクラスは再帰的に展開される。
 #[derive(Clone)]
 struct FlatLeaf {
@@ -2493,6 +2394,8 @@ pub fn generate_llvm_module(
     Some((module, exports))
 }
 
+mod blk;
+use blk::{blk_sig_of, merge_blk_reqs, BlkChildReq, BlkSig};
 mod call_args;
 mod context;
 mod lift;

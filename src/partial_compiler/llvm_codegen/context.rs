@@ -1412,15 +1412,6 @@ impl<'a> GenCtx<'a> {
         self.raw_classes.get(class).is_some_and(|rc| rc.all_public) || self.is_slot_class(class)
     }
 
-    /// 番地で呼ぶ変種の呼ぶ側が初期化の印を確かめる、`class` のフィールドの数（raw レイアウトのクラスか、全フィールドが public の
-    /// 欄を持つクラス。ほかは `None`・7-14・object_memory_plan.md 3-1 の ⅵ の ④）。
-    pub(super) fn blk_block_fields(&self, class: &str) -> Option<usize> {
-        match self.raw_classes.get(class) {
-            Some(rc) => Some(rc.layout.fields.len()),
-            None => self.slot_classes.get(class).filter(|sc| sc.all_public).map(|sc| sc.fields.len()),
-        }
-    }
-
     /// `class` の表（[`Self::direct_class_desc`]）を出せるか（raw レイアウトのクラスか、欄を持つクラスで全フィールドが public）。
     pub(super) fn has_direct_table(&self, class: &str) -> bool {
         self.raw_classes.contains_key(class) || self.is_slot_class(class)
@@ -2087,120 +2078,6 @@ impl<'a> GenCtx<'a> {
         }
         self.code_buf = out;
         self.emit_pf_prelude();
-    }
-
-    /// 確かめ済みの番地 `p`（クラスが `class` の表のとおりで、全フィールドが初期化済み）から `attr` を検査なしで読む
-    /// （番地で呼ぶ変種・7-14）。読めない型・幅なら何も出さずに `None`。
-    pub(super) fn emit_trusted_read(&mut self, class: &str, p: &str, attr: &str, ty: Ty) -> Option<(String, Ty)> {
-        use crate::interpreter::value::block;
-        let (_, desc, (ity, ext)) = self.direct_read_plan(class, attr, ty)?;
-        let offset = block::field_offset(desc.byte_offset);
-        let fp = self.fresh_reg();
-        self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {offset}"));
-        let rawv = self.fresh_reg();
-        self.ec(&format!("{rawv} = load {ity}, ptr {fp}, align {}", desc.width.byte_width()));
-        Some(match ext {
-            None => (rawv, ty),
-            Some(op) => {
-                let w = self.fresh_reg();
-                self.ec(&format!("{w} = {op} {ity} {rawv} to {}", llvm_ty(ty)));
-                (w, ty)
-            }
-        })
-    }
-
-    /// 確かめ済みの番地 `p`（全フィールドが初期化済みで、不変でない）へ `attr` を検査なしで書く（7-14）。書けない
-    /// （`let` のフィールド・値の型が入らない）なら何も出さずに `false`。初期化の印は立っているので触らない。
-    pub(super) fn emit_trusted_write(&mut self, class: &str, p: &str, attr: &str, v: &str, vt: Ty) -> bool {
-        use crate::interpreter::value::block;
-        let Some((_, desc, (ity, conv))) = self.direct_write_plan(class, attr, vt) else { return false };
-        let offset = block::field_offset(desc.byte_offset);
-        let stored = match conv {
-            None => v.to_string(),
-            Some(op) => {
-                let c = self.fresh_reg();
-                self.ec(&format!("{c} = {op} {v} to {ity}"));
-                c
-            }
-        };
-        let fp = self.fresh_reg();
-        self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {offset}"));
-        self.ec(&format!("store {ity} {stored}, ptr {fp}, align {}", desc.width.byte_width()));
-        true
-    }
-
-    /// 番地で呼ぶ変種の本体の `self.attr`（`mut self` を番地で受けた・7-14）。読めなければ変種を捨てる（`blk_failed`）。
-    pub(super) fn emit_blk_self_read(&mut self, attr: &str) -> (String, Ty) {
-        let p = self.blk_self.clone().expect("only inside a `_blk` body with a `mut self` block");
-        let class = self.current_class.clone();
-        let ty = class.as_ref().and_then(|c| self.class_fields.get(c)).and_then(|f| f.get(attr)).copied();
-        if let (Some(c), Some(t)) = (class, ty) {
-            if let Some(r) = self.emit_trusted_read(&c, &p, attr, t) {
-                return r;
-            }
-        }
-        self.blk_failed = true;
-        ("0".to_string(), Ty::Int)
-    }
-
-    /// 番地で呼ぶ変種の本体の `self.attr = v`（7-14）。書けなければ変種を捨てる（`blk_failed`）。`let self` を番地で受けた
-    /// 本体（[`BlkOp::Ref`]）は書かない（型検査が止める形だが、来たら変種を捨てる）。
-    pub(super) fn emit_blk_self_write(&mut self, attr: &str, v: &str, vt: Ty) {
-        let p = self.blk_self.clone().expect("only inside a `_blk` body with a `mut self` block");
-        let ok = match self.current_class.clone() {
-            Some(c) if self.blk_self_mut && matches!(vt, Ty::Int | Ty::Float) => self.emit_trusted_write(&c, &p, attr, v, vt),
-            _ => false,
-        };
-        if !ok {
-            self.blk_failed = true;
-        }
-    }
-
-    /// 番地で呼ぶ変種の本体の `self.attr`（`self` は欄を持つクラスで、`attr` は子のインスタンスの欄）の子の先頭の塊の番地を、
-    /// 受け手の塊の欄から検査なしで読む（object_memory_plan.md 3-1 の ⅵ の ④）。戻り値は (番地, 子のクラス)。子を
-    /// 呼ぶ側が確かめる物（[`BlkChildReq`]）に足す（`writes` は本体が子へ書くか）。たどれなければ何も出さずに `None`。
-    /// ⚠ 呼ぶ側（[`Self::emit_blk_method_call`]）は、受け手の全フィールドの初期化・子のクラス・子の全フィールドの初期化
-    ///   （`writes` なら不変でないこと）を確かめてから呼ぶ。本体はコールバックを呼ばないので、呼んでいる間に子は差し替わらない。
-    pub(super) fn emit_blk_child_ptr(&mut self, attr: &str, writes: bool) -> Option<(String, String)> {
-        let p = self.blk_self.clone()?;
-        if writes && !self.blk_self_mut {
-            return None;
-        }
-        let pclass = self.current_class.clone()?;
-        let sc = self.slot_classes.get(&pclass).filter(|sc| sc.all_public)?;
-        let idx = sc.fields.iter().position(|(n, _)| n == attr)?;
-        let class = sc.inst_types.get(idx)?.clone()?;
-        let (_, offset) = self.inst_slot_of(&pclass, attr, &class)?;
-        let fp = self.fresh_reg();
-        self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {offset}"));
-        let child = self.fresh_reg();
-        self.ec(&format!("{child} = load ptr, ptr {fp}, align 8"));
-        merge_blk_reqs(&mut self.blk_cur_reqs, &[BlkChildReq { attr: attr.to_string(), class: class.clone(), writes }]);
-        Some((child, class))
-    }
-
-    /// 番地で呼ぶ変種の本体の `self.c.attr`（3-1 の ⅵ の ④）。読めなければ変種を捨てる（`blk_failed`）。
-    pub(super) fn emit_blk_child_read(&mut self, child_attr: &str, attr: &str) -> (String, Ty) {
-        if let Some((cp, class)) = self.emit_blk_child_ptr(child_attr, false) {
-            let ty = self.class_fields.get(&class).and_then(|f| f.get(attr)).copied();
-            if let Some(r) = ty.and_then(|t| self.emit_trusted_read(&class, &cp, attr, t)) {
-                return r;
-            }
-        }
-        self.blk_failed = true;
-        ("0".to_string(), Ty::Int)
-    }
-
-    /// 番地で呼ぶ変種の本体の `self.c.attr = v`（3-1 の ⅵ の ④）。書けなければ変種を捨てる（`blk_failed`）。
-    pub(super) fn emit_blk_child_write(&mut self, child_attr: &str, attr: &str, v: &str, vt: Ty) {
-        let ok = matches!(vt, Ty::Int | Ty::Float)
-            && match self.emit_blk_child_ptr(child_attr, true) {
-                Some((cp, class)) => self.emit_trusted_write(&class, &cp, attr, v, vt),
-                None => false,
-            };
-        if !ok {
-            self.blk_failed = true;
-        }
     }
 
     /// インスタンスの先頭の塊 `p` の flags の語（初期化の印・不変の印・`block::FLAGS_WORD`）の番地を出す。

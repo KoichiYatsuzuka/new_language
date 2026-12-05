@@ -396,7 +396,10 @@ A `_fast` variant is only emitted if:
 - At least one parameter is a class instance with typed (`int`/`float`) fields
 - That parameter is never written in the function body (purity analysis via `body_writes_param`)
 
-#### `@f_blk` (internal — block-pointer variant of a raw-layout class's method, copy_alloc_speed_plan.md 7-14)
+#### `@f_blk` (internal — block-pointer variant of a raw-layout / slot class's method, copy_alloc_speed_plan.md 7-14)
+
+All of it lives in `llvm_codegen/blk.rs` (candidates `blk_sig_of`, body `emit_fn_blk`, `self.f` / `self.c.f` access and
+inner calls, call sites `emit_blk_method_call`; split out of mod.rs / context.rs / function.rs / expr/methods.rs on 2026-12-06).
 
 `mut self` arrives as the instance's block address (`ptr %_bp_self`) and its fields are read/written with plain
 `load` / `store` (no init/immutable checks); `let self` and `let` class params of raw-layout classes arrive flattened

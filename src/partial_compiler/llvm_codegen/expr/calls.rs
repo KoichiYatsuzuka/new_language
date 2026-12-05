@@ -499,7 +499,7 @@ impl<'a> GenCtx<'a> {
 
     /// `obj.m(args)` を、このモジュールのメソッドの直接呼び出しで呼ぶ（受け手のクラスが分かり、呼べるメソッドのとき）。
     /// 当てはまらなければ何も出さずに `None`（呼ぶ側がハンドル ABI の [`Self::gen_call`] を使う）。
-    pub(super) fn gen_method_call_expr(&mut self, func: &Expr, args: &[CallArg], site: CallSite<'_>) -> Option<(String, Ty)> {
+    pub(in crate::partial_compiler::llvm_codegen) fn gen_method_call_expr(&mut self, func: &Expr, args: &[CallArg], site: CallSite<'_>) -> Option<(String, Ty)> {
         // ── Typed intra-module method calls on known class instances ──
         if let Expr::Attr { object, attr, .. } = func {
             let receiver = self.receiver_class(object);

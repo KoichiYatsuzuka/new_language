@@ -266,7 +266,7 @@ impl<'a> GenCtx<'a> {
     /// 書かれた引数の数が仮引数の数（メソッドは受け手を含む・`with_self`）とちょうど同じこと。
     /// 既定値を省いた呼び出しは直接呼ばず、名前による呼び出しへ回す（宣言どおりの束縛が既定値を埋める・1-11）。
     /// ⚠ 以前は書かれた数のまま `_impl` を呼び、足りない引数がごみになっていた（`fdef(10)` が 7 でなく 10）。
-    pub(super) fn direct_callee(&self, sym: &str, n_args: usize, with_self: bool) -> bool {
+    pub(in crate::partial_compiler::llvm_codegen) fn direct_callee(&self, sym: &str, n_args: usize, with_self: bool) -> bool {
         self.is_module_fn(sym)
             && self.fn_sigs.get(sym).is_some_and(|s| s.param_tys.len() == n_args + usize::from(with_self))
     }
