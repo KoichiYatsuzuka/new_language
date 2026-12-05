@@ -56,7 +56,7 @@ Rust / Python との対照表は [language_comparison.md](language_comparison.md
 
 | ファイル | 内容 |
 |---|---|
-| [00_overview.md](grammar/00_overview.md) | 処理の流れ（読み込み → 字句 → 構文 → 型検査 → 実行）、実行時の誤りの伝わり方、CLI のオプション、スクリプトに渡す引数（`args["key"]`） |
+| [00_overview.md](grammar/00_overview.md) | 処理の流れ（読み込み → 字句 → 構文と import → 展開 → 型検査と名前の解決 → VM で実行）、どの文を VM とツリーウォークのどちらで実行するか、入口（`--compile`・REPL・デバッガ・VS Code 拡張）ごとの違い、誤りの段階と出方、CLI のオプション、スクリプトに渡す引数（`args`） |
 | [01_lexer.md](grammar/01_lexer.md) | ソースの文字コードと改行、キーワードの一覧（宣言・制御・例外・定義・型・アクセス・import・リテラル・論理）、演算子、数値と文字列のリテラル（エスケープ・`b"..."`・複数行）、インデント（INDENT / DEDENT）、コメント |
 | [02_variables.md](grammar/02_variables.md) | `let` / `mut` / `const` / `static mut`、タプルのアンパック宣言、`freeze`、再宣言の禁止、スコープ（レキシカル・ブロック・見えない名前の誤り）、クロージャのキャプチャ、`copy()` と `__copy__`、可変性と引数の渡し方（どの値をいつ写すか） |
 | [03_expressions.md](grammar/03_expressions.md) | 演算子の優先順位、リテラル、f-string、`%` 書式、リスト・タプル・辞書・セット、算術・比較・論理・ビット演算、型ガード `is`、キャスト `=>`、呼び出し、属性、trait 修飾 `::`、添字とスライス、テンプレートの型引数、式としての `block` / `if` / `for` / `while` / `match` |
@@ -71,7 +71,7 @@ Rust / Python との対照表は [language_comparison.md](language_comparison.md
 | [12_builtins.md](grammar/12_builtins.md) | Arrow の組み込み関数（`print`・`open` とファイルのメソッド・文字列の `repr` と長さ）、型の値（`bytes` など）、Python 互換の組み込み（`format` の書式・組み込みの名前を値として使う）、対応していない組み込み |
 | [13_metafunctions.md](grammar/13_metafunctions.md) | メタ関数（純粋・配置）、`code:` と `Code`、`quote`、スプライス `<! !>`、メタ情報 `^` と射影、型の値、`!装飾子`、展開の順序と使える組み込み、`gensym` / `compile_error`、テンプレートの展開時の具体化、モジュール、誤りの一覧 |
 
-⚠ grammar/ のファイルには、実装の説明（AST の形・実行する関数の名前）も混ざっています。そのうち 00 / 04 / 05 / 10 の
+⚠ grammar/ のファイルには、実装の説明（AST の形・実行する関数の名前）も混ざっています。そのうち 04 / 05 / 10 の
 実行の説明には、ツリーウォーク実行だった頃の記述が残っています（例: ジェネレータを一度に全部実行する、という記述は今は誤り）。
 言語の規則の部分はそのまま読めます。
 
