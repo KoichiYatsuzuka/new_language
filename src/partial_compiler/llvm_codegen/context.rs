@@ -26,7 +26,7 @@ impl<'a> GenCtx<'a> {
             loop_try_depth:  Vec::new(),
             ctx_tokens:      Vec::new(),
             cur_blk:         "entry".to_string(),
-            pend_flag:       None,
+            pf_used:         false,
             err_exits:       Vec::new(),
             escape_sites:    0,
             iter_scopes:     Vec::new(),
@@ -853,30 +853,39 @@ impl<'a> GenCtx<'a> {
         self.emit_pending_now();
     }
 
-    /// 誤りが積まれているか（`i1`）。`try` を持つ関数は印の番地から読み、ほかは聞く（`CB_EXC_PENDING`・約 2 ns）。
+    /// 誤りが積まれているか（`i1`）。印の番地（[`Self::pending_flag_ptr`]）から読む。
+    /// ⚠ 以前は `try` を持たない関数は聞いていた（`CB_EXC_PENDING`・約 2 ns）。
     fn load_pending(&mut self) -> String {
-        let n = match self.pend_flag.clone() {
-            Some(p) => {
-                let n = self.fresh_reg();
-                self.ec(&format!("{n} = load atomic i32, ptr {p} monotonic, align 4"));
-                n
-            }
-            None => self.call_cb(CB_EXC_PENDING, &[]),
-        };
+        let p = self.pending_flag_ptr();
+        let n = self.fresh_reg();
+        self.ec(&format!("{n} = load atomic i32, ptr {p} monotonic, align 4"));
         let is_set = self.fresh_reg();
         self.ec(&format!("{is_set} = icmp ne i32 {n}, 0"));
         is_set
     }
 
-    /// 関数の入口で「誤りが積まれている」印の番地を取る（`try` を出すとき 1 度だけ）。
+    /// このスレッドの「誤りが積まれている」印（`exc_pending` と同じ 0 / 1）の番地のレジスタ（`%_pfv`）。本体の先頭で 1 度だけ
+    /// `@_pf_get`（DLL のスレッドごとの大域に覚えた番地・無ければ `CB_PENDING_FLAG` で聞く）を呼んで置く（[`Self::emit_pf_prelude`]）。
+    /// ⚠ 入口の確保（`ea`）の間には置かない: `@_pf_get` を展開すると区画が割れ、後ろの `alloca` が入口の区画から外れて
+    ///   レジスタにならない。typed の変種はコールバックも TLS も使わないので、使えば typed の変種を捨てる。
+    pub(super) fn pending_flag_ptr(&mut self) -> &'static str {
+        if self.typed_mode {
+            self.typed_failed = true;
+        }
+        self.pf_used = true;
+        "%_pfv"
+    }
+
+    /// `try` を出すときの印の番地の準備（[`Self::pending_flag_ptr`] を使う）。
     pub(super) fn ensure_pend_flag(&mut self) {
-        if self.pend_flag.is_none() {
-            let (cb, fp, f, p) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
-            self.ea(&format!("{cb} = load ptr, ptr @CB"));
-            self.ea(&format!("{fp} = getelementptr inbounds %ArCallbacks, ptr {cb}, i32 0, i32 {CB_PENDING_FLAG}"));
-            self.ea(&format!("{f} = load ptr, ptr {fp}"));
-            self.ea(&format!("{p} = call ptr () {f}()"));
-            self.pend_flag = Some(p);
+        self.pending_flag_ptr();
+    }
+
+    /// 本体（`code_buf`）が印の番地（`%_pfv`）を使うなら、先頭に取る命令を置く。本体は入口の区画の確保の直後から始まるので、
+    /// どの使い方にも先立つ。
+    pub(super) fn emit_pf_prelude(&mut self) {
+        if std::mem::take(&mut self.pf_used) {
+            self.code_buf.insert_str(0, "  %_pfv = call ptr @_pf_get()\n");
         }
     }
 
@@ -1731,7 +1740,34 @@ impl<'a> GenCtx<'a> {
             self.ea(&format!("store ptr null, ptr {ip}"));
             self.ip_vars.insert(al, (ip.clone(), class.to_string()));
         }
-        Some(self.load_or_fetch_block(&ip, CB_INST_BLOCK, &args))
+        Some(self.load_or_fetch_var_block(&ip, &args))
+    }
+
+    /// 変数の値の塊の置き場 `ip`（`%_ip_x`）から読む。空か、このスレッドに誤りが積まれていれば `CB_INST_BLOCK` で取り直す（誤りが
+    /// 積まれていれば空が返り、呼ぶ側は今までの道へ回る・known_bugs.md #26）。置き場は呼び出しの後も捨てない（3-1 の ⅱ・
+    /// [`Self::finish_block_cache`]）ので、誤りの印をここで見る。
+    fn load_or_fetch_var_block(&mut self, ip: &str, args: &[String]) -> String {
+        let pf = self.pending_flag_ptr();
+        let p0 = self.fresh_reg();
+        self.ec(&format!("{p0} = load ptr, ptr {ip}"));
+        let empty = self.fresh_reg();
+        self.ec(&format!("{empty} = icmp eq ptr {p0}, null"));
+        let flag = self.fresh_reg();
+        self.ec(&format!("{flag} = load atomic i32, ptr {pf} monotonic, align 4"));
+        let pending = self.fresh_reg();
+        self.ec(&format!("{pending} = icmp ne i32 {flag}, 0"));
+        let refetch = self.fresh_reg();
+        self.ec(&format!("{refetch} = or i1 {empty}, {pending}"));
+        let (bfetch, bhave) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&refetch, &bfetch, &bhave);
+        self.start_block(&bfetch);
+        let p1 = self.call_cb(CB_INST_BLOCK, args);
+        self.ec(&format!("store ptr {p1}, ptr {ip}"));
+        self.br(&bhave);
+        self.start_block(&bhave);
+        let p = self.fresh_reg();
+        self.ec(&format!("{p} = load ptr, ptr {ip}"));
+        p
     }
 
     /// 変数の置き場 `al`（`%_al_x`）が今持っている値の塊の番地 `p`（クラス `class` として取った）を、番地の置き場（[`Self::emit_block_ptr`]）
@@ -1810,13 +1846,18 @@ impl<'a> GenCtx<'a> {
             }
         }
         if self.ip_vars.is_empty() && self.ap_vars.is_empty() && self.fp_vars.is_empty() {
+            self.emit_pf_prelude();
             return;
         }
-        // (変数の置き場, 番地の置き場)。入れ子の受け手は親の変数の置き場で並べる。差し込む順を決めるために並べ替える
-        // （表から取り出す順は実行ごとに変わり、生成 IR が毎回違ってしまう）
-        let mut vars: Vec<(String, String)> = self.ip_vars.drain().map(|(al, (ip, _))| (al, ip)).collect();
-        vars.extend(self.ap_vars.drain().map(|((al, _), (ap, _))| (al, ap)));
-        vars.extend(self.fp_vars.drain().map(|((al, _, _), fp)| (al, fp)));
+        // (変数の置き場, 番地の置き場, 呼び出しの後で捨てるか)。入れ子の受け手は親の変数の置き場で並べる。差し込む順を決めるために
+        // 並べ替える（表から取り出す順は実行ごとに変わり、生成 IR が毎回違ってしまう）。
+        // 変数の値の塊（`%_ip_x`）は呼び出しの後も捨てない（object_memory_plan.md 3-1 の ⅱ）: 塊は変数の欄（アリーナ）が生かしていて、
+        // 変数へ書くまで同じインスタンスを指す。呼び出しの後で捨てていた理由（known_bugs.md #26: 誤りを積んだコールバックの後に番地へ
+        // 書いた）は、使うたびに誤りの印を見ることで守る（[`Self::emit_block_ptr`]）。子の塊（`%_apN`）と値の番地（`fp_vars`）は、
+        // 呼び出しが親のフィールドを差し替えうるので今までどおり捨てる。
+        let mut vars: Vec<(String, String, bool)> = self.ip_vars.drain().map(|(al, (ip, _))| (al, ip, false)).collect();
+        vars.extend(self.ap_vars.drain().map(|((al, _), (ap, _))| (al, ap, true)));
+        vars.extend(self.fp_vars.drain().map(|((al, _, _), fp)| (al, fp, true)));
         vars.sort();
         let mut out = String::with_capacity(self.code_buf.len() + 64);
         let mut cb_regs: HashMap<String, usize> = HashMap::new();
@@ -1826,13 +1867,13 @@ impl<'a> GenCtx<'a> {
             let body = line.trim_start();
             if let Some(callee) = cb_field_of_call(body, &mut cb_regs) {
                 if !matches!(callee, CallKind::KeepsBlocks) {
-                    for (_, ip) in &vars {
+                    for (_, ip, _) in vars.iter().filter(|(_, _, after_calls)| *after_calls) {
                         out.push_str(&format!("  store ptr null, ptr {ip}\n"));
                     }
                     continue;
                 }
             }
-            for (al, ip) in &vars {
+            for (al, ip, _) in &vars {
                 let writes = if body.starts_with("store ") {
                     line.ends_with(&format!(", ptr {al}"))
                 } else if body.contains(" = load ") {
@@ -1849,6 +1890,7 @@ impl<'a> GenCtx<'a> {
             }
         }
         self.code_buf = out;
+        self.emit_pf_prelude();
     }
 
     /// 確かめ済みの番地 `p`（クラスが `class` の表のとおりで、全フィールドが初期化済み）から `attr` を検査なしで読む
@@ -2282,6 +2324,8 @@ pub(super) fn cb_field_of_call(body: &str, regs: &mut HashMap<String, usize>) ->
         // 番地で呼ぶ変種（7-14）: 本体は何も呼ばず、渡された塊の数値のフィールドだけを読み書きする（子を差し替えず、誤りも
         // 積まない・作れなかった変種は呼ぶ側ごと作り直すので、呼び出しが残るのは作れた変種だけ）。覚えた番地はそのまま使える（7-19）
         Some(name) if name.starts_with('@') && name.ends_with("_blk") => CallKind::KeepsBlocks,
+        // 誤りの印の番地を取るだけ（`@_pf_get`・3-1 の ⅱ）
+        Some("@_pf_get") => CallKind::KeepsBlocks,
         _ => CallKind::Other,
     })
 }

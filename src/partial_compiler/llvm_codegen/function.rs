@@ -26,7 +26,7 @@ impl<'a> GenCtx<'a> {
         self.try_stack.clear();
         self.loop_try_depth.clear();
         self.ctx_tokens.clear();
-        self.pend_flag = None;
+        self.pf_used = false;
         self.err_exits.clear();
         self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();
@@ -327,7 +327,7 @@ impl<'a> GenCtx<'a> {
         self.try_stack.clear();
         self.loop_try_depth.clear();
         self.ctx_tokens.clear();
-        self.pend_flag = None;
+        self.pf_used = false;
         self.err_exits.clear();
         self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();
@@ -400,6 +400,8 @@ impl<'a> GenCtx<'a> {
 
         let ok = !self.blk_failed && !self.fast_failed && calls_only_intrinsics(&self.code_buf);
         if ok {
+            // 印の番地を取る命令（`@_pf_get`）は誤りを積まず、子も差し替えない（呼ぶ側の覚えた番地はそのまま使える）
+            self.emit_pf_prelude();
             let impl_ret = if ret_ty == Ty::Float { "double" } else { "i64" };
             self.fn_defs.push_str(&format!(
                 "\ndefine internal {impl_ret} @{name}_blk({}) {{\nentry:\n{}{}}}\n",
@@ -496,7 +498,7 @@ impl<'a> GenCtx<'a> {
         self.try_stack.clear();
         self.loop_try_depth.clear();
         self.ctx_tokens.clear();
-        self.pend_flag = None;
+        self.pf_used = false;
         self.err_exits.clear();
         self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();
@@ -636,7 +638,7 @@ impl<'a> GenCtx<'a> {
         self.try_stack.clear();
         self.loop_try_depth.clear();
         self.ctx_tokens.clear();
-        self.pend_flag = None;
+        self.pf_used = false;
         self.err_exits.clear();
         self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();
@@ -714,7 +716,7 @@ impl<'a> GenCtx<'a> {
         self.try_stack.clear();
         self.loop_try_depth.clear();
         self.ctx_tokens.clear();
-        self.pend_flag = None;
+        self.pf_used = false;
         self.err_exits.clear();
         self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();

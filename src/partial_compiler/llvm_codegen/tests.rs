@@ -211,11 +211,12 @@ fn copies(mut v: V) -> str:
     }
 }
 
-/// 覚えた番地（8-5）は、番地を取るコールバックと LLVM の組み込みのほかの `call` の直後で捨てる（known_bugs.md #26）。
+/// 覚えた番地（8-5）は、番地を取るコールバックと LLVM の組み込みのほかの `call` を分けて数える。変数の値の塊（`%_ip_x`）は呼び出しの後も
+/// 捨てず、読むたびに誤りの印を見て、積まれていれば取り直す（known_bugs.md #26・object_memory_plan.md 3-1 の ⅱ）。
 /// ⚠ 以前は変数へ書いたときだけ捨てていたので、誤りを積んだコールバックの後の書き込みが、番地を取り直す
 /// コールバック（先に積まれた誤りがあれば空を返す）を通らずに番地へ書いた。
 #[test]
-fn remembered_blocks_are_dropped_after_other_calls() {
+fn remembered_blocks_are_checked_for_errors_after_other_calls() {
     use super::context::{cb_field_of_call, CallKind};
     let mut regs = std::collections::HashMap::new();
     let gep = |n: usize, r: &str| format!("%g{r} = getelementptr inbounds %ArCallbacks, ptr %cb, i32 0, i32 {n}");
@@ -253,23 +254,38 @@ fn after(mut p: P, let xs: list[int]) -> None:
     let start = ir.find("@after_impl(").expect("after_impl is defined");
     let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
     let mut regs = std::collections::HashMap::new();
-    let (mut kept, mut dropped) = (0, 0);
+    let (mut kept, mut others) = (0, 0);
     for (i, line) in body.iter().enumerate() {
         let next = body.get(i + 1).copied().unwrap_or("");
         match cb_field_of_call(line.trim_start(), &mut regs) {
-            Some(CallKind::KeepsBlocks) => {
-                assert!(!next.contains("store ptr null, ptr %_ip_p"), "kept after {line}");
-                kept += 1;
-            }
+            Some(CallKind::KeepsBlocks) => kept += 1,
+            // 変数の値の塊は呼び出しの後も捨てない（object_memory_plan.md 3-1 の ⅱ）
             Some(CallKind::Other) => {
-                assert_eq!(next.trim_start(), "store ptr null, ptr %_ip_p", "dropped right after {line}");
-                dropped += 1;
+                assert!(!next.contains("store ptr null, ptr %_ip_p"), "kept after {line}");
+                others += 1;
             }
             None => {}
         }
     }
     assert!(kept >= 1, "the block of p is taken by CB_INST_BLOCK:\n{}", body.join("\n"));
-    assert!(dropped >= 2, "the subscript and the slow paths drop it:\n{}", body.join("\n"));
+    assert!(others >= 1, "the subscript is another call:\n{}", body.join("\n"));
+    // 覚えた番地を読むたびに誤りの印を見て、積まれていれば取り直す（誤りがあれば空が返り、今までの道へ回る・#26）
+    // 取り直して置き場へ書く所（`store ptr %r, ptr %_ip_p`）ごとに、その前で置き場が空か・印が立っているかを見ている
+    let refetches: Vec<usize> = body
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.trim_start().starts_with("store ptr %") && l.ends_with(", ptr %_ip_p"))
+        .map(|(i, _)| i)
+        .collect();
+    assert!(refetches.len() >= 2, "both writes use the remembered block:\n{}", body.join("\n"));
+    for i in &refetches {
+        let window = body[i.saturating_sub(14)..*i].join("\n");
+        assert!(
+            window.contains("= load ptr, ptr %_ip_p") && window.contains("load atomic i32, ptr %_pfv monotonic") && window.contains("= or i1 "),
+            "checked for errors:\n{window}"
+        );
+    }
+    assert!(body.iter().any(|l| l.trim_start() == "%_pfv = call ptr @_pf_get()"), "{}", body.join("\n"));
 }
 
 /// 入れ子の受け手 `h.v` の番地は（変数, 属性）ごとに 1 つの置き場に覚え、置き場が空のときだけ `CB_ATTR_BLOCK` を呼ぶ
@@ -415,10 +431,8 @@ fn adds(mut h: H) -> None:
     // 子を親のスロットから読む受け手は、同じ親から 2 つ取ってもまとめずに 1 つずつ読む（`CB_ATTR_BLOCKS` を使わない）
     let adds = body_of("adds");
     let gep = |n: usize| format!(", i32 0, i32 {n}");
-    assert!(!adds.iter().any(|l| l.ends_with(&gep(super::CB_ATTR_BLOCKS))), "{}", adds.join("
-"));
-    assert!(adds.iter().filter(|l| l.contains("load atomic i64, ptr @_ic")).count() >= 2, "{}", adds.join("
-"));
+    assert!(!adds.iter().any(|l| l.ends_with(&gep(super::CB_ATTR_BLOCKS))), "{}", adds.join("\n"));
+    assert!(adds.iter().filter(|l| l.contains("load atomic i64, ptr @_ic")).count() >= 2, "{}", adds.join("\n"));
     let writes = body_of("writes");
     let direct_stores = writes
         .iter()
@@ -1360,7 +1374,7 @@ class K:
 }
 
 /// 例外を出しうる関数（コールバックを呼ぶ関数・`raise` を持つ関数）を直接呼んだ後だけ、例外が積まれているかを
-/// `CB_EXC_PENDING` で見て、積まれていればすぐ戻る（known_bugs.md #28）。コールバックを呼ばない数値だけの関数の
+/// 誤りの印（`%_pfv`）で見て、積まれていればすぐ戻る（known_bugs.md #28）。コールバックを呼ばない数値だけの関数の
 /// 呼び出しには何も足さない（不動点で決める・呼ぶ側を呼ばれる側より先に生成しても同じ）。`float` を返す関数の
 /// `raise` は `ret double` で戻る（#27・以前は `ret i64 -2` で clang が落ちた）。
 #[test]
@@ -1398,7 +1412,8 @@ fn fail_f(let n: int) -> float:
         let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
-    let pending = format!("i32 0, i32 {}\n", super::CB_EXC_PENDING);
+    // 確かめは誤りの印の番地（`%_pfv`）から読む（object_memory_plan.md 3-1 の ⅱ・以前は `CB_EXC_PENDING` を呼んでいた）
+    let pending = "load atomic i32, ptr %_pfv monotonic";
     // 数値だけの関数の呼び出しには足さない（float だけ。int の加減乗はあふれて誤りになりうる・open_bugs.md の #22）
     let pure = body_of("caller_pure");
     assert!(pure.contains("@sq_impl("), "{pure}");
@@ -1416,7 +1431,7 @@ fn fail_f(let n: int) -> float:
 }
 
 /// int のあふれでだけ誤りになる関数（`overflow_fns`・speed_plan.md 3-15）を直接呼んだ後は、戻り値が誤りの印（`-2` / `0.0`）のときだけ
-/// `CB_EXC_PENDING` で確かめる。`raise` もする関数・`try` の中の呼び出しは、今までどおり毎回確かめる。
+/// 誤りの印（`%_pfv`）で確かめる。`raise` もする関数・`try` の中の呼び出しは、今までどおり毎回確かめる。
 #[test]
 fn overflow_only_callees_are_checked_by_the_returned_mark() {
     let src = "\
@@ -1459,7 +1474,8 @@ fn in_try(let n: int) -> int:
         let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
-    let pending = format!("i32 0, i32 {}\n", super::CB_EXC_PENDING);
+    // 確かめは誤りの印の番地（`%_pfv`）から読む（object_memory_plan.md 3-1 の ⅱ・以前は `CB_EXC_PENDING` を呼んでいた）
+    let pending = "load atomic i32, ptr %_pfv monotonic";
     let int_marks = |body: &str| body.lines().filter(|l| l.contains("= icmp eq i64 %") && l.ends_with(", -2")).count();
     // 印のときだけ確かめる: 呼び出しごとに印の比較が 1 つ、確かめはその枝の中に 1 つ（印を見た後でしか読まない）
     for f in ["use_int", "use_twice"] {
@@ -2046,8 +2062,7 @@ fn outer(let xs: list[int]) -> int:
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("
 ")
     };
-    let checks = |f: &str| body(f).matches(&format!("i32 0, i32 {}
-", super::CB_EXC_PENDING)).count();
+    let checks = |f: &str| body(f).matches("load atomic i32, ptr %_pfv monotonic").count();
     let at_entry = |f: &str| body(f).matches("@_rec_chk monotonic").count() / 2;
     let got: Vec<(&str, usize, usize)> = ["scan", "numbers", "read", "calls", "calls_numbers", "down", "ping", "pong", "fact", "outer"]
         .into_iter()
@@ -2427,7 +2442,12 @@ fn nested(let n: int) -> int:
     let flags = |f: &str| body(f).iter().filter(|l| l.contains("load atomic i32")).count();
     // 本体に誤りを積みうるものは無い: 入る前の確かめと、周の終わりの 256 回に 1 回の確かめ（#53・送出し直す道がある）だけ。印は入口で取り、
     // コールバックは使わない。周ごとの巻き戻しも無い
-    assert_eq!((count("numbers", super::CB_PENDING_FLAG), flags("numbers"), count("numbers", super::CB_EXC_PENDING)), (1, 2, 0));
+    // 印の番地は本体の先頭で 1 度だけ取る（`@_pf_get`・スレッドごとに最初の 1 回だけ `CB_PENDING_FLAG` を聞く・3-1 の ⅱ）
+    let pf_gets = |f: &str| body(f).iter().filter(|l| l.contains("call ptr @_pf_get()")).count();
+    assert_eq!(
+        (pf_gets("numbers"), count("numbers", super::CB_PENDING_FLAG), flags("numbers"), count("numbers", super::CB_EXC_PENDING)),
+        (1, 0, 2, 0)
+    );
     // 例外の処理を終えるのは、`except` の終わり・送出し直す前と、`except` の中の `acc += 1` があふれて戻る道（open_bugs.md の #22）
     assert_eq!((count("numbers", super::CB_CATCH_EXCEPTION), count("numbers", super::CB_EXC_MATCH), count("numbers", super::CB_END_HANDLING)), (1, 1, 3));
     // 保存点は例外の道に 1 つ（と、本体の `acc += i` があふれて `except` へ飛ぶ道に 1 つ・open_bugs.md の #22）、巻き戻しは `except` の

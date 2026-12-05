@@ -813,6 +813,25 @@ fn module_header() -> &'static str {
 ; 自分に戻りうる関数の入口で誤りを確かめる回数（known_bugs.md #53）
 @_rec_chk = internal global i32 0, align 4
 
+; このスレッドの「誤りが積まれている」印の番地（field 125）。スレッドごとに最初の 1 回だけ聞く（object_memory_plan.md 3-1 の ⅱ）。
+; 関数は入口で 1 度 `@_pf_get` を呼んで `%_pfv` に置き、確かめは番地から読む（`GenCtx::pending_flag_ptr`）
+@_pf = internal thread_local global ptr null, align 8
+
+define internal ptr @_pf_get() alwaysinline {
+  %t = load ptr, ptr @_pf, align 8
+  %z = icmp eq ptr %t, null
+  br i1 %z, label %fetch, label %have
+fetch:
+  %cb = load ptr, ptr @CB
+  %fp = getelementptr inbounds %ArCallbacks, ptr %cb, i32 0, i32 125
+  %f = load ptr, ptr %fp
+  %n = call ptr () %f()
+  store ptr %n, ptr @_pf, align 8
+  ret ptr %n
+have:
+  ret ptr %t
+}
+
 define void @ar_init(ptr %cb) {
   store ptr %cb, ptr @CB
   ret void
@@ -1006,8 +1025,9 @@ struct GenCtx<'a> {
     /// 誤りで関数から抜ける道の行き先（いちばん外の `for` の反復の置き場 → その反復を捨てて戻る区画・2-23）。道ごとに捨てる命令を
     /// 出すと、ループの多い関数で clang の生成が変わり、k6_boundary が 4〜6% 遅くなった（同じ置き場の道は 1 つの区画に集める）。
     err_exits: Vec<(String, String)>,
-    /// 今の関数が `try` を持つなら、入口で取った「誤りが積まれている」印の番地（`CB_PENDING_FLAG`・2-23）。確かめは番地から読む。
-    pend_flag: Option<String>,
+    /// 今の関数が「誤りが積まれている」印の番地（`%_pfv`・入口で `@_pf_get` が返す・2-23 / object_memory_plan.md 3-1 の ⅱ）を
+    /// 使うか。使うなら [`GenCtx::finish_block_cache`] / `emit_fn_blk` が本体の先頭に `%_pfv` を取る命令を置く。
+    pf_used: bool,
     /// 今出しているブロックの名前（`phi` の入り口。確かめで区切ると変わる・2-23）。
     cur_blk: String,
     // Block context stack for block_return / loop_yield
