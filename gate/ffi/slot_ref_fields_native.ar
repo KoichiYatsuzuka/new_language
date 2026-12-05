@@ -8,6 +8,8 @@
 #   - 連結の `self.name` を 2 回・f-string・`s += r.name`
 #   - 連結の後ろで欄を書き換えるメソッドを呼ぶ（つなぐのは先に読んだ値）
 #   - 初期化していない欄（今までの読み出しの道で、同じ誤り）
+#   - `for x in self.f`（3-1 の ⅴ の ②）: `list[クラス]`（留め置きの欄で回る入口）と `list[str]`（要素を積む入口）、ループの中で欄を
+#     付け替える・同じリストへ足す（入ったときの要素を回る）、仮引数の受け手
 # 期待値はモジュールを VM で走らせた結果（.arc を消して走らせたものと同じ）。
 #
 # ⚠ 期待値と違えば check_eq が止める。
@@ -60,3 +62,25 @@ try:
 except AttributeError as e:
     errs.append("label")
 check_eq(errs, ["push", "total", "label"], "uninitialized slot fields raise AttributeError")
+
+# ⑥ `for x in self.f`（3-1 の ⅴ の ②）
+mut bag = m.Bag([m.Item(1.0), m.Item(2.0)], ["a", "b"])
+check_eq([bag.total(), bag.joined(), bag.values(), m.bag_sum(bag)], [9.0, "ab", [1.0, 2.0], 3.0], "for loops over slot lists of instances and strings")
+check_eq([bag.total_while_replacing(), bag.values()], [3.0, [100.0]], "replacing the field while iterating it")
+check_eq([bag.grow_names(), bag.names], [2, ["a", "b", "a+", "b+"]], "appending to the iterated field")
+# 空のリスト（留め置きの道に入れず、要素を積む入口で回る）
+let none = m.Bag([], [])
+check_eq([none.total(), none.joined(), m.bag_sum(none)], [0.0, "", 0.0], "for loops over empty slot lists")
+mut lazy = m.LazyBag(True)
+check_eq([lazy.total(), lazy.joined()], [1.5, "q"], "for loops over initialized fields of a class with __init__")
+mut lazy0 = m.LazyBag(False)
+mut lerrs: list[str] = []
+try:
+    let t = lazy0.total()
+except AttributeError as e:
+    lerrs.append("total")
+try:
+    let j = lazy0.joined()
+except AttributeError as e:
+    lerrs.append("joined")
+check_eq(lerrs, ["total", "joined"], "for loops over uninitialized slot lists raise AttributeError")

@@ -1175,6 +1175,13 @@ pub struct ArCallbacks {
     pub iter_begin_num_at: extern "C" fn(*const u8, i64, i32, *mut i64) -> i64,
     /// field 103 と同じ関数。部分の種類 4（`str` の欄の番地）を使う生成コードが呼ぶ（前の exe が `.arc` を断るように）。
     pub str_concat_at: extern "C" fn(i64, *const ArTextPart, i32) -> i64,
+
+    // ── 欄の番地で入る `for`（fields 138〜139・object_memory_plan.md 3-1 の ⅴ の ②） ──
+    /// (欄の番地か空, 空のときの `list` のハンドル, 置き場, 表, セル)。field 130 の欄の番地の版。
+    #[allow(clippy::type_complexity)]
+    pub iter_begin_pinned_at: extern "C" fn(*const u8, i64, *mut i64, *const crate::interpreter::value::DirectClassDesc, *mut u64) -> i64,
+    /// (欄の番地か空, 空のときの `list` のハンドル, 置き場)。field 87 の欄の番地の版。
+    pub iter_begin_at: extern "C" fn(*const u8, i64, *mut i64) -> i64,
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

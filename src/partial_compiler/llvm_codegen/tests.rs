@@ -2918,3 +2918,49 @@ fn h(let r: R) -> str:
     let h = body_of("h");
     assert_eq!((calls(&h, super::CB_STR_CONCAT_AT), calls(&h, super::CB_STR_CONCAT)), (0, 1), "{h}");
 }
+
+/// 欄を持つクラスの `list` の欄を反復する `for` は欄の番地で入る（object_memory_plan.md 3-1 の ⅴ の ②）: `list[クラス]` でループ変数を
+/// 留め置きの欄で持てるなら `CB_ITER_BEGIN_PINNED_AT`、ほかの `list` は `CB_ITER_BEGIN_AT`。外れたときは今までの読み出しのハンドル。
+#[test]
+fn for_loops_over_slot_lists_enter_by_address() {
+    let src = "\
+class I:
+    mut v: float
+
+class B:
+    mut items: list[I]
+    mut names: list[str]
+
+fn total(let b: B) -> float:
+    mut s = 0.0
+    for it in b.items:
+        s += it.v
+    return s
+
+fn joined(let b: B) -> str:
+    mut out = \"\"
+    for n in b.names:
+        out += n
+    return out
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |name: &str| {
+        let start = ir.find(&format!("@{name}_impl(")).unwrap_or_else(|| panic!("{name} is compiled:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |body: &str, n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
+    let entries = |body: &str| {
+        [super::CB_ITER_BEGIN_PINNED_AT, super::CB_ITER_BEGIN_AT, super::CB_ITER_BEGIN_PINNED, super::CB_ITER_BEGIN]
+            .map(|n| calls(body, n))
+    };
+    let t = body_of("total");
+    assert_eq!(entries(&t), [1, 0, 0, 0], "{t}");
+    let j = body_of("joined");
+    assert_eq!(entries(&j), [0, 1, 0, 0], "{j}");
+    // 読み出しのコールバックは外れたときの道だけ（それぞれ 1 か所）
+    assert_eq!((calls(&t, super::CB_GET_ATTR_IC), calls(&j, super::CB_GET_ATTR_IC)), (1, 1));
+}

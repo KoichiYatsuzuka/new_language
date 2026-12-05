@@ -3,6 +3,7 @@
 # 欄を持つクラスの `list` / `str` の欄を、生成コードが欄の番地のままコールバックへ渡す形: `x.f.append(v)`・`for e in x.f`（数の並び）・
 # 文字列の連結の部分 `x.f`。値をアリーナに積まずに読んでも、VM と同じ値・同じ誤りになること。連結の後ろの部分が利用者のコードを
 # 動かすとき（`self.name + self.rename(..)`）は、今までどおり先に読む（読んだ後で欄が書き換わっても、つなぐのは読んだときの値）。
+# 3-1 の ⅴ の ②: `for x in self.f`（`list[クラス]` の欄は留め置きの欄で回る入口・ほかの `list` は要素を積む入口）も欄の番地で入る。
 
 class Rec:
     mut name: str
@@ -78,6 +79,75 @@ class Partial:
 
     fn label(let self) -> str:
         return self.name + "?"
+
+class Item:
+    mut v: float
+
+    fn twice(let self) -> float:
+        return self.v * 2.0
+
+class Bag:
+    mut items: list[Item]
+    mut names: list[str]
+
+    fn total(let self) -> float:
+        mut s = 0.0
+        for it in self.items:
+            s += it.twice() + it.v
+        return s
+
+    fn joined(let self) -> str:
+        mut out = ""
+        for n in self.names:
+            out += n
+        return out
+
+    fn values(let self) -> list[float]:
+        mut out: list[float] = []
+        for it in self.items:
+            out.append(it.v)
+        return out
+
+    fn total_while_replacing(mut self) -> float:
+        mut s = 0.0
+        for it in self.items:
+            self.items = [Item(100.0)]
+            s += it.v
+        return s
+
+    fn grow_names(mut self) -> int:
+        mut k = 0
+        for n in self.names:
+            self.names.append(n + "+")
+            k += 1
+        return k
+
+class LazyBag:
+    mut items: list[Item]
+    mut names: list[str]
+
+    fn __init__(mut self, let fill: bool) -> None:
+        if fill:
+            self.items = [Item(1.5)]
+            self.names = ["q"]
+
+    fn total(let self) -> float:
+        mut s = 0.0
+        for it in self.items:
+            s += it.v
+        return s
+
+    fn joined(let self) -> str:
+        mut out = ""
+        for n in self.names:
+            out += n
+        return out
+
+fn bag_sum(let b: Bag) -> float:
+    mut s = 0.0
+    for it in b.items:
+        s += it.v
+    return s
 
 fn push_to(mut r: Rec, let k: int) -> None:
     mut i = 0

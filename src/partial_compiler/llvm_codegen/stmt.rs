@@ -535,7 +535,7 @@ impl<'a> GenCtx<'a> {
         let kinds = self.unpack_kinds(self.iter_elem_type(iter).as_ref(), targets.len());
         let (iv, it) = self.gen_expr(iter);
         let ih = self.to_handle(&iv, it);
-        let fl = self.emit_for_begin(&ih, None);
+        let fl = self.emit_for_begin(&ih, None, None);
         let tuple_al = format!("%_ftup{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{tuple_al} = alloca i64, align 8"));
@@ -886,7 +886,7 @@ impl<'a> GenCtx<'a> {
                 let handles: Vec<String> = evaled.iter().map(|(v, vt)| self.to_handle(v, *vt)).collect();
                 self.emit_builtin_call("range", &handles)
             }
-            None => match self.num_list_iter(iter).and_then(|_| self.gen_ref_slot_read(iter, crate::interpreter::value::SlotKind::List)) {
+            None => match self.gen_ref_slot_read(iter, crate::interpreter::value::SlotKind::List) {
                 Some((a, h)) => {
                     slot_addr = Some(a);
                     h
@@ -921,7 +921,7 @@ impl<'a> GenCtx<'a> {
         let elem = self.sound_iter_num(iter);
         // ループ変数を留め置きの欄で持てるなら、要素を積まない入口（3-1 の ⅱ の ⑤）
         let pinned = self.pinned_loop_class(target, iter, body);
-        let fl = self.emit_for_begin(&ih, pinned.as_deref());
+        let fl = self.emit_for_begin(&ih, pinned.as_deref(), slot_addr.as_deref());
         // 名前の場所は `alloca_var` が決める（同じ名前の 2 つ目の `for`・1-10）
         let tgt_al = self.alloca_var(target, Ty::Handle);
         if let Some(t) = elem {
@@ -1502,7 +1502,9 @@ impl<'a> GenCtx<'a> {
     /// `pinned` があれば（ループ変数を留め置きの欄で持てるクラス・[`Self::pinned_loop_class`]・3-1 の ⅱ の ⑤）、`CB_ITER_BEGIN_PINNED`
     /// で入り、留め置きの道に入れたときは並びが要素の塊の番地になる。欄の値の中の `InstRef` の欄の番地（入れなければ空）と欄の
     /// ハンドルを置き場に写し、[`Self::emit_for_next`] が周ごとに使う。
-    pub(super) fn emit_for_begin(&mut self, ih: &str, pinned: Option<&str>) -> ForLoop {
+    /// `slot` があれば反復対象は欄を持つクラスの `list` の欄で、その番地（空なら `ih` が今までの読み出しのハンドル）を入口へ渡す
+    /// （`CB_ITER_BEGIN_PINNED_AT` / `CB_ITER_BEGIN_AT`・object_memory_plan.md 3-1 の ⅴ の ②）。
+    pub(super) fn emit_for_begin(&mut self, ih: &str, pinned: Option<&str>, slot: Option<&str>) -> ForLoop {
         let n = self.reg;
         self.reg += 1;
         let out = format!("%_runout{n}");
@@ -1521,12 +1523,19 @@ impl<'a> GenCtx<'a> {
         self.ea(&format!("{} = alloca i64, align 8", fl.rlen_al));
         self.ea(&format!("{} = alloca i64, align 8", fl.ridx_al));
         let mut pin_cell = String::new();
-        let iter_h = match &table {
-            Some((desc, _)) => {
+        let iter_h = match (&table, slot) {
+            (Some((desc, _)), None) => {
                 pin_cell = self.ic_cell();
                 self.call_cb(CB_ITER_BEGIN_PINNED, &[format!("i64 {ih}"), format!("ptr {out}"), desc.clone(), pin_cell.clone()])
             }
-            None => self.call_cb(CB_ITER_BEGIN, &[format!("i64 {ih}"), format!("ptr {out}")]),
+            (Some((desc, _)), Some(a)) => {
+                pin_cell = self.ic_cell();
+                self.call_cb(CB_ITER_BEGIN_PINNED_AT, &[
+                    format!("ptr {a}"), format!("i64 {ih}"), format!("ptr {out}"), desc.clone(), pin_cell.clone(),
+                ])
+            }
+            (None, None) => self.call_cb(CB_ITER_BEGIN, &[format!("i64 {ih}"), format!("ptr {out}")]),
+            (None, Some(a)) => self.call_cb(CB_ITER_BEGIN_AT, &[format!("ptr {a}"), format!("i64 {ih}"), format!("ptr {out}")]),
         };
         self.ec(&format!("store i64 {iter_h}, ptr {}", fl.iter_al));
         let p = self.fresh_reg();

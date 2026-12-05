@@ -311,29 +311,66 @@ pub(super) extern "C" fn ar_iter_begin_pinned(
     out_all[2] = 0;
     out_all[3] = 0;
     if !desc.is_null() && !cell.is_null() {
-        if let Some(iter_h) = with_state(|s| begin_pinned(&mut s.borrow_mut(), obj_h, out_all, desc, cell)) {
+        let pinned = with_state(|s| {
+            let mut st = s.borrow_mut();
+            if obj_h < 3 {
+                return None;
+            }
+            let l = match st.arena.get(obj_h as usize) {
+                Some(Value::List(l)) => l.clone(),
+                _ => return None,
+            };
+            begin_pinned(&mut st, &l, out_all, desc, cell)
+        });
+        if let Some(iter_h) = pinned {
             return iter_h;
         }
     }
     ar_iter_begin(obj_h, out)
 }
 
-/// [`ar_iter_begin_pinned`] の留め置きの道。入れなければ `None`（何も変えない）。
+/// field 138（object_memory_plan.md 3-1 の ⅴ の ②）: `for x in <obj>.<f>`（`f` は欄を持つクラスの `list[クラス]` の欄）を留め置きの欄で回る
+/// 入口。`slot` が空でなければ欄の番地で、リストをアリーナに積まずに入る（入れなければ field 139 と同じ道）。空なら `obj_h`（今までの
+/// 読み出しで得た `<obj>.<f>` のハンドル）で field 130 と同じ。`out` / `desc` / `cell` は field 130 と同じ。
+pub(super) extern "C" fn ar_iter_begin_pinned_at(
+    slot: *const u8,
+    obj_h: i64,
+    out: *mut i64,
+    desc: *const crate::interpreter::value::DirectClassDesc,
+    cell: *mut u64,
+) -> i64 {
+    if slot.is_null() {
+        return ar_iter_begin_pinned(obj_h, out, desc, cell);
+    }
+    // SAFETY: 生成コードは 4 個の `i64` の置き場を渡す
+    let out_all = unsafe { std::slice::from_raw_parts_mut(out, 4) };
+    out_all[2] = 0;
+    out_all[3] = 0;
+    if !desc.is_null() && !cell.is_null() {
+        // SAFETY: 生成コードは表で確かめた塊の、初期化の印が立った `list` の欄だけを渡す。入口は利用者のコードを動かさない
+        let l = unsafe { &*(slot as *const crate::interpreter::value::ListRef) };
+        if let Some(iter_h) = with_state(|s| begin_pinned(&mut s.borrow_mut(), l, out_all, desc, cell)) {
+            return iter_h;
+        }
+    }
+    super::iter::ar_iter_begin_at(slot, obj_h, out)
+}
+
+/// [`ar_iter_begin_pinned`] の留め置きの道（反復対象はリスト `l`）。入れなければ `None`（何も変えない）。
 fn begin_pinned(
     st: &mut NativeCallState,
-    obj_h: i64,
+    l: &crate::interpreter::value::ListRef,
     out: &mut [i64],
     desc: *const crate::interpreter::value::DirectClassDesc,
     cell: *mut u64,
 ) -> Option<i64> {
-    if st.error.is_some() || obj_h < 3 {
+    if st.error.is_some() {
         return None;
     }
     let slot = st.iter_table.iter().filter(|it| matches!(it, NativeIter::Pinned(_))).count();
     if slot >= crate::interpreter::native_api::PINNED_SLOTS {
         return None;
     }
-    let Some(Value::List(l)) = st.arena.get(obj_h as usize) else { return None };
     // 要素を読む間だけ借りる（書いている途中のリスト〔借用中〕は今までの道へ）
     let l = l.try_borrow().ok()?;
     let refs = match l.obj_run() {

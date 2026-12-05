@@ -756,6 +756,9 @@ take both and use the handle only when the address is null: `x.f.append(<num>)` 
 that older exes refuse the `.arc`). The callback reads the slot when it runs, so a concatenation passes a slot only when every
 later leaf is inert (`concat_leaf_inert`: literals, names, declared fields of unguarded receivers, builtin `str` / `format` of
 them); `self.name + self.rename(..)` reads `self.name` first as before. Not used in `_blk` bodies or for Python attribute reads.
+A `for` over such a `list` slot enters by address too (3-1 ⅴ ②, `emit_for_begin`'s `slot`): field 138 `iter_begin_pinned_at`
+(field 130's pinned entry; when it cannot pin it takes 139's path) and field 139 `iter_begin_at` (field 87). Unpacking `for`s
+and comprehensions still read the field.
 
 ### Short-circuit Operators
 

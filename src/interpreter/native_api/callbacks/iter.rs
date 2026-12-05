@@ -95,6 +95,30 @@ pub(super) extern "C" fn ar_iter_begin(obj_h: i64, out: *mut i64) -> i64 {
         (st.error.is_some(), st.clone_value(obj_h))
     });
     if has_err { return TL_NONE; }
+    iter_begin_of(obj, out)
+}
+
+/// field 139（object_memory_plan.md 3-1 の ⅴ の ②）: `for x in <obj>.<f>`（`f` は欄を持つクラスの `list` の欄・数の並びでない）の入口。
+/// `slot` が空でなければ欄の番地で、リストをアリーナに積まずに入る（要素の積み方は field 87 と同じ）。空なら `obj_h`（今までの読み出しで
+/// 得た `<obj>.<f>` のハンドル）で field 87 と同じ。
+pub(super) extern "C" fn ar_iter_begin_at(slot: *const u8, obj_h: i64, out: *mut i64) -> i64 {
+    if slot.is_null() {
+        return ar_iter_begin(obj_h, out);
+    }
+    // SAFETY: 生成コードは 2 個の `i64` の置き場を渡す
+    let out = unsafe { std::slice::from_raw_parts_mut(out, 2) };
+    out[0] = 0;
+    out[1] = 0;
+    if with_state(|s| s.borrow().error.is_some()) {
+        return TL_NONE;
+    }
+    // SAFETY: 生成コードは表で確かめた塊の、初期化の印が立った `list` の欄だけを渡す
+    let l = unsafe { (*(slot as *const crate::interpreter::value::ListRef)).clone() };
+    iter_begin_of(Value::List(l), out)
+}
+
+/// [`ar_iter_begin`] の本体: 反復対象 `obj` のイテレータを作り、写す型なら要素を積んだハンドルの並びを `out` へ書く。
+fn iter_begin_of(obj: Value, out: &mut [i64]) -> i64 {
     let hs = match &obj {
         // リストは写しの `Vec` を作らずに要素の参照を足して積む（ほかの型は `iter_from` と同じ写しから）
         Value::List(l) => {
