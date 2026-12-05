@@ -43,6 +43,13 @@ pub trait CollKind {
     fn desc() -> ClassPtr;
     /// 中の値すべてに共有中の印を立てる（`super::share_mark`）。共有中の容器を書いた借用を返すときに呼ぶ。
     fn mark_contents(&self);
+    /// 共有中の値の最後の参照をこのスレッドで捨てるとき、中身を捨ててよいか（2-10 の ⅳ）。偽なら中身を捨てずに残す。
+    /// 既定は真。持ち主のスレッドだけが使う値（ジェネレータ・ファイルなど・`super::thread_owned`）は、中身が印の無い参照を
+    /// 持つので、ほかのスレッドでは捨てない。
+    #[inline]
+    fn may_drop_here(&self) -> bool {
+        true
+    }
 }
 
 impl CollKind for ListData {
@@ -193,6 +200,11 @@ impl<T: CollKind> SharedColl<T> {
     #[inline(never)]
     unsafe fn free(&mut self) {
         debug_assert_eq!(self.word() & (mgmt::WRITE | mgmt::READ_MASK), 0, "a collection freed while borrowed");
+        // 持ち主のスレッドだけが使う値をほかのスレッドで捨てるときは、中身を残す（`CollKind::may_drop_here`・2-10 の ⅳ）
+        // SAFETY: 最後の参照なので、ほかに中身を触る者はいない
+        if self.word() & mgmt::SHARED != 0 && !unsafe { self.data_nn().as_ref() }.may_drop_here() {
+            return;
+        }
         // SAFETY: 最後の参照。塊は `from_data` が `Box` で確保した
         drop(unsafe { Box::from_raw(self.block.as_ptr()) });
     }
@@ -291,6 +303,21 @@ impl<T: CollKind> SharedColl<T> {
     #[inline]
     pub fn strong_count(&self) -> usize {
         (self.word() & mgmt::COUNT) as usize
+    }
+
+    /// 番地 `addr`（[`Self::addr`] が返した値）の塊への参照を 1 つ作る（参照の数を 1 足す）。
+    ///
+    /// # Safety
+    /// `addr` は型 `T` の塊で、確保を返していないこと（生きているか、捨てずに残した塊・`CollKind::may_drop_here`）。
+    ///
+    /// 例: `let g = unsafe { GenRef::from_addr(addr) };`（生きているジェネレータの表から）
+    #[inline]
+    pub unsafe fn from_addr(addr: usize) -> Self {
+        // SAFETY: 呼ぶ側が塊の生存を守る。null でない
+        let r = SharedColl { block: unsafe { NonNull::new_unchecked(addr as *mut CollBlock<T>) }, _not_send: PhantomData };
+        // SAFETY: 上で 1 つ作った
+        unsafe { r.increment_strong_count() };
+        r
     }
 
     /// 塊の語 1（組み込みの型の記述の番地・D-13）。

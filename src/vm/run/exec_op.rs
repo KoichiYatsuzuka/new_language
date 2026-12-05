@@ -2084,7 +2084,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
         }
         Op::MakeCode(c) => {
             let template = match &chunk.consts[*c as usize] {
-                Value::Code(lines) => std::rc::Rc::clone(lines),
+                Value::Code(lines) => lines.clone(),
                 other => {
                     return Err(format!(
                         "MetaError: MAKE_CODE expects a `Code` template, got '{}'",
@@ -2095,7 +2095,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
             let holes = crate::meta_expand::splice_count(&template);
             let split = buf.len() - holes;
             let vals = buf.split_off(split);
-            buf.push(Value::Code(std::rc::Rc::new(
+            buf.push(Value::Code(crate::interpreter::value::ShRc::new(
                 crate::meta_expand::fill_splices(&template, &vals)?,
             )));
         }

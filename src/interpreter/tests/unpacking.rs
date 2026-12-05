@@ -193,10 +193,10 @@ fn test_zip_empty() {
 #[test]
 fn test_pair_iterators_give_the_same_values_with_and_without_tuples() {
     use crate::interpreter::{GeneratorState, PairSource};
-    use std::{cell::RefCell, rc::Rc};
-    let values = |n: i64| Rc::new(RefCell::new(GeneratorState::materialized((0..n).map(Value::Int).collect())));
-    let generator = |s: PairSource| Rc::new(RefCell::new(GeneratorState::pairs(s)));
-    type Make<'a> = Box<dyn Fn() -> Rc<RefCell<GeneratorState>> + 'a>;
+    use crate::interpreter::value::GenRef;
+    let values = |n: i64| GenRef::from_data(GeneratorState::materialized((0..n).map(Value::Int).collect()));
+    let generator = |s: PairSource| GenRef::from_data(GeneratorState::pairs(s));
+    type Make<'a> = Box<dyn Fn() -> crate::interpreter::value::GenRef + 'a>;
     let makes: Vec<(Make, &str)> = vec![
         (Box::new(|| generator(PairSource::Enumerate { source: values(3), next: 5 })), "5,0;6,1;7,2;"),
         // 元が組を作る反復子（手元に並んでいない）

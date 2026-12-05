@@ -1,0 +1,122 @@
+# async_mut_share_unmarked.ar — 共有中の `list` に入れたジェネレータ・`Signal`・`fixed_list` を、タスクと呼び出し元が読み続ける
+# （object_memory_plan.md 2-10 の ⅳ）
+#
+# `mut` の値は参照のまま非同期タスクへ渡る（ffi_value_exchange_plan.md 7-20）。2-10 の ⅲ までは、ジェネレータ・`Signal`・
+# `fixed_list` などの値は共有中の印を持たず、共有中の `list` の要素を読むだけで 2 つのスレッドが同じ参照の数を同時に増減して
+# 壊れた。2-10 の ⅳ で印を付けた: `fixed_list` はどのスレッドでも読め、ジェネレータ・`Signal` は印を立てたスレッド
+# （ここでは呼び出し元）だけが使える（ほかのスレッドが使うと RuntimeError・利用者の決定 2026-12-05）。
+#
+# 期待: 何度走らせても同じ結果で、落ちないこと。
+# ⚠ 同じ値を同時に書き換える形は書かない（7-20 の仕様どおりのデータ競合）。
+from ..lib.check import emit, check_output, check_eq
+
+gen count_up(let n: int) -> int:
+    mut i = 0
+    while i < n:
+        yield i
+        i += 1
+
+class Item:
+    let a: int
+    let b: float
+
+fn on_tick(mut v: int) -> None:
+    emit([str("tick"), str(v)])
+
+mut gens = [count_up(3), count_up(5)]
+mut sigs = [Signal[int]()]
+sigs[0] on on_tick
+let raw = [Item(1, 0.5), Item(2, 1.5)]
+mut flats = [raw => fixed_list[Item]]
+
+let REPS = 20000
+
+mut mng = AsyncManager(num_thread=4)
+
+# 要素を読む（参照を写して捨てる）だけのタスクを 3 つ
+mng <- async->int:
+    mut t = 0
+    mut i = 0
+    while i < REPS:
+        let g = gens[i % 2]
+        let s = sigs[0]
+        let f = flats[0]
+        let p = f[i % 2]
+        t += p.a + len(f)
+        i += 1
+    block_return t
+mng <- async->int:
+    mut t = 0
+    mut i = 0
+    while i < REPS:
+        let g = gens[i % 2]
+        let s = sigs[0]
+        let f = flats[0]
+        let p = f[i % 2]
+        t += p.a + len(f)
+        i += 1
+    block_return t
+mng <- async->int:
+    mut t = 0
+    mut i = 0
+    while i < REPS:
+        let g = gens[i % 2]
+        let s = sigs[0]
+        let f = flats[0]
+        let p = f[i % 2]
+        t += p.a + len(f)
+        i += 1
+    block_return t
+# 呼び出し元のジェネレータを進める・呼び出し元の Signal を使うのは誤り
+mng <- async->int:
+    mut errors = 0
+    try:
+        let g = gens[0]
+        let v = next(g)
+    except RuntimeError as e:
+        if "belongs to the thread" in str(e):
+            errors += 1
+    try:
+        let s = sigs[0]
+        s.emit(1)
+    except RuntimeError as e:
+        if "belongs to the thread" in str(e):
+            errors += 1
+    block_return errors
+
+# 呼び出し元も同時に読む
+mut mine = 0
+mut j = 0
+while j < REPS:
+    let g = gens[j % 2]
+    let s = sigs[0]
+    let f = flats[0]
+    let p = f[j % 2]
+    mine += p.a + len(f)
+    j += 1
+
+mng.wait_for_finish()
+
+# 20000 回: p.a は 1 と 2 を交互（平均 1.5）、len(f) は 2
+let expected = REPS * 2 + (REPS // 2) * 3
+check_eq(mine, expected, "caller total")
+check_eq(mng.results[0], expected, "task 1")
+check_eq(mng.results[1], expected, "task 2")
+check_eq(mng.results[2], expected, "task 3")
+check_eq(mng.error_list[0], None, "task 1 error")
+check_eq(mng.results[3], 2, "a task cannot use the caller's generator or Signal")
+
+# 呼び出し元では今までどおり使える
+let g0 = gens[0]
+check_eq(next(g0), 0, "the caller's generator")
+let s0 = sigs[0]
+s0.emit(5)
+let f0 = flats[0]
+check_eq(f0[1].b, 1.5, "the fixed list")
+
+emit([str("done")])
+check_output([
+    "tick 5",
+    "done",
+    "",
+], "async_mut_share_unmarked")

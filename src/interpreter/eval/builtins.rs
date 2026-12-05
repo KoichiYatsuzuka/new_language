@@ -2,7 +2,6 @@
 
 
 use {
-    std::cell::RefCell, std::rc::Rc,
     crate::ast::CallArg,
     crate::interpreter::{
         ByteModeRust, FileData, FileOpenModeRust,
@@ -802,11 +801,11 @@ impl Interpreter {
                         crate::interpreter::value::FlatFieldTy::Int,
                     )],
                     stride: 8,
-                    class: cell_class.rc().clone(),
+                    class: cell_class.clone(),
                 };
                 Ok(Value::FrozenList {
-                    state: Rc::new(RefCell::new(flat_data)),
-                    layout: Rc::new(layout),
+                    state: crate::interpreter::value::SharedColl::from_data(flat_data),
+                    layout: crate::interpreter::value::ShRc::new(layout),
                 })
             }
             // flat_get_int(grid, idx) → int
@@ -1033,10 +1032,11 @@ impl Interpreter {
             is_closed: false,
             file_handle: Some(file),
             detached: false,
+            owner: 0,
             // Python の形で開いたファイルは read / write を CPython の意味にする（タスク 5-4）。
             py_mode: py_form.map(|f| f.mode),
         };
-        Ok(Value::FileObject(Rc::new(RefCell::new(fd))))
+        Ok(Value::FileObject(crate::interpreter::value::SharedColl::from_data(fd)))
     }
 
 }

@@ -474,7 +474,7 @@ impl Interpreter {
                 // 名前空間を通した型名（`cp.Person`）
                 type_name.contains('.')
                     && self.dotted_class(type_name).is_some_and(|cls| {
-                        std::rc::Rc::ptr_eq(&cls, &o.class) || cls.desc == o.class.desc
+                        std::rc::Rc::ptr_eq(&cls, o.class.rc()) || cls.desc == o.class.desc
                     })
             }
             _ => false,

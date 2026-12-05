@@ -225,10 +225,8 @@ pub struct KwCall {
     pub plan: std::cell::RefCell<Option<(WeakFnChunk, Box<[u8]>)>>,
 }
 
-/// [`Chunk::ns_fns`] の 1 つ。
-pub type NsFnCache = std::cell::RefCell<
-    Option<(std::rc::Weak<crate::interpreter::value::NamespaceData>, std::rc::Weak<crate::interpreter::FnValue>)>,
->;
+/// [`Chunk::ns_fns`] の 1 つ: 名前空間の番号（`NamespaceData::id`・object_memory_plan.md 2-10 の ⅳ）と引いた関数。
+pub type NsFnCache = std::cell::RefCell<Option<(u64, std::rc::Weak<crate::interpreter::FnValue>)>>;
 
 /// [`Chunk::method_fns`] の 1 つ。
 pub type MethodFnCache = std::cell::RefCell<

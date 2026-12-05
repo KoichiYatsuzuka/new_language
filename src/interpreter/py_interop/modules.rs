@@ -56,9 +56,9 @@ pub fn py_class_mro(h: &PyObjHandle) -> Vec<(String, String)> {
 pub fn load_py_int_module(
     module_path: &[String],
     extra_search_dirs: &[PathBuf],
-) -> Result<Rc<NamespaceData>, String> {
+) -> Result<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, String> {
     let module_name = module_path.join(".");
-    with_py(|py| -> PyResult<Rc<NamespaceData>> {
+    with_py(|py| -> PyResult<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>> {
         // extra_search_dirs を sys.path の先頭に追加する
         let sys = py.import_bound("sys")?;
         let sys_path = sys.getattr("path")?;
@@ -86,7 +86,7 @@ pub fn load_py_int_module(
             }
         }
 
-        Ok(Rc::new(NamespaceData {
+        Ok(crate::interpreter::value::ShRc::new(NamespaceData { id: Default::default(),
             name: module_name,
             members,
             // メンバーは読むたびにモジュールから引く（`NsLive::Python`）。`members` は `dir()` と呼び先の言語の判定用の写し

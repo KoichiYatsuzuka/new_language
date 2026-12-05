@@ -14,7 +14,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use crate::interpreter::value::{NamespaceData, NsLive};
+use crate::interpreter::value::NsLive;
 use crate::interpreter::{ClassValue, Interpreter, TemplateClassValue, Value, Var};
 
 use super::typecheck::TypeAnswer;
@@ -42,7 +42,8 @@ pub struct TypeTest {
 enum Binding {
     Class(Weak<ClassValue>),
     Template(Weak<TemplateClassValue>),
-    Module(Weak<NamespaceData>),
+    /// 名前空間の番号（`NamespaceData::id`・使い回さない・object_memory_plan.md 2-10 の ⅳ）
+    Module(u64),
 }
 
 impl Binding {
@@ -52,7 +53,7 @@ impl Binding {
         match (self, v) {
             (Binding::Class(w), Value::Class(c)) => std::ptr::eq(w.as_ptr(), Rc::as_ptr(c.rc())),
             (Binding::Template(w), Value::TemplateClass(t)) => std::ptr::eq(w.as_ptr(), Rc::as_ptr(t.rc())),
-            (Binding::Module(w), Value::Namespace(n)) => std::ptr::eq(w.as_ptr(), Rc::as_ptr(n)),
+            (Binding::Module(id), Value::Namespace(n)) => *id == n.id.get(),
             _ => false,
         }
     }
@@ -189,7 +190,7 @@ impl Interpreter {
                 };
                 // `a.b.T` は `members` に無いので覚えない（`b` は後から増えるサブモジュールでもありうる）
                 match ns.members.get(member) {
-                    Some(Value::Class(_) | Value::TemplateClass(_)) if !live => Binding::Module(Rc::downgrade(ns)),
+                    Some(Value::Class(_) | Value::TemplateClass(_)) if !live => Binding::Module(ns.id.get()),
                     _ => return None,
                 }
             }

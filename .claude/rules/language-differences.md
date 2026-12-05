@@ -218,10 +218,14 @@
   - Reading the same `mut` list / dict / instance / str from the caller and tasks at the same time is safe: a value
     passed to a task as `mut`, everything reachable from it, and values later stored into it are marked shared, and
     their reference counts and borrow flags are then atomic (object_memory_plan.md D-2 / 2-7, `value/share_mark.rs`).
-    ⚠ Values counted by `Rc` cannot carry the mark — tuples, sets, bytes, functions, and the class of an instance
-    (copying a shared instance counts its class) — so sharing those through `mut` is still racy.
-  - ⚠ Thread-bound values (file objects, `AsyncManager`, `Signal`) are never shared, even through `mut`: the task gets a
-    detached copy and using it is a `RuntimeError`; `EventLoop` is the task's own loop (7-19).
+    Every kind of value carries the mark since 2-10 (tuples, sets, bytes, `fixed_list`, modules …). Functions and classes
+    reached through a shared value are called through **each thread's own copy** (same identity: `id()`, `===`, hashing
+    use the original; a copied class's `static mut` is that thread's own, as for any class sent to a task).
+  - ⚠ Thread-bound values (file objects, `AsyncManager`, `Signal`) and generators are never shared, even through `mut`:
+    passed directly, the task gets a detached copy and using it is a `RuntimeError` (a suspended generator cannot be
+    copied: `ValueError` at the first `next`); `EventLoop` is the task's own loop (7-19). Reached **inside** a shared value
+    (`mut gens = [g]`), they belong to the thread that shared them: other threads may hold and pass them around, but
+    using them (`next(g)`, `s.emit(..)`, file methods) is a `RuntimeError` (object_memory_plan.md 2-10, decided 2026-12-05).
   - Python objects (`import[py]`) are shared with a task like `mut` values; their operations run one at a time under
     the GIL. Waiting for tasks (`wait_for_finish`, `EventLoop.run`) releases the GIL, so a task that uses Python never
     deadlocks a waiter that Python called (pandas_import_plan.md 2-8). Wrappers Arrow handed to Python are bound to the

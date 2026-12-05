@@ -187,7 +187,7 @@ impl Interpreter {
                 Value::FrozenList { state: sa, layout: la },
                 Value::FrozenList { state: sb, layout: lb },
             ) => {
-                if Rc::ptr_eq(sa, sb) {
+                if crate::interpreter::value::SharedColl::ptr_eq(sa, sb) {
                     return Ok(true);
                 }
                 let ra = sa.borrow();
@@ -288,20 +288,20 @@ impl Interpreter {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| Rc::ptr_eq(x, y))
             }
             (Value::GeneratorFn(a), Value::GeneratorFn(b)) => crate::interpreter::PtRef::ptr_eq(a, b),
-            (Value::Generator(a), Value::Generator(b)) => Rc::ptr_eq(a, b),
+            (Value::Generator(a), Value::Generator(b)) => crate::interpreter::value::SharedColl::ptr_eq(a, b),
             (Value::TemplateFn(a), Value::TemplateFn(b)) => crate::interpreter::PtRef::ptr_eq(a, b),
             (Value::TemplateClass(a), Value::TemplateClass(b)) => crate::interpreter::PtRef::ptr_eq(a, b),
             (Value::TemplateGenFn(a), Value::TemplateGenFn(b)) => crate::interpreter::PtRef::ptr_eq(a, b),
-            (Value::Namespace(a), Value::Namespace(b)) => Rc::ptr_eq(a, b),
-            (Value::FileObject(a), Value::FileObject(b)) => Rc::ptr_eq(a, b),
-            (Value::AsyncManager(a), Value::AsyncManager(b)) => Rc::ptr_eq(a, b),
-            (Value::Signal(a), Value::Signal(b)) => Rc::ptr_eq(a, b),
-            (Value::EventLoop(a), Value::EventLoop(b)) => Rc::ptr_eq(a, b),
+            (Value::Namespace(a), Value::Namespace(b)) => crate::interpreter::value::ShRc::ptr_eq(a, b),
+            (Value::FileObject(a), Value::FileObject(b)) => crate::interpreter::value::SharedColl::ptr_eq(a, b),
+            (Value::AsyncManager(a), Value::AsyncManager(b)) => crate::interpreter::value::SharedColl::ptr_eq(a, b),
+            (Value::Signal(a), Value::Signal(b)) => crate::interpreter::value::SharedColl::ptr_eq(a, b),
+            (Value::EventLoop(a), Value::EventLoop(b)) => crate::interpreter::value::SharedColl::ptr_eq(a, b),
             // ⚠ `Code` は未パースのトークン列なので値としての等値を定義できない。
             //   ⇒ 参照の同一性（`hash.rs` の `ptr_hash` と対）。
-            (Value::Code(a), Value::Code(b)) => Rc::ptr_eq(a, b),
+            (Value::Code(a), Value::Code(b)) => crate::interpreter::value::ShRc::ptr_eq(a, b),
             // ⚠ メタ情報も参照の同一性（`hash.rs` の `ptr_hash` と対）。
-            (Value::Meta(a), Value::Meta(b)) => Rc::ptr_eq(a, b),
+            (Value::Meta(a), Value::Meta(b)) => crate::interpreter::value::ShRc::ptr_eq(a, b),
             // CPython の物どうしは CPython の `==`（同じ物なら真・ほかは `__eq__`。`hash.rs` の CPython の `hash()` と対・
             // known_bugs.md の #17）。⚠ 以前は同じ物かで比べたので、`[a] == [b]`（`a == b` は真）が偽で、辞書のキーも引けなかった
             (Value::PyObject(pa), Value::PyObject(pb)) => {

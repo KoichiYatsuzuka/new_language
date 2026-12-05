@@ -111,7 +111,7 @@ impl Interpreter {
             Value::TemplateGenFn(t) => format!("<template generator function '{}'>", t.name),
             Value::Generator(s) => {
                 let state = s.borrow();
-                let addr = Rc::as_ptr(s) as usize;
+                let addr = s.addr();
                 let yield_type = if state.values.is_empty() {
                     "Any".to_string()
                 } else {
@@ -204,7 +204,7 @@ impl Interpreter {
             Value::AsyncStatusVal(s) => s.display_str().to_string(),
             Value::Signal(sig_rc) => {
                 let sig = sig_rc.borrow();
-                let addr = std::rc::Rc::as_ptr(sig_rc) as usize;
+                let addr = sig_rc.addr();
                 format!("<Signal handlers={} at 0x{:x}>", sig.handlers.len(), addr)
             }
             Value::EventLoop(_) => "<EventLoop>".to_string(),

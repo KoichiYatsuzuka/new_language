@@ -3,11 +3,7 @@
 // `string_methods.rs` / `set_methods.rs` と同じ「レシーバ 1 種類 = 1 ファイル」の形。
 // 結果・誤りの文言は CPython 3.12 と同じ。⚠ 書き換えるメソッドは無い（bytes は不変）。
 
-use {
-    std::cell::RefCell,
-    std::rc::Rc,
-    crate::interpreter::{GeneratorState, Interpreter, Value},
-};
+use crate::interpreter::{GeneratorState, Interpreter, Value};
 
 /// ASCII の空白（`bytes.split()` / `strip()` の既定・CPython の `Py_ISSPACE`）。
 const ASCII_WHITESPACE: &[u8] = b" \t\n\r\x0b\x0c";
@@ -110,7 +106,7 @@ impl Interpreter {
             "__iter__" => {
                 Self::expect_no_args_evaled(&evaled, "bytes", "__iter__")?;
                 let items = b.iter().map(|&x| Value::Int(x as i64)).collect();
-                Ok(Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items)))))
+                Ok(Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(items))))
             }
             // `decode(encoding="utf-8", errors="strict")`（`ops::codecs`）。
             "decode" => {

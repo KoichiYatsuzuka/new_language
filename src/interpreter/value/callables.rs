@@ -118,6 +118,27 @@ pub struct GenProducer {
     pub(crate) self_class: Option<std::rc::Rc<super::ClassValue>>,
     /// 定義したモジュールの大域（再開のたびに張り直す・[`FnValue::globals`]）。
     pub(crate) globals: u32,
+    /// 生きているジェネレータの表（`Interpreter::live_generators`）の行（終了時に `finally` を走らせる）。本体を捨てると空になる。
+    // 読まない（捨てるときに `GenLink` の `Drop` が行を消す）
+    #[allow(dead_code)]
+    pub(crate) link: GenLink,
+}
+
+/// 生きているジェネレータの表（`Interpreter::live_generators`）の 1 行と本体を結ぶ印（object_memory_plan.md 2-10 の ⅳ）。
+/// 行は塊の番地（[`super::GenRef::addr`]）を持ち、本体（[`GenProducer`]）を捨てると 0 にする。
+///
+/// ⚠ 以前は表が `Weak<RefCell<GeneratorState>>` を持っていた。ジェネレータの状態を印を持てる参照（`GenRef`・弱い参照なし）に
+///   したので、本体の側から行を消す形にした。ほかのスレッドで最後の参照を捨てた（中身を残した・`CollKind::may_drop_here`）
+///   ジェネレータは行が残り、持ち主のスレッドが終了時に閉じる。
+///
+/// 例: `let link = Rc::new(Cell::new(0)); let p = GenProducer { link: GenLink(link.clone()), .. };`
+pub(crate) struct GenLink(pub(crate) std::rc::Rc<std::cell::Cell<usize>>);
+
+impl Drop for GenLink {
+    /// 表の行を空にする（本体を捨てた）。
+    fn drop(&mut self) {
+        self.0.set(0);
+    }
 }
 
 // ⚠ `Chunk` は `Debug` を実装しないので手書きする。
@@ -168,6 +189,9 @@ pub struct GeneratorState {
     /// **尽きたら `None`**。
     /// 進めるのは `Interpreter::gen_next_pair` だけ（進めている間は取り出してあり、`running` が真）。
     pub(crate) pairs: Option<Box<PairSource>>,
+    /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときに印を立てたスレッドが
+    /// 書く。ほかのスレッドが使うと誤り（object_memory_plan.md 2-10 の ⅳ）。
+    pub(crate) owner: u64,
 }
 
 /// 2 つの値の組を 1 つずつ作る反復子（[`GeneratorState::pairs`]）。組（`tuple`）を作るかは取り出す側が決める
@@ -178,9 +202,9 @@ pub struct GeneratorState {
 #[derive(Debug)]
 pub(crate) enum PairSource {
     /// `enumerate(source, start)`: `next` は次の番号。
-    Enumerate { source: Rc<RefCell<GeneratorState>>, next: i64 },
+    Enumerate { source: crate::interpreter::value::GenRef, next: i64 },
     /// `zip(first, second)`。`first` が尽きたら `second` は進めない。
-    Zip { first: Rc<RefCell<GeneratorState>>, second: Rc<RefCell<GeneratorState>> },
+    Zip { first: crate::interpreter::value::GenRef, second: crate::interpreter::value::GenRef },
     /// `for k, v in d.items()` の、回り始めたときの辞書の写し（`d.items()` のリストと同じく、途中で辞書を変えても変わらない）。
     /// `index` は次の位置。
     Items { entries: Vec<(Value, Value)>, index: usize },
@@ -215,7 +239,8 @@ impl GeneratorState {
     /// 手元に並んでいる次の値（あれば位置を進める）。⚠ 並んでいる値を先に渡す規則はここだけ（`Interpreter::gen_next` も使う）。
     #[inline]
     pub(crate) fn take_ready(&mut self) -> Option<&Value> {
-        if self.poisoned {
+        // 写せなかった写しと、ほかのスレッドが持ち主の共有中のジェネレータ（`Interpreter::gen_next` が誤りにする・2-10 の ⅳ）
+        if self.poisoned || super::owned_elsewhere(self.owner) {
             return None;
         }
         let v = self.values.get(self.index)?;
@@ -238,7 +263,7 @@ impl GeneratorState {
     /// ⚠ フィールドを直接並べる形は 14 箇所あり、B13 だけで 3 回（`producer` /
     /// `running` / `poisoned`）全箇所を触った。**新しいフィールドはここだけ**で済ませる。
     pub(crate) fn materialized(values: Vec<Value>) -> Self {
-        GeneratorState { values, index: 0, producer: None, running: false, poisoned: false, py_iter: None, py_check: None, pairs: None }
+        GeneratorState { values, index: 0, producer: None, running: false, poisoned: false, py_iter: None, py_check: None, pairs: None, owner: 0 }
     }
 }
 
@@ -446,8 +471,8 @@ fn receiver_ptr(v: &Value) -> Option<*const ()> {
         Value::Set(r) => Some(r.addr() as *const ()),
         Value::FrozenSet(r) => Some(r.addr() as *const ()),
         Value::Bytes(b) => Some(b.addr() as *const ()),
-        Value::Generator(r) => Some(Rc::as_ptr(r) as *const ()),
-        Value::FrozenList { state, .. } => Some(Rc::as_ptr(state) as *const ()),
+        Value::Generator(r) => Some(r.addr() as *const ()),
+        Value::FrozenList { state, .. } => Some(state.addr() as *const ()),
         Value::Str(s) => Some(s.identity_ptr()),
         _ => None,
     }

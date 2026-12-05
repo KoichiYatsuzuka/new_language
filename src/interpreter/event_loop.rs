@@ -10,7 +10,6 @@
 //   ExternalEventQueue — Arc<Mutex<VecDeque<ExternalEvent>>>: スレッドセーフキュー
 //   global_ext_queue   — プロセス全体で共有するグローバルキューの取得（遅延生成）
 
-use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -51,6 +50,9 @@ pub struct SignalData {
     pub external_id: Option<u64>,
     /// 非同期タスクへ送った複製（7-19）。使うとエラー（`async_mgr::ensure_attached`）。
     pub detached: bool,
+    /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときに印を立てたスレッドが
+    /// 書く。ほかのスレッドが使うと誤り（object_memory_plan.md 2-10 の ⅳ）。
+    pub(crate) owner: u64,
 }
 
 impl SignalData {
@@ -60,6 +62,7 @@ impl SignalData {
             next_id: 1,
             external_id: None,
             detached: false,
+            owner: 0,
         }
     }
 
@@ -134,12 +137,15 @@ impl SignalData {
 #[derive(Debug)]
 pub struct EventLoopData {
     /// `emit_async()` で積まれた `(signal_rc, value)` ペア。
-    pub signal_queue: VecDeque<(Rc<RefCell<SignalData>>, Value)>,
+    pub signal_queue: VecDeque<(crate::interpreter::value::SignalRef, Value)>,
     /// `EventLoop.post(fn)` で積まれたコールバック。メインスレッドで実行される。
     pub post_queue: VecDeque<Value>,
     /// 非同期タスクへ送った複製（7-19）。ワーカーのトップレベルの値は自分のものに差し替えるので、残るのは
     /// コンテナの中に入っていたものだけ。使うとエラー（`async_mgr::ensure_attached`）。
     pub detached: bool,
+    /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときに印を立てたスレッドが
+    /// 書く。ほかのスレッドが使うと誤り（object_memory_plan.md 2-10 の ⅳ）。
+    pub(crate) owner: u64,
 }
 
 impl EventLoopData {
@@ -148,6 +154,7 @@ impl EventLoopData {
             signal_queue: VecDeque::new(),
             post_queue: VecDeque::new(),
             detached: false,
+            owner: 0,
         }
     }
 
@@ -197,12 +204,12 @@ pub type ExternalEventQueue = Arc<Mutex<VecDeque<ExternalEvent>>>;
 pub struct EventState {
     /// Arrow ネイティブの EventLoop シングルトン状態。
     /// `EventLoop.run()` が処理する非同期イベントキューと post コールバックキューを保持する。
-    pub data: Rc<RefCell<EventLoopData>>,
+    pub data: crate::interpreter::value::EventLoopRef,
     /// C#/Go ブリッジが `ar_event_fire()` で書き込むスレッドセーフキュー。
     /// ⚠ **プロセス全体で共有**（`global_ext_queue()`）。Interpreter ごとには作らない。
     pub external_queue: ExternalEventQueue,
     /// 外部イベント handler_id → `SignalData` の逆引きマップ（C#/Go 連携時に使用）。
-    pub external_handlers: std::collections::HashMap<u64, Rc<RefCell<SignalData>>>,
+    pub external_handlers: std::collections::HashMap<u64, crate::interpreter::value::SignalRef>,
     /// `sig.external_id` の発番カウンタ（Interpreter 単位で単調増加、**1 始まり**）。
     pub next_external_id: u64,
 }
@@ -210,7 +217,7 @@ pub struct EventState {
 impl EventState {
     /// `Interpreter::new()` 用の初期状態（#67）。
     /// `data` は呼び出し側が `EventLoop` グローバルへ登録するものと**同じ `Rc`** を渡すこと。
-    pub fn new(data: Rc<RefCell<EventLoopData>>) -> Self {
+    pub fn new(data: crate::interpreter::value::EventLoopRef) -> Self {
         Self {
             data,
             external_queue: global_ext_queue(),

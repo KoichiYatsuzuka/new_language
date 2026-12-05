@@ -623,7 +623,7 @@ impl Interpreter {
             // `Code + Code` — 行の連結（設計書 §1.2 / タスク 2-10）。
             // ⚠ 新しい `Code` を作る（左辺を壊さない）。`str` / `list` の連結と同じ。
             (BinOp::Add, Value::Code(a), Value::Code(b)) => {
-                Ok(Value::Code(Rc::new(crate::meta_expand::code_concat(a, b))))
+                Ok(Value::Code(crate::interpreter::value::ShRc::new(crate::meta_expand::code_concat(a, b))))
             }
             // str * int / int * str → repeat
             (BinOp::Mul, Value::Str(s), Value::Int(n)) => {

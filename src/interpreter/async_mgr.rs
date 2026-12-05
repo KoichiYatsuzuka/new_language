@@ -178,6 +178,9 @@ pub struct AsyncManagerData {
     abort: Arc<AtomicBool>,
     /// 非同期タスクへ送った複製（7-19）。使うとエラー（[`ensure_attached`]）。
     detached: bool,
+    /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときに印を立てたスレッドが
+    /// 書く。ほかのスレッドが使うと誤り（object_memory_plan.md 2-10 の ⅳ）。
+    pub(crate) owner: u64,
 }
 
 impl std::fmt::Debug for AsyncManagerData {
@@ -205,6 +208,7 @@ impl AsyncManagerData {
             running: Vec::new(),
             abort: Arc::new(AtomicBool::new(false)),
             detached: false,
+            owner: 0,
         }
     }
 
@@ -509,6 +513,14 @@ pub(super) fn clone_for_task(var: &Var) -> Value {
 /// タスクへ送った、スレッドに縛られる値（ファイル・`AsyncManager`・`Signal`・`EventLoop`）の複製を使おうとしたら
 /// 誤り（7-19。`Value::deep_clone` が切り離した複製を作る）。メソッド・属性・`<-`・`on` / `off`・`close()` が呼ぶ。
 pub(crate) fn ensure_attached(v: &Value) -> Result<(), String> {
+    // 共有中の容器に入れた値は、印を立てたスレッドだけが使う（object_memory_plan.md 2-10 の ⅳ）。借りる前に見る
+    match v {
+        Value::FileObject(rc) => crate::interpreter::value::check_owner(rc, "file object")?,
+        Value::AsyncManager(rc) => crate::interpreter::value::check_owner(rc, "AsyncManager")?,
+        Value::Signal(rc) => crate::interpreter::value::check_owner(rc, "Signal")?,
+        Value::EventLoop(rc) => crate::interpreter::value::check_owner(rc, "EventLoop")?,
+        _ => {}
+    }
     let kind = match v {
         Value::FileObject(rc) if rc.borrow().detached => "file object",
         Value::AsyncManager(rc) if rc.borrow().detached => "AsyncManager",

@@ -413,7 +413,7 @@ pub(super) fn register_builtin_globals(global: &mut super::ScopeMap) {
         global.insert(
             "Async".to_string(),
             Var::new(
-                Value::Namespace(Rc::new(NamespaceData {
+                Value::Namespace(crate::interpreter::value::ShRc::new(NamespaceData { id: Default::default(),
                     name: "Async".to_string(),
                     members,
                     live: None,

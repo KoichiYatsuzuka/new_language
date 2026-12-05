@@ -1,10 +1,7 @@
 // native_api/callbacks.rs — ネイティブ DLL へ渡す C ABI コールバック(`extern "C" fn ar_*`)群と
 // それらを束ねる `CALLBACKS` テーブル。全ての重い操作はインタープリタ経由でルーティングする。
 
-use {
-    std::cell::RefCell,
-    crate::interpreter::{DictData, TupleData, Value},
-};
+use crate::interpreter::{DictData, TupleData, Value};
 use super::*;
 
 mod values;

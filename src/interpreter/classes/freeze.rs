@@ -1,7 +1,7 @@
 // classes/freeze.rs — インスタンスの freeze とフラットレイアウト化: try_flat_freeze、build_flat_layout_from_instance、write_flat_instance、freeze_instance、apply_freeze_to_value。
 
 use {
-    std::cell::RefCell, std::rc::Rc,
+    std::rc::Rc,
     crate::interpreter::{
         ClassValue, InstanceData,
         Interpreter, Value,
@@ -46,12 +46,12 @@ impl Interpreter {
 
         let len = items.len();
         Some(Value::FrozenList {
-            state: Rc::new(RefCell::new(crate::interpreter::value::FlatListData {
+            state: crate::interpreter::value::SharedColl::from_data(crate::interpreter::value::FlatListData {
                 data,
                 len,
                 allocated_size: len,
-            })),
-            layout: Rc::new(layout),
+            }),
+            layout: crate::interpreter::value::ShRc::new(layout),
         })
     }
 
@@ -84,7 +84,7 @@ impl Interpreter {
             class_name: class.name.clone(),
             fields: flds,
             stride,
-            class,
+            class: crate::interpreter::PtRef::new(class),
         })
     }
 
@@ -96,7 +96,7 @@ impl Interpreter {
             Value::Instance(rc) => {
                 let inst = rc.borrow();
                 let sub = Self::build_flat_layout_from_instance(&inst, inst.class().clone())?;
-                Some(crate::interpreter::value::FlatFieldTy::Struct(Rc::new(sub)))
+                Some(crate::interpreter::value::FlatFieldTy::Struct(crate::interpreter::value::ShRc::new(sub)))
             }
             _ => None,
         }
@@ -188,6 +188,12 @@ impl Interpreter {
             Value::Tuple(td) => td.all_values().iter().try_for_each(|item| self.apply_freeze_to_value(item, true)),
             Value::FrozenSet(items) => items.iter().try_for_each(|item| self.apply_freeze_to_value(item, true)),
             Value::FrozenList { state, layout } => {
+                // ⚠ 共有中（ほかのスレッドが読みうる）なら余りを返さない（余りを返すのは見えない最適化で、ほかのスレッドが読んで
+                //   いる領域を作り直すことになる・object_memory_plan.md 2-10 の ⅳ。以前は `RefCell` の借用の印が原子的でなく、
+                //   黙って競合していた）
+                if state.is_shared() {
+                    return Ok(());
+                }
                 let mut st = state.borrow_mut();
                 let exact = st.len * layout.stride;
                 st.data.truncate(exact);

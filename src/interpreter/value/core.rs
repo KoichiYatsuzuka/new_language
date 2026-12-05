@@ -118,19 +118,19 @@ pub enum Value {
     /// `eval` の `Expr::CodeBlock` が**展開中でなければ**エラーにする、の二段で止める。
     ///
     /// ⚠ 中身は**未パースのトークン行**（`code:` は未完の断片を許すため・§1.2）。
-    /// `Rc` 共有で十分——`Code` は連結・インデント操作で**新しい値を作る**（破壊的変更は無い）。
-    Code(Rc<Vec<crate::ast::CodeLine>>),
+    /// 共有（`ShRc`）で十分——`Code` は連結・インデント操作で**新しい値を作る**（破壊的変更は無い）。
+    Code(ShRc<Vec<crate::ast::CodeLine>>),
     /// `^対象` が返すメタ情報（設計書 §1.5 / タスク 4-0）。
     ///
     /// ⚠⚠ **`Code` と同じく展開時にしか存在しない。** 通常実行で現れたら展開漏れ。
     /// ⚠ `parse_ar` が返す `Namespace` の木とは**別物**（`value/meta.rs` の doc を参照）。
-    Meta(Rc<super::meta::MetaValue>),
+    Meta(ShRc<crate::interpreter::value::MetaValue>),
     /// 可変長リスト値。要素は任意の型を混在できる。[`ListRef`] により共有・可変参照する（object_memory_plan.md 1-2）。
     List(ListRef),
     /// フラット固定長リスト。全要素が同一クラスかつ全フィールドが int/float。
     /// `state` は可変メタデータ（data/len/allocated_size）、`layout` はレイアウト記述（不変）。
     /// `mut` 変数として宣言すれば `append` で要素を追加でき、`freeze` で余剰確保を解放する。
-    FrozenList { state: Rc<RefCell<FlatListData>>, layout: Rc<FlatLayout> },
+    FrozenList { state: FlatListRef, layout: ShRc<crate::interpreter::value::FlatLayout> },
     /// 通常の関数値（`fn` キーワードで定義された関数）。
     Function(PtRef<FnValue>),
     /// 同スコープに同名で2つ以上のオーバーロードが定義された関数値。
@@ -155,7 +155,7 @@ pub enum Value {
     /// 型変数でパラメータ化された未実体化のテンプレートジェネレータ関数。
     TemplateGenFn(PtRef<TemplateGenFnValue>),
     /// 実体化済みジェネレータ。すべての yield 値を一括収集して保持する。
-    Generator(Rc<RefCell<GeneratorState>>),
+    Generator(GenRef),
     /// 型付きまたは型なし（Any）のキー・値を持つ辞書値。
     Dict(DictRef),
     /// 不変・固定長のシーケンス。各要素に型情報を保持する。
@@ -168,14 +168,14 @@ pub enum Value {
     ///   式としての `==`（`values_eq_expr`）の規則（数値の昇格と同じ層）。
     FrozenSet(ShRc<SetData>),
     /// import されたモジュールまたは名前空間。`.` でメンバにアクセスする。
-    Namespace(Rc<NamespaceData>),
+    Namespace(ShRc<crate::interpreter::value::NamespaceData>),
     /// PyO3 経由で保持する Python オブジェクトへの参照。
     /// tl 側では不透明（opaque）な値として扱われる。
     /// ⚠ 写し 1 つが CPython の参照 1 つ（`PyObjHandle` の doc・pandas_import_plan.md の D-5）。`Arc` で共有しない。
     PyObject(PyObjHandle),
     /// ファイルオブジェクト。`open()` 組み込み関数が返す。
     /// メソッド（read / read_line / read_letter / write / write_line）で読み書きを行う。
-    FileObject(Rc<RefCell<FileData>>),
+    FileObject(FileRef),
     /// Natively compiled function from a shared library.
     /// Call it via `libloading` using the `{fn_name}_tl` exported symbol.
     NativeFunction(Arc<NativeFnRef>),
@@ -189,16 +189,16 @@ pub enum Value {
     /// begin/end は Optional[Index]、step は Optional[int]。
     Slice(ShRc<SliceValue>),
     /// AsyncManager インスタンス。`AsyncManager(num_thread=N)` で生成される。
-    AsyncManager(Rc<RefCell<async_mgr::AsyncManagerData>>),
+    AsyncManager(AsyncMgrRef),
     /// Async 列挙型の値 (Async.Waiting / Async.Running / Async.Done)。
     AsyncStatusVal(async_mgr::AsyncStatus),
     /// `Signal[T]()` で生成される Arrow ネイティブのイベントソース。
     /// `.emit(val)` で全ハンドラを同期呼び出し、`.emit_async(val)` でキューに積む。
-    Signal(Rc<RefCell<crate::interpreter::event_loop::SignalData>>),
+    Signal(SignalRef),
     /// EventLoop シングルトン。`EventLoop.run()` / `EventLoop.post(fn)` で利用する。
-    EventLoop(Rc<RefCell<crate::interpreter::event_loop::EventLoopData>>),
+    EventLoop(EventLoopRef),
     /// import[cs-dll] で生成される C# オブジェクトのハンドル。
-    CsObject(Rc<CsObjectData>),
+    CsObject(ShRc<crate::interpreter::value::CsObjectData>),
     /// import[js-proc] で生成される JavaScript モジュール関数のランタイム表現。
     /// 呼び出し時に js_proc_runtime 経由で Node.js ブリッジに IPC 送信する。
     /// フィールドは `Box` 化して `size_of::<Value>()` を縮める（§7.4）。稀な値なので
@@ -300,7 +300,7 @@ pub struct CsObjectData {
     /// NativeAOT DLL パス (cs-dll) または proc exe パス (cs-proc)。
     pub bridge_path: std::path::PathBuf,
     /// 元の ClassValue stub（return type 解決に使用）。
-    pub class: Rc<ClassValue>,
+    pub class: PtRef<ClassValue>,
     /// true = cs-proc (IPC サブプロセス), false = cs-dll (DLL 直接呼び出し)
     pub is_proc: bool,
 }
@@ -507,16 +507,16 @@ impl Value {
             Value::FrozenList { state, layout } => {
                 let old = state.borrow();
                 Value::FrozenList {
-                    state: Rc::new(RefCell::new(FlatListData {
+                    state: crate::interpreter::value::SharedColl::from_data(FlatListData {
                         data: old.data.clone(),
                         len: old.len,
                         allocated_size: old.allocated_size,
-                    })),
-                    layout: Rc::new(FlatLayout {
+                    }),
+                    layout: crate::interpreter::value::ShRc::new(FlatLayout {
                         class_name: layout.class_name.clone(),
                         fields: layout.fields.clone(),
                         stride: layout.stride,
-                        class: Rc::new(layout.class.deep_clone()),
+                        class: PtRef::new(Rc::new(layout.class.deep_clone())),
                     }),
                 }
             }
@@ -563,7 +563,7 @@ impl Value {
                 //    CPython の反復子（2-4）も同じ（取り出し途中の生成器は写せない）。`enumerate` / `zip`（3-7）も、元の反復子と
                 //    位置を共有しているので同じ。
                 let poisoned = b.producer.is_some() || b.py_iter.is_some() || b.pairs.is_some();
-                Value::Generator(Rc::new(RefCell::new(GeneratorState {
+                Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState {
                     values: vals,
                     index: b.index,
                     producer: None,
@@ -572,7 +572,8 @@ impl Value {
                     py_iter: None,
                     py_check: None,
                     pairs: None,
-                })))
+                    owner: 0,
+                }))
             }
             Value::Class(rc) => Value::Class(PtRef::new(Rc::new(rc.deep_clone()))),
             Value::Namespace(rc) => {
@@ -581,13 +582,13 @@ impl Value {
                     .iter()
                     .map(|(k, v)| (k.clone(), v.deep_clone()))
                     .collect();
-                Value::Namespace(Rc::new(NamespaceData {
+                Value::Namespace(crate::interpreter::value::ShRc::new(NamespaceData { id: Default::default(),
                     name: rc.name.clone(),
                     members,
-                    // ⚠ 名前の集合は複製する（`Rc` をスレッドへ持ち出さない・#15）。大域の添字は
+                    // ⚠ 名前の集合は複製する（#15・`Arc` になった後も、写しは元と別の集合）。大域の添字は
                     //   ワーカーでも同じ（`install_task_globals`）。
                     live: rc.live.as_ref().map(|l| match l {
-                        NsLive::Globals(g, names) => NsLive::Globals(*g, Rc::new((**names).clone())),
+                        NsLive::Globals(g, names) => NsLive::Globals(*g, Arc::new((**names).clone())),
                         // CPython のモジュールは写さない（同じモジュールを指す参照をもう 1 つ持つ・D-5）
                         #[allow(unreachable_code)]
                         NsLive::Python(h) => NsLive::Python(h.clone()),
@@ -608,11 +609,11 @@ impl Value {
             Value::Ptr(arc) => Value::Ptr(Arc::clone(arc)),
             // C# のオブジェクトは同じハンドル（ブリッジの表はプロセスで 1 つ・6-2）。`Rc` は別に作る
             // ⚠ 以前は下の `other => other.clone()` に落ち、`Rc`（とスタブのクラス）を共有したままワーカーへ送っていた
-            Value::CsObject(o) => Value::CsObject(Rc::new(CsObjectData {
+            Value::CsObject(o) => Value::CsObject(crate::interpreter::value::ShRc::new(CsObjectData {
                 class_name: o.class_name.clone(),
                 handle: o.handle,
                 bridge_path: o.bridge_path.clone(),
-                class: Rc::new(o.class.deep_clone()),
+                class: PtRef::new(Rc::new(o.class.deep_clone())),
                 is_proc: o.is_proc,
             })),
             Value::ResultVal { ok, inner } => Value::ResultVal {
@@ -627,22 +628,22 @@ impl Value {
             Value::AsyncStatusVal(s) => Value::AsyncStatusVal(s.clone()),
             Value::JsProcFn(d) => Value::JsProcFn(d.clone()),
             // 中の AST（文字列リテラルの箱など）も作り直す（`template_subst::unshare_stmts`・7-21）
-            Value::Code(rc) => Value::Code(Rc::new(crate::template_subst::unshare_code(rc))),
-            Value::Meta(rc) => Value::Meta(Rc::new(MetaValue {
+            Value::Code(rc) => Value::Code(crate::interpreter::value::ShRc::new(crate::template_subst::unshare_code(rc))),
+            Value::Meta(rc) => Value::Meta(crate::interpreter::value::ShRc::new(MetaValue {
                 decl: Rc::new(crate::template_subst::unshare_stmt(&rc.decl)),
                 ..(**rc).clone()
             })),
             // スレッドに縛られる値（ファイル・`AsyncManager`・`Signal`・`EventLoop`）は、中身を運べないので切り離した
             // 複製にする。タスクの中で使うとエラー（`async_mgr::ensure_attached`）。`EventLoop` はワーカーが自分の
             // ものに差し替える（`async_mgr::run_task`）
-            Value::FileObject(rc) => Value::FileObject(Rc::new(RefCell::new(rc.borrow().detached_copy()))),
-            Value::AsyncManager(rc) => Value::AsyncManager(Rc::new(RefCell::new(rc.borrow().detached_copy()))),
-            Value::Signal(_) => Value::Signal(Rc::new(RefCell::new(
+            Value::FileObject(rc) => Value::FileObject(crate::interpreter::value::SharedColl::from_data(rc.borrow().detached_copy())),
+            Value::AsyncManager(rc) => Value::AsyncManager(crate::interpreter::value::SharedColl::from_data(rc.borrow().detached_copy())),
+            Value::Signal(_) => Value::Signal(crate::interpreter::value::SharedColl::from_data(
                 crate::interpreter::event_loop::SignalData::detached(),
-            ))),
-            Value::EventLoop(_) => Value::EventLoop(Rc::new(RefCell::new(
+            )),
+            Value::EventLoop(_) => Value::EventLoop(crate::interpreter::value::SharedColl::from_data(
                 crate::interpreter::event_loop::EventLoopData::detached(),
-            ))),
+            )),
         }
     }
 }

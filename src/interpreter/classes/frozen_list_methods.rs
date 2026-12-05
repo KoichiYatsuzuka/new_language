@@ -6,19 +6,15 @@
 // 要素の取り出しは毎回 `layout.reconstruct_item` による再構築になる。
 // 設計は c-abi-interop（[.claude/skills/c-abi-interop](../../../.claude/skills/c-abi-interop/SKILL.md)）と同系。
 
-use {
-    std::cell::RefCell,
-    std::rc::Rc,
-    crate::interpreter::{FlatLayout, FlatListData, GeneratorState, Interpreter, Value},
-};
+use crate::interpreter::{GeneratorState, Interpreter, Value};
 
 impl Interpreter {
     /// `fixed_list` のメソッドを評価済み引数で呼ぶ（#63 で切り出し）。
     /// 呼び出し元は `eval_method_call_full` のみ。
     pub(crate) fn eval_frozen_list_method(
         &mut self,
-        state: Rc<RefCell<FlatListData>>,
-        layout: Rc<FlatLayout>,
+        state: crate::interpreter::value::FlatListRef,
+        layout: crate::interpreter::value::ShRc<crate::interpreter::value::FlatLayout>,
         method_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
@@ -29,7 +25,7 @@ impl Interpreter {
                 let values = (0..st.len)
                     .map(|i| layout.reconstruct_item(&st.data, i))
                     .collect();
-                Ok(Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(values)))))
+                Ok(Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(values))))
             }
             "__contains__" => {
                 let needle = Self::one_arg_evaled(evaled, "fixed_list", "__contains__")?;

@@ -9,7 +9,6 @@
 //  * pairs      — list of (key, value) Tuple pairs (for dict / from-import names)
 
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use crate::ast::{
     BinOp, CallArg, Expr, ExceptHandler, FieldKind, MatchArm, MatchPattern, Param, Stmt,
@@ -28,7 +27,7 @@ fn ns(type_name: &str, fields: Vec<(&str, Value)>) -> Value {
     for (k, v) in fields {
         members.insert(k.to_string(), v);
     }
-    Value::Namespace(Rc::new(NamespaceData {
+    Value::Namespace(crate::interpreter::value::ShRc::new(NamespaceData { id: Default::default(),
         name: type_name.to_string(),
         members,
         live: None,

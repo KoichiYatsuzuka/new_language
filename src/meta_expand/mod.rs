@@ -26,7 +26,6 @@
 // ⚠ `code:` は `Op::MakeCode` / `Op::Const`、`quote` は `Op::Return` に落ちる
 //   （`src/vm/compiler/`）。⇒ 展開器のためだけの評価器は要らない。
 
-use std::rc::Rc;
 
 mod modules;
 mod monomorph;
@@ -306,7 +305,7 @@ pub fn code_shift(lines: &[CodeLine], delta: i32) -> Result<Vec<CodeLine>, Strin
 pub fn code_lines_as_values(lines: &[CodeLine]) -> Vec<Value> {
     lines
         .iter()
-        .map(|l| Value::Code(Rc::new(vec![l.clone()])))
+        .map(|l| Value::Code(crate::interpreter::value::ShRc::new(vec![l.clone()])))
         .collect()
 }
 
@@ -779,7 +778,7 @@ impl Expander {
         callee: Value,
         name: &str,
         args: Vec<Value>,
-    ) -> Result<Rc<Vec<CodeLine>>, String> {
+    ) -> Result<crate::interpreter::value::ShRc<Vec<CodeLine>>, String> {
         let evaled: Vec<(Option<String>, Value, bool)> =
             args.into_iter().map(|v| (None, v, false)).collect();
         self.last_expanded = Some(name.to_string());

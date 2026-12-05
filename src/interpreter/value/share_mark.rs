@@ -13,9 +13,11 @@
 //   `SharedColl`）。インスタンスに印を立てるときは、そのクラスをほかのスレッドが写しで引けるようにする（`InstRef::mark_shared`・
 //   `thread_classes`）。関数・クラス・テンプレートの値（`PtRef`）は、印を立てるとほかのスレッドが自分の写しを使う
 //   （`thread_values`・2-10 の ⅲ）。
-// ⚠ 印を持たない値: ジェネレータ（タスクへ `mut` で直に渡すと、スレッドに縛られる値と同じく切り離した写しを送る・
-//   `async_mgr::clone_for_task`）・名前空間・`FrozenList`・ファイルなど。共有中の容器の中に入れたときは、まだ数が競合する
-//   （object_memory_plan.md 2-10 の行の「残り」）。
+// ⚠ ジェネレータ・ファイル・`AsyncManager`・`Signal`・`EventLoop` は、印を立てたスレッドが持ち主になり、ほかのスレッドが
+//   使うと誤り（中はたどらない）。`FrozenList`・名前空間・C# のオブジェクト・`Code`・`Meta` はどのスレッドでも読める
+//   （`thread_owned`・2-10 の ⅳ）。タスクへ `mut` で直に渡したジェネレータとスレッドに縛られる値は、今までどおり切り離した
+//   写しを送る（`async_mgr::clone_for_task`）。
+// ⚠ 印を持たない値: 中に何も持たない値と、`Arc` で数える値（`Ptr`・ネイティブの関数）・CPython の物（GIL の下で数える）。
 //
 // 関数:
 // - [`Value::mark_shared`]: 値と、そこから届く値に印を立てる
@@ -28,6 +30,7 @@ use std::sync::OnceLock;
 use super::class_ptr::ClassPtr;
 use super::coll_ref::CollKind;
 use super::sh_rc::ShKind;
+use super::thread_owned::mark_owned;
 use super::{DictData, InstanceData, ListData, SetData, SliceValue, TupleData, Value};
 
 impl Value {
@@ -85,7 +88,23 @@ impl Value {
             Value::TemplateGenFn(f) => f.mark_shared(),
             // 中の値をたどる（箱は写しで共有しない）
             Value::ResultVal { inner, .. } => inner.mark_shared(),
-            // 数・真偽値・None など中に何も持たない値と、印を持たない値（ジェネレータ・名前空間……。モジュールの先頭を参照）
+            // 持ち主のスレッドだけが使う値: 印を立てたスレッドが持ち主（中はたどらない・`thread_owned`・2-10 の ⅳ）
+            Value::Generator(g) => mark_owned(g),
+            Value::FileObject(f) => mark_owned(f),
+            Value::AsyncManager(m) => mark_owned(m),
+            Value::Signal(s) => mark_owned(s),
+            Value::EventLoop(e) => mark_owned(e),
+            // どのスレッドでも読める値（2-10 の ⅳ）
+            Value::FrozenList { state, layout } => {
+                state.mark_shared();
+                layout.mark_shared();
+            }
+            Value::Namespace(n) => n.mark_shared(),
+            Value::CsObject(o) => o.mark_shared(),
+            Value::Code(c) => c.mark_shared(),
+            Value::Meta(m) => m.mark_shared(),
+            // 中に何も持たない値（数・真偽値・None・型の名前など）と、`Arc` で数える値（`Ptr`・ネイティブの関数）・CPython の
+            // 物（GIL の下で数える）
             _ => {}
         }
     }

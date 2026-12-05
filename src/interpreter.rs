@@ -611,8 +611,9 @@ pub struct Interpreter {
     /// プログラム終了時に残っているものを `close()` して `finally` を走らせるために持つ。
     /// ⚠⚠ **`Drop` からは閉じられない**（`&mut Interpreter` を持てず、エラーも返せず、
     /// VM が借用中に再入する危険がある）ので、明示的な掃除口が要る。
-    /// ⚠ `Weak` なので、既に落ちたものは自然に無効になる。伸長のたびに死んだ参照を掃く。
-    pub(self) live_generators: Vec<std::rc::Weak<RefCell<GeneratorState>>>,
+    /// ⚠ 行は番地だけなので寿命を延ばさない。既に捨てたものは 0 になる。伸長のたびに空の行を掃く。
+    /// ⚠ 行は塊の番地（`GenLink` が本体を捨てると 0 にする・object_memory_plan.md 2-10 の ⅳ）。以前は `Weak`。
+    pub(self) live_generators: Vec<Rc<std::cell::Cell<usize>>>,
     /// モジュールキャッシュ: (lang, 解決済みパス) → ロード状態。
     /// 循環 import 検出と重複ロード防止に使用する。
     pub(self) module_cache: HashMap<(String, PathBuf), ModuleState>,
@@ -783,7 +784,7 @@ impl Interpreter {
     /// 戻り値: 初期化済みの `Interpreter` インスタンス
     pub fn new() -> Self {
         // EventLoop シングルトンを生成してグローバルスコープに登録する。
-        let el_data = Rc::new(RefCell::new(event_loop::EventLoopData::new()));
+        let el_data = crate::interpreter::value::EventLoopRef::from_data(event_loop::EventLoopData::new());
         // ⚠ 組み込みの並びは `builtin_global_scope` 1 か所（モジュールの大域も同じものから作る）。
         let global = Self::builtin_global_scope(&Value::EventLoop(el_data.clone()));
 
@@ -1082,8 +1083,13 @@ impl Interpreter {
     ///   他のジェネレータの `finally` が走らなくなる（CPython も同じ扱い）。
     pub fn close_all_generators(&mut self) {
         let pending: Vec<_> = std::mem::take(&mut self.live_generators);
-        for weak in pending.into_iter().rev() {
-            let Some(rc) = weak.upgrade() else { continue };
+        for link in pending.into_iter().rev() {
+            let addr = link.get();
+            if addr == 0 {
+                continue;
+            }
+            // SAFETY: 行が 0 でないのは本体を捨てていない塊（生きているか、ほかのスレッドで最後の参照を捨てて中身を残した塊）
+            let rc = unsafe { crate::interpreter::value::GenRef::from_addr(addr) };
             // 既に枯渇しているものは `gen_close` が何もしない。
             if let Err(e) = self.gen_close(&rc) {
                 eprintln!("Warning: error while closing a generator at exit: {e}");
@@ -1233,7 +1239,7 @@ impl Interpreter {
         } else {
             None
         };
-        Some(Value::Meta(Rc::new(crate::interpreter::value::MetaValue {
+        Some(Value::Meta(crate::interpreter::value::ShRc::new(crate::interpreter::value::MetaValue {
             kind,
             name: name.to_string(),
             decl,

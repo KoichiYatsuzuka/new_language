@@ -1,7 +1,7 @@
 // functions/execution.rs — 関数・ジェネレータの実行: exec_fn_evaled / exec_fn / exec_generator。
 
 use {
-    std::cell::RefCell, std::rc::Rc,
+    std::rc::Rc,
     crate::ast::CallArg,
     crate::token::Span,
     crate::interpreter::{
@@ -296,8 +296,10 @@ impl Interpreter {
     /// ⚠ 取り出した値は**保持しない**（一度限り・メモリ一定。B13 の決定 4）。
     pub(crate) fn gen_next(
         &mut self,
-        state: &Rc<RefCell<GeneratorState>>,
+        state: &crate::interpreter::value::GenRef,
     ) -> Result<Option<Value>, String> {
+        // 共有中のジェネレータは持ち主のスレッドだけが進める（利用者の決定 2026-12-05・object_memory_plan.md 2-10 の ⅳ）
+        crate::interpreter::value::check_owner(state, "generator")?;
         let mut prod = {
             let mut s = state.borrow_mut();
             if s.poisoned {
@@ -369,9 +371,13 @@ impl Interpreter {
     /// 誤りが起きたら反復子は尽きる（ジェネレータの本体が誤りで終わったときと同じ）。
     pub(crate) fn gen_next_pair(
         &mut self,
-        state: &Rc<RefCell<GeneratorState>>,
+        state: &crate::interpreter::value::GenRef,
         out: &mut Vec<Value>,
     ) -> Result<Option<bool>, String> {
+        // ほかのスレッドが持ち主なら何もしない（`gen_next` が誤りにする・2-10 の ⅳ）
+        if crate::interpreter::value::check_owner(state, "generator").is_err() {
+            return Ok(None);
+        }
         let mut source = {
             let mut s = state.borrow_mut();
             if s.poisoned || s.running || s.index < s.values.len() {
@@ -435,7 +441,7 @@ impl Interpreter {
     /// 反復子は残す（CPython と同じく、もう一度取り出せば反復子が答える）。
     fn py_iter_step(
         &mut self,
-        state: &Rc<RefCell<GeneratorState>>,
+        state: &crate::interpreter::value::GenRef,
         it: crate::interpreter::PyObjHandle,
     ) -> Result<Option<Value>, String> {
         let r = crate::interpreter::py_interop::py_iter_next(&it);
@@ -471,7 +477,8 @@ impl Interpreter {
     /// ⚠⚠ **`Drop` からは呼ばない。** Rust の `Drop` は `&mut Interpreter` を持てず、
     /// エラーも返せず、VM が借用中に再入する危険がある。⇒ 明示 `close()` と
     /// プログラム終了時のスイープでだけ走らせる（B13 の決定 3）。
-    pub(crate) fn gen_close(&mut self, state: &Rc<RefCell<GeneratorState>>) -> Result<(), String> {
+    pub(crate) fn gen_close(&mut self, state: &crate::interpreter::value::GenRef) -> Result<(), String> {
+        crate::interpreter::value::check_owner(state, "generator")?;
         let mut prod = {
             let mut s = state.borrow_mut();
             if s.running {
@@ -577,9 +584,8 @@ impl Interpreter {
         }
         // 可変キャプチャは**セルを共有**する（外側との書き戻りが保たれる）。
         let frame = crate::vm::run::Frame::new(&chunk, Some(&gen_fn.captured_env));
-        let rc = Rc::new(RefCell::new(GeneratorState {
-            values: Vec::new(),
-            index: 0,
+        let link = Rc::new(std::cell::Cell::new(0));
+        let rc = crate::interpreter::value::GenRef::from_data(GeneratorState {
             producer: Some(Box::new(crate::interpreter::GenProducer {
                 globals: gen_fn.globals,
                 name: gen_fn.name.clone(),
@@ -587,20 +593,18 @@ impl Interpreter {
                 buf,
                 frame,
                 self_class,
+                link: crate::interpreter::value::GenLink(link.clone()),
             })),
-            running: false,
-            poisoned: false,
-            py_iter: None,
-            py_check: None,
-            pairs: None,
-        }));
+            ..GeneratorState::materialized(Vec::new())
+        });
+        link.set(rc.addr());
         // ⚠ プログラム終了時に `finally` を走らせるため登録する（B13 段階 D）。
-        //   `Weak` なので寿命は延びない。⚠ 伸長する前に死んだ参照を掃いて、
+        //   行は番地だけを持つので寿命は延びない（本体を捨てると 0 になる・`GenLink`）。⚠ 伸長する前に空の行を掃いて、
         //   ジェネレータを大量に作るプログラムで表が無限に伸びないようにする。
         if self.live_generators.len() == self.live_generators.capacity() {
-            self.live_generators.retain(|w| w.strong_count() > 0);
+            self.live_generators.retain(|w| w.get() != 0);
         }
-        self.live_generators.push(Rc::downgrade(&rc));
+        self.live_generators.push(link);
         Ok(Value::Generator(rc))
     }
 
@@ -835,7 +839,7 @@ impl Interpreter {
     ) -> Result<crate::vm::run::EnterCall, String> {
         let Value::Namespace(ns) = &buf[split - 1] else { return Ok(crate::vm::run::EnterCall::NotTaken) };
         let hit = match cache.map(|c| c.borrow()).as_deref() {
-            Some(Some((at, f))) if std::ptr::eq(at.as_ptr(), Rc::as_ptr(ns)) => f.upgrade(),
+            Some(Some((at, f))) if *at == ns.id.get() => f.upgrade(),
             _ => None,
         };
         let member = match hit {
@@ -851,7 +855,7 @@ impl Interpreter {
                 };
                 let live = matches!(&ns.live, Some(crate::interpreter::value::NsLive::Globals(_, names)) if names.contains(name));
                 if let (false, Value::Function(f), Some(c)) = (live, &member, cache) {
-                    *c.borrow_mut() = Some((Rc::downgrade(ns), Rc::downgrade(f.rc())));
+                    *c.borrow_mut() = Some((ns.id.get(), Rc::downgrade(f.rc())));
                 }
                 member
             }

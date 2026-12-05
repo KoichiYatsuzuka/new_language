@@ -77,7 +77,7 @@ impl Interpreter {
     }
 
     /// 読み込み済みのモジュール（`module` の名前で、言語を問わず）。
-    fn loaded_module(&self, module: &[String]) -> Option<Rc<NamespaceData>> {
+    fn loaded_module(&self, module: &[String]) -> Option<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>> {
         let key = PathBuf::from(module.join("/"));
         self.module_cache.iter().find_map(|((_, path), state)| match state {
             ModuleState::Loaded(ns) if *path == key => Some(ns.clone()),
@@ -94,7 +94,7 @@ impl Interpreter {
     /// ⚠ 親が**読み込み中**でも付ける。パッケージの `__init__` が自分のサブモジュールを読む形
     ///   （`from .core import X`）では、サブモジュールの方が先に読み終わる（CPython と同じ）。
     /// ⚠ 親を読み込んでいない（外部言語のドット区切り・エントリより上の `__parent__`）なら何もしない。
-    pub(crate) fn attach_submodule(&mut self, module: &[String], ns: &Rc<NamespaceData>) {
+    pub(crate) fn attach_submodule(&mut self, module: &[String], ns: &crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>) {
         let Some((last, parent)) = module.split_last() else { return };
         let parent_key = PathBuf::from(parent.join("/"));
         if parent.is_empty() || !self.module_cache.keys().any(|(_, p)| *p == parent_key) {
@@ -145,7 +145,7 @@ impl Interpreter {
         lang: &str,
         module: &[String],
         source_module: Option<&str>,
-    ) -> Result<Rc<NamespaceData>, String> {
+    ) -> Result<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, String> {
         let file_path = module.first().map(|s| s.as_str()).unwrap_or("");
         let cache_key = (lang.to_string(), PathBuf::from(file_path));
         if let Some(ModuleState::Loaded(cached)) = self.module_cache.get(&cache_key).cloned() {
@@ -171,7 +171,7 @@ impl Interpreter {
         module: &[String],
         body: &[Stmt],
         origin: &ImportOrigin,
-    ) -> Result<Rc<NamespaceData>, String> {
+    ) -> Result<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, String> {
         let stub_ns = self.exec_module(lang, module, body, origin)?;
         let managed_name = module.last().unwrap();
         let native_dll_name = format!("{managed_name}_native.dll");
@@ -225,7 +225,7 @@ impl Interpreter {
         module: &[String],
         body: &[Stmt],
         origin: &ImportOrigin,
-    ) -> Result<Rc<NamespaceData>, String> {
+    ) -> Result<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, String> {
         let stub_ns = self.exec_module(lang, module, body, origin)?;
         let managed_name = module.last().unwrap();
         let sub_dir: PathBuf = module[..module.len().saturating_sub(1)].iter().collect();
@@ -300,7 +300,7 @@ impl Interpreter {
         module: &[String],
         body: &[Stmt],
         origin: &ImportOrigin,
-    ) -> Result<Rc<NamespaceData>, String> {
+    ) -> Result<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, String> {
         // `ar_config.json`（`javascript`）は探索の起点から**祖先へ**探す
         // （`python.search_paths` / `csharp.lib_paths` と同じ方針・[`crate::module_path`]）。
         // ⚠ 以前はエントリのディレクトリ（`python_search_dirs`）だけを見ていた。
@@ -367,7 +367,7 @@ impl Interpreter {
                 })),
             );
         }
-        Ok(Rc::new(NamespaceData {
+        Ok(crate::interpreter::value::ShRc::new(NamespaceData { id: Default::default(),
             name: module.join("."),
             members,
             live: None,
@@ -390,7 +390,7 @@ impl Interpreter {
     /// 名前空間中の**全クラス**に class 変数を 1 本注入した複製を返す（#58）。
     /// cs-dll / cs-proc がブリッジのパスをクラスへ焼き込むのに使う
     /// （#58 以前は**逐語で同じ 10 行**が 2 箇所にあった）。
-    fn inject_class_var(ns: &Rc<NamespaceData>, key: &str, value: &str) -> Rc<NamespaceData> {
+    fn inject_class_var(ns: &crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, key: &str, value: &str) -> crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData> {
         let mut patched = (**ns).clone();
         for val in patched.members.values_mut() {
             if let Value::Class(cls) = val {
@@ -401,7 +401,7 @@ impl Interpreter {
                 *val = Value::Class(crate::interpreter::PtRef::new(Rc::new(new_cls)));
             }
         }
-        Rc::new(patched)
+        crate::interpreter::value::ShRc::new(patched)
     }
 
     /// モジュールの body を孤立スコープで実行し、`Value::Namespace` を返す。
@@ -478,7 +478,7 @@ impl Interpreter {
         module: &[String],
         body: &[Stmt],
         origin: &ImportOrigin,
-    ) -> Result<Rc<NamespaceData>, String> {
+    ) -> Result<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, String> {
         let cache_key = (lang.to_string(), PathBuf::from(module.join("/")));
 
         match self.module_cache.get(&cache_key).cloned() {
@@ -585,11 +585,11 @@ impl Interpreter {
             .cloned()
             .collect();
         let live = (!mutable_names.is_empty())
-            .then(|| crate::interpreter::value::NsLive::Globals(self.cur_globals, Rc::new(mutable_names)));
+            .then(|| crate::interpreter::value::NsLive::Globals(self.cur_globals, std::sync::Arc::new(mutable_names)));
         self.leave_module_frame(frame);
         result?;
 
-        let ns = Rc::new(NamespaceData {
+        let ns = crate::interpreter::value::ShRc::new(NamespaceData { id: Default::default(),
             name: module.join("."),
             members,
             live,
@@ -722,7 +722,7 @@ impl Interpreter {
         module: &[String],
         body: &[Stmt],
         lib_path: &std::path::Path,
-    ) -> Result<(Rc<NamespaceData>, u32), String> {
+    ) -> Result<(crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, u32), String> {
         let lib = unsafe { libloading::Library::new(lib_path) }
             .map_err(|e| format!("libloading: {e}"))?;
 
@@ -742,7 +742,7 @@ impl Interpreter {
             .cloned()
             .collect();
         let live = (!mutable_names.is_empty())
-            .then(|| crate::interpreter::value::NsLive::Globals(globals_id, Rc::new(mutable_names)));
+            .then(|| crate::interpreter::value::NsLive::Globals(globals_id, std::sync::Arc::new(mutable_names)));
         self.leave_module_frame(frame);
         result?;
 
@@ -860,7 +860,7 @@ impl Interpreter {
 
         self.native_libs.insert(lib_path_buf, std::sync::Arc::new(NativeLibWrapper(lib)));
 
-        let ns = Rc::new(NamespaceData {
+        let ns = crate::interpreter::value::ShRc::new(NamespaceData { id: Default::default(),
             name: module.join("."),
             members,
             live,
@@ -881,7 +881,7 @@ impl Interpreter {
         lang: &str,
         header_path_str: &str,
         _source_module: Option<&str>,
-    ) -> Result<Rc<NamespaceData>, String> {
+    ) -> Result<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, String> {
         let header_path = std::path::Path::new(header_path_str);
         let header_dir = header_path.parent().unwrap_or(std::path::Path::new("."));
 
@@ -995,7 +995,7 @@ impl Interpreter {
         sigs: &[crate::interpreter::cpp_bridge::CFnSig],
         struct_defs: &[crate::interpreter::cpp_bridge::CStructDef],
         module_name: &str,
-    ) -> Result<Rc<NamespaceData>, String> {
+    ) -> Result<crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, String> {
         let lib = unsafe { libloading::Library::new(lib_path) }
             .map_err(|e| format!("CppImport: cannot load wrapper DLL: {e}"))?;
 
@@ -1214,7 +1214,7 @@ impl Interpreter {
 
         self.native_libs.insert(lib_path_buf, std::sync::Arc::new(NativeLibWrapper(lib)));
 
-        Ok(Rc::new(NamespaceData {
+        Ok(crate::interpreter::value::ShRc::new(NamespaceData { id: Default::default(),
             name: module_name.to_string(),
             members,
             live: None,

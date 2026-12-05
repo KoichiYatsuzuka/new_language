@@ -38,7 +38,7 @@ fn snapshot_items(obj: &Value) -> Option<Vec<Value>> {
 
 /// ② 写さない型は VM と同じ反復プロトコル（`make_for_iterator` → `gen_next`・1-3）。失敗したらエラーを積んで `None`。
 /// ⚠ インタープリタへ呼び戻すので、`STATE` の借用を握ったまま呼ばない（`__iter__` がネイティブを呼ぶ）。
-fn protocol_iter(obj: Value, what: &str) -> Option<std::rc::Rc<RefCell<crate::interpreter::GeneratorState>>> {
+fn protocol_iter(obj: Value, what: &str) -> Option<crate::interpreter::value::GenRef> {
     let interp_ptr = with_state(|s| s.borrow().interp_ptr);
     if interp_ptr.is_null() {
         with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set for {what}")));
@@ -409,8 +409,8 @@ pub(super) extern "C" fn ar_iter_next_at(iter_h: i64, save: i64) -> i64 {
 ///   参照の数はばらばらの塊にあるので、触るたびに離れたメモリを読む（`Value::clone` が k2 の自己時間の 14%）。
 /// ⚠ 巻き戻しはエラーがあってもする（周の終わりの `compact_many` と同じ）。
 fn iter_next_impl(iter_h: i64, rewind: Option<usize>) -> i64 {
-    enum Step { Done(i64), Gen(std::rc::Rc<RefCell<crate::interpreter::GeneratorState>>) }
-    enum Next { Val(Value), Stop, Gen(std::rc::Rc<RefCell<crate::interpreter::GeneratorState>>), Bad }
+    enum Step { Done(i64), Gen(crate::interpreter::value::GenRef) }
+    enum Next { Val(Value), Stop, Gen(crate::interpreter::value::GenRef), Bad }
     let (step, interp_ptr) = with_state(|s| {
         let mut st = s.borrow_mut();
         if let Some(len) = rewind {

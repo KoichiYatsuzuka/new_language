@@ -184,7 +184,7 @@ pub(crate) enum NativeIter {
     /// インタープリタの反復プロトコル: `make_for_iterator` が作ったジェネレータを `gen_next` で進める
     /// （VM の `GetIter` / `ForIter` と同じ。`set`・`bytes`・`enumerate` / `zip`・ジェネレータ・`__iter__` を持つ
     /// インスタンスなど・native_object_access_plan.md 1-3）。⚠ 以前はこれらが「not iterable in native context」だった。
-    Gen(std::rc::Rc<RefCell<crate::interpreter::GeneratorState>>),
+    Gen(crate::interpreter::value::GenRef),
 }
 
 struct NativeCallState {

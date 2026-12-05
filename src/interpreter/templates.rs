@@ -177,9 +177,9 @@ impl Interpreter {
             }
             // Signal[T]() — 型付きシグナルを生成する（型引数は型チェックの注釈としてのみ使用）
             Value::Type(ref t) if t == "Signal" => {
-                Ok(Value::Signal(std::rc::Rc::new(std::cell::RefCell::new(
+                Ok(Value::Signal(crate::interpreter::value::SharedColl::from_data(
                     super::event_loop::SignalData::new(),
-                ))))
+                )))
             }
             // 組み込み辞書型コンストラクタ: `dict[KeyType, ItemType](...)`
             Value::Type(ref t) if t == "dict" => {

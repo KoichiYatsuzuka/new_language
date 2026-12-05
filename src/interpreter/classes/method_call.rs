@@ -1,7 +1,7 @@
 // classes/method_call.rs — メソッド呼び出し評価の中核: eval_method_call。
 
 use {
-    std::cell::RefCell, std::rc::Rc,
+    std::rc::Rc,
     crate::ast::CallArg,
     crate::interpreter::{
         FnValue, GeneratorState,
@@ -277,7 +277,7 @@ impl Interpreter {
                 match method_name {
                     "__iter__" => {
                         Self::expect_no_args_evaled(&evaled, "list", "__iter__")?;
-                        return Ok(Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items.borrow().to_vec())))));
+                        return Ok(Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(items.borrow().to_vec()))));
                     }
                     "append" => {
                         let item = Self::one_arg_evaled(evaled, "list", "append")?;
@@ -354,7 +354,7 @@ impl Interpreter {
                         ))
                     }
                 };
-                crate::meta_expand::code_shift(lines, delta).map(|l| Value::Code(Rc::new(l)))
+                crate::meta_expand::code_shift(lines, delta).map(|l| Value::Code(crate::interpreter::value::ShRc::new(l)))
             }
             // メタ情報のメソッド形の射影（参考B #4 #5・タスク 4-1）。
             Value::Meta(ref m) => {

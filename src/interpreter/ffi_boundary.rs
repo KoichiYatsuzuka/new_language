@@ -415,7 +415,7 @@ fn python_iterator(handle: &crate::interpreter::value::PyObjHandle, elem: &Infer
         Ok(it) => {
             let mut state = crate::interpreter::value::GeneratorState::python(it);
             state.py_check = Some(std::rc::Rc::new(check));
-            Verdict::Coerce(Value::Generator(std::rc::Rc::new(std::cell::RefCell::new(state))))
+            Verdict::Coerce(Value::Generator(crate::interpreter::value::SharedColl::from_data(state)))
         }
         Err(_) => mismatch(value),
     }

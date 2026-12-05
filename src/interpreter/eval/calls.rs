@@ -4,7 +4,7 @@
 use crate::interpreter::InstRef;
 use crate::ast::Resolution;
 use {
-    std::cell::RefCell, std::rc::Rc, std::sync::Arc,
+    std::rc::Rc, std::sync::Arc,
     crate::ast::{CallArg, Expr},
     crate::token::Span,
     crate::interpreter::{
@@ -680,9 +680,9 @@ impl Interpreter {
         // Signal[T]() — Arrow ネイティブのイベントソースを生成する。
         // テンプレート引数 T はランタイムでは無視する。
         if type_name == "Signal" {
-            return Ok(Value::Signal(std::rc::Rc::new(std::cell::RefCell::new(
+            return Ok(Value::Signal(crate::interpreter::value::SharedColl::from_data(
                 crate::interpreter::event_loop::SignalData::new(),
-            ))));
+            )));
         }
         // `dict(...)`（python_builtins_plan.md のタスク 3-1）。キーワード引数（`dict(a=1)`）を使うので名前を落とす前に。
         if type_name == "dict" {
@@ -876,7 +876,7 @@ impl Interpreter {
                     Value::Dict(rc) => rc.addr() as u64,
                     Value::Function(rc) => Rc::as_ptr(rc.rc()) as u64,
                     Value::OverloadedFn(v) => v.as_ptr() as u64,
-                    Value::Generator(rc) => Rc::as_ptr(rc) as u64,
+                    Value::Generator(rc) => rc.addr() as u64,
                     Value::GeneratorFn(rc) => Rc::as_ptr(rc.rc()) as u64,
                     Value::Tuple(rc) => rc.addr() as u64,
                     Value::Int(n) => *n as u64,
@@ -1134,7 +1134,7 @@ impl Interpreter {
         }
 
         let mgr = crate::interpreter::async_mgr::AsyncManagerData::new(num_thread, raise_immediately);
-        Ok(Value::AsyncManager(Rc::new(RefCell::new(mgr))))
+        Ok(Value::AsyncManager(crate::interpreter::value::SharedColl::from_data(mgr)))
     }
 }
 

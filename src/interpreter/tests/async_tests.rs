@@ -186,7 +186,6 @@ x <- async->int:
 /// ワーカーへ送っていた（参照カウントは非アトミックなので、スレッドをまたぐと壊れうる）。
 #[test]
 fn test_deep_clone_of_cs_object_keeps_the_handle_and_shares_no_rc() {
-    use std::rc::Rc;
     let interp = run_interp("class Person:
     pass
 ");
@@ -194,11 +193,11 @@ fn test_deep_clone_of_cs_object_keeps_the_handle_and_shares_no_rc() {
         Some(Value::Class(c)) => c,
         other => panic!("expected the class Person, got {other:?}"),
     };
-    let original = Value::CsObject(Rc::new(crate::interpreter::value::CsObjectData {
+    let original = Value::CsObject(crate::interpreter::value::ShRc::new(crate::interpreter::value::CsObjectData {
         class_name: "Person".to_string(),
         handle: 42,
         bridge_path: std::path::PathBuf::from("bridge.dll"),
-        class: class.rc().clone(),
+        class,
         is_proc: true,
     }));
     let cloned = original.deep_clone();
@@ -209,8 +208,8 @@ fn test_deep_clone_of_cs_object_keeps_the_handle_and_shares_no_rc() {
     assert_eq!((b.handle, b.class_name.as_str(), b.is_proc), (42, "Person", true));
     assert_eq!(b.bridge_path, a.bridge_path);
     assert_eq!(b.class.name, a.class.name);
-    assert!(!Rc::ptr_eq(a, b), "deep_clone shared the CsObject Rc");
-    assert!(!Rc::ptr_eq(&a.class, &b.class), "deep_clone shared the stub class Rc");
+    assert!(!crate::interpreter::value::ShRc::ptr_eq(a, b), "deep_clone shared the CsObject Rc");
+    assert!(!crate::interpreter::PtRef::ptr_eq(&a.class, &b.class), "deep_clone shared the stub class Rc");
 }
 
 /// タスクへ送る、スレッドに縛られる値（ffi_value_exchange_plan.md 7-19）。`Rc` を別に作った「切り離した複製」になり、
@@ -219,15 +218,15 @@ fn test_deep_clone_of_cs_object_keeps_the_handle_and_shares_no_rc() {
 #[test]
 fn test_deep_clone_detaches_thread_bound_values() {
     use crate::interpreter::async_mgr::ensure_attached;
-    use std::rc::Rc;
+    use crate::interpreter::value::SharedColl;
     let interp = run_interp("let s = Signal[int]()\nmut mng = AsyncManager(num_thread=1)\n");
     for name in ["s", "mng", "EventLoop"] {
         let original = interp.get_val(name).unwrap_or_else(|| panic!("{name} must exist"));
         let cloned = original.deep_clone();
         let shared = match (&original, &cloned) {
-            (Value::Signal(a), Value::Signal(b)) => Rc::ptr_eq(a, b),
-            (Value::AsyncManager(a), Value::AsyncManager(b)) => Rc::ptr_eq(a, b),
-            (Value::EventLoop(a), Value::EventLoop(b)) => Rc::ptr_eq(a, b),
+            (Value::Signal(a), Value::Signal(b)) => SharedColl::ptr_eq(a, b),
+            (Value::AsyncManager(a), Value::AsyncManager(b)) => SharedColl::ptr_eq(a, b),
+            (Value::EventLoop(a), Value::EventLoop(b)) => SharedColl::ptr_eq(a, b),
             _ => panic!("{name}: deep_clone changed the kind of value"),
         };
         assert!(!shared, "{name}: deep_clone shared the Rc");

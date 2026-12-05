@@ -8,11 +8,7 @@
 // ⚠ 受け手を書き換えるメソッド（`pop` / `popitem` / `setdefault` / `update` / `clear`）は、型検査の
 //   `MUTATING_COLLECTION_METHODS` にも載せること（`let` の辞書を書き換えさせない）。
 
-use {
-    std::cell::RefCell,
-    std::rc::Rc,
-    crate::interpreter::{GeneratorState, Interpreter, Value},
-};
+use crate::interpreter::{GeneratorState, Interpreter, Value};
 
 impl Interpreter {
     /// `dict` のメソッドを評価済み引数で呼ぶ。呼び出し元は `eval_method_call_full` のみ。
@@ -52,7 +48,7 @@ impl Interpreter {
             "__iter__" => {
                 Self::expect_no_args_evaled(&evaled, "dict", method_name)?;
                 let keys = d.borrow().all_keys();
-                Ok(Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(keys)))))
+                Ok(Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(keys))))
             }
             // `d.get(key, default=None)` — 無ければ `default`（タスク 3-6）。
             "get" => {

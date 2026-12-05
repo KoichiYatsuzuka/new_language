@@ -390,9 +390,9 @@ impl Interpreter {
             // ⚠ `Code` は**値としての等値を定義しない**（未パースのトークン列なので
             //   「同じ意味の断片」を判定しようがない）。⇒ 参照の同一性。
             //   `values_eq` 側も `Rc::ptr_eq` にしてあること（`hash_eq_identity` が見る）。
-            Value::Code(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
+            Value::Code(rc) => ptr_hash(h, rc.addr() as *const ()),
             // ⚠ メタ情報も参照の同一性（`values_eq` 側と対。`hash_eq_identity` が見る）。
-            Value::Meta(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
+            Value::Meta(rc) => ptr_hash(h, rc.addr() as *const ()),
             // 束縛メソッドはメソッドの実体のポインタ（`values_eq` の `same_binding` と揃える・タスク 1-8）。
             Value::Function(rc) => ptr_hash(h, rc.identity_ptr()),
             Value::OverloadedFn(v) => {
@@ -403,15 +403,15 @@ impl Interpreter {
                 }
             }
             Value::GeneratorFn(rc) => ptr_hash(h, rc.addr() as *const ()),
-            Value::Generator(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
+            Value::Generator(rc) => ptr_hash(h, rc.addr() as *const ()),
             Value::TemplateFn(rc) => ptr_hash(h, rc.addr() as *const ()),
             Value::TemplateClass(rc) => ptr_hash(h, rc.addr() as *const ()),
             Value::TemplateGenFn(rc) => ptr_hash(h, rc.addr() as *const ()),
-            Value::Namespace(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
-            Value::FileObject(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
-            Value::AsyncManager(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
-            Value::Signal(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
-            Value::EventLoop(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
+            Value::Namespace(rc) => ptr_hash(h, rc.addr() as *const ()),
+            Value::FileObject(rc) => ptr_hash(h, rc.addr() as *const ()),
+            Value::AsyncManager(rc) => ptr_hash(h, rc.addr() as *const ()),
+            Value::Signal(rc) => ptr_hash(h, rc.addr() as *const ()),
+            Value::EventLoop(rc) => ptr_hash(h, rc.addr() as *const ()),
             // CPython の物は CPython の `hash()`（`__hash__`・定義しないクラスは同じ物かで・`values_eq` の `==` と対・
             // known_bugs.md の #17）。⚠ 以前は同じ物かでハッシュしたので、`__eq__` / `__hash__` で等しい別の物が辞書で引けなかった
             Value::PyObject(a) => match crate::interpreter::py_interop::py_hash(a) {

@@ -155,7 +155,7 @@ impl Compiler {
             //   の対象外なので、通常実行ではここへ来ない）。
             Expr::CodeBlock(lines) => {
                 let holes = crate::meta_expand::splice_count(lines);
-                let ci = self.add_const(Value::Code(std::rc::Rc::new(lines.clone())));
+                let ci = self.add_const(Value::Code(crate::interpreter::value::ShRc::new(lines.clone())));
                 if holes == 0 {
                     // 穴が無ければただの定数。
                     self.emit(Op::Const(ci));

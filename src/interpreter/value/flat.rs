@@ -1,8 +1,5 @@
 // value/flat.rs — フラット凍結リストのレイアウト: FlatFieldTy / FlatListData / FlatLayout。
 
-use {
-    std::rc::Rc,
-};
 use super::*;
 
 
@@ -17,7 +14,7 @@ pub enum FlatFieldTy {
     Int,
     Float,
     /// 別の SWD クラスをインラインに展開したフィールド。
-    Struct(Rc<FlatLayout>),
+    Struct(crate::interpreter::value::ShRc<crate::interpreter::value::FlatLayout>),
 }
 
 
@@ -64,8 +61,8 @@ pub struct FlatLayout {
     pub fields: Vec<(String, FlatFieldTy)>,
     /// 要素1つあたりのバイト数。各フィールドの stride() の合計。
     pub stride: usize,
-    /// 再構成用クラス定義。
-    pub class: Rc<ClassValue>,
+    /// 再構成用クラス定義（共有中はほかのスレッドが写しを使う・object_memory_plan.md 2-10 の ⅳ）。
+    pub class: super::PtRef<ClassValue>,
 }
 
 
@@ -78,7 +75,7 @@ impl FlatLayout {
 
     /// バイト列の `byte_base` 位置からこのレイアウトのインスタンスを再構成する。
     fn reconstruct_at(&self, data: &[u8], byte_base: usize) -> Value {
-        let mut inst = InstanceData::new_empty(self.class.clone(), INST_IMMUTABLE);
+        let mut inst = InstanceData::new_empty(self.class.rc().clone(), INST_IMMUTABLE);
         let mut offset = byte_base;
         for (field_name, field_ty) in &self.fields {
             let val = match field_ty {

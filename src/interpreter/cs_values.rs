@@ -283,11 +283,11 @@ pub(crate) fn object_result(
             let class = lookup_class(bridge, name).ok_or_else(|| {
                 format!("TypeError: C# method '{what}' returned a `{name}`, but the module has no class `{name}`")
             })?;
-            Ok(Value::CsObject(Rc::new(CsObjectData {
+            Ok(Value::CsObject(crate::interpreter::value::ShRc::new(CsObjectData {
                 class_name: name.clone(),
                 handle,
                 bridge_path: bridge.to_path_buf(),
-                class,
+                class: crate::interpreter::PtRef::new(class),
                 is_proc,
             })))
         }

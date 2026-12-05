@@ -262,7 +262,7 @@ impl Interpreter {
     // ── 集計（タスク 3-2）──────────────────────────────────────────────────────
 
     /// 回す値をジェネレータの状態にする（`for` と同じ規則）。回せなければ CPython と同じ文言の `TypeError`。
-    fn py_iter_state(&mut self, v: Value) -> Result<std::rc::Rc<std::cell::RefCell<crate::interpreter::GeneratorState>>, String> {
+    fn py_iter_state(&mut self, v: Value) -> Result<crate::interpreter::value::GenRef, String> {
         let type_name = self.type_name(&v).to_string();
         match self.make_for_iterator(v) {
             Ok(Value::Generator(state)) => Ok(state),
@@ -436,9 +436,9 @@ impl Interpreter {
             }
             other => return Err(format!("TypeError: '{}' object is not reversible", self.type_name(other))),
         };
-        Ok(Value::Generator(std::rc::Rc::new(std::cell::RefCell::new(
+        Ok(Value::Generator(crate::interpreter::value::SharedColl::from_data(
             crate::interpreter::GeneratorState::materialized(items),
-        ))))
+        )))
     }
 
     /// `abs(x)`。int / float / bool・complex は大きさ（`hypot`）・`__abs__` を持つインスタンス。
@@ -816,7 +816,7 @@ impl Interpreter {
     /// 2 つの値の組を作る反復子の値（`enumerate` / `zip` / `for k, v in d.items()`・speed_plan.md 3-7）。
     /// ⚠ `enumerate` / `zip` は、以前は Arrow で書いたジェネレータ（`__py_enumerate` / `__py_zip2`）で、1 つ取り出すたびに本体を再開していた。
     pub(crate) fn pair_iterator(source: PairSource) -> Value {
-        Value::Generator(std::rc::Rc::new(std::cell::RefCell::new(crate::interpreter::GeneratorState::pairs(source))))
+        Value::Generator(crate::interpreter::value::SharedColl::from_data(crate::interpreter::GeneratorState::pairs(source)))
     }
 
     /// `zip(*iterables)`。**遅延**のジェネレータ（タスク 3-5）。取り出すたびに各列を前から順に 1 つ進め、どれかが

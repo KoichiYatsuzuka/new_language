@@ -37,6 +37,9 @@ pub trait ShKind {
     fn desc() -> ClassPtr;
     /// 中の値すべてに共有中の印を立てる（`super::share_mark`）。印を新しく立てたときに 1 回だけ呼ぶ。
     fn mark_contents(&self);
+    /// 共有中の値の最後の参照を捨てるとき、中身を捨てずに残すか（2-10 の ⅳ）。中身が印を持てない参照（ほかの所と共有する
+    /// AST の `Rc` など）を持つ型だけ真にする（ほかのスレッドで捨てると、その参照の数が競合する）。
+    const KEEP_WHEN_SHARED: bool = false;
 }
 
 /// 不変の値 `T` への参照（共有）。`Value::Tuple` / `Value::FrozenSet` / `Value::Bytes` / `Value::Slice` の中身。
@@ -138,6 +141,10 @@ impl<T: ShKind> ShRc<T> {
     /// `self` が最後の参照であること。
     #[inline]
     unsafe fn free(&mut self) {
+        // 中身を残す型（`ShKind::KEEP_WHEN_SHARED`）は、共有中なら捨てない（定数なので、ほかの型では消える）
+        if T::KEEP_WHEN_SHARED && mgmt::load(self.word_ptr()) & mgmt::SHARED != 0 {
+            return;
+        }
         // SAFETY: 最後の参照。塊は `new` が `Box` で確保した
         drop(unsafe { Box::from_raw(self.block.as_ptr()) });
     }

@@ -6,13 +6,9 @@
 // D5 の share-nothing 設計により、タスクは submit 時に deep-clone されて別スレッドで
 // ツリーウォーク実行される（`Stmt::AsyncAssign` → `exec_async_assign`）。
 
-use {
-    std::cell::RefCell,
-    std::rc::Rc,
-    crate::interpreter::{
-        async_mgr::AsyncManagerData, Interpreter, RaisedError, Value, RAISE_SENTINEL,
-    },
-};
+use crate::interpreter::{
+        Interpreter, RaisedError, Value, RAISE_SENTINEL,
+    };
 
 impl Interpreter {
     /// タスクを待つ間の眠り。GIL を持っていれば手放す（Python の物を使うタスクが止まらないように・pandas_import_plan.md の 2-8）。
@@ -24,7 +20,7 @@ impl Interpreter {
     /// 呼び出し元は `eval_method_call_full` のみ。
     pub(crate) fn eval_async_manager_method(
         &mut self,
-        mgr_rc: Rc<RefCell<AsyncManagerData>>,
+        mgr_rc: crate::interpreter::value::AsyncMgrRef,
         method_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {

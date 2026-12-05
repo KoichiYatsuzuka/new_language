@@ -4,11 +4,7 @@
 // `string_methods.rs` / `object_methods.rs` と同じ「レシーバ 1 種類 = 1 ファイル」の形。
 // frozenset（python_builtins_plan.md のタスク 3-1）は書き換えないメソッドを set と共有する（`eval_set_query`）。
 
-use {
-    std::cell::RefCell,
-    std::rc::Rc,
-    crate::interpreter::{GeneratorState, Interpreter, Value},
-};
+use crate::interpreter::{GeneratorState, Interpreter, Value};
 
 /// set と frozenset に共通の、受け手を書き換えないメソッド（`eval_set_query` が受ける）。
 /// ⚠ `type_check::names::BUILTIN_VALUE_METHODS` の `frozenset` の行と同じ並び（片方だけ足さないこと）。
@@ -151,7 +147,7 @@ impl Interpreter {
         match method_name {
             "__iter__" => {
                 Self::expect_no_args_evaled(&evaled, kind, "__iter__")?;
-                Ok(Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items)))))
+                Ok(Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(items))))
             }
             "copy" => {
                 Self::expect_no_args_evaled(&evaled, kind, "copy")?;

@@ -145,11 +145,11 @@ impl Interpreter {
                     })
                     .map_err(|e| crate::interpreter::cs_values::tag_error(
                         &format!("CsDll: constructor for '{class_name}' failed"), e))?;
-                return Ok(Value::CsObject(Rc::new(crate::interpreter::value::CsObjectData {
+                return Ok(Value::CsObject(crate::interpreter::value::ShRc::new(crate::interpreter::value::CsObjectData {
                     class_name: class_name.clone(),
                     handle,
                     bridge_path: bp_path,
-                    class: class.clone(),
+                    class: crate::interpreter::PtRef::new(class.clone()),
                     is_proc: false,
                 })));
             }
@@ -162,11 +162,11 @@ impl Interpreter {
                 crate::interpreter::cs_proc_runtime::call_constructor(&pp_path, &class_name, &arg_vals)
                     .map_err(|e| crate::interpreter::cs_values::tag_error(
                         &format!("CsProc: constructor for '{class_name}' failed"), e))?;
-            return Ok(Value::CsObject(Rc::new(crate::interpreter::value::CsObjectData {
+            return Ok(Value::CsObject(crate::interpreter::value::ShRc::new(crate::interpreter::value::CsObjectData {
                 class_name: class_name.clone(),
                 handle,
                 bridge_path: pp_path,
-                class: class.clone(),
+                class: crate::interpreter::PtRef::new(class.clone()),
                 is_proc: true,
             })));
         }

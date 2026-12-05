@@ -1,7 +1,6 @@
 // classes/string_methods.rs — 文字列(str)メソッドのディスパッチ: eval_str_method。
 
 use {
-    std::cell::RefCell, std::rc::Rc,
     crate::interpreter::ops::text,
     crate::interpreter::str_methods::{
         regex_findall, regex_match, regex_search, regex_split, regex_sub,
@@ -149,7 +148,7 @@ impl Interpreter {
                     return Err("TypeError: str.__iter__() takes no arguments".to_string());
                 }
                 let chars: Vec<Value> = s.chars().map(|c| Value::char_str(c)).collect();
-                Ok(Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(chars)))))
+                Ok(Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(chars))))
             }
 
             // ── 大文字・小文字変換 ──────────────────────────────────────────
@@ -305,7 +304,12 @@ impl Interpreter {
                 let items = match iterable {
                     Value::List(lst) => lst.borrow().to_vec(),
                     Value::Tuple(t) => t.all_values().to_vec(),
-                    Value::Generator(g) => g.borrow().values[g.borrow().index..].to_vec(),
+                    Value::Generator(g) => {
+                        // 共有中のジェネレータは持ち主のスレッドだけが読む（object_memory_plan.md 2-10 の ⅳ）
+                        crate::interpreter::value::check_owner(g, "generator")?;
+                        let s = g.borrow();
+                        s.values[s.index..].to_vec()
+                    }
                     other => {
                         return Err(format!(
                             "TypeError: join() argument must be iterable, not '{}'",

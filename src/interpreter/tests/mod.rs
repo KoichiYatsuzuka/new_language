@@ -399,7 +399,7 @@ mod a_axis_invariants {
             .filter(|m| !m.starts_with("__"))
             .collect();
         assert!(!methods.is_empty(), "builtins.ars に FileObject のメソッドが無い");
-        let fd = std::rc::Rc::new(std::cell::RefCell::new(crate::interpreter::FileData {
+        let fd = crate::interpreter::value::FileRef::from_data(crate::interpreter::FileData {
             path: String::new(),
             mode: crate::interpreter::FileOpenModeRust::Read,
             byte_mode: crate::interpreter::ByteModeRust::Text,
@@ -408,8 +408,9 @@ mod a_axis_invariants {
             is_closed: true,
             file_handle: None,
             detached: false,
+            owner: 0,
             py_mode: None,
-        }));
+        });
         for m in &methods {
             let res = interp.exec_file_method(fd.clone(), m, &[]);
             assert!(
