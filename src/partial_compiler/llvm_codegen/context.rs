@@ -1892,23 +1892,19 @@ impl<'a> GenCtx<'a> {
         Some(self.load_or_fetch_var_block(&ip, &args))
     }
 
-    /// 変数の値の塊の置き場 `ip`（`%_ip_x`）から読む。空か、このスレッドに誤りが積まれていれば `CB_INST_BLOCK` で取り直す（誤りが
-    /// 積まれていれば空が返り、呼ぶ側は今までの道へ回る・known_bugs.md #26）。置き場は呼び出しの後も捨てない（3-1 の ⅱ・
-    /// [`Self::finish_block_cache`]）ので、誤りの印をここで見る。
+    /// 変数の値の塊の置き場 `ip`（`%_ip_x`）から読む。空なら `CB_INST_BLOCK` で取り直す（誤りが積まれていれば空が返り、呼ぶ側は
+    /// 今までの道へ回る・known_bugs.md #26）。置き場は呼び出しの後も捨てないが、誤りが積まれている間は空になっている
+    /// （誤りを積みうる呼び出しの直後と、ループ変数の塊で始める所で印を見る・[`Self::finish_block_cache`]・object_memory_plan.md
+    /// 3-1 の ⅵ の ②）ので、ここでは印を見ない。
     fn load_or_fetch_var_block(&mut self, ip: &str, args: &[String]) -> String {
-        let pf = self.pending_flag_ptr();
+        // 印は `finish_block_cache` が使う（typed の変種を捨てる判定も今までどおり）
+        self.pending_flag_ptr();
         let p0 = self.fresh_reg();
         self.ec(&format!("{p0} = load ptr, ptr {ip}"));
         let empty = self.fresh_reg();
         self.ec(&format!("{empty} = icmp eq ptr {p0}, null"));
-        let flag = self.fresh_reg();
-        self.ec(&format!("{flag} = load atomic i32, ptr {pf} monotonic, align 4"));
-        let pending = self.fresh_reg();
-        self.ec(&format!("{pending} = icmp ne i32 {flag}, 0"));
-        let refetch = self.fresh_reg();
-        self.ec(&format!("{refetch} = or i1 {empty}, {pending}"));
         let (bfetch, bhave) = (self.fresh_blk(), self.fresh_blk());
-        self.br_cond(&refetch, &bfetch, &bhave);
+        self.br_cond(&empty, &bfetch, &bhave);
         self.start_block(&bfetch);
         let p1 = self.call_cb(CB_INST_BLOCK, args);
         self.ec(&format!("store ptr {p1}, ptr {ip}"));
@@ -2008,7 +2004,9 @@ impl<'a> GenCtx<'a> {
         // 並べ替える（表から取り出す順は実行ごとに変わり、生成 IR が毎回違ってしまう）。
         // 変数の値の塊（`%_ip_x`）は呼び出しの後も捨てない（object_memory_plan.md 3-1 の ⅱ）: 塊は変数の欄（アリーナ）が生かしていて、
         // 変数へ書くまで同じインスタンスを指す。呼び出しの後で捨てていた理由（known_bugs.md #26: 誤りを積んだコールバックの後に番地へ
-        // 書いた）は、使うたびに誤りの印を見ることで守る（[`Self::emit_block_ptr`]）。子の塊（`%_apN`）と値の番地（`fp_vars`）は、
+        // 書いた）は、誤りを積みうる呼び出しの直後に印を見て、積まれていれば空にすることで守る（3-1 の ⅵ の ②。以前は使うたびに
+        // 印を見ていた）。⇒ 「誤りが積まれている間、置き場は空」: 印が立つのは呼び出しの中だけで、置き場に塊を入れる所（入口・
+        // `CB_INST_BLOCK` の結果・ループ変数の塊）は、積まれていれば空を入れる。子の塊（`%_apN`）と値の番地（`fp_vars`）は、
         // 呼び出しが親のフィールドを差し替えうるので今までどおり捨てる。
         let mut vars: Vec<(String, String, bool)> = self.ip_vars.drain().map(|(al, (ip, _))| (al, ip, false)).collect();
         vars.extend(self.ap_vars.drain().map(|((al, _), (ap, _))| (al, ap, true)));
@@ -2016,14 +2014,21 @@ impl<'a> GenCtx<'a> {
         vars.sort();
         let mut out = String::with_capacity(self.code_buf.len() + 64);
         let mut cb_regs: HashMap<String, usize> = HashMap::new();
+        // 差し込む命令のレジスタの番号（本体の `%_rN` と別の名前）
+        let mut pend_n = 0usize;
+        let pf = if vars.iter().any(|(_, _, after_calls)| !after_calls) { Some(self.pending_flag_ptr()) } else { None };
         for line in self.code_buf.lines() {
             if let Some(rest) = line.strip_prefix(&for_mark) {
                 // `<変数の置き場> <クラス> <塊>`: 同じクラスで覚えた置き場があれば塊を入れる（変数への `store` の後に置き場を空にする
-                // 命令が入った後）。無ければ消す
+                // 命令が入った後）。誤りが積まれていれば空を入れる（前の周の呼び出しが積んだ誤り・3-1 の ⅵ の ②）。無ければ消す
                 let mut parts = rest.split(' ');
-                if let (Some(al), Some(class), Some(b)) = (parts.next(), parts.next(), parts.next()) {
+                if let (Some(al), Some(class), Some(b), Some(pf)) = (parts.next(), parts.next(), parts.next(), pf) {
                     if var_slots.get(al).is_some_and(|(_, c)| c == class) {
-                        out.push_str(&format!("  store ptr {b}, ptr {}\n", var_slots[al].0));
+                        out.push_str(&format!("  %_pfk{pend_n} = load atomic i32, ptr {pf} monotonic, align 4\n"));
+                        out.push_str(&format!("  %_pfn{pend_n} = icmp ne i32 %_pfk{pend_n}, 0\n"));
+                        out.push_str(&format!("  %_pfs{pend_n} = select i1 %_pfn{pend_n}, ptr null, ptr {b}\n"));
+                        out.push_str(&format!("  store ptr %_pfs{pend_n}, ptr {}\n", var_slots[al].0));
+                        pend_n += 1;
                     }
                 }
                 continue;
@@ -2035,6 +2040,18 @@ impl<'a> GenCtx<'a> {
                 if !matches!(callee, CallKind::KeepsBlocks) {
                     for (_, ip, _) in vars.iter().filter(|(_, _, after_calls)| *after_calls) {
                         out.push_str(&format!("  store ptr null, ptr {ip}\n"));
+                    }
+                    // 誤りを積みうる呼び出しの直後: 積まれていれば変数の塊の置き場を空にする（3-1 の ⅵ の ②）
+                    if let Some(pf) = pf {
+                        let n = pend_n;
+                        pend_n += 1;
+                        out.push_str(&format!("  %_pfk{n} = load atomic i32, ptr {pf} monotonic, align 4\n"));
+                        out.push_str(&format!("  %_pfn{n} = icmp ne i32 %_pfk{n}, 0\n"));
+                        for (k, (_, ip, _)) in vars.iter().filter(|(_, _, after_calls)| !after_calls).enumerate() {
+                            out.push_str(&format!("  %_pfo{n}_{k} = load ptr, ptr {ip}\n"));
+                            out.push_str(&format!("  %_pfs{n}_{k} = select i1 %_pfn{n}, ptr null, ptr %_pfo{n}_{k}\n"));
+                            out.push_str(&format!("  store ptr %_pfs{n}_{k}, ptr {ip}\n"));
+                        }
                     }
                     continue;
                 }

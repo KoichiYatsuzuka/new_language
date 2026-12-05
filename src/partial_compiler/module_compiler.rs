@@ -315,6 +315,15 @@ fn compile_native(
     let ext      = native_lib_ext();
     let dll_path = tmp_dir.join(format!("ar_native_module.{ext}"));
 
+    // 開発用フック（object_memory_plan.md 3-1 の ⅵ の ①）: `AR_REPLACE_LL=<path>` を指定すると、生成 IR の代わりにそのファイルを
+    // clang へ渡す（手で確かめを外した IR で、生成コードのどこに時間があるかを測る）。公開の表・コールバックの数は生成 IR のもの。
+    let llvm_ir = match std::env::var("AR_REPLACE_LL") {
+        Ok(path) if !path.is_empty() => {
+            eprintln!("NativeLib: AR_REPLACE_LL={path} (the generated IR is replaced)");
+            std::fs::read_to_string(&path).map_err(|e| format!("cannot read AR_REPLACE_LL {path}: {e}"))?
+        }
+        _ => llvm_ir,
+    };
     std::fs::write(&ll_path, &llvm_ir)
         .map_err(|e| format!("cannot write LLVM IR: {e}"))?;
 

@@ -168,7 +168,10 @@ fn copies(mut v: V) -> str:
         if l.starts_with("define ") {
             inside = l.contains("@drive_impl(") || l.contains("@copies_impl(");
         }
-        if inside {
+        // 呼び出しの直後に差し込む誤りの印の確かめ（`%_pfk` など・object_memory_plan.md 3-1 の ⅵ の ②）は数えない
+        let t = l.trim_start();
+        let inserted = t.starts_with("%_pf") || (t.starts_with("store ptr %_pfs") && t.contains(", ptr %_ip_"));
+        if inside && !inserted {
             lines.push(l);
         }
     }
@@ -213,7 +216,8 @@ fn copies(mut v: V) -> str:
 }
 
 /// 覚えた番地（8-5）は、番地を取るコールバックと LLVM の組み込みのほかの `call` を分けて数える。変数の値の塊（`%_ip_x`）は呼び出しの後も
-/// 捨てず、読むたびに誤りの印を見て、積まれていれば取り直す（known_bugs.md #26・object_memory_plan.md 3-1 の ⅱ）。
+/// 捨てないが、誤りを積みうる呼び出しの直後に誤りの印を見て、積まれていれば空にする（known_bugs.md #26・object_memory_plan.md 3-1 の
+/// ⅱ と ⅵ の ②。ⅵ の ② の前は読むたびに印を見ていた）。読む所は置き場が空のときだけ取り直す。
 /// ⚠ 以前は変数へ書いたときだけ捨てていたので、誤りを積んだコールバックの後の書き込みが、番地を取り直す
 /// コールバック（先に積まれた誤りがあれば空を返す）を通らずに番地へ書いた。
 #[test]
@@ -260,9 +264,13 @@ fn after(mut p: P, let xs: list[int]) -> None:
         let next = body.get(i + 1).copied().unwrap_or("");
         match cb_field_of_call(line.trim_start(), &mut regs) {
             Some(CallKind::KeepsBlocks) => kept += 1,
-            // 変数の値の塊は呼び出しの後も捨てない（object_memory_plan.md 3-1 の ⅱ）
+            // 変数の値の塊は呼び出しの後も捨てない（object_memory_plan.md 3-1 の ⅱ）が、誤りが積まれていれば空にする（ⅵ の ②）:
+            // 直後に印を読み、置き場を `select` で空か元のままにする
             Some(CallKind::Other) => {
                 assert!(!next.contains("store ptr null, ptr %_ip_p"), "kept after {line}");
+                let after = body[i + 1..(i + 6).min(body.len())].join("\n");
+                assert!(after.contains("load atomic i32, ptr %_pfv monotonic") && after.contains("ptr null, ptr %_pfo"), "checked after {line}:\n{after}");
+                assert!(after.contains(", ptr %_ip_p"), "the block of p is cleared on an error after {line}:\n{after}");
                 others += 1;
             }
             None => {}
@@ -270,21 +278,19 @@ fn after(mut p: P, let xs: list[int]) -> None:
     }
     assert!(kept >= 1, "the block of p is taken by CB_INST_BLOCK:\n{}", body.join("\n"));
     assert!(others >= 1, "the subscript is another call:\n{}", body.join("\n"));
-    // 覚えた番地を読むたびに誤りの印を見て、積まれていれば取り直す（誤りがあれば空が返り、今までの道へ回る・#26）
-    // 取り直して置き場へ書く所（`store ptr %r, ptr %_ip_p`）ごとに、その前で置き場が空か・印が立っているかを見ている
+    // 覚えた番地を読む所は、置き場が空なら取り直す（誤りがあれば空が返り、今までの道へ回る・#26）。印は読む所では見ない
+    // 取り直して置き場へ書く所（`store ptr %_rN, ptr %_ip_p`）ごとに、その前で置き場が空かを見ている
     let refetches: Vec<usize> = body
         .iter()
         .enumerate()
-        .filter(|(_, l)| l.trim_start().starts_with("store ptr %") && l.ends_with(", ptr %_ip_p"))
+        .filter(|(_, l)| l.trim_start().starts_with("store ptr %_r") && l.ends_with(", ptr %_ip_p"))
         .map(|(i, _)| i)
         .collect();
     assert!(refetches.len() >= 2, "both writes use the remembered block:\n{}", body.join("\n"));
     for i in &refetches {
-        let window = body[i.saturating_sub(14)..*i].join("\n");
-        assert!(
-            window.contains("= load ptr, ptr %_ip_p") && window.contains("load atomic i32, ptr %_pfv monotonic") && window.contains("= or i1 "),
-            "checked for errors:\n{window}"
-        );
+        let window = body[i.saturating_sub(10)..*i].join("\n");
+        assert!(window.contains("= load ptr, ptr %_ip_p") && window.contains("= icmp eq ptr "), "checked for an empty slot:\n{window}");
+        assert!(!window.contains("= or i1 "), "the flag is not read where the block is used:\n{window}");
     }
     assert!(body.iter().any(|l| l.trim_start() == "%_pfv = call ptr @_pf_get()"), "{}", body.join("\n"));
 }
@@ -2734,7 +2740,11 @@ fn via_vm(mut ps: list[P]) -> float:
     assert!(lines[var_store + 2].ends_with(&format!(" = getelementptr inbounds i64, ptr {bp}, i64 1")), "{walk}");
     let sel = lines[var_store..].iter().position(|l| l.contains("select i1 ") && l.ends_with(&format!("ptr {bp}, ptr null"))).unwrap() + var_store;
     let chk = lines[sel].trim_start().split(' ').next().unwrap();
-    assert_eq!(lines[sel + 1].trim(), format!("store ptr {chk}, ptr %_ip_p"), "{walk}");
+    // 誤りが積まれていれば空で始める（前の周の呼び出しが積んだ誤り・3-1 の ⅵ の ②）
+    assert!(lines[sel + 1].trim().ends_with("= load atomic i32, ptr %_pfv monotonic, align 4"), "{walk}");
+    assert!(lines[sel + 3].trim().ends_with(&format!("ptr null, ptr {chk}")), "{walk}");
+    let pend = lines[sel + 3].trim_start().split(' ').next().unwrap();
+    assert_eq!(lines[sel + 4].trim(), format!("store ptr {pend}, ptr %_ip_p"), "{walk}");
     assert!(lines[var_store..sel].iter().any(|l| l.contains("= icmp sge i64 ") && l.ends_with(", 0")), "the borrow bit is checked:
 {walk}");
     // 留め置きの道に入れなかったループ（置き場が空）は並びのハンドルを変数へ

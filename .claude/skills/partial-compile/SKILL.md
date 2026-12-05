@@ -179,6 +179,9 @@ Entry point called by `main.rs` when `--compile` is given.
 
 1. **Stub** — always runs first: calls `stub_gen::generate_stub(stmts)` and writes `{stem}.ars`.
 2. **Native** — calls `compile_native(stmts)`: `llvm_codegen::generate_llvm_module(stmts)` → `clang` → `NativePayload::Dll`
+   (development hooks: `AR_DUMP_LL=<path>` writes the generated IR; `AR_REPLACE_LL=<path>` hands that file to clang
+   instead — for measuring hand-edited IR, e.g. checks removed; the export table and callback count stay the generated
+   IR's, object_memory_plan.md 3-1 ⅵ ①)
 3. **Write** — calls `write_tlc_native(…)` (v4) or `write_tlc_v0` (source-only) depending on outcome.
 4. Returns `(hvc_path, hvs_path)`.
 
@@ -711,8 +714,13 @@ and the callee refetched the block (`CB_INST_BLOCK`), twice per round in k4. Chi
 loads the variable's block and compares word 1 (the class descriptor address) with the guard cell (`CB_METHOD_GUARD`
 stores the descriptor address there) and, for `mut self`, the `IMMUTABLE` bit of word 2; on a match it calls the
 direct variant without the callback, else it falls back to `CB_METHOD_GUARD`. Var block slots (`%_ip_x`) survive
-other calls; each use re-checks `slot == null || *%_pfv != 0` (the per-thread pending flag cached in `@_pf` via
-`CB_PENDING_FLAG`, read once per function into `%_pfv`) and refetches (known_bugs.md #26).
+other calls, under the invariant **"while an error is pending, every var block slot is null"** (known_bugs.md #26,
+3-1 ⅵ ②): `finish_block_cache` inserts, right after every call that may push an error (`CallKind::Other`), a read of
+the per-thread pending flag (`*%_pfv`, cached in `@_pf` via `CB_PENDING_FLAG`, fetched once per function) and a
+`select` that nulls each `%_ip_x` when it is set (registers `%_pfk` / `%_pfn` / `%_pfo` / `%_pfs`); the pinned-loop
+seed (`FOR_BLOCK_MARK`) and the entry block (`emit_passed_self_block`) also store null while an error is pending. A
+use then only checks `slot == null` and refetches (`CB_INST_BLOCK` returns null while an error is pending). Before
+ⅵ ② each use read the flag (90 reads in `sim_core`, per use rather than per call).
 
 **Pinned loop variables (3-1 ⅱ ⑤).** `for x in <list[C]>` where `C` has a block table and the body uses `x` only as
 `x.attr` (read / write target) or as the receiver `x.m(..)` — no bare `x`, no rebinding, not mentioned in nested
