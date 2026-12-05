@@ -1,0 +1,67 @@
+# let_self_block_native_module.ar — let_self_block_native.ar のコンパイル済みの側（object_memory_plan.md 3-1 の ⅴ の ④）
+#
+# `let self` のメソッドへ `mut` の受け手を渡すとき、実行時に写さなかった（読むだけと分かって同じハンドルを渡した）なら、呼ぶ側が
+# 確かめた受け手の塊をそのまま渡す。写したとき（読むだけでないメソッド）は渡さず、呼ばれる側が写しの塊を取る。どちらでも VM と
+# 同じ値になること。
+
+class Item:
+    mut name: str
+    mut n: int
+    mut xs: list[float]
+
+    # 読むだけ（写さずに同じハンドルを渡す道）
+    fn label(let self) -> str:
+        return self.name + "#" + str(self.n)
+
+    fn total(let self) -> float:
+        mut s = 0.0
+        for x in self.xs:
+            s += x
+        return s + float(self.n)
+
+    # self を外へ出す（読むだけでない・写しを渡す道）
+    fn kept(let self) -> Item:
+        return self
+
+    fn kept_label(let self) -> str:
+        let me = self.kept()
+        return me.label() + "/" + str(len(me.xs))
+
+    # 写しを受け、同じインスタンスを `mut` の引数でも受けて書き換える: self は書き換える前の値のまま
+    fn mixed(let self, mut other: Item) -> str:
+        other.grow()
+        let me = self.kept()
+        return self.label() + "/" + me.label() + "/" + other.label()
+
+    fn grow(mut self) -> None:
+        self.n += 1
+        self.xs.append(0.5)
+
+fn labels(mut items: list[Item]) -> list[str]:
+    mut out: list[str] = []
+    for it in items:
+        it.grow()
+        out.append(it.label() + ":" + str(it.total()))
+    return out
+
+fn snapshots(mut items: list[Item]) -> list[Item]:
+    mut out: list[Item] = []
+    for it in items:
+        out.append(it.kept())
+        it.grow()
+    return out
+
+fn local_receiver(let name: str) -> str:
+    mut it = Item(name, 1, [1.0])
+    let a = it.label()
+    it.grow()
+    let b = it.kept_label()
+    let c = it.kept()
+    it.grow()
+    return a + "|" + b + "|" + c.label() + "|" + it.label()
+
+fn aliased(mut items: list[Item]) -> list[str]:
+    mut out: list[str] = []
+    for it in items:
+        out.append(it.mixed(it))
+    return out

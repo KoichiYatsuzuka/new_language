@@ -3027,3 +3027,48 @@ fn single(let t: T) -> str:
     assert_eq!(calls(&o, super::CB_ARENA_SAVE), 1, "{o}");
     assert_eq!(calls(&o, super::CB_ARENA_COMPACT), 1, "{o}");
 }
+
+/// `let self` のメソッドへ `mut` の受け手を渡すとき、呼ぶ側が確かめた塊を、実行時に写さなかった（ハンドルが同じ）ときだけ渡す
+/// （object_memory_plan.md 3-1 の ⅴ の ④）。写しうる受け手にも空でない塊を `select` で渡し、写さない受け手（`mut self`）には
+/// そのまま渡す。
+#[test]
+fn let_self_receivers_pass_their_block_when_not_copied() {
+    let src = "\
+class T:
+    mut name: str
+
+    fn label(let self) -> str:
+        return self.name + \"!\"
+
+    fn rename(mut self, let s: str) -> None:
+        self.name = s
+
+fn loop_labels(mut ts: list[T]) -> int:
+    mut n = 0
+    for t in ts:
+        t.rename(\"x\")
+        n += len(t.label())
+    return n
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = ir.find("@loop_labels_impl(").unwrap_or_else(|| panic!("loop_labels is compiled:\n{ir}"));
+    let body = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
+    let call_of = |m: &str| {
+        body.lines()
+            .find(|l| l.contains(&format!("@T__{m}_pre(")))
+            .unwrap_or_else(|| panic!("{m} is called through _pre:\n{body}"))
+            .to_string()
+    };
+    // `let self`: 写したかを確かめる `select` の結果を渡す
+    let label = call_of("label");
+    assert!(!label.contains("ptr null"), "{label}\n{body}");
+    let arg = label.rsplit("ptr ").next().unwrap().trim_end_matches(')').to_string();
+    assert!(body.contains(&format!("{arg} = select i1 ")), "{arg} is a select:\n{body}");
+    // `mut self`: 写さないので塊をそのまま
+    let rename = call_of("rename");
+    assert!(!rename.contains("ptr null"), "{rename}\n{body}");
+}

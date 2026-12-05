@@ -700,8 +700,11 @@ table (`block_readable_class`: raw or slot class; the set is `GenCtx::self_block
 `_pre` variant even with no child pairs, and its first extra parameter is `ptr %_bps` — the caller's checked block of
 the receiver (or null). The entry pre-read of `self` uses it instead of `CB_INST_BLOCK` unless it is null or an error
 is pending (`emit_passed_self_block`), and the `; @pre-blocks` marker stores it into `%_ip_self`. Callers pass the
-receiver variable's block (`emit_block_ptr`) when the receiver is a fresh local variable and was not copied for a
-`let self` (`method_call_operands` returned the same handle); otherwise null. Children are still passed only for
+receiver variable's block (the guard's checked block, else `emit_block_ptr`) when the receiver is a fresh local
+variable; otherwise null. When a `mut` receiver goes to a `let self` method (`copy_for_let` may copy), the block is passed
+through `select i1 (icmp eq i64 %passed, %orig), ptr %blk, ptr null` (3-1 ⅴ ④): a copy is always pushed to a new
+handle, so an equal handle means the read-only path passed the same instance. ⚠ Before ④ such calls always passed null
+and the callee refetched the block (`CB_INST_BLOCK`), twice per round in k4. Children are still passed only for
 `self.m(..)` of a `mut self` method (`PreArgs::children_from_self`).
 
 **Inline method guard (3-1 ⅱ).** A guarded call (`emit_method_guard`) to such a method on a fresh local variable first

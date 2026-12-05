@@ -308,16 +308,29 @@ impl<'a> GenCtx<'a> {
             .filter(|l| !l.is_empty());
         let children_from_self = ident_name(object) == Some("self") && self.fresh_var_of(&oh).as_deref() == Some("%_al_self");
         // 受け手の塊（3-1 の ⅱ）: 写さずに渡す受け手だけ（`let self` へ `mut` の値を渡すと写しを渡すので、元の塊は渡さない）。
-        // ガードの道が確かめた塊があればそれ、受け手がローカル変数なら覚えた塊（無ければここで取る）、ほかは空
+        // ガードの道が確かめた塊があればそれ、受け手がローカル変数なら覚えた塊（無ければここで取る）、ほかは空。
+        // `let self` へ `mut` の値を渡す（`copy_for_let` が写しうる）ときは、実行時に写さなかった（読むだけと分かって同じハンドルを
+        // 渡す）ときだけ元の塊を渡す（3-1 の ⅴ の ④）: 写しは新しい欄に積むので、ハンドルが同じなら同じインスタンス。
+        // ⚠ 以前は写しうる受け手には必ず空を渡し、呼ばれる側が `CB_INST_BLOCK` で取り直した（k4 の 1 周に 2 回）。
         let self_block = (plain && self.self_block_fns.contains(sym)).then(|| {
-            if oh != orig_oh || ot != Ty::Handle {
-                "null".to_string()
-            } else if let Some(p) = recv_block {
-                p.to_string()
-            } else if self.fresh_var_of(&oh).is_some() {
-                self.emit_block_ptr(cls, &oh).unwrap_or_else(|| "null".to_string())
-            } else {
-                "null".to_string()
+            if ot != Ty::Handle {
+                return "null".to_string();
+            }
+            let blk = match recv_block {
+                Some(p) => Some(p.to_string()),
+                None if self.fresh_var_of(orig_oh).is_some() => self.emit_block_ptr(cls, orig_oh),
+                None => None,
+            };
+            match blk {
+                None => "null".to_string(),
+                Some(b) if oh == orig_oh => b,
+                Some(b) => {
+                    let same = self.fresh_reg();
+                    self.ec(&format!("{same} = icmp eq i64 {oh}, {orig_oh}"));
+                    let p = self.fresh_reg();
+                    self.ec(&format!("{p} = select i1 {same}, ptr {b}, ptr null"));
+                    p
+                }
             }
         });
         let pre = (self_block.is_some() || children.is_some()).then(|| PreArgs {
