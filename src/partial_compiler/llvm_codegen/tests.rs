@@ -179,9 +179,10 @@ fn copies(mut v: V) -> str:
     // 呼び出しの直後に巻き戻しがあるか: コールバックを引く 2 行の中なら必ず、保存点の置き場が -1 でないかを
     // 比べて分かれた先（8 行の中）なら取ったときだけ
     let rewinds_after = |callee: &str| -> Vec<Rewind> {
-        let call = format!("@{callee}_impl(");
+        // メソッドは受け手の塊を受け取る変種（`_pre`）を呼ぶ（object_memory_plan.md 3-1 の ⅱ）
+        let (call, call_pre) = (format!("@{callee}_impl("), format!("@{callee}_pre("));
         lines.iter().enumerate()
-            .filter(|(_, l)| l.contains(&call) && l.contains(" call "))
+            .filter(|(_, l)| (l.contains(&call) || l.contains(&call_pre)) && l.contains(" call "))
             .map(|(i, _)| {
                 let near = &lines[i + 1..(i + 3).min(lines.len())];
                 let after = &lines[i + 1..(i + 9).min(lines.len())];
@@ -510,7 +511,7 @@ fn drive(mut h: H) -> float:
     let drive = body_of("@drive_impl(").expect("drive is compiled").join("\n");
     assert!(drive.contains("call i64 @V__bump_blk(ptr "), "{drive}");
     assert!(drive.contains("call double @V__dot_blk(double "), "{drive}");
-    assert!(drive.contains("@V__bump_impl(") && drive.contains("@V__dot_impl("), "the slow paths remain:\n{drive}");
+    assert!(drive.contains("@V__bump_pre(") && drive.contains("@V__dot_pre("), "the slow paths remain:\n{drive}");
     // 検査: 全フィールドの初期化の印（2 つ）・`mut self` は不変の印も（flags の語）・ガード付きの受け手のクラスの記述（語 1）
     let init = (block::init_bit(0) | block::init_bit(1)) as i64;
     let with_imm = (block::init_bit(0) | block::init_bit(1) | block::IMMUTABLE) as i64;
@@ -1357,11 +1358,14 @@ class K:
         let start = ir.find(head).unwrap_or_else(|| panic!("{head} is defined:\n{ir}"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
-    let flip = def("define internal i64 @K__flip_pre(i64 %_h0, ptr %_pb0, ptr %_pb1)");
+    // 先頭の `ptr %_bps` は受け手そのものの塊（3-1 の ⅱ）、続く 2 つが覚えた子の塊
+    let flip = def("define internal i64 @K__flip_pre(i64 %_h0, ptr %_bps, ptr %_pb0, ptr %_pb1)");
     assert!(flip.contains("store ptr %_pb0, ptr %_ap") && flip.contains("store ptr %_pb1, ptr %_ap"), "{flip}");
+    assert!(flip.contains("store ptr %_bps, ptr %_ip_self"), "the receiver's block starts the self slot:\n{flip}");
     let flip_impl = def("define internal i64 @K__flip_impl(i64 %_h0)");
-    assert!(flip_impl.contains("call i64 @K__flip_pre(i64 %_h0, ptr null, ptr null)"), "{flip_impl}");
-    assert!(!ir.contains("@K__look_pre"), "a `let self` method gets no block-receiving variant");
+    assert!(flip_impl.contains("call i64 @K__flip_pre(i64 %_h0, ptr null, ptr null, ptr null)"), "{flip_impl}");
+    // `let self` のメソッドも受け手の塊だけは受け取る（子の塊は受け取らない）
+    def("define internal double @K__look_pre(i64 %_h0, ptr %_bps)");
     let step = def("define internal i64 @K__step_pre(");
     let call = step.lines().find(|l| l.contains("call i64 @K__flip_pre(")).unwrap_or_else(|| panic!("{step}"));
     assert!(!call.contains("ptr null"), "step hands over its remembered blocks: {call}");
@@ -1370,7 +1374,9 @@ class K:
     let next = step.lines().nth(blk_at + 1).unwrap_or("");
     assert!(!next.contains("store ptr null"), "the blocks survive a `_blk` call:\n{step}");
     let other = def("define internal i64 @K__other_pre(");
-    assert!(other.contains("call i64 @K__flip_impl("), "o is not self: no blocks to hand over:\n{other}");
+    // `o` は self ではないので子の塊は渡さないが、`o` そのものの塊は渡す
+    let o_call = other.lines().find(|l| l.contains("call i64 @K__flip_pre(")).unwrap_or_else(|| panic!("{other}"));
+    assert!(o_call.ends_with(", ptr null, ptr null)") && !o_call.contains("ptr null, ptr null, ptr null"), "o's block: {o_call}");
 }
 
 /// 例外を出しうる関数（コールバックを呼ぶ関数・`raise` を持つ関数）を直接呼んだ後だけ、例外が積まれているかを
@@ -2579,4 +2585,49 @@ gen same(let s: str, let n: int) -> str:
     assert_eq!(count("same", super::CB_COMPACT_MANY), 0);
     // 溜め先の置き場へ書くのは、作ったときの 1 回だけ
     assert_eq!(body("names").iter().filter(|l| l.starts_with("  store i64") && l.ends_with("ptr %_gen_list")).count(), 1);
+}
+
+/// ガード付きのメソッド呼び出し（object_memory_plan.md 3-1 の ⅱ）: 受け手の変数の塊が取れていれば、語 1（クラスの記述）を
+/// ガードのセルと比べ（`mut self` なら不変の印も見て）、合えば `CB_METHOD_GUARD` を呼ばずに直接呼ぶ。直接呼ぶ変種には
+/// 確かめた塊を渡す（`ptr %_bps`）。合わなければ今までのコールバックのガードへ回る。
+#[test]
+fn guarded_method_calls_check_the_receiver_block_inline() {
+    use crate::interpreter::value::block;
+    let src = "\
+class P:
+    mut x: float
+    mut n: int
+
+    fn push(mut self, let k: float) -> None:
+        self.x = self.x + k
+        self.n += 1
+
+fn run(mut ps: list[P]) -> float:
+    mut acc = 0.0
+    for p in ps:
+        p.push(1.0)
+        acc += p.x
+    return acc
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = ir.find("define internal i64 @run_impl(").or_else(|| ir.find("@run_impl(")).expect("run is compiled");
+    let run: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
+    let text = run.join("\n");
+    let guard_field = format!("i32 0, i32 {}", super::CB_METHOD_GUARD);
+    let guard_at = run.iter().position(|l| l.ends_with(&guard_field)).unwrap_or_else(|| panic!("the callback guard remains:\n{text}"));
+    // コールバックのガードより前に、塊の語 1 とガードのセル（`@_icN`）を比べ、語 2 の不変の印を見る
+    let before = &run[..guard_at];
+    let class_word = format!("i64 {}", block::CLASS_OFFSET);
+    let flags_word = format!("i64 {}", block::FLAGS_OFFSET);
+    assert!(before.iter().any(|l| l.contains("getelementptr inbounds i8, ptr ") && l.ends_with(&class_word)), "{text}");
+    assert!(before.iter().any(|l| l.contains("load atomic i64, ptr @_ic") && l.contains("monotonic")), "{text}");
+    assert!(before.iter().any(|l| l.contains("getelementptr inbounds i8, ptr ") && l.ends_with(&flags_word)), "{text}");
+    assert!(before.iter().any(|l| l.ends_with(&format!(", {}", block::IMMUTABLE))), "mut self checks the immutable flag:\n{text}");
+    // 直接呼ぶ変種へ確かめた塊を渡す（空ではない）
+    let call = run.iter().find(|l| l.contains("call i64 @P__push_pre(")).unwrap_or_else(|| panic!("{text}"));
+    assert!(!call.ends_with("ptr null)"), "the checked block is handed over: {call}");
 }

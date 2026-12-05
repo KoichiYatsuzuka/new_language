@@ -159,7 +159,7 @@ impl<'a> GenCtx<'a> {
         for (class, sym) in &candidates {
             let need_mut = self.fn_sigs[sym].param_mutabilities.first().copied().unwrap_or(true);
             let b_next = self.emit_class_guard(&oh, class, need_mut);
-            let (rd, rt) = self.emit_direct_method_call_typed(sym, class, object, &oh, ot, args, &arg_exprs);
+            let (rd, rt) = self.emit_direct_method_call_typed(sym, class, object, &oh, ot, args, &arg_exprs, None);
             self.store_result(&slot, ret, &rd, rt);
             self.br(&b_join);
             self.start_block(&b_next);
@@ -196,7 +196,7 @@ impl<'a> GenCtx<'a> {
         let b_join = self.fresh_blk();
         let b_slow = self.emit_class_guard(&lh, &class, false);
         let args = [CallArg::Positional(right.clone())];
-        let (rd, rdt) = self.emit_direct_method_call_typed(&sym, &class, left, &lh, lt, &args, &[(rv.clone(), rt)]);
+        let (rd, rdt) = self.emit_direct_method_call_typed(&sym, &class, left, &lh, lt, &args, &[(rv.clone(), rt)], None);
         self.store_result(&slot, ret, &rd, rdt);
         self.br(&b_join);
         self.start_block(&b_slow);

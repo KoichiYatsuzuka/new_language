@@ -685,6 +685,22 @@ The list per method (`pre_lists`) is what the previous round of the `generate_ll
 the same pairs right before the call (`call_impl`; an intervening call has already nulled them) and calls `@m_pre`.
 Other receivers use `@m_impl`. `native_ir_abi_check.py` checks `_pre` calls too.
 
+**Handing the receiver's own block (object_memory_plan.md 3-1 ⅱ).** A non-generator method of a class with a block
+table (`block_readable_class`: raw or slot class; the set is `GenCtx::self_block_fns`, recomputed each round) has a
+`_pre` variant even with no child pairs, and its first extra parameter is `ptr %_bps` — the caller's checked block of
+the receiver (or null). The entry pre-read of `self` uses it instead of `CB_INST_BLOCK` unless it is null or an error
+is pending (`emit_passed_self_block`), and the `; @pre-blocks` marker stores it into `%_ip_self`. Callers pass the
+receiver variable's block (`emit_block_ptr`) when the receiver is a fresh local variable and was not copied for a
+`let self` (`method_call_operands` returned the same handle); otherwise null. Children are still passed only for
+`self.m(..)` of a `mut self` method (`PreArgs::children_from_self`).
+
+**Inline method guard (3-1 ⅱ).** A guarded call (`emit_method_guard`) to such a method on a fresh local variable first
+loads the variable's block and compares word 1 (the class descriptor address) with the guard cell (`CB_METHOD_GUARD`
+stores the descriptor address there) and, for `mut self`, the `IMMUTABLE` bit of word 2; on a match it calls the
+direct variant without the callback, else it falls back to `CB_METHOD_GUARD`. Var block slots (`%_ip_x`) survive
+other calls; each use re-checks `slot == null || *%_pfv != 0` (the per-thread pending flag cached in `@_pf` via
+`CB_PENDING_FLAG`, read once per function into `%_pfv`) and refetches (known_bugs.md #26).
+
 ### Short-circuit Operators
 
 `and` and `or` generate proper LLVM basic-block structure:

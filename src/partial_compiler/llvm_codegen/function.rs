@@ -96,7 +96,10 @@ impl<'a> GenCtx<'a> {
         // ここに印を置いて後で差し替える。仮引数を変数へ書いた後なので、`finish_block_cache` が足す「空にする」の後になる）
         let is_mut_method = self.current_class.is_some() && params.first().is_some_and(|p| p.name == "self" && p.mutable);
         let pre = if is_mut_method { self.pre_lists.get(name).cloned().filter(|l| !l.is_empty()) } else { None };
-        if pre.is_some() {
+        // 受け手の塊を受け取るメソッド（object_memory_plan.md 3-1 の ⅱ）: `_pre` の追加の仮引数の先頭が `ptr %_bps`（呼ぶ側が
+        // 確かめた `self` の塊・無ければ空）。本体は `self` の塊の置き場をそれで始め、入口の先読みも取り直さない
+        let self_blk = self.self_block_fns.contains(name);
+        if pre.is_some() || self_blk {
             self.ec(PRE_BLOCKS_MARK);
         }
 
@@ -136,7 +139,13 @@ impl<'a> GenCtx<'a> {
             // （以前はフィールド 1 つにつきコールバック 1 回。`dot(let self, let o)` は 6 回）。番地が空・未初期化・
             // 幅の合わないフィールドは今までのコールバック（`emit_direct_read` の外れの道・`emit_attr_read`）。
             let handle = format!("%_h{i}");
-            let block = if wanted.is_empty() { None } else { self.emit_inst_block_once(&class_name, &handle) };
+            let block = if wanted.is_empty() {
+                None
+            } else if self_blk && p.name == "self" {
+                self.emit_passed_self_block(&class_name, &handle)
+            } else {
+                self.emit_inst_block_once(&class_name, &handle)
+            };
             // 本体が同じ仮引数の番地をまた取らないように、変数ごとの置き場に入れておく（object_memory_plan.md 3-1 の ⅰ）
             if let Some(b) = &block {
                 self.seed_block_cache(&format!("%_al_{}", p.name), &class_name, b);
@@ -216,25 +225,39 @@ impl<'a> GenCtx<'a> {
                 self.pre_found.insert(name.to_string(), self_slots.iter().map(|(a, c, _)| (a.clone(), c.clone())).collect());
             }
         }
+        // `self` の塊の置き場（受け手の塊を受け取るメソッドなら、仮引数 `%_bps` で始める）
+        let self_ip = self
+            .ip_vars
+            .get("%_al_self")
+            .filter(|(_, c)| self.current_class.as_deref() == Some(c.as_str()))
+            .map(|(ip, _)| ip.clone());
         self.finish_block_cache();
+        let pre = match pre {
+            Some(list) => Some(list),
+            None if self_blk => Some(Vec::new()),
+            None => None,
+        };
         match &pre {
             Some(list) => {
                 // 並びの k 番目の番地で、同じ（属性, クラス）の置き場を始める。並びに無い置き場は空のまま
                 let mut init = String::new();
+                if let (true, Some(ip)) = (self_blk, &self_ip) {
+                    init.push_str(&format!("  store ptr %_bps, ptr {ip}\n"));
+                }
                 for (k, (a, c)) in list.iter().enumerate() {
                     if let Some((_, _, slot)) = self_slots.iter().find(|(sa, sc, _)| sa == a && sc == c) {
                         init.push_str(&format!("  store ptr %_pb{k}, ptr {slot}\n"));
                     }
                 }
                 self.code_buf = self.code_buf.replacen(&format!("  {PRE_BLOCKS_MARK}\n"), &init, 1);
-                let extra = (0..list.len()).map(|k| format!("ptr %_pb{k}"));
+                let extra = self_blk.then(|| "ptr %_bps".to_string()).into_iter().chain((0..list.len()).map(|k| format!("ptr %_pb{k}")));
                 let full = param_sigs.iter().cloned().chain(extra).collect::<Vec<_>>().join(", ");
                 self.fn_defs.push_str(&format!(
                     "\ndefine internal {impl_ret} @{name}_pre({full}) {{\nentry:\n{}{}}}\n",
                     self.alloca_buf, self.code_buf
                 ));
                 // `_impl`（`_tl`・番地を渡さない呼び出し）は空の番地で `_pre` を呼ぶ
-                let nulls = std::iter::repeat_n("ptr null".to_string(), list.len());
+                let nulls = std::iter::repeat_n("ptr null".to_string(), list.len() + usize::from(self_blk));
                 let args = param_sigs.iter().cloned().chain(nulls).collect::<Vec<_>>().join(", ");
                 self.fn_defs.push_str(&format!(
                     "\ndefine internal {impl_ret} @{name}_impl({sig}) {{\nentry:\n  %_r = call {impl_ret} @{name}_pre({args})\n  ret {impl_ret} %_r\n}}\n"

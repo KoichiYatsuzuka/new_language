@@ -5,6 +5,7 @@ use super::*;
 
 mod ops;
 mod direct_calls;
+use direct_calls::PreArgs;
 pub(super) mod dispatch;
 mod builtins;
 mod fields;

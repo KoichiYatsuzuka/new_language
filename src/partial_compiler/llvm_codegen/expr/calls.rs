@@ -384,7 +384,7 @@ impl<'a> GenCtx<'a> {
                         let (ov, ot) = self.gen_expr(object);
                         let oh = self.to_handle(&ov, ot);
                         let cls = cls.clone();
-                        return Some(self.emit_direct_method_call_typed(&sym, &cls, object, &oh, ot, args, &arg_exprs));
+                        return Some(self.emit_direct_method_call_typed(&sym, &cls, object, &oh, ot, args, &arg_exprs, None));
                     }
 
                     // ガード付きの受け手で `int` / `float` を返すメソッド: 当たりの道の生の値のまま合流する（7-5）
@@ -431,7 +431,7 @@ impl<'a> GenCtx<'a> {
                 let sym = crate::partial_compiler::llvm_codegen::method_symbol(&cls, &key);
                 if self.direct_callee(&sym, args.len(), true) {
                     if !guarded {
-                        return self.emit_direct_method_call(&sym, &cls, object, &oh, ot, args, &arg_exprs);
+                        return self.emit_direct_method_call(&sym, &cls, object, &oh, ot, args, &arg_exprs, None);
                     }
                     let discarded = self.call_value_discarded(func);
                     return self.emit_guarded_method_call(&sym, &cls, &key, object, &oh, ot, args, &arg_exprs, site, discarded);

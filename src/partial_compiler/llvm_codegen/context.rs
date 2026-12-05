@@ -113,6 +113,7 @@ impl<'a> GenCtx<'a> {
             discarded_func:        None,
             pre_lists:             HashMap::new(),
             pre_found:             HashMap::new(),
+            self_block_fns:        HashSet::new(),
         }
     }
 
@@ -1289,6 +1290,11 @@ impl<'a> GenCtx<'a> {
         (d.kind == SlotKind::Inst && self.has_direct_table(class)).then(|| (idx, block::field_offset(d.word as usize * 8)))
     }
 
+    /// `class` のインスタンスの塊を `CB_INST_BLOCK` で取って読めるか（raw レイアウトのクラスか欄を持つクラスで、全フィールドが public）。
+    pub(super) fn block_readable_class(&self, class: &str) -> bool {
+        self.raw_classes.get(class).is_some_and(|rc| rc.all_public) || self.is_slot_class(class)
+    }
+
     /// `class` の表（[`Self::direct_class_desc`]）を出せるか（raw レイアウトのクラスか、欄を持つクラスで全フィールドが public）。
     pub(super) fn has_direct_table(&self, class: &str) -> bool {
         self.raw_classes.contains_key(class) || self.is_slot_class(class)
@@ -1339,12 +1345,42 @@ impl<'a> GenCtx<'a> {
     /// ⚠ 番地を使い回してよいのは、その間 `h` の欄が同じインスタンスを持っているときだけ（仮引数のハンドルは呼ぶ側の欄で、
     ///   関数の入口では動かない）。
     pub(super) fn emit_inst_block_once(&mut self, class: &str, h: &str) -> Option<String> {
-        if self.terminated || !(self.raw_classes.get(class).is_some_and(|rc| rc.all_public) || self.is_slot_class(class)) {
+        if self.terminated || !self.block_readable_class(class) {
             return None;
         }
         let table = self.direct_class_desc(class)?;
         let cell = self.ic_cell();
         Some(self.call_cb(CB_INST_BLOCK, &[format!("i64 {h}"), table, cell]))
+    }
+
+    /// 受け手の塊を受け取るメソッド（`_pre` の `ptr %_bps`・object_memory_plan.md 3-1 の ⅱ）の入口で、`self`（ハンドル `h`）の塊を
+    /// 得る: 呼ぶ側が渡した塊が空でなく、このスレッドに誤りが積まれていなければそれを使い、ほかは [`Self::emit_inst_block_once`] で取る
+    /// （誤りが積まれていれば空が返り、今までの道へ回る・known_bugs.md #26）。呼ぶ側が渡すのは、表で確かめた受け手そのものの塊だけ。
+    pub(super) fn emit_passed_self_block(&mut self, class: &str, h: &str) -> Option<String> {
+        if self.terminated || !self.block_readable_class(class) {
+            return None;
+        }
+        let pf = self.pending_flag_ptr();
+        let nonnull = self.fresh_reg();
+        self.ec(&format!("{nonnull} = icmp ne ptr %_bps, null"));
+        let flag = self.fresh_reg();
+        self.ec(&format!("{flag} = load atomic i32, ptr {pf} monotonic, align 4"));
+        let clear = self.fresh_reg();
+        self.ec(&format!("{clear} = icmp eq i32 {flag}, 0"));
+        let usable = self.fresh_reg();
+        self.ec(&format!("{usable} = and i1 {nonnull}, {clear}"));
+        let (b_have, b_fetch, b_join) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&usable, &b_have, &b_fetch);
+        self.start_block(&b_have);
+        self.br(&b_join);
+        self.start_block(&b_fetch);
+        let fetched = self.emit_inst_block_once(class, h)?;
+        let fetch_end = self.cur_blk.clone();
+        self.br(&b_join);
+        self.start_block(&b_join);
+        let p = self.fresh_reg();
+        self.ec(&format!("{p} = phi ptr [ %_bps, %{b_have} ], [ {fetched}, %{fetch_end} ]"));
+        Some(p)
     }
 
     /// 受け手 `src` の先頭の塊の番地を得るコードを出す。戻り値は (番地, 入れ子の受け手なら親の読み出しの IC のセル)。
@@ -1727,7 +1763,7 @@ impl<'a> GenCtx<'a> {
     /// - **取ってから、番地を取るコールバックのほかに何も呼んでいないこと**（known_bugs.md #26）。ほかの呼び出しはエラーを
     ///   積みうるので、その直後で捨てる（これも [`Self::finish_block_cache`]）。番地を取り直すコールバックが、先に積まれた
     ///   エラーを見て空を返し、今までの道（エラーがあれば何もしない）へ回す。
-    fn emit_block_ptr(&mut self, class: &str, h: &str) -> Option<String> {
+    pub(super) fn emit_block_ptr(&mut self, class: &str, h: &str) -> Option<String> {
         let table = self.direct_class_desc(class)?;
         let cell = self.ic_cell();
         let args = [format!("i64 {h}"), table, cell];

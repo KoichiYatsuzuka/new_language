@@ -267,14 +267,17 @@ impl<'a> GenCtx<'a> {
         ot: Ty,
         args: &[CallArg],
         arg_exprs: &[(String, Ty)],
+        recv_block: Option<&str>,
     ) -> String {
-        let (v, t) = self.emit_direct_method_call_typed(sym, cls, object, oh, ot, args, arg_exprs);
+        let (v, t) = self.emit_direct_method_call_typed(sym, cls, object, oh, ot, args, arg_exprs, recv_block);
         self.to_handle(&v, t)
     }
 
     /// [`Self::emit_direct_method_call`] の本体: 結果を内部 ABI の型のまま返す（`float` → `double`・`int` → 生の i64）。
     /// ⚠⚠ `float` / `int` を返すメソッドの `_impl` はハンドルを返さない（4-1）。ハンドルとして読むと
     ///   整数レジスタのごみ・生の整数をハンドルとして扱う（3-2 で `float * None` になったのがこれ）。
+    /// `recv_block`: 呼ぶ側が表で確かめた受け手 `oh` の塊（ガードの道・空でありうる）。受け手の塊を受け取るメソッド
+    /// （`self_block_fns`・object_memory_plan.md 3-1 の ⅱ）へ渡す。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_direct_method_call_typed(
         &mut self,
@@ -285,29 +288,110 @@ impl<'a> GenCtx<'a> {
         ot: Ty,
         args: &[CallArg],
         arg_exprs: &[(String, Ty)],
+        recv_block: Option<&str>,
     ) -> (String, Ty) {
         // self_h is prepended to the explicit operands (already in the callee's internal ABI).
         let outer = self.take_call_save();
+        let orig_oh = oh;
         let (oh, explicit) = self.method_call_operands(sym, object, oh, ot, args, arg_exprs);
         let save = self.finish_call_save(outer);
         let all_params = std::iter::once(format!("i64 {oh}"))
             .chain(explicit).collect::<Vec<_>>().join(", ");
         let ret = self.fn_sigs[sym].ret;
-        // 番地を受け取る変種（7-19）へ渡すのは、受け手がこの関数の `self` の今の値そのもので（`mut self` なので写さない）、
-        // 呼ばれる側が `mut self` のメソッドのとき。同じクラスの `self.m(..)` だけ（Arrow のクラスは継承しないので、
-        // `self` のクラスは呼ばれる側のクラス）
-        let pre = (!self.typed_mode
-            && !self.blk_mode
-            && ident_name(object) == Some("self")
-            && self.fn_sigs[sym].param_mutabilities.first().copied() == Some(true)
-            && self.fresh_var_of(&oh).as_deref() == Some("%_al_self"))
+        let plain = !self.typed_mode && !self.blk_mode;
+        // 番地を受け取る変種（7-19）へ `self` の入れ子の受け手を渡すのは、受け手がこの関数の `self` の今の値そのもので（`mut self`
+        // なので写さない）、呼ばれる側が `mut self` のメソッドのとき。同じクラスの `self.m(..)` だけ（Arrow のクラスは継承しないので、
+        // `self` のクラスは呼ばれる側のクラス）。ほかの受け手でも、呼ばれる側が `_pre` を持てば空の番地で `_pre` を呼ぶ
+        let children = (plain && self.fn_sigs[sym].param_mutabilities.first().copied() == Some(true))
             .then(|| self.pre_lists.get(sym).cloned())
             .flatten()
             .filter(|l| !l.is_empty());
+        let children_from_self = ident_name(object) == Some("self") && self.fresh_var_of(&oh).as_deref() == Some("%_al_self");
+        // 受け手の塊（3-1 の ⅱ）: 写さずに渡す受け手だけ（`let self` へ `mut` の値を渡すと写しを渡すので、元の塊は渡さない）。
+        // ガードの道が確かめた塊があればそれ、受け手がローカル変数なら覚えた塊（無ければここで取る）、ほかは空
+        let self_block = (plain && self.self_block_fns.contains(sym)).then(|| {
+            if oh != orig_oh || ot != Ty::Handle {
+                "null".to_string()
+            } else if let Some(p) = recv_block {
+                p.to_string()
+            } else if self.fresh_var_of(&oh).is_some() {
+                self.emit_block_ptr(cls, &oh).unwrap_or_else(|| "null".to_string())
+            } else {
+                "null".to_string()
+            }
+        });
+        let pre = (self_block.is_some() || children.is_some()).then(|| PreArgs {
+            self_block,
+            children: children.unwrap_or_default(),
+            children_from_self,
+        });
         let ctx = self.enter_callee_ctx(cls, &oh);
-        let out = self.call_impl(sym, &all_params, ret, save, pre.as_deref());
+        let out = self.call_impl(sym, &all_params, ret, save, pre);
         self.leave_callee_ctx(ctx);
         out
+    }
+
+    /// 注釈で決めた受け手 `oh` のメソッド呼び出しのガード: 受け手が本当に `cls`（今のモジュールの大域のその名前のクラス）の
+    /// インスタンスで、`need_mut` なら不変でないとき `b_direct` へ、ほかは `b_name` へ飛ぶ（3-2・D-2）。
+    ///
+    /// 受け手の塊を受け取るメソッド（`self_block_fns`）で受け手がローカル変数なら、先に塊で確かめる（object_memory_plan.md 3-1 の
+    /// ⅱ）: 覚えた塊（無ければ取る・[`Self::emit_block_ptr`]）が空でなく、塊の語 1（クラスの記述の番地）がガードのセル（名前で
+    /// 引いたクラスの記述の番地・0 はまだ）と同じで、`need_mut` なら不変の印が立っていなければ `b_direct`。外れたら
+    /// `CB_METHOD_GUARD`（セルを埋める）で決める。戻り値はその塊（空でありうる・`b_direct` で呼ばれる側へ渡す）。
+    /// ⚠ 以前は呼ぶたびに `CB_METHOD_GUARD` を呼んでいた（コンパイル済みの k2 の 25%）。
+    #[allow(clippy::too_many_arguments)]
+    fn emit_method_guard(&mut self, sym: &str, cls: &str, oh: &str, need_mut: bool, b_direct: &str, b_name: &str) -> Option<String> {
+        use crate::interpreter::value::block;
+        let cell = self.ic_cell();
+        let inline = !self.typed_mode
+            && !self.blk_mode
+            && self.self_block_fns.contains(sym)
+            && self.block_readable_class(cls)
+            && self.fresh_var_of(oh).is_some();
+        let mut block = None;
+        if inline {
+            if let Some(p) = self.emit_block_ptr(cls, oh) {
+                let b_miss = self.fresh_blk();
+                let nonnull = self.fresh_reg();
+                self.ec(&format!("{nonnull} = icmp ne ptr {p}, null"));
+                let b_chk = self.fresh_blk();
+                self.br_cond(&nonnull, &b_chk, &b_miss);
+                self.start_block(&b_chk);
+                let cell_ref = cell.trim_start_matches("ptr ").to_string();
+                let cid = self.load_block_class(&p);
+                let want = self.fresh_reg();
+                self.ec(&format!("{want} = load atomic i64, ptr {cell_ref} monotonic, align 8"));
+                let same = self.fresh_reg();
+                self.ec(&format!("{same} = icmp eq i64 {cid}, {want}"));
+                let known = self.fresh_reg();
+                self.ec(&format!("{known} = icmp ne i64 {want}, 0"));
+                let mut ok = self.fresh_reg();
+                self.ec(&format!("{ok} = and i1 {same}, {known}"));
+                if need_mut {
+                    let flp = self.block_flags_ptr(&p);
+                    let head = self.fresh_reg();
+                    self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
+                    let imm = self.fresh_reg();
+                    self.ec(&format!("{imm} = and i64 {head}, {}", block::IMMUTABLE as i64));
+                    let writable = self.fresh_reg();
+                    self.ec(&format!("{writable} = icmp eq i64 {imm}, 0"));
+                    let both = self.fresh_reg();
+                    self.ec(&format!("{both} = and i1 {ok}, {writable}"));
+                    ok = both;
+                }
+                self.br_cond(&ok, b_direct, &b_miss);
+                self.start_block(&b_miss);
+                block = Some(p);
+            }
+        }
+        let cptr = self.str_const(cls.as_bytes());
+        let ok = self.call_cb(CB_METHOD_GUARD, &[
+            format!("i64 {oh}"), cptr, format!("i32 {}", cls.len()), cell, format!("i32 {}", i32::from(need_mut)),
+        ]);
+        let cond = self.fresh_reg();
+        self.ec(&format!("{cond} = icmp ne i32 {ok}, 0"));
+        self.br_cond(&cond, b_direct, b_name);
+        block
     }
 
     /// 注釈で決めた受け手のメソッド呼び出し（3-2・D-2）: ガード（`CB_METHOD_GUARD`）を通ったときだけ直接呼び、
@@ -329,21 +413,13 @@ impl<'a> GenCtx<'a> {
     ) -> String {
         // `mut self` のメソッドは不変インスタンスでガードを外す（名前による呼び出しがエラーにする）
         let need_mut = self.fn_sigs[sym].param_mutabilities.first().copied().unwrap_or(true);
-        let cell = self.ic_cell();
-        let cptr = self.str_const(cls.as_bytes());
-        let ok = self.call_cb(CB_METHOD_GUARD, &[
-            format!("i64 {oh}"), cptr, format!("i32 {}", cls.len()), cell, format!("i32 {}", i32::from(need_mut)),
-        ]);
         let slot = format!("%_mres{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{slot} = alloca i64, align 8"));
-        let cond = self.fresh_reg();
-        self.ec(&format!("{cond} = icmp ne i32 {ok}, 0"));
         let (b_direct, b_name, b_join) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        self.ec(&format!("br i1 {cond}, label %{b_direct}, label %{b_name}"));
-        self.terminated = true;
+        let p = self.emit_method_guard(sym, cls, oh, need_mut, &b_direct, &b_name);
         self.start_block(&b_direct);
-        let rd = self.emit_direct_method_call(sym, cls, object, oh, ot, args, arg_exprs);
+        let rd = self.emit_direct_method_call(sym, cls, object, oh, ot, args, arg_exprs, p.as_deref());
         self.ec(&format!("store i64 {rd}, ptr {slot}"));
         self.br(&b_join);
         self.start_block(&b_name);
@@ -380,21 +456,13 @@ impl<'a> GenCtx<'a> {
         let ret = self.fn_sigs[sym].ret;
         let t = llvm_ty(ret);
         let need_mut = self.fn_sigs[sym].param_mutabilities.first().copied().unwrap_or(true);
-        let cell = self.ic_cell();
-        let cptr = self.str_const(cls.as_bytes());
-        let ok = self.call_cb(CB_METHOD_GUARD, &[
-            format!("i64 {oh}"), cptr, format!("i32 {}", cls.len()), cell, format!("i32 {}", i32::from(need_mut)),
-        ]);
         let slot = format!("%_mres{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{slot} = alloca {t}, align 8"));
-        let cond = self.fresh_reg();
-        self.ec(&format!("{cond} = icmp ne i32 {ok}, 0"));
         let (b_direct, b_name, b_join) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        self.ec(&format!("br i1 {cond}, label %{b_direct}, label %{b_name}"));
-        self.terminated = true;
+        let p = self.emit_method_guard(sym, cls, oh, need_mut, &b_direct, &b_name);
         self.start_block(&b_direct);
-        let (rd, rt) = self.emit_direct_method_call_typed(sym, cls, object, oh, ot, args, arg_exprs);
+        let (rd, rt) = self.emit_direct_method_call_typed(sym, cls, object, oh, ot, args, arg_exprs, p.as_deref());
         let rd = if ret == Ty::Float { self.to_f64(&rd, rt) } else { self.to_i64(&rd, rt) };
         self.ec(&format!("store {t} {rd}, ptr {slot}"));
         self.br(&b_join);

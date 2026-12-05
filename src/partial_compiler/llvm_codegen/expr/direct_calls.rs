@@ -118,19 +118,23 @@ impl<'a> GenCtx<'a> {
     /// ⚠ 「積まない」は呼ばれた側の本体が積む箇所（`push_sites`）を出さないこと。積む箇所に数えないコールバックが
     ///   走らせた利用者のコードの入れ子のネイティブ呼び出しは、その呼び出しが抜けるときに自分で巻き戻す（known_bugs.md #25）。
     ///
-    /// `pre`: 番地を受け取る変種（`@{sym}_pre`・copy_alloc_speed_plan.md 7-19）へ渡す `self` の入れ子の受け手の並び。
-    /// 呼ぶ直前に、この関数が覚えている同じ（属性, クラス）の置き場を読んで渡す（覚えていなければ空）。
-    pub(super) fn call_impl(&mut self, sym: &str, params: &str, ret: Ty, save: Option<CallSave>, pre: Option<&[(String, String)]>) -> (String, Ty) {
+    /// `pre`: 番地を受け取る変種（`@{sym}_pre`・copy_alloc_speed_plan.md 7-19）へ渡すもの（[`PreArgs`]）。
+    /// `self` の入れ子の受け手は、呼ぶ直前に、この関数が覚えている同じ（属性, クラス）の置き場を読んで渡す（覚えていなければ空）。
+    pub(super) fn call_impl(&mut self, sym: &str, params: &str, ret: Ty, save: Option<CallSave>, pre: Option<PreArgs>) -> (String, Ty) {
         let save = self.save_before_call(sym, save);
         // 置き場は呼ぶ直前に読む: 間にほかの呼び出しがあれば `finish_block_cache` がその後で空にしているので、読んだ値は
         // 呼ぶ時点で正しい（空なら呼ばれる側が取り直す）
         let (callee, params) = match pre {
-            Some(list) => {
+            Some(pre) => {
                 let mut ps = params.to_string();
-                for (a, c) in list {
-                    let slot = self
-                        .ap_vars
-                        .get(&("%_al_self".to_string(), a.clone()))
+                if let Some(b) = &pre.self_block {
+                    ps.push_str(&format!(", ptr {b}"));
+                }
+                for (a, c) in &pre.children {
+                    let slot = pre
+                        .children_from_self
+                        .then(|| self.ap_vars.get(&("%_al_self".to_string(), a.clone())))
+                        .flatten()
                         .filter(|(_, sc)| sc == c)
                         .map(|(slot, _)| slot.clone());
                     let v = match slot {
@@ -192,6 +196,20 @@ impl<'a> GenCtx<'a> {
         let save = self.finish_call_save(outer);
         self.call_impl(name, &ops.join(", "), ret, save, None)
     }
+}
+
+/// 番地を受け取る変種（`@{sym}_pre`）の追加の引数（[`GenCtx::call_impl`]）。並びは呼ばれる側の `_pre` の仮引数と同じ:
+/// 受け手の塊（[`GenCtx::self_block_fns`] のメソッドだけ・object_memory_plan.md 3-1 の ⅱ）、`self` の入れ子の受け手（7-19）。
+pub(in crate::partial_compiler::llvm_codegen) struct PreArgs {
+    /// 受け手の塊（`ptr` の値・空なら `null`）。呼ばれる側が受け手の塊を受け取らないなら `None`
+    pub self_block: Option<String>,
+    /// 呼ばれる側の `pre_lists` の並び（属性, 子のクラス）
+    pub children: Vec<(String, String)>,
+    /// 受け手がこの関数の `self` の今の値そのものなら真（子の塊をこの関数の置き場から渡す）。偽なら全部空
+    pub children_from_self: bool,
+}
+
+impl<'a> GenCtx<'a> {
 
     /// `func` が、今の関数から持ち上げた入れ子の `fn` の呼び名なら、そのシンボルと捕まえた名前（2-24・`lift.rs`）。
     pub(in crate::partial_compiler::llvm_codegen) fn lifted_call(&self, func: &Expr) -> Option<(String, Vec<String>)> {

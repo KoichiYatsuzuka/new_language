@@ -1247,6 +1247,10 @@ struct GenCtx<'a> {
     pre_lists: HashMap<String, Vec<(String, String)>>,
     /// この周回の生成で見つけた並び（[`Self::pre_lists`] の次の周回の値）。
     pre_found: HashMap<String, Vec<(String, String)>>,
+    /// 受け手（`self`）の塊を受け取る変種（`@X_pre(.., ptr %_bps, ..)`）を持つメソッド（object_memory_plan.md 3-1 の ⅱ）:
+    /// クラスの塊を読める（[`GenCtx::block_readable_class`]）メソッドで、ジェネレータでないもの。呼ぶ側は確かめた受け手の塊
+    /// （無ければ空）を渡し、呼ばれる側は入口で取り直さない。
+    self_block_fns: HashSet<String>,
 }
 
 /// `Expr` が annotatable（パーサが node-id を採番する変種）なら node-id を返す。
@@ -2178,6 +2182,12 @@ pub fn generate_llvm_module(
         ctx.lifted_calls = std::rc::Rc::new(lifted_calls.clone());
         ctx.blk_sigs = blk_sigs.clone();
         ctx.blk_ok = blk_ok.clone();
+        ctx.self_block_fns = eligible
+            .iter()
+            .filter(|f| !f.is_gen && f.params.first().is_some_and(|p| p.name == "self"))
+            .filter(|f| f.class_name.as_deref().is_some_and(|c| ctx.block_readable_class(c)))
+            .map(|f| f.symbol.clone())
+            .collect();
 
         // 組み込み関数を隠しうる最上位の名前（5-2）
         for s in stmts {
