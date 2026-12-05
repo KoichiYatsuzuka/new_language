@@ -787,7 +787,10 @@ impl TypeChecker {
 }
 
 /// 静的な型が `list[float]` / `list[int]` なら、その `list` の並びの種類（object_memory_plan.md D-16・2-4 の ②）。`dict[K, float]` /
-/// `dict[K, int]` は値の並びの種類（2-4 の ③）。ほかは `Val`。
+/// `dict[K, int]` は値の並びの種類（2-4 の ③）。要素の型が名前の型（クラス・trait など）なら番地の並び（3-1 の ⅲ）。ほかは `Val`。
+///
+/// ⚠ 名前の型にはインスタンスでない値の型（enum・Python のクラスなど）も含む。並びの種類は値の意味を変えない（インスタンスでない値を
+///   入れると `Value` の並びに広がる・`ListData`）ので、ここで分けない（分けるには型の表が要る）。
 ///
 /// 例: `list_elem_kind(&InferredType::ListOf(Box::new(InferredType::Float))) == ListElemKind::F64`
 pub(crate) fn list_elem_kind(ty: &InferredType) -> crate::ast::ListElemKind {
@@ -796,6 +799,7 @@ pub(crate) fn list_elem_kind(ty: &InferredType) -> crate::ast::ListElemKind {
         InferredType::ListOf(e) | InferredType::DictOf(_, e) => match **e {
             InferredType::Float => ListElemKind::F64,
             InferredType::Int => ListElemKind::I64,
+            InferredType::NamedInstance(_) => ListElemKind::Obj,
             _ => ListElemKind::Val,
         },
         _ => ListElemKind::Val,

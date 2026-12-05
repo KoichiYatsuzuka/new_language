@@ -1,6 +1,7 @@
 // value/list_data.rs — Arrow の `list` の中身 `ListData`（object_memory_plan.md 2-4 の ②・D-16）。
 //
-// 要素の並びは静的な型で決める（D-16）: `list[float]` は `f64` の並び、`list[int]` は `i64` の並び、ほかは `Value` の並び。
+// 要素の並びは静的な型で決める（D-16）: `list[float]` は `f64` の並び、`list[int]` は `i64` の並び、要素の型がクラス・trait などの
+// `list` はインスタンスの塊の番地の並び（D-5・3-1 の ⅲ）、ほかは `Value` の並び。
 // 作る所（リテラル・内包・型の付いた空の `[]`）で型検査が書いた種類（`ast::ElemKindCell`）を見て [`ListData::pack`] する。
 // 連結・繰り返し・切り出し・写しは元の並びの種類を保つ。
 // ⚠ 中身の並び（`Vec<Value>` など）はこの型の外へ出さない。要素はこの型のメソッド越しに読み書きする（並びを替えても
@@ -14,7 +15,7 @@
 //   なり `str` を入れてよい・D-16 の共変）に、その型の値を入れたときだけ。共有する `mut` 仮引数へは要素の型が同じ容器しか渡せない
 //   （2-4 の ①）ので、`list[float]` として共有している並びが広がることは無い。
 
-use super::Value;
+use super::{InstRef, Value};
 pub use crate::ast::ListElemKind;
 
 /// `list` の中身（要素の並び）。
@@ -44,6 +45,9 @@ enum Store {
     F64(Vec<f64>),
     /// `list[int]` の並び
     I64(Vec<i64>),
+    /// インスタンスの塊の番地の並び（要素の型がクラス・trait などの `list`・D-5・object_memory_plan.md 3-1 の ⅲ）。`InstRef` は
+    /// `repr(transparent)` なので、中身は塊の番地の並び。クラスは揃えない（trait の `list` は別のクラスが混ざる）
+    Obj(Vec<InstRef>),
 }
 
 impl Default for Store {
@@ -74,7 +78,7 @@ impl std::ops::Deref for ElemRef<'_> {
     }
 }
 
-impl ElemRef<'_> {
+impl<'a> ElemRef<'a> {
     /// 数の並びから作った値の `ElemRef`（`v` は `int` か `float`）。
     #[inline(always)]
     pub(crate) fn num(v: Value) -> Self {
@@ -96,6 +100,13 @@ impl ElemRef<'_> {
     pub fn to_value(&self) -> Value {
         (**self).clone()
     }
+
+    /// 番地の並びの要素を、参照の数を足さずに `Value::Instance` として見せる（捨てない）。
+    #[inline(always)]
+    fn obj(r: &'a InstRef) -> Self {
+        // SAFETY: `r` は並びが持ち、`ElemRef` の寿命（並びの借用）の間は捨てられない
+        unsafe { ElemRef::view(Value::Instance(std::mem::ManuallyDrop::into_inner(r.alias_unowned()))) }
+    }
 }
 
 impl std::fmt::Debug for ElemRef<'_> {
@@ -115,6 +126,7 @@ enum IterInner<'a> {
     Val(std::slice::Iter<'a, Value>),
     F64(std::slice::Iter<'a, f64>),
     I64(std::slice::Iter<'a, i64>),
+    Obj(std::slice::Iter<'a, InstRef>),
 }
 
 impl<'a> Iterator for ListIter<'a> {
@@ -125,6 +137,7 @@ impl<'a> Iterator for ListIter<'a> {
             IterInner::Val(it) => it.next().map(ElemRef::Ref),
             IterInner::F64(it) => it.next().map(|f| ElemRef::num(Value::Float(*f))),
             IterInner::I64(it) => it.next().map(|n| ElemRef::num(Value::Int(*n))),
+            IterInner::Obj(it) => it.next().map(ElemRef::obj),
         }
     }
     #[inline]
@@ -133,6 +146,7 @@ impl<'a> Iterator for ListIter<'a> {
             IterInner::Val(it) => it.size_hint(),
             IterInner::F64(it) => it.size_hint(),
             IterInner::I64(it) => it.size_hint(),
+            IterInner::Obj(it) => it.size_hint(),
         }
     }
 }
@@ -144,6 +158,7 @@ impl DoubleEndedIterator for ListIter<'_> {
             IterInner::Val(it) => it.next_back().map(ElemRef::Ref),
             IterInner::F64(it) => it.next_back().map(|f| ElemRef::num(Value::Float(*f))),
             IterInner::I64(it) => it.next_back().map(|n| ElemRef::num(Value::Int(*n))),
+            IterInner::Obj(it) => it.next_back().map(ElemRef::obj),
         }
     }
 }
@@ -176,6 +191,7 @@ fn fits_kind(store: &Store, v: &Value) -> bool {
         Store::Val(_) => true,
         Store::F64(_) => matches!(v, Value::Float(_)),
         Store::I64(_) => matches!(v, Value::Int(_)),
+        Store::Obj(_) => matches!(v, Value::Instance(_)),
     }
 }
 
@@ -188,6 +204,7 @@ impl ListData {
             ListElemKind::Val => Store::Val(Vec::with_capacity(n)),
             ListElemKind::F64 => Store::F64(Vec::with_capacity(n)),
             ListElemKind::I64 => Store::I64(Vec::with_capacity(n)),
+            ListElemKind::Obj => Store::Obj(Vec::with_capacity(n)),
         };
         ListData { store }
     }
@@ -208,6 +225,7 @@ impl ListData {
             Store::Val(_) => ListElemKind::Val,
             Store::F64(_) => ListElemKind::F64,
             Store::I64(_) => ListElemKind::I64,
+            Store::Obj(_) => ListElemKind::Obj,
         }
     }
 
@@ -217,9 +235,13 @@ impl ListData {
     ///
     /// 例: `xs.pack(ListElemKind::F64)`
     pub fn pack(&mut self, kind: ListElemKind) {
+        if kind == ListElemKind::Obj {
+            self.pack_obj();
+            return;
+        }
         let Store::Val(items) = &self.store else { return };
         let packed = match kind {
-            ListElemKind::Val => return,
+            ListElemKind::Val | ListElemKind::Obj => return,
             ListElemKind::F64 => {
                 let mut out = Vec::with_capacity(items.capacity());
                 for v in items {
@@ -240,14 +262,33 @@ impl ListData {
         self.store = packed;
     }
 
-    /// 数の並びを `Value` の並びに広げる（入らない値を書く前・モジュールの頭の説明）。
+    /// [`Self::pack`] の番地の並び: 要素が全部インスタンスなら、参照を `Value` から移して番地の並びにする（参照の数は変えない）。
+    fn pack_obj(&mut self) {
+        let Store::Val(items) = &self.store else { return };
+        if !items.iter().all(|v| matches!(v, Value::Instance(_))) {
+            return;
+        }
+        let Store::Val(items) = std::mem::take(&mut self.store) else { return };
+        let refs = items
+            .into_iter()
+            .map(|v| match v {
+                Value::Instance(r) => r,
+                _ => unreachable!("every element is an instance (checked above)"),
+            })
+            .collect();
+        self.store = Store::Obj(refs);
+    }
+
+    /// 数・番地の並びを `Value` の並びに広げる（入らない値を書く前・モジュールの頭の説明）。
     #[cold]
     #[inline(never)]
     fn widen(&mut self) {
-        let vals: Vec<Value> = match &self.store {
+        let vals: Vec<Value> = match &mut self.store {
             Store::Val(_) => return,
             Store::F64(v) => v.iter().map(|f| Value::Float(*f)).collect(),
             Store::I64(v) => v.iter().map(|n| Value::Int(*n)).collect(),
+            // 参照は移す（数を変えない）
+            Store::Obj(v) => std::mem::take(v).into_iter().map(Value::Instance).collect(),
         };
         self.store = Store::Val(vals);
     }
@@ -272,6 +313,7 @@ impl ListData {
             Store::Val(v) => v.len(),
             Store::F64(v) => v.len(),
             Store::I64(v) => v.len(),
+            Store::Obj(v) => v.len(),
         }
     }
 
@@ -288,6 +330,7 @@ impl ListData {
             Store::Val(v) => v.get(i).map(ElemRef::Ref),
             Store::F64(v) => v.get(i).map(|f| ElemRef::num(Value::Float(*f))),
             Store::I64(v) => v.get(i).map(|n| ElemRef::num(Value::Int(*n))),
+            Store::Obj(v) => v.get(i).map(ElemRef::obj),
         }
     }
 
@@ -304,6 +347,7 @@ impl ListData {
             Store::Val(v) => IterInner::Val(v.iter()),
             Store::F64(v) => IterInner::F64(v.iter()),
             Store::I64(v) => IterInner::I64(v.iter()),
+            Store::Obj(v) => IterInner::Obj(v.iter()),
         };
         ListIter { inner }
     }
@@ -324,7 +368,8 @@ impl ListData {
         }
     }
 
-    /// 要素の並びを `&[Value]` として `f` に渡す。`Value` の並びはそのまま、数の並びは写した並びを渡す（読むだけの関数へ渡す道。
+    /// 要素の並びを `&[Value]` として `f` に渡す。`Value` の並びはそのまま、数の並びは写した並び、番地の並びは参照の数を足さずに
+    /// 見せる並びを渡す（読むだけの関数へ渡す道。
     /// 速さが要る道は [`Self::iter`] / [`Self::get`] で読むこと）。
     ///
     /// 例: `let n = xs.with_slice(|s| count_plain(s));`
@@ -332,6 +377,16 @@ impl ListData {
         match &self.store {
             Store::Val(items) => f(items),
             Store::F64(_) | Store::I64(_) => f(&self.to_vec()),
+            Store::Obj(items) => {
+                // 参照の数を足さずに見せる並び（`ManuallyDrop` なので、並びを捨てても要素の参照は減らない）
+                let view: Vec<std::mem::ManuallyDrop<Value>> = items
+                    .iter()
+                    // SAFETY: 要素は `self`（この呼び出しの間は借りている）が持つ
+                    .map(|r| std::mem::ManuallyDrop::new(Value::Instance(std::mem::ManuallyDrop::into_inner(unsafe { r.alias_unowned() }))))
+                    .collect();
+                // SAFETY: `ManuallyDrop<Value>` は `Value` と同じ並び（`repr(transparent)`）
+                f(unsafe { std::slice::from_raw_parts(view.as_ptr().cast::<Value>(), view.len()) })
+            }
         }
     }
 
@@ -339,17 +394,22 @@ impl ListData {
     /// 呼ばない）。
     ///
     /// 例: `let copy = xs.map_copy(Interpreter::deep_copy_value);`
-    pub fn map_copy(&self, f: impl FnMut(Value) -> Value) -> ListData {
+    pub fn map_copy(&self, mut f: impl FnMut(Value) -> Value) -> ListData {
         match &self.store {
             Store::Val(items) => ListData { store: Store::Val(items.iter().cloned().map(f).collect()) },
             Store::F64(_) | Store::I64(_) => self.clone(),
+            Store::Obj(items) => {
+                let mut out = ListData::from(items.iter().map(|r| f(Value::Instance(r.clone()))).collect::<Vec<Value>>());
+                out.pack(ListElemKind::Obj);
+                out
+            }
         }
     }
 
     /// 数だけの並びか（中にインスタンスなどを持たない・凍らせるときに中を見なくてよい）。
     #[inline]
     pub fn is_numeric(&self) -> bool {
-        !matches!(self.store, Store::Val(_))
+        matches!(self.store, Store::F64(_) | Store::I64(_))
     }
 
     /// 要素を全部 `vals` に替える（並びの種類は保つ。入らない値があれば広げる）。並べ替えた結果を戻す道（`sort`）が使う。
@@ -374,6 +434,7 @@ impl ListData {
             Store::Val(v) => Store::Val(v[range].to_vec()),
             Store::F64(v) => Store::F64(v[range].to_vec()),
             Store::I64(v) => Store::I64(v[range].to_vec()),
+            Store::Obj(v) => Store::Obj(v[range].to_vec()),
         };
         ListData { store }
     }
@@ -384,6 +445,7 @@ impl ListData {
             Store::Val(v) => Store::Val(idx.into_iter().map(|i| v[i].clone()).collect()),
             Store::F64(v) => Store::F64(idx.into_iter().map(|i| v[i]).collect()),
             Store::I64(v) => Store::I64(idx.into_iter().map(|i| v[i]).collect()),
+            Store::Obj(v) => Store::Obj(idx.into_iter().map(|i| v[i].clone()).collect()),
         };
         ListData { store }
     }
@@ -409,6 +471,10 @@ impl ListData {
                 Value::Int(n) => Ok(Value::Int(std::mem::replace(&mut items[i], n))),
                 v => Err(v),
             },
+            Store::Obj(items) => match v {
+                Value::Instance(r) => Ok(Value::Instance(std::mem::replace(&mut items[i], r))),
+                v => Err(v),
+            },
         }
     }
 
@@ -428,6 +494,10 @@ impl ListData {
                 (Some(slot), Value::Int(n)) => Ok(Value::Int(std::mem::replace(slot, n))),
                 (_, v) => Err(v),
             },
+            Store::Obj(items) => match (items.get_mut(i), v) {
+                (Some(slot), Value::Instance(r)) => Ok(Value::Instance(std::mem::replace(slot, r))),
+                (_, v) => Err(v),
+            },
         }
     }
 
@@ -437,6 +507,7 @@ impl ListData {
             Store::Val(v) => v.clone(),
             Store::F64(v) => v.iter().map(|f| Value::Float(*f)).collect(),
             Store::I64(v) => v.iter().map(|n| Value::Int(*n)).collect(),
+            Store::Obj(v) => v.iter().cloned().map(Value::Instance).collect(),
         }
     }
 
@@ -461,6 +532,10 @@ impl ListData {
             },
             Store::I64(items) => match v {
                 Value::Int(n) => items.push(n),
+                v => return Err(v),
+            },
+            Store::Obj(items) => match v {
+                Value::Instance(r) => items.push(r),
                 v => return Err(v),
             },
         }
@@ -504,6 +579,12 @@ impl ListData {
                     _ => unreachable!("checked by fits"),
                 }));
             }
+            Store::Obj(items) => {
+                items.splice(range, vals.into_iter().map(|v| match v {
+                    Value::Instance(r) => r,
+                    _ => unreachable!("checked by fits"),
+                }));
+            }
         }
     }
 
@@ -513,6 +594,7 @@ impl ListData {
             Store::Val(items) => items.remove(i),
             Store::F64(items) => Value::Float(items.remove(i)),
             Store::I64(items) => Value::Int(items.remove(i)),
+            Store::Obj(items) => Value::Instance(items.remove(i)),
         }
     }
 
@@ -523,6 +605,7 @@ impl ListData {
             Store::Val(items) => items.pop(),
             Store::F64(items) => items.pop().map(Value::Float),
             Store::I64(items) => items.pop().map(Value::Int),
+            Store::Obj(items) => items.pop().map(Value::Instance),
         }
     }
 
@@ -542,12 +625,12 @@ impl ListData {
         }
     }
 
-    /// 数の並び（`f64` / `i64`）なら、要素の領域の先頭の番地（8 バイトの要素が `len()` 個続く）。`Value` の並びは `None`。
+    /// 数の並び（`f64` / `i64`）なら、要素の領域の先頭の番地（8 バイトの要素が `len()` 個続く）。`Value`・番地の並びは `None`。
     /// C の関数へ写さずに渡す道（`ArPtrProtocol`・object_memory_plan.md 2-8 の ⅱ）が使う。書くなら [`Self::num_data_ptr_mut`]。
     #[inline]
     pub fn num_data_ptr(&self) -> Option<*const u64> {
         match &self.store {
-            Store::Val(_) => None,
+            Store::Val(_) | Store::Obj(_) => None,
             Store::F64(items) => Some(items.as_ptr().cast()),
             Store::I64(items) => Some(items.as_ptr().cast()),
         }
@@ -557,7 +640,7 @@ impl ListData {
     #[inline]
     pub fn num_data_ptr_mut(&mut self) -> Option<*mut u64> {
         match &mut self.store {
-            Store::Val(_) => None,
+            Store::Val(_) | Store::Obj(_) => None,
             Store::F64(items) => Some(items.as_mut_ptr().cast()),
             Store::I64(items) => Some(items.as_mut_ptr().cast()),
         }

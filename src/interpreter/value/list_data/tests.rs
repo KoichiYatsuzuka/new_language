@@ -99,3 +99,48 @@ impl ShowForTest for Value {
         format!("{self:?}")
     }
 }
+
+/// 3-1 の ⅲ: 要素が全部インスタンスなら番地の並びに詰め、読み出し・書き込み・写し・取り出しは同じインスタンスを返す。
+/// インスタンスでない値を書くと `Value` の並びに広がる（参照の数は詰める・広げるで変わらない）。
+#[test]
+fn obj_store_holds_instances_by_address() {
+    use crate::interpreter::value::{ClassPtr, ClassValue, InstanceData};
+    use crate::interpreter::InstRef;
+    let cls = std::rc::Rc::new(ClassValue::synthetic("Item", ClassPtr::new_user("Item")));
+    let a = InstRef::new(InstanceData::new_empty(cls.clone(), 0));
+    let b = InstRef::new(InstanceData::new_empty(cls, 0));
+    let mut l = ListData::from(vec![Value::Instance(a.clone()), Value::Instance(b.clone())]);
+    l.pack(ListElemKind::Obj);
+    assert_eq!(l.kind(), ListElemKind::Obj);
+    assert!(!l.is_numeric(), "an address store holds instances (freezing must look inside)");
+    // 詰めても参照の数は同じ（`Value` から移す）
+    assert_eq!(a.strong_count(), 2);
+    assert!(matches!(&*l.get(1).unwrap(), Value::Instance(r) if InstRef::ptr_eq(r, &b)));
+    // 見せるだけの読み出しは参照の数を変えない
+    assert_eq!(l.iter().count(), 2);
+    l.with_slice(|xs| assert!(matches!(&xs[0], Value::Instance(r) if InstRef::ptr_eq(r, &a))));
+    assert_eq!(a.strong_count(), 2);
+    // 写す・切り出す・選ぶは番地の並びを保ち、参照を 1 つずつ足す
+    let c = l.clone();
+    assert_eq!((c.kind(), a.strong_count()), (ListElemKind::Obj, 3));
+    drop(c);
+    assert_eq!(l.slice_range(0..1).kind(), ListElemKind::Obj);
+    assert_eq!(l.select([1, 0]).kind(), ListElemKind::Obj);
+    assert_eq!(l.map_copy(|v| v).kind(), ListElemKind::Obj);
+    assert_eq!(a.strong_count(), 2);
+    // 置き換え・取り出し
+    let old = l.set(0, Value::Instance(b.clone()));
+    assert!(matches!(&old, Value::Instance(r) if InstRef::ptr_eq(r, &a)));
+    drop(old);
+    assert_eq!((a.strong_count(), b.strong_count()), (1, 3));
+    assert!(matches!(l.pop(), Some(Value::Instance(r)) if InstRef::ptr_eq(&r, &b)));
+    // インスタンスでない値は広げてから書く（要素は同じインスタンスのまま）
+    l.push(Value::Int(3));
+    assert_eq!(l.kind(), ListElemKind::Val);
+    assert!(matches!(&*l.get(0).unwrap(), Value::Instance(r) if InstRef::ptr_eq(r, &b)));
+    assert_eq!(b.strong_count(), 2);
+    // インスタンスでない要素があれば詰めない
+    let mut mixed = ListData::from(vec![Value::Instance(a.clone()), Value::None]);
+    mixed.pack(ListElemKind::Obj);
+    assert_eq!(mixed.kind(), ListElemKind::Val);
+}

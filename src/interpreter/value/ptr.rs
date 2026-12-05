@@ -555,7 +555,7 @@ fn direct_numeric_arg(list: &super::ListRef, writable: bool) -> Result<Option<Pt
     let elem = match elem {
         crate::ast::ListElemKind::F64 => "float64",
         crate::ast::ListElemKind::I64 => "int64",
-        crate::ast::ListElemKind::Val => unreachable!("num_data_ptr is None for the Value layout"),
+        crate::ast::ListElemKind::Val | crate::ast::ListElemKind::Obj => unreachable!("num_data_ptr is None for the Value and address layouts"),
     };
     let elem_c = std::ffi::CString::new(elem).expect("no NUL in an element type name");
     let raw = PtrProtocolRaw {

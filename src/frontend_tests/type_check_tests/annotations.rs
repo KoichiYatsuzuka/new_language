@@ -397,6 +397,14 @@ fn declared_type_overrides_the_literal_kind() {
 }
 
 #[test]
+fn class_element_lists_hold_addresses() {
+    use crate::ast::ListElemKind::{Obj, Val};
+    // 3-1 の ⅲ: 要素の型がクラス（trait も）の `list` と `dict` の値は番地の並び。`list[Any]` は `Value` の並び
+    let src = "class P:\n    let x: int\nlet a = [P(1)]\nmut b: list[P] = []\nlet c: list[Any] = [P(2)]\nlet d = {\"k\": P(3)}\n";
+    assert_eq!(list_kinds(src), vec![Obj, Obj, Val, Obj]);
+}
+
+#[test]
 fn dict_value_kinds_follow_the_static_value_type() {
     use crate::ast::ListElemKind::{F64, I64, Val};
     // 2-4 の ③: `dict` の値の並び（リテラルは自分の型・空の `{}` と広い宣言は受ける所の型）

@@ -161,7 +161,7 @@ impl ConstCell {
 }
 
 /// `list` の要素の並びの種類（object_memory_plan.md D-16・2-4 の ②）。`list[float]` は `f64` の並び、`list[int]` は `i64` の
-/// 並び、ほかは `Value` の並び。
+/// 並び、要素の型がクラス・trait などの `list` はインスタンスの塊の番地の並び（D-5・3-1 の ⅲ）、ほかは `Value` の並び。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(u8)]
 pub enum ListElemKind {
@@ -172,6 +172,8 @@ pub enum ListElemKind {
     F64 = 1,
     /// `i64` の並び（`list[int]`）
     I64 = 2,
+    /// インスタンスの塊の番地の並び（`list[クラス]`・`list[trait]` など。インスタンスでない値を入れると `Value` の並びに広がる）
+    Obj = 3,
 }
 
 impl ListElemKind {
@@ -180,6 +182,7 @@ impl ListElemKind {
         match n {
             1 => Self::F64,
             2 => Self::I64,
+            3 => Self::Obj,
             _ => Self::Val,
         }
     }
