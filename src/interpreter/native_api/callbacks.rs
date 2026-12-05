@@ -187,6 +187,7 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     check_py_attr: ar_check_py_attr,
     int_overflow: ar_int_overflow,
     restricted_members: &crate::interpreter::value::RESTRICTED_MEMBERS,
+    iter_begin_pinned: ar_iter_begin_pinned,
 };
 
 #[cfg(test)]

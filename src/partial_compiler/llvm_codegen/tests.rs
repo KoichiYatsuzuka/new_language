@@ -619,11 +619,14 @@ fn doubled(let xs: list[str]) -> list[str]:
     let field = |n: usize| format!("i32 0, i32 {n}\n");
     for f in ["count", "total", "doubled"] {
         let body = body_of(f);
-        assert_eq!(body.matches(&field(super::CB_ITER_BEGIN)).count(), 1, "{f}:\n{body}");
+        // 要素がこのモジュールのクラス（`C`）で、本体がループ変数を属性にしか使わないなら、要素を積まない入口（object_memory_plan.md
+        // 3-1 の ⅱ の ⑤・置き場は 4 語）
+        let (begin, words) = if f == "doubled" { (super::CB_ITER_BEGIN, 2) } else { (super::CB_ITER_BEGIN_PINNED, 4) };
+        assert_eq!(body.matches(&field(begin)).count(), 1, "{f}:\n{body}");
         assert!(!body.contains(&field(super::CB_ITER_FROM)), "{f}:\n{body}");
         assert_eq!(body.matches(&field(super::CB_ITER_NEXT_AT)).count(), 1, "only the one-at-a-time path:\n{body}");
         assert!(body.contains("= getelementptr inbounds i64, ptr "), "the round reads the run:\n{body}");
-        assert!(body.contains("= alloca [2 x i64]"), "the run's address and count come back through memory:\n{body}");
+        assert!(body.contains(&format!("= alloca [{words} x i64]")), "the run's address and count come back through memory:\n{body}");
     }
     // 本体が積まない: 並びの道の巻き戻しは出すが、置き場は -1 のまま（LLVM が畳む）
     let count = body_of("count");
@@ -2250,7 +2253,8 @@ fn copies(let vs: list[V]) -> list[float]:
     assert_eq!(all("pairs"), (0, 1, 1, 0));
     // `for x in xs` の検査・`d.items()` と `enumerate(xs)` と組の分解（どれも `CB_UNPACK`）
     assert_eq!(all("untyped"), (0, 4, 4, 0));
-    assert_eq!(all("typed"), (0, 0, 2, 0));
+    // `for v in vs`（`list[V]`・`v` を使わない）は要素を積まない入口（3-1 の ⅱ の ⑤）
+    assert_eq!((all("typed"), count("typed", super::CB_ITER_BEGIN_PINNED)), ((0, 0, 1, 0), 1));
     assert_eq!(all("comprehension"), (0, 1, 1, 0));
     assert!(!ir.contains("@copies_impl("), "`for mut` copies its element");
 }
@@ -2630,4 +2634,95 @@ fn run(mut ps: list[P]) -> float:
     // 直接呼ぶ変種へ確かめた塊を渡す（空ではない）
     let call = run.iter().find(|l| l.contains("call i64 @P__push_pre(")).unwrap_or_else(|| panic!("{text}"));
     assert!(!call.ends_with("ptr null)"), "the checked block is handed over: {call}");
+}
+
+
+/// `for x in <list[クラス]>` で本体がループ変数を属性の読み書きと受け手にしか使わないループは、要素を積まない入口
+/// （`CB_ITER_BEGIN_PINNED`・object_memory_plan.md 3-1 の ⅱ の ⑤）で入り、周ごとに留め置きの欄の値を要素に替えて、ループ変数を欄の
+/// ハンドルにする。ループ変数の塊の置き場は要素の塊で始める。値として使う・`self` を返すコンパイル済みのメソッドの受け手にする
+/// ループは今までの入口（`CB_ITER_BEGIN`）。コンパイルしないメソッド（VM が受け手を写す）の受け手は留め置きの道でよい。
+#[test]
+fn pinned_loops_walk_the_snapshot_without_pushing() {
+    let src = "\
+class P:
+    mut x: float
+    mut n: int
+
+    fn push(mut self, let k: float) -> None:
+        self.x = self.x + k
+        self.n += 1
+
+    fn twice(mut self) -> None:
+        self.push(1.0)
+        self.push(1.0)
+
+    fn me(let self) -> P:
+        return self
+
+    fn me_again(let self) -> P:
+        return self.me()
+
+    fn me_vm(let self) -> P:
+        for mut v in [1.0]:
+            v += 1.0
+        return self
+
+fn walk(mut ps: list[P]) -> float:
+    mut acc = 0.0
+    for p in ps:
+        p.push(1.0)
+        p.twice()
+        p.x += 0.5
+        acc += p.x + float(p.n)
+    return acc
+
+fn as_value(mut ps: list[P]) -> int:
+    mut keep: list[P] = []
+    for p in ps:
+        keep.append(p)
+    return len(keep)
+
+fn via_me(mut ps: list[P]) -> float:
+    mut acc = 0.0
+    for p in ps:
+        acc += p.me_again().x
+    return acc
+
+fn via_vm(mut ps: list[P]) -> float:
+    mut acc = 0.0
+    for p in ps:
+        acc += p.me_vm().x
+    return acc
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f} is compiled:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let field = |n: usize| format!("i32 0, i32 {n}\n");
+    let pinned = |f: &str| body_of(f).matches(&field(super::CB_ITER_BEGIN_PINNED)).count();
+    let plain = |f: &str| body_of(f).matches(&field(super::CB_ITER_BEGIN)).count();
+    assert_eq!((pinned("walk"), plain("walk")), (1, 0));
+    assert_eq!((pinned("as_value"), plain("as_value")), (0, 1), "the loop variable is used as a value");
+    assert_eq!((pinned("via_me"), plain("via_me")), (0, 1), "`me_again` returns `self` through `me`");
+    assert_eq!((pinned("via_vm"), plain("via_vm")), (1, 0), "`me_vm` is not compiled (the VM copies the receiver)");
+    assert!(!ir.contains("@P__me_vm_impl("));
+    // 入口の置き場は 4 語。周ごとに、留め置きの道なら並びの値（塊の番地）を欄の値の `InstRef` の欄へ書き、変数は欄のハンドル。
+    // 変数の塊の置き場は、変数への `store` の後に空にしてから要素の塊で始める
+    let walk = body_of("walk");
+    let lines: Vec<&str> = walk.lines().collect();
+    assert!(walk.contains("= alloca [4 x i64]"), "{walk}");
+    let to_ptr = lines.iter().position(|l| l.contains(" = inttoptr i64 ") && l.ends_with(" to ptr")).unwrap_or_else(|| panic!("{walk}"));
+    let bp = lines[to_ptr].trim_start().split(' ').next().unwrap();
+    assert!(lines[to_ptr + 1].trim_start().starts_with(&format!("store ptr {bp}, ptr %_r")), "the slot's value points at the element:\n{walk}");
+    let var_store = lines[to_ptr..].iter().position(|l| l.trim_start().starts_with("store i64 ") && l.ends_with(", ptr %_al_p")).unwrap() + to_ptr;
+    assert_eq!(lines[var_store + 1].trim(), "store ptr null, ptr %_ip_p", "{walk}");
+    assert_eq!(lines[var_store + 2].trim(), format!("store ptr {bp}, ptr %_ip_p"), "{walk}");
+    // 留め置きの道に入れなかったループ（置き場が空）は並びのハンドルを変数へ
+    assert!(lines.iter().filter(|l| l.trim_start().starts_with("store i64 %_r") && l.ends_with(", ptr %_al_p")).count() >= 2, "{walk}");
+    assert!(!ir.contains(super::stmt::FOR_BLOCK_MARK), "no marker is left");
 }

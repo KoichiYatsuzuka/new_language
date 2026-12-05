@@ -1388,6 +1388,129 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
     assert!(ar_attr_block(TL_NONE, "p".as_ptr(), 1, &mut ic, desc, &mut ccell).is_null());
 }
 
+/// field 130（object_memory_plan.md 3-1 の ⅱ の ⑤）: `list[クラス]` の要素が全部表のとおりなら、要素をアリーナへ積まずに
+/// 塊の番地の並びと留め置きの欄を返す。欄の値は周ごとに番地を書いた要素になり、巻き戻し・詰め直しで消えない。要素は入口の写しが
+/// 生かし、イテレータを捨てると参照の数が戻る。入れないとき（ほかの値が混ざる・空・欄が足りない・先に積まれた誤り）は field 87 と同じ。
+#[test]
+fn iter_begin_pinned_walks_the_elements_without_pushing_them() {
+    use crate::interpreter::value::{ClassPtr, ClassValue, DirectClassDesc, DirectFieldDesc, InstanceData, RawLayout, direct_field_info};
+    use crate::interpreter::native_api::{PINNED_BASE, PINNED_SLOTS};
+    let own = vec![("x".to_string(), "float".to_string())];
+    let vec1 = Rc::new(ClassValue {
+        field_index: [("x".to_string(), 0usize)].into_iter().collect(),
+        field_count: 1,
+        field_mutability_vec: vec![true],
+        raw_layout: RawLayout::for_class(true, &own, 1).map(Rc::new),
+        ..ClassValue::synthetic("Vec1", ClassPtr::new_user("Vec1"))
+    });
+    let layout = vec1.raw_layout.clone().unwrap();
+    #[repr(C)]
+    struct Table(DirectClassDesc, [DirectFieldDesc; 1]);
+    let table = Table(
+        DirectClassDesc { name: "Vec1".as_ptr(), name_len: 4, n_fields: 1 },
+        [DirectFieldDesc { name: "x".as_ptr(), name_len: 1, info: direct_field_info(layout.fields[0], true) }],
+    );
+    let desc = &table.0 as *const DirectClassDesc;
+    let mut cell = 0u64;
+    let new_inst = |x: f64| {
+        let mut inst = InstanceData::new_empty(vec1.clone(), 0);
+        assert!(inst.store_field(0, Value::Float(x), true));
+        crate::interpreter::InstRef::new(inst)
+    };
+    let elems: Vec<_> = (0..3).map(|i| new_inst(i as f64)).collect();
+    let items = crate::interpreter::ListRef::new(elems.iter().cloned().map(Value::Instance).collect());
+    let lh = push_handle(Value::List(items.clone()));
+    let len = || with_state(|s| s.borrow().arena.len());
+    let before = len();
+    let mut out = [7i64; 4];
+    let it = ar_iter_begin_pinned(lh, out.as_mut_ptr(), desc, &mut cell);
+    assert!(it <= -2, "an iterator handle: {it}");
+    assert_eq!((out[1], out[3]), (3, PINNED_BASE), "the first pinned slot");
+    assert_ne!(out[2], 0);
+    assert_eq!(len(), before, "nothing is pushed");
+    // 並びは要素の塊の番地。要素は写しが 1 つずつ生かす
+    // SAFETY: 並びは `iter_drop` まで動かない
+    let ptrs = unsafe { std::slice::from_raw_parts(out[0] as *const *mut u64, 3) }.to_vec();
+    for (p, e) in ptrs.iter().zip(&elems) {
+        assert_eq!(*p, e.block_ptr());
+        assert_eq!(e.strong_count(), 3, "this test, the list and the snapshot");
+    }
+    // 欄の値は書いた番地の要素（周ごとに替わる）。欄から写すと参照が 1 つ増え、捨てると戻る
+    let pinned = out[3];
+    for (k, p) in ptrs.iter().enumerate() {
+        // SAFETY: 生成コードと同じく、欄の値の中の `InstRef` の欄へ要素の塊の番地を書く
+        unsafe { *(out[2] as *mut *mut u64) = *p };
+        match clone_value_at(pinned) {
+            Value::Instance(r) => {
+                assert!(crate::interpreter::InstRef::ptr_eq(&r, &elems[k]));
+                assert_eq!(elems[k].strong_count(), 4);
+            }
+            other => panic!("not an instance: {other:?}"),
+        }
+        assert_eq!(elems[k].strong_count(), 3);
+    }
+    // 巻き戻し・詰め直しで消えない（欄のハンドルのまま）
+    let save = ar_arena_save();
+    push_handle(Value::Float(2.5));
+    assert_eq!(ar_arena_compact(pinned, save), pinned);
+    assert_eq!(len() as u64, save);
+    let mut kept = [0i64; 2];
+    let fh = push_handle(Value::Float(3.5));
+    ar_compact_many([pinned, fh].as_ptr(), 2, save, kept.as_mut_ptr());
+    assert_eq!(kept, [pinned, save as i64]);
+    assert!(matches!(clone_value_at(pinned), Value::Instance(_)));
+    // 入れ子のループは次の欄。捨てると同じ欄を使い直す
+    let mut out2 = [7i64; 4];
+    let it2 = ar_iter_begin_pinned(lh, out2.as_mut_ptr(), desc, &mut cell);
+    assert_eq!(out2[3], PINNED_BASE + 1);
+    ar_iter_drop(it2);
+    let it2 = ar_iter_begin_pinned(lh, out2.as_mut_ptr(), desc, &mut cell);
+    assert_eq!(out2[3], PINNED_BASE + 1);
+    ar_iter_drop(it2);
+    // 入口の後でリストを変えても写しが要素を生かす
+    items.borrow_mut().replace_all(Vec::new());
+    assert_eq!(elems[0].strong_count(), 2);
+    // 並びを field 84 で進めない
+    assert_eq!(ar_iter_next_at(it, -1), TL_STOP_ITER);
+    assert!(take_error().is_some_and(|e| e.contains("handle run")));
+    ar_iter_drop(it);
+    assert!(take_error().is_none());
+    for e in &elems {
+        assert_eq!(e.strong_count(), 1, "dropping the iterator drops the snapshot");
+    }
+
+    // ── 入れないとき: field 87（`iter_begin`）と同じ並び・`out[2]` は 0 ──
+    let mixed = push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Instance(elems[0].clone()), Value::Float(1.0)])));
+    let empty = push_handle(Value::List(crate::interpreter::ListRef::new(Vec::new())));
+    for (h, n) in [(mixed, 2), (empty, 0)] {
+        let mut out = [7i64; 4];
+        let it = ar_iter_begin_pinned(h, out.as_mut_ptr(), desc, &mut cell);
+        assert!(it <= -2 && out[1] == n && out[2] == 0 && out[3] == 0, "{it} {out:?}");
+        ar_iter_drop(it);
+    }
+    // 欄が全部使われていれば今までの道
+    let full = push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Instance(elems[0].clone())])));
+    let its: Vec<i64> = (0..PINNED_SLOTS)
+        .map(|k| {
+            let mut out = [7i64; 4];
+            let it = ar_iter_begin_pinned(full, out.as_mut_ptr(), desc, &mut cell);
+            assert_eq!(out[3], PINNED_BASE + k as i64);
+            it
+        })
+        .collect();
+    let mut out = [7i64; 4];
+    let it = ar_iter_begin_pinned(full, out.as_mut_ptr(), desc, &mut cell);
+    assert!(it <= -2 && out[1] == 1 && out[2] == 0, "{it} {out:?}");
+    ar_iter_drop(it);
+    ar_iter_drop(its[0]);
+    // 先に積まれた誤り: 何も作らない（field 87 と同じ）
+    set_native_error("ValueError: earlier".to_string());
+    let mut out = [7i64; 4];
+    assert_eq!(ar_iter_begin_pinned(full, out.as_mut_ptr(), desc, &mut cell), TL_NONE);
+    assert_eq!(out, [0, 0, 0, 0]);
+    assert!(take_error().is_some_and(|e| e.contains("earlier")));
+}
+
 /// 正しい UTF-8 は `str` になる（日本語を含む）。
 #[test]
 fn make_str_accepts_valid_utf8() {

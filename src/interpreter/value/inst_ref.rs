@@ -248,6 +248,11 @@ impl std::fmt::Display for InstBorrowError {
 /// assert!(InstRef::ptr_eq(&r, &r2));
 /// r.borrow_mut().set_flags(0);
 /// ```
+///
+/// ⚠ `repr(transparent)`: 並びは塊の番地 1 語（`*mut u64`）と同じ。`Vec<InstRef>` の中身は塊の番地の並びとして生成コードへ
+/// 渡し、`Value::Instance` の中の `InstRef` の欄へ生成コードが塊の番地を書く（ループ変数の留め置きの欄・object_memory_plan.md
+/// 3-1 の ⅱ の ⑤）。
+#[repr(transparent)]
 pub struct InstRef {
     block: NonNull<u64>,
     _not_send: PhantomData<*mut InstanceData>,
@@ -456,6 +461,21 @@ impl InstRef {
     #[inline(always)]
     pub unsafe fn increment_strong_count(&self) {
         mgmt::inc(self.block.as_ptr());
+    }
+
+    /// 参照の数を数えない写し（同じ塊を指す）。捨てても参照の数を減らさない（`ManuallyDrop`）。
+    /// ネイティブのループ変数の留め置きの欄（`native_api::arena_store`・object_memory_plan.md 3-1 の ⅱ の ⑤）が、要素を
+    /// 持つ並びに生かしてもらいながら要素を指すのに使う。
+    ///
+    /// # Safety
+    /// 写しを使う間、`self` の指すインスタンスをほかの参照が生かしていること。写しを `ManuallyDrop` から出して捨てないこと。
+    ///
+    /// 例: `let a = unsafe { r.alias_unowned() };`
+    // 使うのはネイティブのコールバックだけ（評価コアのビルドでは使わない）
+    #[cfg_attr(not(feature = "native"), allow(dead_code))]
+    #[inline]
+    pub unsafe fn alias_unowned(&self) -> std::mem::ManuallyDrop<InstRef> {
+        std::mem::ManuallyDrop::new(InstRef { block: self.block, _not_send: PhantomData })
     }
 
     /// `a` と `b` が同じインスタンスを指すか（`===`・写しの判定）。

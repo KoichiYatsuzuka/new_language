@@ -110,3 +110,4 @@ native gate/ffi/test_modules/receiver_block_loop_module.ar
 native gate/ffi/test_modules/slot_class_direct_module.ar
 native gate/ffi/test_modules/swd_nested.ar
 native gate/ffi/test_modules/typed_abi_module.ar
+native gate/ffi/test_modules/pinned_loop_var_module.ar

@@ -535,7 +535,7 @@ impl<'a> GenCtx<'a> {
         let kinds = self.unpack_kinds(self.iter_elem_type(iter).as_ref(), targets.len());
         let (iv, it) = self.gen_expr(iter);
         let ih = self.to_handle(&iv, it);
-        let fl = self.emit_for_begin(&ih);
+        let fl = self.emit_for_begin(&ih, None);
         let tuple_al = format!("%_ftup{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{tuple_al} = alloca i64, align 8"));
@@ -599,6 +599,27 @@ impl<'a> GenCtx<'a> {
             _ => false,
         };
         (start_ok && inner_ok).then_some((inner, start))
+    }
+
+    /// `for target in iter: body` のループ変数を留め置きの欄で持てるなら（3-1 の ⅱ の ⑤）、要素のクラス。条件:
+    /// - 要素の静的な型がこのモジュールの、塊を読めるクラス（表を出せる）
+    /// - 本体がループ変数を属性の読み書きと受け手にしか使わず、受け手にするコンパイル済みのメソッドが `self` を外へ出さない
+    ///   （`pinned::uses_only_members`・`pinned_safe`）
+    ///
+    /// 実行時にリストでない・要素が表のとおりでないなどで入れなければ、入口のコールバックが今までの並びを返す。
+    fn pinned_loop_class(&self, target: &str, iter: &Expr, body: &[Stmt]) -> Option<String> {
+        if target == "_" || self.typed_mode || self.blk_mode {
+            return None;
+        }
+        let crate::type_check::InferredType::NamedInstance(class) = self.iter_elem_type(iter)? else { return None };
+        if !(self.annotations.is_arrow_class(&class) && self.block_readable_class(&class) && self.has_direct_table(&class)) {
+            return None;
+        }
+        let ok_method = |m: &str| {
+            let sym = super::method_symbol(&class, m);
+            !self.module_fns.contains(&sym) || self.pinned_safe.contains(&sym)
+        };
+        super::pinned::uses_only_members(body, target, &ok_method).then_some(class)
     }
 
     /// 値が必ず Arrow の値（Python の物でない）と言える型か。`Any`・共用体・型の分からないものは偽。
@@ -887,7 +908,9 @@ impl<'a> GenCtx<'a> {
         }
         // 3. 要素の並び（`CB_ITER_BEGIN`）か 1 つずつ（`CB_ITER_NEXT_AT`）の道（7-20）
         let elem = self.sound_iter_num(iter);
-        let fl = self.emit_for_begin(&ih);
+        // ループ変数を留め置きの欄で持てるなら、要素を積まない入口（3-1 の ⅱ の ⑤）
+        let pinned = self.pinned_loop_class(target, iter, body);
+        let fl = self.emit_for_begin(&ih, pinned.as_deref());
         // 名前の場所は `alloca_var` が決める（同じ名前の 2 つ目の `for`・1-10）
         let tgt_al = self.alloca_var(target, Ty::Handle);
         if let Some(t) = elem {
@@ -1465,30 +1488,55 @@ impl<'a> GenCtx<'a> {
     /// （出口で `drop_iter_scope`）。⚠ ループの保存点（`gen_loop_body` が `loop_pre_pos` に差し込む）はこの後に取るので、
     /// 並びの要素の欄は周ごとの巻き戻しで消えない。
     /// 並びの番地と個数は、コールバックへ渡した置き場から、渡さない置き場へ写す（LLVM がループの中で読み直さずに済む）。
-    pub(super) fn emit_for_begin(&mut self, ih: &str) -> ForLoop {
+    /// `pinned` があれば（ループ変数を留め置きの欄で持てるクラス・[`Self::pinned_loop_class`]・3-1 の ⅱ の ⑤）、`CB_ITER_BEGIN_PINNED`
+    /// で入り、留め置きの道に入れたときは並びが要素の塊の番地になる。欄の値の中の `InstRef` の欄の番地（入れなければ空）と欄の
+    /// ハンドルを置き場に写し、[`Self::emit_for_next`] が周ごとに使う。
+    pub(super) fn emit_for_begin(&mut self, ih: &str, pinned: Option<&str>) -> ForLoop {
         let n = self.reg;
         self.reg += 1;
         let out = format!("%_runout{n}");
-        let fl = ForLoop {
+        let table = pinned.and_then(|c| Some((self.direct_class_desc(c)?, c.to_string())));
+        let mut fl = ForLoop {
             iter_al: format!("%_iter{n}"),
             rptr_al: format!("%_rptr{n}"),
             rlen_al: format!("%_rlen{n}"),
             ridx_al: format!("%_ridx{n}"),
+            pinned: None,
         };
-        self.ea(&format!("{out} = alloca [2 x i64], align 8"));
+        let words = if table.is_some() { 4 } else { 2 };
+        self.ea(&format!("{out} = alloca [{words} x i64], align 8"));
         self.ea(&format!("{} = alloca i64, align 8", fl.iter_al));
         self.ea(&format!("{} = alloca ptr, align 8", fl.rptr_al));
         self.ea(&format!("{} = alloca i64, align 8", fl.rlen_al));
         self.ea(&format!("{} = alloca i64, align 8", fl.ridx_al));
-        let iter_h = self.call_cb(CB_ITER_BEGIN, &[format!("i64 {ih}"), format!("ptr {out}")]);
+        let iter_h = match &table {
+            Some((desc, _)) => {
+                let cell = self.ic_cell();
+                self.call_cb(CB_ITER_BEGIN_PINNED, &[format!("i64 {ih}"), format!("ptr {out}"), desc.clone(), cell])
+            }
+            None => self.call_cb(CB_ITER_BEGIN, &[format!("i64 {ih}"), format!("ptr {out}")]),
+        };
         self.ec(&format!("store i64 {iter_h}, ptr {}", fl.iter_al));
         let p = self.fresh_reg();
         self.ec(&format!("{p} = load ptr, ptr {out}"));
         self.ec(&format!("store ptr {p}, ptr {}", fl.rptr_al));
         let lp = self.fresh_reg();
         let len = self.fresh_reg();
-        self.ec(&format!("{lp} = getelementptr inbounds [2 x i64], ptr {out}, i32 0, i32 1"));
+        self.ec(&format!("{lp} = getelementptr inbounds [{words} x i64], ptr {out}, i32 0, i32 1"));
         self.ec(&format!("{len} = load i64, ptr {lp}"));
+        if let Some((_, class)) = table {
+            let (pay_al, slot_al) = (format!("%_rpay{n}"), format!("%_rslot{n}"));
+            self.ea(&format!("{pay_al} = alloca ptr, align 8"));
+            self.ea(&format!("{slot_al} = alloca i64, align 8"));
+            let (pp, pay, sp, slot) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+            self.ec(&format!("{pp} = getelementptr inbounds [4 x i64], ptr {out}, i32 0, i32 2"));
+            self.ec(&format!("{pay} = load ptr, ptr {pp}"));
+            self.ec(&format!("store ptr {pay}, ptr {pay_al}"));
+            self.ec(&format!("{sp} = getelementptr inbounds [4 x i64], ptr {out}, i32 0, i32 3"));
+            self.ec(&format!("{slot} = load i64, ptr {sp}"));
+            self.ec(&format!("store i64 {slot}, ptr {slot_al}"));
+            fl.pinned = Some(PinnedLoop { pay_al, slot_al, class });
+        }
         self.ec(&format!("store i64 {len}, ptr {}", fl.rlen_al));
         self.ec(&format!("store i64 0, ptr {}", fl.ridx_al));
         self.iter_scopes.push(fl.iter_al.clone());
@@ -1533,8 +1581,33 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{h} = load i64, ptr {ep}"));
         self.ec(&format!("{i1} = add i64 {i}, 1"));
         self.ec(&format!("store i64 {i1}, ptr {}", fl.ridx_al));
-        self.ec(&format!("store i64 {h}, ptr {tgt_al}"));
-        self.br(&b_body);
+        match &fl.pinned {
+            // 留め置きの道（3-1 の ⅱ の ⑤）: 並びは要素の塊の番地。欄の値をその要素に替え、ループ変数は欄のハンドル。変数の塊の
+            // 置き場は確かめた塊で始める（`finish_block_cache` が印を置き場への `store` に替える。変数への `store` の直後に置き場を
+            // 空にする命令が入り、その後で塊を入れる。置き場が無ければ印は消える）。入れなかったループ（置き場が空）は今までの道
+            Some(pl) => {
+                let (b_pin, b_plain) = (self.fresh_blk(), self.fresh_blk());
+                let (pay, isp) = (self.fresh_reg(), self.fresh_reg());
+                self.ec(&format!("{pay} = load ptr, ptr {}", pl.pay_al));
+                self.ec(&format!("{isp} = icmp ne ptr {pay}, null"));
+                self.br_cond(&isp, &b_pin, &b_plain);
+                self.start_block(&b_pin);
+                let (bp, slot) = (self.fresh_reg(), self.fresh_reg());
+                self.ec(&format!("{bp} = inttoptr i64 {h} to ptr"));
+                self.ec(&format!("store ptr {bp}, ptr {pay}"));
+                self.ec(&format!("{slot} = load i64, ptr {}", pl.slot_al));
+                self.ec(&format!("store i64 {slot}, ptr {tgt_al}"));
+                self.ec(&format!("{FOR_BLOCK_MARK} {tgt_al} {} {bp}", pl.class));
+                self.br(&b_body);
+                self.start_block(&b_plain);
+                self.ec(&format!("store i64 {h}, ptr {tgt_al}"));
+                self.br(&b_body);
+            }
+            None => {
+                self.ec(&format!("store i64 {h}, ptr {tgt_al}"));
+                self.br(&b_body);
+            }
+        }
 
         self.start_block(&b_one);
         let next = self.emit_iter_next_at(&fl.iter_al, fuse);
@@ -2131,11 +2204,29 @@ struct CheckedBlock<'e> {
     mask: u64,
 }
 
+/// ループ変数の塊の置き場を、要素の塊で始める印（[`GenCtx::emit_for_next`]・3-1 の ⅱ の ⑤）。
+/// 形は `; @for-block <変数の置き場> <クラス> <塊>`。[`GenCtx::finish_block_cache`] が置き場への `store` に替えるか消す。
+pub(super) const FOR_BLOCK_MARK: &str = "; @for-block";
+
 /// `for` のループの置き場（[`GenCtx::emit_for_begin`]・copy_alloc_speed_plan.md 7-20）: イテレータのハンドル、要素のハンドルの
-/// 並びの番地と個数（1 つずつ取る反復対象なら個数 -1）、次に読む添字。
+/// 並びの番地と個数（1 つずつ取る反復対象なら個数 -1）、次に読む添字。ループ変数を留め置きの欄で持つループ（3-1 の ⅱ の ⑤）は
+/// その置き場（`pinned`）。
 pub(super) struct ForLoop {
     pub(super) iter_al: String,
     rptr_al: String,
     rlen_al: String,
     ridx_al: String,
+    pinned: Option<PinnedLoop>,
+}
+
+/// 留め置きの欄で回るループの置き場（[`GenCtx::emit_for_begin`]・3-1 の ⅱ の ⑤）。
+///
+/// メンバー:
+/// - `pay_al`: 欄の値の中の `InstRef` の欄の番地の置き場（`ptr`・留め置きの道に入れなかったら空）
+/// - `slot_al`: 欄のハンドルの置き場（`i64`）
+/// - `class`: 要素を確かめたクラス（ループ変数の塊の置き場のクラスと照らす）
+struct PinnedLoop {
+    pay_al: String,
+    slot_al: String,
+    class: String,
 }

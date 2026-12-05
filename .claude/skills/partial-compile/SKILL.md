@@ -701,6 +701,21 @@ direct variant without the callback, else it falls back to `CB_METHOD_GUARD`. Va
 other calls; each use re-checks `slot == null || *%_pfv != 0` (the per-thread pending flag cached in `@_pf` via
 `CB_PENDING_FLAG`, read once per function into `%_pfv`) and refetches (known_bugs.md #26).
 
+**Pinned loop variables (3-1 ⅱ ⑤).** `for x in <list[C]>` where `C` has a block table and the body uses `x` only as
+`x.attr` (read / write target) or as the receiver `x.m(..)` — no bare `x`, no rebinding, not mentioned in nested
+definitions (`pinned::uses_only_members`), and every compiled `C.m` it calls is in `GenCtx::pinned_safe` (methods that
+use `self` the same way, a fixpoint over `self.m2(..)`; methods that are not compiled are fine — the VM copies the
+receiver) — enters through field 130 `iter_begin_pinned` (`stmt.rs::pinned_loop_class`, 4-word `out`). When every
+element matches the table the callback snapshots the elements (`NativeIter::Pinned(Vec<InstRef>)`, `InstRef` is
+`repr(transparent)`, so the run is an array of block addresses) and hands out a **pinned slot**
+(`native_api/arena_store.rs`: handles `PINNED_BASE + k`, outside the arena `Vec`, never truncated or moved by
+`compact_kept`, slot = number of `Pinned` iterators below it, 64 slots). The slot's value is an unowned
+`Value::Instance` alias; each round the generated code writes the element's block address into the alias's `InstRef`
+(`out[2]`), sets `x` to the slot handle (`out[3]`) and seeds `%_ip_x` with the block (`; @for-block` marker, replaced
+in `finish_block_cache`). Otherwise (`out[2] == 0`) the run is the usual handle run. ⚠ The slot handle must never
+outlive the loop (the alias may dangle afterwards) — that is what the use restriction guarantees. `Arena::get_mut`
+refuses pinned handles (debug assert).
+
 ### Short-circuit Operators
 
 `and` and `or` generate proper LLVM basic-block structure:

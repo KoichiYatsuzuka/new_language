@@ -114,6 +114,7 @@ impl<'a> GenCtx<'a> {
             pre_lists:             HashMap::new(),
             pre_found:             HashMap::new(),
             self_block_fns:        HashSet::new(),
+            pinned_safe:           std::rc::Rc::new(HashSet::new()),
         }
     }
 
@@ -1881,10 +1882,16 @@ impl<'a> GenCtx<'a> {
                 self.ret_handle("-2");
             }
         }
+        let for_mark = format!("  {} ", super::stmt::FOR_BLOCK_MARK);
         if self.ip_vars.is_empty() && self.ap_vars.is_empty() && self.fp_vars.is_empty() {
+            if self.code_buf.contains(&for_mark) {
+                self.code_buf = self.code_buf.lines().filter(|l| !l.starts_with(&for_mark)).map(|l| format!("{l}\n")).collect();
+            }
             self.emit_pf_prelude();
             return;
         }
+        // ループ変数の塊の置き場（3-1 の ⅱ の ⑤・`FOR_BLOCK_MARK` を替える先）
+        let var_slots: HashMap<String, (String, String)> = self.ip_vars.clone().into_iter().collect();
         // (変数の置き場, 番地の置き場, 呼び出しの後で捨てるか)。入れ子の受け手は親の変数の置き場で並べる。差し込む順を決めるために
         // 並べ替える（表から取り出す順は実行ごとに変わり、生成 IR が毎回違ってしまう）。
         // 変数の値の塊（`%_ip_x`）は呼び出しの後も捨てない（object_memory_plan.md 3-1 の ⅱ）: 塊は変数の欄（アリーナ）が生かしていて、
@@ -1898,6 +1905,17 @@ impl<'a> GenCtx<'a> {
         let mut out = String::with_capacity(self.code_buf.len() + 64);
         let mut cb_regs: HashMap<String, usize> = HashMap::new();
         for line in self.code_buf.lines() {
+            if let Some(rest) = line.strip_prefix(&for_mark) {
+                // `<変数の置き場> <クラス> <塊>`: 同じクラスで覚えた置き場があれば塊を入れる（変数への `store` の後に置き場を空にする
+                // 命令が入った後）。無ければ消す
+                let mut parts = rest.split(' ');
+                if let (Some(al), Some(class), Some(b)) = (parts.next(), parts.next(), parts.next()) {
+                    if var_slots.get(al).is_some_and(|(_, c)| c == class) {
+                        out.push_str(&format!("  store ptr {b}, ptr {}\n", var_slots[al].0));
+                    }
+                }
+                continue;
+            }
             out.push_str(line);
             out.push('\n');
             let body = line.trim_start();

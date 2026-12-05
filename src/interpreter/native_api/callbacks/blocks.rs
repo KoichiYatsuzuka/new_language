@@ -287,6 +287,78 @@ fn fill_direct_cell(
     true
 }
 
+/// field 130（object_memory_plan.md 3-1 の ⅱ の ⑤）: `for x in <list[クラス]>` の入口で、要素をアリーナへ積まずに回る道。
+///
+/// - `obj_h`: 反復対象（静的な型が `list[クラス]`）
+/// - `out`: 4 個の `i64` の置き場。留め置きの道に入れたら `out[0]` = 要素の塊の番地の並び（`NativeIter::Pinned` の写し）、
+///   `out[1]` = 個数、`out[2]` = 留め置きの欄の値の中の `InstRef` の欄の番地（生成コードが周ごとに要素の塊の番地を書く）、
+///   `out[3]` = 留め置きの欄のハンドル（ループ変数のハンドル）。入れなければ [`ar_iter_begin`] と同じ（`out[0]` / `out[1]`）で
+///   `out[2]` = 0
+/// - `desc` / `cell`: field 78（`inst_block`）と同じ、クラスの記述の表と箇所ごとのセル
+///
+/// 留め置きの道に入れるのは、エラーが積まれておらず、リストの要素が 1 個以上で、全部の要素のクラスが表のとおり（[`instance_block`]）で、
+/// 空いた留め置きの欄があるときだけ。要素は入口で参照の数を 1 つずつ足して写す（ループの中でリストを変えても入口の要素を回る・
+/// VM と同じ）。留め置きの欄の位置は、表にある留め置きの道のイテレータの数（イテレータの表は積み上げで、捨てるときは上から）。
+/// 戻り値はイテレータのハンドル（[`ar_iter_begin`] と同じ）。
+pub(super) extern "C" fn ar_iter_begin_pinned(
+    obj_h: i64,
+    out: *mut i64,
+    desc: *const crate::interpreter::value::DirectClassDesc,
+    cell: *mut u64,
+) -> i64 {
+    // SAFETY: 生成コードは 4 個の `i64` の置き場を渡す
+    let out_all = unsafe { std::slice::from_raw_parts_mut(out, 4) };
+    out_all[2] = 0;
+    out_all[3] = 0;
+    if !desc.is_null() && !cell.is_null() {
+        if let Some(iter_h) = with_state(|s| begin_pinned(&mut s.borrow_mut(), obj_h, out_all, desc, cell)) {
+            return iter_h;
+        }
+    }
+    ar_iter_begin(obj_h, out)
+}
+
+/// [`ar_iter_begin_pinned`] の留め置きの道。入れなければ `None`（何も変えない）。
+fn begin_pinned(
+    st: &mut NativeCallState,
+    obj_h: i64,
+    out: &mut [i64],
+    desc: *const crate::interpreter::value::DirectClassDesc,
+    cell: *mut u64,
+) -> Option<i64> {
+    if st.error.is_some() || obj_h < 3 {
+        return None;
+    }
+    let slot = st.iter_table.iter().filter(|it| matches!(it, NativeIter::Pinned(_))).count();
+    if slot >= crate::interpreter::native_api::PINNED_SLOTS {
+        return None;
+    }
+    let Some(Value::List(l)) = st.arena.get(obj_h as usize) else { return None };
+    // 要素を読む間だけ借りる（書いている途中のリスト〔借用中〕は今までの道へ）
+    let l = l.try_borrow().ok()?;
+    let refs = l.with_slice(|xs| {
+        xs.iter()
+            .map(|v| match v {
+                Value::Instance(rc) if !instance_block(rc, desc, cell).is_null() => Some(rc.clone()),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+    })?;
+    drop(l);
+    let first = refs.first()?;
+    // SAFETY: 欄の値が指す要素は `refs`（表の `NativeIter::Pinned`）が捨てられるまで生かす。生成コードは欄のハンドルを
+    //   ループの外へ出さない（`arena_store.rs` の先頭）
+    let payload = unsafe { st.arena.pin_alias(slot, first) };
+    out[0] = refs.as_ptr() as i64;
+    out[1] = refs.len() as i64;
+    out[2] = payload as i64;
+    out[3] = crate::interpreter::native_api::PINNED_BASE + slot as i64;
+    let idx = st.iter_table.len();
+    // 並びの番地は `Vec` を表へ移しても変わらない（中身の確保は動かない）
+    st.iter_table.push(NativeIter::Pinned(refs));
+    Some(-((idx as i64) + 2))
+}
+
 pub(super) extern "C" fn ar_inst_block(h: i64, desc: *const crate::interpreter::value::DirectClassDesc, cell: *mut u64) -> *mut u64 {
     if h < 3 || cell.is_null() || desc.is_null() {
         return std::ptr::null_mut();

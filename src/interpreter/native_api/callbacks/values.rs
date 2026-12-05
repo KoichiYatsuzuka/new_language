@@ -643,7 +643,7 @@ pub(super) extern "C" fn ar_str_concat(first: i64, parts: *const ArTextPart, n: 
 /// [`ar_str_concat`] の本体: `first`（負なら無し）と `parts` をつないだ文字列。文字列でない値があれば `None`。
 /// `numbers` は数の文字列の置き場（中身は呼ぶたびに捨てる）。
 #[inline(always)]
-fn concat_parts(arena: &[Value], numbers: &mut Vec<u8>, first: i64, parts: &[ArTextPart]) -> Option<SharedText> {
+fn concat_parts(arena: &crate::interpreter::native_api::arena_store::Arena, numbers: &mut Vec<u8>, first: i64, parts: &[ArTextPart]) -> Option<SharedText> {
     let text_at = |h: i64| match arena.get(h as usize) {
         Some(Value::Str(t)) => Some(t),
         _ => None,

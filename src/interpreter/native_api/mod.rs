@@ -6,6 +6,7 @@
 //   TL_FALSE (2) = Bool(false)
 //   TL_STOP_ITER (-1) = iteration exhausted sentinel
 //   h >= 3   = index into the thread-local VALUE_ARENA Vec<Value>
+//   PINNED_BASE <= h < PINNED_BASE + PINNED_SLOTS = a loop variable's pinned slot (`arena_store.rs`)
 //
 // The ArCallbacks struct is passed to each native DLL via `ar_init(cb)`.
 // All heavy operations (attribute access, function calls, binops) route through
@@ -181,6 +182,12 @@ pub(crate) enum NativeIter {
     /// 周ごとに読むので、`iter_next` では進めない（呼ばれたらエラー）。並びは捨てるまで書き換えない（番地が動かない）。
     /// Rust からは読まない（並びを生かしておくために持つだけ）。
     Run(#[allow(dead_code)] Vec<i64>),
+    /// `for x in <list[クラス]>` の入口で取った要素の写し（参照の数を 1 つずつ足した `InstRef`・field 130
+    /// `iter_begin_pinned`・object_memory_plan.md 3-1 の ⅱ の ⑤）。ループ変数に使う留め置きの欄の位置は、表でこれより下にある
+    /// `Pinned` の数（表は積み上げで、上から捨てる）。中身は塊の番地の
+    /// 並び（`InstRef` は `repr(transparent)`）で、生成コードが周ごとに読む。`Run` と同じく `iter_next` では進めず、捨てるまで
+    /// 書き換えない（番地が動かない）。写しが要素を生かすので、留め置きの欄の参照の数を数えない値が要素を指してよい。
+    Pinned(#[allow(dead_code)] Vec<crate::interpreter::value::InstRef>),
     /// インタープリタの反復プロトコル: `make_for_iterator` が作ったジェネレータを `gen_next` で進める
     /// （VM の `GetIter` / `ForIter` と同じ。`set`・`bytes`・`enumerate` / `zip`・ジェネレータ・`__iter__` を持つ
     /// インスタンスなど・native_object_access_plan.md 1-3）。⚠ 以前はこれらが「not iterable in native context」だった。
@@ -190,8 +197,8 @@ pub(crate) enum NativeIter {
 struct NativeCallState {
     /// Raw pointer to the currently executing Interpreter.
     interp_ptr: *mut Interpreter,
-    /// Value arena (see handle encoding above).
-    arena: Vec<Value>,
+    /// Value arena (see handle encoding above) and the pinned loop-variable slots (`arena_store.rs`).
+    arena: Arena,
     /// Iterator table. Iter handles are encoded as -(idx+2) so they are all ≤ -2.
     iter_table: Vec<NativeIter>,
     /// Nesting depth of native calls (0 = not inside any native call).
@@ -354,7 +361,7 @@ impl ErrorSlot {
 
 thread_local! {
     static STATE: RefCell<NativeCallState> = RefCell::new({
-        let mut arena = Vec::with_capacity(INT_CACHE_BASE + 64);
+        let mut arena = Arena::with_capacity(INT_CACHE_BASE + 64);
         arena.push(Value::None);         // index 0
         arena.push(Value::Bool(true));   // index 1
         arena.push(Value::Bool(false));  // index 2
@@ -1135,6 +1142,13 @@ pub struct ArCallbacks {
     /// private / protected のメンバーを持つクラスが定義されたかの印（`value::RESTRICTED_MEMBERS`）の番地。⚠ 関数ではなく
     /// データの番地。生成コードは印が立っていない間、メソッドの文脈の切り替え（field 62 / 63）を呼ばない（呼んでもすぐ戻るだけ）。
     pub restricted_members: *const std::sync::atomic::AtomicBool,
+
+    // ── `for x in <list[クラス]>` を要素を積まずに回る入口（field 130・object_memory_plan.md 3-1 の ⅱ の ⑤） ──
+    /// (反復対象, 4 個の `i64` の置き場 `out`, クラスの記述の表, 箇所ごとのセル) を取る。全部の要素が表のとおりのクラスなら、要素の
+    /// 写し（塊の番地の並び）を `out[0]` / `out[1]`、留め置きの欄の値の中の `InstRef` の欄の番地を `out[2]`、留め置きの欄のハンドルを
+    /// `out[3]` へ書く（`arena_store.rs`）。生成コードは周ごとに要素の塊の番地を `out[2]` の番地へ書き、ループ変数のハンドルを
+    /// `out[3]` にする。入れなければ field 87（`iter_begin`）と同じで `out[2]` = 0。
+    pub iter_begin_pinned: extern "C" fn(i64, *mut i64, *const crate::interpreter::value::DirectClassDesc, *mut u64) -> i64,
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く
@@ -1182,6 +1196,9 @@ pub struct AttrBlockReq {
 // ── Callback implementations ─────────────────────────────────────────────────
 
 
+mod arena_store;
+use arena_store::Arena;
+pub(crate) use arena_store::{is_pinned, PINNED_BASE, PINNED_SLOTS};
 mod callbacks;
 
 #[cfg(test)]

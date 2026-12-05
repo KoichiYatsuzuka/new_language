@@ -433,7 +433,7 @@ fn iter_next_impl(iter_h: i64, rewind: Option<usize>) -> i64 {
             },
             Some(NativeIter::Gen(g)) => Next::Gen(g.clone()),
             // 並び（`ar_iter_begin`）は生成コードが番地から読む。ここで進めると生成コードの添字とずれるので止める
-            Some(NativeIter::Run(_)) => {
+            Some(NativeIter::Run(_) | NativeIter::Pinned(_)) => {
                 st.error.set(format!("NativeError: iter handle {iter_h} is a handle run (iter_begin); read it directly"));
                 return (Step::Done(TL_STOP_ITER), ip);
             }
