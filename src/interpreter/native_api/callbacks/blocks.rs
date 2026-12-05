@@ -336,13 +336,17 @@ fn begin_pinned(
     let Some(Value::List(l)) = st.arena.get(obj_h as usize) else { return None };
     // 要素を読む間だけ借りる（書いている途中のリスト〔借用中〕は今までの道へ）
     let l = l.try_borrow().ok()?;
+    // ⚠ 先に要素の数だけ確保して積む。`Option` へ集める形（`collect::<Option<Vec<_>>>()`）は個数の見込みが 0 で、伸ばし直しの
+    //   確保が入口の費用の過半だった（k1 の 9%・k2 の 16%）
     let refs = l.with_slice(|xs| {
-        xs.iter()
-            .map(|v| match v {
-                Value::Instance(rc) if !instance_block(rc, desc, cell).is_null() => Some(rc.clone()),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()
+        let mut refs = Vec::with_capacity(xs.len());
+        for v in xs {
+            match v {
+                Value::Instance(rc) if !instance_block(rc, desc, cell).is_null() => refs.push(rc.clone()),
+                _ => return None,
+            }
+        }
+        Some(refs)
     })?;
     drop(l);
     let first = refs.first()?;
