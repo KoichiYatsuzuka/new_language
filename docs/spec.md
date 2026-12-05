@@ -58,7 +58,7 @@ Rust / Python との対照表は [language_comparison.md](language_comparison.md
 |---|---|
 | [00_overview.md](grammar/00_overview.md) | 処理の流れ（読み込み → 字句 → 構文と import → 展開 → 型検査と名前の解決 → VM で実行）、どの文を VM とツリーウォークのどちらで実行するか、入口（`--compile`・REPL・デバッガ・VS Code 拡張）ごとの違い、誤りの段階と出方、CLI のオプション、スクリプトに渡す引数（`args`） |
 | [01_lexer.md](grammar/01_lexer.md) | ソースの文字コードと改行、キーワードの一覧（宣言・制御・例外・定義・型・アクセス・import・リテラル・論理）、演算子、数値と文字列のリテラル（エスケープ・`b"..."`・複数行）、インデント（INDENT / DEDENT）、コメント |
-| [02_variables.md](grammar/02_variables.md) | `let` / `mut` / `const` / `static mut`、タプルのアンパック宣言、`freeze`、再宣言の禁止、スコープ（レキシカル・ブロック・見えない名前の誤り）、クロージャのキャプチャ、`copy()` と `__copy__`、可変性と引数の渡し方（どの値をいつ写すか） |
+| [02_variables.md](grammar/02_variables.md) | `let` / `mut` / `const` / `static mut`（いつ写して不変にするか）、組の分解の宣言、`freeze`、再宣言の禁止（外側の名前も覆えない・組み込みの型名）、スコープ（ブロックスコープ・見えない名前の誤り・前方参照・関数から最上位の変数を書き換える）、クロージャの捕まえ方、`copy()` と `__copy__`、値の渡し方のまとめ |
 | [03_expressions.md](grammar/03_expressions.md) | 演算子の優先順位、リテラル、f-string、`%` 書式、リスト・タプル・辞書・セット、算術・比較・論理・ビット演算、型ガード `is`、キャスト `=>`、呼び出し、属性、trait 修飾 `::`、添字とスライス、テンプレートの型引数、式としての `block` / `if` / `for` / `while` / `match` |
 | [04_control_flow.md](grammar/04_control_flow.md) | 条件は `bool`・Python に無い形、`if`（型ガードによる絞り込み・`Result` のガード）、`match`（`case` の値・`is` の型）、`for`（反復できるもの・ループ変数と `for mut`・内包表記）、`while`、`break` / `continue` / `pass`（式を通り抜ける）、`block:`、制御構文を式として使う形（`block_return` / `loop_yield`・置ける場所・値を返さないとき）、誤りの一覧 |
 | [05_functions.md](grammar/05_functions.md) | `fn` と仮引数（`let` / `mut`・引数の渡し方・既定値と名前つき引数・可変長 `...` と `local::args`・呼び出しでの展開 `*xs` / `**d`・Python に無い形）、`gen`（遅延評価・`next` / `close`・後始末）、オーバーロードと見分けられる条件、テンプレート関数、関数の値と関数型の注釈・`__name__` / `__qualname__` / `__doc__`、クロージャと入れ子の関数の再帰、実行時のデコレータ `@`、`__cast__` による自動キャスト、`static fn` / `class_method fn`、再帰の深さ、誤りの一覧 |
@@ -71,8 +71,8 @@ Rust / Python との対照表は [language_comparison.md](language_comparison.md
 | [12_builtins.md](grammar/12_builtins.md) | Arrow の組み込み関数（`print`・`open` とファイルのメソッド・文字列の `repr` と長さ）、型の値（`bytes` など）、Python 互換の組み込み（`format` の書式・組み込みの名前を値として使う）、対応していない組み込み |
 | [13_metafunctions.md](grammar/13_metafunctions.md) | メタ関数（純粋・配置）、`code:` と `Code`、`quote`、スプライス `<! !>`、メタ情報 `^` と射影、型の値、`!装飾子`、展開の順序と使える組み込み、`gensym` / `compile_error`、テンプレートの展開時の具体化、モジュール、誤りの一覧 |
 
-⚠ grammar/ のファイルには、実装の説明（AST の形・実行する関数の名前）も混ざっていて、今の実装と合わないものがあります
-（例: 02 の「インスタンスのメモリ表現」）。言語の規則の部分はそのまま読めます。
+⚠ grammar/ のファイルには、実装の説明（AST の形・実行する関数の名前）も混ざっています。古くなった説明は見つけしだい直していますが、
+言語の規則と食い違うときは、実機の動作と `gate/` のテストを正としてください。
 
 ### docs/ のほかのファイル
 
