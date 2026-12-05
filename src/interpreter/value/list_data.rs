@@ -109,6 +109,13 @@ impl<'a> ElemRef<'a> {
     }
 }
 
+impl std::borrow::Borrow<Value> for ElemRef<'_> {
+    #[inline(always)]
+    fn borrow(&self) -> &Value {
+        self
+    }
+}
+
 impl std::fmt::Debug for ElemRef<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Debug::fmt(&**self, f)
@@ -651,6 +658,16 @@ impl ListData {
     pub fn values(&self) -> Option<&[Value]> {
         match &self.store {
             Store::Val(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    /// 番地の並びなら、その要素（インスタンスの参照の並び・塊の番地の並び）。ほかの並びは `None`。`for` の入口が要素を写さずに
+    /// 読む道（`native_api` の `iter_begin_pinned`・3-1 の ⅲ の ③）が使う。
+    #[inline]
+    pub fn objs(&self) -> Option<&[InstRef]> {
+        match &self.store {
+            Store::Obj(items) => Some(items),
             _ => None,
         }
     }

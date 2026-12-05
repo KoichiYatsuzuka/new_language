@@ -99,7 +99,11 @@ pub(super) extern "C" fn ar_iter_begin(obj_h: i64, out: *mut i64) -> i64 {
         // リストは写しの `Vec` を作らずに要素の参照を足して積む（ほかの型は `iter_from` と同じ写しから）
         Value::List(l) => {
             let l = l.borrow();
-            with_state(|s| l.with_slice(|xs| push_run(&mut s.borrow_mut(), xs.len(), xs.iter(), write_clone)))
+            with_state(|s| match l.values() {
+                Some(xs) => push_run(&mut s.borrow_mut(), xs.len(), xs.iter(), write_clone),
+                // 数・番地の並び: 要素を `ElemRef` で読む（`with_slice` は写しか見せるだけの並びを確保する・3-1 の ⅲ の ③）
+                None => push_run(&mut s.borrow_mut(), l.len(), l.iter(), |e, slot| write_clone(&e, slot)),
+            })
         }
         _ => match snapshot_items(&obj) {
             Some(items) => with_state(|s| {

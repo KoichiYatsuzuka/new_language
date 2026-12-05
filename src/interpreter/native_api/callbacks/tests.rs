@@ -1511,6 +1511,75 @@ fn iter_begin_pinned_walks_the_elements_without_pushing_them() {
     assert!(take_error().is_some_and(|e| e.contains("earlier")));
 }
 
+/// 3-1 の ⅲ の ③: 番地の並び（`list[クラス]`）は、留め置きの入口が並びの参照をそのまま写し（`Value` の並びと同じ結果）、今までの入口
+/// （field 87）も要素を積む。数の並びも今までの入口で数を積む（写しの並びを作らない）。
+#[test]
+fn iter_begin_reads_address_and_numeric_stores() {
+    use crate::ast::ListElemKind;
+    use crate::interpreter::value::{ClassPtr, ClassValue, DirectClassDesc, DirectFieldDesc, InstanceData, RawLayout, direct_field_info};
+    use crate::interpreter::native_api::PINNED_BASE;
+    let own = vec![("x".to_string(), "float".to_string())];
+    let vec1 = Rc::new(ClassValue {
+        field_index: [("x".to_string(), 0usize)].into_iter().collect(),
+        field_count: 1,
+        field_mutability_vec: vec![true],
+        raw_layout: RawLayout::for_class(true, &own, 1).map(Rc::new),
+        ..ClassValue::synthetic("Vec1", ClassPtr::new_user("Vec1"))
+    });
+    let layout = vec1.raw_layout.clone().unwrap();
+    #[repr(C)]
+    struct Table(DirectClassDesc, [DirectFieldDesc; 1]);
+    let table = Table(
+        DirectClassDesc { name: "Vec1".as_ptr(), name_len: 4, n_fields: 1 },
+        [DirectFieldDesc { name: "x".as_ptr(), name_len: 1, info: direct_field_info(layout.fields[0], true) }],
+    );
+    let desc = &table.0 as *const DirectClassDesc;
+    let mut cell = 0u64;
+    let elems: Vec<_> = (0..3)
+        .map(|i| {
+            let mut inst = InstanceData::new_empty(vec1.clone(), 0);
+            assert!(inst.store_field(0, Value::Float(i as f64), true));
+            crate::interpreter::InstRef::new(inst)
+        })
+        .collect();
+    let data = crate::interpreter::ListData::packed(elems.iter().cloned().map(Value::Instance).collect(), ListElemKind::Obj);
+    assert_eq!(data.kind(), ListElemKind::Obj);
+    let lh = push_handle(Value::List(crate::interpreter::ListRef::from_data(data)));
+    // 留め置きの入口: 並びは要素の塊の番地、写しが 1 つずつ生かす
+    let mut out = [7i64; 4];
+    let it = ar_iter_begin_pinned(lh, out.as_mut_ptr(), desc, &mut cell);
+    assert!(it <= -2, "an iterator handle: {it}");
+    assert_eq!((out[1], out[3]), (3, PINNED_BASE));
+    // SAFETY: 並びは `iter_drop` まで動かない
+    let ptrs = unsafe { std::slice::from_raw_parts(out[0] as *const *mut u64, 3) }.to_vec();
+    for (p, e) in ptrs.iter().zip(&elems) {
+        assert_eq!(*p, e.block_ptr());
+        assert_eq!(e.strong_count(), 3, "this test, the list and the snapshot");
+    }
+    ar_iter_drop(it);
+    assert_eq!(elems[0].strong_count(), 2);
+    // 今までの入口: 要素を積む
+    let mut out2 = [7i64; 2];
+    let it2 = ar_iter_begin(lh, out2.as_mut_ptr());
+    assert_eq!(out2[1], 3);
+    // SAFETY: 並びは `iter_drop` まで動かない
+    let hs = unsafe { std::slice::from_raw_parts(out2[0] as *const i64, 3) }.to_vec();
+    for (h, e) in hs.iter().zip(&elems) {
+        assert!(matches!(clone_value_at(*h), Value::Instance(r) if crate::interpreter::InstRef::ptr_eq(&r, e)));
+    }
+    ar_iter_drop(it2);
+    // 数の並びも今までの入口で積む
+    let fl = crate::interpreter::ListData::packed(vec![Value::Float(0.5), Value::Float(1.5)], ListElemKind::F64);
+    let fh = push_handle(Value::List(crate::interpreter::ListRef::from_data(fl)));
+    let mut out3 = [7i64; 2];
+    let it3 = ar_iter_begin(fh, out3.as_mut_ptr());
+    assert_eq!(out3[1], 2);
+    // SAFETY: 同上
+    let hs = unsafe { std::slice::from_raw_parts(out3[0] as *const i64, 2) }.to_vec();
+    assert_eq!(format!("{:?}", hs.iter().map(|h| clone_value_at(*h)).collect::<Vec<_>>()), "[Float(0.5), Float(1.5)]");
+    ar_iter_drop(it3);
+}
+
 /// 正しい UTF-8 は `str` になる（日本語を含む）。
 #[test]
 fn make_str_accepts_valid_utf8() {

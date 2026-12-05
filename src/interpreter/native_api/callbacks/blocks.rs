@@ -338,16 +338,29 @@ fn begin_pinned(
     let l = l.try_borrow().ok()?;
     // ⚠ 先に要素の数だけ確保して積む。`Option` へ集める形（`collect::<Option<Vec<_>>>()`）は個数の見込みが 0 で、伸ばし直しの
     //   確保が入口の費用の過半だった（k1 の 9%・k2 の 16%）
-    let refs = l.with_slice(|xs| {
-        let mut refs = Vec::with_capacity(xs.len());
-        for v in xs {
-            match v {
-                Value::Instance(rc) if !instance_block(rc, desc, cell).is_null() => refs.push(rc.clone()),
-                _ => return None,
+    let refs = match l.objs() {
+        // 番地の並び（`list[クラス]`・3-1 の ⅲ の ③）: 要素はもうインスタンスの参照の並び。表と照らして参照を足すだけ
+        Some(objs) => {
+            let mut refs = Vec::with_capacity(objs.len());
+            for rc in objs {
+                if instance_block(rc, desc, cell).is_null() {
+                    return None;
+                }
+                refs.push(rc.clone());
             }
+            refs
         }
-        Some(refs)
-    })?;
+        None => l.values().and_then(|xs| {
+            let mut refs = Vec::with_capacity(xs.len());
+            for v in xs {
+                match v {
+                    Value::Instance(rc) if !instance_block(rc, desc, cell).is_null() => refs.push(rc.clone()),
+                    _ => return None,
+                }
+            }
+            Some(refs)
+        })?,
+    };
     drop(l);
     let first = refs.first()?;
     // SAFETY: 欄の値が指す要素は `refs`（表の `NativeIter::Pinned`）が捨てられるまで生かす。生成コードは欄のハンドルを
