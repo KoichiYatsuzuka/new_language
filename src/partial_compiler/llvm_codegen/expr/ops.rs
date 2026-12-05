@@ -83,11 +83,10 @@ impl<'a> GenCtx<'a> {
                 Some((_, a)) if self.value_ty(a) == Some(crate::type_check::InferredType::Str) => a,
                 _ => leaf,
             };
-            let read = |s: &mut Self| s.gen_ref_slot_read(target, crate::interpreter::value::SlotKind::Str);
             let slot = match (inert_after(), for_len) {
                 (false, _) => None,
-                (true, false) => read(self).map(|(a, h)| (a, h, None)),
-                (true, true) => self.with_slot_miss_save(read),
+                (true, false) => self.gen_ref_slot_read(target, crate::interpreter::value::SlotKind::Str).map(|(a, h)| (a, h, None)),
+                (true, true) => self.gen_ref_slot_read_saving(target, crate::interpreter::value::SlotKind::Str),
             };
             if let Some((a, h, miss)) = slot {
                 let isnull = self.fresh_reg();

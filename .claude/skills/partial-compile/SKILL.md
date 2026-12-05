@@ -790,7 +790,9 @@ and comprehensions still read the field.
 A `str` slot that misses (null block / init bit unset) is read with `CB_GET_ATTR_IC` as before; for `len` the read is preceded
 by `CB_ARENA_SAVE` (`GenCtx::slot_miss_save` → `SlotMiss`, a phi that is 0 on the hit path), and after `CB_LEN` of the read
 value the miss path compacts back to it and un-counts the read's push sites, so a `$len` variant stays non-pushing. Slot parts
-are counted from the last to the first (each compaction drops only its own and later reads). Checked with an exe forcing every
+are counted from the last to the first (each compaction drops only its own and later reads). The same pair is exposed as
+`gen_ref_slot_read_saving` / `rewind_slot_miss` (`expr/fields.rs`) and also used by `x.f.append(v)` (3-1 ⅴ ⑥): otherwise the
+miss read made an append-only method a pushing function and every caller loop compacted once per element. Checked with an exe forcing every
 slot read and every `$len` guard down the miss path (`gate/ffi/len_concat_native.ar` unchanged).
 
 ### Short-circuit Operators

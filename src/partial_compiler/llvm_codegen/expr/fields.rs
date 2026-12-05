@@ -110,6 +110,38 @@ impl<'a> GenCtx<'a> {
         Some(self.emit_ref_slot_addr(&class, &h, attr, idx, offset))
     }
 
+    /// [`Self::gen_ref_slot_read`] の、欄が空だったら読む前に保存点を取る版（object_memory_plan.md 3-1 の ⅴ の ⑤・⑥）。欄の値（ハンドル）を
+    /// すぐに使い終える呼ぶ側が使う: 使い終えたら [`Self::rewind_slot_miss`] で保存点まで巻き戻し、読みで数えた積む箇所を数えなかった
+    /// ことにする（関数が値を積む関数にならず、呼ぶループが周ごとに巻き戻さない）。戻り値の 3 つ目は欄を読んだときの [`SlotMiss`]。
+    pub(in crate::partial_compiler::llvm_codegen) fn gen_ref_slot_read_saving(
+        &mut self,
+        e: &Expr,
+        kind: crate::interpreter::value::SlotKind,
+    ) -> Option<(String, String, Option<SlotMiss>)> {
+        let before = std::mem::replace(&mut self.slot_miss_save, Some(None));
+        let r = self.gen_ref_slot_read(e, kind);
+        let miss = std::mem::replace(&mut self.slot_miss_save, before).flatten();
+        r.map(|(a, h)| (a, h, miss))
+    }
+
+    /// [`Self::gen_ref_slot_read_saving`] で読んだ欄の値を使い終えた所: 欄が空だった（番地 `addr` が空の）道だけ、読む前の保存点まで
+    /// 巻き戻す。⚠ 保存点の後に積んだ値は全部捨てるので、呼ぶ側はその後に積んだ値を使わないこと。
+    pub(in crate::partial_compiler::llvm_codegen) fn rewind_slot_miss(&mut self, addr: &str, miss: Option<SlotMiss>) {
+        let Some(m) = miss else { return };
+        if self.terminated {
+            return;
+        }
+        let (b_miss, b_done) = (self.fresh_blk(), self.fresh_blk());
+        let isnull = self.fresh_reg();
+        self.ec(&format!("{isnull} = icmp eq ptr {addr}, null"));
+        self.br_cond(&isnull, &b_miss, &b_done);
+        self.start_block(&b_miss);
+        self.call_cb(CB_ARENA_COMPACT, &["i64 0".to_string(), format!("i64 {}", m.save)]);
+        self.br(&b_done);
+        self.start_block(&b_done);
+        self.push_sites -= m.pushes;
+    }
+
     /// 読んでも利用者のコードを動かさない文字列の連結の葉か（[`Self::gen_concat`] が、`str` の欄を番地で渡してよいかを決める・3-1 の ⅴ の ①）:
     /// リテラル・名前・型の決まった受け手（`self` と型注釈の付いた仮引数）の宣言したフィールド、それらの組み込みの `str(..)` /
     /// `format(..)`（値の型が `int` / `float` / `str`）。

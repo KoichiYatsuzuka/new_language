@@ -584,7 +584,8 @@ impl<'a> GenCtx<'a> {
         if !matches!(self.value_ty(object), Some(crate::type_check::InferredType::ListOf(_))) {
             return None;
         }
-        let (a, lh) = self.gen_ref_slot_read(object, crate::interpreter::value::SlotKind::List)?;
+        // 欄が空だった道で読んだリストのハンドルは、追加した後で巻き戻す（3-1 の ⅴ の ⑥）
+        let (a, lh, miss) = self.gen_ref_slot_read_saving(object, crate::interpreter::value::SlotKind::List)?;
         match vt {
             Ty::Int => {
                 self.call_cb(CB_LIST_PUSH_NUM_AT, &[format!("ptr {a}"), format!("i64 {lh}"), format!("i64 {v}"), "i32 0".to_string()]);
@@ -601,6 +602,7 @@ impl<'a> GenCtx<'a> {
                 self.call_cb(CB_LIST_PUSH_AT, &[format!("ptr {a}"), format!("i64 {lh}"), format!("i64 {h}"), format!("i32 {fresh}")]);
             }
         }
+        self.rewind_slot_miss(&a, miss);
         Some("0".to_string()) // `None`
     }
 

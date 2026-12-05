@@ -23,7 +23,7 @@ impl<'a> GenCtx<'a> {
                     return self.gen_concat_len(a);
                 }
             }
-            if let Some((addr, h, miss)) = self.with_slot_miss_save(|s| s.gen_ref_slot_read(a, crate::interpreter::value::SlotKind::Str)) {
+            if let Some((addr, h, miss)) = self.gen_ref_slot_read_saving(a, crate::interpreter::value::SlotKind::Str) {
                 let isnull = self.fresh_reg();
                 self.ec(&format!("{isnull} = icmp eq ptr {addr}, null"));
                 return self.emit_slot_text_len(&PartLen::Slot { addr, isnull, handle: h, miss });
@@ -35,18 +35,6 @@ impl<'a> GenCtx<'a> {
         let (v, vt) = self.gen_expr(a);
         let h = self.to_handle(&v, vt);
         self.call_cb(CB_LEN, &[format!("i64 {h}")])
-    }
-
-    /// `f` の間に読む `str` の欄（[`Self::emit_ref_slot_addr`]）が空だったら、読む前に保存点を取らせる。`f` が欄を読んだなら、
-    /// その保存点と読みで数えた積む箇所（[`SlotMiss`]）を結果に添える。
-    pub(super) fn with_slot_miss_save(
-        &mut self,
-        f: impl FnOnce(&mut Self) -> Option<(String, String)>,
-    ) -> Option<(String, String, Option<SlotMiss>)> {
-        let before = std::mem::replace(&mut self.slot_miss_save, Some(None));
-        let r = f(self);
-        let miss = std::mem::replace(&mut self.slot_miss_save, before).flatten();
-        r.map(|(a, h)| (a, h, miss))
     }
 
     /// 連結の連なり `e` の文字数（[`Self::gen_len_of`]）。部分が全部、文字数を数えられるもの（[`PartLen`] の `Other` 以外）なら

@@ -3136,3 +3136,41 @@ fn floats(let t: Tag) -> int:
     assert!(!ir.contains("$len_tl("), "{ir}");
     assert!(exports.iter().all(|e| !e.name.contains('$')), "exports: {:?}", exports.iter().map(|e| &e.name).collect::<Vec<_>>());
 }
+
+/// `x.f.append(v)` の欄が空だった道で読んだリストは、追加した後で巻き戻す（object_memory_plan.md 3-1 の ⅴ の ⑥）: 追加するだけのメソッドは
+/// 値を積む関数にならず、呼ぶループは周ごとに巻き戻さない（以前は欄が空の道の読みを積む箇所に数え、k3 の `record_all` が 1 要素ごとに
+/// `CB_ARENA_COMPACT` を呼んでいた）。
+#[test]
+fn slot_appends_rewind_their_miss_reads() {
+    let src = "\
+class R:
+    mut name: str
+    mut xs: list[float]
+
+    fn rec(mut self, let v: float) -> None:
+        self.xs.append(v)
+
+fn rec_all(mut rs: list[R]) -> None:
+    for r in rs:
+        r.rec(1.5)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = ir.find(&format!("define internal i64 @{f}(")).unwrap_or_else(|| panic!("{f} is defined:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let uses = |body: &str, n: usize| {
+        body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
+    };
+    // 欄が空の道: 読む前の保存点と、追加した後の巻き戻し
+    let rec = body_of("R__rec_pre");
+    assert_eq!((uses(&rec, super::CB_ARENA_SAVE), uses(&rec, super::CB_ARENA_COMPACT)), (1, 1), "{rec}");
+    // ループは周の保存点を取らない（`rec` は積まない関数。保存点はガードが外れた道の 1 つだけ）
+    let all = body_of("rec_all_impl");
+    assert_eq!(uses(&all, super::CB_ARENA_SAVE), 1, "{all}");
+    assert!(!all.contains(&format!("i32 0, i32 {}\n", super::CB_COMPACT_MANY)), "{all}");
+}
