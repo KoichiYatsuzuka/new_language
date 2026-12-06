@@ -23,3 +23,6 @@ except ValueError as e:
 check_eq(errs, ["too big"], "an error in a method returning by address")
 check_eq(m.local_recv(3), 4.0 + 2.0, "a guarded receiver keeps the handle path")
 check_eq([v.x, v.y], [1.0, 2.0], "the receiver is not changed")
+
+# n = 3: s.x = 1 + i → 1 + 2 + 3、r.x = q.x（周ごとに +1）→ 1 + 2 + 3、q.x = 3
+check_eq(m.passes(v, 3), 6.0 + 6.0 + 300.0, "method arguments passed by address")

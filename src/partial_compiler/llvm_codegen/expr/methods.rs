@@ -17,7 +17,7 @@ impl<'a> GenCtx<'a> {
 
     /// モジュール内のメソッドを `_impl`（ハンドル ABI）で直接呼ぶ（値渡しの複製・1-5、呼ばれる側の文脈・1-9 込み）。
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn emit_direct_method_call(
+    pub(in crate::partial_compiler::llvm_codegen) fn emit_direct_method_call(
         &mut self,
         sym: &str,
         cls: &str,
@@ -52,7 +52,9 @@ impl<'a> GenCtx<'a> {
         // self_h is prepended to the explicit operands (already in the callee's internal ABI).
         let outer = self.take_call_save();
         let orig_oh = oh;
-        let (oh, explicit) = self.method_call_operands(sym, object, oh, ot, args, arg_exprs);
+        // 番地で受け取る仮引数へ渡す番地（3-10 の ⅻ・引数の位置ごと）
+        let arg_blocks = self.method_arg_blocks.take().unwrap_or_default();
+        let (oh, explicit) = self.method_call_operands(sym, object, oh, ot, args, arg_exprs, &arg_blocks);
         let save = self.finish_call_save(outer);
         let all_params = std::iter::once(format!("i64 {oh}"))
             .chain(explicit).collect::<Vec<_>>().join(", ");
@@ -92,11 +94,13 @@ impl<'a> GenCtx<'a> {
                 }
             }
         });
-        let pre = (self_block.is_some() || children.is_some()).then(|| PreArgs {
+        let has_blocks = arg_blocks.iter().any(Option::is_some);
+        let pre = (self_block.is_some() || children.is_some() || has_blocks).then(|| PreArgs {
             self_block,
             children: children.unwrap_or_default(),
             children_from_self,
-            param_blocks: Vec::new(),
+            // 仮引数の位置ごと（`self` が 0）
+            param_blocks: std::iter::once(None).chain(arg_blocks).collect(),
         });
         let ctx = self.enter_callee_ctx(cls, &oh);
         let out = self.call_impl(sym, &all_params, ret, save, pre);

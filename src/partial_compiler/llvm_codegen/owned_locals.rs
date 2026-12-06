@@ -84,12 +84,22 @@ struct Scan {
     /// この形では外さない（番地で持たないなら安全網がハンドルにする）
     var_stores: Vec<(String, String, String)>,
     args: Vec<(String, String, usize)>,
+    /// メソッドの呼び出し `x.m(.., w, ..)`（位置引数だけ）の素の名前の引数 → (名前, 受け手の名前, メソッド, 位置)。番地で受け取る仮引数への
+    /// 引数なら外さない（3-10 の ⅻ）
+    margs: Vec<(String, String, String, usize)>,
     bad: HashSet<String>,
 }
 
 impl Scan {
     fn declare(&mut self, name: &str) {
         *self.decls.entry(name.to_string()).or_default() += 1;
+    }
+
+    /// 受け手の名前 `recv` のメソッド `m` の呼び出しの引数の数（全部の呼び出しで同じときだけ）。
+    fn calls_nargs(&self, recv: &str, m: &str) -> Option<usize> {
+        let mut ns = self.calls.iter().filter(|(n, mm, _, _)| n == recv && mm == m).map(|(_, _, k, _)| *k);
+        let first = ns.next()?;
+        ns.all(|k| k == first).then_some(first)
     }
 }
 
@@ -232,8 +242,11 @@ fn scan_expr(expr: &Expr, nested: bool, s: &mut Scan) {
             let (n, m) = child_of_name(func).unwrap_or_default();
             let leaves = args.iter().all(|a| numeric_shape(a.expr()));
             s.calls.push((n.to_string(), m.to_string(), args.len(), leaves));
-            for a in args {
-                scan_expr(a.expr(), nested, s);
+            for (i, a) in args.iter().enumerate() {
+                match ident_name(a.expr()) {
+                    Some(w) => s.margs.push((w.to_string(), n.to_string(), m.to_string(), i)),
+                    None => scan_expr(a.expr(), nested, s),
+                }
             }
             return;
         }
@@ -344,6 +357,10 @@ impl<'a> GenCtx<'a> {
                     && !s.decls.contains_key(callee)
                     && self.addr_params.get(callee).and_then(|v| v.get(*i)).is_some_and(|c| c.as_deref() == Some(class.as_str()))
             });
+            // メソッドの引数は、受け手のクラスが確かな呼び出しの、同じクラスを番地で受け取る仮引数（同じ種類）へ渡すときだけ（3-10 の ⅻ）
+            let margs_ok = s.margs.iter().filter(|(w, _, _, _)| w == name).all(|(_, recv, m, i)| {
+                self.method_arg_class(recv, m, *i, params, &s).is_some_and(|(c, mutable)| c == *class && mutable != *is_let)
+            });
             // `p.m(..)` は、受け手を番地のまま `_blk` へ渡せるメソッドだけ（3-10 の ⅷ）
             let calls_ok = s
                 .calls
@@ -359,7 +376,7 @@ impl<'a> GenCtx<'a> {
             let var_ok = s.var_stores.iter().filter(|(n, _, _)| n == name).all(|(_, c, _)| self.var_store_ok(class, c, !*is_let))
                 // `let` の値を格納の右辺に使うなら外す: VM の写しは凍った印も写すが、番地で持つ `let` は凍らせていない（3-10 の ⅺ）
                 && (!*is_let || !s.var_stores.iter().any(|(_, _, q)| q == name));
-            if fields_ok && args_ok && calls_ok && stores_ok && var_ok {
+            if fields_ok && args_ok && calls_ok && stores_ok && var_ok && margs_ok {
                 out.insert(name.clone(), (*key, *is_let));
                 let mut cs: Vec<String> = Vec::new();
                 for (_, c, _) in s.uses.iter().filter(|(n, _, sub)| n == name && sub.is_some()) {
@@ -373,6 +390,23 @@ impl<'a> GenCtx<'a> {
             }
         }
         (out, children)
+    }
+
+    /// メソッドの呼び出し `recv.m(.., 引数 i, ..)` の引数 `i` を番地で受け取る仮引数の (クラス, `mut` か)（3-10 の ⅻ）。受け手のクラスが確かな
+    /// （`self`・本体で束縛し直さない注釈の仮引数）呼び出しで、`m` がハンドルを返し（数を返すメソッドは `_fast` などの別の道）、その位置の
+    /// 仮引数を番地で受け取るときだけ。
+    fn method_arg_class(&self, recv: &str, m: &str, i: usize, params: &[Param], s: &Scan) -> Option<(String, bool)> {
+        let rc = match recv {
+            "self" => self.current_class.clone()?,
+            r if s.decls.get(r) == Some(&1) => params.iter().find(|p| p.name == r)?.type_ann.clone()?,
+            _ => return None,
+        };
+        let sym = super::method_symbol(&rc, m);
+        if self.fn_sigs.get(&sym).map(|sig| sig.ret) != Some(Ty::Handle) || !self.direct_callee(&sym, s.calls_nargs(recv, m)?, true) {
+            return None;
+        }
+        let c = self.addr_params.get(&sym)?.get(i + 1)?.clone()?;
+        Some((c, self.mut_addr_params.contains(&(sym, i + 1))))
     }
 
     /// (名前, 子の欄) の子の番地の置き場（無ければ作る・入口で空）。
@@ -568,6 +602,8 @@ impl<'a> GenCtx<'a> {
         !s.decls.contains_key(name)
             && !s.bad.contains(name)
             && !s.args.iter().any(|(n, _, _)| n == name)
+            // メソッドの引数に使う仮引数は今までどおり（受け手のクラスを決めるのに仮引数の並びが要る）
+            && !s.margs.iter().any(|(w, _, _, _)| w == name)
             && s.uses.iter().filter(|(n, _, _)| n == name).all(|(_, attr, sub)| match sub {
                 None => self.num_field_readable(class, attr),
                 Some(f) => self.child_field_class(class, attr).is_some_and(|cc| self.num_field_readable(&cc, f)),
@@ -772,17 +808,29 @@ impl<'a> GenCtx<'a> {
         name: &str,
         args: &[CallArg],
     ) -> (Vec<(String, Ty)>, Vec<Option<String>>, Vec<String>) {
+        self.gen_addr_call_args(name, args, 0)
+    }
+
+    /// [`Self::gen_module_fn_args`] の本体。`offset` は引数の位置から仮引数の位置へのずれ（メソッドは `self` の分の 1・3-10 の ⅻ）。
+    /// 返す番地の並びは引数の位置ごと。
+    #[allow(clippy::type_complexity)]
+    pub(super) fn gen_addr_call_args(
+        &mut self,
+        name: &str,
+        args: &[CallArg],
+        offset: usize,
+    ) -> (Vec<(String, Ty)>, Vec<Option<String>>, Vec<String>) {
         let classes = match (self.typed_mode || self.blk_mode, self.addr_params.get(name)) {
             (false, Some(v)) => v.clone(),
             _ => Vec::new(),
         };
         let (mut vals, mut blocks, mut temps) = (Vec::new(), Vec::new(), Vec::new());
         for (i, a) in args.iter().enumerate() {
-            let class = classes.get(i).cloned().flatten();
+            let class = classes.get(i + offset).cloned().flatten();
             let e = a.expr();
             if let (Some(c), Some(al)) = (&class, self.addr_local_of(e)) {
                 // `let` の変数は `let` の仮引数へ、`mut` の変数は `mut` の仮引数へ（共有・3-10 の ⅶ）
-                let same_kind = al.is_let != self.mut_addr_params.contains(&(name.to_string(), i));
+                let same_kind = al.is_let != self.mut_addr_params.contains(&(name.to_string(), i + offset));
                 if same_kind && &al.class == c && matches!(a, CallArg::Positional(_)) {
                     let (p, h) = self.load_addr_local(&al);
                     vals.push((h, Ty::Handle));

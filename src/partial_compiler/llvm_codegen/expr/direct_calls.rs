@@ -70,6 +70,7 @@ impl<'a> GenCtx<'a> {
         ot: Ty,
         args: &[CallArg],
         arg_exprs: &[(String, Ty)],
+        arg_blocks: &[Option<String>],
     ) -> (String, Vec<String>) {
         // `sym` はモジュール内の関数（`is_module_fn`）なので `fn_sigs` に必ずある。
         let muts = self.fn_sigs[sym].param_mutabilities.clone();
@@ -79,6 +80,11 @@ impl<'a> GenCtx<'a> {
         let recv = self.copy_for_let(oh, ot, object, callee_mut(0), true, sym, false);
         let mut out = Vec::new();
         for (i, ((v, vt), a)) in arg_exprs.iter().zip(args).enumerate() {
+            // 番地で渡す引数は写さない（`let` の変数・作りたての値。ハンドルは速い道なら 0・3-10 の ⅻ）
+            if arg_blocks.get(i).is_some_and(Option::is_some) {
+                out.push(format!("i64 {v}"));
+                continue;
+            }
             let pty = tys.get(i + 1).copied().unwrap_or(Ty::Handle);
             // 受け手とほかの引数のどれとも重ならない引数（同じ変数の別のフィールド）か（4-6）
             let others: Vec<&Expr> = std::iter::once(object)

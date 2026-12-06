@@ -938,3 +938,34 @@ fn local(let k: float) -> float:
         assert!(bad.is_empty(), "{f}: slots still hold an address at ret: {bad:?}");
     }
 }
+
+/// メソッドの引数を番地で渡す（object_memory_plan.md 3-10 の ⅻ の残り）: 受け手のクラスが確かな呼び出しで、番地で受け取る仮引数へ渡す
+/// `let` のローカルは置き場の番地を `_pre` へ渡す（写さない）。
+#[test]
+fn method_arguments_pass_blocks() {
+    const SRC: &str = "\
+class V:
+    mut x: float
+
+    fn add(let self, let o: V) -> V:
+        return V(self.x + o.x)
+
+fn run(let v: V, let k: float) -> float:
+    let w = V(k)
+    let s = v.add(w)
+    return s.x
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    let r = fns.iter().find(|(s, _)| s.starts_with("run_") && !s.ends_with("_tl")).map(|(s, _)| s.clone()).expect("run");
+    let b = body(&r);
+    let call = b.iter().find(|l| l.contains("@V__add_own(")).unwrap_or_else(|| panic!("add is called by address: {b:?}"));
+    assert!(!call.ends_with("ptr null)"), "w's block is passed: {call}");
+    // 呼ぶ前に `w` をハンドルにしない（後の `OBJ_TO_HANDLE` は `s.x` の読み出しの外れた道）
+    let at = b.iter().position(|l| l.contains("@V__add_own(")).expect("the call");
+    assert_eq!(calls(&b[..at], super::CB_OBJ_TO_HANDLE), 0, "w is not turned into a handle before the call: {b:?}");
+    let bad = slots_live_at_ret(&b);
+    assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
+}

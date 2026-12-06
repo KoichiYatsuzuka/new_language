@@ -955,8 +955,12 @@ sites share one test, `owned_call_of` (construction, owned free function, or `x.
 annotated parameter — a guarded receiver's by-name fallback may return a shared value). A marked unguarded method call sets
 `own_call = Some(sym)`; `call_impl` then calls `@sym_own` with the `_pre` / `_impl` arguments (plus nulls for the `_pre`-only address
 parameters when it would call `_impl`; `%_pbN` exist only on `mut self` methods) and returns the result in the construction shape
-(`call_own_with`). The scan records `let p = x.m(..)` in `Scan::method_ctors`. Not yet: passing addresses to a method's address
-parameters, and `p.c = x.m(..)` stores. Measured (7730U): `let w = v.scaled(float(i))` 68 → 45 ns.
+(`call_own_with`). The scan records `let p = x.m(..)` in `Scan::method_ctors`. Method arguments: for an unguarded direct call of a
+handle-returning method with address parameters, `gen_call` first tries `gen_addr_method_call`, which evaluates the arguments like a free
+function call (`gen_addr_call_args(sym, args, 1)` — parameter index = argument index + 1) and hands `method_arg_blocks` to
+`emit_direct_method_call_typed` (no copy for those operands; `PreArgs::param_blocks` is per parameter, `self` first). The scan records
+such arguments in `Scan::margs` (`method_arg_class`). Not yet: `p.c = x.m(..)` stores. Measured (7730U): `let w = v.scaled(float(i))`
+68 → 45 ns; `let s = v.add(w)` on top 110 → 88 ns.
 
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:

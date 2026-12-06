@@ -22,6 +22,11 @@ class V:
         let d = self.scaled(k)
         return d.x + d.y
 
+    # `mut` の仮引数（呼ぶ側と共有する）
+    fn absorb(let self, mut o: V) -> V:
+        o.x += self.x
+        return V(o.x, o.y)
+
     # 作る前に抜ける誤り
     fn checked(let self, let k: int) -> V:
         if k > 2:
@@ -75,3 +80,16 @@ fn local_recv(let n: int) -> float:
     let a = V(1.0, 2.0)
     let c = a.add(V(float(n), 0.0))
     return c.x + c.y
+
+# メソッドの引数を番地で渡す（3-10 の ⅻ の残り）: `let` のローカルを `let` の仮引数へ・`mut` のローカルを `mut` の仮引数へ（共有）
+fn passes(let v: V, let n: int) -> float:
+    mut q = V(0.0, 5.0)
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        let w = v.scaled(float(i))
+        let s = v.add(w)
+        let r = v.absorb(q)
+        acc += s.x + r.x
+        i += 1
+    return acc + q.x * 100.0

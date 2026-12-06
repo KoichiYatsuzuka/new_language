@@ -94,6 +94,7 @@ impl<'a> GenCtx<'a> {
             owned_ret_fns:         HashMap::new(),
             own_ret:               None,
             own_call:              None,
+            method_arg_blocks:     None,
             copy_hook_classes:     HashSet::new(),
             known_num:             HashMap::new(),
             declared_log:          Vec::new(),

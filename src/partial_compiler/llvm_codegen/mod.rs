@@ -1246,6 +1246,9 @@ struct GenCtx<'a> {
     /// 次の直接呼び出し `call_impl` がこのシンボルなら `@{sym}_own` を呼び、結果を生成と同じ形（`owned_built`）で返す（印を付けたメソッドの
     /// 呼び出し・3-10 の ⅻ）。
     own_call: Option<String>,
+    /// 次の `emit_direct_method_call_typed` が番地で受け取る仮引数へ渡す番地（引数の位置ごと・3-10 の ⅻ・`gen_addr_method_call`）。渡す引数は
+    /// 写さない（`let` の変数・作りたての値）。
+    method_arg_blocks: Option<Vec<Option<String>>>,
     /// `__copy__` を持つこのモジュールのクラス（3-1 の ⅳ の ②: その値は束縛で `__copy__` を呼びうるので、番地の欄へ移さない）。
     copy_hook_classes: HashSet<String>,
     /// 数と言える出どころのハンドルのレジスタ → 型区分（speed_plan.md 2-10・`num.rs`）。

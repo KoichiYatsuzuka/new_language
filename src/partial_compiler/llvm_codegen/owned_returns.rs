@@ -98,6 +98,45 @@ impl<'a> GenCtx<'a> {
         }
         self.owned_ret_fns.get(&sym).map(|rc| (rc.clone(), key))
     }
+
+    /// `x.m(..)`（位置引数だけ・受け手のクラスが確かな直接呼び出し）で `m` が番地で受け取る仮引数を持つなら、引数を自由関数と同じく
+    /// 評価して（[`GenCtx::gen_addr_call_args`]・番地で持つローカル・作りたての値の番地を集める）`_pre` へ番地を渡す（3-10 の ⅻ）。結果は
+    /// ハンドル（印を付けた呼び出しで `m` が持っている番地で返すなら生成の形）。当てはまらなければ何も出さずに `None`。
+    pub(in crate::partial_compiler::llvm_codegen) fn gen_addr_method_call(&mut self, func: &Expr, args: &[crate::ast::CallArg]) -> Option<String> {
+        if self.typed_mode || self.blk_mode || self.terminated {
+            return None;
+        }
+        let Expr::Attr { object, attr, .. } = func else { return None };
+        if !args.iter().all(|a| matches!(a, crate::ast::CallArg::Positional(_))) {
+            return None;
+        }
+        let r = self.receiver_class(object).filter(|r| !r.guarded)?;
+        let sym = super::method_symbol(&r.class, attr);
+        if !self.direct_callee(&sym, args.len(), true) || self.fn_sigs[&sym].ret != Ty::Handle {
+            return None;
+        }
+        if !self.addr_params.get(&sym).is_some_and(|v| v.iter().skip(1).any(Option::is_some)) {
+            return None;
+        }
+        let own = self.owned_build_for.remove(&(func as *const Expr as usize)) && self.owned_ret_fns.contains_key(&sym);
+        let passed = self.passed_mut_locals(args);
+        // 引数 → 受け手（`gen_call` と同じ順）
+        let (vals, blocks, temps) = self.gen_addr_call_args(&sym, args, 1);
+        let (ov, ot) = self.gen_expr(object);
+        let oh = self.to_handle(&ov, ot);
+        if own {
+            self.own_call = Some(sym.clone());
+        }
+        self.method_arg_blocks = Some(blocks);
+        let out = self.emit_direct_method_call(&sym, &r.class, object, &oh, ot, args, &vals, None);
+        self.method_arg_blocks = None;
+        self.own_call = None;
+        for t in temps {
+            self.release_temp_owned(&t);
+        }
+        self.forget_passed_children(&passed);
+        Some(out)
+    }
 }
 
 /// 候補（関数の名前 → (クラス, `return` が呼ぶ名前)・[`GenCtx::owned_ret_shape`]）から、`return` の呼ぶ先がクラスそのものでも同じクラスの

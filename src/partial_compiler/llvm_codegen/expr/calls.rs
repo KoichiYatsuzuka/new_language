@@ -722,6 +722,10 @@ impl<'a> GenCtx<'a> {
                 return self.to_handle(&v, t);
             }
         }
+        // 番地で受け取る仮引数を持つメソッドの、受け手のクラスが確かな直接呼び出し（3-10 の ⅻ）: 引数の評価から（下の道と同じ順）
+        if let Some(r) = self.gen_addr_method_call(func, args) {
+            return r;
+        }
         // 番地の欄へ移す子の生成・`list[C]` へ入れる生成はアリーナに積まずに作る（object_memory_plan.md 3-10 の ⅰ・ⅴ）
         let append_mark = self.mark_owned_append(func, args, site);
         let marks = self.mark_owned_children(func, args);
