@@ -1182,6 +1182,11 @@ pub struct ArCallbacks {
     pub iter_begin_pinned_at: extern "C" fn(*const u8, i64, *mut i64, *const crate::interpreter::value::DirectClassDesc, *mut u64) -> i64,
     /// (欄の番地か空, 空のときの `list` のハンドル, 置き場)。field 87 の欄の番地の版。
     pub iter_begin_at: extern "C" fn(*const u8, i64, *mut i64) -> i64,
+
+    // ── 作りたての値を欄へ移す（field 140・object_memory_plan.md 3-7） ──
+    /// (field 83 で作ったインスタンスのハンドル, (値のハンドル, フィールドの番号) の並び, 数)。全部を写さずに空の欄へ移せれば移して 1、
+    /// 1 つでも移せなければ何もせずに 0（生成コードは field 133 へ回る）。先に積まれた誤りがあれば何もせずに 1。
+    pub move_slots: extern "C" fn(i64, *const [i64; 2], i32) -> i32,
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

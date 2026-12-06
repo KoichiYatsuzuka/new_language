@@ -23,6 +23,11 @@ class Hooked:
 class Box:
     mut h: Hooked
 
+class G:
+    mut name: str
+    mut vs: list[V]
+    mut n: int
+
 # 手放す: ループの本体で宣言した変数を、生成の引数で最後に読む
 fn spawn(let n: int) -> list[H]:
     mut out: list[H] = []
@@ -80,4 +85,30 @@ fn hooked(let k: int) -> list[Box]:
     mut out: list[Box] = []
     mut c = Hooked(V(float(k)), 0)
     out.append(Box(c))
+    return out
+
+# 欄へ移す（3-7 の ②）: 連結の結果と最後に読む `mut` の変数を、写さずに文字列・`list` の欄へ（`spawn` も同じ形）
+fn moved_pair(let k: int) -> list[H]:
+    mut out: list[H] = []
+    for i in range(k):
+        mut tr: list[float] = [float(i), 0.5]
+        out.append(H("p" + str(i), tr, V(float(i)), i))
+    return out
+
+# 欄へ移さない: 関数が返した、ほかの持ち主がいる `list`（入った値は後で元を変えても変わらない）
+fn shared_return(mut keep: list[list[float]]) -> list[float]:
+    return keep[0]
+
+fn shared_arg() -> list[H]:
+    mut keep: list[list[float]] = [[1.0]]
+    let h = H("s" + str(1), shared_return(keep), V(0.0), 0)
+    keep[0].append(2.0)
+    return [h, H("k", keep[0], V(0.0), 1)]
+
+# 欄へ移さない: インスタンスを持つ `list`（合成した `__init__` の規則で格納する。値は同じ）
+fn instance_list(let k: int) -> list[G]:
+    mut out: list[G] = []
+    for i in range(k):
+        mut vs: list[V] = [V(float(i))]
+        out.append(G("g" + str(i), vs, i))
     return out

@@ -1221,6 +1221,16 @@ impl InstanceData {
         }
         self.put_slot(idx, val, mutable)
     }
+
+    /// 欄を持つクラスのまだ空のフィールド `idx` が、文字列の欄で `val` が文字列か、`list` の欄で `val` が `list` か（入れずに見る・
+    /// object_memory_plan.md 3-7 の `ar_move_slots`。[`Self::fill_empty_field`] が必ず入れる組だけ）。
+    pub(crate) fn empty_str_or_list_slot_accepts(&self, idx: usize, val: &Value) -> bool {
+        idx < self.slots()
+            && !self.has_raw_layout()
+            && !self.slot_initialized(idx)
+            && self.flags() & INST_IMMUTABLE == 0
+            && matches!((self.slot_desc(idx).kind, val), (SlotKind::Str, Value::Str(_)) | (SlotKind::List, Value::List(_)))
+    }
 }
 
 

@@ -3494,3 +3494,49 @@ fn outside(let n: int) -> list[H]:
         assert!(m.len() == 2 && m.iter().all(|x| x & 4 == 0), "{f}: {m:?}\n{}", body(f));
     }
 }
+
+/// object_memory_plan.md 3-7 の ②: 欄を持つクラスの生成で、文字列・`list` の欄への作りたての値（連結の結果・最後に読む `mut` の
+/// 変数）は、ほかの引数がどれも番地へ書けるなら `CB_MOVE_SLOTS` が欄へ移す（並びは (ハンドル, 引数の番号 | `mut` の値なら bit 32)）。
+/// 移せなければ `CB_INIT_SLOTS` へ回るので、その呼び出しも残る。番地へ書けない引数（真偽値）があれば移さず、全部を `CB_INIT_SLOTS` へ。
+#[test]
+fn fresh_strings_and_lists_are_moved_into_slots() {
+    let src = "\
+class V:
+    mut x: float
+
+class H:
+    mut name: str
+    mut items: list[float]
+    mut v: V
+    mut n: int
+
+class F:
+    mut name: str
+    mut flag: bool
+    mut n: int
+
+fn moved(let i: int) -> H:
+    mut tr: list[float] = [1.0]
+    return H(\"h\" + str(i), tr, V(1.0), i)
+
+fn with_rest(let i: int, let b: bool) -> F:
+    return F(\"f\" + str(i), b, i)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |b: &str, n: usize| b.matches(&format!("i32 0, i32 {n}\n")).count();
+    let m = body("moved");
+    assert_eq!((calls(&m, super::CB_MOVE_SLOTS), calls(&m, super::CB_INIT_SLOTS)), (1, 1), "{m}");
+    // 引数 0（連結の結果・`mut` の値でない）と引数 1（`tr`・`mut` の値）
+    assert!(m.contains("[2 x [2 x i64]]"), "{m}");
+    assert!(m.lines().any(|l| l.trim().starts_with("store i64 4294967297, ptr")), "{m}");
+    let w = body("with_rest");
+    assert_eq!((calls(&w, super::CB_MOVE_SLOTS), calls(&w, super::CB_INIT_SLOTS)), (0, 1), "{w}");
+}

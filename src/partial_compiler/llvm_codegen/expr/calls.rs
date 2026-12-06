@@ -125,10 +125,13 @@ impl<'a> GenCtx<'a> {
     /// - 番地の欄（`SlotKind::Inst`）へ、宣言の型と同じクラスを番地へ書いて作ったばかりの値（`built_blocks`・`__copy__` を持たない
     ///   クラス）: 子の塊の番地を欄へ書き、子の参照の数を 1 足す（アリーナの欄の参照は後の片付けで減る）。`store_auto_init` の格納
     ///   （束縛は共有していない値なので写さない・フリーズの解除は作ったばかりなので何もしない・格納も写さない）と同じ結果
-    /// - ほか（文字列・`list`・真偽値・変数のインスタンスなど）: `CB_INIT_SLOTS` が合成した `__init__` と同じ規則で格納する
+    /// - 文字列・`list` の欄へ、作りたての印（`fresh_regs`）を持つハンドル（作りたての文字列・`list`、最後に読む `mut` の変数）:
+    ///   ほかの引数がどれも上の 2 つなら `CB_MOVE_SLOTS` が写さずに欄へ移す（object_memory_plan.md 3-7。値が誰とも共有していない
+    ///   数・文字列だけの `list` か文字列のときだけ移し、移せなければ何もせずに 0 を返すので、`CB_INIT_SLOTS` が同じ引数を格納する）
+    /// - ほか（真偽値・変数のインスタンスなど）: `CB_INIT_SLOTS` が合成した `__init__` と同じ規則で格納する
     ///
-    /// 出すコード: 移す子の塊がどれも null でなければ `CB_NEW_INSTANCE`（計画の欄の可変の印も立てる）→ 残りの引数があれば
-    /// `CB_INIT_SLOTS` → 番地へ書いて初期化の印を立てる。どこかで外れたら（クラスが表のとおりでない・`__cast__` が起きうる引数）今までの
+    /// 出すコード: 移す子の塊がどれも null でなければ `CB_NEW_INSTANCE`（計画の欄の可変の印も立てる）→ 移す値があれば `CB_MOVE_SLOTS`
+    /// （0 なら次へ）→ 残りの引数があれば `CB_INIT_SLOTS` → 番地へ書いて初期化の印を立てる。どこかで外れたら（クラスが表のとおりでない・`__cast__` が起きうる引数）今までの
     /// `CB_CONSTRUCT_ARGS(_BUILT)`（**同じセル**。作りかけのインスタンスは捨てる）。⚠ `CB_INIT_SLOTS` が格納した後は戻らない（利用者の
     /// `__copy__` を 2 度呼ばない）。
     fn emit_slot_construct(&mut self, class: &str, arg_exprs: &[(String, Ty)], mask: u32) -> Option<String> {
@@ -136,6 +139,8 @@ impl<'a> GenCtx<'a> {
         enum Put {
             Num(&'static str, u32),
             Move(String, u32),
+            /// `CB_MOVE_SLOTS` で移す値（フィールドの番号は計画がコールバックの中で引く）
+            Take,
             Rest,
         }
         if self.terminated {
@@ -156,18 +161,32 @@ impl<'a> GenCtx<'a> {
                     (Some((blk, c)), Some(t)) if c == t && !self.copy_hook_classes.contains(c) => Put::Move(blk.clone(), d.word),
                     _ => Put::Rest,
                 },
+                (SlotKind::Str | SlotKind::List, Ty::Handle) if self.fresh_regs.contains(v) => Put::Take,
                 _ => Put::Rest,
             };
-            if !matches!(put, Put::Rest) {
+            if !matches!(put, Put::Rest | Put::Take) {
                 skip |= 1 << i;
                 init_bits |= block::init_bit(idx);
             }
             puts.push(put);
         }
-        if skip == 0 {
+        // 移す値は、ほかに `CB_INIT_SLOTS` へ回す引数が無いときだけ（あれば同じ呼び出しで格納する）
+        if puts.iter().any(|p| matches!(p, Put::Rest)) {
+            for p in puts.iter_mut().filter(|p| matches!(p, Put::Take)) {
+                *p = Put::Rest;
+            }
+        }
+        let takes: Vec<(usize, String)> = puts
+            .iter()
+            .zip(arg_exprs)
+            .enumerate()
+            .filter(|(_, (p, _))| matches!(p, Put::Take))
+            .map(|(i, (_, (v, _)))| (i, v.clone()))
+            .collect();
+        if skip == 0 && takes.is_empty() {
             return None;
         }
-        let has_rest = puts.iter().any(|p| matches!(p, Put::Rest));
+        let has_rest = puts.iter().any(|p| matches!(p, Put::Rest | Put::Take));
         let n = order.len();
         let table = self.direct_class_desc(class)?;
         let ord = format!("{table}_ord");
@@ -210,6 +229,27 @@ impl<'a> GenCtx<'a> {
         self.br_cond(&made, &bfill, &bslow);
 
         self.start_block(&bfill);
+        if !takes.is_empty() {
+            // (値のハンドル, 引数の番号 | `mut` の値なら bit 32) の並び。移せなければ `CB_INIT_SLOTS` へ
+            let k = takes.len();
+            let items = format!("%_mvs{}", self.reg);
+            self.reg += 1;
+            self.ea(&format!("{items} = alloca [{k} x [2 x i64]], align 8"));
+            for (j, (i, v)) in takes.iter().enumerate() {
+                let arg = *i as i64 | (i64::from(mask & (1 << (i + 1)) != 0) << 32);
+                for (w, field) in [v.clone(), arg.to_string()].iter().enumerate() {
+                    let ep = self.fresh_reg();
+                    self.ec(&format!("{ep} = getelementptr inbounds [{k} x [2 x i64]], ptr {items}, i32 0, i32 {j}, i32 {w}"));
+                    self.ec(&format!("store i64 {field}, ptr {ep}"));
+                }
+            }
+            let moved = self.call_cb(CB_MOVE_SLOTS, &[format!("i64 {h}"), format!("ptr {items}"), format!("i32 {k}")]);
+            let ok = self.fresh_reg();
+            self.ec(&format!("{ok} = icmp ne i32 {moved}, 0"));
+            let brest = self.fresh_blk();
+            self.br_cond(&ok, &binl, &brest);
+            self.start_block(&brest);
+        }
         if has_rest {
             let (arr, fresh, built) = self.spill_args(arg_exprs);
             let done = self.call_cb(CB_INIT_SLOTS, &[
@@ -230,7 +270,7 @@ impl<'a> GenCtx<'a> {
             let (ity, word, val) = match put {
                 Put::Num(ity, word) => (*ity, *word, v.clone()),
                 Put::Move(b, word) => ("ptr", *word, b.clone()),
-                Put::Rest => continue,
+                Put::Take | Put::Rest => continue,
             };
             let fp = self.fresh_reg();
             self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {}", block::field_offset(word as usize * 8)));

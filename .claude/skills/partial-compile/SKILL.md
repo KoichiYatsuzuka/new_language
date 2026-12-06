@@ -799,6 +799,13 @@ synthesized `__init__` rules; returns 0 without storing anything when the class/
 (`built_blocks`: the child's block address, null if the child took its slow path; same declared class, no `__copy__`) into the
 address slots, adding 1 to the child's count inline (the arena's reference is released at the next compaction), and ORs the
 init bits. Any miss before `init_slots` stored anything falls back to `CB_CONSTRUCT_ARGS(_BUILT)` with the same cell.
+When every other argument is written by address, `str` / `list` slot arguments whose register is in `fresh_regs` (a
+concatenation result, the last read of a `mut` variable — `last_use.rs`) go to field 140 `move_slots` instead (object_memory_plan.md
+3-7 ②): items `(handle, arg index | bit 32 if the argument is a mut value)`; it checks every item first
+(`Interpreter::auto_move_fits`: empty `str` slot ← str, empty `list` slot with tag `Any`/`Other` ← a list nobody else holds whose
+elements are numbers/strings — exactly the cases where `store_auto_init` would store the value as is) and either moves all of
+them (`store_auto_moved`, same `copy_stats` records) and returns 1, or touches nothing and returns 0, after which `init_slots`
+stores the same arguments.
 
 **`list` / `str` slots passed by address (3-1 ⅴ ①).** For `x.f` where `x` is a name and `f` a `list` / `str` slot of a
 slot-layout class (`ref_slot_field`), `gen_ref_slot_read` (`expr/fields.rs`) evaluates `x`, takes its block

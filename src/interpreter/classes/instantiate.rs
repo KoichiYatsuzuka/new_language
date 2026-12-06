@@ -411,6 +411,46 @@ impl Interpreter {
         Some(self.store_auto_init(&plan.slots, inst, take, built, skip))
     }
 
+    /// コンパイル済みコードの生成で、作りたての値（生成コードが作った文字列・`list`、最後に読む `mut` の変数の値）を、合成した
+    /// `__init__` の引数 `arg` として [`Self::store_auto_init`] を通さずにそのまま欄へ入れてよいか（field 140 `ar_move_slots`・
+    /// object_memory_plan.md 3-7）。よいのは、`inst` のクラスが直接格納で作るもので、引数の欄がまだ空の文字列の欄で値が文字列か、
+    /// まだ空の `list` の欄（印は `Any` / `Other`）で値が誰とも共有していない数・文字列だけの `list` のとき。このとき
+    /// `store_auto_init` の結果は「写さずにそのまま入れる」になる（束縛の確かめは CPython の物だけを止め、`__copy__` もフリーズの
+    /// 解除も数・文字列だけの `list` には何もしない。昇格は `int` の値だけ。共有していないので格納は写さない）。
+    pub(crate) fn auto_move_fits(inst: &InstanceData, arg: usize, v: &Value) -> bool {
+        use crate::vm::op::TypeTag;
+        let Some(s) = Self::auto_init_plan(inst.class()).filter(|p| p.direct).and_then(|p| p.slots.get(arg)) else { return false };
+        if !inst.empty_str_or_list_slot_accepts(s.idx, v) {
+            return false;
+        }
+        match v {
+            Value::Str(_) => matches!(s.tag, TypeTag::Str | TypeTag::Any | TypeTag::Other),
+            Value::List(rc) => {
+                matches!(s.tag, TypeTag::Any | TypeTag::Other)
+                    && rc.strong_count() == 1
+                    && rc.try_borrow().is_ok_and(|xs| xs.is_numeric() || xs.iter().all(|e| Self::is_plain_scalar(&e)))
+            }
+            _ => false,
+        }
+    }
+
+    /// [`Self::auto_move_fits`] が真だった値 `v` を、合成した `__init__` の引数 `arg`（`mut` の値なら `arg_mut`）として欄へ入れる。
+    /// 診断 `copy_stats` には `store_auto_init` と同じく数える（束縛が写すはずだった値・格納。どちらも写さなかった）。
+    /// ⚠ 入らなければ（`auto_move_fits` を通していない）誤り。
+    pub(crate) fn store_auto_moved(inst: &mut InstanceData, arg: usize, v: Value, arg_mut: bool) -> Result<(), String> {
+        use crate::interpreter::copy_stats::{record, CopyKind};
+        let class = inst.class().clone();
+        let Some(s) = Self::auto_init_plan(&class).and_then(|p| p.slots.get(arg)) else {
+            return Err("SystemError: moved constructor argument has no field".to_string());
+        };
+        if !s.param.mutable && arg_mut {
+            record(CopyKind::LetParam, &v, true);
+        }
+        record(CopyKind::AutoInitStore, &v, true);
+        inst.fill_empty_field(s.idx, v, s.is_mutable)
+            .map_err(|_| format!("SystemError: moved value does not fit field '{}'", s.param.name))
+    }
+
     /// VM の呼び出し（呼ぶ物がクラス・位置引数だけ・speed_plan.md 3-5）: 合成した `__init__` の直接格納で作れるなら、積み場の引数 `args`
     /// から 1 つずつ取り出して作る（引数の並び `evaled` を組み立てない。取り出した欄には `None` が残る）。`mut_mask` の bit i は引数 i が
     /// `mut` の値か（VM の `Call` の並びと同じ）。作れないなら何も取り出さずに `None`。

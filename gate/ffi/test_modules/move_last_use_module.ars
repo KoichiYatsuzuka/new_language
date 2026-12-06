@@ -28,6 +28,14 @@ class Box:
         ...
 
 
+class G:
+    mut name: str
+    mut vs: list[V]
+    mut n: int
+    fn __init__(mut self, name: str, vs: list[V], n: int) -> None:
+        ...
+
+
 fn spawn(n: int) -> list[H]:
     ...
 
@@ -47,4 +55,16 @@ fn outside_loop(n: int) -> list[H]:
     ...
 
 fn hooked(k: int) -> list[Box]:
+    ...
+
+fn moved_pair(k: int) -> list[H]:
+    ...
+
+fn shared_return(mut keep: list[list[float]]) -> list[float]:
+    ...
+
+fn shared_arg() -> list[H]:
+    ...
+
+fn instance_list(k: int) -> list[G]:
     ...
