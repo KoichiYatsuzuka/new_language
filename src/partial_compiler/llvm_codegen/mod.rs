@@ -2368,11 +2368,13 @@ fn generate_llvm_module_with(
             })
             .collect();
         // 戻り値を持っている番地で返す自由関数（3-10 の ⅳ）
-        ctx.owned_ret_fns = eligible
+        // `return g(..)` で同じ形の関数を返す関数も含める（3-10 の ⅹ・最大の不動点）
+        let own_cands = eligible
             .iter()
             .filter(|f| !f.is_gen && f.class_name.is_none() && !len_variant::is_len_variant(&f.symbol))
-            .filter_map(|f| ctx.owned_ret_class(f.return_type, f.body).map(|c| (f.symbol.clone(), c)))
+            .filter_map(|f| ctx.owned_ret_shape(f.return_type, f.params, f.body).map(|c| (f.symbol.clone(), c)))
             .collect();
+        ctx.owned_ret_fns = owned_returns::owned_ret_fixpoint(own_cands);
 
         // 組み込み関数を隠しうる最上位の名前（5-2）
         for s in stmts {

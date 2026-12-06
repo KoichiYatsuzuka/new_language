@@ -242,6 +242,16 @@ fn scan_expr(expr: &Expr, nested: bool, s: &mut Scan) {
     });
 }
 
+/// 関数（仮引数 `params`・本体 `body`）の中で宣言する名前（仮引数・ローカル・`for` の変数・`except` の別名・入れ子の関数の中も）。
+pub(super) fn declared_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
+    let mut s = Scan::default();
+    for p in params {
+        s.declare(&p.name);
+    }
+    scan_stmts(body, false, &mut s);
+    s.decls.into_keys().collect()
+}
+
 impl<'a> GenCtx<'a> {
     /// 関数を出し始める所: 番地で持つローカルの候補（[`Self::addr_local_candidates`]）と、その子の欄（`p.c.f` の `c`）を入れ、子の番地の
     /// 置き場の表を空にする（3-10 の ⅵ）。

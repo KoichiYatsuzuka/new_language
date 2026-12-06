@@ -927,6 +927,14 @@ parameters, created if missing so later reads share it) — and a direct call th
 child slots (`passed_mut_locals` / `forget_passed_children`: the callee may now replace a child). Storing a variable (`p.c = q`) still
 copies through the old path. Measured (7730U): `m_store_temp_field` 117 → 43 ns, a local replacing and reading its child 3.25x.
 
+**Returning calls by owned address (3-10 ⅹ, `owned_returns.rs`).** ⅳ's rule "every `return` is `C(..)`" now also accepts
+`return g(..)` (positional) when `g` returns `C` by owned address too: `owned_ret_shape` collects the candidates and the names their
+returns call, `owned_ret_fixpoint` drops functions calling a non-candidate until stable (greatest fixpoint, so recursion stays).
+`gen_owned_return` marks `g(..)` for `owned_build_for`, so it calls `@g_own` and moves the returned address on. A `return` calling a name
+the body declares (parameter, local, nested `fn`) disqualifies the function: a function value may return a shared object, and callers
+hold `_own` results without copying. Methods still return handles. Measured (7730U): `let p = again(i)` with `again` = `return mk(i)`
+80 → 48 ns.
+
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
 - a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is

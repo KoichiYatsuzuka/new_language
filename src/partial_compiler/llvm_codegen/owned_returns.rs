@@ -13,6 +13,10 @@
 //
 // 条件: `return` が全部この形（どの戻り値も作りたての `C`。共有の値を返しうる関数の結果を `mut p` へ写さずに持つと誤る）・少なくとも 1 つ。
 // `try` を含む関数は外す（値を決めた後で `finally` が誤りを出すと、移した番地を放す者がいない）。メソッド・`gen` も外す。
+// `return g(..)`（位置引数だけ・`g` も同じクラスを持っている番地で返す自由関数）も作りたての `C` を返す形に数える（3-10 の ⅹ）。どの関数が
+// 当てはまるかは、候補（`return` が全部 `C(..)` か名前の呼び出し）から始め、呼ぶ先が当てはまらない関数を外していく（最大の不動点・
+// 再帰も残る: どの戻り値も、作りたての `C` か、作りたての `C` を返す関数の結果）。本体で宣言する名前（仮引数・ローカル）を呼ぶ `return` は
+// 外す（関数の値は共有の値を返しうる）。`return g(..)` の本体は `@g_own` を呼び、受け取った番地をそのまま呼ぶ側へ移す。
 
 use crate::ast::{Expr, Stmt};
 use crate::expr_walk::SubPart;
@@ -64,6 +68,29 @@ fn scan_ret_expr(expr: &Expr, s: &mut RetScan) {
     });
 }
 
+/// 候補（関数の名前 → (クラス, `return` が呼ぶ名前)・[`GenCtx::owned_ret_shape`]）から、`return` の呼ぶ先がクラスそのものでも同じクラスの
+/// 候補でもない関数を外していき、残った関数 → クラスを返す（最大の不動点）。
+///
+/// 例: `{"mk": ("P", ["P"]), "wrap": ("P", ["mk"]), "bad": ("P", ["other"])}` なら `{"mk": "P", "wrap": "P"}`
+pub(super) fn owned_ret_fixpoint(
+    mut cands: std::collections::HashMap<String, (String, Vec<String>)>,
+) -> std::collections::HashMap<String, String> {
+    loop {
+        let drop: Vec<String> = cands
+            .iter()
+            .filter(|(_, (c, names))| !names.iter().all(|n| n == c || cands.get(n).is_some_and(|(c2, _)| c2 == c)))
+            .map(|(k, _)| k.clone())
+            .collect();
+        if drop.is_empty() {
+            break;
+        }
+        for k in drop {
+            cands.remove(&k);
+        }
+    }
+    cands.into_iter().map(|(k, (c, _))| (k, c)).collect()
+}
+
 /// `@{name}_{wrap}({sig})`（`i64` を返す）: `@{name}_own` を同じ引数で呼び、番地が null でなければ `CB_OBJ_GIVE_HANDLE` でアリーナへ移した
 /// ハンドル、null ならハンドルを返す。`sig` は仮引数の並び（`i64 %_h0, ptr %_bpa0` など。呼び出しの引数にもそのまま使う）。
 ///
@@ -91,18 +118,21 @@ pub(super) fn own_settle_wrapper(name: &str, wrap: &str, sig: &str) -> String {
 }
 
 impl<'a> GenCtx<'a> {
-    /// 自由関数（戻り値の注釈 `ret_ann`・本体 `body`）の戻り値を持っている番地で返すなら、そのクラス（このファイルの先頭の条件）。
+    /// 自由関数（戻り値の注釈 `ret_ann`・仮引数 `params`・本体 `body`）が戻り値を持っている番地で返す候補なら、(クラス, `return` が呼ぶ
+    /// 名前の並び)（このファイルの先頭の条件。名前がクラスそのものでない呼び出しは、呼ぶ先も当てはまるかを [`owned_ret_fixpoint`] が見る）。
     ///
-    /// 例: `fn mk(let i: int) -> P: return P(float(i), 2.0)` なら `Some("P")`。`return G`（グローバル）を含めば `None`。
-    pub(super) fn owned_ret_class(&self, ret_ann: Option<&str>, body: &[Stmt]) -> Option<String> {
+    /// 例: `fn mk(let i: int) -> P: return P(float(i), 2.0)` なら `Some(("P", ["P"]))`。`return G`（グローバル）を含めば `None`。
+    pub(super) fn owned_ret_shape(&self, ret_ann: Option<&str>, params: &[crate::ast::Param], body: &[Stmt]) -> Option<(String, Vec<String>)> {
         let class = ret_ann.filter(|c| self.block_readable_class(c))?;
         let mut s = RetScan::default();
         scan_ret_stmts(body, &mut s);
         if s.has_try || s.rets.is_empty() {
             return None;
         }
-        let all = s.rets.iter().all(|r| r.as_deref() == Some(class));
-        all.then(|| class.to_string())
+        let names: Option<Vec<String>> = s.rets.into_iter().collect();
+        let names = names?;
+        let locals = super::owned_locals::declared_names(params, body);
+        names.iter().all(|n| n == class || !locals.contains(n)).then(|| (class.to_string(), names))
     }
 
     /// `@{name}_own` の本体の戻り: (番地, ハンドル) の組を返す。
@@ -121,7 +151,10 @@ impl<'a> GenCtx<'a> {
     /// `@{name}_own` の本体の `return expr`（[`Self::own_ret`] がある間）: `expr` が `C(..)` ならアリーナに積まずに作り、番地を一時の置き場から
     /// 呼ぶ側へ移して返す（ほかの値・作れなかった生成は (null, ハンドル)）。
     pub(super) fn gen_owned_return(&mut self, class: &str, expr: &Expr) {
-        let key = super::owned_locals::ctor_call(expr).filter(|(c, _)| c == class).map(|(_, k)| k);
+        // `C(..)` か、同じクラスを持っている番地で返す関数の呼び出し（3-10 の ⅹ）
+        let key = super::owned_locals::ctor_call(expr)
+            .filter(|(c, _)| c == class || self.owned_ret_fns.get(c).is_some_and(|rc| rc == class))
+            .map(|(_, k)| k);
         if let Some(k) = key {
             self.owned_build_for.insert(k);
         }

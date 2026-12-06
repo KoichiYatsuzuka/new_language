@@ -801,3 +801,55 @@ fn copied(mut b: B, let v: V) -> None:
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     assert!(!ir.contains("@copied_pre("), "a variable's value is copied: not by address");
 }
+
+/// 同じ形の関数を返す `return g(..)`（object_memory_plan.md 3-10 の ⅹ）: `g` も持っている番地で返すなら、`@f_own` は `@g_own` を呼んで番地を
+/// そのまま移す（再帰も）。呼ぶ先が持っている番地で返さない関数・ローカルの名前（関数の値）なら番地で返さない。
+#[test]
+fn returned_calls_hand_over_blocks() {
+    const SRC: &str = "\
+class P:
+    mut x: float
+
+let G = P(0.0)
+
+fn mk(let i: int) -> P:
+    return P(float(i))
+
+fn again(let i: int) -> P:
+    return mk(i)
+
+fn rec(let n: int) -> P:
+    if n <= 0:
+        return P(1.0)
+    return rec(n - 1)
+
+fn shared(let i: int) -> P:
+    return G
+
+fn via_shared(let i: int) -> P:
+    return shared(i)
+
+fn local(let i: int) -> P:
+    fn mk(let j: int) -> P:
+        return G
+    return mk(i)
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    for f in ["again_own", "rec_own"] {
+        assert!(fns.iter().any(|(s, _)| s == f), "{f}: returns a call of a function returning by address");
+    }
+    for f in ["shared_own", "via_shared_own", "local_own"] {
+        assert!(!fns.iter().any(|(s, _)| s == f), "{f}: may return a shared value");
+    }
+    let a = body("again_own");
+    assert!(a.iter().any(|l| l.contains("call { ptr, i64 } @mk_own(")), "{a:?}");
+    assert!(!a.iter().any(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_OBJ_GIVE_HANDLE))), "the address is moved, not given to the arena: {a:?}");
+    let r = body("rec_own");
+    assert!(r.iter().any(|l| l.contains("call { ptr, i64 } @rec_own(")), "{r:?}");
+    for f in ["again_own", "rec_own"] {
+        let bad = slots_live_at_ret(&body(f));
+        assert!(bad.is_empty(), "{f}: slots still hold an address at ret: {bad:?}");
+    }
+}

@@ -2177,7 +2177,10 @@ fn add(let a: P, let b: P) -> float:
             })
             .collect()
     };
-    assert_eq!(binds("bind"), [true, false]);
+    // `both(..)` は `return` が持っている番地で返す関数の呼び出しだけなので、それも持っている番地で返し（3-10 の ⅹ）、`mut p = both(i)` は
+    // 番地で持つローカル（束縛のコールバックを通らない）。`either(..)` の結果は作りたてでない
+    assert_eq!(binds("bind"), [false]);
+    assert!(body("bind").iter().any(|l| l.contains("call { ptr, i64 } @both_own(")), "{:?}", body("bind"));
     assert_eq!(binds("add"), [true, false]);
 }
 
