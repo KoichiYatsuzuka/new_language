@@ -1,0 +1,83 @@
+# move_last_use_module.ar — gate/ffi/move_last_use.ar が読むモジュール（object_memory_plan.md 3-7）
+#
+# `mut` の変数をクラスの生成の引数に渡し、その後は読まない形。生成コードは変数の参照を生成へ手放し（作りたての値と同じ印）、
+# ほかに持ち主がいなければ値を写さない。手放してはいけない形（後で読む・`b = a` で同じ値を指す名前がある・`a = b` の左辺・
+# 宣言がループの外）は今までどおり写す。どの形も VM と同じ値になること（`__copy__` は呼ぶ）。
+
+class V:
+    mut x: float
+
+class H:
+    mut name: str
+    mut items: list[float]
+    mut v: V
+    mut n: int
+
+class Hooked:
+    mut v: V
+    mut copies: int
+
+    fn __copy__(let self) -> Hooked:
+        return Hooked(V(self.v.x), self.copies + 1)
+
+class Box:
+    mut h: Hooked
+
+# 手放す: ループの本体で宣言した変数を、生成の引数で最後に読む
+fn spawn(let n: int) -> list[H]:
+    mut out: list[H] = []
+    mut i = 0
+    while i < n:
+        mut tr: list[float] = [float(i)]
+        out.append(H("h" + str(i), tr, V(1.0), i))
+        i += 1
+    return out
+
+# 手放す: 入れ子の生成の引数・`let` の初期化式・条件の本体の中の並び
+fn nested(let flag: bool) -> list[Box]:
+    mut out: list[Box] = []
+    if flag:
+        mut v = V(2.5)
+        let h = Hooked(v, 0)
+        out.append(Box(h))
+    return out
+
+# 手放さない: `b = a` の後は `a` と `b` が同じ値を指す（生成の後に `b` へ足しても、入った値は変わらない）
+fn alias_source() -> list[H]:
+    mut a: list[float] = [1.0]
+    mut b: list[float] = [2.0]
+    b = a
+    let h = H("alias", a, V(0.0), 0)
+    b.append(3.0)
+    return [h, H("b", b, V(0.0), 1)]
+
+# 手放さない: `a = b` の左辺（`a` は `b` と同じ値を指す）
+fn assigned_target() -> list[H]:
+    mut a: list[float] = [1.0]
+    mut b: list[float] = [5.0]
+    a = b
+    let h = H("target", a, V(0.0), 0)
+    b.append(6.0)
+    return [h, H("b", b, V(0.0), 1)]
+
+# 手放さない: 生成の後でも読む
+fn used_after() -> list[H]:
+    mut a: list[float] = [1.0]
+    let h = H("after", a, V(0.0), 0)
+    a.append(2.0)
+    return [h, H("a", a, V(0.0), 1)]
+
+# 手放さない: 宣言がループの外（周ごとに同じ変数を読む）
+fn outside_loop(let n: int) -> list[H]:
+    mut a: list[float] = [1.0]
+    mut out: list[H] = []
+    for i in range(n):
+        out.append(H("l" + str(i), a, V(0.0), i))
+    return out
+
+# 手放す: `__copy__` を持つクラスの値は、手放しても `__copy__` を呼ぶ
+fn hooked(let k: int) -> list[Box]:
+    mut out: list[Box] = []
+    mut c = Hooked(V(float(k)), 0)
+    out.append(Box(c))
+    return out

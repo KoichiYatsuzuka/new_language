@@ -677,7 +677,7 @@ impl InstanceData {
         };
         let cls = class.desc.addr() as u64;
         let fl = (flags >> block::FLAGS_DOWN) as u64;
-        // 語 1 から先（語 0 は `alloc` が書く）。bit の並びは 0（未初期化・不変）。欄は 0 のまま（未初期化の欄は読まない）
+        // 語 1 から先（語 0 は `alloc` が書く）。bit の並びは 0（未初期化・不変）。欄は埋めない（未初期化の欄は読まない・`InstRef::alloc`）
         InstRef::alloc(class, block::HEAD_WORDS + extra_words, slots, ext_words_for(slots), |b| {
             // SAFETY: 塊は `HEAD_WORDS + extra_words` 語
             unsafe {
@@ -1136,11 +1136,16 @@ impl InstanceData {
         }
     }
 
-    /// 欄を持つクラスのフィールド `idx` の可変の印を書く（欄の無いクラス・範囲の外は何もしない）。生成コードが番地へ書く生成
-    /// （`Interpreter::new_direct_instance`・object_memory_plan.md 3-1 の ⅳ の ②）が、書く前に立てておく。
-    pub(crate) fn set_slot_mutable(&mut self, idx: usize, mutable: bool) {
-        if idx < self.slots() {
-            self.set_mut_bit(idx, mutable);
+    /// 可変の印の語 `w` を、`words[w]` の `(mask, bits)` で `(語 & !mask) | bits` にする（mask の欄の印を bits のとおりにまとめて書く・
+    /// 合成した `__init__` の計画の印・object_memory_plan.md 3-7）。`words` は欄の数の 64 で割った切り上げの数まで。
+    ///
+    /// 例: `inst.apply_mut_words(&[(0b11, 0b01)])` は欄 0 を可変・欄 1 を不変にする
+    pub(crate) fn apply_mut_words(&mut self, words: &[(u64, u64)]) {
+        assert!(words.len() <= self.slots().div_ceil(64), "more mutability words than the instance has");
+        for (w, &(mask, bits)) in words.iter().enumerate() {
+            let p = self.ext_word_ptr(w);
+            // SAFETY: 可変の印の語（書くために借りているか作りたて）
+            unsafe { *p = (*p & !mask) | bits };
         }
     }
 

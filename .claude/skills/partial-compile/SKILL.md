@@ -638,6 +638,14 @@ value is not observable. (`emit_nested_field_assign`, 8-7, still covers values t
 - `ar_bind_value` with `FRESH_BIT` binds an unshared instance (no `__freeze__` when freezing) or a list of plain scalars in
   its slot (`Interpreter::bind_fresh_in_place`), without moving it out and back.
 - ⚠ A register in `fresh_regs` may be consumed by one use only: the slot is emptied by that use.
+- The last read of a `mut` local passed as a positional argument of a class construction is marked fresh too
+  (object_memory_plan.md 3-7, `llvm_codegen/last_use.rs` → `GenCtx::moved_args` → `mark_moved_args`): the variable's
+  reference goes to the construction, which copies only if something else still holds the value (`__copy__` still runs).
+  Only for a variable declared by `mut` in the same statement list, mentioned exactly once afterwards (assignment targets and
+  re-declarations count as mentions — `x = y` makes two locals share one arena slot), reached from a statement of that list
+  through call arguments and receivers only (no loop / condition in between).
+- Instance blocks are allocated without zero-fill (3-7): only the bit arrays, the head words and raw fields are zeroed; a slot
+  without its init bit is never read. A synthesized `__init__` plan writes its mutability bits per word (`mut_words`).
 - `src/readonly_fns.rs`: constructing a *scalar class* (fields `int` / `float` / `bool` / `str`, synthesized `__init__`, no
   base / template / decorator) and returning such a new object keep a function read-only, so a program whose operators
   return `Vec2(..)` keeps the copy elision of `let self` / `let` parameters (2-6). Names also bound to something else at a

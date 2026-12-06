@@ -1,0 +1,42 @@
+# move_last_use.ar — `mut` の変数を最後に読む生成の引数で、変数の参照を生成へ手放す（object_memory_plan.md 3-7）
+#
+# モジュールは .arc（コンパイル済み・gate/arc_modules.txt）を読む。非コンパイル（.ar）でも同じ値になること。
+# 確かめること:
+#   - 手放した値は生成ごとに別の値（1 つを書き換えてもほかは変わらない）
+#   - 手放してはいけない形（`b = a`・`a = b` の左辺・後で読む・宣言がループの外）は写す（後で元を変えても入った値は変わらない）
+#   - `__copy__` を持つクラスの値は、手放しても `__copy__` を呼ぶ
+#
+# ⚠ 期待値と違えば check_eq が止める。
+from ..lib.check import check_eq
+
+import test_modules.move_last_use_module as m
+
+for r in range(3):
+    # 手放した値は別々
+    mut s = m.spawn(3)
+    check_eq([h.items for h in s], [[0.0], [1.0], [2.0]], "moved lists")
+    s[0].items.append(9.0)
+    s[1].v.x = 4.0
+    check_eq([h.items for h in s], [[0.0, 9.0], [1.0], [2.0]], "writing one moved list leaves the others")
+    check_eq([h.v.x for h in s], [1.0, 4.0, 1.0], "built children stay separate")
+    check_eq([h.name for h in s], ["h0", "h1", "h2"], "names beside moved lists")
+
+    let nb = m.nested(True)
+    check_eq([nb[0].h.v.x, float(nb[0].h.copies)], [2.5, 0.0], "a moved value in a nested construct")
+    check_eq(len(m.nested(False)), 0, "the branch that does not construct")
+
+    let al = m.alias_source()
+    check_eq([al[0].items, al[1].items], [[1.0], [1.0, 3.0]], "a value another name points to is copied")
+
+    let at = m.assigned_target()
+    check_eq([at[0].items, at[1].items], [[5.0], [5.0, 6.0]], "an assigned variable is copied")
+
+    let ua = m.used_after()
+    check_eq([ua[0].items, ua[1].items], [[1.0], [1.0, 2.0]], "a variable read later is copied")
+
+    mut ol = m.outside_loop(3)
+    ol[0].items.append(7.0)
+    check_eq([h.items for h in ol], [[1.0, 7.0], [1.0], [1.0]], "a variable declared outside the loop is copied each time")
+
+    let hk = m.hooked(3)
+    check_eq([hk[0].h.v.x, float(hk[0].h.copies)], [3.0, 1.0], "__copy__ is called for a moved value")

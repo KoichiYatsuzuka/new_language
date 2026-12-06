@@ -562,6 +562,21 @@ impl<'a> GenCtx<'a> {
         None
     }
 
+    /// クラスの生成の引数 `args`（評価したレジスタ `arg_exprs`）のうち、`mut` の変数を最後に読むもの（`moved_args`・3-7）の
+    /// ハンドルのレジスタを `fresh_regs` に入れる: 生成のコールバックは欄から値を取り出し、ほかに持ち主がいなければ写さない。
+    /// ⚠ 生成の引数にだけ使う（レジスタはその生成の引数としてしか使わない。`fresh_regs` の約束）。
+    ///
+    /// 例: `xs.append(Body(.., tr, ..))`（`tr` はこの後読まない `mut` の変数）→ `tr` のレジスタに作りたての印
+    fn mark_moved_args(&mut self, args: &[CallArg], arg_exprs: &[(String, Ty)]) {
+        for (a, (v, t)) in args.iter().zip(arg_exprs) {
+            if let (CallArg::Positional(Expr::Ident { node_id, .. }), Ty::Handle) = (a, t) {
+                if self.moved_args.contains(node_id) {
+                    self.fresh_regs.insert(v.clone());
+                }
+            }
+        }
+    }
+
     pub(in crate::partial_compiler::llvm_codegen) fn gen_call(&mut self, func: &Expr, args: &[CallArg], site: CallSite<'_>) -> String {
         // 番号で呼ぶメソッドの文字列のリテラルの引数は評価せずに渡す（speed_plan.md 2-29）
         if let Some(r) = self.gen_fast_method_lit(func, args, site) {
@@ -660,6 +675,8 @@ impl<'a> GenCtx<'a> {
                 && args.iter().all(|a| matches!(a, CallArg::Positional(_)))
             {
                 let mask = self.method_mut_mask_args(args);
+                // `mut` の変数を最後に読む引数は、変数の参照を生成へ手放す（作りたての欄と同じ印・3-7・`last_use`）
+                self.mark_moved_args(args, &arg_exprs);
                 // 全フィールドが数値のクラスを合成した `__init__` で作るなら、数値の引数を番地へ直接書く（7-11）
                 if let Some(r) = self.emit_direct_construct(name, &arg_exprs, mask) {
                     return r;

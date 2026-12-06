@@ -279,8 +279,9 @@ impl InstRef {
     /// - `words`: 塊の語の数（`block::HEAD_WORDS` 以上）
     /// - `slots`: 塊の中の欄（`Value`）の数（raw レイアウトのクラスは 0）
     /// - `ext`: 接頭部の前に置く bit の並びの語の数（可変の印・48 番目から先の初期化の印・2-6 の ⅱ。0 で埋めてある）
-    /// - `init`: 塊の語 0 の番地を受け取り、語 1 から先を書く（0 で埋めてある）。欄があれば**全部の欄を書く**こと
-    ///   （0 のバイト列は `Value` ではない。書かないと、捨てるときに中身の無い値を捨てる）
+    /// - `init`: 塊の語 0 の番地を受け取り、語 1 から先を書く。先頭の語（と、欄の無いクラスの raw フィールド）は 0 で埋めてある。
+    ///   ⚠ 欄の語は埋めない（object_memory_plan.md 3-7）: 初期化の印の無い欄は誰も読まない（捨てる・写す・読むのはどれも印のある欄
+    ///   だけ）。値を置いた欄は、初期化の印も立てること
     pub(super) fn alloc(
         class: std::rc::Rc<super::ClassValue>,
         words: usize,
@@ -291,13 +292,22 @@ impl InstRef {
         assert!(words >= super::block::HEAD_WORDS, "an instance block has at least the head words");
         let layout = Self::layout(ext, words);
         // SAFETY: 大きさは 0 でない（接頭部がある）
-        let base = unsafe { std::alloc::alloc_zeroed(layout) };
+        // ⚠ 0 で埋める確保（`alloc_zeroed`）にしない: 欄の語まで埋めると、k5（インスタンスを作るだけの区間）が 3% 遅い（3-7）
+        let base = unsafe { std::alloc::alloc(layout) };
         if base.is_null() {
             std::alloc::handle_alloc_error(layout);
         }
         // SAFETY: 確保した領域の中（bit の並び・接頭部の直後・8 バイト境界）
         let block = unsafe { NonNull::new_unchecked(base.add(ext * 8 + PREFIX).cast::<u64>()) };
-        // SAFETY: 塊は `words` 語で、0 で埋めてある。語 0 は参照の数 1、語 1 から先は呼ぶ側が書く
+        // bit の並びと先頭の語は 0 から。欄の無いクラス（raw レイアウト）は raw フィールドも 0 から（C の構造体の読まれていない
+        // フィールドも 0 で渡す）。欄の語は埋めない（上の doc）
+        let zeroed_words = if slots > 0 { super::block::HEAD_WORDS } else { words };
+        // SAFETY: どちらも確保した領域の中
+        unsafe {
+            std::ptr::write_bytes(base, 0, ext * 8);
+            std::ptr::write_bytes(block.as_ptr(), 0, zeroed_words);
+        }
+        // SAFETY: 塊は `words` 語。語 0 は参照の数 1、語 1 から先は呼ぶ側が書く
         unsafe {
             block.as_ptr().write(1);
             init(block.as_ptr());

@@ -3406,3 +3406,91 @@ class R:
     assert_eq!(uses(&grow, super::CB_ITER_BEGIN_NUM_AT), 1, "{grow}");
     assert_eq!(ir.matches("define internal i1 @_ar_list_view_num(").count(), 1, "{ir}");
 }
+
+/// `mut` の変数を最後に読むクラスの生成の引数は、変数の参照を生成へ手放す（object_memory_plan.md 3-7・`last_use`）: `CB_INIT_SLOTS` と
+/// 外れたときの `CB_CONSTRUCT_ARGS` の作りたての印（bit i+1 = 引数 i）に、その引数の bit が立つ。後で読む・`b = a` / `a = b` で同じ値を
+/// 指す名前がある・宣言がループの外の変数には立たない（今までどおり写す）。
+#[test]
+fn moved_last_uses_of_mut_variables_are_marked_fresh() {
+    let src = "\
+class H:
+    mut name: str
+    mut items: list[float]
+    mut n: int
+
+fn moved() -> H:
+    mut tr: list[float] = [1.0]
+    return H(\"a\", tr, 1)
+
+fn in_loop_body(let n: int) -> list[H]:
+    mut out: list[H] = []
+    mut i = 0
+    while i < n:
+        mut tr: list[float] = [1.0]
+        out.append(H(\"a\", tr, i))
+        i += 1
+    return out
+
+fn later() -> int:
+    mut tr: list[float] = [1.0]
+    let h = H(\"a\", tr, 1)
+    tr.append(2.0)
+    return len(tr)
+
+fn aliased() -> int:
+    mut a: list[float] = [1.0]
+    mut b: list[float] = [2.0]
+    b = a
+    let h = H(\"b\", a, 1)
+    return len(b)
+
+fn target() -> int:
+    mut a: list[float] = [1.0]
+    mut b: list[float] = [2.0]
+    a = b
+    let h = H(\"t\", a, 1)
+    return len(b)
+
+fn outside(let n: int) -> list[H]:
+    mut a: list[float] = [1.0]
+    mut out: list[H] = []
+    for i in range(n):
+        out.append(H(\"o\", a, i))
+    return out
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> String {
+        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    // 生成の呼び出し（`CB_INIT_SLOTS`: (h, 並び, 数, mut, 作りたて, 生成の結果, 番地へ書いた)・`CB_CONSTRUCT_ARGS`: (セル, 名前, 長さ, 並び,
+    // 数, mut, 作りたて)）の作りたての印
+    let fresh_masks = |f: &str| -> Vec<i64> {
+        let b = body(f);
+        b.lines()
+            .filter_map(|l| {
+                let args: Vec<&str> = l.rsplit_once('(')?.1.trim_end_matches(')').split(", ").collect();
+                if l.contains("call i32 (i64, ptr, i32, i32, i32, i32, i32)") {
+                    args.get(4)?.strip_prefix("i32 ")?.parse().ok()
+                } else if l.contains("call i64 (ptr, ptr, i32, ptr, i32, i32, i32)") {
+                    args.get(6)?.strip_prefix("i32 ")?.parse().ok()
+                } else {
+                    None
+                }
+            })
+            .collect()
+    };
+    // 引数 1（`tr` / `a`）は bit 2
+    for f in ["moved", "in_loop_body"] {
+        let m = fresh_masks(f);
+        assert!(m.len() == 2 && m.iter().all(|x| x & 4 != 0), "{f}: {m:?}\n{}", body(f));
+    }
+    for f in ["later", "aliased", "target", "outside"] {
+        let m = fresh_masks(f);
+        assert!(m.len() == 2 && m.iter().all(|x| x & 4 == 0), "{f}: {m:?}\n{}", body(f));
+    }
+}

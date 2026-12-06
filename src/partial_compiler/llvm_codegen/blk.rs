@@ -785,6 +785,7 @@ impl<'a> GenCtx<'a> {
         self.lift_fn = name.to_string();
         self.name_to_slot = harvest_local_slots(body);
         self.binding_mut = crate::vm::compiler::binding_mutability(params, body);
+        self.moved_args = super::last_use::moved_call_args(body);
         let max_slot = self.name_to_slot.values().copied().max().map_or(0, |m| m as usize + 1);
         self.locals_by_slot = vec![None; max_slot];
         self.loop_stack.clear();

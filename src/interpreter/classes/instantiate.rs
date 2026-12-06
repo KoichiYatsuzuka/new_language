@@ -247,6 +247,9 @@ pub(crate) struct AutoInitPlan {
     /// （直接格納・VM の `self.f = f`・`__cast__` の後）でも「共有していなければ写さない、共有していれば写す」なので、
     /// 作り終えた時点でフィールドの値を持つのはこのインスタンスだけ。
     fresh_unshared: bool,
+    /// 欄を持つクラスの可変の印の語ごとの `(計画の欄の bit, そのうち可変の欄の bit)`（object_memory_plan.md 3-7・
+    /// [`Interpreter::new_direct_instance`] がまとめて書く）。raw レイアウトのクラスは空。
+    mut_words: Box<[(u64, u64)]>,
 }
 
 impl Interpreter {
@@ -288,7 +291,16 @@ impl Interpreter {
             && !class.class_vars.contains_key("__cs_bridge_path__")
             && !class.class_vars.contains_key("__cs_proc_path__");
         let fresh_unshared = direct && class.field_defaults.iter().all(|(_, v, _)| Self::is_plain_scalar(v));
-        Some(Box::new(AutoInitPlan { slots, direct, fresh_unshared }))
+        let mut mut_words = vec![(0u64, 0u64); if class.raw_layout.is_some() { 0 } else { class.field_count.div_ceil(64) }];
+        for s in &slots {
+            if let Some((mask, bits)) = mut_words.get_mut(s.idx / 64) {
+                *mask |= 1 << (s.idx % 64);
+                if s.is_mutable {
+                    *bits |= 1 << (s.idx % 64);
+                }
+            }
+        }
+        Some(Box::new(AutoInitPlan { slots, direct, fresh_unshared, mut_words: mut_words.into_boxed_slice() }))
     }
 
     /// `v` が、生成の式の結果をそのまま受け取ったインスタンスとして、入れ子の値まで誰とも共有していないか（3-1 の ⅳ の ①）。
@@ -362,13 +374,13 @@ impl Interpreter {
     /// コンパイル済みコードが合成した `__init__` の格納を自分で行うインスタンス（field 83 `ar_new_instance`・copy_alloc_speed_plan.md 7-11・
     /// object_memory_plan.md 3-1 の ⅳ の ②）: [`Self::new_instance_data`] に加えて、欄を持つクラスなら計画の欄の可変の印を立てておく
     /// （生成コードは番地へ値を書いて初期化の印を立てるが、可変の印は接頭部の前にあって書かない。`store_auto_init` が欄ごとに書く印と同じ）。
+    /// ⚠ 印は計画が語ごとにまとめた bit（[`AutoInitPlan::mut_words`]）で書く（3-7。以前は計画の欄を 1 つずつ書き、k5 の 3〜4% だった:
+    ///   欄の計画は仮引数を写して持つので大きく、欄ごとに別のキャッシュの行を読む）。
     pub(crate) fn new_direct_instance(class: &Rc<ClassValue>) -> crate::interpreter::NewInstance {
         let mut inst = Self::new_instance_data(class);
         if !inst.has_raw_layout() {
             if let Some(plan) = Self::auto_init_plan(class) {
-                for s in &plan.slots {
-                    inst.set_slot_mutable(s.idx, s.is_mutable);
-                }
+                inst.apply_mut_words(&plan.mut_words);
             }
         }
         inst

@@ -1142,6 +1142,10 @@ struct GenCtx<'a> {
     /// `fresh_regs` のうち、クラスの生成（`C(..)`）の結果のレジスタ（object_memory_plan.md 3-1 の ⅳ の ①）。`xs.append(..)`・
     /// 生成の引数に渡すとき、コールバックへ「生成の結果」と知らせる（入れ子の値まで共有していなければ格納の走査を省く）。
     built_regs: HashSet<String>,
+    /// `mut` のローカル変数を最後に読む、呼び出しの位置引数の `Expr::Ident` の `node_id`（object_memory_plan.md 3-7・
+    /// [`last_use::moved_call_args`]）。クラスの生成の引数のときだけ、そのレジスタを `fresh_regs` に入れる（変数の参照を生成へ手放す）。
+    /// 関数を出力するたびに作り直す。
+    moved_args: HashSet<u32>,
     /// `built_regs` のうち、生成コードが番地へ書いて作った結果のレジスタ → (塊の番地のレジスタ〔今までの道を通ったら null〕, クラス)
     /// （3-1 の ⅳ の ②）。外の生成の番地の欄へ、子の塊をコールバックなしで移すのに使う。
     built_blocks: HashMap<String, (String, String)>,
@@ -2395,6 +2399,7 @@ pub fn generate_llvm_module(
 }
 
 mod blk;
+mod last_use;
 use blk::{blk_sig_of, merge_blk_reqs, BlkChildReq, BlkSig};
 mod call_args;
 mod context;
