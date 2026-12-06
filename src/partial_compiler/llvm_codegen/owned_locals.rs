@@ -25,7 +25,11 @@
 //
 // 番地で受け取る `mut` 仮引数（3-10 の ⅶ・[`GenCtx::addr_param_class`]）: 本体が `p.f` / `p.c.f` の読み書きでしか使わない `mut` 仮引数。
 // 入口で塊を取り（渡された番地か `CB_INST_BLOCK`）、読み書きのたびに誤りの印を見て、積まれていれば今までの道へ回す（呼ぶ側と共有する
-// 物へ、誤りの後に書かない・[`BlockSrc::Gated`]）。子の番地は覚えない（呼ぶ側の別名から子が差し替わりうる）。
+// 物へ、誤りの後に書かない・[`BlockSrc::Gated`]）。子の番地は入れ子の受け手の置き場（`ap_vars`）に覚え、ほかの呼び出しの後で捨てる。
+//
+// メソッドの受け手（3-10 の ⅷ）: `p.m(..)` は、`m` が番地で呼ぶ変種（`_blk`）を持ち受け手を番地か平たい読みで受けるなら
+// （[`GenCtx::blk_receiver_ok`]）、上の候補の条件を満たす使い方として数える。`_blk` の呼び出しは受け手の塊をそのまま渡す
+// （[`GenCtx::owned_receiver_block`]）。
 //
 // 戻り値を持っている番地で返す関数（3-10 の ⅳ・`owned_returns.rs`）の呼び出し `f(..)` も、生成と同じに扱う: `let p = f(..)` / `mut p = f(..)` は
 // 番地で持つローカルの候補（クラスは `f` の戻り値のクラス）、番地で受け取る仮引数への引数 `f(..)` は番地を渡す。どちらも `@f_own` を呼ぶ
@@ -36,6 +40,7 @@ use crate::expr_walk::SubPart;
 use crate::stmt_walk::StmtPart;
 use std::collections::{HashMap, HashSet};
 use super::*;
+use super::blk::BlkOp;
 
 /// 番地で持つローカル 1 つ（[`GenCtx::addr_locals`] の値）。
 ///
@@ -63,6 +68,9 @@ struct Scan {
     decls: HashMap<String, usize>,
     ctors: HashMap<String, (String, usize, bool)>,
     uses: Vec<(String, String, Option<String>)>,
+    /// `名前.メソッド(..)`（位置引数だけ）の呼び出し → (名前, メソッド, 引数の数, 引数が全部数の項の形か)。受け手を番地のまま `_blk` へ
+    /// 渡せるか（3-10 の ⅷ・`_blk` の呼び出しは引数が数の項であることを求める〔`numeric_leaf`〕）
+    calls: Vec<(String, String, usize, bool)>,
     args: Vec<(String, String, usize)>,
     bad: HashSet<String>,
 }
@@ -89,6 +97,18 @@ fn attr_parent(e: &Expr) -> Option<&Expr> {
     match e {
         Expr::Attr { object, .. } => Some(object),
         _ => None,
+    }
+}
+
+/// `e` が数の項の形か（数のリテラル・名前・`-x`・`+` / `-` / `*`）。名前の型は生成のときに `numeric_leaf` が決める（3-10 の ⅷ）。
+fn numeric_shape(e: &Expr) -> bool {
+    match e {
+        Expr::Int(_) | Expr::Float(_) | Expr::Ident { .. } => true,
+        Expr::UnaryOp { op: crate::ast::UnaryOp::Neg, operand, .. } => numeric_shape(operand),
+        Expr::BinOp { op: crate::ast::BinOp::Add | crate::ast::BinOp::Sub | crate::ast::BinOp::Mul, left, right, .. } => {
+            numeric_shape(left) && numeric_shape(right)
+        }
+        _ => false,
     }
 }
 
@@ -158,6 +178,20 @@ fn scan_expr(expr: &Expr, nested: bool, s: &mut Scan) {
     match expr {
         Expr::Attr { object, attr, .. } if !nested && ident_name(object).is_some() => {
             s.uses.push((ident_name(object).unwrap_or_default().to_string(), attr.clone(), None));
+            return;
+        }
+        // `p.m(..)`（位置引数だけ・3-10 の ⅷ）: 受け手は記録し、引数は走査する
+        Expr::Call { func, args, .. }
+            if !nested
+                && child_of_name(func).is_some()
+                && args.iter().all(|a| matches!(a, CallArg::Positional(_))) =>
+        {
+            let (n, m) = child_of_name(func).unwrap_or_default();
+            let leaves = args.iter().all(|a| numeric_shape(a.expr()));
+            s.calls.push((n.to_string(), m.to_string(), args.len(), leaves));
+            for a in args {
+                scan_expr(a.expr(), nested, s);
+            }
             return;
         }
         // `p.c.f`（3-10 の ⅵ）
@@ -240,7 +274,13 @@ impl<'a> GenCtx<'a> {
                     && !s.decls.contains_key(callee)
                     && self.addr_params.get(callee).and_then(|v| v.get(*i)).is_some_and(|c| c.as_deref() == Some(class.as_str()))
             });
-            if fields_ok && args_ok {
+            // `p.m(..)` は、受け手を番地のまま `_blk` へ渡せるメソッドだけ（3-10 の ⅷ）
+            let calls_ok = s
+                .calls
+                .iter()
+                .filter(|(n, _, _, _)| n == name)
+                .all(|(_, m, k, leaves)| *leaves && self.blk_receiver_ok(class, m, *k, *is_let));
+            if fields_ok && args_ok && calls_ok {
                 out.insert(name.clone(), (*key, *is_let));
                 let mut cs: Vec<String> = Vec::new();
                 for (_, c, _) in s.uses.iter().filter(|(n, _, sub)| n == name && sub.is_some()) {
@@ -423,7 +463,7 @@ impl<'a> GenCtx<'a> {
                 .is_some_and(|&t| matches!(t, Ty::Int | Ty::Float) && self.direct_read_plan(class, f, t).is_some())
         });
         // 子の数のフィールド `p.c.f` も読む本体（3-10 の ⅵ）: 出現を道ごとに見る（`param_field_uses` は `p.c` の `c` しか返さない）
-        (ok || self.param_paths_readable(class, &p.name, body)).then(|| class.to_string())
+        (ok || self.param_paths_readable(class, &p.name, body, false)).then(|| class.to_string())
     }
 
     /// `mut` の仮引数 `p` を番地で受け取るなら、そのクラス（3-10 の ⅶ）: 注釈が塊を読めるクラスで `__copy__` を持たず、本体が `p.f` の読み書き・
@@ -434,12 +474,12 @@ impl<'a> GenCtx<'a> {
         let class = p.type_ann.as_deref().filter(|c| self.block_readable_class(c) && !self.copy_hook_classes.contains(*c))?;
         let mut s = Scan::default();
         scan_stmts(body, false, &mut s);
-        let used = s.uses.iter().any(|(n, _, _)| n == &p.name);
-        (used && self.param_paths_readable(class, &p.name, body)).then(|| class.to_string())
+        let used = s.uses.iter().any(|(n, _, _)| n == &p.name) || s.calls.iter().any(|(n, _, _, _)| n == &p.name);
+        (used && self.param_paths_readable(class, &p.name, body, true)).then(|| class.to_string())
     }
 
     /// 仮引数 `name`（クラス `class`）の本体の出現 `name.f` / `name.c.f` が、どれも番地から読める数のフィールドか（3-10 の ⅵ）。
-    fn param_paths_readable(&self, class: &str, name: &str, body: &[Stmt]) -> bool {
+    fn param_paths_readable(&self, class: &str, name: &str, body: &[Stmt], mutable: bool) -> bool {
         let mut s = Scan::default();
         scan_stmts(body, false, &mut s);
         // 本体の中で同じ名前を束縛しない（`for p in ..`・入れ子の関数の仮引数など）
@@ -450,13 +490,52 @@ impl<'a> GenCtx<'a> {
                 None => self.num_field_readable(class, attr),
                 Some(f) => self.child_field_class(class, attr).is_some_and(|cc| self.num_field_readable(&cc, f)),
             })
+            && s.calls.iter().filter(|(n, _, _, _)| n == name).all(|(_, m, k, leaves)| *leaves && self.blk_receiver_ok(class, m, *k, !mutable))
     }
 
-    /// 本体が `name.c.f` の形で仮引数 `name` を使うか（入口で塊を取って [`Self::addr_param_blocks`] に覚えるか・3-10 の ⅵ）。
+    /// `class` の受け手 `x.method(..)`（引数 `nargs` 個）を、受け手の番地のまま `@X_blk` へ渡せるか（3-10 の ⅷ）: 番地で呼ぶ変種を
+    /// 持ち（この周回の `blk_ok`）、受け手の受け方がそのクラスの番地か平たい読み（`let` の受け手は `mut self` のメソッドを呼べない）、
+    /// ほかの仮引数が数だけ。
+    ///
+    /// 例: `class V: fn dot(let self, let k: float) -> float` の `blk_receiver_ok("V", "dot", 1, true)` は（`_blk` があれば）真
+    pub(super) fn blk_receiver_ok(&self, class: &str, method: &str, nargs: usize, is_let: bool) -> bool {
+        let sym = super::method_symbol(class, method);
+        let Some(sig) = self.blk_sigs.get(&sym).filter(|_| self.blk_ok.contains(&sym)) else { return false };
+        if sig.params.len() != nargs + 1 || !sig.params[1..].iter().all(|p| matches!(p, BlkOp::Num(_))) {
+            return false;
+        }
+        match &sig.params[0] {
+            BlkOp::Ptr(c) => !is_let && c == class,
+            BlkOp::Ref(c) => c == class,
+            BlkOp::Flat(c) => {
+                c == class
+                    && self
+                        .class_fields_ord
+                        .get(c)
+                        .is_some_and(|fs| fs.iter().all(|(f, t)| self.direct_read_plan(c, f, *t).is_some()))
+            }
+            BlkOp::Num(_) => false,
+        }
+    }
+
+    /// 本体が `name.c.f` の形か受け手 `name.m(..)` で仮引数 `name` を使うか（入口で塊を取って [`Self::addr_param_blocks`] に覚えるか・
+    /// 3-10 の ⅵ・ⅷ）。
     pub(super) fn param_has_child_uses(name: &str, body: &[Stmt]) -> bool {
         let mut s = Scan::default();
         scan_stmts(body, false, &mut s);
-        s.uses.iter().any(|(n, _, sub)| n == name && sub.is_some())
+        s.uses.iter().any(|(n, _, sub)| n == name && sub.is_some()) || s.calls.iter().any(|(n, _, _, _)| n == name)
+    }
+
+    /// `e` が番地で持つローカルか、塊を覚えた番地で受け取る仮引数の名前なら、(速い道の塊〔今までの道で作った・誤りが積まれた後なら空〕,
+    /// ハンドルを作る本当の塊, ハンドル) を読むコードを出す（3-10 の ⅷ: `_blk` へ受け手を番地のまま渡す。外れた道は
+    /// `owned_inst_handle(本当の塊, ハンドル)` でハンドルにする）。
+    pub(super) fn owned_receiver_block(&mut self, e: &Expr) -> Option<(String, String, String)> {
+        if let Some(al) = self.addr_local_of(e) {
+            let (p, h) = self.load_addr_local(&al);
+            return Some((p.clone(), p, h));
+        }
+        let name = ident_name(e)?;
+        self.addr_param_src(name)
     }
 
     /// `e` が `p.c`（`p` は塊を覚えた番地で受け取る仮引数・`c` は子のインスタンスの欄）なら (`p` の名前, `p` のクラス, `c`, 子のクラス)。

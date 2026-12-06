@@ -538,8 +538,16 @@ impl<'a> GenCtx<'a> {
         // `CB_ATTR_BLOCKS` の 1 回でまとめて取る（7-18）。根を読むのは何も起こさないので、順を変えても見分けられない
         type Got = (String, Option<String>, String, Option<String>);
         let mut srcs: Vec<(usize, String, String, Option<String>, Option<String>)> = Vec::new();
+        // 番地で持つローカル・番地で受け取る仮引数の受け手は、塊をそのまま使う（ハンドルにしない・3-10 の ⅷ）
+        let mut direct: Vec<(usize, String, String, String)> = Vec::new();
         for (i, (op, want)) in operands.iter().zip(&sig.params).enumerate() {
             let (BlkOp::Ptr(c) | BlkOp::Flat(c) | BlkOp::Ref(c)) = want else { continue };
+            if i == 0 {
+                if let Some((p, real, h)) = self.owned_receiver_block(op) {
+                    direct.push((i, p, real, h));
+                    continue;
+                }
+            }
             let (src_e, a, pc) = match op {
                 Expr::Attr { object: parent, attr: a, .. } => {
                     (parent.as_ref(), Some(a.clone()), self.receiver_class(parent).map(|r| r.class))
@@ -557,6 +565,10 @@ impl<'a> GenCtx<'a> {
         let mut got: Vec<Option<Got>> = vec![None; operands.len()];
         for ((i, _, h, a, _), (p, ic)) in srcs.into_iter().zip(blocks) {
             got[i] = Some((h, a, p, ic));
+        }
+        for (i, p, _, _) in &direct {
+            // ハンドルは外れた道の頭で本当の塊から作る（下の 5）
+            got[*i] = Some(("0".to_string(), None, p.clone(), None));
         }
 
         // ── 3) 確かめる（外れたら遅い道へ） ──
@@ -688,6 +700,13 @@ impl<'a> GenCtx<'a> {
         let region = (matches!(ret, Ty::Float | Ty::Int) || self.call_value_discarded(func))
             .then(|| self.begin_fallback_region())
             .flatten();
+        // 番地のまま渡した受け手（3-10 の ⅷ）: セルを埋める読み出しに使うハンドルを、本当の塊から作る
+        for (i, _, real, h) in &direct {
+            let hh = self.owned_inst_handle(real, h);
+            if let Some(g) = got[*i].as_mut() {
+                g.0 = hh;
+            }
+        }
         // 次から速い道を通れるように、空だった入れ子の受け手・引数の番地の読み出しの IC のセルを埋める（`CB_ATTR_BLOCK` は
         // セルが空のうちは空を返す）。ガード付きの受け手は、ガードのセルが空なら埋める（結果は今までの呼び出しのガードが
         // もう一度決める）。番地が取れてほかの検査で外れたとき（`__copy__` を持つクラスがある など）は何も足さない。

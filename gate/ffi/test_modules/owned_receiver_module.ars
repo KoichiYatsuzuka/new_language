@@ -1,0 +1,45 @@
+class V:
+    mut x: float
+    mut y: float
+    fn dot(self, k: float) -> float:
+        ...
+    fn scale(mut self, k: float) -> None:
+        ...
+    fn __init__(mut self, x: float, y: float) -> None:
+        ...
+
+
+class Node:
+    mut name: str
+    mut at: V
+    mut w: float
+    fn weight(self, k: float) -> float:
+        ...
+    fn grow(mut self, d: float) -> None:
+        ...
+    fn __init__(mut self, name: str, at: V, w: float) -> None:
+        ...
+
+
+fn local_calls(n: int) -> float:
+    ...
+
+class C:
+    mut n: int
+    fn per(self, d: int) -> int:
+        ...
+    fn __init__(mut self, n: int) -> None:
+        ...
+
+
+fn let_param_call(v: V, k: float) -> float:
+    ...
+
+fn mut_param_call(mut b: Node, d: float) -> float:
+    ...
+
+fn pass_calls(n: int) -> float:
+    ...
+
+fn per_of(d: int) -> int:
+    ...

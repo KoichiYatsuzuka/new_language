@@ -703,3 +703,48 @@ fn keep(mut b: B) -> B:
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     assert!(!ir.contains("@keep_pre("), "a mut parameter used as a value");
 }
+
+/// メソッドの受け手（object_memory_plan.md 3-10 の ⅷ）: 番地で呼ぶ変種（`_blk`）を持つメソッドの受け手にだけ使うローカル・仮引数は
+/// 番地で持ち・受け取り、`_blk` へ塊をそのまま渡す。`_blk` を持たないメソッドの受け手は今までどおり。
+#[test]
+fn blk_receivers_keep_addresses() {
+    const SRC: &str = "\
+class V:
+    mut x: float
+    mut y: float
+
+    fn dot(let self, let k: float) -> float:
+        return (self.x + self.y) * k
+
+    fn scale(mut self, let k: float) -> None:
+        self.x = self.x * k
+        self.y = self.y * k
+
+    fn show(let self) -> str:
+        return str(self.x)
+
+fn local(let n: int) -> float:
+    mut v = V(float(n), 1.0)
+    v.scale(2.0)
+    return v.dot(0.5)
+
+fn param(mut v: V, let k: float) -> float:
+    v.scale(k)
+    return v.dot(1.0)
+
+fn shown(let n: int) -> int:
+    let v = V(float(n), 1.0)
+    return len(v.show())
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    let l = body("local_impl");
+    assert_eq!(calls(&l, super::CB_ALLOC_INSTANCE), 1, "the receiver is held by address");
+    assert!(l.iter().any(|x| x.contains("@V__scale_blk(")) && l.iter().any(|x| x.contains("@V__dot_blk(")), "{l:?}");
+    let bad = slots_live_at_ret(&l);
+    assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
+    assert!(ir.contains("define internal double @param_pre(i64 %_h0, double %_h1, ptr %_bpa0)"), "a receiver parameter by address");
+    assert_eq!(calls(&body("shown_impl"), super::CB_ALLOC_INSTANCE), 0, "a method without `_blk` keeps the handle");
+}

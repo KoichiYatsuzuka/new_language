@@ -509,7 +509,8 @@ fn drive(mut c: C) -> int:
 {twice}");
     assert!(ir.contains("define internal i64 @C__ratio_blk("), "the floor division helper is allowed");
     assert!(!ir.contains("@C__loud_blk"), "print is still a callback that drops the variant");
-    let drive = body_of("@drive_impl(").expect("drive is compiled");
+    // `c` は番地で呼ぶ変種の受け手にだけ使う `mut` 仮引数なので、本体は `_pre`（object_memory_plan.md 3-10 の ⅷ）
+    let drive = body_of("@drive_pre(").or_else(|| body_of("@drive_impl(")).expect("drive is compiled");
     let at = drive.find("= call i64 @C__twice_blk(").unwrap_or_else(|| panic!("{drive}"));
     assert!(drive[at..].lines().nth(1).is_some_and(|l| l.ends_with(", -2")), "drive checks the marker after twice:
 {drive}");
@@ -576,7 +577,8 @@ fn drive(mut b: B, mut h: Holder) -> float:
 {b}");
     }
     // 呼ぶ側: 子の語 1 をセルと比べ、子の初期化の印（`push` は不変の印も）を見てから呼ぶ
-    let drive = body_of("@drive_impl(").expect("drive is compiled").join("
+    // 受け手は番地で呼ぶ変種の受け手にだけ使う `mut` 仮引数なので、本体は `_pre`（object_memory_plan.md 3-10 の ⅷ）
+    let drive = body_of("@drive_pre(").or_else(|| body_of("@drive_impl(")).expect("drive is compiled").join("
 ");
     assert!(drive.contains("call i64 @B__push_blk(ptr "), "{drive}");
     assert!(drive.contains("call double @B__twice_blk(ptr "), "{drive}");
@@ -1527,9 +1529,12 @@ class K:
     let next = step.lines().nth(blk_at + 1).unwrap_or("");
     assert!(!next.contains("store ptr null"), "the blocks survive a `_blk` call:\n{step}");
     let other = def("define internal i64 @K__other_pre(");
-    // `o` は self ではないので子の塊は渡さないが、`o` そのものの塊は渡す
-    let o_call = other.lines().find(|l| l.contains("call i64 @K__flip_pre(")).unwrap_or_else(|| panic!("{other}"));
-    assert!(o_call.ends_with(", ptr null, ptr null)") && !o_call.contains("ptr null, ptr null, ptr null"), "o's block: {o_call}");
+    // `o` は番地で呼ぶ変種の受け手にだけ使う `mut` 仮引数なので番地でも受け取り（object_memory_plan.md 3-10 の ⅷ）、速い道は `o` の塊を
+    // `@K__flip_blk` へそのまま渡す（以前は `@K__flip_pre` に `o` の塊を渡していた）
+    assert!(other.contains("ptr %_bpa1)"), "o is received by address:
+{other}");
+    assert!(other.contains("call i64 @K__flip_blk(ptr "), "o's block goes to the block variant:
+{other}");
 }
 
 /// 例外を出しうる関数（コールバックを呼ぶ関数・`raise` を持つ関数）を直接呼んだ後だけ、例外が積まれているかを

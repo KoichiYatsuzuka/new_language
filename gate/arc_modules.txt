@@ -127,3 +127,4 @@ native gate/ffi/test_modules/owned_locals_module.ar
 native gate/ffi/test_modules/owned_append_module.ar
 native gate/ffi/test_modules/owned_child_module.ar
 native gate/ffi/test_modules/owned_mut_param_module.ar
+native gate/ffi/test_modules/owned_receiver_module.ar

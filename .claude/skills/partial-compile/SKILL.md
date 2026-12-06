@@ -904,6 +904,15 @@ same reason. Children are cached in `ap_vars` slots (dropped after other calls, 
 holds the parameter's class: `param_classes` omits classes without number fields. Measured (7730U): passing a `mut` local 8.2x, a
 VM-passed `mut` parameter updating children in a loop 12.9x, `h.v.x = 0.0 - h.v.x` (formerly 7-17 ②) 0.98x.
 
+**Receivers of block variants by address (3-10 ⅷ, `owned_locals.rs` + `blk.rs`).** The scan records `p.m(..)` (positional) as a call
+(`Scan::calls`); an address-held local or address parameter may be such a receiver when `m` has a `_blk` variant in this round's `blk_ok`,
+takes the receiver as its class's block or flat read (a `let` receiver cannot call a `mut self` method), its other parameters are numbers
+and the arguments have a numeric shape (`blk_receiver_ok`, `numeric_shape`; the real check is still `numeric_leaf` at the call). In
+`emit_blk_method_call` such a receiver's block is used directly (`owned_receiver_block` → (fast block, real block, handle); a `mut`
+parameter reads ⅶ's `%_ip_p`); the slow path first turns the real block into a handle (`owned_inst_handle`) because the cell-filling reads
+need one (passing 0 made `recv.c` read `None`). Measured (7730U): per-iteration local receiver 1.42x, VM-passed `mut` parameter receiver
+1.64x.
+
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
 - a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is
