@@ -253,6 +253,10 @@ impl<'a> GenCtx<'a> {
                 if let Some(r) = self.emit_addr_param_child_read(object, attr, known_ty) {
                     return r;
                 }
+                // 番地で受け取る `mut` 仮引数の数のフィールド（3-10 の ⅶ）
+                if let Some(r) = self.emit_addr_param_read(object, attr, known_ty) {
+                    return r;
+                }
                 if let Some(r) = self.emit_nested_field_read(object, attr, known_ty) {
                     return r;
                 }

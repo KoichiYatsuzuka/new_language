@@ -893,6 +893,17 @@ old rule rejected it and the path rule accepts it (`param_paths_readable`), so e
 `addr_param_blocks`, which also backs a safety net for any other read of the name. Measured (7730U): 1.54x for a per-iteration local,
 1.78x for passing a `let` local to a function reading its children.
 
+**`mut` parameters by address (3-10 ⅶ, `owned_locals.rs` + `BlockSrc::Gated`).** A `mut` parameter used only as `p.f` / `p.c.f` (reads,
+writes, compound assignments; class without `__copy__`; no rebinding of the name — `mut_addr_param_class`) also gets `%_bpa{i}`; callers
+pass the block of a `mut` address-held local (shared, not copied — `mut_addr_params`, and ⅱ's candidate rule accepts such arguments) or of
+a fresh construction. At entry the callee takes the block (passed or `CB_INST_BLOCK`) and seeds the variable's block slot `%_ip_p` with it
+(null when an error is already pending); every access loads `%_ip_p`, which `finish_block_cache` nulls after any call that left an error
+pending, so writes after an error go to the old path and do nothing (the object is shared with the caller — known_bugs.md #26).
+`BlockSrc::Gated { p, real, h }` keeps the fast-path block apart from the block a miss turns into a handle; `OwnedField` gained `real` for the
+same reason. Children are cached in `ap_vars` slots (dropped after other calls, which may replace a child). `addr_param_blocks` now also
+holds the parameter's class: `param_classes` omits classes without number fields. Measured (7730U): passing a `mut` local 8.2x, a
+VM-passed `mut` parameter updating children in a loop 12.9x, `h.v.x = 0.0 - h.v.x` (formerly 7-17 ②) 0.98x.
+
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
 - a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is

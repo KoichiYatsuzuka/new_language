@@ -153,6 +153,25 @@ impl<'a> GenCtx<'a> {
                         return;
                     }
                 }
+                // 番地で受け取る `mut` 仮引数の数のフィールド `p.f = v` と子の `p.c.f = v`（3-10 の ⅶ）: 値 → 塊へ書く
+                if trait_name.is_none() {
+                    if self.mut_addr_param_of(object).is_some_and(|c| self.direct_write_field(&c, attr)) {
+                        let (val, vt) = self.gen_expr(value);
+                        if !self.emit_addr_param_write(object, attr, &val, vt) {
+                            let h = self.addr_param_handle(ident_name(object).unwrap_or_default()).expect("a registered parameter");
+                            self.emit_attr_assign_typed(&h, attr, &val, vt);
+                        }
+                        return;
+                    }
+                    if self.addr_param_child_class(object).is_some_and(|cc| self.direct_write_field(&cc, attr)) {
+                        let (val, vt) = self.gen_expr(value);
+                        if !self.emit_addr_param_child_write(object, attr, &val, vt) {
+                            let oh = self.addr_param_child_handle(object).expect("a registered parameter");
+                            self.emit_attr_assign_typed(&oh, attr, &val, vt);
+                        }
+                        return;
+                    }
+                }
                 // 番地で呼ぶ変種の本体の `self.f = v`（7-14）: 検査なしで書く（呼ぶ側が不変でないことを確かめてある）
                 if trait_name.is_none() && self.blk_self.is_some() && ident_name(object) == Some("self") {
                     let (val, vt) = self.gen_expr(value);
@@ -225,6 +244,40 @@ impl<'a> GenCtx<'a> {
                             let h = self.addr_local_handle(&al);
                             let (oh, _) = self.emit_attr_read(&h, &c, None);
                             self.emit_attr_assign_typed(&oh, attr, &res, rest);
+                        }
+                        return;
+                    }
+                }
+                // 番地で受け取る `mut` 仮引数の `p.f op= v` / `p.c.f op= v`（3-10 の ⅶ）: 右辺 → 読み → 演算 → 書き（下と同じ順）
+                if let (None, Expr::Attr { node_id, .. }) = (trait_name, target) {
+                    let known = self.field_ty_resolved(object, attr, *node_id);
+                    let class = self.mut_addr_param_of(object).map(|c| (c, false)).or_else(|| {
+                        let cc = self.addr_param_child_class(object)?;
+                        self.mut_addr_param_of(attr_parent_expr(object)?).map(|_| (cc, true))
+                    });
+                    let ok = class.as_ref().is_some_and(|(c, _)| {
+                        known.is_some_and(|t| matches!(t, Ty::Int | Ty::Float) && self.direct_read_plan(c, attr, t).is_some())
+                            && self.direct_write_field(c, attr)
+                    });
+                    if let (true, Some((_, child))) = (ok, class) {
+                        let (rv, rt) = self.gen_expr(value);
+                        let read = match child {
+                            false => self.emit_addr_param_read(object, attr, known),
+                            true => self.emit_addr_param_child_read(object, attr, known),
+                        };
+                        let (old, old_t) = read.expect("`ok` checked that the field is read from the block");
+                        let (res, rest) = self.specialize_binop(op, &old, old_t, &rv, rt);
+                        let wrote = match child {
+                            false => self.emit_addr_param_write(object, attr, &res, rest),
+                            true => self.emit_addr_param_child_write(object, attr, &res, rest),
+                        };
+                        if !wrote {
+                            let h = match child {
+                                false => self.addr_param_handle(ident_name(object).unwrap_or_default()),
+                                true => self.addr_param_child_handle(object),
+                            }
+                            .expect("a registered parameter");
+                            self.emit_attr_assign_typed(&h, attr, &res, rest);
                         }
                         return;
                     }
@@ -2400,4 +2453,12 @@ struct PinnedLoop {
     class: String,
     /// 入口のコールバックへ渡した照合のセル（`ptr @_icN`）。周ごとに要素の塊の語 1 と比べる（3-1 の ⅲ の ④）
     cell: String,
+}
+
+/// `e` が `x.属性` なら `x`（3-10 の ⅶ）。
+fn attr_parent_expr(e: &Expr) -> Option<&Expr> {
+    match e {
+        Expr::Attr { object, .. } => Some(object),
+        _ => None,
+    }
 }

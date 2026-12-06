@@ -661,3 +661,45 @@ fn takes_child(let b: Node) -> V:
     assert_eq!(calls(&body("as_value_impl"), super::CB_ALLOC_INSTANCE), 1, "only the child moved into the slot is built owned");
     assert!(!ir.contains("@takes_child_pre("), "a parameter whose child is used as a value");
 }
+
+/// `mut` の仮引数（object_memory_plan.md 3-10 の ⅶ）: `p.f` / `p.c.f` の読み書きだけに使う `mut` 仮引数は番地でも受け取り（`_pre` の
+/// `%_bpa`）、読み書きのたびに誤りの印を見る（`select`）。呼ぶ側は `mut` の番地で持つローカルの番地を渡す（写さない）。値として使う
+/// `mut` 仮引数は今までどおり。
+#[test]
+fn mut_params_receive_blocks() {
+    const SRC: &str = "\
+class V:
+    mut x: float
+
+class B:
+    mut name: str
+    mut pos: V
+    mut n: int
+
+fn bump(mut b: B, let d: float) -> None:
+    b.pos.x += d
+    b.n += 1
+
+fn run(let k: int) -> int:
+    mut b = B(\"b\", V(0.0), 0)
+    bump(b, 1.5)
+    bump(b, 2.5)
+    return b.n
+
+fn keep(mut b: B) -> B:
+    return b
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    assert!(ir.contains("define internal i64 @bump_pre(i64 %_h0, double %_h1, ptr %_bpa0)"), "a mut parameter by address");
+    let b = body("bump_pre");
+    assert!(b.iter().any(|l| l.contains("select i1") && l.ends_with("ptr null")), "writes look at the pending flag:\n{b:?}");
+    let r = body("run_impl");
+    let calls: Vec<&String> = r.iter().filter(|l| l.contains("@bump_pre(")).collect();
+    assert_eq!(calls.len(), 2, "{r:?}");
+    assert!(calls.iter().all(|l| !l.ends_with("ptr null)")), "the mut local's block is passed: {calls:?}");
+    let bad = slots_live_at_ret(&r);
+    assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
+    assert!(!ir.contains("@keep_pre("), "a mut parameter used as a value");
+}

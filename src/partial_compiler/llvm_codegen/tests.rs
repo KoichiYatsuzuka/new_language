@@ -248,10 +248,11 @@ class P:
     mut x: float
     mut y: float
 
-fn after(mut p: P, let xs: list[int]) -> None:
+fn after(mut p: P, let xs: list[int]) -> P:
     p.y = 1.0
     let k = xs[5]
     p.y = 3.0
+    return p
 ";
     let tokens = Lexer::new(src, "").tokenize();
     let stmts = Parser::new(tokens, None).parse_program().expect("parse error");
@@ -422,7 +423,10 @@ fn adds(mut h: H) -> None:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> Vec<String> {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        // 番地で受け取る仮引数を持つ関数（object_memory_plan.md 3-10 の ⅶ）は本体が `_pre`（`_impl` は包み）
+        let def = |v: &str| ir.lines().position(|l| l.starts_with("define") && l.contains(&format!("@{f}_{v}(")));
+        let line = def("pre").or_else(|| def("impl")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = ir.lines().take(line).map(|l| l.len() + 1).sum::<usize>();
         ir[start..].lines().take_while(|l| *l != "}").map(str::to_string).collect()
     };
     assert!(
@@ -1322,6 +1326,10 @@ class H:
     mut k: K
     mut name: str
 
+    fn flip_self(mut self) -> None:
+        self.v.x = 0.0 - self.v.x
+        self.v.y = self.w.x * 2.0 + self.v.y
+
 fn reads(mut h: H) -> float:
     return h.v.x * 2.0
 
@@ -1366,7 +1374,10 @@ fn call_labels(mut k: K) -> int:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        // 番地で受け取る仮引数を持つ関数（object_memory_plan.md 3-10 の ⅶ）は本体が `_pre`（`_impl` は包み）
+        let def = |v: &str| ir.lines().position(|l| l.starts_with("define") && l.contains(&format!("@{f}_{v}(")));
+        let line = def("pre").or_else(|| def("impl")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = ir.lines().take(line).map(|l| l.len() + 1).sum::<usize>();
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let field = |n: usize| format!("i32 0, i32 {n}\n");
@@ -1383,8 +1394,9 @@ fn call_labels(mut k: K) -> int:
     assert_eq!(saves("call_labels"), 1, "labels pushes its result:\n{}", body_of("call_labels"));
     assert_eq!(saves("call_flips_named"), 1, "flips_named pushes h.v:\n{}", body_of("call_flips_named"));
 
-    // ② 速い道: 書き込み先（不変の印・読む x の初期化の印）と読み出し先（y の初期化の印は書き込み先と同じ番地）を確かめる
-    let flips = body_of("flips");
+    // ② 速い道: 書き込み先（不変の印・読む x の初期化の印）と読み出し先（y の初期化の印は書き込み先と同じ番地）を確かめる。
+    // 番地で受け取る `mut` 仮引数（`flips` の `h`・object_memory_plan.md 3-10 の ⅶ）は別の道なので、同じ文を `self` で書いたメソッドで見る
+    let flips = body_of("H__flip_self");
     let x_mask = (block::IMMUTABLE | block::init_bit(0)) as i64;
     let xy_mask = (block::IMMUTABLE | block::init_bit(1)) as i64;
     assert!(flips.contains(&format!(", {x_mask}\n")), "h.v.x = 0.0 - h.v.x checks x's init bit and the flag:\n{flips}");

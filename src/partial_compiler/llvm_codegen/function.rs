@@ -41,6 +41,7 @@ impl<'a> GenCtx<'a> {
         self.set_addr_local_cands(params, body);
         self.addr_locals.clear();
         self.addr_param_blocks.clear();
+        self.mut_param_blocks.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -195,9 +196,10 @@ impl<'a> GenCtx<'a> {
 
         // 番地で受け取る仮引数で本体が `p.c.f` を読むもの（3-10 の ⅵ）: 入口で塊を取り（先読みで取ってあればそれ）、入れ子の読みと
         // ほかの形の読み（安全網）に使う
+        // `mut` の仮引数（3-10 の ⅶ）は全部: 読み書きのたびに塊を使い、誤りが積まれていれば今までの道へ回す
         for (i, p) in params.iter().enumerate() {
             let Some(class) = addr_ps.get(i).cloned().flatten() else { continue };
-            if !Self::param_has_child_uses(&p.name, body) {
+            if !p.mutable && !Self::param_has_child_uses(&p.name, body) {
                 continue;
             }
             let handle = format!("%_h{i}");
@@ -206,7 +208,19 @@ impl<'a> GenCtx<'a> {
                 None => self.emit_passed_param_block(&class, &handle, &format!("%_bpa{i}")),
             };
             if let Some(b) = block {
-                self.addr_param_blocks.insert(p.name.clone(), (b, handle));
+                if p.mutable {
+                    // 変数の塊の置き場を塊で始める（誤りが積まれた後に呼ばれたら空: 今までの道が何もしない・known_bugs.md #38）
+                    let pf = self.pending_flag_ptr();
+                    let flag = self.fresh_reg();
+                    self.ec(&format!("{flag} = load atomic i32, ptr {pf} monotonic, align 4"));
+                    let clear = self.fresh_reg();
+                    self.ec(&format!("{clear} = icmp eq i32 {flag}, 0"));
+                    let g = self.fresh_reg();
+                    self.ec(&format!("{g} = select i1 {clear}, ptr {b}, ptr null"));
+                    self.seed_block_cache(&format!("%_al_{}", p.name), &class, &g);
+                    self.mut_param_blocks.insert(p.name.clone());
+                }
+                self.addr_param_blocks.insert(p.name.clone(), (b, handle, class.clone()));
             }
         }
 
@@ -483,6 +497,7 @@ impl<'a> GenCtx<'a> {
         self.set_addr_local_cands(params, body);
         self.addr_locals.clear();
         self.addr_param_blocks.clear();
+        self.mut_param_blocks.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -633,6 +648,7 @@ impl<'a> GenCtx<'a> {
         self.set_addr_local_cands(params, body);
         self.addr_locals.clear();
         self.addr_param_blocks.clear();
+        self.mut_param_blocks.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -721,6 +737,7 @@ impl<'a> GenCtx<'a> {
         self.set_addr_local_cands(params, body);
         self.addr_locals.clear();
         self.addr_param_blocks.clear();
+        self.mut_param_blocks.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();

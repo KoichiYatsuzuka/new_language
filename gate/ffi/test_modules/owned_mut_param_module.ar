@@ -1,0 +1,46 @@
+# owned_mut_param_module.ar — `mut` の仮引数を番地で受け取り、呼ぶ側と共有したまま数のフィールドと子の数のフィールドを読み書きする
+# （object_memory_plan.md 3-10 の ⅶ）。gate/ffi/owned_mut_param.ar が読む
+
+class V:
+    mut x: float
+    mut y: float
+
+class Body:
+    mut name: str
+    mut pos: V
+    mut vel: V
+    mut mass: float
+    mut hits: int
+
+# 数のフィールド・子の数のフィールドの読み書きと複合代入
+fn step(mut b: Body, let dt: float) -> None:
+    b.pos.x += b.vel.x * dt
+    b.pos.y = b.pos.y + b.vel.y * dt
+    b.hits += 1
+
+fn clamp(mut v: V, let lim: float) -> int:
+    if v.x > lim:
+        v.x = lim
+        return 1
+    return 0
+
+# `mut` の番地で持つローカルを写さずに渡す（呼ばれた側の書き込みが見える）
+fn run_local(let n: int) -> float:
+    mut b = Body("b", V(0.0, 0.0), V(1.0, 2.0), 1.0, 0)
+    mut i = 0
+    while i < n:
+        step(b, 0.5)
+        i += 1
+    return b.pos.x + b.pos.y + float(b.hits)
+
+# 作りたての値を渡す
+fn run_temp(let x: float) -> int:
+    return clamp(V(x, 0.0), 1.0)
+
+# 書いた後でコールバックが誤りを積む（`xs[n]` の範囲外）: その後の書き込みは起きない（呼ぶ側に見える）
+fn write_then_fail(mut b: Body, let n: int) -> None:
+    let xs = [1.0, 2.0]
+    b.hits = 1
+    b.mass = xs[n]
+    b.hits = 2
+    b.pos.x = 9.0

@@ -672,8 +672,13 @@ enum BlockSrc<'s> {
     /// 親が番地で持つローカル・番地で受け取る仮引数（3-10 の ⅵ）の入れ子の受け手 `p.attr`: 親の塊の番地 `p`（空のことがある）と親の
     /// ハンドル `h`（`p` が空でなければ 0 でありうる）、親のクラス `pclass`（欄を持つクラス）。子の番地は親の塊の欄から読み、外れた道だけ
     /// 親をハンドルにして `CB_ATTR_BLOCK` / `CB_GET_ATTR_IC`。
-    /// `cache` は子の番地を覚える置き場（空で始め、空なら読んで入れる。子は関数の中で差し替えられない）。
-    OwnedField { p: &'s str, h: &'s str, attr: &'s str, pclass: &'s str, cache: Option<&'s str> },
+    /// `cache` は子の番地を覚える置き場（空で始め、空なら読んで入れる。子は関数の中で差し替えられない）。`real` は外れた道で親の
+    /// ハンドルを作る番地（`p` は誤りが積まれていれば空にした番地でありうる・[`BlockSrc::Gated`]。ほかは `p` と同じ）。
+    OwnedField { p: &'s str, real: &'s str, h: &'s str, attr: &'s str, pclass: &'s str, cache: Option<&'s str> },
+    /// 番地で受け取る `mut` 仮引数（3-10 の ⅶ）: 速い道の番地 `p`（入口で得た塊。このスレッドに誤りが積まれていれば空）と、外れた道で
+    /// ハンドルを作る本当の塊 `real`（空なら `h`）、仮引数のハンドル `h`（呼ぶ側が番地を渡したら 0）。誤りの後に呼ぶ側と共有する物へ
+    /// 書かない（今までの道が何もしない・known_bugs.md #26）。
+    Gated { p: &'s str, real: &'s str, h: &'s str },
 }
 
 /// 番地を並べて取る受け手 1 つ（[`GenCtx::emit_block_srcs`]）: (クラス, 親か変数のハンドル, 入れ子なら親の属性, 入れ子なら親のクラス)。
@@ -1212,8 +1217,13 @@ struct GenCtx<'a> {
     /// 番地で持つことにしたローカル（宣言を出した所で入れる・`owned_locals::AddrLocal`）。
     addr_locals: HashMap<String, owned_locals::AddrLocal>,
     /// 番地で受け取る仮引数のうち、本体が `p.c.f` を読むもの（3-10 の ⅵ）→ (入口で得た塊の番地〔空のことがある〕, 仮引数のハンドル
-    /// `%_h{i}`〔番地があれば 0 でありうる〕)。入れ子の読みは親の塊の欄から子の番地を読み、ほかの形で `p` を読む所はハンドルにする。
-    addr_param_blocks: HashMap<String, (String, String)>,
+    /// `%_h{i}`〔番地があれば 0 でありうる〕, クラス)。入れ子の読みは親の塊の欄から子の番地を読み、ほかの形で `p` を読む所はハンドルにする。
+    /// ⚠ クラスは `param_classes` から引かない（数のフィールドを持たないクラスの仮引数は載らない）。
+    addr_param_blocks: HashMap<String, (String, String, String)>,
+    /// `addr_param_blocks` のうち `mut` の仮引数（3-10 の ⅶ・読み書きのたびに誤りの印を見る・子の番地を覚えない）。
+    mut_param_blocks: HashSet<String>,
+    /// 番地で受け取る `mut` 仮引数（3-10 の ⅶ）: (関数のシンボル, 位置)。呼ぶ側は `mut` の番地で持つローカルを写さずに渡す。
+    mut_addr_params: HashSet<(String, usize)>,
     /// 番地で持つローカルの、本体が `p.c.f` で読む子の欄 `c` の並び（3-10 の ⅵ・宣言の所で子の番地の置き場を空にする）。
     addr_local_children: HashMap<String, Vec<String>>,
     /// 子の番地の置き場（3-10 の ⅵ）: (番地で持つローカルか仮引数の名前, 子の欄) → `alloca ptr`（入口で空）。
@@ -2341,6 +2351,20 @@ fn generate_llvm_module_with(
             .filter_map(|f| {
                 let v: Vec<Option<String>> = f.params.iter().map(|p| ctx.addr_param_class(p, f.body)).collect();
                 v.iter().any(Option::is_some).then(|| (f.symbol.clone(), v))
+            })
+            .collect();
+        // そのうち `mut` の仮引数（3-10 の ⅶ・呼ぶ側は `mut` の番地で持つローカルを写さずに渡す）
+        ctx.mut_addr_params = eligible
+            .iter()
+            .filter(|f| ctx.addr_params.contains_key(&f.symbol))
+            .flat_map(|f| {
+                let v = &ctx.addr_params[&f.symbol];
+                f.params
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, p)| p.mutable && v.get(*i).is_some_and(Option::is_some))
+                    .map(|(i, _)| (f.symbol.clone(), i))
+                    .collect::<Vec<_>>()
             })
             .collect();
         // 戻り値を持っている番地で返す自由関数（3-10 の ⅳ）

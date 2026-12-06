@@ -21,7 +21,11 @@
 // 生成 `C(..)` ならアリーナに積まずに作って番地を渡し（呼んだ後で放す）、`let` の番地で持つローカルなら置き場の番地を渡す（変数の
 // ハンドルは速い道なら 0）。どちらも束縛の写し（`copy_for_let`）をしない: 作りたての値・`let` の値は写さずに束縛し、凍らせるのは数の
 // フィールドを読むだけの本体からは見分けられない。番地で持つローカルを引数に渡すのは、この形の呼び出しの `let` 仮引数へ渡すときだけ
-// （走査の `args`）。
+// （走査の `args`）と、`mut` の変数を番地で受け取る `mut` 仮引数へ渡すとき（共有・3-10 の ⅶ）。
+//
+// 番地で受け取る `mut` 仮引数（3-10 の ⅶ・[`GenCtx::addr_param_class`]）: 本体が `p.f` / `p.c.f` の読み書きでしか使わない `mut` 仮引数。
+// 入口で塊を取り（渡された番地か `CB_INST_BLOCK`）、読み書きのたびに誤りの印を見て、積まれていれば今までの道へ回す（呼ぶ側と共有する
+// 物へ、誤りの後に書かない・[`BlockSrc::Gated`]）。子の番地は覚えない（呼ぶ側の別名から子が差し替わりうる）。
 //
 // 戻り値を持っている番地で返す関数（3-10 の ⅳ・`owned_returns.rs`）の呼び出し `f(..)` も、生成と同じに扱う: `let p = f(..)` / `mut p = f(..)` は
 // 番地で持つローカルの候補（クラスは `f` の戻り値のクラス）、番地で受け取る仮引数への引数 `f(..)` は番地を渡す。どちらも `@f_own` を呼ぶ
@@ -230,8 +234,9 @@ impl<'a> GenCtx<'a> {
                 Some(f) => self.child_field_class(class, attr).is_some_and(|cc| self.num_field_readable(&cc, f)),
             });
             // 引数に渡すのは、`let` の変数を、同じクラスを番地で受け取る仮引数へ渡すときだけ（呼ぶ先がローカルの名前なら外す）
+            // `mut` の変数は、番地で受け取る `mut` 仮引数へ写さずに渡す（共有・3-10 の ⅶ）
             let args_ok = s.args.iter().filter(|(n, _, _)| n == name).all(|(_, callee, i)| {
-                *is_let
+                *is_let != self.mut_addr_params.contains(&(callee.clone(), *i))
                     && !s.decls.contains_key(callee)
                     && self.addr_params.get(callee).and_then(|v| v.get(*i)).is_some_and(|c| c.as_deref() == Some(class.as_str()))
             });
@@ -327,7 +332,7 @@ impl<'a> GenCtx<'a> {
         let name = ident_name(attr_parent(object)?)?.to_string();
         let slot = self.child_block_slot(&name, &c);
         let (p, h) = self.load_addr_local(&al);
-        self.emit_direct_read(&cc, BlockSrc::OwnedField { p: &p, h: &h, attr: &c, pclass: &al.class, cache: Some(&slot) }, attr, ty)
+        self.emit_direct_read(&cc, BlockSrc::OwnedField { p: &p, real: &p, h: &h, attr: &c, pclass: &al.class, cache: Some(&slot) }, attr, ty)
     }
 
     /// `p.c.attr = v`（[`Self::emit_addr_local_child_read`] と同じ形・`v` は評価済み）を番地へ書く。書けない形なら何も出さずに `false`。
@@ -339,7 +344,7 @@ impl<'a> GenCtx<'a> {
         let Some(name) = attr_parent(object).and_then(ident_name).map(str::to_string) else { return false };
         let slot = self.child_block_slot(&name, &c);
         let (p, h) = self.load_addr_local(&al);
-        self.emit_direct_write(&cc, BlockSrc::OwnedField { p: &p, h: &h, attr: &c, pclass: &al.class, cache: Some(&slot) }, attr, v, vt)
+        self.emit_direct_write(&cc, BlockSrc::OwnedField { p: &p, real: &p, h: &h, attr: &c, pclass: &al.class, cache: Some(&slot) }, attr, v, vt)
     }
 
     /// `e` が番地で持つローカルの名前なら、その表の値。
@@ -397,8 +402,11 @@ impl<'a> GenCtx<'a> {
     ///
     /// 例: `fn use_p(let p: P) -> float: return p.x * p.y` の `p` は `Some("P")`
     pub(super) fn addr_param_class(&self, p: &Param, body: &[Stmt]) -> Option<String> {
-        if p.mutable || p.name == "self" {
+        if p.name == "self" {
             return None;
+        }
+        if p.mutable {
+            return self.mut_addr_param_class(p, body);
         }
         let class = p
             .type_ann
@@ -418,11 +426,25 @@ impl<'a> GenCtx<'a> {
         (ok || self.param_paths_readable(class, &p.name, body)).then(|| class.to_string())
     }
 
+    /// `mut` の仮引数 `p` を番地で受け取るなら、そのクラス（3-10 の ⅶ）: 注釈が塊を読めるクラスで `__copy__` を持たず、本体が `p.f` の読み書き・
+    /// `p.c.f` の読み書きでしか使わない（[`Self::param_paths_readable`]・`f` は番地から読める数のフィールド）。呼ぶ側と共有する（写さない）。
+    ///
+    /// 例: `fn bump(mut p: P, let d: float) -> None: p.x += d` の `p` は `Some("P")`
+    fn mut_addr_param_class(&self, p: &Param, body: &[Stmt]) -> Option<String> {
+        let class = p.type_ann.as_deref().filter(|c| self.block_readable_class(c) && !self.copy_hook_classes.contains(*c))?;
+        let mut s = Scan::default();
+        scan_stmts(body, false, &mut s);
+        let used = s.uses.iter().any(|(n, _, _)| n == &p.name);
+        (used && self.param_paths_readable(class, &p.name, body)).then(|| class.to_string())
+    }
+
     /// 仮引数 `name`（クラス `class`）の本体の出現 `name.f` / `name.c.f` が、どれも番地から読める数のフィールドか（3-10 の ⅵ）。
     fn param_paths_readable(&self, class: &str, name: &str, body: &[Stmt]) -> bool {
         let mut s = Scan::default();
         scan_stmts(body, false, &mut s);
-        !s.bad.contains(name)
+        // 本体の中で同じ名前を束縛しない（`for p in ..`・入れ子の関数の仮引数など）
+        !s.decls.contains_key(name)
+            && !s.bad.contains(name)
             && !s.args.iter().any(|(n, _, _)| n == name)
             && s.uses.iter().filter(|(n, _, _)| n == name).all(|(_, attr, sub)| match sub {
                 None => self.num_field_readable(class, attr),
@@ -437,30 +459,118 @@ impl<'a> GenCtx<'a> {
         s.uses.iter().any(|(n, _, sub)| n == name && sub.is_some())
     }
 
-    /// `e` が `p.c`（`p` は塊を覚えた番地で受け取る仮引数・`c` は子のインスタンスの欄）なら (塊, ハンドル, `p` のクラス, `c`, 子のクラス)。
-    fn addr_param_child(&self, e: &Expr) -> Option<(String, String, String, String, String)> {
+    /// `e` が `p.c`（`p` は塊を覚えた番地で受け取る仮引数・`c` は子のインスタンスの欄）なら (`p` の名前, `p` のクラス, `c`, 子のクラス)。
+    fn addr_param_child(&self, e: &Expr) -> Option<(String, String, String, String)> {
         let Expr::Attr { object, attr, .. } = e else { return None };
         let name = ident_name(object)?;
-        let (blk, h) = self.addr_param_blocks.get(name)?.clone();
-        let class = self.param_classes.get(name)?.clone();
+        let class = self.addr_param_blocks.get(name)?.2.clone();
         let cc = self.child_field_class(&class, attr)?;
-        Some((blk, h, class, attr.clone(), cc))
+        Some((name.to_string(), class, attr.clone(), cc))
+    }
+
+    /// 番地で受け取る仮引数 `name` の (速い道の番地, 本当の塊, ハンドル) を出す（[`BlockSrc::Gated`]）。`mut` の仮引数（3-10 の ⅶ）は、
+    /// 変数の塊の置き場（`%_ip_p`・入口で塊を入れる）から読む: 誤りを積みうる呼び出しの後で、積まれていれば空になる
+    /// （[`Self::finish_block_cache`]）ので、誤りの後は今までの道へ回る。`let` の仮引数は入口の塊のまま。
+    fn addr_param_src(&mut self, name: &str) -> Option<(String, String, String)> {
+        let (blk, h, class) = self.addr_param_blocks.get(name)?.clone();
+        if !self.mut_param_blocks.contains(name) {
+            return Some((blk.clone(), blk, h));
+        }
+        let ip = match self.ip_vars.get(&format!("%_al_{name}")) {
+            Some((ip, c)) if *c == class => ip.clone(),
+            _ => return Some(("null".to_string(), blk, h)),
+        };
+        let g = self.fresh_reg();
+        self.ec(&format!("{g} = load ptr, ptr {ip}"));
+        Some((g, blk, h))
+    }
+
+    /// `mut` の仮引数 `name` の子 `c`（クラス `cc`）の番地を覚える置き場（入れ子の受け手の置き場 `ap_vars`・3-10 の ⅶ）。ほかの呼び出しの
+    /// 後で捨てる（呼び出しが親のフィールドを差し替えうる）。同じ（変数, 欄）を別のクラスとして覚えていれば `None`（覚えない）。
+    fn mut_param_child_slot(&mut self, name: &str, c: &str, cc: &str) -> Option<String> {
+        let key = (format!("%_al_{name}"), c.to_string());
+        if let Some((slot, k)) = self.ap_vars.get(&key) {
+            return (k == cc).then(|| slot.clone());
+        }
+        let slot = format!("%_ap{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{slot} = alloca ptr, align 8"));
+        self.ea(&format!("store ptr null, ptr {slot}"));
+        self.ap_vars.insert(key, (slot.clone(), cc.to_string()));
+        Some(slot)
     }
 
     /// `p.c.attr`（`p` は番地で受け取る仮引数・[`Self::addr_param_child`]）を、入口で得た `p` の塊の欄から子の番地を読んで読む（3-10 の ⅵ）。
     pub(super) fn emit_addr_param_child_read(&mut self, object: &Expr, attr: &str, known_ty: Option<Ty>) -> Option<(String, Ty)> {
         let ty = known_ty.filter(|t| matches!(t, Ty::Int | Ty::Float))?;
-        let (p, h, class, c, cc) = self.addr_param_child(object)?;
+        let (name, class, c, cc) = self.addr_param_child(object)?;
         self.direct_read_plan(&cc, attr, ty)?;
-        // 仮引数は束縛し直さず、`let` なので子も差し替わらない: 入口で空の置き場に一度だけ読む
-        let name = ident_name(attr_parent(object)?)?.to_string();
-        let slot = self.child_block_slot(&name, &c);
-        self.emit_direct_read(&cc, BlockSrc::OwnedField { p: &p, h: &h, attr: &c, pclass: &class, cache: Some(&slot) }, attr, ty)
+        // `let` の仮引数は束縛し直さず子も差し替わらない: 入口で空の置き場に一度だけ読む。`mut` の仮引数は呼び出しが子を差し替え
+        // うるので、ほかの呼び出しの後で捨てる置き場（3-10 の ⅶ）
+        let slot = match self.mut_param_blocks.contains(&name) {
+            false => Some(self.child_block_slot(&name, &c)),
+            true => self.mut_param_child_slot(&name, &c, &cc),
+        };
+        let (p, real, h) = self.addr_param_src(&name)?;
+        let src = BlockSrc::OwnedField { p: &p, real: &real, h: &h, attr: &c, pclass: &class, cache: slot.as_deref() };
+        self.emit_direct_read(&cc, src, attr, ty)
+    }
+
+    /// `p.c.attr = v`（`p` は番地で受け取る `mut` 仮引数・`v` は評価済み）を番地へ書く（3-10 の ⅶ）。書けない形なら何も出さずに `false`。
+    pub(super) fn emit_addr_param_child_write(&mut self, object: &Expr, attr: &str, v: &str, vt: Ty) -> bool {
+        let Some((name, class, c, cc)) = self.addr_param_child(object) else { return false };
+        if !matches!(vt, Ty::Int | Ty::Float) || self.direct_write_plan(&cc, attr, vt).is_none() {
+            return false;
+        }
+        let slot = self.mut_param_child_slot(&name, &c, &cc);
+        let Some((p, real, h)) = self.addr_param_src(&name) else { return false };
+        let src = BlockSrc::OwnedField { p: &p, real: &real, h: &h, attr: &c, pclass: &class, cache: slot.as_deref() };
+        self.emit_direct_write(&cc, src, attr, v, vt)
+    }
+
+    /// `p.c` が番地で受け取る仮引数の子（[`Self::addr_param_child`]）なら、子のクラス（書き込みの道の判定）。
+    pub(super) fn addr_param_child_class(&self, object: &Expr) -> Option<String> {
+        self.addr_param_child(object).map(|(_, _, _, cc)| cc)
+    }
+
+    /// `p.c`（[`Self::addr_param_child`]）のハンドル（書けない値を今までの道で書くため）。
+    pub(super) fn addr_param_child_handle(&mut self, object: &Expr) -> Option<String> {
+        let (name, _, c, _) = self.addr_param_child(object)?;
+        let h = self.addr_param_handle(&name)?;
+        Some(self.emit_attr_read(&h, &c, None).0)
+    }
+
+    /// `p.attr`（`p` は番地で受け取る `mut` 仮引数・`known_ty` は数）を入口で得た塊から読む（3-10 の ⅶ）。`let` の仮引数は入口で先読み
+    /// するのでここへ来ない。当てはまらなければ何も出さずに `None`。
+    pub(super) fn emit_addr_param_read(&mut self, object: &Expr, attr: &str, known_ty: Option<Ty>) -> Option<(String, Ty)> {
+        let ty = known_ty.filter(|t| matches!(t, Ty::Int | Ty::Float))?;
+        let class = self.mut_addr_param_of(object)?;
+        self.direct_read_plan(&class, attr, ty)?;
+        let name = ident_name(object)?;
+        let (p, real, h) = self.addr_param_src(name)?;
+        self.emit_direct_read(&class, BlockSrc::Gated { p: &p, real: &real, h: &h }, attr, ty)
+    }
+
+    /// `p` が番地で受け取る `mut` 仮引数なら、そのクラス（読み書きの道の判定）。
+    pub(super) fn mut_addr_param_of(&self, object: &Expr) -> Option<String> {
+        let name = ident_name(object)?;
+        self.mut_param_blocks.contains(name).then(|| self.addr_param_blocks.get(name).map(|e| e.2.clone())).flatten()
+    }
+
+    /// `p.attr = v`（`p` は番地で受け取る `mut` 仮引数・`v` は評価済み）を塊へ書く（3-10 の ⅶ）。書けない形なら何も出さずに `false`。
+    pub(super) fn emit_addr_param_write(&mut self, object: &Expr, attr: &str, v: &str, vt: Ty) -> bool {
+        let Some(class) = self.mut_addr_param_of(object) else { return false };
+        if !matches!(vt, Ty::Int | Ty::Float) || self.direct_write_plan(&class, attr, vt).is_none() {
+            return false;
+        }
+        let Some(name) = ident_name(object) else { return false };
+        let Some((p, real, h)) = self.addr_param_src(name) else { return false };
+        self.emit_direct_write(&class, BlockSrc::Gated { p: &p, real: &real, h: &h }, attr, v, vt)
     }
 
     /// 番地で受け取る仮引数 `name` を `p.c.f` のほかの形で読む所（安全網）: 入口で得た塊からハンドルを作る（塊が空ならそのハンドル）。
     pub(super) fn addr_param_handle(&mut self, name: &str) -> Option<String> {
-        let (blk, h) = self.addr_param_blocks.get(name)?.clone();
+        let (blk, h, _) = self.addr_param_blocks.get(name)?.clone();
         Some(self.owned_inst_handle(&blk, &h))
     }
 
@@ -504,7 +614,9 @@ impl<'a> GenCtx<'a> {
             let class = classes.get(i).cloned().flatten();
             let e = a.expr();
             if let (Some(c), Some(al)) = (&class, self.addr_local_of(e)) {
-                if al.is_let && &al.class == c && matches!(a, CallArg::Positional(_)) {
+                // `let` の変数は `let` の仮引数へ、`mut` の変数は `mut` の仮引数へ（共有・3-10 の ⅶ）
+                let same_kind = al.is_let != self.mut_addr_params.contains(&(name.to_string(), i));
+                if same_kind && &al.class == c && matches!(a, CallArg::Positional(_)) {
                     let (p, h) = self.load_addr_local(&al);
                     vals.push((h, Ty::Handle));
                     blocks.push(Some(p));
