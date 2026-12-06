@@ -1,0 +1,84 @@
+# owned_store_module.ar — 作りたての子をフィールドへ番地のまま移す格納 `p.c = C(..)`（object_memory_plan.md 3-10 の ⅸ）。
+# gate/ffi/owned_store.ar が読む
+
+class V:
+    mut x: float
+    mut y: float
+
+class Body:
+    mut name: str
+    mut pos: V
+    mut vel: V
+    mut hits: int
+
+# `__init__` が `pos` を入れない（未初期化の欄への格納は今までの道）
+class Lazy:
+    mut tag: str
+    mut pos: V
+
+    fn __init__(mut self, let tag: str) -> None:
+        self.tag = tag
+
+fn mk(let x: float) -> V:
+    return V(x, x * 2.0)
+
+# `mut` の番地で持つローカルの子を周ごとに差し替え、差し替えた子を読む（子の番地を覚えた置き場は新しい子になる）
+fn run_local(let n: int) -> float:
+    mut b = Body("b", V(0.0, 0.0), V(1.0, 1.0), 0)
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += b.pos.x
+        b.pos = V(float(i), 1.0)
+        acc += b.pos.x * 10.0
+        b.pos.y += 1.0
+        i += 1
+    return acc + b.pos.y
+
+# 持っている番地で返す関数の結果を移す
+fn run_ret(let n: int) -> float:
+    mut b = Body("r", V(0.0, 0.0), V(0.0, 0.0), 0)
+    mut i = 0
+    mut acc = 0.0
+    while i < n:
+        b.vel = mk(float(i))
+        acc += b.vel.y
+        i += 1
+    return acc
+
+# `mut` 仮引数の子を差し替える（呼ぶ側と共有する）
+fn reset(mut b: Body, let x: float) -> None:
+    b.pos = V(x, x + 1.0)
+    b.pos.y += 0.5
+    b.hits += 1
+
+# `mut` の番地で持つローカルを、子を差し替える `mut` 仮引数へ渡す（呼んだ後の子の読みは新しい子）
+fn run_pass(let n: int) -> float:
+    mut b = Body("p", V(0.0, 0.0), V(0.0, 0.0), 0)
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += b.pos.x
+        reset(b, float(i) + 1.0)
+        acc += b.pos.x * 100.0
+        i += 1
+    return acc + float(b.hits)
+
+# 古い子をほかの持ち主（`mut` 仮引数で共有した `v`）も持っている: 古い子は生き続け、`v` は古い値を読む
+fn swap_held(mut v: V, mut b: Body) -> float:
+    let before = v.x
+    b.pos = V(7.0, 8.0)
+    v.x += 1.0
+    return before + v.x + b.pos.x
+
+# 値の評価の誤り（範囲外）: 格納は起きない
+fn store_then_fail(mut b: Body, let n: int) -> None:
+    let xs = [1.0, 2.0]
+    b.hits = 1
+    b.pos = V(xs[n], 0.0)
+    b.hits = 2
+
+# 未初期化の欄への格納（今までの道）
+fn fill_lazy(mut z: Lazy, let x: float) -> float:
+    z.pos = V(x, 0.0)
+    return z.pos.x

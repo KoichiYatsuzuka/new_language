@@ -129,6 +129,10 @@ impl<'a> GenCtx<'a> {
             }
             Stmt::AttrAssign { target, value, span: _ } => {
                 let (object, trait_name, attr) = attr_target(target);
+                // 作りたての子を番地のまま欄へ移す `p.c = C(..)`（3-10 の ⅸ・`owned_stores.rs`）
+                if trait_name.is_none() && self.gen_owned_child_store(object, attr, value) {
+                    return;
+                }
                 // 番地で持つローカルの数のフィールド（3-10 の ⅱ）: 値 → 番地へ書く。書けない形は下の道（受け手の評価がハンドルにする）
                 if let (None, Some(al)) = (trait_name, self.addr_local_of(object)) {
                     if self.addr_local_writable(&al, attr) {

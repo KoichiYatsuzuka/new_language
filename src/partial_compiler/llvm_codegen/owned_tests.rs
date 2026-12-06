@@ -748,3 +748,56 @@ fn shown(let n: int) -> int:
     assert!(ir.contains("define internal double @param_pre(i64 %_h0, double %_h1, ptr %_bpa0)"), "a receiver parameter by address");
     assert_eq!(calls(&body("shown_impl"), super::CB_ALLOC_INSTANCE), 0, "a method without `_blk` keeps the handle");
 }
+
+/// 作りたての子の格納（object_memory_plan.md 3-10 の ⅸ）: `mut` の番地で持つローカル・番地で受け取る `mut` 仮引数の `p.c = C(..)` は、
+/// 子を番地で作って欄へ移し（古い子を手放す）、子の番地を覚えた置き場を新しい子にする。番地で持つ `mut` のローカルを子を差し替える
+/// `mut` 仮引数へ渡した後は、その子の置き場を空にする。変数の値の格納・`let` の変数は今までどおり。
+#[test]
+fn fresh_children_move_into_fields() {
+    const SRC: &str = "\
+class V:
+    mut x: float
+
+class B:
+    mut name: str
+    mut pos: V
+    mut n: int
+
+fn put(mut b: B, let x: float) -> None:
+    b.pos = V(x)
+    b.n += 1
+
+fn local(let k: int) -> float:
+    mut b = B(\"b\", V(0.0), 0)
+    let a = b.pos.x
+    b.pos = V(float(k))
+    put(b, 2.0)
+    return a + b.pos.x
+
+fn copied(mut b: B, let v: V) -> None:
+    b.pos = v
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    // 管理用の語の借用・共有中の印を見て、古い子を手放す
+    let word_check = |b: &[String]| b.iter().any(|l| l.contains("and i64") && l.ends_with(", -281474976710656"));
+    assert!(ir.contains("define internal i64 @put_pre(i64 %_h0, double %_h1, ptr %_bpa0)"), "a mut parameter that stores a child");
+    let p = body("put_pre");
+    assert!(word_check(&p), "{p:?}");
+    assert_eq!(calls(&p, super::CB_ALLOC_INSTANCE), 1, "{p:?}");
+    assert_eq!(calls(&p, super::CB_OBJ_RC_SLOW), 1, "the old child is released: {p:?}");
+    assert_eq!(calls(&p, super::CB_ASSIGN_ATTR_FRESH), 1, "the slow path stores the handle: {p:?}");
+    let l = body("local_impl");
+    assert!(word_check(&l), "{l:?}");
+    assert_eq!(calls(&l, super::CB_ALLOC_INSTANCE), 3, "the local, its first child and the stored child: {l:?}");
+    // 子の置き場: 宣言で空・格納で新しい子（速い道）か空・`put` を呼んだ後で空
+    let cb: Vec<&String> = l.iter().filter(|x| x.starts_with("store ptr ") && x.contains(", ptr %_cb")).collect();
+    assert!(cb.iter().any(|x| !x.starts_with("store ptr null")), "the fast path remembers the new child: {cb:?}");
+    let after_put = l.iter().position(|x| x.contains("@put_pre(")).expect("put is called directly");
+    assert!(l[after_put..].iter().any(|x| x.starts_with("store ptr null, ptr %_cb")), "the child slot is forgotten after the call");
+    let bad = slots_live_at_ret(&l);
+    assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
+    assert!(!ir.contains("@copied_pre("), "a variable's value is copied: not by address");
+}

@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (397 files, 171834 lines)
+src/  (398 files, 172146 lines)
   alloc.rs (96)
   ar_config.rs (301)
   arc_format.rs (196)
@@ -465,14 +465,15 @@ src/  (397 files, 171834 lines)
       function.rs (834)
       len_variant.rs (203)
       lift.rs (391)
-      mod.rs (2562)
+      mod.rs (2563)
       num.rs (828)
       owned.rs (372)
-      owned_locals.rs (753)
+      owned_locals.rs (783)
       owned_returns.rs (195)
-      owned_tests.rs (750)
+      owned_stores.rs (224)
+      owned_tests.rs (803)
       pinned.rs (104)
-      stmt.rs (2464)
+      stmt.rs (2468)
       tests.rs (3529)
       expr/
         builtins.rs (201)

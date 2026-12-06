@@ -913,6 +913,20 @@ parameter reads ⅶ's `%_ip_p`); the slow path first turns the real block into a
 need one (passing 0 made `recv.c` read `None`). Measured (7730U): per-iteration local receiver 1.42x, VM-passed `mut` parameter receiver
 1.64x.
 
+**Fresh children stored by address (3-10 ⅸ, `owned_stores.rs`).** `p.c = C(..)` where `p` is a `mut` address-held local (ⅱ) or a `mut`
+address parameter (ⅶ), `c` a `mut` instance slot of a slot class (`child_field_class`) and the value a positional construction of the
+slot's declared class (no `__copy__`) or a call of a function returning it by owned address (ⅳ). The scan records it in `Scan::stores`;
+`store_use_ok` accepts it for `mut` names (`child_store_ok`) and still accepts `p.x = f(..)` into a number field (the scan cannot tell the
+two apart). `gen_owned_child_store` builds the child owned (`owned_build_for`), then: fast path when the parent block is non-null (local:
+its owned slot; parameter: `%_ip_p`, null after an error), the child was built by address, the parent is not frozen and the slot's init bit
+is set, and word 0 has no WRITE / SHARED / READ bits → swap the slot's pointer (the child's reference moves in), null the temp slot,
+`emit_rc(old, -1)` (the last reference goes through `CB_OBJ_RC_SLOW`). Otherwise `settle_owned` + `CB_ASSIGN_ATTR_FRESH` on the parent's
+handle inside a fallback region (a shared parent needs `InstWriteGuard` to mark the stored value). The child caches are updated after the
+store — new child on the fast path, null on the slow path (`child_block_slots` for locals, `ap_vars` via `mut_param_child_slot` for
+parameters, created if missing so later reads share it) — and a direct call that passes a `mut` address-held local nulls that local's
+child slots (`passed_mut_locals` / `forget_passed_children`: the callee may now replace a child). Storing a variable (`p.c = q`) still
+copies through the old path. Measured (7730U): `m_store_temp_field` 117 → 43 ns, a local replacing and reading its child 3.25x.
+
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
 - a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is

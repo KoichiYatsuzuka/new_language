@@ -2551,6 +2551,7 @@ mod num;
 mod owned;
 mod owned_locals;
 mod owned_returns;
+mod owned_stores;
 mod expr;
 mod stmt;
 mod function;
