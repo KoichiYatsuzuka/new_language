@@ -142,6 +142,10 @@ v1 plus the size of the callback table the DLL's generated code assumes (highest
 VS Code extension alike). The table only grows at the end, so before #29 an older exe reading a newer `.arc`
 called past its table and crashed (0xC0000005). ⚠ When you add a callback field, bump
 `CALLBACK_TABLE_LEN` — a compile-time `assert!` in `native_api/mod.rs` stops the build otherwise.
+⚠ Also list the new field in `CB_TABLE` (`llvm_codegen/cb_census.rs`) with how it depends on the interpreter (Handle / Arena / Bridge /
+Interp / Runtime). `scripts/handle_census.ps1` counts the call sites per kind in every native module's IR (the `.ll.cb.tsv` written next
+to an `AR_DUMP_LL` dump) and fails on an unclassified field (object_memory_plan.md 3-15: the goal is compiled code that runs without the
+interpreter).
 Exes before v3 refuse v3 files (`unsupported .arc version 3`) instead of crashing.
 No longer written; a v3 DLL is refused now (object layout 0, see version 4).
 

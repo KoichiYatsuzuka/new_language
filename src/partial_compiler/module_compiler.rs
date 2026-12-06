@@ -334,6 +334,9 @@ fn compile_native(
     if let Ok(dump) = std::env::var("AR_DUMP_LL") {
         if !dump.is_empty() {
             let _ = std::fs::write(&dump, &llvm_ir);
+            // 関数ごとのコールバックの呼び出し箇所の数（インタープリターへの頼り方の診断・object_memory_plan.md 3-15・
+            // `scripts/handle_census.ps1`）
+            let _ = std::fs::write(format!("{dump}.cb.tsv"), super::llvm_codegen::cb_census_tsv(&llvm_ir));
             // `AR_DUMP_LL_ONLY=1` も付けると clang を呼ばずに失敗として戻る（IR を比べるだけの `scripts/compare_native_ir.ps1`・
             // object_memory_plan.md 3-9）。⚠ 失敗なので `.arc` は機械語なしで書かれる（スクリプトが元に戻す）
             if std::env::var("AR_DUMP_LL_ONLY").is_ok_and(|v| !v.is_empty()) {

@@ -1,0 +1,252 @@
+// llvm_codegen/cb_census.rs — 生成コードがインタープリターのどこに頼っているかの診断（object_memory_plan.md 3-15）。
+//
+// 目標（利用者の方針 2026-12-07）: コンパイル済みのコードをインタープリターなしで動く形にする（ゆくゆくは CPython から使えるコンパイル済みの
+// ライブラリをビルドの対象にする）。その残り具合を、生成 IR のコールバックの呼び出し箇所を種類ごとに数えて測る。
+//
+// - [`CB_TABLE`]: 生成コードが使うコールバック全部の (欄の番号, 名前, 頼り方)。欄を足したらここにも足す（数えるときに表に無い欄は
+//   `UNCLASSIFIED` と出し、`scripts/handle_census.ps1` が落ちる）
+// - [`cb_census_tsv`]: 生成 IR の関数ごとに、呼んだコールバックの箇所の数を TSV にする。`AR_DUMP_LL` で IR を保存するとき、隣に
+//   `<保存先>.cb.tsv` として書く（`module_compiler.rs`）
+//
+// 頼り方（[`CbUse`]）:
+// - `Handle`: アリーナのハンドルを受け取るか返す（値をインタープリターの表で受け渡す）
+// - `Arena`: アリーナの保存点・巻き戻し（ハンドルを使うから要る）
+// - `Bridge`: 番地とハンドルの変換（番地で持つ値をハンドルの道へ渡す所）
+// - `Interp`: ハンドルは使わないが、インタープリターの状態（大域・クラスの名前の表・タスク）を引く
+// - `Runtime`: 番地・数・誤りの印だけを使う（インタープリターなしの実行時の部品として残る見込みのもの）
+
+use std::collections::BTreeMap;
+use super::*;
+
+/// コールバックの頼り方（このファイルの先頭）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum CbUse {
+    Handle,
+    Arena,
+    Bridge,
+    Interp,
+    Runtime,
+}
+
+impl CbUse {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            CbUse::Handle => "Handle",
+            CbUse::Arena => "Arena",
+            CbUse::Bridge => "Bridge",
+            CbUse::Interp => "Interp",
+            CbUse::Runtime => "Runtime",
+        }
+    }
+}
+
+use CbUse::{Arena, Bridge, Handle, Interp, Runtime};
+
+/// 生成コードが使うコールバック全部の (欄の番号, 名前, 頼り方)。
+pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
+    (CB_MAKE_INT, "MAKE_INT", Handle),
+    (CB_MAKE_FLOAT, "MAKE_FLOAT", Handle),
+    (CB_MAKE_STR, "MAKE_STR", Handle),
+    (CB_MAKE_LIST, "MAKE_LIST", Handle),
+    (CB_MAKE_TUPLE, "MAKE_TUPLE", Handle),
+    (CB_MAKE_DICT, "MAKE_DICT", Handle),
+    (CB_IS_TRUTHY, "IS_TRUTHY", Handle),
+    (CB_BINOP, "BINOP", Handle),
+    (CB_UNOP, "UNOP", Handle),
+    (CB_CALL_FN, "CALL_FN", Handle),
+    (CB_GET_ATTR, "GET_ATTR", Handle),
+    (CB_SET_ATTR, "SET_ATTR", Handle),
+    (CB_SUBSCRIPT, "SUBSCRIPT", Handle),
+    (CB_ITER_FROM, "ITER_FROM", Handle),
+    (CB_ITER_NEXT, "ITER_NEXT", Handle),
+    (CB_IS_TYPE, "IS_TYPE", Handle),
+    (CB_ARENA_SAVE, "ARENA_SAVE", Arena),
+    (CB_ARENA_COMPACT, "ARENA_COMPACT", Arena),
+    (CB_COMPACT_MANY, "COMPACT_MANY", Arena),
+    (CB_TO_INT, "TO_INT", Handle),
+    (CB_TO_FLOAT, "TO_FLOAT", Handle),
+    (CB_DEEP_COPY, "DEEP_COPY", Handle),
+    (CB_LIST_APPEND, "LIST_APPEND", Handle),
+    (CB_RAISE, "RAISE", Handle),
+    (CB_MAKE_CELL, "MAKE_CELL", Handle),
+    (CB_GET_CELL, "GET_CELL", Handle),
+    (CB_SET_CELL, "SET_CELL", Handle),
+    (CB_CALL_METHOD, "CALL_METHOD", Handle),
+    (CB_GET_FLOAT_FIELD, "GET_FLOAT_FIELD", Handle),
+    (CB_GET_INT_FIELD, "GET_INT_FIELD", Handle),
+    (CB_FLAT_DATA_PTR, "FLAT_DATA_PTR", Handle),
+    (CB_FLAT_LEN, "FLAT_LEN", Handle),
+    (CB_FN_TRAMPOLINE, "FN_TRAMPOLINE", Handle),
+    (CB_CALL_BUILTIN, "CALL_BUILTIN", Handle),
+    (CB_ASSIGN_ATTR, "ASSIGN_ATTR", Handle),
+    (CB_GET_TRAIT_ATTR, "GET_TRAIT_ATTR", Handle),
+    (CB_ASSIGN_TRAIT_ATTR, "ASSIGN_TRAIT_ATTR", Handle),
+    (CB_COPY_ARG, "COPY_ARG", Handle),
+    (CB_CALL_METHOD_M, "CALL_METHOD_M", Handle),
+    (CB_BIND_VALUE, "BIND_VALUE", Handle),
+    (CB_LET_FROM_NAME, "LET_FROM_NAME", Handle),
+    (CB_GET_ATTR_IC, "GET_ATTR_IC", Handle),
+    (CB_GET_FLOAT_FIELD_IC, "GET_FLOAT_FIELD_IC", Handle),
+    (CB_GET_INT_FIELD_IC, "GET_INT_FIELD_IC", Handle),
+    (CB_ASSIGN_ATTR_IC, "ASSIGN_ATTR_IC", Handle),
+    (CB_ENTER_METHOD_CTX, "ENTER_METHOD_CTX", Handle),
+    (CB_LEAVE_METHOD_CTX, "LEAVE_METHOD_CTX", Interp),
+    (CB_METHOD_GUARD, "METHOD_GUARD", Handle),
+    (CB_ASSIGN_INT_FIELD_IC, "ASSIGN_INT_FIELD_IC", Handle),
+    (CB_ASSIGN_FLOAT_FIELD_IC, "ASSIGN_FLOAT_FIELD_IC", Handle),
+    (CB_CONSTRUCT, "CONSTRUCT", Handle),
+    (CB_LEN, "LEN", Handle),
+    (CB_STR_OF_INT, "STR_OF_INT", Handle),
+    (CB_CONSTRUCT_IC, "CONSTRUCT_IC", Handle),
+    (CB_ITER_DROP, "ITER_DROP", Handle),
+    (CB_MAKE_STR_IC, "MAKE_STR_IC", Handle),
+    (CB_CALL_METHOD_IC, "CALL_METHOD_IC", Handle),
+    (CB_ASSIGN_PATH_IC, "ASSIGN_PATH_IC", Handle),
+    (CB_SET_FRESH, "SET_FRESH", Handle),
+    (CB_COPY_FRESH, "COPY_FRESH", Handle),
+    (CB_BORROW_OR_COPY, "BORROW_OR_COPY", Handle),
+    (CB_INST_BLOCK, "INST_BLOCK", Handle),
+    (CB_ATTR_BLOCK, "ATTR_BLOCK", Handle),
+    (CB_EXPECT_RET, "EXPECT_RET", Handle),
+    (CB_LIVE_TASKS, "LIVE_TASKS", Interp),
+    (CB_COPY_HOOKS, "COPY_HOOKS", Interp),
+    (CB_NEW_INSTANCE, "NEW_INSTANCE", Handle),
+    (CB_ITER_NEXT_AT, "ITER_NEXT_AT", Handle),
+    (CB_NUM_FIELD_PTR, "NUM_FIELD_PTR", Handle),
+    (CB_ATTR_BLOCKS, "ATTR_BLOCKS", Handle),
+    (CB_ITER_BEGIN, "ITER_BEGIN", Handle),
+    (CB_EXC_PENDING, "EXC_PENDING", Runtime),
+    (CB_ZERO_DIV, "ZERO_DIV", Runtime),
+    (CB_EXPECT_NUM, "EXPECT_NUM", Handle),
+    (CB_SUBSCRIPT_NUM, "SUBSCRIPT_NUM", Handle),
+    (CB_ITER_BEGIN_NUM, "ITER_BEGIN_NUM", Handle),
+    (CB_COND_BINOP, "COND_BINOP", Handle),
+    (CB_IS_TYPE_IC, "IS_TYPE_IC", Handle),
+    (CB_CALL_FAST_BUILTIN, "CALL_FAST_BUILTIN", Handle),
+    (CB_NUM_OF, "NUM_OF", Handle),
+    (CB_STR_OF_FLOAT, "STR_OF_FLOAT", Handle),
+    (CB_GET_GLOBAL_IC, "GET_GLOBAL_IC", Handle),
+    (CB_GET_GLOBAL_NUM, "GET_GLOBAL_NUM", Interp),
+    (CB_CALL_METHOD_FAST, "CALL_METHOD_FAST", Handle),
+    (CB_LIST_PUSH, "LIST_PUSH", Handle),
+    (CB_LIST_PUSH_NUM, "LIST_PUSH_NUM", Handle),
+    (CB_STR_CONCAT, "STR_CONCAT", Handle),
+    (CB_FN_TYPED_PTR, "FN_TYPED_PTR", Handle),
+    (CB_TYPED_ERROR, "TYPED_ERROR", Runtime),
+    (CB_SUBSCRIPT_LIT_NUM, "SUBSCRIPT_LIT_NUM", Handle),
+    (CB_SUBSCRIPT_KEY, "SUBSCRIPT_KEY", Handle),
+    (CB_CONTAINS_KEY, "CONTAINS_KEY", Handle),
+    (CB_ENUM_MEMBER_IC, "ENUM_MEMBER_IC", Handle),
+    (CB_EQ_ENUM_MEMBER, "EQ_ENUM_MEMBER", Handle),
+    (CB_NUM_FIELD_READ_PTR, "NUM_FIELD_READ_PTR", Handle),
+    (CB_CONSTRUCT_ARGS, "CONSTRUCT_ARGS", Handle),
+    (CB_ASSIGN_ATTR_FRESH, "ASSIGN_ATTR_FRESH", Handle),
+    (CB_SET_ITEM, "SET_ITEM", Handle),
+    (CB_ELEM_NUM_PTR, "ELEM_NUM_PTR", Handle),
+    (CB_UNPACK, "UNPACK", Handle),
+    (CB_ITER_BEGIN_ITEMS, "ITER_BEGIN_ITEMS", Handle),
+    (CB_SUBSCRIPT_SLICE, "SUBSCRIPT_SLICE", Handle),
+    (CB_SET_SLICE, "SET_SLICE", Handle),
+    (CB_MAKE_SEQ, "MAKE_SEQ", Handle),
+    (CB_RAISE_VALUE, "RAISE_VALUE", Handle),
+    (CB_CATCH_EXCEPTION, "CATCH_EXCEPTION", Handle),
+    (CB_EXC_MATCH, "EXC_MATCH", Handle),
+    (CB_END_HANDLING, "END_HANDLING", Runtime),
+    (CB_PENDING_FLAG, "PENDING_FLAG", Runtime),
+    (CB_CALL_METHOD_FAST_LIT, "CALL_METHOD_FAST_LIT", Handle),
+    (CB_CHECK_PY_ATTR, "CHECK_PY_ATTR", Handle),
+    (CB_INT_OVERFLOW, "INT_OVERFLOW", Runtime),
+    (CB_RESTRICTED_MEMBERS, "RESTRICTED_MEMBERS", Interp),
+    (CB_ITER_BEGIN_PINNED, "ITER_BEGIN_PINNED", Handle),
+    (CB_MAKE_SEQ_OF, "MAKE_SEQ_OF", Handle),
+    (CB_CONSTRUCT_ARGS_BUILT, "CONSTRUCT_ARGS_BUILT", Handle),
+    (CB_INIT_SLOTS, "INIT_SLOTS", Handle),
+    (CB_LIST_PUSH_NUM_AT, "LIST_PUSH_NUM_AT", Handle),
+    (CB_LIST_PUSH_AT, "LIST_PUSH_AT", Handle),
+    (CB_ITER_BEGIN_NUM_AT, "ITER_BEGIN_NUM_AT", Handle),
+    (CB_STR_CONCAT_AT, "STR_CONCAT_AT", Handle),
+    (CB_ITER_BEGIN_PINNED_AT, "ITER_BEGIN_PINNED_AT", Handle),
+    (CB_ITER_BEGIN_AT, "ITER_BEGIN_AT", Handle),
+    (CB_OBJ_RC_SLOW, "OBJ_RC_SLOW", Runtime),
+    (CB_OBJ_TO_HANDLE, "OBJ_TO_HANDLE", Bridge),
+    (CB_HANDLE_OBJ, "HANDLE_OBJ", Bridge),
+    // クラスを名前でインタープリターの大域から引く（`site_class`）
+    (CB_ALLOC_INSTANCE, "ALLOC_INSTANCE", Interp),
+    // 残りの引数はハンドルの並び
+    (CB_INIT_SLOTS_AT, "INIT_SLOTS_AT", Handle),
+    (CB_OBJ_GIVE_HANDLE, "OBJ_GIVE_HANDLE", Bridge),
+    // リストはハンドル
+    (CB_LIST_PUSH_OWNED, "LIST_PUSH_OWNED", Handle),
+];
+
+/// 欄の番号の (名前, 頼り方)。表に無ければ `None`。
+pub(super) fn cb_entry(field: usize) -> Option<(&'static str, CbUse)> {
+    CB_TABLE.iter().find(|(n, _, _)| *n == field).map(|&(_, name, u)| (name, u))
+}
+
+/// 生成 IR `ir` の関数ごとに、呼んだコールバックの箇所の数を TSV（`関数\t欄の番号\t名前\t頼り方\t箇所の数`・関数と番号の順）にする。
+/// 表に無い欄は名前 `?` と頼り方 `UNCLASSIFIED`。呼び出し箇所は [`GenCtx::call_cb`] が出す
+/// `getelementptr inbounds %ArCallbacks, ptr %x, i32 0, i32 N` の行で数える（包みの関数が直に書く同じ形の行も数える）。
+///
+/// 例: `define i64 @f_impl(..) {` の中に field 19 の行が 1 つなら `f_impl\t19\tARENA_SAVE\tArena\t1`
+pub(crate) fn cb_census_tsv(ir: &str) -> String {
+    let mut counts: BTreeMap<(String, usize), usize> = BTreeMap::new();
+    let mut func = String::from("<module>");
+    for line in ir.lines() {
+        if let Some(rest) = line.strip_prefix("define ") {
+            if let Some(name) = rest.split('@').nth(1).and_then(|s| s.split('(').next()) {
+                func = name.to_string();
+            }
+            continue;
+        }
+        let Some((_, gep)) = line.split_once("getelementptr inbounds %ArCallbacks, ptr ") else { continue };
+        let Some(n) = gep.rsplit_once(", i32 ").and_then(|(_, n)| n.trim().parse::<usize>().ok()) else { continue };
+        *counts.entry((func.clone(), n)).or_default() += 1;
+    }
+    let mut out = String::new();
+    for ((f, n), c) in counts {
+        let (name, u) = match cb_entry(n) {
+            Some((name, u)) => (name, u.name()),
+            None => ("?", "UNCLASSIFIED"),
+        };
+        out.push_str(&format!("{f}\t{n}\t{name}\t{u}\t{c}\n"));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 表の欄の番号は重ならず、コールバックの表の長さに収まり、名前も重ならない。
+    #[test]
+    fn callback_table_is_consistent() {
+        let mut seen = std::collections::HashSet::new();
+        let mut names = std::collections::HashSet::new();
+        for &(n, name, _) in CB_TABLE {
+            assert!(seen.insert(n), "field {n} listed twice");
+            assert!(names.insert(name), "name {name} listed twice");
+            assert!((n as u32) < crate::arc_format::CALLBACK_TABLE_LEN, "field {n} is outside the table");
+        }
+    }
+
+    /// 生成 IR の関数ごとに数え、表に無い欄は `UNCLASSIFIED` と出す。
+    #[test]
+    fn census_counts_calls_per_function() {
+        let ir = "define internal i64 @f_impl(i64 %_h0) {\n\
+                  \x20 %_r1 = getelementptr inbounds %ArCallbacks, ptr %_r0, i32 0, i32 19\n\
+                  \x20 %_r3 = getelementptr inbounds %ArCallbacks, ptr %_r2, i32 0, i32 19\n\
+                  }\n\
+                  define dllexport i64 @g_tl(ptr %args, i32 %_n) {\n\
+                  \x20 %_fp = getelementptr inbounds %ArCallbacks, ptr %_cb, i32 0, i32 145\n\
+                  \x20 %_x = getelementptr inbounds %ArCallbacks, ptr %_cb, i32 0, i32 7\n\
+                  }\n";
+        let t = cb_census_tsv(ir);
+        assert_eq!(
+            t,
+            "f_impl\t19\tARENA_SAVE\tArena\t2\n\
+             g_tl\t7\t?\tUNCLASSIFIED\t1\n\
+             g_tl\t145\tOBJ_GIVE_HANDLE\tBridge\t1\n"
+        );
+    }
+}
