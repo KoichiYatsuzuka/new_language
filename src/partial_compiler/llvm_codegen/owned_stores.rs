@@ -55,6 +55,11 @@ impl<'a> GenCtx<'a> {
             || self.num_field_readable(class, c)
     }
 
+    /// [`Self::child_store_field`] の公開の版（走査の判定が使う）。
+    pub(super) fn child_store_ok_class(&self, class: &str, c: &str, cc: &str) -> bool {
+        self.child_store_field(class, c, cc)
+    }
+
     /// `class.c`（子のクラス `cc`）が、作りたての子を移せる欄か: `mut` の欄で、`cc` が `__copy__` を持たない。
     fn child_store_field(&self, class: &str, c: &str, cc: &str) -> bool {
         let mutable = self

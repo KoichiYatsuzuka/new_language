@@ -2353,12 +2353,24 @@ fn generate_llvm_module_with(
             .filter(|f| f.class_name.as_deref().is_some_and(|c| ctx.block_readable_class(c)))
             .map(|f| f.symbol.clone())
             .collect();
+        // 戻り値を持っている番地で返す自由関数（3-10 の ⅳ）。番地で受け取る仮引数の判定（欄への格納の右辺のメソッド・3-10 の ⅻ）が使うので先に
+        // `return g(..)` で同じ形の関数を返す関数も含める（3-10 の ⅹ・最大の不動点）
+        let own_cands = eligible
+            .iter()
+            // メソッドも（3-10 の ⅻ・`__init__` は戻り値の注釈がクラスでないので外れる）
+            .filter(|f| !f.is_gen && !len_variant::is_len_variant(&f.symbol))
+            .filter_map(|f| {
+                ctx.owned_ret_shape(f.return_type, f.params, f.body, f.class_name.as_deref()).map(|c| (f.symbol.clone(), c))
+            })
+            .collect();
+        ctx.owned_ret_fns = owned_returns::owned_ret_fixpoint(own_cands);
         // 番地で受け取る `let` 仮引数（3-10 の ⅲ）
         ctx.addr_params = eligible
             .iter()
             .filter(|f| !f.is_gen)
             .filter_map(|f| {
-                let v: Vec<Option<String>> = f.params.iter().map(|p| ctx.addr_param_class(p, f.body)).collect();
+                let cls = f.class_name.as_deref();
+                let v: Vec<Option<String>> = f.params.iter().map(|p| ctx.addr_param_class(p, f.params, f.body, cls)).collect();
                 v.iter().any(Option::is_some).then(|| (f.symbol.clone(), v))
             })
             .collect();
@@ -2376,17 +2388,6 @@ fn generate_llvm_module_with(
                     .collect::<Vec<_>>()
             })
             .collect();
-        // 戻り値を持っている番地で返す自由関数（3-10 の ⅳ）
-        // `return g(..)` で同じ形の関数を返す関数も含める（3-10 の ⅹ・最大の不動点）
-        let own_cands = eligible
-            .iter()
-            // メソッドも（3-10 の ⅻ・`__init__` は戻り値の注釈がクラスでないので外れる）
-            .filter(|f| !f.is_gen && !len_variant::is_len_variant(&f.symbol))
-            .filter_map(|f| {
-                ctx.owned_ret_shape(f.return_type, f.params, f.body, f.class_name.as_deref()).map(|c| (f.symbol.clone(), c))
-            })
-            .collect();
-        ctx.owned_ret_fns = owned_returns::owned_ret_fixpoint(own_cands);
 
         // 組み込み関数を隠しうる最上位の名前（5-2）
         for s in stmts {

@@ -83,6 +83,10 @@ struct Scan {
     /// `名前.属性 = 変数`（右辺が素の名前）→ (名前, 属性, 変数)。変数の値の写しを番地で作って欄へ移す格納（3-10 の ⅺ）。右辺の変数は
     /// この形では外さない（番地で持たないなら安全網がハンドルにする）
     var_stores: Vec<(String, String, String)>,
+    /// `名前.属性 = x.m(..)`（位置引数だけ・受け手は名前）→ (名前, 属性, 受け手, メソッド, 引数の数)（3-10 の ⅻ）
+    mstores: Vec<(String, String, String, String, usize)>,
+    /// 仮引数を宣言として数えたか（[`GenCtx::addr_local_candidates`] は数え、仮引数の判定の走査は数えない）
+    params_declared: bool,
     args: Vec<(String, String, usize)>,
     /// メソッドの呼び出し `x.m(.., w, ..)`（位置引数だけ）の素の名前の引数 → (名前, 受け手の名前, メソッド, 位置)。番地で受け取る仮引数への
     /// 引数なら外さない（3-10 の ⅻ）
@@ -96,6 +100,11 @@ impl Scan {
     }
 
     /// 受け手の名前 `recv` のメソッド `m` の呼び出しの引数の数（全部の呼び出しで同じときだけ）。
+    /// 名前 `r` を本体で束縛し直していないか（仮引数の宣言の分を除いて 0 回）。
+    fn not_rebound(&self, r: &str) -> bool {
+        self.decls.get(r).copied().unwrap_or(0) == usize::from(self.params_declared)
+    }
+
     fn calls_nargs(&self, recv: &str, m: &str) -> Option<usize> {
         let mut ns = self.calls.iter().filter(|(n, mm, _, _)| n == recv && mm == m).map(|(_, _, k, _)| *k);
         let first = ns.next()?;
@@ -174,6 +183,19 @@ fn scan_stmt(stmt: &Stmt, nested: bool, s: &mut Scan) {
         {
             let (ctor, _) = ctor_call(value).unwrap_or_default();
             s.stores.push((ident_name(object).unwrap_or_default().to_string(), attr.clone(), ctor));
+            scan_expr(value, nested, s);
+            return;
+        }
+        // `p.c = x.m(..)`（3-10 の ⅻ）: 格納として覚え、値（受け手と引数）は走査する
+        Stmt::AttrAssign { target: Expr::Attr { object, attr, .. }, value, .. }
+            if !nested && ident_name(object).is_some_and(|n| n != "self") && method_ctor_call(value).is_some() =>
+        {
+            let (recv, m, _) = method_ctor_call(value).unwrap_or_default();
+            let k = match value {
+                Expr::Call { args, .. } => args.len(),
+                _ => 0,
+            };
+            s.mstores.push((ident_name(object).unwrap_or_default().to_string(), attr.clone(), recv, m, k));
             scan_expr(value, nested, s);
             return;
         }
@@ -309,7 +331,7 @@ impl<'a> GenCtx<'a> {
     /// 例: `fn f(n: int) -> float: let p = P(1.0, 2.0); return p.x * p.y` なら `({"p": (<P の式の番地>, true)}, {})`（`true` は `let` か）
     #[allow(clippy::type_complexity)]
     pub(super) fn addr_local_candidates(&self, params: &[Param], body: &[Stmt]) -> (HashMap<String, (usize, bool)>, HashMap<String, Vec<String>>) {
-        let mut s = Scan::default();
+        let mut s = Scan { params_declared: true, ..Scan::default() };
         for p in params {
             s.declare(&p.name);
         }
@@ -376,7 +398,12 @@ impl<'a> GenCtx<'a> {
             let var_ok = s.var_stores.iter().filter(|(n, _, _)| n == name).all(|(_, c, _)| self.var_store_ok(class, c, !*is_let))
                 // `let` の値を格納の右辺に使うなら外す: VM の写しは凍った印も写すが、番地で持つ `let` は凍らせていない（3-10 の ⅺ）
                 && (!*is_let || !s.var_stores.iter().any(|(_, _, q)| q == name));
-            if fields_ok && args_ok && calls_ok && stores_ok && var_ok && margs_ok {
+            let cur = self.current_class.clone();
+            let mstores_ok = s.mstores.iter().filter(|(n, ..)| n == name).all(|(_, c, recv, m, k)| {
+                // 数のフィールドへメソッドの結果を書く形（`p.x = v.dot(w)`）は今までどおり
+                self.num_field_readable(class, c) || (!*is_let && self.method_store_ok(class, c, recv, m, *k, params, cur.as_deref(), &s))
+            });
+            if fields_ok && args_ok && calls_ok && stores_ok && var_ok && margs_ok && mstores_ok {
                 out.insert(name.clone(), (*key, *is_let));
                 let mut cs: Vec<String> = Vec::new();
                 for (_, c, _) in s.uses.iter().filter(|(n, _, sub)| n == name && sub.is_some()) {
@@ -392,13 +419,30 @@ impl<'a> GenCtx<'a> {
         (out, children)
     }
 
+    /// 走査の格納 `p.c = recv.m(..)`（`p` のクラス `class`・引数 `k` 個）が、作りたての子を移せる格納か（3-10 の ⅻ）: `c` が子の欄で、`recv` の
+    /// クラスが確かで（`self` はメソッドのクラス `cls`・注釈の仮引数）、`m` が `c` のクラスを持っている番地で返す。
+    #[allow(clippy::too_many_arguments)]
+    fn method_store_ok(&self, class: &str, c: &str, recv: &str, m: &str, k: usize, params: &[Param], cls: Option<&str>, s: &Scan) -> bool {
+        let Some(cc) = self.child_field_class(class, c) else { return false };
+        let rc = match recv {
+            "self" => cls.map(str::to_string),
+            r if s.not_rebound(r) => params.iter().find(|p| p.name == r).and_then(|p| p.type_ann.clone()),
+            _ => None,
+        };
+        let Some(rc) = rc else { return false };
+        let sym = super::method_symbol(&rc, m);
+        self.child_store_ok_class(class, c, &cc)
+            && self.direct_callee(&sym, k, true)
+            && self.owned_ret_fns.get(&sym).is_some_and(|r| *r == cc)
+    }
+
     /// メソッドの呼び出し `recv.m(.., 引数 i, ..)` の引数 `i` を番地で受け取る仮引数の (クラス, `mut` か)（3-10 の ⅻ）。受け手のクラスが確かな
     /// （`self`・本体で束縛し直さない注釈の仮引数）呼び出しで、`m` がハンドルを返し（数を返すメソッドは `_fast` などの別の道）、その位置の
     /// 仮引数を番地で受け取るときだけ。
     fn method_arg_class(&self, recv: &str, m: &str, i: usize, params: &[Param], s: &Scan) -> Option<(String, bool)> {
         let rc = match recv {
             "self" => self.current_class.clone()?,
-            r if s.decls.get(r) == Some(&1) => params.iter().find(|p| p.name == r)?.type_ann.clone()?,
+            r if s.not_rebound(r) => params.iter().find(|p| p.name == r)?.type_ann.clone()?,
             _ => return None,
         };
         let sym = super::method_symbol(&rc, m);
@@ -554,12 +598,13 @@ impl<'a> GenCtx<'a> {
     /// （[`Self::direct_read_plan`]）。
     ///
     /// 例: `fn use_p(let p: P) -> float: return p.x * p.y` の `p` は `Some("P")`
-    pub(super) fn addr_param_class(&self, p: &Param, body: &[Stmt]) -> Option<String> {
+    /// `params` は関数の仮引数の並び、`cls` はメソッドのクラス（欄への格納の右辺のメソッドの受け手のクラスを決める・3-10 の ⅻ）。
+    pub(super) fn addr_param_class(&self, p: &Param, params: &[Param], body: &[Stmt], cls: Option<&str>) -> Option<String> {
         if p.name == "self" {
             return None;
         }
         if p.mutable {
-            return self.mut_addr_param_class(p, body);
+            return self.mut_addr_param_class(p, params, body, cls);
         }
         let class = p
             .type_ann
@@ -576,26 +621,27 @@ impl<'a> GenCtx<'a> {
                 .is_some_and(|&t| matches!(t, Ty::Int | Ty::Float) && self.direct_read_plan(class, f, t).is_some())
         });
         // 子の数のフィールド `p.c.f` も読む本体（3-10 の ⅵ）: 出現を道ごとに見る（`param_field_uses` は `p.c` の `c` しか返さない）
-        (ok || self.param_paths_readable(class, &p.name, body, false)).then(|| class.to_string())
+        (ok || self.param_paths_readable(class, &p.name, body, false, params, cls)).then(|| class.to_string())
     }
 
     /// `mut` の仮引数 `p` を番地で受け取るなら、そのクラス（3-10 の ⅶ）: 注釈が塊を読めるクラスで `__copy__` を持たず、本体が `p.f` の読み書き・
     /// `p.c.f` の読み書きでしか使わない（[`Self::param_paths_readable`]・`f` は番地から読める数のフィールド）。呼ぶ側と共有する（写さない）。
     ///
     /// 例: `fn bump(mut p: P, let d: float) -> None: p.x += d` の `p` は `Some("P")`
-    fn mut_addr_param_class(&self, p: &Param, body: &[Stmt]) -> Option<String> {
+    fn mut_addr_param_class(&self, p: &Param, params: &[Param], body: &[Stmt], cls: Option<&str>) -> Option<String> {
         let class = p.type_ann.as_deref().filter(|c| self.block_readable_class(c) && !self.copy_hook_classes.contains(*c))?;
         let mut s = Scan::default();
         scan_stmts(body, false, &mut s);
         let used = s.uses.iter().any(|(n, _, _)| n == &p.name)
             || s.calls.iter().any(|(n, _, _, _)| n == &p.name)
             || s.stores.iter().any(|(n, _, _)| n == &p.name)
-            || s.var_stores.iter().any(|(n, _, q)| n == &p.name || q == &p.name);
-        (used && self.param_paths_readable(class, &p.name, body, true)).then(|| class.to_string())
+            || s.var_stores.iter().any(|(n, _, q)| n == &p.name || q == &p.name)
+            || s.mstores.iter().any(|(n, ..)| n == &p.name);
+        (used && self.param_paths_readable(class, &p.name, body, true, params, cls)).then(|| class.to_string())
     }
 
     /// 仮引数 `name`（クラス `class`）の本体の出現 `name.f` / `name.c.f` が、どれも番地から読める数のフィールドか（3-10 の ⅵ）。
-    fn param_paths_readable(&self, class: &str, name: &str, body: &[Stmt], mutable: bool) -> bool {
+    fn param_paths_readable(&self, class: &str, name: &str, body: &[Stmt], mutable: bool, params: &[Param], cls: Option<&str>) -> bool {
         let mut s = Scan::default();
         scan_stmts(body, false, &mut s);
         // 本体の中で同じ名前を束縛しない（`for p in ..`・入れ子の関数の仮引数など）
@@ -611,6 +657,9 @@ impl<'a> GenCtx<'a> {
             && s.calls.iter().filter(|(n, _, _, _)| n == name).all(|(_, m, k, leaves)| *leaves && self.blk_receiver_ok(class, m, *k, !mutable))
             && s.stores.iter().filter(|(n, _, _)| n == name).all(|(_, c, ctor)| self.store_use_ok(class, c, ctor, &s.decls, mutable))
             && s.var_stores.iter().filter(|(n, _, _)| n == name).all(|(_, c, _)| self.var_store_ok(class, c, mutable))
+            && s.mstores.iter().filter(|(n, ..)| n == name).all(|(_, c, recv, m, k)| {
+                self.num_field_readable(class, c) || (mutable && self.method_store_ok(class, c, recv, m, *k, params, cls, &s))
+            })
             && (mutable || !s.var_stores.iter().any(|(_, _, q)| q == name))
     }
 

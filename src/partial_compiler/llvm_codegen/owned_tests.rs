@@ -969,3 +969,40 @@ fn run(let v: V, let k: float) -> float:
     let bad = slots_live_at_ret(&b);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
 }
+
+/// 欄への格納の右辺がメソッドの呼び出し（object_memory_plan.md 3-10 の ⅻ の残り）: `b.pos = v.add(w)`（`b` は `mut` 仮引数・`v` は注釈の
+/// 仮引数）は `b` を番地で受け取り、`@V__add_own` の結果を欄へ移す。数のフィールドへメソッドの結果を書く形は今までどおり番地で受け取る。
+#[test]
+fn method_results_move_into_fields() {
+    const SRC: &str = "\
+class V:
+    mut x: float
+
+    fn add(let self, let o: V) -> V:
+        return V(self.x + o.x)
+
+    fn dot(let self, let o: V) -> float:
+        return self.x * o.x
+
+class B:
+    mut name: str
+    mut pos: V
+    mut m: float
+
+fn put(mut b: B, let v: V, let w: V) -> None:
+    b.pos = v.add(w)
+
+fn num(mut b: B, let v: V, let w: V) -> None:
+    b.m = v.dot(w)
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    assert!(ir.contains("define internal i64 @put_pre("), "b by address");
+    let p = body("put_pre");
+    assert!(p.iter().any(|l| l.contains("call { ptr, i64 } @V__add_own(")), "{p:?}");
+    assert!(p.iter().any(|l| l.contains("and i64") && l.ends_with(", -281474976710656")), "the fast store path: {p:?}");
+    let bad = slots_live_at_ret(&p);
+    assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
+    assert!(ir.contains("define internal i64 @num_pre("), "a number field written from a method result keeps b by address");
+}
