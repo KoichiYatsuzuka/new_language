@@ -105,6 +105,10 @@ impl<'a> GenCtx<'a> {
 
             e if ident_name(e).is_some() => {
                 let name = ident_name(e).unwrap();
+                // 番地で持つ数の `list`（3-11 の ⅰ）を上の形のほかで読む（`return xs`・安全網）: ハンドルにする
+                if let Some(l) = self.addr_list_of(e) {
+                    return (self.addr_list_handle(&l), Ty::Handle);
+                }
                 // 番地で持つローカル（3-10 の ⅱ）を `p.f` のほかの形で読む（安全網）: ハンドルにする
                 if let Some(al) = self.addr_local_of(e) {
                     return (self.addr_local_handle(&al), Ty::Handle);
@@ -179,6 +183,10 @@ impl<'a> GenCtx<'a> {
             }
 
             Expr::Call { func, args, node_id, span, .. } => {
+                // 番地で持つ数の `list` の `append`（3-11 の ⅰ）
+                if let Some(r) = self.gen_addr_list_append(func, args) {
+                    return (r, Ty::Handle);
+                }
                 // 持ち上げた入れ子の `fn`（2-24）: 捕まえた名前を引数に足して直接呼ぶ
                 if let Some((symbol, captures)) = self.lifted_call(func) {
                     let (f, all) = super::lift::lifted_call_parts(&symbol, &captures, args);
@@ -281,6 +289,10 @@ impl<'a> GenCtx<'a> {
             }
 
             Expr::Subscript { object, index, .. } => {
+                // 番地で持つ数の `list`（3-11 の ⅰ）
+                if let Some(r) = self.gen_addr_list_get(expr) {
+                    return r;
+                }
                 // 要素が数と分かっているなら箱を作らずに読む（2-10）
                 if let Some(r) = self.emit_subscript_num(expr) {
                     return r;

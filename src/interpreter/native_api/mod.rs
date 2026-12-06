@@ -1207,6 +1207,10 @@ pub struct ArCallbacks {
     // ── 格納の写しを番地で作る（field 147・object_memory_plan.md 3-10 の ⅺ） ──
     /// (インスタンスの番地) → 写しの持っている番地か空。VM の格納と同じ写し（`copy_for_store`）。誤りが積まれていれば空。
     pub copy_for_store: extern "C" fn(*mut u64) -> *mut u64,
+
+    // ── 空の `list` を持っている番地で作る（field 148・object_memory_plan.md 3-11） ──
+    /// (並びの種類〔`ListElemKind` の番号〕, 先に取る要素の数) → 持っている番地か空（誤りが積まれていれば空）。
+    pub alloc_list: extern "C" fn(i32, i64) -> *mut u64,
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

@@ -1,0 +1,28 @@
+# owned_list.ar — 番地で持つ数の `list` のローカル（object_memory_plan.md 3-11 の ⅰ）
+# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+import test_modules.owned_list_module as m
+from ..lib.check import check_eq
+
+# n = 10: 0.5 * (0 + .. + 9) = 22.5、xs[0] = 0、xs[-1] = 4.5、len = 10
+check_eq(m.build(10), 22.5 + 0.0 + 4.5 + 10.0, "append, iterate, index and len")
+check_eq(m.build(3), 1.5 + 0.0 + 1.0 + 3.0, "a short list")
+# [11, 6, 7] → 24 + 3
+check_eq(m.ints(5), 24 + 3, "an int list literal with compound and negative index writes")
+# 回るのは入ったときの要素（VM と同じ・足した要素は回らない）
+check_eq(m.grow_while_iterating(6), 2, "the loop visits the elements present when it started (as in the VM)")
+let g = m.give(4)
+check_eq([g, len(g)], [[0.0, 1.0, 2.0, 3.0], 4], "a returned list")
+check_eq(m.read_at(-2), 1.5, "a negative index")
+mut errs: list[str] = []
+try:
+    check_eq(m.read_at(2), -1.0, "unreachable")
+except IndexError as e:
+    errs.append("read")
+try:
+    check_eq(m.write_at(-3), -1.0, "unreachable")
+except IndexError as e:
+    errs.append("write")
+check_eq(errs, ["read", "write"], "out-of-range indexes raise IndexError")
+check_eq(m.write_at(1), 1.5 + 9.0, "an in-range write")
+# 周 i: i + 2 + 3
+check_eq(m.per_round(4), (0.0 + 1.0 + 2.0 + 3.0) + 4.0 * 5.0, "a list made each round")

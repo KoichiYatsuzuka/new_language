@@ -130,3 +130,4 @@ native gate/ffi/test_modules/owned_mut_param_module.ar
 native gate/ffi/test_modules/owned_receiver_module.ar
 native gate/ffi/test_modules/owned_store_module.ar
 native gate/ffi/test_modules/owned_method_module.ar
+native gate/ffi/test_modules/owned_list_module.ar

@@ -962,6 +962,16 @@ function call (`gen_addr_call_args(sym, args, 1)` — parameter index = argument
 such arguments in `Scan::margs` (`method_arg_class`). Not yet: `p.c = x.m(..)` stores. Measured (7730U): `let w = v.scaled(float(i))`
 68 → 45 ns; `let s = v.add(w)` on top 110 → 88 ns.
 
+**Number lists held by address (3-11 ⅰ, `owned_lists.rs` + `coll_inline.rs`).** `mut xs: list[float|int] = [..]` (no spread; element kind
+`F64` / `I64` from the type checker) whose other occurrences are only `xs.append(v)`, `len(xs)`, `xs[i]`, `xs[i] = v`, `xs[i] op= v`,
+`for e in xs` and `return xs` (`LScan`; declared once, not in nested bodies, never `let`) is created by field 148 `alloc_list` (owned
+block, no interpreter state) into a named owned slot `%_owN`. The slot holds the block pointer like an instance's list slot, so it is
+passed as the "slot address" to 3-3's paths: `@_ar_list_push_num` (field 134 on a miss), the slot-address `for` entry, and the new inline
+helpers `@_ar_list_len_num` / `@_ar_list_get_num` / `@_ar_list_set_num` (tag, borrow/shared bits, pending error, bounds; negative index
+wraps). Misses turn the block into a handle and take the old handle path inside a fallback region; `return xs` and other reads use the
+same conversion. A null block (error pending at creation) is passed as a null slot so every op takes the old path (no-op). Measured
+(7730U): build/append/iterate/index a 100-element list 17.1 → 4.2 ns per element; at run time only alloc, growth and free remain.
+
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
 - a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is

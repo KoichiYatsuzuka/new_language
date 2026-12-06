@@ -18,6 +18,10 @@ impl<'a> GenCtx<'a> {
     /// 例: `len(self.name + "#" + str(self.hits))` は `@_ar_text_len` と `@_ar_int_len` と定数の和になり、コールバックを呼ばない。
     pub(in crate::partial_compiler::llvm_codegen) fn gen_len_of(&mut self, a: &Expr) -> String {
         if !self.typed_mode && !self.blk_mode && !self.terminated {
+            // 番地で持つ数の `list`（3-11 の ⅰ）
+            if let Some(r) = self.gen_addr_list_len(a) {
+                return r;
+            }
             if let Expr::BinOp { op: BinOp::Add, left, right, .. } = a {
                 if self.is_concat(left, right) {
                     return self.gen_concat_len(a);

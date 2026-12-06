@@ -100,6 +100,80 @@ no:
 "
         ));
     }
+    // 番地で持つ数の `list`（object_memory_plan.md 3-11 の ⅰ・`owned_lists.rs`）の長さ・読み・書き。確かめは `@_ar_list_push_num` と同じ
+    // （読みも借用・共有中の印を見る）。添字は負なら長さを足し、範囲の外なら偽（呼ぶ側が今までの道で `IndexError` にする）
+    if fn_defs.contains("@_ar_list_len_num(") {
+        out.push_str(&format!(
+            "
+define internal i64 @_ar_list_len_num(ptr %slot, i64 %tag) alwaysinline {{
+entry:
+  %nul = icmp eq ptr %slot, null
+  br i1 %nul, label %no, label %blk
+blk:
+  %b = load ptr, ptr %slot, align 8
+  %tp = getelementptr inbounds i8, ptr %b, i64 {TAG}
+  %t = load i64, ptr %tp, align 8
+  %other = icmp ne i64 %t, %tag
+  br i1 %other, label %no, label %len
+len:
+  %lp = getelementptr inbounds i8, ptr %b, i64 {LEN}
+  %n = load i64, ptr %lp, align 8
+  ret i64 %n
+no:
+  ret i64 -1
+}}
+"
+        ));
+    }
+    for (name, write) in [("get", false), ("set", true)] {
+        if !fn_defs.contains(&format!("@_ar_list_{name}_num(")) {
+            continue;
+        }
+        let (params, body) = if write {
+            ("ptr %slot, i64 %idx, i64 %bits, i64 %tag, ptr %pf", "  store i64 %bits, ptr %ep, align 8")
+        } else {
+            ("ptr %slot, i64 %idx, i64 %tag, ptr %out, ptr %pf", "  %v = load i64, ptr %ep, align 8
+  store i64 %v, ptr %out, align 8")
+        };
+        out.push_str(&format!(
+            "
+define internal i1 @_ar_list_{name}_num({params}) alwaysinline {{
+entry:
+  %nul = icmp eq ptr %slot, null
+  br i1 %nul, label %no, label %blk
+blk:
+  %b = load ptr, ptr %slot, align 8
+  %wp = getelementptr inbounds i8, ptr %b, i64 {WORD}
+  %w = load i64, ptr %wp, align 8
+  %busy = icmp uge i64 %w, {BUSY_MIN}
+  %tp = getelementptr inbounds i8, ptr %b, i64 {TAG}
+  %t = load i64, ptr %tp, align 8
+  %other = icmp ne i64 %t, %tag
+  %pv = load atomic i32, ptr %pf monotonic, align 4
+  %pend = icmp ne i32 %pv, 0
+  %bad0 = or i1 %busy, %other
+  %bad = or i1 %bad0, %pend
+  br i1 %bad, label %no, label %range
+range:
+  %lp = getelementptr inbounds i8, ptr %b, i64 {LEN}
+  %len = load i64, ptr %lp, align 8
+  %neg = icmp slt i64 %idx, 0
+  %wrapped = add i64 %idx, %len
+  %i = select i1 %neg, i64 %wrapped, i64 %idx
+  %in = icmp ult i64 %i, %len
+  br i1 %in, label %at, label %no
+at:
+  %dp = getelementptr inbounds i8, ptr %b, i64 {PTR}
+  %data = load ptr, ptr %dp, align 8
+  %ep = getelementptr inbounds i64, ptr %data, i64 %i
+{body}
+  ret i1 true
+no:
+  ret i1 false
+}}
+"
+        ));
+    }
     out
 }
 

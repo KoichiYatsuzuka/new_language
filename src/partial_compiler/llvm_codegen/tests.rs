@@ -870,8 +870,9 @@ fn other(let x: Any, let s: str, mut d: dict[str, int]) -> Any:
     let uses = |body: &str, n: usize| {
         body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count()
     };
+    // `xs` は番地で持つ数の `list`（object_memory_plan.md 3-11 の ⅰ）: 追加は欄の番地の道（インラインの書き込み・外れたら field 134）
     let body = body_of("nums");
-    assert_eq!((uses(&body, super::CB_LIST_PUSH_NUM), uses(&body, super::CB_MAKE_FLOAT)), (1, 0), "{body}");
+    assert_eq!((uses(&body, super::CB_LIST_PUSH_NUM_AT), uses(&body, super::CB_MAKE_FLOAT)), (1, 0), "{body}");
     assert_eq!(uses(&body, super::CB_ARENA_COMPACT), 0, "nothing to rewind:\n{body}");
     let body = body_of("values");
     assert_eq!((uses(&body, super::CB_LIST_PUSH), uses(&body, super::CB_CALL_METHOD_FAST)), (3, 1), "{body}");
@@ -2952,11 +2953,11 @@ fn plain(let n: int) -> int:
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let calls = |f: &str, n: usize| body_of(f).matches(&format!("i32 0, i32 {n}\n")).count();
-    // 空の `list[P]`・空の `list[float]`・リテラル・内包の蓄積先の 4 つ
-    assert_eq!(calls("typed", super::CB_MAKE_SEQ_OF), 4, "{}", body_of("typed"));
+    // 空の `list[P]`・リテラル・内包の蓄積先の 3 つ。空の `list[float]` は番地で持つ数の `list`（3-11 の ⅰ）なので `CB_ALLOC_LIST` に種類を渡す
+    assert_eq!(calls("typed", super::CB_MAKE_SEQ_OF), 3, "{}", body_of("typed"));
     let typed = body_of("typed");
     assert!(typed.contains(&format!("i32 {})", crate::ast::ListElemKind::Obj as u8)), "{typed}");
-    assert!(typed.contains(&format!("i32 {})", crate::ast::ListElemKind::F64 as u8)), "{typed}");
+    assert!(typed.contains(&format!("(i32 {}, i64 4)", crate::ast::ListElemKind::F64 as u8)), "{typed}");
     assert_eq!(calls("plain", super::CB_MAKE_SEQ_OF), 0, "{}", body_of("plain"));
 }
 

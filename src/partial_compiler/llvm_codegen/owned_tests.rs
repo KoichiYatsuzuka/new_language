@@ -1006,3 +1006,43 @@ fn num(mut b: B, let v: V, let w: V) -> None:
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     assert!(ir.contains("define internal i64 @num_pre("), "a number field written from a method result keeps b by address");
 }
+
+/// 番地で持つ数の `list` のローカル（object_memory_plan.md 3-11 の ⅰ）: `mut xs: list[float] = []` は `CB_ALLOC_LIST` で番地として作り、
+/// `append`・`len`・添字・`for` は置き場を欄の番地として 3-3 の道とインラインの関数で行う（ハンドルの道は外れた道だけ）。どの道でも置き場を
+/// 手放す。値として使う形（`f(xs)`）は今までどおり。
+#[test]
+fn number_lists_are_held_by_address() {
+    const SRC: &str = "\
+fn build(let n: int) -> float:
+    mut xs: list[float] = []
+    for i in range(n):
+        xs.append(float(i))
+    mut s = 0.0
+    for e in xs:
+        s += e
+    xs[0] += 1.0
+    return s + xs[0] + float(len(xs))
+
+fn take(let ys: list[float]) -> int:
+    return len(ys)
+
+fn passed(let n: int) -> int:
+    mut xs: list[float] = []
+    xs.append(1.0)
+    return take(xs)
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    let b = body("build_impl");
+    assert_eq!(calls(&b, super::CB_ALLOC_LIST), 1, "{b:?}");
+    assert_eq!((calls(&b, super::CB_MAKE_SEQ_OF), calls(&b, super::CB_LIST_PUSH_NUM)), (0, 0), "{b:?}");
+    for f in ["@_ar_list_push_num(", "@_ar_list_get_num(", "@_ar_list_set_num(", "@_ar_list_len_num("] {
+        assert!(b.iter().any(|l| l.contains(f)), "{f}: {b:?}");
+    }
+    let bad = slots_live_at_ret(&b);
+    assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
+    let p = body("passed_impl");
+    assert_eq!(calls(&p, super::CB_ALLOC_LIST), 0, "a list used as a value keeps the handle: {p:?}");
+}

@@ -55,7 +55,7 @@ pub(super) fn decl_keeps_native(ann: &Option<String>) -> bool {
 }
 
 /// 種類の番号（コールバックへ渡す・0 = `int`・1 = `float`）。
-fn kind_of(t: Ty) -> i32 {
+pub(super) fn kind_of(t: Ty) -> i32 {
     i32::from(t == Ty::Float)
 }
 

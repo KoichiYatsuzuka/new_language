@@ -16,6 +16,10 @@ impl<'a> GenCtx<'a> {
             // 宣言の複製は VM と同じ（`let` / `mut` は `bind_decl`・`const` はそのまま・1-6）。
             // ⚠ 以前は 3 つとも単なる格納で、`mut q = o.inner` が `o.inner` と共有されていた。
             Stmt::Let(name, ann, expr, _) | Stmt::Mut(name, ann, expr, _) | Stmt::Const(name, ann, expr, _) => {
+                // 番地で持つ数の `list`（3-11 の ⅰ）なら束縛まで済む
+                if matches!(stmt, Stmt::Mut(..)) && self.gen_addr_list_decl(name, expr) {
+                    return;
+                }
                 // 番地で持つローカル（3-10 の ⅱ）なら束縛まで済む
                 let (v, vt) = match stmt {
                     Stmt::Const(..) => self.gen_expr(expr),
@@ -112,6 +116,10 @@ impl<'a> GenCtx<'a> {
             // `obj[key] = v`（speed_plan.md 2-7）: VM と同じく、値 → 容器 → キーの順に評価する
             Stmt::LetTuple { targets, value, .. } => self.gen_let_tuple(targets, value),
             Stmt::AttrAssign { target: target @ Expr::Subscript { object, index, .. }, value, span: _ } => {
+                // 番地で持つ数の `list`（3-11 の ⅰ）
+                if self.gen_addr_list_assign(object, index, value) {
+                    return;
+                }
                 let (v, vt) = self.gen_expr(value);
                 let (oh, key) = self.gen_item_operands(object, index);
                 // 要素も値も同じ種類の数なら、今ある要素の番地へ書く（番地が空なら今までの入口）
@@ -125,6 +133,10 @@ impl<'a> GenCtx<'a> {
                 self.emit_set_item(&oh, &key, &v, vt);
             }
             Stmt::AttrCompoundAssign { target: target @ Expr::Subscript { object, index, .. }, op, value, span: _ } => {
+                // 番地で持つ数の `list`（3-11 の ⅰ）
+                if self.gen_addr_list_compound(object, index, op, value) {
+                    return;
+                }
                 self.gen_item_compound(target, object, index, op, value);
             }
             Stmt::AttrAssign { target, value, span: _ } => {
@@ -1044,6 +1056,12 @@ impl<'a> GenCtx<'a> {
                 }
                 let handles: Vec<String> = evaled.iter().map(|(v, vt)| self.to_handle(v, *vt)).collect();
                 self.emit_builtin_call("range", &handles)
+            }
+            // 番地で持つ数の `list`（3-11 の ⅰ）は置き場を欄の番地として渡す
+            None if self.addr_list_of(iter).is_some() => {
+                let (a, h) = self.addr_list_iter(iter).expect("an address-held list");
+                slot_addr = Some(a);
+                h
             }
             None => match self.gen_ref_slot_read(iter, crate::interpreter::value::SlotKind::List) {
                 Some((a, h)) => {

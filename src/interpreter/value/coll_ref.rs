@@ -393,6 +393,14 @@ impl<T: CollKind> SharedColl<T> {
         drop(SharedColl::<T> { block: unsafe { NonNull::new_unchecked(p.cast::<CollBlock<T>>()) }, _not_send: PhantomData });
     }
 
+    /// 参照を 1 つ持ったまま、塊の語 0 の番地にする（生成コードの持っている番地・object_memory_plan.md 3-11）。参照は番地が持ち、
+    /// [`Self::release_block`] か `owned_addr::release` で手放す。
+    pub(crate) fn into_block(self) -> *mut u64 {
+        let p = self.block_ptr();
+        std::mem::forget(self);
+        p
+    }
+
     /// 塊の語 0 の番地 `p` の塊を指す参照を 1 つ作る（参照の数を 1 足す・`owned_addr::to_value`）。
     ///
     /// # Safety

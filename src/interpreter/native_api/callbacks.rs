@@ -197,6 +197,7 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     obj_give_handle: ar_obj_give_handle,
     list_push_owned: ar_list_push_owned,
     copy_for_store: ar_copy_for_store,
+    alloc_list: ar_alloc_list,
     raise_value: ar_raise_value,
     catch_exception: ar_catch_exception,
     exc_match: ar_exc_match,

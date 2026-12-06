@@ -1,0 +1,60 @@
+# owned_list_module.ar — 番地で持つ数の `list` のローカル（object_memory_plan.md 3-11 の ⅰ）。gate/ffi/owned_list.ar が読む
+
+# 空から足し、回り、添字と長さで読む
+fn build(let n: int) -> float:
+    mut xs: list[float] = []
+    mut i = 0
+    while i < n:
+        xs.append(float(i) * 0.5)
+        i += 1
+    mut s = 0.0
+    for e in xs:
+        s += e
+    return s + xs[0] + xs[-1] + float(len(xs))
+
+# 要素つきのリテラル・整数の並び・複合代入・負の添字への書き込み
+fn ints(let n: int) -> int:
+    mut xs: list[int] = [1, 2, n]
+    xs[0] += 10
+    xs[-1] = 7
+    xs[1] *= 3
+    mut t = 0
+    for v in xs:
+        t += v
+    return t + len(xs)
+
+# 回しながら足す（回るのは入ったときの要素・VM と同じ）
+fn grow_while_iterating(let n: int) -> int:
+    mut xs: list[int] = [1, 2]
+    mut c = 0
+    for v in xs:
+        if v < n:
+            xs.append(v + 2)
+        c += 1
+    return c
+
+# 返す（呼ぶ側はハンドルで受け取る）
+fn give(let n: int) -> list[float]:
+    mut xs: list[float] = []
+    for i in range(n):
+        xs.append(float(i))
+    return xs
+
+# 範囲の外の添字（今までの道の `IndexError`）
+fn read_at(let n: int) -> float:
+    mut xs: list[float] = [1.5, 2.5]
+    return xs[n]
+
+fn write_at(let n: int) -> float:
+    mut xs: list[float] = [1.5, 2.5]
+    xs[n] = 9.0
+    return xs[0] + xs[1]
+
+# ループの中で周ごとに作る（周の終わりに放す）
+fn per_round(let n: int) -> float:
+    mut s = 0.0
+    for i in range(n):
+        mut ys: list[float] = [float(i), 1.0]
+        ys.append(2.0)
+        s += ys[0] + ys[2] + float(len(ys))
+    return s

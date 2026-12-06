@@ -179,6 +179,8 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_LIST_PUSH_OWNED, "LIST_PUSH_OWNED", Handle),
     // インタープリターの状態を使わない写し
     (CB_COPY_FOR_STORE, "COPY_FOR_STORE", Runtime),
+    // インタープリターの状態を使わない確保
+    (CB_ALLOC_LIST, "ALLOC_LIST", Runtime),
 ];
 
 /// 欄の番号の (名前, 頼り方の名前)（実行時の回数の報告 `crate::cb_count` が使う）。表に無ければ `None`。
@@ -269,10 +271,11 @@ mod tests {
                   \x20 ret i64 0\n\
                   }\n";
         let t = cb_count_instrument(ir);
-        assert!(t.contains("%_cbk0 = getelementptr inbounds [148 x i64], ptr @_cb_counts, i64 0, i64 19\n"), "{t}");
+        let len = crate::arc_format::CALLBACK_TABLE_LEN;
+        assert!(t.contains(&format!("%_cbk0 = getelementptr inbounds [{len} x i64], ptr @_cb_counts, i64 0, i64 19\n")), "{t}");
         assert!(t.contains("%_cbv0 = atomicrmw add ptr %_cbk0, i64 1 monotonic\n"), "{t}");
         assert_eq!(t.matches("atomicrmw").count(), 1);
-        assert!(t.ends_with("@_cb_counts = dllexport global [148 x i64] zeroinitializer, align 8\n"));
+        assert!(t.ends_with(&format!("@_cb_counts = dllexport global [{len} x i64] zeroinitializer, align 8\n")));
         // 数えるのは引く行だけ（差し込んだ行は %ArCallbacks を含まない）
         assert_eq!(cb_census_tsv(&t), cb_census_tsv(ir));
     }

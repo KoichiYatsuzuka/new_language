@@ -597,6 +597,17 @@ pub(super) extern "C" fn ar_copy_for_store(p: *mut u64) -> *mut u64 {
     }
 }
 
+/// field 148（object_memory_plan.md 3-11）: 並びの種類 `elem`（`ListElemKind` の番号）の空の `list` を、要素 `cap` 個分の領域を先に取って作り、
+/// 持っている番地（参照を 1 つ持つ）を返す。インタープリターの状態は使わない。誤りが積まれていれば何もせずに空。
+pub(super) extern "C" fn ar_alloc_list(elem: i32, cap: i64) -> *mut u64 {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return std::ptr::null_mut();
+    }
+    let kind = u8::try_from(elem).map_or(crate::ast::ListElemKind::Val, crate::ast::ListElemKind::from_u8);
+    let data = crate::interpreter::value::ListData::with_kind(kind, usize::try_from(cap).unwrap_or(0));
+    crate::interpreter::value::ListRef::from_data(data).into_block()
+}
+
 pub(super) extern "C" fn ar_list_push_owned(slot: *const u8, list_h: i64, p: *mut u64) {
     use crate::interpreter::value::owned_addr::{self, HeapKind};
     // SAFETY: 生成コードは持っている番地だけを渡し、以後使わない

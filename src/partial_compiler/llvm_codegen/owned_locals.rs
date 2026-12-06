@@ -321,6 +321,8 @@ impl<'a> GenCtx<'a> {
     pub(super) fn set_addr_local_cands(&mut self, params: &[Param], body: &[Stmt]) {
         let (cands, children) = self.addr_local_candidates(params, body);
         self.addr_local_cands = cands;
+        // 番地で持つ数の `list`（3-11 の ⅰ）
+        self.addr_list_cands = self.addr_list_candidates(params, body);
         self.addr_local_children = children;
         self.child_block_slots.clear();
     }
