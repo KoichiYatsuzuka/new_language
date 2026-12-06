@@ -287,48 +287,6 @@ pub(super) extern "C" fn ar_init_slots(
     }
 }
 
-/// field 140（object_memory_plan.md 3-7 の ②）: `ar_new_instance`（field 83）で作ったインスタンス `h` へ、作りたての値を写さずに移す。
-/// `items` の各組は (値のハンドル, 合成した `__init__` の引数の番号 | 引数が `mut` の値なら bit 32)。値はどれも、生成コードが作りたての
-/// 印（`fresh_regs`）を持つ欄（作りたての文字列・`list`、最後に読む `mut` の変数の値）で、生成コードはこの後その欄を読まない。
-/// 戻り値: 1 = 全部を移した・0 = 何もしなかった（1 つでも [`crate::interpreter::Interpreter::auto_move_fits`] が偽・同じハンドルが
-/// 2 度・決まった欄。生成コードは field 133 で同じ引数を格納する）。先に積まれた誤りがあれば何もせずに 1。
-/// ⚠ 移す前に全部を確かめる（途中で抜けると、取り出した値が field 133 から見えなくなる）。
-pub(super) extern "C" fn ar_move_slots(h: i64, items: *const [i64; 2], n: i32) -> i32 {
-    use crate::interpreter::Interpreter;
-    // SAFETY: 生成コードがスタックに並べた `n` 個。
-    let items = if n <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(items, n as usize) } };
-    with_state_once(|s| {
-        let mut st = s.borrow_mut();
-        if st.error.is_some() {
-            return 1;
-        }
-        let rc = match st.arena.get(h as usize) {
-            Some(Value::Instance(rc)) => rc.clone(),
-            _ => return 0,
-        };
-        // ⚠ 作ったばかりのインスタンスは利用者のコードから届かないので、書くために借りたまま格納してよい（`ar_init_slots` と同じ）
-        let Ok(mut inst) = rc.try_borrow_mut() else { return 0 };
-        let base = crate::interpreter::native_api::INT_CACHE_BASE as i64;
-        for (k, &[vh, arg]) in items.iter().enumerate() {
-            let fits = vh >= base
-                && vh != h
-                && items[..k].iter().all(|o| o[0] != vh)
-                && st.arena.get(vh as usize).is_some_and(|v| Interpreter::auto_move_fits(&inst, (arg & 0xFFFF_FFFF) as usize, v));
-            if !fits {
-                return 0;
-            }
-        }
-        for &[vh, arg] in items {
-            let v = st.arena.get_mut(vh as usize).map_or(Value::None, |slot| std::mem::replace(slot, Value::None));
-            if let Err(e) = Interpreter::store_auto_moved(&mut inst, (arg & 0xFFFF_FFFF) as usize, v, arg >> 32 & 1 != 0) {
-                st.error.set(e);
-                return 1;
-            }
-        }
-        1
-    })
-}
-
 /// ハンドルの値。作りたての印（`fresh`）があれば欄から取り出す（決まった欄・小さい整数の欄は取り出さない）。
 pub(super) fn take_handle(st: &mut crate::interpreter::native_api::NativeCallState, h: i64, fresh: bool) -> Value {
     if fresh && h >= crate::interpreter::native_api::INT_CACHE_BASE as i64 {

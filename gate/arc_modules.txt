@@ -18,7 +18,7 @@ native gate/ffi/test_modules/auto_init_direct_module.ar
 native gate/ffi/test_modules/blk_method_call_module.ar
 native gate/ffi/test_modules/blk_overflow_module.ar
 native gate/ffi/test_modules/blk_slot_class_module.ar
-native gate/ffi/test_modules/move_last_use_module.ar
+native gate/ffi/test_modules/mut_arg_copy_module.ar
 native gate/ffi/test_modules/borrow_inline_hook_module.ar
 native gate/ffi/test_modules/borrow_inline_module.ar
 native gate/ffi/test_modules/compiled_freeze_module.ar

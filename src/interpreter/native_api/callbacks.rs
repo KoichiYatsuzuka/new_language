@@ -187,7 +187,6 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     str_concat_at: ar_str_concat,
     iter_begin_pinned_at: ar_iter_begin_pinned_at,
     iter_begin_at: ar_iter_begin_at,
-    move_slots: ar_move_slots,
     raise_value: ar_raise_value,
     catch_exception: ar_catch_exception,
     exc_match: ar_exc_match,

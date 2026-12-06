@@ -57,7 +57,7 @@ fn outside_loop(n: int) -> list[H]:
 fn hooked(k: int) -> list[Box]:
     ...
 
-fn moved_pair(k: int) -> list[H]:
+fn fresh_pair(k: int) -> list[H]:
     ...
 
 fn shared_return(mut keep: list[list[float]]) -> list[float]:

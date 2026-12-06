@@ -1,8 +1,8 @@
-# move_last_use_module.ar — gate/ffi/move_last_use.ar が読むモジュール（object_memory_plan.md 3-7）
+# mut_arg_copy_module.ar — gate/ffi/mut_arg_copy.ar が読むモジュール（object_memory_plan.md 3-7）
 #
-# `mut` の変数をクラスの生成の引数に渡し、その後は読まない形。生成コードは変数の参照を生成へ手放し（作りたての値と同じ印）、
-# ほかに持ち主がいなければ値を写さない。手放してはいけない形（後で読む・`b = a` で同じ値を指す名前がある・`a = b` の左辺・
-# 宣言がループの外）は今までどおり写す。どの形も VM と同じ値になること（`__copy__` は呼ぶ）。
+# `mut` の変数をクラスの生成の引数に渡す形。コードの中でその後に変数を読まなくても、生成は値を写す（利用者の決定 2026-12-06:
+# 対話的な窓から変数を読みうる）。作りたての値（連結の結果・リテラル）は写さずに入れてよい。どの形も VM と同じ値になること
+# （`__copy__` は呼ぶ）。
 
 class V:
     mut x: float
@@ -28,7 +28,7 @@ class G:
     mut vs: list[V]
     mut n: int
 
-# 手放す: ループの本体で宣言した変数を、生成の引数で最後に読む
+# ループの本体で宣言した変数を、生成の引数で最後に読む
 fn spawn(let n: int) -> list[H]:
     mut out: list[H] = []
     mut i = 0
@@ -38,7 +38,7 @@ fn spawn(let n: int) -> list[H]:
         i += 1
     return out
 
-# 手放す: 入れ子の生成の引数・`let` の初期化式・条件の本体の中の並び
+# 入れ子の生成の引数・`let` の初期化式・条件の本体の中の並び
 fn nested(let flag: bool) -> list[Box]:
     mut out: list[Box] = []
     if flag:
@@ -47,7 +47,7 @@ fn nested(let flag: bool) -> list[Box]:
         out.append(Box(h))
     return out
 
-# 手放さない: `b = a` の後は `a` と `b` が同じ値を指す（生成の後に `b` へ足しても、入った値は変わらない）
+# `b = a` の後は `a` と `b` が同じ値を指す（生成の後に `b` へ足しても、入った値は変わらない）
 fn alias_source() -> list[H]:
     mut a: list[float] = [1.0]
     mut b: list[float] = [2.0]
@@ -56,7 +56,7 @@ fn alias_source() -> list[H]:
     b.append(3.0)
     return [h, H("b", b, V(0.0), 1)]
 
-# 手放さない: `a = b` の左辺（`a` は `b` と同じ値を指す）
+# `a = b` の左辺（`a` は `b` と同じ値を指す）
 fn assigned_target() -> list[H]:
     mut a: list[float] = [1.0]
     mut b: list[float] = [5.0]
@@ -65,14 +65,14 @@ fn assigned_target() -> list[H]:
     b.append(6.0)
     return [h, H("b", b, V(0.0), 1)]
 
-# 手放さない: 生成の後でも読む
+# 生成の後でも読む
 fn used_after() -> list[H]:
     mut a: list[float] = [1.0]
     let h = H("after", a, V(0.0), 0)
     a.append(2.0)
     return [h, H("a", a, V(0.0), 1)]
 
-# 手放さない: 宣言がループの外（周ごとに同じ変数を読む）
+# 宣言がループの外（周ごとに同じ変数を読む）
 fn outside_loop(let n: int) -> list[H]:
     mut a: list[float] = [1.0]
     mut out: list[H] = []
@@ -80,22 +80,21 @@ fn outside_loop(let n: int) -> list[H]:
         out.append(H("l" + str(i), a, V(0.0), i))
     return out
 
-# 手放す: `__copy__` を持つクラスの値は、手放しても `__copy__` を呼ぶ
+# `__copy__` を持つクラスの値は `__copy__` を呼ぶ
 fn hooked(let k: int) -> list[Box]:
     mut out: list[Box] = []
     mut c = Hooked(V(float(k)), 0)
     out.append(Box(c))
     return out
 
-# 欄へ移す（3-7 の ②）: 連結の結果と最後に読む `mut` の変数を、写さずに文字列・`list` の欄へ（`spawn` も同じ形）
-fn moved_pair(let k: int) -> list[H]:
+# 作りたての値（連結の結果・リテラルの `list`）は写さずに入れてよい
+fn fresh_pair(let k: int) -> list[H]:
     mut out: list[H] = []
     for i in range(k):
-        mut tr: list[float] = [float(i), 0.5]
-        out.append(H("p" + str(i), tr, V(float(i)), i))
+        out.append(H("p" + str(i), [float(i), 0.5], V(float(i)), i))
     return out
 
-# 欄へ移さない: 関数が返した、ほかの持ち主がいる `list`（入った値は後で元を変えても変わらない）
+# 関数が返した、ほかの持ち主がいる `list`（入った値は後で元を変えても変わらない）
 fn shared_return(mut keep: list[list[float]]) -> list[float]:
     return keep[0]
 
@@ -105,7 +104,7 @@ fn shared_arg() -> list[H]:
     keep[0].append(2.0)
     return [h, H("k", keep[0], V(0.0), 1)]
 
-# 欄へ移さない: インスタンスを持つ `list`（合成した `__init__` の規則で格納する。値は同じ）
+# インスタンスを持つ `list` の変数
 fn instance_list(let k: int) -> list[G]:
     mut out: list[G] = []
     for i in range(k):

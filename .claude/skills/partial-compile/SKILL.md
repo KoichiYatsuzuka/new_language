@@ -638,12 +638,9 @@ value is not observable. (`emit_nested_field_assign`, 8-7, still covers values t
 - `ar_bind_value` with `FRESH_BIT` binds an unshared instance (no `__freeze__` when freezing) or a list of plain scalars in
   its slot (`Interpreter::bind_fresh_in_place`), without moving it out and back.
 - ⚠ A register in `fresh_regs` may be consumed by one use only: the slot is emptied by that use.
-- The last read of a `mut` local passed as a positional argument of a class construction is marked fresh too
-  (object_memory_plan.md 3-7, `llvm_codegen/last_use.rs` → `GenCtx::moved_args` → `mark_moved_args`): the variable's
-  reference goes to the construction, which copies only if something else still holds the value (`__copy__` still runs).
-  Only for a variable declared by `mut` in the same statement list, mentioned exactly once afterwards (assignment targets and
-  re-declarations count as mentions — `x = y` makes two locals share one arena slot), reached from a statement of that list
-  through call arguments and receivers only (no loop / condition in between).
+- ⚠ A `mut` variable passed to a class construction is **never** marked fresh, even when the code never reads it again
+  (user's decision 2026-12-06: an interactive window may still read the variable). A last-use analysis that moved it was tried
+  in 3-7 and removed; `gate/ffi/mut_arg_copy.ar` and the unit test `mut_variable_args_are_never_marked_fresh` keep it out.
 - Instance blocks are allocated without zero-fill (3-7): only the bit arrays, the head words and raw fields are zeroed; a slot
   without its init bit is never read. A synthesized `__init__` plan writes its mutability bits per word (`mut_words`).
 - `src/readonly_fns.rs`: constructing a *scalar class* (fields `int` / `float` / `bool` / `str`, synthesized `__init__`, no
@@ -799,13 +796,6 @@ synthesized `__init__` rules; returns 0 without storing anything when the class/
 (`built_blocks`: the child's block address, null if the child took its slow path; same declared class, no `__copy__`) into the
 address slots, adding 1 to the child's count inline (the arena's reference is released at the next compaction), and ORs the
 init bits. Any miss before `init_slots` stored anything falls back to `CB_CONSTRUCT_ARGS(_BUILT)` with the same cell.
-When every other argument is written by address, `str` / `list` slot arguments whose register is in `fresh_regs` (a
-concatenation result, the last read of a `mut` variable — `last_use.rs`) go to field 140 `move_slots` instead (object_memory_plan.md
-3-7 ②): items `(handle, arg index | bit 32 if the argument is a mut value)`; it checks every item first
-(`Interpreter::auto_move_fits`: empty `str` slot ← str, empty `list` slot with tag `Any`/`Other` ← a list nobody else holds whose
-elements are numbers/strings — exactly the cases where `store_auto_init` would store the value as is) and either moves all of
-them (`store_auto_moved`, same `copy_stats` records) and returns 1, or touches nothing and returns 0, after which `init_slots`
-stores the same arguments.
 
 **`list` / `str` slots passed by address (3-1 ⅴ ①).** For `x.f` where `x` is a name and `f` a `list` / `str` slot of a
 slot-layout class (`ref_slot_field`), `gen_ref_slot_read` (`expr/fields.rs`) evaluates `x`, takes its block

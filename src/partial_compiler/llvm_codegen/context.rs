@@ -77,7 +77,6 @@ impl<'a> GenCtx<'a> {
             fast_fns,
             preread_fields:        HashMap::new(),
             binding_mut:           HashMap::new(),
-            moved_args:            HashSet::new(),
             fresh_regs:            HashSet::new(),
             built_regs:            HashSet::new(),
             built_blocks:          HashMap::new(),
