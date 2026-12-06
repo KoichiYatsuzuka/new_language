@@ -17,3 +17,15 @@ check_eq(errs, ["seven"], "an error while the local is held")
 check_eq([m.caught(3), m.caught(7)], [3.0, -1.0], "an exception caught in the function")
 check_eq(m.mixed(4), 9.0 + 8.0, "a slot class and a class with its own __init__")
 check_eq(m.passed(3), 5.0, "a local used as a value")
+
+# 番地で受け取る `let` 仮引数（3-10 の ⅲ）
+# n = 3: Σ i (i = 0..2) = 3 → 3.0、q は 6.0 × 3 = 18.0、m.x は 2, 3, 4 → 9.0、最後に q.x = 2.0
+check_eq(m.pass_args(3), 3.0 + 18.0 + 9.0 + 2.0, "constructions and let locals passed by address")
+check_eq(m.area(m.P(3.0, 4.0), 2.0), 24.0, "called from the interpreter")
+check_eq(m.pass_fail(5), 10.0, "a callee that does not raise")
+mut errs2: list[str] = []
+try:
+    check_eq(m.pass_fail(9), -1.0, "unreachable")
+except ValueError as e:
+    errs2.append(str(e))
+check_eq(errs2, ["seven"], "an error in the callee while the argument is held")

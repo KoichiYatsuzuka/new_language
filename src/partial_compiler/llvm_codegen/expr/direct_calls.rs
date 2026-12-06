@@ -161,6 +161,13 @@ impl<'a> GenCtx<'a> {
                     };
                     ps.push_str(&format!(", ptr {v}"));
                 }
+                // 番地で受け取る仮引数の番地（3-10 の ⅲ・`_pre` の追加の仮引数の最後）
+                for (i, c) in self.addr_params.get(sym).cloned().unwrap_or_default().iter().enumerate() {
+                    if c.is_some() {
+                        let b = pre.param_blocks.get(i).cloned().flatten().unwrap_or_else(|| "null".to_string());
+                        ps.push_str(&format!(", ptr {b}"));
+                    }
+                }
                 (format!("@{sym}_pre"), ps)
             }
             None => (format!("@{sym}_impl"), params.to_string()),
@@ -214,11 +221,26 @@ impl<'a> GenCtx<'a> {
     /// メソッドの 1-5 と同じ `abi_operand`）。⚠ 以前は `let` 仮引数を引数が `let` でも毎回 `deep_copy_value` で
     /// 複製しており、余計に遅いうえ、`__copy__` を持つクラスで VM（`copy_value`）と違う写しを作っていた。
     pub(super) fn emit_module_fn_call(&mut self, name: &str, args: &[CallArg], arg_exprs: &[(String, Ty)]) -> (String, Ty) {
+        self.emit_module_fn_call_with(name, args, arg_exprs, &[])
+    }
+
+    /// [`Self::emit_module_fn_call`] の、番地で受け取る仮引数（3-10 の ⅲ）へ番地を渡す版。`blocks[i]` が `Some` の引数は、その番地を
+    /// `_pre` の `ptr %_bpa{i}` へ渡し、ハンドル（`0` でありうる）は写さずに渡す（`owned_locals.rs` の先頭）。
+    pub(in crate::partial_compiler::llvm_codegen) fn emit_module_fn_call_with(
+        &mut self,
+        name: &str,
+        args: &[CallArg],
+        arg_exprs: &[(String, Ty)],
+        blocks: &[Option<String>],
+    ) -> (String, Ty) {
         let sig = &self.fn_sigs[name];
         let (muts, tys, ret) = (sig.param_mutabilities.clone(), sig.param_tys.clone(), sig.ret);
         let outer = self.take_call_save();
         let ops: Vec<String> = arg_exprs.iter().zip(args).enumerate()
             .map(|(i, ((v, vt), a))| {
+                if blocks.get(i).is_some_and(Option::is_some) {
+                    return format!("i64 {v}");
+                }
                 let pty = tys.get(i).copied().unwrap_or(Ty::Handle);
                 let others: Vec<&Expr> =
                     args.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, x)| x.expr()).collect();
@@ -227,7 +249,13 @@ impl<'a> GenCtx<'a> {
             })
             .collect();
         let save = self.finish_call_save(outer);
-        self.call_impl(name, &ops.join(", "), ret, save, None)
+        let pre = blocks.iter().any(Option::is_some).then(|| PreArgs {
+            self_block: None,
+            children: Vec::new(),
+            children_from_self: false,
+            param_blocks: blocks.to_vec(),
+        });
+        self.call_impl(name, &ops.join(", "), ret, save, pre)
     }
 }
 
@@ -240,6 +268,8 @@ pub(in crate::partial_compiler::llvm_codegen) struct PreArgs {
     pub children: Vec<(String, String)>,
     /// 受け手がこの関数の `self` の今の値そのものなら真（子の塊をこの関数の置き場から渡す）。偽なら全部空
     pub children_from_self: bool,
+    /// 番地で受け取る仮引数（`GenCtx::addr_params`・3-10 の ⅲ）へ渡す番地（仮引数の位置ごと。自由関数は引数の位置。無ければ空を渡す）
+    pub param_blocks: Vec<Option<String>>,
 }
 
 impl<'a> GenCtx<'a> {

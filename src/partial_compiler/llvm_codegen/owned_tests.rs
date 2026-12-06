@@ -436,3 +436,46 @@ fn hooked(let n: int) -> float:
         assert_eq!((calls(&b, super::CB_ALLOC_INSTANCE), slot_count(&b)), (0, 0), "{f}: a local kept as a handle");
     }
 }
+
+/// 番地で受け取る `let` 仮引数（object_memory_plan.md 3-10 の ⅲ）: 数のフィールドを読むだけの `let` 仮引数を持つ関数は `_pre` で番地も
+/// 受け取り（`_impl` は空の番地で `_pre` を呼ぶ）、呼ぶ側は生成をアリーナに積まずに作って番地を渡し、呼んだ後で放す（呼ばれた側の例外で
+/// 抜ける道でも放す）。`let` の番地で持つローカルは置き場の番地を渡す。`mut` の変数・値として使う仮引数は今までどおり。
+#[test]
+fn addr_params_receive_blocks() {
+    const SRC: &str = "\
+class P:
+    mut x: float
+    mut y: float
+
+fn area(let p: P, let s: float) -> float:
+    if s < 0.0:
+        raise ValueError(\"neg\")
+    return p.x * p.y * s
+
+fn keep(let p: P) -> P:
+    return p
+
+fn caller(let n: int) -> float:
+    mut t = 0.0
+    let q = P(2.0, 3.0)
+    mut m = P(1.0, 1.0)
+    for i in range(n):
+        t += area(P(float(i), 2.0), 0.5)
+        t += area(q, 1.0)
+        t += area(m, float(i) - 3.0)
+    return t
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    assert!(fns.iter().any(|(s, _)| s == "area_pre"), "area receives blocks");
+    assert!(!fns.iter().any(|(s, _)| s == "keep_pre"), "a parameter used as a value is a handle");
+    let impl_body = body("area_impl").join("\n");
+    assert!(impl_body.contains("call double @area_pre(") && impl_body.contains("ptr null"), "{impl_body}");
+    let c = body("caller_impl");
+    let pre_calls = c.iter().filter(|l| l.contains("call double @area_pre(")).count();
+    let impl_calls = c.iter().filter(|l| l.contains("call double @area_impl(")).count();
+    assert_eq!((pre_calls, impl_calls), (2, 1), "a construction and a let local by address, the mut variable by handle");
+    let bad = slots_live_at_ret(&c);
+    assert!(bad.is_empty(), "caller: slots still hold an address at ret: {bad:?}");
+}

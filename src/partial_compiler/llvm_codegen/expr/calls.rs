@@ -519,9 +519,8 @@ impl<'a> GenCtx<'a> {
             if self.direct_callee(name, args.len(), false) {
                 // 内部 ABI（4-1）: `int` / `float` は生値で渡し、生値で受ける（箱詰めしない）。
                 let name = name.to_string();
-                let arg_exprs: Vec<(String, Ty)> = args.iter()
-                    .map(|a| self.gen_expr(a.expr())).collect();
-                return self.emit_module_fn_call(&name, args, &arg_exprs);
+                // 番地で受け取る仮引数へは番地を渡す（3-10 の ⅲ）
+                return self.gen_module_fn_call(&name, args);
             }
         }
         // ── 番地で呼ぶ変種（7-14）: 受け手と引数の番地が確かめられたときだけ。外れたら下の今までの呼び出し ──
@@ -707,6 +706,14 @@ impl<'a> GenCtx<'a> {
         // 番号で呼ぶメソッドの文字列のリテラルの引数は評価せずに渡す（speed_plan.md 2-29）
         if let Some(r) = self.gen_fast_method_lit(func, args, site) {
             return r;
+        }
+        // 番地で受け取る仮引数を持つ自由関数の直接呼び出し（3-10 の ⅲ）: 引数の評価から（下の道と同じ順）
+        if let Some(name) = ident_name(func).filter(|n| self.addr_params.contains_key(*n)) {
+            if self.direct_callee(name, args.len(), false) && args.iter().all(|a| matches!(a, CallArg::Positional(_))) {
+                let name = name.to_string();
+                let (v, t) = self.gen_module_fn_call(&name, args);
+                return self.to_handle(&v, t);
+            }
         }
         // 番地の欄へ移す子の生成はアリーナに積まずに作る（object_memory_plan.md 3-10 の ⅰ）
         let marks = self.mark_owned_children(func, args);

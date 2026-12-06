@@ -67,3 +67,32 @@ fn passed(let n: int) -> float:
     let p = P(float(n), 2.0)
     let q = p
     return q.x + q.y
+
+# 番地で受け取る `let` 仮引数（3-10 の ⅲ）: 本体が数のフィールドを読むだけ
+fn area(let p: P, let scale: float) -> float:
+    return p.x * p.y * scale
+
+fn area_checked(let p: P, let n: int) -> float:
+    let a = p.x * p.y
+    if n == 7:
+        raise ValueError("seven")
+    return a
+
+# 生成を番地で渡す（呼んだ後で放す）・`let` の番地で持つローカルを渡す・`mut` の変数は今までどおり
+fn pass_args(let n: int) -> float:
+    mut s = 0.0
+    let q = P(2.0, 3.0)
+    mut m = P(1.0, 1.0)
+    for i in range(n):
+        s += area(P(float(i), 2.0), 0.5)
+        s += area(q, 1.0)
+        m.x += 1.0
+        s += area(m, 1.0)
+    return s + q.x
+
+# 呼ばれた側の例外で、番地で渡した生成を放す
+fn pass_fail(let n: int) -> float:
+    mut s = 0.0
+    for i in range(n):
+        s += area_checked(P(float(i), 1.0), i)
+    return s

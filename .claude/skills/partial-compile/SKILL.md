@@ -844,6 +844,19 @@ Field reads / writes / compound assignments use `BlockSrc::Owned { p, h }` (`blo
 `p` is non-null, else `h`). Any other read of `p` (`gen_expr` of the name) also goes through `addr_local_handle` (safety net). `let`
 does not freeze the instance (unobservable: only number fields are read). Not active in typed / `_blk` variants.
 
+**`let` parameters received by address (3-10 ⅲ, `owned_locals.rs`).** `GenCtx::addr_params[fn]` holds, per parameter, the class of a
+`let` non-`self` parameter that `addr_param_class` accepts: a block-readable class that is in neither `copy_hook_classes` (a temporary
+passed to a `let` parameter is copied, and `__copy__` observes it) nor `freeze_hook_classes`, the parameter is `param_prereadable`,
+and every field the body reads (`param_field_uses`) is a number readable from the block. Such a function's `_pre` variant gets one
+extra `ptr %_bpa{i}` per such parameter, after `[%_bps][%_pb{k}..]`; `_impl` (and method / VM callers) pass null. The entry preread
+uses `emit_passed_param_block` (the passed block if non-null, else `INST_BLOCK(h)`) and reads through `BlockSrc::Owned`, so the
+old path makes a handle from the block when the handle is 0. Callers: a direct call of a module function (`gen_module_fn_call`, also
+from `len(..)` and the early branch in `gen_call`) passes, for such a parameter, the block of a constructor argument of that class
+(built owned, its temporary slot released right after the call — `release_temp_owned`; the slot's store also releases the previous
+block, so a missed release only delays it) or of a `let` address-held local (`addr_local_candidates` accepts a bare positional
+argument only when it is `let` and `addr_params[callee][i]` is its class). `mut` locals are copied as before. Measured (7730U):
+passing `P(..)` 104→46 ns, passing a `let` local 4.7→3.0 ns; kernels unchanged.
+
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
 - a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is

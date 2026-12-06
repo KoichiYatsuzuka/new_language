@@ -134,8 +134,7 @@ impl<'a> GenCtx<'a> {
                 if !self.direct_callee(&name, args.len(), false) || !self.direct_callee(&lname, args.len(), false) {
                     return None;
                 }
-                let arg_exprs: Vec<(String, Ty)> = args.iter().map(|x| self.gen_expr(x.expr())).collect();
-                let (v, t) = self.emit_module_fn_call(&lname, args, &arg_exprs);
+                let (v, t) = self.gen_module_fn_call(&lname, args);
                 Some(self.to_i64(&v, t))
             }
             _ => None,

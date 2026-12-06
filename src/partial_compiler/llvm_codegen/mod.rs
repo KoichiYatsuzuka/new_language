@@ -1200,12 +1200,16 @@ struct GenCtx<'a> {
     owned_build_for: HashSet<usize>,
     /// この関数で番地で持てるローカル → 初期化式の呼び出しの `func` の式の番地（object_memory_plan.md 3-10 の ⅱ・
     /// `owned_locals.rs` の [`GenCtx::addr_local_candidates`]。関数を出し始める所で決める）。
-    addr_local_cands: HashMap<String, usize>,
+    addr_local_cands: HashMap<String, (usize, bool)>,
     /// 番地で持つことにしたローカル（宣言を出した所で入れる・`owned_locals::AddrLocal`）。
     addr_locals: HashMap<String, owned_locals::AddrLocal>,
     /// `__freeze__` を持ちうるこのモジュールのクラス（本体か、基のトレイトが持つ。基がこのモジュールのトレイトでなければ持ちうるとする）。
     /// `let` の束縛はフックを呼ぶので、番地で持たない（3-10 の ⅱ）。
     freeze_hook_classes: HashSet<String>,
+    /// 番地で受け取る `let` 仮引数（object_memory_plan.md 3-10 の ⅲ・`owned_locals.rs` の [`GenCtx::addr_param_class`]）: 関数のシンボル →
+    /// 仮引数ごとに、番地で受け取るならそのクラス。どれかを番地で受け取る関数は `_pre` を持ち、追加の仮引数の最後に、番地で受け取る
+    /// 仮引数ごとの `ptr %_bpa{i}`（呼ぶ側の持っている番地・借りた番地。無ければ空）を並べる。
+    addr_params: HashMap<String, Vec<Option<String>>>,
     /// `__copy__` を持つこのモジュールのクラス（3-1 の ⅳ の ②: その値は束縛で `__copy__` を呼びうるので、番地の欄へ移さない）。
     copy_hook_classes: HashSet<String>,
     /// 数と言える出どころのハンドルのレジスタ → 型区分（speed_plan.md 2-10・`num.rs`）。
@@ -2309,6 +2313,15 @@ fn generate_llvm_module_with(
             .filter(|f| !f.is_gen && f.params.first().is_some_and(|p| p.name == "self"))
             .filter(|f| f.class_name.as_deref().is_some_and(|c| ctx.block_readable_class(c)))
             .map(|f| f.symbol.clone())
+            .collect();
+        // 番地で受け取る `let` 仮引数（3-10 の ⅲ）
+        ctx.addr_params = eligible
+            .iter()
+            .filter(|f| !f.is_gen)
+            .filter_map(|f| {
+                let v: Vec<Option<String>> = f.params.iter().map(|p| ctx.addr_param_class(p, f.body)).collect();
+                v.iter().any(Option::is_some).then(|| (f.symbol.clone(), v))
+            })
             .collect();
 
         // 組み込み関数を隠しうる最上位の名前（5-2）

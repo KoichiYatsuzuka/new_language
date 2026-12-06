@@ -274,6 +274,15 @@ impl<'a> GenCtx<'a> {
         self.new_owned_slot("", obj)
     }
 
+    /// 一時の置き場 `al` の番地を手放して空にし、表から外す（3-10 の ⅲ: 番地で渡した生成の結果を、呼んだ後で放す）。
+    pub(super) fn release_temp_owned(&mut self, al: &str) {
+        let depth = self.owned_scopes.iter().position(|s| s.al == al);
+        if let Some(d) = depth {
+            self.drop_owned_range(d, d + 1);
+        }
+        self.forget_owned_slot(al);
+    }
+
     /// 置き場 `al` を表から外す（どの道でも空にした後・生成のコードの位置は変えない）。
     pub(super) fn forget_owned_slot(&mut self, al: &str) {
         self.owned_scopes.retain(|s| s.al != al);

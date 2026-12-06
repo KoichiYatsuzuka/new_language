@@ -96,6 +96,7 @@ impl<'a> GenCtx<'a> {
             self_block,
             children: children.unwrap_or_default(),
             children_from_self,
+            param_blocks: Vec::new(),
         });
         let ctx = self.enter_callee_ctx(cls, &oh);
         let out = self.call_impl(sym, &all_params, ret, save, pre);

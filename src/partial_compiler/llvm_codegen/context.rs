@@ -85,6 +85,7 @@ impl<'a> GenCtx<'a> {
             addr_local_cands:      HashMap::new(),
             addr_locals:           HashMap::new(),
             freeze_hook_classes:   HashSet::new(),
+            addr_params:           HashMap::new(),
             copy_hook_classes:     HashSet::new(),
             known_num:             HashMap::new(),
             declared_log:          Vec::new(),
