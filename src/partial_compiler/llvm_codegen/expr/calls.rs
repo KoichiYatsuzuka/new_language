@@ -26,12 +26,13 @@ impl<'a> GenCtx<'a> {
     /// フィールドに同じ種類の数として入るとき（[`raw_store_conv`]。`int` を `float` のフィールドへ渡す形は型検査が止めるので
     /// 出さない）。出すコード:
     /// 1. `CB_NEW_INSTANCE`: インスタンスを作ってアリーナに積み、先頭の塊の番地を返す。クラスが表のとおりでない・合成した
-    ///    `__init__` の格納の順が違うときは 0（何も作らない）
+    ///    `__init__` の格納の順が違うときは 0（何も作らない）。`owned`（外の生成が欄へ移す子・object_memory_plan.md 3-10 の ⅰ）なら
+    ///    `CB_ALLOC_INSTANCE` でアリーナに積まずに作り、持っている番地を一時の置き場に持つ（結果は `owned_built`・[`Self::settle_owned`]）
     /// 2. 作れたら、引数を幅に合わせて（切り詰め・丸め）番地へ書き、初期化の印をまとめて立てる。`store_auto_init` の格納
     ///    （束縛は数なのでそのまま・格納の検査は作ったばかりのインスタンスなので通る）と同じ結果
     /// 3. 作れなければ、引数を箱に入れて今までの `CB_CONSTRUCT_IC` を呼ぶ（**同じセル**を渡す。結果もエラーも今までと同じ）
     /// ⚠ 引数は呼ぶ前に評価してある（評価の順は今までと同じ）。番地は 2 の間だけ使う（間にコールバックを挟まない）。
-    fn emit_direct_construct(&mut self, class: &str, arg_exprs: &[(String, Ty)], mask: u32) -> Option<String> {
+    fn emit_direct_construct(&mut self, class: &str, arg_exprs: &[(String, Ty)], mask: u32, owned: bool) -> Option<String> {
         use crate::interpreter::value::block;
         if self.terminated {
             return None;
@@ -57,20 +58,36 @@ impl<'a> GenCtx<'a> {
         let checked = self.ic_cell();
         let name = self.str_const(class.as_bytes());
         let len = class.len();
-        let out = format!("%_nio{}", self.reg);
-        self.reg += 1;
-        self.ea(&format!("{out} = alloca ptr, align 8"));
-        let h = self.call_cb(CB_NEW_INSTANCE, &[
-            cell.clone(), checked, name.clone(), format!("i32 {len}"), table, ord, format!("i32 {n}"), format!("ptr {out}"),
-        ]);
-        let made = self.fresh_reg();
-        self.ec(&format!("{made} = icmp ne i64 {h}, 0"));
-        let (bfast, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        self.br_cond(&made, &bfast, &bslow);
-
-        self.start_block(&bfast);
-        let p = self.fresh_reg();
-        self.ec(&format!("{p} = load ptr, ptr {out}, align 8"));
+        // ⚠ 番号（レジスタ・区画）を振る順は今までと同じに保つ（アリーナに積む道の生成 IR を変えない・`compare_native_ir.ps1`）
+        let (bfast, bslow, bdone, h, p, slot);
+        if owned {
+            let al = self.new_temp_owned_slot(super::super::owned::ObjTy::Instance(class.to_string()));
+            let pa = self.call_cb(CB_ALLOC_INSTANCE, &[
+                cell.clone(), checked, name.clone(), format!("i32 {len}"), table, ord, format!("i32 {n}"),
+            ]);
+            let made = self.fresh_reg();
+            self.ec(&format!("{made} = icmp ne ptr {pa}, null"));
+            (bfast, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+            self.br_cond(&made, &bfast, &bslow);
+            self.start_block(&bfast);
+            self.ec(&format!("store ptr {pa}, ptr {al}"));
+            (h, p, slot) = ("0".to_string(), pa, Some(al));
+        } else {
+            let out = format!("%_nio{}", self.reg);
+            self.reg += 1;
+            self.ea(&format!("{out} = alloca ptr, align 8"));
+            let ha = self.call_cb(CB_NEW_INSTANCE, &[
+                cell.clone(), checked, name.clone(), format!("i32 {len}"), table, ord, format!("i32 {n}"), format!("ptr {out}"),
+            ]);
+            let made = self.fresh_reg();
+            self.ec(&format!("{made} = icmp ne i64 {ha}, 0"));
+            (bfast, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+            self.br_cond(&made, &bfast, &bslow);
+            self.start_block(&bfast);
+            let pa = self.fresh_reg();
+            self.ec(&format!("{pa} = load ptr, ptr {out}, align 8"));
+            (h, p, slot) = (ha, pa, None);
+        }
         for (desc, ity, conv, v) in &stores {
             let stored = match conv {
                 None => v.clone(),
@@ -91,6 +108,7 @@ impl<'a> GenCtx<'a> {
         // LLVM の整数の定数は符号つきの 10 進で書く
         self.ec(&format!("{head2} = or i64 {head}, {}", init_bits as i64));
         self.ec(&format!("store i64 {head2}, ptr {flp}, align 8"));
+        let bfast_end = self.cur_blk.clone();
         self.br(&bdone);
 
         self.start_block(&bslow);
@@ -105,37 +123,53 @@ impl<'a> GenCtx<'a> {
 
         self.start_block(&bdone);
         let r = self.fresh_reg();
-        self.ec(&format!("{r} = phi i64 [ {h}, %{bfast} ], [ {h2}, %{bslow} ]"));
+        self.ec(&format!("{r} = phi i64 [ {h}, %{bfast_end} ], [ {h2}, %{bslow} ]"));
         // 塊の番地（今までの道を通ったら null・外の生成が番地の欄へ移す・3-1 の ⅳ の ②）
         let blk = self.fresh_reg();
-        self.ec(&format!("{blk} = phi ptr [ {p}, %{bfast} ], [ null, %{bslow} ]"));
-        // どちらの道も作りたての値を新しい欄に積む（`CB_CONSTRUCT_IC` と同じ・12-1）。生成の結果（3-1 の ⅳ の ①）
-        self.fresh_regs.insert(r.clone());
-        self.built_regs.insert(r.clone());
-        self.built_blocks.insert(r.clone(), (blk, class.to_string()));
+        self.ec(&format!("{blk} = phi ptr [ {p}, %{bfast_end} ], [ null, %{bslow} ]"));
+        self.built_blocks.insert(r.clone(), (blk.clone(), class.to_string()));
+        match slot {
+            // アリーナに積んでいない（番地が null でなければ `r` は 0）。外の生成が欄へ移すか、`settle_owned` でアリーナへ移す
+            Some(slot) => {
+                self.owned_built.insert(r.clone(), (blk, slot));
+            }
+            None => {
+                // どちらの道も作りたての値を新しい欄に積む（`CB_CONSTRUCT_IC` と同じ・12-1）。生成の結果（3-1 の ⅳ の ①）
+                self.fresh_regs.insert(r.clone());
+                self.built_regs.insert(r.clone());
+            }
+        }
         Some(r)
     }
 
     /// `Class(args)` を、欄を持つクラス（`slot_classes`・3-1 の ⅰ）について生成コードの中で作る（object_memory_plan.md 3-1 の ⅳ の ②）。
-    /// 出せなければ何も出さずに `None`（呼ぶ側が今の `CB_CONSTRUCT_ARGS(_BUILT)` を使う）。
+    /// 出せなければ何も出さずに `None`（呼ぶ側が今の `CB_CONSTRUCT_ARGS(_BUILT)` を使う。⚠ `None` のとき `owned_built` の引数は
+    /// 触っていない・呼ぶ側が [`Self::settle_owned`] する）。
     ///
     /// 出せるのは、`class` の全フィールドが public、`__init__` がパーサの合成したもの（`StaticSlotClass::auto_init`）、引数の数がその
     /// 仮引数と同じで、少なくとも 1 つの引数を番地へ書けるとき。引数ごとに:
     /// - `float` / `int` の欄へ同じ種類の数: 番地へ書く（`store_auto_init` の `fill_empty_field` と同じ結果）
     /// - 番地の欄（`SlotKind::Inst`）へ、宣言の型と同じクラスを番地へ書いて作ったばかりの値（`built_blocks`・`__copy__` を持たない
-    ///   クラス）: 子の塊の番地を欄へ書き、子の参照の数を 1 足す（アリーナの欄の参照は後の片付けで減る）。`store_auto_init` の格納
-    ///   （束縛は共有していない値なので写さない・フリーズの解除は作ったばかりなので何もしない・格納も写さない）と同じ結果
+    ///   クラス）: 子の塊の番地を欄へ書く。子がアリーナに積んだ値なら子の参照の数を 1 足す（アリーナの欄の参照は後の片付けで減る）。
+    ///   アリーナに積まずに作った子（`owned_built`・3-10 の ⅰ）は、子の持っている番地の参照を欄へ移す（足さない・一時の置き場を空にする）。
+    ///   `store_auto_init` の格納（束縛は共有していない値なので写さない・フリーズの解除は作ったばかりなので何もしない・格納も写さない）と
+    ///   同じ結果
     /// - ほか（文字列・`list`・真偽値・変数のインスタンスなど）: `CB_INIT_SLOTS` が合成した `__init__` と同じ規則で格納する
     ///
     /// 出すコード: 移す子の塊がどれも null でなければ `CB_NEW_INSTANCE`（計画の欄の可変の印も立てる）→ 残りの引数があれば
     /// `CB_INIT_SLOTS` → 番地へ書いて初期化の印を立てる。どこかで外れたら（クラスが表のとおりでない・`__cast__` が起きうる引数）今までの
-    /// `CB_CONSTRUCT_ARGS(_BUILT)`（**同じセル**。作りかけのインスタンスは捨てる）。⚠ `CB_INIT_SLOTS` が格納した後は戻らない（利用者の
-    /// `__copy__` を 2 度呼ばない）。
-    fn emit_slot_construct(&mut self, class: &str, arg_exprs: &[(String, Ty)], mask: u32) -> Option<String> {
+    /// `CB_CONSTRUCT_ARGS(_BUILT)`（**同じセル**。作りかけのインスタンスは捨てる。アリーナに積まずに作った子はそこでアリーナへ移す）。
+    /// ⚠ `CB_INIT_SLOTS` が格納した後は戻らない（利用者の `__copy__` を 2 度呼ばない）。
+    /// `owned`（この生成も外の生成が欄へ移す子・3-10 の ⅰ）なら `CB_ALLOC_INSTANCE` / `CB_INIT_SLOTS_AT` でアリーナに積まずに作る
+    /// （[`Self::emit_direct_construct`] と同じ）。
+    fn emit_slot_construct(&mut self, class: &str, arg_exprs: &[(String, Ty)], mask: u32, owned: bool) -> Option<String> {
         use crate::interpreter::value::{block, SlotKind};
+        use super::super::owned::ObjTy;
+        use crate::interpreter::value::owned_addr::HeapKind;
         enum Put {
             Num(&'static str, u32),
-            Move(String, u32),
+            /// (子の塊, 語, アリーナに積まずに作った子の一時の置き場)
+            Move(String, u32, Option<String>),
             Rest,
         }
         if self.terminated {
@@ -153,7 +187,9 @@ impl<'a> GenCtx<'a> {
                 // 昇格・型の違う数は今までの道（`store_auto_init` の変換と誤り）
                 (SlotKind::F64 | SlotKind::I64, Ty::Int | Ty::Float) => return None,
                 (SlotKind::Inst, Ty::Handle) => match (self.built_blocks.get(v), sc.inst_types[idx].as_ref()) {
-                    (Some((blk, c)), Some(t)) if c == t && !self.copy_hook_classes.contains(c) => Put::Move(blk.clone(), d.word),
+                    (Some((blk, c)), Some(t)) if c == t && !self.copy_hook_classes.contains(c) => {
+                        Put::Move(blk.clone(), d.word, self.owned_built.get(v).map(|(_, al)| al.clone()))
+                    }
                     _ => Put::Rest,
                 },
                 _ => Put::Rest,
@@ -167,23 +203,34 @@ impl<'a> GenCtx<'a> {
         if skip == 0 {
             return None;
         }
+        let table = self.direct_class_desc(class)?;
+        // ここから先は `None` を返さない。欄へ移さないアリーナに積まずに作った子は、先にアリーナへ移す（`CB_INIT_SLOTS` が読む）
+        let mut args: Vec<(String, Ty)> = arg_exprs.to_vec();
+        for (put, a) in puts.iter().zip(args.iter_mut()) {
+            if matches!(put, Put::Rest) {
+                a.0 = self.settle_owned(&a.0, true);
+            }
+        }
         let has_rest = puts.iter().any(|p| matches!(p, Put::Rest));
         let n = order.len();
-        let table = self.direct_class_desc(class)?;
         let ord = format!("{table}_ord");
         // セルは今までの道（`CB_CONSTRUCT_ARGS(_BUILT)`）と共有する（どちらもクラスの記述の番地を入れる）。照合のセルは別
         let cell = self.ic_cell();
         let checked = self.ic_cell();
         let name = self.str_const(class.as_bytes());
         let len = class.len();
-        let out = format!("%_nio{}", self.reg);
-        self.reg += 1;
-        self.ea(&format!("{out} = alloca ptr, align 8"));
+        // ⚠ 番号を振る順は今までと同じ（[`Self::emit_direct_construct`]）
+        let out = (!owned).then(|| {
+            let out = format!("%_nio{}", self.reg);
+            self.reg += 1;
+            self.ea(&format!("{out} = alloca ptr, align 8"));
+            out
+        });
         let (btry, bfill, binl, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
         // 移す子の塊がどれも取れていること（子が今までの道で作られたら null）
         let mut all_blocks: Option<String> = None;
         for p in &puts {
-            if let Put::Move(b, _) = p {
+            if let Put::Move(b, _, _) = p {
                 let c = self.fresh_reg();
                 self.ec(&format!("{c} = icmp ne ptr {b}, null"));
                 all_blocks = Some(match all_blocks {
@@ -202,45 +249,87 @@ impl<'a> GenCtx<'a> {
         }
 
         self.start_block(&btry);
-        let h = self.call_cb(CB_NEW_INSTANCE, &[
-            cell.clone(), checked, name, format!("i32 {len}"), table, ord, format!("i32 {n}"), format!("ptr {out}"),
-        ]);
-        let made = self.fresh_reg();
-        self.ec(&format!("{made} = icmp ne i64 {h}, 0"));
-        self.br_cond(&made, &bfill, &bslow);
-
-        self.start_block(&bfill);
-        if has_rest {
-            let (arr, fresh, built) = self.spill_args(arg_exprs);
-            let done = self.call_cb(CB_INIT_SLOTS, &[
-                format!("i64 {h}"), arr, format!("i32 {n}"), format!("i32 {}", mask as i32), format!("i32 {}", fresh as i32),
-                format!("i32 {}", built as i32), format!("i32 {}", skip as i32),
+        // (アリーナのハンドル〔持っている番地なら 0〕, 塊の番地, 持っている番地の一時の置き場)
+        // 塊の番地は、アリーナに積む道では番地へ書く区画の頭で読む（今までと同じ位置）
+        let (h, p_owned, slot) = if let Some(out) = &out {
+            let h = self.call_cb(CB_NEW_INSTANCE, &[
+                cell.clone(), checked, name, format!("i32 {len}"), table, ord, format!("i32 {n}"), format!("ptr {out}"),
             ]);
+            let made = self.fresh_reg();
+            self.ec(&format!("{made} = icmp ne i64 {h}, 0"));
+            self.br_cond(&made, &bfill, &bslow);
+            self.start_block(&bfill);
+            (h, None, None)
+        } else {
+            let slot = self.new_temp_owned_slot(ObjTy::Instance(class.to_string()));
+            let p = self.call_cb(CB_ALLOC_INSTANCE, &[
+                cell.clone(), checked, name, format!("i32 {len}"), table, ord, format!("i32 {n}"),
+            ]);
+            let made = self.fresh_reg();
+            self.ec(&format!("{made} = icmp ne ptr {p}, null"));
+            self.br_cond(&made, &bfill, &bslow);
+            self.start_block(&bfill);
+            self.ec(&format!("store ptr {p}, ptr {slot}"));
+            ("0".to_string(), Some(p), Some(slot))
+        };
+        if has_rest {
+            let (arr, fresh, built) = self.spill_args(&args);
+            let tail = [
+                arr, format!("i32 {n}"), format!("i32 {}", mask as i32), format!("i32 {}", fresh as i32),
+                format!("i32 {}", built as i32), format!("i32 {}", skip as i32),
+            ];
+            let done = match &p_owned {
+                Some(p) => self.call_cb(CB_INIT_SLOTS_AT, &[[format!("ptr {p}")].as_slice(), &tail].concat()),
+                None => self.call_cb(CB_INIT_SLOTS, &[[format!("i64 {h}")].as_slice(), &tail].concat()),
+            };
             let ok = self.fresh_reg();
             self.ec(&format!("{ok} = icmp ne i32 {done}, 0"));
-            self.br_cond(&ok, &binl, &bslow);
+            match (&slot, &p_owned) {
+                // 何も格納しなかった: アリーナに積まずに作ったインスタンスを放してから今までの道へ
+                (Some(slot), Some(p)) => {
+                    let bundo = self.fresh_blk();
+                    self.br_cond(&ok, &binl, &bundo);
+                    self.start_block(&bundo);
+                    self.ec(&format!("store ptr null, ptr {slot}"));
+                    self.emit_rc(p, HeapKind::Instance, -1);
+                    self.br(&bslow);
+                }
+                _ => self.br_cond(&ok, &binl, &bslow),
+            }
         } else {
             self.br(&binl);
         }
 
         self.start_block(&binl);
-        let p = self.fresh_reg();
-        self.ec(&format!("{p} = load ptr, ptr {out}, align 8"));
-        for (put, (v, _)) in puts.iter().zip(arg_exprs) {
+        let p = match (p_owned, &out) {
+            (Some(p), _) => p,
+            (None, Some(out)) => {
+                let p = self.fresh_reg();
+                self.ec(&format!("{p} = load ptr, ptr {out}, align 8"));
+                p
+            }
+            (None, None) => unreachable!("an owned construction has its address"),
+        };
+        for (put, (v, _)) in puts.iter().zip(&args) {
             let (ity, word, val) = match put {
                 Put::Num(ity, word) => (*ity, *word, v.clone()),
-                Put::Move(b, word) => ("ptr", *word, b.clone()),
+                Put::Move(b, word, _) => ("ptr", *word, b.clone()),
                 Put::Rest => continue,
             };
             let fp = self.fresh_reg();
             self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {}", block::field_offset(word as usize * 8)));
             self.ec(&format!("store {ity} {val}, ptr {fp}, align 8"));
-            if let Put::Move(b, _) = put {
-                // 子の参照の数を 1 足す（語 0 の下位・作ったばかりで共有中でも借用中でもない）
-                let (w, w1) = (self.fresh_reg(), self.fresh_reg());
-                self.ec(&format!("{w} = load i64, ptr {b}, align 8"));
-                self.ec(&format!("{w1} = add i64 {w}, 1"));
-                self.ec(&format!("store i64 {w1}, ptr {b}, align 8"));
+            match put {
+                // 子の持っている番地の参照を欄へ移す（一時の置き場は空に・数は変えない）
+                Put::Move(_, _, Some(child_slot)) => self.ec(&format!("store ptr null, ptr {child_slot}")),
+                Put::Move(b, _, None) => {
+                    // 子の参照の数を 1 足す（語 0 の下位・作ったばかりで共有中でも借用中でもない）
+                    let (w, w1) = (self.fresh_reg(), self.fresh_reg());
+                    self.ec(&format!("{w} = load i64, ptr {b}, align 8"));
+                    self.ec(&format!("{w1} = add i64 {w}, 1"));
+                    self.ec(&format!("store i64 {w1}, ptr {b}, align 8"));
+                }
+                _ => {}
             }
         }
         let flp = self.block_flags_ptr(&p);
@@ -253,7 +342,9 @@ impl<'a> GenCtx<'a> {
         self.br(&bdone);
 
         self.start_block(&bslow);
-        let h2 = self.emit_construct_args(cell, class, arg_exprs, mask);
+        // アリーナに積まずに作った子は、ここでアリーナへ移す（今までの道はハンドルで受ける）
+        let slow_args: Vec<(String, Ty)> = args.iter().map(|(v, t)| (self.settle_owned(v, false), *t)).collect();
+        let h2 = self.emit_construct_args(cell, class, &slow_args, mask);
         let bslow_end = self.cur_blk.clone();
         self.br(&bdone);
 
@@ -262,10 +353,60 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{r} = phi i64 [ {h}, %{binl_end} ], [ {h2}, %{bslow_end} ]"));
         let blk = self.fresh_reg();
         self.ec(&format!("{blk} = phi ptr [ {p}, %{binl_end} ], [ null, %{bslow_end} ]"));
-        self.fresh_regs.insert(r.clone());
-        self.built_regs.insert(r.clone());
-        self.built_blocks.insert(r.clone(), (blk, class.to_string()));
+        // 欄へ移した子（どの道でも一時の置き場は空になった）を表から外す
+        for put in &puts {
+            if let Put::Move(_, _, Some(child_slot)) = put {
+                self.forget_owned_slot(child_slot);
+            }
+        }
+        for (v, _) in arg_exprs {
+            self.owned_built.remove(v);
+        }
+        self.built_blocks.insert(r.clone(), (blk.clone(), class.to_string()));
+        match slot {
+            Some(slot) => {
+                self.owned_built.insert(r.clone(), (blk, slot));
+            }
+            None => {
+                self.fresh_regs.insert(r.clone());
+                self.built_regs.insert(r.clone());
+            }
+        }
         Some(r)
+    }
+
+    /// クラス `func`（このモジュールの欄を持つクラス）の生成の引数のうち、番地の欄へ移す子の生成（宣言の型と同じクラスの `C(..)`）の
+    /// 呼び出しに印を付ける（`owned_build_for`・object_memory_plan.md 3-10 の ⅰ）。子はアリーナに積まずに作る（当てはまれば）。
+    /// 付けた印（呼ぶ側が引数を評価した後で外す）。
+    fn mark_owned_children(&mut self, func: &Expr, args: &[CallArg]) -> Vec<usize> {
+        use crate::interpreter::value::SlotKind;
+        let mut marks = Vec::new();
+        if self.typed_mode || self.blk_mode || self.terminated {
+            return marks;
+        }
+        let Some(name) = ident_name(func) else { return marks };
+        if self.locals.contains_key(name) || !self.all_class_fields.contains_key(name) {
+            return marks;
+        }
+        let Some(sc) = self.slot_classes.get(name).filter(|sc| sc.all_public) else { return marks };
+        let Some(order) = sc.auto_init.as_ref().filter(|o| o.len() == args.len() && o.len() <= 31) else { return marks };
+        for (&idx, a) in order.iter().zip(args) {
+            let (CallArg::Positional(Expr::Call { func: cf, args: cargs, .. }), SlotKind::Inst, Some(t)) =
+                (a, sc.slots[idx].kind, sc.inst_types[idx].as_ref())
+            else {
+                continue;
+            };
+            let Some(cn) = ident_name(cf) else { continue };
+            if cn == t
+                && !self.locals.contains_key(cn)
+                && !self.copy_hook_classes.contains(cn)
+                && cargs.iter().all(|c| matches!(c, CallArg::Positional(_)))
+            {
+                marks.push(&**cf as *const Expr as usize);
+            }
+        }
+        self.owned_build_for.extend(marks.iter().copied());
+        marks
     }
 
     /// 引数ハンドルを **entry ブロックの `alloca` 配列**へ積んでポインタ名を返す（#64）。
@@ -567,9 +708,22 @@ impl<'a> GenCtx<'a> {
         if let Some(r) = self.gen_fast_method_lit(func, args, site) {
             return r;
         }
-        let arg_exprs: Vec<(String, Ty)> = args.iter()
+        // 番地の欄へ移す子の生成はアリーナに積まずに作る（object_memory_plan.md 3-10 の ⅰ）
+        let marks = self.mark_owned_children(func, args);
+        let mut arg_exprs: Vec<(String, Ty)> = args.iter()
             .map(|a| self.gen_expr(a.expr()))
             .collect();
+        for k in marks {
+            self.owned_build_for.remove(&k);
+        }
+        let construct = ident_name(func).filter(|name| {
+            self.all_class_fields.contains_key(*name)
+                && !self.locals.contains_key(*name)
+                && args.iter().all(|a| matches!(a, CallArg::Positional(_)))
+        });
+        if construct.is_none() {
+            self.settle_owned_args(&mut arg_exprs);
+        }
 
         // Method call via attribute access: obj.method(args)
         if let Expr::Attr { object, attr, .. } | Expr::TraitAccess { object, attr, .. } = func {
@@ -654,20 +808,20 @@ impl<'a> GenCtx<'a> {
 
         // モジュール内のクラスの生成（5-1・D-4）: 値として引かず、VM の `Call` と同じ `instantiate_evaled` を直接呼ぶ。
         // ローカルに同名があればそちら（`is_module_fn` と同じ理由）。キーワード引数は今までどおり汎用の道。
-        if let Some(name) = ident_name(func) {
-            if self.all_class_fields.contains_key(name)
-                && !self.locals.contains_key(name)
-                && args.iter().all(|a| matches!(a, CallArg::Positional(_)))
+        if let Some(name) = construct {
             {
                 let mask = self.method_mut_mask_args(args);
+                // 外の生成が欄へ移す子なら、アリーナに積まずに作る（3-10 の ⅰ・`mark_owned_children`）
+                let owned = self.owned_build_for.remove(&(func as *const Expr as usize));
                 // 全フィールドが数値のクラスを合成した `__init__` で作るなら、数値の引数を番地へ直接書く（7-11）
-                if let Some(r) = self.emit_direct_construct(name, &arg_exprs, mask) {
+                if let Some(r) = self.emit_direct_construct(name, &arg_exprs, mask, owned) {
                     return r;
                 }
                 // 欄を持つクラスは、番地へ書ける引数を生成コードが書く（3-1 の ⅳ の ②）
-                if let Some(r) = self.emit_slot_construct(name, &arg_exprs, mask) {
+                if let Some(r) = self.emit_slot_construct(name, &arg_exprs, mask, owned) {
                     return r;
                 }
+                self.settle_owned_args(&mut arg_exprs);
                 // 呼び出し箇所ごとのセルにクラスの番号を覚えさせ、2 回目からは名前で引かない（10-2・`ar_construct_ic`）
                 let cell = self.ic_cell();
                 let name = name.to_string();

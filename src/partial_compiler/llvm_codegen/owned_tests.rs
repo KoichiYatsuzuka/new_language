@@ -303,3 +303,56 @@ fn reference_counts_change_in_one_shape() {
     assert!(ir.lines().any(|l| l.trim().ends_with(", 2") && l.contains("= sub i64")), "the release check subtracts 2");
     assert!(ir.contains("monotonic, align 8"), "the count word is read and written as a relaxed atomic");
 }
+
+/// 欄へ移す子の生成（object_memory_plan.md 3-10 の ⅰ）: 印なしで、子はアリーナに積まずに作り（`CB_ALLOC_INSTANCE`）、持っている番地を
+/// 一時の置き場に持つ。子を作った後・欄へ移す前の誤りで抜ける道（0 除算・呼んだ関数の例外）を含め、どの道でも `ret` までに置き場が
+/// 空に戻る。アリーナへ移すのは今までの道だけ（`CB_OBJ_GIVE_HANDLE`）。欄へ移さない生成（`xs.append(P(..))`）は今までどおり。
+#[test]
+fn owned_children_are_released_on_every_path() {
+    const SRC: &str = "\
+class P:
+    mut x: float
+    mut y: float
+
+class Seg:
+    mut a: P
+    mut b: P
+    mut tag: str
+
+class Wrap:
+    mut s: Seg
+    mut n: int
+
+fn fail_if(let n: int) -> float:
+    if n == 7:
+        raise ValueError(\"seven\")
+    return float(n)
+
+fn make_seg(let n: int) -> Seg:
+    return Seg(P(1.0, 2.0), P(float(10 // n), fail_if(n)), \"t\" + str(n))
+
+fn make_wrap(let n: int) -> Wrap:
+    return Wrap(Seg(P(float(n), 0.5), P(0.25, float(100 // n)), \"w\"), n)
+
+fn plain(let n: int) -> int:
+    mut xs: list[P] = []
+    xs.append(P(1.0, float(n)))
+    return len(xs)
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    for (f, allocs) in [("make_seg_impl", 2), ("make_wrap_impl", 3)] {
+        let b = body(f);
+        assert_eq!(calls(&b, super::CB_ALLOC_INSTANCE), allocs, "{f}: children built without the arena");
+        assert_eq!(slot_count(&b), allocs, "{f}: one temporary slot per owned construction");
+        assert!(calls(&b, super::CB_OBJ_GIVE_HANDLE) >= 1, "{f}: the old path gives children to the arena");
+        let bad = slots_live_at_ret(&b);
+        assert!(bad.is_empty(), "{f}: slots still hold an address at ret: {bad:?}");
+    }
+    // 外の生成（`Wrap`）が欄へ移す `Seg` は、残りの欄を番地の版で格納する
+    assert_eq!(calls(&body("make_wrap_impl"), super::CB_INIT_SLOTS_AT), 1);
+    let p = body("plain_impl");
+    assert_eq!((calls(&p, super::CB_ALLOC_INSTANCE), slot_count(&p)), (0, 0), "a construction kept as a handle");
+}

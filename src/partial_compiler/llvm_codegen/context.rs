@@ -80,6 +80,8 @@ impl<'a> GenCtx<'a> {
             fresh_regs:            HashSet::new(),
             built_regs:            HashSet::new(),
             built_blocks:          HashMap::new(),
+            owned_built:           HashMap::new(),
+            owned_build_for:       HashSet::new(),
             copy_hook_classes:     HashSet::new(),
             known_num:             HashMap::new(),
             declared_log:          Vec::new(),

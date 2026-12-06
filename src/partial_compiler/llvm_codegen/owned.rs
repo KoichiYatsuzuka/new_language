@@ -260,6 +260,59 @@ impl<'a> GenCtx<'a> {
         self.owned_scopes.truncate(depth);
     }
 
+    /// 名前の無い一時の置き場（入口で null）を作ってスコープの表に積む（3-10 の ⅰ: アリーナに積まずに作った生成の結果を、外の生成が
+    /// 欄へ移すまで持つ。その間に抜ける道は、ほかの置き場と同じく手放す）。使い終えたら [`Self::forget_owned_slot`] で表から外す。
+    pub(super) fn new_temp_owned_slot(&mut self, obj: ObjTy) -> String {
+        self.new_owned_slot("", obj)
+    }
+
+    /// 置き場 `al` を表から外す（どの道でも空にした後・生成のコードの位置は変えない）。
+    pub(super) fn forget_owned_slot(&mut self, al: &str) {
+        self.owned_scopes.retain(|s| s.al != al);
+    }
+
+    /// `r` がアリーナに積まずに作った生成の結果（`owned_built`）なら、番地の参照をアリーナへ移したハンドル（今までの道を通ったなら
+    /// その結果のハンドル）にして返す（`CB_OBJ_GIVE_HANDLE`・一時の置き場は空にする）。ほかの値は `r` のまま。返したハンドルは
+    /// 今までの生成の結果と同じ扱い（作りたて・生成の結果・塊の番地）。`forget` なら一時の置き場を表から外す（ほかの道で欄へ移す
+    /// 呼ぶ側は、全部の道を出した後で外す）。
+    pub(super) fn settle_owned(&mut self, r: &str, forget: bool) -> String {
+        let Some((blk, al)) = self.owned_built.get(r).cloned() else { return r.to_string() };
+        if forget {
+            self.owned_built.remove(r);
+            self.forget_owned_slot(&al);
+        }
+        if self.terminated {
+            return r.to_string();
+        }
+        let class = self.built_blocks.get(r).map(|(_, c)| c.clone()).expect("an owned result is a built instance");
+        let null = self.fresh_reg();
+        self.ec(&format!("{null} = icmp eq ptr {blk}, null"));
+        let from = self.cur_blk.clone();
+        let (b_give, b_done) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&null, &b_done, &b_give);
+        self.start_block(&b_give);
+        let h = self.call_cb(CB_OBJ_GIVE_HANDLE, &[format!("ptr {blk}"), format!("i32 {}", HeapKind::Instance.code())]);
+        let give_end = self.cur_blk.clone();
+        self.br(&b_done);
+        self.start_block(&b_done);
+        let nr = self.fresh_reg();
+        self.ec(&format!("{nr} = phi i64 [ {h}, %{give_end} ], [ {r}, %{from} ]"));
+        // どちらの道でも置き場は空（番地が null なら置き場は初めから空。道によらず書くので、後始末の道のたどり〔単体テスト〕と合う）
+        self.ec(&format!("store ptr null, ptr {al}"));
+        self.fresh_regs.insert(nr.clone());
+        self.built_regs.insert(nr.clone());
+        self.built_blocks.insert(nr.clone(), (blk, class));
+        nr
+    }
+
+    /// 引数の並びのうちアリーナに積まずに作った生成の結果を、全部アリーナへ移したハンドルに替える（[`Self::settle_owned`]・欄へ移さない
+    /// 呼び出しの前）。
+    pub(super) fn settle_owned_args(&mut self, args: &mut [(String, Ty)]) {
+        for a in args.iter_mut() {
+            a.0 = self.settle_owned(&a.0, true);
+        }
+    }
+
     /// 試験用の印で番地を作るか（typed の変種と番地で呼ぶ変種はコールバックを持たないので作らない）。
     fn owned_test_active(&self) -> bool {
         self.owned_test && !self.typed_mode && !self.blk_mode

@@ -826,6 +826,14 @@ module is compiled with `AR_OWNED_ADDR_TEST=1` (`let` / `mut` bindings are then 
 without it the IR is unchanged (`scripts/compare_native_ir.ps1`). Checked by `owned_tests.rs` (every path to `ret` nulls the
 slots) and `scripts/obj_census.ps1 -OwnedTest`. A `str` address has no handle until D-11 (no length).
 
+**Children built without the arena (3-10 ⅰ, `expr/calls.rs` + `owned.rs`).** In `Body(.., Vec3(..), ..)` where the argument goes into an
+instance slot of the declared class, `mark_owned_children` marks the child call (`owned_build_for`), and the child is built by field 143
+`alloc_instance` as an owned address in a nameless temporary `OwnedSlot` (`owned_built` maps the result register → (block, slot); the
+register is 0 on that path). The parent moves the reference into its slot (no +1, slot nulled); a nested owned parent stores its rest
+with field 144 `init_slots_at`. Any other consumer first calls `settle_owned` (field 145 `obj_give_handle` moves the reference into the
+arena). An exit between building and moving releases through the slot. Modules without this shape keep byte-identical IR (numbering order
+is preserved on purpose). Measured: no speed change on k5.
+
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
 - a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is

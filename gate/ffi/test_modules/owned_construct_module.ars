@@ -1,0 +1,33 @@
+class P:
+    mut x: float
+    mut y: float
+    fn __init__(mut self, x: float, y: float) -> None:
+        ...
+
+
+class Seg:
+    mut a: P
+    mut b: P
+    mut tag: str
+    fn __init__(mut self, a: P, b: P, tag: str) -> None:
+        ...
+
+
+class Wrap:
+    mut s: Seg
+    mut n: int
+    fn __init__(mut self, s: Seg, n: int) -> None:
+        ...
+
+
+fn fail_if(n: int) -> float:
+    ...
+
+fn make_seg(n: int) -> Seg:
+    ...
+
+fn make_wrap(n: int) -> Wrap:
+    ...
+
+fn total(n: int) -> float:
+    ...

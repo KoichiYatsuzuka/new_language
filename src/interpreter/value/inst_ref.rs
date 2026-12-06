@@ -524,6 +524,26 @@ impl InstRef {
         InstRef { block: unsafe { NonNull::new_unchecked(p) }, _not_send: PhantomData }
     }
 
+    /// 塊の語 0 の番地 `p` のインスタンスの参照を、呼ぶ側の持つ 1 つから受け取って作る（参照の数は変えない・生成コードの持っている
+    /// 番地をアリーナへ移す `owned_addr::take_value`・object_memory_plan.md 3-10）。[`Self::into_block`] の逆。
+    ///
+    /// # Safety
+    /// `p` は生きているインスタンスの [`Self::block_ptr`] で、呼ぶ側が参照を 1 つ持っていること（その参照は返す値が持つ）。
+    pub(crate) unsafe fn adopt_block(p: *mut u64) -> InstRef {
+        // SAFETY: 呼ぶ側が守る
+        InstRef { block: unsafe { NonNull::new_unchecked(p) }, _not_send: PhantomData }
+    }
+
+    /// 参照を 1 つ持ったまま、塊の語 0 の番地にする（参照の数は変えない・生成コードの持っている番地になる・3-10）。
+    /// [`Self::adopt_block`] か `owned_addr::release` で戻すこと（戻さなければリーク）。
+    ///
+    /// 例: `let p = InstRef::new(data).into_block();`
+    pub(crate) fn into_block(self) -> *mut u64 {
+        let p = self.block.as_ptr();
+        std::mem::forget(self);
+        p
+    }
+
     /// 参照の数を数えない写し（同じ塊を指す）。捨てても参照の数を減らさない（`ManuallyDrop`）。
     /// ネイティブのループ変数の留め置きの欄（`native_api::arena_store`・object_memory_plan.md 3-1 の ⅱ の ⑤）が、要素を
     /// 持つ並びに生かしてもらいながら要素を指すのに使う。

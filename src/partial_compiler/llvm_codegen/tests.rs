@@ -2123,8 +2123,11 @@ fn add(let a: P, let b: P) -> float:
         (1, 0, 1)
     );
     // `B` は欄を持つクラスなので、生成コードが `V(..)` と `float` を番地へ書き、文字列と真偽値を `CB_INIT_SLOTS` へ渡す（3-1 の ⅳ の ②）。
-    // 引数の並びは `CB_INIT_SLOTS` の前と、外れたときの道の 2 回作る
-    assert_eq!((count("make", super::CB_NEW_INSTANCE), count("make", super::CB_INIT_SLOTS)), (2, 1));
+    // 引数の並びは `CB_INIT_SLOTS` の前と、外れたときの道の 2 回作る。欄へ移す `V(..)` はアリーナに積まずに作る（3-10 の ⅰ）
+    assert_eq!(
+        (count("make", super::CB_NEW_INSTANCE), count("make", super::CB_ALLOC_INSTANCE), count("make", super::CB_INIT_SLOTS)),
+        (1, 1, 1)
+    );
     let kinds: Vec<&str> = body("make").into_iter().filter(|l| ["  store i64 0, ptr", "  store i64 1, ptr", "  store i64 2, ptr"].iter().any(|k| l.starts_with(k))).collect();
     assert_eq!(kinds.iter().filter(|l| l.starts_with("  store i64 2,")).count(), 2, "{kinds:?}");
     assert!(body("make").iter().any(|l| l.contains("bitcast double") && l.ends_with("to i64")));
@@ -2996,15 +2999,17 @@ fn f(let k: int) -> int:
     let start = ir.find("@f_impl(").unwrap_or_else(|| panic!("f is compiled:\n{ir}"));
     let body = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
     let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
-    // `V(..)` 3 つ・`H(..)` 3 つ・`O(..)` 1 つは、どれも番地へ書いて作る
-    assert_eq!(calls(super::CB_NEW_INSTANCE), 7, "{body}");
-    // 残りの引数（文字列・変数の `V`）があるのは `H(..)` の 3 つ。`O(..)` は子を移して数を書くだけ
-    assert_eq!(calls(super::CB_INIT_SLOTS), 3, "{body}");
+    // `V(..)` 3 つ・`H(..)` 3 つ・`O(..)` 1 つは、どれも番地へ書いて作る。欄へ移す子（`a` と `c` の `V(..)`・`c` の `H(..)`）は
+    // アリーナに積まずに作る（3-10 の ⅰ・`CB_ALLOC_INSTANCE`）
+    assert_eq!((calls(super::CB_NEW_INSTANCE), calls(super::CB_ALLOC_INSTANCE)), (4, 3), "{body}");
+    // 残りの引数（文字列・変数の `V`）があるのは `H(..)` の 3 つ。`O(..)` へ移す `H(..)` は番地の版。`O(..)` は子を移して数を書くだけ
+    assert_eq!((calls(super::CB_INIT_SLOTS), calls(super::CB_INIT_SLOTS_AT)), (2, 1), "{body}");
     // 外れたときの道: 作ったばかりの子を引数に持つもの（`H(.., V(..), ..)` 2 つ・`O(H(..), ..)`）は印つき
     assert_eq!((calls(super::CB_CONSTRUCT_ARGS_BUILT), calls(super::CB_CONSTRUCT_ARGS)), (3, 1), "{body}");
-    // 子を移した数だけ参照の数を足す（`H` へ `V` を 2 回・`O` へ `H` を 1 回）
+    // 子を欄へ移しても参照の数は足さない: どの子もアリーナに積まずに作った持っている番地で、その参照を欄へ移す（3-10 の ⅰ。以前は
+    // アリーナの欄も持っていたので `H` へ `V` を 2 回・`O` へ `H` を 1 回足していた）
     let incs = body.lines().filter(|l| l.contains(" = add i64 %") && l.ends_with(", 1")).count();
-    assert_eq!(incs, 3, "{body}");
+    assert_eq!(incs, 0, "{body}");
 }
 
 /// 欄を持つクラスの `list` / `str` の欄を番地で受け渡す（object_memory_plan.md 3-1 の ⅴ の ①）: `x.f.append(..)`・数の並びの `for`・

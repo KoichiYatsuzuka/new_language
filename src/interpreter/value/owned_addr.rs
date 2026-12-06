@@ -131,6 +131,19 @@ pub unsafe fn to_value(p: *mut u64, kind: HeapKind) -> Option<Value> {
     }
 }
 
+/// 持っている番地 `p`（種類 `kind`）の参照を受け取って値にする（参照の数は変えない・生成コードの持っている番地をアリーナへ
+/// 移す・object_memory_plan.md 3-10）。今はインスタンスだけ（ほかの種類は `None` で、何も受け取らない）。
+///
+/// # Safety
+/// `p` は `kind` の物の語 0 の番地で、呼ぶ側が参照を 1 つ持っていること（`Some` なら、その参照は返す値が持つ）。
+pub unsafe fn take_value(p: *mut u64, kind: HeapKind) -> Option<Value> {
+    match kind {
+        // SAFETY: 呼ぶ側が守る
+        HeapKind::Instance => Some(Value::Instance(unsafe { InstRef::adopt_block(p) })),
+        HeapKind::List | HeapKind::Dict | HeapKind::Set | HeapKind::Str => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,6 +177,26 @@ mod tests {
         drop(v);
         assert_eq!(l.strong_count(), 1);
         assert!(of_value(&Value::Int(1), HeapKind::List).is_none());
+    }
+
+    /// 持っている番地にしたインスタンスを、参照の数を変えずに値へ戻せる（3-10 の生成の結果をアリーナへ移す道）。
+    #[test]
+    fn instance_block_into_and_take_keep_the_count() {
+        use crate::interpreter::value::{ClassPtr, ClassValue, InstanceData};
+        let cls = std::rc::Rc::new(ClassValue::synthetic("Probe", ClassPtr::new_user("Probe")));
+        let r = InstRef::new(InstanceData::new_empty(cls, 0));
+        let keep = r.clone();
+        assert_eq!(keep.strong_count(), 2);
+        let p = r.into_block();
+        assert_eq!(keep.strong_count(), 2);
+        // SAFETY: `into_block` が持たせた 1 つを受け取る
+        let v = unsafe { take_value(p, HeapKind::Instance) }.expect("an instance");
+        assert_eq!(keep.strong_count(), 2);
+        drop(v);
+        assert_eq!(keep.strong_count(), 1);
+        // ほかの種類は受け取らない
+        // SAFETY: `None` を返す種類は番地に触れない
+        assert!(unsafe { take_value(p, HeapKind::List) }.is_none());
     }
 
     /// 文字列の箱の参照の数も番地で増減できる。値には戻せない。

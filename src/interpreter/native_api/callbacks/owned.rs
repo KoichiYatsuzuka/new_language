@@ -54,3 +54,15 @@ pub(super) extern "C" fn ar_handle_obj(h: i64, kind: i32) -> *mut u64 {
         st.arena.get(h as usize).and_then(|v| owned_addr::of_value(v, kind)).unwrap_or(std::ptr::null_mut())
     })
 }
+
+/// field 145: 持っている番地 `p`（種類 `kind`）の参照をアリーナの新しい欄へ移し、ハンドルを返す（参照の数は変えない。生成コードは
+/// 以後その番地を持たない・object_memory_plan.md 3-10 の ⅰ）。今はインスタンスだけ（`owned_addr::take_value`）。
+pub(super) extern "C" fn ar_obj_give_handle(p: *mut u64, kind: i32) -> i64 {
+    let Some(kind) = HeapKind::from_code(kind) else { unknown_kind(kind) };
+    // SAFETY: 生成コードは持っている番地だけを渡し、以後使わない
+    let Some(v) = (unsafe { owned_addr::take_value(p, kind) }) else {
+        eprintln!("internal error: generated code gave a {kind:?} address to the arena (object_memory_plan.md 3-10)");
+        std::process::abort();
+    };
+    with_state(|s| s.borrow_mut().push_value(v))
+}

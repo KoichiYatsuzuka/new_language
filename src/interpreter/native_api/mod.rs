@@ -1190,6 +1190,15 @@ pub struct ArCallbacks {
     pub obj_to_handle: extern "C" fn(*mut u64, i32) -> i64,
     /// (ハンドル, 種類) → 借りた番地か空（値がその種類の物でない）。
     pub handle_obj: extern "C" fn(i64, i32) -> *mut u64,
+
+    // ── 生成をアリーナに積まない（fields 143〜145・object_memory_plan.md 3-10 の ⅰ） ──
+    /// (セル, 照合のセル, 名前, 長さ, 表, 格納の順, 数) → 持っている番地か空。field 83 の、アリーナに積まない版。
+    #[allow(clippy::type_complexity)]
+    pub alloc_instance: extern "C" fn(*mut u64, *mut u64, *const u8, i32, *const crate::interpreter::value::DirectClassDesc, *const i64, i32) -> *mut u64,
+    /// (持っている番地, 並び, 数, mut, 作りたて, 生成の結果, 番地へ書いた) → 1 / 0。field 133 の番地の版。
+    pub init_slots_at: extern "C" fn(*mut u64, *const ArArg, i32, u32, u32, u32, u32) -> i32,
+    /// (持っている番地, 種類) → ハンドル。番地の参照をアリーナへ移す（参照の数は変えない）。今はインスタンスだけ。
+    pub obj_give_handle: extern "C" fn(*mut u64, i32) -> i64,
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

@@ -1,0 +1,43 @@
+# owned_construct_module.ar — 欄へ移す子の生成をアリーナに積まずに作る（object_memory_plan.md 3-10 の ⅰ）。gate/ffi/owned_construct.ar が読む
+#
+# `Seg(P(..), P(..), ..)` の `P` は、外の生成の番地の欄へ移すので、コンパイル済みのコードはアリーナに積まずに作り、持っている番地を
+# 欄へ移す。子を作った後・欄へ移す前に誤りで抜ける道（`10 // n` の 0 除算・呼んだ関数の例外）では、作った子を放す
+# （scripts/obj_census.ps1 が生きている物の数で確かめる）。
+
+class P:
+    mut x: float
+    mut y: float
+
+class Seg:
+    mut a: P
+    mut b: P
+    mut tag: str
+
+class Wrap:
+    mut s: Seg
+    mut n: int
+
+fn fail_if(let n: int) -> float:
+    if n == 7:
+        raise ValueError("seven")
+    return float(n)
+
+# 子を 2 つ移す（2 つ目の子の引数の 0 除算・3 つ目の引数の呼び出しの例外は、1 つ目の子を作った後）
+fn make_seg(let n: int) -> Seg:
+    return Seg(P(1.0, 2.0), P(float(10 // n), fail_if(n)), "t" + str(n))
+
+# 入れ子: `Wrap` の欄へ移す `Seg` も、`Seg` の欄へ移す `P` もアリーナに積まずに作る
+fn make_wrap(let n: int) -> Wrap:
+    return Wrap(Seg(P(float(n), 0.5), P(0.25, float(100 // n)), "w"), n)
+
+# 作った物をリストに溜めて、全部の値を足す
+fn total(let n: int) -> float:
+    mut xs: list[Wrap] = []
+    mut i = 1
+    while i <= n:
+        xs.append(make_wrap(i))
+        i += 1
+    mut s = 0.0
+    for w in xs:
+        s += w.s.a.x + w.s.b.y + float(w.n)
+    return s

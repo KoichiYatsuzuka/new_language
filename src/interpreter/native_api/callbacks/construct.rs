@@ -242,15 +242,44 @@ pub(super) extern "C" fn ar_init_slots(
     built: u32,
     skip: u32,
 ) -> i32 {
+    let inst = with_state_once(|s| match s.borrow().arena.get(h as usize) {
+        Some(Value::Instance(rc)) => Some(rc.clone()),
+        _ => None,
+    });
+    init_slots_of(inst, args, n_args, mut_mask, fresh, built, skip)
+}
+
+/// field 144: [`ar_init_slots`] と同じ格納を、アリーナに積んでいないインスタンス（[`ar_alloc_instance`] が返した持っている番地 `p`）へ
+/// 行う（object_memory_plan.md 3-10 の ⅰ）。番地の参照は生成コードが持ったまま（ここでは借りるだけ）。戻り値も同じ。
+pub(super) extern "C" fn ar_init_slots_at(
+    p: *mut u64,
+    args: *const ArArg,
+    n_args: i32,
+    mut_mask: u32,
+    fresh: u32,
+    built: u32,
+    skip: u32,
+) -> i32 {
+    // SAFETY: 生成コードが持っている番地（生きているインスタンス）。作った参照は格納の後に捨てる（数は戻る）
+    let inst = (!p.is_null()).then(|| unsafe { crate::interpreter::InstRef::clone_from_block(p) });
+    init_slots_of(inst, args, n_args, mut_mask, fresh, built, skip)
+}
+
+/// [`ar_init_slots`] / [`ar_init_slots_at`] の本体（インスタンス `inst` へ格納する）。
+fn init_slots_of(
+    inst: Option<crate::interpreter::InstRef>,
+    args: *const ArArg,
+    n_args: i32,
+    mut_mask: u32,
+    fresh: u32,
+    built: u32,
+    skip: u32,
+) -> i32 {
     // SAFETY: 生成コードがスタックに並べた `n_args` 個。
     let args = if n_args <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, n_args as usize) } };
-    let (has_err, interp_ptr, inst) = with_state_once(|s| {
+    let (has_err, interp_ptr) = with_state_once(|s| {
         let st = s.borrow();
-        let inst = match st.arena.get(h as usize) {
-            Some(Value::Instance(rc)) => Some(rc.clone()),
-            _ => None,
-        };
-        (st.error.is_some(), st.interp_ptr, inst)
+        (st.error.is_some(), st.interp_ptr)
     });
     if has_err {
         return 1;
@@ -543,38 +572,76 @@ pub(super) extern "C" fn ar_new_instance(
     n: i32,
     out: *mut *mut u64,
 ) -> i64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    if cell.is_null() || checked.is_null() || desc.is_null() || out.is_null() || n <= 0 || slots.is_null() {
+    if out.is_null() {
         return 0;
     }
-    let (has_err, interp_ptr) = with_state_once(|s| {
-        let st = s.borrow();
-        (st.error.is_some(), st.interp_ptr)
-    });
-    if has_err || interp_ptr.is_null() {
-        return 0;
-    }
-    let interp = unsafe { &mut *interp_ptr };
-    let Some(cls) = site_class(interp, cell, name_ptr, name_len) else { return 0 };
-    // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（IC のセルと同じ）
-    let checked = unsafe { &*(checked as *const AtomicU64) };
-    let id1 = cls.desc.addr() as u64;
-    if checked.load(Ordering::Relaxed) != id1 {
-        // SAFETY: `desc` は生成コードが DLL の中に置いた表
-        let Some((cname, fields)) = (unsafe { read_direct_desc(desc) }) else { return 0 };
-        // SAFETY: 生成コードが渡す `n` 個の `i64` の定数（DLL の中）
-        let want = unsafe { std::slice::from_raw_parts(slots, n as usize) };
-        if !cls.matches_direct_desc(cname, &fields) || !interp.auto_init_direct_ok(&cls, want) {
-            return 0;
-        }
-        checked.store(id1, Ordering::Relaxed);
-    }
-    // 欄を持つクラスは計画の欄の可変の印も立てる（生成コードは書かない・3-1 の ⅳ の ②）
-    let rc = crate::interpreter::InstRef::new(crate::interpreter::Interpreter::new_direct_instance(&cls));
+    let Some(rc) = new_checked_instance(cell, checked, name_ptr, name_len, desc, slots, n) else { return 0 };
     // 塊はインスタンスが生きている間動かない（接頭部と同じ確保・2-2）。インスタンスはすぐ下でアリーナの欄に置き、生成コードは
     // 次にコールバックを呼ぶ前に書き終える（その間インスタンスを借りている者はいない・D-13 ④）。
     let block = rc.block_ptr();
     let h = push_built(|| Value::Instance(rc));
     unsafe { *out = block };
     h
+}
+
+/// field 143: [`ar_new_instance`] と同じ確かめで、合成した `__init__` で作るインスタンスを引数を格納する前の状態で作り、アリーナに
+/// 積まずに**持っている番地**（塊の語 0・参照を 1 つ持つ）を返す（object_memory_plan.md 3-10 の ⅰ）。外れ・先に積まれたエラーは
+/// null（何も作らない）。生成コードは数の引数を番地へ書いてから、残りを [`ar_init_slots_at`] で格納し、親の欄へ移すか
+/// `ar_obj_give_handle`（field 145）でアリーナへ移す。
+#[allow(clippy::too_many_arguments)]
+pub(super) extern "C" fn ar_alloc_instance(
+    cell: *mut u64,
+    checked: *mut u64,
+    name_ptr: *const u8,
+    name_len: i32,
+    desc: *const crate::interpreter::value::DirectClassDesc,
+    slots: *const i64,
+    n: i32,
+) -> *mut u64 {
+    match new_checked_instance(cell, checked, name_ptr, name_len, desc, slots, n) {
+        Some(rc) => rc.into_block(),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// [`ar_new_instance`] / [`ar_alloc_instance`] の本体: 箇所のクラスを引き（[`site_class`]）、表と格納の順を 1 度だけ照らして
+/// （照合のセル `checked`）、格納する前のインスタンスを作る。外れ・先に積まれたエラーは `None`。
+#[allow(clippy::too_many_arguments)]
+fn new_checked_instance(
+    cell: *mut u64,
+    checked: *mut u64,
+    name_ptr: *const u8,
+    name_len: i32,
+    desc: *const crate::interpreter::value::DirectClassDesc,
+    slots: *const i64,
+    n: i32,
+) -> Option<crate::interpreter::InstRef> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    if cell.is_null() || checked.is_null() || desc.is_null() || n <= 0 || slots.is_null() {
+        return None;
+    }
+    let (has_err, interp_ptr) = with_state_once(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.interp_ptr)
+    });
+    if has_err || interp_ptr.is_null() {
+        return None;
+    }
+    let interp = unsafe { &mut *interp_ptr };
+    let cls = site_class(interp, cell, name_ptr, name_len)?;
+    // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（IC のセルと同じ）
+    let checked = unsafe { &*(checked as *const AtomicU64) };
+    let id1 = cls.desc.addr() as u64;
+    if checked.load(Ordering::Relaxed) != id1 {
+        // SAFETY: `desc` は生成コードが DLL の中に置いた表
+        let (cname, fields) = unsafe { read_direct_desc(desc) }?;
+        // SAFETY: 生成コードが渡す `n` 個の `i64` の定数（DLL の中）
+        let want = unsafe { std::slice::from_raw_parts(slots, n as usize) };
+        if !cls.matches_direct_desc(cname, &fields) || !interp.auto_init_direct_ok(&cls, want) {
+            return None;
+        }
+        checked.store(id1, Ordering::Relaxed);
+    }
+    // 欄を持つクラスは計画の欄の可変の印も立てる（生成コードは書かない・3-1 の ⅳ の ②）
+    Some(crate::interpreter::InstRef::new(crate::interpreter::Interpreter::new_direct_instance(&cls)))
 }
