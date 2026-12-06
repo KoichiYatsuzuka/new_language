@@ -334,6 +334,12 @@ fn compile_native(
     if let Ok(dump) = std::env::var("AR_DUMP_LL") {
         if !dump.is_empty() {
             let _ = std::fs::write(&dump, &llvm_ir);
+            // `AR_DUMP_LL_ONLY=1` も付けると clang を呼ばずに失敗として戻る（IR を比べるだけの `scripts/compare_native_ir.ps1`・
+            // object_memory_plan.md 3-9）。⚠ 失敗なので `.arc` は機械語なしで書かれる（スクリプトが元に戻す）
+            if std::env::var("AR_DUMP_LL_ONLY").is_ok_and(|v| !v.is_empty()) {
+                let _ = std::fs::remove_dir_all(&tmp_dir);
+                return Err("AR_DUMP_LL_ONLY: the IR was dumped and clang was not run".to_string());
+            }
         }
     }
 

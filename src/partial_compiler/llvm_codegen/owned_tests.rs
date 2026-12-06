@@ -1,0 +1,305 @@
+// llvm_codegen/owned_tests.rs — 持っている番地の後始末の道の単体テスト（object_memory_plan.md 3-9・`owned.rs`）。
+//
+// 試験用の印つきで生成した IR の制御の流れを、関数ごとにたどって確かめる（[`slots_live_at_ret`]）: 置き場（`%_owN`）へ番地を
+// 入れた後、`ret` に着くまでのどの道でも、置き場が空（`store ptr null`）に戻っていること。道ごとの手放し忘れはここで落ちる。
+// 実行して数が合うか（2 回の手放し・数え違い）は `scripts/obj_census.ps1 -OwnedTest` が見る。
+
+use std::collections::{HashMap, HashSet};
+
+use super::generate_llvm_module_with;
+use crate::lexer::Lexer;
+use crate::parser::Parser;
+
+/// `src` を解決して、試験用の印 `owned_test` で生成した IR。
+fn ir_of(src: &str, owned_test: bool) -> String {
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    generate_llvm_module_with(&stmts, &annotations, owned_test).expect("eligible functions").0
+}
+
+/// IR の関数の本体（`define` の行から `}` まで）を、シンボルごとに。
+fn functions(ir: &str) -> Vec<(String, Vec<String>)> {
+    let mut out = Vec::new();
+    let mut cur: Option<(String, Vec<String>)> = None;
+    for line in ir.lines() {
+        if line.starts_with("define ") {
+            let sym = line.split('@').nth(1).and_then(|s| s.split('(').next()).expect("symbol").to_string();
+            cur = Some((sym, Vec::new()));
+        } else if line == "}" {
+            out.extend(cur.take());
+        } else if let Some((_, body)) = cur.as_mut() {
+            body.push(line.trim().to_string());
+        }
+    }
+    out
+}
+
+/// 本体の区画: 名前 → 命令の並び（最初の区画は `entry`）。
+fn blocks(body: &[String]) -> (Vec<String>, HashMap<String, Vec<String>>) {
+    let mut order = Vec::new();
+    let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    let mut cur = "entry".to_string();
+    for line in body {
+        if line.is_empty() || line.starts_with(';') {
+            continue;
+        }
+        if let Some(label) = line.strip_suffix(':').filter(|l| !l.contains(' ')) {
+            cur = label.to_string();
+            continue;
+        }
+        if !map.contains_key(&cur) {
+            order.push(cur.clone());
+        }
+        map.entry(cur.clone()).or_default().push(line.clone());
+    }
+    (order, map)
+}
+
+/// 区画の終わりの飛び先（`br`）。`ret` なら空。
+fn successors(term: &str) -> Vec<String> {
+    term.split("label %").skip(1).map(|s| s.split([',', ' ']).next().unwrap_or("").to_string()).collect()
+}
+
+/// 関数の本体で、置き場に番地を入れたまま `ret` に着く道があれば、その `ret` の区画と置き場（無ければ空）。
+/// 道は区画と「番地を入れている置き場の集まり」の組でたどる（条件は見ない＝どちらへも進める）。
+fn slots_live_at_ret(body: &[String]) -> Vec<(String, Vec<String>)> {
+    let (order, map) = blocks(body);
+    let Some(first) = order.first() else { return Vec::new() };
+    let mut seen: HashSet<(String, Vec<String>)> = HashSet::new();
+    let mut todo: Vec<(String, Vec<String>)> = vec![(first.clone(), Vec::new())];
+    let mut bad = Vec::new();
+    while let Some((label, live)) = todo.pop() {
+        if !seen.insert((label.clone(), live.clone())) {
+            continue;
+        }
+        let mut live: HashSet<String> = live.into_iter().collect();
+        let insts = map.get(&label).unwrap_or_else(|| panic!("no block {label}"));
+        for inst in insts {
+            if let Some(rest) = inst.strip_prefix("store ptr ") {
+                if let Some((val, slot)) = rest.split_once(", ptr ") {
+                    let slot = slot.split(',').next().unwrap_or("").trim();
+                    if slot.starts_with("%_ow") {
+                        if val == "null" {
+                            live.remove(slot);
+                        } else {
+                            live.insert(slot.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        let term = insts.last().expect("a block ends with a terminator");
+        let mut live: Vec<String> = live.into_iter().collect();
+        live.sort();
+        if term.starts_with("ret ") {
+            if !live.is_empty() {
+                bad.push((label.clone(), live));
+            }
+            continue;
+        }
+        assert!(term.starts_with("br "), "unexpected terminator `{term}` in {label}");
+        for s in successors(term) {
+            todo.push((s, live.clone()));
+        }
+    }
+    bad
+}
+
+/// 置き場の数（入口の `alloca ptr`）。
+fn slot_count(body: &[String]) -> usize {
+    body.iter().filter(|l| l.starts_with("%_ow") && l.contains("= alloca ptr")).count()
+}
+
+/// いろいろな道で抜ける関数（gate/ffi/test_modules/owned_exit_paths_module.ar と同じ形）。
+const EXITS: &str = "\
+class Cell:
+    mut v: int
+    mut tag: str
+
+fn make(let n: int) -> Cell:
+    return Cell(n, \"c\")
+
+fn fall_through(let n: int) -> int:
+    let c = make(n)
+    mut xs: list[int] = [n, n + 1]
+    let d: dict[str, int] = {\"a\": n}
+    let s: set[int] = {n}
+    let t = \"t\" + str(n)
+    if n > 0:
+        let inner = make(n + 10)
+        xs.append(inner.v)
+    else:
+        let other: list[str] = [\"x\"]
+        xs.append(len(other))
+    return c.v + xs[2] + d[\"a\"] + len(s) + len(t)
+
+fn loop_exits(let n: int) -> int:
+    mut acc = 0
+    mut keep = make(0)
+    for i in range(n):
+        let c = make(i)
+        keep = c
+        if i == 1:
+            continue
+        if i == 5:
+            break
+        if i == 100:
+            return -1
+        acc += c.v
+    mut j = 0
+    while j < n:
+        let w = make(j)
+        j += 1
+        if w.v == 3:
+            return acc + w.v
+    return acc + keep.v
+
+fn expr_exits(let n: int) -> int:
+    let a = block -> int:
+        let c = make(n)
+        if n > 2:
+            block_return c.v * 2
+        block_return 1
+    let b = for i in range(n) -> list[int]:
+        let c = make(i)
+        if i == 3:
+            break
+        loop_yield c.v
+    return a + len(b)
+
+fn try_exits(let n: int) -> int:
+    mut out = 0
+    for i in range(n):
+        let c = make(i)
+        try:
+            let xs: list[int] = [i]
+            if i % 3 == 0:
+                raise ValueError(\"v\")
+            if i % 3 == 1:
+                continue
+            out += xs[0]
+        except ValueError as e:
+            let tag = str(e)
+            out += len(tag)
+        finally:
+            let f = make(c.v)
+            out += f.v
+    try:
+        let z = make(7)
+        return out + z.v
+    finally:
+        let y: list[int] = [1]
+        out += y[0]
+
+fn raise_out(let n: int) -> int:
+    let c = make(n)
+    for i in range(3):
+        let inner = make(i)
+        if i == n:
+            raise ValueError(\"out\")
+    return c.v
+
+fn finally_break(let n: int) -> int:
+    mut out = 0
+    for i in range(n):
+        let c = make(i)
+        try:
+            try:
+                let a: list[int] = [i]
+                if i == 2:
+                    break
+                out += a[0]
+            finally:
+                let b = make(1)
+                out += b.v
+        finally:
+            out += c.v
+    return out
+
+gen counted(let n: int) -> int:
+    for i in range(n):
+        let c = make(i)
+        if i == 4:
+            break
+        yield c.v
+
+fn match_exit(let n: int) -> str:
+    let c = make(n)
+    match n:
+        case 0:
+            let s = \"zero\"
+            return s + c.tag
+        case _:
+            let xs: list[str] = [\"one\"]
+            return xs[0]
+";
+
+/// 印なしでは置き場もコールバック（fields 140〜142）も出さない（生成 IR は印を入れる前と同じ・`compare_native_ir.ps1`）。
+#[test]
+fn no_owned_slots_without_the_test_flag() {
+    let plain = ir_of(EXITS, false);
+    assert!(!plain.contains("%_ow"), "a slot without the flag");
+    for f in [super::CB_OBJ_RC_SLOW, super::CB_OBJ_TO_HANDLE, super::CB_HANDLE_OBJ] {
+        assert!(!plain.contains(&format!("i32 0, i32 {f}\n")), "callback {f} without the flag");
+    }
+    let flagged = ir_of(EXITS, true);
+    assert!(flagged.contains("%_ow"), "the flag makes slots");
+    for f in [super::CB_OBJ_RC_SLOW, super::CB_OBJ_TO_HANDLE, super::CB_HANDLE_OBJ] {
+        assert!(flagged.contains(&format!("i32 0, i32 {f}\n")), "callback {f} with the flag");
+    }
+}
+
+/// 印つきの IR で、どの関数のどの道でも、番地を入れた置き場は `ret` までに空に戻る（文の並びの終わり・`return`・`break` /
+/// `continue`・`block_return`・`finally`・`except` への飛び・誤りで戻る道）。
+#[test]
+fn every_path_to_ret_releases_owned_slots() {
+    let ir = ir_of(EXITS, true);
+    let mut with_slots = Vec::new();
+    for (sym, body) in functions(&ir) {
+        if slot_count(&body) == 0 {
+            continue;
+        }
+        with_slots.push(sym.clone());
+        let bad = slots_live_at_ret(&body);
+        assert!(bad.is_empty(), "{sym}: slots still hold an address at ret: {bad:?}");
+    }
+    // 番地を持つ変数のある関数は全部、本体（`_impl`）に置き場がある
+    for f in ["fall_through", "loop_exits", "expr_exits", "try_exits", "raise_out", "finally_break", "counted", "match_exit"] {
+        assert!(with_slots.iter().any(|s| s == &format!("{f}_impl")), "{f}_impl has slots: {with_slots:?}");
+    }
+}
+
+/// たどり方そのものの確かめ: 手放さずに戻る道を入れた本体は見つける。
+#[test]
+fn the_path_check_finds_a_missing_release() {
+    let body: Vec<String> = [
+        "%_ow1 = alloca ptr, align 8",
+        "store ptr null, ptr %_ow1",
+        "store ptr %_r1, ptr %_ow1",
+        "br i1 %_r2, label %_bb1, label %_bb2",
+        "_bb1:",
+        "store ptr null, ptr %_ow1",
+        "ret i64 0",
+        "_bb2:",
+        "ret i64 1",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    assert_eq!(slots_live_at_ret(&body), vec![("_bb2".to_string(), vec!["%_ow1".to_string()])]);
+}
+
+/// 参照の数の増減は 1 か所（`emit_rc`）が出す形: 速い道は語を読んで 1 足す / 引く、遅い道はコールバック 140。手放す道の速い道は
+/// 数が 2 以上のときだけ（最後の参照はコールバックで放す）。
+#[test]
+fn reference_counts_change_in_one_shape() {
+    let ir = ir_of(EXITS, true);
+    let slow = format!("i32 0, i32 {}\n", super::CB_OBJ_RC_SLOW);
+    assert!(ir.contains(&slow));
+    // 足す道（数 1 以上）と手放す道（数 2 以上）の比べ方
+    assert!(ir.lines().any(|l| l.trim().ends_with(", 1") && l.contains("= sub i64")), "the retain check subtracts 1");
+    assert!(ir.lines().any(|l| l.trim().ends_with(", 2") && l.contains("= sub i64")), "the release check subtracts 2");
+    assert!(ir.contains("monotonic, align 8"), "the count word is read and written as a relaxed atomic");
+}

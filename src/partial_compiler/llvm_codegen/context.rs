@@ -121,6 +121,9 @@ impl<'a> GenCtx<'a> {
             blk_cur_reqs:          Vec::new(),
             loop_fuse_slot:        None,
             discarded_func:        None,
+            owned_test:            false,
+            owned_scopes:          Vec::new(),
+            loop_owned_depth:      Vec::new(),
             pre_lists:             HashMap::new(),
             pre_found:             HashMap::new(),
             self_block_fns:        HashSet::new(),
@@ -751,6 +754,8 @@ impl<'a> GenCtx<'a> {
                 }
                 TryKind::Body { handler, .. } => {
                     self.drop_iters_from(t.iters);
+                    // `try` の中で宣言した持っている番地を手放す（3-9）
+                    self.drop_owned_from(t.owned);
                     self.leave_ctx_tokens(t.tokens);
                     self.br(&handler);
                     return;
@@ -800,7 +805,8 @@ impl<'a> GenCtx<'a> {
 
     fn emit_fn_return_after_error(&mut self) {
         // 開いている `for` の反復とメソッドの文脈を閉じる（呼ぶ側が例外を捕まえて続けうる）。反復は、いちばん外の反復ごとの共通の区画で
-        // 捨てる（`err_exits`）
+        // 捨てる（`err_exits`）。持っている番地は道ごとに手放す（宣言の位置で道ごとに違う・3-9）
+        self.drop_owned_from(0);
         self.leave_ctx_tokens(0);
         if let (Some(al), false) = (self.iter_scopes.first().cloned(), self.terminated) {
             let label = match self.err_exits.iter().find(|(a, _)| *a == al) {

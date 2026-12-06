@@ -149,7 +149,7 @@ Phase R（AST 解決層）＋ Phase V（バイトコード VM）の系列（#1�
 | **どこでも（言語を変えたら毎回）** | **`gates_every_time.ps1`**（`gate/` のテストを 1 回走らせ、期待との照合・`VmForceError`・誤りの種類の網を判定する） |
 | VM コンパイラ（生成コードが変わりうる） | `compare_bytecode.ps1`（byte-identical） |
 | 解釈側（`eval_*` / `exec_*`） | `compare_outputs.ps1`（bytecode は自明に一致してしまう） |
-| ネイティブ codegen | `dump_native_ir.ps1` の **IR byte-identical**（最強） |
+| ネイティブ codegen | `dump_native_ir.ps1` の **IR byte-identical**（最強）。全部のモジュールで比べるのは `compare_native_ir.ps1 -A <基準の exe>` |
 | 生成コードの参照の数・オブジェクトの確保と解放 | `obj_census.ps1`（VM だけとコンパイル済みで、終わったときに生きている数が同じか・二重の解放で止まる） |
 | VM の適格範囲 | `tw_stats.ps1`（ツリーウォークが定義文だけか） |
 | 対話 REPL / デバッガ | `repl_session.ps1` / `debug_session.ps1`（**stdin を与えるのはこれだけ**） |

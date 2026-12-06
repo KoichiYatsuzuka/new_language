@@ -812,6 +812,20 @@ A `for` over such a `list` slot enters by address too (3-1 ⅴ ②, `emit_for_be
 (field 130's pinned entry; when it cannot pin it takes 139's path) and field 139 `iter_begin_at` (field 87). Unpacking `for`s
 and comprehensions still read the field.
 
+**Owned / borrowed addresses (object_memory_plan.md 3-9, `llvm_codegen/owned.rs`, D-8's wrapping stage).** The skeleton for
+generated code holding objects (instances, `list` / `dict` / `set`, string boxes) by the address of their reference-count word
+(`value/owned_addr.rs`: `HeapKind` codes, rebuilding Rust references from an address). `Addr` = register + `Own::Owned` (holds
+one count) / `Own::Borrowed` (counts nothing) + static `ObjTy`. **Only `emit_rc` emits count changes**: a relaxed load, the
+fast path when the word is not shared, alive and below the limit (retain: count ≥ 1, release: count ≥ 2), else field 140
+`obj_rc_slow(p, kind, ±1)` (shared → atomic, last reference → free, freed-poison → abort). Owned locals live in `OwnedSlot`s
+(`%_owN`, null at entry), released and nulled at the end of their statement list (`gen_stmts`) and on every exit: `return` /
+`break` / `continue` / `block_return` (via `emit_finallys`' third argument, `loop_owned_depth`, `BlockCtx::owned_depth`), the
+jump to `except` (`TryCtx::owned`) and the error return (`emit_fn_return_after_error`). Conversions: field 141 `obj_to_handle`
+(pushes to the arena) and field 142 `handle_obj` (borrows; null for another kind). ⚠ In 3-9 nothing makes addresses unless the
+module is compiled with `AR_OWNED_ADDR_TEST=1` (`let` / `mut` bindings are then also held in a slot and round-tripped);
+without it the IR is unchanged (`scripts/compare_native_ir.ps1`). Checked by `owned_tests.rs` (every path to `ret` nulls the
+slots) and `scripts/obj_census.ps1 -OwnedTest`. A `str` address has no handle until D-11 (no length).
+
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
 - a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is

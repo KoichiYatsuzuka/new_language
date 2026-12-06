@@ -256,7 +256,7 @@ fn release(head: NonNull<TextHead>) {
 
 /// 参照の数の語の、共有中の bit（非同期タスクへ渡した文字列・object_memory_plan.md D-2・2-7）。立っていれば数を原子的な命令で
 /// 増減する（`interpreter::value::inst_ref::mgmt` と同じ考え）。一度立てたら下ろさない。
-const TEXT_SHARED: usize = 1 << (usize::BITS - 1);
+pub(crate) const TEXT_SHARED: usize = 1 << (usize::BITS - 1);
 
 /// 参照の数の増減の前に、語 `w` が放した箱（参照の数 0）のものでないかを確かめる（object_memory_plan.md 3-8・
 /// `crate::obj_census::POISON_ON` のビルドだけ・定数で消える）。
@@ -282,6 +282,34 @@ impl SharedText {
         if refs.load(std::sync::atomic::Ordering::Relaxed) & TEXT_SHARED == 0 {
             refs.fetch_or(TEXT_SHARED, std::sync::atomic::Ordering::AcqRel);
         }
+    }
+}
+
+// ⚠ 拡張の wasm（`crates/arrow-frontend`）は使わない（exe のインタープリタの `value::owned_addr` だけが使う）
+#[allow(dead_code)]
+impl SharedText {
+    /// 箱の頭（参照の数の語 `refs`）の番地（生成コードの持つ番地・object_memory_plan.md 3-9・`owned_addr`）。
+    pub(crate) fn head_ptr(&self) -> *mut u8 {
+        self.head.as_ptr().cast()
+    }
+
+    /// 箱の頭の番地 `p` の参照の数を 1 足す（`owned_addr::retain`・[`Clone`] と同じ確かめ）。
+    ///
+    /// # Safety
+    /// `p` は生きている箱の [`Self::head_ptr`]。
+    pub(crate) unsafe fn retain_head(p: *mut u8) {
+        // SAFETY: 呼ぶ側が箱の生存を守る。長さは数の増減に使わない
+        let t = std::mem::ManuallyDrop::new(SharedText { head: unsafe { NonNull::new_unchecked(p.cast()) }, len: 0 });
+        std::mem::forget((*t).clone());
+    }
+
+    /// 箱の頭の番地 `p` の参照を 1 つ手放す（0 になったら放す・`owned_addr::release`・[`Drop`] と同じ）。
+    ///
+    /// # Safety
+    /// `p` は生きている箱の [`Self::head_ptr`] で、呼ぶ側が参照を 1 つ持っていること。
+    pub(crate) unsafe fn release_head(p: *mut u8) {
+        // SAFETY: 呼ぶ側が持つ 1 つの参照をここで作って捨てる。長さは放すのに使わない
+        drop(SharedText { head: unsafe { NonNull::new_unchecked(p.cast()) }, len: 0 });
     }
 }
 

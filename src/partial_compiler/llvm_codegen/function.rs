@@ -26,6 +26,8 @@ impl<'a> GenCtx<'a> {
         self.loop_stack.clear();
         self.try_stack.clear();
         self.loop_try_depth.clear();
+        self.loop_owned_depth.clear();
+        self.owned_scopes.clear();
         self.ctx_tokens.clear();
         self.pf_used = false;
         self.err_exits.clear();
@@ -410,6 +412,8 @@ impl<'a> GenCtx<'a> {
         self.loop_stack.clear();
         self.try_stack.clear();
         self.loop_try_depth.clear();
+        self.loop_owned_depth.clear();
+        self.owned_scopes.clear();
         self.ctx_tokens.clear();
         self.pf_used = false;
         self.err_exits.clear();
@@ -553,6 +557,8 @@ impl<'a> GenCtx<'a> {
         self.loop_stack.clear();
         self.try_stack.clear();
         self.loop_try_depth.clear();
+        self.loop_owned_depth.clear();
+        self.owned_scopes.clear();
         self.ctx_tokens.clear();
         self.pf_used = false;
         self.err_exits.clear();
@@ -634,6 +640,8 @@ impl<'a> GenCtx<'a> {
         self.loop_stack.clear();
         self.try_stack.clear();
         self.loop_try_depth.clear();
+        self.loop_owned_depth.clear();
+        self.owned_scopes.clear();
         self.ctx_tokens.clear();
         self.pf_used = false;
         self.err_exits.clear();
@@ -682,6 +690,7 @@ impl<'a> GenCtx<'a> {
             exit_label: exit_lbl.clone(),
             list_al: Some(list_al.clone()),
             iter_depth: self.iter_scopes.len(),
+            owned_depth: self.owned_scopes.len(),
         });
 
         let fails_at_start = self.fail_sites;

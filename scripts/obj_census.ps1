@@ -4,6 +4,8 @@
 #   ./scripts/obj_census.ps1 -SkipBuild      # 作ってある exe（target\objcensus）をそのまま使う
 #   ./scripts/obj_census.ps1 -Filter ffi\    # 相対パスの一部で絞る（調べるとき）
 #   ./scripts/obj_census.ps1 -Fresh          # 保存した結果を読まずに走らせ直す
+#   ./scripts/obj_census.ps1 -OwnedTest      # gate/ の .arc を試験用の印（AR_OWNED_ADDR_TEST=1・object_memory_plan.md 3-9）で作り直して
+#                                            # 走らせ、終わったら印なしで作り直す（持っている番地の後始末の道を確かめる）
 #
 # 何を見るか:
 #   feature `obj_census` のビルド（src/obj_census.rs）は、オブジェクト（インスタンスの塊・list / dict / set の塊・文字列の箱）を
@@ -29,7 +31,8 @@ param(
     [switch]$Fresh,
     [string]$Filter = '',
     [int]$Jobs = 0,
-    [int]$TimeoutSec = 60
+    [int]$TimeoutSec = 60,
+    [switch]$OwnedTest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -56,7 +59,20 @@ if (-not $SkipBuild) {
 }
 if (-not (Test-Path -LiteralPath $exe)) { Write-Host "not found: $exe (run without -SkipBuild)" -ForegroundColor Red; exit 1 }
 
-if (-not $SkipArcs) {
+# 試験用の印（3-9）: .arc を印つきで作り直す。走らせた後に印なしで作り直す（下の finally）。実行の環境にも印を入れて、保存した結果を
+# 印なしの .arc の結果と分ける（実行時には読まない）
+$runEnv = @{}
+if ($OwnedTest) {
+    $env:AR_OWNED_ADDR_TEST = '1'
+    try {
+        & (Join-Path $PSScriptRoot 'compile_arcs.ps1') -Set gate -Force
+        $code = $LASTEXITCODE
+    } finally {
+        Remove-Item Env:AR_OWNED_ADDR_TEST -ErrorAction SilentlyContinue
+    }
+    if ($code -ne 0) { Write-Host 'OBJ-CENSUS-GATE: FAIL (compile_arcs with AR_OWNED_ADDR_TEST failed)' -ForegroundColor Red; exit 1 }
+    $runEnv['AR_OWNED_ADDR_TEST'] = '1'
+} elseif (-not $SkipArcs) {
     & (Join-Path $PSScriptRoot 'compile_arcs.ps1') -Set gate
     if ($LASTEXITCODE -ne 0) { Write-Host 'OBJ-CENSUS-GATE: FAIL (compile_arcs failed)' -ForegroundColor Red; exit 1 }
 }
@@ -67,10 +83,17 @@ $files = @(Get-GateTestFiles $root | Where-Object { $_.BaseName -notmatch '_erro
 if ($Filter) { $files = @($files | Where-Object { $_.Substring($root.Length + 1) -like "*$Filter*" }) }
 if ($files.Count -eq 0) { Write-Host 'OBJ-CENSUS-GATE: FAIL (no test file)' -ForegroundColor Red; exit 1 }
 
-$vm = Invoke-GateRun -Exe $exe -Root $root -Files $files -WorkDir 'file' -TimeoutSec $TimeoutSec -Jobs $Jobs -Fresh:$Fresh `
-    -ExtraEnv @{ AR_OBJ_CENSUS = '1'; AR_OBJ_CENSUS_VM_ONLY = '1' }
-$nat = Invoke-GateRun -Exe $exe -Root $root -Files $files -WorkDir 'file' -TimeoutSec $TimeoutSec -Jobs $Jobs -Fresh:$Fresh `
-    -ExtraEnv @{ AR_OBJ_CENSUS = '1' }
+try {
+    $vm = Invoke-GateRun -Exe $exe -Root $root -Files $files -WorkDir 'file' -TimeoutSec $TimeoutSec -Jobs $Jobs -Fresh:$Fresh `
+        -ExtraEnv (@{ AR_OBJ_CENSUS = '1'; AR_OBJ_CENSUS_VM_ONLY = '1' } + $runEnv)
+    $nat = Invoke-GateRun -Exe $exe -Root $root -Files $files -WorkDir 'file' -TimeoutSec $TimeoutSec -Jobs $Jobs -Fresh:$Fresh `
+        -ExtraEnv (@{ AR_OBJ_CENSUS = '1' } + $runEnv)
+} finally {
+    if ($OwnedTest) {
+        Write-Host 'rebuilding gate .arc without AR_OWNED_ADDR_TEST' -ForegroundColor Cyan
+        & (Join-Path $PSScriptRoot 'compile_arcs.ps1') -Set gate -Force | Select-Object -Last 1 | ForEach-Object { Write-Host $_ }
+    }
+}
 
 # stderr の `OBJ-CENSUS inst=a/b ...` を { 種類 = @(作った, 放した) } にする。無ければ $null。
 function Read-Census([string]$ErrPath) {

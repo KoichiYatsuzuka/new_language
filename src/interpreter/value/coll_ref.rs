@@ -370,6 +370,38 @@ impl<T: CollKind> SharedColl<T> {
         r
     }
 
+    /// 塊の語 0（管理用の語）の番地（生成コードの持つ番地・object_memory_plan.md 3-9・`owned_addr`）。
+    #[inline]
+    pub(crate) fn block_ptr(&self) -> *mut u64 {
+        self.word_ptr()
+    }
+
+    /// 塊の語 0 の番地 `p` の参照の数を 1 足す（`owned_addr::retain`）。
+    ///
+    /// # Safety
+    /// `p` は生きている型 `T` の塊の [`Self::block_ptr`]。
+    pub(crate) unsafe fn retain_block(p: *mut u64) {
+        mgmt::inc(p);
+    }
+
+    /// 塊の語 0 の番地 `p` の参照を 1 つ手放す（0 になったら放す・`owned_addr::release`）。
+    ///
+    /// # Safety
+    /// `p` は生きている型 `T` の塊の [`Self::block_ptr`] で、呼ぶ側が参照を 1 つ持っていること。
+    pub(crate) unsafe fn release_block(p: *mut u64) {
+        // SAFETY: 呼ぶ側が持つ 1 つの参照をここで作って捨てる（語 0 は塊の先頭・`repr(C)`）
+        drop(SharedColl::<T> { block: unsafe { NonNull::new_unchecked(p.cast::<CollBlock<T>>()) }, _not_send: PhantomData });
+    }
+
+    /// 塊の語 0 の番地 `p` の塊を指す参照を 1 つ作る（参照の数を 1 足す・`owned_addr::to_value`）。
+    ///
+    /// # Safety
+    /// `p` は生きている型 `T` の塊の [`Self::block_ptr`]。
+    pub(crate) unsafe fn clone_from_block(p: *mut u64) -> Self {
+        // SAFETY: 呼ぶ側が塊の生存を守る
+        unsafe { Self::from_addr(p as usize) }
+    }
+
     /// 塊の語 1（組み込みの型の記述の番地・D-13）。
     #[inline]
     pub fn desc_addr(&self) -> usize {

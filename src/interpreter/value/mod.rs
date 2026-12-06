@@ -22,6 +22,8 @@ mod ptr;
 mod flat;
 mod meta;
 mod meta_projection;
+// 生成コードが持つ番地の種類と、番地と参照の行き来（object_memory_plan.md 3-9）
+pub mod owned_addr;
 pub use core::*;
 pub use meta::*;
 pub use meta_projection::*;

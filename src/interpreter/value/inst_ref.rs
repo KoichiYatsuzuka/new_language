@@ -496,6 +496,34 @@ impl InstRef {
         mgmt::inc(self.block.as_ptr());
     }
 
+    /// 塊の語 0 の番地 `p` のインスタンスの参照の数を 1 足す（生成コードの持っている番地・object_memory_plan.md 3-9・
+    /// `owned_addr::retain`）。
+    ///
+    /// # Safety
+    /// `p` は生きているインスタンスの [`Self::block_ptr`]。
+    pub(crate) unsafe fn retain_block(p: *mut u64) {
+        mgmt::inc(p);
+    }
+
+    /// 塊の語 0 の番地 `p` のインスタンスの参照を 1 つ手放す（0 になったら放す・`owned_addr::release`）。
+    ///
+    /// # Safety
+    /// `p` は生きているインスタンスの [`Self::block_ptr`] で、呼ぶ側が参照を 1 つ持っていること。
+    pub(crate) unsafe fn release_block(p: *mut u64) {
+        // SAFETY: 呼ぶ側が持つ 1 つの参照をここで作って捨てる
+        drop(InstRef { block: unsafe { NonNull::new_unchecked(p) }, _not_send: PhantomData });
+    }
+
+    /// 塊の語 0 の番地 `p` のインスタンスを指す参照を 1 つ作る（参照の数を 1 足す・`owned_addr::to_value`）。
+    ///
+    /// # Safety
+    /// `p` は生きているインスタンスの [`Self::block_ptr`]。
+    pub(crate) unsafe fn clone_from_block(p: *mut u64) -> InstRef {
+        mgmt::inc(p);
+        // SAFETY: 上で 1 つ足した。null でない
+        InstRef { block: unsafe { NonNull::new_unchecked(p) }, _not_send: PhantomData }
+    }
+
     /// 参照の数を数えない写し（同じ塊を指す）。捨てても参照の数を減らさない（`ManuallyDrop`）。
     /// ネイティブのループ変数の留め置きの欄（`native_api::arena_store`・object_memory_plan.md 3-1 の ⅱ の ⑤）が、要素を
     /// 持つ並びに生かしてもらいながら要素を指すのに使う。

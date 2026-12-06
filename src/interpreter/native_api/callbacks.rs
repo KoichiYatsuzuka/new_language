@@ -14,6 +14,7 @@ mod exceptions;
 mod fields;
 mod construct;
 mod blocks;
+mod owned;
 
 use self::values::*;
 use self::calls::*;
@@ -25,6 +26,7 @@ use self::exceptions::*;
 use self::fields::*;
 use self::construct::*;
 use self::blocks::*;
+use self::owned::*;
 
 /// ネイティブ側から渡された `(ptr, len)` を `&str` にする。
 ///
@@ -187,6 +189,9 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     str_concat_at: ar_str_concat,
     iter_begin_pinned_at: ar_iter_begin_pinned_at,
     iter_begin_at: ar_iter_begin_at,
+    obj_rc_slow: ar_obj_rc_slow,
+    obj_to_handle: ar_obj_to_handle,
+    handle_obj: ar_handle_obj,
     raise_value: ar_raise_value,
     catch_exception: ar_catch_exception,
     exc_match: ar_exc_match,

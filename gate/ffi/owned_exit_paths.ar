@@ -1,0 +1,27 @@
+# owned_exit_paths.ar — 物を変数に持ったまま、いろいろな道で抜けるコンパイル済みの関数（object_memory_plan.md 3-9）
+# 印なしでは値を確かめるだけ。scripts/obj_census.ps1 -OwnedTest は、印つきでコンパイルした同じ関数で、持っている番地の
+# 手放し忘れ・2 回の手放しがないことを、終わったときに生きている物の数で確かめる。
+import test_modules.owned_exit_paths_module as m
+from ..lib.check import check_eq
+
+check_eq([m.fall_through(2), m.fall_through(0)], [19, 4], "the end of a block")
+check_eq([m.loop_exits(10), m.loop_exits(2), m.loop_exits(0)], [21, 2, 0], "return, break and continue in loops")
+check_eq([m.expr_exits(4), m.expr_exits(2), m.expr_exits(1)], [13, 6, 2], "block_return from expressions")
+
+mut tries: list[int] = []
+for n in [0, 1, 2, 4, 6]:
+    tries.append(m.try_exits(n))
+check_eq(tries, [7, 11, 12, 23, 37], "except and finally")
+
+mut raised: list[str] = []
+for n in [0, 2, 5]:
+    try:
+        raised.append(str(m.raise_out(n)))
+    except ValueError as e:
+        raised.append(str(e))
+check_eq(raised, ["out 1", "out 5", "5"], "an error leaving the function")
+
+check_eq([m.finally_break(5), m.finally_break(1)], [7, 1], "break through finally")
+check_eq(list(m.counted(10)), [0, 1, 2, 3], "a generator that breaks")
+check_eq([m.match_exit(0), m.match_exit(1), m.match_exit(5)], ["zeroc0", "one", "many5"], "match arms")
+check_eq([m.redeclare(3), m.redeclare(1), m.redeclare(0)], [13, 5, 4], "redeclared names and None")

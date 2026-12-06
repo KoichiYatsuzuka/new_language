@@ -1182,6 +1182,14 @@ pub struct ArCallbacks {
     pub iter_begin_pinned_at: extern "C" fn(*const u8, i64, *mut i64, *const crate::interpreter::value::DirectClassDesc, *mut u64) -> i64,
     /// (欄の番地か空, 空のときの `list` のハンドル, 置き場)。field 87 の欄の番地の版。
     pub iter_begin_at: extern "C" fn(*const u8, i64, *mut i64) -> i64,
+
+    // ── 生成コードが持つ番地（fields 140〜142・object_memory_plan.md 3-9・`value::owned_addr`） ──
+    /// (番地, 種類, 増減 1 / -1)。参照の数の遅い道（共有中・最後の参照を手放す・放した物の印）。速い道は生成コードの命令。
+    pub obj_rc_slow: extern "C" fn(*mut u64, i32, i32),
+    /// (番地, 種類) → ハンドル。番地の物をアリーナへ積む（参照の数を 1 足す）。文字列の番地は渡さない。
+    pub obj_to_handle: extern "C" fn(*mut u64, i32) -> i64,
+    /// (ハンドル, 種類) → 借りた番地か空（値がその種類の物でない）。
+    pub handle_obj: extern "C" fn(i64, i32) -> *mut u64,
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

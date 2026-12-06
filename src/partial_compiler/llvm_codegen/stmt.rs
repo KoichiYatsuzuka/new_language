@@ -5,7 +5,10 @@ use super::*;
 
 impl<'a> GenCtx<'a> {
     pub fn gen_stmts(&mut self, stmts: &[Stmt]) {
+        // この並びで宣言した持っている番地は、並びの終わりで手放す（抜ける道は抜ける所で手放す・object_memory_plan.md 3-9）
+        let owned_depth = self.owned_scopes.len();
         for s in stmts { self.gen_stmt(s); }
+        self.end_owned_scope(owned_depth);
     }
 
     pub(super) fn gen_stmt(&mut self, stmt: &Stmt) {
@@ -28,8 +31,15 @@ impl<'a> GenCtx<'a> {
                     _         => {
                         let h = self.to_handle(&v, vt);
                         match stmt {
-                            Stmt::Let(..) => self.bind_decl(&h, vt, false, expr),
-                            Stmt::Mut(..) => self.bind_decl(&h, vt, true, expr),
+                            // 試験用の印（3-9）: 束縛した物を持っている番地でも持つ（印が無ければそのまま）
+                            Stmt::Let(..) => {
+                                let b = self.bind_decl(&h, vt, false, expr);
+                                self.owned_test_decl(name, &b, expr)
+                            }
+                            Stmt::Mut(..) => {
+                                let b = self.bind_decl(&h, vt, true, expr);
+                                self.owned_test_decl(name, &b, expr)
+                            }
                             Stmt::Const(..) => h,
                             _ => unreachable!("outer arm matches only let / mut / const"),
                         }
@@ -46,6 +56,10 @@ impl<'a> GenCtx<'a> {
                         _         => self.to_handle(&v, vt),
                     };
                     self.store_val(st, &coerced, &ptr);
+                    // 試験用の印（3-9）: 置き場のある変数なら新しい値を持つ
+                    if st == Ty::Handle {
+                        self.owned_test_assign(name, &coerced);
+                    }
                 }
             }
             Stmt::CompoundAssign { name, op, value, .. } => {
@@ -210,7 +224,7 @@ impl<'a> GenCtx<'a> {
                     // Float-returning _impl: return raw double, no boxing.
                     Ty::Float => {
                         let f = self.to_f64(&v, vt);
-                        self.emit_finallys(0, 0);
+                        self.emit_finallys(0, 0, 0);
                         if !self.terminated {
                             self.ec(&format!("ret double {f}"));
                             self.terminated = true;
@@ -219,21 +233,21 @@ impl<'a> GenCtx<'a> {
                     // `int` を返す _impl は生の i64 を返す（4-1・箱に入れるのは `_tl` の境界）
                     Ty::Int => {
                         let n = self.to_i64(&v, vt);
-                        self.emit_finallys(0, 0);
+                        self.emit_finallys(0, 0, 0);
                         self.ret_handle(&n);
                     }
                     _ => {
                         let h = self.to_handle(&v, vt);
                         self.ret_counts.0 += 1;
                         self.ret_counts.1 += usize::from(self.fresh_regs.contains(&h));
-                        self.emit_finallys(0, 0);
+                        self.emit_finallys(0, 0, 0);
                         self.ret_handle(&h);
                     }
                 }
             }
             Stmt::Return(None, _) => {
                 self.escape_sites += 1;
-                self.emit_finallys(0, 0);
+                self.emit_finallys(0, 0, 0);
                 if self.typed_mode {
                     if !self.terminated {
                         let t = llvm_ty(self.current_fn_ret);
@@ -253,7 +267,8 @@ impl<'a> GenCtx<'a> {
                 self.escape_sites += 1;
                 if let Some((_, exit, _)) = self.loop_stack.last().cloned() {
                     let depth = self.loop_try_depth.last().copied().unwrap_or(0);
-                    self.emit_finallys(depth, self.iter_scopes.len());
+                    let owned = self.loop_owned_depth.last().copied().unwrap_or(0);
+                    self.emit_finallys(depth, self.iter_scopes.len(), owned);
                     self.br(&exit);
                 }
             }
@@ -261,7 +276,8 @@ impl<'a> GenCtx<'a> {
                 self.escape_sites += 1;
                 if let Some((header, _, _)) = self.loop_stack.last().cloned() {
                     let depth = self.loop_try_depth.last().copied().unwrap_or(0);
-                    self.emit_finallys(depth, self.iter_scopes.len());
+                    let owned = self.loop_owned_depth.last().copied().unwrap_or(0);
+                    self.emit_finallys(depth, self.iter_scopes.len(), owned);
                     self.br(&header);
                 }
             }
@@ -301,7 +317,7 @@ impl<'a> GenCtx<'a> {
                     let (v, vt) = self.gen_expr(expr);
                     self.store_block_result(&ctx.result_al, ctx.result_ty, &v, vt);
                     // 式の中の `for` から飛び出すなら、そのイテレータを捨てる（式の出口は捨てない・11-1）
-                    self.emit_finallys(ctx.try_depth, ctx.iter_depth);
+                    self.emit_finallys(ctx.try_depth, ctx.iter_depth, ctx.owned_depth);
                     self.br(&ctx.exit_label);
                 }
             }
@@ -577,7 +593,7 @@ impl<'a> GenCtx<'a> {
 
     fn push_for_ctx(&mut self, ctx: &Option<BlockCtx>) {
         if let Some(c) = ctx {
-            let c = BlockCtx { iter_depth: self.iter_scopes.len(), ..c.clone() };
+            let c = BlockCtx { iter_depth: self.iter_scopes.len(), owned_depth: self.owned_scopes.len(), ..c.clone() };
             self.block_stack.push(c);
         }
     }
@@ -1408,6 +1424,7 @@ impl<'a> GenCtx<'a> {
             tokens: self.ctx_tokens.len(),
             loops: self.loop_stack.len(),
             blocks: self.block_stack.len(),
+            owned: self.owned_scopes.len(),
         });
     }
 
@@ -1427,15 +1444,18 @@ impl<'a> GenCtx<'a> {
         h
     }
 
-    /// `try_stack[depth..]` を内側から抜け（例外の処理を終え、`finally` を走らせる）、`iter_scopes[iters..]` のイテレータを捨てる
-    /// （`return` / `break` / `continue` / `block_return`）。複製した `finally` の中の誤り・脱出は、その `try` の外側のもの
-    /// （`try` の中のループ・式は見せず、イテレータは先に捨てる・known_bugs.md #64）。生成の続きのために、表は全部戻す。
-    fn emit_finallys(&mut self, depth: usize, iters: usize) {
-        // 捨て終わったイテレータの位置（同じものを 2 回捨てない）
+    /// `try_stack[depth..]` を内側から抜け（例外の処理を終え、`finally` を走らせる）、`iter_scopes[iters..]` のイテレータを捨て、
+    /// `owned_scopes[owned..]` の持っている番地を手放す（`return` / `break` / `continue` / `block_return`・3-9）。複製した `finally` の
+    /// 中の誤り・脱出は、その `try` の外側のもの（`try` の中のループ・式は見せず、イテレータと番地は先に手放す・known_bugs.md #64）。
+    /// 生成の続きのために、表は全部戻す。
+    fn emit_finallys(&mut self, depth: usize, iters: usize, owned: usize) {
+        // 捨て終わったイテレータ・手放し終わった番地の位置（同じものを 2 回捨てない）
         let mut dropped = self.iter_scopes.len();
+        let mut released = self.owned_scopes.len();
         if self.try_stack.len() > depth {
             let saved = (self.try_stack.clone(), self.iter_scopes.clone(), self.loop_stack.clone(), self.loop_try_depth.clone());
             let saved_names = (self.block_stack.clone(), self.locals.clone(), self.locals_by_slot.clone(), self.sound_locals.clone());
+            let saved_owned = (self.owned_scopes.clone(), self.loop_owned_depth.clone());
             while self.try_stack.len() > depth && !self.terminated {
                 let Some(t) = self.try_stack.pop() else { break };
                 let fin = match t.kind {
@@ -1450,17 +1470,27 @@ impl<'a> GenCtx<'a> {
                     self.drop_iters_from(t.iters);
                     dropped = t.iters;
                 }
+                if t.owned < released {
+                    self.drop_owned_range(t.owned, released);
+                    released = t.owned;
+                }
                 self.iter_scopes.truncate(t.iters);
+                self.owned_scopes.truncate(t.owned);
                 self.loop_stack.truncate(t.loops);
                 self.loop_try_depth.truncate(t.loops);
+                self.loop_owned_depth.truncate(t.loops);
                 self.block_stack.truncate(t.blocks);
                 self.gen_stmts(&fin);
             }
             (self.try_stack, self.iter_scopes, self.loop_stack, self.loop_try_depth) = saved;
             (self.block_stack, self.locals, self.locals_by_slot, self.sound_locals) = saved_names;
+            (self.owned_scopes, self.loop_owned_depth) = saved_owned;
         }
         if iters < dropped {
             self.drop_iters_from(iters);
+        }
+        if owned < released {
+            self.drop_owned_range(owned, released);
         }
     }
 
@@ -2090,8 +2120,10 @@ impl<'a> GenCtx<'a> {
         // 周ごとに巻き戻すか: 下の巻き戻しの条件のうち、本体を出す前に分かるもの（積む箇所が増えたかは本体の後）
         self.loop_stack.push((latch.clone(), exit.to_string(), pre_pos.is_some() && !self.typed_mode));
         self.loop_try_depth.push(self.try_stack.len());
+        self.loop_owned_depth.push(self.owned_scopes.len());
         head(self);
         self.gen_stmts(body);
+        self.loop_owned_depth.pop();
         self.loop_try_depth.pop();
         self.loop_stack.pop();
         self.br(&latch);
