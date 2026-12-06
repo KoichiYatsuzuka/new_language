@@ -722,14 +722,20 @@ impl<'a> GenCtx<'a> {
                 return self.to_handle(&v, t);
             }
         }
-        // 番地の欄へ移す子の生成はアリーナに積まずに作る（object_memory_plan.md 3-10 の ⅰ）
+        // 番地の欄へ移す子の生成・`list[C]` へ入れる生成はアリーナに積まずに作る（object_memory_plan.md 3-10 の ⅰ・ⅴ）
+        let append_mark = self.mark_owned_append(func, args, site);
         let marks = self.mark_owned_children(func, args);
         let mut arg_exprs: Vec<(String, Ty)> = args.iter()
             .map(|a| self.gen_expr(a.expr()))
             .collect();
-        for k in marks {
+        for k in marks.into_iter().chain(append_mark) {
             self.owned_build_for.remove(&k);
         }
+        // `append` の道が番地のまま移す（下の `settle_owned_args` でアリーナへ移さない）
+        let held = append_mark.and_then(|_| {
+            let v = arg_exprs.first()?.0.clone();
+            self.owned_built.remove(&v).map(|h| (v, h))
+        });
         let construct = ident_name(func).filter(|name| {
             self.all_class_fields.contains_key(*name)
                 && !self.locals.contains_key(*name)
@@ -737,6 +743,9 @@ impl<'a> GenCtx<'a> {
         });
         if construct.is_none() {
             self.settle_owned_args(&mut arg_exprs);
+        }
+        if let Some((v, h)) = held {
+            self.owned_built.insert(v, h);
         }
 
         // Method call via attribute access: obj.method(args)

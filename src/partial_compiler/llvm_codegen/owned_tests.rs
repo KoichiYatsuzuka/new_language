@@ -319,7 +319,7 @@ fn reference_counts_change_in_one_shape() {
 
 /// 欄へ移す子の生成（object_memory_plan.md 3-10 の ⅰ）: 印なしで、子はアリーナに積まずに作り（`CB_ALLOC_INSTANCE`）、持っている番地を
 /// 一時の置き場に持つ。子を作った後・欄へ移す前の誤りで抜ける道（0 除算・呼んだ関数の例外）を含め、どの道でも `ret` までに置き場が
-/// 空に戻る。アリーナへ移すのは今までの道だけ（`CB_OBJ_GIVE_HANDLE`）。欄へ移さない生成（`xs.append(P(..))`）は今までどおり。
+/// 空に戻る。アリーナへ移すのは今までの道だけ（`CB_OBJ_GIVE_HANDLE`）。値として使う生成（`len([P(..)])`）は今までどおり。
 #[test]
 fn owned_children_are_released_on_every_path() {
     const SRC: &str = "\
@@ -348,8 +348,7 @@ fn make_wrap(let n: int) -> Wrap:
     return Wrap(Seg(P(float(n), 0.5), P(0.25, float(100 // n)), \"w\"), n)
 
 fn plain(let n: int) -> int:
-    mut xs: list[P] = []
-    xs.append(P(1.0, float(n)))
+    let xs = [P(1.0, float(n))]
     return len(xs)
 ";
     let ir = ir_of(SRC, false);
@@ -550,4 +549,65 @@ fn caller(let n: int) -> float:
         let bad = slots_live_at_ret(&body(f));
         assert!(bad.is_empty(), "{f}: slots still hold an address at ret: {bad:?}");
     }
+}
+
+/// `list[C]` へ入れる生成（object_memory_plan.md 3-10 の ⅴ）: `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))`（`f` は持っている
+/// 番地で返す関数）は、アリーナに積まずに作り、番地のままリストへ移す（`CB_LIST_PUSH_OWNED`）。生成の後の誤り（引数の評価・受け手の評価）
+/// で抜ける道を含め、どの道でも `ret` までに置き場が空に戻る。要素の型が違うリスト（`list[Any]`）・`__copy__` を持つクラスは今までどおり。
+#[test]
+fn owned_appends_move_blocks_into_lists() {
+    const SRC: &str = "\
+class P:
+    mut x: float
+    mut y: float
+
+class Bag:
+    mut items: list[P]
+    mut tag: str
+
+class K:
+    mut v: float
+    fn __copy__(let self) -> K:
+        return K(self.v + 1.0)
+
+fn fail_if(let n: int) -> float:
+    if n == 7:
+        raise ValueError(\"seven\")
+    return float(n)
+
+fn mk(let n: int) -> P:
+    return P(float(n), 0.5)
+
+fn local_list(let n: int) -> int:
+    mut xs: list[P] = []
+    mut i = 0
+    while i < n:
+        xs.append(P(float(i), fail_if(i)))
+        xs.append(mk(i))
+        i += 1
+    return len(xs)
+
+fn slot_list(mut b: Bag, let n: int) -> int:
+    b.items.append(P(float(n), fail_if(n)))
+    return len(b.items)
+
+fn kept(let n: int) -> int:
+    mut ys: list[Any] = []
+    ys.append(P(1.0, float(n)))
+    mut ks: list[K] = []
+    ks.append(K(1.0))
+    return len(ys) + len(ks)
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    for (f, owned) in [("local_list_impl", 2), ("slot_list_impl", 1)] {
+        let b = body(f);
+        assert_eq!(calls(&b, super::CB_LIST_PUSH_OWNED), owned, "{f}: owned constructions moved into the list");
+        let bad = slots_live_at_ret(&b);
+        assert!(bad.is_empty(), "{f}: slots still hold an address at ret: {bad:?}");
+    }
+    let k = body("kept_impl");
+    assert_eq!((calls(&k, super::CB_LIST_PUSH_OWNED), calls(&k, super::CB_ALLOC_INSTANCE)), (0, 0), "kept as handles:\n{k:?}");
 }

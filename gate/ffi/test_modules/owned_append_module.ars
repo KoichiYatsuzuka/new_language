@@ -1,0 +1,44 @@
+class P:
+    mut x: float
+    mut y: float
+    fn __init__(mut self, x: float, y: float) -> None:
+        ...
+
+
+class Item:
+    mut name: str
+    mut at: P
+    mut w: float
+    fn __init__(mut self, name: str, at: P, w: float) -> None:
+        ...
+
+
+class Bag:
+    mut items: list[Item]
+    mut tag: str
+    fn __init__(mut self, items: list[Item], tag: str) -> None:
+        ...
+
+
+class K:
+    mut v: float
+    fn __copy__(self) -> K:
+        ...
+    fn __init__(mut self, v: float) -> None:
+        ...
+
+
+fn mk(n: int) -> P:
+    ...
+
+fn build(n: int) -> float:
+    ...
+
+fn fill(mut b: Bag, n: int) -> int:
+    ...
+
+fn put_at(mut xss: list[list[P]], n: int) -> int:
+    ...
+
+fn kept(n: int) -> float:
+    ...

@@ -520,8 +520,18 @@ pub(super) extern "C" fn ar_list_push(list_h: i64, item_h: i64, fresh: i32) {
 /// [`ar_list_push`] の本体: 値のハンドル `item_h` を、VM と同じ複製（`copy_for_store`）でリスト `items` の末尾へ入れる。
 /// `fresh` は field 101 と同じ（0 / 1 / 2）。`interp_ptr` は空でないこと。
 fn push_item_into(items: &crate::interpreter::value::ListRef, item_h: i64, fresh: i32, interp_ptr: *mut crate::interpreter::Interpreter) {
-    let built = fresh == 2;
     let item = arg_value(&item_h, 0, if fresh != 0 { 0b10 } else { 0 });
+    push_value_into(items, item, fresh == 2, interp_ptr);
+}
+
+/// [`push_item_into`] の値を受け取った後: `built`（生成の結果）で入れ子まで共有していなければ写さずに、ほかは VM と同じ複製
+/// （`copy_for_store`）で入れる。`interp_ptr` は空でないこと。
+fn push_value_into(
+    items: &crate::interpreter::value::ListRef,
+    item: Value,
+    built: bool,
+    interp_ptr: *mut crate::interpreter::Interpreter,
+) {
     let copied = if built && crate::interpreter::Interpreter::is_fresh_construct_unshared(&item) {
         crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &item, true);
         item
@@ -563,6 +573,45 @@ pub(super) extern "C" fn ar_list_push_at(slot: *const u8, list_h: i64, item_h: i
         return;
     }
     push_item_into(&items, item_h, fresh, interp_ptr);
+}
+
+/// field 146（object_memory_plan.md 3-10 の ⅴ）: `xs.append(C(..))` / `x.f.append(C(..))`（`xs` は `list[C]`）で、生成コードがアリーナに
+/// 積まずに作ったインスタンスの持っている番地 `p` の参照を受け取って入れる（参照の数は変えない・生成コードは以後 `p` を持たない）。
+/// 値の扱いは field 101 / 135 に生成の結果（2）を渡したときと同じ。`slot` が空でなければ欄の番地（field 135）、空なら `list_h`（field 101）。
+/// 誤りが積まれていれば何もせずに参照を放す。
+pub(super) extern "C" fn ar_list_push_owned(slot: *const u8, list_h: i64, p: *mut u64) {
+    use crate::interpreter::value::owned_addr::{self, HeapKind};
+    // SAFETY: 生成コードは持っている番地だけを渡し、以後使わない
+    let Some(item) = (unsafe { owned_addr::take_value(p, HeapKind::Instance) }) else {
+        unreachable!("an instance address always becomes a value")
+    };
+    let (has_err, list, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        let list = match slot.is_null() {
+            true => match st.arena.get(list_h as usize) {
+                Some(Value::List(rc)) => Some(rc.clone()),
+                _ => None,
+            },
+            // SAFETY: 生成コードは表で確かめた塊の、初期化の印が立った `list` の欄だけを渡す
+            false => Some(unsafe { list_at(slot) }),
+        };
+        (st.error.is_some(), list, st.interp_ptr)
+    });
+    if has_err {
+        return;
+    }
+    match list {
+        Some(items) if !interp_ptr.is_null() => push_value_into(&items, item, true, interp_ptr),
+        // 今までの名前の呼び出しへ（値をアリーナに積んで渡す・field 101 と同じ）
+        list => {
+            let lh = match list {
+                Some(items) => push_handle(Value::List(items)),
+                None => list_h,
+            };
+            let item_h = push_handle(item);
+            call_method_common(lh, "append", &item_h, 1, Some(u32::MAX), None, 0b10);
+        }
+    }
 }
 
 /// field 102（speed_plan.md 2-4）: `xs.append(<数>)`。数を箱に入れずに受け、何も積まない。

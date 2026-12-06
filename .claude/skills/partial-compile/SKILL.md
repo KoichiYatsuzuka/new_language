@@ -870,6 +870,16 @@ checks errors like `call_impl`, puts the block into a temporary slot and registe
 The "all returns are fresh constructions" rule matters: a `mut p = f(..)` bound without a copy must never alias a shared value.
 `return f(..)` (chaining) and methods are not covered. Measured (7730U): `let p = mk(i)` per iteration 66→44–50 ns.
 
+**Constructions appended by address (3-10 ⅴ, `expr/methods.rs`).** `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))` where the
+receiver's static type is `list[C]` (`NamedInstance` equal to the constructed class, `C` not in `copy_hook_classes`; `f` in `owned_ret_fns`
+with class `C`) — `mark_owned_append` marks the argument call before `gen_call` evaluates it, and `gen_call` keeps the result out of
+`settle_owned_args` (`held`). The `append` sites (`emit_slot_list_append` for a `list` slot, `emit_fast_method` otherwise) see the register in
+`owned_built` and call `emit_list_push_owned`: block non-null → null the temporary slot, then field 146 `list_push_owned(slot | null, list
+handle, block)` (takes the reference: `owned_addr::take_value`, then the same store as field 101 / 135 with "built" = 2 —
+`push_value_into`); block null (old path) → field 101 / 135 with the handle and 2. The slot is nulled before the call on both paths (the
+callback consumes the reference even when an error is pending). The receiver is still evaluated after the argument, so an error there
+(`xss[n].append(P(..))` → `IndexError`) releases the block through the slot. `list[Any]` receivers and `__copy__` classes keep the old path.
+
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
 - a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is

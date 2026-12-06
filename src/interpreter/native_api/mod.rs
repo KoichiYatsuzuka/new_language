@@ -1199,6 +1199,10 @@ pub struct ArCallbacks {
     pub init_slots_at: extern "C" fn(*mut u64, *const ArArg, i32, u32, u32, u32, u32) -> i32,
     /// (持っている番地, 種類) → ハンドル。番地の参照をアリーナへ移す（参照の数は変えない）。今はインスタンスだけ。
     pub obj_give_handle: extern "C" fn(*mut u64, i32) -> i64,
+
+    // ── 作りたてのインスタンスを番地のままリストへ移す（field 146・object_memory_plan.md 3-10 の ⅴ） ──
+    /// (欄の番地か空, 空のときの `list` のハンドル, 持っている番地)。field 101 / 135 の、生成の結果（2）を番地で受ける版。
+    pub list_push_owned: extern "C" fn(*const u8, i64, *mut u64),
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

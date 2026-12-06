@@ -354,6 +354,8 @@ impl<'a> GenCtx<'a> {
                 self.ec(&format!("{bits} = bitcast double {v} to i64"));
                 self.emit_inline_list_push_num(&a, &lh, &bits, true);
             }
+            // アリーナに積まずに作ったインスタンスは番地のまま移す（object_memory_plan.md 3-10 の ⅴ）
+            Ty::Handle if self.owned_built.contains_key(v) => self.emit_list_push_owned(Some(&a), &lh, v),
             Ty::Bool | Ty::Handle => {
                 let h = self.to_handle(v, *vt);
                 // `emit_fast_method` と同じ印（2 = 生成の結果・1 = 作りたての値）
@@ -363,6 +365,73 @@ impl<'a> GenCtx<'a> {
         }
         self.rewind_slot_miss(&a, miss);
         Some("0".to_string()) // `None`
+    }
+
+    /// `xs.append(C(..))` / `xs.append(f(..))`（`xs` の静的な型が `list[C]`・`C` は `__copy__` を持たないこのモジュールのクラス・`f` は `C` を
+    /// 持っている番地で返す関数）なら、引数の呼び出しに印を付ける（`owned_build_for`・object_memory_plan.md 3-10 の ⅴ）。生成はアリーナに
+    /// 積まずに作り（当てはまれば `owned_built`）、`append` の道（[`Self::emit_slot_list_append`] / [`Self::emit_fast_method`]）が
+    /// [`Self::emit_list_push_owned`] で番地のままリストへ移す。付けた印（呼ぶ側が引数を評価した後で外す）。
+    ///
+    /// 例: `mut xs: list[P] = []; xs.append(P(1.0, 2.0))` の `P` の式の番地
+    pub(in crate::partial_compiler::llvm_codegen) fn mark_owned_append(
+        &mut self,
+        func: &Expr,
+        args: &[CallArg],
+        site: CallSite<'_>,
+    ) -> Option<usize> {
+        use crate::interpreter::FastMethod as M;
+        use crate::type_check::InferredType as T;
+        if self.typed_mode || self.blk_mode || self.terminated || site.written != 1 {
+            return None;
+        }
+        let Expr::Attr { object, attr, .. } = func else { return None };
+        if self.fast_method_id(attr, object, args)? != M::Append {
+            return None;
+        }
+        let [CallArg::Positional(Expr::Call { func: cf, args: cargs, .. })] = args else { return None };
+        let Some(T::ListOf(e)) = self.value_ty(object) else { return None };
+        let T::NamedInstance(class) = *e else { return None };
+        let callee = ident_name(cf)?;
+        if self.locals.contains_key(callee) || self.copy_hook_classes.contains(&class) {
+            return None;
+        }
+        let ctor = callee == class
+            && self.all_class_fields.contains_key(callee)
+            && cargs.iter().all(|c| matches!(c, CallArg::Positional(_)));
+        if !ctor && self.owned_ret_fns.get(callee) != Some(&class) {
+            return None;
+        }
+        let k = &**cf as *const Expr as usize;
+        self.owned_build_for.insert(k);
+        Some(k)
+    }
+
+    /// アリーナに積まずに作った生成の結果 `v`（`owned_built`）を、リストの末尾へ番地のまま移す（`CB_LIST_PUSH_OWNED`・3-10 の ⅴ）。
+    /// `slot` は欄の番地（`x.f.append`・空なら `lh` のリスト）。今までの道で作った（番地が null）ならそのハンドルを生成の結果（2）として
+    /// `CB_LIST_PUSH_AT` / `CB_LIST_PUSH` で入れる。どちらの道でも、呼ぶ前に一時の置き場を空にする（コールバックが参照を受け取る）。
+    fn emit_list_push_owned(&mut self, slot: Option<&str>, lh: &str, v: &str) {
+        let (blk, tmp) = self.owned_built.remove(v).expect("an owned construction");
+        self.forget_owned_slot(&tmp);
+        if self.terminated {
+            return;
+        }
+        let nonnull = self.fresh_reg();
+        self.ec(&format!("{nonnull} = icmp ne ptr {blk}, null"));
+        let (b_own, b_old, b_join) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&nonnull, &b_own, &b_old);
+        self.start_block(&b_own);
+        self.ec(&format!("store ptr null, ptr {tmp}"));
+        let sp = slot.map_or("null".to_string(), str::to_string);
+        self.call_cb(CB_LIST_PUSH_OWNED, &[format!("ptr {sp}"), format!("i64 {lh}"), format!("ptr {blk}")]);
+        self.br(&b_join);
+        self.start_block(&b_old);
+        self.ec(&format!("store ptr null, ptr {tmp}"));
+        match slot {
+            Some(a) => self.call_cb(CB_LIST_PUSH_AT, &[format!("ptr {a}"), format!("i64 {lh}"), format!("i64 {v}"), "i32 2".to_string()]),
+            None => self.call_cb(CB_LIST_PUSH, &[format!("i64 {lh}"), format!("i64 {v}"), "i32 2".to_string()]),
+        };
+        self.br(&b_join);
+        self.start_block(&b_join);
     }
 
     /// 受け手の静的な型が組み込みの値で、番号を持つメソッドの呼び出し（位置引数だけ）なら、番号で呼ぶ（speed_plan.md 2-4）。
@@ -388,6 +457,8 @@ impl<'a> GenCtx<'a> {
                     self.ec(&format!("{bits} = bitcast double {v} to i64"));
                     self.call_cb(CB_LIST_PUSH_NUM, &[format!("i64 {oh}"), format!("i64 {bits}"), "i32 1".to_string()]);
                 }
+                // アリーナに積まずに作ったインスタンスは番地のまま移す（object_memory_plan.md 3-10 の ⅴ）
+                Ty::Handle if self.owned_built.contains_key(v) => self.emit_list_push_owned(None, oh, v),
                 Ty::Bool | Ty::Handle => {
                     let h = self.to_handle(v, *vt);
                     // 2 = 生成の結果（3-1 の ⅳ の ①・入れ子の値まで共有していなければ格納の走査を省く）・1 = 作りたての値
