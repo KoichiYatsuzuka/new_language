@@ -109,6 +109,10 @@ impl<'a> GenCtx<'a> {
                 if let Some(al) = self.addr_local_of(e) {
                     return (self.addr_local_handle(&al), Ty::Handle);
                 }
+                // 番地で受け取る仮引数（3-10 の ⅵ）も同じ（ハンドルが 0 でありうる）
+                if let Some(h) = self.addr_param_handle(name) {
+                    return (h, Ty::Handle);
+                }
                 // 解決済みローカル参照は slot 索引で引く（#11 R2-a′）。
                 // **slot 表に載っているときだけ**この経路に入る。未登録なら以降の
                 // 従来分岐（名前引き → module_fn → グローバル）へそのまま落とす。
@@ -240,6 +244,13 @@ impl<'a> GenCtx<'a> {
                 let known_ty = self.field_ty_resolved(object, attr, *node_id);
                 // 番地で持つローカルの数のフィールド（3-10 の ⅱ）
                 if let Some(r) = self.emit_addr_local_read(object, attr, known_ty) {
+                    return r;
+                }
+                // 番地で持つローカルの子の数のフィールド `p.c.f`（3-10 の ⅵ）
+                if let Some(r) = self.emit_addr_local_child_read(object, attr, known_ty) {
+                    return r;
+                }
+                if let Some(r) = self.emit_addr_param_child_read(object, attr, known_ty) {
                     return r;
                 }
                 if let Some(r) = self.emit_nested_field_read(object, attr, known_ty) {

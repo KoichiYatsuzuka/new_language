@@ -611,3 +611,53 @@ fn kept(let n: int) -> int:
     let k = body("kept_impl");
     assert_eq!((calls(&k, super::CB_LIST_PUSH_OWNED), calls(&k, super::CB_ALLOC_INSTANCE)), (0, 0), "kept as handles:\n{k:?}");
 }
+
+/// 子の数のフィールド（object_memory_plan.md 3-10 の ⅵ）: `p.c.f` の読み書き・複合代入だけに使う `let` / `mut` のローカルは番地で持ち
+/// （`CB_ALLOC_INSTANCE`・名前の置き場）、`p.c.f` だけを読む `let` 仮引数は番地でも受け取る（`_pre` の `%_bpa`）。子を値として使う
+/// ローカル・仮引数は今までどおり。どの道でも `ret` までに置き場が空に戻る。
+#[test]
+fn child_fields_keep_addresses() {
+    const SRC: &str = "\
+class V:
+    mut x: float
+    mut y: float
+
+class Node:
+    mut name: str
+    mut at: V
+    mut w: float
+
+fn fail_if(let n: int) -> float:
+    if n == 7:
+        raise ValueError(\"seven\")
+    return float(n)
+
+fn local(let n: int) -> float:
+    mut b = Node(\"a\", V(1.0, 2.0), 0.5)
+    b.at.x += fail_if(n)
+    b.at.y = b.at.x * 2.0
+    return b.at.y + b.w
+
+fn reads(let b: Node) -> float:
+    return b.at.x + b.at.y
+
+fn as_value(let n: int) -> float:
+    let b = Node(\"a\", V(1.0, 2.0), 0.5)
+    let v = b.at
+    return v.x
+
+fn takes_child(let b: Node) -> V:
+    return b.at
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    let l = body("local_impl");
+    assert_eq!(calls(&l, super::CB_ALLOC_INSTANCE), 2, "the local and its child are built without the arena");
+    let bad = slots_live_at_ret(&l);
+    assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
+    assert!(ir.contains("define internal double @reads_pre(i64 %_h0, ptr %_bpa0)"), "a parameter read through its child");
+    assert_eq!(calls(&body("as_value_impl"), super::CB_ALLOC_INSTANCE), 1, "only the child moved into the slot is built owned");
+    assert!(!ir.contains("@takes_child_pre("), "a parameter whose child is used as a value");
+}

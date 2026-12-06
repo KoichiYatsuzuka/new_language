@@ -38,8 +38,9 @@ impl<'a> GenCtx<'a> {
         self.built_blocks.clear();
         self.owned_built.clear();
         self.owned_build_for.clear();
-        self.addr_local_cands = self.addr_local_candidates(params, body);
+        self.set_addr_local_cands(params, body);
         self.addr_locals.clear();
+        self.addr_param_blocks.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -124,6 +125,8 @@ impl<'a> GenCtx<'a> {
         // callback per field.  gen_expr then converts Expr::Attr accesses on these
         // params into plain loads (zero callbacks in the hot path).
         let mut has_preread = false;
+        // 呼ぶ側が番地で渡しうる仮引数の、入口で得た塊（3-10 の ⅵ で入れ子の読みに使う）
+        let mut passed_blocks: HashMap<usize, String> = HashMap::new();
         for (i, p) in params.iter().enumerate() {
             // self param in methods has type_ann = None; use current_class instead.
             let class_name = match &p.type_ann {
@@ -168,6 +171,9 @@ impl<'a> GenCtx<'a> {
             // 本体が同じ仮引数の番地をまた取らないように、変数ごとの置き場に入れておく（object_memory_plan.md 3-1 の ⅰ）
             if let Some(b) = &block {
                 self.seed_block_cache(&format!("%_al_{}", p.name), &class_name, b);
+                if passed {
+                    passed_blocks.insert(i, b.clone());
+                }
             }
             for (field_name, field_ty) in wanted {
                 // 呼ぶ側が番地で渡した仮引数は、ハンドルが 0 でありうる（外れた道は番地をハンドルにする・`BlockSrc::Owned`）
@@ -184,6 +190,23 @@ impl<'a> GenCtx<'a> {
                 self.alloca_buf.push_str(&format!("  {al} = alloca {tstr}, align 8\n"));
                 self.ec(&format!("store {tstr} {r}, ptr {al}"));
                 self.preread_fields.insert(format!("{}.{field_name}", p.name), (al, *field_ty));
+            }
+        }
+
+        // 番地で受け取る仮引数で本体が `p.c.f` を読むもの（3-10 の ⅵ）: 入口で塊を取り（先読みで取ってあればそれ）、入れ子の読みと
+        // ほかの形の読み（安全網）に使う
+        for (i, p) in params.iter().enumerate() {
+            let Some(class) = addr_ps.get(i).cloned().flatten() else { continue };
+            if !Self::param_has_child_uses(&p.name, body) {
+                continue;
+            }
+            let handle = format!("%_h{i}");
+            let block = match passed_blocks.get(&i) {
+                Some(b) => Some(b.clone()),
+                None => self.emit_passed_param_block(&class, &handle, &format!("%_bpa{i}")),
+            };
+            if let Some(b) = block {
+                self.addr_param_blocks.insert(p.name.clone(), (b, handle));
             }
         }
 
@@ -457,8 +480,9 @@ impl<'a> GenCtx<'a> {
         self.built_blocks.clear();
         self.owned_built.clear();
         self.owned_build_for.clear();
-        self.addr_local_cands = self.addr_local_candidates(params, body);
+        self.set_addr_local_cands(params, body);
         self.addr_locals.clear();
+        self.addr_param_blocks.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -606,8 +630,9 @@ impl<'a> GenCtx<'a> {
         self.built_blocks.clear();
         self.owned_built.clear();
         self.owned_build_for.clear();
-        self.addr_local_cands = self.addr_local_candidates(params, body);
+        self.set_addr_local_cands(params, body);
         self.addr_locals.clear();
+        self.addr_param_blocks.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -693,8 +718,9 @@ impl<'a> GenCtx<'a> {
         self.built_blocks.clear();
         self.owned_built.clear();
         self.owned_build_for.clear();
-        self.addr_local_cands = self.addr_local_candidates(params, body);
+        self.set_addr_local_cands(params, body);
         self.addr_locals.clear();
+        self.addr_param_blocks.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();

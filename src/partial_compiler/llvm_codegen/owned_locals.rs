@@ -51,14 +51,14 @@ pub(super) struct AddrLocal {
 ///
 /// - `decls`: 名前ごとの宣言の数（入れ子の関数の中も・仮引数・`for` の変数・`except` の別名を含む）
 /// - `ctors`: 初期化式がクラスの生成の `let` / `mut` → (クラス, 呼び出しの `func` の式の番地, `let` か)
-/// - `uses`: `名前.属性` の形の出現（読み・代入先・複合代入の先）
+/// - `uses`: `名前.属性` / `名前.属性.属性` の形の出現（読み・代入先・複合代入の先）→ (名前, 属性, 入れ子の属性)
 /// - `args`: 名前の呼び出し `f(.., x, ..)` の位置引数に素で現れた名前 → (呼ぶ名前, 位置)。番地で受け取る仮引数への引数なら外さない
 /// - `bad`: ほかの形で現れた名前（素の読み・代入・`freeze`・入れ子の本体の中の出現）
 #[derive(Default)]
 struct Scan {
     decls: HashMap<String, usize>,
     ctors: HashMap<String, (String, usize, bool)>,
-    uses: Vec<(String, String)>,
+    uses: Vec<(String, String, Option<String>)>,
     args: Vec<(String, String, usize)>,
     bad: HashSet<String>,
 }
@@ -80,6 +80,20 @@ pub(super) fn ctor_call(expr: &Expr) -> Option<(String, usize)> {
     Some((class.to_string(), &**func as *const Expr as usize))
 }
 
+/// `e` が `x.属性` なら `x`。
+fn attr_parent(e: &Expr) -> Option<&Expr> {
+    match e {
+        Expr::Attr { object, .. } => Some(object),
+        _ => None,
+    }
+}
+
+/// `e` が `名前.属性` なら (名前, 属性)。
+fn child_of_name(e: &Expr) -> Option<(&str, &str)> {
+    let Expr::Attr { object, attr, .. } = e else { return None };
+    Some((ident_name(object)?, attr.as_str()))
+}
+
 /// 文の並びを走査する。`nested` は入れ子の関数（別のフレーム）の中か（そこでの出現は全部 `bad`）。
 fn scan_stmts(body: &[Stmt], nested: bool, s: &mut Scan) {
     for st in body {
@@ -99,7 +113,17 @@ fn scan_stmt(stmt: &Stmt, nested: bool, s: &mut Scan) {
         | Stmt::AttrCompoundAssign { target: Expr::Attr { object, attr, .. }, value, .. }
             if !nested && ident_name(object).is_some() =>
         {
-            s.uses.push((ident_name(object).unwrap_or_default().to_string(), attr.clone()));
+            s.uses.push((ident_name(object).unwrap_or_default().to_string(), attr.clone(), None));
+            scan_expr(value, nested, s);
+            return;
+        }
+        // `p.c.f = v` / `p.c.f op= v`（3-10 の ⅵ）
+        Stmt::AttrAssign { target: Expr::Attr { object, attr, .. }, value, .. }
+        | Stmt::AttrCompoundAssign { target: Expr::Attr { object, attr, .. }, value, .. }
+            if !nested && child_of_name(object).is_some() =>
+        {
+            let (n, c) = child_of_name(object).unwrap_or_default();
+            s.uses.push((n.to_string(), c.to_string(), Some(attr.clone())));
             scan_expr(value, nested, s);
             return;
         }
@@ -129,7 +153,13 @@ fn scan_stmt(stmt: &Stmt, nested: bool, s: &mut Scan) {
 fn scan_expr(expr: &Expr, nested: bool, s: &mut Scan) {
     match expr {
         Expr::Attr { object, attr, .. } if !nested && ident_name(object).is_some() => {
-            s.uses.push((ident_name(object).unwrap_or_default().to_string(), attr.clone()));
+            s.uses.push((ident_name(object).unwrap_or_default().to_string(), attr.clone(), None));
+            return;
+        }
+        // `p.c.f`（3-10 の ⅵ）
+        Expr::Attr { object, attr, .. } if !nested && child_of_name(object).is_some() => {
+            let (n, c) = child_of_name(object).unwrap_or_default();
+            s.uses.push((n.to_string(), c.to_string(), Some(attr.clone())));
             return;
         }
         e if ident_name(e).is_some() => {
@@ -160,17 +190,28 @@ fn scan_expr(expr: &Expr, nested: bool, s: &mut Scan) {
 }
 
 impl<'a> GenCtx<'a> {
+    /// 関数を出し始める所: 番地で持つローカルの候補（[`Self::addr_local_candidates`]）と、その子の欄（`p.c.f` の `c`）を入れ、子の番地の
+    /// 置き場の表を空にする（3-10 の ⅵ）。
+    pub(super) fn set_addr_local_cands(&mut self, params: &[Param], body: &[Stmt]) {
+        let (cands, children) = self.addr_local_candidates(params, body);
+        self.addr_local_cands = cands;
+        self.addr_local_children = children;
+        self.child_block_slots.clear();
+    }
+
     /// 関数（仮引数 `params`・本体 `body`）の中で番地で持てるローカル → 初期化式の呼び出しの `func` の式の番地（このファイルの先頭の
-    /// 条件）。関数を出し始める所が呼び、[`Self::addr_local_cands`] に入れる。
+    /// 条件）と、候補ごとの子の欄（`p.c.f` の `c`・重なりなし・3-10 の ⅵ）。関数を出し始める所（[`Self::set_addr_local_cands`]）が呼ぶ。
     ///
-    /// 例: `fn f(n: int) -> float: let p = P(1.0, 2.0); return p.x * p.y` なら `{"p": (<P の式の番地>, true)}`（2 つ目は `let` か）
-    pub(super) fn addr_local_candidates(&self, params: &[Param], body: &[Stmt]) -> HashMap<String, (usize, bool)> {
+    /// 例: `fn f(n: int) -> float: let p = P(1.0, 2.0); return p.x * p.y` なら `({"p": (<P の式の番地>, true)}, {})`（`true` は `let` か）
+    #[allow(clippy::type_complexity)]
+    pub(super) fn addr_local_candidates(&self, params: &[Param], body: &[Stmt]) -> (HashMap<String, (usize, bool)>, HashMap<String, Vec<String>>) {
         let mut s = Scan::default();
         for p in params {
             s.declare(&p.name);
         }
         scan_stmts(body, false, &mut s);
         let mut out = HashMap::new();
+        let mut children = HashMap::new();
         for (name, (ctor, key, is_let)) in &s.ctors {
             // 戻り値を持っている番地で返す関数の呼び出しなら、その戻り値のクラス（同名のローカルがあれば外れる）
             let class = match self.owned_ret_fns.get(ctor) {
@@ -183,11 +224,10 @@ impl<'a> GenCtx<'a> {
             if *is_let && self.freeze_hook_classes.contains(class) {
                 continue;
             }
-            let fields_ok = s.uses.iter().filter(|(n, _)| n == name).all(|(_, attr)| {
-                self.class_fields
-                    .get(class)
-                    .and_then(|m| m.get(attr))
-                    .is_some_and(|&t| matches!(t, Ty::Int | Ty::Float) && self.direct_read_plan(class, attr, t).is_some())
+            let fields_ok = s.uses.iter().filter(|(n, _, _)| n == name).all(|(_, attr, sub)| match sub {
+                None => self.num_field_readable(class, attr),
+                // `p.c.f`: `c` は子のインスタンスの欄、`f` はその子のクラスの番地から読める数のフィールド（3-10 の ⅵ）
+                Some(f) => self.child_field_class(class, attr).is_some_and(|cc| self.num_field_readable(&cc, f)),
             });
             // 引数に渡すのは、`let` の変数を、同じクラスを番地で受け取る仮引数へ渡すときだけ（呼ぶ先がローカルの名前なら外す）
             let args_ok = s.args.iter().filter(|(n, _, _)| n == name).all(|(_, callee, i)| {
@@ -197,9 +237,31 @@ impl<'a> GenCtx<'a> {
             });
             if fields_ok && args_ok {
                 out.insert(name.clone(), (*key, *is_let));
+                let mut cs: Vec<String> = Vec::new();
+                for (_, c, _) in s.uses.iter().filter(|(n, _, sub)| n == name && sub.is_some()) {
+                    if !cs.contains(c) {
+                        cs.push(c.clone());
+                    }
+                }
+                if !cs.is_empty() {
+                    children.insert(name.clone(), cs);
+                }
             }
         }
-        out
+        (out, children)
+    }
+
+    /// (名前, 子の欄) の子の番地の置き場（無ければ作る・入口で空）。
+    fn child_block_slot(&mut self, name: &str, c: &str) -> String {
+        if let Some(slot) = self.child_block_slots.get(&(name.to_string(), c.to_string())) {
+            return slot.clone();
+        }
+        let slot = format!("%_cb{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{slot} = alloca ptr, align 8"));
+        self.ea(&format!("store ptr null, ptr {slot}"));
+        self.child_block_slots.insert((name.to_string(), c.to_string()), slot.clone());
+        slot
     }
 
     /// `let` / `mut` の `name = expr` を番地で持つ形で出す（当てはまらなければ値を評価して返し、呼ぶ側が今までどおり束縛する）。
@@ -221,8 +283,63 @@ impl<'a> GenCtx<'a> {
         // 変数には、速い道なら 0、今までの道ならそのハンドル（番地は null）
         let var = self.alloca_var(name, Ty::Handle);
         self.store_val(Ty::Handle, &v, &var);
+        // 子の番地の置き場を空にする（ループの中の宣言は周ごとに別のインスタンス・3-10 の ⅵ）
+        for c in self.addr_local_children.get(name).cloned().unwrap_or_default() {
+            let slot = self.child_block_slot(name, &c);
+            self.ec(&format!("store ptr null, ptr {slot}"));
+        }
         self.addr_locals.insert(name.to_string(), AddrLocal { al, var, class, is_let });
         None
+    }
+
+    /// `class.attr` が番地から読める数のフィールドか。
+    fn num_field_readable(&self, class: &str, attr: &str) -> bool {
+        self.class_fields
+            .get(class)
+            .and_then(|m| m.get(attr))
+            .is_some_and(|&t| matches!(t, Ty::Int | Ty::Float) && self.direct_read_plan(class, attr, t).is_some())
+    }
+
+    /// 欄を持つクラス `class` の子のインスタンスの欄 `attr` の宣言のクラス（親の塊の欄から子の番地を読めるとき・3-10 の ⅵ）。
+    ///
+    /// 例: `class Body: mut pos: Vec3 ..` の `child_field_class("Body", "pos")` は `Some("Vec3")`
+    pub(super) fn child_field_class(&self, class: &str, attr: &str) -> Option<String> {
+        let sc = self.slot_classes.get(class).filter(|sc| sc.all_public)?;
+        let idx = sc.fields.iter().position(|(n, _)| n == attr)?;
+        let cc = sc.inst_types.get(idx)?.clone()?;
+        (self.block_readable_class(&cc) && self.inst_slot_of(class, attr, &cc).is_some()).then_some(cc)
+    }
+
+    /// `e` が `p.c`（`p` は番地で持つローカル・`c` は子のインスタンスの欄）なら (表の値, `c`, 子のクラス)（3-10 の ⅵ）。
+    pub(super) fn addr_local_child(&self, e: &Expr) -> Option<(AddrLocal, String, String)> {
+        let Expr::Attr { object, attr, .. } = e else { return None };
+        let al = self.addr_local_of(object)?;
+        let cc = self.child_field_class(&al.class, attr)?;
+        Some((al, attr.clone(), cc))
+    }
+
+    /// `p.c.attr`（`object` は `p.c`・[`Self::addr_local_child`]・`known_ty` は数）を、`p` の塊の欄から子の番地を読んで読む（3-10 の ⅵ）。
+    /// 番地から読めない形なら何も出さずに `None`（呼ぶ側が今までの道を使う。`p` の評価はハンドルにする）。
+    pub(super) fn emit_addr_local_child_read(&mut self, object: &Expr, attr: &str, known_ty: Option<Ty>) -> Option<(String, Ty)> {
+        let ty = known_ty.filter(|t| matches!(t, Ty::Int | Ty::Float))?;
+        let (al, c, cc) = self.addr_local_child(object)?;
+        self.direct_read_plan(&cc, attr, ty)?;
+        let name = ident_name(attr_parent(object)?)?.to_string();
+        let slot = self.child_block_slot(&name, &c);
+        let (p, h) = self.load_addr_local(&al);
+        self.emit_direct_read(&cc, BlockSrc::OwnedField { p: &p, h: &h, attr: &c, pclass: &al.class, cache: Some(&slot) }, attr, ty)
+    }
+
+    /// `p.c.attr = v`（[`Self::emit_addr_local_child_read`] と同じ形・`v` は評価済み）を番地へ書く。書けない形なら何も出さずに `false`。
+    pub(super) fn emit_addr_local_child_write(&mut self, object: &Expr, attr: &str, v: &str, vt: Ty) -> bool {
+        let Some((al, c, cc)) = self.addr_local_child(object) else { return false };
+        if !matches!(vt, Ty::Int | Ty::Float) || self.direct_write_plan(&cc, attr, vt).is_none() {
+            return false;
+        }
+        let Some(name) = attr_parent(object).and_then(ident_name).map(str::to_string) else { return false };
+        let slot = self.child_block_slot(&name, &c);
+        let (p, h) = self.load_addr_local(&al);
+        self.emit_direct_write(&cc, BlockSrc::OwnedField { p: &p, h: &h, attr: &c, pclass: &al.class, cache: Some(&slot) }, attr, v, vt)
     }
 
     /// `e` が番地で持つローカルの名前なら、その表の値。
@@ -297,7 +414,54 @@ impl<'a> GenCtx<'a> {
                 .and_then(|m| m.get(f))
                 .is_some_and(|&t| matches!(t, Ty::Int | Ty::Float) && self.direct_read_plan(class, f, t).is_some())
         });
-        ok.then(|| class.to_string())
+        // 子の数のフィールド `p.c.f` も読む本体（3-10 の ⅵ）: 出現を道ごとに見る（`param_field_uses` は `p.c` の `c` しか返さない）
+        (ok || self.param_paths_readable(class, &p.name, body)).then(|| class.to_string())
+    }
+
+    /// 仮引数 `name`（クラス `class`）の本体の出現 `name.f` / `name.c.f` が、どれも番地から読める数のフィールドか（3-10 の ⅵ）。
+    fn param_paths_readable(&self, class: &str, name: &str, body: &[Stmt]) -> bool {
+        let mut s = Scan::default();
+        scan_stmts(body, false, &mut s);
+        !s.bad.contains(name)
+            && !s.args.iter().any(|(n, _, _)| n == name)
+            && s.uses.iter().filter(|(n, _, _)| n == name).all(|(_, attr, sub)| match sub {
+                None => self.num_field_readable(class, attr),
+                Some(f) => self.child_field_class(class, attr).is_some_and(|cc| self.num_field_readable(&cc, f)),
+            })
+    }
+
+    /// 本体が `name.c.f` の形で仮引数 `name` を使うか（入口で塊を取って [`Self::addr_param_blocks`] に覚えるか・3-10 の ⅵ）。
+    pub(super) fn param_has_child_uses(name: &str, body: &[Stmt]) -> bool {
+        let mut s = Scan::default();
+        scan_stmts(body, false, &mut s);
+        s.uses.iter().any(|(n, _, sub)| n == name && sub.is_some())
+    }
+
+    /// `e` が `p.c`（`p` は塊を覚えた番地で受け取る仮引数・`c` は子のインスタンスの欄）なら (塊, ハンドル, `p` のクラス, `c`, 子のクラス)。
+    fn addr_param_child(&self, e: &Expr) -> Option<(String, String, String, String, String)> {
+        let Expr::Attr { object, attr, .. } = e else { return None };
+        let name = ident_name(object)?;
+        let (blk, h) = self.addr_param_blocks.get(name)?.clone();
+        let class = self.param_classes.get(name)?.clone();
+        let cc = self.child_field_class(&class, attr)?;
+        Some((blk, h, class, attr.clone(), cc))
+    }
+
+    /// `p.c.attr`（`p` は番地で受け取る仮引数・[`Self::addr_param_child`]）を、入口で得た `p` の塊の欄から子の番地を読んで読む（3-10 の ⅵ）。
+    pub(super) fn emit_addr_param_child_read(&mut self, object: &Expr, attr: &str, known_ty: Option<Ty>) -> Option<(String, Ty)> {
+        let ty = known_ty.filter(|t| matches!(t, Ty::Int | Ty::Float))?;
+        let (p, h, class, c, cc) = self.addr_param_child(object)?;
+        self.direct_read_plan(&cc, attr, ty)?;
+        // 仮引数は束縛し直さず、`let` なので子も差し替わらない: 入口で空の置き場に一度だけ読む
+        let name = ident_name(attr_parent(object)?)?.to_string();
+        let slot = self.child_block_slot(&name, &c);
+        self.emit_direct_read(&cc, BlockSrc::OwnedField { p: &p, h: &h, attr: &c, pclass: &class, cache: Some(&slot) }, attr, ty)
+    }
+
+    /// 番地で受け取る仮引数 `name` を `p.c.f` のほかの形で読む所（安全網）: 入口で得た塊からハンドルを作る（塊が空ならそのハンドル）。
+    pub(super) fn addr_param_handle(&mut self, name: &str) -> Option<String> {
+        let (blk, h) = self.addr_param_blocks.get(name)?.clone();
+        Some(self.owned_inst_handle(&blk, &h))
     }
 
     /// 番地で受け取る仮引数 `%_h{i}`（クラス `class`）の入口の塊: 呼ぶ側が渡した番地 `pin` が空でなければそれ、空なら

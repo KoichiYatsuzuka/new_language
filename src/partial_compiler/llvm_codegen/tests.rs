@@ -3009,10 +3009,11 @@ fn f(let k: int) -> int:
     let start = ir.find("@f_impl(").unwrap_or_else(|| panic!("f is compiled:\n{ir}"));
     let body = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
     let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
-    // `a` / `b` は値として使う（`len([a, b])`）ので、番地で持つローカル（3-10 の ⅱ）にならずハンドルで持つ。
-    // `V(..)` 3 つ・`H(..)` 3 つ・`O(..)` 1 つは、どれも番地へ書いて作る。欄へ移す子（`a` と `c` の `V(..)`・`c` の `H(..)`）は
-    // アリーナに積まずに作る（3-10 の ⅰ・`CB_ALLOC_INSTANCE`）
-    assert_eq!((calls(super::CB_NEW_INSTANCE), calls(super::CB_ALLOC_INSTANCE)), (4, 3), "{body}");
+    // `a` / `b` は値として使う（`len([a, b])`）ので、番地で持つローカル（3-10 の ⅱ）にならずハンドルで持つ。`c` は子の数のフィールド
+    // `c.h.n` だけに使うので番地で持つ（3-10 の ⅵ）。
+    // `V(..)` 3 つ・`H(..)` 3 つ・`O(..)` 1 つは、どれも番地へ書いて作る。欄へ移す子（`a` と `c` の `V(..)`・`c` の `H(..)`）と `c` の
+    // `O(..)` はアリーナに積まずに作る（3-10 の ⅰ・`CB_ALLOC_INSTANCE`）
+    assert_eq!((calls(super::CB_NEW_INSTANCE), calls(super::CB_ALLOC_INSTANCE)), (3, 4), "{body}");
     // 残りの引数（文字列・変数の `V`）があるのは `H(..)` の 3 つ。`O(..)` へ移す `H(..)` は番地の版。`O(..)` は子を移して数を書くだけ
     assert_eq!((calls(super::CB_INIT_SLOTS), calls(super::CB_INIT_SLOTS_AT)), (2, 1), "{body}");
     // 外れたときの道: 作ったばかりの子を引数に持つもの（`H(.., V(..), ..)` 2 つ・`O(H(..), ..)`）は印つき

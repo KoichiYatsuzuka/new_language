@@ -1,0 +1,48 @@
+class V:
+    mut x: float
+    mut y: float
+    fn __init__(mut self, x: float, y: float) -> None:
+        ...
+
+
+class Node:
+    mut name: str
+    mut at: V
+    mut vel: V
+    mut w: float
+    fn __init__(mut self, name: str, at: V, vel: V, w: float) -> None:
+        ...
+
+
+fn fail_if(n: int) -> float:
+    ...
+
+fn local_child(n: int) -> float:
+    ...
+
+fn let_child(n: int) -> float:
+    ...
+
+fn child_err(n: int) -> float:
+    ...
+
+fn energy(b: Node, k: float) -> float:
+    ...
+
+fn pass_param(n: int) -> float:
+    ...
+
+class Lazy:
+    mut at: V
+    mut w: float
+    fn __init__(mut self, w: float) -> None:
+        ...
+    fn __init__(mut self, at: V, w: float) -> None:
+        ...
+
+
+fn read_lazy(n: int) -> float:
+    ...
+
+fn write_lazy(n: int) -> float:
+    ...

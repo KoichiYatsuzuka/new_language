@@ -1,0 +1,65 @@
+# owned_child_module.ar — 番地で持つローカル・番地で受け取る仮引数の子の数のフィールド `p.c.f` を、親の塊の欄から子の番地を読んで
+# 読み書きする（object_memory_plan.md 3-10 の ⅵ）。gate/ffi/owned_child.ar が読む
+
+class V:
+    mut x: float
+    mut y: float
+
+class Node:
+    mut name: str
+    mut at: V
+    mut vel: V
+    mut w: float
+
+fn fail_if(let n: int) -> float:
+    if n == 7:
+        raise ValueError("seven")
+    return float(n)
+
+# `mut` のローカルの子を読む・書く・複合代入する
+fn local_child(let n: int) -> float:
+    mut s = 0.0
+    mut i = 0
+    while i < n:
+        mut b = Node("n" + str(i), V(float(i), 1.0), V(0.5, 0.25), 2.0)
+        b.at.x += b.vel.x
+        b.vel.y = b.at.y * 3.0
+        s += b.at.x + b.vel.y + b.w
+        i += 1
+    return s
+
+# `let` のローカルの子を読む
+fn let_child(let n: int) -> float:
+    let b = Node("k", V(float(n), 2.0), V(1.0, 1.0), 0.5)
+    return b.at.x * b.at.y + b.vel.x
+
+# 子へ書く値の評価が誤りになる（ローカルは後始末で放す）
+fn child_err(let n: int) -> float:
+    mut b = Node("e", V(1.0, 2.0), V(3.0, 4.0), 1.0)
+    b.at.x = fail_if(n)
+    return b.at.x + b.vel.y
+
+# 番地で受け取る `let` 仮引数の子を読む
+fn energy(let b: Node, let k: float) -> float:
+    return k * (b.vel.x * b.vel.x + b.vel.y * b.vel.y) + b.w
+
+# 生成と `let` のローカルを番地で渡す
+fn pass_param(let n: int) -> float:
+    let b = Node("p", V(0.0, 0.0), V(float(n), 2.0), 1.0)
+    return energy(b, 0.5) + energy(Node("q", V(0.0, 0.0), V(1.0, 1.0), 0.0), 1.0)
+
+# 自前の `__init__` が子を入れない: 子の欄が未初期化で、外れた道（今までの読み書き）が `AttributeError` にする
+class Lazy:
+    mut at: V
+    mut w: float
+    fn __init__(mut self, let w: float) -> None:
+        self.w = w
+
+fn read_lazy(let n: int) -> float:
+    mut b = Lazy(float(n))
+    return b.at.x + b.w
+
+fn write_lazy(let n: int) -> float:
+    mut b = Lazy(float(n))
+    b.at.x = 1.0
+    return b.w

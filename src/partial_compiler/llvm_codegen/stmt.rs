@@ -141,6 +141,18 @@ impl<'a> GenCtx<'a> {
                         return;
                     }
                 }
+                // 番地で持つローカルの子の数のフィールド `p.c.f = v`（3-10 の ⅵ）: 値 → 番地へ書く。書けなければ `p.c` を読んでから
+                if let (None, Some((al, c, cc))) = (trait_name, self.addr_local_child(object)) {
+                    if self.direct_write_field(&cc, attr) {
+                        let (val, vt) = self.gen_expr(value);
+                        if !self.emit_addr_local_child_write(object, attr, &val, vt) {
+                            let h = self.addr_local_handle(&al);
+                            let (oh, _) = self.emit_attr_read(&h, &c, None);
+                            self.emit_attr_assign_typed(&oh, attr, &val, vt);
+                        }
+                        return;
+                    }
+                }
                 // 番地で呼ぶ変種の本体の `self.f = v`（7-14）: 検査なしで書く（呼ぶ側が不変でないことを確かめてある）
                 if trait_name.is_none() && self.blk_self.is_some() && ident_name(object) == Some("self") {
                     let (val, vt) = self.gen_expr(value);
@@ -196,6 +208,25 @@ impl<'a> GenCtx<'a> {
                             return;
                         }
                         unreachable!("`readable` checked that the field is read from the block");
+                    }
+                }
+                // 番地で持つローカルの子の数のフィールド `p.c.f op= v`（3-10 の ⅵ）: 右辺 → 読み → 演算 → 書き（下と同じ順）
+                if let (None, Some((al, c, cc)), Expr::Attr { node_id, .. }) = (trait_name, self.addr_local_child(object), target) {
+                    let known = self.field_ty_resolved(object, attr, *node_id);
+                    let readable =
+                        known.is_some_and(|t| matches!(t, Ty::Int | Ty::Float) && self.direct_read_plan(&cc, attr, t).is_some());
+                    if readable && self.direct_write_field(&cc, attr) {
+                        let (rv, rt) = self.gen_expr(value);
+                        let (old, old_t) = self
+                            .emit_addr_local_child_read(object, attr, known)
+                            .expect("`readable` checked that the field is read from the block");
+                        let (res, rest) = self.specialize_binop(op, &old, old_t, &rv, rt);
+                        if !self.emit_addr_local_child_write(object, attr, &res, rest) {
+                            let h = self.addr_local_handle(&al);
+                            let (oh, _) = self.emit_attr_read(&h, &c, None);
+                            self.emit_attr_assign_typed(&oh, attr, &res, rest);
+                        }
+                        return;
                     }
                 }
                 // 番地で呼ぶ変種の本体の `self.f op= v`（7-14）: 右辺 → 読み → 演算 → 書き（下と同じ順）

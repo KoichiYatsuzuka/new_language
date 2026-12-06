@@ -880,6 +880,19 @@ handle, block)` (takes the reference: `owned_addr::take_value`, then the same st
 callback consumes the reference even when an error is pending). The receiver is still evaluated after the argument, so an error there
 (`xss[n].append(P(..))` → `IndexError`) releases the block through the slot. `list[Any]` receivers and `__copy__` classes keep the old path.
 
+**Child number fields by address (3-10 ⅵ, `owned_locals.rs` + `BlockSrc::OwnedField`).** Address-held locals (ⅱ) and address `let`
+parameters (ⅲ) may also be used as `p.c.f` (`c` an instance slot of a slot class — `child_field_class` — and `f` a block-readable number
+field of the child's class; the scan records `(name, attr, Some(sub))`). Reads / writes / compound assignments use
+`BlockSrc::OwnedField { p, h, attr, pclass, cache }`: the child's block is read from the parent's slot (`emit_child_block_at`: init bit +
+the child's word 1 against the class cell); on a miss the parent becomes a handle (`owned_inst_handle`) for `CB_ATTR_BLOCK` /
+`CB_GET_ATTR_IC`, inside a fallback region (otherwise the callee counts as "pushes" and its callers wrap every call in
+`CB_ARENA_SAVE` / `CB_ARENA_COMPACT` — measured 0.85x before the fix). The child's block is cached per (name, slot) in `%_cbN`
+(`child_block_slot`): a child cannot change during the function (`p.c = ..` disqualifies the local, a `let` parameter is immutable);
+locals null their cache at the declaration (`addr_local_children`, a loop re-creates the instance). A parameter is added only when the
+old rule rejected it and the path rule accepts it (`param_paths_readable`), so existing IR is unchanged; its block is fetched at entry into
+`addr_param_blocks`, which also backs a safety net for any other read of the name. Measured (7730U): 1.54x for a per-iteration local,
+1.78x for passing a `let` local to a function reading its children.
+
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
 - a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is

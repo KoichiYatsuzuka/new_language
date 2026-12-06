@@ -84,6 +84,9 @@ impl<'a> GenCtx<'a> {
             owned_build_for:       HashSet::new(),
             addr_local_cands:      HashMap::new(),
             addr_locals:           HashMap::new(),
+            addr_param_blocks:     HashMap::new(),
+            addr_local_children:   HashMap::new(),
+            child_block_slots:     HashMap::new(),
             freeze_hook_classes:   HashSet::new(),
             addr_params:           HashMap::new(),
             owned_ret_fns:         HashMap::new(),
@@ -1560,6 +1563,47 @@ impl<'a> GenCtx<'a> {
                 };
                 Some((p, Some(ic)))
             }
+            BlockSrc::OwnedField { p, h, attr, pclass, cache } => {
+                // 親の塊の欄から読める子だけ（コードを出す前に確かめる）
+                let loc = self.inst_slot_of(pclass, attr, class)?;
+                let table = self.direct_class_desc(class)?;
+                let class_cell = self.ic_cell();
+                let ic = self.ic_cell();
+                let name = self.str_const(attr.as_bytes());
+                let (cc, icc) = (class_cell.clone(), ic.clone());
+                let fetch = move |s: &mut Self| {
+                    s.emit_child_block_at(p, loc, &class_cell, |s| {
+                        // 外れた道: 親をハンドルにして今までの `CB_ATTR_BLOCK`（そちらがセルを埋める）。親のハンドルは子の番地を取るだけに
+                        // 使うので道の中で巻き戻す（子は親の欄が、親は置き場が生かす。積む箇所に数えない・7-17）
+                        let region = s.begin_fallback_region();
+                        let ph = s.owned_inst_handle(p, h);
+                        let r = s.call_cb(CB_ATTR_BLOCK, &[format!("i64 {ph}"), name, format!("i32 {}", attr.len()), icc, table, cc]);
+                        s.end_fallback_region(region);
+                        r
+                    })
+                };
+                let r = match cache {
+                    None => fetch(self),
+                    // 覚えた子の番地を使う（空なら読んで入れる）
+                    Some(slot) => {
+                        let c0 = self.fresh_reg();
+                        self.ec(&format!("{c0} = load ptr, ptr {slot}"));
+                        let empty = self.fresh_reg();
+                        self.ec(&format!("{empty} = icmp eq ptr {c0}, null"));
+                        let (bfetch, bhave) = (self.fresh_blk(), self.fresh_blk());
+                        self.br_cond(&empty, &bfetch, &bhave);
+                        self.start_block(&bfetch);
+                        let c1 = fetch(self);
+                        self.ec(&format!("store ptr {c1}, ptr {slot}"));
+                        self.br(&bhave);
+                        self.start_block(&bhave);
+                        let c = self.fresh_reg();
+                        self.ec(&format!("{c} = load ptr, ptr {slot}"));
+                        c
+                    }
+                };
+                Some((r, Some(ic)))
+            }
         }
     }
 
@@ -1569,9 +1613,21 @@ impl<'a> GenCtx<'a> {
     /// 子のクラスのセル `class_cell`（`CB_ATTR_BLOCK` が子のクラスを表と照合して埋める・0 は「まだ」）と同じときだけ。ほかは今までの
     /// `CB_ATTR_BLOCK`（`args`）で、そちらがセルを埋める。結果は `CB_ATTR_BLOCK` と同じ（子は親の欄が生かし、アリーナに積まない）。
     fn emit_child_block(&mut self, pclass: &str, parent_h: &str, loc: (usize, usize), class_cell: &str, args: &[String]) -> Option<String> {
+        let pp = self.emit_block_ptr(pclass, parent_h)?;
+        Some(self.emit_child_block_at(&pp, loc, class_cell, |s| s.call_cb(CB_ATTR_BLOCK, args)))
+    }
+
+    /// [`Self::emit_child_block`] の、親の塊の番地 `pp`（空のことがある）が分かっている版（3-10 の ⅵ: 親が番地で持つローカル）。
+    /// 外れた道のコードは `slow` が出す（子の番地か空を返す）。
+    fn emit_child_block_at(
+        &mut self,
+        pp: &str,
+        loc: (usize, usize),
+        class_cell: &str,
+        slow: impl FnOnce(&mut Self) -> String,
+    ) -> String {
         use crate::interpreter::value::block;
         let (idx, offset) = loc;
-        let pp = self.emit_block_ptr(pclass, parent_h)?;
         let (bchk, bload, bok, bslow, bdone) =
             (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
         let isnull = self.fresh_reg();
@@ -1605,14 +1661,14 @@ impl<'a> GenCtx<'a> {
         self.br(&bdone);
 
         self.start_block(&bslow);
-        let slow = self.call_cb(CB_ATTR_BLOCK, args);
+        let slow = slow(self);
         let bslow_end = self.cur_blk.clone();
         self.br(&bdone);
 
         self.start_block(&bdone);
         let r = self.fresh_reg();
         self.ec(&format!("{r} = phi ptr [ {child}, %{bok} ], [ {slow}, %{bslow_end} ]"));
-        Some(r)
+        r
     }
 
     /// 受け手の番地を並べて取る（[`Self::emit_block_src`] の複数版・copy_alloc_speed_plan.md 7-18）。`items` は
@@ -1872,6 +1928,12 @@ impl<'a> GenCtx<'a> {
         match src {
             BlockSrc::Handle(h) | BlockSrc::Block { h, .. } => h.to_string(),
             BlockSrc::Owned { p, h } => self.owned_inst_handle(p, h),
+            BlockSrc::OwnedField { p, h, attr, .. } => {
+                let ph = self.owned_inst_handle(p, h);
+                let cell = ic.unwrap_or_else(|| self.ic_cell());
+                let name = self.str_const(attr.as_bytes());
+                self.call_cb(CB_GET_ATTR_IC, &[format!("i64 {ph}"), name, format!("i32 {}", attr.len()), cell])
+            }
             BlockSrc::Field { parent_h, attr, .. } => {
                 let cell = ic.unwrap_or_else(|| self.ic_cell());
                 let name = self.str_const(attr.as_bytes());
@@ -2177,7 +2239,7 @@ impl<'a> GenCtx<'a> {
 
         self.start_block(&bslow);
         // 入れ子の受け手の外れは `a.b` を積むが、結果は生の数なので道の中で巻き戻す（積む箇所に数えない・7-17）
-        let region = matches!(src, BlockSrc::Field { .. } | BlockSrc::Owned { .. }).then(|| self.begin_fallback_region()).flatten();
+        let region = matches!(src, BlockSrc::Field { .. } | BlockSrc::Owned { .. } | BlockSrc::OwnedField { .. }).then(|| self.begin_fallback_region()).flatten();
         let h = self.block_src_handle(src, ic);
         let (slow, _) = self.emit_attr_read(&h, attr, Some(ty));
         self.end_fallback_region(region);
@@ -2245,7 +2307,7 @@ impl<'a> GenCtx<'a> {
 
         self.start_block(&bslow);
         // 入れ子の受け手の外れは `a.b` を積むが、結果は無いので道の中で巻き戻す（7-17）
-        let region = matches!(src, BlockSrc::Field { .. } | BlockSrc::Owned { .. }).then(|| self.begin_fallback_region()).flatten();
+        let region = matches!(src, BlockSrc::Field { .. } | BlockSrc::Owned { .. } | BlockSrc::OwnedField { .. }).then(|| self.begin_fallback_region()).flatten();
         let h = self.block_src_handle(src, ic);
         self.emit_attr_assign_typed(&h, attr, v, vt);
         self.end_fallback_region(region);

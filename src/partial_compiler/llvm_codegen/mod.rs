@@ -669,6 +669,11 @@ enum BlockSrc<'s> {
     /// 番地で持つローカル（object_memory_plan.md 3-10 の ⅱ・`owned_locals.rs`）の持っている番地 `p`（今までの道で作ったら null）と、
     /// 変数のハンドル `h`（`p` が null のときの値）。外れた道は `p` が null でなければアリーナへ積んだハンドルを使う。
     Owned { p: &'s str, h: &'s str },
+    /// 親が番地で持つローカル・番地で受け取る仮引数（3-10 の ⅵ）の入れ子の受け手 `p.attr`: 親の塊の番地 `p`（空のことがある）と親の
+    /// ハンドル `h`（`p` が空でなければ 0 でありうる）、親のクラス `pclass`（欄を持つクラス）。子の番地は親の塊の欄から読み、外れた道だけ
+    /// 親をハンドルにして `CB_ATTR_BLOCK` / `CB_GET_ATTR_IC`。
+    /// `cache` は子の番地を覚える置き場（空で始め、空なら読んで入れる。子は関数の中で差し替えられない）。
+    OwnedField { p: &'s str, h: &'s str, attr: &'s str, pclass: &'s str, cache: Option<&'s str> },
 }
 
 /// 番地を並べて取る受け手 1 つ（[`GenCtx::emit_block_srcs`]）: (クラス, 親か変数のハンドル, 入れ子なら親の属性, 入れ子なら親のクラス)。
@@ -1206,6 +1211,13 @@ struct GenCtx<'a> {
     addr_local_cands: HashMap<String, (usize, bool)>,
     /// 番地で持つことにしたローカル（宣言を出した所で入れる・`owned_locals::AddrLocal`）。
     addr_locals: HashMap<String, owned_locals::AddrLocal>,
+    /// 番地で受け取る仮引数のうち、本体が `p.c.f` を読むもの（3-10 の ⅵ）→ (入口で得た塊の番地〔空のことがある〕, 仮引数のハンドル
+    /// `%_h{i}`〔番地があれば 0 でありうる〕)。入れ子の読みは親の塊の欄から子の番地を読み、ほかの形で `p` を読む所はハンドルにする。
+    addr_param_blocks: HashMap<String, (String, String)>,
+    /// 番地で持つローカルの、本体が `p.c.f` で読む子の欄 `c` の並び（3-10 の ⅵ・宣言の所で子の番地の置き場を空にする）。
+    addr_local_children: HashMap<String, Vec<String>>,
+    /// 子の番地の置き場（3-10 の ⅵ）: (番地で持つローカルか仮引数の名前, 子の欄) → `alloca ptr`（入口で空）。
+    child_block_slots: HashMap<(String, String), String>,
     /// `__freeze__` を持ちうるこのモジュールのクラス（本体か、基のトレイトが持つ。基がこのモジュールのトレイトでなければ持ちうるとする）。
     /// `let` の束縛はフックを呼ぶので、番地で持たない（3-10 の ⅱ）。
     freeze_hook_classes: HashSet<String>,
