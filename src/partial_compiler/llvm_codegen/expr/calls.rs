@@ -769,7 +769,17 @@ impl<'a> GenCtx<'a> {
                 let sym = crate::partial_compiler::llvm_codegen::method_symbol(&cls, &key);
                 if self.direct_callee(&sym, args.len(), true) {
                     if !guarded {
-                        return self.emit_direct_method_call(&sym, &cls, object, &oh, ot, args, &arg_exprs, None);
+                        // 印を付けた呼び出し（`let p = self.m(..)` など・3-10 の ⅻ）は `@{sym}_own` を呼ぶ
+                        let own = self.owned_build_for.remove(&(func as *const Expr as usize))
+                            && self.owned_ret_fns.contains_key(&sym)
+                            && !self.typed_mode
+                            && !self.blk_mode;
+                        if own {
+                            self.own_call = Some(sym.clone());
+                        }
+                        let r = self.emit_direct_method_call(&sym, &cls, object, &oh, ot, args, &arg_exprs, None);
+                        self.own_call = None;
+                        return r;
                     }
                     let discarded = self.call_value_discarded(func);
                     return self.emit_guarded_method_call(&sym, &cls, &key, object, &oh, ot, args, &arg_exprs, site, discarded);

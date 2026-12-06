@@ -1238,11 +1238,14 @@ struct GenCtx<'a> {
     /// 仮引数ごとに、番地で受け取るならそのクラス。どれかを番地で受け取る関数は `_pre` を持ち、追加の仮引数の最後に、番地で受け取る
     /// 仮引数ごとの `ptr %_bpa{i}`（呼ぶ側の持っている番地・借りた番地。無ければ空）を並べる。
     addr_params: HashMap<String, Vec<Option<String>>>,
-    /// 戻り値を持っている番地で返す自由関数（object_memory_plan.md 3-10 の ⅳ・`owned_returns.rs` の [`GenCtx::owned_ret_class`]）: シンボル →
+    /// 戻り値を持っている番地で返す自由関数とメソッド（object_memory_plan.md 3-10 の ⅳ・ⅻ・`owned_returns.rs`）: シンボル →
     /// 戻り値のクラス。本体は `@{f}_own`（`{ ptr, i64 }` を返す）で、`_impl` / `_pre` はハンドルにする包み。
     owned_ret_fns: HashMap<String, String>,
     /// 今出している本体が `@{f}_own` なら、その戻り値のクラス（`ret_handle` が (null, ハンドル) を返し、`return C(..)` が番地を返す）。
     own_ret: Option<String>,
+    /// 次の直接呼び出し `call_impl` がこのシンボルなら `@{sym}_own` を呼び、結果を生成と同じ形（`owned_built`）で返す（印を付けたメソッドの
+    /// 呼び出し・3-10 の ⅻ）。
+    own_call: Option<String>,
     /// `__copy__` を持つこのモジュールのクラス（3-1 の ⅳ の ②: その値は束縛で `__copy__` を呼びうるので、番地の欄へ移さない）。
     copy_hook_classes: HashSet<String>,
     /// 数と言える出どころのハンドルのレジスタ → 型区分（speed_plan.md 2-10・`num.rs`）。
@@ -2374,8 +2377,11 @@ fn generate_llvm_module_with(
         // `return g(..)` で同じ形の関数を返す関数も含める（3-10 の ⅹ・最大の不動点）
         let own_cands = eligible
             .iter()
-            .filter(|f| !f.is_gen && f.class_name.is_none() && !len_variant::is_len_variant(&f.symbol))
-            .filter_map(|f| ctx.owned_ret_shape(f.return_type, f.params, f.body).map(|c| (f.symbol.clone(), c)))
+            // メソッドも（3-10 の ⅻ・`__init__` は戻り値の注釈がクラスでないので外れる）
+            .filter(|f| !f.is_gen && !len_variant::is_len_variant(&f.symbol))
+            .filter_map(|f| {
+                ctx.owned_ret_shape(f.return_type, f.params, f.body, f.class_name.as_deref()).map(|c| (f.symbol.clone(), c))
+            })
             .collect();
         ctx.owned_ret_fns = owned_returns::owned_ret_fixpoint(own_cands);
 

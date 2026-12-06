@@ -41,7 +41,7 @@ fn scan_ret_stmts(body: &[Stmt], s: &mut RetScan) {
 
 fn scan_ret_stmt(stmt: &Stmt, s: &mut RetScan) {
     match stmt {
-        Stmt::Return(e, _) => s.rets.push(e.as_ref().and_then(super::owned_locals::ctor_call).map(|(c, _)| c)),
+        Stmt::Return(e, _) => s.rets.push(e.as_ref().and_then(|e| super::owned_locals::ctor_call(e).map(|(c, _)| c).or_else(|| self_method_call(e)))),
         Stmt::Try { .. } => s.has_try = true,
         _ => {}
     }
@@ -60,12 +60,44 @@ fn scan_ret_stmt(stmt: &Stmt, s: &mut RetScan) {
     });
 }
 
+/// `e` が位置引数だけの `self.m(..)` なら `"self.m"`（メソッドの本体の `return self.m(..)`・3-10 の ⅻ）。
+fn self_method_call(e: &Expr) -> Option<String> {
+    let Expr::Call { func, args, .. } = e else { return None };
+    let Expr::Attr { object, attr, .. } = &**func else { return None };
+    (ident_name(object) == Some("self") && args.iter().all(|a| matches!(a, crate::ast::CallArg::Positional(_))))
+        .then(|| format!("self.{attr}"))
+}
+
 fn scan_ret_expr(expr: &Expr, s: &mut RetScan) {
     crate::expr_walk::each_subpart(expr, &mut |part| match part {
         SubPart::Plain(e) | SubPart::Control(e) | SubPart::MatchPattern(e) => scan_ret_expr(e, s),
         SubPart::Body(b) => scan_ret_stmts(b, s),
         SubPart::ForTarget(_) => {}
     });
+}
+
+impl<'a> GenCtx<'a> {
+    /// `e` が作りたての値を作る呼び出しなら (作る値のクラス, 呼び出しの `func` の式の番地)（印を付ける所が共通に使う・3-10 の ⅻ）:
+    /// 位置引数だけの `C(..)`（クラス `C`。クラスかは呼ぶ側が自分の欲しいクラスと比べて決める）・持っている番地で返す自由関数 `f(..)`・
+    /// 受け手のクラスが確かな（ガードの要らない: `self`・注釈の仮引数）`x.m(..)` で `m` が持っている番地で返すメソッド。
+    /// ⚠ ガードつきの受け手は外す: 外れた道（名前による呼び出し）の結果は作りたてとは限らず、写さずに持つと誤る。
+    pub(super) fn owned_call_of(&self, e: &Expr) -> Option<(String, usize)> {
+        let Expr::Call { func, args, .. } = e else { return None };
+        if !args.iter().all(|a| matches!(a, crate::ast::CallArg::Positional(_))) {
+            return None;
+        }
+        let key = &**func as *const Expr as usize;
+        if let Some(n) = ident_name(func) {
+            return Some((self.owned_ret_fns.get(n).cloned().unwrap_or_else(|| n.to_string()), key));
+        }
+        let Expr::Attr { object, attr, .. } = &**func else { return None };
+        let r = self.receiver_class(object).filter(|r| !r.guarded)?;
+        let sym = super::method_symbol(&r.class, attr);
+        if !self.direct_callee(&sym, args.len(), true) {
+            return None;
+        }
+        self.owned_ret_fns.get(&sym).map(|rc| (rc.clone(), key))
+    }
 }
 
 /// 候補（関数の名前 → (クラス, `return` が呼ぶ名前)・[`GenCtx::owned_ret_shape`]）から、`return` の呼ぶ先がクラスそのものでも同じクラスの
@@ -122,7 +154,14 @@ impl<'a> GenCtx<'a> {
     /// 名前の並び)（このファイルの先頭の条件。名前がクラスそのものでない呼び出しは、呼ぶ先も当てはまるかを [`owned_ret_fixpoint`] が見る）。
     ///
     /// 例: `fn mk(let i: int) -> P: return P(float(i), 2.0)` なら `Some(("P", ["P"]))`。`return G`（グローバル）を含めば `None`。
-    pub(super) fn owned_ret_shape(&self, ret_ann: Option<&str>, params: &[crate::ast::Param], body: &[Stmt]) -> Option<(String, Vec<String>)> {
+    /// `cls` はメソッドのクラス（自由関数なら `None`）: `return self.m(..)` の名前を `m` のシンボルにする（3-10 の ⅻ）。
+    pub(super) fn owned_ret_shape(
+        &self,
+        ret_ann: Option<&str>,
+        params: &[crate::ast::Param],
+        body: &[Stmt],
+        cls: Option<&str>,
+    ) -> Option<(String, Vec<String>)> {
         let class = ret_ann.filter(|c| self.block_readable_class(c))?;
         let mut s = RetScan::default();
         scan_ret_stmts(body, &mut s);
@@ -132,7 +171,22 @@ impl<'a> GenCtx<'a> {
         let names: Option<Vec<String>> = s.rets.into_iter().collect();
         let names = names?;
         let locals = super::owned_locals::declared_names(params, body);
-        names.iter().all(|n| n == class || !locals.contains(n)).then(|| (class.to_string(), names))
+        // 本体の中で `self` を束縛し直さない（仮引数の `self` だけ）
+        let self_fixed = cls.is_some()
+            && params.first().is_some_and(|p| p.name == "self")
+            && !super::owned_locals::declared_names(&[], body).contains("self");
+        let mut out = Vec::with_capacity(names.len());
+        for n in names {
+            match n.strip_prefix("self.") {
+                // `self.m` はメソッドのシンボルへ
+                Some(m) if self_fixed => out.push(super::method_symbol(cls.unwrap_or_default(), m)),
+                Some(_) => return None,
+                // 本体で宣言する名前（関数の値）を呼ぶ `return` は外す
+                None if n != class && locals.contains(&n) => return None,
+                None => out.push(n),
+            }
+        }
+        Some((class.to_string(), out))
     }
 
     /// `@{name}_own` の本体の戻り: (番地, ハンドル) の組を返す。
@@ -151,10 +205,8 @@ impl<'a> GenCtx<'a> {
     /// `@{name}_own` の本体の `return expr`（[`Self::own_ret`] がある間）: `expr` が `C(..)` ならアリーナに積まずに作り、番地を一時の置き場から
     /// 呼ぶ側へ移して返す（ほかの値・作れなかった生成は (null, ハンドル)）。
     pub(super) fn gen_owned_return(&mut self, class: &str, expr: &Expr) {
-        // `C(..)` か、同じクラスを持っている番地で返す関数の呼び出し（3-10 の ⅹ）
-        let key = super::owned_locals::ctor_call(expr)
-            .filter(|(c, _)| c == class || self.owned_ret_fns.get(c).is_some_and(|rc| rc == class))
-            .map(|(_, k)| k);
+        // `C(..)` か、同じクラスを持っている番地で返す関数・メソッドの呼び出し（3-10 の ⅹ・ⅻ）
+        let key = self.owned_call_of(expr).filter(|(c, _)| c == class).map(|(_, k)| k);
         if let Some(k) = key {
             self.owned_build_for.insert(k);
         }

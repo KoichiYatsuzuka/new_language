@@ -1,0 +1,77 @@
+# owned_method_module.ar — 戻り値を持っている番地で返すメソッド（object_memory_plan.md 3-10 の ⅻ）。gate/ffi/owned_method.ar が読む
+
+class V:
+    mut x: float
+    mut y: float
+
+    fn add(let self, let o: V) -> V:
+        return V(self.x + o.x, self.y + o.y)
+
+    fn scaled(let self, let k: float) -> V:
+        return V(self.x * k, self.y * k)
+
+    # `return self.m(..)`（同じ形のメソッドを返す）
+    fn twice(let self) -> V:
+        return self.scaled(2.0)
+
+    fn __add__(let self, let o: V) -> V:
+        return V(self.x + o.x, self.y + o.y)
+
+    # `self` の受け手のメソッドの結果を `let` のローカルで受ける
+    fn sum_scaled(let self, let k: float) -> float:
+        let d = self.scaled(k)
+        return d.x + d.y
+
+    # 作る前に抜ける誤り
+    fn checked(let self, let k: int) -> V:
+        if k > 2:
+            raise ValueError("too big")
+        return V(self.x + float(k), self.y)
+
+class Body:
+    mut name: str
+    mut pos: V
+
+# 注釈の仮引数の受け手（ガードの要らない受け手）: 周ごとに結果を `let` / `mut` で受け、引数に渡し、欄へ入れる
+fn step(mut b: Body, let v: V, let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        let w = v.scaled(float(i))
+        mut u = v.add(w)
+        u.y += 1.0
+        acc += w.x + w.y + u.y + area(v.twice())
+        b.pos = v.add(u)
+        i += 1
+    return acc + b.pos.x
+
+fn area(let p: V) -> float:
+    return p.x * p.y
+
+# `list[V]` へ入れる
+fn collect(let v: V, let n: int) -> float:
+    mut xs: list[V] = []
+    mut i = 0
+    while i < n:
+        xs.append(v.scaled(float(i)))
+        i += 1
+    mut s = 0.0
+    for p in xs:
+        s += p.x
+    return s
+
+# 呼ばれた側の誤り（結果を受ける `let` のローカルを持ったまま）
+fn guarded_fail(let v: V, let n: int) -> float:
+    mut s = 0.0
+    mut i = 0
+    while i < n:
+        let w = v.checked(i)
+        s += w.x
+        i += 1
+    return s
+
+# ガードつきの受け手（注釈から決めたローカル）は今までどおり
+fn local_recv(let n: int) -> float:
+    let a = V(1.0, 2.0)
+    let c = a.add(V(float(n), 0.0))
+    return c.x + c.y

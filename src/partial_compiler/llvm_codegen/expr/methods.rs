@@ -388,20 +388,23 @@ impl<'a> GenCtx<'a> {
         if self.fast_method_id(attr, object, args)? != M::Append {
             return None;
         }
-        let [CallArg::Positional(Expr::Call { func: cf, args: cargs, .. })] = args else { return None };
+        let [CallArg::Positional(arg @ Expr::Call { func: cf, .. })] = args else { return None };
         let Some(T::ListOf(e)) = self.value_ty(object) else { return None };
         let T::NamedInstance(class) = *e else { return None };
-        let callee = ident_name(cf)?;
-        if self.locals.contains_key(callee) || self.copy_hook_classes.contains(&class) {
+        if self.copy_hook_classes.contains(&class) {
             return None;
         }
-        let ctor = callee == class
-            && self.all_class_fields.contains_key(callee)
-            && cargs.iter().all(|c| matches!(c, CallArg::Positional(_)));
-        if !ctor && self.owned_ret_fns.get(callee) != Some(&class) {
+        // 名前の呼び出しは、ローカルの名前（関数の値）でなく、クラスの生成か持っている番地で返す関数。メソッドの呼び出しは受け手のクラスが
+        // 確かで持っている番地で返すもの（3-10 の ⅻ・[`Self::owned_call_of`]）
+        if let Some(callee) = ident_name(cf) {
+            if self.locals.contains_key(callee) || (callee == class && !self.all_class_fields.contains_key(callee)) {
+                return None;
+            }
+        }
+        let (made, k) = self.owned_call_of(arg)?;
+        if made != class {
             return None;
         }
-        let k = &**cf as *const Expr as usize;
         self.owned_build_for.insert(k);
         Some(k)
     }

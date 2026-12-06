@@ -1,0 +1,25 @@
+# owned_method.ar — 戻り値を持っている番地で返すメソッド（object_memory_plan.md 3-10 の ⅻ）
+# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+import test_modules.owned_method_module as m
+from ..lib.check import check_eq
+
+let v = m.V(1.0, 2.0)
+# VM から呼ぶ（`_impl` の包みがハンドルにする）
+check_eq([v.add(m.V(3.0, 4.0)).x, v.scaled(3.0).y, v.twice().x, (v + v).y], [4.0, 6.0, 2.0, 4.0], "called from the interpreter")
+check_eq(v.sum_scaled(2.0), 6.0, "a self call held by a let local")
+
+# n = 2: i = 0: w = (0, 0), u = (1, 3)、area(twice) = 2 * 4 = 8 → 0 + 3 + 8 = 11
+#        i = 1: w = (1, 2), u = (2, 5)、→ 3 + 5 + 8 = 16。b.pos = v + u = (3, 7) → 11 + 16 + 3
+mut b = m.Body("b", m.V(0.0, 0.0))
+check_eq(m.step(b, v, 2), 11.0 + 16.0 + 3.0, "method results held, passed and stored")
+check_eq([b.pos.x, b.pos.y], [3.0, 7.0], "the stored result")
+check_eq(m.collect(v, 4), 0.0 + 1.0 + 2.0 + 3.0, "method results appended to a list")
+check_eq(m.guarded_fail(v, 3), 1.0 + 2.0 + 3.0, "a callee that does not raise")
+mut errs: list[str] = []
+try:
+    check_eq(m.guarded_fail(v, 5), -1.0, "unreachable")
+except ValueError as e:
+    errs.append(str(e))
+check_eq(errs, ["too big"], "an error in a method returning by address")
+check_eq(m.local_recv(3), 4.0 + 2.0, "a guarded receiver keeps the handle path")
+check_eq([v.x, v.y], [1.0, 2.0], "the receiver is not changed")

@@ -93,6 +93,7 @@ impl<'a> GenCtx<'a> {
             addr_params:           HashMap::new(),
             owned_ret_fns:         HashMap::new(),
             own_ret:               None,
+            own_call:              None,
             copy_hook_classes:     HashSet::new(),
             known_num:             HashMap::new(),
             declared_log:          Vec::new(),

@@ -93,15 +93,10 @@ impl<'a> GenCtx<'a> {
         if let Some(q) = ident_name(value) {
             return self.gen_var_child_store(&name, local.as_ref(), &pclass, attr, &cc, value, q);
         }
-        let Expr::Call { func, args, .. } = value else { return false };
-        let ctor_ok = args.iter().all(|a| matches!(a, CallArg::Positional(_)))
-            && ident_name(func).is_some_and(|f| self.produces_class(f, &cc));
-        if !ctor_ok {
-            return false;
-        }
+        // 生成・持っている番地で返す関数・メソッドの呼び出し（3-10 の ⅳ・ⅻ）
+        let Some(key) = self.owned_call_of(value).filter(|(made, _)| *made == cc).map(|(_, k)| k) else { return false };
         let Some((idx, offset)) = self.inst_slot_of(&pclass, attr, &cc) else { return false };
         // ここから先は `false` を返さない。値を先に評価し、受け手を後に読む（VM と同じ順・known_bugs.md #70）
-        let key = &**func as *const Expr as usize;
         self.owned_build_for.insert(key);
         let (v, vt) = self.gen_expr(value);
         self.owned_build_for.remove(&key);

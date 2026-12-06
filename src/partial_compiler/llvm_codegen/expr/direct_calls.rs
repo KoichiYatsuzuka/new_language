@@ -172,6 +172,13 @@ impl<'a> GenCtx<'a> {
             }
             None => (format!("@{sym}_impl"), params.to_string()),
         };
+        // 印を付けたメソッドの呼び出し（3-10 の ⅻ）: `@{sym}_own` を `_pre` / `_impl` と同じ引数で呼ぶ
+        if self.own_call.as_deref() == Some(sym) && !matches!(ret, Ty::Float | Ty::Int) {
+            self.own_call = None;
+            if let Some(class) = self.owned_ret_fns.get(sym).cloned() {
+                return self.call_own_with(sym, &callee, &params, save, &class);
+            }
+        }
         match ret {
             Ty::Float | Ty::Int => {
                 let r = self.fresh_reg();
@@ -195,6 +202,40 @@ impl<'a> GenCtx<'a> {
                 (h, Ty::Handle)
             }
         }
+    }
+
+    /// [`Self::call_impl`] の、戻り値を持っている番地で返すメソッドの版（3-10 の ⅻ）。`callee` / `params` は `_pre` か `_impl` を呼ぶ形で、
+    /// `_own` は `_pre` があればそれと同じ仮引数、無ければ `_impl` と同じ（`_impl` を呼ぶ形で `_pre` の番地の仮引数があれば空を足す）。
+    /// 結果は [`Self::call_own`] と同じく生成の形（`owned_built`）。
+    fn call_own_with(&mut self, sym: &str, callee: &str, params: &str, save: Option<CallSave>, class: &str) -> (String, Ty) {
+        let mut ps = params.to_string();
+        if callee.ends_with("_impl") {
+            let extras = self.addr_params.get(sym).map_or(0, |v| v.iter().filter(|c| c.is_some()).count())
+                + usize::from(self.self_block_fns.contains(sym))
+                // 子の番地の仮引数は `mut self` のメソッドだけ（`function.rs`）
+                + if self.fn_sigs.get(sym).and_then(|s| s.param_mutabilities.first().copied()) == Some(true) {
+                    self.pre_lists.get(sym).map_or(0, Vec::len)
+                } else {
+                    0
+                };
+            for _ in 0..extras {
+                ps.push_str(", ptr null");
+            }
+        }
+        let pair = self.fresh_reg();
+        self.ec(&format!("{pair} = call {{ ptr, i64 }} @{sym}_own({ps})"));
+        let blk = self.fresh_reg();
+        self.ec(&format!("{blk} = extractvalue {{ ptr, i64 }} {pair}, 0"));
+        let raw = self.fresh_reg();
+        self.ec(&format!("{raw} = extractvalue {{ ptr, i64 }} {pair}, 1"));
+        let h = self.rewind_after_call(save, Some(&raw));
+        // 例外なら番地は null（呼ばれた側が放した）
+        self.check_exc_after_call(sym, (&raw, Ty::Handle));
+        let al = self.new_temp_owned_slot(super::super::owned::ObjTy::Instance(class.to_string()));
+        self.ec(&format!("store ptr {blk}, ptr {al}"));
+        self.built_blocks.insert(h.clone(), (blk.clone(), class.to_string()));
+        self.owned_built.insert(h.clone(), (blk, al));
+        (h, Ty::Handle)
     }
 
     /// 積む関数 `sym` の直接呼び出しの後の巻き戻しを、囲んでいるループに任せてよいか（object_memory_plan.md 3-1 の ⅴ の ③）。

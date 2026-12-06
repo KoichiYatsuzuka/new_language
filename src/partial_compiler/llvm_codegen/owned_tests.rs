@@ -887,3 +887,54 @@ fn keep(mut b: B, let v: V) -> None:
     assert!(ir.contains("define internal i64 @keep_pre(i64 %_h0, i64 %_h1, ptr %_bpa0)"), "the let value is not taken by address");
     assert_eq!(calls(&body("keep_pre"), super::CB_COPY_FOR_STORE), 0);
 }
+
+/// 戻り値を持っている番地で返すメソッド（object_memory_plan.md 3-10 の ⅻ）: `return C(..)` / `return self.m(..)` だけのメソッドは `_own` を
+/// 持ち、受け手のクラスが確かな呼び出し（`self`・注釈の仮引数）の印を付けた所（`let p = x.m(..)` など）は `_own` を呼ぶ。ガードつきの
+/// 受け手（注釈から決めたローカル）は今までどおり。
+#[test]
+fn methods_hand_over_blocks() {
+    const SRC: &str = "\
+class V:
+    mut x: float
+
+    fn scaled(let self, let k: float) -> V:
+        return V(self.x * k)
+
+    fn twice(let self) -> V:
+        return self.scaled(2.0)
+
+    fn kept(let self) -> V:
+        return self
+
+    fn sum(let self, let k: float) -> float:
+        let d = self.scaled(k)
+        return d.x
+
+fn param(let v: V, let k: float) -> float:
+    let w = v.scaled(k)
+    return w.x
+
+fn local(let k: float) -> float:
+    let a = V(k)
+    let c = a.scaled(2.0)
+    return c.x
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    for f in ["V__scaled_own", "V__twice_own"] {
+        assert!(fns.iter().any(|(s, _)| s == f), "{f}: returns by address");
+    }
+    assert!(!fns.iter().any(|(s, _)| s == "V__kept_own"), "returns self: not fresh");
+    let own_calls = |f: &str| body(f).iter().filter(|l| l.contains("call { ptr, i64 } @V__scaled_own(")).count();
+    assert_eq!(own_calls("V__twice_own"), 1, "return self.m(..) moves the address on");
+    let sum = fns.iter().find(|(s, _)| s.starts_with("V__sum_") && !s.ends_with("_tl")).map(|(s, _)| s.clone()).expect("sum");
+    assert_eq!(own_calls(&sum), 1, "a self call held by a let local");
+    let p = fns.iter().find(|(s, _)| s.starts_with("param_") && !s.ends_with("_tl")).map(|(s, _)| s.clone()).expect("param");
+    assert_eq!(own_calls(&p), 1, "an annotated parameter's call held by a let local");
+    assert_eq!(own_calls("local_impl"), 0, "a guarded receiver keeps the handle path");
+    for f in ["V__twice_own", sum.as_str(), p.as_str()] {
+        let bad = slots_live_at_ret(&body(f));
+        assert!(bad.is_empty(), "{f}: slots still hold an address at ret: {bad:?}");
+    }
+}

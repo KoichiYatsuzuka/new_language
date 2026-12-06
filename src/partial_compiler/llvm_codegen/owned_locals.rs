@@ -70,6 +70,9 @@ pub(super) struct AddrLocal {
 struct Scan {
     decls: HashMap<String, usize>,
     ctors: HashMap<String, (String, usize, bool)>,
+    /// 初期化式が受け手の名前のメソッドの呼び出し `x.m(..)`（位置引数だけ）の `let` / `mut` → (受け手の名前, メソッド, `func` の式の番地,
+    /// `let` か)。受け手が `self` か注釈の仮引数で、`m` が持っている番地で返すなら候補（3-10 の ⅻ）
+    method_ctors: HashMap<String, (String, String, usize, bool)>,
     uses: Vec<(String, String, Option<String>)>,
     /// `名前.メソッド(..)`（位置引数だけ）の呼び出し → (名前, メソッド, 引数の数, 引数が全部数の項の形か)。受け手を番地のまま `_blk` へ
     /// 渡せるか（3-10 の ⅷ・`_blk` の呼び出しは引数が数の項であることを求める〔`numeric_leaf`〕）
@@ -99,6 +102,17 @@ pub(super) fn ctor_call(expr: &Expr) -> Option<(String, usize)> {
         return None;
     }
     Some((class.to_string(), &**func as *const Expr as usize))
+}
+
+/// `expr` が位置引数だけの `x.m(..)`（`x` は名前）なら (`x`, `m`, `func` の式の番地)（3-10 の ⅻ）。
+fn method_ctor_call(expr: &Expr) -> Option<(String, String, usize)> {
+    let Expr::Call { func, args, .. } = expr else { return None };
+    let Expr::Attr { object, attr, .. } = &**func else { return None };
+    let recv = ident_name(object)?;
+    if !args.iter().all(|a| matches!(a, CallArg::Positional(_))) {
+        return None;
+    }
+    Some((recv.to_string(), attr.clone(), &**func as *const Expr as usize))
 }
 
 /// `e` が `x.属性` なら `x`。
@@ -140,6 +154,8 @@ fn scan_stmt(stmt: &Stmt, nested: bool, s: &mut Scan) {
         Stmt::Let(name, _, expr, _) | Stmt::Mut(name, _, expr, _) if !nested => {
             if let Some((class, key)) = ctor_call(expr) {
                 s.ctors.insert(name.clone(), (class, key, matches!(stmt, Stmt::Let(..))));
+            } else if let Some((recv, m, key)) = method_ctor_call(expr) {
+                s.method_ctors.insert(name.clone(), (recv, m, key, matches!(stmt, Stmt::Let(..))));
             }
         }
         // `p.c = C(..)`（3-10 の ⅸ）: 格納として覚え、値の生成（の引数）は走査する
@@ -287,12 +303,29 @@ impl<'a> GenCtx<'a> {
         scan_stmts(body, false, &mut s);
         let mut out = HashMap::new();
         let mut children = HashMap::new();
+        // 生成・関数の呼び出しの宣言と、持っている番地で返すメソッドの呼び出しの宣言（3-10 の ⅻ）を、(名前, クラス, 式の番地, `let` か) に
+        let mut decls_of: Vec<(&String, String, usize, bool)> = Vec::new();
         for (name, (ctor, key, is_let)) in &s.ctors {
             // 戻り値を持っている番地で返す関数の呼び出しなら、その戻り値のクラス（同名のローカルがあれば外れる）
             let class = match self.owned_ret_fns.get(ctor) {
-                Some(c) if !s.decls.contains_key(ctor) => c,
-                _ => ctor,
+                Some(c) if !s.decls.contains_key(ctor) => c.clone(),
+                _ => ctor.clone(),
             };
+            decls_of.push((name, class, *key, *is_let));
+        }
+        for (name, (recv, m, key, is_let)) in &s.method_ctors {
+            // 受け手のクラスが確かなもの（ガードの要らない `self`・注釈の仮引数で、本体で束縛し直さない）
+            let rc = match recv.as_str() {
+                "self" => self.current_class.clone(),
+                r => params.iter().find(|p| p.name == r).and_then(|p| p.type_ann.clone()),
+            };
+            let Some(rc) = rc.filter(|_| s.decls.get(recv) == Some(&1) && !s.bad.contains(recv) || recv == "self") else { continue };
+            if let Some(c) = self.owned_ret_fns.get(&super::method_symbol(&rc, m)) {
+                decls_of.push((name, c.clone(), *key, *is_let));
+            }
+        }
+        for (name, class, key, is_let) in decls_of {
+            let (class, key, is_let) = (&class, &key, &is_let);
             if s.decls.get(name) != Some(&1) || s.bad.contains(name) || !self.block_readable_class(class) {
                 continue;
             }
@@ -757,18 +790,14 @@ impl<'a> GenCtx<'a> {
                     continue;
                 }
             }
-            // そのクラスの生成か、そのクラスを持っている番地で返す関数の呼び出し（3-10 の ⅳ）
-            let produces = |f: &Expr, c: &str| {
-                ident_name(f).is_some_and(|n| n == c || self.owned_ret_fns.get(n).is_some_and(|rc| rc == c))
+            // そのクラスの生成か、そのクラスを持っている番地で返す関数・メソッドの呼び出し（3-10 の ⅳ・ⅻ）
+            let key = match &class {
+                Some(c) => self.owned_call_of(e).filter(|(made, _)| made == c).map(|(_, k)| k),
+                None => None,
             };
-            let key = match (&class, e) {
-                (Some(c), Expr::Call { func, .. }) if produces(func, c) => {
-                    let k = &**func as *const Expr as usize;
-                    self.owned_build_for.insert(k);
-                    Some(k)
-                }
-                _ => None,
-            };
+            if let Some(k) = key {
+                self.owned_build_for.insert(k);
+            }
             let (v, vt) = self.gen_expr(e);
             if let Some(k) = key {
                 self.owned_build_for.remove(&k);

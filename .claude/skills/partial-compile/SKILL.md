@@ -949,6 +949,15 @@ b.pos = q; b.pos.x = 5.0` raises), but address-held `let` values are never froze
 frozen handle. ⚠ Stores into `self.c` keep `q` on the old path (`self` is never held by address, so addressing `q` only adds a
 conversion). Measured (7730U): `b.pos = q` per iteration 134 → 37 ns.
 
+**Methods returning by owned address (3-10 ⅻ, `owned_returns.rs` + `expr/direct_calls.rs`).** Methods are owned-return candidates too
+(`owned_ret_shape(.., cls)`; `return self.m(..)` becomes the symbol `C__m` in the fixpoint unless the body rebinds `self`). Marking
+sites share one test, `owned_call_of` (construction, owned free function, or `x.m(..)` whose receiver needs no guard: `self` or an
+annotated parameter — a guarded receiver's by-name fallback may return a shared value). A marked unguarded method call sets
+`own_call = Some(sym)`; `call_impl` then calls `@sym_own` with the `_pre` / `_impl` arguments (plus nulls for the `_pre`-only address
+parameters when it would call `_impl`; `%_pbN` exist only on `mut self` methods) and returns the result in the construction shape
+(`call_own_with`). The scan records `let p = x.m(..)` in `Scan::method_ctors`. Not yet: passing addresses to a method's address
+parameters, and `p.c = x.m(..)` stores. Measured (7730U): `let w = v.scaled(float(i))` 68 → 45 ns.
+
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
 - a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is
