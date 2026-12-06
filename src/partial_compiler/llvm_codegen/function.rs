@@ -38,6 +38,8 @@ impl<'a> GenCtx<'a> {
         self.built_blocks.clear();
         self.owned_built.clear();
         self.owned_build_for.clear();
+        self.addr_local_cands = self.addr_local_candidates(params, body);
+        self.addr_locals.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -426,6 +428,8 @@ impl<'a> GenCtx<'a> {
         self.built_blocks.clear();
         self.owned_built.clear();
         self.owned_build_for.clear();
+        self.addr_local_cands = self.addr_local_candidates(params, body);
+        self.addr_locals.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -573,6 +577,8 @@ impl<'a> GenCtx<'a> {
         self.built_blocks.clear();
         self.owned_built.clear();
         self.owned_build_for.clear();
+        self.addr_local_cands = self.addr_local_candidates(params, body);
+        self.addr_locals.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -658,6 +664,8 @@ impl<'a> GenCtx<'a> {
         self.built_blocks.clear();
         self.owned_built.clear();
         self.owned_build_for.clear();
+        self.addr_local_cands = self.addr_local_candidates(params, body);
+        self.addr_locals.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();

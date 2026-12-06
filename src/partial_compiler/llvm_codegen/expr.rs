@@ -105,6 +105,10 @@ impl<'a> GenCtx<'a> {
 
             e if ident_name(e).is_some() => {
                 let name = ident_name(e).unwrap();
+                // 番地で持つローカル（3-10 の ⅱ）を `p.f` のほかの形で読む（安全網）: ハンドルにする
+                if let Some(al) = self.addr_local_of(e) {
+                    return (self.addr_local_handle(&al), Ty::Handle);
+                }
                 // 解決済みローカル参照は slot 索引で引く（#11 R2-a′）。
                 // **slot 表に載っているときだけ**この経路に入る。未登録なら以降の
                 // 従来分岐（名前引き → module_fn → グローバル）へそのまま落とす。
@@ -234,6 +238,10 @@ impl<'a> GenCtx<'a> {
                 // Callback path: typed single-callback read for known typed fields, a handle otherwise —
                 // both with a per-site inline cache shared with the VM's `GetAttr` (2-2).
                 let known_ty = self.field_ty_resolved(object, attr, *node_id);
+                // 番地で持つローカルの数のフィールド（3-10 の ⅱ）
+                if let Some(r) = self.emit_addr_local_read(object, attr, known_ty) {
+                    return r;
+                }
                 if let Some(r) = self.emit_nested_field_read(object, attr, known_ty) {
                     return r;
                 }

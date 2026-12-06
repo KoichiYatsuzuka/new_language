@@ -213,8 +213,16 @@ impl<'a> GenCtx<'a> {
         r
     }
 
+    /// インスタンスの持っている番地 `p`（空でありうる）をハンドルにする（空なら `fallback`・[`Self::addr_to_handle`]）。番地で持つ
+    /// ローカル（3-10 の ⅱ・`owned_locals.rs`）の外れた道と安全網が使う。
+    pub(super) fn owned_inst_handle(&mut self, p: &str, fallback: &str) -> String {
+        // クラスの名前は種類の番号にしか使わない
+        let a = Addr { reg: p.to_string(), own: Own::Owned, obj: ObjTy::Instance(String::new()), nullable: true };
+        self.addr_to_handle(&a, fallback)
+    }
+
     /// 名前 `name` の持っている番地の置き場を作り（入口で null）、スコープの表に積む。
-    fn new_owned_slot(&mut self, name: &str, obj: ObjTy) -> String {
+    pub(super) fn new_owned_slot(&mut self, name: &str, obj: ObjTy) -> String {
         let al = format!("%_ow{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{al} = alloca ptr, align 8"));

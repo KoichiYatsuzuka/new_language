@@ -2989,7 +2989,7 @@ fn f(let k: int) -> int:
     let a = H(\"a\", V(1.0), k)
     let b = H(\"b\", w, k)
     let c = O(H(\"c\", V(1.0), k), 1.5)
-    return a.n + b.n + c.h.n
+    return a.n + b.n + c.h.n + len([a, b])
 ";
     let tokens = Lexer::new(src, "").tokenize();
     let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
@@ -2999,6 +2999,7 @@ fn f(let k: int) -> int:
     let start = ir.find("@f_impl(").unwrap_or_else(|| panic!("f is compiled:\n{ir}"));
     let body = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
     let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
+    // `a` / `b` は値として使う（`len([a, b])`）ので、番地で持つローカル（3-10 の ⅱ）にならずハンドルで持つ。
     // `V(..)` 3 つ・`H(..)` 3 つ・`O(..)` 1 つは、どれも番地へ書いて作る。欄へ移す子（`a` と `c` の `V(..)`・`c` の `H(..)`）は
     // アリーナに積まずに作る（3-10 の ⅰ・`CB_ALLOC_INSTANCE`）
     assert_eq!((calls(super::CB_NEW_INSTANCE), calls(super::CB_ALLOC_INSTANCE)), (4, 3), "{body}");
@@ -3471,14 +3472,14 @@ fn outside(let n: int) -> list[H]:
         let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
-    // 生成の呼び出し（`CB_INIT_SLOTS`: (h, 並び, 数, mut, 作りたて, 生成の結果, 番地へ書いた)・`CB_CONSTRUCT_ARGS`: (セル, 名前, 長さ, 並び,
-    // 数, mut, 作りたて)）の作りたての印
+    // 生成の呼び出し（`CB_INIT_SLOTS`: (h, 並び, 数, mut, 作りたて, 生成の結果, 番地へ書いた)・番地の版 `CB_INIT_SLOTS_AT`（番地で持つ
+    // ローカル `h`・3-10 の ⅱ）: (p, 並び, ..)・`CB_CONSTRUCT_ARGS`: (セル, 名前, 長さ, 並び, 数, mut, 作りたて)）の作りたての印
     let fresh_masks = |f: &str| -> Vec<i64> {
         let b = body(f);
         b.lines()
             .filter_map(|l| {
                 let args: Vec<&str> = l.rsplit_once('(')?.1.trim_end_matches(')').split(", ").collect();
-                if l.contains("call i32 (i64, ptr, i32, i32, i32, i32, i32)") {
+                if l.contains("call i32 (i64, ptr, i32, i32, i32, i32, i32)") || l.contains("call i32 (ptr, ptr, i32, i32, i32, i32, i32)") {
                     args.get(4)?.strip_prefix("i32 ")?.parse().ok()
                 } else if l.contains("call i64 (ptr, ptr, i32, ptr, i32, i32, i32)") {
                     args.get(6)?.strip_prefix("i32 ")?.parse().ok()

@@ -1,0 +1,19 @@
+# owned_locals.ar — 番地で持つローカルのコンパイル済みの関数（object_memory_plan.md 3-10 の ⅱ）
+# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+import test_modules.owned_locals_module as m
+from ..lib.check import check_eq
+
+# i = 0..8 で i == 3 を飛ばす: 2 * (0+1+2+4+5+6+7+8)
+check_eq(m.dot_sum(20), 66.0, "a local built per iteration")
+check_eq(m.dot_sum(2), 2.0, "a short loop")
+check_eq(m.bump(3), 2.0 + 2.0, "writes and compound assignments")
+check_eq(m.bump(7), 16.0, "an early return")
+mut errs: list[str] = []
+try:
+    check_eq(m.bump(9), -1.0, "unreachable")
+except ValueError as e:
+    errs.append(str(e))
+check_eq(errs, ["seven"], "an error while the local is held")
+check_eq([m.caught(3), m.caught(7)], [3.0, -1.0], "an exception caught in the function")
+check_eq(m.mixed(4), 9.0 + 8.0, "a slot class and a class with its own __init__")
+check_eq(m.passed(3), 5.0, "a local used as a value")

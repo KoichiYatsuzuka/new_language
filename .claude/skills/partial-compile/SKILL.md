@@ -834,6 +834,16 @@ with field 144 `init_slots_at`. Any other consumer first calls `settle_owned` (f
 arena). An exit between building and moving releases through the slot. Modules without this shape keep byte-identical IR (numbering order
 is preserved on purpose). Measured: no speed change on k5.
 
+**Locals held by address (3-10 ⅱ, `owned_locals.rs`).** At each function start `addr_local_candidates(params, body)` scans the body
+(stmt/expr walkers, nested frames included) for `let p = C(..)` / `mut p = C(..)` (positional args, `C` block-readable) declared once,
+whose every other occurrence is `p.f` / `p.f = v` / `p.f op= v` with `f` a number field readable from the block (no bare use, no
+assignment / `freeze`, no use in a nested `fn` / `gen` / `async`; `let` skips classes in `freeze_hook_classes`). `gen_addr_local_decl`
+marks the constructor (`owned_build_for`); if it was built owned, the block moves from the temporary slot into a slot named `p`, the
+variable's `alloca i64` gets the result register (0 on the fast path, the handle on the old path) and `addr_locals[p]` is set.
+Field reads / writes / compound assignments use `BlockSrc::Owned { p, h }` (`block_src_handle` → `owned_inst_handle`: field 141 when
+`p` is non-null, else `h`). Any other read of `p` (`gen_expr` of the name) also goes through `addr_local_handle` (safety net). `let`
+does not freeze the instance (unobservable: only number fields are read). Not active in typed / `_blk` variants.
+
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
 - a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is

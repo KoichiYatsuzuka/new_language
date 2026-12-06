@@ -82,6 +82,9 @@ impl<'a> GenCtx<'a> {
             built_blocks:          HashMap::new(),
             owned_built:           HashMap::new(),
             owned_build_for:       HashSet::new(),
+            addr_local_cands:      HashMap::new(),
+            addr_locals:           HashMap::new(),
+            freeze_hook_classes:   HashSet::new(),
             copy_hook_classes:     HashSet::new(),
             known_num:             HashMap::new(),
             declared_log:          Vec::new(),
@@ -1516,7 +1519,7 @@ impl<'a> GenCtx<'a> {
     pub(super) fn emit_block_src(&mut self, class: &str, src: BlockSrc<'_>) -> Option<(String, Option<String>)> {
         match src {
             BlockSrc::Handle(h) => Some((self.emit_block_ptr(class, h)?, None)),
-            BlockSrc::Block { p, .. } => Some((p.to_string(), None)),
+            BlockSrc::Block { p, .. } | BlockSrc::Owned { p, .. } => Some((p.to_string(), None)),
             BlockSrc::Field { parent_h, attr, pclass } => {
                 let table = self.direct_class_desc(class)?;
                 let class_cell = self.ic_cell();
@@ -1861,6 +1864,7 @@ impl<'a> GenCtx<'a> {
     pub(super) fn block_src_handle(&mut self, src: BlockSrc<'_>, ic: Option<String>) -> String {
         match src {
             BlockSrc::Handle(h) | BlockSrc::Block { h, .. } => h.to_string(),
+            BlockSrc::Owned { p, h } => self.owned_inst_handle(p, h),
             BlockSrc::Field { parent_h, attr, .. } => {
                 let cell = ic.unwrap_or_else(|| self.ic_cell());
                 let name = self.str_const(attr.as_bytes());
@@ -2166,7 +2170,7 @@ impl<'a> GenCtx<'a> {
 
         self.start_block(&bslow);
         // 入れ子の受け手の外れは `a.b` を積むが、結果は生の数なので道の中で巻き戻す（積む箇所に数えない・7-17）
-        let region = matches!(src, BlockSrc::Field { .. }).then(|| self.begin_fallback_region()).flatten();
+        let region = matches!(src, BlockSrc::Field { .. } | BlockSrc::Owned { .. }).then(|| self.begin_fallback_region()).flatten();
         let h = self.block_src_handle(src, ic);
         let (slow, _) = self.emit_attr_read(&h, attr, Some(ty));
         self.end_fallback_region(region);
@@ -2234,7 +2238,7 @@ impl<'a> GenCtx<'a> {
 
         self.start_block(&bslow);
         // 入れ子の受け手の外れは `a.b` を積むが、結果は無いので道の中で巻き戻す（7-17）
-        let region = matches!(src, BlockSrc::Field { .. }).then(|| self.begin_fallback_region()).flatten();
+        let region = matches!(src, BlockSrc::Field { .. } | BlockSrc::Owned { .. }).then(|| self.begin_fallback_region()).flatten();
         let h = self.block_src_handle(src, ic);
         self.emit_attr_assign_typed(&h, attr, v, vt);
         self.end_fallback_region(region);

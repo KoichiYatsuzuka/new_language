@@ -356,3 +356,83 @@ fn plain(let n: int) -> int:
     let p = body("plain_impl");
     assert_eq!((calls(&p, super::CB_ALLOC_INSTANCE), slot_count(&p)), (0, 0), "a construction kept as a handle");
 }
+
+/// 番地で持つローカル（object_memory_plan.md 3-10 の ⅱ）: 印なしで、`let p = P(..)` / `mut p = P(..)` のうち数のフィールドの読み書き
+/// だけに使う変数は、アリーナに積まずに作って名前の置き場に持ち、どの道（文の並びの終わり・`return`・`break` / `continue`・
+/// 例外で抜ける道）でも `ret` までに置き場が空に戻る。ほかの形で使う変数（値として渡す・束縛し直す・入れ子の関数が捕まえる・
+/// `let` で `__freeze__` を持つクラス）は今までどおりハンドルで持つ。
+#[test]
+fn addr_locals_are_released_on_every_path() {
+    const SRC: &str = "\
+class P:
+    mut x: float
+    mut y: float
+
+class F:
+    mut v: float
+    fn __freeze__(mut self) -> None:
+        self.v = 0.0
+
+fn fail_if(let n: int) -> float:
+    if n == 7:
+        raise ValueError(\"seven\")
+    return float(n)
+
+fn in_loop(let n: int) -> float:
+    mut s = 0.0
+    for i in range(n):
+        let p = P(float(i), 2.0)
+        if i == 3:
+            continue
+        if i == 9:
+            break
+        s += p.x * p.y
+    return s
+
+fn bump(let n: int) -> float:
+    mut p = P(1.0, 0.0)
+    for i in range(n):
+        p.y += p.x
+        p.x = fail_if(i)
+    if n > 5:
+        return p.y
+    return p.x + p.y
+
+fn caught(let n: int) -> float:
+    try:
+        mut p = P(1.0, 2.0)
+        p.x = fail_if(n)
+        return p.x
+    except ValueError:
+        return -1.0
+
+fn passed(let n: int) -> float:
+    let p = P(1.0, 2.0)
+    let q = p
+    return q.x
+
+fn rebound(let n: int) -> float:
+    mut p = P(1.0, 2.0)
+    p = P(3.0, 4.0)
+    return p.x
+
+fn hooked(let n: int) -> float:
+    let f = F(2.0)
+    mut g = F(3.0)
+    return f.v + g.v
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    for (f, allocs) in [("in_loop_impl", 1), ("bump_impl", 1), ("caught_impl", 1), ("hooked_impl", 1)] {
+        let b = body(f);
+        assert_eq!(calls(&b, super::CB_ALLOC_INSTANCE), allocs, "{f}: locals built without the arena");
+        let bad = slots_live_at_ret(&b);
+        assert!(bad.is_empty(), "{f}: slots still hold an address at ret: {bad:?}");
+    }
+    for f in ["passed_impl", "rebound_impl"] {
+        let b = body(f);
+        assert_eq!((calls(&b, super::CB_ALLOC_INSTANCE), slot_count(&b)), (0, 0), "{f}: a local kept as a handle");
+    }
+}

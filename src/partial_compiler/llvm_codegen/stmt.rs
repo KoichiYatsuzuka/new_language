@@ -16,7 +16,14 @@ impl<'a> GenCtx<'a> {
             // 宣言の複製は VM と同じ（`let` / `mut` は `bind_decl`・`const` はそのまま・1-6）。
             // ⚠ 以前は 3 つとも単なる格納で、`mut q = o.inner` が `o.inner` と共有されていた。
             Stmt::Let(name, ann, expr, _) | Stmt::Mut(name, ann, expr, _) | Stmt::Const(name, ann, expr, _) => {
-                let (v, vt) = self.gen_expr(expr);
+                // 番地で持つローカル（3-10 の ⅱ）なら束縛まで済む
+                let (v, vt) = match stmt {
+                    Stmt::Const(..) => self.gen_expr(expr),
+                    _ => match self.gen_addr_local_decl(name, expr) {
+                        Some(r) => r,
+                        None => return,
+                    },
+                };
                 // 数と言えるハンドルは取り出して、変数を数の置き場にする（2-10）
                 let (v, vt) = self.unbox_decl(v, vt, ann);
                 // 共用体や `Any` の `mut` 変数は、後で数でない値を持ちうるのでハンドルで持つ
@@ -122,6 +129,18 @@ impl<'a> GenCtx<'a> {
             }
             Stmt::AttrAssign { target, value, span: _ } => {
                 let (object, trait_name, attr) = attr_target(target);
+                // 番地で持つローカルの数のフィールド（3-10 の ⅱ）: 値 → 番地へ書く。書けない形は下の道（受け手の評価がハンドルにする）
+                if let (None, Some(al)) = (trait_name, self.addr_local_of(object)) {
+                    if self.addr_local_writable(&al, attr) {
+                        let (val, vt) = self.gen_expr(value);
+                        if self.emit_addr_local_write(&al, attr, &val, vt) {
+                            return;
+                        }
+                        let h = self.addr_local_handle(&al);
+                        self.emit_attr_assign_typed(&h, attr, &val, vt);
+                        return;
+                    }
+                }
                 // 番地で呼ぶ変種の本体の `self.f = v`（7-14）: 検査なしで書く（呼ぶ側が不変でないことを確かめてある）
                 if trait_name.is_none() && self.blk_self.is_some() && ident_name(object) == Some("self") {
                     let (val, vt) = self.gen_expr(value);
@@ -161,6 +180,24 @@ impl<'a> GenCtx<'a> {
             }
             Stmt::AttrCompoundAssign { target, op, value, span: _ } => {
                 let (object, trait_name, attr) = attr_target(target);
+                // 番地で持つローカルの数のフィールド（3-10 の ⅱ）: 右辺 → 番地から読む → 演算 → 番地へ書く（下と同じ順）
+                if let (None, Some(al), Expr::Attr { node_id, .. }) = (trait_name, self.addr_local_of(object), target) {
+                    let known = self.field_ty_resolved(object, attr, *node_id);
+                    let readable = known
+                        .is_some_and(|t| matches!(t, Ty::Int | Ty::Float) && self.direct_read_plan(&al.class, attr, t).is_some());
+                    if readable && self.addr_local_writable(&al, attr) {
+                        let (rv, rt) = self.gen_expr(value);
+                        if let Some((old, old_t)) = self.emit_addr_local_read(object, attr, known) {
+                            let (res, rest) = self.specialize_binop(op, &old, old_t, &rv, rt);
+                            if !self.emit_addr_local_write(&al, attr, &res, rest) {
+                                let h = self.addr_local_handle(&al);
+                                self.emit_attr_assign_typed(&h, attr, &res, rest);
+                            }
+                            return;
+                        }
+                        unreachable!("`readable` checked that the field is read from the block");
+                    }
+                }
                 // 番地で呼ぶ変種の本体の `self.f op= v`（7-14）: 右辺 → 読み → 演算 → 書き（下と同じ順）
                 if trait_name.is_none() && self.blk_self.is_some() && ident_name(object) == Some("self") {
                     let (rv, rt) = self.gen_expr(value);

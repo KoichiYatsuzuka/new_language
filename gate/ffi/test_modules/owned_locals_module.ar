@@ -1,0 +1,69 @@
+# owned_locals_module.ar — 番地で持つローカル（object_memory_plan.md 3-10 の ⅱ）。gate/ffi/owned_locals.ar が読む
+#
+# 数のフィールドを読み書きするだけの `let p = P(..)` / `mut p = P(..)` は、コンパイル済みのコードがアリーナに積まずに作り、持っている
+# 番地で持つ（フィールドは番地から読み書きする）。文の並びの終わり・`return`・`break` / `continue`・例外で抜ける道で放す
+# （scripts/obj_census.ps1 が生きている物の数で確かめる）。ほかの形で使う変数は今までどおり。
+
+class P:
+    mut x: float
+    mut y: float
+
+# 欄を持つクラス（文字列のフィールドがある）
+class Tagged:
+    mut n: int
+    mut name: str
+
+# 自前の `__init__`（合成した `__init__` でないので番地では作らない・変数はハンドルのまま）
+class Scaled:
+    mut v: float
+    fn __init__(mut self, v: float) -> None:
+        self.v = v * 2.0
+
+fn fail_if(let n: int) -> float:
+    if n == 7:
+        raise ValueError("seven")
+    return float(n)
+
+# 周ごとに作って捨てる（`continue` / `break` の道でも放す）
+fn dot_sum(let n: int) -> float:
+    mut s = 0.0
+    for i in range(n):
+        let p = P(float(i), 2.0)
+        if i == 3:
+            continue
+        if i == 9:
+            break
+        s += p.x * p.y
+    return s
+
+# 書き込み・複合代入・途中の例外
+fn bump(let n: int) -> float:
+    mut p = P(1.0, 0.0)
+    for i in range(n):
+        p.y += p.x
+        p.x = fail_if(i)
+    if n > 5:
+        return p.y
+    return p.x + p.y
+
+# 例外を捕まえる道
+fn caught(let n: int) -> float:
+    try:
+        mut p = P(1.0, 2.0)
+        p.x = fail_if(n)
+        return p.x
+    except ValueError as e:
+        return -1.0
+
+# 欄を持つクラスの数のフィールド・自前の `__init__`
+fn mixed(let n: int) -> float:
+    mut t = Tagged(n, "t")
+    t.n += 5
+    let sc = Scaled(float(n))
+    return float(t.n) + sc.v
+
+# 値として使う（番地で持たない）
+fn passed(let n: int) -> float:
+    let p = P(float(n), 2.0)
+    let q = p
+    return q.x + q.y

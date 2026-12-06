@@ -123,3 +123,4 @@ native gate/ffi/test_modules/len_concat_native_module.ar
 native gate/ffi/test_modules/list_push_inline_module.ar
 native gate/ffi/test_modules/owned_exit_paths_module.ar
 native gate/ffi/test_modules/owned_construct_module.ar
+native gate/ffi/test_modules/owned_locals_module.ar

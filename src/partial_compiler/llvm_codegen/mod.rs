@@ -278,6 +278,30 @@ fn harvest_local_slots(body: &[Stmt]) -> HashMap<String, u16> {
 /// リゾルバの判定を意味するが、リゾルバは関数単位で解決を諦める（可変長引数・未対応の宣言文・
 /// メソッド/入れ子/テンプレート）ので、**`Unresolved` だからローカルでない、とは言えない**。
 /// 分類は従来どおり `locals` 表も併用する。
+/// `__freeze__` を持ちうるこのモジュールのクラス（[`GenCtx::freeze_hook_classes`]）: 本体が定義するか、基のどれかがこのモジュールの
+/// トレイトで `__freeze__` を定義するか、このモジュールのトレイトでない（分からないので持ちうるとする）。
+fn freeze_hook_classes(stmts: &[Stmt]) -> HashSet<String> {
+    let defines = |body: &[Stmt]| body.iter().any(|m| matches!(m, Stmt::FnDef { name, .. } if name == "__freeze__"));
+    let traits: HashMap<&str, bool> = stmts
+        .iter()
+        .filter_map(|s| match s {
+            Stmt::TraitDef { name, body, .. } => Some((name.as_str(), defines(body))),
+            _ => None,
+        })
+        .collect();
+    stmts
+        .iter()
+        .filter_map(|s| match s {
+            Stmt::ClassDef { name, bases, body, .. }
+                if defines(body) || bases.iter().any(|b| traits.get(b.as_str()).copied().unwrap_or(true)) =>
+            {
+                Some(name.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 pub(super) fn ident_name(e: &Expr) -> Option<&str> {
     match e {
         Expr::Ident { name, .. } => Some(name.as_str()),
@@ -640,6 +664,9 @@ enum BlockSrc<'s> {
     /// もう取ってある番地 `p`（空のことがある）と、そのハンドル `h`。同じ受け手のフィールドを続けて読むとき
     /// （関数の入口の先読み・8-9）に、番地を 1 回だけ取って使い回す。
     Block { p: &'s str, h: &'s str },
+    /// 番地で持つローカル（object_memory_plan.md 3-10 の ⅱ・`owned_locals.rs`）の持っている番地 `p`（今までの道で作ったら null）と、
+    /// 変数のハンドル `h`（`p` が null のときの値）。外れた道は `p` が null でなければアリーナへ積んだハンドルを使う。
+    Owned { p: &'s str, h: &'s str },
 }
 
 /// 番地を並べて取る受け手 1 つ（[`GenCtx::emit_block_srcs`]）: (クラス, 親か変数のハンドル, 入れ子なら親の属性, 入れ子なら親のクラス)。
@@ -1171,6 +1198,14 @@ struct GenCtx<'a> {
     /// 外の生成が、欄へ移すつもりで評価する子の生成の呼び出し（呼び出しの `func` の式の番地・3-10 の ⅰ）。子の `gen_call` が取り出し、
     /// 当てはまればアリーナに積まずに作る。
     owned_build_for: HashSet<usize>,
+    /// この関数で番地で持てるローカル → 初期化式の呼び出しの `func` の式の番地（object_memory_plan.md 3-10 の ⅱ・
+    /// `owned_locals.rs` の [`GenCtx::addr_local_candidates`]。関数を出し始める所で決める）。
+    addr_local_cands: HashMap<String, usize>,
+    /// 番地で持つことにしたローカル（宣言を出した所で入れる・`owned_locals::AddrLocal`）。
+    addr_locals: HashMap<String, owned_locals::AddrLocal>,
+    /// `__freeze__` を持ちうるこのモジュールのクラス（本体か、基のトレイトが持つ。基がこのモジュールのトレイトでなければ持ちうるとする）。
+    /// `let` の束縛はフックを呼ぶので、番地で持たない（3-10 の ⅱ）。
+    freeze_hook_classes: HashSet<String>,
     /// `__copy__` を持つこのモジュールのクラス（3-1 の ⅳ の ②: その値は束縛で `__copy__` を呼びうるので、番地の欄へ移さない）。
     copy_hook_classes: HashSet<String>,
     /// 数と言える出どころのハンドルのレジスタ → 型区分（speed_plan.md 2-10・`num.rs`）。
@@ -2188,6 +2223,9 @@ fn generate_llvm_module_with(
         })
         .collect();
 
+    // `__freeze__` を持ちうるクラス（3-10 の ⅱ・`GenCtx::freeze_hook_classes`）
+    let freeze_hook_classes = freeze_hook_classes(stmts);
+
     let module_fns: HashSet<String> = eligible.iter().map(|f| f.symbol.clone()).collect();
     let fn_sigs: HashMap<String, FnSig> = eligible.iter().map(|f| {
         (f.symbol.clone(), FnSig {
@@ -2256,6 +2294,7 @@ fn generate_llvm_module_with(
         ctx.raw_classes = raw_classes.clone();
         ctx.slot_classes = slot_classes.clone();
         ctx.copy_hook_classes = copy_hook_classes.clone();
+        ctx.freeze_hook_classes = freeze_hook_classes.clone();
         ctx.slot_fields = slot_fields.clone();
         ctx.plain_fns = plain_fns.clone();
         ctx.plain_methods = plain_methods.clone();
@@ -2447,6 +2486,7 @@ mod coll_inline;
 mod pinned;
 mod num;
 mod owned;
+mod owned_locals;
 mod expr;
 mod stmt;
 mod function;
