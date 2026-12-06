@@ -34,3 +34,24 @@ mut z = m.Lazy("z")
 check_eq(m.fill_lazy(z, 4.0), 4.0, "a store into a field __init__ left empty")
 check_eq(z.pos.x, 4.0, "the stored child is seen by the VM")
 check_eq(m.fill_lazy(z, 6.0), 6.0, "a second store into the now filled field")
+
+# 変数の値の格納（3-10 の ⅺ）: 周 i で b.pos.x = 1 + i → 1 + 2 + 3、q.y = 2、b.pos.y = 2 + 10
+check_eq(m.store_var(3), 6.0 + 2.0 + 12.0, "a mut local's value is copied into the field")
+mut pb = m.Body("pm", m.V(0.0, 0.0), m.V(0.0, 0.0), 0)
+mut pv = m.V(7.0, 8.0)
+m.put_mut(pb, pv)
+check_eq([pb.pos.x, pb.pos.y, pv.x, pv.y], [7.0, 108.0, -1.0, 8.0], "a mut parameter's value is copied into the field")
+check_eq(m.put_let(pb, 2.5), 2.5, "a let value is copied into the field")
+mut errs4: list[str] = []
+try:
+    m.write_after_let(pb)
+except TypeError as e:
+    errs4.append("frozen")
+check_eq(errs4, ["frozen"], "the copy of a let value stays frozen (as in the VM)")
+mut eb = m.Body("ev", m.V(5.0, 6.0), m.V(0.0, 0.0), 0)
+mut errs5: list[str] = []
+try:
+    m.store_var_then_fail(eb, 3)
+except IndexError as e:
+    errs5.append("index")
+check_eq([errs5, [eb.pos.x, eb.pos.y]], [["index"], [5.0, 6.0]], "no store after the error")

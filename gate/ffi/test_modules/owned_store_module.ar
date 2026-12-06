@@ -82,3 +82,41 @@ fn store_then_fail(mut b: Body, let n: int) -> None:
 fn fill_lazy(mut z: Lazy, let x: float) -> float:
     z.pos = V(x, 0.0)
     return z.pos.x
+
+# 変数の値を格納する（写す・3-10 の ⅺ）: 格納の後で元を書き換えても欄の写しは変わらず、欄を書き換えても元は変わらない
+fn store_var(let n: int) -> float:
+    mut b = Body("v", V(0.0, 0.0), V(0.0, 0.0), 0)
+    mut q = V(1.0, 2.0)
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        b.pos = q
+        q.x += 1.0
+        acc += b.pos.x
+        b.pos.y += 10.0
+        i += 1
+    return acc + q.y + b.pos.y
+
+# `mut` 仮引数の値を格納する（呼ぶ側と共有する `v` の写し）
+fn put_mut(mut b: Body, mut v: V) -> None:
+    b.pos = v
+    v.x = -1.0
+    b.pos.y += 100.0
+
+# `let` の値を格納する: 写しは凍った印ごと写る（VM と同じ・欄の写しへの書き込みは誤り）
+fn put_let(mut b: Body, let x: float) -> float:
+    let q = V(x, 0.0)
+    b.pos = q
+    return b.pos.x
+
+fn write_after_let(mut b: Body) -> None:
+    let q = V(1.0, 1.0)
+    b.pos = q
+    b.pos.x = 5.0
+
+# 右辺の評価の後で誤り: 格納は起きない
+fn store_var_then_fail(mut b: Body, let n: int) -> None:
+    mut q = V(3.0, 4.0)
+    let xs = [1.0]
+    q.x = xs[n]
+    b.pos = q

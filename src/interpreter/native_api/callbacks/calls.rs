@@ -579,6 +579,24 @@ pub(super) extern "C" fn ar_list_push_at(slot: *const u8, list_h: i64, item_h: i
 /// 積まずに作ったインスタンスの持っている番地 `p` の参照を受け取って入れる（参照の数は変えない・生成コードは以後 `p` を持たない）。
 /// 値の扱いは field 101 / 135 に生成の結果（2）を渡したときと同じ。`slot` が空でなければ欄の番地（field 135）、空なら `list_h`（field 101）。
 /// 誤りが積まれていれば何もせずに参照を放す。
+/// field 147（object_memory_plan.md 3-10 の ⅺ）: インスタンスの番地 `p`（生きている物・参照は受け取らない）の値を、VM のフィールドへの
+/// 格納と同じ規則で写し（`Interpreter::store_copy`・変数の値は誰かが持つので写す）、写しの持っている番地を返す。インタープリターの状態は
+/// 使わない。誤りが積まれていれば何もせずに空（生成コードは今までの道へ回り、そこで何もしない）。
+pub(super) extern "C" fn ar_copy_for_store(p: *mut u64) -> *mut u64 {
+    use crate::interpreter::value::owned_addr::{self, HeapKind};
+    if p.is_null() || with_state(|s| s.borrow().error.is_some()) {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: 生成コードは生きているインスタンスの番地だけを渡す。値は参照を 1 つ足して作る
+    let Some(v) = (unsafe { owned_addr::to_value(p, HeapKind::Instance) }) else {
+        unreachable!("an instance address always becomes a value")
+    };
+    match crate::interpreter::Interpreter::store_copy(v) {
+        crate::interpreter::Value::Instance(r) => r.into_block(),
+        other => unreachable!("a copy of an instance is an instance: {other:?}"),
+    }
+}
+
 pub(super) extern "C" fn ar_list_push_owned(slot: *const u8, list_h: i64, p: *mut u64) {
     use crate::interpreter::value::owned_addr::{self, HeapKind};
     // SAFETY: 生成コードは持っている番地だけを渡し、以後使わない

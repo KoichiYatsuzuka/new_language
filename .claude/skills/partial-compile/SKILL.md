@@ -939,6 +939,16 @@ the body declares (parameter, local, nested `fn`) disqualifies the function: a f
 hold `_own` results without copying. Methods still return handles. Measured (7730U): `let p = again(i)` with `again` = `return mk(i)`
 80 → 48 ns.
 
+**Variable values copied into fields by address (3-10 ⅺ, `owned_stores.rs`).** `p.c = q` with `p` as in ⅸ and `q` a `mut` address-held
+local or `mut` address parameter of exactly the slot's class: field 147 `copy_for_store` takes `q`'s block and returns an owned address of
+the VM's store copy (`Interpreter::store_copy`, no interpreter state — census kind Runtime); the copy then goes through ⅸ's fast path
+(`emit_child_move_paths`, shared). Slow path: a made copy goes to the arena (`CB_OBJ_GIVE_HANDLE`) and is stored with
+`CB_ASSIGN_ATTR_FRESH`; no copy (old-path `q`, pending error) stores `q`'s handle with the copying `CB_ASSIGN_ATTR_IC`. The scan records
+`Scan::var_stores` and does not disqualify `q`. ⚠ `let` sources are excluded: the VM's copy keeps the frozen flag (`let q = V(..);
+b.pos = q; b.pos.x = 5.0` raises), but address-held `let` values are never frozen, so a `let` name used as a store source stays a
+frozen handle. ⚠ Stores into `self.c` keep `q` on the old path (`self` is never held by address, so addressing `q` only adds a
+conversion). Measured (7730U): `b.pos = q` per iteration 134 → 37 ns.
+
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
 - a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is

@@ -21,6 +21,12 @@ impl Interpreter {
     ///   共有とみなして写す（遅いだけで結果は同じ）。逆に、持ち主がいる値を「共有していない」と誤ることは無い。
     /// ⚠ コンパイル済みコードのコールバックから来る値は、アリーナの欄が 1 個持つので必ず写す（2-4 で扱う）。
     pub(crate) fn copy_for_store(&self, val: Value) -> Value {
+        Self::store_copy(val)
+    }
+
+    /// [`Self::copy_for_store`] の本体（インタープリターの状態を使わない・生成コードが番地で写すコールバック field 147 も呼ぶ・
+    /// object_memory_plan.md 3-10 の ⅺ）。
+    pub(crate) fn store_copy(val: Value) -> Value {
         let unshared = Self::is_unshared(&val, 1);
         crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &val, unshared);
         if unshared {

@@ -177,6 +177,8 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_OBJ_GIVE_HANDLE, "OBJ_GIVE_HANDLE", Bridge),
     // リストはハンドル
     (CB_LIST_PUSH_OWNED, "LIST_PUSH_OWNED", Handle),
+    // インタープリターの状態を使わない写し
+    (CB_COPY_FOR_STORE, "COPY_FOR_STORE", Runtime),
 ];
 
 /// 欄の番号の (名前, 頼り方)。表に無ければ `None`。

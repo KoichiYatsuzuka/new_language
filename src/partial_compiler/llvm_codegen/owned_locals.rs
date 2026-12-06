@@ -32,7 +32,7 @@
 // （[`GenCtx::owned_receiver_block`]）。
 //
 // 作りたての子の格納（3-10 の ⅸ・`owned_stores.rs`）: `mut` の変数・`mut` 仮引数の `p.c = C(..)` も、上の候補の条件を満たす使い方として
-// 数える（子を欄へ番地のまま移す）。
+// 数える（子を欄へ番地のまま移す）。`p.c = q`（3-10 の ⅺ）も同じく数え、右辺の `q` は外さない（写しを番地で作る）。
 //
 // 戻り値を持っている番地で返す関数（3-10 の ⅳ・`owned_returns.rs`）の呼び出し `f(..)` も、生成と同じに扱う: `let p = f(..)` / `mut p = f(..)` は
 // 番地で持つローカルの候補（クラスは `f` の戻り値のクラス）、番地で受け取る仮引数への引数 `f(..)` は番地を渡す。どちらも `@f_own` を呼ぶ
@@ -77,6 +77,9 @@ struct Scan {
     /// `名前.属性 = C(..)`（位置引数だけの生成か関数の呼び出し）→ (名前, 属性, `C`)。作りたての子を欄へ移す格納（3-10 の ⅸ・
     /// `owned_stores.rs`）
     stores: Vec<(String, String, String)>,
+    /// `名前.属性 = 変数`（右辺が素の名前）→ (名前, 属性, 変数)。変数の値の写しを番地で作って欄へ移す格納（3-10 の ⅺ）。右辺の変数は
+    /// この形では外さない（番地で持たないなら安全網がハンドルにする）
+    var_stores: Vec<(String, String, String)>,
     args: Vec<(String, String, usize)>,
     bad: HashSet<String>,
 }
@@ -146,6 +149,15 @@ fn scan_stmt(stmt: &Stmt, nested: bool, s: &mut Scan) {
             let (ctor, _) = ctor_call(value).unwrap_or_default();
             s.stores.push((ident_name(object).unwrap_or_default().to_string(), attr.clone(), ctor));
             scan_expr(value, nested, s);
+            return;
+        }
+        // `p.c = q`（3-10 の ⅺ）。受け手が `self`（番地で持たない）なら、`q` を番地で持っても安全網がハンドルへ戻すだけなので、今までどおり
+        // 値として使う形（下の道で `q` を外す）
+        Stmt::AttrAssign { target: Expr::Attr { object, attr, .. }, value, .. }
+            if !nested && ident_name(object).is_some_and(|n| n != "self") && ident_name(value).is_some() =>
+        {
+            let (n, q) = (ident_name(object).unwrap_or_default(), ident_name(value).unwrap_or_default());
+            s.var_stores.push((n.to_string(), attr.clone(), q.to_string()));
             return;
         }
         Stmt::AttrAssign { target: Expr::Attr { object, attr, .. }, value, .. }
@@ -311,7 +323,10 @@ impl<'a> GenCtx<'a> {
                 .iter()
                 .filter(|(n, _, _)| n == name)
                 .all(|(_, c, ctor)| self.store_use_ok(class, c, ctor, &s.decls, !*is_let));
-            if fields_ok && args_ok && calls_ok && stores_ok {
+            let var_ok = s.var_stores.iter().filter(|(n, _, _)| n == name).all(|(_, c, _)| self.var_store_ok(class, c, !*is_let))
+                // `let` の値を格納の右辺に使うなら外す: VM の写しは凍った印も写すが、番地で持つ `let` は凍らせていない（3-10 の ⅺ）
+                && (!*is_let || !s.var_stores.iter().any(|(_, _, q)| q == name));
+            if fields_ok && args_ok && calls_ok && stores_ok && var_ok {
                 out.insert(name.clone(), (*key, *is_let));
                 let mut cs: Vec<String> = Vec::new();
                 for (_, c, _) in s.uses.iter().filter(|(n, _, sub)| n == name && sub.is_some()) {
@@ -507,7 +522,8 @@ impl<'a> GenCtx<'a> {
         scan_stmts(body, false, &mut s);
         let used = s.uses.iter().any(|(n, _, _)| n == &p.name)
             || s.calls.iter().any(|(n, _, _, _)| n == &p.name)
-            || s.stores.iter().any(|(n, _, _)| n == &p.name);
+            || s.stores.iter().any(|(n, _, _)| n == &p.name)
+            || s.var_stores.iter().any(|(n, _, q)| n == &p.name || q == &p.name);
         (used && self.param_paths_readable(class, &p.name, body, true)).then(|| class.to_string())
     }
 
@@ -525,6 +541,8 @@ impl<'a> GenCtx<'a> {
             })
             && s.calls.iter().filter(|(n, _, _, _)| n == name).all(|(_, m, k, leaves)| *leaves && self.blk_receiver_ok(class, m, *k, !mutable))
             && s.stores.iter().filter(|(n, _, _)| n == name).all(|(_, c, ctor)| self.store_use_ok(class, c, ctor, &s.decls, mutable))
+            && s.var_stores.iter().filter(|(n, _, _)| n == name).all(|(_, c, _)| self.var_store_ok(class, c, mutable))
+            && (mutable || !s.var_stores.iter().any(|(_, _, q)| q == name))
     }
 
     /// `class` の受け手 `x.method(..)`（引数 `nargs` 個）を、受け手の番地のまま `@X_blk` へ渡せるか（3-10 の ⅷ）: 番地で呼ぶ変種を
@@ -560,6 +578,7 @@ impl<'a> GenCtx<'a> {
         s.uses.iter().any(|(n, _, sub)| n == name && sub.is_some())
             || s.calls.iter().any(|(n, _, _, _)| n == name)
             || s.stores.iter().any(|(n, _, _)| n == name)
+            || s.var_stores.iter().any(|(n, _, q)| n == name || q == name)
     }
 
     /// `e` が番地で持つローカルか、塊を覚えた番地で受け取る仮引数の名前なら、(速い道の塊〔今までの道で作った・誤りが積まれた後なら空〕,

@@ -5,7 +5,7 @@
 // - `c` が欄を持つクラスの `mut` の子のインスタンスの欄（[`GenCtx::child_field_class`]）で、`C` はその宣言のクラスそのもの（`__copy__` を
 //   持たない）
 // - 値が位置引数だけの `C(..)` か、`C` を持っている番地で返す関数の呼び出し（3-10 の ⅳ）。どちらも作りたてで、誰とも共有していない
-//   （今までの道の `copy_for_store` も写さない）。⚠ 変数の値（`p.c = q`）は写すので、参照を足して移すだけでは済まない（対象外）
+//   （今までの道の `copy_for_store` も写さない）。変数の値（`p.c = q`）は写す（下の 3-10 の ⅺ）
 //
 // 出すコード:
 // - 速い道: 親の塊が取れ（番地で持つローカルは置き場の番地。`mut` 仮引数は誤りが積まれていれば空になる置き場 `%_ip_p`）、子を番地で
@@ -16,6 +16,12 @@
 //   （`CB_ASSIGN_ATTR_FRESH`）で入れる。道の中で積んだハンドルは巻き戻す（格納が値を取り出すので残す値は無い）
 // - 共有中の親は、格納した値に共有中の印を立てる必要があるので今までの道（`InstWriteGuard` が立てる）。不変の印・未初期化の欄も
 //   今までの道（同じ誤り）
+//
+// `p.c = q`（3-10 の ⅺ・`q` は番地で持つ `mut` のローカルか番地で受け取る `mut` 仮引数で、クラスが `c` の宣言のクラスそのもの。`let` の
+// ものは VM の写しが凍った印も写すが、番地で持つ `let` は凍らせていないので外す）: VM の格納と同じ写しを
+// `CB_COPY_FOR_STORE` で番地のまま作り（インタープリターの状態を使わない）、同じ速い道で欄へ移す。外れた道は、写しを作れたならアリーナへ
+// 移したハンドルを `CB_ASSIGN_ATTR_FRESH` で、作れなかった（`q` が今までの道のハンドル・誤りが積まれている）なら `q` のハンドルを今までの
+// 格納（写す）で入れる（[`GenCtx::gen_var_child_store`]）。
 //
 // 子の番地を覚えた置き場は、格納の後で新しい子（速い道）か空（外れた道）にする: 番地で持つローカルの `child_block_slots`（3-10 の ⅵ）と、
 // `mut` 仮引数の `ap_vars`（3-10 の ⅶ）。番地で持つ `mut` のローカルを番地で受け取る `mut` 仮引数へ渡した呼び出しの後も、呼ばれた側が
@@ -40,6 +46,13 @@ impl<'a> GenCtx<'a> {
     /// 移せる格納（[`Self::child_store_ok`]）か、`c` が番地から読み書きする数のフィールド（関数の結果を書く・3-10 の ⅱ と同じ）。
     pub(super) fn store_use_ok(&self, class: &str, c: &str, ctor: &str, decls: &HashMap<String, usize>, mutable: bool) -> bool {
         (mutable && self.child_store_ok(class, c, ctor, decls)) || self.num_field_readable(class, c)
+    }
+
+    /// 走査の格納 `p.c = q`（`p` のクラス `class`）が候補の条件を満たす使い方か: `mutable` で `c` が写しを移せる子の欄（3-10 の ⅺ）か、
+    /// `c` が番地から読み書きする数のフィールド（`p.x = y`・3-10 の ⅱ と同じ）。`q` のクラスは生成のときに見る（違えば今までの道）。
+    pub(super) fn var_store_ok(&self, class: &str, c: &str, mutable: bool) -> bool {
+        (mutable && self.child_field_class(class, c).is_some_and(|cc| self.child_store_field(class, c, &cc)))
+            || self.num_field_readable(class, c)
     }
 
     /// `class.c`（子のクラス `cc`）が、作りたての子を移せる欄か: `mut` の欄で、`cc` が `__copy__` を持たない。
@@ -75,6 +88,10 @@ impl<'a> GenCtx<'a> {
         let Some(cc) = self.child_field_class(&pclass, attr) else { return false };
         if !self.child_store_field(&pclass, attr, &cc) {
             return false;
+        }
+        // `p.c = q`（`q` は番地で持つローカルか番地で受け取る仮引数・クラスが `cc`）: 写しを番地で作って移す（3-10 の ⅺ）
+        if let Some(q) = ident_name(value) {
+            return self.gen_var_child_store(&name, local.as_ref(), &pclass, attr, &cc, value, q);
         }
         let Expr::Call { func, args, .. } = value else { return false };
         let ctor_ok = args.iter().all(|a| matches!(a, CallArg::Positional(_)))
@@ -120,6 +137,98 @@ impl<'a> GenCtx<'a> {
         true
     }
 
+    /// `p.c = q`（[`Self::gen_owned_child_store`] の右辺が変数の形・3-10 の ⅺ）。`q` が番地で持つローカルか番地で受け取る仮引数でクラスが
+    /// `cc` なら、`CB_COPY_FOR_STORE` で VM の格納と同じ写しを番地で作り（インタープリターの状態を使わない）、[`Self::emit_owned_child_move`] と
+    /// 同じ速い道で欄へ移す。外れた道は、写しを作れたならアリーナへ移したハンドルを `CB_ASSIGN_ATTR_FRESH` で（もう写さない）、作れなかった
+    /// （`q` が今までの道のハンドル・誤りが積まれている）なら `q` のハンドルを今までの格納（写す）で入れる。当てはまらなければ何も出さずに `false`。
+    #[allow(clippy::too_many_arguments)]
+    fn gen_var_child_store(
+        &mut self,
+        name: &str,
+        local: Option<&super::owned_locals::AddrLocal>,
+        pclass: &str,
+        attr: &str,
+        cc: &str,
+        value: &Expr,
+        q: &str,
+    ) -> bool {
+        use super::owned::ObjTy;
+        let Some(loc) = self.inst_slot_of(pclass, attr, cc) else { return false };
+        // 右辺の (本当の塊〔今までの道なら空〕, ハンドル)
+        // ⚠ 写す元は `mut` のもの（番地で持つ `mut` のローカル・番地で受け取る `mut` 仮引数）だけ: VM の写しは凍った印も写す
+        //   （`let q = V(..); b.pos = q; b.pos.x = 5.0` は `TypeError`）が、番地で持つ `let` のローカル・`let` 仮引数は凍らせていない
+        let src = match self.addr_local_of(value) {
+            Some(al) if al.class == cc && !al.is_let => {
+                let (p, h) = self.load_addr_local(&al);
+                Some((p, h))
+            }
+            Some(_) => None,
+            None => match self.addr_param_blocks.get(q) {
+                Some((_, _, c)) if c == cc && self.mut_param_blocks.contains(q) => {
+                    self.addr_param_src(q).map(|(_, real, h)| (real, h))
+                }
+                _ => None,
+            },
+        };
+        let Some((sreal, sh)) = src else { return false };
+        if self.terminated {
+            return true;
+        }
+        let (p, real, h) = match local {
+            Some(al) => {
+                let (p, h) = self.load_addr_local(al);
+                (p.clone(), p, h)
+            }
+            None => self.addr_param_src(name).expect("a registered parameter"),
+        };
+        let cache = match local {
+            Some(_) if self.addr_local_children.get(name).is_some_and(|cs| cs.iter().any(|c| c == attr)) => {
+                Some(self.child_block_slot(name, attr))
+            }
+            Some(_) => None,
+            None => self.mut_param_child_slot(name, attr, cc),
+        };
+        // 写し（右辺の塊が空なら空）。一時の置き場に持つ（移す前に抜ける道で放す）
+        let snull = self.fresh_reg();
+        self.ec(&format!("{snull} = icmp eq ptr {sreal}, null"));
+        let (b_copy, b_got) = (self.fresh_blk(), self.fresh_blk());
+        let from = self.cur_blk.clone();
+        self.br_cond(&snull, &b_got, &b_copy);
+        self.start_block(&b_copy);
+        let made = self.call_cb(CB_COPY_FOR_STORE, &[format!("ptr {sreal}")]);
+        let copy_end = self.cur_blk.clone();
+        self.br(&b_got);
+        self.start_block(&b_got);
+        let c = self.fresh_reg();
+        self.ec(&format!("{c} = phi ptr [ {made}, %{copy_end} ], [ null, %{from} ]"));
+        let tmp = self.new_temp_owned_slot(ObjTy::Instance(cc.to_string()));
+        self.ec(&format!("store ptr {c}, ptr {tmp}"));
+        let fallback = |s: &mut Self| {
+            // 写しを作れたならアリーナへ移して取り出して入れる（もう写さない）、作れなかったなら右辺のハンドルを写して入れる
+            let ph = s.owned_inst_handle(&real, &h);
+            let cn = s.fresh_reg();
+            s.ec(&format!("{cn} = icmp eq ptr {c}, null"));
+            let (b_give, b_plain, b_end) = (s.fresh_blk(), s.fresh_blk(), s.fresh_blk());
+            s.br_cond(&cn, &b_plain, &b_give);
+            s.start_block(&b_give);
+            let vh = s.call_cb(CB_OBJ_GIVE_HANDLE, &[format!("ptr {c}"), format!("i32 {}", HeapKind::Instance.code())]);
+            s.ec(&format!("store ptr null, ptr {tmp}"));
+            s.fresh_regs.insert(vh.clone());
+            s.emit_attr_assign(&ph, attr, &vh);
+            s.br(&b_end);
+            s.start_block(&b_plain);
+            // 写しは無い（置き場は初めから空。道によらず書くので、後始末の道のたどり〔単体テスト〕と合う）
+            s.ec(&format!("store ptr null, ptr {tmp}"));
+            let qh = s.owned_inst_handle(&sreal, &sh);
+            s.emit_attr_assign(&ph, attr, &qh);
+            s.br(&b_end);
+            s.start_block(&b_end);
+        };
+        self.emit_child_move_paths(&p, loc, &c, &tmp, cache.as_deref(), fallback);
+        self.forget_owned_slot(&tmp);
+        true
+    }
+
     /// 速い道と外れた道を出す（[`Self::gen_owned_child_store`]）。`p` は速い道の親の塊（空なら外れる）、`real` / `h` は外れた道で親の
     /// ハンドルを作る塊とハンドル、`loc` は欄の (番号, 塊の先頭からの位置)、`v` は子の値（今までの道で作ったならそのハンドル）、`child` は
     /// (子の持っている番地〔今までの道なら空〕, 一時の置き場)、`cache` は子の番地を覚えた置き場。
@@ -135,12 +244,33 @@ impl<'a> GenCtx<'a> {
         child: (&str, &str),
         cache: Option<&str>,
     ) {
+        let (blk, tmp) = child;
+        // 今までの道: 子をアリーナへ移したハンドルを親のハンドルへ格納する（作りたての値は取り出して入れる）
+        let fallback = |s: &mut Self| {
+            let vh = s.settle_owned(v, false);
+            let ph = s.owned_inst_handle(real, h);
+            s.emit_attr_assign(&ph, attr, &vh);
+        };
+        self.emit_child_move_paths(p, loc, blk, tmp, cache, fallback);
+    }
+
+    /// 子の持っている番地 `blk`（一時の置き場 `tmp` が持つ・空でありうる）を親の塊 `p` の欄 `loc`（(番号, 位置)）へ移す速い道と、外れた道
+    /// `fallback`（巻き戻す道の中で出す・今までの格納）を出す。条件は、親の塊と子の番地が空でなく、親の不変の印が倒れて欄の初期化の印が
+    /// 立ち、管理用の語に書き・読みの借用と共有中の印が無いこと。子の番地を覚えた置き場 `cache` は、速い道なら新しい子・外れた道なら空にする。
+    fn emit_child_move_paths(
+        &mut self,
+        p: &str,
+        loc: (usize, usize),
+        blk: &str,
+        tmp: &str,
+        cache: Option<&str>,
+        fallback: impl FnOnce(&mut Self),
+    ) {
         use crate::interpreter::value::{block, mgmt};
         if self.terminated {
             return;
         }
         let (idx, offset) = loc;
-        let (blk, tmp) = child;
         let init_bit = block::init_bit(idx);
         let (bchk, bword, bfast, bslow, bdone) =
             (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
@@ -183,12 +313,10 @@ impl<'a> GenCtx<'a> {
         }
         self.br(&bdone);
 
-        // 今までの道: 子をアリーナへ移したハンドルを親のハンドルへ格納する（作りたての値は取り出して入れる）
+        // 今までの道（道の中で積んだハンドルは巻き戻す: 格納が値を取り出すか写すので残す値は無い）
         self.start_block(&bslow);
         let region = self.begin_fallback_region();
-        let vh = self.settle_owned(v, false);
-        let ph = self.owned_inst_handle(real, h);
-        self.emit_attr_assign(&ph, attr, &vh);
+        fallback(self);
         self.end_fallback_region(region);
         if let Some(slot) = cache {
             self.ec(&format!("store ptr null, ptr {slot}"));

@@ -799,7 +799,9 @@ fn copied(mut b: B, let v: V) -> None:
     assert!(l[after_put..].iter().any(|x| x.starts_with("store ptr null, ptr %_cb")), "the child slot is forgotten after the call");
     let bad = slots_live_at_ret(&l);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
-    assert!(!ir.contains("@copied_pre("), "a variable's value is copied: not by address");
+    // 変数の値の格納（3-10 の ⅺ）: `mut b` は番地で受け取るが、`let v` は凍った写しを作る今までの道（番地で受け取らない）
+    assert!(ir.contains("define internal i64 @copied_pre(i64 %_h0, i64 %_h1, ptr %_bpa0)"), "only the mut parameter by address");
+    assert_eq!(calls(&body("copied_pre"), super::CB_COPY_FOR_STORE), 0);
 }
 
 /// 同じ形の関数を返す `return g(..)`（object_memory_plan.md 3-10 の ⅹ）: `g` も持っている番地で返すなら、`@f_own` は `@g_own` を呼んで番地を
@@ -852,4 +854,36 @@ fn local(let i: int) -> P:
         let bad = slots_live_at_ret(&body(f));
         assert!(bad.is_empty(), "{f}: slots still hold an address at ret: {bad:?}");
     }
+}
+
+/// 変数の値の格納（object_memory_plan.md 3-10 の ⅺ）: `mut` の値の `p.c = q` は `CB_COPY_FOR_STORE` で写しを番地で作って欄へ移す。`let` の値は
+/// VM の写しが凍った印も写すので番地で受け取らず、今までの格納（ハンドル）で写す。
+#[test]
+fn variable_values_are_copied_by_address() {
+    const SRC: &str = "\
+class V:
+    mut x: float
+
+class B:
+    mut name: str
+    mut pos: V
+
+fn put(mut b: B, mut v: V) -> None:
+    b.pos = v
+
+fn keep(mut b: B, let v: V) -> None:
+    b.pos = v
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    assert!(ir.contains("define internal i64 @put_pre(i64 %_h0, i64 %_h1, ptr %_bpa0, ptr %_bpa1)"), "both by address");
+    let p = body("put_pre");
+    assert_eq!(calls(&p, super::CB_COPY_FOR_STORE), 1, "{p:?}");
+    assert_eq!(calls(&p, super::CB_OBJ_RC_SLOW), 1, "the old child is released: {p:?}");
+    let bad = slots_live_at_ret(&p);
+    assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
+    assert!(ir.contains("define internal i64 @keep_pre(i64 %_h0, i64 %_h1, ptr %_bpa0)"), "the let value is not taken by address");
+    assert_eq!(calls(&body("keep_pre"), super::CB_COPY_FOR_STORE), 0);
 }

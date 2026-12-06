@@ -88,7 +88,7 @@ Write-Host ''
 Write-Host 'by kind (call sites)'
 foreach ($k in $kinds) {
     $line = '  {0,-13} {1,7}' -f $k, $b.Kind[$k]
-    if ($base) { $line += ('   base {0,7}  diff {1,+7;-7;0}' -f $base.Kind[$k], ($b.Kind[$k] - $base.Kind[$k])) }
+    if ($base) { $line += ('   base {0,7}  diff {1,7:+0;-0;0}' -f $base.Kind[$k], ($b.Kind[$k] - $base.Kind[$k])) }
     Write-Host $line
 }
 Write-Host ''
@@ -104,7 +104,7 @@ $rows = foreach ($n in $all.Keys) {
 $rows = $rows | Sort-Object -Property @{ Expression = { $_.Now }; Descending = $true }, N
 foreach ($r in ($rows | Select-Object -First $Top)) {
     $line = '  {0,3} {1,-22} {2,-8} {3,7}' -f $r.N, $r.Name, $r.Kind, $r.Now
-    if ($base) { $line += ('   base {0,7}  diff {1,+7;-7;0}' -f $r.Was, ($r.Now - $r.Was)) }
+    if ($base) { $line += ('   base {0,7}  diff {1,7:+0;-0;0}' -f $r.Was, ($r.Now - $r.Was)) }
     Write-Host $line
 }
 if ($base) {
