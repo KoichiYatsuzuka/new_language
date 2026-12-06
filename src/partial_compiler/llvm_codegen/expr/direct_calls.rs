@@ -221,17 +221,19 @@ impl<'a> GenCtx<'a> {
     /// メソッドの 1-5 と同じ `abi_operand`）。⚠ 以前は `let` 仮引数を引数が `let` でも毎回 `deep_copy_value` で
     /// 複製しており、余計に遅いうえ、`__copy__` を持つクラスで VM（`copy_value`）と違う写しを作っていた。
     pub(super) fn emit_module_fn_call(&mut self, name: &str, args: &[CallArg], arg_exprs: &[(String, Ty)]) -> (String, Ty) {
-        self.emit_module_fn_call_with(name, args, arg_exprs, &[])
+        self.emit_module_fn_call_with(name, args, arg_exprs, &[], None)
     }
 
     /// [`Self::emit_module_fn_call`] の、番地で受け取る仮引数（3-10 の ⅲ）へ番地を渡す版。`blocks[i]` が `Some` の引数は、その番地を
     /// `_pre` の `ptr %_bpa{i}` へ渡し、ハンドル（`0` でありうる）は写さずに渡す（`owned_locals.rs` の先頭）。
+    /// `own` が `Some(クラス)` なら、戻り値を持っている番地で返す変種 `@{name}_own` を呼ぶ（3-10 の ⅳ・[`Self::call_own`]）。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_module_fn_call_with(
         &mut self,
         name: &str,
         args: &[CallArg],
         arg_exprs: &[(String, Ty)],
         blocks: &[Option<String>],
+        own: Option<&str>,
     ) -> (String, Ty) {
         let sig = &self.fn_sigs[name];
         let (muts, tys, ret) = (sig.param_mutabilities.clone(), sig.param_tys.clone(), sig.ret);
@@ -249,6 +251,9 @@ impl<'a> GenCtx<'a> {
             })
             .collect();
         let save = self.finish_call_save(outer);
+        if let Some(class) = own {
+            return self.call_own(name, &ops.join(", "), save, blocks, class);
+        }
         let pre = blocks.iter().any(Option::is_some).then(|| PreArgs {
             self_block: None,
             children: Vec::new(),

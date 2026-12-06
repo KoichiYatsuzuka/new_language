@@ -22,6 +22,10 @@
 // ハンドルは速い道なら 0）。どちらも束縛の写し（`copy_for_let`）をしない: 作りたての値・`let` の値は写さずに束縛し、凍らせるのは数の
 // フィールドを読むだけの本体からは見分けられない。番地で持つローカルを引数に渡すのは、この形の呼び出しの `let` 仮引数へ渡すときだけ
 // （走査の `args`）。
+//
+// 戻り値を持っている番地で返す関数（3-10 の ⅳ・`owned_returns.rs`）の呼び出し `f(..)` も、生成と同じに扱う: `let p = f(..)` / `mut p = f(..)` は
+// 番地で持つローカルの候補（クラスは `f` の戻り値のクラス）、番地で受け取る仮引数への引数 `f(..)` は番地を渡す。どちらも `@f_own` を呼ぶ
+// （[`GenCtx::gen_module_fn_call_owned`]）。`f` の戻り値はどれも作りたてなので、写さずに持ってよい。
 
 use crate::ast::{CallArg, Expr, Param, Stmt};
 use crate::expr_walk::SubPart;
@@ -65,8 +69,9 @@ impl Scan {
     }
 }
 
-/// `expr` が位置引数だけの `C(..)`（`C` は名前）なら (`C`, `func` の式の番地)。
-fn ctor_call(expr: &Expr) -> Option<(String, usize)> {
+/// `expr` が位置引数だけの `C(..)`（`C` は名前）なら (`C`, `func` の式の番地)。`C` はクラスの名前か、戻り値を持っている番地で返す
+/// 関数の名前（3-10 の ⅳ・呼ぶ側が [`GenCtx::owned_ret_fns`] で引く）。
+pub(super) fn ctor_call(expr: &Expr) -> Option<(String, usize)> {
     let Expr::Call { func, args, .. } = expr else { return None };
     let class = ident_name(func)?;
     if !args.iter().all(|a| matches!(a, CallArg::Positional(_))) {
@@ -166,7 +171,12 @@ impl<'a> GenCtx<'a> {
         }
         scan_stmts(body, false, &mut s);
         let mut out = HashMap::new();
-        for (name, (class, key, is_let)) in &s.ctors {
+        for (name, (ctor, key, is_let)) in &s.ctors {
+            // 戻り値を持っている番地で返す関数の呼び出しなら、その戻り値のクラス（同名のローカルがあれば外れる）
+            let class = match self.owned_ret_fns.get(ctor) {
+                Some(c) if !s.decls.contains_key(ctor) => c,
+                _ => ctor,
+            };
             if s.decls.get(name) != Some(&1) || s.bad.contains(name) || !self.block_readable_class(class) {
                 continue;
             }
@@ -337,8 +347,12 @@ impl<'a> GenCtx<'a> {
                     continue;
                 }
             }
+            // そのクラスの生成か、そのクラスを持っている番地で返す関数の呼び出し（3-10 の ⅳ）
+            let produces = |f: &Expr, c: &str| {
+                ident_name(f).is_some_and(|n| n == c || self.owned_ret_fns.get(n).is_some_and(|rc| rc == c))
+            };
             let key = match (&class, e) {
-                (Some(c), Expr::Call { func, .. }) if ident_name(func) == Some(c.as_str()) => {
+                (Some(c), Expr::Call { func, .. }) if produces(func, c) => {
                     let k = &**func as *const Expr as usize;
                     self.owned_build_for.insert(k);
                     Some(k)
@@ -364,7 +378,18 @@ impl<'a> GenCtx<'a> {
     /// 自由関数 `name` を直接呼ぶ（[`Self::gen_module_fn_args`] で評価し、[`Self::emit_module_fn_call_with`] で呼び、一時の置き場を放す）。
     pub(super) fn gen_module_fn_call(&mut self, name: &str, args: &[CallArg]) -> (String, Ty) {
         let (vals, blocks, temps) = self.gen_module_fn_args(name, args);
-        let r = self.emit_module_fn_call_with(name, args, &vals, &blocks);
+        let r = self.emit_module_fn_call_with(name, args, &vals, &blocks, None);
+        for t in temps {
+            self.release_temp_owned(&t);
+        }
+        r
+    }
+
+    /// 戻り値を持っている番地で返す自由関数 `name`（クラス `class`）を `@{name}_own` で呼ぶ（3-10 の ⅳ・印を付けた呼び出し）。結果は生成と
+    /// 同じ形（`owned_built`）で、印を付けた側が受け取る。引数の一時の置き場は呼んだ後で放す（結果の置き場は別）。
+    pub(super) fn gen_module_fn_call_owned(&mut self, name: &str, args: &[CallArg], class: &str) -> (String, Ty) {
+        let (vals, blocks, temps) = self.gen_module_fn_args(name, args);
+        let r = self.emit_module_fn_call_with(name, args, &vals, &blocks, Some(class));
         for t in temps {
             self.release_temp_owned(&t);
         }

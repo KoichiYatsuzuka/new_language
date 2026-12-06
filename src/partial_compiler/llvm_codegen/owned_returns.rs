@@ -1,0 +1,195 @@
+// llvm_codegen/owned_returns.rs — 持っている番地で返す戻り値（object_memory_plan.md 3-10 の ⅳ）。
+//
+// 戻り値の注釈が塊を読めるクラス `C`（[`GenCtx::block_readable_class`]）の自由関数で、`return` が全部 `return C(..)`（位置引数だけ）の
+// ものは、本体を `@f_own` として出し、`{ ptr, i64 }`（持っている番地, ハンドル）を返す:
+// - `return C(..)` は 3-10 の ⅰ の道（`CB_ALLOC_INSTANCE`・`owned_built`）で作り、一時の置き場から呼ぶ側へ移す（足さない）。速い道なら
+//   (番地, 0)、今までの道を通ったら (null, ハンドル)
+// - ほかの戻り方（関数の終わり・例外で抜ける道〔`TL_EXCEPTION`〕）は (null, ハンドル)。[`GenCtx::ret_handle`] が組む
+// - `@f_impl`（`_tl`・VM・印の無い呼び出し）と `@f_pre`（番地で受け取る仮引数を持つとき）は `@f_own` を呼んで、番地が null でなければ
+//   `CB_OBJ_GIVE_HANDLE` でアリーナへ移したハンドルを返す包み（[`own_settle_wrapper`]）
+//
+// 呼ぶ側（[`GenCtx::call_own`]）: 印を付けた呼び出し（`owned_build_for`・ⅱ の `let p = f(..)` / ⅲ の番地で受け取る仮引数への引数）は
+// `@f_own` を呼び、番地を一時の置き場に持ち、結果を生成と同じ形（`owned_built` / `built_blocks`）で返す。印を付けた側が受け取る。
+//
+// 条件: `return` が全部この形（どの戻り値も作りたての `C`。共有の値を返しうる関数の結果を `mut p` へ写さずに持つと誤る）・少なくとも 1 つ。
+// `try` を含む関数は外す（値を決めた後で `finally` が誤りを出すと、移した番地を放す者がいない）。メソッド・`gen` も外す。
+
+use crate::ast::{Expr, Stmt};
+use crate::expr_walk::SubPart;
+use crate::stmt_walk::StmtPart;
+use super::*;
+
+/// 本体の `return` を集めた結果（[`GenCtx::owned_ret_class`] の材料）。
+///
+/// - `rets`: 同じフレームの `return` ごとに、式が位置引数だけの `C(..)` ならその名前 `C`（ほかの式・`return` だけなら `None`）
+/// - `has_try`: 同じフレームに `try` があるか
+#[derive(Default)]
+struct RetScan {
+    rets: Vec<Option<String>>,
+    has_try: bool,
+}
+
+fn scan_ret_stmts(body: &[Stmt], s: &mut RetScan) {
+    for st in body {
+        scan_ret_stmt(st, s);
+    }
+}
+
+fn scan_ret_stmt(stmt: &Stmt, s: &mut RetScan) {
+    match stmt {
+        Stmt::Return(e, _) => s.rets.push(e.as_ref().and_then(super::owned_locals::ctor_call).map(|(c, _)| c)),
+        Stmt::Try { .. } => s.has_try = true,
+        _ => {}
+    }
+    crate::stmt_walk::each_subpart(stmt, &mut |part| match part {
+        StmtPart::Expr(e) | StmtPart::MatchPattern(e) => scan_ret_expr(e, s),
+        StmtPart::Control(b) => scan_ret_stmts(b, s),
+        // 束縛・名指し（`return` を含まない）
+        StmtPart::ForTarget(_) | StmtPart::ExceptAlias(_) | StmtPart::TargetName(_) => {}
+        // 別のフレーム（そこの `return` はこの関数から戻らない）
+        StmtPart::FnBody { .. }
+        | StmtPart::GenBody(_)
+        | StmtPart::AsyncBody(_)
+        | StmtPart::TypeBody(_)
+        | StmtPart::ProtocolBody(_)
+        | StmtPart::ModuleBody(_) => {}
+    });
+}
+
+fn scan_ret_expr(expr: &Expr, s: &mut RetScan) {
+    crate::expr_walk::each_subpart(expr, &mut |part| match part {
+        SubPart::Plain(e) | SubPart::Control(e) | SubPart::MatchPattern(e) => scan_ret_expr(e, s),
+        SubPart::Body(b) => scan_ret_stmts(b, s),
+        SubPart::ForTarget(_) => {}
+    });
+}
+
+/// `@{name}_{wrap}({sig})`（`i64` を返す）: `@{name}_own` を同じ引数で呼び、番地が null でなければ `CB_OBJ_GIVE_HANDLE` でアリーナへ移した
+/// ハンドル、null ならハンドルを返す。`sig` は仮引数の並び（`i64 %_h0, ptr %_bpa0` など。呼び出しの引数にもそのまま使う）。
+///
+/// 例: `own_settle_wrapper("mk", "impl", "i64 %_h0")` は `define internal i64 @mk_impl(i64 %_h0)` を返す。
+pub(super) fn own_settle_wrapper(name: &str, wrap: &str, sig: &str) -> String {
+    use crate::interpreter::value::owned_addr::HeapKind;
+    format!(
+        "\ndefine internal i64 @{name}_{wrap}({sig}) {{\nentry:\n\
+         \x20 %_o = call {{ ptr, i64 }} @{name}_own({sig})\n\
+         \x20 %_ob = extractvalue {{ ptr, i64 }} %_o, 0\n\
+         \x20 %_oh = extractvalue {{ ptr, i64 }} %_o, 1\n\
+         \x20 %_on = icmp eq ptr %_ob, null\n\
+         \x20 br i1 %_on, label %done, label %give\n\
+         \ngive:\n\
+         \x20 %_cb = load ptr, ptr @CB\n\
+         \x20 %_fp = getelementptr inbounds %ArCallbacks, ptr %_cb, i32 0, i32 {CB_OBJ_GIVE_HANDLE}\n\
+         \x20 %_f = load ptr, ptr %_fp\n\
+         \x20 %_g = call i64 (ptr, i32) %_f(ptr %_ob, i32 {})\n\
+         \x20 br label %done\n\
+         \ndone:\n\
+         \x20 %_r = phi i64 [ %_oh, %entry ], [ %_g, %give ]\n\
+         \x20 ret i64 %_r\n}}\n",
+        HeapKind::Instance.code()
+    )
+}
+
+impl<'a> GenCtx<'a> {
+    /// 自由関数（戻り値の注釈 `ret_ann`・本体 `body`）の戻り値を持っている番地で返すなら、そのクラス（このファイルの先頭の条件）。
+    ///
+    /// 例: `fn mk(let i: int) -> P: return P(float(i), 2.0)` なら `Some("P")`。`return G`（グローバル）を含めば `None`。
+    pub(super) fn owned_ret_class(&self, ret_ann: Option<&str>, body: &[Stmt]) -> Option<String> {
+        let class = ret_ann.filter(|c| self.block_readable_class(c))?;
+        let mut s = RetScan::default();
+        scan_ret_stmts(body, &mut s);
+        if s.has_try || s.rets.is_empty() {
+            return None;
+        }
+        let all = s.rets.iter().all(|r| r.as_deref() == Some(class));
+        all.then(|| class.to_string())
+    }
+
+    /// `@{name}_own` の本体の戻り: (番地, ハンドル) の組を返す。
+    pub(super) fn ret_pair(&mut self, blk: &str, h: &str) {
+        if self.terminated {
+            return;
+        }
+        let a = self.fresh_reg();
+        self.ec(&format!("{a} = insertvalue {{ ptr, i64 }} undef, ptr {blk}, 0"));
+        let b = self.fresh_reg();
+        self.ec(&format!("{b} = insertvalue {{ ptr, i64 }} {a}, i64 {h}, 1"));
+        self.ec(&format!("ret {{ ptr, i64 }} {b}"));
+        self.terminated = true;
+    }
+
+    /// `@{name}_own` の本体の `return expr`（[`Self::own_ret`] がある間）: `expr` が `C(..)` ならアリーナに積まずに作り、番地を一時の置き場から
+    /// 呼ぶ側へ移して返す（ほかの値・作れなかった生成は (null, ハンドル)）。
+    pub(super) fn gen_owned_return(&mut self, class: &str, expr: &Expr) {
+        let key = super::owned_locals::ctor_call(expr).filter(|(c, _)| c == class).map(|(_, k)| k);
+        if let Some(k) = key {
+            self.owned_build_for.insert(k);
+        }
+        let (v, vt) = self.gen_expr(expr);
+        if let Some(k) = key {
+            self.owned_build_for.remove(&k);
+        }
+        let (blk, h, fresh) = match self.owned_built.remove(&v) {
+            Some((blk, tmp)) => {
+                // 一時の置き場から呼ぶ側へ移す（足さない）。置き場は空にして表から外す（後の道で放さない）
+                self.forget_owned_slot(&tmp);
+                self.ec(&format!("store ptr null, ptr {tmp}"));
+                (blk, v, true)
+            }
+            None => {
+                let h = self.to_handle(&v, vt);
+                let fresh = self.fresh_regs.contains(&h);
+                ("null".to_string(), h, fresh)
+            }
+        };
+        self.ret_counts.0 += 1;
+        self.ret_counts.1 += usize::from(fresh);
+        // 囲む `for` のイテレータと、ほかの持っている番地を放してから戻る（`try` は無い）
+        self.emit_finallys(0, 0, 0);
+        self.ret_pair(&blk, &h);
+    }
+
+    /// 戻り値を持っている番地で返す関数 `sym`（クラス `class`）を `@{sym}_own` で呼ぶ（[`Self::call_impl`] のハンドルを返す道と同じ巻き戻しと
+    /// 例外の確かめ）。`params` は内部 ABI の引数、`blocks` は番地で受け取る仮引数へ渡す番地（3-10 の ⅲ）。結果は生成と同じ形で返す:
+    /// ハンドル（速い道なら 0）を返し、`owned_built` に (番地, 一時の置き場)、`built_blocks` に (番地, クラス) を入れる。受け取る側が
+    /// `owned_built` から外して持つ。
+    pub(in crate::partial_compiler::llvm_codegen) fn call_own(
+        &mut self,
+        sym: &str,
+        params: &str,
+        save: Option<CallSave>,
+        blocks: &[Option<String>],
+        class: &str,
+    ) -> (String, Ty) {
+        let deferred = match &save {
+            Some(CallSave::Loop) => true,
+            None => self.loop_rewinds_calls(sym),
+            Some(_) => false,
+        };
+        let save = if deferred { None } else { self.save_before_call(sym, save) };
+        if deferred && self.pushing_fns.contains(sym) {
+            self.push_sites += 1;
+        }
+        let mut ps: Vec<String> = if params.is_empty() { Vec::new() } else { vec![params.to_string()] };
+        for (i, c) in self.addr_params.get(sym).cloned().unwrap_or_default().iter().enumerate() {
+            if c.is_some() {
+                let b = blocks.get(i).cloned().flatten().unwrap_or_else(|| "null".to_string());
+                ps.push(format!("ptr {b}"));
+            }
+        }
+        let pair = self.fresh_reg();
+        self.ec(&format!("{pair} = call {{ ptr, i64 }} @{sym}_own({})", ps.join(", ")));
+        let blk = self.fresh_reg();
+        self.ec(&format!("{blk} = extractvalue {{ ptr, i64 }} {pair}, 0"));
+        let raw = self.fresh_reg();
+        self.ec(&format!("{raw} = extractvalue {{ ptr, i64 }} {pair}, 1"));
+        let h = self.rewind_after_call(save, Some(&raw));
+        // 例外なら番地は null（呼ばれた側が放した）
+        self.check_exc_after_call(sym, (&raw, Ty::Handle));
+        let al = self.new_temp_owned_slot(super::owned::ObjTy::Instance(class.to_string()));
+        self.ec(&format!("store ptr {blk}, ptr {al}"));
+        self.built_blocks.insert(h.clone(), (blk.clone(), class.to_string()));
+        self.owned_built.insert(h.clone(), (blk, al));
+        (h, Ty::Handle)
+    }
+}

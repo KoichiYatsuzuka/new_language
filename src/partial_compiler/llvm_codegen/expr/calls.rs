@@ -519,6 +519,13 @@ impl<'a> GenCtx<'a> {
             if self.direct_callee(name, args.len(), false) {
                 // 内部 ABI（4-1）: `int` / `float` は生値で渡し、生値で受ける（箱詰めしない）。
                 let name = name.to_string();
+                // 戻り値を持っている番地で返す関数の、印を付けた呼び出し（3-10 の ⅳ・`let p = f(..)` など）は `@f_own` を呼ぶ
+                if self.owned_build_for.remove(&(func as *const Expr as usize)) {
+                    let own = self.owned_ret_fns.get(&name).cloned();
+                    if let (Some(class), false) = (own, self.typed_mode || self.blk_mode) {
+                        return self.gen_module_fn_call_owned(&name, args, &class);
+                    }
+                }
                 // 番地で受け取る仮引数へは番地を渡す（3-10 の ⅲ）
                 return self.gen_module_fn_call(&name, args);
             }

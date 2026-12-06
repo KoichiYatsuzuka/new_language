@@ -239,16 +239,29 @@ fn match_exit(let n: int) -> str:
 /// 印なしでは置き場もコールバック（fields 140〜142）も出さない（生成 IR は印を入れる前と同じ・`compare_native_ir.ps1`）。
 #[test]
 fn no_owned_slots_without_the_test_flag() {
+    // 印なしの置き場は、アリーナに積まずに作る生成（`CB_ALLOC_INSTANCE`）か、戻り値を持っている番地で返す関数の呼び出し（`@f_own`）を
+    // 持つ関数（3-10）にだけ現れる。試験用の印は、そのほかの関数にも置き場と参照の数のコールバックを足す
     let plain = ir_of(EXITS, false);
-    assert!(!plain.contains("%_ow"), "a slot without the flag");
-    for f in [super::CB_OBJ_RC_SLOW, super::CB_OBJ_TO_HANDLE, super::CB_HANDLE_OBJ] {
-        assert!(!plain.contains(&format!("i32 0, i32 {f}\n")), "callback {f} without the flag");
+    let alloc = format!("i32 0, i32 {}", super::CB_ALLOC_INSTANCE);
+    let mut plain_slots = 0;
+    for (sym, body) in functions(&plain) {
+        let n = slot_count(&body);
+        plain_slots += n;
+        if n > 0 {
+            let owned = body.iter().any(|l| l.ends_with(&alloc) || l.contains("{ ptr, i64 } @"));
+            assert!(owned, "{sym}: a slot without the flag outside the owned constructions");
+        }
     }
     let flagged = ir_of(EXITS, true);
-    assert!(flagged.contains("%_ow"), "the flag makes slots");
+    let flagged_slots: usize = functions(&flagged).iter().map(|(_, b)| slot_count(b)).sum();
+    assert!(flagged_slots > plain_slots, "the flag makes slots ({flagged_slots} vs {plain_slots})");
     for f in [super::CB_OBJ_RC_SLOW, super::CB_OBJ_TO_HANDLE, super::CB_HANDLE_OBJ] {
-        assert!(flagged.contains(&format!("i32 0, i32 {f}\n")), "callback {f} with the flag");
+        assert!(flagged.contains(&format!("i32 0, i32 {f}
+")), "callback {f} with the flag");
     }
+    // 参照を借りて数を足す試験用の道（`CB_HANDLE_OBJ`）は印なしでは出ない
+    assert!(!plain.contains(&format!("i32 0, i32 {}
+", super::CB_HANDLE_OBJ)), "borrowing a handle without the flag");
 }
 
 /// 印つきの IR で、どの関数のどの道でも、番地を入れた置き場は `ret` までに空に戻る（文の並びの終わり・`return`・`break` /
@@ -343,7 +356,8 @@ fn plain(let n: int) -> int:
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
-    for (f, allocs) in [("make_seg_impl", 2), ("make_wrap_impl", 3)] {
+    // どちらも `return` が生成だけなので本体は `@f_own`（3-10 の ⅳ）で、外の生成もアリーナに積まずに作る（子 + 1）
+    for (f, allocs) in [("make_seg_own", 3), ("make_wrap_own", 4)] {
         let b = body(f);
         assert_eq!(calls(&b, super::CB_ALLOC_INSTANCE), allocs, "{f}: children built without the arena");
         assert_eq!(slot_count(&b), allocs, "{f}: one temporary slot per owned construction");
@@ -352,7 +366,7 @@ fn plain(let n: int) -> int:
         assert!(bad.is_empty(), "{f}: slots still hold an address at ret: {bad:?}");
     }
     // 外の生成（`Wrap`）が欄へ移す `Seg` は、残りの欄を番地の版で格納する
-    assert_eq!(calls(&body("make_wrap_impl"), super::CB_INIT_SLOTS_AT), 1);
+    assert_eq!(calls(&body("make_wrap_own"), super::CB_INIT_SLOTS_AT), 1);
     let p = body("plain_impl");
     assert_eq!((calls(&p, super::CB_ALLOC_INSTANCE), slot_count(&p)), (0, 0), "a construction kept as a handle");
 }
@@ -478,4 +492,62 @@ fn caller(let n: int) -> float:
     assert_eq!((pre_calls, impl_calls), (2, 1), "a construction and a let local by address, the mut variable by handle");
     let bad = slots_live_at_ret(&c);
     assert!(bad.is_empty(), "caller: slots still hold an address at ret: {bad:?}");
+}
+
+/// 戻り値を持っている番地で返す関数（object_memory_plan.md 3-10 の ⅳ）: `return` が全部 `P(..)` の関数は本体を `@f_own`（`{ ptr, i64 }`）で出し、
+/// `_impl` は番地をハンドルにする包み。呼ぶ側の `let p = f(..)` と番地で受け取る仮引数への引数 `f(..)` は `@f_own` を呼び、どの道でも
+/// 置き場が空に戻る。共有の値を返しうる関数・`try` を含む関数は今までどおり。
+#[test]
+fn owned_returns_hand_over_blocks() {
+    const SRC: &str = "\
+class P:
+    mut x: float
+    mut y: float
+
+let G = P(0.0, 0.0)
+
+fn mk(let i: int) -> P:
+    if i < 0:
+        raise ValueError(\"neg\")
+    return P(float(i), 2.0)
+
+fn pick(let i: int) -> P:
+    if i > 0:
+        return P(1.0, 2.0)
+    return G
+
+fn tried(let i: int) -> P:
+    try:
+        return P(1.0, float(i))
+    except ValueError:
+        return P(0.0, 0.0)
+
+fn area(let p: P, let s: float) -> float:
+    return p.x * p.y * s
+
+fn caller(let n: int) -> float:
+    mut s = 0.0
+    for i in range(n):
+        let p = mk(i)
+        s += p.x + area(mk(i), 1.0)
+        if i == 5:
+            break
+    return s
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    assert!(fns.iter().any(|(s, _)| s == "mk_own"), "mk returns by address");
+    for f in ["pick_own", "tried_own"] {
+        assert!(!fns.iter().any(|(s, _)| s == f), "{f}: may return a shared value / has try");
+    }
+    let impl_body = body("mk_impl").join("\n");
+    assert!(impl_body.contains("call { ptr, i64 } @mk_own("), "{impl_body}");
+    let c = body("caller_impl");
+    let own_calls = c.iter().filter(|l| l.contains("call { ptr, i64 } @mk_own(")).count();
+    assert_eq!(own_calls, 2, "a let local and an argument by address");
+    for f in ["caller_impl", "mk_own"] {
+        let bad = slots_live_at_ret(&body(f));
+        assert!(bad.is_empty(), "{f}: slots still hold an address at ret: {bad:?}");
+    }
 }

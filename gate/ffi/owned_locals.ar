@@ -29,3 +29,18 @@ try:
 except ValueError as e:
     errs2.append(str(e))
 check_eq(errs2, ["seven"], "an error in the callee while the argument is held")
+
+# 戻り値を持っている番地で返す（3-10 の ⅳ）
+check_eq([m.mk(5).x, m.mk(5).y], [5.0, 2.0], "called from the interpreter")
+check_eq([m.mk_branch(4).y, m.mk_branch(3).x], [4.0, 3.0], "two returns")
+check_eq([m.mk_loop(5).x, m.mk_loop(2).x], [3.0, -1.0], "a return inside a loop")
+check_eq(m.mk_again(6).x, 6.0, "a function returning another call")
+# n = 3: p.x * p.y = 2i → 6、q: i 偶数 (1+1, i) / 奇数 (i+1, 3) → (2+0)+(2+3)+(2+2)=11、area = 2i → 6、r.x = i → 3
+check_eq(m.via_return(3), 6.0 + 11.0 + 6.0 + 3.0, "returned instances held by address")
+check_eq(m.via_fail(5), 10.0, "a callee that does not raise")
+mut errs3: list[str] = []
+try:
+    check_eq(m.via_fail(9), -1.0, "unreachable")
+except ValueError as e:
+    errs3.append(str(e))
+check_eq(errs3, ["seven"], "an error in the callee that returns by address")

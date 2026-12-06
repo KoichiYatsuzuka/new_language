@@ -857,6 +857,19 @@ block, so a missed release only delays it) or of a `let` address-held local (`ad
 argument only when it is `let` and `addr_params[callee][i]` is its class). `mut` locals are copied as before. Measured (7730U):
 passing `P(..)` 104→46 ns, passing a `let` local 4.7→3.0 ns; kernels unchanged.
 
+**Return values handed over by address (3-10 ⅳ, `owned_returns.rs`).** A free function whose return annotation is a block-readable
+class `C`, whose every `return` (same frame, block expressions included) is a positional `C(..)`, and which has no `try`
+(`owned_ret_class` → `GenCtx::owned_ret_fns`) has its body emitted as `@f_own` returning `{ ptr, i64 }` (owned block, handle):
+`return C(..)` builds the instance owned (3-10 ⅰ) and moves the block out of its temporary slot (`gen_owned_return`: slot forgotten,
+nulled); every other `ret` (end of body, error exits) goes through `ret_handle`, which returns `(null, val)` while `own_ret` is set.
+`@f_impl` (and `@f_pre` when the function has address parameters) become wrappers (`own_settle_wrapper`) that call `@f_own` and turn a
+non-null block into a handle with field 145. Callers mark the call like a constructor (`owned_build_for` on the `func` expression):
+`let p = f(..)` / `mut p = f(..)` address-held locals (`addr_local_candidates` maps `f` to its class) and arguments to address
+parameters (`gen_module_fn_args`). `gen_call_expr` then calls `gen_module_fn_call_owned` → `call_own`, which calls `@f_own`, rewinds /
+checks errors like `call_impl`, puts the block into a temporary slot and registers the result in `owned_built` / `built_blocks`.
+The "all returns are fresh constructions" rule matters: a `mut p = f(..)` bound without a copy must never alias a shared value.
+`return f(..)` (chaining) and methods are not covered. Measured (7730U): `let p = mk(i)` per iteration 66→44–50 ns.
+
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
 - a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is

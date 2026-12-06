@@ -1210,6 +1210,11 @@ struct GenCtx<'a> {
     /// 仮引数ごとに、番地で受け取るならそのクラス。どれかを番地で受け取る関数は `_pre` を持ち、追加の仮引数の最後に、番地で受け取る
     /// 仮引数ごとの `ptr %_bpa{i}`（呼ぶ側の持っている番地・借りた番地。無ければ空）を並べる。
     addr_params: HashMap<String, Vec<Option<String>>>,
+    /// 戻り値を持っている番地で返す自由関数（object_memory_plan.md 3-10 の ⅳ・`owned_returns.rs` の [`GenCtx::owned_ret_class`]）: シンボル →
+    /// 戻り値のクラス。本体は `@{f}_own`（`{ ptr, i64 }` を返す）で、`_impl` / `_pre` はハンドルにする包み。
+    owned_ret_fns: HashMap<String, String>,
+    /// 今出している本体が `@{f}_own` なら、その戻り値のクラス（`ret_handle` が (null, ハンドル) を返し、`return C(..)` が番地を返す）。
+    own_ret: Option<String>,
     /// `__copy__` を持つこのモジュールのクラス（3-1 の ⅳ の ②: その値は束縛で `__copy__` を呼びうるので、番地の欄へ移さない）。
     copy_hook_classes: HashSet<String>,
     /// 数と言える出どころのハンドルのレジスタ → 型区分（speed_plan.md 2-10・`num.rs`）。
@@ -2323,6 +2328,12 @@ fn generate_llvm_module_with(
                 v.iter().any(Option::is_some).then(|| (f.symbol.clone(), v))
             })
             .collect();
+        // 戻り値を持っている番地で返す自由関数（3-10 の ⅳ）
+        ctx.owned_ret_fns = eligible
+            .iter()
+            .filter(|f| !f.is_gen && f.class_name.is_none() && !len_variant::is_len_variant(&f.symbol))
+            .filter_map(|f| ctx.owned_ret_class(f.return_type, f.body).map(|c| (f.symbol.clone(), c)))
+            .collect();
 
         // 組み込み関数を隠しうる最上位の名前（5-2）
         for s in stmts {
@@ -2500,6 +2511,7 @@ mod pinned;
 mod num;
 mod owned;
 mod owned_locals;
+mod owned_returns;
 mod expr;
 mod stmt;
 mod function;

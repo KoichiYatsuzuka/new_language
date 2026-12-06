@@ -96,3 +96,50 @@ fn pass_fail(let n: int) -> float:
     for i in range(n):
         s += area_checked(P(float(i), 1.0), i)
     return s
+
+# 戻り値を持っている番地で返す（3-10 の ⅳ）: `return` が全部 `P(..)`
+fn mk(let i: int) -> P:
+    return P(float(i), 2.0)
+
+fn mk_branch(let i: int) -> P:
+    if i % 2 == 0:
+        return P(1.0, float(i))
+    return P(float(i), 3.0)
+
+# 作る前に抜ける誤り
+fn mk_fail(let i: int) -> P:
+    if i == 7:
+        raise ValueError("seven")
+    return P(float(i), 1.0)
+
+# `for` の中の `return`（イテレータを捨てて戻る）
+fn mk_loop(let n: int) -> P:
+    for i in range(n):
+        if i == 3:
+            return P(float(i), 1.0)
+    return P(-1.0, -1.0)
+
+# 戻り値を `return` が生成でない関数（今までどおりハンドルで返す）
+fn mk_again(let i: int) -> P:
+    return mk(i)
+
+# 呼ぶ側: `let` / `mut` で番地で持つ・番地で受け取る仮引数へ渡す・値として使う
+fn via_return(let n: int) -> float:
+    mut s = 0.0
+    for i in range(n):
+        let p = mk(i)
+        mut q = mk_branch(i)
+        q.x += 1.0
+        s += p.x * p.y + q.x + q.y
+        s += area(mk(i), 1.0)
+        let r = mk_again(i)
+        s += r.x
+    return s
+
+# 呼ばれた側の例外（番地で持つローカルを持ったまま）
+fn via_fail(let n: int) -> float:
+    mut s = 0.0
+    for i in range(n):
+        let p = mk_fail(i)
+        s += p.x
+    return s

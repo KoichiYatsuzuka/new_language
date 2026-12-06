@@ -86,6 +86,8 @@ impl<'a> GenCtx<'a> {
             addr_locals:           HashMap::new(),
             freeze_hook_classes:   HashSet::new(),
             addr_params:           HashMap::new(),
+            owned_ret_fns:         HashMap::new(),
+            own_ret:               None,
             copy_hook_classes:     HashSet::new(),
             known_num:             HashMap::new(),
             declared_log:          Vec::new(),
@@ -733,8 +735,12 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// Emit a ret instruction.
+    /// Emit a ret instruction. 戻り値を持っている番地で返す本体（`own_ret`・3-10 の ⅳ）では (null, `val`) を返す。
     pub(super) fn ret_handle(&mut self, val: &str) {
+        if self.own_ret.is_some() {
+            self.ret_pair("null", val);
+            return;
+        }
         if !self.terminated {
             self.ec(&format!("ret i64 {val}"));
             self.terminated = true;

@@ -246,6 +246,11 @@ impl<'a> GenCtx<'a> {
             }
             Stmt::Return(Some(expr), _) => {
                 self.escape_sites += 1;
+                // 戻り値を持っている番地で返す本体（3-10 の ⅳ・`owned_returns.rs`）
+                if let (Some(class), false) = (self.own_ret.clone(), self.len_ret || self.typed_mode) {
+                    self.gen_owned_return(&class, expr);
+                    return;
+                }
                 // `$len` の変種（len_variant.rs）は `len(expr)` を返す
                 let (v, vt) = if self.len_ret { (self.gen_len_of(expr), Ty::Int) } else { self.gen_expr(expr) };
                 if self.typed_mode {
@@ -1485,7 +1490,7 @@ impl<'a> GenCtx<'a> {
     /// `owned_scopes[owned..]` の持っている番地を手放す（`return` / `break` / `continue` / `block_return`・3-9）。複製した `finally` の
     /// 中の誤り・脱出は、その `try` の外側のもの（`try` の中のループ・式は見せず、イテレータと番地は先に手放す・known_bugs.md #64）。
     /// 生成の続きのために、表は全部戻す。
-    fn emit_finallys(&mut self, depth: usize, iters: usize, owned: usize) {
+    pub(super) fn emit_finallys(&mut self, depth: usize, iters: usize, owned: usize) {
         // 捨て終わったイテレータ・手放し終わった番地の位置（同じものを 2 回捨てない）
         let mut dropped = self.iter_scopes.len();
         let mut released = self.owned_scopes.len();

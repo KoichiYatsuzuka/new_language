@@ -2111,7 +2111,11 @@ fn add(let a: P, let b: P) -> float:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body = |f: &str| -> Vec<&str> {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        // 本体（戻り値を持っている番地で返す関数は `@f_own`・3-10 の ⅳ。`_impl` はその包み）
+        let start = ir
+            .find(&format!("define internal {{ ptr, i64 }} @{f}_own("))
+            .or_else(|| ir.find(&format!("@{f}_impl(")))
+            .unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect()
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
@@ -2123,10 +2127,16 @@ fn add(let a: P, let b: P) -> float:
         (1, 0, 1)
     );
     // `B` は欄を持つクラスなので、生成コードが `V(..)` と `float` を番地へ書き、文字列と真偽値を `CB_INIT_SLOTS` へ渡す（3-1 の ⅳ の ②）。
-    // 引数の並びは `CB_INIT_SLOTS` の前と、外れたときの道の 2 回作る。欄へ移す `V(..)` はアリーナに積まずに作る（3-10 の ⅰ）
+    // 引数の並びは `CB_INIT_SLOTS` の前と、外れたときの道の 2 回作る。欄へ移す `V(..)` はアリーナに積まずに作る（3-10 の ⅰ）。`make` は
+    // `return` が生成だけなので本体は `@make_own` で、`B(..)` もアリーナに積まずに作り、残りの欄は番地の版で格納する（3-10 の ⅳ）
     assert_eq!(
-        (count("make", super::CB_NEW_INSTANCE), count("make", super::CB_ALLOC_INSTANCE), count("make", super::CB_INIT_SLOTS)),
-        (1, 1, 1)
+        (
+            count("make", super::CB_NEW_INSTANCE),
+            count("make", super::CB_ALLOC_INSTANCE),
+            count("make", super::CB_INIT_SLOTS),
+            count("make", super::CB_INIT_SLOTS_AT)
+        ),
+        (0, 2, 0, 1)
     );
     let kinds: Vec<&str> = body("make").into_iter().filter(|l| ["  store i64 0, ptr", "  store i64 1, ptr", "  store i64 2, ptr"].iter().any(|k| l.starts_with(k))).collect();
     assert_eq!(kinds.iter().filter(|l| l.starts_with("  store i64 2,")).count(), 2, "{kinds:?}");
@@ -3469,7 +3479,11 @@ fn outside(let n: int) -> list[H]:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        // 本体（戻り値を持っている番地で返す関数は `@f_own`・3-10 の ⅳ。`_impl` はその包み）
+        let start = ir
+            .find(&format!("define internal {{ ptr, i64 }} @{f}_own("))
+            .or_else(|| ir.find(&format!("@{f}_impl(")))
+            .unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     // 生成の呼び出し（`CB_INIT_SLOTS`: (h, 並び, 数, mut, 作りたて, 生成の結果, 番地へ書いた)・番地の版 `CB_INIT_SLOTS_AT`（番地で持つ
