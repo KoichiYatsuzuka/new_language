@@ -86,6 +86,7 @@ Rust / Python との対照表は [language_comparison.md](language_comparison.md
 | [impl_info/pipeline.md](impl_info/pipeline.md) | 段階ごとの処理、VM とツリーウォークの分担、誤りの JSON、src の地図 |
 | [impl_info/lexer.md](impl_info/lexer.md) | 字句解析の構成、INDENT / DEDENT、位置 |
 | [impl_info/ast.md](impl_info/ast.md) | 文と式の AST の形 |
+| [impl_info/static_decisions.md](impl_info/static_decisions.md) | 型検査と名前の解決が残す情報、実行時の型の検査を省く範囲、フィールドの位置、多重定義、値の複製 |
 | [impl_info/runtime.md](impl_info/runtime.md) | 属性の解決、束縛メソッド、ディスクリプタ、例外の伝わり方と照合、組み込みの表の置き場所 |
 | [impl_info/imports.md](impl_info/imports.md) | import の読み込み、キャッシュ、cs-dll の ABI、cs-proc / js-proc の通信 |
 

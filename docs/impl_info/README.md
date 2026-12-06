@@ -7,6 +7,7 @@ Arrow の処理系が**どう動くか**の技術資料です。**使い方**（
 | [pipeline.md](pipeline.md) | 段階ごとの処理、VM とツリーウォークの分担、誤りの出力、src の地図 |
 | [lexer.md](lexer.md) | 字句解析の構成、INDENT / DEDENT、位置（`Span`） |
 | [ast.md](ast.md) | 文と式の AST の形 |
+| [static_decisions.md](static_decisions.md) | 実行の前に決めること: 型検査と名前の解決が残す情報（注釈の表）、実行時の型の検査を省く範囲、フィールドの位置、多重定義、値の複製 |
 | [runtime.md](runtime.md) | 属性の解決、束縛メソッド、ディスクリプタ、例外の伝わり方と照合、組み込みの表の置き場所 |
 | [imports.md](imports.md) | import の読み込み、モジュールのキャッシュ、cs-dll / cs-proc / js-proc の処理と通信の約束 |
 
