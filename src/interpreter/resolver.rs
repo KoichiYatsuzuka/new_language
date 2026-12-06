@@ -55,11 +55,13 @@ use crate::ast::{CallArg, Expr, ExceptHandler, MatchArm, MatchPattern, Param, St
 ///   ⇒ `toplevel_declared_globals` は呼び出し側が呼ぶ。
 /// - **`--compile` は `Interpreter` を持たない**（ネイティブ codegen は注釈だけ消費する）。
 ///
-/// ## ⚠ 供給しない入口が 1 つある（**意図的**）
+/// ## ⚠ 解決を供給しない入口が 1 つある（**意図的**）
 ///
-/// **import モジュール本体**（`exec_module`）は解決も注釈も供給しない。
-/// `Resolution::Unresolved` のまま名前引き・注釈なしで特化しないだけで、
-/// **どちらも安全側へ倒れる**（注釈は最適化ヒントであって意味論の根拠ではない・#15e）。
+/// **import モジュール本体**（`exec_module`）は名前の解決を供給しない（`resolve_program` は
+/// メインプログラムの文だけを歩く）。`Resolution::Unresolved` のまま名前引きになるだけで
+/// **安全側へ倒れる**（解決は最適化ヒントであって意味論の根拠ではない・#15e。関数本体の局所変数は
+/// VM のコンパイラが自分で slot を振るので、配列で読むのは変わらない）。
+/// 注釈は供給される: 型検査が import 先の本体も検査して同じ表に載せる（`annotate_module_body`）。
 /// グローバル集合だけは `toplevel_declared_globals(body)` をその場で作って渡している。
 pub(crate) fn resolve_and_annotate(
     stmts: &mut [Stmt],

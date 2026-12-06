@@ -455,8 +455,9 @@ fn run_program(
         return Err(format_static_errors(&type_errors));
     }
 
-    // 読むだけの関数の解析（copy_alloc_speed_plan.md 4-1）。⚠ 今は診断（`copy_stats` の `*_readonly`）が数えるだけで、
-    // 実行の結果は変えない。`AR_READONLY_FNS=1` で、判定した名前を stderr に出す。
+    // 読むだけの関数の解析（copy_alloc_speed_plan.md 4-1・4-6）。`let` 仮引数・`let self` が `mut` の値を受けるときの複製を
+    // 省くのに使う（`Interpreter::readonly_fns` → `Chunk::readonly_name` / `confined_writer_name` → `bind_call_arg`）。
+    // 省いても実行の結果は変わらない。`AR_READONLY_FNS=1` で、判定した名前を stderr に出す。
     let readonly = readonly_fns::analyze(&stmts);
     if std::env::var("AR_READONLY_FNS").is_ok_and(|v| !v.is_empty()) {
         eprintln!(
