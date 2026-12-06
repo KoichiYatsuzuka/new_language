@@ -90,6 +90,7 @@ python -m impl_python examples/basics/control_flow.ar
 | `compare_import_paths.ps1 -A <base.exe>` | import 系 13 件（`gate/ffi/`）の出力が同一か | **import / FFI** を触ったとき（全件の `compare_outputs` より先に短く回す） |
 | `dump_native_ir.ps1 -OutDir <dir>` | 生成 LLVM IR が byte-identical か | **ネイティブ codegen** を触ったとき（最強の検査） |
 | `check_native_ir_abi.ps1` | 例題の .arc の元を全部コンパイルし直し、生成 IR の**直接呼び出し（`@X_impl` / `@X_fast`）が定義と同じ型か**・**DLL が埋め込まれたか** | **ネイティブ codegen の呼び出し規約・適格判定**を触ったとき（型の違う直接呼び出しは clang が通し、実行時にごみを読む） |
+| `obj_census.ps1` | **生成コードの参照の数の数え違い**: feature `obj_census` つきの exe を `target/objcensus` に作り、`gate/` の正常系を VM だけ（`AR_OBJ_CENSUS_VM_ONLY=1`・`.arc` の機械語を使わない）とコンパイル済みで走らせ、終わったときに生きているオブジェクト（インスタンス・list / dict / set・文字列の箱）の数が同じか・0 か（既知の 6 件は一覧・open_bugs.md #31）。放した塊の確保を返さず印を書くので、二重の解放は止まる（`src/obj_census.rs`・object_memory_plan.md 3-8） | **生成コードの参照の数・確保と解放**を触ったとき（D-8 の 3-9〜3-14 は各段で） |
 | `compile_arcs.ps1` | コンパイル済みモジュール（`.arc`）を一覧（`gate/arc_modules.txt`・`examples/arc_modules.txt`）の `.ar` から今の exe で作る（無い・`.ar` か exe より古いものだけ。`-Force` で全部・並列）。⚠ **`.arc` は git で追跡しない**（2026-12-04・利用者の決定・`.gitignore`）。モジュールを足したら一覧にも足す | `gates_every_time` / `check_examples` が前段で自動実行。手で作るときと A/B の基準の exe で作るとき |
 | `gate_fresh_arc.ps1` | `gate/` の `.arc` を**今の exe で全部作り直して**（`compile_arcs -Force`）`gate/` 全部が通るか | **ネイティブ codegen の意味**を触ったとき（`gates_every_time` も古い `.arc` は作り直すので、ほぼ同じ。強制したいとき） |
 | `repl_session.ps1` | 対話 REPL の golden（`gate/repl/` の `.in` / `.out` の対を全部） | **REPL / 最上位実行**を触ったとき |

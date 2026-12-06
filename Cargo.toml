@@ -53,6 +53,11 @@ tw_stats = []
 # 計測時は `cargo build --release --features copy_stats`（scripts/copy_stats.ps1 が専用の target に作る）。
 copy_stats = []
 
+# 診断 `AR_OBJ_CENSUS=1`（src/obj_census.rs・object_memory_plan.md 3-8）: オブジェクト（インスタンス・list / dict / set・文字列の箱）
+# を作った数と放した数を数え、放した塊に印を書いて確保を返さない。**既定では無効＝コード自体が消える**。
+# `scripts/obj_census.ps1` が専用の target（target/objcensus）に作り、`gate/` を VM だけとコンパイル済みで走らせて生きている数を比べる。
+obj_census = []
+
 # 実行時間分布の計測フック（src/prof.rs）。**既定では無効＝コード自体が消える。**
 # `cargo build --release --features prof` でビルドし、`AR_PROF=1`（段のみ）/
 # `AR_PROF=ops`（段 + op 別サンプリング）で有効化する。

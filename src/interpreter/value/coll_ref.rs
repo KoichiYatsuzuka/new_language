@@ -70,6 +70,8 @@ pub(crate) mod list_block {
 
 /// 中身の型ごとの組み込みの型の記述（D-13）と、共有中の印をたどる走査（D-2・2-7）。
 pub trait CollKind {
+    /// 診断 `obj_census` で数える種類（object_memory_plan.md 3-8）。`list` / `dict` / `set` だけ数え、ほかは `None`。
+    const CENSUS: Option<crate::obj_census::ObjKind> = None;
     /// 組み込みの型の記述（プロセスで 1 つ）。
     fn desc() -> ClassPtr;
     /// 中の値すべてに共有中の印を立てる（`super::share_mark`）。共有中の容器を書いた借用を返すときに呼ぶ。
@@ -84,6 +86,7 @@ pub trait CollKind {
 }
 
 impl CollKind for ListData {
+    const CENSUS: Option<crate::obj_census::ObjKind> = Some(crate::obj_census::ObjKind::List);
     #[inline]
     fn desc() -> ClassPtr {
         static DESC: OnceLock<ClassPtr> = OnceLock::new();
@@ -95,6 +98,7 @@ impl CollKind for ListData {
 }
 
 impl CollKind for DictData {
+    const CENSUS: Option<crate::obj_census::ObjKind> = Some(crate::obj_census::ObjKind::Dict);
     #[inline]
     fn desc() -> ClassPtr {
         static DESC: OnceLock<ClassPtr> = OnceLock::new();
@@ -191,6 +195,9 @@ impl<T: CollKind> SharedColl<T> {
         let block = Box::new(CollBlock { word: 1, desc: T::desc().addr(), data });
         // SAFETY: `Box::into_raw` は null でない
         let block = unsafe { NonNull::new_unchecked(Box::into_raw(block)) };
+        if let Some(kind) = T::CENSUS {
+            crate::obj_census::made(kind);
+        }
         SharedColl { block, _not_send: PhantomData }
     }
 
@@ -234,6 +241,18 @@ impl<T: CollKind> SharedColl<T> {
         // 持ち主のスレッドだけが使う値をほかのスレッドで捨てるときは、中身を残す（`CollKind::may_drop_here`・2-10 の ⅳ）
         // SAFETY: 最後の参照なので、ほかに中身を触る者はいない
         if self.word() & mgmt::SHARED != 0 && !unsafe { self.data_nn().as_ref() }.may_drop_here() {
+            return;
+        }
+        if let Some(kind) = T::CENSUS {
+            crate::obj_census::freed(kind);
+        }
+        // 放した塊の印（3-8）。feature のビルドは確保を返さず、中身だけ捨てる（印をアロケータに上書きさせない・`QUARANTINE`）
+        if crate::obj_census::QUARANTINE {
+            // SAFETY: 最後の参照。中身は 1 度だけ捨て、塊は使わない
+            unsafe {
+                std::ptr::drop_in_place(self.data_nn().as_ptr());
+                self.word_ptr().write(mgmt::POISON);
+            }
             return;
         }
         // SAFETY: 最後の参照。塊は `from_data` が `Box` で確保した

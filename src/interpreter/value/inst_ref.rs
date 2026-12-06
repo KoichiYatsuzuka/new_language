@@ -49,6 +49,18 @@ pub(crate) mod mgmt {
     pub const READ_MASK: u64 = 0x3FFF << 48;
     /// 参照の数の bit。
     pub const COUNT: u64 = (1 << 48) - 1;
+    /// 放した塊の管理用の語に書く印（object_memory_plan.md 3-8・`crate::obj_census::POISON_ON` のビルドだけ）。参照の数が 0 なので、
+    /// 生きている塊の語とは重ならない（[`inc`] / [`dec_is_last`] が参照の数 0 を見たら止める）。
+    pub const POISON: u64 = 0x0BAD << 48;
+    const _: () = assert!(POISON & COUNT == 0 && POISON & (WRITE | SHARED) == 0, "the poison word has no count and no flag");
+
+    /// 参照の数の増減の前に、語 `w` が放した塊（参照の数 0）のものでないかを確かめる（`POISON_ON` のビルドだけ・定数で消える）。
+    #[inline(always)]
+    fn check_live(w: u64) {
+        if crate::obj_census::POISON_ON && w & COUNT == 0 {
+            crate::obj_census::freed_touched("instance or collection");
+        }
+    }
 
     #[inline(always)]
     fn atom<'a>(p: *mut u64) -> &'a AtomicU64 {
@@ -66,6 +78,7 @@ pub(crate) mod mgmt {
     #[inline(always)]
     pub fn inc(p: *mut u64) {
         let w = load(p);
+        check_live(w);
         if w & SHARED != 0 {
             if atom(p).fetch_add(1, Ordering::Relaxed) & COUNT == COUNT {
                 std::process::abort();
@@ -82,6 +95,7 @@ pub(crate) mod mgmt {
     #[inline(always)]
     pub fn dec_is_last(p: *mut u64) -> bool {
         let w = load(p);
+        check_live(w);
         if w & SHARED != 0 {
             return dec_shared(p);
         }
@@ -313,6 +327,7 @@ impl InstRef {
             init(block.as_ptr());
             base.add(ext * 8).cast::<InstanceData>().write(InstanceData::from_parts(class, block, words, slots, ext));
         }
+        crate::obj_census::made(crate::obj_census::ObjKind::Instance);
         NewInstance(InstRef { block, _not_send: PhantomData })
     }
 
@@ -331,6 +346,14 @@ impl InstRef {
         unsafe {
             let (words, ext) = ((*prefix).words(), (*prefix).ext_words());
             std::ptr::drop_in_place(prefix);
+            crate::obj_census::freed(crate::obj_census::ObjKind::Instance);
+            // 放した塊の印（3-8）。feature のビルドは確保を返さない（印をアロケータに上書きさせない・`QUARANTINE`）
+            if crate::obj_census::POISON_ON {
+                self.block.as_ptr().write(mgmt::POISON);
+            }
+            if crate::obj_census::QUARANTINE {
+                return;
+            }
             std::alloc::dealloc(prefix.cast::<u8>().sub(ext * 8), Self::layout(ext, words));
         }
     }

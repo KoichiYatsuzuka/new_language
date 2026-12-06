@@ -1,0 +1,26 @@
+# gd.ar — gate/modules/module_gen_defaults.ar が読むモジュール。ジェネレータの既定値がこのモジュールの名前（関数・`mut` の変数・`const`）を指す
+const STEP = 10
+mut base: int = 1
+mut trace: list[str] = []
+
+fn note(let k: str) -> int:
+    trace.append(k)
+    return len(trace)
+
+gen counted(let n: int, let start: int = note("gen")) -> int:
+    for i in range(n):
+        yield start + i
+
+gen stepped(let n: int, let first: int = base, let step: int = STEP) -> int:
+    for i in range(n):
+        yield first + i * step
+
+class Seq:
+    mut k: int
+    gen items(let self, let n: int = note("method")) -> int:
+        for i in range(n):
+            yield self.k + i
+
+# モジュールの中から呼ぶ形（呼ぶ側も定義した側も同じ大域）
+fn inner() -> list[int]:
+    return [x for x in counted(2)]

@@ -42,6 +42,8 @@ mod py_stubs;
 // 「読むだけの関数」の解析（copy_alloc_speed_plan.md 4-1）。
 mod readonly_fns;
 mod repl;
+// 診断 `AR_OBJ_CENSUS=1`: オブジェクトを作った数と放した数（feature `obj_census`・object_memory_plan.md 3-8）。
+mod obj_census;
 mod shared_text;
 mod token;
 mod type_check;
@@ -644,6 +646,11 @@ fn main() {
         // ⚠ パニックの内容は子スレッドが既に報告している。ここは終了コードだけ。
         //   101 は Rust のパニック時の既定終了コードに合わせてある。
         std::process::exit(101);
+    }
+    // 診断（object_memory_plan.md 3-8）: インタープリタのスレッドが終わり、スレッドごとの表（アリーナ・キャッシュ）も捨てた後に
+    // 作った数と放した数を出す。⚠ 誤りで `process::exit` した実行は出さない（`obj_census.ps1` は正常に終わったテストだけ比べる）
+    if obj_census::enabled() {
+        obj_census::dump();
     }
 }
 

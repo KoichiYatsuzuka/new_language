@@ -137,6 +137,7 @@ impl SharedText {
         unsafe {
             let Some(head) = NonNull::new(alloc(layout).cast::<TextHead>()) else { handle_alloc_error(layout) };
             head.as_ptr().write(TextHead { refs: Cell::new(1), used: Cell::new(len as u32), capacity: capacity as u32 });
+            crate::obj_census::made(crate::obj_census::ObjKind::Str);
             let text = SharedText { head, len };
             TextWriter::fill_exact(std::slice::from_raw_parts_mut(text.start().cast::<MaybeUninit<u8>>(), len), fill);
             text
@@ -240,6 +241,12 @@ fn too_long(len: usize) -> ! {
 /// どの値も指さなくなった箱を放す。
 #[inline(never)]
 fn release(head: NonNull<TextHead>) {
+    crate::obj_census::freed(crate::obj_census::ObjKind::Str);
+    // 放した箱の印は参照の数 0（`Clone` / `Drop` が確かめる）。feature のビルドは確保を返さない（印をアロケータに上書きさせない・
+    // object_memory_plan.md 3-8 の `QUARANTINE`）
+    if crate::obj_census::QUARANTINE {
+        return;
+    }
     // SAFETY: 最後の値が消えた。大きさは `build` が確保したときと同じ（`capacity` は変わらない）
     unsafe {
         let capacity = head.as_ref().capacity as usize;
@@ -250,6 +257,15 @@ fn release(head: NonNull<TextHead>) {
 /// 参照の数の語の、共有中の bit（非同期タスクへ渡した文字列・object_memory_plan.md D-2・2-7）。立っていれば数を原子的な命令で
 /// 増減する（`interpreter::value::inst_ref::mgmt` と同じ考え）。一度立てたら下ろさない。
 const TEXT_SHARED: usize = 1 << (usize::BITS - 1);
+
+/// 参照の数の増減の前に、語 `w` が放した箱（参照の数 0）のものでないかを確かめる（object_memory_plan.md 3-8・
+/// `crate::obj_census::POISON_ON` のビルドだけ・定数で消える）。
+#[inline(always)]
+fn check_live(w: usize) {
+    if crate::obj_census::POISON_ON && w & !TEXT_SHARED == 0 {
+        crate::obj_census::freed_touched("str");
+    }
+}
 
 impl SharedText {
     /// 参照の数の語（`AtomicUsize` として読み書きする: 共有中の文字列は別のスレッドが同時に増減しうる）。
@@ -275,6 +291,7 @@ impl Clone for SharedText {
         use std::sync::atomic::Ordering;
         let refs = self.refs();
         let w = refs.load(Ordering::Relaxed);
+        check_live(w);
         let count = if w & TEXT_SHARED != 0 {
             refs.fetch_add(1, Ordering::Relaxed).wrapping_add(1) & !TEXT_SHARED
         } else {
@@ -296,6 +313,7 @@ impl Drop for SharedText {
         use std::sync::atomic::Ordering;
         let refs = self.refs();
         let w = refs.load(Ordering::Relaxed);
+        check_live(w);
         if w & TEXT_SHARED != 0 {
             if refs.fetch_sub(1, Ordering::Release) & !TEXT_SHARED == 1 {
                 std::sync::atomic::fence(Ordering::Acquire);

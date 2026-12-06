@@ -2420,7 +2420,12 @@ impl Interpreter {
         self_val: Option<Value>,
         recv_mut: bool,
     ) -> Result<Value, String> {
-        let evaluated_defaults = self.missing_defaults(&gen_fn.params, &evaled, self_val.is_some())?;
+        // 既定値は定義したモジュールの大域で評価する（関数の既定値と同じ・open_bugs.md #30。差し替えないと、
+        // ほかのモジュールから呼んだときに既定値の中の名前を呼ぶ側の大域で引いて NameError になった）
+        let prev = self.switch_globals(gen_fn.globals);
+        let evaluated_defaults = self.missing_defaults(&gen_fn.params, &evaled, self_val.is_some());
+        self.switch_globals(prev);
+        let evaluated_defaults = evaluated_defaults?;
         let mut bindings = Self::bind_args(
             &gen_fn.params,
             &evaled,

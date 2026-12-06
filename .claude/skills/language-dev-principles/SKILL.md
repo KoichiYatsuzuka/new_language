@@ -150,6 +150,7 @@ Phase R（AST 解決層）＋ Phase V（バイトコード VM）の系列（#1�
 | VM コンパイラ（生成コードが変わりうる） | `compare_bytecode.ps1`（byte-identical） |
 | 解釈側（`eval_*` / `exec_*`） | `compare_outputs.ps1`（bytecode は自明に一致してしまう） |
 | ネイティブ codegen | `dump_native_ir.ps1` の **IR byte-identical**（最強） |
+| 生成コードの参照の数・オブジェクトの確保と解放 | `obj_census.ps1`（VM だけとコンパイル済みで、終わったときに生きている数が同じか・二重の解放で止まる） |
 | VM の適格範囲 | `tw_stats.ps1`（ツリーウォークが定義文だけか） |
 | 対話 REPL / デバッガ | `repl_session.ps1` / `debug_session.ps1`（**stdin を与えるのはこれだけ**） |
 | 識別子の改名・削除 | `stale_doc_refs.ps1`（**必ず**。作っただけでは守られない） |

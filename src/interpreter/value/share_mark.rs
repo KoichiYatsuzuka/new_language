@@ -189,6 +189,7 @@ impl ShKind for SliceValue {
 
 /// `set`（`Value::Set` の中身・書ける）。
 impl CollKind for SetData {
+    const CENSUS: Option<crate::obj_census::ObjKind> = Some(crate::obj_census::ObjKind::Set);
     #[inline]
     fn desc() -> ClassPtr {
         static DESC: OnceLock<ClassPtr> = OnceLock::new();
