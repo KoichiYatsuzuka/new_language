@@ -725,6 +725,8 @@ impl Interpreter {
     ) -> Result<(crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>, u32), String> {
         let lib = unsafe { libloading::Library::new(lib_path) }
             .map_err(|e| format!("libloading: {e}"))?;
+        // 診断 `AR_CB_COUNT`（object_memory_plan.md 3-15）: 回数の表を覚える
+        crate::cb_count::register(lib_path);
 
         let lib_path_buf = lib_path.to_path_buf();
 

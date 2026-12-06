@@ -326,6 +326,12 @@ fn compile_native(
         }
         _ => llvm_ir,
     };
+    // 診断 `AR_CB_COUNT=1`（object_memory_plan.md 3-15）: コールバックを引くたびに DLL の表の欄へ 1 を足す命令を差し込む（実行の終わりに
+    // `crate::cb_count` が読む）。付けないときの IR は変わらない
+    let llvm_ir = match std::env::var("AR_CB_COUNT") {
+        Ok(v) if !v.is_empty() => super::llvm_codegen::cb_count_instrument(&llvm_ir),
+        _ => llvm_ir,
+    };
     std::fs::write(&ll_path, &llvm_ir)
         .map_err(|e| format!("cannot write LLVM IR: {e}"))?;
 

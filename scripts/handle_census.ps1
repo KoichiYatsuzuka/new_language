@@ -4,6 +4,7 @@
 #   ./scripts/handle_census.ps1 -A <base.exe>        # 基準の exe と並べ、コールバックごとの増減を出す
 #   ./scripts/handle_census.ps1 -Filter owned_       # パスの一部で絞る
 #   ./scripts/handle_census.ps1 -Top 30 -Functions   # 頼る箇所の多い関数も出す
+#   ./scripts/handle_census.ps1 -Dynamic             # 実行時に呼んだ回数（gate の正常系・下の「実行時の回数」）
 #
 # 何を数えるか:
 #   gate/arc_modules.txt と examples/arc_modules.txt の native のモジュールの生成 IR（compare_native_ir.ps1 が exe のハッシュごとに
@@ -17,6 +18,10 @@
 #     Runtime … 番地・数・誤りの印だけ（インタープリターなしの実行時の部品に残る見込み）
 #   表に無い欄（UNCLASSIFIED）があれば exit 1（cb_census.rs の CB_TABLE に足す）。
 #
+# 実行時の回数（-Dynamic）: 静的な箇所の数は外れた道の箇所も数えるので、本当に呼んだ回数も数える。gate の .arc を AR_CB_COUNT つきで作り直し
+#   （生成コードがコールバックを引くたびに DLL の表へ 1 を足す）、gate の正常系を AR_CB_COUNT つきで走らせ、終わったときに exe が標準エラーへ
+#   出す欄ごとの回数（src/cb_count.rs）を足す。終わったら gate の .arc を印なしで作り直す。-A の基準の exe も AR_CB_COUNT を知っていること
+#   （3-15 より前の exe は数えない）。-Functions は頼る回数の多いテスト。
 # 出力: 頼り方ごとの合計・コールバックごとの数（-A なら基準との差）、最後の行 `HANDLE-CENSUS: Handle=.. Arena=.. ..`。
 # ⚠ このファイルは日本語コメントを含むので UTF-8 BOM 付きで保存すること（PS5.1 は BOM 無しを ANSI で読む）。
 param(
@@ -25,6 +30,7 @@ param(
     [string]$Filter = '',
     [int]$Top = 40,
     [switch]$Functions,
+    [switch]$Dynamic,
     [switch]$Fresh
 )
 $ErrorActionPreference = 'Continue'
@@ -75,17 +81,67 @@ function Read-Census([string]$Dir) {
     return @{ Cb = $byCb; Kind = $byKind; Fn = $byFn; Modules = @(Get-ChildItem $Dir -Filter '*.ll').Count }
 }
 
-$dirB = Get-DumpDir $Exe
-$b = Read-Census $dirB
-$base = $null
-if ($A -ne '') {
-    $A = (Resolve-Path $A).Path
-    $base = Read-Census (Get-DumpDir $A)
+# 実行時の回数（-Dynamic）: gate の .arc を exe `E` で AR_CB_COUNT つきに作り直し、gate の正常系を AR_CB_COUNT つきで走らせ、標準エラーの
+# `CB-COUNT<TAB>欄<TAB>名前<TAB>頼り方<TAB>回数` を足す（src/cb_count.rs）。Read-Census と同じ形で返す（Modules は走らせたテストの数）。
+function Read-Dynamic([string]$E) {
+    $root = Join-Path $repo 'gate'
+    $files = @(Get-GateTestFiles $root | Where-Object { $_.BaseName -notmatch '_error$' } | Sort-Object FullName | ForEach-Object { $_.FullName })
+    if ($Filter -ne '') { $files = @($files | Where-Object { $_.Substring($root.Length + 1) -like "*$Filter*" }) }
+    $env:AR_CB_COUNT = '1'
+    try {
+        & (Join-Path $PSScriptRoot 'compile_arcs.ps1') -Set gate -Exe $E -Force | Select-Object -Last 1 | ForEach-Object { Write-Host $_ }
+    } finally {
+        Remove-Item Env:AR_CB_COUNT -ErrorAction SilentlyContinue
+    }
+    $runs = Invoke-GateRun -Exe $E -Root $root -Files $files -WorkDir 'file' -Fresh -ExtraEnv @{ AR_CB_COUNT = '1' }
+    $byCb = @{}; $byKind = @{}; $byFn = @{}
+    foreach ($k in $kinds) { $byKind[$k] = 0 }
+    $failed = 0
+    foreach ($r in $runs) {
+        if ($r.TimedOut -or $r.Exit -ne 0) { $failed++; continue }
+        foreach ($l in ((Read-GateText $r.ErrPath) -split "`r?`n")) {
+            if ($l -notmatch '^CB-COUNT\t') { continue }
+            $p = $l -split "`t"
+            $n, $name, $kind, $c = [int]$p[1], $p[2], $p[3], [long]$p[4]
+            if (-not $byCb.ContainsKey($n)) { $byCb[$n] = [pscustomobject]@{ N = $n; Name = $name; Kind = $kind; Count = [long]0 } }
+            $byCb[$n].Count += $c
+            $byKind[$kind] += $c
+            if ($kind -in @('Handle', 'Arena', 'Bridge')) {
+                if (-not $byFn.ContainsKey($r.Rel)) { $byFn[$r.Rel] = [long]0 }
+                $byFn[$r.Rel] += $c
+            }
+        }
+    }
+    if ($failed -gt 0) { Write-Host "dynamic: $failed test(s) failed or timed out (not counted)" -ForegroundColor Yellow }
+    return @{ Cb = $byCb; Kind = $byKind; Fn = $byFn; Modules = $files.Count }
 }
 
-Write-Host ("modules: {0}  (dump: {1})" -f $b.Modules, $dirB)
+if ($Dynamic) {
+    . (Join-Path $PSScriptRoot 'gate_run.ps1')
+    . (Join-Path $PSScriptRoot 'gate_judge.ps1')
+    $dirB = '(dynamic: gate/ normal tests)'
+    try {
+        $b = Read-Dynamic $Exe
+        $base = $null
+        if ($A -ne '') { $base = Read-Dynamic ((Resolve-Path $A).Path) }
+    } finally {
+        Write-Host 'rebuilding gate .arc without AR_CB_COUNT' -ForegroundColor Cyan
+        & (Join-Path $PSScriptRoot 'compile_arcs.ps1') -Set gate -Force | Select-Object -Last 1 | ForEach-Object { Write-Host $_ }
+    }
+} else {
+    $dirB = Get-DumpDir $Exe
+    $b = Read-Census $dirB
+    $base = $null
+    if ($A -ne '') {
+        $A = (Resolve-Path $A).Path
+        $base = Read-Census (Get-DumpDir $A)
+    }
+}
+
+$unit = if ($Dynamic) { 'calls at run time' } else { 'call sites' }
+Write-Host ("{0}: {1}  ({2})" -f $(if ($Dynamic) { 'tests' } else { 'modules' }), $b.Modules, $dirB)
 Write-Host ''
-Write-Host 'by kind (call sites)'
+Write-Host "by kind ($unit)"
 foreach ($k in $kinds) {
     $line = '  {0,-13} {1,7}' -f $k, $b.Kind[$k]
     if ($base) { $line += ('   base {0,7}  diff {1,7:+0;-0;0}' -f $base.Kind[$k], ($b.Kind[$k] - $base.Kind[$k])) }
@@ -117,7 +173,7 @@ if ($base) {
 }
 if ($Functions) {
     Write-Host ''
-    Write-Host "functions with the most Handle/Arena/Bridge call sites (top $Top)"
+    Write-Host "$(if ($Dynamic) { 'tests' } else { 'functions' }) with the most Handle/Arena/Bridge $unit (top $Top)"
     foreach ($e in ($b.Fn.GetEnumerator() | Sort-Object -Property Value -Descending | Select-Object -First $Top)) {
         Write-Host ('  {0,6}  {1}' -f $e.Value, $e.Key)
     }

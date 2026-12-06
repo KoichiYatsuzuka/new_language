@@ -181,6 +181,34 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_COPY_FOR_STORE, "COPY_FOR_STORE", Runtime),
 ];
 
+/// 欄の番号の (名前, 頼り方の名前)（実行時の回数の報告 `crate::cb_count` が使う）。表に無ければ `None`。
+pub(crate) fn cb_name_kind(field: usize) -> Option<(&'static str, &'static str)> {
+    cb_entry(field).map(|(n, u)| (n, u.name()))
+}
+
+/// 実行時の回数を数える版（3-15 の残り・`AR_CB_COUNT` を付けてコンパイルしたときだけ・`module_compiler.rs`）: 生成 IR のコールバックを
+/// 引く行（`getelementptr inbounds %ArCallbacks, .., i32 N`）の直後に、DLL の大域の表 `@_cb_counts`（欄ごとの `i64`・`dllexport`）の
+/// 欄 N へ 1 を足す命令を差し込み、表の定義を足す。表は実行の終わりに `crate::cb_count` が読む。付けないときの IR は変わらない。
+///
+/// 例: `%_r5 = getelementptr inbounds %ArCallbacks, ptr %_r4, i32 0, i32 19` の後に
+/// `%_cbk0 = getelementptr inbounds [148 x i64], ptr @_cb_counts, i64 0, i64 19` と `atomicrmw add` の 2 行
+pub(crate) fn cb_count_instrument(ir: &str) -> String {
+    let len = crate::arc_format::CALLBACK_TABLE_LEN;
+    let mut out = String::with_capacity(ir.len() + ir.len() / 4);
+    let mut k = 0usize;
+    for line in ir.lines() {
+        out.push_str(line);
+        out.push('\n');
+        let Some((_, gep)) = line.split_once("getelementptr inbounds %ArCallbacks, ptr ") else { continue };
+        let Some(n) = gep.rsplit_once(", i32 ").and_then(|(_, n)| n.trim().parse::<usize>().ok()) else { continue };
+        out.push_str(&format!("  %_cbk{k} = getelementptr inbounds [{len} x i64], ptr @_cb_counts, i64 0, i64 {n}\n"));
+        out.push_str(&format!("  %_cbv{k} = atomicrmw add ptr %_cbk{k}, i64 1 monotonic\n"));
+        k += 1;
+    }
+    out.push_str(&format!("\n@_cb_counts = dllexport global [{len} x i64] zeroinitializer, align 8\n"));
+    out
+}
+
 /// 欄の番号の (名前, 頼り方)。表に無ければ `None`。
 pub(super) fn cb_entry(field: usize) -> Option<(&'static str, CbUse)> {
     CB_TABLE.iter().find(|(n, _, _)| *n == field).map(|&(_, name, u)| (name, u))
@@ -230,6 +258,23 @@ mod tests {
             assert!(names.insert(name), "name {name} listed twice");
             assert!((n as u32) < crate::arc_format::CALLBACK_TABLE_LEN, "field {n} is outside the table");
         }
+    }
+
+    /// 回数を数える版は、コールバックを引く行ごとに加算を 1 つ差し込み、表の定義を足す。
+    #[test]
+    fn count_instrument_adds_one_increment_per_lookup() {
+        let ir = "define internal i64 @f_impl(i64 %_h0) {\n\
+                  entry:\n\
+                  \x20 %_r1 = getelementptr inbounds %ArCallbacks, ptr %_r0, i32 0, i32 19\n\
+                  \x20 ret i64 0\n\
+                  }\n";
+        let t = cb_count_instrument(ir);
+        assert!(t.contains("%_cbk0 = getelementptr inbounds [148 x i64], ptr @_cb_counts, i64 0, i64 19\n"), "{t}");
+        assert!(t.contains("%_cbv0 = atomicrmw add ptr %_cbk0, i64 1 monotonic\n"), "{t}");
+        assert_eq!(t.matches("atomicrmw").count(), 1);
+        assert!(t.ends_with("@_cb_counts = dllexport global [148 x i64] zeroinitializer, align 8\n"));
+        // 数えるのは引く行だけ（差し込んだ行は %ArCallbacks を含まない）
+        assert_eq!(cb_census_tsv(&t), cb_census_tsv(ir));
     }
 
     /// 生成 IR の関数ごとに数え、表に無い欄は `UNCLASSIFIED` と出す。

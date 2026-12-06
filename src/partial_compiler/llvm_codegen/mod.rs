@@ -2558,7 +2558,7 @@ mod owned_locals;
 mod owned_returns;
 mod owned_stores;
 mod cb_census;
-pub(crate) use cb_census::cb_census_tsv;
+pub(crate) use cb_census::{cb_census_tsv, cb_count_instrument, cb_name_kind};
 mod expr;
 mod stmt;
 mod function;
