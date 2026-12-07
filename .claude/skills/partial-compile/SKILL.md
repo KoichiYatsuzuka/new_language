@@ -1014,6 +1014,14 @@ a `_blk` variant and its result is a number or discarded (the miss path is rewou
 ⅲ's passing apply (`AddrList { obj: Some(C), param: Some(var) }`); a free function with a `mut list[C]` parameter gets a `_pre` body. Measured:
 index reads in a `let ps: list[P]` callee 42.6 → 2.1 ns per element.
 
+**Borrow checks (3-12, D-1, `emit_borrow_ok`).** Fast paths read word 0 of the block (plain load): writes need `block::BORROW_BITS`
+(write bit + read count, not the shared bit) clear, reads need the word non-negative; a miss takes the old callback, which borrows and
+fails the same way as before. Placed in `emit_direct_read` / `emit_direct_write` / `emit_ref_slot_addr` / `emit_child_block_at`, the
+12-3 `CheckedBlock` path, and at `_blk` call sites (receiver / `mut` args write, flat `let` args read, child requirements every time;
+no mark is set — `_blk` bodies call nothing). Element blocks from `@_ar_list_get_obj` are in `read_checked_blocks` (reads skip the
+check). In one thread Rust drops its borrows before running user code, so these never miss in the gate (census unchanged); only
+task-shared values can be borrowed by another thread. Cost: ~0.3–0.5 ns per checked access.
+
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
 - a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is

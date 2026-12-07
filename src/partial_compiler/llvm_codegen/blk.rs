@@ -609,8 +609,13 @@ impl<'a> GenCtx<'a> {
             let masked = self.fresh_reg();
             // LLVM の整数の定数は符号つきの 10 進で書く
             self.ec(&format!("{masked} = and i64 {head}, {}", mask as i64));
+            let inited = self.fresh_reg();
+            self.ec(&format!("{inited} = icmp eq i64 {masked}, {}", init as i64));
+            // 借用の確かめ（3-12・1-3 の L1）: `mut self` と番地で渡す `mut` の引数は誰も借りていない、平たくして渡す（`let`）なら書く
+            // ために借りている者がいない。呼ぶ先の本体は何も呼ばないので、印を立てずに入口で 1 回だけ見る
+            let free = self.emit_borrow_ok(p, !matches!(want, BlkOp::Flat(_)));
             let mut ok = self.fresh_reg();
-            self.ec(&format!("{ok} = icmp eq i64 {masked}, {}", init as i64));
+            self.ec(&format!("{ok} = and i1 {inited}, {free}"));
             if let (0, Some(cell)) = (i, &guard_cell) {
                 let cell_ref = cell.trim_start_matches("ptr ").to_string();
                 // 塊の語 1（クラスの記述の番地）をガードのセル（名前で引いたクラスの記述の番地）と比べる（2-1）
@@ -662,8 +667,12 @@ impl<'a> GenCtx<'a> {
             self.ec(&format!("{inited} = icmp eq i64 {masked}, {}", init as i64));
             let both = self.fresh_reg();
             self.ec(&format!("{both} = and i1 {same}, {known}"));
+            // 入れ子のオブジェクトは毎回確かめる（3-12）: 書くなら誰も借りていない、読むだけなら書くために借りている者がいない
+            let free = self.emit_borrow_ok(&child, r.writes);
+            let both2 = self.fresh_reg();
+            self.ec(&format!("{both2} = and i1 {both}, {free}"));
             let ok = self.fresh_reg();
-            self.ec(&format!("{ok} = and i1 {both}, {inited}"));
+            self.ec(&format!("{ok} = and i1 {both2}, {inited}"));
             let b_next = self.fresh_blk();
             self.br_cond(&ok, &b_next, &b_slow);
             self.start_block(&b_next);
@@ -843,6 +852,7 @@ impl<'a> GenCtx<'a> {
         self.set_addr_local_cands(params, body);
         self.addr_locals.clear();
         self.addr_lists.clear();
+        self.read_checked_blocks.clear();
         self.addr_param_blocks.clear();
         self.mut_param_blocks.clear();
         self.plain_seqs.clear();

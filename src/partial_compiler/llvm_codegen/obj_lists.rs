@@ -161,6 +161,8 @@ impl GenCtx<'_> {
         self.start_block(&b_done);
         let (p, h, sv) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
         self.ec(&format!("{p} = phi ptr [ {fast}, %{from} ], [ {slow_p}, %{slow_end} ]"));
+        // どちらの道の塊も、書くために借りている者がいないと確かめてある（`@_ar_list_get_obj` は語 0 を・`CB_INST_BLOCK` は借りて）（3-12）
+        self.read_checked_blocks.insert(p.clone());
         self.ec(&format!("{h} = phi i64 [ 0, %{from} ], [ {eh}, %{slow_end} ]"));
         self.ec(&format!("{sv} = phi i64 [ 0, %{from} ], [ {save}, %{slow_end} ]"));
         let eb = ElemBlock { p, h, fast, slot, elem_miss: SlotMiss { save: sv, pushes: read_pushes }, slot_miss };

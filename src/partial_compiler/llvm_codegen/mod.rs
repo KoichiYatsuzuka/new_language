@@ -1258,6 +1258,8 @@ struct GenCtx<'a> {
     method_arg_blocks: Option<Vec<Option<String>>>,
     /// `__copy__` を持つこのモジュールのクラス（3-1 の ⅳ の ②: その値は束縛で `__copy__` を呼びうるので、番地の欄へ移さない）。
     copy_hook_classes: HashSet<String>,
+    /// 書くために借りている者がいないと確かめ済みの塊の番地のレジスタ（`@_ar_list_get_obj` が取った要素・3-12）。読みの確かめを省く。
+    read_checked_blocks: HashSet<String>,
     /// 作りたてのインスタンスが誰とも何も共有していないと言えるこのモジュールのクラス（3-11 の ⅵ）: 継承が無く、フィールドの既定値が
     /// どれも数・文字列などのリテラル（実行時の `AutoInitPlan::fresh_unshared` と同じ答え・番地で作る生成は合成した `__init__` の直接格納の
     /// クラスだけ）。その作りたての値は写さずに `list[C]` の並びへ書いてよい（`@_ar_list_push_obj`）。

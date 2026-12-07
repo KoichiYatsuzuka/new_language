@@ -41,6 +41,7 @@ impl<'a> GenCtx<'a> {
         self.set_addr_local_cands(params, body);
         self.addr_locals.clear();
         self.addr_lists.clear();
+        self.read_checked_blocks.clear();
         self.addr_param_blocks.clear();
         self.mut_param_blocks.clear();
         self.plain_seqs.clear();
@@ -505,6 +506,7 @@ impl<'a> GenCtx<'a> {
         self.set_addr_local_cands(params, body);
         self.addr_locals.clear();
         self.addr_lists.clear();
+        self.read_checked_blocks.clear();
         self.addr_param_blocks.clear();
         self.mut_param_blocks.clear();
         self.plain_seqs.clear();
@@ -657,6 +659,7 @@ impl<'a> GenCtx<'a> {
         self.set_addr_local_cands(params, body);
         self.addr_locals.clear();
         self.addr_lists.clear();
+        self.read_checked_blocks.clear();
         self.addr_param_blocks.clear();
         self.mut_param_blocks.clear();
         self.plain_seqs.clear();
@@ -747,6 +750,7 @@ impl<'a> GenCtx<'a> {
         self.set_addr_local_cands(params, body);
         self.addr_locals.clear();
         self.addr_lists.clear();
+        self.read_checked_blocks.clear();
         self.addr_param_blocks.clear();
         self.mut_param_blocks.clear();
         self.plain_seqs.clear();

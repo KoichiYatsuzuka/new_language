@@ -2051,7 +2051,7 @@ impl<'a> GenCtx<'a> {
 
         // ── 3) 確かめる（外れたら遅い道へ） ──
         let (b_fast, b_slow, b_join) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        for (b, (_, p, _)) in blks.iter().zip(&got) {
+        for (k, (b, (_, p, _))) in blks.iter().zip(&got).enumerate() {
             let nonnull = self.fresh_reg();
             self.ec(&format!("{nonnull} = icmp ne ptr {p}, null"));
             let b_chk = self.fresh_blk();
@@ -2063,8 +2063,12 @@ impl<'a> GenCtx<'a> {
             let masked = self.fresh_reg();
             // LLVM の整数の定数は符号つきの 10 進で書く。不変の印は立っていないこと・初期化の印は立っていること
             self.ec(&format!("{masked} = and i64 {head}, {}", b.mask as i64));
+            let inited = self.fresh_reg();
+            self.ec(&format!("{inited} = icmp eq i64 {masked}, {}", (b.mask & !block::IMMUTABLE) as i64));
+            // 借用の確かめ（3-12）: 書く先（先頭）は誰も借りていない、読むだけの受け手は書くために借りている者がいない
+            let free = self.emit_borrow_ok(p, k == 0);
             let ok = self.fresh_reg();
-            self.ec(&format!("{ok} = icmp eq i64 {masked}, {}", (b.mask & !block::IMMUTABLE) as i64));
+            self.ec(&format!("{ok} = and i1 {inited}, {free}"));
             let b_next = self.fresh_blk();
             self.br_cond(&ok, &b_next, &b_slow);
             self.start_block(&b_next);

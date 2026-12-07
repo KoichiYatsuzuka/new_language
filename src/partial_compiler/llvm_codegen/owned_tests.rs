@@ -1405,3 +1405,38 @@ fn make(let n: int) -> int:
     let m = body("make_impl");
     assert!(m.iter().any(|l| l.contains("@grow_pre(i64 0, ")), "the local is passed by address: {m:?}");
 }
+
+/// 借用の確かめを命令で行う（object_memory_plan.md 3-12・D-1・1-3 の L1）: 直接の読み書きと番地で呼ぶ変種の入口は、塊の語 0（管理用の語）を
+/// 読む。書く所（直接の書き込み・`mut self` の受け手）は借用の印（`block::BORROW_BITS`）が倒れていること、読む所は語が負でないことを見て、
+/// 外れたら今までのコールバックへ回る。
+#[test]
+fn borrows_are_checked_inline() {
+    use crate::interpreter::value::block;
+    const SRC: &str = "\
+class V:
+    mut x: float
+
+    fn add(mut self, let d: float) -> None:
+        self.x = self.x + d
+
+fn poke(mut v: V, let d: float) -> float:
+    v.x = d
+    return v.x
+
+fn call(mut v: V, let d: float) -> None:
+    v.add(d)
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let mask = "and i64 %_r";
+    let bits = format!(", {}", block::BORROW_BITS as i64);
+    let writes = |b: &[String]| b.iter().filter(|l| l.contains(mask) && l.ends_with(&bits)).count();
+    let reads = |b: &[String]| b.iter().filter(|l| l.contains("= icmp sge i64 ") && l.ends_with(", 0")).count();
+    let p = body("poke_pre");
+    assert!(writes(&p) >= 1, "the direct write checks the borrow bits: {p:?}");
+    assert!(reads(&p) >= 1, "the direct read checks the write bit: {p:?}");
+    let c = body("call_pre");
+    assert!(c.iter().any(|l| l.contains("@V__add_blk(")), "{c:?}");
+    assert!(writes(&c) >= 1, "a mut self receiver is checked before the _blk call: {c:?}");
+}

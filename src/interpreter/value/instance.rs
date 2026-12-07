@@ -49,6 +49,10 @@ pub const INST_IS_NEW_TYPE: u32 = 0x10000000;
 pub mod block {
     /// 先頭の語の数（フィールドの前）。
     pub const HEAD_WORDS: usize = 3;
+    /// 管理用の語（語 0・D-1）のうち、書く前に倒れていることを見る借用の印（書くために借りている印と、読むために借りている数）。
+    /// 共有中の印は含まない（共有中の値への書き込みは利用者の責任・D-2）。読む前は書きの印（bit 63・語が負）だけを見る
+    /// （生成コードの確かめ・object_memory_plan.md 3-12）。
+    pub const BORROW_BITS: u64 = super::super::inst_ref::mgmt::WRITE | super::super::inst_ref::mgmt::READ_MASK;
     /// クラスの型の記述への番地を置く語。
     pub const CLASS_WORD: usize = 1;
     /// flags の語。

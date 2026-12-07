@@ -98,6 +98,7 @@ impl<'a> GenCtx<'a> {
             own_call:              None,
             method_arg_blocks:     None,
             copy_hook_classes:     HashSet::new(),
+            read_checked_blocks:   HashSet::new(),
             fresh_unshared_classes: HashSet::new(),
             known_num:             HashMap::new(),
             declared_log:          Vec::new(),
@@ -1406,7 +1407,11 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{bit} = and i64 {head}, {}", block::init_bit(idx)));
         let inited = self.fresh_reg();
         self.ec(&format!("{inited} = icmp ne i64 {bit}, 0"));
-        self.br_cond(&inited, &bfast, &bslow);
+        // 欄の値（`list` / `str` の番地）を読むので、書くために借りている者がいない（3-12）
+        let free = self.emit_borrow_ok(&p, false);
+        let ok = self.fresh_reg();
+        self.ec(&format!("{ok} = and i1 {inited}, {free}"));
+        self.br_cond(&ok, &bfast, &bslow);
 
         self.start_block(&bfast);
         let fp = self.fresh_reg();
@@ -1649,7 +1654,11 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{bit} = and i64 {head}, {}", block::init_bit(idx)));
         let inited = self.fresh_reg();
         self.ec(&format!("{inited} = icmp ne i64 {bit}, 0"));
-        self.br_cond(&inited, &bload, &bslow);
+        // 親の欄（子の番地）を読むので、親を書くために借りている者がいない（3-12）
+        let free = self.emit_borrow_ok(&pp, false);
+        let ok = self.fresh_reg();
+        self.ec(&format!("{ok} = and i1 {inited}, {free}"));
+        self.br_cond(&ok, &bload, &bslow);
 
         self.start_block(&bload);
         let fp = self.fresh_reg();
@@ -2170,6 +2179,33 @@ impl<'a> GenCtx<'a> {
         self.emit_pf_prelude();
     }
 
+    /// 塊 `p`（空でない）の管理用の語（語 0）を見て、借用の確かめ（D-1・object_memory_plan.md 3-12）が通るかの `i1` を出す: `write` なら
+    /// 誰も借りていない（書きの印も読みの数も無い・[`block::BORROW_BITS`]）、ほかは書くために借りている者がいない（語が負でない）。
+    /// 通らなければ呼ぶ側が今までのコールバックへ回り、そちらが借りて今までと同じ誤りにする。
+    /// ⚠ ふつうの読み込みにする（LLVM がループの外へ出したりまとめたりできる）。印を立てるのは Rust の側だけで、同じスレッドでは生成コードを
+    ///   呼ぶ前に下ろしている。ほかのスレッドが立てうるのは共有中の値だけで、その書き込みはもともと利用者の責任（D-2）なので、確かめは
+    ///   できる範囲でよい。
+    /// ⚠ 書くために借りていないと確かめ済みの塊（[`GenCtx::read_checked_blocks`]）の読みの確かめは出さない（真）。
+    ///
+    /// [`block::BORROW_BITS`]: crate::interpreter::value::block::BORROW_BITS
+    pub(super) fn emit_borrow_ok(&mut self, p: &str, write: bool) -> String {
+        if !write && self.read_checked_blocks.contains(p) {
+            return "true".to_string();
+        }
+        let w = self.fresh_reg();
+        self.ec(&format!("{w} = load i64, ptr {p}, align 8"));
+        let ok = self.fresh_reg();
+        if write {
+            let m = self.fresh_reg();
+            // LLVM の整数の定数は符号つきの 10 進で書く
+            self.ec(&format!("{m} = and i64 {w}, {}", crate::interpreter::value::block::BORROW_BITS as i64));
+            self.ec(&format!("{ok} = icmp eq i64 {m}, 0"));
+        } else {
+            self.ec(&format!("{ok} = icmp sge i64 {w}, 0"));
+        }
+        ok
+    }
+
     /// インスタンスの先頭の塊 `p` の flags の語（初期化の印・不変の印・`block::FLAGS_WORD`）の番地を出す。
     /// ⚠ 塊の先頭は管理用の語で、flags は語 2（object_memory_plan.md 2-1）。flags を読み書きするコードは必ずここを通すこと。
     ///
@@ -2228,7 +2264,11 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{bit} = and i64 {head}, {init_bit}"));
         let inited = self.fresh_reg();
         self.ec(&format!("{inited} = icmp ne i64 {bit}, 0"));
-        self.br_cond(&inited, &bfast, &bslow);
+        // 書くために借りている者がいない（3-12）
+        let free = self.emit_borrow_ok(&p, false);
+        let ok = self.fresh_reg();
+        self.ec(&format!("{ok} = and i1 {inited}, {free}"));
+        self.br_cond(&ok, &bfast, &bslow);
 
         self.start_block(&bfast);
         let fp = self.fresh_reg();
@@ -2294,7 +2334,13 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{imm} = and i64 {head}, {}", (block::IMMUTABLE | need) as i64));
         let frozen = self.fresh_reg();
         self.ec(&format!("{frozen} = icmp ne i64 {imm}, {}", need as i64));
-        self.br_cond(&frozen, &bslow, &bfast);
+        // 誰も借りていない（3-12）
+        let free = self.emit_borrow_ok(&p, true);
+        let busy = self.fresh_reg();
+        self.ec(&format!("{busy} = xor i1 {free}, true"));
+        let stop = self.fresh_reg();
+        self.ec(&format!("{stop} = or i1 {frozen}, {busy}"));
+        self.br_cond(&stop, &bslow, &bfast);
 
         self.start_block(&bfast);
         let stored = match conv {
