@@ -1,0 +1,36 @@
+# owned_obj_list.ar — インスタンスの並び（`list[C]`）の欄を番地で読み書きする（object_memory_plan.md 3-11 の ⅴ）
+# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+import test_modules.owned_obj_list_module as m
+from ..lib.check import check_eq
+
+mut b = m.Bag([m.P(1.0, 1), m.P(2.0, 2), m.P(4.0, 3)], "b")
+check_eq(b.size(), 3, "len of an instance-list field")
+check_eq(b.sum_x(), 7.0 + 4.0, "index reads of a number field and a negative index")
+b.shift(0.5)
+check_eq([b.ps[0].x, b.ps[2].x, b.ps[1].n, b.ps[2].n], [1.5, 4.5, 10, 20], "writes through mut self")
+check_eq(b.read_n(-1), 20, "a negative index read")
+b.write_n(1, 7)
+check_eq(m.total_n(b), 0 + 7 + 20, "a parameter's field")
+check_eq(b.grow(2), 501, "appends then a read at len - 1")
+# 回るのは入ったときの要素（5 個）。ps[0].n は 0 → 5、c は周ごとの p.n（1 周目は書いた後の 1）
+check_eq(b.loop_write(), 1 + 7 + 20 + 0 + 1, "index writes while iterating the same field")
+check_eq(b.ps[0].n, 5, "the element after the loop")
+check_eq(b.replace_first(9.0), 9.0, "an element replaced before the read")
+check_eq(b.bump_first(), 1, "a method of the element before the read")
+check_eq(m.count(b, 1000), 1000.0 * (5.0 + 9.0), "len and an element in a loop")
+
+# 空の欄
+mut e = m.Bag([], "e")
+check_eq([e.size(), m.total_n(e)], [0, 0], "an empty field")
+
+# 範囲の外（今までの道の `IndexError`・文面も今までどおり）
+mut errs: list[str] = []
+try:
+    check_eq(m.out_read(b, 5), -1.0, "unreachable")
+except IndexError as x:
+    errs.append(str(x))
+try:
+    check_eq(m.out_write(b, -9), -1, "unreachable")
+except IndexError as x:
+    errs.append(str(x))
+check_eq(len(errs), 2, "out-of-range indexes raise IndexError")

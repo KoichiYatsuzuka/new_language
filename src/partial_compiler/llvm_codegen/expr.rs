@@ -268,6 +268,10 @@ impl<'a> GenCtx<'a> {
                 if let Some(r) = self.emit_nested_field_read(object, attr, known_ty) {
                     return r;
                 }
+                // インスタンスの並びの欄の要素の数のフィールド `x.f[i].a`（3-11 の ⅴ）
+                if let Some(r) = self.gen_slot_elem_read(object, attr, known_ty) {
+                    return r;
+                }
                 let (obj, ot) = self.gen_expr(object);
                 let h = self.to_handle(&obj, ot);
                 self.emit_field_read(object, &h, attr, known_ty)

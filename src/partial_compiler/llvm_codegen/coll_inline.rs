@@ -174,6 +174,90 @@ no:
 "
         ));
     }
+    // インスタンスの番地の並び（`list[クラス]`・object_memory_plan.md 3-11 の ⅴ・`obj_lists.rs`）の長さと要素の塊。札の次の語が並びの頭
+    // （`ObjBuf`）の番地で、頭の決まった位置に領域の番地と長さがある
+    if fn_defs.contains("@_ar_list_len_obj(") || fn_defs.contains("@_ar_list_get_obj(") {
+        use crate::interpreter::value::{list_block::OBJ_BUF, LIST_TAG_OBJ, OBJ_BUF_LEN_OFFSET, OBJ_BUF_PTR_OFFSET};
+        use crate::interpreter::value::block::CLASS_OFFSET;
+        if fn_defs.contains("@_ar_list_len_obj(") {
+            out.push_str(&format!(
+                "
+define internal i64 @_ar_list_len_obj(ptr %slot) alwaysinline {{
+entry:
+  %nul = icmp eq ptr %slot, null
+  br i1 %nul, label %no, label %blk
+blk:
+  %b = load ptr, ptr %slot, align 8
+  %tp = getelementptr inbounds i8, ptr %b, i64 {TAG}
+  %t = load i64, ptr %tp, align 8
+  %other = icmp ne i64 %t, {LIST_TAG_OBJ}
+  br i1 %other, label %no, label %len
+len:
+  %bfp = getelementptr inbounds i8, ptr %b, i64 {OBJ_BUF}
+  %buf = load ptr, ptr %bfp, align 8
+  %lp = getelementptr inbounds i8, ptr %buf, i64 {OBJ_BUF_LEN_OFFSET}
+  %n = load i64, ptr %lp, align 8
+  ret i64 %n
+no:
+  ret i64 -1
+}}
+"
+            ));
+        }
+        // 要素の塊: `list` が書ける状態（借用・共有中の印が無い）で、誤りが積まれておらず、添字が範囲の内（負なら長さを足す）で、要素の
+        // 語 1（クラスの記述）が照合のセル `cell` と同じで、要素を書くために借りている者がいない（語 0 が負でない）ときだけ塊の番地。ほかは空
+        if fn_defs.contains("@_ar_list_get_obj(") {
+            out.push_str(&format!(
+                "
+define internal ptr @_ar_list_get_obj(ptr %slot, i64 %idx, ptr %cell, ptr %pf) alwaysinline {{
+entry:
+  %nul = icmp eq ptr %slot, null
+  br i1 %nul, label %no, label %blk
+blk:
+  %b = load ptr, ptr %slot, align 8
+  %wp = getelementptr inbounds i8, ptr %b, i64 {WORD}
+  %w = load i64, ptr %wp, align 8
+  %busy = icmp uge i64 %w, {BUSY_MIN}
+  %tp = getelementptr inbounds i8, ptr %b, i64 {TAG}
+  %t = load i64, ptr %tp, align 8
+  %other = icmp ne i64 %t, {LIST_TAG_OBJ}
+  %pv = load atomic i32, ptr %pf monotonic, align 4
+  %pend = icmp ne i32 %pv, 0
+  %bad0 = or i1 %busy, %other
+  %bad = or i1 %bad0, %pend
+  br i1 %bad, label %no, label %range
+range:
+  %bfp = getelementptr inbounds i8, ptr %b, i64 {OBJ_BUF}
+  %buf = load ptr, ptr %bfp, align 8
+  %lp = getelementptr inbounds i8, ptr %buf, i64 {OBJ_BUF_LEN_OFFSET}
+  %len = load i64, ptr %lp, align 8
+  %neg = icmp slt i64 %idx, 0
+  %wrapped = add i64 %idx, %len
+  %i = select i1 %neg, i64 %wrapped, i64 %idx
+  %in = icmp ult i64 %i, %len
+  br i1 %in, label %at, label %no
+at:
+  %dp = getelementptr inbounds i8, ptr %buf, i64 {OBJ_BUF_PTR_OFFSET}
+  %data = load ptr, ptr %dp, align 8
+  %ep = getelementptr inbounds ptr, ptr %data, i64 %i
+  %e = load ptr, ptr %ep, align 8
+  %cp = getelementptr inbounds i8, ptr %e, i64 {CLASS_OFFSET}
+  %cw = load i64, ptr %cp, align 8
+  %cv = load atomic i64, ptr %cell monotonic, align 8
+  %same = icmp eq i64 %cw, %cv
+  %w0 = load i64, ptr %e, align 8
+  %free = icmp sge i64 %w0, 0
+  %ok = and i1 %same, %free
+  br i1 %ok, label %yes, label %no
+yes:
+  ret ptr %e
+no:
+  ret ptr null
+}}
+"
+            ));
+        }
+    }
     out
 }
 

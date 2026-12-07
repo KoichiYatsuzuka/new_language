@@ -26,6 +26,10 @@ impl<'a> GenCtx<'a> {
             if let Some(r) = self.gen_slot_list_len(a) {
                 return r;
             }
+            // インスタンスの並びの欄（3-11 の ⅴ）
+            if let Some(r) = self.gen_slot_obj_list_len(a) {
+                return r;
+            }
             if let Expr::BinOp { op: BinOp::Add, left, right, .. } = a {
                 if self.is_concat(left, right) {
                     return self.gen_concat_len(a);

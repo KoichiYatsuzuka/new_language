@@ -762,10 +762,10 @@ use then only checks `slot == null` and refetches (`CB_INST_BLOCK` returns null 
 definitions (`pinned::uses_only_members`), and every compiled `C.m` it calls is in `GenCtx::pinned_safe` (methods that
 use `self` the same way, a fixpoint over `self.m2(..)`; methods that are not compiled are fine — the VM copies the
 receiver) — enters through field 130 `iter_begin_pinned` (`stmt.rs::pinned_loop_class`, 4-word `out`). For an address
-store (`list[C]`, 3-1 ⅲ ④) the callback **shares** the list's run (`ObjRun` = `Arc<Vec<InstRef>>`; a write to the list
-copies the run first, `ObjRun::make_mut`) after checking only the first element (which fills the loop's cell); for a
+store (`list[C]`, 3-1 ⅲ ④) the callback **shares** the list's run (`ObjRun` → the `repr(C)` head `ObjBuf`, shared as `ObjShare`; a write to the list
+copies the run first, `ObjRun::unique`) after checking only the first element (which fills the loop's cell); for a
 `Value` store it snapshots the elements when all match the table. Either way the iterator is
-`NativeIter::Pinned(Arc<Vec<InstRef>>)` (`InstRef` is `repr(transparent)`, so the run is an array of block addresses)
+`NativeIter::Pinned(ObjShare)` (`InstRef` is `repr(transparent)`, so the run is an array of block addresses)
 and the callback hands out a **pinned slot**
 (`native_api/arena_store.rs`: handles `PINNED_BASE + k`, outside the arena `Vec`, never truncated or moved by
 `compact_kept`, slot = number of `Pinned` iterators below it, 64 slots). The slot's value is an unowned
@@ -991,6 +991,13 @@ old `x.f` handle and rewinds afterwards (`rewind_slot_miss`); other misses conve
 the slot is taken, so it must be effect-free and `int` (`slot_list_index_ok`); stored values must already have the element's kind. The
 `@_ar_list_*` helpers are `CallKind::KeepsBlocks` (no pending-error check after them). Measured (7730U): `len` of two fields in a `let self`
 method 62.7 → 6.6 ns per call; index reads 61.0 → 2.1 ns and compound writes 63.2 → 3.2 ns per element.
+Instance lists (3-11 ⅴ, `obj_lists.rs`): `ObjRun` (`value/list_data/obj_run.rs`) is now a pointer to a `repr(C)` head `ObjBuf`
+(shares, ptr, len, cap) instead of `Arc<Vec<InstRef>>`; the word after the list tag (`LIST_TAG_OBJ` = 3, `list_block::OBJ_BUF`) points to
+it, and the `for` entry shares it as `ObjShare`. On a `list[C]` slot field (`slot_obj_list`; `C` has a direct table) `len(x.f)` is
+`@_ar_list_len_obj`, and `x.f[i].a` / `x.f[i].a = v` (number field) take the element block with `@_ar_list_get_obj` (list not busy, no
+pending error, in range, element class word = the site's cell, element not write-borrowed) and read/write it as `BlockSrc::Owned`. A miss
+reads `x.f[i]` with `CB_SUBSCRIPT_KEY` and `CB_INST_BLOCK` (fills the cell) after an `ARENA_SAVE`, rewound once the field is used
+(`end_slot_elem`). Measured (7730U): `len` 37.3 → 5.0 ns per call; element reads 84.4 → 2.6 ns, writes 138.4 → 4.7 ns per element.
 
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:

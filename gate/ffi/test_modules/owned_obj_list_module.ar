@@ -1,0 +1,94 @@
+# owned_obj_list_module.ar — インスタンスの並び（`list[C]`）の欄を番地で読み書きする（object_memory_plan.md 3-11 の ⅴ）。
+# gate/ffi/owned_obj_list.ar が読む
+#
+# `len(x.f)` と `x.f[i].a` / `x.f[i].a = v`（`a` は要素のクラスの数のフィールド・添字は何も起こさない `int` の式）は、欄の番地から並びの頭を
+# 読み、要素の塊から直接読み書きする。外れた道（範囲の外・欄が空・要素を借りている）は今までどおり。
+
+class P:
+    mut x: float
+    mut n: int
+
+    fn bump(mut self) -> None:
+        self.n += 1
+
+class Bag:
+    mut ps: list[P]
+    mut tag: str
+
+    fn size(let self) -> int:
+        return len(self.ps)
+
+    # 添字で回って数のフィールドを読む
+    fn sum_x(let self) -> float:
+        mut s = 0.0
+        mut i = 0
+        while i < len(self.ps):
+            s += self.ps[i].x
+            i += 1
+        return s + self.ps[-1].x
+
+    # 書く（`mut self`）
+    fn shift(mut self, let d: float) -> None:
+        mut i = 0
+        while i < len(self.ps):
+            self.ps[i].x = self.ps[i].x + d
+            self.ps[i].n = i * 10
+            i += 1
+
+    fn read_n(let self, let i: int) -> int:
+        return self.ps[i].n
+
+    fn write_n(mut self, let i: int, let v: int) -> None:
+        self.ps[i].n = v
+
+    # 足してから読む（並びが伸びる）
+    fn grow(mut self, let k: int) -> int:
+        mut i = 0
+        while i < k:
+            self.ps.append(P(float(i), i))
+            i += 1
+        return len(self.ps) * 100 + self.ps[len(self.ps) - 1].n
+
+    # 回りながら書く（`for` の入口が並びを共有している間に、添字で要素へ書く）
+    fn loop_write(mut self) -> int:
+        mut c = 0
+        for p in self.ps:
+            self.ps[0].n = self.ps[0].n + 1
+            c += p.n
+        return c
+
+    # 要素を差し替えた後で読む
+    fn replace_first(mut self, let v: float) -> float:
+        self.ps[0] = P(v, 0)
+        return self.ps[0].x
+
+    # 要素のメソッドを呼んだ後で読む
+    fn bump_first(mut self) -> int:
+        self.ps[0].bump()
+        return self.ps[0].n
+
+# 仮引数の欄
+fn total_n(let b: Bag) -> int:
+    mut s = 0
+    mut i = 0
+    while i < len(b.ps):
+        s += b.ps[i].n
+        i += 1
+    return s
+
+# 範囲の外（今までの道の `IndexError`）
+fn out_read(let b: Bag, let i: int) -> float:
+    return b.ps[i].x
+
+fn out_write(mut b: Bag, let i: int) -> int:
+    b.ps[i].n = 1
+    return 0
+
+# ループの中で長さと要素を読む（周ごとに積まない）
+fn count(let b: Bag, let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += float(len(b.ps)) + b.ps[0].x
+        i += 1
+    return acc

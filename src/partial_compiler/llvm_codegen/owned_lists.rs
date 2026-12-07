@@ -524,6 +524,17 @@ impl<'a> GenCtx<'a> {
     /// 例: `class B: mut items: list[int]` の `len(self.items)` の `self.items` は `Int`
     fn slot_num_list(&self, e: &Expr) -> Option<Ty> {
         use crate::type_check::InferredType as T;
+        match self.slot_list_elem(e)? {
+            T::Int => Some(Ty::Int),
+            T::Float => Some(Ty::Float),
+            _ => None,
+        }
+    }
+
+    /// `x.f` が `list` の欄（`x` は名前で型の決まった欄を持つクラス・[`Self::ref_slot_field`]）なら、静的な要素の型。
+    /// [`Self::gen_ref_slot_read`] と同じ前提（番地で呼ぶ変種の本体・Python の物の属性は外す）。コードは出さない。
+    pub(super) fn slot_list_elem(&self, e: &Expr) -> Option<crate::type_check::InferredType> {
+        use crate::type_check::InferredType as T;
         if self.typed_mode || self.blk_mode || self.terminated || self.blk_self.is_some() {
             return None;
         }
@@ -534,15 +545,11 @@ impl<'a> GenCtx<'a> {
         let class = self.receiver_class(object)?.class;
         self.ref_slot_field(&class, attr, crate::interpreter::value::SlotKind::List)?;
         let T::ListOf(t) = self.static_type(e)? else { return None };
-        match **t {
-            T::Int => Some(Ty::Int),
-            T::Float => Some(Ty::Float),
-            _ => None,
-        }
+        Some((**t).clone())
     }
 
     /// 欄の `list` の添字として、欄の番地を得た後で評価してよいか: 何も起こさず（利用者のコードを動かさず欄が変わらない）、静的な型が `int`。
-    fn slot_list_index_ok(&self, index: &Expr) -> bool {
+    pub(super) fn slot_list_index_ok(&self, index: &Expr) -> bool {
         !matches!(index, Expr::Slice { .. }) && self.effect_free_value(index) && self.int_index(index)
     }
 
@@ -572,24 +579,30 @@ impl<'a> GenCtx<'a> {
         match at {
             ListAt::Local(l) => self.addr_list_handle(l),
             ListAt::Field { slot, lh, elem } => {
-                let (b_load, b_join) = (self.fresh_blk(), self.fresh_blk());
-                let from = self.cur_blk.clone();
-                let isnull = self.fresh_reg();
-                self.ec(&format!("{isnull} = icmp eq ptr {slot}, null"));
-                self.br_cond(&isnull, &b_join, &b_load);
-                self.start_block(&b_load);
-                let b = self.fresh_reg();
-                self.ec(&format!("{b} = load ptr, ptr {slot}, align 8"));
-                self.br(&b_join);
-                self.start_block(&b_join);
-                let p = self.fresh_reg();
-                self.ec(&format!("{p} = phi ptr [ null, %{from} ], [ {b}, %{b_load} ]"));
                 let elem_t = if *elem == Ty::Float { crate::type_check::InferredType::Float } else { crate::type_check::InferredType::Int };
-                let a = super::owned::Addr { reg: p, own: super::owned::Own::Borrowed, obj: ObjTy::List(elem_t), nullable: true };
-                let lh = lh.clone();
-                self.addr_to_handle(&a, &lh)
+                let (slot, lh) = (slot.clone(), lh.clone());
+                self.field_list_handle(&slot, &lh, elem_t)
             }
         }
+    }
+
+    /// `list` の欄の番地 `slot`（空なら `lh` を使う）の `list` のハンドル: 欄の塊の番地からハンドルを作る（借りた番地・欄が生かす）。
+    /// `elem` は要素の型（番地の種類の番号にしか使わない）。外れた道で今までのコールバックへ渡す。
+    pub(super) fn field_list_handle(&mut self, slot: &str, lh: &str, elem: crate::type_check::InferredType) -> String {
+        let (b_load, b_join) = (self.fresh_blk(), self.fresh_blk());
+        let from = self.cur_blk.clone();
+        let isnull = self.fresh_reg();
+        self.ec(&format!("{isnull} = icmp eq ptr {slot}, null"));
+        self.br_cond(&isnull, &b_join, &b_load);
+        self.start_block(&b_load);
+        let b = self.fresh_reg();
+        self.ec(&format!("{b} = load ptr, ptr {slot}, align 8"));
+        self.br(&b_join);
+        self.start_block(&b_join);
+        let p = self.fresh_reg();
+        self.ec(&format!("{p} = phi ptr [ null, %{from} ], [ {b}, %{b_load} ]"));
+        let a = super::owned::Addr { reg: p, own: super::owned::Own::Borrowed, obj: ObjTy::List(elem), nullable: true };
+        self.addr_to_handle(&a, lh)
     }
 
     /// `for e in xs`（`xs` は番地で持つ数の `list`）の (欄の番地, ハンドル)。ハンドルは欄の番地が空のときだけ使われる: 仮引数はその

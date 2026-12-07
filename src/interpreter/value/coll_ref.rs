@@ -63,6 +63,8 @@ pub(crate) mod list_block {
     pub const LEN: usize = DATA + LIST_NUMS_OFFSET + NUM_VEC_LEN_OFFSET;
     /// 数の並びの容量の位置
     pub const CAP: usize = DATA + LIST_NUMS_OFFSET + NUM_VEC_CAP_OFFSET;
+    /// 番地の並び（札が `LIST_TAG_OBJ`）の頭（`ObjBuf`）の番地の位置（3-11 の ⅴ）。`repr(u64)` の enum の変種の欄は、どの変種も札の次の語
+    pub const OBJ_BUF: usize = DATA + LIST_NUMS_OFFSET;
     /// 管理用の語がこれ以上なら書けない（読む借用の数・書く借用の印・共有中の印のどれかが立っている）
     pub const BUSY_MIN: u64 = mgmt::READ1;
     const _: () = assert!(mgmt::READ_MASK | mgmt::WRITE | mgmt::SHARED == !(BUSY_MIN - 1));

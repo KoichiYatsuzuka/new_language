@@ -395,7 +395,7 @@ fn begin_pinned(
                     _ => return None,
                 }
             }
-            std::sync::Arc::new(refs)
+            crate::interpreter::value::ObjShare::from_vec(refs)
         }
     };
     drop(l);

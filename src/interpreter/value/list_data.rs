@@ -21,6 +21,8 @@ pub use crate::ast::ListElemKind;
 #[path = "list_data/obj_run.rs"]
 mod obj_run;
 use obj_run::ObjRun;
+pub use obj_run::ObjShare;
+pub(crate) use obj_run::{OBJ_BUF_LEN_OFFSET, OBJ_BUF_PTR_OFFSET};
 
 #[path = "list_data/num_vec.rs"]
 mod num_vec;
@@ -31,6 +33,8 @@ pub(crate) use num_vec::{NUM_VEC_CAP_OFFSET, NUM_VEC_LEN_OFFSET, NUM_VEC_PTR_OFF
 pub(crate) const LIST_TAG_F64: u64 = 1;
 /// 並びの種類の札: `list[int]` の数の並び。
 pub(crate) const LIST_TAG_I64: u64 = 2;
+/// 並びの種類の札: インスタンスの番地の並び（`list[クラス]`・札の次の語が [`ObjShare`] と同じ頭の番地・3-11 の ⅴ）。
+pub(crate) const LIST_TAG_OBJ: u64 = 3;
 /// [`ListData`] の中の、並びの種類の札の位置（バイト・`Store` は `repr(u64)` なので先頭）。
 pub(crate) const LIST_TAG_OFFSET: usize = 0;
 /// [`ListData`] の中の、数の並び（[`NumVec`]）の位置（バイト）。`repr(u64)` の enum の変種は「札・欄」の `repr(C)` の構造体と
@@ -80,7 +84,7 @@ enum Store {
     /// インスタンスの塊の番地の並び（要素の型がクラス・trait などの `list`・D-5・object_memory_plan.md 3-1 の ⅲ）。`InstRef` は
     /// `repr(transparent)` なので、中身は塊の番地の並び。クラスは揃えない（trait の `list` は別のクラスが混ざる）。並びは `for` の
     /// 入口と共有できる（[`ObjRun`]・3-1 の ⅲ の ④）
-    Obj(ObjRun) = 3,
+    Obj(ObjRun) = LIST_TAG_OBJ,
 }
 
 impl Default for Store {
@@ -512,7 +516,7 @@ impl ListData {
                 v => Err(v),
             },
             Store::Obj(items) => match v {
-                Value::Instance(r) => Ok(Value::Instance(std::mem::replace(&mut items.make_mut()[i], r))),
+                Value::Instance(r) => Ok(Value::Instance(std::mem::replace(&mut items.slice_mut()[i], r))),
                 v => Err(v),
             },
         }
@@ -534,7 +538,7 @@ impl ListData {
                 (Some(slot), Value::Int(n)) => Ok(Value::Int(std::mem::replace(slot, n))),
                 (_, v) => Err(v),
             },
-            Store::Obj(items) => match (items.make_mut().get_mut(i), v) {
+            Store::Obj(items) => match (items.slice_mut().get_mut(i), v) {
                 (Some(slot), Value::Instance(r)) => Ok(Value::Instance(std::mem::replace(slot, r))),
                 (_, v) => Err(v),
             },
@@ -575,7 +579,7 @@ impl ListData {
                 v => return Err(v),
             },
             Store::Obj(items) => match v {
-                Value::Instance(r) => items.make_mut().push(r),
+                Value::Instance(r) => items.push(r),
                 v => return Err(v),
             },
         }
@@ -619,12 +623,12 @@ impl ListData {
                     _ => unreachable!("checked by fits"),
                 }));
             }),
-            Store::Obj(items) => {
-                items.make_mut().splice(range, vals.into_iter().map(|v| match v {
+            Store::Obj(items) => items.with_vec(|items| {
+                items.splice(range, vals.into_iter().map(|v| match v {
                     Value::Instance(r) => r,
                     _ => unreachable!("checked by fits"),
                 }));
-            }
+            }),
         }
     }
 
@@ -634,7 +638,7 @@ impl ListData {
             Store::Val(items) => items.remove(i),
             Store::F64(items) => Value::Float(items.remove(i)),
             Store::I64(items) => Value::Int(items.remove(i)),
-            Store::Obj(items) => Value::Instance(items.make_mut().remove(i)),
+            Store::Obj(items) => Value::Instance(items.with_vec(|v| v.remove(i))),
         }
     }
 
@@ -645,7 +649,7 @@ impl ListData {
             Store::Val(items) => items.pop(),
             Store::F64(items) => items.pop().map(Value::Float),
             Store::I64(items) => items.pop().map(Value::Int),
-            Store::Obj(items) => items.make_mut().pop().map(Value::Instance),
+            Store::Obj(items) => items.pop().map(Value::Instance),
         }
     }
 
@@ -699,7 +703,7 @@ impl ListData {
     /// 生成コードの `for` の入口（`iter_begin_pinned`・3-1 の ⅲ の ④）が使う。⚠ 共有した並びの要素を値として外へ出さないこと
     /// （参照の数が並び 1 つ分しか無い・`obj_run.rs` の頭）。
     #[inline]
-    pub fn obj_run(&self) -> Option<std::sync::Arc<Vec<InstRef>>> {
+    pub fn obj_run(&self) -> Option<ObjShare> {
         match &self.store {
             Store::Obj(items) => Some(items.share()),
             _ => None,

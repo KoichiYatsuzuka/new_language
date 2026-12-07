@@ -196,6 +196,10 @@ impl<'a> GenCtx<'a> {
                         return;
                     }
                 }
+                // インスタンスの並びの欄の要素の数のフィールド `x.f[i].a = v`（3-11 の ⅴ）
+                if trait_name.is_none() && self.gen_slot_elem_write(object, attr, value) {
+                    return;
+                }
                 // 番地で呼ぶ変種の本体の `self.f = v`（7-14）: 検査なしで書く（呼ぶ側が不変でないことを確かめてある）
                 if trait_name.is_none() && self.blk_self.is_some() && ident_name(object) == Some("self") {
                     let (val, vt) = self.gen_expr(value);

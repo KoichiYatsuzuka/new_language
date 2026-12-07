@@ -205,3 +205,36 @@ fn num_vec_round_trips_through_vec() {
     let s: num_vec::NumVec<i64> = c.iter().rev().copied().collect();
     assert_eq!(&s[..], &[2, 9, 8, 7]);
 }
+
+/// 番地の並びの塊の並び（object_memory_plan.md 3-11 の ⅴ）: 札が `LIST_TAG_OBJ` で、札の次の語（`list_block::OBJ_BUF`）が頭 `ObjBuf` の
+/// 番地。頭の決まった位置に共有の数・領域の番地・長さ・容量があり、領域は塊の番地の並び。`for` の入口が共有すると共有の数が増え、
+/// 書く側は並びを写す（共有した並びは変わらない）。
+#[test]
+fn obj_store_layout_matches_the_generated_code_offsets() {
+    use crate::interpreter::value::{list_block, ClassPtr, ClassValue, InstanceData, ListRef};
+    use crate::interpreter::InstRef;
+    use obj_run::{OBJ_BUF_CAP_OFFSET, OBJ_BUF_SHARES_OFFSET};
+    let cls = std::rc::Rc::new(ClassValue::synthetic("Item", ClassPtr::new_user("Item")));
+    let a = InstRef::new(InstanceData::new_empty(cls.clone(), 0));
+    let b = InstRef::new(InstanceData::new_empty(cls, 0));
+    let l = ListRef::from_data(ListData::with_kind(ListElemKind::Obj, 4));
+    l.borrow_mut().push(Value::Instance(a.clone()));
+    l.borrow_mut().push(Value::Instance(b.clone()));
+    let blk: *mut u8 = unsafe { std::mem::transmute_copy::<ListRef, *mut u8>(&l) };
+    let rd = |p: *mut u8, off: usize| unsafe { (p.add(off) as *const u64).read() };
+    assert_eq!(rd(blk, list_block::TAG), LIST_TAG_OBJ);
+    let buf = rd(blk, list_block::OBJ_BUF) as *mut u8;
+    assert_eq!((rd(buf, OBJ_BUF_SHARES_OFFSET), rd(buf, OBJ_BUF_LEN_OFFSET), rd(buf, OBJ_BUF_CAP_OFFSET)), (1, 2, 4));
+    let data = rd(buf, OBJ_BUF_PTR_OFFSET) as *const *mut u64;
+    assert_eq!(unsafe { (data.read(), data.add(1).read()) }, (a.block_ptr(), b.block_ptr()));
+    // 共有している間に書くと、書く側が並びを写す（共有した並びの長さは 2 のまま・頭の番地が変わる）
+    let snap = l.borrow().obj_run().expect("an Obj store");
+    assert_eq!(rd(buf, OBJ_BUF_SHARES_OFFSET), 2);
+    l.borrow_mut().pop();
+    assert_eq!(snap.len(), 2);
+    let buf2 = rd(blk, list_block::OBJ_BUF) as *mut u8;
+    assert_ne!(buf, buf2);
+    assert_eq!((rd(buf2, OBJ_BUF_SHARES_OFFSET), rd(buf2, OBJ_BUF_LEN_OFFSET)), (1, 1));
+    drop(snap);
+    assert_eq!(l.borrow().len(), 1);
+}

@@ -1,0 +1,154 @@
+// llvm_codegen/obj_lists.rs — インスタンスの番地の並び（`list[クラス]`）の欄を番地で読み書きする（object_memory_plan.md 3-11 の ⅴ）。
+//
+// `list[C]` の欄（`x.f`・`x` は名前・`C` はこのモジュールの欄を持つクラスか raw レイアウトのクラス）の並びは、塊の札が `LIST_TAG_OBJ` の
+// とき札の次の語が並びの頭（`ObjBuf`・`value/list_data/obj_run.rs`）の番地で、頭の決まった位置に領域の番地と長さがある。生成コードは
+// 欄の番地（3-1 の ⅴ の ①・`gen_ref_slot_read_saving`）からインラインの関数（`coll_inline.rs`）で読む:
+// - `len(x.f)`: `@_ar_list_len_obj`（札が違う・欄が空なら今までの `CB_LEN`）
+// - `x.f[i].a`（`a` は `C` の数のフィールド・読み）/ `x.f[i].a = v`（書き）: `@_ar_list_get_obj` で要素の塊を取り（`list` が書ける状態・
+//   誤りが積まれていない・範囲の内・要素のクラスが照合のセルと同じ・要素を書くために借りている者がいない）、その塊から直接読み書きする
+//   （`BlockSrc::Owned`・塊は `list` が生かす）。取れなければ今までの道（`x.f[i]` を `CB_SUBSCRIPT_KEY` で読み、`CB_INST_BLOCK` が
+//   照合のセルを埋める）で、読んだ値は使い終えたら巻き戻す。
+// 添字は欄の番地を得た後で評価するので、何も起こさない `int` の式だけ（`slot_list_index_ok`）。
+//
+// ⚠ 要素の塊を得てから使い終えるまでの間に、利用者のコードを動かすコードを出さないこと（要素が差し替えられると塊が捨てられうる）。
+
+use crate::ast::Expr;
+use crate::interpreter::value::SlotKind;
+use crate::type_check::InferredType as T;
+
+use super::*;
+
+/// 要素の塊（[`GenCtx::gen_slot_elem_block`] の答え）。
+///
+/// - `p`: 要素の塊の番地（今までの道で取ったものも含む・取れなければ空）
+/// - `h`: `p` が空のときに使う要素のハンドル（速い道では 0）
+/// - `fast`: 速い道の結果（空なら今までの道を通った・巻き戻すかの判定）
+/// - `misses`: 巻き戻す保存点（要素の道・欄の道）
+struct ElemBlock {
+    p: String,
+    h: String,
+    fast: String,
+    slot: String,
+    elem_miss: SlotMiss,
+    slot_miss: Option<SlotMiss>,
+}
+
+impl GenCtx<'_> {
+    /// `x.f` がこのモジュールのクラス `C` の `list[C]` の欄なら `C`（番地で読める表を持つクラス）。コードは出さない。
+    fn slot_obj_list(&self, e: &Expr) -> Option<String> {
+        match self.slot_list_elem(e)? {
+            T::NamedInstance(c) if self.annotations.is_arrow_class(&c) && self.has_direct_table(&c) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// `len(x.f)`（`x.f` は `list[C]` の欄）なら、欄の番地から長さ（`i64`）を出す（3-11 の ⅴ）。
+    pub(super) fn gen_slot_obj_list_len(&mut self, a: &Expr) -> Option<String> {
+        let class = self.slot_obj_list(a)?;
+        let (slot, lh, miss) = self.gen_ref_slot_read_saving(a, SlotKind::List)?;
+        let n = self.fresh_reg();
+        self.ec(&format!("{n} = call i64 @_ar_list_len_obj(ptr {slot})"));
+        let neg = self.fresh_reg();
+        self.ec(&format!("{neg} = icmp slt i64 {n}, 0"));
+        let (b_slow, b_done) = (self.fresh_blk(), self.fresh_blk());
+        let from = self.cur_blk.clone();
+        self.br_cond(&neg, &b_slow, &b_done);
+        self.start_block(&b_slow);
+        let region = self.begin_fallback_region();
+        let h = self.field_list_handle(&slot, &lh, T::NamedInstance(class));
+        let slow = self.call_cb(CB_LEN, &[format!("i64 {h}")]);
+        self.end_fallback_region(region);
+        let slow_end = self.cur_blk.clone();
+        self.br(&b_done);
+        self.start_block(&b_done);
+        let r = self.fresh_reg();
+        self.ec(&format!("{r} = phi i64 [ {n}, %{from} ], [ {slow}, %{slow_end} ]"));
+        self.rewind_slot_miss(&slot, miss);
+        Some(r)
+    }
+
+    /// `x.f[i]`（`e`・`x.f` は `list[C]` の欄・`i` は何も起こさない `int` の式）の要素の塊を取るコードを出す。当てはまらなければ何も
+    /// 出さずに `None`。呼ぶ側は塊を使い終えたら [`Self::end_slot_elem`] を呼ぶ。
+    fn gen_slot_elem_block(&mut self, e: &Expr) -> Option<(String, ElemBlock)> {
+        let Expr::Subscript { object, index, .. } = e else { return None };
+        let class = self.slot_obj_list(object)?;
+        if !self.slot_list_index_ok(index) {
+            return None;
+        }
+        // 表を先に出しておく（コードを出してから引き返さない）
+        let table = self.direct_class_desc(&class)?;
+        let (slot, lh, slot_miss) = self.gen_ref_slot_read_saving(object, SlotKind::List)?;
+        let (iv, it) = self.gen_expr(index);
+        let idx = self.to_i64(&iv, it);
+        let cell = self.ic_cell();
+        let pf = self.pending_flag_ptr();
+        let fast = self.fresh_reg();
+        self.ec(&format!("{fast} = call ptr @_ar_list_get_obj(ptr {slot}, i64 {idx}, {cell}, ptr {pf})"));
+        let isnull = self.fresh_reg();
+        self.ec(&format!("{isnull} = icmp eq ptr {fast}, null"));
+        let (b_slow, b_done) = (self.fresh_blk(), self.fresh_blk());
+        let from = self.cur_blk.clone();
+        self.br_cond(&isnull, &b_slow, &b_done);
+        // 今までの道: 要素のハンドルを読み（`IndexError` などの誤りも今までどおり）、表と照らして塊を取る（照合のセルを埋める）
+        self.start_block(&b_slow);
+        let save = self.call_cb(CB_ARENA_SAVE, &[]);
+        let pushes = self.push_sites;
+        let list_h = self.field_list_handle(&slot, &lh, T::NamedInstance(class.clone()));
+        let eh = self.call_cb(CB_SUBSCRIPT_KEY, &[format!("i64 {list_h}"), "i32 0".to_string(), format!("i64 {idx}"), "i64 0".to_string()]);
+        let slow_p = self.call_cb(CB_INST_BLOCK, &[format!("i64 {eh}"), table, cell]);
+        let read_pushes = self.push_sites - pushes;
+        let slow_end = self.cur_blk.clone();
+        self.br(&b_done);
+        self.start_block(&b_done);
+        let (p, h, sv) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{p} = phi ptr [ {fast}, %{from} ], [ {slow_p}, %{slow_end} ]"));
+        self.ec(&format!("{h} = phi i64 [ 0, %{from} ], [ {eh}, %{slow_end} ]"));
+        self.ec(&format!("{sv} = phi i64 [ 0, %{from} ], [ {save}, %{slow_end} ]"));
+        let eb = ElemBlock { p, h, fast, slot, elem_miss: SlotMiss { save: sv, pushes: read_pushes }, slot_miss };
+        Some((class, eb))
+    }
+
+    /// [`Self::gen_slot_elem_block`] で取った要素を使い終えた所: 今までの道を通ったなら、読む前の保存点まで巻き戻す（要素の道・欄の道の順）。
+    fn end_slot_elem(&mut self, eb: ElemBlock) {
+        self.rewind_slot_miss(&eb.fast, Some(eb.elem_miss));
+        self.rewind_slot_miss(&eb.slot, eb.slot_miss);
+    }
+
+    /// `x.f[i].a`（`object` は `x.f[i]`・`a` は要素のクラスの数のフィールド・型 `known_ty`）を要素の塊から読む（3-11 の ⅴ）。当てはまら
+    /// なければ何も出さずに `None`。
+    pub(super) fn gen_slot_elem_read(&mut self, object: &Expr, attr: &str, known_ty: Option<Ty>) -> Option<(String, Ty)> {
+        let ty = known_ty.filter(|t| matches!(t, Ty::Int | Ty::Float))?;
+        let Expr::Subscript { object: list, .. } = object else { return None };
+        let class = self.slot_obj_list(list)?;
+        self.direct_read_plan(&class, attr, ty)?;
+        let (class, eb) = self.gen_slot_elem_block(object)?;
+        let r = self
+            .emit_direct_read(&class, BlockSrc::Owned { p: &eb.p, h: &eb.h }, attr, ty)
+            .expect("direct_read_plan said the field is readable");
+        self.end_slot_elem(eb);
+        Some(r)
+    }
+
+    /// `x.f[i].a = v`（`object` は `x.f[i]`・`a` は要素のクラスの `mut` の数のフィールド）を要素の塊へ書く（3-11 の ⅴ）。VM と同じ順: 値 →
+    /// 受け手。当てはまらなければ何も出さずに `false`。値が数でなければ今までの道（受け手を評価してハンドルで書く）。
+    pub(super) fn gen_slot_elem_write(&mut self, object: &Expr, attr: &str, value: &Expr) -> bool {
+        let Expr::Subscript { object: list, index, .. } = object else { return false };
+        let Some(class) = self.slot_obj_list(list) else { return false };
+        if !self.direct_write_field(&class, attr) || !self.slot_list_index_ok(index) {
+            return false;
+        }
+        let (v, vt) = self.gen_expr(value);
+        if matches!(vt, Ty::Int | Ty::Float) && self.direct_write_plan(&class, attr, vt).is_some() {
+            if let Some((class, eb)) = self.gen_slot_elem_block(object) {
+                let done = self.emit_direct_write(&class, BlockSrc::Owned { p: &eb.p, h: &eb.h }, attr, &v, vt);
+                debug_assert!(done, "direct_write_plan said the field is writable");
+                self.end_slot_elem(eb);
+                return true;
+            }
+        }
+        let (ov, ot) = self.gen_expr(object);
+        let oh = self.to_handle(&ov, ot);
+        self.emit_field_assign(object, &oh, attr, &v, vt);
+        true
+    }
+}

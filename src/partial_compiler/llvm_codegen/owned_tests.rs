@@ -1230,3 +1230,39 @@ class T:
         }
     }
 }
+
+/// インスタンスの並び（`list[C]`）の欄を番地で読み書きする（object_memory_plan.md 3-11 の ⅴ）: `len(x.f)` は `@_ar_list_len_obj`、
+/// `x.f[i].a` / `x.f[i].a = v` は `@_ar_list_get_obj` で要素の塊を取って直接読み書きする。添字に呼び出しがあれば今までの道。
+#[test]
+fn instance_list_fields_are_used_by_address() {
+    const SRC: &str = "\
+class P:
+    mut x: float
+
+class B:
+    mut ps: list[P]
+
+    fn size(let self) -> int:
+        return len(self.ps)
+
+    fn first_x(let self, let i: int) -> float:
+        return self.ps[i].x
+
+    fn put(mut self, let i: int, let v: float) -> None:
+        self.ps[i].x = v
+
+    fn k(let self) -> int:
+        return 0
+
+    fn by_call(let self) -> float:
+        return self.ps[self.k()].x
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let count = |b: &[String], f: &str| b.iter().filter(|l| l.contains(f)).count();
+    assert_eq!(count(&body("B__size_pre"), "@_ar_list_len_obj("), 1);
+    assert_eq!(count(&body("B__first_x_pre"), "@_ar_list_get_obj("), 1);
+    assert_eq!(count(&body("B__put_pre"), "@_ar_list_get_obj("), 1);
+    assert_eq!(count(&body("B__by_call_pre"), "@_ar_list_get_obj("), 0, "an index that may run code keeps the old path");
+}
