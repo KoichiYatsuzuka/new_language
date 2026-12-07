@@ -67,3 +67,72 @@ fn fail_after(mut xs: list[float], let n: int) -> float:
         if i == 2:
             raise ValueError("stop")
     return float(len(xs))
+
+# 番地で持つ数の `list` のローカルを、番地で受け取る `mut` の仮引数へ渡す（3-11 の ⅲ・共有）
+fn grow(mut xs: list[float], let n: int) -> None:
+    for i in range(n):
+        xs.append(float(i))
+
+fn halve(mut xs: list[float]) -> None:
+    mut i = 0
+    while i < len(xs):
+        xs[i] = xs[i] / 2.0
+        i += 1
+
+fn last_of(mut xs: list[float]) -> float:
+    return xs[-1]
+
+fn pass_local(let n: int) -> float:
+    mut xs: list[float] = [1.0]
+    grow(xs, n)
+    halve(xs)
+    mut s = 0.0
+    for e in xs:
+        s += e
+    return s + float(len(xs)) + last_of(xs)
+
+# 同じローカルを 2 つの `mut` の仮引数へ
+fn into_both(mut a: list[int], mut b: list[int]) -> int:
+    a.append(1)
+    b.append(2)
+    return len(a) * 10 + len(b)
+
+fn pass_twice(let n: int) -> int:
+    mut ys: list[int] = [n]
+    let r = into_both(ys, ys)
+    return r * 100 + len(ys)
+
+# 呼ばれた側の範囲の外の書き込み（番地で渡された仮引数の外れた道は番地からハンドルを作る）
+fn poke(mut xs: list[int], let i: int) -> None:
+    xs[i] = 1
+
+fn pass_poke(let i: int) -> int:
+    mut xs: list[int] = [0, 0]
+    poke(xs, i)
+    return xs[0] + xs[1]
+
+# 呼ばれた側が足した後で例外
+fn grow_fail(mut xs: list[float], let n: int) -> None:
+    for i in range(n):
+        xs.append(1.0)
+        if i == 1:
+            raise ValueError("grow")
+
+fn pass_fail(let n: int) -> float:
+    mut xs: list[float] = []
+    try:
+        grow_fail(xs, n)
+    except ValueError as e:
+        return float(len(xs))
+    return -1.0
+
+# 呼ばれた側が仮引数を返す（呼ぶ側のローカルと同じ `list`）
+fn give_back(mut xs: list[int]) -> list[int]:
+    xs.append(7)
+    return xs
+
+fn pass_back(let n: int) -> int:
+    mut xs: list[int] = [n]
+    let ys = give_back(xs)
+    xs.append(8)
+    return len(ys) * 10 + len(xs)

@@ -38,3 +38,18 @@ try:
 except ValueError as e:
     errs.append(str(e))
 check_eq([errs[2], gs], ["stop", [0.0, 1.0, 2.0]], "appends before an error stay")
+
+# 番地で持つローカルを `mut` の仮引数へ渡す（3-11 の ⅲ）
+# [1, 0, 1, 2, 3] を半分にして [0.5, 0, 0.5, 1, 1.5]: 和 3.5・長さ 5・最後 1.5
+check_eq(m.pass_local(4), 3.5 + 5.0 + 1.5, "a local list passed to mut parameters")
+# 同じ `list` へ 2 つ足す: a も b も長さ 3 → 33、呼んだ後の長さ 3
+check_eq(m.pass_twice(3), 3303, "the same local passed to two mut parameters")
+check_eq(m.pass_poke(1), 1, "a write in the callee")
+try:
+    check_eq(m.pass_poke(5), -1, "unreachable")
+except IndexError as e:
+    errs.append(str(e))
+check_eq(errs[3], "list assignment index 5 out of range", "an out-of-range write in the callee")
+check_eq(m.pass_fail(5), 2.0, "appends before an error in the callee stay")
+# 返した `list` を `let` で受けると写す: ys は [1, 7]、xs は [1, 7, 8]
+check_eq(m.pass_back(1), 23, "a returned parameter bound by let is a copy")

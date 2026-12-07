@@ -23,7 +23,7 @@ use crate::expr_walk::SubPart;
 use crate::stmt_walk::StmtPart;
 use super::*;
 
-/// 本体の `return` を集めた結果（[`GenCtx::owned_ret_class`] の材料）。
+/// 本体の `return` を集めた結果（[`GenCtx::owned_ret_shape`] の材料）。
 ///
 /// - `rets`: 同じフレームの `return` ごとに、式が位置引数だけの `C(..)` ならその名前 `C`（ほかの式・`return` だけなら `None`）
 /// - `has_try`: 同じフレームに `try` があるか

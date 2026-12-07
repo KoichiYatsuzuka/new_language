@@ -200,6 +200,10 @@ impl<'a> GenCtx<'a> {
         // `mut` の仮引数（3-10 の ⅶ）は全部: 読み書きのたびに塊を使い、誤りが積まれていれば今までの道へ回す
         for (i, p) in params.iter().enumerate() {
             let Some(class) = addr_ps.get(i).cloned().flatten() else { continue };
+            // 数の `list` の仮引数（3-11 の ⅲ）は `bind_addr_list_params` が受け取る
+            if class.starts_with("list[") {
+                continue;
+            }
             if !p.mutable && !Self::param_has_child_uses(&p.name, body) {
                 continue;
             }

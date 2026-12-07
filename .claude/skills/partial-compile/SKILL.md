@@ -979,6 +979,11 @@ Parameters (3-11 ⅱ): a `list[float]` / `list[int]` parameter (`let` or `mut`) 
 its block once at `_impl` entry via `CB_HANDLE_OBJ` (borrowed; the parameter's handle keeps it alive, never released) into `%_lpN`
 (`bind_addr_list_params`); `AddrList::param` makes the miss paths use the parameter's handle instead of converting the block. Not in
 `_fast` / typed / `gen` variants. Measured: 100-element list passed from compiled code, index 12.6 → 1.41 ns, `for` 2.89 → 0.44 ns per element.
+Passing (3-11 ⅲ): `mut` list parameters of free functions are entered in `addr_params` with their annotation (`list[float]` / `list[int]`),
+so `_pre` also takes `ptr %_bpa{i}` (`HANDLE_OBJ` only when it is null; `list_param_at`). `gen_addr_call_args` passes an address-held
+`mut` list local (ⅰ) to such a parameter as (handle 0, block) — shared, not copied; `LScan::allow_pass` lets the local stay a candidate.
+A passed parameter's handle may be 0, so get/set/len misses convert the block (`AddrList::passed`, inside fallback regions), while
+`append` (field 134) and `for` entry use the slot and get the raw parameter handle (`addr_list_raw_handle`; no arena push in loops).
 
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:

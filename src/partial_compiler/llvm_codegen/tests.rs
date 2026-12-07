@@ -2318,9 +2318,11 @@ fn text(mut xs: list[str], let i: int, let s: str) -> None:
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    // `mut` の数の `list` の仮引数を持つ関数は、本体が `_pre`（呼ぶ側が番地で渡しうる・object_memory_plan.md 3-11 の ⅲ）
     let body = |f: &str| -> Vec<&str> {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
-        ir[start..].lines().take_while(|l| *l != "}").collect()
+        let def = |v: &str| ir.lines().position(|l| l.starts_with("define") && l.contains(&format!("@{f}_{v}(")));
+        let start = def("pre").or_else(|| def("impl")).unwrap_or_else(|| panic!("{f} is defined"));
+        ir.lines().skip(start).take_while(|l| *l != "}").collect()
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
     let all = |f: &str| (count(f, super::CB_ELEM_NUM_PTR), count(f, super::CB_SET_ITEM), count(f, super::CB_SUBSCRIPT_NUM));

@@ -1130,7 +1130,8 @@ fn passes(let ys: list[float]) -> int:
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
-    let s = body("scale_impl");
+    // `mut` の仮引数は呼ぶ側が番地で渡しうるので、本体は `_pre`（3-11 の ⅲ）
+    let s = body("scale_pre");
     assert_eq!(calls(&s, super::CB_HANDLE_OBJ), 1, "the block is taken once at the entry: {s:?}");
     for f in ["@_ar_list_push_num(", "@_ar_list_get_num(", "@_ar_list_set_num(", "@_ar_list_len_num("] {
         assert!(s.iter().any(|l| l.contains(f)), "{f}: {s:?}");
@@ -1140,4 +1141,44 @@ fn passes(let ys: list[float]) -> int:
     assert_eq!(calls(&t, super::CB_HANDLE_OBJ), 1, "{t:?}");
     let p = body("passes_impl");
     assert_eq!(calls(&p, super::CB_HANDLE_OBJ), 0, "a parameter used as a value keeps the handle: {p:?}");
+}
+
+/// 番地で持つ数の `list` のローカルを `mut` の仮引数へ渡す（object_memory_plan.md 3-11 の ⅲ）: 番地で受け取る `mut` の `list` の仮引数を持つ
+/// 自由関数は `_pre` で塊の番地も受け取り（空でなければ `CB_HANDLE_OBJ` を呼ばない）、呼ぶ側は番地で持つローカルの塊とハンドル 0 を渡す
+/// （写さない・共有）。`let` の仮引数へ渡すローカルは今までどおりハンドルで持つ。
+#[test]
+fn number_lists_are_passed_by_address() {
+    const SRC: &str = "\
+fn grow(mut xs: list[float], let n: int) -> None:
+    for i in range(n):
+        xs.append(float(i))
+
+fn total(let xs: list[float]) -> float:
+    mut s = 0.0
+    for e in xs:
+        s += e
+    return s
+
+fn shared(let n: int) -> int:
+    mut xs: list[float] = []
+    grow(xs, n)
+    return len(xs)
+
+fn read(let n: int) -> float:
+    mut xs: list[float] = []
+    grow(xs, n)
+    return total(xs)
+";
+    let ir = ir_of(SRC, false);
+    assert!(ir.contains("define internal i64 @grow_pre(i64 %_h0, i64 %_h1, ptr %_bpa0)"), "a mut list parameter by address");
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    let s = body("shared_impl");
+    assert_eq!(calls(&s, super::CB_ALLOC_LIST), 1, "{s:?}");
+    assert!(s.iter().any(|l| l.contains("@grow_pre(i64 0, ")), "the block is passed with handle 0: {s:?}");
+    let bad = slots_live_at_ret(&s);
+    assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
+    let r = body("read_impl");
+    assert_eq!(calls(&r, super::CB_ALLOC_LIST), 0, "a local passed to a let parameter keeps the handle: {r:?}");
 }

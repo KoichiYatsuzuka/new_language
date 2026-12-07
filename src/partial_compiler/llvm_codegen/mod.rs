@@ -2381,6 +2381,18 @@ fn generate_llvm_module_with(
                 v.iter().any(Option::is_some).then(|| (f.symbol.clone(), v))
             })
             .collect();
+        // 番地で受け取る数の `list` の `mut` 仮引数（3-11 の ⅲ・自由関数だけ）: 値は注釈（`list[float]` / `list[int]`）。呼ぶ側は `mut` の番地で持つ
+        // 数の `list` のローカルを写さずに渡す（共有）
+        for f in eligible.iter().filter(|f| !f.is_gen && f.class_name.is_none()) {
+            let cands = ctx.addr_list_param_candidates(f.params, f.body);
+            for (i, p) in f.params.iter().enumerate() {
+                if !p.mutable || !cands.contains_key(&p.name) {
+                    continue;
+                }
+                let v = ctx.addr_params.entry(f.symbol.clone()).or_insert_with(|| vec![None; f.params.len()]);
+                v[i] = p.type_ann.clone();
+            }
+        }
         // そのうち `mut` の仮引数（3-10 の ⅶ・呼ぶ側は `mut` の番地で持つローカルを写さずに渡す）
         ctx.mut_addr_params = eligible
             .iter()

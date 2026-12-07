@@ -957,6 +957,25 @@ impl<'a> GenCtx<'a> {
         for (i, a) in args.iter().enumerate() {
             let class = classes.get(i + offset).cloned().flatten();
             let e = a.expr();
+            // 番地で持つ数の `list` を、番地で受け取る `mut` の `list` の仮引数へ（共有・3-11 の ⅲ）: 塊の番地と、ローカルならハンドル 0・仮引数なら
+            // そのハンドル
+            if let Some(l) = self.addr_list_of(e) {
+                if self.list_param_at(name, i + offset) == Some(l.elem) && matches!(a, CallArg::Positional(_)) {
+                    let b = self.fresh_reg();
+                    self.ec(&format!("{b} = load ptr, ptr {}", l.al));
+                    let h = match &l.param {
+                        Some(var) => {
+                            let h = self.fresh_reg();
+                            self.ec(&format!("{h} = load i64, ptr {var}"));
+                            h
+                        }
+                        None => "0".to_string(),
+                    };
+                    vals.push((h, Ty::Handle));
+                    blocks.push(Some(b));
+                    continue;
+                }
+            }
             if let (Some(c), Some(al)) = (&class, self.addr_local_of(e)) {
                 // `let` の変数は `let` の仮引数へ、`mut` の変数は `mut` の仮引数へ（共有・3-10 の ⅶ）
                 let same_kind = al.is_let != self.mut_addr_params.contains(&(name.to_string(), i + offset));
