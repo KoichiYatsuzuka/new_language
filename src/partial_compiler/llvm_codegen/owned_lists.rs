@@ -1,4 +1,4 @@
-// llvm_codegen/owned_lists.rs — 番地で持つ数の `list` のローカルと仮引数（object_memory_plan.md 3-11 の ⅰ〜ⅲ）。
+// llvm_codegen/owned_lists.rs — 番地で持つ数の `list` のローカルと仮引数、数の `list` の欄（object_memory_plan.md 3-11 の ⅰ〜ⅳ）。
 //
 // `mut xs: list[float] = [..]` / `mut xs: list[int] = [..]`（要素は展開の無い式・並びの種類は型検査が決めた `F64` / `I64`）の `xs` を、
 // アリーナに積まずに作った `list` の持っている番地で持つ（名前の置き場 `%_owN`・3-9 の後始末に載せる）。置き場は塊の番地を 1 語で持つので、
@@ -25,6 +25,12 @@
 // 共有）。走査（`LScan::allow_pass`）はその形の引数を候補の使い方として数える。番地で渡された仮引数はハンドルが 0 なので、読み・書き・長さの
 // 外れた道は番地からハンドルを作り（`AddrList::passed`・道の中で巻き戻す）、`append` と `for` の入口は欄の番地が空でなければそれを使うので
 // 仮引数のハンドルのまま（`addr_list_raw_handle`）。
+//
+// 数の `list` の欄（3-11 の ⅳ・[`ListAt::Field`]）: `len(x.f)` / `x.f[i]` / `x.f[i] = v` / `x.f[i] op= v`（`x` は名前・`f` は型の決まった欄を持つ
+// クラスの `list[float]` / `list[int]` の欄・添字は何も起こさない `int` の式・書く値は要素と同じ種類の数）は、欄の番地（3-1 の ⅴ の ①・
+// `gen_ref_slot_read_saving`）を上と同じインラインの関数へ渡す。欄が空（初期化の印が無い・塊が取れない）なら今までの読み出しの `x.f` の
+// ハンドルで今までの道（読んだ値は使い終えたら巻き戻す）、ほかの外れた道は欄の塊の番地からハンドルを作る（借りた番地）。添字の評価は
+// 欄の番地を得た後なので、何かを起こしうる添字（呼び出し）は今までの道（`slot_list_index_ok`）。
 
 use crate::ast::{CallArg, Expr, Param, SeqEntry, Stmt};
 use crate::expr_walk::SubPart;
@@ -46,6 +52,25 @@ pub(super) struct AddrList {
     pub(super) param: Option<String>,
     /// 呼ぶ側が番地で渡しうる仮引数か（そのときハンドルは 0 でありうる・外れた道は番地からハンドルを作る・3-11 の ⅲ）
     pub(super) passed: bool,
+}
+
+/// 長さ・読み・書きの相手の `list`（欄の番地と外れた道のハンドルの出どころ）。
+///
+/// - `Local`: 番地で持つ数の `list` のローカル・仮引数（3-11 の ⅰ〜ⅲ）。欄の番地は置き場（塊が空なら空）
+/// - `Field`: インスタンスの数の `list` の欄 `x.f`（3-11 の ⅳ）。`slot` は欄の番地（空なら今までの読み出しの `x.f` のハンドル `lh`）
+#[derive(Clone, Debug)]
+pub(super) enum ListAt {
+    Local(AddrList),
+    Field { slot: String, lh: String, elem: Ty },
+}
+
+impl ListAt {
+    fn elem(&self) -> Ty {
+        match self {
+            ListAt::Local(l) => l.elem,
+            ListAt::Field { elem, .. } => *elem,
+        }
+    }
 }
 
 /// 本体の走査（[`GenCtx::addr_list_candidates`] の材料）。
@@ -304,8 +329,22 @@ impl<'a> GenCtx<'a> {
     /// `len(xs)` の `xs` が番地で持つ数の `list` なら、長さ（`i64`）を出す。
     pub(super) fn gen_addr_list_len(&mut self, a: &Expr) -> Option<String> {
         let l = self.addr_list_of(a)?;
-        let tag = list_tag(l.elem);
-        let slot = self.addr_list_slot(&l.al);
+        Some(self.emit_list_len_at(&ListAt::Local(l)))
+    }
+
+    /// `len(x.f)`（`x.f` は数の `list` の欄・[`Self::slot_num_list`]）なら、欄の番地で長さ（`i64`）を出す（3-11 の ⅳ）。
+    pub(super) fn gen_slot_list_len(&mut self, a: &Expr) -> Option<String> {
+        let elem = self.slot_num_list(a)?;
+        let (slot, lh, miss) = self.gen_ref_slot_read_saving(a, crate::interpreter::value::SlotKind::List)?;
+        let r = self.emit_list_len_at(&ListAt::Field { slot: slot.clone(), lh, elem });
+        self.rewind_slot_miss(&slot, miss);
+        Some(r)
+    }
+
+    /// `at` の長さ。札が違う・欄の番地が空なら、外れた道のハンドルで `CB_LEN`。
+    fn emit_list_len_at(&mut self, at: &ListAt) -> String {
+        let tag = list_tag(at.elem());
+        let slot = self.list_at_slot(at);
         let n = self.fresh_reg();
         self.ec(&format!("{n} = call i64 @_ar_list_len_num(ptr {slot}, i64 {tag})"));
         let neg = self.fresh_reg();
@@ -315,7 +354,7 @@ impl<'a> GenCtx<'a> {
         self.br_cond(&neg, &b_slow, &b_done);
         self.start_block(&b_slow);
         let region = self.begin_fallback_region();
-        let h = self.addr_list_handle(&l);
+        let h = self.list_at_handle(at);
         let slow = self.call_cb(CB_LEN, &[format!("i64 {h}")]);
         self.end_fallback_region(region);
         let slow_end = self.cur_blk.clone();
@@ -323,7 +362,7 @@ impl<'a> GenCtx<'a> {
         self.start_block(&b_done);
         let r = self.fresh_reg();
         self.ec(&format!("{r} = phi i64 [ {n}, %{from} ], [ {slow}, %{slow_end} ]"));
-        Some(r)
+        r
     }
 
     /// `xs[i]`（`xs` は番地で持つ数の `list`）を出す。値は要素の型の数。
@@ -335,27 +374,43 @@ impl<'a> GenCtx<'a> {
         }
         let (iv, it) = self.gen_expr(index);
         let idx = self.to_i64(&iv, it);
-        Some(self.emit_addr_list_get(&l, &idx))
+        Some(self.emit_list_get_at(&ListAt::Local(l), &idx))
+    }
+
+    /// `x.f[i]`（`x.f` は数の `list` の欄・`i` は何も起こさない `int` の式）を欄の番地で読む（3-11 の ⅳ）。VM と同じ順: 容器 → 添字。
+    pub(super) fn gen_slot_list_get(&mut self, e: &Expr) -> Option<(String, Ty)> {
+        let Expr::Subscript { object, index, .. } = e else { return None };
+        let elem = self.slot_num_list(object)?;
+        if !self.slot_list_index_ok(index) || self.sound_num(e) != Some(elem) {
+            return None;
+        }
+        let (slot, lh, miss) = self.gen_ref_slot_read_saving(object, crate::interpreter::value::SlotKind::List)?;
+        let (iv, it) = self.gen_expr(index);
+        let idx = self.to_i64(&iv, it);
+        let r = self.emit_list_get_at(&ListAt::Field { slot: slot.clone(), lh, elem }, &idx);
+        self.rewind_slot_miss(&slot, miss);
+        Some(r)
     }
 
     /// 番地で持つ `list` `l` の添字 `idx`（`i64`）の要素を読む。外れたら番地からハンドルを作って `CB_SUBSCRIPT_NUM`（範囲の外の `IndexError`
     /// などは今までどおり）。
-    fn emit_addr_list_get(&mut self, l: &AddrList, idx: &str) -> (String, Ty) {
-        let tag = list_tag(l.elem);
+    fn emit_list_get_at(&mut self, at: &ListAt, idx: &str) -> (String, Ty) {
+        let elem = at.elem();
+        let tag = list_tag(elem);
         let out = format!("%_lgo{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{out} = alloca i64, align 8"));
         let pf = self.pending_flag_ptr();
-        let slot = self.addr_list_slot(&l.al);
+        let slot = self.list_at_slot(at);
         let ok = self.fresh_reg();
         self.ec(&format!("{ok} = call i1 @_ar_list_get_num(ptr {slot}, i64 {idx}, i64 {tag}, ptr {out}, ptr {pf})"));
         let (b_slow, b_done) = (self.fresh_blk(), self.fresh_blk());
         self.br_cond(&ok, &b_done, &b_slow);
         self.start_block(&b_slow);
         let region = self.begin_fallback_region();
-        let h = self.addr_list_handle(l);
+        let h = self.list_at_handle(at);
         let bits = self.call_cb(CB_SUBSCRIPT_NUM, &[
-            format!("i64 {h}"), format!("i64 {idx}"), "i32 0".to_string(), format!("i32 {}", super::num::kind_of(l.elem)),
+            format!("i64 {h}"), format!("i64 {idx}"), "i32 0".to_string(), format!("i32 {}", super::num::kind_of(elem)),
         ]);
         self.ec(&format!("store i64 {bits}, ptr {out}"));
         self.end_fallback_region(region);
@@ -363,23 +418,24 @@ impl<'a> GenCtx<'a> {
         self.start_block(&b_done);
         let bits = self.fresh_reg();
         self.ec(&format!("{bits} = load i64, ptr {out}"));
-        self.num_from_bits(&bits, l.elem)
+        self.num_from_bits(&bits, elem)
     }
 
     /// 番地で持つ `list` `l` の添字 `idx` へ数 `v`（型 `vt`）を書く。外れたら番地からハンドルを作って今までの格納（`CB_SET_ITEM`）。
-    fn emit_addr_list_set(&mut self, l: &AddrList, idx: &str, v: &str, vt: Ty) {
-        let tag = list_tag(l.elem);
-        let bits = self.num_bits(v, vt, l.elem);
+    fn emit_list_set_at(&mut self, at: &ListAt, idx: &str, v: &str, vt: Ty) {
+        let elem = at.elem();
+        let tag = list_tag(elem);
+        let bits = self.num_bits(v, vt, elem);
         let pf = self.pending_flag_ptr();
-        let slot = self.addr_list_slot(&l.al);
+        let slot = self.list_at_slot(at);
         let ok = self.fresh_reg();
         self.ec(&format!("{ok} = call i1 @_ar_list_set_num(ptr {slot}, i64 {idx}, i64 {bits}, i64 {tag}, ptr {pf})"));
         let (b_slow, b_done) = (self.fresh_blk(), self.fresh_blk());
         self.br_cond(&ok, &b_done, &b_slow);
         self.start_block(&b_slow);
         let region = self.begin_fallback_region();
-        let h = self.addr_list_handle(l);
-        let kind = if l.elem == Ty::Float { 2 } else { 1 };
+        let h = self.list_at_handle(at);
+        let kind = if elem == Ty::Float { 2 } else { 1 };
         self.call_cb(CB_SET_ITEM, &[
             format!("i64 {h}"), "i32 0".to_string(), format!("i64 {idx}"), "i64 0".to_string(), format!("i32 {kind}"), format!("i64 {bits}"),
         ]);
@@ -397,7 +453,24 @@ impl<'a> GenCtx<'a> {
         let (v, vt) = self.gen_expr(value);
         let (iv, it) = self.gen_expr(index);
         let idx = self.to_i64(&iv, it);
-        self.emit_addr_list_set(&l, &idx, &v, vt);
+        self.emit_list_set_at(&ListAt::Local(l), &idx, &v, vt);
+        true
+    }
+
+    /// `x.f[i] = v`（値 `v` は評価済みで、型 `vt` が要素の型と同じ数・`x.f` は数の `list` の欄・`i` は何も起こさない `int` の式）を欄の番地で
+    /// 書く（3-11 の ⅳ）。VM と同じ順: 値 → 容器 → 添字。当てはまらなければ何も出さずに `false`。
+    pub(super) fn gen_slot_list_set(&mut self, object: &Expr, index: &Expr, v: &str, vt: Ty) -> bool {
+        let Some(elem) = self.slot_num_list(object).filter(|&t| t == vt) else { return false };
+        if !self.slot_list_index_ok(index) {
+            return false;
+        }
+        let Some((slot, lh, miss)) = self.gen_ref_slot_read_saving(object, crate::interpreter::value::SlotKind::List) else {
+            return false;
+        };
+        let (iv, it) = self.gen_expr(index);
+        let idx = self.to_i64(&iv, it);
+        self.emit_list_set_at(&ListAt::Field { slot: slot.clone(), lh, elem }, &idx, v, vt);
+        self.rewind_slot_miss(&slot, miss);
         true
     }
 
@@ -410,10 +483,113 @@ impl<'a> GenCtx<'a> {
         let (rv, rt) = self.gen_expr(value);
         let (iv, it) = self.gen_expr(index);
         let idx = self.to_i64(&iv, it);
-        let (old, ot) = self.emit_addr_list_get(&l, &idx);
+        let at = ListAt::Local(l);
+        let (old, ot) = self.emit_list_get_at(&at, &idx);
         let (res, rest) = self.specialize_binop(op, &old, ot, &rv, rt);
-        self.emit_addr_list_set(&l, &idx, &res, rest);
+        self.emit_list_set_at(&at, &idx, &res, rest);
         true
+    }
+
+    /// `x.f[i] op= v`（右辺 `rv` は評価済み・`x.f` は数の `list` の欄・`i` は何も起こさない `int` の式・演算の結果が要素と同じ種類）を欄の
+    /// 番地で読んで書く（3-11 の ⅳ）。VM と同じ順: 右辺 → 容器・添字を 1 回 → 読み → 演算 → 書き。当てはまらなければ何も出さずに `false`。
+    pub(super) fn gen_slot_list_compound(&mut self, object: &Expr, index: &Expr, op: &crate::ast::BinOp, rv: &str, rt: Ty) -> bool {
+        use crate::ast::BinOp as B;
+        let Some(elem) = self.slot_num_list(object) else { return false };
+        // 結果が要素と同じ種類の演算だけ（`fused_item_kind` と同じ規則）
+        let keeps = match elem {
+            Ty::Int => rt == Ty::Int && matches!(op, B::Add | B::Sub | B::Mul | B::FloorDiv | B::Mod),
+            _ => matches!(rt, Ty::Int | Ty::Float) && matches!(op, B::Add | B::Sub | B::Mul | B::Div),
+        };
+        if !keeps || !self.slot_list_index_ok(index) {
+            return false;
+        }
+        let Some((slot, lh, miss)) = self.gen_ref_slot_read_saving(object, crate::interpreter::value::SlotKind::List) else {
+            return false;
+        };
+        let (iv, it) = self.gen_expr(index);
+        let idx = self.to_i64(&iv, it);
+        let at = ListAt::Field { slot: slot.clone(), lh, elem };
+        let (old, ot) = self.emit_list_get_at(&at, &idx);
+        let (res, rest) = self.specialize_binop(op, &old, ot, rv, rt);
+        debug_assert_eq!(rest, elem, "only operations that keep the element's type");
+        self.emit_list_set_at(&at, &idx, &res, rest);
+        self.rewind_slot_miss(&slot, miss);
+        true
+    }
+
+    /// `x.f` が数の `list` の欄（3-11 の ⅳ）なら要素の型: `x` は名前で、型の決まったこのモジュールの欄を持つクラスの `list` の欄 `f`
+    /// （[`Self::ref_slot_field`]）、静的な型が `list[float]` / `list[int]`。[`Self::gen_ref_slot_read`] と同じ前提（番地で呼ぶ変種の本体・
+    /// Python の物の属性は外す）。コードは出さない。
+    ///
+    /// 例: `class B: mut items: list[int]` の `len(self.items)` の `self.items` は `Int`
+    fn slot_num_list(&self, e: &Expr) -> Option<Ty> {
+        use crate::type_check::InferredType as T;
+        if self.typed_mode || self.blk_mode || self.terminated || self.blk_self.is_some() {
+            return None;
+        }
+        let Expr::Attr { object, attr, node_id, .. } = e else { return None };
+        if ident_name(object).is_none() || self.annotations.py_read(*node_id).is_some() {
+            return None;
+        }
+        let class = self.receiver_class(object)?.class;
+        self.ref_slot_field(&class, attr, crate::interpreter::value::SlotKind::List)?;
+        let T::ListOf(t) = self.static_type(e)? else { return None };
+        match **t {
+            T::Int => Some(Ty::Int),
+            T::Float => Some(Ty::Float),
+            _ => None,
+        }
+    }
+
+    /// 欄の `list` の添字として、欄の番地を得た後で評価してよいか: 何も起こさず（利用者のコードを動かさず欄が変わらない）、静的な型が `int`。
+    fn slot_list_index_ok(&self, index: &Expr) -> bool {
+        !matches!(index, Expr::Slice { .. }) && self.effect_free_value(index) && self.int_index(index)
+    }
+
+    /// 添字の式の型が `int` と分かるか: `int` のリテラル・型検査が `int` とした式・`int` のローカル、その符号反転と `+` / `-` / `*`。
+    fn int_index(&self, e: &Expr) -> bool {
+        use crate::ast::{BinOp as B, UnaryOp as U};
+        match e {
+            Expr::Int(_) => true,
+            Expr::UnaryOp { op: U::Neg, operand, .. } => self.int_index(operand),
+            Expr::BinOp { op: B::Add | B::Sub | B::Mul, left, right, .. } => self.int_index(left) && self.int_index(right),
+            e if matches!(self.static_type(e), Some(crate::type_check::InferredType::Int)) => true,
+            e => ident_name(e).is_some_and(|n| self.locals.get(n).is_some_and(|(_, t)| *t == Ty::Int)),
+        }
+    }
+
+    /// `at` の欄の番地（空なら今までの道へ回る）。
+    fn list_at_slot(&mut self, at: &ListAt) -> String {
+        match at {
+            ListAt::Local(l) => self.addr_list_slot(&l.al),
+            ListAt::Field { slot, .. } => slot.clone(),
+        }
+    }
+
+    /// `at` の外れた道のハンドル: ローカルは [`Self::addr_list_handle`]。欄は、欄の番地が空なら今までの読み出しのハンドル、ほかは欄の
+    /// 塊の番地からハンドルを作る（借りた番地・欄が生かす）。
+    fn list_at_handle(&mut self, at: &ListAt) -> String {
+        match at {
+            ListAt::Local(l) => self.addr_list_handle(l),
+            ListAt::Field { slot, lh, elem } => {
+                let (b_load, b_join) = (self.fresh_blk(), self.fresh_blk());
+                let from = self.cur_blk.clone();
+                let isnull = self.fresh_reg();
+                self.ec(&format!("{isnull} = icmp eq ptr {slot}, null"));
+                self.br_cond(&isnull, &b_join, &b_load);
+                self.start_block(&b_load);
+                let b = self.fresh_reg();
+                self.ec(&format!("{b} = load ptr, ptr {slot}, align 8"));
+                self.br(&b_join);
+                self.start_block(&b_join);
+                let p = self.fresh_reg();
+                self.ec(&format!("{p} = phi ptr [ null, %{from} ], [ {b}, %{b_load} ]"));
+                let elem_t = if *elem == Ty::Float { crate::type_check::InferredType::Float } else { crate::type_check::InferredType::Int };
+                let a = super::owned::Addr { reg: p, own: super::owned::Own::Borrowed, obj: ObjTy::List(elem_t), nullable: true };
+                let lh = lh.clone();
+                self.addr_to_handle(&a, &lh)
+            }
+        }
     }
 
     /// `for e in xs`（`xs` は番地で持つ数の `list`）の (欄の番地, ハンドル)。ハンドルは欄の番地が空のときだけ使われる: 仮引数はその

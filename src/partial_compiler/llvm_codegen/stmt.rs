@@ -125,6 +125,10 @@ impl<'a> GenCtx<'a> {
                     return;
                 }
                 let (v, vt) = self.gen_expr(value);
+                // 数の `list` の欄（3-11 の ⅳ）
+                if self.gen_slot_list_set(object, index, &v, vt) {
+                    return;
+                }
                 let (oh, key) = self.gen_item_operands(object, index);
                 // 要素も値も同じ種類の数なら、今ある要素の番地へ書く（番地が空なら今までの入口）
                 if matches!(vt, Ty::Int | Ty::Float) && !self.typed_mode && !self.blk_mode && self.sound_num(target) == Some(vt) {
@@ -1325,6 +1329,10 @@ impl<'a> GenCtx<'a> {
             return;
         }
         let (rv, rt) = self.gen_expr(value);
+        // 数の `list` の欄（3-11 の ⅳ）
+        if self.gen_slot_list_compound(object, index, op, &rv, rt) {
+            return;
+        }
         if let Some(kt) = self.fused_item_kind(target, object, index, op, rt) {
             self.emit_fused_item(object, index, op, kt, &rv, rt);
             return;

@@ -1182,3 +1182,51 @@ fn read(let n: int) -> float:
     let r = body("read_impl");
     assert_eq!(calls(&r, super::CB_ALLOC_LIST), 0, "a local passed to a let parameter keeps the handle: {r:?}");
 }
+
+/// 数の `list` の欄を欄の番地で読み書きする（object_memory_plan.md 3-11 の ⅳ）: `len(x.f)` / `x.f[i]` / `x.f[i] = v` / `x.f[i] op= v` は欄の番地から
+/// インラインの関数で行う。添字が何かを起こしうる（呼び出し）なら今までの道。インラインの関数の後では、変数の塊の置き場を空にする確かめを
+/// 出さない（何も呼ばず誤りも積まない）。
+#[test]
+fn number_list_fields_are_used_by_address() {
+    const SRC: &str = "\
+class T:
+    mut ns: list[int]
+    mut xs: list[float]
+
+    fn size(let self) -> int:
+        return len(self.ns) + len(self.xs)
+
+    fn at(let self, let i: int) -> float:
+        return self.xs[i - 1]
+
+    fn put(mut self, let i: int, let v: int) -> None:
+        self.ns[i] = v
+        self.ns[0] += v
+
+    fn k(let self) -> int:
+        return 0
+
+    fn by_call(let self) -> int:
+        return self.ns[self.k()]
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let count = |b: &[String], f: &str| b.iter().filter(|l| l.contains(f)).count();
+    let s = body("T__size_pre");
+    assert_eq!(count(&s, "@_ar_list_len_num("), 2, "{s:?}");
+    let a = body("T__at_pre");
+    assert_eq!(count(&a, "@_ar_list_get_num("), 1, "{a:?}");
+    let p = body("T__put_pre");
+    assert_eq!((count(&p, "@_ar_list_set_num("), count(&p, "@_ar_list_get_num(")), (2, 1), "{p:?}");
+    let c = body("T__by_call_pre");
+    assert_eq!(count(&c, "@_ar_list_get_num("), 0, "an index that may run code keeps the old path: {c:?}");
+    // インラインの関数の直後に誤りの印を見ない
+    for b in [&s, &a, &p] {
+        for (i, l) in b.iter().enumerate() {
+            if l.contains("call ") && l.contains("@_ar_list_") {
+                assert!(!b[i + 1].contains("%_pfk"), "no pending check after an inline list helper: {b:?}");
+            }
+        }
+    }
+}

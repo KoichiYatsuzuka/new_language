@@ -293,6 +293,10 @@ impl<'a> GenCtx<'a> {
                 if let Some(r) = self.gen_addr_list_get(expr) {
                     return r;
                 }
+                // 数の `list` の欄（3-11 の ⅳ）
+                if let Some(r) = self.gen_slot_list_get(expr) {
+                    return r;
+                }
                 // 要素が数と分かっているなら箱を作らずに読む（2-10）
                 if let Some(r) = self.emit_subscript_num(expr) {
                     return r;

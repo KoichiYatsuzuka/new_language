@@ -2333,8 +2333,9 @@ fn text(mut xs: list[str], let i: int, let s: str) -> None:
     assert_eq!(all("mixed"), (0, 2, 0));
     // 作りたてのリストは取り出す（値の種類 3）
     assert!(body("mixed").iter().any(|l| l.contains("call void") && l.contains(", i32 3, i64 ")));
-    assert_eq!(all("fused"), (1, 4, 4));
-    assert_eq!(count("fused", super::CB_GET_ATTR_IC), 1, "`b.xs` is read once");
+    // `b.xs[i] -= 1.0` は欄の番地で読んで書く（外れた道が `CB_SUBSCRIPT_NUM` / `CB_SET_ITEM`・object_memory_plan.md 3-11 の ⅳ）
+    assert_eq!(all("fused"), (0, 4, 4));
+    assert_eq!(count("fused", super::CB_GET_ATTR_IC), 1, "`b.xs` is read once (only when the slot is empty)");
     let (ptr, set, _) = all("slow");
     assert_eq!((ptr, set), (0, 2));
     // `pick` は 1 回だけ呼ぶ（容器とキーは 1 回だけ評価する・known_bugs.md #71）

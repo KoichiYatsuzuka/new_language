@@ -2541,6 +2541,9 @@ pub(super) fn cb_field_of_call(body: &str, regs: &mut HashMap<String, usize>) ->
         Some(name) if name.starts_with('@') && name.ends_with("_blk") => CallKind::KeepsBlocks,
         // 誤りの印の番地を取るだけ（`@_pf_get`・3-1 の ⅱ）
         Some("@_pf_get") => CallKind::KeepsBlocks,
+        // `list` の中身をコールバックなしで読み書きするインラインの関数（`coll_inline.rs`・object_memory_plan.md 3-3 / 3-11）: 数の並びの
+        // 要素と長さだけを読み書きし、何も呼ばず誤りも積まない（インスタンスの欄も差し替えない）
+        Some(name) if name.starts_with("@_ar_list_") => CallKind::KeepsBlocks,
         _ => CallKind::Other,
     })
 }

@@ -984,6 +984,13 @@ so `_pre` also takes `ptr %_bpa{i}` (`HANDLE_OBJ` only when it is null; `list_pa
 `mut` list local (ⅰ) to such a parameter as (handle 0, block) — shared, not copied; `LScan::allow_pass` lets the local stay a candidate.
 A passed parameter's handle may be 0, so get/set/len misses convert the block (`AddrList::passed`, inside fallback regions), while
 `append` (field 134) and `for` entry use the slot and get the raw parameter handle (`addr_list_raw_handle`; no arena push in loops).
+Fields (3-11 ⅳ, `ListAt::Field`): `len(x.f)` / `x.f[i]` / `x.f[i] = v` / `x.f[i] op= v` on a `list[float]` / `list[int]` slot field
+(`slot_num_list`: `x` a name with a known slot class, not `blk_self`, not a Python read) pass the field address from
+`gen_ref_slot_read_saving` to the same inline helpers (`emit_list_len_at` / `emit_list_get_at` / `emit_list_set_at`). An empty slot uses the
+old `x.f` handle and rewinds afterwards (`rewind_slot_miss`); other misses convert the field's block (borrowed). The index is evaluated after
+the slot is taken, so it must be effect-free and `int` (`slot_list_index_ok`); stored values must already have the element's kind. The
+`@_ar_list_*` helpers are `CallKind::KeepsBlocks` (no pending-error check after them). Measured (7730U): `len` of two fields in a `let self`
+method 62.7 → 6.6 ns per call; index reads 61.0 → 2.1 ns and compound writes 63.2 → 3.2 ns per element.
 
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
