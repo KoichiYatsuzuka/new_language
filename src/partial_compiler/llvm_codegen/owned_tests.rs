@@ -1345,3 +1345,29 @@ fn passes(let n: int) -> int:
     let p = body("passes_impl");
     assert_eq!(calls(&p, super::CB_ALLOC_LIST), 0, "a local passed to a function keeps the handle: {p:?}");
 }
+
+/// 要素のメソッドを要素の塊で呼ぶ（object_memory_plan.md 3-11 の ⅸ）: `x.f[i].m(..)` の `m` が番地で呼ぶ変種を持ち、結果が数か使わない値なら、
+/// `@_ar_list_get_obj` で取った要素の塊を `@C__m_blk` へ渡す。結果がハンドルのメソッドは今までの道。
+#[test]
+fn element_methods_are_called_by_address() {
+    const SRC: &str = "\
+class C:
+    mut n: int
+
+    fn bump(mut self, let d: int) -> int:
+        self.n += d
+        return self.n
+
+class S:
+    mut cs: list[C]
+
+    fn go(mut self, let i: int) -> int:
+        return self.cs[i].bump(1)
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let g = body("S__go_pre");
+    assert_eq!(g.iter().filter(|l| l.contains("@_ar_list_get_obj(")).count(), 1, "{g:?}");
+    assert!(g.iter().any(|l| l.contains("call i64 @C__bump_blk(")), "{g:?}");
+}

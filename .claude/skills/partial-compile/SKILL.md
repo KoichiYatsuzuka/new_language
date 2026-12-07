@@ -1006,7 +1006,10 @@ still use field 146. An untyped empty `[]` stored into a typed `list` field is p
 Instance-list locals (3-11 ⅶ): `mut xs: list[C] = []` (empty literal, `Obj` kind, `C` with a direct table) used only in ⅰ's forms is an
 `AddrList` with `obj: Some(C)` — allocated by field 148, held in a named owned slot; `len` / `xs[i].a` / `for` (field 138) use the slot as a
 field address, `append(C(..))` moves the owned value (`owned_append_key`, inline push), other values go through field 135. Bare `xs[i]`
-and element method calls convert the block to a handle. Measured: build + index read 107.3 → 46.3 ns per element.
+and element method calls without a `_blk` variant convert the block to a handle. Measured: build + index read 107.3 → 46.3 ns per element.
+Element receivers (3-11 ⅸ): `emit_blk_method_call` accepts `xs[i]` / `x.f[i]` as the receiver (`elem_receiver_class`) when the method has
+a `_blk` variant and its result is a number or discarded (the miss path is rewound after the call, `end_slot_elem`); the element block from
+`gen_slot_elem_block` goes in as a `direct` operand (handle made from the block only on the slow path). Measured: 67.8 → 4.1 ns per call.
 
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:

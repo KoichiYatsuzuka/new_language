@@ -488,20 +488,28 @@ impl<'a> GenCtx<'a> {
             return None;
         }
         let operands: Vec<&Expr> = std::iter::once(object).chain(args.iter().map(|a| a.expr())).collect();
+        // 受け手がインスタンスの並びの要素 `xs[i]`（3-11 の ⅸ）: 要素の塊をそのまま渡す。外れた道で取った値を呼んだ後で巻き戻すので、結果が
+        // 生の数か使わない値のときだけ
+        let elem_recv = matches!(sig.params.first(), Some(BlkOp::Ptr(_) | BlkOp::Ref(_) | BlkOp::Flat(_)))
+            && self.elem_receiver_class(object).as_ref() == Some(&recv.class)
+            && (matches!(sig.ret, Ty::Float | Ty::Int) || self.call_value_discarded(func));
 
         // ── 1) 当てはまるかを、コードを出す前に全部確かめる ──
-        for (op, want) in operands.iter().zip(&sig.params) {
+        for (i, (op, want)) in operands.iter().zip(&sig.params).enumerate() {
             match want {
                 BlkOp::Ptr(c) | BlkOp::Flat(c) | BlkOp::Ref(c) => {
-                    if self.receiver_class(op).map(|r| r.class).as_ref() != Some(c) {
-                        return None;
-                    }
-                    let local_src = match op {
-                        Expr::Attr { object: parent, .. } => self.is_local_ident(parent),
-                        e => self.is_local_ident(e),
-                    };
-                    if !local_src {
-                        return None;
+                    // 要素の受け手はクラスと塊を `elem_receiver_class` が確かめた
+                    if !(i == 0 && elem_recv) {
+                        if self.receiver_class(op).map(|r| r.class).as_ref() != Some(c) {
+                            return None;
+                        }
+                        let local_src = match op {
+                            Expr::Attr { object: parent, .. } => self.is_local_ident(parent),
+                            e => self.is_local_ident(e),
+                        };
+                        if !local_src {
+                            return None;
+                        }
                     }
                     if let BlkOp::Flat(c) = want {
                         let fields = self.class_fields_ord.get(c)?.clone();
@@ -521,7 +529,7 @@ impl<'a> GenCtx<'a> {
         let reqs = self.blk_reqs.get(&sym).cloned().unwrap_or_default();
         let mut req_locs: Vec<(BlkChildReq, usize, usize)> = Vec::with_capacity(reqs.len());
         if !reqs.is_empty() {
-            if matches!(object, Expr::Attr { .. }) {
+            if matches!(object, Expr::Attr { .. }) || elem_recv {
                 return None;
             }
             for r in reqs {
@@ -540,8 +548,15 @@ impl<'a> GenCtx<'a> {
         let mut srcs: Vec<(usize, String, String, Option<String>, Option<String>)> = Vec::new();
         // 番地で持つローカル・番地で受け取る仮引数の受け手は、塊をそのまま使う（ハンドルにしない・3-10 の ⅷ）
         let mut direct: Vec<(usize, String, String, String)> = Vec::new();
+        let mut elem_block = None;
         for (i, (op, want)) in operands.iter().zip(&sig.params).enumerate() {
             let (BlkOp::Ptr(c) | BlkOp::Flat(c) | BlkOp::Ref(c)) = want else { continue };
+            if i == 0 && elem_recv {
+                let (_, eb) = self.gen_slot_elem_block(op).expect("elem_receiver_class said the element block can be taken");
+                direct.push((i, eb.p.clone(), eb.p.clone(), eb.h.clone()));
+                elem_block = Some(eb);
+                continue;
+            }
             if i == 0 {
                 if let Some((p, real, h)) = self.owned_receiver_block(op) {
                     direct.push((i, p, real, h));
@@ -781,6 +796,10 @@ impl<'a> GenCtx<'a> {
         self.start_block(&b_join);
         let out = self.fresh_reg();
         self.ec(&format!("{out} = load {rt}, ptr {slot}"));
+        // 要素の受け手を今までの道で取ったなら、取る前の保存点まで巻き戻す（結果は生の数か使わない値）
+        if let Some(eb) = elem_block {
+            self.end_slot_elem(eb);
+        }
         Some((out, ret))
     }
 

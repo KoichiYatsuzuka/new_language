@@ -14,6 +14,9 @@
 // 置き場に持ち、置き場を欄の番地として上と同じ道を通る（`len(xs)`・`xs[i].a`・`for` は field 138）。`xs.append(C(..))` は作りたての値を番地の
 // まま移し（3-11 の ⅵ の直接書く道も）、ほかの値は field 135。外れた道の `list` のハンドルは置き場の塊から作る（`addr_list_handle`）。
 //
+// 要素のメソッド `xs[i].m(..)`（3-11 の ⅸ）: `m` が番地で呼ぶ変種（`@C__m_blk`）を持ち、結果が生の数か使わない値なら、`blk.rs` の
+// `emit_blk_method_call` が要素の塊を受け手として渡す（`elem_receiver_class`・外れた道は今までの呼び出しで、取った値は呼んだ後で巻き戻す）。
+//
 // ⚠ 要素の塊を得てから使い終えるまでの間に、利用者のコードを動かすコードを出さないこと（要素が差し替えられると塊が捨てられうる）。
 
 use crate::ast::Expr;
@@ -28,9 +31,9 @@ use super::*;
 /// - `h`: `p` が空のときに使う要素のハンドル（速い道では 0）
 /// - `fast`: 速い道の結果（空なら今までの道を通った・巻き戻すかの判定）
 /// - `misses`: 巻き戻す保存点（要素の道・欄の道）
-struct ElemBlock {
-    p: String,
-    h: String,
+pub(super) struct ElemBlock {
+    pub(super) p: String,
+    pub(super) h: String,
     fast: String,
     slot: String,
     elem_miss: SlotMiss,
@@ -48,7 +51,7 @@ impl GenCtx<'_> {
 
     /// `xs` が要素を番地で読めるインスタンスの並びなら要素のクラス: `list[C]` の欄 `x.f`（[`Self::slot_obj_list`]）か、番地で持つ
     /// インスタンスの並びのローカル（3-11 の ⅶ）。コードは出さない。
-    fn obj_list_class(&self, xs: &Expr) -> Option<String> {
+    pub(super) fn obj_list_class(&self, xs: &Expr) -> Option<String> {
         if self.typed_mode || self.blk_mode || self.terminated {
             return None;
         }
@@ -115,7 +118,7 @@ impl GenCtx<'_> {
 
     /// `x.f[i]`（`e`・`x.f` は `list[C]` の欄・`i` は何も起こさない `int` の式）の要素の塊を取るコードを出す。当てはまらなければ何も
     /// 出さずに `None`。呼ぶ側は塊を使い終えたら [`Self::end_slot_elem`] を呼ぶ。
-    fn gen_slot_elem_block(&mut self, e: &Expr) -> Option<(String, ElemBlock)> {
+    pub(super) fn gen_slot_elem_block(&mut self, e: &Expr) -> Option<(String, ElemBlock)> {
         let Expr::Subscript { object, index, .. } = e else { return None };
         let class = self.obj_list_class(object)?;
         if !self.slot_list_index_ok(index) {
@@ -163,9 +166,17 @@ impl GenCtx<'_> {
     }
 
     /// [`Self::gen_slot_elem_block`] で取った要素を使い終えた所: 今までの道を通ったなら、読む前の保存点まで巻き戻す（要素の道・欄の道の順）。
-    fn end_slot_elem(&mut self, eb: ElemBlock) {
+    pub(super) fn end_slot_elem(&mut self, eb: ElemBlock) {
         self.rewind_slot_miss(&eb.fast, Some(eb.elem_miss));
         self.rewind_slot_miss(&eb.slot, eb.slot_miss);
+    }
+
+    /// `e` が要素の塊を取れる `xs[i]`（`xs` は [`Self::obj_list_class`] の並び・添字は何も起こさない `int` の式）なら要素のクラス。コードは
+    /// 出さない（3-11 の ⅸ・番地で呼ぶ変種の受け手）。
+    pub(super) fn elem_receiver_class(&self, e: &Expr) -> Option<String> {
+        let Expr::Subscript { object, index, .. } = e else { return None };
+        let class = self.obj_list_class(object)?;
+        self.slot_list_index_ok(index).then_some(class)
     }
 
     /// `x.f[i].a`（`object` は `x.f[i]`・`a` は要素のクラスの数のフィールド・型 `known_ty`）を要素の塊から読む（3-11 の ⅴ）。当てはまら

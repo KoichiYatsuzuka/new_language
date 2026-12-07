@@ -219,3 +219,59 @@ class Palette:
         self.cs.append(Color.GREEN)
         self.ws.append(0.5)
         return len(self.cs) * 10 + len(self.ws)
+
+# 要素のメソッドを要素の塊で呼ぶ（3-11 の ⅸ・番地で呼ぶ変種）
+class C3:
+    mut x: float
+    mut n: int
+
+    fn bump(mut self, let d: int) -> int:
+        self.n += d
+        return self.n
+
+    fn scaled(let self, let k: float) -> float:
+        return self.x * k
+
+    fn tick(mut self) -> None:
+        self.n += 1
+
+class Shelf:
+    mut cs: list[C3]
+
+    fn bump_all(mut self, let d: int) -> int:
+        mut s = 0
+        mut i = 0
+        while i < len(self.cs):
+            s += self.cs[i].bump(d)
+            i += 1
+        return s
+
+    fn sum_scaled(let self, let k: float) -> float:
+        mut s = 0.0
+        mut i = 0
+        while i < len(self.cs):
+            s += self.cs[i].scaled(k)
+            i += 1
+        return s + self.cs[-1].scaled(1.0)
+
+    fn tick_first(mut self, let times: int) -> int:
+        mut t = 0
+        while t < times:
+            self.cs[0].tick()
+            t += 1
+        return self.cs[0].n
+
+    fn bump_at(mut self, let i: int) -> int:
+        return self.cs[i].bump(1)
+
+fn local_calls(let n: int) -> float:
+    mut xs: list[C3] = []
+    for i in range(n):
+        xs.append(C3(float(i), i))
+    mut s = 0.0
+    mut i = 0
+    while i < len(xs):
+        s += xs[i].scaled(2.0) + float(xs[i].bump(10))
+        xs[i].tick()
+        i += 1
+    return s + float(xs[0].n)

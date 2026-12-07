@@ -72,3 +72,21 @@ check_eq(m.local_fail(5), 32, "appends before an error stay")
 mut pal = m.Palette([], [])
 check_eq(pal.add(), 21, "an enum list and a float list built from untyped empty lists")
 check_eq([pal.cs[1] == m.Color.GREEN, pal.ws[0]], [True, 0.5], "the elements")
+
+# 要素のメソッド（3-11 の ⅸ）
+mut cs0: list[m.C3] = []
+mut shelf = m.Shelf(cs0)
+shelf.cs.append(m.C3(1.0, 1))
+shelf.cs.append(m.C3(2.0, 2))
+shelf.cs.append(m.C3(4.0, 3))
+check_eq(shelf.bump_all(10), 11 + 12 + 13, "a mut self method of each element")
+check_eq(shelf.sum_scaled(0.5), 3.5 + 4.0, "a let self method of each element and a negative index")
+check_eq(shelf.tick_first(5), 16, "a method whose value is discarded")
+check_eq([shelf.cs[0].n, shelf.cs[1].n], [16, 12], "only the first element changed")
+try:
+    check_eq(shelf.bump_at(7), -1, "unreachable")
+except IndexError as x:
+    errs.append(str(x))
+check_eq(len(errs), 5, "an out-of-range receiver")
+# x の 2 倍の和 0+2+4 = 6・bump(10) の和 10+11+12 = 33・最後に xs[0].n = 11
+check_eq(m.local_calls(3), 6.0 + 33.0 + 11.0, "methods of a local list's elements")
