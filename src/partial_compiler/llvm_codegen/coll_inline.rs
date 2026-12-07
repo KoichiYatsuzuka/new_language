@@ -174,6 +174,37 @@ no:
 "
         ));
     }
+    // 文字列の中身どうしが同じか（object_memory_plan.md 3-13 の ⅳ・`str_views.rs`）: 長さが同じで、バイトが全部同じ。片方はリテラルが多い
+    // （インラインに展開すると LLVM が長さを定数にして畳む）
+    if fn_defs.contains("@_ar_bytes_eq(") {
+        out.push_str(
+            "
+define internal i1 @_ar_bytes_eq(ptr %a, i64 %alen, ptr %b, i64 %blen) alwaysinline {
+entry:
+  %same = icmp eq i64 %alen, %blen
+  br i1 %same, label %loop, label %no
+loop:
+  %i = phi i64 [ 0, %entry ], [ %i1, %next ]
+  %done = icmp sge i64 %i, %alen
+  br i1 %done, label %yes, label %cmp
+cmp:
+  %pa = getelementptr inbounds i8, ptr %a, i64 %i
+  %pb = getelementptr inbounds i8, ptr %b, i64 %i
+  %x = load i8, ptr %pa, align 1
+  %y = load i8, ptr %pb, align 1
+  %eq = icmp eq i8 %x, %y
+  %i1 = add i64 %i, 1
+  br i1 %eq, label %next, label %no
+next:
+  br label %loop
+yes:
+  ret i1 true
+no:
+  ret i1 false
+}
+",
+        );
+    }
     // インスタンスの番地の並び（`list[クラス]`・object_memory_plan.md 3-11 の ⅴ・`obj_lists.rs`）の長さと要素の塊。札の次の語が並びの頭
     // （`ObjBuf`）の番地で、頭の決まった位置に領域の番地と長さがある
     if fn_defs.contains("@_ar_list_len_obj(") || fn_defs.contains("@_ar_list_get_obj(") || fn_defs.contains("@_ar_list_push_obj(") {

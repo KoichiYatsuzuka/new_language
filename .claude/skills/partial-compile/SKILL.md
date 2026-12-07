@@ -1029,6 +1029,11 @@ first; released by 3-9's scope cleanup). Writes split the value into `ArTextPart
 Runtime, cannot fail) / 150 (with handle parts) which builds the result into the slot (`s += ..` appends into the box's spare room). The slot
 is a kind-4 part in other concatenations and goes to `@_ar_text_len`; other reads take field 151 `str_slot_handle`. Measured: compiled
 `s += "x"` ~30 → ~15 ns per append.
+String views (3-13 ⅳ, `str_views.rs`): `for c in <str>` whose body uses `c` only in literal comparisons, `int(c)`, `len(c)` and
+concatenation leaves (incl. `s += c`) holds the string in a temp slot and walks the UTF-8 bytes; `c` is a view (pointer/length allocas in
+`char_views`). `==` / `!=` against a literal (in expressions and `gen_cond`) compare bytes with `@_ar_bytes_eq` (also for `str` slot
+locals); `int(..)` is field 152 `int_of_text` (raw int, not an arena push); other reads build the string with `CB_MAKE_STR`. Measured:
+scanning with comparisons + `int(c)` 49.7 → 3.1 ns per character.
 
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:

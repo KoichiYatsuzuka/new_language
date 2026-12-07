@@ -1059,6 +1059,13 @@ impl<'a> GenCtx<'a> {
         ctx: Option<BlockCtx>,
         head: &mut dyn FnMut(&mut Self),
     ) {
+        // 0. 文字列を回る（3-13 の ⅳ・`str_views.rs`）: 文字列を作らずに中身のバイトを読んで進む
+        if self.str_view_loop_ok(target, iter, body) {
+            self.push_for_ctx(&ctx);
+            self.emit_str_view_loop(target, iter, body, loop_blk, exit_blk, head);
+            self.pop_for_ctx(&ctx);
+            return;
+        }
         // 1. カウンタのループ（イテレータもループ変数の箱詰めも作らない）。
         // 載らなければ、評価済みの引数で range を作って今までの道へ（引数は 1 回だけ評価する）。
         // 数の並びの `x.f`（欄を持つクラスの `list` の欄）は、欄の番地を入口へ渡す（object_memory_plan.md 3-1 の ⅴ の ①）

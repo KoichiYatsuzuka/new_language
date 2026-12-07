@@ -1,0 +1,265 @@
+// llvm_codegen/str_views.rs — 文字列の中身を番地で読む: 文字を回るループ・リテラルとの比べ・`int(..)`（object_memory_plan.md 3-13 の ⅳ）。
+//
+// 文字列の中身（UTF-8 のバイトの番地・長さ）を「見るだけの値」として読む:
+// - `for c in <str の式>`: 式の値を一時の `str` の置き場（`str_locals.rs` と同じ並び）に持ち、中身のバイトを先頭から読んで 1 文字ずつ進む
+//   （先頭のバイトから 1〜4 バイト）。ループ変数 `c` は文字の見るだけの値（番地・長さの置き場）で、文字列を作らない。今までは入口で全部の
+//   文字を文字列にしてアリーナへ積んでいた（`CB_ITER_BEGIN`）。置き場はループを抜けると手放す（抜ける道は 3-9 の後始末）
+// - `c == "x"` / `c != "x"`（リテラルとの比べ）: `@_ar_bytes_eq`（`coll_inline.rs`）で中身を比べる。番地で持つ `str` のローカルも同じ
+// - `len(c)` は 1（Python の文字列を回ると 1 文字の文字列）・`int(c)` は field 152 `int_of_text`（VM の `int(<str>)` と同じ規則）
+// - 連結の葉の `c`: 部分の種類 1（番地・長さ）
+// - ほかの形で読む所（安全網）: `CB_MAKE_STR` で文字列を作ってハンドルにする
+// ループの形にするのは、本体での `c` の現れ方が全部上の形のときだけ（[`GenCtx::str_view_loop_ok`]・ほかの形が多いと周ごとに文字列を作る）。
+
+use crate::ast::{BinOp, CallArg, Expr, Stmt};
+use crate::expr_walk::SubPart;
+use crate::stmt_walk::StmtPart;
+use crate::type_check::InferredType as T;
+
+use super::owned::ObjTy;
+use super::*;
+
+impl GenCtx<'_> {
+    /// `e` が文字の見るだけの値 `c`（[`Self::emit_str_view_loop`] のループ変数）か番地で持つ `str` のローカルなら、中身の (番地 `ptr`, バイトの長さ
+    /// `i64`) を読むコードを出す。置き場の箱が空（誤りが積まれている）なら長さ -1（どのリテラルとも同じでない）。
+    pub(super) fn text_view_of(&mut self, e: &Expr) -> Option<(String, String)> {
+        use crate::shared_text::{TEXT_DATA_OFFSET, TEXT_LEN_OFFSET};
+        if let Some((pv, lv)) = ident_name(e).and_then(|n| self.char_views.get(n)).cloned() {
+            let (p, l) = (self.fresh_reg(), self.fresh_reg());
+            self.ec(&format!("{p} = load ptr, ptr {pv}"));
+            self.ec(&format!("{l} = load i64, ptr {lv}"));
+            return Some((p, l));
+        }
+        let slot = self.str_slot_of(e)?;
+        let (head, isnull) = (self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{head} = load ptr, ptr {slot}"));
+        self.ec(&format!("{isnull} = icmp eq ptr {head}, null"));
+        let (data, lp, len, l) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{data} = getelementptr inbounds i8, ptr {head}, i64 {TEXT_DATA_OFFSET}"));
+        self.ec(&format!("{lp} = getelementptr inbounds i8, ptr {slot}, i64 {TEXT_LEN_OFFSET}"));
+        self.ec(&format!("{len} = load i64, ptr {lp}"));
+        self.ec(&format!("{l} = select i1 {isnull}, i64 -1, i64 {len}"));
+        Some((data, l))
+    }
+
+    /// `a == "lit"` / `a != "lit"`（どちらの順でも・`a` は [`Self::text_view_of`] の値）を中身で比べる。当てはまらなければ何も出さずに `None`。
+    pub(super) fn gen_text_eq_lit(&mut self, op: &BinOp, left: &Expr, right: &Expr) -> Option<(String, Ty)> {
+        if !matches!(op, BinOp::Eq | BinOp::NotEq) || self.typed_mode || self.blk_mode {
+            return None;
+        }
+        let (view, lit) = match (left, right) {
+            (v, Expr::Str(s)) if self.is_text_view(v) => (v, s),
+            (Expr::Str(s), v) if self.is_text_view(v) => (v, s),
+            _ => return None,
+        };
+        let (p, l) = self.text_view_of(view)?;
+        let lp = self.str_const(lit.as_bytes());
+        let eq = self.fresh_reg();
+        self.ec(&format!("{eq} = call i1 @_ar_bytes_eq(ptr {p}, i64 {l}, {lp}, i64 {})", lit.len()));
+        if *op == BinOp::Eq {
+            return Some((eq, Ty::Bool));
+        }
+        let ne = self.fresh_reg();
+        self.ec(&format!("{ne} = xor i1 {eq}, true"));
+        Some((ne, Ty::Bool))
+    }
+
+    /// `e` が [`Self::text_view_of`] で読める名前か（コードは出さない）。
+    fn is_text_view(&self, e: &Expr) -> bool {
+        ident_name(e).is_some_and(|n| self.char_views.contains_key(n)) || self.str_slot_of(e).is_some()
+    }
+
+    /// `int(a)`（`a` は [`Self::text_view_of`] の値）なら field 152 で数にする。
+    pub(super) fn gen_int_of_text(&mut self, a: &Expr) -> Option<String> {
+        if !self.is_text_view(a) {
+            return None;
+        }
+        let (p, l) = self.text_view_of(a)?;
+        Some(self.call_cb(CB_INT_OF_TEXT, &[format!("ptr {p}"), format!("i64 {l}")]))
+    }
+
+    /// `len(c)`（`c` は文字の見るだけの値）は 1。
+    pub(super) fn gen_char_view_len(&self, a: &Expr) -> Option<String> {
+        ident_name(a).filter(|n| self.char_views.contains_key(*n)).map(|_| "1".to_string())
+    }
+
+    /// 連結の葉の文字の見るだけの値: 部分の種類 1（番地・長さ）の 3 語。
+    pub(super) fn char_view_part(&mut self, e: &Expr) -> Option<[String; 3]> {
+        if !ident_name(e).is_some_and(|n| self.char_views.contains_key(n)) {
+            return None;
+        }
+        let (p, l) = self.text_view_of(e)?;
+        let pi = self.fresh_reg();
+        self.ec(&format!("{pi} = ptrtoint ptr {p} to i64"));
+        Some(["i64 1".to_string(), format!("i64 {pi}"), format!("i64 {l}")])
+    }
+
+    /// 文字の見るだけの値を値として読む所（安全網）: 文字列を作ってハンドルにする（`CB_MAKE_STR`）。
+    pub(super) fn char_view_handle(&mut self, e: &Expr) -> Option<String> {
+        if !ident_name(e).is_some_and(|n| self.char_views.contains_key(n)) {
+            return None;
+        }
+        let (p, l) = self.text_view_of(e)?;
+        let l32 = self.fresh_reg();
+        self.ec(&format!("{l32} = trunc i64 {l} to i32"));
+        Some(self.call_cb(CB_MAKE_STR, &[format!("ptr {p}"), format!("i32 {l32}")]))
+    }
+
+    /// `for target in iter`（`iter` の型が `str`）を文字の見るだけの値で回ってよいか: 本体での `target` の現れ方が全部、リテラルとの比べ・
+    /// `int(target)`・`len(target)`・連結の葉で、`target` を書き換えず、入れ子の関数で使わない。
+    pub(super) fn str_view_loop_ok(&self, target: &str, iter: &Expr, body: &[Stmt]) -> bool {
+        if self.typed_mode || self.blk_mode || self.terminated || self.value_ty(iter) != Some(T::Str) {
+            return false;
+        }
+        let mut ok = true;
+        self.vscan_stmts(body, target, false, &mut ok);
+        ok
+    }
+
+    fn vscan_stmts(&self, body: &[Stmt], t: &str, nested: bool, ok: &mut bool) {
+        for st in body {
+            if !*ok {
+                return;
+            }
+            self.vscan_stmt(st, t, nested, ok);
+        }
+    }
+
+    fn vscan_stmt(&self, stmt: &Stmt, t: &str, nested: bool, ok: &mut bool) {
+        crate::decl_names::each_declared_name(stmt, &mut |n, _, _| {
+            if n == t {
+                *ok = false;
+            }
+        });
+        // `s += c`: 連結の葉 1 つ（`s` が文字列でなければ、連結の遅い道が部分から値を作って今までの演算をする）
+        if let Stmt::CompoundAssign { name, op: BinOp::Add, value, .. } = stmt {
+            if !nested && name != t && ident_name(value) == Some(t) {
+                return;
+            }
+        }
+        crate::stmt_walk::each_subpart(stmt, &mut |part| match part {
+            StmtPart::Expr(e) | StmtPart::MatchPattern(e) => self.vscan_expr(e, t, nested, ok),
+            StmtPart::Control(b) => self.vscan_stmts(b, t, nested, ok),
+            StmtPart::ForTarget(n) | StmtPart::ExceptAlias(n) | StmtPart::TargetName(n) => {
+                if n == t {
+                    *ok = false;
+                }
+            }
+            StmtPart::FnBody { body, .. } => self.vscan_stmts(body, t, true, ok),
+            StmtPart::GenBody(b) | StmtPart::AsyncBody(b) | StmtPart::TypeBody(b) | StmtPart::ProtocolBody(b) => {
+                self.vscan_stmts(b, t, true, ok)
+            }
+            StmtPart::ModuleBody(_) => {}
+        });
+    }
+
+    fn vscan_expr(&self, e: &Expr, t: &str, nested: bool, ok: &mut bool) {
+        let is_t = |x: &Expr| ident_name(x) == Some(t);
+        if !nested {
+            match e {
+                Expr::BinOp { op: BinOp::Eq | BinOp::NotEq, left, right, .. }
+                    if (is_t(left) && matches!(**right, Expr::Str(_))) || (is_t(right) && matches!(**left, Expr::Str(_))) =>
+                {
+                    return;
+                }
+                Expr::Call { func, args, .. }
+                    if matches!(ident_name(func), Some("int" | "len")) && matches!(args.as_slice(), [CallArg::Positional(a)] if is_t(a)) =>
+                {
+                    return;
+                }
+                Expr::BinOp { op: BinOp::Add, left, right, .. } if self.is_concat(left, right) => {
+                    let mut leaves = Vec::new();
+                    self.concat_leaves(e, &mut leaves);
+                    for leaf in leaves {
+                        if !is_t(leaf) {
+                            self.vscan_expr(leaf, t, nested, ok);
+                        }
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if is_t(e) {
+            *ok = false;
+            return;
+        }
+        crate::expr_walk::each_subpart(e, &mut |part| match part {
+            SubPart::Plain(x) | SubPart::Control(x) | SubPart::MatchPattern(x) => self.vscan_expr(x, t, nested, ok),
+            SubPart::Body(b) => self.vscan_stmts(b, t, nested, ok),
+            SubPart::ForTarget(n) => {
+                if n == t {
+                    *ok = false;
+                }
+            }
+        });
+    }
+
+    /// `for target in iter` を文字の見るだけの値で回る（このファイルの先頭）。`header` / `exit` はループの見出しと出口のブロック、`head` は
+    /// 変数に入れた後・本体の前に出すコード。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn emit_str_view_loop(
+        &mut self,
+        target: &str,
+        iter: &Expr,
+        body: &[Stmt],
+        header: &str,
+        exit: &str,
+        head: &mut dyn FnMut(&mut Self),
+    ) {
+        use crate::shared_text::{TEXT_DATA_OFFSET, TEXT_LEN_OFFSET};
+        // 回る文字列は一時の置き場が持つ（本体が元の変数を書き換えても、回るのは入ったときの値）
+        let tmp = self.new_temp_owned_slot(ObjTy::Str);
+        self.emit_str_into(&tmp, None, iter);
+        let (headp, isnull) = (self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{headp} = load ptr, ptr {tmp}"));
+        self.ec(&format!("{isnull} = icmp eq ptr {headp}, null"));
+        let (data, lp, len, n) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{data} = getelementptr inbounds i8, ptr {headp}, i64 {TEXT_DATA_OFFSET}"));
+        self.ec(&format!("{lp} = getelementptr inbounds i8, ptr {tmp}, i64 {TEXT_LEN_OFFSET}"));
+        self.ec(&format!("{len} = load i64, ptr {lp}"));
+        // 箱が空（誤りが積まれている）なら回らない
+        self.ec(&format!("{n} = select i1 {isnull}, i64 0, i64 {len}"));
+        let k = self.reg;
+        self.reg += 1;
+        let (idx, pv, lv) = (format!("%_svi{k}"), format!("%_svp{k}"), format!("%_svl{k}"));
+        self.ea(&format!("{idx} = alloca i64, align 8"));
+        self.ea(&format!("{pv} = alloca ptr, align 8"));
+        self.ea(&format!("{lv} = alloca i64, align 8"));
+        self.ec(&format!("store i64 0, ptr {idx}"));
+        let prev = self.char_views.insert(target.to_string(), (pv.clone(), lv.clone()));
+        let pre_pos = self.loop_pre_pos();
+        self.br(header);
+        self.start_block(header);
+        let i = self.fresh_reg();
+        self.ec(&format!("{i} = load i64, ptr {idx}"));
+        let more = self.fresh_reg();
+        self.ec(&format!("{more} = icmp slt i64 {i}, {n}"));
+        let body_blk = self.fresh_blk();
+        self.br_cond(&more, &body_blk, exit);
+        self.start_block(&body_blk);
+        // 先頭のバイトから文字のバイト数（UTF-8: 0xxxxxxx 1・110xxxxx 2・1110xxxx 3・11110xxx 4）
+        let (p, b, bz, w) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{p} = getelementptr inbounds i8, ptr {data}, i64 {i}"));
+        self.ec(&format!("{b} = load i8, ptr {p}, align 1"));
+        self.ec(&format!("{bz} = zext i8 {b} to i64"));
+        let (lt80, lte0, ltf0, w3, w2) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{lt80} = icmp ult i64 {bz}, 128"));
+        self.ec(&format!("{lte0} = icmp ult i64 {bz}, 224"));
+        self.ec(&format!("{ltf0} = icmp ult i64 {bz}, 240"));
+        self.ec(&format!("{w3} = select i1 {ltf0}, i64 3, i64 4"));
+        self.ec(&format!("{w2} = select i1 {lte0}, i64 2, i64 {w3}"));
+        self.ec(&format!("{w} = select i1 {lt80}, i64 1, i64 {w2}"));
+        self.ec(&format!("store ptr {p}, ptr {pv}"));
+        self.ec(&format!("store i64 {w}, ptr {lv}"));
+        let next = self.fresh_reg();
+        self.ec(&format!("{next} = add i64 {i}, {w}"));
+        self.ec(&format!("store i64 {next}, ptr {idx}"));
+        self.gen_loop_body(body, header, exit, pre_pos, head, |_| {});
+        self.start_block(exit);
+        match prev {
+            Some(v) => self.char_views.insert(target.to_string(), v),
+            None => self.char_views.remove(target),
+        };
+        self.release_temp_owned(&tmp);
+    }
+}

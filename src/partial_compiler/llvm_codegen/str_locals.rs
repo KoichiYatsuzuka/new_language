@@ -7,6 +7,7 @@
 //   余白があれば書き足す）。部分にハンドルが無ければインタープリターの状態を使わない（149・3-15 の Runtime）
 // - 連結の葉（`a + s + b`）: 置き場を欄の番地として渡す（部分の種類 4・ローカルは後ろの葉の評価で変わらない）
 // - `len(s)`: `@_ar_text_len`（欄の番地と同じ）
+// - リテラルとの比べ・`int(s)`: 中身で行う（3-13 の ⅳ・`str_views.rs`）
 // - `return s`・`for c in s`（ほかの形で読む所・安全網）: field 151 `str_slot_handle` でアリーナへ積んだハンドル
 // 箱の番地が空の置き場（束縛で誤りが積まれていた）は値を持たない。読む道は空なら今までの道（誤りが積まれているので何もしない）。
 //
@@ -139,9 +140,19 @@ impl GenCtx<'_> {
                 }
                 return;
             }
-            // `len(s)`
+            // `len(s)` / `int(s)`（3-13 の ⅳ）
             Expr::Call { func, args, .. }
-                if !nested && ident_name(func) == Some("len") && matches!(args.as_slice(), [CallArg::Positional(a)] if ident_name(a).is_some()) =>
+                if !nested
+                    && matches!(ident_name(func), Some("len" | "int"))
+                    && matches!(args.as_slice(), [CallArg::Positional(a)] if ident_name(a).is_some()) =>
+            {
+                return;
+            }
+            // リテラルとの比べ（3-13 の ⅳ・中身で比べる）
+            Expr::BinOp { op: BinOp::Eq | BinOp::NotEq, left, right, .. }
+                if !nested
+                    && ((ident_name(left).is_some() && matches!(**right, Expr::Str(_)))
+                        || (ident_name(right).is_some() && matches!(**left, Expr::Str(_)))) =>
             {
                 return;
             }
@@ -233,7 +244,7 @@ impl GenCtx<'_> {
     /// 置き場 `slot` へ `prefix + e`（`prefix` は置き場そのもの・`s += e`）か `e` を書く: `e` を連結の部分に分け（連結でない式は 1 つの部分）、
     /// field 149 / 150 が結果を置き場へ書く。部分は左から評価し、置き場の値（`prefix`）はコールバックが最後に読む（ローカルは部分の評価で
     /// 変わらない）。
-    fn emit_str_into(&mut self, slot: &str, prefix: Option<&str>, e: &Expr) {
+    pub(super) fn emit_str_into(&mut self, slot: &str, prefix: Option<&str>, e: &Expr) {
         let mut cp = self.concat_parts_ir_with(e, false);
         if let Some(p) = prefix {
             let (a, isnull) = self.str_slot_addr(p);

@@ -27,6 +27,12 @@ impl<'a> GenCtx<'a> {
         if id == B::Len {
             return Some((self.gen_len_of(a), Ty::Int));
         }
+        // 文字列の中身の `int(..)`（3-13 の ⅳ・`str_views.rs`）
+        if id == B::Int {
+            if let Some(r) = self.gen_int_of_text(a) {
+                return Some((r, Ty::Int));
+            }
+        }
         let (v, vt) = self.gen_expr(a);
         Some(match (id, vt) {
             (B::Int, Ty::Float) => {

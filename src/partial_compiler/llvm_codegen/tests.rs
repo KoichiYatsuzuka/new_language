@@ -2456,8 +2456,8 @@ fn copies(let vs: list[V]) -> list[float]:
     // `for x in xs` の検査・`d.items()` と `enumerate(xs)` と組の分解（どれも `CB_UNPACK`）
     assert_eq!(all("untyped"), (0, 4, 4, 0));
     // `for v in vs`（`list[V]`・`v` を使わない）は要素を積まない入口（3-1 の ⅱ の ⑤）。`list[V]` の仮引数は番地で受け取るので欄の番地で入る
-    // （object_memory_plan.md 3-11 の ⅹ）
-    assert_eq!((all("typed"), count("typed", super::CB_ITER_BEGIN_PINNED_AT)), ((0, 0, 1, 0), 1));
+    // （object_memory_plan.md 3-11 の ⅹ）。`for c in s`（`str`）は中身のバイトを読んで回るので入口のコールバックが無い（3-13 の ⅳ）
+    assert_eq!((all("typed"), count("typed", super::CB_ITER_BEGIN_PINNED_AT)), ((0, 0, 0, 0), 1));
     assert_eq!(all("comprehension"), (0, 1, 1, 0));
     assert!(!ir.contains("@copies_impl("), "`for mut` copies its element");
 }

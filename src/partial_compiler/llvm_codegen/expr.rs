@@ -110,6 +110,10 @@ impl<'a> GenCtx<'a> {
                 if let Some(h) = self.str_local_handle(e) {
                     return (h, Ty::Handle);
                 }
+                // 文字の見るだけの値（3-13 の ⅳ）を値として読む（安全網）: 文字列を作る
+                if let Some(h) = self.char_view_handle(e) {
+                    return (h, Ty::Handle);
+                }
                 // 番地で持つ数の `list`（3-11 の ⅰ）を上の形のほかで読む（`return xs`・安全網）: ハンドルにする
                 if let Some(l) = self.addr_list_of(e) {
                     return (self.addr_list_handle(&l), Ty::Handle);

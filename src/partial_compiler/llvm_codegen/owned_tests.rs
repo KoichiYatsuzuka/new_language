@@ -1480,3 +1480,33 @@ fn keep(let n: int) -> str:
     let k = body("keep_impl");
     assert_eq!(calls(&k, super::CB_STR_CONCAT_INTO_H), 0, "a call result bound in a loop keeps the handle: {k:?}");
 }
+
+/// 文字を回るループ・リテラルとの比べ（object_memory_plan.md 3-13 の ⅳ）: `for c in s` は入口のコールバックを呼ばずに中身のバイトを読み、
+/// `c != "x"` は `@_ar_bytes_eq`、`int(c)` は field 152。`c` を値として使うループは今までどおり。
+#[test]
+fn str_loops_read_the_bytes() {
+    const SRC: &str = "\
+fn scan(let s: str) -> int:
+    mut t = 0
+    for c in s:
+        if c != \"x\":
+            t += int(c)
+    return t
+
+fn values(let s: str) -> list[str]:
+    mut xs: list[str] = []
+    for c in s:
+        xs.append(c)
+    return xs
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    let s = body("scan_impl");
+    assert_eq!((calls(&s, super::CB_ITER_BEGIN), calls(&s, super::CB_MAKE_STR_IC), calls(&s, super::CB_COND_BINOP)), (0, 0, 0), "{s:?}");
+    assert!(s.iter().any(|l| l.contains("call i1 @_ar_bytes_eq(")), "{s:?}");
+    assert_eq!(calls(&s, super::CB_INT_OF_TEXT), 1, "{s:?}");
+    let v = body("values_impl");
+    assert_eq!(calls(&v, super::CB_ITER_BEGIN), 1, "a loop using the character as a value keeps the old entry: {v:?}");
+}

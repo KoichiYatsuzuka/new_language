@@ -853,6 +853,7 @@ impl<'a> GenCtx<'a> {
         self.addr_locals.clear();
         self.addr_lists.clear();
         self.str_slots.clear();
+        self.char_views.clear();
         self.read_checked_blocks.clear();
         self.addr_param_blocks.clear();
         self.mut_param_blocks.clear();

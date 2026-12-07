@@ -1219,6 +1219,8 @@ pub struct ArCallbacks {
     pub str_concat_into_h: extern "C" fn(*mut u8, *const ArTextPart, i32),
     /// (置き場) → 値をアリーナへ積んだハンドル
     pub str_slot_handle: extern "C" fn(*const u8) -> i64,
+    /// (文字列の中身の番地, バイトの長さ) → `int(..)`（field 152・3-13 の ⅳ）
+    pub int_of_text: extern "C" fn(*const u8, i64) -> i64,
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

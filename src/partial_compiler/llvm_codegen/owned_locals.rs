@@ -344,6 +344,7 @@ impl<'a> GenCtx<'a> {
         // 番地で持つ `str` のローカル（3-13 の ⅰ）
         self.str_local_cands = self.str_local_candidates(params, body);
         self.str_slots.clear();
+        self.char_views.clear();
         self.addr_local_children = children;
         self.child_block_slots.clear();
     }

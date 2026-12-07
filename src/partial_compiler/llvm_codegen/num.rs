@@ -497,6 +497,10 @@ impl<'a> GenCtx<'a> {
             Expr::BinOp { op: op @ (Eq | NotEq | Lt | LtEq | Gt | GtEq | In | NotIn | RefEq), left, right, .. }
                 if !self.typed_mode && !self.blk_mode =>
             {
+                // 文字列の中身とリテラルの比べ（3-13 の ⅳ・`str_views.rs`）
+                if let Some((c, _)) = self.gen_text_eq_lit(op, left, right) {
+                    return c;
+                }
                 // クラスの演算子のメソッド（2-16）
                 if let Some((v, vt)) = self.emit_operator_call(op, left, right) {
                     return match vt {

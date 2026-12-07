@@ -86,6 +86,7 @@ impl<'a> GenCtx<'a> {
             addr_list_cands:       HashMap::new(),
             str_local_cands:       HashSet::new(),
             str_slots:             HashMap::new(),
+            char_views:            HashMap::new(),
             addr_lists:            HashMap::new(),
             addr_locals:           HashMap::new(),
             addr_param_blocks:     HashMap::new(),
@@ -2432,7 +2433,7 @@ impl<'a> GenCtx<'a> {
             && !compact_none
             && !matches!(field, CB_TO_INT | CB_ARENA_SAVE | CB_GET_INT_FIELD_IC | CB_LEN | CB_ENTER_METHOD_CTX | CB_LIST_APPEND
                 | CB_FLAT_DATA_PTR | CB_FLAT_LEN | CB_EXPECT_NUM | CB_SUBSCRIPT_NUM | CB_ITER_BEGIN_NUM | CB_ITER_BEGIN_NUM_AT | CB_NUM_OF | CB_GET_GLOBAL_NUM
-                | CB_SUBSCRIPT_LIT_NUM)
+                | CB_SUBSCRIPT_LIT_NUM | CB_INT_OF_TEXT)
         {
             self.push_sites += 1;
         }

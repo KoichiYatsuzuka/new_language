@@ -78,3 +78,75 @@ fn keep_on_error(let n: int) -> str:
     except ValueError as e:
         s += "+caught"
     return s
+
+# 文字を回る（3-13 の ⅳ・文字列を作らずに中身のバイトを読む）: リテラルとの比べ・int(c)・len(c)
+fn char_scan(let n: int) -> int:
+    mut s = ""
+    for i in range(n):
+        s += "x"
+        s += str(i % 10)
+        s = s + "é"
+    mut total = 0
+    mut wide = 0
+    for c in s:
+        if c != "x" and c != "é":
+            total += int(c)
+        if "é" == c:
+            wide += len(c)
+    return total * 1000 + wide
+
+# 連結の葉の文字・4 バイトの文字
+fn char_concat(let s: str) -> str:
+    mut out = ""
+    for c in s:
+        out += "<" + c + ">"
+    return out
+
+# 文字を値として使う（今までの道）
+fn char_values(let s: str) -> list[str]:
+    mut xs: list[str] = []
+    for c in s:
+        xs.append(c)
+    return xs
+
+# 数でない文字の int(..)（`ValueError`・文面は VM と同じ）
+fn char_ints(let s: str) -> int:
+    mut t = 0
+    for c in s:
+        t += int(c)
+    return t
+
+# 抜ける道（`continue`・`break`・`return`）
+fn char_exits(let s: str) -> str:
+    mut seen = ""
+    for c in s:
+        if c == "-":
+            continue
+        if c == "!":
+            break
+        if c == "?":
+            return seen + "?"
+        seen += c
+    return seen
+
+# 回りながら元の変数を書き換える（回るのは入ったときの値）
+fn char_while_growing(let n: int) -> int:
+    mut s = "ab"
+    mut k = 0
+    for c in s:
+        s += "z"
+        k += 1
+    return k * 100 + len(s)
+
+# 番地で持つローカルとリテラルの比べ・int(s)
+fn slot_compare(let n: int) -> int:
+    mut s = ""
+    mut hits = 0
+    for i in range(n):
+        s += "7"
+        if s == "777":
+            hits += 1
+        if s != "7":
+            hits += 10
+    let d = "42"
+    return hits * 1000 + int(d)

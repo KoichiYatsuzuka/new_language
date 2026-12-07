@@ -20,6 +20,10 @@ impl<'a> GenCtx<'a> {
             }
             _ => {}
         }
+        // 文字列の中身とリテラルの比べ（3-13 の ⅳ・`str_views.rs`）
+        if let Some(r) = self.gen_text_eq_lit(op, left, right) {
+            return r;
+        }
         // クラスの演算子のメソッド・enum のメンバーとの比較（2-16）
         if let Some(r) = self.emit_operator_call(op, left, right) {
             return r;
@@ -78,6 +82,12 @@ impl<'a> GenCtx<'a> {
         let mut has_handles = false;
         let n_leaves = leaves.len();
         for (li, leaf) in leaves.iter().copied().enumerate() {
+            // 文字の見るだけの値（3-13 の ⅳ）: 番地と長さ（部分の種類 1）。回る文字列は一時の置き場が持つ
+            if let Some(part) = self.char_view_part(leaf) {
+                parts.push(part);
+                lens.push(PartLen::Const(1));
+                continue;
+            }
             // 番地で持つ `str` のローカル（3-13 の ⅰ・`str_locals.rs`）: 置き場を欄の番地として渡す。ローカルは後ろの葉の評価で変わらない
             if let Some(slot) = self.str_slot_of(leaf) {
                 let (a, isnull) = self.str_slot_addr(&slot);

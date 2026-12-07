@@ -708,6 +708,24 @@ pub(super) extern "C" fn ar_str_slot_handle(slot: *const u8) -> i64 {
     })
 }
 
+/// field 152（object_memory_plan.md 3-13 の ⅳ）: 文字列の中身（UTF-8 のバイトの番地 `ptr`・長さ `len`）の `int(..)`。VM の `int(<str>)` と同じ規則
+/// （前後の空白を除いて 10 進の `i64` として読む・読めなければ `ValueError: invalid literal for int(): '..'`）。誤りが積まれていれば 0。
+pub(super) extern "C" fn ar_int_of_text(ptr: *const u8, len: i64) -> i64 {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return 0;
+    }
+    // SAFETY: 生成コードは `str` の箱の中身（UTF-8・呼ぶ間は箱を持っている）の範囲を渡す
+    let text = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len.max(0) as usize)) };
+    match text.trim().parse::<i64>() {
+        Ok(n) => n,
+        Err(_) => {
+            let e = format!("ValueError: invalid literal for int(): '{text}'");
+            with_state(|s| s.borrow_mut().error.set(e));
+            0
+        }
+    }
+}
+
 /// [`ar_str_concat`] の本体: `first`（負なら無し）と `parts` をつないだ文字列。文字列でない値があれば `None`。
 /// `numbers` は数の文字列の置き場（中身は呼ぶたびに捨てる）。
 #[inline(always)]

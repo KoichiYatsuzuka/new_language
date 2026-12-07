@@ -26,6 +26,10 @@ impl<'a> GenCtx<'a> {
             if let Some(r) = self.gen_str_local_len(a) {
                 return r;
             }
+            // 文字の見るだけの値は 1 文字（3-13 の ⅳ）
+            if let Some(r) = self.gen_char_view_len(a) {
+                return r;
+            }
             // 数の `list` の欄（3-11 の ⅳ）
             if let Some(r) = self.gen_slot_list_len(a) {
                 return r;
