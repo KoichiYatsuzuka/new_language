@@ -1503,10 +1503,42 @@ fn values(let s: str) -> list[str]:
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
-    let s = body("scan_impl");
+    // `s` は番地で受け取る `str` の仮引数（3-13 の ⅱ）なので本体は `_pre`
+    let s = body("scan_pre");
     assert_eq!((calls(&s, super::CB_ITER_BEGIN), calls(&s, super::CB_MAKE_STR_IC), calls(&s, super::CB_COND_BINOP)), (0, 0, 0), "{s:?}");
     assert!(s.iter().any(|l| l.contains("call i1 @_ar_bytes_eq(")), "{s:?}");
     assert_eq!(calls(&s, super::CB_INT_OF_TEXT), 1, "{s:?}");
     let v = body("values_impl");
     assert_eq!(calls(&v, super::CB_ITER_BEGIN), 1, "a loop using the character as a value keeps the old entry: {v:?}");
+}
+
+/// 番地で受け取る `str` の仮引数（object_memory_plan.md 3-13 の ⅱ）: 書き換えない `str` の仮引数は `_pre` で置き場の番地も受け取り、空なら
+/// field 153 で借りる。番地で持つ `str` のローカルを渡す呼び出しは置き場の番地とハンドル 0 を渡す。返す・ほかの関数へ渡す仮引数は今までどおり。
+#[test]
+fn str_params_are_used_by_address() {
+    const SRC: &str = "\
+fn size(let s: str) -> int:
+    return len(s) + len(s + \"!\")
+
+fn same(let s: str) -> str:
+    return s
+
+fn caller(let n: int) -> int:
+    mut s = \"\"
+    for i in range(n):
+        s += \"x\"
+    return size(s)
+";
+    let ir = ir_of(SRC, false);
+    assert!(ir.contains("define internal i64 @size_pre(i64 %_h0, ptr %_bpa0)"), "a str parameter by address");
+    assert!(!ir.contains("@same_pre("), "a returned parameter keeps the handle");
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    let z = body("size_pre");
+    assert_eq!(calls(&z, super::CB_STR_BORROW), 1, "{z:?}");
+    assert!(z.iter().any(|l| l.contains("call i64 @_ar_text_len(")), "{z:?}");
+    let c = body("caller_impl");
+    assert!(c.iter().any(|l| l.contains("@size_pre(i64 0, ptr %_ow")), "the slot is passed: {c:?}");
+    assert_eq!(calls(&c, super::CB_STR_SLOT_HANDLE), 0, "{c:?}");
 }

@@ -203,8 +203,8 @@ impl<'a> GenCtx<'a> {
         // `mut` の仮引数（3-10 の ⅶ）は全部: 読み書きのたびに塊を使い、誤りが積まれていれば今までの道へ回す
         for (i, p) in params.iter().enumerate() {
             let Some(class) = addr_ps.get(i).cloned().flatten() else { continue };
-            // 数の `list` の仮引数（3-11 の ⅲ）は `bind_addr_list_params` が受け取る
-            if class.starts_with("list[") {
+            // 数の `list` の仮引数（3-11 の ⅲ）は `bind_addr_list_params`、`str` の仮引数（3-13 の ⅱ）は `bind_str_params` が受け取る
+            if class.starts_with("list[") || class == "str" {
                 continue;
             }
             if !p.mutable && !Self::param_has_child_uses(&p.name, body) {
@@ -246,6 +246,8 @@ impl<'a> GenCtx<'a> {
 
         // 番地で受け取る数の `list` の仮引数（object_memory_plan.md 3-11 の ⅱ・`owned_lists.rs`）
         self.bind_addr_list_params(params, body);
+        // 番地で受け取る `str` の仮引数（3-13 の ⅱ・`str_locals.rs`）
+        self.bind_str_params(params, body);
 
         self.gen_stmts(body);
 

@@ -1,0 +1,48 @@
+# owned_str_param_module.ar — 番地で受け取る `str` の仮引数（object_memory_plan.md 3-13 の ⅱ）。gate/ffi/owned_str_param.ar が読む
+#
+# 書き換えない `str` の仮引数は、入口で文字列を借りて置き場へ写し（参照の数を足さない）、長さ・連結・リテラルとの比べ・`int(..)`・文字を回る
+# ループを置き場の中身で行う。番地で持つ `str` のローカルを渡す呼び出しは、置き場の番地をそのまま渡す。
+
+# 長さ・連結の葉・比べ
+fn describe(let s: str) -> str:
+    if s == "":
+        return "empty"
+    return "<" + s + ">" + str(len(s))
+
+# 文字を回る（文字の見るだけの値）
+fn digit_sum(let s: str) -> int:
+    mut t = 0
+    for c in s:
+        if c != "-":
+            t += int(c)
+    return t
+
+# `mut` の仮引数（書き換えない）と `int(..)`
+fn parse_plus(mut s: str, let k: int) -> int:
+    return int(s) + k
+
+# 2 つの仮引数
+fn join2(let a: str, let b: str) -> str:
+    return a + "/" + b + "/" + str(len(a) + len(b))
+
+# 番地で持つローカルを渡す（置き場の番地のまま）
+fn passes(let n: int) -> str:
+    mut s = ""
+    mut total = 0
+    for i in range(n):
+        s += str(i % 10)
+        total += digit_sum(s)
+    return describe(s) + ":" + str(total) + ":" + join2(s, "x")
+
+# 仮引数を返す・ほかの関数へ渡す（ハンドルのまま・今までの道）
+fn same(let s: str) -> str:
+    return s
+
+fn forward(let s: str) -> str:
+    return describe(s)
+
+# 数でない文字（呼ばれた側の `ValueError`）
+fn bad_digits(let n: int) -> int:
+    mut s = "1x"
+    s += str(n)
+    return digit_sum(s)

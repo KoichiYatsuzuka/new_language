@@ -726,6 +726,34 @@ pub(super) extern "C" fn ar_int_of_text(ptr: *const u8, len: i64) -> i64 {
     }
 }
 
+/// field 153（object_memory_plan.md 3-13 の ⅱ）: ハンドル `h` の文字列を、参照の数を足さずに生成コードの `str` の置き場 `slot` へ写す（借りた値・
+/// 置き場は手放さない・ハンドルの欄が関数の終わりまで生かす）。誤りが積まれていれば空の置き場（箱の番地が空）。文字列でなければ `TypeError`
+/// と空の置き場（静的な型は `str`・黙って置き換えない）。
+pub(super) extern "C" fn ar_str_borrow(slot: *mut u8, h: i64) {
+    // SAFETY: 生成コードの `str` の置き場（16 バイト・8 バイト境界）。空にしてから、文字列なら同じビットを写す（捨てない）
+    unsafe { std::ptr::write_bytes(slot, 0, std::mem::size_of::<SharedText>()) };
+    let got = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return Ok(());
+        }
+        match st.arena.get(h as usize) {
+            Some(Value::Str(t)) => {
+                // SAFETY: 写すのはビットだけ（`SharedText` は `repr(C)` の 16 バイト）。参照の数は足さない
+                unsafe { std::ptr::copy_nonoverlapping((t as *const SharedText).cast::<u8>(), slot, std::mem::size_of::<SharedText>()) };
+                Ok(())
+            }
+            _ => Err(()),
+        }
+    });
+    if got.is_err() {
+        set_native_error(format!(
+            "TypeError: expected 'str' (the static type of the value), but got '{}' at run time",
+            super::convert::handle_type_name(h)
+        ));
+    }
+}
+
 /// [`ar_str_concat`] の本体: `first`（負なら無し）と `parts` をつないだ文字列。文字列でない値があれば `None`。
 /// `numbers` は数の文字列の置き場（中身は呼ぶたびに捨てる）。
 #[inline(always)]

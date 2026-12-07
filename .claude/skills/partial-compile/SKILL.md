@@ -1034,6 +1034,10 @@ concatenation leaves (incl. `s += c`) holds the string in a temp slot and walks 
 `char_views`). `==` / `!=` against a literal (in expressions and `gen_cond`) compare bytes with `@_ar_bytes_eq` (also for `str` slot
 locals); `int(..)` is field 152 `int_of_text` (raw int, not an arena push); other reads build the string with `CB_MAKE_STR`. Measured:
 scanning with comparisons + `int(c)` 49.7 → 3.1 ns per character.
+`str` parameters (3-13 ⅱ): a `str` parameter that is never rebound and used only in ⅰ/ⅳ forms (not `return s`, not a non-view `for`)
+gets a 16-byte slot at entry filled by field 153 `str_borrow` (bitwise borrow, never released; `bind_str_params`). Free functions list it
+in `addr_params` as `"str"`, so `_pre` also takes `ptr %_bpa{i}`; `gen_addr_call_args` passes a caller's `str` slot (handle 0) and the
+callee copies the 16 bytes instead of calling. Measured: a `len`/compare helper called with a slot local 26.6 → 2.5 ns per call.
 
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:

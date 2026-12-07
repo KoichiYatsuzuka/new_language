@@ -961,6 +961,14 @@ impl<'a> GenCtx<'a> {
         for (i, a) in args.iter().enumerate() {
             let class = classes.get(i + offset).cloned().flatten();
             let e = a.expr();
+            // 番地で持つ `str` のローカル・仮引数を、番地で受け取る `str` の仮引数へ（3-13 の ⅱ）: 置き場の番地とハンドル 0
+            if classes.get(i + offset).cloned().flatten().as_deref() == Some("str") && matches!(a, CallArg::Positional(_)) {
+                if let Some(slot) = self.str_slot_of(e) {
+                    vals.push(("0".to_string(), Ty::Handle));
+                    blocks.push(Some(slot));
+                    continue;
+                }
+            }
             // 番地で持つ数の `list` を、番地で受け取る `mut` の `list` の仮引数へ（共有・3-11 の ⅲ）: 塊の番地と、ローカルならハンドル 0・仮引数なら
             // そのハンドル
             if let Some(l) = self.addr_list_of(e) {

@@ -136,3 +136,4 @@ native gate/ffi/test_modules/owned_list_param_module.ar
 native gate/ffi/test_modules/owned_list_field_module.ar
 native gate/ffi/test_modules/owned_obj_list_module.ar
 native gate/ffi/test_modules/owned_str_local_module.ar
+native gate/ffi/test_modules/owned_str_param_module.ar
