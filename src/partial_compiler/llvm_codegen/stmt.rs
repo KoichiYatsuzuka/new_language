@@ -59,6 +59,10 @@ impl<'a> GenCtx<'a> {
                 self.store_val(st, &coerced, &ptr.clone());
             }
             Stmt::Assign { name, value, .. } => {
+                // 番地で持つローカルの束縛し直し（3-17）
+                if self.gen_addr_local_rebind(name, value) {
+                    return;
+                }
                 let (v, vt) = self.gen_expr(value);
                 if let Some((ptr, st)) = self.locals.get(name).cloned() {
                     let coerced = match st {

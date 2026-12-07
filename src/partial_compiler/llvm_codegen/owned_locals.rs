@@ -11,7 +11,9 @@
 // 当てはまる変数（[`GenCtx::addr_local_candidates`]）: 関数の中で宣言が 1 つだけ（仮引数・`for` の変数・`except` の別名・入れ子の
 // 関数の中の宣言も数える）で、初期化式が位置引数だけのこのモジュールのクラスの生成で、ほかに現れるのが全部 `p.f` / `p.f = v` /
 // `p.f op= v`（`f` は番地から読める数のフィールド）のもの。入れ子の関数・`gen`・`async` の本体に現れたら外す（捕まえる）。
-// 代入（`p = ..`・`p += ..`）・`freeze p` も外す。`let` は束縛でインスタンスを凍らせる（`bind_fresh_in_place`）が、数のフィールドを
+// 代入（`p = ..`・`p += ..`）・`freeze p` も外す。ただし `mut` の変数の、宣言と同じクラスの作りたての値（`p = C(..)`・持っている
+// 番地で返す関数やメソッドの呼び出し）での束縛し直しは外さない（3-17・[`GenCtx::gen_addr_local_rebind`]: 新しい番地を置き場へ移し、
+// 前の番地を手放す）。`let` は束縛でインスタンスを凍らせる（`bind_fresh_in_place`）が、数のフィールドを
 // 読むだけ（`let` のフィールドへの書き込みは静的な誤り）なので見分けられず、凍らせない。⚠ `__freeze__` を持ちうるクラスは `let` では
 // 外す（フックが動くのは見える）。
 //
@@ -91,6 +93,12 @@ struct Scan {
     /// メソッドの呼び出し `x.m(.., w, ..)`（位置引数だけ）の素の名前の引数 → (名前, 受け手の名前, メソッド, 位置)。番地で受け取る仮引数への
     /// 引数なら外さない（3-10 の ⅻ）
     margs: Vec<(String, String, String, usize)>,
+    /// 束縛し直しを候補の使い方として数えるか（[`GenCtx::addr_local_candidates`] だけ。仮引数の判定の走査は、今までどおり代入された名前を
+    /// `bad` にする）
+    allow_rebinds: bool,
+    /// `名前 = C(..)` / `名前 = x.m(..)`（位置引数だけ）の束縛し直し → (名前, 生成か関数の名前, (受け手, メソッド))（3-17）
+    #[allow(clippy::type_complexity)]
+    rebinds: Vec<(String, Option<String>, Option<(String, String)>)>,
     bad: HashSet<String>,
 }
 
@@ -102,7 +110,7 @@ impl Scan {
     /// 受け手の名前 `recv` のメソッド `m` の呼び出しの引数の数（全部の呼び出しで同じときだけ）。
     /// 名前 `r` を本体で束縛し直していないか（仮引数の宣言の分を除いて 0 回）。
     fn not_rebound(&self, r: &str) -> bool {
-        self.decls.get(r).copied().unwrap_or(0) == usize::from(self.params_declared)
+        self.decls.get(r).copied().unwrap_or(0) == usize::from(self.params_declared) && !self.rebinds.iter().any(|(n, ..)| n == r)
     }
 
     fn calls_nargs(&self, recv: &str, m: &str) -> Option<usize> {
@@ -176,6 +184,16 @@ fn scan_stmt(stmt: &Stmt, nested: bool, s: &mut Scan) {
             } else if let Some((recv, m, key)) = method_ctor_call(expr) {
                 s.method_ctors.insert(name.clone(), (recv, m, key, matches!(stmt, Stmt::Let(..))));
             }
+        }
+        // `p = C(..)` / `p = f(..)` / `p = x.m(..)`（3-17）: 束縛し直しとして覚え（名前は外さない）、値は宣言の初期化式と同じに走査する
+        Stmt::Assign { name, value, .. }
+            if !nested && s.allow_rebinds && (ctor_call(value).is_some() || method_ctor_call(value).is_some()) =>
+        {
+            let ctor = ctor_call(value).map(|(c, _)| c);
+            let mc = method_ctor_call(value).map(|(r, m, _)| (r, m));
+            s.rebinds.push((name.clone(), ctor, mc));
+            scan_expr(value, nested, s);
+            return;
         }
         // `p.c = C(..)`（3-10 の ⅸ）: 格納として覚え、値の生成（の引数）は走査する
         Stmt::AttrAssign { target: Expr::Attr { object, attr, .. }, value, .. }
@@ -333,35 +351,55 @@ impl<'a> GenCtx<'a> {
     /// 例: `fn f(n: int) -> float: let p = P(1.0, 2.0); return p.x * p.y` なら `({"p": (<P の式の番地>, true)}, {})`（`true` は `let` か）
     #[allow(clippy::type_complexity)]
     pub(super) fn addr_local_candidates(&self, params: &[Param], body: &[Stmt]) -> (HashMap<String, (usize, bool)>, HashMap<String, Vec<String>>) {
-        let mut s = Scan { params_declared: true, ..Scan::default() };
+        let mut s = Scan { params_declared: true, allow_rebinds: true, ..Scan::default() };
         for p in params {
             s.declare(&p.name);
         }
         scan_stmts(body, false, &mut s);
         let mut out = HashMap::new();
         let mut children = HashMap::new();
-        // 生成・関数の呼び出しの宣言と、持っている番地で返すメソッドの呼び出しの宣言（3-10 の ⅻ）を、(名前, クラス, 式の番地, `let` か) に
-        let mut decls_of: Vec<(&String, String, usize, bool)> = Vec::new();
-        for (name, (ctor, key, is_let)) in &s.ctors {
-            // 戻り値を持っている番地で返す関数の呼び出しなら、その戻り値のクラス（同名のローカルがあれば外れる）
-            let class = match self.owned_ret_fns.get(ctor) {
-                Some(c) if !s.decls.contains_key(ctor) => c.clone(),
-                _ => ctor.clone(),
-            };
-            decls_of.push((name, class, *key, *is_let));
-        }
-        for (name, (recv, m, key, is_let)) in &s.method_ctors {
-            // 受け手のクラスが確かなもの（ガードの要らない `self`・注釈の仮引数で、本体で束縛し直さない）
+        // 生成・関数の呼び出し `ctor(..)` の結果のクラス: 戻り値を持っている番地で返す関数の呼び出しなら、その戻り値のクラス（同名のローカルが
+        // あれば外れる）
+        let ctor_class = |ctor: &String| match self.owned_ret_fns.get(ctor) {
+            Some(c) if !s.decls.contains_key(ctor) => c.clone(),
+            _ => ctor.clone(),
+        };
+        // 持っている番地で返すメソッドの呼び出し `recv.m(..)` の結果のクラス（3-10 の ⅻ）: 受け手のクラスが確かなもの（ガードの要らない
+        // `self`・注釈の仮引数で、本体で束縛し直さない）
+        let method_class = |recv: &String, m: &String| -> Option<String> {
             let rc = match recv.as_str() {
                 "self" => self.current_class.clone(),
                 r => params.iter().find(|p| p.name == r).and_then(|p| p.type_ann.clone()),
             };
-            let Some(rc) = rc.filter(|_| s.decls.get(recv) == Some(&1) && !s.bad.contains(recv) || recv == "self") else { continue };
-            if let Some(c) = self.owned_ret_fns.get(&super::method_symbol(&rc, m)) {
-                decls_of.push((name, c.clone(), *key, *is_let));
+            let rc = rc.filter(|_| recv == "self" || s.decls.get(recv) == Some(&1) && !s.bad.contains(recv) && s.not_rebound(recv))?;
+            self.owned_ret_fns.get(&super::method_symbol(&rc, m)).cloned()
+        };
+        // 生成・関数の呼び出しの宣言と、持っている番地で返すメソッドの呼び出しの宣言（3-10 の ⅻ）を、(名前, クラス, 式の番地, `let` か) に
+        let mut decls_of: Vec<(&String, String, usize, bool)> = Vec::new();
+        for (name, (ctor, key, is_let)) in &s.ctors {
+            decls_of.push((name, ctor_class(ctor), *key, *is_let));
+        }
+        for (name, (recv, m, key, is_let)) in &s.method_ctors {
+            if let Some(c) = method_class(recv, m) {
+                decls_of.push((name, c, *key, *is_let));
             }
         }
+        // 束縛し直していない名前と、どの束縛し直しも同じクラスの作りたての値を入れる `mut` の名前（3-17）
+        let rebinds_ok = |name: &String, class: &String, is_let: bool| {
+            s.rebinds.iter().filter(|(n, ..)| n == name).all(|(_, ctor, mc)| {
+                !is_let
+                    && match (ctor, mc) {
+                        (Some(c), _) => ctor_class(c) == *class,
+                        (None, Some((r, m))) => method_class(r, m).as_ref() == Some(class),
+                        (None, None) => false,
+                    }
+            })
+        };
+        // 束縛し直す名前で、宣言が候補の形でないもの（`mut p = q` の後の `p = C(..)` など）は、今までどおり外れる（宣言の表に無い）
         for (name, class, key, is_let) in decls_of {
+            if !rebinds_ok(name, &class, is_let) {
+                continue;
+            }
             let (class, key, is_let) = (&class, &key, &is_let);
             if s.decls.get(name) != Some(&1) || s.bad.contains(name) || !self.block_readable_class(class) {
                 continue;
@@ -494,6 +532,46 @@ impl<'a> GenCtx<'a> {
         }
         self.addr_locals.insert(name.to_string(), AddrLocal { al, var, class, is_let });
         None
+    }
+
+    /// 番地で持つローカル `name` の束縛し直し `name = value`（3-17・`value` は候補の走査が認めた作りたての値の形）を出す。当てはまらなければ
+    /// 何も出さずに `false`（呼ぶ側が今までどおり代入する）。
+    ///
+    /// 値を先に評価し（値が `name` を読んでもよい）、アリーナに積まずに作れたら、その番地を名前の置き場へ移して前の番地を手放す（変数は 0）。
+    /// 今までの道を通ったら（番地が null）、置き場を空にして前の番地を手放し、変数にそのハンドルを入れる。子の番地の置き場も空にする
+    /// （別のインスタンス・3-10 の ⅵ）。
+    pub(super) fn gen_addr_local_rebind(&mut self, name: &str, value: &Expr) -> bool {
+        let Some(al) = self.addr_locals.get(name).cloned() else { return false };
+        let Some(key) = ctor_call(value).map(|(_, k)| k).or_else(|| method_ctor_call(value).map(|(_, _, k)| k)) else { return false };
+        self.owned_build_for.insert(key);
+        let (v, vt) = self.gen_expr(value);
+        self.owned_build_for.remove(&key);
+        let new = match self.owned_built.remove(&v) {
+            Some((blk, tmp)) => {
+                debug_assert_eq!(
+                    self.built_blocks.get(&v).map(|(_, c)| c.as_str()),
+                    Some(al.class.as_str()),
+                    "a rebinding builds the declared class"
+                );
+                self.forget_owned_slot(&tmp);
+                self.ec(&format!("store ptr null, ptr {tmp}"));
+                blk
+            }
+            // 番地で作らなかった（呼ぶ先の形が変わった・生成の道が当てはまらない）: ハンドルで持つ
+            None => "null".to_string(),
+        };
+        let h = self.to_handle(&v, vt);
+        let old = self.fresh_reg();
+        self.ec(&format!("{old} = load ptr, ptr {}", al.al));
+        self.ec(&format!("store ptr {new}, ptr {}", al.al));
+        self.store_val(Ty::Handle, &h, &al.var);
+        let obj = super::owned::ObjTy::Instance(al.class.clone());
+        self.release(super::owned::Addr { reg: old, own: super::owned::Own::Owned, obj, nullable: true });
+        for c in self.addr_local_children.get(name).cloned().unwrap_or_default() {
+            let slot = self.child_block_slot(name, &c);
+            self.ec(&format!("store ptr null, ptr {slot}"));
+        }
+        true
     }
 
     /// `class.attr` が番地から読める数のフィールドか。

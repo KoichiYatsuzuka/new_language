@@ -1,0 +1,29 @@
+# owned_rebind.ar — 番地で持つローカルの束縛し直し（object_memory_plan.md 3-17）
+# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+import test_modules.owned_rebind_module as m
+from ..lib.check import check_eq
+
+# n = 4: 周ごとに前の x（0, 0, 1, 2）+ 1 + 11、最後に x = 3
+check_eq(m.rebind_ctor(4), (0.0 + 0.0 + 1.0 + 2.0) + 12.0 * 4.0 + 3.0, "rebound by a constructor in a loop")
+check_eq(m.rebind_ctor(0), 0.0, "never rebound")
+# (i, 2i) を i = 1..4 で
+check_eq(m.rebind_call(4), 3.0 * (1.0 + 2.0 + 3.0 + 4.0), "rebound by a function returning a fresh value")
+# x = 1 + n、y = 2^n
+check_eq(m.rebind_self_ref(3), 4.0 + 8.0, "the value reads the old binding")
+let v = m.V(1.0, 2.0)
+check_eq(m.rebind_method(v, 4), 2.0 * (0.0 + 1.0 + 4.0 + 9.0), "rebound by a method result")
+check_eq([v.x, v.y], [1.0, 2.0], "the receiver is not changed")
+check_eq([m.rebind_branch(True), m.rebind_branch(False)], [11.0, 3.0], "rebound in one branch")
+# 1 + (10 + 20 + 5) + (30 + 6)
+check_eq(m.rebind_child(5), 1.0 + 35.0 + 36.0, "a child read after rebinding is the new instance's")
+# x = i + 10 を i = 0..3 で
+check_eq(m.rebind_pass(4), (0.0 + 1.0 + 2.0 + 3.0) + 40.0, "a rebound value passed to a mut parameter")
+check_eq(m.rebind_fail(3), 0.0 + 1.0 + 2.0, "a callee that does not raise")
+mut errs: list[str] = []
+try:
+    check_eq(m.rebind_fail(5), -1.0, "unreachable")
+except ValueError as e:
+    errs.append(str(e))
+check_eq(errs, ["three"], "an error while evaluating the new value")
+# (i, 2i) の 3i を i = 0..3 で、最後の x = 3。n = 0 なら初めの (1, 2) の x
+check_eq([v.walk(4), v.walk(0)], [18.0 + 3.0, 1.0], "rebound by a self method result")

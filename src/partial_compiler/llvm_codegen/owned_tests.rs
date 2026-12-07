@@ -372,8 +372,8 @@ fn plain(let n: int) -> int:
 
 /// 番地で持つローカル（object_memory_plan.md 3-10 の ⅱ）: 印なしで、`let p = P(..)` / `mut p = P(..)` のうち数のフィールドの読み書き
 /// だけに使う変数は、アリーナに積まずに作って名前の置き場に持ち、どの道（文の並びの終わり・`return`・`break` / `continue`・
-/// 例外で抜ける道）でも `ret` までに置き場が空に戻る。ほかの形で使う変数（値として渡す・束縛し直す・入れ子の関数が捕まえる・
-/// `let` で `__freeze__` を持つクラス）は今までどおりハンドルで持つ。
+/// 例外で抜ける道）でも `ret` までに置き場が空に戻る。作りたての値での束縛し直しも番地で作る（3-17）。ほかの形で使う変数（値として
+/// 渡す・入れ子の関数が捕まえる・`let` で `__freeze__` を持つクラス）は今までどおりハンドルで持つ。
 #[test]
 fn addr_locals_are_released_on_every_path() {
     const SRC: &str = "\
@@ -438,13 +438,14 @@ fn hooked(let n: int) -> float:
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
-    for (f, allocs) in [("in_loop_impl", 1), ("bump_impl", 1), ("caught_impl", 1), ("hooked_impl", 1)] {
+    // `rebound` は束縛し直しも番地で作る（3-17）
+    for (f, allocs) in [("in_loop_impl", 1), ("bump_impl", 1), ("caught_impl", 1), ("hooked_impl", 1), ("rebound_impl", 2)] {
         let b = body(f);
         assert_eq!(calls(&b, super::CB_ALLOC_INSTANCE), allocs, "{f}: locals built without the arena");
         let bad = slots_live_at_ret(&b);
         assert!(bad.is_empty(), "{f}: slots still hold an address at ret: {bad:?}");
     }
-    for f in ["passed_impl", "rebound_impl"] {
+    for f in ["passed_impl"] {
         let b = body(f);
         assert_eq!((calls(&b, super::CB_ALLOC_INSTANCE), slot_count(&b)), (0, 0), "{f}: a local kept as a handle");
     }
@@ -1045,4 +1046,60 @@ fn passed(let n: int) -> int:
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     let p = body("passed_impl");
     assert_eq!(calls(&p, super::CB_ALLOC_LIST), 0, "a list used as a value keeps the handle: {p:?}");
+}
+
+/// 番地で持つローカルの束縛し直し（object_memory_plan.md 3-17）: `p = C(..)` / `p = f(..)`（作りたてを返す関数）は、`p` を番地で持つ
+/// ローカルのまま、新しい番地を置き場へ移して前の番地を手放す（ハンドルの生成・番地からハンドルへの変換をしない）。作りたてでない値で
+/// 束縛し直す名前は今までどおり。
+#[test]
+fn addr_locals_are_rebound_by_address() {
+    const SRC: &str = "\
+class P:
+    mut x: float
+
+let G = P(0.0)
+
+fn mk(let i: int) -> P:
+    return P(float(i))
+
+fn shared(let i: int) -> P:
+    return G
+
+fn loop_ctor(let n: int) -> float:
+    mut p = P(0.0)
+    mut s = 0.0
+    for i in range(n):
+        p = P(float(i))
+        s += p.x
+    return s
+
+fn loop_call(let n: int) -> float:
+    mut p = mk(0)
+    mut s = 0.0
+    for i in range(n):
+        p = mk(i)
+        s += p.x
+    return s
+
+fn not_fresh(let n: int) -> float:
+    mut p = P(0.0)
+    p = shared(n)
+    return p.x
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    let c = body("loop_ctor_impl");
+    assert_eq!(calls(&c, super::CB_ALLOC_INSTANCE), 2, "both the declaration and the rebinding build by address: {c:?}");
+    assert_eq!(calls(&c, super::CB_OBJ_GIVE_HANDLE), 0, "{c:?}");
+    let l = body("loop_call_impl");
+    assert_eq!(l.iter().filter(|x| x.contains("call { ptr, i64 } @mk_own(")).count(), 2, "{l:?}");
+    assert_eq!((calls(&l, super::CB_OBJ_GIVE_HANDLE), calls(&l, super::CB_INST_BLOCK)), (0, 0), "{l:?}");
+    for f in ["loop_ctor_impl", "loop_call_impl"] {
+        let bad = slots_live_at_ret(&body(f));
+        assert!(bad.is_empty(), "{f}: slots still hold an address at ret: {bad:?}");
+    }
+    let n = body("not_fresh_impl");
+    assert_eq!(calls(&n, super::CB_ALLOC_INSTANCE), 0, "a name rebound to a shared value keeps the handle: {n:?}");
 }

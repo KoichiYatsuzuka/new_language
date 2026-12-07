@@ -1,0 +1,110 @@
+# owned_rebind_module.ar — 番地で持つローカルの束縛し直し（object_memory_plan.md 3-17）。gate/ffi/owned_rebind.ar が読む
+#
+# `mut p = C(..)` を番地で持つローカルにしたまま、`p = C(..)` / `p = f(..)`（作りたてを返す関数）/ `p = x.m(..)`（作りたてを返す
+# メソッド）で束縛し直す。新しい値を名前の置き場へ移し、前の値を手放す（scripts/obj_census.ps1 が生きている物の数で確かめる）。
+
+class V:
+    mut x: float
+    mut y: float
+
+    fn scaled(let self, let k: float) -> V:
+        return V(self.x * k, self.y * k)
+
+    # `self` のメソッドの結果で束縛し直す
+    fn walk(let self, let n: int) -> float:
+        mut p = self.scaled(1.0)
+        mut s = 0.0
+        for i in range(n):
+            p = self.scaled(float(i))
+            s += p.x + p.y
+        return s + p.x
+
+class Body:
+    mut n: int
+    mut pos: V
+
+fn make(let i: int) -> V:
+    return V(float(i), float(i) * 2.0)
+
+fn checked(let i: int) -> V:
+    if i == 3:
+        raise ValueError("three")
+    return V(float(i), 0.0)
+
+fn push_x(mut p: V, let d: float) -> None:
+    p.x += d
+
+# 周ごとに生成で束縛し直す（前の値はその場で手放す）
+fn rebind_ctor(let n: int) -> float:
+    mut p = V(0.0, 0.0)
+    mut s = 0.0
+    mut i = 0
+    while i < n:
+        s += p.x
+        p = V(float(i), 1.0)
+        s += p.y
+        p.y = p.y + 10.0
+        s += p.y
+        i += 1
+    return s + p.x
+
+# 作りたてを返す関数で束縛し直す
+fn rebind_call(let n: int) -> float:
+    mut p = make(0)
+    mut s = 0.0
+    for i in range(n):
+        p = make(i + 1)
+        s += p.x + p.y
+    return s
+
+# 値が前の値を読む（値を先に評価する）
+fn rebind_self_ref(let n: int) -> float:
+    mut p = V(1.0, 1.0)
+    for i in range(n):
+        p = V(p.x + 1.0, p.y * 2.0)
+    return p.x + p.y
+
+# メソッドの結果で束縛し直す（受け手は注釈の仮引数）
+fn rebind_method(let v: V, let n: int) -> float:
+    mut p = V(0.0, 0.0)
+    mut s = 0.0
+    for i in range(n):
+        p = v.scaled(float(i))
+        s += p.x * p.y
+    return s
+
+# 片方の枝でだけ束縛し直す
+fn rebind_branch(let c: bool) -> float:
+    mut p = V(1.0, 2.0)
+    if c:
+        p = V(5.0, 6.0)
+    return p.x + p.y
+
+# 子の番地を覚えた後で束縛し直す（覚えた子の番地は前のインスタンスのもの）
+fn rebind_child(let n: int) -> float:
+    mut b = Body(1, V(1.0, 2.0))
+    mut s = b.pos.x
+    b = Body(n, V(10.0, 20.0))
+    s += b.pos.x + b.pos.y + float(b.n)
+    b.pos.x = 100.0
+    b = Body(n + 1, V(30.0, 40.0))
+    return s + b.pos.x + float(b.n)
+
+# 束縛し直した値を番地で受け取る `mut` 仮引数へ渡す
+fn rebind_pass(let n: int) -> float:
+    mut p = V(0.0, 0.0)
+    mut s = 0.0
+    for i in range(n):
+        p = V(float(i), 1.0)
+        push_x(p, 10.0)
+        s += p.x
+    return s
+
+# 値の評価が例外を出す（前の値は持ったまま抜ける道で手放す）
+fn rebind_fail(let n: int) -> float:
+    mut p = V(0.0, 0.0)
+    mut s = 0.0
+    for i in range(n):
+        p = checked(i)
+        s += p.x
+    return s

@@ -847,6 +847,10 @@ variable's `alloca i64` gets the result register (0 on the fast path, the handle
 Field reads / writes / compound assignments use `BlockSrc::Owned { p, h }` (`block_src_handle` → `owned_inst_handle`: field 141 when
 `p` is non-null, else `h`). Any other read of `p` (`gen_expr` of the name) also goes through `addr_local_handle` (safety net). `let`
 does not freeze the instance (unobservable: only number fields are read). Not active in typed / `_blk` variants.
+Rebinding (3-17): the candidate scan (`allow_rebinds`) keeps a `mut` name rebound as `p = C(..)` / `p = f(..)` / `p = x.m(..)` when every
+rebinding yields a fresh value of the declared class (constructor, owned-returning function or method with a known receiver class).
+`gen_addr_local_rebind` evaluates the value first, moves the new block into the slot (variable 0, or the handle with a null slot on the
+old path), releases the old block and clears the child-block slots (ⅵ). Parameter scans still treat an assigned name as `bad`.
 
 **`let` parameters received by address (3-10 ⅲ, `owned_locals.rs`).** `GenCtx::addr_params[fn]` holds, per parameter, the class of a
 `let` non-`self` parameter that `addr_param_class` accepts: a block-readable class that is in neither `copy_hook_classes` (a temporary
