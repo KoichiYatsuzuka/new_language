@@ -64,6 +64,8 @@ impl<'a> GenCtx<'a> {
         self.current_fn_ret = ret_ty;
         // 戻り値を持っている番地で返すなら、本体は `@{name}_own`（3-10 の ⅳ・`owned_returns.rs`）。入口の確かめの戻りから効かせる
         self.own_ret = self.owned_ret_fns.get(name).cloned();
+        // `str` を呼ぶ側の置き場へ書くなら、本体は `@{name}_str`（3-13 の ⅲ・`str_returns.rs`）
+        self.str_ret = self.str_ret_fns.contains(name);
         // この関数の `_impl` がアリーナへ積むかを数え始める（入口の先読みを含む・9-2）
         let pushes_at_start = self.push_sites;
         // `raise` しうるか（known_bugs.md #28）・誤りを積みうるか（#53）も数え始める
@@ -305,6 +307,7 @@ impl<'a> GenCtx<'a> {
         self.finish_block_cache();
         // 本体の戻りを出し終えた（後の変種〔`_fast` など〕は今までどおりハンドルを返す）
         let own = self.own_ret.take().is_some();
+        let strr = std::mem::take(&mut self.str_ret);
         let body_ret = if own { "{ ptr, i64 }" } else { impl_ret };
         let pre = match pre {
             Some(list) => Some(list),
@@ -332,13 +335,17 @@ impl<'a> GenCtx<'a> {
                     .chain((0..list.len()).map(|k| format!("ptr %_pb{k}")))
                     .chain(addr_extra.iter().cloned());
                 let full = param_sigs.iter().cloned().chain(extra).collect::<Vec<_>>().join(", ");
-                let body_name = if own { "own" } else { "pre" };
+                let body_name = if own { "own" } else if strr { "str" } else { "pre" };
+                let body_sig = if strr { format!("{full}, ptr %_rs") } else { full.clone() };
                 self.fn_defs.push_str(&format!(
-                    "\ndefine internal {body_ret} @{name}_{body_name}({full}) {{\nentry:\n{}{}}}\n",
+                    "\ndefine internal {body_ret} @{name}_{body_name}({body_sig}) {{\nentry:\n{}{}}}\n",
                     self.alloca_buf, self.code_buf
                 ));
                 if own {
                     self.fn_defs.push_str(&super::owned_returns::own_settle_wrapper(name, "pre", &full));
+                }
+                if strr {
+                    self.fn_defs.push_str(&super::str_returns::str_settle_wrapper(name, "pre", &full));
                 }
                 // `_impl`（`_tl`・番地を渡さない呼び出し）は空の番地で `_pre` を呼ぶ
                 let nulls = std::iter::repeat_n("ptr null".to_string(), list.len() + usize::from(self_blk) + addr_extra.len());
@@ -348,13 +355,21 @@ impl<'a> GenCtx<'a> {
                 ));
             }
             None => {
-                let body_name = if own { "own" } else { "impl" };
+                let body_name = if own { "own" } else if strr { "str" } else { "impl" };
+                let body_sig = match (strr, sig.is_empty()) {
+                    (true, true) => "ptr %_rs".to_string(),
+                    (true, false) => format!("{sig}, ptr %_rs"),
+                    (false, _) => sig.clone(),
+                };
                 self.fn_defs.push_str(&format!(
-                    "\ndefine internal {body_ret} @{name}_{body_name}({sig}) {{\nentry:\n{}{}}}\n",
+                    "\ndefine internal {body_ret} @{name}_{body_name}({body_sig}) {{\nentry:\n{}{}}}\n",
                     self.alloca_buf, self.code_buf
                 ));
                 if own {
                     self.fn_defs.push_str(&super::owned_returns::own_settle_wrapper(name, "impl", &sig));
+                }
+                if strr {
+                    self.fn_defs.push_str(&super::str_returns::str_settle_wrapper(name, "impl", &sig));
                 }
             }
         }

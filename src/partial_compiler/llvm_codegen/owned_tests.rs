@@ -1469,16 +1469,21 @@ fn keep(let n: int) -> str:
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
-    let b = body("build_impl");
+    // `-> str` で最後が値の `return` なので、本体は呼ぶ側の置き場へ書く `@build_str`（3-13 の ⅲ）
+    let b = body("build_str");
     assert!(b.iter().any(|l| l.contains("alloca [2 x i64]")), "a 16-byte slot: {b:?}");
-    assert_eq!((calls(&b, super::CB_STR_CONCAT_INTO), calls(&b, super::CB_STR_CONCAT_INTO_H)), (3, 0), "{b:?}");
+    // 初期化・`s += ..`・`s = s + ..`・`return ..`（呼ぶ側の置き場 `%_rs` へ）
+    assert_eq!((calls(&b, super::CB_STR_CONCAT_INTO), calls(&b, super::CB_STR_CONCAT_INTO_H)), (4, 0), "{b:?}");
+    assert!(b.iter().any(|l| l.contains("(ptr %_rs, ptr %_text")), "the result is written to the caller's slot: {b:?}");
     assert_eq!(calls(&b, super::CB_STR_CONCAT), 0, "{b:?}");
     assert!(b.iter().any(|l| l.contains("call i64 @_ar_text_len(")), "{b:?}");
     assert!(!b.iter().any(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_COMPACT_MANY))), "nothing is kept at the latch: {b:?}");
     let bad = slots_live_at_ret(&b);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
-    let k = body("keep_impl");
-    assert_eq!(calls(&k, super::CB_STR_CONCAT_INTO_H), 0, "a call result bound in a loop keeps the handle: {k:?}");
+    // `k = word(i)` は `word` が置き場へ書く関数なので、`k` の置き場を `@word_str` に渡す（3-13 の ⅲ）
+    let k = body("keep_str");
+    assert!(k.iter().any(|l| l.contains("call i64 @word_str(i64 ") && l.contains(", ptr %_ow")), "{k:?}");
+    assert_eq!(calls(&k, super::CB_STR_CONCAT), 0, "{k:?}");
 }
 
 /// 文字を回るループ・リテラルとの比べ（object_memory_plan.md 3-13 の ⅳ）: `for c in s` は入口のコールバックを呼ばずに中身のバイトを読み、
@@ -1541,4 +1546,64 @@ fn caller(let n: int) -> int:
     let c = body("caller_impl");
     assert!(c.iter().any(|l| l.contains("@size_pre(i64 0, ptr %_ow")), "the slot is passed: {c:?}");
     assert_eq!(calls(&c, super::CB_STR_SLOT_HANDLE), 0, "{c:?}");
+}
+
+/// `str` を呼ぶ側の置き場へ書く関数（object_memory_plan.md 3-13 の ⅲ）: 本体は `@f_str(.., ptr %_rs)` で、`return` の値を `%_rs` へ書いて
+/// 印 -7 を返す。`@f_impl` は一時の置き場へ書かせて field 154 でアリーナへ移す包み。番地で持つローカルの束縛し直し `k = word(i)` と
+/// `return word(i)` は置き場の番地をそのまま渡す。終わりまで来うる関数・値の無い `return`・`try` を持つ関数は外す。
+#[test]
+fn str_returns_write_to_the_callers_slot() {
+    const SRC: &str = "\
+fn word(let i: int) -> str:
+    return \"w\" + str(i)
+
+fn pick(let i: int) -> str:
+    if i < 0:
+        raise ValueError(\"neg\")
+    return word(i)
+
+fn last(let n: int) -> str:
+    mut k = \"\"
+    for i in range(n):
+        k = word(i)
+    return k
+
+fn maybe(let b: bool) -> str:
+    if b:
+        return \"yes\"
+
+fn bare(let b: bool) -> str:
+    if b:
+        return
+    return \"x\"
+
+fn guarded(let i: int) -> str:
+    try:
+        return word(i)
+    except ValueError:
+        return \"e\"
+";
+    let ir = ir_of(SRC, false);
+    for f in ["word", "pick", "last"] {
+        assert!(ir.contains(&format!("define internal i64 @{f}_str(i64 %_h0, ptr %_rs)")), "{f} writes to the caller's slot");
+    }
+    for f in ["maybe", "bare", "guarded"] {
+        assert!(!ir.contains(&format!("@{f}_str(")), "{f} keeps the handle");
+    }
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    let w = body("word_str");
+    assert_eq!((calls(&w, super::CB_STR_CONCAT_INTO), calls(&w, super::CB_STR_CONCAT)), (1, 0), "{w:?}");
+    assert!(w.iter().any(|l| l.contains("(ptr %_rs, ptr %_text")) && w.iter().any(|l| l == "ret i64 -7"), "{w:?}");
+    let wi = body("word_impl");
+    assert!(wi.iter().any(|l| l.contains("call i64 @word_str(i64 %_h0, ptr %_rs)")), "{wi:?}");
+    assert_eq!(calls(&wi, super::CB_STR_SLOT_GIVE), 1, "the wrapper moves the value to the arena: {wi:?}");
+    let p = body("pick_str");
+    assert!(p.iter().any(|l| l.contains("call i64 @word_str(i64 ") && l.ends_with(", ptr %_rs)")), "delegated: {p:?}");
+    let l = body("last_str");
+    assert!(l.iter().any(|x| x.contains("call i64 @word_str(i64 ") && x.contains(", ptr %_ow")), "the local's slot: {l:?}");
+    assert_eq!(calls(&l, super::CB_COMPACT_MANY), 0, "nothing is kept at the latch: {l:?}");
+    let bad = slots_live_at_ret(&l);
+    assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
 }

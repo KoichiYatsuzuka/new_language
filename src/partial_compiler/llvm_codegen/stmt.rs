@@ -370,6 +370,11 @@ impl<'a> GenCtx<'a> {
             }
             Stmt::Return(Some(expr), _) => {
                 self.escape_sites += 1;
+                // `str` を呼ぶ側の置き場へ書く本体（3-13 の ⅲ・`str_returns.rs`）
+                if self.str_ret && !self.len_ret && !self.typed_mode {
+                    self.gen_str_return(expr);
+                    return;
+                }
                 // 戻り値を持っている番地で返す本体（3-10 の ⅳ・`owned_returns.rs`）
                 if let (Some(class), false) = (self.own_ret.clone(), self.len_ret || self.typed_mode) {
                     self.gen_owned_return(&class, expr);

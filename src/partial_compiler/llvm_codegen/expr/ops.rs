@@ -207,6 +207,10 @@ impl<'a> GenCtx<'a> {
         use crate::interpreter::FastBuiltin as B;
         let Expr::Call { func, args, .. } = e else { return None };
         let [CallArg::Positional(a)] = args.as_slice() else { return None };
+        // 同じ名前の入れ子の関数（持ち上げた `fn`・2-24）は組み込みではない
+        if self.lifted_call(func).is_some() {
+            return None;
+        }
         [B::Str, B::Format].into_iter().find(|b| self.plain_builtin(func, b.name())).map(|b| (b, a))
     }
 

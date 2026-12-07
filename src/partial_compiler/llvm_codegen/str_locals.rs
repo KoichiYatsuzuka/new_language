@@ -51,6 +51,8 @@ struct SScan {
     /// 置き場からハンドルを作って読む名前（`return s`・文字の見るだけの値で回れない `for .. in s`）。仮引数はハンドルのままなら何も呼ばない
     /// ので外す（3-13 の ⅱ）
     as_value: HashSet<String>,
+    /// 名前から名前への写し `t = s` / `let t = s`（写す先, 写す元, ループの中か）。両方を置き場で持てるなら置き場から置き場へ写す（3-13 の ⅲ）
+    copies: Vec<(String, String, bool)>,
 }
 
 impl GenCtx<'_> {
@@ -63,8 +65,8 @@ impl GenCtx<'_> {
             *s.decls.entry(p.name.clone()).or_default() += 1;
         }
         self.sscan_stmts(body, false, &mut s);
-        let SScan { decls, cands, bad, args, .. } = s;
-        cands
+        let SScan { decls, cands, bad, args, copies, .. } = s;
+        let mut out: HashSet<String> = cands
             .into_iter()
             .filter(|n| {
                 decls.get(n) == Some(&1)
@@ -74,7 +76,26 @@ impl GenCtx<'_> {
                         !decls.contains_key(callee) && self.str_param_at(callee, *i) && self.direct_callee(callee, *k, false)
                     })
             })
-            .collect()
+            .collect();
+        // 名前から名前への写し（3-13 の ⅲ）: 写す先がハンドルなら写す元は値として読まれる（外す）。ループの中で写す元がハンドルなら、写す先へ
+        // 周ごとに写すことになる（外す）。決まるまで繰り返す
+        loop {
+            let mut changed = false;
+            for (dst, src, in_loop) in &copies {
+                let (d, s) = (out.contains(dst), out.contains(src));
+                if !d && s {
+                    out.remove(src);
+                    changed = true;
+                } else if d && !s && *in_loop {
+                    out.remove(dst);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        out
     }
 
     /// 番地で受け取る `str` の仮引数（3-13 の ⅱ）: 注釈が `str` で、`self` でなく、宣言が 1 つだけで、束縛し直さず、本体に現れるのが全部
@@ -95,6 +116,8 @@ impl GenCtx<'_> {
                     && !s.bad.contains(&p.name)
                     && !s.assigned.contains(&p.name)
                     && !s.as_value.contains(&p.name)
+                    // ほかの名前へ写す仮引数は外す（写す先がハンドルのことがある）
+                    && !s.copies.iter().any(|(_, src, _)| *src == p.name)
             })
             .map(|p| p.name.clone())
             .collect()
@@ -167,6 +190,10 @@ impl GenCtx<'_> {
                 if is_str {
                     s.cands.insert(name.clone());
                 }
+                if let Some(src) = ident_name(value).filter(|n| *n != name) {
+                    s.copies.push((name.clone(), src.to_string(), s.loops > 0));
+                    return;
+                }
                 if s.loops > 0 && !self.str_slot_friendly(value) {
                     s.bad.insert(name.clone());
                 }
@@ -175,6 +202,10 @@ impl GenCtx<'_> {
             }
             Stmt::Assign { name, value, .. } if !nested => {
                 s.assigned.insert(name.clone());
+                if let Some(src) = ident_name(value).filter(|n| *n != name) {
+                    s.copies.push((name.clone(), src.to_string(), s.loops > 0));
+                    return;
+                }
                 if s.loops > 0 && !self.str_slot_friendly(value) {
                     s.bad.insert(name.clone());
                 }
@@ -295,9 +326,11 @@ impl GenCtx<'_> {
 
     /// 置き場へ書くのにハンドルを作らない値か: 文字列のリテラル・連結・数の `str(..)` / `format(..)`（ほかの値はハンドルで、置き場へ写すと
     /// 書くたびにコールバックが 1 回増える）。
-    fn str_slot_friendly(&self, e: &Expr) -> bool {
+    pub(super) fn str_slot_friendly(&self, e: &Expr) -> bool {
         match e {
             Expr::Str(_) => true,
+            // `str` を呼ぶ側の置き場へ書く関数の呼び出し（3-13 の ⅲ）
+            e if self.str_ret_call(e).is_some() => true,
             Expr::BinOp { op: BinOp::Add, left, right, .. } => self.is_concat(left, right),
             e => self.text_call_arg(e).is_some_and(|(_, a)| matches!(self.value_ty(a), Some(T::Int | T::Float))),
         }
@@ -364,6 +397,10 @@ impl GenCtx<'_> {
     /// field 149 / 150 が結果を置き場へ書く。部分は左から評価し、置き場の値（`prefix`）はコールバックが最後に読む（ローカルは部分の評価で
     /// 変わらない）。
     pub(super) fn emit_str_into(&mut self, slot: &str, prefix: Option<&str>, e: &Expr) {
+        // `str` を呼ぶ側の置き場へ書く関数の呼び出しなら、置き場を渡して書かせる（3-13 の ⅲ・`str_returns.rs`）
+        if prefix.is_none() && self.emit_str_call_into(slot, e) {
+            return;
+        }
         let mut cp = self.concat_parts_ir_with(e, false);
         if let Some(p) = prefix {
             let (a, isnull) = self.str_slot_addr(p);

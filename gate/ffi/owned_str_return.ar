@@ -1,0 +1,23 @@
+# owned_str_return.ar — `str` を呼ぶ側の置き場へ書く関数（object_memory_plan.md 3-13 の ⅲ）
+# 値を確かめる。置き場の値を手放さないこと・2 回放さないことは scripts/obj_census.ps1 が数で見る。
+import test_modules.owned_str_return_module as m
+from ..lib.check import check_eq
+
+# インタープリターから呼ぶ（一時の置き場へ書かせてからアリーナへ移す包み）
+check_eq([m.word(3), m.tagged(7), m.wrap("é"), m.deleg("x")], ["w3", "w7", "[é]", "[x]"], "called from the interpreter")
+# コンパイル済みの中で、ローカルの置き場へ書かせる
+check_eq([m.last_word(5), m.last_word(0)], ["w4", "none"], "rebinding in a loop")
+check_eq(m.joined(3), "w0.2w1.2w2.2", "bound in a loop body and copied")
+check_eq(m.grow(3), "[[[a]]]", "the slot written is also the argument")
+check_eq([m.even_name(4), m.even_name(5), m.odd_name(2)], ["even", "odd", "odd"], "mutual recursion")
+# 呼ばれた側の誤り: 置き場は前の値のまま
+check_eq([m.keeps_old(2), m.keeps_old(-1)], ["w2", "start|negative: -1"], "an error keeps the old value")
+mut errs: list[str] = []
+try:
+    check_eq(m.tagged(-3), "unreachable", "unreachable")
+except ValueError as x:
+    errs.append(str(x))
+check_eq(errs, ["negative: -3"], "an error through the wrapper")
+# 外す形
+check_eq([m.maybe(True), m.maybe(False)], ["yes", None], "falling off the end returns None")
+check_eq(m.uses_first(["p", "q"]), "p!", "a handle result into a slot local")

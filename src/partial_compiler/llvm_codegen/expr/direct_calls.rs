@@ -178,6 +178,29 @@ impl<'a> GenCtx<'a> {
             }
             None => (format!("@{sym}_impl"), params.to_string()),
         };
+        // 呼ぶ側の置き場へ書かせる呼び出し（3-13 の ⅲ・`str_returns.rs`）: `@{sym}_str` に `_pre` の引数（番地を渡さない呼び出しは空の番地）と
+        // 置き場を渡す。戻り値は書いた印かハンドル（誤り）で、呼ぶ側が見る
+        if self.str_call_slot.as_ref().is_some_and(|(s, _)| s == sym) && ret == Ty::Handle {
+            let (_, slot) = self.str_call_slot.take().expect("checked");
+            let mut ps = params.clone();
+            if callee.ends_with("_impl") {
+                for c in self.addr_params.get(sym).cloned().unwrap_or_default() {
+                    if c.is_some() {
+                        ps.push_str(", ptr null");
+                    }
+                }
+            }
+            if ps.is_empty() {
+                ps = format!("ptr {slot}");
+            } else {
+                ps.push_str(&format!(", ptr {slot}"));
+            }
+            let r = self.fresh_reg();
+            self.ec(&format!("{r} = call i64 @{sym}_str({ps})"));
+            self.rewind_after_call(save, None);
+            self.check_exc_after_call(sym, (&r, Ty::Handle));
+            return (r, Ty::Int);
+        }
         // 印を付けたメソッドの呼び出し（3-10 の ⅻ）: `@{sym}_own` を `_pre` / `_impl` と同じ引数で呼ぶ
         if self.own_call.as_deref() == Some(sym) && !matches!(ret, Ty::Float | Ty::Int) {
             self.own_call = None;

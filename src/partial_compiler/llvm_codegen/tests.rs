@@ -330,7 +330,7 @@ fn rebinds(mut h: H, mut k: H) -> float:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> Vec<String> {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").map(str::to_string).collect()
     };
     // `CB_ATTR_BLOCK` の呼び出しごとに、結果を書いた置き場（`store ptr %r, ptr %_apN`）
@@ -706,7 +706,7 @@ fn keep_slot(let cs: list[C]) -> str:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let field = |n: usize| format!("i32 0, i32 {n}\n");
@@ -821,7 +821,7 @@ fn other(let a: list[int], let b: list[int], let x: Any) -> Any:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let uses = |body: &str, n: usize| {
@@ -829,7 +829,8 @@ fn other(let a: list[int], let b: list[int], let x: Any) -> Any:
     };
     let body = body_of("chain");
     assert_eq!(body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks")).count(), 1, "{body}");
-    assert_eq!(uses(&body, super::CB_STR_CONCAT), 1, "{body}");
+    // `chain` は `-> str` で最後が値の `return` なので、呼ぶ側の置き場 `%_rs` へ書く（3-13 の ⅲ・部分に `a` のハンドルがあるので 150）
+    assert_eq!(uses(&body, super::CB_STR_CONCAT_INTO_H), 1, "{body}");
     assert!(body.contains("alloca [8 x { i64, i64, i64 }]"), "eight parts:\n{body}");
     // `s` は番地で持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）: `s += ..` は置き場へ書く 1 回（部分に `w` のハンドルがあるので 150）
     let body = body_of("loops");
@@ -881,7 +882,7 @@ fn other(let x: Any, let s: str, mut d: dict[str, int]) -> Any:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let uses = |body: &str, n: usize| {
@@ -945,7 +946,7 @@ fn hidden(let K: int) -> int:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let uses = |body: &str, n: usize| {
@@ -1012,7 +1013,7 @@ fn local(let s: Any) -> Any:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let uses = |body: &str, n: usize| {
@@ -1091,7 +1092,7 @@ fn odd(let a: D, let b: D) -> str:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let uses = |body: &str, n: usize| {
@@ -1157,7 +1158,7 @@ fn copied(let n: int, mut b: B) -> int:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let uses = |body: &str, n: usize| {
@@ -1175,8 +1176,9 @@ fn copied(let n: int, mut b: B) -> int:
     assert_eq!(kept(&texts), ["0"], "{texts}");
     let carried = body_of("carried");
     assert_eq!(uses(&carried, super::CB_BIND_VALUE), 0, "{carried}");
-    // `prev = cur` はループの中で連結でない値を束縛するので、`prev` はハンドルのまま（object_memory_plan.md 3-13 の ⅰ）
-    assert_eq!(kept(&carried), ["1"], "only `prev`:\n{carried}");
+    // `prev = cur` は番地で持つ `str` のローカルどうしの写しなので、`prev` も置き場で持つ（object_memory_plan.md 3-13 の ⅲ。ⅰ では
+    // ハンドルのままで 1 つ残していた）。周の終わりに残す値は無い
+    assert_eq!(kept(&carried), [] as [&str; 0], "nothing is kept:\n{carried}");
     // `b.xs` は写す（`let` はフリーズする）。`b.tag` は写さない
     let copied = body_of("copied");
     assert_eq!(uses(&copied, super::CB_BIND_VALUE), 1, "{copied}");
@@ -1232,7 +1234,7 @@ fn unknown(let x: Any, let y: int) -> int:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     // 配列の GEP と取り違えないように、表の GEP の行だけを見る
@@ -1295,7 +1297,7 @@ fn on_element(mut cs: list[C]) -> None:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let field = |n: usize| format!("i32 0, i32 {n}\n");
@@ -1469,7 +1471,7 @@ fn sums(mut h: H) -> None:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let field = |n: usize| format!("i32 0, i32 {n}\n");
@@ -1593,7 +1595,7 @@ fn fail_f(let n: int) -> float:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     // 確かめは誤りの印の番地（`%_pfv`）から読む（object_memory_plan.md 3-1 の ⅱ・以前は `CB_EXC_PENDING` を呼んでいた）
@@ -1655,7 +1657,7 @@ fn in_try(let n: int) -> int:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     // 確かめは誤りの印の番地（`%_pfv`）から読む（object_memory_plan.md 3-1 の ⅱ・以前は `CB_EXC_PENDING` を呼んでいた）
@@ -1748,7 +1750,7 @@ fn local_name(let add: function[let int]->int, let n: int) -> int:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let calls = |body: &str, callee: &str| -> Vec<String> {
@@ -1804,7 +1806,7 @@ fn anything(let f: function[let int]->int, let xs: list[Any]) -> int:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let typed = |body: &str| {
@@ -1863,7 +1865,7 @@ fn name_in(let d: dict[str, int], let k: str) -> int:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let uses = |f: &str| -> Vec<usize> {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..]
             .lines()
             .take_while(|l| *l != "}")
@@ -1874,7 +1876,8 @@ fn name_in(let d: dict[str, int], let k: str) -> int:
             .collect()
     };
     assert_eq!(uses("num_lit"), [super::CB_SUBSCRIPT_LIT_NUM; 2]);
-    assert_eq!(uses("text_lit"), [super::CB_SUBSCRIPT_KEY, super::CB_SUBSCRIPT_KEY, super::CB_STR_CONCAT]);
+    // `-> str` の `return` は呼ぶ側の置き場へ書く（object_memory_plan.md 3-13 の ⅲ・部分にハンドルがあるので 150）
+    assert_eq!(uses("text_lit"), [super::CB_SUBSCRIPT_KEY, super::CB_SUBSCRIPT_KEY, super::CB_STR_CONCAT_INTO_H]);
     assert_eq!(uses("boxed"), [super::CB_SUBSCRIPT]);
     assert_eq!(uses("conds"), [super::CB_CONTAINS_KEY; 2]);
     assert_eq!(uses("name_in"), [super::CB_COND_BINOP]);
@@ -1967,7 +1970,7 @@ fn member() -> Color:
         assert!(errors.is_empty(), "{errors:?}");
         let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
         move |f: &str, callee: &str| -> (Vec<usize>, usize) {
-            let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+            let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
             let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
             let fields = body
                 .iter()
@@ -2066,7 +2069,7 @@ fn others(mut b: B, mut bs: list[B]) -> float:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let count = |f: &str, n: usize| body_of(f).matches(&format!("i32 0, i32 {n}\n")).count();
@@ -2487,7 +2490,7 @@ fn compound(mut xs: list[int]) -> None:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body = |f: &str| -> Vec<&str> {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect()
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
@@ -2540,7 +2543,7 @@ fn sets(let n: int) -> bool:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body = |f: &str| -> Vec<&str> {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect()
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
@@ -2981,7 +2984,7 @@ fn plain(let n: int) -> int:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f} is compiled:\n{ir}"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f} is compiled:\n{ir}"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let calls = |f: &str, n: usize| body_of(f).matches(&format!("i32 0, i32 {n}\n")).count();
@@ -3129,12 +3132,21 @@ fn h(let r: R) -> str:
     assert_eq!(calls(&f, super::CB_GET_ATTR_IC), 3, "{f}");
     // 欄の初期化の印を見てから番地を作る
     assert!(f.contains("phi ptr ["), "{f}");
+    // `g` は呼ぶ側の置き場へ書く（object_memory_plan.md 3-13 の ⅲ）: 欄の番地の部分（4）を置き場へ書く field 149 も読む
     let g = body_of("g");
-    assert_eq!((calls(&g, super::CB_STR_CONCAT_AT), calls(&g, super::CB_STR_CONCAT)), (1, 0), "{g}");
+    assert_eq!(
+        (calls(&g, super::CB_STR_CONCAT_AT), calls(&g, super::CB_STR_CONCAT), calls(&g, super::CB_STR_CONCAT_INTO)),
+        (0, 0, 1),
+        "{g}"
+    );
     assert!(g.contains("select i1 ") && g.contains(", i64 0, i64 4"), "{g}");
     // 後ろにメソッドの呼び出しがある連結は、今までどおり先に読む
     let h = body_of("h");
-    assert_eq!((calls(&h, super::CB_STR_CONCAT_AT), calls(&h, super::CB_STR_CONCAT)), (0, 1), "{h}");
+    assert_eq!(
+        (calls(&h, super::CB_STR_CONCAT_AT), calls(&h, super::CB_STR_CONCAT), calls(&h, super::CB_STR_CONCAT_INTO_H)),
+        (0, 0, 1),
+        "{h}"
+    );
 }
 
 /// 欄を持つクラスの `list` の欄を反復する `for` は欄の番地で入る（object_memory_plan.md 3-1 の ⅴ の ②）: `list[クラス]` でループ変数を
@@ -3568,7 +3580,8 @@ fn outside(let n: int) -> list[H]:
     }
 }
 
-/// 関数 `f` の本体の定義の位置: `_pre` の変種（番地で受け取る仮引数を持つ関数は本体が `_pre`・object_memory_plan.md 3-10 / 3-11）があれば
+/// 関数 `f` の本体の定義の位置: `_str` の変種（`str` を呼ぶ側の置き場へ書く関数・3-13 の ⅲ）、`_pre` の変種（番地で受け取る仮引数を持つ関数は
+/// 本体が `_pre`・object_memory_plan.md 3-10 / 3-11）があれば
 /// その定義、なければ `_impl` の定義（無ければ最初に現れる `@{f}_impl(`）。
 fn body_start(ir: &str, f: &str) -> Option<usize> {
     let def = |v: &str| {
@@ -3581,5 +3594,5 @@ fn body_start(ir: &str, f: &str) -> Option<usize> {
         }
         None
     };
-    def("pre").or_else(|| def("impl")).or_else(|| ir.find(&format!("@{f}_impl(")))
+    def("str").or_else(|| def("pre")).or_else(|| def("impl")).or_else(|| ir.find(&format!("@{f}_impl(")))
 }

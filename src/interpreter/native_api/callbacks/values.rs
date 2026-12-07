@@ -754,6 +754,18 @@ pub(super) extern "C" fn ar_str_borrow(slot: *mut u8, h: i64) {
     }
 }
 
+/// field 154（object_memory_plan.md 3-13 の ⅲ）: 生成コードの `str` の置き場 `slot` の値をアリーナへ移したハンドル（参照は移す・置き場は空にする）。
+/// `str` を呼ぶ側の置き場へ書く本体（`@f_str`）を、インタープリター・印の無い呼び出しから呼ぶ包みが使う。置き場が空（誤りが積まれていた）
+/// なら `None` のハンドル。
+pub(super) extern "C" fn ar_str_slot_give(slot: *mut u8) -> i64 {
+    // SAFETY: 生成コードの `str` の置き場。値を取り出して置き場を空にする（以後は誰も手放さない）
+    let v = unsafe { std::ptr::replace(slot.cast::<StrSlot>(), None) };
+    match v {
+        Some(t) => with_state(|s| s.borrow_mut().push_value(Value::Str(t))),
+        None => TL_NONE,
+    }
+}
+
 /// [`ar_str_concat`] の本体: `first`（負なら無し）と `parts` をつないだ文字列。文字列でない値があれば `None`。
 /// `numbers` は数の文字列の置き場（中身は呼ぶたびに捨てる）。
 #[inline(always)]

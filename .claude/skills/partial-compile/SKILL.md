@@ -1038,6 +1038,17 @@ scanning with comparisons + `int(c)` 49.7 → 3.1 ns per character.
 gets a 16-byte slot at entry filled by field 153 `str_borrow` (bitwise borrow, never released; `bind_str_params`). Free functions list it
 in `addr_params` as `"str"`, so `_pre` also takes `ptr %_bpa{i}`; `gen_addr_call_args` passes a caller's `str` slot (handle 0) and the
 callee copies the 16 bytes instead of calling. Measured: a `len`/compare helper called with a slot local 26.6 → 2.5 ns per call.
+`str` results into the caller's slot (3-13 ⅲ, `str_returns.rs`): a free `-> str` function whose last statement is a valued `return` or a
+`raise`, with no bare `return` and no `try`, and whose every returned value is slot-friendly (literal / concatenation / numeric `str(..)` /
+a `str` slot local / a call to another such function) has its body emitted as `@f_str(.., ptr %_rs)`: `return e` writes `e` into `%_rs`
+with `emit_str_into` and returns `STR_WRITTEN` (-7); error exits return the handle as before and leave the slot alone. `@f_impl` / `@f_pre`
+are wrappers (`str_settle_wrapper`) that let it write a temp slot and move the value to the arena with field 154 `str_slot_give`. Callers:
+when a `str` slot local's binding / rebinding value is exactly such a call, or in `return g(..)` inside another `_str` body,
+`emit_str_call_into` passes the slot address (`str_call_slot` → `call_impl` emits `@g_str`; `_impl` callers pad `addr_params` with
+`ptr null`), and on a non-`-7` result writes the returned handle through field 150. The set is a greatest fixpoint started from every
+`-> str` function (slot-local candidacy depends on it: `k = word(i)` in a loop). `str_local_candidates` also follows name-to-name copies
+(`keep = w`): both stay slots unless the destination is a handle or a loop would copy a handle in. Measured: `let w = word(i)` in a
+compiled loop 42.4 → 34.3 ns, `k = word(i)` 51.3 → 31.7 ns; a call from the VM ~2% slower (the extra callback).
 
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
