@@ -203,3 +203,19 @@ fn local_fail(let n: int) -> int:
     except ValueError as e:
         return len(xs) * 10 + xs[2].n
     return -1
+
+# 型の付かない空の `[]` を型の付いた欄へ入れると、宣言の要素の型の並びに詰める（3-11 の ⅷ）。enum の値はインスタンスでないので、
+# 番地の並びに詰めた後で足すと `Value` の並びに広がる
+enum Color:
+    RED
+    GREEN
+
+class Palette:
+    mut cs: list[Color]
+    mut ws: list[float]
+
+    fn add(mut self) -> int:
+        self.cs.append(Color.RED)
+        self.cs.append(Color.GREEN)
+        self.ws.append(0.5)
+        return len(self.cs) * 10 + len(self.ws)

@@ -1001,7 +1001,8 @@ reads `x.f[i]` with `CB_SUBSCRIPT_KEY` and `CB_INST_BLOCK` (fills the cell) afte
 Owned appends into a `list[C]` field (3-11 ⅵ): when `C` is in `fresh_unshared_classes` (no bases, field defaults only literals — the
 static copy of `AutoInitPlan::fresh_unshared`), `emit_list_push_owned` first tries `@_ar_list_push_obj` (list not busy, Obj tag, no pending
 error, run not shared with a `for` entry, len < cap) and calls field 146 only when it fails. Not counted by `copy_stats`. Locals (no slot)
-still use field 146, and an untyped `[]` passed into a typed field stays a `Value` store (no fast path).
+still use field 146. An untyped empty `[]` stored into a typed `list` field is packed to the declared kind at the store
+(`write_slot` → `pack_empty_list`, `SlotDesc::elem`; 3-11 ⅷ), so it takes these paths too.
 Instance-list locals (3-11 ⅶ): `mut xs: list[C] = []` (empty literal, `Obj` kind, `C` with a direct table) used only in ⅰ's forms is an
 `AddrList` with `obj: Some(C)` — allocated by field 148, held in a named owned slot; `len` / `xs[i].a` / `for` (field 138) use the slot as a
 field address, `append(C(..))` moves the owned value (`owned_append_key`, inline push), other values go through field 135. Bare `xs[i]`

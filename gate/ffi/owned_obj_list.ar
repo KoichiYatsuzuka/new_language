@@ -67,3 +67,8 @@ except IndexError as x:
     errs.append(str(x))
 check_eq(len(errs), 4, "an out-of-range local read")
 check_eq(m.local_fail(5), 32, "appends before an error stay")
+
+# 型の付かない空の `[]` を型の付いた欄へ（3-11 の ⅷ）
+mut pal = m.Palette([], [])
+check_eq(pal.add(), 21, "an enum list and a float list built from untyped empty lists")
+check_eq([pal.cs[1] == m.Color.GREEN, pal.ws[0]], [True, 0.5], "the elements")

@@ -93,3 +93,17 @@ fn local_out(i: int) -> float:
 
 fn local_fail(n: int) -> int:
     ...
+
+enum Color:
+    RED
+    GREEN
+
+
+class Palette:
+    mut cs: list[Color]
+    mut ws: list[float]
+    fn add(mut self) -> int:
+        ...
+    fn __init__(mut self, cs: list[Color], ws: list[float]) -> None:
+        ...
+

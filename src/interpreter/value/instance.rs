@@ -293,17 +293,21 @@ const _: () = assert!(std::mem::size_of::<Value>() == 32 && std::mem::size_of::<
 const _: () = assert!(std::mem::size_of::<InstRef>() == 8 && std::mem::size_of::<ListRef>() == 8 && std::mem::size_of::<DictRef>() == 8);
 
 /// フィールド 1 つの欄（種類と、欄の並びの先頭からの語の位置）。
+///
+/// - `elem`: `list` の欄の、宣言の要素の型の並びの種類（`list[float]` → `F64`・`list[C]` → `Obj`・ほかの欄は `Val`）。空の `Value` の並びを
+///   欄へ書くときにこの種類へ詰める（[`write_slot`]・object_memory_plan.md 3-11 の ⅷ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SlotDesc {
     pub kind: SlotKind,
     pub word: u32,
+    pub elem: crate::ast::ListElemKind,
 }
 
 impl SlotDesc {
     /// 欄の並びを持たないクラス（全部が `Value` の欄）のフィールド `idx` の欄。
     #[inline(always)]
     pub const fn value_at(idx: usize) -> SlotDesc {
-        SlotDesc { kind: SlotKind::Val, word: (idx * 4) as u32 }
+        SlotDesc { kind: SlotKind::Val, word: (idx * 4) as u32, elem: crate::ast::ListElemKind::Val }
     }
 
     /// クラスのフィールドの型の印（`field_tags` / `field_checks`）から欄の並びを決める。全部が `Value` の欄なら空（[`Self::value_at`]）。
@@ -332,7 +336,11 @@ impl SlotDesc {
                     (TypeTag::Other, FieldCheck::Class(n)) if is_arrow_class(n) => SlotKind::Inst,
                     _ => SlotKind::Val,
                 };
-                let d = SlotDesc { kind, word: word as u32 };
+                let elem = match check {
+                    FieldCheck::Typed(t) if kind == SlotKind::List => crate::type_check::list_elem_kind(t),
+                    _ => crate::ast::ListElemKind::Val,
+                };
+                let d = SlotDesc { kind, word: word as u32, elem };
                 word += kind.words();
                 d
             })
@@ -371,12 +379,24 @@ unsafe fn drop_slot(p: *mut u64, kind: SlotKind) {
     }
 }
 
+/// 空の `Value` の並び `l` を種類 `elem` の並びに詰める（[`write_slot`] の `list` の欄・3-11 の ⅷ）。借りている者がいれば詰めない。
+/// ⚠ 呼び出しの外に出す（`write_slot` はインラインで、多くの格納の道に展開される）。
+#[inline(never)]
+fn pack_empty_list(l: &ListRef, elem: crate::ast::ListElemKind) {
+    if let Ok(mut d) = l.try_borrow_mut() {
+        if d.is_empty() && d.kind() == crate::ast::ListElemKind::Val {
+            d.pack(elem);
+        }
+    }
+}
+
 /// 空の欄 `p`（種類 `kind`）に `v` を置く。欄に入らない種類の値なら置かずに `v` を返す（`int` は `float` の欄に昇格して入る）。
 ///
 /// # Safety
 /// `p` は空の欄（未初期化か、中身を捨てた）であること。
 #[inline]
-unsafe fn write_slot(p: *mut u64, kind: SlotKind, v: Value) -> Result<(), Value> {
+unsafe fn write_slot(p: *mut u64, desc: SlotDesc, v: Value) -> Result<(), Value> {
+    let kind = desc.kind;
     // SAFETY: 呼ぶ側の約束（欄は `kind` の大きさで、8 バイト境界）
     unsafe {
         match (kind, v) {
@@ -386,7 +406,14 @@ unsafe fn write_slot(p: *mut u64, kind: SlotKind, v: Value) -> Result<(), Value>
             (SlotKind::I64, Value::Int(n)) => *(p as *mut i64) = n,
             (SlotKind::Bool, Value::Bool(b)) => *p = b as u64,
             (SlotKind::Str, Value::Str(s)) => std::ptr::write(p as *mut crate::shared_text::SharedText, s),
-            (SlotKind::List, Value::List(l)) => std::ptr::write(p as *mut ListRef, l),
+            (SlotKind::List, Value::List(l)) => {
+                // 空の `Value` の並び（型の付かない `[]`）は宣言の要素の型の並びに詰める（生成コードが番地で読み書きできる並びにする・
+                // 3-11 の ⅷ）。並びの種類は値の意味を変えない。空のときだけ詰める（中を見ない）。借りている者がいれば詰めない
+                if desc.elem != crate::ast::ListElemKind::Val {
+                    pack_empty_list(&l, desc.elem);
+                }
+                std::ptr::write(p as *mut ListRef, l)
+            }
             (SlotKind::Dict, Value::Dict(d)) => std::ptr::write(p as *mut DictRef, d),
             (SlotKind::Inst, Value::Instance(r)) => std::ptr::write(p as *mut InstRef, r),
             (_, v) => return Err(v),
@@ -580,7 +607,7 @@ impl InstanceData {
             unsafe { drop_slot(p, d.kind) };
         }
         // SAFETY: 空の欄（未初期化か、捨てた）
-        if let Err(v) = unsafe { write_slot(p, d.kind, val) } {
+        if let Err(v) = unsafe { write_slot(p, d, val) } {
             return Err(v);
         }
         self.mark_initialized(idx);
@@ -702,7 +729,7 @@ impl InstanceData {
                     if src.slot_initialized(i) {
                         let d = src.slot_desc(i);
                         let v = map(&view_slot(src.slot_ptr(d), d.kind));
-                        if write_slot(b.add(block::HEAD_WORDS + d.word as usize), d.kind, v).is_err() {
+                        if write_slot(b.add(block::HEAD_WORDS + d.word as usize), d, v).is_err() {
                             panic!("copy_of: the copied value of field {i} does not fit its slot");
                         }
                     }
@@ -1396,6 +1423,7 @@ pub fn static_slot_layout(
     }
     let mut fields: Vec<(String, bool)> = Vec::new();
     let mut kinds: Vec<SlotKind> = Vec::new();
+    let mut elems: Vec<crate::ast::ListElemKind> = Vec::new();
     let mut inst_types: Vec<Option<String>> = Vec::new();
     let mut all_public = true;
     for st in body {
@@ -1423,6 +1451,10 @@ pub fn static_slot_layout(
             },
         });
         inst_types.push((kinds.last() == Some(&SlotKind::Inst)).then(|| type_ann.clone()));
+        elems.push(match (kinds.last(), InferredType::from_ann(type_ann)) {
+            (Some(SlotKind::List), Some(t)) => crate::type_check::list_elem_kind(&t),
+            _ => crate::ast::ListElemKind::Val,
+        });
     }
     if fields.is_empty() || fields.len() >= DIRECT_SLOT_FIELDS_MAX {
         return None;
@@ -1431,8 +1463,9 @@ pub fn static_slot_layout(
     let mut word = 0u32;
     let slots = kinds
         .into_iter()
-        .map(|kind| {
-            let d = SlotDesc { kind, word };
+        .zip(elems)
+        .map(|(kind, elem)| {
+            let d = SlotDesc { kind, word, elem };
             word += kind.words() as u32;
             d
         })
