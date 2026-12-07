@@ -22,7 +22,7 @@ pub use crate::ast::ListElemKind;
 mod obj_run;
 use obj_run::ObjRun;
 pub use obj_run::ObjShare;
-pub(crate) use obj_run::{OBJ_BUF_LEN_OFFSET, OBJ_BUF_PTR_OFFSET};
+pub(crate) use obj_run::{OBJ_BUF_CAP_OFFSET, OBJ_BUF_LEN_OFFSET, OBJ_BUF_PTR_OFFSET, OBJ_BUF_SHARES_OFFSET};
 
 #[path = "list_data/num_vec.rs"]
 mod num_vec;

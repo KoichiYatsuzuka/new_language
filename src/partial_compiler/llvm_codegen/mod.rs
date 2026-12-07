@@ -1258,6 +1258,10 @@ struct GenCtx<'a> {
     method_arg_blocks: Option<Vec<Option<String>>>,
     /// `__copy__` を持つこのモジュールのクラス（3-1 の ⅳ の ②: その値は束縛で `__copy__` を呼びうるので、番地の欄へ移さない）。
     copy_hook_classes: HashSet<String>,
+    /// 作りたてのインスタンスが誰とも何も共有していないと言えるこのモジュールのクラス（3-11 の ⅵ）: 継承が無く、フィールドの既定値が
+    /// どれも数・文字列などのリテラル（実行時の `AutoInitPlan::fresh_unshared` と同じ答え・番地で作る生成は合成した `__init__` の直接格納の
+    /// クラスだけ）。その作りたての値は写さずに `list[C]` の並びへ書いてよい（`@_ar_list_push_obj`）。
+    fresh_unshared_classes: HashSet<String>,
     /// 数と言える出どころのハンドルのレジスタ → 型区分（speed_plan.md 2-10・`num.rs`）。
     known_num: HashMap<String, Ty>,
     /// 必ず数を持つハンドルのローカル変数（`for` の変数など）→ 型区分（同上）。
@@ -2273,6 +2277,24 @@ fn generate_llvm_module_with(
         })
         .collect();
 
+    // 作りたての値が何も共有しないクラス（3-11 の ⅵ・`GenCtx::fresh_unshared_classes`）
+    let fresh_unshared_classes: HashSet<String> = stmts
+        .iter()
+        .filter_map(|s| match s {
+            Stmt::ClassDef { name, bases, body, template_params, .. }
+                if bases.is_empty()
+                    && template_params.is_empty()
+                    && body.iter().all(|m| match m {
+                        Stmt::Field { default: Some(d), .. } => plain_literal(d),
+                        _ => true,
+                    }) =>
+            {
+                Some(name.clone())
+            }
+            _ => None,
+        })
+        .collect();
+
     // `__freeze__` を持ちうるクラス（3-10 の ⅱ・`GenCtx::freeze_hook_classes`）
     let freeze_hook_classes = freeze_hook_classes(stmts);
 
@@ -2344,6 +2366,7 @@ fn generate_llvm_module_with(
         ctx.raw_classes = raw_classes.clone();
         ctx.slot_classes = slot_classes.clone();
         ctx.copy_hook_classes = copy_hook_classes.clone();
+        ctx.fresh_unshared_classes = fresh_unshared_classes.clone();
         ctx.freeze_hook_classes = freeze_hook_classes.clone();
         ctx.slot_fields = slot_fields.clone();
         ctx.plain_fns = plain_fns.clone();
@@ -2599,3 +2622,12 @@ mod tests;
 // 持っている番地の後始末の道（object_memory_plan.md 3-9・`owned.rs`）
 #[cfg(test)]
 mod owned_tests;
+
+/// 写さない値のリテラル（数・文字列・真偽・`None`・数の符号反転）か（実行時の `Interpreter::is_plain_scalar` の静的な写し・3-11 の ⅵ）。
+fn plain_literal(e: &Expr) -> bool {
+    match e {
+        Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::None => true,
+        Expr::UnaryOp { op: crate::ast::UnaryOp::Neg, operand, .. } => matches!(**operand, Expr::Int(_) | Expr::Float(_)),
+        _ => false,
+    }
+}

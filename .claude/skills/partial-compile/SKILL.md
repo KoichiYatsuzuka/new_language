@@ -998,6 +998,10 @@ it, and the `for` entry shares it as `ObjShare`. On a `list[C]` slot field (`slo
 pending error, in range, element class word = the site's cell, element not write-borrowed) and read/write it as `BlockSrc::Owned`. A miss
 reads `x.f[i]` with `CB_SUBSCRIPT_KEY` and `CB_INST_BLOCK` (fills the cell) after an `ARENA_SAVE`, rewound once the field is used
 (`end_slot_elem`). Measured (7730U): `len` 37.3 → 5.0 ns per call; element reads 84.4 → 2.6 ns, writes 138.4 → 4.7 ns per element.
+Owned appends into a `list[C]` field (3-11 ⅵ): when `C` is in `fresh_unshared_classes` (no bases, field defaults only literals — the
+static copy of `AutoInitPlan::fresh_unshared`), `emit_list_push_owned` first tries `@_ar_list_push_obj` (list not busy, Obj tag, no pending
+error, run not shared with a `for` entry, len < cap) and calls field 146 only when it fails. Not counted by `copy_stats`. Locals (no slot)
+still use field 146, and an untyped `[]` passed into a typed field stays a `Value` store (no fast path).
 
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:

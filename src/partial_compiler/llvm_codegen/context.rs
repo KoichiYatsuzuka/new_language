@@ -98,6 +98,7 @@ impl<'a> GenCtx<'a> {
             own_call:              None,
             method_arg_blocks:     None,
             copy_hook_classes:     HashSet::new(),
+            fresh_unshared_classes: HashSet::new(),
             known_num:             HashMap::new(),
             declared_log:          Vec::new(),
             sound_locals:          HashMap::new(),

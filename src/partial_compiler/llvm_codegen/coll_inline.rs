@@ -176,8 +176,10 @@ no:
     }
     // インスタンスの番地の並び（`list[クラス]`・object_memory_plan.md 3-11 の ⅴ・`obj_lists.rs`）の長さと要素の塊。札の次の語が並びの頭
     // （`ObjBuf`）の番地で、頭の決まった位置に領域の番地と長さがある
-    if fn_defs.contains("@_ar_list_len_obj(") || fn_defs.contains("@_ar_list_get_obj(") {
-        use crate::interpreter::value::{list_block::OBJ_BUF, LIST_TAG_OBJ, OBJ_BUF_LEN_OFFSET, OBJ_BUF_PTR_OFFSET};
+    if fn_defs.contains("@_ar_list_len_obj(") || fn_defs.contains("@_ar_list_get_obj(") || fn_defs.contains("@_ar_list_push_obj(") {
+        use crate::interpreter::value::{
+            list_block::OBJ_BUF, LIST_TAG_OBJ, OBJ_BUF_CAP_OFFSET, OBJ_BUF_LEN_OFFSET, OBJ_BUF_PTR_OFFSET, OBJ_BUF_SHARES_OFFSET,
+        };
         use crate::interpreter::value::block::CLASS_OFFSET;
         if fn_defs.contains("@_ar_list_len_obj(") {
             out.push_str(&format!(
@@ -200,6 +202,56 @@ len:
   ret i64 %n
 no:
   ret i64 -1
+}}
+"
+            ));
+        }
+        // 作りたてのインスタンスの持っている番地 `e` を末尾に書く（3-11 の ⅵ）: `list` が書ける状態（借用・共有中の印が無い）で、札が番地の
+        // 並びで、誤りが積まれておらず、並びを `for` の入口と共有しておらず（共有の数が 1・`ObjRun::unique` と同じ読み）、容量の内なら、
+        // 書いて長さを 1 つ足して真（参照は並びへ移る）。ほかは何もせず偽（呼ぶ側が field 146 で入れる）
+        if fn_defs.contains("@_ar_list_push_obj(") {
+            out.push_str(&format!(
+                "
+define internal i1 @_ar_list_push_obj(ptr %slot, ptr %e, ptr %pf) alwaysinline {{
+entry:
+  %nul = icmp eq ptr %slot, null
+  br i1 %nul, label %no, label %blk
+blk:
+  %b = load ptr, ptr %slot, align 8
+  %wp = getelementptr inbounds i8, ptr %b, i64 {WORD}
+  %w = load i64, ptr %wp, align 8
+  %busy = icmp uge i64 %w, {BUSY_MIN}
+  %tp = getelementptr inbounds i8, ptr %b, i64 {TAG}
+  %t = load i64, ptr %tp, align 8
+  %other = icmp ne i64 %t, {LIST_TAG_OBJ}
+  %pv = load atomic i32, ptr %pf monotonic, align 4
+  %pend = icmp ne i32 %pv, 0
+  %bad0 = or i1 %busy, %other
+  %bad = or i1 %bad0, %pend
+  br i1 %bad, label %no, label %run
+run:
+  %bfp = getelementptr inbounds i8, ptr %b, i64 {OBJ_BUF}
+  %buf = load ptr, ptr %bfp, align 8
+  %sp = getelementptr inbounds i8, ptr %buf, i64 {OBJ_BUF_SHARES_OFFSET}
+  %sh = load atomic i64, ptr %sp acquire, align 8
+  %shared = icmp ne i64 %sh, 1
+  %lp = getelementptr inbounds i8, ptr %buf, i64 {OBJ_BUF_LEN_OFFSET}
+  %len = load i64, ptr %lp, align 8
+  %cp = getelementptr inbounds i8, ptr %buf, i64 {OBJ_BUF_CAP_OFFSET}
+  %cap = load i64, ptr %cp, align 8
+  %full = icmp uge i64 %len, %cap
+  %stop = or i1 %shared, %full
+  br i1 %stop, label %no, label %put
+put:
+  %dp = getelementptr inbounds i8, ptr %buf, i64 {OBJ_BUF_PTR_OFFSET}
+  %data = load ptr, ptr %dp, align 8
+  %ep = getelementptr inbounds ptr, ptr %data, i64 %len
+  store ptr %e, ptr %ep, align 8
+  %len1 = add i64 %len, 1
+  store i64 %len1, ptr %lp, align 8
+  ret i1 true
+no:
+  ret i1 false
 }}
 "
             ));

@@ -359,7 +359,12 @@ impl<'a> GenCtx<'a> {
                 self.emit_inline_list_push_num(&a, &lh, &bits, true);
             }
             // アリーナに積まずに作ったインスタンスは番地のまま移す（object_memory_plan.md 3-10 の ⅴ）
-            Ty::Handle if self.owned_built.contains_key(v) => self.emit_list_push_owned(Some(&a), &lh, v),
+            Ty::Handle if self.owned_built.contains_key(v) => {
+                // 作りたての値が何も共有しないクラスなら、容量の内で並びへ直接書く（3-11 の ⅵ）
+                let inline = matches!(self.value_ty(object), Some(crate::type_check::InferredType::ListOf(e))
+                    if matches!(&*e, crate::type_check::InferredType::NamedInstance(c) if self.fresh_unshared_classes.contains(c)));
+                self.emit_list_push_owned(Some(&a), &lh, v, inline)
+            }
             Ty::Bool | Ty::Handle => {
                 let h = self.to_handle(v, *vt);
                 // `emit_fast_method` と同じ印（2 = 生成の結果・1 = 作りたての値）
@@ -416,7 +421,9 @@ impl<'a> GenCtx<'a> {
     /// アリーナに積まずに作った生成の結果 `v`（`owned_built`）を、リストの末尾へ番地のまま移す（`CB_LIST_PUSH_OWNED`・3-10 の ⅴ）。
     /// `slot` は欄の番地（`x.f.append`・空なら `lh` のリスト）。今までの道で作った（番地が null）ならそのハンドルを生成の結果（2）として
     /// `CB_LIST_PUSH_AT` / `CB_LIST_PUSH` で入れる。どちらの道でも、呼ぶ前に一時の置き場を空にする（コールバックが参照を受け取る）。
-    fn emit_list_push_owned(&mut self, slot: Option<&str>, lh: &str, v: &str) {
+    /// `inline`（欄の番地があり、作りたての値が何も共有しないクラス・3-11 の ⅵ）なら、まず `@_ar_list_push_obj` で容量の内に直接書き、
+    /// 書けなかったときだけ field 146（コールバックと同じく写さずに入れる）。
+    fn emit_list_push_owned(&mut self, slot: Option<&str>, lh: &str, v: &str, inline: bool) {
         let (blk, tmp) = self.owned_built.remove(v).expect("an owned construction");
         self.forget_owned_slot(&tmp);
         if self.terminated {
@@ -429,6 +436,14 @@ impl<'a> GenCtx<'a> {
         self.start_block(&b_own);
         self.ec(&format!("store ptr null, ptr {tmp}"));
         let sp = slot.map_or("null".to_string(), str::to_string);
+        if inline && slot.is_some() {
+            let pf = self.pending_flag_ptr();
+            let ok = self.fresh_reg();
+            self.ec(&format!("{ok} = call i1 @_ar_list_push_obj(ptr {sp}, ptr {blk}, ptr {pf})"));
+            let b_cb = self.fresh_blk();
+            self.br_cond(&ok, &b_join, &b_cb);
+            self.start_block(&b_cb);
+        }
         self.call_cb(CB_LIST_PUSH_OWNED, &[format!("ptr {sp}"), format!("i64 {lh}"), format!("ptr {blk}")]);
         self.br(&b_join);
         self.start_block(&b_old);
@@ -465,7 +480,7 @@ impl<'a> GenCtx<'a> {
                     self.call_cb(CB_LIST_PUSH_NUM, &[format!("i64 {oh}"), format!("i64 {bits}"), "i32 1".to_string()]);
                 }
                 // アリーナに積まずに作ったインスタンスは番地のまま移す（object_memory_plan.md 3-10 の ⅴ）
-                Ty::Handle if self.owned_built.contains_key(v) => self.emit_list_push_owned(None, oh, v),
+                Ty::Handle if self.owned_built.contains_key(v) => self.emit_list_push_owned(None, oh, v, false),
                 Ty::Bool | Ty::Handle => {
                     let h = self.to_handle(v, *vt);
                     // 2 = 生成の結果（3-1 の ⅳ の ①・入れ子の値まで共有していなければ格納の走査を省く）・1 = 作りたての値

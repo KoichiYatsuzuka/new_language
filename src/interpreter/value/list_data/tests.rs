@@ -213,7 +213,6 @@ fn num_vec_round_trips_through_vec() {
 fn obj_store_layout_matches_the_generated_code_offsets() {
     use crate::interpreter::value::{list_block, ClassPtr, ClassValue, InstanceData, ListRef};
     use crate::interpreter::InstRef;
-    use obj_run::{OBJ_BUF_CAP_OFFSET, OBJ_BUF_SHARES_OFFSET};
     let cls = std::rc::Rc::new(ClassValue::synthetic("Item", ClassPtr::new_user("Item")));
     let a = InstRef::new(InstanceData::new_empty(cls.clone(), 0));
     let b = InstRef::new(InstanceData::new_empty(cls, 0));

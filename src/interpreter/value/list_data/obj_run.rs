@@ -31,15 +31,13 @@ pub(crate) struct ObjBuf {
     cap: usize,
 }
 
-/// [`ObjBuf`] の中の、共有の数の位置（バイト・単体テストが並びを確かめる）。
-#[cfg(test)]
+/// [`ObjBuf`] の中の、共有の数の位置（バイト）。
 pub(crate) const OBJ_BUF_SHARES_OFFSET: usize = std::mem::offset_of!(ObjBuf, shares);
 /// [`ObjBuf`] の中の、領域の先頭の番地の位置（バイト）。
 pub(crate) const OBJ_BUF_PTR_OFFSET: usize = std::mem::offset_of!(ObjBuf, ptr);
 /// [`ObjBuf`] の中の、要素の数の位置（バイト）。
 pub(crate) const OBJ_BUF_LEN_OFFSET: usize = std::mem::offset_of!(ObjBuf, len);
-/// [`ObjBuf`] の中の、容量の位置（バイト・単体テストが並びを確かめる）。
-#[cfg(test)]
+/// [`ObjBuf`] の中の、容量の位置（バイト）。
 pub(crate) const OBJ_BUF_CAP_OFFSET: usize = std::mem::offset_of!(ObjBuf, cap);
 
 impl ObjBuf {

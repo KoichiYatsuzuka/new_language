@@ -34,3 +34,21 @@ try:
 except IndexError as x:
     errs.append(str(x))
 check_eq(len(errs), 2, "out-of-range indexes raise IndexError")
+
+# 作りたてのインスタンスを欄の並びへ足す（3-11 の ⅵ）
+# 型の付いた空の `list` は番地の並びで始まる（素の `[]` を渡すと `Value` の並びで、今までのコールバックの道）
+mut qs0: list[m.Q] = []
+mut sqs0: list[m.Sq] = []
+mut pile = m.Pile(qs0, sqs0)
+mut plain = m.Pile([], [])
+check_eq([plain.fill(10), plain.sum_v()], [10, 45], "appends into an untyped empty list")
+check_eq(pile.fill(10), 10, "appends past the capacity")
+check_eq(pile.sum_v(), 45, "the appended elements")
+check_eq(pile.echo(), 10, "the loop visits the elements present when it started")
+check_eq([len(pile.qs), pile.sum_v(), pile.qs[19].v], [20, 45 + 1045, 109], "elements appended while iterating")
+check_eq(pile.add_sq(3), 0.0 + 1.0 + 4.0, "a class with a trait (the callback path)")
+try:
+    check_eq(pile.fill_fail(5), -1, "unreachable")
+except ValueError as x:
+    errs.append(str(x))
+check_eq([errs[2], len(pile.qs), pile.qs[22].v], ["stop", 23, -1], "appends before an error stay")

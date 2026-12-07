@@ -92,3 +92,63 @@ fn count(let b: Bag, let n: int) -> float:
         acc += float(len(b.ps)) + b.ps[0].x
         i += 1
     return acc
+
+# 作りたてのインスタンスを欄の並びへ足す（3-11 の ⅵ・容量の内なら並びへ直接書く）
+class Q:
+    mut v: int
+
+trait Shape:
+    mut s: float
+
+class Sq(Shape):
+    mut k: int
+
+    fn area(let self) -> float:
+        return self.s * self.s
+
+class Pile:
+    mut qs: list[Q]
+    mut sqs: list[Sq]
+
+    # 容量を超えて足す（伸ばすのはコールバック・容量の内は直接）
+    fn fill(mut self, let n: int) -> int:
+        mut i = 0
+        while i < n:
+            self.qs.append(Q(i))
+            i += 1
+        return len(self.qs)
+
+    # 回りながら足す（`for` の入口が並びを共有している間は、写してから足す・回るのは入ったときの要素）
+    fn echo(mut self) -> int:
+        mut c = 0
+        for q in self.qs:
+            self.qs.append(Q(q.v + 100))
+            c += 1
+        return c
+
+    fn sum_v(let self) -> int:
+        mut s = 0
+        for q in self.qs:
+            s += q.v
+        return s
+
+    # trait を持つクラス（今までのコールバックの道）
+    fn add_sq(mut self, let n: int) -> float:
+        mut i = 0
+        while i < n:
+            self.sqs.append(Sq(float(i), i))
+            i += 1
+        mut a = 0.0
+        for q in self.sqs:
+            a += q.area()
+        return a
+
+    # 足した後で例外（足したものは残る）
+    fn fill_fail(mut self, let n: int) -> int:
+        mut i = 0
+        while i < n:
+            self.qs.append(Q(-1))
+            if i == 2:
+                raise ValueError("stop")
+            i += 1
+        return len(self.qs)

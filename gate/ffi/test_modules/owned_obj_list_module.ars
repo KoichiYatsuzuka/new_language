@@ -43,3 +43,38 @@ fn out_write(mut b: Bag, i: int) -> int:
 
 fn count(b: Bag, n: int) -> float:
     ...
+
+class Q:
+    mut v: int
+    fn __init__(mut self, v: int) -> None:
+        ...
+
+
+trait Shape:
+    mut s: float
+
+
+class Sq(Shape):
+    mut k: int
+    fn area(self) -> float:
+        ...
+    fn __init__(mut self, s: float, k: int) -> None:
+        ...
+
+
+class Pile:
+    mut qs: list[Q]
+    mut sqs: list[Sq]
+    fn fill(mut self, n: int) -> int:
+        ...
+    fn echo(mut self) -> int:
+        ...
+    fn sum_v(self) -> int:
+        ...
+    fn add_sq(mut self, n: int) -> float:
+        ...
+    fn fill_fail(mut self, n: int) -> int:
+        ...
+    fn __init__(mut self, qs: list[Q], sqs: list[Sq]) -> None:
+        ...
+

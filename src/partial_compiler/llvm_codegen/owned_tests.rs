@@ -1266,3 +1266,38 @@ class B:
     assert_eq!(count(&body("B__put_pre"), "@_ar_list_get_obj("), 1);
     assert_eq!(count(&body("B__by_call_pre"), "@_ar_list_get_obj("), 0, "an index that may run code keeps the old path");
 }
+
+/// 作りたてのインスタンスを `list[C]` の欄へ足す（object_memory_plan.md 3-11 の ⅵ）: 作りたての値が何も共有しないクラス（継承が無く既定値が
+/// リテラルだけ）なら、まず `@_ar_list_push_obj` で容量の内に直接書き、書けなければ field 146。継承を持つクラスはコールバックだけ。
+#[test]
+fn owned_instances_are_appended_in_place() {
+    const SRC: &str = "\
+trait T:
+    mut w: int
+
+class Q:
+    mut v: int
+
+class R(T):
+    mut v: int
+
+class Pile:
+    mut qs: list[Q]
+    mut rs: list[R]
+
+    fn add_q(mut self, let i: int) -> None:
+        self.qs.append(Q(i))
+
+    fn add_r(mut self, let i: int) -> None:
+        self.rs.append(R(i, i))
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let count = |b: &[String], f: &str| b.iter().filter(|l| l.contains(f)).count();
+    let q = body("Pile__add_q_pre");
+    assert_eq!(count(&q, "@_ar_list_push_obj("), 1, "{q:?}");
+    assert_eq!(count(&q, &format!("i32 0, i32 {}", super::CB_LIST_PUSH_OWNED)), 1, "the callback stays for a full or shared run");
+    let r = body("Pile__add_r_pre");
+    assert_eq!(count(&r, "@_ar_list_push_obj("), 0, "{r:?}");
+}
