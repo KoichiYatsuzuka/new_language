@@ -1211,6 +1211,14 @@ pub struct ArCallbacks {
     // ── 空の `list` を持っている番地で作る（field 148・object_memory_plan.md 3-11） ──
     /// (並びの種類〔`ListElemKind` の番号〕, 先に取る要素の数) → 持っている番地か空（誤りが積まれていれば空）。
     pub alloc_list: extern "C" fn(i32, i64) -> *mut u64,
+
+    // ── `str` を番地で持つ置き場（field 149〜151・object_memory_plan.md 3-13） ──
+    /// (置き場, 部分の並び, 部分の数) → 連結を置き場へ書く（部分にハンドルを含まない・アリーナに積まない）
+    pub str_concat_into: extern "C" fn(*mut u8, *const ArTextPart, i32),
+    /// 149 と同じ関数（部分にハンドルを含む生成コードが呼ぶ・3-15 の頼り方を分ける）
+    pub str_concat_into_h: extern "C" fn(*mut u8, *const ArTextPart, i32),
+    /// (置き場) → 値をアリーナへ積んだハンドル
+    pub str_slot_handle: extern "C" fn(*const u8) -> i64,
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

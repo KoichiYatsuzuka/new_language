@@ -225,7 +225,11 @@ impl<'a> GenCtx<'a> {
     pub(super) fn new_owned_slot(&mut self, name: &str, obj: ObjTy) -> String {
         let al = format!("%_ow{}", self.reg);
         self.reg += 1;
-        self.ea(&format!("{al} = alloca ptr, align 8"));
+        // `str` の置き場は `SharedText` の並び（箱の番地・長さの 16 バイト・3-13）。後始末は先頭の語（箱の番地）を読む
+        match obj {
+            ObjTy::Str => self.ea(&format!("{al} = alloca [2 x i64], align 8")),
+            _ => self.ea(&format!("{al} = alloca ptr, align 8")),
+        }
         self.ea(&format!("store ptr null, ptr {al}"));
         self.owned_scopes.push(OwnedSlot { name: name.to_string(), al: al.clone(), obj });
         al

@@ -1,0 +1,80 @@
+# owned_str_local_module.ar — 番地で持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）。gate/ffi/owned_str_local.ar が読む
+#
+# `str` のローカルを `SharedText` の並びの置き場に持ち、`s += ..` / `s = s + ..` / 束縛し直しは連結を置き場へ書く（アリーナに積まない）。
+# `len(s)` と連結の葉は置き場を欄の番地として読み、`return s` と `for c in s` はハンドルにする。
+
+# 足して伸ばす（定数・数・f 文字列・自分自身）
+fn build(let n: int) -> str:
+    mut s = ""
+    mut i = 0
+    while i < n:
+        s += "x"
+        s += str(i % 10)
+        s = s + "é"
+        i += 1
+    return s
+
+# 長さ（文字数）と、連結の葉
+fn measure(let n: int) -> int:
+    mut s = "ab"
+    mut total = 0
+    mut i = 0
+    while i < n:
+        s += "é"
+        total += len(s)
+        i += 1
+    let tail = "<" + s + ">"
+    return total * 1000 + len(tail)
+
+# 仮引数から（写し・呼ぶ側の値は変わらない）と、呼び出しの結果で束縛し直す
+fn word(let i: int) -> str:
+    return "w" + str(i)
+
+fn from_param(let start: str, let n: int) -> str:
+    mut s = start
+    s += "!"
+    mut i = 0
+    while i < n:
+        s = word(i) + "," + s
+        i += 1
+    return s
+
+# 回る（ハンドルにする）
+fn digits(let n: int) -> int:
+    mut s = ""
+    for i in range(n):
+        s += str(i)
+    mut total = 0
+    for c in s:
+        total += int(c)
+    return total
+
+# ループの中で宣言する（周ごとに作り直す）
+fn per_round(let n: int) -> int:
+    mut acc = 0
+    for i in range(n):
+        mut t = "r" + str(i)
+        t += "-"
+        acc += len(t)
+    return acc
+
+# 別の名前へ写す形（置き場で持たない・今までの道）
+fn aliased(let n: int) -> list[str]:
+    mut s = "a"
+    let t = s
+    s += "b"
+    return [s, t]
+
+# 束縛し直しの途中で例外（置き場は前の値のまま）
+fn fail(let i: int) -> str:
+    if i > 2:
+        raise ValueError("big")
+    return "ok"
+
+fn keep_on_error(let n: int) -> str:
+    mut s = "start"
+    try:
+        s = fail(n)
+    except ValueError as e:
+        s += "+caught"
+    return s

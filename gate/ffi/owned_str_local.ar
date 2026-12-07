@@ -1,0 +1,18 @@
+# owned_str_local.ar — 番地で持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）
+# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る（文字列の箱も数える）。
+import test_modules.owned_str_local_module as m
+from ..lib.check import check_eq
+
+check_eq(m.build(3), "x0éx1éx2é", "appends of constants, numbers and the variable itself")
+let big = m.build(5000)
+check_eq([len(big), big[0:4], big[-2:]], [15000, "x0éx", "9é"], "a long string built in place")
+# 長さ: "ab" に é を 1 つずつ（3, 4, 5, 6）→ 18、最後は "<" + "abéééé" + ">" の 8 文字
+check_eq(m.measure(4), 18 * 1000 + 8, "len and a concatenation leaf")
+let start = "go"
+check_eq(m.from_param(start, 3), "w2,w1,w0,go!", "a parameter's value and rebinding with call results")
+check_eq(start, "go", "the caller's string is unchanged")
+check_eq(m.digits(12), 0 + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 1 + 0 + 1 + 1, "iterating the characters")
+# "r0-" .. "r9-" は 3 文字、"r10-" .. "r11-" は 4 文字
+check_eq(m.per_round(12), 10 * 3 + 2 * 4, "a variable declared in a loop body")
+check_eq(m.aliased(1), ["ab", "a"], "a copied value does not change")
+check_eq([m.keep_on_error(1), m.keep_on_error(5)], ["ok", "start+caught"], "an error while rebinding keeps the old value")

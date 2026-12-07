@@ -97,6 +97,11 @@ const MAX_CAPACITY: usize = if usize::BITS == 64 { u32::MAX as usize } else { (1
 /// - `head`（`NonNull<TextHead>`）: 中身を持つ箱
 /// - `len`（`usize`）: この値の長さ（いつも `head.used` 以下）
 /// - 関数: `build`・`append`・`join`・`identity_ptr`・（テスト用）`ptr_eq`・`ref_count`。`&str` / `String` などからは `From`（必ず作り直す）
+///
+/// ⚠ 並びは決めてある（`repr(C)`・箱の番地が先頭・object_memory_plan.md 3-13）: 生成コードは `str` のローカルの置き場をこの並びで持ち、
+///   持っている番地の後始末（`owned.rs`）が先頭の語を箱の番地として読んで参照の数を引く。箱の番地が空の置き場は値を持たない
+///   （`Option<SharedText>` の `None` と同じ並び）。
+#[repr(C)]
 pub struct SharedText {
     head: NonNull<TextHead>,
     len: usize,

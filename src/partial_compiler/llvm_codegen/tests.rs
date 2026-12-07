@@ -688,10 +688,16 @@ fn total(let cs: list[C]) -> int:
         s += len(c.tag.upper())
     return s
 
-fn keep(let cs: list[C]) -> str:
+fn keep(let cs: list[C]) -> list[str]:
     mut seen = \"\"
     for c in cs:
         seen = c.tag
+    return [seen]
+
+fn keep_slot(let cs: list[C]) -> str:
+    mut seen = \"\"
+    for c in cs:
+        seen = c.tag + \"!\"
     return seen
 ";
     let tokens = Lexer::new(src, "").tokenize();
@@ -722,6 +728,11 @@ fn keep(let cs: list[C]) -> str:
     assert!(keep.contains(&field(super::CB_COMPACT_MANY)), "`seen` is kept at the latch:\n{keep}");
     let slot = slot_of(&keep);
     assert_eq!(stores_into(&keep, &slot), 1, "the header's slot stays -1:\n{keep}");
+
+    // 連結を束縛する `str` のローカルは番地で持ち（object_memory_plan.md 3-13 の ⅰ）、置き場へ書くので、周の終わりに残す値が無い
+    let keep_slot = body_of("keep_slot");
+    assert!(keep_slot.contains(&field(super::CB_STR_CONCAT_INTO)), "{keep_slot}");
+    assert!(!keep_slot.contains(&field(super::CB_COMPACT_MANY)), "nothing is kept at the latch:\n{keep_slot}");
 }
 
 /// `for` はループに入るときに `CB_ITER_BEGIN` で要素のハンドルの並び（番地と個数）を受け取り、周ごとに並びを読む
@@ -820,8 +831,13 @@ fn other(let a: list[int], let b: list[int], let x: Any) -> Any:
     assert_eq!(body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks")).count(), 1, "{body}");
     assert_eq!(uses(&body, super::CB_STR_CONCAT), 1, "{body}");
     assert!(body.contains("alloca [8 x { i64, i64, i64 }]"), "eight parts:\n{body}");
+    // `s` は番地で持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）: `s += ..` は置き場へ書く 1 回（部分に `w` のハンドルがあるので 150）
     let body = body_of("loops");
-    assert_eq!((uses(&body, super::CB_STR_CONCAT), uses(&body, super::CB_BINOP)), (1, 0), "{body}");
+    assert_eq!(
+        (uses(&body, super::CB_STR_CONCAT_INTO_H), uses(&body, super::CB_STR_CONCAT), uses(&body, super::CB_BINOP)),
+        (1, 0, 0),
+        "{body}"
+    );
     let body = body_of("other");
     assert_eq!((uses(&body, super::CB_STR_CONCAT), uses(&body, super::CB_CALL_FAST_BUILTIN)), (1, 1), "{body}");
     assert_eq!(uses(&body, super::CB_BINOP), 1, "the lists:\n{body}");
@@ -1159,6 +1175,7 @@ fn copied(let n: int, mut b: B) -> int:
     assert_eq!(kept(&texts), ["0"], "{texts}");
     let carried = body_of("carried");
     assert_eq!(uses(&carried, super::CB_BIND_VALUE), 0, "{carried}");
+    // `prev = cur` はループの中で連結でない値を束縛するので、`prev` はハンドルのまま（object_memory_plan.md 3-13 の ⅰ）
     assert_eq!(kept(&carried), ["1"], "only `prev`:\n{carried}");
     // `b.xs` は写す（`let` はフリーズする）。`b.tag` は写さない
     let copied = body_of("copied");
@@ -2651,8 +2668,9 @@ fn nested(let n: int) -> int:
     // 保存点は例外の道に 1 つ（と、本体の `acc += i` があふれて `except` へ飛ぶ道に 1 つ・open_bugs.md の #22）、巻き戻しは `except` の
     // 終わりと送出し直す前
     assert_eq!((count("numbers", super::CB_ARENA_SAVE), count("numbers", super::CB_ARENA_COMPACT)), (2, 2));
-    // 読み出しの後に確かめる。`as e` の束縛の誤りでも処理を終える（照合・束縛の誤り・`return`・送出し直し）
-    assert_eq!(flags("lookups"), 2);
+    // 読み出しの後に確かめる。`s` は番地で持つ `str` のローカル（3-13 の ⅰ）で、置き場へ書く field 150 も誤りを積みうるので、その後にも
+    // 確かめる。`as e` の束縛の誤りでも処理を終える（照合・束縛の誤り・`return`・送出し直し）
+    assert_eq!(flags("lookups"), 3);
     assert_eq!(count("lookups", super::CB_END_HANDLING), 3);
     // `finally` の複製: 正常・continue・break・return・例外の道
     let finals = body("leaves").iter().filter(|l| l.contains("@abs_count_")).count();

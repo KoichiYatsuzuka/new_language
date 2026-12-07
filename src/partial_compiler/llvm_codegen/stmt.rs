@@ -20,6 +20,10 @@ impl<'a> GenCtx<'a> {
                 if matches!(stmt, Stmt::Mut(..)) && self.gen_addr_list_decl(name, expr) {
                     return;
                 }
+                // 番地で持つ `str` のローカル（3-13 の ⅰ）なら束縛まで済む
+                if matches!(stmt, Stmt::Mut(..) | Stmt::Let(..)) && self.gen_str_local_decl(name, expr) {
+                    return;
+                }
                 // 番地で持つローカル（3-10 の ⅱ）なら束縛まで済む
                 let (v, vt) = match stmt {
                     Stmt::Const(..) => self.gen_expr(expr),
@@ -63,6 +67,10 @@ impl<'a> GenCtx<'a> {
                 if self.gen_addr_local_rebind(name, value) {
                     return;
                 }
+                // 番地で持つ `str` のローカル（3-13 の ⅰ）
+                if self.gen_str_local_assign(name, value) {
+                    return;
+                }
                 let (v, vt) = self.gen_expr(value);
                 if let Some((ptr, st)) = self.locals.get(name).cloned() {
                     let coerced = match st {
@@ -78,6 +86,10 @@ impl<'a> GenCtx<'a> {
                 }
             }
             Stmt::CompoundAssign { name, op, value, .. } => {
+                // 番地で持つ `str` のローカル（3-13 の ⅰ）
+                if self.gen_str_local_augassign(name, op, value) {
+                    return;
+                }
                 let (ptr, lt) = self.locals.get(name).cloned()
                     .unwrap_or_else(|| ("%_UNDEF".to_string(), Ty::Handle));
                 let lv_raw = self.fresh_reg();

@@ -1440,3 +1440,43 @@ fn call(mut v: V, let d: float) -> None:
     assert!(c.iter().any(|l| l.contains("@V__add_blk(")), "{c:?}");
     assert!(writes(&c) >= 1, "a mut self receiver is checked before the _blk call: {c:?}");
 }
+
+/// 番地で持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）: 置き場（16 バイト）を作り、`s += ..` / `s = s + ..` は連結を置き場へ書く
+/// field 149（部分が定数・数・置き場だけ）で、アリーナに積まない。`len(s)` は `@_ar_text_len`、`return s` は field 151。抜ける所で置き場を
+/// 手放す。ループの中で呼び出しの結果を束縛する名前は今までどおりハンドル。
+#[test]
+fn str_locals_are_held_by_address() {
+    const SRC: &str = "\
+fn build(let n: int) -> str:
+    mut s = \"\"
+    mut i = 0
+    while i < n:
+        s += \"x\" + str(i)
+        s = s + \"!\"
+        i += 1
+    return s + str(len(s))
+
+fn word(let i: int) -> str:
+    return \"w\" + str(i)
+
+fn keep(let n: int) -> str:
+    mut k = \"\"
+    for i in range(n):
+        k = word(i)
+    return k
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    let b = body("build_impl");
+    assert!(b.iter().any(|l| l.contains("alloca [2 x i64]")), "a 16-byte slot: {b:?}");
+    assert_eq!((calls(&b, super::CB_STR_CONCAT_INTO), calls(&b, super::CB_STR_CONCAT_INTO_H)), (3, 0), "{b:?}");
+    assert_eq!(calls(&b, super::CB_STR_CONCAT), 0, "{b:?}");
+    assert!(b.iter().any(|l| l.contains("call i64 @_ar_text_len(")), "{b:?}");
+    assert!(!b.iter().any(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_COMPACT_MANY))), "nothing is kept at the latch: {b:?}");
+    let bad = slots_live_at_ret(&b);
+    assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
+    let k = body("keep_impl");
+    assert_eq!(calls(&k, super::CB_STR_CONCAT_INTO_H), 0, "a call result bound in a loop keeps the handle: {k:?}");
+}

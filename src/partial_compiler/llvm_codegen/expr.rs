@@ -15,6 +15,7 @@ mod len_of;
 
 pub(super) use self::fields::*;
 pub(super) use self::calls::*;
+pub(super) use self::ops::PartLen;
 
 impl<'a> GenCtx<'a> {
     /// 式の IR を生成し `(値, 型区分)` を返す。
@@ -105,6 +106,10 @@ impl<'a> GenCtx<'a> {
 
             e if ident_name(e).is_some() => {
                 let name = ident_name(e).unwrap();
+                // 番地で持つ `str` のローカル（3-13 の ⅰ）を値として読む（`return s`・安全網）: ハンドルにする
+                if let Some(h) = self.str_local_handle(e) {
+                    return (h, Ty::Handle);
+                }
                 // 番地で持つ数の `list`（3-11 の ⅰ）を上の形のほかで読む（`return xs`・安全網）: ハンドルにする
                 if let Some(l) = self.addr_list_of(e) {
                     return (self.addr_list_handle(&l), Ty::Handle);

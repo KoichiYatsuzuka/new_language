@@ -181,6 +181,11 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_COPY_FOR_STORE, "COPY_FOR_STORE", Runtime),
     // インタープリターの状態を使わない確保
     (CB_ALLOC_LIST, "ALLOC_LIST", Runtime),
+    // `str` の置き場へ連結を書く: 部分が定数・数・欄や置き場の番地だけならインタープリターなしで動く（149）、ハンドルを含めばハンドル（150）
+    (CB_STR_CONCAT_INTO, "STR_CONCAT_INTO", Runtime),
+    (CB_STR_CONCAT_INTO_H, "STR_CONCAT_INTO_H", Handle),
+    // 置き場の値をハンドルにする
+    (CB_STR_SLOT_HANDLE, "STR_SLOT_HANDLE", Bridge),
 ];
 
 /// 欄の番号の (名前, 頼り方の名前)（実行時の回数の報告 `crate::cb_count` が使う）。表に無ければ `None`。

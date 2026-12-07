@@ -84,6 +84,8 @@ impl<'a> GenCtx<'a> {
             owned_build_for:       HashSet::new(),
             addr_local_cands:      HashMap::new(),
             addr_list_cands:       HashMap::new(),
+            str_local_cands:       HashSet::new(),
+            str_slots:             HashMap::new(),
             addr_lists:            HashMap::new(),
             addr_locals:           HashMap::new(),
             addr_param_blocks:     HashMap::new(),

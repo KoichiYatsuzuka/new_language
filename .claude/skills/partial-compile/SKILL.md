@@ -1022,6 +1022,14 @@ no mark is set — `_blk` bodies call nothing). Element blocks from `@_ar_list_g
 check). In one thread Rust drops its borrows before running user code, so these never miss in the gate (census unchanged); only
 task-shared values can be borrowed by another thread. Cost: ~0.3–0.5 ns per checked access.
 
+**`str` locals by address (3-13 ⅰ, `str_locals.rs`).** A `let` / `mut` `str` local used only as a concatenation leaf, in `len(..)`,
+`return`, `for .. in`, `+=` and rebinding (inside loops only bound to literals / concatenations / numeric `str(..)` — otherwise copying a
+handle into the slot would add a call per round) lives in a 16-byte owned slot laid out like `SharedText` (`#[repr(C)]`, box pointer
+first; released by 3-9's scope cleanup). Writes split the value into `ArTextPart`s and call field 149 `str_concat_into` (no handle parts,
+Runtime, cannot fail) / 150 (with handle parts) which builds the result into the slot (`s += ..` appends into the box's spare room). The slot
+is a kind-4 part in other concatenations and goes to `@_ar_text_len`; other reads take field 151 `str_slot_handle`. Measured: compiled
+`s += "x"` ~30 → ~15 ns per append.
+
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
 - a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is

@@ -656,6 +656,58 @@ pub(super) extern "C" fn ar_str_concat(first: i64, parts: *const ArTextPart, n: 
     }
 }
 
+/// 生成コードの `str` の置き場（`SharedText` の並び・箱の番地が空なら値を持たない・object_memory_plan.md 3-13）を読み書きする型。
+type StrSlot = Option<SharedText>;
+
+/// field 149 / 150（object_memory_plan.md 3-13 の ⅰ）: 連結 `parts`（`ArTextPart`・種類 4 は `str` の欄か置き場の番地）の結果を、生成コードの
+/// `str` の置き場 `slot` へ書く（前の値は手放す・アリーナに積まない）。`s += x` は先頭の部分が置き場そのもので、箱に余白があれば書き足す
+/// （[`SharedText::join`]）。誤りが積まれていれば何もしない（置き場はそのまま）。文字列でない値が来たら（型の穴）今までの演算で連結し、
+/// 結果が文字列でなければ `TypeError`（置き場は `str` しか持てない・黙って置き換えない）。
+/// field 149 は部分にハンドル（種類 0）を含まない生成コードが、150 は含む生成コードが呼ぶ（同じ関数・3-15 の頼り方を分ける）。
+pub(super) extern "C" fn ar_str_concat_into(slot: *mut u8, parts: *const ArTextPart, n: i32) {
+    // SAFETY: 生成コードがスタックに並べた `n` 個。
+    let parts = if n <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(parts, n as usize) } };
+    let done = with_state(|s| {
+        let mut guard = s.borrow_mut();
+        let st = &mut *guard;
+        if st.error.is_some() {
+            return Some(None);
+        }
+        concat_parts(&st.arena, &mut st.number_scratch, -1, parts).map(Some)
+    });
+    let text = match done {
+        Some(None) => return,
+        Some(Some(t)) => t,
+        None => {
+            let h = str_concat_slow(-1, parts);
+            match clone_value_at(h) {
+                Value::Str(t) => t,
+                _ if with_state(|s| s.borrow().error.is_some()) => return,
+                other => {
+                    set_native_error(format!("TypeError: expected 'str' (the static type of the value), but got '{}' at run time", crate::interpreter::ops::typecheck::runtime_type_name(&other)));
+                    return;
+                }
+            }
+        }
+    };
+    // SAFETY: 生成コードの `str` の置き場（16 バイト・8 バイト境界）。部分は全部読み終えた（`text` は新しい値）ので、古い値を捨ててよい
+    drop(unsafe { std::ptr::replace(slot.cast::<StrSlot>(), Some(text)) });
+}
+
+/// field 151（object_memory_plan.md 3-13 の ⅰ）: 生成コードの `str` の置き場 `slot` の値をアリーナへ積んだハンドル（参照の数を足した写し）。
+/// 誤りが積まれていれば（置き場が空のこともある）`None` のハンドル。
+pub(super) extern "C" fn ar_str_slot_handle(slot: *const u8) -> i64 {
+    // SAFETY: 生成コードの `str` の置き場
+    let v = unsafe { &*slot.cast::<StrSlot>() };
+    with_state(|s| {
+        let mut st = s.borrow_mut();
+        match v {
+            Some(t) if st.error.is_none() => st.push_value(Value::Str(t.clone())),
+            _ => TL_NONE,
+        }
+    })
+}
+
 /// [`ar_str_concat`] の本体: `first`（負なら無し）と `parts` をつないだ文字列。文字列でない値があれば `None`。
 /// `numbers` は数の文字列の置き場（中身は呼ぶたびに捨てる）。
 #[inline(always)]

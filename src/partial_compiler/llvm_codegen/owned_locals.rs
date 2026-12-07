@@ -341,6 +341,9 @@ impl<'a> GenCtx<'a> {
         self.addr_local_cands = cands;
         // 番地で持つ数の `list`（3-11 の ⅰ）
         self.addr_list_cands = self.addr_list_candidates(params, body);
+        // 番地で持つ `str` のローカル（3-13 の ⅰ）
+        self.str_local_cands = self.str_local_candidates(params, body);
+        self.str_slots.clear();
         self.addr_local_children = children;
         self.child_block_slots.clear();
     }

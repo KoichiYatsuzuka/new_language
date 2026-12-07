@@ -75,8 +75,21 @@ impl<'a> GenCtx<'a> {
         // `str` の欄を番地で渡した部分があるか（部分の種類 4・`CB_STR_CONCAT_AT`・object_memory_plan.md 3-1 の ⅴ の ①）。欄はコールバックが
         // 読むので、渡してよいのは後ろの葉の評価が利用者のコードを動かさないときだけ（[`Self::concat_leaf_inert`]）
         let mut slot_parts = false;
+        let mut has_handles = false;
         let n_leaves = leaves.len();
         for (li, leaf) in leaves.iter().copied().enumerate() {
+            // 番地で持つ `str` のローカル（3-13 の ⅰ・`str_locals.rs`）: 置き場を欄の番地として渡す。ローカルは後ろの葉の評価で変わらない
+            if let Some(slot) = self.str_slot_of(leaf) {
+                let (a, isnull) = self.str_slot_addr(&slot);
+                let k = self.fresh_reg();
+                self.ec(&format!("{k} = select i1 {isnull}, i64 0, i64 4"));
+                let ai = self.fresh_reg();
+                self.ec(&format!("{ai} = ptrtoint ptr {a} to i64"));
+                parts.push([format!("i64 {k}"), format!("i64 {ai}"), "i64 0".to_string()]);
+                lens.push(PartLen::Slot { addr: a, isnull, handle: "0".to_string(), miss: None });
+                slot_parts = true;
+                continue;
+            }
             let inert_after = || leaves[li + 1..n_leaves].iter().all(|l| self.concat_leaf_inert(l));
             // 文字列の `str(s)` / `format(s)`（f 文字列の `{x.f}`）は元の文字列なので、引数の欄を渡す
             let target = match self.text_call_arg(leaf) {
@@ -134,14 +147,23 @@ impl<'a> GenCtx<'a> {
                         }
                         (None, _) => handle(self.to_handle(&v, vt)),
                     });
+                    has_handles |= parts.last().is_some_and(|p| p[0] == "i64 0");
                 }
             }
         }
-        ConcatParts { parts, lens, slot_parts }
+        ConcatParts { parts, lens, slot_parts, has_handles }
     }
 
     /// [`Self::gen_concat`] の後半: 部分を並べて `CB_STR_CONCAT`（欄の番地の部分があれば `CB_STR_CONCAT_AT`）を呼び、結果のハンドルを返す。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_concat_call(&mut self, first: Option<&str>, cp: &ConcatParts) -> String {
+        let arr = self.spill_text_parts(cp);
+        let n = cp.parts.len();
+        let cb = if cp.slot_parts { CB_STR_CONCAT_AT } else { CB_STR_CONCAT };
+        self.call_cb(cb, &[format!("i64 {}", first.unwrap_or("-1")), arr, format!("i32 {n}")])
+    }
+
+    /// 連結の部分 `cp` を並べた領域（`ArTextPart` の並び）の `ptr` の引数（部分が無ければ `ptr null`）。
+    pub(in crate::partial_compiler::llvm_codegen) fn spill_text_parts(&mut self, cp: &ConcatParts) -> String {
         let parts = &cp.parts;
         let n = parts.len();
         let arr = format!("%_text{}", self.reg);
@@ -156,13 +178,11 @@ impl<'a> GenCtx<'a> {
                 self.ec(&format!("store {field}, ptr {ep}"));
             }
         }
-        let arr = if n > 0 { format!("ptr {arr}") } else { "ptr null".to_string() };
-        let cb = if cp.slot_parts { CB_STR_CONCAT_AT } else { CB_STR_CONCAT };
-        self.call_cb(cb, &[format!("i64 {}", first.unwrap_or("-1")), arr, format!("i32 {n}")])
+        if n > 0 { format!("ptr {arr}") } else { "ptr null".to_string() }
     }
 
     /// 連結の連なりの葉（左から）。
-    fn concat_leaves<'e>(&self, e: &'e Expr, out: &mut Vec<&'e Expr>) {
+    pub(in crate::partial_compiler::llvm_codegen) fn concat_leaves<'e>(&self, e: &'e Expr, out: &mut Vec<&'e Expr>) {
         match e {
             Expr::BinOp { op: BinOp::Add, left, right, .. } if self.is_concat(left, right) => {
                 self.concat_leaves(left, out);
@@ -173,7 +193,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `str(x)` / 1 引数の `format(x)`（組み込みそのもの）なら、その番号と引数。
-    pub(super) fn text_call_arg<'e>(&self, e: &'e Expr) -> Option<(crate::interpreter::FastBuiltin, &'e Expr)> {
+    pub(in crate::partial_compiler::llvm_codegen) fn text_call_arg<'e>(&self, e: &'e Expr) -> Option<(crate::interpreter::FastBuiltin, &'e Expr)> {
         use crate::interpreter::FastBuiltin as B;
         let Expr::Call { func, args, .. } = e else { return None };
         let [CallArg::Positional(a)] = args.as_slice() else { return None };
@@ -471,6 +491,8 @@ pub(in crate::partial_compiler::llvm_codegen) struct ConcatParts {
     pub(in crate::partial_compiler::llvm_codegen) parts: Vec<[String; 3]>,
     pub(in crate::partial_compiler::llvm_codegen) lens: Vec<PartLen>,
     pub(in crate::partial_compiler::llvm_codegen) slot_parts: bool,
+    /// 部分に値のハンドル（種類 0）があるか（欄の番地の部分が空のときのハンドルは数えない・3-13 の頼り方の区別）
+    pub(in crate::partial_compiler::llvm_codegen) has_handles: bool,
 }
 
 /// 連結の部分 1 つの文字数を、文字列を作らずに決める方法（object_memory_plan.md 3-1 の ⅴ の ⑤）。

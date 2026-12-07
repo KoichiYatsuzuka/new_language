@@ -22,6 +22,10 @@ impl<'a> GenCtx<'a> {
             if let Some(r) = self.gen_addr_list_len(a) {
                 return r;
             }
+            // 番地で持つ `str` のローカル（3-13 の ⅰ）
+            if let Some(r) = self.gen_str_local_len(a) {
+                return r;
+            }
             // 数の `list` の欄（3-11 の ⅳ）
             if let Some(r) = self.gen_slot_list_len(a) {
                 return r;
@@ -89,7 +93,7 @@ impl<'a> GenCtx<'a> {
 
     /// `str` の欄の部分の文字数: 欄があれば `@_ar_text_len`、空なら読んだ値（ハンドル）を `CB_LEN` で数え、読む前の保存点まで
     /// 巻き戻す（読んだ値は数えたら要らない）。巻き戻したので、読みで数えた積む箇所を数えなかったことにする。
-    fn emit_slot_text_len(&mut self, part: &PartLen) -> String {
+    pub(in crate::partial_compiler::llvm_codegen) fn emit_slot_text_len(&mut self, part: &PartLen) -> String {
         let PartLen::Slot { addr, isnull, handle, miss } = part else {
             unreachable!("emit_slot_text_len takes a slot part")
         };
