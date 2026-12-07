@@ -960,7 +960,7 @@ impl<'a> GenCtx<'a> {
             // 番地で持つ数の `list` を、番地で受け取る `mut` の `list` の仮引数へ（共有・3-11 の ⅲ）: 塊の番地と、ローカルならハンドル 0・仮引数なら
             // そのハンドル
             if let Some(l) = self.addr_list_of(e) {
-                if self.list_param_at(name, i + offset) == Some(l.elem) && matches!(a, CallArg::Positional(_)) {
+                if self.list_param_at(name, i + offset) == Some((l.elem, l.obj.clone())) && matches!(a, CallArg::Positional(_)) {
                     let b = self.fresh_reg();
                     self.ec(&format!("{b} = load ptr, ptr {}", l.al));
                     let h = match &l.param {

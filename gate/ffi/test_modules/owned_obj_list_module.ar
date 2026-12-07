@@ -275,3 +275,47 @@ fn local_calls(let n: int) -> float:
         xs[i].tick()
         i += 1
     return s + float(xs[0].n)
+
+# 番地で受け取るインスタンスの並びの仮引数（3-11 の ⅹ）
+fn total_x(let ps: list[P]) -> float:
+    mut s = 0.0
+    for p in ps:
+        s += p.x
+    mut i = 0
+    while i < len(ps):
+        s += ps[i].x
+        i += 1
+    return s
+
+fn add_n(mut ps: list[P], let n: int) -> int:
+    mut i = 0
+    while i < n:
+        ps.append(P(float(i), i))
+        i += 1
+    ps[0].n = 100
+    return len(ps)
+
+fn sum_n(mut ps: list[P]) -> int:
+    mut s = 0
+    mut i = 0
+    while i < len(ps):
+        s += ps[i].n
+        ps[i].bump()
+        i += 1
+    return s
+
+fn poke_n(mut ps: list[P], let i: int) -> int:
+    ps[i].n = 1
+    return 0
+
+# 番地で持つローカルを `mut` の仮引数へ渡す（写さず共有）
+fn pass_obj(let n: int) -> int:
+    mut xs: list[P] = []
+    add_n(xs, n)
+    let s = sum_n(xs)
+    return s * 1000 + xs[0].n * 10 + len(xs)
+
+fn pass_poke(let i: int) -> int:
+    mut xs: list[P] = []
+    xs.append(P(1.0, 1))
+    return poke_n(xs, i)

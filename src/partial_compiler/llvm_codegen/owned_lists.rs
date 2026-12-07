@@ -27,7 +27,7 @@
 // 仮引数のハンドルのまま（`addr_list_raw_handle`）。
 //
 // インスタンスの番地の並びの空の `list` のローカル `mut xs: list[C] = []`（3-11 の ⅶ・[`AddrList::obj`]）も同じ置き場で持つ（操作は
-// `obj_lists.rs`）。数の並びの道（添字の読み書き）は通らず、`xs[i]` をそのまま読む形は今までの道（置き場の塊からハンドルを作る）。
+// `obj_lists.rs`）。`list[C]` の仮引数（3-11 の ⅹ）も ⅱ・ⅲ と同じく入口で塊を取り、`mut` の仮引数は番地で渡される（`list_param_elem`）。数の並びの道（添字の読み書き）は通らず、`xs[i]` をそのまま読む形は今までの道（置き場の塊からハンドルを作る）。
 //
 // 数の `list` の欄（3-11 の ⅳ・[`ListAt::Field`]）: `len(x.f)` / `x.f[i]` / `x.f[i] = v` / `x.f[i] op= v`（`x` は名前・`f` は型の決まった欄を持つ
 // クラスの `list[float]` / `list[int]` の欄・添字は何も起こさない `int` の式・書く値は要素と同じ種類の数）は、欄の番地（3-1 の ⅴ の ①・
@@ -236,21 +236,33 @@ impl<'a> GenCtx<'a> {
                 && obj.as_deref().is_none_or(|c| self.annotations.is_arrow_class(c) && self.has_direct_table(c))
                 // 引数に渡すのは、同じ要素の型の `list` を番地で受け取る `mut` の仮引数へだけ（共有・3-11 の ⅲ）
                 && s.args.iter().filter(|(a, ..)| a == n).all(|(_, callee, i, k)| {
-                    !s.decls.contains_key(callee) && self.list_param_at(callee, *i) == Some(*elem) && self.direct_callee(callee, *k, false)
+                    !s.decls.contains_key(callee)
+                        && self.list_param_at(callee, *i) == Some((*elem, obj.clone()))
+                        && self.direct_callee(callee, *k, false)
                 })
         });
         out
     }
 
-    /// 自由関数 `callee` の位置 `i` の仮引数が、番地で受け取る数の `list` の `mut` 仮引数なら、その要素の型（3-11 の ⅲ）。
-    pub(super) fn list_param_at(&self, callee: &str, i: usize) -> Option<Ty> {
+    /// 自由関数 `callee` の位置 `i` の仮引数が、番地で受け取る `list` の `mut` 仮引数なら、その (要素の型, インスタンスの並びなら要素の
+    /// クラス)（3-11 の ⅲ・ⅹ）。
+    pub(super) fn list_param_at(&self, callee: &str, i: usize) -> Option<(Ty, Option<String>)> {
         if !self.mut_addr_params.contains(&(callee.to_string(), i)) {
             return None;
         }
-        match self.addr_params.get(callee)?.get(i)?.as_deref()? {
-            "list[float]" => Some(Ty::Float),
-            "list[int]" => Some(Ty::Int),
-            _ => None,
+        self.list_param_elem(self.addr_params.get(callee)?.get(i)?.as_deref()?)
+    }
+
+    /// 番地で受け取れる `list` の仮引数の注釈 `ann` の (要素の型, インスタンスの並びなら要素のクラス): `list[float]` / `list[int]`（3-11 の ⅱ）と、
+    /// `list[C]`（`C` は番地で読める表を持つこのモジュールのクラス・3-11 の ⅹ）。
+    fn list_param_elem(&self, ann: &str) -> Option<(Ty, Option<String>)> {
+        match ann {
+            "list[float]" => Some((Ty::Float, None)),
+            "list[int]" => Some((Ty::Int, None)),
+            a => {
+                let c = a.strip_prefix("list[")?.strip_suffix(']')?.trim();
+                (self.annotations.is_arrow_class(c) && self.has_direct_table(c)).then(|| (Ty::Handle, Some(c.to_string())))
+            }
         }
     }
 
@@ -647,7 +659,7 @@ impl<'a> GenCtx<'a> {
     /// 欄の番地が空のときだけ使うハンドル（`append` の field 134・`for` の入口は、欄の番地が空でなければそれを使う）: 仮引数はそのハンドル
     /// （番地で渡されたなら 0 だが、そのとき塊が空なのは呼ぶ側に誤りが積まれていたときだけで、今までの道は何もしない）、ローカルは 0
     /// （誤りが積まれている）。番地からハンドルを作らないので、アリーナへ積む箇所にならない。
-    fn addr_list_raw_handle(&mut self, l: &AddrList) -> String {
+    pub(super) fn addr_list_raw_handle(&mut self, l: &AddrList) -> String {
         match &l.param {
             Some(var) => {
                 let h = self.fresh_reg();
@@ -663,7 +675,7 @@ impl<'a> GenCtx<'a> {
     /// 見えない）。
     ///
     /// 例: `fn total(let xs: list[float]) -> float: for e in xs: ..` の `xs` は `Float`
-    pub(super) fn addr_list_param_candidates(&self, params: &[Param], body: &[Stmt]) -> HashMap<String, Ty> {
+    pub(super) fn addr_list_param_candidates(&self, params: &[Param], body: &[Stmt]) -> HashMap<String, (Ty, Option<String>)> {
         let mut s = LScan::default();
         for p in params {
             *s.decls.entry(p.name.clone()).or_default() += 1;
@@ -672,14 +684,7 @@ impl<'a> GenCtx<'a> {
         params
             .iter()
             .filter(|p| p.name != "self" && s.decls.get(&p.name) == Some(&1) && !s.bad.contains(&p.name))
-            .filter_map(|p| {
-                let t = match p.type_ann.as_deref()? {
-                    "list[float]" => Ty::Float,
-                    "list[int]" => Ty::Int,
-                    _ => return None,
-                };
-                Some((p.name.clone(), t))
-            })
+            .filter_map(|p| Some((p.name.clone(), self.list_param_elem(p.type_ann.as_deref()?.trim())?)))
             .collect()
     }
 
@@ -693,14 +698,14 @@ impl<'a> GenCtx<'a> {
         let cands = self.addr_list_param_candidates(params, body);
         let fname = self.cur_fn.clone();
         for (i, p) in params.iter().enumerate() {
-            let Some(&elem) = cands.get(&p.name) else { continue };
+            let Some((elem, obj)) = cands.get(&p.name).cloned() else { continue };
             let Some((var, Ty::Handle)) = self.locals.get(&p.name).cloned() else { continue };
             let al = format!("%_lp{}", self.reg);
             self.reg += 1;
             self.ea(&format!("{al} = alloca ptr, align 8"));
-            let elem_t = if elem == Ty::Float { crate::type_check::InferredType::Float } else { crate::type_check::InferredType::Int };
+            let elem_t = AddrList { al: String::new(), elem, param: None, passed: false, obj: obj.clone() }.elem_type();
             // 呼ぶ側が番地で渡しうる `mut` の仮引数（3-11 の ⅲ）: `_pre` の `%_bpa{i}` が空でなければそれ、空ならハンドルから取る
-            let passed = self.list_param_at(&fname, i) == Some(elem);
+            let passed = self.list_param_at(&fname, i) == Some((elem, obj.clone()));
             let from = if passed {
                 let bpa = format!("%_bpa{i}");
                 let nul = self.fresh_reg();
@@ -724,7 +729,7 @@ impl<'a> GenCtx<'a> {
                 self.borrow_from_handle(&h, ObjTy::List(elem_t)).reg
             };
             self.ec(&format!("store ptr {from}, ptr {al}"));
-            self.addr_lists.insert(p.name.clone(), AddrList { al, elem, param: Some(var), passed, obj: None });
+            self.addr_lists.insert(p.name.clone(), AddrList { al, elem, param: Some(var), passed, obj });
         }
     }
 }

@@ -1319,7 +1319,7 @@ fn build(let n: int) -> float:
         s += p.x
     return s + xs[0].x + float(len(xs))
 
-fn keep(mut ys: list[P]) -> int:
+fn keep(let ys: list[P]) -> int:
     return 0
 
 fn passes(let n: int) -> int:
@@ -1343,7 +1343,7 @@ fn passes(let n: int) -> int:
     let bad = slots_live_at_ret(&b);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     let p = body("passes_impl");
-    assert_eq!(calls(&p, super::CB_ALLOC_LIST), 0, "a local passed to a function keeps the handle: {p:?}");
+    assert_eq!(calls(&p, super::CB_ALLOC_LIST), 0, "a local passed to a let parameter keeps the handle: {p:?}");
 }
 
 /// 要素のメソッドを要素の塊で呼ぶ（object_memory_plan.md 3-11 の ⅸ）: `x.f[i].m(..)` の `m` が番地で呼ぶ変種を持ち、結果が数か使わない値なら、
@@ -1370,4 +1370,38 @@ class S:
     let g = body("S__go_pre");
     assert_eq!(g.iter().filter(|l| l.contains("@_ar_list_get_obj(")).count(), 1, "{g:?}");
     assert!(g.iter().any(|l| l.contains("call i64 @C__bump_blk(")), "{g:?}");
+}
+
+/// 番地で受け取るインスタンスの並びの仮引数（object_memory_plan.md 3-11 の ⅹ）: `list[C]` の仮引数は入口で塊を 1 回だけ取り（`CB_HANDLE_OBJ`）、
+/// `mut` の仮引数は `_pre` の `%_bpa{i}` でも受け取る。呼ぶ側は番地で持つ `list[C]` のローカルを塊とハンドル 0 で渡す。
+#[test]
+fn instance_list_params_are_used_by_address() {
+    const SRC: &str = "\
+class P:
+    mut x: float
+
+fn grow(mut ps: list[P], let n: int) -> int:
+    for i in range(n):
+        ps.append(P(float(i)))
+    return len(ps)
+
+fn first_x(let ps: list[P]) -> float:
+    return ps[0].x
+
+fn make(let n: int) -> int:
+    mut xs: list[P] = []
+    return grow(xs, n)
+";
+    let ir = ir_of(SRC, false);
+    assert!(ir.contains("define internal i64 @grow_pre(i64 %_h0, i64 %_h1, ptr %_bpa0)"), "a mut list[C] parameter by address");
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    let g = body("grow_pre");
+    assert_eq!(calls(&g, super::CB_HANDLE_OBJ), 1, "{g:?}");
+    assert!(g.iter().any(|l| l.contains("@_ar_list_push_obj(")) && g.iter().any(|l| l.contains("@_ar_list_len_obj(")), "{g:?}");
+    let f = body("first_x_impl");
+    assert!(f.iter().any(|l| l.contains("@_ar_list_get_obj(")), "{f:?}");
+    let m = body("make_impl");
+    assert!(m.iter().any(|l| l.contains("@grow_pre(i64 0, ")), "the local is passed by address: {m:?}");
 }

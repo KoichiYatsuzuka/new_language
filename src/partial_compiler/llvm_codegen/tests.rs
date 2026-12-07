@@ -757,7 +757,7 @@ fn doubled(let xs: list[str]) -> list[str]:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let field = |n: usize| format!("i32 0, i32 {n}\n");
@@ -765,7 +765,8 @@ fn doubled(let xs: list[str]) -> list[str]:
         let body = body_of(f);
         // 要素がこのモジュールのクラス（`C`）で、本体がループ変数を属性にしか使わないなら、要素を積まない入口（object_memory_plan.md
         // 3-1 の ⅱ の ⑤・置き場は 4 語）
-        let (begin, words) = if f == "doubled" { (super::CB_ITER_BEGIN, 2) } else { (super::CB_ITER_BEGIN_PINNED, 4) };
+        // `list[C]` の仮引数は番地で受け取るので、欄の番地で入る道（field 138・object_memory_plan.md 3-11 の ⅹ）
+        let (begin, words) = if f == "doubled" { (super::CB_ITER_BEGIN, 2) } else { (super::CB_ITER_BEGIN_PINNED_AT, 4) };
         assert_eq!(body.matches(&field(begin)).count(), 1, "{f}:\n{body}");
         assert!(!body.contains(&field(super::CB_ITER_FROM)), "{f}:\n{body}");
         assert_eq!(body.matches(&field(super::CB_ITER_NEXT_AT)).count(), 1, "only the one-at-a-time path:\n{body}");
@@ -2421,7 +2422,7 @@ fn copies(let vs: list[V]) -> list[float]:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body = |f: &str| -> Vec<&str> {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect()
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
@@ -2437,8 +2438,9 @@ fn copies(let vs: list[V]) -> list[float]:
     assert_eq!(all("pairs"), (0, 1, 1, 0));
     // `for x in xs` の検査・`d.items()` と `enumerate(xs)` と組の分解（どれも `CB_UNPACK`）
     assert_eq!(all("untyped"), (0, 4, 4, 0));
-    // `for v in vs`（`list[V]`・`v` を使わない）は要素を積まない入口（3-1 の ⅱ の ⑤）
-    assert_eq!((all("typed"), count("typed", super::CB_ITER_BEGIN_PINNED)), ((0, 0, 1, 0), 1));
+    // `for v in vs`（`list[V]`・`v` を使わない）は要素を積まない入口（3-1 の ⅱ の ⑤）。`list[V]` の仮引数は番地で受け取るので欄の番地で入る
+    // （object_memory_plan.md 3-11 の ⅹ）
+    assert_eq!((all("typed"), count("typed", super::CB_ITER_BEGIN_PINNED_AT)), ((0, 0, 1, 0), 1));
     assert_eq!(all("comprehension"), (0, 1, 1, 0));
     assert!(!ir.contains("@copies_impl("), "`for mut` copies its element");
 }
@@ -2808,7 +2810,7 @@ fn run(mut ps: list[P]) -> float:
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
-    let start = ir.find("define internal i64 @run_impl(").or_else(|| ir.find("@run_impl(")).expect("run is compiled");
+    let start = body_start(&ir, "run").expect("run is compiled");
     let run: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
     let text = run.join("\n");
     let guard_field = format!("i32 0, i32 {}", super::CB_METHOD_GUARD);
@@ -2890,12 +2892,19 @@ fn via_vm(mut ps: list[P]) -> float:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |f: &str| -> String {
-        let start = ir.find(&format!("@{f}_impl(")).unwrap_or_else(|| panic!("{f} is compiled:\n{ir}"));
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f} is compiled:\n{ir}"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let field = |n: usize| format!("i32 0, i32 {n}\n");
-    let pinned = |f: &str| body_of(f).matches(&field(super::CB_ITER_BEGIN_PINNED)).count();
-    let plain = |f: &str| body_of(f).matches(&field(super::CB_ITER_BEGIN)).count();
+    // 留め置きの入口（`list[C]` の仮引数は番地で受け取るので欄の番地で入る field 138・object_memory_plan.md 3-11 の ⅹ）
+    let pinned = |f: &str| {
+        let b = body_of(f);
+        b.matches(&field(super::CB_ITER_BEGIN_PINNED)).count() + b.matches(&field(super::CB_ITER_BEGIN_PINNED_AT)).count()
+    };
+    let plain = |f: &str| {
+        let b = body_of(f);
+        b.matches(&field(super::CB_ITER_BEGIN)).count() + b.matches(&field(super::CB_ITER_BEGIN_AT)).count()
+    };
     assert_eq!((pinned("walk"), plain("walk")), (1, 0));
     assert_eq!((pinned("as_value"), plain("as_value")), (0, 1), "the loop variable is used as a value");
     assert_eq!((pinned("via_me"), plain("via_me")), (0, 1), "`me_again` returns `self` through `me`");
@@ -2968,7 +2977,8 @@ fn plain(let n: int) -> int:
 
 /// 3-1 の ⅳ の ①: 生成の結果（`C(..)`）を `append` するときは `CB_LIST_PUSH` に 2 を渡し、生成の引数に生成の結果があれば
 /// `CB_CONSTRUCT_ARGS_BUILT` で印を渡す。変数の値だけなら今までどおり（`CB_CONSTRUCT_ARGS`・`CB_LIST_PUSH` に 0 / 1）。
-/// ⚠ `list` は仮引数にする（空の `list[H]` のローカルは番地で持たれ、追加が欄の番地の道になる・object_memory_plan.md 3-11 の ⅶ）。
+/// ⚠ `list` は値として読む仮引数にする（空の `list[H]` のローカル・`list[H]` の仮引数は番地で持たれ、追加が欄の番地の道になる・
+/// object_memory_plan.md 3-11 の ⅶ・ⅹ。`let k = hs` で外す）。
 #[test]
 fn built_values_are_marked_for_stores() {
     let src = "\
@@ -2980,6 +2990,7 @@ class H:
     mut v: V
 
 fn f(mut hs: list[H]) -> int:
+    let k = hs
     hs.append(H(\"a\", V(1.0)))
     mut w = V(2.0)
     hs.append(H(\"b\", w))
@@ -3085,7 +3096,7 @@ fn h(let r: R) -> str:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |name: &str| {
-        let start = ir.find(&format!("@{name}_impl(")).unwrap_or_else(|| panic!("{name} is compiled:\n{ir}"));
+        let start = body_start(&ir, name).unwrap_or_else(|| panic!("{name} is compiled:\n{ir}"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let calls = |body: &str, n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
@@ -3138,7 +3149,7 @@ fn joined(let b: B) -> str:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |name: &str| {
-        let start = ir.find(&format!("@{name}_impl(")).unwrap_or_else(|| panic!("{name} is compiled:\n{ir}"));
+        let start = body_start(&ir, name).unwrap_or_else(|| panic!("{name} is compiled:\n{ir}"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let calls = |body: &str, n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
@@ -3191,7 +3202,7 @@ fn single(let t: T) -> str:
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let body_of = |name: &str| {
-        let start = ir.find(&format!("@{name}_impl(")).unwrap_or_else(|| panic!("{name} is compiled:\n{ir}"));
+        let start = body_start(&ir, name).unwrap_or_else(|| panic!("{name} is compiled:\n{ir}"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let calls = |body: &str, n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
@@ -3245,7 +3256,7 @@ fn loop_labels(mut ts: list[T]) -> int:
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
-    let start = ir.find("@loop_labels_impl(").unwrap_or_else(|| panic!("loop_labels is compiled:\n{ir}"));
+    let start = body_start(&ir, "loop_labels").unwrap_or_else(|| panic!("loop_labels is compiled:\n{ir}"));
     let body = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
     let call_of = |m: &str| {
         body.lines()
@@ -3311,7 +3322,8 @@ fn floats(let t: Tag) -> int:
     assert_eq!(concat(&label), 0, "{label}");
     assert!(label.contains("call i64 @_ar_text_len(") && label.contains("call i64 @_ar_int_len("), "{label}");
     // ループは変種を呼び、連結を出さない（`CB_LEN` はガードが外れた道の名前による呼び出しの後だけ）
-    let lp = body_of("loop_lens_impl");
+    // `list[Tag]` の仮引数を番地で受け取るので本体は `_pre`（object_memory_plan.md 3-11 の ⅹ）
+    let lp = body_of("loop_lens_pre");
     assert!(lp.contains("call i64 @Tag__label$len_pre("), "{lp}");
     assert_eq!((concat(&lp), uses(&lp, super::CB_LEN), uses(&lp, super::CB_CALL_METHOD_IC)), (0, 1, 1), "{lp}");
     // `len(連結)` と `len(欄)`: 連結を作らない（欄が空のときだけ `CB_LEN`）
@@ -3359,7 +3371,8 @@ fn rec_all(mut rs: list[R]) -> None:
     let rec = body_of("R__rec_pre");
     assert_eq!((uses(&rec, super::CB_ARENA_SAVE), uses(&rec, super::CB_ARENA_COMPACT)), (1, 1), "{rec}");
     // ループは周の保存点を取らない（`rec` は積まない関数。保存点はガードが外れた道の 1 つだけ）
-    let all = body_of("rec_all_impl");
+    // `list[R]` の `mut` の仮引数を番地で受け取るので本体は `_pre`（object_memory_plan.md 3-11 の ⅹ）
+    let all = body_of("rec_all_pre");
     assert_eq!(uses(&all, super::CB_ARENA_SAVE), 1, "{all}");
     assert!(!all.contains(&format!("i32 0, i32 {}\n", super::CB_COMPACT_MANY)), "{all}");
 }
@@ -3535,4 +3548,20 @@ fn outside(let n: int) -> list[H]:
         let m = fresh_masks(f);
         assert!(m.len() == 2 && m.iter().all(|x| x & 4 == 0), "{f}: {m:?}\n{}", body(f));
     }
+}
+
+/// 関数 `f` の本体の定義の位置: `_pre` の変種（番地で受け取る仮引数を持つ関数は本体が `_pre`・object_memory_plan.md 3-10 / 3-11）があれば
+/// その定義、なければ `_impl` の定義（無ければ最初に現れる `@{f}_impl(`）。
+fn body_start(ir: &str, f: &str) -> Option<usize> {
+    let def = |v: &str| {
+        let mut at = 0;
+        for l in ir.split_inclusive('\n') {
+            if l.starts_with("define") && l.contains(&format!("@{f}_{v}(")) {
+                return Some(at);
+            }
+            at += l.len();
+        }
+        None
+    };
+    def("pre").or_else(|| def("impl")).or_else(|| ir.find(&format!("@{f}_impl(")))
 }

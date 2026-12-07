@@ -1010,6 +1010,9 @@ and element method calls without a `_blk` variant convert the block to a handle.
 Element receivers (3-11 ⅸ): `emit_blk_method_call` accepts `xs[i]` / `x.f[i]` as the receiver (`elem_receiver_class`) when the method has
 a `_blk` variant and its result is a number or discarded (the miss path is rewound after the call, `end_slot_elem`); the element block from
 `gen_slot_elem_block` goes in as a `direct` operand (handle made from the block only on the slow path). Measured: 67.8 → 4.1 ns per call.
+`list[C]` parameters (3-11 ⅹ): `list_param_elem` accepts `list[C]` (direct-table class) next to `list[float|int]`, so ⅱ's entry binding and
+ⅲ's passing apply (`AddrList { obj: Some(C), param: Some(var) }`); a free function with a `mut list[C]` parameter gets a `_pre` body. Measured:
+index reads in a `let ps: list[P]` callee 42.6 → 2.1 ns per element.
 
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:

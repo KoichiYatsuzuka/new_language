@@ -90,3 +90,20 @@ except IndexError as x:
 check_eq(len(errs), 5, "an out-of-range receiver")
 # x の 2 倍の和 0+2+4 = 6・bump(10) の和 10+11+12 = 33・最後に xs[0].n = 11
 check_eq(m.local_calls(3), 6.0 + 33.0 + 11.0, "methods of a local list's elements")
+
+# 番地で受け取るインスタンスの並びの仮引数（3-11 の ⅹ）
+mut ps1: list[m.P] = [m.P(1.0, 1), m.P(2.5, 2)]
+check_eq(m.total_x(ps1), 7.0, "a let parameter: for, len and element reads")
+check_eq(m.add_n(ps1, 3), 5, "a mut parameter: appends and an element write")
+check_eq([ps1[0].n, ps1[4].x, len(ps1)], [100, 2.0, 5], "the caller sees the appends and the write")
+check_eq(m.sum_n(ps1), 100 + 2 + 0 + 1 + 2, "element methods of a mut parameter")
+check_eq(ps1[1].n, 3, "the method changed the caller's element")
+check_eq(m.add_n([], 2), 2, "an untyped empty list argument")
+# add_n: n 個（0..n-1）と ps[0].n = 100 → sum_n: 100 + 1 + .. + (n-1)、bump の後 xs[0].n = 101
+check_eq(m.pass_obj(4), (100 + 1 + 2 + 3) * 1000 + 101 * 10 + 4, "a local list passed to mut parameters")
+check_eq(m.pass_poke(0), 0, "an in-range write in the callee")
+try:
+    check_eq(m.pass_poke(3), -1, "unreachable")
+except IndexError as x:
+    errs.append(str(x))
+check_eq(len(errs), 6, "an out-of-range write in the callee (a passed parameter)")

@@ -105,13 +105,15 @@ impl GenCtx<'_> {
             self.owned_build_for.remove(&k);
         }
         let slot = self.addr_list_slot(&l.al);
+        // 欄の番地が空のときだけ使うハンドル（仮引数はそのハンドル・ローカルは 0）
+        let lh = self.addr_list_raw_handle(l);
         if vt == Ty::Handle && self.owned_built.contains_key(&v) {
             let inline = self.fresh_unshared_classes.contains(class);
-            self.emit_list_push_owned(Some(&slot), "0", &v, inline);
+            self.emit_list_push_owned(Some(&slot), &lh, &v, inline);
         } else {
             let h = self.to_handle(&v, vt);
             let fresh = if self.built_regs.contains(&h) { 2 } else { i32::from(self.fresh_regs.contains(&h)) };
-            self.call_cb(CB_LIST_PUSH_AT, &[format!("ptr {slot}"), "i64 0".to_string(), format!("i64 {h}"), format!("i32 {fresh}")]);
+            self.call_cb(CB_LIST_PUSH_AT, &[format!("ptr {slot}"), format!("i64 {lh}"), format!("i64 {h}"), format!("i32 {fresh}")]);
         }
         "0".to_string()
     }
