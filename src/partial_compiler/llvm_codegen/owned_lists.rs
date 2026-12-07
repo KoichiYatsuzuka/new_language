@@ -1,4 +1,4 @@
-// llvm_codegen/owned_lists.rs — 番地で持つ数の `list` のローカル（object_memory_plan.md 3-11 の ⅰ）。
+// llvm_codegen/owned_lists.rs — 番地で持つ数の `list` のローカルと仮引数（object_memory_plan.md 3-11 の ⅰ・ⅱ）。
 //
 // `mut xs: list[float] = [..]` / `mut xs: list[int] = [..]`（要素は展開の無い式・並びの種類は型検査が決めた `F64` / `I64`）の `xs` を、
 // アリーナに積まずに作った `list` の持っている番地で持つ（名前の置き場 `%_owN`・3-9 の後始末に載せる）。置き場は塊の番地を 1 語で持つので、
@@ -13,6 +13,11 @@
 //
 // 当てはまる変数（[`GenCtx::addr_list_candidates`]）: 関数の中で宣言が 1 つだけの `mut` で、ほかに現れるのが全部上の形のもの。入れ子の
 // 関数・`gen`・`async` の本体に現れたら外す。`let` は束縛で凍らせる（書けない・返した値も凍っている）ので外す。
+//
+// 番地で受け取る数の `list` の仮引数（3-11 の ⅱ・[`GenCtx::bind_addr_list_params`]）: 注釈が `list[float]` / `list[int]` で、本体に現れるのが
+// 全部上の形の仮引数（`let` も `mut` も）は、入口で `CB_HANDLE_OBJ` を 1 回呼んで塊の借りた番地を置き場 `%_lpN` に入れ、上と同じ道で操作する。
+// 番地は仮引数のハンドルが関数の終わりまで生かす（手放さない）。外れた道は番地からハンドルを作らず、仮引数のハンドルをそのまま使う。
+// `mut` の仮引数は呼ぶ側と共有するので、呼ぶ側も書き込みと伸びた長さを見る（長さ・領域の番地は操作のたびに塊から読む）。
 
 use crate::ast::{CallArg, Expr, Param, SeqEntry, Stmt};
 use crate::expr_walk::SubPart;
@@ -21,11 +26,17 @@ use std::collections::{HashMap, HashSet};
 use super::*;
 use super::owned::ObjTy;
 
-/// 番地で持つ数の `list` 1 つ（[`GenCtx::addr_lists`] の値）: 持っている番地の置き場（`%_owN`）と要素の型（`Int` / `Float`）。
+/// 番地で持つ数の `list` 1 つ（[`GenCtx::addr_lists`] の値）。
+///
+/// - `al`: 塊の番地の置き場（ローカルは持っている番地の `%_owN`、仮引数は借りた番地の `%_lpN`）
+/// - `elem`: 要素の型（`Int` / `Float`）
+/// - `param`: 仮引数なら、そのハンドルを入れた変数の置き場（外れた道はこのハンドルを使う・3-11 の ⅱ）。ローカルは `None`（外れた道は
+///   番地からハンドルを作る）
 #[derive(Clone, Debug)]
 pub(super) struct AddrList {
     pub(super) al: String,
     pub(super) elem: Ty,
+    pub(super) param: Option<String>,
 }
 
 /// 本体の走査（[`GenCtx::addr_list_candidates`] の材料）。
@@ -170,7 +181,7 @@ impl<'a> GenCtx<'a> {
         let elem_t = if elem == Ty::Float { crate::type_check::InferredType::Float } else { crate::type_check::InferredType::Int };
         let al = self.new_owned_slot(name, ObjTy::List(elem_t));
         self.ec(&format!("store ptr {blk}, ptr {al}"));
-        self.addr_lists.insert(name.to_string(), AddrList { al: al.clone(), elem });
+        self.addr_lists.insert(name.to_string(), AddrList { al: al.clone(), elem, param: None });
         for bits in vals {
             let slot = self.addr_list_slot(&al);
             self.emit_inline_list_push_num(&slot, "0", &bits, elem == Ty::Float);
@@ -205,8 +216,14 @@ impl<'a> GenCtx<'a> {
         self.addr_lists.get(ident_name(e)?).cloned()
     }
 
-    /// 番地で持つ `list` のハンドル（安全網・外れた道）: 塊の番地が空でなければアリーナへ積む（空ならハンドル 0）。
+    /// 番地で持つ `list` のハンドル（安全網・外れた道）: 仮引数ならそのハンドル。ローカルは塊の番地が空でなければアリーナへ積む（空なら
+    /// ハンドル 0）。
     pub(super) fn addr_list_handle(&mut self, l: &AddrList) -> String {
+        if let Some(var) = &l.param {
+            let h = self.fresh_reg();
+            self.ec(&format!("{h} = load i64, ptr {var}"));
+            return h;
+        }
         let b = self.fresh_reg();
         self.ec(&format!("{b} = load ptr, ptr {}", l.al));
         let elem_t = if l.elem == Ty::Float { crate::type_check::InferredType::Float } else { crate::type_check::InferredType::Int };
@@ -222,7 +239,9 @@ impl<'a> GenCtx<'a> {
         let (v, vt) = self.gen_expr(a);
         let bits = self.num_bits(&v, vt, l.elem);
         let slot = self.addr_list_slot(&l.al);
-        self.emit_inline_list_push_num(&slot, "0", &bits, l.elem == Ty::Float);
+        // 欄の番地が空なら、仮引数はそのハンドルで今までの道（ローカルは誤りが積まれているので何もしない）
+        let h = if l.param.is_some() { self.addr_list_handle(&l) } else { "0".to_string() };
+        self.emit_inline_list_push_num(&slot, &h, &bits, l.elem == Ty::Float);
         Some("0".to_string())
     }
 
@@ -341,11 +360,61 @@ impl<'a> GenCtx<'a> {
         true
     }
 
-    /// `for e in xs`（`xs` は番地で持つ数の `list`）の (欄の番地, ハンドル)。ハンドルは 0（欄の番地が空のときだけ使われ、そのときは誤りが
-    /// 積まれている）。
+    /// `for e in xs`（`xs` は番地で持つ数の `list`）の (欄の番地, ハンドル)。ハンドルは欄の番地が空のときだけ使われる: 仮引数はその
+    /// ハンドル、ローカルは 0（誤りが積まれている）。
     pub(super) fn addr_list_iter(&mut self, iter: &Expr) -> Option<(String, String)> {
         let l = self.addr_list_of(iter)?;
-        Some((self.addr_list_slot(&l.al), "0".to_string()))
+        let slot = self.addr_list_slot(&l.al);
+        let h = if l.param.is_some() { self.addr_list_handle(&l) } else { "0".to_string() };
+        Some((slot, h))
+    }
+
+    /// 番地で受け取る数の `list` の仮引数（3-11 の ⅱ）→ 要素の型: 注釈が `list[float]` / `list[int]` で、本体に現れるのが全部このファイルの
+    /// 先頭の形（`append`・`len`・添字の読み書き・`for`・`return`）の仮引数。`let` も `mut` も（`let` の仮引数は書かないので凍った印は
+    /// 見えない）。
+    ///
+    /// 例: `fn total(let xs: list[float]) -> float: for e in xs: ..` の `xs` は `Float`
+    pub(super) fn addr_list_param_candidates(&self, params: &[Param], body: &[Stmt]) -> HashMap<String, Ty> {
+        let mut s = LScan::default();
+        for p in params {
+            *s.decls.entry(p.name.clone()).or_default() += 1;
+        }
+        lscan_stmts(body, false, &mut s);
+        params
+            .iter()
+            .filter(|p| p.name != "self" && s.decls.get(&p.name) == Some(&1) && !s.bad.contains(&p.name))
+            .filter_map(|p| {
+                let t = match p.type_ann.as_deref()? {
+                    "list[float]" => Ty::Float,
+                    "list[int]" => Ty::Int,
+                    _ => return None,
+                };
+                Some((p.name.clone(), t))
+            })
+            .collect()
+    }
+
+    /// 関数の入口: 番地で受け取る数の `list` の仮引数（[`Self::addr_list_param_candidates`]）の塊の番地をハンドルから 1 回だけ取り
+    /// （`CB_HANDLE_OBJ`・借りた番地。仮引数のハンドルが関数の終わりまで生かす）、置き場 `%_lpN` に入れて [`Self::addr_lists`] に登録する。
+    /// 値が数の `list` でなければ番地は空で、どの操作も今までの道（仮引数のハンドル）を通る。
+    pub(super) fn bind_addr_list_params(&mut self, params: &[Param], body: &[Stmt]) {
+        if self.typed_mode || self.blk_mode {
+            return;
+        }
+        let cands = self.addr_list_param_candidates(params, body);
+        for p in params {
+            let Some(&elem) = cands.get(&p.name) else { continue };
+            let Some((var, Ty::Handle)) = self.locals.get(&p.name).cloned() else { continue };
+            let h = self.fresh_reg();
+            self.ec(&format!("{h} = load i64, ptr {var}"));
+            let elem_t = if elem == Ty::Float { crate::type_check::InferredType::Float } else { crate::type_check::InferredType::Int };
+            let a = self.borrow_from_handle(&h, ObjTy::List(elem_t));
+            let al = format!("%_lp{}", self.reg);
+            self.reg += 1;
+            self.ea(&format!("{al} = alloca ptr, align 8"));
+            self.ec(&format!("store ptr {}, ptr {al}", a.reg));
+            self.addr_lists.insert(p.name.clone(), AddrList { al, elem, param: Some(var) });
+        }
     }
 }
 

@@ -975,6 +975,10 @@ helpers `@_ar_list_len_num` / `@_ar_list_get_num` / `@_ar_list_set_num` (tag, bo
 wraps). Misses turn the block into a handle and take the old handle path inside a fallback region; `return xs` and other reads use the
 same conversion. A null block (error pending at creation) is passed as a null slot so every op takes the old path (no-op). Measured
 (7730U): build/append/iterate/index a 100-element list 17.1 → 4.2 ns per element; at run time only alloc, growth and free remain.
+Parameters (3-11 ⅱ): a `list[float]` / `list[int]` parameter (`let` or `mut`) used only in those forms (`addr_list_param_candidates`) gets
+its block once at `_impl` entry via `CB_HANDLE_OBJ` (borrowed; the parameter's handle keeps it alive, never released) into `%_lpN`
+(`bind_addr_list_params`); `AddrList::param` makes the miss paths use the parameter's handle instead of converting the block. Not in
+`_fast` / typed / `gen` variants. Measured: 100-element list passed from compiled code, index 12.6 → 1.41 ns, `for` 2.89 → 0.44 ns per element.
 
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:

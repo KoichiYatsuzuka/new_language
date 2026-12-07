@@ -237,6 +237,9 @@ impl<'a> GenCtx<'a> {
             self.fn_param_trampolines.insert(p.name.clone(), tp_al);
         }
 
+        // 番地で受け取る数の `list` の仮引数（object_memory_plan.md 3-11 の ⅱ・`owned_lists.rs`）
+        self.bind_addr_list_params(params, body);
+
         self.gen_stmts(body);
 
         // Fallback return (unreachable after optimiser)

@@ -132,3 +132,4 @@ native gate/ffi/test_modules/owned_store_module.ar
 native gate/ffi/test_modules/owned_method_module.ar
 native gate/ffi/test_modules/owned_list_module.ar
 native gate/ffi/test_modules/owned_rebind_module.ar
+native gate/ffi/test_modules/owned_list_param_module.ar

@@ -1228,8 +1228,9 @@ fn unknown(let x: Any, let y: int) -> int:
         }
     }
     assert!(uses(&body_of("by_index"), super::CB_SUBSCRIPT_NUM));
+    // `list[float]` の仮引数は番地で受け取るので、外れた道は欄の番地で入る `CB_ITER_BEGIN_NUM_AT`（object_memory_plan.md 3-11 の ⅱ）
     let by_for = body_of("by_for");
-    assert!(uses(&by_for, super::CB_ITER_BEGIN_NUM) && !uses(&by_for, super::CB_ITER_BEGIN), "{by_for}");
+    assert!(uses(&by_for, super::CB_ITER_BEGIN_NUM_AT) && !uses(&by_for, super::CB_ITER_BEGIN), "{by_for}");
     let picked = body_of("picked");
     assert!(picked.contains("icmp eq ") && picked.contains("select i1") && picked.contains("= alloca double"), "{picked}");
     // `else` の無い `if` 式は `None` になりうるので、結果はハンドル
@@ -2323,13 +2324,14 @@ fn text(mut xs: list[str], let i: int, let s: str) -> None:
     };
     let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
     let all = |f: &str| (count(f, super::CB_ELEM_NUM_PTR), count(f, super::CB_SET_ITEM), count(f, super::CB_SUBSCRIPT_NUM));
-    // 番地 1 つにつき、外れの道の `CB_SET_ITEM` 1 つ
-    assert_eq!(all("nums"), (2, 2, 0));
+    // 番地 1 つにつき、外れの道の `CB_SET_ITEM` 1 つ。数の `list` の仮引数（`nums` の `xs`・`fused` / `slow` / `twice` の `xs`）は番地で受け取り、
+    // `@_ar_list_get_num` / `@_ar_list_set_num` の外れた道が `CB_SUBSCRIPT_NUM` / `CB_SET_ITEM`（object_memory_plan.md 3-11 の ⅱ）
+    assert_eq!(all("nums"), (1, 2, 0));
     assert_eq!(count("nums", super::CB_MAKE_FLOAT) + count("nums", super::CB_MAKE_STR_IC), 0);
     assert_eq!(all("mixed"), (0, 2, 0));
     // 作りたてのリストは取り出す（値の種類 3）
     assert!(body("mixed").iter().any(|l| l.contains("call void") && l.contains(", i32 3, i64 ")));
-    assert_eq!(all("fused"), (4, 4, 4));
+    assert_eq!(all("fused"), (1, 4, 4));
     assert_eq!(count("fused", super::CB_GET_ATTR_IC), 1, "`b.xs` is read once");
     let (ptr, set, _) = all("slow");
     assert_eq!((ptr, set), (0, 2));

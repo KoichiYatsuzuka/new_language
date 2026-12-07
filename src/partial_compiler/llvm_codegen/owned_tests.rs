@@ -1103,3 +1103,41 @@ fn not_fresh(let n: int) -> float:
     let n = body("not_fresh_impl");
     assert_eq!(calls(&n, super::CB_ALLOC_INSTANCE), 0, "a name rebound to a shared value keeps the handle: {n:?}");
 }
+
+/// 番地で受け取る数の `list` の仮引数（object_memory_plan.md 3-11 の ⅱ）: `append`・`len`・添字・`for` だけで使う `list[float]` / `list[int]` の
+/// 仮引数は、入口で `CB_HANDLE_OBJ` を 1 回だけ呼んで塊の番地を取り、操作はインラインの関数で行う。値として使う仮引数は今までどおり。
+#[test]
+fn number_list_params_are_used_by_address() {
+    const SRC: &str = "\
+fn scale(mut xs: list[float], let k: float) -> float:
+    mut i = 0
+    while i < len(xs):
+        xs[i] *= k
+        i += 1
+    xs.append(k)
+    mut s = 0.0
+    for e in xs:
+        s += e
+    return s
+
+fn take(let ys: list[float]) -> int:
+    return len(ys)
+
+fn passes(let ys: list[float]) -> int:
+    return take(ys)
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    let s = body("scale_impl");
+    assert_eq!(calls(&s, super::CB_HANDLE_OBJ), 1, "the block is taken once at the entry: {s:?}");
+    for f in ["@_ar_list_push_num(", "@_ar_list_get_num(", "@_ar_list_set_num(", "@_ar_list_len_num("] {
+        assert!(s.iter().any(|l| l.contains(f)), "{f}: {s:?}");
+    }
+    assert_eq!(calls(&s, super::CB_LIST_PUSH_NUM), 0, "{s:?}");
+    let t = body("take_impl");
+    assert_eq!(calls(&t, super::CB_HANDLE_OBJ), 1, "{t:?}");
+    let p = body("passes_impl");
+    assert_eq!(calls(&p, super::CB_HANDLE_OBJ), 0, "a parameter used as a value keeps the handle: {p:?}");
+}

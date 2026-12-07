@@ -1,0 +1,40 @@
+# owned_list_param.ar — 番地で受け取る数の `list` の仮引数（object_memory_plan.md 3-11 の ⅱ）
+# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+import test_modules.owned_list_param_module as m
+from ..lib.check import check_eq
+
+check_eq(m.total([1.0, 2.0, 3.5]), 6.5, "iterate a let parameter")
+check_eq(m.total([]), 0.0, "an empty list")
+check_eq(m.idx_sum([1.0, 2.0, 3.0]), 6.0 + 3.0, "len, index and a negative index")
+mut fs: list[float] = [1.0, 2.0]
+m.scale(fs, 3.0)
+check_eq(fs, [3.5, 6.0], "writes through a mut parameter reach the caller")
+mut ns: list[int] = [1]
+check_eq(m.fill(ns, 10), 11, "appends past the capacity")
+check_eq([ns[0], ns[10], len(ns)], [1, 90, 11], "the caller sees the grown list")
+mut es: list[int] = [1, 2, 3]
+check_eq(m.echo(es), 3, "the loop visits the elements present when it started (as in the VM)")
+check_eq(es, [1, 2, 3, 2, 3, 4], "elements appended while iterating")
+check_eq(m.read_at([1.5, 2.5], -2), 1.5, "a negative index")
+check_eq(m.write_at([1, 2], 1), 1, "an in-range write")
+mut errs: list[str] = []
+try:
+    check_eq(m.read_at([1.5, 2.5], 2), -1.0, "unreachable")
+except IndexError as e:
+    errs.append("read")
+try:
+    check_eq(m.write_at([1, 2], -3), -1, "unreachable")
+except IndexError as e:
+    errs.append("write")
+check_eq(errs, ["read", "write"], "out-of-range indexes raise IndexError")
+# `let` の側は呼ぶ前の写し（長さ 2）、`mut` の側は足した 9.0 を読む
+mut ys: list[float] = [1.0, 2.0]
+check_eq(m.both(ys, ys), 209.0, "the same list as a let and a mut argument")
+check_eq(ys, [1.0, 2.0, 9.0], "the mut side changed the caller's list")
+check_eq(m.same([4, 5]), [4, 5], "a returned parameter")
+mut gs: list[float] = []
+try:
+    check_eq(m.fail_after(gs, 5), -1.0, "unreachable")
+except ValueError as e:
+    errs.append(str(e))
+check_eq([errs[2], gs], ["stop", [0.0, 1.0, 2.0]], "appends before an error stay")
