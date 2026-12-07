@@ -397,10 +397,19 @@ impl<'a> GenCtx<'a> {
         if self.fast_method_id(attr, object, args)? != M::Append {
             return None;
         }
-        let [CallArg::Positional(arg @ Expr::Call { func: cf, .. })] = args else { return None };
+        let [CallArg::Positional(arg)] = args else { return None };
         let Some(T::ListOf(e)) = self.value_ty(object) else { return None };
         let T::NamedInstance(class) = *e else { return None };
-        if self.copy_hook_classes.contains(&class) {
+        let k = self.owned_append_key(arg, &class)?;
+        self.owned_build_for.insert(k);
+        Some(k)
+    }
+
+    /// `list[class]` へ足す引数 `arg` を、アリーナに積まずに作れる（[`Self::owned_call_of`]）なら、その印の鍵（呼ぶ側が `owned_build_for` へ
+    /// 入れ、評価した後で外す）。`class` は `__copy__` を持たず、`arg` はクラスの生成か `class` を持っている番地で返す呼び出し。
+    pub(in crate::partial_compiler::llvm_codegen) fn owned_append_key(&self, arg: &Expr, class: &str) -> Option<usize> {
+        let Expr::Call { func: cf, .. } = arg else { return None };
+        if self.typed_mode || self.blk_mode || self.terminated || self.copy_hook_classes.contains(class) {
             return None;
         }
         // 名前の呼び出しは、ローカルの名前（関数の値）でなく、クラスの生成か持っている番地で返す関数。メソッドの呼び出しは受け手のクラスが
@@ -411,11 +420,7 @@ impl<'a> GenCtx<'a> {
             }
         }
         let (made, k) = self.owned_call_of(arg)?;
-        if made != class {
-            return None;
-        }
-        self.owned_build_for.insert(k);
-        Some(k)
+        (made == class).then_some(k)
     }
 
     /// アリーナに積まずに作った生成の結果 `v`（`owned_built`）を、リストの末尾へ番地のまま移す（`CB_LIST_PUSH_OWNED`・3-10 の ⅴ）。
@@ -423,7 +428,7 @@ impl<'a> GenCtx<'a> {
     /// `CB_LIST_PUSH_AT` / `CB_LIST_PUSH` で入れる。どちらの道でも、呼ぶ前に一時の置き場を空にする（コールバックが参照を受け取る）。
     /// `inline`（欄の番地があり、作りたての値が何も共有しないクラス・3-11 の ⅵ）なら、まず `@_ar_list_push_obj` で容量の内に直接書き、
     /// 書けなかったときだけ field 146（コールバックと同じく写さずに入れる）。
-    fn emit_list_push_owned(&mut self, slot: Option<&str>, lh: &str, v: &str, inline: bool) {
+    pub(in crate::partial_compiler::llvm_codegen) fn emit_list_push_owned(&mut self, slot: Option<&str>, lh: &str, v: &str, inline: bool) {
         let (blk, tmp) = self.owned_built.remove(v).expect("an owned construction");
         self.forget_owned_slot(&tmp);
         if self.terminated {

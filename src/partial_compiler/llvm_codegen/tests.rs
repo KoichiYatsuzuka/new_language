@@ -2968,6 +2968,7 @@ fn plain(let n: int) -> int:
 
 /// 3-1 の ⅳ の ①: 生成の結果（`C(..)`）を `append` するときは `CB_LIST_PUSH` に 2 を渡し、生成の引数に生成の結果があれば
 /// `CB_CONSTRUCT_ARGS_BUILT` で印を渡す。変数の値だけなら今までどおり（`CB_CONSTRUCT_ARGS`・`CB_LIST_PUSH` に 0 / 1）。
+/// ⚠ `list` は仮引数にする（空の `list[H]` のローカルは番地で持たれ、追加が欄の番地の道になる・object_memory_plan.md 3-11 の ⅶ）。
 #[test]
 fn built_values_are_marked_for_stores() {
     let src = "\
@@ -2978,8 +2979,7 @@ class H:
     mut name: str
     mut v: V
 
-fn f(let n: int) -> int:
-    mut hs: list[H] = []
+fn f(mut hs: list[H]) -> int:
     hs.append(H(\"a\", V(1.0)))
     mut w = V(2.0)
     hs.append(H(\"b\", w))

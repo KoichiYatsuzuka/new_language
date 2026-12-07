@@ -1301,3 +1301,47 @@ class Pile:
     let r = body("Pile__add_r_pre");
     assert_eq!(count(&r, "@_ar_list_push_obj("), 0, "{r:?}");
 }
+
+/// 番地で持つインスタンスの並びのローカル（object_memory_plan.md 3-11 の ⅶ）: `mut xs: list[C] = []` は `CB_ALLOC_LIST` で作って名前の置き場に
+/// 持ち、`append(C(..))` は容量の内なら直接書き、`len` / `xs[i].a` / `for` は置き場を欄の番地として使う。ほかの関数へ渡すローカルは今までどおり。
+#[test]
+fn instance_list_locals_are_held_by_address() {
+    const SRC: &str = "\
+class P:
+    mut x: float
+
+fn build(let n: int) -> float:
+    mut xs: list[P] = []
+    for i in range(n):
+        xs.append(P(float(i)))
+    mut s = 0.0
+    for p in xs:
+        s += p.x
+    return s + xs[0].x + float(len(xs))
+
+fn keep(mut ys: list[P]) -> int:
+    return 0
+
+fn passes(let n: int) -> int:
+    mut xs: list[P] = []
+    xs.append(P(1.0))
+    return keep(xs)
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let count = |b: &[String], f: &str| b.iter().filter(|l| l.contains(f)).count();
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    let b = body("build_impl");
+    assert_eq!(calls(&b, super::CB_ALLOC_LIST), 1, "{b:?}");
+    assert_eq!(
+        (count(&b, "@_ar_list_push_obj("), count(&b, "@_ar_list_get_obj("), count(&b, "@_ar_list_len_obj(")),
+        (1, 1, 1),
+        "{b:?}"
+    );
+    assert_eq!(calls(&b, super::CB_ITER_BEGIN_PINNED_AT), 1, "the loop enters with the slot: {b:?}");
+    let bad = slots_live_at_ret(&b);
+    assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
+    let p = body("passes_impl");
+    assert_eq!(calls(&p, super::CB_ALLOC_LIST), 0, "a local passed to a function keeps the handle: {p:?}");
+}

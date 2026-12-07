@@ -1223,7 +1223,7 @@ struct GenCtx<'a> {
     /// 番地で持つことにしたローカル（宣言を出した所で入れる・`owned_locals::AddrLocal`）。
     addr_locals: HashMap<String, owned_locals::AddrLocal>,
     /// この関数で番地で持てる数の `list` のローカル → (初期化式の番地, 要素の型)（object_memory_plan.md 3-11 の ⅰ・`owned_lists.rs`）。
-    addr_list_cands: HashMap<String, (usize, Ty)>,
+    addr_list_cands: HashMap<String, (usize, Ty, Option<String>)>,
     /// 番地で持つことにした数の `list`（宣言を出した所で入れる）。
     addr_lists: HashMap<String, owned_lists::AddrList>,
     /// 番地で受け取る仮引数のうち、本体が `p.c.f` を読むもの（3-10 の ⅵ）→ (入口で得た塊の番地〔空のことがある〕, 仮引数のハンドル

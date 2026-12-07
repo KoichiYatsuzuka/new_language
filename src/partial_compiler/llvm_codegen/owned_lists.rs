@@ -26,6 +26,9 @@
 // 外れた道は番地からハンドルを作り（`AddrList::passed`・道の中で巻き戻す）、`append` と `for` の入口は欄の番地が空でなければそれを使うので
 // 仮引数のハンドルのまま（`addr_list_raw_handle`）。
 //
+// インスタンスの番地の並びの空の `list` のローカル `mut xs: list[C] = []`（3-11 の ⅶ・[`AddrList::obj`]）も同じ置き場で持つ（操作は
+// `obj_lists.rs`）。数の並びの道（添字の読み書き）は通らず、`xs[i]` をそのまま読む形は今までの道（置き場の塊からハンドルを作る）。
+//
 // 数の `list` の欄（3-11 の ⅳ・[`ListAt::Field`]）: `len(x.f)` / `x.f[i]` / `x.f[i] = v` / `x.f[i] op= v`（`x` は名前・`f` は型の決まった欄を持つ
 // クラスの `list[float]` / `list[int]` の欄・添字は何も起こさない `int` の式・書く値は要素と同じ種類の数）は、欄の番地（3-1 の ⅴ の ①・
 // `gen_ref_slot_read_saving`）を上と同じインラインの関数へ渡す。欄が空（初期化の印が無い・塊が取れない）なら今までの読み出しの `x.f` の
@@ -52,6 +55,20 @@ pub(super) struct AddrList {
     pub(super) param: Option<String>,
     /// 呼ぶ側が番地で渡しうる仮引数か（そのときハンドルは 0 でありうる・外れた道は番地からハンドルを作る・3-11 の ⅲ）
     pub(super) passed: bool,
+    /// インスタンスの番地の並び（`list[C]`・3-11 の ⅶ）なら要素のクラス `C`（`elem` は `Handle`）。数の並びは `None`
+    pub(super) obj: Option<String>,
+}
+
+impl AddrList {
+    /// 要素の型（番地の種類の番号と、外れた道でハンドルを作るときに使う）。
+    fn elem_type(&self) -> crate::type_check::InferredType {
+        use crate::type_check::InferredType as T;
+        match (&self.obj, self.elem) {
+            (Some(c), _) => T::NamedInstance(c.clone()),
+            (None, Ty::Float) => T::Float,
+            (None, _) => T::Int,
+        }
+    }
 }
 
 /// 長さ・読み・書きの相手の `list`（欄の番地と外れた道のハンドルの出どころ）。
@@ -77,8 +94,8 @@ impl ListAt {
 #[derive(Default)]
 struct LScan {
     decls: HashMap<String, usize>,
-    /// 候補の宣言 → (初期化式の番地, 要素の型)
-    cands: HashMap<String, (usize, Ty)>,
+    /// 候補の宣言 → (初期化式の番地, 要素の型, インスタンスの並びなら注釈の要素の型の名前)
+    cands: HashMap<String, (usize, Ty, Option<String>)>,
     /// 上の形のほかに現れた名前
     bad: HashSet<String>,
     /// 名前の呼び出し `f(.., xs, ..)`（位置引数だけ）の素の名前の引数を覚えるか（ローカルの候補の走査だけ・3-11 の ⅲ）。覚えない走査では
@@ -106,9 +123,15 @@ fn elem_of(kind: crate::ast::ListElemKind) -> Option<Ty> {
 fn lscan_stmt(stmt: &Stmt, nested: bool, s: &mut LScan) {
     crate::decl_names::each_declared_name(stmt, &mut |n, _, _| *s.decls.entry(n.to_string()).or_default() += 1);
     match stmt {
-        Stmt::Mut(name, Some(_), e @ Expr::List(items, kind), _) if !nested => {
+        Stmt::Mut(name, Some(ann), e @ Expr::List(items, kind), _) if !nested => {
             if let (Some(t), true) = (elem_of(kind.get()), items.iter().all(|i| matches!(i, SeqEntry::Item(_)))) {
-                s.cands.insert(name.clone(), (e as *const Expr as usize, t));
+                s.cands.insert(name.clone(), (e as *const Expr as usize, t, None));
+            }
+            // インスタンスの番地の並びの空の `list`（3-11 の ⅶ）。要素のクラスは注釈から（候補にするかは後でクラスを見て決める）
+            if kind.get() == crate::ast::ListElemKind::Obj && items.is_empty() {
+                if let Some(c) = ann.trim().strip_prefix("list[").and_then(|r| r.strip_suffix(']')) {
+                    s.cands.insert(name.clone(), (e as *const Expr as usize, Ty::Handle, Some(c.trim().to_string())));
+                }
             }
             for i in items {
                 lscan_expr(i.expr(), nested, s);
@@ -199,16 +222,18 @@ impl<'a> GenCtx<'a> {
     /// 関数（仮引数 `params`・本体 `body`）の中で番地で持てる数の `list` のローカル → (初期化式の番地, 要素の型)（このファイルの先頭の条件）。
     /// ⚠ `xs.append` / `len(xs)` / `xs[i]` の形は名前だけを見るので、候補でない名前（インスタンスなど）にも当てはまるが、候補は数の `list` の
     /// 宣言から始めるので関係しない。
-    pub(super) fn addr_list_candidates(&self, params: &[Param], body: &[Stmt]) -> HashMap<String, (usize, Ty)> {
+    pub(super) fn addr_list_candidates(&self, params: &[Param], body: &[Stmt]) -> HashMap<String, (usize, Ty, Option<String>)> {
         let mut s = LScan { allow_pass: true, ..LScan::default() };
         for p in params {
             *s.decls.entry(p.name.clone()).or_default() += 1;
         }
         lscan_stmts(body, false, &mut s);
         let mut out = s.cands.clone();
-        out.retain(|n, (_, elem)| {
+        out.retain(|n, (_, elem, obj)| {
             s.decls.get(n) == Some(&1)
                 && !s.bad.contains(n)
+                // インスタンスの並びは、要素がこのモジュールの番地で読めるクラスのとき（3-11 の ⅶ）
+                && obj.as_deref().is_none_or(|c| self.annotations.is_arrow_class(c) && self.has_direct_table(c))
                 // 引数に渡すのは、同じ要素の型の `list` を番地で受け取る `mut` の仮引数へだけ（共有・3-11 の ⅲ）
                 && s.args.iter().filter(|(a, ..)| a == n).all(|(_, callee, i, k)| {
                     !s.decls.contains_key(callee) && self.list_param_at(callee, *i) == Some(*elem) && self.direct_callee(callee, *k, false)
@@ -234,7 +259,7 @@ impl<'a> GenCtx<'a> {
         if self.typed_mode || self.blk_mode || self.terminated {
             return false;
         }
-        let Some((key, elem)) = self.addr_list_cands.get(name).copied() else { return false };
+        let Some((key, elem, obj)) = self.addr_list_cands.get(name).cloned() else { return false };
         if key != expr as *const Expr as usize {
             return false;
         }
@@ -249,10 +274,10 @@ impl<'a> GenCtx<'a> {
             .collect();
         let cap = vals.len().max(4);
         let blk = self.call_cb(CB_ALLOC_LIST, &[format!("i32 {}", kind.get() as u8), format!("i64 {cap}")]);
-        let elem_t = if elem == Ty::Float { crate::type_check::InferredType::Float } else { crate::type_check::InferredType::Int };
-        let al = self.new_owned_slot(name, ObjTy::List(elem_t));
+        let l = AddrList { al: String::new(), elem, param: None, passed: false, obj };
+        let al = self.new_owned_slot(name, ObjTy::List(l.elem_type()));
         self.ec(&format!("store ptr {blk}, ptr {al}"));
-        self.addr_lists.insert(name.to_string(), AddrList { al: al.clone(), elem, param: None, passed: false });
+        self.addr_lists.insert(name.to_string(), AddrList { al: al.clone(), ..l });
         for bits in vals {
             let slot = self.addr_list_slot(&al);
             self.emit_inline_list_push_num(&slot, "0", &bits, elem == Ty::Float);
@@ -274,7 +299,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 番地で持つ `list` の置き場 `al` を、3-3 の道へ渡す欄の番地にする: 塊の番地が空なら空（今までの道へ回る）、ほかは置き場そのもの。
-    fn addr_list_slot(&mut self, al: &str) -> String {
+    pub(super) fn addr_list_slot(&mut self, al: &str) -> String {
         let (b, isnull, sel) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
         self.ec(&format!("{b} = load ptr, ptr {al}"));
         self.ec(&format!("{isnull} = icmp eq ptr {b}, null"));
@@ -301,14 +326,12 @@ impl<'a> GenCtx<'a> {
             self.ec(&format!("{z} = icmp eq i64 {h}, 0"));
             self.ec(&format!("{b} = load ptr, ptr {}", l.al));
             self.ec(&format!("{sel} = select i1 {z}, ptr {b}, ptr null"));
-            let elem_t = if l.elem == Ty::Float { crate::type_check::InferredType::Float } else { crate::type_check::InferredType::Int };
-            let a = super::owned::Addr { reg: sel, own: super::owned::Own::Borrowed, obj: ObjTy::List(elem_t), nullable: true };
+            let a = super::owned::Addr { reg: sel, own: super::owned::Own::Borrowed, obj: ObjTy::List(l.elem_type()), nullable: true };
             return self.addr_to_handle(&a, &h);
         }
         let b = self.fresh_reg();
         self.ec(&format!("{b} = load ptr, ptr {}", l.al));
-        let elem_t = if l.elem == Ty::Float { crate::type_check::InferredType::Float } else { crate::type_check::InferredType::Int };
-        let a = super::owned::Addr { reg: b, own: super::owned::Own::Borrowed, obj: ObjTy::List(elem_t), nullable: true };
+        let a = super::owned::Addr { reg: b, own: super::owned::Own::Borrowed, obj: ObjTy::List(l.elem_type()), nullable: true };
         self.addr_to_handle(&a, "0")
     }
 
@@ -317,6 +340,9 @@ impl<'a> GenCtx<'a> {
         let Expr::Attr { object, attr, .. } = func else { return None };
         let l = self.addr_list_of(object).filter(|_| attr == "append")?;
         let [CallArg::Positional(a)] = args else { return None };
+        if let Some(class) = l.obj.clone() {
+            return Some(self.gen_addr_obj_list_append(&l, &class, a));
+        }
         let (v, vt) = self.gen_expr(a);
         let bits = self.num_bits(&v, vt, l.elem);
         let slot = self.addr_list_slot(&l.al);
@@ -329,6 +355,10 @@ impl<'a> GenCtx<'a> {
     /// `len(xs)` の `xs` が番地で持つ数の `list` なら、長さ（`i64`）を出す。
     pub(super) fn gen_addr_list_len(&mut self, a: &Expr) -> Option<String> {
         let l = self.addr_list_of(a)?;
+        if l.obj.is_some() {
+            let slot = self.addr_list_slot(&l.al);
+            return Some(self.emit_obj_list_len(&slot, |s| s.addr_list_handle(&l)));
+        }
         Some(self.emit_list_len_at(&ListAt::Local(l)))
     }
 
@@ -368,7 +398,7 @@ impl<'a> GenCtx<'a> {
     /// `xs[i]`（`xs` は番地で持つ数の `list`）を出す。値は要素の型の数。
     pub(super) fn gen_addr_list_get(&mut self, e: &Expr) -> Option<(String, Ty)> {
         let Expr::Subscript { object, index, .. } = e else { return None };
-        let l = self.addr_list_of(object)?;
+        let l = self.addr_list_of(object).filter(|l| l.obj.is_none())?;
         if matches!(**index, Expr::Slice { .. }) {
             return None;
         }
@@ -446,7 +476,7 @@ impl<'a> GenCtx<'a> {
 
     /// `xs[i] = v`（`xs` は番地で持つ数の `list`）を出す（VM と同じ順: 値 → 容器 → 添字）。当てはまらなければ `false`。
     pub(super) fn gen_addr_list_assign(&mut self, object: &Expr, index: &Expr, value: &Expr) -> bool {
-        let Some(l) = self.addr_list_of(object) else { return false };
+        let Some(l) = self.addr_list_of(object).filter(|l| l.obj.is_none()) else { return false };
         if matches!(index, Expr::Slice { .. }) {
             return false;
         }
@@ -476,7 +506,7 @@ impl<'a> GenCtx<'a> {
 
     /// `xs[i] op= v`（`xs` は番地で持つ数の `list`）を出す（VM と同じ順: 右辺 → 容器・添字を 1 回 → 読み → 演算 → 書き）。
     pub(super) fn gen_addr_list_compound(&mut self, object: &Expr, index: &Expr, op: &crate::ast::BinOp, value: &Expr) -> bool {
-        let Some(l) = self.addr_list_of(object) else { return false };
+        let Some(l) = self.addr_list_of(object).filter(|l| l.obj.is_none()) else { return false };
         if matches!(index, Expr::Slice { .. }) {
             return false;
         }
@@ -694,7 +724,7 @@ impl<'a> GenCtx<'a> {
                 self.borrow_from_handle(&h, ObjTy::List(elem_t)).reg
             };
             self.ec(&format!("store ptr {from}, ptr {al}"));
-            self.addr_lists.insert(p.name.clone(), AddrList { al, elem, param: Some(var), passed });
+            self.addr_lists.insert(p.name.clone(), AddrList { al, elem, param: Some(var), passed, obj: None });
         }
     }
 }

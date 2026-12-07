@@ -52,3 +52,18 @@ try:
 except ValueError as x:
     errs.append(str(x))
 check_eq([errs[2], len(pile.qs), pile.qs[22].v], ["stop", 23, -1], "appends before an error stay")
+
+# 番地で持つインスタンスの並びのローカル（3-11 の ⅶ）
+# x の和 10・倍にした n の和 20・長さ 5・最後の x 4
+check_eq(m.local_build(5), 10.0 + 20.0 + 5.0 + 4.0, "a local list built, iterated and written by address")
+mut p0 = m.P(2.0, 7)
+# p は写して入る（xs[0] へ書いても p は 7 のまま）・`let q = xs[1]` は写し（bump の後も 10）
+check_eq(m.local_mixed(p0), 7 * 10000 + 99 * 100 + 10 + 11, "a copied element, a bare element and a method of an element")
+let gv = m.local_give(3)
+check_eq([len(gv), gv[2].n, gv[0].x], [3, 2, 0.5], "a returned local list")
+try:
+    check_eq(m.local_out(1), -1.0, "unreachable")
+except IndexError as x:
+    errs.append(str(x))
+check_eq(len(errs), 4, "an out-of-range local read")
+check_eq(m.local_fail(5), 32, "appends before an error stay")

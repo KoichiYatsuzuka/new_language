@@ -10,6 +10,10 @@
 //   照合のセルを埋める）で、読んだ値は使い終えたら巻き戻す。
 // 添字は欄の番地を得た後で評価するので、何も起こさない `int` の式だけ（`slot_list_index_ok`）。
 //
+// 番地で持つインスタンスの並びのローカル（3-11 の ⅶ・`owned_lists.rs` の `AddrList::obj`）: `mut xs: list[C] = []` を `CB_ALLOC_LIST` で作って名前の
+// 置き場に持ち、置き場を欄の番地として上と同じ道を通る（`len(xs)`・`xs[i].a`・`for` は field 138）。`xs.append(C(..))` は作りたての値を番地の
+// まま移し（3-11 の ⅵ の直接書く道も）、ほかの値は field 135。外れた道の `list` のハンドルは置き場の塊から作る（`addr_list_handle`）。
+//
 // ⚠ 要素の塊を得てから使い終えるまでの間に、利用者のコードを動かすコードを出さないこと（要素が差し替えられると塊が捨てられうる）。
 
 use crate::ast::Expr;
@@ -42,10 +46,30 @@ impl GenCtx<'_> {
         }
     }
 
+    /// `xs` が要素を番地で読めるインスタンスの並びなら要素のクラス: `list[C]` の欄 `x.f`（[`Self::slot_obj_list`]）か、番地で持つ
+    /// インスタンスの並びのローカル（3-11 の ⅶ）。コードは出さない。
+    fn obj_list_class(&self, xs: &Expr) -> Option<String> {
+        if self.typed_mode || self.blk_mode || self.terminated {
+            return None;
+        }
+        match self.addr_list_of(xs).and_then(|l| l.obj) {
+            Some(c) => Some(c),
+            None => self.slot_obj_list(xs),
+        }
+    }
+
     /// `len(x.f)`（`x.f` は `list[C]` の欄）なら、欄の番地から長さ（`i64`）を出す（3-11 の ⅴ）。
     pub(super) fn gen_slot_obj_list_len(&mut self, a: &Expr) -> Option<String> {
         let class = self.slot_obj_list(a)?;
         let (slot, lh, miss) = self.gen_ref_slot_read_saving(a, SlotKind::List)?;
+        let r = self.emit_obj_list_len(&slot, |s| s.field_list_handle(&slot, &lh, T::NamedInstance(class)));
+        self.rewind_slot_miss(&slot, miss);
+        Some(r)
+    }
+
+    /// 欄の番地 `slot`（空なら今までの道）のインスタンスの並びの長さ（`i64`）。札が違う・欄が空なら、`handle` が出す `list` のハンドルで
+    /// `CB_LEN`（道の中で巻き戻す）。
+    pub(super) fn emit_obj_list_len(&mut self, slot: &str, handle: impl FnOnce(&mut Self) -> String) -> String {
         let n = self.fresh_reg();
         self.ec(&format!("{n} = call i64 @_ar_list_len_obj(ptr {slot})"));
         let neg = self.fresh_reg();
@@ -55,7 +79,7 @@ impl GenCtx<'_> {
         self.br_cond(&neg, &b_slow, &b_done);
         self.start_block(&b_slow);
         let region = self.begin_fallback_region();
-        let h = self.field_list_handle(&slot, &lh, T::NamedInstance(class));
+        let h = handle(self);
         let slow = self.call_cb(CB_LEN, &[format!("i64 {h}")]);
         self.end_fallback_region(region);
         let slow_end = self.cur_blk.clone();
@@ -63,21 +87,48 @@ impl GenCtx<'_> {
         self.start_block(&b_done);
         let r = self.fresh_reg();
         self.ec(&format!("{r} = phi i64 [ {n}, %{from} ], [ {slow}, %{slow_end} ]"));
-        self.rewind_slot_miss(&slot, miss);
-        Some(r)
+        r
+    }
+
+    /// `xs.append(a)`（`xs` は番地で持つインスタンスの並びのローカル `l`・要素のクラス `class`・3-11 の ⅶ）。作りたての値は番地のまま
+    /// 並びへ移し（作りたての値が何も共有しないクラスなら容量の内で直接書く・3-11 の ⅵ）、ほかの値は置き場を欄の番地として field 135。
+    pub(super) fn gen_addr_obj_list_append(&mut self, l: &owned_lists::AddrList, class: &str, a: &Expr) -> String {
+        let key = self.owned_append_key(a, class);
+        if let Some(k) = key {
+            self.owned_build_for.insert(k);
+        }
+        let (v, vt) = self.gen_expr(a);
+        if let Some(k) = key {
+            self.owned_build_for.remove(&k);
+        }
+        let slot = self.addr_list_slot(&l.al);
+        if vt == Ty::Handle && self.owned_built.contains_key(&v) {
+            let inline = self.fresh_unshared_classes.contains(class);
+            self.emit_list_push_owned(Some(&slot), "0", &v, inline);
+        } else {
+            let h = self.to_handle(&v, vt);
+            let fresh = if self.built_regs.contains(&h) { 2 } else { i32::from(self.fresh_regs.contains(&h)) };
+            self.call_cb(CB_LIST_PUSH_AT, &[format!("ptr {slot}"), "i64 0".to_string(), format!("i64 {h}"), format!("i32 {fresh}")]);
+        }
+        "0".to_string()
     }
 
     /// `x.f[i]`（`e`・`x.f` は `list[C]` の欄・`i` は何も起こさない `int` の式）の要素の塊を取るコードを出す。当てはまらなければ何も
     /// 出さずに `None`。呼ぶ側は塊を使い終えたら [`Self::end_slot_elem`] を呼ぶ。
     fn gen_slot_elem_block(&mut self, e: &Expr) -> Option<(String, ElemBlock)> {
         let Expr::Subscript { object, index, .. } = e else { return None };
-        let class = self.slot_obj_list(object)?;
+        let class = self.obj_list_class(object)?;
         if !self.slot_list_index_ok(index) {
             return None;
         }
         // 表を先に出しておく（コードを出してから引き返さない）
         let table = self.direct_class_desc(&class)?;
-        let (slot, lh, slot_miss) = self.gen_ref_slot_read_saving(object, SlotKind::List)?;
+        // 番地で持つローカル（3-11 の ⅶ）は置き場を欄の番地として使う（外れた道は置き場の塊からハンドルを作る）
+        let local = self.addr_list_of(object).filter(|l| l.obj.is_some());
+        let (slot, lh, slot_miss) = match &local {
+            Some(l) => (self.addr_list_slot(&l.al), String::new(), None),
+            None => self.gen_ref_slot_read_saving(object, SlotKind::List)?,
+        };
         let (iv, it) = self.gen_expr(index);
         let idx = self.to_i64(&iv, it);
         let cell = self.ic_cell();
@@ -93,7 +144,10 @@ impl GenCtx<'_> {
         self.start_block(&b_slow);
         let save = self.call_cb(CB_ARENA_SAVE, &[]);
         let pushes = self.push_sites;
-        let list_h = self.field_list_handle(&slot, &lh, T::NamedInstance(class.clone()));
+        let list_h = match &local {
+            Some(l) => self.addr_list_handle(l),
+            None => self.field_list_handle(&slot, &lh, T::NamedInstance(class.clone())),
+        };
         let eh = self.call_cb(CB_SUBSCRIPT_KEY, &[format!("i64 {list_h}"), "i32 0".to_string(), format!("i64 {idx}"), "i64 0".to_string()]);
         let slow_p = self.call_cb(CB_INST_BLOCK, &[format!("i64 {eh}"), table, cell]);
         let read_pushes = self.push_sites - pushes;
@@ -119,7 +173,7 @@ impl GenCtx<'_> {
     pub(super) fn gen_slot_elem_read(&mut self, object: &Expr, attr: &str, known_ty: Option<Ty>) -> Option<(String, Ty)> {
         let ty = known_ty.filter(|t| matches!(t, Ty::Int | Ty::Float))?;
         let Expr::Subscript { object: list, .. } = object else { return None };
-        let class = self.slot_obj_list(list)?;
+        let class = self.obj_list_class(list)?;
         self.direct_read_plan(&class, attr, ty)?;
         let (class, eb) = self.gen_slot_elem_block(object)?;
         let r = self
@@ -133,7 +187,7 @@ impl GenCtx<'_> {
     /// 受け手。当てはまらなければ何も出さずに `false`。値が数でなければ今までの道（受け手を評価してハンドルで書く）。
     pub(super) fn gen_slot_elem_write(&mut self, object: &Expr, attr: &str, value: &Expr) -> bool {
         let Expr::Subscript { object: list, index, .. } = object else { return false };
-        let Some(class) = self.slot_obj_list(list) else { return false };
+        let Some(class) = self.obj_list_class(list) else { return false };
         if !self.direct_write_field(&class, attr) || !self.slot_list_index_ok(index) {
             return false;
         }
