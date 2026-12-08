@@ -367,9 +367,15 @@ impl<'a> GenCtx<'a> {
                 (self.gen_seq_literal(kind, elem, &items), Ty::Handle)
             }
 
-            Expr::Dict(pairs, _) => {
+            Expr::Dict(pairs, elem) => {
+                // 値の並びの種類（型検査が書いた・数なら詰める・3-3 の ⅳ）
+                let elem = elem.get();
+                let make = |me: &mut Self, k: String, v: String, n: usize| match elem {
+                    crate::ast::ListElemKind::Val => me.call_cb(CB_MAKE_DICT, &[k, v, format!("i32 {n}")]),
+                    e => me.call_cb(CB_MAKE_DICT_OF, &[k, v, format!("i32 {n}"), format!("i32 {}", e as u8)]),
+                };
                 if pairs.is_empty() {
-                    let r = self.call_cb(CB_MAKE_DICT, &["ptr null".to_string(), "ptr null".to_string(), "i32 0".to_string()]);
+                    let r = make(self, "ptr null".to_string(), "ptr null".to_string(), 0);
                     return (r, Ty::Handle);
                 }
                 let n    = pairs.len();
@@ -400,7 +406,7 @@ impl<'a> GenCtx<'a> {
                     self.ec(&format!("store i64 {kh}, ptr {kp}"));
                     self.ec(&format!("store i64 {vh}, ptr {vp}"));
                 }
-                let r = self.call_cb(CB_MAKE_DICT, &[format!("ptr {karr}"), format!("ptr {varr}"), format!("i32 {n}")]);
+                let r = make(self, format!("ptr {karr}"), format!("ptr {varr}"), n);
                 (r, Ty::Handle)
             }
 

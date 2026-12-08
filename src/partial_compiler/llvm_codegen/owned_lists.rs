@@ -735,7 +735,7 @@ impl<'a> GenCtx<'a> {
 }
 
 /// 要素の型の並びの札。
-fn list_tag(elem: Ty) -> u64 {
+pub(super) fn list_tag(elem: Ty) -> u64 {
     use crate::interpreter::value::{LIST_TAG_F64, LIST_TAG_I64};
     if elem == Ty::Float { LIST_TAG_F64 } else { LIST_TAG_I64 }
 }

@@ -1875,11 +1875,14 @@ fn name_in(let d: dict[str, int], let k: str) -> int:
             .filter(|&n: &usize| n != super::CB_INT_OVERFLOW)
             .collect()
     };
-    assert_eq!(uses("num_lit"), [super::CB_SUBSCRIPT_LIT_NUM; 2]);
+    // 塊の番地を持つ `dict`（object_memory_plan.md 3-3 の ⅳ）: 入口で番地を取り、表を引く。コールバックは外れた道だけ
+    assert_eq!(uses("num_lit"), [super::CB_HANDLE_OBJ, super::CB_SUBSCRIPT_LIT_NUM, super::CB_SUBSCRIPT_LIT_NUM]);
+    let nl = body_start(&ir, "num_lit").expect("num_lit_impl");
+    assert_eq!(ir[nl..].lines().take_while(|l| *l != "}").filter(|l| l.contains("call i64 @_ar_dict_find(")).count(), 2);
     // `-> str` の `return` は呼ぶ側の置き場へ書く（object_memory_plan.md 3-13 の ⅲ・部分にハンドルがあるので 150）
     assert_eq!(uses("text_lit"), [super::CB_SUBSCRIPT_KEY, super::CB_SUBSCRIPT_KEY, super::CB_STR_CONCAT_INTO_H]);
     assert_eq!(uses("boxed"), [super::CB_SUBSCRIPT]);
-    assert_eq!(uses("conds"), [super::CB_CONTAINS_KEY; 2]);
+    assert_eq!(uses("conds"), [super::CB_HANDLE_OBJ, super::CB_CONTAINS_KEY, super::CB_CONTAINS_KEY]);
     assert_eq!(uses("name_in"), [super::CB_COND_BINOP]);
     let start = ir.find("@conds_impl(").unwrap();
     let body: String = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");

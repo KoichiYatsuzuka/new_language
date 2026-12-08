@@ -192,6 +192,8 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_STR_BORROW, "STR_BORROW", Bridge),
     // 置き場の値をアリーナへ移す
     (CB_STR_SLOT_GIVE, "STR_SLOT_GIVE", Bridge),
+    (CB_KEY_SEEDS, "KEY_SEEDS", Runtime),
+    (CB_MAKE_DICT_OF, "MAKE_DICT_OF", Handle),
 ];
 
 /// 欄の番号の (名前, 頼り方の名前)（実行時の回数の報告 `crate::cb_count` が使う）。表に無ければ `None`。

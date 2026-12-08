@@ -111,6 +111,13 @@ pub(crate) struct HKey<'a> {
 }
 
 
+/// [`DictData`] の中の、キーの表（`DictTable`）の位置（バイト・生成コードが読む・3-3 の ⅳ）。
+#[allow(dead_code)]
+pub(crate) const DICT_TABLE_OFFSET: usize = std::mem::offset_of!(DictData, table);
+/// [`DictData`] の中の、値の並び（`ListData`）の位置（バイト）。
+#[allow(dead_code)]
+pub(crate) const DICT_VALS_OFFSET: usize = std::mem::offset_of!(DictData, vals);
+
 /// 借りたままのキー・添字・包含検査の左辺（speed_plan.md 2-15）。整数と文字列は値の箱を作らずに渡せる（コンパイル済みコードの
 /// `d["name"]` / `xs[i]`）。
 #[derive(Debug, Clone, Copy)]

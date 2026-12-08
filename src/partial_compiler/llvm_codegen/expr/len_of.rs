@@ -26,6 +26,10 @@ impl<'a> GenCtx<'a> {
             if let Some(r) = self.gen_str_local_len(a) {
                 return r;
             }
+            // 塊の番地を持つ `dict`（3-3 の ⅳ）
+            if let Some(r) = self.gen_dict_len(a) {
+                return r;
+            }
             // 文字の見るだけの値は 1 文字（3-13 の ⅳ）
             if let Some(r) = self.gen_char_view_len(a) {
                 return r;

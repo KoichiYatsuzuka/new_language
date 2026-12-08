@@ -70,6 +70,31 @@ pub(crate) mod list_block {
     const _: () = assert!(mgmt::READ_MASK | mgmt::WRITE | mgmt::SHARED == !(BUSY_MIN - 1));
 }
 
+/// `dict` の塊の中の位置（生成コードが表を引く・object_memory_plan.md 3-3 の ⅳ・`llvm_codegen/coll_inline.rs` の `@_ar_dict_find`）。
+#[allow(dead_code)] // VS Code 拡張の解析器はネイティブ codegen を持たない
+pub(crate) mod dict_block {
+    use super::super::collections::{DICT_TABLE_OFFSET, DICT_VALS_OFFSET};
+    use super::super::dict_table::{DICT_ENTRIES_OFFSET, DICT_INDEX_OFFSET};
+    use super::super::list_data::{LIST_NUMS_OFFSET, LIST_TAG_OFFSET, NUM_VEC_LEN_OFFSET, NUM_VEC_PTR_OFFSET};
+    use super::{mgmt, CollBlock, DictData};
+
+    /// 中身（`DictData`）の位置
+    const DATA: usize = std::mem::offset_of!(CollBlock<DictData>, data);
+    /// 管理用の語の位置
+    pub const WORD: usize = std::mem::offset_of!(CollBlock<DictData>, word);
+    /// エントリの並びの領域の番地・数の位置
+    pub const ENTRIES_PTR: usize = DATA + DICT_TABLE_OFFSET + DICT_ENTRIES_OFFSET + NUM_VEC_PTR_OFFSET;
+    pub const ENTRIES_LEN: usize = DATA + DICT_TABLE_OFFSET + DICT_ENTRIES_OFFSET + NUM_VEC_LEN_OFFSET;
+    /// 索引（`u32` の並び）の領域の番地・大きさの位置（大きさ 0 なら索引なし）
+    pub const INDEX_PTR: usize = DATA + DICT_TABLE_OFFSET + DICT_INDEX_OFFSET + NUM_VEC_PTR_OFFSET;
+    pub const INDEX_LEN: usize = DATA + DICT_TABLE_OFFSET + DICT_INDEX_OFFSET + NUM_VEC_LEN_OFFSET;
+    /// 値の並び（`ListData`）の種類の札・数の並びの領域の番地の位置
+    pub const VALS_TAG: usize = DATA + DICT_VALS_OFFSET + LIST_TAG_OFFSET;
+    pub const VALS_PTR: usize = DATA + DICT_VALS_OFFSET + LIST_NUMS_OFFSET + NUM_VEC_PTR_OFFSET;
+    /// 管理用の語がこれ以上なら読まない（借用の数・書く借用の印・共有中の印のどれかが立っている）
+    pub const BUSY_MIN: u64 = mgmt::READ1;
+}
+
 /// 中身の型ごとの組み込みの型の記述（D-13）と、共有中の印をたどる走査（D-2・2-7）。
 pub trait CollKind {
     /// 診断 `obj_census` で数える種類（object_memory_plan.md 3-8）。`list` / `dict` / `set` だけ数え、ほかは `None`。

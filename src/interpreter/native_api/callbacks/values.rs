@@ -250,6 +250,19 @@ pub(super) extern "C" fn ar_make_tuple(items_ptr: *const i64, n: i32) -> i64 {
 }
 
 pub(super) extern "C" fn ar_make_dict(keys_ptr: *const i64, vals_ptr: *const i64, n: i32) -> i64 {
+    make_dict_with(keys_ptr, vals_ptr, n, crate::ast::ListElemKind::Val)
+}
+
+/// field 156（object_memory_plan.md 3-3 の ⅳ）: [`ar_make_dict`] と同じ辞書を、値の並びを型検査が書いた種類 `elem`（`ast::ListElemKind` の数）
+/// に詰めて作る（VM の辞書のリテラルと同じ・`PackElems`）。生成コードが表から値を読めるように（`@_ar_dict_val` は数の並びだけ読む）。
+/// 並びの種類は値の意味を変えない（入らない値が来たら `Value` の並びのまま）。
+pub(super) extern "C" fn ar_make_dict_of(keys_ptr: *const i64, vals_ptr: *const i64, n: i32, elem: i32) -> i64 {
+    let elem = u8::try_from(elem).map_or(crate::ast::ListElemKind::Val, crate::ast::ListElemKind::from_u8);
+    make_dict_with(keys_ptr, vals_ptr, n, elem)
+}
+
+/// [`ar_make_dict`] / [`ar_make_dict_of`] の本体。
+fn make_dict_with(keys_ptr: *const i64, vals_ptr: *const i64, n: i32, elem: crate::ast::ListElemKind) -> i64 {
     with_state(|s| {
         let mut st = s.borrow_mut();
         let mut dict = DictData::new("Any".to_string(), "Any".to_string());
@@ -264,6 +277,9 @@ pub(super) extern "C" fn ar_make_dict(keys_ptr: *const i64, vals_ptr: *const i64
                 }
                 break;
             }
+        }
+        if elem != crate::ast::ListElemKind::Val {
+            dict.pack_values(elem);
         }
         st.push_value(Value::Dict(crate::interpreter::DictRef::new(dict)))
     })
@@ -754,6 +770,12 @@ pub(super) extern "C" fn ar_str_borrow(slot: *mut u8, h: i64) {
             super::convert::handle_type_name(h)
         ));
     }
+}
+
+/// field 155（object_memory_plan.md 3-3 の ⅳ）: 辞書のキーのハッシュの種（4 語・プロセスの終わりまで変わらない）の番地。生成コードは
+/// 初めに 1 回だけ呼んで DLL の大域に覚え、整数のキーのハッシュを自分で計算して表を引く（`@_ar_dict_find`）。
+pub(super) extern "C" fn ar_key_seeds() -> *const u64 {
+    crate::interpreter::ops::key_hash::seeds_ptr()
 }
 
 /// field 154（object_memory_plan.md 3-13 の ⅲ）: 生成コードの `str` の置き場 `slot` の値をアリーナへ移したハンドル（参照は移す・置き場は空にする）。

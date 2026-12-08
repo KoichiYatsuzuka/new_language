@@ -42,6 +42,8 @@ impl<'a> GenCtx<'a> {
         self.addr_locals.clear();
         self.addr_lists.clear();
         self.str_slots.clear();
+        self.dict_addrs.clear();
+        self.dict_addr_cands.clear();
         self.char_views.clear();
         self.read_checked_blocks.clear();
         self.addr_param_blocks.clear();
@@ -250,6 +252,8 @@ impl<'a> GenCtx<'a> {
         self.bind_addr_list_params(params, body);
         // 番地で受け取る `str` の仮引数（3-13 の ⅱ・`str_locals.rs`）
         self.bind_str_params(params, body);
+        // 塊の番地を持つ `dict` の仮引数と候補（3-3 の ⅳ・`dict_inline.rs`）
+        self.bind_dict_addrs(params, body);
 
         self.gen_stmts(body);
 
@@ -526,6 +530,8 @@ impl<'a> GenCtx<'a> {
         self.addr_locals.clear();
         self.addr_lists.clear();
         self.str_slots.clear();
+        self.dict_addrs.clear();
+        self.dict_addr_cands.clear();
         self.char_views.clear();
         self.read_checked_blocks.clear();
         self.addr_param_blocks.clear();
@@ -681,6 +687,8 @@ impl<'a> GenCtx<'a> {
         self.addr_locals.clear();
         self.addr_lists.clear();
         self.str_slots.clear();
+        self.dict_addrs.clear();
+        self.dict_addr_cands.clear();
         self.char_views.clear();
         self.read_checked_blocks.clear();
         self.addr_param_blocks.clear();
@@ -774,6 +782,8 @@ impl<'a> GenCtx<'a> {
         self.addr_locals.clear();
         self.addr_lists.clear();
         self.str_slots.clear();
+        self.dict_addrs.clear();
+        self.dict_addr_cands.clear();
         self.char_views.clear();
         self.read_checked_blocks.clear();
         self.addr_param_blocks.clear();

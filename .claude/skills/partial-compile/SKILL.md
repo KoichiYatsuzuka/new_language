@@ -1055,6 +1055,14 @@ the box in place, and only when the box's reference count is 1: field 149 / 150 
 (`SharedText::join_as(.., replacing)`), and the VM's `StrAppendLocal` / `StrAppendGlobal` (`push_replacing`). Every other join builds a new
 box (handle heads — field 103 / 137 —, field heads, `t = s + x`), so uncounted copies (shared arena handles, borrowed parameter slots,
 kind-4 parts) never see a box change. Strings shared with tasks are never grown (the shared bit, `no_live_tasks`). A str field is one word.
+`dict` lookups without callbacks (3-3 ⅲ/ⅳ, `value/dict_table.rs`, `dict_inline.rs`): a dict's keys live in a `repr(C)` entry array
+(`{hash, tag, bits}` — the key is a D-13 tagged slot) plus an open-addressing `u32` index once it has more than 8 entries. A
+`dict[int|str, int|float]` name that is never rebound and is used as `d[..]` / `.. in d` / `len(d)` gets its block address once
+(`CB_HANDLE_OBJ` at the binding, kept in `%_dpN`); `d[k]`, `k in d`, `len(d)` and `d[k] = v` on an existing key (int keys, or string
+literal keys in tables of up to 8 entries) then read the table with `@_ar_dict_find` / `@_ar_dict_val` / `@_ar_dict_put` /
+`@_ar_dict_len` (the int-key hash is computed in IR with seeds from field 155 `key_seeds`, cached in `@_ar_key_seeds`). Misses fall back to
+the old callbacks with the name's handle. Dict literals built by generated code pack their values (field 156 `make_dict_of`), otherwise
+the value list is a `Value` list the inline path cannot read. Measured: `d[3]` 10.2 → 1.5 ns, `"k" in d` 12.2 → 2.3 ns.
 
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:

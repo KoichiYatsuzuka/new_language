@@ -1,0 +1,29 @@
+# dict_inline.ar — 生成コードが `dict` の表を引く（object_memory_plan.md 3-3 の ⅳ）。`d[k]`・`k in d`・`len(d)`・既にあるキーへの
+# `d[k] = v` が、コールバックの道と同じ値・同じ誤りになること。
+import test_modules.dict_inline_module as m
+from ..lib.check import check_eq
+
+let d4: dict[int, float] = {0: 0.5, 1: 1.5, 2: 2.5, 3: 3.5}
+check_eq(m.get_int(d4, 8), 2.0 * (0.5 + 1.5 + 2.5 + 3.5), "int keys, a small table")
+check_eq(m.get_str({"alpha": 3, "beta": 4, "gamma": 7}), 307, "string literal keys")
+check_eq(m.local_big(300), (299 * 300 // 2) * 10 + 300, "a table with an index (300 keys)")
+check_eq(m.has({"a": 1.0, "b": 2.0}, 2), [True, False, False, True, True], "in / not in / len")
+mut big: dict[int, int] = {}
+for i in range(50):
+    big[i * 3] = i
+check_eq(m.int_in(big, 30), [True, False, False], "int in with an index")
+check_eq(m.int_in(big, 31), [False, True, False], "int not found with an index")
+mut px: dict[str, float] = {"x": 0.0}
+check_eq(m.put(px, 10), 15.0, "writes to an existing key and a new key")
+check_eq(px, {"x": 10.0, "new": 5.0}, "the caller sees the writes")
+mut pi: dict[int, int] = {3: 1}
+check_eq(m.put_int(pi), 38 + 20, "int keys written and added")
+check_eq(m.missing(d4, 9), "KeyError 9", "a missing int key")
+check_eq(m.missing_str({"a": 1}), "KeyError 'nope'", "a missing string key")
+mut ch: dict[int, int] = {1: 1, 2: 2}
+check_eq(m.changes(ch), [2, 22, 110, 21, 0], "the table changes inside the function")
+check_eq(m.rebound(0), 10 + 20 + 30 + 2, "a rebound name")
+check_eq(m.others({"k": "v"}, {1.5: 2}), "v2", "other key and value types")
+let holed: dict[int, float] = {1: 2.0}
+check_eq(m.holes(holed), 2.0, "a float table")
+print("ok")

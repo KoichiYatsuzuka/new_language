@@ -321,6 +321,18 @@ impl<'a> GenCtx<'a> {
         // 定数の文字列のキーは、文字列を作らずに渡す（2-15）
         if let Expr::Str(s) = &**index {
             let h = self.to_handle(&obj, ot);
+            let lit = |me: &mut Self| {
+                let ptr = me.str_const(s.as_bytes());
+                me.call_cb(CB_SUBSCRIPT_LIT_NUM, &[
+                    format!("i64 {h}"), ptr, format!("i32 {}", s.len()), format!("i32 {}", kind_of(t)),
+                ])
+            };
+            // 塊の番地を持つ `dict`（3-3 の ⅳ）
+            if let Some(raw) = self.dict_addrs_any().then(|| self.raw_key(index, None)).flatten() {
+                if let Some(r) = self.gen_dict_get_num(object, &raw, t, lit) {
+                    return Some(r);
+                }
+            }
             let ptr = self.str_const(s.as_bytes());
             let bits = self.call_cb(CB_SUBSCRIPT_LIT_NUM, &[
                 format!("i64 {h}"), ptr, format!("i32 {}", s.len()), format!("i32 {}", kind_of(t)),
@@ -329,6 +341,19 @@ impl<'a> GenCtx<'a> {
         }
         let (idx, it) = self.gen_expr(index);
         let h = self.to_handle(&obj, ot);
+        // 塊の番地を持つ `dict` の整数のキー（3-3 の ⅳ）
+        if it == Ty::Int && self.dict_addrs_any() {
+            let raw = ["i32 0".to_string(), format!("i64 {idx}"), "i64 0".to_string()];
+            let (h2, idx2) = (h.clone(), idx.clone());
+            let slow = move |me: &mut Self| {
+                me.call_cb(CB_SUBSCRIPT_NUM, &[
+                    format!("i64 {h2}"), format!("i64 {idx2}"), "i32 0".to_string(), format!("i32 {}", kind_of(t)),
+                ])
+            };
+            if let Some(r) = self.gen_dict_get_num(object, &raw, t, slow) {
+                return Some(r);
+            }
+        }
         let (key, key_kind) = match it {
             Ty::Int => (idx, 0),
             _ => (self.to_handle(&idx, it), 1),
@@ -516,12 +541,21 @@ impl<'a> GenCtx<'a> {
                     let (r, rt) = self.gen_expr(right);
                     let rh = self.to_handle(&r, rt);
                     let key = self.raw_key(left, None).expect("a literal string");
+                    // 塊の番地を持つ `dict`（3-3 の ⅳ・外れたら今までの `CB_CONTAINS_KEY`）
+                    let (rh2, key2) = (rh.clone(), key.clone());
+                    if let Some(c) = self.gen_dict_contains(op, right, &key, move |s| s.emit_contains_key(op, &rh2, key2)) {
+                        return c;
+                    }
                     return self.emit_contains_key(op, &rh, key);
                 }
                 let (l, lt) = self.gen_expr(left);
                 let (r, rt) = self.gen_expr(right);
                 if let (In | NotIn, Ty::Int, Ty::Handle) = (op, lt, rt) {
                     let key = self.raw_key(left, Some((&l, lt))).expect("an integer");
+                    let (r2, key2) = (r.clone(), key.clone());
+                    if let Some(c) = self.gen_dict_contains(op, right, &key, move |s| s.emit_contains_key(op, &r2, key2)) {
+                        return c;
+                    }
                     return self.emit_contains_key(op, &r, key);
                 }
                 if lt != Ty::Handle && rt != Ty::Handle {
@@ -586,7 +620,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `キー in 容器` / `not in` を評価して `i1` を得る（`CB_CONTAINS_KEY`・キーは [`Self::raw_key`]）。
-    fn emit_contains_key(&mut self, op: &BinOp, hay: &str, key: [String; 3]) -> String {
+    pub(super) fn emit_contains_key(&mut self, op: &BinOp, hay: &str, key: [String; 3]) -> String {
         let [kind, a, b] = key;
         let r = self.call_cb(CB_CONTAINS_KEY, &[format!("i64 {hay}"), kind, a, b]);
         let c = self.fresh_reg();

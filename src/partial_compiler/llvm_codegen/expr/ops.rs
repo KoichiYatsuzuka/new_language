@@ -31,6 +31,10 @@ impl<'a> GenCtx<'a> {
         if let Some(c) = self.emit_enum_eq(op, left, right, true) {
             return (c, Ty::Bool);
         }
+        // 塊の番地を持つ `dict` の `k in d`（3-3 の ⅳ・`dict_inline.rs`）
+        if let Some(c) = self.gen_dict_in_expr(op, left, right) {
+            return (c, Ty::Bool);
+        }
 
         let (l, lt) = self.gen_expr(left);
         let (r, rt) = self.gen_expr(right);

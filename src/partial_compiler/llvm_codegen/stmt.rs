@@ -61,6 +61,10 @@ impl<'a> GenCtx<'a> {
                     }
                 };
                 self.store_val(st, &coerced, &ptr.clone());
+                // 塊の番地を持つ `dict`（3-3 の ⅳ）
+                if st == Ty::Handle {
+                    self.after_dict_decl(name, ann, expr, &ptr);
+                }
             }
             Stmt::Assign { name, value, .. } => {
                 // 番地で持つローカルの束縛し直し（3-17）
@@ -142,6 +146,18 @@ impl<'a> GenCtx<'a> {
                     return;
                 }
                 let (oh, key) = self.gen_item_operands(object, index);
+                // 塊の番地を持つ `dict` の既にあるキーへの数（3-3 の ⅳ・外れたら下と同じ今までの道）
+                if matches!(vt, Ty::Int | Ty::Float) && self.sound_num(target) == Some(vt) {
+                    let (oh2, key2, v2) = (oh.clone(), key.clone(), v.clone());
+                    if self.gen_dict_put_num(object, &key, &v, vt, move |s| {
+                        s.with_elem_ptr(&oh2, &key2, vt, |s, p| match p {
+                            Some(p) => s.ec(&format!("store {} {v2}, ptr {p}, align 8", llvm_ty(vt))),
+                            None => s.emit_set_item(&oh2, &key2, &v2, vt),
+                        })
+                    }) {
+                        return;
+                    }
+                }
                 // 要素も値も同じ種類の数なら、今ある要素の番地へ書く（番地が空なら今までの入口）
                 if matches!(vt, Ty::Int | Ty::Float) && !self.typed_mode && !self.blk_mode && self.sound_num(target) == Some(vt) {
                     self.with_elem_ptr(&oh, &key, vt, |s, p| match p {
