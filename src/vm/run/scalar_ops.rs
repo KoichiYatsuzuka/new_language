@@ -115,12 +115,14 @@ unsafe fn write_slot_value<const LIGHT: bool>(kind: crate::interpreter::value::S
                 let r = &*(p as *const crate::interpreter::InstRef);
                 std::ptr::write(dst, Value::Instance(r.clone()));
             }
+            // 札つきの欄（D-13・3-6 の ⅱ）: 外の関数を呼ばない種類は値を作って置き、ほかは見せる値を写す
             SlotKind::Val => {
-                let v = &*(p as *const Value);
-                if LIGHT && !matches!(v, Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::None | Value::Instance(_)) {
-                    return false;
+                if !crate::interpreter::value::write_light_tagged(p, dst) {
+                    if LIGHT {
+                        return false;
+                    }
+                    write_clone(&crate::interpreter::value::view_tagged(p), dst);
                 }
-                write_clone(v, dst);
             }
             SlotKind::Str if !LIGHT => {
                 std::ptr::write(dst, Value::Str((*(p as *const crate::shared_text::SharedText)).clone()))

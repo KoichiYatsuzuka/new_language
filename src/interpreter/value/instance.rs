@@ -256,11 +256,11 @@ pub struct InstanceData {
 /// raw レイアウトを持たないクラスのフィールドの欄の種類（object_memory_plan.md 2-6 の ⅲ）。欄は塊の先頭の語の直後に、クラスの
 /// [`ClassValue::slot_descs`] の並びで置く。初期化したかは語 2（48 番目から先は接頭部の前の bit の並び）、可変かは接頭部の前の bit の
 /// 並び（2-6 の ⅱ）。⚠ 未初期化の欄の中身は 0 のまま（読まない・捨てない）。
-/// ⚠ 2-3〜2-6 の ⅰ は全部の欄が `Option<(Value, bool)>`（40 バイト）、2-6 の ⅱ は `Value`（32 バイト）だった。
+/// ⚠ 2-3〜2-6 の ⅰ は全部の欄が `Option<(Value, bool)>`（40 バイト）、2-6 の ⅱ〜3-6 の ⅰ は型の決まらない欄が `Value`（32 バイト）だった。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum SlotKind {
-    /// どの値も入る欄（`Value`・32 バイト）。型の決まらない欄の札つきの 16 バイト（D-13）はまだ。
+    /// どの値も入る欄: 札つきの 16 バイト（D-13・object_memory_plan.md 3-6 の ⅱ・`tagged_slot.rs`）
     Val = 0,
     /// `float`（`f64`）
     F64 = 1,
@@ -283,7 +283,7 @@ impl SlotKind {
     #[inline(always)]
     pub const fn words(self) -> usize {
         match self {
-            SlotKind::Val => 4,
+            SlotKind::Val => 2,
             _ => 1,
         }
     }
@@ -310,7 +310,7 @@ impl SlotDesc {
     /// 欄の並びを持たないクラス（全部が `Value` の欄）のフィールド `idx` の欄。
     #[inline(always)]
     pub const fn value_at(idx: usize) -> SlotDesc {
-        SlotDesc { kind: SlotKind::Val, word: (idx * 4) as u32, elem: crate::ast::ListElemKind::Val }
+        SlotDesc { kind: SlotKind::Val, word: (idx * 2) as u32, elem: crate::ast::ListElemKind::Val }
     }
 
     /// クラスのフィールドの型の印（`field_tags` / `field_checks`）から欄の並びを決める。全部が `Value` の欄なら空（[`Self::value_at`]）。
@@ -359,7 +359,7 @@ impl SlotDesc {
 fn slot_words_of(class: &ClassValue) -> usize {
     match class.slot_descs.last() {
         Some(d) => d.word as usize + d.kind.words(),
-        None => class.field_count * 4,
+        None => class.field_count * 2,
     }
 }
 
@@ -372,7 +372,7 @@ unsafe fn drop_slot(p: *mut u64, kind: SlotKind) {
     // SAFETY: 呼ぶ側の約束
     unsafe {
         match kind {
-            SlotKind::Val => std::ptr::drop_in_place(p as *mut Value),
+            SlotKind::Val => super::tagged_slot::drop_at(p),
             SlotKind::Str => std::ptr::drop_in_place(p as *mut crate::shared_text::SharedText),
             SlotKind::List => std::ptr::drop_in_place(p as *mut ListRef),
             SlotKind::Dict => std::ptr::drop_in_place(p as *mut DictRef),
@@ -403,7 +403,7 @@ unsafe fn write_slot(p: *mut u64, desc: SlotDesc, v: Value) -> Result<(), Value>
     // SAFETY: 呼ぶ側の約束（欄は `kind` の大きさで、8 バイト境界）
     unsafe {
         match (kind, v) {
-            (SlotKind::Val, v) => std::ptr::write(p as *mut Value, v),
+            (SlotKind::Val, v) => super::tagged_slot::write(p, v),
             (SlotKind::F64, Value::Float(f)) => *(p as *mut f64) = f,
             (SlotKind::F64, Value::Int(n)) => *(p as *mut f64) = n as f64,
             (SlotKind::I64, Value::Int(n)) => *(p as *mut i64) = n,
@@ -434,7 +434,7 @@ unsafe fn view_slot<'a>(p: *mut u64, kind: SlotKind) -> ElemRef<'a> {
     // SAFETY: 呼ぶ側の約束。番地の欄は参照の数を足さずに値の形で見せる（捨てない・`ElemRef::view`）
     unsafe {
         match kind {
-            SlotKind::Val => ElemRef::Ref(&*(p as *const Value)),
+            SlotKind::Val => super::tagged_slot::view(p),
             SlotKind::F64 => ElemRef::num(Value::Float(*(p as *const f64))),
             SlotKind::I64 => ElemRef::num(Value::Int(*(p as *const i64))),
             SlotKind::Bool => ElemRef::view(Value::Bool(*p != 0)),
@@ -914,7 +914,6 @@ impl InstanceData {
                     match kind {
                         SlotKind::F64 => f(&Value::Float(*(p as *const f64))),
                         SlotKind::I64 => f(&Value::Int(*(p as *const i64))),
-                        SlotKind::Val => f(&*(p as *const Value)),
                         kind => f(&view_slot(p, kind)),
                     }
                 })
@@ -1126,10 +1125,7 @@ impl InstanceData {
         match self.slot_at(idx)? {
             // SAFETY: 初期化済みの番地の欄。参照はこの借用の間だけ使う
             (SlotKind::Inst, p) => Some(unsafe { &*(p as *const InstRef) }),
-            (SlotKind::Val, p) => match unsafe { &*(p as *const Value) } {
-                Value::Instance(r) => Some(r),
-                _ => None,
-            },
+            (SlotKind::Val, p) => unsafe { super::tagged_slot::instance(p) },
             _ => None,
         }
     }
@@ -1201,12 +1197,8 @@ impl InstanceData {
         let p = self.slot_ptr(d);
         match (float, d.kind) {
             (true, SlotKind::F64) | (false, SlotKind::I64) => Some(p),
-            // SAFETY: 初期化済みの `Value` の欄
-            (_, SlotKind::Val) => match (float, unsafe { &mut *(p as *mut Value) }) {
-                (false, Value::Int(n)) => Some((n as *mut i64).cast()),
-                (true, Value::Float(f)) => Some((f as *mut f64).cast()),
-                _ => None,
-            },
+            // SAFETY: 初期化済みの札つきの欄
+            (_, SlotKind::Val) => unsafe { super::tagged_slot::num_ptr(p, float) },
             _ => None,
         }
     }
@@ -1229,14 +1221,8 @@ impl InstanceData {
                 (SlotKind::F64, Value::Float(f)) => *(p as *mut f64) = *f,
                 (SlotKind::I64, Value::Int(n)) => *(p as *mut i64) = *n,
                 (SlotKind::Bool, Value::Bool(b)) => *p = *b as u64,
-                (SlotKind::Val, v) => {
-                    let old = &mut *(p as *mut Value);
-                    if std::mem::discriminant(old) != std::mem::discriminant(v) {
-                        return false;
-                    }
-                    // 古い値は同じ種類の何も持たない値なので、捨てずに上書きしてよい（`scalar_ops::copy_plain` と同じ）
-                    std::ptr::copy_nonoverlapping(src.cast::<u8>(), (old as *mut Value).cast::<u8>(), 16);
-                }
+                // 古い値が同じ種類の何も持たない値なら、捨てずに中身を上書きしてよい
+                (SlotKind::Val, v) => return super::tagged_slot::write_plain(p, v),
                 _ => return false,
             }
         }

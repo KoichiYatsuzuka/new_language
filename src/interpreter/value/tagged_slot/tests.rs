@@ -1,0 +1,84 @@
+use super::*;
+
+/// 欄 1 つ（2 語・8 バイト境界）。
+fn slot() -> [u64; 2] {
+    [0, 0]
+}
+
+/// どの種類も書いて読むと同じ値で、札は種類ごと（箱入りは `Value` の箱）。
+#[test]
+fn values_round_trip() {
+    let list = Value::List(ListRef::new(vec![Value::Int(1), Value::str("a")]));
+    let cases: Vec<(Value, u64)> = vec![
+        (Value::None, tag::NONE),
+        (Value::Int(-7), tag::INT),
+        (Value::Int(i64::MIN), tag::INT),
+        (Value::Float(-0.5), tag::FLOAT),
+        (Value::Float(f64::NAN), tag::FLOAT),
+        (Value::Bool(true), tag::BOOL),
+        (Value::str("héllo"), tag::STR),
+        (list, tag::LIST),
+        (Value::Complex(1.0, 2.0), tag::BOXED),
+        (Value::Tuple(ShRc::new(TupleData::new(vec![Value::Int(1), Value::str("t")]))), tag::BOXED),
+    ];
+    for (v, want) in cases {
+        let mut s = slot();
+        let p = s.as_mut_ptr();
+        // SAFETY: 空の欄に書き、読み、捨てる
+        unsafe {
+            write(p, v.clone());
+            assert_eq!(*p, want, "{v:?}");
+            let seen = view(p);
+            let same = crate::interpreter::Interpreter::values_eq_pure(&seen, &v).unwrap_or(false);
+            assert!(same || matches!(v, Value::Float(f) if f.is_nan()), "{v:?} → {:?}", *seen);
+            drop(seen);
+            drop_at(p);
+        }
+    }
+}
+
+/// 番地の値は欄が参照を 1 つ持ち、見せても数は変わらず、捨てると返す。
+#[test]
+fn the_slot_holds_one_reference() {
+    let t = crate::shared_text::SharedText::from("counted");
+    let mut s = slot();
+    let p = s.as_mut_ptr();
+    // SAFETY: 空の欄に書き、読み、捨てる
+    unsafe {
+        write(p, Value::Str(t.clone()));
+        assert_eq!(crate::shared_text::SharedText::ref_count(&t), 2);
+        {
+            let seen = view(p);
+            assert!(matches!(&*seen, Value::Str(x) if &**x == "counted"));
+        }
+        assert_eq!(crate::shared_text::SharedText::ref_count(&t), 2);
+        drop_at(p);
+    }
+    assert_eq!(crate::shared_text::SharedText::ref_count(&t), 1);
+}
+
+/// 数の番地は種類が合うときだけ。同じ種類の何も持たない値だけを上書きする。外の関数を呼ばずに写せる種類。
+#[test]
+fn numbers_and_plain_values() {
+    let mut s = slot();
+    let p = s.as_mut_ptr();
+    // SAFETY: 初期化済みの欄だけを読み書きする
+    unsafe {
+        write(p, Value::Int(5));
+        assert!(num_ptr(p, true).is_none());
+        let n = num_ptr(p, false).expect("an int");
+        *n = 9;
+        assert!(matches!(*view(p), Value::Int(9)));
+        assert!(write_plain(p, &Value::Int(11)) && matches!(*view(p), Value::Int(11)));
+        assert!(!write_plain(p, &Value::Float(1.0)) && matches!(*view(p), Value::Int(11)));
+        let mut out = std::mem::MaybeUninit::<Value>::uninit();
+        assert!(write_light(p, out.as_mut_ptr()) && matches!(out.assume_init_read(), Value::Int(11)));
+        drop_at(p);
+        write(p, Value::str("s"));
+        assert!(!write_plain(p, &Value::None) && !write_light(p, out.as_mut_ptr()) && num_ptr(p, false).is_none());
+        drop_at(p);
+        write(p, Value::None);
+        assert!(write_plain(p, &Value::None) && write_light(p, out.as_mut_ptr()) && matches!(out.assume_init_read(), Value::None));
+        drop_at(p);
+    }
+}
