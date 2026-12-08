@@ -268,7 +268,7 @@ pub enum SlotKind {
     I64 = 2,
     /// `bool`（0 / 1 の語）
     Bool = 3,
-    /// `str`（今の 16 バイトの文字列・D-11 の 8 バイトは 3-6）
+    /// `str`（`SharedText`: 箱の番地の 8 バイト・D-11・object_memory_plan.md 3-6）
     Str = 4,
     /// `list[T]`（`ListRef`・8 バイトの番地）
     List = 5,
@@ -284,7 +284,6 @@ impl SlotKind {
     pub const fn words(self) -> usize {
         match self {
             SlotKind::Val => 4,
-            SlotKind::Str => 2,
             _ => 1,
         }
     }
@@ -292,7 +291,7 @@ impl SlotKind {
 
 // 欄の語の数は 64 ビットの大きさ（⚠ 64 ビットの対象だけ: wasm32 のフロントエンドも同じコードをビルドするが、値を作らない）
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<Value>() == 32 && std::mem::size_of::<crate::shared_text::SharedText>() == 16);
+const _: () = assert!(std::mem::size_of::<Value>() == 32 && std::mem::size_of::<crate::shared_text::SharedText>() == 8);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<InstRef>() == 8 && std::mem::size_of::<ListRef>() == 8 && std::mem::size_of::<DictRef>() == 8);
 

@@ -586,7 +586,7 @@ pub enum Op {
     StrConcat(u16),
     /// `s += <右辺>` / `s = s + a + b ..`（`s` は局所変数の欄 `slot`・部分は静的に `str`・speed_plan.md 3-4・object_memory_plan.md 3-13 の ⅴ）:
     /// 積み場の上の `n` 個の部分を欄の文字列の後ろへ足し、欄の値を結果で置き換える（変数の値を積み場へ写さないので、ほかに持ち手が
-    /// 無ければ参照の数は 1・`SharedText::join_replacing`）。どれかが文字列でなければ、欄の値から `+` を左から順に（同じ値・同じ誤り）。
+    /// 無ければ参照の数は 1 で箱を伸ばす・`SharedText::push_replacing`）。どれかが文字列でなければ、欄の値から `+` を左から順に（同じ値・同じ誤り）。
     StrAppendLocal(u16, u16),
     /// 切り出し `obj[b:e:s]`（speed_plan.md 2-21）: スタックは `[obj, begin, end, step]`（省略は `Nil`）。4 つを pop して結果を push する。
     /// `BuildSlice; Subscript` と同じ結果で、組み込みの値ならスライスの値を作らない。

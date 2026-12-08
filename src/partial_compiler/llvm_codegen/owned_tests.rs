@@ -1471,7 +1471,7 @@ fn keep(let n: int) -> str:
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
     // `-> str` で最後が値の `return` なので、本体は呼ぶ側の置き場へ書く `@build_str`（3-13 の ⅲ）
     let b = body("build_str");
-    assert!(b.iter().any(|l| l.contains("alloca [2 x i64]")), "a 16-byte slot: {b:?}");
+    assert!(b.iter().any(|l| l.starts_with("%_os") && l.contains("= alloca ptr")), "a one-word slot: {b:?}");
     // 初期化・`s += ..`・`s = s + ..`・`return ..`（呼ぶ側の置き場 `%_rs` へ）
     assert_eq!((calls(&b, super::CB_STR_CONCAT_INTO), calls(&b, super::CB_STR_CONCAT_INTO_H)), (4, 0), "{b:?}");
     assert!(b.iter().any(|l| l.contains("(ptr %_rs, ptr %_text")), "the result is written to the caller's slot: {b:?}");
@@ -1482,7 +1482,7 @@ fn keep(let n: int) -> str:
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     // `k = word(i)` は `word` が置き場へ書く関数なので、`k` の置き場を `@word_str` に渡す（3-13 の ⅲ）
     let k = body("keep_str");
-    assert!(k.iter().any(|l| l.contains("call i64 @word_str(i64 ") && l.contains(", ptr %_ow")), "{k:?}");
+    assert!(k.iter().any(|l| l.contains("call i64 @word_str(i64 ") && l.contains(", ptr %_os")), "{k:?}");
     assert_eq!(calls(&k, super::CB_STR_CONCAT), 0, "{k:?}");
 }
 
@@ -1544,7 +1544,7 @@ fn caller(let n: int) -> int:
     assert_eq!(calls(&z, super::CB_STR_BORROW), 1, "{z:?}");
     assert!(z.iter().any(|l| l.contains("call i64 @_ar_text_len(")), "{z:?}");
     let c = body("caller_impl");
-    assert!(c.iter().any(|l| l.contains("@size_pre(i64 0, ptr %_ow")), "the slot is passed: {c:?}");
+    assert!(c.iter().any(|l| l.contains("@size_pre(i64 0, ptr %_os")), "the slot is passed: {c:?}");
     assert_eq!(calls(&c, super::CB_STR_SLOT_HANDLE), 0, "{c:?}");
 }
 
@@ -1602,7 +1602,7 @@ fn guarded(let i: int) -> str:
     let p = body("pick_str");
     assert!(p.iter().any(|l| l.contains("call i64 @word_str(i64 ") && l.ends_with(", ptr %_rs)")), "delegated: {p:?}");
     let l = body("last_str");
-    assert!(l.iter().any(|x| x.contains("call i64 @word_str(i64 ") && x.contains(", ptr %_ow")), "the local's slot: {l:?}");
+    assert!(l.iter().any(|x| x.contains("call i64 @word_str(i64 ") && x.contains(", ptr %_os")), "the local's slot: {l:?}");
     assert_eq!(calls(&l, super::CB_COMPACT_MANY), 0, "nothing is kept at the latch: {l:?}");
     let bad = slots_live_at_ret(&l);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");

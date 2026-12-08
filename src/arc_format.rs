@@ -83,7 +83,8 @@ pub const VERSION_V4: u32 = 4;
 /// - 1: 2-1（語 0 は管理用の語・語 1 はクラスの記述の番地・語 2 は flags・フィールドは語 3 から）
 /// - 2: 2-6 の ⅱ（語 2 の下位 16 bit が flags・上位 48 bit が初期化の印）
 /// - 3: 3-3 の ⅰ（`list` の中身の先頭の語が並びの種類の札・数の並びは続いて領域の番地・長さ・容量。`value::list_block`）
-pub const OBJECT_LAYOUT: u32 = 3;
+/// - 4: 3-6 の ⅰ（`str` は箱の番地だけの 1 語・長さは箱の頭の書いた長さ。`shared_text`・インスタンスの `str` の欄も 1 語）
+pub const OBJECT_LAYOUT: u32 = 4;
 
 /// この arrow のコールバックの表の欄の数（`interpreter::native_api::ArCallbacks` の欄の数）。version 3 の `.arc` の
 /// DLL がこれより大きい表を前提にすれば、読み取りが誤りにする（known_bugs.md #29）。

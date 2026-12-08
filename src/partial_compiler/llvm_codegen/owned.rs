@@ -223,13 +223,10 @@ impl<'a> GenCtx<'a> {
 
     /// 名前 `name` の持っている番地の置き場を作り（入口で null）、スコープの表に積む。
     pub(super) fn new_owned_slot(&mut self, name: &str, obj: ObjTy) -> String {
-        let al = format!("%_ow{}", self.reg);
+        // `str` の置き場は `%_osN`（`SharedText` の並び: 箱の番地だけの 8 バイト・3-13・3-6。後始末は語を箱の番地として読む）、ほかは `%_owN`
+        let al = format!("{}{}", if obj == ObjTy::Str { "%_os" } else { "%_ow" }, self.reg);
         self.reg += 1;
-        // `str` の置き場は `SharedText` の並び（箱の番地・長さの 16 バイト・3-13）。後始末は先頭の語（箱の番地）を読む
-        match obj {
-            ObjTy::Str => self.ea(&format!("{al} = alloca [2 x i64], align 8")),
-            _ => self.ea(&format!("{al} = alloca ptr, align 8")),
-        }
+        self.ea(&format!("{al} = alloca ptr, align 8"));
         self.ea(&format!("store ptr null, ptr {al}"));
         self.owned_scopes.push(OwnedSlot { name: name.to_string(), al: al.clone(), obj });
         al

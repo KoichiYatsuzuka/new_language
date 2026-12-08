@@ -1242,7 +1242,7 @@ struct GenCtx<'a> {
     addr_locals: HashMap<String, owned_locals::AddrLocal>,
     /// この関数で番地で持てる数の `list` のローカル → (初期化式の番地, 要素の型)（object_memory_plan.md 3-11 の ⅰ・`owned_lists.rs`）。
     addr_list_cands: HashMap<String, (usize, Ty, Option<String>)>,
-    /// 番地で持つ `str` のローカルの候補（3-13 の ⅰ・`str_locals.rs`）と、作った置き場（名前 → `%_owN`）
+    /// 番地で持つ `str` のローカルの候補（3-13 の ⅰ・`str_locals.rs`）と、作った置き場（名前 → `%_osN`）
     str_local_cands: HashSet<String>,
     str_slots: HashMap<String, String>,
     /// 文字を回るループの変数（3-13 の ⅳ・`str_views.rs`）: 名前 → (文字の先頭の番地の置き場, バイトの長さの置き場)

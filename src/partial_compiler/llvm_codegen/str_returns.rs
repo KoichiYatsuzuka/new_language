@@ -90,7 +90,7 @@ pub(super) fn str_settle_wrapper(name: &str, wrap: &str, sig: &str) -> String {
     let args = if sig.is_empty() { "ptr %_rs".to_string() } else { format!("{sig}, ptr %_rs") };
     format!(
         "\ndefine internal i64 @{name}_{wrap}({sig}) {{\nentry:\n\
-         \x20 %_rs = alloca [2 x i64], align 8\n\
+         \x20 %_rs = alloca ptr, align 8\n\
          \x20 store ptr null, ptr %_rs\n\
          \x20 %_o = call i64 @{name}_str({args})\n\
          \x20 %_w = icmp eq i64 %_o, {STR_WRITTEN}\n\

@@ -1024,8 +1024,8 @@ task-shared values can be borrowed by another thread. Cost: ~0.3–0.5 ns per ch
 
 **`str` locals by address (3-13 ⅰ, `str_locals.rs`).** A `let` / `mut` `str` local used only as a concatenation leaf, in `len(..)`,
 `return`, `for .. in`, `+=` and rebinding (inside loops only bound to literals / concatenations / numeric `str(..)` — otherwise copying a
-handle into the slot would add a call per round) lives in a 16-byte owned slot laid out like `SharedText` (`#[repr(C)]`, box pointer
-first; released by 3-9's scope cleanup). Writes split the value into `ArTextPart`s and call field 149 `str_concat_into` (no handle parts,
+handle into the slot would add a call per round) lives in a one-word owned slot `%_osN` laid out like `SharedText` (`#[repr(C)]`, the box
+pointer only — the length is the box's `used`, 3-6; released by 3-9's scope cleanup). Writes split the value into `ArTextPart`s and call field 149 `str_concat_into` (no handle parts,
 Runtime, cannot fail) / 150 (with handle parts) which builds the result into the slot (`s += ..` appends into the box's spare room). The slot
 is a kind-4 part in other concatenations and goes to `@_ar_text_len`; other reads take field 151 `str_slot_handle`. Measured: compiled
 `s += "x"` ~30 → ~15 ns per append.
@@ -1035,9 +1035,9 @@ concatenation leaves (incl. `s += c`) holds the string in a temp slot and walks 
 locals); `int(..)` is field 152 `int_of_text` (raw int, not an arena push); other reads build the string with `CB_MAKE_STR`. Measured:
 scanning with comparisons + `int(c)` 49.7 → 3.1 ns per character.
 `str` parameters (3-13 ⅱ): a `str` parameter that is never rebound and used only in ⅰ/ⅳ forms (not `return s`, not a non-view `for`)
-gets a 16-byte slot at entry filled by field 153 `str_borrow` (bitwise borrow, never released; `bind_str_params`). Free functions list it
+gets a one-word slot at entry filled by field 153 `str_borrow` (bitwise borrow, never released; `bind_str_params`). Free functions list it
 in `addr_params` as `"str"`, so `_pre` also takes `ptr %_bpa{i}`; `gen_addr_call_args` passes a caller's `str` slot (handle 0) and the
-callee copies the 16 bytes instead of calling. Measured: a `len`/compare helper called with a slot local 26.6 → 2.5 ns per call.
+callee copies the box pointer instead of calling. Measured: a `len`/compare helper called with a slot local 26.6 → 2.5 ns per call.
 `str` results into the caller's slot (3-13 ⅲ, `str_returns.rs`): a free `-> str` function whose last statement is a valued `return` or a
 `raise`, with no bare `return` and no `try`, and whose every returned value is slot-friendly (literal / concatenation / numeric `str(..)` /
 a `str` slot local / a call to another such function) has its body emitted as `@f_str(.., ptr %_rs)`: `return e` writes `e` into `%_rs`
@@ -1049,6 +1049,12 @@ when a `str` slot local's binding / rebinding value is exactly such a call, or i
 `-> str` function (slot-local candidacy depends on it: `k = word(i)` in a loop). `str_local_candidates` also follows name-to-name copies
 (`keep = w`): both stay slots unless the destination is a handle or a loop would copy a handle in. Measured: `let w = word(i)` in a
 compiled loop 42.4 → 34.3 ns, `k = word(i)` 51.3 → 31.7 ns; a call from the VM ~2% slower (the extra callback).
+`str` values are the box pointer only (3-6 ⅰ, D-11, `shared_text.rs`): the length is the box head's `used` (`TEXT_USED_OFFSET`; generated
+code reads it with `@_ar_text_box_len`, which takes the value for an empty slot). Only a concatenation that replaces its owner's value grows
+the box in place, and only when the box's reference count is 1: field 149 / 150 when the first part is the destination slot itself
+(`SharedText::join_as(.., replacing)`), and the VM's `StrAppendLocal` / `StrAppendGlobal` (`push_replacing`). Every other join builds a new
+box (handle heads — field 103 / 137 —, field heads, `t = s + x`), so uncounted copies (shared arena handles, borrowed parameter slots,
+kind-4 parts) never see a box change. Strings shared with tasks are never grown (the shared bit, `no_live_tasks`). A str field is one word.
 
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:

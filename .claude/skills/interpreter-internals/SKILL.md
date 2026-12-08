@@ -197,7 +197,7 @@ pub struct InstanceData {          // 接頭部（インタープリタだけが
 // bit の並び: 欄ごとの可変の印・48 番目から先の初期化の印（インタープリタだけが使う）
 // 塊: 語 0 管理用の語（参照の数・借用の印・`InstRef` だけが触る）・語 1 クラスの記述の番地・語 2 = flags（下位 16 bit）と
 // フィールド 0〜47 の初期化の印（上位 48 bit・`block::init_bit`）・語 3〜 フィールド（raw レイアウトなら C の並びの数、ほかはクラスの
-// `slot_descs`〔`SlotDesc`〕の並びの型ごとの欄: `float` / `int` / `bool` は 8 バイトの生の値・`str` は 16 バイト・`list` / `dict` / Arrow の
+// `slot_descs`〔`SlotDesc`〕の並びの型ごとの欄: `float` / `int` / `bool` は 8 バイトの生の値・`str` は 8 バイトの箱の番地（長さは箱・object_memory_plan.md 3-6）・`list` / `dict` / Arrow の
 // クラスは 8 バイトの番地・ほかは `Value`〔2-6 の ⅲ〕。未初期化の欄は 0 のまま読まない）。フィールドは `field_ref` / `held_values` / `store_field` などのメソッドだけで読み書きする（2-6 の ⅰ）
 ```
 値として作らない: `InstanceData::new_empty` / `from_c_bytes` / `copy_of` は作りたての `NewInstance`（借用の印なしで読み書きできる）を返し、

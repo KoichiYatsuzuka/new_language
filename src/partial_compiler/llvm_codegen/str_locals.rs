@@ -1,7 +1,7 @@
 // llvm_codegen/str_locals.rs — 番地で持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）。
 //
-// `str` のローカル `s` を、インスタンスの `str` の欄と同じ並び（`SharedText`: 箱の番地・長さの 16 バイト）の置き場 `%_owN` に持つ（3-9 の
-// 後始末に載せる・先頭の語が箱の番地）。値は置き場が持つ参照 1 つで、アリーナに積まない:
+// `str` のローカル `s` を、インスタンスの `str` の欄と同じ並び（`SharedText`: 箱の番地だけの 8 バイト・長さは箱・3-6）の置き場 `%_osN` に持つ
+// （3-9 の後始末に載せる）。値は置き場が持つ参照 1 つで、アリーナに積まない:
 // - 束縛・束縛し直し（`mut s = <str の式>`・`s = <str の式>`）と `s += <str の式>`: 式を連結の部分（`ArTextPart`）に分けて、
 //   field 149 / 150 `str_concat_into` が結果を置き場へ書く（前の値は手放す・`s += ..` / `s = s + ..` は先頭の部分が置き場そのもので、箱に
 //   余白があれば書き足す）。部分にハンドルが無ければインタープリターの状態を使わない（149・3-15 の Runtime）
@@ -13,7 +13,7 @@
 //
 // 番地で受け取る `str` の仮引数（3-13 の ⅱ・[`GenCtx::bind_str_params`]）: 注釈が `str` で書き換えない仮引数（`let` も `mut` も）は、入口で
 // field 153 `str_borrow` が仮引数のハンドルの文字列を参照の数を足さずに置き場へ写し（借りた値・手放さない）、上と同じ道で読む。自由関数の
-// その仮引数は `GenCtx::addr_params` に `str` として載り、`_pre` の `ptr %_bpa{i}` で呼ぶ側の置き場の番地も受け取る（空でなければ 16 バイトを
+// その仮引数は `GenCtx::addr_params` に `str` として載り、`_pre` の `ptr %_bpa{i}` で呼ぶ側の置き場の番地も受け取る（空でなければ箱の番地を
 // 写すだけでコールバックを呼ばない）。呼ぶ側（`gen_addr_call_args`）は番地で持つ `str` のローカル・仮引数をハンドル 0 と置き場の番地で渡す
 // （文字列は書き換わらないので共有してよい）。
 //
@@ -129,7 +129,7 @@ impl GenCtx<'_> {
     }
 
     /// 関数の入口: 番地で受け取る `str` の仮引数（[`Self::str_param_candidates`]）の文字列を置き場へ写し、[`Self::str_slots`] に登録する
-    /// （借りた値・手放さない）。`_pre` で番地を受け取る仮引数は、呼ぶ側の置き場（`%_bpa{i}`）が空でなければその 16 バイトを写し、空なら
+    /// （借りた値・手放さない）。`_pre` で番地を受け取る仮引数は、呼ぶ側の置き場（`%_bpa{i}`）が空でなければその箱の番地を写し、空なら
     /// 仮引数のハンドルから借りる（field 153）。
     pub(super) fn bind_str_params(&mut self, params: &[Param], body: &[Stmt]) {
         if self.typed_mode || self.blk_mode || self.terminated {
@@ -144,7 +144,7 @@ impl GenCtx<'_> {
             let Some((var, Ty::Handle)) = self.locals.get(&p.name).cloned() else { continue };
             let slot = format!("%_sp{}", self.reg);
             self.reg += 1;
-            self.ea(&format!("{slot} = alloca [2 x i64], align 8"));
+            self.ea(&format!("{slot} = alloca ptr, align 8"));
             let h = self.fresh_reg();
             self.ec(&format!("{h} = load i64, ptr {var}"));
             if self.str_param_at(&fname, i) {
@@ -154,13 +154,9 @@ impl GenCtx<'_> {
                 let (b_borrow, b_copy, b_done) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
                 self.br_cond(&nul, &b_borrow, &b_copy);
                 self.start_block(&b_copy);
-                let (w0, p1, w1, d1) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
-                self.ec(&format!("{w0} = load i64, ptr {bpa}, align 8"));
-                self.ec(&format!("{p1} = getelementptr inbounds i8, ptr {bpa}, i64 8"));
-                self.ec(&format!("{w1} = load i64, ptr {p1}, align 8"));
-                self.ec(&format!("store i64 {w0}, ptr {slot}, align 8"));
-                self.ec(&format!("{d1} = getelementptr inbounds i8, ptr {slot}, i64 8"));
-                self.ec(&format!("store i64 {w1}, ptr {d1}, align 8"));
+                let w0 = self.fresh_reg();
+                self.ec(&format!("{w0} = load ptr, ptr {bpa}, align 8"));
+                self.ec(&format!("store ptr {w0}, ptr {slot}, align 8"));
                 self.br(&b_done);
                 self.start_block(&b_borrow);
                 self.call_cb(CB_STR_BORROW, &[format!("ptr {slot}"), format!("i64 {h}")]);

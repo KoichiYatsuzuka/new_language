@@ -65,6 +65,40 @@ fn aliased(let n: int) -> list[str]:
     s += "b"
     return [s, t]
 
+# 余白のある箱を写してから書き足す（object_memory_plan.md 3-6: 箱を指す値が 2 つなので伸ばさず、写した値はそのまま）
+fn aliased_room(let n: int) -> list[str]:
+    mut s = "a"
+    s += "b"
+    let t = s
+    s += "c"
+    mut u = s
+    u += "d"
+    s += "e"
+    return [t, s, u]
+
+# 同じ形で、どの名前も置き場で持つ（連結の葉にだけ現れる）
+fn aliased_slots(let n: int) -> str:
+    mut s = "a"
+    s += "b"
+    let t = s
+    s += "c"
+    mut u = s
+    u += "d"
+    s += "e"
+    return t + "|" + s + "|" + u
+
+fn grow_param(let p: str) -> str:
+    mut q = p
+    q += "!"
+    return q
+
+fn aliased_param(let n: int) -> list[str]:
+    mut s = "a"
+    s += "b"
+    let r = grow_param(s)
+    s += "c"
+    return [s, r]
+
 # 束縛し直しの途中で例外（置き場は前の値のまま）
 fn fail(let i: int) -> str:
     if i > 2:

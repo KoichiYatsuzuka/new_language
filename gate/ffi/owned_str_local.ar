@@ -15,6 +15,9 @@ check_eq(m.digits(12), 0 + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 1 + 0 + 1 + 1, "i
 # "r0-" .. "r9-" は 3 文字、"r10-" .. "r11-" は 4 文字
 check_eq(m.per_round(12), 10 * 3 + 2 * 4, "a variable declared in a loop body")
 check_eq(m.aliased(1), ["ab", "a"], "a copied value does not change")
+check_eq(m.aliased_room(1), ["ab", "abce", "abcd"], "a copied value with spare room does not change")
+check_eq(m.aliased_slots(1), "ab|abce|abcd", "copied slots with spare room do not change")
+check_eq(m.aliased_param(1), ["abc", "ab!"], "a parameter's copy and the caller's string")
 check_eq([m.keep_on_error(1), m.keep_on_error(5)], ["ok", "start+caught"], "an error while rebinding keeps the old value")
 
 # 文字を回る・リテラルとの比べ（3-13 の ⅳ）

@@ -485,9 +485,8 @@ pub(super) fn str_append_local_op(interp: &mut Interpreter, buf: &mut Vec<Value>
     // 部分が 1 つ（`s += x`・`s = s + x`）: 部分を回さない直接の道（回す形にすると `s += "x"` が 1 回 32 → 38 ns になった）
     if n == 1 {
         let rhs = buf.pop().expect("the right-hand side");
-        if let (Value::Str(cur), Value::Str(add)) = (&buf[at], &rhs) {
-            let joined = crate::shared_text::SharedText::join_replacing(cur, add.len(), |w| w.push(add));
-            buf[at] = Value::Str(joined);
+        if let (Value::Str(cur), Value::Str(add)) = (&mut buf[at], &rhs) {
+            cur.push_replacing(add.len(), |w| w.push(add));
             return Ok(());
         }
         let v = append_slow(interp, buf[at].clone(), std::slice::from_ref(&rhs))?;
@@ -535,12 +534,12 @@ pub(super) fn str_append_global_op(interp: &mut Interpreter, chunk: &Chunk, buf:
     super::op_helpers::store_global_miss(interp, chunk, ni, cache, v)
 }
 
-/// 持ち主の値 `cur`（局所変数の欄・グローバルのセル）も `parts` も文字列なら、`cur` の後ろに `parts` を 1 回でつないで `cur` を結果で
-/// 置き換え、`true`（`SharedText::join_replacing`: 持ち主の値を積み場へ写していないので、ほかに持ち手が無ければ参照の数は 1）。
+/// 持ち主の値 `cur`（局所変数の欄・グローバルのセル）も `parts` も文字列なら、`cur` の後ろに `parts` を 1 回でつないで `true`
+/// （`SharedText::push_replacing`: 持ち主の値を積み場へ写していないので、ほかに持ち手が無ければ参照の数は 1 で、箱を伸ばす）。
 /// 文字列でない値があれば何もせず `false`。
 #[inline(always)]
 fn append_in_place(cur: &mut Value, parts: &[Value]) -> bool {
-    let Value::Str(head) = &*cur else { return false };
+    let Value::Str(head) = cur else { return false };
     let mut added = 0;
     for p in parts {
         match p {
@@ -548,14 +547,14 @@ fn append_in_place(cur: &mut Value, parts: &[Value]) -> bool {
             _ => return false,
         }
     }
-    let joined = crate::shared_text::SharedText::join_replacing(head, added, |w| {
+    // 部分は積み場の値（参照の数に入っている）で、`head` と同じ箱でも `head` を伸ばさない（参照の数が 2 以上）
+    head.push_replacing(added, |w| {
         for p in parts {
             if let Value::Str(t) = p {
                 w.push(t);
             }
         }
     });
-    *cur = Value::Str(joined);
     true
 }
 

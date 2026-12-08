@@ -22,7 +22,7 @@ impl GenCtx<'_> {
     /// `e` が文字の見るだけの値 `c`（[`Self::emit_str_view_loop`] のループ変数）か番地で持つ `str` のローカルなら、中身の (番地 `ptr`, バイトの長さ
     /// `i64`) を読むコードを出す。置き場の箱が空（誤りが積まれている）なら長さ -1（どのリテラルとも同じでない）。
     pub(super) fn text_view_of(&mut self, e: &Expr) -> Option<(String, String)> {
-        use crate::shared_text::{TEXT_DATA_OFFSET, TEXT_LEN_OFFSET};
+        use crate::shared_text::TEXT_DATA_OFFSET;
         if let Some((pv, lv)) = ident_name(e).and_then(|n| self.char_views.get(n)).cloned() {
             let (p, l) = (self.fresh_reg(), self.fresh_reg());
             self.ec(&format!("{p} = load ptr, ptr {pv}"));
@@ -30,14 +30,11 @@ impl GenCtx<'_> {
             return Some((p, l));
         }
         let slot = self.str_slot_of(e)?;
-        let (head, isnull) = (self.fresh_reg(), self.fresh_reg());
+        let head = self.fresh_reg();
         self.ec(&format!("{head} = load ptr, ptr {slot}"));
-        self.ec(&format!("{isnull} = icmp eq ptr {head}, null"));
-        let (data, lp, len, l) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        let (data, l) = (self.fresh_reg(), self.fresh_reg());
         self.ec(&format!("{data} = getelementptr inbounds i8, ptr {head}, i64 {TEXT_DATA_OFFSET}"));
-        self.ec(&format!("{lp} = getelementptr inbounds i8, ptr {slot}, i64 {TEXT_LEN_OFFSET}"));
-        self.ec(&format!("{len} = load i64, ptr {lp}"));
-        self.ec(&format!("{l} = select i1 {isnull}, i64 -1, i64 {len}"));
+        self.ec(&format!("{l} = call i64 @_ar_text_box_len(ptr {head}, i64 -1)"));
         Some((data, l))
     }
 
@@ -206,19 +203,16 @@ impl GenCtx<'_> {
         exit: &str,
         head: &mut dyn FnMut(&mut Self),
     ) {
-        use crate::shared_text::{TEXT_DATA_OFFSET, TEXT_LEN_OFFSET};
+        use crate::shared_text::TEXT_DATA_OFFSET;
         // 回る文字列は一時の置き場が持つ（本体が元の変数を書き換えても、回るのは入ったときの値）
         let tmp = self.new_temp_owned_slot(ObjTy::Str);
         self.emit_str_into(&tmp, None, iter);
-        let (headp, isnull) = (self.fresh_reg(), self.fresh_reg());
+        let headp = self.fresh_reg();
         self.ec(&format!("{headp} = load ptr, ptr {tmp}"));
-        self.ec(&format!("{isnull} = icmp eq ptr {headp}, null"));
-        let (data, lp, len, n) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        let (data, n) = (self.fresh_reg(), self.fresh_reg());
         self.ec(&format!("{data} = getelementptr inbounds i8, ptr {headp}, i64 {TEXT_DATA_OFFSET}"));
-        self.ec(&format!("{lp} = getelementptr inbounds i8, ptr {tmp}, i64 {TEXT_LEN_OFFSET}"));
-        self.ec(&format!("{len} = load i64, ptr {lp}"));
         // 箱が空（誤りが積まれている）なら回らない
-        self.ec(&format!("{n} = select i1 {isnull}, i64 0, i64 {len}"));
+        self.ec(&format!("{n} = call i64 @_ar_text_box_len(ptr {headp}, i64 0)"));
         let k = self.reg;
         self.reg += 1;
         let (idx, pv, lv) = (format!("%_svi{k}"), format!("%_svp{k}"), format!("%_svl{k}"));

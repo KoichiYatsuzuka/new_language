@@ -141,9 +141,10 @@ fn expr_has_bare_return(e: &Expr) -> bool {
 }
 
 /// 生成コードが文字数を数える関数（`fn_defs` が使うものだけ）。`@_ar_int_len(i64)` は `str(n)` の文字数（符号と桁）、
-/// `@_ar_text_len(ptr)` は `str` の欄（`SharedText` の番地）の文字数（UTF-8 の続きのバイトでないバイトの数）。
+/// `@_ar_text_len(ptr)` は `str` の欄・置き場（`SharedText` の番地・箱の番地が空なら 0）の文字数（UTF-8 の続きのバイトでないバイトの数）、
+/// `@_ar_text_box_len(ptr, i64)` は箱（空なら第 2 引数）のバイトの長さ（D-11: 長さは箱の頭の書いた長さ・object_memory_plan.md 3-6）。
 pub(super) fn len_helpers(fn_defs: &str) -> String {
-    use crate::shared_text::{TEXT_DATA_OFFSET, TEXT_HEAD_OFFSET, TEXT_LEN_OFFSET};
+    use crate::shared_text::{TEXT_DATA_OFFSET, TEXT_HEAD_OFFSET, TEXT_USED_OFFSET};
     let mut out = String::new();
     if fn_defs.contains("@_ar_int_len(") {
         // 絶対値を符号なしで数える（`i64::MIN` の `0 - n` は 2^63 として正しい）
@@ -169,14 +170,31 @@ done:
 ",
         );
     }
+    if fn_defs.contains("@_ar_text_box_len(") || fn_defs.contains("@_ar_text_len(") {
+        out.push_str(&format!(
+            "\ndefine internal i64 @_ar_text_box_len(ptr %h, i64 %none) alwaysinline {{
+entry:
+  %null = icmp eq ptr %h, null
+  br i1 %null, label %done, label %read
+read:
+  %up = getelementptr inbounds i8, ptr %h, i64 {TEXT_USED_OFFSET}
+  %u = load i32, ptr %up, align 4
+  %n = zext i32 %u to i64
+  br label %done
+done:
+  %r = phi i64 [ %none, %entry ], [ %n, %read ]
+  ret i64 %r
+}}
+"
+        ));
+    }
     if fn_defs.contains("@_ar_text_len(") {
         out.push_str(&format!(
             "\ndefine internal i64 @_ar_text_len(ptr %t) {{
 entry:
   %hp = getelementptr inbounds i8, ptr %t, i64 {TEXT_HEAD_OFFSET}
   %head = load ptr, ptr %hp, align 8
-  %lp = getelementptr inbounds i8, ptr %t, i64 {TEXT_LEN_OFFSET}
-  %len = load i64, ptr %lp, align 8
+  %len = call i64 @_ar_text_box_len(ptr %head, i64 0)
   %data = getelementptr inbounds i8, ptr %head, i64 {TEXT_DATA_OFFSET}
   %empty = icmp eq i64 %len, 0
   br i1 %empty, label %done, label %loop
