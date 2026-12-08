@@ -1229,6 +1229,13 @@ pub struct ArCallbacks {
     pub key_seeds: extern "C" fn() -> *const u64,
     /// (キーの並び, 値の並び, 数, 値の並びの種類) → `make_dict` と同じ辞書を、値の並びを種類に詰めて（field 156・3-3 の ⅳ）
     pub make_dict_of: extern "C" fn(*const i64, *const i64, i32, i32) -> i64,
+    // ── `str` の添字（field 157〜159・3-3 の ⅵ） ──
+    /// (書く置き場, 読む置き場, 添字) → `s[i]` の 1 文字を置き場へ書く（読む `s` が置き場・アリーナに積まない）
+    pub str_char_into: extern "C" fn(*mut u8, *const u8, i64),
+    /// (書く置き場, 読むハンドル, 添字) → 同じ（読む `s` がハンドル）
+    pub str_char_into_h: extern "C" fn(*mut u8, i64, i64),
+    /// (読む置き場, 添字) → `s[i]` のハンドル
+    pub str_char_at: extern "C" fn(*const u8, i64) -> i64,
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

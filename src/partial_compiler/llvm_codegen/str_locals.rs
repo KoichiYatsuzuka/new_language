@@ -302,6 +302,12 @@ impl GenCtx<'_> {
             {
                 return;
             }
+            // `s[i]`（整数の添字・3-3 の ⅵ）: 置き場から 1 文字を読む（値として・置き場へ・リテラルとの比べ）
+            e if !nested && self.str_index_of(e).is_some() => {
+                let (_, index) = self.str_index_of(e).expect("checked");
+                self.sscan_expr(index, nested, s);
+                return;
+            }
             e if ident_name(e).is_some() => {
                 s.bad.insert(ident_name(e).unwrap_or_default().to_string());
                 return;
@@ -325,11 +331,38 @@ impl GenCtx<'_> {
     pub(super) fn str_slot_friendly(&self, e: &Expr) -> bool {
         match e {
             Expr::Str(_) => true,
+            // `s[i]`（3-3 の ⅵ・field 157 / 158 が置き場へ書く）
+            e if self.str_index_of(e).is_some() => true,
             // `str` を呼ぶ側の置き場へ書く関数の呼び出し（3-13 の ⅲ）
             e if self.str_ret_call(e).is_some() => true,
             Expr::BinOp { op: BinOp::Add, left, right, .. } => self.is_concat(left, right),
             e => self.text_call_arg(e).is_some_and(|(_, a)| matches!(self.value_ty(a), Some(T::Int | T::Float))),
         }
+    }
+
+    /// `e` が `s[i]`（`s` は静的に `str` の名前・添字は整数の式で切り出しでない）なら (`s` の式, 添字の式)（3-3 の ⅵ）。
+    pub(super) fn str_index_of<'e>(&self, e: &'e Expr) -> Option<(&'e Expr, &'e Expr)> {
+        let Expr::Subscript { object, index, .. } = e else { return None };
+        if self.typed_mode || self.blk_mode || ident_name(object).is_none() || matches!(**index, Expr::Slice { .. }) {
+            return None;
+        }
+        // 整数のリテラル（負の数 `-1` も: 型検査の印が付かない）か、型が `int` の式
+        let int_index = match &**index {
+            Expr::Int(_) => true,
+            Expr::UnaryOp { op: crate::ast::UnaryOp::Neg, operand } if matches!(**operand, Expr::Int(_)) => true,
+            i => self.value_ty(i) == Some(T::Int),
+        };
+        (int_index && self.value_ty(object) == Some(T::Str)).then_some((&**object, &**index))
+    }
+
+    /// `s[i]`（`s` は番地で持つ `str` のローカル）を値として読む: field 159 で 1 文字のハンドル（今までの添字と同じ 1 回のコールバック）。
+    pub(super) fn gen_str_slot_index(&mut self, e: &Expr) -> Option<(String, Ty)> {
+        let (object, index) = self.str_index_of(e)?;
+        let slot = self.str_slot_of(object)?;
+        let (iv, it) = self.gen_expr(index);
+        let i = self.to_i64(&iv, it);
+        let h = self.call_cb(CB_STR_CHAR_AT, &[format!("ptr {slot}"), format!("i64 {i}")]);
+        Some((h, Ty::Handle))
     }
 
     /// `e` が番地で持つ `str` のローカルの名前なら、その置き場。
@@ -395,6 +428,24 @@ impl GenCtx<'_> {
     pub(super) fn emit_str_into(&mut self, slot: &str, prefix: Option<&str>, e: &Expr) {
         // `str` を呼ぶ側の置き場へ書く関数の呼び出しなら、置き場を渡して書かせる（3-13 の ⅲ・`str_returns.rs`）
         if prefix.is_none() && self.emit_str_call_into(slot, e) {
+            return;
+        }
+        // `s[i]`（3-3 の ⅵ）: 1 文字を置き場へ書く（`s` が置き場なら field 157・ハンドルなら 158。容器 → 添字の順に評価する）
+        if let Some((object, index)) = prefix.is_none().then(|| self.str_index_of(e)).flatten() {
+            match self.str_slot_of(object) {
+                Some(src) => {
+                    let (iv, it) = self.gen_expr(index);
+                    let i = self.to_i64(&iv, it);
+                    self.call_cb(CB_STR_CHAR_INTO, &[format!("ptr {slot}"), format!("ptr {src}"), format!("i64 {i}")]);
+                }
+                None => {
+                    let (ov, ot) = self.gen_expr(object);
+                    let h = self.to_handle(&ov, ot);
+                    let (iv, it) = self.gen_expr(index);
+                    let i = self.to_i64(&iv, it);
+                    self.call_cb(CB_STR_CHAR_INTO_H, &[format!("ptr {slot}"), format!("i64 {h}"), format!("i64 {i}")]);
+                }
+            }
             return;
         }
         let mut cp = self.concat_parts_ir_with(e, false);

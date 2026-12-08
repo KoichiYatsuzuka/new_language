@@ -141,3 +141,4 @@ native gate/ffi/test_modules/owned_str_return_module.ar
 native gate/ffi/test_modules/tagged_fields_module.ar
 native gate/ffi/test_modules/dict_inline_module.ar
 native gate/ffi/test_modules/set_inline_module.ar
+native gate/ffi/test_modules/str_index_module.ar

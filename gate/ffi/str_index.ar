@@ -1,0 +1,16 @@
+# str_index.ar — 番地で持つ `str` の `s[i]`（object_memory_plan.md 3-3 の ⅵ）。置き場へ 1 文字を書く・リテラルとの比べを中身で行う・
+# 値として読むのが、今までの添字と同じ値・同じ誤りになること。
+import test_modules.str_index_module as m
+from ..lib.check import check_eq
+
+check_eq(m.last_char(10), "d!", "a slot written from a slot in a loop")
+check_eq(m.picks("hé😀lo"), "ho😀", "parameters, negative and non-ASCII")
+check_eq(m.count_a("banana"), 3 + 300, "comparisons with a literal")
+check_eq(m.count_a("éa"), 1 + 100, "a comparison after a non-ASCII character")
+check_eq([m.tail_is("xyz"), m.tail_is("zy")], [True, False], "a negative index in a comparison")
+check_eq(m.as_values("abc"), ["a", "b", "c"], "s[i] as a value")
+check_eq(m.out_of_range("ab", 5), "keep|string index 5 out of range", "IndexError keeps the slot")
+check_eq(m.out_of_range("ab", -3), "keep|string index -3 out of range", "a negative index out of range")
+check_eq(m.compare_out_of_range("ab", 9), "string index 9 out of range", "IndexError in a comparison")
+check_eq(m.from_handle(["xy"]), "yxy", "the source is a handle")
+print("ok")

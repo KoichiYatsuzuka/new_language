@@ -772,6 +772,79 @@ pub(super) extern "C" fn ar_str_borrow(slot: *mut u8, h: i64) {
     }
 }
 
+/// `s[i]` の 1 文字（VM の `str` の添字と同じ・負の添字は後ろから）。範囲の外は `IndexError`（VM と同じ文面）を積んで `None`。
+fn char_of(s: &str, i: i64) -> Option<SharedText> {
+    let c = crate::interpreter::ops::item_fast::char_at(s, i);
+    if c.is_none() {
+        set_native_error(format!("IndexError: string index {i} out of range"));
+    }
+    c
+}
+
+/// field 157（object_memory_plan.md 3-3 の ⅵ）: 生成コードの `str` の置き場 `src` の `s[i]` の 1 文字を置き場 `dst` へ書く（前の値は手放す・
+/// アリーナに積まない）。誤りが積まれていれば・範囲の外（`IndexError`）なら `dst` は書かない（前の値のまま）。
+pub(super) extern "C" fn ar_str_char_into(dst: *mut u8, src: *const u8, i: i64) {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return;
+    }
+    // SAFETY: 生成コードの `str` の置き場（`dst` と同じでもよい: 1 文字を作ってから書く）
+    let c = match unsafe { &*src.cast::<StrSlot>() } {
+        Some(t) => char_of(t, i),
+        None => return,
+    };
+    if let Some(c) = c {
+        // SAFETY: 生成コードの `str` の置き場
+        drop(unsafe { std::ptr::replace(dst.cast::<StrSlot>(), Some(c)) });
+    }
+}
+
+/// field 158（3-3 の ⅵ）: [`ar_str_char_into`] の、読む `s` がハンドルの版（文字列でなければ `TypeError`・置き場は書かない）。
+pub(super) extern "C" fn ar_str_char_into_h(dst: *mut u8, h: i64, i: i64) {
+    let c = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return Ok(None);
+        }
+        match st.arena.get(h as usize) {
+            Some(Value::Str(t)) => Ok(Some(crate::interpreter::ops::item_fast::char_at(t, i))),
+            _ => Err(()),
+        }
+    });
+    let c = match c {
+        Ok(None) => return,
+        Ok(Some(Some(c))) => c,
+        Ok(Some(None)) => {
+            set_native_error(format!("IndexError: string index {i} out of range"));
+            return;
+        }
+        Err(()) => {
+            set_native_error(format!(
+                "TypeError: expected 'str' (the static type of the value), but got '{}' at run time",
+                super::convert::handle_type_name(h)
+            ));
+            return;
+        }
+    };
+    // SAFETY: 生成コードの `str` の置き場
+    drop(unsafe { std::ptr::replace(dst.cast::<StrSlot>(), Some(c)) });
+}
+
+/// field 159（3-3 の ⅵ）: 生成コードの `str` の置き場 `src` の `s[i]` をアリーナへ積んだハンドル（範囲の外は `IndexError` を積んで `None`）。
+pub(super) extern "C" fn ar_str_char_at(src: *const u8, i: i64) -> i64 {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return TL_NONE;
+    }
+    // SAFETY: 生成コードの `str` の置き場
+    let c = match unsafe { &*src.cast::<StrSlot>() } {
+        Some(t) => char_of(t, i),
+        None => return TL_NONE,
+    };
+    match c {
+        Some(c) => with_state(|s| s.borrow_mut().push_value(Value::Str(c))),
+        None => TL_NONE,
+    }
+}
+
 /// field 155（object_memory_plan.md 3-3 の ⅳ）: 辞書のキーのハッシュの種（4 語・プロセスの終わりまで変わらない）の番地。生成コードは
 /// 初めに 1 回だけ呼んで DLL の大域に覚え、整数のキーのハッシュを自分で計算して表を引く（`@_ar_dict_find`）。
 pub(super) extern "C" fn ar_key_seeds() -> *const u64 {

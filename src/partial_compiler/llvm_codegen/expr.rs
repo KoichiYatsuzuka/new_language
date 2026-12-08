@@ -306,6 +306,10 @@ impl<'a> GenCtx<'a> {
                 if let Some(r) = self.gen_addr_list_get(expr) {
                     return r;
                 }
+                // 番地で持つ `str` のローカルの `s[i]`（3-3 の ⅵ）
+                if let Some(r) = self.gen_str_slot_index(expr) {
+                    return r;
+                }
                 // 数の `list` の欄（3-11 の ⅳ）
                 if let Some(r) = self.gen_slot_list_get(expr) {
                     return r;

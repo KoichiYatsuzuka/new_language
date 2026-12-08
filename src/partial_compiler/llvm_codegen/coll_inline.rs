@@ -178,7 +178,49 @@ no:
     // （インラインに展開すると LLVM が長さを定数にして畳む）
     // `dict` を引く関数（3-3 の ⅳ・`dict_inline.rs`）。文字列のキーの比べに `@_ar_bytes_eq` を使う
     out.push_str(&super::dict_inline::dict_helpers(fn_defs));
-    if fn_defs.contains("@_ar_bytes_eq(") || fn_defs.contains("@_ar_dict_find(") || fn_defs.contains("@_ar_set_find(") {
+    // `s[i]` の 1 バイト（3-3 の ⅵ・`str_views.rs`）: 置き場の箱があり、添字が 0 以上で範囲の内、先頭から添字までが ASCII なら、その文字の
+    // 番地を `out` へ書いて真（文字の番号とバイトの位置が同じ）。ほかは偽
+    if fn_defs.contains("@_ar_text_char_at(") {
+        use crate::shared_text::{TEXT_DATA_OFFSET, TEXT_USED_OFFSET};
+        out.push_str(&format!(
+            "
+define internal i1 @_ar_text_char_at(ptr %slot, i64 %i, ptr %out) alwaysinline {{
+entry:
+  %box = load ptr, ptr %slot, align 8
+  %nul = icmp eq ptr %box, null
+  %neg = icmp slt i64 %i, 0
+  %bad = or i1 %nul, %neg
+  br i1 %bad, label %no, label %len
+len:
+  %up = getelementptr inbounds i8, ptr %box, i64 {TEXT_USED_OFFSET}
+  %u32 = load i32, ptr %up, align 4
+  %u = zext i32 %u32 to i64
+  %in = icmp slt i64 %i, %u
+  br i1 %in, label %scan, label %no
+scan:
+  %data = getelementptr inbounds i8, ptr %box, i64 {TEXT_DATA_OFFSET}
+  br label %loop
+loop:
+  %k = phi i64 [ 0, %scan ], [ %k1, %next ]
+  %bp = getelementptr inbounds i8, ptr %data, i64 %k
+  %b = load i8, ptr %bp, align 1
+  %ascii = icmp sge i8 %b, 0
+  br i1 %ascii, label %next, label %no
+next:
+  %k1 = add i64 %k, 1
+  %more = icmp sle i64 %k1, %i
+  br i1 %more, label %loop, label %yes
+yes:
+  %cp = getelementptr inbounds i8, ptr %data, i64 %i
+  store ptr %cp, ptr %out, align 8
+  ret i1 true
+no:
+  ret i1 false
+}}
+"
+        ));
+    }
+    if fn_defs.contains("@_ar_bytes_eq(") || fn_defs.contains("@_ar_dict_find(") || fn_defs.contains("@_ar_set_find(") || fn_defs.contains("@_ar_text_char_at(") {
         out.push_str(
             "
 define internal i1 @_ar_bytes_eq(ptr %a, i64 %alen, ptr %b, i64 %blen) alwaysinline {

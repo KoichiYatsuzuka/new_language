@@ -1067,6 +1067,9 @@ the value list is a `Value` list the inline path cannot read. Measured: `d[3]` 1
 tag, bits}` entries, open-addressing index past 8 entries; built lazily, dropped on any `Vec` mutation) with `@_ar_set_find` /
 `@_ar_set_len`, comparing by set rules (an int equals a float element of the same value). A missing copy falls back to `CB_CONTAINS_KEY`,
 which builds it for the next lookup. `OBJECT_LAYOUT` 6 covers the dict table and the set key copy. Measured: `4 in s` 12.3 → 4.4 ns.
+`s[i]` on `str` slot locals/parameters (3-3 ⅵ, `str_index_of`): `c = s[i]` into a slot is field 157 `str_char_into` (slot source,
+Runtime) / 158 (handle source); `s[i] == "x"` compares the byte inline when the prefix up to `i` is ASCII (`@_ar_text_char_at`), else
+field 159 `str_char_at` builds the one-character handle as any other value read of `s[i]` does. Measured: `let c = s[2]` 15.0 → 5.1 ns.
 
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:

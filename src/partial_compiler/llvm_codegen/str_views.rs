@@ -43,6 +43,13 @@ impl GenCtx<'_> {
         if !matches!(op, BinOp::Eq | BinOp::NotEq) || self.typed_mode || self.blk_mode {
             return None;
         }
+        // `s[i] == "x"`（`s` は番地で持つ `str` のローカル・3-3 の ⅵ）
+        match (left, right) {
+            (v, Expr::Str(s)) | (Expr::Str(s), v) if self.str_index_of(v).is_some_and(|(o, _)| self.str_slot_of(o).is_some()) => {
+                return Some(self.gen_char_index_eq_lit(op, v, s));
+            }
+            _ => {}
+        }
         let (view, lit) = match (left, right) {
             (v, Expr::Str(s)) if self.is_text_view(v) => (v, s),
             (Expr::Str(s), v) if self.is_text_view(v) => (v, s),
@@ -58,6 +65,51 @@ impl GenCtx<'_> {
         let ne = self.fresh_reg();
         self.ec(&format!("{ne} = xor i1 {eq}, true"));
         Some((ne, Ty::Bool))
+    }
+
+    /// `s[i] == lit` / `!=`（`v` は `s[i]`・`s` は番地で持つ `str` のローカル）: 先頭から添字の文字までが ASCII で範囲の内なら、その 1 バイトと
+    /// リテラルを比べる（文字列を作らない・`@_ar_text_char_at`）。外れたら（負の添字・ASCII でない・範囲の外）field 159 で 1 文字のハンドルを
+    /// 作って今までの比べ（範囲の外の `IndexError` も今までどおり）。
+    fn gen_char_index_eq_lit(&mut self, op: &BinOp, v: &Expr, lit: &crate::shared_text::SharedText) -> (String, Ty) {
+        let (object, index) = self.str_index_of(v).expect("checked by the caller");
+        let slot = self.str_slot_of(object).expect("checked by the caller");
+        let (iv, it) = self.gen_expr(index);
+        let i = self.to_i64(&iv, it);
+        let k = self.reg;
+        self.reg += 1;
+        let (out, res) = (format!("%_tco{k}"), format!("%_tcr{k}"));
+        self.ea(&format!("{out} = alloca ptr, align 8"));
+        self.ea(&format!("{res} = alloca i1, align 1"));
+        let ok = self.fresh_reg();
+        self.ec(&format!("{ok} = call i1 @_ar_text_char_at(ptr {slot}, i64 {i}, ptr {out})"));
+        let (b_fast, b_slow, b_done) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&ok, &b_fast, &b_slow);
+        self.start_block(&b_fast);
+        let p = self.fresh_reg();
+        self.ec(&format!("{p} = load ptr, ptr {out}"));
+        let lp = self.str_const(lit.as_bytes());
+        let eq = self.fresh_reg();
+        self.ec(&format!("{eq} = call i1 @_ar_bytes_eq(ptr {p}, i64 1, {lp}, i64 {})", lit.len()));
+        self.ec(&format!("store i1 {eq}, ptr {res}"));
+        self.br(&b_done);
+        self.start_block(&b_slow);
+        let region = self.begin_fallback_region();
+        let h = self.call_cb(CB_STR_CHAR_AT, &[format!("ptr {slot}"), format!("i64 {i}")]);
+        let (lv, lt) = self.gen_expr(&Expr::Str(lit.clone()));
+        let lh = self.to_handle(&lv, lt);
+        let c = self.emit_cond_binop(&BinOp::Eq, &h, &lh);
+        self.ec(&format!("store i1 {c}, ptr {res}"));
+        self.end_fallback_region(region);
+        self.br(&b_done);
+        self.start_block(&b_done);
+        let r = self.fresh_reg();
+        self.ec(&format!("{r} = load i1, ptr {res}"));
+        if *op == BinOp::NotEq {
+            let ne = self.fresh_reg();
+            self.ec(&format!("{ne} = xor i1 {r}, true"));
+            return (ne, Ty::Bool);
+        }
+        (r, Ty::Bool)
     }
 
     /// `e` が [`Self::text_view_of`] で読める名前か（コードは出さない）。

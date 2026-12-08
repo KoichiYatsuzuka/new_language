@@ -2467,7 +2467,7 @@ impl<'a> GenCtx<'a> {
             if matches!(field, CB_CONSTRUCT_IC | CB_CONSTRUCT | CB_CONSTRUCT_ARGS | CB_CONSTRUCT_ARGS_BUILT) {
                 self.built_regs.insert(r.clone());
             }
-            if matches!(field, CB_CONSTRUCT_IC | CB_CONSTRUCT | CB_CONSTRUCT_ARGS | CB_CONSTRUCT_ARGS_BUILT | CB_BINOP | CB_MAKE_LIST | CB_MAKE_TUPLE | CB_MAKE_DICT | CB_MAKE_DICT_OF | CB_CALL_BUILTIN
+            if matches!(field, CB_CONSTRUCT_IC | CB_CONSTRUCT | CB_CONSTRUCT_ARGS | CB_CONSTRUCT_ARGS_BUILT | CB_BINOP | CB_MAKE_LIST | CB_MAKE_TUPLE | CB_MAKE_DICT | CB_MAKE_DICT_OF | CB_STR_CHAR_AT | CB_CALL_BUILTIN
                 | CB_CALL_FAST_BUILTIN | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_CALL_METHOD_FAST | CB_CALL_METHOD_FAST_LIT | CB_STR_CONCAT | CB_SUBSCRIPT_SLICE | CB_MAKE_SEQ | CB_MAKE_SEQ_OF) {
                 self.fresh_regs.insert(r.clone());
             }
