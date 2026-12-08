@@ -178,7 +178,7 @@ no:
     // （インラインに展開すると LLVM が長さを定数にして畳む）
     // `dict` を引く関数（3-3 の ⅳ・`dict_inline.rs`）。文字列のキーの比べに `@_ar_bytes_eq` を使う
     out.push_str(&super::dict_inline::dict_helpers(fn_defs));
-    if fn_defs.contains("@_ar_bytes_eq(") || fn_defs.contains("@_ar_dict_find(") {
+    if fn_defs.contains("@_ar_bytes_eq(") || fn_defs.contains("@_ar_dict_find(") || fn_defs.contains("@_ar_set_find(") {
         out.push_str(
             "
 define internal i1 @_ar_bytes_eq(ptr %a, i64 %alen, ptr %b, i64 %blen) alwaysinline {

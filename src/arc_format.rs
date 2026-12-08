@@ -85,7 +85,9 @@ pub const VERSION_V4: u32 = 4;
 /// - 3: 3-3 の ⅰ（`list` の中身の先頭の語が並びの種類の札・数の並びは続いて領域の番地・長さ・容量。`value::list_block`）
 /// - 4: 3-6 の ⅰ（`str` は箱の番地だけの 1 語・長さは箱の頭の書いた長さ。`shared_text`・インスタンスの `str` の欄も 1 語）
 /// - 5: 3-6 の ⅱ（型の決まらないインスタンスの欄は札つきの 2 語・`interpreter::value::tagged_slot`・D-13）
-pub const OBJECT_LAYOUT: u32 = 5;
+/// - 6: 3-3 の ⅲ〜ⅴ（`dict` のキーの表 `DictTable`・`set` の要素のキーの写し `SetKeys` を生成コードが読む。ⅳ は表の欄の数で古い exe が
+///   断っていたが、ⅴ は欄の数を変えないので版を上げた）
+pub const OBJECT_LAYOUT: u32 = 6;
 
 /// この arrow のコールバックの表の欄の数（`interpreter::native_api::ArCallbacks` の欄の数）。version 3 の `.arc` の
 /// DLL がこれより大きい表を前提にすれば、読み取りが誤りにする（known_bugs.md #29）。

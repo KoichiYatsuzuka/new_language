@@ -1,0 +1,18 @@
+# set_inline.ar — 生成コードが `set` の要素のキーの写しを引く（object_memory_plan.md 3-3 の ⅴ）。`x in s`・`x not in s`・`len(s)` が、
+# コールバックの道と同じ答えになること（小さい set・索引のある set・整数と文字列・書き換えの後）。
+import test_modules.set_inline_module as m
+from ..lib.check import check_eq
+
+check_eq(m.count_in({1, 3, 5}, 10), 3, "a small int set")
+mut big: set[int] = {0}
+for i in range(100):
+    big.add(i * 2)
+check_eq(m.count_in(big, 200), 100, "an int set with an index")
+check_eq(m.not_in(big, 200), 100, "not in with an index")
+check_eq(m.words({"a", "b", "é"}), [True, False, False, True, True], "a small string set")
+check_eq(m.size(big), 100, "len")
+mut ch: set[int] = {1, 2}
+check_eq(m.changes(ch), [False, True, False, 2], "the set changes inside the function")
+check_eq(m.local_big(50), 50 * 10 + 50, "a local set built in a loop")
+check_eq(m.many_words(20), 101, "a string set with an index")
+print("ok")

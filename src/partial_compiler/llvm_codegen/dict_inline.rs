@@ -18,12 +18,13 @@ use crate::type_check::InferredType as T;
 
 use super::*;
 
-/// 番地を持つ `dict` の名前の置き場と、値の型区分（`Ty::Int` / `Ty::Float`）・キーが整数か。
+/// 番地を持つ `dict` / `set` の名前の置き場と、値の型区分（`Ty::Int` / `Ty::Float`・`set` は `Ty::Bool`）・キーが整数か・`set` か。
 #[derive(Clone)]
 pub(super) struct DictAddr {
     al: String,
     val: Ty,
     int_key: bool,
+    set: bool,
 }
 
 /// 生成コードが `dict` を引く関数（`fn_defs` が使うものだけ・`coll_inline::coll_helpers` が呼ぶ）。
@@ -229,6 +230,33 @@ no:
 "
         ));
     }
+    if fn_defs.contains("@_ar_set_find(") {
+        out.push_str(&set_find_helper());
+    }
+    if fn_defs.contains("@_ar_set_len(") {
+        use crate::interpreter::value::set_block::{ENTRIES_LEN, STATE};
+        use crate::interpreter::value::SET_KEYS_READY;
+        out.push_str(&format!(
+            "
+define internal i64 @_ar_set_len(ptr %b) alwaysinline {{
+entry:
+  %nul = icmp eq ptr %b, null
+  br i1 %nul, label %no, label %st
+st:
+  %sp = getelementptr inbounds i8, ptr %b, i64 {STATE}
+  %s = load i64, ptr %sp, align 8
+  %ready = icmp eq i64 %s, {SET_KEYS_READY}
+  br i1 %ready, label %len, label %no
+len:
+  %cp = getelementptr inbounds i8, ptr %b, i64 {ENTRIES_LEN}
+  %n = load i64, ptr %cp, align 8
+  ret i64 %n
+no:
+  ret i64 -1
+}}
+"
+        ));
+    }
     if fn_defs.contains("@_ar_dict_len(") {
         out.push_str(&format!(
             "
@@ -249,8 +277,231 @@ no:
     out
 }
 
-/// `dict[int | str, int | float]` の (キーが整数か, 値の型区分)。
-fn dict_num_types(t: &T) -> Option<(bool, Ty)> {
+/// `@_ar_set_find(ptr b, i32 kind, i64 a, i64 n, ptr pf) -> i64`: `set` の塊 `b` の要素のキーの写し（`SetKeys`・3-3 の ⅴ）で、キー（種類 0 =
+/// 整数 `a`・2 = 文字列の番地 `a`・長さ `n`）と等しい要素の位置。比べ方は set の規則（整数は同じ大きさの `float` の要素とも等しい）。
+/// 無ければ -1、外れ（写しが無い・借用・共有中・誤りが積まれている・ほかの種類）は -2。ハッシュは `value::set_hash` と同じ計算。
+fn set_find_helper() -> String {
+    use crate::interpreter::value::set_block::{BUSY_MIN, ENTRIES_LEN, ENTRIES_PTR, INDEX_LEN, INDEX_PTR, STATE, WORD};
+    use crate::interpreter::value::tagged_tag::{FLOAT, INT, STR};
+    use crate::interpreter::value::SET_KEYS_READY;
+    use crate::shared_text::{TEXT_DATA_OFFSET, TEXT_USED_OFFSET};
+    let c = |x: u64| x as i64;
+    let (golden, m1, m2, fnv0, fnvp, strx) = (
+        c(0x9e37_79b9_7f4a_7c15),
+        c(0xff51_afd7_ed55_8ccd),
+        c(0xc4ce_b9fe_1a85_ec53),
+        c(0xcbf2_9ce4_8422_2325),
+        c(0x0000_0100_0000_01b3),
+        c(0x51_7cc1_b727_220a),
+    );
+    // mix64(x) を `{p}` の名前で出す（結果は `%{p}r`）
+    let mix = |p: &str, x: &str| {
+        format!(
+            "  %{p}a = lshr i64 {x}, 33
+  %{p}b = xor i64 {x}, %{p}a
+  %{p}c = mul i64 %{p}b, {m1}
+  %{p}d = lshr i64 %{p}c, 33
+  %{p}e = xor i64 %{p}c, %{p}d
+  %{p}f = mul i64 %{p}e, {m2}
+  %{p}g = lshr i64 %{p}f, 33
+  %{p}r = xor i64 %{p}f, %{p}g
+"
+        )
+    };
+    let mix_int = mix("hi", "%hx");
+    let mix_str = mix("hs", "%fx");
+    format!(
+        "
+define internal i64 @_ar_set_find(ptr %b, i32 %kind, i64 %a, i64 %n, ptr %pf) alwaysinline {{
+entry:
+  %nul = icmp eq ptr %b, null
+  br i1 %nul, label %slow, label %blk
+blk:
+  %wp = getelementptr inbounds i8, ptr %b, i64 {WORD}
+  %w = load i64, ptr %wp, align 8
+  %busy = icmp uge i64 %w, {BUSY_MIN}
+  %pv = load atomic i32, ptr %pf monotonic, align 4
+  %pend = icmp ne i32 %pv, 0
+  %stp = getelementptr inbounds i8, ptr %b, i64 {STATE}
+  %st = load i64, ptr %stp, align 8
+  %notready = icmp ne i64 %st, {SET_KEYS_READY}
+  %bad0 = or i1 %busy, %pend
+  %bad = or i1 %bad0, %notready
+  br i1 %bad, label %slow, label %kinds
+kinds:
+  %epp = getelementptr inbounds i8, ptr %b, i64 {ENTRIES_PTR}
+  %ep = load ptr, ptr %epp, align 8
+  %cp = getelementptr inbounds i8, ptr %b, i64 {ENTRIES_LEN}
+  %cnt = load i64, ptr %cp, align 8
+  %ilp = getelementptr inbounds i8, ptr %b, i64 {INDEX_LEN}
+  %ilen = load i64, ptr %ilp, align 8
+  %ipp = getelementptr inbounds i8, ptr %b, i64 {INDEX_PTR}
+  %ip = load ptr, ptr %ipp, align 8
+  %mask = sub i64 %ilen, 1
+  %small = icmp eq i64 %ilen, 0
+  %af = sitofp i64 %a to double
+  %isint = icmp eq i32 %kind, 0
+  br i1 %isint, label %int, label %notint
+notint:
+  %isstr = icmp eq i32 %kind, 2
+  br i1 %isstr, label %str, label %slow
+int:
+  br i1 %small, label %iscan, label %ihash
+iscan:
+  %j = phi i64 [ 0, %int ], [ %j1, %inext ]
+  %jend = icmp eq i64 %j, %cnt
+  br i1 %jend, label %miss, label %ibody
+ibody:
+  %joff = mul i64 %j, 24
+  %je = getelementptr inbounds i8, ptr %ep, i64 %joff
+  %jok = call i1 @_ar_set_num_eq(ptr %je, i64 %a, double %af)
+  br i1 %jok, label %ifound, label %inext
+ifound:
+  ret i64 %j
+inext:
+  %j1 = add i64 %j, 1
+  br label %iscan
+ihash:
+  %abits = bitcast double %af to i64
+  %hx = xor i64 %abits, {golden}
+{mix_int}  %ih0 = and i64 %hir, %mask
+  br label %iprobe
+iprobe:
+  %ii = phi i64 [ %ih0, %ihash ], [ %ii1, %ipnext ]
+  %isp = getelementptr inbounds i32, ptr %ip, i64 %ii
+  %isl = load i32, ptr %isp, align 4
+  %iempty = icmp eq i32 %isl, 0
+  br i1 %iempty, label %miss, label %ipent
+ipent:
+  %ipos0 = zext i32 %isl to i64
+  %ipos = sub i64 %ipos0, 1
+  %ipoff = mul i64 %ipos, 24
+  %ipe = getelementptr inbounds i8, ptr %ep, i64 %ipoff
+  %iph = load i64, ptr %ipe, align 8
+  %iphe = icmp eq i64 %iph, %hir
+  br i1 %iphe, label %ipcmp, label %ipnext
+ipcmp:
+  %ipok = call i1 @_ar_set_num_eq(ptr %ipe, i64 %a, double %af)
+  br i1 %ipok, label %ipfound, label %ipnext
+ipfound:
+  ret i64 %ipos
+ipnext:
+  %ii2 = add i64 %ii, 1
+  %ii1 = and i64 %ii2, %mask
+  br label %iprobe
+str:
+  %kp = inttoptr i64 %a to ptr
+  br i1 %small, label %sscan, label %shash
+sscan:
+  %k = phi i64 [ 0, %str ], [ %k1, %snext ]
+  %kend = icmp eq i64 %k, %cnt
+  br i1 %kend, label %miss, label %sbody
+sbody:
+  %koff = mul i64 %k, 24
+  %ke = getelementptr inbounds i8, ptr %ep, i64 %koff
+  %kok = call i1 @_ar_set_str_eq(ptr %ke, ptr %kp, i64 %n)
+  br i1 %kok, label %sfound, label %snext
+sfound:
+  ret i64 %k
+snext:
+  %k1 = add i64 %k, 1
+  br label %sscan
+shash:
+  br label %fnv
+fnv:
+  %fi = phi i64 [ 0, %shash ], [ %fi1, %fstep ]
+  %fh = phi i64 [ {fnv0}, %shash ], [ %fh2, %fstep ]
+  %fend = icmp eq i64 %fi, %n
+  br i1 %fend, label %fdone, label %fstep
+fstep:
+  %fbp = getelementptr inbounds i8, ptr %kp, i64 %fi
+  %fb = load i8, ptr %fbp, align 1
+  %fbw = zext i8 %fb to i64
+  %fh1 = xor i64 %fh, %fbw
+  %fh2 = mul i64 %fh1, {fnvp}
+  %fi1 = add i64 %fi, 1
+  br label %fnv
+fdone:
+  %fx = xor i64 %fh, {strx}
+{mix_str}  %sh0 = and i64 %hsr, %mask
+  br label %sprobe
+sprobe:
+  %si = phi i64 [ %sh0, %fdone ], [ %si1, %spnext ]
+  %ssp = getelementptr inbounds i32, ptr %ip, i64 %si
+  %ssl = load i32, ptr %ssp, align 4
+  %sempty = icmp eq i32 %ssl, 0
+  br i1 %sempty, label %miss, label %spent
+spent:
+  %spos0 = zext i32 %ssl to i64
+  %spos = sub i64 %spos0, 1
+  %spoff = mul i64 %spos, 24
+  %spe = getelementptr inbounds i8, ptr %ep, i64 %spoff
+  %sph = load i64, ptr %spe, align 8
+  %sphe = icmp eq i64 %sph, %hsr
+  br i1 %sphe, label %spcmp, label %spnext
+spcmp:
+  %spok = call i1 @_ar_set_str_eq(ptr %spe, ptr %kp, i64 %n)
+  br i1 %spok, label %spfound, label %spnext
+spfound:
+  ret i64 %spos
+spnext:
+  %si2 = add i64 %si, 1
+  %si1 = and i64 %si2, %mask
+  br label %sprobe
+miss:
+  ret i64 -1
+slow:
+  ret i64 -2
+}}
+
+define internal i1 @_ar_set_num_eq(ptr %e, i64 %a, double %af) alwaysinline {{
+entry:
+  %tp = getelementptr inbounds i8, ptr %e, i64 8
+  %t = load i64, ptr %tp, align 8
+  %bp = getelementptr inbounds i8, ptr %e, i64 16
+  %bits = load i64, ptr %bp, align 8
+  %ti = icmp eq i64 %t, {INT}
+  %be = icmp eq i64 %bits, %a
+  %iok = and i1 %ti, %be
+  %tf = icmp eq i64 %t, {FLOAT}
+  %fv = bitcast i64 %bits to double
+  %fe = fcmp oeq double %fv, %af
+  %fok = and i1 %tf, %fe
+  %ok = or i1 %iok, %fok
+  ret i1 %ok
+}}
+
+define internal i1 @_ar_set_str_eq(ptr %e, ptr %kp, i64 %n) alwaysinline {{
+entry:
+  %tp = getelementptr inbounds i8, ptr %e, i64 8
+  %t = load i64, ptr %tp, align 8
+  %ts = icmp eq i64 %t, {STR}
+  br i1 %ts, label %cmp, label %no
+cmp:
+  %bp = getelementptr inbounds i8, ptr %e, i64 16
+  %box = load ptr, ptr %bp, align 8
+  %up = getelementptr inbounds i8, ptr %box, i64 {TEXT_USED_OFFSET}
+  %u32 = load i32, ptr %up, align 4
+  %u = zext i32 %u32 to i64
+  %d = getelementptr inbounds i8, ptr %box, i64 {TEXT_DATA_OFFSET}
+  %eq = call i1 @_ar_bytes_eq(ptr %d, i64 %u, ptr %kp, i64 %n)
+  ret i1 %eq
+no:
+  ret i1 false
+}}
+"
+    )
+}
+
+/// `dict[int | str, int | float]` の (キーが整数か, 値の型区分, `set` か)。`set[int]` / `set[str]` は値の型区分を `Ty::Bool` にする。
+fn dict_num_types(t: &T) -> Option<(bool, Ty, bool)> {
+    if let T::SetOf(k) = t {
+        return match **k {
+            T::Int => Some((true, Ty::Bool, true)),
+            T::Str => Some((false, Ty::Bool, true)),
+            _ => None,
+        };
+    }
     let T::DictOf(k, v) = t else { return None };
     let int_key = match **k {
         T::Int => true,
@@ -262,7 +513,7 @@ fn dict_num_types(t: &T) -> Option<(bool, Ty)> {
         T::Float => Ty::Float,
         _ => return None,
     };
-    Some((int_key, val))
+    Some((int_key, val, false))
 }
 
 /// 名前の走査: 宣言の数・束縛し直す名前（代入先）・入れ子の関数の本体に現れる名前・表を引ける形（`d[..]`・`.. in d`・`len(d)`）に
@@ -342,12 +593,12 @@ impl GenCtx<'_> {
             s.decls.into_iter().filter(|(n, c)| *c == 1 && !s.bad.contains(n) && self.dict_addr_uses.contains_key(n)).map(|(n, _)| n).collect();
         for p in params {
             let Some(ann) = p.type_ann.as_deref() else { continue };
-            let Some((int_key, val)) = T::from_ann(ann.trim()).as_ref().and_then(dict_num_types) else { continue };
+            let Some((int_key, val, set)) = T::from_ann(ann.trim()).as_ref().and_then(dict_num_types) else { continue };
             if p.name == "self" || !self.dict_addr_cands.contains(&p.name) {
                 continue;
             }
             let Some((var, Ty::Handle)) = self.locals.get(&p.name).cloned() else { continue };
-            self.take_dict_addr(&p.name, &var, int_key, val);
+            self.take_dict_addr(&p.name, &var, int_key, val, set);
         }
     }
 
@@ -360,13 +611,13 @@ impl GenCtx<'_> {
             Some(a) => T::from_ann(a.trim()),
             None => self.static_type(expr).cloned(),
         };
-        let Some((int_key, val)) = t.as_ref().and_then(dict_num_types) else { return };
-        self.take_dict_addr(name, var, int_key, val);
+        let Some((int_key, val, set)) = t.as_ref().and_then(dict_num_types) else { return };
+        self.take_dict_addr(name, var, int_key, val, set);
     }
 
     /// 名前のハンドル（置き場 `var`）の `dict` の塊の番地を置き場 `%_dpN` に入れる（`dict` でなければ空）。置き場は入口で空にする。
     /// キーの種類の形で表を引く所が無ければ何もしない。
-    fn take_dict_addr(&mut self, name: &str, var: &str, int_key: bool, val: Ty) {
+    fn take_dict_addr(&mut self, name: &str, var: &str, int_key: bool, val: Ty, set: bool) {
         let (int_use, str_use) = self.dict_addr_uses.get(name).copied().unwrap_or_default();
         if !(if int_key { int_use } else { str_use }) {
             return;
@@ -383,9 +634,10 @@ impl GenCtx<'_> {
         };
         let h = self.fresh_reg();
         self.ec(&format!("{h} = load i64, ptr {var}"));
-        let b = self.call_cb(CB_HANDLE_OBJ, &[format!("i64 {h}"), format!("i32 {}", crate::interpreter::owned_addr::HeapKind::Dict as i32)]);
+        let kind = if set { crate::interpreter::owned_addr::HeapKind::Set } else { crate::interpreter::owned_addr::HeapKind::Dict };
+        let b = self.call_cb(CB_HANDLE_OBJ, &[format!("i64 {h}"), format!("i32 {}", kind as i32)]);
         self.ec(&format!("store ptr {b}, ptr {al}"));
-        self.dict_addrs.insert(name.to_string(), DictAddr { al, val, int_key });
+        self.dict_addrs.insert(name.to_string(), DictAddr { al, val, int_key, set });
     }
 
     /// 番地を持つ `dict` の名前が 1 つでもあるか（無ければ呼ぶ側は生のキーを作らない）。
@@ -408,12 +660,13 @@ impl GenCtx<'_> {
         b
     }
 
-    /// 生のキー `key`（[`Self::raw_key`] の 3 つ組）で表を引いた位置（-1 = 無い・-2 = 外れ）。
-    fn emit_dict_find(&mut self, b: &str, key: &[String; 3]) -> String {
+    /// 生のキー `key`（[`Self::raw_key`] の 3 つ組）で表（`set` は要素のキーの写し）を引いた位置（-1 = 無い・-2 = 外れ）。
+    fn emit_dict_find(&mut self, d: &DictAddr, b: &str, key: &[String; 3]) -> String {
         let pf = self.pending_flag_ptr();
         let pos = self.fresh_reg();
         let [k, a, n] = key;
-        self.ec(&format!("{pos} = call i64 @_ar_dict_find(ptr {b}, {k}, {a}, {n}, ptr {pf})"));
+        let f = if d.set { "@_ar_set_find" } else { "@_ar_dict_find" };
+        self.ec(&format!("{pos} = call i64 {f}(ptr {b}, {k}, {a}, {n}, ptr {pf})"));
         pos
     }
 
@@ -425,7 +678,7 @@ impl GenCtx<'_> {
     /// `d[k]`（数の値・`t`・容器とキーは評価済みで、`key` は生のキー）を表から読む。外れたら `slow`（今までのコールバックで数のビットを
     /// 返す）。当てはまらなければ何も出さずに `None`。
     pub(super) fn gen_dict_get_num(&mut self, object: &Expr, key: &[String; 3], t: Ty, slow: impl FnOnce(&mut Self) -> String) -> Option<(String, Ty)> {
-        let d = self.dict_addr_of(object).filter(|d| d.val == t)?;
+        let d = self.dict_addr_of(object).filter(|d| d.val == t && !d.set)?;
         if !Self::dict_key_fits(&d, key) {
             return None;
         }
@@ -433,7 +686,7 @@ impl GenCtx<'_> {
         self.reg += 1;
         self.ea(&format!("{out} = alloca i64, align 8"));
         let b = self.load_dict_block(&d);
-        let pos = self.emit_dict_find(&b, key);
+        let pos = self.emit_dict_find(&d, &b, key);
         let tag = super::owned_lists::list_tag(t);
         let ok = self.fresh_reg();
         self.ec(&format!("{ok} = call i1 @_ar_dict_val(ptr {b}, i64 {pos}, i64 {tag}, ptr {out})"));
@@ -461,7 +714,7 @@ impl GenCtx<'_> {
         self.reg += 1;
         self.ea(&format!("{res} = alloca i1, align 1"));
         let b = self.load_dict_block(&d);
-        let pos = self.emit_dict_find(&b, key);
+        let pos = self.emit_dict_find(&d, &b, key);
         let found = self.fresh_reg();
         self.ec(&format!("{found} = icmp sge i64 {pos}, 0"));
         let answer = self.fresh_reg();
@@ -498,7 +751,7 @@ impl GenCtx<'_> {
                 let (rh2, key2, op2) = (rh, key.clone(), op.clone());
                 return self.gen_dict_contains(op, right, &key, move |s| s.emit_contains_key(&op2, &rh2, key2));
             }
-            _ if d.int_key && self.value_ty(left) == Some(T::Int) => {
+            _ if d.int_key && (matches!(left, Expr::Int(_)) || self.value_ty(left) == Some(T::Int)) => {
                 let (l, lt) = self.gen_expr(left);
                 let (r, rt) = self.gen_expr(right);
                 if lt != Ty::Int {
@@ -523,7 +776,8 @@ impl GenCtx<'_> {
         let (v, vt) = self.gen_expr(a);
         let b = self.load_dict_block(&d);
         let n = self.fresh_reg();
-        self.ec(&format!("{n} = call i64 @_ar_dict_len(ptr {b})"));
+        let f = if d.set { "@_ar_set_len" } else { "@_ar_dict_len" };
+        self.ec(&format!("{n} = call i64 {f}(ptr {b})"));
         let ok = self.fresh_reg();
         self.ec(&format!("{ok} = icmp sge i64 {n}, 0"));
         let (b_slow, b_done) = (self.fresh_blk(), self.fresh_blk());
@@ -543,12 +797,12 @@ impl GenCtx<'_> {
     /// `d[k] = v`（数の値 `v`・型 `vt`・容器とキーは評価済み）を、既にあるキーなら表の値の並びへ書く。外れたら `slow`（今までの格納）。
     /// 当てはまらなければ `false`（何も出さない）。
     pub(super) fn gen_dict_put_num(&mut self, object: &Expr, key: &[String; 3], v: &str, vt: Ty, slow: impl FnOnce(&mut Self)) -> bool {
-        let Some(d) = self.dict_addr_of(object).filter(|d| d.val == vt) else { return false };
+        let Some(d) = self.dict_addr_of(object).filter(|d| d.val == vt && !d.set) else { return false };
         if !Self::dict_key_fits(&d, key) {
             return false;
         }
         let b = self.load_dict_block(&d);
-        let pos = self.emit_dict_find(&b, key);
+        let pos = self.emit_dict_find(&d, &b, key);
         let tag = super::owned_lists::list_tag(vt);
         let bits = match vt {
             Ty::Float => {

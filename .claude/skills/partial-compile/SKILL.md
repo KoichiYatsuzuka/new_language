@@ -1063,6 +1063,10 @@ literal keys in tables of up to 8 entries) then read the table with `@_ar_dict_f
 `@_ar_dict_len` (the int-key hash is computed in IR with seeds from field 155 `key_seeds`, cached in `@_ar_key_seeds`). Misses fall back to
 the old callbacks with the name's handle. Dict literals built by generated code pack their values (field 156 `make_dict_of`), otherwise
 the value list is a `Value` list the inline path cannot read. Measured: `d[3]` 10.2 → 1.5 ns, `"k" in d` 12.2 → 2.3 ns.
+`set[int|str]` names use the same address mechanism (3-3 ⅴ): `x in s` / `len(s)` read the set's key copy (`SetKeys`: state, `{set_hash,
+tag, bits}` entries, open-addressing index past 8 entries; built lazily, dropped on any `Vec` mutation) with `@_ar_set_find` /
+`@_ar_set_len`, comparing by set rules (an int equals a float element of the same value). A missing copy falls back to `CB_CONTAINS_KEY`,
+which builds it for the next lookup. `OBJECT_LAYOUT` 6 covers the dict table and the set key copy. Measured: `4 in s` 12.3 → 4.4 ns.
 
 **`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
 `gen_len_of`, which counts characters (Python's `len` = code points) without making a string:

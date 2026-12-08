@@ -350,7 +350,15 @@ pub(super) extern "C" fn ar_contains_key(obj_h: i64, key_kind: i32, a: i64, b: i
         if st.error.is_some() {
             return Some(false);
         }
-        contains_fast_inline(real_value(&st, obj_h)?, key.as_ref(&st)?)
+        let hay = real_value(&st, obj_h)?;
+        // 生成コードが次から写しを引けるよう、set の要素のキーの写しを作っておく（object_memory_plan.md 3-3 の ⅴ・`@_ar_set_find`）。
+        // ⚠ `contains_fast_inline` の中に置かない（`set_any_equal` の呼び出し元が増え、VM の `s.add(v)` が 1 回 7 ns 遅くなった）
+        if let Value::Set(items) = hay {
+            if let Ok(items) = items.try_borrow() {
+                items.ensure_keys();
+            }
+        }
+        contains_fast_inline(hay, key.as_ref(&st)?)
     });
     match fast {
         Some(found) => i32::from(found),

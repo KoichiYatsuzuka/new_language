@@ -460,31 +460,74 @@ impl DictData {
 
 /// set / frozenset の要素。並びは挿入順の `Vec` のまま（表示・反復の順は変わらない）。
 ///
-/// 要素が [`SET_INDEX_MIN`] 個を超え、全部が数か文字列なら、初めて引いたときにハッシュの索引を作り、`in` / `add` を要素の数に
-/// 比例させない。ハッシュは set の比べ方（式としての `==`: `1` と `1.0` は同じ要素）と同じ規則（[`set_hash`]）。
-/// ⚠ `Vec` として書き換える（`DerefMut`: `remove` / `retain` / `clear` …）と索引を捨てる（次に引くとき作り直す）。索引を保ったまま
+/// 全部が数か文字列なら、初めて引いたときに要素のキーの写し（[`SetKeys`]: 要素ごとのハッシュ・札・中身と、要素が [`SET_INDEX_MIN`] 個を
+/// 超えたら開番地法の索引）を作り、`in` / `add` を要素の数に比例させない。ハッシュは set の比べ方（式としての `==`: `1` と `1.0` は同じ
+/// 要素）と同じ規則（[`set_hash`]）。生成コードも写しを読む（object_memory_plan.md 3-3 の ⅴ・`llvm_codegen/dict_inline.rs` の `@_ar_set_find`）。
+/// ⚠ `Vec` として書き換える（`DerefMut`: `remove` / `retain` / `clear` …）と写しを捨てる（次に引くとき作り直す）。写しを保ったまま
 ///   足すのは [`SetData::push_new`] だけ。⚠ 以前は 1 万個の set の `in` が 1 万回の比較、`set(xs)` が 2 乗だった。
-#[derive(Debug, Default)]
+/// ⚠ 写しの文字列の中身は箱の番地をビットのまま写したもの（参照の数に入らない・`items` が持つ）。`items` を書き換えたら必ず捨てる。
+#[derive(Default)]
 pub struct SetData {
     items: Vec<Value>,
-    /// 未計算 / `None`（小さい・数と文字列以外を含む）/ 索引
-    index: std::cell::OnceCell<Option<Box<SetIndex>>>,
+    /// 要素のキーの写し（共有借用の間に作るので `UnsafeCell`・作る・捨てる所はこの型のメソッドだけ）
+    keys: std::cell::UnsafeCell<SetKeys>,
+}
+
+impl std::fmt::Debug for SetData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SetData").field("items", &self.items).finish()
+    }
 }
 
 /// 索引を作る要素の数の下限（これ以下は前から比べる方が速い）。
 pub(crate) const SET_INDEX_MIN: usize = 8;
 
-#[derive(Debug)]
-struct SetIndex {
-    /// 要素ごとのハッシュ（`items` と同じ並び）
-    hashes: Vec<u64>,
-    /// 開番地法の表: 位置 + 1（0 は空き）。大きさは 2 のべきで、要素の数の 2 倍以上
-    table: Vec<u32>,
+/// [`SetKeys::state`] の値: まだ作っていない・作った（要素が全部数か文字列）・数と文字列でない要素がある（写しを使わない）。
+pub(crate) const SET_KEYS_NONE: u64 = 0;
+pub(crate) const SET_KEYS_READY: u64 = 1;
+pub(crate) const SET_KEYS_OTHER: u64 = 2;
+
+/// 要素 1 つのキーの写し（24 バイト）: [`set_hash`]・札（`tagged_slot::tag` の `INT` / `FLOAT` / `STR`）・中身（整数・`f64` のビット・箱の番地）。
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SetEntry {
+    hash: u64,
+    tag: u64,
+    bits: u64,
 }
+
+/// 要素のキーの写し（生成コードが決まった位置から読む・`value::set_block`）。
+///
+/// メンバー:
+/// - `state`（`u64`）: [`SET_KEYS_NONE`] / [`SET_KEYS_READY`] / [`SET_KEYS_OTHER`]
+/// - `entries`（`NumVec<SetEntry>`）: 要素と同じ並び（`READY` のときだけ）
+/// - `index`（`NumVec<u32>`）: 開番地法の表（位置 + 1・0 は空き・大きさは 2 のべきで要素の数の 2 倍以上。要素が `SET_INDEX_MIN` 個以下なら空）
+#[repr(C)]
+pub(crate) struct SetKeys {
+    state: u64,
+    entries: super::list_data::NumVec<SetEntry>,
+    index: super::list_data::NumVec<u32>,
+}
+
+impl Default for SetKeys {
+    fn default() -> Self {
+        SetKeys { state: SET_KEYS_NONE, entries: super::list_data::NumVec::with_capacity(0), index: super::list_data::NumVec::with_capacity(0) }
+    }
+}
+
+/// [`SetData`] の中の写しの位置と、写しの中の欄の位置（バイト・生成コードが読む）。
+#[allow(dead_code)]
+pub(crate) const SET_KEYS_OFFSET: usize = std::mem::offset_of!(SetData, keys);
+#[allow(dead_code)]
+pub(crate) const SET_KEYS_STATE_OFFSET: usize = std::mem::offset_of!(SetKeys, state);
+#[allow(dead_code)]
+pub(crate) const SET_KEYS_ENTRIES_OFFSET: usize = std::mem::offset_of!(SetKeys, entries);
+#[allow(dead_code)]
+pub(crate) const SET_KEYS_INDEX_OFFSET: usize = std::mem::offset_of!(SetKeys, index);
 
 impl Clone for SetData {
     fn clone(&self) -> Self {
-        SetData { items: self.items.clone(), index: std::cell::OnceCell::new() }
+        SetData::from(self.items.clone())
     }
 }
 
@@ -497,17 +540,20 @@ impl std::ops::Deref for SetData {
 }
 
 impl std::ops::DerefMut for SetData {
-    /// 書き換えうるので索引を捨てる。
+    /// 書き換えうるので写しを捨てる。
     #[inline]
     fn deref_mut(&mut self) -> &mut Vec<Value> {
-        self.index.take();
+        let k = self.keys.get_mut();
+        if k.state != SET_KEYS_NONE {
+            *k = SetKeys::default();
+        }
         &mut self.items
     }
 }
 
 impl From<Vec<Value>> for SetData {
     fn from(items: Vec<Value>) -> Self {
-        SetData { items, index: std::cell::OnceCell::new() }
+        SetData { items, keys: std::cell::UnsafeCell::new(SetKeys::default()) }
     }
 }
 
@@ -560,54 +606,93 @@ fn mix64(mut x: u64) -> u64 {
     x ^ (x >> 33)
 }
 
-impl SetIndex {
-    fn build(items: &[Value]) -> Option<Box<SetIndex>> {
-        let hashes: Vec<u64> = items.iter().map(set_hash).collect::<Option<_>>()?;
-        let mut ix = SetIndex { hashes, table: Vec::new() };
-        ix.rehash();
-        Some(Box::new(ix))
+/// 要素 `v` のキーの写し（数か文字列でなければ `None`）。
+fn set_entry(v: &Value) -> Option<SetEntry> {
+    use super::tagged_slot::tag;
+    let hash = set_hash(v)?;
+    let (tag, bits) = match v {
+        Value::Int(n) => (tag::INT, *n as u64),
+        Value::Float(f) => (tag::FLOAT, f.to_bits()),
+        Value::Str(t) => (tag::STR, t.identity_ptr() as u64),
+        _ => return None,
+    };
+    Some(SetEntry { hash, tag, bits })
+}
+
+impl SetKeys {
+    /// `items` から作る。
+    fn build(items: &[Value]) -> SetKeys {
+        let entries: Option<Vec<SetEntry>> = items.iter().map(set_entry).collect();
+        let Some(entries) = entries else {
+            return SetKeys { state: SET_KEYS_OTHER, ..SetKeys::default() };
+        };
+        let mut k = SetKeys { state: SET_KEYS_READY, entries: super::list_data::NumVec::from_vec(entries), index: super::list_data::NumVec::with_capacity(0) };
+        if k.entries.len() > SET_INDEX_MIN {
+            k.rehash();
+        }
+        k
     }
 
     fn rehash(&mut self) {
-        let size = (self.hashes.len() * 2).next_power_of_two().max(16);
-        self.table = vec![0; size];
-        for pos in 0..self.hashes.len() {
+        let size = (self.entries.len() * 2).next_power_of_two().max(16);
+        self.index = super::list_data::NumVec::from_vec(vec![0u32; size]);
+        for pos in 0..self.entries.len() {
             self.place(pos);
         }
     }
 
     fn place(&mut self, pos: usize) {
-        let mask = self.table.len() - 1;
-        let mut i = self.hashes[pos] as usize & mask;
-        while self.table[i] != 0 {
+        let mask = self.index.len() - 1;
+        let mut i = self.entries[pos].hash as usize & mask;
+        while self.index[i] != 0 {
             i = (i + 1) & mask;
         }
-        self.table[i] = pos as u32 + 1;
+        self.index[i] = pos as u32 + 1;
     }
 }
 
 impl SetData {
-    /// 索引（要素が多く、数と文字列だけなら作る）。
-    fn index(&self) -> Option<&SetIndex> {
-        if self.items.len() <= SET_INDEX_MIN && self.index.get().is_none() {
+    /// 要素のキーの写し（まだなら作る）。
+    #[inline]
+    fn keys(&self) -> &SetKeys {
+        // SAFETY: 写しを書くのは、作っていないときのこの 1 か所と `&mut self` のメソッドだけ。作っている間に写しを借りている者は
+        // いない（作る前は誰も写しを読まない）。共有中の set は読みの前に作っておく（`prepare_shared_reads`）
+        unsafe {
+            if (*self.keys.get()).state == SET_KEYS_NONE {
+                *self.keys.get() = SetKeys::build(&self.items);
+            }
+            &*self.keys.get()
+        }
+    }
+
+    /// 索引（要素が多く、数と文字列だけなら作る）があれば、その写し。
+    fn index(&self) -> Option<&SetKeys> {
+        // SAFETY: 読むだけ（作るのは `keys`）
+        if self.items.len() <= SET_INDEX_MIN && unsafe { (&*self.keys.get()).index.is_empty() } {
             return None;
         }
-        self.index.get_or_init(|| SetIndex::build(&self.items)).as_deref()
+        Some(self.keys()).filter(|k| k.state == SET_KEYS_READY && !k.index.is_empty())
+    }
+
+    /// 生成コードが引けるよう、キーの写しを作っておく（コールバックの `in` が呼ぶ・object_memory_plan.md 3-3 の ⅴ）。
+    #[inline]
+    pub(crate) fn ensure_keys(&self) {
+        self.keys();
     }
 
     /// ハッシュが `h` の要素の位置を、索引があれば候補だけ、無ければ全部、順に `eq` に渡し、真になった位置を返す。`h` が `None`
     /// （数・文字列でない鍵）なら全部を見る。
     pub(crate) fn position_by<E>(&self, h: Option<u64>, mut eq: impl FnMut(&Value) -> Result<bool, E>) -> Result<Option<usize>, E> {
         if let (Some(h), Some(ix)) = (h, self.index()) {
-            let mask = ix.table.len() - 1;
+            let mask = ix.index.len() - 1;
             let mut i = h as usize & mask;
             loop {
-                let slot = ix.table[i];
+                let slot = ix.index[i];
                 if slot == 0 {
                     return Ok(None);
                 }
                 let pos = slot as usize - 1;
-                if ix.hashes[pos] == h && eq(&self.items[pos])? {
+                if ix.entries[pos].hash == h && eq(&self.items[pos])? {
                     return Ok(Some(pos));
                 }
                 i = (i + 1) & mask;
@@ -621,19 +706,19 @@ impl SetData {
         Ok(None)
     }
 
-    /// 索引を使う大きさなら、今のうちに作っておく（object_memory_plan.md 2-10）。共有中（D-2）の set は複数のスレッドが同時に
-    /// 読むので、読みの途中で索引を作る（`OnceCell` を書く）と競合する。印を立てるとき（このスレッドだけが持つ）と、共有中の
-    /// set の書く借用を返すとき（ほかに借りている者はいない）に呼ぶ。
+    /// 写しを今のうちに作っておく（object_memory_plan.md 2-10）。共有中（D-2）の set は複数のスレッドが同時に読むので、読みの途中で
+    /// 写しを作ると競合する。印を立てるとき（このスレッドだけが持つ）と、共有中の set の書く借用を返すとき（ほかに借りている者は
+    /// いない）に呼ぶ。
     pub(crate) fn prepare_shared_reads(&self) {
-        if self.may_index() {
-            self.index();
-        }
+        self.keys();
     }
 
     /// 索引を作ってあるか（テストだけ）。
     #[cfg(test)]
     pub(crate) fn has_index(&self) -> bool {
-        matches!(self.index.get(), Some(Some(_)))
+        // SAFETY: 読むだけ
+        let k = unsafe { &*self.keys.get() };
+        k.state == SET_KEYS_READY && !k.index.is_empty()
     }
 
     /// 索引を使いうる大きさか（小さい set は鍵のハッシュも計算しない）。
@@ -649,29 +734,26 @@ impl SetData {
         Some(self.position_by(Some(h), eq))
     }
 
-    /// 含まれていないと確かめた値を足す（索引を保つ）。
+    /// 含まれていないと確かめた値を足す（写しを保つ）。
     pub(crate) fn push_new(&mut self, v: Value) {
-        if self.index.get().is_none() {
-            self.items.push(v);
-            return;
-        }
-        let h = set_hash(&v);
+        let e = set_entry(&v);
         self.items.push(v);
-        match (self.index.get_mut(), h) {
-            (Some(Some(ix)), Some(h)) => {
-                ix.hashes.push(h);
-                if ix.hashes.len() * 2 > ix.table.len() {
-                    ix.rehash();
-                } else {
-                    let pos = ix.hashes.len() - 1;
-                    ix.place(pos);
+        let k = self.keys.get_mut();
+        match (k.state, e) {
+            (SET_KEYS_READY, Some(e)) => {
+                k.entries.push(e);
+                let n = k.entries.len();
+                if n > SET_INDEX_MIN {
+                    if k.index.len() < 2 * n {
+                        k.rehash();
+                    } else {
+                        k.place(n - 1);
+                    }
                 }
             }
-            // 数・文字列でない要素が入った・まだ作っていない: 次に引くときに決める
-            (Some(_), _) => {
-                self.index.take();
-            }
-            (None, _) => {}
+            // 数・文字列でない要素が入った
+            (SET_KEYS_READY, None) => *k = SetKeys { state: SET_KEYS_OTHER, ..SetKeys::default() },
+            _ => {}
         }
     }
 }

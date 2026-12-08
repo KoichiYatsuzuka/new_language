@@ -95,6 +95,25 @@ pub(crate) mod dict_block {
     pub const BUSY_MIN: u64 = mgmt::READ1;
 }
 
+/// `set` の塊の中の位置（生成コードが要素のキーの写しを引く・object_memory_plan.md 3-3 の ⅴ・`@_ar_set_find`）。
+#[allow(dead_code)]
+pub(crate) mod set_block {
+    use super::super::collections::{SET_KEYS_ENTRIES_OFFSET, SET_KEYS_INDEX_OFFSET, SET_KEYS_OFFSET, SET_KEYS_STATE_OFFSET};
+    use super::super::list_data::{NUM_VEC_LEN_OFFSET, NUM_VEC_PTR_OFFSET};
+    use super::{mgmt, CollBlock};
+    use super::super::SetData;
+
+    const KEYS: usize = std::mem::offset_of!(CollBlock<SetData>, data) + SET_KEYS_OFFSET;
+    pub const WORD: usize = std::mem::offset_of!(CollBlock<SetData>, word);
+    /// 写しの状態（`SET_KEYS_READY` なら引ける）
+    pub const STATE: usize = KEYS + SET_KEYS_STATE_OFFSET;
+    pub const ENTRIES_PTR: usize = KEYS + SET_KEYS_ENTRIES_OFFSET + NUM_VEC_PTR_OFFSET;
+    pub const ENTRIES_LEN: usize = KEYS + SET_KEYS_ENTRIES_OFFSET + NUM_VEC_LEN_OFFSET;
+    pub const INDEX_PTR: usize = KEYS + SET_KEYS_INDEX_OFFSET + NUM_VEC_PTR_OFFSET;
+    pub const INDEX_LEN: usize = KEYS + SET_KEYS_INDEX_OFFSET + NUM_VEC_LEN_OFFSET;
+    pub const BUSY_MIN: u64 = mgmt::READ1;
+}
+
 /// 中身の型ごとの組み込みの型の記述（D-13）と、共有中の印をたどる走査（D-2・2-7）。
 pub trait CollKind {
     /// 診断 `obj_census` で数える種類（object_memory_plan.md 3-8）。`list` / `dict` / `set` だけ数え、ほかは `None`。
