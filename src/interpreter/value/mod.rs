@@ -15,6 +15,7 @@ mod thread_values;
 mod thread_owned;
 mod class_ptr;
 mod list_data;
+mod dict_table;
 mod tagged_slot;
 mod collections;
 mod objects;

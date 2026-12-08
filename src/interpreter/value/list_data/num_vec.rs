@@ -29,7 +29,7 @@ use std::ptr::NonNull;
 /// assert_eq!(xs.len(), 3);
 /// ```
 #[repr(C)]
-pub(super) struct NumVec<T: Copy> {
+pub(crate) struct NumVec<T: Copy> {
     ptr: NonNull<T>,
     len: usize,
     cap: usize,
@@ -49,12 +49,12 @@ unsafe impl<T: Copy + Sync> Sync for NumVec<T> {}
 
 impl<T: Copy> NumVec<T> {
     /// 空の並び（要素 `n` 個分の領域を先に取る）。
-    pub(super) fn with_capacity(n: usize) -> Self {
+    pub(crate) fn with_capacity(n: usize) -> Self {
         Self::from_vec(Vec::with_capacity(n))
     }
 
     /// `Vec` の領域をそのまま引き取る（写さない）。
-    pub(super) fn from_vec(v: Vec<T>) -> Self {
+    pub(crate) fn from_vec(v: Vec<T>) -> Self {
         let mut v = std::mem::ManuallyDrop::new(v);
         let (len, cap) = (v.len(), v.capacity());
         // SAFETY: `Vec::as_mut_ptr` は空でない（容量 0 なら dangling）
@@ -65,7 +65,7 @@ impl<T: Copy> NumVec<T> {
     /// 領域を `Vec` として `f` に渡す（容量を変える操作の道）。`f` が戻ったら（パニックでも）`Vec` の今の領域を引き取り直す。
     ///
     /// 例: `xs.with_vec(|v| v.remove(0))`
-    pub(super) fn with_vec<R>(&mut self, f: impl FnOnce(&mut Vec<T>) -> R) -> R {
+    pub(crate) fn with_vec<R>(&mut self, f: impl FnOnce(&mut Vec<T>) -> R) -> R {
         /// 戻るときに `Vec` を `NumVec` へ書き戻す（`f` がパニックしても二重に解放しない）。
         struct Back<'a, T: Copy> {
             owner: &'a mut NumVec<T>,
@@ -88,7 +88,7 @@ impl<T: Copy> NumVec<T> {
 
     /// 末尾に足す（容量の内なら `Vec` に戻さずに書く）。
     #[inline]
-    pub(super) fn push(&mut self, x: T) {
+    pub(crate) fn push(&mut self, x: T) {
         if self.len < self.cap {
             // SAFETY: `len < cap` なので領域の内
             unsafe { self.ptr.as_ptr().add(self.len).write(x) };
@@ -100,7 +100,7 @@ impl<T: Copy> NumVec<T> {
 
     /// 末尾を取り出す。
     #[inline]
-    pub(super) fn pop(&mut self) -> Option<T> {
+    pub(crate) fn pop(&mut self) -> Option<T> {
         if self.len == 0 {
             return None;
         }
@@ -110,7 +110,7 @@ impl<T: Copy> NumVec<T> {
     }
 
     /// 位置 `i`（範囲の内）の要素を取り除いて返す（残りの順は保つ）。
-    pub(super) fn remove(&mut self, i: usize) -> T {
+    pub(crate) fn remove(&mut self, i: usize) -> T {
         self.with_vec(|v| v.remove(i))
     }
 

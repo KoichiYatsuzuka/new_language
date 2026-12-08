@@ -1,6 +1,5 @@
 // value/collections.rs — コレクション値型: SliceValue / TupleData / DictData / DictKey。
 
-use indexmap::IndexMap;
 use super::*;
 
 
@@ -64,10 +63,9 @@ impl TupleData {
 }
 
 
-/// 辞書値の内部ストレージ。
-/// `IndexMap` で挿入順を保持しつつ O(1) ルックアップを提供する。
+/// 辞書値の内部ストレージ。キーは自前の表（[`super::dict_table::DictTable`]・挿入順のエントリと開番地法の索引・3-3 の ⅲ）に置く。
 ///
-/// ## なぜ `IndexMap<HKey, Value>` なのか（B1-c）
+/// ## なぜハッシュと等値判定を外から渡すのか（B1-c）
 ///
 /// 以前は `IndexMap<DictKey, Value>` で、`DictKey` は `Int` / `Str` / `Bool` / `None` の
 /// 4 種しか持たない **`Value` のプリミティブ射影**だった。Rust の `Hash` / `Eq` トレイトが
@@ -75,42 +73,41 @@ impl TupleData {
 ///
 /// ⚠⚠ **`Hash` / `Eq` トレイト経由では、ユーザー定義の `__hash__` / `__eq__` を
 /// 呼ぶことが原理的にできない**（トレイトのメソッドはインタプリタ文脈を受け取れない）。
-/// ⇒ `indexmap` の `raw_entry_v1` API を使う。ハッシュ値を自分で渡し、等値判定は
-/// **クロージャ**で渡せるので、そこが `&mut Interpreter` を掴める。
-/// この API には `K: Hash + Eq` の境界が無いので、`HKey` は素の構造体でよい。
+/// ⇒ ハッシュ値を自分で渡し、等値判定は**クロージャ**で渡す（[`Self::get_with`]）ので、そこが `&mut Interpreter` を掴める。
+/// （B1-c から 3-3 の ⅱ までは `indexmap` の `raw_entry_v1` を使っていた〔削除済み〕。3-3 の ⅲ で、生成コードが引ける自前の表にした）
 ///
 /// - `key_type`: 有効なキーの型名。型なし辞書は `"Any"`
 /// - `item_type`: 有効な値の型名。型なし辞書は `"Any"`
 ///
 /// ## 値の並び（object_memory_plan.md D-5・D-16・2-4 の ③）
 ///
-/// キー（と保存したハッシュ）は `IndexMap<HKey, ()>`、値は挿入順に並べた別の並び `vals`（[`ListData`]）に置く。`map` の位置 `i` の
-/// キーの値は `vals` の位置 `i`（`IndexMap` は位置で並びを保つ）。値の並びは `list` と同じく静的な型で決め（`dict[str, float]` は
+/// キー（と保存したハッシュ）は `table`、値は挿入順に並べた別の並び `vals`（[`ListData`]）に置く。`table` の位置 `i` の
+/// キーの値は `vals` の位置 `i`。値の並びは `list` と同じく静的な型で決め（`dict[str, float]` は
 /// `f64` の並び）、入らない値を書くと `Value` の並びに広げる（`ListData` の頭の説明）。⚠ 値は [`ElemRef`] で読む（数の並びは
-/// 作った値）。⚠ `map` と `vals` を別々に書き換えない（位置がずれる）: 足す・取り除く・空にするはこの型のメソッドだけが行う。
+/// 作った値）。⚠ `table` と `vals` を別々に書き換えない（位置がずれる）: 足す・取り除く・空にするはこの型のメソッドだけが行う。
 #[derive(Debug)]
 pub struct DictData {
     /// 有効なキーの型名。型なし辞書は `"Any"`。
     pub key_type: String,
     /// 有効な値の型名。型なし辞書は `"Any"`。
     pub item_type: String,
-    map: IndexMap<HKey, ()>,
+    /// キーの表（挿入順・object_memory_plan.md 3-3 の ⅲ・`dict_table.rs`）
+    table: super::dict_table::DictTable,
     vals: ListData,
 }
 
 
-/// 辞書のキー。**計算済みのハッシュを一緒に持ち回る**。
+/// 辞書のキー（[`DictData::iter`] が見せる）。**計算済みのハッシュを一緒に持ち回る**。
 ///
 /// ⚠ ハッシュを保存しておくのが要点。キーにした後で中身が変わっても、
-/// 保存済みハッシュとバケットは一致したままなので**テーブルの不変条件は壊れない**
+/// 保存済みハッシュと索引は一致したままなので**表の不変条件は壊れない**
 /// （構造的に等しいプローブで引けなくなるだけ）。さらに `set` がキーを**複製**するので、
 /// 外から書き換えられる経路そのものが無い。
-#[derive(Debug)]
-pub(crate) struct HKey {
+pub(crate) struct HKey<'a> {
     /// 挿入時に計算したハッシュ。
     pub(crate) hash: u64,
-    /// キーの値そのもの。⚠ `set` が複製したものなので、外部と共有していない。
-    pub(crate) key: Value,
+    /// キーの値そのもの（表の札つきの欄を写さずに見せる・`&Value` として読む）。⚠ `set` が複製したものなので、外部と共有していない。
+    pub(crate) key: ElemRef<'a>,
 }
 
 
@@ -137,9 +134,6 @@ impl<'a> KeyRef<'a> {
 
 
 impl DictData {
-    /// この数までの辞書は、ハッシュを取らずに前から探す（整数・文字列のキー）。
-    const SMALL: usize = 8;
-
     /// 整数・文字列のキーの位置。ほかのキーは `None`（`__eq__` / `__hash__` を呼びうるので、呼ぶ側が一般の道で引く）。
     ///
     /// ⚠ 照合は**型厳密**（`Interpreter::values_eq_key` と同じ）: 整数のキーは整数とだけ、文字列は文字列とだけ等しい。ハッシュの
@@ -167,7 +161,7 @@ impl DictData {
 
     #[inline(always)]
     fn find_int(&self, n: i64) -> Option<usize> {
-        self.find_by(|| crate::interpreter::ops::key_hash::hash_int(n), |k| matches!(k, Value::Int(m) if *m == n))
+        self.table.find_int(n)
     }
 
     #[inline(never)]
@@ -177,22 +171,7 @@ impl DictData {
 
     #[inline(always)]
     fn find_str_inline(&self, s: &str) -> Option<usize> {
-        self.find_by(
-            || crate::interpreter::ops::key_hash::hash_str(s),
-            |k| {
-                matches!(k, Value::Str(t) if std::ptr::eq(t.as_ptr(), s.as_ptr()) && t.len() == s.len()
-                    || crate::interpreter::ops::item_fast::text_eq(t, s))
-            },
-        )
-    }
-
-    #[inline]
-    fn find_by(&self, hash: impl FnOnce() -> u64, eq: impl Fn(&Value) -> bool) -> Option<usize> {
-        use indexmap::map::raw_entry_v1::RawEntryApiV1;
-        if self.map.len() <= Self::SMALL {
-            return self.map.keys().position(|k| eq(&k.key));
-        }
-        self.map.raw_entry_v1().index_from_hash(hash(), |k| eq(&k.key))
+        self.table.find_str(s)
     }
 
     /// 空の型付き辞書を生成する。
@@ -200,7 +179,7 @@ impl DictData {
         Self {
             key_type,
             item_type,
-            map: IndexMap::new(),
+            table: super::dict_table::DictTable::default(),
             vals: ListData::default(),
         }
     }
@@ -210,7 +189,7 @@ impl DictData {
         Self {
             key_type: src.key_type.clone(),
             item_type: src.item_type.clone(),
-            map: IndexMap::with_capacity(src.len()),
+            table: super::dict_table::DictTable::with_capacity(src.len()),
             vals: src.vals.empty_like(src.len()),
         }
     }
@@ -308,20 +287,13 @@ impl DictData {
     /// これが成り立つのは [`Interpreter::default_hash`] が
     /// **インスタンスを構造ハッシュにしている**から（ポインタだと複製で変わってしまう）。
     pub(crate) fn push_prehashed(&mut self, hash: u64, key: Value, value: Value) {
-        use indexmap::map::raw_entry_v1::{RawEntryApiV1, RawEntryMut};
-        // `|_| false` なので必ず Vacant になる（複製元でキーは一意）。
-        match self.map.raw_entry_mut_v1().from_hash(hash, |_| false) {
-            RawEntryMut::Vacant(v) => {
-                v.insert_hashed_nocheck(hash, HKey { hash, key }, ());
-                self.vals.push(value);
-            }
-            RawEntryMut::Occupied(_) => unreachable!("`|_| false` は必ず Vacant を返す"),
-        }
+        self.table.push(hash, key);
+        self.vals.push(value);
     }
 
-    /// キー・値のペアを挿入順で走査するイテレータ（値は [`ElemRef`]）。
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&HKey, ElemRef<'_>)> {
-        self.map.keys().zip(self.vals.iter())
+    /// キー・値のペアを挿入順で走査するイテレータ（キーも値も [`ElemRef`]）。
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (HKey<'_>, ElemRef<'_>)> {
+        (0..self.table.len()).map(|i| HKey { hash: self.table.hash_at(i), key: self.table.key_at(i) }).zip(self.vals.iter())
     }
 
     /// 値の並び（読むだけ・2-4 の ③）。
@@ -331,7 +303,7 @@ impl DictData {
 
     /// すべてのキーを `Value` リストとして返す（挿入順）。
     pub fn all_keys(&self) -> Vec<Value> {
-        self.map.keys().map(|k| k.key.clone()).collect()
+        (0..self.table.len()).map(|i| self.table.key_at(i).to_value()).collect()
     }
 
     /// すべての値をクローンしてリストとして返す（挿入順）。
@@ -350,12 +322,12 @@ impl DictData {
 
     /// エントリ数を返す。
     pub fn len(&self) -> usize {
-        self.map.len()
+        self.table.len()
     }
 
     /// 辞書が空なら `true`。
     pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
+        self.table.len() == 0
     }
 
     /// ハッシュと等値判定を**外から与えて**引く。
@@ -368,10 +340,9 @@ impl DictData {
         hash: u64,
         mut eq: impl FnMut(&Value) -> Result<bool, String>,
     ) -> Result<Option<Value>, String> {
-        use indexmap::map::raw_entry_v1::RawEntryApiV1;
         // ⚠ クロージャの中で `?` が使えないので、エラーを外に持ち出して後で返す。
         let mut err: Option<String> = None;
-        let found = self.map.raw_entry_v1().index_from_hash(hash, |k| match eq(&k.key) {
+        let found = self.table.find_hashed(hash, |k| match eq(k) {
             Ok(b) => b,
             Err(e) => {
                 if err.is_none() {
@@ -396,10 +367,9 @@ impl DictData {
         hash: u64,
         mut eq: impl FnMut(&Value) -> Result<bool, String>,
     ) -> Result<Option<usize>, String> {
-        use indexmap::map::raw_entry_v1::RawEntryApiV1;
         // ⚠ クロージャの中で `?` が使えないので、エラーを外へ持ち出して後で返す。
         let mut err: Option<String> = None;
-        let idx = self.map.raw_entry_v1().index_from_hash(hash, |k| match eq(&k.key) {
+        let idx = self.table.find_hashed(hash, |k| match eq(k) {
             Ok(b) => b,
             Err(e) => {
                 if err.is_none() {
@@ -448,17 +418,20 @@ impl DictData {
     }
 
     /// 索引のエントリを取り除いて `(キー, 値)` を返す（`d.pop(k)`・python_builtins_plan.md のタスク 3-6）。
-    /// ⚠ 残りの挿入順を保つ（CPython の dict と同じ）ので `shift_remove_index`（O(n)）。
+    /// ⚠ 残りの挿入順を保つ（CPython の dict と同じ）ので、後ろを詰めて索引を作り直す（O(n)）。
     pub(crate) fn remove_at(&mut self, idx: usize) -> Option<(Value, Value)> {
-        let (k, ()) = self.map.shift_remove_index(idx)?;
-        Some((k.key, self.vals.remove(idx)))
+        if idx >= self.table.len() {
+            return None;
+        }
+        let k = self.table.remove(idx);
+        Some((k, self.vals.remove(idx)))
     }
 
     /// 最後に入れたエントリを取り除いて返す（`d.popitem()`・CPython と同じ LIFO・タスク 3-6）。
     pub(crate) fn pop_last(&mut self) -> Option<(Value, Value)> {
-        let (k, ()) = self.map.pop()?;
+        let k = self.table.pop()?;
         let v = self.vals.pop().expect("dict keys and values have the same length");
-        Some((k.key, v))
+        Some((k, v))
     }
 
     /// 値の並びを種類 `kind` に詰め直す（作る所が、型検査の書いた種類で呼ぶ・2-4 の ③・[`ListData::pack`]）。
@@ -468,7 +441,7 @@ impl DictData {
 
     /// すべてのエントリを取り除く（`d.clear()`・タスク 3-6・値の並びの種類は保つ）。
     pub(crate) fn clear(&mut self) {
-        self.map.clear();
+        self.table.clear();
         self.vals = self.vals.empty_like(0);
     }
 }

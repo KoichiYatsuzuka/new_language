@@ -26,7 +26,7 @@ pub(crate) use obj_run::{OBJ_BUF_CAP_OFFSET, OBJ_BUF_LEN_OFFSET, OBJ_BUF_PTR_OFF
 
 #[path = "list_data/num_vec.rs"]
 mod num_vec;
-use num_vec::NumVec;
+pub(crate) use num_vec::NumVec;
 pub(crate) use num_vec::{NUM_VEC_CAP_OFFSET, NUM_VEC_LEN_OFFSET, NUM_VEC_PTR_OFFSET};
 
 /// 並びの種類の札（[`ListData`] の先頭の語・object_memory_plan.md 3-3 の ⅰ）: `list[float]` の数の並び。生成コードが読んで比べる。

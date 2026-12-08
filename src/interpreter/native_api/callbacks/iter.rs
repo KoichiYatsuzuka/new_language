@@ -241,7 +241,7 @@ pub(super) extern "C" fn ar_iter_begin_items(obj_h: i64, key_kind: i32, val_kind
         let mut st = s.borrow_mut();
         st.arena.reserve(n * 2);
         for (k, v) in d.iter() {
-            for (v, kind) in [(&k.key, key_kind), (&*v, val_kind)] {
+            for (v, kind) in [(&*k.key, key_kind), (&*v, val_kind)] {
                 run.push(match kind {
                     0 => push_clone(&mut st.arena, v),
                     kind => match num_bits(v, kind - 1) {
