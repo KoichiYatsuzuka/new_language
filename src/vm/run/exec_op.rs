@@ -2059,8 +2059,9 @@ pub(super) fn exec_op<const FRAMES: bool>(
         Op::StrConcat(n) => {
             str_concat_op(interp, buf, *n as usize)?;
         }
-        Op::StrAppendLocal(slot) => {
-            str_append_local_op(interp, buf, base + *slot as usize)?;
+        // 変数の文字列へ足す 2 つの命令（3-13 の ⅴ）は腕を 1 つにする（腕を分けると、ほかの命令の速さが揺れた: VM の空のループ 12.8 → 15.0 ns）
+        op @ (Op::StrAppendLocal(..) | Op::StrAppendGlobal(..)) => {
+            str_append_op(interp, chunk, buf, base, op)?;
         }
         Op::CheckPyAttr(at, name_idx) => {
             let ty = &chunk.py_attr_checks[*at as usize];

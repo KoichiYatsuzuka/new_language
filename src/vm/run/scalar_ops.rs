@@ -468,20 +468,105 @@ pub(super) fn str_concat_op(interp: &mut Interpreter, buf: &mut Vec<Value>, n: u
     str_concat_slow(interp, buf, at)
 }
 
-/// `Op::StrAppendLocal`（speed_plan.md 3-4）: pop した右辺を欄 `at` の文字列の後ろへ足す。どちらかが文字列でなければ、欄の値と右辺の
-/// 汎用の `+`（`apply_bin_fast`・`s = s + 右辺` と同じ値・同じ誤り）。⚠ `#[inline(never)]`（`exec_op` の腕に重い本体を置かない）。
+/// `Op::StrAppendLocal` / `Op::StrAppendGlobal` の腕（`exec_op` に 1 つの腕だけを置き、重い本体はここ・`#[inline(never)]`）。
 #[inline(never)]
-pub(super) fn str_append_local_op(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize) -> Result<(), String> {
-    let rhs = buf.pop().expect("the right-hand side");
-    if let (Value::Str(cur), Value::Str(add)) = (&buf[at], &rhs) {
-        let joined = crate::interpreter::ops::text::concat2(cur, add);
-        buf[at] = Value::Str(joined);
+pub(super) fn str_append_op(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, base: usize, op: &Op) -> Result<(), String> {
+    match *op {
+        Op::StrAppendLocal(slot, n) => str_append_local_op(interp, buf, base + slot as usize, n as usize),
+        Op::StrAppendGlobal(ni, ci, n) => str_append_global_op(interp, chunk, buf, ni, ci, n as usize),
+        _ => unreachable!("str_append_op takes only the two string append ops"),
+    }
+}
+
+/// `Op::StrAppendLocal`（speed_plan.md 3-4・object_memory_plan.md 3-13 の ⅴ）: 積み場の上の `n` 個の部分を欄 `at` の文字列の後ろへ足し、欄の値を
+/// 結果で置き換える（[`append_in_place`]・文字列でない値があれば [`append_slow`]）。[`str_append_op`] の中に展開する。
+#[inline(always)]
+pub(super) fn str_append_local_op(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize, n: usize) -> Result<(), String> {
+    // 部分が 1 つ（`s += x`・`s = s + x`）: 部分を回さない直接の道（回す形にすると `s += "x"` が 1 回 32 → 38 ns になった）
+    if n == 1 {
+        let rhs = buf.pop().expect("the right-hand side");
+        if let (Value::Str(cur), Value::Str(add)) = (&buf[at], &rhs) {
+            let joined = crate::shared_text::SharedText::join_replacing(cur, add.len(), |w| w.push(add));
+            buf[at] = Value::Str(joined);
+            return Ok(());
+        }
+        let v = append_slow(interp, buf[at].clone(), std::slice::from_ref(&rhs))?;
+        buf[at] = v;
         return Ok(());
     }
-    let cur = buf[at].clone();
-    let v = apply_bin_fast(interp, &BinOp::Add, cur, rhs)?;
-    buf[at] = v;
+    let from = buf.len() - n;
+    let (vars, parts) = buf.split_at_mut(from);
+    if !append_in_place(&mut vars[at], parts) {
+        let v = append_slow(interp, vars[at].clone(), parts)?;
+        vars[at] = v;
+    }
+    buf.truncate(from);
     Ok(())
+}
+
+/// `Op::StrAppendGlobal`（object_memory_plan.md 3-13 の ⅴ）: 積み場の上の `n` 個の部分を最上位のグローバル `chunk.names[ni]` の文字列の後ろへ
+/// 足す。書きのキャッシュ（`StoreGlobal` と同じ枠 `ci`）が当たれば、昇格済みのセルの値を結果で置き換える（[`append_in_place`]）。外れれば
+/// `LoadGlobal` と同じ名前引きで読み（束縛が無ければ組み込みの値・`NameError`）、`StoreGlobal` のミス経路で書く（可変性の確かめ・
+/// キャッシュを焼く）。[`str_append_op`] の中に展開する。
+#[inline(always)]
+pub(super) fn str_append_global_op(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, ni: u32, ci: u32, n: usize) -> Result<(), String> {
+    let from = buf.len() - n;
+    let cache = &chunk.global_caches[ci as usize];
+    if let Some(cell) = cache.get(interp.vm_slot_epoch()).and_then(|idx| interp.vm_global_cell(idx)).cloned() {
+        // 部分の評価（利用者のコード）は済んでいて、文字列をつなぐ間は誰もセルを借りない
+        let done = append_in_place(&mut cell.borrow_mut(), &buf[from..]);
+        if !done {
+            // ⚠ 汎用の `+` は利用者のコード（`__add__`）を呼びうるので、セルを借りずに計算してから書く
+            let cur = cell.borrow().clone();
+            let v = append_slow(interp, cur, &buf[from..])?;
+            *cell.borrow_mut() = v;
+        }
+        buf.truncate(from);
+        return Ok(());
+    }
+    let name = &chunk.names[ni as usize];
+    let cur = match interp.vm_global_slot_of(name) {
+        Some(idx) => interp.vm_global_by_slot(idx),
+        None => interp.builtin_value(name),
+    }
+    .ok_or_else(|| format!("NameError: '{name}' is not defined"))?;
+    let v = append_slow(interp, cur, &buf[from..])?;
+    buf.truncate(from);
+    super::op_helpers::store_global_miss(interp, chunk, ni, cache, v)
+}
+
+/// 持ち主の値 `cur`（局所変数の欄・グローバルのセル）も `parts` も文字列なら、`cur` の後ろに `parts` を 1 回でつないで `cur` を結果で
+/// 置き換え、`true`（`SharedText::join_replacing`: 持ち主の値を積み場へ写していないので、ほかに持ち手が無ければ参照の数は 1）。
+/// 文字列でない値があれば何もせず `false`。
+#[inline(always)]
+fn append_in_place(cur: &mut Value, parts: &[Value]) -> bool {
+    let Value::Str(head) = &*cur else { return false };
+    let mut added = 0;
+    for p in parts {
+        match p {
+            Value::Str(t) => added += t.len(),
+            _ => return false,
+        }
+    }
+    let joined = crate::shared_text::SharedText::join_replacing(head, added, |w| {
+        for p in parts {
+            if let Value::Str(t) = p {
+                w.push(t);
+            }
+        }
+    });
+    *cur = Value::Str(joined);
+    true
+}
+
+/// [`append_in_place`] の文字列でない値があったときの道: `cur` から `parts` を `+` で左から順に（`s = s + a + b` と同じ値・同じ誤り）。
+#[cold]
+fn append_slow(interp: &mut Interpreter, cur: Value, parts: &[Value]) -> Result<Value, String> {
+    let mut acc = cur;
+    for p in parts {
+        acc = apply_bin_fast(interp, &BinOp::Add, acc, p.clone())?;
+    }
+    Ok(acc)
 }
 
 /// [`str_concat_op`] の文字列でない値があったときの道: `buf[at..]` を `+` で左から順に。
@@ -586,10 +671,21 @@ mod tests {
         assert!(matches!(&buf[..], [Value::Int(6)]), "{buf:?}");
         // `s += <str>`: 欄の文字列へ足す。欄が文字列でなければ汎用の `+`
         let mut buf = vec![Value::str("ab"), Value::str("c")];
-        str_append_local_op(&mut interp, &mut buf, 0).unwrap();
+        str_append_local_op(&mut interp, &mut buf, 0, 1).unwrap();
         assert!(matches!(&buf[..], [Value::Str(t)] if &**t == "abc"), "{buf:?}");
         let mut buf = vec![Value::Int(1), Value::str("c")];
         let want = interp.apply_binop_dyn(&BinOp::Add, Value::Int(1), Value::str("c")).unwrap_err();
-        assert_eq!(str_append_local_op(&mut interp, &mut buf, 0).unwrap_err(), want);
+        assert_eq!(str_append_local_op(&mut interp, &mut buf, 0, 1).unwrap_err(), want);
+        // `s = s + a + b`（部分が 2 つ・3-13 の ⅴ）: 欄の値から左から順に。誤りなら欄は元のまま
+        let mut buf = vec![Value::str("a"), Value::str("b"), Value::str("é")];
+        str_append_local_op(&mut interp, &mut buf, 0, 2).unwrap();
+        assert!(matches!(&buf[..], [Value::Str(t)] if &**t == "abé"), "{buf:?}");
+        let mut buf = vec![Value::Int(1), Value::Int(2), Value::Int(3)];
+        str_append_local_op(&mut interp, &mut buf, 0, 2).unwrap();
+        assert!(matches!(&buf[..], [Value::Int(6)]), "{buf:?}");
+        let mut buf = vec![Value::str("a"), Value::str("b"), Value::Int(1)];
+        let want = interp.apply_binop_dyn(&BinOp::Add, Value::str("ab"), Value::Int(1)).unwrap_err();
+        assert_eq!(str_append_local_op(&mut interp, &mut buf, 0, 2).unwrap_err(), want);
+        assert!(matches!(&buf[0], Value::Str(t) if &**t == "a"), "{buf:?}");
     }
 }

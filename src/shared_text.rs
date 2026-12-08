@@ -5,8 +5,13 @@
 // 同じ箱を長い長さで指す値を返す（確保も写しも無い）。箱の中の書いた部分は二度と変わらず、値は自分の長さまでしか見ないので、
 // 同じ箱を指す古い値の中身は変わらない。
 //
-// ⚠ 「参照が 1 つなら元の領域を伸ばす」（CPython の形）にはできない。コンパイル済みコードは `let t = s` を持ち手の共有で
-//   済ませ、参照の数を増やさない（`sound_plain`）。試作では `s += "d"` で `t` まで変わった。
+// ⚠ 「参照が 1 つなら元の領域を伸ばす」（CPython の形・object_memory_plan.md D-11）にするのは 3-6。その前提（3-13 の ⅴ）: 伸ばしてよいのは、
+//   持ち主が自分の値を結果で置き換える連結（[`SharedText::join_replacing`]: VM の `s += ..` / `s = s + ..`〔`Op::StrAppendLocal` /
+//   `Op::StrAppendGlobal`〕・生成コードの `str` の置き場の `s += ..` / `s = s + ..`〔field 149 / 150 の先頭の部分が書く置き場そのもの〕）
+//   だけ。ほかの連結（[`SharedText::join`]）は `head` の持ち主が古い値を持ち続ける。参照の数に入らない写しは、生成コードがアリーナの同じ欄を
+//   ハンドルで共有する形（`let t = s`・引数・`sound_plain`）と、仮引数の置き場が借りる形（field 153・`%_bpa`）だけで、どちらも
+//   持ち主の置き換えの連結の先頭にならない（ハンドルの欄・借りた置き場は書き換えない）。試作（2-5）では、ハンドルを共有したまま
+//   参照の数で伸ばしたので `s += "d"` で `t` まで変わった。
 //
 // ⚠ 参照の数も書いた長さも原子的でない。スレッドへ送る値は必ず作り直す（`Value::deep_clone`・`template_subst::unshare_stmts`）。
 //   `mut` の変数の値は共有したままタスクへ送るので（ffi_value_exchange_plan.md 7-20）、**タスクが 1 つでも走っている間は余白へ
@@ -160,6 +165,23 @@ impl SharedText {
     /// 例: `SharedText::join(None, 2, |w| w.push("ab"))`。
     #[inline(always)]
     pub(crate) fn join(head: Option<&SharedText>, add: usize, fill: impl FnOnce(&mut TextWriter<'_>)) -> SharedText {
+        Self::join_as(head, false, add, fill)
+    }
+
+    /// 持ち主（VM の局所変数・大域の欄・生成コードの `str` の置き場）が、自分の値 `head` を `head + fill` に置き換えるときの連結（`s += ..` /
+    /// `s = s + ..`・object_memory_plan.md 3-13 の ⅴ）。呼んだ側は返した値で `head` の持ち主を書き換え、古い値を捨てる（ほかの持ち主は
+    /// 参照の数に入っている）。今は [`Self::join`] と同じ（余白へ書き足すかは長さで決める）。3-6 で長さを箱に持つ形（D-11）にするとき、
+    /// 余白へ書き足すのはこの入口から参照の数が 1 のときだけにする。例: `SharedText::join_replacing(&s, 1, |w| w.push("x"))`。
+    #[inline(always)]
+    pub(crate) fn join_replacing(head: &SharedText, add: usize, fill: impl FnOnce(&mut TextWriter<'_>)) -> SharedText {
+        Self::join_as(Some(head), true, add, fill)
+    }
+
+    /// [`Self::join`]（`replacing` が偽）と [`Self::join_replacing`]（真）の入口を 1 つにしたもの（呼ぶ側が実行時に選ぶとき、本体を 1 か所に
+    /// 展開する: 2 か所に展開すると、生成コードの連結のコールバックが 4〜8% 遅くなった）。⚠ `replacing` は今は使わない（3-6 で使う）。
+    #[inline(always)]
+    pub(crate) fn join_as(head: Option<&SharedText>, replacing: bool, add: usize, fill: impl FnOnce(&mut TextWriter<'_>)) -> SharedText {
+        let _ = replacing;
         Self::join_sharing(crate::interpreter::async_mgr::no_live_tasks(), head, add, fill)
     }
 

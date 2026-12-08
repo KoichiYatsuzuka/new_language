@@ -18,6 +18,17 @@ impl Compiler {
     /// 最上位モードでは slot に無い名前は可視グローバルへの代入になる。
     pub(super) fn compile_assign(&mut self, name: &str, value: &Expr) -> Option<()> {
         match self.store_target(name)? {
+            // `s = s + a + ..`（文字列）: 変数の値を積み場へ写さず、変数の文字列へ足して置き換える（object_memory_plan.md 3-13 の ⅴ）
+            StoreTarget::Local(slot) if self.self_append_parts(name, value, StrOwner::Local(slot)).is_some() => {
+                let parts = self.self_append_parts(name, value, StrOwner::Local(slot))?;
+                let n = self.compile_str_parts(&parts)?;
+                self.emit(Op::StrAppendLocal(slot, n));
+            }
+            StoreTarget::Global(ni, ci) if self.self_append_parts(name, value, StrOwner::Global).is_some() => {
+                let parts = self.self_append_parts(name, value, StrOwner::Global)?;
+                let n = self.compile_str_parts(&parts)?;
+                self.emit(Op::StrAppendGlobal(ni, ci, n));
+            }
             StoreTarget::Local(slot) => {
                 self.compile_expr(value)?;
                 self.emit(Op::StoreLocal(slot));
@@ -61,10 +72,18 @@ impl Compiler {
     ) -> Option<()> {
         use crate::type_check::BinOperandKind as K;
         match self.store_target(name)? {
-            // 文字列を足す `s += <str>`: 欄の文字列へ直接書き足す（speed_plan.md 3-4）
+            // 文字列を足す `s += <str>`: 欄の文字列へ直接書き足す（speed_plan.md 3-4）。⚠ 右辺は変数を読む前に評価する（今までどおり・木の
+            // 評価器の `exec_compound_assign` と同じ）。⚠ 右辺の連結を部分に分けない: 代入先が `str` とは限らず（`__add__` を持つクラス）、
+            // `log + ("n" + s)` を `(log + "n") + s` にしてしまう
             StoreTarget::Local(slot) if matches!(op, BinOp::Add) && self.static_str(value) => {
                 self.compile_expr(value)?;
-                self.emit(Op::StrAppendLocal(slot));
+                self.emit(Op::StrAppendLocal(slot, 1));
+            }
+            // 最上位のグローバルの `s += <str>`（3-13 の ⅴ）: 右辺が利用者のコードを呼ばない形（リテラル・名前）だけ（グローバルの読みを
+            // 右辺の後へ動かすので、右辺がそのグローバルを束縛し直せないこと）
+            StoreTarget::Global(ni, ci) if matches!(op, BinOp::Add) && self.static_str(value) && pure_str_part(value) => {
+                self.compile_expr(value)?;
+                self.emit(Op::StrAppendGlobal(ni, ci, 1));
             }
             StoreTarget::Local(slot) => {
                 let kind = self.specialized_bin_kind_slot(op, node_id, slot, value);
@@ -356,4 +375,73 @@ impl Compiler {
             }
         }
     }
+
+    /// `s = s + a + ..`（`value` は静的に `str` の連結で、左端の部分が代入先と同じ変数 `name` の読み）なら、残りの部分（3-13 の ⅴ）。
+    /// 変数の読みを残りの部分の後へ動かすので、残りの部分の評価がその変数を束縛し直せない形に限る: 局所変数はブロック式を含まない部分
+    /// （[`no_block_expr`]）、グローバルは利用者のコードを呼ばない部分（[`pure_str_part`]）。
+    fn self_append_parts<'e>(&self, name: &str, value: &'e Expr, owner: StrOwner) -> Option<Vec<&'e Expr>> {
+        let leaves = self.str_concat_leaves(value);
+        let (first, rest) = leaves.split_first()?;
+        let Expr::Ident { name: n, res, .. } = first else { return None };
+        if n != name || rest.is_empty() || self.mode.is_debug_repl() {
+            return None;
+        }
+        match owner {
+            // 読みが同じ欄の `LoadLocal` になること（セルに移した欄は `store_target` が `Cell` を返すので来ない）
+            StrOwner::Local(slot) => {
+                let read = match res {
+                    crate::ast::Resolution::Local(s) => self.local_slot(name, *s)?,
+                    _ => *self.slots.get(name)?,
+                };
+                (read == slot && !self.cell_by_slot.contains_key(&slot) && rest.iter().all(|e| no_block_expr(e))).then(|| rest.to_vec())
+            }
+            StrOwner::Global => {
+                let global_read = matches!(res, crate::ast::Resolution::Global(_))
+                    || (!self.slots.contains_key(name) && !self.reads_by_name());
+                (global_read && rest.iter().all(|e| pure_str_part(e))).then(|| rest.to_vec())
+            }
+        }
+    }
+
+    /// 連結の部分を左から積み、部分の数を返す（`i` 番目の評価中は前の `i` 個が積まれている・#34）。
+    fn compile_str_parts(&mut self, parts: &[&Expr]) -> Option<u16> {
+        let pending = self.pending.take();
+        for (i, e) in parts.iter().enumerate() {
+            self.pending = pending.map(|d| d + i as u16);
+            self.compile_expr(e)?;
+        }
+        u16::try_from(parts.len()).ok()
+    }
+}
+
+/// [`Compiler::self_append_parts`] の代入先の持ち主。
+#[derive(Clone, Copy)]
+enum StrOwner {
+    Local(u16),
+    Global,
+}
+
+/// 評価が局所変数を束縛し直さない式か: ブロック式（`if` / `for` / `while` / `match` / `block` の式）を含まない形（保守的な一覧・ほかの形は偽）。
+fn no_block_expr(e: &Expr) -> bool {
+    use crate::ast::CallArg;
+    match e {
+        Expr::Str(_) | Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::None | Expr::Ident { .. } | Expr::LocalVar(_) => true,
+        Expr::BinOp { left, right, .. } => no_block_expr(left) && no_block_expr(right),
+        Expr::UnaryOp { operand, .. } => no_block_expr(operand),
+        Expr::Attr { object, .. } => no_block_expr(object),
+        Expr::Subscript { object, index, .. } => no_block_expr(object) && no_block_expr(index),
+        Expr::Call { func, args, .. } => {
+            no_block_expr(func)
+                && args.iter().all(|a| match a {
+                    CallArg::Positional(v) | CallArg::Keyword { value: v, .. } => no_block_expr(v),
+                    _ => false,
+                })
+        }
+        _ => false,
+    }
+}
+
+/// 評価が利用者のコードを呼ばない文字列の部分か（リテラルか名前の読み）。
+fn pure_str_part(e: &Expr) -> bool {
+    matches!(e, Expr::Str(_) | Expr::Ident { .. })
 }

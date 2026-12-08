@@ -647,7 +647,7 @@ pub(super) extern "C" fn ar_str_concat(first: i64, parts: *const ArTextPart, n: 
         if st.error.is_some() {
             return Some(TL_NONE);
         }
-        let text = concat_parts(&st.arena, &mut st.number_scratch, first, parts)?;
+        let text = concat_parts(&st.arena, &mut st.number_scratch, first, parts, false)?;
         Some(push_with(&mut st.arena, || Value::Str(text)))
     });
     match done {
@@ -664,16 +664,18 @@ type StrSlot = Option<SharedText>;
 /// （[`SharedText::join`]）。誤りが積まれていれば何もしない（置き場はそのまま）。文字列でない値が来たら（型の穴）今までの演算で連結し、
 /// 結果が文字列でなければ `TypeError`（置き場は `str` しか持てない・黙って置き換えない）。
 /// field 149 は部分にハンドル（種類 0）を含まない生成コードが、150 は含む生成コードが呼ぶ（同じ関数・3-15 の頼り方を分ける）。
+/// 先頭の部分が書く置き場そのもの（`s += ..` / `s = s + ..`）なら、置き場の値を結果で置き換える連結（`SharedText::join_replacing`・3-13 の ⅴ）。
 pub(super) extern "C" fn ar_str_concat_into(slot: *mut u8, parts: *const ArTextPart, n: i32) {
     // SAFETY: 生成コードがスタックに並べた `n` 個。
     let parts = if n <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(parts, n as usize) } };
+    let replacing = parts.first().is_some_and(|p| p.kind == 4 && p.a as usize == slot as usize);
     let done = with_state(|s| {
         let mut guard = s.borrow_mut();
         let st = &mut *guard;
         if st.error.is_some() {
             return Some(None);
         }
-        concat_parts(&st.arena, &mut st.number_scratch, -1, parts).map(Some)
+        concat_parts(&st.arena, &mut st.number_scratch, -1, parts, replacing).map(Some)
     });
     let text = match done {
         Some(None) => return,
@@ -767,9 +769,16 @@ pub(super) extern "C" fn ar_str_slot_give(slot: *mut u8) -> i64 {
 }
 
 /// [`ar_str_concat`] の本体: `first`（負なら無し）と `parts` をつないだ文字列。文字列でない値があれば `None`。
-/// `numbers` は数の文字列の置き場（中身は呼ぶたびに捨てる）。
+/// `numbers` は数の文字列の置き場（中身は呼ぶたびに捨てる）。`replacing` は、呼んだ側が結果で先頭の文字列の持ち主（生成コードの置き場）を
+/// 書き換えるか（[`SharedText::join_as`]・真なら `join_replacing` と同じ）。
 #[inline(always)]
-fn concat_parts(arena: &crate::interpreter::native_api::arena_store::Arena, numbers: &mut Vec<u8>, first: i64, parts: &[ArTextPart]) -> Option<SharedText> {
+fn concat_parts(
+    arena: &crate::interpreter::native_api::arena_store::Arena,
+    numbers: &mut Vec<u8>,
+    first: i64,
+    parts: &[ArTextPart],
+    replacing: bool,
+) -> Option<SharedText> {
     let text_at = |h: i64| match arena.get(h as usize) {
         Some(Value::Str(t)) => Some(t),
         _ => None,
@@ -817,7 +826,7 @@ fn concat_parts(arena: &crate::interpreter::native_api::arena_store::Arena, numb
     };
     Some(match head {
         Some(head) if added == 0 => head.clone(),
-        head => SharedText::join(head, added, fill),
+        head => SharedText::join_as(head, replacing, added, fill),
     })
 }
 

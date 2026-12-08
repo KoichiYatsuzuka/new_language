@@ -437,6 +437,12 @@ impl Interpreter {
         }
     }
 
+    /// `Op::StrAppendGlobal` の索引経路（object_memory_plan.md 3-13 の ⅴ）: 昇格済みのセル（`vm_store_global_by_cell` と同じ index・失効なら `None`）。
+    #[inline]
+    pub(crate) fn vm_global_cell(&self, idx: usize) -> Option<&Rc<RefCell<Value>>> {
+        self.global_slot_cells.get(idx)
+    }
+
     /// `Op::StoreGlobal` のキャッシュ充填（#10-b）。ツリーウォークと同一の `try_fill_slot` へ委譲する。
     /// 昇格できない変数（`Var::Immutable` 等）では何も焼かれず、次回もこの経路を通る。
     pub(crate) fn vm_fill_global_store_cache(&mut self, name: &str, cache: &crate::ast::SlotCache) {
