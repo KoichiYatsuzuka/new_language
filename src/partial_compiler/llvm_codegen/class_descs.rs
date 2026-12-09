@@ -11,24 +11,49 @@
 // ⚠ 並び: `ClassDesc` は `{ ptr 名前, i64 名前の長さ, i64 flags, i64 inst_flags, i64 words, i64 slots, i64 ext, ptr 欄の並び }`
 //   （64 バイト・64 バイト境界）、`SlotDesc` は `{ i32 word, i8 kind, i8 elem }`（8 バイト）。Rust 側を変えたらここも合わせる。
 
+use std::collections::HashMap;
+
 use crate::ast::Stmt;
+use crate::interpreter::value::StaticClassDesc;
 
 use super::GenCtx;
 
-/// モジュール `stmts` のクラスの記述と `ar_class_descs` の IR（大域の定義だけ）。出すクラスが無ければ空。`windows` なら
-/// `ar_class_descs` に `dllexport` を付ける。文字列は `ctx` の定数（`str_const`）を使う。
-pub(super) fn class_descs_ir(ctx: &mut GenCtx, stmts: &[Stmt], windows: bool) -> String {
-    let mut out = String::new();
-    let mut entries: Vec<String> = Vec::new();
+/// モジュール `stmts` のクラスのうち、DLL に記述を出すもの（宣言の順・`@_cdN` の N は並びの位置）。並びを静的に決められるクラス
+/// （`raw` / `slot`）で、テンプレートでも装飾子つきでもないもの（装飾子は束縛する値を取り替えうる: 生成コードが記述の番地で指す
+/// クラスが、名前に束縛した値と違ってはいけない）。
+pub(super) fn module_class_descs(
+    stmts: &[Stmt],
+    raw: &HashMap<String, crate::interpreter::value::StaticRawClass>,
+    slot: &HashMap<String, crate::interpreter::value::StaticSlotClass>,
+) -> Vec<(String, StaticClassDesc)> {
+    let mut out = Vec::new();
     for s in stmts {
-        let Stmt::ClassDef { name, body, template_params, .. } = s else { continue };
-        if !template_params.is_empty() {
+        let Stmt::ClassDef { name, body, template_params, decorators, .. } = s else { continue };
+        if !template_params.is_empty() || !decorators.is_empty() {
             continue;
         }
-        let Some(d) = crate::interpreter::value::static_class_desc(ctx.raw_classes.get(name), ctx.slot_classes.get(name), body)
-        else {
-            continue;
-        };
+        if let Some(d) = crate::interpreter::value::static_class_desc(raw.get(name), slot.get(name), body) {
+            out.push((name.clone(), d));
+        }
+    }
+    out
+}
+
+impl GenCtx<'_> {
+    /// クラス `class` の記述を DLL に出すなら、その大域の名前（`_cdN`）と記述。
+    pub(super) fn class_desc_global(&self, class: &str) -> Option<(String, &StaticClassDesc)> {
+        let i = self.class_descs.iter().position(|(n, _)| n == class)?;
+        Some((format!("_cd{i}"), &self.class_descs[i].1))
+    }
+}
+
+/// [`GenCtx::class_descs`] の記述と `ar_class_descs` の IR（大域の定義だけ）。出すクラスが無ければ空。`windows` なら
+/// `ar_class_descs` に `dllexport` を付ける。文字列は `ctx` の定数（`str_const`）を使う。
+pub(super) fn class_descs_ir(ctx: &mut GenCtx, windows: bool) -> String {
+    let mut out = String::new();
+    let mut entries: Vec<String> = Vec::new();
+    let descs = ctx.class_descs.clone();
+    for (name, d) in descs.iter() {
         let i = entries.len();
         let slots = if d.slots.is_empty() {
             "ptr null".to_string()

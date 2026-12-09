@@ -614,6 +614,40 @@ pub(super) extern "C" fn ar_alloc_instance(
     }
 }
 
+/// 実行時の表の欄 15（object_memory_plan.md 3-19 の ⅳ）: クラスの記述 `desc`（DLL の定数・`class` の定義がそのクラスの記述に使った
+/// もの・3-19 の ⅲ）だけで、[`ar_alloc_instance`] と同じインスタンス（格納する前・持っている番地）を作る。インタープリターに触らない:
+/// 接頭部のクラスは空で（クラスは記述でこのスレッドの表から引く・3-19 の ⅱ）、可変の印は生成コードが渡す `mut_bits`（合成した
+/// `__init__` の格納の順の欄のうち `mut` の欄の bit）。
+/// 作るのは、照合のセル `checked` が `desc` を覚えているとき（[`new_checked_instance`] が箇所のクラス・表・格納の順を確かめた: クラスの
+/// 記述が `desc` なら、印の bit も field 143 の計画と同じ）で、記述が既定値の無いクラスのもので、誤りが積まれていないときだけ。ほかは
+/// null を返して何もしない（生成コードは field 143 の今までの道へ回る）。
+pub(super) extern "C" fn ar_alloc_instance_desc(
+    desc: *const crate::interpreter::value::ClassDesc,
+    checked: *const u64,
+    mut_bits: i64,
+) -> *mut u64 {
+    use crate::interpreter::value::{ClassPtr, DESC_LAYOUT, DESC_NO_DEFAULTS};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    if desc.is_null() || checked.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（IC のセルと同じ）
+    if unsafe { &*(checked as *const AtomicU64) }.load(Ordering::Relaxed) != desc as u64 {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: 番地を読むだけ（`ar_pending_flag` と同じ）
+    if unsafe { &*ar_pending_flag() }.load(Ordering::Relaxed) != 0 {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: セルが覚えている番地は、`class` の定義がクラスの記述に使った（解放しない）記述
+    let Some(p) = (unsafe { ClassPtr::from_addr(desc as usize) }) else { return std::ptr::null_mut() };
+    let want = DESC_LAYOUT | DESC_NO_DEFAULTS;
+    if p.desc().flags & want != want {
+        return std::ptr::null_mut();
+    }
+    crate::interpreter::InstRef::new(crate::interpreter::InstanceData::new_from_desc(p, mut_bits as u64)).into_block()
+}
+
 /// [`ar_new_instance`] / [`ar_alloc_instance`] の本体: 箇所のクラスを引き（[`site_class`]）、表と格納の順を 1 度だけ照らして
 /// （照合のセル `checked`）、格納する前のインスタンスを作る。外れ・先に積まれたエラーは `None`。
 #[allow(clippy::too_many_arguments)]

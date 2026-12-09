@@ -198,3 +198,46 @@ fn an_instance_without_its_class_finds_it_by_the_descriptor() {
     assert_eq!(inner.strong_count(), 1, "freeing the instance dropped its field");
     assert_eq!(Rc::strong_count(&class), 2, "freeing it did not touch the class");
 }
+
+/// 記述だけで作ったインスタンス（object_memory_plan.md 3-19 の ⅳ・`ar_alloc_instance_desc`）は、`new_empty` と同じ塊で、可変の印は
+/// 渡した bit になり、クラスは記述でこのスレッドの表から引ける（接頭部のクラスは空・クラスの参照の数を増やさない）。
+#[test]
+fn an_instance_made_from_its_descriptor_is_the_empty_instance() {
+    use crate::interpreter::value::{hold_thread_class, SlotDesc, SlotKind};
+    let mut class = ClassValue::synthetic("FromDesc", ClassPtr::placeholder());
+    for (i, name) in ["a", "b"].into_iter().enumerate() {
+        class.field_index.insert(name.to_string(), i);
+    }
+    class.field_count = 2;
+    class.field_mutability_vec = vec![false, true];
+    class.field_tags = vec![crate::vm::op::TypeTag::Other; 2];
+    class.field_checks = vec![crate::interpreter::value::FieldCheck::None; 2];
+    class.slot_descs = Rc::from(vec![
+        SlotDesc { kind: SlotKind::Val, word: 0, elem: crate::ast::ListElemKind::Val },
+        SlotDesc { kind: SlotKind::Val, word: 1, elem: crate::ast::ListElemKind::Val },
+    ]);
+    class.desc = ClassPtr::new_class("FromDesc", &class);
+    let class = Rc::new(class);
+    assert!(hold_thread_class(&class));
+    let made = InstRef::new(InstanceData::new_from_desc(class.desc, 0b10));
+    let mut e = InstanceData::new_empty(class.clone(), 0);
+    e.apply_mut_words(&[(u64::MAX, 0b10)]);
+    let empty = InstRef::new(e);
+    assert_eq!(Rc::strong_count(&class), 3, "this test, the thread's table and the empty instance; not the one from the descriptor");
+    assert!(Rc::ptr_eq(made.borrow().class(), &class));
+    assert_eq!(made.borrow().class_desc(), class.desc);
+    let (m, e) = (made.borrow(), empty.borrow());
+    assert_eq!((m.words(), m.ext_words()), (e.words(), e.ext_words()));
+    // 塊の語（管理の語・クラスの記述・flags・欄）と、接頭部の前の bit の語（可変の印・ext_word_ptr）が同じ
+    let words = |d: &InstanceData| -> (Vec<u64>, Vec<u64>) {
+        let ext = d.ext_words();
+        // SAFETY: 塊は `words()` 語、bit の並びは接頭部の直前に `ext` 語（`InstRef::alloc`）
+        unsafe {
+            let bits = (d as *const InstanceData as *const u64).sub(ext);
+            ((0..d.words()).map(|i| *d.block_ptr().add(i)).collect(), (0..ext).map(|i| *bits.add(i)).collect())
+        }
+    };
+    assert_eq!(words(&m), words(&e));
+    assert!(m.ext_words() > 0, "the class has fields, so the instance has the bits");
+    assert!(m.field_value(0).is_none() && m.field_value(1).is_none(), "no field is initialised yet");
+}

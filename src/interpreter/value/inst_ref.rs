@@ -332,7 +332,8 @@ impl InstRef {
     ///   ⚠ 欄の語は埋めない（object_memory_plan.md 3-7）: 初期化の印の無い欄は誰も読まない（捨てる・写す・読むのはどれも印のある欄
     ///   だけ）。値を置いた欄は、初期化の印も立てること
     pub(super) fn alloc(
-        class: std::rc::Rc<super::ClassValue>,
+        class: Option<std::rc::Rc<super::ClassValue>>,
+        desc: super::ClassPtr,
         words: usize,
         slots: usize,
         ext: usize,
@@ -360,8 +361,10 @@ impl InstRef {
         unsafe {
             block.as_ptr().write(1);
             init(block.as_ptr());
-            let desc = class.desc;
-            let prefix = if empty_prefix_test::wanted(&class) { None } else { Some(class) };
+            let prefix = match class {
+                Some(c) if empty_prefix_test::wanted(&c) => None,
+                c => c,
+            };
             base.add(ext * 8).cast::<InstanceData>().write(InstanceData::from_parts(prefix, desc, block, words, slots, ext));
         }
         crate::obj_census::made(crate::obj_census::ObjKind::Instance);

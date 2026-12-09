@@ -857,9 +857,14 @@ impl Interpreter {
         };
         // 記述は並びを埋め終えたクラスから作る（インスタンスの並びを持つ・object_memory_plan.md 3-19 の ⅰ）。`.arc` のモジュールでは、
         // DLL が出した並びの同じ記述を使う（生成コードが記述の番地でこのクラスを指せる・3-19 の ⅲ）
-        class_value.desc = crate::interpreter::value::module_desc_for(self.cur_globals, name, &class_value)
-            .unwrap_or_else(|| crate::interpreter::value::ClassPtr::new_class(name, &class_value));
+        let dll_desc = crate::interpreter::value::module_desc_for(self.cur_globals, name, &class_value);
+        class_value.desc = dll_desc.unwrap_or_else(|| crate::interpreter::value::ClassPtr::new_class(name, &class_value));
         let cls = Rc::new(class_value);
+        // 生成コードは DLL の記述だけでインスタンスを作る（接頭部のクラスは空・3-19 の ⅳ）: このスレッドの表にクラスを入れておく
+        // （タスクのスレッドは、送られてきた大域のクラスを始めに入れる・`register_task_classes`）
+        if dll_desc.is_some() {
+            crate::interpreter::value::hold_thread_class(&cls);
+        }
         let mut value = Value::Class(crate::interpreter::PtRef::new(cls));
         for dec_expr in decorators.iter().rev() {
             let dec = self.eval_definition_expr(dec_expr)?;

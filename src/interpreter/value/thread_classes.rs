@@ -56,8 +56,8 @@ fn register(class: &Rc<ClassValue>) {
 }
 
 /// `class` をこのスレッドの表に入れ（同じ記述が無ければ）、表の項目が `class` そのものなら真。接頭部のクラスを空にした
-/// インスタンスは、記述でこの項目を引く（object_memory_plan.md 3-19 の ⅱ）。
-#[cfg_attr(not(debug_assertions), allow(dead_code))]
+/// インスタンスは、記述でこの項目を引く（object_memory_plan.md 3-19 の ⅱ）。DLL の記述を使った `class` の定義も入れる（その記述だけで
+/// 作ったインスタンス・3-19 の ⅳ）。
 pub(crate) fn hold(class: &Rc<ClassValue>) -> bool {
     OWN.with(|own| Rc::ptr_eq(own.borrow_mut().entry(class.desc.addr()).or_insert_with(|| Box::new(class.clone())), class))
 }

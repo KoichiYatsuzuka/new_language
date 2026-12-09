@@ -248,6 +248,11 @@ fn remembered_blocks_are_checked_for_errors_after_other_calls() {
         assert_eq!(classify(&line, &mut regs), Some(CallKind::KeepsBlocks));
     }
     assert_eq!(classify("%v = call i64 (i64, i64) %fc(i64 %h, i64 %i)", &mut regs), Some(CallKind::Other));
+    // 実行時の表の欄（`%ArRuntime`）も番号で引く。記述だけで作る `CB_ALLOC_INSTANCE_DESC`（3-19 の ⅳ）は覚えた子の塊を捨てる側
+    // （作った値を欄へ書くインラインの格納が、この呼び出しの後で子の塊の置き場が空になることに頼る・`CallKind` の ⚠）
+    assert_eq!(cb_field_of_call("%gz = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 15", &mut regs), None);
+    assert_eq!(cb_field_of_call("%fz = load ptr, ptr %gz", &mut regs), None);
+    assert_eq!(classify("%p = call ptr (ptr, ptr, i64) %fz(ptr @_cd0, ptr @_ic1, i64 0)", &mut regs), Some(CallKind::Other));
     assert_eq!(classify("%v = call double @llvm.sqrt.f64(double %x)", &mut regs), Some(CallKind::KeepsBlocks));
     assert_eq!(classify("%v = call i64 @step_impl(i64 %h)", &mut regs), Some(CallKind::Other));
     assert_eq!(classify("call void %unknown(i64 %h)", &mut regs), Some(CallKind::Other));

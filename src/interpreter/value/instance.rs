@@ -827,7 +827,8 @@ impl InstanceData {
         let cls = class.desc.addr() as u64;
         let fl = (flags >> block::FLAGS_DOWN) as u64;
         // 語 1 から先（語 0 は `alloc` が書く）。bit の並びは 0（未初期化・不変）。欄は埋めない（未初期化の欄は読まない・`InstRef::alloc`）
-        InstRef::alloc(class, shape.words, shape.slots, shape.ext, |b| {
+        let desc = class.desc;
+        InstRef::alloc(Some(class), desc, shape.words, shape.slots, shape.ext, |b| {
             // SAFETY: 塊は `shape.words` 語（`HEAD_WORDS` 以上）
             unsafe {
                 b.add(block::CLASS_WORD).write(cls);
@@ -836,13 +837,38 @@ impl InstanceData {
         })
     }
 
+    /// クラスの記述 `desc`（並びを持つ・既定値の無いクラス）だけで作る空のインスタンス（object_memory_plan.md 3-19 の ⅳ・インタープリターに
+    /// 触らない）。接頭部のクラスは空（このスレッドの表から引く・3-19 の ⅱ: 記述を使った `class` の定義が表に入れた）。欄を持つクラスは
+    /// 可変の印の語 0 を `mut_bits` にする（[`Self::apply_mut_words`] と同じ・欄 0〜63）。`new_empty(class, 0)` と同じ塊になる。
+    ///
+    /// 例: `InstRef::new(InstanceData::new_from_desc(p, mut_bits)).into_block()`（`ar_alloc_instance_desc`）
+    pub fn new_from_desc(desc: super::ClassPtr, mut_bits: u64) -> NewInstance {
+        let d = desc.desc();
+        assert!(d.flags & DESC_LAYOUT != 0, "an instance made from its descriptor needs the layout");
+        let shape = InstanceShape::of_desc(d);
+        let cls = desc.addr() as u64;
+        let fl = (shape.inst_flags >> block::FLAGS_DOWN) as u64;
+        let mut inst = InstRef::alloc(None, desc, shape.words, shape.slots, shape.ext, |b| {
+            // SAFETY: 塊は `shape.words` 語（`HEAD_WORDS` 以上）
+            unsafe {
+                b.add(block::CLASS_WORD).write(cls);
+                b.add(block::FLAGS_WORD).write(fl);
+            }
+        });
+        if shape.slots > 0 {
+            inst.apply_mut_words(&[(u64::MAX, mut_bits)]);
+        }
+        inst
+    }
+
     /// `src` と同じ塊（クラスの記述・flags・初期化の印・raw フィールド）と bit の並び（可変の印）を写した新しいインスタンス。
     /// 接頭部のクラスは `class`、初期化済みの欄の値は `map` で写す（未初期化の欄は `Value::None`）。深いコピー・スレッドへ送る写しが
     /// 使う（raw ブロックは POD なので写すだけ）。
     fn copy_of(src: &InstanceData, class: Rc<ClassValue>, mut map: impl FnMut(&Value) -> Value) -> NewInstance {
         let (words, n, ext) = (src.words(), src.slots(), src.ext_words());
         let head_and_raw = if n > 0 { block::HEAD_WORDS } else { words };
-        let inst = InstRef::alloc(class, words, n, ext, |b| {
+        let desc = src.class_desc();
+        let inst = InstRef::alloc(Some(class), desc, words, n, ext, |b| {
             // SAFETY: `src` の塊の語 1 から先頭の語と raw フィールド（語 0 と欄は写さない）。初期化済みの欄を全部書く
             // （`map` がパニックしたら、書きかけの塊は捨てずに漏らす: 印のある欄を全部書く前に捨てると、中身の無い値を捨てる）
             unsafe {

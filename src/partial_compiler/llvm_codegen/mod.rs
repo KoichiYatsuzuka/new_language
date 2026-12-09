@@ -503,7 +503,7 @@ fn cb_can_fail(field: usize) -> bool {
             | CB_COMPACT_MANY | CB_MAKE_CELL | CB_GET_CELL | CB_SET_CELL | CB_ENTER_METHOD_CTX | CB_LEAVE_METHOD_CTX | CB_METHOD_GUARD
             | CB_SET_FRESH | CB_INST_BLOCK | CB_ATTR_BLOCK | CB_ATTR_BLOCKS | CB_NUM_FIELD_PTR | CB_NUM_FIELD_READ_PTR | CB_NEW_INSTANCE
             | CB_ELEM_NUM_PTR | CB_ITER_DROP | CB_EXC_PENDING | CB_CATCH_EXCEPTION | CB_EXC_MATCH | CB_END_HANDLING | CB_PENDING_FLAG | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_FN_TYPED_PTR | CB_LIST_APPEND
-            | CB_OBJ_RC_SLOW | CB_OBJ_TO_HANDLE | CB_HANDLE_OBJ | CB_ALLOC_INSTANCE | CB_OBJ_GIVE_HANDLE
+            | CB_OBJ_RC_SLOW | CB_OBJ_TO_HANDLE | CB_HANDLE_OBJ | CB_ALLOC_INSTANCE | CB_ALLOC_INSTANCE_DESC | CB_OBJ_GIVE_HANDLE
             // 部分が定数・数・`str` の欄や置き場だけの連結（3-13 の ⅰ・文字列でない値が来ない）
             | CB_STR_CONCAT_INTO
     )
@@ -725,6 +725,9 @@ const CB_HANDLE_OBJ: usize = 142;
 /// 生成をアリーナに積まない（object_memory_plan.md 3-10 の ⅰ・`expr/calls.rs` の `emit_slot_construct`）: 持っている番地で作る
 /// （field 83 の版）・番地の版の残りの格納（field 133 の版）・持っている番地の参照をアリーナへ移す
 const CB_ALLOC_INSTANCE: usize = 143;
+/// 記述だけでインスタンスを作る（object_memory_plan.md 3-19 の ⅳ・`expr/calls.rs` の `emit_alloc_instance`）: 照合のセルが記述を覚えて
+/// いなければ null（[`CB_ALLOC_INSTANCE`] へ回る）
+const CB_ALLOC_INSTANCE_DESC: usize = RT_BASE + 15;
 const CB_INIT_SLOTS_AT: usize = 144;
 const CB_OBJ_GIVE_HANDLE: usize = 145;
 /// 作りたてのインスタンスを番地のままリストへ移す（object_memory_plan.md 3-10 の ⅴ・`expr/methods.rs` の `emit_list_push_owned`）
@@ -875,6 +878,7 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_OBJ_TO_HANDLE    => ("i64",    "ptr, i32"),
         CB_HANDLE_OBJ       => ("ptr",    "i64, i32"),
         CB_ALLOC_INSTANCE   => ("ptr",    "ptr, ptr, ptr, i32, ptr, ptr, i32"),
+        CB_ALLOC_INSTANCE_DESC => ("ptr", "ptr, ptr, i64"),
         CB_INIT_SLOTS_AT    => ("i32",    "ptr, ptr, i32, i32, i32, i32, i32"),
         CB_OBJ_GIVE_HANDLE  => ("i64",    "ptr, i32"),
         CB_LIST_PUSH_OWNED  => ("void",   "ptr, i64, ptr"),
@@ -947,9 +951,9 @@ fn module_header() -> &'static str {
 
 @CB = internal global ptr null
 
-; ArRuntime: 15 fields (the runtime table, object_memory_plan.md D-18 / 3-18: what can be served without the interpreter;
+; ArRuntime: 16 fields (the runtime table, object_memory_plan.md D-18 / 3-18: what can be served without the interpreter;
 ; fields 13-14 are data pointers)
-%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
+%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
 
 @RT = internal global ptr null
 
@@ -1478,6 +1482,9 @@ struct GenCtx<'a> {
     slot_classes: HashMap<String, crate::interpreter::value::StaticSlotClass>,
     /// クラスごとの表（`DirectClassDesc`）を出した大域の名前。最初に使う所で 1 回だけ出す。
     direct_descs: HashMap<String, String>,
+    /// DLL に記述（`ClassDesc` と同じ並び・`@_cdN` の N は並びの位置）を出すモジュールのクラス（object_memory_plan.md 3-19 の ⅲ・
+    /// [`class_descs::module_class_descs`]）。
+    class_descs: std::rc::Rc<Vec<(String, crate::interpreter::value::StaticClassDesc)>>,
     /// 番地を覚えているローカル変数（copy_alloc_speed_plan.md 8-5）: 変数の置き場（`%_al_x`）→（番地の置き場 `%_ip_x`・
     /// 確かめたクラス）。関数ごとに作り直し、関数を出力するときに「変数へ書いたら番地を捨てる」命令を差し込む
     /// （[`GenCtx::finish_block_cache`]）。
@@ -2428,6 +2435,8 @@ fn generate_llvm_module_with(
         })
         .collect();
     let slot_classes = static_slot_classes(stmts);
+    // DLL に出すクラスの記述（3-19 の ⅲ）。関数の生成が記述の名前を使う（3-19 の ⅳ）ので先に決める
+    let class_descs = std::rc::Rc::new(class_descs::module_class_descs(stmts, &raw_classes, &slot_classes));
     // `__copy__` を持つクラス（3-1 の ⅳ の ②・`GenCtx::copy_hook_classes`）
     let copy_hook_classes: HashSet<String> = stmts
         .iter()
@@ -2529,6 +2538,7 @@ fn generate_llvm_module_with(
         ctx.pre_lists = pre_lists.clone();
         ctx.raw_classes = raw_classes.clone();
         ctx.slot_classes = slot_classes.clone();
+        ctx.class_descs = class_descs.clone();
         ctx.copy_hook_classes = copy_hook_classes.clone();
         ctx.fresh_unshared_classes = fresh_unshared_classes.clone();
         ctx.freeze_hook_classes = freeze_hook_classes.clone();
@@ -2772,7 +2782,7 @@ fn generate_llvm_module_with(
     };
 
     // モジュールのクラスの記述（3-19 の ⅲ）。名前の文字列は `str_globals` に入るので、それより先に作る
-    let class_descs = class_descs::class_descs_ir(&mut ctx, stmts, cfg!(target_os = "windows"));
+    let class_descs = class_descs::class_descs_ir(&mut ctx, cfg!(target_os = "windows"));
 
     let mut module = String::new();
     module.push_str(&header);

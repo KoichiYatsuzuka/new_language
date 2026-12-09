@@ -1331,6 +1331,11 @@ pub struct ArRuntime {
     /// を呼ばずに同じハンドルを使う。
     /// （実行時の欄 14・もとはインタープリターの表の field 82）
     pub copy_hooks: *const std::sync::atomic::AtomicU8,
+    /// (クラスの記述の番地〔DLL の定数〕, 箇所の照合のセル, 可変の欄の bit) → 持っている番地（object_memory_plan.md 3-19 の ⅳ）。
+    /// 照合のセルがこの記述を覚えていれば（インタープリターの表の field 143 が確かめた）、記述だけでインスタンスを作る。そうでなければ
+    /// null（生成コードは field 143 へ回る）。（実行時の欄 15）
+    pub alloc_instance_desc:
+        extern "C" fn(*const crate::interpreter::value::ClassDesc, *const u64, i64) -> *mut u64,
 }
 
 const _: () = assert!(

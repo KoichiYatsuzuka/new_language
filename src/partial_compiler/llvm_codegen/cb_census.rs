@@ -173,6 +173,7 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_HANDLE_OBJ, "HANDLE_OBJ", Bridge),
     // クラスを名前でインタープリターの大域から引く（`site_class`）
     (CB_ALLOC_INSTANCE, "ALLOC_INSTANCE", Interp),
+    (CB_ALLOC_INSTANCE_DESC, "ALLOC_INSTANCE_DESC", Runtime),
     // 残りの引数はハンドルの並び
     (CB_INIT_SLOTS_AT, "INIT_SLOTS_AT", Handle),
     (CB_OBJ_GIVE_HANDLE, "OBJ_GIVE_HANDLE", Bridge),

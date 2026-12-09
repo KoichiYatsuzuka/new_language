@@ -239,6 +239,7 @@ pub(crate) static RUNTIME: ArRuntime = ArRuntime {
     key_seeds: ar_key_seeds,
     live_tasks: &crate::interpreter::async_mgr::LIVE_TASKS,
     copy_hooks: &crate::interpreter::value::COPY_HOOKS,
+    alloc_instance_desc: construct::ar_alloc_instance_desc,
 };
 
 #[cfg(test)]

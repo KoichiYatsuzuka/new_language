@@ -62,7 +62,7 @@ impl<'a> GenCtx<'a> {
         let (bfast, bslow, bdone, h, p, slot);
         if owned {
             let al = self.new_temp_owned_slot(super::super::owned::ObjTy::Instance(class.to_string()));
-            let pa = self.call_cb(CB_ALLOC_INSTANCE, &[
+            let pa = self.emit_alloc_instance(class, &[
                 cell.clone(), checked, name.clone(), format!("i32 {len}"), table, ord, format!("i32 {n}"),
             ]);
             let made = self.fresh_reg();
@@ -162,6 +162,40 @@ impl<'a> GenCtx<'a> {
     /// ⚠ `CB_INIT_SLOTS` が格納した後は戻らない（利用者の `__copy__` を 2 度呼ばない）。
     /// `owned`（この生成も外の生成が欄へ移す子・3-10 の ⅰ）なら `CB_ALLOC_INSTANCE` / `CB_INIT_SLOTS_AT` でアリーナに積まずに作る
     /// （[`Self::emit_direct_construct`] と同じ）。
+    /// 合成した `__init__` で作るインスタンスを、格納する前の状態で持っている番地として作る（`CB_ALLOC_INSTANCE` の引数 `args`: セル・
+    /// 照合のセル・名前・長さ・表・順・数）。結果は塊の番地か null（外れ: 呼ぶ側は今までの道へ）。
+    /// クラスの記述を DLL に出し（3-19 の ⅲ）既定値の無いクラスなら、先に実行時の表の `CB_ALLOC_INSTANCE_DESC` で記述だけから作り
+    /// （照合のセルがその記述を覚えていれば・3-19 の ⅳ）、作れなければ `CB_ALLOC_INSTANCE`（箇所のクラスを確かめてセルに覚える）。
+    /// 可変の印の bit は、合成した `__init__` の格納の順の欄のうち `mut` の欄（`new_direct_instance` の計画と同じ: 照合が確かめる）。
+    fn emit_alloc_instance(&mut self, class: &str, args: &[String]) -> String {
+        use crate::interpreter::value::DESC_NO_DEFAULTS;
+        let fast = self.class_desc_global(class).filter(|(_, d)| d.flags & DESC_NO_DEFAULTS != 0).map(|(g, _)| g);
+        let Some(g) = fast else { return self.call_cb(CB_ALLOC_INSTANCE, args) };
+        let mut_bits: u64 = match self.slot_classes.get(class) {
+            Some(sc) => sc
+                .auto_init
+                .iter()
+                .flatten()
+                .filter(|&&i| sc.fields.get(i).is_some_and(|f| f.1))
+                .fold(0, |b, &i| b | 1u64 << i),
+            None => 0,
+        };
+        let p1 = self.call_cb(CB_ALLOC_INSTANCE_DESC, &[format!("ptr @{g}"), args[1].clone(), format!("i64 {}", mut_bits as i64)]);
+        let miss = self.fresh_reg();
+        self.ec(&format!("{miss} = icmp eq ptr {p1}, null"));
+        let from = self.cur_blk.clone();
+        let (bold, bjoin) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&miss, &bold, &bjoin);
+        self.start_block(&bold);
+        let p2 = self.call_cb(CB_ALLOC_INSTANCE, args);
+        let old_end = self.cur_blk.clone();
+        self.br(&bjoin);
+        self.start_block(&bjoin);
+        let p = self.fresh_reg();
+        self.ec(&format!("{p} = phi ptr [ {p1}, %{from} ], [ {p2}, %{old_end} ]"));
+        p
+    }
+
     fn emit_slot_construct(&mut self, class: &str, arg_exprs: &[(String, Ty)], mask: u32, owned: bool) -> Option<String> {
         use crate::interpreter::value::{block, SlotKind};
         use super::super::owned::ObjTy;
@@ -288,7 +322,7 @@ impl<'a> GenCtx<'a> {
             (h, None, None)
         } else {
             let slot = self.new_temp_owned_slot(ObjTy::Instance(class.to_string()));
-            let p = self.call_cb(CB_ALLOC_INSTANCE, &[
+            let p = self.emit_alloc_instance(class, &[
                 cell.clone(), checked, name, format!("i32 {len}"), table, ord, format!("i32 {n}"),
             ]);
             let made = self.fresh_reg();

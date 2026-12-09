@@ -339,6 +339,15 @@ before running the module body (`dll_class_descs`, which also pins the DLL: desc
 (`ClassDesc::agrees_with`; each descriptor serves one definition — `module_desc_for`). Otherwise the class gets a new
 descriptor as before. The symbol is optional (older `.arc` files simply have none).
 
+**Construction from the descriptor** (3-19 ⅳ, `expr/calls.rs` `emit_alloc_instance`): a construct site of a class with a DLL
+descriptor and no field defaults first calls runtime field 15 `ALLOC_INSTANCE_DESC(desc, checked, mut_bits)`
+(`construct::ar_alloc_instance_desc`). It builds the instance from the descriptor alone (`InstanceData::new_from_desc`: empty
+prefix class, the class is found through the thread's table) when the site's check cell already holds that descriptor, no error
+is pending and the descriptor has `DESC_LAYOUT | DESC_NO_DEFAULTS`; otherwise it returns null and the site calls field 143
+`ALLOC_INSTANCE` as before (which verifies the site and fills the cell). `mut_bits` is the `mut` fields' bits in the synthesized
+`__init__` order. ⚠ Both calls stay ordinary calls for the remembered child blocks (`CallKind::Other`): the inline store of the
+fresh value (`b.v = V(..)`) relies on them to drop `%_apN`.
+
 ### ArCallbacks — Field Index Table
 
 Each field is a function pointer; the index is used in `getelementptr` instructions.

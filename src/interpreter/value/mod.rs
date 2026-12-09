@@ -39,6 +39,7 @@ pub use thread_values::{PtRef, ThreadCopy};
 pub use thread_owned::{AsyncMgrRef, EventLoopRef, FileRef, FlatListRef, GenRef, SignalRef};
 pub(crate) use thread_owned::{check_owner, owned_elsewhere};
 pub(crate) use thread_classes::register_task_classes;
+pub(crate) use thread_classes::hold as hold_thread_class;
 pub use class_ptr::*;
 pub use list_data::*;
 pub(crate) use tagged_slot::{tag as tagged_tag, view as view_tagged, write_light as write_light_tagged};
