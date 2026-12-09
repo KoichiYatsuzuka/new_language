@@ -35,7 +35,7 @@ impl Interpreter {
                 "type" => matches!(x, Value::Class(_) | Value::Type(_)),
                 _ => self.value_is_type(x, name),
             }),
-            Value::Trait(name) | Value::Protocol(name) => Ok(self.value_is_type(x, name)),
+            Value::Trait(t) | Value::Protocol(t) => Ok(self.value_is_type(x, t.name())),
             // CPython のクラス（`isinstance(p, m.Dog)`）は CPython の `isinstance`（Arrow のインスタンスは包みで渡るので偽・
             // pandas_import_plan.md 3-1）。⚠ 以前は型でない値として `TypeError` だった。
             Value::PyObject(_) => Self::py_builtin_bool("isinstance", x, spec),
@@ -167,7 +167,7 @@ impl Interpreter {
             Value::Type(name) if !super::is_builtin_function_name(name) => {
                 Ok(matches!(c, Value::Type(cn) if cn == name || (cn == "bool" && name == "int")))
             }
-            Value::Trait(name) | Value::Protocol(name) => Ok(matches!(c, Value::Class(cc) if cc.is_a(name))),
+            Value::Trait(t) | Value::Protocol(t) => Ok(matches!(c, Value::Class(cc) if cc.is_a(t.name()))),
             _ => Err("TypeError: issubclass() arg 2 must be a class, a tuple of classes, or a union".to_string()),
         }
     }

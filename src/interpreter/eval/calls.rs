@@ -1055,8 +1055,8 @@ impl Interpreter {
                 self.check_ffi_return("js-proc", r, node_id, fn_name, call_span.as_ref())
             }
             // エラー文言も 1 箇所に揃える（以前は `eval_call` にしか無かった）。
-            Value::Protocol(ref proto_name) => Err(format!(
-                "TypeError: protocol '{proto_name}' cannot be instantiated"
+            Value::Protocol(proto) => Err(format!(
+                "TypeError: protocol '{}' cannot be instantiated", proto.name()
             )),
             Value::TemplateFn(_) | Value::TemplateClass(_) | Value::TemplateGenFn(_) => Err(
                 "TemplateError: template must be called with explicit type arguments (e.g. `Func[T](args)`)".to_string()

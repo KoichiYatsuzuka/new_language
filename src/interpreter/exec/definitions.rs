@@ -298,7 +298,7 @@ impl Interpreter {
         }
         self.declare_var(
             name.to_string(),
-            Var::new(Value::Trait(name.to_string()), false),
+            Var::new(Value::Trait(crate::interpreter::ClassPtr::new_trait(name, false)), false),
         );
         Ok(ExecResult::Normal)
     }
@@ -323,7 +323,7 @@ impl Interpreter {
         self.protocol_required_members.insert(name.to_string(), protocol_member_names(body));
         self.declare_var(
             name.to_string(),
-            Var::new(Value::Protocol(name.to_string()), false),
+            Var::new(Value::Protocol(crate::interpreter::ClassPtr::new_trait(name, true)), false),
         );
         Ok(ExecResult::Normal)
     }

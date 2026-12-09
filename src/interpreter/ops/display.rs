@@ -103,8 +103,8 @@ impl Interpreter {
                 format!("<built-in function {name}>")
             }
             Value::Type(name) => format!("<class '{name}'>"),
-            Value::Trait(name) => format!("<trait '{name}'>"),
-            Value::Protocol(name) => format!("<protocol '{name}'>"),
+            Value::Trait(t) => format!("<trait '{}'>", t.name()),
+            Value::Protocol(p) => format!("<protocol '{}'>", p.name()),
             Value::TemplateFn(t) => format!("<template function '{}'>", t.name),
             Value::TemplateClass(t) => format!("<template class '{}'>", t.name),
             Value::GeneratorFn(gf) => format!("<generator function '{}'>", gf.name),

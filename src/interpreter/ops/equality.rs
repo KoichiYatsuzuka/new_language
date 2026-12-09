@@ -141,6 +141,8 @@ impl Interpreter {
 
             // ── 型・トレイト・クラス ──────────────────────────────────────────
             (Value::Type(a), Value::Type(b)) => a == b,
+            // trait / protocol は記述で比べる（定義ごとに 1 つ・別のモジュールの同じ名前の trait は別物・3-20 の ⅲ）。
+            // ⚠ 以前は名前で比べていた
             (Value::Trait(a), Value::Trait(b)) => a == b,
             (Value::Protocol(a), Value::Protocol(b)) => a == b,
             // ⚠⚠ **`Rc::ptr_eq` にしてはいけない**（B2-b）。`ClassValue::deep_clone` が

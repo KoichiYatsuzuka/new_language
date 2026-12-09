@@ -79,7 +79,14 @@ pub fn note_class_copy_hook(has_copy: bool) {
 /// - `Dict`: 型付き or 型なし辞書（キー・値の並列 Vec で内部管理）
 /// - `Tuple`: 不変・固定長のシーケンス（各要素の型情報を保持）
 /// - `NativeFunction`: natively compiled function loaded from a shared library
+///
+/// ⚠ 並びは種類の 1 バイトを先頭に置き、中身を 8 バイト目からにする（`#[repr(u8)]`・32 バイト）。VM（`ScalarImg`・`CallFrame` の
+///   積み方・`Option<Value>` の空の印）と欄の大きさはこの並びに頼る（`vm/run/scalar_ops.rs` と `value/instance.rs` の大きさの照合）。
+///   以前は既定の並びで、`String` を持つ種類が 3 つ（`Type` / `Trait` / `Protocol`）あったので偶然この形だった。`Trait` / `Protocol` を
+///   記述にしたら（object_memory_plan.md 3-20 の ⅲ）`String` が 1 つになり、rustc が `String` の空きの値に種類を詰める 24 バイトの並びに
+///   変えた（照合がコンパイルの誤りで止めた）。⇒ 偶然に頼らず固定する。
 #[derive(Debug)]
+#[repr(u8)]
 pub enum Value {
     /// 符号付き 64 ビット整数プリミティブ値。
     Int(i64),
@@ -143,9 +150,9 @@ pub enum Value {
     /// ユーザー定義クラス型は `Value::Class` で表現する。
     Type(String),
     /// 宣言された trait の実行時表現。
-    Trait(String),
+    Trait(crate::interpreter::ClassPtr),
     /// 宣言された protocol の実行時表現（型チェック専用; インスタンス化は不可）。
-    Protocol(String),
+    Protocol(crate::interpreter::ClassPtr),
     /// 型変数でパラメータ化された未実体化のテンプレート関数。
     TemplateFn(PtRef<TemplateFnValue>),
     /// 型変数でパラメータ化された未実体化のテンプレートクラス。
@@ -251,8 +258,8 @@ impl Value {
             Value::OverloadedFn(x0) => Value::OverloadedFn(x0.clone()),
             Value::Class(x0) => Value::Class(x0.clone()),
             Value::Type(x0) => Value::Type(x0.clone()),
-            Value::Trait(x0) => Value::Trait(x0.clone()),
-            Value::Protocol(x0) => Value::Protocol(x0.clone()),
+            Value::Trait(x0) => Value::Trait(*x0),
+            Value::Protocol(x0) => Value::Protocol(*x0),
             Value::TemplateFn(x0) => Value::TemplateFn(x0.clone()),
             Value::TemplateClass(x0) => Value::TemplateClass(x0.clone()),
             Value::GeneratorFn(x0) => Value::GeneratorFn(x0.clone()),
@@ -623,8 +630,8 @@ impl Value {
             // ⚠⚠ ここから下は 7-19 で `other => other.clone()` を外して並べた（`Value` に種類を足したら、ここで
             //   送り方を決めさせる）。以前は下の `Rc` を持つ種類が `Rc` を共有したままワーカーへ送られていた。
             Value::Type(s) => Value::Type(s.clone()),
-            Value::Trait(s) => Value::Trait(s.clone()),
-            Value::Protocol(s) => Value::Protocol(s.clone()),
+            Value::Trait(s) => Value::Trait(*s),
+            Value::Protocol(s) => Value::Protocol(*s),
             Value::AsyncStatusVal(s) => Value::AsyncStatusVal(s.clone()),
             Value::JsProcFn(d) => Value::JsProcFn(d.clone()),
             // 中の AST（文字列リテラルの箱など）も作り直す（`template_subst::unshare_stmts`・7-21）

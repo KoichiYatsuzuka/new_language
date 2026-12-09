@@ -306,14 +306,14 @@ pub(super) fn register_builtin_globals(global: &mut super::ScopeMap) {
     // 必須メンバーは `Interpreter::builtin_protocol_members`。⚠ 利用者が同じ名前を宣言したらそちらが勝つ（上書きする）。
     for decl in crate::type_check::builtins::type_decls() {
         if let crate::ast::Stmt::ProtocolDef { name, .. } = decl {
-            global.insert(name.clone(), Var::new(Value::Protocol(name), false));
+            global.insert(name.clone(), Var::new(Value::Protocol(crate::interpreter::ClassPtr::builtin_trait(&name, true)), false));
         }
     }
 
     // 組み込み `Error` trait を事前登録（値としてアクセス可能にする）
     global.insert(
         "Error".to_string(),
-        Var::new(Value::Trait("Error".to_string()), false),
+        Var::new(Value::Trait(crate::interpreter::ClassPtr::builtin_trait("Error", false)), false),
     );
 
     // 標準例外クラスをすべて登録する（表は `type_check::names::BUILTIN_EXCEPTIONS`・タスク 4-1）。

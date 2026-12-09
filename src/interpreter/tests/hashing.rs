@@ -385,3 +385,28 @@ fn test_dict_rejects_too_deep_key() {
         .expect_err("深すぎる値はキーにできてはいけない");
     assert!(err.contains("deeply nested"), "実際のエラー: {err}");
 }
+
+/// trait と protocol の値は記述（object_memory_plan.md 3-20 の ⅲ）: 同じ定義の値どうしは等しく、定義し直すと（別のインタープリター・別の
+/// モジュールの同じ名前）別物。組み込みの `Error` と protocol はどのインタープリターでも同じ記述。等値とハッシュは記述で揃う。
+#[test]
+fn trait_values_are_their_descriptors() {
+    use crate::interpreter::value::{DESC_BUILTIN, DESC_PROTOCOL, DESC_TRAIT};
+    let src = "trait Named:\n    mut name: str\nprotocol Sizable:\n    fn size(self) -> int:\n        ...\nlet a = Named\nlet b = Named\nlet p = Sizable\nlet e = Error\nlet it = Iterable\n";
+    let one = run_interp(src);
+    let two = run_interp(src);
+    let get = |i: &Interpreter, n: &str| i.get_val(n).unwrap_or_else(|| panic!("`{n}` is bound"));
+    let (a, b) = (get(&one, "a"), get(&one, "b"));
+    let Value::Trait(t) = &a else { panic!("a trait value: {a:?}") };
+    assert_eq!((t.name(), t.desc().flags), ("Named", DESC_TRAIT));
+    assert!(Interpreter::values_eq_pure(&a, &b).unwrap());
+    assert_eq!(Interpreter::default_hash(&a).unwrap(), Interpreter::default_hash(&b).unwrap());
+    assert!(!Interpreter::values_eq_pure(&a, &get(&two, "a")).unwrap(), "another definition of the same name");
+    let Value::Protocol(p) = get(&one, "p") else { panic!("a protocol value") };
+    assert_eq!((p.name(), p.desc().flags), ("Sizable", DESC_PROTOCOL));
+    for (n, flags) in [("e", DESC_BUILTIN | DESC_TRAIT), ("it", DESC_BUILTIN | DESC_PROTOCOL)] {
+        let (x, y) = (get(&one, n), get(&two, n));
+        assert!(Interpreter::values_eq_pure(&x, &y).unwrap(), "a built-in `{n}` is one descriptor");
+        let (Value::Trait(d) | Value::Protocol(d)) = x else { panic!("`{n}`") };
+        assert_eq!(d.desc().flags, flags);
+    }
+}

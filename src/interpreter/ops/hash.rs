@@ -264,13 +264,14 @@ impl Interpreter {
                 h.write_u8(Tag::Type as u8);
                 h.write(s.as_bytes());
             }
-            Value::Trait(s) => {
+            // ⚠ trait / protocol は記述で比べる（`values_eq`・3-20 の ⅲ）ので、こちらも記述（以前はどちらも名前）
+            Value::Trait(t) => {
                 h.write_u8(Tag::Trait as u8);
-                h.write(s.as_bytes());
+                h.write_u64(t.addr() as u64);
             }
-            Value::Protocol(s) => {
+            Value::Protocol(p) => {
                 h.write_u8(Tag::Protocol as u8);
-                h.write(s.as_bytes());
+                h.write_u64(p.addr() as u64);
             }
             // ⚠ `values_eq` がクラスの記述で比べる（`Rc::ptr_eq` は async の deep-clone で
             //   壊れる）ので、こちらも記述。`ClassValue` の番地にすると規則がずれる。

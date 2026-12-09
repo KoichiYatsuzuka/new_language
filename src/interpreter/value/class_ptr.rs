@@ -52,6 +52,10 @@ pub const DESC_BUILTIN: u64 = 1;
 pub const DESC_LAYOUT: u64 = 2;
 /// [`ClassDesc::flags`]: フィールドの既定値を持たない（空のインスタンスに格納する値が無い・3-19 の ⅳ で記述だけから作れる条件の 1 つ）。
 pub const DESC_NO_DEFAULTS: u64 = 4;
+/// [`ClassDesc::flags`]: trait の記述（`Value::Trait`・インスタンスは無い・object_memory_plan.md 3-20 の ⅲ・D-22）。
+pub const DESC_TRAIT: u64 = 8;
+/// [`ClassDesc::flags`]: protocol の記述（`Value::Protocol`・インスタンスは無い・3-20 の ⅲ）。
+pub const DESC_PROTOCOL: u64 = 16;
 
 // SAFETY: 記述は作った後に書かない。番地の先（名前・欄の並び）も作った後に書かず、解放しない（`Box::leak` か DLL の定数）
 unsafe impl Sync for ClassDesc {}
@@ -191,6 +195,13 @@ impl ClassPtr {
         ClassPtr(Box::leak(Box::new(d)))
     }
 
+    /// trait（`protocol` なら protocol）の定義の新しい記述（並びを持たない）。定義を実行するたびに呼ぶ（同じ名前でも別の trait・
+    /// 3-20 の ⅲ）。
+    pub fn new_trait(name: impl AsRef<str>, protocol: bool) -> ClassPtr {
+        let flags = if protocol { DESC_PROTOCOL } else { DESC_TRAIT };
+        ClassPtr(Box::leak(Box::new(ClassDesc::named(name.as_ref(), flags))))
+    }
+
     /// 作りかけのクラスに置いておく記述（[`Self::new_class`] で置き換える前・どのクラスの記述でもない）。
     pub fn placeholder() -> ClassPtr {
         const NAME: &str = "<class being defined>";
@@ -219,14 +230,33 @@ impl ClassPtr {
     /// 出した `ValueError` と本体の `ValueError` が別のクラスになる（known_bugs.md #30）。同じ鍵のクラスはどれも同じ関数が作る
     /// 同じ形なので、記述を共有してもフィールドの並びは食い違わない。
     pub fn builtin(key: &str) -> ClassPtr {
+        Self::builtin_with(key, DESC_BUILTIN)
+    }
+
+    /// 組み込みの trait（`Error`）か protocol（`builtins.ars` の `Iterable` …）の記述。[`Self::builtin`] と同じく鍵ごとにプロセスで 1 つ
+    /// （3-20 の ⅲ）。
+    pub fn builtin_trait(key: &str, protocol: bool) -> ClassPtr {
+        Self::builtin_with(key, DESC_BUILTIN | if protocol { DESC_PROTOCOL } else { DESC_TRAIT })
+    }
+
+    /// 組み込みの記述の表（鍵 → 記述）を引き、無ければ印 `flags` で作る。
+    /// ⚠ 同じ鍵を違う印で引くのは誤り（組み込みのクラスと trait / protocol の名前は重ならない）。
+    fn builtin_with(key: &str, flags: u64) -> ClassPtr {
         static TABLE: OnceLock<Mutex<HashMap<String, ClassPtr>>> = OnceLock::new();
         let mut table = TABLE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
         if let Some(&p) = table.get(key) {
+            debug_assert_eq!(p.0.flags, flags, "the built-in descriptor `{key}` was made with other flags");
             return p;
         }
-        let p = ClassPtr(Box::leak(Box::new(ClassDesc::named(key, DESC_BUILTIN))));
+        let p = ClassPtr(Box::leak(Box::new(ClassDesc::named(key, flags))));
         table.insert(key.to_string(), p);
         p
+    }
+
+    /// 作ったときの名前（[`ClassDesc::name`]・記述は解放しないので `'static`）。
+    #[inline]
+    pub fn name(self) -> &'static str {
+        self.0.name()
     }
 
     /// 番地（0 にはならない）。インスタンスの塊の語 1・`.arc` のガードのセル・クラスごとの表の鍵に使う。
