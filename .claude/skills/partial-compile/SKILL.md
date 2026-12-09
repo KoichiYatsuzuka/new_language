@@ -464,6 +464,11 @@ only as a `_blk` receiver is an address param (`addr_param_class` falls through 
 `param_field_uses` is `None`), so `f$as.C_pre(.., ptr %_bpaN)` calls `C__m_blk`. The caller's local scan (`Scan::args`
 keeps the call's `func` address) resolves the variant via `GenCtx::spec_callee_at`, so `let` locals are passed by address.
 
+Type tests (3-4 ⅲ): where a param's class is static (`param_classes`, so variants and class-annotated params), `x is T`
+(`Expr::IsType`) and `match (x):`'s `is T:` arms (`MatchSubject.class`) fold to constants when `T` is a class or trait of this
+module declared once without type params (`DispatchTables::static_is_type`: same class name, or a trait in the class's bases).
+Protocols and local names are tested at run time (`is_type_of_class`).
+
 #### `@f_typed` (public — 統一 typed ABI、zero-TLS)
 
 ```llvm

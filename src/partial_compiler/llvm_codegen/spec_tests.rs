@@ -182,3 +182,41 @@ fn drive() -> float:
     // フィールドを持つ trait の実装クラスは番地で受け取らない
     assert!(!ir.contains("@ids$as.Tagged_pre("), "{ir}");
 }
+
+/// 仮引数のクラスが静的に決まる関数（具体化した変種・クラスで注釈した仮引数）は、`x is T` と `match` の `is T` の腕を、T がこの
+/// モジュールで一度だけ宣言したクラスか trait なら畳む（object_memory_plan.md 3-4 の ⅲ）。protocol は構造で確かめるので実行時のまま。
+/// 元の関数（仮引数が trait のまま）は今までどおり実行時に確かめる。
+#[test]
+fn type_tests_on_known_classes_are_folded() {
+    let src = format!(
+        "{SHAPES}
+fn kind(let s: Shape) -> int:
+    mut k = 0
+    if s is Square:
+        k += 1
+    if s is Shape:
+        k += 10
+    if s is HasArea:
+        k += 100
+    match (s):
+        is Circle:
+            k += 1000
+        is Square:
+            k += 2000
+    return k
+
+fn drive() -> int:
+    let anything: Shape = Square(1.0)
+    return kind(Square(2.0)) + kind(anything)
+"
+    );
+    let (ir, _) = ir_and_exports(&src);
+    let type_tests = |body: &str| {
+        [super::CB_IS_TYPE_IC, super::CB_IS_TYPE]
+            .iter()
+            .map(|n| body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count())
+            .sum::<usize>()
+    };
+    assert_eq!(type_tests(&body_of(&ir, "kind$as.Square_impl")), 1, "only the protocol stays");
+    assert_eq!(type_tests(&body_of(&ir, "kind_impl")), 5, "the original tests every type at run time");
+}

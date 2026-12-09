@@ -342,6 +342,10 @@ impl<'a> GenCtx<'a> {
 
             // `x is T`: 真偽を箱で受けない（2-11）
             Expr::IsType { expr, negated, type_name, .. } => {
+                // 対象がクラスの決まる仮引数で、答えが名前だけで決まるなら比べない（object_memory_plan.md 3-4 の ⅲ）
+                if let Some(b) = self.static_is_type(expr, type_name) {
+                    return (if b != *negated { "true" } else { "false" }.to_string(), Ty::Bool);
+                }
                 let (v, vt) = self.gen_expr(expr);
                 let h = self.to_handle(&v, vt);
                 let r = self.emit_is_type(&h, type_name);

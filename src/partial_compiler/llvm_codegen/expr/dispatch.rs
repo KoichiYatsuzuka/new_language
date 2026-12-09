@@ -19,6 +19,10 @@ pub(in crate::partial_compiler::llvm_codegen) struct DispatchTables {
     enums: HashMap<String, HashSet<String>>,
     /// 演算子から直接呼んでよいメソッドの記号 → 戻り値の注釈。
     operators: HashMap<String, String>,
+    /// 最上位で 1 回だけ宣言した型引数なしのクラス → 基底（trait）の名前（3-4 の ⅲ・`is T` を畳む）。
+    classes: HashMap<String, Vec<String>>,
+    /// 最上位で 1 回だけ宣言した型引数なしの trait（3-4 の ⅲ）。
+    once_traits: HashSet<String>,
 }
 
 impl DispatchTables {
@@ -33,6 +37,17 @@ impl DispatchTables {
                 if count.get(name) == Some(&1) {
                     t.enums.insert(name.clone(), variants.iter().map(|(v, _)| v.clone()).collect());
                 }
+            }
+        }
+        for s in stmts {
+            match s {
+                Stmt::ClassDef { name, bases, template_params, .. } if template_params.is_empty() && count.get(name) == Some(&1) => {
+                    t.classes.insert(name.clone(), bases.clone());
+                }
+                Stmt::TraitDef { name, template_params, .. } if template_params.is_empty() && count.get(name) == Some(&1) => {
+                    t.once_traits.insert(name.clone());
+                }
+                _ => {}
             }
         }
         let mut traits: HashSet<&str> = HashSet::new();
@@ -97,6 +112,26 @@ impl DispatchTables {
             t.operators.clear();
         }
         t
+    }
+}
+
+impl DispatchTables {
+    /// `class` がこのモジュールで 1 回だけ宣言した型引数なしのクラスか。
+    pub(in crate::partial_compiler::llvm_codegen) fn is_module_class(&self, class: &str) -> bool {
+        self.classes.contains_key(class)
+    }
+
+    /// このモジュールのクラス `class` のインスタンスについての `x is t` の答えが名前だけで決まるなら（3-4 の ⅲ）。`t` がこのモジュールの
+    /// クラスなら同じか、このモジュールの trait なら `class` が継承するか（trait は trait を継承しない）。ほかは `None`。
+    pub(in crate::partial_compiler::llvm_codegen) fn static_is_type(&self, class: &str, t: &str) -> Option<bool> {
+        let bases = self.classes.get(class)?;
+        if self.classes.contains_key(t) {
+            Some(t == class)
+        } else if self.once_traits.contains(t) {
+            Some(bases.iter().any(|b| b == t))
+        } else {
+            None
+        }
     }
 }
 

@@ -192,3 +192,9 @@ fn ids(t: HasId) -> int:
 
 fn run_ids() -> int:
     ...
+
+fn kinds_of(c: Circle) -> list[bool]:
+    ...
+
+fn run_kinds_of() -> list[bool]:
+    ...

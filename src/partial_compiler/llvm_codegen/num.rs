@@ -21,6 +21,8 @@ use crate::type_check::InferredType;
 pub(super) struct MatchSubject {
     num: Option<(String, Ty)>,
     handle_al: Option<String>,
+    /// 対象が、クラスの静的に決まる仮引数ならそのクラス（`is T` の腕を畳む・[`GenCtx::static_is_type`]）。
+    class: Option<String>,
 }
 
 /// 注釈の型が数なら、その型区分。
@@ -413,16 +415,17 @@ impl<'a> GenCtx<'a> {
 
     /// `match` の対象を評価する。数と言えるなら生の値のまま比べる（[`Self::emit_match_arm`]）。
     pub(super) fn begin_match(&mut self, subject: &Expr) -> MatchSubject {
+        let class = self.static_param_class(subject);
         let (v, vt) = self.gen_expr(subject);
         if self.usable_num(&v, vt).is_some() && !self.typed_mode {
-            return MatchSubject { num: Some(self.unbox_num(&v, vt)), handle_al: None };
+            return MatchSubject { num: Some(self.unbox_num(&v, vt)), handle_al: None, class };
         }
         let h = self.to_handle(&v, vt);
         let al = format!("%_subj{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{al} = alloca i64, align 8"));
         self.ec(&format!("store i64 {h}, ptr {al}"));
-        MatchSubject { num: None, handle_al: Some(al) }
+        MatchSubject { num: None, handle_al: Some(al), class }
     }
 
     /// `match` の対象のハンドル。
@@ -466,6 +469,12 @@ impl<'a> GenCtx<'a> {
                 self.br_cond(&cond, body_blk, next_blk);
             }
             MatchPattern::IsType(type_name) => {
+                // 答えが静的に決まるなら比べない（3-4 の ⅲ）
+                if let Some(b) = s.class.as_deref().and_then(|c| self.is_type_of_class(c, type_name)) {
+                    let (then_lbl, else_lbl) = (body_blk.to_string(), next_blk.to_string());
+                    self.br_cond(if b { "true" } else { "false" }, &then_lbl, &else_lbl);
+                    return;
+                }
                 let h = self.match_handle(s);
                 let cond = self.emit_is_type(&h, type_name);
                 self.br_cond(&cond, body_blk, next_blk);
@@ -630,6 +639,33 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `x is T` を評価して `i1` を得る（`CB_IS_TYPE_IC`）。
+    /// 仮引数 `e` のクラスが静的に決まるなら、そのクラス（object_memory_plan.md 3-4 の ⅲ）: 注釈がこのモジュールのクラスの仮引数
+    /// （`param_classes`・trait の仮引数を具体化した変種の仮引数を含む）。クラスは trait しか継承できず、`let` 仮引数へ入れる `new_type` の値は
+    /// 基の型の値に直してある（D-17）ので、実行時の値はちょうどそのクラスのインスタンス。
+    pub(super) fn static_param_class(&self, e: &Expr) -> Option<String> {
+        let name = ident_name(e)?;
+        self.param_classes.get(name).filter(|c| self.dispatch.is_module_class(c)).cloned()
+    }
+
+    /// クラス `class` のインスタンスに `x is type_name` を問うた答えが、名前だけで決まるなら（3-4 の ⅲ）: `type_name` がこのモジュールの
+    /// クラスなら同じクラスか、このモジュールの trait ならクラスがそれを継承するか。ほか（組み込みの型・protocol・ほかのモジュールの型・
+    /// ローカルの名前）は `None`（実行時に確かめる）。
+    ///
+    /// 例: `class Square(Shape)` の `is_type_of_class("Square", "Shape")` は `Some(true)`、`("Square", "Circle")` は `Some(false)`
+    pub(super) fn is_type_of_class(&self, class: &str, type_name: &str) -> Option<bool> {
+        let t = type_name.trim();
+        if self.locals.contains_key(t) {
+            return None;
+        }
+        self.dispatch.static_is_type(class, t)
+    }
+
+    /// `e is type_name` の答えが静的に決まるなら（[`Self::static_param_class`]・[`Self::is_type_of_class`]）。`e` は名前なので評価しなくてよい。
+    pub(super) fn static_is_type(&self, e: &Expr, type_name: &str) -> Option<bool> {
+        let class = self.static_param_class(e)?;
+        self.is_type_of_class(&class, type_name)
+    }
+
     pub(super) fn emit_is_type(&mut self, h: &str, type_name: &str) -> String {
         let cell = self.ic_cell();
         let ptr = self.str_const(type_name.as_bytes());

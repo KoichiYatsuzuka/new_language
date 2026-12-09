@@ -247,3 +247,19 @@ fn ids(let t: HasId) -> int:
 fn run_ids() -> int:
     let tg = Tagged(5, 2.0)
     return ids(tg) + ids(Tagged(10, 0.5))
+
+# 仮引数のクラスが決まるので `is` / `match` の `is` を畳む（3-4 の ⅲ）。protocol は実行時に確かめる
+fn kinds_of(let c: Circle) -> list[bool]:
+    mut out: list[bool] = [c is Circle, c is Square, c is Shape, c is HasArea, c is Doubler, not (c is Tri)]
+    match (c):
+        is Square:
+            out.append(False)
+        is Shape:
+            out.append(True)
+    if not (c is Square):
+        out.append(True)
+    return out
+
+fn run_kinds_of() -> list[bool]:
+    let ci = Circle(1.0, 0)
+    return kinds_of(ci)
