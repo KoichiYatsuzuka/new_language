@@ -877,7 +877,7 @@ fast path when the word is not shared, alive and below the limit (retain: count 
 jump to `except` (`TryCtx::owned`) and the error return (`emit_fn_return_after_error`). Conversions: field 141 `obj_to_handle`
 (pushes to the arena) and field 142 `handle_obj` (borrows; null for another kind). ⚠ In 3-9 nothing makes addresses unless the
 module is compiled with `AR_OWNED_ADDR_TEST=1` (`let` / `mut` bindings are then also held in a slot and round-tripped);
-without it the IR is unchanged (`scripts/compare_native_ir.ps1`). Checked by `owned_tests.rs` (every path to `ret` nulls the
+without it the IR is unchanged (`scripts/compare_native_ir.ps1`). Checked by `owned_tests/` (`mod.rs`) (every path to `ret` nulls the
 slots) and `scripts/obj_census.ps1 -OwnedTest`. A `str` address has no handle until D-11 (no length).
 
 **Children built without the arena (3-10 ⅰ, `expr/calls.rs` + `owned.rs`).** In `Body(.., Vec3(..), ..)` where the argument goes into an
