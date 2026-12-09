@@ -67,6 +67,7 @@ impl<'a> GenCtx<'a> {
             dispatch:        Default::default(),
             lifted_calls:    Default::default(),
             lift_fn:         String::new(),
+            spec_calls:      Default::default(),
             block_stack:     Vec::new(),
             class_fields,
             class_fields_ord,
@@ -540,6 +541,8 @@ impl<'a> GenCtx<'a> {
     pub(super) fn callee_fn_name<'s>(&self, sym: &'s str) -> &'s str {
         // `$len` の変種（`len_variant.rs`）は元の関数の名前で引く（本体は同じ）
         let sym = sym.strip_suffix(len_variant::LEN_SUFFIX).unwrap_or(sym);
+        // 具体化した変種（`spec.rs`）も元の関数の名前で引く（本体は同じ）
+        let sym = spec::base_symbol(sym);
         match sym.split_once("__") {
             Some((class, method)) if self.all_class_fields.contains_key(class) => method,
             _ => sym,

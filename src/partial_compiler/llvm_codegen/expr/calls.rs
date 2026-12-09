@@ -518,7 +518,8 @@ impl<'a> GenCtx<'a> {
         if let Some(name) = ident_name(func) {
             if self.direct_callee(name, args.len(), false) {
                 // 内部 ABI（4-1）: `int` / `float` は生値で渡し、生値で受ける（箱詰めしない）。
-                let name = name.to_string();
+                // trait / protocol の仮引数を具体化した変種があればそれを呼ぶ（3-4 の ⅰ・`spec.rs`）
+                let name = self.spec_callee(func).unwrap_or_else(|| name.to_string());
                 // 戻り値を持っている番地で返す関数の、印を付けた呼び出し（3-10 の ⅳ・`let p = f(..)` など）は `@f_own` を呼ぶ
                 if self.owned_build_for.remove(&(func as *const Expr as usize)) {
                     let own = self.owned_ret_fns.get(&name).cloned();

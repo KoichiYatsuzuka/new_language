@@ -1207,6 +1207,9 @@ struct GenCtx<'a> {
     lifted_calls: std::rc::Rc<lift::LiftedCalls>,
     /// 今出している関数のシンボル（どの変種でも・`lifted_calls` を引く鍵）。
     lift_fn: String,
+    /// trait / protocol の仮引数を具体化した変種を呼ぶ呼び出し（object_memory_plan.md 3-4 の ⅰ・`spec.rs`）:
+    /// (呼ぶ関数のシンボル, `func` の式の番地) → 変種のシンボル。
+    spec_calls: std::rc::Rc<HashMap<(String, usize), String>>,
 
     // Class field type information for type-specialised field reads.
     // class_name → field_name → Ty (Int | Float only; Handle fields are excluded)
@@ -2222,6 +2225,8 @@ fn generate_llvm_module_with(
         }
     }
     let mut lifted_calls: lift::LiftedCalls = HashMap::new();
+    // trait / protocol の仮引数の具体化（3-4 の ⅰ）: 変種の仮引数を持つので `eligible` より先に置く
+    let spec_plan: spec::SpecPlan;
     let mut eligible: Vec<EligibleFn> = Vec::new();
     let lifted_names = |s: &Stmt| -> HashSet<&str> {
         lifts.get(&(s as *const Stmt)).map(|l| l.iter().map(|x| x.name).collect()).unwrap_or_default()
@@ -2258,6 +2263,11 @@ fn generate_llvm_module_with(
     // `len(f(..))` と書かれた `str` を返す関数の `$len` の変種（object_memory_plan.md 3-1 の ⅴ の ⑤）
     let len_fns = len_variant::len_variants(&eligible, &lifted_calls);
     eligible.extend(len_fns);
+    // trait / protocol の仮引数を具体化した変種（3-4 の ⅰ・`spec.rs`）
+    spec_plan = spec::plan(&eligible, stmts, annotations, &lifted_calls);
+    let spec_fns = spec_plan.eligible_fns(&eligible);
+    eligible.extend(spec_fns);
+    let spec_calls = std::rc::Rc::new(spec_plan.calls.clone());
 
     // Collect typed field information for all classes in the module.
     // class_fields_ord: declaration-order Vec (used for _fast ABI signatures)
@@ -2419,6 +2429,7 @@ fn generate_llvm_module_with(
         ctx.plain_methods = plain_methods.clone();
         ctx.dispatch = dispatch.clone();
         ctx.lifted_calls = std::rc::Rc::new(lifted_calls.clone());
+        ctx.spec_calls = spec_calls.clone();
         ctx.blk_sigs = blk_sigs.clone();
         ctx.blk_ok = blk_ok.clone();
         ctx.blk_reqs = blk_reqs.clone();
@@ -2674,6 +2685,7 @@ mod call_args;
 mod context;
 mod lift;
 mod len_variant;
+mod spec;
 mod coll_inline;
 mod dict_inline;
 mod pinned;
@@ -2698,6 +2710,9 @@ mod tests;
 // 持っている番地の後始末の道（object_memory_plan.md 3-9・`owned.rs`）
 #[cfg(test)]
 mod owned_tests;
+// trait / protocol の仮引数の具体化（object_memory_plan.md 3-4 の ⅰ・`spec.rs`）
+#[cfg(test)]
+mod spec_tests;
 
 /// 写さない値のリテラル（数・文字列・真偽・`None`・数の符号反転）か（実行時の `Interpreter::is_plain_scalar` の静的な写し・3-11 の ⅵ）。
 fn plain_literal(e: &Expr) -> bool {

@@ -1,0 +1,149 @@
+trait Shape:
+    fn area(self) -> float:
+        ...
+    fn name(self) -> str:
+        ...
+    fn fail(self, bad: bool) -> float:
+        ...
+
+
+class Square(Shape):
+    mut w: float
+    fn area(self) -> float:
+        ...
+    fn name(self) -> str:
+        ...
+    fn fail(self, bad: bool) -> float:
+        ...
+    fn __init__(mut self, w: float) -> None:
+        ...
+
+
+class Circle(Shape):
+    mut r: float
+    mut hits: int
+    fn area(self) -> float:
+        ...
+    fn name(self) -> str:
+        ...
+    fn fail(self, bad: bool) -> float:
+        ...
+    fn __init__(mut self, r: float, hits: int) -> None:
+        ...
+
+
+class Tri(Shape):
+    mut b: float
+    fn area(self) -> float:
+        ...
+    fn name(self) -> str:
+        ...
+    fn fail(self, bad: bool) -> float:
+        ...
+    fn __init__(mut self, b: float) -> None:
+        ...
+
+
+class Plate:
+    mut a: float
+    fn area(self) -> float:
+        ...
+    fn __init__(mut self, a: float) -> None:
+        ...
+
+
+fn area_loop(s: Shape, n: int) -> float:
+    ...
+
+fn proto_area(p: HasArea, k: float) -> float:
+    ...
+
+fn kind(s: Shape) -> str:
+    ...
+
+fn pair(a: Shape, b: Shape) -> float:
+    ...
+
+fn failing(s: Shape, bad: bool) -> float:
+    ...
+
+fn forward(s: Shape, n: int) -> float:
+    ...
+
+fn keep(s: Shape) -> Shape:
+    ...
+
+fn collect(s: Shape, t: Shape) -> list[str]:
+    ...
+
+fn run_loops() -> list[float]:
+    ...
+
+fn run_proto() -> list[float]:
+    ...
+
+fn run_kinds() -> list[str]:
+    ...
+
+fn run_pairs() -> list[float]:
+    ...
+
+fn run_failing(bad: bool) -> float:
+    ...
+
+fn run_failing_tri(bad: bool) -> float:
+    ...
+
+fn run_forward() -> list[Any]:
+    ...
+
+trait Tag:
+    fn rank(self) -> int:
+        ...
+
+
+class T1(Tag):
+    mut n: int
+    fn rank(self) -> int:
+        ...
+    fn __init__(mut self, n: int) -> None:
+        ...
+
+
+class T2(Tag):
+    mut n: int
+    fn rank(self) -> int:
+        ...
+    fn __init__(mut self, n: int) -> None:
+        ...
+
+
+class T3(Tag):
+    mut n: int
+    fn rank(self) -> int:
+        ...
+    fn __init__(mut self, n: int) -> None:
+        ...
+
+
+class T4(Tag):
+    mut n: int
+    fn rank(self) -> int:
+        ...
+    fn __init__(mut self, n: int) -> None:
+        ...
+
+
+class T5(Tag):
+    mut n: int
+    fn rank(self) -> int:
+        ...
+    fn __init__(mut self, n: int) -> None:
+        ...
+
+
+fn mix(a: Tag, b: Tag) -> int:
+    ...
+
+fn run_mix() -> int:
+    ...

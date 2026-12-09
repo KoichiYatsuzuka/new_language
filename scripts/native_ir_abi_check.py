@@ -10,8 +10,8 @@ call through an opaque pointer, so a codegen bug here does not fail clang; it re
 import re
 import sys
 
-DEF = re.compile(r'^define\s+(?:internal\s+|dllexport\s+)?(\S+)\s+@(\w+_(?:impl|fast|blk|pre))\((.*)\)\s*\{')
-CALL = re.compile(r'call\s+(\S+)\s+@(\w+_(?:impl|fast|blk|pre))\((.*)\)')
+DEF = re.compile(r'^define\s+(?:internal\s+|dllexport\s+)?(\S+)\s+@([\w$.]+_(?:impl|fast|blk|pre))\((.*)\)\s*\{')
+CALL = re.compile(r'call\s+(\S+)\s+@([\w$.]+_(?:impl|fast|blk|pre))\((.*)\)')
 
 
 def split_args(s):

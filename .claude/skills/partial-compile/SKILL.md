@@ -444,6 +444,19 @@ counters), and every `_blk` call (outer fast path and inner calls) is followed b
 marker → pending flag → leave. The `_blk` call still keeps the remembered blocks (`cb_field_of_call`): after an error the
 code leaves (or jumps to `except`) before using them. Gate: `gate/ffi/blk_overflow.ar`.
 
+#### `@f$as.C_impl` (internal — trait / protocol parameters specialized to a class, object_memory_plan.md 3-4 ⅰ)
+
+All of it lives in `llvm_codegen/spec.rs` (`plan`, `SpecPlan`). For a free function (not `gen` / lifted / `$len` / one with
+lifted nested fns, no defaults or variadics) whose `let` params are annotated with a trait / protocol declared once at the
+top level of the module (no type params), every in-module call `f(..)` (positional args only) whose args at those positions
+have a static type that is a class of this module (declared once, no type params) gets a variant `{sym}$as.{C}`
+(`$as.C1.C2` for two params): an `EligibleFn` with the same body (the AST is shared) and the params' annotations rewritten
+to the class, so every concrete-class path applies (`param_classes` unguarded reads, `_fast`, direct method calls). The
+call table is keyed by (caller symbol, address of the call's `func` expr); inside a variant the caller's base symbol is
+used (`GenCtx::spec_callee`, `spec::base_symbol`). Variants are not exported and have no `_tl` (the VM calls the original,
+which stays compiled as before); at most 16 per function in call-site order (D-10), later combinations call the original.
+`callee_fn_name` strips `$as.…`. `scripts/native_ir_abi_check.py` accepts `$` / `.` in symbols. Gate: `gate/ffi/native_spec.ar`.
+
 #### `@f_typed` (public — 統一 typed ABI、zero-TLS)
 
 ```llvm

@@ -358,6 +358,16 @@ impl<'a> GenCtx<'a> {
         self.lifted_calls.get(&self.lift_fn)?.get(name).cloned()
     }
 
+    /// 自由関数の直接呼び出し `f(..)`（`func` は `f` の式）が、trait / protocol の仮引数を具体化した変種を呼ぶなら、そのシンボル
+    /// （object_memory_plan.md 3-4 の ⅰ・`spec.rs`）。呼び出しは元の関数の本体ごとに決めてあるので、具体化した変種の本体の中の呼び出しも
+    /// 元の関数のシンボルで引く（本体は同じ・引数の静的な型も同じ）。
+    ///
+    /// 例: `loop(sq, 3)`（`sq: Square`・`loop` の仮引数が `let s: Shape`）は `Some("loop$as.Square")`
+    pub(in crate::partial_compiler::llvm_codegen) fn spec_callee(&self, func: &Expr) -> Option<String> {
+        let key = (spec::base_symbol(&self.lift_fn).to_string(), func as *const Expr as usize);
+        self.spec_calls.get(&key).filter(|s| self.module_fns.contains(s.as_str())).cloned()
+    }
+
     /// `name` が**このモジュールでコンパイルされた関数**か（＝`@{name}_impl` を直接呼べるか）。
     ///
     /// ⚠ `locals` を必ず除く。同名のローカル変数があるとそちらが優先されるので、

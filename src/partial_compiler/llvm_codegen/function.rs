@@ -413,8 +413,8 @@ impl<'a> GenCtx<'a> {
             _ => wrapper.push_str("  %_res = add i64 %_raw, 0\n"),
         }
         wrapper.push_str("  ret i64 %_res\n}\n");
-        // `$len` の変種（len_variant.rs）は生成コードからしか呼ばない（VM との境界の入口は要らない）
-        if !len_variant::is_len_variant(name) {
+        // `$len` の変種（len_variant.rs）・具体化した変種（spec.rs）は生成コードからしか呼ばない（VM との境界の入口は要らない）
+        if !len_variant::is_len_variant(name) && !spec::is_spec_variant(name) {
             self.fn_defs.push_str(&wrapper);
         }
 

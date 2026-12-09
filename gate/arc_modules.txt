@@ -60,6 +60,7 @@ native gate/ffi/test_modules/native_construct_module.ar
 native gate/ffi/test_modules/native_dict_bindings_module.ar
 native gate/ffi/test_modules/native_direct_default_module.ar
 native gate/ffi/test_modules/native_dispatch_module.ar
+native gate/ffi/test_modules/native_spec_module.ar
 native gate/ffi/test_modules/native_field_compound_module.ar
 native gate/ffi/test_modules/native_field_read_module.ar
 native gate/ffi/test_modules/native_float_call_lifetime_module.ar

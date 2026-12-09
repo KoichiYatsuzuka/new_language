@@ -1,0 +1,207 @@
+# native_spec_module.ar — trait / protocol の仮引数を具体化した変種（object_memory_plan.md 3-4 の ⅰ）。gate/ffi/native_spec.ar が読む
+# モジュールの中の呼び出しで引数のクラスが静的に分かるとき、生成コードは仮引数の型をそのクラスにした変種（`area_of$as.Square`）を呼ぶ。
+# VM から呼ぶと元の関数（ハンドルで受け取る形）を通る。どちらも同じ値になること。
+
+mut trace: list[str] = []
+
+trait Shape:
+    fn area(let self) -> float:
+        ...
+    fn name(let self) -> str:
+        ...
+    fn fail(let self, let bad: bool) -> float:
+        ...
+
+protocol HasArea:
+    fn area(let self) -> float:
+        ...
+
+class Square(Shape):
+    mut w: float
+
+    fn area(let self) -> float:
+        return self.w * self.w
+
+    fn name(let self) -> str:
+        return "square"
+
+    fn fail(let self, let bad: bool) -> float:
+        if bad:
+            raise ValueError("square")
+        return 1.0
+
+class Circle(Shape):
+    mut r: float
+    mut hits: int
+
+    fn area(let self) -> float:
+        return 3.0 * self.r * self.r
+
+    fn name(let self) -> str:
+        return "circle" + str(self.hits)
+
+    fn fail(let self, let bad: bool) -> float:
+        return 2.0
+
+# メソッドをコンパイルしないクラス（`try` を含む）: 名前で呼ぶ道
+class Tri(Shape):
+    mut b: float
+
+    fn area(let self) -> float:
+        try:
+            return self.b / 2.0
+        finally:
+            pass
+
+    fn name(let self) -> str:
+        try:
+            return "tri"
+        finally:
+            pass
+
+    fn fail(let self, let bad: bool) -> float:
+        try:
+            if bad:
+                raise ValueError("tri")
+        finally:
+            pass
+        return 3.0
+
+# trait を実装しないが protocol を満たすクラス
+class Plate:
+    mut a: float
+
+    fn area(let self) -> float:
+        return self.a + 0.5
+
+# ── 具体化される関数（仮引数が trait / protocol）──
+fn area_loop(let s: Shape, let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += s.area()
+        i += 1
+    return acc
+
+fn proto_area(let p: HasArea, let k: float) -> float:
+    return p.area() * k
+
+fn kind(let s: Shape) -> str:
+    if s is Square:
+        return "is square"
+    match (s):
+        is Circle:
+            return "is circle"
+        is Tri:
+            return "other " + s.name()
+    return "none"
+
+fn pair(let a: Shape, let b: Shape) -> float:
+    return a.area() - b.area()
+
+fn failing(let s: Shape, let bad: bool) -> float:
+    let r = s.fail(bad)
+    trace.append("after " + s.name())
+    return r + s.area()
+
+# 具体化した変種の本体から trait の仮引数のまま渡す（受け取る側は元の関数）
+fn forward(let s: Shape, let n: int) -> float:
+    return area_loop(s, n) + 1.0
+
+fn keep(let s: Shape) -> Shape:
+    return s
+
+fn collect(let s: Shape, let t: Shape) -> list[str]:
+    let xs: list[Shape] = [s, t]
+    mut out: list[str] = []
+    for x in xs:
+        out.append(x.name())
+    return out
+
+# ── モジュールの中の呼び出し（引数のクラスが静的に分かる）──
+fn run_loops() -> list[float]:
+    mut sq = Square(2.0)
+    let ci = Circle(1.0, 0)
+    let tr = Tri(3.0)
+    let a = area_loop(sq, 3)
+    sq.w = 3.0
+    let b = area_loop(sq, 2)
+    return [a, b, area_loop(ci, 2), area_loop(tr, 2), area_loop(Square(1.0), 4)]
+
+fn run_proto() -> list[float]:
+    let sq = Square(2.0)
+    let pl = Plate(1.0)
+    return [proto_area(sq, 2.0), proto_area(pl, 2.0), proto_area(Circle(1.0, 0), 1.0)]
+
+fn run_kinds() -> list[str]:
+    return [kind(Square(1.0)), kind(Circle(1.0, 0)), kind(Tri(1.0))]
+
+fn run_pairs() -> list[float]:
+    let sq = Square(3.0)
+    let ci = Circle(1.0, 0)
+    return [pair(sq, ci), pair(ci, sq), pair(sq, sq), pair(Tri(4.0), ci)]
+
+fn run_failing(let bad: bool) -> float:
+    let sq = Square(2.0)
+    return failing(sq, bad)
+
+fn run_failing_tri(let bad: bool) -> float:
+    let tr = Tri(2.0)
+    return failing(tr, bad)
+
+fn run_forward() -> list[Any]:
+    let sq = Square(2.0)
+    let k = keep(sq)
+    return [forward(sq, 2), k.area(), k is Square, collect(sq, Circle(1.0, 2))]
+
+# 仮引数が 2 つの trait の関数を 25 通りの組で呼ぶ: 16 個まで具体化し、残りは元の関数を呼ぶ（D-10）
+trait Tag:
+    fn rank(let self) -> int:
+        ...
+
+class T1(Tag):
+    mut n: int
+
+    fn rank(let self) -> int:
+        return 1 + self.n
+
+class T2(Tag):
+    mut n: int
+
+    fn rank(let self) -> int:
+        return 2 + self.n
+
+class T3(Tag):
+    mut n: int
+
+    fn rank(let self) -> int:
+        return 3 + self.n
+
+class T4(Tag):
+    mut n: int
+
+    fn rank(let self) -> int:
+        return 4 + self.n
+
+class T5(Tag):
+    mut n: int
+
+    fn rank(let self) -> int:
+        return 5 + self.n
+
+fn mix(let a: Tag, let b: Tag) -> int:
+    return a.rank() * 10 + b.rank()
+
+fn run_mix() -> int:
+    let a = T1(0)
+    let b = T2(0)
+    let c = T3(0)
+    let d = T4(0)
+    let e = T5(0)
+    mut t = 0
+    t += mix(a, a) + mix(a, b) + mix(a, c) + mix(a, d) + mix(a, e)
+    t += mix(b, a) + mix(b, b) + mix(b, c) + mix(b, d) + mix(b, e)
+    t += mix(c, a) + mix(c, b) + mix(c, c) + mix(c, d) + mix(c, e)
+    t += mix(d, a) + mix(d, b) + mix(d, c) + mix(d, d) + mix(d, e)
+    t += mix(e, a) + mix(e, b) + mix(e, c) + mix(e, d) + mix(e, e)
+    return t
