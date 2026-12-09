@@ -2771,9 +2771,13 @@ fn generate_llvm_module_with(
         module_header().to_string()
     };
 
+    // モジュールのクラスの記述（3-19 の ⅲ）。名前の文字列は `str_globals` に入るので、それより先に作る
+    let class_descs = class_descs::class_descs_ir(&mut ctx, stmts, cfg!(target_os = "windows"));
+
     let mut module = String::new();
     module.push_str(&header);
     module.push_str(&ctx.str_globals);
+    module.push_str(&class_descs);
     module.push_str(&ctx.fn_defs);
     module.push_str(&len_variant::len_helpers(&ctx.fn_defs));
     module.push_str(&coll_inline::coll_helpers(&ctx.fn_defs));
@@ -2791,6 +2795,7 @@ fn generate_llvm_module_with(
 }
 
 mod blk;
+mod class_descs;
 use blk::{blk_sig_of, merge_blk_reqs, BlkChildReq, BlkSig};
 mod call_args;
 mod context;

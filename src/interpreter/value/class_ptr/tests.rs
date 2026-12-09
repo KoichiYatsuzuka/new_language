@@ -77,3 +77,45 @@ fn class_descriptors_carry_the_instance_shape() {
     assert_eq!((named.flags, named.words, named.slot_descs.is_null()), (0, 0, true));
     assert_eq!(ClassPtr::builtin("KeyError#class_ptr_shape").desc().flags, DESC_BUILTIN);
 }
+
+/// DLL のクラスの記述を `class` の定義に使う条件（object_memory_plan.md 3-19 の ⅲ）: 名前・印・並び・欄の並びが、定義が作る記述と
+/// 全部同じで（[`ClassDesc::agrees_with`]）、まだどの定義も使っていないこと。読み込み中のモジュールの大域の番号が違えば引かない。
+#[test]
+fn a_dll_descriptor_is_adopted_once_and_only_when_it_agrees() {
+    use crate::ast::ListElemKind;
+    use std::rc::Rc;
+    let slots = vec![
+        super::super::SlotDesc { kind: super::super::SlotKind::F64, word: 0, elem: ListElemKind::Val },
+        super::super::SlotDesc { kind: super::super::SlotKind::Val, word: 1, elem: ListElemKind::Val },
+    ];
+    let cv = super::super::ClassValue {
+        field_count: 2,
+        slot_descs: Rc::from(slots),
+        ..super::super::ClassValue::synthetic("Adopt", ClassPtr::placeholder())
+    };
+    // DLL の記述の代わり（同じ並びの記述・解放しない）
+    let good = ClassPtr::new_class("Adopt", &cv);
+    assert!(good.desc().agrees_with("Adopt", &cv));
+    assert!(!good.desc().agrees_with("Other", &cv), "the name must agree");
+    let mut wrong_words = ClassDesc { ..*good.desc() };
+    wrong_words.words += 1;
+    assert!(!wrong_words.agrees_with("Adopt", &cv), "the shape must agree");
+    let no_slots = ClassDesc { slot_descs: std::ptr::null(), ..*good.desc() };
+    assert!(!no_slots.agrees_with("Adopt", &cv), "the slot list must agree");
+    let bad: &'static ClassDesc = Box::leak(Box::new(wrong_words));
+
+    let descs: HashMap<String, usize> = [("Adopt".to_string(), good.addr()), ("Bad".to_string(), bad as *const ClassDesc as usize)].into();
+    let (first, second, other_globals, bad_one) = with_module_descs(7, descs, || {
+        (
+            module_desc_for(7, "Adopt", &cv),
+            module_desc_for(7, "Adopt", &cv),
+            module_desc_for(8, "Adopt", &cv),
+            module_desc_for(7, "Bad", &cv),
+        )
+    });
+    assert_eq!(first, Some(good));
+    assert_eq!(second, None, "a descriptor serves one definition");
+    assert_eq!(other_globals, None);
+    assert_eq!(bad_one, None);
+    assert_eq!(module_desc_for(7, "Adopt", &cv), None, "nothing is looked up after the module body");
+}

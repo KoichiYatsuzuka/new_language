@@ -474,6 +474,9 @@ class Empty:
         };
         let stat = static_class_layout(bases, body);
         assert_eq!(stat.is_some(), cls.raw_layout.is_some(), "class {name}: static and runtime disagree");
+        if stat.is_some() {
+            assert!(static_desc_agrees(&cls, stat.as_ref(), None, body), "class {name}: the static descriptor disagrees");
+        }
         let matches = stat.as_ref().is_some_and(|s| {
             let table: Vec<(&str, u64)> = s
                 .fields
@@ -547,6 +550,9 @@ class WithFieldTrait(HasId):
 class WithTraitNums(Named):
     mut x: float
     mut n: int
+class WithDefault:
+    mut n: int = 3
+    mut name: str
 ";
     let (stmts, mut interp) = prepare(src).expect("parse");
     for stmt in &stmts {
@@ -566,6 +572,9 @@ class WithTraitNums(Named):
             if defined.iter().any(|d| d == n) { FieldTypeName::ArrowClass } else { FieldTypeName::Other }
         });
         defined.push(name.clone());
+        if stat.is_some() {
+            assert!(static_desc_agrees(&cls, None, stat.as_ref(), body), "class {name}: the static descriptor disagrees");
+        }
         let matches = stat.as_ref().is_some_and(|s| {
             let table: Vec<(&str, u64)> = s
                 .fields
@@ -588,6 +597,21 @@ class WithTraitNums(Named):
             ("Hidden", true, false),
             ("WithFieldTrait", false, false),
             ("WithTraitNums", true, true),
+            ("WithDefault", true, true),
         ]
     );
+}
+
+/// 宣言から静的に求めたクラスの記述（`.arc` の DLL が出す・object_memory_plan.md 3-19 の ⅲ）が、実行時の `class` の定義が作った記述と
+/// 同じ印・並び・欄の並びか。
+fn static_desc_agrees(
+    cls: &crate::interpreter::value::ClassValue,
+    raw: Option<&crate::interpreter::value::StaticRawClass>,
+    slot: Option<&crate::interpreter::value::StaticSlotClass>,
+    body: &[Stmt],
+) -> bool {
+    let Some(d) = crate::interpreter::value::static_class_desc(raw, slot, body) else { return false };
+    let rt = cls.desc.desc();
+    let want = (d.flags, u64::from(d.shape.inst_flags), d.shape.words as u64, d.shape.slots as u64, d.shape.ext as u64);
+    (rt.flags, rt.inst_flags, rt.words, rt.slots, rt.ext) == want && rt.slot_list() == &d.slots[..] && rt.agrees_with(rt.name(), cls)
 }

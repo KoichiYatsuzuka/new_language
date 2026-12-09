@@ -301,12 +301,16 @@ const _: () = assert!(std::mem::size_of::<InstRef>() == 8 && std::mem::size_of::
 ///
 /// - `elem`: `list` の欄の、宣言の要素の型の並びの種類（`list[float]` → `F64`・`list[C]` → `Obj`・ほかの欄は `Val`）。空の `Value` の並びを
 ///   欄へ書くときにこの種類へ詰める（[`write_slot`]・object_memory_plan.md 3-11 の ⅷ）
+/// ⚠ C の並び（`word` の 4 バイト・`kind` と `elem` の 1 バイトずつ・8 バイト）: `.arc` の DLL がクラスの記述と一緒に同じ並びで出す
+///   （`llvm_codegen::class_descs` の `{ i32, i8, i8 }`・3-19 の ⅲ）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
 pub struct SlotDesc {
-    pub kind: SlotKind,
     pub word: u32,
+    pub kind: SlotKind,
     pub elem: crate::ast::ListElemKind,
 }
+const _: () = assert!(std::mem::size_of::<SlotDesc>() == 8 && std::mem::align_of::<SlotDesc>() == 4);
 
 impl SlotDesc {
     /// 欄の並びを持たないクラス（全部が `Value` の欄）のフィールド `idx` の欄。
@@ -481,7 +485,49 @@ pub fn instance_shape(class: &ClassValue) -> InstanceShape {
         Some(l) => (l.total_bytes.div_ceil(8), 0),
         None => (slot_words_of(class), class.field_count),
     };
-    InstanceShape { inst_flags, words: block::HEAD_WORDS + extra_words, slots, ext: ext_words_for(slots) }
+    InstanceShape::of_parts(inst_flags, extra_words, slots)
+}
+
+impl InstanceShape {
+    /// 塊のヘッダの後ろの語の数 `extra_words`・欄の数 `slots` の並び。
+    fn of_parts(inst_flags: u32, extra_words: usize, slots: usize) -> InstanceShape {
+        InstanceShape { inst_flags, words: block::HEAD_WORDS + extra_words, slots, ext: ext_words_for(slots) }
+    }
+}
+
+/// クラスの宣言から静的に求めた記述の中身（`.arc` の DLL が出す・3-19 の ⅲ）: [`ClassPtr::new_class`] が実行時に作る記述と同じ
+/// 印・並び・欄の並び（全部が `Value` の欄なら空: [`SlotDesc::for_fields`] と同じ）。
+///
+/// メンバー: `flags`（`DESC_*`）・`shape`（[`InstanceShape`]）・`slots`（欄の並び）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaticClassDesc {
+    pub flags: u64,
+    pub shape: InstanceShape,
+    pub slots: Vec<SlotDesc>,
+}
+
+/// raw レイアウトのクラス `raw` か、欄の並びのクラス `slot`（本体は `body`）の記述（[`StaticClassDesc`]）。
+/// ⚠ 静的な答えは**ヒント**: `class` の定義が実行時のクラスと照らし（[`ClassDesc::agrees_with`]）、違えば使わない。
+pub fn static_class_desc(
+    raw: Option<&StaticRawClass>,
+    slot: Option<&StaticSlotClass>,
+    body: &[crate::ast::Stmt],
+) -> Option<StaticClassDesc> {
+    use crate::ast::{FieldKind, Stmt};
+    // インスタンスのフィールドの既定値（`exec_class_def` の `field_defaults`。`const` / `static mut` の値は入らない）
+    let has_defaults =
+        body.iter().any(|m| matches!(m, Stmt::Field { kind: FieldKind::Let | FieldKind::Mut, default: Some(_), .. }));
+    let flags = DESC_LAYOUT | if has_defaults { 0 } else { DESC_NO_DEFAULTS };
+    let (shape, slots) = match (raw, slot) {
+        (Some(r), _) => (InstanceShape::of_parts(INST_HAS_RAW_LAYOUT, r.layout.total_bytes.div_ceil(8), 0), Vec::new()),
+        (None, Some(s)) => {
+            let words = s.slots.last().map_or(0, |d| d.word as usize + d.kind.words());
+            let all_val = s.slots.iter().all(|d| d.kind == SlotKind::Val);
+            (InstanceShape::of_parts(0, words, s.fields.len()), if all_val { Vec::new() } else { s.slots.clone() })
+        }
+        (None, None) => return None,
+    };
+    Some(StaticClassDesc { flags, shape, slots })
 }
 
 impl InstanceShape {

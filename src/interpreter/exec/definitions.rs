@@ -855,8 +855,10 @@ impl Interpreter {
                 crate::interpreter::value::ClassPtr::placeholder(),
             )
         };
-        // 記述は並びを埋め終えたクラスから作る（インスタンスの並びを持つ・object_memory_plan.md 3-19 の ⅰ）
-        class_value.desc = crate::interpreter::value::ClassPtr::new_class(name, &class_value);
+        // 記述は並びを埋め終えたクラスから作る（インスタンスの並びを持つ・object_memory_plan.md 3-19 の ⅰ）。`.arc` のモジュールでは、
+        // DLL が出した並びの同じ記述を使う（生成コードが記述の番地でこのクラスを指せる・3-19 の ⅲ）
+        class_value.desc = crate::interpreter::value::module_desc_for(self.cur_globals, name, &class_value)
+            .unwrap_or_else(|| crate::interpreter::value::ClassPtr::new_class(name, &class_value));
         let cls = Rc::new(class_value);
         let mut value = Value::Class(crate::interpreter::PtRef::new(cls));
         for dec_expr in decorators.iter().rev() {

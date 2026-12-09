@@ -735,7 +735,11 @@ impl Interpreter {
         let frame = self.enter_module_frame(module);
         let globals_id = self.cur_globals;
         let module_globals = crate::interpreter::resolver::toplevel_declared_globals(body);
-        let result = self.run_module_body(body, &module_globals, "native module init", module);
+        // DLL のクラスの記述（3-19 の ⅲ）: 本体の `class` の定義が、並びの同じ記述をそのクラスの記述に使う
+        let descs = Self::dll_class_descs(&lib, lib_path);
+        let result = crate::interpreter::value::with_module_descs(globals_id, descs, || {
+            self.run_module_body(body, &module_globals, "native module init", module)
+        });
         let mut members = self.module_members(&module_globals);
         // `mut` の名前は今の値をモジュールの大域から読む（`exec_module` と同じ・10-11）。
         let mutable_names: std::collections::HashSet<String> = members
@@ -881,6 +885,35 @@ impl Interpreter {
     // ---------------------------------------------------------------------------
     // C++ bridge module loading
     // ---------------------------------------------------------------------------
+
+    /// `.arc` の DLL が出したクラスの記述（`ar_class_descs`: 数と記述の番地の並び・`llvm_codegen::class_descs`・3-19 の ⅲ）を、
+    /// クラスの名前 → 番地にする。記述を出した DLL は**解放しない**（記述は解放しない・D-12）: 読み込みの数を 1 つ増やしたまま忘れる。
+    /// 出していない DLL（記述を出す前の arrow が作った `.arc`）は空。
+    #[cfg(feature = "native")]
+    fn dll_class_descs(lib: &libloading::Library, lib_path: &std::path::Path) -> std::collections::HashMap<String, usize> {
+        let mut out = std::collections::HashMap::new();
+        // SAFETY: `ar_class_descs` は生成コードが出す定数 `{ i64 数, [数 x ptr] }`（`.arc` の版は読み込みの前に照らした）
+        let Ok(table) = (unsafe { lib.get::<*const i64>(b"ar_class_descs\0") }) else { return out };
+        let table: *const i64 = *table;
+        // SAFETY: 上と同じ。番地の先は `ClassDesc` と同じ並びの定数（64 バイト境界）
+        unsafe {
+            let n = table.read() as usize;
+            let addrs = table.add(1).cast::<*const crate::interpreter::value::ClassDesc>();
+            for i in 0..n {
+                let d = addrs.add(i).read();
+                out.insert((*d).name().to_string(), d as usize);
+            }
+        }
+        if !out.is_empty() {
+            // SAFETY: 同じ DLL をもう一度開くだけ（読み込みの数を増やす）。初期化の関数は無い
+            if let Ok(pin) = unsafe { libloading::Library::new(lib_path) } {
+                std::mem::forget(pin);
+            } else {
+                return std::collections::HashMap::new();
+            }
+        }
+        out
+    }
 
     /// C++ ライブラリ（`cpp-lib`）または DLL（`cpp-dll`）を tl モジュールとしてロードする。
     /// ヘッダーをパースして関数シグネチャを収集し、ラッパー DLL を構築・ロードして名前空間を返す。

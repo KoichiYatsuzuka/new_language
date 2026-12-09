@@ -3653,3 +3653,48 @@ fn body_start(ir: &str, f: &str) -> Option<usize> {
     };
     def("str").or_else(|| def("pre")).or_else(|| def("impl")).or_else(|| ir.find(&format!("@{f}_impl(")))
 }
+
+/// モジュールのクラスの記述（object_memory_plan.md 3-19 の ⅲ）: 並びを静的に決められるクラス（raw レイアウト・欄の並び）ごとに
+/// `ClassDesc` と同じ並びの定数（64 バイト境界）を出し、その番地の並びを `ar_class_descs` として外へ出す。並びを決められないクラス
+/// （フィールドの無いクラス）とテンプレートは出さない。欄の並びは `{ i32 word, i8 kind, i8 elem }`。
+#[test]
+fn module_classes_get_descriptors_in_the_dll() {
+    let src = "\
+class P:
+    mut x: float
+    mut y: float
+
+class Named:
+    mut name: str
+    mut n: int = 3
+    mut p: P
+
+class Empty:
+    fn f(let self) -> int:
+        return 1
+
+fn area(let p: P) -> float:
+    return p.x * p.y
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (ir, _) = generate_llvm_module(&stmts, &AstAnnotations::default()).expect("eligible functions");
+    let table: Vec<&str> = ir.lines().filter(|l| l.starts_with("@ar_class_descs")).collect();
+    assert_eq!(table.len(), 1, "{ir}");
+    assert!(table[0].contains("{ i64 2, [2 x ptr] [ptr @_cd0, ptr @_cd1] }"), "{}", table[0]);
+    if cfg!(target_os = "windows") {
+        assert!(table[0].starts_with("@ar_class_descs = dllexport constant"), "{}", table[0]);
+    }
+    let line = |g: &str| ir.lines().find(|l| l.starts_with(&format!("{g} ="))).unwrap_or_else(|| panic!("{g} in {ir}")).to_string();
+    // P: raw レイアウト（2 つの f64・塊は 3 + 2 語・欄は無い）・既定値なし
+    let p = line("@_cd0");
+    assert!(p.contains(", i64 1, i64 6, i64 1073741824, i64 5, i64 0, i64 0, ptr null }, align 64"), "{p}");
+    // Named: 欄の並び（str・int・番地）・既定値あり（DESC_NO_DEFAULTS が無い）
+    let named = line("@_cd1");
+    assert!(named.contains(", i64 5, i64 2, i64 0, i64 6, i64 3, i64 1, ptr @_cds1 }, align 64"), "{named}");
+    let slots = line("@_cds1");
+    assert!(
+        slots.contains("[3 x { i32, i8, i8 }] [{ i32, i8, i8 } { i32 0, i8 4, i8 0 }, { i32, i8, i8 } { i32 1, i8 2, i8 0 }, { i32, i8, i8 } { i32 2, i8 7, i8 0 }]"),
+        "{slots}"
+    );
+}

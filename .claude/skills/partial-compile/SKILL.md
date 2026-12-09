@@ -330,6 +330,15 @@ declare double @llvm.floor.f64(double)
 `ar_init` / `ar_init_runtime` are called by the interpreter at module load time to inject the `ArCallbacks` / `ArRuntime`
 pointers (`exec/modules.rs`).
 
+**Class descriptors** (object_memory_plan.md D-19 / 3-19 ⅲ, `llvm_codegen/class_descs.rs`): for every module class whose
+layout is static (raw layout or slot list, `value::static_class_desc`), the DLL holds a constant with the layout of the
+runtime `ClassDesc` (`{ ptr name, i64 len, i64 flags, i64 inst_flags, i64 words, i64 slots, i64 ext, ptr slots }`, align 64;
+slot list `[n x { i32 word, i8 kind, i8 elem }]`) and exports `@ar_class_descs = { i64 n, [n x ptr] }`. The loader reads it
+before running the module body (`dll_class_descs`, which also pins the DLL: descriptors are never freed), and the body's
+`class` definition takes the DLL descriptor as the class's identity when it agrees with the runtime class
+(`ClassDesc::agrees_with`; each descriptor serves one definition — `module_desc_for`). Otherwise the class gets a new
+descriptor as before. The symbol is optional (older `.arc` files simply have none).
+
 ### ArCallbacks — Field Index Table
 
 Each field is a function pointer; the index is used in `getelementptr` instructions.
