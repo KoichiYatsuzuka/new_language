@@ -21,7 +21,8 @@
 # 実行時の回数（-Dynamic）: 静的な箇所の数は外れた道の箇所も数えるので、本当に呼んだ回数も数える。gate の .arc を AR_CB_COUNT つきで作り直し
 #   （生成コードがコールバックを引くたびに DLL の表へ 1 を足す）、gate の正常系を AR_CB_COUNT つきで走らせ、終わったときに exe が標準エラーへ
 #   出す欄ごとの回数（src/cb_count.rs）を足す。終わったら gate の .arc を印なしで作り直す。-A の基準の exe も AR_CB_COUNT を知っていること
-#   （3-15 より前の exe は数えない）。-Functions は頼る回数の多いテスト。
+#   （3-15 より前の exe は数えない）。-Functions は頼る回数の多いテストと、頼る回数の多い関数（.arc :: 関数・多い順のコールバック。
+#   `CB-SITE` の行・object_memory_plan.md 3-14 の ⅰ より前の exe は出さない）。
 # 出力: 頼り方ごとの合計・コールバックごとの数（-A なら基準との差）、最後の行 `HANDLE-CENSUS: Handle=.. Arena=.. ..`。
 # ⚠ このファイルは日本語コメントを含むので UTF-8 BOM 付きで保存すること（PS5.1 は BOM 無しを ANSI で読む）。
 param(
@@ -94,12 +95,23 @@ function Read-Dynamic([string]$E) {
         Remove-Item Env:AR_CB_COUNT -ErrorAction SilentlyContinue
     }
     $runs = Invoke-GateRun -Exe $E -Root $root -Files $files -WorkDir 'file' -Fresh -ExtraEnv @{ AR_CB_COUNT = '1' }
-    $byCb = @{}; $byKind = @{}; $byFn = @{}
+    $byCb = @{}; $byKind = @{}; $byFn = @{}; $bySite = @{}
     foreach ($k in $kinds) { $byKind[$k] = 0 }
     $failed = 0
     foreach ($r in $runs) {
         if ($r.TimedOut -or $r.Exit -ne 0) { $failed++; continue }
         foreach ($l in ((Read-GateText $r.ErrPath) -split "`r?`n")) {
+            # 関数ごとの回数（3-14 の ⅰ）: `CB-SITE<TAB>.arc<TAB>関数<TAB>欄<TAB>名前<TAB>頼り方<TAB>回数`
+            if ($l -match '^CB-SITE\t') {
+                $p = $l -split "`t"
+                if ($p[5] -notin @('Handle', 'Arena', 'Bridge')) { continue }
+                $key = "$($p[1]) :: $($p[2])"
+                if (-not $bySite.ContainsKey($key)) { $bySite[$key] = @{ Total = [long]0; Cb = @{} } }
+                $bySite[$key].Total += [long]$p[6]
+                if (-not $bySite[$key].Cb.ContainsKey($p[4])) { $bySite[$key].Cb[$p[4]] = [long]0 }
+                $bySite[$key].Cb[$p[4]] += [long]$p[6]
+                continue
+            }
             if ($l -notmatch '^CB-COUNT\t') { continue }
             $p = $l -split "`t"
             $n, $name, $kind, $c = [int]$p[1], $p[2], $p[3], [long]$p[4]
@@ -113,7 +125,7 @@ function Read-Dynamic([string]$E) {
         }
     }
     if ($failed -gt 0) { Write-Host "dynamic: $failed test(s) failed or timed out (not counted)" -ForegroundColor Yellow }
-    return @{ Cb = $byCb; Kind = $byKind; Fn = $byFn; Modules = $files.Count }
+    return @{ Cb = $byCb; Kind = $byKind; Fn = $byFn; Site = $bySite; Modules = $files.Count }
 }
 
 if ($Dynamic) {
@@ -176,6 +188,15 @@ if ($Functions) {
     Write-Host "$(if ($Dynamic) { 'tests' } else { 'functions' }) with the most Handle/Arena/Bridge $unit (top $Top)"
     foreach ($e in ($b.Fn.GetEnumerator() | Sort-Object -Property Value -Descending | Select-Object -First $Top)) {
         Write-Host ('  {0,6}  {1}' -f $e.Value, $e.Key)
+    }
+    if ($Dynamic) {
+        # 関数ごと（.arc :: 関数）の回数と、多い順のコールバック（3-14 の ⅰ）
+        Write-Host ''
+        Write-Host "functions with the most Handle/Arena/Bridge $unit (top $Top)"
+        foreach ($e in ($b.Site.GetEnumerator() | Sort-Object -Property { $_.Value.Total } -Descending | Select-Object -First $Top)) {
+            $cbs = ($e.Value.Cb.GetEnumerator() | Sort-Object -Property Value -Descending | Select-Object -First 4 | ForEach-Object { "$($_.Key) $($_.Value)" }) -join ', '
+            Write-Host ('  {0,7}  {1}  [{2}]' -f $e.Value.Total, $e.Key, $cbs)
+        }
     }
 }
 $summary = ($kinds | ForEach-Object { "$_=$($b.Kind[$_])" }) -join ' '

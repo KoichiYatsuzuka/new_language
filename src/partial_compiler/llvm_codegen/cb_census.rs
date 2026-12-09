@@ -207,23 +207,42 @@ pub(crate) fn cb_name_kind(field: usize) -> Option<(&'static str, &'static str)>
 /// 実行時の回数を数える版（3-15 の残り・`AR_CB_COUNT` を付けてコンパイルしたときだけ・`module_compiler.rs`）: 生成 IR のコールバックを
 /// 引く行（`getelementptr inbounds %ArCallbacks, .., i32 N`）の直後に、DLL の大域の表 `@_cb_counts`（欄ごとの `i64`・`dllexport`）の
 /// 欄 N へ 1 を足す命令を差し込み、表の定義を足す。表は実行の終わりに `crate::cb_count` が読む。付けないときの IR は変わらない。
+/// 引く行ごと（箇所ごと）の回数も `@_cb_sites`（箇所ごとの `i64`）へ足し、箇所 k の `関数\t欄の番号` を k 行目に書いた表
+/// `@_cb_site_map`（0 で終わる文字列）を足す（関数ごとの実行時の回数・object_memory_plan.md 3-14 の ⅰ）。
 ///
 /// 例: `%_r5 = getelementptr inbounds %ArCallbacks, ptr %_r4, i32 0, i32 19` の後に
-/// `%_cbk0 = getelementptr inbounds [148 x i64], ptr @_cb_counts, i64 0, i64 19` と `atomicrmw add` の 2 行
+/// `%_cbk0 = getelementptr inbounds [148 x i64], ptr @_cb_counts, i64 0, i64 19` と `atomicrmw add` の 2 行、箇所の 2 行
 pub(crate) fn cb_count_instrument(ir: &str) -> String {
     let len = crate::arc_format::CALLBACK_TABLE_LEN;
     let mut out = String::with_capacity(ir.len() + ir.len() / 4);
     let mut k = 0usize;
+    let mut func = String::from("<module>");
+    let mut site_map = String::new();
     for line in ir.lines() {
         out.push_str(line);
         out.push('\n');
+        if let Some(name) = line.strip_prefix("define ").and_then(|r| r.split('@').nth(1)).and_then(|s| s.split('(').next()) {
+            func = name.to_string();
+            continue;
+        }
         let Some((_, gep)) = line.split_once("getelementptr inbounds %ArCallbacks, ptr ") else { continue };
         let Some(n) = gep.rsplit_once(", i32 ").and_then(|(_, n)| n.trim().parse::<usize>().ok()) else { continue };
         out.push_str(&format!("  %_cbk{k} = getelementptr inbounds [{len} x i64], ptr @_cb_counts, i64 0, i64 {n}\n"));
         out.push_str(&format!("  %_cbv{k} = atomicrmw add ptr %_cbk{k}, i64 1 monotonic\n"));
+        out.push_str(&format!("  %_cbs{k} = getelementptr inbounds i64, ptr @_cb_sites, i64 {k}\n"));
+        out.push_str(&format!("  %_cbw{k} = atomicrmw add ptr %_cbs{k}, i64 1 monotonic\n"));
+        site_map.push_str(&format!("{func}\t{n}\n"));
         k += 1;
     }
     out.push_str(&format!("\n@_cb_counts = dllexport global [{len} x i64] zeroinitializer, align 8\n"));
+    out.push_str(&format!("@_cb_sites = dllexport global [{} x i64] zeroinitializer, align 8\n", k.max(1)));
+    // LLVM の文字列の定数: 英数字と `_` のほかは `\XX`（16 進）で逃がす
+    let bytes = site_map.as_bytes();
+    let escaped: String = bytes
+        .iter()
+        .map(|&b| if b.is_ascii_alphanumeric() || b == b'_' { (b as char).to_string() } else { format!("\\{b:02X}") })
+        .collect();
+    out.push_str(&format!("@_cb_site_map = dllexport constant [{} x i8] c\"{escaped}\\00\", align 1\n", bytes.len() + 1));
     out
 }
 
@@ -290,8 +309,12 @@ mod tests {
         let len = crate::arc_format::CALLBACK_TABLE_LEN;
         assert!(t.contains(&format!("%_cbk0 = getelementptr inbounds [{len} x i64], ptr @_cb_counts, i64 0, i64 19\n")), "{t}");
         assert!(t.contains("%_cbv0 = atomicrmw add ptr %_cbk0, i64 1 monotonic\n"), "{t}");
-        assert_eq!(t.matches("atomicrmw").count(), 1);
-        assert!(t.ends_with(&format!("@_cb_counts = dllexport global [{len} x i64] zeroinitializer, align 8\n")));
+        assert_eq!(t.matches("atomicrmw").count(), 2);
+        assert!(t.contains("%_cbw0 = atomicrmw add ptr %_cbs0, i64 1 monotonic\n"), "{t}");
+        assert!(t.contains(&format!("\n@_cb_counts = dllexport global [{len} x i64] zeroinitializer, align 8\n")), "{t}");
+        assert!(t.contains("@_cb_sites = dllexport global [1 x i64] zeroinitializer, align 8\n"), "{t}");
+        // 箇所の表: `f_impl\t19\n`（英数字と `_` のほかは 16 進で逃がす）と終わりの 0
+        assert!(t.ends_with("@_cb_site_map = dllexport constant [11 x i8] c\"f_impl\\0919\\0A\\00\", align 1\n"), "{t}");
         // 数えるのは引く行だけ（差し込んだ行は %ArCallbacks を含まない）
         assert_eq!(cb_census_tsv(&t), cb_census_tsv(ir));
     }
