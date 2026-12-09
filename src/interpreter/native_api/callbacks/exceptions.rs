@@ -37,8 +37,12 @@ pub(super) extern "C" fn ar_raise_exc(type_h: i64, msg_h: i64) -> i64 {
     TL_EXCEPTION
 }
 
-/// field 121（known_bugs.md #62）: `raise <値>`。VM の `raise` と同じ `vm_raise`（位置のフィールドを入れ、`current_exception` に置く）を
-/// 呼び、伝播の印を誤りとして積む（入口が取り出し、VM の `except` が元の値を受け取る）。先に積まれた誤りがあれば何もしない。
+/// field 121（known_bugs.md #62）: `raise <値>`。送出した値と位置を誤りの欄に積む（3-20 の ⅱ）。インタープリターへ渡すとき
+/// （`take_error`）に VM の `raise` と同じ `vm_raise`（位置のフィールドを入れ、`current_exception` に置く）が例外にし、VM の `except` が
+/// 元の値を受け取る。`line` が 0 なら裸の `raise`（今処理している例外の送出し直し・`vm_reraise`・処理中の例外の積みはまだ
+/// インタープリターが持つ・3-20 の ⅳ）。先に積まれた誤りがあれば何もしない。
+/// ⚠ 以前は送出する場で `vm_raise` を呼んでいた（`PendingError` の説明）。位置のフィールドを書くのは渡すときになったが、その間に
+///   動くのは生成コードの後始末だけ（`finally` と `except` は `CATCH_EXCEPTION` で受け取ってから走る）なので、見える違いは無い。
 pub(super) extern "C" fn ar_raise_value(h: i64, file_ptr: *const u8, file_len: i32, line: i32, col: i32) {
     let (has_err, value, interp_ptr) = with_state(|s| {
         let st = s.borrow();
@@ -47,21 +51,18 @@ pub(super) extern "C" fn ar_raise_value(h: i64, file_ptr: *const u8, file_len: i
     if has_err {
         return;
     }
+    if line != 0 {
+        let file = native_str(file_ptr, file_len, "file name").unwrap_or("<compiled>");
+        let span = crate::token::Span { file: file.into(), line: line as usize, col: col as usize };
+        crate::interpreter::native_api::set_raised_error(value, span);
+        return;
+    }
     if interp_ptr.is_null() {
         set_native_error("NativeError: interpreter not set for raise".to_string());
         return;
     }
     // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）
-    let interp = unsafe { &mut *interp_ptr };
-    let err = match line {
-        0 => interp.vm_reraise(),
-        line => {
-            let file = native_str(file_ptr, file_len, "file name").unwrap_or("<compiled>");
-            let span = crate::token::Span { file: file.into(), line: line as usize, col: col as usize };
-            interp.vm_raise(value, &span)
-        }
-    };
-    set_native_error(err);
+    set_native_error(unsafe { &mut *interp_ptr }.vm_reraise());
 }
 
 /// field 122（speed_plan.md 2-23）: 積まれた誤りを取り出し、VM の `except` と同じ `vm_begin_handling` で例外の値にする。

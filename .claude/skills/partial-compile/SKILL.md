@@ -1322,9 +1322,13 @@ These integer sentinels are shared between native code and the interpreter:
 
 ### Exception propagation (known_bugs.md #27 / #28)
 
-A compiled `raise` calls `CB_RAISE_VALUE` (field 121, the VM's `vm_raise`), which stores the exception in the thread's
-native-call state (`ErrorSlot`; the old `CB_RAISE` of older `.arc` files stores its `"<type>: <msg>"` there too), then
-returns at once in the function's own return type (`emit_exception_return`: `ret double 0.0` for `float`, `ret i64 -2`
+A compiled `raise` calls `CB_RAISE_VALUE` (field 121), which stores the raised value and its position in the thread's
+native-call state (`ErrorSlot`, `PendingError::Raised`; the old `CB_RAISE` of older `.arc` files stores its `"<type>: <msg>"`
+there). The slot is turned into the interpreter's exception only when it is handed over: `take_error()` calls the VM's
+`vm_raise` (position fields, frame, `current_exception`) and returns `RAISE_SENTINEL` (object_memory_plan.md 3-20 ⅱ). Runtime
+errors (`ZERO_DIV` / `INT_OVERFLOW` / `TYPED_ERROR`) are stored as a built-in exception's class descriptor plus text
+(`PendingError::Builtin`, 3-20 ⅰ) and become `"<type>: <msg>"` there too. The compiled function
+then returns at once in its own return type (`emit_exception_return`: `ret double 0.0` for `float`, `ret i64 -2`
 otherwise). Receivers look at the **state**, never at the return value:
 
 - **Interpreter entries** (`eval/native.rs`, both function paths, and the method entry `call_native_method_at`) call

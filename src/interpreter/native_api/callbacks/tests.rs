@@ -1829,6 +1829,41 @@ fn runtime_errors_are_builtin_descriptors_with_the_old_text() {
     assert_eq!(take_error().as_deref(), Some("RuntimeError: "));
 }
 
+/// field 121（3-20 の ⅱ）: 生成コードの `raise <値>` は値と位置を誤りの欄に積むだけで、インタープリターの例外にするのは渡すとき
+/// （`take_error`）。渡すと `current_exception` に例外が置かれ（位置のフィールドとフレーム）、印の文字列が返る。先に積まれた誤りは残る。
+#[test]
+fn a_compiled_raise_becomes_the_exception_when_handed_over() {
+    let mut interp = crate::interpreter::Interpreter::new();
+    with_state(|s| s.borrow_mut().interp_ptr = &mut interp);
+    let exc = interp.make_internal_raised_error("ValueError: boom").expect("a built-in exception").exception;
+    let line_of = |v: &Value| match v {
+        Value::Instance(i) => {
+            let b = i.borrow();
+            b.class().field_index.get("line").and_then(|&idx| b.field_value(idx))
+        }
+        _ => None,
+    };
+    let file = "m.ar";
+    let h = push_handle(exc.clone());
+    ar_raise_value(h, file.as_ptr(), file.len() as i32, 7, 3);
+    assert!(interp.take_current_exception().is_none(), "nothing is handed to the interpreter yet");
+    assert!(!matches!(line_of(&exc), Some(Value::Int(7))), "the position is written when it is handed over");
+    assert_eq!(take_error().as_deref(), Some(crate::interpreter::RAISE_SENTINEL));
+    let raised = interp.take_current_exception().expect("the raised exception");
+    assert!(matches!(&raised.exception, Value::Instance(a) if matches!(&exc, Value::Instance(b) if crate::interpreter::InstRef::ptr_eq(a, b))));
+    assert!(matches!(line_of(&raised.exception), Some(Value::Int(7))));
+    assert_eq!((&*raised.frames[0].file, raised.frames[0].line, raised.frames[0].col), (file, 7, 3));
+
+    set_argument_error("ValueError: earlier".to_string());
+    ar_raise_value(h, file.as_ptr(), file.len() as i32, 8, 1);
+    assert_eq!(take_error().as_deref(), Some("ValueError: earlier"), "the first error stays");
+    assert!(interp.take_current_exception().is_none());
+
+    with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
+    ar_raise_value(h, file.as_ptr(), file.len() as i32, 9, 1);
+    assert_eq!(take_error().as_deref(), Some("NativeError: interpreter not set for raise"));
+}
+
 /// field 91・106・107・108（speed_plan.md 2-15）: 箱を作らないキーの添字と `in` は、値のキーの道（field 14・93）と同じ答え・誤り。
 /// 誤りが積まれていれば何もしない。知らないキーの種類は誤り。
 #[test]

@@ -351,20 +351,30 @@ struct ErrorSlot {
 /// - `Text`: インタープリターの道が作った `"<型>: <文>"` の文字列（`raise <値>` の伝播の印も）
 /// - `Builtin`: 実行時の道（ゼロ除算・int の溢れ・typed 変種の誤り）が積んだ組み込みの例外: 例外のクラスの記述の番地と文面。
 ///   文字列にするのはインタープリターへ渡すとき（[`take_error`]）だけ
+/// - `Raised`: 生成コードの `raise <値>`（field 121・3-20 の ⅱ）が積んだ、送出した値と位置。インタープリターの例外
+///   （`RaisedError`・位置のフィールド・前後の行・関数の名前）にするのは渡すとき（[`take_error`] が `vm_raise` を呼ぶ）
 ///
 /// ⚠ 以前は全部 `"ZeroDivisionError: .."` の文字列で、実行時の道も積むたびに文字列をつないでいた。インタープリターなしで動く
 ///   実行時（D-18）は例外を記述の番地で表す（D-20）。
+/// ⚠ 以前の `raise <値>` は、送出する場で `vm_raise` を呼んでインタープリターの `current_exception` に置き、欄には印の文字列
+///   （`RAISE_SENTINEL`）だけを積んでいた（送出するたびにインタープリターに頼っていた）。
 enum PendingError {
     Text(String),
     Builtin { class: crate::interpreter::ClassPtr, text: std::borrow::Cow<'static, str> },
+    Raised { value: Value, span: crate::token::Span },
 }
 
 impl PendingError {
-    /// インタープリターへ渡す `"<型>: <文>"` の文字列（`Builtin` の形は以前の文字列と同じ）。
-    fn into_text(self) -> String {
+    /// インタープリターへ渡す文字列（`Builtin` の形は以前の文字列と同じ）。`Raised` は `interp` の `vm_raise` で例外にし、
+    /// 印の文字列（`RAISE_SENTINEL`）を返す（以前に送出する場で呼んでいたのと同じ）。
+    /// ⚠ 呼ぶときにスレッドの状態を借りていないこと（`vm_raise` は例外の物のフィールドに書く）。
+    fn into_text(self, interp: *mut Interpreter) -> String {
         match self {
             PendingError::Text(s) => s,
             PendingError::Builtin { class, text } => format!("{}: {text}", class.desc().name()),
+            PendingError::Raised { .. } if interp.is_null() => "NativeError: interpreter not set for raise".to_string(),
+            // SAFETY: 呼び出しの間の `interp_ptr`（ほかのコールバックと同じ）。状態は借りていない（関数の説明）
+            PendingError::Raised { value, span } => unsafe { &mut *interp }.vm_raise(value, &span),
         }
     }
 }
@@ -380,15 +390,21 @@ impl ErrorSlot {
         self.put(PendingError::Builtin { class, text });
     }
 
+    /// 生成コードの `raise <値>` の値と位置を積む（上書きする・先に積まれた誤りを残すのは呼ぶ側）。
+    fn set_raised(&mut self, value: Value, span: crate::token::Span) {
+        self.put(PendingError::Raised { value, span });
+    }
+
     fn put(&mut self, e: PendingError) {
         self.pending = Some(e);
         self.flag.store(1, std::sync::atomic::Ordering::Relaxed);
     }
 
-    fn take(&mut self) -> Option<String> {
+    /// 積まれたものを取り出す（文字列にするのは呼ぶ側・[`PendingError::into_text`]）。
+    fn take(&mut self) -> Option<PendingError> {
         let e = self.pending.take()?;
         self.flag.store(0, std::sync::atomic::Ordering::Relaxed);
-        Some(e.into_text())
+        Some(e)
     }
 
     fn is_some(&self) -> bool {
@@ -417,6 +433,17 @@ pub(crate) fn set_builtin_error(name: &str, text: std::borrow::Cow<'static, str>
         let mut st = s.borrow_mut();
         if st.error.is_none() {
             st.error.set_builtin(class, text);
+        }
+    });
+}
+
+/// 生成コードの `raise <値>`（field 121）: 値 `value` と位置を積む（先に積まれた誤りがあれば何もしない・値は捨てる）。
+/// インタープリターに頼らない（例外にするのは渡すとき・3-20 の ⅱ）。
+pub(crate) fn set_raised_error(value: Value, span: crate::token::Span) {
+    with_state(|s| {
+        let mut st = s.borrow_mut();
+        if st.error.is_none() {
+            st.error.set_raised(value, span);
         }
     });
 }
@@ -568,25 +595,30 @@ pub fn clone_value_at(h: i64) -> Value {
     }
 }
 
-/// 呼び出しの後に積まれたもの（誤りか、`raise` した例外）を取り出す（known_bugs.md #28）。
+/// 呼び出しの後に積まれたもの（誤りか、`raise` した例外）を取り出し、インタープリターへ渡す文字列にする（known_bugs.md #28）。
+/// 生成コードの `raise <値>` は、ここでスレッドの `interp_ptr` の `vm_raise` が例外にする（`current_exception` に置き、
+/// `RAISE_SENTINEL` を返す・3-20 の ⅱ）。⇒ 呼び出しの入口は、呼び出しを抜ける（`abort_native_call`）前に呼ぶこと。
 /// ⚠ 呼び出しのたびに通る道なので、何も積まれていない道（ほとんどの呼び出し）は見るだけにし、取り出しは [`take_error_slow`] に分ける
 ///   （分けずに取り出すと `scripts/speed_modes.ps1` の k6_boundary が 3〜6% 遅くなった・2026-11-24）。
 #[inline]
 pub fn take_error() -> Option<String> {
-    with_state(|s| {
-        let mut st = s.borrow_mut();
-        if st.error.is_none() {
-            return None;
-        }
-        take_error_slow(&mut st)
-    })
+    if with_state(|s| s.borrow().error.is_none()) {
+        return None;
+    }
+    take_error_slow()
 }
 
-/// [`take_error`] の、何かが積まれていたときの道。
+/// [`take_error`] の、何かが積まれていたときの道。取り出してから状態の借用を外し、文字列にする（`raise <値>` の `vm_raise` は
+/// 例外の物に書く）。
 #[cold]
 #[inline(never)]
-fn take_error_slow(st: &mut NativeCallState) -> Option<String> {
-    st.error.take()
+fn take_error_slow() -> Option<String> {
+    let (e, interp) = with_state(|s| {
+        let mut st = s.borrow_mut();
+        let interp = st.interp_ptr;
+        st.error.take().map(|e| (e, interp))
+    })?;
+    Some(e.into_text(interp))
 }
 
 
