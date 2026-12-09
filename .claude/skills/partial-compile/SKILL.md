@@ -1051,6 +1051,13 @@ a `_blk` variant and its result is a number or discarded (the miss path is rewou
 `list[C]` parameters (3-11 ⅹ): `list_param_elem` accepts `list[C]` (direct-table class) next to `list[float|int]`, so ⅱ's entry binding and
 ⅲ's passing apply (`AddrList { obj: Some(C), param: Some(var) }`); a free function with a `mut list[C]` parameter gets a `_pre` body. Measured:
 index reads in a `let ps: list[P]` callee 42.6 → 2.1 ns per element.
+Construction arguments (3-7 ③): an address-held list local (ⅰ / ⅶ, not a parameter) may also be a positional argument of a module class
+construction (`LScan` accepts `is_module_construct` callees). `gen_call` then loads the block (`addr_list_construct_arg`, kept in
+`addr_list_vals`) instead of making a handle; `emit_slot_construct` spills it as `ArArg` kind 3 (`spill_args_by_addr`, the borrowed block)
+to field 133 / 144, where `init_slots_of` turns it into a value with one more reference (`ar_arg_value`) and the store copies it as before
+(`mut` values are always copied). Every other spill (`spill_args`: the fallback `CONSTRUCT_ARGS`, a class without slot writes) converts
+the block to a handle (`addr_list_block_handle`). Kind 3 made old exes misread new `.arc` files, so `OBJECT_LAYOUT` went to 7. k5: the
+empty `tr` is field 148 instead of `MAKE_SEQ_OF` (Handle −1 per round), 1.07× faster (noise 1.7%, 7730U).
 
 **Borrow checks (3-12, D-1, `emit_borrow_ok`).** Fast paths read word 0 of the block (plain load): writes need `block::BORROW_BITS`
 (write bit + read count, not the shared bit) clear, reads need the word non-negative; a miss takes the old callback, which borrows and

@@ -1608,3 +1608,51 @@ fn guarded(let i: int) -> str:
     let bad = slots_live_at_ret(&l);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
 }
+
+/// 生成の引数へ番地で渡す `list` のローカル（object_memory_plan.md 3-7 の ③）: このモジュールのクラスの生成の引数にしか使わない
+/// `mut tr: list[float] = []` は `CB_ALLOC_LIST` で番地として作り、番地へ書く欄を持つ生成（`CB_INIT_SLOTS`）へは塊の番地のまま
+/// （`ArArg` の種類 3）渡す（`CB_MAKE_SEQ_OF` も `CB_OBJ_TO_HANDLE` も呼ばない）。番地へ書く欄の無いクラスの生成（今までの道）へは、
+/// 塊の番地からハンドルを作って渡す。
+#[test]
+fn list_locals_are_passed_to_constructions_by_address() {
+    const SRC: &str = "\
+class T:
+    mut name: str
+    mut xs: list[float]
+    mut hits: int
+
+class L:
+    mut xs: list[float]
+
+fn slot(let n: int) -> int:
+    mut tr: list[float] = []
+    tr.append(1.0)
+    let t = T(\"a\", tr, n)
+    return t.hits
+
+fn rest(let n: int) -> int:
+    mut tr: list[float] = []
+    tr.append(1.0)
+    let l = L(tr)
+    return n
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
+    let s = body("slot_impl");
+    assert_eq!((calls(&s, super::CB_ALLOC_LIST), calls(&s, super::CB_MAKE_SEQ_OF)), (1, 0), "{s:?}");
+    // `let t` は番地で持つローカル（アリーナに積まずに作る `CB_INIT_SLOTS_AT`）
+    assert_eq!(calls(&s, super::CB_INIT_SLOTS) + calls(&s, super::CB_INIT_SLOTS_AT), 1, "{s:?}");
+    assert!(s.iter().any(|l| l.contains("store i64 3, ptr")), "the block is passed as kind 3: {s:?}");
+    // 番地へ書く道は番地のまま。`list` のハンドルを作るのは外れた道（`CB_CONSTRUCT_ARGS`）の 1 か所だけ
+    let list_kind = crate::interpreter::value::owned_addr::HeapKind::List.code();
+    let list_handles = |b: &[String]| b.iter().filter(|l| l.starts_with("%_r") && l.contains("call i64 (ptr, i32)") && l.ends_with(&format!(", i32 {list_kind})"))).count();
+    assert_eq!(list_handles(&s), 1, "{s:?}");
+    let bad = slots_live_at_ret(&s);
+    assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
+    let r = body("rest_impl");
+    assert_eq!((calls(&r, super::CB_ALLOC_LIST), calls(&r, super::CB_MAKE_SEQ_OF)), (1, 0), "{r:?}");
+    assert_eq!((calls(&r, super::CB_INIT_SLOTS) + calls(&r, super::CB_INIT_SLOTS_AT), list_handles(&r)), (0, 1), "{r:?}");
+    assert!(!r.iter().any(|l| l.contains("store i64 3, ptr")), "{r:?}");
+}

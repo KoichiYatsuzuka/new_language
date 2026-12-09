@@ -235,10 +235,11 @@ impl<'a> GenCtx<'a> {
                 // インスタンスの並びは、要素がこのモジュールの番地で読めるクラスのとき（3-11 の ⅶ）
                 && obj.as_deref().is_none_or(|c| self.annotations.is_arrow_class(c) && self.has_direct_table(c))
                 // 引数に渡すのは、同じ要素の型の `list` を番地で受け取る `mut` の仮引数へだけ（共有・3-11 の ⅲ）
+                // ほかに、このモジュールのクラスの生成の引数へ（借りた塊の番地のまま渡し、格納が写す・3-7 の ③）
                 && s.args.iter().filter(|(a, ..)| a == n).all(|(_, callee, i, k)| {
                     !s.decls.contains_key(callee)
-                        && self.list_param_at(callee, *i) == Some((*elem, obj.clone()))
-                        && self.direct_callee(callee, *k, false)
+                        && ((self.list_param_at(callee, *i) == Some((*elem, obj.clone())) && self.direct_callee(callee, *k, false))
+                            || self.is_module_construct(callee))
                 })
         });
         out
@@ -343,8 +344,35 @@ impl<'a> GenCtx<'a> {
         }
         let b = self.fresh_reg();
         self.ec(&format!("{b} = load ptr, ptr {}", l.al));
-        let a = super::owned::Addr { reg: b, own: super::owned::Own::Borrowed, obj: ObjTy::List(l.elem_type()), nullable: true };
+        self.addr_list_block_handle(&b, l)
+    }
+
+    /// 番地で持つ `list` のローカル `l` の塊の番地 `b`（読んだ値・空でありうる）のハンドル（空ならハンドル 0）。
+    pub(super) fn addr_list_block_handle(&mut self, b: &str, l: &AddrList) -> String {
+        let a = super::owned::Addr { reg: b.to_string(), own: super::owned::Own::Borrowed, obj: ObjTy::List(l.elem_type()), nullable: true };
         self.addr_to_handle(&a, "0")
+    }
+
+    /// 生成 `func(args)` の引数 `e` を番地で渡せるなら（3-7 の ③）、番地で持つ `list` のローカルの塊の番地を読んだレジスタ（`ptr`・空で
+    /// ありうる・`addr_list_vals` に載せる）。渡せるのは、仮引数でない番地で持つ `list` のローカル（数の並びもインスタンスの並びも）。
+    /// 受けるのは [`Self::spill_args_by_addr`]（種類 3）で、ほかの道は [`Self::spill_args`] がハンドルへ直す。
+    pub(super) fn addr_list_construct_arg(&mut self, e: &Expr) -> Option<(String, Ty)> {
+        if self.terminated || self.typed_mode || self.blk_mode {
+            return None;
+        }
+        let l = self.addr_list_of(e).filter(|l| l.param.is_none())?;
+        let b = self.fresh_reg();
+        self.ec(&format!("{b} = load ptr, ptr {}", l.al));
+        self.addr_list_vals.insert(b.clone(), l);
+        Some((b, Ty::Handle))
+    }
+
+    /// `name(..)`（位置引数だけ）が、生成コードがクラスの生成として出す呼び出しか（`gen_call` の `construct`・3-7 の ③）。
+    pub(super) fn is_module_construct(&self, name: &str) -> bool {
+        self.all_class_fields.contains_key(name)
+            && !self.locals.contains_key(name)
+            && !self.fn_param_trampolines.contains_key(name)
+            && !crate::vm::compiler::VM_BUILTIN_NAMES.contains(&name)
     }
 
     /// `xs.append(v)`（`xs` は番地で持つ数の `list`）を出す。当てはまらなければ `None`（何も出さない）。

@@ -1,0 +1,80 @@
+# owned_list_construct_module.ar — 番地で持つ `list` のローカルを生成の引数へ番地のまま渡す（object_memory_plan.md 3-7 の ③）。
+# gate/ffi/owned_list_construct.ar が読む
+
+class Track:
+    mut name: str
+    mut xs: list[float]
+    mut hits: int
+
+class Item:
+    mut v: float
+
+class Bag:
+    mut items: list[Item]
+    mut k: int
+
+# 番地へ書く欄が無いクラス（生成コードは今までの生成の道・引数はハンドルへ直す）
+class OnlyList:
+    mut ns: list[int]
+
+# 合成でない `__init__`（今までの生成の道）
+class Custom:
+    mut xs: list[float]
+    mut total: float
+
+    fn __init__(mut self, let xs: list[float]) -> None:
+        self.xs = xs
+        mut t = 0.0
+        for e in xs:
+            t += e
+        self.total = t
+
+# 周ごとに作って渡す。欄は写しなので、渡した後に足しても欄は変わらず、欄に足してもローカルは変わらない
+fn per_round(let n: int) -> float:
+    mut total = 0.0
+    mut i = 0
+    while i < n:
+        mut tr: list[float] = []
+        tr.append(float(i))
+        mut t = Track("t" + str(i), tr, i)
+        tr.append(100.0)
+        t.xs.append(0.5)
+        total += float(len(t.xs)) * 1000.0 + float(len(tr)) * 10.0 + t.xs[0] + tr[1]
+        i += 1
+    return total
+
+# 要素つきのリテラル・整数の並び・番地へ書く欄の無いクラス
+fn only_list(let n: int) -> int:
+    mut ns: list[int] = [n, n + 1]
+    let o = OnlyList(ns)
+    ns[0] = 99
+    return o.ns[0] * 100 + ns[0]
+
+# 合成でない `__init__`
+fn custom(let n: int) -> float:
+    mut xs: list[float] = [1.0, 2.0]
+    xs.append(float(n))
+    let c = Custom(xs)
+    xs.append(1000.0)
+    return c.total + float(len(c.xs)) * 100.0 + float(len(xs))
+
+# インスタンスの並び（`list[C]`）を渡し、返す生成の引数にも渡す
+fn bag(let n: int) -> Bag:
+    mut items: list[Item] = []
+    mut i = 0
+    while i < n:
+        items.append(Item(float(i)))
+        i += 1
+    let b = Bag(items, n)
+    items[0].v = 50.0
+    items.append(Item(9.0))
+    return Bag(items, len(b.items) * 10 + int(b.items[0].v))
+
+# 同じローカルを 2 つの引数へ（どちらも写し）
+fn twice(let n: int) -> int:
+    mut xs: list[float] = []
+    xs.append(float(n))
+    let a = Track("a", xs, 1)
+    let b = Track("b", xs, 2)
+    xs.append(1.0)
+    return len(a.xs) + len(b.xs) * 10 + len(xs) * 100

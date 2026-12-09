@@ -1296,6 +1296,9 @@ struct GenCtx<'a> {
     str_call_slot: Option<(String, String)>,
     /// 番地で持つことにした数の `list`（宣言を出した所で入れる）。
     addr_lists: HashMap<String, owned_lists::AddrList>,
+    /// 生成の引数へ番地で渡す、番地で持つ `list` のローカルの塊の番地のレジスタ（3-7 の ③・`GenCtx::spill_args_by_addr`）→ その `list`。
+    /// `ptr` のレジスタなので、ハンドルとして使う所（`spill_args`）はハンドルへ直す。
+    addr_list_vals: HashMap<String, owned_lists::AddrList>,
     /// 番地で受け取る仮引数のうち、本体が `p.c.f` を読むもの（3-10 の ⅵ）→ (入口で得た塊の番地〔空のことがある〕, 仮引数のハンドル
     /// `%_h{i}`〔番地があれば 0 でありうる〕, クラス)。入れ子の読みは親の塊の欄から子の番地を読み、ほかの形で `p` を読む所はハンドルにする。
     /// ⚠ クラスは `param_classes` から引かない（数のフィールドを持たないクラスの仮引数は載らない）。

@@ -273,7 +273,8 @@ impl<'a> GenCtx<'a> {
             ("0".to_string(), Some(p), Some(slot))
         };
         if has_rest {
-            let (arr, fresh, built) = self.spill_args(&args);
+            // 番地で持つ `list` のローカルは塊の番地のまま（種類 3・3-7 の ③）
+            let (arr, fresh, built) = self.spill_args_by_addr(&args);
             let tail = [
                 arr, format!("i32 {n}"), format!("i32 {}", mask as i32), format!("i32 {}", fresh as i32),
                 format!("i32 {}", built as i32), format!("i32 {}", skip as i32),
@@ -732,8 +733,14 @@ impl<'a> GenCtx<'a> {
         // 番地の欄へ移す子の生成・`list[C]` へ入れる生成はアリーナに積まずに作る（object_memory_plan.md 3-10 の ⅰ・ⅴ）
         let append_mark = self.mark_owned_append(func, args, site);
         let marks = self.mark_owned_children(func, args);
+        // 生成の引数の番地で持つ `list` のローカルは、塊の番地のまま渡す（3-7 の ③・ハンドルを作らない）
+        let by_addr = ident_name(func).is_some_and(|n| self.is_module_construct(n))
+            && args.iter().all(|a| matches!(a, CallArg::Positional(_)));
         let mut arg_exprs: Vec<(String, Ty)> = args.iter()
-            .map(|a| self.gen_expr(a.expr()))
+            .map(|a| match by_addr.then(|| self.addr_list_construct_arg(a.expr())).flatten() {
+                Some(r) => r,
+                None => self.gen_expr(a.expr()),
+            })
             .collect();
         for k in marks.into_iter().chain(append_mark) {
             self.owned_build_for.remove(&k);
@@ -748,6 +755,8 @@ impl<'a> GenCtx<'a> {
                 && !self.locals.contains_key(*name)
                 && args.iter().all(|a| matches!(a, CallArg::Positional(_)))
         });
+        // 番地のまま渡す引数は、生成の道（下の `construct`）だけが受ける
+        debug_assert!(!by_addr || construct.is_some());
         if construct.is_none() {
             self.settle_owned_args(&mut arg_exprs);
         }
@@ -849,24 +858,7 @@ impl<'a> GenCtx<'a> {
         // モジュール内のクラスの生成（5-1・D-4）: 値として引かず、VM の `Call` と同じ `instantiate_evaled` を直接呼ぶ。
         // ローカルに同名があればそちら（`is_module_fn` と同じ理由）。キーワード引数は今までどおり汎用の道。
         if let Some(name) = construct {
-            {
-                let mask = self.method_mut_mask_args(args);
-                // 外の生成が欄へ移す子なら、アリーナに積まずに作る（3-10 の ⅰ・`mark_owned_children`）
-                let owned = self.owned_build_for.remove(&(func as *const Expr as usize));
-                // 全フィールドが数値のクラスを合成した `__init__` で作るなら、数値の引数を番地へ直接書く（7-11）
-                if let Some(r) = self.emit_direct_construct(name, &arg_exprs, mask, owned) {
-                    return r;
-                }
-                // 欄を持つクラスは、番地へ書ける引数を生成コードが書く（3-1 の ⅳ の ②）
-                if let Some(r) = self.emit_slot_construct(name, &arg_exprs, mask, owned) {
-                    return r;
-                }
-                self.settle_owned_args(&mut arg_exprs);
-                // 呼び出し箇所ごとのセルにクラスの番号を覚えさせ、2 回目からは名前で引かない（10-2・`ar_construct_ic`）
-                let cell = self.ic_cell();
-                let name = name.to_string();
-                return self.emit_construct_args(cell, &name, &arg_exprs, mask);
-            }
+            return self.gen_construct_call(name, func, args, arg_exprs);
         }
 
         // Generic call through cb_call_fn
@@ -882,6 +874,35 @@ impl<'a> GenCtx<'a> {
             let arr = self.spill_handle_array(&handles, "cargs");
             self.call_cb(CB_CALL_FN, &[format!("i64 {fn_h}"), format!("ptr {arr}"), format!("i32 {n}")])
         }
+    }
+
+    /// モジュール内のクラスの生成 `func(args)`（`name` はクラス・評価済みの引数 `arg_exprs`）。番地のまま渡した `list` のローカル
+    /// （`addr_list_vals`・3-7 の ③）は、終わったら表から外す。
+    fn gen_construct_call(&mut self, name: &str, func: &Expr, args: &[CallArg], arg_exprs: Vec<(String, Ty)>) -> String {
+        let by_addr: Vec<String> = arg_exprs.iter().map(|(v, _)| v.clone()).filter(|v| self.addr_list_vals.contains_key(v)).collect();
+        let r = self.gen_construct_args_of(name, func, args, arg_exprs);
+        for v in by_addr {
+            self.addr_list_vals.remove(&v);
+        }
+        r
+    }
+
+    fn gen_construct_args_of(&mut self, name: &str, func: &Expr, args: &[CallArg], mut arg_exprs: Vec<(String, Ty)>) -> String {
+        let mask = self.method_mut_mask_args(args);
+        // 外の生成が欄へ移す子なら、アリーナに積まずに作る（3-10 の ⅰ・`mark_owned_children`）
+        let owned = self.owned_build_for.remove(&(func as *const Expr as usize));
+        // 全フィールドが数値のクラスを合成した `__init__` で作るなら、数値の引数を番地へ直接書く（7-11）
+        if let Some(r) = self.emit_direct_construct(name, &arg_exprs, mask, owned) {
+            return r;
+        }
+        // 欄を持つクラスは、番地へ書ける引数を生成コードが書く（3-1 の ⅳ の ②）
+        if let Some(r) = self.emit_slot_construct(name, &arg_exprs, mask, owned) {
+            return r;
+        }
+        self.settle_owned_args(&mut arg_exprs);
+        // 呼び出し箇所ごとのセルにクラスの番号を覚えさせ、2 回目からは名前で引かない（10-2・`ar_construct_ic`）
+        let cell = self.ic_cell();
+        self.emit_construct_args(cell, name, &arg_exprs, mask)
     }
 }
 

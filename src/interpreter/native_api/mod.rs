@@ -1251,7 +1251,8 @@ pub struct ArStrLit {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ArArg {
-    /// 0 = 値のハンドル・1 = `int`・2 = `float`（ビット）。
+    /// 0 = 値のハンドル・1 = `int`・2 = `float`（ビット）・3 = `list` の借りた塊の番地（field 133 / 144 の `init_slots` だけ・
+    /// object_memory_plan.md 3-7 の ③）。
     pub kind: i64,
     pub a: i64,
 }

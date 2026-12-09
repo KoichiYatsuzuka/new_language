@@ -202,14 +202,7 @@ pub(super) extern "C" fn ar_construct_args_built(
                         st.arena.get(args[i].a as usize).is_some_and(|v| crate::interpreter::Interpreter::may_cast_on_bind(p, v))
                     })
             };
-            let take = |i: usize| {
-                let v = match args[i].kind {
-                    1 => Value::Int(args[i].a),
-                    2 => Value::Float(f64::from_bits(args[i].a as u64)),
-                    _ => with_state_once(|s| take_handle(&mut s.borrow_mut(), args[i].a, fresh & 1u32.checked_shl(i as u32 + 1).unwrap_or(0) != 0)),
-                };
-                (v, mask_arg_is_mut(mut_mask, i))
-            };
+            let take = |i: usize| (ar_arg_value(&args[i], fresh & 1u32.checked_shl(i as u32 + 1).unwrap_or(0) != 0), mask_arg_is_mut(mut_mask, i));
             if let Some(r) = interp.construct_direct(&cls, args.len(), casts, take, built) {
                 return finish_construct(r);
             }
@@ -220,6 +213,7 @@ pub(super) extern "C" fn ar_construct_args_built(
         .map(|a| match a.kind {
             1 => push_handle(Value::Int(a.a)),
             2 => push_handle(Value::Float(f64::from_bits(a.a as u64))),
+            3 => push_handle(ar_arg_value(a, false)),
             _ => a.a,
         })
         .collect();
@@ -293,14 +287,7 @@ fn init_slots_of(
                 st.arena.get(args[i].a as usize).is_some_and(|v| crate::interpreter::Interpreter::may_cast_on_bind(p, v))
             })
     };
-    let take = |i: usize| {
-        let v = match args[i].kind {
-            1 => Value::Int(args[i].a),
-            2 => Value::Float(f64::from_bits(args[i].a as u64)),
-            _ => with_state_once(|s| take_handle(&mut s.borrow_mut(), args[i].a, fresh & 1u32.checked_shl(i as u32 + 1).unwrap_or(0) != 0)),
-        };
-        (v, mask_arg_is_mut(mut_mask, i))
-    };
+    let take = |i: usize| (ar_arg_value(&args[i], fresh & 1u32.checked_shl(i as u32 + 1).unwrap_or(0) != 0), mask_arg_is_mut(mut_mask, i));
     // ⚠ 作ったばかりのインスタンスは利用者のコードから届かないので、書くために借りたまま格納してよい（`instantiate_evaled` と同じ）
     let r = {
         let mut inst = rc.borrow_mut();
@@ -313,6 +300,29 @@ fn init_slots_of(
             with_state_once(|s| s.borrow_mut().error.set(e));
             1
         }
+    }
+}
+
+/// 生成の引数 1 つ（`ArArg`）の値。ハンドルは作りたての印 `fresh` があれば欄から取り出す（[`take_handle`]）。種類 3（`list` の借りた
+/// 塊の番地・object_memory_plan.md 3-7 の ③）は参照を 1 つ足した値にする（番地は生成コードが持ったまま）。
+fn ar_arg_value(a: &ArArg, fresh: bool) -> Value {
+    match a.kind {
+        1 => Value::Int(a.a),
+        2 => Value::Float(f64::from_bits(a.a as u64)),
+        3 => {
+            use crate::interpreter::value::owned_addr::{self, HeapKind};
+            let p = a.a as *mut u64;
+            // 塊が空なのは作る所で誤りが積まれていたときだけで、そのときは格納まで来ない
+            // SAFETY: 空でなければ、生成コードが持っている生きている `list` の塊の番地
+            match (!p.is_null()).then(|| unsafe { owned_addr::to_value(p, HeapKind::List) }).flatten() {
+                Some(v) => v,
+                None => {
+                    eprintln!("internal error: generated code passed an empty list address to a construction (object_memory_plan.md 3-7)");
+                    std::process::abort();
+                }
+            }
+        }
+        _ => with_state_once(|s| take_handle(&mut s.borrow_mut(), a.a, fresh)),
     }
 }
 

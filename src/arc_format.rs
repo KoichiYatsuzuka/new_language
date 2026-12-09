@@ -87,7 +87,9 @@ pub const VERSION_V4: u32 = 4;
 /// - 5: 3-6 の ⅱ（型の決まらないインスタンスの欄は札つきの 2 語・`interpreter::value::tagged_slot`・D-13）
 /// - 6: 3-3 の ⅲ〜ⅴ（`dict` のキーの表 `DictTable`・`set` の要素のキーの写し `SetKeys` を生成コードが読む。ⅳ は表の欄の数で古い exe が
 ///   断っていたが、ⅴ は欄の数を変えないので版を上げた）
-pub const OBJECT_LAYOUT: u32 = 6;
+/// - 7: 3-7 の ③（生成の引数の並び `ArArg` の種類 3 = `list` の借りた塊の番地を field 133 / 144 へ渡す。古い exe は種類 3 をハンドルと
+///   読み違えるので、欄の数を変えないが版を上げた）
+pub const OBJECT_LAYOUT: u32 = 7;
 
 /// この arrow のコールバックの表の欄の数（`interpreter::native_api::ArCallbacks` の欄の数）。version 3 の `.arc` の
 /// DLL がこれより大きい表を前提にすれば、読み取りが誤りにする（known_bugs.md #29）。

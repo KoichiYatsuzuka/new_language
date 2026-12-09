@@ -96,6 +96,7 @@ impl<'a> GenCtx<'a> {
             str_ret:               false,
             str_call_slot:         None,
             addr_lists:            HashMap::new(),
+            addr_list_vals:        HashMap::new(),
             addr_locals:           HashMap::new(),
             addr_param_blocks:     HashMap::new(),
             mut_param_blocks:      HashSet::new(),
@@ -222,18 +223,35 @@ impl<'a> GenCtx<'a> {
     /// 値の並び（`[n x { i64, i64 }]`・`ArArg`）をスタックに作り、その引数と作りたての印（bit i+1 = 値 i）・生成の結果の印
     /// （bit i = 値 i・`built_regs`）を返す。数は箱に入れない。
     pub(super) fn spill_args(&mut self, vals: &[(String, Ty)]) -> (String, u32, u32) {
+        self.spill_args_with(vals, false)
+    }
+
+    /// [`Self::spill_args`] で、番地で持つ `list` のローカルの塊の番地（`addr_list_vals`・3-7 の ③）を種類 3（借りた塊の番地）のまま
+    /// 並べる。受けるのは `CB_INIT_SLOTS(_AT)` だけ（`init_slots_of`）。
+    pub(super) fn spill_args_by_addr(&mut self, vals: &[(String, Ty)]) -> (String, u32, u32) {
+        self.spill_args_with(vals, true)
+    }
+
+    fn spill_args_with(&mut self, vals: &[(String, Ty)], by_addr: bool) -> (String, u32, u32) {
         let n = vals.len();
         // 箱に入れる値（真偽値・ハンドル）を先に用意する（数は入れない）
         let words: Vec<(i64, String)> = vals
             .iter()
-            .map(|(v, vt)| match vt {
-                Ty::Int => (1, v.clone()),
-                Ty::Float => {
+            .map(|(v, vt)| match (vt, self.addr_list_vals.get(v).cloned()) {
+                (Ty::Int, _) => (1, v.clone()),
+                (Ty::Float, _) => {
                     let bits = self.fresh_reg();
                     self.ec(&format!("{bits} = bitcast double {v} to i64"));
                     (2, bits)
                 }
-                Ty::Bool | Ty::Handle => (0, self.to_handle(v, *vt)),
+                (Ty::Handle, Some(_)) if by_addr => {
+                    let a = self.fresh_reg();
+                    self.ec(&format!("{a} = ptrtoint ptr {v} to i64"));
+                    (3, a)
+                }
+                // ハンドルを受ける道は、塊の番地からハンドルを作る（安全網と同じ・塊が空ならハンドル 0）
+                (Ty::Handle, Some(l)) => (0, self.addr_list_block_handle(v, &l)),
+                (Ty::Bool, _) | (Ty::Handle, None) => (0, self.to_handle(v, *vt)),
             })
             .collect();
         let fresh = words

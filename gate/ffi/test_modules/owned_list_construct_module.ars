@@ -1,0 +1,50 @@
+class Track:
+    mut name: str
+    mut xs: list[float]
+    mut hits: int
+    fn __init__(mut self, name: str, xs: list[float], hits: int) -> None:
+        ...
+
+
+class Item:
+    mut v: float
+    fn __init__(mut self, v: float) -> None:
+        ...
+
+
+class Bag:
+    mut items: list[Item]
+    mut k: int
+    fn __init__(mut self, items: list[Item], k: int) -> None:
+        ...
+
+
+class OnlyList:
+    mut ns: list[int]
+    fn __init__(mut self, ns: list[int]) -> None:
+        ...
+
+
+class Custom:
+    mut xs: list[float]
+    mut total: float
+    fn __init__(mut self, xs: list[float]) -> None:
+        ...
+    fn __init__(mut self, xs: list[float], total: float) -> None:
+        ...
+
+
+fn per_round(n: int) -> float:
+    ...
+
+fn only_list(n: int) -> int:
+    ...
+
+fn custom(n: int) -> float:
+    ...
+
+fn bag(n: int) -> Bag:
+    ...
+
+fn twice(n: int) -> int:
+    ...
