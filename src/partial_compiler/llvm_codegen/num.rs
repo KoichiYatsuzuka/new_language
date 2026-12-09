@@ -638,12 +638,32 @@ impl<'a> GenCtx<'a> {
         c
     }
 
-    /// `x is T` を評価して `i1` を得る（`CB_IS_TYPE_IC`）。
-    /// 仮引数 `e` のクラスが静的に決まるなら、そのクラス（object_memory_plan.md 3-4 の ⅲ）: 注釈がこのモジュールのクラスの仮引数
-    /// （`param_classes`・trait の仮引数を具体化した変種の仮引数を含む）。クラスは trait しか継承できず、`let` 仮引数へ入れる `new_type` の値は
-    /// 基の型の値に直してある（D-17）ので、実行時の値はちょうどそのクラスのインスタンス。
+    /// 仮引数の注釈と [`Self::static_param_class`] が見る表（`param_classes`・`param_scalars`）を、関数 `params` の入口で作る。
+    pub(super) fn set_param_types(&mut self, params: &[crate::ast::Param]) {
+        self.param_classes.clear();
+        self.param_scalars.clear();
+        for p in params {
+            let Some(ann) = &p.type_ann else { continue };
+            if self.class_fields.contains_key(ann.as_str()) {
+                self.param_classes.insert(p.name.clone(), ann.clone());
+            }
+            match ann.trim() {
+                "int" => drop(self.param_scalars.insert(p.name.clone(), "int")),
+                "float" => drop(self.param_scalars.insert(p.name.clone(), "float")),
+                _ => {}
+            }
+        }
+    }
+
+    /// 仮引数 `e` の型が静的に決まるなら、その型の名前（object_memory_plan.md 3-4 の ⅲ・ⅴ）: 注釈がこのモジュールのクラスの仮引数
+    /// （`param_classes`・trait の仮引数を具体化した変種の仮引数を含む）はそのクラス、注釈が `int` / `float` の仮引数（Union の仮引数を
+    /// 具体化した変種を含む）はその型。クラスは trait しか継承できず、`let` 仮引数へ入れる `new_type` の値は基の型の値に直してある（D-17）
+    /// ので、実行時の値はちょうどそのクラスのインスタンス。数の仮引数は `int` と `float` を混ぜない（型検査が通さない）。
     pub(super) fn static_param_class(&self, e: &Expr) -> Option<String> {
         let name = ident_name(e)?;
+        if let Some(t) = self.param_scalars.get(name) {
+            return Some(t.to_string());
+        }
         self.param_classes.get(name).filter(|c| self.dispatch.is_module_class(c)).cloned()
     }
 
@@ -656,6 +676,14 @@ impl<'a> GenCtx<'a> {
         let t = type_name.trim();
         if self.locals.contains_key(t) {
             return None;
+        }
+        // 数の仮引数: 同じ名前なら真、ほかの組み込みの値の型なら偽（protocol・`object` などは実行時に確かめる）
+        if matches!(class, "int" | "float") {
+            return match t {
+                t if t == class => Some(true),
+                "int" | "float" | "str" | "bool" | "None" | "bytes" | "complex" => Some(false),
+                _ => None,
+            };
         }
         self.dispatch.static_is_type(class, t)
     }

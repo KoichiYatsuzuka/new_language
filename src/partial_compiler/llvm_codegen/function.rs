@@ -80,13 +80,7 @@ impl<'a> GenCtx<'a> {
         // Populate param_classes for type-specialised field reads.
         self.param_classes.clear();
         self.flat_list_params.clear();
-        for p in params {
-            if let Some(ann) = &p.type_ann {
-                if self.class_fields.contains_key(ann.as_str()) {
-                    self.param_classes.insert(p.name.clone(), ann.clone());
-                }
-            }
-        }
+        self.set_param_types(params);
 
         // Populate flat_list_params for `let fixed_list[ClassName]` parameters.
         // Uses recursive collect_flat_leaves to support nested SWD classes.
@@ -550,13 +544,7 @@ impl<'a> GenCtx<'a> {
 
         // Rebuild param_classes
         self.param_classes.clear();
-        for p in params {
-            if let Some(ann) = &p.type_ann {
-                if self.class_fields.contains_key(ann.as_str()) {
-                    self.param_classes.insert(p.name.clone(), ann.clone());
-                }
-            }
-        }
+        self.set_param_types(params);
 
         // Populate preread_fields from the fast scalar params (no callbacks).
         let mut handle_idx2 = 0usize;
@@ -705,6 +693,7 @@ impl<'a> GenCtx<'a> {
         self.preread_fields.clear();
         self.fn_param_trampolines.clear();
         self.param_classes.clear();
+        self.param_scalars.clear();
         self.flat_list_params.clear();
         self.current_fn_ret = ret_ty;
         self.typed_mode = true;

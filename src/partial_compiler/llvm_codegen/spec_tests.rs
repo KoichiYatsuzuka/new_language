@@ -296,3 +296,51 @@ fn drive() -> float:
     assert!(!ir.contains("$as.Square_tl(") && !ir.contains("$as.Circle_tl("), "{ir}");
     assert!(exports.iter().all(|e| !e.contains('$')), "{exports:?}");
 }
+
+/// Union の仮引数（3-4 の ⅴ）: 引数の静的な型が要素の `int` / `float` / このモジュールのクラスなら、注釈をその要素にした変種を呼ぶ。
+/// 数は生の値で受け取り、変種の中の `x is T` は畳む。引数の型が Union のままの呼び出しは元の関数。
+#[test]
+fn union_params_are_specialized() {
+    let src = format!(
+        "{SHAPES}
+fn scale(let x: Union[int, float], let k: int) -> float:
+    match (x):
+        is int:
+            return float(x * k)
+        is float:
+            return x * float(k)
+    return 0.0
+
+fn area_or(let s: Union[Square, None]) -> float:
+    if s is Square:
+        return s.area()
+    return -1.0
+
+fn drive() -> float:
+    let u: Union[int, float] = 2
+    return scale(3, 2) + scale(1.5, 2) + scale(u, 2) + area_or(Square(2.0))
+"
+    );
+    let (ir, _) = ir_and_exports(&src);
+    assert!(ir.contains("@scale$as.int_impl(i64 %_h0, i64 %_h1)") && ir.contains("@scale$as.float_impl(double %_h0, i64 %_h1)"), "{ir}");
+    let drive = body_of(&ir, "drive_impl");
+    for callee in ["@scale$as.int_impl(i64 3, i64 2)", "@scale$as.float_impl(double 1.5", "@scale_impl(", "@area_or$as.Square_"] {
+        assert!(drive.contains(callee), "{callee}:\n{drive}");
+    }
+    let is_type = |body: &str| {
+        body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {}", super::CB_IS_TYPE_IC))).count()
+    };
+    assert_eq!(is_type(&body_of(&ir, "scale$as.int_impl")), 0, "folded");
+    assert_eq!(is_type(&body_of(&ir, "scale_impl")), 2, "the original tests at run time");
+}
+
+#[test]
+fn union_members_split_at_the_top_level() {
+    use super::spec::union_members;
+    assert_eq!(union_members("Union[int, float]"), Some(vec!["int".to_string(), "float".to_string()]));
+    assert_eq!(union_members("Optional[Square]"), Some(vec!["Square".to_string(), "None".to_string()]));
+    assert_eq!(union_members("int | None"), Some(vec!["int".to_string(), "None".to_string()]));
+    assert_eq!(union_members("Union[list[int], dict[str, int]]"), Some(vec!["list[int]".to_string(), "dict[str, int]".to_string()]));
+    assert_eq!(union_members("list[int]"), None);
+    assert_eq!(union_members("Shape"), None);
+}

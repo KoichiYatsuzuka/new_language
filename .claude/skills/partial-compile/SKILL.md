@@ -477,6 +477,10 @@ Methods (3-4 ⅳ ③): a method of a once-declared class (has `self`, not a dund
 by the call's `args` address; codegen resolves the symbol with `GenCtx::method_callee(class, method, args)` on the direct-call
 paths (`gen_method_call_expr`, `gen_call`, `gen_addr_method_call`, the `_blk` paths). The `$len` path and `owned_locals`'
 receiver-argument scan still use the original method (args are not passed by address; the variant's entry takes the block).
+Unions (3-4 ⅴ): a `Union[..]` / `A | B` param (`spec::union_members`) is specialized to the member an argument statically is
+(`int` / `float` — numeric literals included — or a module class): `f$as.int` takes a raw `i64`. `Callee::accepts` says per
+position what may specialize it. `gen_call`, the addr-param path and `str_ret_call` (`@f_str`) also resolve variants. `x is T`
+also folds for `int` / `float` params (`GenCtx::param_scalars`, filled by `set_param_types`).
 
 #### `@f_typed` (public — 統一 typed ABI、zero-TLS)
 

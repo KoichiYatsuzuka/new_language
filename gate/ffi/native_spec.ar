@@ -39,3 +39,7 @@ check_eq([m.grow_twice(gb, 1.0), gb.len], [3.0, 3.0], "a mut parameter from the 
 check_eq(m.run_methods(), [5.0, 11.0, 8.0, 8.0, 5, "square", "tri", "circle0"], "method parameters")
 mut mb = m.Ball(0)
 check_eq([mb.hit(m.Square(1.0)), mb.hit_twice(m.Tri(1.0)), mb.kind_of(m.Square(1.0)), mb.hits], [2.0, 6.0, "square", 3], "method parameters from the VM")
+let union_expect: list[Any] = ["int 6", "float 3.0", "str s", "int 8", "float 0.5", "str u", 9.0, -1.0, 3.0, 12.0]
+check_eq(m.run_unions(), union_expect, "Union parameters")
+check_eq([m.num_text(5, 3), m.num_twice(2.0), m.maybe_area(m.Square(2.0)), m.maybe_area(None), m.either_area(m.Circle(1.0, 0), 1)],
+         ["int 15", "float 4.0", 4.0, -1.0, 6.0], "Union parameters from the VM")

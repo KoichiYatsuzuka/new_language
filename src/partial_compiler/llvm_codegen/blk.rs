@@ -871,13 +871,7 @@ impl<'a> GenCtx<'a> {
         self.preread_fields.clear();
         self.current_fn_ret = ret_ty;
         self.param_classes.clear();
-        for p in params {
-            if let Some(ann) = &p.type_ann {
-                if self.class_fields.contains_key(ann.as_str()) {
-                    self.param_classes.insert(p.name.clone(), ann.clone());
-                }
-            }
-        }
+        self.set_param_types(params);
         self.blk_mode = true;
         self.blk_failed = false;
         self.blk_self = None;

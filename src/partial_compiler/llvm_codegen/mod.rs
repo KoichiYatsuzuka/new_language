@@ -1244,6 +1244,8 @@ struct GenCtx<'a> {
     current_class: Option<String>,
     // param_name → class_name for parameters whose types are known class instances.
     param_classes: HashMap<String, String>,
+    // 注釈が `int` / `float` の仮引数の名前 → 注釈（`x is T` を畳む・object_memory_plan.md 3-4 の ⅴ・[`GenCtx::set_param_types`]）
+    param_scalars: HashMap<String, &'static str>,
     // Return type of the function currently being compiled.
     // Float-returning _impl functions use "double" ABI (no boxing/unboxing).
     current_fn_ret: Ty,

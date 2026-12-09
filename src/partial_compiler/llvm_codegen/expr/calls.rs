@@ -716,7 +716,9 @@ impl<'a> GenCtx<'a> {
             return r;
         }
         // 番地で受け取る仮引数を持つ自由関数の直接呼び出し（3-10 の ⅲ）: 引数の評価から（下の道と同じ順）
-        if let Some(name) = ident_name(func).filter(|n| self.addr_params.contains_key(*n)) {
+        // 仮引数を具体化した変種があればそれを呼ぶ（3-4 の ⅴ・`spec.rs`）
+        let spec_name = ident_name(func).and_then(|n| self.direct_callee(n, args.len(), false).then(|| self.spec_callee(func)).flatten());
+        if let Some(name) = spec_name.as_deref().or(ident_name(func)).filter(|n| self.addr_params.contains_key(*n)) {
             if self.direct_callee(name, args.len(), false) && args.iter().all(|a| matches!(a, CallArg::Positional(_))) {
                 let name = name.to_string();
                 let (v, t) = self.gen_module_fn_call(&name, args);
@@ -796,7 +798,7 @@ impl<'a> GenCtx<'a> {
         // Intra-module direct call（内部 ABI・4-1。ここは文として呼んだときなどハンドルが要る所）
         if let Some(name) = ident_name(func) {
             if self.direct_callee(name, args.len(), false) {
-                let name = name.to_string();
+                let name = spec_name.unwrap_or_else(|| name.to_string());
                 let (v, t) = self.emit_module_fn_call(&name, args, &arg_exprs);
                 return self.to_handle(&v, t); // always return a handle; gen_expr unwraps for typed callees
             }

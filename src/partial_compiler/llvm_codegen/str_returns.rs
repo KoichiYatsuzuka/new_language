@@ -159,16 +159,20 @@ impl GenCtx<'_> {
         cands.into_keys().collect()
     }
 
-    /// `e` が `str` を呼ぶ側の置き場へ書く関数の、直接呼べる呼び出し（位置引数だけ・ローカルの名前でない）なら、その名前。
-    pub(super) fn str_ret_call<'e>(&self, e: &'e Expr) -> Option<&'e str> {
+    /// `e` が `str` を呼ぶ側の置き場へ書く関数の、直接呼べる呼び出し（位置引数だけ・ローカルの名前でない）なら、呼ぶシンボル（仮引数を
+    /// 具体化した変種があればそれ・3-4 の ⅴ）。
+    pub(super) fn str_ret_call(&self, e: &Expr) -> Option<String> {
         let Expr::Call { func, args, .. } = e else { return None };
         let name = ident_name(func)?;
-        (self.str_ret_fns.contains(name)
-            && !self.locals.contains_key(name)
-            && self.lifted_call(func).is_none()
-            && args.iter().all(|a| matches!(a, CallArg::Positional(_)))
-            && self.direct_callee(name, args.len(), false))
-        .then_some(name)
+        if self.locals.contains_key(name)
+            || self.lifted_call(func).is_some()
+            || !args.iter().all(|a| matches!(a, CallArg::Positional(_)))
+            || !self.direct_callee(name, args.len(), false)
+        {
+            return None;
+        }
+        let sym = self.spec_callee(func).unwrap_or_else(|| name.to_string());
+        self.str_ret_fns.contains(&sym).then_some(sym)
     }
 
     /// 置き場 `slot` へ `e`（[`Self::str_ret_call`] の呼び出し）の結果を書かせる: `@f_str` に置き場を渡す。書かなかった（誤りで抜けた）なら
@@ -179,8 +183,8 @@ impl GenCtx<'_> {
         }
         let Some(name) = self.str_ret_call(e) else { return false };
         let Expr::Call { args, .. } = e else { return false };
-        self.str_call_slot = Some((name.to_string(), slot.to_string()));
-        let (r, _) = self.gen_module_fn_call(name, args);
+        self.str_call_slot = Some((name.clone(), slot.to_string()));
+        let (r, _) = self.gen_module_fn_call(&name, args);
         if self.str_call_slot.take().is_some() || self.terminated {
             // 呼び出しが `@f_str` を使わなかった（ハンドルが返った）: 今までの道で置き場へ書く
             if !self.terminated {

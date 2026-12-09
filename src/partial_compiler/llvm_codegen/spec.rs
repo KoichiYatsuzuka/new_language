@@ -18,6 +18,9 @@
 // - メソッド（3-4 の ⅳ の ③）: 受け手のクラスが静的に分かる呼び出し `x.m(..)`（`self`・静的な型がこのモジュールのクラスの式・変種の
 //   具体化した仮引数）を、仮引数を具体化したメソッドの変種 `C__m$as.X` へ向ける。表は呼び出しの引数の並び（`args` の番地）で引く
 //   （自由関数は `func` の式の番地）。特殊メソッド（`__init__`・演算子）は呼び出しの形が違うので具体化しない
+// - Union / `Optional`（3-4 の ⅴ）: 仮引数の注釈が Union で、呼び出しの引数の静的な型がその要素の `int` / `float` / このモジュールの
+//   クラスなら、注釈をその要素にした変種を作る（`f$as.int`）。数は生の値で受け取り、クラスは具象のクラスの仮引数の道を通る。引数の静的な
+//   型が Union のままの呼び出しは元の関数（ハンドル）
 
 use std::collections::{HashMap, HashSet};
 
@@ -80,11 +83,47 @@ impl SpecPlan {
     }
 }
 
-/// 具体化する関数 1 つ: `eligible` の添字と、具体化する仮引数の位置（メソッドは `self` を 0 番に数える）。
+/// 具体化する関数 1 つ: `eligible` の添字と、具体化する仮引数の位置（メソッドは `self` を 0 番に数える）と、位置ごとに受け付ける型
+/// （`None` は trait / protocol: このモジュールのクラスならどれも・`Some` は Union の要素のうち具体化できるもの）。
 struct Callee {
     index: usize,
     positions: Vec<usize>,
+    accepts: Vec<Option<Vec<String>>>,
     n_params: usize,
+}
+
+/// 注釈 `ann` が Union（`Union[A, B]`・`Optional[A]`・`A | B`）なら要素の注釈。
+///
+/// 例: `union_members("Union[int, str]")` は `Some(["int", "str"])`、`union_members("Optional[Square]")` は `Some(["Square", "None"])`
+pub(super) fn union_members(ann: &str) -> Option<Vec<String>> {
+    let ann = ann.trim();
+    let inner = |p: &str| ann.strip_prefix(p).and_then(|r| r.strip_suffix(']'));
+    let (body, sep, extra) = if let Some(b) = inner("Union[") {
+        (b, ',', None)
+    } else if let Some(b) = inner("Optional[") {
+        (b, ',', Some("None"))
+    } else if ann.contains('|') {
+        (ann, '|', None)
+    } else {
+        return None;
+    };
+    // 入れ子の括弧の中の区切りでは切らない
+    let mut out = Vec::new();
+    let (mut depth, mut start) = (0i32, 0);
+    for (i, ch) in body.char_indices() {
+        match ch {
+            '[' => depth += 1,
+            ']' => depth -= 1,
+            c if c == sep && depth == 0 => {
+                out.push(body[start..i].trim().to_string());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(body[start..].trim().to_string());
+    out.extend(extra.map(str::to_string));
+    (out.len() > 1 && depth == 0).then_some(out)
 }
 
 /// `eligible` の関数を具体化する計画を立てる。
@@ -124,9 +163,16 @@ pub(super) fn plan(
             _ => {}
         }
     }
-    if abstracts.is_empty() || classes.is_empty() {
-        return SpecPlan::default();
-    }
+    // Union の要素のうち具体化できるもの: 生の値で受け取る数と、このモジュールのクラス
+    let specializable = |m: &str| m == "int" || m == "float" || classes.contains(m);
+    // 仮引数の注釈から、具体化する位置なら受け付ける型（`Callee::accepts`）
+    let accept_of = |ann: &str| -> Option<Option<Vec<String>>> {
+        if abstracts.contains(ann.trim()) {
+            return Some(None);
+        }
+        let members: Vec<String> = union_members(ann)?.into_iter().filter(|m| specializable(m)).collect();
+        (!members.is_empty()).then_some(Some(members))
+    };
 
     // 自由関数は名前で、メソッドはシンボル（`C__m`）で引く
     let mut callees: HashMap<String, Callee> = HashMap::new();
@@ -143,18 +189,16 @@ pub(super) fn plan(
         {
             continue;
         }
-        let positions: Vec<usize> = f
+        let (positions, accepts): (Vec<usize>, Vec<Option<Vec<String>>>) = f
             .params
             .iter()
             .enumerate()
-            .filter(|(_, p)| {
-                p.type_ann.as_deref().is_some_and(|a| abstracts.contains(a.trim())) && (!p.mutable || !rebinds(f.body, &p.name))
-            })
-            .map(|(i, _)| i)
-            .collect();
+            .filter(|(_, p)| !p.mutable || !rebinds(f.body, &p.name))
+            .filter_map(|(i, p)| Some((i, accept_of(p.type_ann.as_deref()?)?)))
+            .unzip();
         if !positions.is_empty() {
             let key = if f.class_name.is_some() { f.symbol.clone() } else { f.orig_name.to_string() };
-            callees.insert(key, Callee { index, positions, n_params: f.params.len() });
+            callees.insert(key, Callee { index, positions, accepts, n_params: f.params.len() });
         }
     }
     if callees.is_empty() {
@@ -221,8 +265,9 @@ struct Caller<'k> {
     known: &'k HashMap<&'k str, String>,
 }
 
-/// `body`（`caller` の本体）の中の、具体化する関数・メソッドの呼び出しのうち、具体化する位置の引数のクラスがどれも分かるもの。
-/// 引数・受け手のクラスは、`known` の名前ならそのクラス、`self` ならメソッドのクラス、ほかは静的な型がこのモジュールのクラスのもの。
+/// `body`（`caller` の本体）の中の、具体化する関数・メソッドの呼び出しのうち、具体化する位置の引数の型がどれも分かり、その位置が受け付ける
+/// もの（[`Callee::accepts`]）。引数・受け手の型は、`known` の名前ならその型、`self` ならメソッドのクラス、ほかは静的な型が `int` /
+/// `float` / このモジュールのクラスのもの。
 /// `known` が空でなければ、`known` の名前を 1 つも使わない呼び出しは返さない（元の関数の本体の行と同じになるため）。
 fn sites_in(
     caller: &Caller,
@@ -242,15 +287,23 @@ fn sites_in(
             if ident_name(e) == Some("self") {
                 return caller.class.map(str::to_string);
             }
+            // 数のリテラルは型検査の注釈を持たない
+            match e {
+                Expr::Int(_) => return Some("int".to_string()),
+                Expr::Float(_) => return Some("float".to_string()),
+                _ => {}
+            }
             match annotatable_node_id(e).filter(|n| *n != 0).and_then(|n| annotations.resolved_type(n)) {
                 Some(InferredType::NamedInstance(c)) if classes.contains(c.as_str()) => Some(c.clone()),
+                Some(InferredType::Int) => Some("int".to_string()),
+                Some(InferredType::Float) => Some("float".to_string()),
                 _ => None,
             }
         };
         // (呼ばれる関数, 引数の前に数える仮引数の数, 表のキー)
         let (callee, skip, key) = match func {
             Expr::Attr { object, attr, .. } if !args.is_empty() => {
-                let Some(c) = class_of(object) else { return };
+                let Some(c) = class_of(object).filter(|c| classes.contains(c.as_str())) else { return };
                 let Some(callee) = callees.get(&super::method_symbol(&c, attr)) else { return };
                 (callee, 1, args.as_ptr() as usize)
             }
@@ -262,7 +315,19 @@ fn sites_in(
         if args.len() + skip != callee.n_params || !args.iter().all(|a| matches!(a, CallArg::Positional(_))) {
             return;
         }
-        let combo: Option<Vec<String>> = callee.positions.iter().map(|&i| class_of(args[i - skip].expr())).collect();
+        let combo: Option<Vec<String>> = callee
+            .positions
+            .iter()
+            .zip(&callee.accepts)
+            .map(|(&i, accept)| {
+                let t = class_of(args[i - skip].expr())?;
+                let ok = match accept {
+                    None => classes.contains(t.as_str()),
+                    Some(members) => members.contains(&t),
+                };
+                ok.then_some(t)
+            })
+            .collect();
         if let Some(combo) = combo.filter(|_| caller.known.is_empty() || uses_known) {
             out.push((caller.symbol.clone(), key, callee.index, combo));
         }

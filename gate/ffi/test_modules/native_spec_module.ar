@@ -357,3 +357,39 @@ fn run_methods() -> list[Any]:
     let z = bounce(b, sq)
     let w = b.hit(anything)
     return [x, y, z, w, b.hits, b.kind_of(sq), b.kind_of(Tri(1.0)), b.kind_of(anything)]
+
+# Union の仮引数（3-4 の ⅴ）: 引数の静的な型が要素の int / float / このモジュールのクラスなら、その要素で具体化する。
+# 数は生の値で受け取る。引数の型が Union のままの呼び出しと VM からの呼び出しは元の関数
+fn num_text(let x: Union[int, float, str], let k: int) -> str:
+    match (x):
+        is int:
+            return "int " + str(x * k)
+        is float:
+            return "float " + str(x * float(k))
+        is str:
+            return "str " + x
+    return "none"
+
+fn num_twice(let x: Union[int, float, str]) -> str:
+    return num_text(x, 2)
+
+fn maybe_area(let s: Union[Square, None]) -> float:
+    if s is Square:
+        return s.area()
+    return -1.0
+
+fn either_area(let s: Union[Square, Circle], let n: int) -> float:
+    mut acc = 0.0
+    for i in range(n):
+        match (s):
+            is Square:
+                acc += s.area()
+            is Circle:
+                acc += s.area() * 2.0
+    return acc
+
+fn run_unions() -> list[Any]:
+    let u: Union[int, float, str] = "u"
+    let none_sq: Union[Square, None] = None
+    return [num_text(3, 2), num_text(1.5, 2), num_text("s", 2), num_twice(4), num_twice(0.25), num_text(u, 1),
+            maybe_area(Square(3.0)), maybe_area(none_sq), either_area(Square(1.0), 3), either_area(Circle(1.0, 0), 2)]

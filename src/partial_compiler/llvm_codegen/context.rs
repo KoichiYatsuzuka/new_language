@@ -74,6 +74,7 @@ impl<'a> GenCtx<'a> {
             all_class_fields,
             current_class:   None,
             param_classes:   HashMap::new(),
+            param_scalars:   HashMap::new(),
             current_fn_ret:  Ty::Handle,
             fast_fns,
             preread_fields:        HashMap::new(),
