@@ -1,0 +1,46 @@
+class Vec3:
+    mut x: float
+    mut y: float
+    mut z: float
+    fn __init__(mut self, x: float, y: float, z: float) -> None:
+        ...
+
+
+class Body:
+    mut name: str
+    mut pos: Vec3
+    mut mass: float
+    mut trail: list[float]
+    mut hits: int
+    fn __init__(mut self, name: str, pos: Vec3, mass: float, trail: list[float], hits: int) -> None:
+        ...
+
+
+class Tag:
+    mut label: str
+    mut ids: list[int]
+    mut flag: bool
+    fn __init__(mut self, label: str, ids: list[int], flag: bool) -> None:
+        ...
+
+
+fn spawn(n: int) -> list[Body]:
+    ...
+
+fn trails_independent() -> str:
+    ...
+
+fn tags(n: int) -> list[Tag]:
+    ...
+
+fn label_len(n: int) -> int:
+    ...
+
+fn bad_index(s: str, i: int) -> str:
+    ...
+
+fn greet(who: str) -> str:
+    ...
+
+fn greeted(n: int) -> list[Tag]:
+    ...

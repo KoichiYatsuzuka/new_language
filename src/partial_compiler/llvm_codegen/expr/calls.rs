@@ -170,6 +170,10 @@ impl<'a> GenCtx<'a> {
             Num(&'static str, u32),
             /// (子の塊, 語, アリーナに積まずに作った子の一時の置き場)
             Move(String, u32, Option<String>),
+            /// (置き場へ作った `str` の一時の置き場, 語)（3-14 の ⅲ）
+            StrMove(String, u32),
+            /// (番地で持つ数の `list` のローカルの塊, 語, 要素の型, 写しの〔番地, 一時の置き場〕・作ってから入れる)（3-14 の ⅲ）
+            ListCopy(String, u32, Ty, Option<(String, String)>),
             Rest,
         }
         if self.terminated {
@@ -191,6 +195,11 @@ impl<'a> GenCtx<'a> {
                         Put::Move(blk.clone(), d.word, self.owned_built.get(v).map(|(_, al)| al.clone()))
                     }
                     _ => Put::Rest,
+                },
+                (SlotKind::Str, _) if self.str_built.contains_key(v) => Put::StrMove(self.str_built[v].clone(), d.word),
+                (SlotKind::List, Ty::Handle) => match self.num_list_field_arg(class, idx, v) {
+                    Some(l) => Put::ListCopy(v.clone(), d.word, l.elem, None),
+                    None => Put::Rest,
                 },
                 _ => Put::Rest,
             };
@@ -227,21 +236,38 @@ impl<'a> GenCtx<'a> {
             out
         });
         let (btry, bfill, binl, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        // 移す子の塊がどれも取れていること（子が今までの道で作られたら null）
+        // 移す子の塊がどれも取れていること（子が今までの道で作られたら null）。置き場へ作った `str` は箱があること（空なら誤りが積まれて
+        // いる）。数の `list` は写しを作って一時の置き場に持ち、作れたこと（3-14 の ⅲ）
         let mut all_blocks: Option<String> = None;
-        for p in &puts {
-            if let Put::Move(b, _, _) = p {
-                let c = self.fresh_reg();
-                self.ec(&format!("{c} = icmp ne ptr {b}, null"));
-                all_blocks = Some(match all_blocks {
-                    None => c,
-                    Some(acc) => {
-                        let a = self.fresh_reg();
-                        self.ec(&format!("{a} = and i1 {acc}, {c}"));
-                        a
-                    }
-                });
-            }
+        for p in puts.iter_mut() {
+            let b = match p {
+                Put::Move(b, _, _) => b.clone(),
+                Put::StrMove(slot, _) => {
+                    let bp = self.fresh_reg();
+                    self.ec(&format!("{bp} = load ptr, ptr {slot}"));
+                    bp
+                }
+                Put::ListCopy(src, _, elem, copy) => {
+                    use crate::type_check::InferredType as T;
+                    let et = if *elem == Ty::Float { T::Float } else { T::Int };
+                    let tmp = self.new_temp_owned_slot(ObjTy::List(et));
+                    let c = self.call_cb(CB_COPY_NUM_LIST, &[format!("ptr {src}")]);
+                    self.ec(&format!("store ptr {c}, ptr {tmp}"));
+                    *copy = Some((c.clone(), tmp));
+                    c
+                }
+                _ => continue,
+            };
+            let c = self.fresh_reg();
+            self.ec(&format!("{c} = icmp ne ptr {b}, null"));
+            all_blocks = Some(match all_blocks {
+                None => c,
+                Some(acc) => {
+                    let a = self.fresh_reg();
+                    self.ec(&format!("{a} = and i1 {acc}, {c}"));
+                    a
+                }
+            });
         }
         match &all_blocks {
             Some(ok) => self.br_cond(ok, &btry, &bslow),
@@ -315,6 +341,13 @@ impl<'a> GenCtx<'a> {
             let (ity, word, val) = match put {
                 Put::Num(ity, word) => (*ity, *word, v.clone()),
                 Put::Move(b, word, _) => ("ptr", *word, b.clone()),
+                // 置き場の箱の参照を欄へ移す（置き場は下で空に）
+                Put::StrMove(tmp, word) => {
+                    let bp = self.fresh_reg();
+                    self.ec(&format!("{bp} = load ptr, ptr {tmp}"));
+                    ("ptr", *word, bp)
+                }
+                Put::ListCopy(_, word, _, copy) => ("ptr", *word, copy.as_ref().expect("made above").0.clone()),
                 Put::Rest => continue,
             };
             let fp = self.fresh_reg();
@@ -322,7 +355,9 @@ impl<'a> GenCtx<'a> {
             self.ec(&format!("store {ity} {val}, ptr {fp}, align 8"));
             match put {
                 // 子の持っている番地の参照を欄へ移す（一時の置き場は空に・数は変えない）
-                Put::Move(_, _, Some(child_slot)) => self.ec(&format!("store ptr null, ptr {child_slot}")),
+                Put::Move(_, _, Some(child_slot)) | Put::StrMove(child_slot, _) | Put::ListCopy(_, _, _, Some((_, child_slot))) => {
+                    self.ec(&format!("store ptr null, ptr {child_slot}"))
+                }
                 Put::Move(b, _, None) => {
                     // 子の参照の数を 1 足す（語 0 の下位・作ったばかりで共有中でも借用中でもない）
                     let (w, w1) = (self.fresh_reg(), self.fresh_reg());
@@ -343,7 +378,13 @@ impl<'a> GenCtx<'a> {
         self.br(&bdone);
 
         self.start_block(&bslow);
-        // アリーナに積まずに作った子は、ここでアリーナへ移す（今までの道はハンドルで受ける）
+        // 数の `list` の写しは放す（今までの道が名前の値から写す）
+        for p in &puts {
+            if let Put::ListCopy(_, _, _, Some((_, tmp))) = p {
+                self.drop_temp_owned(tmp);
+            }
+        }
+        // アリーナに積まずに作った子・置き場へ作った `str` は、ここでアリーナへ移す（今までの道はハンドルで受ける）
         let slow_args: Vec<(String, Ty)> = args.iter().map(|(v, t)| (self.settle_owned(v, false), *t)).collect();
         let h2 = self.emit_construct_args(cell, class, &slow_args, mask);
         let bslow_end = self.cur_blk.clone();
@@ -356,12 +397,13 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{blk} = phi ptr [ {p}, %{binl_end} ], [ null, %{bslow_end} ]"));
         // 欄へ移した子（どの道でも一時の置き場は空になった）を表から外す
         for put in &puts {
-            if let Put::Move(_, _, Some(child_slot)) = put {
+            if let Put::Move(_, _, Some(child_slot)) | Put::StrMove(child_slot, _) | Put::ListCopy(_, _, _, Some((_, child_slot))) = put {
                 self.forget_owned_slot(child_slot);
             }
         }
         for (v, _) in arg_exprs {
             self.owned_built.remove(v);
+            self.str_built.remove(v);
         }
         self.built_blocks.insert(r.clone(), (blk.clone(), class.to_string()));
         match slot {
@@ -374,6 +416,51 @@ impl<'a> GenCtx<'a> {
             }
         }
         Some(r)
+    }
+
+    /// クラス `func` の生成（位置引数 `n` 個）の `i` 番目の引数 `e` を、一時の `str` の置き場へ作る（object_memory_plan.md 3-14 の ⅲ）。
+    /// 当てはまらなければ何も出さずに `None`（呼ぶ側が今までどおり評価する）。
+    ///
+    /// 当てはまるのは、`func` が欄を持つクラス（全フィールドが public・`__init__` がパーサの合成したもの・引数の数が仮引数と同じ）で、引数が
+    /// 入る欄が `str` の欄（[`SlotKind::Str`]）、`e` が置き場へハンドルを作らずに書ける式（[`Self::str_slot_friendly`]・連結・数の `str(..)`・
+    /// `s[i]`・置き場へ書く関数の呼び出し。リテラルだけの式は除く: 今までの道は定数のハンドルで、置き場へ書くと周ごとに 1 回呼ぶ）のとき。
+    /// 値は [`Self::emit_str_into`] が置き場へ書き（アリーナに積まない）、置き場は `str_built` に載る。返すレジスタは箱の番地を整数にした
+    /// もの（ハンドルではない）で、生成（[`Self::emit_slot_construct`]）が欄へ移すか、[`Self::settle_owned`] がアリーナへ移す。
+    ///
+    /// 例: `Body("s" + str(i), ..)`（`Body` の最初のフィールドが `name: str`）の `"s" + str(i)`
+    pub(super) fn str_construct_arg(&mut self, func: &Expr, i: usize, n: usize, e: &Expr) -> Option<(String, Ty)> {
+        use crate::interpreter::value::SlotKind;
+        if self.terminated || self.typed_mode || self.blk_mode || matches!(e, Expr::Str(_)) {
+            return None;
+        }
+        let sc = self.slot_classes.get(ident_name(func)?).filter(|sc| sc.all_public)?;
+        let order = sc.auto_init.as_ref().filter(|o| o.len() == n && n <= 31)?;
+        if sc.slots[order[i]].kind != SlotKind::Str || !self.str_slot_friendly(e) {
+            return None;
+        }
+        let slot = self.new_temp_owned_slot(super::super::owned::ObjTy::Str);
+        self.emit_str_into(&slot, None, e);
+        let (bp, r) = (self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{bp} = load ptr, ptr {slot}"));
+        self.ec(&format!("{r} = ptrtoint ptr {bp} to i64"));
+        self.str_built.insert(r.clone(), slot);
+        Some((r, Ty::Handle))
+    }
+
+    /// 生成の引数 `v` が、クラス `class` の `idx` 番目のフィールド（`list` の欄）へ写しを番地で入れられる、番地で持つ数の `list` のローカル
+    /// （`addr_list_vals`・3-7 の ③）か（3-14 の ⅲ）: 並びが数で、フィールドの宣言の型が同じ要素の `list[float]` / `list[int]` のとき。
+    fn num_list_field_arg(&self, class: &str, idx: usize, v: &str) -> Option<super::super::owned_lists::AddrList> {
+        let l = self.addr_list_vals.get(v).filter(|l| l.obj.is_none())?;
+        let sc = self.slot_classes.get(class)?;
+        let fname = &sc.fields.get(idx)?.0;
+        let ann = &self.all_class_fields.get(class)?.iter().find(|(f, _)| f == fname)?.1;
+        let ann: String = ann.chars().filter(|c| !c.is_whitespace()).collect();
+        let want = match l.elem {
+            Ty::Float => "list[float]",
+            Ty::Int => "list[int]",
+            _ => return None,
+        };
+        (ann == want).then(|| l.clone())
     }
 
     /// クラス `func`（このモジュールの欄を持つクラス）の生成の引数のうち、番地の欄へ移す子の生成（宣言の型と同じクラスの `C(..)`）の
@@ -736,10 +823,15 @@ impl<'a> GenCtx<'a> {
         // 生成の引数の番地で持つ `list` のローカルは、塊の番地のまま渡す（3-7 の ③・ハンドルを作らない）
         let by_addr = ident_name(func).is_some_and(|n| self.is_module_construct(n))
             && args.iter().all(|a| matches!(a, CallArg::Positional(_)));
+        // `str` の欄へ入る連結などは、一時の置き場へ作って欄へ移す（3-14 の ⅲ・アリーナに積まない）
         let mut arg_exprs: Vec<(String, Ty)> = args.iter()
-            .map(|a| match by_addr.then(|| self.addr_list_construct_arg(a.expr())).flatten() {
+            .enumerate()
+            .map(|(i, a)| match by_addr.then(|| self.addr_list_construct_arg(a.expr())).flatten() {
                 Some(r) => r,
-                None => self.gen_expr(a.expr()),
+                None => match by_addr.then(|| self.str_construct_arg(func, i, args.len(), a.expr())).flatten() {
+                    Some(r) => r,
+                    None => self.gen_expr(a.expr()),
+                },
             })
             .collect();
         for k in marks.into_iter().chain(append_mark) {

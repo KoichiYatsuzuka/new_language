@@ -1236,6 +1236,9 @@ pub struct ArCallbacks {
     pub str_char_into_h: extern "C" fn(*mut u8, i64, i64),
     /// (読む置き場, 添字) → `s[i]` のハンドル
     pub str_char_at: extern "C" fn(*const u8, i64) -> i64,
+    // ── 生成の引数の数の `list` の写し（field 160・object_memory_plan.md 3-14 の ⅲ） ──
+    /// (数の `list` の塊の番地) → 合成した `__init__` の格納と同じ写しの持っている番地
+    pub copy_num_list: extern "C" fn(*mut u64) -> *mut u64,
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

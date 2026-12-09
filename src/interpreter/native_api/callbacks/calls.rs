@@ -597,6 +597,31 @@ pub(super) extern "C" fn ar_copy_for_store(p: *mut u64) -> *mut u64 {
     }
 }
 
+/// field 160（object_memory_plan.md 3-14 の ⅲ）: 生成の引数の、番地で持つ数の `list` のローカルの塊の番地 `p`（生きている物・参照は受け取らない）
+/// の写しを作り、持っている番地を返す。合成した `__init__` がその引数を `list` の欄へ格納するときの値と同じ: 名前の値は誰かが持つので、束縛
+/// （`let` の仮引数へ `mut` の値）か格納（共有している値）のどちらかが写す（`Interpreter::store_auto_init`）。数の並びは `__copy__` も凍った印も
+/// 持たないので、写しは `deep_copy_unfrozen`（`copy_value_uncounted` の既定の道）と同じ。インタープリターの状態は使わない。誤りが積まれていれば
+/// 何もせずに空（生成コードは今までの道へ回り、そこで何もしない）。写しきれなければ（メモリ不足）同じ文面の誤りを積んで空。
+pub(super) extern "C" fn ar_copy_num_list(p: *mut u64) -> *mut u64 {
+    use crate::interpreter::value::owned_addr::{self, HeapKind};
+    if p.is_null() || with_state(|s| s.borrow().error.is_some()) {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: 生成コードは生きている数の `list` の塊の番地だけを渡す。値は参照を 1 つ足して作る
+    let Some(v) = (unsafe { owned_addr::to_value(p, HeapKind::List) }) else {
+        unreachable!("a list address always becomes a value")
+    };
+    let copied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::interpreter::Interpreter::deep_copy_unfrozen(v)));
+    match copied {
+        Ok(crate::interpreter::Value::List(r)) => r.into_block(),
+        Ok(other) => unreachable!("a copy of a list is a list: {other:?}"),
+        Err(_) => {
+            with_state(|s| s.borrow_mut().error.set("MemoryError: insufficient memory for copy".to_string()));
+            std::ptr::null_mut()
+        }
+    }
+}
+
 /// field 148（object_memory_plan.md 3-11）: 並びの種類 `elem`（`ListElemKind` の番号）の空の `list` を、要素 `cap` 個分の領域を先に取って作り、
 /// 持っている番地（参照を 1 つ持つ）を返す。インタープリターの状態は使わない。誤りが積まれていれば何もせずに空。
 pub(super) extern "C" fn ar_alloc_list(elem: i32, cap: i64) -> *mut u64 {

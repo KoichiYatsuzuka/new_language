@@ -209,6 +209,7 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     str_char_into: ar_str_char_into,
     str_char_into_h: ar_str_char_into_h,
     str_char_at: ar_str_char_at,
+    copy_num_list: ar_copy_num_list,
     raise_value: ar_raise_value,
     catch_exception: ar_catch_exception,
     exc_match: ar_exc_match,

@@ -197,6 +197,7 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_STR_CHAR_INTO, "STR_CHAR_INTO", Runtime),
     (CB_STR_CHAR_INTO_H, "STR_CHAR_INTO_H", Handle),
     (CB_STR_CHAR_AT, "STR_CHAR_AT", Handle),
+    (CB_COPY_NUM_LIST, "COPY_NUM_LIST", Runtime),
 ];
 
 /// 欄の番号の (名前, 頼り方の名前)（実行時の回数の報告 `crate::cb_count` が使う）。表に無ければ `None`。

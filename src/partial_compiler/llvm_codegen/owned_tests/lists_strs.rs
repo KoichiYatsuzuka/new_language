@@ -605,14 +605,14 @@ fn guarded(let i: int) -> str:
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
 }
 
-/// 生成の引数へ番地で渡す `list` のローカル（object_memory_plan.md 3-7 の ③）: このモジュールのクラスの生成の引数にしか使わない
-/// `mut tr: list[float] = []` は `CB_ALLOC_LIST` で番地として作り、番地へ書く欄を持つ生成（`CB_INIT_SLOTS`）へは塊の番地のまま
-/// （`ArArg` の種類 3）渡す（`CB_MAKE_SEQ_OF` も `CB_OBJ_TO_HANDLE` も呼ばない）。番地へ書く欄の無いクラスの生成（今までの道）へは、
-/// 塊の番地からハンドルを作って渡す。
+/// 生成の引数へ番地で渡す `list` のローカル（object_memory_plan.md 3-7 の ③・3-14 の ⅲ）: このモジュールのクラスの生成の引数にしか使わない
+/// `mut tr: list[float] = []` は `CB_ALLOC_LIST` で番地として作り、同じ要素の `list` の欄へは `CB_COPY_NUM_LIST` で塊の番地から写しを作って
+/// 欄へ入れる（`CB_MAKE_SEQ_OF` も `CB_OBJ_TO_HANDLE` も呼ばない）。`str` の欄へ入る連結は一時の置き場へ作って欄へ移す（`CB_STR_CONCAT` を
+/// 呼ばない）。ほかの引数（リテラルの `str`）は `CB_INIT_SLOTS_AT` が入れる（`list` は種類 3 のまま並べ、写した欄は飛ばす）。外れた道
+/// （今までの道）だけ、塊の番地からハンドルを作り、置き場の `str` をアリーナへ移す。
 #[test]
 fn list_locals_are_passed_to_constructions_by_address() {
-    const SRC: &str = "\
-class T:
+    const SRC: &str = "class T:
     mut name: str
     mut xs: list[float]
     mut hits: int
@@ -631,24 +631,39 @@ fn rest(let n: int) -> int:
     tr.append(1.0)
     let l = L(tr)
     return n
+
+fn moved(let n: int) -> int:
+    mut tr: list[float] = []
+    tr.append(1.0)
+    let t = T(\"s\" + str(n), tr, n)
+    return t.hits
 ";
     let ir = ir_of(SRC, false);
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
-    let s = body("slot_impl");
-    assert_eq!((calls(&s, super::super::CB_ALLOC_LIST), calls(&s, super::super::CB_MAKE_SEQ_OF)), (1, 0), "{s:?}");
-    // `let t` は番地で持つローカル（アリーナに積まずに作る `CB_INIT_SLOTS_AT`）
-    assert_eq!(calls(&s, super::super::CB_INIT_SLOTS) + calls(&s, super::super::CB_INIT_SLOTS_AT), 1, "{s:?}");
-    assert!(s.iter().any(|l| l.contains("store i64 3, ptr")), "the block is passed as kind 3: {s:?}");
-    // 番地へ書く道は番地のまま。`list` のハンドルを作るのは外れた道（`CB_CONSTRUCT_ARGS`）の 1 か所だけ
+    let init_slots = |b: &[String]| calls(b, super::super::CB_INIT_SLOTS) + calls(b, super::super::CB_INIT_SLOTS_AT);
     let list_kind = crate::interpreter::value::owned_addr::HeapKind::List.code();
     let list_handles = |b: &[String]| b.iter().filter(|l| l.starts_with("%_r") && l.contains("call i64 (ptr, i32)") && l.ends_with(&format!(", i32 {list_kind})"))).count();
+    let s = body("slot_impl");
+    assert_eq!((calls(&s, super::super::CB_ALLOC_LIST), calls(&s, super::super::CB_MAKE_SEQ_OF)), (1, 0), "{s:?}");
+    // `let t` は番地で持つローカル（アリーナに積まずに作る）。リテラルの `str` は `CB_INIT_SLOTS_AT`、`list` は写して番地へ
+    assert_eq!((init_slots(&s), calls(&s, super::super::CB_COPY_NUM_LIST)), (1, 1), "{s:?}");
+    assert!(s.iter().any(|l| l.contains("store i64 3, ptr")), "the block is passed as kind 3: {s:?}");
+    // `list` のハンドルを作るのは外れた道（`CB_CONSTRUCT_ARGS`）の 1 か所だけ
     assert_eq!(list_handles(&s), 1, "{s:?}");
     let bad = slots_live_at_ret(&s);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     let r = body("rest_impl");
     assert_eq!((calls(&r, super::super::CB_ALLOC_LIST), calls(&r, super::super::CB_MAKE_SEQ_OF)), (1, 0), "{r:?}");
-    assert_eq!((calls(&r, super::super::CB_INIT_SLOTS) + calls(&r, super::super::CB_INIT_SLOTS_AT), list_handles(&r)), (0, 1), "{r:?}");
+    assert_eq!((init_slots(&r), calls(&r, super::super::CB_COPY_NUM_LIST), list_handles(&r)), (0, 1, 1), "{r:?}");
     assert!(!r.iter().any(|l| l.contains("store i64 3, ptr")), "{r:?}");
+    let m = body("moved_impl");
+    assert_eq!((calls(&m, super::super::CB_STR_CONCAT), calls(&m, super::super::CB_STR_CONCAT_INTO)), (0, 1), "{m:?}");
+    assert_eq!((init_slots(&m), calls(&m, super::super::CB_COPY_NUM_LIST)), (0, 1), "{m:?}");
+    // 置き場の `str` は欄へ移すと空にし、外れた道ではアリーナへ移す
+    assert_eq!(calls(&m, super::super::CB_STR_SLOT_GIVE), 1, "{m:?}");
+    assert!(m.iter().any(|l| l.starts_with("store ptr null, ptr %_os")), "the slot is emptied after the move: {m:?}");
+    let bad = slots_live_at_ret(&m);
+    assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
 }

@@ -1070,6 +1070,16 @@ to field 133 / 144, where `init_slots_of` turns it into a value with one more re
 (`mut` values are always copied). Every other spill (`spill_args`: the fallback `CONSTRUCT_ARGS`, a class without slot writes) converts
 the block to a handle (`addr_list_block_handle`). Kind 3 made old exes misread new `.arc` files, so `OBJECT_LAYOUT` went to 7. k5: the
 empty `tr` is field 148 instead of `MAKE_SEQ_OF` (Handle −1 per round), 1.07× faster (noise 1.7%, 7730U).
+String and list arguments moved into slots (3-14 ⅲ): when the argument for a `str` slot is an expression `emit_str_into` can write
+without a handle (`str_slot_friendly` minus a bare literal: concatenation, numeric `str(..)`, `s[i]`, a call that writes the caller's
+slot), `gen_call` builds it into a temporary `%_osN` slot (`str_construct_arg`, registered in `str_built`; the argument register is the
+box address as an integer, not a handle) and `emit_slot_construct` moves the box into the slot (`Put::StrMove`, the temp is nulled).
+An address-held numeric list local whose element matches the slot's declared `list[float]` / `list[int]` (`num_list_field_arg`) is
+copied by field 160 `copy_num_list` (Runtime: `deep_copy_unfrozen` of the block, the value the synthesized `__init__` would store)
+into a temporary `%_owN` and moved in (`Put::ListCopy`). Either counts as a slot write, so a construction whose arguments are all
+written skips field 133 / 144. A null box / copy / child goes to the fallback, which drops the copy and hands the string to the arena
+(`settle_owned` → `CB_STR_SLOT_GIVE`). k5: `STR_CONCAT` and `INIT_SLOTS_AT` per round are gone, 52.7 → 37.9 ms (7730U); the per-round
+`COMPACT_MANY` stays (the fallback paths push).
 
 **Borrow checks (3-12, D-1, `emit_borrow_ok`).** Fast paths read word 0 of the block (plain load): writes need `block::BORROW_BITS`
 (write bit + read count, not the shared bit) clear, reads need the word non-negative; a miss takes the old callback, which borrows and

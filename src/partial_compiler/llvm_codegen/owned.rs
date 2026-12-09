@@ -277,11 +277,15 @@ impl<'a> GenCtx<'a> {
 
     /// 一時の置き場 `al` の番地を手放して空にし、表から外す（3-10 の ⅲ: 番地で渡した生成の結果を、呼んだ後で放す）。
     pub(super) fn release_temp_owned(&mut self, al: &str) {
-        let depth = self.owned_scopes.iter().position(|s| s.al == al);
-        if let Some(d) = depth {
+        self.drop_temp_owned(al);
+        self.forget_owned_slot(al);
+    }
+
+    /// 一時の置き場 `al` の番地をこの位置で手放して空にする（表には残す・ほかの道で移す呼ぶ側が、全部の道を出した後で外す）。
+    pub(super) fn drop_temp_owned(&mut self, al: &str) {
+        if let Some(d) = self.owned_scopes.iter().position(|s| s.al == al) {
             self.drop_owned_range(d, d + 1);
         }
-        self.forget_owned_slot(al);
     }
 
     /// 置き場 `al` を表から外す（どの道でも空にした後・生成のコードの位置は変えない）。
@@ -294,6 +298,17 @@ impl<'a> GenCtx<'a> {
     /// 今までの生成の結果と同じ扱い（作りたて・生成の結果・塊の番地）。`forget` なら一時の置き場を表から外す（ほかの道で欄へ移す
     /// 呼ぶ側は、全部の道を出した後で外す）。
     pub(super) fn settle_owned(&mut self, r: &str, forget: bool) -> String {
+        // 置き場へ作った生成の引数の `str`（3-14 の ⅲ）: 置き場の値をアリーナへ移す（置き場は空になる・空なら誤りが積まれていて `None`）
+        if let Some(slot) = self.str_built.get(r).cloned() {
+            if forget {
+                self.str_built.remove(r);
+                self.forget_owned_slot(&slot);
+            }
+            if self.terminated {
+                return r.to_string();
+            }
+            return self.call_cb(CB_STR_SLOT_GIVE, &[format!("ptr {slot}")]);
+        }
         let Some((blk, al)) = self.owned_built.get(r).cloned() else { return r.to_string() };
         if forget {
             self.owned_built.remove(r);
