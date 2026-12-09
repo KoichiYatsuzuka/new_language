@@ -42,3 +42,38 @@ fn ic_key_and_addr_round_trip() {
     // SAFETY: 0 は `None`
     assert_eq!(unsafe { ClassPtr::from_addr(0) }, None);
 }
+
+/// `class` の定義で作る記述は、インスタンスの並び（`instance_shape`）と欄の並びを持つ（object_memory_plan.md 3-19 の ⅰ）。
+/// 名前だけの記述は並びを持たない。記述は 64 バイト（C の並び・後の段で DLL も同じ並びを出す）。
+#[test]
+fn class_descriptors_carry_the_instance_shape() {
+    use crate::ast::ListElemKind;
+    use std::rc::Rc;
+    assert_eq!((std::mem::size_of::<ClassDesc>(), std::mem::align_of::<ClassDesc>()), (64, 64));
+    let slots = vec![
+        super::super::SlotDesc { kind: super::super::SlotKind::F64, word: 0, elem: ListElemKind::Val },
+        super::super::SlotDesc { kind: super::super::SlotKind::Val, word: 1, elem: ListElemKind::Val },
+    ];
+    let cv = super::super::ClassValue {
+        field_count: 2,
+        slot_descs: Rc::from(slots.clone()),
+        ..super::super::ClassValue::synthetic("P", ClassPtr::placeholder())
+    };
+    let p = ClassPtr::new_class("P", &cv);
+    let d = p.desc();
+    let shape = super::super::instance_shape(&cv);
+    assert_eq!(d.name(), "P");
+    assert_eq!(d.flags, DESC_LAYOUT | DESC_NO_DEFAULTS);
+    assert_eq!(
+        (d.inst_flags as u32, d.words as usize, d.slots as usize, d.ext as usize),
+        (shape.inst_flags, shape.words, shape.slots, shape.ext)
+    );
+    assert_eq!((shape.words, shape.slots), (3 + 3, 2));
+    // SAFETY: `new_class` が `slots` 個の欄の並びを置いた（解放しない）
+    let got = unsafe { std::slice::from_raw_parts(d.slot_descs, d.slots as usize) };
+    assert_eq!(got, &slots[..]);
+    assert_ne!(p, ClassPtr::new_class("P", &cv), "every definition gets its own descriptor");
+    let named = ClassPtr::new_user("Q").desc();
+    assert_eq!((named.flags, named.words, named.slot_descs.is_null()), (0, 0, true));
+    assert_eq!(ClassPtr::builtin("KeyError#class_ptr_shape").desc().flags, DESC_BUILTIN);
+}

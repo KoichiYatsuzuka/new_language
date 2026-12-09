@@ -457,6 +457,39 @@ fn ext_words_for(slots: usize) -> usize {
     slots.div_ceil(64) + slots.saturating_sub(block::INIT_IN_WORD).div_ceil(64)
 }
 
+/// クラスのインスタンスの並び（[`InstanceData::new_empty`] が作る塊の形・object_memory_plan.md 3-19 の ⅰ）。
+///
+/// メンバー: `inst_flags`（クラスで決まる `INST_*`）・`words`（塊の語の数）・`slots`（欄の数・raw レイアウトは 0）・`ext`（接頭部の前の
+/// bit の並びの語の数）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InstanceShape {
+    pub inst_flags: u32,
+    pub words: usize,
+    pub slots: usize,
+    pub ext: usize,
+}
+
+/// クラス `class` のインスタンスの並び（**唯一の定義**）。`class` の定義が記述に書き（[`ClassPtr::new_class`]）、記述が並びを持たない
+/// クラスはインスタンスを作るたびにこれで求める（[`InstanceData::new_empty`]）。
+pub fn instance_shape(class: &ClassValue) -> InstanceShape {
+    let inst_flags = if class.is_exception { INST_IS_EXCEPTION } else { 0 }
+        | if class.new_type_base.is_some() { INST_IS_NEW_TYPE } else { 0 }
+        | if class.raw_layout.is_some() { INST_HAS_RAW_LAYOUT } else { 0 };
+    let (extra_words, slots) = match &class.raw_layout {
+        Some(l) => (l.total_bytes.div_ceil(8), 0),
+        None => (slot_words_of(class), class.field_count),
+    };
+    InstanceShape { inst_flags, words: block::HEAD_WORDS + extra_words, slots, ext: ext_words_for(slots) }
+}
+
+impl InstanceShape {
+    /// 記述 `d` が持つ並び（`d` に [`DESC_LAYOUT`] があること）。
+    #[inline(always)]
+    fn of_desc(d: &ClassDesc) -> InstanceShape {
+        InstanceShape { inst_flags: d.inst_flags as u32, words: d.words as usize, slots: d.slots as usize, ext: d.ext as usize }
+    }
+}
+
 impl Drop for InstanceData {
     /// 塊の中の欄の値と、接頭部のクラスの参照を捨てる。`InstRef` が最後の参照を捨てるときだけ呼ばれる。
     /// ⚠ 共有中（D-2）のインスタンスのクラスの参照は返さない: 最後の参照を捨てるのは作ったスレッドとは限らず、そのクラスの参照の
@@ -697,19 +730,16 @@ impl InstanceData {
     /// 例: `let r = InstRef::new(InstanceData::new_empty(class, 0));`
     pub fn new_empty(class: Rc<ClassValue>, extra_flags: u32) -> NewInstance {
         const _: () = assert!(block::HEAD_WORDS == 3 && block::CLASS_WORD == 1 && block::FLAGS_WORD == 2);
-        let flags = extra_flags
-            | if class.is_exception { INST_IS_EXCEPTION } else { 0 }
-            | if class.new_type_base.is_some() { INST_IS_NEW_TYPE } else { 0 }
-            | if class.raw_layout.is_some() { INST_HAS_RAW_LAYOUT } else { 0 };
-        let (extra_words, slots) = match &class.raw_layout {
-            Some(l) => (l.total_bytes.div_ceil(8), 0),
-            None => (slot_words_of(&class), class.field_count),
-        };
+        // 並びは記述から読む（`class` の定義で作った記述・3-19 の ⅰ）。記述が並びを持たないクラスはクラスから求める
+        let d = class.desc.desc();
+        let shape = if d.flags & DESC_LAYOUT != 0 { InstanceShape::of_desc(d) } else { instance_shape(&class) };
+        debug_assert_eq!(shape, instance_shape(&class), "the class descriptor of '{}' disagrees with the class", class.name);
+        let flags = extra_flags | shape.inst_flags;
         let cls = class.desc.addr() as u64;
         let fl = (flags >> block::FLAGS_DOWN) as u64;
         // 語 1 から先（語 0 は `alloc` が書く）。bit の並びは 0（未初期化・不変）。欄は埋めない（未初期化の欄は読まない・`InstRef::alloc`）
-        InstRef::alloc(class, block::HEAD_WORDS + extra_words, slots, ext_words_for(slots), |b| {
-            // SAFETY: 塊は `HEAD_WORDS + extra_words` 語
+        InstRef::alloc(class, shape.words, shape.slots, shape.ext, |b| {
+            // SAFETY: 塊は `shape.words` 語（`HEAD_WORDS` 以上）
             unsafe {
                 b.add(block::CLASS_WORD).write(cls);
                 b.add(block::FLAGS_WORD).write(fl);

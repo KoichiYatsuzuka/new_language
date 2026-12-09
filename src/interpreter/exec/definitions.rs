@@ -818,7 +818,7 @@ impl Interpreter {
         }
         // `__copy__` を持つクラスなら、コンパイル済みコードが値を見ずに複製を省くのをやめる（7-7）
         crate::interpreter::value::note_class_copy_hook(methods.contains_key("__copy__"));
-        let cls = Rc::new(crate::interpreter::ClassValue {
+        let mut class_value = crate::interpreter::ClassValue {
             // モジュールで定義したクラスはモジュールの名前を持つ（`tags.Tag` の判定・10-8）。
             // ⚠ 関数の中の定義でも、関数は定義したモジュールの大域で走る（`switch_globals`）ので正しく引ける。
             module_name: self.global_module_names.get(self.cur_globals as usize).cloned().flatten(),
@@ -852,9 +852,12 @@ impl Interpreter {
             //   束縛名は `Box[int]` のまま（`declare_var` は `name` を使う）。
             ..crate::interpreter::ClassValue::synthetic(
                 crate::template_subst::display_name(name).to_string(),
-                crate::interpreter::value::ClassPtr::new_user(name),
+                crate::interpreter::value::ClassPtr::placeholder(),
             )
-        });
+        };
+        // 記述は並びを埋め終えたクラスから作る（インスタンスの並びを持つ・object_memory_plan.md 3-19 の ⅰ）
+        class_value.desc = crate::interpreter::value::ClassPtr::new_class(name, &class_value);
+        let cls = Rc::new(class_value);
         let mut value = Value::Class(crate::interpreter::PtRef::new(cls));
         for dec_expr in decorators.iter().rev() {
             let dec = self.eval_definition_expr(dec_expr)?;

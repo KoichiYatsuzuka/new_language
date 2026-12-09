@@ -16,18 +16,67 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-/// クラスの型の記述（作った後は変えない・解放しない）。
+/// クラスの型の記述（作った後は変えない・解放しない）。C の並び（object_memory_plan.md D-19・3-19 の ⅰ）: インタープリターなしで
+/// インスタンスを作り・捨てるのに要る並びの情報を持つ（後の段で `.arc` の DLL も同じ並びの記述を持つ）。
 ///
 /// メンバー:
-/// - `name`（`Box<str>`）: 作ったときのクラスの名前（表示とデバッグ用。同一性には使わない）
-/// - `builtin`（`bool`）: 組み込みのクラス（[`ClassPtr::builtin`] が作った）か
+/// - `name_ptr` / `name_len`: 作ったときのクラスの名前（UTF-8・表示とデバッグ用。同一性には使わない・[`ClassDesc::name`]）
+/// - `flags`: `DESC_*` の印（組み込みか・並びを持つか・既定値の無いクラスか）
+/// - `inst_flags`: インスタンスの flags（`INST_*` の u32・`InstanceData::new_empty` が塊の語 2 へ書く値の元）
+/// - `words` / `slots` / `ext`: 塊の語の数・欄の数（raw レイアウトのクラスは 0）・接頭部の前の bit の並びの語の数
+/// - `slot_descs`: 欄の並び（`slots` 個の [`super::SlotDesc`]・空なら null）
+///
+/// 並びの欄（`inst_flags` から後）は `flags` に [`DESC_LAYOUT`] があるときだけ意味を持つ（`class` の定義で作った記述・
+/// [`ClassPtr::new_class`]）。ほかの記述（組み込み・enum・`new_type` の包み・Python のクラスの包みなど）は並びを持たず、
+/// インスタンスはクラスから並びを求める。
 ///
 /// ⚠ 64 バイト境界に置く（下位 6 bit が 0）。IC のセルは番地を詰めて覚える（[`ClassPtr::ic_key`]・型の判定の覚え）。
+/// ⚠ 並び（欄の順と大きさ）を変えたら、`.arc` の生成コードが出す記述も合わせる（3-19 の ⅲ から）。
 #[repr(C, align(64))]
 #[derive(Debug)]
 pub struct ClassDesc {
-    pub name: Box<str>,
-    pub builtin: bool,
+    pub name_ptr: *const u8,
+    pub name_len: u64,
+    pub flags: u64,
+    pub inst_flags: u64,
+    pub words: u64,
+    pub slots: u64,
+    pub ext: u64,
+    pub slot_descs: *const super::SlotDesc,
+}
+
+/// [`ClassDesc::flags`]: 組み込みのクラス（[`ClassPtr::builtin`] が作った）。
+pub const DESC_BUILTIN: u64 = 1;
+/// [`ClassDesc::flags`]: 並びの欄（`inst_flags` から後）を持つ（[`ClassPtr::new_class`]）。
+pub const DESC_LAYOUT: u64 = 2;
+/// [`ClassDesc::flags`]: フィールドの既定値を持たない（空のインスタンスに格納する値が無い・3-19 の ⅳ で記述だけから作れる条件の 1 つ）。
+pub const DESC_NO_DEFAULTS: u64 = 4;
+
+// SAFETY: 記述は作った後に書かない。番地の先（名前・欄の並び）も作った後に書かず、解放しない（`Box::leak` か DLL の定数）
+unsafe impl Sync for ClassDesc {}
+unsafe impl Send for ClassDesc {}
+
+impl ClassDesc {
+    /// 名前だけを持つ記述（並びを持たない）。名前は解放しない（記述と同じ）。
+    fn named(name: &str, flags: u64) -> ClassDesc {
+        let name: &'static str = Box::leak(name.into());
+        ClassDesc {
+            name_ptr: name.as_ptr(),
+            name_len: name.len() as u64,
+            flags,
+            inst_flags: 0,
+            words: 0,
+            slots: 0,
+            ext: 0,
+            slot_descs: std::ptr::null(),
+        }
+    }
+
+    /// 作ったときのクラスの名前。
+    pub fn name(&self) -> &str {
+        // SAFETY: 名前は作った後に書かず、解放しない UTF-8（`named` が `&str` から作る・DLL の記述は生成コードが UTF-8 で出す）
+        unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(self.name_ptr, self.name_len as usize)) }
+    }
 }
 
 /// クラスの型の記述への番地。クラスの同一性はこれで決まる（同じ記述を指せば同じクラス）。
@@ -57,7 +106,46 @@ impl ClassPtr {
     /// 利用者のクラス（`class` の定義・テンプレートの具体化・enum・`new_type`・Python のクラスの包みなど）の新しい記述を作る。
     /// 定義を実行するたびに呼ぶ（同じ名前でも別のクラス）。
     pub fn new_user(name: impl AsRef<str>) -> ClassPtr {
-        ClassPtr(Box::leak(Box::new(ClassDesc { name: name.as_ref().into(), builtin: false })))
+        ClassPtr(Box::leak(Box::new(ClassDesc::named(name.as_ref(), 0))))
+    }
+
+    /// `class` の定義で作るクラスの新しい記述（並びを持つ・3-19 の ⅰ）。`class` は記述のほかを埋め終えたクラス（記述の欄は見ない）。
+    /// 並びは [`super::instance_shape`] で求める（インスタンスの生成が記述から読む値と、クラスから求める値は同じ 1 つの関数）。
+    pub fn new_class(name: impl AsRef<str>, class: &super::ClassValue) -> ClassPtr {
+        let shape = super::instance_shape(class);
+        let slot_descs: &'static [super::SlotDesc] = Box::leak(class.slot_descs.to_vec().into_boxed_slice());
+        let mut d = ClassDesc::named(name.as_ref(), DESC_LAYOUT);
+        if class.field_defaults.is_empty() {
+            d.flags |= DESC_NO_DEFAULTS;
+        }
+        d.inst_flags = u64::from(shape.inst_flags);
+        d.words = shape.words as u64;
+        d.slots = shape.slots as u64;
+        d.ext = shape.ext as u64;
+        d.slot_descs = if slot_descs.is_empty() { std::ptr::null() } else { slot_descs.as_ptr() };
+        ClassPtr(Box::leak(Box::new(d)))
+    }
+
+    /// 作りかけのクラスに置いておく記述（[`Self::new_class`] で置き換える前・どのクラスの記述でもない）。
+    pub fn placeholder() -> ClassPtr {
+        const NAME: &str = "<class being defined>";
+        static PLACEHOLDER: ClassDesc = ClassDesc {
+            name_ptr: NAME.as_ptr(),
+            name_len: NAME.len() as u64,
+            flags: 0,
+            inst_flags: 0,
+            words: 0,
+            slots: 0,
+            ext: 0,
+            slot_descs: std::ptr::null(),
+        };
+        ClassPtr(&PLACEHOLDER)
+    }
+
+    /// 記述（作った後は変えない・解放しない）。
+    #[inline(always)]
+    pub fn desc(self) -> &'static ClassDesc {
+        self.0
     }
 
     /// 組み込みのクラスの記述。**鍵ごとにプロセスで 1 つ**（スレッドもモジュールも同じ記述）。
@@ -71,7 +159,7 @@ impl ClassPtr {
         if let Some(&p) = table.get(key) {
             return p;
         }
-        let p = ClassPtr(Box::leak(Box::new(ClassDesc { name: key.into(), builtin: true })));
+        let p = ClassPtr(Box::leak(Box::new(ClassDesc::named(key, DESC_BUILTIN))));
         table.insert(key.to_string(), p);
         p
     }
@@ -97,7 +185,7 @@ impl ClassPtr {
     /// 組み込みのクラス（[`Self::builtin`]）か。
     #[inline]
     pub fn is_builtin(self) -> bool {
-        self.0.builtin
+        self.0.flags & DESC_BUILTIN != 0
     }
 
     /// 番地 `addr` の記述（[`Self::addr`] が返した値・塊の語 1 から読んだ値）。0 は `None`。
@@ -129,7 +217,7 @@ impl std::hash::Hash for ClassPtr {
 
 impl std::fmt::Debug for ClassPtr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "ClassPtr({} @ {:#x})", self.0.name, self.addr())
+        write!(f, "ClassPtr({} @ {:#x})", self.0.name(), self.addr())
     }
 }
 
