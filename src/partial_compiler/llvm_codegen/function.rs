@@ -24,6 +24,7 @@ impl<'a> GenCtx<'a> {
         let max_slot = self.name_to_slot.values().copied().max().map_or(0, |m| m as usize + 1);
         self.locals_by_slot = vec![None; max_slot];
         self.loop_stack.clear();
+        self.loop_dirty.clear();
         self.try_stack.clear();
         self.loop_try_depth.clear();
         self.loop_owned_depth.clear();
@@ -515,6 +516,7 @@ impl<'a> GenCtx<'a> {
         let max_slot = self.name_to_slot.values().copied().max().map_or(0, |m| m as usize + 1);
         self.locals_by_slot = vec![None; max_slot];
         self.loop_stack.clear();
+        self.loop_dirty.clear();
         self.try_stack.clear();
         self.loop_try_depth.clear();
         self.loop_owned_depth.clear();
@@ -674,6 +676,7 @@ impl<'a> GenCtx<'a> {
         let max_slot = self.name_to_slot.values().copied().max().map_or(0, |m| m as usize + 1);
         self.locals_by_slot = vec![None; max_slot];
         self.loop_stack.clear();
+        self.loop_dirty.clear();
         self.try_stack.clear();
         self.loop_try_depth.clear();
         self.loop_owned_depth.clear();
@@ -771,6 +774,7 @@ impl<'a> GenCtx<'a> {
         let max_slot = self.name_to_slot.values().copied().max().map_or(0, |m| m as usize + 1);
         self.locals_by_slot = vec![None; max_slot];
         self.loop_stack.clear();
+        self.loop_dirty.clear();
         self.try_stack.clear();
         self.loop_try_depth.clear();
         self.loop_owned_depth.clear();

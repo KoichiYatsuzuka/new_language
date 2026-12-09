@@ -146,3 +146,4 @@ native gate/ffi/test_modules/dict_inline_module.ar
 native gate/ffi/test_modules/set_inline_module.ar
 native gate/ffi/test_modules/str_index_module.ar
 native gate/ffi/test_modules/construct_by_addr_module.ar
+native gate/ffi/test_modules/loop_lazy_rewind_module.ar

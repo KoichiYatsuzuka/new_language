@@ -197,6 +197,20 @@ impl<'a> GenCtx<'a> {
     pub(super) fn note_push(&mut self) {
         self.push_sites += 1;
         self.sr_lazy_save();
+        self.mark_loops_dirty();
+    }
+
+    /// 囲んでいる周ごとに巻き戻すループの全部に「この周で積んだ」の印を立てる（object_memory_plan.md 3-14 の ⅳ・`loop_dirty`）。
+    /// 外のループも立てる（内のループの巻き戻しが残した値は、外の周の終わりに捨てる）。届かない位置では何もしない。
+    fn mark_loops_dirty(&mut self) {
+        if self.terminated {
+            return;
+        }
+        let n = self.loop_stack.len().min(self.loop_dirty.len());
+        let marks: Vec<String> = self.loop_dirty[..n].iter().flatten().cloned().collect();
+        for d in marks {
+            self.ec(&format!("store i8 1, ptr {d}"));
+        }
     }
 
     /// 自分で巻き戻す本体で、置き場の保存点を取っていなければ取る（`@_ar_lazy_save`）。届かない位置では何もしない。

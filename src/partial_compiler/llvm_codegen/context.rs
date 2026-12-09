@@ -22,6 +22,7 @@ impl<'a> GenCtx<'a> {
             reg: 0, blk: 0, terminated: false,
             locals:          HashMap::new(),
             loop_stack:      Vec::new(),
+            loop_dirty:      Vec::new(),
             try_stack:       Vec::new(),
             loop_try_depth:  Vec::new(),
             ctx_tokens:      Vec::new(),

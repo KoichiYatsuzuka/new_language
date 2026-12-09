@@ -1189,6 +1189,44 @@ fn copied(let n: int, mut b: B) -> int:
     assert_eq!(kept(&copied), ["0"], "{copied}");
 }
 
+/// 周ごとに巻き戻すループは、積んだ周だけ巻き戻す（object_memory_plan.md 3-14 の ⅳ）: 周で積んだかの印 `%_ldN` をループに入る直前に
+/// 0 にし、積む箇所の前で 1 にし（入れ子なら外のループの印も）、戻り口は印が立っていれば 0 に戻して `CB_COMPACT_MANY` を呼ぶ。
+#[test]
+fn loops_rewind_only_after_rounds_that_pushed() {
+    let src = "\
+fn nested(let n: int) -> int:
+    mut t = (0, 0)
+    mut total = 0
+    for i in range(n):
+        for j in range(3):
+            if (i + j) % 4 == 0:
+                t = (i, j)
+            total += t[0] + t[1]
+    return total
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = body_start(&ir, "nested").expect("nested_impl is defined");
+    let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").map(str::trim).collect();
+    let marks: Vec<&str> = body.iter().filter(|l| l.ends_with("= alloca i8, align 1") && l.starts_with("%_ld")).copied().collect();
+    assert_eq!(marks.len(), 2, "one mark per loop:\n{}", body.join("\n"));
+    let compact = format!(", i32 {}", super::CB_COMPACT_MANY);
+    for m in &marks {
+        let slot = m.split(' ').next().expect("name");
+        // 積む箇所（タプルを作る）の前で、内と外のどちらの印も立てる
+        assert!(body.iter().any(|l| *l == format!("store i8 1, ptr {slot}")), "{slot} is set:\n{}", body.join("\n"));
+        // 戻り口: 印を読んで分かれ、巻き戻す道で 0 に戻してから `CB_COMPACT_MANY`
+        let load = body.iter().position(|l| l.ends_with(&format!("= load i8, ptr {slot}"))).unwrap_or_else(|| panic!("{slot} is read"));
+        let reset = body[load..].iter().position(|l| *l == format!("store i8 0, ptr {slot}")).expect("reset") + load;
+        assert!(body[load + 1].contains("icmp ne i8") && body[load + 2].starts_with("br i1"), "{}", body[load..load + 3].join("\n"));
+        let block: Vec<&str> = body[reset..].iter().take_while(|l| !l.starts_with("br ")).copied().collect();
+        assert!(block.iter().any(|l| l.ends_with(&compact)), "the rewind follows the reset:\n{}", block.join("\n"));
+    }
+}
+
 /// 静的な型が `int` / `float` と分かる値は、箱に入れずに計算する（speed_plan.md 2-10）: 添字は `CB_SUBSCRIPT_NUM`、
 /// `list[float]` の `for` は数の並び、`if` / `match` 式と `min` / `max` の結果は数のまま。汎用の演算（`CB_BINOP`）も箱詰め
 /// （`CB_MAKE_FLOAT`）も、周ごとの巻き戻し（`CB_COMPACT_MANY`）も出ない。

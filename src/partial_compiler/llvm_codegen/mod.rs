@@ -1115,6 +1115,9 @@ struct GenCtx<'a> {
     /// ループに入る前の保存点まで巻き戻すループか（`gen_loop_body`: ループの前が到達し、typed 変種でない）。直接呼び出しの
     /// 後の巻き戻しをループに任せてよいかの判定に使う（`call_impl`・object_memory_plan.md 3-1 の ⅴ の ③）。
     loop_stack: Vec<(String, String, bool)>,
+    /// `loop_stack` と同じ並びの、ループの周で積んだかの印の置き場 `%_ldN`（`i8`・object_memory_plan.md 3-14 の ⅳ・`gen_loop_body`）。
+    /// 積む箇所（`note_push`）が囲んでいるループの全部の印を立て、戻り口は印が立った周だけ巻き戻す。巻き戻さないループは `None`。
+    loop_dirty: Vec<Option<String>>,
     /// 囲んでいる `try`（外側から・2-23）と、`loop_stack` の各ループに入ったときの長さ。
     try_stack: Vec<TryCtx>,
     loop_try_depth: Vec<usize>,

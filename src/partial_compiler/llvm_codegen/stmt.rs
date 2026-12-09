@@ -1658,6 +1658,7 @@ impl<'a> GenCtx<'a> {
         let mut released = self.owned_scopes.len();
         if self.try_stack.len() > depth {
             let saved = (self.try_stack.clone(), self.iter_scopes.clone(), self.loop_stack.clone(), self.loop_try_depth.clone());
+            let saved_dirty = self.loop_dirty.clone();
             let saved_names = (self.block_stack.clone(), self.locals.clone(), self.locals_by_slot.clone(), self.sound_locals.clone());
             let saved_owned = (self.owned_scopes.clone(), self.loop_owned_depth.clone());
             while self.try_stack.len() > depth && !self.terminated {
@@ -1681,12 +1682,14 @@ impl<'a> GenCtx<'a> {
                 self.iter_scopes.truncate(t.iters);
                 self.owned_scopes.truncate(t.owned);
                 self.loop_stack.truncate(t.loops);
+                self.loop_dirty.truncate(t.loops);
                 self.loop_try_depth.truncate(t.loops);
                 self.loop_owned_depth.truncate(t.loops);
                 self.block_stack.truncate(t.blocks);
                 self.gen_stmts(&fin);
             }
             (self.try_stack, self.iter_scopes, self.loop_stack, self.loop_try_depth) = saved;
+            self.loop_dirty = saved_dirty;
             (self.block_stack, self.locals, self.locals_by_slot, self.sound_locals) = saved_names;
             (self.owned_scopes, self.loop_owned_depth) = saved_owned;
         }
@@ -1917,6 +1920,9 @@ impl<'a> GenCtx<'a> {
     /// 書き込んだローカル変数（`handle_store_log`）で、詰め直した新しいハンドルを書き戻す。ほかのハンドル（式の途中の値・
     /// 呼び出しの結果）は周の中でしか使わず、オブジェクト・大域・コンテナへの格納は `Value` の複製なので、捨てても読まれない。
     /// ループの前に作った値は保存点より下なので触らない。`break` は戻り口を通らない（最後の周の値はループの後も使う）。
+    /// 巻き戻すのは積んだ周だけ（object_memory_plan.md 3-14 の ⅳ）: 周で積んだかの印 `%_ldN`（`loop_dirty`）をループに入る直前に 0 にし、
+    /// 積む箇所（`note_push`）が囲んでいるループの全部の印を 1 にし、戻り口は印が立っていれば 0 に戻して巻き戻す。積まなかった周は何も
+    /// 積まれていないので、巻き戻しても変わらない（遅い道でだけ積む本体が、周ごとに `CB_COMPACT_MANY` を呼んでいた）。
     /// ⚠ 以前は周ごとに巻き戻さず、ループの中で作った値がいちばん外の呼び出しが終わるまで残った（`Vec3(..)` を 100 万回
     /// 作るループが最大 419 MB・1 回 1,083 ns。ファイル・外部言語のポインタも閉じるのが遅れた・§0.5）。
     /// `a.b.c = v` を `CB_ASSIGN_PATH_IC` の 1 回で書く（12-3・D-13）。載らなければ何も出さずに `false`。
@@ -2326,13 +2332,23 @@ impl<'a> GenCtx<'a> {
         // 見出しが巻き戻しを受け持てるループ（7-15）。本体の入れ子のループに渡さないよう、本体を出す前に取り出す
         let fuse = self.loop_fuse_slot.take();
         // 周ごとに巻き戻すか: 下の巻き戻しの条件のうち、本体を出す前に分かるもの（積む箇所が増えたかは本体の後）
-        self.loop_stack.push((latch.clone(), exit.to_string(), pre_pos.is_some() && !self.typed_mode));
+        let rewinds = pre_pos.is_some() && !self.typed_mode;
+        self.loop_stack.push((latch.clone(), exit.to_string(), rewinds));
+        // 周で積んだかの印（3-14 の ⅳ）。ループに入る直前（保存点の後）に 0 にし、積む箇所が 1 にする
+        let dirty = rewinds.then(|| {
+            let d = format!("%_ld{}", self.reg);
+            self.reg += 1;
+            self.ea(&format!("{d} = alloca i8, align 1"));
+            d
+        });
+        self.loop_dirty.push(dirty.clone());
         self.loop_try_depth.push(self.try_stack.len());
         self.loop_owned_depth.push(self.owned_scopes.len());
         head(self);
         self.gen_stmts(body);
         self.loop_owned_depth.pop();
         self.loop_try_depth.pop();
+        self.loop_dirty.pop();
         self.loop_stack.pop();
         self.br(&latch);
         self.start_block(&latch);
@@ -2364,7 +2380,17 @@ impl<'a> GenCtx<'a> {
                 self.br(header);
                 return;
             }
+            let dirty = dirty.expect("a loop that rewinds has its mark");
+            self.ec(&format!("store i8 0, ptr {dirty}"));
             self.code_buf.push_str(&tail);
+            // 積まなかった周は巻き戻さない（何も積まれていない・3-14 の ⅳ）
+            let (b_comp, b_next) = (self.fresh_blk(), self.fresh_blk());
+            let (d, pushed) = (self.fresh_reg(), self.fresh_reg());
+            self.ec(&format!("{d} = load i8, ptr {dirty}"));
+            self.ec(&format!("{pushed} = icmp ne i8 {d}, 0"));
+            self.br_cond(&pushed, &b_comp, &b_next);
+            self.start_block(&b_comp);
+            self.ec(&format!("store i8 0, ptr {dirty}"));
             let n = live.len();
             let (ins, outs) = if n == 0 {
                 ("null".to_string(), "null".to_string())
@@ -2393,6 +2419,8 @@ impl<'a> GenCtx<'a> {
                 self.ec(&format!("{v} = load i64, ptr {slot}"));
                 self.ec(&format!("store i64 {v}, ptr {p}"));
             }
+            self.br(&b_next);
+            self.start_block(&b_next);
         }
         self.br(header);
     }

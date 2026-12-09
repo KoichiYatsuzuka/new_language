@@ -712,6 +712,13 @@ When nothing is kept, a `for` over an iterator merges the rewind into the next r
 loop rewinds (`new_loop_fuse_slot` / `loop_fuse_slot`), so one callback per round instead of two. `break` skips the
 header, so the last round's values stay until the enclosing rewind (as before). The fetch moves the element out of the
 iterator's snapshot (`NativeIter::Items`) instead of cloning it.
+Only rounds that pushed are rewound (object_memory_plan.md 3-14 ⅳ): a rewinding loop has an `i8` mark `%_ldN` (`loop_dirty`, parallel
+to `loop_stack` and truncated with it in `emit_finallys`), cleared just after the save point; every push site (`note_push` →
+`mark_loops_dirty`) sets the marks of all enclosing rewinding loops, and the latch calls `CB_COMPACT_MANY` (clearing the mark) only
+when it is set. A body that pushes only on fallback paths no longer pays the callback every round. Marks of loops that end up not
+rewinding (no push site, or the fused `CB_ITER_NEXT_AT` form) are dead stores LLVM removes. Pushes `push_sites` stops counting
+(fallback regions, copy callbacks) still set the mark — at worst the old per-round rewind. Gate: −20k of 200k `COMPACT_MANY`
+(the rest are real pushes: discarded constructions, VM-boundary calls, calls of functions that may push — the caller cannot tell).
 
 **Calls inside a rewinding loop (object_memory_plan.md 3-1 ⅴ ③).** `loop_stack` entries carry a third field: whether the
 loop rewinds every round (`pre_pos` reachable, not a typed variant). In such a loop body, a direct call (`call_impl`) to a
@@ -1079,7 +1086,7 @@ copied by field 160 `copy_num_list` (Runtime: `deep_copy_unfrozen` of the block,
 into a temporary `%_owN` and moved in (`Put::ListCopy`). Either counts as a slot write, so a construction whose arguments are all
 written skips field 133 / 144. A null box / copy / child goes to the fallback, which drops the copy and hands the string to the arena
 (`settle_owned` → `CB_STR_SLOT_GIVE`). k5: `STR_CONCAT` and `INIT_SLOTS_AT` per round are gone, 52.7 → 37.9 ms (7730U); the per-round
-`COMPACT_MANY` stays (the fallback paths push).
+`COMPACT_MANY` went with 3-14 ⅳ (below, Loop Rewinds).
 
 **Borrow checks (3-12, D-1, `emit_borrow_ok`).** Fast paths read word 0 of the block (plain load): writes need `block::BORROW_BITS`
 (write bit + read count, not the shared bit) clear, reads need the word non-negative; a miss takes the old callback, which borrows and
