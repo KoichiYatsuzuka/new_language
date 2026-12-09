@@ -343,11 +343,13 @@ fn ann_ty(s: Option<&str>) -> Ty {
 fn static_slot_classes(stmts: &[Stmt]) -> HashMap<String, crate::interpreter::value::StaticSlotClass> {
     use crate::interpreter::value::{static_slot_layout, FieldTypeName};
     let mut defined: HashSet<&str> = HashSet::new();
+    let field_less = field_less_traits(stmts);
     let mut out = HashMap::new();
     for s in stmts {
         let Stmt::ClassDef { name, bases, body, template_params, .. } = s else { continue };
         if template_params.is_empty() {
-            let layout = static_slot_layout(bases, body, |n| {
+            let bases_ok = bases.iter().all(|b| field_less.contains(b.as_str()));
+            let layout = static_slot_layout(bases, body, bases_ok, |n| {
                 if defined.contains(n) { FieldTypeName::ArrowClass } else { FieldTypeName::Other }
             });
             if let Some(l) = layout {
@@ -357,6 +359,25 @@ fn static_slot_classes(stmts: &[Stmt]) -> HashMap<String, crate::interpreter::va
         }
     }
     out
+}
+
+/// このモジュールで宣言した、インスタンスのフィールドを持たない trait（object_memory_plan.md 3-4 の ⅱ）: 同じ名前の宣言がどれも型引数を
+/// 持たず、本体に `Field` が無いもの。これだけを実装するクラスの実行時の欄は自分のフィールドだけ（[`static_slot_classes`]）。
+///
+/// 例: `trait Shape: fn area(let self) -> float: ...` の `Shape` は入り、`trait HasId: mut id: int` の `HasId` は入らない
+fn field_less_traits(stmts: &[Stmt]) -> HashSet<&str> {
+    let mut with_fields: HashSet<&str> = HashSet::new();
+    let mut traits: HashSet<&str> = HashSet::new();
+    for s in stmts {
+        if let Stmt::TraitDef { name, template_params, body, .. } = s {
+            traits.insert(name);
+            if !template_params.is_empty() || body.iter().any(|m| matches!(m, Stmt::Field { .. })) {
+                with_fields.insert(name);
+            }
+        }
+    }
+    traits.retain(|t| !with_fields.contains(t));
+    traits
 }
 
 /// 欄の番地を覚えてよいフィールド（[`GenCtx::slot_fields`]）。`int8` などの幅のある型は、格納のときに切り詰める規則があるので

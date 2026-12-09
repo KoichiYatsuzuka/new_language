@@ -89,7 +89,9 @@ struct Scan {
     mstores: Vec<(String, String, String, String, usize)>,
     /// 仮引数を宣言として数えたか（[`GenCtx::addr_local_candidates`] は数え、仮引数の判定の走査は数えない）
     params_declared: bool,
-    args: Vec<(String, String, usize)>,
+    /// 名前の呼び出し `f(.., x, ..)` の素の名前の引数 → (名前, 呼ぶ名前, 位置, `func` の式の番地)。式の番地は、呼び出しが trait の仮引数を
+    /// 具体化した変種を呼ぶか（`GenCtx::spec_callee_at`・3-4 の ⅱ）を引くのに使う
+    args: Vec<(String, String, usize, usize)>,
     /// メソッドの呼び出し `x.m(.., w, ..)`（位置引数だけ）の素の名前の引数 → (名前, 受け手の名前, メソッド, 位置)。番地で受け取る仮引数への
     /// 引数なら外さない（3-10 の ⅻ）
     margs: Vec<(String, String, String, usize)>,
@@ -306,9 +308,10 @@ fn scan_expr(expr: &Expr, nested: bool, s: &mut Scan) {
         {
             let callee = ident_name(func).unwrap_or_default().to_string();
             s.bad.insert(callee.clone());
+            let addr = &**func as *const Expr as usize;
             for (i, a) in args.iter().enumerate() {
                 match ident_name(a.expr()) {
-                    Some(n) => s.args.push((n.to_string(), callee.clone(), i)),
+                    Some(n) => s.args.push((n.to_string(), callee.clone(), i, addr)),
                     None => scan_expr(a.expr(), nested, s),
                 }
             }
@@ -418,10 +421,12 @@ impl<'a> GenCtx<'a> {
             });
             // 引数に渡すのは、`let` の変数を、同じクラスを番地で受け取る仮引数へ渡すときだけ（呼ぶ先がローカルの名前なら外す）
             // `mut` の変数は、番地で受け取る `mut` 仮引数へ写さずに渡す（共有・3-10 の ⅶ）
-            let args_ok = s.args.iter().filter(|(n, _, _)| n == name).all(|(_, callee, i)| {
-                *is_let != self.mut_addr_params.contains(&(callee.clone(), *i))
+            // 呼ぶ先は、trait の仮引数を具体化した変種を呼ぶ呼び出しならその変種（3-4 の ⅱ・同じ呼び出しを生成でも変種へ向ける）
+            let args_ok = s.args.iter().filter(|(n, ..)| n == name).all(|(_, callee, i, addr)| {
+                let sym = self.spec_callee_at(*addr).unwrap_or_else(|| callee.clone());
+                *is_let != self.mut_addr_params.contains(&(sym.clone(), *i))
                     && !s.decls.contains_key(callee)
-                    && self.addr_params.get(callee).and_then(|v| v.get(*i)).is_some_and(|c| c.as_deref() == Some(class.as_str()))
+                    && self.addr_params.get(&sym).and_then(|v| v.get(*i)).is_some_and(|c| c.as_deref() == Some(class.as_str()))
             });
             // メソッドの引数は、受け手のクラスが確かな呼び出しの、同じクラスを番地で受け取る仮引数（同じ種類）へ渡すときだけ（3-10 の ⅻ）
             let margs_ok = s.margs.iter().filter(|(w, _, _, _)| w == name).all(|(_, recv, m, i)| {
@@ -697,12 +702,15 @@ impl<'a> GenCtx<'a> {
         if !super::param_prereadable(p, body) {
             return None;
         }
-        let fields = super::param_field_uses(body, &p.name).filter(|f| !f.is_empty())?;
-        let ok = fields.iter().all(|f| {
-            self.class_fields
-                .get(class)
-                .and_then(|m| m.get(f))
-                .is_some_and(|&t| matches!(t, Ty::Int | Ty::Float) && self.direct_read_plan(class, f, t).is_some())
+        // `p.f` の読みだけの本体。ほかの使い方（受け手 `p.m(..)` など）があれば下の `param_paths_readable` で見る（3-4 の ⅱ: 以前は
+        // ここで諦め、受け手にしか使わない仮引数〔trait の仮引数を具体化した変種の `s.area()`〕を番地で受け取らなかった）
+        let ok = super::param_field_uses(body, &p.name).filter(|f| !f.is_empty()).is_some_and(|fields| {
+            fields.iter().all(|f| {
+                self.class_fields
+                    .get(class)
+                    .and_then(|m| m.get(f))
+                    .is_some_and(|&t| matches!(t, Ty::Int | Ty::Float) && self.direct_read_plan(class, f, t).is_some())
+            })
         });
         // 子の数のフィールド `p.c.f` も読む本体（3-10 の ⅵ）: 出現を道ごとに見る（`param_field_uses` は `p.c` の `c` しか返さない）
         (ok || self.param_paths_readable(class, &p.name, body, false, params, cls)).then(|| class.to_string())
@@ -731,7 +739,7 @@ impl<'a> GenCtx<'a> {
         // 本体の中で同じ名前を束縛しない（`for p in ..`・入れ子の関数の仮引数など）
         !s.decls.contains_key(name)
             && !s.bad.contains(name)
-            && !s.args.iter().any(|(n, _, _)| n == name)
+            && !s.args.iter().any(|(n, ..)| n == name)
             // メソッドの引数に使う仮引数は今までどおり（受け手のクラスを決めるのに仮引数の並びが要る）
             && !s.margs.iter().any(|(w, _, _, _)| w == name)
             && s.uses.iter().filter(|(n, _, _)| n == name).all(|(_, attr, sub)| match sub {

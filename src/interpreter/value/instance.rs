@@ -1392,22 +1392,27 @@ pub enum FieldTypeName {
 }
 
 /// クラスの宣言（`Stmt::ClassDef` の `bases` と `body`）から欄の並びを求める（object_memory_plan.md 3-1 の ⅰ）。raw レイアウトを
-/// 持つクラス・trait を実装するクラス・フィールドが [`DIRECT_SLOT_FIELDS_MAX`] 以上のクラス・フィールドの無いクラスは `None`。
+/// 持つクラス・フィールドを持ちうる trait を実装するクラス・フィールドが [`DIRECT_SLOT_FIELDS_MAX`] 以上のクラス・フィールドの無いクラスは
+/// `None`。`field_less_bases` は「`bases` がどれもインスタンスのフィールドを宣言しない trait だと分かっている」こと: そのとき実行時の欄は
+/// 自分のフィールドだけで、基底の無いクラスと同じ並びになる（`Interpreter::build_field_index` は trait のフィールドを先頭に置く・
+/// object_memory_plan.md 3-4 の ⅱ）。
 ///
 /// 実行時の規則（`Interpreter::build_field_index` → `classify_field` → [`SlotDesc::for_fields`]）を宣言から写す。`name_of` は
 /// フィールドの型の名前（`[` を含まない、組み込みの数・文字列でない名前）が定義の時点で何か（実行時は `get_val` で引く）。
 /// ⚠ 静的な答えは**ヒント**: 実行時のクラスと合っているかは番地を返すコールバックが確かめる（[`ClassValue::matches_direct_desc`]）。
 ///
-/// 例: `static_slot_layout(&[], &body, |n| if n == "Vec3" { FieldTypeName::ArrowClass } else { FieldTypeName::Other })`
+/// 例: `static_slot_layout(&[], &body, false, |n| if n == "Vec3" { FieldTypeName::ArrowClass } else { FieldTypeName::Other })`
 pub fn static_slot_layout(
     bases: &[String],
     body: &[crate::ast::Stmt],
+    field_less_bases: bool,
     name_of: impl Fn(&str) -> FieldTypeName,
 ) -> Option<StaticSlotClass> {
     use crate::ast::{FieldKind, Stmt};
     use crate::type_check::InferredType;
     use crate::vm::op::TypeTag;
-    if !bases.is_empty() || static_class_layout(bases, body).is_some() {
+    // raw レイアウトは基底の無いクラスだけ（`RawLayout::for_class`）なので、trait を実装するクラスは数だけでも欄の並び
+    if (!bases.is_empty() && !field_less_bases) || static_class_layout(bases, body).is_some() {
         return None;
     }
     let mut fields: Vec<(String, bool)> = Vec::new();

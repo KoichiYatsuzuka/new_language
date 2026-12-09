@@ -28,3 +28,6 @@ check_eq([m.run_failing(False), m.run_failing_tri(False), m.trace], [5.0, 4.0, [
 check_eq(m.run_forward(), [9.0, 4.0, True, ["square", "circle2"]], "the parameter passed on")
 check_eq(m.run_mix(), 825, "more combinations than the limit")
 check_eq(m.mix(m.T5(1), m.T4(2)), 66, "from the VM")
+check_eq(m.run_dbl(), [4.5, 6.0, 6.0], "a default method of a trait")
+check_eq([m.dbl(m.Dbl(1.0)), m.Dbl(1.0).quad()], [3.0, 4.0], "a default method from the VM")
+check_eq([m.run_ids(), m.ids(m.Tagged(1, 0.0))], [32, 3], "a trait with a field")

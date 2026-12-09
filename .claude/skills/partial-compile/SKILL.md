@@ -457,6 +457,13 @@ used (`GenCtx::spec_callee`, `spec::base_symbol`). Variants are not exported and
 which stays compiled as before); at most 16 per function in call-site order (D-10), later combinations call the original.
 `callee_fn_name` strips `$as.…`. `scripts/native_ir_abi_check.py` accepts `$` / `.` in symbols. Gate: `gate/ffi/native_spec.ar`.
 
+Block addresses (3-4 ⅱ): a class whose bases are only traits that declare no instance fields (`field_less_traits`) has the
+same runtime slot order as a class without bases (`build_field_index` puts trait fields first), so `static_slot_layout(..,
+field_less_bases, ..)` gives it a slot layout (raw layouts stay base-less only) and its methods get `_blk`. A `let` param used
+only as a `_blk` receiver is an address param (`addr_param_class` falls through to `param_paths_readable` when
+`param_field_uses` is `None`), so `f$as.C_pre(.., ptr %_bpaN)` calls `C__m_blk`. The caller's local scan (`Scan::args`
+keeps the call's `func` address) resolves the variant via `GenCtx::spec_callee_at`, so `let` locals are passed by address.
+
 #### `@f_typed` (public — 統一 typed ABI、zero-TLS)
 
 ```llvm

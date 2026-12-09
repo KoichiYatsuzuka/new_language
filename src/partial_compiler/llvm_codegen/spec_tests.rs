@@ -17,8 +17,10 @@ fn ir_and_exports(src: &str) -> (String, Vec<String>) {
 
 /// 関数 `sym` の本体（`define` の行から `}` の前まで）。
 fn body_of(ir: &str, sym: &str) -> String {
-    let start = ir.find(&format!("@{sym}(")).and_then(|i| ir[..i].rfind("define ")).unwrap_or_else(|| panic!("{sym} is defined:\n{ir}"));
-    ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    let pat = format!("@{sym}(");
+    let lines: Vec<&str> = ir.lines().skip_while(|l| !(l.starts_with("define ") && l.contains(&pat))).collect();
+    assert!(!lines.is_empty(), "{sym} is defined:\n{ir}");
+    lines.into_iter().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
 }
 
 const SHAPES: &str = "trait Shape:
@@ -70,8 +72,9 @@ fn drive() -> float:
         assert!(ir.contains(&format!("@{sym}(")), "{sym}:\n{ir}");
     }
     let drive = body_of(&ir, "drive_impl");
-    for (callee, n) in [("total$as.Square_impl", 1), ("total$as.Circle_impl", 1), ("total_impl", 1), ("twice$as.Square_impl", 1)] {
-        assert_eq!(drive.matches(&format!("@{callee}(")).count(), n, "{callee}:\n{drive}");
+    // 変種は番地を渡せれば `_pre`、渡せなければ `_impl`（3-4 の ⅱ）
+    for (callee, n) in [("total$as.Square_", 1), ("total$as.Circle_", 1), ("total_impl", 1), ("twice$as.Square_", 1)] {
+        assert_eq!(drive.matches(&format!("@{callee}")).count(), n, "{callee}:\n{drive}");
     }
     // 変種は `s.area()` をクラスを確かめずに直接呼ぶ（元の関数は受け手のクラスを確かめる）
     let spec = body_of(&ir, "total$as.Square_fast");
@@ -125,4 +128,57 @@ fn at_most_sixteen_variants_per_function() {
     assert_eq!(drive.matches("@mix_impl(").count(), 25 - 16, "{drive}");
     // 見つけた順に作る: 最後の組（T5, T5）は元の関数
     assert!(ir.contains("@mix$as.T1.T1_impl(") && ir.contains("@mix$as.T4.T1_impl(") && !ir.contains("@mix$as.T5.T5_impl("), "{ir}");
+}
+
+/// 変種の仮引数を番地で受け取る（object_memory_plan.md 3-4 の ⅱ）: フィールドを持たない trait だけを実装するクラスは欄の並びを持つ
+/// （メソッドに `_blk` ができる）ので、受け手にしか使わない仮引数も番地で受け取り（`_pre`）、`s.area()` は `_blk` を呼ぶ。呼ぶ側は `let` の
+/// ローカルの番地を渡し、入口でフィールドをコールバックで先読みしない。フィールドを持つ trait を実装するクラスは今までどおり。
+#[test]
+fn specialized_receivers_take_block_addresses() {
+    let src = format!(
+        "{SHAPES}
+trait HasId:
+    mut id: int
+    fn ident(let self) -> int:
+        ...
+
+class Tagged(HasId):
+    mut w: float
+
+    fn ident(let self) -> int:
+        return self.id
+
+fn total(let s: Shape, let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += s.area()
+        i += 1
+    return acc
+
+fn ids(let t: HasId) -> int:
+    return t.ident()
+
+fn drive() -> float:
+    let sq = Square(2.0)
+    let tg = Tagged(1, 2.0)
+    return total(sq, 3) + float(ids(tg))
+"
+    );
+    let (ir, _) = ir_and_exports(&src);
+    assert!(ir.contains("@Square__area_blk(") && !ir.contains("@Tagged__ident_blk("), "{ir}");
+    let spec = body_of(&ir, "total$as.Square_pre");
+    assert!(spec.contains("ptr %_bpa0") && spec.contains("call double @Square__area_blk("), "{spec}");
+    let field_ics = |body: &str| {
+        [super::CB_GET_FLOAT_FIELD_IC, super::CB_GET_INT_FIELD_IC]
+            .iter()
+            .map(|n| body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count())
+            .sum::<usize>()
+    };
+    assert_eq!(field_ics(&spec), 1, "only the miss path reads through the callback:\n{spec}");
+    let drive = body_of(&ir, "drive_impl");
+    let call = drive.lines().find(|l| l.contains("@total$as.Square_pre(")).unwrap_or_else(|| panic!("{drive}"));
+    assert!(!call.contains("ptr null"), "{call}");
+    // フィールドを持つ trait の実装クラスは番地で受け取らない
+    assert!(!ir.contains("@ids$as.Tagged_pre("), "{ir}");
 }

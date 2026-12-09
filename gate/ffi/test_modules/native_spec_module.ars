@@ -147,3 +147,48 @@ fn mix(a: Tag, b: Tag) -> int:
 
 fn run_mix() -> int:
     ...
+
+trait Doubler:
+    fn base(self) -> float:
+        ...
+    fn doubled(self) -> float:
+        ...
+
+
+class Dbl(Doubler):
+    mut v: float
+    fn base(self) -> float:
+        ...
+    fn quad(self) -> float:
+        ...
+    fn doubled(self) -> float:
+        ...
+    fn __init__(mut self, v: float) -> None:
+        ...
+
+
+fn dbl(d: Doubler) -> float:
+    ...
+
+fn run_dbl() -> list[float]:
+    ...
+
+trait HasId:
+    mut id: int
+    fn ident(self) -> int:
+        ...
+
+
+class Tagged(HasId):
+    mut w: float
+    fn ident(self) -> int:
+        ...
+    fn __init__(mut self, id: int, w: float) -> None:
+        ...
+
+
+fn ids(t: HasId) -> int:
+    ...
+
+fn run_ids() -> int:
+    ...

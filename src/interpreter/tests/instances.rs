@@ -500,7 +500,8 @@ class Empty:
 /// クラスの宣言から静的に求めた欄の並び（コンパイル済みコードが使う・object_memory_plan.md 3-1 の ⅰ）が、実行時のクラスの欄の
 /// 並びと一致する（`matches_direct_desc`。番地を返すコールバックが確かめるのと同じ照合）。フィールドの型の名前が Arrow のクラスかは、
 /// 定義の時点の束縛で決まる: 前に定義したクラスは番地の欄、後に定義するクラス・trait・組み込みのクラスは `Value` の欄。
-/// raw レイアウトのクラス・trait を実装するクラスは対象外、private のフィールドを持つクラスは並びが同じでも直接の道の対象にならない。
+/// raw レイアウトのクラス・フィールドを持つ trait を実装するクラスは対象外（フィールドの無い trait だけなら数だけでも欄の並び・3-4 の ⅱ）、
+/// private のフィールドを持つクラスは並びが同じでも直接の道の対象にならない。
 #[test]
 fn test_static_slot_layout_matches_runtime_class() {
     use crate::interpreter::value::{direct_slot_field_info, static_slot_layout, FieldTypeName};
@@ -539,6 +540,13 @@ class Hidden:
     mut name: str
     private:
     mut secret: int
+trait HasId:
+    mut id: int
+class WithFieldTrait(HasId):
+    mut name: str
+class WithTraitNums(Named):
+    mut x: float
+    mut n: int
 ";
     let (stmts, mut interp) = prepare(src).expect("parse");
     for stmt in &stmts {
@@ -552,7 +560,9 @@ class Hidden:
             Some(Value::Class(c)) => c,
             other => panic!("expected class {name}, got {other:?}"),
         };
-        let stat = static_slot_layout(bases, body, |n| {
+        // フィールドを持たない trait だけを実装するクラスは、基底の無いクラスと同じ並び（3-4 の ⅱ・`field_less_traits`）
+        let field_less = bases.iter().all(|b| b == "Named");
+        let stat = static_slot_layout(bases, body, field_less, |n| {
             if defined.iter().any(|d| d == n) { FieldTypeName::ArrowClass } else { FieldTypeName::Other }
         });
         defined.push(name.clone());
@@ -574,8 +584,10 @@ class Hidden:
             ("Body", true, true),
             ("Later", true, true),
             ("OnlyValues", true, true),
-            ("WithTrait", false, false),
+            ("WithTrait", true, true),
             ("Hidden", true, false),
+            ("WithFieldTrait", false, false),
+            ("WithTraitNums", true, true),
         ]
     );
 }

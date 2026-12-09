@@ -205,3 +205,45 @@ fn run_mix() -> int:
     t += mix(d, a) + mix(d, b) + mix(d, c) + mix(d, d) + mix(d, e)
     t += mix(e, a) + mix(e, b) + mix(e, c) + mix(e, d) + mix(e, e)
     return t
+
+# trait の既定のメソッド（クラスが持たない）を呼ぶ: フィールドの無い trait の実装クラスは番地で読める（3-4 の ⅱ）
+trait Doubler:
+    fn base(let self) -> float:
+        ...
+    fn doubled(let self) -> float:
+        return self.base() * 2.0
+
+class Dbl(Doubler):
+    mut v: float
+
+    fn base(let self) -> float:
+        return self.v
+
+    fn quad(let self) -> float:
+        return self.doubled() * 2.0
+
+fn dbl(let d: Doubler) -> float:
+    return d.doubled() + d.base()
+
+fn run_dbl() -> list[float]:
+    let x = Dbl(1.5)
+    return [dbl(x), x.quad(), dbl(Dbl(2.0))]
+
+# フィールドを持つ trait の実装クラス（欄の並びを静的に決めない・今までの道）
+trait HasId:
+    mut id: int
+    fn ident(let self) -> int:
+        ...
+
+class Tagged(HasId):
+    mut w: float
+
+    fn ident(let self) -> int:
+        return self.id + 1
+
+fn ids(let t: HasId) -> int:
+    return t.ident() + t.id
+
+fn run_ids() -> int:
+    let tg = Tagged(5, 2.0)
+    return ids(tg) + ids(Tagged(10, 0.5))

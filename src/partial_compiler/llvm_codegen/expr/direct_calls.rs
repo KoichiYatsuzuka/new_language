@@ -364,7 +364,12 @@ impl<'a> GenCtx<'a> {
     ///
     /// 例: `loop(sq, 3)`（`sq: Square`・`loop` の仮引数が `let s: Shape`）は `Some("loop$as.Square")`
     pub(in crate::partial_compiler::llvm_codegen) fn spec_callee(&self, func: &Expr) -> Option<String> {
-        let key = (spec::base_symbol(&self.lift_fn).to_string(), func as *const Expr as usize);
+        self.spec_callee_at(func as *const Expr as usize)
+    }
+
+    /// [`Self::spec_callee`] の、`func` の式の番地で引く版（走査が覚えた呼び出し・3-4 の ⅱ）。
+    pub(in crate::partial_compiler::llvm_codegen) fn spec_callee_at(&self, func_addr: usize) -> Option<String> {
+        let key = (spec::base_symbol(&self.lift_fn).to_string(), func_addr);
         self.spec_calls.get(&key).filter(|s| self.module_fns.contains(s.as_str())).cloned()
     }
 
