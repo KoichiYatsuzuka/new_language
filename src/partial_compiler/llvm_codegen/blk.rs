@@ -327,7 +327,7 @@ impl<'a> GenCtx<'a> {
         } else {
             return None;
         };
-        let sym = method_symbol(&recv_class, attr);
+        let sym = self.method_callee(&recv_class, attr, args);
         if !self.blk_ok.contains(&sym) || !self.direct_callee(&sym, args.len(), true) {
             return None;
         }
@@ -479,7 +479,7 @@ impl<'a> GenCtx<'a> {
             return None;
         }
         let recv = self.receiver_class(object)?;
-        let sym = method_symbol(&recv.class, attr);
+        let sym = self.method_callee(&recv.class, attr, args);
         if !self.blk_ok.contains(&sym) || !self.direct_callee(&sym, args.len(), true) {
             return None;
         }

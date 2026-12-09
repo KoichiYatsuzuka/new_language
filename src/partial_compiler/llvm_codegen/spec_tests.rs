@@ -262,3 +262,37 @@ fn drive() -> int:
     assert_eq!(type_tests(&body_of(&ir, "kind$as.Square_impl")), 1, "only the protocol stays");
     assert_eq!(type_tests(&body_of(&ir, "kind_impl")), 5, "the original tests every type at run time");
 }
+
+/// メソッドの仮引数も具体化する（3-4 の ⅳ の ③）: 受け手のクラスが分かる呼び出し（ローカル・`self`）は仮引数を具体化したメソッドの変種を
+/// 呼び、変種の本体の `self.m(s)` も変種を呼ぶ。変種は `_tl` を持たず、引数の型が trait のままの呼び出しは元のメソッドを呼ぶ。
+#[test]
+fn method_params_are_specialized() {
+    let src = format!(
+        "{SHAPES}
+class Ball:
+    mut hits: int
+
+    fn hit(mut self, let s: Shape) -> float:
+        self.hits += 1
+        return s.area()
+
+    fn hit_twice(mut self, let s: Shape) -> float:
+        return self.hit(s) + self.hit(s)
+
+fn drive() -> float:
+    mut b = Ball(0)
+    let anything: Shape = Circle(1.0)
+    return b.hit(Square(2.0)) + b.hit_twice(Circle(1.0)) + b.hit(anything)
+"
+    );
+    let (ir, exports) = ir_and_exports(&src);
+    let drive = body_of(&ir, "drive_impl");
+    for callee in ["@Ball__hit$as.Square_", "@Ball__hit_twice$as.Circle_"] {
+        assert!(drive.contains(callee), "{callee}:\n{drive}");
+    }
+    assert!(drive.contains("@Ball__hit_pre(") || drive.contains("@Ball__hit_impl("), "the original for a trait argument:\n{drive}");
+    let twice = ["impl", "pre"].iter().map(|v| format!("Ball__hit_twice$as.Circle_{v}")).map(|s| body_of(&ir, &s)).collect::<String>();
+    assert!(twice.contains("@Ball__hit$as.Circle_"), "{twice}");
+    assert!(!ir.contains("$as.Square_tl(") && !ir.contains("$as.Circle_tl("), "{ir}");
+    assert!(exports.iter().all(|e| !e.contains('$')), "{exports:?}");
+}

@@ -15,6 +15,9 @@
 //   クラスは変わらない
 // - 変種の本体が具体化した仮引数をそのまま渡す呼び出し（`g(s)`）は、変種のシンボルで引く表に、仮引数のクラスで具体化した変種を載せる
 //   （3-4 の ⅳ・変種から作った変種もさらに歩く）
+// - メソッド（3-4 の ⅳ の ③）: 受け手のクラスが静的に分かる呼び出し `x.m(..)`（`self`・静的な型がこのモジュールのクラスの式・変種の
+//   具体化した仮引数）を、仮引数を具体化したメソッドの変種 `C__m$as.X` へ向ける。表は呼び出しの引数の並び（`args` の番地）で引く
+//   （自由関数は `func` の式の番地）。特殊メソッド（`__init__`・演算子）は呼び出しの形が違うので具体化しない
 
 use std::collections::{HashMap, HashSet};
 
@@ -46,7 +49,7 @@ pub(super) fn base_symbol(sym: &str) -> &str {
 /// 具体化の計画（[`plan`] の結果）。
 ///
 /// - `variants`: 作る変種 (元の関数の `eligible` の添字, 変種のシンボル, 注釈を書き換えた仮引数)
-/// - `calls`: (呼ぶ関数のシンボル, 呼び出しの `func` の式の番地) → 呼ぶ変種のシンボル。呼ぶ関数が変種なら、元の関数のシンボルの行は
+/// - `calls`: (呼ぶ関数のシンボル, 呼び出しの `func` の式の番地（メソッドの呼び出しは引数の並びの番地）) → 呼ぶ変種のシンボル。呼ぶ関数が変種なら、元の関数のシンボルの行は
 ///   本体の引数の静的な型で決めたもの、変種のシンボルの行は具体化した仮引数を渡す呼び出し（先に変種のシンボルで引く・
 ///   `GenCtx::spec_callee_at`）
 #[derive(Default)]
@@ -65,7 +68,7 @@ impl SpecPlan {
                 EligibleFn {
                     symbol: sym.clone(),
                     orig_name: base.orig_name,
-                    class_name: None,
+                    class_name: base.class_name.clone(),
                     params,
                     return_type: base.return_type,
                     body: base.body,
@@ -77,7 +80,7 @@ impl SpecPlan {
     }
 }
 
-/// 具体化する関数 1 つ: `eligible` の添字と、具体化する仮引数の位置。
+/// 具体化する関数 1 つ: `eligible` の添字と、具体化する仮引数の位置（メソッドは `self` を 0 番に数える）。
 struct Callee {
     index: usize,
     positions: Vec<usize>,
@@ -125,11 +128,15 @@ pub(super) fn plan(
         return SpecPlan::default();
     }
 
-    let mut callees: HashMap<&str, Callee> = HashMap::new();
+    // 自由関数は名前で、メソッドはシンボル（`C__m`）で引く
+    let mut callees: HashMap<String, Callee> = HashMap::new();
     for (index, f) in eligible.iter().enumerate() {
+        let method_ok = |c: &str| {
+            classes.contains(c) && !f.orig_name.starts_with("__") && f.params.first().is_some_and(|p| p.name == "self")
+        };
         if f.is_gen
             || f.internal
-            || f.class_name.is_some()
+            || !f.class_name.as_deref().is_none_or(method_ok)
             || len_variant::is_len_variant(&f.symbol)
             || lifted_calls.contains_key(&f.symbol)
             || f.params.iter().any(|p| p.default.is_some() || p.variadic)
@@ -146,7 +153,8 @@ pub(super) fn plan(
             .map(|(i, _)| i)
             .collect();
         if !positions.is_empty() {
-            callees.insert(f.orig_name, Callee { index, positions, n_params: f.params.len() });
+            let key = if f.class_name.is_some() { f.symbol.clone() } else { f.orig_name.to_string() };
+            callees.insert(key, Callee { index, positions, n_params: f.params.len() });
         }
     }
     if callees.is_empty() {
@@ -157,7 +165,8 @@ pub(super) fn plan(
     let no_params = HashMap::new();
     let mut sites: Vec<(String, usize, usize, Vec<String>)> = Vec::new();
     for caller in eligible {
-        sites.extend(sites_in(caller.symbol.clone(), caller.body, &no_params, &callees, &classes, annotations));
+        let ctx = Caller { symbol: caller.symbol.clone(), class: caller.class_name.as_deref(), known: &no_params };
+        sites.extend(sites_in(&ctx, caller.body, &callees, &classes, annotations));
     }
 
     let mut plan = SpecPlan::default();
@@ -175,7 +184,7 @@ pub(super) fn plan(
                 found.push(combo.clone());
                 let base = &eligible[index];
                 let mut params = base.params.to_vec();
-                let positions = &callees[base.orig_name].positions;
+                let positions = &callees[&callee_key(base)].positions;
                 for (&i, c) in positions.iter().zip(&combo) {
                     params[i].type_ann = Some(c.clone());
                 }
@@ -187,53 +196,75 @@ pub(super) fn plan(
             break;
         }
         for (index, sym, params) in &plan.variants[walked..] {
-            let known: HashMap<&str, String> = callees[eligible[*index].orig_name]
+            let known: HashMap<&str, String> = callees[&callee_key(&eligible[*index])]
                 .positions
                 .iter()
                 .filter_map(|&i| Some((params[i].name.as_str(), params[i].type_ann.clone()?)))
                 .collect();
-            sites.extend(sites_in(sym.clone(), eligible[*index].body, &known, &callees, &classes, annotations));
+            let ctx = Caller { symbol: sym.clone(), class: eligible[*index].class_name.as_deref(), known: &known };
+            sites.extend(sites_in(&ctx, eligible[*index].body, &callees, &classes, annotations));
         }
         walked = plan.variants.len();
     }
     plan
 }
 
-/// `body`（シンボル `caller` の関数の本体）の中の、具体化する関数の呼び出しのうち、具体化する位置の引数のクラスがどれも分かるもの。
-/// 引数のクラスは、`known`（変種の具体化した仮引数の名前 → クラス）の名前ならそのクラス、ほかは静的な型がこのモジュールのクラスのもの。
-/// `known` が空でなければ、`known` の名前を 1 つも渡さない呼び出しは返さない（元の関数の本体の行と同じになるため）。
+/// [`plan`] の表で関数を引く名前: 自由関数は名前、メソッドはシンボル。
+fn callee_key(f: &EligibleFn) -> String {
+    if f.class_name.is_some() { f.symbol.clone() } else { f.orig_name.to_string() }
+}
+
+/// 呼び出しを集める関数: シンボル・メソッドならクラス（`self` のクラス）・変種なら具体化した仮引数の名前 → クラス（元の関数は空）。
+struct Caller<'k> {
+    symbol: String,
+    class: Option<&'k str>,
+    known: &'k HashMap<&'k str, String>,
+}
+
+/// `body`（`caller` の本体）の中の、具体化する関数・メソッドの呼び出しのうち、具体化する位置の引数のクラスがどれも分かるもの。
+/// 引数・受け手のクラスは、`known` の名前ならそのクラス、`self` ならメソッドのクラス、ほかは静的な型がこのモジュールのクラスのもの。
+/// `known` が空でなければ、`known` の名前を 1 つも使わない呼び出しは返さない（元の関数の本体の行と同じになるため）。
 fn sites_in(
-    caller: String,
+    caller: &Caller,
     body: &[Stmt],
-    known: &HashMap<&str, String>,
-    callees: &HashMap<&str, Callee>,
+    callees: &HashMap<String, Callee>,
     classes: &HashSet<&str>,
     annotations: &AstAnnotations,
 ) -> Vec<(String, usize, usize, Vec<String>)> {
     let mut out = Vec::new();
     calls_in(body, &mut |func, args| {
-        let Some(callee) = ident_name(func).and_then(|n| callees.get(n)) else { return };
-        if args.len() != callee.n_params || !args.iter().all(|a| matches!(a, CallArg::Positional(_))) {
+        let mut uses_known = false;
+        let mut class_of = |e: &Expr| -> Option<String> {
+            if let Some(c) = ident_name(e).and_then(|n| caller.known.get(n)) {
+                uses_known = true;
+                return Some(c.clone());
+            }
+            if ident_name(e) == Some("self") {
+                return caller.class.map(str::to_string);
+            }
+            match annotatable_node_id(e).filter(|n| *n != 0).and_then(|n| annotations.resolved_type(n)) {
+                Some(InferredType::NamedInstance(c)) if classes.contains(c.as_str()) => Some(c.clone()),
+                _ => None,
+            }
+        };
+        // (呼ばれる関数, 引数の前に数える仮引数の数, 表のキー)
+        let (callee, skip, key) = match func {
+            Expr::Attr { object, attr, .. } if !args.is_empty() => {
+                let Some(c) = class_of(object) else { return };
+                let Some(callee) = callees.get(&super::method_symbol(&c, attr)) else { return };
+                (callee, 1, args.as_ptr() as usize)
+            }
+            _ => match ident_name(func).and_then(|n| callees.get(n)) {
+                Some(callee) => (callee, 0, func as *const Expr as usize),
+                None => return,
+            },
+        };
+        if args.len() + skip != callee.n_params || !args.iter().all(|a| matches!(a, CallArg::Positional(_))) {
             return;
         }
-        let mut uses_known = false;
-        let combo: Option<Vec<String>> = callee
-            .positions
-            .iter()
-            .map(|&i| {
-                let arg = args[i].expr();
-                if let Some(c) = ident_name(arg).and_then(|n| known.get(n)) {
-                    uses_known = true;
-                    return Some(c.clone());
-                }
-                match annotatable_node_id(arg).filter(|n| *n != 0).and_then(|n| annotations.resolved_type(n)) {
-                    Some(InferredType::NamedInstance(c)) if classes.contains(c.as_str()) => Some(c.clone()),
-                    _ => None,
-                }
-            })
-            .collect();
-        if let Some(combo) = combo.filter(|_| known.is_empty() || uses_known) {
-            out.push((caller.clone(), func as *const Expr as usize, callee.index, combo));
+        let combo: Option<Vec<String>> = callee.positions.iter().map(|&i| class_of(args[i - skip].expr())).collect();
+        if let Some(combo) = combo.filter(|_| caller.known.is_empty() || uses_known) {
+            out.push((caller.symbol.clone(), key, callee.index, combo));
         }
     });
     out
@@ -282,7 +313,8 @@ fn spec_symbol(base: &str, combo: &[String]) -> String {
     format!("{base}{SPEC_MARK}{}", combo.join("."))
 }
 
-/// `stmts` の中（同じフレームの制御の本体と式の中のブロック）の、名前を呼ぶ呼び出し `f(..)` ごとに `out(func, 引数)` を呼ぶ。
+/// `stmts` の中（同じフレームの制御の本体と式の中のブロック）の、名前を呼ぶ呼び出し `f(..)` とメソッドの呼び出し `x.m(..)` ごとに
+/// `out(func, 引数)` を呼ぶ。
 fn calls_in(stmts: &[Stmt], out: &mut dyn FnMut(&Expr, &[CallArg])) {
     for s in stmts {
         crate::stmt_walk::each_subpart(s, &mut |p| match p {
@@ -305,7 +337,7 @@ fn calls_in(stmts: &[Stmt], out: &mut dyn FnMut(&Expr, &[CallArg])) {
 /// [`calls_in`] の式の版。
 fn calls_in_expr(e: &Expr, out: &mut dyn FnMut(&Expr, &[CallArg])) {
     if let Expr::Call { func, args, .. } = e {
-        if ident_name(func).is_some() {
+        if ident_name(func).is_some() || matches!(**func, Expr::Attr { .. }) {
             out(func, args);
         }
     }

@@ -374,6 +374,22 @@ impl<'a> GenCtx<'a> {
         own.or_else(base).filter(|s| self.module_fns.contains(s.as_str())).cloned()
     }
 
+    /// 受け手のクラスが `class` のメソッドの呼び出し `x.method(args)` で呼ぶシンボル: 仮引数を具体化したメソッドの変種があればそれ
+    /// （object_memory_plan.md 3-4 の ⅳ の ③・表は引数の並びの番地で引く）、無ければ `C__method`。変種は受け手のクラスが表を作ったときと
+    /// 同じときだけ使う。
+    ///
+    /// 例: `b.hit(sq)`（`b: Ball`・`hit(let self, let s: Shape)`・`sq: Square`）は `"Ball__hit$as.Square"`
+    pub(in crate::partial_compiler::llvm_codegen) fn method_callee(&self, class: &str, method: &str, args: &[CallArg]) -> String {
+        let sym = super::super::method_symbol(class, method);
+        if args.is_empty() {
+            return sym;
+        }
+        match self.spec_callee_at(args.as_ptr() as usize) {
+            Some(s) if spec::base_symbol(&s) == sym => s,
+            _ => sym,
+        }
+    }
+
     /// `name` が**このモジュールでコンパイルされた関数**か（＝`@{name}_impl` を直接呼べるか）。
     ///
     /// ⚠ `locals` を必ず除く。同名のローカル変数があるとそちらが優先されるので、

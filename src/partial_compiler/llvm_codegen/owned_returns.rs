@@ -92,7 +92,7 @@ impl<'a> GenCtx<'a> {
         }
         let Expr::Attr { object, attr, .. } = &**func else { return None };
         let r = self.receiver_class(object).filter(|r| !r.guarded)?;
-        let sym = super::method_symbol(&r.class, attr);
+        let sym = self.method_callee(&r.class, attr, args);
         if !self.direct_callee(&sym, args.len(), true) {
             return None;
         }
@@ -111,7 +111,7 @@ impl<'a> GenCtx<'a> {
             return None;
         }
         let r = self.receiver_class(object).filter(|r| !r.guarded)?;
-        let sym = super::method_symbol(&r.class, attr);
+        let sym = self.method_callee(&r.class, attr, args);
         if !self.direct_callee(&sym, args.len(), true) || self.fn_sigs[&sym].ret != Ty::Handle {
             return None;
         }

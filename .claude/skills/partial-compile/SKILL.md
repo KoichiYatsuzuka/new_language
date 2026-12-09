@@ -472,6 +472,11 @@ Protocols and local names are tested at run time (`is_type_of_class`).
 `mut` params and passing on (3-4 ⅳ ①②): a `mut` param is specialized when no body (nested fns / `gen` / `async` included)
 rebinds its name (`spec::rebinds`). Each variant's body is walked again: a call that passes a specialized param on (`g(s)`) is
 mapped under the **variant's** symbol to `g$as.C`; `spec_callee_at` looks up `(lift_fn, addr)` first, then the base symbol.
+Methods (3-4 ⅳ ③): a method of a once-declared class (has `self`, not a dunder) is specialized too (`C__m$as.X`, keeps
+`class_name`). The receiver's class comes from `self`, a variant's specialized param, or the static type. Method calls are keyed
+by the call's `args` address; codegen resolves the symbol with `GenCtx::method_callee(class, method, args)` on the direct-call
+paths (`gen_method_call_expr`, `gen_call`, `gen_addr_method_call`, the `_blk` paths). The `$len` path and `owned_locals`'
+receiver-argument scan still use the original method (args are not passed by address; the variant's entry takes the block).
 
 #### `@f_typed` (public — 統一 typed ABI、zero-TLS)
 

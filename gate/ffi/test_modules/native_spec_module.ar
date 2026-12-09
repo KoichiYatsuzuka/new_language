@@ -327,3 +327,33 @@ fn run_mut_params() -> list[float]:
     mut b3 = Bar(1.0)
     let v = grow_in_nested(b3)
     return [x, b.len, y, d.rad, z, b2.len, w, d2.rad, v, b3.len]
+
+# メソッドの仮引数（3-4 の ⅳ の ③）: 受け手のクラスが分かる呼び出し（ローカル・`self`・具体化した仮引数）は、仮引数を具体化した
+# メソッドの変種を呼ぶ。VM からの呼び出しと、引数の型が trait のままの呼び出しは元のメソッド
+class Ball:
+    mut hits: int
+
+    fn hit(mut self, let s: Shape) -> float:
+        self.hits += 1
+        return s.area() + float(self.hits)
+
+    fn hit_twice(mut self, let s: Shape) -> float:
+        return self.hit(s) + self.hit(s)
+
+    fn kind_of(let self, let s: Shape) -> str:
+        if s is Square:
+            return "square"
+        return s.name()
+
+fn bounce(mut b: Ball, let s: Shape) -> float:
+    return b.hit(s)
+
+fn run_methods() -> list[Any]:
+    mut b = Ball(0)
+    let sq = Square(2.0)
+    let anything: Shape = Circle(1.0, 0)
+    let x = b.hit(sq)
+    let y = b.hit_twice(Circle(1.0, 0))
+    let z = bounce(b, sq)
+    let w = b.hit(anything)
+    return [x, y, z, w, b.hits, b.kind_of(sq), b.kind_of(Tri(1.0)), b.kind_of(anything)]

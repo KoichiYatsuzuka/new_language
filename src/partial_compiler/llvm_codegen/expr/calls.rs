@@ -652,7 +652,7 @@ impl<'a> GenCtx<'a> {
         if let Expr::Attr { object, attr, .. } = func {
             let receiver = self.receiver_class(object);
             if let Some(Receiver { class: cls, guarded }) = &receiver {
-                let sym = method_symbol(cls, attr);
+                let sym = self.method_callee(cls, attr, args);
                 if self.direct_callee(&sym, args.len(), true) {
                     let ret_ty = self.fn_sigs.get(&sym).map(|s| s.ret).unwrap_or(Ty::Handle);
 
@@ -771,7 +771,7 @@ impl<'a> GenCtx<'a> {
             // If the method was compiled in this module, call its _impl directly —
             // no CB_CALL_METHOD overhead, no NATIVE_METHODS table lookup.
             if let Some(Receiver { class: cls, guarded }) = self.receiver_class(object) {
-                let sym = crate::partial_compiler::llvm_codegen::method_symbol(&cls, &key);
+                let sym = self.method_callee(&cls, &key, args);
                 if self.direct_callee(&sym, args.len(), true) {
                     if !guarded {
                         // 印を付けた呼び出し（`let p = self.m(..)` など・3-10 の ⅻ）は `@{sym}_own` を呼ぶ
