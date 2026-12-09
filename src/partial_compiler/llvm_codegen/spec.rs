@@ -11,6 +11,10 @@
 // - 引数の型は型検査の静的な型だけで決める（D-6: 型は静的に決まる。クラスは trait しか継承できないので、静的な型がクラスなら実行時の値は
 //   そのクラスのインスタンス）。`Any`・trait・Union・ほかのモジュールのクラス・`new_type` は具体化しない
 // - 実行時に関数の名前で引くもの（`let` の仮引数の写しを省けるか・`GenCtx::callee_fn_name`）は元の名前で引く
+// - `mut` の仮引数は、本体（入れ子の関数・`async` の本体を含む）が名前を束縛し直さないものだけ具体化する（3-4 の ⅳ）。中身を書き換えても
+//   クラスは変わらない
+// - 変種の本体が具体化した仮引数をそのまま渡す呼び出し（`g(s)`）は、変種のシンボルで引く表に、仮引数のクラスで具体化した変種を載せる
+//   （3-4 の ⅳ・変種から作った変種もさらに歩く）
 
 use std::collections::{HashMap, HashSet};
 
@@ -42,7 +46,9 @@ pub(super) fn base_symbol(sym: &str) -> &str {
 /// 具体化の計画（[`plan`] の結果）。
 ///
 /// - `variants`: 作る変種 (元の関数の `eligible` の添字, 変種のシンボル, 注釈を書き換えた仮引数)
-/// - `calls`: (呼ぶ関数のシンボル, 呼び出しの `func` の式の番地) → 呼ぶ変種のシンボル
+/// - `calls`: (呼ぶ関数のシンボル, 呼び出しの `func` の式の番地) → 呼ぶ変種のシンボル。呼ぶ関数が変種なら、元の関数のシンボルの行は
+///   本体の引数の静的な型で決めたもの、変種のシンボルの行は具体化した仮引数を渡す呼び出し（先に変種のシンボルで引く・
+///   `GenCtx::spec_callee_at`）
 #[derive(Default)]
 pub(super) struct SpecPlan {
     pub(super) variants: Vec<(usize, String, Vec<Param>)>,
@@ -81,9 +87,11 @@ struct Callee {
 /// `eligible` の関数を具体化する計画を立てる。
 ///
 /// 具体化する関数（呼ばれる側）: 自由関数（`gen`・持ち上げた入れ子の関数・`$len` の変種・入れ子の `fn` を持ち上げた関数は除く）で、
-/// 既定値・可変長を持たず、`let` 仮引数のどれかの注釈が、このモジュールの最上位で 1 回だけ宣言した型引数なしの trait / protocol のもの。
+/// 既定値・可変長を持たず、仮引数のどれかの注釈が、このモジュールの最上位で 1 回だけ宣言した型引数なしの trait / protocol のもの
+/// （`let` の仮引数と、本体が束縛し直さない `mut` の仮引数）。
 /// 呼び出し: `eligible` のどれかの本体（同じフレーム）の `f(a, b, ..)`（位置引数だけ・数が仮引数と同じ）で、具体化する位置の引数が
-/// どれも静的な型がこのモジュールの最上位で 1 回だけ宣言した型引数なしのクラスのもの。呼び出しを見つけた順に組を並べ、16 個まで。
+/// どれも静的な型がこのモジュールの最上位で 1 回だけ宣言した型引数なしのクラスのもの（変種の本体では、具体化した仮引数の名前はその
+/// クラス）。呼び出しを見つけた順に組を並べ、16 個まで。
 ///
 /// 例: `fn loop(let s: Shape, let n: int)` を `loop(sq, 3)`（`sq: Square`）と呼ぶなら、変種 `loop$as.Square`（`let s: Square`）を作り、
 /// その呼び出しは `loop$as.Square` を呼ぶ
@@ -132,7 +140,9 @@ pub(super) fn plan(
             .params
             .iter()
             .enumerate()
-            .filter(|(_, p)| !p.mutable && p.type_ann.as_deref().is_some_and(|a| abstracts.contains(a.trim())))
+            .filter(|(_, p)| {
+                p.type_ann.as_deref().is_some_and(|a| abstracts.contains(a.trim())) && (!p.mutable || !rebinds(f.body, &p.name))
+            })
             .map(|(i, _)| i)
             .collect();
         if !positions.is_empty() {
@@ -143,49 +153,128 @@ pub(super) fn plan(
         return SpecPlan::default();
     }
 
-    // 呼び出し: (呼ぶ関数のシンボル, `func` の式の番地, 呼ばれる関数, 具体化する位置の引数のクラス)（見つけた順）
+    // 元の関数の本体の呼び出し: (呼ぶ関数のシンボル, `func` の式の番地, 呼ばれる関数, 具体化する位置の引数のクラス)（見つけた順）
+    let no_params = HashMap::new();
     let mut sites: Vec<(String, usize, usize, Vec<String>)> = Vec::new();
     for caller in eligible {
-        calls_in(caller.body, &mut |func, args| {
-            let Some(callee) = ident_name(func).and_then(|n| callees.get(n)) else { return };
-            if args.len() != callee.n_params || !args.iter().all(|a| matches!(a, CallArg::Positional(_))) {
-                return;
-            }
-            let combo: Option<Vec<String>> = callee
-                .positions
-                .iter()
-                .map(|&i| match annotatable_node_id(args[i].expr()).filter(|n| *n != 0).and_then(|n| annotations.resolved_type(n)) {
-                    Some(InferredType::NamedInstance(c)) if classes.contains(c.as_str()) => Some(c.clone()),
-                    _ => None,
-                })
-                .collect();
-            if let Some(combo) = combo {
-                sites.push((caller.symbol.clone(), func as *const Expr as usize, callee.index, combo));
-            }
-        });
+        sites.extend(sites_in(caller.symbol.clone(), caller.body, &no_params, &callees, &classes, annotations));
     }
 
     let mut plan = SpecPlan::default();
     // 関数ごとに見つけた組（順）
     let mut combos: HashMap<usize, Vec<Vec<String>>> = HashMap::new();
-    for (caller, addr, index, combo) in sites {
-        let found = combos.entry(index).or_default();
-        if !found.contains(&combo) {
-            if found.len() >= MAX_SPECS {
-                continue;
+    // 作った変種の本体をさらに歩く（具体化した仮引数を渡す呼び出し）。変種は関数ごとに 16 個までなので終わる
+    let mut walked = 0;
+    loop {
+        for (caller, addr, index, combo) in std::mem::take(&mut sites) {
+            let found = combos.entry(index).or_default();
+            if !found.contains(&combo) {
+                if found.len() >= MAX_SPECS {
+                    continue;
+                }
+                found.push(combo.clone());
+                let base = &eligible[index];
+                let mut params = base.params.to_vec();
+                let positions = &callees[base.orig_name].positions;
+                for (&i, c) in positions.iter().zip(&combo) {
+                    params[i].type_ann = Some(c.clone());
+                }
+                plan.variants.push((index, spec_symbol(&base.symbol, &combo), params));
             }
-            found.push(combo.clone());
-            let base = &eligible[index];
-            let mut params = base.params.to_vec();
-            let positions = &callees[base.orig_name].positions;
-            for (&i, c) in positions.iter().zip(&combo) {
-                params[i].type_ann = Some(c.clone());
-            }
-            plan.variants.push((index, spec_symbol(&base.symbol, &combo), params));
+            plan.calls.insert((caller, addr), spec_symbol(&eligible[index].symbol, &combo));
         }
-        plan.calls.insert((caller, addr), spec_symbol(&eligible[index].symbol, &combo));
+        if walked == plan.variants.len() {
+            break;
+        }
+        for (index, sym, params) in &plan.variants[walked..] {
+            let known: HashMap<&str, String> = callees[eligible[*index].orig_name]
+                .positions
+                .iter()
+                .filter_map(|&i| Some((params[i].name.as_str(), params[i].type_ann.clone()?)))
+                .collect();
+            sites.extend(sites_in(sym.clone(), eligible[*index].body, &known, &callees, &classes, annotations));
+        }
+        walked = plan.variants.len();
     }
     plan
+}
+
+/// `body`（シンボル `caller` の関数の本体）の中の、具体化する関数の呼び出しのうち、具体化する位置の引数のクラスがどれも分かるもの。
+/// 引数のクラスは、`known`（変種の具体化した仮引数の名前 → クラス）の名前ならそのクラス、ほかは静的な型がこのモジュールのクラスのもの。
+/// `known` が空でなければ、`known` の名前を 1 つも渡さない呼び出しは返さない（元の関数の本体の行と同じになるため）。
+fn sites_in(
+    caller: String,
+    body: &[Stmt],
+    known: &HashMap<&str, String>,
+    callees: &HashMap<&str, Callee>,
+    classes: &HashSet<&str>,
+    annotations: &AstAnnotations,
+) -> Vec<(String, usize, usize, Vec<String>)> {
+    let mut out = Vec::new();
+    calls_in(body, &mut |func, args| {
+        let Some(callee) = ident_name(func).and_then(|n| callees.get(n)) else { return };
+        if args.len() != callee.n_params || !args.iter().all(|a| matches!(a, CallArg::Positional(_))) {
+            return;
+        }
+        let mut uses_known = false;
+        let combo: Option<Vec<String>> = callee
+            .positions
+            .iter()
+            .map(|&i| {
+                let arg = args[i].expr();
+                if let Some(c) = ident_name(arg).and_then(|n| known.get(n)) {
+                    uses_known = true;
+                    return Some(c.clone());
+                }
+                match annotatable_node_id(arg).filter(|n| *n != 0).and_then(|n| annotations.resolved_type(n)) {
+                    Some(InferredType::NamedInstance(c)) if classes.contains(c.as_str()) => Some(c.clone()),
+                    _ => None,
+                }
+            })
+            .collect();
+        if let Some(combo) = combo.filter(|_| known.is_empty() || uses_known) {
+            out.push((caller.clone(), func as *const Expr as usize, callee.index, combo));
+        }
+    });
+    out
+}
+
+/// `body`（入れ子の関数・`gen`・`async` の本体と式の中のブロックを含む）が名前 `name` を束縛し直しうるか（`name = ..`・`name += ..`・
+/// `freeze name`・`mng <- async` の左辺）。入れ子の関数は `mut` の外側の変数を書き換えられるので、別フレームも歩く。
+///
+/// 例: `fn grow(mut s: Shape): s = Circle(1.0)` は `rebinds(body, "s")` が真
+fn rebinds(body: &[Stmt], name: &str) -> bool {
+    let mut found = false;
+    rebinds_in(body, name, &mut found);
+    found
+}
+
+/// [`rebinds`] の本体（見つけたら `found` を立てる）。
+fn rebinds_in(stmts: &[Stmt], name: &str, found: &mut bool) {
+    for s in stmts {
+        crate::stmt_walk::each_subpart(s, &mut |p| match p {
+            StmtPart::TargetName(n) => *found |= n == name,
+            StmtPart::Expr(e) | StmtPart::MatchPattern(e) => rebinds_in_expr(e, name, found),
+            StmtPart::Control(body)
+            | StmtPart::FnBody { body, .. }
+            | StmtPart::GenBody(body)
+            | StmtPart::AsyncBody(body)
+            | StmtPart::TypeBody(body)
+            | StmtPart::ProtocolBody(body)
+            | StmtPart::ModuleBody(body) => rebinds_in(body, name, found),
+            // 新しい名前の束縛（外側の名前と同じ名前は静的な誤り）
+            StmtPart::ForTarget(_) | StmtPart::ExceptAlias(_) => {}
+        });
+    }
+}
+
+/// [`rebinds_in`] の式の版。
+fn rebinds_in_expr(e: &Expr, name: &str, found: &mut bool) {
+    crate::expr_walk::each_subpart(e, &mut |p| match p {
+        SubPart::Plain(x) | SubPart::Control(x) | SubPart::MatchPattern(x) => rebinds_in_expr(x, name, found),
+        SubPart::Body(body) => rebinds_in(body, name, found),
+        SubPart::ForTarget(_) => {}
+    });
 }
 
 /// 変種のシンボル（`total$as.Square` / `pair$as.Square.Circle`）。

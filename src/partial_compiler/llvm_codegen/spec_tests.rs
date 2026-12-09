@@ -84,23 +84,65 @@ fn drive() -> float:
     assert!(exports.iter().all(|e| !e.contains('$')), "{exports:?}");
 }
 
-/// 具体化しない形: `mut` の仮引数（本体が束縛し直しうる）・既定値を持つ関数・引数の静的な型が trait のままのもの。
+/// 具体化しない形: 本体か入れ子の関数が束縛し直す `mut` の仮引数・既定値を持つ関数・引数の静的な型が trait のままのもの。
 #[test]
 fn mut_params_defaults_and_unknown_classes_are_not_specialized() {
     let src = format!(
         "{SHAPES}
 fn grow(mut s: Shape) -> float:
+    if s.area() > 1.0:
+        s = Circle(1.0)
+    return s.area()
+
+fn grow_nested(mut s: Shape) -> float:
+    fn swap() -> None:
+        s = Circle(1.0)
+    swap()
     return s.area()
 
 fn with_default(let s: Shape, let k: float = 1.0) -> float:
     return s.area() * k
 
 fn drive(mut sq: Square) -> float:
-    return grow(sq) + with_default(sq) + with_default(sq, 2.0)
+    return grow(sq) + grow_nested(sq) + with_default(sq) + with_default(sq, 2.0)
 "
     );
     let (ir, _) = ir_and_exports(&src);
     assert!(!ir.contains("$as."), "{ir}");
+}
+
+/// 束縛し直さない `mut` の仮引数は具体化する（3-4 の ⅳ）。変種の本体が具体化した仮引数をそのまま渡す呼び出しは、仮引数のクラスで
+/// 具体化した変種を呼ぶ（2 段でも）。元の関数の本体の同じ呼び出しは元の関数を呼ぶ。
+#[test]
+fn mut_params_and_passed_on_params_are_specialized() {
+    let src = format!(
+        "{SHAPES}
+fn scale(mut s: Shape) -> float:
+    return s.area() * 2.0
+
+fn inner(let s: Shape) -> float:
+    return s.area()
+
+fn middle(let s: Shape) -> float:
+    return inner(s) + 1.0
+
+fn outer(let s: Shape) -> float:
+    return middle(s) * 2.0
+
+fn drive(mut sq: Square) -> float:
+    let anything: Shape = Circle(1.0)
+    return scale(sq) + outer(sq) + outer(anything)
+"
+    );
+    let (ir, _) = ir_and_exports(&src);
+    assert!(ir.contains("@scale$as.Square_"), "{ir}");
+    for (caller, callee) in [("outer$as.Square_", "@middle$as.Square_"), ("middle$as.Square_", "@inner$as.Square_")] {
+        let sym = ["impl", "pre"].iter().map(|v| format!("{caller}{v}")).find(|s| ir.contains(&format!("@{s}("))).unwrap();
+        assert!(body_of(&ir, &sym).contains(callee), "{sym}:
+{ir}");
+    }
+    assert!(body_of(&ir, "middle_impl").contains("@inner_impl("), "the original calls the original");
+    assert!(!ir.contains("$as.Circle"), "{ir}");
 }
 
 /// 具体化は関数ごとに 16 個まで（D-10）: 超えた組の呼び出しは元の関数を呼ぶ。

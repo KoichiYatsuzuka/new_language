@@ -104,7 +104,7 @@ fn failing(let s: Shape, let bad: bool) -> float:
     trace.append("after " + s.name())
     return r + s.area()
 
-# 具体化した変種の本体から trait の仮引数のまま渡す（受け取る側は元の関数）
+# 具体化した変種の本体から trait の仮引数のまま渡す（受け取る側も仮引数のクラスで具体化する・3-4 の ⅳ）
 fn forward(let s: Shape, let n: int) -> float:
     return area_loop(s, n) + 1.0
 
@@ -263,3 +263,67 @@ fn kinds_of(let c: Circle) -> list[bool]:
 fn run_kinds_of() -> list[bool]:
     let ci = Circle(1.0, 0)
     return kinds_of(ci)
+
+# 変種から変種へ 2 段で渡す（3-4 の ⅳ）
+fn forward2(let s: Shape, let n: int) -> float:
+    return forward(s, n) * 2.0
+
+fn run_forward2() -> list[float]:
+    return [forward2(Square(1.0), 3), forward2(Circle(1.0, 0), 1)]
+
+# `mut` の仮引数（3-4 の ⅳ）: 束縛し直さないなら具体化し、中身の書き換えは呼ぶ側に見える。束縛し直すもの・入れ子の関数が
+# 束縛し直すものは具体化しない
+trait Growable:
+    fn grow(mut self, let k: float) -> None:
+        ...
+    fn size(let self) -> float:
+        ...
+
+class Bar(Growable):
+    mut len: float
+
+    fn grow(mut self, let k: float) -> None:
+        self.len += k
+
+    fn size(let self) -> float:
+        return self.len
+
+class Disk(Growable):
+    mut rad: float
+
+    fn grow(mut self, let k: float) -> None:
+        self.rad *= k
+
+    fn size(let self) -> float:
+        return self.rad * 10.0
+
+fn grow_twice(mut g: Growable, let k: float) -> float:
+    g.grow(k)
+    g.grow(k)
+    return g.size()
+
+fn grow_or_swap(mut g: Growable, let swap: bool) -> float:
+    if swap:
+        g = Disk(5.0)
+    g.grow(2.0)
+    return g.size()
+
+fn grow_in_nested(mut g: Growable) -> float:
+    fn swap() -> None:
+        g = Bar(100.0)
+    g.grow(2.0)
+    swap()
+    return g.size()
+
+fn run_mut_params() -> list[float]:
+    mut b = Bar(1.0)
+    mut d = Disk(1.0)
+    let x = grow_twice(b, 3.0)
+    let y = grow_twice(d, 3.0)
+    mut b2 = Bar(1.0)
+    mut d2 = Disk(1.0)
+    let z = grow_or_swap(b2, False)
+    let w = grow_or_swap(d2, True)
+    mut b3 = Bar(1.0)
+    let v = grow_in_nested(b3)
+    return [x, b.len, y, d.rad, z, b2.len, w, d2.rad, v, b3.len]

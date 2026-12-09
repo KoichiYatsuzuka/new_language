@@ -469,6 +469,10 @@ Type tests (3-4 ⅲ): where a param's class is static (`param_classes`, so varia
 module declared once without type params (`DispatchTables::static_is_type`: same class name, or a trait in the class's bases).
 Protocols and local names are tested at run time (`is_type_of_class`).
 
+`mut` params and passing on (3-4 ⅳ ①②): a `mut` param is specialized when no body (nested fns / `gen` / `async` included)
+rebinds its name (`spec::rebinds`). Each variant's body is walked again: a call that passes a specialized param on (`g(s)`) is
+mapped under the **variant's** symbol to `g$as.C`; `spec_callee_at` looks up `(lift_fn, addr)` first, then the base symbol.
+
 #### `@f_typed` (public — 統一 typed ABI、zero-TLS)
 
 ```llvm

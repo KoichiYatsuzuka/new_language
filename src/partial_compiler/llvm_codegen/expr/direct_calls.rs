@@ -359,8 +359,8 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 自由関数の直接呼び出し `f(..)`（`func` は `f` の式）が、trait / protocol の仮引数を具体化した変種を呼ぶなら、そのシンボル
-    /// （object_memory_plan.md 3-4 の ⅰ・`spec.rs`）。呼び出しは元の関数の本体ごとに決めてあるので、具体化した変種の本体の中の呼び出しも
-    /// 元の関数のシンボルで引く（本体は同じ・引数の静的な型も同じ）。
+    /// （object_memory_plan.md 3-4 の ⅰ・`spec.rs`）。具体化した変種の本体の中では、先に変種のシンボルで引き（具体化した仮引数をそのまま
+    /// 渡す呼び出し・3-4 の ⅳ）、無ければ元の関数のシンボルで引く（本体は同じ・引数の静的な型も同じ）。
     ///
     /// 例: `loop(sq, 3)`（`sq: Square`・`loop` の仮引数が `let s: Shape`）は `Some("loop$as.Square")`
     pub(in crate::partial_compiler::llvm_codegen) fn spec_callee(&self, func: &Expr) -> Option<String> {
@@ -369,8 +369,9 @@ impl<'a> GenCtx<'a> {
 
     /// [`Self::spec_callee`] の、`func` の式の番地で引く版（走査が覚えた呼び出し・3-4 の ⅱ）。
     pub(in crate::partial_compiler::llvm_codegen) fn spec_callee_at(&self, func_addr: usize) -> Option<String> {
-        let key = (spec::base_symbol(&self.lift_fn).to_string(), func_addr);
-        self.spec_calls.get(&key).filter(|s| self.module_fns.contains(s.as_str())).cloned()
+        let own = self.spec_calls.get(&(self.lift_fn.clone(), func_addr));
+        let base = || self.spec_calls.get(&(spec::base_symbol(&self.lift_fn).to_string(), func_addr));
+        own.or_else(base).filter(|s| self.module_fns.contains(s.as_str())).cloned()
     }
 
     /// `name` が**このモジュールでコンパイルされた関数**か（＝`@{name}_impl` を直接呼べるか）。
