@@ -1337,6 +1337,9 @@ pub struct ArCallbacks {
     // ── 生成の引数の数の `list` の写し（field 160・object_memory_plan.md 3-14 の ⅲ） ──
     /// 空き欄（field 160・`copy_num_list` は実行時の表 [`ArRuntime`] へ移した・object_memory_plan.md 3-18）
     pub _moved_160: usize,
+    // ── `except E` の記述での照合（field 161・object_memory_plan.md 3-20 の ⅴ） ──
+    /// (例外のハンドル, コンパイル時に決めた `E` の先祖の並びの 1 つ) → 1 合う / 0 合わない / 2 ここでは決めない（field 123 へ）
+    pub exc_is: extern "C" fn(i64, u64) -> i32,
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

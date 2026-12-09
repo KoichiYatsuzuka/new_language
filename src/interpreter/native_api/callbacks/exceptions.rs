@@ -153,6 +153,25 @@ pub(super) extern "C" fn ar_exc_match(h: i64, name_ptr: *const u8, name_len: i32
     1
 }
 
+/// field 161（object_memory_plan.md 3-20 の ⅴ・D-23）: `except E` を、コンパイル時に決めた `E` の記述で照らす。`entry` は `E` の
+/// 先祖の並びの 1 つの形（[`crate::interpreter::value::ancestor_entry`]: モジュールのクラス・trait なら DLL の記述の番地、組み込みなら
+/// `(番号 << 1) | 1`）。合えば 1、合わなければ 0。ここで決めないとき（例外が Arrow のインスタンスでない〔Python の例外〕・DLL の記述を
+/// `class` の定義が使わなかった）は 2 を返し、生成コードは名前で照らす field 123（[`ar_exc_match`]）へ回る。
+/// ⚠ インタープリターを引かない（名前を大域で引くのは field 123 の道だけ）。Arrow のインスタンスなら `as e` の束縛の検査も要らない
+///   （`implicit_py_binding_error` は Python の物にだけ誤りを出す）。
+pub(super) extern "C" fn ar_exc_is(h: i64, entry: u64) -> i32 {
+    use crate::interpreter::value::{is_claimed, ANCESTOR_BUILTIN};
+    let desc = with_state(|s| match s.borrow().arena.get(h as usize) {
+        Some(Value::Instance(inst)) if h >= 3 => Some(inst.borrow().class_desc()),
+        _ => None,
+    });
+    let Some(desc) = desc else { return 2 };
+    if entry & ANCESTOR_BUILTIN == 0 && !is_claimed(entry as usize) {
+        return 2;
+    }
+    i32::from(desc.is_or_descends_entry(entry))
+}
+
 pub(super) extern "C" fn ar_make_cell(init_h: i64) -> i64 {
     with_state(|s| {
         let mut st = s.borrow_mut();

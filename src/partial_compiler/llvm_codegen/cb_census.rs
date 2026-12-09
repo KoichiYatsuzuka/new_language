@@ -151,6 +151,7 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_RAISE_VALUE, "RAISE_VALUE", Handle),
     (CB_CATCH_EXCEPTION, "CATCH_EXCEPTION", Handle),
     (CB_EXC_MATCH, "EXC_MATCH", Handle),
+    (CB_EXC_IS, "EXC_IS", Handle),
     // 処理している例外の積み（`Interpreter::handling`・裸の `raise` 用）を戻す（3-16 の調べで Runtime から直した・object_memory_log.md）
     (CB_END_HANDLING, "END_HANDLING", Interp),
     (CB_PENDING_FLAG, "PENDING_FLAG", Runtime),

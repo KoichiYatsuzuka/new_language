@@ -348,6 +348,16 @@ is pending and the descriptor has `DESC_LAYOUT | DESC_NO_DEFAULTS`; otherwise it
 `__init__` order. ⚠ Both calls stay ordinary calls for the remembered child blocks (`CallKind::Other`): the inline store of the
 fresh value (`b.v = V(..)`) relies on them to drop `%_apN`.
 
+**`except E` by descriptor** (3-20 ⅳ/ⅴ, D-22/D-23): a class descriptor lists its ancestors (`ancestors` / `n_ancestors`; an
+entry is a descriptor address, or `(index << 1) | 1` into `value::builtin_desc_names()` for `object` / `Error` / built-in
+exceptions / built-in protocols — changing that order bumps `OBJECT_LAYOUT`). The DLL also emits descriptors for the module's
+traits / protocols (`class_descs::DllDesc::Trait`, numbered before the classes). `gen_try_except` fixes `E` at compile time
+(`GenCtx::except_entry`: a module class / trait with a DLL descriptor → `ptrtoint (ptr @_cdN to i64)`; a built-in name the
+module does not bind (`toplevel_names`) → its index) and calls field 161 `EXC_IS(h, entry)` → 1 / 0, or 2 when it cannot
+decide (not an Arrow instance, or the DLL descriptor was not adopted — `value::is_claimed`); 2 and names it cannot fix
+(qualified, imported, classes without a DLL descriptor such as exception classes) go to field 123 `EXC_MATCH` (by name, the
+VM's `vm_exc_matches`, which itself resolves the name to a descriptor and uses `ClassPtr::is_or_descends`).
+
 ### ArCallbacks — Field Index Table
 
 Each field is a function pointer; the index is used in `getelementptr` instructions.

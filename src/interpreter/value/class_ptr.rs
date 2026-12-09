@@ -228,6 +228,12 @@ fn claim(p: ClassPtr) -> Option<ClassPtr> {
     CLAIMED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).insert(p.addr()).then_some(p)
 }
 
+/// 番地 `addr` の DLL の記述を、`class` / `trait` / `protocol` の定義が使ったか（[`claim`] 済みか）。使っていなければ、その名前の
+/// クラスは実行時が作った別の記述を持つので、DLL の記述の番地では照らせない（生成コードの `except E`・3-20 の ⅴ）。
+pub fn is_claimed(addr: usize) -> bool {
+    CLAIMED.get().is_some_and(|c| c.lock().unwrap_or_else(|e| e.into_inner()).contains(&addr))
+}
+
 /// クラスの型の記述への番地。クラスの同一性はこれで決まる（同じ記述を指せば同じクラス）。
 ///
 /// メンバー:
@@ -359,10 +365,17 @@ impl ClassPtr {
 
     /// このクラスの記述が `target` か、先祖に `target` が載るか（`except target` の照合・3-20 の ⅳ・D-22）。
     pub fn is_or_descends(self, target: ClassPtr) -> bool {
-        self == target || {
-            let e = ancestor_entry(target);
-            self.0.ancestor_list().contains(&e)
-        }
+        self.is_or_descends_entry(ancestor_entry(target))
+    }
+
+    /// [`Self::is_or_descends`] を、`target` の代わりにその先祖の並びの 1 つ（[`ancestor_entry`] の形）で照らす。生成コードの
+    /// `except E` がコンパイル時に決めた `E`（DLL の記述の番地か組み込みの番号）を渡す（3-20 の ⅴ・D-23）。
+    pub fn is_or_descends_entry(self, entry: u64) -> bool {
+        let own = match self.0.builtin_index {
+            0 => self.addr() as u64,
+            i => ((i - 1) << 1) | ANCESTOR_BUILTIN,
+        };
+        own == entry || self.0.ancestor_list().contains(&entry)
     }
 
     /// 組み込みの記述の表の `index` 番の記述（[`builtin_desc_names`]・trait / protocol / クラスの印は名前から決める）。

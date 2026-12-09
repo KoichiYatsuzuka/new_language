@@ -3740,3 +3740,48 @@ fn num_of(let j: Job) -> int:
     assert!(line("@_cda2").contains(&want), "{}", line("@_cda2"));
     assert!(line("@_cd2").contains("ptr @_cda2, i64 2, i64 0 }"), "{ir}");
 }
+
+/// `except E` の `E` はコンパイル時に記述に決める（object_memory_plan.md 3-20 の ⅴ・D-23）: モジュールの trait は DLL の記述の番地、
+/// 組み込みの例外は組み込みの記述の表の番号。モジュールが定義し直した組み込みの名前（`LookupError`）と記述を出さないクラスは
+/// 決めず、名前で照らす（field 123）。決めた `except` も、照らすコールバックが「決めない」を返したときのために名前の道を持つ。
+#[test]
+fn except_targets_are_fixed_at_compile_time() {
+    use crate::interpreter::value::builtin_desc_index;
+    let src = "trait Retryable:
+    fn limit(self) -> int:
+        return 3
+
+class LookupError(Error):
+    mut num: int
+
+fn pick(let k: int) -> int:
+    try:
+        return 10 // k
+    except Retryable:
+        return 1
+    except KeyError:
+        return 2
+    except LookupError:
+        return 3
+    except ZeroDivisionError as e:
+        return 4
+    return 0
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = ir.find("define internal i64 @pick_impl(").expect("pick_impl is defined");
+    let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
+    let fields = |n: usize| body.iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    // 決めた記述（照らす順）
+    let entries: Vec<&str> = body
+        .iter()
+        .filter(|l| l.contains("call i32 (i64, i64) "))
+        .map(|l| l.rsplit_once(", i64 ").expect("two arguments").1.strip_suffix(')').expect("a call"))
+        .collect();
+    let b = |n: &str| ((builtin_desc_index(n).unwrap() << 1) | 1).to_string();
+    assert_eq!(entries, vec!["ptrtoint (ptr @_cd0 to i64)".to_string(), b("KeyError"), b("ZeroDivisionError")], "{}", body.join("\n"));
+    assert_eq!((fields(super::CB_EXC_IS), fields(super::CB_EXC_MATCH)), (3, 4));
+}

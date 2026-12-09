@@ -49,6 +49,7 @@ pub(super) fn module_class_descs(
     stmts: &[Stmt],
     raw: &HashMap<String, crate::interpreter::value::StaticRawClass>,
     slot: &HashMap<String, crate::interpreter::value::StaticSlotClass>,
+    bound: &HashSet<String>,
 ) -> Vec<(String, DllDesc)> {
     let mut out = Vec::new();
     let mut local_traits: HashSet<&str> = HashSet::new();
@@ -65,15 +66,14 @@ pub(super) fn module_class_descs(
             _ => {}
         }
     }
-    // モジュールが束縛する名前（組み込みの名前を定義し直したもの・import した名前は組み込みの番号で指さない）
-    let bound = crate::type_check::names::collect_toplevel_bindings(stmts);
+    // `bound`: モジュールが束縛する名前（組み込みの名前を定義し直したもの・import した名前は組み込みの番号で指さない）
     for s in stmts {
         let Stmt::ClassDef { name, body, template_params, decorators, bases, .. } = s else { continue };
         if !template_params.is_empty() || !decorators.is_empty() {
             continue;
         }
         let Some(d) = crate::interpreter::value::static_class_desc(raw.get(name), slot.get(name), body) else { continue };
-        let Some(ancestors) = class_ancestors(bases, &local_traits, &bound) else { continue };
+        let Some(ancestors) = class_ancestors(bases, &local_traits, bound) else { continue };
         out.push((name.clone(), DllDesc::Class { desc: d, ancestors }));
     }
     out
@@ -108,6 +108,24 @@ fn class_ancestors(bases: &[String], local_traits: &HashSet<&str>, bound: &HashS
 }
 
 impl GenCtx<'_> {
+    /// `except E` の `E`（修飾のない名前）を、コンパイル時に先祖の並びの 1 つ（`value::ancestor_entry` の形・IR の `i64` の値）に決める
+    /// （object_memory_plan.md 3-20 の ⅴ・D-23）: DLL に記述を出したモジュールのクラス・trait・protocol なら `ptrtoint (ptr @_cdN to i64)`、
+    /// モジュールが束縛しない組み込みの名前（組み込みの例外・`object`・組み込みの protocol）なら `(番号 << 1) | 1`。
+    /// 決められないもの（修飾名・import した名前・記述を出さないクラス〔例外のクラスなど〕・モジュールの大域の値）は `None`
+    /// （名前で照らす field 123 の道）。
+    /// ⚠ 実行時の `Interpreter::except_target`（名前をモジュールの大域で引く）と同じものを指すこと。DLL の記述を定義が使わなかった
+    ///   ときは、照らすコールバック（field 161）が「決めない」を返す。
+    pub(super) fn except_entry(&self, name: &str) -> Option<String> {
+        if let Some(i) = self.class_descs.iter().position(|(n, _)| n == name) {
+            return Some(format!("ptrtoint (ptr @_cd{i} to i64)"));
+        }
+        if name.contains('.') || self.toplevel_names.contains(name) {
+            return None;
+        }
+        let i = crate::interpreter::value::builtin_desc_index(name)?;
+        Some((((i as u64) << 1) | crate::interpreter::value::ANCESTOR_BUILTIN).to_string())
+    }
+
     /// クラス `class` の記述を DLL に出すなら、その大域の名前（`_cdN`）と記述。
     pub(super) fn class_desc_global(&self, class: &str) -> Option<(String, &StaticClassDesc)> {
         self.class_descs.iter().enumerate().find_map(|(i, (n, d))| match d {

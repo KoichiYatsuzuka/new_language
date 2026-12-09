@@ -1576,13 +1576,25 @@ impl<'a> GenCtx<'a> {
             let alias = h.name.as_deref().filter(|_| !h.name_mut).unwrap_or("");
             let ty = h.exc_type.as_deref().unwrap_or("");
             if !ty.is_empty() || !alias.is_empty() {
+                let b_hit = self.fresh_blk();
+                // `E` をコンパイル時に記述に決められれば、まず記述で照らす（3-20 の ⅴ・D-23）。決めない（2）ときだけ名前で照らす
+                if let Some(entry) = (!ty.is_empty()).then(|| self.except_entry(ty)).flatten() {
+                    let r = self.call_cb(CB_EXC_IS, &[format!("i64 {exc}"), format!("i64 {entry}")]);
+                    let (decided, b_dec, b_slow) = (self.fresh_reg(), self.fresh_blk(), self.fresh_blk());
+                    self.ec(&format!("{decided} = icmp ne i32 {r}, 2"));
+                    self.br_cond(&decided, &b_dec, &b_slow);
+                    self.start_block(&b_dec);
+                    let hit = self.fresh_reg();
+                    self.ec(&format!("{hit} = icmp eq i32 {r}, 1"));
+                    self.br_cond(&hit, &b_hit, &next);
+                    self.start_block(&b_slow);
+                }
                 let (tp, ap) = (self.str_const(ty.as_bytes()), self.str_const(alias.as_bytes()));
                 let m = self.call_cb(CB_EXC_MATCH, &[
                     format!("i64 {exc}"), tp, format!("i32 {}", ty.len()), ap, format!("i32 {}", alias.len()),
                 ]);
                 let hit = self.fresh_reg();
                 self.ec(&format!("{hit} = icmp eq i32 {m}, 1"));
-                let b_hit = self.fresh_blk();
                 if alias.is_empty() {
                     self.br_cond(&hit, &b_hit, &next);
                 } else {
