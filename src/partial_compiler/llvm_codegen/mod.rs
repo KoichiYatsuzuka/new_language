@@ -437,6 +437,58 @@ fn recursive_fns(calls: &HashMap<String, HashSet<String>>, has_cb: &HashSet<Stri
     calls.keys().filter(|f| has_cb.contains(*f) && reaches_itself(f)).cloned().collect()
 }
 
+/// 実行時の表（`ArRuntime`・object_memory_plan.md D-18・3-18）の欄の通し番号の基。生成コードの欄の番号は 1 つの番号の並びで、
+/// `RT_BASE` 未満はインタープリターの表（`%ArCallbacks`・`@CB`）の欄、`RT_BASE + k` は実行時の表（`%ArRuntime`・`@RT`）の欄 k。
+/// 表を選んで番地を引くのは [`cb_gep`]、IR の行から番号へ戻すのは [`cb_field_of_gep`]。
+pub(crate) const RT_BASE: usize = crate::arc_format::CALLBACK_TABLE_LEN as usize;
+
+/// テスト用: 実行時の表の欄を引く行（`getelementptr inbounds %ArRuntime, ptr X, i32 0, i32 k`）を、通し番号の
+/// `getelementptr inbounds %ArCallbacks, ptr X, i32 0, i32 {RT_BASE + k}` に読み替えた IR（テストは欄を通し番号の定数 `CB_*` で照らす・3-18）。
+/// ⚠ 実際の形（`%ArRuntime`）は `cb_census` と `module_compiler` のテストが照らす。
+#[cfg(test)]
+pub(super) fn flat_cb_ir(ir: &str) -> String {
+    let mut out = String::with_capacity(ir.len());
+    for line in ir.split_inclusive('\n') {
+        match cb_field_of_gep(line) {
+            Some((_, Some(n))) if n >= RT_BASE => {
+                let at = line.find("getelementptr inbounds %ArRuntime, ptr ").expect("runtime lookup");
+                let head = &line[..at];
+                let rest = &line[at + "getelementptr inbounds %ArRuntime, ptr ".len()..];
+                let base = rest.split(',').next().unwrap_or("");
+                let nl = if line.ends_with('\n') { "\n" } else { "" };
+                out.push_str(&format!("{head}getelementptr inbounds %ArCallbacks, ptr {base}, i32 0, i32 {n}{nl}"));
+            }
+            _ => out.push_str(line),
+        }
+    }
+    out
+}
+
+/// 欄の通し番号の数（両方の表の欄の数の和）。`AR_CB_COUNT` の回数の表の長さ（`cb_census::cb_count_instrument` / `crate::cb_count`）。
+pub(crate) const CB_COUNT_LEN: usize = RT_BASE + crate::arc_format::RUNTIME_TABLE_LEN as usize;
+
+/// 欄 `field` を引く `getelementptr` の (表の型, 表の番地の大域, 表の中の位置)。
+pub(super) fn cb_gep(field: usize) -> (&'static str, &'static str, usize) {
+    if field >= RT_BASE {
+        ("%ArRuntime", "@RT", field - RT_BASE)
+    } else {
+        ("%ArCallbacks", "@CB", field)
+    }
+}
+
+/// IR の行が欄の番地の `getelementptr inbounds %ArCallbacks, ptr .., i32 0, i32 N`（実行時の表は `%ArRuntime`）なら、
+/// その行の (`=` の左のレジスタか空, 欄の通し番号)。番号を読めなければ `Some((.., None))`、欄を引く行でなければ `None`。
+pub(crate) fn cb_field_of_gep(line: &str) -> Option<(&str, Option<usize>)> {
+    for (ty, base) in [("%ArCallbacks", 0), ("%ArRuntime", RT_BASE)] {
+        let pat = format!("getelementptr inbounds {ty}, ptr ");
+        let Some(at) = line.find(&pat) else { continue };
+        let dst = line[..at].trim().strip_suffix('=').map(str::trim).unwrap_or("");
+        let n = line[at + pat.len()..].rsplit_once(", i32 ").and_then(|(_, n)| n.trim().parse::<usize>().ok());
+        return Some((dst, n.map(|n| n + base)));
+    }
+    None
+}
+
 /// ループの周・再帰の入口で、誤りが積まれていないかを見る間隔（known_bugs.md #53・2 の累乗）。
 const PENDING_CHECK_EVERY: u32 = 256;
 
@@ -546,9 +598,9 @@ const CB_INST_BLOCK:        usize = 78;
 const CB_ATTR_BLOCK:        usize = 79;
 /// 宣言の型どおりの戻り値を開ける（7-5）: (ハンドル, 0 = int / 1 = float, 表示名, 長さ) → 値（float はビット列）。違えば TypeError。
 const CB_EXPECT_RET:        usize = 80;
-/// データの番地（関数ではない・7-7）: 走っているタスクの数・`__copy__` を持つクラスの印。
-const CB_LIVE_TASKS:        usize = 81;
-const CB_COPY_HOOKS:        usize = 82;
+/// データの番地（関数ではない・7-7）: 走っているタスクの数・`__copy__` を持つクラスの印（実行時の表・3-18）。
+const CB_LIVE_TASKS:        usize = RT_BASE + 13; // 実行時の表（もとは field 81）
+const CB_COPY_HOOKS:        usize = RT_BASE + 14; // 実行時の表（もとは field 82）
 /// 合成した `__init__` で作るインスタンスを、引数を格納する前の状態で作る（copy_alloc_speed_plan.md 7-11）:
 /// (セル, 照合のセル, クラスの名前, 長さ, クラスの表, 格納の順, 長さ, 番地の書き込み先) → ハンドルか 0。
 const CB_NEW_INSTANCE:      usize = 83;
@@ -561,9 +613,9 @@ const CB_ATTR_BLOCKS:       usize = 86;
 /// `for` の入口で要素を全部積み、ハンドルの並びの番地と個数を返す（copy_alloc_speed_plan.md 7-20・`iter_begin`）
 const CB_ITER_BEGIN:        usize = 87;
 /// 誤りか `raise` した例外が積まれているか（known_bugs.md #28・`exc_pending`）。例外を出しうる関数を直接呼んだ後に見る
-const CB_EXC_PENDING:       usize = 88;
+const CB_EXC_PENDING:       usize = RT_BASE + 1; // 実行時の表（もとは field 88）
 /// 割る数が 0 だったときの `ZeroDivisionError` を積む（known_bugs.md #43・`zero_div`）
-const CB_ZERO_DIV:          usize = 89;
+const CB_ZERO_DIV:          usize = RT_BASE + 2; // 実行時の表（もとは field 89）
 /// 静的な型が数の値のハンドルを取り出す（speed_plan.md 2-10・`expect_num`）
 const CB_EXPECT_NUM:        usize = 90;
 /// 要素が数と分かっている添字（speed_plan.md 2-10・`subscript_num`）
@@ -595,7 +647,7 @@ const CB_STR_CONCAT:        usize = 103;
 /// 関数の値の typed 変種の番地（speed_plan.md 2-12・`fn_typed_ptr`）
 const CB_FN_TYPED_PTR:      usize = 104;
 /// typed 変種の例外を積む（speed_plan.md 2-12・`typed_error`）
-const CB_TYPED_ERROR:       usize = 105;
+const CB_TYPED_ERROR:       usize = RT_BASE + 4; // 実行時の表（もとは field 105）
 /// `d["name"]` の数（箱なし・speed_plan.md 2-15・`subscript_lit_num`）
 const CB_SUBSCRIPT_LIT_NUM: usize = 106;
 /// 箱なしのキーの添字（speed_plan.md 2-15・`subscript_key`）
@@ -635,13 +687,13 @@ const CB_EXC_MATCH:         usize = 123;
 /// 例外の処理を抜ける（speed_plan.md 2-23・`end_handling`）
 const CB_END_HANDLING:      usize = 124;
 /// 「誤りが積まれている」印の番地（speed_plan.md 2-23・`pending_flag`）
-const CB_PENDING_FLAG:      usize = 125;
+const CB_PENDING_FLAG:      usize = RT_BASE; // 実行時の表（もとは field 125）
 /// 文字列のリテラルを引数に持つ番号で呼ぶメソッド（speed_plan.md 2-29・`call_method_fast_lit`）
 const CB_CALL_METHOD_FAST_LIT: usize = 126;
 /// CPython の物から読んだ属性の値の照合（open_bugs.md の #21・`check_py_attr`）
 const CB_CHECK_PY_ATTR:     usize = 127;
 /// int の演算の結果が 64 bit に入らなかったときの `OverflowError` を積む（open_bugs.md の #22・`int_overflow`）
-const CB_INT_OVERFLOW:      usize = 128;
+const CB_INT_OVERFLOW:      usize = RT_BASE + 3; // 実行時の表（もとは field 128）
 /// データの番地（関数ではない・speed_plan.md 5-2）: private / protected のメンバーを持つクラスが定義されたかの印
 const CB_RESTRICTED_MEMBERS: usize = 129;
 /// `for x in <list[クラス]>` を要素を積まずに回る入口（object_memory_plan.md 3-1 の ⅱ の ⑤・`iter_begin_pinned`）
@@ -667,7 +719,7 @@ const CB_ITER_BEGIN_PINNED_AT: usize = 138;
 /// 要素を積む入口（field 87 の版）
 const CB_ITER_BEGIN_AT: usize = 139;
 /// 参照の数の遅い道（番地, 種類, 増減）・番地からハンドル・ハンドルから借りた番地（object_memory_plan.md 3-9・`owned.rs`）
-const CB_OBJ_RC_SLOW: usize = 140;
+const CB_OBJ_RC_SLOW: usize = RT_BASE + 5; // 実行時の表（もとは field 140）
 const CB_OBJ_TO_HANDLE: usize = 141;
 const CB_HANDLE_OBJ: usize = 142;
 /// 生成をアリーナに積まない（object_memory_plan.md 3-10 の ⅰ・`expr/calls.rs` の `emit_slot_construct`）: 持っている番地で作る
@@ -678,30 +730,30 @@ const CB_OBJ_GIVE_HANDLE: usize = 145;
 /// 作りたてのインスタンスを番地のままリストへ移す（object_memory_plan.md 3-10 の ⅴ・`expr/methods.rs` の `emit_list_push_owned`）
 const CB_LIST_PUSH_OWNED: usize = 146;
 /// 格納の写しを番地で作る（object_memory_plan.md 3-10 の ⅺ・`owned_stores.rs`）
-const CB_COPY_FOR_STORE: usize = 147;
+const CB_COPY_FOR_STORE: usize = RT_BASE + 7; // 実行時の表（もとは field 147）
 /// 空の `list` を持っている番地で作る（object_memory_plan.md 3-11・`owned_lists.rs`）
-const CB_ALLOC_LIST: usize = 148;
+const CB_ALLOC_LIST: usize = RT_BASE + 6; // 実行時の表（もとは field 148）
 /// 連結を `str` の置き場へ書く（object_memory_plan.md 3-13・`str_locals.rs`）。150 は部分にハンドルを含むとき（同じ関数）
-const CB_STR_CONCAT_INTO: usize = 149;
+const CB_STR_CONCAT_INTO: usize = RT_BASE + 9; // 実行時の表（もとは field 149）
 const CB_STR_CONCAT_INTO_H: usize = 150;
 /// `str` の置き場の値のハンドル（同上）
 const CB_STR_SLOT_HANDLE: usize = 151;
 /// 文字列の中身の `int(..)`（3-13 の ⅳ・`str_views.rs`）
-const CB_INT_OF_TEXT: usize = 152;
+const CB_INT_OF_TEXT: usize = RT_BASE + 11; // 実行時の表（もとは field 152）
 /// 文字列を借りて `str` の置き場へ写す（3-13 の ⅱ・`str_locals.rs` の仮引数）
 const CB_STR_BORROW: usize = 153;
 /// `str` の置き場の値をアリーナへ移す（3-13 の ⅲ・`str_returns.rs` の包み）
 const CB_STR_SLOT_GIVE: usize = 154;
 /// 辞書のキーのハッシュの種の番地（3-3 の ⅳ・`coll_inline.rs` の `@_ar_dict_find`）
-const CB_KEY_SEEDS: usize = 155;
+const CB_KEY_SEEDS: usize = RT_BASE + 12; // 実行時の表（もとは field 155）
 /// 値の並びを詰めて作る辞書のリテラル（3-3 の ⅳ）
 const CB_MAKE_DICT_OF: usize = 156;
 /// `str` の添字（3-3 の ⅵ・`str_locals.rs`）: 置き場から置き場へ・ハンドルから置き場へ・置き場からハンドルへ
-const CB_STR_CHAR_INTO: usize = 157;
+const CB_STR_CHAR_INTO: usize = RT_BASE + 10; // 実行時の表（もとは field 157）
 const CB_STR_CHAR_INTO_H: usize = 158;
 const CB_STR_CHAR_AT: usize = 159;
 /// 生成の引数の数の `list` のローカルの写しを番地で作る（3-14 の ⅲ・`expr/calls.rs` の `emit_slot_construct`）
-const CB_COPY_NUM_LIST: usize = 160;
+const CB_COPY_NUM_LIST: usize = RT_BASE + 8; // 実行時の表（もとは field 160）
 
 /// 番地から直接読み書きする受け手（copy_alloc_speed_plan.md 8-3・8-7）。
 #[derive(Clone, Copy)]
@@ -889,15 +941,22 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
 fn module_header() -> &'static str {
     r#"; Auto-generated by Arrow compiler — do not edit.
 
-; ArCallbacks: 161 fields (function pointers; fields 81-82 and 129 are data pointers; opaque ptr, LLVM 15+)
+; ArCallbacks: 161 fields (the interpreter table: function pointers; field 129 is a data pointer; fields moved to ArRuntime are
+; empty; opaque ptr, LLVM 15+)
 %ArCallbacks = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
 
 @CB = internal global ptr null
 
+; ArRuntime: 15 fields (the runtime table, object_memory_plan.md D-18 / 3-18: what can be served without the interpreter;
+; fields 13-14 are data pointers)
+%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
+
+@RT = internal global ptr null
+
 ; 自分に戻りうる関数の入口で誤りを確かめる回数（known_bugs.md #53）
 @_rec_chk = internal global i32 0, align 4
 
-; このスレッドの「誤りが積まれている」印の番地（field 125）。スレッドごとに最初の 1 回だけ聞く（object_memory_plan.md 3-1 の ⅱ）。
+; このスレッドの「誤りが積まれている」印の番地（実行時の表の欄 0・もとは field 125）。スレッドごとに最初の 1 回だけ聞く（object_memory_plan.md 3-1 の ⅱ）。
 ; 関数は入口で 1 度 `@_pf_get` を呼んで `%_pfv` に置き、確かめは番地から読む（`GenCtx::pending_flag_ptr`）
 @_pf = internal thread_local global ptr null, align 8
 
@@ -906,8 +965,8 @@ define internal ptr @_pf_get() alwaysinline {
   %z = icmp eq ptr %t, null
   br i1 %z, label %fetch, label %have
 fetch:
-  %cb = load ptr, ptr @CB
-  %fp = getelementptr inbounds %ArCallbacks, ptr %cb, i32 0, i32 125
+  %rt = load ptr, ptr @RT
+  %fp = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 0
   %f = load ptr, ptr %fp
   %n = call ptr () %f()
   store ptr %n, ptr @_pf, align 8
@@ -918,6 +977,11 @@ have:
 
 define void @ar_init(ptr %cb) {
   store ptr %cb, ptr @CB
+  ret void
+}
+
+define void @ar_init_runtime(ptr %rt) {
+  store ptr %rt, ptr @RT
   ret void
 }
 
@@ -2206,21 +2270,23 @@ fn ffi_embeddable(e: &EligibleFn<'_>, annotations: &AstAnnotations) -> bool {
     }
 }
 
-/// 生成した IR が前提にするコールバックの表の大きさ（使う欄の最大の番号 + 1・欄を使わなければ 0）。`.arc` の
-/// version 3 以降に書き、読み取りが exe の表（`arc_format::CALLBACK_TABLE_LEN`）と照らす（known_bugs.md #29）。
-/// 生成コードは表を `getelementptr inbounds %ArCallbacks, ptr .., i32 0, i32 N` でしか引かない（`call_cb` と
-/// 同じ形を出す所すべて）ので、その行の `N` を数える。⚠ 読めない `N` は誤りにする（照らせない `.arc` を書かない）。
-pub fn callbacks_required(ir: &str) -> Result<u32, String> {
-    let mut need = 0u32;
+/// 生成した IR が前提にするコールバックの表の大きさ（使う欄の最大の番号 + 1・欄を使わなければ 0）を、(インタープリターの表,
+/// 実行時の表) の対で。`.arc` の version 5 に書き、読み取りが exe の表（`arc_format::CALLBACK_TABLE_LEN` /
+/// `RUNTIME_TABLE_LEN`）と照らす（known_bugs.md #29・object_memory_plan.md 3-18）。
+/// 生成コードは表を `getelementptr inbounds %ArCallbacks, ptr .., i32 0, i32 N`（実行時の表は `%ArRuntime`）でしか引かない
+/// （`call_cb` と同じ形を出す所すべて）ので、その行の `N` を数える。⚠ 読めない `N` は誤りにする（照らせない `.arc` を書かない）。
+pub fn callbacks_required(ir: &str) -> Result<(u32, u32), String> {
+    let (mut need, mut need_rt) = (0u32, 0u32);
     for line in ir.lines() {
-        let Some(at) = line.find("getelementptr inbounds %ArCallbacks, ptr ") else { continue };
-        let n = line[at..]
-            .rsplit_once(", i32 ")
-            .and_then(|(_, n)| n.trim().parse::<u32>().ok())
-            .ok_or_else(|| format!("cannot read the callback field of generated IR line `{}`", line.trim()))?;
-        need = need.max(n + 1);
+        let Some((_, n)) = cb_field_of_gep(line) else { continue };
+        let n = n.ok_or_else(|| format!("cannot read the callback field of generated IR line `{}`", line.trim()))?;
+        if n >= RT_BASE {
+            need_rt = need_rt.max((n - RT_BASE) as u32 + 1);
+        } else {
+            need = need.max(n as u32 + 1);
+        }
     }
-    Ok(need)
+    Ok((need, need_rt))
 }
 
 pub fn generate_llvm_module(
@@ -2698,7 +2764,9 @@ fn generate_llvm_module_with(
     }
 
     let header = if cfg!(target_os = "windows") {
-        module_header().replace("define void @ar_init(", "define dllexport void @ar_init(")
+        module_header()
+            .replace("define void @ar_init(", "define dllexport void @ar_init(")
+            .replace("define void @ar_init_runtime(", "define dllexport void @ar_init_runtime(")
     } else {
         module_header().to_string()
     };

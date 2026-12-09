@@ -72,7 +72,8 @@ pub(crate) fn register(lib_path: &std::path::Path) {
 
 /// 全部の表を欄ごとに足して標準エラーへ出し、関数ごとの回数も出す（[`enabled`] のときだけ main が呼ぶ）。
 pub(crate) fn dump() {
-    let n = crate::arc_format::CALLBACK_TABLE_LEN as usize;
+    // 欄の通し番号（実行時の表の欄も・object_memory_plan.md 3-18）
+    let n = crate::partial_compiler::llvm_codegen::CB_COUNT_LEN;
     let mut sum = vec![0u64; n];
     let tables = TABLES.lock().unwrap_or_else(|e| e.into_inner());
     for (_, t, _) in tables.iter() {

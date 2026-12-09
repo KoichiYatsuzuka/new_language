@@ -169,6 +169,28 @@ and treats a v1 / v3 DLL as layout 0. ⚠ When you change an object layout, bump
 `.arc` files (`scripts/compile_arcs.ps1 -Force`; `.arc` files are not tracked by git since 2-1 — the modules to
 compile are listed in `gate/arc_modules.txt` / `examples/arc_modules.txt`, only the deliberately mismatched fixtures are tracked). `gate/ffi/native_older_arc_error.ar` /
 `native_newer_arc_error.ar` (and `examples/interop/older_arc_error.ar` / `newer_arc_error.ar`) are the refusals.
+No longer written; a v4 DLL is refused now (it takes every callback from one table, see version 5).
+
+### Version 5 — two callback tables (object_memory_plan.md D-18 / 3-18)
+
+v4 with the size of **each** callback table the generated code assumes: the **interpreter table** (`ArCallbacks`, passed
+through `ar_init`) and the **runtime table** (`ArRuntime`, passed through `ar_init_runtime`; only what can be served without
+the interpreter: error state, reference-count slow path, `list` / `str` allocation and copies, hash seeds, task count).
+
+```
+... (v0 header, version 5) ...
+[4 bytes]  n_callbacks   : u32 LE   (interpreter table)
+[4 bytes]  n_runtime     : u32 LE   (runtime table, checked against arc_format::RUNTIME_TABLE_LEN)
+[4 bytes]  object_layout : u32 LE
+... (v1 from n_fns on) ...
+```
+
+The generated code numbers callbacks in one sequence: below `llvm_codegen::RT_BASE` (= `CALLBACK_TABLE_LEN`) a field of
+`%ArCallbacks` / `@CB`, `RT_BASE + k` field k of `%ArRuntime` / `@RT` (`cb_gep` picks the table, `cb_field_of_gep` reads a
+lookup line back). The interpreter-table fields that moved are empty slots (kept so the cpp / rs wrappers' mirrors and the
+field numbers stay; the table is rebuilt in phase 4). ⚠ A new field that needs no interpreter goes to the end of
+`ArRuntime` (bump `RUNTIME_TABLE_LEN`; `CB_TABLE` kind `Runtime` — a unit test ties the kind to the table). A v5 file whose
+interpreter-table size is 0 does not need the interpreter (the future standalone runtime DLL will accept only those).
 
 ⚠ **Version 2 is skipped** and still refused: a v2 format carrying LLVM bitcode existed for the removed inkwell
 JIT backend (dropped in `a8035d95`), so a leftover file must not be misread as the new layout.
@@ -287,11 +309,16 @@ Type annotation `"int"` maps to `Ty::Int`; `"float"` maps to `Ty::Float`; anythi
 Every generated `.ll` file begins with:
 
 ```llvm
-%ArCallbacks = type { ptr, ptr, ..., ptr }   ; 35 function-pointer fields
+%ArCallbacks = type { ptr, ptr, ..., ptr }   ; the interpreter table (arc_format::CALLBACK_TABLE_LEN fields)
 
 @CB = internal global ptr null
 
+%ArRuntime = type { ptr, ..., ptr }          ; the runtime table (arc_format::RUNTIME_TABLE_LEN fields, version 5)
+
+@RT = internal global ptr null
+
 define void @ar_init(ptr %cb) { store ptr %cb, ptr @CB; ret void }
+define void @ar_init_runtime(ptr %rt) { store ptr %rt, ptr @RT; ret void }
 
 define internal i64 @_tl_idiv(i64 %a, i64 %b) { ... }   ; Python floor-div
 define internal i64 @_tl_imod(i64 %a, i64 %b) { ... }   ; Python modulo
@@ -300,7 +327,8 @@ declare double @llvm.pow.f64(double, double)
 declare double @llvm.floor.f64(double)
 ```
 
-`ar_init` is called by the interpreter at module load time to inject the `ArCallbacks` pointer.
+`ar_init` / `ar_init_runtime` are called by the interpreter at module load time to inject the `ArCallbacks` / `ArRuntime`
+pointers (`exec/modules.rs`).
 
 ### ArCallbacks — Field Index Table
 

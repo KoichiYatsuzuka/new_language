@@ -41,6 +41,8 @@ pub(super) fn dict_helpers(fn_defs: &str) -> String {
     use crate::shared_text::{TEXT_DATA_OFFSET, TEXT_USED_OFFSET};
     let mut out = String::new();
     if fn_defs.contains("@_ar_dict_find(") {
+        // ハッシュの種は実行時の表の欄（3-18）
+        let seeds_at = CB_KEY_SEEDS - RT_BASE;
         out.push_str(&format!(
             "
 @_ar_key_seeds = internal global ptr null, align 8
@@ -51,8 +53,8 @@ entry:
   %n = icmp eq ptr %s, null
   br i1 %n, label %fill, label %done
 fill:
-  %cb = load ptr, ptr @CB
-  %fp = getelementptr inbounds %ArCallbacks, ptr %cb, i32 0, i32 {CB_KEY_SEEDS}
+  %cb = load ptr, ptr @RT
+  %fp = getelementptr inbounds %ArRuntime, ptr %cb, i32 0, i32 {seeds_at}
   %f = load ptr, ptr %fp
   %got = call ptr %f()
   store ptr %got, ptr @_ar_key_seeds, align 8

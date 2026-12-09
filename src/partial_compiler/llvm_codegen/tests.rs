@@ -1,4 +1,10 @@
-use super::generate_llvm_module;
+/// 生成 IR（実行時の表の欄を引く行は通し番号の `%ArCallbacks` の行に読み替える・[`super::flat_cb_ir`]・3-18）。
+fn generate_llvm_module(
+    stmts: &[crate::ast::Stmt],
+    annotations: &AstAnnotations,
+) -> Option<(String, Vec<super::FnExport>)> {
+    super::generate_llvm_module(stmts, annotations).map(|(ir, e)| (super::flat_cb_ir(&ir), e))
+}
 use crate::lexer::Lexer;
 use crate::parser::Parser;
 use crate::type_check::AstAnnotations;

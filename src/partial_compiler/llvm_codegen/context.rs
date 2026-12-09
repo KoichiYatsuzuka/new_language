@@ -536,10 +536,11 @@ impl<'a> GenCtx<'a> {
 
     /// コールバックの表の欄 `field` にあるデータの番地から、型 `ty` の値を原子的に読む（7-7・`CB_LIVE_TASKS` など）。
     pub(super) fn load_cb_data(&mut self, ty: &str, field: usize) -> String {
+        let (table_ty, table, idx) = super::cb_gep(field);
         let cb = self.fresh_reg();
-        self.ec(&format!("{cb} = load ptr, ptr @CB"));
+        self.ec(&format!("{cb} = load ptr, ptr {table}"));
         let fp = self.fresh_reg();
-        self.ec(&format!("{fp} = getelementptr inbounds %ArCallbacks, ptr {cb}, i32 0, i32 {field}"));
+        self.ec(&format!("{fp} = getelementptr inbounds {table_ty}, ptr {cb}, i32 0, i32 {idx}"));
         let p = self.fresh_reg();
         self.ec(&format!("{p} = load ptr, ptr {fp}"));
         let v = self.fresh_reg();
@@ -2442,7 +2443,7 @@ impl<'a> GenCtx<'a> {
 
     // ── Callback dispatch ─────────────────────────────────────────────────────
 
-    /// Load @CB, GEP to field, load fn ptr, call it. Returns result register (or "void").
+    /// Load @CB (the runtime table @RT for a runtime field, `cb_gep`), GEP to field, load fn ptr, call it. Returns result register (or "void").
     pub(super) fn call_cb(&mut self, field: usize, args: &[String]) -> String {
         // typed モード中はコールバック禁止 — 必要になった時点で typed 変種を破棄する。
         // （typed エントリは TLS・アリーナに一切触れないことが保証されるため）
@@ -2473,8 +2474,9 @@ impl<'a> GenCtx<'a> {
         let cb  = self.fresh_reg();
         let fp  = self.fresh_reg();
         let fn_ = self.fresh_reg();
-        self.ec(&format!("{cb} = load ptr, ptr @CB"));
-        self.ec(&format!("{fp} = getelementptr inbounds %ArCallbacks, ptr {cb}, i32 0, i32 {field}"));
+        let (table_ty, table, idx) = super::cb_gep(field);
+        self.ec(&format!("{cb} = load ptr, ptr {table}"));
+        self.ec(&format!("{fp} = getelementptr inbounds {table_ty}, ptr {cb}, i32 0, i32 {idx}"));
         self.ec(&format!("{fn_} = load ptr, ptr {fp}"));
         let args_str = args.join(", ");
         let fn_ty = if param_tys.is_empty() {
@@ -2597,16 +2599,16 @@ pub(super) enum CallKind {
 }
 
 /// 本体の 1 行（字下げを除いたもの）が `call` ならその分類を返す（`call` でなければ `None`）。コールバックの番号は、同じ
-/// 関数の前の行の `%a = getelementptr inbounds %ArCallbacks, ptr .., i32 0, i32 N` と `%f = load ptr, ptr %a` から
-/// `regs` に覚える（[`GenCtx::call_cb`] の出す形）。⚠ 読めない形は [`CallKind::Other`]（覚えた番地を捨てる側）に倒す。
+/// 関数の前の行の `%a = getelementptr inbounds %ArCallbacks, ptr .., i32 0, i32 N`（実行時の表は `%ArRuntime`・[`super::cb_field_of_gep`]）と
+/// `%f = load ptr, ptr %a` から `regs` に覚える（[`GenCtx::call_cb`] の出す形）。⚠ 読めない形は [`CallKind::Other`]（覚えた番地を捨てる側）に倒す。
 pub(super) fn cb_field_of_call(body: &str, regs: &mut HashMap<String, usize>) -> Option<CallKind> {
-    if let Some((dst, rest)) = body.split_once(" = ") {
-        if let Some(gep) = rest.strip_prefix("getelementptr inbounds %ArCallbacks, ptr ") {
-            if let Some(n) = gep.rsplit_once(", i32 ").and_then(|(_, n)| n.trim().parse::<usize>().ok()) {
-                regs.insert(dst.to_string(), n);
-            }
-            return None;
+    if let Some((dst, n)) = super::cb_field_of_gep(body) {
+        if let Some(n) = n {
+            regs.insert(dst.to_string(), n);
         }
+        return None;
+    }
+    if let Some((dst, rest)) = body.split_once(" = ") {
         if let Some(src) = rest.strip_prefix("load ptr, ptr ") {
             if let Some(&n) = regs.get(src.trim()) {
                 regs.insert(dst.to_string(), n);

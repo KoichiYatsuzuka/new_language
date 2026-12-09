@@ -108,8 +108,8 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_INST_BLOCK, "INST_BLOCK", Handle),
     (CB_ATTR_BLOCK, "ATTR_BLOCK", Handle),
     (CB_EXPECT_RET, "EXPECT_RET", Handle),
-    (CB_LIVE_TASKS, "LIVE_TASKS", Interp),
-    (CB_COPY_HOOKS, "COPY_HOOKS", Interp),
+    (CB_LIVE_TASKS, "LIVE_TASKS", Runtime),
+    (CB_COPY_HOOKS, "COPY_HOOKS", Runtime),
     (CB_NEW_INSTANCE, "NEW_INSTANCE", Handle),
     (CB_ITER_NEXT_AT, "ITER_NEXT_AT", Handle),
     (CB_NUM_FIELD_PTR, "NUM_FIELD_PTR", Handle),
@@ -207,15 +207,15 @@ pub(crate) fn cb_name_kind(field: usize) -> Option<(&'static str, &'static str)>
 }
 
 /// 実行時の回数を数える版（3-15 の残り・`AR_CB_COUNT` を付けてコンパイルしたときだけ・`module_compiler.rs`）: 生成 IR のコールバックを
-/// 引く行（`getelementptr inbounds %ArCallbacks, .., i32 N`）の直後に、DLL の大域の表 `@_cb_counts`（欄ごとの `i64`・`dllexport`）の
-/// 欄 N へ 1 を足す命令を差し込み、表の定義を足す。表は実行の終わりに `crate::cb_count` が読む。付けないときの IR は変わらない。
+/// 引く行（`getelementptr inbounds %ArCallbacks, .., i32 N`・実行時の表 `%ArRuntime` も）の直後に、DLL の大域の表 `@_cb_counts`
+/// （欄の通し番号ごとの `i64`・`dllexport`・長さ [`CB_COUNT_LEN`]）の欄 N へ 1 を足す命令を差し込み、表の定義を足す。表は実行の終わりに `crate::cb_count` が読む。付けないときの IR は変わらない。
 /// 引く行ごと（箇所ごと）の回数も `@_cb_sites`（箇所ごとの `i64`）へ足し、箇所 k の `関数\t欄の番号` を k 行目に書いた表
 /// `@_cb_site_map`（0 で終わる文字列）を足す（関数ごとの実行時の回数・object_memory_plan.md 3-14 の ⅰ）。
 ///
 /// 例: `%_r5 = getelementptr inbounds %ArCallbacks, ptr %_r4, i32 0, i32 19` の後に
 /// `%_cbk0 = getelementptr inbounds [148 x i64], ptr @_cb_counts, i64 0, i64 19` と `atomicrmw add` の 2 行、箇所の 2 行
 pub(crate) fn cb_count_instrument(ir: &str) -> String {
-    let len = crate::arc_format::CALLBACK_TABLE_LEN;
+    let len = CB_COUNT_LEN;
     let mut out = String::with_capacity(ir.len() + ir.len() / 4);
     let mut k = 0usize;
     let mut func = String::from("<module>");
@@ -227,8 +227,7 @@ pub(crate) fn cb_count_instrument(ir: &str) -> String {
             func = name.to_string();
             continue;
         }
-        let Some((_, gep)) = line.split_once("getelementptr inbounds %ArCallbacks, ptr ") else { continue };
-        let Some(n) = gep.rsplit_once(", i32 ").and_then(|(_, n)| n.trim().parse::<usize>().ok()) else { continue };
+        let Some((_, Some(n))) = cb_field_of_gep(line) else { continue };
         out.push_str(&format!("  %_cbk{k} = getelementptr inbounds [{len} x i64], ptr @_cb_counts, i64 0, i64 {n}\n"));
         out.push_str(&format!("  %_cbv{k} = atomicrmw add ptr %_cbk{k}, i64 1 monotonic\n"));
         out.push_str(&format!("  %_cbs{k} = getelementptr inbounds i64, ptr @_cb_sites, i64 {k}\n"));
@@ -268,8 +267,7 @@ pub(crate) fn cb_census_tsv(ir: &str) -> String {
             }
             continue;
         }
-        let Some((_, gep)) = line.split_once("getelementptr inbounds %ArCallbacks, ptr ") else { continue };
-        let Some(n) = gep.rsplit_once(", i32 ").and_then(|(_, n)| n.trim().parse::<usize>().ok()) else { continue };
+        let Some((_, Some(n))) = cb_field_of_gep(line) else { continue };
         *counts.entry((func.clone(), n)).or_default() += 1;
     }
     let mut out = String::new();
@@ -295,8 +293,33 @@ mod tests {
         for &(n, name, _) in CB_TABLE {
             assert!(seen.insert(n), "field {n} listed twice");
             assert!(names.insert(name), "name {name} listed twice");
-            assert!((n as u32) < crate::arc_format::CALLBACK_TABLE_LEN, "field {n} is outside the table");
+            assert!(n < CB_COUNT_LEN, "field {n} is outside the tables");
         }
+    }
+
+    /// 実行時の表（3-18）の欄と、頼り方が `Runtime` の欄は同じ（`END_HANDLING` は 3-20 まで Interp・インタープリターの表）。
+    /// 実行時の表へ移した欄は全部が表に載り、インタープリターの表の空き欄は表に載らない。
+    #[test]
+    fn runtime_table_holds_exactly_the_runtime_fields() {
+        for &(n, name, u) in CB_TABLE {
+            assert_eq!(n >= RT_BASE, u == Runtime, "{name} (field {n}) is {} but in the {} table", u.name(),
+                if n >= RT_BASE { "runtime" } else { "interpreter" });
+        }
+        for k in 0..crate::arc_format::RUNTIME_TABLE_LEN as usize {
+            assert!(cb_entry(RT_BASE + k).is_some(), "runtime field {k} is not listed");
+        }
+    }
+
+    /// 実行時の表の欄も数える（通し番号 `RT_BASE + k`）。
+    #[test]
+    fn census_counts_runtime_table_lookups() {
+        let ir = "define internal i64 @f_impl(i64 %_h0) {\n\
+                  \x20 %_r1 = getelementptr inbounds %ArRuntime, ptr %_r0, i32 0, i32 0\n\
+                  }\n";
+        let t = cb_census_tsv(ir);
+        assert_eq!(t, format!("f_impl\t{RT_BASE}\tPENDING_FLAG\tRuntime\t1\n"));
+        let c = cb_count_instrument(ir);
+        assert!(c.contains(&format!("ptr @_cb_counts, i64 0, i64 {RT_BASE}\n")), "{c}");
     }
 
     /// 回数を数える版は、コールバックを引く行ごとに加算を 1 つ差し込み、表の定義を足す。
@@ -308,7 +331,7 @@ mod tests {
                   \x20 ret i64 0\n\
                   }\n";
         let t = cb_count_instrument(ir);
-        let len = crate::arc_format::CALLBACK_TABLE_LEN;
+        let len = CB_COUNT_LEN;
         assert!(t.contains(&format!("%_cbk0 = getelementptr inbounds [{len} x i64], ptr @_cb_counts, i64 0, i64 19\n")), "{t}");
         assert!(t.contains("%_cbv0 = atomicrmw add ptr %_cbk0, i64 1 monotonic\n"), "{t}");
         assert_eq!(t.matches("atomicrmw").count(), 2);

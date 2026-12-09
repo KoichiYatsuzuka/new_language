@@ -858,6 +858,14 @@ impl Interpreter {
             if let Ok(ar_init) = init_result {
                 unsafe { ar_init(cb_ptr) };
             }
+            // 実行時の表（object_memory_plan.md D-18・3-18）: version 5 の `.arc` の DLL が出す。前の DLL・cpp / rs の中継は出さない
+            // （実行時の表の欄を引く生成コードは version 5 からで、それより前の `.arc` は読み取りが断る）
+            // SAFETY: 生成コードの `@ar_init_runtime(ptr)` は表の番地を大域に置くだけ。表はプロセスの終わりまで動かない静的な値
+            if let Ok(init_rt) = unsafe {
+                lib.get::<unsafe extern "C" fn(*const crate::interpreter::native_api::ArRuntime)>(b"ar_init_runtime\0")
+            } {
+                unsafe { init_rt(crate::interpreter::native_api::get_runtime()) };
+            }
         }
 
         self.native_libs.insert(lib_path_buf, std::sync::Arc::new(NativeLibWrapper(lib)));

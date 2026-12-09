@@ -9,7 +9,7 @@ use std::process::Command;
 
 use super::llvm_codegen as codegen;
 use super::stub_gen;
-use crate::arc_format::{MAGIC, OBJECT_LAYOUT, VERSION_V0, VERSION_V4};
+use crate::arc_format::{MAGIC, OBJECT_LAYOUT, VERSION_V0, VERSION_V5};
 use crate::ast::Stmt;
 use crate::type_check::AstAnnotations;
 
@@ -297,12 +297,15 @@ pub fn load_tlc(path: &Path) -> std::io::Result<(String, String)> {
 
 /// Compile eligible functions to a `NativePayload`.
 ///
+/// [`compile_native`] の結果: (DLL, 公開する関数, 2 つのコールバックの表の大きさ〔インタープリターの表, 実行時の表〕・3-18)。
+type CompiledNative = (NativePayload, Vec<codegen::FnExport>, (u32, u32));
+
 /// Emits LLVM IR text via `llvm_codegen`, then compiles it to a shared library
 /// with the external `clang` driver.
 fn compile_native(
     stmts: &[Stmt],
     annotations: &AstAnnotations,
-) -> Result<(NativePayload, Vec<codegen::FnExport>, u32), String> {
+) -> Result<CompiledNative, String> {
     let (llvm_ir, exports) = codegen::generate_llvm_module(stmts, annotations)
         .ok_or_else(|| "no codegen-eligible functions".to_string())?;
     let callbacks = codegen::callbacks_required(&llvm_ir)?;
@@ -414,22 +417,24 @@ fn write_tlc_v0(source: &str, module_name: &str, path: &Path) -> std::io::Result
     std::fs::write(path, buf)
 }
 
-/// ネイティブペイロード(DLL バイト列)付きの `.arc`（version 4）を書き出す。`callbacks` は DLL が前提にする
-/// コールバックの表の大きさ（[`codegen::callbacks_required`]・known_bugs.md #29）。並びの版は [`OBJECT_LAYOUT`]（2-1）。
+/// ネイティブペイロード(DLL バイト列)付きの `.arc`（version 5）を書き出す。`callbacks` は DLL が前提にする
+/// コールバックの表の大きさの (インタープリターの表, 実行時の表)（[`codegen::callbacks_required`]・known_bugs.md #29・
+/// object_memory_plan.md 3-18）。並びの版は [`OBJECT_LAYOUT`]（2-1）。
 fn write_tlc_native(
     source: &str,
     module_name: &str,
     exports: &[codegen::FnExport],
     payload: &[u8],
-    callbacks: u32,
+    callbacks: (u32, u32),
     path: &Path,
 ) -> std::io::Result<()> {
     let mut buf = Vec::new();
     buf.extend_from_slice(MAGIC);
-    buf.extend_from_slice(&VERSION_V4.to_le_bytes());
+    buf.extend_from_slice(&VERSION_V5.to_le_bytes());
     write_len_prefixed(&mut buf, module_name.as_bytes());
     write_len_prefixed(&mut buf, source.as_bytes());
-    buf.extend_from_slice(&callbacks.to_le_bytes());
+    buf.extend_from_slice(&callbacks.0.to_le_bytes());
+    buf.extend_from_slice(&callbacks.1.to_le_bytes());
     buf.extend_from_slice(&OBJECT_LAYOUT.to_le_bytes());
     buf.extend_from_slice(&(exports.len() as u32).to_le_bytes());
     for exp in exports {

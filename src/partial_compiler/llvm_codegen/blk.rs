@@ -126,20 +126,21 @@ const BLK_PURE_HELPERS: [&str; 4] = ["@_tl_idiv", "@_tl_imod", "@_tl_fmod", "@_t
 /// 本体の文面の `call` が LLVM の組み込み（`@llvm.*`）・数だけの内部の関数（[`BLK_PURE_HELPERS`]）・ほかの番地で呼ぶ変種（`@X_blk`・本体の中の呼び出し・
 /// object_memory_plan.md 3-1 の ⅵ の ④）・誤りを積むだけのコールバック（[`blk_allowed_cb`]・④ の ②）だけか（7-14）。
 /// コールバックは `call_cb` が `blk_failed` を立てるが、直接呼び出し（`@X_impl` など）・関数の値の呼び出しはここで見る。
-/// コールバックは表の欄の番地（`getelementptr inbounds %ArCallbacks`）から読んだレジスタを呼ぶので、その欄の番号をたどる。
+/// コールバックは表の欄の番地（`getelementptr inbounds %ArCallbacks` / `%ArRuntime`）から読んだレジスタを呼ぶので、その欄の番号をたどる。
 /// ⚠ 呼ぶ先を読めない `call` は「組み込みでない」に倒す。
 pub(super) fn calls_only_intrinsics(code: &str) -> bool {
     // レジスタ → コールバックの欄の番号（欄の番地と、そこから読んだ関数の番地）
     let mut cb_regs: HashMap<&str, usize> = HashMap::new();
     code.lines().all(|line| {
         let body = line.trim_start();
-        if let Some((dst, rest)) = body.split_once(" = ") {
-            if let Some(gep) = rest.strip_prefix("getelementptr inbounds %ArCallbacks, ptr ") {
-                if let Some(n) = gep.rsplit_once(", i32 ").and_then(|(_, n)| n.trim().parse::<usize>().ok()) {
-                    cb_regs.insert(dst, n);
-                }
-                return true;
+        // 欄の番地（実行時の表の欄も・`cb_field_of_gep`）
+        if let Some((dst, n)) = super::cb_field_of_gep(body) {
+            if let Some(n) = n {
+                cb_regs.insert(dst, n);
             }
+            return true;
+        }
+        if let Some((dst, rest)) = body.split_once(" = ") {
             if let Some(src) = rest.strip_prefix("load ptr, ptr ") {
                 if let Some(&n) = cb_regs.get(src.trim()) {
                     cb_regs.insert(dst, n);
