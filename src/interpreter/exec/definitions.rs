@@ -296,10 +296,10 @@ impl Interpreter {
             self.trait_field_access
                 .insert(name.to_string(), trait_access);
         }
-        self.declare_var(
-            name.to_string(),
-            Var::new(Value::Trait(crate::interpreter::ClassPtr::new_trait(name, false)), false),
-        );
+        // `.arc` のモジュールでは DLL が出した trait の記述を使う（生成コードが記述の番地で指せる・3-20 の ⅳ）
+        let desc = crate::interpreter::value::module_trait_desc_for(self.cur_globals, name, false)
+            .unwrap_or_else(|| crate::interpreter::ClassPtr::new_trait(name, false));
+        self.declare_var(name.to_string(), Var::new(Value::Trait(desc), false));
         Ok(ExecResult::Normal)
     }
 
@@ -321,10 +321,9 @@ impl Interpreter {
         reject_unexpanded_member_decorators("protocol", name, body)?;
         // 必須メンバー名を収集（is Protocol 実行時チェック用）
         self.protocol_required_members.insert(name.to_string(), protocol_member_names(body));
-        self.declare_var(
-            name.to_string(),
-            Var::new(Value::Protocol(crate::interpreter::ClassPtr::new_trait(name, true)), false),
-        );
+        let desc = crate::interpreter::value::module_trait_desc_for(self.cur_globals, name, true)
+            .unwrap_or_else(|| crate::interpreter::ClassPtr::new_trait(name, true));
+        self.declare_var(name.to_string(), Var::new(Value::Protocol(desc), false));
         Ok(ExecResult::Normal)
     }
 
@@ -587,6 +586,37 @@ impl Interpreter {
     /// 具体化したクラス（`Box[int]`）はテンプレートの名前（`Box.get`）。
     fn method_qualname(&self, class_name: &str, method: &str) -> Rc<str> {
         Rc::from(format!("{}.{method}", crate::template_subst::display_name(class_name)))
+    }
+
+    /// クラス `name` の基の名前 `bases` から、記述の先祖の並び（[`crate::interpreter::value::ancestor_entry`] の形・3-20 の ⅳ・D-22）を作る。
+    ///
+    /// 載せるのは `ClassValue::is_a` が名前で認めるものと同じ: 基に書いた名前（今の大域で引いたクラス・trait・protocol）、基に
+    /// `Error` / `Exception` があれば `Exception` と `BaseException`（利用者の例外）、`object`。基のクラスの先祖はたどらない（`is_a` と同じ）。
+    /// ⚠ テンプレートの具体化の名前（`Holder[int]`）は載せない: `except` には名前 1 つしか書けず、照らす相手にならない。
+    fn class_ancestors(&self, name: &str, bases: &[String]) -> Result<Vec<u64>, String> {
+        use crate::interpreter::value::{ancestor_entry, builtin_desc_index, ANCESTOR_BUILTIN};
+        let builtin = |n: &str| builtin_desc_index(n).map(|i| ((i as u64) << 1) | ANCESTOR_BUILTIN);
+        let mut out: Vec<u64> = Vec::new();
+        for b in bases.iter().filter(|b| !b.contains('[')) {
+            let e = match self.get_val(b) {
+                Some(Value::Class(c)) => ancestor_entry(c.desc),
+                Some(Value::Trait(t) | Value::Protocol(t)) => ancestor_entry(t),
+                other => {
+                    return Err(format!(
+                        "TypeError: the base '{b}' of class '{name}' is not a class, trait or protocol (got {})",
+                        other.map_or("nothing", |v| self.type_name(&v))
+                    ))
+                }
+            };
+            out.push(e);
+        }
+        if bases.iter().any(|b| b == "Error" || b == "Exception") {
+            out.extend(["Exception", "BaseException"].into_iter().filter_map(builtin));
+        }
+        out.extend(builtin("object"));
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|e| seen.insert(*e));
+        Ok(out)
     }
 
     /// `class` 定義を実行してクラス値をスコープに登録する。トレイト継承・フィールド・メソッドを処理する。
@@ -857,8 +887,11 @@ impl Interpreter {
         };
         // 記述は並びを埋め終えたクラスから作る（インスタンスの並びを持つ・object_memory_plan.md 3-19 の ⅰ）。`.arc` のモジュールでは、
         // DLL が出した並びの同じ記述を使う（生成コードが記述の番地でこのクラスを指せる・3-19 の ⅲ）
-        let dll_desc = crate::interpreter::value::module_desc_for(self.cur_globals, name, &class_value);
-        class_value.desc = dll_desc.unwrap_or_else(|| crate::interpreter::value::ClassPtr::new_class(name, &class_value));
+        // 記述は先祖の並び（基の trait・組み込みの例外の階層・`object`）も持つ（`except E` を記述で照らす・3-20 の ⅳ）
+        let ancestors = self.class_ancestors(name, bases)?;
+        let dll_desc = crate::interpreter::value::module_desc_for(self.cur_globals, name, &class_value, &ancestors);
+        class_value.desc =
+            dll_desc.unwrap_or_else(|| crate::interpreter::value::ClassPtr::new_class(name, &class_value, &ancestors));
         let cls = Rc::new(class_value);
         // 生成コードは DLL の記述だけでインスタンスを作る（接頭部のクラスは空・3-19 の ⅳ）: このスレッドの表にクラスを入れておく
         // （タスクのスレッドは、送られてきた大域のクラスを始めに入れる・`register_task_classes`）

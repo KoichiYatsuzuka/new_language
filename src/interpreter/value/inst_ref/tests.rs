@@ -177,7 +177,7 @@ fn an_instance_without_its_class_finds_it_by_the_descriptor() {
     class.field_tags = vec![crate::vm::op::TypeTag::Other];
     class.field_checks = vec![crate::interpreter::value::FieldCheck::None];
     class.slot_descs = Rc::from(vec![SlotDesc { kind: SlotKind::Val, word: 0, elem: crate::ast::ListElemKind::Val }]);
-    class.desc = ClassPtr::new_class("Bare", &class);
+    class.desc = ClassPtr::new_class("Bare", &class, &[]);
     let class = Rc::new(class);
     let inner = empty_instance();
     empty_prefix_test::force(true);
@@ -216,7 +216,7 @@ fn an_instance_made_from_its_descriptor_is_the_empty_instance() {
         SlotDesc { kind: SlotKind::Val, word: 0, elem: crate::ast::ListElemKind::Val },
         SlotDesc { kind: SlotKind::Val, word: 1, elem: crate::ast::ListElemKind::Val },
     ]);
-    class.desc = ClassPtr::new_class("FromDesc", &class);
+    class.desc = ClassPtr::new_class("FromDesc", &class, &[]);
     let class = Rc::new(class);
     assert!(hold_thread_class(&class));
     let made = InstRef::new(InstanceData::new_from_desc(class.desc, 0b10));

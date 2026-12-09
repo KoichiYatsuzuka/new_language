@@ -631,7 +631,7 @@ impl Interpreter {
 
     /// `a.b`（名前空間を通した名前）が指す値。引けなければ `None`（7-27・Python のモジュールの名前空間を引く）。
     /// ⚠ 評価コア（`native` なし）でも使う（別名で書いたテンプレート `m.Box`・known_bugs.md #39）。
-    fn dotted_value(&self, path: &str) -> Option<Value> {
+    pub(crate) fn dotted_value(&self, path: &str) -> Option<Value> {
         let mut parts = path.split('.');
         let mut cur = self.get_val(parts.next()?)?;
         for seg in parts {

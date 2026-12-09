@@ -1,0 +1,61 @@
+# except_by_descriptor.ar — `except E` はクラスの記述で照らす（object_memory_plan.md 3-20 の ⅳ・D-22）
+#
+# `except E` の `E` は、今の大域で名前を引いたクラス・trait・protocol の記述。例外のクラスの記述が `E` か、記述の先祖の並び（基に書いた
+# trait・組み込みの例外の階層・`Error` を実装した例外の `Exception` / `BaseException`・`object`）に `E` が載れば捕まえる。
+# ⚠ 以前は名前で照らしていた。組み込みと同じ名前のクラス（下の `LookupError`）を定義すると、その `except LookupError:` が組み込みの
+#   `KeyError`（基に組み込みの `LookupError` を持つ）を捕まえていた（CPython では捕まえない）。
+# コンパイル済みのモジュールの側は gate/ffi/except_by_descriptor_native.ar。
+from ...lib.check import check_eq
+
+trait Retryable:
+    fn retry_limit(self) -> int:
+        return 3
+
+class NetError(Error, Retryable):
+    fn __init__(mut self, message: str) -> None:
+        self.message = message
+
+# 組み込みの `LookupError` と同じ名前の、別のクラス
+class LookupError(Error):
+    fn __init__(mut self, message: str) -> None:
+        self.message = message
+
+fn fail(let k: int) -> None:
+    if k == 0:
+        raise NetError("net")
+    elif k == 1:
+        let d: dict[str, int] = {}
+        check_eq(d["missing"], 0, "unreachable")
+    elif k == 2:
+        raise LookupError("mine")
+    elif k == 3:
+        let xs: list[int] = []
+        check_eq(xs[1], 0, "unreachable")
+    else:
+        raise ValueError("value")
+
+fn classify(let k: int) -> str:
+    try:
+        fail(k)
+    except Retryable:
+        return "retryable"
+    except LookupError:
+        return "own lookup"
+    except KeyError:
+        return "builtin key"
+    except Exception:
+        return "exception"
+    return "none"
+
+# ① trait で捕まえる ② 組み込みの `KeyError` は同じ名前の別のクラスで捕まえない ③ 自分のクラス ④ 組み込みの `IndexError` も
+#   捕まえない（基は組み込みの `LookupError`）⑤ `Exception` は全部
+check_eq([classify(k) for k in range(5)], ["retryable", "builtin key", "own lookup", "exception", "exception"], "classify")
+
+# 利用者の例外は `Exception` と `BaseException` の派生・組み込みの例外は自分の階層だけ
+fn catches_base(let k: int) -> bool:
+    try:
+        fail(k)
+    except BaseException:
+        return True
+    return False
+check_eq([catches_base(k) for k in range(5)], [True, True, True, True, True], "catches_base")

@@ -1484,7 +1484,7 @@ struct GenCtx<'a> {
     direct_descs: HashMap<String, String>,
     /// DLL に記述（`ClassDesc` と同じ並び・`@_cdN` の N は並びの位置）を出すモジュールのクラス（object_memory_plan.md 3-19 の ⅲ・
     /// [`class_descs::module_class_descs`]）。
-    class_descs: std::rc::Rc<Vec<(String, crate::interpreter::value::StaticClassDesc)>>,
+    class_descs: std::rc::Rc<Vec<(String, class_descs::DllDesc)>>,
     /// 番地を覚えているローカル変数（copy_alloc_speed_plan.md 8-5）: 変数の置き場（`%_al_x`）→（番地の置き場 `%_ip_x`・
     /// 確かめたクラス）。関数ごとに作り直し、関数を出力するときに「変数へ書いたら番地を捨てる」命令を差し込む
     /// （[`GenCtx::finish_block_cache`]）。

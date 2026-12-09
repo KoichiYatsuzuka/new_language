@@ -26,13 +26,17 @@ use std::sync::{Mutex, OnceLock};
 /// - `inst_flags`: インスタンスの flags（`INST_*` の u32・`InstanceData::new_empty` が塊の語 2 へ書く値の元）
 /// - `words` / `slots` / `ext`: 塊の語の数・欄の数（raw レイアウトのクラスは 0）・接頭部の前の bit の並びの語の数
 /// - `slot_descs`: 欄の並び（`slots` 個の [`super::SlotDesc`]・空なら null）
+/// - `ancestors` / `n_ancestors`: 先祖（基の trait・protocol・組み込みの例外の階層・`object`）の並び（`n_ancestors` 個の u64・空なら
+///   null・[`ancestor_entry`] の形・object_memory_plan.md 3-20 の ⅳ・D-22）。`except E` は「E の記述か、先祖に E が載るか」で照らす
+/// - `builtin_index`: 組み込みの記述の表（[`builtin_desc_names`]）の番号 + 1（表に無ければ 0）
 ///
 /// 並びの欄（`inst_flags` から後）は `flags` に [`DESC_LAYOUT`] があるときだけ意味を持つ（`class` の定義で作った記述・
 /// [`ClassPtr::new_class`]）。ほかの記述（組み込み・enum・`new_type` の包み・Python のクラスの包みなど）は並びを持たず、
 /// インスタンスはクラスから並びを求める。
 ///
 /// ⚠ 64 バイト境界に置く（下位 6 bit が 0）。IC のセルは番地を詰めて覚える（[`ClassPtr::ic_key`]・型の判定の覚え）。
-/// ⚠ 並び（欄の順と大きさ）を変えたら、`.arc` の生成コードが出す記述も合わせる（`llvm_codegen::class_descs`・3-19 の ⅲ）。
+/// ⚠ 並び（欄の順と大きさ）を変えたら、`.arc` の生成コードが出す記述も合わせ（`llvm_codegen::class_descs`・3-19 の ⅲ）、
+///   `arc_format::OBJECT_LAYOUT` を上げる（古い DLL の記述を新しい並びで読まない）。
 #[repr(C, align(64))]
 #[derive(Debug)]
 pub struct ClassDesc {
@@ -44,6 +48,44 @@ pub struct ClassDesc {
     pub slots: u64,
     pub ext: u64,
     pub slot_descs: *const super::SlotDesc,
+    pub ancestors: *const u64,
+    pub n_ancestors: u64,
+    pub builtin_index: u64,
+}
+
+/// 先祖の並びの 1 つ（[`ClassDesc::ancestors`]）: 組み込みの記述は `(表の番号 << 1) | 1`（[`ANCESTOR_BUILTIN`]・DLL はコンパイル時に
+/// 組み込みの記述の番地を知らないので番号で指す・D-23）、ほかは記述の番地（64 バイト境界なので下位 bit は 0）。
+/// 例: `ancestor_entry(ClassPtr::builtin("Exception"))` は `(番号 << 1) | 1`、`ancestor_entry(trait の記述)` は番地。
+pub fn ancestor_entry(p: ClassPtr) -> u64 {
+    match p.0.builtin_index {
+        0 => p.addr() as u64,
+        i => ((i - 1) << 1) | ANCESTOR_BUILTIN,
+    }
+}
+
+/// [`ancestor_entry`] の、組み込みの記述の番号の印。
+pub const ANCESTOR_BUILTIN: u64 = 1;
+
+/// 組み込みの記述の表の名前の並び（番号は位置・3-20 の ⅳ・D-23）: `object`・`Error` trait・組み込みの例外
+/// （`type_check::names::BUILTIN_EXCEPTIONS` の順）・`builtins.ars` の protocol（宣言の順）。
+/// ⚠ 生成コード（`.arc` の DLL の先祖の並び）がこの番号を持つ。並びを変えたら `arc_format::OBJECT_LAYOUT` を上げること。
+pub fn builtin_desc_names() -> &'static [&'static str] {
+    static NAMES: OnceLock<Vec<&'static str>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        let mut v: Vec<&'static str> = vec!["object", "Error"];
+        v.extend(crate::type_check::names::BUILTIN_EXCEPTIONS.iter().map(|(n, _)| *n));
+        for d in crate::type_check::builtins::type_decls() {
+            if let crate::ast::Stmt::ProtocolDef { name, .. } = d {
+                v.push(Box::leak(name.clone().into_boxed_str()));
+            }
+        }
+        v
+    })
+}
+
+/// 組み込みの記述の表での `name` の番号（[`builtin_desc_names`]）。
+pub fn builtin_desc_index(name: &str) -> Option<usize> {
+    builtin_desc_names().iter().position(|n| *n == name)
 }
 
 /// [`ClassDesc::flags`]: 組み込みのクラス（[`ClassPtr::builtin`] が作った）。
@@ -74,7 +116,19 @@ impl ClassDesc {
             slots: 0,
             ext: 0,
             slot_descs: std::ptr::null(),
+            ancestors: std::ptr::null(),
+            n_ancestors: 0,
+            builtin_index: 0,
         }
+    }
+
+    /// 先祖の並び（[`ancestor_entry`] の形・null なら空）。
+    pub fn ancestor_list(&self) -> &[u64] {
+        if self.ancestors.is_null() {
+            return &[];
+        }
+        // SAFETY: null でない `ancestors` は `n_ancestors` 個の並びで、作った後に書かず解放しない（`Box::leak` か DLL の定数）
+        unsafe { std::slice::from_raw_parts(self.ancestors, self.n_ancestors as usize) }
     }
 
     /// 作ったときのクラスの名前。
@@ -94,9 +148,10 @@ impl ClassDesc {
 
     /// `class` の定義（名前 `name`・記述のほかを埋め終えたクラス）が作る記述と、印と並びが同じか（[`ClassPtr::new_class`] と
     /// 同じ値を持つか）。DLL の記述を `class` の定義に使ってよいかを決める（3-19 の ⅲ）。
-    pub fn agrees_with(&self, name: &str, class: &super::ClassValue) -> bool {
+    pub fn agrees_with(&self, name: &str, class: &super::ClassValue, ancestors: &[u64]) -> bool {
         let (flags, shape) = class_layout(class);
         self.name() == name
+            && self.ancestor_list() == ancestors
             && self.flags == flags
             && self.inst_flags == u64::from(shape.inst_flags)
             && self.words == shape.words as u64
@@ -141,14 +196,36 @@ pub(crate) fn with_module_descs<R>(globals: u32, descs: HashMap<String, usize>, 
 
 /// 大域 `globals` で走る `class` の定義（名前 `name`・記述のほかを埋め終えたクラス）に、読み込み中の DLL の記述を使えるか。使えるのは、
 /// DLL が同じ名前の記述を出し、印と並びが同じで（[`ClassDesc::agrees_with`]）、まだどの定義も使っていないとき。
-pub(crate) fn module_desc_for(globals: u32, name: &str, class: &super::ClassValue) -> Option<ClassPtr> {
-    let addr = MODULE_DESCS.with(|m| m.borrow().iter().rev().find(|(g, _)| *g == globals).and_then(|(_, d)| d.get(name).copied()))?;
-    // SAFETY: 番地は読み込んだ DLL の記述（`try_load_native_module` が DLL を解放しないようにした）
-    let p = unsafe { ClassPtr::from_addr(addr) }?;
-    if !p.desc().agrees_with(name, class) {
+/// `ancestors` は `class` の先祖の並び（[`ClassPtr::new_class`] に渡すものと同じ・3-20 の ⅳ）。
+pub(crate) fn module_desc_for(globals: u32, name: &str, class: &super::ClassValue, ancestors: &[u64]) -> Option<ClassPtr> {
+    let p = module_desc_named(globals, name)?;
+    if p.0.flags & (DESC_TRAIT | DESC_PROTOCOL) != 0 || !p.desc().agrees_with(name, class, ancestors) {
         return None;
     }
-    CLAIMED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).insert(addr).then_some(p)
+    claim(p)
+}
+
+/// 大域 `globals` で走る `trait`（`protocol` なら protocol）の定義 `name` に、読み込み中の DLL の trait の記述を使えるか（3-20 の ⅳ）。
+/// 使えるのは、DLL が同じ名前の trait（protocol）の記述を出し、まだどの定義も使っていないとき。
+pub(crate) fn module_trait_desc_for(globals: u32, name: &str, protocol: bool) -> Option<ClassPtr> {
+    let p = module_desc_named(globals, name)?;
+    let kind = if protocol { DESC_PROTOCOL } else { DESC_TRAIT };
+    if p.0.flags != kind || p.0.n_ancestors != 0 {
+        return None;
+    }
+    claim(p)
+}
+
+/// 読み込み中の DLL が大域 `globals` のモジュールに出した、名前 `name` の記述。
+fn module_desc_named(globals: u32, name: &str) -> Option<ClassPtr> {
+    let addr = MODULE_DESCS.with(|m| m.borrow().iter().rev().find(|(g, _)| *g == globals).and_then(|(_, d)| d.get(name).copied()))?;
+    // SAFETY: 番地は読み込んだ DLL の記述（`try_load_native_module` が DLL を解放しないようにした）
+    unsafe { ClassPtr::from_addr(addr) }
+}
+
+/// DLL の記述 `p` を 1 つの定義が使う（2 つ目の定義には使わせない）。
+fn claim(p: ClassPtr) -> Option<ClassPtr> {
+    CLAIMED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).insert(p.addr()).then_some(p)
 }
 
 /// クラスの型の記述への番地。クラスの同一性はこれで決まる（同じ記述を指せば同じクラス）。
@@ -183,10 +260,16 @@ impl ClassPtr {
 
     /// `class` の定義で作るクラスの新しい記述（並びを持つ・3-19 の ⅰ）。`class` は記述のほかを埋め終えたクラス（記述の欄は見ない）。
     /// 並びは [`super::instance_shape`] で求める（インスタンスの生成が記述から読む値と、クラスから求める値は同じ 1 つの関数）。
-    pub fn new_class(name: impl AsRef<str>, class: &super::ClassValue) -> ClassPtr {
+    /// `ancestors` は先祖の並び（[`ancestor_entry`] の形・3-20 の ⅳ）。
+    pub fn new_class(name: impl AsRef<str>, class: &super::ClassValue, ancestors: &[u64]) -> ClassPtr {
         let (flags, shape) = class_layout(class);
         let slot_descs: &'static [super::SlotDesc] = Box::leak(class.slot_descs.to_vec().into_boxed_slice());
         let mut d = ClassDesc::named(name.as_ref(), flags);
+        if !ancestors.is_empty() {
+            let a: &'static [u64] = Box::leak(ancestors.to_vec().into_boxed_slice());
+            d.ancestors = a.as_ptr();
+            d.n_ancestors = a.len() as u64;
+        }
         d.inst_flags = u64::from(shape.inst_flags);
         d.words = shape.words as u64;
         d.slots = shape.slots as u64;
@@ -214,6 +297,9 @@ impl ClassPtr {
             slots: 0,
             ext: 0,
             slot_descs: std::ptr::null(),
+            ancestors: std::ptr::null(),
+            n_ancestors: 0,
+            builtin_index: 0,
         };
         ClassPtr(&PLACEHOLDER)
     }
@@ -248,9 +334,50 @@ impl ClassPtr {
             debug_assert_eq!(p.0.flags, flags, "the built-in descriptor `{key}` was made with other flags");
             return p;
         }
-        let p = ClassPtr(Box::leak(Box::new(ClassDesc::named(key, flags))));
+        let mut d = ClassDesc::named(key, flags);
+        d.builtin_index = builtin_desc_index(key).map_or(0, |i| i as u64 + 1);
+        // 組み込みの例外は階層の先祖（`Error` trait と基の例外・`OSError` の別名）と `object`。番号で持つので、ほかの組み込みの
+        // 記述を作らない（表の鍵を握ったまま作り直さない）
+        if flags == DESC_BUILTIN && crate::type_check::names::BUILTIN_EXCEPTIONS.iter().any(|(n, _)| *n == key) {
+            let mut a: Vec<u64> = crate::type_check::names::builtin_exception_bases(key, true)
+                .iter()
+                .chain(std::iter::once(&"object".to_string()))
+                .map(|b| {
+                    let i = builtin_desc_index(b).unwrap_or_else(|| panic!("the base `{b}` of `{key}` is a built-in descriptor"));
+                    ((i as u64) << 1) | ANCESTOR_BUILTIN
+                })
+                .collect();
+            a.dedup();
+            let a: &'static [u64] = Box::leak(a.into_boxed_slice());
+            d.ancestors = a.as_ptr();
+            d.n_ancestors = a.len() as u64;
+        }
+        let p = ClassPtr(Box::leak(Box::new(d)));
         table.insert(key.to_string(), p);
         p
+    }
+
+    /// このクラスの記述が `target` か、先祖に `target` が載るか（`except target` の照合・3-20 の ⅳ・D-22）。
+    pub fn is_or_descends(self, target: ClassPtr) -> bool {
+        self == target || {
+            let e = ancestor_entry(target);
+            self.0.ancestor_list().contains(&e)
+        }
+    }
+
+    /// 組み込みの記述の表の `index` 番の記述（[`builtin_desc_names`]・trait / protocol / クラスの印は名前から決める）。
+    pub fn builtin_by_index(index: usize) -> Option<ClassPtr> {
+        let name = *builtin_desc_names().get(index)?;
+        Some(match name {
+            "Error" => Self::builtin_trait(name, false),
+            n if crate::type_check::builtins::type_decls()
+                .iter()
+                .any(|d| matches!(d, crate::ast::Stmt::ProtocolDef { name, .. } if name == n)) =>
+            {
+                Self::builtin_trait(name, true)
+            }
+            n => Self::builtin(n),
+        })
     }
 
     /// 作ったときの名前（[`ClassDesc::name`]・記述は解放しないので `'static`）。

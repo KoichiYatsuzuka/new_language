@@ -613,5 +613,5 @@ fn static_desc_agrees(
     let Some(d) = crate::interpreter::value::static_class_desc(raw, slot, body) else { return false };
     let rt = cls.desc.desc();
     let want = (d.flags, u64::from(d.shape.inst_flags), d.shape.words as u64, d.shape.slots as u64, d.shape.ext as u64);
-    (rt.flags, rt.inst_flags, rt.words, rt.slots, rt.ext) == want && rt.slot_list() == &d.slots[..] && rt.agrees_with(rt.name(), cls)
+    (rt.flags, rt.inst_flags, rt.words, rt.slots, rt.ext) == want && rt.slot_list() == &d.slots[..] && rt.agrees_with(rt.name(), cls, rt.ancestor_list())
 }

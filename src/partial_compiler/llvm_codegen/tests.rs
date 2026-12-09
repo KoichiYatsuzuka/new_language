@@ -3693,13 +3693,50 @@ fn area(let p: P) -> float:
     let line = |g: &str| ir.lines().find(|l| l.starts_with(&format!("{g} ="))).unwrap_or_else(|| panic!("{g} in {ir}")).to_string();
     // P: raw レイアウト（2 つの f64・塊は 3 + 2 語・欄は無い）・既定値なし
     let p = line("@_cd0");
-    assert!(p.contains(", i64 1, i64 6, i64 1073741824, i64 5, i64 0, i64 0, ptr null }, align 64"), "{p}");
+    assert!(p.contains(", i64 1, i64 6, i64 1073741824, i64 5, i64 0, i64 0, ptr null, ptr @_cda0, i64 1, i64 0 }, align 64"), "{p}");
+    // 先祖は `object`（組み込みの記述の表の 0 番・`(0 << 1) | 1`・3-20 の ⅳ）
+    assert!(line("@_cda0").contains("[1 x i64] [i64 1]"), "{ir}");
     // Named: 欄の並び（str・int・番地）・既定値あり（DESC_NO_DEFAULTS が無い）
     let named = line("@_cd1");
-    assert!(named.contains(", i64 5, i64 2, i64 0, i64 6, i64 3, i64 1, ptr @_cds1 }, align 64"), "{named}");
+    assert!(named.contains(", i64 5, i64 2, i64 0, i64 6, i64 3, i64 1, ptr @_cds1, ptr @_cda1, i64 1, i64 0 }, align 64"), "{named}");
     let slots = line("@_cds1");
     assert!(
         slots.contains("[3 x { i32, i8, i8 }] [{ i32, i8, i8 } { i32 0, i8 4, i8 0 }, { i32, i8, i8 } { i32 1, i8 2, i8 0 }, { i32, i8, i8 } { i32 2, i8 7, i8 0 }]"),
         "{slots}"
     );
+}
+
+/// モジュールの trait と protocol の記述と、クラスの記述の先祖の並び（object_memory_plan.md 3-20 の ⅳ・D-22・D-23）: trait は DLL の記述の
+/// 番地で、組み込み（`Error`・利用者の例外の `Exception` / `BaseException`・`object`）は組み込みの記述の表の番号で指す。
+#[test]
+fn trait_descriptors_and_ancestors_in_the_dll() {
+    use crate::interpreter::value::{builtin_desc_index, DESC_PROTOCOL, DESC_TRAIT};
+    let src = "trait Retryable:
+    fn limit(self) -> int:
+        return 3
+
+protocol HasX:
+    fn x(self) -> int:
+        ...
+
+class Job(Retryable):
+    mut num: int
+
+fn num_of(let j: Job) -> int:
+    return j.num
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (ir, _) = generate_llvm_module(&stmts, &AstAnnotations::default()).expect("eligible functions");
+    let line = |g: &str| ir.lines().find(|l| l.starts_with(&format!("{g} ="))).unwrap_or_else(|| panic!("{g} in {ir}")).to_string();
+    let table = line("@ar_class_descs");
+    // trait・protocol・Job（trait と protocol が先・宣言の順）。利用者の例外の先祖（`Error`・`Exception`・`BaseException`）は
+    // gate/ffi/except_by_descriptor_native.ar が実行して確かめる
+    assert!(table.contains("[3 x ptr] [ptr @_cd0, ptr @_cd1, ptr @_cd2]"), "{table}");
+    assert!(line("@_cd0").contains(&format!(", i64 {DESC_TRAIT}, i64 0, i64 0, i64 0, i64 0, ptr null, ptr null, i64 0, i64 0 }}")), "{ir}");
+    assert!(line("@_cd1").contains(&format!(", i64 {DESC_PROTOCOL}, ")), "{ir}");
+    let b = |n: &str| (builtin_desc_index(n).unwrap() << 1) | 1;
+    let want = format!("[2 x i64] [i64 ptrtoint (ptr @_cd0 to i64), i64 {}]", b("object"));
+    assert!(line("@_cda2").contains(&want), "{}", line("@_cda2"));
+    assert!(line("@_cd2").contains("ptr @_cda2, i64 2, i64 0 }"), "{ir}");
 }

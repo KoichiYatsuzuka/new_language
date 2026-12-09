@@ -191,21 +191,53 @@ impl Interpreter {
             return crate::interpreter::py_interop::py_exception_is(h, type_name);
         }
         if let Value::Instance(inst_rc) = exc {
+            // 修飾名（`except m.Err:`）も、引いた値がクラス・trait・protocol なら記述で照らす。⚠ 以前は `x is m.Err` と同じ名前の道で、
+            // モジュールの trait（`except m.Retryable:`）はどの例外も捕まえなかった
             if type_name.contains('.') {
-                return self.value_is_type(exc, type_name);
+                return match self.qualified_except_target(type_name) {
+                    Some(target) => inst_rc.borrow().class_desc().is_or_descends(target),
+                    None => self.value_is_type(exc, type_name),
+                };
             }
+            // 名前を今の大域で引いたクラス・trait・protocol の記述と、例外のクラスの記述の先祖の並びで照らす（object_memory_plan.md
+            // 3-20 の ⅳ・D-22）。⚠ 以前は名前で照らし（`ClassValue::is_a`）、自分の名前で一致したときだけ今の場所で引いたクラスと
+            // 同じか見ていた（known_bugs.md #30）。基は名前のままだったので、モジュールが組み込みと同じ名前のクラス
+            // （`class LookupError(Error)`）を定義すると、その `except LookupError:` が組み込みの `KeyError` を捕まえていた。
+            let desc = inst_rc.borrow().class_desc();
+            if let Some(target) = self.except_target(type_name) {
+                return desc.is_or_descends(target);
+            }
+            // 名前がクラス・trait・protocol に束縛されていない（Python のクラスの名前など）: 今までどおり名前で照らす
             let class = inst_rc.borrow().class().clone();
             if !Self::exc_matches(&class, type_name) {
                 return false;
             }
-            // ⚠ 自分の名前で一致したときは、その名前を今の場所で引いたクラスと同じクラスか見る（known_bugs.md #30・
-            //   `value_is_type` と同じ）。以前はモジュールの `E` と本体の同じ名前の `E` を互いに捕まえていた。
             if class.name == type_name && self.names_another_class(&class, type_name) {
                 return class.bases.iter().any(|b| b == type_name);
             }
             true
         } else {
             false
+        }
+    }
+
+    /// `except E` の `E`（修飾のない名前）を今の大域で引いた記述（クラス・trait・protocol・`object`）。ほかの値なら `None`。
+    /// ⚠ 今の大域（`scopes[0]`）だけを引く（`names_another_class` と同じ理由: クラスとその `import` は最上位にしか書けない）。
+    fn except_target(&self, name: &str) -> Option<crate::interpreter::ClassPtr> {
+        self.scopes[0].get(name)?.with_value(|v| match v {
+            Value::Class(c) => Some(c.desc),
+            Value::Trait(t) | Value::Protocol(t) => Some(*t),
+            Value::Type(t) if t == "object" => crate::interpreter::ClassPtr::builtin_by_index(0),
+            _ => None,
+        })
+    }
+
+    /// `except m.E` の `m.E`（修飾名）を引いた記述（クラス・trait・protocol）。ほかの値（Python のクラスなど）なら `None`。
+    fn qualified_except_target(&self, name: &str) -> Option<crate::interpreter::ClassPtr> {
+        match self.dotted_value(name)? {
+            Value::Class(c) => Some(c.desc),
+            Value::Trait(t) | Value::Protocol(t) => Some(t),
+            _ => None,
         }
     }
 

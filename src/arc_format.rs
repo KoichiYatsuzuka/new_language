@@ -110,7 +110,9 @@ pub const VERSION_V5: u32 = 5;
 ///   断っていたが、ⅴ は欄の数を変えないので版を上げた）
 /// - 7: 3-7 の ③（生成の引数の並び `ArArg` の種類 3 = `list` の借りた塊の番地を field 133 / 144 へ渡す。古い exe は種類 3 をハンドルと
 ///   読み違えるので、欄の数を変えないが版を上げた）
-pub const OBJECT_LAYOUT: u32 = 7;
+/// - 8: 3-20 の ⅳ（クラスの記述 `ClassDesc` に先祖の並びと組み込みの番号を足した・88 バイト。DLL は trait の記述も出し、先祖は組み込みの
+///   記述の表〔`value::builtin_desc_names`〕の番号で指す。⚠ 組み込みの記述の表の並びを変えたら上げる）
+pub const OBJECT_LAYOUT: u32 = 8;
 
 /// この arrow のコールバックの表の欄の数（`interpreter::native_api::ArCallbacks` の欄の数）。version 3 の `.arc` の
 /// DLL がこれより大きい表を前提にすれば、読み取りが誤りにする（known_bugs.md #29）。

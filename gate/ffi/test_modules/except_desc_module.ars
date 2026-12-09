@@ -1,0 +1,31 @@
+trait Retryable:
+    fn retry_limit(self) -> int:
+        ...
+
+
+class NetError(Error, Retryable):
+    fn __init__(mut self, message: str) -> None:
+        ...
+    fn retry_limit(self) -> int:
+        ...
+
+
+class LookupError(Error):
+    fn __init__(mut self, message: str) -> None:
+        ...
+
+
+class Plain:
+    mut x: int
+    fn __init__(mut self, x: int) -> None:
+        ...
+
+
+fn fail(k: int) -> int:
+    ...
+
+fn classify(k: int) -> str:
+    ...
+
+fn plain_x(x: int) -> int:
+    ...
