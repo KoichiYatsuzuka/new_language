@@ -70,6 +70,8 @@ impl<'a> GenCtx<'a> {
         self.str_ret = self.str_ret_fns.contains(name);
         // この関数の `_impl` がアリーナへ積むかを数え始める（入口の先読みを含む・9-2）
         let pushes_at_start = self.push_sites;
+        // 結果がアリーナの欄にならない関数は、本体が自分で巻き戻す（3-14 の ⅱ・`self_rewind.rs`）
+        self.begin_self_rewind(ret_ann);
         // `raise` しうるか（known_bugs.md #28）・誤りを積みうるか（#53）も数え始める
         let fails_at_start = self.fail_sites;
         let overflows_at_start = self.overflow_sites;
@@ -257,9 +259,9 @@ impl<'a> GenCtx<'a> {
         } else {
             self.ret_handle("0");
         }
-        if self.push_sites > pushes_at_start {
-            self.fn_pushes.insert(name.to_string());
-        }
+        // 自分で巻き戻す本体は呼ぶ側に積んだ値を残さない（3-14 の ⅱ）。置き場を差し込むのと `fn_pushes` に入れるのは
+        // `finish_block_cache` の後（下・どの道でも積む本体は自分で巻き戻すのをやめる）
+        let pushes_here = self.push_sites > pushes_at_start;
         if self.fail_sites > fails_at_start {
             self.fn_fails.insert(name.to_string());
         }
@@ -303,6 +305,12 @@ impl<'a> GenCtx<'a> {
             .filter(|(_, c)| self.current_class.as_deref() == Some(c.as_str()))
             .map(|(ip, _)| ip.clone());
         self.finish_block_cache();
+        // 自分で巻き戻す本体は `fn_pushes` に入れない（呼ぶ側は保存点を取らない）。どの道でも積む本体は自分で巻き戻すのを
+        // やめて、今までどおり入れる（3-14 の ⅱ・`self_rewind.rs`）
+        let self_rewinds = self.finish_self_rewind(true) == Some(true);
+        if pushes_here && !self_rewinds {
+            self.fn_pushes.insert(name.to_string());
+        }
         // 本体の戻りを出し終えた（後の変種〔`_fast` など〕は今までどおりハンドルを返す）
         let own = self.own_ret.take().is_some();
         let strr = std::mem::take(&mut self.str_ret);
@@ -417,7 +425,7 @@ impl<'a> GenCtx<'a> {
         // `$len` の変種は `_fast` を作らない（呼ぶ側の `fast_fns` に入れていない）
         self.len_ret = false;
         if has_preread && !len_variant::is_len_variant(name) {
-            self.emit_fn_fast(name, params, ret_ty, body);
+            self.emit_fn_fast(name, params, ret_ty, ret_ann, body);
         }
 
         // 番地で呼ぶ変種（7-14）: 作れなければ `blk_evicted` に入れ、`generate_llvm_module` が呼ぶ側ごと作り直す
@@ -436,7 +444,7 @@ impl<'a> GenCtx<'a> {
     /// Emit `@{name}_fast(...)` — like _impl but receives class param fields as
     /// raw scalars instead of arena handles.  No callbacks inside the body; the
     /// function is pure arithmetic and LLVM can inline and hoist it freely.
-    pub(super) fn emit_fn_fast(&mut self, name: &str, params: &[Param], ret_ty: Ty, body: &[Stmt]) {
+    pub(super) fn emit_fn_fast(&mut self, name: &str, params: &[Param], ret_ty: Ty, ret_ann: Option<&str>, body: &[Stmt]) {
         self.fast_mode = true;
         self.fast_failed = false;
         // `_fast` が `raise` しうるか（known_bugs.md #28）は `_impl` と別に、この本体で決める
@@ -585,6 +593,8 @@ impl<'a> GenCtx<'a> {
         }
         let _ = fast_field_setup; // already handled above
 
+        // `_impl` と同じく、本体が自分で巻き戻す（3-14 の ⅱ）。呼ぶ側は `_impl` の `pushing_fns` を見る
+        self.begin_self_rewind(ret_ann);
         self.emit_recursion_check();
         self.gen_stmts(body);
 
@@ -611,12 +621,17 @@ impl<'a> GenCtx<'a> {
                 self.fn_has_cb.insert(fast_fail_key(name));
             }
             self.finish_block_cache();
+            // やめない: 呼ぶ側は `_impl` の `pushing_fns` を見るので、`_impl` が自分で巻き戻すなら `_fast` も巻き戻す
+            self.finish_self_rewind(false);
             self.fn_defs.push_str(&format!(
                 "\ndefine internal {impl_ret} @{name}_fast({sig}) {{\nentry:\n{}{}}}\n",
                 self.alloca_buf, self.code_buf
             ));
         }
         self.fast_mode = false;
+        // 捨てた変種でも、自分で巻き戻す本体の印を次の本体へ持ち越さない（3-14 の ⅱ）
+        self.self_rewind = false;
+        self.sr_used = false;
         self.fast_flattened.clear();
 
         self.current_fn_ret = Ty::Handle;

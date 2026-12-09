@@ -1,0 +1,53 @@
+# self_rewind.ar — 結果がアリーナの欄にならない関数は、自分で巻き戻す（object_memory_plan.md 3-14 の ⅱ）
+#
+# モジュールは .arc（コンパイル済み）を読む。非コンパイル（.ar）でも同じ値になること。
+#   1. cargo run --release -- --compile gate/ffi/self_rewind_module.ar
+#   2. cargo run --release -- gate/ffi/self_rewind.ar
+#
+# `int` / `float` / `bool` / `None` を返す関数を呼ぶ側は保存点を取らず、本体が戻る前に自分で巻き戻す（積まずに戻れる道がある本体。
+# どの道でも積む本体は呼ぶ側が囲む）。確かめること:
+#   - コンパイル済みのループから呼んでも、呼んだ後の生きている数（Python の `Tracker`）は呼ぶ前と同じ（`int` / `float` / `bool` / `None`・入れ子）
+#   - 誤りで戻った呼び出しの後も同じ
+#   - VM から呼んだとき（本体は巻き戻さず、インタープリターが呼び出しを抜けるときに巻き戻す）も同じ
+#   - 周をまたいで持つ文字列と並べても値が変わらない
+# ⚠ 期待値と違えば raise する。出力は最後の check_output で照らす（gate/README.md 2.2）。
+from ..lib.check import emit, check_output
+
+import[py] ffi_probe.lifetime_py as P
+import self_rewind_module as m
+
+fn check(let label: str, let got: int, let want: int) -> None:
+    if got != want:
+        raise ValueError(label + ": expected " + str(want) + ", got " + str(got))
+    emit([str(label + " OK")])
+
+let base = P.alive()
+# 呼ばれた側の中では Tracker が 1 つ生きている（`a` は base + 1）: int_maker(i) = always_maker(i) = i + base + 1、bool_maker は 1、
+# nested(i) = (i + base + 1) + (i + 1 + base + 1)
+mut want = 0
+for i in range(30):
+    want += 2 * (i + base + 1) + 1 + (2 * i + 2 * base + 3)
+check("compiled callers see nothing left behind", m.worst_after_calls(30), want)
+check("calls that raise leave nothing behind", m.worst_after_raises(20), 20)
+check("a call from the VM", m.int_maker(4), 4 + base + 1)
+check("a call of a body that always pushes from the VM", m.always_maker(4), 4 + base + 1)
+check("nothing is alive after a call from the VM", P.alive(), base)
+check("a float from the VM", int(m.float_maker(0.5) * 2.0), 1 + 2 * (base + 1))
+check("a bool from the VM", int(m.bool_maker(1)), 1)
+m.none_maker(2)
+check("nothing is alive after the VM calls", P.alive(), base)
+check("strings kept across rounds", len(m.joined(12)), 13)
+
+# ── 出力を照らす ──
+check_output([
+    "compiled callers see nothing left behind OK",
+    "calls that raise leave nothing behind OK",
+    "a call from the VM OK",
+    "a call of a body that always pushes from the VM OK",
+    "nothing is alive after a call from the VM OK",
+    "a float from the VM OK",
+    "a bool from the VM OK",
+    "nothing is alive after the VM calls OK",
+    "strings kept across rounds OK",
+    "",
+], "self_rewind")

@@ -981,7 +981,7 @@ impl<'a> GenCtx<'a> {
         let names_ptr = self.str_const(names.as_bytes());
         // 積むもの（ハンドルで受ける変数）があれば数える（戻り値は `i32`）
         if spec.iter().any(|(_, k)| matches!(k, b'l' | b'c' | b'm' | b'f')) {
-            self.push_sites += 1;
+            self.note_push();
         }
         let ok = self.call_cb(CB_UNPACK, &[
             format!("i64 {h}"), spec_ptr, format!("i32 {n}"), names_ptr, format!("i32 {}", names.len()), format!("ptr {out}"),

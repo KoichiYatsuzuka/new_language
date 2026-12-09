@@ -657,6 +657,18 @@ outermost call's `func` node), and the miss of a checked nested assignment (belo
 into a local (`handle_store_log` grew) is not rewound and counts as before. A handle result that is used is never
 inside a region.
 
+**Self-rewinding bodies (object_memory_plan.md 3-14 ⅱ, `llvm_codegen/self_rewind.rs`).** A function whose result is
+not an arena slot (`int` / `float` / `bool` / `None` annotation, not typed mode) rewinds its own pushes, so it stays out
+of `pushing_fns` and callers emit a bare `call`. The body keeps a slot `%_fsr` (−1 at entry): before every counted push
+site (`GenCtx::note_push` / `call_cb`) `@_ar_lazy_save` takes a save point once (`@_ar_take_save`, `noinline cold`);
+any other save point taken in the body (loops, fallback regions, calls) is written into the slot while it is still −1
+(`sr_note_save`); `@_ar_lazy_rewind` before every `ret` compacts to the slot when it was taken. Slot accesses are
+`volatile` (promoting it to a register cost spills in hot loops). A body with **no push-free path to a `ret`**
+(`pushes_on_every_path`) gives up: the lines tagged `; sr` are stripped and the function goes back into `pushing_fns`
+(callers wrap it as before) — measured slower otherwise. `_fast` variants never give up (callers look at `_impl`'s
+`pushing_fns` entry). Calls from the VM (`_tl`) rewind too (a thread-local "called from the VM" mark saved 378 of
+229k arena callbacks in gate and cost 5 % on k4). Gate: `gate/ffi/self_rewind.ar`.
+
 **Checked nested assignment (7-17 ②).** `a.b.x = <expr>` where `a` is a local, `a.b` a raw-layout class and `<expr>`
 only literals, numeric locals and reads `L.f` / `L.c.f` of raw-layout numeric fields combined with `+ - *`
 (`checked_num_ty`): the target's and every read receiver's block is fetched first (`CB_ATTR_BLOCK` /

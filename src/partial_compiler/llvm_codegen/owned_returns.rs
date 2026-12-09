@@ -292,7 +292,7 @@ impl<'a> GenCtx<'a> {
         };
         let save = if deferred { None } else { self.save_before_call(sym, save) };
         if deferred && self.pushing_fns.contains(sym) {
-            self.push_sites += 1;
+            self.note_push();
         }
         let mut ps: Vec<String> = if params.is_empty() { Vec::new() } else { vec![params.to_string()] };
         for (i, c) in self.addr_params.get(sym).cloned().unwrap_or_default().iter().enumerate() {

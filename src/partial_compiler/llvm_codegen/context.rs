@@ -40,6 +40,8 @@ impl<'a> GenCtx<'a> {
             slot_miss_save:  None,
             len_ret:         false,
             push_sites:      0,
+            self_rewind:     false,
+            sr_used:         false,
             pushing_fns:     HashSet::new(),
             fn_pushes:       HashSet::new(),
             failing_fns:     HashSet::new(),
@@ -2463,7 +2465,8 @@ impl<'a> GenCtx<'a> {
                 | CB_FLAT_DATA_PTR | CB_FLAT_LEN | CB_EXPECT_NUM | CB_SUBSCRIPT_NUM | CB_ITER_BEGIN_NUM | CB_ITER_BEGIN_NUM_AT | CB_NUM_OF | CB_GET_GLOBAL_NUM
                 | CB_SUBSCRIPT_LIT_NUM | CB_INT_OF_TEXT)
         {
-            self.push_sites += 1;
+            // 自分で巻き戻す本体では、積む前に置き場の保存点を取る（3-14 の ⅱ・`self_rewind.rs`）
+            self.note_push();
         }
         let cb  = self.fresh_reg();
         let fp  = self.fresh_reg();
@@ -2484,6 +2487,10 @@ impl<'a> GenCtx<'a> {
         } else {
             let r = self.fresh_reg();
             self.ec(&format!("{r} = call {fn_ty} {fn_}({args_str})"));
+            // 自分で巻き戻す本体で取った保存点は、置き場が空なら置き場にもする（3-14 の ⅱ）
+            if field == CB_ARENA_SAVE {
+                self.sr_note_save(&r);
+            }
             // 結果を必ず新しい欄に積むコールバック（`push_handle` で返す・12-1）
             // クラスの生成の結果（3-1 の ⅳ の ①）
             if matches!(field, CB_CONSTRUCT_IC | CB_CONSTRUCT | CB_CONSTRUCT_ARGS | CB_CONSTRUCT_ARGS_BUILT) {
@@ -2619,6 +2626,8 @@ pub(super) fn cb_field_of_call(body: &str, regs: &mut HashMap<String, usize>) ->
         Some(name) if name.starts_with('@') && name.ends_with("_blk") => CallKind::KeepsBlocks,
         // 誤りの印の番地を取るだけ（`@_pf_get`・3-1 の ⅱ）
         Some("@_pf_get") => CallKind::KeepsBlocks,
+        // 自分で巻き戻す本体の置き場の保存点を取るだけ（`@_ar_lazy_save`・3-14 の ⅱ）
+        Some("@_ar_lazy_save") => CallKind::KeepsBlocks,
         // `list` の中身をコールバックなしで読み書きするインラインの関数（`coll_inline.rs`・object_memory_plan.md 3-3 / 3-11）: 数の並びの
         // 要素と長さだけを読み書きし、何も呼ばず誤りも積まない（インスタンスの欄も差し替えない）
         Some(name) if name.starts_with("@_ar_list_") => CallKind::KeepsBlocks,

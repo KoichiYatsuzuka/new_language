@@ -1159,6 +1159,13 @@ struct GenCtx<'a> {
     /// 今の関数で、アリーナへ値を積みうる箇所（ハンドルを返すコールバック・`float` を返す直接呼び出し）を出した数
     /// （native_object_access_plan.md 9-1）。ループの本体の前後で比べ、増えたループだけを周ごとに巻き戻す。
     push_sites: usize,
+    /// 今の関数の本体が自分で巻き戻すか（object_memory_plan.md 3-14 の ⅱ・`self_rewind.rs`）: `int` / `float` / `bool` / `None` を返す関数は、
+    /// 積む箇所の前で初めの 1 回だけ保存点を取り（置き場 `%_fsr`・取っていなければ -1）、戻る前に取っていればそこまで巻き戻す。
+    /// 呼ぶ側は前後で保存点を取らない（`pushing_fns` に入れない）。どの道でも積む本体は本体を出し終えたときにやめる
+    /// （`GenCtx::finish_self_rewind`）。
+    self_rewind: bool,
+    /// [`Self::self_rewind`] の本体で置き場 `%_fsr` を使ったか（使わなければ本体を変えない）。
+    sr_used: bool,
     /// 今の関数でハンドルを書き込んだローカル変数の場所（`%_al_*`・`loop_yield` の溜め先）を書いた順に記録する（9-1）。
     /// ループの本体の間に増えた分が、周の終わりに巻き戻すときに残す値（ほかのハンドルは周の中でしか使わない）。
     handle_store_log: Vec<String>,
@@ -2693,6 +2700,7 @@ fn generate_llvm_module_with(
     module.push_str(&ctx.fn_defs);
     module.push_str(&len_variant::len_helpers(&ctx.fn_defs));
     module.push_str(&coll_inline::coll_helpers(&ctx.fn_defs));
+    module.push_str(&self_rewind::rewind_helpers(&ctx.fn_defs));
 
     let exports: Vec<FnExport> = eligible.iter()
         .filter(|f| !f.internal)
@@ -2725,6 +2733,7 @@ mod str_locals;
 mod str_views;
 mod str_returns;
 mod obj_lists;
+mod self_rewind;
 mod cb_census;
 pub(crate) use cb_census::{cb_census_tsv, cb_count_instrument, cb_name_kind};
 mod expr;

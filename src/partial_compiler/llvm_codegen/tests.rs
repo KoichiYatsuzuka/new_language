@@ -205,6 +205,7 @@ fn copies(mut v: V) -> str:
         ("twice", Rewind::None),
         ("V__reset", Rewind::None),
         ("same", Rewind::None),
+        // `int` を返す関数でも、どの道でも積む本体（`len(str(n))`）は自分で巻き戻さず、呼ぶ側が囲む（object_memory_plan.md 3-14 の ⅱ）
         ("label", Rewind::Always),
         ("grab", Rewind::Always),
         ("peek", Rewind::IfSaved),
@@ -213,6 +214,9 @@ fn copies(mut v: V) -> str:
         assert!(!r.is_empty(), "{callee}_impl is called directly");
         assert!(r.iter().all(|x| *x == want), "a call of {callee} must rewind {want:?}: {r:?}");
     }
+    // `label` の本体には置き場が残らない（自分で巻き戻すのをやめて、置き場の行を消した）
+    let label = ir.split("define internal i64 @label_impl(").nth(1).and_then(|b| b.split("\n}\n").next()).expect("label_impl");
+    assert!(!label.contains("%_fsr") && !label.contains("@_ar_lazy_"), "{label}");
 }
 
 /// 覚えた番地（8-5）は、番地を取るコールバックと LLVM の組み込みのほかの `call` を分けて数える。変数の値の塊（`%_ip_x`）は呼び出しの後も
@@ -1414,9 +1418,15 @@ fn call_labels(mut k: K) -> int:
     }
     // 型を宣言した仮引数の受け手はガードなしで直接呼ぶ（遅い道が無い）: 積まないまま
     assert_eq!(saves("call_bumps"), 0, "{}", body_of("call_bumps"));
-    // 結果のハンドルを返す・確かめられない式を書く: 今までどおり囲む
-    assert_eq!(saves("call_labels"), 1, "labels pushes its result:\n{}", body_of("call_labels"));
+    // 結果のハンドルを返す: `len(labels(k))` は `int` を返す `$len` の変種を呼ぶ。変種はどの道でも積む（`k.label()` の結果）ので
+    // 自分で巻き戻さず、今までどおり呼ぶ側が囲む（object_memory_plan.md 3-14 の ⅱ）
+    assert_eq!(saves("call_labels"), 1, "labels$len pushes on every path:\n{}", body_of("call_labels"));
+    assert!(!body_of("labels$len").contains("%_fsr"), "{}", body_of("labels$len"));
+    // 確かめられない式を書く（どの道でも `h.v` を積む）: `None` を返す関数でも、今までどおり呼ぶ側が囲む（3-14 の ⅱ）
     assert_eq!(saves("call_flips_named"), 1, "flips_named pushes h.v:\n{}", body_of("call_flips_named"));
+    assert!(!body_of("flips_named").contains("%_fsr"), "{}", body_of("flips_named"));
+    // 遅い道だけが積む `reads` などは自分で巻き戻す
+    assert!(body_of("reads").contains("call void @_ar_lazy_rewind(ptr %_fsr)\n  ret "), "{}", body_of("reads"));
 
     // ② 速い道: 書き込み先（不変の印・読む x の初期化の印）と読み出し先（y の初期化の印は書き込み先と同じ番地）を確かめる。
     // 番地で受け取る `mut` 仮引数（`flips` の `h`・object_memory_plan.md 3-10 の ⅶ）は別の道なので、同じ文を `self` で書いたメソッドで見る

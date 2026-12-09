@@ -9,6 +9,7 @@ native gate/bench/flat_bench_module.ar
 native gate/bench/partial_call_overhead_module.ar
 native gate/ffi/arena_rewind_skip_module.ar
 native gate/ffi/for_loop_rewind_module.ar
+native gate/ffi/self_rewind_module.ar
 native gate/ffi/geometry/__init__.ar
 native gate/ffi/native_method_call_module.ar
 native gate/ffi/nested_native_call_lifetime_module.ar

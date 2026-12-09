@@ -140,7 +140,7 @@ impl<'a> GenCtx<'a> {
         // 巻き戻しを省いても、呼ばれた側が積んだものは残るので、積む箇所に数える（ループが巻き戻す・この関数も積む関数の
         // まま。省かない道の `CB_ARENA_COMPACT`（残す値あり）も 1 箇所に数えていた）
         if deferred && self.pushing_fns.contains(sym) {
-            self.push_sites += 1;
+            self.note_push();
         }
         // 置き場は呼ぶ直前に読む: 間にほかの呼び出しがあれば `finish_block_cache` がその後で空にしているので、読んだ値は
         // 呼ぶ時点で正しい（空なら呼ばれる側が取り直す）

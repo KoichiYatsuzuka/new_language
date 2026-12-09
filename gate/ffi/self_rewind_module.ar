@@ -1,0 +1,99 @@
+# self_rewind_module.ar — gate/ffi/self_rewind.ar が読むモジュール（object_memory_plan.md 3-14 の ⅱ）
+#
+# `int` / `float` / `bool` / `None` を返す関数のうち、積まずに戻れる道がある本体は、呼ぶ側が前後で保存点を取らず、本体が戻る前に
+# 自分で巻き戻す（積んだときだけ）。どの道でも積む本体（`always_maker`）は今までどおり呼ぶ側が囲む。
+# どの `*_maker` も、本体の中で Python の `Tracker` を作って捨てずに持つ（`P.alive_mark(P.make())`）。戻った後は生きている数が
+# 呼ぶ前と同じなら、巻き戻している。`len` は生の `int` を返すので `a` はハンドルにならない。
+# 作るのは分岐の中（テストは作る側の値で呼ぶ）: 分岐の外で作ると、どの道でも積む本体になって自分で巻き戻さない。
+
+import[py] ffi_probe.lifetime_py as P
+
+fn int_maker(let k: int) -> int:
+    mut a = 0
+    if k >= 0:
+        a = len(P.alive_mark(P.make()))
+    return k + a
+
+fn float_maker(let x: float) -> float:
+    mut a = 0
+    if x >= 0.0:
+        a = len(P.alive_mark(P.make()))
+    return x + float(a)
+
+fn bool_maker(let k: int) -> bool:
+    mut a = 0
+    if k >= 0:
+        a = len(P.alive_mark(P.make()))
+    return a > 0 and k >= 0
+
+fn none_maker(let k: int) -> None:
+    mut a = 0
+    if k >= 0:
+        a = len(P.alive_mark(P.make()))
+    if a < 0:
+        raise ValueError("never")
+
+# どの道でも作る（自分で巻き戻さず、呼ぶ側が囲む）
+fn always_maker(let k: int) -> int:
+    let a = len(P.alive_mark(P.make()))
+    return k + a
+
+# 作ってから raise する（誤りで戻る道も巻き戻す）
+fn int_raiser(let k: int) -> int:
+    mut a = 0
+    if k >= 0:
+        a = len(P.alive_mark(P.make()))
+        raise ValueError("raised " + str(k))
+    return a
+
+# 自分で巻き戻す関数を、自分で巻き戻す関数から呼ぶ
+fn nested(let k: int) -> int:
+    return int_maker(k) + int_maker(k + 1)
+
+# 呼ぶ側（コンパイル済み）: 呼んだ後の生きている数と呼ぶ前の数の差の最大（巻き戻していれば 0）。`total` は結果の和
+fn worst_after_calls(let n: int) -> int:
+    let base = P.alive()
+    mut worst = 0
+    mut total = 0
+    mut i = 0
+    while i < n:
+        total += int_maker(i)
+        total += always_maker(i)
+        let x = float_maker(1.5)
+        if bool_maker(i):
+            total += 1
+        none_maker(i)
+        total += nested(i)
+        let d = P.alive() - base
+        if d > worst:
+            worst = d
+        if x < 0.0:
+            total -= 1
+        i += 1
+    return worst * 1000000 + total
+
+# 誤りで戻った呼び出しの後も生きている数は増えない
+fn worst_after_raises(let n: int) -> int:
+    let base = P.alive()
+    mut worst = 0
+    mut caught = 0
+    mut i = 0
+    while i < n:
+        try:
+            int_raiser(i)
+        except ValueError:
+            caught += 1
+        let d = P.alive() - base
+        if d > worst:
+            worst = d
+        i += 1
+    return worst * 1000 + caught
+
+# 周をまたいで持つ値（文字列）と並べて呼ぶ
+fn joined(let n: int) -> str:
+    mut s = "r"
+    mut i = 0
+    while i < n:
+        s = s + str(int_maker(i) % 10)
+        i += 1
+    return s
