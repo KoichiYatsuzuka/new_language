@@ -198,6 +198,7 @@ pub(super) extern "C" fn ar_set_cell(cell_h: i64, val_h: i64) {
 }
 
 /// field 89（known_bugs.md #43）: 割る数が 0 だったときの `ZeroDivisionError` を積む。値は積まない。
+/// 組み込みの例外の記述と静的な文面で積む（object_memory_plan.md 3-20 の ⅰ・文字列にするのはインタープリターへ渡すとき）。
 /// ⚠ 先に積まれた誤りがあれば上書きしない。
 pub(super) extern "C" fn ar_zero_div(kind: i32) {
     let msg = usize::try_from(kind)
@@ -205,17 +206,18 @@ pub(super) extern "C" fn ar_zero_div(kind: i32) {
         .and_then(|k| crate::interpreter::ops::ZERO_DIV_MESSAGES.get(k))
         .copied()
         .unwrap_or("division by zero (unknown kind of division in native code)");
-    set_argument_error(format!("ZeroDivisionError: {msg}"));
+    crate::interpreter::native_api::set_builtin_error("ZeroDivisionError", msg.into());
 }
 
 /// field 128（open_bugs.md の #22）: int の演算の結果が 64 bit に入らなかった（`OverflowError`・VM の `apply_binop` と同じ文言）。
+/// `ar_zero_div` と同じく記述と静的な文面で積む（3-20 の ⅰ）。先に積まれた誤りがあれば上書きしない。
 pub(super) extern "C" fn ar_int_overflow(kind: i32) {
     let msg = usize::try_from(kind)
         .ok()
         .and_then(|k| crate::interpreter::ops::INT_OVERFLOW_MESSAGES.get(k))
         .copied()
         .unwrap_or("an int result does not fit in 64 bits (unknown kind of operation in native code)");
-    set_argument_error(format!("OverflowError: {msg}"));
+    crate::interpreter::native_api::set_builtin_error("OverflowError", msg.into());
 }
 
 /// field 88（known_bugs.md #28）: このスレッドに誤りか `raise` した例外が積まれていれば 1。生成コードが、例外を出しうる

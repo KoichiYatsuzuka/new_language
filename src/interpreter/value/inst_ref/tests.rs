@@ -228,13 +228,17 @@ fn an_instance_made_from_its_descriptor_is_the_empty_instance() {
     assert_eq!(made.borrow().class_desc(), class.desc);
     let (m, e) = (made.borrow(), empty.borrow());
     assert_eq!((m.words(), m.ext_words()), (e.words(), e.ext_words()));
-    // 塊の語（管理の語・クラスの記述・flags・欄）と、接頭部の前の bit の語（可変の印・ext_word_ptr）が同じ
+    // 塊の先頭の語（管理の語・クラスの記述・flags と初期化の印）と、接頭部の前の bit の語（可変の印・ext_word_ptr）が同じ。
+    // ⚠ 欄の語（語 3 から）は比べない: どちらも未初期化（初期化の印が倒れている）で、中身は確保した領域の残り（以前は比べていて、
+    //   単独では 0 どうしで通り、`cargo test` の全部では前のテストの残りで落ちた）
     let words = |d: &InstanceData| -> (Vec<u64>, Vec<u64>) {
         let ext = d.ext_words();
-        // SAFETY: 塊は `words()` 語、bit の並びは接頭部の直前に `ext` 語（`InstRef::alloc`）
+        let head = crate::interpreter::value::instance::block::HEAD_WORDS;
+        assert!(d.words() >= head);
+        // SAFETY: 塊は `words()` 語（先頭の `HEAD_WORDS` 語は作るときに書く）、bit の並びは接頭部の直前に `ext` 語（`InstRef::alloc`）
         unsafe {
             let bits = (d as *const InstanceData as *const u64).sub(ext);
-            ((0..d.words()).map(|i| *d.block_ptr().add(i)).collect(), (0..ext).map(|i| *bits.add(i)).collect())
+            ((0..head).map(|i| *d.block_ptr().add(i)).collect(), (0..ext).map(|i| *bits.add(i)).collect())
         }
     };
     assert_eq!(words(&m), words(&e));

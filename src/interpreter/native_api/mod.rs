@@ -57,22 +57,31 @@ impl Default for ErrSlot {
 
 impl ErrSlot {
     /// スロットの内容を `"TypeName: message"` 形式のエラー文字列に変換する。
-    /// 既存の raise 経路（`"<型>: <文>"`）と同じ形式。
+    /// 既存の raise 経路（`"<型>: <文>"`）と同じ形式。型の名前が空なら `RuntimeError`。
     pub fn to_error_string(&self) -> String {
-        let read = |p: *const u8, n: u64| -> String {
-            if p.is_null() || n == 0 {
-                return String::new();
-            }
-            let bytes = unsafe { std::slice::from_raw_parts(p, n as usize) };
-            String::from_utf8_lossy(bytes).into_owned()
-        };
-        let type_name = {
-            let t = read(self.type_ptr, self.type_len);
-            if t.is_empty() { "RuntimeError".to_string() } else { t }
-        };
-        let msg = read(self.msg_ptr, self.msg_len);
-        format!("{type_name}: {msg}")
+        let type_name = self.type_name().unwrap_or_else(|| "RuntimeError".to_string());
+        format!("{type_name}: {}", self.message())
     }
+
+    /// 例外の型の名前（空なら `None`）。
+    pub fn type_name(&self) -> Option<String> {
+        Some(read_slot_text(self.type_ptr, self.type_len)).filter(|t| !t.is_empty())
+    }
+
+    /// 例外の文面（無ければ空）。
+    pub fn message(&self) -> String {
+        read_slot_text(self.msg_ptr, self.msg_len)
+    }
+}
+
+/// `ErrSlot` の文字列の欄（null か長さ 0 なら空・UTF-8 でないバイトは置き換える）。
+fn read_slot_text(p: *const u8, n: u64) -> String {
+    if p.is_null() || n == 0 {
+        return String::new();
+    }
+    // SAFETY: 書いた側（生成コード・中継）が `n` バイトの有効な領域を指す契約（`ErrSlot` の説明）
+    let bytes = unsafe { std::slice::from_raw_parts(p, n as usize) };
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 // ── BinOp codes (must mirror codegen.rs constants) ──────────────────────────
@@ -330,33 +339,92 @@ impl Drop for NativeCallState {
 }
 
 /// コールバックが積んだ誤り（と送出した例外）。`flag` は積まれている間 1 で、`try` を持つコンパイル済みの関数が番地から直接読む
-/// （`pending_flag`・speed_plan.md 2-23）ので、書き換えは `set` と `take` だけにする。
+/// （`pending_flag`・speed_plan.md 2-23）ので、書き換えは `set` / `set_builtin` と `take` だけにする。
 #[derive(Default)]
 struct ErrorSlot {
     flag: std::sync::atomic::AtomicU32,
-    text: Option<String>,
+    pending: Option<PendingError>,
+}
+
+/// 積まれた誤りの中身（object_memory_plan.md D-20・3-20 の ⅰ）。
+///
+/// - `Text`: インタープリターの道が作った `"<型>: <文>"` の文字列（`raise <値>` の伝播の印も）
+/// - `Builtin`: 実行時の道（ゼロ除算・int の溢れ・typed 変種の誤り）が積んだ組み込みの例外: 例外のクラスの記述の番地と文面。
+///   文字列にするのはインタープリターへ渡すとき（[`take_error`]）だけ
+///
+/// ⚠ 以前は全部 `"ZeroDivisionError: .."` の文字列で、実行時の道も積むたびに文字列をつないでいた。インタープリターなしで動く
+///   実行時（D-18）は例外を記述の番地で表す（D-20）。
+enum PendingError {
+    Text(String),
+    Builtin { class: crate::interpreter::ClassPtr, text: std::borrow::Cow<'static, str> },
+}
+
+impl PendingError {
+    /// インタープリターへ渡す `"<型>: <文>"` の文字列（`Builtin` の形は以前の文字列と同じ）。
+    fn into_text(self) -> String {
+        match self {
+            PendingError::Text(s) => s,
+            PendingError::Builtin { class, text } => format!("{}: {text}", class.desc().name()),
+        }
+    }
 }
 
 impl ErrorSlot {
     fn set(&mut self, e: String) {
-        self.text = Some(e);
+        self.put(PendingError::Text(e));
+    }
+
+    /// 組み込みの例外のクラス `class`（[`crate::interpreter::ClassPtr::builtin`]）と文面を積む（上書きする・先に積まれた誤りを
+    /// 残すのは呼ぶ側）。
+    fn set_builtin(&mut self, class: crate::interpreter::ClassPtr, text: std::borrow::Cow<'static, str>) {
+        self.put(PendingError::Builtin { class, text });
+    }
+
+    fn put(&mut self, e: PendingError) {
+        self.pending = Some(e);
         self.flag.store(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn take(&mut self) -> Option<String> {
-        if self.text.is_some() {
-            self.flag.store(0, std::sync::atomic::Ordering::Relaxed);
-        }
-        self.text.take()
+        let e = self.pending.take()?;
+        self.flag.store(0, std::sync::atomic::Ordering::Relaxed);
+        Some(e.into_text())
     }
 
     fn is_some(&self) -> bool {
-        self.text.is_some()
+        self.pending.is_some()
     }
 
     fn is_none(&self) -> bool {
-        self.text.is_none()
+        self.pending.is_none()
     }
+
+    /// 積まれた組み込みの例外のクラス（`Builtin` の形のときだけ・単体テストが積み方を確かめる）。
+    #[cfg(test)]
+    fn builtin_class(&self) -> Option<crate::interpreter::ClassPtr> {
+        match &self.pending {
+            Some(PendingError::Builtin { class, .. }) => Some(*class),
+            _ => None,
+        }
+    }
+}
+
+/// 組み込みの例外 `name` と文面 `text` を積む（先に積まれた誤りがあれば何もしない・`set_argument_error` と同じ）。
+/// `name` は組み込みの例外の名前（`type_check::names::BUILTIN_EXCEPTIONS`）であること。
+pub(crate) fn set_builtin_error(name: &str, text: std::borrow::Cow<'static, str>) {
+    let class = crate::interpreter::ClassPtr::builtin(name);
+    with_state(|s| {
+        let mut st = s.borrow_mut();
+        if st.error.is_none() {
+            st.error.set_builtin(class, text);
+        }
+    });
+}
+
+/// 積まれた誤りが組み込みの例外の記述の形なら、そのクラス（単体テスト用）。
+#[cfg(test)]
+pub(crate) fn pending_builtin_class() -> Option<crate::interpreter::ClassPtr> {
+    with_state(|s| s.borrow().error.builtin_class())
 }
 
 thread_local! {

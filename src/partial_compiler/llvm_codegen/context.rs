@@ -2599,7 +2599,7 @@ pub(super) enum CallKind {
     ///
     /// ⚠ 作りたてのインスタンスを作るだけの `CB_ALLOC_INSTANCE` / `CB_ALLOC_INSTANCE_DESC`（3-19 の ⅳ）もここ: 作った値を
     ///   インスタンスの欄へ書くインラインの格納（`b.v = V(..)`）は子の塊の置き場（`%_apN`）を自分では空にせず、値を作る呼び出しの
-    ///   後で空になることに頼っている（別名の `a.v` の覚えた塊が古くなる・`gate/ffi/direct_field_nested_cache.ar` の `two_names`）
+    ///   後で空になることに頼っている（別名の `a.v` の覚えた塊が古くなる・`gate/ffi/direct_field_nested_cache.ar` の関数 two_names）
     Other,
 }
 

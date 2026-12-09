@@ -306,15 +306,23 @@ pub(super) extern "C" fn ar_fn_typed_ptr(fn_h: i64, shape: i64) -> usize {
 }
 
 /// field 105（speed_plan.md 2-12）: typed 変種の例外を積む（既に誤りがあれば上書きしない）。
+/// 例外の名前が組み込みの例外なら、その記述と文面で積む（object_memory_plan.md 3-20 の ⅰ）。typed 変種が書くのは組み込みの例外だけ
+/// （`emit_typed_raise` の `SIMPLE`・数学の組み込み関数の定義域・cpp の中継の `OverflowError`）。
+/// ⚠ 文面は写す。`ErrSlot` の文字列は呼ばれた側の DLL の定数で、積んだ誤りはその DLL より長く生きうる（インタープリターへ渡すのは
+///   入口へ戻ってから）。誤りの道なので写す費用は問わない。
+/// ⚠ 組み込みの例外でない名前（空・知らない名前）は、以前と同じ `"<型>: <文>"` の文字列で積む（空の名前は `RuntimeError`）。
 pub(super) extern "C" fn ar_typed_error(err: *const ErrSlot) {
     // SAFETY: 生成コードのスタックの `ErrSlot`（文字列は DLL の定数）。
-    let msg = unsafe { &*err }.to_error_string();
-    with_state(|s| {
-        let mut st = s.borrow_mut();
-        if st.error.is_none() {
-            st.error.set(msg);
-        }
+    let slot = unsafe { &*err };
+    let builtin = slot.type_name().filter(|n| {
+        crate::type_check::names::BUILTIN_EXCEPTIONS.iter().any(|(b, _)| b == n)
     });
+    let Some(name) = builtin else {
+        set_argument_error(slot.to_error_string());
+        return;
+    };
+    let text = slot.message();
+    crate::interpreter::native_api::set_builtin_error(&name, text.into());
 }
 
 /// field 32（以前に生成された `.arc` と中継コードが使う）。値渡しの複製はしない（引数の可変性が分からない）。

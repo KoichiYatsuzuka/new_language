@@ -1795,6 +1795,40 @@ fn typed_variant_of_a_function_value() {
     assert_eq!(take_error().as_deref(), Some("ValueError: negative"), "the first error stays");
 }
 
+/// 実行時の誤りの欄（object_memory_plan.md 3-20 の ⅰ）: ゼロ除算・int の溢れ・typed 変種の誤りは、組み込みの例外の記述と文面で
+/// 積み、インタープリターへ渡す文字列は以前と同じ。先に積まれた誤りは残る。組み込みの例外でない名前は文字列のまま積む。
+#[test]
+fn runtime_errors_are_builtin_descriptors_with_the_old_text() {
+    use crate::interpreter::value::ClassPtr;
+    assert!(take_error().is_none());
+    ar_zero_div(0);
+    assert_eq!(crate::interpreter::native_api::pending_builtin_class(), Some(ClassPtr::builtin("ZeroDivisionError")));
+    let want = format!("ZeroDivisionError: {}", crate::interpreter::ops::ZERO_DIV_MESSAGES[0]);
+    assert_eq!(take_error(), Some(want));
+    assert_eq!(crate::interpreter::native_api::pending_builtin_class(), None);
+
+    ar_int_overflow(1);
+    assert_eq!(crate::interpreter::native_api::pending_builtin_class(), Some(ClassPtr::builtin("OverflowError")));
+    ar_zero_div(0);
+    let want = format!("OverflowError: {}", crate::interpreter::ops::INT_OVERFLOW_MESSAGES[1]);
+    assert_eq!(take_error(), Some(want), "the first error stays");
+
+    let slot = |kind: &'static str, msg: &'static str| ErrSlot {
+        type_ptr: kind.as_ptr(),
+        type_len: kind.len() as u64,
+        msg_ptr: msg.as_ptr(),
+        msg_len: msg.len() as u64,
+    };
+    ar_typed_error(&slot("ValueError", "negative"));
+    assert_eq!(crate::interpreter::native_api::pending_builtin_class(), Some(ClassPtr::builtin("ValueError")));
+    assert_eq!(take_error().as_deref(), Some("ValueError: negative"));
+    ar_typed_error(&slot("NotAnException", "x"));
+    assert_eq!(crate::interpreter::native_api::pending_builtin_class(), None);
+    assert_eq!(take_error().as_deref(), Some("NotAnException: x"));
+    ar_typed_error(&slot("", ""));
+    assert_eq!(take_error().as_deref(), Some("RuntimeError: "));
+}
+
 /// field 91・106・107・108（speed_plan.md 2-15）: 箱を作らないキーの添字と `in` は、値のキーの道（field 14・93）と同じ答え・誤り。
 /// 誤りが積まれていれば何もしない。知らないキーの種類は誤り。
 #[test]
