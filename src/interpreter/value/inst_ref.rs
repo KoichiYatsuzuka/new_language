@@ -222,6 +222,41 @@ pub(crate) mod mgmt {
 const PREFIX: usize = std::mem::size_of::<InstanceData>();
 const _: () = assert!(PREFIX % 8 == 0 && std::mem::align_of::<InstanceData>() <= 8);
 
+/// 接頭部のクラスを空にして作る試験（object_memory_plan.md 3-19 の ⅱ）。クラスの記述だけで作るインスタンス（3-19 の ⅳ）の前に、
+/// 空の接頭部からクラスを引く道（`InstanceData::class` が記述でこのスレッドの表を引く）を、全部のインスタンスで通す。
+/// debug ビルドで `AR_EMPTY_PREFIX_TEST=1` のとき（とテストが [`empty_prefix_test::force`] で頼んだとき）だけ。release では常に偽。
+pub(crate) mod empty_prefix_test {
+    use std::rc::Rc;
+
+    use super::super::ClassValue;
+
+    #[cfg(debug_assertions)]
+    thread_local! {
+        static FORCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// このスレッドで、以後作るインスタンスの接頭部のクラスを空にするか（テスト用）。
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn force(on: bool) {
+        FORCE.with(|f| f.set(on));
+    }
+
+    /// `class` のインスタンスの接頭部のクラスを空にするか。空にするなら、`class` をこのスレッドの表に入れる（同じ記述の別の
+    /// クラスが既に入っていれば空にしない: 引いたクラスが作ったクラスと違ってはいけない）。
+    #[cfg(debug_assertions)]
+    pub(crate) fn wanted(class: &Rc<ClassValue>) -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let on = *ON.get_or_init(|| std::env::var_os("AR_EMPTY_PREFIX_TEST").is_some_and(|v| v == "1")) || FORCE.with(|f| f.get());
+        on && class.desc.desc().flags & super::super::DESC_LAYOUT != 0 && super::super::thread_classes::hold(class)
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[inline(always)]
+    pub(crate) fn wanted(_class: &Rc<ClassValue>) -> bool {
+        false
+    }
+}
+
 /// 借りられないときのパニック（呼ぶ所に展開させない・`RefCell` の `panic_already_borrowed` と同じ）。
 #[cold]
 #[inline(never)]
@@ -325,7 +360,9 @@ impl InstRef {
         unsafe {
             block.as_ptr().write(1);
             init(block.as_ptr());
-            base.add(ext * 8).cast::<InstanceData>().write(InstanceData::from_parts(class, block, words, slots, ext));
+            let desc = class.desc;
+            let prefix = if empty_prefix_test::wanted(&class) { None } else { Some(class) };
+            base.add(ext * 8).cast::<InstanceData>().write(InstanceData::from_parts(prefix, desc, block, words, slots, ext));
         }
         crate::obj_census::made(crate::obj_census::ObjKind::Instance);
         NewInstance(InstRef { block, _not_send: PhantomData })

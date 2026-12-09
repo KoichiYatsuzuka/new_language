@@ -164,3 +164,37 @@ fn a_shared_instance_counts_atomically_across_threads() {
     assert_eq!(later.strong_count(), 2, "this test and the holder's field");
     assert_eq!(mgmt::load(later.block_ptr()) & (mgmt::WRITE | mgmt::READ_MASK), 0);
 }
+/// 接頭部のクラスが空のインスタンス（object_memory_plan.md 3-19 の ⅱ）: クラスは記述でこのスレッドの表から引き（作ったクラスと
+/// 同じ `Rc`）、インスタンスはクラスの参照を持たない。欄の読み書き・捨てるとき・共有中の印を立てるときも同じ道で動く。
+#[cfg(debug_assertions)]
+#[test]
+fn an_instance_without_its_class_finds_it_by_the_descriptor() {
+    use crate::interpreter::value::{SlotDesc, SlotKind};
+    let mut class = ClassValue::synthetic("Bare", ClassPtr::placeholder());
+    class.field_index.insert("v".to_string(), 0);
+    class.field_count = 1;
+    class.field_mutability_vec = vec![true];
+    class.field_tags = vec![crate::vm::op::TypeTag::Other];
+    class.field_checks = vec![crate::interpreter::value::FieldCheck::None];
+    class.slot_descs = Rc::from(vec![SlotDesc { kind: SlotKind::Val, word: 0, elem: crate::ast::ListElemKind::Val }]);
+    class.desc = ClassPtr::new_class("Bare", &class);
+    let class = Rc::new(class);
+    let inner = empty_instance();
+    empty_prefix_test::force(true);
+    let holder = {
+        let mut h = InstanceData::new_empty(class.clone(), 0);
+        h.store_field(0, Value::Instance(inner.clone()), true);
+        InstRef::new(h)
+    };
+    empty_prefix_test::force(false);
+    assert_eq!(Rc::strong_count(&class), 2, "this test and the thread's table; the instance holds none");
+    assert!(Rc::ptr_eq(holder.borrow().class(), &class));
+    assert_eq!(holder.borrow().class_desc(), class.desc);
+    assert!(matches!(holder.borrow().field_value(0), Some(Value::Instance(ref i)) if InstRef::ptr_eq(i, &inner)));
+    Value::Instance(holder.clone()).mark_shared();
+    assert!(holder.is_shared() && Rc::ptr_eq(holder.borrow().class(), &class));
+    assert_eq!(inner.strong_count(), 2);
+    drop(holder);
+    assert_eq!(inner.strong_count(), 1, "freeing the instance dropped its field");
+    assert_eq!(Rc::strong_count(&class), 2, "freeing it did not touch the class");
+}

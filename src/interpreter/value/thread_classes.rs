@@ -16,7 +16,7 @@
 // 表に無いとき（ほかのスレッドが作ったインスタンスで、このスレッドがそのクラスを持たない）は、印を立てたスレッドが置いた
 // 予備（`SPARES`・そのクラスの深い写し・誰も使わない）を、錠を持ったままこのスレッドで深く写して表に入れる。
 //
-// ⚠ 表の項目は消さない（スレッドが終わるまで生かす）。[`class_for_thread`] は項目への参照を、引いたインスタンスの借用の間
+// ⚠ 表の項目は消さない（スレッドが終わるまで生かす）。[`class_ptr_for_desc`] が返す項目の番地は、`InstanceData::class` が参照にして、引いたインスタンスの借用の間
 //   返すため。非同期タスクはタスクごとに新しいスレッドで走るので、表はタスクと一緒に捨てる。
 // ⚠ 予備から写したクラスの `static mut` は、作ったスレッドのものと別になる（タスクへ送るクラスの写しと同じ規則）。メインの
 //   スレッドでは、自分が作ったインスタンスに印を立てたクラスは自分のクラスを使う。
@@ -55,6 +55,13 @@ fn register(class: &Rc<ClassValue>) {
     });
 }
 
+/// `class` をこのスレッドの表に入れ（同じ記述が無ければ）、表の項目が `class` そのものなら真。接頭部のクラスを空にした
+/// インスタンスは、記述でこの項目を引く（object_memory_plan.md 3-19 の ⅱ）。
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
+pub(crate) fn hold(class: &Rc<ClassValue>) -> bool {
+    OWN.with(|own| Rc::ptr_eq(own.borrow_mut().entry(class.desc.addr()).or_insert_with(|| Box::new(class.clone())), class))
+}
+
 /// インスタンスに共有中の印を立てるとき（そのインスタンスを作ったスレッドで）に、接頭部のクラス `class` を、このスレッドの表と
 /// 予備に置く。
 ///
@@ -80,22 +87,11 @@ pub(crate) fn register_task_classes<'a>(values: impl Iterator<Item = &'a Value>)
     }
 }
 
-/// 共有中のインスタンスのクラス（接頭部のクラスは `foreign`・ほかのスレッドのものでありうる）の、このスレッドの写し。
-/// ⚠ `foreign` は記述（`desc`）を読むだけで、参照の数にも中身にも触らない。
+/// 記述の番地 `desc` のクラスの、このスレッドの写しの番地（表の項目・スレッドが終わるまで動かない）。共有中のインスタンスと
+/// 共有中のクラスの値（`Value::Class`・`thread_values`）、接頭部のクラスが空のインスタンス（[`hold`]・3-19 の ⅱ）が引く。
 ///
 /// # Panics
-/// 表にも予備にも無いとき（印を立てるときに [`prepare_for_sharing`] を呼ばなかった: 内部の誤り）。
-pub(crate) fn class_for_thread(foreign: &Rc<ClassValue>) -> &Rc<ClassValue> {
-    // SAFETY: 表の項目は `Box` で、スレッドが終わるまで消さない（モジュールの先頭）。返す参照は、呼ぶ側のインスタンスの借用
-    //   （このスレッドの中）より長く生きない
-    unsafe { &*class_ptr_for_desc(foreign.desc.addr()) }
-}
-
-/// 記述の番地 `desc` のクラスの、このスレッドの写しの番地（表の項目・スレッドが終わるまで動かない）。共有中のクラスの値
-/// （`Value::Class`・`thread_values`）も引く。
-///
-/// # Panics
-/// 表にも予備にも無いとき（[`prepare_for_sharing`] を呼ばなかった: 内部の誤り）。
+/// 表にも予備にも無いとき（[`prepare_for_sharing`] / [`hold`] を呼ばなかった: 内部の誤り）。
 pub(crate) fn class_ptr_for_desc(desc: usize) -> *const Rc<ClassValue> {
     let found = OWN.with(|own| own.borrow().get(&desc).map(|b| &**b as *const Rc<ClassValue>));
     match found {

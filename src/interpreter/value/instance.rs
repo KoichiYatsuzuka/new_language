@@ -224,8 +224,9 @@ impl RawLayout {
 /// [`Self::new_empty`] / [`Self::from_c_bytes`] / [`Self::copy_of`] で、作りたてのインスタンス [`NewInstance`] を返す）。
 ///
 /// メンバー:
-/// - `prefix_class`（`Rc<ClassValue>`・private）: このインスタンスを作ったスレッドのクラスの定義。読むのは [`Self::class`]
-///   （共有中のインスタンスは、使うスレッドの写しを引く・object_memory_plan.md 2-10・`thread_classes`）
+/// - `prefix_class`（`Option<Rc<ClassValue>>`・private）: このインスタンスを作ったスレッドのクラスの定義。読むのは [`Self::class`]
+///   （共有中のインスタンスは、使うスレッドの写しを引く・object_memory_plan.md 2-10・`thread_classes`）。空（`None`）なら、
+///   塊の語 1 の記述からこのスレッドのクラスを引く（クラスの記述だけで作ったインスタンス・3-19 の ⅱ）
 /// - `block`（`NonNull<u64>`・private）: 塊の語 0 の番地（同じ確保の中・この構造体の直後）
 /// - `words`（`usize`・private）: 塊の語の数（[`block::HEAD_WORDS`] 以上）
 /// - `slots`（`usize`・private）: 塊の中の欄（[`FieldSlot`]）の数。raw レイアウトのクラスは 0
@@ -244,12 +245,13 @@ impl RawLayout {
 pub struct InstanceData {
     /// ⚠ 共有中（D-2）のインスタンスでは、作ったスレッドのほかは読まない・数えない（[`Self::class`]）。捨てるときも、共有中なら
     ///   参照を返さない（`Drop`: ほかのスレッドが作ったクラスの数に触らない・クラスは解放しない D-12 と同じ扱い）
-    prefix_class: std::mem::ManuallyDrop<Rc<ClassValue>>,
+    /// ⚠ 空（`None`）のインスタンスは、作ったスレッドの表（`thread_classes`）にクラスがあること（作る所が入れる）。
+    prefix_class: std::mem::ManuallyDrop<Option<Rc<ClassValue>>>,
     block: std::ptr::NonNull<u64>,
     /// 塊の語の数（下位 32 bit）・欄の数（bit 32〜47）・接頭部の前の bit の並びの語の数（bit 48〜63）
     sizes: u64,
     /// クラスの欄の並び（[`ClassValue::slot_descs`] の先頭・空なら null）。クラスを引かずに欄の位置を求める（2-6 の ⅲ。`class` が
-    /// 並びを生かしている）
+    /// 並びを生かしている）。接頭部のクラスが空なら記述の並び（[`super::ClassDesc::slot_descs`]・解放しない）
     descs: *const SlotDesc,
 }
 
@@ -491,7 +493,7 @@ impl InstanceShape {
 }
 
 impl Drop for InstanceData {
-    /// 塊の中の欄の値と、接頭部のクラスの参照を捨てる。`InstRef` が最後の参照を捨てるときだけ呼ばれる。
+    /// 塊の中の欄の値と、接頭部のクラスの参照（空なら何もしない）を捨てる。`InstRef` が最後の参照を捨てるときだけ呼ばれる。
     /// ⚠ 共有中（D-2）のインスタンスのクラスの参照は返さない: 最後の参照を捨てるのは作ったスレッドとは限らず、そのクラスの参照の
     ///   数は作ったスレッドだけが数える（object_memory_plan.md 2-10）。クラスはプロセスの終わりまで残る（D-12 と同じ）。
     fn drop(&mut self) {
@@ -525,10 +527,25 @@ impl std::fmt::Debug for InstanceData {
 }
 
 impl InstanceData {
-    /// 接頭部の中身（[`InstRef`] の確保が使う）。
-    pub(super) fn from_parts(class: Rc<ClassValue>, block: std::ptr::NonNull<u64>, words: usize, slots: usize, ext: usize) -> Self {
+    /// 接頭部の中身（[`InstRef`] の確保が使う）。`class` が空なら、記述 `desc` の欄の並びを使う（記述は並びを持つこと）。
+    pub(super) fn from_parts(
+        class: Option<Rc<ClassValue>>,
+        desc: super::ClassPtr,
+        block: std::ptr::NonNull<u64>,
+        words: usize,
+        slots: usize,
+        ext: usize,
+    ) -> Self {
         assert!(words <= u32::MAX as usize && slots <= 0xFFFF && ext <= 0xFFFF, "an instance has too many fields");
-        let descs = if class.slot_descs.is_empty() { std::ptr::null() } else { class.slot_descs.as_ptr() };
+        let descs = match &class {
+            Some(c) if c.slot_descs.is_empty() => std::ptr::null(),
+            Some(c) => c.slot_descs.as_ptr(),
+            None => {
+                let d = desc.desc();
+                assert!(d.flags & DESC_LAYOUT != 0, "an instance without its class needs a descriptor with the layout");
+                if slots == 0 { std::ptr::null() } else { d.slot_descs }
+            }
+        };
         InstanceData {
             prefix_class: std::mem::ManuallyDrop::new(class),
             block,
@@ -538,37 +555,52 @@ impl InstanceData {
     }
 
     /// このインスタンスのクラス（メソッドを引く・型を調べる）。共有中（D-2）のインスタンスは、このスレッドの写し
-    /// （`thread_classes::class_for_thread`・同じ記述を持つ）を返す: 作ったスレッドのクラスの参照の数・メソッドのキャッシュに
+    /// （`thread_classes::class_ptr_for_desc`・同じ記述を持つ）を返す: 作ったスレッドのクラスの参照の数・メソッドのキャッシュに
     /// ほかのスレッドから触らない（object_memory_plan.md 2-10）。
     ///
     /// 例: `let cls = inst_rc.borrow().class().clone();`
     #[inline(always)]
     pub fn class(&self) -> &Rc<ClassValue> {
-        if self.is_shared() {
-            return super::thread_classes::class_for_thread(&self.prefix_class);
+        match &*self.prefix_class {
+            Some(c) if !self.is_shared() => c,
+            _ => self.class_of_thread(),
         }
-        &self.prefix_class
     }
 
-    /// このインスタンスのクラスの記述（型の判定・IC の照合）。[`Self::class`] と同じ記述だが、共有中かを見ずに接頭部のクラスから
-    /// 読む: 記述は作った後に変えない欄で、接頭部のクラスはインスタンスが生きている間は解放しない（共有中なら捨てない）。
+    /// このスレッドの表から、記述でクラスを引く（共有中のインスタンス・接頭部のクラスが空のインスタンス）。
+    #[inline(never)]
+    fn class_of_thread(&self) -> &Rc<ClassValue> {
+        // SAFETY: 表の項目は `Box` で、スレッドが終わるまで消さない（`thread_classes`）。返す参照は、このインスタンスの借用
+        //   （このスレッドの中）より長く生きない
+        unsafe { &*super::thread_classes::class_ptr_for_desc(self.class_desc().addr()) }
+    }
+
+    /// このインスタンスのクラスの記述（型の判定・IC の照合）。[`Self::class`] と同じ記述で、塊の語 1 から読む（作った後に
+    /// 変えない語・記述は解放しない）。
     ///
     /// 例: `if inst.class_desc() == want { .. }`
     #[inline(always)]
     pub fn class_desc(&self) -> super::ClassPtr {
-        self.prefix_class.desc
+        // SAFETY: 語 1 は作るとき（`new_empty` / `copy_of`）に記述の番地を書いた語
+        match unsafe { super::ClassPtr::from_addr(self.word(block::CLASS_WORD) as usize) } {
+            Some(d) => d,
+            None => unreachable!("an instance block holds its class descriptor"),
+        }
     }
 
     /// 欄の並び（`field_index`・`raw_layout`・`field_mutability_vec`・`field_checks`・`field_count`）を読むためのクラス。
     /// 共有中かを見ずに接頭部のクラスを返す: これらは作った後に変えない欄で、写しと同じ中身。⚠ 読むのは `Rc` / `Cell` /
-    /// `RefCell` を数えも書きもしない欄だけ（メソッド・`static mut`・キャッシュは [`Self::class`]）。
+    /// `RefCell` を数えも書きもしない欄だけ（メソッド・`static mut`・キャッシュは [`Self::class`]）。空ならこのスレッドの表から引く。
     #[inline(always)]
     fn shape(&self) -> &ClassValue {
-        &self.prefix_class
+        match &*self.prefix_class {
+            Some(c) => c,
+            None => self.class_of_thread(),
+        }
     }
 
     /// 接頭部 `prefix` のクラス（作ったスレッドのもの）を、借用を取らずに読む。共有中の印を立てる前（作ったスレッドの中）だけ
-    /// 使う（`InstRef::mark_shared` → `thread_classes::prepare_for_sharing`）。
+    /// 使う（`InstRef::mark_shared` → `thread_classes::prepare_for_sharing`）。接頭部のクラスが空なら、このスレッドの表から引く。
     ///
     /// # Safety
     /// `prefix` は生きているインスタンスの接頭部で、このスレッドだけが持つ（共有中でない）こと。返す参照はインスタンスより長く
@@ -576,7 +608,18 @@ impl InstanceData {
     #[inline]
     pub(super) unsafe fn own_class_of<'a>(prefix: *const InstanceData) -> &'a Rc<ClassValue> {
         // SAFETY: 呼ぶ側の約束。欄の番地から読む（接頭部全体への参照は作らない）
-        unsafe { &*std::ptr::addr_of!((*prefix).prefix_class).cast::<Rc<ClassValue>>() }
+        let class = unsafe { &*std::ptr::addr_of!((*prefix).prefix_class).cast::<Option<Rc<ClassValue>>>() };
+        match class {
+            Some(c) => c,
+            None => {
+                // SAFETY: 呼ぶ側の約束（生きている接頭部）。塊の語 1 は記述の番地。表の項目はスレッドが終わるまで消さない
+                unsafe {
+                    let block = std::ptr::addr_of!((*prefix).block).read();
+                    let desc = block.as_ptr().add(block::CLASS_WORD).read() as usize;
+                    &*super::thread_classes::class_ptr_for_desc(desc)
+                }
+            }
+        }
     }
 
     /// 共有中の印（D-2）が立っているか（塊の語 0 を読む）。
