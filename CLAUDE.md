@@ -105,6 +105,11 @@ python -m impl_python examples/basics/control_flow.ar
 | `check_ptr_protocol.ps1` | `PtrProtocol` の C ヘッダ・C# の写しを実際にコンパイルし、Arrow（Rust）の写しと**同じ並び**か（大きさ・欄の位置・flags） | **`bridge/ptr_protocol/` か `value/ptr.rs` の `PtrProtocolRaw` を触ったとき**（MSVC と dotnet が要る） |
 | `generate-codebase-map.ps1` | `codebase-map` skill のファイル木を再生成 | **ファイルを作成・移動・削除したら必ず** |
 
+⚠ **ゲートを走らせ終えたら `./scripts/clean_build_artifacts.ps1` で古い生成ファイルを消す**（2026-12-10・利用者の決定）。
+ビルドとゲートは `target/` の下に exe のハッシュごとの結果や incremental をため続け、放っておくと数十 GB になる。
+7 日以上更新の無いものだけを消し、`target/release` には触れない（下の Maintenance の表）。exit 3（cargo / rustc / arrow が
+動いている）のときは何も消していないので、そのまま次へ進んでよい。
+
 ⚠⚠ **ゲートが見るのは `gate/`、`examples/` ではない**（2026-11-23・[gate_speed_plan.md](implementation_logs/gate_speed_plan.md) フェーズ 5）。
 `examples/` は利用者向けの見本で、`gate/` はゲート専用のテスト（[gate/README.md](gate/README.md)）。
 - 正常系は結果を**テストのコードの中で**確かめる（`gate/lib/check.ar` の `check_eq` / `emit` + `check_output`。違えば
@@ -157,6 +162,12 @@ python -m impl_python examples/basics/control_flow.ar
 
 ⚠ **推測せず先に計測する。** 命令数は当たりを付ける用で、速度の予測には使えない。
 ⚠ ノイズ帯は測るたび違う。**負の対照は A/B と同じセッションで取る**（詳細は `vm-pitfalls` §1）。
+
+**Maintenance**
+
+| Script | What it does |
+|---|---|
+| `clean_build_artifacts.ps1 [-DryRun] [-Days 7]` | `target/` と `crates/arrow-frontend/target/` の下の古い一時ファイル（debug の incremental・deps、`gate_results*`・`ir_dump` のハッシュごと、`CACHEDIR.TAG` を持つ実験用・スクリプト専用のビルド）のうち、`-Days` 日以上更新の無いものを消す。`target/release` には触れない。deps は同じクレートの組でいちばん新しいものを残す。cargo / rustc / arrow が動いていると何もしない（exit 3）。テストは `scripts/clean_build_artifacts/test.ps1` |
 
 ## 計画書と記録の置き場（`implementation_plans/` と `implementation_logs/`）
 
