@@ -1337,10 +1337,15 @@ These integer sentinels are shared between native code and the interpreter:
 
 ### Exception propagation (known_bugs.md #27 / #28)
 
-A compiled `raise` calls `CB_RAISE_VALUE` (field 121), which stores the raised value and its position in the thread's
-native-call state (`ErrorSlot`, `PendingError::Raised`; the old `CB_RAISE` of older `.arc` files stores its `"<type>: <msg>"`
-there). The slot is turned into the interpreter's exception only when it is handed over: `take_error()` calls the VM's
-`vm_raise` (position fields, frame, `current_exception`) and returns `RAISE_SENTINEL` (object_memory_plan.md 3-20 ⅱ). Runtime
+A compiled `raise <value>` of an instance calls `CB_RAISE_AT` (runtime-table field 17, object_memory_plan.md 3-20 ⅷ) with the
+instance's borrowed address (`CB_HANDLE_OBJ`) and a DLL constant `ArRaiseSite` (file `<compiled:module>`, line, column, and
+the function's **source** name, as the VM's frame shows it). The runtime builds the exception where it is raised
+(`interpreter/raise_site.rs` `build_raised_error`: position fields — visible through other names holding the same instance —
+and the frame; context lines come from the thread's registered sources) and stores it as `PendingError::Thrown`;
+`take_error()` only moves it to `current_exception` (`vm_raise_built`). A value that is not an instance (a CPython exception)
+and the bare `raise` (line 0) still call `CB_RAISE_VALUE` (field 121), which stores the value and position
+(`PendingError::Raised`) and builds it with `vm_raise` when handed over (3-20 ⅱ; older `.arc` files use it for every raise, so
+their frames name the interpreter's current call, often `<module>`; the old `CB_RAISE` stores `"<type>: <msg>"`). Runtime
 errors (`ZERO_DIV` / `INT_OVERFLOW` / `TYPED_ERROR`) are stored as a built-in exception's class descriptor plus text
 (`PendingError::Builtin`, 3-20 ⅰ) and become `"<type>: <msg>"` there too. The compiled function
 then returns at once in its own return type (`emit_exception_return`: `ret double 0.0` for `float`, `ret i64 -2`

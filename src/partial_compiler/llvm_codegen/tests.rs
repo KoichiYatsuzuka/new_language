@@ -2741,7 +2741,11 @@ fn nested(let n: int) -> int:
     let finals = body("leaves").iter().filter(|l| l.contains("@abs_count_")).count();
     assert_eq!(finals, 5);
     // `raise` はコンパイルの対象で、今処理している例外を送出し直す（どの `except` にも合わないときも）
+    // `raise MyErr(..)` は実行時の表の欄 17（インスタンスの借りた番地と、関数の名前を持つ送出の箇所の定数・3-20 の ⅷ）。インスタンスで
+    // なければ field 121 へ回る道も 1 つある
     assert_eq!(count("again", super::CB_RAISE_VALUE), 3);
+    assert!(ir.contains("{ ptr, i64, i64, i64, ptr, i64 }"), "the raise site is a constant");
+    assert!(ir.contains(r#"c"again\00""#), "the raise site holds the function name");
     // `try` の中の `for` から例外の道へ飛ぶときも反復を捨てる（ループの出口と、確かめの後の道）
     assert!(count("loop_in_try", super::CB_ITER_DROP) >= 2, "{}", count("loop_in_try", super::CB_ITER_DROP));
     // `except` から `continue` で抜けると例外の道の巻き戻しが通らないので、周ごとの巻き戻しが残る（保存点は例外の道とループ）

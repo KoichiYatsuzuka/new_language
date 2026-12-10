@@ -87,6 +87,8 @@ mod eval;
 mod exceptions;
 #[path = "interpreter/handling.rs"]
 pub(crate) mod handling;
+#[path = "interpreter/raise_site.rs"]
+pub(crate) mod raise_site;
 #[path = "interpreter/exec/mod.rs"]
 mod exec;
 pub(crate) use exec::{collect_referenced_names, fn_own_names};
@@ -579,10 +581,9 @@ pub struct Interpreter {
     /// ⚠ 読み込み済みのモジュールをもう一度 `import` したとき、その `import` 文の本体に置かれた
     ///   具体化（展開器が置く）をモジュールの大域で定義するのに使う（`exec_module`）。
     pub(self) module_globals_ids: HashMap<(String, PathBuf), u32>,
-    /// ファイル名 → ソース行リスト のマップ（トレースバックのコンテキスト抽出用）。
+    /// ファイル名 → ソース行リスト のマップ（デバッガの表示用）。送出の箇所の文脈は `raise_site` のスレッドの状態が持つ
+    /// （object_memory_plan.md 3-20 の ⅷ・以前の欄 `raise_texts` もそこへ移した）。
     pub(self) source_map: HashMap<String, Vec<String>>,
-    /// 送出の箇所のファイル名の値と、行ごとの前後の 5 行（`raise_site_texts`・speed_plan.md 2-28）。
-    pub(self) raise_texts: std::cell::RefCell<HashMap<std::sync::Arc<str>, (Value, HashMap<usize, crate::shared_text::SharedText>)>>,
     /// 関数名のコールスタック（一般の道の呼び出しとジェネレータの再開だけ）。関数実行前後で push / pop される。
     /// 2 つ目は積んだときの `vm_frames.len()`（それより上の段は、この名前より内側の呼び出し）。
     ///
@@ -818,7 +819,6 @@ impl Interpreter {
             meta_prelude: Vec::new(),
             module_globals_ids: HashMap::new(),
             source_map: HashMap::new(),
-            raise_texts: Default::default(),
             call_stack: Vec::new(),
             call_name_pool: Vec::new(),
             evaled_pool: Vec::new(),
@@ -1066,8 +1066,8 @@ impl Interpreter {
     pub fn add_source_text(&mut self, filename: &str, content: &str) {
         let lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
         self.source_map.insert(filename.to_string(), lines);
-        // 送出の箇所の文脈の覚えも作り直す（同じ名前で読み直す REPL など・speed_plan.md 2-28）
-        self.raise_texts.get_mut().remove(filename);
+        // 送出の箇所の文脈（覚えは作り直す: 同じ名前で読み直す REPL など・speed_plan.md 2-28）
+        raise_site::add_source(filename, content);
     }
 
     /// 現在伝播中の例外をインタープリタから取り出す（トップレベルのエラーハンドリング用）。

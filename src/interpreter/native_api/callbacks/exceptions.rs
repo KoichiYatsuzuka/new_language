@@ -65,6 +65,29 @@ pub(super) extern "C" fn ar_raise_value(h: i64, file_ptr: *const u8, file_len: i
     set_native_error(unsafe { &mut *interp_ptr }.vm_reraise());
 }
 
+/// 実行時の欄 17（object_memory_plan.md 3-20 の ⅷ）: インスタンスの `raise <値>`（`p` は借りた番地）。送出した場で、VM の `raise` と同じ `raise_site::build_raised_error`
+/// で位置のフィールドを書き、送出の箇所の枠を持つ例外を組んで積む（`PendingError::Thrown`）。関数の名前は `site` のもの（コンパイル時に
+/// 決めた関数の名前）。先に積まれた誤りがあれば何もしない。インタープリターを引かない。
+/// ⚠ 以前（field 121・3-20 の ⅱ〜ⅶ）は値と位置だけを積み、組むのはインタープリターへ渡すとき（`vm_raise`）だった。位置のフィールドは
+///   同じインスタンスを持つほかの変数からも見える（`let err = ..; raise err` の後の `err.line`）ので、組むのを遅らせられない。関数の
+///   名前は、そのときのインタープリターの呼び出しの名前（コンパイル済みの関数は名前を積まないので、呼んだ側の名前か `<module>`）だった。
+pub(super) extern "C" fn ar_raise_at(p: *mut u64, site: *const ArRaiseSite) {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return;
+    }
+    use crate::interpreter::owned_addr::{to_value, HeapKind};
+    // SAFETY: 生成コードは、ハンドルの欄が持っている例外のインスタンスの借りた番地を渡す（`CB_HANDLE_OBJ`・参照を 1 つ足して作る）。
+    // インスタンスの番地は必ず値になる（`None` は文字列の番地だけ）
+    let value = unsafe { to_value(p, HeapKind::Instance) }.expect("an instance address always makes a value");
+    // SAFETY: 生成コードが DLL の定数の番地を渡す（`ArRaiseSite` の並び・プロセスの終わりまで動かない）
+    let site = unsafe { &*site };
+    let file = native_str(site.file, site.file_len as i32, "file name").unwrap_or("<compiled>");
+    let Some(fn_name) = native_str(site.fn_name, site.fn_len as i32, "function name") else { return };
+    let span = crate::token::Span { file: file.into(), line: site.line as usize, col: site.col as usize };
+    let raised = crate::interpreter::raise_site::build_raised_error(value, &span, fn_name);
+    crate::interpreter::native_api::set_thrown_error(raised);
+}
+
 /// field 122（speed_plan.md 2-23）: 積まれた誤りを取り出し、VM の `except` と同じ `vm_begin_handling` で例外の値にする。
 /// 外側で処理していた例外は、`ar_end_handling` が戻す。
 pub(super) extern "C" fn ar_catch_exception() -> i64 {

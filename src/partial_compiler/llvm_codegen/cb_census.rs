@@ -149,6 +149,8 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_SET_SLICE, "SET_SLICE", Handle),
     (CB_MAKE_SEQ, "MAKE_SEQ", Handle),
     (CB_RAISE_VALUE, "RAISE_VALUE", Handle),
+    // インスタンスの `raise <値>`: 借りた番地を受け取り、例外を組むのにインタープリターを引かない（3-20 の ⅷ）
+    (CB_RAISE_AT, "RAISE_AT", Runtime),
     (CB_CATCH_EXCEPTION, "CATCH_EXCEPTION", Handle),
     (CB_EXC_MATCH, "EXC_MATCH", Handle),
     (CB_EXC_IS, "EXC_IS", Handle),

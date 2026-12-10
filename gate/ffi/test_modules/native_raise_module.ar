@@ -59,3 +59,12 @@ fn in_loop(let xs: list[int]) -> int:
             raise Plain("in a loop", x)
         t += x
     return t
+
+# 送出した値をほかの変数も持つとき、捕まえた後のその変数から位置のフィールドが見える（送出した場で書く・object_memory_plan.md 3-20 の ⅷ）
+fn held_line() -> list[Any]:
+    let err = ValueError("held")
+    try:
+        raise err
+    except ValueError:
+        return [err.line, err.col, err.file]
+    return []

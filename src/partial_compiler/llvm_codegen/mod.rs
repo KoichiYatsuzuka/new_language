@@ -678,8 +678,11 @@ const CB_SUBSCRIPT_SLICE:   usize = 118;
 const CB_SET_SLICE:         usize = 119;
 /// リスト・タプル・set のリテラル（speed_plan.md 2-26・`make_seq`）
 const CB_MAKE_SEQ:          usize = 120;
-/// `raise <値>`（known_bugs.md #62・`raise_value`）
+/// 裸の `raise`（known_bugs.md #62・`raise_value` の行 0）と、インスタンスでない値の `raise <値>`。⚠ インスタンスの `raise <値>` は
+/// 実行時の表の [`CB_RAISE_AT`]（3-20 の ⅷ）
 const CB_RAISE_VALUE:       usize = 121;
+/// インスタンスの `raise <値>`: 借りた番地から、送出した場で例外を組んで積む（`raise_at`・送出の箇所は DLL の定数 `ArRaiseSite`）
+const CB_RAISE_AT:          usize = RT_BASE + 17; // 実行時の表（もとは field 121・object_memory_plan.md 3-20 の ⅷ）
 /// 積まれた誤りを例外の値にして取り出す（speed_plan.md 2-23・`catch_exception`）
 const CB_CATCH_EXCEPTION:   usize = 122;
 /// `except E as e`（speed_plan.md 2-23・`exc_match`）
@@ -931,6 +934,7 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_SET_SLICE        => ("void",   "i64, i32, i64, i64, i64, i64"),
         CB_MAKE_SEQ         => ("i64",    "i32, ptr, i32, i32"),
         CB_RAISE_VALUE      => ("void",   "i64, ptr, i32, i32, i32"),
+        CB_RAISE_AT         => ("void",   "ptr, ptr"),
         CB_CATCH_EXCEPTION  => ("i64",    ""),
         CB_EXC_MATCH        => ("i32",    "i64, ptr, i32, ptr, i32"),
         CB_EXC_IS           => ("i32",    "i64, i64"),
@@ -956,7 +960,7 @@ fn module_header() -> &'static str {
 
 ; ArRuntime: 16 fields (the runtime table, object_memory_plan.md D-18 / 3-18: what can be served without the interpreter;
 ; fields 13-14 are data pointers)
-%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
+%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
 
 @RT = internal global ptr null
 
@@ -1298,6 +1302,9 @@ struct GenCtx<'a> {
     /// 今の周回で出した直接の呼び出し（呼ぶ側 → 呼ばれる側）と、今の関数の名前（`_fast` は [`fast_fail_key`]）。
     fn_calls: HashMap<String, HashSet<String>>,
     cur_fn: String,
+    /// 今の関数の、ソースの名前（メソッドならメソッドの名前・持ち上げた入れ子の `fn` ならその名前）。`raise` の箇所の関数の名前
+    /// （VM の枠と同じ・object_memory_plan.md 3-20 の ⅷ）。
+    cur_src_fn: String,
     /// モジュールの最上位で束縛される名前（関数・クラス・変数・import・5-2）。組み込み関数を隠しうるのは
     /// これとローカルだけ（1-7 以降、生成コードはモジュール自身の大域で走る）。
     top_names: HashSet<String>,
@@ -2656,6 +2663,7 @@ fn generate_llvm_module_with(
         for f in &eligible {
             // Set current_class so field reads on 'self' are type-specialised.
             ctx.current_class = f.class_name.clone();
+            ctx.cur_src_fn = f.orig_name.to_string();
             if f.is_gen {
                 ctx.emit_gen_fn(&f.symbol, f.params, f.body);
             } else {
@@ -2733,6 +2741,7 @@ fn generate_llvm_module_with(
             if !ctx.typed_ok.contains(&f.symbol) {
                 continue;
             }
+            ctx.cur_src_fn = f.orig_name.to_string();
             match ctx.emit_fn_typed(&f.symbol, f.params, f.return_type, f.body) {
                 Some(def) => typed_defs.push(def),
                 None => evicted.push(f.symbol.clone()),

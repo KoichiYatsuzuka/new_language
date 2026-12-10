@@ -269,10 +269,12 @@ fn no_owned_slots_without_the_test_flag() {
         assert!(flagged.contains(&format!("i32 0, i32 {f}
 ")), "callback {f} with the flag");
     }
-    // 参照を借りて数を足す試験用の道（`CB_HANDLE_OBJ`）は印なしでは出ない（出るのは `dict` の塊の番地を取る所だけ・3-3 の ⅳ）
+    // 参照を借りて数を足す試験用の道（`CB_HANDLE_OBJ`）は印なしでは出ない（出るのは `dict` の塊の番地を取る所・3-3 の ⅳ と、
+    // `raise <値>` が例外のインスタンスの番地を実行時の表へ渡す所〔送出の箇所の定数 1 つごと〕・3-20 の ⅷ だけ）
     let dict_addrs = plain.lines().filter(|l| l.trim_start().starts_with("%_dp") && l.contains("= alloca ptr")).count();
+    let raise_sites = plain.matches("constant { ptr, i64, i64, i64, ptr, i64 } {").count();
     assert_eq!(plain.matches(&format!("i32 0, i32 {}
-", super::CB_HANDLE_OBJ)).count(), dict_addrs, "borrowing a handle without the flag");
+", super::CB_HANDLE_OBJ)).count(), dict_addrs + raise_sites, "borrowing a handle without the flag");
 }
 
 /// 印つきの IR で、どの関数のどの道でも、番地を入れた置き場は `ret` までに空に戻る（文の並びの終わり・`return`・`break` /

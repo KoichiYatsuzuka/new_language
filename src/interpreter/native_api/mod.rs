@@ -352,7 +352,10 @@ struct ErrorSlot {
 /// - `Builtin`: 実行時の道（ゼロ除算・int の溢れ・typed 変種の誤り）が積んだ組み込みの例外: 例外のクラスの記述の番地と文面。
 ///   文字列にするのはインタープリターへ渡すとき（[`take_error`]）だけ
 /// - `Raised`: 生成コードの `raise <値>`（field 121・3-20 の ⅱ）が積んだ、送出した値と位置。インタープリターの例外
-///   （`RaisedError`・位置のフィールド・前後の行・関数の名前）にするのは渡すとき（[`take_error`] が `vm_raise` を呼ぶ）
+///   （`RaisedError`・位置のフィールド・前後の行・関数の名前）にするのは渡すとき（[`take_error`] が `vm_raise` を呼ぶ）。
+///   ⚠ 今の生成コードは積まない（`Thrown` を積む）。古い `.arc`（field 121 に位置を渡すもの）のために残してある
+/// - `Thrown`: 生成コードの `raise <値>`（実行時の欄 17 `raise_at`・3-20 の ⅷ）が、送出した場で組み終えた例外（位置のフィールドを
+///   書き、送出の箇所の枠を持つ・`raise_site::build_raised_error`）。渡すときは `current_exception` に置くだけ
 ///
 /// ⚠ 以前は全部 `"ZeroDivisionError: .."` の文字列で、実行時の道も積むたびに文字列をつないでいた。インタープリターなしで動く
 ///   実行時（D-18）は例外を記述の番地で表す（D-20）。
@@ -362,6 +365,7 @@ enum PendingError {
     Text(String),
     Builtin { class: crate::interpreter::ClassPtr, text: std::borrow::Cow<'static, str> },
     Raised { value: Value, span: crate::token::Span },
+    Thrown(Box<crate::interpreter::RaisedError>),
 }
 
 impl PendingError {
@@ -375,6 +379,9 @@ impl PendingError {
             PendingError::Raised { .. } if interp.is_null() => "NativeError: interpreter not set for raise".to_string(),
             // SAFETY: 呼び出しの間の `interp_ptr`（ほかのコールバックと同じ）。状態は借りていない（関数の説明）
             PendingError::Raised { value, span } => unsafe { &mut *interp }.vm_raise(value, &span),
+            PendingError::Thrown(_) if interp.is_null() => "NativeError: interpreter not set for raise".to_string(),
+            // SAFETY: 上と同じ
+            PendingError::Thrown(raised) => unsafe { &mut *interp }.vm_raise_built(*raised),
         }
     }
 }
@@ -393,6 +400,11 @@ impl ErrorSlot {
     /// 生成コードの `raise <値>` の値と位置を積む（上書きする・先に積まれた誤りを残すのは呼ぶ側）。
     fn set_raised(&mut self, value: Value, span: crate::token::Span) {
         self.put(PendingError::Raised { value, span });
+    }
+
+    /// 生成コードの `raise <値>` が組み終えた例外を積む（上書きする・先に積まれた誤りを残すのは呼ぶ側）。
+    fn set_thrown(&mut self, raised: crate::interpreter::RaisedError) {
+        self.put(PendingError::Thrown(Box::new(raised)));
     }
 
     fn put(&mut self, e: PendingError) {
@@ -444,6 +456,17 @@ pub(crate) fn set_raised_error(value: Value, span: crate::token::Span) {
         let mut st = s.borrow_mut();
         if st.error.is_none() {
             st.error.set_raised(value, span);
+        }
+    });
+}
+
+/// 生成コードの `raise <値>`（実行時の欄 17）: 送出した場で組み終えた例外 `raised` を積む（先に積まれた誤りがあれば何もしない・
+/// 例外は捨てる）。インタープリターに頼らない（3-20 の ⅷ）。
+pub(crate) fn set_thrown_error(raised: crate::interpreter::RaisedError) {
+    with_state(|s| {
+        let mut st = s.borrow_mut();
+        if st.error.is_none() {
+            st.error.set_thrown(raised);
         }
     });
 }
@@ -1445,6 +1468,27 @@ pub struct ArRuntime {
     /// スレッドの状態・`interpreter/handling.rs`）。`catch_exception`（インタープリターの表の field 122）と 1 対 1。
     /// （実行時の欄 16・もとはインタープリターの表の field 124〔古い `.arc` のために残してある〕・object_memory_plan.md 3-20 の ⅶ）
     pub end_handling: extern "C" fn(),
+    /// (例外のインスタンスの借りた番地, 送出の箇所〔DLL の定数〕) → `raise <値>`: 位置のフィールドを書き、送出の箇所の枠を持つ例外を
+    /// 組んで積む（`raise_site::build_raised_error`・関数の名前はコンパイル時に決めたもの）。先に積まれた誤りがあれば何もしない。
+    /// 裸の `raise` とインスタンスでない値（CPython の例外）は今までどおりインタープリターの表の field 121（`raise_value`）。
+    /// （実行時の欄 17・もとはインタープリターの表の field 121〔古い `.arc` のために残してある〕・object_memory_plan.md 3-20 の ⅷ）
+    pub raise_at: extern "C" fn(*mut u64, *const ArRaiseSite),
+}
+
+/// 生成コードの `raise <値>` の箇所（実行時の欄 17 の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md
+/// 3-20 の ⅷ）。
+///
+/// - `file` / `file_len`: ファイル名（`<compiled:モジュール名>`・埋め込みのソースを登録するときの名前）
+/// - `line` / `col`: 位置（1 始まり）
+/// - `fn_name` / `fn_len`: 送出した関数の、ソースの名前（メソッドならメソッドの名前・VM の枠と同じ）
+#[repr(C)]
+pub struct ArRaiseSite {
+    pub file: *const u8,
+    pub file_len: i64,
+    pub line: i64,
+    pub col: i64,
+    pub fn_name: *const u8,
+    pub fn_len: i64,
 }
 
 const _: () = assert!(

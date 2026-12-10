@@ -242,6 +242,7 @@ pub(crate) static RUNTIME: ArRuntime = ArRuntime {
     copy_hooks: &crate::interpreter::value::COPY_HOOKS,
     alloc_instance_desc: construct::ar_alloc_instance_desc,
     end_handling: ar_end_handling,
+    raise_at: ar_raise_at,
 };
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use {
     crate::interpreter::{
         ExecResult,
         Interpreter, RaisedError,
-        StackFrame, Value, Var,
+        Value, Var,
         RAISE_SENTINEL,
     },
 };
@@ -58,51 +58,14 @@ impl Interpreter {
         Ok(ExecResult::Raise(self.build_raised_error(exc_val, span)))
     }
 
-    /// `raise <expr>` の値と位置から [`RaisedError`] を組む — **唯一の実装**（#77）。
+    /// `raise <expr>` の値と位置から [`RaisedError`] を組む（[`crate::interpreter::raise_site::build_raised_error`] が唯一の実装・#77）。
+    /// 関数の名前は今の呼び出しの名前。
     ///
-    /// ① 例外インスタンスへ `file` / `line` / `col` / `code_context`（および `Error::` 修飾名）を
-    /// 直接書き込み、② raise 地点の [`StackFrame`] を 1 つ持つ `RaisedError` を返す。
-    ///
-    /// ⚠⚠ **#77 以前は `exec_raise`（ツリーウォーク）と `vm_raise`（VM）に同じ 40 行が
-    /// 書かれていた** — しかも `vm_raise` の doc は「`exec_raise` と同一意味論」と**明記**していた。
-    /// **2 経路で違ってよいのは「組んだ結果をどう返すか」だけ**:
-    /// `exec_raise` は `ExecResult::Raise` で返し、`vm_raise` は `current_exception` へ積んで
-    /// `RAISE_SENTINEL` を返す。⇒ 組み立てはここに集約する（`*_evaled` 版とずれた実装を作らない）。
+    /// ⚠ 経路で違ってよいのは「組んだ結果をどう返すか」だけ: `exec_raise` は `ExecResult::Raise` で返し、`vm_raise` は
+    ///   `current_exception` へ積んで `RAISE_SENTINEL` を返す。
     fn build_raised_error(&self, exc_val: Value, span: &Span) -> RaisedError {
-        // ⚠ 位置の文字列（ファイル名・前後の 5 行）は箇所ごとに 1 度だけ作り、共有する（speed_plan.md 2-28）。
-        let (file, context) = self.raise_site_texts(span);
-
-        if let Value::Instance(ref inst_rc) = exc_val {
-            let cls = inst_rc.borrow().class().clone();
-            let slots = cls.slots();
-            let mut inst = inst_rc.borrow_mut();
-            for (idxs, val) in [
-                (&slots.file, &file),
-                (&slots.line, &Value::Int(span.line as i64)),
-                (&slots.col, &Value::Int(span.col as i64)),
-                (&slots.code_context, &Value::Str(context.clone())),
-            ] {
-                for &idx in idxs {
-                    if slots.exc_trusted {
-                        inst.store_field_trusted(idx, val.clone(), false);
-                    } else {
-                        inst.store_field(idx, val.clone(), false);
-                    }
-                }
-            }
-        }
-
-        let fn_name = self.current_call_name().unwrap_or("<module>").to_string();
-        RaisedError {
-            exception: exc_val,
-            frames: vec![StackFrame {
-                file: span.file.clone(),
-                line: span.line,
-                col: span.col,
-                fn_name,
-                context,
-            }],
-        }
+        let fn_name = self.current_call_name().unwrap_or("<module>");
+        crate::interpreter::raise_site::build_raised_error(exc_val, span, fn_name)
     }
 
     // ── VM 例外サポート（vm/run.rs のハンドラスタックが使う。current_exception 等は
@@ -115,7 +78,14 @@ impl Interpreter {
     /// フレーム付き `RaisedError` を `current_exception` に設定して `RAISE_SENTINEL` を返す
     /// （呼び出し側が Err で伝播）。⚠ **2 経路で違うのはこの 2 行だけ**。
     pub(crate) fn vm_raise(&mut self, exc_val: Value, span: &Span) -> String {
-        self.current_exception = Some(self.build_raised_error(exc_val, span));
+        let raised = self.build_raised_error(exc_val, span);
+        self.vm_raise_built(raised)
+    }
+
+    /// 組み終えた例外 `raised` を送出する（`current_exception` に置き、`RAISE_SENTINEL` を返す）。生成コードの `raise`（実行時の欄 17）が
+    /// 実行時の側で組んだものを、インタープリターへ渡すとき（`take_error`）に使う（object_memory_plan.md 3-20 の ⅷ）。
+    pub(crate) fn vm_raise_built(&mut self, raised: RaisedError) -> String {
+        self.current_exception = Some(raised);
         RAISE_SENTINEL.to_string()
     }
 

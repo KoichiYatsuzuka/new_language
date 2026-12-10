@@ -1,5 +1,5 @@
 // exceptions.rs — 例外クラス構築・トレースバック
-// (get_context_lines / exc_matches / make_internal_raised_error)
+// (raise_site_texts / exc_matches / make_internal_raised_error)
 //
 // トレースバック表示のためのソースコンテキスト抽出・例外マッチング判定・
 // インタープリタ内部エラーを言語例外へ変換するユーティリティを提供する。
@@ -14,46 +14,10 @@ use crate::shared_text::SharedText;
 use super::{ClassValue, InstanceData, Interpreter, RaisedError, Value};
 
 impl Interpreter {
-    /// ソースマップから指定行の前後 `n` 行以内のソースコンテキストを返す。
-    ///
-    /// - `file`: ソースファイル名（`source_map` のキーと一致させること）
-    /// - `line`: 中心とする行番号（1始まり）
-    /// - `n`: 取得する行数の上限（中心行の前後を含む）
-    ///
-    /// 戻り値: 該当行が存在する場合は複数行の文字列（`\n` 区切り）、存在しない場合は空文字列
-    /// 送出の箇所 `span` のファイル名の値と、前後の 5 行（[`Self::get_context_lines`]）。ファイル・行ごとに 1 度だけ作って共有する
-    /// （speed_plan.md 2-28・⚠ 以前は送出のたびにファイル名を 3 回・文脈を 3 回作っていた）。
+    /// 送出の箇所 `span` のファイル名の値と、前後の 5 行（[`super::raise_site::site_texts`]・スレッドの状態・
+    /// object_memory_plan.md 3-20 の ⅷ）。呼び出しの枠（`functions/execution.rs`）が使う。
     pub(crate) fn raise_site_texts(&self, span: &crate::token::Span) -> (Value, SharedText) {
-        let mut cache = self.raise_texts.borrow_mut();
-        let entry = match cache.get_mut(&*span.file) {
-            Some(e) => e,
-            None => cache.entry(span.file.clone()).or_insert_with(|| (Value::str(&*span.file), Default::default())),
-        };
-        let file = entry.0.clone();
-        let context = match entry.1.get(&span.line) {
-            Some(c) => c.clone(),
-            None => {
-                let c: SharedText = self.get_context_lines(&span.file, span.line, 5).into();
-                entry.1.insert(span.line, c.clone());
-                c
-            }
-        };
-        (file, context)
-    }
-
-    pub(super) fn get_context_lines(&self, file: &str, line: usize, n: usize) -> String {
-        let lines = match self.source_map.get(file) {
-            Some(l) => l,
-            None => return String::new(),
-        };
-        if line == 0 || lines.is_empty() {
-            return String::new();
-        }
-        let half = n / 2;
-        // 0始まりインデックスに変換してパディング付きで範囲を決定する
-        let start = line.saturating_sub(half + 1);
-        let end = (line + half).min(lines.len());
-        lines[start..end].join("\n")
+        super::raise_site::site_texts(span)
     }
 
 }

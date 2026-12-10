@@ -1728,14 +1728,35 @@ impl<'a> GenCtx<'a> {
         self.to_handle(&v, vt)
     }
 
-    /// 例外の値 `h` を送出する（`CB_RAISE_VALUE`）。ファイル名は、VM が埋め込みのソースを読むときの名前（`<compiled:モジュール名>`）。
+    /// 例外の値 `h` を送出する（`CB_RAISE_AT`・3-20 の ⅷ）。インスタンスなら借りた番地（`CB_HANDLE_OBJ`）と送出の箇所（DLL の定数
+    /// `ArRaiseSite`: ファイル名は VM が埋め込みのソースを読むときの名前〔`<compiled:モジュール名>`〕、関数の名前はソースの名前〔VM の
+    /// 枠と同じ〕）を渡し、実行時の側が例外を組む。インスタンスでない（CPython の例外）なら今までどおり field 121（`CB_RAISE_VALUE`）。
+    /// ⚠ 以前は全部 field 121 に位置だけを渡し、関数の名前はインタープリターへ渡すときの呼び出しの名前だった。
     fn emit_raise_value(&mut self, h: &str, span: &crate::token::Span) {
         let stem = std::path::Path::new(&*span.file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let file = format!("<compiled:{stem}>");
-        let ptr = self.str_const(file.as_bytes());
+        let fn_name = self.cur_src_fn.clone();
+        let (file_ptr, fn_ptr) = (self.str_const(file.as_bytes()), self.str_const(fn_name.as_bytes()));
+        let site = format!("_rs{}", self.str_ctr);
+        self.str_ctr += 1;
+        self.str_globals.push_str(&format!(
+            "@{site} = private unnamed_addr constant {{ ptr, i64, i64, i64, ptr, i64 }} {{ {file_ptr}, i64 {}, i64 {}, i64 {}, {fn_ptr}, i64 {} }}, align 8\n",
+            file.len(), span.line.max(1), span.col, fn_name.len(),
+        ));
+        let addr = self.borrow_from_handle(h, super::owned::ObjTy::Instance(String::new()));
+        let (b_inst, b_other, b_done) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let other = self.fresh_reg();
+        self.ec(&format!("{other} = icmp eq ptr {}, null", addr.reg));
+        self.br_cond(&other, &b_other, &b_inst);
+        self.start_block(&b_inst);
+        self.call_cb(CB_RAISE_AT, &[format!("ptr {}", addr.reg), format!("ptr @{site}")]);
+        self.br(&b_done);
+        self.start_block(&b_other);
         self.call_cb(CB_RAISE_VALUE, &[
-            format!("i64 {h}"), ptr, format!("i32 {}", file.len()), format!("i32 {}", span.line.max(1)), format!("i32 {}", span.col),
+            format!("i64 {h}"), file_ptr, format!("i32 {}", file.len()), format!("i32 {}", span.line.max(1)), format!("i32 {}", span.col),
         ]);
+        self.br(&b_done);
+        self.start_block(&b_done);
     }
 
     /// `for` の見出しが読む保存点の置き場を作り、ループに入るたびに -1（巻き戻さない）にする（7-15）。ループの本体が値を

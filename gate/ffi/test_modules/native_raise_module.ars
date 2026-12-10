@@ -40,3 +40,6 @@ fn method(i: int) -> int:
 
 fn in_loop(xs: list[int]) -> int:
     ...
+
+fn held_line() -> list[Any]:
+    ...

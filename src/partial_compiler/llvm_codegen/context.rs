@@ -57,6 +57,7 @@ impl<'a> GenCtx<'a> {
             rec_fns:         HashSet::new(),
             fn_calls:        HashMap::new(),
             cur_fn:          String::new(),
+            cur_src_fn:      String::new(),
             fn_fails:        HashSet::new(),
             fail_sites:      0,
             overflow_fns:    HashSet::new(),
@@ -967,7 +968,7 @@ impl<'a> GenCtx<'a> {
             || self.blk_mode
             || self.terminated
             || !cb_can_fail(field)
-            || matches!(field, CB_RAISE_VALUE | CB_ZERO_DIV | CB_TYPED_ERROR)
+            || matches!(field, CB_RAISE_VALUE | CB_RAISE_AT | CB_ZERO_DIV | CB_TYPED_ERROR)
             || !self.in_try_body()
         {
             return;
