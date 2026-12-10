@@ -22,6 +22,27 @@ impl Interpreter {
 
 }
 
+/// 組み込みの例外のクラス `cls` の新しいインスタンスのデータ: 既定の欄（`make_error_class` の `field_defaults`・`OSError` の系統は
+/// `errno` … が `None`）を入れてから、文言 `message` と `args`（組）を入れる。フィールドレイアウト: message=0, code_context=1,
+/// file=2, line=3, col=4, args=5。インタープリターの誤りを例外にするとき（`make_internal_raised_error`）と、生成コードが捕まえた
+/// 実行時の誤り（[`super::raise_site::builtin_exception_value`]・object_memory_plan.md 3-20 の ⅸ）が使う。
+///
+/// 例: `new_exception_data(&cls, "division by zero".into(), args)`
+pub(super) fn new_exception_data(cls: &super::PtRef<ClassValue>, message: String, args: Value) -> super::NewInstance {
+    let args_idx = cls.field_index.get("args").copied();
+    let mut data = InstanceData::new_empty((cls.clone()).rc().clone(), 0);
+    for (name, default, mutable) in &cls.field_defaults {
+        if let Some(&idx) = cls.field_index.get(name.as_str()) {
+            data.store_field(idx, default.clone(), *mutable);
+        }
+    }
+    data.store_field(0, Value::str(message), false); // message
+    if let Some(idx) = args_idx {
+        data.store_field(idx, args, false); // args
+    }
+    data
+}
+
 /// `OSError(errno, strerror[, filename[, winerror[, filename2]]])` を読んだもの（[`Interpreter::exc_set_args`]・
 /// known_bugs.md の #9）。`args` は例外の `args` に入れる組（`filename` があれば最初の 2 つ）。
 struct OsErrorArgs {
@@ -117,19 +138,7 @@ impl Interpreter {
         };
         let args = self.tuple_of(args);
 
-        // 既定の欄（`make_error_class` の `field_defaults`・`OSError` の系統は `errno` … が `None`）を入れてから、
-        // 文言と `args` を入れる。フィールドレイアウト: message=0, code_context=1, file=2, line=3, col=4, args=5
-        let args_idx = cls.field_index.get("args").copied();
-        let mut data = InstanceData::new_empty((cls.clone()).rc().clone(), 0);
-        for (name, default, mutable) in &cls.field_defaults {
-            if let Some(&idx) = cls.field_index.get(name.as_str()) {
-                data.store_field(idx, default.clone(), *mutable);
-            }
-        }
-        data.store_field(0, Value::str(message), false); // message
-        if let Some(idx) = args_idx {
-            data.store_field(idx, args, false); // args
-        }
+        let mut data = new_exception_data(&cls, message, args);
         if let Some(os) = &os {
             Self::store_os_error_attrs(&mut data, os);
         }

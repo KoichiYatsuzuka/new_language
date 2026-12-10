@@ -15,6 +15,7 @@
 // - [`HandlingStack`]: 今処理している例外 `handled` と、外側の処理の積み `outer`
 // - [`begin_handling`] / [`end_handling`]: 処理に入る・抜ける（対で呼ぶ）
 // - [`handled_exception`]: 今処理している例外の写し（送出し直し用）
+// - [`with_handled`]: 今処理している例外を写さずに見る（生成コードの `except E` の照合・`as e` の番地・3-20 の ⅸ）
 // - [`take_handling`] / [`put_handling`]: ジェネレータの中断・再開で、フレームの中で入った処理を外す・戻す
 
 use std::cell::RefCell;
@@ -36,7 +37,8 @@ thread_local! {
 
 /// 例外の処理に入る: `raised` を今処理している例外にし、それまでのものは外側に積む（[`end_handling`] で戻す）。
 ///
-/// 例: VM の `except` の入口（`vm_begin_handling`）・生成コードの `CATCH_EXCEPTION`
+/// 例: VM の `except` の入口（`vm_begin_handling`）・生成コードの `except` の入口（実行時の欄 18 `catch_pending`・古い `.arc` は
+/// field 122 `CATCH_EXCEPTION`）
 pub(crate) fn begin_handling(raised: RaisedError) {
     HANDLING.with(|h| {
         let mut st = h.borrow_mut();
@@ -59,6 +61,13 @@ pub(crate) fn end_handling() {
 /// 今処理している例外の写し（無ければ `None`）。裸の `raise`・送出し直しが使う。
 pub(crate) fn handled_exception() -> Option<RaisedError> {
     HANDLING.with(|h| h.borrow().handled.as_deref().cloned())
+}
+
+/// 今処理している例外（無ければ `None`）を写さずに `f` へ見せる。`f` の中で処理に入る・抜けることはしない（積みを借りている）。
+///
+/// 例: `with_handled(|r| r.is_some())`
+pub(crate) fn with_handled<R>(f: impl FnOnce(Option<&RaisedError>) -> R) -> R {
+    HANDLING.with(|h| f(h.borrow().handled.as_deref()))
 }
 
 /// ジェネレータの中断: いちばん内側の `n` 個（中断するフレームの中で入った分）の処理を外して返す。処理している例外も一緒に外し、

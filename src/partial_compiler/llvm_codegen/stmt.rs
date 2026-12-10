@@ -1502,13 +1502,13 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 今処理している例外を送出し直す（VM の `Reraise`）。
+    /// 今処理している例外を送出し直す（VM の `Reraise`・実行時の欄 21 `CB_RERAISE`・3-20 の ⅸ）。
+    /// ⚠ 以前は field 121 の行 0（`vm_reraise` でインタープリターの `current_exception` に置いていた）。
     fn emit_reraise(&mut self) {
         if self.terminated {
             return;
         }
-        let zero = || "i32 0".to_string();
-        self.call_cb(CB_RAISE_VALUE, &["i64 0".to_string(), "ptr null".to_string(), zero(), zero(), zero()]);
+        self.call_cb(CB_RERAISE, &[]);
         self.note_fail_site();
         self.emit_exception_return();
     }
@@ -1577,9 +1577,10 @@ impl<'a> GenCtx<'a> {
             let ty = h.exc_type.as_deref().unwrap_or("");
             if !ty.is_empty() || !alias.is_empty() {
                 let b_hit = self.fresh_blk();
-                // `E` をコンパイル時に記述に決められれば、まず記述で照らす（3-20 の ⅴ・D-23）。決めない（2）ときだけ名前で照らす
+                // `E` をコンパイル時に記述に決められれば、まず今処理している例外の記述で照らす（3-20 の ⅴ / ⅸ・D-23）。決めない（2）
+                // ときだけ名前で照らす
                 if let Some(entry) = (!ty.is_empty()).then(|| self.except_entry(ty)).flatten() {
-                    let r = self.call_cb(CB_EXC_IS, &[format!("i64 {exc}"), format!("i64 {entry}")]);
+                    let r = self.call_cb(CB_HANDLED_IS, &[format!("i64 {entry}")]);
                     let (decided, b_dec, b_slow) = (self.fresh_reg(), self.fresh_blk(), self.fresh_blk());
                     self.ec(&format!("{decided} = icmp ne i32 {r}, 2"));
                     self.br_cond(&decided, &b_dec, &b_slow);
@@ -1590,6 +1591,7 @@ impl<'a> GenCtx<'a> {
                     self.start_block(&b_slow);
                 }
                 let (tp, ap) = (self.str_const(ty.as_bytes()), self.str_const(alias.as_bytes()));
+                let exc = self.handled_handle(&exc);
                 let m = self.call_cb(CB_EXC_MATCH, &[
                     format!("i64 {exc}"), tp, format!("i32 {}", ty.len()), ap, format!("i32 {}", alias.len()),
                 ]);
@@ -1614,8 +1616,9 @@ impl<'a> GenCtx<'a> {
                 self.start_block(&b_hit);
             }
             if let Some(n) = &h.name {
+                let e = self.handled_handle(&exc);
                 let al = self.alloca_var(n, Ty::Handle);
-                self.store_val(Ty::Handle, &exc, &al);
+                self.store_val(Ty::Handle, &e, &al);
             }
             self.gen_stmts(&h.body);
             self.rewind_handler(&mut region);
@@ -1644,19 +1647,58 @@ impl<'a> GenCtx<'a> {
         });
     }
 
-    /// 積まれた誤りを例外の値のハンドルにする（`CB_CATCH_EXCEPTION`）。例外にできない誤りなら関数から戻る。
+    /// 積まれた誤りを今処理している例外にする（3-20 の ⅸ）。まず実行時の欄 18（`CB_CATCH_PENDING`）が、インタープリターを引かずに
+    /// 例外にできる形（送出した場で組んだインスタンス・組み込みの例外の記述と文面）を処理に入れる。ほかの形（インタープリターの道の
+    /// 誤り・CPython の例外）は今までどおり field 122（`CB_CATCH_EXCEPTION`）が例外の値のハンドルにし、例外にできない誤りなら関数から
+    /// 戻る。返すのは例外のハンドルの置き場（`i64`）: field 122 の道ではそのハンドル、欄 18 の道では 0（要るときに
+    /// [`Self::handled_handle`] が作る）。
     fn emit_catch(&mut self, region: &mut super::context::HandlerRegion) -> String {
+        let slot = format!("%_exc{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{slot} = alloca i64, align 8"));
+        self.ec(&format!("store i64 0, ptr {slot}"));
+        let r = self.call_cb(CB_CATCH_PENDING, &[]);
+        let interp = self.fresh_reg();
+        self.ec(&format!("{interp} = icmp ne i32 {r}, 0"));
+        let (b_interp, b_ok) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&interp, &b_interp, &b_ok);
+        self.start_block(&b_interp);
         let h = self.call_cb(CB_CATCH_EXCEPTION, &[]);
         let bad = self.fresh_reg();
         self.ec(&format!("{bad} = icmp eq i64 {h}, -1"));
-        let (b_bad, b_ok) = (self.fresh_blk(), self.fresh_blk());
-        self.br_cond(&bad, &b_bad, &b_ok);
+        let (b_bad, b_store) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&bad, &b_bad, &b_store);
         self.start_block(&b_bad);
         // 何も積んでいないので、途中から抜ける道に数えない
         let escapes = self.escape_sites;
         self.emit_uncatchable_return();
         region.escapes += self.escape_sites - escapes;
+        self.start_block(&b_store);
+        self.ec(&format!("store i64 {h}, ptr {slot}"));
+        self.br(&b_ok);
         self.start_block(&b_ok);
+        slot
+    }
+
+    /// 今処理している例外のハンドル（`as e` の束縛と、名前での照合 `CB_EXC_MATCH` に渡す・3-20 の ⅸ）。置き場 `slot`（[`Self::emit_catch`]）が
+    /// 0 なら、例外のインスタンスの借りた番地（実行時の欄 20 `CB_HANDLED_ADDR`）をハンドルにして（field 141・参照を 1 つ足してアリーナへ
+    /// 積む）置き場へ書く。ハンドルは `except` の道の巻き戻し（`rewind_handler`）まで使える。
+    fn handled_handle(&mut self, slot: &str) -> String {
+        let h0 = self.fresh_reg();
+        self.ec(&format!("{h0} = load i64, ptr {slot}"));
+        let none = self.fresh_reg();
+        self.ec(&format!("{none} = icmp eq i64 {h0}, 0"));
+        let (b_make, b_done) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&none, &b_make, &b_done);
+        self.start_block(&b_make);
+        let p = self.call_cb(CB_HANDLED_ADDR, &[]);
+        let kind = super::owned::ObjTy::Instance(String::new()).heap_kind().code();
+        let h1 = self.call_cb(CB_OBJ_TO_HANDLE, &[format!("ptr {p}"), format!("i32 {kind}")]);
+        self.ec(&format!("store i64 {h1}, ptr {slot}"));
+        self.br(&b_done);
+        self.start_block(&b_done);
+        let h = self.fresh_reg();
+        self.ec(&format!("{h} = load i64, ptr {slot}"));
         h
     }
 

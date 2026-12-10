@@ -16,12 +16,14 @@
 // - [`add_source`]: ファイルのソースを登録する（同じ名前は置き換え、覚えを捨てる）
 // - [`site_texts`]: 箇所のファイル名の値と前後の 5 行（ファイル・行ごとに 1 度だけ作って共有する）
 // - [`build_raised_error`]: 例外の値に位置を書き、`RaisedError` を組む
+// - [`register_builtin_exception`] / [`builtin_exception_value`]: 組み込みの例外のクラスを覚え、実行時の誤り（ゼロ除算・int の溢れ・
+//   typed 変種の誤り）を生成コードが捕まえたときに、インタープリターを引かずに例外の物を作る（3-20 の ⅸ）
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::interpreter::{RaisedError, StackFrame, Value};
+use crate::interpreter::{ClassValue, PtRef, RaisedError, StackFrame, Value};
 use crate::shared_text::SharedText;
 use crate::token::Span;
 
@@ -37,6 +39,34 @@ struct SiteTexts {
 
 thread_local! {
     static SITES: RefCell<SiteTexts> = RefCell::new(SiteTexts::default());
+    /// 組み込みの例外のクラス（名前 → クラス・[`register_builtin_exception`]）。スレッドで最初に作ったインタープリターのもの。
+    static BUILTIN_EXCEPTIONS: RefCell<HashMap<&'static str, PtRef<ClassValue>>> = RefCell::new(HashMap::new());
+}
+
+/// 組み込みの例外のクラス `cls`（名前 `name`・`type_check::names::BUILTIN_EXCEPTIONS` の 1 つ）を覚える。インタープリターが大域に
+/// 登録するとき（`built_in_types.rs`）に呼ぶ。同じ名前を覚えていれば何もしない（入れ子のインタープリターも同じクラスの記述を持つので、
+/// `except` / `is` は記述で照らし、どのインタープリターのものでも同じに扱われる）。
+pub(crate) fn register_builtin_exception(name: &'static str, cls: &PtRef<ClassValue>) {
+    BUILTIN_EXCEPTIONS.with(|b| {
+        b.borrow_mut().entry(name).or_insert_with(|| cls.clone());
+    });
+}
+
+/// 組み込みの例外 `name` の新しい物（文言 `message`・`args` は文言 1 つの組〔空なら空の組〕・位置のフィールドは既定・タスク 4-2）。
+/// インタープリターの誤りを例外にするとき（`make_internal_raised_error`）の、送出の場が `args` を添えなかったときと同じ物。
+/// 例外にしない名前（`SyntaxError` の系統・`builtin_exception_of`）と、このスレッドが覚えていない名前は `None`（呼ぶ側はインタープリターの
+/// 道へ回す）。
+///
+/// 例: `builtin_exception_value("ZeroDivisionError", "division by zero")`
+pub(crate) fn builtin_exception_value(name: &str, message: &str) -> Option<Value> {
+    if crate::interpreter::built_in_types::builtin_exception_of(name) != Some(name) {
+        return None;
+    }
+    let cls = BUILTIN_EXCEPTIONS.with(|b| b.borrow().get(name).cloned())?;
+    let args = if message.is_empty() { Vec::new() } else { vec![Value::str(message)] };
+    let args = Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(args)));
+    let data = crate::interpreter::exceptions::new_exception_data(&cls, message.to_string(), args);
+    Some(Value::Instance(crate::interpreter::InstRef::new(data)))
 }
 
 /// ファイル `filename` のソース `content` を登録する（トレースバックと例外の `code_context` の文脈の行）。同じ名前で登録し直すと

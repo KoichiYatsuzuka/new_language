@@ -88,6 +88,57 @@ pub(super) extern "C" fn ar_raise_at(p: *mut u64, site: *const ArRaiseSite) {
     crate::interpreter::native_api::set_thrown_error(raised);
 }
 
+/// 実行時の欄 18（object_memory_plan.md 3-20 の ⅸ）: `except` の入口。積まれた誤りがインタープリターを引かずに例外にできる形
+/// （送出した場で組んだインスタンスの例外・組み込みの例外の記述と文面）なら、今処理している例外にして 0。ほかは積んだまま 1
+/// （生成コードは field 122 へ回る）。
+pub(super) extern "C" fn ar_catch_pending() -> i32 {
+    match crate::interpreter::native_api::take_runtime_catchable() {
+        Some(raised) => {
+            crate::interpreter::handling::begin_handling(raised);
+            0
+        }
+        None => 1,
+    }
+}
+
+/// 実行時の欄 19（3-20 の ⅸ）: `except E` を、今処理している例外の記述で照らす（`entry` は field 161 と同じ形）。合えば 1、合わなければ
+/// 0、ここで決めないとき（例外が Arrow のインスタンスでない・DLL の記述を `class` の定義が使わなかった・処理している例外が無い）は 2。
+/// ⚠ field 161（[`ar_exc_is`]）はアリーナのハンドルの値を照らしていた。
+pub(super) extern "C" fn ar_handled_is(entry: u64) -> i32 {
+    use crate::interpreter::value::{is_claimed, ANCESTOR_BUILTIN};
+    if entry & ANCESTOR_BUILTIN == 0 && !is_claimed(entry as usize) {
+        return 2;
+    }
+    crate::interpreter::handling::with_handled(|r| match r.map(|r| &r.exception) {
+        Some(Value::Instance(inst)) => i32::from(inst.borrow().class_desc().is_or_descends_entry(entry)),
+        _ => 2,
+    })
+}
+
+/// 実行時の欄 20（3-20 の ⅸ）: 今処理している例外のインスタンスの借りた番地（処理を抜けるまで使える）。生成コードは欄 18 で処理に
+/// 入ったときだけ呼ぶので、例外は必ずインスタンス（そうでなければ生成コードの誤りなので止める）。
+pub(super) extern "C" fn ar_handled_addr() -> *mut u64 {
+    use crate::interpreter::owned_addr::{of_value, HeapKind};
+    let addr = crate::interpreter::handling::with_handled(|r| r.and_then(|r| of_value(&r.exception, HeapKind::Instance)));
+    addr.unwrap_or_else(|| {
+        eprintln!("internal error: generated code asked for the address of a handled exception that is not an instance (object_memory_plan.md 3-20)");
+        std::process::abort();
+    })
+}
+
+/// 実行時の欄 21（3-20 の ⅸ）: 裸の `raise`（どの `except` にも合わなかったとき・`finally` の後の送出し直しも）。今処理している例外を
+/// 積み直す（VM の `vm_reraise` と同じ例外・枠）。無ければ `RuntimeError`。先に積まれた誤りがあれば何もしない。
+/// ⚠ 以前（field 121 の行 0）は `vm_reraise` でインタープリターの `current_exception` に置き、印の文字列を積んでいた。
+pub(super) extern "C" fn ar_reraise() {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return;
+    }
+    match crate::interpreter::handling::handled_exception() {
+        Some(raised) => crate::interpreter::native_api::set_thrown_error(raised),
+        None => crate::interpreter::native_api::set_builtin_error("RuntimeError", "no active exception to re-raise".into()),
+    }
+}
+
 /// field 122（speed_plan.md 2-23）: 積まれた誤りを取り出し、VM の `except` と同じ `vm_begin_handling` で例外の値にする。
 /// 外側で処理していた例外は、`ar_end_handling` が戻す。
 pub(super) extern "C" fn ar_catch_exception() -> i64 {

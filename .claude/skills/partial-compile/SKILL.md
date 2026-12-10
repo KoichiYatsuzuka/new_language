@@ -1378,9 +1378,16 @@ otherwise). Receivers look at the **state**, never at the return value:
   code reads the pending flag and jumps to the handler (`emit_exception_return` walks `try_stack`: it ends every
   `TryKind::Handling` it leaves, drops the iterators and method contexts opened inside the `try`, and branches to the
   innermost `TryKind::Body`). A body with nothing that can fail gets nothing but one check before the `try` (an error left by
-  earlier code must not be caught by this `except`). The landing pad calls `catch_exception` (−1 = not an exception: return
-  from the function without running `finally`, like the VM), then the handlers in order (`exc_match`), and re-raises
-  (`raise_value` with line 0) when none matches. Handler bodies and the exceptional path of `finally` are
+  earlier code must not be caught by this `except`). The landing pad first calls `catch_pending` (runtime-table field 18,
+  object_memory_plan.md 3-20 ⅸ): an exception built where it was raised (`PendingError::Thrown` of an instance) or a runtime
+  error's class descriptor + text (`Builtin`, turned into an object by `raise_site::builtin_exception_value` from the
+  thread's registered built-in exception classes) goes onto the handling stack without the interpreter; anything else
+  (interpreter-path text, CPython exceptions, old `.arc` forms) stays pending and the code calls `catch_exception` (field
+  122; −1 = not an exception: return from the function without running `finally`, like the VM), whose handle goes into the
+  slot `%_excN`. The handlers then test the handled exception in order: `handled_is` (field 19, the compile-time descriptor
+  entry; 2 = undecided) and, when needed, `exc_match` by name with a handle; `as e` and the name test get the handle from
+  the slot or make it from `handled_addr` (field 20, borrowed address) + `obj_to_handle` (`handled_handle`). When none
+  matches the code re-raises with `reraise` (field 21; the bare `raise` too). Handler bodies and the exceptional path of `finally` are
   `TryKind::Handling` and call `end_handling` on every exit (runtime-table field 16 since object_memory_plan.md 3-20 ⅶ: the
   stack of exceptions being handled is thread state in `interpreter/handling.rs`, shared with the VM and generators). `finally` bodies are copied onto the normal path, the
   exceptional path and every `return` / `break` / `continue` / `block_return` that leaves the `try` (`emit_finallys`: the

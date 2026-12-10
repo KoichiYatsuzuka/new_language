@@ -153,7 +153,12 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_RAISE_AT, "RAISE_AT", Runtime),
     (CB_CATCH_EXCEPTION, "CATCH_EXCEPTION", Handle),
     (CB_EXC_MATCH, "EXC_MATCH", Handle),
-    (CB_EXC_IS, "EXC_IS", Handle),
+    // `except` の入口・照合・`as e` の番地・裸の `raise`（3-20 の ⅸ）: 処理している例外の積みと誤りの欄だけを使う。インタープリターの
+    // 道の誤り（文字列・CPython の例外）は入口が積んだまま返し、生成コードが CATCH_EXCEPTION へ回る
+    (CB_CATCH_PENDING, "CATCH_PENDING", Runtime),
+    (CB_HANDLED_IS, "HANDLED_IS", Runtime),
+    (CB_HANDLED_ADDR, "HANDLED_ADDR", Runtime),
+    (CB_RERAISE, "RERAISE", Runtime),
     // 処理している例外の積みを戻す（3-16 の調べで Runtime から Interp に直し、3-20 の ⅶ で積みをスレッドの状態へ移して Runtime に戻した）
     (CB_END_HANDLING, "END_HANDLING", Runtime),
     (CB_PENDING_FLAG, "PENDING_FLAG", Runtime),

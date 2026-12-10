@@ -321,8 +321,10 @@ pub(super) fn register_builtin_globals(global: &mut super::ScopeMap) {
     // code_context / file / line / col フィールドは raise 時にインタープリタが設定する。
     for (class_name, _) in crate::type_check::names::BUILTIN_EXCEPTIONS {
         let bases = crate::type_check::names::builtin_exception_bases(class_name, true);
-        let cls = make_error_class(class_name, bases);
-        global.insert(class_name.to_string(), Var::new(Value::Class(crate::interpreter::PtRef::new(cls)), false));
+        let cls = crate::interpreter::PtRef::new(make_error_class(class_name, bases));
+        // 生成コードが捕まえた実行時の誤りの物を、インタープリターを引かずに作るため（object_memory_plan.md 3-20 の ⅸ）
+        crate::interpreter::raise_site::register_builtin_exception(class_name, &cls);
+        global.insert(class_name.to_string(), Var::new(Value::Class(cls), false));
     }
 
     // 組み込み new_type ラッパークラスを登録する

@@ -162,3 +162,5 @@ fn foreign_let() -> Any:
     return m.foreign_let(py_own)
 check_eq(out_of(foreign_let).startswith("TypeError"), True, "a Python exception needs as mut")
 check_eq(m.foreign_let(raises_mine), "Exception from vm", "an Arrow exception does not")
+check_eq([m.rethrow_builtin(0), m.rethrow_builtin(5)], [["integer division by zero", ["integer division by zero"]], [2]], "a runtime error caught and raised again")
+check_eq(m.reraise_outside(), "no active exception to re-raise", "a bare raise outside any except")

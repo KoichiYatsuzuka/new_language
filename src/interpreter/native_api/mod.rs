@@ -471,6 +471,34 @@ pub(crate) fn set_thrown_error(raised: crate::interpreter::RaisedError) {
     });
 }
 
+/// 生成コードの `except` の入口（実行時の欄 18・object_memory_plan.md 3-20 の ⅸ）: 積まれた誤りが、インタープリターを引かずに例外に
+/// できる形なら取り出して例外にする。送出した場で組み終えた例外（`Thrown`・値がインスタンスのとき）はそのまま、組み込みの例外の
+/// 記述と文面（`Builtin`）は `raise_site::builtin_exception_value` で物を作る。ほかの形（インタープリターの道の文字列・`raise` した
+/// CPython の例外・古い `.arc` の値と位置）と、作れなかった組み込みの例外は積んだまま `None`（生成コードは field 122 へ回る）。
+pub(crate) fn take_runtime_catchable() -> Option<crate::interpreter::RaisedError> {
+    let pending = with_state(|s| {
+        let mut st = s.borrow_mut();
+        let runtime_form = match &st.error.pending {
+            Some(PendingError::Thrown(r)) => matches!(r.exception, Value::Instance(_)),
+            Some(PendingError::Builtin { .. }) => true,
+            _ => false,
+        };
+        if runtime_form { st.error.take() } else { None }
+    })?;
+    match pending {
+        PendingError::Thrown(raised) => Some(*raised),
+        PendingError::Builtin { class, text } => match crate::interpreter::raise_site::builtin_exception_value(class.name(), text.trim()) {
+            Some(exception) => Some(crate::interpreter::RaisedError { exception, frames: Vec::new() }),
+            None => {
+                with_state(|s| s.borrow_mut().error.put(PendingError::Builtin { class, text }));
+                None
+            }
+        },
+        // 上で `Thrown` と `Builtin` だけを取り出した
+        PendingError::Text(_) | PendingError::Raised { .. } => unreachable!("only the runtime forms are taken"),
+    }
+}
+
 /// 積まれた誤りが組み込みの例外の記述の形なら、そのクラス（単体テスト用）。
 #[cfg(test)]
 pub(crate) fn pending_builtin_class() -> Option<crate::interpreter::ClassPtr> {
@@ -1473,6 +1501,20 @@ pub struct ArRuntime {
     /// 裸の `raise` とインスタンスでない値（CPython の例外）は今までどおりインタープリターの表の field 121（`raise_value`）。
     /// （実行時の欄 17・もとはインタープリターの表の field 121〔古い `.arc` のために残してある〕・object_memory_plan.md 3-20 の ⅷ）
     pub raise_at: extern "C" fn(*mut u64, *const ArRaiseSite),
+    /// () → `except` の入口: 積まれた誤りを今処理している例外にする（0）。インタープリターを引かずに例外にできない形なら積んだまま 1 を
+    /// 返し、生成コードはインタープリターの表の field 122（`catch_exception`）へ回る（`take_runtime_catchable`）。
+    /// （実行時の欄 18・object_memory_plan.md 3-20 の ⅸ）
+    pub catch_pending: extern "C" fn() -> i32,
+    /// (`E` の先祖の並びの 1 つの形) → `except E` を、今処理している例外の記述で照らす: 合えば 1、合わなければ 0、ここで決めない
+    /// （例外が Arrow のインスタンスでない・DLL の記述を `class` の定義が使わなかった）なら 2（名前で照らす field 123 へ回る）。
+    /// （実行時の欄 19・もとはインタープリターの表の field 161〔ハンドルを受け取る形・古い `.arc` のために残してある〕）
+    pub handled_is: extern "C" fn(u64) -> i32,
+    /// () → 今処理している例外のインスタンスの借りた番地（処理を抜けるまで使える）。生成コードは `as e` の束縛と名前での照合に、
+    /// field 141（`obj_to_handle`）でハンドルにして使う。欄 18 で処理に入った（例外がインスタンスの）ときだけ呼ぶ。（実行時の欄 20）
+    pub handled_addr: extern "C" fn() -> *mut u64,
+    /// () → 裸の `raise`: 今処理している例外を積み直す（無ければ `RuntimeError`）。先に積まれた誤りがあれば何もしない。
+    /// （実行時の欄 21・もとはインタープリターの表の field 121 の行 0〔古い `.arc` のために残してある〕）
+    pub reraise: extern "C" fn(),
 }
 
 /// 生成コードの `raise <値>` の箇所（実行時の欄 17 の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md

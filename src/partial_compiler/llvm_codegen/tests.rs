@@ -2730,6 +2730,12 @@ fn nested(let n: int) -> int:
     );
     // 例外の処理を終えるのは、`except` の終わり・送出し直す前と、`except` の中の `acc += 1` があふれて戻る道（open_bugs.md の #22）
     assert_eq!((count("numbers", super::CB_CATCH_EXCEPTION), count("numbers", super::CB_EXC_MATCH), count("numbers", super::CB_END_HANDLING)), (1, 1, 3));
+    // `except` の入口はまず実行時の表の欄 18 で処理に入り、インタープリターの道の誤りだけを field 122 へ回す（3-20 の ⅸ）。
+    // `except ValueError` は記述で照らし（欄 19）、決まらなければ番地からハンドルを作って（欄 20・field 141）名前で照らす
+    assert_eq!(
+        (count("numbers", super::CB_CATCH_PENDING), count("numbers", super::CB_HANDLED_IS), count("numbers", super::CB_HANDLED_ADDR)),
+        (1, 1, 1)
+    );
     // 保存点は例外の道に 1 つ（と、本体の `acc += i` があふれて `except` へ飛ぶ道に 1 つ・open_bugs.md の #22）、巻き戻しは `except` の
     // 終わりと送出し直す前
     assert_eq!((count("numbers", super::CB_ARENA_SAVE), count("numbers", super::CB_ARENA_COMPACT)), (2, 2));
@@ -2742,8 +2748,8 @@ fn nested(let n: int) -> int:
     assert_eq!(finals, 5);
     // `raise` はコンパイルの対象で、今処理している例外を送出し直す（どの `except` にも合わないときも）
     // `raise MyErr(..)` は実行時の表の欄 17（インスタンスの借りた番地と、関数の名前を持つ送出の箇所の定数・3-20 の ⅷ）。インスタンスで
-    // なければ field 121 へ回る道も 1 つある
-    assert_eq!(count("again", super::CB_RAISE_VALUE), 3);
+    // なければ field 121 へ回る道も 1 つある。送出し直すのは実行時の表の欄 21（`except MyErr` の本体と、どれにも合わないとき・3-20 の ⅸ）
+    assert_eq!((count("again", super::CB_RAISE_VALUE), count("again", super::CB_RERAISE)), (1, 2));
     assert!(ir.contains("{ ptr, i64, i64, i64, ptr, i64 }"), "the raise site is a constant");
     assert!(ir.contains(r#"c"again\00""#), "the raise site holds the function name");
     // `try` の中の `for` から例外の道へ飛ぶときも反復を捨てる（ループの出口と、確かめの後の道）
@@ -3788,11 +3794,11 @@ fn pick(let k: int) -> int:
     let start = ir.find("define internal i64 @pick_impl(").expect("pick_impl is defined");
     let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
     let fields = |n: usize| body.iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
-    // 決めた記述（照らす順）
+    // 決めた記述（照らす順・今処理している例外を照らす実行時の欄 19・3-20 の ⅸ）
     let entries: Vec<&str> = body
         .iter()
-        .filter(|l| l.contains("call i32 (i64, i64) "))
-        .map(|l| l.rsplit_once(", i64 ").expect("two arguments").1.strip_suffix(')').expect("a call"))
+        .filter(|l| l.contains("call i32 (i64) "))
+        .map(|l| l.rsplit_once("(i64 ").expect("one argument").1.strip_suffix(')').expect("a call"))
         .collect();
     let b = |n: &str| ((builtin_desc_index(n).unwrap() << 1) | 1).to_string();
     // `@_cd0` は Retryable、`@_cd1` は HasId（trait が先）、`@_cd2` は LookupError（Tagged は記述を出さない）
@@ -3803,7 +3809,7 @@ fn pick(let k: int) -> int:
         b("ZeroDivisionError"),
     ];
     assert_eq!(entries, want, "{}", body.join("\n"));
-    assert_eq!((fields(super::CB_EXC_IS), fields(super::CB_EXC_MATCH)), (4, 5));
+    assert_eq!((fields(super::CB_HANDLED_IS), fields(super::CB_EXC_MATCH)), (4, 5));
     // LookupError の記述は照らすためだけ（`Error` の 5 つの欄と自分の欄・先祖は Error・Exception・BaseException・object の 4 つ）
     let line = |g: &str| ir.lines().find(|l| l.starts_with(&format!("{g} ="))).unwrap_or_else(|| panic!("{g} in {ir}")).to_string();
     assert!(line("@_cd2").contains("ptr @_cds2, ptr @_cda2, i64 4, i64 0 }"), "{}", line("@_cd2"));

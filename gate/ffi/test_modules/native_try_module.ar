@@ -554,3 +554,23 @@ fn method_try(let n: int) -> list[str]:
         except MyErr as e:
             out.append(e.why + str(e.num))
     return out
+
+# ── 実行時が作る組み込みの例外（object_memory_plan.md 3-20 の ⅸ） ──
+# 実行時の誤り（ゼロ除算）を捕まえた物を送出し直しても、外側は同じ文言・引数の物を受け取る
+fn rethrow_builtin(let b: int) -> list[Any]:
+    try:
+        try:
+            return [10 // b]
+        except ZeroDivisionError:
+            raise
+    except ArithmeticError as e:
+        return [str(e), list(e.args)]
+    return []
+
+# どの except の中でもない裸の raise は RuntimeError（raise_again は上）
+fn reraise_outside() -> str:
+    try:
+        return str(raise_again())
+    except RuntimeError as e:
+        return str(e)
+    return "none"

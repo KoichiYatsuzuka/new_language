@@ -124,7 +124,7 @@ pub const CALLBACK_TABLE_LEN: u32 = 162;
 /// この arrow の実行時の表の欄の数（`interpreter::native_api::ArRuntime` の欄の数・object_memory_plan.md 3-18）。version 5 の `.arc`
 /// の DLL がこれより大きい表を前提にすれば、読み取りが誤りにする。
 /// ⚠ 表に欄を足したらここも足す（`native_api/mod.rs` のコンパイル時の `assert!` が、ずれるとビルドを止める）。
-pub const RUNTIME_TABLE_LEN: u32 = 18;
+pub const RUNTIME_TABLE_LEN: u32 = 22;
 
 /// `.arc` の中身。
 pub struct ArcFile {

@@ -968,7 +968,7 @@ impl<'a> GenCtx<'a> {
             || self.blk_mode
             || self.terminated
             || !cb_can_fail(field)
-            || matches!(field, CB_RAISE_VALUE | CB_RAISE_AT | CB_ZERO_DIV | CB_TYPED_ERROR)
+            || matches!(field, CB_RAISE_VALUE | CB_RAISE_AT | CB_RERAISE | CB_ZERO_DIV | CB_TYPED_ERROR)
             || !self.in_try_body()
         {
             return;

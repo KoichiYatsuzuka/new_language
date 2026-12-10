@@ -502,7 +502,7 @@ fn cb_can_fail(field: usize) -> bool {
         CB_MAKE_INT | CB_MAKE_FLOAT | CB_MAKE_STR | CB_MAKE_STR_IC | CB_MAKE_LIST | CB_MAKE_TUPLE | CB_ARENA_SAVE | CB_ARENA_COMPACT
             | CB_COMPACT_MANY | CB_MAKE_CELL | CB_GET_CELL | CB_SET_CELL | CB_ENTER_METHOD_CTX | CB_LEAVE_METHOD_CTX | CB_METHOD_GUARD
             | CB_SET_FRESH | CB_INST_BLOCK | CB_ATTR_BLOCK | CB_ATTR_BLOCKS | CB_NUM_FIELD_PTR | CB_NUM_FIELD_READ_PTR | CB_NEW_INSTANCE
-            | CB_ELEM_NUM_PTR | CB_ITER_DROP | CB_EXC_PENDING | CB_CATCH_EXCEPTION | CB_EXC_MATCH | CB_EXC_IS | CB_END_HANDLING | CB_PENDING_FLAG | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_FN_TYPED_PTR | CB_LIST_APPEND
+            | CB_ELEM_NUM_PTR | CB_ITER_DROP | CB_EXC_PENDING | CB_CATCH_EXCEPTION | CB_EXC_MATCH | CB_CATCH_PENDING | CB_HANDLED_IS | CB_HANDLED_ADDR | CB_END_HANDLING | CB_PENDING_FLAG | CB_STR_OF_INT | CB_STR_OF_FLOAT | CB_FN_TYPED_PTR | CB_LIST_APPEND
             | CB_OBJ_RC_SLOW | CB_OBJ_TO_HANDLE | CB_HANDLE_OBJ | CB_ALLOC_INSTANCE | CB_ALLOC_INSTANCE_DESC | CB_OBJ_GIVE_HANDLE
             // 部分が定数・数・`str` の欄や置き場だけの連結（3-13 の ⅰ・文字列でない値が来ない）
             | CB_STR_CONCAT_INTO
@@ -678,7 +678,7 @@ const CB_SUBSCRIPT_SLICE:   usize = 118;
 const CB_SET_SLICE:         usize = 119;
 /// リスト・タプル・set のリテラル（speed_plan.md 2-26・`make_seq`）
 const CB_MAKE_SEQ:          usize = 120;
-/// 裸の `raise`（known_bugs.md #62・`raise_value` の行 0）と、インスタンスでない値の `raise <値>`。⚠ インスタンスの `raise <値>` は
+/// インスタンスでない値の `raise <値>`（known_bugs.md #62・`raise_value`）。⚠ 裸の `raise` は実行時の表の [`CB_RERAISE`]（3-20 の ⅸ）。⚠ インスタンスの `raise <値>` は
 /// 実行時の表の [`CB_RAISE_AT`]（3-20 の ⅷ）
 const CB_RAISE_VALUE:       usize = 121;
 /// インスタンスの `raise <値>`: 借りた番地から、送出した場で例外を組んで積む（`raise_at`・送出の箇所は DLL の定数 `ArRaiseSite`）
@@ -760,8 +760,14 @@ const CB_STR_CHAR_INTO_H: usize = 158;
 const CB_STR_CHAR_AT: usize = 159;
 /// 生成の引数の数の `list` のローカルの写しを番地で作る（3-14 の ⅲ・`expr/calls.rs` の `emit_slot_construct`）
 const CB_COPY_NUM_LIST: usize = RT_BASE + 8; // 実行時の表（もとは field 160）
-/// `except E` をコンパイル時に決めた記述で照らす（object_memory_plan.md 3-20 の ⅴ・`stmt.rs` の `gen_try_except`）
-const CB_EXC_IS: usize = 161;
+/// `except` の入口: 積まれた誤りを今処理している例外にする（0）か、インタープリターの道（field 122）へ回す（1）（`catch_pending`）
+const CB_CATCH_PENDING: usize = RT_BASE + 18; // 実行時の表（object_memory_plan.md 3-20 の ⅸ）
+/// `except E` を、コンパイル時に決めた記述と今処理している例外で照らす（`handled_is`・3-20 の ⅴ / ⅸ・`stmt.rs` の `gen_try_except`）
+const CB_HANDLED_IS: usize = RT_BASE + 19; // 実行時の表（もとは field 161〔ハンドルを受け取る形〕）
+/// 今処理している例外のインスタンスの借りた番地（`handled_addr`・`as e` と名前での照合のハンドルを作る）
+const CB_HANDLED_ADDR: usize = RT_BASE + 20; // 実行時の表（3-20 の ⅸ）
+/// 裸の `raise`: 今処理している例外を積み直す（`reraise`）
+const CB_RERAISE: usize = RT_BASE + 21; // 実行時の表（もとは field 121 の行 0・3-20 の ⅸ）
 
 /// 番地から直接読み書きする受け手（copy_alloc_speed_plan.md 8-3・8-7）。
 #[derive(Clone, Copy)]
@@ -937,7 +943,10 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_RAISE_AT         => ("void",   "ptr, ptr"),
         CB_CATCH_EXCEPTION  => ("i64",    ""),
         CB_EXC_MATCH        => ("i32",    "i64, ptr, i32, ptr, i32"),
-        CB_EXC_IS           => ("i32",    "i64, i64"),
+        CB_CATCH_PENDING    => ("i32",    ""),
+        CB_HANDLED_IS       => ("i32",    "i64"),
+        CB_HANDLED_ADDR     => ("ptr",    ""),
+        CB_RERAISE          => ("void",   ""),
         CB_END_HANDLING     => ("void",   ""),
         CB_PENDING_FLAG     => ("ptr",    ""),
         CB_CALL_METHOD_FAST_LIT => ("i64", "i32, i64, ptr, i32, i32, i32"),
@@ -960,7 +969,7 @@ fn module_header() -> &'static str {
 
 ; ArRuntime: 16 fields (the runtime table, object_memory_plan.md D-18 / 3-18: what can be served without the interpreter;
 ; fields 13-14 are data pointers)
-%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
+%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
 
 @RT = internal global ptr null
 

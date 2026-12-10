@@ -243,6 +243,10 @@ pub(crate) static RUNTIME: ArRuntime = ArRuntime {
     alloc_instance_desc: construct::ar_alloc_instance_desc,
     end_handling: ar_end_handling,
     raise_at: ar_raise_at,
+    catch_pending: ar_catch_pending,
+    handled_is: ar_handled_is,
+    handled_addr: ar_handled_addr,
+    reraise: ar_reraise,
 };
 
 #[cfg(test)]
