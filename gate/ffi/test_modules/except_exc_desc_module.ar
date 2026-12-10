@@ -1,0 +1,94 @@
+# except_exc_desc_module.ar — モジュールの例外のクラスの記述（gate/ffi/except_exc_class_desc.ar が使う・object_memory_plan.md 3-20 の ⅵ）。
+# 組み込みの `Error` を実装するクラスにも DLL が記述を出し（欄は `Error` のフィールドの後に自分のフィールド）、`except E` は記述の番地で照らす。
+# 記述は照らすためだけで、生成コードは例外のクラスを記述だけでは作らない。
+
+trait Retryable:
+    fn retry_limit(self) -> int:
+        return 3
+
+trait HasId:
+    mut id: int
+
+class Pos:
+    mut x: int
+
+    fn __init__(mut self, x: int) -> None:
+        self.x = x
+
+# 自分のフィールド（数・文字列の list・前に定義したクラス・float）とフィールドの無い trait
+class RichError(Error, Retryable):
+    mut num: int
+    mut at: Pos
+    mut tags: list[str]
+    mut ratio: float
+
+    fn __init__(mut self, message: str, n: int) -> None:
+        self.message = message
+        self.num = n
+        self.at = Pos(n * 2)
+        self.tags = ["t"]
+        self.ratio = 0.5
+
+class OtherError(Error):
+    mut n: int
+
+    fn __init__(mut self, message: str, n: int) -> None:
+        self.message = message
+        self.n = n
+
+# フィールドを持つ trait も実装する: 記述を出さない（名前で照らす）
+class IdError(Error, HasId):
+    fn __init__(mut self, message: str, id: int) -> None:
+        self.message = message
+        self.id = id
+
+fn fail(let k: int) -> int:
+    if k == 0:
+        raise RichError("rich", 7)
+    elif k == 1:
+        raise OtherError("other", 3)
+    elif k == 2:
+        raise IdError("id", 5)
+    return 10 // (k - 3)
+
+fn classify(let k: int) -> str:
+    try:
+        fail(k)
+    except OtherError:
+        return "other"
+    except Retryable:
+        return "retryable"
+    except IdError:
+        return "id"
+    except ZeroDivisionError:
+        return "zero"
+    return "none"
+
+fn rich_only(let k: int) -> str:
+    try:
+        fail(k)
+    except RichError:
+        return "rich"
+    except Exception:
+        return "exception"
+    return "none"
+
+fn catch_given(mut e: RichError) -> str:
+    try:
+        raise e
+    except OtherError:
+        return "other"
+    except RichError:
+        return "rich"
+    return "none"
+
+fn repeat(let n: int) -> int:
+    mut caught = 0
+    for i in range(n):
+        try:
+            fail(i % 2)
+        except OtherError:
+            caught += 1
+        except RichError:
+            caught += 10
+    return caught

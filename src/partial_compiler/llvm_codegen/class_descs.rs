@@ -8,6 +8,9 @@
 // モジュールの trait と protocol（テンプレートでないもの）の記述も出し、`trait` / `protocol` の定義が使う（`value::module_trait_desc_for`・
 // 3-20 の ⅳ）。クラスの記述の先祖の並び（D-22）は、モジュールの trait をその記述の番地で、組み込み（`Error`・組み込みの例外・`object`・
 // 組み込みの protocol）を組み込みの記述の表の番号で指す（D-23・`value::ancestor_entry` と同じ形）。
+// 組み込みの `Error` を実装する例外のクラス（基は `Error` とフィールドの無いこのモジュールの trait だけ）にも記述を出す（3-20 の ⅵ・
+// `value::static_exception_desc`）。生成コードは例外のクラスのフィールドを番地で扱わない（`GenCtx::slot_classes` に入らない）ので、
+// 記述は `except E` を番地で照らすためだけ（`DllDesc::Class` の `constructible` が偽・`GenCtx::class_desc_global` は返さない）。
 //
 // ⚠ 中身は `value::static_class_desc` と、実行時の `Interpreter::class_ancestors` と同じ規則で作る。実行時のクラスと 1 つでも違えば、その
 //   定義は DLL の記述を使わない（照らすのは `ClassDesc::agrees_with`）。
@@ -20,14 +23,14 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::Stmt;
-use crate::interpreter::value::StaticClassDesc;
+use crate::interpreter::value::{FieldTypeName, StaticClassDesc};
 
 use super::GenCtx;
 
 /// DLL に出す記述 1 つ。
 pub(super) enum DllDesc {
-    /// クラス（並びと先祖の並び）
-    Class { desc: StaticClassDesc, ancestors: Vec<Ancestor> },
+    /// クラス（並びと先祖の並び）。`constructible` は生成コードが記述だけで作ってよいクラスか（例外のクラスは照らすためだけ・3-20 の ⅵ）
+    Class { desc: StaticClassDesc, ancestors: Vec<Ancestor>, constructible: bool },
     /// trait（`protocol` なら protocol）
     Trait { protocol: bool },
 }
@@ -43,7 +46,7 @@ pub(super) enum Ancestor {
 
 /// モジュール `stmts` の、DLL に記述を出すクラスと trait（宣言の順・`@_cdN` の N は並びの位置）。
 ///
-/// クラスは並びを静的に決められるもの（`raw` / `slot`）で、テンプレートでも装飾子つきでもなく（装飾子は束縛する値を取り替えうる: 生成
+/// クラスは並びを静的に決められるもの（`raw` / `slot`・組み込みの `Error` を実装する例外のクラス〔3-20 の ⅵ〕）で、テンプレートでも装飾子つきでもなく（装飾子は束縛する値を取り替えうる: 生成
 /// コードが記述の番地で指すクラスが、名前に束縛した値と違ってはいけない）、先祖を全部指せるもの。trait / protocol はテンプレートでないもの。
 pub(super) fn module_class_descs(
     stmts: &[Stmt],
@@ -67,14 +70,34 @@ pub(super) fn module_class_descs(
         }
     }
     // `bound`: モジュールが束縛する名前（組み込みの名前を定義し直したもの・import した名前は組み込みの番号で指さない）
+    // 例外のクラスの欄の種類は `static_slot_classes`（`super`）と同じく、前に定義したこのモジュールのクラスの名前を番地の欄とみなす
+    let field_less = super::field_less_traits(stmts);
+    let mut defined: HashSet<&str> = HashSet::new();
     for s in stmts {
         let Stmt::ClassDef { name, body, template_params, decorators, bases, .. } = s else { continue };
-        if !template_params.is_empty() || !decorators.is_empty() {
+        if !template_params.is_empty() {
             continue;
         }
-        let Some(d) = crate::interpreter::value::static_class_desc(raw.get(name), slot.get(name), body) else { continue };
+        let earlier = defined.clone();
+        defined.insert(name);
+        if !decorators.is_empty() {
+            continue;
+        }
+        let (d, constructible) = match crate::interpreter::value::static_class_desc(raw.get(name), slot.get(name), body) {
+            Some(d) => (d, true),
+            None => {
+                let name_of = |n: &str| {
+                    if earlier.contains(n) { FieldTypeName::ArrowClass } else { FieldTypeName::Other }
+                };
+                let field_less_base = |b: &str| field_less.contains(b);
+                match crate::interpreter::value::static_exception_desc(bases, body, field_less_base, name_of) {
+                    Some(d) => (d, false),
+                    None => continue,
+                }
+            }
+        };
         let Some(ancestors) = class_ancestors(bases, &local_traits, bound) else { continue };
-        out.push((name.clone(), DllDesc::Class { desc: d, ancestors }));
+        out.push((name.clone(), DllDesc::Class { desc: d, ancestors, constructible }));
     }
     out
 }
@@ -126,10 +149,11 @@ impl GenCtx<'_> {
         Some((((i as u64) << 1) | crate::interpreter::value::ANCESTOR_BUILTIN).to_string())
     }
 
-    /// クラス `class` の記述を DLL に出すなら、その大域の名前（`_cdN`）と記述。
+    /// クラス `class` の記述を DLL に出し、生成コードが記述だけで作ってよいなら、その大域の名前（`_cdN`）と記述（例外のクラスは
+    /// 照らすためだけの記述なので返さない・3-20 の ⅵ）。
     pub(super) fn class_desc_global(&self, class: &str) -> Option<(String, &StaticClassDesc)> {
         self.class_descs.iter().enumerate().find_map(|(i, (n, d))| match d {
-            DllDesc::Class { desc, .. } if n == class => Some((format!("_cd{i}"), desc)),
+            DllDesc::Class { desc, constructible: true, .. } if n == class => Some((format!("_cd{i}"), desc)),
             _ => None,
         })
     }
@@ -149,7 +173,7 @@ pub(super) fn class_descs_ir(ctx: &mut GenCtx, windows: bool) -> String {
                 let flags = if *protocol { DESC_PROTOCOL } else { DESC_TRAIT };
                 (flags, 0, 0, 0, 0, "ptr null".to_string(), "ptr null".to_string(), 0)
             }
-            DllDesc::Class { desc: d, ancestors } => {
+            DllDesc::Class { desc: d, ancestors, .. } => {
                 let slots = if d.slots.is_empty() {
                     "ptr null".to_string()
                 } else {

@@ -602,6 +602,66 @@ class WithDefault:
     );
 }
 
+/// モジュールの例外のクラス（組み込みの `Error` を実装する）の、宣言から静的に求めた記述（object_memory_plan.md 3-20 の ⅵ）が、実行時の
+/// `class` の定義が作った記述と同じ印・並び・欄の並びか（`Error` のフィールドが先・自分のフィールドの種類・既定値の印・フィールドの無い
+/// trait を一緒に実装する形）。`Error` を基に持たないクラス・フィールドを持つ trait を一緒に実装するクラスは対象外。
+#[test]
+fn test_static_exception_desc_matches_runtime_class() {
+    use crate::interpreter::value::{static_exception_desc, FieldTypeName};
+    let src = "trait Named:
+    fn label(let self) -> str:
+        return \"n\"
+trait HasId:
+    mut id: int
+class Vec3:
+    mut x: float
+class Plain(Error):
+    pass
+class WithNum(Error):
+    mut num: int
+class Rich(Error, Named):
+    let tag: str
+    mut pos: Vec3
+    mut later: Later
+    mut xs: list[float]
+    mut k: float = 1.0
+    const LIMIT: int = 3
+    fn label(let self) -> str:
+        return \"r\"
+class Later:
+    mut v: float
+class WithId(Error, HasId):
+    mut n: int
+class NotErr(Named):
+    mut n: int
+";
+    let (stmts, mut interp) = prepare(src).expect("parse");
+    for stmt in &stmts {
+        interp.exec(stmt).expect("run");
+    }
+    let mut defined: Vec<String> = Vec::new();
+    let mut seen = Vec::new();
+    for st in &stmts {
+        let Stmt::ClassDef { name, bases, body, .. } = st else { continue };
+        let Some(Value::Class(cls)) = interp.get_val(name) else { panic!("expected class {name}") };
+        let stat = static_exception_desc(bases, body, |b| b == "Named", |n| {
+            if defined.iter().any(|d| d == n) { FieldTypeName::ArrowClass } else { FieldTypeName::Other }
+        });
+        defined.push(name.clone());
+        if let Some(d) = &stat {
+            let rt = cls.desc.desc();
+            let want = (d.flags, u64::from(d.shape.inst_flags), d.shape.words as u64, d.shape.slots as u64, d.shape.ext as u64);
+            assert_eq!((rt.flags, rt.inst_flags, rt.words, rt.slots, rt.ext), want, "class {name}");
+            assert_eq!(rt.slot_list(), &d.slots[..], "class {name}");
+        }
+        seen.push((name.as_str(), stat.is_some()));
+    }
+    assert_eq!(
+        seen,
+        [("Vec3", false), ("Plain", true), ("WithNum", true), ("Rich", true), ("Later", false), ("WithId", false), ("NotErr", false)]
+    );
+}
+
 /// 宣言から静的に求めたクラスの記述（`.arc` の DLL が出す・object_memory_plan.md 3-19 の ⅲ）が、実行時の `class` の定義が作った記述と
 /// 同じ印・並び・欄の並びか。
 fn static_desc_agrees(

@@ -530,6 +530,63 @@ pub fn static_class_desc(
     Some(StaticClassDesc { flags, shape, slots })
 }
 
+/// 組み込みの `Error` trait のインスタンスのフィールド（**唯一の定義**・宣言の順: 名前・型）。`Error` を実装するクラスの欄の先頭に
+/// この順で並ぶ（`Interpreter::build_field_index` が trait のフィールドを先に置く）。実行時の `trait_field_order` の `Error` と、
+/// 生成コードが例外のクラスの記述を静的に求める道（[`static_exception_desc`]・object_memory_plan.md 3-20 の ⅵ）が使う。
+/// ⚠ 型検査器の `Error`（`parser::Parser::new` の `known_traits`・`built_in_stab/error.ars`）と同じ名前・型・順に保つこと。
+pub const ERROR_TRAIT_FIELDS: [(&str, &str); 5] =
+    [("message", "str"), ("code_context", "str"), ("file", "str"), ("line", "int"), ("col", "int")];
+
+/// 組み込みの `Error` を実装するモジュールの例外のクラス（基は `Error` と、`field_less` が真になるフィールドの無い trait だけ・本体は
+/// `body`）の記述（[`StaticClassDesc`]・object_memory_plan.md 3-20 の ⅵ）。欄は [`ERROR_TRAIT_FIELDS`] の後に自分のフィールド
+/// （宣言の順）で、種類は [`static_slot_layout`] と同じ規則（`name_of` は定義の時点のフィールドの型の名前）。`Error` を基に持たない
+/// クラス・ほかの基を持つクラス・`Error` のフィールドを宣言し直すクラス（型検査が弾く）は `None`。
+/// 記述は `except E` を番地で照らすためのもので、生成コードはこのクラスを記述だけでは作らない（`Error` のフィールドの位置の値は
+/// 送出のときに書く・既定値の無い印 [`DESC_NO_DEFAULTS`] は実行時の記述と揃えるだけ）。
+/// ⚠ 静的な答えは**ヒント**: `class` の定義が実行時のクラスと照らし（[`ClassDesc::agrees_with`]）、違えば使わない。
+///
+/// 例: `static_exception_desc(&["Error".into()], &body, |_| false, |_| FieldTypeName::Other)`
+pub fn static_exception_desc(
+    bases: &[String],
+    body: &[crate::ast::Stmt],
+    field_less: impl Fn(&str) -> bool,
+    name_of: impl Fn(&str) -> FieldTypeName,
+) -> Option<StaticClassDesc> {
+    use crate::ast::{FieldKind, Stmt};
+    if !bases.iter().any(|b| b == "Error") || !bases.iter().all(|b| b == "Error" || field_less(b)) {
+        return None;
+    }
+    let mut names: Vec<&str> = ERROR_TRAIT_FIELDS.iter().map(|(n, _)| *n).collect();
+    let mut kinds: Vec<(SlotKind, crate::ast::ListElemKind)> =
+        ERROR_TRAIT_FIELDS.iter().map(|(_, t)| static_field_slot(t, &name_of)).collect();
+    let mut has_defaults = false;
+    for st in body {
+        let Stmt::Field { name, kind, type_ann, default, .. } = st else { continue };
+        if matches!(kind, FieldKind::Const | FieldKind::StaticMut) {
+            continue;
+        }
+        if names.contains(&name.as_str()) {
+            return None;
+        }
+        has_defaults |= default.is_some();
+        names.push(name);
+        kinds.push(static_field_slot(type_ann, &name_of));
+    }
+    let mut word = 0u32;
+    let slots: Vec<SlotDesc> = kinds
+        .into_iter()
+        .map(|(kind, elem)| {
+            let d = SlotDesc { kind, word, elem };
+            word += kind.words() as u32;
+            d
+        })
+        .collect();
+    let all_val = slots.iter().all(|d| d.kind == SlotKind::Val);
+    let flags = DESC_LAYOUT | if has_defaults { 0 } else { DESC_NO_DEFAULTS };
+    let shape = InstanceShape::of_parts(0, word as usize, names.len());
+    Some(StaticClassDesc { flags, shape, slots: if all_val { Vec::new() } else { slots } })
+}
+
 impl InstanceShape {
     /// 記述 `d` が持つ並び（`d` に [`DESC_LAYOUT`] があること）。
     #[inline(always)]
@@ -1554,8 +1611,6 @@ pub fn static_slot_layout(
     name_of: impl Fn(&str) -> FieldTypeName,
 ) -> Option<StaticSlotClass> {
     use crate::ast::{FieldKind, Stmt};
-    use crate::type_check::InferredType;
-    use crate::vm::op::TypeTag;
     // raw レイアウトは基底の無いクラスだけ（`RawLayout::for_class`）なので、trait を実装するクラスは数だけでも欄の並び
     if (!bases.is_empty() && !field_less_bases) || static_class_layout(bases, body).is_some() {
         return None;
@@ -1572,28 +1627,10 @@ pub fn static_slot_layout(
         }
         all_public &= *access == crate::ast::Accessibility::Public;
         fields.push((name.clone(), *kind == FieldKind::Mut));
-        // `SlotDesc::for_fields` と同じ対応（`TypeTag` → 数・文字列、`[` つきは宣言の型、ほかは名前の束縛）
-        kinds.push(match TypeTag::of(type_ann) {
-            TypeTag::Float => SlotKind::F64,
-            TypeTag::Int => SlotKind::I64,
-            TypeTag::Bool => SlotKind::Bool,
-            TypeTag::Str => SlotKind::Str,
-            TypeTag::Any | TypeTag::UInt => SlotKind::Val,
-            TypeTag::Other if type_ann.contains('[') => match InferredType::from_ann(type_ann) {
-                Some(InferredType::ListOf(_)) => SlotKind::List,
-                Some(InferredType::DictOf(..)) => SlotKind::Dict,
-                _ => SlotKind::Val,
-            },
-            TypeTag::Other => match name_of(type_ann) {
-                FieldTypeName::ArrowClass => SlotKind::Inst,
-                FieldTypeName::Other => SlotKind::Val,
-            },
-        });
-        inst_types.push((kinds.last() == Some(&SlotKind::Inst)).then(|| type_ann.clone()));
-        elems.push(match (kinds.last(), InferredType::from_ann(type_ann)) {
-            (Some(SlotKind::List), Some(t)) => crate::type_check::list_elem_kind(&t),
-            _ => crate::ast::ListElemKind::Val,
-        });
+        let (k, elem) = static_field_slot(type_ann, &name_of);
+        kinds.push(k);
+        inst_types.push((k == SlotKind::Inst).then(|| type_ann.clone()));
+        elems.push(elem);
     }
     if fields.is_empty() || fields.len() >= DIRECT_SLOT_FIELDS_MAX {
         return None;
@@ -1611,6 +1648,34 @@ pub fn static_slot_layout(
         .collect();
     let auto_init = static_auto_init(body, &fields);
     Some(StaticSlotClass { fields, slots, all_public, inst_types, auto_init })
+}
+
+/// 宣言の型 `type_ann` のフィールドの欄の種類と `list` の要素の並び（[`static_slot_layout`] と [`static_exception_desc`] の 1 つの定義）。
+/// `SlotDesc::for_fields` と同じ対応: `TypeTag` → 数・文字列、`[` つきは宣言の型、ほかは名前の束縛（`name_of`）。
+fn static_field_slot(type_ann: &str, name_of: &impl Fn(&str) -> FieldTypeName) -> (SlotKind, crate::ast::ListElemKind) {
+    use crate::type_check::InferredType;
+    use crate::vm::op::TypeTag;
+    let kind = match TypeTag::of(type_ann) {
+        TypeTag::Float => SlotKind::F64,
+        TypeTag::Int => SlotKind::I64,
+        TypeTag::Bool => SlotKind::Bool,
+        TypeTag::Str => SlotKind::Str,
+        TypeTag::Any | TypeTag::UInt => SlotKind::Val,
+        TypeTag::Other if type_ann.contains('[') => match InferredType::from_ann(type_ann) {
+            Some(InferredType::ListOf(_)) => SlotKind::List,
+            Some(InferredType::DictOf(..)) => SlotKind::Dict,
+            _ => SlotKind::Val,
+        },
+        TypeTag::Other => match name_of(type_ann) {
+            FieldTypeName::ArrowClass => SlotKind::Inst,
+            FieldTypeName::Other => SlotKind::Val,
+        },
+    };
+    let elem = match (kind, InferredType::from_ann(type_ann)) {
+        (SlotKind::List, Some(t)) => crate::type_check::list_elem_kind(&t),
+        _ => crate::ast::ListElemKind::Val,
+    };
+    (kind, elem)
 }
 
 impl ClassValue {

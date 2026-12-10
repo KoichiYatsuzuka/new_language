@@ -355,8 +355,13 @@ traits / protocols (`class_descs::DllDesc::Trait`, numbered before the classes).
 (`GenCtx::except_entry`: a module class / trait with a DLL descriptor → `ptrtoint (ptr @_cdN to i64)`; a built-in name the
 module does not bind (`toplevel_names`) → its index) and calls field 161 `EXC_IS(h, entry)` → 1 / 0, or 2 when it cannot
 decide (not an Arrow instance, or the DLL descriptor was not adopted — `value::is_claimed`); 2 and names it cannot fix
-(qualified, imported, classes without a DLL descriptor such as exception classes) go to field 123 `EXC_MATCH` (by name, the
-VM's `vm_exc_matches`, which itself resolves the name to a descriptor and uses `ClassPtr::is_or_descends`).
+(qualified, imported, classes without a DLL descriptor) go to field 123 `EXC_MATCH` (by name, the VM's `vm_exc_matches`, which
+itself resolves the name to a descriptor and uses `ClassPtr::is_or_descends`). Exception classes (3-20 ⅵ) get a descriptor too
+when their bases are the built-in `Error` plus field-less module traits (`value::static_exception_desc`: the slots are
+`value::ERROR_TRAIT_FIELDS` — the one list the interpreter's `trait_field_order["Error"]` is built from — then the own fields).
+That descriptor only identifies the class (`DllDesc::Class { constructible: false }`, never returned by
+`GenCtx::class_desc_global`): compiled code does not build exception instances from it. A class that also implements a trait
+with fields gets no descriptor and keeps the name path.
 
 ### ArCallbacks — Field Index Table
 

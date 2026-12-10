@@ -3742,8 +3742,9 @@ fn num_of(let j: Job) -> int:
 }
 
 /// `except E` の `E` はコンパイル時に記述に決める（object_memory_plan.md 3-20 の ⅴ・D-23）: モジュールの trait は DLL の記述の番地、
-/// 組み込みの例外は組み込みの記述の表の番号。モジュールが定義し直した組み込みの名前（`LookupError`）と記述を出さないクラスは
-/// 決めず、名前で照らす（field 123）。決めた `except` も、照らすコールバックが「決めない」を返したときのために名前の道を持つ。
+/// 組み込みの例外は組み込みの記述の表の番号。モジュールの例外のクラスは、組み込みの名前を定義し直したもの（`LookupError`）も DLL の
+/// 記述の番地（3-20 の ⅵ）。記述を出さないクラス（フィールドを持つ trait を一緒に実装する `Tagged`）は決めず、名前で照らす（field 123）。
+/// 決めた `except` も、照らすコールバックが「決めない」を返したときのために名前の道を持つ。
 #[test]
 fn except_targets_are_fixed_at_compile_time() {
     use crate::interpreter::value::builtin_desc_index;
@@ -3754,6 +3755,12 @@ fn except_targets_are_fixed_at_compile_time() {
 class LookupError(Error):
     mut num: int
 
+trait HasId:
+    mut id: int
+
+class Tagged(Error, HasId):
+    mut n: int
+
 fn pick(let k: int) -> int:
     try:
         return 10 // k
@@ -3763,6 +3770,8 @@ fn pick(let k: int) -> int:
         return 2
     except LookupError:
         return 3
+    except Tagged:
+        return 5
     except ZeroDivisionError as e:
         return 4
     return 0
@@ -3782,6 +3791,17 @@ fn pick(let k: int) -> int:
         .map(|l| l.rsplit_once(", i64 ").expect("two arguments").1.strip_suffix(')').expect("a call"))
         .collect();
     let b = |n: &str| ((builtin_desc_index(n).unwrap() << 1) | 1).to_string();
-    assert_eq!(entries, vec!["ptrtoint (ptr @_cd0 to i64)".to_string(), b("KeyError"), b("ZeroDivisionError")], "{}", body.join("\n"));
-    assert_eq!((fields(super::CB_EXC_IS), fields(super::CB_EXC_MATCH)), (3, 4));
+    // `@_cd0` は Retryable、`@_cd1` は HasId（trait が先）、`@_cd2` は LookupError（Tagged は記述を出さない）
+    let want = vec![
+        "ptrtoint (ptr @_cd0 to i64)".to_string(),
+        b("KeyError"),
+        "ptrtoint (ptr @_cd2 to i64)".to_string(),
+        b("ZeroDivisionError"),
+    ];
+    assert_eq!(entries, want, "{}", body.join("\n"));
+    assert_eq!((fields(super::CB_EXC_IS), fields(super::CB_EXC_MATCH)), (4, 5));
+    // LookupError の記述は照らすためだけ（`Error` の 5 つの欄と自分の欄・先祖は Error・Exception・BaseException・object の 4 つ）
+    let line = |g: &str| ir.lines().find(|l| l.starts_with(&format!("{g} ="))).unwrap_or_else(|| panic!("{g} in {ir}")).to_string();
+    assert!(line("@_cd2").contains("ptr @_cds2, ptr @_cda2, i64 4, i64 0 }"), "{}", line("@_cd2"));
+    assert!(!ir.lines().any(|l| l.starts_with("@_cd3 =")), "Tagged has no descriptor");
 }

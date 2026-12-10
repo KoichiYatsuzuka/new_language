@@ -844,14 +844,15 @@ impl Interpreter {
             trait_field_access: HashMap::new(),
             trait_field_order: {
                 // Error trait のフィールド順序を登録: サブクラス定義時に build_field_index が参照する
+                // ⚠ 並びは `value::ERROR_TRAIT_FIELDS`（生成コードが例外のクラスの記述を静的に求めるのと同じ・object_memory_plan.md 3-20 の ⅵ）
                 let mut m = HashMap::new();
-                m.insert("Error".to_string(), vec![
-                    ("message".to_string(), false, "str".to_string()),
-                    ("code_context".to_string(), false, "str".to_string()),
-                    ("file".to_string(), false, "str".to_string()),
-                    ("line".to_string(), false, "int".to_string()),
-                    ("col".to_string(), false, "int".to_string()),
-                ]);
+                m.insert(
+                    "Error".to_string(),
+                    crate::interpreter::value::ERROR_TRAIT_FIELDS
+                        .iter()
+                        .map(|(n, t)| (n.to_string(), false, t.to_string()))
+                        .collect(),
+                );
                 m
             },
             protocol_required_members: Self::builtin_protocol_members(),
