@@ -475,7 +475,8 @@ impl<'a> GenCtx<'a> {
                     Expr::Call { func, .. } => Some(&**func as *const Expr),
                     _ => None,
                 };
-                self.gen_expr(e);
+                // 作りたての値を作る呼び出しはアリーナに積まずに作って放す（3-21 の ⅰ・`gen_discarded_expr`）
+                self.gen_discarded_expr(e);
                 self.discarded_func = None;
             }
             // `freeze x` は `let x = x` と同じ結果（深い写しを不変にして `x` を束縛し直す・language-differences の `freeze`）。

@@ -1449,6 +1449,10 @@ struct GenCtx<'a> {
     // `function[...]->R` typed params: param_name → alloca ptr holding the trampoline fn ptr.
     // Populated at function entry; used by gen_call to avoid the ArCallbacks GEP chain.
     fn_param_trampolines: HashMap<String, String>,
+    // そのうち `let` の仮引数（束縛し直せない・object_memory_plan.md 3-21 の ⅱ）。関数の値の typed 変種の番地を呼び出しの間覚えてよい
+    let_fn_params: HashSet<String>,
+    // (`let` の関数の仮引数, 形) → (取ったかの印 `i8` の置き場, 番地の置き場)（入口の alloca・`gen_fn_value_call` が初めの呼び出しで取る）
+    fn_typed_ptr_cache: HashMap<(String, i64), (String, String)>,
 
     // ── Typed ABI (`{name}_typed`) emission mode ──────────────────────────────
     // typed_mode: emitting a typed entry (raw-value ABI, ErrSlot error path, no CB).

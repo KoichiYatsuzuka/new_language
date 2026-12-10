@@ -61,6 +61,8 @@ impl<'a> GenCtx<'a> {
         self.block_stack.clear();
         self.preread_fields.clear();
         self.fn_param_trampolines.clear();
+        self.let_fn_params.clear();
+        self.fn_typed_ptr_cache.clear();
         self.in_init = name.ends_with("____init__");
         // `$len` の変種（len_variant.rs）: `return e` は `len(e)` を返す
         self.len_ret = len_variant::is_len_variant(name);
@@ -244,6 +246,9 @@ impl<'a> GenCtx<'a> {
             let tp = self.call_cb(CB_FN_TRAMPOLINE, &[format!("i64 %_h{i}")]);
             self.ec(&format!("store ptr {tp}, ptr {tp_al}"));
             self.fn_param_trampolines.insert(p.name.clone(), tp_al);
+            if !p.mutable {
+                self.let_fn_params.insert(p.name.clone());
+            }
         }
 
         // 番地で受け取る数の `list` の仮引数（object_memory_plan.md 3-11 の ⅱ・`owned_lists.rs`）
@@ -713,6 +718,8 @@ impl<'a> GenCtx<'a> {
         self.block_stack.clear();
         self.preread_fields.clear();
         self.fn_param_trampolines.clear();
+        self.let_fn_params.clear();
+        self.fn_typed_ptr_cache.clear();
         self.param_classes.clear();
         self.param_scalars.clear();
         self.flat_list_params.clear();

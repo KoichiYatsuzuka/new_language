@@ -95,3 +95,35 @@ fn construct_many(let n: int) -> int:
         latest = Item(i)
         i += 1
     return latest.v
+
+class Pair:
+    mut a: Item
+    mut label: str
+
+fn make_item(let k: int) -> Item:
+    return Item(k)
+
+fn make_checked(let k: int) -> Item:
+    if k < 0:
+        raise ValueError("negative")
+    return Item(k)
+
+# 作って捨てる生成（子と `str` の欄を持つクラス）・持っている番地で返す関数の結果を捨てる（object_memory_plan.md 3-21 の ⅰ）
+fn discard_many(let n: int) -> int:
+    mut i = 0
+    while i < n:
+        Pair(Item(i), "p" + str(i))
+        make_item(i)
+        i += 1
+    return i
+
+# 捨てる呼び出しが例外で戻る
+fn discard_raises(let n: int) -> str:
+    mut i = n
+    try:
+        while True:
+            make_checked(i)
+            i -= 1
+    except ValueError as e:
+        return str(e) + str(i)
+    return "none"

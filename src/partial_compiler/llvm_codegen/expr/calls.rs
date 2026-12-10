@@ -672,7 +672,7 @@ impl<'a> GenCtx<'a> {
     /// ローカルの関数の値の呼び出しで、型検査の型が「数の仮引数・数の戻り値」なら、値の typed 変種（zero-TLS）の番地を取って呼ぶ
     /// （speed_plan.md 2-12）。番地が取れない値（VM の関数・クロージャ・形の違う関数）は今までの `CB_CALL_FN`。当てはまらなければ
     /// 何も評価せずに `None`。
-    /// ⚠ 番地は呼ぶたびに取る（値は変わりうる）。型検査の型は「数で渡して数で受ける」ためのヒントで、実際の形はコールバックが
+    /// ⚠ 番地は呼ぶたびに取る（値は変わりうる。`let` の関数の仮引数だけ初めの 1 回で覚える・`fn_typed_ptr`）。型検査の型は「数で渡して数で受ける」ためのヒントで、実際の形はコールバックが
     ///   確かめる。
     fn gen_fn_value_call(&mut self, func: &Expr, args: &[CallArg]) -> Option<(String, Ty)> {
         use crate::type_check::InferredType as T;
@@ -716,7 +716,7 @@ impl<'a> GenCtx<'a> {
         let (args_al, ret_al) = (format!("%_fva{id}"), format!("%_fvr{id}"));
         self.ea(&format!("{args_al} = alloca [{n} x i64], align 8"));
         self.ea(&format!("{ret_al} = alloca i64, align 8"));
-        let tp = self.call_cb(CB_FN_TYPED_PTR, &[format!("i64 {fn_h}"), format!("i64 {shape}")]);
+        let tp = self.fn_typed_ptr(func, &fn_h, shape);
         let has = self.fresh_reg();
         self.ec(&format!("{has} = icmp ne ptr {tp}, null"));
         let (b_fast, b_slow, b_ok, b_err, b_done) =
@@ -756,6 +756,45 @@ impl<'a> GenCtx<'a> {
         let r = self.fresh_reg();
         self.ec(&format!("{r} = load {}, ptr {ret_al}", llvm_ty(ret)));
         Some((r, ret))
+    }
+
+    /// 関数の値 `fn_h`（式 `func`）の形 `shape` の typed 変種の番地（無ければ null・`CB_FN_TYPED_PTR`）。`func` が `let` の関数の仮引数
+    /// （`let_fn_params`・値は呼び出しの間変わらず、呼んだ側が持っている）なら、初めの呼び出しで取って置き場に覚え、2 回目からは読むだけ
+    /// （3-21 の ⅱ）。
+    ///
+    /// 例: `fn apply(let f: function{let x: int}->int, ..)` のループの中の `f(i)` は、番地を取るのが呼び出しごとから 1 回になる
+    fn fn_typed_ptr(&mut self, func: &Expr, fn_h: &str, shape: i64) -> String {
+        let Some(name) = ident_name(func).filter(|n| self.let_fn_params.contains(*n)).map(str::to_string) else {
+            return self.call_cb(CB_FN_TYPED_PTR, &[format!("i64 {fn_h}"), format!("i64 {shape}")]);
+        };
+        let (got, ptr) = match self.fn_typed_ptr_cache.get(&(name.clone(), shape)) {
+            Some(c) => c.clone(),
+            None => {
+                let id = self.reg;
+                self.reg += 1;
+                let c = (format!("%_ftk{id}"), format!("%_ftp{id}"));
+                self.ea(&format!("{} = alloca i8, align 1", c.0));
+                self.ea(&format!("store i8 0, ptr {}", c.0));
+                self.ea(&format!("{} = alloca ptr, align 8", c.1));
+                self.fn_typed_ptr_cache.insert((name, shape), c.clone());
+                c
+            }
+        };
+        let k = self.fresh_reg();
+        self.ec(&format!("{k} = load i8, ptr {got}"));
+        let have = self.fresh_reg();
+        self.ec(&format!("{have} = icmp ne i8 {k}, 0"));
+        let (b_get, b_use) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&have, &b_use, &b_get);
+        self.start_block(&b_get);
+        let tp = self.call_cb(CB_FN_TYPED_PTR, &[format!("i64 {fn_h}"), format!("i64 {shape}")]);
+        self.ec(&format!("store ptr {tp}, ptr {ptr}"));
+        self.ec(&format!("store i8 1, ptr {got}"));
+        self.br(&b_use);
+        self.start_block(&b_use);
+        let r = self.fresh_reg();
+        self.ec(&format!("{r} = load ptr, ptr {ptr}"));
+        r
     }
 
     /// typed 変種を呼ぶための `ErrSlot`（関数に 1 つ・entry の alloca）。

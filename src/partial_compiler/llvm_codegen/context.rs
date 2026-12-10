@@ -122,6 +122,8 @@ impl<'a> GenCtx<'a> {
             sound_locals:          HashMap::new(),
             flat_list_params:      HashMap::new(),
             fn_param_trampolines:  HashMap::new(),
+            let_fn_params:         HashSet::new(),
+            fn_typed_ptr_cache:    HashMap::new(),
             typed_mode:            false,
             typed_failed:          false,
             typed_ok:              HashSet::new(),

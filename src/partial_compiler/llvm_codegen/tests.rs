@@ -1892,6 +1892,61 @@ fn anything(let f: function[let int]->int, let xs: list[Any]) -> int:
     }
 }
 
+/// `let` の関数の仮引数の typed 変種の番地は、初めの呼び出しで取って置き場に覚える（形ごとに 1 つ）。`mut` の仮引数は呼ぶたびに取る。
+/// 先読みしたフィールドは数のまま渡す（object_memory_plan.md 3-21 の ⅱ）。
+#[test]
+fn typed_pointers_of_let_function_params_are_remembered() {
+    let src = "\
+class C:
+    mut k: int
+
+fn loop_let(let f: function[let int]->int, let n: int) -> int:
+    mut t = 0
+    mut i = 0
+    while i < n:
+        t += f(i) + f(n)
+        i += 1
+    return t
+
+fn loop_mut(mut f: function[let int]->int, let n: int) -> int:
+    mut t = 0
+    mut i = 0
+    while i < n:
+        t += f(i)
+        i += 1
+    return t
+
+fn fields(let f: function[let int]->int, let cs: fixed_list[C]) -> int:
+    mut t = 0
+    for c in cs:
+        t += f(c.k)
+    return t
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let typed = |body: &str| {
+        body.lines()
+            .filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {}", super::CB_FN_TYPED_PTR)))
+            .count()
+    };
+    let cached = |body: &str| body.lines().filter(|l| l.contains("%_ftk") && l.contains("= alloca i8")).count();
+    // 2 つの呼び出し箇所が 1 つの置き場を共有する（同じ形）
+    let body = body_of("loop_let");
+    assert_eq!((typed(&body), cached(&body)), (2, 1), "{body}");
+    let body = body_of("loop_mut");
+    assert_eq!((typed(&body), cached(&body)), (1, 0), "{body}");
+    // 先読みした `c.k` は数なので typed 変種の道（以前は箱に入れて関数を呼ぶ汎用の道）
+    let body = body_of("fields");
+    assert_eq!((typed(&body), cached(&body)), (1, 1), "{body}");
+}
+
 /// 添字と `in` のキーが定数の文字列・生の整数なら、箱を作らない（speed_plan.md 2-15）。
 #[test]
 fn keys_are_passed_without_boxes() {
@@ -3655,6 +3710,43 @@ fn outside(let n: int) -> list[H]:
 /// 関数 `f` の本体の定義の位置: `_str` の変種（`str` を呼ぶ側の置き場へ書く関数・3-13 の ⅲ）、`_pre` の変種（番地で受け取る仮引数を持つ関数は
 /// 本体が `_pre`・object_memory_plan.md 3-10 / 3-11）があれば
 /// その定義、なければ `_impl` の定義（無ければ最初に現れる `@{f}_impl(`）。
+/// 値を使わない生成・持っている番地で返す関数の呼び出し（式の文）は、アリーナに積まずに作って放す（object_memory_plan.md 3-21 の ⅰ）。
+#[test]
+fn discarded_constructions_are_built_by_address() {
+    let src = "\
+class P:
+    mut x: int
+
+class Q:
+    mut p: P
+    mut s: str
+
+fn mk(let k: int) -> P:
+    return P(k)
+
+fn drop_all(let n: int) -> int:
+    mut i = 0
+    while i < n:
+        P(i)
+        Q(P(i), \"q\")
+        mk(i)
+        i += 1
+    return i
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = body_start(&ir, "drop_all").unwrap_or_else(|| panic!("drop_all is compiled:\n{ir}"));
+    let body = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
+    let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
+    assert_eq!(calls(super::CB_NEW_INSTANCE), 0, "{body}");
+    assert!(body.contains("@mk_own("), "the owned variant of mk:\n{body}");
+    // 作った値は文の終わりで放す（参照の数を減らす）
+    assert!(calls(super::CB_OBJ_RC_SLOW) >= 3, "{body}");
+}
+
 fn body_start(ir: &str, f: &str) -> Option<usize> {
     let def = |v: &str| {
         let mut at = 0;

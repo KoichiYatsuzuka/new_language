@@ -30,3 +30,22 @@ fn fixed_continue(xs: fixed_list[Item]) -> int:
 
 fn construct_many(n: int) -> int:
     ...
+
+class Pair:
+    mut a: Item
+    mut label: str
+    fn __init__(mut self, a: Item, label: str) -> None:
+        ...
+
+
+fn make_item(k: int) -> Item:
+    ...
+
+fn make_checked(k: int) -> Item:
+    ...
+
+fn discard_many(n: int) -> int:
+    ...
+
+fn discard_raises(n: int) -> str:
+    ...

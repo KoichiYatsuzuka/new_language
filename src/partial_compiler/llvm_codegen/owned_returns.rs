@@ -316,4 +316,38 @@ impl<'a> GenCtx<'a> {
         self.owned_built.insert(h.clone(), (blk, al));
         (h, Ty::Handle)
     }
+
+    /// 式の文 `e`（値を使わない）を出す。`e` が作りたての値を作る呼び出し（[`Self::owned_call_of`]・名前の呼び出しはこのモジュールの
+    /// クラスの生成か持っている番地で返す自由関数）なら、印を付けてアリーナに積まずに作り（当てはまれば `owned_built`）、文の終わりで
+    /// 手放す（object_memory_plan.md 3-21 の ⅰ）。外れた道（今までの生成・名前による呼び出し）の結果はハンドルのまま（今までどおり）。
+    ///
+    /// 例: ループの中の `Item(i)`（作って捨てる）は `CB_NEW_INSTANCE` でなく実行時の表の生成を呼び、周ごとの巻き戻しも要らない
+    pub(super) fn gen_discarded_expr(&mut self, e: &Expr) {
+        let key = self.discarded_owned_key(e);
+        if let Some(k) = key {
+            self.owned_build_for.insert(k);
+        }
+        let (v, _) = self.gen_expr(e);
+        let Some(k) = key else { return };
+        self.owned_build_for.remove(&k);
+        if let Some((_, tmp)) = self.owned_built.remove(&v) {
+            self.built_blocks.remove(&v);
+            self.release_temp_owned(&tmp);
+        }
+    }
+
+    /// 式の文 `e` を作りたての値として作れるなら、その印の鍵（[`Self::gen_discarded_expr`]）。
+    fn discarded_owned_key(&self, e: &Expr) -> Option<usize> {
+        if self.typed_mode || self.blk_mode || self.terminated {
+            return None;
+        }
+        let Expr::Call { func, .. } = e else { return None };
+        if let Some(callee) = ident_name(func) {
+            let class = self.all_class_fields.contains_key(callee);
+            if self.locals.contains_key(callee) || !(class || self.owned_ret_fns.contains_key(callee)) {
+                return None;
+            }
+        }
+        self.owned_call_of(e).map(|(_, k)| k)
+    }
 }

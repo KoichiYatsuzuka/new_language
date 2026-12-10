@@ -196,3 +196,24 @@ fn guard(let f: function[let float]->float, let xs: list[float]) -> float:
         t += f(x)
         trace.append("step")
     return t
+
+# 先読みしたフィールドを数のまま渡す・番地は初めの呼び出しで 1 回だけ取る（object_memory_plan.md 3-21 の ⅱ）
+fn apply_fields(let f: function[let int]->int, let cs: fixed_list[Cell]) -> int:
+    mut t = 0
+    for c in cs:
+        t += f(c.k) + f(c.k + 1)
+    return t
+
+# `mut` の関数の仮引数は番地を覚えない（周の途中で差し替える）
+fn apply_swapped(mut f: function[let int]->int, let n: int) -> list[int]:
+    mut out: list[int] = []
+    mut i = 0
+    while i < n:
+        out.append(f(i))
+        if i == 1:
+            f = twice
+        i += 1
+    return out
+
+fn twice(let n: int) -> int:
+    return n * 2

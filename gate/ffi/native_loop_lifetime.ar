@@ -28,6 +28,8 @@ mut raw = for j in range(5) ->list[m.Item]:
 let xs = raw => fixed_list[m.Item]
 check("continue in a for over a fixed_list", m.fixed_continue(xs) == 6)
 check("constructing in a loop", m.construct_many(100000) == 99999)
+check("discarding constructions in a loop", m.discard_many(1000) == 1000)
+check("discarding a call that raises", m.discard_raises(2) == "negative-1")
 
 # ── 出力を照らす ──
 check_output([
@@ -40,5 +42,7 @@ check_output([
     "a temporary file is closed by the end of the iteration OK",
     "continue in a for over a fixed_list OK",
     "constructing in a loop OK",
+    "discarding constructions in a loop OK",
+    "discarding a call that raises OK",
     "",
 ], "native_loop_lifetime")

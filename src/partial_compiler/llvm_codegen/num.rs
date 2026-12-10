@@ -746,8 +746,12 @@ impl<'a> GenCtx<'a> {
         Some((acc, t))
     }
 
-    /// 式が（評価せずに）数と分かるなら型区分: リテラル・`const`・数の置き場のローカル・数の大域・数と言える出どころ。
+    /// 式が（評価せずに）数と分かるなら型区分: リテラル・`const`・数の置き場のローカル・数の大域・数と言える出どころ・先読みした数の
+    /// フィールド（`preread_fields`・3-21 の ⅱ）。
     pub(super) fn num_expr_ty(&self, e: &Expr) -> Option<Ty> {
+        if let Some(t) = self.preread_num_ty(e) {
+            return Some(t);
+        }
         match e {
             Expr::Int(_) => Some(Ty::Int),
             Expr::Float(_) => Some(Ty::Float),
@@ -766,6 +770,20 @@ impl<'a> GenCtx<'a> {
                 self.global_num_ty(e).or_else(|| self.sound_num(e))
             }
         }
+    }
+
+    /// `e`（`x.f` / `x.c.f`）を評価すると先読みした置き場（`preread_fields`）の数を読むなら、その型区分（`gen_expr` の `Expr::Attr` が
+    /// 先読みより前に見る道 — CPython の物の属性・番地で受けた `self` の読み — は除く）。
+    fn preread_num_ty(&self, e: &Expr) -> Option<Ty> {
+        let Expr::Attr { object, node_id, .. } = e else { return None };
+        if self.annotations.py_read(*node_id).is_some() || (self.blk_self.is_some() && ident_name(object) == Some("self")) {
+            return None;
+        }
+        if self.blk_self_child(object).is_some() {
+            return None;
+        }
+        let (_, t) = self.preread_fields.get(&preread_path(e)?)?;
+        matches!(t, Ty::Int | Ty::Float).then_some(*t)
     }
 
     /// モジュールの最上位の変数（`let` / `const` / `mut`）の読みで、静的な型が数なら型区分（speed_plan.md 2-14）。代入は自分の
