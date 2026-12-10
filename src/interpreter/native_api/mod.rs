@@ -1217,6 +1217,8 @@ pub struct ArCallbacks {
     /// （Python の物を `mut` でない名前に束縛した）。型の名前の長さが 0 なら何にでも合う。
     pub exc_match: extern "C" fn(i64, *const u8, i32, *const u8, i32) -> i32,
     /// 例外の処理（`except` の照合と本体・`finally` の例外の道）を抜ける。`catch_exception` と 1 対 1。
+    /// ⚠ 新しい生成コードは実行時の表の欄 16（[`ArRuntime::end_handling`]・同じ関数）を呼ぶ（object_memory_plan.md 3-20 の ⅶ）。
+    ///   ここは、それより前に作った（同じ版の）`.arc` のために残す（空き欄にすると、その `.arc` が空の番地を呼ぶ）。詰めるのは 4-3
     pub end_handling: extern "C" fn(),
     /// 空き欄（field 125・`pending_flag` は実行時の表 [`ArRuntime`] へ移した・object_memory_plan.md 3-18）
     pub _moved_125: usize,
@@ -1439,6 +1441,10 @@ pub struct ArRuntime {
     /// null（生成コードは field 143 へ回る）。（実行時の欄 15）
     pub alloc_instance_desc:
         extern "C" fn(*const crate::interpreter::value::ClassDesc, *const u64, i64) -> *mut u64,
+    /// 例外の処理（`except` の照合と本体・`finally` の例外の道）を抜ける: 外側で処理していた例外を戻す（処理している例外の積みは
+    /// スレッドの状態・`interpreter/handling.rs`）。`catch_exception`（インタープリターの表の field 122）と 1 対 1。
+    /// （実行時の欄 16・もとはインタープリターの表の field 124〔古い `.arc` のために残してある〕・object_memory_plan.md 3-20 の ⅶ）
+    pub end_handling: extern "C" fn(),
 }
 
 const _: () = assert!(

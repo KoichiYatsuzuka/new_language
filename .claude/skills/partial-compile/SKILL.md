@@ -1376,7 +1376,8 @@ otherwise). Receivers look at the **state**, never at the return value:
   earlier code must not be caught by this `except`). The landing pad calls `catch_exception` (−1 = not an exception: return
   from the function without running `finally`, like the VM), then the handlers in order (`exc_match`), and re-raises
   (`raise_value` with line 0) when none matches. Handler bodies and the exceptional path of `finally` are
-  `TryKind::Handling` and call `end_handling` on every exit. `finally` bodies are copied onto the normal path, the
+  `TryKind::Handling` and call `end_handling` on every exit (runtime-table field 16 since object_memory_plan.md 3-20 ⅶ: the
+  stack of exceptions being handled is thread state in `interpreter/handling.rs`, shared with the VM and generators). `finally` bodies are copied onto the normal path, the
   exceptional path and every `return` / `break` / `continue` / `block_return` that leaves the `try` (`emit_finallys`: the
   copy sees only the loops / blocks around the `try`, its iterators are dropped first, and the name tables are restored
   afterwards — known_bugs.md #64 is the same rule in the VM). The exception path saves the arena at the landing pad and

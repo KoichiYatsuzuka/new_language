@@ -221,7 +221,7 @@ pub(crate) fn build_cells(
 }
 
 /// 例外の処理（`except` の照合と本体・`finally` の例外の道）の中の印。例外を受けたとき（[`unwind_to_handler`]）に積み、
-/// `Op::EndHandling` か巻き戻しで降ろす。降ろすとき `vm_end_handling` で、外側で処理していた例外を戻す（known_bugs.md #63）。
+/// `Op::EndHandling` か巻き戻しで降ろす。降ろすとき `handling::end_handling` で、外側で処理していた例外を戻す（known_bugs.md #63）。
 ///
 /// - `try_id`: 例外を受けた `try` の番号（[`super::chunk::TryRange::id`]）。巻き戻しで、例外の表の範囲より内側の印かを決める
 ///
@@ -233,20 +233,20 @@ pub(crate) struct Handler {
 
 impl Handler {
     /// 例外の処理を抜ける（`Op::EndHandling`・巻き戻し）: 外側で処理していた例外を戻す。
-    pub(super) fn leave(self, interp: &mut Interpreter) {
-        interp.vm_end_handling();
+    pub(super) fn leave(self) {
+        crate::interpreter::handling::end_handling();
     }
 }
 
 /// 中断したフレームへ移していた例外の処理を戻す（再開）。
-fn resume_handling(interp: &mut Interpreter, frame: &mut Frame) {
-    interp.vm_put_handling(std::mem::take(&mut frame.handling));
+fn resume_handling(frame: &mut Frame) {
+    crate::interpreter::handling::put_handling(std::mem::take(&mut frame.handling));
 }
 
 /// 中断したフレームの記録を作る（`yield`）。
-fn suspend(interp: &mut Interpreter, ip: usize, handlers: Vec<Handler>, cells: Vec<Rc<RefCell<Value>>>) -> Frame {
+fn suspend(ip: usize, handlers: Vec<Handler>, cells: Vec<Rc<RefCell<Value>>>) -> Frame {
     let n = handlers.len();
-    let handling = interp.vm_take_handling(n);
+    let handling = crate::interpreter::handling::take_handling(n);
     Frame { ip, handlers, cells, handling }
 }
 
@@ -274,7 +274,7 @@ pub(crate) struct Frame {
     pub(crate) handlers: Vec<Handler>,
     /// セル表（#27-d 段階 2b）。捕捉は既存の `Rc<RefCell<Value>>` をそのまま共有する。
     pub(crate) cells: Vec<Rc<RefCell<Value>>>,
-    /// 例外の処理の中で中断したとき、そのフレームが処理している例外（`vm_take_handling`）。
+    /// 例外の処理の中で中断したとき、そのフレームが処理している例外（`handling::take_handling`）。
     pub(crate) handling: Vec<Option<Box<RaisedError>>>,
 }
 
@@ -357,7 +357,7 @@ pub(crate) fn resume_frame_throwing(
     mut frame: Frame,
     err: &str,
 ) -> Result<RunOutcome, String> {
-    resume_handling(interp, &mut frame);
+    resume_handling(&mut frame);
     // 例外の位置は止まっている `yield`（`frame.ip` はその次）。始まる前（`ip` が 0）なら囲む `try` は無い
     let at = frame.ip.checked_sub(1).unwrap_or(usize::MAX);
     match unwind_to_handler(interp, chunk, buf, base, at, &mut frame.handlers, err) {
@@ -382,7 +382,7 @@ pub(crate) fn resume_frame(
     //    **スタックが満ちてプロセスごと落ちる**。B13 の実装中に実際に再発させ、
     //    `recursion_limit.ar` §5 が捕まえた。
     enter_depth(interp)?;
-    resume_handling(interp, &mut frame);
+    resume_handling(&mut frame);
     let r = run_dispatch(interp, chunk, buf, base, frame.ip, frame.handlers, frame.cells);
     interp.call_depth -= 1;
     r
@@ -437,7 +437,7 @@ fn unwind_to_handler(
         if range.is_some_and(|r| !r.encloses(h.try_id)) {
             break;
         }
-        handlers.pop().expect("checked above").leave(interp);
+        handlers.pop().expect("checked above").leave();
     }
     let range = range?;
     // オペランドを本体の入口の深さへ巻き戻し、例外値を積み landing pad へ（処理中の印を積む）。
@@ -452,7 +452,7 @@ fn unwind_to_handler(
     debug_assert!(stack_len <= buf.len(), "try の入口の深さ {stack_len} が今の積み場 {} より深い", buf.len());
     buf.truncate(stack_len);
     let Some(exc_val) = interp.vm_begin_handling(e) else {
-        handlers.drain(..).rev().for_each(|h| h.leave(interp));
+        handlers.drain(..).rev().for_each(|h| h.leave());
         return None;
     };
     handlers.push(Handler { try_id: range.id });
@@ -574,7 +574,7 @@ fn run_normal(
             // ⚠ 再開は `yield` の**次**の命令から。`ip` のままだと同じ yield を無限に繰り返す。
             Ok(Flow::Suspend(v)) => {
                 if interp.vm_frames.len() == floor {
-                    return Ok(RunOutcome::Suspended(v, suspend(interp, ip + 1, handlers, cells)));
+                    return Ok(RunOutcome::Suspended(v, suspend(ip + 1, handlers, cells)));
                 }
                 // ⚠ ここには来ない（`yield` は `gen` 本体の直下だけで、`gen` の本体は段に積まない）。一般の道の `vm::run` と
                 //   同じく、呼び出しの誤りとして呼んだ側へ渡す
@@ -900,7 +900,7 @@ fn run_budgeted(
             Ok(Flow::Return(v)) => return Ok(RunOutcome::Done(v)),
             Ok(Flow::Enter) => unreachable!("exec_op::<false> does not push frames"),
             Ok(Flow::Suspend(v)) => {
-                return Ok(RunOutcome::Suspended(v, suspend(interp, ip + 1, handlers, cells)))
+                return Ok(RunOutcome::Suspended(v, suspend(ip + 1, handlers, cells)))
             }
             Err(e) => match unwind_to_handler(interp, chunk, buf, base, ip, &mut handlers, &e) {
                 Some(landing) => ip = landing,
@@ -954,7 +954,7 @@ fn run_stepping(
             Ok(Flow::Return(v)) => return Ok(RunOutcome::Done(v)),
             Ok(Flow::Enter) => unreachable!("exec_op::<false> does not push frames"),
             Ok(Flow::Suspend(v)) => {
-                return Ok(RunOutcome::Suspended(v, suspend(interp, ip + 1, handlers, cells)))
+                return Ok(RunOutcome::Suspended(v, suspend(ip + 1, handlers, cells)))
             }
             Err(e) => match unwind_to_handler(interp, chunk, buf, base, ip, &mut handlers, &e) {
                 Some(landing) => ip = landing,

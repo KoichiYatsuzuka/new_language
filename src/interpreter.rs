@@ -85,6 +85,8 @@ pub(crate) mod debugger;
 mod eval;
 #[path = "interpreter/exceptions.rs"]
 mod exceptions;
+#[path = "interpreter/handling.rs"]
+pub(crate) mod handling;
 #[path = "interpreter/exec/mod.rs"]
 mod exec;
 pub(crate) use exec::{collect_referenced_names, fn_own_names};
@@ -601,11 +603,8 @@ pub struct Interpreter {
     pub(crate) evaled_pool: Vec<Vec<(Option<String>, Value, bool)>>,
     /// `except` ブロック内で処理中の例外（裸の `raise` で再 raise するために保持）。
     pub(self) current_exception: Option<RaisedError>,
-    /// 今処理している例外（`except` の本体・`finally` の例外の道の中・known_bugs.md #63）: `raise` だけの文と、どの `except` にも
-    /// 合わなかったとき・`finally` の後の送出し直しがこれを使う。内側で別の例外を処理したら、終わりに戻す（CPython の例外の状態の積み重ねと同じ）。
-    pub(self) handled: Option<Box<RaisedError>>,
-    /// `handled` の外側で処理していた例外（処理に入るたびに積み、抜けるときに戻す。VM のフレームとコンパイル済みコードで共通）。
-    pub(self) handling: Vec<Option<Box<RaisedError>>>,
+    // ⚠ 今処理している例外とその外側の積み（以前の `handled` / `handling`）は、スレッドの実行時の状態へ移した
+    //   （`handling::begin_handling` など・object_memory_plan.md 3-20 の ⅶ）。
     /// 生存している**中断可能な**ジェネレータ（bug_fix.md B13 段階 D）。
     ///
     /// プログラム終了時に残っているものを `close()` して `finally` を走らせるために持つ。
@@ -824,8 +823,6 @@ impl Interpreter {
             call_name_pool: Vec::new(),
             evaled_pool: Vec::new(),
             current_exception: None,
-            handled: None,
-            handling: Vec::new(),
             live_generators: Vec::new(),
             module_cache: HashMap::new(),
             error_args: None,

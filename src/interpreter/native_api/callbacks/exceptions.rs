@@ -83,13 +83,11 @@ pub(super) extern "C" fn ar_catch_exception() -> i64 {
     -1
 }
 
-/// field 124（speed_plan.md 2-23）: 例外の処理を抜ける（VM の `EndHandling` と同じ `vm_end_handling`）。誤りが積まれていても戻す。
+/// 実行時の欄 16（もとはインタープリターの表の field 124・speed_plan.md 2-23）: 例外の処理を抜ける（VM の `EndHandling` と同じ
+/// `handling::end_handling`）。誤りが積まれていても戻す。処理している例外の積みはスレッドの状態で、インタープリターを引かない
+/// （object_memory_plan.md 3-20 の ⅶ）。
 pub(super) extern "C" fn ar_end_handling() {
-    let interp_ptr = with_state(|s| s.borrow().interp_ptr);
-    if !interp_ptr.is_null() {
-        // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）
-        unsafe { &mut *interp_ptr }.vm_end_handling();
-    }
+    crate::interpreter::handling::end_handling();
 }
 
 /// field 125（speed_plan.md 2-23）: このスレッドの「誤りが積まれている」印の番地。

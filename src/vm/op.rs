@@ -430,7 +430,7 @@ pub enum Op {
     /// ⚠ `try` の本体そのものは命令を持たない（例外の表 `Chunk::try_ranges`）。以前の `SetupTry` / `PopTry` は無くした。
     SaveStackLen(u16),
     /// 例外の処理（`except` の照合と本体・`finally` の例外の道）を終える: ハンドラのスタックの印を 1 つ降ろし、外側で処理していた
-    /// 例外を戻す（`vm_end_handling`・known_bugs.md #63）。
+    /// 例外を戻す（`handling::end_handling`・known_bugs.md #63）。
     EndHandling,
     /// `raise expr`: pop した例外値に `spans[idx]` を焼き、current_exception を設定して伝播する。
     Raise(u32),

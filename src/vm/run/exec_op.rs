@@ -1799,7 +1799,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
         // 例外の処理を終える
         Op::EndHandling => {
             // ⚠ 印が無いのはコンパイラの誤り（黙って続けると、外側で処理していた例外を戻し損ねる）
-            handlers.pop().expect("EndHandling without a handling mark").leave(interp);
+            handlers.pop().expect("EndHandling without a handling mark").leave();
         }
         Op::Raise(span_idx) => {
             let exc = buf.pop().unwrap();
