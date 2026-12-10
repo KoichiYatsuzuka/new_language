@@ -1001,6 +1001,13 @@ a construction of a class of this module or a call of an owned-returning functio
 emitted by `gen_discarded_expr`: it marks the call (`owned_build_for`), and if the result came out in `owned_built`, releases the temporary
 slot at the end of the statement. Nothing is pushed on the arena, so a loop of `Item(i)` needs no per-round rewind either.
 
+**`str` fields written by address (3-21 ⅲ, `str_fields.rs`).** `obj.f = <concatenation>` and `obj.f += <str>` (`obj` a name that is not an
+address-held local, `f` a `mut` `SlotKind::Str` slot of a slot class) evaluate the concatenation parts first, then the receiver, take its
+block (`emit_block_ptr`) and check it like `emit_direct_write` (immutable flag, the slot's init bit, borrow). The fast path passes the field
+itself as the slot of runtime field 9 `str_concat_into`; for `+=` and `obj.f = obj.f + <inert leaves>` the first part is the field, so a box
+held only by the field is appended in place. The slow path is the old `CB_STR_CONCAT(_AT)` + `CB_ASSIGN_ATTR(_FRESH)`. Literal-only values
+keep `MAKE_STR_IC` (it reuses the box).
+
 **Constructions appended by address (3-10 ⅴ, `expr/methods.rs`).** `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))` where the
 receiver's static type is `list[C]` (`NamedInstance` equal to the constructed class, `C` not in `copy_hook_classes`; `f` in `owned_ret_fns`
 with class `C`) — `mark_owned_append` marks the argument call before `gen_call` evaluates it, and `gen_call` keeps the result out of

@@ -251,6 +251,10 @@ impl<'a> GenCtx<'a> {
                 if trait_name.is_none() && self.emit_attr_path_assign(target, value) {
                     return;
                 }
+                // `str` の欄へ連結を番地で書く（3-21 の ⅲ・`str_fields.rs`）
+                if trait_name.is_none() && self.gen_str_field_assign(object, attr, value, false) {
+                    return;
+                }
                 // ⚠ 値を先に評価し、受け手を後に評価する（VM・CPython・複合代入と同じ・known_bugs.md #70）。上の近道は値の評価が
                 //   何も起こさない形だけなので、順は見えない
                 let (val, vt) = self.gen_expr(value);
@@ -351,6 +355,10 @@ impl<'a> GenCtx<'a> {
                     let (old, old_t) = self.emit_blk_child_read(c, attr);
                     let (res, rest) = self.specialize_binop(op, &old, old_t, &rv, rt);
                     self.emit_blk_child_write(c, attr, &res, rest);
+                    return;
+                }
+                // `str` の欄の `+=` は欄そのものへ書き足す（3-21 の ⅲ・`str_fields.rs`・下と同じ順）
+                if trait_name.is_none() && *op == BinOp::Add && self.gen_str_field_assign(object, attr, value, true) {
                     return;
                 }
                 // ⚠⚠ ツリーウォーク・VM と同じ順で評価する: 右辺 → 受け手（**1 回**）→ 読み → 二項演算 → 書き（known_bugs.md #71・

@@ -3747,6 +3747,43 @@ fn drop_all(let n: int) -> int:
     assert!(calls(super::CB_OBJ_RC_SLOW) >= 3, "{body}");
 }
 
+/// `str` の欄への連結の代入と `+=` は、欄そのものを置き場として `CB_STR_CONCAT_INTO` が書く（外れた道だけ今までの連結と書き込みの IC）。
+/// リテラルだけの値・`let` の欄は今までの道（object_memory_plan.md 3-21 の ⅲ）。
+#[test]
+fn str_fields_are_written_by_address() {
+    let src = "\
+class T:
+    mut label: str
+    let fixed: str
+    mut n: int
+
+fn grow(mut t: T, let k: int) -> None:
+    t.label = t.label + \"ab\"
+    t.label += str(k)
+
+fn plain(mut t: T) -> None:
+    t.label = \"x\"
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let body = body_of("grow");
+    let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
+    // 速い道 2 つ（欄へ書く）と外れた道 2 つ（連結のハンドルと書き込みの IC）
+    assert_eq!(calls(super::CB_STR_CONCAT_INTO), 2, "{body}");
+    assert_eq!(calls(super::CB_STR_CONCAT_AT) + calls(super::CB_STR_CONCAT), 2, "{body}");
+    assert_eq!(calls(super::CB_ASSIGN_ATTR_IC) + calls(super::CB_ASSIGN_ATTR_FRESH), 2, "{body}");
+    let body = body_of("plain");
+    let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
+    assert_eq!(calls(super::CB_STR_CONCAT_INTO), 0, "{body}");
+}
+
 fn body_start(ir: &str, f: &str) -> Option<usize> {
     let def = |v: &str| {
         let mut at = 0;

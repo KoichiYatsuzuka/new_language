@@ -15,7 +15,7 @@ mod len_of;
 
 pub(super) use self::fields::*;
 pub(super) use self::calls::*;
-pub(super) use self::ops::PartLen;
+pub(super) use self::ops::{ConcatParts, PartLen};
 
 impl<'a> GenCtx<'a> {
     /// 式の IR を生成し `(値, 型区分)` を返す。

@@ -1,0 +1,22 @@
+# native_str_fields.ar — コンパイル済みのコードが `str` の欄へ番地で書く（object_memory_plan.md 3-21 の ⅲ）
+import test_modules.native_str_fields_module as m
+from ..lib.check import check_eq
+
+mut t = m.Tag("", 0)
+check_eq(m.grow(t, 1000), 2000, "appending to a field in a loop")
+check_eq(t.label[:6], "ababab", "the appended field")
+mut u = m.Tag("s", 0)
+check_eq(m.grow_aug(u, 4), "s0,1,2,3,", "+= on a field")
+mut v = m.Tag("a", 0)
+let kept = v.label
+check_eq(m.shared_before(v), ["a", "a", "a!?"], "other holders keep the old string")
+check_eq(kept, "a", "the caller's name keeps the old string")
+mut w = m.Tag("q", 0)
+check_eq(m.rebuild(w, 7), "[q]7/[q]7", "a concatenation not starting with the field")
+mut x = m.Tag("", 0)
+check_eq(m.methods(x, 3), "<0><1><2>|3", "self.f += in a mut self method")
+mut y = m.Tag("y", 0)
+check_eq(m.guarded(y, 1), "yokok", "no exception")
+mut z = m.Tag("z", 0)
+check_eq(m.guarded(z, -2), "z / negative -2", "the field is unchanged when the value raises")
+check_eq(m.named(3), ["x#0", "x#1", "x#2"], "a user __init__ writing the field")

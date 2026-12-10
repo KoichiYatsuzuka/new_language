@@ -1,0 +1,76 @@
+# native_str_fields_module.ar — コンパイル済みのコードが `str` の欄へ番地で書く（object_memory_plan.md 3-21 の ⅲ・gate/ffi/native_str_fields.ar）
+#
+# `obj.f = <連結>` と `obj.f += <str の式>` は、値のハンドルを作らずに欄へ書く。`obj.f = obj.f + ..` / `obj.f += ..` は、箱を持つのが欄だけ
+# なら箱の余白へ書き足す。同じ箱を指すほかの変数・要素の中身は変わらない。
+
+class Tag:
+    mut label: str
+    mut n: int
+
+    # `mut self` のメソッドの中の `self.f += ..`
+    fn note(mut self, let k: int) -> None:
+        self.label += "<" + str(k) + ">"
+        self.n += 1
+
+class Named:
+    mut name: str
+    mut size: int
+
+    # 利用者の `__init__`（欄の初期化の印が立つ前の書き込みは今までの道）
+    fn __init__(mut self, let base: str, let k: int) -> None:
+        self.name = base + "#" + str(k)
+        self.size = k
+
+# `t.f = t.f + <動かない葉>` を周ごとに（書き足し）
+fn grow(mut t: Tag, let n: int) -> int:
+    mut i = 0
+    while i < n:
+        t.label = t.label + "ab"
+        i += 1
+    return len(t.label)
+
+# `t.f += <式>`
+fn grow_aug(mut t: Tag, let n: int) -> str:
+    for i in range(n):
+        t.label += str(i) + ","
+    return t.label
+
+# 書き足す前に別の名前・要素が同じ箱を持つ（書き足しても変わらない）
+fn shared_before(mut t: Tag) -> list[str]:
+    let before = t.label
+    mut held: list[str] = [t.label]
+    t.label += "!"
+    t.label = t.label + "?"
+    return [before, held[0], t.label]
+
+# 値の先頭が欄でない連結・欄を 2 回読む連結
+fn rebuild(mut t: Tag, let k: int) -> str:
+    t.label = "[" + t.label + "]" + str(k)
+    t.label = t.label + "/" + t.label
+    return t.label
+
+fn methods(mut t: Tag, let n: int) -> str:
+    for i in range(n):
+        t.note(i)
+    return t.label + "|" + str(t.n)
+
+fn fails(let k: int) -> str:
+    if k < 0:
+        raise ValueError("negative " + str(k))
+    return "ok"
+
+# 値の評価が例外で戻る（欄は変わらない）
+fn guarded(mut t: Tag, let k: int) -> str:
+    try:
+        t.label = t.label + fails(k)
+        t.label += fails(k)
+    except ValueError as e:
+        return t.label + " / " + str(e)
+    return t.label
+
+fn named(let n: int) -> list[str]:
+    mut out: list[str] = []
+    for i in range(n):
+        let x = Named("x", i)
+        out.append(x.name)
+    return out
