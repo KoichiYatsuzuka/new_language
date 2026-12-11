@@ -1531,6 +1531,9 @@ pub struct ArRuntime {
     /// 生成コードは印が立っていない間、メソッドの文脈の切り替え（インタープリターの表の field 62 / 63）を呼ばない。
     /// （実行時の欄 22・もとはインタープリターの表の field 129〔古い `.arc` のために残してある〕・object_memory_plan.md 3-21 の ⅵ）
     pub restricted_members: *const std::sync::atomic::AtomicBool,
+    /// (札, 中身) → 生成コードが札つきの欄（`Any`・Union などのフィールド）へ数などを書いた後、欄から読み出しておいた前の値を捨てる。
+    /// 前の値が番地か箱のときだけ呼ぶ。（実行時の欄 23・object_memory_plan.md 3-21 の ⅷ）
+    pub drop_tagged: extern "C" fn(u64, u64),
 }
 
 /// 生成コードの `raise <値>` の箇所（実行時の欄 17 の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md

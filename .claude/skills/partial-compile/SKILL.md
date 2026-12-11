@@ -1057,6 +1057,12 @@ module whose `__len__` is a direct callee taking `let self` and returning `int`,
 passed; a receiver typed only by annotation goes through `emit_method_guard` and falls back to `CB_LEN`). A `mut self` `__len__` keeps
 `CB_LEN`. The builtin `len` only calls `__len__` and checks for `int` (`Interpreter::len_of`), so the value is the same.
 
+**Numbers written into tagged fields by address (3-21 ⅷ, `context.rs` `tagged_write_slot` / `emit_tagged_write`).** `obj.f = v` where `f`
+is a `mut` tagged slot (`SlotKind::Val`: `Any`, a Union …) of a slot class and `v` is an `int` / `float` / bool / `None` that the declared
+type accepts: after the checks of `emit_direct_write` (block, initialized, not frozen, not borrowed) the code reads the old two words,
+writes the tag (`value::tagged_tag`) and the body, and drops an old pointer / boxed value through runtime entry 23 `DROP_TAGGED(tag,
+body)` (`value::drop_tagged_parts`) after the new value is in place. Values are stored as they are (`store_field` does not promote).
+
 **Constructions appended by address (3-10 ⅴ, `expr/methods.rs`).** `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))` where the
 receiver's static type is `list[C]` (`NamedInstance` equal to the constructed class, `C` not in `copy_hook_classes`; `f` in `owned_ret_fns`
 with class `C`) — `mark_owned_append` marks the argument call before `gen_call` evaluates it, and `gen_call` keeps the result out of

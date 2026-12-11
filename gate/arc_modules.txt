@@ -75,6 +75,7 @@ native gate/ffi/test_modules/native_lazy_loop_save_module.ar
 native gate/ffi/test_modules/native_loop_copies_module.ar
 native gate/ffi/test_modules/native_set_add_num_module.ar
 native gate/ffi/test_modules/native_dunder_len_module.ar
+native gate/ffi/test_modules/native_tagged_write_module.ar
 native gate/ffi/test_modules/native_push_text_module.ar
 native gate/ffi/test_modules/native_let_copies_module.ar
 native gate/ffi/test_modules/native_let_copy_loop_module.ar

@@ -2433,6 +2433,122 @@ impl<'a> GenCtx<'a> {
         true
     }
 
+    /// 欄を持つクラス `class`（全フィールドが public）の札つきの欄（`Any`・Union などのフィールド・D-13）`attr` へ、型 `vt` の値 `v` を
+    /// 番地で書けるか（書けるなら (slot, 塊の先頭からの位置)）。フィールドが `mut` で、値が数・真偽値・`None`（ハンドルの定数 `0`）で、
+    /// 宣言の型がその値を受けるとき（`Any`・その型を含む Union）だけ。格納の規則（`InstanceData::store_field`）は札つきの欄の値を
+    /// 変えずに置く（`int` は `float` にしない）ので、生成コードも値の札のまま置く（object_memory_plan.md 3-21 の ⅷ）。
+    ///
+    /// 例: `mut u: Optional[int]` へ `int` は書ける・`float` は書けない（静的な誤り）、`mut a: Any` へは数・真偽値・`None` が書ける
+    pub(super) fn tagged_write_slot(&self, class: &str, attr: &str, v: &str, vt: Ty) -> Option<(usize, usize)> {
+        use crate::interpreter::value::{block, SlotKind};
+        use crate::type_check::InferredType as T;
+        if self.terminated {
+            return None;
+        }
+        let sc = self.slot_classes.get(class).filter(|sc| sc.all_public)?;
+        let idx = sc.fields.iter().position(|(n, _)| n == attr)?;
+        if !sc.fields[idx].1 || sc.slots[idx].kind != SlotKind::Val {
+            return None;
+        }
+        let want = match vt {
+            Ty::Int => T::Int,
+            Ty::Float => T::Float,
+            // 真偽値はハンドルの定数（`TL_TRUE` = 1 / `TL_FALSE` = 2・リテラルの `True` / `False` もこの形）・`None` は 0
+            Ty::Bool => T::Bool,
+            Ty::Handle if v == "0" => T::None,
+            Ty::Handle if v == "1" || v == "2" => T::Bool,
+            Ty::Handle => return None,
+        };
+        let ann = &self.all_class_fields.get(class)?.iter().find(|(n, _)| n == attr)?.1;
+        let ok = match T::from_ann(ann)? {
+            T::Any => true,
+            T::Union(members) => members.contains(&want),
+            _ => false,
+        };
+        ok.then(|| (idx, block::field_offset(sc.slots[idx].word as usize * 8)))
+    }
+
+    /// `obj.attr = v`（受け手のクラス `class`・値は数・真偽値・`None`）を、札つきの欄へ**番地で書く**（[`Self::tagged_write_slot`]・
+    /// object_memory_plan.md 3-21 の ⅷ）。出せなければ何も出さずに `false`。出すコード:
+    /// 1. 塊の番地を得る（[`Self::emit_block_src`]・クラスが表のとおりでなければ空 → 今までのコールバック）
+    /// 2. 欄が初期化済みで、インスタンスが不変でなく、誰も借りていないこと（[`Self::emit_direct_write`] と同じ）
+    /// 3. 前の値の 2 語を読み、札と中身を書き、前の値が番地か箱（札が `BOOL` より大きい）なら実行時の表の `CB_DROP_TAGGED` で捨てる
+    ///    （新しい値を置いてから捨てる）
+    pub(super) fn emit_tagged_write(&mut self, class: &str, src: BlockSrc<'_>, attr: &str, v: &str, vt: Ty) -> bool {
+        use crate::interpreter::value::{block, tagged_tag as tag};
+        let Some((idx, offset)) = self.tagged_write_slot(class, attr, v, vt) else { return false };
+        let init_bit = block::init_bit(idx);
+        let Some((p, ic)) = self.emit_block_src(class, src) else { return false };
+        let (bchk, bfast, bdrop, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let isnull = self.fresh_reg();
+        self.ec(&format!("{isnull} = icmp eq ptr {p}, null"));
+        self.br_cond(&isnull, &bslow, &bchk);
+
+        self.start_block(&bchk);
+        let flp = self.block_flags_ptr(&p);
+        let head = self.fresh_reg();
+        self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
+        let imm = self.fresh_reg();
+        // LLVM の整数の定数は符号つきの 10 進で書く
+        self.ec(&format!("{imm} = and i64 {head}, {}", (block::IMMUTABLE | init_bit) as i64));
+        let frozen = self.fresh_reg();
+        self.ec(&format!("{frozen} = icmp ne i64 {imm}, {}", init_bit as i64));
+        let free = self.emit_borrow_ok(&p, true);
+        let busy = self.fresh_reg();
+        self.ec(&format!("{busy} = xor i1 {free}, true"));
+        let stop = self.fresh_reg();
+        self.ec(&format!("{stop} = or i1 {frozen}, {busy}"));
+        self.br_cond(&stop, &bslow, &bfast);
+
+        self.start_block(&bfast);
+        let (t, body) = match vt {
+            Ty::Int => (tag::INT, v.to_string()),
+            Ty::Float => {
+                let b = self.fresh_reg();
+                self.ec(&format!("{b} = bitcast double {v} to i64"));
+                (tag::FLOAT, b)
+            }
+            Ty::Bool => {
+                // 真偽値はハンドルの定数（`TL_TRUE` = 1 / `TL_FALSE` = 2）。欄の中身は 1 / 0
+                let c = self.fresh_reg();
+                self.ec(&format!("{c} = icmp eq i64 {v}, 1"));
+                let b = self.fresh_reg();
+                self.ec(&format!("{b} = zext i1 {c} to i64"));
+                (tag::BOOL, b)
+            }
+            Ty::Handle if v == "1" => (tag::BOOL, "1".to_string()),
+            Ty::Handle if v == "2" => (tag::BOOL, "0".to_string()),
+            Ty::Handle => (tag::NONE, "0".to_string()),
+        };
+        let tp = self.fresh_reg();
+        self.ec(&format!("{tp} = getelementptr inbounds i8, ptr {p}, i64 {offset}"));
+        let bp = self.fresh_reg();
+        self.ec(&format!("{bp} = getelementptr inbounds i8, ptr {p}, i64 {}", offset + 8));
+        let old_t = self.fresh_reg();
+        self.ec(&format!("{old_t} = load i64, ptr {tp}, align 8"));
+        let old_b = self.fresh_reg();
+        self.ec(&format!("{old_b} = load i64, ptr {bp}, align 8"));
+        self.ec(&format!("store i64 {body}, ptr {bp}, align 8"));
+        self.ec(&format!("store i64 {t}, ptr {tp}, align 8"));
+        let held = self.fresh_reg();
+        self.ec(&format!("{held} = icmp ugt i64 {old_t}, {}", tag::BOOL));
+        self.br_cond(&held, &bdrop, &bdone);
+
+        self.start_block(&bdrop);
+        self.call_cb(CB_DROP_TAGGED, &[format!("i64 {old_t}"), format!("i64 {old_b}")]);
+        self.br(&bdone);
+
+        self.start_block(&bslow);
+        let region = matches!(src, BlockSrc::Field { .. } | BlockSrc::Owned { .. } | BlockSrc::OwnedField { .. } | BlockSrc::Gated { .. }).then(|| self.begin_fallback_region()).flatten();
+        let h = self.block_src_handle(src, ic);
+        self.emit_attr_assign_typed(&h, attr, v, vt);
+        self.end_fallback_region(region);
+        self.br(&bdone);
+
+        self.start_block(&bdone);
+        true
+    }
+
     /// `obj.attr = v` を**箇所ごとの書き込みの IC 付きで**行う（2-3・VM の `SetAttr` と同じ `attr_assign_ic`）。
     /// セルは読み出しとは別（`attr_assign_ic` の doc）。
     pub(super) fn emit_attr_assign(&mut self, oh: &str, attr: &str, vh: &str) {

@@ -506,6 +506,8 @@ fn cb_can_fail(field: usize) -> bool {
             | CB_OBJ_RC_SLOW | CB_OBJ_TO_HANDLE | CB_HANDLE_OBJ | CB_ALLOC_INSTANCE | CB_ALLOC_INSTANCE_DESC | CB_OBJ_GIVE_HANDLE
             // 部分が定数・数・`str` の欄や置き場だけの連結（3-13 の ⅰ・文字列でない値が来ない）
             | CB_STR_CONCAT_INTO
+            // 前の値を捨てるだけ（3-21 の ⅷ）
+            | CB_DROP_TAGGED
     )
 }
 
@@ -699,6 +701,7 @@ const CB_CHECK_PY_ATTR:     usize = 127;
 const CB_INT_OVERFLOW:      usize = RT_BASE + 3; // 実行時の表（もとは field 128）
 /// データの番地（関数ではない・speed_plan.md 5-2）: private / protected のメンバーを持つクラスが定義されたかの印
 const CB_RESTRICTED_MEMBERS: usize = RT_BASE + 22; // 実行時の表（もとは field 129・3-21 の ⅵ）
+const CB_DROP_TAGGED: usize = RT_BASE + 23; // 実行時の表（札つきの欄の前の値を捨てる・3-21 の ⅷ）
 /// `for x in <list[クラス]>` を要素を積まずに回る入口（object_memory_plan.md 3-1 の ⅱ の ⑤・`iter_begin_pinned`）
 const CB_ITER_BEGIN_PINNED: usize = 130;
 const CB_MAKE_SEQ_OF:       usize = 131;
@@ -953,6 +956,7 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_HANDLED_IS       => ("i32",    "i64"),
         CB_HANDLED_ADDR     => ("ptr",    ""),
         CB_RERAISE          => ("void",   ""),
+        CB_DROP_TAGGED      => ("void",   "i64, i64"),
         CB_END_HANDLING     => ("void",   ""),
         CB_PENDING_FLAG     => ("ptr",    ""),
         CB_CALL_METHOD_FAST_LIT => ("i64", "i32, i64, ptr, i32, i32, i32"),
@@ -973,9 +977,9 @@ fn module_header() -> &'static str {
 
 @CB = internal global ptr null
 
-; ArRuntime: 23 fields (the runtime table, object_memory_plan.md D-18 / 3-18: what can be served without the interpreter;
+; ArRuntime: 24 fields (the runtime table, object_memory_plan.md D-18 / 3-18: what can be served without the interpreter;
 ; fields 13, 14 and 22 are data pointers)
-%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
+%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
 
 @RT = internal global ptr null
 

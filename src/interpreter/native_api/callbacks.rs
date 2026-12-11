@@ -250,6 +250,7 @@ pub(crate) static RUNTIME: ArRuntime = ArRuntime {
     handled_addr: ar_handled_addr,
     reraise: ar_reraise,
     restricted_members: &crate::interpreter::value::RESTRICTED_MEMBERS,
+    drop_tagged: ar_drop_tagged,
 };
 
 #[cfg(test)]

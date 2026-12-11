@@ -42,7 +42,7 @@ pub(crate) use thread_classes::register_task_classes;
 pub(crate) use thread_classes::hold as hold_thread_class;
 pub use class_ptr::*;
 pub use list_data::*;
-pub(crate) use tagged_slot::{tag as tagged_tag, view as view_tagged, write_light as write_light_tagged};
+pub(crate) use tagged_slot::{drop_parts as drop_tagged_parts, tag as tagged_tag, view as view_tagged, write_light as write_light_tagged};
 pub use collections::*;
 pub use objects::*;
 pub use native::*;

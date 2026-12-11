@@ -4321,3 +4321,35 @@ fn count(mut c: Counter) -> int:
     assert!(!count.contains("@Counter____len___"), "{count}");
     assert!(count.lines().any(|l| l.ends_with(&len_gep)), "{count}");
 }
+
+/// 札つきの欄（`Any`・Union のフィールド）へ数・真偽値・`None` を書くと、塊の欄へ札と中身を書き、前の値が番地か箱なら実行時の表の
+/// `CB_DROP_TAGGED` で捨てる（object_memory_plan.md 3-21 の ⅷ）。5 つの書き込みがどれも番地の道を持つ。
+#[test]
+fn numbers_are_written_into_tagged_fields_by_address() {
+    let src = "\
+class Slot:
+    mut best: Union[int, None]
+    mut any: Any
+    mut name: Union[str, None]
+
+fn put(mut s: Slot, let k: int) -> None:
+    s.best = k
+    s.best = None
+    s.any = 1.5
+    s.any = True
+    s.name = None
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = ir.find("define internal i64 @put_impl(").unwrap_or_else(|| panic!("{ir}"));
+    let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
+    let drops = body.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_DROP_TAGGED))).count();
+    assert_eq!(drops, 5, "{}", body.join("\n"));
+    use crate::interpreter::value::tagged_tag as tag;
+    for t in [tag::INT, tag::NONE, tag::FLOAT, tag::BOOL] {
+        assert!(body.iter().any(|l| l.trim_start().starts_with(&format!("store i64 {t}, ptr"))), "tag {t}: {}", body.join("\n"));
+    }
+}
