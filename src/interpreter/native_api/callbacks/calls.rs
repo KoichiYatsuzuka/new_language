@@ -696,6 +696,28 @@ pub(super) extern "C" fn ar_list_push_num(list_h: i64, bits: i64, kind: i32) {
     }
 }
 
+/// field 162（object_memory_plan.md 3-14 の ⅸ）: `s.add(<int>)`（受け手が静的に `set`）。数を箱に入れずに足し、アリーナに何も積まない
+/// （`CALL_METHOD_FAST` は数の箱と、結果の `None` を返すので積む箇所に数えられ、ループの周ごとの巻き戻しを呼んでいた）。
+/// 足し方は VM の `s.add(v)` の速い道（`method_fast_borrowed`）と同じ。決まらなければ（受け手が `set` でない・借りられない）
+/// 数を積んで名前の呼び出しへ（field 102 の遅い道と同じ）。
+pub(super) extern "C" fn ar_set_add_num(set_h: i64, n: i64) {
+    use crate::interpreter::FastMethod;
+    let done = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return true;
+        }
+        match st.arena.get(set_h as usize) {
+            Some(set @ Value::Set(_)) => crate::interpreter::method_fast_borrowed(FastMethod::Add, set, &[&Value::Int(n)]).is_some(),
+            _ => false,
+        }
+    });
+    if !done {
+        let h = push_handle(Value::Int(n));
+        call_method_common(set_h, "add", &h, 1, Some(u32::MAX), None, 0);
+    }
+}
+
 /// field 134（object_memory_plan.md 3-1 の ⅴ の ①）: `<obj>.<f>.append(<数>)`（`f` は欄を持つクラスの `list` の欄）。`slot` が空でなければ
 /// 欄の番地で、リストをアリーナに積まずに数を入れる。空なら `list_h`（今までの読み出しで得たハンドル）で field 102 と同じ。
 /// 並びに入らない数（型の穴）は、リストを積んで名前の呼び出しへ（field 102 と同じく、そちらが誤りにする）。

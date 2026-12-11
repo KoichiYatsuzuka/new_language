@@ -207,6 +207,7 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_STR_CHAR_INTO, "STR_CHAR_INTO", Runtime),
     (CB_STR_CHAR_INTO_H, "STR_CHAR_INTO_H", Handle),
     (CB_STR_CHAR_AT, "STR_CHAR_AT", Handle),
+    (CB_SET_ADD_NUM, "SET_ADD_NUM", Handle),
     (CB_COPY_NUM_LIST, "COPY_NUM_LIST", Runtime),
 ];
 

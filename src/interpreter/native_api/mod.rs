@@ -1397,6 +1397,9 @@ pub struct ArCallbacks {
     // ── `except E` の記述での照合（field 161・object_memory_plan.md 3-20 の ⅴ） ──
     /// (例外のハンドル, コンパイル時に決めた `E` の先祖の並びの 1 つ) → 1 合う / 0 合わない / 2 ここでは決めない（field 123 へ）
     pub exc_is: extern "C" fn(i64, u64) -> i32,
+    // ── `set` へ数を足す（field 162・object_memory_plan.md 3-14 の ⅸ） ──
+    /// (`set` のハンドル, 生の整数) → `s.add(n)`。数を箱に入れず、何も積まない（受け手が `set` でなければ名前の呼び出しへ）
+    pub set_add_num: extern "C" fn(i64, i64),
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

@@ -1,0 +1,37 @@
+# native_set_add_num_module.ar — `set[int]` へ整数を足す `s.add(n)` は、数を箱に入れず何も積まない（object_memory_plan.md 3-14 の ⅸ）
+# gate/ffi/native_set_add_num.ar が読む
+
+# ループで足す（重なる値・負の数・大きな数）
+fn multiples(let n: int) -> list[Any]:
+    mut s: set[int] = {0}
+    for i in range(n):
+        s.add((i * 7) % 10 - 5)
+        s.add(i * 4611686018427387)
+    return [len(s), 0 in s, -5 in s, 4 in s, 4611686018427387 in s]
+
+# `mut` で受けた呼ぶ側の `set` へ足す
+fn fill(mut s: set[int], let k: int) -> None:
+    mut i = 0
+    while i < k:
+        s.add(i % 3)
+        i += 1
+
+# 周をまたいで持つ文字列と並べて足す
+fn tagged(let n: int) -> str:
+    mut s: set[int] = set()
+    mut tag = "none"
+    for i in range(n):
+        s.add(i % 4)
+        if i % 5 == 4:
+            tag = "t" + str(len(s))
+    return tag
+
+# 足した数を回して読む
+fn total(let xs: list[int]) -> int:
+    mut s: set[int] = set()
+    for x in xs:
+        s.add(x)
+    mut t = 0
+    for v in s:
+        t += v
+    return t

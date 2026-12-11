@@ -2758,3 +2758,37 @@ fn plain_list_binding_copies_only_when_shared() {
         assert_eq!(bind(&mut interp, mode, empty, Some(0)).addr(), r, "empty");
     }
 }
+
+/// field 162（object_memory_plan.md 3-14 の ⅸ）: `s.add(<int>)` は数を箱に入れずに足し、アリーナに何も積まない。結果は番号で呼ぶ道
+/// （field 100）と同じ。受け手が `set` でなければ名前の呼び出しへ回り、同じ誤りになる。誤りが積まれていれば何もしない。
+#[test]
+fn set_add_num_agrees_with_the_method_call() {
+    use crate::interpreter::FastMethod;
+    let mut interp = crate::interpreter::Interpreter::new();
+    with_state(|s| s.borrow_mut().interp_ptr = &mut interp);
+    let set = || Value::Set(crate::interpreter::SetRef::new(vec![Value::Int(7), Value::str("a")].into()));
+    let (fast, by_number) = (push_handle(set()), push_handle(set()));
+    for n in [7, -3, 0, 7, i64::MAX, -3] {
+        let before = with_state(|s| s.borrow().arena.len());
+        ar_set_add_num(fast, n);
+        assert_eq!(with_state(|s| s.borrow().arena.len()), before, "s.add({n}) pushed nothing");
+        let arg = ar_make_int(n);
+        ar_call_method_fast(FastMethod::Add as i32, by_number, &arg, 1, 0);
+        assert_eq!(take_error(), None);
+    }
+    assert_eq!(format!("{:?}", clone_value_at(fast)), format!("{:?}", clone_value_at(by_number)));
+    // `set` でない受け手は名前の呼び出しへ（同じ誤り）
+    let not_set = push_handle(Value::Int(5));
+    ar_set_add_num(not_set, 1);
+    let named = take_error();
+    assert!(named.as_deref().is_some_and(|e| e.contains("add")), "{named:?}");
+    let arg = ar_make_int(1);
+    ar_call_method_fast(FastMethod::Add as i32, not_set, &arg, 1, 0);
+    assert_eq!(take_error(), named);
+    // 誤りが積まれている
+    with_state(|s| s.borrow_mut().error.set("ValueError: before".into()));
+    ar_set_add_num(fast, 12345);
+    assert_eq!(take_error().as_deref(), Some("ValueError: before"));
+    assert!(!format!("{:?}", clone_value_at(fast)).contains("12345"));
+    with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
+}

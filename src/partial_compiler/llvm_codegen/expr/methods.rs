@@ -495,6 +495,13 @@ impl<'a> GenCtx<'a> {
             }
             return Some("0".to_string()); // `None`
         }
+        // `set[int]` への整数の追加は、数を箱に入れずに足す（何も積まない・object_memory_plan.md 3-14 の ⅸ）。要素の型が `int` でない
+        // `set` は今までどおり（`set[float]` へ整数を足す形の値は VM の道に任せる）
+        let is_set = matches!(self.value_ty(object), Some(crate::type_check::InferredType::SetOf(t)) if *t == crate::type_check::InferredType::Int);
+        if let (M::Add, true, [(v, Ty::Int)]) = (id, is_set, arg_exprs) {
+            self.call_cb(CB_SET_ADD_NUM, &[format!("i64 {oh}"), format!("i64 {v}")]);
+            return Some("0".to_string()); // `None`
+        }
         let mask = self.method_mut_mask(object, args);
         let handles: Vec<String> = arg_exprs.iter().map(|(v, vt)| self.to_handle(v, *vt)).collect();
         let (arr, n) = if handles.is_empty() {

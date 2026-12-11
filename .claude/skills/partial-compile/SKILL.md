@@ -804,6 +804,10 @@ counted as a push but `call_copy_cb` sets `unmarked_push` (so `call_cb` uses `no
 into the loop marks (`note_pushed_if`) — rounds that only borrowed are not rewound. A pushing callee returning `int` / `float`
 keeps its save/rewind: deferring would keep what the callee pushed (Python objects too) alive to the end of the round, unlike the VM
 (`gate/ffi/self_rewind.ar`). `save_before_call` passes `CallSave::Loop` through with a `note_push` (the `_fast` path).
+`set[int]` adds (3-14 ⅸ): `emit_fast_method` sends `s.add(<int>)` on a receiver typed `set[int]` to field 162 `set_add_num(set_h, n)`
+(void; the number is not boxed and nothing is pushed, so a loop that only adds needs no per-round rewind). It adds through the same
+`method_fast_borrowed` as the VM; a receiver that is not a `set` falls back to the call by name. Other element types keep
+`CB_CALL_METHOD_FAST`. Adding a `str` still makes a handle (the argument is evaluated before the method is chosen).
 
 **Calls inside a rewinding loop (object_memory_plan.md 3-1 ⅴ ③).** `loop_stack` entries carry a third field: whether the
 loop rewinds every round (`pre_pos` reachable, not a typed variant). In such a loop body, a direct call (`call_impl`) to a

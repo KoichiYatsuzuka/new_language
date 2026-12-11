@@ -4167,3 +4167,37 @@ fn counted(mut xs: list[int], let n: int) -> int:
     assert_eq!(count("counted", super::CB_COMPACT_MANY), 0);
     assert_eq!((count("counted", super::CB_ARENA_SAVE), count("counted", super::CB_ARENA_COMPACT)), (1, 1));
 }
+
+/// `set[int]` へ整数を足す `s.add(n)` は `CB_SET_ADD_NUM`（数を箱に入れず何も積まない・object_memory_plan.md 3-14 の ⅸ）。ループの周ごとの
+/// 巻き戻しも要らない。要素の型が `int` でない `set` は今までどおり番号で呼ぶ（`CB_CALL_METHOD_FAST`）。
+#[test]
+fn set_adds_of_ints_push_nothing() {
+    let src = "\
+fn ints(let n: int) -> int:
+    mut s: set[int] = {0}
+    for i in range(n):
+        s.add(i * 3)
+    return len(s)
+
+fn floats(let n: int) -> int:
+    mut s: set[float] = {0.5}
+    for i in range(n):
+        s.add(float(i))
+    return len(s)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<&str> {
+        let start = ir.find(&format!("define internal i64 @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect()
+    };
+    let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    assert_eq!(
+        (count("ints", super::CB_SET_ADD_NUM), count("ints", super::CB_MAKE_INT), count("ints", super::CB_CALL_METHOD_FAST), count("ints", super::CB_COMPACT_MANY)),
+        (1, 0, 0, 0)
+    );
+    assert_eq!((count("floats", super::CB_SET_ADD_NUM), count("floats", super::CB_CALL_METHOD_FAST)), (0, 1));
+}

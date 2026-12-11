@@ -1,0 +1,11 @@
+# native_set_add_num.ar — `set[int]` へ整数を足す `s.add(n)` を、数を箱に入れずに行う（object_memory_plan.md 3-14 の ⅸ）
+import test_modules.native_set_add_num_module as m
+from ..lib.check import check_eq
+
+check_eq(m.multiples(1000), [1009, True, True, True, True], "duplicates, negatives and large numbers")
+mut s: set[int] = {10}
+m.fill(s, 7)
+check_eq(len(s), 4, "the caller's set grew")
+check_eq(0 in s and 2 in s and 10 in s, True, "the added numbers")
+check_eq(m.tagged(23), "t4", "a str kept across rounds")
+check_eq(m.total([3, 1, 3, 2, 1, 5]), 11, "each number once")
