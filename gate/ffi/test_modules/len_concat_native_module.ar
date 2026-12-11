@@ -1,0 +1,81 @@
+# len_concat_native_module.ar — len_concat_native.ar のコンパイル済みの側（object_memory_plan.md 3-1 の ⅴ の ⑤）
+#
+# 生成コードは `len(..)` を、文字列を作らずに数える: 連結の連なり（リテラル・`str(n)` の `int`・`str` の欄の文字数を足す）、
+# `str` の欄だけ、`str` を返す関数・メソッドの `$len` の変種（`return e` が `len(e)` を返す）。数えられない部分（`float`・ほかの値）が
+# あれば今までどおり文字列を作って数える。どれも VM と同じ値・同じ誤りになること。
+
+class Tag:
+    mut name: str
+    mut n: int
+    mut ratio: float
+
+    fn label(let self) -> str:
+        return self.name + "#" + str(self.n)
+
+    fn label_fmt(let self) -> str:
+        return f"[{self.name}:{self.n}]"
+
+    # `float` の部分は文字列を作って数える
+    fn label_float(let self) -> str:
+        return self.name + "=" + str(self.ratio)
+
+    # 途中の return
+    fn short(let self, let limit: int) -> str:
+        if self.n > limit:
+            return "big"
+        return self.name + str(self.n)
+
+    fn twice(let self) -> str:
+        return self.name + self.name
+
+    fn rename(mut self, let s: str) -> str:
+        self.name = s
+        return self.name + "!"
+
+class Partial:
+    mut name: str
+    mut n: int
+
+    fn __init__(mut self, let fill: bool) -> None:
+        if fill:
+            self.name = "p"
+        self.n = 7
+
+    fn label(let self) -> str:
+        return self.name + "?" + str(self.n)
+
+fn word(let k: int) -> str:
+    return "w" + str(k)
+
+fn word_or_empty(let k: int) -> str:
+    if k < 0:
+        return ""
+    return str(k) + "語"
+
+fn total_labels(mut tags: list[Tag]) -> int:
+    mut total = 0
+    for t in tags:
+        total += len(t.label())
+    return total
+
+fn lens(mut tags: list[Tag]) -> list[int]:
+    mut out: list[int] = []
+    for t in tags:
+        out.append(len(t.label()))
+        out.append(len(t.label_fmt()))
+        out.append(len(t.label_float()))
+        out.append(len(t.short(5)))
+        out.append(len(t.twice()))
+    return out
+
+fn direct_lens(let t: Tag, let k: int) -> list[int]:
+    return [len(t.name), len(t.name + "-" + str(k)), len(str(k) + "x"), len(word(k)), len(word_or_empty(k)), len(t.label())]
+
+fn renamed_len(mut t: Tag, let s: str) -> int:
+    return len(t.rename(s))
+
+fn partial_len(let p: Partial) -> int:
+    return len(p.label())
+
+fn partial_name_len(let p: Partial) -> int:
+    return len(p.name + "!" + str(p.n))

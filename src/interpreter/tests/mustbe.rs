@@ -20,7 +20,7 @@ fn test_mustbe_primitive_fail() {
     assert!(exc.is_some());
     let err = exc.unwrap();
     if let Value::Instance(rc) = &err.exception {
-            assert_eq!(rc.borrow().class.name, "TypeError");
+            assert_eq!(rc.borrow().class().name, "TypeError");
         } else { panic!("expected TypeError instance"); }
 }
 
@@ -45,7 +45,7 @@ fn test_mustbe_list_fail() {
     assert!(exc.is_some());
     let err = exc.unwrap();
     if let Value::Instance(rc) = &err.exception {
-        assert_eq!(rc.borrow().class.name, "TypeError");
+        assert_eq!(rc.borrow().class().name, "TypeError");
     } else { panic!("expected TypeError instance"); }
 }
 
@@ -64,7 +64,7 @@ fn test_mustbe_function_fail() {
     assert!(exc.is_some());
     let err = exc.unwrap();
     if let Value::Instance(rc) = &err.exception {
-        assert_eq!(rc.borrow().class.name, "TypeError");
+        assert_eq!(rc.borrow().class().name, "TypeError");
     } else { panic!("expected TypeError instance"); }
 }
 
@@ -90,7 +90,7 @@ fn test_mustbe_class_without_call_fails_function() {
     assert!(exc.is_some());
     let err = exc.unwrap();
     if let Value::Instance(rc) = &err.exception {
-        assert_eq!(rc.borrow().class.name, "TypeError");
+        assert_eq!(rc.borrow().class().name, "TypeError");
     } else { panic!("expected TypeError instance"); }
 }
 
@@ -159,7 +159,7 @@ let g = r mustbe Greetable
     assert!(exc.is_some());
     let err = exc.unwrap();
     if let Value::Instance(rc) = &err.exception {
-        assert_eq!(rc.borrow().class.name, "TypeError");
+        assert_eq!(rc.borrow().class().name, "TypeError");
     } else { panic!("expected TypeError instance"); }
 }
 

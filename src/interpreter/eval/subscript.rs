@@ -1,7 +1,6 @@
 // eval/subscript.rs — 添字アクセス・代入: value_matches_type、subscript 取得(スライス含む)、setitem、反復対象の収集。
 
 use {
-    std::rc::Rc,
     crate::interpreter::{
         Interpreter, SliceValue, Value,
     },
@@ -49,7 +48,7 @@ impl Interpreter {
             }
             _ => {
                 if let Value::Instance(inst) = val {
-                    inst.borrow().class.name == type_name
+                    inst.borrow().class().name == type_name
                 } else {
                     false
                 }
@@ -89,7 +88,7 @@ impl Interpreter {
     /// `key` が `Value::Slice` の場合はスライス処理を行い、新たなリスト/文字列/タプルを返す。
     pub(crate) fn eval_subscript(&mut self, obj: Value, key: Value) -> Result<Value, String> {
         if let Value::Slice(s) = &key {
-            return self.eval_subscript_slice(obj, Rc::clone(s));
+            return self.eval_subscript_slice(obj, s.clone());
         }
         match obj {
             Value::List(items) => {
@@ -105,7 +104,7 @@ impl Interpreter {
                 if actual < 0 || actual >= len {
                     return Err(format!("IndexError: list index {} out of range", idx));
                 }
-                Ok(borrowed[actual as usize].clone())
+                Ok(borrowed.value_at(actual as usize))
             }
             Value::FrozenList { ref state, ref layout } => {
                 let idx = value_as_index(&key).ok_or_else(|| {
@@ -189,7 +188,7 @@ impl Interpreter {
 
     /// スライス添字 `obj[begin:end:step]` を評価する。
     /// リスト → 新しいリスト、文字列 → 新しい文字列、タプル → 新しいタプルを返す。
-    pub(crate) fn eval_subscript_slice(&mut self, obj: Value, s: Rc<SliceValue>) -> Result<Value, String> {
+    pub(crate) fn eval_subscript_slice(&mut self, obj: Value, s: crate::interpreter::ShRc<SliceValue>) -> Result<Value, String> {
         match obj {
             // スライスをそのまま渡す（境界を決めるのは相手・CPython と同じ・2-3）。
             // カスタムクラス: __getitem__ にスライスオブジェクトを渡して委譲する
@@ -219,7 +218,7 @@ impl Interpreter {
     pub(crate) fn eval_setitem_slice(
         &mut self,
         obj: Value,
-        s: Rc<SliceValue>,
+        s: crate::interpreter::ShRc<SliceValue>,
         rhs: Value,
     ) -> Result<(), String> {
         match obj {
@@ -269,7 +268,7 @@ impl Interpreter {
                         ));
                     }
                     for (new_val, &idx) in new_vals.into_iter().zip(indices.iter()) {
-                        borrowed[idx] = new_val;
+                        borrowed.set(idx, new_val);
                     }
                 }
                 Ok(())
@@ -312,7 +311,7 @@ impl Interpreter {
                         idx
                     ));
                 }
-                borrowed[actual as usize] = rhs;
+                borrowed.set(actual as usize, rhs);
                 Ok(())
             }
             Value::Dict(d) => {

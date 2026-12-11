@@ -162,14 +162,14 @@ pub fn each_subpart(expr: &Expr, f: &mut impl FnMut(SubPart<'_>)) {
             }
         }
         // ⚠ `*other`（`SeqEntry::Spread`）も中の式は普通に歩く。
-        Expr::List(items) | Expr::Tuple(items) | Expr::Set(items) => {
+        Expr::List(items, _) | Expr::Tuple(items) | Expr::Set(items) => {
             for x in items {
                 f(SubPart::Plain(match x {
                     crate::ast::SeqEntry::Item(e) | crate::ast::SeqEntry::Spread(e) => e,
                 }));
             }
         }
-        Expr::Dict(entries) => {
+        Expr::Dict(entries, _) => {
             for e in entries {
                 match e {
                     crate::ast::DictEntry::Pair(k, v) => {

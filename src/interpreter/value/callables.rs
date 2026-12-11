@@ -51,9 +51,9 @@ impl FnGroup {
     /// `j` 番目のメンバーの、組つきの関数の値。
     pub fn member_value(self: &Rc<Self>, j: usize) -> Value {
         match &self.members[j] {
-            GroupMember::Fn(f) => Value::Function(Rc::new(FnValue { native: Default::default(), group: Some(self.clone()), ..(**f).clone() })),
+            GroupMember::Fn(f) => Value::Function(crate::interpreter::PtRef::new(Rc::new(FnValue { native: Default::default(), group: Some(self.clone()), ..(**f).clone() }))),
             GroupMember::Gen(g) => {
-                Value::GeneratorFn(Rc::new(GeneratorFnValue { group: Some(self.clone()), ..(**g).clone() }))
+                Value::GeneratorFn(crate::interpreter::PtRef::new(Rc::new(GeneratorFnValue { group: Some(self.clone()), ..(**g).clone() })))
             }
         }
     }
@@ -118,6 +118,27 @@ pub struct GenProducer {
     pub(crate) self_class: Option<std::rc::Rc<super::ClassValue>>,
     /// 定義したモジュールの大域（再開のたびに張り直す・[`FnValue::globals`]）。
     pub(crate) globals: u32,
+    /// 生きているジェネレータの表（`Interpreter::live_generators`）の行（終了時に `finally` を走らせる）。本体を捨てると空になる。
+    // 読まない（捨てるときに `GenLink` の `Drop` が行を消す）
+    #[allow(dead_code)]
+    pub(crate) link: GenLink,
+}
+
+/// 生きているジェネレータの表（`Interpreter::live_generators`）の 1 行と本体を結ぶ印（object_memory_plan.md 2-10 の ⅳ）。
+/// 行は塊の番地（[`super::GenRef::addr`]）を持ち、本体（[`GenProducer`]）を捨てると 0 にする。
+///
+/// ⚠ 以前は表が `Weak<RefCell<GeneratorState>>` を持っていた。ジェネレータの状態を印を持てる参照（`GenRef`・弱い参照なし）に
+///   したので、本体の側から行を消す形にした。ほかのスレッドで最後の参照を捨てた（中身を残した・`CollKind::may_drop_here`）
+///   ジェネレータは行が残り、持ち主のスレッドが終了時に閉じる。
+///
+/// 例: `let link = Rc::new(Cell::new(0)); let p = GenProducer { link: GenLink(link.clone()), .. };`
+pub(crate) struct GenLink(pub(crate) std::rc::Rc<std::cell::Cell<usize>>);
+
+impl Drop for GenLink {
+    /// 表の行を空にする（本体を捨てた）。
+    fn drop(&mut self) {
+        self.0.set(0);
+    }
 }
 
 // ⚠ `Chunk` は `Debug` を実装しないので手書きする。
@@ -168,6 +189,9 @@ pub struct GeneratorState {
     /// **尽きたら `None`**。
     /// 進めるのは `Interpreter::gen_next_pair` だけ（進めている間は取り出してあり、`running` が真）。
     pub(crate) pairs: Option<Box<PairSource>>,
+    /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときに印を立てたスレッドが
+    /// 書く。ほかのスレッドが使うと誤り（object_memory_plan.md 2-10 の ⅳ）。
+    pub(crate) owner: u64,
 }
 
 /// 2 つの値の組を 1 つずつ作る反復子（[`GeneratorState::pairs`]）。組（`tuple`）を作るかは取り出す側が決める
@@ -178,9 +202,9 @@ pub struct GeneratorState {
 #[derive(Debug)]
 pub(crate) enum PairSource {
     /// `enumerate(source, start)`: `next` は次の番号。
-    Enumerate { source: Rc<RefCell<GeneratorState>>, next: i64 },
+    Enumerate { source: crate::interpreter::value::GenRef, next: i64 },
     /// `zip(first, second)`。`first` が尽きたら `second` は進めない。
-    Zip { first: Rc<RefCell<GeneratorState>>, second: Rc<RefCell<GeneratorState>> },
+    Zip { first: crate::interpreter::value::GenRef, second: crate::interpreter::value::GenRef },
     /// `for k, v in d.items()` の、回り始めたときの辞書の写し（`d.items()` のリストと同じく、途中で辞書を変えても変わらない）。
     /// `index` は次の位置。
     Items { entries: Vec<(Value, Value)>, index: usize },
@@ -215,7 +239,8 @@ impl GeneratorState {
     /// 手元に並んでいる次の値（あれば位置を進める）。⚠ 並んでいる値を先に渡す規則はここだけ（`Interpreter::gen_next` も使う）。
     #[inline]
     pub(crate) fn take_ready(&mut self) -> Option<&Value> {
-        if self.poisoned {
+        // 写せなかった写しと、ほかのスレッドが持ち主の共有中のジェネレータ（`Interpreter::gen_next` が誤りにする・2-10 の ⅳ）
+        if self.poisoned || super::owned_elsewhere(self.owner) {
             return None;
         }
         let v = self.values.get(self.index)?;
@@ -238,7 +263,7 @@ impl GeneratorState {
     /// ⚠ フィールドを直接並べる形は 14 箇所あり、B13 だけで 3 回（`producer` /
     /// `running` / `poisoned`）全箇所を触った。**新しいフィールドはここだけ**で済ませる。
     pub(crate) fn materialized(values: Vec<Value>) -> Self {
-        GeneratorState { values, index: 0, producer: None, running: false, poisoned: false, py_iter: None, py_check: None, pairs: None }
+        GeneratorState { values, index: 0, producer: None, running: false, poisoned: false, py_iter: None, py_check: None, pairs: None, owner: 0 }
     }
 }
 
@@ -338,6 +363,36 @@ pub struct FnValue {
     pub capture_plan: std::cell::RefCell<Option<CapturePlan>>,
 }
 
+/// 同じ名前の関数の多重定義（`Value::OverloadedFn` の中身・宣言順）。`Vec` として読む。
+///
+/// 例: `let v = Value::OverloadedFn(PtRef::new(Rc::new(OverloadSet(fns))));`
+#[derive(Debug)]
+pub struct OverloadSet(pub Vec<Rc<FnValue>>);
+
+impl std::ops::Deref for OverloadSet {
+    type Target = Vec<Rc<FnValue>>;
+    #[inline]
+    fn deref(&self) -> &Vec<Rc<FnValue>> {
+        &self.0
+    }
+}
+
+impl Value {
+    /// 多重定義の関数の値（`fns` は宣言順）。
+    ///
+    /// 例: `Value::overloads(vec![f1, f2])`
+    pub fn overloads(fns: Vec<Rc<FnValue>>) -> Value {
+        Value::OverloadedFn(super::PtRef::new(Rc::new(OverloadSet(fns))))
+    }
+
+    /// クラスの値（`Rc<ClassValue>` を包む）。
+    ///
+    /// 例: `Value::class(cls.clone())`
+    #[inline]
+    pub fn class(c: Rc<ClassValue>) -> Value {
+        Value::Class(super::PtRef::new(c))
+    }
+}
 /// 捕捉した変数を枠へ置く表（[`FnValue::capture_plan`]）。呼ぶたびに `captured_env`（`HashMap<String, _>`）を名前で引くと、
 /// 文字列の SipHash だけでクロージャの呼び出しの約 25% だった（call_speed_plan.md 5-1）。
 /// 項目は `Chunk::captured_slots` と同じ並びで、作ったときのチャンクの名前の番地を持つ（違うチャンクには使わない）。
@@ -410,14 +465,14 @@ impl BoundTarget {
 /// 受け手の同一性のポインタ（参照で持つ値だけ。値で持つものは `None`）。
 fn receiver_ptr(v: &Value) -> Option<*const ()> {
     match v {
-        Value::Instance(r) => Some(Rc::as_ptr(r) as *const ()),
-        Value::List(r) => Some(Rc::as_ptr(r) as *const ()),
-        Value::Dict(r) => Some(Rc::as_ptr(r) as *const ()),
-        Value::Set(r) => Some(Rc::as_ptr(r) as *const ()),
-        Value::FrozenSet(r) => Some(Rc::as_ptr(r) as *const ()),
-        Value::Bytes(b) => Some(Rc::as_ptr(b) as *const u8 as *const ()),
-        Value::Generator(r) => Some(Rc::as_ptr(r) as *const ()),
-        Value::FrozenList { state, .. } => Some(Rc::as_ptr(state) as *const ()),
+        Value::Instance(r) => Some(r.addr() as *const ()),
+        Value::List(r) => Some(r.addr() as *const ()),
+        Value::Dict(r) => Some(r.addr() as *const ()),
+        Value::Set(r) => Some(r.addr() as *const ()),
+        Value::FrozenSet(r) => Some(r.addr() as *const ()),
+        Value::Bytes(b) => Some(b.addr() as *const ()),
+        Value::Generator(r) => Some(r.addr() as *const ()),
+        Value::FrozenList { state, .. } => Some(state.addr() as *const ()),
         Value::Str(s) => Some(s.identity_ptr()),
         _ => None,
     }
@@ -557,6 +612,19 @@ pub enum BuiltinClass {
     NotImplemented,
 }
 
+/// `new_type` の親のクラスを引く手がかり（[`ClassValue::new_type_parent`]・object_memory_plan.md 2-9）。
+///
+/// メンバー:
+/// - `globals`（`u32`）: 名前を引く大域（`new_type` を定義したモジュールの大域の番号・`Interpreter::global_value_in`）
+/// - `name`（`String`）: 親の型の名前（書いたとおり: `Vec2` / `geo.Vec2`）
+///
+/// 例: `new_type Pos: Vec2` の `Pos` は `NewTypeParent { globals: 0, name: "Vec2".into() }`。
+#[derive(Clone, Debug)]
+pub struct NewTypeParent {
+    pub globals: u32,
+    pub name: String,
+}
+
 /// クラス定義の実行時表現。インスタンス化（`instantiate`）の雛形となる。
 ///
 /// - `name`: クラス名（`new_type` では派生名に上書きされる）
@@ -569,9 +637,10 @@ pub enum BuiltinClass {
 #[derive(Debug)]
 pub struct ClassValue {
     pub name: String,
-    /// クラスに割り当てられた一意な ID（`alloc_class_id()` で発行）。
-    /// コンパイル済みコードからの class_id ベースのフィールド GEP に使用する。
-    pub class_id: u32,
+    /// クラスの型の記述への番地（object_memory_plan.md 2-1）。**クラスの同一性はこれで決まる**（`is` / `except` の照合・
+    /// IC のセル・`.arc` のガード）。インスタンスの先頭の塊の語 1 にも置く（`instance::block`）。
+    /// ⚠ 非同期タスクへ送る写し（[`Self::deep_clone`]）も同じ記述を指す（同じクラス）。
+    pub desc: super::ClassPtr,
     pub bases: Vec<String>,
     /// メソッド名 → オーバーロード候補リスト のマップ。
     pub methods: crate::interpreter::NameMap<Vec<Rc<FnValue>>>,
@@ -635,12 +704,21 @@ pub struct ClassValue {
     /// `new_type Name: PrimType` で生成されたクラスの場合、元のプリミティブ型名を保持する。
     /// `repr()` でプリミティブ風の表示 (`Name(value)`) に使う。`None` は通常クラス。
     pub new_type_base: Option<String>,
+    /// `new_type Name: Parent` の `Parent` がクラス（利用者のクラスか、別の `new_type`）のとき、その名前と、名前を引く大域
+    /// （定義したモジュールの大域の番号）。`new_type` の値を親の型の値として入れる所（型検査の `as_base` の印の段数が 1 以上・
+    /// object_memory_plan.md D-17・2-9）が、親のクラスを引いて同じフィールドのインスタンスを作るのに使う。ほかは `None`。
+    /// ⚠ クラスの参照ではなく名前で持つ（スレッドへ送るクラスの写しが、名前と番号を写すだけで済む）。
+    pub new_type_parent: Option<NewTypeParent>,
     /// 例外クラスのとき `true`。インスタンス生成時に `INST_IS_EXCEPTION` フラグを立てる。
     pub is_exception: bool,
     /// raw ブロックレイアウト記述子（全フィールドがプリミティブ + trait 継承なしのクラスのみ）。
     /// Some のときインスタンスは `INST_HAS_RAW_LAYOUT` で生成され、フィールドは
     /// `InstanceData.raw` の C ABI レイアウト領域に格納される。
     pub raw_layout: Option<Rc<RawLayout>>,
+    /// raw レイアウトを持たないクラスの欄の並び（フィールドごとの種類と位置・object_memory_plan.md 2-6 の ⅲ）。宣言の型が数・`str`・
+    /// `list` / `dict`・Arrow のクラスのフィールドは型ごとの大きさの欄（8 / 16 バイト）、ほかは `Value`（32 バイト）。
+    /// 空なら全部のフィールドが `Value` の欄（組み込みのクラスなど・`SlotDesc::value_at`）。
+    pub slot_descs: Rc<[super::SlotDesc]>,
     /// cpp のヘッダの構造体で `raw_layout` を持たない（ポインタのフィールドがある）もののとき、C のレイアウト（`Ok`）か
     /// 配列を展開できない理由（`Err`）。`Ptr[構造体].to_list()` が使う（ffi_value_exchange_plan.md 7-14）。ほかのクラスは `None`。
     /// ⚠ `Arc`（非同期タスクへ送るクラスの写しと共有しても参照カウントが壊れない・中身は読むだけ）。
@@ -736,7 +814,7 @@ impl ClassValue {
 
     /// 合成クラス（組み込み型・`enum` の実体型・`new_type` ラッパー等）の**土台**（#80）。
     ///
-    /// `name` と `class_id` だけを受け取り、残りは「空」の既定値で埋める。
+    /// `name` とクラスの記述（`desc`）だけを受け取り、残りは「空」の既定値で埋める。
     /// 呼び出し側は `ClassValue { field_index, .., ..ClassValue::synthetic(name, id) }` の形で
     /// **既定と違うところだけ**を書く。
     ///
@@ -749,13 +827,12 @@ impl ClassValue {
     /// ここは「**合成クラスの既定値は何か**」、[`Self::deep_clone`] は
     /// 「**そのフィールドはどう深いコピーを作るか**」。フィールドを足すと両方が止まる。
     ///
-    /// ⚠ `class_id` を**引数で受ける**のは、`alloc_class_id()` の**呼ばれる順序**を
-    /// 呼び出し側に残すため（#80 以前は各リテラルの中で採番していた。ここで採番すると
-    /// 構造体更新記法の評価順が後ろになり、**採番の順序が変わる**）。
-    pub fn synthetic(name: impl Into<String>, class_id: u32) -> ClassValue {
+    /// ⚠ 記述を**引数で受ける**のは、組み込みのクラス（`ClassPtr::builtin`・鍵ごとに 1 つ）と利用者のクラス
+    /// （`ClassPtr::new_user`・定義ごとに新しい）を呼ぶ側が選ぶため。
+    pub fn synthetic(name: impl Into<String>, desc: super::ClassPtr) -> ClassValue {
         ClassValue {
             name: name.into(),
-            class_id,
+            desc,
             bases: vec![],
             methods: Default::default(),
             gen_methods: Default::default(),
@@ -773,8 +850,10 @@ impl ClassValue {
             class_method_names: Default::default(),
             static_vars: Default::default(),
             new_type_base: None,
+            new_type_parent: None,
             is_exception: false,
             raw_layout: None,
+            slot_descs: Rc::from(Vec::new()),
             c_struct: None,
             instance_name: None,
             module_name: None,
@@ -965,7 +1044,8 @@ impl ClassValue {
 
         ClassValue {
             name: self.name.clone(),
-            class_id: self.class_id,
+            // 写しも同じクラス（記述は作った後は変えず、スレッドをまたいで共有できる）
+            desc: self.desc,
             bases: self.bases.clone(),
             methods,
             gen_methods,
@@ -984,9 +1064,11 @@ impl ClassValue {
             class_method_names: self.class_method_names.clone(),
             static_vars,
             new_type_base: self.new_type_base.clone(),
+            new_type_parent: self.new_type_parent.clone(),
             is_exception: self.is_exception,
             // ⚠ `Rc<RawLayout>` も作り直す（7-26）。`c_struct` は `Arc` なので共有してよい（中身は読むだけ）
             raw_layout: self.raw_layout.as_ref().map(|l| Rc::new((**l).clone())),
+            slot_descs: Rc::from(&*self.slot_descs),
             c_struct: self.c_struct.clone(),
             instance_name: self.instance_name.clone(),
             // ⚠ `Rc` をスレッドへ持ち出さない（#15）。

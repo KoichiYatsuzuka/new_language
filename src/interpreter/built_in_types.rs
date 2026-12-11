@@ -1,4 +1,4 @@
-﻿// built_in_types.rs — 組み込み型・例外クラス・列挙型の初期化
+// built_in_types.rs — 組み込み型・例外クラス・列挙型の初期化
 //
 // インタープリタ起動時にグローバルスコープへ登録する組み込み値を構築する。
 // Interpreter::new() から呼ばれる register_builtin_globals がエントリポイント。
@@ -9,7 +9,7 @@
 //   make_builtin_enum_class   — ビルトイン enum クラスペアを構築
 //   register_builtin_globals  — グローバルスコープに全組み込み値を登録
 
-use std::cell::RefCell;
+use crate::interpreter::InstRef;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -151,8 +151,8 @@ pub(super) fn make_error_class(class_name: &str, bases: Vec<String>) -> Rc<Class
         field_index,
         field_mutability_vec,
         is_exception: true,
-        // ⚠ ID は名前ごとに 1 つ（どの大域の `ValueError` も同じクラス・known_bugs.md #30）
-        ..ClassValue::synthetic(class_name.to_string(), crate::interpreter::value::builtin_class_id(class_name))
+        // ⚠ クラスの記述は名前ごとに 1 つ（どの大域の `ValueError` も同じクラス・known_bugs.md #30）
+        ..ClassValue::synthetic(class_name.to_string(), crate::interpreter::value::ClassPtr::builtin(class_name))
     })
 }
 
@@ -177,7 +177,7 @@ pub(crate) fn builtin_exception_of(msg: &str) -> Option<&'static str> {
 
 /// 空のタプル（例外の `args` の既定）。
 pub(super) fn empty_tuple() -> Value {
-    Value::Tuple(Rc::new(super::TupleData::new(Vec::new())))
+    Value::Tuple(crate::interpreter::ShRc::new(super::TupleData::new(Vec::new())))
 }
 
 /// `new_type <name>: <prim_type>` 相当のラッパークラスを生成する。
@@ -233,8 +233,8 @@ pub(super) fn make_primitive_wrapper_class(name: &str, prim_type: &str) -> Rc<Cl
         field_index: NameMap::from_iter([("value".to_string(), 0usize)]),
         field_count: 1,
         field_mutability_vec: vec![true],
-        // ⚠ ID は名前ごとに 1 つ（known_bugs.md #30・`builtin_class_id`）
-        ..ClassValue::synthetic(name.to_string(), crate::interpreter::value::builtin_class_id(name))
+        // ⚠ クラスの記述は名前ごとに 1 つ（known_bugs.md #30・`ClassPtr::builtin`）
+        ..ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::builtin(name))
     })
 }
 
@@ -248,27 +248,27 @@ pub(super) fn make_primitive_wrapper_class(name: &str, prim_type: &str) -> Rc<Cl
 /// （`enum_item_Name` は廃止した名前・`implementation_plans/enum_member_type_plan.md` 1-2）。
 pub(super) fn make_builtin_enum_class(name: &str, variants: &[(&str, i64)]) -> Rc<ClassValue> {
     // メンバーのクラス: value フィールドを持つだけ。⚠ `value` は不変（メンバーは値・`build_enum_classes`）
-    // ⚠ ID は名前ごとに 1 つ（known_bugs.md #30・`builtin_class_id`）。メンバーのクラスは enum と同じ名前なので鍵を分ける
-    let item_cls_id = crate::interpreter::value::builtin_class_id(&format!("{name}.<member>"));
+    // ⚠ クラスの記述は名前ごとに 1 つ（known_bugs.md #30・`ClassPtr::builtin`）。メンバーのクラスは enum と同じ名前なので鍵を分ける
+    let item_cls_desc = crate::interpreter::value::ClassPtr::builtin(format!("{name}.<member>").as_str());
     let item_cls = Rc::new(ClassValue {
         field_mutability: NameMap::from_iter([("value".to_string(), false)]),
         field_index: NameMap::from_iter([("value".to_string(), 0usize)]),
         field_count: 1,
         field_mutability_vec: vec![false],
         enum_of: Some(name.to_string()),
-        ..ClassValue::synthetic(name.to_string(), item_cls_id)
+        ..ClassValue::synthetic(name.to_string(), item_cls_desc)
     });
     // 各バリアントをインスタンスとして生成し class_vars に登録
     let mut class_vars: crate::interpreter::NameIndexMap<Value> = Default::default();
     for (variant_name, int_val) in variants {
         let mut data = InstanceData::new_empty(item_cls.clone(), 0);
         data.store_field(0, Value::Int(*int_val), false);
-        class_vars.insert(variant_name.to_string(), Value::Instance(Rc::new(RefCell::new(data))));
+        class_vars.insert(variant_name.to_string(), Value::Instance(InstRef::new(data)));
     }
     // enum クラス本体（バリアントのみ保持、インスタンス化不可）
     Rc::new(ClassValue {
         class_vars,
-        ..ClassValue::synthetic(name.to_string(), crate::interpreter::value::builtin_class_id(name))
+        ..ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::builtin(name))
     })
 }
 
@@ -291,7 +291,7 @@ pub(super) fn register_builtin_globals(global: &mut super::ScopeMap) {
     global.insert(
         "pointer".to_string(),
         Var::new(
-            Value::Class(make_primitive_wrapper_class("pointer", "uint")),
+            Value::Class(crate::interpreter::PtRef::new(make_primitive_wrapper_class("pointer", "uint"))),
             false,
         ),
     );
@@ -306,14 +306,14 @@ pub(super) fn register_builtin_globals(global: &mut super::ScopeMap) {
     // 必須メンバーは `Interpreter::builtin_protocol_members`。⚠ 利用者が同じ名前を宣言したらそちらが勝つ（上書きする）。
     for decl in crate::type_check::builtins::type_decls() {
         if let crate::ast::Stmt::ProtocolDef { name, .. } = decl {
-            global.insert(name.clone(), Var::new(Value::Protocol(name), false));
+            global.insert(name.clone(), Var::new(Value::Protocol(crate::interpreter::ClassPtr::builtin_trait(&name, true)), false));
         }
     }
 
     // 組み込み `Error` trait を事前登録（値としてアクセス可能にする）
     global.insert(
         "Error".to_string(),
-        Var::new(Value::Trait("Error".to_string()), false),
+        Var::new(Value::Trait(crate::interpreter::ClassPtr::builtin_trait("Error", false)), false),
     );
 
     // 標準例外クラスをすべて登録する（表は `type_check::names::BUILTIN_EXCEPTIONS`・タスク 4-1）。
@@ -321,7 +321,9 @@ pub(super) fn register_builtin_globals(global: &mut super::ScopeMap) {
     // code_context / file / line / col フィールドは raise 時にインタープリタが設定する。
     for (class_name, _) in crate::type_check::names::BUILTIN_EXCEPTIONS {
         let bases = crate::type_check::names::builtin_exception_bases(class_name, true);
-        let cls = make_error_class(class_name, bases);
+        let cls = crate::interpreter::PtRef::new(make_error_class(class_name, bases));
+        // 生成コードが捕まえた実行時の誤りの物を、インタープリターを引かずに作るため（object_memory_plan.md 3-20 の ⅸ）
+        crate::interpreter::raise_site::register_builtin_exception(class_name, &cls);
         global.insert(class_name.to_string(), Var::new(Value::Class(cls), false));
     }
 
@@ -333,7 +335,7 @@ pub(super) fn register_builtin_globals(global: &mut super::ScopeMap) {
         global.insert(
             cls_name.to_string(),
             Var::new(
-                Value::Class(make_primitive_wrapper_class(cls_name, prim_type)),
+                Value::Class(crate::interpreter::PtRef::new(make_primitive_wrapper_class(cls_name, prim_type))),
                 false,
             ),
         );
@@ -343,14 +345,14 @@ pub(super) fn register_builtin_globals(global: &mut super::ScopeMap) {
     let index_cls = make_primitive_wrapper_class("Index", "int");
     global.insert(
         "Index".to_string(),
-        Var::new(Value::Class(index_cls.clone()), false),
+        Var::new(Value::Class(crate::interpreter::PtRef::new(index_cls.clone())), false),
     );
 
     // 組み込み定数: begin = Index(0)、last = Index(-1)
     for (const_name, int_val) in [("begin", 0i64), ("last", -1i64)] {
         let mut data = InstanceData::new_empty(index_cls.clone(), 0);
         data.store_field(0, Value::Int(int_val), true);
-        let inst = Value::Instance(Rc::new(RefCell::new(data)));
+        let inst = Value::Instance(InstRef::new(data));
         global.insert(const_name.to_string(), Var::new(inst, false));
     }
 
@@ -380,7 +382,7 @@ pub(super) fn register_builtin_globals(global: &mut super::ScopeMap) {
         let enum_cls = make_builtin_enum_class(enum_name, &variants);
         global.insert(
             enum_name.to_string(),
-            Var::new(Value::Class(enum_cls), false),
+            Var::new(Value::Class(crate::interpreter::PtRef::new(enum_cls)), false),
         );
     }
 
@@ -413,7 +415,7 @@ pub(super) fn register_builtin_globals(global: &mut super::ScopeMap) {
         global.insert(
             "Async".to_string(),
             Var::new(
-                Value::Namespace(Rc::new(NamespaceData {
+                Value::Namespace(crate::interpreter::value::ShRc::new(NamespaceData { id: Default::default(),
                     name: "Async".to_string(),
                     members,
                     live: None,

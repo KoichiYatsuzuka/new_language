@@ -1,0 +1,100 @@
+# native_str_elem_loop_module.ar — コンパイル済みのコードが `list[str]` を回るとき、ループ変数を借りた `str` の置き場にする
+# （object_memory_plan.md 3-21 の ⅳ・gate/ffi/native_str_elem_loop.ar）
+#
+# `for x in xs`（`xs: list[str]`）で本体の `x` が `len(x)`・リテラルとの比べ・`int(x)`・連結の葉だけなら、要素をアリーナへ積まずに
+# 文字列の箱の番地で読む。高々 1 回走る `raise` / `return` の式では値として読んでよい（ハンドルを作る）。
+
+class Box:
+    mut names: list[str]
+    mut n: int
+
+class Bad(Error):
+    mut word: str
+    mut at: int
+
+# `len(x)` とリテラルとの比べ（文字数は Python と同じ・ASCII でない文字も 1 文字）
+fn lens(let xs: list[str]) -> list[int]:
+    mut out: list[int] = []
+    for x in xs:
+        if x == "skip":
+            continue
+        out.append(len(x))
+    return out
+
+# 連結の葉と `+=`
+fn joined(let xs: list[str]) -> str:
+    mut s = ""
+    for x in xs:
+        s += x
+        s = s + "," + x
+    return s
+
+# `int(x)` の和と `break`
+fn total(let xs: list[str]) -> int:
+    mut acc = 0
+    for x in xs:
+        if x == "end":
+            break
+        acc += int(x)
+    return acc
+
+# 見つけた要素を返す（`return x` は高々 1 回）
+fn first_long(let xs: list[str], let k: int) -> str:
+    for x in xs:
+        if len(x) > k:
+            return x
+    return "-"
+
+# 送出する例外の値（`raise` は高々 1 回）。例外はループの外へ出る
+fn check_all(let xs: list[str]) -> int:
+    mut i = 0
+    for x in xs:
+        if len(x) == 0:
+            raise Bad("empty", x + "<empty>", i)
+        i += 1
+    return i
+
+# 本体が回っているリストを書き換えても、回るのは入ったときの要素
+fn grow_while(mut xs: list[str]) -> int:
+    mut seen = 0
+    for x in xs:
+        xs.append(x + "!")
+        seen += len(x)
+    return seen * 100 + len(xs)
+
+# 欄のリストを回る（欄の番地で入る）・入れ子のループ
+fn pairs(let b: Box) -> int:
+    mut hits = 0
+    for x in b.names:
+        for y in b.names:
+            if len(x) == len(y):
+                hits += 1
+    return hits
+
+# 本体の中の `try` の内の `raise`（周ごとに走りうるので今までの道）
+fn caught(let xs: list[str]) -> int:
+    mut n = 0
+    for x in xs:
+        try:
+            if len(x) > 1:
+                raise Bad("long", x, n)
+            n += 1
+        except Bad as e:
+            n += len(e.word) * 10
+    return n
+
+# 空のリスト
+fn none_seen(let xs: list[str]) -> int:
+    mut n = 0
+    for x in xs:
+        n += len(x) + 1
+    return n
+
+# 周の数の多いループ（アリーナへ積まない）
+fn count_twos(let xs: list[str], let reps: int) -> int:
+    mut c = 0
+    for r in range(reps):
+        for x in xs:
+            if len(x) == 2 and r % 2 == 0:
+                c += 1
+    return c

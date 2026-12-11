@@ -1,0 +1,247 @@
+use super::*;
+use crate::interpreter::value::{block, ClassPtr, ClassValue, Value, INST_IMMUTABLE};
+use std::rc::Rc;
+
+/// テスト用の空のインスタンス（フィールドなしの合成クラス）。
+fn empty_instance() -> InstRef {
+    let class = Rc::new(ClassValue::synthetic("Probe", ClassPtr::new_user("Probe")));
+    InstRef::new(InstanceData::new_empty(class, 0))
+}
+
+/// 複製は参照を 1 つ増やすだけで、同じインスタンスを指す（同一性・参照の数・書いた内容が見える）。
+#[test]
+fn clone_shares_the_instance() {
+    let a = empty_instance();
+    assert_eq!(a.strong_count(), 1);
+    let b = a.clone();
+    assert_eq!(a.strong_count(), 2);
+    assert!(InstRef::ptr_eq(&a, &b));
+    assert_eq!(a.addr(), b.addr());
+    b.borrow_mut().flags_or(INST_IMMUTABLE);
+    assert_ne!(a.borrow().flags() & INST_IMMUTABLE, 0);
+    drop(b);
+    assert_eq!(a.strong_count(), 1);
+}
+
+/// 別に作ったインスタンスは、中身が同じでも同じものではない。
+#[test]
+fn separate_instances_are_distinct() {
+    let a = empty_instance();
+    let b = empty_instance();
+    assert!(!InstRef::ptr_eq(&a, &b));
+    assert_ne!(a.addr(), b.addr());
+}
+
+/// 借用の規則は `RefCell` と同じ: 読んでいる間は書けない・書いている間は読めない・読みは重ねられる。
+#[test]
+fn borrows_follow_refcell_rules() {
+    let a = empty_instance();
+    {
+        let _r1 = a.borrow();
+        let _r2 = a.try_borrow().expect("two readers are allowed");
+        assert!(a.try_borrow_mut().is_err());
+    }
+    {
+        let _w = a.borrow_mut();
+        assert!(a.try_borrow().is_err());
+        assert!(a.try_borrow_mut().is_err());
+        // SAFETY: 書くために借りている間なので Err が返るだけ（参照は作られない）
+        assert!(unsafe { a.try_borrow_unguarded() }.is_err());
+    }
+    assert!(a.try_borrow_mut().is_ok());
+}
+
+/// 参照の数と借用は塊の語 0（D-1）にあり、借用を返すと語 0 は参照の数だけに戻る。生成コードが読む語 1（クラスの記述）・
+/// 語 2（flags）は借用で変わらない。
+#[test]
+fn the_management_word_holds_the_count_and_the_borrows() {
+    let a = empty_instance();
+    let word0 = || unsafe { a.block_ptr().read() };
+    assert_eq!(word0(), 1);
+    let b = a.clone();
+    assert_eq!(word0(), 2);
+    {
+        let _r1 = a.borrow();
+        let _r2 = b.borrow();
+        assert_eq!(word0(), 2 | (2 * mgmt::READ1));
+    }
+    {
+        let _w = a.borrow_mut();
+        assert_eq!(word0(), 2 | mgmt::WRITE);
+    }
+    assert_eq!(word0(), 2);
+    let class_word = unsafe { a.block_ptr().add(block::CLASS_WORD).read() };
+    assert_eq!(class_word, a.borrow().class_desc().addr() as u64);
+    drop(b);
+    assert_eq!(word0(), 1);
+}
+
+/// 最後の参照を捨てると、接頭部の中身（フィールドの値）も捨てる。
+#[test]
+fn the_last_reference_frees_the_fields() {
+    let mut class = ClassValue::synthetic("Holder", ClassPtr::new_user("Holder"));
+    class.field_index.insert("v".to_string(), 0);
+    class.field_count = 1;
+    class.field_mutability_vec = vec![true];
+    class.field_tags = vec![crate::vm::op::TypeTag::Other];
+    class.field_checks = vec![crate::interpreter::value::FieldCheck::None];
+    let class = Rc::new(class);
+    let inner = empty_instance();
+    let holder = {
+        let mut h = InstanceData::new_empty(class, 0);
+        h.store_field(0, Value::Instance(inner.clone()), true);
+        InstRef::new(h)
+    };
+    assert_eq!(inner.strong_count(), 2, "the field holds one reference");
+    let h2 = holder.clone();
+    drop(holder);
+    assert_eq!(inner.strong_count(), 2, "the holder is still alive");
+    drop(h2);
+    assert_eq!(inner.strong_count(), 1, "freeing the holder dropped its field");
+}
+
+/// `Debug` は包む前（`Rc<RefCell<InstanceData>>`）と同じ形で、語 0 は 0 と出す。
+#[test]
+fn debug_keeps_the_refcell_shape() {
+    let a = empty_instance();
+    let _b = a.clone();
+    let text = format!("{a:?}");
+    assert!(text.starts_with("RefCell { value: InstanceData { raw: [0, "), "{text}");
+    let _w = a.borrow_mut();
+    assert_eq!(format!("{a:?}"), "RefCell { value: <borrowed> }");
+}
+
+/// 包んでも大きさはポインタ 1 つ（`Value` の大きさ 32 バイトを保つ・`size_tests.rs`）。
+#[test]
+fn inst_ref_has_the_size_of_a_pointer() {
+    assert_eq!(std::mem::size_of::<InstRef>(), std::mem::size_of::<usize>());
+    assert_eq!(std::mem::size_of::<Option<InstRef>>(), std::mem::size_of::<usize>());
+}
+
+/// 共有中の印（object_memory_plan.md 2-7）: 印を立てたインスタンスは中のフィールドの値にも印が立ち、2 つのスレッドから同時に
+/// 複製・解放・読む借用をしても数と借用の印が合う。共有中のインスタンスへ書いた値には、書く借用を返すときに印が立つ。
+#[test]
+fn a_shared_instance_counts_atomically_across_threads() {
+    let mut class = ClassValue::synthetic("Holder", ClassPtr::new_user("Holder"));
+    class.field_index.insert("v".to_string(), 0);
+    class.field_count = 1;
+    class.field_mutability_vec = vec![true];
+    class.field_tags = vec![crate::vm::op::TypeTag::Other];
+    class.field_checks = vec![crate::interpreter::value::FieldCheck::None];
+    let class = Rc::new(class);
+    let inner = empty_instance();
+    let holder = {
+        let mut h = InstanceData::new_empty(class, 0);
+        h.store_field(0, Value::Instance(inner.clone()), true);
+        InstRef::new(h)
+    };
+    Value::Instance(holder.clone()).mark_shared();
+    assert!(holder.is_shared() && inner.is_shared());
+    let later = empty_instance();
+    holder.borrow_mut().store_field(0, Value::Instance(later.clone()), true);
+    assert!(later.is_shared(), "a value written into a shared instance is marked");
+
+    struct SendPtr(*const InstRef);
+    // SAFETY: 印を立てたインスタンスの参照の数・借用は原子的に数える（このテストが確かめること）。join まで生きている
+    unsafe impl Send for SendPtr {}
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            let p = SendPtr(&later);
+            std::thread::spawn(move || {
+                let p = p;
+                // SAFETY: 上と同じ
+                let r = unsafe { &*p.0 };
+                for _ in 0..100_000 {
+                    let c = r.clone();
+                    let _g = c.borrow();
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+    assert_eq!(later.strong_count(), 2, "this test and the holder's field");
+    assert_eq!(mgmt::load(later.block_ptr()) & (mgmt::WRITE | mgmt::READ_MASK), 0);
+}
+/// 接頭部のクラスが空のインスタンス（object_memory_plan.md 3-19 の ⅱ）: クラスは記述でこのスレッドの表から引き（作ったクラスと
+/// 同じ `Rc`）、インスタンスはクラスの参照を持たない。欄の読み書き・捨てるとき・共有中の印を立てるときも同じ道で動く。
+#[cfg(debug_assertions)]
+#[test]
+fn an_instance_without_its_class_finds_it_by_the_descriptor() {
+    use crate::interpreter::value::{SlotDesc, SlotKind};
+    let mut class = ClassValue::synthetic("Bare", ClassPtr::placeholder());
+    class.field_index.insert("v".to_string(), 0);
+    class.field_count = 1;
+    class.field_mutability_vec = vec![true];
+    class.field_tags = vec![crate::vm::op::TypeTag::Other];
+    class.field_checks = vec![crate::interpreter::value::FieldCheck::None];
+    class.slot_descs = Rc::from(vec![SlotDesc { kind: SlotKind::Val, word: 0, elem: crate::ast::ListElemKind::Val }]);
+    class.desc = ClassPtr::new_class("Bare", &class, &[]);
+    let class = Rc::new(class);
+    let inner = empty_instance();
+    empty_prefix_test::force(true);
+    let holder = {
+        let mut h = InstanceData::new_empty(class.clone(), 0);
+        h.store_field(0, Value::Instance(inner.clone()), true);
+        InstRef::new(h)
+    };
+    empty_prefix_test::force(false);
+    assert_eq!(Rc::strong_count(&class), 2, "this test and the thread's table; the instance holds none");
+    assert!(Rc::ptr_eq(holder.borrow().class(), &class));
+    assert_eq!(holder.borrow().class_desc(), class.desc);
+    assert!(matches!(holder.borrow().field_value(0), Some(Value::Instance(ref i)) if InstRef::ptr_eq(i, &inner)));
+    Value::Instance(holder.clone()).mark_shared();
+    assert!(holder.is_shared() && Rc::ptr_eq(holder.borrow().class(), &class));
+    assert_eq!(inner.strong_count(), 2);
+    drop(holder);
+    assert_eq!(inner.strong_count(), 1, "freeing the instance dropped its field");
+    assert_eq!(Rc::strong_count(&class), 2, "freeing it did not touch the class");
+}
+
+/// 記述だけで作ったインスタンス（object_memory_plan.md 3-19 の ⅳ・`ar_alloc_instance_desc`）は、`new_empty` と同じ塊で、可変の印は
+/// 渡した bit になり、クラスは記述でこのスレッドの表から引ける（接頭部のクラスは空・クラスの参照の数を増やさない）。
+#[test]
+fn an_instance_made_from_its_descriptor_is_the_empty_instance() {
+    use crate::interpreter::value::{hold_thread_class, SlotDesc, SlotKind};
+    let mut class = ClassValue::synthetic("FromDesc", ClassPtr::placeholder());
+    for (i, name) in ["a", "b"].into_iter().enumerate() {
+        class.field_index.insert(name.to_string(), i);
+    }
+    class.field_count = 2;
+    class.field_mutability_vec = vec![false, true];
+    class.field_tags = vec![crate::vm::op::TypeTag::Other; 2];
+    class.field_checks = vec![crate::interpreter::value::FieldCheck::None; 2];
+    class.slot_descs = Rc::from(vec![
+        SlotDesc { kind: SlotKind::Val, word: 0, elem: crate::ast::ListElemKind::Val },
+        SlotDesc { kind: SlotKind::Val, word: 1, elem: crate::ast::ListElemKind::Val },
+    ]);
+    class.desc = ClassPtr::new_class("FromDesc", &class, &[]);
+    let class = Rc::new(class);
+    assert!(hold_thread_class(&class));
+    let made = InstRef::new(InstanceData::new_from_desc(class.desc, 0b10));
+    let mut e = InstanceData::new_empty(class.clone(), 0);
+    e.apply_mut_words(&[(u64::MAX, 0b10)]);
+    let empty = InstRef::new(e);
+    assert_eq!(Rc::strong_count(&class), 3, "this test, the thread's table and the empty instance; not the one from the descriptor");
+    assert!(Rc::ptr_eq(made.borrow().class(), &class));
+    assert_eq!(made.borrow().class_desc(), class.desc);
+    let (m, e) = (made.borrow(), empty.borrow());
+    assert_eq!((m.words(), m.ext_words()), (e.words(), e.ext_words()));
+    // 塊の先頭の語（管理の語・クラスの記述・flags と初期化の印）と、接頭部の前の bit の語（可変の印・ext_word_ptr）が同じ。
+    // ⚠ 欄の語（語 3 から）は比べない: どちらも未初期化（初期化の印が倒れている）で、中身は確保した領域の残り（以前は比べていて、
+    //   単独では 0 どうしで通り、`cargo test` の全部では前のテストの残りで落ちた）
+    let words = |d: &InstanceData| -> (Vec<u64>, Vec<u64>) {
+        let ext = d.ext_words();
+        let head = crate::interpreter::value::instance::block::HEAD_WORDS;
+        assert!(d.words() >= head);
+        // SAFETY: 塊は `words()` 語（先頭の `HEAD_WORDS` 語は作るときに書く）、bit の並びは接頭部の直前に `ext` 語（`InstRef::alloc`）
+        unsafe {
+            let bits = (d as *const InstanceData as *const u64).sub(ext);
+            ((0..head).map(|i| *d.block_ptr().add(i)).collect(), (0..ext).map(|i| *bits.add(i)).collect())
+        }
+    };
+    assert_eq!(words(&m), words(&e));
+    assert!(m.ext_words() > 0, "the class has fields, so the instance has the bits");
+    assert!(m.field_value(0).is_none() && m.field_value(1).is_none(), "no field is initialised yet");
+}

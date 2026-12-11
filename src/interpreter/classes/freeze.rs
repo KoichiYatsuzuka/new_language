@@ -1,7 +1,7 @@
 // classes/freeze.rs — インスタンスの freeze とフラットレイアウト化: try_flat_freeze、build_flat_layout_from_instance、write_flat_instance、freeze_instance、apply_freeze_to_value。
 
 use {
-    std::cell::RefCell, std::rc::Rc,
+    std::rc::Rc,
     crate::interpreter::{
         ClassValue, InstanceData,
         Interpreter, Value,
@@ -25,7 +25,7 @@ impl Interpreter {
             Value::Instance(rc) => rc.clone(),
             _ => return None,
         };
-        let class = first_rc.borrow().class.clone();
+        let class = first_rc.borrow().class().clone();
         let class_name = class.name.clone();
 
         let layout = {
@@ -40,18 +40,18 @@ impl Interpreter {
                 _ => return None,
             };
             let inst = inst_rc.borrow();
-            if inst.class.name != class_name { return None; }
+            if inst.class().name != class_name { return None; }
             Self::write_flat_instance(&inst, &layout.fields, &mut data)?;
         }
 
         let len = items.len();
         Some(Value::FrozenList {
-            state: Rc::new(RefCell::new(crate::interpreter::value::FlatListData {
+            state: crate::interpreter::value::SharedColl::from_data(crate::interpreter::value::FlatListData {
                 data,
                 len,
                 allocated_size: len,
-            })),
-            layout: Rc::new(layout),
+            }),
+            layout: crate::interpreter::value::ShRc::new(layout),
         })
     }
 
@@ -61,7 +61,7 @@ impl Interpreter {
         class: Rc<ClassValue>,
     ) -> Option<crate::interpreter::value::FlatLayout> {
         // Build (slot_idx, name, ty) triples from the field_index map + field slots
-        let mut flds_idx: Vec<(usize, String, crate::interpreter::value::FlatFieldTy)> = inst.class.field_index
+        let mut flds_idx: Vec<(usize, String, crate::interpreter::value::FlatFieldTy)> = inst.class().field_index
             .iter()
             .filter(|(k, _)| !k.contains("::"))  // skip qualified aliases
             .filter_map(|(name, &idx)| {
@@ -71,7 +71,7 @@ impl Interpreter {
             })
             .collect::<Vec<_>>();
         // Return None if any field is not flat-convertible (already filtered via filter_map, so check emptiness)
-        if inst.class.field_count > 0 && flds_idx.len() != inst.class.field_index.iter().filter(|(k, _)| !k.contains("::")).count() {
+        if inst.class().field_count > 0 && flds_idx.len() != inst.class().field_index.iter().filter(|(k, _)| !k.contains("::")).count() {
             return None;
         }
         if flds_idx.is_empty() { return None; }
@@ -84,7 +84,7 @@ impl Interpreter {
             class_name: class.name.clone(),
             fields: flds,
             stride,
-            class,
+            class: crate::interpreter::PtRef::new(class),
         })
     }
 
@@ -95,8 +95,8 @@ impl Interpreter {
             Value::Float(_) => Some(crate::interpreter::value::FlatFieldTy::Float),
             Value::Instance(rc) => {
                 let inst = rc.borrow();
-                let sub = Self::build_flat_layout_from_instance(&inst, inst.class.clone())?;
-                Some(crate::interpreter::value::FlatFieldTy::Struct(Rc::new(sub)))
+                let sub = Self::build_flat_layout_from_instance(&inst, inst.class().clone())?;
+                Some(crate::interpreter::value::FlatFieldTy::Struct(crate::interpreter::value::ShRc::new(sub)))
             }
             _ => None,
         }
@@ -109,7 +109,7 @@ impl Interpreter {
         data: &mut Vec<u8>,
     ) -> Option<()> {
         for (field_name, field_ty) in layout_fields {
-            let &idx = inst.class.field_index.get(field_name.as_str())?;
+            let &idx = inst.class().field_index.get(field_name.as_str())?;
             let val = inst.field_value(idx)?;
             match (field_ty, &val) {
                 (crate::interpreter::value::FlatFieldTy::Int, Value::Int(n)) => {
@@ -120,7 +120,7 @@ impl Interpreter {
                 }
                 (crate::interpreter::value::FlatFieldTy::Struct(sub_layout), Value::Instance(rc)) => {
                     let sub = rc.borrow();
-                    if sub.class.name != sub_layout.class_name { return None; }
+                    if sub.class().name != sub_layout.class_name { return None; }
                     Self::write_flat_instance(&sub, &sub_layout.fields, data)?;
                 }
                 _ => return None,
@@ -129,19 +129,14 @@ impl Interpreter {
         Some(())
     }
 
-    pub(crate) fn freeze_instance(inst_rc: &Rc<RefCell<InstanceData>>) {
-        let mut inst = inst_rc.borrow_mut();
-        inst.flags_or(crate::interpreter::value::INST_IMMUTABLE);
-        // すべてのフィールドを不変に変更する（raw クラスは INST_IMMUTABLE フラグのみで足りる）
-        for (_, mutable) in inst.boxed_fields.iter_mut().flatten() {
-            *mutable = false;
-        }
+    pub(crate) fn freeze_instance(inst_rc: &crate::interpreter::InstRef) {
+        inst_rc.borrow_mut().freeze_fields();
     }
 
     /// 容器の要素のインスタンスを、容器を借りたままその場で不変にする。`__freeze__` を持つクラスのインスタンスがあれば、何もせずに
     /// 偽（フックは利用者のコードで、同じ容器に触りうるので、呼ぶ側が中身を写してから回す）。
     fn freeze_elements<'v>(items: impl Iterator<Item = &'v Value> + Clone) -> bool {
-        let hooked = |v: &Value| matches!(v, Value::Instance(i) if i.borrow().class.has_freeze_method());
+        let hooked = |v: &Value| matches!(v, Value::Instance(i) if i.borrow().class().has_freeze_method());
         if items.clone().any(hooked) {
             return false;
         }
@@ -163,10 +158,11 @@ impl Interpreter {
             Value::Instance(_) => self.apply_freeze_to_value(val, true),
             // 中身を写すのは、`__freeze__` を呼ぶときだけ（`freeze_elements`・speed_plan.md 3-3。以前はインスタンスがあれば写した）
             Value::List(rc) => {
-                if Self::freeze_elements(rc.borrow().iter()) {
+                // 数の並びは中に凍らせるものを持たない（2-4 の ②）
+                if rc.borrow().is_numeric() || rc.borrow().with_slice(|xs| Self::freeze_elements(xs.iter())) {
                     return Ok(());
                 }
-                let items = rc.borrow().clone();
+                let items = rc.borrow().to_vec();
                 items.iter().try_for_each(|item| self.apply_freeze_to_value(item, true))
             }
             Value::Set(rc) => {
@@ -177,7 +173,13 @@ impl Interpreter {
                 items.iter().try_for_each(|item| self.apply_freeze_to_value(item, true))
             }
             Value::Dict(rc) => {
-                if Self::freeze_elements(rc.borrow().values()) {
+                // 値の並び（2-4 の ③）: 数の並びは中に凍らせるものを持たない
+                let vals_done = {
+                    let d = rc.borrow();
+                    let vals = d.value_list();
+                    vals.is_numeric() || vals.with_slice(|xs| Self::freeze_elements(xs.iter()))
+                };
+                if vals_done {
                     return Ok(());
                 }
                 let vals = rc.borrow().all_items();
@@ -186,6 +188,12 @@ impl Interpreter {
             Value::Tuple(td) => td.all_values().iter().try_for_each(|item| self.apply_freeze_to_value(item, true)),
             Value::FrozenSet(items) => items.iter().try_for_each(|item| self.apply_freeze_to_value(item, true)),
             Value::FrozenList { state, layout } => {
+                // ⚠ 共有中（ほかのスレッドが読みうる）なら余りを返さない（余りを返すのは見えない最適化で、ほかのスレッドが読んで
+                //   いる領域を作り直すことになる・object_memory_plan.md 2-10 の ⅳ。以前は `RefCell` の借用の印が原子的でなく、
+                //   黙って競合していた）
+                if state.is_shared() {
+                    return Ok(());
+                }
                 let mut st = state.borrow_mut();
                 let exact = st.len * layout.stride;
                 st.data.truncate(exact);
@@ -211,7 +219,7 @@ impl Interpreter {
             // `__freeze__` を持たないクラス（ほとんど）は名前で引かない（クラスごとの印・7-1）
             let hooked = {
                 let inst = inst_rc.borrow();
-                inst.class.has_freeze_method().then(|| inst.class.clone())
+                inst.class().has_freeze_method().then(|| inst.class().clone())
             };
             if let Some(overloads) = hooked.and_then(|class| self.lookup_method_in_class(&class, "__freeze__")) {
                 if overloads.len() == 1 {

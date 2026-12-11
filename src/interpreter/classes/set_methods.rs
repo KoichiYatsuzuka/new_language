@@ -4,11 +4,7 @@
 // `string_methods.rs` / `object_methods.rs` と同じ「レシーバ 1 種類 = 1 ファイル」の形。
 // frozenset（python_builtins_plan.md のタスク 3-1）は書き換えないメソッドを set と共有する（`eval_set_query`）。
 
-use {
-    std::cell::RefCell,
-    std::rc::Rc,
-    crate::interpreter::{GeneratorState, Interpreter, Value},
-};
+use crate::interpreter::{GeneratorState, Interpreter, Value};
 
 /// set と frozenset に共通の、受け手を書き換えないメソッド（`eval_set_query` が受ける）。
 /// ⚠ `type_check::names::BUILTIN_VALUE_METHODS` の `frozenset` の行と同じ並び（片方だけ足さないこと）。
@@ -25,7 +21,7 @@ impl Interpreter {
     /// 集合演算は線形走査）。`add` / `union` の重複排除もこれに依存している。
     pub(crate) fn eval_set_method(
         &mut self,
-        s: Rc<RefCell<crate::interpreter::SetData>>,
+        s: crate::interpreter::SetRef,
         method_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
@@ -103,7 +99,7 @@ impl Interpreter {
     }
 
     /// 索引で引けるなら（数と文字列だけの大きな set・数か文字列の鍵）、`item` の位置。引けなければ `None`（2-19）。
-    fn indexed_position(&self, s: &RefCell<crate::interpreter::SetData>, item: &Value) -> Option<Result<Option<usize>, String>> {
+    fn indexed_position(&self, s: &crate::interpreter::SetRef, item: &Value) -> Option<Result<Option<usize>, String>> {
         let set = s.borrow();
         let h = set.may_index().then(|| crate::interpreter::value::set_hash(item)).flatten()?;
         set.find_indexed(h, |v| self.values_eq_expr(v, item))
@@ -113,7 +109,7 @@ impl Interpreter {
     /// ⚠ `add` などは CPython と同じ `AttributeError: 'frozenset' object has no attribute 'add'`。
     pub(crate) fn eval_frozenset_method(
         &mut self,
-        s: Rc<crate::interpreter::SetData>,
+        s: crate::interpreter::ShRc<crate::interpreter::SetData>,
         method_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
@@ -143,15 +139,15 @@ impl Interpreter {
         let kind = if frozen { "frozenset" } else { "set" };
         let make = |v: Vec<Value>| {
             if frozen {
-                Value::FrozenSet(Rc::new(v.into()))
+                Value::FrozenSet(crate::interpreter::ShRc::new(v.into()))
             } else {
-                Value::Set(Rc::new(RefCell::new(v.into())))
+                Value::Set(crate::interpreter::SetRef::new(v.into()))
             }
         };
         match method_name {
             "__iter__" => {
                 Self::expect_no_args_evaled(&evaled, kind, "__iter__")?;
-                Ok(Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items)))))
+                Ok(Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(items))))
             }
             "copy" => {
                 Self::expect_no_args_evaled(&evaled, kind, "copy")?;
@@ -213,7 +209,7 @@ impl Interpreter {
         match other {
             Value::Set(o) => Ok(o.borrow().to_vec()),
             Value::FrozenSet(o) => Ok(o.to_vec()),
-            Value::List(l) => Ok(l.borrow().clone()),
+            Value::List(l) => Ok(l.borrow().to_vec()),
             other => self.drain_iterable(other),
         }
     }

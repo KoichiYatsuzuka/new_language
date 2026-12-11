@@ -80,7 +80,7 @@ fn to_python_as(py: Python<'_>, val: &Value, ty: &crate::type_check::InferredTyp
     use crate::type_check::InferredType as T;
     let items_of = |v: &Value| -> Option<Vec<Value>> {
         match v {
-            Value::List(items) => Some(items.borrow().clone()),
+            Value::List(items) => Some(items.borrow().to_vec()),
             Value::FrozenList { state, layout } => {
                 let st = state.borrow();
                 Some((0..st.len).map(|i| layout.reconstruct_item(&st.data, i)).collect())
@@ -167,7 +167,8 @@ fn from_python_as(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_check
             for x in list.iter() {
                 items.push(from_python_as(py, &x, e)?);
             }
-            Ok(Value::List(Rc::new(RefCell::new(items))))
+            // 並びは宣言の型で決める（`list[float]` は `f64` の並び・object_memory_plan.md D-16・2-8）
+            Ok(Value::List(crate::interpreter::ListRef::from_data(crate::interpreter::ListData::packed(items, crate::type_check::list_elem_kind(ty)))))
         }
         T::SetOf(e) => {
             if !obj.is_instance_of::<PySet>() {
@@ -181,7 +182,7 @@ fn from_python_as(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_check
                 }
                 items.push(v);
             }
-            Ok(Value::Set(Rc::new(RefCell::new(items.into()))))
+            Ok(Value::Set(crate::interpreter::SetRef::new(items.into())))
         }
         T::DictOf(kt, vt) => {
             let d = obj.downcast::<PyDict>().map_err(|_| kind_err())?;
@@ -190,7 +191,9 @@ fn from_python_as(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_check
                 let (k, v) = (from_python_as(py, &k, kt)?, from_python_as(py, &v, vt)?);
                 crate::interpreter::Interpreter::dict_set_pure(&mut dict, k, v)?;
             }
-            Ok(Value::Dict(Rc::new(RefCell::new(dict))))
+            // 値の並びは宣言の型で決める（上の `list` と同じ）
+            dict.pack_values(crate::type_check::list_elem_kind(ty));
+            Ok(Value::Dict(crate::interpreter::DictRef::new(dict)))
         }
         T::Tuple(ts) => {
             let tup = obj.downcast::<PyTuple>().map_err(|_| kind_err())?;
@@ -198,7 +201,7 @@ fn from_python_as(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_check
                 return Err(kind_err());
             }
             let values: Vec<Value> = tup.iter().zip(ts).map(|(x, t)| from_python_as(py, &x, t)).collect::<Result<_, _>>()?;
-            Ok(Value::Tuple(Rc::new(TupleData::new(values))))
+            Ok(Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(values))))
         }
         T::Union(ts) => ts.iter().find_map(|t| from_python_as(py, obj, t).ok()).ok_or_else(kind_err),
         _ => {
@@ -281,23 +284,37 @@ struct BufferRead {
     elem: BufferElem,
     /// 整数を `float` にする（宣言の要素が `float` のとき）。
     int_as_float: bool,
+    /// 宣言の要素が `int`（`i64` の並びで作る）。
+    int_target: bool,
 }
 
-/// `dim` 次元目から下を Arrow のリストの要素にする（`start` はこの次元の先頭）。`i64` に入らない `uint64` があれば `None`。
+/// `dim` 次元目から下を Arrow のリストにする（`start` はこの次元の先頭）。`i64` に入らない `uint64` があれば `None`。
+/// 最も内側のリストは宣言の要素の型の並びで作る（`list[float]` は `f64` の並び・`list[int]` は `i64` の並び・object_memory_plan.md
+/// D-16・2-8）。
 ///
 /// # Safety
 /// `view` は C の `PyObject_GetBuffer` で取った形（`shape` / `strides` が `ndim` 個）で、`start` はその範囲の中を指すこと。
-unsafe fn read_buffer_dim(view: &ffi::Py_buffer, dim: usize, start: *const u8, how: BufferRead) -> Option<Vec<Value>> {
+unsafe fn read_buffer_dim(view: &ffi::Py_buffer, dim: usize, start: *const u8, how: BufferRead) -> Option<crate::interpreter::ListData> {
+    use crate::ast::ListElemKind;
     let n = *view.shape.add(dim);
     let stride = *view.strides.add(dim);
-    let mut out = Vec::with_capacity(n as usize);
     if dim + 1 < view.ndim as usize {
+        let mut out = crate::interpreter::ListData::with_kind(ListElemKind::Val, n as usize);
         for i in 0..n {
             let row = read_buffer_dim(view, dim + 1, start.offset(i * stride), how)?;
-            out.push(Value::List(Rc::new(RefCell::new(row))));
+            out.push(Value::List(crate::interpreter::ListRef::from_data(row)));
         }
         return Some(out);
     }
+    // 宣言の要素が `float` なら `f64` の並び（整数も float にする）、`int` なら `i64` の並び。`bool` と `Any` は `Value` の並び
+    let kind = match how.elem {
+        _ if how.int_as_float => ListElemKind::F64,
+        BufferElem::F64 | BufferElem::F32 => ListElemKind::Val,
+        BufferElem::Bool => ListElemKind::Val,
+        _ if how.int_target => ListElemKind::I64,
+        _ => ListElemKind::Val,
+    };
+    let mut out = crate::interpreter::ListData::with_kind(kind, n as usize);
     let int = |x: i64| if how.int_as_float { Value::Float(x as f64) } else { Value::Int(x) };
     macro_rules! each {
         ($t:ty, $make:expr) => {
@@ -369,9 +386,9 @@ fn read_numeric_buffer(py: Python<'_>, obj: &Bound<'_, PyAny>, ty: &crate::type_
         if !elem.fits(leaf) {
             return None;
         }
-        let how = BufferRead { elem, int_as_float: *leaf == T::Float };
+        let how = BufferRead { elem, int_as_float: *leaf == T::Float, int_target: *leaf == T::Int };
         let items = read_buffer_dim(v, 0, v.buf as *const u8, how)?;
-        Some(Value::List(Rc::new(RefCell::new(items))))
+        Some(Value::List(crate::interpreter::ListRef::from_data(items)))
     }
 }
 

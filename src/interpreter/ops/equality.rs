@@ -19,7 +19,7 @@ impl Interpreter {
     ///   [`Interpreter::values_eq_expr`] がそれを担う（`==` / `in` などはそちらを通る）。
     ///   ここを厳密にしておかないと、辞書のキーやハッシュと規則が食い違う。
     /// - `Instance` は参照が同一なら真、違えば同じクラス名＋全フィールドを再帰比較
-    /// - `Class` は **`class_id`** で判定（下記の警告を参照）
+    /// - `Class` は**クラスの記述**（`ClassValue::desc`）で判定（下記の警告を参照）
     /// - `Tuple` / `List` / `Set` / `Dict` / `FrozenList` は要素を再帰的に比較
     /// - 関数・ジェネレータ・ハンドル類は**参照の同一性**で比較
     /// - 異なる型同士（例: int と str）は常に `false`
@@ -89,7 +89,7 @@ impl Interpreter {
             // ⚠ 「同じ enum か」は `hash_into` と同じく enum の名前で見る（別のモジュールの同名の
             //   enum は区別しない。既存の挙動）。
             (Value::Instance(a), Value::Instance(b)) => {
-                if Rc::ptr_eq(a, b) {
+                if crate::interpreter::InstRef::ptr_eq(a, b) {
                     return Ok(true);
                 }
                 let a_borrow = a.borrow();
@@ -100,17 +100,17 @@ impl Interpreter {
                 // タスク 6-11 / 6-12）。
                 // ⚠ `hash_into` の同じ分岐（アドレス・種類でハッシュする）と対になっている。
                 use crate::interpreter::BuiltinClass as B;
-                match (a_borrow.class.builtin, b_borrow.class.builtin) {
+                match (a_borrow.class().builtin, b_borrow.class().builtin) {
                     (B::Ordinary, B::Ordinary) => {}
                     (B::Ellipsis, B::Ellipsis) | (B::NotImplemented, B::NotImplemented) => return Ok(true),
                     (B::Object | B::Ellipsis | B::NotImplemented, _)
                     | (_, B::Object | B::Ellipsis | B::NotImplemented) => return Ok(false),
                 }
-                if a_borrow.class.enum_of.is_some() && a_borrow.class.enum_of == b_borrow.class.enum_of {
-                    let slot = |inst: &crate::interpreter::InstanceData| inst.class.field_index.get("value").copied();
+                if a_borrow.class().enum_of.is_some() && a_borrow.class().enum_of == b_borrow.class().enum_of {
+                    let slot = |inst: &crate::interpreter::InstanceData| inst.class().field_index.get("value").copied();
                     let a_slot = slot(&a_borrow);
                     // 同じクラスなら同じ欄（2-16）
-                    let b_slot = if a_borrow.class.class_id == b_borrow.class.class_id { a_slot } else { slot(&b_borrow) };
+                    let b_slot = if a_borrow.class_desc() == b_borrow.class_desc() { a_slot } else { slot(&b_borrow) };
                     let value = |inst: &crate::interpreter::InstanceData, slot: Option<usize>| slot.and_then(|i| inst.field_value(i));
                     match (value(&a_borrow, a_slot), value(&b_borrow, b_slot)) {
                         (Some(va), Some(vb)) => Self::values_eq_at(&va, &vb, d)?,
@@ -118,7 +118,7 @@ impl Interpreter {
                     }
                 } else {
                     // 構造的等値: 同じクラス名かつ全スロットが等値
-                    if a_borrow.class.name != b_borrow.class.name
+                    if a_borrow.class().name != b_borrow.class().name
                         || a_borrow.field_count() != b_borrow.field_count()
                     {
                         return Ok(false);
@@ -141,20 +141,22 @@ impl Interpreter {
 
             // ── 型・トレイト・クラス ──────────────────────────────────────────
             (Value::Type(a), Value::Type(b)) => a == b,
+            // trait / protocol は記述で比べる（定義ごとに 1 つ・別のモジュールの同じ名前の trait は別物・3-20 の ⅲ）。
+            // ⚠ 以前は名前で比べていた
             (Value::Trait(a), Value::Trait(b)) => a == b,
             (Value::Protocol(a), Value::Protocol(b)) => a == b,
             // ⚠⚠ **`Rc::ptr_eq` にしてはいけない**（B2-b）。`ClassValue::deep_clone` が
             //    クラスを複製する経路が実在し（async は share-nothing で全値を `deep_clone`
             //    する）、**スレッドを跨いだ瞬間に `C == C` が False になる**。実測で確認済み:
             //    同一スレッドでは True、`mng <- async->bool: block_return C == K` では False。
-            //    `class_id` は `alloc_class_id()` が発行する一意 ID で、`deep_clone` が
+            //    クラスの記述（`ClassPtr`）はクラスの定義ごとに 1 つで、`deep_clone` が
             //    そのまま引き継ぐ（`ClassValue::deep_clone` を参照）ので、複製を跨いで安定する。
-            (Value::Class(a), Value::Class(b)) => a.class_id == b.class_id,
+            (Value::Class(a), Value::Class(b)) => a.desc == b.desc,
 
             // ── 順序ありの複合 ────────────────────────────────────────────────
             // タプルは要素数と各要素を再帰的に比較
             (Value::Tuple(a), Value::Tuple(b)) => {
-                if Rc::ptr_eq(a, b) {
+                if crate::interpreter::ShRc::ptr_eq(a, b) {
                     return Ok(true);
                 }
                 let av = a.all_values();
@@ -171,7 +173,7 @@ impl Interpreter {
             //   なく純粋な抜けで、エラーにならないので気付けなかった。
             // ⚠ `===`（[`Interpreter::values_ref_eq`]）とは**別物**。混ぜないこと。
             (Value::List(a), Value::List(b)) => {
-                if Rc::ptr_eq(a, b) {
+                if crate::interpreter::ListRef::ptr_eq(a, b) {
                     return Ok(true);
                 }
                 let ar = a.borrow();
@@ -179,7 +181,7 @@ impl Interpreter {
                 if ar.len() != br.len() {
                     return Ok(false);
                 }
-                Self::seq_eq(ar.iter().zip(br.iter()), d)?
+                ar.with_slice(|xa| br.with_slice(|xb| Self::seq_eq(xa.iter().zip(xb.iter()), d)))?
             }
             // `fixed_list` も**リストとして**構造比較する（`List` と規則を揃える）。
             // 要素はフラットバイト列なので、`reconstruct_item` で復元してから比べる。
@@ -187,7 +189,7 @@ impl Interpreter {
                 Value::FrozenList { state: sa, layout: la },
                 Value::FrozenList { state: sb, layout: lb },
             ) => {
-                if Rc::ptr_eq(sa, sb) {
+                if crate::interpreter::value::SharedColl::ptr_eq(sa, sb) {
                     return Ok(true);
                 }
                 let ra = sa.borrow();
@@ -210,14 +212,14 @@ impl Interpreter {
             // ── 順序なしの複合 ────────────────────────────────────────────────
             // セットは要素数と各要素の包含関係で比較（順序無関係）
             (Value::Set(a), Value::Set(b)) => {
-                if Rc::ptr_eq(a, b) {
+                if crate::interpreter::SetRef::ptr_eq(a, b) {
                     return Ok(true);
                 }
                 Self::unordered_eq(&a.borrow(), &b.borrow(), d)?
             }
             // frozenset どうし（タスク 3-1）。`Set` と `FrozenSet` は型厳密に別物（`values_eq_expr` の doc）。
             (Value::FrozenSet(a), Value::FrozenSet(b)) => {
-                if Rc::ptr_eq(a, b) {
+                if crate::interpreter::ShRc::ptr_eq(a, b) {
                     return Ok(true);
                 }
                 Self::unordered_eq(a, b, d)?
@@ -226,7 +228,7 @@ impl Interpreter {
             // ⚠ キーは `DictKey` として既に一意なので、`a` の各キーが `b` にも在って
             //   値が等しいかだけ見ればよい（要素数が同じなら双方向を見る必要はない）。
             (Value::Dict(a), Value::Dict(b)) => {
-                if Rc::ptr_eq(a, b) {
+                if crate::interpreter::DictRef::ptr_eq(a, b) {
                     return Ok(true);
                 }
                 let ar = a.borrow();
@@ -243,7 +245,7 @@ impl Interpreter {
                         Self::values_eq_at(&hk.key, stored, d)
                     })?;
                     let same = match idx.and_then(|i| br.value_at(i)) {
-                        Some(vb) => Self::values_eq_at(va, vb, d)?,
+                        Some(vb) => Self::values_eq_at(&va, &vb, d)?,
                         None => false,
                     };
                     if !same {
@@ -261,7 +263,7 @@ impl Interpreter {
                 Value::ResultVal { ok: ob, inner: ib },
             ) => oa == ob && Self::values_eq_at(ia, ib, d)?,
             (Value::Slice(a), Value::Slice(b)) => {
-                if Rc::ptr_eq(a, b) {
+                if crate::interpreter::ShRc::ptr_eq(a, b) {
                     return Ok(true);
                 }
                 Self::opt_eq(&a.begin, &b.begin, d)?
@@ -283,25 +285,25 @@ impl Interpreter {
             // ⚠ これらの腕が**丸ごと無かった**ため、`_ => false` に落ちて
             //   **`f == f` すら False** だった（実測）。「あらゆる型を dict のキーに」の前提。
             // 束縛メソッド（タスク 1-8）は読むたびに作り直すので「同じ受け手の同じメソッド」で比べる。
-            (Value::Function(a), Value::Function(b)) => Rc::ptr_eq(a, b) || crate::interpreter::FnValue::same_binding(a, b),
+            (Value::Function(a), Value::Function(b)) => crate::interpreter::PtRef::ptr_eq(a, b) || crate::interpreter::FnValue::same_binding(a, b),
             (Value::OverloadedFn(a), Value::OverloadedFn(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| Rc::ptr_eq(x, y))
             }
-            (Value::GeneratorFn(a), Value::GeneratorFn(b)) => Rc::ptr_eq(a, b),
-            (Value::Generator(a), Value::Generator(b)) => Rc::ptr_eq(a, b),
-            (Value::TemplateFn(a), Value::TemplateFn(b)) => Rc::ptr_eq(a, b),
-            (Value::TemplateClass(a), Value::TemplateClass(b)) => Rc::ptr_eq(a, b),
-            (Value::TemplateGenFn(a), Value::TemplateGenFn(b)) => Rc::ptr_eq(a, b),
-            (Value::Namespace(a), Value::Namespace(b)) => Rc::ptr_eq(a, b),
-            (Value::FileObject(a), Value::FileObject(b)) => Rc::ptr_eq(a, b),
-            (Value::AsyncManager(a), Value::AsyncManager(b)) => Rc::ptr_eq(a, b),
-            (Value::Signal(a), Value::Signal(b)) => Rc::ptr_eq(a, b),
-            (Value::EventLoop(a), Value::EventLoop(b)) => Rc::ptr_eq(a, b),
+            (Value::GeneratorFn(a), Value::GeneratorFn(b)) => crate::interpreter::PtRef::ptr_eq(a, b),
+            (Value::Generator(a), Value::Generator(b)) => crate::interpreter::value::SharedColl::ptr_eq(a, b),
+            (Value::TemplateFn(a), Value::TemplateFn(b)) => crate::interpreter::PtRef::ptr_eq(a, b),
+            (Value::TemplateClass(a), Value::TemplateClass(b)) => crate::interpreter::PtRef::ptr_eq(a, b),
+            (Value::TemplateGenFn(a), Value::TemplateGenFn(b)) => crate::interpreter::PtRef::ptr_eq(a, b),
+            (Value::Namespace(a), Value::Namespace(b)) => crate::interpreter::value::ShRc::ptr_eq(a, b),
+            (Value::FileObject(a), Value::FileObject(b)) => crate::interpreter::value::SharedColl::ptr_eq(a, b),
+            (Value::AsyncManager(a), Value::AsyncManager(b)) => crate::interpreter::value::SharedColl::ptr_eq(a, b),
+            (Value::Signal(a), Value::Signal(b)) => crate::interpreter::value::SharedColl::ptr_eq(a, b),
+            (Value::EventLoop(a), Value::EventLoop(b)) => crate::interpreter::value::SharedColl::ptr_eq(a, b),
             // ⚠ `Code` は未パースのトークン列なので値としての等値を定義できない。
             //   ⇒ 参照の同一性（`hash.rs` の `ptr_hash` と対）。
-            (Value::Code(a), Value::Code(b)) => Rc::ptr_eq(a, b),
+            (Value::Code(a), Value::Code(b)) => crate::interpreter::value::ShRc::ptr_eq(a, b),
             // ⚠ メタ情報も参照の同一性（`hash.rs` の `ptr_hash` と対）。
-            (Value::Meta(a), Value::Meta(b)) => Rc::ptr_eq(a, b),
+            (Value::Meta(a), Value::Meta(b)) => crate::interpreter::value::ShRc::ptr_eq(a, b),
             // CPython の物どうしは CPython の `==`（同じ物なら真・ほかは `__eq__`。`hash.rs` の CPython の `hash()` と対・
             // known_bugs.md の #17）。⚠ 以前は同じ物かで比べたので、`[a] == [b]`（`a == b` は真）が偽で、辞書のキーも引けなかった
             (Value::PyObject(pa), Value::PyObject(pb)) => {
@@ -489,7 +491,7 @@ impl Interpreter {
     /// ⚠ `__eq__` は `==` 演算子と同じ手順で探す（左が `NotImplemented` を返せば右の `__eq__`、最後は同一性・
     ///   タスク 6-12）。答えは真偽で読む（CPython の `PyObject_RichCompareBool`）。
     pub(crate) fn values_eq_dyn(&mut self, a: &Value, b: &Value) -> Result<bool, String> {
-        let has_eq = |v: &Value| matches!(v, Value::Instance(i) if i.borrow().class.methods.contains_key("__eq__"));
+        let has_eq = |v: &Value| matches!(v, Value::Instance(i) if i.borrow().class().methods.contains_key("__eq__"));
         if has_eq(a) || has_eq(b) {
             let r = self.apply_binop_dyn(&crate::ast::BinOp::Eq, a.clone(), b.clone())?;
             return self.eval_truthy(&r);
@@ -505,7 +507,7 @@ impl Interpreter {
     ///    がまれに落ち、`test_dict_keys_stay_strict_across_seeds` は必ず落ちた）。
     pub(crate) fn values_eq_key(&mut self, a: &Value, b: &Value) -> Result<bool, String> {
         if let Value::Instance(inst) = a {
-            if inst.borrow().class.methods.contains_key("__eq__") {
+            if inst.borrow().class().methods.contains_key("__eq__") {
                 return self.values_eq_dyn(a, b);
             }
         }
@@ -549,15 +551,15 @@ impl Interpreter {
         Ok(match (a, b) {
             // 唯一の値（`Ellipsis`・タスク 6-11）は種類が同じなら同じ物（スレッドへ送った複製は別の `Rc` になる）。
             (Value::Instance(a), Value::Instance(b)) => {
-                Rc::ptr_eq(a, b) || {
-                    let (ka, kb) = (a.borrow().class.builtin, b.borrow().class.builtin);
+                crate::interpreter::InstRef::ptr_eq(a, b) || {
+                    let (ka, kb) = (a.borrow().class().builtin, b.borrow().class().builtin);
                     ka == kb && Self::is_singleton_kind(ka)
                 }
             }
-            (Value::Class(a), Value::Class(b)) => Rc::ptr_eq(a, b),
-            (Value::List(a), Value::List(b)) => Rc::ptr_eq(a, b),
-            (Value::Dict(a), Value::Dict(b)) => Rc::ptr_eq(a, b),
-            (Value::Set(a), Value::Set(b)) => Rc::ptr_eq(a, b),
+            (Value::Class(a), Value::Class(b)) => crate::interpreter::PtRef::ptr_eq(a, b),
+            (Value::List(a), Value::List(b)) => crate::interpreter::ListRef::ptr_eq(a, b),
+            (Value::Dict(a), Value::Dict(b)) => crate::interpreter::DictRef::ptr_eq(a, b),
+            (Value::Set(a), Value::Set(b)) => crate::interpreter::SetRef::ptr_eq(a, b),
             // 別の種類の値は同じ物ではない（`values_eq_expr` は set と frozenset を等しいとする・タスク 3-1）。
             (Value::Set(_), Value::FrozenSet(_)) | (Value::FrozenSet(_), Value::Set(_)) => false,
             // CPython の物は同じオブジェクトか（Python の `is`・`__eq__` は呼ばない・pandas_import_plan.md の D-4・5-1）。
@@ -580,7 +582,7 @@ impl Interpreter {
     /// `NotImplemented`（演算子メソッドが「答えない」と返した値・タスク 6-12）か。
     pub(crate) fn is_not_implemented(v: &Value) -> bool {
         matches!(v, Value::Instance(i)
-            if i.borrow().class.builtin == crate::interpreter::BuiltinClass::NotImplemented)
+            if i.borrow().class().builtin == crate::interpreter::BuiltinClass::NotImplemented)
     }
 }
 

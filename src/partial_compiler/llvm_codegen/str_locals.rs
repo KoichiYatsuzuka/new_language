@@ -1,0 +1,465 @@
+// llvm_codegen/str_locals.rs — 番地で持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）。
+//
+// `str` のローカル `s` を、インスタンスの `str` の欄と同じ並び（`SharedText`: 箱の番地だけの 8 バイト・長さは箱・3-6）の置き場 `%_osN` に持つ
+// （3-9 の後始末に載せる）。値は置き場が持つ参照 1 つで、アリーナに積まない:
+// - 束縛・束縛し直し（`mut s = <str の式>`・`s = <str の式>`）と `s += <str の式>`: 式を連結の部分（`ArTextPart`）に分けて、
+//   field 149 / 150 `str_concat_into` が結果を置き場へ書く（前の値は手放す・`s += ..` / `s = s + ..` は先頭の部分が置き場そのもので、箱に
+//   余白があれば書き足す）。部分にハンドルが無ければインタープリターの状態を使わない（149・3-15 の Runtime）
+// - 連結の葉（`a + s + b`）: 置き場を欄の番地として渡す（部分の種類 4・ローカルは後ろの葉の評価で変わらない）
+// - `len(s)`: `@_ar_text_len`（欄の番地と同じ）
+// - リテラルとの比べ・`int(s)`: 中身で行う（3-13 の ⅳ・`str_views.rs`）
+// - `return s`・`for c in s`（ほかの形で読む所・安全網）: field 151 `str_slot_handle` でアリーナへ積んだハンドル
+// 箱の番地が空の置き場（束縛で誤りが積まれていた）は値を持たない。読む道は空なら今までの道（誤りが積まれているので何もしない）。
+//
+// 番地で受け取る `str` の仮引数（3-13 の ⅱ・[`GenCtx::bind_str_params`]）: 注釈が `str` で書き換えない仮引数（`let` も `mut` も）は、入口で
+// field 153 `str_borrow` が仮引数のハンドルの文字列を参照の数を足さずに置き場へ写し（借りた値・手放さない）、上と同じ道で読む。自由関数の
+// その仮引数は `GenCtx::addr_params` に `str` として載り、`_pre` の `ptr %_bpa{i}` で呼ぶ側の置き場の番地も受け取る（空でなければ箱の番地を
+// 写すだけでコールバックを呼ばない）。呼ぶ側（`gen_addr_call_args`）は番地で持つ `str` のローカル・仮引数をハンドル 0 と置き場の番地で渡す
+// （文字列は書き換わらないので共有してよい）。
+//
+// 当てはまるローカル（[`GenCtx::str_local_candidates`]）: 関数の中で宣言が 1 つだけ（仮引数とも重ならない）の `let` / `mut` で、型が `str`、
+// ほかに現れるのが上の形だけの名前。入れ子の関数・`gen`・`async` の本体に現れたら外す（写して捕まえるので置き場を共有できない）。
+// 比べ・呼び出しの引数・ほかの変数への束縛などに現れる名前は今までどおり（置き場から毎回ハンドルを作ると遅くなる）。ループの中で連結でない値
+// （呼び出しの結果など・ハンドル）を束縛する名前も今までどおり（ハンドルをそのまま持てば何も呼ばないが、置き場へ写すと周ごとに 1 回呼ぶ）。
+
+use std::collections::HashSet;
+
+use crate::ast::{BinOp, CallArg, Expr, Param, Stmt};
+use crate::expr_walk::SubPart;
+use crate::stmt_walk::StmtPart;
+use crate::type_check::InferredType as T;
+
+use super::expr::PartLen;
+use super::owned::ObjTy;
+use super::*;
+
+/// 本体の走査（[`GenCtx::str_local_candidates`] の材料）。
+#[derive(Default)]
+struct SScan {
+    decls: HashMap<String, usize>,
+    cands: HashSet<String>,
+    bad: HashSet<String>,
+    /// 今いるループの深さ（`while` / `for` の本体・式の本体）
+    loops: usize,
+    /// 束縛し直す名前（`s = ..`・`s += ..`）
+    assigned: HashSet<String>,
+    /// 名前の呼び出し `f(.., s, ..)`（位置引数だけ）の素の名前の引数を覚えるか（ローカルの走査だけ・3-13 の ⅱ）。覚えない走査では引数の
+    /// 名前は `bad`
+    allow_pass: bool,
+    /// 上の引数 → (名前, 呼ぶ名前, 位置, 引数の数)。番地で受け取る `str` の仮引数への引数なら外さない
+    args: Vec<(String, String, usize, usize)>,
+    /// 置き場からハンドルを作って読む名前（`return s`・文字の見るだけの値で回れない `for .. in s`）。仮引数はハンドルのままなら何も呼ばない
+    /// ので外す（3-13 の ⅱ）
+    as_value: HashSet<String>,
+    /// 名前から名前への写し `t = s` / `let t = s`（写す先, 写す元, ループの中か）。両方を置き場で持てるなら置き場から置き場へ写す（3-13 の ⅲ）
+    copies: Vec<(String, String, bool)>,
+}
+
+impl GenCtx<'_> {
+    /// 関数（仮引数 `params`・本体 `body`）の中で番地で持てる `str` のローカル（このファイルの先頭の条件）。
+    ///
+    /// 例: `mut s = ""; while ..: s += "x"; return s` の `s`
+    pub(super) fn str_local_candidates(&self, params: &[Param], body: &[Stmt]) -> HashSet<String> {
+        let mut s = SScan { allow_pass: true, ..SScan::default() };
+        for p in params {
+            *s.decls.entry(p.name.clone()).or_default() += 1;
+        }
+        self.sscan_stmts(body, false, &mut s);
+        let SScan { decls, cands, bad, args, copies, .. } = s;
+        let mut out: HashSet<String> = cands
+            .into_iter()
+            .filter(|n| {
+                decls.get(n) == Some(&1)
+                    && !bad.contains(n)
+                    // 引数に渡すのは、番地で受け取る `str` の仮引数へだけ（3-13 の ⅱ）
+                    && args.iter().filter(|(a, ..)| a == n).all(|(_, callee, i, k)| {
+                        !decls.contains_key(callee) && self.str_param_at(callee, *i) && self.direct_callee(callee, *k, false)
+                    })
+            })
+            .collect();
+        // 名前から名前への写し（3-13 の ⅲ）: 写す先がハンドルなら写す元は値として読まれる（外す）。ループの中で写す元がハンドルなら、写す先へ
+        // 周ごとに写すことになる（外す）。決まるまで繰り返す
+        loop {
+            let mut changed = false;
+            for (dst, src, in_loop) in &copies {
+                let (d, s) = (out.contains(dst), out.contains(src));
+                if !d && s {
+                    out.remove(src);
+                    changed = true;
+                } else if d && !s && *in_loop {
+                    out.remove(dst);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        out
+    }
+
+    /// 番地で受け取る `str` の仮引数（3-13 の ⅱ）: 注釈が `str` で、`self` でなく、宣言が 1 つだけで、束縛し直さず、本体に現れるのが全部
+    /// このファイルの先頭の形の仮引数（`let` も `mut` も）。
+    ///
+    /// 例: `fn count(let s: str) -> int: for c in s: ..` の `s`
+    pub(super) fn str_param_candidates(&self, params: &[Param], body: &[Stmt]) -> HashSet<String> {
+        let mut s = SScan::default();
+        for p in params {
+            *s.decls.entry(p.name.clone()).or_default() += 1;
+        }
+        self.sscan_stmts(body, false, &mut s);
+        params
+            .iter()
+            .filter(|p| p.name != "self" && p.type_ann.as_deref().map(str::trim) == Some("str"))
+            .filter(|p| {
+                s.decls.get(&p.name) == Some(&1)
+                    && !s.bad.contains(&p.name)
+                    && !s.assigned.contains(&p.name)
+                    && !s.as_value.contains(&p.name)
+                    // ほかの名前へ写す仮引数は外す（写す先がハンドルのことがある）
+                    && !s.copies.iter().any(|(_, src, _)| *src == p.name)
+            })
+            .map(|p| p.name.clone())
+            .collect()
+    }
+
+    /// 自由関数 `callee` の位置 `i` の仮引数が、番地で受け取る `str` の仮引数か（`GenCtx::addr_params` が `str`）。
+    pub(super) fn str_param_at(&self, callee: &str, i: usize) -> bool {
+        self.addr_params.get(callee).and_then(|v| v.get(i)).is_some_and(|c| c.as_deref() == Some("str"))
+    }
+
+    /// 関数の入口: 番地で受け取る `str` の仮引数（[`Self::str_param_candidates`]）の文字列を置き場へ写し、[`Self::str_slots`] に登録する
+    /// （借りた値・手放さない）。`_pre` で番地を受け取る仮引数は、呼ぶ側の置き場（`%_bpa{i}`）が空でなければその箱の番地を写し、空なら
+    /// 仮引数のハンドルから借りる（field 153）。
+    pub(super) fn bind_str_params(&mut self, params: &[Param], body: &[Stmt]) {
+        if self.typed_mode || self.blk_mode || self.terminated {
+            return;
+        }
+        let cands = self.str_param_candidates(params, body);
+        let fname = self.cur_fn.clone();
+        for (i, p) in params.iter().enumerate() {
+            if !cands.contains(&p.name) {
+                continue;
+            }
+            let Some((var, Ty::Handle)) = self.locals.get(&p.name).cloned() else { continue };
+            let slot = format!("%_sp{}", self.reg);
+            self.reg += 1;
+            self.ea(&format!("{slot} = alloca ptr, align 8"));
+            let h = self.fresh_reg();
+            self.ec(&format!("{h} = load i64, ptr {var}"));
+            if self.str_param_at(&fname, i) {
+                let bpa = format!("%_bpa{i}");
+                let nul = self.fresh_reg();
+                self.ec(&format!("{nul} = icmp eq ptr {bpa}, null"));
+                let (b_borrow, b_copy, b_done) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+                self.br_cond(&nul, &b_borrow, &b_copy);
+                self.start_block(&b_copy);
+                let w0 = self.fresh_reg();
+                self.ec(&format!("{w0} = load ptr, ptr {bpa}, align 8"));
+                self.ec(&format!("store ptr {w0}, ptr {slot}, align 8"));
+                self.br(&b_done);
+                self.start_block(&b_borrow);
+                self.call_cb(CB_STR_BORROW, &[format!("ptr {slot}"), format!("i64 {h}")]);
+                self.br(&b_done);
+                self.start_block(&b_done);
+            } else {
+                self.call_cb(CB_STR_BORROW, &[format!("ptr {slot}"), format!("i64 {h}")]);
+            }
+            self.str_slots.insert(p.name.clone(), slot);
+        }
+    }
+
+    fn sscan_stmts(&self, body: &[Stmt], nested: bool, s: &mut SScan) {
+        for st in body {
+            self.sscan_stmt(st, nested, s);
+        }
+    }
+
+    fn sscan_stmt(&self, stmt: &Stmt, nested: bool, s: &mut SScan) {
+        crate::decl_names::each_declared_name(stmt, &mut |n, _, _| *s.decls.entry(n.to_string()).or_default() += 1);
+        match stmt {
+            Stmt::Let(name, ann, value, _) | Stmt::Mut(name, ann, value, _) if !nested => {
+                let is_str = match ann.as_deref().map(str::trim) {
+                    Some(a) => a == "str",
+                    None => self.value_ty(value) == Some(T::Str),
+                };
+                if is_str {
+                    s.cands.insert(name.clone());
+                }
+                if let Some(src) = ident_name(value).filter(|n| *n != name) {
+                    s.copies.push((name.clone(), src.to_string(), s.loops > 0));
+                    return;
+                }
+                if s.loops > 0 && !self.str_slot_friendly(value) {
+                    s.bad.insert(name.clone());
+                }
+                self.sscan_expr(value, nested, s);
+                return;
+            }
+            Stmt::Assign { name, value, .. } if !nested => {
+                s.assigned.insert(name.clone());
+                if let Some(src) = ident_name(value).filter(|n| *n != name) {
+                    s.copies.push((name.clone(), src.to_string(), s.loops > 0));
+                    return;
+                }
+                if s.loops > 0 && !self.str_slot_friendly(value) {
+                    s.bad.insert(name.clone());
+                }
+                self.sscan_expr(value, nested, s);
+                return;
+            }
+            Stmt::CompoundAssign { name, op, value, .. } if !nested => {
+                s.assigned.insert(name.clone());
+                if *op != BinOp::Add {
+                    s.bad.insert(name.clone());
+                }
+                self.sscan_expr(value, nested, s);
+                return;
+            }
+            Stmt::Return(Some(e), _) if !nested && ident_name(e).is_some() => {
+                s.as_value.insert(ident_name(e).unwrap_or_default().to_string());
+                return;
+            }
+            Stmt::For { targets, iter, body, .. } => {
+                if nested || ident_name(iter).is_none() {
+                    self.sscan_expr(iter, nested, s);
+                } else if !matches!(targets.as_slice(), [t] if self.str_view_loop_ok(t, iter, body)) {
+                    s.as_value.insert(ident_name(iter).unwrap_or_default().to_string());
+                }
+                s.loops += 1;
+                self.sscan_stmts(body, nested, s);
+                s.loops -= 1;
+                return;
+            }
+            Stmt::While { cond, body, .. } => {
+                self.sscan_expr(cond, nested, s);
+                s.loops += 1;
+                self.sscan_stmts(body, nested, s);
+                s.loops -= 1;
+                return;
+            }
+            _ => {}
+        }
+        crate::stmt_walk::each_subpart(stmt, &mut |part| match part {
+            StmtPart::Expr(e) | StmtPart::MatchPattern(e) => self.sscan_expr(e, nested, s),
+            StmtPart::Control(b) => self.sscan_stmts(b, nested, s),
+            StmtPart::ForTarget(_) | StmtPart::ExceptAlias(_) => {}
+            StmtPart::TargetName(n) => {
+                s.bad.insert(n.to_string());
+            }
+            StmtPart::FnBody { params, body } => {
+                for p in params {
+                    *s.decls.entry(p.name.clone()).or_default() += 1;
+                }
+                self.sscan_stmts(body, true, s);
+            }
+            StmtPart::GenBody(b) | StmtPart::AsyncBody(b) | StmtPart::TypeBody(b) | StmtPart::ProtocolBody(b) => {
+                self.sscan_stmts(b, true, s)
+            }
+            StmtPart::ModuleBody(_) => {}
+        });
+    }
+
+    fn sscan_expr(&self, expr: &Expr, nested: bool, s: &mut SScan) {
+        match expr {
+            // 連結の葉の名前（置き場を欄の番地として渡す）
+            Expr::BinOp { op: BinOp::Add, left, right, .. } if !nested && self.is_concat(left, right) => {
+                let mut leaves = Vec::new();
+                self.concat_leaves(expr, &mut leaves);
+                for leaf in leaves {
+                    if ident_name(leaf).is_none() {
+                        self.sscan_expr(leaf, nested, s);
+                    }
+                }
+                return;
+            }
+            // `len(s)` / `int(s)`（3-13 の ⅳ）
+            Expr::Call { func, args, .. }
+                if !nested
+                    && matches!(ident_name(func), Some("len" | "int"))
+                    && matches!(args.as_slice(), [CallArg::Positional(a)] if ident_name(a).is_some()) =>
+            {
+                return;
+            }
+            // `f(.., s, ..)`（3-13 の ⅱ）: 素の名前の引数は覚えておき、外すかは後で呼ぶ先の仮引数で決める
+            Expr::Call { func, args, .. }
+                if !nested && s.allow_pass && ident_name(func).is_some() && args.iter().all(|a| matches!(a, CallArg::Positional(_))) =>
+            {
+                let callee = ident_name(func).unwrap_or_default().to_string();
+                for (i, a) in args.iter().enumerate() {
+                    match ident_name(a.expr()) {
+                        Some(n) => s.args.push((n.to_string(), callee.clone(), i, args.len())),
+                        None => self.sscan_expr(a.expr(), nested, s),
+                    }
+                }
+                return;
+            }
+            // リテラルとの比べ（3-13 の ⅳ・中身で比べる）
+            Expr::BinOp { op: BinOp::Eq | BinOp::NotEq, left, right, .. }
+                if !nested
+                    && ((ident_name(left).is_some() && matches!(**right, Expr::Str(_)))
+                        || (ident_name(right).is_some() && matches!(**left, Expr::Str(_)))) =>
+            {
+                return;
+            }
+            // `s[i]`（整数の添字・3-3 の ⅵ）: 置き場から 1 文字を読む（値として・置き場へ・リテラルとの比べ）
+            e if !nested && self.str_index_of(e).is_some() => {
+                let (_, index) = self.str_index_of(e).expect("checked");
+                self.sscan_expr(index, nested, s);
+                return;
+            }
+            e if ident_name(e).is_some() => {
+                s.bad.insert(ident_name(e).unwrap_or_default().to_string());
+                return;
+            }
+            _ => {}
+        }
+        crate::expr_walk::each_subpart(expr, &mut |part| match part {
+            SubPart::Plain(e) | SubPart::Control(e) | SubPart::MatchPattern(e) => self.sscan_expr(e, nested, s),
+            // 式の本体（`for` / `while` 式もある）はループとして数える（迷ったら今までの道）
+            SubPart::Body(b) => {
+                s.loops += 1;
+                self.sscan_stmts(b, nested, s);
+                s.loops -= 1;
+            }
+            SubPart::ForTarget(n) => *s.decls.entry(n.to_string()).or_default() += 1,
+        });
+    }
+
+    /// 置き場へ書くのにハンドルを作らない値か: 文字列のリテラル・連結・数の `str(..)` / `format(..)`（ほかの値はハンドルで、置き場へ写すと
+    /// 書くたびにコールバックが 1 回増える）。
+    pub(super) fn str_slot_friendly(&self, e: &Expr) -> bool {
+        match e {
+            Expr::Str(_) => true,
+            // `s[i]`（3-3 の ⅵ・field 157 / 158 が置き場へ書く）
+            e if self.str_index_of(e).is_some() => true,
+            // `str` を呼ぶ側の置き場へ書く関数の呼び出し（3-13 の ⅲ）
+            e if self.str_ret_call(e).is_some() => true,
+            Expr::BinOp { op: BinOp::Add, left, right, .. } => self.is_concat(left, right),
+            e => self.text_call_arg(e).is_some_and(|(_, a)| matches!(self.value_ty(a), Some(T::Int | T::Float))),
+        }
+    }
+
+    /// `e` が `s[i]`（`s` は静的に `str` の名前・添字は整数の式で切り出しでない）なら (`s` の式, 添字の式)（3-3 の ⅵ）。
+    pub(super) fn str_index_of<'e>(&self, e: &'e Expr) -> Option<(&'e Expr, &'e Expr)> {
+        let Expr::Subscript { object, index, .. } = e else { return None };
+        if self.typed_mode || self.blk_mode || ident_name(object).is_none() || matches!(**index, Expr::Slice { .. }) {
+            return None;
+        }
+        // 整数のリテラル（負の数 `-1` も: 型検査の印が付かない）か、型が `int` の式
+        let int_index = match &**index {
+            Expr::Int(_) => true,
+            Expr::UnaryOp { op: crate::ast::UnaryOp::Neg, operand } if matches!(**operand, Expr::Int(_)) => true,
+            i => self.value_ty(i) == Some(T::Int),
+        };
+        (int_index && self.value_ty(object) == Some(T::Str)).then_some((&**object, &**index))
+    }
+
+    /// `s[i]`（`s` は番地で持つ `str` のローカル）を値として読む: field 159 で 1 文字のハンドル（今までの添字と同じ 1 回のコールバック）。
+    pub(super) fn gen_str_slot_index(&mut self, e: &Expr) -> Option<(String, Ty)> {
+        let (object, index) = self.str_index_of(e)?;
+        let slot = self.str_slot_of(object)?;
+        let (iv, it) = self.gen_expr(index);
+        let i = self.to_i64(&iv, it);
+        let h = self.call_cb(CB_STR_CHAR_AT, &[format!("ptr {slot}"), format!("i64 {i}")]);
+        Some((h, Ty::Handle))
+    }
+
+    /// `e` が番地で持つ `str` のローカルの名前なら、その置き場。
+    pub(super) fn str_slot_of(&self, e: &Expr) -> Option<String> {
+        self.str_slots.get(ident_name(e)?).cloned()
+    }
+
+    /// 置き場 `slot` の (欄の番地, 箱の番地が空かの `i1`)（連結の部分・長さの [`PartLen::Slot`] の形）。
+    pub(super) fn str_slot_addr(&mut self, slot: &str) -> (String, String) {
+        let b = self.fresh_reg();
+        self.ec(&format!("{b} = load ptr, ptr {slot}"));
+        let isnull = self.fresh_reg();
+        self.ec(&format!("{isnull} = icmp eq ptr {b}, null"));
+        (slot.to_string(), isnull)
+    }
+
+    /// `let s = e` / `mut s = e`（`s` は番地で持つ `str` のローカルの候補）なら、置き場を作って `e` を書く。当てはまらなければ `false`
+    /// （何も出さない）。
+    pub(super) fn gen_str_local_decl(&mut self, name: &str, expr: &Expr) -> bool {
+        if self.typed_mode || self.blk_mode || self.terminated || !self.str_local_cands.contains(name) {
+            return false;
+        }
+        let slot = self.new_owned_slot(name, ObjTy::Str);
+        // 式は名前を置き場に結ぶ前に評価する（式の中の同じ名前は外の束縛ではない・宣言は 1 つだけ）
+        self.emit_str_into(&slot, None, expr);
+        self.str_slots.insert(name.to_string(), slot);
+        true
+    }
+
+    /// `s = e`（`s` は番地で持つ `str` のローカル）なら置き場へ書く。当てはまらなければ `false`。
+    pub(super) fn gen_str_local_assign(&mut self, name: &str, value: &Expr) -> bool {
+        let Some(slot) = self.str_slots.get(name).cloned() else { return false };
+        self.emit_str_into(&slot, None, value);
+        true
+    }
+
+    /// `s += e`（`s` は番地で持つ `str` のローカル）なら置き場の値に足して書く。当てはまらなければ `false`。
+    pub(super) fn gen_str_local_augassign(&mut self, name: &str, op: &BinOp, value: &Expr) -> bool {
+        if *op != BinOp::Add {
+            return false;
+        }
+        let Some(slot) = self.str_slots.get(name).cloned() else { return false };
+        self.emit_str_into(&slot, Some(&slot), value);
+        true
+    }
+
+    /// `len(s)`（`s` は番地で持つ `str` のローカル）なら文字数（`i64`）。
+    pub(super) fn gen_str_local_len(&mut self, a: &Expr) -> Option<String> {
+        let slot = self.str_slot_of(a)?;
+        let (addr, isnull) = self.str_slot_addr(&slot);
+        Some(self.emit_slot_text_len(&PartLen::Slot { addr, isnull, handle: "0".to_string(), miss: None }))
+    }
+
+    /// 番地で持つ `str` のローカル `e` を値として読む所（安全網）: 置き場の値をアリーナへ積んだハンドル（field 151）。
+    pub(super) fn str_local_handle(&mut self, e: &Expr) -> Option<String> {
+        let slot = self.str_slot_of(e)?;
+        Some(self.call_cb(CB_STR_SLOT_HANDLE, &[format!("ptr {slot}")]))
+    }
+
+    /// 置き場 `slot` へ `prefix + e`（`prefix` は置き場そのもの・`s += e`）か `e` を書く: `e` を連結の部分に分け（連結でない式は 1 つの部分）、
+    /// field 149 / 150 が結果を置き場へ書く。部分は左から評価し、置き場の値（`prefix`）はコールバックが最後に読む（ローカルは部分の評価で
+    /// 変わらない）。
+    pub(super) fn emit_str_into(&mut self, slot: &str, prefix: Option<&str>, e: &Expr) {
+        // `str` を呼ぶ側の置き場へ書く関数の呼び出しなら、置き場を渡して書かせる（3-13 の ⅲ・`str_returns.rs`）
+        if prefix.is_none() && self.emit_str_call_into(slot, e) {
+            return;
+        }
+        // `s[i]`（3-3 の ⅵ）: 1 文字を置き場へ書く（`s` が置き場なら field 157・ハンドルなら 158。容器 → 添字の順に評価する）
+        if let Some((object, index)) = prefix.is_none().then(|| self.str_index_of(e)).flatten() {
+            match self.str_slot_of(object) {
+                Some(src) => {
+                    let (iv, it) = self.gen_expr(index);
+                    let i = self.to_i64(&iv, it);
+                    self.call_cb(CB_STR_CHAR_INTO, &[format!("ptr {slot}"), format!("ptr {src}"), format!("i64 {i}")]);
+                }
+                None => {
+                    let (ov, ot) = self.gen_expr(object);
+                    let h = self.to_handle(&ov, ot);
+                    let (iv, it) = self.gen_expr(index);
+                    let i = self.to_i64(&iv, it);
+                    self.call_cb(CB_STR_CHAR_INTO_H, &[format!("ptr {slot}"), format!("i64 {h}"), format!("i64 {i}")]);
+                }
+            }
+            return;
+        }
+        let mut cp = self.concat_parts_ir_with(e, false);
+        if let Some(p) = prefix {
+            let (a, isnull) = self.str_slot_addr(p);
+            let k = self.fresh_reg();
+            self.ec(&format!("{k} = select i1 {isnull}, i64 0, i64 4"));
+            let ai = self.fresh_reg();
+            self.ec(&format!("{ai} = ptrtoint ptr {a} to i64"));
+            cp.parts.insert(0, [format!("i64 {k}"), format!("i64 {ai}"), "i64 0".to_string()]);
+            cp.slot_parts = true;
+        }
+        let arr = self.spill_text_parts(&cp);
+        let cb = if cp.has_handles { CB_STR_CONCAT_INTO_H } else { CB_STR_CONCAT_INTO };
+        self.call_cb(cb, &[format!("ptr {slot}"), arr, format!("i32 {}", cp.parts.len())]);
+    }
+}

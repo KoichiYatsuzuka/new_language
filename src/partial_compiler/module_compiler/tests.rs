@@ -7,12 +7,13 @@ fn scratch(tag: &str) -> std::path::PathBuf {
     d
 }
 
-/// version 3 はコールバックの表の大きさを書き、読み込みはこの exe の表より大きければ誤りにする（known_bugs.md #29）。
-/// 表と同じ大きさまでは読む。大きさを持たない version 1 は照らさない。
+/// version 5 は 2 つのコールバックの表の大きさと並びの版を書き、読み込みはこの exe の表より大きいか、並びの版が違えば誤りにする
+/// （known_bugs.md #29・object_memory_plan.md 2-1・3-18）。表と同じ大きさまでは読む。並びの版 0 の DLL（version 1 / 3）と、
+/// 1 つの表から引く version 4 の DLL は読まない。
 #[test]
 fn load_tlc_refuses_a_dll_needing_more_callbacks() {
-    let d = scratch("arc_v3");
-    let have = crate::arc_format::CALLBACK_TABLE_LEN;
+    let d = scratch("arc_v5");
+    let have = (crate::arc_format::CALLBACK_TABLE_LEN, crate::arc_format::RUNTIME_TABLE_LEN);
     let exports = vec![codegen::FnExport { name: "f".into(), n_params: 1 }];
     let ok = d.join("ok.arc");
     write_tlc_native("fn f(let x: int) -> int:\n    return x\n", "ok", &exports, b"dll", have, &ok).unwrap();
@@ -22,12 +23,34 @@ fn load_tlc_refuses_a_dll_needing_more_callbacks() {
     let _ = take_native_bytes("ok");
 
     let newer = d.join("newer.arc");
-    write_tlc_native("", "newer", &exports, b"dll", have + 1, &newer).unwrap();
+    write_tlc_native("", "newer", &exports, b"dll", (have.0 + 1, have.1), &newer).unwrap();
     let err = load_tlc(&newer).unwrap_err().to_string();
     assert!(err.contains("compiled by a newer arrow") && err.contains("--compile"), "{err}");
     assert!(take_native_bytes("newer").is_none(), "a refused DLL must not be registered");
+    // 実行時の表が大きすぎる（3-18）
+    let newer_rt = d.join("newer_rt.arc");
+    write_tlc_native("", "newer_rt", &exports, b"dll", (have.0, have.1 + 1), &newer_rt).unwrap();
+    let err = load_tlc(&newer_rt).unwrap_err().to_string();
+    assert!(err.contains("compiled by a newer arrow") && err.contains("runtime callbacks"), "{err}");
+    assert!(take_native_bytes("newer_rt").is_none(), "a refused DLL must not be registered");
 
-    // version 1（大きさを持たない）: 書いていた形をそのまま作って読む
+    // 並びの版が違う version 5（新しい・古い）: 作り直すよう知らせて誤り
+    let layout_of = |layout: u32| {
+        let p = d.join(format!("layout{layout}.arc"));
+        write_tlc_native("", "lay", &exports, b"dll", have, &p).unwrap();
+        let mut bytes = std::fs::read(&p).unwrap();
+        // 版は表の大きさの直後（magic 4・version 4・名前 4+3・ソース 4+0・表の大きさ 4 + 4）
+        let at = 4 + 4 + (4 + 3) + 4 + 4 + 4;
+        assert_eq!(bytes[at..at + 4], crate::arc_format::OBJECT_LAYOUT.to_le_bytes());
+        bytes[at..at + 4].copy_from_slice(&layout.to_le_bytes());
+        crate::arc_format::parse(&bytes).err().expect("another object layout must be refused")
+    };
+    let newer_layout = layout_of(crate::arc_format::OBJECT_LAYOUT + 1);
+    assert!(newer_layout.contains("compiled by a newer arrow") && newer_layout.contains("object layout"), "{newer_layout}");
+    let older_layout = layout_of(crate::arc_format::OBJECT_LAYOUT - 1);
+    assert!(older_layout.contains("compiled by an older arrow") && older_layout.contains("--compile"), "{older_layout}");
+
+    // version 1 / 3（並びの版 0 の DLL）: 書いていた形をそのまま作ると、作り直すよう知らせて誤り
     let mut v1 = Vec::new();
     v1.extend_from_slice(MAGIC);
     v1.extend_from_slice(&crate::arc_format::VERSION_V1.to_le_bytes());
@@ -35,8 +58,42 @@ fn load_tlc_refuses_a_dll_needing_more_callbacks() {
     write_len_prefixed(&mut v1, b"");
     v1.extend_from_slice(&0u32.to_le_bytes());
     write_len_prefixed(&mut v1, b"dll");
-    let arc = crate::arc_format::parse(&v1).unwrap();
-    assert_eq!(arc.native.map(|(e, dll)| (e.len(), dll)), Some((0, b"dll".to_vec())));
+    let err = crate::arc_format::parse(&v1).err().expect("a version 1 DLL must be refused");
+    assert!(err.contains("compiled by an older arrow") && err.contains("--compile"), "{err}");
+    let mut v3 = Vec::new();
+    v3.extend_from_slice(MAGIC);
+    v3.extend_from_slice(&crate::arc_format::VERSION_V3.to_le_bytes());
+    write_len_prefixed(&mut v3, b"old");
+    write_len_prefixed(&mut v3, b"");
+    v3.extend_from_slice(&have.0.to_le_bytes());
+    v3.extend_from_slice(&0u32.to_le_bytes());
+    write_len_prefixed(&mut v3, b"dll");
+    let err = crate::arc_format::parse(&v3).err().expect("a version 3 DLL must be refused");
+    assert!(err.contains("compiled by an older arrow"), "{err}");
+    // version 4（1 つの表から全部の欄を引く・今の並びの版でも）: 作り直すよう知らせて誤り。表が大きすぎれば新しい arrow
+    let v4 = |need: u32| {
+        let mut v = Vec::new();
+        v.extend_from_slice(MAGIC);
+        v.extend_from_slice(&crate::arc_format::VERSION_V4.to_le_bytes());
+        write_len_prefixed(&mut v, b"old");
+        write_len_prefixed(&mut v, b"");
+        v.extend_from_slice(&need.to_le_bytes());
+        v.extend_from_slice(&crate::arc_format::OBJECT_LAYOUT.to_le_bytes());
+        v.extend_from_slice(&0u32.to_le_bytes());
+        write_len_prefixed(&mut v, b"dll");
+        crate::arc_format::parse(&v).err().expect("a version 4 DLL must be refused")
+    };
+    let err = v4(have.0);
+    assert!(err.contains("compiled by an older arrow") && err.contains("--compile"), "{err}");
+    let err = v4(9999);
+    assert!(err.contains("compiled by a newer arrow"), "{err}");
+    // 埋め込みソースだけの version 0 は読む
+    let mut v0 = Vec::new();
+    v0.extend_from_slice(MAGIC);
+    v0.extend_from_slice(&crate::arc_format::VERSION_V0.to_le_bytes());
+    write_len_prefixed(&mut v0, b"src");
+    write_len_prefixed(&mut v0, b"let x = 1\n");
+    assert!(crate::arc_format::parse(&v0).is_ok_and(|a| a.native.is_none() && a.source == "let x = 1\n"));
 
     // version 2（取り除いた JIT のビットコードの形）は今も読まない（新しい形と読み違えない）
     let mut v2 = v1.clone();
@@ -46,22 +103,27 @@ fn load_tlc_refuses_a_dll_needing_more_callbacks() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// 生成した IR が使う欄の最大の番号 + 1 を数え、表の型（`%ArCallbacks`）の欄の数はこの exe の表と同じ。
+/// 生成した IR が使う欄の最大の番号 + 1 を表ごとに数え、表の型（`%ArCallbacks` / `%ArRuntime`）の欄の数はこの exe の表と同じ。
 #[test]
 fn callbacks_required_counts_the_highest_field() {
     let ir = "  %a = getelementptr inbounds %ArCallbacks, ptr %cb, i32 0, i32 3\n  %b = load ptr, ptr %a\n  \
-                  %c = getelementptr inbounds %ArCallbacks, ptr %cb, i32 0, i32 41\n";
-    assert_eq!(codegen::callbacks_required(ir), Ok(42));
-    assert_eq!(codegen::callbacks_required("define void @f() {\n  ret void\n}\n"), Ok(0));
+                  %c = getelementptr inbounds %ArCallbacks, ptr %cb, i32 0, i32 41\n  \
+                  %d = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 6\n";
+    assert_eq!(codegen::callbacks_required(ir), Ok((42, 7)));
+    assert_eq!(codegen::callbacks_required("define void @f() {\n  ret void\n}\n"), Ok((0, 0)));
     assert!(codegen::callbacks_required("  %a = getelementptr inbounds %ArCallbacks, ptr %cb, i32 0, i32 %n\n").is_err());
+    assert!(codegen::callbacks_required("  %a = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 %n\n").is_err());
     let src = "fn f(let s: str) -> str:\n    return s + \"!\"\n";
     let tokens = crate::lexer::Lexer::new(src, "").tokenize();
     let stmts = crate::parser::Parser::new(tokens, None).parse_program().expect("parse error");
     let (ir, _) = codegen::generate_llvm_module(&stmts, &AstAnnotations::default()).expect("eligible functions");
     let ty = ir.lines().find(|l| l.starts_with("%ArCallbacks = type")).expect("callback table type");
     assert_eq!(ty.matches("ptr").count() as u32, crate::arc_format::CALLBACK_TABLE_LEN);
-    let need = codegen::callbacks_required(&ir).unwrap();
+    let ty = ir.lines().find(|l| l.starts_with("%ArRuntime = type")).expect("runtime table type");
+    assert_eq!(ty.matches("ptr").count() as u32, crate::arc_format::RUNTIME_TABLE_LEN);
+    let (need, need_rt) = codegen::callbacks_required(&ir).unwrap();
     assert!(need > 0 && need <= crate::arc_format::CALLBACK_TABLE_LEN, "{need}");
+    assert!(need_rt <= crate::arc_format::RUNTIME_TABLE_LEN, "{need_rt}");
 }
 
 /// 同じ中身なら書き直さない・違う中身なら書き直す（7-8）

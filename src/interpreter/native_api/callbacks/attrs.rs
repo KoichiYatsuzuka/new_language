@@ -148,7 +148,7 @@ pub(super) fn assign_number_ic_hit(obj_h: i64, name_ptr: *const u8, name_len: i3
             let Some((idx, _)) = inst.ic_slot(packed, || debug_field_name(name_ptr, name_len)) else {
                 return false;
             };
-            let is_mutable = inst.class.field_mutability_vec.get(idx).copied().unwrap_or(true);
+            let is_mutable = inst.class().field_mutability_vec.get(idx).copied().unwrap_or(true);
             // 複製の診断（`copy_stats`）は今までの道と同じ数え方にする（格納の入口を 1 回・写していない）
             crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &val, true);
             // SAFETY: セルが埋まっている箇所の名前は、埋める前に `native_str` が UTF-8 として検査した（`site_name` と同じ）
@@ -350,7 +350,15 @@ pub(super) extern "C" fn ar_contains_key(obj_h: i64, key_kind: i32, a: i64, b: i
         if st.error.is_some() {
             return Some(false);
         }
-        contains_fast_inline(real_value(&st, obj_h)?, key.as_ref(&st)?)
+        let hay = real_value(&st, obj_h)?;
+        // 生成コードが次から写しを引けるよう、set の要素のキーの写しを作っておく（object_memory_plan.md 3-3 の ⅴ・`@_ar_set_find`）。
+        // ⚠ `contains_fast_inline` の中に置かない（`set_any_equal` の呼び出し元が増え、VM の `s.add(v)` が 1 回 7 ns 遅くなった）
+        if let Value::Set(items) = hay {
+            if let Ok(items) = items.try_borrow() {
+                items.ensure_keys();
+            }
+        }
+        contains_fast_inline(hay, key.as_ref(&st)?)
     });
     match fast {
         Some(found) => i32::from(found),
@@ -663,7 +671,7 @@ pub(super) extern "C" fn ar_subscript_num(obj_h: i64, key: i64, key_kind: i32, k
             if let Ok(items) = l.try_borrow() {
                 let i = if i < 0 { i + items.len() as i64 } else { i };
                 if i >= 0 {
-                    if let Some(bits) = items.get(i as usize).and_then(|v| num_bits(v, kind)) {
+                    if let Some(bits) = items.get(i as usize).and_then(|v| num_bits(&v, kind)) {
                         return Fast::Done(bits);
                     }
                 }

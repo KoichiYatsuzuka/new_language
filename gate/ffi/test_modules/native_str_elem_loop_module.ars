@@ -1,0 +1,43 @@
+class Box:
+    mut names: list[str]
+    mut n: int
+    fn __init__(mut self, names: list[str], n: int) -> None:
+        ...
+
+
+class Bad(Error):
+    mut word: str
+    mut at: int
+    fn __init__(mut self, message: str, word: str, at: int) -> None:
+        ...
+
+
+fn lens(xs: list[str]) -> list[int]:
+    ...
+
+fn joined(xs: list[str]) -> str:
+    ...
+
+fn total(xs: list[str]) -> int:
+    ...
+
+fn first_long(xs: list[str], k: int) -> str:
+    ...
+
+fn check_all(xs: list[str]) -> int:
+    ...
+
+fn grow_while(mut xs: list[str]) -> int:
+    ...
+
+fn pairs(b: Box) -> int:
+    ...
+
+fn caught(xs: list[str]) -> int:
+    ...
+
+fn none_seen(xs: list[str]) -> int:
+    ...
+
+fn count_twos(xs: list[str], reps: int) -> int:
+    ...

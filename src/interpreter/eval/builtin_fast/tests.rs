@@ -1,7 +1,5 @@
 use super::*;
 use crate::interpreter::{Scope, Var};
-use std::cell::RefCell;
-use std::rc::Rc;
 
 /// 番号は生成コード（`.arc`）に焼き込まれる。並べ替え・欠番があれば、古い `.arc` が別の組み込みを呼ぶ。
 #[test]
@@ -158,7 +156,7 @@ fn fast_min_max_agrees_with_the_general_one() {
             let got = interp.builtin_fast(id, &args).expect("numbers of one type");
             assert!(same(&got, &want), "{id:?}: {got:?} / {want:?}");
             // 引数 1 つの形（並びを回す）
-            let list = Value::List(Rc::new(RefCell::new(args.clone())));
+            let list = Value::List(crate::interpreter::ListRef::new(args.clone()));
             let got = interp.builtin_fast(id, std::slice::from_ref(&list)).expect("a list of numbers");
             assert!(same(&got, &want));
         }
@@ -170,7 +168,7 @@ fn fast_min_max_agrees_with_the_general_one() {
         vec![Value::Float(1.0), Value::Int(2)],
         vec![Value::str("a"), Value::str("b")],
         vec![Value::Bool(true), Value::Int(2)],
-        vec![Value::List(Rc::new(RefCell::new(Vec::new())))],
+        vec![Value::List(crate::interpreter::ListRef::new(Vec::new()))],
     ] {
         assert!(interp.builtin_fast(FastBuiltin::Min, &args).is_none(), "{args:?}");
     }
@@ -222,6 +220,6 @@ fn conversions() {
     for v in [Value::Int(-7), Value::Float(2.5), Value::Bool(true), Value::Bool(false), Value::None, Value::str("é")] {
         assert!(text(v).is_some());
     }
-    assert_eq!(text(Value::List(Rc::new(RefCell::new(Vec::new())))), None);
+    assert_eq!(text(Value::List(crate::interpreter::ListRef::new(Vec::new()))), None);
     assert_eq!(int(Value::UInt(1)), None, "left to the entry by name");
 }

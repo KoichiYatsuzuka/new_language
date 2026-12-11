@@ -202,7 +202,7 @@ fn test_instance_without_dunder_hash_is_structural() {
     );
     let (list, interp) = run_last(src);
     let Value::List(items) = list else { panic!("not a list") };
-    let items = items.borrow();
+    let items = items.borrow().to_vec();
     let (a, b) = (&items[0], &items[1]);
     assert!(interp.values_eq(a, b).unwrap(), "別オブジェクトだが構造的に等値");
     assert_eq!(
@@ -268,7 +268,7 @@ fn test_dict_round_trip_for_every_key_kind() {
     let got: Vec<i64> = items
         .borrow()
         .iter()
-        .map(|v| match v {
+        .map(|v| match &*v {
             Value::Int(n) => *n,
             other => panic!("not an int: {other:?}"),
         })
@@ -358,7 +358,7 @@ fn test_dict_rejects_eq_without_hash() {
 fn test_self_append_does_not_create_a_cycle() {
     let (v, _interp) = run_last("mut a = [1]\na.append(a)\na");
     let Value::List(items) = v else { panic!("not a list") };
-    let items = items.borrow();
+    let items = items.borrow().to_vec();
     assert_eq!(items.len(), 2, "1 要素追加されている");
     // 2 番目は「追加時点の a」＝ `[1]` のコピー。自分自身ではない。
     let Value::List(inner) = &items[1] else { panic!("not a list") };
@@ -384,4 +384,29 @@ fn test_dict_rejects_too_deep_key() {
         .try_for_each(|st| interp.exec(st).map(|_| ()))
         .expect_err("深すぎる値はキーにできてはいけない");
     assert!(err.contains("deeply nested"), "実際のエラー: {err}");
+}
+
+/// trait と protocol の値は記述（object_memory_plan.md 3-20 の ⅲ）: 同じ定義の値どうしは等しく、定義し直すと（別のインタープリター・別の
+/// モジュールの同じ名前）別物。組み込みの `Error` と protocol はどのインタープリターでも同じ記述。等値とハッシュは記述で揃う。
+#[test]
+fn trait_values_are_their_descriptors() {
+    use crate::interpreter::value::{DESC_BUILTIN, DESC_PROTOCOL, DESC_TRAIT};
+    let src = "trait Named:\n    mut name: str\nprotocol Sizable:\n    fn size(self) -> int:\n        ...\nlet a = Named\nlet b = Named\nlet p = Sizable\nlet e = Error\nlet it = Iterable\n";
+    let one = run_interp(src);
+    let two = run_interp(src);
+    let get = |i: &Interpreter, n: &str| i.get_val(n).unwrap_or_else(|| panic!("`{n}` is bound"));
+    let (a, b) = (get(&one, "a"), get(&one, "b"));
+    let Value::Trait(t) = &a else { panic!("a trait value: {a:?}") };
+    assert_eq!((t.name(), t.desc().flags), ("Named", DESC_TRAIT));
+    assert!(Interpreter::values_eq_pure(&a, &b).unwrap());
+    assert_eq!(Interpreter::default_hash(&a).unwrap(), Interpreter::default_hash(&b).unwrap());
+    assert!(!Interpreter::values_eq_pure(&a, &get(&two, "a")).unwrap(), "another definition of the same name");
+    let Value::Protocol(p) = get(&one, "p") else { panic!("a protocol value") };
+    assert_eq!((p.name(), p.desc().flags), ("Sizable", DESC_PROTOCOL));
+    for (n, flags) in [("e", DESC_BUILTIN | DESC_TRAIT), ("it", DESC_BUILTIN | DESC_PROTOCOL)] {
+        let (x, y) = (get(&one, n), get(&two, n));
+        assert!(Interpreter::values_eq_pure(&x, &y).unwrap(), "a built-in `{n}` is one descriptor");
+        let (Value::Trait(d) | Value::Protocol(d)) = x else { panic!("`{n}`") };
+        assert_eq!(d.desc().flags, flags);
+    }
 }

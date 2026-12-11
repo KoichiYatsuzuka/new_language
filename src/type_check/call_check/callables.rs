@@ -107,7 +107,10 @@ impl TypeChecker {
         }
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
         let ctx = format!("argument of `{name}`");
-        if self.check_expected(got, &expected, false, &ctx) {
+        // 別の `new_type` の値（`Celsius(m)`・`m: Meter`）は値の部分を渡す（D-17・2-9）
+        if self.check_expected(got, &expected, false, &ctx)
+            || self.accept_as_base_arg(Self::arg_expr(args, 0), got, &expected, false)
+        {
             return;
         }
         self.report_error_at_opt(Self::arg_expr(args, 0), StaticTypeError {
@@ -168,7 +171,11 @@ impl TypeChecker {
                         } else {
                             self.types_compatible(arg_ty, &param.ty, Site::LetParam)
                         };
-                        if param.ty != InferredType::Any && !ok {
+                        // `new_type` の値（`Meter`）は値の部分を渡す（D-17・2-9）
+                        if param.ty != InferredType::Any
+                            && !ok
+                            && !self.accept_as_base_arg(Some(arg_expr), arg_ty, &param.ty, param.mutable)
+                        {
                             self.report_error_at(arg_expr, StaticTypeError {
                                 kind: TypeErrorKind::CallArgTypeMismatch {
                                     func_name: func_name.to_string(),
@@ -201,7 +208,11 @@ impl TypeChecker {
                         } else {
                             self.types_compatible(arg_ty, &param.ty, Site::LetParam)
                         };
-                        if param.ty != InferredType::Any && !ok {
+                        // `new_type` の値（`Meter`）は値の部分を渡す（D-17・2-9）
+                        if param.ty != InferredType::Any
+                            && !ok
+                            && !self.accept_as_base_arg(Some(arg_expr), arg_ty, &param.ty, param.mutable)
+                        {
                             self.report_error_at(arg_expr, StaticTypeError {
                                 kind: TypeErrorKind::CallArgTypeMismatch {
                                     func_name: func_name.to_string(),

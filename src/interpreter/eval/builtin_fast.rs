@@ -161,16 +161,20 @@ impl Interpreter {
             },
             // 引数 1 つの `min` / `max` は並びを回す（`key=` などはここに来ない）
             FastBuiltin::Min | FastBuiltin::Max => match x {
-                Value::List(items) => fast_min_max(id, &items.borrow()),
+                Value::List(items) => items.borrow().with_slice(|xs| fast_min_max(id, xs)),
                 _ => None,
             },
             // 混ざった型・NaN・容器・イテレータは名前の入口（`py_sorted`: 比べられない値の誤りもそちら）
+            // 並べた `list` は元の並びの種類を保つ（`list[float]` は `f64` の並び・2-4 の ②）
             FastBuiltin::Sorted => match x {
-                Value::List(items) => super::py_builtins::sort_plain_copy(&items.borrow(), false),
-                Value::Tuple(t) => super::py_builtins::sort_plain_copy(t.all_values(), false),
+                Value::List(items) => {
+                    let items = items.borrow();
+                    items.with_slice(|xs| super::py_builtins::sort_plain_copy(xs, false)).map(|out| (out, items.kind()))
+                }
+                Value::Tuple(t) => super::py_builtins::sort_plain_copy(t.all_values(), false).map(|out| (out, Default::default())),
                 _ => None,
             }
-            .map(|out| Value::List(std::rc::Rc::new(std::cell::RefCell::new(out)))),
+            .map(|(out, kind)| Value::List(super::py_builtins::packed_list(out, kind))),
             FastBuiltin::Other => None,
         }
     }

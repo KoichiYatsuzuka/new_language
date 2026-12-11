@@ -1,0 +1,19 @@
+# construct_by_addr.ar — 生成の引数の `str`（連結など）を置き場へ作って欄へ移し、数の `list` のローカルを番地で写して欄へ入れる
+# （object_memory_plan.md 3-14 の ⅲ）。今までの合成した `__init__` の格納と同じ値・同じ誤りになること。
+import test_modules.construct_by_addr_module as m
+from ..lib.check import check_eq
+
+let bs = m.spawn(5)
+check_eq([b.name for b in bs], ["s0", "s1", "s2", "s3", "s4"], "names built into a slot")
+check_eq([b.trail for b in bs], [[0.0], [1.0], [2.0], [3.0], [4.0]], "trails are copies of the local")
+check_eq([b.hits for b in bs], [0, 1, 2, 3, 4], "the other fields")
+check_eq(bs[3].pos.x, 3.0, "a child moved into the field")
+check_eq(m.trails_independent(), "3,2,1.0,7.0", "a copied trail is writable and not shared")
+let ts = m.tags(4)
+check_eq([t.label for t in ts], ["0", "10", "20", "30"], "str(n) into a str field")
+check_eq([t.ids for t in ts], [[0, 0], [1, 2], [2, 4], [3, 6]], "list[int] copied into the field")
+check_eq([t.flag for t in ts], [True, False, True, False], "the rest stored by the callback")
+check_eq(m.label_len(12), 2 * 10 + 3 * 2, "a construction that is not appended")
+check_eq(m.bad_index("ab", 1), "b", "s[i] as an argument")
+check_eq(m.bad_index("ab", 5), "caught: string index 5 out of range", "an IndexError while building the argument")
+check_eq([t.label for t in m.greeted(3)], ["hi 0", "hi 1", "hi 2"], "a call that writes the caller's slot")

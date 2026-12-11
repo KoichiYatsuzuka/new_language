@@ -34,8 +34,17 @@ fn seeds() -> &'static [u64; 4] {
     })
 }
 
-/// 2^64 / 黄金比（続いた整数に掛けると均等に散る）。
+/// 種の番地（4 語・プロセスの終わりまで変わらない）。生成コードが整数のキーのハッシュを自分で計算するのに使う（field 155・
+/// object_memory_plan.md 3-3 の ⅳ）。⚠ 種を外へ出すのは同じプロセスの生成コードだけ（ハッシュの値は今までどおり外に見えない）。
+#[allow(dead_code)] // VS Code 拡張の解析器はネイティブ codegen を持たない
+pub(crate) fn seeds_ptr() -> *const u64 {
+    seeds().as_ptr()
+}
+
+/// 2^64 / 黄金比（続いた整数に掛けると均等に散る）。⚠ 生成コードの `@_ar_dict_find` も同じ数を使う（[`KEY_HASH_GOLDEN`]）。
 const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
+#[allow(dead_code)]
+pub(crate) const KEY_HASH_GOLDEN: u64 = GOLDEN;
 
 /// 128 ビットの積の上下を畳む。
 #[inline(always)]

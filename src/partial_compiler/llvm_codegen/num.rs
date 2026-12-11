@@ -21,6 +21,8 @@ use crate::type_check::InferredType;
 pub(super) struct MatchSubject {
     num: Option<(String, Ty)>,
     handle_al: Option<String>,
+    /// 対象が、クラスの静的に決まる仮引数ならそのクラス（`is T` の腕を畳む・[`GenCtx::static_is_type`]）。
+    class: Option<String>,
 }
 
 /// 注釈の型が数なら、その型区分。
@@ -55,7 +57,7 @@ pub(super) fn decl_keeps_native(ann: &Option<String>) -> bool {
 }
 
 /// 種類の番号（コールバックへ渡す・0 = `int`・1 = `float`）。
-fn kind_of(t: Ty) -> i32 {
+pub(super) fn kind_of(t: Ty) -> i32 {
     i32::from(t == Ty::Float)
 }
 
@@ -321,6 +323,18 @@ impl<'a> GenCtx<'a> {
         // 定数の文字列のキーは、文字列を作らずに渡す（2-15）
         if let Expr::Str(s) = &**index {
             let h = self.to_handle(&obj, ot);
+            let lit = |me: &mut Self| {
+                let ptr = me.str_const(s.as_bytes());
+                me.call_cb(CB_SUBSCRIPT_LIT_NUM, &[
+                    format!("i64 {h}"), ptr, format!("i32 {}", s.len()), format!("i32 {}", kind_of(t)),
+                ])
+            };
+            // 塊の番地を持つ `dict`（3-3 の ⅳ）
+            if let Some(raw) = self.dict_addrs_any().then(|| self.raw_key(index, None)).flatten() {
+                if let Some(r) = self.gen_dict_get_num(object, &raw, t, lit) {
+                    return Some(r);
+                }
+            }
             let ptr = self.str_const(s.as_bytes());
             let bits = self.call_cb(CB_SUBSCRIPT_LIT_NUM, &[
                 format!("i64 {h}"), ptr, format!("i32 {}", s.len()), format!("i32 {}", kind_of(t)),
@@ -329,6 +343,19 @@ impl<'a> GenCtx<'a> {
         }
         let (idx, it) = self.gen_expr(index);
         let h = self.to_handle(&obj, ot);
+        // 塊の番地を持つ `dict` の整数のキー（3-3 の ⅳ）
+        if it == Ty::Int && self.dict_addrs_any() {
+            let raw = ["i32 0".to_string(), format!("i64 {idx}"), "i64 0".to_string()];
+            let (h2, idx2) = (h.clone(), idx.clone());
+            let slow = move |me: &mut Self| {
+                me.call_cb(CB_SUBSCRIPT_NUM, &[
+                    format!("i64 {h2}"), format!("i64 {idx2}"), "i32 0".to_string(), format!("i32 {}", kind_of(t)),
+                ])
+            };
+            if let Some(r) = self.gen_dict_get_num(object, &raw, t, slow) {
+                return Some(r);
+            }
+        }
         let (key, key_kind) = match it {
             Ty::Int => (idx, 0),
             _ => (self.to_handle(&idx, it), 1),
@@ -388,16 +415,17 @@ impl<'a> GenCtx<'a> {
 
     /// `match` の対象を評価する。数と言えるなら生の値のまま比べる（[`Self::emit_match_arm`]）。
     pub(super) fn begin_match(&mut self, subject: &Expr) -> MatchSubject {
+        let class = self.static_param_class(subject);
         let (v, vt) = self.gen_expr(subject);
         if self.usable_num(&v, vt).is_some() && !self.typed_mode {
-            return MatchSubject { num: Some(self.unbox_num(&v, vt)), handle_al: None };
+            return MatchSubject { num: Some(self.unbox_num(&v, vt)), handle_al: None, class };
         }
         let h = self.to_handle(&v, vt);
         let al = format!("%_subj{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{al} = alloca i64, align 8"));
         self.ec(&format!("store i64 {h}, ptr {al}"));
-        MatchSubject { num: None, handle_al: Some(al) }
+        MatchSubject { num: None, handle_al: Some(al), class }
     }
 
     /// `match` の対象のハンドル。
@@ -441,6 +469,12 @@ impl<'a> GenCtx<'a> {
                 self.br_cond(&cond, body_blk, next_blk);
             }
             MatchPattern::IsType(type_name) => {
+                // 答えが静的に決まるなら比べない（3-4 の ⅲ）
+                if let Some(b) = s.class.as_deref().and_then(|c| self.is_type_of_class(c, type_name)) {
+                    let (then_lbl, else_lbl) = (body_blk.to_string(), next_blk.to_string());
+                    self.br_cond(if b { "true" } else { "false" }, &then_lbl, &else_lbl);
+                    return;
+                }
                 let h = self.match_handle(s);
                 let cond = self.emit_is_type(&h, type_name);
                 self.br_cond(&cond, body_blk, next_blk);
@@ -461,7 +495,7 @@ impl<'a> GenCtx<'a> {
             Eq | NotEq | Lt | LtEq | Gt | GtEq => self.plain_operand(left) && self.plain_operand(right),
             // 右辺が組み込みのコンテナ・文字列（クラスの `__contains__` の戻り値は今までの道で受ける）
             In | NotIn => {
-                self.builtin_receiver(right) || matches!(right, Expr::Str(_) | Expr::List(_) | Expr::Dict(_) | Expr::Tuple(_))
+                self.builtin_receiver(right) || matches!(right, Expr::Str(_) | Expr::List(..) | Expr::Dict(..) | Expr::Tuple(_))
             }
             _ => false,
         }
@@ -470,7 +504,7 @@ impl<'a> GenCtx<'a> {
     /// 値が組み込みの型と言える式か（[`Self::bool_result_is_sound`]）。
     fn plain_operand(&self, e: &Expr) -> bool {
         match e {
-            Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::None | Expr::Str(_) | Expr::List(_) | Expr::Dict(_) => true,
+            Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) | Expr::None | Expr::Str(_) | Expr::List(..) | Expr::Dict(..) => true,
             e => matches!(
                 self.static_type(e),
                 Some(
@@ -497,6 +531,10 @@ impl<'a> GenCtx<'a> {
             Expr::BinOp { op: op @ (Eq | NotEq | Lt | LtEq | Gt | GtEq | In | NotIn | RefEq), left, right, .. }
                 if !self.typed_mode && !self.blk_mode =>
             {
+                // 文字列の中身とリテラルの比べ（3-13 の ⅳ・`str_views.rs`）
+                if let Some((c, _)) = self.gen_text_eq_lit(op, left, right) {
+                    return c;
+                }
                 // クラスの演算子のメソッド（2-16）
                 if let Some((v, vt)) = self.emit_operator_call(op, left, right) {
                     return match vt {
@@ -512,12 +550,21 @@ impl<'a> GenCtx<'a> {
                     let (r, rt) = self.gen_expr(right);
                     let rh = self.to_handle(&r, rt);
                     let key = self.raw_key(left, None).expect("a literal string");
+                    // 塊の番地を持つ `dict`（3-3 の ⅳ・外れたら今までの `CB_CONTAINS_KEY`）
+                    let (rh2, key2) = (rh.clone(), key.clone());
+                    if let Some(c) = self.gen_dict_contains(op, right, &key, move |s| s.emit_contains_key(op, &rh2, key2)) {
+                        return c;
+                    }
                     return self.emit_contains_key(op, &rh, key);
                 }
                 let (l, lt) = self.gen_expr(left);
                 let (r, rt) = self.gen_expr(right);
                 if let (In | NotIn, Ty::Int, Ty::Handle) = (op, lt, rt) {
                     let key = self.raw_key(left, Some((&l, lt))).expect("an integer");
+                    let (r2, key2) = (r.clone(), key.clone());
+                    if let Some(c) = self.gen_dict_contains(op, right, &key, move |s| s.emit_contains_key(op, &r2, key2)) {
+                        return c;
+                    }
                     return self.emit_contains_key(op, &r, key);
                 }
                 if lt != Ty::Handle && rt != Ty::Handle {
@@ -582,7 +629,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `キー in 容器` / `not in` を評価して `i1` を得る（`CB_CONTAINS_KEY`・キーは [`Self::raw_key`]）。
-    fn emit_contains_key(&mut self, op: &BinOp, hay: &str, key: [String; 3]) -> String {
+    pub(super) fn emit_contains_key(&mut self, op: &BinOp, hay: &str, key: [String; 3]) -> String {
         let [kind, a, b] = key;
         let r = self.call_cb(CB_CONTAINS_KEY, &[format!("i64 {hay}"), kind, a, b]);
         let c = self.fresh_reg();
@@ -591,7 +638,62 @@ impl<'a> GenCtx<'a> {
         c
     }
 
-    /// `x is T` を評価して `i1` を得る（`CB_IS_TYPE_IC`）。
+    /// 仮引数の注釈と [`Self::static_param_class`] が見る表（`param_classes`・`param_scalars`）を、関数 `params` の入口で作る。
+    pub(super) fn set_param_types(&mut self, params: &[crate::ast::Param]) {
+        self.param_classes.clear();
+        self.param_scalars.clear();
+        for p in params {
+            let Some(ann) = &p.type_ann else { continue };
+            if self.class_fields.contains_key(ann.as_str()) {
+                self.param_classes.insert(p.name.clone(), ann.clone());
+            }
+            match ann.trim() {
+                "int" => drop(self.param_scalars.insert(p.name.clone(), "int")),
+                "float" => drop(self.param_scalars.insert(p.name.clone(), "float")),
+                _ => {}
+            }
+        }
+    }
+
+    /// 仮引数 `e` の型が静的に決まるなら、その型の名前（object_memory_plan.md 3-4 の ⅲ・ⅴ）: 注釈がこのモジュールのクラスの仮引数
+    /// （`param_classes`・trait の仮引数を具体化した変種の仮引数を含む）はそのクラス、注釈が `int` / `float` の仮引数（Union の仮引数を
+    /// 具体化した変種を含む）はその型。クラスは trait しか継承できず、`let` 仮引数へ入れる `new_type` の値は基の型の値に直してある（D-17）
+    /// ので、実行時の値はちょうどそのクラスのインスタンス。数の仮引数は `int` と `float` を混ぜない（型検査が通さない）。
+    pub(super) fn static_param_class(&self, e: &Expr) -> Option<String> {
+        let name = ident_name(e)?;
+        if let Some(t) = self.param_scalars.get(name) {
+            return Some(t.to_string());
+        }
+        self.param_classes.get(name).filter(|c| self.dispatch.is_module_class(c)).cloned()
+    }
+
+    /// クラス `class` のインスタンスに `x is type_name` を問うた答えが、名前だけで決まるなら（3-4 の ⅲ）: `type_name` がこのモジュールの
+    /// クラスなら同じクラスか、このモジュールの trait ならクラスがそれを継承するか。ほか（組み込みの型・protocol・ほかのモジュールの型・
+    /// ローカルの名前）は `None`（実行時に確かめる）。
+    ///
+    /// 例: `class Square(Shape)` の `is_type_of_class("Square", "Shape")` は `Some(true)`、`("Square", "Circle")` は `Some(false)`
+    pub(super) fn is_type_of_class(&self, class: &str, type_name: &str) -> Option<bool> {
+        let t = type_name.trim();
+        if self.locals.contains_key(t) {
+            return None;
+        }
+        // 数の仮引数: 同じ名前なら真、ほかの組み込みの値の型なら偽（protocol・`object` などは実行時に確かめる）
+        if matches!(class, "int" | "float") {
+            return match t {
+                t if t == class => Some(true),
+                "int" | "float" | "str" | "bool" | "None" | "bytes" | "complex" => Some(false),
+                _ => None,
+            };
+        }
+        self.dispatch.static_is_type(class, t)
+    }
+
+    /// `e is type_name` の答えが静的に決まるなら（[`Self::static_param_class`]・[`Self::is_type_of_class`]）。`e` は名前なので評価しなくてよい。
+    pub(super) fn static_is_type(&self, e: &Expr, type_name: &str) -> Option<bool> {
+        let class = self.static_param_class(e)?;
+        self.is_type_of_class(&class, type_name)
+    }
+
     pub(super) fn emit_is_type(&mut self, h: &str, type_name: &str) -> String {
         let cell = self.ic_cell();
         let ptr = self.str_const(type_name.as_bytes());
@@ -644,8 +746,12 @@ impl<'a> GenCtx<'a> {
         Some((acc, t))
     }
 
-    /// 式が（評価せずに）数と分かるなら型区分: リテラル・`const`・数の置き場のローカル・数の大域・数と言える出どころ。
+    /// 式が（評価せずに）数と分かるなら型区分: リテラル・`const`・数の置き場のローカル・数の大域・数と言える出どころ・先読みした数の
+    /// フィールド（`preread_fields`・3-21 の ⅱ）。
     pub(super) fn num_expr_ty(&self, e: &Expr) -> Option<Ty> {
+        if let Some(t) = self.preread_num_ty(e) {
+            return Some(t);
+        }
         match e {
             Expr::Int(_) => Some(Ty::Int),
             Expr::Float(_) => Some(Ty::Float),
@@ -664,6 +770,20 @@ impl<'a> GenCtx<'a> {
                 self.global_num_ty(e).or_else(|| self.sound_num(e))
             }
         }
+    }
+
+    /// `e`（`x.f` / `x.c.f`）を評価すると先読みした置き場（`preread_fields`）の数を読むなら、その型区分（`gen_expr` の `Expr::Attr` が
+    /// 先読みより前に見る道 — CPython の物の属性・番地で受けた `self` の読み — は除く）。
+    fn preread_num_ty(&self, e: &Expr) -> Option<Ty> {
+        let Expr::Attr { object, node_id, .. } = e else { return None };
+        if self.annotations.py_read(*node_id).is_some() || (self.blk_self.is_some() && ident_name(object) == Some("self")) {
+            return None;
+        }
+        if self.blk_self_child(object).is_some() {
+            return None;
+        }
+        let (_, t) = self.preread_fields.get(&preread_path(e)?)?;
+        matches!(t, Ty::Int | Ty::Float).then_some(*t)
     }
 
     /// モジュールの最上位の変数（`let` / `const` / `mut`）の読みで、静的な型が数なら型区分（speed_plan.md 2-14）。代入は自分の
@@ -698,6 +818,30 @@ impl<'a> GenCtx<'a> {
         self.emit_run_begin(CB_ITER_BEGIN_NUM, &[format!("i64 {ih}"), format!("i32 {}", kind_of(t))])
     }
 
+    /// `for x in <list[str]>` の入口（object_memory_plan.md 3-21 の ⅳ・`str_views.rs` の `emit_str_elem_loop`）: field 92（欄の番地 `slot_addr` で
+    /// 入るなら 136）の種類 [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR) で、要素の文字列の箱の番地の並びと個数を受け取る。
+    pub(super) fn emit_text_for_begin(&mut self, ih: &str, slot_addr: Option<&str>) -> NumForLoop {
+        let kind = format!("i32 {}", crate::interpreter::value::ITER_KIND_STR);
+        match slot_addr {
+            Some(a) => self.emit_run_begin(CB_ITER_BEGIN_NUM_AT, &[format!("ptr {a}"), format!("i64 {ih}"), kind]),
+            None => self.emit_run_begin(CB_ITER_BEGIN_NUM, &[format!("i64 {ih}"), kind]),
+        }
+    }
+
+    /// [`Self::emit_num_for_begin`] の、欄の番地 `a`（空なら今までの読み出しのハンドル `ih`）で入る版（`CB_ITER_BEGIN_NUM_AT`・
+    /// object_memory_plan.md 3-1 の ⅴ の ①）。
+    pub(super) fn emit_num_for_begin_at(&mut self, a: &str, ih: &str, t: Ty) -> NumForLoop {
+        self.emit_run_begin(CB_ITER_BEGIN_NUM_AT, &[format!("ptr {a}"), format!("i64 {ih}"), format!("i32 {}", kind_of(t))])
+    }
+
+    /// [`Self::emit_num_for_begin_at`] の、本体が何も動かさない（`GenCtx::inert_num_body`）ループの版（object_memory_plan.md 3-3 の ⅱ）:
+    /// 欄のリストが書けて（借用・共有中の印が無い）札が `t` の数の並びなら、その領域の番地と長さをそのまま使い（写さない・イテレータを
+    /// 作らず [`super::VIEW_ITER`] を置く）、ほかは `CB_ITER_BEGIN_NUM_AT`。本体がリストに触れないので、入ったときの要素を回る意味は同じ。
+    pub(super) fn emit_num_for_view_at(&mut self, a: &str, ih: &str, t: Ty) -> NumForLoop {
+        let args = [format!("ptr {a}"), format!("i64 {ih}"), format!("i32 {}", kind_of(t))];
+        self.emit_run_begin_with(CB_ITER_BEGIN_NUM_AT, &args, Some((a, t == Ty::Float)))
+    }
+
     /// `for k, v in d.items()` の入口（`CB_ITER_BEGIN_ITEMS`・speed_plan.md 2-20）。種類はキー・値の型区分。
     pub(super) fn emit_items_begin(&mut self, dh: &str, kinds: [Ty; 2]) -> NumForLoop {
         let code = |t: Ty| match t {
@@ -710,6 +854,11 @@ impl<'a> GenCtx<'a> {
 
     /// 並び（番地と個数）を返す入口のコールバックを呼び、置き場を作る。
     fn emit_run_begin(&mut self, cb: usize, args: &[String]) -> NumForLoop {
+        self.emit_run_begin_with(cb, args, None)
+    }
+
+    /// [`Self::emit_run_begin`] の本体。`view` が `Some((欄の番地, float か))` なら、先に `@_ar_list_view_num` で写さずに回れるかを見る。
+    fn emit_run_begin_with(&mut self, cb: usize, args: &[String], view: Option<(&str, bool)>) -> NumForLoop {
         let n = self.reg;
         self.reg += 1;
         let out = format!("%_nrunout{n}");
@@ -725,7 +874,27 @@ impl<'a> GenCtx<'a> {
         self.ea(&format!("{} = alloca i64, align 8", fl.len_al));
         self.ea(&format!("{} = alloca i64, align 8", fl.idx_al));
         let args: Vec<String> = args.iter().cloned().chain([format!("ptr {out}")]).collect();
-        let iter_h = self.call_cb(cb, &args);
+        let iter_h = match view {
+            None => self.call_cb(cb, &args),
+            Some((slot, float_kind)) => {
+                let tag = if float_kind { crate::interpreter::value::LIST_TAG_F64 } else { crate::interpreter::value::LIST_TAG_I64 };
+                let pf = self.pending_flag_ptr();
+                let ok = self.fresh_reg();
+                self.ec(&format!("{ok} = call i1 @_ar_list_view_num(ptr {slot}, i64 {tag}, ptr {out}, ptr {pf})"));
+                let (b_slow, b_join) = (self.fresh_blk(), self.fresh_blk());
+                let b_view = self.cur_blk.clone();
+                self.br_cond(&ok, &b_join, &b_slow);
+                self.start_block(&b_slow);
+                let h = self.call_cb(cb, &args);
+                let slow_end = self.cur_blk.clone();
+                self.br(&b_join);
+                self.start_block(&b_join);
+                let r = self.fresh_reg();
+                self.ec(&format!("{r} = phi i64 [ {}, %{b_view} ], [ {h}, %{slow_end} ]", super::VIEW_ITER));
+                self.view_iters.insert(fl.iter_al.clone());
+                r
+            }
+        };
         self.ec(&format!("store i64 {iter_h}, ptr {}", fl.iter_al));
         let p = self.fresh_reg();
         self.ec(&format!("{p} = load ptr, ptr {out}"));
@@ -748,14 +917,8 @@ impl<'a> GenCtx<'a> {
 
     /// [`Self::emit_num_for_next`] の、1 周に `targets.len()` 個ずつ取る版。
     pub(super) fn emit_run_next(&mut self, fl: &NumForLoop, fuse: &str, targets: &[(&str, Ty)], exit: &str) {
-        let (b_rewind, b_check, b_get) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        let save = self.fresh_reg();
-        self.ec(&format!("{save} = load i64, ptr {fuse}"));
-        let rewind = self.fresh_reg();
-        self.ec(&format!("{rewind} = icmp sge i64 {save}, 0"));
-        self.br_cond(&rewind, &b_rewind, &b_check);
-        self.start_block(&b_rewind);
-        self.call_cb(CB_ARENA_COMPACT, &["i64 0".to_string(), format!("i64 {save}")]);
+        let (b_check, b_get) = (self.fresh_blk(), self.fresh_blk());
+        self.emit_fused_rewind(fuse);
         self.br(&b_check);
         self.start_block(&b_check);
         let (i, n) = (self.fresh_reg(), self.fresh_reg());

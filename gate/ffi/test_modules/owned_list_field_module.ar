@@ -1,0 +1,93 @@
+# owned_list_field_module.ar — 数の `list` の欄を欄の番地で読み書きする（object_memory_plan.md 3-11 の ⅳ）。gate/ffi/owned_list_field.ar が読む
+#
+# `len(x.f)` / `x.f[i]` / `x.f[i] = v` / `x.f[i] op= v`（`x` は名前・`f` は `list[float]` / `list[int]` の欄・添字は何も起こさない `int` の式）は、
+# 欄の番地からインラインの関数で行う（`x.f` をアリーナへ積まない）。外れた道（札が違う・借用中・範囲の外・欄が空）は今までどおり。
+
+class Track:
+    mut xs: list[float]
+    mut ns: list[int]
+    mut tag: str
+
+    # `let self` で長さ・添字を読む
+    fn size(let self) -> int:
+        return len(self.xs) * 10 + len(self.ns)
+
+    fn total(let self) -> float:
+        mut s = 0.0
+        mut i = 0
+        while i < len(self.xs):
+            s += self.xs[i]
+            i += 1
+        return s + self.xs[-1]
+
+    fn at(let self, let i: int) -> int:
+        return self.ns[i]
+
+    # `mut self` で書き込みと複合代入
+    fn scale(mut self, let k: float) -> None:
+        mut i = 0
+        while i < len(self.xs):
+            self.xs[i] *= k
+            i += 1
+        self.xs[0] = self.xs[0] + 0.5
+
+    fn bump(mut self, let i: int) -> int:
+        self.ns[i] += 100
+        self.ns[i - 1] //= 2
+        return self.ns[i]
+
+    fn put(mut self, let i: int, let v: int) -> None:
+        self.ns[i] = v
+
+    # 欄を作り直した後で読む
+    fn reset(mut self, let n: int) -> int:
+        self.ns = [n, n]
+        self.ns.append(n)
+        return len(self.ns) * 100 + self.ns[2]
+
+    # 回りながら書く（VM と同じ: 回るのは入ったときの要素）
+    fn echo(mut self) -> int:
+        mut c = 0
+        for v in self.ns:
+            self.ns[0] = v
+            c += 1
+        return c * 100 + self.ns[0]
+
+# 仮引数の欄
+fn sum_ns(let t: Track) -> int:
+    mut s = 0
+    mut i = 0
+    while i < len(t.ns):
+        s += t.ns[i]
+        i += 1
+    return s
+
+fn fill(mut t: Track, let n: int) -> int:
+    mut i = 0
+    while i < n:
+        t.ns.append(i)
+        t.ns[len(t.ns) - 1] += 1
+        i += 1
+    return len(t.ns)
+
+# ローカルの欄（型検査の注釈で決めたクラス）
+fn local_track(let n: int) -> float:
+    let t = Track([1.0, 2.0], [n], "a")
+    return t.xs[1] * float(len(t.xs)) + float(t.ns[0])
+
+# 範囲の外（今までの道の `IndexError`）
+fn out_read(let t: Track, let i: int) -> float:
+    return t.xs[i]
+
+fn out_write(mut t: Track, let i: int) -> int:
+    t.ns[i] = 1
+    return 0
+
+# ループの中で長さを読む（周ごとに `x.f` を積まない）
+fn count_sizes(let t: Track, let n: int) -> int:
+    mut acc = 0
+    mut i = 0
+    while i < n:
+        acc += t.size()
+        i += 1
+    return acc

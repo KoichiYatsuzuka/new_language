@@ -38,7 +38,7 @@ pub(crate) fn register_classes(bridge: &Path, ns: &NamespaceData) {
         .members
         .iter()
         .filter_map(|(k, v)| match v {
-            Value::Class(c) => Some((k.clone(), c.clone())),
+            Value::Class(c) => Some((k.clone(), c.rc().clone())),
             _ => None,
         })
         .collect();
@@ -65,7 +65,7 @@ pub(crate) fn register_task_classes<'a>(values: impl Iterator<Item = &'a Value>)
             Value::Class(c) => {
                 if let Some(path) = bridge_path_of(c) {
                     CS_CLASSES.with(|m| {
-                        m.borrow_mut().entry(canon(&path)).or_default().insert(c.name.clone(), c.clone());
+                        m.borrow_mut().entry(canon(&path)).or_default().insert(c.name.clone(), (c.clone()).rc().clone());
                     });
                 }
             }
@@ -140,6 +140,16 @@ pub(crate) enum CsKind {
     /// `Ptr[T]`（cs-dll だけ・5-5）: `void` は `IntPtr` / `nint`（アドレス）、ほかは数値の配列（`ArPtrProtocol` で運ぶ）。
     /// 引数の注釈 `Union[Ptr[T], list[…]]` も同じ種類（list はコピーして渡す）
     Ptr(String),
+}
+
+/// 要素の宣言 `e` の `list` / `dict` の値の並び（`float` は `f64`・`int` は `i64`・ほかは `Value` の並び・object_memory_plan.md D-16・2-8）。
+/// ⚠ `Option[float]` の要素は `None` が入るので `Value` の並び（入らなければ `ListData::packed` が `Value` の並びのまま残す）。
+fn elem_layout(e: &CsDecl) -> crate::ast::ListElemKind {
+    match (&e.kind, e.optional) {
+        (CsKind::Float, false) => crate::ast::ListElemKind::F64,
+        (CsKind::Int, false) => crate::ast::ListElemKind::I64,
+        _ => crate::ast::ListElemKind::Val,
+    }
 }
 
 /// 宣言された型（`Option[T]` / `T | None` なら `optional`）。
@@ -273,11 +283,11 @@ pub(crate) fn object_result(
             let class = lookup_class(bridge, name).ok_or_else(|| {
                 format!("TypeError: C# method '{what}' returned a `{name}`, but the module has no class `{name}`")
             })?;
-            Ok(Value::CsObject(Rc::new(CsObjectData {
+            Ok(Value::CsObject(crate::interpreter::value::ShRc::new(CsObjectData {
                 class_name: name.clone(),
                 handle,
                 bridge_path: bridge.to_path_buf(),
-                class,
+                class: crate::interpreter::PtRef::new(class),
                 is_proc,
             })))
         }
@@ -337,8 +347,12 @@ pub(crate) fn decode_tagged(
             object_result(decl, bridge, is_proc, h, what)
         }
         // コピーで運んだコレクション・bytes（5-2）
-        ("a", CsKind::List(e)) => Ok(Value::List(Rc::new(RefCell::new(each(items()?, e)?)))),
-        ("a", CsKind::Any) => Ok(Value::List(Rc::new(RefCell::new(each(items()?, &any_decl)?)))),
+        // 並びは宣言の要素の型で決める（`list[float]` は `f64` の並び・object_memory_plan.md D-16・2-8）
+        ("a", CsKind::List(e)) => Ok(Value::List(crate::interpreter::ListRef::from_data(crate::interpreter::ListData::packed(
+            each(items()?, e)?,
+            elem_layout(e),
+        )))),
+        ("a", CsKind::Any) => Ok(Value::List(crate::interpreter::ListRef::new(each(items()?, &any_decl)?))),
         ("u", CsKind::Tuple(es)) => {
             let xs = items()?;
             if xs.len() != es.len() {
@@ -362,7 +376,12 @@ pub(crate) fn decode_tagged(
                     _ => Err(malformed()),
                 })
                 .collect::<Result<Vec<_>, String>>()?;
-            super::proc_values::make_dict(pairs)
+            let dict = super::proc_values::make_dict(pairs)?;
+            // 値の並びは宣言の値の型で決める（上の `list` と同じ）
+            if let Value::Dict(d) = &dict {
+                d.borrow_mut().pack_values(elem_layout(vd));
+            }
+            Ok(dict)
         }
         ("y", CsKind::Bytes | CsKind::Any) => {
             let b = super::proc_values::base64_decode(val.and_then(|v| v.as_str()).ok_or_else(malformed)?)

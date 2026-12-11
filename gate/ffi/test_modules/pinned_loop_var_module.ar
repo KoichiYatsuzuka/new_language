@@ -1,0 +1,139 @@
+# pinned_loop_var_module.ar — pinned_loop_var.ar のコンパイル済みの側（object_memory_plan.md 3-1 の ⅱ の ⑤）
+#
+# `for x in <list[クラス]>` で、本体がループ変数を属性の読み書きと受け手にしか使わないループは、要素をアリーナへ積まずに回り、
+# ループ変数を留め置きの欄（周ごとに要素を指し替える）で持つ。外の形（値として使う・`self` を返すメソッド）・入れ子・深い再帰
+# （欄が足りない）・ループの途中のリストの変更・誤りでも、VM と同じ値・同じ誤りになること。
+
+class P:
+    mut name: str
+    mut x: float
+    mut n: int
+
+    fn push(mut self, let k: float) -> None:
+        self.x = self.x + k
+        self.n += 1
+
+    fn get(let self) -> float:
+        return self.x + float(self.n)
+
+    # `self` を返す（ループ変数を受け手にすると、ハンドルがループの外へ出うる）
+    fn me(let self) -> P:
+        return self
+
+    # `self` を返すメソッドを呼ぶ（これも外へ出しうる）
+    fn me_twice(let self) -> P:
+        return self.me()
+
+    # コンパイルしないメソッド（`for mut` を持つ）。VM が受け手を写すので `self` を返してよい
+    fn me_vm(let self) -> P:
+        mut s = 0.0
+        for mut v in [1.0, 2.0]:
+            s += v
+        if s < 0.0:
+            raise ValueError("never")
+        return self
+
+    fn over(mut self, let limit: float) -> None:
+        if self.x > limit:
+            raise ValueError("over: " + self.name)
+        self.x += 1.0
+
+class Group:
+    mut tag: str
+    mut members: list[P]
+
+    # 入れ子の留め置きのループ（外の受け手のメソッドの中のループ）
+    fn bump_all(mut self, let k: float) -> float:
+        mut acc = 0.0
+        for p in self.members:
+            p.push(k)
+            acc += p.get()
+        return acc
+
+# 属性の読み書きと受け手だけ（留め置きの道）。ループの中でリストに足しても、回るのは入口の要素だけ
+fn pinned_basic(mut ps: list[P], let k: float) -> float:
+    mut acc = 0.0
+    for p in ps:
+        p.push(k)
+        p.x += 0.25
+        acc += p.get() + float(len(p.name))
+        ps.append(P(p.name + "+", 0.0, 0))
+    return acc
+
+# 本体がループ変数を値として使う（今までの道）
+fn plain_value(mut ps: list[P]) -> list[str]:
+    mut out: list[str] = []
+    mut keep: list[P] = []
+    for p in ps:
+        keep.append(p)
+        p.push(1.0)
+    for q in keep:
+        out.append(q.name + ":" + str(q.x))
+    return out
+
+# `self` を返すメソッドを受け手で呼ぶ（今までの道）。返した値はループの後も読める
+fn via_me(mut ps: list[P]) -> list[str]:
+    mut keep: list[P] = []
+    for p in ps:
+        keep.append(p.me())
+        keep.append(p.me_twice())
+    mut out: list[str] = []
+    for q in keep:
+        out.append(q.name)
+    return out
+
+# コンパイルしないメソッドが `self` を返す（留め置きの道。VM は受け手を写す）
+fn via_vm(mut ps: list[P]) -> list[str]:
+    mut keep: list[P] = []
+    for p in ps:
+        keep.append(p.me_vm())
+    mut out: list[str] = []
+    for q in keep:
+        out.append(q.name + "/" + str(q.x))
+    return out
+
+# 入れ子: 外のループの受け手のメソッドの中で、別の留め置きのループ
+fn nested(mut gs: list[Group], let k: float) -> float:
+    mut acc = 0.0
+    for g in gs:
+        acc += g.bump_all(k)
+        for p in g.members:
+            p.push(1.0)
+    return acc
+
+# 深い再帰: 留め置きの欄（64）より深く入れ子になったループ（足りない分は今までの道）
+fn deep(mut ps: list[P], let d: int) -> float:
+    mut acc = 0.0
+    for p in ps:
+        p.push(1.0)
+        if d > 0:
+            acc += deep(ps, d - 1)
+        acc += p.get()
+    return acc
+
+# ループの途中の誤り（留め置きの道のまま抜ける）
+fn with_error(mut ps: list[P], let limit: float) -> str:
+    try:
+        for p in ps:
+            p.over(limit)
+        return "no error"
+    except ValueError as e:
+        return str(e)
+
+# 同じ名前のループ変数で、留め置きの道と今までの道を続けて回る
+fn same_name(mut ps: list[P]) -> float:
+    mut acc = 0.0
+    for p in ps:
+        p.push(2.0)
+    mut keep: list[P] = []
+    for p in ps:
+        keep.append(p)
+    for p in ps:
+        acc += p.x
+    return acc + float(len(keep))
+
+fn text(let ps: list[P]) -> str:
+    mut s = ""
+    for p in ps:
+        s += p.name + ":" + str(p.x) + "/" + str(p.n) + " "
+    return s

@@ -29,6 +29,16 @@
   wins. Type tests take the bare name only (`x is Iterable`; `x is Iterable[int]` is a static error, as in CPython).
   The same names in a Python module's annotations (`typing` / `collections.abc`) are these protocols (6-8), and a Python
   class that inherits the abstract class (`class Bag(Sequence)`) satisfies it nominally.
+- **A `new_type` is a subclass whose value part has the base type's layout** (object_memory_plan.md D-17, decided 2026-12-04;
+  task 2-9). A `new_type` value may go wherever its parent type is expected — the base type or an ancestor in the chain:
+  variables (`let f: float = m`), `let` parameters, return values, fields, container elements (literals, `append` / `add`,
+  `xs[i] = v`, comprehension elements) and `block_return` / `loop_yield` / `yield` values. The value part goes in and is read as
+  the parent type: `Meter` into `float` gives a `float`; `Km` (`new_type Km: Meter`) into `Meter` gives a `Meter`; `Pos`
+  (`new_type Pos: Vec2`) into `Vec2` gives a `Vec2` with the same fields (`v is Pos` is false).
+  - ⚠ Not into a `mut` parameter (it shares with the caller, and the value part is a different value), not a container of the
+    `new_type` as a whole (`list[Meter]` into `list[float]`), and not the other way (`let m: Meter = 1.0`).
+  - ⚠ An unannotated binding, the `new_type`'s own type and `list[Any]` keep the `new_type` value. Built-in `new_type`s
+    (`Path` / `Index` / `Size` / `pointer`) and roots that are template instances (`Box[int]`) are not covered.
 - **`int ** int` is `int` only when the exponent is a non-negative int literal** (`b ** 2`, `x **= 3`); otherwise its
   static type is `Union[int, float]` (known_bugs.md #44, decided 2026-11-26). The value follows CPython (`2 ** -1` is `0.5`),
   so storing it in an `int` needs narrowing (`if v is int:`) or an explicit downcast.
@@ -210,8 +220,17 @@
   list, while rebinding (`n = 5`) does not propagate (decided in `implementation_logs/ffi_value_exchange_plan.md` 7-20).
   - ⚠ The shared contents are **not synchronised** — mutating the same `mut` value from the caller and a task at the same
     time is a data race. Return results with `block_return` instead.
-  - ⚠ Thread-bound values (file objects, `AsyncManager`, `Signal`) are never shared, even through `mut`: the task gets a
-    detached copy and using it is a `RuntimeError`; `EventLoop` is the task's own loop (7-19).
+  - Reading the same `mut` list / dict / instance / str from the caller and tasks at the same time is safe: a value
+    passed to a task as `mut`, everything reachable from it, and values later stored into it are marked shared, and
+    their reference counts and borrow flags are then atomic (object_memory_plan.md D-2 / 2-7, `value/share_mark.rs`).
+    Every kind of value carries the mark since 2-10 (tuples, sets, bytes, `fixed_list`, modules …). Functions and classes
+    reached through a shared value are called through **each thread's own copy** (same identity: `id()`, `===`, hashing
+    use the original; a copied class's `static mut` is that thread's own, as for any class sent to a task).
+  - ⚠ Thread-bound values (file objects, `AsyncManager`, `Signal`) and generators are never shared, even through `mut`:
+    passed directly, the task gets a detached copy and using it is a `RuntimeError` (a suspended generator cannot be
+    copied: `ValueError` at the first `next`); `EventLoop` is the task's own loop (7-19). Reached **inside** a shared value
+    (`mut gens = [g]`), they belong to the thread that shared them: other threads may hold and pass them around, but
+    using them (`next(g)`, `s.emit(..)`, file methods) is a `RuntimeError` (object_memory_plan.md 2-10, decided 2026-12-05).
   - Python objects (`import[py]`) are shared with a task like `mut` values; their operations run one at a time under
     the GIL. Waiting for tasks (`wait_for_finish`, `EventLoop.run`) releases the GIL, so a task that uses Python never
     deadlocks a waiter that Python called (pandas_import_plan.md 2-8). Wrappers Arrow handed to Python are bound to the

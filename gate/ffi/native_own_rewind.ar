@@ -1,0 +1,19 @@
+# native_own_rewind.ar — 持っている番地で返す関数の本体が自分で巻き戻す（object_memory_plan.md 3-14 の ⅴ）
+import test_modules.native_own_rewind_module as m
+from ..lib.check import check_eq
+
+check_eq(m.swap(5), 20.0, "a variable replaced in a loop")
+check_eq(m.swap(1000), 502497.0, "many iterations")
+check_eq(m.swap_text(1000), 502390.0, "a function pushing on every path")
+check_eq(m.swap_err(5), 200 + 2 * 6 + 3, "an exception from the called function")
+check_eq(m.chained(4), 12.0, "a function returning another one's result")
+let q = m.outside(12)
+check_eq(q.x, 13.0, "a call outside a loop")
+check_eq(q.n, 5, "a call outside a loop: the int field")
+mut got = ""
+try:
+    let r = m.make(-3)
+    got = "none " + str(r.x)
+except ValueError as e:
+    got = str(e)
+check_eq(got, "neg -3", "the exception reaches the caller")

@@ -86,3 +86,14 @@ fn neg_outer() -> Any:
     return m.guard(picky, [1.0, -1.0, 2.0])
 check_eq([fails(neg_outer), m.trace], ["ValueError: picky", ["step"]], "exceptions of other functions")
 check_eq([m.safe_divide(m.divide, 7, 2), m.guard(m.positive, [1.0, 2.0])], [3, 3.0], "no exception")
+# 関数の値の番地を覚える呼び出し（object_memory_plan.md 3-21 の ⅱ）: コンパイル済みの関数・取り込み側の関数・クロージャ・`mut` の仮引数
+fn tenfold(let n: int) -> int:
+    return n * 10
+fn shift(let k: int) -> function[let int]->int:
+    fn by(let n: int) -> int:
+        return n + k
+    return by
+let cells = [m.Cell(0.5, 1), m.Cell(1.5, 4)] => fixed_list[m.Cell]
+check_eq([m.apply_fields(m.inc, cells), m.apply_fields(tenfold, cells), m.apply_fields(shift(100), cells)], [16, 120, 412],
+         "numbers read ahead from fields")
+check_eq([m.apply_swapped(m.inc, 4), m.apply_swapped(tenfold, 3)], [[1, 2, 4, 6], [0, 10, 4]], "a mut function parameter rebound")

@@ -1,0 +1,60 @@
+# new_type_in_numeric_list.ar — `float` / `int` を基にした `new_type` の値を `list[float]` / `list[int]` の要素に入れられること
+# （object_memory_plan.md D-17・2-4 の ② ⅲ）
+#
+# `new_type` は値の部分の並びが基の型と同じサブクラスとして扱う（D-17）。`list[float]` の要素へ入れる所（リテラルの要素・
+# `append` の引数・`xs[i] = v` の値・戻り値と宣言と代入とフィールドのリテラル）では値の部分を入れ、要素として取り出すと親の型
+# （`float`）の値になる。`list[Any]` や `list[Meters]` へ入れた値は `Meters` のまま。このテストは:
+# ① リテラル・`append`・添字代入・`return` のリテラル・フィールドへの代入で `Meters` を `list[float]` に入れ、`float` として計算する
+# ② 連鎖した `new_type`（`Km: Meters: float`）と `int` の `new_type`
+# ③ `list[float]` を写した `list[Any]`・`list[Meters]` に入れた `Meters` は `Meters` のまま
+from ...lib.check import check_eq
+
+new_type Meters: float
+new_type Km: Meters
+new_type Count: int
+
+class Holder:
+    mut v: list[float]
+
+fn pair(let a: Meters) -> list[float]:
+    return [a, a]
+
+fn collect(let a: Meters, let n: int) -> list[float]:
+    mut out: list[float] = []
+    for i in range(n):
+        out.append(a)
+    out[0] = Meters(0.5)
+    return out
+
+# ① 入れる所ごと
+let m = Meters(1.5)
+let xs: list[float] = [m, 2.0]
+check_eq(xs[0] + 1.0, 2.5, "a Meters literal element reads as a float")
+check_eq(str(xs), "[1.5, 2.0]", "the element is shown as a float")
+mut ys: list[float] = []
+ys.append(m)
+ys.append(Meters(3.0))
+ys[1] = Meters(0.25)
+check_eq(sum(ys), 1.75, "append and index assignment store the value part")
+check_eq(pair(m), [1.5, 1.5], "a returned literal")
+check_eq(collect(m, 3), [0.5, 1.5, 1.5], "append and index assignment inside a function")
+mut h = Holder([])
+h.v = [m, Meters(0.5)]
+check_eq(h.v[0] * h.v[1], 0.75, "a field assigned a literal")
+
+# ② 連鎖した new_type と int の new_type
+ys.append(Km(4.0))
+check_eq(ys[-1], 4.0, "a chained new_type stores its float")
+mut cs: list[int] = [Count(2)]
+cs.append(Count(5))
+cs[0] += 1
+check_eq(cs, [3, 5], "an int new_type in list[int]")
+
+# ③ 広い型・new_type の list では new_type のまま
+mut e: list[Any] = xs
+e.append(m)
+check_eq(e[2] is Meters, True, "a list[Any] copy keeps the Meters value")
+check_eq(str(e), "[1.5, 2.0, Meters(1.5)]", "the list[Any] copy shows the Meters value")
+mut ms: list[Meters] = [m]
+ms.append(Meters(2.0))
+check_eq(ms[1] is Meters, True, "a list[Meters] keeps Meters values")

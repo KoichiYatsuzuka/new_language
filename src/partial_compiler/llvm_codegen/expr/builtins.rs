@@ -23,6 +23,16 @@ impl<'a> GenCtx<'a> {
         if !matches!(id, B::Int | B::Float | B::Bool | B::Str | B::Len | B::Ord) || !self.plain_builtin(func, id.name()) {
             return None;
         }
+        // `len` は値を作らずに数えられる形を先に見る（object_memory_plan.md 3-1 の ⅴ の ⑤・`len_of.rs`）
+        if id == B::Len {
+            return Some((self.gen_len_of(a), Ty::Int));
+        }
+        // 文字列の中身の `int(..)`（3-13 の ⅳ・`str_views.rs`）
+        if id == B::Int {
+            if let Some(r) = self.gen_int_of_text(a) {
+                return Some((r, Ty::Int));
+            }
+        }
         let (v, vt) = self.gen_expr(a);
         Some(match (id, vt) {
             (B::Int, Ty::Float) => {
@@ -39,10 +49,7 @@ impl<'a> GenCtx<'a> {
                 let h = self.to_handle(&v, vt);
                 (self.emit_fast_builtin(id, &[h]), Ty::Handle)
             }
-            (B::Len, _) => {
-                let h = self.to_handle(&v, vt);
-                (self.call_cb(CB_LEN, &[format!("i64 {h}")]), Ty::Int)
-            }
+            (B::Len, _) => unreachable!("`len` returned above"),
             (_, _) => {
                 let h = self.to_handle(&v, vt);
                 let bits = self.call_cb(CB_NUM_OF, &[format!("i64 {h}"), format!("i32 {}", id as i32)]);

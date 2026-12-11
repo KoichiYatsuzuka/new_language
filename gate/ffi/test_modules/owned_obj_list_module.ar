@@ -1,0 +1,321 @@
+# owned_obj_list_module.ar — インスタンスの並び（`list[C]`）の欄を番地で読み書きする（object_memory_plan.md 3-11 の ⅴ）。
+# gate/ffi/owned_obj_list.ar が読む
+#
+# `len(x.f)` と `x.f[i].a` / `x.f[i].a = v`（`a` は要素のクラスの数のフィールド・添字は何も起こさない `int` の式）は、欄の番地から並びの頭を
+# 読み、要素の塊から直接読み書きする。外れた道（範囲の外・欄が空・要素を借りている）は今までどおり。
+
+class P:
+    mut x: float
+    mut n: int
+
+    fn bump(mut self) -> None:
+        self.n += 1
+
+class Bag:
+    mut ps: list[P]
+    mut tag: str
+
+    fn size(let self) -> int:
+        return len(self.ps)
+
+    # 添字で回って数のフィールドを読む
+    fn sum_x(let self) -> float:
+        mut s = 0.0
+        mut i = 0
+        while i < len(self.ps):
+            s += self.ps[i].x
+            i += 1
+        return s + self.ps[-1].x
+
+    # 書く（`mut self`）
+    fn shift(mut self, let d: float) -> None:
+        mut i = 0
+        while i < len(self.ps):
+            self.ps[i].x = self.ps[i].x + d
+            self.ps[i].n = i * 10
+            i += 1
+
+    fn read_n(let self, let i: int) -> int:
+        return self.ps[i].n
+
+    fn write_n(mut self, let i: int, let v: int) -> None:
+        self.ps[i].n = v
+
+    # 足してから読む（並びが伸びる）
+    fn grow(mut self, let k: int) -> int:
+        mut i = 0
+        while i < k:
+            self.ps.append(P(float(i), i))
+            i += 1
+        return len(self.ps) * 100 + self.ps[len(self.ps) - 1].n
+
+    # 回りながら書く（`for` の入口が並びを共有している間に、添字で要素へ書く）
+    fn loop_write(mut self) -> int:
+        mut c = 0
+        for p in self.ps:
+            self.ps[0].n = self.ps[0].n + 1
+            c += p.n
+        return c
+
+    # 要素を差し替えた後で読む
+    fn replace_first(mut self, let v: float) -> float:
+        self.ps[0] = P(v, 0)
+        return self.ps[0].x
+
+    # 要素のメソッドを呼んだ後で読む
+    fn bump_first(mut self) -> int:
+        self.ps[0].bump()
+        return self.ps[0].n
+
+# 仮引数の欄
+fn total_n(let b: Bag) -> int:
+    mut s = 0
+    mut i = 0
+    while i < len(b.ps):
+        s += b.ps[i].n
+        i += 1
+    return s
+
+# 範囲の外（今までの道の `IndexError`）
+fn out_read(let b: Bag, let i: int) -> float:
+    return b.ps[i].x
+
+fn out_write(mut b: Bag, let i: int) -> int:
+    b.ps[i].n = 1
+    return 0
+
+# ループの中で長さと要素を読む（周ごとに積まない）
+fn count(let b: Bag, let n: int) -> float:
+    mut acc = 0.0
+    mut i = 0
+    while i < n:
+        acc += float(len(b.ps)) + b.ps[0].x
+        i += 1
+    return acc
+
+# 作りたてのインスタンスを欄の並びへ足す（3-11 の ⅵ・容量の内なら並びへ直接書く）
+class Q:
+    mut v: int
+
+trait Shape:
+    mut s: float
+
+class Sq(Shape):
+    mut k: int
+
+    fn area(let self) -> float:
+        return self.s * self.s
+
+class Pile:
+    mut qs: list[Q]
+    mut sqs: list[Sq]
+
+    # 容量を超えて足す（伸ばすのはコールバック・容量の内は直接）
+    fn fill(mut self, let n: int) -> int:
+        mut i = 0
+        while i < n:
+            self.qs.append(Q(i))
+            i += 1
+        return len(self.qs)
+
+    # 回りながら足す（`for` の入口が並びを共有している間は、写してから足す・回るのは入ったときの要素）
+    fn echo(mut self) -> int:
+        mut c = 0
+        for q in self.qs:
+            self.qs.append(Q(q.v + 100))
+            c += 1
+        return c
+
+    fn sum_v(let self) -> int:
+        mut s = 0
+        for q in self.qs:
+            s += q.v
+        return s
+
+    # trait を持つクラス（今までのコールバックの道）
+    fn add_sq(mut self, let n: int) -> float:
+        mut i = 0
+        while i < n:
+            self.sqs.append(Sq(float(i), i))
+            i += 1
+        mut a = 0.0
+        for q in self.sqs:
+            a += q.area()
+        return a
+
+    # 足した後で例外（足したものは残る）
+    fn fill_fail(mut self, let n: int) -> int:
+        mut i = 0
+        while i < n:
+            self.qs.append(Q(-1))
+            if i == 2:
+                raise ValueError("stop")
+            i += 1
+        return len(self.qs)
+
+# 番地で持つインスタンスの並びのローカル（3-11 の ⅶ）: 作って足す・回る・長さ・要素の数のフィールドの読み書き
+fn local_build(let n: int) -> float:
+    mut xs: list[P] = []
+    mut i = 0
+    while i < n:
+        xs.append(P(float(i), i))
+        i += 1
+    mut s = 0.0
+    for p in xs:
+        s += p.x
+    i = 0
+    while i < len(xs):
+        xs[i].n = xs[i].n * 2
+        s += float(xs[i].n)
+        i += 1
+    return s + float(len(xs)) + xs[-1].x
+
+# 作ってない値を足す（写す）・要素をそのまま読む・要素のメソッド
+fn local_mixed(mut p: P) -> int:
+    mut xs: list[P] = []
+    xs.append(p)
+    xs.append(P(1.0, 10))
+    xs[0].n = 99
+    let q = xs[1]
+    xs[1].bump()
+    return p.n * 10000 + xs[0].n * 100 + q.n + xs[1].n
+
+# 返す（番地からハンドル）
+fn local_give(let n: int) -> list[P]:
+    mut xs: list[P] = []
+    for i in range(n):
+        xs.append(P(0.5, i))
+    return xs
+
+# 範囲の外と例外の後
+fn local_out(let i: int) -> float:
+    mut xs: list[P] = []
+    xs.append(P(3.0, 3))
+    return xs[i].x
+
+fn local_fail(let n: int) -> int:
+    mut xs: list[P] = []
+    try:
+        for i in range(n):
+            xs.append(P(1.0, i))
+            if i == 2:
+                raise ValueError("local")
+    except ValueError as e:
+        return len(xs) * 10 + xs[2].n
+    return -1
+
+# 型の付かない空の `[]` を型の付いた欄へ入れると、宣言の要素の型の並びに詰める（3-11 の ⅷ）。enum の値はインスタンスでないので、
+# 番地の並びに詰めた後で足すと `Value` の並びに広がる
+enum Color:
+    RED
+    GREEN
+
+class Palette:
+    mut cs: list[Color]
+    mut ws: list[float]
+
+    fn add(mut self) -> int:
+        self.cs.append(Color.RED)
+        self.cs.append(Color.GREEN)
+        self.ws.append(0.5)
+        return len(self.cs) * 10 + len(self.ws)
+
+# 要素のメソッドを要素の塊で呼ぶ（3-11 の ⅸ・番地で呼ぶ変種）
+class C3:
+    mut x: float
+    mut n: int
+
+    fn bump(mut self, let d: int) -> int:
+        self.n += d
+        return self.n
+
+    fn scaled(let self, let k: float) -> float:
+        return self.x * k
+
+    fn tick(mut self) -> None:
+        self.n += 1
+
+class Shelf:
+    mut cs: list[C3]
+
+    fn bump_all(mut self, let d: int) -> int:
+        mut s = 0
+        mut i = 0
+        while i < len(self.cs):
+            s += self.cs[i].bump(d)
+            i += 1
+        return s
+
+    fn sum_scaled(let self, let k: float) -> float:
+        mut s = 0.0
+        mut i = 0
+        while i < len(self.cs):
+            s += self.cs[i].scaled(k)
+            i += 1
+        return s + self.cs[-1].scaled(1.0)
+
+    fn tick_first(mut self, let times: int) -> int:
+        mut t = 0
+        while t < times:
+            self.cs[0].tick()
+            t += 1
+        return self.cs[0].n
+
+    fn bump_at(mut self, let i: int) -> int:
+        return self.cs[i].bump(1)
+
+fn local_calls(let n: int) -> float:
+    mut xs: list[C3] = []
+    for i in range(n):
+        xs.append(C3(float(i), i))
+    mut s = 0.0
+    mut i = 0
+    while i < len(xs):
+        s += xs[i].scaled(2.0) + float(xs[i].bump(10))
+        xs[i].tick()
+        i += 1
+    return s + float(xs[0].n)
+
+# 番地で受け取るインスタンスの並びの仮引数（3-11 の ⅹ）
+fn total_x(let ps: list[P]) -> float:
+    mut s = 0.0
+    for p in ps:
+        s += p.x
+    mut i = 0
+    while i < len(ps):
+        s += ps[i].x
+        i += 1
+    return s
+
+fn add_n(mut ps: list[P], let n: int) -> int:
+    mut i = 0
+    while i < n:
+        ps.append(P(float(i), i))
+        i += 1
+    ps[0].n = 100
+    return len(ps)
+
+fn sum_n(mut ps: list[P]) -> int:
+    mut s = 0
+    mut i = 0
+    while i < len(ps):
+        s += ps[i].n
+        ps[i].bump()
+        i += 1
+    return s
+
+fn poke_n(mut ps: list[P], let i: int) -> int:
+    ps[i].n = 1
+    return 0
+
+# 番地で持つローカルを `mut` の仮引数へ渡す（写さず共有）
+fn pass_obj(let n: int) -> int:
+    mut xs: list[P] = []
+    add_n(xs, n)
+    let s = sum_n(xs)
+    return s * 1000 + xs[0].n * 10 + len(xs)
+
+fn pass_poke(let i: int) -> int:
+    mut xs: list[P] = []
+    xs.append(P(1.0, 1))
+    return poke_n(xs, i)

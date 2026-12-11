@@ -1,0 +1,165 @@
+# new_type_subclass.ar — `new_type` の値を、親の型（基の型か、連鎖の途中の祖先）を期待する所へ入れる（object_memory_plan.md D-17・2-9）
+#
+# `new_type` はメンバーとデータの並びが基の型と同じサブクラスとして扱う（D-17）。親の型を期待する所（変数・`let` 仮引数・
+# 戻り値・フィールド・容器の要素）へ入れてよく、そこには値の部分を入れ、親の型の値として読む。このテストは:
+# ① `float` の `new_type` を入れる所ごと（宣言・代入・`let` 仮引数〔関数・キーワード・メソッド・コンストラクタ・関数の値〕・
+#    戻り値・フィールドの既定値と代入・リテラルの要素〔list / set / dict / tuple・入れ子〕・`append` / `add`・内包の要素・
+#    `block_return` / `loop_yield` / `yield` の値）
+# ② `float` 以外の基の型（`int` / `str` / `list[int]` / `Option[int]`）
+# ③ 連鎖（`Km: Meter: float`）: `Meter` の欄には `Meter` として、`float` の欄には `float` として入る
+# ④ クラスの `new_type`（`Pos: Vec2`）: `Vec2` の欄には同じフィールドの `Vec2` として入り、元の `Pos` とは別の値
+# ⑤ 関数の本体の中・入れ子の関数の中でも同じ
+# ⑥ 注釈の無い束縛・`new_type` 自身の欄では `new_type` のまま
+from ...lib.check import check_eq
+
+new_type Meter: float
+new_type Km: Meter
+new_type UserId: int
+new_type Name: str
+new_type Scores: list[int]
+new_type MaybeInt: Option[int]
+
+class Vec2:
+    mut x: float
+    mut y: float
+
+    fn norm2(self) -> float:
+        return self.x * self.x + self.y * self.y
+
+new_type Pos: Vec2
+
+class Unit:
+    const SCALE: float = Meter(0.5)
+
+class Box:
+    mut w: float
+
+    fn scaled(self, let k: float) -> float:
+        return self.w * k
+
+class Pair:
+    let a: float
+    let b: int
+
+fn twice(let x: float) -> float:
+    return x * 2.0
+
+fn as_float(let m: Meter) -> float:
+    return m
+
+fn norm2_of(let v: Vec2) -> float:
+    return v.norm2()
+
+# ① float の new_type を入れる所ごと
+let m = Meter(1.5)
+let f: float = m
+check_eq(f + 1.0, 2.5, "a declaration stores the value part")
+check_eq(f is float, True, "the declared variable holds a float")
+mut g: float = 0.0
+g = Meter(4.0)
+check_eq(g, 4.0, "an assignment stores the value part")
+check_eq(twice(m), 3.0, "a let parameter receives the value part")
+check_eq(twice(x=m), 3.0, "a keyword argument receives the value part")
+check_eq(as_float(m), 1.5, "a return statement returns the value part")
+check_eq(Unit.SCALE, 0.5, "a const field default stores the value part")
+mut b = Box(0.0)
+b.w = Meter(2.0)
+check_eq(b.scaled(m), 3.0, "a field assignment and a method argument")
+let pr = Pair(m, UserId(7))
+check_eq(pr.a + float(pr.b), 8.5, "constructor arguments receive the value parts")
+let fv: function{let x: float} -> float = twice
+check_eq(fv(m), 3.0, "a call through a function value")
+let xs: list[float] = [m, 2.0]
+check_eq(xs[0] + xs[1], 3.5, "a list literal element")
+let nested: list[list[float]] = [[m], [Meter(0.5), 1.0]]
+check_eq(nested[1][0] + nested[0][0], 2.0, "nested list literal elements")
+let st: set[float] = {m, 2.5}
+check_eq(1.5 in st, True, "a set literal element")
+mut st2: set[float] = set()
+st2.add(m)
+check_eq(st2, {1.5}, "set add stores the value part")
+let dt: dict[str, float] = {"a": m}
+check_eq(dt["a"] * 2.0, 3.0, "a dict literal value")
+let tp: tuple[float, str] = (m, "m")
+check_eq(tp[0], 1.5, "a tuple literal element")
+check_eq(str(tp), "(1.5, 'm')", "the tuple shows a float")
+
+let ms3: list[Meter] = [Meter(1.0), Meter(2.0)]
+let comp: list[float] = [x for x in ms3]
+check_eq(comp[0] + comp[1], 3.0, "a comprehension element")
+check_eq(str(comp), "[1.0, 2.0]", "the comprehension elements are floats")
+let comp2: list[float] = [x for x in ms3 if x.value > 1.5]
+check_eq(comp2, [2.0], "a filtered comprehension element")
+let total = block ->float:
+    block_return m
+check_eq(total * 2.0, 3.0, "a block_return value")
+let looped = for x in ms3 ->list[float]:
+    loop_yield x
+check_eq(sum(looped), 3.0, "a loop_yield value")
+
+gen meters_as_floats(let n: int) -> float:
+    for i in range(n):
+        yield Meter(float(i))
+
+mut gen_sum = 0.0
+for x in meters_as_floats(3):
+    gen_sum += x
+check_eq(gen_sum, 3.0, "a yield value")
+
+# ② float 以外の基の型
+let uid: int = UserId(3)
+check_eq(uid + 1, 4, "an int new_type")
+let ids: dict[int, str] = {UserId(9): "nine"}
+check_eq(ids[9], "nine", "a dict literal key")
+let nm: str = Name("arrow")
+check_eq(nm.upper(), "ARROW", "a str new_type")
+let sc: list[int] = Scores([1, 2, 3])
+check_eq(sum(sc), 6, "a list[int] new_type")
+let mi: Option[int] = UserId(5)
+check_eq(mi, 5, "an int new_type into Option[int]")
+let mo: Option[int] = MaybeInt(None)
+check_eq(mo, None, "an Option[int] new_type")
+
+# ③ 連鎖
+let k = Km(2.0)
+let mk: Meter = k
+check_eq(mk is Meter, True, "a Km stored as a Meter is a Meter")
+check_eq(mk is Km, False, "the stored Meter is no longer a Km")
+check_eq(str(mk), "Meter(2.0)", "the stored Meter shows as a Meter")
+let fk: float = k
+check_eq(fk, 2.0, "a Km stored as a float")
+check_eq(twice(k), 4.0, "a Km passed as a float")
+
+# ④ クラスの new_type
+let p = Pos(3.0, 4.0)
+check_eq(norm2_of(p), 25.0, "a Pos passed as its Vec2")
+mut v: Vec2 = p
+check_eq(v is Vec2, True, "the stored value is a Vec2")
+check_eq(v is Pos, False, "the stored value is no longer a Pos")
+v.x = 0.0
+check_eq(v.norm2(), 16.0, "the stored Vec2 can be changed")
+check_eq(p.norm2(), 25.0, "the original Pos is a different value")
+let vs: list[Vec2] = [p, Vec2(1.0, 0.0)]
+check_eq(vs[0] is Vec2, True, "a Pos list element is stored as a Vec2")
+
+# ⑤ 関数の本体の中・入れ子の関数の中
+fn inside(let a: Meter, let q: Pos) -> float:
+    let x: float = a
+    let w: Vec2 = q
+    fn inner(let c: Meter) -> float:
+        let y: float = c
+        return y
+    mut acc: list[float] = []
+    acc.append(a)
+    return x + w.norm2() + inner(a) + acc[0]
+
+check_eq(inside(m, p), 29.5, "inside a function body and a nested function")
+
+# ⑥ new_type のまま
+let same = m
+check_eq(same is Meter, True, "an unannotated binding keeps the Meter")
+let ms: list[Meter] = [m]
+check_eq(ms[0] is Meter, True, "a list[Meter] keeps the Meter")
+mut anys: list[Any] = []
+anys.append(m)
+check_eq(anys[0] is Meter, True, "a list[Any] keeps the Meter")

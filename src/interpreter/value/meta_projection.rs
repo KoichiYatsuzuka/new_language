@@ -112,7 +112,7 @@ impl Projection {
 ///
 /// ⚠⚠ **`match` は網羅**。射影を足すとここが止まる。`_ =>` を書かないこと。
 /// ⚠ 種別と噛み合わない射影は **`Err`**。空リストを返すと「0 個」と読めて間違いが通る。
-pub fn project(m: &Rc<MetaValue>, p: Projection) -> Result<Value, String> {
+pub fn project(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>, p: Projection) -> Result<Value, String> {
     match p {
         Projection::Name => Ok(Value::str(m.name.as_str())),
         Projection::Kind => Ok(Value::str(kind_name(m.kind))),
@@ -203,7 +203,7 @@ type FnParts<'a> = (
     &'a [Expr],
 );
 
-fn fn_of<'a>(m: &'a Rc<MetaValue>) -> Result<FnParts<'a>, String> {
+fn fn_of<'a>(m: &'a crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>) -> Result<FnParts<'a>, String> {
     match &*m.decl {
         Stmt::FnDef {
             params,
@@ -223,11 +223,11 @@ fn fn_of<'a>(m: &'a Rc<MetaValue>) -> Result<FnParts<'a>, String> {
     }
 }
 
-fn params_of<'a>(m: &'a Rc<MetaValue>) -> Result<&'a Vec<Param>, String> {
+fn params_of<'a>(m: &'a crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>) -> Result<&'a Vec<Param>, String> {
     Ok(fn_of(m)?.0)
 }
 
-fn fn_or_field_access(m: &Rc<MetaValue>) -> Result<Accessibility, String> {
+fn fn_or_field_access(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>) -> Result<Accessibility, String> {
     match &*m.decl {
         Stmt::FnDef { access, .. } | Stmt::GenDef { access, .. } | Stmt::Field { access, .. } => {
             Ok(access.clone())
@@ -237,7 +237,7 @@ fn fn_or_field_access(m: &Rc<MetaValue>) -> Result<Accessibility, String> {
 }
 
 /// フィールドの `(種別, 型注釈, 既定値の有無)`。
-fn field_of(m: &Rc<MetaValue>) -> Result<(FieldKind, &String, bool), String> {
+fn field_of(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>) -> Result<(FieldKind, &String, bool), String> {
     match &*m.decl {
         Stmt::Field { kind, type_ann, default, .. } => {
             Ok((kind.clone(), type_ann, default.is_some()))
@@ -251,7 +251,7 @@ fn field_of(m: &Rc<MetaValue>) -> Result<(FieldKind, &String, bool), String> {
 /// ⚠ 注釈があれば注釈、無ければ**展開時型推論**の結果（`MetaValue::binding_type`）。
 /// ⚠⚠ 推論できなかったら**エラー**。`unknown` のような文字列を型名として返すと、
 /// スプライスされたときに壊れた型注釈が黙って通る。
-fn binding_or_field_type(m: &Rc<MetaValue>) -> Result<Value, String> {
+fn binding_or_field_type(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>) -> Result<Value, String> {
     match &*m.decl {
         Stmt::Field { type_ann, .. } => Ok(type_value(type_ann)),
         Stmt::Let(_, Some(t), _, _) | Stmt::Mut(_, Some(t), _, _) | Stmt::Const(_, Some(t), _, _) => {
@@ -271,28 +271,28 @@ fn binding_or_field_type(m: &Rc<MetaValue>) -> Result<Value, String> {
     }
 }
 
-fn body_of<'a>(m: &'a Rc<MetaValue>) -> Result<&'a Vec<Stmt>, String> {
+fn body_of<'a>(m: &'a crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>) -> Result<&'a Vec<Stmt>, String> {
     match &*m.decl {
         Stmt::ClassDef { body, .. } | Stmt::TraitDef { body, .. } => Ok(body),
         _ => Err(wrong_kind(m, "a class or trait")),
     }
 }
 
-fn bases_of<'a>(m: &'a Rc<MetaValue>) -> Result<&'a Vec<String>, String> {
+fn bases_of<'a>(m: &'a crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>) -> Result<&'a Vec<String>, String> {
     match &*m.decl {
         Stmt::ClassDef { bases, .. } => Ok(bases),
         _ => Err(wrong_kind(m, "a class")),
     }
 }
 
-fn variants_of<'a>(m: &'a Rc<MetaValue>) -> Result<&'a Vec<(String, Option<Expr>)>, String> {
+fn variants_of<'a>(m: &'a crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>) -> Result<&'a Vec<(String, Option<Expr>)>, String> {
     match &*m.decl {
         Stmt::EnumDef { variants, .. } => Ok(variants),
         _ => Err(wrong_kind(m, "an enum")),
     }
 }
 
-fn template_params_of<'a>(m: &'a Rc<MetaValue>) -> Result<&'a Vec<TemplateParam>, String> {
+fn template_params_of<'a>(m: &'a crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>) -> Result<&'a Vec<TemplateParam>, String> {
     match &*m.decl {
         Stmt::ClassDef { template_params, .. }
         | Stmt::TraitDef { template_params, .. }
@@ -315,7 +315,7 @@ enum MemberKind {
 ///
 /// ⚠ `const` フィールドは「クラス変数」に当たるので `static_fields` 側へ分ける
 /// （参考B #2 の「`FieldKind` は Mut/Let/Const/StaticMut の 4 種」）。
-fn members_of(m: &Rc<MetaValue>, want: MemberKind) -> Result<Vec<Value>, String> {
+fn members_of(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>, want: MemberKind) -> Result<Vec<Value>, String> {
     let body = body_of(m)?;
     let mut out = Vec::new();
     for st in body {
@@ -335,7 +335,7 @@ fn members_of(m: &Rc<MetaValue>, want: MemberKind) -> Result<Vec<Value>, String>
         }
         let Some(kind) = MetaValue::kind_of(st) else { continue };
         let Some(name) = MetaValue::name_of(st) else { continue };
-        out.push(Value::Meta(Rc::new(MetaValue {
+        out.push(Value::Meta(crate::interpreter::value::ShRc::new(MetaValue {
             kind,
             name,
             decl: Rc::new(st.clone()),
@@ -351,7 +351,7 @@ fn members_of(m: &Rc<MetaValue>, want: MemberKind) -> Result<Vec<Value>, String>
 ///
 /// ⚠ 無いときは**理由を言い分ける**。「合成された宣言」と「そもそも範囲を持たない種類」は
 /// 利用者にとって別の間違い（前者は置き場所の問題、後者は対象の取り違え）。
-fn src_of(m: &Rc<MetaValue>) -> Result<&crate::ast::SrcRange, String> {
+fn src_of(m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>) -> Result<&crate::ast::SrcRange, String> {
     let src = match &*m.decl {
         Stmt::FnDef { src, .. }
         | Stmt::GenDef { src, .. }
@@ -427,7 +427,7 @@ fn code_lines_of(r: &crate::ast::SrcRange) -> Vec<crate::ast::CodeLine> {
 ///
 /// 未知のメソッド名は `None`。呼び出し側が「そんなメソッドは無い」と言う。
 pub fn meta_method(
-    m: &Rc<MetaValue>,
+    m: &crate::interpreter::value::ShRc<crate::interpreter::value::MetaValue>,
     method: &str,
     args: &[Value],
 ) -> Option<Result<Value, String>> {
@@ -436,7 +436,7 @@ pub fn meta_method(
         if !args.is_empty() {
             return Some(Err("TypeError: code() takes no arguments".to_string()));
         }
-        return Some(src_of(m).map(|r| Value::Code(Rc::new(code_lines_of(r)))));
+        return Some(src_of(m).map(|r| Value::Code(crate::interpreter::value::ShRc::new(code_lines_of(r)))));
     }
     let shown = format!(".{method}()");
     let want: MemberKind = match method {
@@ -477,7 +477,7 @@ fn one_str_arg(method: &str, args: &[Value]) -> Result<String, String> {
 // ── 値の組み立て ─────────────────────────────────────────────────────────
 
 fn list(items: Vec<Value>) -> Value {
-    Value::List(Rc::new(std::cell::RefCell::new(items)))
+    Value::List(crate::interpreter::ListRef::new(items))
 }
 
 /// 型注釈を**型の値**にする（D23・タスク 4-2・2026-09-27）。
@@ -496,7 +496,7 @@ fn record(type_name: &str, fields: Vec<(&str, Value)>) -> Value {
     for (k, v) in fields {
         members.insert(k.to_string(), v);
     }
-    Value::Namespace(Rc::new(NamespaceData { name: type_name.to_string(), members, live: None }))
+    Value::Namespace(crate::interpreter::value::ShRc::new(NamespaceData { id: Default::default(), name: type_name.to_string(), members, live: None }))
 }
 
 /// 仮引数 1 つの記録（参考B #1）。

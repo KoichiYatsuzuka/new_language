@@ -31,6 +31,10 @@ $successNamedError = [ordered]@{
     'py_int_foreign_error' = 'Python が投げた例外を Arrow で捕まえる例題（主題が例外の名前）'
 }
 
+# 例題の .arc を今の exe で作る（.arc は git で追跡しない・compile_arcs.ps1。外部の資源が要る practical_examples は作れなくても通す）
+& (Join-Path $PSScriptRoot 'compile_arcs.ps1') -Set examples -Exe $Exe -Jobs $Jobs
+if ($LASTEXITCODE -ne 0) { Write-Host 'CHECK-EXAMPLES: FAILED (compile_arcs)' -ForegroundColor Red; exit 1 }
+
 $files = @($script:GateExampleCategories | ForEach-Object { Get-ChildItem "$repo\examples\$_\*.ar" -ErrorAction SilentlyContinue } |
     Where-Object { $script:GateExampleSkip -notcontains $_.BaseName } | Sort-Object FullName)
 $res = Invoke-GateRun -Exe $Exe -Root (Join-Path $repo 'examples') -Files @($files | ForEach-Object { $_.FullName }) -WorkDir $repo `

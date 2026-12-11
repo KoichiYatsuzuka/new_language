@@ -1,9 +1,7 @@
 use super::*;
-use std::cell::RefCell;
-use std::rc::Rc;
 
 fn list(vals: Vec<Value>) -> Value {
-    Value::List(Rc::new(RefCell::new(vals)))
+    Value::List(crate::interpreter::ListRef::new(vals))
 }
 
 fn is_ok(v: &Verdict) -> bool {
@@ -120,7 +118,7 @@ fn javascript_coerces_list_elements_recursively() {
     let floats = InferredType::ListOf(Box::new(InferredType::Float));
     match c.check(&list(vec![Value::Int(1), Value::Float(2.5)]), &floats) {
         Verdict::Coerce(Value::List(items)) => {
-            let got: Vec<Value> = items.borrow().clone();
+            let got: Vec<Value> = items.borrow().to_vec();
             assert!(matches!(got.as_slice(), [Value::Float(a), Value::Float(b)] if *a == 1.0 && *b == 2.5));
         }
         other => panic!("expected coerced float list, got {other:?}"),
@@ -142,7 +140,7 @@ fn javascript_coerces_containers_and_rechecks() {
     let d = InferredType::DictOf(Box::new(InferredType::Str), Box::new(InferredType::Float));
     let mut dict = crate::interpreter::value::DictData::new("Any".to_string(), "Any".to_string());
     crate::interpreter::Interpreter::dict_set_pure(&mut dict, Value::str("a"), Value::Int(2)).unwrap();
-    let dv = Value::Dict(Rc::new(RefCell::new(dict)));
+    let dv = Value::Dict(crate::interpreter::DictRef::new(dict));
     match JavaScriptChecker.check(&dv, &d) {
         Verdict::Coerce(Value::Dict(x)) => assert!(matches!(x.borrow().all_pairs()[0].1, Value::Float(f) if f == 2.0)),
         other => panic!("{other:?}"),
@@ -193,4 +191,36 @@ fn only_dynamic_languages_are_checked() {
     assert!(checker_for("cpp-lib").is_none());
     assert!(checker_for("cs-dll").is_none());
     assert!(checker_for("rs").is_none());
+}
+
+// ── 届いた容器の並び（object_memory_plan.md D-16・2-8） ──
+
+/// 宣言の型で並びを決める: 入れ子の `list[list[float]]`・`dict[str, int]` の値・タプルの中。入らない要素なら `Value` の並びのまま。
+#[test]
+fn adopt_declared_layout_packs_nested_containers() {
+    use crate::ast::ListElemKind;
+    use InferredType as T;
+    let kind = |v: &Value| match v {
+        Value::List(l) => l.borrow().kind(),
+        Value::Dict(d) => d.borrow().value_list().kind(),
+        _ => panic!("not a container"),
+    };
+    let inner = list(vec![Value::Float(1.0), Value::Float(2.0)]);
+    let outer = list(vec![inner.clone()]);
+    adopt_declared_layout(&outer, &T::ListOf(Box::new(T::ListOf(Box::new(T::Float)))));
+    assert_eq!(kind(&outer), ListElemKind::Val);
+    assert_eq!(kind(&inner), ListElemKind::F64);
+
+    let mixed = list(vec![Value::Float(1.0), Value::Int(2)]);
+    adopt_declared_layout(&mixed, &T::ListOf(Box::new(T::Float)));
+    assert_eq!(kind(&mixed), ListElemKind::Val, "an element that does not fit keeps the Value layout");
+
+    let mut d = crate::interpreter::DictData::new("str".to_string(), "int".to_string());
+    d.push_prehashed(1, Value::str("a"), Value::Int(1));
+    let dict = Value::Dict(crate::interpreter::DictRef::new(d));
+    let ints = list(vec![Value::Int(3)]);
+    let tup = Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vec![dict.clone(), ints.clone()])));
+    adopt_declared_layout(&tup, &T::Tuple(vec![T::DictOf(Box::new(T::Str), Box::new(T::Int)), T::ListOf(Box::new(T::Int))]));
+    assert_eq!(kind(&dict), ListElemKind::I64);
+    assert_eq!(kind(&ints), ListElemKind::I64);
 }

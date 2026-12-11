@@ -2,7 +2,6 @@
 
 use crate::ast::Resolution;
 use {
-    std::cell::RefCell, std::rc::Rc,
     crate::ast::{BinOp, Expr},
     crate::interpreter::{
         DictData,
@@ -32,7 +31,7 @@ impl Interpreter {
         // 名前が同じ別のクラス（モジュールの `V` と本体の `V`・known_bugs.md #30）。クラスの名前は修飾しない（利用者の決定）
         // ので、`expected `V`, got `V`` だけでは分からない。どこで定義したクラスかを添える。
         let same_name_note = match &val {
-            Value::Instance(inst) if actual == outer => match inst.borrow().class.module_name.as_deref() {
+            Value::Instance(inst) if actual == outer => match inst.borrow().class().module_name.as_deref() {
                 Some(m) => format!(" (another class of the same name, defined in module `{m}`)"),
                 None => " (another class of the same name, defined in the main program)".to_string(),
             },
@@ -52,12 +51,12 @@ impl Interpreter {
 
     /// VM: リテラルから List を構築する（`Expr::List` と同一意味論）。
     pub(crate) fn vm_build_list(&self, vals: Vec<Value>) -> Value {
-        Value::List(Rc::new(RefCell::new(vals)))
+        Value::List(crate::interpreter::ListRef::new(vals))
     }
 
     /// VM: リテラルから Tuple を構築する（`Expr::Tuple` と同一）。
     pub(crate) fn vm_build_tuple(&self, vals: Vec<Value>) -> Value {
-        Value::Tuple(Rc::new(TupleData::new(vals)))
+        Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(vals)))
     }
 
     /// VM: リテラルから Set を構築する（`Expr::Set` と同一・`set_insert` で重複排除）。
@@ -68,7 +67,7 @@ impl Interpreter {
         for v in vals {
             set_insert(&mut out, v, self)?;
         }
-        Ok(Value::Set(Rc::new(RefCell::new(out.into()))))
+        Ok(Value::Set(crate::interpreter::SetRef::new(out.into())))
     }
 
     /// VM: リテラルから Dict を構築する（`Expr::Dict` と同一）。`flat` は `[k0,v0,k1,v1,..]`。
@@ -77,7 +76,7 @@ impl Interpreter {
     /// ツリーウォーク側（`Expr::Dict`）と同じエラーになる必要がある。
     pub(crate) fn vm_build_dict(&mut self, flat: Vec<Value>) -> Result<Value, String> {
         // ⚠ `&mut self` なのは `dict_set` が `__hash__` / `__eq__` を回すため（B1-c）。
-        let d = Rc::new(RefCell::new(DictData::new("Any".to_string(), "Any".to_string())));
+        let d = crate::interpreter::DictRef::new(DictData::new("Any".to_string(), "Any".to_string()));
         let mut it = flat.into_iter();
         while let (Some(k), Some(v)) = (it.next(), it.next()) {
             self.dict_set(&d, k, v)?;
@@ -135,16 +134,16 @@ impl Interpreter {
         match kind {
             0 => Ok(Value::List(l)),
             1 => {
-                let values = l.borrow().clone();
-                Ok(Value::Tuple(Rc::new(crate::interpreter::TupleData::new(values))))
+                let values = l.borrow().to_vec();
+                Ok(Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(values))))
             }
             _ => {
-                let raw = l.borrow().clone();
+                let raw = l.borrow().to_vec();
                 let mut vals: crate::interpreter::SetData = Default::default();
                 for v in raw {
                     set_insert(&mut vals, v, self)?;
                 }
-                Ok(Value::Set(Rc::new(RefCell::new(vals.into()))))
+                Ok(Value::Set(crate::interpreter::SetRef::new(vals.into())))
             }
         }
     }
@@ -178,6 +177,19 @@ impl Interpreter {
 
     /// 式（`Expr`）を評価して `Value` を返す。各バリアントを専用メソッドに委譲する薄いディスパッチャ。
     pub fn eval(&mut self, expr: &Expr) -> Result<Value, String> {
+        // 親の型を期待する所へ入れる `new_type` の値は、値の部分を入れる（型検査の `as_base` の印・VM の `NewTypeValue` と同じ・
+        // object_memory_plan.md 2-9）
+        if self.annotations.has_as_base() {
+            if let Some(steps) = expr.node_id().and_then(|id| self.annotations.as_base_steps(id)) {
+                let v = self.eval_plain(expr)?;
+                return self.new_type_value(v, steps);
+            }
+        }
+        self.eval_plain(expr)
+    }
+
+    /// [`Self::eval`] の本体（`new_type` の値の部分を取り出す印を見ない）。
+    fn eval_plain(&mut self, expr: &Expr) -> Result<Value, String> {
         // 式評価がツリーウォークで走っているかの計測（#55）。既定ビルドでは消える。
         crate::interpreter::tw_stats::record_eval();
         match expr {
@@ -252,16 +264,22 @@ impl Interpreter {
                 // CPython の物から読んだ値は宣言の型と照合する（型検査が載せた注釈・open_bugs.md の #21）
                 self.check_python_attr_at(v, *node_id, attr)
             }
-            Expr::List(items) => {
+            Expr::List(items, elem_kind) => {
                 let vals = self.eval_seq_entries(items)?;
-                Ok(Value::List(Rc::new(RefCell::new(vals))))
+                // 型検査が決めた並びの種類（`list[float]` は `f64` の並び・VM の `PackElems` と同じ・2-4 の ②）
+                let mut data = crate::interpreter::ListData::from(vals);
+                data.pack(elem_kind.get());
+                Ok(Value::List(crate::interpreter::ListRef::from_data(data)))
             }
             Expr::Tuple(exprs) => {
                 let values = self.eval_seq_entries(exprs)?;
-                Ok(Value::Tuple(Rc::new(TupleData::new(values))))
+                Ok(Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(values))))
             }
-            Expr::Dict(entries) => {
-                let d = Rc::new(RefCell::new(DictData::new("Any".to_string(), "Any".to_string())));
+            Expr::Dict(entries, elem_kind) => {
+                // 値の並びの種類は型検査が決めた種類（`dict[str, float]` は `f64` の並び・VM の `PackElems` と同じ・2-4 の ③）
+                let mut data = DictData::new("Any".to_string(), "Any".to_string());
+                data.pack_values(elem_kind.get());
+                let d = crate::interpreter::DictRef::new(data);
                 for entry in entries {
                     match entry {
                         crate::ast::DictEntry::Pair(key_expr, val_expr) => {
@@ -297,7 +315,7 @@ impl Interpreter {
                 for v in raw {
                     set_insert(&mut vals, v, self)?;
                 }
-                Ok(Value::Set(Rc::new(RefCell::new(vals.into()))))
+                Ok(Value::Set(crate::interpreter::SetRef::new(vals.into())))
             }
             Expr::Subscript { object, index, node_id } => {
                 let obj = self.eval(object)?;
@@ -457,14 +475,14 @@ impl Interpreter {
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
                 let key = format!("{}::{}", trait_name, attr);
-                if let Some(&idx) = inst.class.field_index.get(&key) {
+                if let Some(&idx) = inst.class().field_index.get(&key) {
                     if let Some(v) = inst.field_value(idx) {
                         return Ok(v);
                     }
                 }
                 Err(format!(
                     "AttributeError: trait field '{trait_name}::{attr}' not found on '{}'",
-                    inst.class.name
+                    inst.class().name
                 ))
             }
             _ => Err("AttributeError: cannot access trait field on non-instance".to_string()),
@@ -473,7 +491,7 @@ impl Interpreter {
 
     /// 属性アクセス式 `obj.attr` を評価する。
     ///
-    /// R3 インラインキャッシュ: インスタンスの own/unqualified フィールドで `class_id` が
+    /// R3 インラインキャッシュ: インスタンスの own/unqualified フィールドでクラスの鍵が
     /// キャッシュと一致すれば、`field_index` の辞書引き・アクセスキー走査・`format!` 確保を
     /// 飛ばして slot を直接読む。ミス時は `get_attr_val` で解決してキャッシュを更新する。
     pub(crate) fn eval_attr(
@@ -493,7 +511,7 @@ impl Interpreter {
                 if access == crate::ast::AttrCache::PUBLIC {
                     return Ok(v);
                 }
-                let cls = inst.class.clone();
+                let cls = inst.class().clone();
                 drop(inst);
                 self.check_access_level(&cls, access, attr)?;
                 return Ok(v);
@@ -541,7 +559,7 @@ impl Interpreter {
         step: Value,
     ) -> Result<Value, String> {
         let part = |v: Value| if matches!(v, Value::None) { None } else { Some(v) };
-        Ok(Value::Slice(Rc::new(SliceValue { begin: part(begin), end: part(end), step: part(step) })))
+        Ok(Value::Slice(crate::interpreter::ShRc::new(SliceValue { begin: part(begin), end: part(end), step: part(step) })))
     }
 
     /// 二項演算式を評価する。`And` / `Or` は短絡評価、それ以外は両辺を評価して `apply_binop` に渡す。

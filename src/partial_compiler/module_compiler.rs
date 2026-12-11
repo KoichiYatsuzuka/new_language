@@ -9,7 +9,7 @@ use std::process::Command;
 
 use super::llvm_codegen as codegen;
 use super::stub_gen;
-use crate::arc_format::{MAGIC, VERSION_V0, VERSION_V3};
+use crate::arc_format::{MAGIC, OBJECT_LAYOUT, VERSION_V0, VERSION_V5};
 use crate::ast::Stmt;
 use crate::type_check::AstAnnotations;
 
@@ -278,7 +278,9 @@ pub fn load_tlc(path: &Path) -> std::io::Result<(String, String)> {
     let arc = crate::arc_format::read(path)?;
     let name = arc.module_name;
 
-    if let Some((exports, dll)) = arc.native {
+    // 診断 `obj_census` の VM だけの実行（`AR_OBJ_CENSUS_VM_ONLY=1`・object_memory_plan.md 3-8）は、埋め込んだ機械語を使わず、
+    // 埋め込んだソースだけを VM で走らせる（feature の無いビルドでは常に偽）
+    if let (Some((exports, dll)), false) = (arc.native, crate::obj_census::vm_only()) {
         let exports = exports
             .into_iter()
             .map(|(name, n_params)| codegen::FnExport { name, n_params })
@@ -295,12 +297,15 @@ pub fn load_tlc(path: &Path) -> std::io::Result<(String, String)> {
 
 /// Compile eligible functions to a `NativePayload`.
 ///
+/// [`compile_native`] の結果: (DLL, 公開する関数, 2 つのコールバックの表の大きさ〔インタープリターの表, 実行時の表〕・3-18)。
+type CompiledNative = (NativePayload, Vec<codegen::FnExport>, (u32, u32));
+
 /// Emits LLVM IR text via `llvm_codegen`, then compiles it to a shared library
 /// with the external `clang` driver.
 fn compile_native(
     stmts: &[Stmt],
     annotations: &AstAnnotations,
-) -> Result<(NativePayload, Vec<codegen::FnExport>, u32), String> {
+) -> Result<CompiledNative, String> {
     let (llvm_ir, exports) = codegen::generate_llvm_module(stmts, annotations)
         .ok_or_else(|| "no codegen-eligible functions".to_string())?;
     let callbacks = codegen::callbacks_required(&llvm_ir)?;
@@ -315,6 +320,21 @@ fn compile_native(
     let ext      = native_lib_ext();
     let dll_path = tmp_dir.join(format!("ar_native_module.{ext}"));
 
+    // 開発用フック（object_memory_plan.md 3-1 の ⅵ の ①）: `AR_REPLACE_LL=<path>` を指定すると、生成 IR の代わりにそのファイルを
+    // clang へ渡す（手で確かめを外した IR で、生成コードのどこに時間があるかを測る）。公開の表・コールバックの数は生成 IR のもの。
+    let llvm_ir = match std::env::var("AR_REPLACE_LL") {
+        Ok(path) if !path.is_empty() => {
+            eprintln!("NativeLib: AR_REPLACE_LL={path} (the generated IR is replaced)");
+            std::fs::read_to_string(&path).map_err(|e| format!("cannot read AR_REPLACE_LL {path}: {e}"))?
+        }
+        _ => llvm_ir,
+    };
+    // 診断 `AR_CB_COUNT=1`（object_memory_plan.md 3-15）: コールバックを引くたびに DLL の表の欄へ 1 を足す命令を差し込む（実行の終わりに
+    // `crate::cb_count` が読む）。付けないときの IR は変わらない
+    let llvm_ir = match std::env::var("AR_CB_COUNT") {
+        Ok(v) if !v.is_empty() => super::llvm_codegen::cb_count_instrument(&llvm_ir),
+        _ => llvm_ir,
+    };
     std::fs::write(&ll_path, &llvm_ir)
         .map_err(|e| format!("cannot write LLVM IR: {e}"))?;
 
@@ -323,6 +343,15 @@ fn compile_native(
     if let Ok(dump) = std::env::var("AR_DUMP_LL") {
         if !dump.is_empty() {
             let _ = std::fs::write(&dump, &llvm_ir);
+            // 関数ごとのコールバックの呼び出し箇所の数（インタープリターへの頼り方の診断・object_memory_plan.md 3-15・
+            // `scripts/handle_census.ps1`）
+            let _ = std::fs::write(format!("{dump}.cb.tsv"), super::llvm_codegen::cb_census_tsv(&llvm_ir));
+            // `AR_DUMP_LL_ONLY=1` も付けると clang を呼ばずに失敗として戻る（IR を比べるだけの `scripts/compare_native_ir.ps1`・
+            // object_memory_plan.md 3-9）。⚠ 失敗なので `.arc` は機械語なしで書かれる（スクリプトが元に戻す）
+            if std::env::var("AR_DUMP_LL_ONLY").is_ok_and(|v| !v.is_empty()) {
+                let _ = std::fs::remove_dir_all(&tmp_dir);
+                return Err("AR_DUMP_LL_ONLY: the IR was dumped and clang was not run".to_string());
+            }
         }
     }
 
@@ -388,22 +417,25 @@ fn write_tlc_v0(source: &str, module_name: &str, path: &Path) -> std::io::Result
     std::fs::write(path, buf)
 }
 
-/// ネイティブペイロード(DLL バイト列)付きの `.arc`（version 3）を書き出す。`callbacks` は DLL が前提にする
-/// コールバックの表の大きさ（[`codegen::callbacks_required`]・known_bugs.md #29）。
+/// ネイティブペイロード(DLL バイト列)付きの `.arc`（version 5）を書き出す。`callbacks` は DLL が前提にする
+/// コールバックの表の大きさの (インタープリターの表, 実行時の表)（[`codegen::callbacks_required`]・known_bugs.md #29・
+/// object_memory_plan.md 3-18）。並びの版は [`OBJECT_LAYOUT`]（2-1）。
 fn write_tlc_native(
     source: &str,
     module_name: &str,
     exports: &[codegen::FnExport],
     payload: &[u8],
-    callbacks: u32,
+    callbacks: (u32, u32),
     path: &Path,
 ) -> std::io::Result<()> {
     let mut buf = Vec::new();
     buf.extend_from_slice(MAGIC);
-    buf.extend_from_slice(&VERSION_V3.to_le_bytes());
+    buf.extend_from_slice(&VERSION_V5.to_le_bytes());
     write_len_prefixed(&mut buf, module_name.as_bytes());
     write_len_prefixed(&mut buf, source.as_bytes());
-    buf.extend_from_slice(&callbacks.to_le_bytes());
+    buf.extend_from_slice(&callbacks.0.to_le_bytes());
+    buf.extend_from_slice(&callbacks.1.to_le_bytes());
+    buf.extend_from_slice(&OBJECT_LAYOUT.to_le_bytes());
     buf.extend_from_slice(&(exports.len() as u32).to_le_bytes());
     for exp in exports {
         write_len_prefixed(&mut buf, exp.name.as_bytes());

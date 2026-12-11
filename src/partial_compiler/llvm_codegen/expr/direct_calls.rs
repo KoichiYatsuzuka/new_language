@@ -70,6 +70,7 @@ impl<'a> GenCtx<'a> {
         ot: Ty,
         args: &[CallArg],
         arg_exprs: &[(String, Ty)],
+        arg_blocks: &[Option<String>],
     ) -> (String, Vec<String>) {
         // `sym` はモジュール内の関数（`is_module_fn`）なので `fn_sigs` に必ずある。
         let muts = self.fn_sigs[sym].param_mutabilities.clone();
@@ -79,6 +80,11 @@ impl<'a> GenCtx<'a> {
         let recv = self.copy_for_let(oh, ot, object, callee_mut(0), true, sym, false);
         let mut out = Vec::new();
         for (i, ((v, vt), a)) in arg_exprs.iter().zip(args).enumerate() {
+            // 番地で渡す引数は写さない（`let` の変数・作りたての値。ハンドルは速い道なら 0・3-10 の ⅻ）
+            if arg_blocks.get(i).is_some_and(Option::is_some) {
+                out.push(format!("i64 {v}"));
+                continue;
+            }
             let pty = tys.get(i + 1).copied().unwrap_or(Ty::Handle);
             // 受け手とほかの引数のどれとも重ならない引数（同じ変数の別のフィールド）か（4-6）
             let others: Vec<&Expr> = std::iter::once(object)
@@ -118,19 +124,37 @@ impl<'a> GenCtx<'a> {
     /// ⚠ 「積まない」は呼ばれた側の本体が積む箇所（`push_sites`）を出さないこと。積む箇所に数えないコールバックが
     ///   走らせた利用者のコードの入れ子のネイティブ呼び出しは、その呼び出しが抜けるときに自分で巻き戻す（known_bugs.md #25）。
     ///
-    /// `pre`: 番地を受け取る変種（`@{sym}_pre`・copy_alloc_speed_plan.md 7-19）へ渡す `self` の入れ子の受け手の並び。
-    /// 呼ぶ直前に、この関数が覚えている同じ（属性, クラス）の置き場を読んで渡す（覚えていなければ空）。
-    pub(super) fn call_impl(&mut self, sym: &str, params: &str, ret: Ty, save: Option<CallSave>, pre: Option<&[(String, String)]>) -> (String, Ty) {
-        let save = self.save_before_call(sym, save);
+    /// `pre`: 番地を受け取る変種（`@{sym}_pre`・copy_alloc_speed_plan.md 7-19）へ渡すもの（[`PreArgs`]）。
+    /// `self` の入れ子の受け手は、呼ぶ直前に、この関数が覚えている同じ（属性, クラス）の置き場を読んで渡す（覚えていなければ空）。
+    ///
+    /// 周ごとに巻き戻すループの本体では、ハンドルを返す呼び出しの後の巻き戻しを省き、ループの巻き戻しに任せる
+    /// （[`Self::loop_rewinds_calls`]・object_memory_plan.md 3-1 の ⅴ の ③）。
+    pub(super) fn call_impl(&mut self, sym: &str, params: &str, ret: Ty, save: Option<CallSave>, pre: Option<PreArgs>) -> (String, Ty) {
+        // `CallSave::Loop`: 被演算子の複製の時点で任せると決めた（`copy_for_let`）
+        let deferred = match &save {
+            Some(CallSave::Loop) => true,
+            None => !matches!(ret, Ty::Float | Ty::Int) && self.loop_rewinds_calls(sym),
+            Some(_) => false,
+        };
+        let save = if deferred { None } else { self.save_before_call(sym, save) };
+        // 巻き戻しを省いても、呼ばれた側が積んだものは残るので、積む箇所に数える（ループが巻き戻す・この関数も積む関数の
+        // まま。省かない道の `CB_ARENA_COMPACT`（残す値あり）も 1 箇所に数えていた）
+        if deferred && self.pushing_fns.contains(sym) {
+            self.note_push();
+        }
         // 置き場は呼ぶ直前に読む: 間にほかの呼び出しがあれば `finish_block_cache` がその後で空にしているので、読んだ値は
         // 呼ぶ時点で正しい（空なら呼ばれる側が取り直す）
         let (callee, params) = match pre {
-            Some(list) => {
+            Some(pre) => {
                 let mut ps = params.to_string();
-                for (a, c) in list {
-                    let slot = self
-                        .ap_vars
-                        .get(&("%_al_self".to_string(), a.clone()))
+                if let Some(b) = &pre.self_block {
+                    ps.push_str(&format!(", ptr {b}"));
+                }
+                for (a, c) in &pre.children {
+                    let slot = pre
+                        .children_from_self
+                        .then(|| self.ap_vars.get(&("%_al_self".to_string(), a.clone())))
+                        .flatten()
                         .filter(|(_, sc)| sc == c)
                         .map(|(slot, _)| slot.clone());
                     let v = match slot {
@@ -143,10 +167,47 @@ impl<'a> GenCtx<'a> {
                     };
                     ps.push_str(&format!(", ptr {v}"));
                 }
+                // 番地で受け取る仮引数の番地（3-10 の ⅲ・`_pre` の追加の仮引数の最後）
+                for (i, c) in self.addr_params.get(sym).cloned().unwrap_or_default().iter().enumerate() {
+                    if c.is_some() {
+                        let b = pre.param_blocks.get(i).cloned().flatten().unwrap_or_else(|| "null".to_string());
+                        ps.push_str(&format!(", ptr {b}"));
+                    }
+                }
                 (format!("@{sym}_pre"), ps)
             }
             None => (format!("@{sym}_impl"), params.to_string()),
         };
+        // 呼ぶ側の置き場へ書かせる呼び出し（3-13 の ⅲ・`str_returns.rs`）: `@{sym}_str` に `_pre` の引数（番地を渡さない呼び出しは空の番地）と
+        // 置き場を渡す。戻り値は書いた印かハンドル（誤り）で、呼ぶ側が見る
+        if self.str_call_slot.as_ref().is_some_and(|(s, _)| s == sym) && ret == Ty::Handle {
+            let (_, slot) = self.str_call_slot.take().expect("checked");
+            let mut ps = params.clone();
+            if callee.ends_with("_impl") {
+                for c in self.addr_params.get(sym).cloned().unwrap_or_default() {
+                    if c.is_some() {
+                        ps.push_str(", ptr null");
+                    }
+                }
+            }
+            if ps.is_empty() {
+                ps = format!("ptr {slot}");
+            } else {
+                ps.push_str(&format!(", ptr {slot}"));
+            }
+            let r = self.fresh_reg();
+            self.ec(&format!("{r} = call i64 @{sym}_str({ps})"));
+            self.rewind_after_call(save, None);
+            self.check_exc_after_call(sym, (&r, Ty::Handle));
+            return (r, Ty::Int);
+        }
+        // 印を付けたメソッドの呼び出し（3-10 の ⅻ）: `@{sym}_own` を `_pre` / `_impl` と同じ引数で呼ぶ
+        if self.own_call.as_deref() == Some(sym) && !matches!(ret, Ty::Float | Ty::Int) {
+            self.own_call = None;
+            if let Some(class) = self.owned_ret_fns.get(sym).cloned() {
+                return self.call_own_with(sym, &callee, &params, save, &class);
+            }
+        }
         match ret {
             Ty::Float | Ty::Int => {
                 let r = self.fresh_reg();
@@ -172,16 +233,86 @@ impl<'a> GenCtx<'a> {
         }
     }
 
+    /// [`Self::call_impl`] の、戻り値を持っている番地で返すメソッドの版（3-10 の ⅻ）。`callee` / `params` は `_pre` か `_impl` を呼ぶ形で、
+    /// `_own` は `_pre` があればそれと同じ仮引数、無ければ `_impl` と同じ（`_impl` を呼ぶ形で `_pre` の番地の仮引数があれば空を足す）。
+    /// 結果は [`Self::call_own`] と同じく生成の形（`owned_built`）。
+    fn call_own_with(&mut self, sym: &str, callee: &str, params: &str, save: Option<CallSave>, class: &str) -> (String, Ty) {
+        let mut ps = params.to_string();
+        if callee.ends_with("_impl") {
+            let extras = self.addr_params.get(sym).map_or(0, |v| v.iter().filter(|c| c.is_some()).count())
+                + usize::from(self.self_block_fns.contains(sym))
+                // 子の番地の仮引数は `mut self` のメソッドだけ（`function.rs`）
+                + if self.fn_sigs.get(sym).and_then(|s| s.param_mutabilities.first().copied()) == Some(true) {
+                    self.pre_lists.get(sym).map_or(0, Vec::len)
+                } else {
+                    0
+                };
+            for _ in 0..extras {
+                ps.push_str(", ptr null");
+            }
+        }
+        let pair = self.fresh_reg();
+        self.ec(&format!("{pair} = call {{ ptr, i64 }} @{sym}_own({ps})"));
+        let blk = self.fresh_reg();
+        self.ec(&format!("{blk} = extractvalue {{ ptr, i64 }} {pair}, 0"));
+        let raw = self.fresh_reg();
+        self.ec(&format!("{raw} = extractvalue {{ ptr, i64 }} {pair}, 1"));
+        let h = self.rewind_after_call(save, Some(&raw));
+        // 例外なら番地は null（呼ばれた側が放した）
+        self.check_exc_after_call(sym, (&raw, Ty::Handle));
+        let al = self.new_temp_owned_slot(super::super::owned::ObjTy::Instance(class.to_string()));
+        self.ec(&format!("store ptr {blk}, ptr {al}"));
+        self.built_blocks.insert(h.clone(), (blk.clone(), class.to_string()));
+        self.owned_built.insert(h.clone(), (blk, al));
+        (h, Ty::Handle)
+    }
+
+    /// 積む関数 `sym` の直接呼び出しの後の巻き戻しを、囲んでいるループに任せてよいか（object_memory_plan.md 3-1 の ⅴ の ③）。
+    /// いちばん内側のループが周ごとに巻き戻す（`loop_stack` の 3 つ目）なら、呼ばれた側が積んだ値は、その周の終わり
+    /// （`CB_COMPACT_MANY`）か次の周の頭（`CB_ITER_NEXT_AT` の保存点）で捨てられる。周を越えて残す値は、今までどおり
+    /// ハンドルを書いたローカル変数（`handle_store_log`）だけで、呼び出しの結果もそこへ書けば残る。
+    /// ⚠ `break` / `return` / `block_return` は戻り口を通らないので、最後の周に積んだ値はループの外（関数の終わり・外側の
+    ///   ループの戻り口）まで残る。周ごとに増えはしない。
+    /// ⚠ 生値（`int` / `float`）を返す呼び出しは任せない: 今までの巻き戻し（残す値 0）は積む箇所に数えないので、任せると
+    ///   この関数が積む関数（`pushing_fns`）に変わり、呼ぶ側の巻き戻しが増える。
+    /// ⚠ typed 変種・番地で呼ぶ変種はコールバックを使えないので、ここでは変えない（`call_cb` が作れなかった印を付ける）。
+    ///
+    /// 例: `for b in w.bodies: total += len(b.label())`（速度の調査のベンチの k4）の `label` の呼び出しは `CB_ARENA_SAVE` / `CB_ARENA_COMPACT` を出さない。
+    pub(in crate::partial_compiler::llvm_codegen) fn loop_rewinds_calls(&self, sym: &str) -> bool {
+        self.pushing_fns.contains(sym)
+            && !self.typed_mode
+            && !self.blk_mode
+            && !self.terminated
+            && self.loop_stack.last().is_some_and(|(_, _, rewinds)| *rewinds)
+    }
+
     /// モジュール内の関数を `_impl` で直接呼ぶ（内部 ABI・4-1）。結果はその型のまま返す。
     /// `let` 仮引数は、渡す値が `mut` のときだけ `copy_value`（`__copy__` があればそれ）で複製する（D-8・6-2・
     /// メソッドの 1-5 と同じ `abi_operand`）。⚠ 以前は `let` 仮引数を引数が `let` でも毎回 `deep_copy_value` で
     /// 複製しており、余計に遅いうえ、`__copy__` を持つクラスで VM（`copy_value`）と違う写しを作っていた。
     pub(super) fn emit_module_fn_call(&mut self, name: &str, args: &[CallArg], arg_exprs: &[(String, Ty)]) -> (String, Ty) {
+        self.emit_module_fn_call_with(name, args, arg_exprs, &[], None)
+    }
+
+    /// [`Self::emit_module_fn_call`] の、番地で受け取る仮引数（3-10 の ⅲ）へ番地を渡す版。`blocks[i]` が `Some` の引数は、その番地を
+    /// `_pre` の `ptr %_bpa{i}` へ渡し、ハンドル（`0` でありうる）は写さずに渡す（`owned_locals.rs` の先頭）。
+    /// `own` が `Some(クラス)` なら、戻り値を持っている番地で返す変種 `@{name}_own` を呼ぶ（3-10 の ⅳ・[`Self::call_own`]）。
+    pub(in crate::partial_compiler::llvm_codegen) fn emit_module_fn_call_with(
+        &mut self,
+        name: &str,
+        args: &[CallArg],
+        arg_exprs: &[(String, Ty)],
+        blocks: &[Option<String>],
+        own: Option<&str>,
+    ) -> (String, Ty) {
         let sig = &self.fn_sigs[name];
         let (muts, tys, ret) = (sig.param_mutabilities.clone(), sig.param_tys.clone(), sig.ret);
         let outer = self.take_call_save();
         let ops: Vec<String> = arg_exprs.iter().zip(args).enumerate()
             .map(|(i, ((v, vt), a))| {
+                if blocks.get(i).is_some_and(Option::is_some) {
+                    return format!("i64 {v}");
+                }
                 let pty = tys.get(i).copied().unwrap_or(Ty::Handle);
                 let others: Vec<&Expr> =
                     args.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, x)| x.expr()).collect();
@@ -190,8 +321,33 @@ impl<'a> GenCtx<'a> {
             })
             .collect();
         let save = self.finish_call_save(outer);
-        self.call_impl(name, &ops.join(", "), ret, save, None)
+        if let Some(class) = own {
+            return self.call_own(name, &ops.join(", "), save, blocks, class);
+        }
+        let pre = blocks.iter().any(Option::is_some).then(|| PreArgs {
+            self_block: None,
+            children: Vec::new(),
+            children_from_self: false,
+            param_blocks: blocks.to_vec(),
+        });
+        self.call_impl(name, &ops.join(", "), ret, save, pre)
     }
+}
+
+/// 番地を受け取る変種（`@{sym}_pre`）の追加の引数（[`GenCtx::call_impl`]）。並びは呼ばれる側の `_pre` の仮引数と同じ:
+/// 受け手の塊（[`GenCtx::self_block_fns`] のメソッドだけ・object_memory_plan.md 3-1 の ⅱ）、`self` の入れ子の受け手（7-19）。
+pub(in crate::partial_compiler::llvm_codegen) struct PreArgs {
+    /// 受け手の塊（`ptr` の値・空なら `null`）。呼ばれる側が受け手の塊を受け取らないなら `None`
+    pub self_block: Option<String>,
+    /// 呼ばれる側の `pre_lists` の並び（属性, 子のクラス）
+    pub children: Vec<(String, String)>,
+    /// 受け手がこの関数の `self` の今の値そのものなら真（子の塊をこの関数の置き場から渡す）。偽なら全部空
+    pub children_from_self: bool,
+    /// 番地で受け取る仮引数（`GenCtx::addr_params`・3-10 の ⅲ）へ渡す番地（仮引数の位置ごと。自由関数は引数の位置。無ければ空を渡す）
+    pub param_blocks: Vec<Option<String>>,
+}
+
+impl<'a> GenCtx<'a> {
 
     /// `func` が、今の関数から持ち上げた入れ子の `fn` の呼び名なら、そのシンボルと捕まえた名前（2-24・`lift.rs`）。
     pub(in crate::partial_compiler::llvm_codegen) fn lifted_call(&self, func: &Expr) -> Option<(String, Vec<String>)> {
@@ -200,6 +356,38 @@ impl<'a> GenCtx<'a> {
             return None;
         }
         self.lifted_calls.get(&self.lift_fn)?.get(name).cloned()
+    }
+
+    /// 自由関数の直接呼び出し `f(..)`（`func` は `f` の式）が、trait / protocol の仮引数を具体化した変種を呼ぶなら、そのシンボル
+    /// （object_memory_plan.md 3-4 の ⅰ・`spec.rs`）。具体化した変種の本体の中では、先に変種のシンボルで引き（具体化した仮引数をそのまま
+    /// 渡す呼び出し・3-4 の ⅳ）、無ければ元の関数のシンボルで引く（本体は同じ・引数の静的な型も同じ）。
+    ///
+    /// 例: `loop(sq, 3)`（`sq: Square`・`loop` の仮引数が `let s: Shape`）は `Some("loop$as.Square")`
+    pub(in crate::partial_compiler::llvm_codegen) fn spec_callee(&self, func: &Expr) -> Option<String> {
+        self.spec_callee_at(func as *const Expr as usize)
+    }
+
+    /// [`Self::spec_callee`] の、`func` の式の番地で引く版（走査が覚えた呼び出し・3-4 の ⅱ）。
+    pub(in crate::partial_compiler::llvm_codegen) fn spec_callee_at(&self, func_addr: usize) -> Option<String> {
+        let own = self.spec_calls.get(&(self.lift_fn.clone(), func_addr));
+        let base = || self.spec_calls.get(&(spec::base_symbol(&self.lift_fn).to_string(), func_addr));
+        own.or_else(base).filter(|s| self.module_fns.contains(s.as_str())).cloned()
+    }
+
+    /// 受け手のクラスが `class` のメソッドの呼び出し `x.method(args)` で呼ぶシンボル: 仮引数を具体化したメソッドの変種があればそれ
+    /// （object_memory_plan.md 3-4 の ⅳ の ③・表は引数の並びの番地で引く）、無ければ `C__method`。変種は受け手のクラスが表を作ったときと
+    /// 同じときだけ使う。
+    ///
+    /// 例: `b.hit(sq)`（`b: Ball`・`hit(let self, let s: Shape)`・`sq: Square`）は `"Ball__hit$as.Square"`
+    pub(in crate::partial_compiler::llvm_codegen) fn method_callee(&self, class: &str, method: &str, args: &[CallArg]) -> String {
+        let sym = super::super::method_symbol(class, method);
+        if args.is_empty() {
+            return sym;
+        }
+        match self.spec_callee_at(args.as_ptr() as usize) {
+            Some(s) if spec::base_symbol(&s) == sym => s,
+            _ => sym,
+        }
     }
 
     /// `name` が**このモジュールでコンパイルされた関数**か（＝`@{name}_impl` を直接呼べるか）。
@@ -215,7 +403,7 @@ impl<'a> GenCtx<'a> {
     /// 書かれた引数の数が仮引数の数（メソッドは受け手を含む・`with_self`）とちょうど同じこと。
     /// 既定値を省いた呼び出しは直接呼ばず、名前による呼び出しへ回す（宣言どおりの束縛が既定値を埋める・1-11）。
     /// ⚠ 以前は書かれた数のまま `_impl` を呼び、足りない引数がごみになっていた（`fdef(10)` が 7 でなく 10）。
-    pub(super) fn direct_callee(&self, sym: &str, n_args: usize, with_self: bool) -> bool {
+    pub(in crate::partial_compiler::llvm_codegen) fn direct_callee(&self, sym: &str, n_args: usize, with_self: bool) -> bool {
         self.is_module_fn(sym)
             && self.fn_sigs.get(sym).is_some_and(|s| s.param_tys.len() == n_args + usize::from(with_self))
     }

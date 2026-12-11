@@ -1,0 +1,26 @@
+# except_exc_class_desc.ar — コンパイル済みのモジュールの例外のクラスの記述（object_memory_plan.md 3-20 の ⅵ）: 組み込みの `Error` を
+# 実装するクラスにも DLL が記述を出し、`except E` は記述の番地で照らす。結果は名前で照らしていたときと同じ。
+import test_modules.except_exc_desc_module as m
+from ..lib.check import check_eq
+
+check_eq([m.classify(k) for k in range(5)], ["retryable", "other", "id", "zero", "none"], "classify")
+check_eq([m.rich_only(k) for k in range(4)], ["rich", "exception", "exception", "exception"], "rich_only")
+
+# 本体で作った例外をコンパイル済みの関数が送出して照らす
+mut given = m.RichError("given", 4)
+check_eq(m.catch_given(given), "rich", "catch_given")
+
+# 本体の `except` も同じクラスを捕まえる・フィールドは宣言どおり読める
+fn fields_of(let k: int) -> str:
+    try:
+        m.fail(k)
+    except m.RichError as mut e:
+        return f"{e.message} {e.num} {e.at.x} {e.tags} {e.ratio} {e.retry_limit()}"
+    except m.OtherError as mut e:
+        return f"{e.message} {e.n}"
+    except m.IdError as mut e:
+        return f"{e.message} {e.id}"
+    return "none"
+check_eq([fields_of(k) for k in range(3)], ["rich 7 14 ['t'] 0.5 3", "other 3", "id 5"], "fields_of")
+
+check_eq(m.repeat(1000), 5500, "repeat")

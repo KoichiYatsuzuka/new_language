@@ -1,0 +1,44 @@
+# len_concat_native.ar — `len(..)` を文字列を作らずに数える形（object_memory_plan.md 3-1 の ⅴ の ⑤）
+#
+# コンパイル済みコードは `len(a + "#" + str(n))`・`len(x.f)`・`len(f(..))` / `len(x.m(..))`（`str` を返す関数・メソッド）を、
+# 文字列を作らずに数える。次の場合も VM と同じ値・同じ誤りになること:
+#   - 連結の部分: リテラル・`str(n)` の `int`（負の数・`int` の最小値と最大値）・`str` の欄（ASCII でない文字を含む・空の文字列）
+#   - 数えられない部分（`float`）・f 文字列を含む連結（文字列を作って数える）
+#   - メソッドの途中の return・`mut self` のメソッド・ループ変数と仮引数の受け手・関数
+#   - 初期化していない欄（今までと同じ AttributeError）
+# 期待値はモジュールを VM で走らせた結果（.arc を消して走らせたものと同じ）。
+#
+# ⚠ 期待値と違えば check_eq が止める。
+from ..lib.check import check_eq
+
+import test_modules.len_concat_native_module as m
+
+mut tags = [m.Tag("ab", 3, 0.5), m.Tag("日本é", -12, 2.25), m.Tag("", 0, 1.0), m.Tag("x", -9223372036854775807 - 1, 0.1)]
+
+# ① ループ変数の受け手のメソッド
+check_eq(m.total_labels(tags), 35, "len of a method's concatenation in a loop")
+check_eq(m.lens(tags), [4, 6, 6, 3, 4, 7, 9, 8, 6, 6, 2, 4, 4, 1, 0, 22, 24, 5, 21, 2], "len of methods with literals, ints, floats, f-strings and early returns")
+
+# ② 仮引数の受け手・欄だけ・連結・関数
+mut got: list[list[int]] = []
+for t in tags:
+    got.append(m.direct_lens(t, t.n))
+check_eq(got, [[2, 4, 2, 2, 2, 4], [3, 7, 4, 4, 0, 7], [0, 2, 2, 2, 2, 2], [1, 22, 21, 21, 0, 22]], "len of fields, concatenations and functions")
+check_eq(m.direct_lens(tags[0], 9223372036854775807), [2, 22, 20, 20, 20, 4], "the largest int")
+check_eq(m.direct_lens(tags[0], -1), [2, 5, 3, 3, 0, 4], "a function's early return")
+
+# ③ mut self のメソッド
+check_eq([m.renamed_len(tags[1], "ñü"), tags[1].name], [3, "ñü"], "len of a mut self method")
+
+# ④ 初期化していない欄は今までと同じ誤り
+check_eq([m.partial_len(m.Partial(True)), m.partial_name_len(m.Partial(True))], [3, 3], "initialized fields of a class with __init__")
+mut errs: list[str] = []
+try:
+    let n = m.partial_len(m.Partial(False))
+except AttributeError as e:
+    errs.append("label")
+try:
+    let n = m.partial_name_len(m.Partial(False))
+except AttributeError as e:
+    errs.append("concat")
+check_eq(errs, ["label", "concat"], "uninitialized slot fields raise AttributeError")

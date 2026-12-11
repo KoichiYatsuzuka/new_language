@@ -5,14 +5,17 @@ use super::*;
 
 mod ops;
 mod direct_calls;
+use direct_calls::PreArgs;
 pub(super) mod dispatch;
 mod builtins;
 mod fields;
 mod calls;
 mod methods;
+mod len_of;
 
 pub(super) use self::fields::*;
 pub(super) use self::calls::*;
+pub(super) use self::ops::{ConcatParts, PartLen};
 
 impl<'a> GenCtx<'a> {
     /// 式の IR を生成し `(値, 型区分)` を返す。
@@ -103,6 +106,26 @@ impl<'a> GenCtx<'a> {
 
             e if ident_name(e).is_some() => {
                 let name = ident_name(e).unwrap();
+                // 番地で持つ `str` のローカル（3-13 の ⅰ）を値として読む（`return s`・安全網）: ハンドルにする
+                if let Some(h) = self.str_local_handle(e) {
+                    return (h, Ty::Handle);
+                }
+                // 文字の見るだけの値（3-13 の ⅳ）を値として読む（安全網）: 文字列を作る
+                if let Some(h) = self.char_view_handle(e) {
+                    return (h, Ty::Handle);
+                }
+                // 番地で持つ数の `list`（3-11 の ⅰ）を上の形のほかで読む（`return xs`・安全網）: ハンドルにする
+                if let Some(l) = self.addr_list_of(e) {
+                    return (self.addr_list_handle(&l), Ty::Handle);
+                }
+                // 番地で持つローカル（3-10 の ⅱ）を `p.f` のほかの形で読む（安全網）: ハンドルにする
+                if let Some(al) = self.addr_local_of(e) {
+                    return (self.addr_local_handle(&al), Ty::Handle);
+                }
+                // 番地で受け取る仮引数（3-10 の ⅵ）も同じ（ハンドルが 0 でありうる）
+                if let Some(h) = self.addr_param_handle(name) {
+                    return (h, Ty::Handle);
+                }
                 // 解決済みローカル参照は slot 索引で引く（#11 R2-a′）。
                 // **slot 表に載っているときだけ**この経路に入る。未登録なら以降の
                 // 従来分岐（名前引き → module_fn → グローバル）へそのまま落とす。
@@ -169,6 +192,10 @@ impl<'a> GenCtx<'a> {
             }
 
             Expr::Call { func, args, node_id, span, .. } => {
+                // 番地で持つ数の `list` の `append`（3-11 の ⅰ）
+                if let Some(r) = self.gen_addr_list_append(func, args) {
+                    return (r, Ty::Handle);
+                }
                 // 持ち上げた入れ子の `fn`（2-24）: 捕まえた名前を引数に足して直接呼ぶ
                 if let Some((symbol, captures)) = self.lifted_call(func) {
                     let (f, all) = super::lift::lifted_call_parts(&symbol, &captures, args);
@@ -196,6 +223,10 @@ impl<'a> GenCtx<'a> {
                 // 番地で呼ぶ変種の本体の `self.f`（`mut self` を番地で受けた・7-14）: 検査なしで読む
                 if self.blk_self.is_some() && ident_name(object) == Some("self") {
                     return self.emit_blk_self_read(attr);
+                }
+                // 同じく `self.c.f`（`c` は子のインスタンスの欄・3-1 の ⅵ の ④）: 子の番地を欄から読み、検査なしで読む
+                if let Some(c) = self.blk_self_child(object) {
+                    return self.emit_blk_child_read(c, attr);
                 }
                 // Fast path: check preread_fields using the full dotted path.
                 // Covers class params ("self.x", "p.x"), flat list loop vars ("item.v"),
@@ -228,7 +259,26 @@ impl<'a> GenCtx<'a> {
                 // Callback path: typed single-callback read for known typed fields, a handle otherwise —
                 // both with a per-site inline cache shared with the VM's `GetAttr` (2-2).
                 let known_ty = self.field_ty_resolved(object, attr, *node_id);
+                // 番地で持つローカルの数のフィールド（3-10 の ⅱ）
+                if let Some(r) = self.emit_addr_local_read(object, attr, known_ty) {
+                    return r;
+                }
+                // 番地で持つローカルの子の数のフィールド `p.c.f`（3-10 の ⅵ）
+                if let Some(r) = self.emit_addr_local_child_read(object, attr, known_ty) {
+                    return r;
+                }
+                if let Some(r) = self.emit_addr_param_child_read(object, attr, known_ty) {
+                    return r;
+                }
+                // 番地で受け取る `mut` 仮引数の数のフィールド（3-10 の ⅶ）
+                if let Some(r) = self.emit_addr_param_read(object, attr, known_ty) {
+                    return r;
+                }
                 if let Some(r) = self.emit_nested_field_read(object, attr, known_ty) {
+                    return r;
+                }
+                // インスタンスの並びの欄の要素の数のフィールド `x.f[i].a`（3-11 の ⅴ）
+                if let Some(r) = self.gen_slot_elem_read(object, attr, known_ty) {
                     return r;
                 }
                 let (obj, ot) = self.gen_expr(object);
@@ -252,6 +302,18 @@ impl<'a> GenCtx<'a> {
             }
 
             Expr::Subscript { object, index, .. } => {
+                // 番地で持つ数の `list`（3-11 の ⅰ）
+                if let Some(r) = self.gen_addr_list_get(expr) {
+                    return r;
+                }
+                // 番地で持つ `str` のローカルの `s[i]`（3-3 の ⅵ）
+                if let Some(r) = self.gen_str_slot_index(expr) {
+                    return r;
+                }
+                // 数の `list` の欄（3-11 の ⅳ）
+                if let Some(r) = self.gen_slot_list_get(expr) {
+                    return r;
+                }
                 // 要素が数と分かっているなら箱を作らずに読む（2-10）
                 if let Some(r) = self.emit_subscript_num(expr) {
                     return r;
@@ -280,6 +342,10 @@ impl<'a> GenCtx<'a> {
 
             // `x is T`: 真偽を箱で受けない（2-11）
             Expr::IsType { expr, negated, type_name, .. } => {
+                // 対象がクラスの決まる仮引数で、答えが名前だけで決まるなら比べない（object_memory_plan.md 3-4 の ⅲ）
+                if let Some(b) = self.static_is_type(expr, type_name) {
+                    return (if b != *negated { "true" } else { "false" }.to_string(), Ty::Bool);
+                }
                 let (v, vt) = self.gen_expr(expr);
                 let h = self.to_handle(&v, vt);
                 let r = self.emit_is_type(&h, type_name);
@@ -292,7 +358,7 @@ impl<'a> GenCtx<'a> {
                 }
             }
 
-            Expr::List(items) | Expr::Tuple(items) | Expr::Set(items) => {
+            Expr::List(items, _) | Expr::Tuple(items) | Expr::Set(items) => {
                 // ⚠ `*other` は `expr_eligible` が弾いているのでここには来ない。来たら黙って落とさず panic させる
                 let items: Vec<&Expr> = items
                     .iter()
@@ -301,17 +367,23 @@ impl<'a> GenCtx<'a> {
                         _ => unreachable!("`*` を含む列リテラルはネイティブ非適格（expr_eligible）"),
                     })
                     .collect();
-                let kind = match expr {
-                    Expr::List(_) => 0,
-                    Expr::Tuple(_) => 1,
-                    _ => 2,
+                let (kind, elem) = match expr {
+                    Expr::List(_, elem_kind) => (0, elem_kind.get()),
+                    Expr::Tuple(_) => (1, crate::ast::ListElemKind::Val),
+                    _ => (2, crate::ast::ListElemKind::Val),
                 };
-                (self.gen_seq_literal(kind, &items), Ty::Handle)
+                (self.gen_seq_literal(kind, elem, &items), Ty::Handle)
             }
 
-            Expr::Dict(pairs) => {
+            Expr::Dict(pairs, elem) => {
+                // 値の並びの種類（型検査が書いた・数なら詰める・3-3 の ⅳ）
+                let elem = elem.get();
+                let make = |me: &mut Self, k: String, v: String, n: usize| match elem {
+                    crate::ast::ListElemKind::Val => me.call_cb(CB_MAKE_DICT, &[k, v, format!("i32 {n}")]),
+                    e => me.call_cb(CB_MAKE_DICT_OF, &[k, v, format!("i32 {n}"), format!("i32 {}", e as u8)]),
+                };
                 if pairs.is_empty() {
-                    let r = self.call_cb(CB_MAKE_DICT, &["ptr null".to_string(), "ptr null".to_string(), "i32 0".to_string()]);
+                    let r = make(self, "ptr null".to_string(), "ptr null".to_string(), 0);
                     return (r, Ty::Handle);
                 }
                 let n    = pairs.len();
@@ -342,7 +414,7 @@ impl<'a> GenCtx<'a> {
                     self.ec(&format!("store i64 {kh}, ptr {kp}"));
                     self.ec(&format!("store i64 {vh}, ptr {vp}"));
                 }
-                let r = self.call_cb(CB_MAKE_DICT, &[format!("ptr {karr}"), format!("ptr {varr}"), format!("i32 {n}")]);
+                let r = make(self, format!("ptr {karr}"), format!("ptr {varr}"), n);
                 (r, Ty::Handle)
             }
 
@@ -356,7 +428,7 @@ impl<'a> GenCtx<'a> {
                 let result_ty = self.block_result_ty(return_type.as_deref(), &[stmts], true);
                 self.alloca_block_result(&result_al, result_ty);
                 let exit_lbl = self.fresh_blk();
-                self.block_stack.push(BlockCtx { try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty, exit_label: exit_lbl.clone(), list_al: None, iter_depth: self.iter_scopes.len() });
+                self.block_stack.push(BlockCtx { try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty, exit_label: exit_lbl.clone(), list_al: None, iter_depth: self.iter_scopes.len(), owned_depth: self.owned_scopes.len() });
                 self.gen_stmts(stmts);
                 self.block_stack.pop();
                 self.br(&exit_lbl);
@@ -374,7 +446,7 @@ impl<'a> GenCtx<'a> {
                 let result_ty = self.block_result_ty(return_type.as_deref(), &bodies, else_body.is_some());
                 self.alloca_block_result(&result_al, result_ty);
                 let merge = self.fresh_blk();
-                self.block_stack.push(BlockCtx { try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty, exit_label: merge.clone(), list_al: None, iter_depth: self.iter_scopes.len() });
+                self.block_stack.push(BlockCtx { try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty, exit_label: merge.clone(), list_al: None, iter_depth: self.iter_scopes.len(), owned_depth: self.owned_scopes.len() });
                 for (cond, body) in branches {
                     let then_blk = self.fresh_blk();
                     let next_blk = self.fresh_blk();
@@ -398,7 +470,7 @@ impl<'a> GenCtx<'a> {
 
             // ⚠ 多ターゲット（`for k, v in ...`）はネイティブ非適格にしてある
             //   （`expr_eligible` 側）。ここでは先頭 1 つだけを見る。
-            Expr::ForExpr { targets, iter, body, .. } => {
+            Expr::ForExpr { targets, iter, body, elem_kind, .. } => {
                 // Accumulator list (for loop_yield) or result slot (for block_return)
                 let result_al = format!("%_for_res{}", self.blk);
                 self.blk += 1;
@@ -410,7 +482,8 @@ impl<'a> GenCtx<'a> {
                     self.blk += 1;
                     self.declared_log.push(la.clone());
                     self.alloca_buf.push_str(&format!("  {la} = alloca i64, align 8\n"));
-                    let empty = self.call_cb(CB_MAKE_LIST, &["ptr null".to_string(), "i32 0".to_string()]);
+                    // 型検査が書いた並びの種類で作る（3-1 の ⅲ の ②・VM の `BuildEmptyListOf` と同じ）
+                    let empty = self.empty_list_of(elem_kind.get());
                     self.ec(&format!("store i64 {empty}, ptr {la}"));
                     Some(la)
                 } else { None };
@@ -420,7 +493,7 @@ impl<'a> GenCtx<'a> {
                 // 文の `for` と同じ道（range のカウンタ・数の並び・ハンドルの並び）で回す（2-10）
                 let ctx = BlockCtx {
                     try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty: Ty::Handle, exit_label: exit_blk.clone(), list_al: list_al.clone(),
-                    iter_depth: 0,
+                    iter_depth: 0, owned_depth: 0,
                 };
                 self.gen_for_loop(targets, iter, body, &loop_blk, &exit_blk, Some(ctx));
                 // Return list if loop_yield was used, else result slot
@@ -460,7 +533,7 @@ impl<'a> GenCtx<'a> {
                 self.start_block(&body_blk);
                 self.block_stack.push(BlockCtx {
                     try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty: Ty::Handle, exit_label: exit_blk.clone(), list_al: list_al.clone(),
-                    iter_depth: self.iter_scopes.len(),
+                    iter_depth: self.iter_scopes.len(), owned_depth: self.owned_scopes.len(),
                 });
                 self.loop_cb_from = Some(cb_from);
                 self.gen_loop_body(body, &cond_blk, &exit_blk, pre_pos, &mut |_| {}, |_| {});
@@ -484,7 +557,7 @@ impl<'a> GenCtx<'a> {
                 self.alloca_block_result(&result_al, result_ty);
                 let merge = self.fresh_blk();
                 let subj = self.begin_match(subject);
-                self.block_stack.push(BlockCtx { try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty, exit_label: merge.clone(), list_al: None, iter_depth: self.iter_scopes.len() });
+                self.block_stack.push(BlockCtx { try_depth: self.try_stack.len(), result_al: result_al.clone(), result_ty, exit_label: merge.clone(), list_al: None, iter_depth: self.iter_scopes.len(), owned_depth: self.owned_scopes.len() });
                 for (i, arm) in arms.iter().enumerate() {
                     let is_last = i == arms.len() - 1;
                     let body_blk = self.fresh_blk();

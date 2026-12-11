@@ -8,7 +8,7 @@ pub(super) extern "C" fn ar_raise_exc(type_h: i64, msg_h: i64) -> i64 {
         let tn = match st.clone_value(type_h) {
             Value::Str(s) => s.to_string(),
             Value::Class(c) => c.name.clone(),
-            Value::Instance(inst) => inst.borrow().class.name.clone(),
+            Value::Instance(inst) => inst.borrow().class().name.clone(),
             _ => "Exception".to_string(),
         };
         let m = match st.clone_value(msg_h) {
@@ -16,7 +16,7 @@ pub(super) extern "C" fn ar_raise_exc(type_h: i64, msg_h: i64) -> i64 {
             Value::None => String::new(),
             Value::Instance(inst) => {
                 let b = inst.borrow();
-                b.class.field_index.get("message").and_then(|&idx| {
+                b.class().field_index.get("message").and_then(|&idx| {
                     match b.field_value(idx) {
                         Some(Value::Str(s)) => Some(s.to_string()),
                         _ => None,
@@ -37,8 +37,12 @@ pub(super) extern "C" fn ar_raise_exc(type_h: i64, msg_h: i64) -> i64 {
     TL_EXCEPTION
 }
 
-/// field 121（known_bugs.md #62）: `raise <値>`。VM の `raise` と同じ `vm_raise`（位置のフィールドを入れ、`current_exception` に置く）を
-/// 呼び、伝播の印を誤りとして積む（入口が取り出し、VM の `except` が元の値を受け取る）。先に積まれた誤りがあれば何もしない。
+/// field 121（known_bugs.md #62）: `raise <値>`。送出した値と位置を誤りの欄に積む（3-20 の ⅱ）。インタープリターへ渡すとき
+/// （`take_error`）に VM の `raise` と同じ `vm_raise`（位置のフィールドを入れ、`current_exception` に置く）が例外にし、VM の `except` が
+/// 元の値を受け取る。`line` が 0 なら裸の `raise`（今処理している例外の送出し直し・`vm_reraise`・処理中の例外の積みはまだ
+/// インタープリターが持つ・3-20 の ⅳ）。先に積まれた誤りがあれば何もしない。
+/// ⚠ 以前は送出する場で `vm_raise` を呼んでいた（`PendingError` の説明）。位置のフィールドを書くのは渡すときになったが、その間に
+///   動くのは生成コードの後始末だけ（`finally` と `except` は `CATCH_EXCEPTION` で受け取ってから走る）なので、見える違いは無い。
 pub(super) extern "C" fn ar_raise_value(h: i64, file_ptr: *const u8, file_len: i32, line: i32, col: i32) {
     let (has_err, value, interp_ptr) = with_state(|s| {
         let st = s.borrow();
@@ -47,21 +51,92 @@ pub(super) extern "C" fn ar_raise_value(h: i64, file_ptr: *const u8, file_len: i
     if has_err {
         return;
     }
+    if line != 0 {
+        let file = native_str(file_ptr, file_len, "file name").unwrap_or("<compiled>");
+        let span = crate::token::Span { file: file.into(), line: line as usize, col: col as usize };
+        crate::interpreter::native_api::set_raised_error(value, span);
+        return;
+    }
     if interp_ptr.is_null() {
         set_native_error("NativeError: interpreter not set for raise".to_string());
         return;
     }
     // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）
-    let interp = unsafe { &mut *interp_ptr };
-    let err = match line {
-        0 => interp.vm_reraise(),
-        line => {
-            let file = native_str(file_ptr, file_len, "file name").unwrap_or("<compiled>");
-            let span = crate::token::Span { file: file.into(), line: line as usize, col: col as usize };
-            interp.vm_raise(value, &span)
+    set_native_error(unsafe { &mut *interp_ptr }.vm_reraise());
+}
+
+/// 実行時の欄 17（object_memory_plan.md 3-20 の ⅷ）: インスタンスの `raise <値>`（`p` は借りた番地）。送出した場で、VM の `raise` と同じ `raise_site::build_raised_error`
+/// で位置のフィールドを書き、送出の箇所の枠を持つ例外を組んで積む（`PendingError::Thrown`）。関数の名前は `site` のもの（コンパイル時に
+/// 決めた関数の名前）。先に積まれた誤りがあれば何もしない。インタープリターを引かない。
+/// ⚠ 以前（field 121・3-20 の ⅱ〜ⅶ）は値と位置だけを積み、組むのはインタープリターへ渡すとき（`vm_raise`）だった。位置のフィールドは
+///   同じインスタンスを持つほかの変数からも見える（`let err = ..; raise err` の後の `err.line`）ので、組むのを遅らせられない。関数の
+///   名前は、そのときのインタープリターの呼び出しの名前（コンパイル済みの関数は名前を積まないので、呼んだ側の名前か `<module>`）だった。
+pub(super) extern "C" fn ar_raise_at(p: *mut u64, site: *const ArRaiseSite) {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return;
+    }
+    use crate::interpreter::owned_addr::{to_value, HeapKind};
+    // SAFETY: 生成コードは、ハンドルの欄が持っている例外のインスタンスの借りた番地を渡す（`CB_HANDLE_OBJ`・参照を 1 つ足して作る）。
+    // インスタンスの番地は必ず値になる（`None` は文字列の番地だけ）
+    let value = unsafe { to_value(p, HeapKind::Instance) }.expect("an instance address always makes a value");
+    // SAFETY: 生成コードが DLL の定数の番地を渡す（`ArRaiseSite` の並び・プロセスの終わりまで動かない）
+    let site = unsafe { &*site };
+    let file = native_str(site.file, site.file_len as i32, "file name").unwrap_or("<compiled>");
+    let Some(fn_name) = native_str(site.fn_name, site.fn_len as i32, "function name") else { return };
+    let span = crate::token::Span { file: file.into(), line: site.line as usize, col: site.col as usize };
+    let raised = crate::interpreter::raise_site::build_raised_error(value, &span, fn_name);
+    crate::interpreter::native_api::set_thrown_error(raised);
+}
+
+/// 実行時の欄 18（object_memory_plan.md 3-20 の ⅸ）: `except` の入口。積まれた誤りがインタープリターを引かずに例外にできる形
+/// （送出した場で組んだインスタンスの例外・組み込みの例外の記述と文面）なら、今処理している例外にして 0。ほかは積んだまま 1
+/// （生成コードは field 122 へ回る）。
+pub(super) extern "C" fn ar_catch_pending() -> i32 {
+    match crate::interpreter::native_api::take_runtime_catchable() {
+        Some(raised) => {
+            crate::interpreter::handling::begin_handling(raised);
+            0
         }
-    };
-    set_native_error(err);
+        None => 1,
+    }
+}
+
+/// 実行時の欄 19（3-20 の ⅸ）: `except E` を、今処理している例外の記述で照らす（`entry` は field 161 と同じ形）。合えば 1、合わなければ
+/// 0、ここで決めないとき（例外が Arrow のインスタンスでない・DLL の記述を `class` の定義が使わなかった・処理している例外が無い）は 2。
+/// ⚠ field 161（[`ar_exc_is`]）はアリーナのハンドルの値を照らしていた。
+pub(super) extern "C" fn ar_handled_is(entry: u64) -> i32 {
+    use crate::interpreter::value::{is_claimed, ANCESTOR_BUILTIN};
+    if entry & ANCESTOR_BUILTIN == 0 && !is_claimed(entry as usize) {
+        return 2;
+    }
+    crate::interpreter::handling::with_handled(|r| match r.map(|r| &r.exception) {
+        Some(Value::Instance(inst)) => i32::from(inst.borrow().class_desc().is_or_descends_entry(entry)),
+        _ => 2,
+    })
+}
+
+/// 実行時の欄 20（3-20 の ⅸ）: 今処理している例外のインスタンスの借りた番地（処理を抜けるまで使える）。生成コードは欄 18 で処理に
+/// 入ったときだけ呼ぶので、例外は必ずインスタンス（そうでなければ生成コードの誤りなので止める）。
+pub(super) extern "C" fn ar_handled_addr() -> *mut u64 {
+    use crate::interpreter::owned_addr::{of_value, HeapKind};
+    let addr = crate::interpreter::handling::with_handled(|r| r.and_then(|r| of_value(&r.exception, HeapKind::Instance)));
+    addr.unwrap_or_else(|| {
+        eprintln!("internal error: generated code asked for the address of a handled exception that is not an instance (object_memory_plan.md 3-20)");
+        std::process::abort();
+    })
+}
+
+/// 実行時の欄 21（3-20 の ⅸ）: 裸の `raise`（どの `except` にも合わなかったとき・`finally` の後の送出し直しも）。今処理している例外を
+/// 積み直す（VM の `vm_reraise` と同じ例外・枠）。無ければ `RuntimeError`。先に積まれた誤りがあれば何もしない。
+/// ⚠ 以前（field 121 の行 0）は `vm_reraise` でインタープリターの `current_exception` に置き、印の文字列を積んでいた。
+pub(super) extern "C" fn ar_reraise() {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return;
+    }
+    match crate::interpreter::handling::handled_exception() {
+        Some(raised) => crate::interpreter::native_api::set_thrown_error(raised),
+        None => crate::interpreter::native_api::set_builtin_error("RuntimeError", "no active exception to re-raise".into()),
+    }
 }
 
 /// field 122（speed_plan.md 2-23）: 積まれた誤りを取り出し、VM の `except` と同じ `vm_begin_handling` で例外の値にする。
@@ -82,13 +157,11 @@ pub(super) extern "C" fn ar_catch_exception() -> i64 {
     -1
 }
 
-/// field 124（speed_plan.md 2-23）: 例外の処理を抜ける（VM の `EndHandling` と同じ `vm_end_handling`）。誤りが積まれていても戻す。
+/// 実行時の欄 16（もとはインタープリターの表の field 124・speed_plan.md 2-23）: 例外の処理を抜ける（VM の `EndHandling` と同じ
+/// `handling::end_handling`）。誤りが積まれていても戻す。処理している例外の積みはスレッドの状態で、インタープリターを引かない
+/// （object_memory_plan.md 3-20 の ⅶ）。
 pub(super) extern "C" fn ar_end_handling() {
-    let interp_ptr = with_state(|s| s.borrow().interp_ptr);
-    if !interp_ptr.is_null() {
-        // SAFETY: 呼び出しの間だけ使う（ほかのコールバックと同じ）
-        unsafe { &mut *interp_ptr }.vm_end_handling();
-    }
+    crate::interpreter::handling::end_handling();
 }
 
 /// field 125（speed_plan.md 2-23）: このスレッドの「誤りが積まれている」印の番地。
@@ -152,11 +225,30 @@ pub(super) extern "C" fn ar_exc_match(h: i64, name_ptr: *const u8, name_len: i32
     1
 }
 
+/// field 161（object_memory_plan.md 3-20 の ⅴ・D-23）: `except E` を、コンパイル時に決めた `E` の記述で照らす。`entry` は `E` の
+/// 先祖の並びの 1 つの形（[`crate::interpreter::value::ancestor_entry`]: モジュールのクラス・trait なら DLL の記述の番地、組み込みなら
+/// `(番号 << 1) | 1`）。合えば 1、合わなければ 0。ここで決めないとき（例外が Arrow のインスタンスでない〔Python の例外〕・DLL の記述を
+/// `class` の定義が使わなかった）は 2 を返し、生成コードは名前で照らす field 123（[`ar_exc_match`]）へ回る。
+/// ⚠ インタープリターを引かない（名前を大域で引くのは field 123 の道だけ）。Arrow のインスタンスなら `as e` の束縛の検査も要らない
+///   （`implicit_py_binding_error` は Python の物にだけ誤りを出す）。
+pub(super) extern "C" fn ar_exc_is(h: i64, entry: u64) -> i32 {
+    use crate::interpreter::value::{is_claimed, ANCESTOR_BUILTIN};
+    let desc = with_state(|s| match s.borrow().arena.get(h as usize) {
+        Some(Value::Instance(inst)) if h >= 3 => Some(inst.borrow().class_desc()),
+        _ => None,
+    });
+    let Some(desc) = desc else { return 2 };
+    if entry & ANCESTOR_BUILTIN == 0 && !is_claimed(entry as usize) {
+        return 2;
+    }
+    i32::from(desc.is_or_descends_entry(entry))
+}
+
 pub(super) extern "C" fn ar_make_cell(init_h: i64) -> i64 {
     with_state(|s| {
         let mut st = s.borrow_mut();
         let val = st.clone_value(init_h);
-        let cell = Rc::new(RefCell::new(vec![val]));
+        let cell = crate::interpreter::ListRef::new(vec![val]);
         st.push_value(Value::List(cell))
     })
 }
@@ -171,7 +263,7 @@ pub(super) extern "C" fn ar_get_cell(cell_h: i64) -> i64 {
         }
     });
     if let Some(list_rc) = maybe_list {
-        if let Some(v) = list_rc.borrow().first().cloned() {
+        if let Some(v) = list_rc.borrow().first().map(|v| v.to_value()) {
             return push_handle(v);
         }
     }
@@ -190,13 +282,15 @@ pub(super) extern "C" fn ar_set_cell(cell_h: i64, val_h: i64) {
         (val, maybe_list)
     });
     if let Some(list_rc) = maybe_list {
-        if let Some(slot) = list_rc.borrow_mut().first_mut() {
-            *slot = val;
+        let mut cell = list_rc.borrow_mut();
+        if !cell.is_empty() {
+            cell.set(0, val);
         }
     }
 }
 
 /// field 89（known_bugs.md #43）: 割る数が 0 だったときの `ZeroDivisionError` を積む。値は積まない。
+/// 組み込みの例外の記述と静的な文面で積む（object_memory_plan.md 3-20 の ⅰ・文字列にするのはインタープリターへ渡すとき）。
 /// ⚠ 先に積まれた誤りがあれば上書きしない。
 pub(super) extern "C" fn ar_zero_div(kind: i32) {
     let msg = usize::try_from(kind)
@@ -204,17 +298,18 @@ pub(super) extern "C" fn ar_zero_div(kind: i32) {
         .and_then(|k| crate::interpreter::ops::ZERO_DIV_MESSAGES.get(k))
         .copied()
         .unwrap_or("division by zero (unknown kind of division in native code)");
-    set_argument_error(format!("ZeroDivisionError: {msg}"));
+    crate::interpreter::native_api::set_builtin_error("ZeroDivisionError", msg.into());
 }
 
 /// field 128（open_bugs.md の #22）: int の演算の結果が 64 bit に入らなかった（`OverflowError`・VM の `apply_binop` と同じ文言）。
+/// `ar_zero_div` と同じく記述と静的な文面で積む（3-20 の ⅰ）。先に積まれた誤りがあれば上書きしない。
 pub(super) extern "C" fn ar_int_overflow(kind: i32) {
     let msg = usize::try_from(kind)
         .ok()
         .and_then(|k| crate::interpreter::ops::INT_OVERFLOW_MESSAGES.get(k))
         .copied()
         .unwrap_or("an int result does not fit in 64 bits (unknown kind of operation in native code)");
-    set_argument_error(format!("OverflowError: {msg}"));
+    crate::interpreter::native_api::set_builtin_error("OverflowError", msg.into());
 }
 
 /// field 88（known_bugs.md #28）: このスレッドに誤りか `raise` した例外が積まれていれば 1。生成コードが、例外を出しうる

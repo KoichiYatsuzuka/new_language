@@ -1,0 +1,11 @@
+# geo.ar — new_type_parent.ar の補助: モジュールの中で、クラスとその `new_type` を定義する
+
+class Vec2:
+    let x: float
+    let y: float
+
+    fn norm2(self) -> float:
+        return self.x * self.x + self.y * self.y
+
+new_type Pos: Vec2
+new_type Meter: float

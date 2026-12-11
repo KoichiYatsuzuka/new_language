@@ -113,12 +113,12 @@ pub(super) fn expand_module(
 /// ⚠ 展開用インタプリタには名前空間として束縛する。`m.CONST` や `!m.deco` は
 /// これを普通の式として評価して引く。
 pub(super) fn bind_import(ex: &mut Expander, bind_name: &str, module: &[String], m: &ExpandedModule) {
-    let ns = crate::interpreter::value::NamespaceData {
+    let ns = crate::interpreter::value::NamespaceData { id: Default::default(),
         name: module.join("."),
         members: m.members.clone(),
         live: None,
     };
-    ex.interp.meta_bind(bind_name, Value::Namespace(Rc::new(ns)));
+    ex.interp.meta_bind(bind_name, Value::Namespace(crate::interpreter::value::ShRc::new(ns)));
     ex.modules.insert(bind_name.to_string(), m.metafns.clone());
 }
 

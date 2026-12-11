@@ -5,7 +5,7 @@ use super::*;
 /// メソッド呼び出しの受け手のクラス（[`GenCtx::receiver_class`] の答え・3-1）。
 pub(in crate::partial_compiler::llvm_codegen) struct Receiver {
     pub(in crate::partial_compiler::llvm_codegen) class: String,
-    /// 型検査の注釈で決めた（実行時に class_id を確かめてから直接呼ぶ・3-2・D-2）
+    /// 型検査の注釈で決めた（実行時にクラスの記述を確かめてから直接呼ぶ・3-2・D-2）
     pub(in crate::partial_compiler::llvm_codegen) guarded: bool,
 }
 
@@ -81,9 +81,90 @@ impl<'a> GenCtx<'a> {
         let Expr::Attr { object: parent, attr: pattr, .. } = object else { return None };
         let class = self.receiver_class(object)?.class;
         self.direct_read_plan(&class, attr, ty)?;
+        let pclass = self.receiver_class(parent).map(|r| r.class);
         let (pv, pt) = self.gen_expr(parent);
         let ph = self.to_handle(&pv, pt);
-        self.emit_direct_read(&class, BlockSrc::Field { parent_h: &ph, attr: pattr }, attr, ty)
+        self.emit_direct_read(&class, BlockSrc::Field { parent_h: &ph, attr: pattr, pclass: pclass.as_deref() }, attr, ty)
+    }
+
+    /// `e` が `x.f`（`x` は名前・`f` は `x` のクラスの、種類が `kind` の欄 [`Self::ref_slot_field`]）なら、`x` を評価して欄の番地を得る
+    /// コードを出す（object_memory_plan.md 3-1 の ⅴ の ①・[`Self::emit_ref_slot_addr`]）。戻り値は (番地か空 `ptr`, 空のときの `x.f` の
+    /// ハンドル)。当てはまらなければ何も出さずに `None`（呼ぶ側が `e` を今までどおり評価する）。
+    /// ⚠ 受け手は名前だけ（評価で利用者のコードを動かさず、値がアリーナにあって欄を生かす）。番地で呼ぶ変種の本体（`self` は番地）と、
+    ///   Python の物から読む属性は今までの道。
+    pub(in crate::partial_compiler::llvm_codegen) fn gen_ref_slot_read(
+        &mut self,
+        e: &Expr,
+        kind: crate::interpreter::value::SlotKind,
+    ) -> Option<(String, String)> {
+        let Expr::Attr { object, attr, node_id, .. } = e else { return None };
+        if self.terminated || self.blk_self.is_some() || ident_name(object).is_none() || self.annotations.py_read(*node_id).is_some() {
+            return None;
+        }
+        let class = self.receiver_class(object)?.class;
+        let (idx, offset) = self.ref_slot_field(&class, attr, kind)?;
+        // 表を先に出しておく（コードを出してから引き返さない）
+        self.direct_class_desc(&class)?;
+        let (ov, ot) = self.gen_expr(object);
+        let h = self.to_handle(&ov, ot);
+        Some(self.emit_ref_slot_addr(&class, &h, attr, idx, offset))
+    }
+
+    /// [`Self::gen_ref_slot_read`] の、欄が空だったら読む前に保存点を取る版（object_memory_plan.md 3-1 の ⅴ の ⑤・⑥）。欄の値（ハンドル）を
+    /// すぐに使い終える呼ぶ側が使う: 使い終えたら [`Self::rewind_slot_miss`] で保存点まで巻き戻し、読みで数えた積む箇所を数えなかった
+    /// ことにする（関数が値を積む関数にならず、呼ぶループが周ごとに巻き戻さない）。戻り値の 3 つ目は欄を読んだときの [`SlotMiss`]。
+    pub(in crate::partial_compiler::llvm_codegen) fn gen_ref_slot_read_saving(
+        &mut self,
+        e: &Expr,
+        kind: crate::interpreter::value::SlotKind,
+    ) -> Option<(String, String, Option<SlotMiss>)> {
+        let before = std::mem::replace(&mut self.slot_miss_save, Some(None));
+        let r = self.gen_ref_slot_read(e, kind);
+        let miss = std::mem::replace(&mut self.slot_miss_save, before).flatten();
+        r.map(|(a, h)| (a, h, miss))
+    }
+
+    /// [`Self::gen_ref_slot_read_saving`] で読んだ欄の値を使い終えた所: 欄が空だった（番地 `addr` が空の）道だけ、読む前の保存点まで
+    /// 巻き戻す。⚠ 保存点の後に積んだ値は全部捨てるので、呼ぶ側はその後に積んだ値を使わないこと。
+    pub(in crate::partial_compiler::llvm_codegen) fn rewind_slot_miss(&mut self, addr: &str, miss: Option<SlotMiss>) {
+        let Some(m) = miss else { return };
+        if self.terminated {
+            return;
+        }
+        let (b_miss, b_done) = (self.fresh_blk(), self.fresh_blk());
+        let isnull = self.fresh_reg();
+        self.ec(&format!("{isnull} = icmp eq ptr {addr}, null"));
+        self.br_cond(&isnull, &b_miss, &b_done);
+        self.start_block(&b_miss);
+        self.call_cb(CB_ARENA_COMPACT, &["i64 0".to_string(), format!("i64 {}", m.save)]);
+        self.br(&b_done);
+        self.start_block(&b_done);
+        self.push_sites -= m.pushes;
+    }
+
+    /// 読んでも利用者のコードを動かさない文字列の連結の葉か（[`Self::gen_concat`] が、`str` の欄を番地で渡してよいかを決める・3-1 の ⅴ の ①）:
+    /// リテラル・名前・型の決まった受け手（`self` と型注釈の付いた仮引数）の宣言したフィールド、それらの組み込みの `str(..)` /
+    /// `format(..)`（値の型が `int` / `float` / `str`）。
+    pub(in crate::partial_compiler::llvm_codegen) fn concat_leaf_inert(&self, leaf: &Expr) -> bool {
+        use crate::type_check::InferredType as T;
+        let plain = |e: &Expr| match e {
+            Expr::Str(_) | Expr::Int(_) | Expr::Float(_) | Expr::Bool(_) => true,
+            e if ident_name(e).is_some() => true,
+            Expr::Attr { object, attr, .. } => {
+                ident_name(object).is_some()
+                    && self.receiver_class(object).is_some_and(|r| {
+                        !r.guarded
+                            && (self.class_fields_ord.get(&r.class).is_some_and(|f| f.iter().any(|(n, _)| n == attr))
+                                || self.slot_classes.get(&r.class).is_some_and(|sc| sc.fields.iter().any(|(n, _)| n == attr)))
+                    })
+            }
+            _ => false,
+        };
+        if plain(leaf) {
+            return true;
+        }
+        self.text_call_arg(leaf)
+            .is_some_and(|(_, a)| plain(a) && matches!(self.value_ty(a), Some(T::Int | T::Float | T::Str)))
     }
 
     /// `obj.attr = v` の書き込み（受け手は評価済みのハンドル `oh`・値は評価済み）。`int` / `float` の値を、このモジュールの

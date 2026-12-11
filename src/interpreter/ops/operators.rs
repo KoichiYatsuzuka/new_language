@@ -1,7 +1,7 @@
 // ops/operators.rs — 単項・二項演算子の適用と真偽値/文字列評価: apply_unary(_dyn) / apply_binop(_dyn) / eval_truthy / display_str。
 
 use {
-    std::cell::RefCell, std::rc::Rc,
+    std::rc::Rc,
     crate::ast::{BinOp, UnaryOp},
     crate::interpreter::str_methods::{percent_format, PercentText},
     crate::interpreter::{Interpreter, Value},
@@ -99,7 +99,7 @@ impl Interpreter {
                 UnaryOp::Not => None,
             };
             if let Some(m) = method_name {
-                if inst_rc.borrow().class.methods.contains_key(m) {
+                if inst_rc.borrow().class().methods.contains_key(m) {
                     return self.eval_method_call_evaled(val, m, vec![]);
                 }
             }
@@ -160,7 +160,7 @@ impl Interpreter {
                 return Ok(Value::Bool(found == matches!(op, BinOp::In)));
             }
             if let Value::Instance(ref inst_rc) = lv {
-                let has_eq = inst_rc.borrow().class.methods.contains_key("__eq__");
+                let has_eq = inst_rc.borrow().class().methods.contains_key("__eq__");
                 if has_eq {
                     if let Some(items) = self.membership_items(&rv) {
                         let found = self.contains_eq_dyn(&items, &lv)?;
@@ -174,7 +174,7 @@ impl Interpreter {
         // ⚠ 要素の比較に演算子メソッド（`__eq__` / `__lt__`）が要るので `&mut self` のここに置く。
         if matches!(op, BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq) {
             let seqs = match (&lv, &rv) {
-                (Value::List(a), Value::List(b)) => Some((a.borrow().clone(), b.borrow().clone())),
+                (Value::List(a), Value::List(b)) => Some((a.borrow().to_vec(), b.borrow().to_vec())),
                 (Value::Tuple(a), Value::Tuple(b)) => Some((a.all_values().to_vec(), b.all_values().to_vec())),
                 _ => None,
             };
@@ -198,7 +198,7 @@ impl Interpreter {
     fn percent_rhs_is_mapping(rv: &Value) -> bool {
         match rv {
             Value::List(_) | Value::FrozenList { .. } | Value::Dict(_) | Value::Bytes(_) => true,
-            Value::Instance(inst) => inst.borrow().class.methods.contains_key("__getitem__"),
+            Value::Instance(inst) => inst.borrow().class().methods.contains_key("__getitem__"),
             Value::PyObject(h) => crate::interpreter::py_interop::py_getattr(h, "__getitem__").is_ok(),
             _ => false,
         }
@@ -222,13 +222,13 @@ impl Interpreter {
     fn binop_by_dunders(&mut self, op: &BinOp, lv: &Value, rv: &Value) -> Result<Option<Value>, String> {
         // 等値は、どちらのクラスも演算子のメソッドを持たなければ、今までの規則（中身・同一性）へ（名前の表を引かない・2-16）
         if let BinOp::Eq | BinOp::NotEq = op {
-            let has = |v: &Value| matches!(v, Value::Instance(i) if i.borrow().class.has_operator_method());
+            let has = |v: &Value| matches!(v, Value::Instance(i) if i.borrow().class().has_operator_method());
             if !has(lv) && !has(rv) {
                 return Ok(None);
             }
         }
         let class_of = |v: &Value| match v {
-            Value::Instance(i) => Some(i.borrow().class.clone()),
+            Value::Instance(i) => Some(i.borrow().class().clone()),
             _ => None,
         };
         let (lcls, rcls) = (class_of(lv), class_of(rv));
@@ -246,7 +246,7 @@ impl Interpreter {
         let can = |c: &Option<Rc<crate::interpreter::ClassValue>>, m: &str| {
             c.as_ref().is_some_and(|c| c.methods.contains_key(m) || (ne && c.methods.contains_key("__eq__")))
         };
-        let same = matches!((&lcls, &rcls), (Some(a), Some(b)) if a.class_id == b.class_id);
+        let same = matches!((&lcls, &rcls), (Some(a), Some(b)) if a.desc == b.desc);
         let l_has = can(&lcls, fwd);
         let r_has = !same && can(&rcls, refl);
         if !l_has && !r_has {
@@ -284,7 +284,8 @@ impl Interpreter {
     fn call_op_dunder(&mut self, recv: &Value, m: &str, arg: &Value, ne: bool) -> Result<Value, String> {
         let (has_m, has_eq) = match recv {
             Value::Instance(i) => {
-                let methods = &i.borrow().class.methods;
+                let inst = i.borrow();
+                let methods = &inst.class().methods;
                 (methods.contains_key(m), methods.contains_key("__eq__"))
             }
             _ => (false, false),
@@ -307,7 +308,7 @@ impl Interpreter {
     /// `unsupported operand type(s) for +: ..`（左が str / list / tuple の `+` / `*` は列の文言）。
     fn binop_declined(&self, op: &BinOp, lv: &Value, rv: &Value) -> Result<Value, String> {
         let name = |v: &Value| match v {
-            Value::Instance(i) => i.borrow().class.name.clone(),
+            Value::Instance(i) => i.borrow().class().name.clone(),
             other => self.type_name(other).to_string(),
         };
         let seq = |v: &Value| match v {
@@ -363,7 +364,7 @@ impl Interpreter {
     /// 要素を列挙できない容れ物（`str` / `dict` / 非コンテナ）は `None`。
     pub(crate) fn membership_items(&self, container: &Value) -> Option<Vec<Value>> {
         match container {
-            Value::List(rc) => Some(rc.borrow().clone()),
+            Value::List(rc) => Some(rc.borrow().to_vec()),
             Value::Set(rc) => Some(rc.borrow().to_vec()),
             Value::FrozenSet(s) => Some(s.to_vec()),
             Value::Tuple(t) => Some(t.all_values().to_vec()),
@@ -383,7 +384,7 @@ impl Interpreter {
             return crate::interpreter::py_interop::py_truthy(h);
         }
         if let Value::Instance(inst_rc) = val {
-            if inst_rc.borrow().class.methods.contains_key("__bool__") {
+            if inst_rc.borrow().class().methods.contains_key("__bool__") {
                 let result = self.eval_method_call_evaled(val.clone(), "__bool__", vec![])?;
                 return match result {
                     Value::Bool(b) => Ok(b),
@@ -399,7 +400,7 @@ impl Interpreter {
 
     /// 例外のインスタンスの `args`（組み込みの例外の階層だけが持つ・タスク 4-2）。
     pub(crate) fn exc_args_of(inst: &crate::interpreter::InstanceData) -> Option<Value> {
-        inst.class.field_index.get("args").and_then(|&idx| inst.field_value(idx))
+        inst.class().field_index.get("args").and_then(|&idx| inst.field_value(idx))
     }
 
     /// `str(x)` / `print(x)` の文字列（CPython の `str`）。
@@ -413,8 +414,8 @@ impl Interpreter {
             Value::Instance(inst_rc) => {
                 let (has_str, is_exc) = {
                     let inst = inst_rc.borrow();
-                    let is_exc = Self::in_exception_hierarchy(&inst.class) || inst.class.is_a("Exception");
-                    (inst.class.methods.contains_key("__str__"), is_exc)
+                    let is_exc = Self::in_exception_hierarchy(&inst.class()) || inst.class().is_a("Exception");
+                    (inst.class().methods.contains_key("__str__"), is_exc)
                 };
                 if has_str {
                     let result = self.eval_method_call_evaled(val.clone(), "__str__", vec![])?;
@@ -500,9 +501,9 @@ impl Interpreter {
                     }
                 };
                 Ok(if matches!(l, Value::FrozenSet(_)) {
-                    Value::FrozenSet(Rc::new(result.into()))
+                    Value::FrozenSet(crate::interpreter::ShRc::new(result.into()))
                 } else {
-                    Value::Set(Rc::new(RefCell::new(result.into())))
+                    Value::Set(crate::interpreter::SetRef::new(result.into()))
                 })
             }
             // 集合の大小比較は包含関係（`a <= b` は部分集合・`a < b` は真部分集合・CPython と同じ・タスク 3-1）。
@@ -520,7 +521,7 @@ impl Interpreter {
             }
             // 包含検査 `in` / `not in`
             (BinOp::In, item, Value::List(lst)) => {
-                Ok(Value::Bool(self.contains_eq(&lst.borrow(), item)?))
+                Ok(Value::Bool(lst.borrow().with_slice(|xs| self.contains_eq(xs, item))?))
             }
             (BinOp::In, item, Value::FrozenList { state, layout }) => {
                 let st = state.borrow();
@@ -548,7 +549,7 @@ impl Interpreter {
                 Ok(Value::Bool(self.contains_eq(t.all_values(), item)?))
             }
             (BinOp::NotIn, item, Value::List(lst)) => {
-                Ok(Value::Bool(!self.contains_eq(&lst.borrow(), item)?))
+                Ok(Value::Bool(!lst.borrow().with_slice(|xs| self.contains_eq(xs, item))?))
             }
             (BinOp::NotIn, item, Value::FrozenList { state, layout }) => {
                 let st = state.borrow();
@@ -622,7 +623,7 @@ impl Interpreter {
             // `Code + Code` — 行の連結（設計書 §1.2 / タスク 2-10）。
             // ⚠ 新しい `Code` を作る（左辺を壊さない）。`str` / `list` の連結と同じ。
             (BinOp::Add, Value::Code(a), Value::Code(b)) => {
-                Ok(Value::Code(Rc::new(crate::meta_expand::code_concat(a, b))))
+                Ok(Value::Code(crate::interpreter::value::ShRc::new(crate::meta_expand::code_concat(a, b))))
             }
             // str * int / int * str → repeat
             (BinOp::Mul, Value::Str(s), Value::Int(n)) => {
@@ -638,10 +639,11 @@ impl Interpreter {
             //    `xs` を共有している別名にまで波及する。
             // ⚠ 要素は `clone`（`Rc` の共有）で運ぶ。`str` の連結と同じで、
             //    連結そのものは要素を複製しない。
+            // ⚠ 結果の並びの種類は左辺と同じ（同じ静的な型どうしの連結・D-16）
             (BinOp::Add, Value::List(a), Value::List(b)) => {
                 let mut out = a.borrow().clone();
-                out.extend(b.borrow().iter().cloned());
-                Ok(Value::List(Rc::new(RefCell::new(out))))
+                out.extend(b.borrow().iter_values());
+                Ok(Value::List(crate::interpreter::ListRef::from_data(out)))
             }
             (BinOp::Add, Value::Tuple(a), Value::Tuple(b)) => {
                 let mut vals = a.all_values().to_vec();
@@ -653,11 +655,12 @@ impl Interpreter {
             | (BinOp::Mul, Value::Int(n), Value::List(l)) => {
                 let src = l.borrow();
                 let times = (*n).max(0) as usize;
-                let mut out: Vec<Value> = Vec::with_capacity(src.len() * times);
+                // ⚠ 結果の並びの種類は元と同じ（D-16）
+                let mut out = src.empty_like(src.len() * times);
                 for _ in 0..times {
-                    out.extend(src.iter().cloned());
+                    out.extend(src.iter_values());
                 }
-                Ok(Value::List(Rc::new(RefCell::new(out))))
+                Ok(Value::List(crate::interpreter::ListRef::from_data(out)))
             }
             (BinOp::Mul, Value::Tuple(t), Value::Int(n))
             | (BinOp::Mul, Value::Int(n), Value::Tuple(t)) => {

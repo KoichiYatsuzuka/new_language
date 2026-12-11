@@ -1,0 +1,69 @@
+# async_mut_share_tuples.ar — タスクと呼び出し元が、タプル・set・frozenset・bytes を持つ同じ `mut` の値を読み続ける
+#                            （object_memory_plan.md 2-10・D-2）
+#
+# `mut` の値は参照のまま非同期タスクへ渡る（ffi_value_exchange_plan.md 7-20）。要素のタプルなどを読むたびに参照の数が増減する。
+# 2-7 で list / dict / インスタンス / str には共有中の印を立てたが、タプル・set・frozenset・bytes は `Rc` で数えていたので印を
+# 持てず、2 つのスレッドから同時に増減すると数が壊れた（2-7 の後も、このテストはスタックのあふれ・解放済みのメモリで落ちた）。
+# 2-10 で、これらも管理用の語で数える型にした。
+#
+# 期待: 何度走らせても同じ結果で、落ちないこと。最後に元の値が壊れていないこと。
+# ⚠ 同じ値を同時に書き換える形は書かない（7-20 の仕様どおりのデータ競合）。
+from ..lib.check import emit, check_output, check_eq
+
+fn read_pairs(let pairs: list[tuple[int, str]], let tags: set[str], let frozen: frozenset[int], let blobs: list[bytes], let n: int) -> int:
+    mut total = 0
+    mut i = 0
+    while i < n:
+        let p = pairs[i % 4]
+        let k, let name = p
+        let b = blobs[i % 2]
+        mut hit = 0
+        if name in tags:
+            hit = 1
+        mut big = 0
+        if (i % 20) in frozen:
+            big = 1
+        total += k + len(name) + len(b) + hit + big
+        i += 1
+    return total
+
+mut pairs: list[tuple[int, str]] = [(1, "alice"), (2, "bob"), (3, "carol"), (4, "dave")]
+# 9 個以上の要素の set は索引を作る（共有する前に作っておく・読みの途中では作らない）
+mut tags = {"alice", "carol", "t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"}
+mut frozen = frozenset([0, 2, 4, 6, 8, 10, 12, 14, 16, 18])
+mut blobs: list[bytes] = [b"xyz", b"pq"]
+
+let REPS = 20000
+
+mut mng = AsyncManager(num_thread=4)
+
+mng <- async->int:
+    block_return read_pairs(pairs, tags, frozen, blobs, REPS)
+mng <- async->int:
+    block_return read_pairs(pairs, tags, frozen, blobs, REPS)
+mng <- async->int:
+    block_return read_pairs(pairs, tags, frozen, blobs, REPS)
+
+# 呼び出し元もタスクが走っている間に同じ値を読む
+let mine = read_pairs(pairs, tags, frozen, blobs, REPS)
+
+mng.wait_for_finish()
+
+# 20 回で 1 周: k の和 (1+2+3+4)×5 = 50、名前の長さ (5+3+5+4)×5 = 85、bytes の長さ (3+2)×10 = 50、
+# tags に入る名前（alice・carol）10 回、frozen に入る i % 20（偶数）10 回 ⇒ 50+85+50+10+10 = 205
+let expected = 205 * (REPS // 20)
+check_eq(mine, expected, "caller total")
+check_eq(mng.results, [expected, expected, expected], "task totals")
+check_eq(mng.error_list, [None, None, None], "task errors")
+
+# 元の値が壊れていないこと
+check_eq(pairs, [(1, "alice"), (2, "bob"), (3, "carol"), (4, "dave")], "pairs intact")
+check_eq(len(tags), 10, "tags intact")
+check_eq(len(frozen), 10, "frozen intact")
+check_eq(blobs, [b"xyz", b"pq"], "blobs intact")
+
+emit([str("done")])
+check_output([
+    "done",
+    "",
+], "async_mut_share_tuples")

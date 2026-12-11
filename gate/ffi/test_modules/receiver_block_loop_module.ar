@@ -1,0 +1,111 @@
+# receiver_block_loop_module.ar — receiver_block_loop.ar のコンパイル済みの側（object_memory_plan.md 3-1 の ⅱ）
+#
+# コンパイル済みコードは、変数の値の塊を呼び出しの後も覚え、ガード付きのメソッド呼び出しを塊の語 1 で済ませ、呼ばれる側へ受け手の
+# 塊を渡す。ループ変数・仮引数を受け手にした場合も、VM と同じ値・同じ誤りになること。
+
+class P:
+    mut name: str
+    mut x: float
+    mut n: int
+
+    fn push(mut self, let k: float) -> None:
+        self.x = self.x + k
+        self.n += 1
+
+    fn get(let self) -> float:
+        return self.x + float(self.n)
+
+    # 受け手の塊を受け取ったメソッドが、さらに self のメソッドを呼ぶ
+    fn push_twice(mut self, let k: float) -> None:
+        self.push(k)
+        self.push(k)
+
+    # `limit` を超えたら誤り（ループの途中で誤りが積まれた後に、覚えた塊へ書かないこと）
+    fn push_checked(mut self, let k: float, let limit: float) -> None:
+        if self.x + k > limit:
+            raise ValueError("over: " + self.name)
+        self.push(k)
+
+class Q:
+    mut tag: str
+    mut y: float
+
+    fn bump(mut self) -> None:
+        self.y = self.y * 2.0
+
+fn loop_push(mut ps: list[P], let k: float) -> float:
+    mut acc = 0.0
+    for p in ps:
+        p.push(k)
+        acc += p.get()
+        p.push_twice(0.5)
+        acc += p.x
+    return acc
+
+# ループ変数を別のインスタンスへ付け替えた後は、そのインスタンスへ書く
+fn loop_rebind(mut ps: list[P], mut other: P) -> float:
+    mut acc = 0.0
+    for p in ps:
+        p.push(1.0)
+        p = other
+        p.push(10.0)
+        acc += p.x
+    return acc
+
+# ループの中でリストに足しても、回るのは入口の要素だけ（VM と同じ）
+fn loop_append(mut ps: list[P]) -> int:
+    mut k = 0
+    for p in ps:
+        p.push(1.0)
+        ps.append(P("new", 0.0, 0))
+        k += 1
+    return k
+
+fn loop_checked(mut ps: list[P], let k: float, let limit: float) -> str:
+    try:
+        for p in ps:
+            p.push_checked(k, limit)
+            p.x += 100.0
+        return "no error"
+    except ValueError as e:
+        return str(e)
+
+# 同じ名前のループ変数で、別のクラスのリストを回る
+fn loop_two_classes(mut ps: list[P], mut qs: list[Q]) -> float:
+    mut acc = 0.0
+    for v in ps:
+        v.push(2.0)
+        acc += v.x
+    for w in qs:
+        w.bump()
+        acc += w.y
+    for v in ps:
+        v.push(1.0)
+        acc += v.x
+    return acc
+
+# 1 つずつ取る反復（並びを作らない道・要素は読むだけ）
+fn loop_iter(mut ps: list[P]) -> float:
+    mut acc = 0.0
+    for p in iter(ps):
+        acc += p.get() + p.x
+    return acc
+
+# 受け手は仮引数（受け手の塊を渡す）
+fn call_on_param(mut p: P, mut q: P) -> float:
+    p.push(1.0)
+    q.push_twice(2.0)
+    p.push_twice(1.0)
+    return p.get() + q.get()
+
+# `let self` のメソッドは `mut` の受け手を写して呼ぶ（写した受け手には塊を渡さない）
+fn let_self_on_mut(mut p: P) -> float:
+    let a = p.get()
+    p.push(1.0)
+    return a + p.get()
+
+fn text(let ps: list[P]) -> str:
+    mut s = ""
+    for p in ps:
+        s += p.name + ":" + str(p.x) + "/" + str(p.n) + " "
+    return s

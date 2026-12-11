@@ -70,7 +70,20 @@ impl Compiler {
         Some(())
     }
 
+    /// 式をコンパイルする。親の型を期待する所へ入れる `new_type` の値（型検査の `as_base` の印・D-17・2-9）は、評価した後で
+    /// 親の型の値にする（`Op::NewTypeValue`）。
     pub(super) fn compile_expr(&mut self, expr: &Expr) -> Option<()> {
+        if self.annotations.has_as_base() {
+            if let Some(steps) = expr.node_id().and_then(|id| self.annotations.as_base_steps(id)) {
+                self.compile_expr_inner(expr)?;
+                self.emit(Op::NewTypeValue(steps));
+                return Some(());
+            }
+        }
+        self.compile_expr_inner(expr)
+    }
+
+    fn compile_expr_inner(&mut self, expr: &Expr) -> Option<()> {
         // #34: 親が「この式が始まる深さ」を伝えていれば受け取る。ここで奪うので、
         // 明示的に伝え直さない限り子の式は `None`（＝ブロック式内 `break` が bail）になる。
         let pending = self.pending.take();
@@ -144,7 +157,7 @@ impl Compiler {
             //   の対象外なので、通常実行ではここへ来ない）。
             Expr::CodeBlock(lines) => {
                 let holes = crate::meta_expand::splice_count(lines);
-                let ci = self.add_const(Value::Code(std::rc::Rc::new(lines.clone())));
+                let ci = self.add_const(Value::Code(crate::interpreter::value::ShRc::new(lines.clone())));
                 if holes == 0 {
                     // 穴が無ければただの定数。
                     self.emit(Op::Const(ci));
@@ -637,17 +650,24 @@ impl Compiler {
                 self.compile_slice_parts([begin, end, step])?;
                 self.emit(Op::BuildSlice);
             }
-            Expr::List(items) => {
+            Expr::List(items, elem_kind) => {
                 // 展開が無ければ従来どおり 1 命令（**バイトコードを変えない**）。
                 if items.iter().any(|e| e.is_spread()) {
                     self.compile_seq_spread(items)?;
                     self.emit(Op::SeqFinish(0));
+                } else if items.is_empty() && elem_kind.get() != crate::ast::ListElemKind::Val {
+                    // 型の付いた空の `[]`（`mut xs: list[float] = []`・2-4 の ②）
+                    self.emit(Op::BuildEmptyListOf(elem_kind.get() as u8));
                 } else {
                     let n = u16::try_from(items.len()).ok()?;
                     for it in items {
                         self.compile_expr(it.expr())?;
                     }
                     self.emit(Op::BuildList(n));
+                }
+                // 型検査が決めた並びの種類（`list[float]` は `f64` の並び・2-4 の ②）
+                if !items.is_empty() && elem_kind.get() != crate::ast::ListElemKind::Val {
+                    self.emit(Op::PackElems(elem_kind.get() as u8));
                 }
             }
             Expr::Tuple(items) => {
@@ -676,7 +696,7 @@ impl Compiler {
                     self.emit(Op::BuildSet(n));
                 }
             }
-            Expr::Dict(entries) => {
+            Expr::Dict(entries, elem_kind) => {
                 use crate::ast::DictEntry;
                 // 展開が無ければ従来どおり 1 命令（**バイトコードを変えない**）。
                 if entries.iter().all(|e| matches!(e, DictEntry::Pair(..))) {
@@ -719,6 +739,10 @@ impl Compiler {
                     }
                     flush(self, &mut run)?;
                 }
+                // 型検査が決めた値の並びの種類（`dict[str, float]` は `f64` の並び・2-4 の ③）
+                if elem_kind.get() != crate::ast::ListElemKind::Val {
+                    self.emit(Op::PackElems(elem_kind.get() as u8));
+                }
             }
             // ── ブロック式（値を産む制御構文, Phase V-C） ──
             Expr::Block { stmts, return_type } => {
@@ -734,9 +758,9 @@ impl Compiler {
                 self.compile_match_expr(subject, arms, pending, ann)?
             }
             // `comprehension` は型検査だけが見る（実行は `return_type` の `list[Any]` のまま）
-            Expr::ForExpr { targets, mut_targets, iter, body, return_type, comprehension: _ } => {
+            Expr::ForExpr { targets, mut_targets, iter, body, return_type, comprehension: _, elem_kind } => {
                 let ann = self.add_return_type(return_type);
-                self.compile_for_expr(targets, *mut_targets, iter, body, ann)?
+                self.compile_for_expr(targets, *mut_targets, iter, body, ann, elem_kind.get())?
             }
             Expr::WhileExpr { cond, body, return_type } => {
                 let ann = self.add_return_type(return_type);

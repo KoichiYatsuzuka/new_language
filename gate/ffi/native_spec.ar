@@ -1,0 +1,45 @@
+# native_spec.ar — trait / protocol の仮引数を具体化した変種が、元の関数と同じ値になる（object_memory_plan.md 3-4 の ⅰ）
+# run_* はモジュールの中で引数のクラスが静的に分かる呼び出し（具体化した変種を通る）、直接の呼び出しは VM から元の関数を通る。
+import test_modules.native_spec_module as m
+from ..lib.check import check_eq
+
+fn fails(let f: function[]->Any) -> str:
+    try:
+        f()
+    except ValueError as e:
+        return "ValueError: " + str(e)
+    return "no error"
+
+check_eq(m.run_loops(), [12.0, 18.0, 6.0, 3.0, 4.0], "a trait parameter")
+mut sq = m.Square(2.0)
+check_eq([m.area_loop(sq, 3), m.area_loop(m.Circle(1.0, 0), 2), m.area_loop(m.Tri(3.0), 2)], [12.0, 6.0, 3.0], "from the VM")
+check_eq(m.run_proto(), [8.0, 3.0, 3.0], "a protocol parameter")
+check_eq([m.proto_area(sq, 2.0), m.proto_area(m.Plate(1.0), 2.0)], [8.0, 3.0], "a protocol parameter from the VM")
+check_eq(m.run_kinds(), ["is square", "is circle", "other tri"], "type tests")
+check_eq([m.kind(sq), m.kind(m.Tri(1.0))], ["is square", "other tri"], "type tests from the VM")
+check_eq(m.run_pairs(), [6.0, -6.0, 0.0, -1.0], "two trait parameters")
+
+fn f1() -> Any:
+    return m.run_failing(True)
+fn f2() -> Any:
+    return m.run_failing_tri(True)
+check_eq([fails(f1), fails(f2), m.trace], ["ValueError: square", "ValueError: tri", []], "exceptions")
+check_eq([m.run_failing(False), m.run_failing_tri(False), m.trace], [5.0, 4.0, ["after square", "after tri"]], "no exception")
+check_eq(m.run_forward(), [9.0, 4.0, True, ["square", "circle2"]], "the parameter passed on")
+check_eq(m.run_mix(), 825, "more combinations than the limit")
+check_eq(m.mix(m.T5(1), m.T4(2)), 66, "from the VM")
+check_eq(m.run_dbl(), [4.5, 6.0, 6.0], "a default method of a trait")
+check_eq([m.dbl(m.Dbl(1.0)), m.Dbl(1.0).quad()], [3.0, 4.0], "a default method from the VM")
+check_eq([m.run_ids(), m.ids(m.Tagged(1, 0.0))], [32, 3], "a trait with a field")
+check_eq([m.run_kinds_of(), m.kinds_of(m.Circle(2.0, 1))], [[True, False, True, True, False, True, True, True]] * 2, "type tests on a class parameter")
+check_eq(m.run_forward2(), [8.0, 8.0], "passed on twice")
+check_eq(m.run_mut_params(), [7.0, 7.0, 90.0, 9.0, 3.0, 3.0, 100.0, 1.0, 100.0, 3.0], "mut parameters")
+mut gb = m.Bar(1.0)
+check_eq([m.grow_twice(gb, 1.0), gb.len], [3.0, 3.0], "a mut parameter from the VM")
+check_eq(m.run_methods(), [5.0, 11.0, 8.0, 8.0, 5, "square", "tri", "circle0"], "method parameters")
+mut mb = m.Ball(0)
+check_eq([mb.hit(m.Square(1.0)), mb.hit_twice(m.Tri(1.0)), mb.kind_of(m.Square(1.0)), mb.hits], [2.0, 6.0, "square", 3], "method parameters from the VM")
+let union_expect: list[Any] = ["int 6", "float 3.0", "str s", "int 8", "float 0.5", "str u", 9.0, -1.0, 3.0, 12.0]
+check_eq(m.run_unions(), union_expect, "Union parameters")
+check_eq([m.num_text(5, 3), m.num_twice(2.0), m.maybe_area(m.Square(2.0)), m.maybe_area(None), m.either_area(m.Circle(1.0, 0), 1)],
+         ["int 15", "float 4.0", 4.0, -1.0, 6.0], "Union parameters from the VM")

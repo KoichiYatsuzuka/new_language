@@ -10,6 +10,7 @@ impl<'a> GenCtx<'a> {
         // Reset per-function state
         self.alloca_buf.clear();
         self.code_buf.clear();
+        self.view_iters.clear();
         self.reg = 0;
         self.blk = 0;
         self.terminated = false;
@@ -23,14 +24,32 @@ impl<'a> GenCtx<'a> {
         let max_slot = self.name_to_slot.values().copied().max().map_or(0, |m| m as usize + 1);
         self.locals_by_slot = vec![None; max_slot];
         self.loop_stack.clear();
+        self.loop_dirty.clear();
         self.try_stack.clear();
         self.loop_try_depth.clear();
+        self.loop_owned_depth.clear();
+        self.owned_scopes.clear();
         self.ctx_tokens.clear();
-        self.pend_flag = None;
+        self.pf_used = false;
         self.err_exits.clear();
         self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
+        self.built_regs.clear();
+        self.built_blocks.clear();
+        self.owned_built.clear();
+        self.str_built.clear();
+        self.owned_build_for.clear();
+        self.set_addr_local_cands(params, body);
+        self.addr_locals.clear();
+        self.addr_lists.clear();
+        self.str_slots.clear();
+        self.dict_addrs.clear();
+        self.dict_addr_cands.clear();
+        self.char_views.clear();
+        self.read_checked_blocks.clear();
+        self.addr_param_blocks.clear();
+        self.mut_param_blocks.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -42,11 +61,21 @@ impl<'a> GenCtx<'a> {
         self.block_stack.clear();
         self.preread_fields.clear();
         self.fn_param_trampolines.clear();
+        self.let_fn_params.clear();
+        self.fn_typed_ptr_cache.clear();
         self.in_init = name.ends_with("____init__");
+        // `$len` の変種（len_variant.rs）: `return e` は `len(e)` を返す
+        self.len_ret = len_variant::is_len_variant(name);
         self.ret_counts = (0, 0);
         self.current_fn_ret = ret_ty;
+        // 戻り値を持っている番地で返すなら、本体は `@{name}_own`（3-10 の ⅳ・`owned_returns.rs`）。入口の確かめの戻りから効かせる
+        self.own_ret = self.owned_ret_fns.get(name).cloned();
+        // `str` を呼ぶ側の置き場へ書くなら、本体は `@{name}_str`（3-13 の ⅲ・`str_returns.rs`）
+        self.str_ret = self.str_ret_fns.contains(name);
         // この関数の `_impl` がアリーナへ積むかを数え始める（入口の先読みを含む・9-2）
         let pushes_at_start = self.push_sites;
+        // 結果がアリーナの欄にならない関数は、本体が自分で巻き戻す（3-14 の ⅱ・`self_rewind.rs`）
+        self.begin_self_rewind(ret_ann);
         // `raise` しうるか（known_bugs.md #28）・誤りを積みうるか（#53）も数え始める
         let fails_at_start = self.fail_sites;
         let overflows_at_start = self.overflow_sites;
@@ -57,13 +86,7 @@ impl<'a> GenCtx<'a> {
         // Populate param_classes for type-specialised field reads.
         self.param_classes.clear();
         self.flat_list_params.clear();
-        for p in params {
-            if let Some(ann) = &p.type_ann {
-                if self.class_fields.contains_key(ann.as_str()) {
-                    self.param_classes.insert(p.name.clone(), ann.clone());
-                }
-            }
-        }
+        self.set_param_types(params);
 
         // Populate flat_list_params for `let fixed_list[ClassName]` parameters.
         // Uses recursive collect_flat_leaves to support nested SWD classes.
@@ -96,7 +119,13 @@ impl<'a> GenCtx<'a> {
         // ここに印を置いて後で差し替える。仮引数を変数へ書いた後なので、`finish_block_cache` が足す「空にする」の後になる）
         let is_mut_method = self.current_class.is_some() && params.first().is_some_and(|p| p.name == "self" && p.mutable);
         let pre = if is_mut_method { self.pre_lists.get(name).cloned().filter(|l| !l.is_empty()) } else { None };
-        if pre.is_some() {
+        // 受け手の塊を受け取るメソッド（object_memory_plan.md 3-1 の ⅱ）: `_pre` の追加の仮引数の先頭が `ptr %_bps`（呼ぶ側が
+        // 確かめた `self` の塊・無ければ空）。本体は `self` の塊の置き場をそれで始め、入口の先読みも取り直さない
+        let self_blk = self.self_block_fns.contains(name);
+        // 番地で受け取る `let` 仮引数（3-10 の ⅲ）: `_pre` の追加の仮引数の最後に `ptr %_bpa{i}`
+        let addr_ps: Vec<Option<String>> = self.addr_params.get(name).cloned().unwrap_or_default();
+        let has_addr_ps = addr_ps.iter().any(Option::is_some);
+        if pre.is_some() || self_blk || has_addr_ps {
             self.ec(PRE_BLOCKS_MARK);
         }
 
@@ -105,6 +134,8 @@ impl<'a> GenCtx<'a> {
         // callback per field.  gen_expr then converts Expr::Attr accesses on these
         // params into plain loads (zero callbacks in the hot path).
         let mut has_preread = false;
+        // 呼ぶ側が番地で渡しうる仮引数の、入口で得た塊（3-10 の ⅵ で入れ子の読みに使う）
+        let mut passed_blocks: HashMap<usize, String> = HashMap::new();
         for (i, p) in params.iter().enumerate() {
             // self param in methods has type_ann = None; use current_class instead.
             let class_name = match &p.type_ann {
@@ -136,10 +167,28 @@ impl<'a> GenCtx<'a> {
             // （以前はフィールド 1 つにつきコールバック 1 回。`dot(let self, let o)` は 6 回）。番地が空・未初期化・
             // 幅の合わないフィールドは今までのコールバック（`emit_direct_read` の外れの道・`emit_attr_read`）。
             let handle = format!("%_h{i}");
-            let block = if wanted.is_empty() { None } else { self.emit_inst_block_once(&class_name, &handle) };
+            let passed = addr_ps.get(i).is_some_and(Option::is_some);
+            let block = if wanted.is_empty() {
+                None
+            } else if self_blk && p.name == "self" {
+                self.emit_passed_self_block(&class_name, &handle)
+            } else if passed {
+                self.emit_passed_param_block(&class_name, &handle, &format!("%_bpa{i}"))
+            } else {
+                self.emit_inst_block_once(&class_name, &handle)
+            };
+            // 本体が同じ仮引数の番地をまた取らないように、変数ごとの置き場に入れておく（object_memory_plan.md 3-1 の ⅰ）
+            if let Some(b) = &block {
+                self.seed_block_cache(&format!("%_al_{}", p.name), &class_name, b);
+                if passed {
+                    passed_blocks.insert(i, b.clone());
+                }
+            }
             for (field_name, field_ty) in wanted {
+                // 呼ぶ側が番地で渡した仮引数は、ハンドルが 0 でありうる（外れた道は番地をハンドルにする・`BlockSrc::Owned`）
                 let direct = block.as_deref().and_then(|p| {
-                    self.emit_direct_read(&class_name, BlockSrc::Block { p, h: &handle }, field_name, *field_ty)
+                    let src = if passed { BlockSrc::Owned { p, h: &handle } } else { BlockSrc::Block { p, h: &handle } };
+                    self.emit_direct_read(&class_name, src, field_name, *field_ty)
                 });
                 let r = match direct {
                     Some((r, _)) => r,
@@ -153,6 +202,40 @@ impl<'a> GenCtx<'a> {
             }
         }
 
+        // 番地で受け取る仮引数で本体が `p.c.f` を読むもの（3-10 の ⅵ）: 入口で塊を取り（先読みで取ってあればそれ）、入れ子の読みと
+        // ほかの形の読み（安全網）に使う
+        // `mut` の仮引数（3-10 の ⅶ）は全部: 読み書きのたびに塊を使い、誤りが積まれていれば今までの道へ回す
+        for (i, p) in params.iter().enumerate() {
+            let Some(class) = addr_ps.get(i).cloned().flatten() else { continue };
+            // 数の `list` の仮引数（3-11 の ⅲ）は `bind_addr_list_params`、`str` の仮引数（3-13 の ⅱ）は `bind_str_params` が受け取る
+            if class.starts_with("list[") || class == "str" {
+                continue;
+            }
+            if !p.mutable && !Self::param_has_child_uses(&p.name, body) {
+                continue;
+            }
+            let handle = format!("%_h{i}");
+            let block = match passed_blocks.get(&i) {
+                Some(b) => Some(b.clone()),
+                None => self.emit_passed_param_block(&class, &handle, &format!("%_bpa{i}")),
+            };
+            if let Some(b) = block {
+                if p.mutable {
+                    // 変数の塊の置き場を塊で始める（誤りが積まれた後に呼ばれたら空: 今までの道が何もしない・known_bugs.md #38）
+                    let pf = self.pending_flag_ptr();
+                    let flag = self.fresh_reg();
+                    self.ec(&format!("{flag} = load atomic i32, ptr {pf} monotonic, align 4"));
+                    let clear = self.fresh_reg();
+                    self.ec(&format!("{clear} = icmp eq i32 {flag}, 0"));
+                    let g = self.fresh_reg();
+                    self.ec(&format!("{g} = select i1 {clear}, ptr {b}, ptr null"));
+                    self.seed_block_cache(&format!("%_al_{}", p.name), &class, &g);
+                    self.mut_param_blocks.insert(p.name.clone());
+                }
+                self.addr_param_blocks.insert(p.name.clone(), (b, handle, class.clone()));
+            }
+        }
+
         // Cache trampoline ptrs for `function[...]->R` typed parameters.
         // Called once at function entry so the hot path avoids the ArCallbacks GEP chain.
         for (i, p) in params.iter().enumerate() {
@@ -163,7 +246,17 @@ impl<'a> GenCtx<'a> {
             let tp = self.call_cb(CB_FN_TRAMPOLINE, &[format!("i64 %_h{i}")]);
             self.ec(&format!("store ptr {tp}, ptr {tp_al}"));
             self.fn_param_trampolines.insert(p.name.clone(), tp_al);
+            if !p.mutable {
+                self.let_fn_params.insert(p.name.clone());
+            }
         }
+
+        // 番地で受け取る数の `list` の仮引数（object_memory_plan.md 3-11 の ⅱ・`owned_lists.rs`）
+        self.bind_addr_list_params(params, body);
+        // 番地で受け取る `str` の仮引数（3-13 の ⅱ・`str_locals.rs`）
+        self.bind_str_params(params, body);
+        // 塊の番地を持つ `dict` の仮引数と候補（3-3 の ⅳ・`dict_inline.rs`）
+        self.bind_dict_addrs(params, body);
 
         self.gen_stmts(body);
 
@@ -173,9 +266,9 @@ impl<'a> GenCtx<'a> {
         } else {
             self.ret_handle("0");
         }
-        if self.push_sites > pushes_at_start {
-            self.fn_pushes.insert(name.to_string());
-        }
+        // 自分で巻き戻す本体は呼ぶ側に積んだ値を残さない（3-14 の ⅱ）。置き場を差し込むのと `fn_pushes` に入れるのは
+        // `finish_block_cache` の後（下・どの道でも積む本体は自分で巻き戻すのをやめる）
+        let pushes_here = self.push_sites > pushes_at_start;
         if self.fail_sites > fails_at_start {
             self.fn_fails.insert(name.to_string());
         }
@@ -212,34 +305,91 @@ impl<'a> GenCtx<'a> {
                 self.pre_found.insert(name.to_string(), self_slots.iter().map(|(a, c, _)| (a.clone(), c.clone())).collect());
             }
         }
+        // `self` の塊の置き場（受け手の塊を受け取るメソッドなら、仮引数 `%_bps` で始める）
+        let self_ip = self
+            .ip_vars
+            .get("%_al_self")
+            .filter(|(_, c)| self.current_class.as_deref() == Some(c.as_str()))
+            .map(|(ip, _)| ip.clone());
         self.finish_block_cache();
+        // 自分で巻き戻す本体は `fn_pushes` に入れない（呼ぶ側は保存点を取らない）。どの道でも積む本体は自分で巻き戻すのを
+        // やめて、今までどおり入れる（3-14 の ⅱ・`self_rewind.rs`）
+        let self_rewinds = self.finish_self_rewind(true) == Some(true);
+        // 本体の戻りを出し終えた（後の変種〔`_fast` など〕は今までどおりハンドルを返す）
+        let own = self.own_ret.take().is_some();
+        // 持っている番地で返す本体は、自分で巻き戻しても結果の欄（ハンドルで返す道）を残すので積む関数のまま。呼ぶ側は
+        // `own_rewinding_fns` を見て、番地が null のときだけ積んだと数える（3-14 の ⅴ）
+        if pushes_here && (!self_rewinds || own) {
+            self.fn_pushes.insert(name.to_string());
+        }
+        if own && self_rewinds {
+            self.fn_own_rewinds.insert(name.to_string());
+        }
+        let strr = std::mem::take(&mut self.str_ret);
+        let body_ret = if own { "{ ptr, i64 }" } else { impl_ret };
+        let pre = match pre {
+            Some(list) => Some(list),
+            None if self_blk || has_addr_ps => Some(Vec::new()),
+            None => None,
+        };
+        let addr_extra: Vec<String> =
+            addr_ps.iter().enumerate().filter(|(_, c)| c.is_some()).map(|(i, _)| format!("ptr %_bpa{i}")).collect();
         match &pre {
             Some(list) => {
                 // 並びの k 番目の番地で、同じ（属性, クラス）の置き場を始める。並びに無い置き場は空のまま
                 let mut init = String::new();
+                if let (true, Some(ip)) = (self_blk, &self_ip) {
+                    init.push_str(&format!("  store ptr %_bps, ptr {ip}\n"));
+                }
                 for (k, (a, c)) in list.iter().enumerate() {
                     if let Some((_, _, slot)) = self_slots.iter().find(|(sa, sc, _)| sa == a && sc == c) {
                         init.push_str(&format!("  store ptr %_pb{k}, ptr {slot}\n"));
                     }
                 }
                 self.code_buf = self.code_buf.replacen(&format!("  {PRE_BLOCKS_MARK}\n"), &init, 1);
-                let extra = (0..list.len()).map(|k| format!("ptr %_pb{k}"));
+                let extra = self_blk
+                    .then(|| "ptr %_bps".to_string())
+                    .into_iter()
+                    .chain((0..list.len()).map(|k| format!("ptr %_pb{k}")))
+                    .chain(addr_extra.iter().cloned());
                 let full = param_sigs.iter().cloned().chain(extra).collect::<Vec<_>>().join(", ");
+                let body_name = if own { "own" } else if strr { "str" } else { "pre" };
+                let body_sig = if strr { format!("{full}, ptr %_rs") } else { full.clone() };
                 self.fn_defs.push_str(&format!(
-                    "\ndefine internal {impl_ret} @{name}_pre({full}) {{\nentry:\n{}{}}}\n",
+                    "\ndefine internal {body_ret} @{name}_{body_name}({body_sig}) {{\nentry:\n{}{}}}\n",
                     self.alloca_buf, self.code_buf
                 ));
+                if own {
+                    self.fn_defs.push_str(&super::owned_returns::own_settle_wrapper(name, "pre", &full));
+                }
+                if strr {
+                    self.fn_defs.push_str(&super::str_returns::str_settle_wrapper(name, "pre", &full));
+                }
                 // `_impl`（`_tl`・番地を渡さない呼び出し）は空の番地で `_pre` を呼ぶ
-                let nulls = std::iter::repeat_n("ptr null".to_string(), list.len());
+                let nulls = std::iter::repeat_n("ptr null".to_string(), list.len() + usize::from(self_blk) + addr_extra.len());
                 let args = param_sigs.iter().cloned().chain(nulls).collect::<Vec<_>>().join(", ");
                 self.fn_defs.push_str(&format!(
                     "\ndefine internal {impl_ret} @{name}_impl({sig}) {{\nentry:\n  %_r = call {impl_ret} @{name}_pre({args})\n  ret {impl_ret} %_r\n}}\n"
                 ));
             }
-            None => self.fn_defs.push_str(&format!(
-                "\ndefine internal {impl_ret} @{name}_impl({sig}) {{\nentry:\n{}{}}}\n",
-                self.alloca_buf, self.code_buf
-            )),
+            None => {
+                let body_name = if own { "own" } else if strr { "str" } else { "impl" };
+                let body_sig = match (strr, sig.is_empty()) {
+                    (true, true) => "ptr %_rs".to_string(),
+                    (true, false) => format!("{sig}, ptr %_rs"),
+                    (false, _) => sig.clone(),
+                };
+                self.fn_defs.push_str(&format!(
+                    "\ndefine internal {body_ret} @{name}_{body_name}({body_sig}) {{\nentry:\n{}{}}}\n",
+                    self.alloca_buf, self.code_buf
+                ));
+                if own {
+                    self.fn_defs.push_str(&super::owned_returns::own_settle_wrapper(name, "impl", &sig));
+                }
+                if strr {
+                    self.fn_defs.push_str(&super::str_returns::str_settle_wrapper(name, "impl", &sig));
+                }
+            }
         }
 
         // Public wrapper: {name}_tl(ptr %args, i32 %n) -> i64 (handle for interpreter)
@@ -277,12 +427,17 @@ impl<'a> GenCtx<'a> {
             _ => wrapper.push_str("  %_res = add i64 %_raw, 0\n"),
         }
         wrapper.push_str("  ret i64 %_res\n}\n");
-        self.fn_defs.push_str(&wrapper);
+        // `$len` の変種（len_variant.rs）・具体化した変種（spec.rs）は生成コードからしか呼ばない（VM との境界の入口は要らない）
+        if !len_variant::is_len_variant(name) && !spec::is_spec_variant(name) {
+            self.fn_defs.push_str(&wrapper);
+        }
 
         // Emit _fast variant if there were pre-reads (class params with typed fields).
         //
-        if has_preread {
-            self.emit_fn_fast(name, params, ret_ty, body);
+        // `$len` の変種は `_fast` を作らない（呼ぶ側の `fast_fns` に入れていない）
+        self.len_ret = false;
+        if has_preread && !len_variant::is_len_variant(name) {
+            self.emit_fn_fast(name, params, ret_ty, ret_ann, body);
         }
 
         // 番地で呼ぶ変種（7-14）: 作れなければ `blk_evicted` に入れ、`generate_llvm_module` が呼ぶ側ごと作り直す
@@ -298,129 +453,10 @@ impl<'a> GenCtx<'a> {
         self.preread_fields.clear();
     }
 
-    /// `@{name}_blk(...)` — 番地で呼ぶ変種（copy_alloc_speed_plan.md 7-14）。仮引数は `sig` のとおり: `mut self` は先頭の
-    /// 塊の番地（`ptr %_bp_self`）、`let self` / `let` のクラスの仮引数は数値のフィールドの生値（宣言の順・`_fast` と同じ）、
-    /// `int` / `float` は生値。戻り値は `_impl` と同じ内部 ABI。
-    ///
-    /// 呼ぶ側は、受け手のクラス（ガード付きなら `class_id`）・全フィールドの初期化の印・不変の印を確かめてから呼ぶので、
-    /// `self.f` の読み書きは番地への検査なしの `load` / `store` にする（[`Self::emit_blk_self_read`] /
-    /// [`Self::emit_blk_self_write`]）。本体がコールバック（`blk_failed`）・LLVM の組み込みのほかの関数を呼ぶか、平たくした
-    /// 仮引数・`mut self` を値として使う（`fast_failed`）なら作らずに `false` を返す。
-    pub(super) fn emit_fn_blk(&mut self, name: &str, params: &[Param], ret_ty: Ty, body: &[Stmt], sig: &BlkSig) -> bool {
-        self.alloca_buf.clear();
-        self.code_buf.clear();
-        self.reg = 0;
-        self.blk = 0;
-        self.terminated = false;
-        self.locals.clear();
-        // 持ち上げた入れ子の `fn` の呼び出しを引く鍵（2-24・`lifted_call`）
-        self.lift_fn = name.to_string();
-        self.name_to_slot = harvest_local_slots(body);
-        self.binding_mut = crate::vm::compiler::binding_mutability(params, body);
-        let max_slot = self.name_to_slot.values().copied().max().map_or(0, |m| m as usize + 1);
-        self.locals_by_slot = vec![None; max_slot];
-        self.loop_stack.clear();
-        self.try_stack.clear();
-        self.loop_try_depth.clear();
-        self.ctx_tokens.clear();
-        self.pend_flag = None;
-        self.err_exits.clear();
-        self.cur_blk = "entry".to_string();
-        self.iter_scopes.clear();
-        self.fresh_regs.clear();
-        self.plain_seqs.clear();
-        self.known_num.clear();
-        self.sound_locals.clear();
-        self.handle_store_log.clear();
-        self.declared_log.clear();
-        self.ip_vars.clear();
-        self.ap_vars.clear();
-        self.fp_vars.clear();
-        self.block_stack.clear();
-        self.preread_fields.clear();
-        self.current_fn_ret = ret_ty;
-        self.param_classes.clear();
-        for p in params {
-            if let Some(ann) = &p.type_ann {
-                if self.class_fields.contains_key(ann.as_str()) {
-                    self.param_classes.insert(p.name.clone(), ann.clone());
-                }
-            }
-        }
-        self.blk_mode = true;
-        self.blk_failed = false;
-        self.blk_self = None;
-        // 平たくした仮引数と番地で受けた `self` は値として表せない（使ったら `fast_failed`・`_fast` と同じ仕組み）
-        self.fast_mode = true;
-        self.fast_failed = false;
-        self.fast_flattened.clear();
-
-        let mut sig_parts: Vec<String> = Vec::new();
-        for (i, (p, op)) in params.iter().zip(&sig.params).enumerate() {
-            match op {
-                BlkOp::Ptr(_) => {
-                    sig_parts.push("ptr %_bp_self".to_string());
-                    self.blk_self = Some("%_bp_self".to_string());
-                    self.fast_flattened.insert(p.name.clone());
-                }
-                BlkOp::Flat(cls) => {
-                    for (field, ty) in self.class_fields_ord.get(cls).cloned().unwrap_or_default() {
-                        let reg = format!("%_fp_{}__{field}", p.name);
-                        let al = format!("%_fpral_{}__{field}", p.name);
-                        let t = llvm_ty(ty);
-                        sig_parts.push(format!("{t} {reg}"));
-                        self.alloca_buf.push_str(&format!("  {al} = alloca {t}, align 8\n"));
-                        self.ec(&format!("store {t} {reg}, ptr {al}"));
-                        self.preread_fields.insert(format!("{}.{field}", p.name), (al, ty));
-                    }
-                    self.fast_flattened.insert(p.name.clone());
-                }
-                BlkOp::Num(ty) => {
-                    let reg = format!("%_fph{i}");
-                    sig_parts.push(format!("{} {reg}", llvm_ty(*ty)));
-                    let al = self.alloca_var(&p.name, store_ty(*ty));
-                    self.store_val(*ty, &reg, &al);
-                }
-            }
-        }
-
-        self.gen_stmts(body);
-        if ret_ty == Ty::Float {
-            if !self.terminated {
-                self.ec("ret double 0.0");
-                self.terminated = true;
-            }
-        } else {
-            self.ret_handle("0");
-        }
-
-        let ok = !self.blk_failed && !self.fast_failed && calls_only_intrinsics(&self.code_buf);
-        if ok {
-            let impl_ret = if ret_ty == Ty::Float { "double" } else { "i64" };
-            self.fn_defs.push_str(&format!(
-                "\ndefine internal {impl_ret} @{name}_blk({}) {{\nentry:\n{}{}}}\n",
-                sig_parts.join(", "),
-                self.alloca_buf,
-                self.code_buf
-            ));
-        }
-        self.blk_mode = false;
-        self.blk_failed = false;
-        self.blk_self = None;
-        self.fast_mode = false;
-        self.fast_failed = false;
-        self.fast_flattened.clear();
-        self.ip_vars.clear();
-        self.ap_vars.clear();
-        self.fp_vars.clear();
-        self.preread_fields.clear();
-        ok
-    }
-
     /// Emit `@{name}_fast(...)` — like _impl but receives class param fields as
     /// raw scalars instead of arena handles.  No callbacks inside the body; the
     /// function is pure arithmetic and LLVM can inline and hoist it freely.
-    pub(super) fn emit_fn_fast(&mut self, name: &str, params: &[Param], ret_ty: Ty, body: &[Stmt]) {
+    pub(super) fn emit_fn_fast(&mut self, name: &str, params: &[Param], ret_ty: Ty, ret_ann: Option<&str>, body: &[Stmt]) {
         self.fast_mode = true;
         self.fast_failed = false;
         // `_fast` が `raise` しうるか（known_bugs.md #28）は `_impl` と別に、この本体で決める
@@ -476,6 +512,7 @@ impl<'a> GenCtx<'a> {
         // Reset per-function codegen state for the fast variant
         self.alloca_buf.clear();
         self.code_buf.clear();
+        self.view_iters.clear();
         self.reg = 0;
         self.blk = 0;
         self.terminated = false;
@@ -489,14 +526,32 @@ impl<'a> GenCtx<'a> {
         let max_slot = self.name_to_slot.values().copied().max().map_or(0, |m| m as usize + 1);
         self.locals_by_slot = vec![None; max_slot];
         self.loop_stack.clear();
+        self.loop_dirty.clear();
         self.try_stack.clear();
         self.loop_try_depth.clear();
+        self.loop_owned_depth.clear();
+        self.owned_scopes.clear();
         self.ctx_tokens.clear();
-        self.pend_flag = None;
+        self.pf_used = false;
         self.err_exits.clear();
         self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
+        self.built_regs.clear();
+        self.built_blocks.clear();
+        self.owned_built.clear();
+        self.str_built.clear();
+        self.owned_build_for.clear();
+        self.set_addr_local_cands(params, body);
+        self.addr_locals.clear();
+        self.addr_lists.clear();
+        self.str_slots.clear();
+        self.dict_addrs.clear();
+        self.dict_addr_cands.clear();
+        self.char_views.clear();
+        self.read_checked_blocks.clear();
+        self.addr_param_blocks.clear();
+        self.mut_param_blocks.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -511,13 +566,7 @@ impl<'a> GenCtx<'a> {
 
         // Rebuild param_classes
         self.param_classes.clear();
-        for p in params {
-            if let Some(ann) = &p.type_ann {
-                if self.class_fields.contains_key(ann.as_str()) {
-                    self.param_classes.insert(p.name.clone(), ann.clone());
-                }
-            }
-        }
+        self.set_param_types(params);
 
         // Populate preread_fields from the fast scalar params (no callbacks).
         let mut handle_idx2 = 0usize;
@@ -558,6 +607,8 @@ impl<'a> GenCtx<'a> {
         }
         let _ = fast_field_setup; // already handled above
 
+        // `_impl` と同じく、本体が自分で巻き戻す（3-14 の ⅱ）。呼ぶ側は `_impl` の `pushing_fns` を見る
+        self.begin_self_rewind(ret_ann);
         self.emit_recursion_check();
         self.gen_stmts(body);
 
@@ -584,12 +635,17 @@ impl<'a> GenCtx<'a> {
                 self.fn_has_cb.insert(fast_fail_key(name));
             }
             self.finish_block_cache();
+            // やめない: 呼ぶ側は `_impl` の `pushing_fns` を見るので、`_impl` が自分で巻き戻すなら `_fast` も巻き戻す
+            self.finish_self_rewind(false);
             self.fn_defs.push_str(&format!(
                 "\ndefine internal {impl_ret} @{name}_fast({sig}) {{\nentry:\n{}{}}}\n",
                 self.alloca_buf, self.code_buf
             ));
         }
         self.fast_mode = false;
+        // 捨てた変種でも、自分で巻き戻す本体の印を次の本体へ持ち越さない（3-14 の ⅱ）
+        self.self_rewind = false;
+        self.sr_used = false;
         self.fast_flattened.clear();
 
         self.current_fn_ret = Ty::Handle;
@@ -616,6 +672,7 @@ impl<'a> GenCtx<'a> {
         // Reset per-function state
         self.alloca_buf.clear();
         self.code_buf.clear();
+        self.view_iters.clear();
         self.reg = 0;
         self.blk = 0;
         self.terminated = false;
@@ -629,14 +686,32 @@ impl<'a> GenCtx<'a> {
         let max_slot = self.name_to_slot.values().copied().max().map_or(0, |m| m as usize + 1);
         self.locals_by_slot = vec![None; max_slot];
         self.loop_stack.clear();
+        self.loop_dirty.clear();
         self.try_stack.clear();
         self.loop_try_depth.clear();
+        self.loop_owned_depth.clear();
+        self.owned_scopes.clear();
         self.ctx_tokens.clear();
-        self.pend_flag = None;
+        self.pf_used = false;
         self.err_exits.clear();
         self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
+        self.built_regs.clear();
+        self.built_blocks.clear();
+        self.owned_built.clear();
+        self.str_built.clear();
+        self.owned_build_for.clear();
+        self.set_addr_local_cands(params, body);
+        self.addr_locals.clear();
+        self.addr_lists.clear();
+        self.str_slots.clear();
+        self.dict_addrs.clear();
+        self.dict_addr_cands.clear();
+        self.char_views.clear();
+        self.read_checked_blocks.clear();
+        self.addr_param_blocks.clear();
+        self.mut_param_blocks.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -648,7 +723,10 @@ impl<'a> GenCtx<'a> {
         self.block_stack.clear();
         self.preread_fields.clear();
         self.fn_param_trampolines.clear();
+        self.let_fn_params.clear();
+        self.fn_typed_ptr_cache.clear();
         self.param_classes.clear();
+        self.param_scalars.clear();
         self.flat_list_params.clear();
         self.current_fn_ret = ret_ty;
         self.typed_mode = true;
@@ -696,6 +774,7 @@ impl<'a> GenCtx<'a> {
         // Reset per-function state
         self.alloca_buf.clear();
         self.code_buf.clear();
+        self.view_iters.clear();
         self.reg = 0; self.blk = 0; self.terminated = false;
         self.locals.clear();
         // 持ち上げた入れ子の `fn` の呼び出しを引く鍵（2-24・`lifted_call`）
@@ -707,14 +786,32 @@ impl<'a> GenCtx<'a> {
         let max_slot = self.name_to_slot.values().copied().max().map_or(0, |m| m as usize + 1);
         self.locals_by_slot = vec![None; max_slot];
         self.loop_stack.clear();
+        self.loop_dirty.clear();
         self.try_stack.clear();
         self.loop_try_depth.clear();
+        self.loop_owned_depth.clear();
+        self.owned_scopes.clear();
         self.ctx_tokens.clear();
-        self.pend_flag = None;
+        self.pf_used = false;
         self.err_exits.clear();
         self.cur_blk = "entry".to_string();
         self.iter_scopes.clear();
         self.fresh_regs.clear();
+        self.built_regs.clear();
+        self.built_blocks.clear();
+        self.owned_built.clear();
+        self.str_built.clear();
+        self.owned_build_for.clear();
+        self.set_addr_local_cands(params, body);
+        self.addr_locals.clear();
+        self.addr_lists.clear();
+        self.str_slots.clear();
+        self.dict_addrs.clear();
+        self.dict_addr_cands.clear();
+        self.char_views.clear();
+        self.read_checked_blocks.clear();
+        self.addr_param_blocks.clear();
+        self.mut_param_blocks.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -755,6 +852,7 @@ impl<'a> GenCtx<'a> {
             exit_label: exit_lbl.clone(),
             list_al: Some(list_al.clone()),
             iter_depth: self.iter_scopes.len(),
+            owned_depth: self.owned_scopes.len(),
         });
 
         let fails_at_start = self.fail_sites;
@@ -803,19 +901,6 @@ impl<'a> GenCtx<'a> {
         self.fn_defs.push_str(&wrapper);
     }
 
-}
-
-/// 本体の文面の `call` が LLVM の組み込み（`@llvm.*`）だけか（番地で呼ぶ変種・7-14）。コールバックは `call_cb` が
-/// `blk_failed` を立てるが、直接呼び出し（`@X_impl` など）・関数の値の呼び出しはここで見る。
-/// ⚠ 呼ぶ先を読めない `call` は「組み込みでない」に倒す。
-fn calls_only_intrinsics(code: &str) -> bool {
-    code.lines().all(|line| {
-        let body = line.trim_start();
-        let at = if body.starts_with("call ") { Some(0) } else { body.find(" call ").map(|i| i + 1) };
-        let Some(at) = at else { return true };
-        let rest = &body[at + "call ".len()..];
-        rest.find(['%', '@']).is_some_and(|s| rest[s..].starts_with("@llvm."))
-    })
 }
 
 /// [`GenCtx::emit_fn`] が本体の頭に置く印（copy_alloc_speed_plan.md 7-19）。本体を出した後で、`self.属性` の番地の置き場を

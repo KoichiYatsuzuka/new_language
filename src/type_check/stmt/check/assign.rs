@@ -109,7 +109,7 @@ impl TypeChecker {
                 _ if index_is_slice => {}
                 None => {
                     let container = self.infer_container_desc(object);
-                    self.check_subscript_assign(&value_ty, &target_ty, &container);
+                    self.check_subscript_assign(value, &value_ty, &target_ty, &container);
                 }
                 // `xs[i] op= v` も二段検査（D-8・known_bugs.md #56）。以前は丸ごと検査が無く、`list[int]` の要素への `/= 2` が
                 // 黙って `float` を入れ、`d["a"] += "x"` は実行時まで判らなかった
@@ -151,7 +151,10 @@ impl TypeChecker {
                 && !matches!(target_ty, InferredType::Unresolved | InferredType::Any)
             {
                 let ctx = format!("variable `{}.{attr}`", vars.name);
-                if !self.check_expected(&value_ty, &target_ty, false, &ctx) {
+                // `new_type` の値は値の部分を入れる（D-17・2-9）
+                if !self.check_expected(&value_ty, &target_ty, false, &ctx)
+                    && !self.accept_as_base(value, &value_ty, &target_ty)
+                {
                     self.report_error(StaticTypeError {
                         kind: TypeErrorKind::VarTypeMismatch {
                             name: format!("{}.{attr}", vars.name),
@@ -275,9 +278,12 @@ impl TypeChecker {
             self.check_compound_assign(&target_desc, op, &expected, &value_ty, Some(value), Some(span.clone()));
             return;
         }
+        // 値がリストのリテラル・内包なら、作る並びの種類をフィールドの型で決める（`self.xs = []`・2-4 の ②）
+        crate::type_check::infer::note_list_kind(value, &expected);
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
         let ctx = format!("field `{attr}` of class `{class_name}`");
-        if self.check_expected(&value_ty, &expected, false, &ctx) {
+        // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
+        if self.check_expected(&value_ty, &expected, false, &ctx) || self.accept_as_base(value, &value_ty, &expected) {
             return;
         }
         self.report_error(StaticTypeError {
@@ -370,6 +376,7 @@ impl TypeChecker {
     /// （`Any`・`Unresolved`・型変数）は照合しない。
     fn check_subscript_assign(
         &mut self,
+        value: &Expr,
         value_ty: &InferredType,
         expected: &InferredType,
         container: &str,
@@ -386,7 +393,8 @@ impl TypeChecker {
         }
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
         let ctx = format!("element of {container}");
-        if self.check_expected(value_ty, expected, false, &ctx) {
+        // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
+        if self.check_expected(value_ty, expected, false, &ctx) || self.accept_as_base(value, value_ty, expected) {
             return;
         }
         self.report_error(StaticTypeError {

@@ -10,7 +10,7 @@ This produces two files next to the source:
 
 | Output file | Contents |
 |-------------|----------|
-| `{stem}.arc` | Compiled module: binary header + embedded source text, optionally with a native shared library embedded (v3 format; v1 is still read) |
+| `{stem}.arc` | Compiled module: binary header + embedded source text, optionally with a native shared library embedded (v4 format; a v1 / v3 file with a DLL is refused — older object layout) |
 | `{stem}.ars` | Type stub: function/class/trait signatures with `...` bodies (used by the VS Code extension and the static type checker) |
 
 ## Canonical demo
@@ -69,7 +69,7 @@ This section describes the partial compile subsystem (`src/partial_compiler/`) i
 
 There is a single native backend, with a source-only fallback:
 
-1. **clang** — emits LLVM IR text, then shells out to `clang -O3 -shared` → v3 `.arc` (DLL embedded)
+1. **clang** — emits LLVM IR text, then shells out to `clang -O3 -shared` → v4 `.arc` (DLL embedded)
 2. **Source-only** — writes a v0 `.arc` (no native code) with a warning
 
 (An inkwell/JIT backend existed behind `feature = "llvm"`; it was removed — building it
@@ -123,7 +123,8 @@ for each fn:
 [dll_len]  dll_bytes: raw shared-library bytes
 ```
 
-Still read (written by arrows before known_bugs.md #29); no longer written.
+Written by arrows before known_bugs.md #29; no longer written. Its DLL is refused now (object layout 0, see version 4);
+a v0 file (source only) is still read.
 
 ### Version 3 — DLL embedded, with the callback-table size
 
@@ -141,7 +142,55 @@ v1 plus the size of the callback table the DLL's generated code assumes (highest
 VS Code extension alike). The table only grows at the end, so before #29 an older exe reading a newer `.arc`
 called past its table and crashed (0xC0000005). ⚠ When you add a callback field, bump
 `CALLBACK_TABLE_LEN` — a compile-time `assert!` in `native_api/mod.rs` stops the build otherwise.
+⚠ Also list the new field in `CB_TABLE` (`llvm_codegen/cb_census.rs`) with how it depends on the interpreter (Handle / Arena / Bridge /
+Interp / Runtime). `scripts/handle_census.ps1` counts the call sites per kind in every native module's IR (the `.ll.cb.tsv` written next
+to an `AR_DUMP_LL` dump) and fails on an unclassified field (object_memory_plan.md 3-15: the goal is compiled code that runs without the
+interpreter).
 Exes before v3 refuse v3 files (`unsupported .arc version 3`) instead of crashing.
+No longer written; a v3 DLL is refused now (object layout 0, see version 4).
+
+### Version 4 — DLL embedded, with the callback-table size and the object layout
+
+v3 plus the **object layout** the generated code assumes (`arc_format::OBJECT_LAYOUT`, object_memory_plan.md 2-1),
+right after `n_callbacks`:
+
+```
+... (v0 header, version 4) ...
+[4 bytes]  n_callbacks   : u32 LE
+[4 bytes]  object_layout : u32 LE
+... (v1 from n_fns on) ...
+```
+
+The generated code reads and writes instance blocks by address (`interpreter::value::instance::block`: word 0 the
+management word, word 1 the class descriptor address `ClassPtr::addr`, word 2 the flags, fields from word 3), so a DLL
+built for another layout would read the wrong words. `arc_format::parse` refuses a file whose layout differs
+("compiled by an older / a newer arrow (its native code uses object layout N …); recompile it with `arrow --compile`")
+and treats a v1 / v3 DLL as layout 0. ⚠ When you change an object layout, bump `OBJECT_LAYOUT` and recompile the
+`.arc` files (`scripts/compile_arcs.ps1 -Force`; `.arc` files are not tracked by git since 2-1 — the modules to
+compile are listed in `gate/arc_modules.txt` / `examples/arc_modules.txt`, only the deliberately mismatched fixtures are tracked). `gate/ffi/native_older_arc_error.ar` /
+`native_newer_arc_error.ar` (and `examples/interop/older_arc_error.ar` / `newer_arc_error.ar`) are the refusals.
+No longer written; a v4 DLL is refused now (it takes every callback from one table, see version 5).
+
+### Version 5 — two callback tables (object_memory_plan.md D-18 / 3-18)
+
+v4 with the size of **each** callback table the generated code assumes: the **interpreter table** (`ArCallbacks`, passed
+through `ar_init`) and the **runtime table** (`ArRuntime`, passed through `ar_init_runtime`; only what can be served without
+the interpreter: error state, reference-count slow path, `list` / `str` allocation and copies, hash seeds, task count).
+
+```
+... (v0 header, version 5) ...
+[4 bytes]  n_callbacks   : u32 LE   (interpreter table)
+[4 bytes]  n_runtime     : u32 LE   (runtime table, checked against arc_format::RUNTIME_TABLE_LEN)
+[4 bytes]  object_layout : u32 LE
+... (v1 from n_fns on) ...
+```
+
+The generated code numbers callbacks in one sequence: below `llvm_codegen::RT_BASE` (= `CALLBACK_TABLE_LEN`) a field of
+`%ArCallbacks` / `@CB`, `RT_BASE + k` field k of `%ArRuntime` / `@RT` (`cb_gep` picks the table, `cb_field_of_gep` reads a
+lookup line back). The interpreter-table fields that moved are empty slots (kept so the cpp / rs wrappers' mirrors and the
+field numbers stay; the table is rebuilt in phase 4). ⚠ A new field that needs no interpreter goes to the end of
+`ArRuntime` (bump `RUNTIME_TABLE_LEN`; `CB_TABLE` kind `Runtime` — a unit test ties the kind to the table). A v5 file whose
+interpreter-table size is 0 does not need the interpreter (the future standalone runtime DLL will accept only those).
 
 ⚠ **Version 2 is skipped** and still refused: a v2 format carrying LLVM bitcode existed for the removed inkwell
 JIT backend (dropped in `a8035d95`), so a leftover file must not be misread as the new layout.
@@ -156,7 +205,10 @@ Entry point called by `main.rs` when `--compile` is given.
 
 1. **Stub** — always runs first: calls `stub_gen::generate_stub(stmts)` and writes `{stem}.ars`.
 2. **Native** — calls `compile_native(stmts)`: `llvm_codegen::generate_llvm_module(stmts)` → `clang` → `NativePayload::Dll`
-3. **Write** — calls `write_tlc_native(…)` (v3) or `write_tlc_v0` (source-only) depending on outcome.
+   (development hooks: `AR_DUMP_LL=<path>` writes the generated IR; `AR_REPLACE_LL=<path>` hands that file to clang
+   instead — for measuring hand-edited IR, e.g. checks removed; the export table and callback count stay the generated
+   IR's, object_memory_plan.md 3-1 ⅵ ①)
+3. **Write** — calls `write_tlc_native(…)` (v4) or `write_tlc_v0` (source-only) depending on outcome.
 4. Returns `(hvc_path, hvs_path)`.
 
 ### `load_tlc(path)`
@@ -164,7 +216,7 @@ Entry point called by `main.rs` when `--compile` is given.
 Called by the parser/importer when a `.arc` file is found.
 
 1. Reads and parses binary data via `parse_tlc`.
-2. If v1 or v3: inserts `(exports, NativePayload)` into `NATIVE_CACHE`.
+2. If it carries a DLL (v4 with this layout): inserts `(exports, NativePayload)` into `NATIVE_CACHE`.
 3. Returns `(module_name, source_text)` — the source is then parsed and type-checked normally.
 
 ### Thread-local cache
@@ -257,11 +309,16 @@ Type annotation `"int"` maps to `Ty::Int`; `"float"` maps to `Ty::Float`; anythi
 Every generated `.ll` file begins with:
 
 ```llvm
-%ArCallbacks = type { ptr, ptr, ..., ptr }   ; 35 function-pointer fields
+%ArCallbacks = type { ptr, ptr, ..., ptr }   ; the interpreter table (arc_format::CALLBACK_TABLE_LEN fields)
 
 @CB = internal global ptr null
 
+%ArRuntime = type { ptr, ..., ptr }          ; the runtime table (arc_format::RUNTIME_TABLE_LEN fields, version 5)
+
+@RT = internal global ptr null
+
 define void @ar_init(ptr %cb) { store ptr %cb, ptr @CB; ret void }
+define void @ar_init_runtime(ptr %rt) { store ptr %rt, ptr @RT; ret void }
 
 define internal i64 @_tl_idiv(i64 %a, i64 %b) { ... }   ; Python floor-div
 define internal i64 @_tl_imod(i64 %a, i64 %b) { ... }   ; Python modulo
@@ -270,7 +327,41 @@ declare double @llvm.pow.f64(double, double)
 declare double @llvm.floor.f64(double)
 ```
 
-`ar_init` is called by the interpreter at module load time to inject the `ArCallbacks` pointer.
+`ar_init` / `ar_init_runtime` are called by the interpreter at module load time to inject the `ArCallbacks` / `ArRuntime`
+pointers (`exec/modules.rs`).
+
+**Class descriptors** (object_memory_plan.md D-19 / 3-19 ⅲ, `llvm_codegen/class_descs.rs`): for every module class whose
+layout is static (raw layout or slot list, `value::static_class_desc`), the DLL holds a constant with the layout of the
+runtime `ClassDesc` (`{ ptr name, i64 len, i64 flags, i64 inst_flags, i64 words, i64 slots, i64 ext, ptr slots }`, align 64;
+slot list `[n x { i32 word, i8 kind, i8 elem }]`) and exports `@ar_class_descs = { i64 n, [n x ptr] }`. The loader reads it
+before running the module body (`dll_class_descs`, which also pins the DLL: descriptors are never freed), and the body's
+`class` definition takes the DLL descriptor as the class's identity when it agrees with the runtime class
+(`ClassDesc::agrees_with`; each descriptor serves one definition — `module_desc_for`). Otherwise the class gets a new
+descriptor as before. The symbol is optional (older `.arc` files simply have none).
+
+**Construction from the descriptor** (3-19 ⅳ, `expr/calls.rs` `emit_alloc_instance`): a construct site of a class with a DLL
+descriptor and no field defaults first calls runtime field 15 `ALLOC_INSTANCE_DESC(desc, checked, mut_bits)`
+(`construct::ar_alloc_instance_desc`). It builds the instance from the descriptor alone (`InstanceData::new_from_desc`: empty
+prefix class, the class is found through the thread's table) when the site's check cell already holds that descriptor, no error
+is pending and the descriptor has `DESC_LAYOUT | DESC_NO_DEFAULTS`; otherwise it returns null and the site calls field 143
+`ALLOC_INSTANCE` as before (which verifies the site and fills the cell). `mut_bits` is the `mut` fields' bits in the synthesized
+`__init__` order. ⚠ Both calls stay ordinary calls for the remembered child blocks (`CallKind::Other`): the inline store of the
+fresh value (`b.v = V(..)`) relies on them to drop `%_apN`.
+
+**`except E` by descriptor** (3-20 ⅳ/ⅴ, D-22/D-23): a class descriptor lists its ancestors (`ancestors` / `n_ancestors`; an
+entry is a descriptor address, or `(index << 1) | 1` into `value::builtin_desc_names()` for `object` / `Error` / built-in
+exceptions / built-in protocols — changing that order bumps `OBJECT_LAYOUT`). The DLL also emits descriptors for the module's
+traits / protocols (`class_descs::DllDesc::Trait`, numbered before the classes). `gen_try_except` fixes `E` at compile time
+(`GenCtx::except_entry`: a module class / trait with a DLL descriptor → `ptrtoint (ptr @_cdN to i64)`; a built-in name the
+module does not bind (`toplevel_names`) → its index) and calls field 161 `EXC_IS(h, entry)` → 1 / 0, or 2 when it cannot
+decide (not an Arrow instance, or the DLL descriptor was not adopted — `value::is_claimed`); 2 and names it cannot fix
+(qualified, imported, classes without a DLL descriptor) go to field 123 `EXC_MATCH` (by name, the VM's `vm_exc_matches`, which
+itself resolves the name to a descriptor and uses `ClassPtr::is_or_descends`). Exception classes (3-20 ⅵ) get a descriptor too
+when their bases are the built-in `Error` plus field-less module traits (`value::static_exception_desc`: the slots are
+`value::ERROR_TRAIT_FIELDS` — the one list the interpreter's `trait_field_order["Error"]` is built from — then the own fields).
+That descriptor only identifies the class (`DllDesc::Class { constructible: false }`, never returned by
+`GenCtx::class_desc_global`): compiled code does not build exception instances from it. A class that also implements a trait
+with fields gets no descriptor and keeps the name path.
 
 ### ArCallbacks — Field Index Table
 
@@ -324,7 +415,7 @@ Each field is a function pointer; the index is used in `getelementptr` instructi
 | 48 | `make_instance` | `i64(i64, ptr, i32)` — by-value struct return with pointer fields → instance from converted field handles (no constructor; 4-6) |
 | 49 | `bytes_buf_arg` | `ptr(i64, ptr)` — `char*` output buffer: a copy of the bytes and its length; the wrapper writes it back as bytes of the same length (`write_handle` + `make_bytes`; 4-7) |
 
-⚠ Fields 50–125 are documented on the struct itself (`src/interpreter/native_api/mod.rs` `ArCallbacks`). Field 89 `zero_div(kind)` raises the `ZeroDivisionError` of a native division (`emit_zero_guard`, known_bugs.md #43; the message table is `interpreter::ops::ZERO_DIV_MESSAGES`); the generated code returns right after it. Fields 90–92 (`expect_num`, `subscript_num`, `iter_begin_num`) move numbers out of boxes (below); 93 / 94 (`cond_binop`, `is_type_ic`) answer comparisons, `in`, `===` and `x is T` as 0 / 1 without boxing a bool (`gen_cond` for conditions, `bool_result_is_sound` for values — a class's `__eq__` may return a non-bool although the type checker infers `bool`). Fields 95–97 (speed_plan.md 2-13) call builtins **by number** (`FastBuiltin` in `src/interpreter/eval/builtin_fast.rs`; the numbers are baked into `.arc`, so append only): `call_fast_builtin(id, argv, n)`, `num_of(h, id)` (raw `int`/`float`/`ord`), `str_of_float`. The codegen (`gen_conversion` / `emit_plain_builtin_call` in `expr/builtins.rs`) emits them only for `plain_builtin` names; a conversion between native numbers is a single instruction (`llvm.fptosi.sat`). Fields 98–99 (2-14) read a module global through a per-site cell holding its slot number (`get_global_ic`; `get_global_num` unboxed when the static type of a top-level `let`/`mut`/`const` is a number). A top-level `const` number/bool declared **before** the reading function is a literal: the type checker writes it on the `Expr::Ident` node (`ast::ConstCell`, shared with the VM). Fields 100–102 (2-4) call methods of builtin values by number (`FastMethod` in `src/interpreter/classes/fast_methods.rs`, append only): `call_method_fast`, and `list_push` / `list_push_num` for `xs.append(v)` which push nothing. The codegen (`emit_fast_method`) uses them when `value_ty` says the receiver is a builtin value. Field 103 `str_concat(first, parts, n)` (2-2, `gen_concat` in `expr/ops.rs`) builds a whole chain of string concatenations / an f-string / `s += ..` in one call: literals go by pointer + length and numbers unformatted. Field 104 `fn_typed_ptr(fn_h, shape)` (2-12, `gen_fn_value_call` in `expr/calls.rs`) returns the address of the typed variant of a function value when its signature matches `shape` (2 bits each from the low end: return type, parameters; 1 = int, 2 = float), else 0 and the generated code falls back to `call_fn`; field 105 `typed_error(err)` records the exception of such a call. A module's own function values carry their compiled entry (`FnValue::native`). Keyword arguments and omitted constant defaults of a callee known at compile time become plain positional arguments (`llvm_codegen/call_args.rs`); other defaults (globals, calls, lists) are bound at the call as before. Fields 106 `subscript_lit_num`, 107 `subscript_key` and 108 `contains_key` (2-15) take an unboxed key — a raw int, or the pointer and length of a literal string — so `d["name"]`, `xs[i]` and `"name" in d` build no key value (`raw_key` in `num.rs`); they and fields 14 / 91 / 93 share `ops/item_fast.rs` with the VM. Calls on a receiver typed as a trait of this module, and binary operators whose left operand is a class of this module, are guarded direct calls (2-16, `expr/dispatch.rs`: up to 4 implementing classes, `CB_METHOD_GUARD` each, then the old callback). Field 109 `enum_member_ic` remembers an enum member per site (per thread, tagged with `Interpreter::uid`) and field 110 `eq_enum_member` compares a value with one without pushing it. Field 111 `num_field_read_ptr` (2-5) returns the address of the number inside a boxed field slot; generated code remembers it per (local variable, field, read/write) and drops it after any other call or a store to the variable (`slot_field_ptr` / `finish_block_cache` in `context.rs`). Field 112 `construct_args` (2-6, `emit_construct_args`) constructs like `construct_ic` but takes numbers unboxed (`ArArg { kind, a }`) and, for a class with a synthesized `__init__`, stores straight into the new instance without an argument list (`Interpreter::construct_direct`, shared plan `AutoInitPlan`); field 113 `assign_attr_fresh` is `assign_attr_ic` for a value in a fresh slot: the value is taken out of its slot, so an unshared one is stored without a copy. Field 114 `set_item` (2-7) is `obj[key] = v` (key as in `subscript_key`; value kind 0 handle / 1 int / 2 float bits / 3 fresh slot; slow path = the VM's `set_item_fast` → `eval_setitem`). Field 115 `elem_num_ptr` returns the address of a number inside a list / dict element (null unless the element is a number of that kind): `xs[i] = <num>` and `xs[i] op= <num>` write through it when the static element type is that number and, for a compound assignment, evaluating the container and the key has no effect (`pure_container` / `effect_free_value`; otherwise they are evaluated twice like the VM). Field 116 `unpack` (2-20) unpacks a tuple into an array by a spec string (`let` / `mut` / `for` variables, numbers unboxed, `_`, the rest) with the VM's checks; its `S` mode only checks that a `for` variable does not receive a Python object (known_bugs.md #60). Field 117 `iter_begin_items` lays out a dict's keys and values alternately for `for k, v in d.items()`; `enumerate(<list / str / dict>)` is a counter next to the ordinary loop (`gen_unpacking_for` in `stmt.rs`). A loop's per-round prologue goes through `gen_loop_body`'s `head` so that its pushes are rewound with the body. Fields 118 / 119 `subscript_slice` / `set_slice` (2-21) read and assign `obj[b:e:s]` with 2-bit bound kinds (omitted / raw int / handle), sharing `slice_fast` (`ops/item_fast.rs`) with the VM's `Op::SubscriptSlice`. Field 120 `make_seq` (2-26) builds list / tuple / set literals from `ArArg`s (numbers unboxed; an all-number literal is a constant in the DLL); a list or tuple of plain values needs no binding callback (`plain_seqs`). Field 121 `raise_value` raises an exception **value** through the VM's `vm_raise` (known_bugs.md #62; the old field 28 passed only a class name and a message string). Fields 122–125 (speed_plan.md 2-23) implement `try`: `catch_exception` turns the pending error into the exception value and starts handling it (`vm_begin_handling`, the VM's landing pad), `exc_match(h, type, alias)` is the VM's `ExcMatch` plus the `as e` binding check for Python objects, `end_handling` leaves the handling (the VM's `PopTry` on a handling entry, known_bugs.md #63), and `pending_flag` returns the address of the thread's "an error is pending" flag (`ErrorSlot` in `native_api/mod.rs`; set and cleared only by `ErrorSlot::set` / `take`), which a function with a `try` reads instead of calling `exc_pending`.
+⚠ Fields 50–125 are documented on the struct itself (`src/interpreter/native_api/mod.rs` `ArCallbacks`). Field 89 `zero_div(kind)` raises the `ZeroDivisionError` of a native division (`emit_zero_guard`, known_bugs.md #43; the message table is `interpreter::ops::ZERO_DIV_MESSAGES`); the generated code returns right after it. Fields 90–92 (`expect_num`, `subscript_num`, `iter_begin_num`) move numbers out of boxes (below); 93 / 94 (`cond_binop`, `is_type_ic`) answer comparisons, `in`, `===` and `x is T` as 0 / 1 without boxing a bool (`gen_cond` for conditions, `bool_result_is_sound` for values — a class's `__eq__` may return a non-bool although the type checker infers `bool`). Fields 95–97 (speed_plan.md 2-13) call builtins **by number** (`FastBuiltin` in `src/interpreter/eval/builtin_fast.rs`; the numbers are baked into `.arc`, so append only): `call_fast_builtin(id, argv, n)`, `num_of(h, id)` (raw `int`/`float`/`ord`), `str_of_float`. The codegen (`gen_conversion` / `emit_plain_builtin_call` in `expr/builtins.rs`) emits them only for `plain_builtin` names; a conversion between native numbers is a single instruction (`llvm.fptosi.sat`). Fields 98–99 (2-14) read a module global through a per-site cell holding its slot number (`get_global_ic`; `get_global_num` unboxed when the static type of a top-level `let`/`mut`/`const` is a number). A top-level `const` number/bool declared **before** the reading function is a literal: the type checker writes it on the `Expr::Ident` node (`ast::ConstCell`, shared with the VM). Fields 100–102 (2-4) call methods of builtin values by number (`FastMethod` in `src/interpreter/classes/fast_methods.rs`, append only): `call_method_fast`, and `list_push` / `list_push_num` for `xs.append(v)` which push nothing. The codegen (`emit_fast_method`) uses them when `value_ty` says the receiver is a builtin value. Field 103 `str_concat(first, parts, n)` (2-2, `gen_concat` in `expr/ops.rs`) builds a whole chain of string concatenations / an f-string / `s += ..` in one call: literals go by pointer + length and numbers unformatted. Field 104 `fn_typed_ptr(fn_h, shape)` (2-12, `gen_fn_value_call` in `expr/calls.rs`) returns the address of the typed variant of a function value when its signature matches `shape` (2 bits each from the low end: return type, parameters; 1 = int, 2 = float), else 0 and the generated code falls back to `call_fn` (for a `let` function parameter the address is taken at the first call and kept in an entry slot per shape, `fn_typed_ptr`, 3-21 ⅱ; numbers read ahead into `preread_fields` count as numeric arguments, `preread_num_ty`); field 105 `typed_error(err)` records the exception of such a call. A module's own function values carry their compiled entry (`FnValue::native`). Keyword arguments and omitted constant defaults of a callee known at compile time become plain positional arguments (`llvm_codegen/call_args.rs`); other defaults (globals, calls, lists) are bound at the call as before. Fields 106 `subscript_lit_num`, 107 `subscript_key` and 108 `contains_key` (2-15) take an unboxed key — a raw int, or the pointer and length of a literal string — so `d["name"]`, `xs[i]` and `"name" in d` build no key value (`raw_key` in `num.rs`); they and fields 14 / 91 / 93 share `ops/item_fast.rs` with the VM. Calls on a receiver typed as a trait of this module, and binary operators whose left operand is a class of this module, are guarded direct calls (2-16, `expr/dispatch.rs`: up to 4 implementing classes, `CB_METHOD_GUARD` each, then the old callback). Field 109 `enum_member_ic` remembers an enum member per site (per thread, tagged with `Interpreter::uid`) and field 110 `eq_enum_member` compares a value with one without pushing it. Field 111 `num_field_read_ptr` (2-5) returns the address of the number inside a boxed field slot; generated code remembers it per (local variable, field, read/write) and drops it after any other call or a store to the variable (`slot_field_ptr` / `finish_block_cache` in `context.rs`). Field 112 `construct_args` (2-6, `emit_construct_args`) constructs like `construct_ic` but takes numbers unboxed (`ArArg { kind, a }`) and, for a class with a synthesized `__init__`, stores straight into the new instance without an argument list (`Interpreter::construct_direct`, shared plan `AutoInitPlan`); field 113 `assign_attr_fresh` is `assign_attr_ic` for a value in a fresh slot: the value is taken out of its slot, so an unshared one is stored without a copy. Field 114 `set_item` (2-7) is `obj[key] = v` (key as in `subscript_key`; value kind 0 handle / 1 int / 2 float bits / 3 fresh slot; slow path = the VM's `set_item_fast` → `eval_setitem`). Field 115 `elem_num_ptr` returns the address of a number inside a list / dict element (null unless the element is a number of that kind): `xs[i] = <num>` and `xs[i] op= <num>` write through it when the static element type is that number and, for a compound assignment, evaluating the container and the key has no effect (`pure_container` / `effect_free_value`; otherwise they are evaluated twice like the VM). Field 116 `unpack` (2-20) unpacks a tuple into an array by a spec string (`let` / `mut` / `for` variables, numbers unboxed, `_`, the rest) with the VM's checks; its `S` mode only checks that a `for` variable does not receive a Python object (known_bugs.md #60). Field 117 `iter_begin_items` lays out a dict's keys and values alternately for `for k, v in d.items()`; `enumerate(<list / str / dict>)` is a counter next to the ordinary loop (`gen_unpacking_for` in `stmt.rs`). A loop's per-round prologue goes through `gen_loop_body`'s `head` so that its pushes are rewound with the body. Fields 118 / 119 `subscript_slice` / `set_slice` (2-21) read and assign `obj[b:e:s]` with 2-bit bound kinds (omitted / raw int / handle), sharing `slice_fast` (`ops/item_fast.rs`) with the VM's `Op::SubscriptSlice`. Field 120 `make_seq` (2-26) builds list / tuple / set literals from `ArArg`s (numbers unboxed; an all-number literal is a constant in the DLL); a list or tuple of plain values needs no binding callback (`plain_seqs`). Field 121 `raise_value` raises an exception **value** through the VM's `vm_raise` (known_bugs.md #62; the old field 28 passed only a class name and a message string). Fields 122–125 (speed_plan.md 2-23) implement `try`: `catch_exception` turns the pending error into the exception value and starts handling it (`vm_begin_handling`, the VM's landing pad), `exc_match(h, type, alias)` is the VM's `ExcMatch` plus the `as e` binding check for Python objects, `end_handling` leaves the handling (the VM's `PopTry` on a handling entry, known_bugs.md #63), and `pending_flag` returns the address of the thread's "an error is pending" flag (`ErrorSlot` in `native_api/mod.rs`; set and cleared only by `ErrorSlot::set` / `take`), which a function with a `try` reads instead of calling `exc_pending`.
 
 ⚠ `to_int` (22) / `to_float` (23) accept numbers only (`float` truncates, `bool` is 0 / 1); a non-number (`None`, `str`, `list`, `Ptr` …) sets a TypeError and returns 0 (7-12 — it used to return 0 silently). New fields go **at the end**: the cpp / rs wrappers declare a prefix of the struct and the LLVM code indexes it.
 
@@ -370,7 +461,10 @@ A `_fast` variant is only emitted if:
 - At least one parameter is a class instance with typed (`int`/`float`) fields
 - That parameter is never written in the function body (purity analysis via `body_writes_param`)
 
-#### `@f_blk` (internal — block-pointer variant of a raw-layout class's method, copy_alloc_speed_plan.md 7-14)
+#### `@f_blk` (internal — block-pointer variant of a raw-layout / slot class's method, copy_alloc_speed_plan.md 7-14)
+
+All of it lives in `llvm_codegen/blk.rs` (candidates `blk_sig_of`, body `emit_fn_blk`, `self.f` / `self.c.f` access and
+inner calls, call sites `emit_blk_method_call`; split out of mod.rs / context.rs / function.rs / expr/methods.rs on 2026-12-06).
 
 `mut self` arrives as the instance's block address (`ptr %_bp_self`) and its fields are read/written with plain
 `load` / `store` (no init/immutable checks); `let self` and `let` class params of raw-layout classes arrive flattened
@@ -381,11 +475,73 @@ from `blk_ok`, which `generate_llvm_module` re-generates around) if the body nee
 
 Call sites (`emit_blk_method_call`): receiver and class args must be locals or `local.attr`; numeric args must be
 `numeric_leaf`. The code fetches each block (remembered `%_ip_x` / `%_apN`), then checks: non-null; all init bits set;
-for `mut self` the IMMUTABLE bit clear; for a guarded receiver the head's `class_id` equals the guard cell (the desc
+for `mut self` the IMMUTABLE bit clear (init / IMMUTABLE are read from the flags word, `block::FLAGS_OFFSET`); for a guarded
+receiver the block's class word (`block::CLASS_OFFSET`, the `ClassPtr` address) equals the guard cell (the desc
 match alone cannot tell the main program's `V` from a module's `V` with the same fields); if a flattened non-receiver
 arg is a `mut` value, no `__copy__` class exists (`CB_COPY_HOOKS`). Pass → `call @X_blk`; fail → the normal path
 (`gen_method_call_expr`), which first fills the IC cells of null nested blocks and the empty guard cell so later
 calls pass. `scripts/native_ir_abi_check.py` checks `_blk` calls too.
+
+**Slot classes and calls inside `_blk` bodies (object_memory_plan.md 3-1 ⅵ ④).** Methods of all-public static-slot
+classes (`slot_classes`) are candidates too: `mut self` → `BlkOp::Ptr`, `let self` → `BlkOp::Ref` (block address,
+read-only: `blk_self_mut` is false and `self.f = v` drops the variant). In a `_blk` body, `self.c` where `c` is an
+`Inst` slot reads the child block address straight from the slot (`emit_blk_child_ptr`; `self.c.f` reads/writes via
+`emit_blk_child_read` / `emit_blk_child_write`), and a method call on `self` / `self.c` calls the callee's `_blk`
+(`emit_blk_inner_call`: `Ptr`/`Ref` from `self` or a child, `Flat` from a block or a flattened param's pre-reads, numbers
+evaluated first). Each child the body walks is a `BlkChildReq` (attr, class, writes); a call on `self` adds the
+callee's requirements, a call on `self.c` requires a callee with none (depth 1). Requirements are found while
+generating (`blk_reqs_found`) and fed back through the `generate_llvm_module` fixpoint (`blk_reqs`, grows only). A call
+site whose callee has requirements needs a local receiver and, after the receiver checks, loads each child from the
+receiver's slot and checks: class word = a per-site cell (non-zero), all child init bits, and IMMUTABLE clear if
+`writes`. The slow path fills an empty cell (`CB_GET_ATTR_IC` for the child, then `CB_INST_BLOCK` with the child's
+table). `calls_only_intrinsics` accepts `@*_blk` callees. Gate: `gate/ffi/blk_slot_class.ar`.
+
+**Bodies that may raise (3-1 ⅵ ④ ②).** A `_blk` body may call the callbacks that only record an error
+(`blk_allowed_cb`: `CB_INT_OVERFLOW`, `CB_ZERO_DIV`; `call_cb` does not set `blk_failed` for them) and the pure helpers
+`BLK_PURE_HELPERS` (`@_tl_idiv` …); `calls_only_intrinsics` follows the `%ArCallbacks` field registers to allow exactly
+those. After the error the body returns the marker at once (`-2` / `0.0`, `emit_exception_return`). The variant goes into
+`fn_fails` / `fn_overflows` under `blk_fail_key(sym)` (`X#blk`; `emit_fn_blk` counts its own sites and restores the
+counters), and every `_blk` call (outer fast path and inner calls) is followed by `check_exc_after_call(blk_fail_key(..))`:
+marker → pending flag → leave. The `_blk` call still keeps the remembered blocks (`cb_field_of_call`): after an error the
+code leaves (or jumps to `except`) before using them. Gate: `gate/ffi/blk_overflow.ar`.
+
+#### `@f$as.C_impl` (internal — trait / protocol parameters specialized to a class, object_memory_plan.md 3-4 ⅰ)
+
+All of it lives in `llvm_codegen/spec.rs` (`plan`, `SpecPlan`). For a free function (not `gen` / lifted / `$len` / one with
+lifted nested fns, no defaults or variadics) whose `let` params are annotated with a trait / protocol declared once at the
+top level of the module (no type params), every in-module call `f(..)` (positional args only) whose args at those positions
+have a static type that is a class of this module (declared once, no type params) gets a variant `{sym}$as.{C}`
+(`$as.C1.C2` for two params): an `EligibleFn` with the same body (the AST is shared) and the params' annotations rewritten
+to the class, so every concrete-class path applies (`param_classes` unguarded reads, `_fast`, direct method calls). The
+call table is keyed by (caller symbol, address of the call's `func` expr); inside a variant the caller's base symbol is
+used (`GenCtx::spec_callee`, `spec::base_symbol`). Variants are not exported and have no `_tl` (the VM calls the original,
+which stays compiled as before); at most 16 per function in call-site order (D-10), later combinations call the original.
+`callee_fn_name` strips `$as.…`. `scripts/native_ir_abi_check.py` accepts `$` / `.` in symbols. Gate: `gate/ffi/native_spec.ar`.
+
+Block addresses (3-4 ⅱ): a class whose bases are only traits that declare no instance fields (`field_less_traits`) has the
+same runtime slot order as a class without bases (`build_field_index` puts trait fields first), so `static_slot_layout(..,
+field_less_bases, ..)` gives it a slot layout (raw layouts stay base-less only) and its methods get `_blk`. A `let` param used
+only as a `_blk` receiver is an address param (`addr_param_class` falls through to `param_paths_readable` when
+`param_field_uses` is `None`), so `f$as.C_pre(.., ptr %_bpaN)` calls `C__m_blk`. The caller's local scan (`Scan::args`
+keeps the call's `func` address) resolves the variant via `GenCtx::spec_callee_at`, so `let` locals are passed by address.
+
+Type tests (3-4 ⅲ): where a param's class is static (`param_classes`, so variants and class-annotated params), `x is T`
+(`Expr::IsType`) and `match (x):`'s `is T:` arms (`MatchSubject.class`) fold to constants when `T` is a class or trait of this
+module declared once without type params (`DispatchTables::static_is_type`: same class name, or a trait in the class's bases).
+Protocols and local names are tested at run time (`is_type_of_class`).
+
+`mut` params and passing on (3-4 ⅳ ①②): a `mut` param is specialized when no body (nested fns / `gen` / `async` included)
+rebinds its name (`spec::rebinds`). Each variant's body is walked again: a call that passes a specialized param on (`g(s)`) is
+mapped under the **variant's** symbol to `g$as.C`; `spec_callee_at` looks up `(lift_fn, addr)` first, then the base symbol.
+Methods (3-4 ⅳ ③): a method of a once-declared class (has `self`, not a dunder) is specialized too (`C__m$as.X`, keeps
+`class_name`). The receiver's class comes from `self`, a variant's specialized param, or the static type. Method calls are keyed
+by the call's `args` address; codegen resolves the symbol with `GenCtx::method_callee(class, method, args)` on the direct-call
+paths (`gen_method_call_expr`, `gen_call`, `gen_addr_method_call`, the `_blk` paths). The `$len` path and `owned_locals`'
+receiver-argument scan still use the original method (args are not passed by address; the variant's entry takes the block).
+Unions (3-4 ⅴ): a `Union[..]` / `A | B` param (`spec::union_members`) is specialized to the member an argument statically is
+(`int` / `float` — numeric literals included — or a module class): `f$as.int` takes a raw `i64`. `Callee::accepts` says per
+position what may specialize it. `gen_call`, the addr-param path and `str_ret_call` (`@f_str`) also resolve variants. `x is T`
+also folds for `int` / `float` params (`GenCtx::param_scalars`, filled by `set_param_types`).
 
 #### `@f_typed` (public — 統一 typed ABI、zero-TLS)
 
@@ -562,6 +718,23 @@ outermost call's `func` node), and the miss of a checked nested assignment (belo
 into a local (`handle_store_log` grew) is not rewound and counts as before. A handle result that is used is never
 inside a region.
 
+**Self-rewinding bodies (object_memory_plan.md 3-14 ⅱ, `llvm_codegen/self_rewind.rs`).** A function whose result is
+not an arena slot (`int` / `float` / `bool` / `None` annotation, not typed mode) rewinds its own pushes, so it stays out
+of `pushing_fns` and callers emit a bare `call`. The body keeps a slot `%_fsr` (−1 at entry): before every counted push
+site (`GenCtx::note_push` / `call_cb`) `@_ar_lazy_save` takes a save point once (`@_ar_take_save`, `noinline cold`);
+any other save point taken in the body (loops, fallback regions, calls) is written into the slot while it is still −1
+(`sr_note_save`); `@_ar_lazy_rewind` before every `ret` compacts to the slot when it was taken. Slot accesses are
+`volatile` (promoting it to a register cost spills in hot loops). A body with **no push-free path to a `ret`**
+(`pushes_on_every_path`) gives up: the lines tagged `; sr` are stripped and the function goes back into `pushing_fns`
+(callers wrap it as before) — measured slower otherwise. `_fast` variants never give up (callers look at `_impl`'s
+`pushing_fns` entry). Calls from the VM (`_tl`) rewind too (a thread-local "called from the VM" mark saved 378 of
+229k arena callbacks in gate and cost 5 % on k4). Gate: `gate/ffi/self_rewind.ar`.
+Owned-return bodies (`@f_own`, 3-14 ⅴ) self-rewind too: every `ret { ptr, i64 }` goes through `@_ar_lazy_rewind_own`, which
+compacts keeping only the result handle (0 on the by-address path). They stay in `pushing_fns` (the handle path leaves its
+result) but are also listed in the fixpoint set `own_rewinding_fns`; `call_own` then takes no save point, counts one push site
+(`note_own_call_before`) and ORs "block is null" into the enclosing loops' dirty marks (`note_own_call_after`), so a loop doing
+`p = make(i)` no longer runs `CB_COMPACT_MANY` every round. Gate: `gate/ffi/native_own_rewind.ar`.
+
 **Checked nested assignment (7-17 ②).** `a.b.x = <expr>` where `a` is a local, `a.b` a raw-layout class and `<expr>`
 only literals, numeric locals and reads `L.f` / `L.c.f` of raw-layout numeric fields combined with `+ - *`
 (`checked_num_ty`): the target's and every read receiver's block is fetched first (`CB_ATTR_BLOCK` /
@@ -585,6 +758,11 @@ value is not observable. (`emit_nested_field_assign`, 8-7, still covers values t
 - `ar_bind_value` with `FRESH_BIT` binds an unshared instance (no `__freeze__` when freezing) or a list of plain scalars in
   its slot (`Interpreter::bind_fresh_in_place`), without moving it out and back.
 - ⚠ A register in `fresh_regs` may be consumed by one use only: the slot is emptied by that use.
+- ⚠ A `mut` variable passed to a class construction is **never** marked fresh, even when the code never reads it again
+  (user's decision 2026-12-06: an interactive window may still read the variable). A last-use analysis that moved it was tried
+  in 3-7 and removed; `gate/ffi/mut_arg_copy.ar` and the unit test `mut_variable_args_are_never_marked_fresh` keep it out.
+- Instance blocks are allocated without zero-fill (3-7): only the bit arrays, the head words and raw fields are zeroed; a slot
+  without its init bit is never read. A synthesized `__init__` plan writes its mutability bits per word (`mut_words`).
 - `src/readonly_fns.rs`: constructing a *scalar class* (fields `int` / `float` / `bool` / `str`, synthesized `__init__`, no
   base / template / decorator) and returning such a new object keep a function read-only, so a program whose operators
   return `Vec2(..)` keeps the copy elision of `let self` / `let` parameters (2-6). Names also bound to something else at a
@@ -600,6 +778,27 @@ When nothing is kept, a `for` over an iterator merges the rewind into the next r
 loop rewinds (`new_loop_fuse_slot` / `loop_fuse_slot`), so one callback per round instead of two. `break` skips the
 header, so the last round's values stay until the enclosing rewind (as before). The fetch moves the element out of the
 iterator's snapshot (`NativeIter::Items`) instead of cloning it.
+Only rounds that pushed are rewound (object_memory_plan.md 3-14 ⅳ): a rewinding loop has an `i8` mark `%_ldN` (`loop_dirty`, parallel
+to `loop_stack` and truncated with it in `emit_finallys`), cleared just after the save point; every push site (`note_push` →
+`mark_loops_dirty`) sets the marks of all enclosing rewinding loops, and the latch calls `CB_COMPACT_MANY` (clearing the mark) only
+when it is set. A body that pushes only on fallback paths no longer pays the callback every round. Marks of loops that end up not
+rewinding (no push site, or the fused `CB_ITER_NEXT_AT` form) are dead stores LLVM removes. Pushes `push_sites` stops counting
+(fallback regions, copy callbacks) still set the mark — at worst the old per-round rewind. Gate: −20k of 200k `COMPACT_MANY`
+(the rest are real pushes: discarded constructions, VM-boundary calls, calls of functions that may push — the caller cannot tell).
+Fused headers honour the mark too (3-14 ⅵ): `new_loop_fuse_slot` also allocates the loop's mark `%_itsaveNd` (`fuse_dirty`), which
+`gen_loop_body` uses as the loop's dirty mark; the run-reading headers (`emit_for_next`'s run branch, `emit_run_next`) call
+`emit_fused_rewind`, which compacts only when the slot holds a save point **and** the mark is set. The one-by-one
+`CB_ITER_NEXT_AT` header still passes the save point (fetch and rewind are one callback).
+
+**Calls inside a rewinding loop (object_memory_plan.md 3-1 ⅴ ③).** `loop_stack` entries carry a third field: whether the
+loop rewinds every round (`pre_pos` reachable, not a typed variant). In such a loop body, a direct call (`call_impl`) to a
+pushing callee that returns a handle skips its own `CB_ARENA_SAVE` / `CB_ARENA_COMPACT` and counts one push site instead
+(`loop_rewinds_calls`): the callee's temporaries and the result go with the loop's rewind (latch or next fetch), and a result
+stored into an outer local is kept through `handle_store_log` like any other handle. The `let self` / `let` copy of such a
+call takes no save point either (`CallSave::Loop`, chosen in `copy_for_let`; the copy then counts as a push). Calls that
+return `int` / `float` keep their rewind (deferring would turn the caller into a pushing function), and so do calls in
+`while` conditions (outside `loop_stack`), typed / `_blk` variants and calls outside loops. `break` / `return` /
+`block_return` leave the last round's values until the enclosing rewind.
 
 **Handle runs (copy_alloc_speed_plan.md 7-20).** A `for` (statement or expression) starts with `CB_ITER_BEGIN`
 (field 87, `emit_for_begin`) instead of `iter_from`. For the types that are copied when the loop starts (list / tuple /
@@ -660,6 +859,418 @@ The list per method (`pre_lists`) is what the previous round of the `generate_ll
 — the receiver is the fresh value of `%_al_self` and `m` takes `mut self` (no copy) — loads the caller's slots for
 the same pairs right before the call (`call_impl`; an intervening call has already nulled them) and calls `@m_pre`.
 Other receivers use `@m_impl`. `native_ir_abi_check.py` checks `_pre` calls too.
+
+**Handing the receiver's own block (object_memory_plan.md 3-1 ⅱ).** A non-generator method of a class with a block
+table (`block_readable_class`: raw or slot class; the set is `GenCtx::self_block_fns`, recomputed each round) has a
+`_pre` variant even with no child pairs, and its first extra parameter is `ptr %_bps` — the caller's checked block of
+the receiver (or null). The entry pre-read of `self` uses it instead of `CB_INST_BLOCK` unless it is null or an error
+is pending (`emit_passed_self_block`), and the `; @pre-blocks` marker stores it into `%_ip_self`. Callers pass the
+receiver variable's block (the guard's checked block, else `emit_block_ptr`) when the receiver is a fresh local
+variable; otherwise null. When a `mut` receiver goes to a `let self` method (`copy_for_let` may copy), the block is passed
+through `select i1 (icmp eq i64 %passed, %orig), ptr %blk, ptr null` (3-1 ⅴ ④): a copy is always pushed to a new
+handle, so an equal handle means the read-only path passed the same instance. ⚠ Before ④ such calls always passed null
+and the callee refetched the block (`CB_INST_BLOCK`), twice per round in k4. Children are still passed only for
+`self.m(..)` of a `mut self` method (`PreArgs::children_from_self`).
+
+**Inline method guard (3-1 ⅱ).** A guarded call (`emit_method_guard`) to such a method on a fresh local variable first
+loads the variable's block and compares word 1 (the class descriptor address) with the guard cell (`CB_METHOD_GUARD`
+stores the descriptor address there) and, for `mut self`, the `IMMUTABLE` bit of word 2; on a match it calls the
+direct variant without the callback, else it falls back to `CB_METHOD_GUARD`. Var block slots (`%_ip_x`) survive
+other calls, under the invariant **"while an error is pending, every var block slot is null"** (known_bugs.md #26,
+3-1 ⅵ ②): `finish_block_cache` inserts, right after every call that may push an error (`CallKind::Other`), a read of
+the per-thread pending flag (`*%_pfv`, cached in `@_pf` via `CB_PENDING_FLAG`, fetched once per function) and a
+`select` that nulls each `%_ip_x` when it is set (registers `%_pfk` / `%_pfn` / `%_pfo` / `%_pfs`); the pinned-loop
+seed (`FOR_BLOCK_MARK`) and the entry block (`emit_passed_self_block`) also store null while an error is pending. A
+use then only checks `slot == null` and refetches (`CB_INST_BLOCK` returns null while an error is pending). Before
+ⅵ ② each use read the flag (90 reads in `sim_core`, per use rather than per call).
+
+**Pinned loop variables (3-1 ⅱ ⑤).** `for x in <list[C]>` where `C` has a block table and the body uses `x` only as
+`x.attr` (read / write target) or as the receiver `x.m(..)` — no bare `x`, no rebinding, not mentioned in nested
+definitions (`pinned::uses_only_members`), and every compiled `C.m` it calls is in `GenCtx::pinned_safe` (methods that
+use `self` the same way, a fixpoint over `self.m2(..)`; methods that are not compiled are fine — the VM copies the
+receiver) — enters through field 130 `iter_begin_pinned` (`stmt.rs::pinned_loop_class`, 4-word `out`). For an address
+store (`list[C]`, 3-1 ⅲ ④) the callback **shares** the list's run (`ObjRun` → the `repr(C)` head `ObjBuf`, shared as `ObjShare`; a write to the list
+copies the run first, `ObjRun::unique`) after checking only the first element (which fills the loop's cell); for a
+`Value` store it snapshots the elements when all match the table. Either way the iterator is
+`NativeIter::Pinned(ObjShare)` (`InstRef` is `repr(transparent)`, so the run is an array of block addresses)
+and the callback hands out a **pinned slot**
+(`native_api/arena_store.rs`: handles `PINNED_BASE + k`, outside the arena `Vec`, never truncated or moved by
+`compact_kept`, slot = number of `Pinned` iterators below it, 64 slots). The slot's value is an unowned
+`Value::Instance` alias; each round the generated code writes the element's block address into the alias's `InstRef`
+(`out[2]`), sets `x` to the slot handle (`out[3]`) and seeds `%_ip_x` with the block (`; @for-block` marker, replaced
+in `finish_block_cache`) — but only if the block's word 1 equals the loop's cell and word 0's write-borrow bit is clear;
+otherwise `%_ip_x` starts empty and the uses refetch through `CB_INST_BLOCK`. Otherwise (`out[2] == 0`) the run is the usual handle run. ⚠ The slot handle must never
+outlive the loop (the alias may dangle afterwards) — that is what the use restriction guarantees. `Arena::get_mut`
+refuses pinned handles (debug assert).
+
+**Typed list stores (3-1 ⅲ).** `ListData` keeps `list[float]` / `list[int]` as `f64` / `i64` runs and lists whose element
+type is a named type (class, trait…) as an address run (`Store::Obj(Vec<InstRef>)`, `ListElemKind::Obj`; a non-instance
+written into it widens it to `Value`s). The kind comes from the type checker (`ElemKindCell` on `Expr::List` / the
+comprehension `ForExpr`). Generated code passes it to field 131 `make_seq_of` (field 120's arguments plus the kind) for
+typed list literals, typed empty `[]` and comprehension accumulators (`GenCtx::call_make_seq` / `empty_list_of`);
+untyped lists, tuples and sets still use field 120 / 4.
+
+**Construction results as values (3-1 ⅳ ①).** `GenCtx::built_regs` holds the registers that are the result of a class
+construction (`CB_CONSTRUCT_IC` / `CB_CONSTRUCT` / `CB_CONSTRUCT_ARGS(_BUILT)` and `emit_direct_construct`). `xs.append(C(..))`
+passes 2 to `CB_LIST_PUSH` (1 = merely fresh), and a construction with such an argument calls field 132
+`construct_args_built` (field 112's arguments plus a mask, bit i = argument i). The callbacks skip the deep "shared?" walk
+(`is_unshared`) of the stored value when `Interpreter::is_fresh_construct_unshared` holds — one outer reference, and a class
+whose synthesized `__init__` stores directly (`AutoInitPlan::fresh_unshared`: every store copies a shared value, so nothing
+inside is shared). `__copy__` and un-freezing still run (`copy_value_held_known`). Older exes read `2` as `1`.
+
+**Slot classes built in generated code (3-1 ⅳ ②).** `emit_slot_construct` (`expr/calls.rs`) builds a slot-layout class
+(`slot_classes`) with a synthesized `__init__` (`StaticSlotClass::auto_init`): `CB_NEW_INSTANCE` (field 83; for slot classes it
+also sets the plan's per-slot mutability bits, `Interpreter::new_direct_instance`), then field 133 `init_slots` stores the
+arguments generated code does not write (strings, lists, dicts, bools, variables — `Interpreter::store_auto_rest`, the
+synthesized `__init__` rules; returns 0 without storing anything when the class/plan does not fit or an argument may
+`__cast__`), then generated code writes `float` / `int` arguments and **moves** children it has just built itself
+(`built_blocks`: the child's block address, null if the child took its slow path; same declared class, no `__copy__`) into the
+address slots, adding 1 to the child's count inline (the arena's reference is released at the next compaction), and ORs the
+init bits. Any miss before `init_slots` stored anything falls back to `CB_CONSTRUCT_ARGS(_BUILT)` with the same cell.
+
+**`list` / `str` slots passed by address (3-1 ⅴ ①).** For `x.f` where `x` is a name and `f` a `list` / `str` slot of a
+slot-layout class (`ref_slot_field`), `gen_ref_slot_read` (`expr/fields.rs`) evaluates `x`, takes its block
+(`emit_block_ptr`) and, if the slot's init bit is set, yields the slot's address instead of pushing the value into the arena
+(`emit_ref_slot_addr`: `(ptr addr | null, i64 handle | 0)`; on a miss it reads with `CB_GET_ATTR_IC` as before). The consumers
+take both and use the handle only when the address is null: `x.f.append(<num>)` → field 134 `list_push_num_at`,
+`x.f.append(<value>)` → 135 `list_push_at` (clones the list ref first: `__copy__` may run user code), `for e in x.f` over
+`list[int]` / `list[float]` → 136 `iter_begin_num_at`, and a concatenation part (also `str(x.f)` from an f-string) → part kind
+4 (`ArTextPart::a` = the `SharedText` slot) with field 137 `str_concat_at` (the same function as 103; a separate field only so
+that older exes refuse the `.arc`). The callback reads the slot when it runs, so a concatenation passes a slot only when every
+later leaf is inert (`concat_leaf_inert`: literals, names, declared fields of unguarded receivers, builtin `str` / `format` of
+them); `self.name + self.rename(..)` reads `self.name` first as before. Not used in `_blk` bodies or for Python attribute reads.
+A `for` over such a `list` slot enters by address too (3-1 ⅴ ②, `emit_for_begin`'s `slot`): field 138 `iter_begin_pinned_at`
+(field 130's pinned entry; when it cannot pin it takes 139's path) and field 139 `iter_begin_at` (field 87). Unpacking `for`s
+and comprehensions still read the field.
+
+**Owned / borrowed addresses (object_memory_plan.md 3-9, `llvm_codegen/owned.rs`, D-8's wrapping stage).** The skeleton for
+generated code holding objects (instances, `list` / `dict` / `set`, string boxes) by the address of their reference-count word
+(`value/owned_addr.rs`: `HeapKind` codes, rebuilding Rust references from an address). `Addr` = register + `Own::Owned` (holds
+one count) / `Own::Borrowed` (counts nothing) + static `ObjTy`. **Only `emit_rc` emits count changes**: a relaxed load, the
+fast path when the word is not shared, alive and below the limit (retain: count ≥ 1, release: count ≥ 2), else field 140
+`obj_rc_slow(p, kind, ±1)` (shared → atomic, last reference → free, freed-poison → abort). Owned locals live in `OwnedSlot`s
+(`%_owN`, null at entry), released and nulled at the end of their statement list (`gen_stmts`) and on every exit: `return` /
+`break` / `continue` / `block_return` (via `emit_finallys`' third argument, `loop_owned_depth`, `BlockCtx::owned_depth`), the
+jump to `except` (`TryCtx::owned`) and the error return (`emit_fn_return_after_error`). Conversions: field 141 `obj_to_handle`
+(pushes to the arena) and field 142 `handle_obj` (borrows; null for another kind). ⚠ In 3-9 nothing makes addresses unless the
+module is compiled with `AR_OWNED_ADDR_TEST=1` (`let` / `mut` bindings are then also held in a slot and round-tripped);
+without it the IR is unchanged (`scripts/compare_native_ir.ps1`). Checked by `owned_tests/` (`mod.rs`) (every path to `ret` nulls the
+slots) and `scripts/obj_census.ps1 -OwnedTest`. A `str` address has no handle until D-11 (no length).
+
+**Children built without the arena (3-10 ⅰ, `expr/calls.rs` + `owned.rs`).** In `Body(.., Vec3(..), ..)` where the argument goes into an
+instance slot of the declared class, `mark_owned_children` marks the child call (`owned_build_for`), and the child is built by field 143
+`alloc_instance` as an owned address in a nameless temporary `OwnedSlot` (`owned_built` maps the result register → (block, slot); the
+register is 0 on that path). The parent moves the reference into its slot (no +1, slot nulled); a nested owned parent stores its rest
+with field 144 `init_slots_at`. Any other consumer first calls `settle_owned` (field 145 `obj_give_handle` moves the reference into the
+arena). An exit between building and moving releases through the slot. Modules without this shape keep byte-identical IR (numbering order
+is preserved on purpose). Measured: no speed change on k5.
+
+**Locals held by address (3-10 ⅱ, `owned_locals.rs`).** At each function start `addr_local_candidates(params, body)` scans the body
+(stmt/expr walkers, nested frames included) for `let p = C(..)` / `mut p = C(..)` (positional args, `C` block-readable) declared once,
+whose every other occurrence is `p.f` / `p.f = v` / `p.f op= v` with `f` a number field readable from the block (no bare use, no
+assignment / `freeze`, no use in a nested `fn` / `gen` / `async`; `let` skips classes in `freeze_hook_classes`). `gen_addr_local_decl`
+marks the constructor (`owned_build_for`); if it was built owned, the block moves from the temporary slot into a slot named `p`, the
+variable's `alloca i64` gets the result register (0 on the fast path, the handle on the old path) and `addr_locals[p]` is set.
+Field reads / writes / compound assignments use `BlockSrc::Owned { p, h }` (`block_src_handle` → `owned_inst_handle`: field 141 when
+`p` is non-null, else `h`). Any other read of `p` (`gen_expr` of the name) also goes through `addr_local_handle` (safety net). `let`
+does not freeze the instance (unobservable: only number fields are read). Not active in typed / `_blk` variants.
+Rebinding (3-17): the candidate scan (`allow_rebinds`) keeps a `mut` name rebound as `p = C(..)` / `p = f(..)` / `p = x.m(..)` when every
+rebinding yields a fresh value of the declared class (constructor, owned-returning function or method with a known receiver class).
+`gen_addr_local_rebind` evaluates the value first, moves the new block into the slot (variable 0, or the handle with a null slot on the
+old path), releases the old block and clears the child-block slots (ⅵ). Parameter scans still treat an assigned name as `bad`.
+
+**`let` parameters received by address (3-10 ⅲ, `owned_locals.rs`).** `GenCtx::addr_params[fn]` holds, per parameter, the class of a
+`let` non-`self` parameter that `addr_param_class` accepts: a block-readable class that is in neither `copy_hook_classes` (a temporary
+passed to a `let` parameter is copied, and `__copy__` observes it) nor `freeze_hook_classes`, the parameter is `param_prereadable`,
+and every field the body reads (`param_field_uses`) is a number readable from the block. Such a function's `_pre` variant gets one
+extra `ptr %_bpa{i}` per such parameter, after `[%_bps][%_pb{k}..]`; `_impl` (and method / VM callers) pass null. The entry preread
+uses `emit_passed_param_block` (the passed block if non-null, else `INST_BLOCK(h)`) and reads through `BlockSrc::Owned`, so the
+old path makes a handle from the block when the handle is 0. Callers: a direct call of a module function (`gen_module_fn_call`, also
+from `len(..)` and the early branch in `gen_call`) passes, for such a parameter, the block of a constructor argument of that class
+(built owned, its temporary slot released right after the call — `release_temp_owned`; the slot's store also releases the previous
+block, so a missed release only delays it) or of a `let` address-held local (`addr_local_candidates` accepts a bare positional
+argument only when it is `let` and `addr_params[callee][i]` is its class). `mut` locals are copied as before. Measured (7730U):
+passing `P(..)` 104→46 ns, passing a `let` local 4.7→3.0 ns; kernels unchanged.
+
+**Return values handed over by address (3-10 ⅳ, `owned_returns.rs`).** A free function whose return annotation is a block-readable
+class `C`, whose every `return` (same frame, block expressions included) is a positional `C(..)`, and which has no `try`
+(`owned_ret_class` → `GenCtx::owned_ret_fns`) has its body emitted as `@f_own` returning `{ ptr, i64 }` (owned block, handle):
+`return C(..)` builds the instance owned (3-10 ⅰ) and moves the block out of its temporary slot (`gen_owned_return`: slot forgotten,
+nulled); every other `ret` (end of body, error exits) goes through `ret_handle`, which returns `(null, val)` while `own_ret` is set.
+`@f_impl` (and `@f_pre` when the function has address parameters) become wrappers (`own_settle_wrapper`) that call `@f_own` and turn a
+non-null block into a handle with field 145. Callers mark the call like a constructor (`owned_build_for` on the `func` expression):
+`let p = f(..)` / `mut p = f(..)` address-held locals (`addr_local_candidates` maps `f` to its class) and arguments to address
+parameters (`gen_module_fn_args`). `gen_call_expr` then calls `gen_module_fn_call_owned` → `call_own`, which calls `@f_own`, rewinds /
+checks errors like `call_impl`, puts the block into a temporary slot and registers the result in `owned_built` / `built_blocks`.
+The "all returns are fresh constructions" rule matters: a `mut p = f(..)` bound without a copy must never alias a shared value.
+`return f(..)` (chaining) and methods are not covered. Measured (7730U): `let p = mk(i)` per iteration 66→44–50 ns.
+
+**Discarded constructions (object_memory_plan.md 3-21 ⅰ, `owned_returns.rs`).** An expression statement whose value is unused and which is
+a construction of a class of this module or a call of an owned-returning function (`owned_call_of`; a bare name must not be a local) is
+emitted by `gen_discarded_expr`: it marks the call (`owned_build_for`), and if the result came out in `owned_built`, releases the temporary
+slot at the end of the statement. Nothing is pushed on the arena, so a loop of `Item(i)` needs no per-round rewind either.
+
+**`str` fields written by address (3-21 ⅲ, `str_fields.rs`).** `obj.f = <concatenation>` and `obj.f += <str>` (`obj` a name that is not an
+address-held local, `f` a `mut` `SlotKind::Str` slot of a slot class) evaluate the concatenation parts first, then the receiver, take its
+block (`emit_block_ptr`) and check it like `emit_direct_write` (immutable flag, the slot's init bit, borrow). The fast path passes the field
+itself as the slot of runtime field 9 `str_concat_into`; for `+=` and `obj.f = obj.f + <inert leaves>` the first part is the field, so a box
+held only by the field is appended in place. The slow path is the old `CB_STR_CONCAT(_AT)` + `CB_ASSIGN_ATTR(_FRESH)`. Literal-only values
+keep `MAKE_STR_IC` (it reuses the box). Receivers typed only by annotation (`guarded`) are included (3-21 ⅴ): `CB_INST_BLOCK`
+checks the class descriptor and returns null on a mismatch, which takes the slow path.
+
+**`list[str]` loops over element boxes (3-21 ⅳ, `str_views.rs`).** `for x in xs` (`xs: list[str]`, `x` not yet a name in the function) whose
+body uses `x` only in the string-view forms (`len(x)`, literal comparisons, `int(x)`, concatenation leaves, `s += x`) enters through field 92
+/ 136 with kind `ITER_KIND_STR` (`value::list_data`): the runtime clones each element's `SharedText` into `NativeIter::Texts` (no arena) and
+returns the run of box addresses; each round copies the next address into a borrowed slot registered in `str_slots` (`emit_str_elem_loop`),
+so the `str`-local paths read it. A `raise e` / `return e` that runs at most once per loop entry (not inside a `try` in the body) may read
+`x` as a value through the safety net (field 151); this exemption also applies to character loops. A non-`str` element is a `TypeError`.
+
+**Constructions appended by address (3-10 ⅴ, `expr/methods.rs`).** `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))` where the
+receiver's static type is `list[C]` (`NamedInstance` equal to the constructed class, `C` not in `copy_hook_classes`; `f` in `owned_ret_fns`
+with class `C`) — `mark_owned_append` marks the argument call before `gen_call` evaluates it, and `gen_call` keeps the result out of
+`settle_owned_args` (`held`). The `append` sites (`emit_slot_list_append` for a `list` slot, `emit_fast_method` otherwise) see the register in
+`owned_built` and call `emit_list_push_owned`: block non-null → null the temporary slot, then field 146 `list_push_owned(slot | null, list
+handle, block)` (takes the reference: `owned_addr::take_value`, then the same store as field 101 / 135 with "built" = 2 —
+`push_value_into`); block null (old path) → field 101 / 135 with the handle and 2. The slot is nulled before the call on both paths (the
+callback consumes the reference even when an error is pending). The receiver is still evaluated after the argument, so an error there
+(`xss[n].append(P(..))` → `IndexError`) releases the block through the slot. `list[Any]` receivers and `__copy__` classes keep the old path.
+
+**Child number fields by address (3-10 ⅵ, `owned_locals.rs` + `BlockSrc::OwnedField`).** Address-held locals (ⅱ) and address `let`
+parameters (ⅲ) may also be used as `p.c.f` (`c` an instance slot of a slot class — `child_field_class` — and `f` a block-readable number
+field of the child's class; the scan records `(name, attr, Some(sub))`). Reads / writes / compound assignments use
+`BlockSrc::OwnedField { p, h, attr, pclass, cache }`: the child's block is read from the parent's slot (`emit_child_block_at`: init bit +
+the child's word 1 against the class cell); on a miss the parent becomes a handle (`owned_inst_handle`) for `CB_ATTR_BLOCK` /
+`CB_GET_ATTR_IC`, inside a fallback region (otherwise the callee counts as "pushes" and its callers wrap every call in
+`CB_ARENA_SAVE` / `CB_ARENA_COMPACT` — measured 0.85x before the fix). The child's block is cached per (name, slot) in `%_cbN`
+(`child_block_slot`): a child cannot change during the function (`p.c = ..` disqualifies the local, a `let` parameter is immutable);
+locals null their cache at the declaration (`addr_local_children`, a loop re-creates the instance). A parameter is added only when the
+old rule rejected it and the path rule accepts it (`param_paths_readable`), so existing IR is unchanged; its block is fetched at entry into
+`addr_param_blocks`, which also backs a safety net for any other read of the name. Measured (7730U): 1.54x for a per-iteration local,
+1.78x for passing a `let` local to a function reading its children.
+
+**`mut` parameters by address (3-10 ⅶ, `owned_locals.rs` + `BlockSrc::Gated`).** A `mut` parameter used only as `p.f` / `p.c.f` (reads,
+writes, compound assignments; class without `__copy__`; no rebinding of the name — `mut_addr_param_class`) also gets `%_bpa{i}`; callers
+pass the block of a `mut` address-held local (shared, not copied — `mut_addr_params`, and ⅱ's candidate rule accepts such arguments) or of
+a fresh construction. At entry the callee takes the block (passed or `CB_INST_BLOCK`) and seeds the variable's block slot `%_ip_p` with it
+(null when an error is already pending); every access loads `%_ip_p`, which `finish_block_cache` nulls after any call that left an error
+pending, so writes after an error go to the old path and do nothing (the object is shared with the caller — known_bugs.md #26).
+`BlockSrc::Gated { p, real, h }` keeps the fast-path block apart from the block a miss turns into a handle; `OwnedField` gained `real` for the
+same reason. Children are cached in `ap_vars` slots (dropped after other calls, which may replace a child). `addr_param_blocks` now also
+holds the parameter's class: `param_classes` omits classes without number fields. Measured (7730U): passing a `mut` local 8.2x, a
+VM-passed `mut` parameter updating children in a loop 12.9x, `h.v.x = 0.0 - h.v.x` (formerly 7-17 ②) 0.98x.
+
+**Receivers of block variants by address (3-10 ⅷ, `owned_locals.rs` + `blk.rs`).** The scan records `p.m(..)` (positional) as a call
+(`Scan::calls`); an address-held local or address parameter may be such a receiver when `m` has a `_blk` variant in this round's `blk_ok`,
+takes the receiver as its class's block or flat read (a `let` receiver cannot call a `mut self` method), its other parameters are numbers
+and the arguments have a numeric shape (`blk_receiver_ok`, `numeric_shape`; the real check is still `numeric_leaf` at the call). In
+`emit_blk_method_call` such a receiver's block is used directly (`owned_receiver_block` → (fast block, real block, handle); a `mut`
+parameter reads ⅶ's `%_ip_p`); the slow path first turns the real block into a handle (`owned_inst_handle`) because the cell-filling reads
+need one (passing 0 made `recv.c` read `None`). Measured (7730U): per-iteration local receiver 1.42x, VM-passed `mut` parameter receiver
+1.64x.
+
+**Fresh children stored by address (3-10 ⅸ, `owned_stores.rs`).** `p.c = C(..)` where `p` is a `mut` address-held local (ⅱ) or a `mut`
+address parameter (ⅶ), `c` a `mut` instance slot of a slot class (`child_field_class`) and the value a positional construction of the
+slot's declared class (no `__copy__`) or a call of a function returning it by owned address (ⅳ). The scan records it in `Scan::stores`;
+`store_use_ok` accepts it for `mut` names (`child_store_ok`) and still accepts `p.x = f(..)` into a number field (the scan cannot tell the
+two apart). `gen_owned_child_store` builds the child owned (`owned_build_for`), then: fast path when the parent block is non-null (local:
+its owned slot; parameter: `%_ip_p`, null after an error), the child was built by address, the parent is not frozen and the slot's init bit
+is set, and word 0 has no WRITE / SHARED / READ bits → swap the slot's pointer (the child's reference moves in), null the temp slot,
+`emit_rc(old, -1)` (the last reference goes through `CB_OBJ_RC_SLOW`). Otherwise `settle_owned` + `CB_ASSIGN_ATTR_FRESH` on the parent's
+handle inside a fallback region (a shared parent needs `InstWriteGuard` to mark the stored value). The child caches are updated after the
+store — new child on the fast path, null on the slow path (`child_block_slots` for locals, `ap_vars` via `mut_param_child_slot` for
+parameters, created if missing so later reads share it) — and a direct call that passes a `mut` address-held local nulls that local's
+child slots (`passed_mut_locals` / `forget_passed_children`: the callee may now replace a child). Storing a variable (`p.c = q`) still
+copies through the old path. Measured (7730U): `m_store_temp_field` 117 → 43 ns, a local replacing and reading its child 3.25x.
+
+**Returning calls by owned address (3-10 ⅹ, `owned_returns.rs`).** ⅳ's rule "every `return` is `C(..)`" now also accepts
+`return g(..)` (positional) when `g` returns `C` by owned address too: `owned_ret_shape` collects the candidates and the names their
+returns call, `owned_ret_fixpoint` drops functions calling a non-candidate until stable (greatest fixpoint, so recursion stays).
+`gen_owned_return` marks `g(..)` for `owned_build_for`, so it calls `@g_own` and moves the returned address on. A `return` calling a name
+the body declares (parameter, local, nested `fn`) disqualifies the function: a function value may return a shared object, and callers
+hold `_own` results without copying. Methods still return handles. Measured (7730U): `let p = again(i)` with `again` = `return mk(i)`
+80 → 48 ns.
+
+**Variable values copied into fields by address (3-10 ⅺ, `owned_stores.rs`).** `p.c = q` with `p` as in ⅸ and `q` a `mut` address-held
+local or `mut` address parameter of exactly the slot's class: field 147 `copy_for_store` takes `q`'s block and returns an owned address of
+the VM's store copy (`Interpreter::store_copy`, no interpreter state — census kind Runtime); the copy then goes through ⅸ's fast path
+(`emit_child_move_paths`, shared). Slow path: a made copy goes to the arena (`CB_OBJ_GIVE_HANDLE`) and is stored with
+`CB_ASSIGN_ATTR_FRESH`; no copy (old-path `q`, pending error) stores `q`'s handle with the copying `CB_ASSIGN_ATTR_IC`. The scan records
+`Scan::var_stores` and does not disqualify `q`. ⚠ `let` sources are excluded: the VM's copy keeps the frozen flag (`let q = V(..);
+b.pos = q; b.pos.x = 5.0` raises), but address-held `let` values are never frozen, so a `let` name used as a store source stays a
+frozen handle. ⚠ Stores into `self.c` keep `q` on the old path (`self` is never held by address, so addressing `q` only adds a
+conversion). Measured (7730U): `b.pos = q` per iteration 134 → 37 ns.
+
+**Methods returning by owned address (3-10 ⅻ, `owned_returns.rs` + `expr/direct_calls.rs`).** Methods are owned-return candidates too
+(`owned_ret_shape(.., cls)`; `return self.m(..)` becomes the symbol `C__m` in the fixpoint unless the body rebinds `self`). Marking
+sites share one test, `owned_call_of` (construction, owned free function, or `x.m(..)` whose receiver needs no guard: `self` or an
+annotated parameter — a guarded receiver's by-name fallback may return a shared value). A marked unguarded method call sets
+`own_call = Some(sym)`; `call_impl` then calls `@sym_own` with the `_pre` / `_impl` arguments (plus nulls for the `_pre`-only address
+parameters when it would call `_impl`; `%_pbN` exist only on `mut self` methods) and returns the result in the construction shape
+(`call_own_with`). The scan records `let p = x.m(..)` in `Scan::method_ctors`. Method arguments: for an unguarded direct call of a
+handle-returning method with address parameters, `gen_call` first tries `gen_addr_method_call`, which evaluates the arguments like a free
+function call (`gen_addr_call_args(sym, args, 1)` — parameter index = argument index + 1) and hands `method_arg_blocks` to
+`emit_direct_method_call_typed` (no copy for those operands; `PreArgs::param_blocks` is per parameter, `self` first). The scan records
+such arguments in `Scan::margs` (`method_arg_class`). Not yet: `p.c = x.m(..)` stores. Measured (7730U): `let w = v.scaled(float(i))`
+68 → 45 ns; `let s = v.add(w)` on top 110 → 88 ns.
+
+**Number lists held by address (3-11 ⅰ, `owned_lists.rs` + `coll_inline.rs`).** `mut xs: list[float|int] = [..]` (no spread; element kind
+`F64` / `I64` from the type checker) whose other occurrences are only `xs.append(v)`, `len(xs)`, `xs[i]`, `xs[i] = v`, `xs[i] op= v`,
+`for e in xs` and `return xs` (`LScan`; declared once, not in nested bodies, never `let`) is created by field 148 `alloc_list` (owned
+block, no interpreter state) into a named owned slot `%_owN`. The slot holds the block pointer like an instance's list slot, so it is
+passed as the "slot address" to 3-3's paths: `@_ar_list_push_num` (field 134 on a miss), the slot-address `for` entry, and the new inline
+helpers `@_ar_list_len_num` / `@_ar_list_get_num` / `@_ar_list_set_num` (tag, borrow/shared bits, pending error, bounds; negative index
+wraps). Misses turn the block into a handle and take the old handle path inside a fallback region; `return xs` and other reads use the
+same conversion. A null block (error pending at creation) is passed as a null slot so every op takes the old path (no-op). Measured
+(7730U): build/append/iterate/index a 100-element list 17.1 → 4.2 ns per element; at run time only alloc, growth and free remain.
+Parameters (3-11 ⅱ): a `list[float]` / `list[int]` parameter (`let` or `mut`) used only in those forms (`addr_list_param_candidates`) gets
+its block once at `_impl` entry via `CB_HANDLE_OBJ` (borrowed; the parameter's handle keeps it alive, never released) into `%_lpN`
+(`bind_addr_list_params`); `AddrList::param` makes the miss paths use the parameter's handle instead of converting the block. Not in
+`_fast` / typed / `gen` variants. Measured: 100-element list passed from compiled code, index 12.6 → 1.41 ns, `for` 2.89 → 0.44 ns per element.
+Passing (3-11 ⅲ): `mut` list parameters of free functions are entered in `addr_params` with their annotation (`list[float]` / `list[int]`),
+so `_pre` also takes `ptr %_bpa{i}` (`HANDLE_OBJ` only when it is null; `list_param_at`). `gen_addr_call_args` passes an address-held
+`mut` list local (ⅰ) to such a parameter as (handle 0, block) — shared, not copied; `LScan::allow_pass` lets the local stay a candidate.
+A passed parameter's handle may be 0, so get/set/len misses convert the block (`AddrList::passed`, inside fallback regions), while
+`append` (field 134) and `for` entry use the slot and get the raw parameter handle (`addr_list_raw_handle`; no arena push in loops).
+Fields (3-11 ⅳ, `ListAt::Field`): `len(x.f)` / `x.f[i]` / `x.f[i] = v` / `x.f[i] op= v` on a `list[float]` / `list[int]` slot field
+(`slot_num_list`: `x` a name with a known slot class, not `blk_self`, not a Python read) pass the field address from
+`gen_ref_slot_read_saving` to the same inline helpers (`emit_list_len_at` / `emit_list_get_at` / `emit_list_set_at`). An empty slot uses the
+old `x.f` handle and rewinds afterwards (`rewind_slot_miss`); other misses convert the field's block (borrowed). The index is evaluated after
+the slot is taken, so it must be effect-free and `int` (`slot_list_index_ok`); stored values must already have the element's kind. The
+`@_ar_list_*` helpers are `CallKind::KeepsBlocks` (no pending-error check after them). Measured (7730U): `len` of two fields in a `let self`
+method 62.7 → 6.6 ns per call; index reads 61.0 → 2.1 ns and compound writes 63.2 → 3.2 ns per element.
+Instance lists (3-11 ⅴ, `obj_lists.rs`): `ObjRun` (`value/list_data/obj_run.rs`) is now a pointer to a `repr(C)` head `ObjBuf`
+(shares, ptr, len, cap) instead of `Arc<Vec<InstRef>>`; the word after the list tag (`LIST_TAG_OBJ` = 3, `list_block::OBJ_BUF`) points to
+it, and the `for` entry shares it as `ObjShare`. On a `list[C]` slot field (`slot_obj_list`; `C` has a direct table) `len(x.f)` is
+`@_ar_list_len_obj`, and `x.f[i].a` / `x.f[i].a = v` (number field) take the element block with `@_ar_list_get_obj` (list not busy, no
+pending error, in range, element class word = the site's cell, element not write-borrowed) and read/write it as `BlockSrc::Owned`. A miss
+reads `x.f[i]` with `CB_SUBSCRIPT_KEY` and `CB_INST_BLOCK` (fills the cell) after an `ARENA_SAVE`, rewound once the field is used
+(`end_slot_elem`). Measured (7730U): `len` 37.3 → 5.0 ns per call; element reads 84.4 → 2.6 ns, writes 138.4 → 4.7 ns per element.
+Owned appends into a `list[C]` field (3-11 ⅵ): when `C` is in `fresh_unshared_classes` (no bases, field defaults only literals — the
+static copy of `AutoInitPlan::fresh_unshared`), `emit_list_push_owned` first tries `@_ar_list_push_obj` (list not busy, Obj tag, no pending
+error, run not shared with a `for` entry, len < cap) and calls field 146 only when it fails. Not counted by `copy_stats`. Locals (no slot)
+still use field 146. An untyped empty `[]` stored into a typed `list` field is packed to the declared kind at the store
+(`write_slot` → `pack_empty_list`, `SlotDesc::elem`; 3-11 ⅷ), so it takes these paths too.
+Instance-list locals (3-11 ⅶ): `mut xs: list[C] = []` (empty literal, `Obj` kind, `C` with a direct table) used only in ⅰ's forms is an
+`AddrList` with `obj: Some(C)` — allocated by field 148, held in a named owned slot; `len` / `xs[i].a` / `for` (field 138) use the slot as a
+field address, `append(C(..))` moves the owned value (`owned_append_key`, inline push), other values go through field 135. Bare `xs[i]`
+and element method calls without a `_blk` variant convert the block to a handle. Measured: build + index read 107.3 → 46.3 ns per element.
+Element receivers (3-11 ⅸ): `emit_blk_method_call` accepts `xs[i]` / `x.f[i]` as the receiver (`elem_receiver_class`) when the method has
+a `_blk` variant and its result is a number or discarded (the miss path is rewound after the call, `end_slot_elem`); the element block from
+`gen_slot_elem_block` goes in as a `direct` operand (handle made from the block only on the slow path). Measured: 67.8 → 4.1 ns per call.
+`list[C]` parameters (3-11 ⅹ): `list_param_elem` accepts `list[C]` (direct-table class) next to `list[float|int]`, so ⅱ's entry binding and
+ⅲ's passing apply (`AddrList { obj: Some(C), param: Some(var) }`); a free function with a `mut list[C]` parameter gets a `_pre` body. Measured:
+index reads in a `let ps: list[P]` callee 42.6 → 2.1 ns per element.
+Construction arguments (3-7 ③): an address-held list local (ⅰ / ⅶ, not a parameter) may also be a positional argument of a module class
+construction (`LScan` accepts `is_module_construct` callees). `gen_call` then loads the block (`addr_list_construct_arg`, kept in
+`addr_list_vals`) instead of making a handle; `emit_slot_construct` spills it as `ArArg` kind 3 (`spill_args_by_addr`, the borrowed block)
+to field 133 / 144, where `init_slots_of` turns it into a value with one more reference (`ar_arg_value`) and the store copies it as before
+(`mut` values are always copied). Every other spill (`spill_args`: the fallback `CONSTRUCT_ARGS`, a class without slot writes) converts
+the block to a handle (`addr_list_block_handle`). Kind 3 made old exes misread new `.arc` files, so `OBJECT_LAYOUT` went to 7. k5: the
+empty `tr` is field 148 instead of `MAKE_SEQ_OF` (Handle −1 per round), 1.07× faster (noise 1.7%, 7730U).
+String and list arguments moved into slots (3-14 ⅲ): when the argument for a `str` slot is an expression `emit_str_into` can write
+without a handle (`str_slot_friendly` minus a bare literal: concatenation, numeric `str(..)`, `s[i]`, a call that writes the caller's
+slot), `gen_call` builds it into a temporary `%_osN` slot (`str_construct_arg`, registered in `str_built`; the argument register is the
+box address as an integer, not a handle) and `emit_slot_construct` moves the box into the slot (`Put::StrMove`, the temp is nulled).
+An address-held numeric list local whose element matches the slot's declared `list[float]` / `list[int]` (`num_list_field_arg`) is
+copied by field 160 `copy_num_list` (Runtime: `deep_copy_unfrozen` of the block, the value the synthesized `__init__` would store)
+into a temporary `%_owN` and moved in (`Put::ListCopy`). Either counts as a slot write, so a construction whose arguments are all
+written skips field 133 / 144. A null box / copy / child goes to the fallback, which drops the copy and hands the string to the arena
+(`settle_owned` → `CB_STR_SLOT_GIVE`). k5: `STR_CONCAT` and `INIT_SLOTS_AT` per round are gone, 52.7 → 37.9 ms (7730U); the per-round
+`COMPACT_MANY` went with 3-14 ⅳ (below, Loop Rewinds).
+
+**Borrow checks (3-12, D-1, `emit_borrow_ok`).** Fast paths read word 0 of the block (plain load): writes need `block::BORROW_BITS`
+(write bit + read count, not the shared bit) clear, reads need the word non-negative; a miss takes the old callback, which borrows and
+fails the same way as before. Placed in `emit_direct_read` / `emit_direct_write` / `emit_ref_slot_addr` / `emit_child_block_at`, the
+12-3 `CheckedBlock` path, and at `_blk` call sites (receiver / `mut` args write, flat `let` args read, child requirements every time;
+no mark is set — `_blk` bodies call nothing). Element blocks from `@_ar_list_get_obj` are in `read_checked_blocks` (reads skip the
+check). In one thread Rust drops its borrows before running user code, so these never miss in the gate (census unchanged); only
+task-shared values can be borrowed by another thread. Cost: ~0.3–0.5 ns per checked access.
+
+**`str` locals by address (3-13 ⅰ, `str_locals.rs`).** A `let` / `mut` `str` local used only as a concatenation leaf, in `len(..)`,
+`return`, `for .. in`, `+=` and rebinding (inside loops only bound to literals / concatenations / numeric `str(..)` — otherwise copying a
+handle into the slot would add a call per round) lives in a one-word owned slot `%_osN` laid out like `SharedText` (`#[repr(C)]`, the box
+pointer only — the length is the box's `used`, 3-6; released by 3-9's scope cleanup). Writes split the value into `ArTextPart`s and call field 149 `str_concat_into` (no handle parts,
+Runtime, cannot fail) / 150 (with handle parts) which builds the result into the slot (`s += ..` appends into the box's spare room). The slot
+is a kind-4 part in other concatenations and goes to `@_ar_text_len`; other reads take field 151 `str_slot_handle`. Measured: compiled
+`s += "x"` ~30 → ~15 ns per append.
+String views (3-13 ⅳ, `str_views.rs`): `for c in <str>` whose body uses `c` only in literal comparisons, `int(c)`, `len(c)` and
+concatenation leaves (incl. `s += c`) holds the string in a temp slot and walks the UTF-8 bytes; `c` is a view (pointer/length allocas in
+`char_views`). `==` / `!=` against a literal (in expressions and `gen_cond`) compare bytes with `@_ar_bytes_eq` (also for `str` slot
+locals); `int(..)` is field 152 `int_of_text` (raw int, not an arena push); other reads build the string with `CB_MAKE_STR`. Measured:
+scanning with comparisons + `int(c)` 49.7 → 3.1 ns per character.
+`str` parameters (3-13 ⅱ): a `str` parameter that is never rebound and used only in ⅰ/ⅳ forms (not `return s`, not a non-view `for`)
+gets a one-word slot at entry filled by field 153 `str_borrow` (bitwise borrow, never released; `bind_str_params`). Free functions list it
+in `addr_params` as `"str"`, so `_pre` also takes `ptr %_bpa{i}`; `gen_addr_call_args` passes a caller's `str` slot (handle 0) and the
+callee copies the box pointer instead of calling. Measured: a `len`/compare helper called with a slot local 26.6 → 2.5 ns per call.
+`str` results into the caller's slot (3-13 ⅲ, `str_returns.rs`): a free `-> str` function whose last statement is a valued `return` or a
+`raise`, with no bare `return` and no `try`, and whose every returned value is slot-friendly (literal / concatenation / numeric `str(..)` /
+a `str` slot local / a call to another such function) has its body emitted as `@f_str(.., ptr %_rs)`: `return e` writes `e` into `%_rs`
+with `emit_str_into` and returns `STR_WRITTEN` (-7); error exits return the handle as before and leave the slot alone. `@f_impl` / `@f_pre`
+are wrappers (`str_settle_wrapper`) that let it write a temp slot and move the value to the arena with field 154 `str_slot_give`. Callers:
+when a `str` slot local's binding / rebinding value is exactly such a call, or in `return g(..)` inside another `_str` body,
+`emit_str_call_into` passes the slot address (`str_call_slot` → `call_impl` emits `@g_str`; `_impl` callers pad `addr_params` with
+`ptr null`), and on a non-`-7` result writes the returned handle through field 150. The set is a greatest fixpoint started from every
+`-> str` function (slot-local candidacy depends on it: `k = word(i)` in a loop). `str_local_candidates` also follows name-to-name copies
+(`keep = w`): both stay slots unless the destination is a handle or a loop would copy a handle in. Measured: `let w = word(i)` in a
+compiled loop 42.4 → 34.3 ns, `k = word(i)` 51.3 → 31.7 ns; a call from the VM ~2% slower (the extra callback).
+`str` values are the box pointer only (3-6 ⅰ, D-11, `shared_text.rs`): the length is the box head's `used` (`TEXT_USED_OFFSET`; generated
+code reads it with `@_ar_text_box_len`, which takes the value for an empty slot). Only a concatenation that replaces its owner's value grows
+the box in place, and only when the box's reference count is 1: field 149 / 150 when the first part is the destination slot itself
+(`SharedText::join_as(.., replacing)`), and the VM's `StrAppendLocal` / `StrAppendGlobal` (`push_replacing`). Every other join builds a new
+box (handle heads — field 103 / 137 —, field heads, `t = s + x`), so uncounted copies (shared arena handles, borrowed parameter slots,
+kind-4 parts) never see a box change. Strings shared with tasks are never grown (the shared bit, `no_live_tasks`). A str field is one word.
+`dict` lookups without callbacks (3-3 ⅲ/ⅳ, `value/dict_table.rs`, `dict_inline.rs`): a dict's keys live in a `repr(C)` entry array
+(`{hash, tag, bits}` — the key is a D-13 tagged slot) plus an open-addressing `u32` index once it has more than 8 entries. A
+`dict[int|str, int|float]` name that is never rebound and is used as `d[..]` / `.. in d` / `len(d)` gets its block address once
+(`CB_HANDLE_OBJ` at the binding, kept in `%_dpN`); `d[k]`, `k in d`, `len(d)` and `d[k] = v` on an existing key (int keys, or string
+literal keys in tables of up to 8 entries) then read the table with `@_ar_dict_find` / `@_ar_dict_val` / `@_ar_dict_put` /
+`@_ar_dict_len` (the int-key hash is computed in IR with seeds from field 155 `key_seeds`, cached in `@_ar_key_seeds`). Misses fall back to
+the old callbacks with the name's handle. Dict literals built by generated code pack their values (field 156 `make_dict_of`), otherwise
+the value list is a `Value` list the inline path cannot read. Measured: `d[3]` 10.2 → 1.5 ns, `"k" in d` 12.2 → 2.3 ns.
+`set[int|str]` names use the same address mechanism (3-3 ⅴ): `x in s` / `len(s)` read the set's key copy (`SetKeys`: state, `{set_hash,
+tag, bits}` entries, open-addressing index past 8 entries; built lazily, dropped on any `Vec` mutation) with `@_ar_set_find` /
+`@_ar_set_len`, comparing by set rules (an int equals a float element of the same value). A missing copy falls back to `CB_CONTAINS_KEY`,
+which builds it for the next lookup. `OBJECT_LAYOUT` 6 covers the dict table and the set key copy. Measured: `4 in s` 12.3 → 4.4 ns.
+`s[i]` on `str` slot locals/parameters (3-3 ⅵ, `str_index_of`): `c = s[i]` into a slot is field 157 `str_char_into` (slot source,
+Runtime) / 158 (handle source); `s[i] == "x"` compares the byte inline when the prefix up to `i` is ASCII (`@_ar_text_char_at`), else
+field 159 `str_char_at` builds the one-character handle as any other value read of `s[i]` does. Measured: `let c = s[2]` 15.0 → 5.1 ns.
+
+**`len(..)` without building the text (3-1 ⅴ ⑤, `expr/len_of.rs` + `len_variant.rs`).** `gen_conversion`'s `len` goes to
+`gen_len_of`, which counts characters (Python's `len` = code points) without making a string:
+- a concatenation chain (`is_concat`) → `concat_parts_ir_with(e, true)` (the first half of `gen_concat`; the second half is
+  `emit_concat_call`) also yields a `PartLen` per part: literal → char count at compile time, `str(n)` / `format(n)` of a raw
+  `int` → `@_ar_int_len` (sign + digits; `i64::MIN` via the unsigned negation), a `str` slot → `@_ar_text_len` (bytes that are
+  not `10xxxxxx` in the `SharedText`; offsets `shared_text::TEXT_HEAD_OFFSET` / `TEXT_LEN_OFFSET` / `TEXT_DATA_OFFSET` from
+  `offset_of!`, baked into the `.arc`). Any other part (`float`, a handle, an f-string) → the old concat + `CB_LEN`.
+- `len(x.f)` of a `str` slot → `@_ar_text_len`.
+- `len(f(..))` / `len(x.m(..))` (positional args only, not lifted) where the callee has a `$len` variant → call the variant.
+  `len_variants` makes `{symbol}$len` (internal, `return_type: "int"`) for every non-gen, non-internal function returning
+  `str` whose name appears as `len(<call>)` in some eligible body, that lifts no nested `fn`, ends in `return <expr>` and has no
+  bare `return`. `emit_fn` sets `len_ret`, and `return e` becomes `gen_len_of(e)`. No `_tl` wrapper, `_fast`, `_blk` or typed
+  variant; not exported. `callee_fn_name` strips `$len` (the runtime read-only lookup uses the real name). A guarded receiver
+  goes through `emit_guarded_len_call`: guard → variant, miss → by-name call + `CB_LEN` inside a fallback region.
+A `str` slot that misses (null block / init bit unset) is read with `CB_GET_ATTR_IC` as before; for `len` the read is preceded
+by `CB_ARENA_SAVE` (`GenCtx::slot_miss_save` → `SlotMiss`, a phi that is 0 on the hit path), and after `CB_LEN` of the read
+value the miss path compacts back to it and un-counts the read's push sites, so a `$len` variant stays non-pushing. Slot parts
+are counted from the last to the first (each compaction drops only its own and later reads). The same pair is exposed as
+`gen_ref_slot_read_saving` / `rewind_slot_miss` (`expr/fields.rs`) and also used by `x.f.append(v)` (3-1 ⅴ ⑥): otherwise the
+miss read made an append-only method a pushing function and every caller loop compacted once per element. Checked with an exe forcing every
+slot read and every `$len` guard down the miss path (`gate/ffi/len_concat_native.ar` unchanged).
+
+**Numeric `list` contents read and written in place (3-3, `coll_inline.rs`).** `list[float]` / `list[int]` stores have a fixed
+layout: `ListData` is `repr(C)` over `Store` (`repr(u64)`, tag `LIST_TAG_F64` = 1 / `LIST_TAG_I64` = 2) and the numeric
+variants hold a `NumVec<T>` (`repr(C)` ptr / len / cap; capacity-changing operations go back through `Vec` via
+`NumVec::with_vec`). `value::list_block` gives the offsets from the list block (`WORD` / `TAG` / `PTR` / `LEN` / `CAP`) and
+`BUSY_MIN` (the mgmt word is at least this while borrowed or shared). Changing this layout bumps `arc_format::OBJECT_LAYOUT`
+(now 3). ⅰ: `x.f.append(<num>)` on a list slot calls the internal `@_ar_list_push_num(slot, bits, tag, %_pfv)` (emitted once
+per module by `coll_helpers`): non-null slot, mgmt word `< BUSY_MIN`, tag equal to the value's kind, `len < cap` and no
+pending error → store and bump `len`; otherwise field 134 `list_push_num_at` as before (growth, `Val` stores, shared lists).
+ⅱ: a `for e in x.f` over such a slot whose body is inert (`GenCtx::inert_num_body`: only assignments / `+=` `-=` `*=` to
+numeric locals, `if` on numeric comparisons with `and` / `or`, `break` / `continue` / `pass`; values are numeric literals,
+locals and `+ - *` / negation — no call, attribute, subscript, declaration, nested loop or `return`) reads the list in place:
+`emit_num_for_view_at` calls `@_ar_list_view_num(slot, tag, out, %_pfv)` (same checks minus capacity; writes data ptr / len
+into the run's `out`) and only on failure field 136 `iter_begin_num_at`; the iterator alloca holds `VIEW_ITER` (-1) on the
+view path and `emit_iter_drop` skips `CB_ITER_DROP` for it (`GenCtx::view_iters`, cleared per function).
 
 ### Short-circuit Operators
 
@@ -755,9 +1366,18 @@ These integer sentinels are shared between native code and the interpreter:
 
 ### Exception propagation (known_bugs.md #27 / #28)
 
-A compiled `raise` calls `CB_RAISE_VALUE` (field 121, the VM's `vm_raise`), which stores the exception in the thread's
-native-call state (`ErrorSlot`; the old `CB_RAISE` of older `.arc` files stores its `"<type>: <msg>"` there too), then
-returns at once in the function's own return type (`emit_exception_return`: `ret double 0.0` for `float`, `ret i64 -2`
+A compiled `raise <value>` of an instance calls `CB_RAISE_AT` (runtime-table field 17, object_memory_plan.md 3-20 ⅷ) with the
+instance's borrowed address (`CB_HANDLE_OBJ`) and a DLL constant `ArRaiseSite` (file `<compiled:module>`, line, column, and
+the function's **source** name, as the VM's frame shows it). The runtime builds the exception where it is raised
+(`interpreter/raise_site.rs` `build_raised_error`: position fields — visible through other names holding the same instance —
+and the frame; context lines come from the thread's registered sources) and stores it as `PendingError::Thrown`;
+`take_error()` only moves it to `current_exception` (`vm_raise_built`). A value that is not an instance (a CPython exception)
+and the bare `raise` (line 0) still call `CB_RAISE_VALUE` (field 121), which stores the value and position
+(`PendingError::Raised`) and builds it with `vm_raise` when handed over (3-20 ⅱ; older `.arc` files use it for every raise, so
+their frames name the interpreter's current call, often `<module>`; the old `CB_RAISE` stores `"<type>: <msg>"`). Runtime
+errors (`ZERO_DIV` / `INT_OVERFLOW` / `TYPED_ERROR`) are stored as a built-in exception's class descriptor plus text
+(`PendingError::Builtin`, 3-20 ⅰ) and become `"<type>: <msg>"` there too. The compiled function
+then returns at once in its own return type (`emit_exception_return`: `ret double 0.0` for `float`, `ret i64 -2`
 otherwise). Receivers look at the **state**, never at the return value:
 
 - **Interpreter entries** (`eval/native.rs`, both function paths, and the method entry `call_native_method_at`) call
@@ -787,10 +1407,18 @@ otherwise). Receivers look at the **state**, never at the return value:
   code reads the pending flag and jumps to the handler (`emit_exception_return` walks `try_stack`: it ends every
   `TryKind::Handling` it leaves, drops the iterators and method contexts opened inside the `try`, and branches to the
   innermost `TryKind::Body`). A body with nothing that can fail gets nothing but one check before the `try` (an error left by
-  earlier code must not be caught by this `except`). The landing pad calls `catch_exception` (−1 = not an exception: return
-  from the function without running `finally`, like the VM), then the handlers in order (`exc_match`), and re-raises
-  (`raise_value` with line 0) when none matches. Handler bodies and the exceptional path of `finally` are
-  `TryKind::Handling` and call `end_handling` on every exit. `finally` bodies are copied onto the normal path, the
+  earlier code must not be caught by this `except`). The landing pad first calls `catch_pending` (runtime-table field 18,
+  object_memory_plan.md 3-20 ⅸ): an exception built where it was raised (`PendingError::Thrown` of an instance) or a runtime
+  error's class descriptor + text (`Builtin`, turned into an object by `raise_site::builtin_exception_value` from the
+  thread's registered built-in exception classes) goes onto the handling stack without the interpreter; anything else
+  (interpreter-path text, CPython exceptions, old `.arc` forms) stays pending and the code calls `catch_exception` (field
+  122; −1 = not an exception: return from the function without running `finally`, like the VM), whose handle goes into the
+  slot `%_excN`. The handlers then test the handled exception in order: `handled_is` (field 19, the compile-time descriptor
+  entry; 2 = undecided) and, when needed, `exc_match` by name with a handle; `as e` and the name test get the handle from
+  the slot or make it from `handled_addr` (field 20, borrowed address) + `obj_to_handle` (`handled_handle`). When none
+  matches the code re-raises with `reraise` (field 21; the bare `raise` too). Handler bodies and the exceptional path of `finally` are
+  `TryKind::Handling` and call `end_handling` on every exit (runtime-table field 16 since object_memory_plan.md 3-20 ⅶ: the
+  stack of exceptions being handled is thread state in `interpreter/handling.rs`, shared with the VM and generators). `finally` bodies are copied onto the normal path, the
   exceptional path and every `return` / `break` / `continue` / `block_return` that leaves the `try` (`emit_finallys`: the
   copy sees only the loops / blocks around the `try`, its iterators are dropped first, and the name tables are restored
   afterwards — known_bugs.md #64 is the same rule in the VM). The exception path saves the arena at the landing pad and

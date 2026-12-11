@@ -1,10 +1,11 @@
 use super::*;
+use std::rc::Rc;
 use crate::ast::BinOp;
 use crate::interpreter::DictData;
 use std::cell::RefCell;
 
 fn list(items: Vec<Value>) -> Value {
-    Value::List(Rc::new(RefCell::new(items)))
+    Value::List(crate::interpreter::ListRef::new(items))
 }
 
 /// 速い道の有無で答えが割れやすい値（数の種類違い・同じ大きさの数・文字列・容器）。
@@ -32,7 +33,7 @@ fn values() -> Vec<Value> {
         Value::str("1"),
         Value::Bytes(b"a".to_vec().into()),
         list(vec![Value::Int(1)]),
-        Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vec![Value::Int(1)]))),
+        Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vec![Value::Int(1)]))),
     ]
 }
 
@@ -40,13 +41,13 @@ fn values() -> Vec<Value> {
 /// （演算子のメソッドなし・あり）・enum のメンバー（同じ enum の同じ値・違う値、違う enum）。
 #[test]
 fn eq_fast_agrees_with_the_entry() {
-    use crate::interpreter::value::alloc_class_id;
+    use crate::interpreter::value::ClassPtr;
     let mut interp = Interpreter::new();
-    let instance = |class: &Rc<ClassValue>| Value::Instance(Rc::new(RefCell::new(InstanceData::new_empty(class.clone(), 0))));
-    let plain_class = Rc::new(ClassValue::synthetic("Plain", alloc_class_id()));
+    let instance = |class: &Rc<ClassValue>| Value::Instance(crate::interpreter::InstRef::new(crate::interpreter::InstanceData::new_empty(class.clone(), 0)));
+    let plain_class = Rc::new(ClassValue::synthetic("Plain", ClassPtr::new_user("Plain")));
     let mut all = values();
     all.extend([instance(&plain_class), instance(&plain_class)]);
-    all.push(Value::Set(Rc::new(RefCell::new(vec![Value::Int(1)].into()))));
+    all.push(Value::Set(crate::interpreter::SetRef::new(vec![Value::Int(1)].into())));
     let ran = crate::interpreter::tests::run_interp(
         "enum First:
     A
@@ -62,7 +63,7 @@ let e = Eq(1)
 ",
     );
     let Some(Value::List(members)) = ran.get_val("ms") else { panic!("ms") };
-    all.extend(members.borrow().iter().cloned());
+    all.extend(members.borrow().iter_values());
     let mut decided = 0;
     for a in &all {
         for b in &all {
@@ -95,9 +96,9 @@ fn contains_fast_agrees_with_the_entry() {
                 let slow = interp.contains_eq(&items, needle).unwrap();
                 let hays = [
                     list(items.clone()),
-                    Value::Set(Rc::new(RefCell::new(items.clone().into()))),
-                    Value::FrozenSet(Rc::new(items.clone().into())),
-                    Value::Tuple(Rc::new(crate::interpreter::TupleData::new(items.clone()))),
+                    Value::Set(crate::interpreter::SetRef::new(items.clone().into())),
+                    Value::FrozenSet(crate::interpreter::ShRc::new(items.clone().into())),
+                    Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(items.clone()))),
                 ];
                 for hay in &hays {
                     // 展開する形（コンパイル済みのコールバック・2-35）も同じ答え
@@ -194,12 +195,12 @@ fn text_eq_agrees_with_std() {
     }
 }
 
-fn dict_of(keys: &[Value]) -> Rc<RefCell<DictData>> {
+fn dict_of(keys: &[Value]) -> crate::interpreter::DictRef {
     let mut d = DictData::new("Any".into(), "Any".into());
     for (i, k) in keys.iter().enumerate() {
         Interpreter::dict_set_pure(&mut d, k.clone(), Value::Int(i as i64)).unwrap();
     }
-    Rc::new(RefCell::new(d))
+    crate::interpreter::DictRef::new(d)
 }
 
 /// 辞書は、小さくても大きくても、整数・文字列のキーを型厳密に引く。複製・取り除きの後も同じ。
@@ -245,7 +246,7 @@ fn items_agree_with_the_entry() {
     let objs = [
         list(vec![Value::Int(10), Value::str("x"), Value::Float(2.5)]),
         list(vec![]),
-        Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vec![Value::Int(1), Value::str("t")]))),
+        Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vec![Value::Int(1), Value::str("t")]))),
         dict,
         Value::str("héy"),
         Value::Int(3),
@@ -281,7 +282,7 @@ fn items_agree_with_the_entry() {
     // 型つきの辞書は、値の型が違えば入口へ（入口が TypeError にする）
     let mut d = DictData::new("str".into(), "int".into());
     Interpreter::dict_set_pure(&mut d, Value::str("k"), Value::Int(1)).unwrap();
-    let d = Value::Dict(Rc::new(RefCell::new(d)));
+    let d = Value::Dict(crate::interpreter::DictRef::new(d));
     assert!(interp.set_item_fast(&d, &Value::str("k"), Value::str("no")).is_err());
     assert!(interp.set_item_fast(&d, &Value::str("k"), Value::Int(2)).is_ok());
     assert!(interp.set_item_fast(&d, &Value::str("new"), Value::Int(2)).is_err(), "new keys are left to the entry");
@@ -353,7 +354,7 @@ fn enum_members_and_class_constants_agree_with_the_entry() {
         }
     }
     assert_eq!(members.len(), 6, "RED, BLUE, AGAIN, RED, K, L");
-    members.push(interp.instantiate_evaled(c.clone(), vec![(None, Value::Int(1), true)]).unwrap());
+    members.push(interp.instantiate_evaled((c.clone()).rc().clone(), vec![(None, Value::Int(1), true)]).unwrap());
     members.push(Interpreter::deep_copy_value(members[0].clone()));
     let mut decided = 0;
     for a in &members {

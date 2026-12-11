@@ -5,7 +5,10 @@ use super::*;
 
 impl<'a> GenCtx<'a> {
     pub fn gen_stmts(&mut self, stmts: &[Stmt]) {
+        // この並びで宣言した持っている番地は、並びの終わりで手放す（抜ける道は抜ける所で手放す・object_memory_plan.md 3-9）
+        let owned_depth = self.owned_scopes.len();
         for s in stmts { self.gen_stmt(s); }
+        self.end_owned_scope(owned_depth);
     }
 
     pub(super) fn gen_stmt(&mut self, stmt: &Stmt) {
@@ -13,7 +16,22 @@ impl<'a> GenCtx<'a> {
             // 宣言の複製は VM と同じ（`let` / `mut` は `bind_decl`・`const` はそのまま・1-6）。
             // ⚠ 以前は 3 つとも単なる格納で、`mut q = o.inner` が `o.inner` と共有されていた。
             Stmt::Let(name, ann, expr, _) | Stmt::Mut(name, ann, expr, _) | Stmt::Const(name, ann, expr, _) => {
-                let (v, vt) = self.gen_expr(expr);
+                // 番地で持つ数の `list`（3-11 の ⅰ）なら束縛まで済む
+                if matches!(stmt, Stmt::Mut(..)) && self.gen_addr_list_decl(name, expr) {
+                    return;
+                }
+                // 番地で持つ `str` のローカル（3-13 の ⅰ）なら束縛まで済む
+                if matches!(stmt, Stmt::Mut(..) | Stmt::Let(..)) && self.gen_str_local_decl(name, expr) {
+                    return;
+                }
+                // 番地で持つローカル（3-10 の ⅱ）なら束縛まで済む
+                let (v, vt) = match stmt {
+                    Stmt::Const(..) => self.gen_expr(expr),
+                    _ => match self.gen_addr_local_decl(name, expr) {
+                        Some(r) => r,
+                        None => return,
+                    },
+                };
                 // 数と言えるハンドルは取り出して、変数を数の置き場にする（2-10）
                 let (v, vt) = self.unbox_decl(v, vt, ann);
                 // 共用体や `Any` の `mut` 変数は、後で数でない値を持ちうるのでハンドルで持つ
@@ -28,16 +46,35 @@ impl<'a> GenCtx<'a> {
                     _         => {
                         let h = self.to_handle(&v, vt);
                         match stmt {
-                            Stmt::Let(..) => self.bind_decl(&h, vt, false, expr),
-                            Stmt::Mut(..) => self.bind_decl(&h, vt, true, expr),
+                            // 試験用の印（3-9）: 束縛した物を持っている番地でも持つ（印が無ければそのまま）
+                            Stmt::Let(..) => {
+                                let b = self.bind_decl(&h, vt, false, expr);
+                                self.owned_test_decl(name, &b, expr)
+                            }
+                            Stmt::Mut(..) => {
+                                let b = self.bind_decl(&h, vt, true, expr);
+                                self.owned_test_decl(name, &b, expr)
+                            }
                             Stmt::Const(..) => h,
                             _ => unreachable!("outer arm matches only let / mut / const"),
                         }
                     }
                 };
                 self.store_val(st, &coerced, &ptr.clone());
+                // 塊の番地を持つ `dict`（3-3 の ⅳ）
+                if st == Ty::Handle {
+                    self.after_dict_decl(name, ann, expr, &ptr);
+                }
             }
             Stmt::Assign { name, value, .. } => {
+                // 番地で持つローカルの束縛し直し（3-17）
+                if self.gen_addr_local_rebind(name, value) {
+                    return;
+                }
+                // 番地で持つ `str` のローカル（3-13 の ⅰ）
+                if self.gen_str_local_assign(name, value) {
+                    return;
+                }
                 let (v, vt) = self.gen_expr(value);
                 if let Some((ptr, st)) = self.locals.get(name).cloned() {
                     let coerced = match st {
@@ -46,9 +83,17 @@ impl<'a> GenCtx<'a> {
                         _         => self.to_handle(&v, vt),
                     };
                     self.store_val(st, &coerced, &ptr);
+                    // 試験用の印（3-9）: 置き場のある変数なら新しい値を持つ
+                    if st == Ty::Handle {
+                        self.owned_test_assign(name, &coerced);
+                    }
                 }
             }
             Stmt::CompoundAssign { name, op, value, .. } => {
+                // 番地で持つ `str` のローカル（3-13 の ⅰ）
+                if self.gen_str_local_augassign(name, op, value) {
+                    return;
+                }
                 let (ptr, lt) = self.locals.get(name).cloned()
                     .unwrap_or_else(|| ("%_UNDEF".to_string(), Ty::Handle));
                 let lv_raw = self.fresh_reg();
@@ -91,8 +136,28 @@ impl<'a> GenCtx<'a> {
             // `obj[key] = v`（speed_plan.md 2-7）: VM と同じく、値 → 容器 → キーの順に評価する
             Stmt::LetTuple { targets, value, .. } => self.gen_let_tuple(targets, value),
             Stmt::AttrAssign { target: target @ Expr::Subscript { object, index, .. }, value, span: _ } => {
+                // 番地で持つ数の `list`（3-11 の ⅰ）
+                if self.gen_addr_list_assign(object, index, value) {
+                    return;
+                }
                 let (v, vt) = self.gen_expr(value);
+                // 数の `list` の欄（3-11 の ⅳ）
+                if self.gen_slot_list_set(object, index, &v, vt) {
+                    return;
+                }
                 let (oh, key) = self.gen_item_operands(object, index);
+                // 塊の番地を持つ `dict` の既にあるキーへの数（3-3 の ⅳ・外れたら下と同じ今までの道）
+                if matches!(vt, Ty::Int | Ty::Float) && self.sound_num(target) == Some(vt) {
+                    let (oh2, key2, v2) = (oh.clone(), key.clone(), v.clone());
+                    if self.gen_dict_put_num(object, &key, &v, vt, move |s| {
+                        s.with_elem_ptr(&oh2, &key2, vt, |s, p| match p {
+                            Some(p) => s.ec(&format!("store {} {v2}, ptr {p}, align 8", llvm_ty(vt))),
+                            None => s.emit_set_item(&oh2, &key2, &v2, vt),
+                        })
+                    }) {
+                        return;
+                    }
+                }
                 // 要素も値も同じ種類の数なら、今ある要素の番地へ書く（番地が空なら今までの入口）
                 if matches!(vt, Ty::Int | Ty::Float) && !self.typed_mode && !self.blk_mode && self.sound_num(target) == Some(vt) {
                     self.with_elem_ptr(&oh, &key, vt, |s, p| match p {
@@ -104,14 +169,74 @@ impl<'a> GenCtx<'a> {
                 self.emit_set_item(&oh, &key, &v, vt);
             }
             Stmt::AttrCompoundAssign { target: target @ Expr::Subscript { object, index, .. }, op, value, span: _ } => {
+                // 番地で持つ数の `list`（3-11 の ⅰ）
+                if self.gen_addr_list_compound(object, index, op, value) {
+                    return;
+                }
                 self.gen_item_compound(target, object, index, op, value);
             }
             Stmt::AttrAssign { target, value, span: _ } => {
                 let (object, trait_name, attr) = attr_target(target);
+                // 作りたての子を番地のまま欄へ移す `p.c = C(..)`（3-10 の ⅸ・`owned_stores.rs`）
+                if trait_name.is_none() && self.gen_owned_child_store(object, attr, value) {
+                    return;
+                }
+                // 番地で持つローカルの数のフィールド（3-10 の ⅱ）: 値 → 番地へ書く。書けない形は下の道（受け手の評価がハンドルにする）
+                if let (None, Some(al)) = (trait_name, self.addr_local_of(object)) {
+                    if self.addr_local_writable(&al, attr) {
+                        let (val, vt) = self.gen_expr(value);
+                        if self.emit_addr_local_write(&al, attr, &val, vt) {
+                            return;
+                        }
+                        let h = self.addr_local_handle(&al);
+                        self.emit_attr_assign_typed(&h, attr, &val, vt);
+                        return;
+                    }
+                }
+                // 番地で持つローカルの子の数のフィールド `p.c.f = v`（3-10 の ⅵ）: 値 → 番地へ書く。書けなければ `p.c` を読んでから
+                if let (None, Some((al, c, cc))) = (trait_name, self.addr_local_child(object)) {
+                    if self.direct_write_field(&cc, attr) {
+                        let (val, vt) = self.gen_expr(value);
+                        if !self.emit_addr_local_child_write(object, attr, &val, vt) {
+                            let h = self.addr_local_handle(&al);
+                            let (oh, _) = self.emit_attr_read(&h, &c, None);
+                            self.emit_attr_assign_typed(&oh, attr, &val, vt);
+                        }
+                        return;
+                    }
+                }
+                // 番地で受け取る `mut` 仮引数の数のフィールド `p.f = v` と子の `p.c.f = v`（3-10 の ⅶ）: 値 → 塊へ書く
+                if trait_name.is_none() {
+                    if self.mut_addr_param_of(object).is_some_and(|c| self.direct_write_field(&c, attr)) {
+                        let (val, vt) = self.gen_expr(value);
+                        if !self.emit_addr_param_write(object, attr, &val, vt) {
+                            let h = self.addr_param_handle(ident_name(object).unwrap_or_default()).expect("a registered parameter");
+                            self.emit_attr_assign_typed(&h, attr, &val, vt);
+                        }
+                        return;
+                    }
+                    if self.addr_param_child_class(object).is_some_and(|cc| self.direct_write_field(&cc, attr)) {
+                        let (val, vt) = self.gen_expr(value);
+                        if !self.emit_addr_param_child_write(object, attr, &val, vt) {
+                            let oh = self.addr_param_child_handle(object).expect("a registered parameter");
+                            self.emit_attr_assign_typed(&oh, attr, &val, vt);
+                        }
+                        return;
+                    }
+                }
+                // インスタンスの並びの欄の要素の数のフィールド `x.f[i].a = v`（3-11 の ⅴ）
+                if trait_name.is_none() && self.gen_slot_elem_write(object, attr, value) {
+                    return;
+                }
                 // 番地で呼ぶ変種の本体の `self.f = v`（7-14）: 検査なしで書く（呼ぶ側が不変でないことを確かめてある）
                 if trait_name.is_none() && self.blk_self.is_some() && ident_name(object) == Some("self") {
                     let (val, vt) = self.gen_expr(value);
                     self.emit_blk_self_write(attr, &val, vt);
+                    return;
+                }
+                if let (None, Some(c)) = (trait_name, self.blk_self_child(object)) {
+                    let (val, vt) = self.gen_expr(value);
+                    self.emit_blk_child_write(c, attr, &val, vt);
                     return;
                 }
                 // `a.b.c = v`（途中に属性が 1 段以上）で値の評価が何も起こさなければ、途中を積まない 1 回の呼び出し（12-3）
@@ -124,6 +249,10 @@ impl<'a> GenCtx<'a> {
                     return;
                 }
                 if trait_name.is_none() && self.emit_attr_path_assign(target, value) {
+                    return;
+                }
+                // `str` の欄へ連結を番地で書く（3-21 の ⅲ・`str_fields.rs`）
+                if trait_name.is_none() && self.gen_str_field_assign(object, attr, value, false) {
                     return;
                 }
                 // ⚠ 値を先に評価し、受け手を後に評価する（VM・CPython・複合代入と同じ・known_bugs.md #70）。上の近道は値の評価が
@@ -142,12 +271,94 @@ impl<'a> GenCtx<'a> {
             }
             Stmt::AttrCompoundAssign { target, op, value, span: _ } => {
                 let (object, trait_name, attr) = attr_target(target);
+                // 番地で持つローカルの数のフィールド（3-10 の ⅱ）: 右辺 → 番地から読む → 演算 → 番地へ書く（下と同じ順）
+                if let (None, Some(al), Expr::Attr { node_id, .. }) = (trait_name, self.addr_local_of(object), target) {
+                    let known = self.field_ty_resolved(object, attr, *node_id);
+                    let readable = known
+                        .is_some_and(|t| matches!(t, Ty::Int | Ty::Float) && self.direct_read_plan(&al.class, attr, t).is_some());
+                    if readable && self.addr_local_writable(&al, attr) {
+                        let (rv, rt) = self.gen_expr(value);
+                        if let Some((old, old_t)) = self.emit_addr_local_read(object, attr, known) {
+                            let (res, rest) = self.specialize_binop(op, &old, old_t, &rv, rt);
+                            if !self.emit_addr_local_write(&al, attr, &res, rest) {
+                                let h = self.addr_local_handle(&al);
+                                self.emit_attr_assign_typed(&h, attr, &res, rest);
+                            }
+                            return;
+                        }
+                        unreachable!("`readable` checked that the field is read from the block");
+                    }
+                }
+                // 番地で持つローカルの子の数のフィールド `p.c.f op= v`（3-10 の ⅵ）: 右辺 → 読み → 演算 → 書き（下と同じ順）
+                if let (None, Some((al, c, cc)), Expr::Attr { node_id, .. }) = (trait_name, self.addr_local_child(object), target) {
+                    let known = self.field_ty_resolved(object, attr, *node_id);
+                    let readable =
+                        known.is_some_and(|t| matches!(t, Ty::Int | Ty::Float) && self.direct_read_plan(&cc, attr, t).is_some());
+                    if readable && self.direct_write_field(&cc, attr) {
+                        let (rv, rt) = self.gen_expr(value);
+                        let (old, old_t) = self
+                            .emit_addr_local_child_read(object, attr, known)
+                            .expect("`readable` checked that the field is read from the block");
+                        let (res, rest) = self.specialize_binop(op, &old, old_t, &rv, rt);
+                        if !self.emit_addr_local_child_write(object, attr, &res, rest) {
+                            let h = self.addr_local_handle(&al);
+                            let (oh, _) = self.emit_attr_read(&h, &c, None);
+                            self.emit_attr_assign_typed(&oh, attr, &res, rest);
+                        }
+                        return;
+                    }
+                }
+                // 番地で受け取る `mut` 仮引数の `p.f op= v` / `p.c.f op= v`（3-10 の ⅶ）: 右辺 → 読み → 演算 → 書き（下と同じ順）
+                if let (None, Expr::Attr { node_id, .. }) = (trait_name, target) {
+                    let known = self.field_ty_resolved(object, attr, *node_id);
+                    let class = self.mut_addr_param_of(object).map(|c| (c, false)).or_else(|| {
+                        let cc = self.addr_param_child_class(object)?;
+                        self.mut_addr_param_of(attr_parent_expr(object)?).map(|_| (cc, true))
+                    });
+                    let ok = class.as_ref().is_some_and(|(c, _)| {
+                        known.is_some_and(|t| matches!(t, Ty::Int | Ty::Float) && self.direct_read_plan(c, attr, t).is_some())
+                            && self.direct_write_field(c, attr)
+                    });
+                    if let (true, Some((_, child))) = (ok, class) {
+                        let (rv, rt) = self.gen_expr(value);
+                        let read = match child {
+                            false => self.emit_addr_param_read(object, attr, known),
+                            true => self.emit_addr_param_child_read(object, attr, known),
+                        };
+                        let (old, old_t) = read.expect("`ok` checked that the field is read from the block");
+                        let (res, rest) = self.specialize_binop(op, &old, old_t, &rv, rt);
+                        let wrote = match child {
+                            false => self.emit_addr_param_write(object, attr, &res, rest),
+                            true => self.emit_addr_param_child_write(object, attr, &res, rest),
+                        };
+                        if !wrote {
+                            let h = match child {
+                                false => self.addr_param_handle(ident_name(object).unwrap_or_default()),
+                                true => self.addr_param_child_handle(object),
+                            }
+                            .expect("a registered parameter");
+                            self.emit_attr_assign_typed(&h, attr, &res, rest);
+                        }
+                        return;
+                    }
+                }
                 // 番地で呼ぶ変種の本体の `self.f op= v`（7-14）: 右辺 → 読み → 演算 → 書き（下と同じ順）
                 if trait_name.is_none() && self.blk_self.is_some() && ident_name(object) == Some("self") {
                     let (rv, rt) = self.gen_expr(value);
                     let (old, old_t) = self.emit_blk_self_read(attr);
                     let (res, rest) = self.specialize_binop(op, &old, old_t, &rv, rt);
                     self.emit_blk_self_write(attr, &res, rest);
+                    return;
+                }
+                if let (None, Some(c)) = (trait_name, self.blk_self_child(object)) {
+                    let (rv, rt) = self.gen_expr(value);
+                    let (old, old_t) = self.emit_blk_child_read(c, attr);
+                    let (res, rest) = self.specialize_binop(op, &old, old_t, &rv, rt);
+                    self.emit_blk_child_write(c, attr, &res, rest);
+                    return;
+                }
+                // `str` の欄の `+=` は欄そのものへ書き足す（3-21 の ⅲ・`str_fields.rs`・下と同じ順）
+                if trait_name.is_none() && *op == BinOp::Add && self.gen_str_field_assign(object, attr, value, true) {
                     return;
                 }
                 // ⚠⚠ ツリーウォーク・VM と同じ順で評価する: 右辺 → 受け手（**1 回**）→ 読み → 二項演算 → 書き（known_bugs.md #71・
@@ -183,7 +394,18 @@ impl<'a> GenCtx<'a> {
             }
             Stmt::Return(Some(expr), _) => {
                 self.escape_sites += 1;
-                let (v, vt) = self.gen_expr(expr);
+                // `str` を呼ぶ側の置き場へ書く本体（3-13 の ⅲ・`str_returns.rs`）
+                if self.str_ret && !self.len_ret && !self.typed_mode {
+                    self.gen_str_return(expr);
+                    return;
+                }
+                // 戻り値を持っている番地で返す本体（3-10 の ⅳ・`owned_returns.rs`）
+                if let (Some(class), false) = (self.own_ret.clone(), self.len_ret || self.typed_mode) {
+                    self.gen_owned_return(&class, expr);
+                    return;
+                }
+                // `$len` の変種（len_variant.rs）は `len(expr)` を返す
+                let (v, vt) = if self.len_ret { (self.gen_len_of(expr), Ty::Int) } else { self.gen_expr(expr) };
                 if self.typed_mode {
                     // ループの中の `return`: 囲む `for` のイテレータを全部捨てる（11-1）
                     self.drop_iters_from(0);
@@ -197,7 +419,7 @@ impl<'a> GenCtx<'a> {
                     // Float-returning _impl: return raw double, no boxing.
                     Ty::Float => {
                         let f = self.to_f64(&v, vt);
-                        self.emit_finallys(0, 0);
+                        self.emit_finallys(0, 0, 0);
                         if !self.terminated {
                             self.ec(&format!("ret double {f}"));
                             self.terminated = true;
@@ -206,21 +428,21 @@ impl<'a> GenCtx<'a> {
                     // `int` を返す _impl は生の i64 を返す（4-1・箱に入れるのは `_tl` の境界）
                     Ty::Int => {
                         let n = self.to_i64(&v, vt);
-                        self.emit_finallys(0, 0);
+                        self.emit_finallys(0, 0, 0);
                         self.ret_handle(&n);
                     }
                     _ => {
                         let h = self.to_handle(&v, vt);
                         self.ret_counts.0 += 1;
                         self.ret_counts.1 += usize::from(self.fresh_regs.contains(&h));
-                        self.emit_finallys(0, 0);
+                        self.emit_finallys(0, 0, 0);
                         self.ret_handle(&h);
                     }
                 }
             }
             Stmt::Return(None, _) => {
                 self.escape_sites += 1;
-                self.emit_finallys(0, 0);
+                self.emit_finallys(0, 0, 0);
                 if self.typed_mode {
                     if !self.terminated {
                         let t = llvm_ty(self.current_fn_ret);
@@ -238,17 +460,19 @@ impl<'a> GenCtx<'a> {
             Stmt::Pass => {}
             Stmt::Break => {
                 self.escape_sites += 1;
-                if let Some((_, exit)) = self.loop_stack.last().cloned() {
+                if let Some((_, exit, _)) = self.loop_stack.last().cloned() {
                     let depth = self.loop_try_depth.last().copied().unwrap_or(0);
-                    self.emit_finallys(depth, self.iter_scopes.len());
+                    let owned = self.loop_owned_depth.last().copied().unwrap_or(0);
+                    self.emit_finallys(depth, self.iter_scopes.len(), owned);
                     self.br(&exit);
                 }
             }
             Stmt::Continue => {
                 self.escape_sites += 1;
-                if let Some((header, _)) = self.loop_stack.last().cloned() {
+                if let Some((header, _, _)) = self.loop_stack.last().cloned() {
                     let depth = self.loop_try_depth.last().copied().unwrap_or(0);
-                    self.emit_finallys(depth, self.iter_scopes.len());
+                    let owned = self.loop_owned_depth.last().copied().unwrap_or(0);
+                    self.emit_finallys(depth, self.iter_scopes.len(), owned);
                     self.br(&header);
                 }
             }
@@ -259,7 +483,8 @@ impl<'a> GenCtx<'a> {
                     Expr::Call { func, .. } => Some(&**func as *const Expr),
                     _ => None,
                 };
-                self.gen_expr(e);
+                // 作りたての値を作る呼び出しはアリーナに積まずに作って放す（3-21 の ⅰ・`gen_discarded_expr`）
+                self.gen_discarded_expr(e);
                 self.discarded_func = None;
             }
             // `freeze x` は `let x = x` と同じ結果（深い写しを不変にして `x` を束縛し直す・language-differences の `freeze`）。
@@ -288,7 +513,7 @@ impl<'a> GenCtx<'a> {
                     let (v, vt) = self.gen_expr(expr);
                     self.store_block_result(&ctx.result_al, ctx.result_ty, &v, vt);
                     // 式の中の `for` から飛び出すなら、そのイテレータを捨てる（式の出口は捨てない・11-1）
-                    self.emit_finallys(ctx.try_depth, ctx.iter_depth);
+                    self.emit_finallys(ctx.try_depth, ctx.iter_depth, ctx.owned_depth);
                     self.br(&ctx.exit_label);
                 }
             }
@@ -535,7 +760,7 @@ impl<'a> GenCtx<'a> {
         let kinds = self.unpack_kinds(self.iter_elem_type(iter).as_ref(), targets.len());
         let (iv, it) = self.gen_expr(iter);
         let ih = self.to_handle(&iv, it);
-        let fl = self.emit_for_begin(&ih);
+        let fl = self.emit_for_begin(&ih, None, None);
         let tuple_al = format!("%_ftup{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{tuple_al} = alloca i64, align 8"));
@@ -562,14 +787,14 @@ impl<'a> GenCtx<'a> {
         self.drop_iter_scope(&fl.iter_al);
     }
 
-    fn push_for_ctx(&mut self, ctx: &Option<BlockCtx>) {
+    pub(super) fn push_for_ctx(&mut self, ctx: &Option<BlockCtx>) {
         if let Some(c) = ctx {
-            let c = BlockCtx { iter_depth: self.iter_scopes.len(), ..c.clone() };
+            let c = BlockCtx { iter_depth: self.iter_scopes.len(), owned_depth: self.owned_scopes.len(), ..c.clone() };
             self.block_stack.push(c);
         }
     }
 
-    fn pop_for_ctx(&mut self, ctx: &Option<BlockCtx>) {
+    pub(super) fn pop_for_ctx(&mut self, ctx: &Option<BlockCtx>) {
         if ctx.is_some() {
             self.block_stack.pop();
         }
@@ -599,6 +824,27 @@ impl<'a> GenCtx<'a> {
             _ => false,
         };
         (start_ok && inner_ok).then_some((inner, start))
+    }
+
+    /// `for target in iter: body` のループ変数を留め置きの欄で持てるなら（3-1 の ⅱ の ⑤）、要素のクラス。条件:
+    /// - 要素の静的な型がこのモジュールの、塊を読めるクラス（表を出せる）
+    /// - 本体がループ変数を属性の読み書きと受け手にしか使わず、受け手にするコンパイル済みのメソッドが `self` を外へ出さない
+    ///   （`pinned::uses_only_members`・`pinned_safe`）
+    ///
+    /// 実行時にリストでない・要素が表のとおりでないなどで入れなければ、入口のコールバックが今までの並びを返す。
+    fn pinned_loop_class(&self, target: &str, iter: &Expr, body: &[Stmt]) -> Option<String> {
+        if target == "_" || self.typed_mode || self.blk_mode {
+            return None;
+        }
+        let crate::type_check::InferredType::NamedInstance(class) = self.iter_elem_type(iter)? else { return None };
+        if !(self.annotations.is_arrow_class(&class) && self.block_readable_class(&class) && self.has_direct_table(&class)) {
+            return None;
+        }
+        let ok_method = |m: &str| {
+            let sym = super::method_symbol(&class, m);
+            !self.module_fns.contains(&sym) || self.pinned_safe.contains(&sym)
+        };
+        super::pinned::uses_only_members(body, target, &ok_method).then_some(class)
     }
 
     /// 値が必ず Arrow の値（Python の物でない）と言える型か。`Any`・共用体・型の分からないものは偽。
@@ -744,7 +990,7 @@ impl<'a> GenCtx<'a> {
         let names_ptr = self.str_const(names.as_bytes());
         // 積むもの（ハンドルで受ける変数）があれば数える（戻り値は `i32`）
         if spec.iter().any(|(_, k)| matches!(k, b'l' | b'c' | b'm' | b'f')) {
-            self.push_sites += 1;
+            self.note_push();
         }
         let ok = self.call_cb(CB_UNPACK, &[
             format!("i64 {h}"), spec_ptr, format!("i32 {n}"), names_ptr, format!("i32 {}", names.len()), format!("ptr {out}"),
@@ -817,7 +1063,7 @@ impl<'a> GenCtx<'a> {
                 }
                 return;
             }
-            let h = self.make_seq(1, &vals);
+            let h = self.make_seq(1, crate::ast::ListElemKind::Val, &vals);
             return self.emit_unpack(&h, b'L', &named, None);
         }
         let kinds = self.unpack_kinds(self.value_ty(value).as_ref(), targets.len());
@@ -843,8 +1089,17 @@ impl<'a> GenCtx<'a> {
         ctx: Option<BlockCtx>,
         head: &mut dyn FnMut(&mut Self),
     ) {
+        // 0. 文字列を回る（3-13 の ⅳ・`str_views.rs`）: 文字列を作らずに中身のバイトを読んで進む
+        if self.str_view_loop_ok(target, iter, body) {
+            self.push_for_ctx(&ctx);
+            self.emit_str_view_loop(target, iter, body, loop_blk, exit_blk, head);
+            self.pop_for_ctx(&ctx);
+            return;
+        }
         // 1. カウンタのループ（イテレータもループ変数の箱詰めも作らない）。
         // 載らなければ、評価済みの引数で range を作って今までの道へ（引数は 1 回だけ評価する）。
+        // 数の並びの `x.f`（欄を持つクラスの `list` の欄）は、欄の番地を入口へ渡す（object_memory_plan.md 3-1 の ⅴ の ①）
+        let mut slot_addr: Option<String> = None;
         let ih = match range_call_args(iter).filter(|_| self.plain_builtin(range_callee(iter), "range")) {
             Some(rargs) => {
                 let evaled: Vec<(String, Ty)> = rargs
@@ -863,14 +1118,31 @@ impl<'a> GenCtx<'a> {
                 let handles: Vec<String> = evaled.iter().map(|(v, vt)| self.to_handle(v, *vt)).collect();
                 self.emit_builtin_call("range", &handles)
             }
-            None => {
-                let (iv, it) = self.gen_expr(iter);
-                self.to_handle(&iv, it)
+            // 番地で持つ数の `list`（3-11 の ⅰ）は置き場を欄の番地として渡す
+            None if self.addr_list_of(iter).is_some() => {
+                let (a, h) = self.addr_list_iter(iter).expect("an address-held list");
+                slot_addr = Some(a);
+                h
             }
+            None => match self.gen_ref_slot_read(iter, crate::interpreter::value::SlotKind::List) {
+                Some((a, h)) => {
+                    slot_addr = Some(a);
+                    h
+                }
+                None => {
+                    let (iv, it) = self.gen_expr(iter);
+                    self.to_handle(&iv, it)
+                }
+            },
         };
         // 2. 数の並び
         if let Some(t) = self.num_list_iter(iter) {
-            let fl = self.emit_num_for_begin(&ih, t);
+            let fl = match &slot_addr {
+                // 本体が何も動かさなければ、リストを写さずに回る（3-3 の ⅱ・`coll_inline.rs`）
+                Some(a) if self.inert_num_body(body, target) => self.emit_num_for_view_at(a, &ih, t),
+                Some(a) => self.emit_num_for_begin_at(a, &ih, t),
+                None => self.emit_num_for_begin(&ih, t),
+            };
             let tgt_al = self.alloca_var(target, t);
             let fuse = self.new_loop_fuse_slot();
             let pre_pos = self.loop_pre_pos();
@@ -885,9 +1157,16 @@ impl<'a> GenCtx<'a> {
             self.drop_iter_scope(&fl.iter_al);
             return;
         }
+        // 2'. `str` の並び（3-21 の ⅳ・`str_views.rs`）: ループ変数を借りた `str` の置き場にして、要素をアリーナへ積まない
+        if self.str_elem_loop_ok(target, iter, body) {
+            self.emit_str_elem_loop(target, &ih, slot_addr.as_deref(), body, loop_blk, exit_blk, &ctx, head);
+            return;
+        }
         // 3. 要素の並び（`CB_ITER_BEGIN`）か 1 つずつ（`CB_ITER_NEXT_AT`）の道（7-20）
         let elem = self.sound_iter_num(iter);
-        let fl = self.emit_for_begin(&ih);
+        // ループ変数を留め置きの欄で持てるなら、要素を積まない入口（3-1 の ⅱ の ⑤）
+        let pinned = self.pinned_loop_class(target, iter, body);
+        let fl = self.emit_for_begin(&ih, pinned.as_deref(), slot_addr.as_deref());
         // 名前の場所は `alloca_var` が決める（同じ名前の 2 つ目の `for`・1-10）
         let tgt_al = self.alloca_var(target, Ty::Handle);
         if let Some(t) = elem {
@@ -1108,6 +1387,10 @@ impl<'a> GenCtx<'a> {
             return;
         }
         let (rv, rt) = self.gen_expr(value);
+        // 数の `list` の欄（3-11 の ⅳ）
+        if self.gen_slot_list_compound(object, index, op, &rv, rt) {
+            return;
+        }
         if let Some(kt) = self.fused_item_kind(target, object, index, op, rt) {
             self.emit_fused_item(object, index, op, kt, &rv, rt);
             return;
@@ -1233,13 +1516,13 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 今処理している例外を送出し直す（VM の `Reraise`）。
+    /// 今処理している例外を送出し直す（VM の `Reraise`・実行時の欄 21 `CB_RERAISE`・3-20 の ⅸ）。
+    /// ⚠ 以前は field 121 の行 0（`vm_reraise` でインタープリターの `current_exception` に置いていた）。
     fn emit_reraise(&mut self) {
         if self.terminated {
             return;
         }
-        let zero = || "i32 0".to_string();
-        self.call_cb(CB_RAISE_VALUE, &["i64 0".to_string(), "ptr null".to_string(), zero(), zero(), zero()]);
+        self.call_cb(CB_RERAISE, &[]);
         self.note_fail_site();
         self.emit_exception_return();
     }
@@ -1307,13 +1590,27 @@ impl<'a> GenCtx<'a> {
             let alias = h.name.as_deref().filter(|_| !h.name_mut).unwrap_or("");
             let ty = h.exc_type.as_deref().unwrap_or("");
             if !ty.is_empty() || !alias.is_empty() {
+                let b_hit = self.fresh_blk();
+                // `E` をコンパイル時に記述に決められれば、まず今処理している例外の記述で照らす（3-20 の ⅴ / ⅸ・D-23）。決めない（2）
+                // ときだけ名前で照らす
+                if let Some(entry) = (!ty.is_empty()).then(|| self.except_entry(ty)).flatten() {
+                    let r = self.call_cb(CB_HANDLED_IS, &[format!("i64 {entry}")]);
+                    let (decided, b_dec, b_slow) = (self.fresh_reg(), self.fresh_blk(), self.fresh_blk());
+                    self.ec(&format!("{decided} = icmp ne i32 {r}, 2"));
+                    self.br_cond(&decided, &b_dec, &b_slow);
+                    self.start_block(&b_dec);
+                    let hit = self.fresh_reg();
+                    self.ec(&format!("{hit} = icmp eq i32 {r}, 1"));
+                    self.br_cond(&hit, &b_hit, &next);
+                    self.start_block(&b_slow);
+                }
                 let (tp, ap) = (self.str_const(ty.as_bytes()), self.str_const(alias.as_bytes()));
+                let exc = self.handled_handle(&exc);
                 let m = self.call_cb(CB_EXC_MATCH, &[
                     format!("i64 {exc}"), tp, format!("i32 {}", ty.len()), ap, format!("i32 {}", alias.len()),
                 ]);
                 let hit = self.fresh_reg();
                 self.ec(&format!("{hit} = icmp eq i32 {m}, 1"));
-                let b_hit = self.fresh_blk();
                 if alias.is_empty() {
                     self.br_cond(&hit, &b_hit, &next);
                 } else {
@@ -1333,8 +1630,9 @@ impl<'a> GenCtx<'a> {
                 self.start_block(&b_hit);
             }
             if let Some(n) = &h.name {
+                let e = self.handled_handle(&exc);
                 let al = self.alloca_var(n, Ty::Handle);
-                self.store_val(Ty::Handle, &exc, &al);
+                self.store_val(Ty::Handle, &e, &al);
             }
             self.gen_stmts(&h.body);
             self.rewind_handler(&mut region);
@@ -1359,34 +1657,78 @@ impl<'a> GenCtx<'a> {
             tokens: self.ctx_tokens.len(),
             loops: self.loop_stack.len(),
             blocks: self.block_stack.len(),
+            owned: self.owned_scopes.len(),
         });
     }
 
-    /// 積まれた誤りを例外の値のハンドルにする（`CB_CATCH_EXCEPTION`）。例外にできない誤りなら関数から戻る。
+    /// 積まれた誤りを今処理している例外にする（3-20 の ⅸ）。まず実行時の欄 18（`CB_CATCH_PENDING`）が、インタープリターを引かずに
+    /// 例外にできる形（送出した場で組んだインスタンス・組み込みの例外の記述と文面）を処理に入れる。ほかの形（インタープリターの道の
+    /// 誤り・CPython の例外）は今までどおり field 122（`CB_CATCH_EXCEPTION`）が例外の値のハンドルにし、例外にできない誤りなら関数から
+    /// 戻る。返すのは例外のハンドルの置き場（`i64`）: field 122 の道ではそのハンドル、欄 18 の道では 0（要るときに
+    /// [`Self::handled_handle`] が作る）。
     fn emit_catch(&mut self, region: &mut super::context::HandlerRegion) -> String {
+        let slot = format!("%_exc{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{slot} = alloca i64, align 8"));
+        self.ec(&format!("store i64 0, ptr {slot}"));
+        let r = self.call_cb(CB_CATCH_PENDING, &[]);
+        let interp = self.fresh_reg();
+        self.ec(&format!("{interp} = icmp ne i32 {r}, 0"));
+        let (b_interp, b_ok) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&interp, &b_interp, &b_ok);
+        self.start_block(&b_interp);
         let h = self.call_cb(CB_CATCH_EXCEPTION, &[]);
         let bad = self.fresh_reg();
         self.ec(&format!("{bad} = icmp eq i64 {h}, -1"));
-        let (b_bad, b_ok) = (self.fresh_blk(), self.fresh_blk());
-        self.br_cond(&bad, &b_bad, &b_ok);
+        let (b_bad, b_store) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&bad, &b_bad, &b_store);
         self.start_block(&b_bad);
         // 何も積んでいないので、途中から抜ける道に数えない
         let escapes = self.escape_sites;
         self.emit_uncatchable_return();
         region.escapes += self.escape_sites - escapes;
+        self.start_block(&b_store);
+        self.ec(&format!("store i64 {h}, ptr {slot}"));
+        self.br(&b_ok);
         self.start_block(&b_ok);
+        slot
+    }
+
+    /// 今処理している例外のハンドル（`as e` の束縛と、名前での照合 `CB_EXC_MATCH` に渡す・3-20 の ⅸ）。置き場 `slot`（[`Self::emit_catch`]）が
+    /// 0 なら、例外のインスタンスの借りた番地（実行時の欄 20 `CB_HANDLED_ADDR`）をハンドルにして（field 141・参照を 1 つ足してアリーナへ
+    /// 積む）置き場へ書く。ハンドルは `except` の道の巻き戻し（`rewind_handler`）まで使える。
+    fn handled_handle(&mut self, slot: &str) -> String {
+        let h0 = self.fresh_reg();
+        self.ec(&format!("{h0} = load i64, ptr {slot}"));
+        let none = self.fresh_reg();
+        self.ec(&format!("{none} = icmp eq i64 {h0}, 0"));
+        let (b_make, b_done) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&none, &b_make, &b_done);
+        self.start_block(&b_make);
+        let p = self.call_cb(CB_HANDLED_ADDR, &[]);
+        let kind = super::owned::ObjTy::Instance(String::new()).heap_kind().code();
+        let h1 = self.call_cb(CB_OBJ_TO_HANDLE, &[format!("ptr {p}"), format!("i32 {kind}")]);
+        self.ec(&format!("store i64 {h1}, ptr {slot}"));
+        self.br(&b_done);
+        self.start_block(&b_done);
+        let h = self.fresh_reg();
+        self.ec(&format!("{h} = load i64, ptr {slot}"));
         h
     }
 
-    /// `try_stack[depth..]` を内側から抜け（例外の処理を終え、`finally` を走らせる）、`iter_scopes[iters..]` のイテレータを捨てる
-    /// （`return` / `break` / `continue` / `block_return`）。複製した `finally` の中の誤り・脱出は、その `try` の外側のもの
-    /// （`try` の中のループ・式は見せず、イテレータは先に捨てる・known_bugs.md #64）。生成の続きのために、表は全部戻す。
-    fn emit_finallys(&mut self, depth: usize, iters: usize) {
-        // 捨て終わったイテレータの位置（同じものを 2 回捨てない）
+    /// `try_stack[depth..]` を内側から抜け（例外の処理を終え、`finally` を走らせる）、`iter_scopes[iters..]` のイテレータを捨て、
+    /// `owned_scopes[owned..]` の持っている番地を手放す（`return` / `break` / `continue` / `block_return`・3-9）。複製した `finally` の
+    /// 中の誤り・脱出は、その `try` の外側のもの（`try` の中のループ・式は見せず、イテレータと番地は先に手放す・known_bugs.md #64）。
+    /// 生成の続きのために、表は全部戻す。
+    pub(super) fn emit_finallys(&mut self, depth: usize, iters: usize, owned: usize) {
+        // 捨て終わったイテレータ・手放し終わった番地の位置（同じものを 2 回捨てない）
         let mut dropped = self.iter_scopes.len();
+        let mut released = self.owned_scopes.len();
         if self.try_stack.len() > depth {
             let saved = (self.try_stack.clone(), self.iter_scopes.clone(), self.loop_stack.clone(), self.loop_try_depth.clone());
+            let saved_dirty = self.loop_dirty.clone();
             let saved_names = (self.block_stack.clone(), self.locals.clone(), self.locals_by_slot.clone(), self.sound_locals.clone());
+            let saved_owned = (self.owned_scopes.clone(), self.loop_owned_depth.clone());
             while self.try_stack.len() > depth && !self.terminated {
                 let Some(t) = self.try_stack.pop() else { break };
                 let fin = match t.kind {
@@ -1401,17 +1743,29 @@ impl<'a> GenCtx<'a> {
                     self.drop_iters_from(t.iters);
                     dropped = t.iters;
                 }
+                if t.owned < released {
+                    self.drop_owned_range(t.owned, released);
+                    released = t.owned;
+                }
                 self.iter_scopes.truncate(t.iters);
+                self.owned_scopes.truncate(t.owned);
                 self.loop_stack.truncate(t.loops);
+                self.loop_dirty.truncate(t.loops);
                 self.loop_try_depth.truncate(t.loops);
+                self.loop_owned_depth.truncate(t.loops);
                 self.block_stack.truncate(t.blocks);
                 self.gen_stmts(&fin);
             }
             (self.try_stack, self.iter_scopes, self.loop_stack, self.loop_try_depth) = saved;
+            self.loop_dirty = saved_dirty;
             (self.block_stack, self.locals, self.locals_by_slot, self.sound_locals) = saved_names;
+            (self.owned_scopes, self.loop_owned_depth) = saved_owned;
         }
         if iters < dropped {
             self.drop_iters_from(iters);
+        }
+        if owned < released {
+            self.drop_owned_range(owned, released);
         }
     }
 
@@ -1430,25 +1784,73 @@ impl<'a> GenCtx<'a> {
         self.to_handle(&v, vt)
     }
 
-    /// 例外の値 `h` を送出する（`CB_RAISE_VALUE`）。ファイル名は、VM が埋め込みのソースを読むときの名前（`<compiled:モジュール名>`）。
+    /// 例外の値 `h` を送出する（`CB_RAISE_AT`・3-20 の ⅷ）。インスタンスなら借りた番地（`CB_HANDLE_OBJ`）と送出の箇所（DLL の定数
+    /// `ArRaiseSite`: ファイル名は VM が埋め込みのソースを読むときの名前〔`<compiled:モジュール名>`〕、関数の名前はソースの名前〔VM の
+    /// 枠と同じ〕）を渡し、実行時の側が例外を組む。インスタンスでない（CPython の例外）なら今までどおり field 121（`CB_RAISE_VALUE`）。
+    /// ⚠ 以前は全部 field 121 に位置だけを渡し、関数の名前はインタープリターへ渡すときの呼び出しの名前だった。
     fn emit_raise_value(&mut self, h: &str, span: &crate::token::Span) {
         let stem = std::path::Path::new(&*span.file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let file = format!("<compiled:{stem}>");
-        let ptr = self.str_const(file.as_bytes());
+        let fn_name = self.cur_src_fn.clone();
+        let (file_ptr, fn_ptr) = (self.str_const(file.as_bytes()), self.str_const(fn_name.as_bytes()));
+        let site = format!("_rs{}", self.str_ctr);
+        self.str_ctr += 1;
+        self.str_globals.push_str(&format!(
+            "@{site} = private unnamed_addr constant {{ ptr, i64, i64, i64, ptr, i64 }} {{ {file_ptr}, i64 {}, i64 {}, i64 {}, {fn_ptr}, i64 {} }}, align 8\n",
+            file.len(), span.line.max(1), span.col, fn_name.len(),
+        ));
+        let addr = self.borrow_from_handle(h, super::owned::ObjTy::Instance(String::new()));
+        let (b_inst, b_other, b_done) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let other = self.fresh_reg();
+        self.ec(&format!("{other} = icmp eq ptr {}, null", addr.reg));
+        self.br_cond(&other, &b_other, &b_inst);
+        self.start_block(&b_inst);
+        self.call_cb(CB_RAISE_AT, &[format!("ptr {}", addr.reg), format!("ptr @{site}")]);
+        self.br(&b_done);
+        self.start_block(&b_other);
         self.call_cb(CB_RAISE_VALUE, &[
-            format!("i64 {h}"), ptr, format!("i32 {}", file.len()), format!("i32 {}", span.line.max(1)), format!("i32 {}", span.col),
+            format!("i64 {h}"), file_ptr, format!("i32 {}", file.len()), format!("i32 {}", span.line.max(1)), format!("i32 {}", span.col),
         ]);
+        self.br(&b_done);
+        self.start_block(&b_done);
     }
 
     /// `for` の見出しが読む保存点の置き場を作り、ループに入るたびに -1（巻き戻さない）にする（7-15）。ループの本体が値を
     /// 積み、周の終わりに残す値が無ければ、`gen_loop_body` がループに入る所で保存点を書く。⚠ `loop_pre_pos` より前に呼ぶ
     /// （保存点の書き込みは -1 の後に差し込まれる）。
+    /// 置き場と対の印 [`fuse_dirty`]（`i8`・周で積んだか・3-14 の ⅵ）も作る: 並びを読む見出し（[`Self::emit_fused_rewind`]）は、印が
+    /// 立っている周だけ巻き戻す。
     pub(super) fn new_loop_fuse_slot(&mut self) -> String {
         let slot = format!("%_itsave{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{slot} = alloca i64, align 8"));
+        self.ea(&format!("{} = alloca i8, align 1", fuse_dirty(&slot)));
         self.ec(&format!("store i64 -1, ptr {slot}"));
+        self.ec(&format!("store i8 0, ptr {}", fuse_dirty(&slot)));
         slot
+    }
+
+    /// 並びを読む `for` の見出しの巻き戻し（7-15）: 置き場 `fuse` が保存点（0 以上）で、この周で積んだ（印 [`fuse_dirty`] が立っている・
+    /// 3-14 の ⅵ）なら、印を下ろして保存点まで巻き戻す。⚠ 以前は保存点があれば周ごとに `CB_ARENA_COMPACT` を呼び、遅い道や誤りの道でだけ
+    /// 積むループ（gate/ffi/native_try.ar の many）でも毎周払っていた。
+    pub(super) fn emit_fused_rewind(&mut self, fuse: &str) {
+        let (b_mark, b_rewind, b_done) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let save = self.fresh_reg();
+        self.ec(&format!("{save} = load i64, ptr {fuse}"));
+        let taken = self.fresh_reg();
+        self.ec(&format!("{taken} = icmp sge i64 {save}, 0"));
+        self.br_cond(&taken, &b_mark, &b_done);
+        self.start_block(&b_mark);
+        let dirty = fuse_dirty(fuse);
+        let (d, pushed) = (self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{d} = load i8, ptr {dirty}"));
+        self.ec(&format!("{pushed} = icmp ne i8 {d}, 0"));
+        self.br_cond(&pushed, &b_rewind, &b_done);
+        self.start_block(&b_rewind);
+        self.ec(&format!("store i8 0, ptr {dirty}"));
+        self.call_cb(CB_ARENA_COMPACT, &["i64 0".to_string(), format!("i64 {save}")]);
+        self.br(&b_done);
+        self.start_block(&b_done);
     }
 
     /// `for` の見出しの取り出し（7-15）: 置き場の保存点（-1 なら巻き戻さない）まで巻き戻してから次の要素（`CB_ITER_NEXT_AT`）。
@@ -1465,30 +1867,65 @@ impl<'a> GenCtx<'a> {
     /// （出口で `drop_iter_scope`）。⚠ ループの保存点（`gen_loop_body` が `loop_pre_pos` に差し込む）はこの後に取るので、
     /// 並びの要素の欄は周ごとの巻き戻しで消えない。
     /// 並びの番地と個数は、コールバックへ渡した置き場から、渡さない置き場へ写す（LLVM がループの中で読み直さずに済む）。
-    pub(super) fn emit_for_begin(&mut self, ih: &str) -> ForLoop {
+    /// `pinned` があれば（ループ変数を留め置きの欄で持てるクラス・[`Self::pinned_loop_class`]・3-1 の ⅱ の ⑤）、`CB_ITER_BEGIN_PINNED`
+    /// で入り、留め置きの道に入れたときは並びが要素の塊の番地になる。欄の値の中の `InstRef` の欄の番地（入れなければ空）と欄の
+    /// ハンドルを置き場に写し、[`Self::emit_for_next`] が周ごとに使う。
+    /// `slot` があれば反復対象は欄を持つクラスの `list` の欄で、その番地（空なら `ih` が今までの読み出しのハンドル）を入口へ渡す
+    /// （`CB_ITER_BEGIN_PINNED_AT` / `CB_ITER_BEGIN_AT`・object_memory_plan.md 3-1 の ⅴ の ②）。
+    pub(super) fn emit_for_begin(&mut self, ih: &str, pinned: Option<&str>, slot: Option<&str>) -> ForLoop {
         let n = self.reg;
         self.reg += 1;
         let out = format!("%_runout{n}");
-        let fl = ForLoop {
+        let table = pinned.and_then(|c| Some((self.direct_class_desc(c)?, c.to_string())));
+        let mut fl = ForLoop {
             iter_al: format!("%_iter{n}"),
             rptr_al: format!("%_rptr{n}"),
             rlen_al: format!("%_rlen{n}"),
             ridx_al: format!("%_ridx{n}"),
+            pinned: None,
         };
-        self.ea(&format!("{out} = alloca [2 x i64], align 8"));
+        let words = if table.is_some() { 4 } else { 2 };
+        self.ea(&format!("{out} = alloca [{words} x i64], align 8"));
         self.ea(&format!("{} = alloca i64, align 8", fl.iter_al));
         self.ea(&format!("{} = alloca ptr, align 8", fl.rptr_al));
         self.ea(&format!("{} = alloca i64, align 8", fl.rlen_al));
         self.ea(&format!("{} = alloca i64, align 8", fl.ridx_al));
-        let iter_h = self.call_cb(CB_ITER_BEGIN, &[format!("i64 {ih}"), format!("ptr {out}")]);
+        let mut pin_cell = String::new();
+        let iter_h = match (&table, slot) {
+            (Some((desc, _)), None) => {
+                pin_cell = self.ic_cell();
+                self.call_cb(CB_ITER_BEGIN_PINNED, &[format!("i64 {ih}"), format!("ptr {out}"), desc.clone(), pin_cell.clone()])
+            }
+            (Some((desc, _)), Some(a)) => {
+                pin_cell = self.ic_cell();
+                self.call_cb(CB_ITER_BEGIN_PINNED_AT, &[
+                    format!("ptr {a}"), format!("i64 {ih}"), format!("ptr {out}"), desc.clone(), pin_cell.clone(),
+                ])
+            }
+            (None, None) => self.call_cb(CB_ITER_BEGIN, &[format!("i64 {ih}"), format!("ptr {out}")]),
+            (None, Some(a)) => self.call_cb(CB_ITER_BEGIN_AT, &[format!("ptr {a}"), format!("i64 {ih}"), format!("ptr {out}")]),
+        };
         self.ec(&format!("store i64 {iter_h}, ptr {}", fl.iter_al));
         let p = self.fresh_reg();
         self.ec(&format!("{p} = load ptr, ptr {out}"));
         self.ec(&format!("store ptr {p}, ptr {}", fl.rptr_al));
         let lp = self.fresh_reg();
         let len = self.fresh_reg();
-        self.ec(&format!("{lp} = getelementptr inbounds [2 x i64], ptr {out}, i32 0, i32 1"));
+        self.ec(&format!("{lp} = getelementptr inbounds [{words} x i64], ptr {out}, i32 0, i32 1"));
         self.ec(&format!("{len} = load i64, ptr {lp}"));
+        if let Some((_, class)) = table {
+            let (pay_al, slot_al) = (format!("%_rpay{n}"), format!("%_rslot{n}"));
+            self.ea(&format!("{pay_al} = alloca ptr, align 8"));
+            self.ea(&format!("{slot_al} = alloca i64, align 8"));
+            let (pp, pay, sp, slot) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+            self.ec(&format!("{pp} = getelementptr inbounds [4 x i64], ptr {out}, i32 0, i32 2"));
+            self.ec(&format!("{pay} = load ptr, ptr {pp}"));
+            self.ec(&format!("store ptr {pay}, ptr {pay_al}"));
+            self.ec(&format!("{sp} = getelementptr inbounds [4 x i64], ptr {out}, i32 0, i32 3"));
+            self.ec(&format!("{slot} = load i64, ptr {sp}"));
+            self.ec(&format!("store i64 {slot}, ptr {slot_al}"));
+            fl.pinned = Some(PinnedLoop { pay_al, slot_al, class, cell: pin_cell });
+        }
         self.ec(&format!("store i64 {len}, ptr {}", fl.rlen_al));
         self.ec(&format!("store i64 0, ptr {}", fl.ridx_al));
         self.iter_scopes.push(fl.iter_al.clone());
@@ -1503,8 +1940,8 @@ impl<'a> GenCtx<'a> {
     /// ⚠ 並びの道は周ごとに積まれた誤りを見ない（`for i in range(..)` のカウンタのループ・`while` と同じ）。誤りの後の
     ///   コールバックは何もせず、番地を取るコールバックは空を返すので、残りの周は何も書かずに回り切る。
     pub(super) fn emit_for_next(&mut self, fl: &ForLoop, fuse: &str, tgt_al: &str, exit: &str) {
-        let (b_run, b_rewind, b_check, b_get, b_one, b_body) =
-            (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let (b_run, b_check, b_get, b_one, b_body) =
+            (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
         let n = self.fresh_reg();
         self.ec(&format!("{n} = load i64, ptr {}", fl.rlen_al));
         let is_run = self.fresh_reg();
@@ -1512,13 +1949,7 @@ impl<'a> GenCtx<'a> {
         self.br_cond(&is_run, &b_run, &b_one);
 
         self.start_block(&b_run);
-        let save = self.fresh_reg();
-        self.ec(&format!("{save} = load i64, ptr {fuse}"));
-        let rewind = self.fresh_reg();
-        self.ec(&format!("{rewind} = icmp sge i64 {save}, 0"));
-        self.br_cond(&rewind, &b_rewind, &b_check);
-        self.start_block(&b_rewind);
-        self.call_cb(CB_ARENA_COMPACT, &["i64 0".to_string(), format!("i64 {save}")]);
+        self.emit_fused_rewind(fuse);
         self.br(&b_check);
         self.start_block(&b_check);
         let i = self.fresh_reg();
@@ -1533,8 +1964,48 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{h} = load i64, ptr {ep}"));
         self.ec(&format!("{i1} = add i64 {i}, 1"));
         self.ec(&format!("store i64 {i1}, ptr {}", fl.ridx_al));
-        self.ec(&format!("store i64 {h}, ptr {tgt_al}"));
-        self.br(&b_body);
+        match &fl.pinned {
+            // 留め置きの道（3-1 の ⅱ の ⑤）: 並びは要素の塊の番地。欄の値をその要素に替え、ループ変数は欄のハンドル。変数の塊の
+            // 置き場は確かめた塊で始める（`finish_block_cache` が印を置き場への `store` に替える。変数への `store` の直後に置き場を
+            // 空にする命令が入り、その後で塊を入れる。置き場が無ければ印は消える）。入れなかったループ（置き場が空）は今までの道
+            Some(pl) => {
+                let (b_pin, b_plain) = (self.fresh_blk(), self.fresh_blk());
+                let (pay, isp) = (self.fresh_reg(), self.fresh_reg());
+                self.ec(&format!("{pay} = load ptr, ptr {}", pl.pay_al));
+                self.ec(&format!("{isp} = icmp ne ptr {pay}, null"));
+                self.br_cond(&isp, &b_pin, &b_plain);
+                self.start_block(&b_pin);
+                let (bp, slot) = (self.fresh_reg(), self.fresh_reg());
+                self.ec(&format!("{bp} = inttoptr i64 {h} to ptr"));
+                self.ec(&format!("store ptr {bp}, ptr {pay}"));
+                self.ec(&format!("{slot} = load i64, ptr {}", pl.slot_al));
+                self.ec(&format!("store i64 {slot}, ptr {tgt_al}"));
+                // 要素の確かめ（3-1 の ⅲ の ④・入口は番地の並びを確かめずに共有する）: 塊の語 1（クラスの記述）が照合のセルと同じで、
+                // 語 0 の「書くために借りている」bit（63）が立っていなければ、変数の塊の置き場をこの塊で始める。外れたら空で始める
+                // （使う所が `CB_INST_BLOCK` で取り直し、表と合わなければ今までのコールバックの道）
+                let (w1p, w1, cv, ok1, w0, ok0, ok, chk) = (
+                    self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg(),
+                    self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg(),
+                );
+                self.ec(&format!("{w1p} = getelementptr inbounds i64, ptr {bp}, i64 1"));
+                self.ec(&format!("{w1} = load i64, ptr {w1p}, align 8"));
+                self.ec(&format!("{cv} = load i64, {}, align 8", pl.cell));
+                self.ec(&format!("{ok1} = icmp eq i64 {w1}, {cv}"));
+                self.ec(&format!("{w0} = load i64, ptr {bp}, align 8"));
+                self.ec(&format!("{ok0} = icmp sge i64 {w0}, 0"));
+                self.ec(&format!("{ok} = and i1 {ok1}, {ok0}"));
+                self.ec(&format!("{chk} = select i1 {ok}, ptr {bp}, ptr null"));
+                self.ec(&format!("{FOR_BLOCK_MARK} {tgt_al} {} {chk}", pl.class));
+                self.br(&b_body);
+                self.start_block(&b_plain);
+                self.ec(&format!("store i64 {h}, ptr {tgt_al}"));
+                self.br(&b_body);
+            }
+            None => {
+                self.ec(&format!("store i64 {h}, ptr {tgt_al}"));
+                self.br(&b_body);
+            }
+        }
 
         self.start_block(&b_one);
         let next = self.emit_iter_next_at(&fl.iter_al, fuse);
@@ -1559,6 +2030,9 @@ impl<'a> GenCtx<'a> {
     /// 書き込んだローカル変数（`handle_store_log`）で、詰め直した新しいハンドルを書き戻す。ほかのハンドル（式の途中の値・
     /// 呼び出しの結果）は周の中でしか使わず、オブジェクト・大域・コンテナへの格納は `Value` の複製なので、捨てても読まれない。
     /// ループの前に作った値は保存点より下なので触らない。`break` は戻り口を通らない（最後の周の値はループの後も使う）。
+    /// 巻き戻すのは積んだ周だけ（object_memory_plan.md 3-14 の ⅳ）: 周で積んだかの印 `%_ldN`（`loop_dirty`）をループに入る直前に 0 にし、
+    /// 積む箇所（`note_push`）が囲んでいるループの全部の印を 1 にし、戻り口は印が立っていれば 0 に戻して巻き戻す。積まなかった周は何も
+    /// 積まれていないので、巻き戻しても変わらない（遅い道でだけ積む本体が、周ごとに `CB_COMPACT_MANY` を呼んでいた）。
     /// ⚠ 以前は周ごとに巻き戻さず、ループの中で作った値がいちばん外の呼び出しが終わるまで残った（`Vec3(..)` を 100 万回
     /// 作るループが最大 419 MB・1 回 1,083 ns。ファイル・外部言語のポインタも閉じるのが遅れた・§0.5）。
     /// `a.b.c = v` を `CB_ASSIGN_PATH_IC` の 1 回で書く（12-3・D-13）。載らなければ何も出さずに `false`。
@@ -1637,10 +2111,11 @@ impl<'a> GenCtx<'a> {
         if !self.direct_write_field(&class, attr) {
             return false;
         }
+        let pclass = self.receiver_class(parent).map(|r| r.class);
         let (pv, pt) = self.gen_expr(parent);
         let ph = self.to_handle(&pv, pt);
         let (val, vt) = self.gen_expr(value);
-        let src = BlockSrc::Field { parent_h: &ph, attr: pattr };
+        let src = BlockSrc::Field { parent_h: &ph, attr: pattr, pclass: pclass.as_deref() };
         if !self.emit_direct_write(&class, src, attr, &val, vt) {
             // 値の型がフィールドに入らない（`float` を整数のフィールドへ など）: 今までの道（読んでから IC 付きで書く）
             let (oh, _) = self.emit_attr_read(&ph, pattr, None);
@@ -1685,12 +2160,14 @@ impl<'a> GenCtx<'a> {
         }
         let Some((tidx, tdesc, (tity, tconv))) = self.direct_write_plan(&tclass, attr, vt) else { return false };
         // 番地ごと（ローカル変数, 属性）に確かめる印。書き込み先が先頭（同じ番地を読むなら印をまとめる）
+        // 欄を持つクラスへは初期化した欄にだけ書く（欄の可変の印は生成コードが書かない・object_memory_plan.md 3-1 の ⅰ）
+        let tinit = if self.is_slot_class(&tclass) { block::init_bit(tidx) } else { 0 };
         let mut blks: Vec<CheckedBlock<'_>> = vec![CheckedBlock {
             recv: parent,
             name: pname.to_string(),
             attr: Some(pattr.clone()),
             class: tclass.clone(),
-            mask: block::IMMUTABLE,
+            mask: block::IMMUTABLE | tinit,
         }];
         for r in &reads {
             let bit = block::init_bit(r.idx);
@@ -1715,8 +2192,14 @@ impl<'a> GenCtx<'a> {
             let (v, t) = self.gen_expr(b.recv);
             hs.push(self.to_handle(&v, t));
         }
-        let items: Vec<(String, String, Option<String>)> =
-            blks.iter().zip(&hs).map(|(b, h)| (b.class.clone(), h.clone(), b.attr.clone())).collect();
+        let items: Vec<BlockItem> = blks
+            .iter()
+            .zip(&hs)
+            .map(|(b, h)| {
+                let pc = b.attr.as_ref().and_then(|_| self.receiver_class(b.recv)).map(|r| r.class);
+                (b.class.clone(), h.clone(), b.attr.clone(), pc)
+            })
+            .collect();
         // クラスは raw レイアウト（`direct_read_plan` / `direct_write_plan` で確かめた）なので表があり、必ず番地のコードを出す
         let blocks = self.emit_block_srcs(&items).expect("a raw-layout class has a direct class table");
         let got: Vec<(String, String, Option<String>)> =
@@ -1724,19 +2207,24 @@ impl<'a> GenCtx<'a> {
 
         // ── 3) 確かめる（外れたら遅い道へ） ──
         let (b_fast, b_slow, b_join) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        for (b, (_, p, _)) in blks.iter().zip(&got) {
+        for (k, (b, (_, p, _))) in blks.iter().zip(&got).enumerate() {
             let nonnull = self.fresh_reg();
             self.ec(&format!("{nonnull} = icmp ne ptr {p}, null"));
             let b_chk = self.fresh_blk();
             self.br_cond(&nonnull, &b_chk, &b_slow);
             self.start_block(&b_chk);
+            let flp = self.block_flags_ptr(p);
             let head = self.fresh_reg();
-            self.ec(&format!("{head} = load i64, ptr {p}, align 8"));
+            self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
             let masked = self.fresh_reg();
             // LLVM の整数の定数は符号つきの 10 進で書く。不変の印は立っていないこと・初期化の印は立っていること
             self.ec(&format!("{masked} = and i64 {head}, {}", b.mask as i64));
+            let inited = self.fresh_reg();
+            self.ec(&format!("{inited} = icmp eq i64 {masked}, {}", (b.mask & !block::IMMUTABLE) as i64));
+            // 借用の確かめ（3-12）: 書く先（先頭）は誰も借りていない、読むだけの受け手は書くために借りている者がいない
+            let free = self.emit_borrow_ok(p, k == 0);
             let ok = self.fresh_reg();
-            self.ec(&format!("{ok} = icmp eq i64 {masked}, {}", (b.mask & !block::IMMUTABLE) as i64));
+            self.ec(&format!("{ok} = and i1 {inited}, {free}"));
             let b_next = self.fresh_blk();
             self.br_cond(&ok, &b_next, &b_slow);
             self.start_block(&b_next);
@@ -1760,11 +2248,13 @@ impl<'a> GenCtx<'a> {
         let fp = self.fresh_reg();
         self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {tp}, i64 {}", block::field_offset(tdesc.byte_offset)));
         self.ec(&format!("store {tity} {stored}, ptr {fp}, align {}", tdesc.width.byte_width()));
+        let tp = tp.clone();
+        let flp = self.block_flags_ptr(&tp);
         let head = self.fresh_reg();
-        self.ec(&format!("{head} = load i64, ptr {tp}, align 8"));
+        self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
         let head2 = self.fresh_reg();
         self.ec(&format!("{head2} = or i64 {head}, {}", block::init_bit(tidx)));
-        self.ec(&format!("store i64 {head2}, ptr {tp}, align 8"));
+        self.ec(&format!("store i64 {head2}, ptr {flp}, align 8"));
         self.br(&b_join);
 
         // ── 5) 遅い道: 今までの道 ──
@@ -1779,7 +2269,7 @@ impl<'a> GenCtx<'a> {
             let (b_fill, b_cont) = (self.fresh_blk(), self.fresh_blk());
             self.br_cond(&empty, &b_fill, &b_cont);
             self.start_block(&b_fill);
-            self.block_src_handle(BlockSrc::Field { parent_h: &h, attr: a }, ic);
+            self.block_src_handle(BlockSrc::Field { parent_h: &h, attr: a, pclass: None }, ic);
             self.br(&b_cont);
             self.start_block(&b_cont);
         }
@@ -1920,7 +2410,19 @@ impl<'a> GenCtx<'a> {
         }
         let h = self.fresh_reg();
         self.ec(&format!("{h} = load i64, ptr {iter_al}"));
+        if !self.view_iters.contains(iter_al) {
+            self.call_cb(CB_ITER_DROP, &[format!("i64 {h}")]);
+            return;
+        }
+        // 写さずに回ったループ（3-3 の ⅱ）はイテレータを作っていない
+        let (b_drop, b_done) = (self.fresh_blk(), self.fresh_blk());
+        let is_view = self.fresh_reg();
+        self.ec(&format!("{is_view} = icmp eq i64 {h}, {}", super::VIEW_ITER));
+        self.br_cond(&is_view, &b_done, &b_drop);
+        self.start_block(&b_drop);
         self.call_cb(CB_ITER_DROP, &[format!("i64 {h}")]);
+        self.br(&b_done);
+        self.start_block(&b_done);
     }
 
     pub(super) fn gen_loop_body(
@@ -1939,11 +2441,28 @@ impl<'a> GenCtx<'a> {
         let declared_before = self.declared_log.len();
         // 見出しが巻き戻しを受け持てるループ（7-15）。本体の入れ子のループに渡さないよう、本体を出す前に取り出す
         let fuse = self.loop_fuse_slot.take();
-        self.loop_stack.push((latch.clone(), exit.to_string()));
+        // 周ごとに巻き戻すか: 下の巻き戻しの条件のうち、本体を出す前に分かるもの（積む箇所が増えたかは本体の後）
+        let rewinds = pre_pos.is_some() && !self.typed_mode;
+        self.loop_stack.push((latch.clone(), exit.to_string(), rewinds));
+        // 周で積んだかの印（3-14 の ⅳ）。ループに入る直前（保存点の後）に 0 にし、積む箇所が 1 にする。見出しが巻き戻しを
+        // 受け持てるループは、見出しが読む置き場と対の印を使う（3-14 の ⅵ）
+        let dirty = rewinds.then(|| {
+            if let Some(f) = &fuse {
+                return fuse_dirty(f);
+            }
+            let d = format!("%_ld{}", self.reg);
+            self.reg += 1;
+            self.ea(&format!("{d} = alloca i8, align 1"));
+            d
+        });
+        self.loop_dirty.push(dirty.clone());
         self.loop_try_depth.push(self.try_stack.len());
+        self.loop_owned_depth.push(self.owned_scopes.len());
         head(self);
         self.gen_stmts(body);
+        self.loop_owned_depth.pop();
         self.loop_try_depth.pop();
+        self.loop_dirty.pop();
         self.loop_stack.pop();
         self.br(&latch);
         self.start_block(&latch);
@@ -1971,11 +2490,22 @@ impl<'a> GenCtx<'a> {
             // 見出しを通らないので、今までどおり最後の周の値を残す。
             if let (true, Some(slot)) = (live.is_empty(), &fuse) {
                 self.ec(&format!("store i64 {save}, ptr {slot}"));
+                self.ec(&format!("store i8 0, ptr {}", fuse_dirty(slot)));
                 self.code_buf.push_str(&tail);
                 self.br(header);
                 return;
             }
+            let dirty = dirty.expect("a loop that rewinds has its mark");
+            self.ec(&format!("store i8 0, ptr {dirty}"));
             self.code_buf.push_str(&tail);
+            // 積まなかった周は巻き戻さない（何も積まれていない・3-14 の ⅳ）
+            let (b_comp, b_next) = (self.fresh_blk(), self.fresh_blk());
+            let (d, pushed) = (self.fresh_reg(), self.fresh_reg());
+            self.ec(&format!("{d} = load i8, ptr {dirty}"));
+            self.ec(&format!("{pushed} = icmp ne i8 {d}, 0"));
+            self.br_cond(&pushed, &b_comp, &b_next);
+            self.start_block(&b_comp);
+            self.ec(&format!("store i8 0, ptr {dirty}"));
             let n = live.len();
             let (ins, outs) = if n == 0 {
                 ("null".to_string(), "null".to_string())
@@ -2004,6 +2534,8 @@ impl<'a> GenCtx<'a> {
                 self.ec(&format!("{v} = load i64, ptr {slot}"));
                 self.ec(&format!("store i64 {v}, ptr {p}"));
             }
+            self.br(&b_next);
+            self.start_block(&b_next);
         }
         self.br(header);
     }
@@ -2040,6 +2572,13 @@ impl<'a> GenCtx<'a> {
 
     // ── Emit a complete function into fn_defs ─────────────────────────────────
 
+}
+
+/// `for` の見出しの置き場 `slot`（[`GenCtx::new_loop_fuse_slot`]）と対の、周で積んだかの印の名前（3-14 の ⅵ）。
+///
+/// 例: `fuse_dirty("%_itsave20")` → `"%_itsave20d"`
+pub(super) fn fuse_dirty(slot: &str) -> String {
+    format!("{slot}d")
 }
 
 /// 属性の代入先を `(オブジェクト, trait 名, 属性名)` に分ける。
@@ -2119,11 +2658,39 @@ struct CheckedBlock<'e> {
     mask: u64,
 }
 
+/// ループ変数の塊の置き場を、要素の塊で始める印（[`GenCtx::emit_for_next`]・3-1 の ⅱ の ⑤）。
+/// 形は `; @for-block <変数の置き場> <クラス> <塊>`。[`GenCtx::finish_block_cache`] が置き場への `store` に替えるか消す。
+pub(super) const FOR_BLOCK_MARK: &str = "; @for-block";
+
 /// `for` のループの置き場（[`GenCtx::emit_for_begin`]・copy_alloc_speed_plan.md 7-20）: イテレータのハンドル、要素のハンドルの
-/// 並びの番地と個数（1 つずつ取る反復対象なら個数 -1）、次に読む添字。
+/// 並びの番地と個数（1 つずつ取る反復対象なら個数 -1）、次に読む添字。ループ変数を留め置きの欄で持つループ（3-1 の ⅱ の ⑤）は
+/// その置き場（`pinned`）。
 pub(super) struct ForLoop {
     pub(super) iter_al: String,
     rptr_al: String,
     rlen_al: String,
     ridx_al: String,
+    pinned: Option<PinnedLoop>,
+}
+
+/// 留め置きの欄で回るループの置き場（[`GenCtx::emit_for_begin`]・3-1 の ⅱ の ⑤）。
+///
+/// メンバー:
+/// - `pay_al`: 欄の値の中の `InstRef` の欄の番地の置き場（`ptr`・留め置きの道に入れなかったら空）
+/// - `slot_al`: 欄のハンドルの置き場（`i64`）
+/// - `class`: 要素を確かめたクラス（ループ変数の塊の置き場のクラスと照らす）
+struct PinnedLoop {
+    pay_al: String,
+    slot_al: String,
+    class: String,
+    /// 入口のコールバックへ渡した照合のセル（`ptr @_icN`）。周ごとに要素の塊の語 1 と比べる（3-1 の ⅲ の ④）
+    cell: String,
+}
+
+/// `e` が `x.属性` なら `x`（3-10 の ⅶ）。
+fn attr_parent_expr(e: &Expr) -> Option<&Expr> {
+    match e {
+        Expr::Attr { object, .. } => Some(object),
+        _ => None,
+    }
 }

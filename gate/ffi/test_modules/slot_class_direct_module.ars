@@ -1,0 +1,107 @@
+class Vec:
+    mut x: float
+    mut y: float
+    fn __init__(mut self, x: float, y: float) -> None:
+        ...
+
+
+class Body:
+    mut name: str
+    mut pos: Vec
+    mut mass: float
+    let id: int
+    mut count: int
+    mut flag: bool
+    mut hist: list[float]
+    mut later: Later
+    fn bump(mut self, k: int) -> None:
+        ...
+    fn weight(mut self) -> float:
+        ...
+    fn __init__(mut self, name: str, pos: Vec, mass: float, id: int, count: int, flag: bool, hist: list[float], later: Later) -> None:
+        ...
+
+
+class Later:
+    mut v: float
+    fn __init__(mut self, v: float) -> None:
+        ...
+
+
+class Outer:
+    mut tag: str
+    mut b: Body
+    mut k: int
+    fn __init__(mut self, tag: str, b: Body, k: int) -> None:
+        ...
+
+
+class Partial:
+    mut label: str
+    mut a: float
+    mut n: int
+    fn __init__(mut self, v: float) -> None:
+        ...
+    fn __init__(mut self, label: str, a: float, n: int) -> None:
+        ...
+
+
+class Unset:
+    mut label: str
+    mut a: float
+    fn __init__(mut self, v: float) -> None:
+        ...
+    fn __init__(mut self, label: str, a: float) -> None:
+        ...
+
+
+fn fill(mut p: Partial, v: float) -> None:
+    ...
+
+fn peek_a(mut u: Unset) -> float:
+    ...
+
+fn unset_text(v: float) -> str:
+    ...
+
+fn partial_text(v: float) -> str:
+    ...
+
+fn read_nums(mut b: Body) -> float:
+    ...
+
+fn read_child(mut b: Body) -> float:
+    ...
+
+fn read_later(mut b: Body) -> float:
+    ...
+
+fn read3(mut o: Outer) -> float:
+    ...
+
+fn read_loop(mut bs: list[Body]) -> float:
+    ...
+
+fn write_nums(mut b: Body, v: float, k: int) -> None:
+    ...
+
+fn write_int_to_float(mut b: Body, k: int) -> None:
+    ...
+
+fn write3(mut o: Outer, v: float) -> None:
+    ...
+
+fn replace_child(mut b: Body) -> float:
+    ...
+
+fn method_calls(mut b: Body) -> float:
+    ...
+
+fn frozen_copy(mut b: Body) -> float:
+    ...
+
+fn frozen_read(b: Body) -> float:
+    ...
+
+fn text(mut b: Body) -> str:
+    ...

@@ -176,7 +176,7 @@ fn decode_result(v: &serde_json::Value, what: &str) -> Result<Value, String> {
         "b" => Value::Bool(val.and_then(|v| v.as_bool()).ok_or_else(malformed)?),
         "i" => Value::Int(val.and_then(|v| v.as_i64()).ok_or_else(malformed)?),
         "f" => Value::Float(super::proc_values::decode_float(val).ok_or_else(malformed)?),
-        "a" => Value::List(std::rc::Rc::new(std::cell::RefCell::new(each(items()?)?))),
+        "a" => Value::List(crate::interpreter::ListRef::new(each(items()?)?)),
         "e" => super::proc_values::make_set(each(items()?)?).map_err(|e| in_result(e, what))?,
         "d" => {
             let pairs = items()?

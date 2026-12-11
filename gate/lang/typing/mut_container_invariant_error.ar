@@ -1,0 +1,20 @@
+# mut_container_invariant_error.ar — `mut` 仮引数へ渡す容器は、要素の型が同じでなければならない（object_memory_plan.md D-16）
+#
+# `mut` 仮引数は呼び出し元と同じ容器を共有する。要素の型の広い容器（`list[Any]`・`dict[str, Any]`）として受けると、呼ばれた側が
+# 呼び出し元の `list[float]` / `dict[str, float]` に別の型の値を入れられた（以前は通って `[1.0, 's']` になった）。`let` 仮引数は
+# 写すので、広い型で受けてよい。
+
+fn widen_list(mut ys: list[Any]) -> None:
+    ys.append("s")
+
+fn widen_dict(mut d: dict[str, Any]) -> None:
+    d["k"] = "s"
+
+fn read_list(let ys: list[Any]) -> int:
+    return len(ys)
+
+mut xs: list[float] = [1.0]
+mut fd: dict[str, float] = {"x": 1.0}
+widen_list(xs)                      # ⛔ list[float] を list[Any] として共有する   # expect: static CallArgTypeMismatch
+widen_dict(fd)                      # ⛔ dict[str, float] を dict[str, Any] として共有する   # expect: static CallArgTypeMismatch
+print(read_list(xs))                # let 仮引数は写すので通る

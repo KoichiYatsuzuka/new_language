@@ -1,0 +1,65 @@
+# owned_append_module.ar — `list[C]` へ入れる生成をアリーナに積まずに作り、番地のままリストへ移す（object_memory_plan.md 3-10 の ⅴ）。
+# gate/ffi/owned_append.ar が読む
+#
+# `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))`（`f` は作りたての `C` を返す関数）の `C` は、コンパイル済みのコードが
+# アリーナに積まずに作り、持っている番地の参照をリストへ移す。作った後・移す前に誤りで抜ける道（受け手の評価の `IndexError`）では、
+# 作った物を放す（scripts/obj_census.ps1 が生きている物の数で確かめる）。
+
+class P:
+    mut x: float
+    mut y: float
+
+class Item:
+    mut name: str
+    mut at: P
+    mut w: float
+
+class Bag:
+    mut items: list[Item]
+    mut tag: str
+
+class K:
+    mut v: float
+    fn __copy__(let self) -> K:
+        return K(self.v + 100.0)
+
+fn mk(let n: int) -> P:
+    return P(float(n), 0.5)
+
+# 数だけのクラス・作りたてを返す関数・文字列と子を持つクラス
+fn build(let n: int) -> float:
+    mut ps: list[P] = []
+    mut items: list[Item] = []
+    mut i = 0
+    while i < n:
+        ps.append(P(float(i), 2.0))
+        ps.append(mk(i))
+        items.append(Item("i" + str(i), P(float(i), 1.0), float(i) * 0.5))
+        i += 1
+    mut s = 0.0
+    for p in ps:
+        s += p.x + p.y
+    for it in items:
+        s += it.at.x + it.w + float(len(it.name))
+    return s
+
+# 欄の `list` へ入れる
+fn fill(mut b: Bag, let n: int) -> int:
+    mut i = 0
+    while i < n:
+        b.items.append(Item(b.tag + str(i), P(1.0, float(i)), 0.25))
+        i += 1
+    return len(b.items)
+
+# 受け手の評価（`xss[n]`）が作った後で誤りになる
+fn put_at(mut xss: list[list[P]], let n: int) -> int:
+    xss[n].append(P(float(n), 3.0))
+    return len(xss[n])
+
+# 要素の型が違う・`__copy__` を持つ: 今までどおり（作りたての値なので `__copy__` は走らない・VM と同じ）
+fn kept(let n: int) -> float:
+    mut ys: list[Any] = []
+    ys.append(P(1.0, float(n)))
+    mut ks: list[K] = []
+    ks.append(K(float(n)))
+    return ks[0].v + float(len(ys))

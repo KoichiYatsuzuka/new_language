@@ -1,0 +1,28 @@
+class Leaf:
+    mut v: int
+    fn __str__(self) -> str:
+        ...
+    fn __init__(mut self, v: int) -> None:
+        ...
+
+
+class Bag:
+    mut a: Any
+    mut u: Union[int,str,None]
+    mut t: tuple[int,str]
+    mut n: int
+    fn __init__(mut self, a: Any, u: Union[int,str,None], t: tuple[int,str], n: int) -> None:
+        ...
+
+
+fn fill(k: int) -> Bag:
+    ...
+
+fn swap_kinds(mut b: Bag, rounds: int) -> int:
+    ...
+
+fn read_all(b: Bag) -> str:
+    ...
+
+fn copy_and_change(b: Bag) -> list[str]:
+    ...

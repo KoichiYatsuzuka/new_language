@@ -20,11 +20,19 @@ impl<'a> GenCtx<'a> {
             }
             _ => {}
         }
+        // 文字列の中身とリテラルの比べ（3-13 の ⅳ・`str_views.rs`）
+        if let Some(r) = self.gen_text_eq_lit(op, left, right) {
+            return r;
+        }
         // クラスの演算子のメソッド・enum のメンバーとの比較（2-16）
         if let Some(r) = self.emit_operator_call(op, left, right) {
             return r;
         }
         if let Some(c) = self.emit_enum_eq(op, left, right, true) {
+            return (c, Ty::Bool);
+        }
+        // 塊の番地を持つ `dict` の `k in d`（3-3 の ⅳ・`dict_inline.rs`）
+        if let Some(c) = self.gen_dict_in_expr(op, left, right) {
             return (c, Ty::Bool);
         }
 
@@ -43,7 +51,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `left + right` が文字列の連結と言えるか（両辺の型が `str`・speed_plan.md 2-2）。
-    fn is_concat(&self, left: &Expr, right: &Expr) -> bool {
+    pub(in crate::partial_compiler::llvm_codegen) fn is_concat(&self, left: &Expr, right: &Expr) -> bool {
         use crate::type_check::InferredType as T;
         !self.typed_mode && !self.blk_mode && self.value_ty(left) == Some(T::Str) && self.value_ty(right) == Some(T::Str)
     }
@@ -55,21 +63,87 @@ impl<'a> GenCtx<'a> {
     /// - 静的な型が外れていて文字列でない値が来たら、今までの演算と同じ順で計算する（同じ値・同じ誤り）。違うのは、誤りになるときに
     ///   後ろの部分が先に評価されていることだけ
     pub(in crate::partial_compiler::llvm_codegen) fn gen_concat(&mut self, first: Option<&str>, e: &Expr) -> String {
+        let cp = self.concat_parts_ir_with(e, false);
+        self.emit_concat_call(first, &cp)
+    }
+
+    /// [`Self::gen_concat`] の前半: 連結の葉を左から評価し、`CB_STR_CONCAT(_AT)` へ渡す部分（[`ArTextPart`] の 3 語）と、部分ごとの
+    /// 長さの決め方（[`PartLen`]・[`Self::gen_concat_len`] が使う）を作る。コールバックはまだ呼ばない。
+    ///
+    /// [`ArTextPart`]: crate::interpreter::native_api::ArTextPart
+    /// `for_len`（[`Self::gen_concat_len`] から）なら、空だった `str` の欄の読みの前に保存点を取る（[`PartLen::Slot`] の `miss`）。
+    ///
+    /// [`Self::gen_concat_len`]: GenCtx::gen_concat_len
+    pub(in crate::partial_compiler::llvm_codegen) fn concat_parts_ir_with(&mut self, e: &Expr, for_len: bool) -> ConcatParts {
         let mut leaves: Vec<&Expr> = Vec::new();
         self.concat_leaves(e, &mut leaves);
         let mut parts: Vec<[String; 3]> = Vec::with_capacity(leaves.len());
+        let mut lens: Vec<PartLen> = Vec::with_capacity(leaves.len());
         let handle = |h: String| ["i64 0".to_string(), format!("i64 {h}"), "i64 0".to_string()];
-        for leaf in leaves {
+        // `str` の欄を番地で渡した部分があるか（部分の種類 4・`CB_STR_CONCAT_AT`・object_memory_plan.md 3-1 の ⅴ の ①）。欄はコールバックが
+        // 読むので、渡してよいのは後ろの葉の評価が利用者のコードを動かさないときだけ（[`Self::concat_leaf_inert`]）
+        let mut slot_parts = false;
+        let mut has_handles = false;
+        let n_leaves = leaves.len();
+        for (li, leaf) in leaves.iter().copied().enumerate() {
+            // 文字の見るだけの値（3-13 の ⅳ）: 番地と長さ（部分の種類 1）。回る文字列は一時の置き場が持つ
+            if let Some(part) = self.char_view_part(leaf) {
+                parts.push(part);
+                lens.push(PartLen::Const(1));
+                continue;
+            }
+            // 番地で持つ `str` のローカル（3-13 の ⅰ・`str_locals.rs`）: 置き場を欄の番地として渡す。ローカルは後ろの葉の評価で変わらない
+            if let Some(slot) = self.str_slot_of(leaf) {
+                let (a, isnull) = self.str_slot_addr(&slot);
+                let k = self.fresh_reg();
+                self.ec(&format!("{k} = select i1 {isnull}, i64 0, i64 4"));
+                let ai = self.fresh_reg();
+                self.ec(&format!("{ai} = ptrtoint ptr {a} to i64"));
+                parts.push([format!("i64 {k}"), format!("i64 {ai}"), "i64 0".to_string()]);
+                lens.push(PartLen::Slot { addr: a, isnull, handle: "0".to_string(), miss: None });
+                slot_parts = true;
+                continue;
+            }
+            let inert_after = || leaves[li + 1..n_leaves].iter().all(|l| self.concat_leaf_inert(l));
+            // 文字列の `str(s)` / `format(s)`（f 文字列の `{x.f}`）は元の文字列なので、引数の欄を渡す
+            let target = match self.text_call_arg(leaf) {
+                Some((_, a)) if self.value_ty(a) == Some(crate::type_check::InferredType::Str) => a,
+                _ => leaf,
+            };
+            let slot = match (inert_after(), for_len) {
+                (false, _) => None,
+                (true, false) => self.gen_ref_slot_read(target, crate::interpreter::value::SlotKind::Str).map(|(a, h)| (a, h, None)),
+                (true, true) => self.gen_ref_slot_read_saving(target, crate::interpreter::value::SlotKind::Str),
+            };
+            if let Some((a, h, miss)) = slot {
+                let isnull = self.fresh_reg();
+                self.ec(&format!("{isnull} = icmp eq ptr {a}, null"));
+                let k = self.fresh_reg();
+                self.ec(&format!("{k} = select i1 {isnull}, i64 0, i64 4"));
+                let ai = self.fresh_reg();
+                self.ec(&format!("{ai} = ptrtoint ptr {a} to i64"));
+                let v = self.fresh_reg();
+                self.ec(&format!("{v} = select i1 {isnull}, i64 {h}, i64 {ai}"));
+                parts.push([format!("i64 {k}"), format!("i64 {v}"), "i64 0".to_string()]);
+                lens.push(PartLen::Slot { addr: a, isnull, handle: h, miss });
+                slot_parts = true;
+                continue;
+            }
             match leaf {
                 Expr::Str(s) if s.is_empty() => {}
                 Expr::Str(s) => {
                     let ptr = self.str_const(s.as_bytes());
                     parts.push(["i64 1".to_string(), ptr, format!("i64 {}", s.len())]);
+                    lens.push(PartLen::Const(s.chars().count()));
                 }
                 leaf => {
                     let text_call = self.text_call_arg(leaf);
                     let (v, vt) = self.gen_expr(text_call.map_or(leaf, |(_, a)| a));
                     let (v, vt) = if text_call.is_some() { self.unbox_num(&v, vt) } else { (v, vt) };
+                    lens.push(match (text_call, vt) {
+                        (Some(_), Ty::Int) => PartLen::Int(v.clone()),
+                        _ => PartLen::Other,
+                    });
                     parts.push(match (text_call, vt) {
                         (Some(_), Ty::Int) => ["i64 2".to_string(), format!("i64 {v}"), "i64 0".to_string()],
                         (Some(_), Ty::Float) => {
@@ -87,9 +161,24 @@ impl<'a> GenCtx<'a> {
                         }
                         (None, _) => handle(self.to_handle(&v, vt)),
                     });
+                    has_handles |= parts.last().is_some_and(|p| p[0] == "i64 0");
                 }
             }
         }
+        ConcatParts { parts, lens, slot_parts, has_handles }
+    }
+
+    /// [`Self::gen_concat`] の後半: 部分を並べて `CB_STR_CONCAT`（欄の番地の部分があれば `CB_STR_CONCAT_AT`）を呼び、結果のハンドルを返す。
+    pub(in crate::partial_compiler::llvm_codegen) fn emit_concat_call(&mut self, first: Option<&str>, cp: &ConcatParts) -> String {
+        let arr = self.spill_text_parts(cp);
+        let n = cp.parts.len();
+        let cb = if cp.slot_parts { CB_STR_CONCAT_AT } else { CB_STR_CONCAT };
+        self.call_cb(cb, &[format!("i64 {}", first.unwrap_or("-1")), arr, format!("i32 {n}")])
+    }
+
+    /// 連結の部分 `cp` を並べた領域（`ArTextPart` の並び）の `ptr` の引数（部分が無ければ `ptr null`）。
+    pub(in crate::partial_compiler::llvm_codegen) fn spill_text_parts(&mut self, cp: &ConcatParts) -> String {
+        let parts = &cp.parts;
         let n = parts.len();
         let arr = format!("%_text{}", self.reg);
         self.reg += 1;
@@ -103,12 +192,11 @@ impl<'a> GenCtx<'a> {
                 self.ec(&format!("store {field}, ptr {ep}"));
             }
         }
-        let arr = if n > 0 { format!("ptr {arr}") } else { "ptr null".to_string() };
-        self.call_cb(CB_STR_CONCAT, &[format!("i64 {}", first.unwrap_or("-1")), arr, format!("i32 {n}")])
+        if n > 0 { format!("ptr {arr}") } else { "ptr null".to_string() }
     }
 
     /// 連結の連なりの葉（左から）。
-    fn concat_leaves<'e>(&self, e: &'e Expr, out: &mut Vec<&'e Expr>) {
+    pub(in crate::partial_compiler::llvm_codegen) fn concat_leaves<'e>(&self, e: &'e Expr, out: &mut Vec<&'e Expr>) {
         match e {
             Expr::BinOp { op: BinOp::Add, left, right, .. } if self.is_concat(left, right) => {
                 self.concat_leaves(left, out);
@@ -119,10 +207,14 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `str(x)` / 1 引数の `format(x)`（組み込みそのもの）なら、その番号と引数。
-    fn text_call_arg<'e>(&self, e: &'e Expr) -> Option<(crate::interpreter::FastBuiltin, &'e Expr)> {
+    pub(in crate::partial_compiler::llvm_codegen) fn text_call_arg<'e>(&self, e: &'e Expr) -> Option<(crate::interpreter::FastBuiltin, &'e Expr)> {
         use crate::interpreter::FastBuiltin as B;
         let Expr::Call { func, args, .. } = e else { return None };
         let [CallArg::Positional(a)] = args.as_slice() else { return None };
+        // 同じ名前の入れ子の関数（持ち上げた `fn`・2-24）は組み込みではない
+        if self.lifted_call(func).is_some() {
+            return None;
+        }
         [B::Str, B::Format].into_iter().find(|b| self.plain_builtin(func, b.name())).map(|b| (b, a))
     }
 
@@ -250,7 +342,7 @@ impl<'a> GenCtx<'a> {
 
     /// int の結果があふれたら（`bad` が真なら）`OverflowError` を出して戻る（open_bugs.md の #22）。`kind` は
     /// `ops::INT_OVERFLOW_MESSAGES` の番号。typed 変種は ErrSlot へ書いて `ret i32 1`、ほかは `CB_INT_OVERFLOW` で誤りを積んで戻る
-    /// （[`Self::emit_zero_guard`] と同じ形。番地で呼ぶ変種はコールバックを持てないので捨てられる）。
+    /// （[`Self::emit_zero_guard`] と同じ形。番地で呼ぶ変種も同じ道で、印を返して戻る・object_memory_plan.md 3-1 の ⅵ の ④ の ②）。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_overflow_guard(&mut self, bad: &str, kind: usize) {
         let (bad_blk, ok) = (self.fresh_blk(), self.fresh_blk());
         self.br_cond(bad, &bad_blk, &ok);
@@ -406,4 +498,30 @@ impl<'a> GenCtx<'a> {
             }
         }
     }
+}
+
+/// 連結の部分の並び（[`GenCtx::concat_parts_ir_with`]）。
+///
+/// - `parts`（`Vec<[String; 3]>`）: `ArTextPart` の 3 語（`i64 <種類>`・`i64 <a>`・`i64 <b>`）
+/// - `lens`（`Vec<PartLen>`）: 部分ごとの長さ（文字数）の決め方（`parts` と同じ並び）
+/// - `slot_parts`（`bool`）: 欄の番地の部分（種類 4）があるか
+pub(in crate::partial_compiler::llvm_codegen) struct ConcatParts {
+    pub(in crate::partial_compiler::llvm_codegen) parts: Vec<[String; 3]>,
+    pub(in crate::partial_compiler::llvm_codegen) lens: Vec<PartLen>,
+    pub(in crate::partial_compiler::llvm_codegen) slot_parts: bool,
+    /// 部分に値のハンドル（種類 0）があるか（欄の番地の部分が空のときのハンドルは数えない・3-13 の頼り方の区別）
+    pub(in crate::partial_compiler::llvm_codegen) has_handles: bool,
+}
+
+/// 連結の部分 1 つの文字数を、文字列を作らずに決める方法（object_memory_plan.md 3-1 の ⅴ の ⑤）。
+pub(in crate::partial_compiler::llvm_codegen) enum PartLen {
+    /// リテラル（文字数はコンパイル時に分かる）
+    Const(usize),
+    /// `str(n)` / `format(n)` の `int`（生の値のレジスタ・桁数を生成コードが数える）
+    Int(String),
+    /// `str` の欄の番地（`addr`・空なら `isnull` が真で、部分は読んだ値のハンドル `handle`）。`miss` は空のときに読む前に取った
+    /// 保存点（[`GenCtx::concat_parts_ir_with`] の `for_len` のときだけ）
+    Slot { addr: String, isnull: String, handle: String, miss: Option<SlotMiss> },
+    /// ほか（ハンドル・`float`）: 文字列を作って数える
+    Other,
 }

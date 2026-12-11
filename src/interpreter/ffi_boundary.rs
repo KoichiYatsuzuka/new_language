@@ -78,6 +78,51 @@ pub(crate) fn checker_for(lang: &str) -> Option<&'static dyn BoundaryChecker> {
     }
 }
 
+// ── 外から届いた容器の並び ───────────────────────────────────────────────────
+
+/// 外部言語から届いた `list` / `dict`（とその入れ子）の要素の並びを、宣言の型で決まる並びにする（object_memory_plan.md D-16・2-8）。
+/// `list[float]` と宣言した戻り値は `f64` の並び、`dict[str, int]` の値は `i64` の並び。宣言と照合した後に呼ぶ。
+///
+/// ⚠ 並びの種類は値の意味を変えない（`ListData`: 入らない値を書けば `Value` の並びに広げる）。⇒ 要素が並びに入らない
+///   （`list[float]` に `int` が混ざる宣言の外の値）・借りられない（誰かが借りている）ときは、そのままの並びで残す（遅いだけ）。
+///
+/// 例: JS の関数 `-> list[float]` の結果を `f64` の並びにする（`Interpreter::check_ffi_return_declared`）。
+pub(crate) fn adopt_declared_layout(value: &Value, declared: &InferredType) {
+    use crate::type_check::list_elem_kind;
+    match (declared, value) {
+        (InferredType::ListOf(e), Value::List(l)) => {
+            let Ok(mut items) = l.try_borrow_mut() else { return };
+            items.pack(list_elem_kind(declared));
+            if holds_containers(e) {
+                for v in items.iter() {
+                    adopt_declared_layout(&v, e);
+                }
+            }
+        }
+        (InferredType::DictOf(_, vt), Value::Dict(d)) => {
+            let Ok(mut entries) = d.try_borrow_mut() else { return };
+            entries.pack_values(list_elem_kind(declared));
+            if holds_containers(vt) {
+                for (_, v) in entries.iter() {
+                    adopt_declared_layout(&v, vt);
+                }
+            }
+        }
+        (InferredType::Tuple(ts), Value::Tuple(t)) if ts.len() == t.len() => {
+            for (v, ty) in t.all_values().iter().zip(ts) {
+                adopt_declared_layout(v, ty);
+            }
+        }
+        // ほかの宣言（数・文字列・Union・Any……）の並びは要素の型で決まらない（D-16: `Value` の並び）
+        _ => {}
+    }
+}
+
+/// 型 `ty` の値が、並びを決める容器を中に持ちうるか（[`adopt_declared_layout`] が要素をたどるか）。
+fn holds_containers(ty: &InferredType) -> bool {
+    matches!(ty, InferredType::ListOf(_) | InferredType::DictOf(..) | InferredType::Tuple(_))
+}
+
 // ── 共通判定 ─────────────────────────────────────────────────────────────────
 
 /// 言語非依存の突き合わせ。各言語の実装はこれを土台にして固有の緩和だけを足す。
@@ -149,7 +194,7 @@ pub(crate) fn check_common(value: &Value, declared: &InferredType) -> Verdict {
         }
         InferredType::FixedList => prim(matches!(value, Value::FrozenList { .. }), value),
         InferredType::ListOf(elem) | InferredType::ListLikeOf(elem) => match value {
-            Value::List(items) => check_elems(&items.borrow(), elem, value),
+            Value::List(items) => items.borrow().with_slice(|xs| check_elems(xs, elem, value)),
             Value::FrozenList { .. } => Verdict::Ok, // flat 表現は要素型が構築時に保証済み
             _ => mismatch(value),
         },
@@ -370,7 +415,7 @@ fn python_iterator(handle: &crate::interpreter::value::PyObjHandle, elem: &Infer
         Ok(it) => {
             let mut state = crate::interpreter::value::GeneratorState::python(it);
             state.py_check = Some(std::rc::Rc::new(check));
-            Verdict::Coerce(Value::Generator(std::rc::Rc::new(std::cell::RefCell::new(state))))
+            Verdict::Coerce(Value::Generator(crate::interpreter::value::SharedColl::from_data(state)))
         }
         Err(_) => mismatch(value),
     }
@@ -400,7 +445,7 @@ fn oversized_int(value: &Value, declared: &InferredType, oversized: &dyn Fn(&Val
         InferredType::Int => oversized(value),
         InferredType::Union(types) => types.iter().find_map(|t| oversized_int(value, t, oversized)),
         InferredType::ListOf(elem) | InferredType::ListLikeOf(elem) | InferredType::SetOf(elem) => match value {
-            Value::List(items) => items.borrow().iter().find_map(|v| oversized_int(v, elem, oversized)),
+            Value::List(items) => items.borrow().iter().find_map(|v| oversized_int(&v, elem, oversized)),
             Value::Set(items) => items.borrow().iter().find_map(|v| oversized_int(v, elem, oversized)),
             _ => None,
         },
@@ -500,15 +545,15 @@ fn coerce_numbers(value: &Value, declared: &InferredType, repr: NumberRepr) -> R
             let mut changed = false;
             let mut out = Vec::with_capacity(items.len());
             for v in items.iter() {
-                match recur(v, elem)? {
+                match recur(&v, elem)? {
                     Some(c) => {
                         changed = true;
                         out.push(c);
                     }
-                    None => out.push(v.clone()),
+                    None => out.push(v.to_value()),
                 }
             }
-            Ok(changed.then(|| Value::List(std::rc::Rc::new(std::cell::RefCell::new(out)))))
+            Ok(changed.then(|| Value::List(crate::interpreter::ListRef::new(out))))
         }
         // dict の値・set の要素も寄せる（5-2）
         (InferredType::DictOf(kt, vt), Value::Dict(d)) => {
@@ -527,7 +572,7 @@ fn coerce_numbers(value: &Value, declared: &InferredType, repr: NumberRepr) -> R
             for (k, v) in out {
                 crate::interpreter::Interpreter::dict_set_pure(&mut dict, k, v).map_err(|_| ())?;
             }
-            Ok(Some(Value::Dict(std::rc::Rc::new(std::cell::RefCell::new(dict)))))
+            Ok(Some(Value::Dict(crate::interpreter::DictRef::new(dict))))
         }
         (InferredType::SetOf(elem), Value::Set(items)) => {
             let items = items.borrow();
@@ -538,7 +583,7 @@ fn coerce_numbers(value: &Value, declared: &InferredType, repr: NumberRepr) -> R
                 changed |= c.is_some();
                 out.push(c.unwrap_or_else(|| v.clone()));
             }
-            Ok(changed.then(|| Value::Set(std::rc::Rc::new(std::cell::RefCell::new(out.into())))))
+            Ok(changed.then(|| Value::Set(crate::interpreter::SetRef::new(out.into()))))
         }
         // JS にタプルは無い（配列で返る）ので、宣言がタプルなら同じ長さの配列をタプルにする（5-2）
         (InferredType::Tuple(types), Value::List(items))
@@ -547,9 +592,9 @@ fn coerce_numbers(value: &Value, declared: &InferredType, repr: NumberRepr) -> R
             let items = items.borrow();
             let mut vals = Vec::with_capacity(items.len());
             for (v, t) in items.iter().zip(types) {
-                vals.push(recur(v, t)?.unwrap_or_else(|| v.clone()));
+                vals.push(recur(&v, t)?.unwrap_or_else(|| v.to_value()));
             }
-            Ok(Some(Value::Tuple(std::rc::Rc::new(crate::interpreter::value::TupleData::new(vals)))))
+            Ok(Some(Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::value::TupleData::new(vals)))))
         }
         // `Option[float]` など: 値に合う選択肢があればそのまま、寄せれば合う選択肢があれば寄せる
         (InferredType::Union(variants), _) => {

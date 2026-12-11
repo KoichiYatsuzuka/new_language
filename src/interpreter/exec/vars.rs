@@ -131,11 +131,11 @@ impl Interpreter {
         };
         match value {
             Value::PyObject(_) => true,
-            Value::List(items) => items.borrow().iter().any(any),
+            Value::List(items) => items.borrow().iter().any(|v| any(&v)),
             Value::Set(items) => items.borrow().iter().any(any),
             Value::FrozenSet(items) => items.iter().any(any),
             Value::Tuple(t) => t.all_values().iter().any(any),
-            Value::Dict(d) => d.borrow().iter().any(|(k, v)| any(&k.key) || any(v)),
+            Value::Dict(d) => d.borrow().iter().any(|(k, v)| any(&k.key) || any(&v)),
             _ => false,
         }
     }
@@ -214,10 +214,10 @@ impl Interpreter {
 
     /// [`Self::bind_copy_held`] の最初の道: `rc` が `held` 個のほかに参照されず、要素が数・文字列だけか。
     #[inline(never)]
-    fn plain_list_alone(rc: &std::rc::Rc<std::cell::RefCell<Vec<Value>>>, held: usize) -> bool {
-        std::rc::Rc::strong_count(rc) <= 1 + held
-            && std::rc::Rc::weak_count(rc) == 0
-            && rc.try_borrow().is_ok_and(|xs| xs.iter().all(Self::is_plain_scalar))
+    fn plain_list_alone(rc: &crate::interpreter::ListRef, held: usize) -> bool {
+        // ⚠ `list` に弱い参照は無い（D-3・2-4 の ② ⅳ）
+        rc.strong_count() <= 1 + held
+            && rc.try_borrow().is_ok_and(|xs| xs.iter().all(|v| Self::is_plain_scalar(&v)))
     }
 
     /// 作りたての値（持ち手が 1 つ）を、写さずにその場で束縛できるなら行って真（[`Self::bind_copy_held`] と同じ結果・speed_plan.md 2-6）。
@@ -227,7 +227,7 @@ impl Interpreter {
         let freezes = mode == BindCopy::CopyFreeze;
         match value {
             Value::Instance(rc) => {
-                if !Self::is_unshared(value, 1) || (freezes && rc.borrow().class.has_freeze_method()) {
+                if !Self::is_unshared(value, 1) || (freezes && rc.borrow().class().has_freeze_method()) {
                     return false;
                 }
                 if freezes {
@@ -235,8 +235,8 @@ impl Interpreter {
                 }
             }
             Value::List(rc) => {
-                let alone = std::rc::Rc::strong_count(rc) == 1 && std::rc::Rc::weak_count(rc) == 0;
-                let plain = alone && rc.try_borrow().is_ok_and(|xs| xs.iter().all(Self::is_plain_scalar));
+                let alone = rc.strong_count() == 1;
+                let plain = alone && rc.try_borrow().is_ok_and(|xs| xs.iter().all(|v| Self::is_plain_scalar(&v)));
                 if !plain {
                     return false;
                 }

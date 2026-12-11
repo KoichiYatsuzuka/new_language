@@ -1,4 +1,5 @@
 use super::*;
+use std::rc::Rc;
 
 /// field 85（copy_alloc_speed_plan.md 7-16）: 数値のフィールドの値の番地。返すのは IC が当たり（public）、スロットが
 /// 初期化済みで可変の印が立ち、種類どおりの `Int` / `Float` を持つときだけ。番地へ書いた値はフィールドの値になる。
@@ -6,7 +7,7 @@ use super::*;
 /// 誤りは空（生成コードは今までの道へ回る）。
 #[test]
 fn num_field_ptr_only_for_initialized_mutable_numbers() {
-    use crate::interpreter::value::{alloc_class_id, ClassValue, InstanceData};
+    use crate::interpreter::value::{ClassPtr, ClassValue, InstanceData};
     let cls = Rc::new(ClassValue {
         field_index: [("hits", 0usize), ("mass", 1), ("id", 2), ("unset", 3)]
             .into_iter()
@@ -14,21 +15,21 @@ fn num_field_ptr_only_for_initialized_mutable_numbers() {
             .collect(),
         field_count: 4,
         field_mutability_vec: vec![true, true, false, true],
-        ..ClassValue::synthetic("Counter", alloc_class_id())
+        ..ClassValue::synthetic("Counter", ClassPtr::new_user("Counter"))
     });
     let new_counter = || {
         let mut inst = InstanceData::new_empty(cls.clone(), 0);
         assert!(inst.store_field(0, Value::Int(7), true));
         assert!(inst.store_field(1, Value::Float(1.5), true));
         assert!(inst.store_field(2, Value::Int(9), false));
-        Rc::new(RefCell::new(inst))
+        crate::interpreter::InstRef::new(inst)
     };
     let cell = |idx: usize, access: u8| {
         let c = crate::ast::AttrCache::default();
-        c.fill(cls.class_id, idx, access);
+        c.fill(cls.desc.ic_key(), idx, access);
         c.0.get()
     };
-    let field = |rc: &Rc<RefCell<InstanceData>>, idx: usize| rc.borrow().field_value(idx);
+    let field = |rc: &crate::interpreter::InstRef, idx: usize| rc.borrow().field_value(idx);
     let ptr = |h: i64, name: &str, c: &mut u64, kind: i32| ar_num_field_ptr(h, name.as_ptr(), name.len() as i32, c, kind);
     let rc = new_counter();
     let b = push_handle(Value::Instance(rc.clone()));
@@ -88,7 +89,7 @@ fn num_field_ptr_only_for_initialized_mutable_numbers() {
 /// 元のリストは変わらない。保存点 -1 は巻き戻さない（field 17 と同じ）。終わり（`TL_STOP_ITER`）でも巻き戻す。
 #[test]
 fn iter_next_at_rewinds_and_takes_elements_from_the_copy() {
-    let items = std::rc::Rc::new(RefCell::new(vec![Value::str("a"), Value::str("b")]));
+    let items = crate::interpreter::ListRef::new(vec![Value::str("a"), Value::str("b")]);
     let lh = push_handle(Value::List(items.clone()));
     let it = ar_iter_from(lh);
     let len = || with_state(|s| s.borrow().arena.len());
@@ -111,7 +112,7 @@ fn iter_next_at_rewinds_and_takes_elements_from_the_copy() {
     assert_eq!(ar_iter_next_at(it, save as i64), TL_STOP_ITER);
     assert_eq!(len(), save);
     // 元のリストは要素を持ったまま（取り出したのは写しから）
-    let kept: Vec<String> = items.borrow().iter().map(|v| match v {
+    let kept: Vec<String> = items.borrow().iter().map(|v| match &*v {
         Value::Str(s) => s.to_string(),
         other => panic!("not a str: {other:?}"),
     }).collect();
@@ -133,15 +134,15 @@ fn iter_next_at_rewinds_and_takes_elements_from_the_copy() {
 /// 個数 -1 で、field 84 が 1 つずつ取る。先に積まれた誤りがあれば `TL_NONE` と 0 個の並び。
 #[test]
 fn iter_begin_pushes_every_element_and_returns_the_handle_run() {
-    let inner = std::rc::Rc::new(RefCell::new(vec![Value::Int(1)]));
-    let items = std::rc::Rc::new(RefCell::new(vec![
+    let inner = crate::interpreter::ListRef::new(vec![Value::Int(1)]);
+    let items = crate::interpreter::ListRef::new(vec![
         Value::None,
         Value::Bool(true),
         Value::Int(7),
         Value::Int(1_000_000),
         Value::str("s"),
         Value::List(inner.clone()),
-    ]));
+    ]);
     let lh = push_handle(Value::List(items.clone()));
     let len = || with_state(|s| s.borrow().arena.len());
     let before = len() as i64;
@@ -156,9 +157,9 @@ fn iter_begin_pushes_every_element_and_returns_the_handle_run() {
     assert_eq!(len() as i64, before + 3);
     assert!(matches!(clone_value_at(run[3]), Value::Int(1_000_000)));
     assert!(matches!(clone_value_at(run[4]), Value::Str(ref s) if &**s == "s"));
-    assert!(matches!(clone_value_at(run[5]), Value::List(ref l) if std::rc::Rc::ptr_eq(l, &inner)), "the element itself");
+    assert!(matches!(clone_value_at(run[5]), Value::List(ref l) if crate::interpreter::ListRef::ptr_eq(l, &inner)), "the element itself");
     // 後でリストを変えても並びの値は変わらない（入口で要素の参照を足してある）
-    items.borrow_mut().clear();
+    items.borrow_mut().replace_all(Vec::new());
     assert!(matches!(clone_value_at(run[4]), Value::Str(ref s) if &**s == "s"));
     // 並びを field 84 で進めない
     assert_eq!(ar_iter_next_at(it, -1), TL_STOP_ITER);
@@ -166,12 +167,12 @@ fn iter_begin_pushes_every_element_and_returns_the_handle_run() {
     ar_iter_drop(it);
     assert!(take_error().is_none());
     // 空のリスト: 0 個の並び
-    let eh = push_handle(Value::List(std::rc::Rc::new(RefCell::new(Vec::new()))));
+    let eh = push_handle(Value::List(crate::interpreter::ListRef::new(Vec::new())));
     let it = ar_iter_begin(eh, out.as_mut_ptr());
     assert!(it <= -2 && out[1] == 0, "{it} {out:?}");
     ar_iter_drop(it);
     // 写さない型（集合）は 1 つずつ（反復プロトコルはインタープリタを呼ぶ）
-    let set = Value::Set(std::rc::Rc::new(RefCell::new(vec![Value::Int(1), Value::Int(2), Value::Int(3)].into())));
+    let set = Value::Set(crate::interpreter::SetRef::new(vec![Value::Int(1), Value::Int(2), Value::Int(3)].into()));
     let mut interp = crate::interpreter::Interpreter::new();
     let outermost = super::enter_native_call(&mut interp as *mut _);
     let sh = push_handle(set);
@@ -206,11 +207,11 @@ fn iter_begin_pushes_every_element_and_returns_the_handle_run() {
 /// 写しから積む型（タプル）は写しの要素を動かして積む。
 #[test]
 fn iter_begin_writes_each_kind_into_its_own_slot() {
-    use crate::interpreter::value::{alloc_class_id, ClassValue, InstanceData};
-    let cls = Rc::new(ClassValue::synthetic("Item", alloc_class_id()));
-    let inst = Rc::new(RefCell::new(InstanceData::new_empty(cls, 0)));
+    use crate::interpreter::value::{ClassPtr, ClassValue, InstanceData};
+    let cls = Rc::new(ClassValue::synthetic("Item", ClassPtr::new_user("Item")));
+    let inst = crate::interpreter::InstRef::new(InstanceData::new_empty(cls, 0));
     let s = crate::shared_text::SharedText::from("text");
-    let inner = Rc::new(RefCell::new(vec![Value::Int(1)]));
+    let inner = crate::interpreter::ListRef::new(vec![Value::Int(1)]);
     let items = vec![
         Value::Instance(inst.clone()),
         Value::None,
@@ -223,9 +224,9 @@ fn iter_begin_writes_each_kind_into_its_own_slot() {
         Value::List(inner.clone()),
         Value::Bool(true),
     ];
-    let lh = push_handle(Value::List(Rc::new(RefCell::new(items.clone()))));
+    let lh = push_handle(Value::List(crate::interpreter::ListRef::new(items.clone())));
     let len = || with_state(|s| s.borrow().arena.len());
-    let (inst_rc, str_rc, list_rc) = (Rc::strong_count(&inst), crate::shared_text::SharedText::ref_count(&s), Rc::strong_count(&inner));
+    let (inst_rc, str_rc, list_rc) = (inst.strong_count(), crate::shared_text::SharedText::ref_count(&s), inner.strong_count());
     let before = len() as i64;
     let mut out = [7i64, 7];
     let it = ar_iter_begin(lh, out.as_mut_ptr());
@@ -239,24 +240,24 @@ fn iter_begin_writes_each_kind_into_its_own_slot() {
         "fixed handles in between, the others in new slots in order"
     );
     assert_eq!(len() as i64, before + 6, "the arena grows by the pushed elements only");
-    assert!(matches!(clone_value_at(run[0]), Value::Instance(ref r) if Rc::ptr_eq(r, &inst)));
+    assert!(matches!(clone_value_at(run[0]), Value::Instance(ref r) if crate::interpreter::InstRef::ptr_eq(r, &inst)));
     assert!(matches!(clone_value_at(run[2]), Value::Str(ref r) if crate::shared_text::SharedText::ptr_eq(r, &s)));
     assert!(matches!(clone_value_at(run[4]), Value::Float(f) if f == 2.5));
     assert!(matches!(clone_value_at(run[6]), Value::Int(256)));
     assert!(matches!(clone_value_at(run[7]), Value::Int(-1)));
-    assert!(matches!(clone_value_at(run[8]), Value::List(ref r) if Rc::ptr_eq(r, &inner)));
+    assert!(matches!(clone_value_at(run[8]), Value::List(ref r) if crate::interpreter::ListRef::ptr_eq(r, &inner)));
     // 参照の数は並びの分だけ 1 つ増える（`clone_value_at` の写しはもう捨ててある）
-    assert_eq!(Rc::strong_count(&inst), inst_rc + 1);
+    assert_eq!(inst.strong_count(), inst_rc + 1);
     assert_eq!(crate::shared_text::SharedText::ref_count(&s), str_rc + 1);
-    assert_eq!(Rc::strong_count(&inner), list_rc + 1);
+    assert_eq!(inner.strong_count(), list_rc + 1);
     ar_iter_drop(it);
     // 欄を捨てると戻る
     with_state(|st| st.borrow_mut().arena.truncate(before as usize));
-    assert_eq!(Rc::strong_count(&inst), inst_rc);
+    assert_eq!(inst.strong_count(), inst_rc);
     assert_eq!(crate::shared_text::SharedText::ref_count(&s), str_rc);
-    assert_eq!(Rc::strong_count(&inner), list_rc);
+    assert_eq!(inner.strong_count(), list_rc);
     // 写しから積む型（タプル）: 同じハンドルの並びになる
-    let th = push_handle(Value::Tuple(Rc::new(crate::interpreter::TupleData::new(items))));
+    let th = push_handle(Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(items))));
     let before = len() as i64;
     let it = ar_iter_begin(th, out.as_mut_ptr());
     assert!(it <= -2 && out[1] == 10, "{it} {out:?}");
@@ -264,8 +265,8 @@ fn iter_begin_writes_each_kind_into_its_own_slot() {
     let b = before;
     assert_eq!(run, [b, TL_NONE, b + 1, TL_FALSE, b + 2, int_cache_handle(255), b + 3, b + 4, b + 5, TL_TRUE]);
     assert_eq!(len() as i64, before + 6);
-    assert!(matches!(clone_value_at(run[0]), Value::Instance(ref r) if Rc::ptr_eq(r, &inst)));
-    assert!(matches!(clone_value_at(run[8]), Value::List(ref r) if Rc::ptr_eq(r, &inner)));
+    assert!(matches!(clone_value_at(run[0]), Value::Instance(ref r) if crate::interpreter::InstRef::ptr_eq(r, &inst)));
+    assert!(matches!(clone_value_at(run[8]), Value::List(ref r) if crate::interpreter::ListRef::ptr_eq(r, &inner)));
     ar_iter_drop(it);
     assert!(take_error().is_none());
 }
@@ -312,7 +313,7 @@ fn values_built_in_place_are_pushed_like_handed_over_ones() {
     let arena_len = || with_state(|s| s.borrow().arena.len());
     let shown = |h: i64| format!("{:?}", clone_value_at(h));
     let text = SharedText::from("text");
-    let list = Rc::new(RefCell::new(vec![Value::Int(1)]));
+    let list = crate::interpreter::ListRef::new(vec![Value::Int(1)]);
     let ints = [i64::MIN, -1, 0, 1, 255, 256, i64::MAX].map(Value::Int);
     let others = [Value::None, Value::Bool(true), Value::Bool(false), Value::UInt(3), Value::Float(-0.0), Value::Str(text.clone()), Value::List(list.clone())];
     for v in ints.into_iter().chain(others) {
@@ -329,7 +330,7 @@ fn values_built_in_place_are_pushed_like_handed_over_ones() {
         };
         assert_eq!((arena_len() - start, shown(direct)), (pushed * 3, shown(handed)), "{v:?}");
     }
-    assert_eq!((SharedText::ref_count(&text), Rc::strong_count(&list)), (3, 3), "the copies share what they hold");
+    assert_eq!((SharedText::ref_count(&text), list.strong_count()), (3, 3), "the copies share what they hold");
 
     // 文字列のリテラル: 2 度目からは表の文字列を共有して、評価のたびに 1 つ積む
     let mut cell = 0u64;
@@ -402,7 +403,7 @@ fn concatenation_in_one_call() {
 
     // 文字列でない値: 左から `+` と同じ誤り
     let number = push_handle(Value::Int(5));
-    let list = push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Int(1)]))));
+    let list = push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Int(1)])));
     for (first, parts, l, r) in [
         (-1, vec![handle(a), handle(number)], a, number),
         (-1, vec![handle(number), lit("a")], number, a),
@@ -437,7 +438,7 @@ fn methods_by_number_answer_like_the_ones_by_name() {
     let mut interp = crate::interpreter::Interpreter::new();
     with_state(|s| s.borrow_mut().interp_ptr = &mut interp);
     let str_h = |t: &str| ar_make_str(t.as_ptr(), t.len() as i32);
-    let list_h = |items: Vec<Value>| push_handle(Value::List(Rc::new(RefCell::new(items))));
+    let list_h = |items: Vec<Value>| push_handle(Value::List(crate::interpreter::ListRef::new(items)));
     let shown = |h: i64| {
         let v = clone_value_at(h);
         (crate::interpreter::ops::typecheck::runtime_type_name(&v).to_string(), interp.display(&v))
@@ -449,9 +450,9 @@ fn methods_by_number_answer_like_the_ones_by_name() {
         for (k, v) in pairs {
             crate::interpreter::Interpreter::dict_set_pure(&mut d, k, v).unwrap();
         }
-        push_handle(Value::Dict(Rc::new(RefCell::new(d))))
+        push_handle(Value::Dict(crate::interpreter::DictRef::new(d)))
     };
-    let set_h = |items: Vec<Value>| push_handle(Value::Set(Rc::new(RefCell::new(items.into()))));
+    let set_h = |items: Vec<Value>| push_handle(Value::Set(crate::interpreter::SetRef::new(items.into())));
     // 受け手は書き換わるので、そのつど作る
     let receivers = || {
         vec![
@@ -508,8 +509,8 @@ fn methods_by_number_answer_like_the_ones_by_name() {
     assert_eq!(shown(xs).1, "[7, -2.5, [1], [2], True, [7, -2.5, [1], [2], True]]");
     // 共有している値は写す
     if let (Value::List(a), Value::List(b)) = (clone_value_at(item), clone_value_at(xs)) {
-        let stored = b.borrow()[2].clone();
-        assert!(!matches!(stored, Value::List(p) if Rc::ptr_eq(&p, &a)), "a shared list is copied");
+        let stored = b.borrow().value_at(2);
+        assert!(!matches!(stored, Value::List(p) if crate::interpreter::ListRef::ptr_eq(&p, &a)), "a shared list is copied");
     } else {
         panic!("lists");
     }
@@ -549,9 +550,9 @@ fn literal_method_arguments_answer_like_handles() {
     let dict_h = || {
         let mut d = crate::interpreter::DictData::new("Any".into(), "Any".into());
         crate::interpreter::Interpreter::dict_set_pure(&mut d, Value::str("-"), Value::Int(1)).unwrap();
-        push_handle(Value::Dict(Rc::new(RefCell::new(d))))
+        push_handle(Value::Dict(crate::interpreter::DictRef::new(d)))
     };
-    let set_h = || push_handle(Value::Set(Rc::new(RefCell::new(vec![Value::str("é")].into()))));
+    let set_h = || push_handle(Value::Set(crate::interpreter::SetRef::new(vec![Value::str("é")].into())));
     // 受け手は書き換わるので、そのつど作る
     let receivers = || vec![str_h("a-é-b"), str_h(""), dict_h(), set_h(), push_handle(Value::Int(5)), TL_NONE];
     let texts = ["-", "é"];
@@ -675,8 +676,8 @@ fn builtins_by_number_answer_like_the_ones_by_name() {
         push_handle(Value::Float(-2.75)),
         push_handle(Value::Float(f64::NAN)),
         push_handle(Value::UInt(7)),
-        push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Int(4), Value::Int(1)])))),
-        push_handle(Value::List(Rc::new(RefCell::new(Vec::new())))),
+        push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Int(4), Value::Int(1)]))),
+        push_handle(Value::List(crate::interpreter::ListRef::new(Vec::new()))),
     ];
     for t in ["", "a", "é", "ab", " 12 ", "1.5", "nan"] {
         values.push(str_h(t));
@@ -765,7 +766,7 @@ fn builtins_by_number_answer_like_the_ones_by_name() {
 /// `x is T` はクラスごとの答えを箇所のセルに覚え、別のクラスの値が来たら判定し直す。
 #[test]
 fn truth_callbacks_answer_like_the_boxed_operations() {
-    use crate::interpreter::value::{alloc_class_id, ClassValue, InstanceData};
+    use crate::interpreter::value::{ClassPtr, ClassValue, InstanceData};
     let mut interp = crate::interpreter::Interpreter::new();
     with_state(|s| s.borrow_mut().interp_ptr = &mut interp);
     let str_h = |t: &str| ar_make_str(t.as_ptr(), t.len() as i32);
@@ -773,7 +774,7 @@ fn truth_callbacks_answer_like_the_boxed_operations() {
     for t in ["", "a", "ab", "b", "é"] {
         values.push(str_h(t));
     }
-    let list = push_handle(Value::List(Rc::new(RefCell::new(vec![Value::str("a"), Value::Int(3)]))));
+    let list = push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::str("a"), Value::Int(3)])));
     let arena_len = || with_state(|s| s.borrow().arena.len());
 
     for op in [OP_EQ, OP_NE, OP_LT, OP_LE, OP_GT, OP_GE, OP_IN, OP_NOTIN, OP_REF_EQ] {
@@ -801,10 +802,10 @@ fn truth_callbacks_answer_like_the_boxed_operations() {
 
     // `x is T`
     let (v, w) = (
-        Rc::new(ClassValue::synthetic("Vee", alloc_class_id())),
-        Rc::new(ClassValue::synthetic("Wye", alloc_class_id())),
+        Rc::new(ClassValue::synthetic("Vee", ClassPtr::new_user("Vee"))),
+        Rc::new(ClassValue::synthetic("Wye", ClassPtr::new_user("Wye"))),
     );
-    let inst = |c: &Rc<ClassValue>| push_handle(Value::Instance(Rc::new(RefCell::new(InstanceData::new_empty(c.clone(), 0)))));
+    let inst = |c: &Rc<ClassValue>| push_handle(Value::Instance(crate::interpreter::InstRef::new(InstanceData::new_empty(c.clone(), 0))));
     let (hv, hw) = (inst(&v), inst(&w));
     let mut cell = 0u64;
     let name = "Vee";
@@ -830,26 +831,26 @@ fn binding_a_fresh_value_reuses_the_top_slot() {
     let deep = crate::interpreter::BindCopy::DeepCopy as i32;
     let arena_len = || with_state(|s| s.borrow().arena.len());
     let ptr_of = |h: i64| match clone_value_at(h) {
-        Value::List(l) => Rc::as_ptr(&l) as usize,
+        Value::List(l) => l.addr(),
         _ => panic!("a list"),
     };
 
     // いちばん上・共有なし: 同じ欄・同じ物
-    let h = push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Int(1)]))));
+    let h = push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Int(1)])));
     let (len, p) = (arena_len(), ptr_of(h));
     assert_eq!(ar_bind_value(deep | fresh, h), h);
     assert_eq!((arena_len(), ptr_of(h)), (len, p));
 
     // いちばん上だが、ほかの物も持っている値: 写す（同じ欄に、別の物）
-    let shared = Rc::new(RefCell::new(vec![Value::Int(2)]));
+    let shared = crate::interpreter::ListRef::new(vec![Value::Int(2)]);
     let h = push_handle(Value::List(shared.clone()));
     let len = arena_len();
     assert_eq!(ar_bind_value(deep | fresh, h), h);
     assert_eq!(arena_len(), len);
-    assert_ne!(ptr_of(h), Rc::as_ptr(&shared) as usize);
+    assert_ne!(ptr_of(h), shared.addr());
 
     // いちばん上でない: 新しい欄（元の欄は触らない）
-    let h = push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Int(3)]))));
+    let h = push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Int(3)])));
     let _above = push_handle(Value::str("above"));
     let (len, p) = (arena_len(), ptr_of(h));
     let bound = ar_bind_value(deep | fresh, h);
@@ -858,12 +859,12 @@ fn binding_a_fresh_value_reuses_the_top_slot() {
     assert_eq!(ptr_of(h), p);
 
     // 作りたての印が無ければ必ず写す
-    let h = push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Int(4)]))));
+    let h = push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Int(4)])));
     let bound = ar_bind_value(deep, h);
     assert_ne!(ptr_of(bound), ptr_of(h));
 
     // 先に積まれた誤りがあれば何もしない（欄も取り出さない）
-    let h = push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Int(5)]))));
+    let h = push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Int(5)])));
     let len = arena_len();
     set_native_error("ValueError: earlier".to_string());
     assert_eq!(ar_bind_value(deep | fresh, h), TL_NONE);
@@ -895,7 +896,7 @@ fn number_callbacks_take_only_values_of_the_static_type() {
     assert_eq!(arena_len(), before, "nothing is pushed");
 
     // field 91: リスト（負の添字も）・種類の違う要素
-    let xs = push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Float(1.5), Value::Int(3), Value::Float(-2.0)]))));
+    let xs = push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Float(1.5), Value::Int(3), Value::Float(-2.0)])));
     let before = arena_len();
     assert_eq!(f64::from_bits(ar_subscript_num(xs, 0, 0, 1) as u64), 1.5);
     assert_eq!(f64::from_bits(ar_subscript_num(xs, -1, 0, 1) as u64), -2.0);
@@ -907,13 +908,13 @@ fn number_callbacks_take_only_values_of_the_static_type() {
     assert_eq!(arena_len(), before, "nothing is pushed");
 
     // field 92: 数の並び。反復の途中のリストの変更は効かない
-    let items = Rc::new(RefCell::new(vec![Value::Float(1.0), Value::Float(2.0)]));
+    let items = crate::interpreter::ListRef::new(vec![Value::Float(1.0), Value::Float(2.0)]);
     let lh = push_handle(Value::List(items.clone()));
     let before = arena_len();
     let mut out = [7i64; 2];
     let it = ar_iter_begin_num(lh, 1, out.as_mut_ptr());
     assert!(it <= -2);
-    items.borrow_mut().clear();
+    items.borrow_mut().replace_all(Vec::new());
     let run: Vec<f64> = unsafe { std::slice::from_raw_parts(out[0] as *const f64, out[1] as usize) }.to_vec();
     assert_eq!(run, [1.0, 2.0]);
     ar_iter_drop(it);
@@ -921,7 +922,7 @@ fn number_callbacks_take_only_values_of_the_static_type() {
     assert!(take_error().is_none());
     // 種類の違う要素・リストでない値: 0 個の並びと TypeError
     for (v, got) in [
-        (Value::List(Rc::new(RefCell::new(vec![Value::Float(1.0), Value::Int(2)]))), mismatch("float", "int")),
+        (Value::List(crate::interpreter::ListRef::new(vec![Value::Float(1.0), Value::Int(2)])), mismatch("float", "int")),
         (Value::str("ab"), Some("TypeError: expected a 'list' (the static type of the value), but got 'str' at run time".to_string())),
     ] {
         let h = push_handle(v);
@@ -944,19 +945,18 @@ fn number_callbacks_take_only_values_of_the_static_type() {
 /// 検査し、正しくない UTF-8 ならエラー
 #[test]
 fn method_guard_reads_the_class_name_only_to_fill_the_cell() {
-    use crate::interpreter::value::{alloc_class_id, ClassValue, InstanceData, INST_IMMUTABLE};
-    use std::cell::RefCell;
+    use crate::interpreter::value::{ClassPtr, ClassValue, InstanceData, INST_IMMUTABLE};
     use std::rc::Rc;
-    let cls = Rc::new(ClassValue::synthetic("Vec2", alloc_class_id()));
+    let cls = Rc::new(ClassValue::synthetic("Vec2", ClassPtr::new_user("Vec2")));
     let inst = |immutable: bool| {
         let mut d = InstanceData::new_empty(cls.clone(), 0);
         if immutable {
-            d.set_flags(d.flags() | INST_IMMUTABLE);
+            d.flags_or(INST_IMMUTABLE);
         }
-        push_handle(Value::Instance(Rc::new(RefCell::new(d))))
+        push_handle(Value::Instance(crate::interpreter::InstRef::new(d)))
     };
     let bad = [0xFFu8, 0xFE];
-    let mut cell = cls.class_id as u64;
+    let mut cell = cls.desc.addr() as u64;
     // セルが当たる: 名前（正しくない UTF-8）は読まず、エラーにもならない
     assert_eq!(ar_method_guard(inst(false), bad.as_ptr(), 2, &mut cell, 0), 1);
     assert_eq!(ar_method_guard(inst(false), bad.as_ptr(), 2, &mut cell, 1), 1);
@@ -1026,11 +1026,12 @@ fn new_instance_makes_only_instances_of_the_described_synthesized_init() {
     let h = call("V2", &tv, &[0, 1], &mut cells, &mut out);
     assert!(h >= 3 && !out.is_null());
     let Value::Instance(rc) = clone_value_at(h) else { panic!("not an instance") };
-    let id1 = u64::from(rc.borrow().class.class_id) + 1;
+    let id1 = rc.borrow().class_desc().addr() as u64;
     assert_eq!(cells, (id1, id1));
-    assert_eq!(unsafe { (*rc.as_ptr()).raw.as_mut_ptr() }, out);
-    let head = unsafe { *out };
-    assert_eq!((head & block::CLASS_ID_MASK) as u32, rc.borrow().class.class_id);
+    assert_eq!(rc.block_ptr(), out);
+    // 塊の語 1 はクラスの記述の番地、語 2 は flags（object_memory_plan.md 2-1）
+    assert_eq!(unsafe { *out.add(block::CLASS_WORD) }, id1);
+    let head = unsafe { *out.add(block::FLAGS_WORD) };
     assert_eq!(head & (block::init_bit(0) | block::init_bit(1)), 0);
     assert!(rc.borrow().field_value(0).is_none());
     // 2 回目はセルから（名前は読まない: 正しくない UTF-8 でも作れる）
@@ -1068,7 +1069,7 @@ fn new_instance_makes_only_instances_of_the_described_synthesized_init() {
 #[test]
 fn attr_blocks_match_attr_block_for_each_request() {
     use crate::interpreter::value::{
-        alloc_class_id, direct_field_info, ClassValue, DirectClassDesc, DirectFieldDesc, InstanceData, RawLayout,
+        ClassPtr, direct_field_info, ClassValue, DirectClassDesc, DirectFieldDesc, InstanceData, RawLayout,
     };
     let make_raw = |name: &str, fields: &[(&str, &str)]| -> Rc<ClassValue> {
         let own: Vec<(String, String)> = fields.iter().map(|(n, a)| (n.to_string(), a.to_string())).collect();
@@ -1077,14 +1078,14 @@ fn attr_blocks_match_attr_block_for_each_request() {
             field_count: fields.len(),
             field_mutability_vec: vec![true; fields.len()],
             raw_layout: RawLayout::for_class(true, &own, own.len()).map(Rc::new),
-            ..ClassValue::synthetic(name, alloc_class_id())
+            ..ClassValue::synthetic(name, ClassPtr::new_user(name))
         })
     };
     let new_inst = |cls: &Rc<ClassValue>| {
         let mut inst = InstanceData::new_empty(cls.clone(), 0);
         let _ = inst.store_field(0, Value::Float(1.5), true);
         let _ = inst.store_field(1, Value::Int(7), true);
-        Rc::new(RefCell::new(inst))
+        crate::interpreter::InstRef::new(inst)
     };
     let vec2 = make_raw("Vec2", &[("x", "float"), ("n", "int32")]);
     // 同じ名前で並びの違うクラス（表と照合すると外れる）
@@ -1094,7 +1095,7 @@ fn attr_blocks_match_attr_block_for_each_request() {
         field_index: [("v", 0usize), ("w", 1), ("s", 2), ("k", 3)].into_iter().map(|(n, i)| (n.to_string(), i)).collect(),
         field_count: 4,
         field_mutability_vec: vec![true; 4],
-        ..ClassValue::synthetic("H", alloc_class_id())
+        ..ClassValue::synthetic("H", ClassPtr::new_user("H"))
     });
     let mut pinst = InstanceData::new_empty(parent.clone(), 0);
     let v_child = new_inst(&vec2);
@@ -1102,7 +1103,7 @@ fn attr_blocks_match_attr_block_for_each_request() {
     assert!(pinst.store_field(1, Value::Instance(new_inst(&vec2)), true));
     assert!(pinst.store_field(2, Value::Instance(new_inst(&swapped)), true));
     assert!(pinst.store_field(3, Value::Int(3), true));
-    let prc = Rc::new(RefCell::new(pinst));
+    let prc = crate::interpreter::InstRef::new(pinst);
     let ph = push_handle(Value::Instance(prc.clone()));
 
     #[repr(C)]
@@ -1118,7 +1119,7 @@ fn attr_blocks_match_attr_block_for_each_request() {
     let desc = &table.0 as *const DirectClassDesc;
     let ic = |idx: usize| {
         let c = crate::ast::AttrCache::default();
-        c.fill(parent.class_id, idx, 0);
+        c.fill(parent.desc.ic_key(), idx, 0);
         c.0.get()
     };
     // 件ごとの (名前, 読み出しの IC のセル, クラスのセル)。field 79 と同じ値を比べるため、セルは件ごとに別に持つ
@@ -1193,10 +1194,9 @@ fn attr_blocks_match_attr_block_for_each_request() {
 #[test]
 fn inst_block_returns_the_block_only_for_the_described_class() {
     use crate::interpreter::value::{
-        alloc_class_id, block, direct_field_info, ClassValue, DirectClassDesc, DirectFieldDesc, InstanceData,
+        ClassPtr, block, direct_field_info, ClassValue, DirectClassDesc, DirectFieldDesc, InstanceData,
         RawLayout,
     };
-    use std::cell::RefCell;
     use std::rc::Rc;
     let make_class = |name: &str, fields: &[(&str, &str, bool)]| -> Rc<ClassValue> {
         let own: Vec<(String, String)> = fields.iter().map(|(n, a, _)| (n.to_string(), a.to_string())).collect();
@@ -1205,7 +1205,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
             field_count: fields.len(),
             field_mutability_vec: fields.iter().map(|(_, _, m)| *m).collect(),
             raw_layout: RawLayout::for_class(true, &own, own.len()).map(Rc::new),
-            ..ClassValue::synthetic(name, alloc_class_id())
+            ..ClassValue::synthetic(name, ClassPtr::new_user(name))
         })
     };
     let new_inst = |cls: &Rc<ClassValue>| {
@@ -1213,7 +1213,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
         // 並びの違うクラスでは型が合わず入らないものがある（番地が返らないことだけを見るので構わない）
         let _ = inst.store_field(0, Value::Float(1.5), true);
         let _ = inst.store_field(1, Value::Int(7), true);
-        push_handle(Value::Instance(Rc::new(RefCell::new(inst))))
+        push_handle(Value::Instance(crate::interpreter::InstRef::new(inst)))
     };
     // 生成コードの表: 先頭 + フィールド 2 つ（`repr(C)` の並びのまま 1 つの定数にする）
     #[repr(C)]
@@ -1230,13 +1230,13 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
     let desc = &table.0 as *const DirectClassDesc;
     let mut cell = 0u64;
 
-    // 表のとおりのクラス: 番地が返り、セルが埋まる。番地の先頭の語は class_id、フィールドは表の位置にある
+    // 表のとおりのクラス: 番地が返り、セルが埋まる。塊の語 1 はクラスの記述の番地、フィールドは表の位置にある
     let h = new_inst(&vec2);
     let p = ar_inst_block(h, desc, &mut cell);
     assert!(!p.is_null());
-    assert_eq!(cell, direct_cell_value(vec2.class_id));
-    let head = unsafe { *p };
-    assert_eq!((head & block::CLASS_ID_MASK) as u32, vec2.class_id);
+    assert_eq!(cell, direct_cell_value(vec2.desc));
+    assert_eq!(unsafe { *p.add(block::CLASS_WORD) }, vec2.desc.addr() as u64);
+    let head = unsafe { *p.add(block::FLAGS_WORD) };
     assert_ne!(head & block::init_bit(0), 0);
     let x_at = (table.1[0].info & 0xFFFF) as usize;
     assert_eq!(unsafe { (p as *const u8).add(x_at).cast::<f64>().read_unaligned() }, 1.5);
@@ -1256,7 +1256,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
     ] {
         let h = new_inst(&other);
         assert!(ar_inst_block(h, desc, &mut cell).is_null(), "class {:?} must not match", other.field_index);
-        assert_eq!(cell, direct_cell_value(vec2.class_id));
+        assert_eq!(cell, direct_cell_value(vec2.desc));
     }
 
     // インスタンスでない値・小さい番号・空の引数
@@ -1291,7 +1291,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
             field_count: 4,
             field_mutability_vec: vec![true, true, true, false],
             field_tags: vec![TypeTag::Str, TypeTag::Float, TypeTag::Int, TypeTag::Int],
-            ..ClassValue::synthetic("Body", alloc_class_id())
+            ..ClassValue::synthetic("Body", ClassPtr::new_user("Body"))
         });
         let new_body = |flags: u32| {
             let mut inst = InstanceData::new_empty(body.clone(), 0);
@@ -1300,7 +1300,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
             assert!(inst.store_field(2, Value::Int(0), true));
             assert!(inst.store_field(3, Value::Int(9), false));
             inst.flags_or(flags);
-            push_handle(Value::Instance(Rc::new(RefCell::new(inst))))
+            push_handle(Value::Instance(crate::interpreter::InstRef::new(inst)))
         };
         let field = |h: i64, idx: usize| match clone_value_at(h) {
             Value::Instance(rc) => rc.borrow().field_value(idx),
@@ -1308,7 +1308,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
         };
         let cell_for = |idx: usize| {
             let c = crate::ast::AttrCache::default();
-            c.fill(body.class_id, idx, crate::ast::AttrCache::PUBLIC);
+            c.fill(body.desc.ic_key(), idx, crate::ast::AttrCache::PUBLIC);
             c.0.get()
         };
         let (mut mass, mut hits, mut id) = (cell_for(1), cell_for(2), cell_for(3));
@@ -1359,7 +1359,7 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
         field_index: [("p".to_string(), 0usize), ("tag".to_string(), 1)].into_iter().collect(),
         field_count: 2,
         field_mutability_vec: vec![true, true],
-        ..ClassValue::synthetic("Holder", alloc_class_id())
+        ..ClassValue::synthetic("Holder", ClassPtr::new_user("Holder"))
     });
     let child = match clone_value_at(new_inst(&vec2)) {
         Value::Instance(rc) => rc,
@@ -1368,24 +1368,228 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
     let mut hinst = InstanceData::new_empty(holder.clone(), 0);
     assert!(hinst.store_field(0, Value::Instance(child.clone()), true));
     assert!(hinst.store_field(1, Value::Int(3), true));
-    let ph = push_handle(Value::Instance(Rc::new(RefCell::new(hinst))));
+    let ph = push_handle(Value::Instance(crate::interpreter::InstRef::new(hinst)));
     let mut ic = 0u64;
     let mut ccell = 0u64;
     // 読み出しの IC のセルが空のうちは空（生成コードが field 58 で読んでセルを埋める）
     assert!(ar_attr_block(ph, "p".as_ptr(), 1, &mut ic, desc, &mut ccell).is_null());
     let cache = crate::ast::AttrCache::default();
-    cache.fill(holder.class_id, 0, crate::ast::AttrCache::PUBLIC);
+    cache.fill(holder.desc.ic_key(), 0, crate::ast::AttrCache::PUBLIC);
     ic = cache.0.get();
     let arena_len = with_state(|s| s.borrow().arena.len());
     let cp = ar_attr_block(ph, "p".as_ptr(), 1, &mut ic, desc, &mut ccell);
-    assert_eq!(cp, unsafe { (*child.as_ptr()).raw.as_mut_ptr() }, "the block of the instance the field holds");
+    assert_eq!(cp, child.block_ptr(), "the block of the instance the field holds");
     assert_eq!(with_state(|s| s.borrow().arena.len()), arena_len, "nothing is pushed");
     // slot が持っている値がインスタンスでない・親が別のクラス（IC が外れる）・親がインスタンスでない
-    cache.fill(holder.class_id, 1, crate::ast::AttrCache::PUBLIC);
+    cache.fill(holder.desc.ic_key(), 1, crate::ast::AttrCache::PUBLIC);
     let mut ic_tag = cache.0.get();
     assert!(ar_attr_block(ph, "tag".as_ptr(), 3, &mut ic_tag, desc, &mut ccell).is_null());
     assert!(ar_attr_block(h, "p".as_ptr(), 1, &mut ic, desc, &mut ccell).is_null());
     assert!(ar_attr_block(TL_NONE, "p".as_ptr(), 1, &mut ic, desc, &mut ccell).is_null());
+}
+
+/// field 130（object_memory_plan.md 3-1 の ⅱ の ⑤）: `list[クラス]` の要素が全部表のとおりなら、要素をアリーナへ積まずに
+/// 塊の番地の並びと留め置きの欄を返す。欄の値は周ごとに番地を書いた要素になり、巻き戻し・詰め直しで消えない。要素は入口の写しが
+/// 生かし、イテレータを捨てると参照の数が戻る。入れないとき（ほかの値が混ざる・空・欄が足りない・先に積まれた誤り）は field 87 と同じ。
+#[test]
+fn iter_begin_pinned_walks_the_elements_without_pushing_them() {
+    use crate::interpreter::value::{ClassPtr, ClassValue, DirectClassDesc, DirectFieldDesc, InstanceData, RawLayout, direct_field_info};
+    use crate::interpreter::native_api::{PINNED_BASE, PINNED_SLOTS};
+    let own = vec![("x".to_string(), "float".to_string())];
+    let vec1 = Rc::new(ClassValue {
+        field_index: [("x".to_string(), 0usize)].into_iter().collect(),
+        field_count: 1,
+        field_mutability_vec: vec![true],
+        raw_layout: RawLayout::for_class(true, &own, 1).map(Rc::new),
+        ..ClassValue::synthetic("Vec1", ClassPtr::new_user("Vec1"))
+    });
+    let layout = vec1.raw_layout.clone().unwrap();
+    #[repr(C)]
+    struct Table(DirectClassDesc, [DirectFieldDesc; 1]);
+    let table = Table(
+        DirectClassDesc { name: "Vec1".as_ptr(), name_len: 4, n_fields: 1 },
+        [DirectFieldDesc { name: "x".as_ptr(), name_len: 1, info: direct_field_info(layout.fields[0], true) }],
+    );
+    let desc = &table.0 as *const DirectClassDesc;
+    let mut cell = 0u64;
+    let new_inst = |x: f64| {
+        let mut inst = InstanceData::new_empty(vec1.clone(), 0);
+        assert!(inst.store_field(0, Value::Float(x), true));
+        crate::interpreter::InstRef::new(inst)
+    };
+    let elems: Vec<_> = (0..3).map(|i| new_inst(i as f64)).collect();
+    let items = crate::interpreter::ListRef::new(elems.iter().cloned().map(Value::Instance).collect());
+    let lh = push_handle(Value::List(items.clone()));
+    let len = || with_state(|s| s.borrow().arena.len());
+    let before = len();
+    let mut out = [7i64; 4];
+    let it = ar_iter_begin_pinned(lh, out.as_mut_ptr(), desc, &mut cell);
+    assert!(it <= -2, "an iterator handle: {it}");
+    assert_eq!((out[1], out[3]), (3, PINNED_BASE), "the first pinned slot");
+    assert_ne!(out[2], 0);
+    assert_eq!(len(), before, "nothing is pushed");
+    // 並びは要素の塊の番地。要素は写しが 1 つずつ生かす
+    // SAFETY: 並びは `iter_drop` まで動かない
+    let ptrs = unsafe { std::slice::from_raw_parts(out[0] as *const *mut u64, 3) }.to_vec();
+    for (p, e) in ptrs.iter().zip(&elems) {
+        assert_eq!(*p, e.block_ptr());
+        assert_eq!(e.strong_count(), 3, "this test, the list and the snapshot");
+    }
+    // 欄の値は書いた番地の要素（周ごとに替わる）。欄から写すと参照が 1 つ増え、捨てると戻る
+    let pinned = out[3];
+    for (k, p) in ptrs.iter().enumerate() {
+        // SAFETY: 生成コードと同じく、欄の値の中の `InstRef` の欄へ要素の塊の番地を書く
+        unsafe { *(out[2] as *mut *mut u64) = *p };
+        match clone_value_at(pinned) {
+            Value::Instance(r) => {
+                assert!(crate::interpreter::InstRef::ptr_eq(&r, &elems[k]));
+                assert_eq!(elems[k].strong_count(), 4);
+            }
+            other => panic!("not an instance: {other:?}"),
+        }
+        assert_eq!(elems[k].strong_count(), 3);
+    }
+    // 巻き戻し・詰め直しで消えない（欄のハンドルのまま）
+    let save = ar_arena_save();
+    push_handle(Value::Float(2.5));
+    assert_eq!(ar_arena_compact(pinned, save), pinned);
+    assert_eq!(len() as u64, save);
+    let mut kept = [0i64; 2];
+    let fh = push_handle(Value::Float(3.5));
+    ar_compact_many([pinned, fh].as_ptr(), 2, save, kept.as_mut_ptr());
+    assert_eq!(kept, [pinned, save as i64]);
+    assert!(matches!(clone_value_at(pinned), Value::Instance(_)));
+    // 入れ子のループは次の欄。捨てると同じ欄を使い直す
+    let mut out2 = [7i64; 4];
+    let it2 = ar_iter_begin_pinned(lh, out2.as_mut_ptr(), desc, &mut cell);
+    assert_eq!(out2[3], PINNED_BASE + 1);
+    ar_iter_drop(it2);
+    let it2 = ar_iter_begin_pinned(lh, out2.as_mut_ptr(), desc, &mut cell);
+    assert_eq!(out2[3], PINNED_BASE + 1);
+    ar_iter_drop(it2);
+    // 入口の後でリストを変えても写しが要素を生かす
+    items.borrow_mut().replace_all(Vec::new());
+    assert_eq!(elems[0].strong_count(), 2);
+    // 並びを field 84 で進めない
+    assert_eq!(ar_iter_next_at(it, -1), TL_STOP_ITER);
+    assert!(take_error().is_some_and(|e| e.contains("handle run")));
+    ar_iter_drop(it);
+    assert!(take_error().is_none());
+    for e in &elems {
+        assert_eq!(e.strong_count(), 1, "dropping the iterator drops the snapshot");
+    }
+
+    // ── 入れないとき: field 87（`iter_begin`）と同じ並び・`out[2]` は 0 ──
+    let mixed = push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Instance(elems[0].clone()), Value::Float(1.0)])));
+    let empty = push_handle(Value::List(crate::interpreter::ListRef::new(Vec::new())));
+    for (h, n) in [(mixed, 2), (empty, 0)] {
+        let mut out = [7i64; 4];
+        let it = ar_iter_begin_pinned(h, out.as_mut_ptr(), desc, &mut cell);
+        assert!(it <= -2 && out[1] == n && out[2] == 0 && out[3] == 0, "{it} {out:?}");
+        ar_iter_drop(it);
+    }
+    // 欄が全部使われていれば今までの道
+    let full = push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Instance(elems[0].clone())])));
+    let its: Vec<i64> = (0..PINNED_SLOTS)
+        .map(|k| {
+            let mut out = [7i64; 4];
+            let it = ar_iter_begin_pinned(full, out.as_mut_ptr(), desc, &mut cell);
+            assert_eq!(out[3], PINNED_BASE + k as i64);
+            it
+        })
+        .collect();
+    let mut out = [7i64; 4];
+    let it = ar_iter_begin_pinned(full, out.as_mut_ptr(), desc, &mut cell);
+    assert!(it <= -2 && out[1] == 1 && out[2] == 0, "{it} {out:?}");
+    ar_iter_drop(it);
+    ar_iter_drop(its[0]);
+    // 先に積まれた誤り: 何も作らない（field 87 と同じ）
+    set_native_error("ValueError: earlier".to_string());
+    let mut out = [7i64; 4];
+    assert_eq!(ar_iter_begin_pinned(full, out.as_mut_ptr(), desc, &mut cell), TL_NONE);
+    assert_eq!(out, [0, 0, 0, 0]);
+    assert!(take_error().is_some_and(|e| e.contains("earlier")));
+}
+
+/// 3-1 の ⅲ の ③・④: 番地の並び（`list[クラス]`）は、留め置きの入口が並びを写さずに共有し（要素の参照の数は変えない）、入口の後で
+/// リストに書くと書く側が並びを写す（共有した並びは変わらない）。今までの入口（field 87）も要素を積む。数の並びも今までの入口で数を
+/// 積む（写しの並びを作らない）。
+#[test]
+fn iter_begin_reads_address_and_numeric_stores() {
+    use crate::ast::ListElemKind;
+    use crate::interpreter::value::{ClassPtr, ClassValue, DirectClassDesc, DirectFieldDesc, InstanceData, RawLayout, direct_field_info};
+    use crate::interpreter::native_api::PINNED_BASE;
+    let own = vec![("x".to_string(), "float".to_string())];
+    let vec1 = Rc::new(ClassValue {
+        field_index: [("x".to_string(), 0usize)].into_iter().collect(),
+        field_count: 1,
+        field_mutability_vec: vec![true],
+        raw_layout: RawLayout::for_class(true, &own, 1).map(Rc::new),
+        ..ClassValue::synthetic("Vec1", ClassPtr::new_user("Vec1"))
+    });
+    let layout = vec1.raw_layout.clone().unwrap();
+    #[repr(C)]
+    struct Table(DirectClassDesc, [DirectFieldDesc; 1]);
+    let table = Table(
+        DirectClassDesc { name: "Vec1".as_ptr(), name_len: 4, n_fields: 1 },
+        [DirectFieldDesc { name: "x".as_ptr(), name_len: 1, info: direct_field_info(layout.fields[0], true) }],
+    );
+    let desc = &table.0 as *const DirectClassDesc;
+    let mut cell = 0u64;
+    let elems: Vec<_> = (0..3)
+        .map(|i| {
+            let mut inst = InstanceData::new_empty(vec1.clone(), 0);
+            assert!(inst.store_field(0, Value::Float(i as f64), true));
+            crate::interpreter::InstRef::new(inst)
+        })
+        .collect();
+    let data = crate::interpreter::ListData::packed(elems.iter().cloned().map(Value::Instance).collect(), ListElemKind::Obj);
+    assert_eq!(data.kind(), ListElemKind::Obj);
+    let list = crate::interpreter::ListRef::from_data(data);
+    let lh = push_handle(Value::List(list.clone()));
+    // 留め置きの入口: 並びは要素の塊の番地（リストの並びそのもの）。照合のセルは先頭の要素で埋まる
+    let mut out = [7i64; 4];
+    let it = ar_iter_begin_pinned(lh, out.as_mut_ptr(), desc, &mut cell);
+    assert!(it <= -2, "an iterator handle: {it}");
+    assert_eq!((out[1], out[3]), (3, PINNED_BASE));
+    assert_ne!(cell, 0, "the first element fills the cell");
+    assert_eq!(out[0], list.borrow().obj_run().map(|r| r.as_ptr() as i64).unwrap(), "the run is shared, not copied");
+    // SAFETY: 並びは `iter_drop` まで動かない
+    let ptrs = unsafe { std::slice::from_raw_parts(out[0] as *const *mut u64, 3) }.to_vec();
+    for (p, e) in ptrs.iter().zip(&elems) {
+        assert_eq!(*p, e.block_ptr());
+        assert_eq!(e.strong_count(), 2, "this test and the (shared) run");
+    }
+    // 入口の後でリストに書くと、リストが並びを写す（共有した並びは変わらない・要素は写した並びの分だけ参照が増える）
+    list.borrow_mut().pop();
+    assert_eq!(list.borrow().len(), 2);
+    // SAFETY: 同上
+    let after = unsafe { std::slice::from_raw_parts(out[0] as *const *mut u64, 3) }.to_vec();
+    assert_eq!(after, ptrs, "the shared run is unchanged");
+    assert_eq!((elems[0].strong_count(), elems[2].strong_count()), (3, 2));
+    ar_iter_drop(it);
+    assert_eq!((elems[0].strong_count(), elems[2].strong_count()), (2, 1));
+    list.borrow_mut().push(Value::Instance(elems[2].clone()));
+    // 今までの入口: 要素を積む
+    let mut out2 = [7i64; 2];
+    let it2 = ar_iter_begin(lh, out2.as_mut_ptr());
+    assert_eq!(out2[1], 3);
+    // SAFETY: 並びは `iter_drop` まで動かない
+    let hs = unsafe { std::slice::from_raw_parts(out2[0] as *const i64, 3) }.to_vec();
+    for (h, e) in hs.iter().zip(&elems) {
+        assert!(matches!(clone_value_at(*h), Value::Instance(r) if crate::interpreter::InstRef::ptr_eq(&r, e)));
+    }
+    ar_iter_drop(it2);
+    // 数の並びも今までの入口で積む
+    let fl = crate::interpreter::ListData::packed(vec![Value::Float(0.5), Value::Float(1.5)], ListElemKind::F64);
+    let fh = push_handle(Value::List(crate::interpreter::ListRef::from_data(fl)));
+    let mut out3 = [7i64; 2];
+    let it3 = ar_iter_begin(fh, out3.as_mut_ptr());
+    assert_eq!(out3[1], 2);
+    // SAFETY: 同上
+    let hs = unsafe { std::slice::from_raw_parts(out3[0] as *const i64, 2) }.to_vec();
+    assert_eq!(format!("{:?}", hs.iter().map(|h| clone_value_at(*h)).collect::<Vec<_>>()), "[Float(0.5), Float(1.5)]");
+    ar_iter_drop(it3);
 }
 
 /// 正しい UTF-8 は `str` になる（日本語を含む）。
@@ -1577,7 +1781,7 @@ fn typed_variant_of_a_function_value() {
         owner_class: None,
         group: None,
     });
-    let h = push_handle(Value::Function(plain.clone()));
+    let h = push_handle(Value::Function(crate::interpreter::PtRef::new(plain.clone())));
     assert_eq!(ar_fn_typed_ptr(h, ii_i), 0);
     let _ = plain.native.set(native(vec![AbiTy::I64, AbiTy::I64], AbiTy::I64, Some(0), 0x40));
     assert_eq!(ar_fn_typed_ptr(h, ii_i), 0x40);
@@ -1591,6 +1795,75 @@ fn typed_variant_of_a_function_value() {
     assert_eq!(take_error().as_deref(), Some("ValueError: negative"), "the first error stays");
 }
 
+/// 実行時の誤りの欄（object_memory_plan.md 3-20 の ⅰ）: ゼロ除算・int の溢れ・typed 変種の誤りは、組み込みの例外の記述と文面で
+/// 積み、インタープリターへ渡す文字列は以前と同じ。先に積まれた誤りは残る。組み込みの例外でない名前は文字列のまま積む。
+#[test]
+fn runtime_errors_are_builtin_descriptors_with_the_old_text() {
+    use crate::interpreter::value::ClassPtr;
+    assert!(take_error().is_none());
+    ar_zero_div(0);
+    assert_eq!(crate::interpreter::native_api::pending_builtin_class(), Some(ClassPtr::builtin("ZeroDivisionError")));
+    let want = format!("ZeroDivisionError: {}", crate::interpreter::ops::ZERO_DIV_MESSAGES[0]);
+    assert_eq!(take_error(), Some(want));
+    assert_eq!(crate::interpreter::native_api::pending_builtin_class(), None);
+
+    ar_int_overflow(1);
+    assert_eq!(crate::interpreter::native_api::pending_builtin_class(), Some(ClassPtr::builtin("OverflowError")));
+    ar_zero_div(0);
+    let want = format!("OverflowError: {}", crate::interpreter::ops::INT_OVERFLOW_MESSAGES[1]);
+    assert_eq!(take_error(), Some(want), "the first error stays");
+
+    let slot = |kind: &'static str, msg: &'static str| ErrSlot {
+        type_ptr: kind.as_ptr(),
+        type_len: kind.len() as u64,
+        msg_ptr: msg.as_ptr(),
+        msg_len: msg.len() as u64,
+    };
+    ar_typed_error(&slot("ValueError", "negative"));
+    assert_eq!(crate::interpreter::native_api::pending_builtin_class(), Some(ClassPtr::builtin("ValueError")));
+    assert_eq!(take_error().as_deref(), Some("ValueError: negative"));
+    ar_typed_error(&slot("NotAnException", "x"));
+    assert_eq!(crate::interpreter::native_api::pending_builtin_class(), None);
+    assert_eq!(take_error().as_deref(), Some("NotAnException: x"));
+    ar_typed_error(&slot("", ""));
+    assert_eq!(take_error().as_deref(), Some("RuntimeError: "));
+}
+
+/// field 121（3-20 の ⅱ）: 生成コードの `raise <値>` は値と位置を誤りの欄に積むだけで、インタープリターの例外にするのは渡すとき
+/// （`take_error`）。渡すと `current_exception` に例外が置かれ（位置のフィールドとフレーム）、印の文字列が返る。先に積まれた誤りは残る。
+#[test]
+fn a_compiled_raise_becomes_the_exception_when_handed_over() {
+    let mut interp = crate::interpreter::Interpreter::new();
+    with_state(|s| s.borrow_mut().interp_ptr = &mut interp);
+    let exc = interp.make_internal_raised_error("ValueError: boom").expect("a built-in exception").exception;
+    let line_of = |v: &Value| match v {
+        Value::Instance(i) => {
+            let b = i.borrow();
+            b.class().field_index.get("line").and_then(|&idx| b.field_value(idx))
+        }
+        _ => None,
+    };
+    let file = "m.ar";
+    let h = push_handle(exc.clone());
+    ar_raise_value(h, file.as_ptr(), file.len() as i32, 7, 3);
+    assert!(interp.take_current_exception().is_none(), "nothing is handed to the interpreter yet");
+    assert!(!matches!(line_of(&exc), Some(Value::Int(7))), "the position is written when it is handed over");
+    assert_eq!(take_error().as_deref(), Some(crate::interpreter::RAISE_SENTINEL));
+    let raised = interp.take_current_exception().expect("the raised exception");
+    assert!(matches!(&raised.exception, Value::Instance(a) if matches!(&exc, Value::Instance(b) if crate::interpreter::InstRef::ptr_eq(a, b))));
+    assert!(matches!(line_of(&raised.exception), Some(Value::Int(7))));
+    assert_eq!((&*raised.frames[0].file, raised.frames[0].line, raised.frames[0].col), (file, 7, 3));
+
+    set_argument_error("ValueError: earlier".to_string());
+    ar_raise_value(h, file.as_ptr(), file.len() as i32, 8, 1);
+    assert_eq!(take_error().as_deref(), Some("ValueError: earlier"), "the first error stays");
+    assert!(interp.take_current_exception().is_none());
+
+    with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
+    ar_raise_value(h, file.as_ptr(), file.len() as i32, 9, 1);
+    assert_eq!(take_error().as_deref(), Some("NativeError: interpreter not set for raise"));
+}
+
 /// field 91・106・107・108（speed_plan.md 2-15）: 箱を作らないキーの添字と `in` は、値のキーの道（field 14・93）と同じ答え・誤り。
 /// 誤りが積まれていれば何もしない。知らないキーの種類は誤り。
 #[test]
@@ -1598,17 +1871,17 @@ fn raw_keys_agree_with_boxed_keys() {
     use crate::interpreter::DictData;
     let mut interp = crate::interpreter::Interpreter::new();
     with_state(|s| s.borrow_mut().interp_ptr = &mut interp);
-    let list = |items: Vec<Value>| Value::List(Rc::new(RefCell::new(items)));
+    let list = |items: Vec<Value>| Value::List(crate::interpreter::ListRef::new(items));
     let mut d = DictData::new("Any".into(), "Any".into());
     for (k, v) in [(Value::str("a"), Value::Int(1)), (Value::Int(7), Value::Float(2.5)), (Value::str(""), Value::str("empty"))] {
         crate::interpreter::Interpreter::dict_set_pure(&mut d, k, v).unwrap();
     }
     let objs = [
         list(vec![Value::Int(10), Value::Float(1.5), Value::str("a")]),
-        Value::Dict(Rc::new(RefCell::new(d))),
-        Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vec![Value::Int(3), Value::str("x")]))),
+        Value::Dict(crate::interpreter::DictRef::new(d)),
+        Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vec![Value::Int(3), Value::str("x")]))),
         Value::str("aé"),
-        Value::Set(Rc::new(RefCell::new(vec![Value::Int(7), Value::str("a")].into()))),
+        Value::Set(crate::interpreter::SetRef::new(vec![Value::Int(7), Value::str("a")].into())),
         Value::Int(5),
         Value::None,
         // 決まった持ち手で返る値（2-31: 積まずに返す）・非 ASCII の文字（1 文字の道）
@@ -1679,7 +1952,7 @@ fn enum_members_are_remembered_per_interpreter() {
         interp
     };
     let class_of = |h: i64| match clone_value_at(h) {
-        Value::Instance(i) => i.borrow().class.class_id,
+        Value::Instance(i) => i.borrow().class_desc(),
         other => panic!("{other:?}"),
     };
     let mut cells = [0u64; 4];
@@ -1756,7 +2029,7 @@ fn construct_args_agrees_with_construct_ic() {
     };
     let text = |h: i64| format!("{:?}", clone_value_at(h));
     let name = push_handle(Value::str("b"));
-    let xs = push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Int(1)]))));
+    let xs = push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Int(1)])));
     // 同じ結果・同じ誤り（1 回目は名前から、2 回目はセルから）
     let cases: Vec<(&str, Vec<ArArg>)> = vec![
         ("B", vec![h(name), float(1.5), int(3), h(xs)]),
@@ -1794,18 +2067,19 @@ fn construct_args_agrees_with_construct_ic() {
     // `let` のフィールドは書けない印
     let l = args_call(&mut 0u64, "L", &[h(name), int(4), h(xs)], 0, 0);
     let Value::Instance(l) = clone_value_at(l) else { panic!() };
-    assert_eq!(l.borrow().boxed_fields.iter().flatten().map(|(_, m)| *m).collect::<Vec<_>>(), [true, false, false]);
+    let marks = { let inst = l.borrow(); (0..inst.field_count()).filter_map(|i| inst.field_mutable(i)).collect::<Vec<_>>() };
+    assert_eq!(marks, [true, false, false]);
     // 作りたての印: 値を取り出して写さない。印が無ければ写す
     let list_of = |b: i64| match clone_value_at(b) {
         Value::Instance(i) => match i.borrow().field_value(3) {
-            Some(Value::List(l)) => Rc::as_ptr(&l) as usize,
+            Some(Value::List(l)) => l.addr(),
             other => panic!("{other:?}"),
         },
         other => panic!("{other:?}"),
     };
-    let new_list = || push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Int(1)]))));
+    let new_list = || push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Int(1)])));
     let ptr = |h: i64| match clone_value_at(h) {
-        Value::List(l) => Rc::as_ptr(&l) as usize,
+        Value::List(l) => l.addr(),
         other => panic!("{other:?}"),
     };
     let fresh = new_list();
@@ -1819,10 +2093,10 @@ fn construct_args_agrees_with_construct_ic() {
         assert_ne!(list_of(b), ptr(kept));
     }
     // 作りたての印があっても、ほかの持ち手のある値は写す
-    let shared = Rc::new(RefCell::new(vec![Value::Int(1)]));
+    let shared = crate::interpreter::ListRef::new(vec![Value::Int(1)]);
     let s = push_handle(Value::List(shared.clone()));
     let b = args_call(&mut cell, "B", &[h(name), float(1.0), int(1), h(s)], 0, 1 << 4);
-    assert_ne!(list_of(b), Rc::as_ptr(&shared) as usize);
+    assert_ne!(list_of(b), shared.addr());
     // 決まった欄（小さい整数・None）は印があっても取り出さない
     let small = ar_make_int(3);
     args_call(&mut cell, "B", &[h(name), float(1.0), h(small), h(xs)], 0, 1 << 3);
@@ -1849,18 +2123,18 @@ fn assign_attr_fresh_takes_the_value() {
         interp.exec(s).expect("exec");
     }
     let outermost = super::enter_native_call(&mut interp as *mut _);
-    let new_list = || push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Int(1)]))));
+    let new_list = || push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Int(1)])));
     let args = [push_handle(Value::str("b")), new_list(), new_list()];
     let mut cell = 0u64;
     let b = ar_construct_ic(&mut cell, b"B".as_ptr(), 1, args.as_ptr(), 3, 0);
     let len = || with_state(|s| s.borrow().arena.len());
     let ptr = |h: i64| match clone_value_at(h) {
-        Value::List(l) => Rc::as_ptr(&l) as usize,
+        Value::List(l) => l.addr(),
         other => panic!("{other:?}"),
     };
     let field = || match clone_value_at(b) {
         Value::Instance(i) => match i.borrow().field_value(1) {
-            Some(Value::List(l)) => Rc::as_ptr(&l) as usize,
+            Some(Value::List(l)) => l.addr(),
             other => panic!("{other:?}"),
         },
         other => panic!("{other:?}"),
@@ -1882,13 +2156,15 @@ fn assign_attr_fresh_takes_the_value() {
     assert_eq!((field(), len()), (p, before));
     assert!(matches!(clone_value_at(v), Value::None) && matches!(clone_value_at(above), Value::Str(_)));
     // ほかの持ち手のある値は写す
-    let shared = Rc::new(RefCell::new(vec![Value::Int(2)]));
+    let shared = crate::interpreter::ListRef::new(vec![Value::Int(2)]);
     assign("xs", push_handle(Value::List(shared.clone())));
-    assert_ne!(field(), Rc::as_ptr(&shared) as usize);
+    assert_ne!(field(), shared.addr());
     // 決まった欄は取り出さない
     let before = len();
     assign("xs", TL_NONE);
     assert_eq!(len(), before);
+    // `None` は `list[int]` の欄に入らない（2-6 の ⅲ で番地の欄にした・静的にも誤り）
+    assert!(take_error().is_some());
     assign("xs", new_list());
     assert!(take_error().is_none());
     // `let` のフィールド・違う型は誤り（field 61 と同じ）
@@ -1937,12 +2213,12 @@ fn binding_a_fresh_instance_in_place() {
         let Value::Instance(rc) = Interpreter::deep_copy_value(v.clone()) else { panic!("{v:?}") };
         rc
     };
-    let frozen = |rc: &Rc<RefCell<crate::interpreter::InstanceData>>| {
+    let frozen = |rc: &crate::interpreter::InstRef| {
         let i = rc.borrow();
-        (i.flags() & crate::interpreter::value::INST_IMMUTABLE != 0, i.boxed_fields.iter().flatten().all(|(_, m)| !m))
+        (i.flags() & crate::interpreter::value::INST_IMMUTABLE != 0, (0..i.field_count()).filter_map(|k| i.field_mutable(k)).all(|m| !m))
     };
     // 今までの束縛（写すだけ）の結果の印
-    let bound_marks = |interp: &mut Interpreter, mode: BindCopy, rc: &Rc<RefCell<crate::interpreter::InstanceData>>| {
+    let bound_marks = |interp: &mut Interpreter, mode: BindCopy, rc: &crate::interpreter::InstRef| {
         let Ok(Value::Instance(i)) = interp.bind_copy_held(mode, Value::Instance(rc.clone()), None) else { panic!() };
         let inner = match i.borrow().field_value(1) {
             Some(Value::Instance(v)) => Some(frozen(&v)),
@@ -1954,11 +2230,11 @@ fn binding_a_fresh_instance_in_place() {
         for (name, value) in [("v", &v), ("h", &h)] {
             let rc = make(value);
             let want = bound_marks(&mut interp, mode, &rc);
-            let p = Rc::as_ptr(&rc) as usize;
+            let p = rc.addr();
             let h = push_handle(Value::Instance(rc));
             assert_eq!(ar_bind_value(mode as i32 | BindCopy::FRESH_BIT, h), h);
             let Value::Instance(got) = clone_value_at(h) else { panic!() };
-            assert_eq!(Rc::as_ptr(&got) as usize, p, "{name}");
+            assert_eq!(got.addr(), p, "{name}");
             let inner = match got.borrow().field_value(1) {
                 Some(Value::Instance(v)) => Some(frozen(&v)),
                 _ => None,
@@ -1975,7 +2251,7 @@ fn binding_a_fresh_instance_in_place() {
         let Some(Value::Instance(inner)) = inner else { panic!() };
         let Value::Instance(got) = clone_value_at(h) else { panic!() };
         let Some(Value::Instance(bound)) = got.borrow().field_value(1) else { panic!() };
-        assert!(!Rc::ptr_eq(&inner, &bound));
+        assert!(!crate::interpreter::InstRef::ptr_eq(&inner, &bound));
         assert_eq!((frozen(&got), Some(frozen(&bound))), want);
         assert!(!frozen(&inner).0);
     }
@@ -1984,8 +2260,8 @@ fn binding_a_fresh_instance_in_place() {
     let bound = ar_bind_value(BindCopy::CopyFreeze as i32 | BindCopy::FRESH_BIT, h);
     let Value::Instance(got) = clone_value_at(bound) else { panic!() };
     assert!(matches!(got.borrow().field_value(0), Some(Value::Float(x)) if x == 9.0));
-    let plain = |xs: Vec<Value>| Interpreter::bind_fresh_in_place(BindCopy::DeepCopy, &Value::List(Rc::new(RefCell::new(xs))));
-    assert!(plain(vec![Value::Int(1), Value::str("a")]) && !plain(vec![Value::List(Rc::new(RefCell::new(vec![])))]));
+    let plain = |xs: Vec<Value>| Interpreter::bind_fresh_in_place(BindCopy::DeepCopy, &Value::List(crate::interpreter::ListRef::new(xs)));
+    assert!(plain(vec![Value::Int(1), Value::str("a")]) && !plain(vec![Value::List(crate::interpreter::ListRef::new(vec![]))]));
     assert!(!Interpreter::bind_fresh_in_place(BindCopy::CopyFreeze, &Value::Int(1)));
     super::abort_native_call(outermost);
 }
@@ -1996,18 +2272,18 @@ fn binding_a_fresh_instance_in_place() {
 fn item_assignment_agrees_with_the_interpreter() {
     let mut interp = crate::interpreter::Interpreter::new();
     let outermost = super::enter_native_call(&mut interp as *mut _);
-    let list = |xs: Vec<Value>| Value::List(Rc::new(RefCell::new(xs)));
+    let list = |xs: Vec<Value>| Value::List(crate::interpreter::ListRef::new(xs));
     let dict = || {
         let mut d = crate::interpreter::DictData::new("str".to_string(), "int".to_string());
         d.push_prehashed(crate::interpreter::ops::key_hash::hash_str("a"), Value::str("a"), Value::Int(1));
-        Value::Dict(Rc::new(RefCell::new(d)))
+        Value::Dict(crate::interpreter::DictRef::new(d))
     };
     let typed_list = || list(vec![Value::Int(1), Value::Float(2.5), Value::str("s")]);
     let shown = |v: &Value| format!("{v:?}");
     // (容器, キー, 値): 箱で渡した field 114 と、VM の入口
     let keys = [Value::Int(0), Value::Int(-1), Value::Int(3), Value::Int(-4), Value::str("a"), Value::str("new"), Value::Bool(true), Value::Float(1.0)];
     let values = [Value::Int(7), Value::Float(1.25), Value::str("v"), Value::Bool(false), Value::None, list(vec![Value::Int(9)])];
-    for make in [&typed_list as &dyn Fn() -> Value, &dict, &|| Value::Int(3), &|| Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vec![Value::Int(1)])))] {
+    for make in [&typed_list as &dyn Fn() -> Value, &dict, &|| Value::Int(3), &|| Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vec![Value::Int(1)])))] {
         for key in &keys {
             for value in &values {
                 let want = {
@@ -2055,15 +2331,15 @@ fn item_assignment_agrees_with_the_interpreter() {
     let xs = list(vec![Value::None]);
     let h = push_handle(xs.clone());
     let inner = |xs: &Value| match xs {
-        Value::List(l) => match &l.borrow()[0] {
-            Value::List(i) => Rc::as_ptr(i) as usize,
+        Value::List(l) => match &l.borrow().value_at(0) {
+            Value::List(i) => i.addr(),
             other => panic!("{other:?}"),
         },
         other => panic!("{other:?}"),
     };
     for (vk, shared, copied) in [(3, false, false), (3, true, true), (0, false, true)] {
-        let item = Rc::new(RefCell::new(vec![Value::Int(1)]));
-        let p = Rc::as_ptr(&item) as usize;
+        let item = crate::interpreter::ListRef::new(vec![Value::Int(1)]);
+        let p = item.addr();
         let keep = shared.then(|| item.clone());
         let v = push_handle(Value::List(item));
         ar_set_item(h, 0, 0, 0, vk, v);
@@ -2115,7 +2391,7 @@ fn unpacking_checks_and_binds_like_the_interpreter() {
     use crate::ast::TupleTarget as T;
     let mut interp = crate::interpreter::Interpreter::new();
     let outermost = super::enter_native_call(&mut interp as *mut _);
-    let tuple = |vs: Vec<Value>| Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vs)));
+    let tuple = |vs: Vec<Value>| Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vs)));
     let run = |v: &Value, spec: &[u8], n: usize| {
         let h = push_handle(v.clone());
         let names = b"a\x1fb\x1fc";
@@ -2137,7 +2413,7 @@ fn unpacking_checks_and_binds_like_the_interpreter() {
         tuple(vec![Value::Int(1), Value::str("b")]),
         tuple(vec![Value::Int(1), Value::str("b"), Value::None]),
         Value::Int(3),
-        Value::List(Rc::new(RefCell::new(vec![Value::Int(1), Value::Int(2)]))),
+        Value::List(crate::interpreter::ListRef::new(vec![Value::Int(1), Value::Int(2)])),
     ] {
         for (spec, targets) in &targets {
             let want = interp.let_tuple_values(targets, v.clone(), !spec.contains(&b'c'));
@@ -2166,9 +2442,9 @@ fn unpacking_checks_and_binds_like_the_interpreter() {
         assert!(err.is_some_and(|e| e.contains("the static type of the value")), "{spec:?}");
     }
     // `let` は共有、`mut` は写し
-    let list = Rc::new(RefCell::new(vec![Value::Int(1)]));
+    let list = crate::interpreter::ListRef::new(vec![Value::Int(1)]);
     let (_, out, _) = run(&tuple(vec![Value::List(list.clone()), Value::List(list.clone())]), b"Llm", 2);
-    let same = |h: i64| matches!(clone_value_at(h), Value::List(l) if Rc::ptr_eq(&l, &list));
+    let same = |h: i64| matches!(clone_value_at(h), Value::List(l) if crate::interpreter::ListRef::ptr_eq(&l, &list));
     assert_eq!((same(out[0]), same(out[1])), (true, false));
     // 1 つの変数: Python の物でなければ何もしない
     let before = with_state(|s| s.borrow().arena.len());
@@ -2195,7 +2471,7 @@ fn dict_items_are_laid_out_in_pairs() {
     for (k, v) in [("a", 1 << 40), ("b", 2)] {
         d.push_prehashed(crate::interpreter::ops::key_hash::hash_str(k), Value::str(k), Value::Int(v));
     }
-    let h = push_handle(Value::Dict(Rc::new(RefCell::new(d))));
+    let h = push_handle(Value::Dict(crate::interpreter::DictRef::new(d)));
     let run = |h: i64, kk: i32, vk: i32| {
         let mut out = [0i64; 2];
         let it = ar_iter_begin_items(h, kk, vk, out.as_mut_ptr());
@@ -2229,7 +2505,7 @@ fn dict_items_are_laid_out_in_pairs() {
 fn slices_agree_with_the_interpreter() {
     let mut interp = crate::interpreter::Interpreter::new();
     let outermost = super::enter_native_call(&mut interp as *mut _);
-    let list = |vs: Vec<Value>| Value::List(Rc::new(RefCell::new(vs)));
+    let list = |vs: Vec<Value>| Value::List(crate::interpreter::ListRef::new(vs));
     let ints = |n: i64| (0..n).map(Value::Int).collect::<Vec<_>>();
     let makes: [&dyn Fn() -> Value; 8] = [
         &|| list(ints(5)),
@@ -2237,7 +2513,7 @@ fn slices_agree_with_the_interpreter() {
         &|| Value::str("abcde"),
         &|| Value::str("aあbい"),
         &|| Value::bytes(b"abcde".to_vec()),
-        &|| Value::Tuple(Rc::new(crate::interpreter::TupleData::new(ints(4)))),
+        &|| Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(ints(4)))),
         &|| Value::Int(3),
         &|| Value::None,
     ];
@@ -2332,12 +2608,12 @@ fn sequence_literals_take_unboxed_numbers() {
         other => panic!("{other:?}"),
     }
     // 作りたての要素は取り出す（印の無い要素は残す）
-    let item = || push_handle(Value::List(Rc::new(RefCell::new(vec![Value::Int(1)]))));
+    let item = || push_handle(Value::List(crate::interpreter::ListRef::new(vec![Value::Int(1)])));
     let (a, b) = (item(), item());
     let l = make(0, &[h(a), h(b)], 1 << 1);
     assert!(matches!(clone_value_at(a), Value::None) && matches!(clone_value_at(b), Value::List(_)));
     match clone_value_at(l) {
-        Value::List(l) => assert!(l.borrow().iter().all(|v| matches!(v, Value::List(_)))),
+        Value::List(l) => assert!(l.borrow().iter().all(|v| matches!(&*v, Value::List(_)))),
         other => panic!("{other:?}"),
     }
     // 先に積まれた誤り
@@ -2351,12 +2627,47 @@ fn sequence_literals_take_unboxed_numbers() {
     super::abort_native_call(outermost);
 }
 
+/// field 131（object_memory_plan.md 3-1 の ⅲ の ②）: リストは渡した並びの種類へ詰め、入らない要素があれば `Value` の並びのまま。
+/// 要素は field 120 と同じ値。タプルは種類を見ない。
+#[test]
+fn sequence_literals_of_a_kind_pack_lists() {
+    use crate::ast::ListElemKind;
+    use crate::interpreter::value::{ClassPtr, ClassValue, InstanceData};
+    let mut interp = crate::interpreter::Interpreter::new();
+    let outermost = super::enter_native_call(&mut interp as *mut _);
+    let int = |v: i64| ArArg { kind: 1, a: v };
+    let float = |v: f64| ArArg { kind: 2, a: v.to_bits() as i64 };
+    let h = |v: i64| ArArg { kind: 0, a: v };
+    let cls = Rc::new(ClassValue::synthetic("Item", ClassPtr::new_user("Item")));
+    let inst = || push_handle(Value::Instance(crate::interpreter::InstRef::new(InstanceData::new_empty(cls.clone(), 0))));
+    let make = |kind: i32, args: &[ArArg], elem: ListElemKind| {
+        ar_make_seq_of(kind, if args.is_empty() { std::ptr::null() } else { args.as_ptr() }, args.len() as i32, 0, elem as i32)
+    };
+    let kind_of = |h: i64| match clone_value_at(h) {
+        Value::List(l) => Some(l.borrow().kind()),
+        _ => None,
+    };
+    let text = |h: i64| format!("{:?}", clone_value_at(h));
+    assert_eq!(kind_of(make(0, &[float(1.5), float(2.0)], ListElemKind::F64)), Some(ListElemKind::F64));
+    assert_eq!(kind_of(make(0, &[int(3)], ListElemKind::I64)), Some(ListElemKind::I64));
+    assert_eq!(kind_of(make(0, &[h(inst()), h(inst())], ListElemKind::Obj)), Some(ListElemKind::Obj));
+    // 空のリストも種類を持つ（内包・`loop_yield` の蓄積先・型の付いた `[]`）
+    assert_eq!(kind_of(make(0, &[], ListElemKind::F64)), Some(ListElemKind::F64));
+    assert_eq!(kind_of(make(0, &[], ListElemKind::Obj)), Some(ListElemKind::Obj));
+    // 入らない要素があれば詰めない（値は field 120 と同じ）
+    let mixed = [float(1.0), int(2)];
+    let r = make(0, &mixed, ListElemKind::F64);
+    assert_eq!((kind_of(r), text(r)), (Some(ListElemKind::Val), text(ar_make_seq(0, mixed.as_ptr(), 2, 0))));
+    // タプルは種類を見ない
+    assert!(matches!(clone_value_at(make(1, &[float(1.0)], ListElemKind::F64)), Value::Tuple(_)));
+    super::abort_native_call(outermost);
+}
+
 /// 周の巻き戻し（field 36・37・speed_plan.md 2-30）は、以前の形（残す値を写して縮め、積み直す）と同じ値の持ち手を返し、残す値を
 /// 写さない（参照の数が増えない）。一時的な値は捨て、欄は残した値の数だけ。決まった持ち手・保存点より下・範囲の外・負の数・同じ持ち手の重なり。
 #[test]
 fn compact_keeps_the_values_without_copying() {
-    use std::rc::Weak;
-    let list = |n: i64| Rc::new(RefCell::new(vec![Value::Int(n)]));
+    let list = |n: i64| crate::interpreter::ListRef::new(vec![Value::Int(n)]);
     let save = INT_CACHE_BASE + 2;
     let candidates: [i64; 13] = [1, 10, -5, 9999, 259, 260, 261, 262, 263, 264, 265, 266, 267];
     let mut rounds = 0;
@@ -2366,7 +2677,7 @@ fn compact_keeps_the_values_without_copying() {
             // 0〜2・小さい整数の欄（mod.rs の「Integer handle cache」）と、保存点の下 2 つ・上 7 つ
             let mut arena = vec![Value::None, Value::Bool(true), Value::Bool(false)];
             arena.extend((0..INT_CACHE_END).map(Value::Int));
-            let lists: Vec<Rc<RefCell<Vec<Value>>>> = (0..5).map(list).collect();
+            let lists: Vec<crate::interpreter::ListRef> = (0..5).map(list).collect();
             arena.extend([Value::List(lists[0].clone()), Value::str("below")]);
             arena.extend([Value::List(lists[1].clone()), Value::str("s"), Value::Int(7), Value::None, Value::List(lists[2].clone())]);
             arena.extend([Value::Bool(true), Value::List(lists[3].clone()), Value::Int(1000)]);
@@ -2374,7 +2685,8 @@ fn compact_keeps_the_values_without_copying() {
                 Ok(u) if u < arena.len() => format!("{:?}", arena[u]),
                 _ => format!("{:?}", Value::None),
             }).collect();
-            let weak: Vec<Weak<RefCell<Vec<Value>>>> = lists.iter().map(Rc::downgrade).collect();
+            // 値が残ったかは、手元に 1 つ持った参照の数で見る（`list` に弱い参照は無い・D-3）
+            let probes: Vec<crate::interpreter::ListRef> = lists.clone();
             drop(lists);
             let mut outs = vec![0i64; ins.len()];
             super::arena::compact_kept(&mut arena, &ins, &mut outs, save);
@@ -2385,10 +2697,10 @@ fn compact_keeps_the_values_without_copying() {
             kept.sort_unstable();
             kept.dedup();
             assert_eq!(arena.len(), save + kept.len(), "{ins:?}");
-            for (k, w) in weak.iter().enumerate() {
+            for (k, w) in probes.iter().enumerate() {
                 let alive = [259, 261, 265, 267][k.min(3)];
                 let wanted = k == 0 || (k < 4 && ins.contains(&alive));
-                assert_eq!(w.strong_count(), usize::from(wanted && k != 4), "list {k} for {ins:?}");
+                assert_eq!(w.strong_count() - 1, usize::from(wanted && k != 4), "list {k} for {ins:?}");
             }
             for (&h, &o) in ins.iter().zip(&outs) {
                 if (0..INT_CACHE_BASE as i64).contains(&h) || (259..save as i64).contains(&h) {
@@ -2410,45 +2722,39 @@ fn compact_keeps_the_values_without_copying() {
 fn plain_list_binding_copies_only_when_shared() {
     use crate::interpreter::BindCopy;
     let mut interp = crate::interpreter::Interpreter::new();
-    let list = |xs: Vec<Value>| Rc::new(RefCell::new(xs));
-    let bind = |interp: &mut crate::interpreter::Interpreter, mode, rc: Rc<RefCell<Vec<Value>>>, held| match interp.bind_copy_held(mode, Value::List(rc), held) {
+    let list = |xs: Vec<Value>| crate::interpreter::ListRef::new(xs);
+    let bind = |interp: &mut crate::interpreter::Interpreter, mode, rc: crate::interpreter::ListRef, held| match interp.bind_copy_held(mode, Value::List(rc), held) {
         Ok(Value::List(got)) => got,
         other => panic!("{other:?}"),
     };
     for mode in [BindCopy::DeepCopy, BindCopy::CopyFreeze] {
         let plain = list(vec![Value::Int(1), Value::str("a"), Value::Float(2.5), Value::None, Value::Bool(true)]);
         let shown = format!("{:?}", plain.borrow());
-        let p = Rc::as_ptr(&plain);
+        let p = plain.addr();
         let got = bind(&mut interp, mode, plain, Some(0));
-        assert_eq!(Rc::as_ptr(&got), p, "alone");
+        assert_eq!(got.addr(), p, "alone");
         // 数えない参照（アリーナの欄）が 1 つ
         let extra = got.clone();
         let got = bind(&mut interp, mode, got, Some(1));
-        assert_eq!(Rc::as_ptr(&got), p, "alone besides the held reference");
+        assert_eq!(got.addr(), p, "alone besides the held reference");
         // 共有している
         let copied = bind(&mut interp, mode, got, Some(0));
-        assert_ne!(Rc::as_ptr(&copied), p, "shared");
+        assert_ne!(copied.addr(), p, "shared");
         assert_eq!(format!("{:?}", copied.borrow()), shown);
         let copied = bind(&mut interp, mode, extra.clone(), None);
-        assert_ne!(Rc::as_ptr(&copied), p, "held is unknown");
+        assert_ne!(copied.addr(), p, "held is unknown");
         drop(extra);
-        // 弱い参照がある
-        let weak_one = list(vec![Value::Int(1)]);
-        let w = Rc::downgrade(&weak_one);
-        let q = Rc::as_ptr(&weak_one);
-        assert_ne!(Rc::as_ptr(&bind(&mut interp, mode, weak_one, Some(0))), q, "a weak reference");
-        drop(w);
         // 入れ子（今までの道: 中も共有していなければ写さない・中を共有していれば写す）
         let inner = list(vec![Value::Int(1)]);
         let nested = list(vec![Value::List(inner.clone())]);
-        let r = Rc::as_ptr(&nested);
-        assert_ne!(Rc::as_ptr(&bind(&mut interp, mode, nested, Some(0))), r, "the inner list is shared");
+        let r = nested.addr();
+        assert_ne!(bind(&mut interp, mode, nested, Some(0)).addr(), r, "the inner list is shared");
         let nested = list(vec![Value::List(list(vec![Value::Int(1)]))]);
-        let r = Rc::as_ptr(&nested);
-        assert_eq!(Rc::as_ptr(&bind(&mut interp, mode, nested, Some(0))), r, "nothing is shared");
+        let r = nested.addr();
+        assert_eq!(bind(&mut interp, mode, nested, Some(0)).addr(), r, "nothing is shared");
         // 空のリスト
         let empty = list(vec![]);
-        let r = Rc::as_ptr(&empty);
-        assert_eq!(Rc::as_ptr(&bind(&mut interp, mode, empty, Some(0))), r, "empty");
+        let r = empty.addr();
+        assert_eq!(bind(&mut interp, mode, empty, Some(0)).addr(), r, "empty");
     }
 }

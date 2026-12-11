@@ -1,0 +1,166 @@
+# owned_locals_module.ar — 番地で持つローカル（object_memory_plan.md 3-10 の ⅱ）。gate/ffi/owned_locals.ar が読む
+#
+# 数のフィールドを読み書きするだけの `let p = P(..)` / `mut p = P(..)` は、コンパイル済みのコードがアリーナに積まずに作り、持っている
+# 番地で持つ（フィールドは番地から読み書きする）。文の並びの終わり・`return`・`break` / `continue`・例外で抜ける道で放す
+# （scripts/obj_census.ps1 が生きている物の数で確かめる）。ほかの形で使う変数は今までどおり。
+
+class P:
+    mut x: float
+    mut y: float
+
+# 欄を持つクラス（文字列のフィールドがある）
+class Tagged:
+    mut n: int
+    mut name: str
+
+# 自前の `__init__`（合成した `__init__` でないので番地では作らない・変数はハンドルのまま）
+class Scaled:
+    mut v: float
+    fn __init__(mut self, v: float) -> None:
+        self.v = v * 2.0
+
+fn fail_if(let n: int) -> float:
+    if n == 7:
+        raise ValueError("seven")
+    return float(n)
+
+# 周ごとに作って捨てる（`continue` / `break` の道でも放す）
+fn dot_sum(let n: int) -> float:
+    mut s = 0.0
+    for i in range(n):
+        let p = P(float(i), 2.0)
+        if i == 3:
+            continue
+        if i == 9:
+            break
+        s += p.x * p.y
+    return s
+
+# 書き込み・複合代入・途中の例外
+fn bump(let n: int) -> float:
+    mut p = P(1.0, 0.0)
+    for i in range(n):
+        p.y += p.x
+        p.x = fail_if(i)
+    if n > 5:
+        return p.y
+    return p.x + p.y
+
+# 例外を捕まえる道
+fn caught(let n: int) -> float:
+    try:
+        mut p = P(1.0, 2.0)
+        p.x = fail_if(n)
+        return p.x
+    except ValueError as e:
+        return -1.0
+
+# 欄を持つクラスの数のフィールド・自前の `__init__`
+fn mixed(let n: int) -> float:
+    mut t = Tagged(n, "t")
+    t.n += 5
+    let sc = Scaled(float(n))
+    return float(t.n) + sc.v
+
+# 値として使う（番地で持たない）
+fn passed(let n: int) -> float:
+    let p = P(float(n), 2.0)
+    let q = p
+    return q.x + q.y
+
+# 番地で受け取る `let` 仮引数（3-10 の ⅲ）: 本体が数のフィールドを読むだけ
+fn area(let p: P, let scale: float) -> float:
+    return p.x * p.y * scale
+
+fn area_checked(let p: P, let n: int) -> float:
+    let a = p.x * p.y
+    if n == 7:
+        raise ValueError("seven")
+    return a
+
+# 生成を番地で渡す（呼んだ後で放す）・`let` の番地で持つローカルを渡す・`mut` の変数は今までどおり
+fn pass_args(let n: int) -> float:
+    mut s = 0.0
+    let q = P(2.0, 3.0)
+    mut m = P(1.0, 1.0)
+    for i in range(n):
+        s += area(P(float(i), 2.0), 0.5)
+        s += area(q, 1.0)
+        m.x += 1.0
+        s += area(m, 1.0)
+    return s + q.x
+
+# 呼ばれた側の例外で、番地で渡した生成を放す
+fn pass_fail(let n: int) -> float:
+    mut s = 0.0
+    for i in range(n):
+        s += area_checked(P(float(i), 1.0), i)
+    return s
+
+# 戻り値を持っている番地で返す（3-10 の ⅳ）: `return` が全部 `P(..)`
+fn mk(let i: int) -> P:
+    return P(float(i), 2.0)
+
+fn mk_branch(let i: int) -> P:
+    if i % 2 == 0:
+        return P(1.0, float(i))
+    return P(float(i), 3.0)
+
+# 作る前に抜ける誤り
+fn mk_fail(let i: int) -> P:
+    if i == 7:
+        raise ValueError("seven")
+    return P(float(i), 1.0)
+
+# `for` の中の `return`（イテレータを捨てて戻る）
+fn mk_loop(let n: int) -> P:
+    for i in range(n):
+        if i == 3:
+            return P(float(i), 1.0)
+    return P(-1.0, -1.0)
+
+# 同じ形の関数の呼び出しを返す（3-10 の ⅹ: `@mk_own` の番地をそのまま移す）
+fn mk_again(let i: int) -> P:
+    return mk(i)
+
+# 再帰で同じ形の関数を返す
+fn mk_rec(let n: int) -> P:
+    if n <= 0:
+        return P(0.5, 0.25)
+    return mk_rec(n - 1)
+
+mut SHARED = P(9.0, 9.0)
+
+# ローカルの関数が `mk` を隠す: 共有の値を返しうるので番地で返さない（受け取った `mut` の変数は写す）
+fn mk_shadow(let i: int) -> P:
+    fn mk(let j: int) -> P:
+        return SHARED
+    return mk(i)
+
+fn via_shadow(let n: int) -> float:
+    mut q = mk_shadow(n)
+    q.x = 100.0
+    mut r = mk_rec(n)
+    r.y += 1.0
+    return q.x + r.y
+
+# 呼ぶ側: `let` / `mut` で番地で持つ・番地で受け取る仮引数へ渡す・値として使う
+fn via_return(let n: int) -> float:
+    mut s = 0.0
+    for i in range(n):
+        let p = mk(i)
+        mut q = mk_branch(i)
+        q.x += 1.0
+        s += p.x * p.y + q.x + q.y
+        s += area(mk(i), 1.0)
+        let r = mk_again(i)
+        s += r.x
+    return s
+
+# 呼ばれた側の例外（番地で持つローカルを持ったまま）
+fn via_fail(let n: int) -> float:
+    mut s = 0.0
+    for i in range(n):
+        let p = mk_fail(i)
+        s += p.x
+    return s

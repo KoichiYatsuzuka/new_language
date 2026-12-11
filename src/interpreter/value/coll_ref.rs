@@ -1,0 +1,669 @@
+// value/coll_ref.rs — `list` / `dict` / `set` を指す型 `ListRef` / `DictRef` / `SetRef`（object_memory_plan.md 1-2・2-4 の ② ⅳ・
+// 2-10・D-5）。
+//
+// `Value::List` / `Value::Dict` が持つ「中身への参照」を型に包み、参照の数・借用・同一性・生成の操作をすべてこの型の
+// メソッドに集める（インスタンスの `InstRef`〔`inst_ref.rs`〕と同じ形）。
+//
+// 中身は 1 回の確保の塊に置く（D-5・2-4 の ② ⅳ）:
+//
+// ```text
+// 語 0   管理用の語（D-1: 参照の数・借用の印・`inst_ref::mgmt` と同じ bit）
+// 語 1   組み込みの型の記述の番地（D-13・`ClassPtr::builtin("list")` / `("dict")`）
+// 語 2〜 中身（`ListData` / `DictData`）
+// ```
+//
+// ⚠ 以前（〜2-4 の ② ⅲ）は `Rc<RefCell<..>>` で、塊の頭が `Rc` の 2 語（強い参照・弱い参照）と `RefCell` の借用の語だった。
+//   弱い参照は無くした（D-3）。空の `list` 1 つの確保が 64 → 48 バイト。
+// ⚠ 参照の数・借用の増減は原子的でない命令（`Rc` / `RefCell` と同じ・共有中の bit は 2-7）。⇒ `Send` / `Sync` でない。
+// ⚠ 語 0 は**この型だけが読み書きする**（中身への参照は語 2 から先だけを覆う）。
+// ⚠ 中身の並び（語 2 から先）: `list` の数の並び（`list[float]` / `list[int]`）は、種類の札・領域の番地・長さ・容量の位置を決めてあり
+//   （[`list_block`]・3-3 の ⅰ）、生成コードが容量の内の追加をコールバックなしで行う。ほかの中身はまだ Rust の型の並び。
+
+use std::marker::PhantomData;
+use std::ptr::NonNull;
+use std::sync::OnceLock;
+
+use super::class_ptr::ClassPtr;
+use super::inst_ref::mgmt;
+use super::{DictData, ListData};
+
+/// 塊の並び（D-5）。⚠ この型への参照は作らない（語 0 を覆う参照が借用の印の書き換えと重なる）。番地から欄の番地を求めて使う。
+#[repr(C)]
+struct CollBlock<T> {
+    /// 語 0: 管理用の語（D-1）
+    word: u64,
+    /// 語 1: 組み込みの型の記述の番地（D-13）
+    desc: usize,
+    /// 語 2〜: 中身
+    data: T,
+}
+
+/// `list` の塊の中で生成コードが読み書きする位置（バイト・塊の先頭から・object_memory_plan.md 3-3 の ⅰ）。
+///
+/// - [`list_block::WORD`]: 管理用の語（D-1）。[`list_block::BUSY_MIN`] 以上なら、借りている者がいるか共有中（書かない）
+/// - [`list_block::TAG`]: 並びの種類の札（`LIST_TAG_F64` / `LIST_TAG_I64` なら数の並び）
+/// - [`list_block::PTR`] / [`list_block::LEN`] / [`list_block::CAP`]: 数の並びの領域の番地・要素の数・容量
+///
+/// 例（生成コード）: 札が `LIST_TAG_F64`・語が `BUSY_MIN` 未満・`LEN < CAP` なら、`PTR` の `LEN` 番目へ書いて `LEN` を 1 つ足す。
+pub(crate) mod list_block {
+    use super::super::list_data::{
+        LIST_NUMS_OFFSET, LIST_TAG_OFFSET, NUM_VEC_CAP_OFFSET, NUM_VEC_LEN_OFFSET, NUM_VEC_PTR_OFFSET,
+    };
+    use super::{mgmt, CollBlock, ListData};
+
+    /// 中身（`ListData`）の位置
+    const DATA: usize = std::mem::offset_of!(CollBlock<ListData>, data);
+    /// 管理用の語の位置
+    pub const WORD: usize = std::mem::offset_of!(CollBlock<ListData>, word);
+    /// 並びの種類の札の位置
+    pub const TAG: usize = DATA + LIST_TAG_OFFSET;
+    /// 数の並びの領域の番地の位置
+    pub const PTR: usize = DATA + LIST_NUMS_OFFSET + NUM_VEC_PTR_OFFSET;
+    /// 数の並びの要素の数の位置
+    pub const LEN: usize = DATA + LIST_NUMS_OFFSET + NUM_VEC_LEN_OFFSET;
+    /// 数の並びの容量の位置
+    pub const CAP: usize = DATA + LIST_NUMS_OFFSET + NUM_VEC_CAP_OFFSET;
+    /// 番地の並び（札が `LIST_TAG_OBJ`）の頭（`ObjBuf`）の番地の位置（3-11 の ⅴ）。`repr(u64)` の enum の変種の欄は、どの変種も札の次の語
+    pub const OBJ_BUF: usize = DATA + LIST_NUMS_OFFSET;
+    /// 管理用の語がこれ以上なら書けない（読む借用の数・書く借用の印・共有中の印のどれかが立っている）
+    pub const BUSY_MIN: u64 = mgmt::READ1;
+    const _: () = assert!(mgmt::READ_MASK | mgmt::WRITE | mgmt::SHARED == !(BUSY_MIN - 1));
+}
+
+/// `dict` の塊の中の位置（生成コードが表を引く・object_memory_plan.md 3-3 の ⅳ・`llvm_codegen/coll_inline.rs` の `@_ar_dict_find`）。
+#[allow(dead_code)] // VS Code 拡張の解析器はネイティブ codegen を持たない
+pub(crate) mod dict_block {
+    use super::super::collections::{DICT_TABLE_OFFSET, DICT_VALS_OFFSET};
+    use super::super::dict_table::{DICT_ENTRIES_OFFSET, DICT_INDEX_OFFSET};
+    use super::super::list_data::{LIST_NUMS_OFFSET, LIST_TAG_OFFSET, NUM_VEC_LEN_OFFSET, NUM_VEC_PTR_OFFSET};
+    use super::{mgmt, CollBlock, DictData};
+
+    /// 中身（`DictData`）の位置
+    const DATA: usize = std::mem::offset_of!(CollBlock<DictData>, data);
+    /// 管理用の語の位置
+    pub const WORD: usize = std::mem::offset_of!(CollBlock<DictData>, word);
+    /// エントリの並びの領域の番地・数の位置
+    pub const ENTRIES_PTR: usize = DATA + DICT_TABLE_OFFSET + DICT_ENTRIES_OFFSET + NUM_VEC_PTR_OFFSET;
+    pub const ENTRIES_LEN: usize = DATA + DICT_TABLE_OFFSET + DICT_ENTRIES_OFFSET + NUM_VEC_LEN_OFFSET;
+    /// 索引（`u32` の並び）の領域の番地・大きさの位置（大きさ 0 なら索引なし）
+    pub const INDEX_PTR: usize = DATA + DICT_TABLE_OFFSET + DICT_INDEX_OFFSET + NUM_VEC_PTR_OFFSET;
+    pub const INDEX_LEN: usize = DATA + DICT_TABLE_OFFSET + DICT_INDEX_OFFSET + NUM_VEC_LEN_OFFSET;
+    /// 値の並び（`ListData`）の種類の札・数の並びの領域の番地の位置
+    pub const VALS_TAG: usize = DATA + DICT_VALS_OFFSET + LIST_TAG_OFFSET;
+    pub const VALS_PTR: usize = DATA + DICT_VALS_OFFSET + LIST_NUMS_OFFSET + NUM_VEC_PTR_OFFSET;
+    /// 管理用の語がこれ以上なら読まない（借用の数・書く借用の印・共有中の印のどれかが立っている）
+    pub const BUSY_MIN: u64 = mgmt::READ1;
+}
+
+/// `set` の塊の中の位置（生成コードが要素のキーの写しを引く・object_memory_plan.md 3-3 の ⅴ・`@_ar_set_find`）。
+#[allow(dead_code)]
+pub(crate) mod set_block {
+    use super::super::collections::{SET_KEYS_ENTRIES_OFFSET, SET_KEYS_INDEX_OFFSET, SET_KEYS_OFFSET, SET_KEYS_STATE_OFFSET};
+    use super::super::list_data::{NUM_VEC_LEN_OFFSET, NUM_VEC_PTR_OFFSET};
+    use super::{mgmt, CollBlock};
+    use super::super::SetData;
+
+    const KEYS: usize = std::mem::offset_of!(CollBlock<SetData>, data) + SET_KEYS_OFFSET;
+    pub const WORD: usize = std::mem::offset_of!(CollBlock<SetData>, word);
+    /// 写しの状態（`SET_KEYS_READY` なら引ける）
+    pub const STATE: usize = KEYS + SET_KEYS_STATE_OFFSET;
+    pub const ENTRIES_PTR: usize = KEYS + SET_KEYS_ENTRIES_OFFSET + NUM_VEC_PTR_OFFSET;
+    pub const ENTRIES_LEN: usize = KEYS + SET_KEYS_ENTRIES_OFFSET + NUM_VEC_LEN_OFFSET;
+    pub const INDEX_PTR: usize = KEYS + SET_KEYS_INDEX_OFFSET + NUM_VEC_PTR_OFFSET;
+    pub const INDEX_LEN: usize = KEYS + SET_KEYS_INDEX_OFFSET + NUM_VEC_LEN_OFFSET;
+    pub const BUSY_MIN: u64 = mgmt::READ1;
+}
+
+/// 中身の型ごとの組み込みの型の記述（D-13）と、共有中の印をたどる走査（D-2・2-7）。
+pub trait CollKind {
+    /// 診断 `obj_census` で数える種類（object_memory_plan.md 3-8）。`list` / `dict` / `set` だけ数え、ほかは `None`。
+    const CENSUS: Option<crate::obj_census::ObjKind> = None;
+    /// 組み込みの型の記述（プロセスで 1 つ）。
+    fn desc() -> ClassPtr;
+    /// 中の値すべてに共有中の印を立てる（`super::share_mark`）。共有中の容器を書いた借用を返すときに呼ぶ。
+    fn mark_contents(&self);
+    /// 共有中の値の最後の参照をこのスレッドで捨てるとき、中身を捨ててよいか（2-10 の ⅳ）。偽なら中身を捨てずに残す。
+    /// 既定は真。持ち主のスレッドだけが使う値（ジェネレータ・ファイルなど・`super::thread_owned`）は、中身が印の無い参照を
+    /// 持つので、ほかのスレッドでは捨てない。
+    #[inline]
+    fn may_drop_here(&self) -> bool {
+        true
+    }
+}
+
+impl CollKind for ListData {
+    const CENSUS: Option<crate::obj_census::ObjKind> = Some(crate::obj_census::ObjKind::List);
+    #[inline]
+    fn desc() -> ClassPtr {
+        static DESC: OnceLock<ClassPtr> = OnceLock::new();
+        *DESC.get_or_init(|| ClassPtr::builtin("list"))
+    }
+    fn mark_contents(&self) {
+        super::share_mark::mark_list_contents(self)
+    }
+}
+
+impl CollKind for DictData {
+    const CENSUS: Option<crate::obj_census::ObjKind> = Some(crate::obj_census::ObjKind::Dict);
+    #[inline]
+    fn desc() -> ClassPtr {
+        static DESC: OnceLock<ClassPtr> = OnceLock::new();
+        *DESC.get_or_init(|| ClassPtr::builtin("dict"))
+    }
+    fn mark_contents(&self) {
+        super::share_mark::mark_dict_contents(self)
+    }
+}
+
+/// 借りられないときのパニック（呼ぶ所に展開させない）。
+#[cold]
+#[inline(never)]
+#[track_caller]
+fn borrow_failed(what: &str) -> ! {
+    panic!("{what}")
+}
+
+/// 借りられなかった（書くために借りている者がいる・読み書きを重ねて借りようとした）。
+///
+/// 例: `let Ok(items) = xs.try_borrow() else { return None };`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CollBorrowError;
+
+impl std::fmt::Display for CollBorrowError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the collection is already borrowed")
+    }
+}
+
+/// `list` / `dict` の中身 `T` への参照（共有・可変）。`Value::List`（[`ListRef`]）・`Value::Dict`（[`DictRef`]）の中身。
+///
+/// メンバー:
+/// - `block`（`NonNull<CollBlock<T>>`・private）: 塊（語 0 が管理用の語）の番地
+///
+/// 関数:
+/// - `new` / [`Self::from_data`]: 参照の数 1 の参照を作る
+/// - `borrow` / `borrow_mut` / `try_borrow` / `try_borrow_mut` / `try_borrow_unguarded`: 中身を読む・書くために借りる
+/// - `replace` / `data_ptr`: 中身を置き換える・中身の番地
+/// - `ptr_eq` / `addr`: 同一性　`strong_count`: 参照の数　`increment_strong_count`: 参照を作らずに数だけ足す
+/// - `clone`（`Clone`）: 参照を 1 つ増やす（中身は写さない）
+///
+/// 例:
+/// ```ignore
+/// let xs = ListRef::new(vec![Value::Int(1)]);
+/// xs.borrow_mut().push(Value::Int(2));
+/// assert_eq!(xs.borrow().len(), 2);
+/// ```
+pub struct SharedColl<T: CollKind> {
+    block: NonNull<CollBlock<T>>,
+    _not_send: PhantomData<*mut T>,
+}
+
+/// Arrow の `list` の中身（要素の並び・[`ListData`]）への参照（共有・可変）。`Value::List` の中身。
+pub type ListRef = SharedColl<ListData>;
+
+/// Arrow の `dict` の中身（[`DictData`]）への参照（共有・可変）。`Value::Dict` の中身。
+pub type DictRef = SharedColl<DictData>;
+
+/// Arrow の `set` の中身（[`SetData`]）への参照（共有・可変）。`Value::Set` の中身（object_memory_plan.md 2-10。以前は
+/// `Rc<RefCell<SetData>>` で、共有中の印を持てなかった）。
+pub type SetRef = SharedColl<super::SetData>;
+
+impl SetRef {
+    /// 中身 `data` から、参照の数 1 の参照を作る。
+    #[inline]
+    pub fn new(data: super::SetData) -> SetRef {
+        Self::from_data(data)
+    }
+}
+
+impl ListRef {
+    /// 要素の `Vec<Value>`（どの値も入る並び）から、参照の数 1 の参照を作る。
+    #[inline]
+    pub fn new(items: Vec<super::Value>) -> ListRef {
+        Self::from_data(ListData::from(items))
+    }
+}
+
+impl DictRef {
+    /// 中身 `data` から、参照の数 1 の参照を作る。
+    #[inline]
+    pub fn new(data: DictData) -> DictRef {
+        Self::from_data(data)
+    }
+}
+
+// ⚠ 型によっては使わないメソッドがある（`list` と `dict` で同じ組をそろえておく）。
+#[allow(dead_code)]
+impl<T: CollKind> SharedColl<T> {
+    /// 作った中身 `data` から、参照の数 1 の参照を作る（塊を 1 回で確保する）。
+    #[inline]
+    pub fn from_data(data: T) -> Self {
+        let block = Box::new(CollBlock { word: 1, desc: T::desc().addr(), data });
+        // SAFETY: `Box::into_raw` は null でない
+        let block = unsafe { NonNull::new_unchecked(Box::into_raw(block)) };
+        if let Some(kind) = T::CENSUS {
+            crate::obj_census::made(kind);
+        }
+        SharedColl { block, _not_send: PhantomData }
+    }
+
+    #[inline(always)]
+    fn word_ptr(&self) -> *mut u64 {
+        // SAFETY: 塊は生きている確保。欄の番地を求めるだけ（参照は作らない）
+        unsafe { std::ptr::addr_of_mut!((*self.block.as_ptr()).word) }
+    }
+
+    #[inline(always)]
+    fn data_nn(&self) -> NonNull<T> {
+        // SAFETY: 同上。null でない
+        unsafe { NonNull::new_unchecked(std::ptr::addr_of_mut!((*self.block.as_ptr()).data)) }
+    }
+
+    #[inline(always)]
+    fn word(&self) -> u64 {
+        mgmt::load(self.word_ptr())
+    }
+
+    /// 共有中の bit を立てる（D-2・2-7）。新しく立てたら真。
+    #[inline]
+    pub(crate) fn mark_shared(&self) -> bool {
+        mgmt::mark(self.word_ptr())
+    }
+
+    /// 共有中の bit が立っているか。
+    #[inline]
+    pub(crate) fn is_shared(&self) -> bool {
+        self.word() & mgmt::SHARED != 0
+    }
+
+    /// 最後の参照を捨てるときの、中身を捨てて確保を返す道。⚠ 呼ぶ所に展開させない（`InstRef::free` と同じ理由）。
+    ///
+    /// # Safety
+    /// `self` が最後の参照であること（参照の数 1）。
+    #[cold]
+    #[inline(never)]
+    unsafe fn free(&mut self) {
+        debug_assert_eq!(self.word() & (mgmt::WRITE | mgmt::READ_MASK), 0, "a collection freed while borrowed");
+        // 持ち主のスレッドだけが使う値をほかのスレッドで捨てるときは、中身を残す（`CollKind::may_drop_here`・2-10 の ⅳ）
+        // SAFETY: 最後の参照なので、ほかに中身を触る者はいない
+        if self.word() & mgmt::SHARED != 0 && !unsafe { self.data_nn().as_ref() }.may_drop_here() {
+            return;
+        }
+        if let Some(kind) = T::CENSUS {
+            crate::obj_census::freed(kind);
+        }
+        // 放した塊の印（3-8）。feature のビルドは確保を返さず、中身だけ捨てる（印をアロケータに上書きさせない・`QUARANTINE`）
+        if crate::obj_census::QUARANTINE {
+            // SAFETY: 最後の参照。中身は 1 度だけ捨て、塊は使わない
+            unsafe {
+                std::ptr::drop_in_place(self.data_nn().as_ptr());
+                self.word_ptr().write(mgmt::POISON);
+            }
+            return;
+        }
+        // SAFETY: 最後の参照。塊は `from_data` が `Box` で確保した
+        drop(unsafe { Box::from_raw(self.block.as_ptr()) });
+    }
+
+    /// 読むために借りる。書くために借りている者がいればパニックする（`RefCell::borrow` と同じ）。
+    #[inline]
+    #[track_caller]
+    pub fn borrow(&self) -> CollReadGuard<'_, T> {
+        match self.try_borrow() {
+            Ok(g) => g,
+            Err(_) => borrow_failed("already mutably borrowed: the collection is being written"),
+        }
+    }
+
+    /// 書くために借りる。誰かが借りていればパニックする（`RefCell::borrow_mut` と同じ）。
+    #[inline]
+    #[track_caller]
+    pub fn borrow_mut(&self) -> CollWriteGuard<'_, T> {
+        match self.try_borrow_mut() {
+            Ok(g) => g,
+            Err(_) => borrow_failed("already borrowed: the collection is being read or written"),
+        }
+    }
+
+    /// 読むために借りる。書くために借りている者がいれば `Err`（パニックしない）。読みの数が 14 bit を超えるならパニックする。
+    #[inline]
+    pub fn try_borrow(&self) -> Result<CollReadGuard<'_, T>, CollBorrowError> {
+        if !mgmt::try_read(self.word_ptr()) {
+            return Err(CollBorrowError);
+        }
+        Ok(CollReadGuard { data: self.data_nn(), word: self.word_ptr(), _life: PhantomData })
+    }
+
+    /// 書くために借りる。誰かが借りていれば `Err`（パニックしない）。
+    #[inline]
+    pub fn try_borrow_mut(&self) -> Result<CollWriteGuard<'_, T>, CollBorrowError> {
+        if !mgmt::try_write(self.word_ptr()) {
+            return Err(CollBorrowError);
+        }
+        // 借りた時点で共有中でなければ、返すときに共有中になっていたら中を走査する（借りている間に共有中の容器へ入った・
+        // タスクへ渡した: 印を立てた側は書く借用のため中をたどれない）
+        let scan = self.word() & mgmt::SHARED == 0;
+        Ok(CollWriteGuard { data: self.data_nn(), word: self.word_ptr(), scan, _life: PhantomData })
+    }
+
+    /// 借用の印を立てずに読む（`RefCell::try_borrow_unguarded` と同じ）。書くために借りている者がいれば `Err`。
+    ///
+    /// # Safety
+    /// 返した参照を使い終わるまで、誰もこの中身を書くために借りないこと。
+    #[inline]
+    pub unsafe fn try_borrow_unguarded(&self) -> Result<&T, CollBorrowError> {
+        if self.word() & mgmt::WRITE != 0 {
+            return Err(CollBorrowError);
+        }
+        // SAFETY: 呼ぶ側が上の条件を守る
+        Ok(unsafe { self.data_nn().as_ref() })
+    }
+
+    /// 中身を `data` に置き換え、前の中身を返す（`RefCell::replace` と同じ）。誰かが借りていればパニックする。
+    #[inline]
+    #[track_caller]
+    pub fn replace(&self, data: T) -> T {
+        std::mem::replace(&mut *self.borrow_mut(), data)
+    }
+
+    /// 借用の印を見ずに中身の番地を返す（`RefCell::as_ptr` と同じ）。読み書きするときは、その間に誰も借りないことを
+    /// 呼ぶ側が保証する。
+    #[inline]
+    pub fn data_ptr(&self) -> *mut T {
+        self.data_nn().as_ptr()
+    }
+
+    /// 参照の数を 1 足す。参照は作らない（呼ぶ側が値をビット単位で写して作る）。数があふれたら止める（`Rc` と同じ）。
+    ///
+    /// # Safety
+    /// 足した 1 つ分の参照を、`std::ptr::read` などで 1 つ作って持つこと（作らなければリーク、2 つ作れば解放済みの
+    /// メモリを使う）。
+    #[inline(always)]
+    pub unsafe fn increment_strong_count(&self) {
+        mgmt::inc(self.word_ptr());
+    }
+
+    /// `a` と `b` が同じ中身を指すか（`===`・写しの判定）。
+    #[inline]
+    pub fn ptr_eq(a: &Self, b: &Self) -> bool {
+        a.block == b.block
+    }
+
+    /// 同一性の鍵（塊の番地）。⚠ 解放した後は別の値が同じ値を使いうるので、生かしている間だけ鍵にすること。
+    #[inline]
+    pub fn addr(&self) -> usize {
+        self.block.as_ptr() as usize
+    }
+
+    /// 参照の数。
+    #[inline]
+    pub fn strong_count(&self) -> usize {
+        (self.word() & mgmt::COUNT) as usize
+    }
+
+    /// 番地 `addr`（[`Self::addr`] が返した値）の塊への参照を 1 つ作る（参照の数を 1 足す）。
+    ///
+    /// # Safety
+    /// `addr` は型 `T` の塊で、確保を返していないこと（生きているか、捨てずに残した塊・`CollKind::may_drop_here`）。
+    ///
+    /// 例: `let g = unsafe { GenRef::from_addr(addr) };`（生きているジェネレータの表から）
+    #[inline]
+    pub unsafe fn from_addr(addr: usize) -> Self {
+        // SAFETY: 呼ぶ側が塊の生存を守る。null でない
+        let r = SharedColl { block: unsafe { NonNull::new_unchecked(addr as *mut CollBlock<T>) }, _not_send: PhantomData };
+        // SAFETY: 上で 1 つ作った
+        unsafe { r.increment_strong_count() };
+        r
+    }
+
+    /// 塊の語 0（管理用の語）の番地（生成コードの持つ番地・object_memory_plan.md 3-9・`owned_addr`）。
+    #[inline]
+    pub(crate) fn block_ptr(&self) -> *mut u64 {
+        self.word_ptr()
+    }
+
+    /// 塊の語 0 の番地 `p` の参照の数を 1 足す（`owned_addr::retain`）。
+    ///
+    /// # Safety
+    /// `p` は生きている型 `T` の塊の [`Self::block_ptr`]。
+    pub(crate) unsafe fn retain_block(p: *mut u64) {
+        mgmt::inc(p);
+    }
+
+    /// 塊の語 0 の番地 `p` の参照を 1 つ手放す（0 になったら放す・`owned_addr::release`）。
+    ///
+    /// # Safety
+    /// `p` は生きている型 `T` の塊の [`Self::block_ptr`] で、呼ぶ側が参照を 1 つ持っていること。
+    pub(crate) unsafe fn release_block(p: *mut u64) {
+        // SAFETY: 呼ぶ側が持つ 1 つの参照をここで作って捨てる（語 0 は塊の先頭・`repr(C)`）
+        drop(SharedColl::<T> { block: unsafe { NonNull::new_unchecked(p.cast::<CollBlock<T>>()) }, _not_send: PhantomData });
+    }
+
+    /// 参照を 1 つ持ったまま、塊の語 0 の番地にする（生成コードの持っている番地・object_memory_plan.md 3-11）。参照は番地が持ち、
+    /// [`Self::release_block`] か `owned_addr::release` で手放す。
+    pub(crate) fn into_block(self) -> *mut u64 {
+        let p = self.block_ptr();
+        std::mem::forget(self);
+        p
+    }
+
+    /// 塊の語 0 の番地 `p` の塊を指す参照を 1 つ作る（参照の数を 1 足す・`owned_addr::to_value`）。
+    ///
+    /// # Safety
+    /// `p` は生きている型 `T` の塊の [`Self::block_ptr`]。
+    pub(crate) unsafe fn clone_from_block(p: *mut u64) -> Self {
+        // SAFETY: 呼ぶ側が塊の生存を守る
+        unsafe { Self::from_addr(p as usize) }
+    }
+
+    /// 塊の語 1（組み込みの型の記述の番地・D-13）。
+    #[inline]
+    pub fn desc_addr(&self) -> usize {
+        // SAFETY: 語 1 は作った後は変えない
+        unsafe { std::ptr::addr_of!((*self.block.as_ptr()).desc).read() }
+    }
+}
+
+impl<T: CollKind> Clone for SharedColl<T> {
+    /// 参照を 1 つ増やす（中身は写さない）。
+    #[inline]
+    fn clone(&self) -> Self {
+        // SAFETY: すぐ下で 1 つ作る
+        unsafe { self.increment_strong_count() };
+        SharedColl { block: self.block, _not_send: PhantomData }
+    }
+}
+
+impl<T: CollKind> Drop for SharedColl<T> {
+    /// 参照を 1 つ減らし、0 になったら中身を捨てて確保を返す（[`SharedColl::free`]）。
+    #[inline]
+    fn drop(&mut self) {
+        // 最後の参照なら語 0 はちょうど 1（借用の守りは参照を借りて生きるので、最後の参照を捨てるときに借用の印は立っていない）。
+        // ⚠ 参照の数の bit だけを取り出して比べない: `Value` を捨てる所すべてに展開される命令を 1 つでも減らす（2-4 の ② ⅳ で、
+        //   この形にする前は VM の k3 で `Value` を捨てる時間が `Rc` の頃の倍近くになった）
+        self.release();
+    }
+}
+
+impl<T: CollKind> SharedColl<T> {
+    /// 参照を 1 つ減らす（[`Drop`] の本体・呼ぶ所に展開させない）。
+    #[inline(never)]
+    fn release(&mut self) {
+        if !mgmt::dec_is_last(self.word_ptr()) {
+            return;
+        }
+        // SAFETY: 最後の参照
+        unsafe { self.free() }
+    }
+}
+
+impl<T: CollKind + std::fmt::Debug> std::fmt::Debug for SharedColl<T> {
+    /// 包む前（`Rc<RefCell<..>>` の `Debug`）と同じ形に出す。
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.try_borrow() {
+            Ok(data) => f.debug_struct("RefCell").field("value", &*data).finish(),
+            Err(_) => f.write_str("RefCell { value: <borrowed> }"),
+        }
+    }
+}
+
+/// 読むための借用（`std::cell::Ref` に当たる）。捨てると読みの数を 1 減らす。中身と語 0 の番地をそのまま持つ（`InstReadGuard` と
+/// 同じ理由）。
+pub struct CollReadGuard<'a, T> {
+    data: NonNull<T>,
+    word: *mut u64,
+    _life: PhantomData<&'a T>,
+}
+
+impl<T> std::ops::Deref for CollReadGuard<'_, T> {
+    type Target = T;
+    #[inline(always)]
+    fn deref(&self) -> &T {
+        // SAFETY: 読みの数を足してあるので、誰も書くために借りない。参照は生きている（`'a`）
+        unsafe { self.data.as_ref() }
+    }
+}
+
+impl<T> Drop for CollReadGuard<'_, T> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        mgmt::end_read(self.word);
+    }
+}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for CollReadGuard<'_, T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&**self, f)
+    }
+}
+
+/// 書くための借用（`std::cell::RefMut` に当たる）。捨てると書きの印を下ろす。
+///
+/// 共有中（D-2・2-7）の容器へ入れた値には共有中の印を立てる: 書いた借用を返すとき、容器が共有中なら中を走査する（`scan`）。
+/// `push` / `set` などの格納（下の `impl CollWriteGuard<'_, ListData>` / `<'_, DictData>`）は入れる値だけに印を立て、走査を
+/// 起こさない（共有中の list へ足し続けるループが要素の数の 2 乗にならない）。
+///
+/// - `scan`: 返すときに中を走査するか。中身を `&mut` で触った（`deref_mut`）か、借りた時点で共有中でなかったら真
+pub struct CollWriteGuard<'a, T: CollKind> {
+    data: NonNull<T>,
+    word: *mut u64,
+    scan: bool,
+    _life: PhantomData<&'a T>,
+}
+
+impl<T: CollKind> std::ops::Deref for CollWriteGuard<'_, T> {
+    type Target = T;
+    #[inline(always)]
+    fn deref(&self) -> &T {
+        // SAFETY: 書きの印を立ててあるので、ほかに借りている者はいない
+        unsafe { self.data.as_ref() }
+    }
+}
+
+impl<T: CollKind> std::ops::DerefMut for CollWriteGuard<'_, T> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut T {
+        self.scan = true;
+        // SAFETY: 同上
+        unsafe { self.data.as_mut() }
+    }
+}
+
+impl<T: CollKind> CollWriteGuard<'_, T> {
+    /// 共有中の容器へ入れる値に共有中の印を立てる（容器が共有中でなければ何もしない）。
+    #[inline(always)]
+    fn mark_stored(&self, v: &super::Value) {
+        if mgmt::load(self.word) & mgmt::SHARED != 0 {
+            super::share_mark::mark_value_cold(v);
+        }
+    }
+
+    /// 中身への `&mut`（走査の要否を変えない: 呼ぶ側が入れる値に印を立てた）。
+    #[inline(always)]
+    fn data_mut(&mut self) -> &mut T {
+        // SAFETY: 書きの印を立ててあるので、ほかに借りている者はいない
+        unsafe { self.data.as_mut() }
+    }
+
+    /// 共有中の容器の書く借用を返す（中を走査してから書きの印を下ろす）。
+    #[cold]
+    #[inline(never)]
+    fn end_write_shared(&mut self) {
+        if self.scan {
+            // SAFETY: まだ書きの印を立ててある
+            unsafe { self.data.as_ref() }.mark_contents();
+        }
+        mgmt::end_write(self.word);
+    }
+}
+
+/// 格納（D-2・2-7: 入れる値だけに印を立てる・`ListData` の同じ名前のメソッドを覆う）。
+impl CollWriteGuard<'_, ListData> {
+    #[inline(always)]
+    pub fn push(&mut self, v: super::Value) {
+        self.mark_stored(&v);
+        self.data_mut().push(v)
+    }
+
+    #[inline(always)]
+    pub fn try_push(&mut self, v: super::Value) -> Result<(), super::Value> {
+        self.mark_stored(&v);
+        self.data_mut().try_push(v)
+    }
+
+    #[inline(always)]
+    pub fn set(&mut self, i: usize, v: super::Value) -> super::Value {
+        self.mark_stored(&v);
+        self.data_mut().set(i, v)
+    }
+
+    #[inline(always)]
+    pub fn replace_at(&mut self, i: usize, v: super::Value) -> Result<super::Value, super::Value> {
+        self.mark_stored(&v);
+        self.data_mut().replace_at(i, v)
+    }
+}
+
+/// 格納（上と同じ・`DictData` の同じ名前のメソッドを覆う）。
+impl CollWriteGuard<'_, DictData> {
+    #[inline(always)]
+    pub(crate) fn push_prehashed(&mut self, hash: u64, key: super::Value, value: super::Value) {
+        self.mark_stored(&key);
+        self.mark_stored(&value);
+        self.data_mut().push_prehashed(hash, key, value)
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_at(&mut self, idx: usize, value: super::Value) {
+        self.mark_stored(&value);
+        self.data_mut().set_at(idx, value)
+    }
+
+    #[inline(always)]
+    pub(crate) fn replace_at(&mut self, idx: usize, value: super::Value) -> Result<super::Value, super::Value> {
+        self.mark_stored(&value);
+        self.data_mut().replace_at(idx, value)
+    }
+}
+
+impl<T: CollKind> Drop for CollWriteGuard<'_, T> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        let w = mgmt::load(self.word);
+        if w & mgmt::SHARED != 0 {
+            self.end_write_shared();
+        } else {
+            mgmt::end_write_unshared(self.word, w);
+        }
+    }
+}
+
+impl<T: CollKind + std::fmt::Debug> std::fmt::Debug for CollWriteGuard<'_, T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&**self, f)
+    }
+}
+
+#[cfg(test)]
+#[path = "coll_ref/tests.rs"]
+mod tests;

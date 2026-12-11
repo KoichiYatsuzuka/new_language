@@ -31,9 +31,7 @@
 
 use {
     super::key_hash::{self, KeyHasher},
-    std::cell::RefCell,
     std::hash::Hasher,
-    std::rc::Rc,
     crate::interpreter::{DictData, Interpreter, KeyRef, Value},
 };
 
@@ -207,10 +205,10 @@ impl Interpreter {
             Value::Instance(rc) => {
                 // `object()` はアドレスでハッシュする（タスク 6-10）。`values_eq` が同一性で比べる（写さずに共有するので
                 // 同じ物はいつも同じ `Rc`）のと対。⚠ スレッドへ送る複製は別の物になる（`dict_copy_with` が取り直す）。
-                match rc.borrow().class.builtin {
+                match rc.borrow().class().builtin {
                     crate::interpreter::BuiltinClass::Ordinary => {}
                     crate::interpreter::BuiltinClass::Object => {
-                        ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ());
+                        ptr_hash(h, rc.addr() as *const ());
                         return Ok(());
                     }
                     // 唯一の値（`Ellipsis` / `NotImplemented`・タスク 6-11 / 6-12）は種類でハッシュする
@@ -228,7 +226,7 @@ impl Interpreter {
                 }
                 // ⚠⚠ `__hash__` の呼び出しはインタプリタを回すので、**借用を解いてから**渡す。
                 //    握ったままだと、ハンドラが自分自身を読んだ瞬間に `RefCell` が壊れる。
-                let has_dunder = rc.borrow().class.methods.contains_key("__hash__");
+                let has_dunder = rc.borrow().class().methods.contains_key("__hash__");
                 if has_dunder {
                     let hv = disp(v)?;
                     h.write_u8(Tag::DunderHash as u8);
@@ -236,19 +234,19 @@ impl Interpreter {
                     return Ok(());
                 }
                 let inst = rc.borrow();
-                if inst.class.enum_of.is_some() {
+                if inst.class().enum_of.is_some() {
                     // enum のメンバーは `values_eq` が `value` フィールドだけを見る。
                     // ⚠ メンバーのクラス名は enum の名前から一意に決まるので、`enum_of` が等しい 2 値は
                     //   書き込む名前も等しい（等値の判定とずれない）。
                     h.write_u8(Tag::EnumItem as u8);
-                    h.write(inst.class.name.as_bytes());
-                    match inst.class.field_index.get("value").and_then(|&i| inst.field_value(i)) {
+                    h.write(inst.class().name.as_bytes());
+                    match inst.class().field_index.get("value").and_then(|&i| inst.field_value(i)) {
                         Some(val) => Self::hash_into(&val, h, d, disp)?,
                         None => h.write_u8(Tag::Absent as u8),
                     }
                 } else {
                     h.write_u8(Tag::Instance as u8);
-                    h.write(inst.class.name.as_bytes());
+                    h.write(inst.class().name.as_bytes());
                     h.write_usize(inst.field_count());
                     // ⚠ `values_eq` は未初期化スロット（`None`）も突き合わせるので、こちらも
                     //   「無い」ことを混ぜる。片方だけ見ると等値な組でハッシュがずれる。
@@ -266,19 +264,20 @@ impl Interpreter {
                 h.write_u8(Tag::Type as u8);
                 h.write(s.as_bytes());
             }
-            Value::Trait(s) => {
+            // ⚠ trait / protocol は記述で比べる（`values_eq`・3-20 の ⅲ）ので、こちらも記述（以前はどちらも名前）
+            Value::Trait(t) => {
                 h.write_u8(Tag::Trait as u8);
-                h.write(s.as_bytes());
+                h.write_u64(t.addr() as u64);
             }
-            Value::Protocol(s) => {
+            Value::Protocol(p) => {
                 h.write_u8(Tag::Protocol as u8);
-                h.write(s.as_bytes());
+                h.write_u64(p.addr() as u64);
             }
-            // ⚠ `values_eq` が `class_id` で比べる（`Rc::ptr_eq` は async の deep-clone で
-            //   壊れる）ので、こちらも `class_id`。ポインタにすると規則がずれる。
+            // ⚠ `values_eq` がクラスの記述で比べる（`Rc::ptr_eq` は async の deep-clone で
+            //   壊れる）ので、こちらも記述。`ClassValue` の番地にすると規則がずれる。
             Value::Class(c) => {
                 h.write_u8(Tag::Class as u8);
-                h.write_u32(c.class_id);
+                h.write_u64(c.desc.addr() as u64);
             }
 
             // ── 順序ありの複合（位置依存）────────────────────────────────────
@@ -295,7 +294,7 @@ impl Interpreter {
                 let items = rc.borrow();
                 h.write_usize(items.len());
                 for x in items.iter() {
-                    Self::hash_into(x, h, d, disp)?;
+                    Self::hash_into(&x, h, d, disp)?;
                 }
             }
             Value::FrozenList { state, layout } => {
@@ -392,28 +391,28 @@ impl Interpreter {
             // ⚠ `Code` は**値としての等値を定義しない**（未パースのトークン列なので
             //   「同じ意味の断片」を判定しようがない）。⇒ 参照の同一性。
             //   `values_eq` 側も `Rc::ptr_eq` にしてあること（`hash_eq_identity` が見る）。
-            Value::Code(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
+            Value::Code(rc) => ptr_hash(h, rc.addr() as *const ()),
             // ⚠ メタ情報も参照の同一性（`values_eq` 側と対。`hash_eq_identity` が見る）。
-            Value::Meta(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
+            Value::Meta(rc) => ptr_hash(h, rc.addr() as *const ()),
             // 束縛メソッドはメソッドの実体のポインタ（`values_eq` の `same_binding` と揃える・タスク 1-8）。
-            Value::Function(rc) => ptr_hash(h, crate::interpreter::FnValue::identity_ptr(rc)),
+            Value::Function(rc) => ptr_hash(h, rc.identity_ptr()),
             Value::OverloadedFn(v) => {
                 h.write_u8(Tag::Pointer as u8);
                 h.write_usize(v.len());
-                for f in v {
+                for f in v.iter() {
                     h.write_usize(std::rc::Rc::as_ptr(f) as *const () as usize);
                 }
             }
-            Value::GeneratorFn(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
-            Value::Generator(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
-            Value::TemplateFn(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
-            Value::TemplateClass(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
-            Value::TemplateGenFn(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
-            Value::Namespace(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
-            Value::FileObject(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
-            Value::AsyncManager(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
-            Value::Signal(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
-            Value::EventLoop(rc) => ptr_hash(h, std::rc::Rc::as_ptr(rc) as *const ()),
+            Value::GeneratorFn(rc) => ptr_hash(h, rc.addr() as *const ()),
+            Value::Generator(rc) => ptr_hash(h, rc.addr() as *const ()),
+            Value::TemplateFn(rc) => ptr_hash(h, rc.addr() as *const ()),
+            Value::TemplateClass(rc) => ptr_hash(h, rc.addr() as *const ()),
+            Value::TemplateGenFn(rc) => ptr_hash(h, rc.addr() as *const ()),
+            Value::Namespace(rc) => ptr_hash(h, rc.addr() as *const ()),
+            Value::FileObject(rc) => ptr_hash(h, rc.addr() as *const ()),
+            Value::AsyncManager(rc) => ptr_hash(h, rc.addr() as *const ()),
+            Value::Signal(rc) => ptr_hash(h, rc.addr() as *const ()),
+            Value::EventLoop(rc) => ptr_hash(h, rc.addr() as *const ()),
             // CPython の物は CPython の `hash()`（`__hash__`・定義しないクラスは同じ物かで・`values_eq` の `==` と対・
             // known_bugs.md の #17）。⚠ 以前は同じ物かでハッシュしたので、`__eq__` / `__hash__` で等しい別の物が辞書で引けなかった
             Value::PyObject(a) => match crate::interpreter::py_interop::py_hash(a) {
@@ -526,11 +525,11 @@ impl Interpreter {
     /// 共有どうしなので安全（可変借用を握ると `RefCell` がパニックする）。
     pub(crate) fn dict_get(
         &mut self,
-        d: &Rc<RefCell<DictData>>,
+        d: &crate::interpreter::DictRef,
         key: &Value,
     ) -> Result<Option<Value>, String> {
         if let Some(found) = Self::dict_find_simple(d, key) {
-            return Ok(found.and_then(|i| d.borrow().value_at(i).cloned()));
+            return Ok(found.and_then(|i| d.borrow().value_at(i).map(|v| v.to_value())));
         }
         if let Some(why) = DictData::reject_key(key) {
             return Err(why);
@@ -546,13 +545,13 @@ impl Interpreter {
     /// 整数・文字列のキーの位置（`DictData::find_simple`）。ほかのキーなら `None`。
     /// ⚠ 整数・文字列は `__eq__` / `__hash__` を持たず、キーにできない値（`None`・NaN・`__hash__` の無いクラス）でもない。
     #[inline]
-    fn dict_find_simple(d: &Rc<RefCell<DictData>>, key: &Value) -> Option<Option<usize>> {
+    fn dict_find_simple(d: &crate::interpreter::DictRef, key: &Value) -> Option<Option<usize>> {
         d.borrow().find_simple(KeyRef::of(key))
     }
 
     /// 辞書の `key` のエントリの位置（`d.pop(k)`・python_builtins_plan.md のタスク 3-6）。`__hash__` / `__eq__` を尊重する。
     /// ⚠ 借用は共有借用のみ（[`Self::dict_get`] と同じ理由）。位置は辞書を書き換えるまで有効。
-    pub(crate) fn dict_index(&mut self, d: &Rc<RefCell<DictData>>, key: &Value) -> Result<Option<usize>, String> {
+    pub(crate) fn dict_index(&mut self, d: &crate::interpreter::DictRef, key: &Value) -> Result<Option<usize>, String> {
         if let Some(found) = Self::dict_find_simple(d, key) {
             return Ok(found);
         }
@@ -567,7 +566,7 @@ impl Interpreter {
 
     /// 辞書へ入れる前に、型つきの辞書（`dict[str, int]`）のキーと値の型を確かめてから [`Self::dict_set`]。
     /// `d[k] = v` / `d.update(..)` / `d.setdefault(k, v)` が同じ規則で入れる（タスク 3-6）。
-    pub(crate) fn dict_store_checked(&mut self, d: &Rc<RefCell<DictData>>, key: Value, value: Value) -> Result<(), String> {
+    pub(crate) fn dict_store_checked(&mut self, d: &crate::interpreter::DictRef, key: Value, value: Value) -> Result<(), String> {
         self.check_dict_types(&d.borrow(), &key, &value)?;
         self.dict_set(d, key, value)
     }
@@ -601,7 +600,7 @@ impl Interpreter {
     /// 触れる可能性があるので、可変借用を握ったまま等値判定を走らせてはいけない。
     pub(crate) fn dict_set(
         &mut self,
-        d: &Rc<RefCell<DictData>>,
+        d: &crate::interpreter::DictRef,
         key: Value,
         value: Value,
     ) -> Result<(), String> {
@@ -681,11 +680,12 @@ impl Interpreter {
     /// 呼べない）ので、保存済みハッシュを引き継ぐ。`__hash__` はフィールドから計算する
     /// ユーザーコードで、複製は構造を保つので実用上は同じ値になる。
     pub(crate) fn dict_copy_with(src: &DictData, mut f: impl FnMut(Value) -> Value) -> DictData {
-        let mut out = DictData::new(src.key_type.clone(), src.item_type.clone());
+        // 値の並びの種類を保つ（2-4 の ③）
+        let mut out = DictData::empty_like(src);
         for (hk, v) in src.iter() {
             let new_key = f(hk.key.clone());
             let hash = Self::default_hash(&new_key).unwrap_or(hk.hash);
-            out.push_prehashed(hash, new_key, f(v.clone()));
+            out.push_prehashed(hash, new_key, f(v.to_value()));
         }
         out
     }

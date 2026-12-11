@@ -343,7 +343,7 @@ impl Interpreter {
     /// 値は一致する。メソッド外（文脈が `None`）では `None` を返し、
     /// 呼び出し側が `NameError` にする（ツリーウォークの名前引き失敗と同じ）。
     pub(crate) fn vm_self_class(&self) -> Option<Value> {
-        self.class_context().map(Value::Class)
+        self.class_context().map(Value::class)
     }
 
     /// 今のクラスの文脈（call_speed_plan.md 5-5）: アクセスの検査（`getattr` などの名前が文字列の形だけ）・`Self`・入れ子の
@@ -359,8 +359,8 @@ impl Interpreter {
             let f = self.vm_frames.last().expect("above the floor");
             // 受け手の無い段は、メソッドの中で定義した関数なら定義したときのクラスを持つ（`CallFrame::self_val`）
             return match &f.self_val {
-                Some(Value::Instance(inst)) => Some(inst.borrow().class.clone()),
-                Some(Value::Class(c)) => Some(Rc::clone(c)),
+                Some(Value::Instance(inst)) => Some(inst.borrow().class().clone()),
+                Some(Value::Class(c)) => Some(Rc::clone(c.rc())),
                 _ => None,
             };
         }
@@ -435,6 +435,12 @@ impl Interpreter {
             }
             None => Some(value),
         }
+    }
+
+    /// `Op::StrAppendGlobal` の索引経路（object_memory_plan.md 3-13 の ⅴ）: 昇格済みのセル（`vm_store_global_by_cell` と同じ index・失効なら `None`）。
+    #[inline]
+    pub(crate) fn vm_global_cell(&self, idx: usize) -> Option<&Rc<RefCell<Value>>> {
+        self.global_slot_cells.get(idx)
     }
 
     /// `Op::StoreGlobal` のキャッシュ充填（#10-b）。ツリーウォークと同一の `try_fill_slot` へ委譲する。

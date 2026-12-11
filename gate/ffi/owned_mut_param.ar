@@ -1,0 +1,24 @@
+# owned_mut_param.ar — `mut` の仮引数を番地で受け取るコンパイル済みの関数（object_memory_plan.md 3-10 の ⅶ）
+# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+import test_modules.owned_mut_param_module as m
+from ..lib.check import check_eq
+
+# 4 回: pos.x = 4 * 0.5・pos.y = 4 * 1.0・hits = 4
+check_eq(m.run_local(4), 2.0 + 4.0 + 4.0, "a mut local shared with a mut parameter")
+check_eq([m.run_temp(5.0), m.run_temp(0.5)], [1, 0], "a fresh value passed to a mut parameter")
+
+# VM から呼ぶ（番地は渡らない・呼ぶ側の変数と共有する）
+mut b = m.Body("vm", m.V(1.0, 1.0), m.V(2.0, 4.0), 1.0, 0)
+m.step(b, 0.25)
+check_eq([b.pos.x, b.pos.y, float(b.hits)], [1.5, 2.0, 1.0], "a mut parameter called from the VM")
+
+mut c = m.Body("err", m.V(0.0, 0.0), m.V(0.0, 0.0), 3.0, 0)
+mut errs: list[str] = []
+try:
+    m.write_then_fail(c, 5)
+except IndexError as e:
+    errs.append("index")
+check_eq(errs, ["index"], "the error is raised")
+check_eq([float(c.hits), c.mass, c.pos.x], [1.0, 3.0, 0.0], "no write after the error")
+m.write_then_fail(c, 1)
+check_eq([float(c.hits), c.mass, c.pos.x], [2.0, 2.0, 9.0], "all writes without an error")

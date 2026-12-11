@@ -193,10 +193,10 @@ fn test_zip_empty() {
 #[test]
 fn test_pair_iterators_give_the_same_values_with_and_without_tuples() {
     use crate::interpreter::{GeneratorState, PairSource};
-    use std::{cell::RefCell, rc::Rc};
-    let values = |n: i64| Rc::new(RefCell::new(GeneratorState::materialized((0..n).map(Value::Int).collect())));
-    let generator = |s: PairSource| Rc::new(RefCell::new(GeneratorState::pairs(s)));
-    type Make<'a> = Box<dyn Fn() -> Rc<RefCell<GeneratorState>> + 'a>;
+    use crate::interpreter::value::GenRef;
+    let values = |n: i64| GenRef::from_data(GeneratorState::materialized((0..n).map(Value::Int).collect()));
+    let generator = |s: PairSource| GenRef::from_data(GeneratorState::pairs(s));
+    type Make<'a> = Box<dyn Fn() -> crate::interpreter::value::GenRef + 'a>;
     let makes: Vec<(Make, &str)> = vec![
         (Box::new(|| generator(PairSource::Enumerate { source: values(3), next: 5 })), "5,0;6,1;7,2;"),
         // 元が組を作る反復子（手元に並んでいない）
@@ -386,7 +386,7 @@ fn test_str_split_join() {
     let src = r#"let parts = "a,b,c".split(",")"#;
     let val = run_get(src, "parts");
     if let Value::List(lst) = val {
-        let items = lst.borrow();
+        let items = lst.borrow().to_vec();
         assert_eq!(items.len(), 3);
         assert!(matches!(&items[0], Value::Str(s) if &**s == "a"));
         assert!(matches!(&items[1], Value::Str(s) if &**s == "b"));
@@ -556,7 +556,7 @@ fn test_str_regex_findall() {
     let src = r#"let ms = "abc 123 def 456".findall(r"\d+")"#;
     let val = run_get(src, "ms");
     if let Value::List(lst) = val {
-        let items = lst.borrow();
+        let items = lst.borrow().to_vec();
         assert_eq!(items.len(), 2);
         assert!(matches!(&items[0], Value::Str(s) if &**s == "123"));
         assert!(matches!(&items[1], Value::Str(s) if &**s == "456"));
@@ -611,11 +611,11 @@ fn test_cast_primitive_to_new_type_int() {
     let val = run_get(src, "x");
     if let Value::Instance(rc) = val {
         let b = rc.borrow();
-        let inner = b.class.field_index.get("value").and_then(|&idx| {
+        let inner = b.class().field_index.get("value").and_then(|&idx| {
             b.field_value(idx)
         });
         assert!(matches!(inner, Some(Value::Int(4))));
-        assert_eq!(b.class.name, "MyInt");
+        assert_eq!(b.class().name, "MyInt");
     } else {
         panic!("expected Instance, got {:?}", val);
     }
@@ -628,11 +628,11 @@ fn test_cast_primitive_to_new_type_float() {
     let val = run_get(src, "m");
     if let Value::Instance(rc) = val {
         let b = rc.borrow();
-        let inner = b.class.field_index.get("value").and_then(|&idx| {
+        let inner = b.class().field_index.get("value").and_then(|&idx| {
             b.field_value(idx)
         });
         assert!(matches!(inner, Some(Value::Float(f)) if (f - 2.5).abs() < 1e-10));
-        assert_eq!(b.class.name, "Meters");
+        assert_eq!(b.class().name, "Meters");
     } else {
         panic!("expected Instance");
     }
@@ -663,8 +663,8 @@ fn test_cast_cross_new_type_same_base() {
     let val = run_get(src, "a");
     if let Value::Instance(rc) = val {
         let b = rc.borrow();
-        assert_eq!(b.class.name, "YourInt");
-        let inner = b.class.field_index.get("value").and_then(|&idx| {
+        assert_eq!(b.class().name, "YourInt");
+        let inner = b.class().field_index.get("value").and_then(|&idx| {
             b.field_value(idx)
         });
         assert!(

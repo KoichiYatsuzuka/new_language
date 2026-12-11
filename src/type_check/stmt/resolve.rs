@@ -704,7 +704,7 @@ impl TypeChecker {
             _ => return,
         };
         let elems = match value {
-            Expr::List(es) | Expr::Set(es) => es,
+            Expr::List(es, _) | Expr::Set(es) => es,
             _ => return,
         };
         for entry in elems {
@@ -1033,7 +1033,10 @@ impl TypeChecker {
         //    1.3 では手で `resolve_protocols` を 2 行足して直したが、3.3 で述語の中へ
         //    閉じ込めたので**新しい検査地点で同じ忘れ方ができない**。
         // 不一致は右辺を指す（3-3）。⚠ 上の注釈の誤り（`check_ann_not_bare` など）は注釈が位置を持たないので文の位置。
-        if !self.types_compatible(&rhs_ty, &declared, crate::type_check::type_utils::Site::Other) {
+        // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
+        if !self.types_compatible(&rhs_ty, &declared, crate::type_check::type_utils::Site::Other)
+            && !self.accept_as_base(rhs, &rhs_ty, &declared)
+        {
             self.report_error_at(rhs, StaticTypeError {
                 kind: TypeErrorKind::VarTypeMismatch {
                     name: var_name.to_string(),
@@ -1043,6 +1046,8 @@ impl TypeChecker {
                 span: None,
             });
         }
+        // 右辺がリストのリテラル・内包なら、作る並びの種類を宣言の型で決める（`mut xs: list[float] = []`・2-4 の ②）
+        crate::type_check::infer::note_list_kind(rhs, &declared);
         // ⚠ **注釈の型で束縛する**（照合を足すだけでは足りない）。
         //    これが右辺の推論型より情報量が多いケースが実在する:
         //      `mut xs: list[int] = []`      … 右辺は要素型なしの `List`

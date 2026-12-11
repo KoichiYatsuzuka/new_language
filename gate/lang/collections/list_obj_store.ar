@@ -1,0 +1,140 @@
+# list_obj_store.ar — 要素の型がクラス・trait の `list` を番地の並びで持っても、値が今までどおり読み書きできること
+# （object_memory_plan.md D-5・3-1 の ⅲ）
+#
+# 3-1 の ⅲ で、要素の型がクラス・trait などの `list`（と `dict` の値）はインスタンスの塊の番地の並びで持つようにした。並びは
+# 作る所（リテラル・内包・型の付いた空の `[]`・戻り値・フィールド）で型検査が決め、連結・繰り返し・切り出し・写し・`sorted` は
+# 並びの種類を保つ。インスタンスでない値（`list[Any]` の写しへ入れた `str`・enum の値）を入れると `Value` の並びに広げて書く。
+# このテストは:
+# ① リテラル・型の付いた空の `[]`・内包・`return []`・フィールドの `list` を読み書きする（添字・負の添字・`append`・`pop`・
+#    切り出しへの代入・要素のフィールドの書き換え）
+# ② 連結・繰り返し・切り出し・`sorted`・`sort`・`reversed`・`in`・`==`・`for`
+# ③ 別のクラスが混ざる `list[trait]`・`list[Any]` の写しへ別の型を入れる・enum の `list`・`dict` の値
+# ④ 写す道（`let` の束縛・`freeze`・凍らせた値の `mut` の写し・非同期タスクへ送る写し）と、写さない道（`mut` の引数）
+from ...lib.check import check_eq
+
+trait Shape:
+    fn area(let self) -> float:
+        ...
+
+class P(Shape):
+    mut x: int
+
+    fn area(let self) -> float:
+        return float(self.x)
+
+class Sq(Shape):
+    mut side: float
+
+    fn area(let self) -> float:
+        return self.side * self.side
+
+enum Color:
+    Red
+    Blue
+
+class Bag:
+    mut items: list[P]
+
+fn empty_ps() -> list[P]:
+    return []
+
+fn push_two(mut xs: list[P], let v: int) -> None:
+    xs.append(P(v))
+    xs.append(P(v * 2))
+
+fn x_of(let p: P) -> int:
+    return p.x
+
+fn xs_of(let ps: list[P]) -> list[int]:
+    return [p.x for p in ps]
+
+# ① 作る所ごとの読み書き
+mut a: list[P] = [P(1), P(2)]
+a.append(P(4))
+a[0] = P(5)
+a[-1].x += 10
+check_eq(xs_of(a), [5, 2, 14], "a class literal list is read and written")
+mut e: list[P] = []
+e.append(P(3))
+e[0:0] = [P(1)]
+check_eq(xs_of(e), [1, 3], "a typed empty list takes instances")
+let sq = [P(p.x * p.x) for p in e]
+check_eq(xs_of(sq), [1, 9], "a comprehension of instances")
+mut m = empty_ps()
+m.append(P(7))
+check_eq(m[0].x, 7, "the list returned by `return []` takes instances")
+mut bag = Bag([])
+bag.items.append(P(2))
+bag.items[0].x *= 3
+check_eq(bag.items[0].x, 6, "a list field of an instance")
+check_eq(a.pop().x, 14, "pop returns the last instance")
+check_eq(len(a), 2, "pop shortens the list")
+a = a[0:1] + [P(8), P(9)]
+check_eq(xs_of(a), [5, 8, 9], "a slice and a concatenation rebind the list")
+let first = a[0]
+a[0].x = 50
+check_eq(first.x, 5, "a let binding of an element is a copy")
+
+# ② 長さ・連結・繰り返し・切り出しなど
+let f: list[P] = [P(3), P(1), P(2)]
+check_eq(xs_of(f + [P(4)]), [3, 1, 2, 4], "concatenation")
+check_eq(xs_of([P(6)] * 2), [6, 6], "repetition")
+check_eq(xs_of(f[1:]), [1, 2], "slice")
+check_eq(xs_of(f[::-1]), [2, 1, 3], "stepped slice")
+check_eq(xs_of(sorted(f, key=x_of)), [1, 2, 3], "sorted by a key")
+check_eq(xs_of([p for p in reversed(f)]), [2, 1, 3], "reversed")
+check_eq(P(1) in f, True, "in")
+check_eq(P(5) in f, False, "not in")
+check_eq(f == [P(3), P(1), P(2)], True, "equality")
+mut total = 0
+for p in f:
+    total += p.x
+check_eq(total, 6, "for over the instances")
+mut rev: list[P] = [P(1), P(2), P(3)]
+rev.sort(key=x_of, reverse=True)
+check_eq(xs_of(rev), [3, 2, 1], "sort in place")
+
+# ③ 別のクラスが混ざる trait の list・広い型の写し・enum・dict
+let shapes: list[Shape] = [P(2), Sq(1.5)]
+mut area = 0.0
+for s in shapes:
+    area += s.area()
+check_eq(area, 4.25, "a trait list holds instances of different classes")
+mut wide: list[Any] = f
+wide.append("s")
+wide.append(None)
+check_eq(len(wide), 5, "a list[Any] copy takes other values")
+check_eq(str(wide[3]) + str(wide[4]), "sNone", "the other values read back")
+check_eq(len(f), 3, "the original class list is unchanged")
+mut colors: list[Color] = []
+colors.append(Color.Red)
+colors.append(Color.Blue)
+check_eq(colors == [Color.Red, Color.Blue], True, "an enum list")
+mut d: dict[str, P] = {}
+d["a"] = P(1)
+d["b"] = P(2)
+d["a"].x += 4
+check_eq(d["a"].x + d["b"].x, 7, "instances as dict values")
+check_eq(xs_of([v for v in d.values()]), [5, 2], "dict values in order")
+
+# ④ 写す道と写さない道
+mut src: list[P] = [P(1)]
+let snap = src
+src.append(P(2))
+src[0].x = 100
+check_eq(xs_of(snap), [1], "a let binding copies the class list and its instances")
+mut fz: list[P] = [P(1), P(2)]
+freeze fz
+mut thawed: list[P] = fz
+thawed.append(P(3))
+check_eq(xs_of(thawed), [1, 2, 3], "a mut copy of a frozen class list is writable")
+check_eq(xs_of(fz), [1, 2], "the frozen class list is unchanged")
+mut shared: list[P] = []
+push_two(shared, 4)
+check_eq(xs_of(shared), [4, 8], "a mut argument appends to the caller's list")
+let sent: list[P] = [P(5), P(6)]
+mut mng = AsyncManager(num_thread=1)
+mng <- async->int:
+    block_return sent[0].x + sent[1].x
+mng.wait_for_finish()
+check_eq(mng.results, [11], "a class list sent to a task")

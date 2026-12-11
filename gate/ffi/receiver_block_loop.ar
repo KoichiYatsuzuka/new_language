@@ -1,0 +1,211 @@
+# receiver_block_loop.ar — 受け手の塊を覚え・ガードに使い・呼ばれる側へ渡す（object_memory_plan.md 3-1 の ⅱ）
+#
+# コンパイル済みコードは、変数の値の塊を呼び出しの後も覚え（使うたびに誤りの印を見る）、ガード付きのメソッド呼び出しを塊の語 1 と
+# ガードのセルの比較で済ませ、呼ばれる側へ受け手の塊を渡す。次の場合も VM と同じ値・同じ誤りになること:
+#   - ループの中で `mut self` / `let self` のメソッドを呼ぶ・メソッドの中から self のメソッドを呼ぶ
+#   - ループ変数を別のインスタンスへ付け替える・ループの中でリストに足す・ループの途中で誤りが積まれる
+#   - 同じ名前のループ変数で別のクラスのリストを回る・1 つずつ取る反復（`iter(..)`）
+#   - 受け手が仮引数・`let self` のメソッドを `mut` の受け手で呼ぶ（写した受け手）・非同期タスクのワーカー
+# 同じ定義を、モジュール（.arc・コンパイル済み）と、この本体に書いた写し（VM）の両方で走らせて同じ値になること。
+#
+# ⚠ 期待値と違えば check_eq が止める。出力は最後の check_output で照らす（gate/README.md 2.2）。
+from ..lib.check import check_eq, check, emit, check_output
+
+import test_modules.receiver_block_loop_module as m
+
+class P:
+    mut name: str
+    mut x: float
+    mut n: int
+
+    fn push(mut self, let k: float) -> None:
+        self.x = self.x + k
+        self.n += 1
+
+    fn get(let self) -> float:
+        return self.x + float(self.n)
+
+    # 受け手の塊を受け取ったメソッドが、さらに self のメソッドを呼ぶ
+    fn push_twice(mut self, let k: float) -> None:
+        self.push(k)
+        self.push(k)
+
+    # `limit` を超えたら誤り（ループの途中で誤りが積まれた後に、覚えた塊へ書かないこと）
+    fn push_checked(mut self, let k: float, let limit: float) -> None:
+        if self.x + k > limit:
+            raise ValueError("over: " + self.name)
+        self.push(k)
+
+class Q:
+    mut tag: str
+    mut y: float
+
+    fn bump(mut self) -> None:
+        self.y = self.y * 2.0
+
+fn loop_push(mut ps: list[P], let k: float) -> float:
+    mut acc = 0.0
+    for p in ps:
+        p.push(k)
+        acc += p.get()
+        p.push_twice(0.5)
+        acc += p.x
+    return acc
+
+# ループ変数を別のインスタンスへ付け替えた後は、そのインスタンスへ書く
+fn loop_rebind(mut ps: list[P], mut other: P) -> float:
+    mut acc = 0.0
+    for p in ps:
+        p.push(1.0)
+        p = other
+        p.push(10.0)
+        acc += p.x
+    return acc
+
+# ループの中でリストに足しても、回るのは入口の要素だけ（VM と同じ）
+fn loop_append(mut ps: list[P]) -> int:
+    mut k = 0
+    for p in ps:
+        p.push(1.0)
+        ps.append(P("new", 0.0, 0))
+        k += 1
+    return k
+
+fn loop_checked(mut ps: list[P], let k: float, let limit: float) -> str:
+    try:
+        for p in ps:
+            p.push_checked(k, limit)
+            p.x += 100.0
+        return "no error"
+    except ValueError as e:
+        return str(e)
+
+# 同じ名前のループ変数で、別のクラスのリストを回る
+fn loop_two_classes(mut ps: list[P], mut qs: list[Q]) -> float:
+    mut acc = 0.0
+    for v in ps:
+        v.push(2.0)
+        acc += v.x
+    for w in qs:
+        w.bump()
+        acc += w.y
+    for v in ps:
+        v.push(1.0)
+        acc += v.x
+    return acc
+
+# 1 つずつ取る反復（並びを作らない道・要素は読むだけ）
+fn loop_iter(mut ps: list[P]) -> float:
+    mut acc = 0.0
+    for p in iter(ps):
+        acc += p.get() + p.x
+    return acc
+
+# 受け手は仮引数（受け手の塊を渡す）
+fn call_on_param(mut p: P, mut q: P) -> float:
+    p.push(1.0)
+    q.push_twice(2.0)
+    p.push_twice(1.0)
+    return p.get() + q.get()
+
+# `let self` のメソッドは `mut` の受け手を写して呼ぶ（写した受け手には塊を渡さない）
+fn let_self_on_mut(mut p: P) -> float:
+    let a = p.get()
+    p.push(1.0)
+    return a + p.get()
+
+fn text(let ps: list[P]) -> str:
+    mut s = ""
+    for p in ps:
+        s += p.name + ":" + str(p.x) + "/" + str(p.n) + " "
+    return s
+
+fn run_vm() -> list[str]:
+    mut out: list[str] = []
+    mut ps: list[P] = [P("a", 1.0, 0), P("b", 2.0, 1), P("c", 3.0, 2)]
+    out.append(str(loop_push(ps, 1.0)))
+    out.append(text(ps))
+    mut other = P("o", 0.0, 0)
+    out.append(str(loop_rebind(ps, other)))
+    out.append(text(ps) + other.name + ":" + str(other.x) + "/" + str(other.n))
+    out.append(str(loop_append(ps)))
+    out.append(text(ps))
+    mut cs: list[P] = [P("x", 1.0, 0), P("y", 5.0, 0), P("z", 1.0, 0)]
+    out.append(loop_checked(cs, 2.0, 6.0))
+    out.append(text(cs))
+    mut qs: list[Q] = [Q("q1", 1.5), Q("q2", 2.5)]
+    mut ts: list[P] = [P("t", 0.5, 0)]
+    out.append(str(loop_two_classes(ts, qs)))
+    out.append(str(qs[0].y + qs[1].y))
+    out.append(str(loop_iter(ts)))
+    mut p = P("p", 1.0, 0)
+    mut q = P("q", 2.0, 0)
+    out.append(str(call_on_param(p, q)))
+    out.append(str(let_self_on_mut(p)))
+    return out
+
+fn run_compiled() -> list[str]:
+    mut out: list[str] = []
+    mut ps: list[m.P] = [m.P("a", 1.0, 0), m.P("b", 2.0, 1), m.P("c", 3.0, 2)]
+    out.append(str(m.loop_push(ps, 1.0)))
+    out.append(m.text(ps))
+    mut other = m.P("o", 0.0, 0)
+    out.append(str(m.loop_rebind(ps, other)))
+    out.append(m.text(ps) + other.name + ":" + str(other.x) + "/" + str(other.n))
+    out.append(str(m.loop_append(ps)))
+    out.append(m.text(ps))
+    mut cs: list[m.P] = [m.P("x", 1.0, 0), m.P("y", 5.0, 0), m.P("z", 1.0, 0)]
+    out.append(m.loop_checked(cs, 2.0, 6.0))
+    out.append(m.text(cs))
+    mut qs: list[m.Q] = [m.Q("q1", 1.5), m.Q("q2", 2.5)]
+    mut ts: list[m.P] = [m.P("t", 0.5, 0)]
+    out.append(str(m.loop_two_classes(ts, qs)))
+    out.append(str(qs[0].y + qs[1].y))
+    out.append(str(m.loop_iter(ts)))
+    mut p = m.P("p", 1.0, 0)
+    mut q = m.P("q", 2.0, 0)
+    out.append(str(m.call_on_param(p, q)))
+    out.append(str(m.let_self_on_mut(p)))
+    return out
+
+let WANT: list[str] = [
+    "27.0",
+    "a:3.0/3 b:4.0/4 c:5.0/5 ",
+    "60.0",
+    "a:4.0/4 b:5.0/5 c:6.0/6 o:30.0/3",
+    "3",
+    "a:5.0/5 b:6.0/6 c:7.0/7 new:0.0/0 new:0.0/0 new:0.0/0 ",
+    "over: y",
+    "x:103.0/1 y:5.0/0 z:1.0/0 ",
+    "14.0",
+    "8.0",
+    "9.0",
+    "15.0",
+    "16.0",
+]
+
+let vm_out = run_vm()
+check_eq(run_compiled(), vm_out, "receiver_block_loop: compiled")
+# 同じ箇所をもう一度（1 回目はセルを埋める道・2 回目から塊を使う道）
+check_eq(run_compiled(), vm_out, "receiver_block_loop: compiled again")
+check_eq(vm_out, WANT, "receiver_block_loop: vm")
+
+# ── 非同期タスクのワーカーが同じ箇所を走らせる（クラスはスレッドごとの写し・ガードのセルは外れる） ──
+mut mng = AsyncManager(num_thread=2)
+mng <- async->list[str]:
+    block_return run_compiled()
+mng <- async->list[str]:
+    block_return run_compiled()
+mng.wait_for_finish()
+let errors = mng.error_list
+check(errors[0] is None and errors[1] is None, "receiver_block_loop: a task failed")
+let results = mng.results
+check_eq(results[0], WANT, "receiver_block_loop: task 0")
+check_eq(results[1], WANT, "receiver_block_loop: task 1")
+emit([str("receiver_block_loop: ok")])
+
+# ── 出力を照らす ──
+check_output([
+    "receiver_block_loop: ok",
+    "",
+], "receiver_block_loop")

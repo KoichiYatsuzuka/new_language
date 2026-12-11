@@ -1,0 +1,49 @@
+class Tag:
+    mut label: str
+    mut n: int
+    fn note(mut self, k: int) -> None:
+        ...
+    fn __init__(mut self, label: str, n: int) -> None:
+        ...
+
+
+class Named:
+    mut name: str
+    mut size: int
+    fn __init__(mut self, base: str, k: int) -> None:
+        ...
+
+
+fn grow(mut t: Tag, n: int) -> int:
+    ...
+
+fn grow_aug(mut t: Tag, n: int) -> str:
+    ...
+
+fn shared_before(mut t: Tag) -> list[str]:
+    ...
+
+fn rebuild(mut t: Tag, k: int) -> str:
+    ...
+
+fn methods(mut t: Tag, n: int) -> str:
+    ...
+
+fn fails(k: int) -> str:
+    ...
+
+fn guarded(mut t: Tag, k: int) -> str:
+    ...
+
+fn named(n: int) -> list[str]:
+    ...
+
+class Note:
+    mut text: str
+    mut tags: list[str]
+    fn __init__(mut self, text: str, tags: list[str]) -> None:
+        ...
+
+
+fn note_grow(mut a: Note, mut b: Note, n: int) -> str:
+    ...

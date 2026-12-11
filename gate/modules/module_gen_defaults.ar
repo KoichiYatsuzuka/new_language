@@ -1,0 +1,17 @@
+# module_gen_defaults.ar — 取り込んだモジュールのジェネレータ（関数・メソッド）の既定値を、定義したモジュールの大域で評価すること
+# （open_bugs.md #52）。以前は、ほかのモジュールから呼ぶと既定値の中の名前を呼ぶ側の大域で引き、`NameError: 'note' is not defined`
+# になった（関数は定義したモジュールの大域で評価していた）。⚠ 本体にはモジュールと同じ名前を置かない（置くと別の値を拾って気づけない）。
+from ..lib.check import check_eq
+import module_gen_defaults_mods.gd as m
+
+check_eq([x for x in m.counted(2)], [1, 2], "a call of the module's function in a default")
+check_eq(m.trace, ["gen"], "the module's function ran once")
+check_eq([x for x in m.counted(2, 5)], [5, 6], "a given argument does not evaluate the default")
+check_eq([x for x in m.stepped(3)], [1, 11, 21], "the module's mut variable and const in defaults")
+m.base = 4
+check_eq([x for x in m.stepped(2)], [4, 14], "the default reads the module's variable at each call")
+check_eq([x for x in m.stepped(n=2, step=1)], [4, 5], "keywords with defaults")
+let s = m.Seq(7)
+check_eq([x for x in s.items()], [7, 8], "a generator method's default")
+check_eq(m.inner(), [3, 4], "a call from inside the module")
+check_eq(m.trace, ["gen", "method", "gen"], "every omitted default ran once")

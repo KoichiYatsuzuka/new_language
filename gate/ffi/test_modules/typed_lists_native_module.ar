@@ -1,0 +1,66 @@
+# typed_lists_native_module.ar — typed_lists_native.ar のコンパイル済みの側（object_memory_plan.md 3-1 の ⅲ の ②）
+#
+# 生成コードが作る `list`（型の付いた空の `[]`・リテラル・内包）も、型検査が書いた並び（`f64` / `i64` / インスタンスの番地）で
+# 作る（field 131 `make_seq_of`）。並びの種類は値の意味を変えないので、VM で作った `list` と同じ値になり、VM の側で読み書き・
+# 広い型の写しへ入れても同じになること。
+
+class P:
+    mut x: float
+    mut n: int
+
+    fn bump(mut self, let k: float) -> None:
+        self.x += k
+        self.n += 1
+
+fn floats(let n: int) -> list[float]:
+    mut fs: list[float] = []
+    for i in range(n):
+        fs.append(float(i) * 0.5)
+    let lit = [0.25, 0.75]
+    let sq = [f * f for f in fs]
+    return fs + lit + sq
+
+fn ints(let n: int) -> list[int]:
+    mut ns: list[int] = []
+    for i in range(n):
+        ns.append(i * 3)
+    ns[0] = -1
+    ns[1] += 10
+    let lit = [7, 8]
+    return ns + lit + [k + 1 for k in ns]
+
+fn points(let n: int) -> list[P]:
+    mut ps: list[P] = []
+    for i in range(n):
+        ps.append(P(float(i), i))
+    # ⚠ `mut` で受ける（`let` のリストの要素は不変のまま連結に入る・open_bugs.md #51）
+    mut lit = [P(10.0, 1), P(20.0, 2)]
+    mut made = [P(p.x + 0.5, p.n) for p in ps]
+    return ps + lit + made
+
+fn total(let xs: list[P]) -> float:
+    mut s = 0.0
+    for p in xs:
+        s += p.x + float(p.n)
+    return s
+
+fn bump_all(mut xs: list[P], let k: float) -> None:
+    for p in xs:
+        p.bump(k)
+
+fn grow(mut xs: list[P], let n: int) -> None:
+    for i in range(n):
+        xs.append(P(float(i) + 100.0, 0))
+
+fn grid(let n: int) -> list[list[float]]:
+    mut g: list[list[float]] = []
+    for i in range(n):
+        g.append([float(i), float(i) + 0.5])
+    g[0][1] += 1.0
+    return g
+
+fn shapes(let n: int) -> float:
+    mut ps = points(n)
+    bump_all(ps, 1.0)
+    grow(ps, 2)
+    return total(ps)

@@ -309,13 +309,13 @@ fn expr_uses_ok(e: &Expr, name: &str, n: usize) -> bool {
 }
 
 /// 本体が `name` を参照するか（定義の本体の中まで）。
-fn body_mentions(stmts: &[Stmt], name: &str) -> bool {
+pub(super) fn body_mentions(stmts: &[Stmt], name: &str) -> bool {
     let mut referenced: HashSet<String> = HashSet::new();
     crate::interpreter::collect_referenced_names(stmts, &mut referenced);
     referenced.contains(name)
 }
 
-fn mentions(e: &Expr, name: &str) -> bool {
+pub(super) fn mentions(e: &Expr, name: &str) -> bool {
     match e {
         Expr::Ident { name: x, .. } => x == name,
         _ => {

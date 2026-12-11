@@ -1,0 +1,13 @@
+# owned_list_construct.ar — 番地で持つ `list` のローカルを生成の引数へ番地のまま渡す（object_memory_plan.md 3-7 の ③）
+# 値を確かめる（欄は写し・ローカルと欄は互いに変わらない）。作った物を手放し忘れていないかは scripts/obj_census.ps1 が数で見る。
+import test_modules.owned_list_construct_module as m
+from ..lib.check import check_eq
+
+# 周 i: 欄は [i, 0.5]（2 個）・ローカルは [i, 100]（2 個）→ 2000 + 20 + i + 100
+check_eq(m.per_round(3), 3.0 * 2120.0 + 0.0 + 1.0 + 2.0, "a list made each round is copied into the field")
+check_eq(m.only_list(4), 400 + 99, "a class without fields written in place")
+check_eq(m.custom(3), 6.0 + 300.0 + 4.0, "a class with its own __init__")
+let b = m.bag(3)
+# 1 つ目の Bag の欄は 3 個・先頭は 0.0（ローカルへの書き込みは届かない）→ k = 30
+check_eq([len(b.items), b.k, b.items[0].v], [4, 30, 50.0], "a list of instances passed to two constructions")
+check_eq(m.twice(7), 1 + 10 + 200, "the same list passed twice")

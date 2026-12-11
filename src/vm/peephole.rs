@@ -132,7 +132,8 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::CheckPyRead(_)
         | Op::CheckPyAttr(..)
         | Op::StrConcat(_)
-        | Op::StrAppendLocal(_)
+        | Op::StrAppendLocal(_, _)
+        | Op::StrAppendGlobal(_, _, _)
         | Op::Call(_, _, _, _, _)
         | Op::CallLocal(_, _, _, _, _, _)
         | Op::CallGlobal(_, _, _, _, _, _)
@@ -181,6 +182,9 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::DictMerge
         | Op::SeqExtend
         | Op::SeqFinish(_)
+        | Op::PackElems(_)
+        | Op::BuildEmptyListOf(_)
+        | Op::NewTypeValue(_)
         | Op::Yield
         | Op::AsyncSubmit(_)
         => None,

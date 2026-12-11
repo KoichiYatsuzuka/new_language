@@ -430,7 +430,7 @@ pub enum Op {
     /// ⚠ `try` の本体そのものは命令を持たない（例外の表 `Chunk::try_ranges`）。以前の `SetupTry` / `PopTry` は無くした。
     SaveStackLen(u16),
     /// 例外の処理（`except` の照合と本体・`finally` の例外の道）を終える: ハンドラのスタックの印を 1 つ降ろし、外側で処理していた
-    /// 例外を戻す（`vm_end_handling`・known_bugs.md #63）。
+    /// 例外を戻す（`handling::end_handling`・known_bugs.md #63）。
     EndHandling,
     /// `raise expr`: pop した例外値に `spans[idx]` を焼き、current_exception を設定して伝播する。
     Raise(u32),
@@ -584,9 +584,10 @@ pub enum Op {
     /// 文字列にする。どれも文字列なら長さを先に足して 1 回の確保で作る（途中の文字列を作らない）。文字列でない値があれば、`+` を左から
     /// 順に行う（同じ値・同じ誤り）。⚠ コンパイラは、部分がどれも静的に `str` の連なりにだけ出す。
     StrConcat(u16),
-    /// `s += <右辺>`（`s` は局所変数の欄 `slot`・右辺は静的に `str`・speed_plan.md 3-4）: pop した右辺を欄の文字列の後ろへ足す（欄の箱に余白が
-    /// あればそこへ書き足す・`concat2`）。どちらかが文字列でなければ `s = s + 右辺` と同じ汎用の `+`。
-    StrAppendLocal(u16),
+    /// `s += <右辺>` / `s = s + a + b ..`（`s` は局所変数の欄 `slot`・部分は静的に `str`・speed_plan.md 3-4・object_memory_plan.md 3-13 の ⅴ）:
+    /// 積み場の上の `n` 個の部分を欄の文字列の後ろへ足し、欄の値を結果で置き換える（変数の値を積み場へ写さないので、ほかに持ち手が
+    /// 無ければ参照の数は 1 で箱を伸ばす・`SharedText::push_replacing`）。どれかが文字列でなければ、欄の値から `+` を左から順に（同じ値・同じ誤り）。
+    StrAppendLocal(u16, u16),
     /// 切り出し `obj[b:e:s]`（speed_plan.md 2-21）: スタックは `[obj, begin, end, step]`（省略は `Nil`）。4 つを pop して結果を push する。
     /// `BuildSlice; Subscript` と同じ結果で、組み込みの値ならスライスの値を作らない。
     SubscriptSlice,
@@ -632,6 +633,15 @@ pub enum Op {
     /// ⚠ 展開が無い列リテラルは従来どおり `BuildList` / `BuildTuple` / `BuildSet` の
     /// 1 命令なので、**既存のバイトコードは変わらない**。
     SeqFinish(u8),
+    /// 頂上の `list` の要素・`dict` の値を、型検査が書いた並びの種類（`ast::ListElemKind` の数・1 = `f64`・2 = `i64`）に詰め直す
+    /// （リテラル・内包・型の付いた空の `[]` / `{}` を作った直後・object_memory_plan.md 2-4 の ② / ③）。入らなければ何もしない（`ListData::pack`）。
+    PackElems(u8),
+    /// 種類 `u8`（`ast::ListElemKind` の数）の並びの空の `list` を push する（型の付いた空の `[]`・内包の蓄積先・2-4 の ②）。
+    /// `BuildList(0)` / `BuildEmptyList` ＋ `PackElems` の 1 命令版（空の `list` を作るたびに 2 命令を回さない）。
+    BuildEmptyListOf(u8),
+    /// 頂上の `new_type` の値を、`u8` 段上の親の型の値に替える（`0` は根の組み込みの型の値・型検査の `as_base` の印・
+    /// object_memory_plan.md D-17・2-9・`Interpreter::new_type_value`）。
+    NewTypeValue(u8),
     // ── ジェネレータ（タスク #8） ──
     /// `yield expr`: pop した値を産出して**本体を中断する**（bug_fix.md B13）。以前は共有バッファへ積むだけで本体は最後まで走っていた（先行評価）。
     /// （eager 収集・ツリーウォークの `Stmt::Yield` と同一意味論。値は産出するだけで制御は継続）。
@@ -666,6 +676,11 @@ pub enum Op {
     /// ⚠ 型検査が関数と見た名前にだけ出す（クラスの生成などは外れの道が `LoadGlobal` + `Call` より遅い）。型は命令を選ぶ手がかり
     ///   だけで、どの値が来ても結果は同じ。
     CallGlobal(u16, u16, u16, u32, u32, u32),
+    /// `StrAppendLocal` の最上位のグローバル版（`s += ..` / `s = s + ..`・object_memory_plan.md 3-13 の ⅴ）: (name プール index, 書きの
+    /// キャッシュ枠 index〔`StoreGlobal` と同じ〕, 部分の数)。キャッシュが当たれば昇格済みのセルの値を結果で置き換える。外れれば
+    /// `LoadGlobal` と同じ名前引きで読み、`+` を左から順に行い、`StoreGlobal` のミス経路で書く（キャッシュを焼く）。
+    /// ⚠ 末尾に置く（宣言の途中に足すとほかの命令の番号がずれ、VM の空のループが 12.8 → 15.0 ns になった）。
+    StrAppendGlobal(u32, u32, u16),
 }
 
 

@@ -1,0 +1,89 @@
+# class_desc_identity.ar — クラスの同一性はクラスの型の記述（`ClassPtr`）で決まる（object_memory_plan.md 2-1）
+#
+# 2-1 でクラスの通し番号（class_id・削除済み）をやめ、解放しない型の記述への番地で比べるようにした。番地は IC のセルにも
+# 詰めて覚える（属性の読み出しは番地を 64 で割った鍵・`is` は番地の下位 bit に答え）。このテストは:
+# ① クラスを辞書の鍵・集合の要素にする（等値とハッシュが同じ規則）。非同期タスクへ送った写しでも同じ鍵で引ける
+# ② テンプレートの同じ具体化は同じクラス、違う具体化は別のクラス
+# ③ 1 つの属性の読み出しの場所に、同じ名前の欄を別の位置に持つクラスを交互に通す（IC が外れても正しい欄を読む）
+# ④ 1 つの `is` の場所に、覚える数（4）より多いクラスを通す（追い出された後も答えが変わらない）
+from ...lib.check import check_eq
+
+class A:
+    mut x: float
+
+class B:
+    mut pad: int
+    mut x: float
+
+class C:
+    mut pad: str
+    mut more: int
+    mut x: float
+
+class D:
+    mut x: float
+
+class E:
+    mut x: float
+
+class F:
+    mut x: float
+
+class Box[T]:
+    mut v: T
+
+protocol HasX:
+    mut x: float
+
+# ① 辞書の鍵・集合の要素
+let K = A
+mut keys: dict[Any, int] = {A: 1, B: 2, C: 3}
+check_eq(keys[K], 1, "a class is found under its own key")
+check_eq(keys[B], 2, "another class has its own key")
+mut seen: set[Any] = {A, K, B, A}
+check_eq(len(seen), 2, "the same class is one member")
+check_eq(A == K, True, "a class equals itself through another name")
+check_eq(A == D, False, "classes with the same fields are different classes")
+
+mut mng = AsyncManager(num_thread=1)
+mng <- async->int:
+    block_return keys[K] * 10 + keys[C]
+mng.wait_for_finish()
+check_eq(mng.results, [13], "the copy sent to a task finds the same keys")
+check_eq(mng.error_list, [None], "the task raised nothing")
+
+# ② テンプレートの具体化
+check_eq(Box[int] == Box[int], True, "the same instantiation is the same class")
+check_eq(Box[int] == Box[str], False, "another instantiation is another class")
+let bi = Box[int](1)
+check_eq(bi is Box[int], True, "an instance is its instantiation")
+check_eq(bi is Box[str], False, "an instance is not another instantiation")
+
+# ③ 同じ名前の欄を別の位置に持つクラスを 1 つの場所で読む
+fn read_x(let o: HasX) -> float:
+    return o.x
+
+mut total = 0.0
+mut i = 0
+while i < 6:
+    total += read_x(A(1.0))
+    total += read_x(B(0, 10.0))
+    total += read_x(C("p", 0, 100.0))
+    i += 1
+check_eq(total, 666.0, "each class reads its own slot of x")
+
+# ④ 覚える数より多いクラスを 1 つの `is` の場所に通す
+fn is_a(let o: Any) -> bool:
+    return o is A
+
+mut answers: list[bool] = []
+mut round = 0
+while round < 3:
+    answers.append(is_a(A(1.0)))
+    answers.append(is_a(B(0, 1.0)))
+    answers.append(is_a(C("p", 0, 1.0)))
+    answers.append(is_a(D(1.0)))
+    answers.append(is_a(E(1.0)))
+    answers.append(is_a(F(1.0)))
+    round += 1
+check_eq(answers, [True, False, False, False, False, False, True, False, False, False, False, False, True, False, False, False, False, False], "the answer of `is A` per class")

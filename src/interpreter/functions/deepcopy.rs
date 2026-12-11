@@ -1,7 +1,7 @@
 // functions/deepcopy.rs — 値のディープコピー: deep_copy_value / deep_copy_unfrozen。
 
+use crate::interpreter::{InstRef, ShRc};
 use {
-    std::cell::RefCell, std::rc::Rc,
     crate::interpreter::{
         InstanceData,
         Interpreter, Value,
@@ -21,6 +21,12 @@ impl Interpreter {
     ///   共有とみなして写す（遅いだけで結果は同じ）。逆に、持ち主がいる値を「共有していない」と誤ることは無い。
     /// ⚠ コンパイル済みコードのコールバックから来る値は、アリーナの欄が 1 個持つので必ず写す（2-4 で扱う）。
     pub(crate) fn copy_for_store(&self, val: Value) -> Value {
+        Self::store_copy(val)
+    }
+
+    /// [`Self::copy_for_store`] の本体（インタープリターの状態を使わない・生成コードが番地で写すコールバック field 147 も呼ぶ・
+    /// object_memory_plan.md 3-10 の ⅺ）。
+    pub(crate) fn store_copy(val: Value) -> Value {
         let unshared = Self::is_unshared(&val, 1);
         crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &val, unshared);
         if unshared {
@@ -45,23 +51,17 @@ impl Interpreter {
             Value::Instance(inst_rc) if Self::shares_instance(&inst_rc) => Value::Instance(inst_rc),
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
-                let new_boxed = inst
-                    .boxed_fields
-                    .iter()
-                    .map(|slot| slot.as_ref().map(|(v, m)| (Self::deep_copy_elem(v), *m)))
-                    .collect();
-                // raw ブロックは POD なので clone = memcpy（flags・raw フィールドすべて保持）
-                Value::Instance(Rc::new(RefCell::new(InstanceData {
-                    raw: inst.raw.clone(),
-                    class: inst.class.clone(),
-                    boxed_fields: new_boxed,
-                })))
+                // raw ブロックは POD なので写すだけ（flags・raw フィールドすべて保持）。欄は写しながら新しい塊へ置く
+                Value::Instance(InstRef::new(InstanceData::copy_mapped(&inst, inst.class().clone(), Self::deep_copy_elem)))
             }
             Value::Dict(d) => {
                 let new_dict = Self::dict_copy_with(&d.borrow(), Self::deep_copy_value);
-                Value::Dict(Rc::new(RefCell::new(new_dict)))
+                Value::Dict(crate::interpreter::DictRef::new(new_dict))
             }
-            Value::List(items) => Value::List(Rc::new(RefCell::new(items.borrow().iter().map(Self::deep_copy_elem).collect()))),
+            // 並びの種類を保つ（数の並びは数を写すだけ・2-4 の ②）
+            Value::List(items) => {
+                Value::List(crate::interpreter::ListRef::from_data(items.borrow().map_copy(|v| Self::deep_copy_elem(&v))))
+            }
             // ⚠⚠ **`Set` と `Tuple` の腕が無く、共有されていた**（bug_fix.md B9）。
             //
             // `Tuple` については「`TupleData` は不変なので共有で問題なし」と書かれていたが、
@@ -70,16 +70,16 @@ impl Interpreter {
             // `Set` は容れ物そのものが可変なので、共有すると
             // `let s = {1}; mut t = s; t.add(9)` で **`let` の `s` が変わる**（実測）。
             // ⇒ どちらも**要素を再帰コピーして新しい実体**にする。
-            Value::Set(items) => Value::Set(Rc::new(RefCell::new(
+            Value::Set(items) => Value::Set(crate::interpreter::SetRef::new(
                 items.borrow().iter().map(Self::deep_copy_elem).collect(),
-            ))),
+            )),
             // frozenset も `Tuple` と同じ（容れ物は不変でも要素のインスタンスは可変・タスク 3-1）。
             Value::FrozenSet(items) => {
-                Value::FrozenSet(Rc::new(items.iter().map(Self::deep_copy_elem).collect()))
+                Value::FrozenSet(crate::interpreter::ShRc::new(items.iter().map(Self::deep_copy_elem).collect()))
             }
             Value::Tuple(t) => {
                 let vals: Vec<Value> = t.all_values().iter().map(Self::deep_copy_elem).collect();
-                Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vals)))
+                Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vals)))
             }
             // プリミティブ・関数・クラス等はそのまま返す
             other => other,
@@ -114,9 +114,6 @@ impl Interpreter {
     /// インスタンスの欄の中は見ない）。
     /// ⚠ 偽を返したとき、`has_instance` は途中までの値（使わない）。
     pub(crate) fn walk_unshared<const NO_PYTHON: bool>(val: &Value, outer: usize, has_instance: &mut bool) -> bool {
-        fn alone<T>(rc: &Rc<T>, n: usize) -> bool {
-            Rc::strong_count(rc) <= n && Rc::weak_count(rc) == 0
-        }
         // 要素は、下の腕のある種類だけ呼び直す（ほかは下の腕と同じ。⚠ 要素ごとに呼び直すと、`let ys = xs[2:6]` の
         // 束縛の 1 割近くがここだった・speed_plan.md 2-33）
         let mut elem = |v: &Value| match v {
@@ -130,21 +127,25 @@ impl Interpreter {
         match val {
             Value::Instance(rc) => {
                 *has_instance = true;
-                alone(rc, outer)
+                rc.strong_count() <= outer
                     && rc.try_borrow().is_ok_and(|inst| {
-                        inst.boxed_fields.iter().flatten().all(|(v, _)| {
-                            Self::is_plain_scalar(v) || Self::walk_unshared::<false>(v, 1, &mut false)
+                        inst.held_values().all(|v| {
+                            Self::is_plain_scalar(&v) || Self::walk_unshared::<false>(&v, 1, &mut false)
                         })
                     })
             }
-            Value::List(rc) => alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),
-            Value::Set(rc) => alone(rc, outer) && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),
+            // 数の並び（2-4 の ②）の要素は数なので見ない
+            Value::List(rc) => {
+                rc.strong_count() <= outer
+                    && rc.try_borrow().is_ok_and(|xs| xs.is_numeric() || xs.iter().all(|v| elem(&v)))
+            }
+            Value::Set(rc) => rc.strong_count() <= outer && rc.try_borrow().is_ok_and(|xs| xs.iter().all(elem)),
             // ⚠ 以前は frozenset の腕が無く、いつも「共有していない」とみなした（open_bugs.md の #19: 写さずにフリーズしたので、
             //   `let g = fs` が `mut` の元の要素まで不変にした）
-            Value::FrozenSet(items) => alone(items, outer) && items.iter().all(elem),
-            Value::Tuple(t) => alone(t, outer) && t.all_values().iter().all(elem),
+            Value::FrozenSet(items) => ShRc::strong_count(items) <= outer && items.iter().all(elem),
+            Value::Tuple(t) => ShRc::strong_count(t) <= outer && t.all_values().iter().all(elem),
             Value::Dict(rc) => {
-                alone(rc, outer) && rc.try_borrow().is_ok_and(|d| d.iter().all(|(k, v)| elem(&k.key) && elem(v)))
+                rc.strong_count() <= outer && rc.try_borrow().is_ok_and(|d| d.iter().all(|(k, v)| elem(&k.key) && elem(&v)))
             }
             Value::PyObject(_) => !NO_PYTHON,
             // `deep_copy_value` が作り直さないもの（そのまま共有する）
@@ -164,59 +165,33 @@ impl Interpreter {
             Value::Instance(inst_rc) if Self::shares_instance(&inst_rc) => Value::Instance(inst_rc),
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
-                let class = inst.class.clone();
-                let new_boxed: crate::interpreter::value::FieldSlots = inst
-                    .boxed_fields
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, slot)| {
-                        slot.as_ref().map(|(v, _)| {
-                            // クラス定義の可変性を復元する: field_mutability_vec の元の値を使う
-                            let orig_mutable = class.field_mutability_vec
-                                .get(idx)
-                                .copied()
-                                .unwrap_or(true);
-                            (Self::deep_copy_unfrozen(v.clone()), orig_mutable)
-                        })
-                    })
-                    .collect();
-                // フリーズを解除した新鮮なコピー: INST_IMMUTABLE を除いた既存フラグを継承。
-                // raw クラスの可変性は field_mutability_vec + フラグで表現されるため
-                // ブロックの memcpy + フラグ操作だけで復元される。
-                let mut new_inst = InstanceData {
-                    raw: inst.raw.clone(),
-                    class,
-                    boxed_fields: new_boxed,
-                };
-                let unfrozen = new_inst.flags() & !crate::interpreter::value::INST_IMMUTABLE;
-                new_inst.set_flags(unfrozen);
-                Value::Instance(Rc::new(RefCell::new(new_inst)))
+                let class = inst.class().clone();
+                // フリーズを解除した新鮮なコピー: INST_IMMUTABLE を除いた既存フラグを継承し、フィールドの可変の印をクラスの
+                // 宣言から戻す（raw クラスの可変性は field_mutability_vec + フラグで表すので、フラグを下ろすだけで戻る）
+                let mut new_inst = InstanceData::copy_mapped(&inst, class, |v| Self::deep_copy_unfrozen(v.clone()));
+                new_inst.unfreeze_fields();
+                Value::Instance(InstRef::new(new_inst))
             }
             Value::Dict(d) => {
                 let new_dict = Self::dict_copy_with(&d.borrow(), Self::deep_copy_unfrozen);
-                Value::Dict(Rc::new(RefCell::new(new_dict)))
+                Value::Dict(crate::interpreter::DictRef::new(new_dict))
             }
-            Value::List(items) => Value::List(Rc::new(RefCell::new(
-                items
-                    .borrow()
-                    .iter()
-                    .cloned()
-                    .map(Self::deep_copy_unfrozen)
-                    .collect(),
-            ))),
+            Value::List(items) => {
+                Value::List(crate::interpreter::ListRef::from_data(items.borrow().map_copy(Self::deep_copy_unfrozen)))
+            }
             // ⚠ `deep_copy_value` と**同じ理由**で `Set` / `Tuple` も複製する（B9）。
             //   片方だけ直すと「`copy()` では独立するのに `let` 束縛では共有される」
             //   という食い違いになる。
-            Value::Set(items) => Value::Set(Rc::new(RefCell::new(
+            Value::Set(items) => Value::Set(crate::interpreter::SetRef::new(
                 items.borrow().iter().cloned().map(Self::deep_copy_unfrozen).collect(),
-            ))),
+            )),
             Value::FrozenSet(items) => {
-                Value::FrozenSet(Rc::new(items.iter().cloned().map(Self::deep_copy_unfrozen).collect()))
+                Value::FrozenSet(crate::interpreter::ShRc::new(items.iter().cloned().map(Self::deep_copy_unfrozen).collect()))
             }
             Value::Tuple(t) => {
                 let vals: Vec<Value> =
                     t.all_values().iter().cloned().map(Self::deep_copy_unfrozen).collect();
-                Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vals)))
+                Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vals)))
             }
             other => other,
         }
@@ -226,12 +201,12 @@ impl Interpreter {
     /// タプル）だけを見る。ほかは `false`（数値・文字列などは実体を数える意味が無い）。
     pub(crate) fn same_heap_value(a: &Value, b: &Value) -> bool {
         match (a, b) {
-            (Value::Instance(x), Value::Instance(y)) => Rc::ptr_eq(x, y),
-            (Value::List(x), Value::List(y)) => Rc::ptr_eq(x, y),
-            (Value::Set(x), Value::Set(y)) => Rc::ptr_eq(x, y),
-            (Value::Dict(x), Value::Dict(y)) => Rc::ptr_eq(x, y),
-            (Value::Tuple(x), Value::Tuple(y)) => Rc::ptr_eq(x, y),
-            (Value::FrozenSet(x), Value::FrozenSet(y)) => Rc::ptr_eq(x, y),
+            (Value::Instance(x), Value::Instance(y)) => InstRef::ptr_eq(x, y),
+            (Value::List(x), Value::List(y)) => crate::interpreter::ListRef::ptr_eq(x, y),
+            (Value::Set(x), Value::Set(y)) => crate::interpreter::SetRef::ptr_eq(x, y),
+            (Value::Dict(x), Value::Dict(y)) => crate::interpreter::DictRef::ptr_eq(x, y),
+            (Value::Tuple(x), Value::Tuple(y)) => crate::interpreter::ShRc::ptr_eq(x, y),
+            (Value::FrozenSet(x), Value::FrozenSet(y)) => crate::interpreter::ShRc::ptr_eq(x, y),
             _ => false,
         }
     }
@@ -245,31 +220,29 @@ impl Interpreter {
             Value::Instance(rc) if Self::shares_instance(rc) => {}
             Value::Instance(rc) => {
                 let Ok(mut inst) = rc.try_borrow_mut() else { return };
-                let class = inst.class.clone();
-                let unfrozen = inst.flags() & !crate::interpreter::value::INST_IMMUTABLE;
-                inst.set_flags(unfrozen);
-                for (idx, slot) in inst.boxed_fields.iter_mut().enumerate() {
-                    if let Some((v, m)) = slot {
-                        *m = class.field_mutability_vec.get(idx).copied().unwrap_or(true);
-                        Self::unfreeze_in_place(v);
-                    }
+                inst.unfreeze_fields();
+                for v in inst.held_values() {
+                    Self::unfreeze_in_place(&v);
                 }
             }
             Value::List(rc) => {
+                // 数の並び（2-4 の ②）は中に凍らせたものを持たない
                 if let Ok(xs) = rc.try_borrow() {
-                    xs.iter().for_each(Self::unfreeze_in_place);
+                    if !xs.is_numeric() {
+                        xs.iter().for_each(|v| Self::unfreeze_in_place(&v));
+                    }
                 }
             }
             Value::Set(rc) => {
                 if let Ok(xs) = rc.try_borrow() {
-                    xs.iter().for_each(Self::unfreeze_in_place);
+                    xs.iter().for_each(|v| Self::unfreeze_in_place(&v));
                 }
             }
             Value::Dict(rc) => {
                 if let Ok(d) = rc.try_borrow() {
                     d.iter().for_each(|(k, v)| {
                         Self::unfreeze_in_place(&k.key);
-                        Self::unfreeze_in_place(v);
+                        Self::unfreeze_in_place(&v);
                     });
                 }
             }
@@ -282,8 +255,8 @@ impl Interpreter {
     /// 写さずに共有するインスタンスか（`object()`・タスク 6-10）。フィールドを持たないので、共有しても同一性のほかに
     /// 違いは見えない。写すと別の物になり、番兵として働かない（フィールドに入れた `object()` が `is` で偽になる）。
     /// ⚠ スレッドへ送る複製（`Value::deep_clone`）は `Rc` を共有できないので、ここを通らず作り直す。
-    fn shares_instance(inst: &RefCell<InstanceData>) -> bool {
-        match inst.borrow().class.builtin {
+    fn shares_instance(inst: &InstRef) -> bool {
+        match inst.borrow().class().builtin {
             crate::interpreter::BuiltinClass::Ordinary => false,
             crate::interpreter::BuiltinClass::Object
             | crate::interpreter::BuiltinClass::Ellipsis

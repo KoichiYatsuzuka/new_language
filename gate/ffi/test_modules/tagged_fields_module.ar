@@ -1,0 +1,48 @@
+# tagged_fields_module.ar — コンパイル済みのコードから型の決まらないフィールド（札つきの欄・object_memory_plan.md 3-6 の ⅱ）を読み書きする
+# （gate/ffi/tagged_fields.ar）
+
+class Leaf:
+    mut v: int
+
+    fn __str__(let self) -> str:
+        return "Leaf(" + str(self.v) + ")"
+
+class Bag:
+    mut a: Any
+    mut u: Union[int, str, None]
+    mut t: tuple[int, str]
+    mut n: int
+
+fn fill(let k: int) -> Bag:
+    mut b = Bag(None, None, (0, ""), 0)
+    for i in range(k):
+        b.n += i
+        b.u = i
+        b.a = str(i)
+    b.t = (b.n, "t")
+    return b
+
+# 欄の種類を周ごとに入れ替える（前の値を捨てる道を全部通る）
+fn swap_kinds(mut b: Bag, let rounds: int) -> int:
+    mut hits = 0
+    for i in range(rounds):
+        b.a = i
+        b.a = "s" + str(i)
+        b.a = [i, i]
+        b.a = {"k": i}
+        b.a = (i, "p")
+        b.a = None
+        b.a = Leaf(i)
+        b.u = "u"
+        b.u = i
+        hits += 1
+    return hits
+
+fn read_all(let b: Bag) -> str:
+    return str(b.a) + "|" + str(b.u) + "|" + str(b.t) + "|" + str(b.n)
+
+fn copy_and_change(let b: Bag) -> list[str]:
+    mut c = b
+    c.a = 1.5
+    c.u = None
+    return [read_all(b), read_all(c)]

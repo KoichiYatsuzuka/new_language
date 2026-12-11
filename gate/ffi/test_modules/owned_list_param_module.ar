@@ -1,0 +1,138 @@
+# owned_list_param_module.ar — 番地で受け取る数の `list` の仮引数（object_memory_plan.md 3-11 の ⅱ）。gate/ffi/owned_list_param.ar が読む
+#
+# `list[float]` / `list[int]` の仮引数で、本体が `append`・`len`・添字の読み書き・`for` だけで使うものは、入口で塊の番地を 1 回だけ取り、
+# 操作はコールバックなしで行う（外れた道は仮引数のハンドルで今までどおり）。
+
+# 回って足す（`let`）
+fn total(let xs: list[float]) -> float:
+    mut s = 0.0
+    for e in xs:
+        s += e
+    return s
+
+# 長さと添字で読む（負の添字も）
+fn idx_sum(let xs: list[float]) -> float:
+    mut s = 0.0
+    mut i = 0
+    while i < len(xs):
+        s += xs[i]
+        i += 1
+    return s + xs[-1]
+
+# 書き込みと複合代入（`mut`・呼ぶ側と共有する）
+fn scale(mut xs: list[float], let k: float) -> None:
+    mut i = 0
+    while i < len(xs):
+        xs[i] *= k
+        i += 1
+    xs[0] = xs[0] + 0.5
+
+# 容量を超えて足す（呼ぶ側の `list` が伸びる）
+fn fill(mut xs: list[int], let n: int) -> int:
+    for i in range(n):
+        xs.append(i * 10)
+    return len(xs)
+
+# 回りながら足す（回るのは入ったときの要素・VM と同じ）
+fn echo(mut xs: list[int]) -> int:
+    mut c = 0
+    for v in xs:
+        xs.append(v + 1)
+        c += 1
+    return c
+
+# 範囲の外（今までの道の `IndexError`）
+fn read_at(let xs: list[float], let i: int) -> float:
+    return xs[i]
+
+fn write_at(mut xs: list[int], let i: int) -> int:
+    xs[i] = 5
+    return xs[0]
+
+# 同じ `list` を `let` と `mut` の両方へ渡す（`let` の側は書き込みを見ない）
+fn both(let a: list[float], mut b: list[float]) -> float:
+    b.append(9.0)
+    return float(len(a)) * 100.0 + b[len(b) - 1]
+
+# 返す（ハンドルのまま）
+fn same(let xs: list[int]) -> list[int]:
+    if len(xs) > 0 and xs[0] < 0:
+        return xs
+    return xs
+
+# 例外の後の操作（誤りを積んだ後は今までの道が何もしない）
+fn fail_after(mut xs: list[float], let n: int) -> float:
+    for i in range(n):
+        xs.append(float(i))
+        if i == 2:
+            raise ValueError("stop")
+    return float(len(xs))
+
+# 番地で持つ数の `list` のローカルを、番地で受け取る `mut` の仮引数へ渡す（3-11 の ⅲ・共有）
+fn grow(mut xs: list[float], let n: int) -> None:
+    for i in range(n):
+        xs.append(float(i))
+
+fn halve(mut xs: list[float]) -> None:
+    mut i = 0
+    while i < len(xs):
+        xs[i] = xs[i] / 2.0
+        i += 1
+
+fn last_of(mut xs: list[float]) -> float:
+    return xs[-1]
+
+fn pass_local(let n: int) -> float:
+    mut xs: list[float] = [1.0]
+    grow(xs, n)
+    halve(xs)
+    mut s = 0.0
+    for e in xs:
+        s += e
+    return s + float(len(xs)) + last_of(xs)
+
+# 同じローカルを 2 つの `mut` の仮引数へ
+fn into_both(mut a: list[int], mut b: list[int]) -> int:
+    a.append(1)
+    b.append(2)
+    return len(a) * 10 + len(b)
+
+fn pass_twice(let n: int) -> int:
+    mut ys: list[int] = [n]
+    let r = into_both(ys, ys)
+    return r * 100 + len(ys)
+
+# 呼ばれた側の範囲の外の書き込み（番地で渡された仮引数の外れた道は番地からハンドルを作る）
+fn poke(mut xs: list[int], let i: int) -> None:
+    xs[i] = 1
+
+fn pass_poke(let i: int) -> int:
+    mut xs: list[int] = [0, 0]
+    poke(xs, i)
+    return xs[0] + xs[1]
+
+# 呼ばれた側が足した後で例外
+fn grow_fail(mut xs: list[float], let n: int) -> None:
+    for i in range(n):
+        xs.append(1.0)
+        if i == 1:
+            raise ValueError("grow")
+
+fn pass_fail(let n: int) -> float:
+    mut xs: list[float] = []
+    try:
+        grow_fail(xs, n)
+    except ValueError as e:
+        return float(len(xs))
+    return -1.0
+
+# 呼ばれた側が仮引数を返す（呼ぶ側のローカルと同じ `list`）
+fn give_back(mut xs: list[int]) -> list[int]:
+    xs.append(7)
+    return xs
+
+fn pass_back(let n: int) -> int:
+    mut xs: list[int] = [n]
+    let ys = give_back(xs)
+    xs.append(8)
+    return len(ys) * 10 + len(xs)

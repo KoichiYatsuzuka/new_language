@@ -399,13 +399,13 @@ fn first_error(src: &str) -> String {
             Value::Instance(inst) => {
                 let b = inst.borrow();
                 let fields: Vec<String> = b
-                    .class
+                    .class()
                     .field_index
                     .values()
                     .filter_map(|&i| b.field_value(i))
                     .map(|v| format!("{v:?}"))
                     .collect();
-                format!("{}: {}", b.class.name, fields.join(" "))
+                format!("{}: {}", b.class().name, fields.join(" "))
             }
             other => format!("{other:?}"),
         },
@@ -790,12 +790,12 @@ fn str_methods_have_result_types() {
     use crate::type_check::InferredType as T;
     let mut interp = Interpreter::new();
     let s = |t: &str| Value::str(t);
-    let list = |items: Vec<Value>| Value::List(std::rc::Rc::new(std::cell::RefCell::new(items)));
+    let list = |items: Vec<Value>| Value::List(crate::interpreter::ListRef::new(items));
     fn fits(v: &Value, t: &T) -> bool {
         match (v, t) {
             (Value::Str(_), T::Str) | (Value::Int(_), T::Int) | (Value::Bool(_), T::Bool) | (Value::Bytes(_), T::Bytes) => true,
             (Value::None, T::None) | (Value::Generator(_), T::IteratorOf(_)) => true,
-            (Value::List(items), T::ListOf(e)) => items.borrow().iter().all(|x| fits(x, e)),
+            (Value::List(items), T::ListOf(e)) => items.borrow().iter().all(|x| fits(&x, e)),
             (Value::Tuple(items), T::Tuple(ts)) => {
                 items.len() == ts.len() && items.all_values().iter().zip(ts).all(|(x, t)| fits(x, t))
             }
@@ -959,10 +959,10 @@ fn test_str_falls_back_to_repr_and_containers_use_repr() {
 fn object_instances_are_shared_and_compared_by_identity() {
     use crate::interpreter::{DictData, InstanceData, Interpreter, Value};
     let mut interp = Interpreter::new();
-    let mut make = || Value::Instance(std::rc::Rc::new(std::cell::RefCell::new(InstanceData::new_empty(interp.object_class(), 0))));
+    let mut make = || Value::Instance(InstRef::new(InstanceData::new_empty(interp.object_class(), 0)));
     let a = make();
     let b = make();
-    let same_rc = |x: &Value, y: &Value| matches!((x, y), (Value::Instance(p), Value::Instance(q)) if std::rc::Rc::ptr_eq(p, q));
+    let same_rc = |x: &Value, y: &Value| matches!((x, y), (Value::Instance(p), Value::Instance(q)) if crate::interpreter::InstRef::ptr_eq(p, q));
     // 写さない（フィールド・辞書・リストへの格納と `copy()` が通る関数）
     assert!(same_rc(&Interpreter::deep_copy_value(a.clone()), &a));
     assert!(same_rc(&Interpreter::deep_copy_unfrozen(a.clone()), &a));
@@ -992,7 +992,7 @@ fn ellipsis_is_one_value_even_across_thread_copies() {
     let e = interp.builtin_singleton(BuiltinClass::Ellipsis);
     let again = interp.builtin_singleton(BuiltinClass::Ellipsis);
     let sent = e.deep_clone();
-    let same_rc = |x: &Value, y: &Value| matches!((x, y), (Value::Instance(p), Value::Instance(q)) if std::rc::Rc::ptr_eq(p, q));
+    let same_rc = |x: &Value, y: &Value| matches!((x, y), (Value::Instance(p), Value::Instance(q)) if crate::interpreter::InstRef::ptr_eq(p, q));
     assert!(same_rc(&e, &again));
     assert!(same_rc(&Interpreter::deep_copy_value(e.clone()), &e));
     assert!(!same_rc(&sent, &e));
@@ -1010,8 +1010,8 @@ fn ellipsis_is_one_value_even_across_thread_copies() {
 fn copy_for_store_copies() {
     use crate::interpreter::{Interpreter, Value};
     let mut interp = Interpreter::new();
-    let xs = Value::List(std::rc::Rc::new(std::cell::RefCell::new(vec![Value::Int(1)])));
-    let same = |a: &Value, b: &Value| matches!((a, b), (Value::List(p), Value::List(q)) if std::rc::Rc::ptr_eq(p, q));
+    let xs = Value::List(crate::interpreter::ListRef::new(vec![Value::Int(1)]));
+    let same = |a: &Value, b: &Value| matches!((a, b), (Value::List(p), Value::List(q)) if crate::interpreter::ListRef::ptr_eq(p, q));
     // `mut x = e` の束縛（`bind_copy` の `DeepCopy`・master の取り込みで `copy_for_store` から移った）も同じ規則。
     // ⚠ `xs` を持ったまま渡すので「誰とも共有していない値は写さない」（12-1）には当たらない。
     let bind_mut = |interp: &mut Interpreter, v: Value| interp.bind_copy(crate::interpreter::BindCopy::DeepCopy, v).unwrap();

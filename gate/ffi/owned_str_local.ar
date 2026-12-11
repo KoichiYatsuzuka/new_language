@@ -1,0 +1,37 @@
+# owned_str_local.ar — 番地で持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）
+# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る（文字列の箱も数える）。
+import test_modules.owned_str_local_module as m
+from ..lib.check import check_eq
+
+check_eq(m.build(3), "x0éx1éx2é", "appends of constants, numbers and the variable itself")
+let big = m.build(5000)
+check_eq([len(big), big[0:4], big[-2:]], [15000, "x0éx", "9é"], "a long string built in place")
+# 長さ: "ab" に é を 1 つずつ（3, 4, 5, 6）→ 18、最後は "<" + "abéééé" + ">" の 8 文字
+check_eq(m.measure(4), 18 * 1000 + 8, "len and a concatenation leaf")
+let start = "go"
+check_eq(m.from_param(start, 3), "w2,w1,w0,go!", "a parameter's value and rebinding with call results")
+check_eq(start, "go", "the caller's string is unchanged")
+check_eq(m.digits(12), 0 + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 1 + 0 + 1 + 1, "iterating the characters")
+# "r0-" .. "r9-" は 3 文字、"r10-" .. "r11-" は 4 文字
+check_eq(m.per_round(12), 10 * 3 + 2 * 4, "a variable declared in a loop body")
+check_eq(m.aliased(1), ["ab", "a"], "a copied value does not change")
+check_eq(m.aliased_room(1), ["ab", "abce", "abcd"], "a copied value with spare room does not change")
+check_eq(m.aliased_slots(1), "ab|abce|abcd", "copied slots with spare room do not change")
+check_eq(m.aliased_param(1), ["abc", "ab!"], "a parameter's copy and the caller's string")
+check_eq([m.keep_on_error(1), m.keep_on_error(5)], ["ok", "start+caught"], "an error while rebinding keeps the old value")
+
+# 文字を回る・リテラルとの比べ（3-13 の ⅳ）
+# 数字の和: 0..9 を 3 周（i % 10 で n = 30）→ 135、é は 30 個
+check_eq(m.char_scan(30), 135 * 1000 + 30, "comparisons, int(c) and len(c) while iterating")
+check_eq(m.char_concat("aé😀"), "<a><é><😀>", "characters of 1, 2 and 4 bytes as concatenation leaves")
+check_eq(m.char_values("hé"), ["h", "é"], "characters used as values")
+mut ierrs: list[str] = []
+try:
+    check_eq(m.char_ints("12x"), -1, "unreachable")
+except ValueError as x:
+    ierrs.append(str(x))
+check_eq([m.char_ints("123"), ierrs], [6, ["invalid literal for int(): 'x'"]], "int(c) and its error")
+check_eq([m.char_exits("ab-c!d"), m.char_exits("x?y"), m.char_exits("")], ["abc", "x?", ""], "continue, break and return")
+check_eq(m.char_while_growing(0), 2 * 100 + 4, "the loop visits the value it started with")
+# s: "7" → "77" → "777" → "7777": s == "777" が 1 回、s != "7" が 3 回
+check_eq(m.slot_compare(4), 31 * 1000 + 42, "a slot local compared with literals and int(s)")

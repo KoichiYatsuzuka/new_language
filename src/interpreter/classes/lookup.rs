@@ -67,7 +67,13 @@ impl Interpreter {
     /// ⚠⚠ `held` を多く数えると、持ち主のいる値を写さずに渡してしまう（`let` の仮引数が外から書き換わる）。
     ///   確かに数えられる分だけを渡すこと。少なく数えるのは安全（写すだけ）。
     pub(crate) fn copy_value_held(&mut self, val: Value, held: usize) -> Result<Value, String> {
-        let fresh = Self::is_unshared(&val, 1 + held) && !self.has_copy_hook(&val);
+        self.copy_value_held_known(val, held, false)
+    }
+
+    /// [`Self::copy_value_held`] で、`known_unshared` が真なら「共有していないか」の走査を省く（呼ぶ側が確かめた・
+    /// `Interpreter::is_fresh_construct_unshared`・3-1 の ⅳ の ①）。`__copy__` とフリーズの解除は同じ。
+    pub(crate) fn copy_value_held_known(&mut self, val: Value, held: usize, known_unshared: bool) -> Result<Value, String> {
+        let fresh = (known_unshared || Self::is_unshared(&val, 1 + held)) && !self.has_copy_hook(&val);
         crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::LetParam, &val, fresh);
         if fresh {
             Self::unfreeze_in_place(&val);
@@ -82,7 +88,7 @@ impl Interpreter {
             Value::Instance(rc) => {
                 // ⚠ 以前は `lookup_method_in_class` が候補の `Vec` を写していた（呼び出しのたびに確保・6-3）。
                 //   その後も名前で引いていた（`contains_key`）のを、クラスごとの印にした（7-1）
-                rc.borrow().class.has_copy_method()
+                rc.borrow().class().has_copy_method()
             }
             _ => false,
         }
@@ -94,7 +100,7 @@ impl Interpreter {
         let hooked = match &val {
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
-                inst.class.has_copy_method().then(|| inst.class.clone())
+                inst.class().has_copy_method().then(|| inst.class().clone())
             }
             _ => None,
         };

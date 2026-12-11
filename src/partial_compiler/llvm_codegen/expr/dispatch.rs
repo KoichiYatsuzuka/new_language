@@ -19,6 +19,10 @@ pub(in crate::partial_compiler::llvm_codegen) struct DispatchTables {
     enums: HashMap<String, HashSet<String>>,
     /// 演算子から直接呼んでよいメソッドの記号 → 戻り値の注釈。
     operators: HashMap<String, String>,
+    /// 最上位で 1 回だけ宣言した型引数なしのクラス → 基底（trait）の名前（3-4 の ⅲ・`is T` を畳む）。
+    classes: HashMap<String, Vec<String>>,
+    /// 最上位で 1 回だけ宣言した型引数なしの trait（3-4 の ⅲ）。
+    once_traits: HashSet<String>,
 }
 
 impl DispatchTables {
@@ -33,6 +37,17 @@ impl DispatchTables {
                 if count.get(name) == Some(&1) {
                     t.enums.insert(name.clone(), variants.iter().map(|(v, _)| v.clone()).collect());
                 }
+            }
+        }
+        for s in stmts {
+            match s {
+                Stmt::ClassDef { name, bases, template_params, .. } if template_params.is_empty() && count.get(name) == Some(&1) => {
+                    t.classes.insert(name.clone(), bases.clone());
+                }
+                Stmt::TraitDef { name, template_params, .. } if template_params.is_empty() && count.get(name) == Some(&1) => {
+                    t.once_traits.insert(name.clone());
+                }
+                _ => {}
             }
         }
         let mut traits: HashSet<&str> = HashSet::new();
@@ -100,6 +115,26 @@ impl DispatchTables {
     }
 }
 
+impl DispatchTables {
+    /// `class` がこのモジュールで 1 回だけ宣言した型引数なしのクラスか。
+    pub(in crate::partial_compiler::llvm_codegen) fn is_module_class(&self, class: &str) -> bool {
+        self.classes.contains_key(class)
+    }
+
+    /// このモジュールのクラス `class` のインスタンスについての `x is t` の答えが名前だけで決まるなら（3-4 の ⅲ）。`t` がこのモジュールの
+    /// クラスなら同じか、このモジュールの trait なら `class` が継承するか（trait は trait を継承しない）。ほかは `None`。
+    pub(in crate::partial_compiler::llvm_codegen) fn static_is_type(&self, class: &str, t: &str) -> Option<bool> {
+        let bases = self.classes.get(class)?;
+        if self.classes.contains_key(t) {
+            Some(t == class)
+        } else if self.once_traits.contains(t) {
+            Some(bases.iter().any(|b| b == t))
+        } else {
+            None
+        }
+    }
+}
+
 /// 1 つの型の名前（`int` / `Vec2`）。`Any`・`object`・合併型・型引数つきは入れない（`NotImplemented` を含みうる）。
 fn plain_type_name(ann: &str) -> bool {
     !matches!(ann, "Any" | "object") && ann.chars().all(|c| c.is_alphanumeric() || c == '_')
@@ -159,7 +194,7 @@ impl<'a> GenCtx<'a> {
         for (class, sym) in &candidates {
             let need_mut = self.fn_sigs[sym].param_mutabilities.first().copied().unwrap_or(true);
             let b_next = self.emit_class_guard(&oh, class, need_mut);
-            let (rd, rt) = self.emit_direct_method_call_typed(sym, class, object, &oh, ot, args, &arg_exprs);
+            let (rd, rt) = self.emit_direct_method_call_typed(sym, class, object, &oh, ot, args, &arg_exprs, None);
             self.store_result(&slot, ret, &rd, rt);
             self.br(&b_join);
             self.start_block(&b_next);
@@ -196,7 +231,7 @@ impl<'a> GenCtx<'a> {
         let b_join = self.fresh_blk();
         let b_slow = self.emit_class_guard(&lh, &class, false);
         let args = [CallArg::Positional(right.clone())];
-        let (rd, rdt) = self.emit_direct_method_call_typed(&sym, &class, left, &lh, lt, &args, &[(rv.clone(), rt)]);
+        let (rd, rdt) = self.emit_direct_method_call_typed(&sym, &class, left, &lh, lt, &args, &[(rv.clone(), rt)], None);
         self.store_result(&slot, ret, &rd, rdt);
         self.br(&b_join);
         self.start_block(&b_slow);

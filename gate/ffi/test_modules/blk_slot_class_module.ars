@@ -1,0 +1,88 @@
+class V:
+    mut x: float
+    mut y: float
+    fn dot(self, o: V) -> float:
+        ...
+    fn scale(mut self, k: float) -> None:
+        ...
+    fn __init__(mut self, x: float, y: float) -> None:
+        ...
+
+
+class B:
+    mut name: str
+    mut v: V
+    mut w: V
+    mut m: float
+    fn energy(self) -> float:
+        ...
+    fn cross(self) -> float:
+        ...
+    fn twice_energy(self) -> float:
+        ...
+    fn push(mut self, d: float) -> None:
+        ...
+    fn shrink(mut self, k: float) -> None:
+        ...
+    fn label_len(self) -> int:
+        ...
+    fn __init__(mut self, name: str, v: V, w: V, m: float) -> None:
+        ...
+
+
+class P:
+    mut x: float
+    mut y: float
+    fn __init__(mut self, x: float) -> None:
+        ...
+    fn __init__(mut self, x: float, y: float) -> None:
+        ...
+
+
+class Bp:
+    mut name: str
+    mut p: P
+    fn tot(self) -> float:
+        ...
+    fn tot_twice(self) -> float:
+        ...
+    fn __init__(mut self, name: str, p: P) -> None:
+        ...
+
+
+class Holder:
+    mut tag: str
+    mut b: B
+    fn __init__(mut self, tag: str, b: B) -> None:
+        ...
+
+
+fn energies(bs: list[B], k: int) -> float:
+    ...
+
+fn crosses(mut b: B, k: int) -> float:
+    ...
+
+fn twices(mut b: B, k: int) -> float:
+    ...
+
+fn pushes(mut b: B, k: int) -> float:
+    ...
+
+fn shrinks(mut b: B, k: int) -> float:
+    ...
+
+fn swaps(mut b: B, k: int) -> float:
+    ...
+
+fn label_lens(mut b: B, k: int) -> int:
+    ...
+
+fn tots(mut c: Bp, k: int) -> float:
+    ...
+
+fn tot_twices(mut c: Bp, k: int) -> float:
+    ...
+
+fn holder_energies(mut h: Holder, k: int) -> float:
+    ...

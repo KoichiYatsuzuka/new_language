@@ -24,6 +24,8 @@ impl TypeChecker {
                 continue;
             }
             let ctx = format!("default value of `{}` of `{func_name}`", p.name);
+            // 既定値がリストのリテラル・内包なら、作る並びの種類を仮引数の型で決める（2-4 の ②）
+            crate::type_check::infer::note_list_kind(expr, &declared);
             // ⚠ `mut` 引数でも既定値は**呼び元の記憶域ではない**ので拡大を許してよい
             //    （write-back の相手が居ない）。
             // 不一致は既定値の式を指す（3-3）。
@@ -88,9 +90,11 @@ impl TypeChecker {
     /// 書き分けると、`block_return` だけ直して `loop_yield` が漏れる形になる
     /// （実際に 3 地点とも別々に無検査だった）。
     ///
-    /// `expected` が `None` のとき（注釈なし・解決できない注釈・囲みが無い）は照合しない。
+    /// `expected` が `None` のとき（注釈なし・解決できない注釈・囲みが無い）は照合しない。`value` は値の式（`new_type` の値は
+    /// 値の部分を渡す印を付ける・object_memory_plan.md 2-9）。
     pub(super) fn check_block_expr_value(
         &mut self,
+        value: &Expr,
         got: &InferredType,
         expected: Option<InferredType>,
         keyword: &'static str,
@@ -103,7 +107,8 @@ impl TypeChecker {
         }
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
         let ctx = format!("value of `{keyword}`");
-        if self.check_expected(got, &expected, false, &ctx) {
+        // `new_type` の値（`Meter`）は値の部分を渡す（D-17・2-9）
+        if self.check_expected(got, &expected, false, &ctx) || self.accept_as_base(value, got, &expected) {
             return;
         }
         self.report_error(StaticTypeError {

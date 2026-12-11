@@ -1,0 +1,20 @@
+# owned_receiver.ar — 番地で持つ値をメソッドの受け手にするコンパイル済みの関数（object_memory_plan.md 3-10 の ⅷ）
+# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+import test_modules.owned_receiver_module as m
+from ..lib.check import check_eq
+
+# i = 0..2: v.dot = (2i + 2) * 0.5 = i + 1・b.weight = 3 * 2 + 2 = 8
+check_eq(m.local_calls(3), (1.0 + 2.0 + 3.0) + 8.0 * 3.0, "locals as receivers")
+# let_param_call: (4 + 2) * 2・mut_param_call: w = 2.5, at.x = 1.5 → 4.0・呼ぶ側の b.w は 2.5
+check_eq(m.pass_calls(4), 12.0 + 4.0 + 2.5, "parameters as receivers")
+# VM から呼ぶ（番地は渡らない）
+mut b = m.Node("vm", m.V(1.0, 0.0), 1.0)
+check_eq(m.mut_param_call(b, 0.5), 1.5 + 1.5, "a mut parameter called from the VM")
+check_eq([b.w, b.at.x], [1.5, 1.5], "the caller sees the writes")
+check_eq(m.per_of(4), 2, "a method that may raise")
+mut errs: list[str] = []
+try:
+    m.per_of(0)
+except ZeroDivisionError as e:
+    errs.append("zero")
+check_eq(errs, ["zero"], "the error from the receiver's method")

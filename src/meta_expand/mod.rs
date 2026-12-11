@@ -26,7 +26,6 @@
 // ⚠ `code:` は `Op::MakeCode` / `Op::Const`、`quote` は `Op::Return` に落ちる
 //   （`src/vm/compiler/`）。⇒ 展開器のためだけの評価器は要らない。
 
-use std::rc::Rc;
 
 mod modules;
 mod monomorph;
@@ -306,7 +305,7 @@ pub fn code_shift(lines: &[CodeLine], delta: i32) -> Result<Vec<CodeLine>, Strin
 pub fn code_lines_as_values(lines: &[CodeLine]) -> Vec<Value> {
     lines
         .iter()
-        .map(|l| Value::Code(Rc::new(vec![l.clone()])))
+        .map(|l| Value::Code(crate::interpreter::value::ShRc::new(vec![l.clone()])))
         .collect()
 }
 
@@ -732,7 +731,7 @@ impl Expander {
         self.interp.exec(&as_fn)?;
         if *is_placing {
             if let Some(Value::Function(f)) = self.interp.vm_load_name(name) {
-                self.placing_fns.push(f);
+                self.placing_fns.push(f.rc().clone());
             }
         }
         Ok(())
@@ -779,7 +778,7 @@ impl Expander {
         callee: Value,
         name: &str,
         args: Vec<Value>,
-    ) -> Result<Rc<Vec<CodeLine>>, String> {
+    ) -> Result<crate::interpreter::value::ShRc<Vec<CodeLine>>, String> {
         let evaled: Vec<(Option<String>, Value, bool)> =
             args.into_iter().map(|v| (None, v, false)).collect();
         self.last_expanded = Some(name.to_string());
@@ -787,7 +786,7 @@ impl Expander {
         //   ⚠⚠ **呼んだ後は必ず下ろす。** 入口の手前で失敗すると（引数の数違いなど）旗が
         //   立ったまま残り、次に式の中から呼ばれた配置メタ関数が素通りしてしまう。
         let armed = matches!(&callee, Value::Function(f)
-            if self.placing_fns.iter().any(|p| std::rc::Rc::ptr_eq(p, f)));
+            if self.placing_fns.iter().any(|p| std::rc::Rc::ptr_eq(p, f.rc())));
         if armed {
             self.interp
                 .meta_assign_main_global(PLACING_ARMED, Value::Bool(true))

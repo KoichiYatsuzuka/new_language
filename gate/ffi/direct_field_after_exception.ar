@@ -69,6 +69,33 @@ check("no_error writes as before", m.no_error(e2, [1, 2]), 3.5)
 check("no_error leaves y", e2.y, 3.5)
 check("no_error leaves x", e2.x, 0.5)
 
+mut f = m.P(5.0)
+msg = ""
+try:
+    m.after_call(f)
+except AttributeError as e:
+    msg = str(e)
+if msg == "":
+    raise ValueError("after_call: expected an AttributeError")
+check("after_call does not write after the error", f.y, 1.0)
+
+# 2 つ目の要素は x を持たない: 1 つ目だけ書き、2 つ目と 3 つ目は書かない（VM は 2 つ目で例外を投げる）
+mut g0 = m.P(5.0)
+g0.x = 1.0
+mut g2 = m.P(5.0)
+g2.x = 3.0
+mut gs: list[m.P] = [g0, m.P(5.0), g2]
+msg = ""
+try:
+    m.loop_after_error(gs)
+except AttributeError as e:
+    msg = str(e)
+if msg == "":
+    raise ValueError("loop_after_error: expected an AttributeError")
+check("loop_after_error writes the first element", gs[0].y, 2.0)
+check("loop_after_error does not write the failing element", gs[1].y, 5.0)
+check("loop_after_error does not write after the error", gs[2].y, 5.0)
+
 # ── 出力を照らす ──
 check_output([
     "after_read raised: 'P' object has no attribute 'x'",
@@ -81,5 +108,9 @@ check_output([
     "no_error writes as before OK",
     "no_error leaves y OK",
     "no_error leaves x OK",
+    "after_call does not write after the error OK",
+    "loop_after_error writes the first element OK",
+    "loop_after_error does not write the failing element OK",
+    "loop_after_error does not write after the error OK",
     "",
 ], "direct_field_after_exception")

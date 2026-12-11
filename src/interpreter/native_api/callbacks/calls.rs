@@ -306,15 +306,23 @@ pub(super) extern "C" fn ar_fn_typed_ptr(fn_h: i64, shape: i64) -> usize {
 }
 
 /// field 105（speed_plan.md 2-12）: typed 変種の例外を積む（既に誤りがあれば上書きしない）。
+/// 例外の名前が組み込みの例外なら、その記述と文面で積む（object_memory_plan.md 3-20 の ⅰ）。typed 変種が書くのは組み込みの例外だけ
+/// （`emit_typed_raise` の `SIMPLE`・数学の組み込み関数の定義域・cpp の中継の `OverflowError`）。
+/// ⚠ 文面は写す。`ErrSlot` の文字列は呼ばれた側の DLL の定数で、積んだ誤りはその DLL より長く生きうる（インタープリターへ渡すのは
+///   入口へ戻ってから）。誤りの道なので写す費用は問わない。
+/// ⚠ 組み込みの例外でない名前（空・知らない名前）は、以前と同じ `"<型>: <文>"` の文字列で積む（空の名前は `RuntimeError`）。
 pub(super) extern "C" fn ar_typed_error(err: *const ErrSlot) {
     // SAFETY: 生成コードのスタックの `ErrSlot`（文字列は DLL の定数）。
-    let msg = unsafe { &*err }.to_error_string();
-    with_state(|s| {
-        let mut st = s.borrow_mut();
-        if st.error.is_none() {
-            st.error.set(msg);
-        }
+    let slot = unsafe { &*err };
+    let builtin = slot.type_name().filter(|n| {
+        crate::type_check::names::BUILTIN_EXCEPTIONS.iter().any(|(b, _)| b == n)
     });
+    let Some(name) = builtin else {
+        set_argument_error(slot.to_error_string());
+        return;
+    };
+    let text = slot.message();
+    crate::interpreter::native_api::set_builtin_error(&name, text.into());
 }
 
 /// field 32（以前に生成された `.arc` と中継コードが使う）。値渡しの複製はしない（引数の可変性が分からない）。
@@ -496,6 +504,8 @@ fn arena_arg(st: &NativeCallState, raw: i64, lit: bool) -> Option<&Value> {
 
 /// field 101（speed_plan.md 2-4）: `xs.append(v)`。受け手が `list` でなければ（静的な型と違う値）名前の入口へ渡す。
 /// 値の複製は VM と同じ（`copy_for_store`）。作りたての欄（`fresh`）の値は取り出すので、誰とも共有していなければ写さない。
+/// `fresh`: 0 = ふつうの値、1 = 作りたての値（欄から取り出す）、2 = 生成の式の結果（作りたてで、入れ子の値まで共有していなければ
+/// 格納の走査を省く・3-1 の ⅳ の ①。前の exe は 1 と同じに扱う）。
 pub(super) extern "C" fn ar_list_push(list_h: i64, item_h: i64, fresh: i32) {
     let (has_err, list, interp_ptr) = with_state(|s| {
         let st = s.borrow();
@@ -506,15 +516,162 @@ pub(super) extern "C" fn ar_list_push(list_h: i64, item_h: i64, fresh: i32) {
         (st.error.is_some(), list, st.interp_ptr)
     });
     if has_err { return; }
-    let fresh = if fresh != 0 { 0b10 } else { 0 };
     match list {
-        Some(items) if !interp_ptr.is_null() => {
-            let item = arg_value(&item_h, 0, fresh);
-            let copied = unsafe { &*interp_ptr }.copy_for_store(item);
-            items.borrow_mut().push(copied);
-        }
+        Some(items) if !interp_ptr.is_null() => push_item_into(&items, item_h, fresh, interp_ptr),
         _ => {
+            let fresh = if fresh != 0 { 0b10 } else { 0 };
             call_method_common(list_h, "append", &item_h, 1, Some(u32::MAX), None, fresh);
+        }
+    }
+}
+
+/// [`ar_list_push`] の本体: 値のハンドル `item_h` を、VM と同じ複製（`copy_for_store`）でリスト `items` の末尾へ入れる。
+/// `fresh` は field 101 と同じ（0 / 1 / 2）。`interp_ptr` は空でないこと。
+fn push_item_into(items: &crate::interpreter::value::ListRef, item_h: i64, fresh: i32, interp_ptr: *mut crate::interpreter::Interpreter) {
+    let item = arg_value(&item_h, 0, if fresh != 0 { 0b10 } else { 0 });
+    push_value_into(items, item, fresh == 2, interp_ptr);
+}
+
+/// [`push_item_into`] の値を受け取った後: `built`（生成の結果）で入れ子まで共有していなければ写さずに、ほかは VM と同じ複製
+/// （`copy_for_store`）で入れる。`interp_ptr` は空でないこと。
+fn push_value_into(
+    items: &crate::interpreter::value::ListRef,
+    item: Value,
+    built: bool,
+    interp_ptr: *mut crate::interpreter::Interpreter,
+) {
+    let copied = if built && crate::interpreter::Interpreter::is_fresh_construct_unshared(&item) {
+        crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &item, true);
+        item
+    } else {
+        unsafe { &*interp_ptr }.copy_for_store(item)
+    };
+    items.borrow_mut().push(copied);
+}
+
+/// 生成コードが渡す欄の番地（`slot`・空でない）が持つ `list` の参照を足した写し（`Value::List`）。
+///
+/// # Safety
+/// `slot` は、表で確かめた欄を持つクラスのインスタンスの、初期化済みの `list` の欄の番地（[`crate::interpreter::value::SlotKind::List`]）で、
+/// インスタンスは呼び出しの間生きていること（受け手のハンドルがアリーナにある）。
+unsafe fn list_at(slot: *const u8) -> crate::interpreter::value::ListRef {
+    // SAFETY: 呼ぶ側の約束
+    unsafe { (*(slot as *const crate::interpreter::value::ListRef)).clone() }
+}
+
+/// field 135（object_memory_plan.md 3-1 の ⅴ の ①）: `<obj>.<f>.append(v)`（`f` は欄を持つクラスの `list` の欄）。`slot` が空でなければ
+/// 欄の番地で、リストをアリーナに積まずに入れる（値の扱いは field 101 と同じ）。空なら `list_h`（生成コードが今までの読み出しで得た
+/// `<obj>.<f>` のハンドル）で field 101 と同じ。⚠ 写しの `__copy__` が利用者のコードを動かしうるので、欄のリストは参照を足して持つ
+/// （その間に欄が書き換えられても、入れる先は読んだときのリスト）。
+pub(super) extern "C" fn ar_list_push_at(slot: *const u8, list_h: i64, item_h: i64, fresh: i32) {
+    if slot.is_null() {
+        return ar_list_push(list_h, item_h, fresh);
+    }
+    let (has_err, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.interp_ptr)
+    });
+    if has_err { return; }
+    // SAFETY: 生成コードは表で確かめた塊の、初期化の印が立った `list` の欄だけを渡す
+    let items = unsafe { list_at(slot) };
+    if interp_ptr.is_null() {
+        let lh = push_handle(Value::List(items));
+        let fresh = if fresh != 0 { 0b10 } else { 0 };
+        call_method_common(lh, "append", &item_h, 1, Some(u32::MAX), None, fresh);
+        return;
+    }
+    push_item_into(&items, item_h, fresh, interp_ptr);
+}
+
+/// field 146（object_memory_plan.md 3-10 の ⅴ）: `xs.append(C(..))` / `x.f.append(C(..))`（`xs` は `list[C]`）で、生成コードがアリーナに
+/// 積まずに作ったインスタンスの持っている番地 `p` の参照を受け取って入れる（参照の数は変えない・生成コードは以後 `p` を持たない）。
+/// 値の扱いは field 101 / 135 に生成の結果（2）を渡したときと同じ。`slot` が空でなければ欄の番地（field 135）、空なら `list_h`（field 101）。
+/// 誤りが積まれていれば何もせずに参照を放す。
+/// field 147（object_memory_plan.md 3-10 の ⅺ）: インスタンスの番地 `p`（生きている物・参照は受け取らない）の値を、VM のフィールドへの
+/// 格納と同じ規則で写し（`Interpreter::store_copy`・変数の値は誰かが持つので写す）、写しの持っている番地を返す。インタープリターの状態は
+/// 使わない。誤りが積まれていれば何もせずに空（生成コードは今までの道へ回り、そこで何もしない）。
+pub(super) extern "C" fn ar_copy_for_store(p: *mut u64) -> *mut u64 {
+    use crate::interpreter::value::owned_addr::{self, HeapKind};
+    if p.is_null() || with_state(|s| s.borrow().error.is_some()) {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: 生成コードは生きているインスタンスの番地だけを渡す。値は参照を 1 つ足して作る
+    let Some(v) = (unsafe { owned_addr::to_value(p, HeapKind::Instance) }) else {
+        unreachable!("an instance address always becomes a value")
+    };
+    match crate::interpreter::Interpreter::store_copy(v) {
+        crate::interpreter::Value::Instance(r) => r.into_block(),
+        other => unreachable!("a copy of an instance is an instance: {other:?}"),
+    }
+}
+
+/// field 160（object_memory_plan.md 3-14 の ⅲ）: 生成の引数の、番地で持つ数の `list` のローカルの塊の番地 `p`（生きている物・参照は受け取らない）
+/// の写しを作り、持っている番地を返す。合成した `__init__` がその引数を `list` の欄へ格納するときの値と同じ: 名前の値は誰かが持つので、束縛
+/// （`let` の仮引数へ `mut` の値）か格納（共有している値）のどちらかが写す（`Interpreter::store_auto_init`）。数の並びは `__copy__` も凍った印も
+/// 持たないので、写しは `deep_copy_unfrozen`（`copy_value_uncounted` の既定の道）と同じ。インタープリターの状態は使わない。誤りが積まれていれば
+/// 何もせずに空（生成コードは今までの道へ回り、そこで何もしない）。写しきれなければ（メモリ不足）同じ文面の誤りを積んで空。
+pub(super) extern "C" fn ar_copy_num_list(p: *mut u64) -> *mut u64 {
+    use crate::interpreter::value::owned_addr::{self, HeapKind};
+    if p.is_null() || with_state(|s| s.borrow().error.is_some()) {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: 生成コードは生きている数の `list` の塊の番地だけを渡す。値は参照を 1 つ足して作る
+    let Some(v) = (unsafe { owned_addr::to_value(p, HeapKind::List) }) else {
+        unreachable!("a list address always becomes a value")
+    };
+    let copied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::interpreter::Interpreter::deep_copy_unfrozen(v)));
+    match copied {
+        Ok(crate::interpreter::Value::List(r)) => r.into_block(),
+        Ok(other) => unreachable!("a copy of a list is a list: {other:?}"),
+        Err(_) => {
+            with_state(|s| s.borrow_mut().error.set("MemoryError: insufficient memory for copy".to_string()));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// field 148（object_memory_plan.md 3-11）: 並びの種類 `elem`（`ListElemKind` の番号）の空の `list` を、要素 `cap` 個分の領域を先に取って作り、
+/// 持っている番地（参照を 1 つ持つ）を返す。インタープリターの状態は使わない。誤りが積まれていれば何もせずに空。
+pub(super) extern "C" fn ar_alloc_list(elem: i32, cap: i64) -> *mut u64 {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return std::ptr::null_mut();
+    }
+    let kind = u8::try_from(elem).map_or(crate::ast::ListElemKind::Val, crate::ast::ListElemKind::from_u8);
+    let data = crate::interpreter::value::ListData::with_kind(kind, usize::try_from(cap).unwrap_or(0));
+    crate::interpreter::value::ListRef::from_data(data).into_block()
+}
+
+pub(super) extern "C" fn ar_list_push_owned(slot: *const u8, list_h: i64, p: *mut u64) {
+    use crate::interpreter::value::owned_addr::{self, HeapKind};
+    // SAFETY: 生成コードは持っている番地だけを渡し、以後使わない
+    let Some(item) = (unsafe { owned_addr::take_value(p, HeapKind::Instance) }) else {
+        unreachable!("an instance address always becomes a value")
+    };
+    let (has_err, list, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        let list = match slot.is_null() {
+            true => match st.arena.get(list_h as usize) {
+                Some(Value::List(rc)) => Some(rc.clone()),
+                _ => None,
+            },
+            // SAFETY: 生成コードは表で確かめた塊の、初期化の印が立った `list` の欄だけを渡す
+            false => Some(unsafe { list_at(slot) }),
+        };
+        (st.error.is_some(), list, st.interp_ptr)
+    });
+    if has_err {
+        return;
+    }
+    match list {
+        Some(items) if !interp_ptr.is_null() => push_value_into(&items, item, true, interp_ptr),
+        // 今までの名前の呼び出しへ（値をアリーナに積んで渡す・field 101 と同じ）
+        list => {
+            let lh = match list {
+                Some(items) => push_handle(Value::List(items)),
+                None => list_h,
+            };
+            let item_h = push_handle(item);
+            call_method_common(lh, "append", &item_h, 1, Some(u32::MAX), None, 0b10);
         }
     }
 }
@@ -528,16 +685,38 @@ pub(super) extern "C" fn ar_list_push_num(list_h: i64, bits: i64, kind: i32) {
             return true;
         }
         match st.arena.get(list_h as usize) {
-            Some(Value::List(rc)) => {
-                rc.borrow_mut().push(v());
-                true
-            }
+            // 並びに入らない数（型の穴）は名前の呼び出しへ（そちらが誤りにする）
+            Some(Value::List(rc)) => rc.borrow_mut().try_push(v()).is_ok(),
             _ => false,
         }
     });
     if !done {
         let h = push_handle(v());
         call_method_common(list_h, "append", &h, 1, Some(u32::MAX), None, 0);
+    }
+}
+
+/// field 134（object_memory_plan.md 3-1 の ⅴ の ①）: `<obj>.<f>.append(<数>)`（`f` は欄を持つクラスの `list` の欄）。`slot` が空でなければ
+/// 欄の番地で、リストをアリーナに積まずに数を入れる。空なら `list_h`（今までの読み出しで得たハンドル）で field 102 と同じ。
+/// 並びに入らない数（型の穴）は、リストを積んで名前の呼び出しへ（field 102 と同じく、そちらが誤りにする）。
+pub(super) extern "C" fn ar_list_push_num_at(slot: *const u8, list_h: i64, bits: i64, kind: i32) {
+    if slot.is_null() {
+        return ar_list_push_num(list_h, bits, kind);
+    }
+    let v = || if kind == 1 { Value::Float(f64::from_bits(bits as u64)) } else { Value::Int(bits) };
+    let done = with_state(|s| {
+        if s.borrow().error.is_some() {
+            return true;
+        }
+        // SAFETY: 生成コードは表で確かめた塊の、初期化の印が立った `list` の欄だけを渡す。数を入れるだけで利用者のコードは動かない
+        let items = unsafe { &*(slot as *const crate::interpreter::value::ListRef) };
+        items.borrow_mut().try_push(v()).is_ok()
+    });
+    if !done {
+        // SAFETY: 上と同じ
+        let lh = push_handle(Value::List(unsafe { list_at(slot) }));
+        let h = push_handle(v());
+        call_method_common(lh, "append", &h, 1, Some(u32::MAX), None, 0);
     }
 }
 
@@ -586,13 +765,13 @@ fn call_method_common(
 
     // Native dispatch: check NATIVE_METHODS table first.
     if let Value::Instance(ref inst_rc) = obj {
-        let native = crate::interpreter::native_api::lookup_native_method(inst_rc.borrow().class.class_id, name);
+        let native = crate::interpreter::native_api::lookup_native_method(inst_rc.borrow().class_desc(), name);
         let fn_ptr = native.map(|(ptr, _)| ptr);
         // 値渡しの複製（mask があるとき）に要る呼ばれた側の仮引数の可変性。オーバーロードがあれば
         // どれが呼ばれるか分からないので、ネイティブへ直行せずインタープリタの振り分けへ回す。
         let callee_params: Option<Vec<bool>> = match (mut_mask, fn_ptr) {
             (Some(_), Some(_)) => {
-                let cls = inst_rc.borrow().class.clone();
+                let cls = inst_rc.borrow().class().clone();
                 match cls.methods.get(name) {
                     Some(ov) if ov.len() == 1 => Some(ov[0].params.iter().map(|p| p.mutable).collect()),
                     _ => None,
@@ -603,7 +782,7 @@ fn call_method_common(
         // ⚠ 個数が宣言と合わない（既定値を省いた・1-11）呼び出しはインタープリタの振り分けへ回す（宣言どおりに束縛
         //   する）。生成した `_tl` は渡された個数を見ずに仮引数の数だけ読むので、直行すると引数の配列の外を読む。
         let arity_ok = {
-            let cls = inst_rc.borrow().class.clone();
+            let cls = inst_rc.borrow().class().clone();
             match cls.methods.get(name) {
                 Some(ov) if ov.len() == 1 => ov[0].params.len() == n_args as usize + 1,
                 _ => false,
@@ -679,7 +858,7 @@ fn call_method_common(
                 return TL_NONE;
             }
             let Some((_, globals)) = native else { unreachable!("`ptr` comes from `native`") };
-            let class = inst_rc.borrow().class.clone();
+            let class = inst_rc.borrow().class().clone();
             let prev = unsafe { &mut *interp_ptr }.enter_native_method(globals, class);
             let r = unsafe {
                 let func: unsafe extern "C" fn(*const i64, i32) -> i64 = std::mem::transmute(ptr);

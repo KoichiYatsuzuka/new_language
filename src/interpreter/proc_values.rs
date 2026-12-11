@@ -10,9 +10,7 @@
 // ⚠ 以前は数値・文字列・bool・None・リスト（js-proc だけ）しか運べず、dict / tuple / set / bytes は TypeError
 //   （2-1・2-3 で黙って null にしていたのを止めた段階）だった。`Ptr` は別プロセスでは意味が無いので TypeError。
 
-use std::cell::RefCell;
 use std::path::Path;
-use std::rc::Rc;
 
 use super::value::{DictData, TupleData};
 use super::Value;
@@ -68,7 +66,7 @@ pub(crate) fn encode(v: &Value, peer: &Peer) -> Result<serde_json::Value, Encode
         Value::Bool(b) => serde_json::json!({"t": "b", "v": b}),
         Value::Str(s) => serde_json::json!({"t": "s", "v": &**s}),
         Value::None => serde_json::json!({"t": "n"}),
-        Value::List(rc) => serde_json::json!({"t": "a", "v": all(&rc.borrow())?}),
+        Value::List(rc) => serde_json::json!({"t": "a", "v": rc.borrow().with_slice(|xs| all(xs))?}),
         Value::Tuple(td) => serde_json::json!({"t": "u", "v": all(td.all_values())?}),
         Value::Set(rc) => serde_json::json!({"t": "e", "v": all(&rc.borrow())?}),
         Value::Dict(rc) => {
@@ -125,7 +123,7 @@ pub(crate) fn decode_float(v: Option<&serde_json::Value>) -> Option<f64> {
 
 /// 受け取った要素から tuple を作る。
 pub(crate) fn make_tuple(items: Vec<Value>) -> Value {
-    Value::Tuple(Rc::new(TupleData::new(items)))
+    Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(items)))
 }
 
 /// 受け取ったキーと値の組から dict を作る。キーにできない値（None / NaN …）は TypeError。
@@ -134,7 +132,7 @@ pub(crate) fn make_dict(pairs: Vec<(Value, Value)>) -> Result<Value, String> {
     for (k, v) in pairs {
         crate::interpreter::Interpreter::dict_set_pure(&mut dict, k, v)?;
     }
-    Ok(Value::Dict(Rc::new(RefCell::new(dict))))
+    Ok(Value::Dict(crate::interpreter::DictRef::new(dict)))
 }
 
 /// 受け取った要素から set を作る（等しい要素は 1 つにする）。set に入れられない値は TypeError。
@@ -155,7 +153,7 @@ pub(crate) fn make_set(items: Vec<Value>) -> Result<Value, String> {
             out.push(v);
         }
     }
-    Ok(Value::Set(Rc::new(RefCell::new(out.into()))))
+    Ok(Value::Set(crate::interpreter::SetRef::new(out.into())))
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -229,7 +227,7 @@ mod tests {
     /// コンテナは中身ごとコピーし、Ptr は別プロセスでは意味が無いので送らない（5-2・D-5）。
     #[test]
     fn encodes_containers_and_rejects_pointers() {
-        let list = Value::List(Rc::new(RefCell::new(vec![Value::Int(1), Value::Float(f64::NAN)])));
+        let list = Value::List(crate::interpreter::ListRef::new(vec![Value::Int(1), Value::Float(f64::NAN)]));
         let j = encode(&list, &Peer::Js).unwrap();
         assert_eq!(j, serde_json::json!({"t": "a", "v": [{"t": "i", "v": 1}, {"t": "f", "v": "NaN"}]}));
         let t = make_tuple(vec![Value::Int(1), Value::str("x")]);

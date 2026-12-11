@@ -15,7 +15,7 @@ fn extract_list_elem_type(ann: &str) -> Option<&str> {
 pub(crate) fn element_type_name(val: &Value) -> String {
     match val {
         Value::None => "NoneType".to_string(),
-        Value::Instance(inst) => inst.borrow().class.name.clone(),
+        Value::Instance(inst) => inst.borrow().class().name.clone(),
         Value::CsObject(o) => o.class_name.clone(),
         other => runtime_type_name(other).to_string(),
     }
@@ -136,7 +136,7 @@ pub(crate) fn primitive_ann_matches(ann: &str, val: &Value) -> Option<bool> {
             | Value::GeneratorFn(_)
             | Value::NativeFunction(_)
             | Value::JsProcFn(_) => true,
-            Value::Instance(inst) => inst.borrow().class.methods.contains_key("__call__"),
+            Value::Instance(inst) => inst.borrow().class().methods.contains_key("__call__"),
             Value::Class(cls) => cls.methods.contains_key("__call__"),
             _ => false,
         },
@@ -418,7 +418,7 @@ impl Interpreter {
                     let inst = inst_rc.borrow();
                     required
                         .iter()
-                        .all(|m| inst.class.field_index.contains_key(m.as_str()) || inst.class.methods.contains_key(m))
+                        .all(|m| inst.class().field_index.contains_key(m.as_str()) || inst.class().methods.contains_key(m))
                 }
                 // CPython の物は CPython 3.12 の `isinstance(x, Protocol)` と同じく、属性を静的に引く（6-6）
                 Value::PyObject(h) => {
@@ -474,7 +474,7 @@ impl Interpreter {
                 // 名前空間を通した型名（`cp.Person`）
                 type_name.contains('.')
                     && self.dotted_class(type_name).is_some_and(|cls| {
-                        std::rc::Rc::ptr_eq(&cls, &o.class) || cls.class_id == o.class.class_id
+                        std::rc::Rc::ptr_eq(&cls, o.class.rc()) || cls.desc == o.class.desc
                     })
             }
             _ => false,
@@ -482,7 +482,7 @@ impl Interpreter {
     }
 
     /// インスタンスの `value_is_type`（答えと決まり方）。**名前が protocol でないとき**だけ呼ぶ。
-    pub(crate) fn instance_is_type(&self, inst: &std::rc::Rc<std::cell::RefCell<crate::interpreter::InstanceData>>, type_name: &str) -> TypeAnswer {
+    pub(crate) fn instance_is_type(&self, inst: &crate::interpreter::InstRef, type_name: &str) -> TypeAnswer {
         debug_assert!(!self.protocol_required_members.contains_key(type_name));
         // 組み込みの型の名前（`object` / `function` …）は、値の種類とクラスのメンバーだけで決まる
         match primitive_ann_matches(type_name, &Value::Instance(inst.clone())) {
@@ -492,28 +492,28 @@ impl Interpreter {
     }
 
     /// インスタンスのクラスが `type_name` か（`value_is_type` のインスタンスの腕・組み込みの型でも protocol でもない名前）。
-    fn instance_class_is(&self, inst_rc: &std::rc::Rc<std::cell::RefCell<crate::interpreter::InstanceData>>, type_name: &str) -> TypeAnswer {
+    fn instance_class_is(&self, inst_rc: &crate::interpreter::InstRef, type_name: &str) -> TypeAnswer {
         use TypeAnswer::{Bound, Fixed};
         let inst = inst_rc.borrow();
         // ⚠ 単相化したクラスは `name` がテンプレートの名前（`Stack`）なので、`is Stack` は
         //   どの具体化にも真、`is Stack[int]` は具体化の名前で見る（フェーズ10 10-10）。
         // 基底・`Exception`（すべての例外の基底・10-19）は `ClassValue::is_a` で見る。
-        if inst.class.is_a(type_name) || inst.class.instance_name.as_deref() == Some(type_name) {
+        if inst.class().is_a(type_name) || inst.class().instance_name.as_deref() == Some(type_name) {
             // ⚠ 自分の名前で一致したときは、その名前を今の場所で引いたクラスと同じクラスか見る（known_bugs.md #30・
             //   `ar_method_guard` と同じ照合）。実行時のクラスの名前はモジュールで修飾しないので、名前だけだと
             //   モジュールの `V` と本体の同じ名前の `V` が区別できず、`x is V` / `mustbe V` / `is V:` の腕 /
             //   `except V` が別のクラスを通していた。基底（`is LookupError`）・`Exception` での一致は名前のまま。
-            let own = inst.class.name == type_name || inst.class.instance_name.as_deref() == Some(type_name);
-            if !own || self.defined_here(&inst.class) {
+            let own = inst.class().name == type_name || inst.class().instance_name.as_deref() == Some(type_name);
+            if !own || self.defined_here(&inst.class()) {
                 return Fixed(true);
             }
-            return Bound(!self.names_another_class(&inst.class, type_name) || inst.class.bases.iter().any(|b| b == type_name));
+            return Bound(!self.names_another_class(&inst.class(), type_name) || inst.class().bases.iter().any(|b| b == type_name));
         }
         // モジュールのクラス（`tags.Tag`・10-8）。
         if !type_name.contains('.') {
             return Fixed(false);
         }
-        if Self::qualified_class_matches(&inst.class, type_name) {
+        if Self::qualified_class_matches(&inst.class(), type_name) {
             return Fixed(true);
         }
         // 書いたとおりの別名（`t.Tag`）は名前空間を引いて、同じクラスか・その派生か見る。
@@ -524,10 +524,10 @@ impl Interpreter {
             Some(Value::Class(c)) => c,
             // 別名を通したテンプレート（`x is m.Box`）は、どの具体化にも真（素の `is Box` と同じ・known_bugs.md #39）。
             // ⚠ 以前は `dotted_class` がテンプレートを返さず、いつも偽だった。
-            Some(Value::TemplateClass(t)) => return Bound(self.is_instantiation_of(&inst_rc.borrow().class, &t)),
+            Some(Value::TemplateClass(t)) => return Bound(self.is_instantiation_of(&inst_rc.borrow().class(), &t)),
             _ => return Bound(false),
         };
-        if Self::same_class(&inst_rc.borrow().class, &target) {
+        if Self::same_class(&inst_rc.borrow().class(), &target) {
             return Bound(true);
         }
         // ⚠ 基底（Python のクラスの継承・`d is z.Animal`）。祖先は修飾名で `bases` に載っている
@@ -536,13 +536,13 @@ impl Interpreter {
             Some(m) => format!("{m}.{}", target.name),
             None => target.name.clone(),
         };
-        Bound(inst_rc.borrow().class.is_a(&qualified))
+        Bound(inst_rc.borrow().class().is_a(&qualified))
     }
 
     /// `class` が今の大域のモジュールで定義した（組み込みでない）クラスか。
     fn defined_here(&self, class: &crate::interpreter::ClassValue) -> bool {
         let here = self.global_module_names.get(self.cur_globals as usize).and_then(|n| n.as_deref());
-        class.module_name.as_deref() == here && !crate::interpreter::value::is_builtin_class_id(class.class_id)
+        class.module_name.as_deref() == here && !class.desc.is_builtin()
     }
 
     /// 裸の名前 `name` を今の大域で引くと、`class` とは別のクラスか（known_bugs.md #30）。
@@ -590,22 +590,22 @@ impl Interpreter {
             && class.module_name.as_deref() == tmpl.module_name.as_deref()
     }
 
-    /// 今の大域（`scopes[0]`）で `name` に束縛されたクラスの `class_id`（クラスでなければ `None`）。
+    /// 今の大域（`scopes[0]`）で `name` に束縛されたクラスの記述（クラスでなければ `None`）。
     /// コンパイル済みコードのガード（`ar_method_guard`）が使う。⚠ ローカルの枠は見ない（`names_another_class` と同じ理由）。
-    pub(crate) fn global_class_id(&self, name: &str) -> Option<u32> {
+    pub(crate) fn global_class_desc(&self, name: &str) -> Option<crate::interpreter::ClassPtr> {
         self.scopes[0].get(name).and_then(|var| {
             var.with_value(|v| match v {
-                Value::Class(cls) => Some(cls.class_id),
+                Value::Class(cls) => Some(cls.desc),
                 _ => None,
             })
         })
     }
 
-    /// `class` が、名前で引いたクラス `target` と同じクラスか: `class_id` が同じか、`class` が enum のメンバーの
-    /// クラスで `target` がその enum（`build_enum_classes` はメンバーごとに別のクラスを作るので `class_id` が違う。
+    /// `class` が、名前で引いたクラス `target` と同じクラスか: クラスの記述が同じか、`class` が enum のメンバーの
+    /// クラスで `target` がその enum（`build_enum_classes` はメンバーごとに別のクラスを作るので記述が違う。
     /// 同じモジュールの同じ名前の enum かで見る）。
     pub(crate) fn same_class(class: &crate::interpreter::ClassValue, target: &crate::interpreter::ClassValue) -> bool {
-        target.class_id == class.class_id
+        target.desc == class.desc
             || class.enum_of.as_ref().is_some_and(|e| {
                 target.enum_of.is_none() && &target.name == e && target.module_name == class.module_name
             })
@@ -631,7 +631,7 @@ impl Interpreter {
 
     /// `a.b`（名前空間を通した名前）が指す値。引けなければ `None`（7-27・Python のモジュールの名前空間を引く）。
     /// ⚠ 評価コア（`native` なし）でも使う（別名で書いたテンプレート `m.Box`・known_bugs.md #39）。
-    fn dotted_value(&self, path: &str) -> Option<Value> {
+    pub(crate) fn dotted_value(&self, path: &str) -> Option<Value> {
         let mut parts = path.split('.');
         let mut cur = self.get_val(parts.next()?)?;
         for seg in parts {
@@ -646,7 +646,7 @@ impl Interpreter {
     /// `t.Tag`（名前空間を通した型名）が指すクラス（10-8）。引けなければ `None`。
     fn dotted_class(&self, type_name: &str) -> Option<std::rc::Rc<crate::interpreter::ClassValue>> {
         match self.dotted_value(type_name)? {
-            Value::Class(c) => Some(c),
+            Value::Class(c) => Some(c.rc().clone()),
             _ => None,
         }
     }
@@ -675,7 +675,7 @@ impl Interpreter {
             Value::NativeFunction(n) => format!("function({})", n.fn_name),
             Value::Ptr(p) => format!("Ptr[{}]", p.elem_type()),
             Value::Class(c) => format!("class({})", c.name),
-            Value::Instance(i) => i.borrow().class.name.clone(),
+            Value::Instance(i) => i.borrow().class().name.clone(),
             Value::CsObject(o) => o.class_name.clone(),
             Value::Slice(_) => "slice".to_string(),
             // Python のオブジェクトはそのクラスの名前（`mustbe` の誤りに出す・7-27）

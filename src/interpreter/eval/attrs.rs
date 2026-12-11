@@ -1,7 +1,6 @@
 // eval/attrs.rs — 属性アクセス・代入: メンバーアクセス可能性の検査、get_attr_val / set_attr_val / attr_assign。
 
 use {
-    std::cell::RefCell, std::rc::Rc,
     crate::ast::{Accessibility, Expr},
     crate::interpreter::{
         Interpreter, Value,
@@ -167,7 +166,7 @@ impl Interpreter {
     pub(crate) fn descriptor_kind(v: &Value) -> Option<bool> {
         let Value::Instance(i) = v else { return None };
         let inst = i.borrow();
-        let methods = &inst.class.methods;
+        let methods = &inst.class().methods;
         methods
             .contains_key("__get__")
             .then(|| methods.contains_key("__set__") || methods.contains_key("__delete__"))
@@ -183,7 +182,7 @@ impl Interpreter {
     /// CPython と同じ `AttributeError: __set__`。
     fn descriptor_set(&mut self, desc: Value, instance: Value, value: Value) -> Result<(), String> {
         let has_set =
-            matches!(&desc, Value::Instance(d) if d.borrow().class.methods.contains_key("__set__"));
+            matches!(&desc, Value::Instance(d) if d.borrow().class().methods.contains_key("__set__"));
         if !has_set {
             return Err("AttributeError: __set__".to_string());
         }
@@ -205,9 +204,9 @@ impl Interpreter {
             Value::Function(fv) => match fv.bound.as_deref() {
                 Some(b) => match &b.target {
                     BoundTarget::Methods(ms) => {
-                        return self.function_attr(&Value::Function(ms[0].clone()), attr)
+                        return self.function_attr(&Value::Function(crate::interpreter::PtRef::new(ms[0].clone())), attr)
                     }
-                    BoundTarget::Gen(g) => return self.function_attr(&Value::GeneratorFn(g.clone()), attr),
+                    BoundTarget::Gen(g) => return self.function_attr(&Value::GeneratorFn(crate::interpreter::PtRef::new(g.clone())), attr),
                     BoundTarget::Builtin(n) => {
                         return match attr {
                             "__name__" => Value::str(n.as_str()),
@@ -220,7 +219,7 @@ impl Interpreter {
                     (fv.name.as_str(), fv.qualname.as_deref(), &fv.body)
                 }
             },
-            Value::OverloadedFn(fns) => return self.function_attr(&Value::Function(fns[0].clone()), attr),
+            Value::OverloadedFn(fns) => return self.function_attr(&Value::Function(crate::interpreter::PtRef::new(fns[0].clone())), attr),
             Value::GeneratorFn(g) => (g.name.as_str(), g.qualname.as_deref(), &g.body),
             Value::NativeFunction(r) => (r.fn_name.as_str(), None, &[]),
             Value::TemplateFn(t) => (t.name.as_str(), None, &[]),
@@ -242,7 +241,7 @@ impl Interpreter {
     /// Used by both `eval_attr` (from AST) and native callbacks (`ar_get_attr`).
     ///
     /// `cache` が `Some` かつインスタンスの own/unqualified フィールドに解決できた場合、
-    /// `(class_id, slot, アクセスレベル)` を焼き込む（R3・以後は `eval_attr` の高速経路が使う）。
+    /// `(クラスの鍵, slot, アクセスレベル)` を焼き込む（R3・以後は `eval_attr` の高速経路が使う）。
     ///
     pub(crate) fn get_attr_val(
         &mut self,
@@ -255,13 +254,13 @@ impl Interpreter {
         match &obj {
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
-                let cls = inst.class.clone();
+                let cls = inst.class().clone();
                 // ① クラス側のデータディスクリプタ（property など）はフィールドより先（タスク 1-12）。
                 if let Some(desc) = Self::class_level_value(&cls, attr) {
                     if Self::descriptor_kind(&desc) == Some(true) {
                         drop(inst);
                         self.check_member_access(&cls, attr, attr)?;
-                        return self.descriptor_get(desc, obj.clone(), Value::Class(cls));
+                        return self.descriptor_get(desc, obj.clone(), Value::Class(crate::interpreter::PtRef::new(cls)));
                     }
                 }
                 if let Some(&idx) = cls.field_index.get(attr) {
@@ -288,7 +287,7 @@ impl Interpreter {
                             Self::access_level(&acc)
                         };
                         if let Some(c) = cache {
-                            c.fill(cls.class_id, idx, level);
+                            c.fill(cls.desc.ic_key(), idx, level);
                         }
                         drop(inst);
                         self.check_access_level(&cls, level, attr)?;
@@ -323,7 +322,7 @@ impl Interpreter {
                     self.check_member_access(&cls, attr, attr)?;
                     // ③ 非データディスクリプタ（`__get__` だけ）はフィールドの後（タスク 1-12）。
                     if Self::descriptor_kind(&v).is_some() {
-                        return self.descriptor_get(v, obj.clone(), Value::Class(cls));
+                        return self.descriptor_get(v, obj.clone(), Value::Class(crate::interpreter::PtRef::new(cls)));
                     }
                     return Ok(v);
                 }
@@ -332,7 +331,7 @@ impl Interpreter {
                     self.check_member_access(&cls, attr, attr)?;
                     let v = cell.borrow().clone();
                     if Self::descriptor_kind(&v).is_some() {
-                        return self.descriptor_get(v, obj.clone(), Value::Class(cls));
+                        return self.descriptor_get(v, obj.clone(), Value::Class(crate::interpreter::PtRef::new(cls)));
                     }
                     return Ok(v);
                 }
@@ -357,19 +356,19 @@ impl Interpreter {
                     let overloads = cls.methods.get(attr).unwrap().clone();
                     drop(inst);
                     self.check_member_access(&cls, attr, attr)?;
-                    return Ok(Value::Function(crate::interpreter::FnValue::bind(
+                    return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
                         obj.clone(),
                         crate::interpreter::value::BoundTarget::Methods(overloads),
-                    )));
+                    ))));
                 }
                 // `gen` メソッド（タスク 1-10）。呼ぶとジェネレータ（`obj.gen_m(..)` と同じ）。
                 if let Some(gen_fn) = cls.gen_methods.get(attr).cloned() {
                     drop(inst);
                     self.check_member_access(&cls, attr, attr)?;
-                    return Ok(Value::Function(crate::interpreter::FnValue::bind(
+                    return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
                         obj.clone(),
                         crate::interpreter::value::BoundTarget::Gen(gen_fn),
-                    )));
+                    ))));
                 }
                 Err(format!(
                     "AttributeError: '{}' object has no attribute '{attr}'",
@@ -383,7 +382,7 @@ impl Interpreter {
                     return Ok(Value::str(cls.name.as_str()));
                 }
                 // クラスから読むディスクリプタは `__get__(None, C)`（property は自分自身を返す・タスク 1-12）。
-                if let Some(v) = Self::lookup_class_var(cls, attr) {
+                if let Some(v) = Self::lookup_class_var(cls.rc(), attr) {
                     if Self::descriptor_kind(&v).is_some() {
                         return self.descriptor_get(v, Value::None, obj.clone());
                     }
@@ -398,9 +397,9 @@ impl Interpreter {
                 }
                 if let Some(overloads) = cls.methods.get(attr) {
                     return Ok(if overloads.len() == 1 {
-                        Value::Function(overloads[0].clone())
+                        Value::Function(crate::interpreter::PtRef::new(overloads[0].clone()))
                     } else {
-                        Value::OverloadedFn(overloads.clone())
+                        Value::OverloadedFn(crate::interpreter::PtRef::new(std::rc::Rc::new(crate::interpreter::OverloadSet(overloads.clone()))))
                     });
                 }
                 // Arrow の `C.name`（クラスの名前）は、同じ名前のメンバーが無いときだけ（タスク 6-1）。
@@ -491,7 +490,7 @@ impl Interpreter {
                             .filter(|(_, s)| **s == crate::interpreter::async_mgr::AsyncStatus::Running)
                             .map(|(i, _)| Value::Int(i as i64))
                             .collect();
-                        Ok(Value::List(Rc::new(RefCell::new(running))))
+                        Ok(Value::List(crate::interpreter::ListRef::new(running)))
                     }
                     "progress_status" => {
                         let statuses: Vec<Value> = mgr
@@ -499,9 +498,9 @@ impl Interpreter {
                             .iter()
                             .map(|s| Value::AsyncStatusVal(s.clone()))
                             .collect();
-                        Ok(Value::List(Rc::new(RefCell::new(statuses))))
+                        Ok(Value::List(crate::interpreter::ListRef::new(statuses)))
                     }
-                    "results" => Ok(Value::List(Rc::new(RefCell::new(mgr.results.clone())))),
+                    "results" => Ok(Value::List(crate::interpreter::ListRef::new(mgr.results.clone()))),
                     "error_list" => {
                         let errs: Vec<Value> = mgr
                             .error_list
@@ -511,7 +510,7 @@ impl Interpreter {
                                 None => Value::None,
                             })
                             .collect();
-                        Ok(Value::List(Rc::new(RefCell::new(errs))))
+                        Ok(Value::List(crate::interpreter::ListRef::new(errs)))
                     }
                     _ => Err(format!(
                         "AttributeError: 'AsyncManager' has no attribute '{attr}'"
@@ -570,10 +569,10 @@ impl Interpreter {
                 // 読める名前は型検査と同じ表（`names::BUILTIN_VALUE_METHODS`）。呼ぶと `eval_method_call_full`。
                 let kind = self.type_name(&obj);
                 if crate::type_check::names::is_builtin_value_method(kind, attr) {
-                    return Ok(Value::Function(crate::interpreter::FnValue::bind(
+                    return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
                         obj.clone(),
                         crate::interpreter::value::BoundTarget::Builtin(attr.to_string()),
-                    )));
+                    ))));
                 }
                 Err(format!("AttributeError: '{kind}' object has no attribute '{attr}'"))
             }
@@ -603,7 +602,7 @@ impl Interpreter {
         let val = self.copy_for_store(val);
         match obj {
             Value::Instance(inst_rc) => {
-                let inst_class = inst_rc.borrow().class.clone();
+                let inst_class = inst_rc.borrow().class().clone();
                 // クラス側のデータディスクリプタは `__set__`（`attr_assign_evaled` と同じ・タスク 1-12）。
                 if let Some(desc) = Self::class_level_value(&inst_class, attr) {
                     if Self::descriptor_kind(&desc) == Some(true) {
@@ -699,13 +698,13 @@ impl Interpreter {
             if let Some(idx) = hit {
                 let mut inst = inst_rc.borrow_mut();
                 // 埋めるときに名前の表と一致することを確かめてある（下の `fill`）
-                let is_mutable = inst.class.field_mutability_vec.get(idx).copied().unwrap_or(true);
+                let is_mutable = inst.class().field_mutability_vec.get(idx).copied().unwrap_or(true);
                 return Self::store_field_checked(&mut inst, idx, attr, rhs, is_mutable);
             }
         }
         match obj {
             Value::Instance(inst_rc) => {
-                let inst_class = inst_rc.borrow().class.clone();
+                let inst_class = inst_rc.borrow().class().clone();
                 // クラス側のデータディスクリプタへの代入は `__set__(obj, v)`（property の setter・タスク 1-12）。
                 // `static mut` の書き換え・フィールドより先（CPython の `object.__setattr__` と同じ）。
                 // 非データディスクリプタ（`__get__` だけ）と同じ名前のフィールドがあれば、代入はフィールドへ
@@ -734,7 +733,7 @@ impl Interpreter {
                 // ⚠ ネイティブ側からの `set_attr`（写しの更新）は `set_attr_val` を通るので、ここへは来ない（再入しない）。
                 if inst_class.field_index.contains_key("__rs_handle__") && attr != "__rs_handle__" {
                     let setter = format!("set_{attr}");
-                    if crate::interpreter::native_api::lookup_native_method_ptr(inst_class.class_id, &setter).is_some() {
+                    if crate::interpreter::native_api::lookup_native_method_ptr(inst_class.desc, &setter).is_some() {
                         self.check_member_access(&inst_class, attr, attr)?;
                         return match crate::interpreter::native_api::try_dispatch_native_method(
                             self,
@@ -758,7 +757,7 @@ impl Interpreter {
                     return Err(Self::no_field_to_assign(&inst_class, attr));
                 };
                 let mut inst = inst_rc.borrow_mut();
-                let is_mutable = inst.class.field_mutability.get(attr).copied().unwrap_or(true);
+                let is_mutable = inst.class().field_mutability.get(attr).copied().unwrap_or(true);
                 Self::store_field_checked(&mut inst, idx, attr, rhs, is_mutable)?;
                 // IC を埋めるのは public のふつうのフィールドで、slot の可変性（命中経路が引く）が名前の表と
                 // 一致するときだけ（組み込みの例外クラスは slot の表だけが `false`）。
@@ -771,7 +770,7 @@ impl Interpreter {
                     let same_mutability =
                         inst_class.field_mutability_vec.get(idx).copied().unwrap_or(true) == is_mutable;
                     if public && same_mutability {
-                        c.fill(inst_class.class_id, idx, crate::ast::AttrCache::PUBLIC);
+                        c.fill(inst_class.desc.ic_key(), idx, crate::ast::AttrCache::PUBLIC);
                     }
                 }
                 Ok(())
@@ -782,7 +781,7 @@ impl Interpreter {
                     *cell.borrow_mut() = rhs;
                     return Ok(());
                 }
-                if Self::lookup_class_var(&cls, attr).is_some() {
+                if Self::lookup_class_var(cls.rc(), attr).is_some() {
                     return Err(format!(
                         "TypeError: cannot assign to class variable '{attr}' (declared const)"
                     ));
@@ -943,7 +942,7 @@ impl Interpreter {
                 Value::Instance(inst_rc) => {
                     // Trait fields are stored with a namespaced key "TraitName::field"
                     let key = format!("{}::{}", trait_name, attr);
-                    let inst_class = inst_rc.borrow().class.clone();
+                    let inst_class = inst_rc.borrow().class().clone();
                     // アクセス制御チェック（トレイトフィールドのキーで検索）
                     self.check_member_access(&inst_class, &key, attr)?;
                     let Some(&idx) = inst_class.field_index.get(&key) else {

@@ -30,7 +30,7 @@ let vs: list[Any] = [A(1, 1), B(1, 1), C(1), D(1), E(), Color.RED, Box[int](1), 
 ",
     );
     let Some(Value::List(vs)) = interp.get_val("vs") else { panic!("vs") };
-    let vs = vs.borrow().clone();
+    let vs = vs.borrow().to_vec();
     let names = [
         "A", "B", "C", "D", "E", "T", "Color", "Box", "Box[int]", "HasA", "KeyError", "LookupError", "Exception", "Sized", "object", "Any",
         "function", "int", "uint", "float", "str", "bool", "None", "list", "list[int]", "dict", "set", "frozenset", "tuple", "bytes", "a.B", "Nothing",
@@ -48,20 +48,31 @@ let vs: list[Any] = [A(1, 1), B(1, 1), C(1), D(1), E(), Color.RED, Box[int](1), 
     assert!(remembered > 900, "most answers are remembered ({remembered})");
 }
 
-/// 覚える場所: 同じクラス → 空き → 番号で決まる 1 つ。溢れたクラスの後も、残りの答えは変わらない。
+/// 覚える場所: 同じクラス → 空き → 番地で決まる 1 つ。溢れたクラスの後も、残りの答えは変わらない。
 #[test]
 fn class_answers_are_kept_per_class() {
+    let cls: Vec<crate::interpreter::ClassPtr> =
+        (0..=TypeTest::WAYS).map(|i| crate::interpreter::ClassPtr::new_user(format!("C{i}"))).collect();
+    let (first, extra) = (&cls[..TypeTest::WAYS], cls[TypeTest::WAYS]);
     let t = TypeTest::new(0, true);
-    assert!(t.negated && (1..9).all(|id| t.class_code(id).is_none()));
-    for id in 1..=TypeTest::WAYS as u32 {
-        t.remember_class(id, id % 2);
+    assert!(t.negated && cls.iter().all(|&c| t.class_code(c).is_none()));
+    for (i, &c) in first.iter().enumerate() {
+        t.remember_class(c, i as u32 % 2);
     }
-    t.remember_class(2, TypeTest::BOUND);
-    assert_eq!([1, 2, 3, 4].map(|id| t.class_code(id)), [Some(1), Some(TypeTest::BOUND), Some(1), Some(0)]);
-    t.remember_class(9, TypeTest::YES);
-    assert_eq!([1, 2, 3, 4, 9].map(|id| t.class_code(id)), [Some(1), None, Some(1), Some(0), Some(TypeTest::YES)]);
+    // 同じクラスは同じ場所を書き換える
+    t.remember_class(first[1], TypeTest::BOUND);
+    let codes = |t: &TypeTest| first.iter().map(|&c| t.class_code(c)).collect::<Vec<_>>();
+    assert_eq!(codes(&t), [Some(0), Some(TypeTest::BOUND), Some(0), Some(1)]);
+    // 空きが無ければ、番地で決まる 1 つを追い出す（ほかの答えは変わらない）
+    t.remember_class(extra, TypeTest::YES);
+    assert_eq!(t.class_code(extra), Some(TypeTest::YES));
+    let after = codes(&t);
+    let evicted: Vec<usize> = (0..TypeTest::WAYS).filter(|&i| after[i].is_none()).collect();
+    assert_eq!(evicted.len(), 1, "exactly one class is evicted: {after:?}");
+    let before = [Some(0), Some(TypeTest::BOUND), Some(0), Some(1)];
+    assert!((0..TypeTest::WAYS).all(|i| evicted[0] == i || after[i] == before[i]), "{after:?}");
     t.forget();
-    assert!((1..10).all(|id| t.class_code(id).is_none()));
+    assert!(cls.iter().all(|&c| t.class_code(c).is_none()));
 }
 
 /// 名前で引いて決めた答えは、その名前の束縛が変わったら使わない。protocol が増えたら全部忘れる。
@@ -75,20 +86,20 @@ fn answers_are_dropped_when_the_binding_changes() {
     let mut foreign = (*class_a).deep_clone();
     foreign.module_name = Some(Rc::from("other"));
     let foreign = Rc::new(foreign);
-    let inst = Value::Instance(Rc::new(RefCell::new(crate::interpreter::InstanceData::new_empty(foreign.clone(), 0))));
+    let inst = Value::Instance(crate::interpreter::InstRef::new(crate::interpreter::InstanceData::new_empty(foreign.clone(), 0)));
     let bind = |interp: &mut Interpreter, v: Value| drop(interp.scopes[0].insert("A".to_string(), Var::Immutable(v)));
 
     let t = TypeTest::new(0, false);
-    bind(&mut interp, Value::Class(foreign.clone()));
+    bind(&mut interp, Value::Class(crate::interpreter::PtRef::new(foreign.clone())));
     assert!(interp.test_type(&t, &inst, "A"));
-    assert_eq!(t.class_code(foreign.class_id), Some(TypeTest::YES | TypeTest::BOUND));
+    assert_eq!(t.class_code(foreign.desc), Some(TypeTest::YES | TypeTest::BOUND));
     assert_eq!(interp.known_answer(&t, &inst), Some(true));
     // 同じ名前が別のクラスを指す
     bind(&mut interp, class_b.clone());
     assert_eq!(interp.known_answer(&t, &inst), None, "the binding changed");
     assert!(!interp.test_type(&t, &inst, "A"));
     assert_eq!(interp.known_answer(&t, &inst), Some(false));
-    bind(&mut interp, Value::Class(foreign.clone()));
+    bind(&mut interp, Value::Class(crate::interpreter::PtRef::new(foreign.clone())));
     assert!(interp.test_type(&t, &inst, "A"));
     // クラスに束縛されていなければ覚えない
     bind(&mut interp, Value::Int(1));

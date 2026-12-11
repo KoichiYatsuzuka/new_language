@@ -429,6 +429,8 @@ Phase R（AST 解決層）・Phase V（バイトコード VM）の実装で**実
   後ろへ動かす**。`class_id` は**インスタンスヘッダとネイティブ dispatch の GEP に焼かれる**ので、
   採番がずれても stdout は同じまま壊れうる。⇒ **`class_id` を引数で受けて呼び出し側に順序を残し**、
   [dump_native_ir.ps1](../../../scripts/dump_native_ir.ps1) の **IR byte-identical** で確認した。
+  （`class_id` と `alloc_class_id` は object_memory_plan.md 2-1 で削除済み。今は番号ではなく型の記述の番地 `ClassPtr` なので
+  採番の順序の問題は無いが、「stdout が同じでも焼き込んだ値で壊れうる」という教訓は残る。）
   ⚠ 「codegen を触ったら IR が主検査」は、**codegen を触っていなくても**効くことがある。
 
 - **⚠⚠ `rindex` で「末尾まで」を取る置換をしない**（#86 で自分が #78/#80 の教訓を破った）。

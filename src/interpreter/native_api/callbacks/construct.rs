@@ -30,7 +30,7 @@ pub(super) extern "C" fn ar_enter_method_ctx(obj_h: i64) -> i64 {
         return CTX_UNCHANGED;
     }
     let interp = unsafe { &mut *interp_ptr };
-    let class = rc.borrow().class.clone();
+    let class = rc.borrow().class().clone();
     let prev = interp.enter_class(Some(class));
     Box::into_raw(Box::new(prev)) as i64
 }
@@ -52,9 +52,9 @@ pub(super) extern "C" fn ar_leave_method_ctx(token: i64) {
 /// 型検査の注釈で受け手のクラスを決めた直接呼び出しの前のガード（field 64・native_object_access_plan.md 3-2・D-2）。
 ///
 /// 注釈はヒントであって意味論の根拠ではない（`list[T]` の要素・`new_type` など、実行時に保証されない型がある）
-/// ので、受け手が本当にそのクラスのインスタンスか（class_id）と、`mut self` のメソッドなら不変インスタンスでないかを
+/// ので、受け手が本当にそのクラスのインスタンスか（クラスの記述）と、`mut self` のメソッドなら不変インスタンスでないかを
 /// 確かめる。外れたら 0 を返し、生成コードは名前による呼び出し（`ar_call_method_m`）へ回る（そちらが正しく
-/// 振り分け、必要ならエラーを出す）。クラスの class_id は箇所ごとのセルに 1 回だけ名前で引いて覚える（0 = まだ）。
+/// 振り分け、必要ならエラーを出す）。クラスの記述の番地は箇所ごとのセルに 1 回だけ名前で引いて覚える（0 = まだ）。
 /// 名前で引けなければ（シャドウなど）0 のまま返す＝毎回名前による呼び出し（遅いが正しい）。
 pub(super) extern "C" fn ar_method_guard(obj_h: i64, class_ptr: *const u8, class_len: i32, cell: *mut u64, need_mutable: i32) -> i32 {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -75,12 +75,12 @@ pub(super) extern "C" fn ar_method_guard(obj_h: i64, class_ptr: *const u8, class
                 // panic だった）。可変に借りられていたら外れ（名前による呼び出しへ）
                 // SAFETY: 上のとおり
                 let inst = unsafe { rc.try_borrow_unguarded() }.ok()?;
-                Some((inst.class.class_id, inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0, st.interp_ptr))
+                Some((inst.class_desc().addr() as u64, inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0, st.interp_ptr))
             }
             _ => None,
         }
     });
-    let Some((class_id, immutable, interp_ptr)) = probe else { return 0 };
+    let Some((class_addr, immutable, interp_ptr)) = probe else { return 0 };
     // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じ並び。
     let cell = unsafe { &*(cell as *const AtomicU64) };
     let mut want = cell.load(Ordering::Relaxed);
@@ -93,15 +93,15 @@ pub(super) extern "C" fn ar_method_guard(obj_h: i64, class_ptr: *const u8, class
         // ⚠ 今の大域（このモジュールの大域・`enter_native_globals`）だけを引く（known_bugs.md #30・型の照合の
         //   `names_another_class` と同じ）。`get_var` はローカルの枠を先に見るので、非同期タスクの本体が見ていた
         //   本体の同じ名前のクラスを引いて、セルに別のクラスを焼きうる。
-        match interp.global_class_id(class_name) {
-            Some(id) => {
-                want = id as u64;
+        match interp.global_class_desc(class_name) {
+            Some(desc) => {
+                want = desc.addr() as u64;
                 cell.store(want, Ordering::Relaxed);
             }
             None => return 0,
         }
     }
-    i32::from(class_id as u64 == want && !(need_mutable != 0 && immutable))
+    i32::from(class_addr == want && !(need_mutable != 0 && immutable))
 }
 
 /// モジュール内のクラスの生成（field 67・native_object_access_plan.md 5-1・D-4）。VM の `Call`（呼び先がクラス）と
@@ -115,7 +115,7 @@ pub(super) extern "C" fn ar_construct(name_ptr: *const u8, name_len: i32, args_p
 }
 
 /// `Class(args)` の呼び出し箇所ごとのセルつき版（field 70・native_object_access_plan.md 10-2・D-11）。セルに前回の
-/// クラスの `class_id + 1` が入っていて、インタープリタの表（`native_classes`）にあれば、名前の検査も名前で引くことも
+/// クラスの記述の番地（`ClassPtr::addr`）が入っていて、インタープリタの表（`native_classes`）にあれば、名前の検査も名前で引くことも
 /// しない。無ければ（最初の 1 回・ワーカーの最初の 1 回）`ar_construct` と同じく名前で引き、表とセルを埋める。
 /// ⚠ 以前（field 67）は生成のたびに名前を UTF-8 として検査し、`get_var` で引いていた（1 回 約 80 ns）。
 /// 同じ箇所の名前はいつも同じクラスを指す（モジュールの最上位のクラスは束縛し直せない・ローカルに同名があれば
@@ -143,7 +143,7 @@ pub(super) extern "C" fn ar_construct_ic(
             }
             if !interp_ptr.is_null() {
                 let interp = unsafe { &mut *interp_ptr };
-                if let Some(cls) = interp.native_classes.get(&((packed - 1) as u32)).cloned() {
+                if let Some(cls) = cell_class(interp, packed).cloned() {
                     return construct_class(interp, cls, args_ptr, n_args, mut_mask, fresh);
                 }
             }
@@ -163,6 +163,23 @@ pub(super) extern "C" fn ar_construct_args(
     mut_mask: u32,
     fresh: u32,
 ) -> i64 {
+    ar_construct_args_built(cell, name_ptr, name_len, args, n_args, mut_mask, fresh, 0)
+}
+
+/// field 132（object_memory_plan.md 3-1 の ⅳ の ①）: [`ar_construct_args`] に、引数が生成の式の結果かの印 `built`（bit i = 引数 i・
+/// 作りたての印 `fresh` と違って bit 0 から）を足したもの。印の付いた引数は、入れ子の値まで誰とも共有していないと分かれば束縛と格納の
+/// 走査を省く（`Interpreter::store_auto_init`）。直接格納で作れないクラスは印を使わない（今までの道）。
+#[allow(clippy::too_many_arguments)]
+pub(super) extern "C" fn ar_construct_args_built(
+    cell: *mut u64,
+    name_ptr: *const u8,
+    name_len: i32,
+    args: *const ArArg,
+    n_args: i32,
+    mut_mask: u32,
+    fresh: u32,
+    built: u32,
+) -> i64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     // SAFETY: 生成コードがスタックに並べた `n_args` 個。
     let args = if n_args <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, n_args as usize) } };
@@ -177,7 +194,7 @@ pub(super) extern "C" fn ar_construct_args(
     let packed = if cell.is_null() { 0 } else { unsafe { &*(cell as *const AtomicU64) }.load(Ordering::Relaxed) };
     if packed != 0 && !interp_ptr.is_null() {
         let interp = unsafe { &mut *interp_ptr };
-        if let Some(cls) = interp.native_classes.get(&((packed - 1) as u32)).cloned() {
+        if let Some(cls) = cell_class(interp, packed).cloned() {
             let casts = |i: usize, p: &crate::ast::Param| {
                 args[i].kind == 0
                     && with_state_once(|s| {
@@ -185,15 +202,8 @@ pub(super) extern "C" fn ar_construct_args(
                         st.arena.get(args[i].a as usize).is_some_and(|v| crate::interpreter::Interpreter::may_cast_on_bind(p, v))
                     })
             };
-            let take = |i: usize| {
-                let v = match args[i].kind {
-                    1 => Value::Int(args[i].a),
-                    2 => Value::Float(f64::from_bits(args[i].a as u64)),
-                    _ => with_state_once(|s| take_handle(&mut s.borrow_mut(), args[i].a, fresh & 1u32.checked_shl(i as u32 + 1).unwrap_or(0) != 0)),
-                };
-                (v, mask_arg_is_mut(mut_mask, i))
-            };
-            if let Some(r) = interp.construct_direct(&cls, args.len(), casts, take) {
+            let take = |i: usize| (ar_arg_value(&args[i], fresh & 1u32.checked_shl(i as u32 + 1).unwrap_or(0) != 0), mask_arg_is_mut(mut_mask, i));
+            if let Some(r) = interp.construct_direct(&cls, args.len(), casts, take, built) {
                 return finish_construct(r);
             }
         }
@@ -203,11 +213,117 @@ pub(super) extern "C" fn ar_construct_args(
         .map(|a| match a.kind {
             1 => push_handle(Value::Int(a.a)),
             2 => push_handle(Value::Float(f64::from_bits(a.a as u64))),
+            3 => push_handle(ar_arg_value(a, false)),
             _ => a.a,
         })
         .collect();
     ar_set_fresh(fresh);
     ar_construct_ic(cell, name_ptr, name_len, handles.as_ptr(), n_args, mut_mask)
+}
+
+/// field 133（object_memory_plan.md 3-1 の ⅳ の ②）: `ar_new_instance`（field 83）で作ったインスタンス `h` に、生成コードが番地へ
+/// 書かない引数（`skip` の bit i が 0 の引数 i）を、合成した `__init__` と同じ規則で格納する（`Interpreter::store_auto_rest`）。
+/// 引数の並び・`mut_mask`・`fresh`・`built` は field 132（`ar_construct_args_built`）と同じ。
+/// 戻り値: 1 = 格納した（誤りが起きたら積んである）・0 = 何もしなかった（直接格納で作れないクラス・`__cast__` が起きうる引数。生成コードは
+/// 今までの生成の道へ回る。作りかけのインスタンスは捨てる）。先に積まれた誤りがあれば何もせずに 1。
+#[allow(clippy::too_many_arguments)]
+pub(super) extern "C" fn ar_init_slots(
+    h: i64,
+    args: *const ArArg,
+    n_args: i32,
+    mut_mask: u32,
+    fresh: u32,
+    built: u32,
+    skip: u32,
+) -> i32 {
+    let inst = with_state_once(|s| match s.borrow().arena.get(h as usize) {
+        Some(Value::Instance(rc)) => Some(rc.clone()),
+        _ => None,
+    });
+    init_slots_of(inst, args, n_args, mut_mask, fresh, built, skip)
+}
+
+/// field 144: [`ar_init_slots`] と同じ格納を、アリーナに積んでいないインスタンス（[`ar_alloc_instance`] が返した持っている番地 `p`）へ
+/// 行う（object_memory_plan.md 3-10 の ⅰ）。番地の参照は生成コードが持ったまま（ここでは借りるだけ）。戻り値も同じ。
+pub(super) extern "C" fn ar_init_slots_at(
+    p: *mut u64,
+    args: *const ArArg,
+    n_args: i32,
+    mut_mask: u32,
+    fresh: u32,
+    built: u32,
+    skip: u32,
+) -> i32 {
+    // SAFETY: 生成コードが持っている番地（生きているインスタンス）。作った参照は格納の後に捨てる（数は戻る）
+    let inst = (!p.is_null()).then(|| unsafe { crate::interpreter::InstRef::clone_from_block(p) });
+    init_slots_of(inst, args, n_args, mut_mask, fresh, built, skip)
+}
+
+/// [`ar_init_slots`] / [`ar_init_slots_at`] の本体（インスタンス `inst` へ格納する）。
+fn init_slots_of(
+    inst: Option<crate::interpreter::InstRef>,
+    args: *const ArArg,
+    n_args: i32,
+    mut_mask: u32,
+    fresh: u32,
+    built: u32,
+    skip: u32,
+) -> i32 {
+    // SAFETY: 生成コードがスタックに並べた `n_args` 個。
+    let args = if n_args <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, n_args as usize) } };
+    let (has_err, interp_ptr) = with_state_once(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.interp_ptr)
+    });
+    if has_err {
+        return 1;
+    }
+    let (Some(rc), false) = (inst, interp_ptr.is_null()) else { return 0 };
+    let interp = unsafe { &mut *interp_ptr };
+    let casts = |i: usize, p: &crate::ast::Param| {
+        args[i].kind == 0
+            && with_state_once(|s| {
+                let st = s.borrow();
+                st.arena.get(args[i].a as usize).is_some_and(|v| crate::interpreter::Interpreter::may_cast_on_bind(p, v))
+            })
+    };
+    let take = |i: usize| (ar_arg_value(&args[i], fresh & 1u32.checked_shl(i as u32 + 1).unwrap_or(0) != 0), mask_arg_is_mut(mut_mask, i));
+    // ⚠ 作ったばかりのインスタンスは利用者のコードから届かないので、書くために借りたまま格納してよい（`instantiate_evaled` と同じ）
+    let r = {
+        let mut inst = rc.borrow_mut();
+        interp.store_auto_rest(&mut inst, args.len(), casts, take, built, skip)
+    };
+    match r {
+        None => 0,
+        Some(Ok(())) => 1,
+        Some(Err(e)) => {
+            with_state_once(|s| s.borrow_mut().error.set(e));
+            1
+        }
+    }
+}
+
+/// 生成の引数 1 つ（`ArArg`）の値。ハンドルは作りたての印 `fresh` があれば欄から取り出す（[`take_handle`]）。種類 3（`list` の借りた
+/// 塊の番地・object_memory_plan.md 3-7 の ③）は参照を 1 つ足した値にする（番地は生成コードが持ったまま）。
+fn ar_arg_value(a: &ArArg, fresh: bool) -> Value {
+    match a.kind {
+        1 => Value::Int(a.a),
+        2 => Value::Float(f64::from_bits(a.a as u64)),
+        3 => {
+            use crate::interpreter::value::owned_addr::{self, HeapKind};
+            let p = a.a as *mut u64;
+            // 塊が空なのは作る所で誤りが積まれていたときだけで、そのときは格納まで来ない
+            // SAFETY: 空でなければ、生成コードが持っている生きている `list` の塊の番地
+            match (!p.is_null()).then(|| unsafe { owned_addr::to_value(p, HeapKind::List) }).flatten() {
+                Some(v) => v,
+                None => {
+                    eprintln!("internal error: generated code passed an empty list address to a construction (object_memory_plan.md 3-7)");
+                    std::process::abort();
+                }
+            }
+        }
+        _ => with_state_once(|s| take_handle(&mut s.borrow_mut(), a.a, fresh)),
+    }
 }
 
 /// ハンドルの値。作りたての印（`fresh`）があれば欄から取り出す（決まった欄・小さい整数の欄は取り出さない）。
@@ -353,8 +469,8 @@ fn construct_by_name(
     let interp = unsafe { &mut *interp_ptr };
     match interp.get_var(name).map(|v| v.get_value()) {
         Some(Value::Class(cls)) => {
-            remember_site_class(interp, cell, &cls);
-            construct_class(interp, cls, args_ptr, n_args, mut_mask, fresh)
+            remember_site_class(interp, cell, cls.rc());
+            construct_class(interp, cls.rc().clone(), args_ptr, n_args, mut_mask, fresh)
         }
         Some(other) => {
             let args: Vec<Value> = (0..n_args as usize).map(|i| clone_value_at(unsafe { *args_ptr.add(i) })).collect();
@@ -395,6 +511,16 @@ fn finish_construct(r: Result<Value, String>) -> i64 {
     }
 }
 
+/// 生成の箇所のセルの値 `packed`（0 でないこと）のクラス（インタープリタの表 `native_classes` にあれば）。
+fn cell_class(
+    interp: &crate::interpreter::Interpreter,
+    packed: u64,
+) -> Option<&std::rc::Rc<crate::interpreter::ClassValue>> {
+    // SAFETY: セルに入れるのは [`remember_site_class`] が書いた `ClassPtr::addr` だけ（記述は解放しない）
+    let desc = unsafe { crate::interpreter::ClassPtr::from_addr(packed as usize) }?;
+    interp.native_classes.get(&desc)
+}
+
 /// 生成の箇所のセルとインタープリタの表に、名前で引いたクラスを覚える（2 回目からは名前で引かない・10-2）。
 fn remember_site_class(
     interp: &mut crate::interpreter::Interpreter,
@@ -403,9 +529,9 @@ fn remember_site_class(
 ) {
     use std::sync::atomic::{AtomicU64, Ordering};
     if !cell.is_null() {
-        interp.native_classes.insert(cls.class_id, cls.clone());
+        interp.native_classes.insert(cls.desc, cls.clone());
         // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（IC のセルと同じ）
-        unsafe { &*(cell as *const AtomicU64) }.store(u64::from(cls.class_id) + 1, Ordering::Relaxed);
+        unsafe { &*(cell as *const AtomicU64) }.store(cls.desc.addr() as u64, Ordering::Relaxed);
     }
 }
 
@@ -421,15 +547,15 @@ fn site_class(
     // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（IC のセルと同じ）
     let packed = unsafe { &*(cell as *const AtomicU64) }.load(Ordering::Relaxed);
     if packed != 0 {
-        if let Some(cls) = interp.native_classes.get(&((packed - 1) as u32)) {
+        if let Some(cls) = cell_class(interp, packed) {
             return Some(cls.clone());
         }
     }
     let name = native_str(name_ptr, name_len, "class name")?;
     match interp.get_var(name).map(|v| v.get_value()) {
         Some(Value::Class(cls)) => {
-            remember_site_class(interp, cell, &cls);
-            Some(cls)
+            remember_site_class(interp, cell, cls.rc());
+            Some(cls.rc().clone())
         }
         _ => None,
     }
@@ -442,7 +568,7 @@ fn site_class(
 /// `InstanceData::store_field` と同じ規則で行う。
 /// クラスは `ar_construct_ic` と同じセル・同じ引き方（[`site_class`]）で決め、生成コードの表（`DirectClassDesc`）のとおりか
 /// （並び・幅・`mut`・全部 public）と、合成した `__init__` の格納の順が `slots` と同じか（`Interpreter::auto_init_direct_ok`）を
-/// 確かめる。確かめたクラスは照合のセル `checked` に番号 + 1 で覚え、2 回目からは照合しない（答えはクラスと、箇所ごとに
+/// 確かめる。確かめたクラスは照合のセル `checked` に記述の番地で覚え、2 回目からは照合しない（答えはクラスと、箇所ごとに
 /// 決まった表と順だけで決まる。`ar_inst_block` のセルと同じ考え）。外れ・先に積まれたエラーは 0 を返して何もしない
 /// （生成コードは今までの `ar_construct_ic` へ回り、結果もエラーも今までどおり）。
 #[allow(clippy::too_many_arguments)]
@@ -456,37 +582,110 @@ pub(super) extern "C" fn ar_new_instance(
     n: i32,
     out: *mut *mut u64,
 ) -> i64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    if cell.is_null() || checked.is_null() || desc.is_null() || out.is_null() || n <= 0 || slots.is_null() {
+    if out.is_null() {
         return 0;
+    }
+    let Some(rc) = new_checked_instance(cell, checked, name_ptr, name_len, desc, slots, n) else { return 0 };
+    // 塊はインスタンスが生きている間動かない（接頭部と同じ確保・2-2）。インスタンスはすぐ下でアリーナの欄に置き、生成コードは
+    // 次にコールバックを呼ぶ前に書き終える（その間インスタンスを借りている者はいない・D-13 ④）。
+    let block = rc.block_ptr();
+    let h = push_built(|| Value::Instance(rc));
+    unsafe { *out = block };
+    h
+}
+
+/// field 143: [`ar_new_instance`] と同じ確かめで、合成した `__init__` で作るインスタンスを引数を格納する前の状態で作り、アリーナに
+/// 積まずに**持っている番地**（塊の語 0・参照を 1 つ持つ）を返す（object_memory_plan.md 3-10 の ⅰ）。外れ・先に積まれたエラーは
+/// null（何も作らない）。生成コードは数の引数を番地へ書いてから、残りを [`ar_init_slots_at`] で格納し、親の欄へ移すか
+/// `ar_obj_give_handle`（field 145）でアリーナへ移す。
+#[allow(clippy::too_many_arguments)]
+pub(super) extern "C" fn ar_alloc_instance(
+    cell: *mut u64,
+    checked: *mut u64,
+    name_ptr: *const u8,
+    name_len: i32,
+    desc: *const crate::interpreter::value::DirectClassDesc,
+    slots: *const i64,
+    n: i32,
+) -> *mut u64 {
+    match new_checked_instance(cell, checked, name_ptr, name_len, desc, slots, n) {
+        Some(rc) => rc.into_block(),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// 実行時の表の欄 15（object_memory_plan.md 3-19 の ⅳ）: クラスの記述 `desc`（DLL の定数・`class` の定義がそのクラスの記述に使った
+/// もの・3-19 の ⅲ）だけで、[`ar_alloc_instance`] と同じインスタンス（格納する前・持っている番地）を作る。インタープリターに触らない:
+/// 接頭部のクラスは空で（クラスは記述でこのスレッドの表から引く・3-19 の ⅱ）、可変の印は生成コードが渡す `mut_bits`（合成した
+/// `__init__` の格納の順の欄のうち `mut` の欄の bit）。
+/// 作るのは、照合のセル `checked` が `desc` を覚えているとき（[`new_checked_instance`] が箇所のクラス・表・格納の順を確かめた: クラスの
+/// 記述が `desc` なら、印の bit も field 143 の計画と同じ）で、記述が既定値の無いクラスのもので、誤りが積まれていないときだけ。ほかは
+/// null を返して何もしない（生成コードは field 143 の今までの道へ回る）。
+pub(super) extern "C" fn ar_alloc_instance_desc(
+    desc: *const crate::interpreter::value::ClassDesc,
+    checked: *const u64,
+    mut_bits: i64,
+) -> *mut u64 {
+    use crate::interpreter::value::{ClassPtr, DESC_LAYOUT, DESC_NO_DEFAULTS};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    if desc.is_null() || checked.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（IC のセルと同じ）
+    if unsafe { &*(checked as *const AtomicU64) }.load(Ordering::Relaxed) != desc as u64 {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: 番地を読むだけ（`ar_pending_flag` と同じ）
+    if unsafe { &*ar_pending_flag() }.load(Ordering::Relaxed) != 0 {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: セルが覚えている番地は、`class` の定義がクラスの記述に使った（解放しない）記述
+    let Some(p) = (unsafe { ClassPtr::from_addr(desc as usize) }) else { return std::ptr::null_mut() };
+    let want = DESC_LAYOUT | DESC_NO_DEFAULTS;
+    if p.desc().flags & want != want {
+        return std::ptr::null_mut();
+    }
+    crate::interpreter::InstRef::new(crate::interpreter::InstanceData::new_from_desc(p, mut_bits as u64)).into_block()
+}
+
+/// [`ar_new_instance`] / [`ar_alloc_instance`] の本体: 箇所のクラスを引き（[`site_class`]）、表と格納の順を 1 度だけ照らして
+/// （照合のセル `checked`）、格納する前のインスタンスを作る。外れ・先に積まれたエラーは `None`。
+#[allow(clippy::too_many_arguments)]
+fn new_checked_instance(
+    cell: *mut u64,
+    checked: *mut u64,
+    name_ptr: *const u8,
+    name_len: i32,
+    desc: *const crate::interpreter::value::DirectClassDesc,
+    slots: *const i64,
+    n: i32,
+) -> Option<crate::interpreter::InstRef> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    if cell.is_null() || checked.is_null() || desc.is_null() || n <= 0 || slots.is_null() {
+        return None;
     }
     let (has_err, interp_ptr) = with_state_once(|s| {
         let st = s.borrow();
         (st.error.is_some(), st.interp_ptr)
     });
     if has_err || interp_ptr.is_null() {
-        return 0;
+        return None;
     }
     let interp = unsafe { &mut *interp_ptr };
-    let Some(cls) = site_class(interp, cell, name_ptr, name_len) else { return 0 };
+    let cls = site_class(interp, cell, name_ptr, name_len)?;
     // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（IC のセルと同じ）
     let checked = unsafe { &*(checked as *const AtomicU64) };
-    let id1 = u64::from(cls.class_id) + 1;
+    let id1 = cls.desc.addr() as u64;
     if checked.load(Ordering::Relaxed) != id1 {
         // SAFETY: `desc` は生成コードが DLL の中に置いた表
-        let Some((cname, fields)) = (unsafe { read_direct_desc(desc) }) else { return 0 };
+        let (cname, fields) = unsafe { read_direct_desc(desc) }?;
         // SAFETY: 生成コードが渡す `n` 個の `i64` の定数（DLL の中）
         let want = unsafe { std::slice::from_raw_parts(slots, n as usize) };
         if !cls.matches_direct_desc(cname, &fields) || !interp.auto_init_direct_ok(&cls, want) {
-            return 0;
+            return None;
         }
         checked.store(id1, Ordering::Relaxed);
     }
-    let rc = std::rc::Rc::new(std::cell::RefCell::new(crate::interpreter::Interpreter::new_instance_data(&cls)));
-    // SAFETY: 塊（`Box<[u64]>`）はインスタンスが生きている間動かない。インスタンスはすぐ下でアリーナの欄に置き、生成コードは
-    // 次にコールバックを呼ぶ前に書き終える（その間インスタンスを借りている者はいない・D-13 ④）。
-    let block = unsafe { (*rc.as_ptr()).raw.as_mut_ptr() };
-    let h = push_built(|| Value::Instance(rc));
-    unsafe { *out = block };
-    h
+    // 欄を持つクラスは計画の欄の可変の印も立てる（生成コードは書かない・3-1 の ⅳ の ②）
+    Some(crate::interpreter::InstRef::new(crate::interpreter::Interpreter::new_direct_instance(&cls)))
 }

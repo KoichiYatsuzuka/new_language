@@ -43,11 +43,11 @@ pub fn ar_to_py(py: Python<'_>, val: &Value) -> PyResult<PyObject> {
         // 唯一の値（`...` / `Ellipsis`・`NotImplemented`）は CPython の同じ値（`a[..., 0]`・2-3）
         Value::Instance(inst)
             if matches!(
-                inst.borrow().class.builtin,
+                inst.borrow().class().builtin,
                 crate::interpreter::BuiltinClass::Ellipsis | crate::interpreter::BuiltinClass::NotImplemented
             ) =>
         {
-            Ok(if inst.borrow().class.builtin == crate::interpreter::BuiltinClass::Ellipsis {
+            Ok(if inst.borrow().class().builtin == crate::interpreter::BuiltinClass::Ellipsis {
                 py.Ellipsis()
             } else {
                 py.NotImplemented()
@@ -83,7 +83,7 @@ fn arrow_collection_to_python(kind: &str) -> PyErr {
 pub(super) fn exception_arg_to_py(py: Python<'_>, val: &Value) -> PyResult<PyObject> {
     let items = |vs: &[Value]| vs.iter().map(|v| exception_arg_to_py(py, v)).collect::<PyResult<Vec<_>>>();
     match val {
-        Value::List(xs) => Ok(PyList::new_bound(py, items(&xs.borrow())?).into_any().unbind()),
+        Value::List(xs) => Ok(PyList::new_bound(py, xs.borrow().with_slice(|s| items(s))?).into_any().unbind()),
         Value::Set(xs) => Ok(PySet::new_bound(py, &items(&xs.borrow())?)?.into_any().unbind()),
         Value::Tuple(td) => Ok(PyTuple::new_bound(py, items(td.all_values())?).into_any().unbind()),
         Value::Dict(d) => {
@@ -137,7 +137,7 @@ fn py_to_tl_exact(obj: &Bound<'_, PyAny>) -> Option<Value> {
         if ty == addr_of_mut!(ffi::PyTuple_Type) {
             let tup = obj.downcast::<PyTuple>().ok()?;
             let values: Vec<Value> = tup.iter().map(|item| py_to_tl(obj.py(), &item)).collect();
-            return Some(Value::Tuple(Rc::new(TupleData::new(values))));
+            return Some(Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(values))));
         }
     }
     None
@@ -238,7 +238,7 @@ pub fn py_to_tl(py: Python<'_>, obj: &Bound<'_, PyAny>) -> Value {
     // tuple → Value::Tuple（不変なので写しても区別がつかない）
     if let Ok(tup) = obj.downcast::<PyTuple>() {
         let values: Vec<Value> = tup.iter().map(|item| py_to_tl(py, &item)).collect();
-        return Value::Tuple(Rc::new(TupleData::new(values)));
+        return Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(values)));
     }
     // frozenset → Value::Set（不変なので写す・2-6）。
     // ⚠ Arrow の set に入れられない要素（list / dict / PyObject など）を含むなら、要素を捨てずに丸ごと Python のオブジェクトの
@@ -263,7 +263,7 @@ pub fn py_to_tl(py: Python<'_>, obj: &Bound<'_, PyAny>) -> Value {
                 }
             }
             if ok {
-                return Value::Set(Rc::new(RefCell::new(items.into())));
+                return Value::Set(crate::interpreter::SetRef::new(items.into()));
             }
         }
     }

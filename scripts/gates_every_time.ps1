@@ -1,6 +1,7 @@
 ﻿# gates_every_time.ps1 — 言語を変えるたびに走らせるゲートをまとめた入口（gate_speed_plan.md 5-3）。
 #
-# 手順: test_build_gate（cargo test がビルドできるか）→ gate/ のテストを 1 回だけ走らせる（共通ランナー・並列）→
+# 手順: test_build_gate（cargo test がビルドできるか）→ gate/ の .arc を今の exe で作る（compile_arcs.ps1・古い / 無いものだけ）→
+#       gate/ のテストを 1 回だけ走らせる（共通ランナー・並列）→
 #       その結果から判定する。判定は次の 3 つ（どれも実行し直さない）:
 #   1. 期待との照合（gate_expect と同じ・Test-GateResult）: 正常系は exit 0 で診断 0 件、禁止の形は期待した誤りで止まる
 #   2. VM に載らない構文が無いか（force_gate と同じ・stderr の VmForceError）
@@ -18,8 +19,11 @@
 #   ./scripts/gates_every_time.ps1
 #   ./scripts/gates_every_time.ps1 -Fresh          # 保存した結果を使わない
 #   ./scripts/gates_every_time.ps1 -SkipTestBuild  # cargo test のビルドを確かめない
+#   ./scripts/gates_every_time.ps1 -SkipArcs       # .arc を作らない（今ある .arc のまま走らせる・A/B の基準を走らせた後など）
+# ⚠ .arc は git で追跡しない（object_memory_plan.md 2-1 の後・利用者の決定 2026-12-04）。exe を作り直すと、gate/ の .arc は
+#   全部作り直す（約 20 秒・並列）。作らずに走らせると、無い .arc のテストは .ar を解釈して走り、生成コードを通らない。
 # ⚠ このファイルは日本語コメントを含むので UTF-8 BOM 付きで保存すること。
-param([switch]$SkipTestBuild, [switch]$Fresh, [int]$Jobs = 0)
+param([switch]$SkipTestBuild, [switch]$SkipArcs, [switch]$Fresh, [int]$Jobs = 0)
 
 $ErrorActionPreference = 'Continue'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -40,6 +44,17 @@ if (-not $SkipTestBuild) {
     if ($LASTEXITCODE -ne 0) {
         Write-Host '⇒ 先に cargo test（debug）のビルドを直すこと。' -ForegroundColor Red
         Write-Host 'GATES-EVERY-TIME: FAILED (test_build_gate)' -ForegroundColor Red
+        exit 1
+    }
+}
+
+# ── 1.5 gate/ の .arc を今の exe で作る ─────────────────────────────────────
+if (-not $SkipArcs) {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    & (Join-Path $PSScriptRoot 'compile_arcs.ps1') -Set gate -Exe $exe -Jobs $Jobs
+    $times['compile_arcs'] = $sw.Elapsed.TotalSeconds
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host 'GATES-EVERY-TIME: FAILED (compile_arcs)' -ForegroundColor Red
         exit 1
     }
 }

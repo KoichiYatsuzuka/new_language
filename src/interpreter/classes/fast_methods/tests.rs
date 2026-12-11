@@ -34,7 +34,7 @@ fn method_numbers_are_stable() {
 }
 
 fn list(items: Vec<Value>) -> Value {
-    Value::List(Rc::new(RefCell::new(items)))
+    Value::List(crate::interpreter::ListRef::new(items))
 }
 
 /// 速い道が決める結果は、名前の入口（速い道を通らない）と同じ。速い道が決めない形は引数を変えない。
@@ -78,7 +78,7 @@ fn fast_methods_agree_with_the_entry_by_name() {
             for a in &args {
                 // 受け手を書き換えるメソッドのため、それぞれ写しで
                 let fresh = |v: &Value| match v {
-                    Value::List(items) => list(items.borrow().clone()),
+                    Value::List(items) => list(items.borrow().to_vec()),
                     other => other.clone(),
                 };
                 let (r1, r2) = (fresh(r), fresh(r));
@@ -109,16 +109,16 @@ fn fast_methods_agree_with_the_entry_by_name() {
 #[test]
 fn append_copies_what_is_shared() {
     let interp = Interpreter::new();
-    let same = |a: &Value, b: &Value| matches!((a, b), (Value::List(p), Value::List(q)) if Rc::ptr_eq(p, q));
+    let same = |a: &Value, b: &Value| matches!((a, b), (Value::List(p), Value::List(q)) if crate::interpreter::ListRef::ptr_eq(p, q));
     let xs = list(vec![]);
     let last = |xs: &Value| match xs {
-        Value::List(items) => items.borrow().last().cloned().expect("an element"),
+        Value::List(items) => items.borrow().to_vec().last().cloned().expect("an element"),
         _ => unreachable!(),
     };
     // 共有していない
     let item = list(vec![Value::Int(1)]);
     let address = |v: &Value| match v {
-        Value::List(rc) => Rc::as_ptr(rc),
+        Value::List(rc) => rc.addr(),
         _ => unreachable!(),
     };
     let stored = address(&item);

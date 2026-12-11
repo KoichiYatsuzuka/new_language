@@ -1,0 +1,95 @@
+# blk_overflow_module.ar — gate/ffi/blk_overflow.ar が読むモジュール（object_memory_plan.md 3-1 の ⅵ の ④ の ②）
+#
+# 番地で呼ぶ変種（`@X_blk`）の本体が int のあふれ・0 での割り算の誤りを積みうる形。本体は誤りを積んだらすぐ印を返して戻り、
+# 呼ぶ側（コンパイル済みの関数・ほかの番地で呼ぶ変種）が戻り値の印と誤りの印を見て抜ける。誤りの前に書いたフィールドは残り、
+# 後の書き込みは走らない（今までの呼び出し・インタープリタと同じ）。
+
+class V:
+    mut x: float
+    mut k: int
+
+    fn inc(mut self, let d: int) -> None:
+        self.k += d
+
+class C:
+    mut name: str
+    mut v: V
+    mut n: int
+    mut f: float
+
+    # 誤りの前に `f` を書き、あふれたら `v.x` は書かない
+    fn bump(mut self, let d: int) -> int:
+        self.f = self.f + 1.0
+        self.n += d
+        self.v.x = self.v.x + 1.0
+        return self.n
+
+    # 本体の中で呼んだ変種のあふれ: この本体からも抜ける（`f` に 100 を足さない）
+    fn bump_twice(mut self, let d: int) -> int:
+        let a = self.bump(d)
+        self.f = self.f + 100.0
+        return a
+
+    # 子のメソッドのあふれ
+    fn child_bump(mut self, let d: int) -> None:
+        self.v.inc(d)
+        self.f = self.f + 10.0
+
+    # 0 での割り算
+    fn ratio(let self, let d: int) -> int:
+        return self.n // d
+
+    # 誤りの印と同じ値（-2）を正しく返す
+    fn minus_two(let self) -> int:
+        return self.n - 3
+
+fn bumps(mut c: C, let d: int, let k: int) -> int:
+    mut s = 0
+    mut i = 0
+    while i < k:
+        s = c.bump(d)
+        i += 1
+    return s
+
+fn bump_twices(mut c: C, let d: int, let k: int) -> int:
+    mut s = 0
+    mut i = 0
+    while i < k:
+        s = c.bump_twice(d)
+        i += 1
+    return s
+
+fn child_bumps(mut c: C, let d: int, let k: int) -> None:
+    mut i = 0
+    while i < k:
+        c.child_bump(d)
+        i += 1
+
+fn ratios(mut c: C, let d: int, let k: int) -> int:
+    mut s = 0
+    mut i = 0
+    while i < k:
+        s += c.ratio(d)
+        i += 1
+    return s
+
+fn minus_twos(mut c: C, let k: int) -> int:
+    mut s = 0
+    mut i = 0
+    while i < k:
+        s += c.minus_two()
+        i += 1
+    return s
+
+# `try` の中で呼ぶ: 捕まえた後も同じ物のフィールドを読み書きする
+fn bumps_caught(mut c: C, let d: int, let k: int) -> int:
+    mut caught = 0
+    mut i = 0
+    while i < k:
+        try:
+            c.bump(d)
+        except OverflowError:
+            caught += 1
+        c.f = c.f + 0.5
+        i += 1
+    return caught

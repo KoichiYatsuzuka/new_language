@@ -951,7 +951,7 @@ impl Parser {
                 self.advance();
                 let bytes = bytes.map_err(|e| format!("invalid bytes literal: {e}"))?;
                 let items = bytes.into_iter().map(|b| crate::ast::SeqEntry::Item(Expr::Int(i64::from(b)))).collect();
-                Ok(self.fstring_call("bytes", vec![Expr::List(items)], &Span::unknown()))
+                Ok(self.fstring_call("bytes", vec![Expr::List(items, Default::default())], &Span::unknown()))
             }
             Token::FStr(parts) => {
                 let at = self.current_span();
@@ -1070,6 +1070,7 @@ impl Parser {
                     body: self.parse_block()?,
                     return_type,
                     comprehension: false,
+                    elem_kind: Default::default(),
                 })
             }
             // `while cond [->Type]: body` — while 式
@@ -1224,7 +1225,7 @@ impl Parser {
             }
         }
         self.eat(&Token::RBracket)?;
-        Ok(Expr::List(items))
+        Ok(Expr::List(items, Default::default()))
     }
 
     /// 内包表記の `for` 以降をパースして、`for` 式 + `loop_yield` へ脱糖した式を返す。
@@ -1320,7 +1321,7 @@ impl Parser {
             entries.push(self.parse_dict_entry()?);
         }
         self.eat(&Token::RBrace)?;
-        Ok(Expr::Dict(entries))
+        Ok(Expr::Dict(entries, Default::default()))
     }
 
     /// 辞書リテラルの 1 要素（`key: value` または `**expr`）を読む。
@@ -1340,7 +1341,7 @@ impl Parser {
                         // Empty braces → empty dict
         if *self.current() == Token::RBrace {
             self.advance();
-            return Ok(Expr::Dict(vec![]));
+            return Ok(Expr::Dict(vec![], Default::default()));
         }
         // ★ 先頭が `**expr` なら**辞書の合成**（`{**a, "x": 1}`）。
         //   セットには `**` が無いので、これが来た時点で辞書と確定する。

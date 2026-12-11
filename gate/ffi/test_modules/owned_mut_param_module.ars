@@ -1,0 +1,31 @@
+class V:
+    mut x: float
+    mut y: float
+    fn __init__(mut self, x: float, y: float) -> None:
+        ...
+
+
+class Body:
+    mut name: str
+    mut pos: V
+    mut vel: V
+    mut mass: float
+    mut hits: int
+    fn __init__(mut self, name: str, pos: V, vel: V, mass: float, hits: int) -> None:
+        ...
+
+
+fn step(mut b: Body, dt: float) -> None:
+    ...
+
+fn clamp(mut v: V, lim: float) -> int:
+    ...
+
+fn run_local(n: int) -> float:
+    ...
+
+fn run_temp(x: float) -> int:
+    ...
+
+fn write_then_fail(mut b: Body, n: int) -> None:
+    ...

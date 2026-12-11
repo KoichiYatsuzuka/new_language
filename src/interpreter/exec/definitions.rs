@@ -23,12 +23,13 @@ impl Interpreter {
     /// 「同じ判断をする 2 実装は片方を委譲にして畳む」（#22 系列）。
     pub(crate) fn merge_fn_overload(fn_val: Rc<FnValue>, existing: Option<Value>) -> Value {
         match existing {
-            Some(Value::Function(prev)) => Value::OverloadedFn(vec![prev, fn_val]),
-            Some(Value::OverloadedFn(mut fns)) => {
+            Some(Value::Function(prev)) => Value::overloads(vec![prev.rc().clone(), fn_val]),
+            Some(Value::OverloadedFn(fns)) => {
+                let mut fns = fns.to_vec();
                 fns.push(fn_val);
-                Value::OverloadedFn(fns)
+                Value::overloads(fns)
             }
-            _ => Value::Function(fn_val),
+            _ => Value::Function(crate::interpreter::PtRef::new(fn_val)),
         }
     }
 
@@ -69,16 +70,16 @@ impl Interpreter {
         for (n, c) in cell_captured {
             env.insert(n, CapturedVar::Mutable(c));
         }
-        Value::GeneratorFn(Rc::new(GeneratorFnValue {
+        Value::GeneratorFn(crate::interpreter::PtRef::new(Rc::new(GeneratorFnValue {
             globals: self.cur_globals,
             owner_class: self.class_context(),
             name: name.to_string(),
             params: params.to_vec(),
             body: body.to_vec(),
             captured_env: env,
-            qualname,
+            qualname,
             group: None,
-        }))
+        })))
     }
 
     pub(crate) fn make_nested_fn_value(
@@ -147,7 +148,7 @@ impl Interpreter {
             self.scopes
                 .last_mut()
                 .unwrap()
-                .insert(name.to_string(), Var::new(Value::TemplateFn(tmpl), false));
+                .insert(name.to_string(), Var::new(Value::TemplateFn(crate::interpreter::PtRef::new(tmpl)), false));
             return Ok(ExecResult::Normal);
         }
 
@@ -180,7 +181,7 @@ impl Interpreter {
         // 単相化した関数は、このスコープのテンプレートの具体化として登録する（タスク 2-15）。
         // ⚠ 置換で型が区別されるので、単相化した関数どうしが多重定義に合成されることは無い。
         if name.ends_with(']') {
-            self.register_mono_instance(name, &Value::Function(Rc::clone(&fn_val)));
+            self.register_mono_instance(name, &Value::Function(crate::interpreter::PtRef::new(Rc::clone(&fn_val))));
         }
         if decorators.is_empty() {
             let existing = self
@@ -194,7 +195,7 @@ impl Interpreter {
                 .unwrap()
                 .insert(name.to_string(), Var::new(new_value, false));
         } else {
-            let mut value = Value::Function(fn_val);
+            let mut value = Value::Function(crate::interpreter::PtRef::new(fn_val));
             for dec_expr in decorators.iter().rev() {
                 let dec = self.eval_definition_expr(dec_expr)?;
                 value = self.apply_value_call(dec, value, name)?;
@@ -222,7 +223,7 @@ impl Interpreter {
             });
             self.scopes.last_mut().unwrap().insert(
                 name.to_string(),
-                Var::new(Value::TemplateGenFn(tmpl), false),
+                Var::new(Value::TemplateGenFn(crate::interpreter::PtRef::new(tmpl)), false),
             );
         } else {
             let captured_env = if self.scopes.len() > 1 {
@@ -238,15 +239,15 @@ impl Interpreter {
                 params: params.to_vec(),
                 body: body.to_vec(),
                 captured_env,
-                qualname: None,
+                qualname: None,
                 group: None,
             });
             if name.ends_with(']') {
-                self.register_mono_instance(name, &Value::GeneratorFn(Rc::clone(&gen_fn)));
+                self.register_mono_instance(name, &Value::GeneratorFn(crate::interpreter::PtRef::new(Rc::clone(&gen_fn))));
             }
             self.scopes.last_mut().unwrap().insert(
                 name.to_string(),
-                Var::new(Value::GeneratorFn(gen_fn), false),
+                Var::new(Value::GeneratorFn(crate::interpreter::PtRef::new(gen_fn)), false),
             );
         }
         Ok(ExecResult::Normal)
@@ -295,10 +296,10 @@ impl Interpreter {
             self.trait_field_access
                 .insert(name.to_string(), trait_access);
         }
-        self.declare_var(
-            name.to_string(),
-            Var::new(Value::Trait(name.to_string()), false),
-        );
+        // `.arc` のモジュールでは DLL が出した trait の記述を使う（生成コードが記述の番地で指せる・3-20 の ⅳ）
+        let desc = crate::interpreter::value::module_trait_desc_for(self.cur_globals, name, false)
+            .unwrap_or_else(|| crate::interpreter::ClassPtr::new_trait(name, false));
+        self.declare_var(name.to_string(), Var::new(Value::Trait(desc), false));
         Ok(ExecResult::Normal)
     }
 
@@ -320,10 +321,9 @@ impl Interpreter {
         reject_unexpanded_member_decorators("protocol", name, body)?;
         // 必須メンバー名を収集（is Protocol 実行時チェック用）
         self.protocol_required_members.insert(name.to_string(), protocol_member_names(body));
-        self.declare_var(
-            name.to_string(),
-            Var::new(Value::Protocol(name.to_string()), false),
-        );
+        let desc = crate::interpreter::value::module_trait_desc_for(self.cur_globals, name, true)
+            .unwrap_or_else(|| crate::interpreter::ClassPtr::new_trait(name, true));
+        self.declare_var(name.to_string(), Var::new(Value::Protocol(desc), false));
         Ok(ExecResult::Normal)
     }
 
@@ -365,11 +365,16 @@ impl Interpreter {
                     class_method_names: orig_cls.class_method_names.clone(),
                     static_vars: orig_cls.static_vars.clone(),
                     new_type_base: orig_cls.new_type_base.clone(),
+                    // 親の型の値として入れる所（2-9）が親のクラスを引く
+                    new_type_parent: Some(crate::interpreter::value::NewTypeParent {
+                        globals: self.cur_globals,
+                        name: original.to_string(),
+                    }),
                     is_exception: orig_cls.is_exception,
                     raw_layout: orig_cls.raw_layout.clone(),
-                    ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::alloc_class_id())
+                    ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::new_user(name))
                 });
-                self.declare_var(name.to_string(), Var::new(Value::Class(new_cls), false));
+                self.declare_var(name.to_string(), Var::new(Value::Class(crate::interpreter::PtRef::new(new_cls)), false));
             }
             Value::Type(type_name) => {
                 // `new_type Meters: int` → `class Meters: mut value: int` と等価
@@ -424,9 +429,9 @@ impl Interpreter {
                     field_count: 1,
                     field_mutability_vec: vec![true],
                     new_type_base: Some(type_name.clone()),
-                    ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::alloc_class_id())
+                    ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::new_user(name))
                 });
-                self.declare_var(name.to_string(), Var::new(Value::Class(new_cls), false));
+                self.declare_var(name.to_string(), Var::new(Value::Class(crate::interpreter::PtRef::new(new_cls)), false));
             }
             _ => {
                 return Err(format!(
@@ -444,7 +449,7 @@ impl Interpreter {
         variants: &[(String, Option<Expr>)],
     ) -> Result<ExecResult, String> {
         let enum_cls = self.build_enum_classes(name, variants)?;
-        self.declare_var(name.to_string(), Var::new(Value::Class(enum_cls), false));
+        self.declare_var(name.to_string(), Var::new(Value::Class(crate::interpreter::PtRef::new(enum_cls)), false));
         Ok(ExecResult::Normal)
     }
 
@@ -455,7 +460,7 @@ impl Interpreter {
         name: &str,
         variants: &[(String, Option<Expr>)],
     ) -> Result<Value, String> {
-        Ok(Value::Class(self.build_enum_classes(name, variants)?))
+        Ok(Value::Class(crate::interpreter::PtRef::new(self.build_enum_classes(name, variants)?)))
     }
 
     /// `enum` 定義から、メンバーのクラスと `Name` クラスの 2 つを組み立てて `Name` クラスを返す（#68）。
@@ -529,7 +534,7 @@ impl Interpreter {
         });
         let mut item_methods: NameMap<_> = Default::default();
         item_methods.insert("__init__".to_string(), vec![init_fn]);
-        let item_cls_id = crate::interpreter::value::alloc_class_id();
+        let item_cls_desc = crate::interpreter::value::ClassPtr::new_user(name);
         // ⚠⚠ **`value` は不変**。メンバーは値なので中身を書き換えられない（`Color.BLUE.value = 5` は
         //    `TypeError`）。以前は可変で、**共有のメンバーそのものが書き換わっていた**。
         //    `__init__` の中の最初の代入（`self.value = value`）は `let` フィールドと同じく通る。
@@ -541,7 +546,7 @@ impl Interpreter {
             field_mutability_vec: vec![false],
             module_name: module_name.clone(),
             enum_of: Some(name.to_string()),
-            ..crate::interpreter::ClassValue::synthetic(name.to_string(), item_cls_id)
+            ..crate::interpreter::ClassValue::synthetic(name.to_string(), item_cls_desc)
         });
         // ⚠ ここで `declare_var` はしない（#68）。記憶域は呼び出し元が決める。
 
@@ -572,7 +577,7 @@ impl Interpreter {
         Ok(Rc::new(crate::interpreter::ClassValue {
             class_vars,
             module_name,
-            ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::alloc_class_id())
+            ..crate::interpreter::ClassValue::synthetic(name.to_string(), crate::interpreter::value::ClassPtr::new_user(name))
         }))
     }
 
@@ -581,6 +586,37 @@ impl Interpreter {
     /// 具体化したクラス（`Box[int]`）はテンプレートの名前（`Box.get`）。
     fn method_qualname(&self, class_name: &str, method: &str) -> Rc<str> {
         Rc::from(format!("{}.{method}", crate::template_subst::display_name(class_name)))
+    }
+
+    /// クラス `name` の基の名前 `bases` から、記述の先祖の並び（[`crate::interpreter::value::ancestor_entry`] の形・3-20 の ⅳ・D-22）を作る。
+    ///
+    /// 載せるのは `ClassValue::is_a` が名前で認めるものと同じ: 基に書いた名前（今の大域で引いたクラス・trait・protocol）、基に
+    /// `Error` / `Exception` があれば `Exception` と `BaseException`（利用者の例外）、`object`。基のクラスの先祖はたどらない（`is_a` と同じ）。
+    /// ⚠ テンプレートの具体化の名前（`Holder[int]`）は載せない: `except` には名前 1 つしか書けず、照らす相手にならない。
+    fn class_ancestors(&self, name: &str, bases: &[String]) -> Result<Vec<u64>, String> {
+        use crate::interpreter::value::{ancestor_entry, builtin_desc_index, ANCESTOR_BUILTIN};
+        let builtin = |n: &str| builtin_desc_index(n).map(|i| ((i as u64) << 1) | ANCESTOR_BUILTIN);
+        let mut out: Vec<u64> = Vec::new();
+        for b in bases.iter().filter(|b| !b.contains('[')) {
+            let e = match self.get_val(b) {
+                Some(Value::Class(c)) => ancestor_entry(c.desc),
+                Some(Value::Trait(t) | Value::Protocol(t)) => ancestor_entry(t),
+                other => {
+                    return Err(format!(
+                        "TypeError: the base '{b}' of class '{name}' is not a class, trait or protocol (got {})",
+                        other.map_or("nothing", |v| self.type_name(&v))
+                    ))
+                }
+            };
+            out.push(e);
+        }
+        if bases.iter().any(|b| b == "Error" || b == "Exception") {
+            out.extend(["Exception", "BaseException"].into_iter().filter_map(builtin));
+        }
+        out.extend(builtin("object"));
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|e| seen.insert(*e));
+        Ok(out)
     }
 
     /// `class` 定義を実行してクラス値をスコープに登録する。トレイト継承・フィールド・メソッドを処理する。
@@ -602,7 +638,7 @@ impl Interpreter {
             });
             self.declare_var(
                 name.to_string(),
-                Var::new(Value::TemplateClass(tmpl), false),
+                Var::new(Value::TemplateClass(crate::interpreter::PtRef::new(tmpl)), false),
             );
             return Ok(ExecResult::Normal);
         }
@@ -678,14 +714,14 @@ impl Interpreter {
                     if mdecs.is_empty() {
                         methods.entry(storage_name).or_default().push(fn_val);
                     } else {
-                        let mut value = Value::Function(fn_val);
+                        let mut value = Value::Function(crate::interpreter::PtRef::new(fn_val));
                         for dec_expr in mdecs.iter().rev() {
                             let dec = self.eval_definition_expr(dec_expr)?;
                             value = self.apply_value_call(dec, value, mname)?;
                         }
                         match value {
                             Value::Function(f) => {
-                                methods.entry(storage_name).or_default().push(f)
+                                methods.entry(storage_name).or_default().push(f.rc().clone())
                             }
                             other => return Err(format!(
                                 "TypeError: method decorator on '{}' must return a function, got '{}'",
@@ -714,7 +750,7 @@ impl Interpreter {
                             params: params.clone(),
                             body: mbody.clone(),
                             captured_env: HashMap::new(),
-                            qualname: Some(self.method_qualname(name, mname)),
+                            qualname: Some(self.method_qualname(name, mname)),
                             group: None,
                         }),
                     );
@@ -790,6 +826,15 @@ impl Interpreter {
         // ⚠ 判定は `RawLayout::for_class` の 1 つ（コンパイル済みコードの静的な並びと同じ関数・copy_alloc_speed_plan.md 8-2）。
         let raw_layout =
             crate::interpreter::value::RawLayout::for_class(bases.is_empty(), &own_field_types, field_count).map(Rc::new);
+        // 欄の並び（raw レイアウトを持たないクラスだけ・object_memory_plan.md 2-6 の ⅲ）。番地の欄にするのは、宣言の型が Arrow の
+        // 利用者のクラス（例外・組み込みのクラスでない）のフィールドだけ（ほかのクラス名の欄は Python の物などが入りうる）
+        let slot_descs: Rc<[crate::interpreter::value::SlotDesc]> = if raw_layout.is_some() {
+            Rc::from(Vec::new())
+        } else {
+            crate::interpreter::value::SlotDesc::for_fields(&field_tags, &field_checks, |n| {
+                matches!(self.get_val(n), Some(Value::Class(c)) if !c.desc.is_builtin() && !c.is_exception)
+            })
+        };
 
         // private / protected のメンバーを持つ最初のクラスなら、コンパイル済みコードが文脈の切り替えを省くのをやめる
         // （copy_alloc_speed_plan.md 7-3）。⚠ 省いた呼び出しの途中で立つと、その呼び出しの残りが違う文脈で走る。
@@ -803,7 +848,7 @@ impl Interpreter {
         }
         // `__copy__` を持つクラスなら、コンパイル済みコードが値を見ずに複製を省くのをやめる（7-7）
         crate::interpreter::value::note_class_copy_hook(methods.contains_key("__copy__"));
-        let cls = Rc::new(crate::interpreter::ClassValue {
+        let mut class_value = crate::interpreter::ClassValue {
             // モジュールで定義したクラスはモジュールの名前を持つ（`tags.Tag` の判定・10-8）。
             // ⚠ 関数の中の定義でも、関数は定義したモジュールの大域で走る（`switch_globals`）ので正しく引ける。
             module_name: self.global_module_names.get(self.cur_globals as usize).cloned().flatten(),
@@ -830,16 +875,30 @@ impl Interpreter {
             class_method_names,
             static_vars,
             raw_layout,
+            slot_descs,
             // ⚠⚠ 単相化したクラス（`Box[int]`）の値の名前はテンプレートの名前（タスク 2-8）。
             //   以前の実行時の具体化（削除済み）と同じにする —— `<Box object>` の表示・
             //   型引数を省いた `Box` 注釈との照合（`mut bare: Box = Box[str](..)`）が変わらないように。
             //   束縛名は `Box[int]` のまま（`declare_var` は `name` を使う）。
             ..crate::interpreter::ClassValue::synthetic(
                 crate::template_subst::display_name(name).to_string(),
-                crate::interpreter::value::alloc_class_id(),
+                crate::interpreter::value::ClassPtr::placeholder(),
             )
-        });
-        let mut value = Value::Class(cls);
+        };
+        // 記述は並びを埋め終えたクラスから作る（インスタンスの並びを持つ・object_memory_plan.md 3-19 の ⅰ）。`.arc` のモジュールでは、
+        // DLL が出した並びの同じ記述を使う（生成コードが記述の番地でこのクラスを指せる・3-19 の ⅲ）
+        // 記述は先祖の並び（基の trait・組み込みの例外の階層・`object`）も持つ（`except E` を記述で照らす・3-20 の ⅳ）
+        let ancestors = self.class_ancestors(name, bases)?;
+        let dll_desc = crate::interpreter::value::module_desc_for(self.cur_globals, name, &class_value, &ancestors);
+        class_value.desc =
+            dll_desc.unwrap_or_else(|| crate::interpreter::value::ClassPtr::new_class(name, &class_value, &ancestors));
+        let cls = Rc::new(class_value);
+        // 生成コードは DLL の記述だけでインスタンスを作る（接頭部のクラスは空・3-19 の ⅳ）: このスレッドの表にクラスを入れておく
+        // （タスクのスレッドは、送られてきた大域のクラスを始めに入れる・`register_task_classes`）
+        if dll_desc.is_some() {
+            crate::interpreter::value::hold_thread_class(&cls);
+        }
+        let mut value = Value::Class(crate::interpreter::PtRef::new(cls));
         for dec_expr in decorators.iter().rev() {
             let dec = self.eval_definition_expr(dec_expr)?;
             value = self.apply_value_call(dec, value, name)?;

@@ -1,0 +1,79 @@
+class P:
+    mut x: float
+    mut y: float
+    fn __init__(mut self, x: float, y: float) -> None:
+        ...
+
+
+class Tagged:
+    mut n: int
+    mut name: str
+    fn __init__(mut self, n: int, name: str) -> None:
+        ...
+
+
+class Scaled:
+    mut v: float
+    fn __init__(mut self, v: float) -> None:
+        ...
+
+
+fn fail_if(n: int) -> float:
+    ...
+
+fn dot_sum(n: int) -> float:
+    ...
+
+fn bump(n: int) -> float:
+    ...
+
+fn caught(n: int) -> float:
+    ...
+
+fn mixed(n: int) -> float:
+    ...
+
+fn passed(n: int) -> float:
+    ...
+
+fn area(p: P, scale: float) -> float:
+    ...
+
+fn area_checked(p: P, n: int) -> float:
+    ...
+
+fn pass_args(n: int) -> float:
+    ...
+
+fn pass_fail(n: int) -> float:
+    ...
+
+fn mk(i: int) -> P:
+    ...
+
+fn mk_branch(i: int) -> P:
+    ...
+
+fn mk_fail(i: int) -> P:
+    ...
+
+fn mk_loop(n: int) -> P:
+    ...
+
+fn mk_again(i: int) -> P:
+    ...
+
+fn mk_rec(n: int) -> P:
+    ...
+
+fn mk_shadow(i: int) -> P:
+    ...
+
+fn via_shadow(n: int) -> float:
+    ...
+
+fn via_return(n: int) -> float:
+    ...
+
+fn via_fail(n: int) -> float:
+    ...

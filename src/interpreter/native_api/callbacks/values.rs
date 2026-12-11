@@ -113,7 +113,7 @@ pub(super) extern "C" fn ar_enum_member_ic(cell: *mut u64, enum_ptr: *const u8, 
     match interp.get_attr_val(class, name, None) {
         Ok(v) => with_state(|s| {
             let mut st = s.borrow_mut();
-            let member = matches!(&v, Value::Instance(i) if i.borrow().class.enum_of.is_some());
+            let member = matches!(&v, Value::Instance(i) if i.borrow().class().enum_of.is_some());
             if let (Some(i), true) = (idx, member) {
                 if st.enum_consts.len() <= i {
                     st.enum_consts.resize(i + 1, None);
@@ -173,7 +173,7 @@ pub(super) extern "C" fn ar_make_list(items_ptr: *const i64, n: i32) -> i64 {
         let items: Vec<Value> = (0..n as usize)
             .map(|i| st.clone_value(unsafe { *items_ptr.add(i) }))
             .collect();
-        let list = Rc::new(RefCell::new(items));
+        let list = crate::interpreter::ListRef::new(items);
         st.push_value(Value::List(list))
     })
 }
@@ -181,6 +181,18 @@ pub(super) extern "C" fn ar_make_list(items_ptr: *const i64, n: i32) -> i64 {
 /// field 120（speed_plan.md 2-26・2-22）: リスト・タプル・set のリテラル。数は箱に入れずに受け、作りたての要素は欄から取り出す。set は VM と
 /// 同じ `vm_build_set`（重なりを除く・集合に入れられない値の誤り）。先に積まれた誤りがあれば何もしない。
 pub(super) extern "C" fn ar_make_seq(kind: i32, args: *const ArArg, n: i32, fresh: u32) -> i64 {
+    make_seq_with(kind, args, n, fresh, crate::ast::ListElemKind::Val)
+}
+
+/// field 131（object_memory_plan.md 3-1 の ⅲ の ②）: [`ar_make_seq`] と同じで、リストは型検査が書いた並びの種類 `elem`
+/// （`ast::ListElemKind` の数）へ詰める（VM の `PackElems`・`BuildEmptyListOf` と同じ。入らない要素があれば `Value` の並びのまま）。
+pub(super) extern "C" fn ar_make_seq_of(kind: i32, args: *const ArArg, n: i32, fresh: u32, elem: i32) -> i64 {
+    let elem = u8::try_from(elem).map_or(crate::ast::ListElemKind::Val, crate::ast::ListElemKind::from_u8);
+    make_seq_with(kind, args, n, fresh, elem)
+}
+
+/// [`ar_make_seq`] / [`ar_make_seq_of`] の本体。`elem` はリストの並びの種類。
+fn make_seq_with(kind: i32, args: *const ArArg, n: i32, fresh: u32, elem: crate::ast::ListElemKind) -> i64 {
     // SAFETY: 生成コードが並べた `n` 個。
     let args = if n <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, n as usize) } };
     let made = with_state(|s| {
@@ -201,8 +213,10 @@ pub(super) extern "C" fn ar_make_seq(kind: i32, args: *const ArArg, n: i32, fres
         unsafe { items.set_len(args.len()) };
         // 箱を欄へ直接書く（`push_with`・speed_plan.md 2-33）
         match kind {
-            0 => Ok(push_with(&mut st.arena, || Value::List(Rc::new(RefCell::new(items))))),
-            1 => Ok(push_with(&mut st.arena, || Value::Tuple(Rc::new(TupleData::new(items))))),
+            0 => Ok(push_with(&mut st.arena, || {
+                Value::List(crate::interpreter::ListRef::from_data(crate::interpreter::ListData::packed(items, elem)))
+            })),
+            1 => Ok(push_with(&mut st.arena, || Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(items))))),
             _ => Err((items, st.interp_ptr)),
         }
     });
@@ -230,12 +244,25 @@ pub(super) extern "C" fn ar_make_tuple(items_ptr: *const i64, n: i32) -> i64 {
         let elements: Vec<Value> = (0..n as usize)
             .map(|i| st.clone_value(unsafe { *items_ptr.add(i) }))
             .collect();
-        let tuple = Rc::new(TupleData::new(elements));
+        let tuple = crate::interpreter::ShRc::new(TupleData::new(elements));
         st.push_value(Value::Tuple(tuple))
     })
 }
 
 pub(super) extern "C" fn ar_make_dict(keys_ptr: *const i64, vals_ptr: *const i64, n: i32) -> i64 {
+    make_dict_with(keys_ptr, vals_ptr, n, crate::ast::ListElemKind::Val)
+}
+
+/// field 156（object_memory_plan.md 3-3 の ⅳ）: [`ar_make_dict`] と同じ辞書を、値の並びを型検査が書いた種類 `elem`（`ast::ListElemKind` の数）
+/// に詰めて作る（VM の辞書のリテラルと同じ・`PackElems`）。生成コードが表から値を読めるように（`@_ar_dict_val` は数の並びだけ読む）。
+/// 並びの種類は値の意味を変えない（入らない値が来たら `Value` の並びのまま）。
+pub(super) extern "C" fn ar_make_dict_of(keys_ptr: *const i64, vals_ptr: *const i64, n: i32, elem: i32) -> i64 {
+    let elem = u8::try_from(elem).map_or(crate::ast::ListElemKind::Val, crate::ast::ListElemKind::from_u8);
+    make_dict_with(keys_ptr, vals_ptr, n, elem)
+}
+
+/// [`ar_make_dict`] / [`ar_make_dict_of`] の本体。
+fn make_dict_with(keys_ptr: *const i64, vals_ptr: *const i64, n: i32, elem: crate::ast::ListElemKind) -> i64 {
     with_state(|s| {
         let mut st = s.borrow_mut();
         let mut dict = DictData::new("Any".to_string(), "Any".to_string());
@@ -251,7 +278,10 @@ pub(super) extern "C" fn ar_make_dict(keys_ptr: *const i64, vals_ptr: *const i64
                 break;
             }
         }
-        st.push_value(Value::Dict(Rc::new(RefCell::new(dict))))
+        if elem != crate::ast::ListElemKind::Val {
+            dict.pack_values(elem);
+        }
+        st.push_value(Value::Dict(crate::interpreter::DictRef::new(dict)))
     })
 }
 
@@ -455,22 +485,21 @@ pub(super) fn cond_binop_slow(op: i32, a: i64, b: i64) -> i32 {
 
 /// field 94（speed_plan.md 2-11）: `x is T`。判定は [`ar_is_type`] と同じ `value_is_type`。
 ///
-/// 値がクラスのインスタンスなら、クラスの番号ごとの答えを箇所のセルに覚える（答えはクラスと型の名前だけで決まる: 名前は
+/// 値がクラスのインスタンスなら、クラスごとの答えを箇所のセルに覚える（答えはクラスと型の名前だけで決まる: 名前は
 /// このモジュールの大域のクラス・trait・protocol で、実行中に別のものへ束縛し直せない。[`ar_method_guard`] と同じ）。セルの
-/// 下位 1 bit が答え、上位がクラスの番号 + 1。⚠ インスタンスでない値は覚えない（組み込みの型は値の種類を見るだけ、CPython の
+/// 下位 1 bit が答え、残りがクラスの記述の番地（64 バイト境界なので下位 bit は 0・object_memory_plan.md 2-1）。⚠ インスタンスでない値は覚えない（組み込みの型は値の種類を見るだけ、CPython の
 /// 物は物ごとに違う）。
 pub(super) extern "C" fn ar_is_type_ic(cell: *mut u64, obj_h: i64, name_ptr: *const u8, name_len: i32) -> i32 {
     use std::sync::atomic::{AtomicU64, Ordering};
-    let class_id = with_state(|s| match s.borrow().arena.get(obj_h as usize) {
-        Some(Value::Instance(rc)) => rc.try_borrow().ok().map(|i| i.class.class_id),
+    let class_addr = with_state(|s| match s.borrow().arena.get(obj_h as usize) {
+        Some(Value::Instance(rc)) => rc.try_borrow().ok().map(|i| i.class_desc().addr() as u64),
         _ => None,
     });
-    let known = match class_id {
-        Some(id) if !cell.is_null() => {
+    let known = match class_addr {
+        Some(key) if !cell.is_null() => {
             // SAFETY: 生成コードが渡すのは DLL 内の `i64` の大域（8 バイト境界）で、`AtomicU64` と同じ並び。
             let cell = unsafe { &*(cell as *const AtomicU64) };
             let v = cell.load(Ordering::Relaxed);
-            let key = (id as u64 + 1) << 1;
             if v & !1 == key {
                 return (v & 1) as i32;
             }
@@ -623,6 +652,8 @@ fn num_of_slow(h: i64, id: crate::interpreter::FastBuiltin) -> i64 {
 /// field 103（speed_plan.md 2-2・2-32）: 文字列の連結を 1 回で。状態を 1 回だけ借りて、長さを先に数えてから値を 1 つ作る。
 /// 先頭の文字列の箱に余白があれば書き足す（[`SharedText::join`]。`s += ..` も `s = s + ..` も）。
 /// 文字列でない値があれば（静的な型と違う・`s += ..` の `s` がほかの型）、今までの演算と同じ順で計算する。
+/// field 137（`str_concat_at`・object_memory_plan.md 3-1 の ⅴ の ①）も同じ関数で、部分の種類 4（欄を持つクラスの `str` の欄の番地）を
+/// 使う生成コードはこちらを呼ぶ（種類 4 を知らない前の exe が、表の大きさで `.arc` を断るように）。
 pub(super) extern "C" fn ar_str_concat(first: i64, parts: *const ArTextPart, n: i32) -> i64 {
     // SAFETY: 生成コードがスタックに並べた `n` 個。
     let parts = if n <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(parts, n as usize) } };
@@ -632,7 +663,7 @@ pub(super) extern "C" fn ar_str_concat(first: i64, parts: *const ArTextPart, n: 
         if st.error.is_some() {
             return Some(TL_NONE);
         }
-        let text = concat_parts(&st.arena, &mut st.number_scratch, first, parts)?;
+        let text = concat_parts(&st.arena, &mut st.number_scratch, first, parts, false)?;
         Some(push_with(&mut st.arena, || Value::Str(text)))
     });
     match done {
@@ -641,24 +672,229 @@ pub(super) extern "C" fn ar_str_concat(first: i64, parts: *const ArTextPart, n: 
     }
 }
 
+/// 生成コードの `str` の置き場（`SharedText` の並び・箱の番地が空なら値を持たない・object_memory_plan.md 3-13）を読み書きする型。
+type StrSlot = Option<SharedText>;
+
+/// field 149 / 150（object_memory_plan.md 3-13 の ⅰ）: 連結 `parts`（`ArTextPart`・種類 4 は `str` の欄か置き場の番地）の結果を、生成コードの
+/// `str` の置き場 `slot` へ書く（前の値は手放す・アリーナに積まない）。`s += x` は先頭の部分が置き場そのもので、箱に余白があれば書き足す
+/// （[`SharedText::join`]）。誤りが積まれていれば何もしない（置き場はそのまま）。文字列でない値が来たら（型の穴）今までの演算で連結し、
+/// 結果が文字列でなければ `TypeError`（置き場は `str` しか持てない・黙って置き換えない）。
+/// field 149 は部分にハンドル（種類 0）を含まない生成コードが、150 は含む生成コードが呼ぶ（同じ関数・3-15 の頼り方を分ける）。
+/// 先頭の部分が書く置き場そのもの（`s += ..` / `s = s + ..`）なら、置き場の値を結果で置き換える連結（`SharedText::join_as` の `replacing`・3-13 の ⅴ・参照の数が 1 なら箱を伸ばす）。
+pub(super) extern "C" fn ar_str_concat_into(slot: *mut u8, parts: *const ArTextPart, n: i32) {
+    // SAFETY: 生成コードがスタックに並べた `n` 個。
+    let parts = if n <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(parts, n as usize) } };
+    let replacing = parts.first().is_some_and(|p| p.kind == 4 && p.a as usize == slot as usize);
+    let done = with_state(|s| {
+        let mut guard = s.borrow_mut();
+        let st = &mut *guard;
+        if st.error.is_some() {
+            return Some(None);
+        }
+        concat_parts(&st.arena, &mut st.number_scratch, -1, parts, replacing).map(Some)
+    });
+    let text = match done {
+        Some(None) => return,
+        Some(Some(t)) => t,
+        None => {
+            let h = str_concat_slow(-1, parts);
+            match clone_value_at(h) {
+                Value::Str(t) => t,
+                _ if with_state(|s| s.borrow().error.is_some()) => return,
+                other => {
+                    set_native_error(format!("TypeError: expected 'str' (the static type of the value), but got '{}' at run time", crate::interpreter::ops::typecheck::runtime_type_name(&other)));
+                    return;
+                }
+            }
+        }
+    };
+    // SAFETY: 生成コードの `str` の置き場（16 バイト・8 バイト境界）。部分は全部読み終えた（`text` は新しい値）ので、古い値を捨ててよい
+    drop(unsafe { std::ptr::replace(slot.cast::<StrSlot>(), Some(text)) });
+}
+
+/// field 151（object_memory_plan.md 3-13 の ⅰ）: 生成コードの `str` の置き場 `slot` の値をアリーナへ積んだハンドル（参照の数を足した写し）。
+/// 誤りが積まれていれば（置き場が空のこともある）`None` のハンドル。
+pub(super) extern "C" fn ar_str_slot_handle(slot: *const u8) -> i64 {
+    // SAFETY: 生成コードの `str` の置き場
+    let v = unsafe { &*slot.cast::<StrSlot>() };
+    with_state(|s| {
+        let mut st = s.borrow_mut();
+        match v {
+            Some(t) if st.error.is_none() => st.push_value(Value::Str(t.clone())),
+            _ => TL_NONE,
+        }
+    })
+}
+
+/// field 152（object_memory_plan.md 3-13 の ⅳ）: 文字列の中身（UTF-8 のバイトの番地 `ptr`・長さ `len`）の `int(..)`。VM の `int(<str>)` と同じ規則
+/// （前後の空白を除いて 10 進の `i64` として読む・読めなければ `ValueError: invalid literal for int(): '..'`）。誤りが積まれていれば 0。
+pub(super) extern "C" fn ar_int_of_text(ptr: *const u8, len: i64) -> i64 {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return 0;
+    }
+    // SAFETY: 生成コードは `str` の箱の中身（UTF-8・呼ぶ間は箱を持っている）の範囲を渡す
+    let text = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len.max(0) as usize)) };
+    match text.trim().parse::<i64>() {
+        Ok(n) => n,
+        Err(_) => {
+            let e = format!("ValueError: invalid literal for int(): '{text}'");
+            with_state(|s| s.borrow_mut().error.set(e));
+            0
+        }
+    }
+}
+
+/// field 153（object_memory_plan.md 3-13 の ⅱ）: ハンドル `h` の文字列を、参照の数を足さずに生成コードの `str` の置き場 `slot` へ写す（借りた値・
+/// 置き場は手放さない・ハンドルの欄が関数の終わりまで生かす）。誤りが積まれていれば空の置き場（箱の番地が空）。文字列でなければ `TypeError`
+/// と空の置き場（静的な型は `str`・黙って置き換えない）。
+pub(super) extern "C" fn ar_str_borrow(slot: *mut u8, h: i64) {
+    // SAFETY: 生成コードの `str` の置き場（16 バイト・8 バイト境界）。空にしてから、文字列なら同じビットを写す（捨てない）
+    unsafe { std::ptr::write_bytes(slot, 0, std::mem::size_of::<SharedText>()) };
+    let got = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return Ok(());
+        }
+        match st.arena.get(h as usize) {
+            Some(Value::Str(t)) => {
+                // SAFETY: 写すのはビットだけ（`SharedText` は `repr(C)` の 16 バイト）。参照の数は足さない
+                unsafe { std::ptr::copy_nonoverlapping((t as *const SharedText).cast::<u8>(), slot, std::mem::size_of::<SharedText>()) };
+                Ok(())
+            }
+            _ => Err(()),
+        }
+    });
+    if got.is_err() {
+        set_native_error(format!(
+            "TypeError: expected 'str' (the static type of the value), but got '{}' at run time",
+            super::convert::handle_type_name(h)
+        ));
+    }
+}
+
+/// `s[i]` の 1 文字（VM の `str` の添字と同じ・負の添字は後ろから）。範囲の外は `IndexError`（VM と同じ文面）を積んで `None`。
+fn char_of(s: &str, i: i64) -> Option<SharedText> {
+    let c = crate::interpreter::ops::item_fast::char_at(s, i);
+    if c.is_none() {
+        set_native_error(format!("IndexError: string index {i} out of range"));
+    }
+    c
+}
+
+/// field 157（object_memory_plan.md 3-3 の ⅵ）: 生成コードの `str` の置き場 `src` の `s[i]` の 1 文字を置き場 `dst` へ書く（前の値は手放す・
+/// アリーナに積まない）。誤りが積まれていれば・範囲の外（`IndexError`）なら `dst` は書かない（前の値のまま）。
+pub(super) extern "C" fn ar_str_char_into(dst: *mut u8, src: *const u8, i: i64) {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return;
+    }
+    // SAFETY: 生成コードの `str` の置き場（`dst` と同じでもよい: 1 文字を作ってから書く）
+    let c = match unsafe { &*src.cast::<StrSlot>() } {
+        Some(t) => char_of(t, i),
+        None => return,
+    };
+    if let Some(c) = c {
+        // SAFETY: 生成コードの `str` の置き場
+        drop(unsafe { std::ptr::replace(dst.cast::<StrSlot>(), Some(c)) });
+    }
+}
+
+/// field 158（3-3 の ⅵ）: [`ar_str_char_into`] の、読む `s` がハンドルの版（文字列でなければ `TypeError`・置き場は書かない）。
+pub(super) extern "C" fn ar_str_char_into_h(dst: *mut u8, h: i64, i: i64) {
+    let c = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return Ok(None);
+        }
+        match st.arena.get(h as usize) {
+            Some(Value::Str(t)) => Ok(Some(crate::interpreter::ops::item_fast::char_at(t, i))),
+            _ => Err(()),
+        }
+    });
+    let c = match c {
+        Ok(None) => return,
+        Ok(Some(Some(c))) => c,
+        Ok(Some(None)) => {
+            set_native_error(format!("IndexError: string index {i} out of range"));
+            return;
+        }
+        Err(()) => {
+            set_native_error(format!(
+                "TypeError: expected 'str' (the static type of the value), but got '{}' at run time",
+                super::convert::handle_type_name(h)
+            ));
+            return;
+        }
+    };
+    // SAFETY: 生成コードの `str` の置き場
+    drop(unsafe { std::ptr::replace(dst.cast::<StrSlot>(), Some(c)) });
+}
+
+/// field 159（3-3 の ⅵ）: 生成コードの `str` の置き場 `src` の `s[i]` をアリーナへ積んだハンドル（範囲の外は `IndexError` を積んで `None`）。
+pub(super) extern "C" fn ar_str_char_at(src: *const u8, i: i64) -> i64 {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return TL_NONE;
+    }
+    // SAFETY: 生成コードの `str` の置き場
+    let c = match unsafe { &*src.cast::<StrSlot>() } {
+        Some(t) => char_of(t, i),
+        None => return TL_NONE,
+    };
+    match c {
+        Some(c) => with_state(|s| s.borrow_mut().push_value(Value::Str(c))),
+        None => TL_NONE,
+    }
+}
+
+/// field 155（object_memory_plan.md 3-3 の ⅳ）: 辞書のキーのハッシュの種（4 語・プロセスの終わりまで変わらない）の番地。生成コードは
+/// 初めに 1 回だけ呼んで DLL の大域に覚え、整数のキーのハッシュを自分で計算して表を引く（`@_ar_dict_find`）。
+pub(super) extern "C" fn ar_key_seeds() -> *const u64 {
+    crate::interpreter::ops::key_hash::seeds_ptr()
+}
+
+/// field 154（object_memory_plan.md 3-13 の ⅲ）: 生成コードの `str` の置き場 `slot` の値をアリーナへ移したハンドル（参照は移す・置き場は空にする）。
+/// `str` を呼ぶ側の置き場へ書く本体（`@f_str`）を、インタープリター・印の無い呼び出しから呼ぶ包みが使う。置き場が空（誤りが積まれていた）
+/// なら `None` のハンドル。
+pub(super) extern "C" fn ar_str_slot_give(slot: *mut u8) -> i64 {
+    // SAFETY: 生成コードの `str` の置き場。値を取り出して置き場を空にする（以後は誰も手放さない）
+    let v = unsafe { std::ptr::replace(slot.cast::<StrSlot>(), None) };
+    match v {
+        Some(t) => with_state(|s| s.borrow_mut().push_value(Value::Str(t))),
+        None => TL_NONE,
+    }
+}
+
 /// [`ar_str_concat`] の本体: `first`（負なら無し）と `parts` をつないだ文字列。文字列でない値があれば `None`。
-/// `numbers` は数の文字列の置き場（中身は呼ぶたびに捨てる）。
+/// `numbers` は数の文字列の置き場（中身は呼ぶたびに捨てる）。`replacing` は、呼んだ側が結果で先頭の文字列の持ち主（生成コードの置き場）を
+/// 書き換えるか（[`SharedText::join_as`]）。
 #[inline(always)]
-fn concat_parts(arena: &[Value], numbers: &mut Vec<u8>, first: i64, parts: &[ArTextPart]) -> Option<SharedText> {
+fn concat_parts(
+    arena: &crate::interpreter::native_api::arena_store::Arena,
+    numbers: &mut Vec<u8>,
+    first: i64,
+    parts: &[ArTextPart],
+    replacing: bool,
+) -> Option<SharedText> {
     let text_at = |h: i64| match arena.get(h as usize) {
         Some(Value::Str(t)) => Some(t),
         _ => None,
     };
+    // 文字列の部分（種類 0 = ハンドル・4 = 欄の番地）
+    let part_text = |p: &ArTextPart| match p.kind {
+        // SAFETY: 生成コードは表で確かめた塊の、初期化の印が立った `str` の欄だけを渡す（受け手のハンドルがアリーナにあり、
+        // 呼び出しの間は利用者のコードが動かないので、欄は書き換わらない）
+        4 => Some(unsafe { &*(p.a as *const SharedText) }),
+        _ => text_at(p.a),
+    };
     let (head, rest) = match parts {
         _ if first >= 0 => (Some(text_at(first)?), parts),
-        [p, rest @ ..] if p.kind == 0 => (Some(text_at(p.a)?), rest),
+        [p, rest @ ..] if p.kind == 0 || p.kind == 4 => (Some(part_text(p)?), rest),
         _ => (None, parts),
     };
     numbers.clear();
     let mut added = 0;
     for p in rest {
         added += match p.kind {
-            0 => text_at(p.a)?.len(),
+            0 | 4 => part_text(p)?.len(),
             1 => p.b as usize,
             _ => with_part_text(p, |t| {
                 // 数の文字列は 32 バイトまで（`FloatBuf`）なので、長さは 1 バイトに収まる
@@ -672,7 +908,7 @@ fn concat_parts(arena: &[Value], numbers: &mut Vec<u8>, first: i64, parts: &[ArT
         let mut numbers = numbers.as_slice();
         for p in rest {
             match p.kind {
-                0 => w.push(text_at(p.a).expect("checked when the length was counted")),
+                0 | 4 => w.push(part_text(p).expect("checked when the length was counted")),
                 1 => with_part_text(p, |t| w.push(t)),
                 _ => {
                     let (number, after) = numbers[1..].split_at(numbers[0] as usize);
@@ -685,7 +921,7 @@ fn concat_parts(arena: &[Value], numbers: &mut Vec<u8>, first: i64, parts: &[ArT
     };
     Some(match head {
         Some(head) if added == 0 => head.clone(),
-        head => SharedText::join(head, added, fill),
+        head => SharedText::join_as(head, replacing, added, fill),
     })
 }
 
@@ -714,11 +950,17 @@ fn str_concat_slow(first: i64, parts: &[ArTextPart]) -> i64 {
     let add = |interp: &mut crate::interpreter::Interpreter, l: Value, r: Value| interp.apply_binop_dyn(&crate::ast::BinOp::Add, l, r);
     let mut acc: Option<Value> = None;
     let mut result = Ok(Value::None);
-    for p in parts {
-        let v = match p.kind {
+    // 部分の値は演算（利用者の `__add__` を動かしうる）より先に全部取る（欄の番地の部分は、その後に欄が書き換わっても読んだときの値）
+    let values: Vec<Value> = parts
+        .iter()
+        .map(|p| match p.kind {
             0 => clone_value_at(p.a),
+            // SAFETY: `concat_parts` と同じ
+            4 => Value::Str(unsafe { &*(p.a as *const SharedText) }.clone()),
             _ => with_part_text(p, |t| Value::str(t)),
-        };
+        })
+        .collect();
+    for v in values {
         match acc.take() {
             None => acc = Some(v),
             Some(l) => match add(interp, l, v) {

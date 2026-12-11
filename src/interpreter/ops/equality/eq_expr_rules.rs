@@ -41,9 +41,8 @@ fn bool_is_outside_the_numeric_lattice() {
 /// `1 == 1.0` は `True` だが `[1] == [1.0]` は `False`。
 #[test]
 fn promotion_does_not_recurse_into_containers() {
-    use std::{cell::RefCell, rc::Rc};
-    let a = Value::List(Rc::new(RefCell::new(vec![Value::Int(1)])));
-    let b = Value::List(Rc::new(RefCell::new(vec![Value::Float(1.0)])));
+    let a = Value::List(crate::interpreter::ListRef::new(vec![Value::Int(1)]));
+    let b = Value::List(crate::interpreter::ListRef::new(vec![Value::Float(1.0)]));
     assert!(eq(Value::Int(1), Value::Float(1.0)));
     assert!(!eq(a, b));
 }

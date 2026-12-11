@@ -1,0 +1,63 @@
+# owned_receiver_module.ar — 番地で持つローカル・番地で受け取る仮引数を、番地で呼ぶ変種（`_blk`）を持つメソッドの受け手にする
+# （object_memory_plan.md 3-10 の ⅷ）。gate/ffi/owned_receiver.ar が読む
+
+class V:
+    mut x: float
+    mut y: float
+
+    fn dot(let self, let k: float) -> float:
+        return (self.x + self.y) * k
+
+    fn scale(mut self, let k: float) -> None:
+        self.x = self.x * k
+        self.y = self.y * k
+
+class Node:
+    mut name: str
+    mut at: V
+    mut w: float
+
+    fn weight(let self, let k: float) -> float:
+        return self.w * k + self.at.x
+
+    fn grow(mut self, let d: float) -> None:
+        self.w += d
+        self.at.x += d
+
+# 周ごとに作ったローカルを受け手にする（`let self` を平たく・`mut self`・欄を持つクラスの子をたどる）
+fn local_calls(let n: int) -> float:
+    mut s = 0.0
+    mut i = 0
+    while i < n:
+        mut v = V(float(i), 1.0)
+        v.scale(2.0)
+        s += v.dot(0.5)
+        mut b = Node("b", V(1.0, 0.0), 2.0)
+        b.grow(1.0)
+        s += b.weight(2.0)
+        i += 1
+    return s
+
+class C:
+    mut n: int
+
+    fn per(let self, let d: int) -> int:
+        return self.n // d
+
+# 番地で受け取る `let` / `mut` 仮引数を受け手にする
+fn let_param_call(let v: V, let k: float) -> float:
+    return v.dot(k)
+
+fn mut_param_call(mut b: Node, let d: float) -> float:
+    b.grow(d)
+    return b.weight(1.0)
+
+fn pass_calls(let n: int) -> float:
+    let v = V(float(n), 2.0)
+    mut b = Node("p", V(0.0, 0.0), 1.0)
+    return let_param_call(v, 2.0) + mut_param_call(b, 1.5) + b.w
+
+# 呼んだ先が誤りを積む（0 除算）
+fn per_of(let d: int) -> int:
+    let c = C(10)
+    return c.per(d)

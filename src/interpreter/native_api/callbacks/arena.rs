@@ -15,7 +15,8 @@ pub(super) extern "C" fn ar_arena_save() -> u64 {
 pub(super) extern "C" fn ar_arena_compact(h: i64, saved: u64) -> i64 {
     let saved = saved as usize;
     // Special handles (None/True/False): just truncate — no arena slot.
-    if h < 3 {
+    // 留め置きの欄（ループ変数・`arena_store.rs`）も巻き戻しで消えない
+    if h < 3 || crate::interpreter::native_api::is_pinned(h) {
         with_state(|s| s.borrow_mut().arena.truncate(saved));
         return h;
     }
@@ -85,7 +86,8 @@ pub(super) fn compact_kept(arena: &mut Vec<Value>, ins: &[i64], outs: &mut [i64]
             continue;
         }
         let out = match usize::try_from(h) {
-            Ok(_) if h < 3 => h,
+            // 留め置きの欄（ループ変数・`arena_store.rs`）は巻き戻しで消えず動かない
+            Ok(_) if h < 3 || crate::interpreter::native_api::is_pinned(h) => h,
             // SAFETY: `u < len`。持ち手の小さい順に見るので `next <= u`（まだ捨てていない欄）
             Ok(u) if u < len => match fixed_handle(unsafe { &*base.add(u) }) {
                 Some(f) => f,

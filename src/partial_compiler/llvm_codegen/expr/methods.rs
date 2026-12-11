@@ -15,247 +15,9 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 番地で呼ぶ変種（`@X_blk`・copy_alloc_speed_plan.md 7-14）でメソッドを呼ぶ。当てはまらなければ何も出さずに `None`
-    /// （呼ぶ側が今までの呼び出しを使う）。
-    ///
-    /// 当てはまるのは、呼ぶメソッドに番地で呼ぶ変種があり（`blk_ok`）、受け手と `let` のクラスの引数が「ローカル変数」か
-    /// 「ローカル変数の属性」（`a.b`）、数値の引数が `int` / `float` と分かっている項（[`Self::numeric_leaf`]・値の評価が
-    /// 何も起こさない）のとき。出すコード:
-    /// 1. 受け手と引数の番地を取る（覚えた番地 `%_ip_x` / `%_apN`・8-5 / 7-13）
-    /// 2. 番地ごとに: 空でない・全フィールドの初期化の印が立っている・`mut self` なら不変の印が立っていない。ガード付きの
-    ///    受け手は塊の `class_id` がガードのセル（名前で引いたクラスの番号・0 はまだ）と同じ（番地を返すコールバックの表の
-    ///    照合は名前と並びだけで、本体とモジュールの同じ名前・同じ並びのクラスを区別しない）
-    /// 3. 平たくして渡す引数（受け手を除く）が `mut` の値なら、`__copy__` を持つクラスが無い（`let` で受ける写しが呼ぶ）
-    /// 4. そろえば平たくするフィールドを読み（呼んだときの写し）、`@X_blk` を呼ぶ。外れたら今までの呼び出し
-    ///    （[`Self::gen_method_call_expr`]。ガード付きなら先にガードを呼んでセルを埋める）。結果は置き場で合流する。
-    /// ⚠ 外れた道は受け手と引数を AST からもう一度評価する（読むのは変数・属性・数の項だけで、何も起こさない）。
-    /// ⚠ `let self` の写しは `__copy__` を呼ばない（`deep_copy`・7-7 の `ar_borrow_or_copy` と同じ）ので、受け手は 3 の対象外。
-    pub(super) fn emit_blk_method_call(
-        &mut self,
-        func: &Expr,
-        object: &Expr,
-        attr: &str,
-        args: &[CallArg],
-        site: CallSite<'_>,
-    ) -> Option<(String, Ty)> {
-        use crate::interpreter::value::block;
-        if self.typed_mode || self.blk_mode || self.terminated {
-            return None;
-        }
-        let recv = self.receiver_class(object)?;
-        let sym = method_symbol(&recv.class, attr);
-        if !self.blk_ok.contains(&sym) || !self.direct_callee(&sym, args.len(), true) {
-            return None;
-        }
-        let sig = self.blk_sigs.get(&sym)?.clone();
-        if sig.params.len() != args.len() + 1 || args.iter().any(|a| !matches!(a, CallArg::Positional(_))) {
-            return None;
-        }
-        let operands: Vec<&Expr> = std::iter::once(object).chain(args.iter().map(|a| a.expr())).collect();
-
-        // ── 1) 当てはまるかを、コードを出す前に全部確かめる ──
-        for (op, want) in operands.iter().zip(&sig.params) {
-            match want {
-                BlkOp::Ptr(c) | BlkOp::Flat(c) => {
-                    if self.receiver_class(op).map(|r| r.class).as_ref() != Some(c) {
-                        return None;
-                    }
-                    let local_src = match op {
-                        Expr::Attr { object: parent, .. } => self.is_local_ident(parent),
-                        e => self.is_local_ident(e),
-                    };
-                    if !local_src {
-                        return None;
-                    }
-                    if let BlkOp::Flat(c) = want {
-                        let fields = self.class_fields_ord.get(c)?.clone();
-                        if fields.iter().any(|(f, t)| self.direct_read_plan(c, f, *t).is_none()) {
-                            return None;
-                        }
-                    }
-                }
-                BlkOp::Num(_) => {
-                    if !self.numeric_leaf(op) {
-                        return None;
-                    }
-                }
-            }
-        }
-        let ret = sig.ret;
-        let rt = if ret == Ty::Float { "double" } else { "i64" };
-
-        // ── 2) 受け手と引数の番地を取る: (親か変数のハンドル, 入れ子なら属性, 番地, 入れ子なら IC のセル) ──
-        // 根（ローカル変数）を先に全部読んでから番地を取る: 同じ親の入れ子の受け手（`self.pos.add_scaled(self.vel, dt)`）は
-        // `CB_ATTR_BLOCKS` の 1 回でまとめて取る（7-18）。根を読むのは何も起こさないので、順を変えても見分けられない
-        type Got = (String, Option<String>, String, Option<String>);
-        let mut srcs: Vec<(usize, String, String, Option<String>)> = Vec::new();
-        for (i, (op, want)) in operands.iter().zip(&sig.params).enumerate() {
-            let (BlkOp::Ptr(c) | BlkOp::Flat(c)) = want else { continue };
-            let (src_e, a) = match op {
-                Expr::Attr { object: parent, attr: a, .. } => (parent.as_ref(), Some(a.clone())),
-                e => (*e, None),
-            };
-            let (v, t) = self.gen_expr(src_e);
-            let h = self.to_handle(&v, t);
-            srcs.push((i, c.clone(), h, a));
-        }
-        let items: Vec<(String, String, Option<String>)> =
-            srcs.iter().map(|(_, c, h, a)| (c.clone(), h.clone(), a.clone())).collect();
-        // クラスは raw レイアウト（`blk_sig_of` で確かめた）なので表があり、必ず番地のコードを出す
-        let blocks = self.emit_block_srcs(&items).expect("a raw-layout class has a direct class table");
-        let mut got: Vec<Option<Got>> = vec![None; operands.len()];
-        for ((i, _, h, a), (p, ic)) in srcs.into_iter().zip(blocks) {
-            got[i] = Some((h, a, p, ic));
-        }
-
-        // ── 3) 確かめる（外れたら遅い道へ） ──
-        let slot = format!("%_bres{}", self.reg);
-        self.reg += 1;
-        self.ea(&format!("{slot} = alloca {rt}, align 8"));
-        let (b_fast, b_slow, b_join) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        let guard_cell = recv.guarded.then(|| self.ic_cell());
-        for (i, (g, want)) in got.iter().zip(&sig.params).enumerate() {
-            let Some((_, _, p, _)) = g else { continue };
-            let (BlkOp::Ptr(c) | BlkOp::Flat(c)) = want else { continue };
-            let nonnull = self.fresh_reg();
-            self.ec(&format!("{nonnull} = icmp ne ptr {p}, null"));
-            let b_chk = self.fresh_blk();
-            self.br_cond(&nonnull, &b_chk, &b_slow);
-            self.start_block(&b_chk);
-            let n_fields = self.raw_classes.get(c).map_or(0, |rc| rc.layout.fields.len());
-            let init = (0..n_fields).fold(0u64, |m, k| m | block::init_bit(k));
-            let mask = if matches!(want, BlkOp::Ptr(_)) { init | block::IMMUTABLE } else { init };
-            let head = self.fresh_reg();
-            self.ec(&format!("{head} = load i64, ptr {p}, align 8"));
-            let masked = self.fresh_reg();
-            // LLVM の整数の定数は符号つきの 10 進で書く
-            self.ec(&format!("{masked} = and i64 {head}, {}", mask as i64));
-            let mut ok = self.fresh_reg();
-            self.ec(&format!("{ok} = icmp eq i64 {masked}, {}", init as i64));
-            if let (0, Some(cell)) = (i, &guard_cell) {
-                let cell_ref = cell.trim_start_matches("ptr ").to_string();
-                let cid = self.fresh_reg();
-                self.ec(&format!("{cid} = and i64 {head}, {}", block::CLASS_ID_MASK as i64));
-                let want_id = self.fresh_reg();
-                self.ec(&format!("{want_id} = load atomic i64, ptr {cell_ref} monotonic, align 8"));
-                let same = self.fresh_reg();
-                self.ec(&format!("{same} = icmp eq i64 {cid}, {want_id}"));
-                let known = self.fresh_reg();
-                self.ec(&format!("{known} = icmp ne i64 {want_id}, 0"));
-                let both = self.fresh_reg();
-                self.ec(&format!("{both} = and i1 {same}, {known}"));
-                let all = self.fresh_reg();
-                self.ec(&format!("{all} = and i1 {ok}, {both}"));
-                ok = all;
-            }
-            let b_next = self.fresh_blk();
-            self.br_cond(&ok, &b_next, &b_slow);
-            self.start_block(&b_next);
-        }
-        let flat_mut_arg = operands.iter().zip(&sig.params).skip(1)
-            .any(|(op, want)| matches!(want, BlkOp::Flat(_)) && self.operand_is_mutable(op));
-        if flat_mut_arg {
-            let hooks = self.load_cb_data("i8", CB_COPY_HOOKS);
-            let none = self.fresh_reg();
-            self.ec(&format!("{none} = icmp eq i8 {hooks}, 0"));
-            self.br_cond(&none, &b_fast, &b_slow);
-        } else {
-            self.br(&b_fast);
-        }
-
-        // ── 4) 速い道: 平たくするフィールドを読み、`@X_blk` を呼ぶ ──
-        self.start_block(&b_fast);
-        let mut parts: Vec<String> = Vec::new();
-        for ((op, want), g) in operands.iter().zip(&sig.params).zip(&got) {
-            match (want, g) {
-                (BlkOp::Ptr(_), Some((_, _, p, _))) => parts.push(format!("ptr {p}")),
-                (BlkOp::Flat(c), Some((_, _, p, _))) => {
-                    let p = p.clone();
-                    for (f, t) in self.class_fields_ord.get(c).cloned().unwrap_or_default() {
-                        let (r, _) = self.emit_trusted_read(c, &p, &f, t).expect("checked before emitting");
-                        parts.push(format!("{} {r}", llvm_ty(t)));
-                    }
-                }
-                (BlkOp::Num(t), _) => {
-                    let (v, vt) = self.gen_expr(op);
-                    let v = if *t == Ty::Float { self.to_f64(&v, vt) } else { self.to_i64(&v, vt) };
-                    parts.push(format!("{} {v}", llvm_ty(*t)));
-                }
-                _ => unreachable!("class operands always have a block"),
-            }
-        }
-        let r = self.fresh_reg();
-        self.ec(&format!("{r} = call {rt} @{sym}_blk({})", parts.join(", ")));
-        self.ec(&format!("store {rt} {r}, ptr {slot}"));
-        self.br(&b_join);
-
-        // ── 5) 遅い道: 今までの呼び出し ──
-        self.start_block(&b_slow);
-        // 遅い道が積む値（受け手・引数のハンドル・結果）は、結果が生の数か使わない値なら道の中で巻き戻す（7-17）
-        let region = (matches!(ret, Ty::Float | Ty::Int) || self.call_value_discarded(func))
-            .then(|| self.begin_fallback_region())
-            .flatten();
-        // 次から速い道を通れるように、空だった入れ子の受け手・引数の番地の読み出しの IC のセルを埋める（`CB_ATTR_BLOCK` は
-        // セルが空のうちは空を返す）。ガード付きの受け手は、ガードのセルが空なら埋める（結果は今までの呼び出しのガードが
-        // もう一度決める）。番地が取れてほかの検査で外れたとき（`__copy__` を持つクラスがある など）は何も足さない。
-        // ⚠ 以前は受け手のセルしか埋めず、`self.pos.add_scaled(self.vel, dt)` の `self.vel` がいつも空で、毎回この道を通った。
-        for (h, a, p, ic) in got.iter().flatten().cloned().collect::<Vec<_>>() {
-            let Some(a) = a else { continue };
-            let empty = self.fresh_reg();
-            self.ec(&format!("{empty} = icmp eq ptr {p}, null"));
-            let (b_fill, b_cont) = (self.fresh_blk(), self.fresh_blk());
-            self.br_cond(&empty, &b_fill, &b_cont);
-            self.start_block(&b_fill);
-            self.block_src_handle(BlockSrc::Field { parent_h: &h, attr: &a }, ic);
-            self.br(&b_cont);
-            self.start_block(&b_cont);
-        }
-        if let (Some(cell), Some(Some((h, a, _, ic)))) = (&guard_cell, got.first().cloned()) {
-            let cell_ref = cell.trim_start_matches("ptr ").to_string();
-            let have = self.fresh_reg();
-            self.ec(&format!("{have} = load atomic i64, ptr {cell_ref} monotonic, align 8"));
-            let empty = self.fresh_reg();
-            self.ec(&format!("{empty} = icmp eq i64 {have}, 0"));
-            let (b_fill, b_cont) = (self.fresh_blk(), self.fresh_blk());
-            self.br_cond(&empty, &b_fill, &b_cont);
-            self.start_block(&b_fill);
-            let oh = match &a {
-                Some(a) => self.block_src_handle(BlockSrc::Field { parent_h: &h, attr: a }, ic),
-                None => h,
-            };
-            let cls = recv.class.clone();
-            let cptr = self.str_const(cls.as_bytes());
-            let need_mut = i32::from(matches!(sig.params[0], BlkOp::Ptr(_)));
-            self.call_cb(CB_METHOD_GUARD, &[
-                format!("i64 {oh}"), cptr, format!("i32 {}", cls.len()), cell.clone(), format!("i32 {need_mut}"),
-            ]);
-            self.br(&b_cont);
-            self.start_block(&b_cont);
-        }
-        let (v, vt) = match self.gen_method_call_expr(func, args, site) {
-            Some(x) => x,
-            None => (self.gen_call(func, args, site), Ty::Handle),
-        };
-        let v = match ret {
-            Ty::Float => self.to_f64(&v, vt),
-            Ty::Int => self.to_i64(&v, vt),
-            _ => self.to_handle(&v, vt),
-        };
-        if !self.terminated {
-            self.ec(&format!("store {rt} {v}, ptr {slot}"));
-        }
-        self.end_fallback_region(region);
-        self.br(&b_join);
-
-        self.start_block(&b_join);
-        let out = self.fresh_reg();
-        self.ec(&format!("{out} = load {rt}, ptr {slot}"));
-        Some((out, ret))
-    }
-
     /// モジュール内のメソッドを `_impl`（ハンドル ABI）で直接呼ぶ（値渡しの複製・1-5、呼ばれる側の文脈・1-9 込み）。
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn emit_direct_method_call(
+    pub(in crate::partial_compiler::llvm_codegen) fn emit_direct_method_call(
         &mut self,
         sym: &str,
         cls: &str,
@@ -264,14 +26,17 @@ impl<'a> GenCtx<'a> {
         ot: Ty,
         args: &[CallArg],
         arg_exprs: &[(String, Ty)],
+        recv_block: Option<&str>,
     ) -> String {
-        let (v, t) = self.emit_direct_method_call_typed(sym, cls, object, oh, ot, args, arg_exprs);
+        let (v, t) = self.emit_direct_method_call_typed(sym, cls, object, oh, ot, args, arg_exprs, recv_block);
         self.to_handle(&v, t)
     }
 
     /// [`Self::emit_direct_method_call`] の本体: 結果を内部 ABI の型のまま返す（`float` → `double`・`int` → 生の i64）。
     /// ⚠⚠ `float` / `int` を返すメソッドの `_impl` はハンドルを返さない（4-1）。ハンドルとして読むと
     ///   整数レジスタのごみ・生の整数をハンドルとして扱う（3-2 で `float * None` になったのがこれ）。
+    /// `recv_block`: 呼ぶ側が表で確かめた受け手 `oh` の塊（ガードの道・空でありうる）。受け手の塊を受け取るメソッド
+    /// （`self_block_fns`・object_memory_plan.md 3-1 の ⅱ）へ渡す。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_direct_method_call_typed(
         &mut self,
@@ -282,29 +47,128 @@ impl<'a> GenCtx<'a> {
         ot: Ty,
         args: &[CallArg],
         arg_exprs: &[(String, Ty)],
+        recv_block: Option<&str>,
     ) -> (String, Ty) {
         // self_h is prepended to the explicit operands (already in the callee's internal ABI).
         let outer = self.take_call_save();
-        let (oh, explicit) = self.method_call_operands(sym, object, oh, ot, args, arg_exprs);
+        let orig_oh = oh;
+        // 番地で受け取る仮引数へ渡す番地（3-10 の ⅻ・引数の位置ごと）
+        let arg_blocks = self.method_arg_blocks.take().unwrap_or_default();
+        let (oh, explicit) = self.method_call_operands(sym, object, oh, ot, args, arg_exprs, &arg_blocks);
         let save = self.finish_call_save(outer);
         let all_params = std::iter::once(format!("i64 {oh}"))
             .chain(explicit).collect::<Vec<_>>().join(", ");
         let ret = self.fn_sigs[sym].ret;
-        // 番地を受け取る変種（7-19）へ渡すのは、受け手がこの関数の `self` の今の値そのもので（`mut self` なので写さない）、
-        // 呼ばれる側が `mut self` のメソッドのとき。同じクラスの `self.m(..)` だけ（Arrow のクラスは継承しないので、
-        // `self` のクラスは呼ばれる側のクラス）
-        let pre = (!self.typed_mode
-            && !self.blk_mode
-            && ident_name(object) == Some("self")
-            && self.fn_sigs[sym].param_mutabilities.first().copied() == Some(true)
-            && self.fresh_var_of(&oh).as_deref() == Some("%_al_self"))
+        let plain = !self.typed_mode && !self.blk_mode;
+        // 番地を受け取る変種（7-19）へ `self` の入れ子の受け手を渡すのは、受け手がこの関数の `self` の今の値そのもので（`mut self`
+        // なので写さない）、呼ばれる側が `mut self` のメソッドのとき。同じクラスの `self.m(..)` だけ（Arrow のクラスは継承しないので、
+        // `self` のクラスは呼ばれる側のクラス）。ほかの受け手でも、呼ばれる側が `_pre` を持てば空の番地で `_pre` を呼ぶ
+        let children = (plain && self.fn_sigs[sym].param_mutabilities.first().copied() == Some(true))
             .then(|| self.pre_lists.get(sym).cloned())
             .flatten()
             .filter(|l| !l.is_empty());
+        let children_from_self = ident_name(object) == Some("self") && self.fresh_var_of(&oh).as_deref() == Some("%_al_self");
+        // 受け手の塊（3-1 の ⅱ）: 写さずに渡す受け手だけ（`let self` へ `mut` の値を渡すと写しを渡すので、元の塊は渡さない）。
+        // ガードの道が確かめた塊があればそれ、受け手がローカル変数なら覚えた塊（無ければここで取る）、ほかは空。
+        // `let self` へ `mut` の値を渡す（`copy_for_let` が写しうる）ときは、実行時に写さなかった（読むだけと分かって同じハンドルを
+        // 渡す）ときだけ元の塊を渡す（3-1 の ⅴ の ④）: 写しは新しい欄に積むので、ハンドルが同じなら同じインスタンス。
+        // ⚠ 以前は写しうる受け手には必ず空を渡し、呼ばれる側が `CB_INST_BLOCK` で取り直した（k4 の 1 周に 2 回）。
+        let self_block = (plain && self.self_block_fns.contains(sym)).then(|| {
+            if ot != Ty::Handle {
+                return "null".to_string();
+            }
+            let blk = match recv_block {
+                Some(p) => Some(p.to_string()),
+                None if self.fresh_var_of(orig_oh).is_some() => self.emit_block_ptr(cls, orig_oh),
+                None => None,
+            };
+            match blk {
+                None => "null".to_string(),
+                Some(b) if oh == orig_oh => b,
+                Some(b) => {
+                    let same = self.fresh_reg();
+                    self.ec(&format!("{same} = icmp eq i64 {oh}, {orig_oh}"));
+                    let p = self.fresh_reg();
+                    self.ec(&format!("{p} = select i1 {same}, ptr {b}, ptr null"));
+                    p
+                }
+            }
+        });
+        let has_blocks = arg_blocks.iter().any(Option::is_some);
+        let pre = (self_block.is_some() || children.is_some() || has_blocks).then(|| PreArgs {
+            self_block,
+            children: children.unwrap_or_default(),
+            children_from_self,
+            // 仮引数の位置ごと（`self` が 0）
+            param_blocks: std::iter::once(None).chain(arg_blocks).collect(),
+        });
         let ctx = self.enter_callee_ctx(cls, &oh);
-        let out = self.call_impl(sym, &all_params, ret, save, pre.as_deref());
+        let out = self.call_impl(sym, &all_params, ret, save, pre);
         self.leave_callee_ctx(ctx);
         out
+    }
+
+    /// 注釈で決めた受け手 `oh` のメソッド呼び出しのガード: 受け手が本当に `cls`（今のモジュールの大域のその名前のクラス）の
+    /// インスタンスで、`need_mut` なら不変でないとき `b_direct` へ、ほかは `b_name` へ飛ぶ（3-2・D-2）。
+    ///
+    /// 受け手の塊を受け取るメソッド（`self_block_fns`）で受け手がローカル変数なら、先に塊で確かめる（object_memory_plan.md 3-1 の
+    /// ⅱ）: 覚えた塊（無ければ取る・[`Self::emit_block_ptr`]）が空でなく、塊の語 1（クラスの記述の番地）がガードのセル（名前で
+    /// 引いたクラスの記述の番地・0 はまだ）と同じで、`need_mut` なら不変の印が立っていなければ `b_direct`。外れたら
+    /// `CB_METHOD_GUARD`（セルを埋める）で決める。戻り値はその塊（空でありうる・`b_direct` で呼ばれる側へ渡す）。
+    /// ⚠ 以前は呼ぶたびに `CB_METHOD_GUARD` を呼んでいた（コンパイル済みの k2 の 25%）。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn emit_method_guard(&mut self, sym: &str, cls: &str, oh: &str, need_mut: bool, b_direct: &str, b_name: &str) -> Option<String> {
+        use crate::interpreter::value::block;
+        let cell = self.ic_cell();
+        let inline = !self.typed_mode
+            && !self.blk_mode
+            && self.self_block_fns.contains(sym)
+            && self.block_readable_class(cls)
+            && self.fresh_var_of(oh).is_some();
+        let mut block = None;
+        if inline {
+            if let Some(p) = self.emit_block_ptr(cls, oh) {
+                let b_miss = self.fresh_blk();
+                let nonnull = self.fresh_reg();
+                self.ec(&format!("{nonnull} = icmp ne ptr {p}, null"));
+                let b_chk = self.fresh_blk();
+                self.br_cond(&nonnull, &b_chk, &b_miss);
+                self.start_block(&b_chk);
+                let cell_ref = cell.trim_start_matches("ptr ").to_string();
+                let cid = self.load_block_class(&p);
+                let want = self.fresh_reg();
+                self.ec(&format!("{want} = load atomic i64, ptr {cell_ref} monotonic, align 8"));
+                let same = self.fresh_reg();
+                self.ec(&format!("{same} = icmp eq i64 {cid}, {want}"));
+                let known = self.fresh_reg();
+                self.ec(&format!("{known} = icmp ne i64 {want}, 0"));
+                let mut ok = self.fresh_reg();
+                self.ec(&format!("{ok} = and i1 {same}, {known}"));
+                if need_mut {
+                    let flp = self.block_flags_ptr(&p);
+                    let head = self.fresh_reg();
+                    self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
+                    let imm = self.fresh_reg();
+                    self.ec(&format!("{imm} = and i64 {head}, {}", block::IMMUTABLE as i64));
+                    let writable = self.fresh_reg();
+                    self.ec(&format!("{writable} = icmp eq i64 {imm}, 0"));
+                    let both = self.fresh_reg();
+                    self.ec(&format!("{both} = and i1 {ok}, {writable}"));
+                    ok = both;
+                }
+                self.br_cond(&ok, b_direct, &b_miss);
+                self.start_block(&b_miss);
+                block = Some(p);
+            }
+        }
+        let cptr = self.str_const(cls.as_bytes());
+        let ok = self.call_cb(CB_METHOD_GUARD, &[
+            format!("i64 {oh}"), cptr, format!("i32 {}", cls.len()), cell, format!("i32 {}", i32::from(need_mut)),
+        ]);
+        let cond = self.fresh_reg();
+        self.ec(&format!("{cond} = icmp ne i32 {ok}, 0"));
+        self.br_cond(&cond, b_direct, b_name);
+        block
     }
 
     /// 注釈で決めた受け手のメソッド呼び出し（3-2・D-2）: ガード（`CB_METHOD_GUARD`）を通ったときだけ直接呼び、
@@ -326,21 +190,13 @@ impl<'a> GenCtx<'a> {
     ) -> String {
         // `mut self` のメソッドは不変インスタンスでガードを外す（名前による呼び出しがエラーにする）
         let need_mut = self.fn_sigs[sym].param_mutabilities.first().copied().unwrap_or(true);
-        let cell = self.ic_cell();
-        let cptr = self.str_const(cls.as_bytes());
-        let ok = self.call_cb(CB_METHOD_GUARD, &[
-            format!("i64 {oh}"), cptr, format!("i32 {}", cls.len()), cell, format!("i32 {}", i32::from(need_mut)),
-        ]);
         let slot = format!("%_mres{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{slot} = alloca i64, align 8"));
-        let cond = self.fresh_reg();
-        self.ec(&format!("{cond} = icmp ne i32 {ok}, 0"));
         let (b_direct, b_name, b_join) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        self.ec(&format!("br i1 {cond}, label %{b_direct}, label %{b_name}"));
-        self.terminated = true;
+        let p = self.emit_method_guard(sym, cls, oh, need_mut, &b_direct, &b_name);
         self.start_block(&b_direct);
-        let rd = self.emit_direct_method_call(sym, cls, object, oh, ot, args, arg_exprs);
+        let rd = self.emit_direct_method_call(sym, cls, object, oh, ot, args, arg_exprs, p.as_deref());
         self.ec(&format!("store i64 {rd}, ptr {slot}"));
         self.br(&b_join);
         self.start_block(&b_name);
@@ -377,21 +233,13 @@ impl<'a> GenCtx<'a> {
         let ret = self.fn_sigs[sym].ret;
         let t = llvm_ty(ret);
         let need_mut = self.fn_sigs[sym].param_mutabilities.first().copied().unwrap_or(true);
-        let cell = self.ic_cell();
-        let cptr = self.str_const(cls.as_bytes());
-        let ok = self.call_cb(CB_METHOD_GUARD, &[
-            format!("i64 {oh}"), cptr, format!("i32 {}", cls.len()), cell, format!("i32 {}", i32::from(need_mut)),
-        ]);
         let slot = format!("%_mres{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{slot} = alloca {t}, align 8"));
-        let cond = self.fresh_reg();
-        self.ec(&format!("{cond} = icmp ne i32 {ok}, 0"));
         let (b_direct, b_name, b_join) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        self.ec(&format!("br i1 {cond}, label %{b_direct}, label %{b_name}"));
-        self.terminated = true;
+        let p = self.emit_method_guard(sym, cls, oh, need_mut, &b_direct, &b_name);
         self.start_block(&b_direct);
-        let (rd, rt) = self.emit_direct_method_call_typed(sym, cls, object, oh, ot, args, arg_exprs);
+        let (rd, rt) = self.emit_direct_method_call_typed(sym, cls, object, oh, ot, args, arg_exprs, p.as_deref());
         let rd = if ret == Ty::Float { self.to_f64(&rd, rt) } else { self.to_i64(&rd, rt) };
         self.ec(&format!("store {t} {rd}, ptr {slot}"));
         self.br(&b_join);
@@ -480,6 +328,139 @@ impl<'a> GenCtx<'a> {
         format!("ptrtoint (ptr @{name} to i64)")
     }
 
+    /// `x.f.append(v)`（`f` は `x` のクラスの欄の `list`・[`Self::gen_ref_slot_read`]）を、リストをアリーナに積まずに欄の番地で入れる
+    /// （`CB_LIST_PUSH_NUM_AT` / `CB_LIST_PUSH_AT`・object_memory_plan.md 3-1 の ⅴ の ①）。引数 `arg_exprs` は評価済み（評価の順は今までと
+    /// 同じく引数 → 受け手）。欄が使えなければコールバックが今までの読み出しのハンドルで field 101 / 102 と同じことをする。
+    /// 当てはまらなければ何も出さずに `None`。
+    pub(in crate::partial_compiler::llvm_codegen) fn emit_slot_list_append(
+        &mut self,
+        func: &Expr,
+        args: &[CallArg],
+        arg_exprs: &[(String, Ty)],
+        site: CallSite<'_>,
+    ) -> Option<String> {
+        use crate::interpreter::FastMethod as M;
+        let Expr::Attr { object, attr, .. } = func else { return None };
+        let [(v, vt)] = arg_exprs else { return None };
+        if self.fast_method_id(attr, object, args)? != M::Append || site.written != 1 {
+            return None;
+        }
+        if !matches!(self.value_ty(object), Some(crate::type_check::InferredType::ListOf(_))) {
+            return None;
+        }
+        // 欄が空だった道で読んだリストのハンドルは、追加した後で巻き戻す（3-1 の ⅴ の ⑥）
+        let (a, lh, miss) = self.gen_ref_slot_read_saving(object, crate::interpreter::value::SlotKind::List)?;
+        match vt {
+            // 容量の内ならその場で書く（object_memory_plan.md 3-3 の ⅰ・`coll_inline.rs`）
+            Ty::Int => self.emit_inline_list_push_num(&a, &lh, v, false),
+            Ty::Float => {
+                let bits = self.fresh_reg();
+                self.ec(&format!("{bits} = bitcast double {v} to i64"));
+                self.emit_inline_list_push_num(&a, &lh, &bits, true);
+            }
+            // アリーナに積まずに作ったインスタンスは番地のまま移す（object_memory_plan.md 3-10 の ⅴ）
+            Ty::Handle if self.owned_built.contains_key(v) => {
+                // 作りたての値が何も共有しないクラスなら、容量の内で並びへ直接書く（3-11 の ⅵ）
+                let inline = matches!(self.value_ty(object), Some(crate::type_check::InferredType::ListOf(e))
+                    if matches!(&*e, crate::type_check::InferredType::NamedInstance(c) if self.fresh_unshared_classes.contains(c)));
+                self.emit_list_push_owned(Some(&a), &lh, v, inline)
+            }
+            Ty::Bool | Ty::Handle => {
+                let h = self.to_handle(v, *vt);
+                // `emit_fast_method` と同じ印（2 = 生成の結果・1 = 作りたての値）
+                let fresh = if self.built_regs.contains(&h) { 2 } else { i32::from(self.fresh_regs.contains(&h)) };
+                self.call_cb(CB_LIST_PUSH_AT, &[format!("ptr {a}"), format!("i64 {lh}"), format!("i64 {h}"), format!("i32 {fresh}")]);
+            }
+        }
+        self.rewind_slot_miss(&a, miss);
+        Some("0".to_string()) // `None`
+    }
+
+    /// `xs.append(C(..))` / `xs.append(f(..))`（`xs` の静的な型が `list[C]`・`C` は `__copy__` を持たないこのモジュールのクラス・`f` は `C` を
+    /// 持っている番地で返す関数）なら、引数の呼び出しに印を付ける（`owned_build_for`・object_memory_plan.md 3-10 の ⅴ）。生成はアリーナに
+    /// 積まずに作り（当てはまれば `owned_built`）、`append` の道（[`Self::emit_slot_list_append`] / [`Self::emit_fast_method`]）が
+    /// [`Self::emit_list_push_owned`] で番地のままリストへ移す。付けた印（呼ぶ側が引数を評価した後で外す）。
+    ///
+    /// 例: `mut xs: list[P] = []; xs.append(P(1.0, 2.0))` の `P` の式の番地
+    pub(in crate::partial_compiler::llvm_codegen) fn mark_owned_append(
+        &mut self,
+        func: &Expr,
+        args: &[CallArg],
+        site: CallSite<'_>,
+    ) -> Option<usize> {
+        use crate::interpreter::FastMethod as M;
+        use crate::type_check::InferredType as T;
+        if self.typed_mode || self.blk_mode || self.terminated || site.written != 1 {
+            return None;
+        }
+        let Expr::Attr { object, attr, .. } = func else { return None };
+        if self.fast_method_id(attr, object, args)? != M::Append {
+            return None;
+        }
+        let [CallArg::Positional(arg)] = args else { return None };
+        let Some(T::ListOf(e)) = self.value_ty(object) else { return None };
+        let T::NamedInstance(class) = *e else { return None };
+        let k = self.owned_append_key(arg, &class)?;
+        self.owned_build_for.insert(k);
+        Some(k)
+    }
+
+    /// `list[class]` へ足す引数 `arg` を、アリーナに積まずに作れる（[`Self::owned_call_of`]）なら、その印の鍵（呼ぶ側が `owned_build_for` へ
+    /// 入れ、評価した後で外す）。`class` は `__copy__` を持たず、`arg` はクラスの生成か `class` を持っている番地で返す呼び出し。
+    pub(in crate::partial_compiler::llvm_codegen) fn owned_append_key(&self, arg: &Expr, class: &str) -> Option<usize> {
+        let Expr::Call { func: cf, .. } = arg else { return None };
+        if self.typed_mode || self.blk_mode || self.terminated || self.copy_hook_classes.contains(class) {
+            return None;
+        }
+        // 名前の呼び出しは、ローカルの名前（関数の値）でなく、クラスの生成か持っている番地で返す関数。メソッドの呼び出しは受け手のクラスが
+        // 確かで持っている番地で返すもの（3-10 の ⅻ・[`Self::owned_call_of`]）
+        if let Some(callee) = ident_name(cf) {
+            if self.locals.contains_key(callee) || (callee == class && !self.all_class_fields.contains_key(callee)) {
+                return None;
+            }
+        }
+        let (made, k) = self.owned_call_of(arg)?;
+        (made == class).then_some(k)
+    }
+
+    /// アリーナに積まずに作った生成の結果 `v`（`owned_built`）を、リストの末尾へ番地のまま移す（`CB_LIST_PUSH_OWNED`・3-10 の ⅴ）。
+    /// `slot` は欄の番地（`x.f.append`・空なら `lh` のリスト）。今までの道で作った（番地が null）ならそのハンドルを生成の結果（2）として
+    /// `CB_LIST_PUSH_AT` / `CB_LIST_PUSH` で入れる。どちらの道でも、呼ぶ前に一時の置き場を空にする（コールバックが参照を受け取る）。
+    /// `inline`（欄の番地があり、作りたての値が何も共有しないクラス・3-11 の ⅵ）なら、まず `@_ar_list_push_obj` で容量の内に直接書き、
+    /// 書けなかったときだけ field 146（コールバックと同じく写さずに入れる）。
+    pub(in crate::partial_compiler::llvm_codegen) fn emit_list_push_owned(&mut self, slot: Option<&str>, lh: &str, v: &str, inline: bool) {
+        let (blk, tmp) = self.owned_built.remove(v).expect("an owned construction");
+        self.forget_owned_slot(&tmp);
+        if self.terminated {
+            return;
+        }
+        let nonnull = self.fresh_reg();
+        self.ec(&format!("{nonnull} = icmp ne ptr {blk}, null"));
+        let (b_own, b_old, b_join) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&nonnull, &b_own, &b_old);
+        self.start_block(&b_own);
+        self.ec(&format!("store ptr null, ptr {tmp}"));
+        let sp = slot.map_or("null".to_string(), str::to_string);
+        if inline && slot.is_some() {
+            let pf = self.pending_flag_ptr();
+            let ok = self.fresh_reg();
+            self.ec(&format!("{ok} = call i1 @_ar_list_push_obj(ptr {sp}, ptr {blk}, ptr {pf})"));
+            let b_cb = self.fresh_blk();
+            self.br_cond(&ok, &b_join, &b_cb);
+            self.start_block(&b_cb);
+        }
+        self.call_cb(CB_LIST_PUSH_OWNED, &[format!("ptr {sp}"), format!("i64 {lh}"), format!("ptr {blk}")]);
+        self.br(&b_join);
+        self.start_block(&b_old);
+        self.ec(&format!("store ptr null, ptr {tmp}"));
+        match slot {
+            Some(a) => self.call_cb(CB_LIST_PUSH_AT, &[format!("ptr {a}"), format!("i64 {lh}"), format!("i64 {v}"), "i32 2".to_string()]),
+            None => self.call_cb(CB_LIST_PUSH, &[format!("i64 {lh}"), format!("i64 {v}"), "i32 2".to_string()]),
+        };
+        self.br(&b_join);
+        self.start_block(&b_join);
+    }
+
     /// 受け手の静的な型が組み込みの値で、番号を持つメソッドの呼び出し（位置引数だけ）なら、番号で呼ぶ（speed_plan.md 2-4）。
     /// リストへの `append` は何も積まない専用のコールバック（数は箱に入れない）。当てはまらなければ何も出さずに `None`。
     fn emit_fast_method(
@@ -503,9 +484,12 @@ impl<'a> GenCtx<'a> {
                     self.ec(&format!("{bits} = bitcast double {v} to i64"));
                     self.call_cb(CB_LIST_PUSH_NUM, &[format!("i64 {oh}"), format!("i64 {bits}"), "i32 1".to_string()]);
                 }
+                // アリーナに積まずに作ったインスタンスは番地のまま移す（object_memory_plan.md 3-10 の ⅴ）
+                Ty::Handle if self.owned_built.contains_key(v) => self.emit_list_push_owned(None, oh, v, false),
                 Ty::Bool | Ty::Handle => {
                     let h = self.to_handle(v, *vt);
-                    let fresh = i32::from(self.fresh_regs.contains(&h));
+                    // 2 = 生成の結果（3-1 の ⅳ の ①・入れ子の値まで共有していなければ格納の走査を省く）・1 = 作りたての値
+                    let fresh = if self.built_regs.contains(&h) { 2 } else { i32::from(self.fresh_regs.contains(&h)) };
                     self.call_cb(CB_LIST_PUSH, &[format!("i64 {oh}"), format!("i64 {h}"), format!("i32 {fresh}")]);
                 }
             }

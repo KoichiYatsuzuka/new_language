@@ -46,7 +46,7 @@ impl Interpreter {
                 let parts: Vec<String> = items
                     .borrow()
                     .iter()
-                    .map(|v| self.display_repr(v))
+                    .map(|v| self.display_repr(&v))
                     .collect();
                 format!("[{}]", parts.join(", "))
             }
@@ -55,17 +55,17 @@ impl Interpreter {
             Value::Function(fn_rc) if fn_rc.bound.is_some() => {
                 let b = fn_rc.bound.as_ref().expect("guarded");
                 if let crate::interpreter::value::BoundTarget::Builtin(name) = &b.target {
-                    let addr = fn_rc.identity_ptr() as usize;
+                    let addr = fn_rc.rc().identity_ptr() as usize;
                     return format!("<built-in method {name} of {} object at 0x{addr:x}>", self.type_name(&b.receiver));
                 }
                 let owner = match &b.receiver {
-                    Value::Instance(i) => i.borrow().class.name.clone(),
+                    Value::Instance(i) => i.borrow().class().name.clone(),
                     other => self.type_name(other).to_string(),
                 };
                 format!("<bound method {owner}.{} of {}>", fn_rc.name, self.display_repr(&b.receiver))
             }
             Value::Function(fn_rc) => {
-                let addr = Rc::as_ptr(fn_rc) as usize;
+                let addr = fn_rc.addr();
                 let sig = format_fn_params(&fn_rc.params);
                 format!("<function '{}'({}) at 0x{:x}>", fn_rc.name, sig, addr)
             }
@@ -83,7 +83,7 @@ impl Interpreter {
             Value::Instance(i) => {
                 let inst = i.borrow();
                 // 唯一の値の名前（`Ellipsis` / `NotImplemented`・タスク 6-11 / 6-12）。`str` も `repr` も同じ（CPython と同じ）。
-                match inst.class.builtin {
+                match inst.class().builtin {
                     crate::interpreter::BuiltinClass::Ellipsis => return "Ellipsis".to_string(),
                     crate::interpreter::BuiltinClass::NotImplemented => return "NotImplemented".to_string(),
                     crate::interpreter::BuiltinClass::Ordinary | crate::interpreter::BuiltinClass::Object => {}
@@ -91,11 +91,11 @@ impl Interpreter {
                 // 例外はメッセージ（Python の `str(e)` と同じ）。⚠ 以前は `<ValueError object at 0x…>` で、アドレスが
                 //   実行のたびに変わった（ffi_value_exchange_plan.md 7-3）。メッセージが無い（`ValueError()`）ときは空文字列。
                 // 組み込みの例外の階層（`GeneratorExit` も）は `message` に CPython の `str(e)` が入れてある（タスク 4-2）。
-                if Self::in_exception_hierarchy(&inst.class) || inst.class.is_a("Exception") {
+                if Self::in_exception_hierarchy(&inst.class()) || inst.class().is_a("Exception") {
                     return exception_message(&inst).map(|m| self.display(&m)).unwrap_or_default();
                 }
-                let class_name = inst.class.name.clone();
-                let addr = Rc::as_ptr(i) as usize;
+                let class_name = inst.class().name.clone();
+                let addr = i.addr();
                 format!("<{} object at 0x{:x}>", class_name, addr)
             }
             // 組み込み関数を値として取り出したもの（`repr` / `len` …・タスク 1-7）は CPython と同じ表示。
@@ -103,15 +103,15 @@ impl Interpreter {
                 format!("<built-in function {name}>")
             }
             Value::Type(name) => format!("<class '{name}'>"),
-            Value::Trait(name) => format!("<trait '{name}'>"),
-            Value::Protocol(name) => format!("<protocol '{name}'>"),
+            Value::Trait(t) => format!("<trait '{}'>", t.name()),
+            Value::Protocol(p) => format!("<protocol '{}'>", p.name()),
             Value::TemplateFn(t) => format!("<template function '{}'>", t.name),
             Value::TemplateClass(t) => format!("<template class '{}'>", t.name),
             Value::GeneratorFn(gf) => format!("<generator function '{}'>", gf.name),
             Value::TemplateGenFn(t) => format!("<template generator function '{}'>", t.name),
             Value::Generator(s) => {
                 let state = s.borrow();
-                let addr = Rc::as_ptr(s) as usize;
+                let addr = s.addr();
                 let yield_type = if state.values.is_empty() {
                     "Any".to_string()
                 } else {
@@ -139,7 +139,7 @@ impl Interpreter {
                 if vals.len() == 1 {
                     format!("({},)", self.display_repr(&vals[0]))
                 } else {
-                    let parts: Vec<String> = vals.iter().map(|v| self.display_repr(v)).collect();
+                    let parts: Vec<String> = vals.iter().map(|v| self.display_repr(&v)).collect();
                     format!("({})", parts.join(", "))
                 }
             }
@@ -148,7 +148,7 @@ impl Interpreter {
                 if s.is_empty() {
                     "set()".to_string()
                 } else {
-                    let parts: Vec<String> = s.iter().map(|v| self.display_repr(v)).collect();
+                    let parts: Vec<String> = s.iter().map(|v| self.display_repr(&v)).collect();
                     format!("{{{}}}", parts.join(", "))
                 }
             }
@@ -157,7 +157,7 @@ impl Interpreter {
                 if s.is_empty() {
                     "frozenset()".to_string()
                 } else {
-                    let parts: Vec<String> = s.iter().map(|v| self.display_repr(v)).collect();
+                    let parts: Vec<String> = s.iter().map(|v| self.display_repr(&v)).collect();
                     format!("frozenset({{{}}})", parts.join(", "))
                 }
             }
@@ -204,7 +204,7 @@ impl Interpreter {
             Value::AsyncStatusVal(s) => s.display_str().to_string(),
             Value::Signal(sig_rc) => {
                 let sig = sig_rc.borrow();
-                let addr = std::rc::Rc::as_ptr(sig_rc) as usize;
+                let addr = sig_rc.addr();
                 format!("<Signal handlers={} at 0x{:x}>", sig.handlers.len(), addr)
             }
             Value::EventLoop(_) => "<EventLoop>".to_string(),
@@ -244,25 +244,25 @@ impl Interpreter {
                 let parts: Vec<String> = items
                     .borrow()
                     .iter()
-                    .map(|v| self.display_repr(v))
+                    .map(|v| self.display_repr(&v))
                     .collect();
                 format!("[{}]", parts.join(", "))
             }
             Value::Dict(_) | Value::Tuple(_) | Value::Slice(_) => self.display(val),
             // 組み込みの例外の階層は CPython の `repr(e)`（`ValueError('a', 1)`・タスク 4-2）。
-            Value::Instance(i) if Self::in_exception_hierarchy(&i.borrow().class) => {
+            Value::Instance(i) if Self::in_exception_hierarchy(&i.borrow().class()) => {
                 let inst = i.borrow();
                 let parts: Vec<String> = match Self::exc_args_of(&inst) {
-                    Some(Value::Tuple(t)) => t.values.iter().map(|v| self.display_repr(v)).collect(),
+                    Some(Value::Tuple(t)) => t.values.iter().map(|v| self.display_repr(&v)).collect(),
                     _ => Vec::new(),
                 };
-                format!("{}({})", inst.class.name, parts.join(", "))
+                format!("{}({})", inst.class().name, parts.join(", "))
             }
             // 利用者の例外は `MyError('bad value')`（7-3）。メッセージが無ければ `MyError()`
-            Value::Instance(i) if i.borrow().class.is_a("Exception") => {
+            Value::Instance(i) if i.borrow().class().is_a("Exception") => {
                 let inst = i.borrow();
                 let message = exception_message(&inst).map(|m| self.display_repr(&m)).unwrap_or_default();
-                format!("{}({message})", inst.class.name)
+                format!("{}({message})", inst.class().name)
             }
             // CPython の物は CPython の `repr`（`print` / `str` の `display` は `str`）
             #[cfg(feature = "native")]
@@ -286,7 +286,7 @@ impl Interpreter {
         match val {
             // コレクション: 各要素に repr_val を再帰適用
             Value::List(items) => {
-                let items_clone: Vec<Value> = items.borrow().clone();
+                let items_clone: Vec<Value> = items.borrow().to_vec();
                 let parts: Result<Vec<String>, _> =
                     items_clone.iter().map(|v| self.repr_val(v)).collect();
                 Ok(format!("[{}]", parts?.join(", ")))
@@ -337,14 +337,14 @@ impl Interpreter {
             }
             // インスタンス: new_type_base または __repr__ を優先して使用
             Value::Instance(inst_rc) => {
-                let class = inst_rc.borrow().class.clone();
+                let class = inst_rc.borrow().class().clone();
 
                 // new_type でプリミティブを基底とする場合: ClassName(repr_of_value)
                 if let Some(ref base) = class.new_type_base {
                     if matches!(base.as_str(), "int" | "float" | "str" | "bool" | "uint") {
                         let inner_val = {
                             let b = inst_rc.borrow();
-                            b.class.field_index.get("value").and_then(|&idx| b.field_value(idx))
+                            b.class().field_index.get("value").and_then(|&idx| b.field_value(idx))
                         };
                         if let Some(v) = inner_val {
                             let inner = self.repr_val(&v)?;
@@ -386,7 +386,7 @@ impl Interpreter {
 
 /// 例外のメッセージ（`message` 欄・7-3）。まだ入っていなければ `None`。
 fn exception_message(inst: &crate::interpreter::InstanceData) -> Option<Value> {
-    let idx = *inst.class.field_index.get("message")?;
+    let idx = *inst.class().field_index.get("message")?;
     inst.field_value(idx)
 }
 

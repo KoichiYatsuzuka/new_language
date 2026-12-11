@@ -224,7 +224,7 @@
     #[test]
     fn test_list_literal() {
         let stmts = parse("[1, 2, 3]");
-        assert!(matches!(&stmts[0], Stmt::Expr(Expr::List(_))));
+        assert!(matches!(&stmts[0], Stmt::Expr(Expr::List(..))));
     }
 
     // --- fn ---

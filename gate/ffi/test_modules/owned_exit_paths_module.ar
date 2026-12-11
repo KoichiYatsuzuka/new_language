@@ -1,0 +1,161 @@
+# owned_exit_paths_module.ar — 持っている番地の後始末の道（object_memory_plan.md 3-9）。gate/ffi/owned_exit_paths.ar が読む
+#
+# どの関数も、物（インスタンス・list・dict・set・str）を `let` / `mut` の変数に持ったまま、いろいろな道で抜ける。
+# 印つき（AR_OWNED_ADDR_TEST=1）でコンパイルすると、変数の物を持っている番地でも持ち、抜ける道ごとに手放す
+# （scripts/obj_census.ps1 -OwnedTest が、手放し忘れ・2 回の手放しを数で見つける）。印なしでは今までの生成コード。
+
+class Cell:
+    mut v: int
+    mut tag: str
+
+fn make(let n: int) -> Cell:
+    return Cell(n, "c" + str(n))
+
+# 並びの終わりで手放す（入れ子のブロック・分かれ道）
+fn fall_through(let n: int) -> int:
+    let c = make(n)
+    mut xs: list[int] = [n, n + 1]
+    let d: dict[str, int] = {"a": n}
+    let s: set[int] = {n}
+    let t = "t" + str(n)
+    if n > 0:
+        let inner = make(n + 10)
+        xs.append(inner.v)
+    else:
+        let other: list[str] = ["x"]
+        xs.append(len(other))
+    return c.v + xs[2] + d["a"] + len(s) + len(t)
+
+# ループの中の `return`・`break`・`continue`・代入し直し
+fn loop_exits(let n: int) -> int:
+    mut acc = 0
+    mut keep = make(0)
+    for i in range(n):
+        let c = make(i)
+        mut xs: list[int] = [i]
+        keep = c
+        if i == 1:
+            continue
+        if i == 5:
+            break
+        if i == 100:
+            return -1
+        acc += c.v + len(xs)
+    mut j = 0
+    while j < n:
+        let w = make(j)
+        j += 1
+        if w.v == 3:
+            return acc + keep.v + w.v
+    return acc + keep.v
+
+# 式のブロックからの `block_return`・`for` の式・`if` の式
+fn expr_exits(let n: int) -> int:
+    let a = block -> int:
+        let c = make(n)
+        if n > 2:
+            block_return c.v * 2
+        let d: dict[str, int] = {"k": n}
+        block_return d["k"]
+    let b = for i in range(n) -> list[int]:
+        let c = make(i)
+        if i == 3:
+            break
+        loop_yield c.v
+    let e = if n > 1 -> int:
+        let xs: list[int] = [n, n]
+        block_return len(xs)
+    else:
+        block_return 0
+    return a + len(b) + e
+
+# 誤りで `except` へ飛ぶ・`finally` を通って抜ける
+fn try_exits(let n: int) -> int:
+    mut out = 0
+    for i in range(n):
+        let c = make(i)
+        try:
+            let xs: list[int] = [i]
+            let m = make(i + 100)
+            if i % 3 == 0:
+                raise ValueError("v" + str(m.v))
+            if i % 3 == 1:
+                continue
+            out += xs[0]
+        except ValueError as e:
+            let tag = str(e)
+            out += len(tag)
+        finally:
+            let f = make(c.v)
+            out += f.v
+    try:
+        let z = make(7)
+        return out + z.v
+    finally:
+        let y: list[int] = [1]
+        out += y[0]
+
+# 誤りで関数から抜ける（呼んだ側の `except` が捕まえる）
+fn raise_out(let n: int) -> int:
+    let c = make(n)
+    mut xs: list[int] = [n]
+    for i in range(3):
+        let inner = make(i)
+        if i == n:
+            raise ValueError("out " + str(inner.v + c.v + len(xs)))
+    return c.v
+
+# `break` が `finally` を通る（入れ子の `try`）
+fn finally_break(let n: int) -> int:
+    mut out = 0
+    for i in range(n):
+        let c = make(i)
+        try:
+            try:
+                let a: list[int] = [i]
+                if i == 2:
+                    break
+                out += a[0]
+            finally:
+                let b = make(1)
+                out += b.v
+        finally:
+            out += c.v
+    return out
+
+# ジェネレータ（溜めて返す・`break` で終わる）と `match`
+gen counted(let n: int) -> int:
+    for i in range(n):
+        let c = make(i)
+        if i == 4:
+            break
+        yield c.v
+
+fn match_exit(let n: int) -> str:
+    let c = make(n)
+    match n:
+        case 0:
+            let s = "zero"
+            return s + c.tag
+        case 1:
+            let xs: list[str] = ["one"]
+            return xs[0]
+        case _:
+            let d: dict[str, int] = {"many": n}
+            return "many" + str(d["many"])
+
+# 同じ名前の変数を兄弟のブロックで宣言し直す・`mut` の変数へ違う種類の値を入れる
+fn redeclare(let n: int) -> int:
+    mut total = 0
+    if n > 0:
+        let x = make(n)
+        total += x.v
+    if n > 1:
+        let x = make(n * 2)
+        total += x.v
+    mut y: Union[Cell, None] = make(3)
+    y = None
+    y = make(4)
+    if y is Cell:
+        total += y.v
+    return total

@@ -1,4 +1,4 @@
-class Body->Body:
+class Body:
     let x: float
     let y: float
     let z: float

@@ -1,0 +1,63 @@
+class V:
+    mut x: float
+    mut y: float
+    fn __init__(mut self, x: float, y: float) -> None:
+        ...
+
+
+class Body:
+    mut name: str
+    mut pos: V
+    mut vel: V
+    mut hits: int
+    fn __init__(mut self, name: str, pos: V, vel: V, hits: int) -> None:
+        ...
+
+
+class Lazy:
+    mut tag: str
+    mut pos: V
+    fn __init__(mut self, tag: str) -> None:
+        ...
+    fn __init__(mut self, tag: str, pos: V) -> None:
+        ...
+
+
+fn mk(x: float) -> V:
+    ...
+
+fn run_local(n: int) -> float:
+    ...
+
+fn run_ret(n: int) -> float:
+    ...
+
+fn reset(mut b: Body, x: float) -> None:
+    ...
+
+fn run_pass(n: int) -> float:
+    ...
+
+fn swap_held(mut v: V, mut b: Body) -> float:
+    ...
+
+fn store_then_fail(mut b: Body, n: int) -> None:
+    ...
+
+fn fill_lazy(mut z: Lazy, x: float) -> float:
+    ...
+
+fn store_var(n: int) -> float:
+    ...
+
+fn put_mut(mut b: Body, mut v: V) -> None:
+    ...
+
+fn put_let(mut b: Body, x: float) -> float:
+    ...
+
+fn write_after_let(mut b: Body) -> None:
+    ...
+
+fn store_var_then_fail(mut b: Body, n: int) -> None:
+    ...

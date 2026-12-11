@@ -7,11 +7,9 @@
 //   `None` で、呼ぶ側が今までの入口へ進む（誤りの文言と特別な規則は 1 か所に保つ）
 // - 比べ方は入口と同じ: 辞書のキーは型厳密（`values_eq_key`）、`in` の要素は式としての比較（`values_eq_expr`・`1 in [1.0]` は真）
 
-use std::cell::RefCell;
-use std::rc::Rc;
 
 use crate::shared_text::SharedText;
-use crate::interpreter::{ClassValue, InstanceData, Interpreter, KeyRef, Value};
+use crate::interpreter::{ClassValue, Interpreter, KeyRef, Value};
 
 /// `obj[key]` の値を借りて `f` に渡す。
 #[inline]
@@ -19,12 +17,17 @@ pub(crate) fn item_fast<R>(obj: &Value, key: KeyRef<'_>, f: impl FnOnce(&Value) 
     match (obj, key) {
         (Value::List(items), KeyRef::Int(i)) => {
             let items = items.try_borrow().ok()?;
-            at(&items, i).map(f)
+            let at = items.index_of(i)?;
+            items.get(at).map(|v| f(&v))
         }
         (Value::Dict(d), key) => {
             let d = d.try_borrow().ok()?;
             let i = d.find_simple(key)??;
-            d.value_at(i).map(f)
+            // `Value` の並びは参照のまま渡す（数の並びは作った値・2-4 の ③）
+            match d.value_list().values() {
+                Some(vals) => vals.get(i).map(f),
+                None => d.value_at(i).map(|v| f(&v)),
+            }
         }
         (Value::Tuple(t), KeyRef::Int(i)) => at(t.all_values(), i).map(f),
         _ => None,
@@ -97,7 +100,7 @@ pub(crate) fn slice_fast(obj: &Value, begin: Option<i64>, end: Option<i64>, step
         }),
         Value::Tuple(t) => {
             let vals = t.all_values();
-            Value::Tuple(Rc::new(crate::interpreter::TupleData::new(match step {
+            Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(match step {
                 1 => vals[contiguous_slice(vals.len(), begin, end)].to_vec(),
                 _ => pick(vals.len()).into_iter().map(|i| vals[i].clone()).collect(),
             })))
@@ -109,17 +112,18 @@ pub(crate) fn slice_fast(obj: &Value, begin: Option<i64>, end: Option<i64>, step
 /// リストの切り出し（[`slice_fast`] のリストの腕）。結果の箱をレジスタで返すので、呼ぶ側が欄へ直接書ける（speed_plan.md 2-33:
 /// `Value` で返すと、値を書いた直後に 16 バイトずつ読み直して待つ）。`step` が 0・借りられない（書き込み中）なら `None`。
 #[inline]
-pub(crate) fn list_slice_fast(items: &RefCell<Vec<Value>>, begin: Option<i64>, end: Option<i64>, step: i64) -> Option<Rc<RefCell<Vec<Value>>>> {
+pub(crate) fn list_slice_fast(items: &crate::interpreter::ListRef, begin: Option<i64>, end: Option<i64>, step: i64) -> Option<crate::interpreter::ListRef> {
     use crate::interpreter::eval::{compute_slice_indices, contiguous_slice};
     if step == 0 {
         return None;
     }
     let items = items.try_borrow().ok()?;
+    // 結果の並びの種類は元と同じ（D-16）
     let out = match step {
-        1 => items[contiguous_slice(items.len(), begin, end)].to_vec(),
-        _ => compute_slice_indices(items.len() as i64, begin, end, step).into_iter().map(|i| items[i].clone()).collect(),
+        1 => items.slice_range(contiguous_slice(items.len(), begin, end)),
+        _ => items.select(compute_slice_indices(items.len() as i64, begin, end, step)),
     };
-    Some(Rc::new(RefCell::new(out)))
+    Some(crate::interpreter::ListRef::from_data(out))
 }
 
 /// リスト・辞書の今ある要素を、写す必要のない値（[`Interpreter::is_plain_scalar`]）に差し替え、元の値を返す（捨てるのは呼ぶ側 ＝
@@ -129,18 +133,15 @@ pub(crate) fn replace_item_fast(obj: &Value, key: KeyRef<'_>, value: Value) -> R
     debug_assert!(Interpreter::is_plain_scalar(&value));
     let stored = match (obj, key) {
         (Value::List(items), KeyRef::Int(i)) => match items.try_borrow_mut() {
-            Ok(mut items) => match at_mut(&mut items, i) {
-                Some(slot) => Ok(std::mem::replace(slot, value)),
+            Ok(mut items) => match items.index_of(i) {
+                Some(at) => items.replace_at(at, value),
                 None => Err(value),
             },
             Err(_) => Err(value),
         },
         (Value::Dict(d), key) => match d.try_borrow_mut() {
             Ok(mut d) => match d.find_simple(key) {
-                Some(Some(i)) if Interpreter::value_matches_type(&value, &d.item_type) => match d.value_at_mut(i) {
-                    Some(slot) => Ok(std::mem::replace(slot, value)),
-                    None => Err(value),
-                },
+                Some(Some(i)) if Interpreter::value_matches_type(&value, &d.item_type) => d.replace_at(i, value),
                 _ => Err(value),
             },
             Err(_) => Err(value),
@@ -157,35 +158,34 @@ pub(crate) fn replace_item_fast(obj: &Value, key: KeyRef<'_>, value: Value) -> R
 /// リスト・辞書の今ある要素が、種類どおりの数（`int` / `float`）なら、その値の番地。書けるのは同じ種類の数だけ（辞書の値の型の検査は、
 /// 今の値と同じ種類なら通る）。⚠ 番地は、次に容器に触るまで。
 pub(crate) fn num_item_ptr(obj: &Value, key: KeyRef<'_>, float: bool) -> Option<*mut u64> {
-    fn payload(v: &mut Value, float: bool) -> Option<*mut u64> {
-        let p = match v {
-            Value::Int(n) if !float => (n as *mut i64).cast(),
-            Value::Float(f) if float => (f as *mut f64).cast(),
-            _ => return None,
-        };
-        // 格納の入口の数え方は今までの道と同じ（数は写さない・番地を返すときだけ数える）
-        crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, v, true);
-        Some(p)
+    // 格納の入口の数え方は今までの道と同じ（数は写さない・番地を返すときだけ数える）
+    // ⚠ 計測の無いビルドでは値を作らない（作った `Value` を捨てる呼び出しが残る）
+    #[inline(always)]
+    fn record(float: bool) {
+        if cfg!(feature = "copy_stats") {
+            let v = if float { Value::Float(0.0) } else { Value::Int(0) };
+            crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &v, true);
+        }
     }
     match (obj, key) {
-        (Value::List(items), KeyRef::Int(i)) => payload(at_mut(&mut items.try_borrow_mut().ok()?, i)?, float),
+        (Value::List(items), KeyRef::Int(i)) => {
+            let mut items = items.try_borrow_mut().ok()?;
+            let at = items.index_of(i)?;
+            // 数の並び（2-4 の ②）でも `Value` の並びでも、種類どおりの数の番地
+            let p = items.num_slot_ptr(at, float)?;
+            record(float);
+            Some(p)
+        }
         (Value::Dict(d), key) => {
             let mut d = d.try_borrow_mut().ok()?;
             let i = d.find_simple(key)??;
-            if !Interpreter::value_matches_type(d.value_at(i)?, &d.item_type) {
-                return None;
-            }
-            payload(d.value_at_mut(i)?, float)
+            // 値の並び（2-4 の ③）の種類どおりの数の番地（今の値で値の型名を確かめる）
+            let p = d.num_slot_ptr(i, float)?;
+            record(float);
+            Some(p)
         }
         _ => None,
     }
-}
-
-/// [`at`] の書き込み用。
-#[inline]
-fn at_mut(items: &mut [Value], i: i64) -> Option<&mut Value> {
-    let i = if i < 0 { i + items.len() as i64 } else { i };
-    usize::try_from(i).ok().and_then(|i| items.get_mut(i))
 }
 
 impl Interpreter {
@@ -205,7 +205,9 @@ impl Interpreter {
                     return Err(value);
                 }
                 let value = self.copy_for_store(value);
-                items.borrow_mut()[at as usize] = value;
+                // 並びに入らない値（型の穴）は今までの入口へ（そちらが誤りにする）。前の値は借用の外で捨てる
+                let old = items.borrow_mut().replace_at(at as usize, value)?;
+                drop(old);
                 Ok(())
             }
             (Value::Dict(d), key) => {
@@ -226,24 +228,24 @@ impl Interpreter {
 
 /// enum のメンバーどうしの `==`（`values_eq_at` と同じ規則: 同じ enum なら `value` を比べる）。演算子のメソッドを持つ enum・違う enum・
 /// `value` が整数でも文字列でもないものは `None`（今までの入口が比べる）。
-pub(crate) fn enum_eq_fast(a: &Rc<RefCell<InstanceData>>, b: &Rc<RefCell<InstanceData>>) -> Option<bool> {
+pub(crate) fn enum_eq_fast(a: &crate::interpreter::InstRef, b: &crate::interpreter::InstRef) -> Option<bool> {
     let x = a.try_borrow().ok()?;
-    if x.class.enum_of.is_none() || x.class.has_operator_method() {
+    if x.class().enum_of.is_none() || x.class().has_operator_method() {
         return None;
     }
-    if Rc::ptr_eq(a, b) {
+    if crate::interpreter::InstRef::ptr_eq(a, b) {
         return Some(true);
     }
     let y = b.try_borrow().ok()?;
-    if x.class.class_id != y.class.class_id {
+    if x.class_desc() != y.class_desc() {
         return None;
     }
     // メンバーのクラスは欄が 1 つ（`value`）で、raw レイアウトではない
-    let (Some(Some((a, _))), Some(Some((b, _)))) = (x.boxed_fields.first(), y.boxed_fields.first()) else { return None };
-    if x.class.field_count != 1 {
+    if x.class().field_count != 1 || x.has_raw_layout() {
         return None;
     }
-    match (a, b) {
+    let (Some(a), Some(b)) = (x.field_ref(0), y.field_ref(0)) else { return None };
+    match (&*a, &*b) {
         (Value::Int(a), Value::Int(b)) => Some(a == b),
         (Value::Str(a), Value::Str(b)) => Some(a == b),
         _ => None,
@@ -264,7 +266,7 @@ pub(crate) fn eq_fast(a: &Value, b: &Value) -> Option<bool> {
         (Value::None, Value::None) => true,
         // `x == None`: 演算子のメソッドが無ければ、`None` と等しいのは `None` だけ
         (Value::None, v) | (v, Value::None) => match v {
-            Value::Instance(x) if x.try_borrow().ok()?.class.has_operator_method() => return None,
+            Value::Instance(x) if x.try_borrow().ok()?.class().has_operator_method() => return None,
             Value::Instance(_) | Value::List(_) | Value::Dict(_) | Value::Set(_) | Value::Tuple(_) => false,
             v if plain(v) => false,
             _ => return None,
@@ -282,7 +284,7 @@ pub(crate) fn class_member_fast(cls: &ClassValue, name: &str) -> Option<Value> {
     }
     let v = cls.class_vars.get(name)?;
     match v {
-        Value::Instance(i) if i.borrow().class.methods.contains_key("__get__") => None,
+        Value::Instance(i) if i.borrow().class().methods.contains_key("__get__") => None,
         v => Some(v.clone()),
     }
 }
@@ -315,7 +317,7 @@ pub(crate) fn contains_fast_inline(hay: &Value, needle: KeyRef<'_>) -> Option<bo
 fn contains_in_container(hay: &Value, needle: KeyRef<'_>) -> Option<bool> {
     match hay {
         Value::Dict(d) => d.try_borrow().ok()?.find_simple_inline(needle).map(|i| i.is_some()),
-        Value::List(items) => any_equal(&items.try_borrow().ok()?, needle),
+        Value::List(items) => items.try_borrow().ok()?.with_slice(|xs| any_equal(xs, needle)),
         // 小さい set は前から比べる（索引の道を通らない・2-19）
         Value::Set(items) => {
             let items = items.try_borrow().ok()?;

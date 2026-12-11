@@ -352,3 +352,98 @@ fn python_reads_are_annotated_only_for_python_collections() {
     let (read, iter) = check("let xs = [1, 2]\nlet v = xs[0]\nfor x in xs:\n    pass\n");
     assert_eq!((read, iter), (None, None));
 }
+
+/// 2-4 の ②: 型検査が、作る `list` の並びの種類をリテラル・内包のノードに書くこと（`ElemKindCell`）。
+/// 最上位の `let` / `mut` の右辺のリテラルの種類を順に返す（内包は `ForExpr` の種類）。
+fn list_kinds(src: &str) -> Vec<crate::ast::ListElemKind> {
+    let tokens = Lexer::new(src, "").tokenize();
+    let stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _warnings, _ann) = TypeChecker::check_program(&stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    stmts
+        .iter()
+        .filter_map(|s| match s {
+            Stmt::Let(_, _, e, _) | Stmt::Mut(_, _, e, _) => Some(e),
+            _ => None,
+        })
+        .filter_map(|e| match e {
+            Expr::List(_, k) | Expr::Dict(_, k) => Some(k.get()),
+            Expr::ForExpr { elem_kind, .. } => Some(elem_kind.get()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn list_literal_kinds_follow_the_static_element_type() {
+    use crate::ast::ListElemKind::{F64, I64, Val};
+    let src = "let a = [1.0, 2.0]\nlet b = [1, 2]\nlet c = [1, 2.0]\nlet d = [\"s\"]\nlet e = [True]\n";
+    assert_eq!(list_kinds(src), vec![F64, I64, Val, Val, Val]);
+}
+
+#[test]
+fn empty_list_kind_comes_from_the_declared_type() {
+    use crate::ast::ListElemKind::{F64, I64, Val};
+    let src = "mut a: list[float] = []\nmut b: list[int] = []\nmut c: list[str] = []\nmut d = []\n";
+    assert_eq!(list_kinds(src), vec![F64, I64, Val, Val]);
+}
+
+#[test]
+fn declared_type_overrides_the_literal_kind() {
+    use crate::ast::ListElemKind::{F64, Val};
+    // `list[Any]` / Union の宣言は `Value` の並び（D-16）・内包は要素の式の型
+    let src = "let a: list[Any] = [1.0]\nlet b: list[Union[float, None]] = [1.0]\nlet xs: list[float] = [1.0]\nlet c = [x * 2.0 for x in xs]\n";
+    assert_eq!(list_kinds(src), vec![Val, Val, F64, F64]);
+}
+
+#[test]
+fn class_element_lists_hold_addresses() {
+    use crate::ast::ListElemKind::{Obj, Val};
+    // 3-1 の ⅲ: 要素の型がクラス（trait も）の `list` と `dict` の値は番地の並び。`list[Any]` は `Value` の並び
+    let src = "class P:\n    let x: int\nlet a = [P(1)]\nmut b: list[P] = []\nlet c: list[Any] = [P(2)]\nlet d = {\"k\": P(3)}\n";
+    assert_eq!(list_kinds(src), vec![Obj, Obj, Val, Obj]);
+}
+
+#[test]
+fn dict_value_kinds_follow_the_static_value_type() {
+    use crate::ast::ListElemKind::{F64, I64, Val};
+    // 2-4 の ③: `dict` の値の並び（リテラルは自分の型・空の `{}` と広い宣言は受ける所の型）
+    let src = "let a = {\"k\": 1.0}\nmut b: dict[str, int] = {}\nlet c: dict[str, Any] = {\"k\": 1.0}\nlet d = {\"k\": \"s\"}\n";
+    assert_eq!(list_kinds(src), vec![F64, I64, Val, Val]);
+}
+/// 2-9: 親の型を期待する所へ入れる `new_type` の値の式に、祖先までの段数（`as_base_steps`）が付くこと。
+/// 根の組み込みの型は 0、連鎖の途中の `new_type` と根のクラスは段数。最上位の `let` の右辺の段数を順に返す（印が無ければ `None`）。
+fn as_base_steps_of(src: &str) -> Vec<Option<u8>> {
+    let tokens = Lexer::new(src, "").tokenize();
+    let stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _warnings, ann) = TypeChecker::check_program(&stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    stmts
+        .iter()
+        .filter_map(|s| match s {
+            Stmt::Let(_, _, e, _) => Some(e.node_id().and_then(|id| ann.as_base_steps(id))),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn new_type_value_steps_to_the_expected_parent() {
+    let src = "new_type Meter: float\nnew_type Km: Meter\nclass V:\n    let x: float\nnew_type P: V\nnew_type Q: P\n\
+               let m = Meter(1.0)\nlet k = Km(2.0)\nlet p = Q(1.0)\n\
+               let a: float = m\nlet b: float = k\nlet c: Meter = k\nlet d: V = p\nlet e: P = p\nlet f = m\nlet g: Meter = m\n";
+    assert_eq!(
+        as_base_steps_of(src),
+        vec![None, None, None, Some(0), Some(0), Some(1), Some(2), Some(1), None, None]
+    );
+}
+
+#[test]
+fn new_type_value_is_not_passed_to_a_mut_parameter() {
+    let src = "new_type Meter: float\nfn grow(mut x: float) -> None:\n    x += 1.0\nmut m = Meter(1.0)\ngrow(m)\n";
+    let tokens = Lexer::new(src, "").tokenize();
+    let stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _warnings, ann) = TypeChecker::check_program(&stmts);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(!ann.has_as_base(), "a mut parameter must not receive the value part");
+}

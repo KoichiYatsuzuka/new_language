@@ -1,0 +1,62 @@
+class V:
+    mut x: float
+    mut y: float
+    fn __init__(mut self, x: float, y: float) -> None:
+        ...
+
+
+class Holder:
+    mut name: str
+    mut v: V
+    mut xs: list[float]
+    fn __init__(mut self, name: str, v: V, xs: list[float]) -> None:
+        ...
+
+
+class Outer:
+    mut h: Holder
+    mut k: int
+    fn __init__(mut self, h: Holder, k: int) -> None:
+        ...
+
+
+class Hooked:
+    mut v: V
+    mut copies: int
+    fn __copy__(self) -> Hooked:
+        ...
+    fn __init__(mut self, v: V, copies: int) -> None:
+        ...
+
+
+class Mixed:
+    mut flag: bool
+    mut d: dict[str,int]
+    mut v: V
+    let w: V
+    mut n: int
+    fn __init__(mut self, flag: bool, d: dict[str,int], v: V, w: V, n: int) -> None:
+        ...
+
+
+class Pair:
+    let a: Hooked
+    let b: V
+    fn __init__(mut self, a: Hooked, b: V) -> None:
+        ...
+
+
+fn build(n: int) -> list[Holder]:
+    ...
+
+fn shared_arg(mut v: V) -> list[Holder]:
+    ...
+
+fn nested(n: int) -> list[Outer]:
+    ...
+
+fn hooked() -> list[Pair]:
+    ...
+
+fn mixed(k: int) -> list[Mixed]:
+    ...

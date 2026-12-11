@@ -1,9 +1,10 @@
 // eval/calls.rs — 呼び出し評価: 関数呼び出し・キャスト・型コンストラクタ呼び出し・値呼び出し・AsyncManager 生成。
 
 
+use crate::interpreter::InstRef;
 use crate::ast::Resolution;
 use {
-    std::cell::RefCell, std::rc::Rc, std::sync::Arc,
+    std::rc::Rc, std::sync::Arc,
     crate::ast::{CallArg, Expr},
     crate::token::Span,
     crate::interpreter::{
@@ -73,9 +74,16 @@ impl Interpreter {
             return Ok(value);
         };
 
+        // 届いた `list` / `dict` の並びは宣言の型で決める（object_memory_plan.md D-16・2-8）
         let what = match checker.check(&value, declared) {
-            Verdict::Ok | Verdict::Unverifiable => return Ok(value),
-            Verdict::Coerce(v) => return Ok(v),
+            Verdict::Ok | Verdict::Unverifiable => {
+                crate::interpreter::ffi_boundary::adopt_declared_layout(&value, declared);
+                return Ok(value);
+            }
+            Verdict::Coerce(v) => {
+                crate::interpreter::ffi_boundary::adopt_declared_layout(&v, declared);
+                return Ok(v);
+            }
             Verdict::Mismatch { actual } => format!(
                 "FfiTypeError: {} function `{}` is declared to return `{}` but returned `{}`",
                 checker.lang(),
@@ -160,6 +168,69 @@ impl Interpreter {
         }
     }
 
+    /// `new_type` の値を、`steps` 段上の親の型の値として入れる値にする（型検査の `as_base` の印・object_memory_plan.md D-17・2-9。
+    /// VM の `Op::NewTypeValue` とツリーウォークが呼ぶ）。`new_type` は値の部分の並びが基の型と同じサブクラスなので:
+    /// - `steps == 0`: 根の組み込みの型の値（包みの `value`・`Meter(1.5)` は `1.5`）
+    /// - `steps > 0`: `steps` 段上のクラス（連鎖の途中の `new_type` か、根のクラス）の、同じフィールドを持つインスタンス
+    ///   （`new_type Pos: Vec2` の `Pos(3.0, 4.0)` を `Vec2` の欄へ入れると `Vec2(3.0, 4.0)`）
+    ///
+    /// ⚠ 型検査は利用者の `new_type` の値の式にだけ印を付けるので、そうでない値・親を引けないクラスは `TypeError`（型の穴）。
+    ///
+    /// 例: `interp.new_type_value(Meter(1.5), 0)` は `Value::Float(1.5)`。
+    pub(crate) fn new_type_value(&self, v: Value, steps: u8) -> Result<Value, String> {
+        let hole = |v: &Value| {
+            format!(
+                "TypeError: internal: expected a new_type value to store as its parent type, got '{}'",
+                crate::interpreter::ops::typecheck::runtime_type_name(v)
+            )
+        };
+        let Value::Instance(inst_rc) = &v else { return Err(hole(&v)) };
+        if steps == 0 {
+            let inst = inst_rc.borrow();
+            if inst.class().new_type_base.is_some() {
+                if let Some(inner) = inst.class().field_index.get("value").and_then(|&idx| inst.field_value(idx)) {
+                    return Ok(inner);
+                }
+            }
+            drop(inst);
+            return Err(hole(&v));
+        }
+        let mut class = inst_rc.borrow().class().clone();
+        for _ in 0..steps {
+            let Some(parent) = class.new_type_parent.clone() else { return Err(hole(&v)) };
+            class = self.new_type_parent_class(&parent).ok_or_else(|| hole(&v))?;
+        }
+        let src = inst_rc.borrow();
+        let mut out = crate::interpreter::InstanceData::new_empty(class, 0);
+        for idx in 0..src.field_count() {
+            if let Some(val) = src.field_value(idx) {
+                let mutable = src.field_mutable(idx).unwrap_or(false);
+                if !out.store_field(idx, val, mutable) {
+                    drop(src);
+                    return Err(hole(&v));
+                }
+            }
+        }
+        Ok(Value::Instance(crate::interpreter::InstRef::new(out)))
+    }
+
+    /// `new_type` の親のクラス（[`crate::interpreter::value::NewTypeParent`]: 定義したモジュールの大域で名前を引く・`geo.Vec2` は
+    /// 名前空間をたどる）。クラスに束縛されていなければ `None`。
+    fn new_type_parent_class(&self, parent: &crate::interpreter::value::NewTypeParent) -> Option<Rc<crate::interpreter::ClassValue>> {
+        let mut parts = parent.name.split('.');
+        let mut cur = self.global_value_in(parent.globals, parts.next()?)?;
+        for seg in parts {
+            cur = match &cur {
+                Value::Namespace(ns) => self.namespace_member(ns, seg)?,
+                _ => return None,
+            };
+        }
+        match cur {
+            Value::Class(c) => Some(c.rc().clone()),
+            _ => None,
+        }
+    }
+
     /// CPython の物の属性の読み（Python のモジュールの変数・Python のクラスとインスタンスの属性・property）を、型検査が載せた
     /// 宣言の型（注釈の `py_reads`・属性の node-id）と照合する（VM の `CheckPyAttr`・open_bugs.md の #21）。`attr` は属性の名前。
     /// 載っていなければそのまま返す。
@@ -229,8 +300,8 @@ impl Interpreter {
         // メソッドの `Rc` だけを持ち出す（インスタンスを借りたまま照合しない・仮引数は写さない）
         let (m, class_name) = {
             let inst = rc.borrow();
-            match inst.class.methods.get(method).map(Vec::as_slice) {
-                Some([m]) => (m.clone(), inst.class.name.clone()),
+            match inst.class().methods.get(method).map(Vec::as_slice) {
+                Some([m]) => (m.clone(), inst.class().name.clone()),
                 _ => return Ok(()),
             }
         };
@@ -287,7 +358,7 @@ impl Interpreter {
         let Value::Instance(rc) = obj else { return Ok(value) };
         let (declared, class_name) = {
             let inst = rc.borrow();
-            let class = &inst.class;
+            let class = &inst.class();
             let Some(&idx) = class.field_index.get(name) else { return Ok(value) };
             let declared = match (class.field_checks.get(idx), class.field_tags.get(idx)) {
                 (Some(FieldCheck::Typed(t)), _) => (**t).clone(),
@@ -372,11 +443,11 @@ impl Interpreter {
                         // キャッシュした呼び先が、名前引き解決と一致することを検証する。
                         let live = self.get_val(name);
                         debug_assert!(
-                            matches!(&live, Some(Value::Function(lf)) if Rc::ptr_eq(lf, &f)),
+                            matches!(&live, Some(Value::Function(lf)) if crate::interpreter::PtRef::ptr_eq(lf, &f)),
                             "R4 callee cache mismatch for '{name}'"
                         );
                     }
-                    return self.exec_fn(f, args, None, name, Some(call_span.clone()));
+                    return self.exec_fn(f.rc().clone(), args, None, name, Some(call_span.clone()));
                 }
                 // 想定外（束縛が変わった等）は通常経路へ委譲する。
             }
@@ -447,7 +518,7 @@ impl Interpreter {
                         }
                     }
                 }
-                self.exec_fn(fn_val, args, None, call_name, Some(call_span.clone()))
+                self.exec_fn(fn_val.rc().clone(), args, None, call_name, Some(call_span.clone()))
             }
             // **C 軸へ渡せない唯一の呼び先**: ネイティブ関数。
             // `mut` ポインタ引数の write-back は「どの変数に書き戻すか」を知る必要があり、
@@ -508,8 +579,8 @@ impl Interpreter {
         // new_type インスタンスなら内部値を先に取り出しておく
         let inner_val = if let Value::Instance(ref inst_rc) = obj {
             let b = inst_rc.borrow();
-            if b.class.new_type_base.is_some() {
-                b.class.field_index.get("value").and_then(|&idx| b.field_value(idx))
+            if b.class().new_type_base.is_some() {
+                b.class().field_index.get("value").and_then(|&idx| b.field_value(idx))
             } else {
                 None
             }
@@ -524,7 +595,7 @@ impl Interpreter {
                 if cls.new_type_base.is_some() {
                     let cls_rc = cls.clone();
                     let arg = inner_val.unwrap_or(obj);
-                    return self.instantiate_evaled(cls_rc, vec![(None, arg, true)]);
+                    return self.instantiate_evaled(cls_rc.rc().clone(), vec![(None, arg, true)]);
                 }
             }
         }
@@ -563,7 +634,7 @@ impl Interpreter {
             return match obj {
                 Value::FrozenList { .. } => Ok(obj),  // already a fixed_list
                 Value::List(ref rc) => {
-                    let items = rc.borrow().clone();
+                    let items = rc.borrow().to_vec();
                     Self::try_flat_freeze(&items).ok_or_else(|| {
                         "CastError: cannot cast list to fixed_list: \
                          elements must be homogeneous class instances \
@@ -580,20 +651,20 @@ impl Interpreter {
             if let Value::FrozenList { ref state, ref layout } = obj {
                 let st = state.borrow();
                 let items = (0..st.len).map(|i| layout.reconstruct_item(&st.data, i)).collect();
-                return Ok(Value::List(Rc::new(RefCell::new(items))));
+                return Ok(Value::List(crate::interpreter::ListRef::new(items)));
             }
         }
 
         // --- インスタンスの __cast__[TypeName] メソッド呼び出し ---
         match &obj {
             Value::Instance(inst_rc) => {
-                let class = inst_rc.borrow().class.clone();
+                let class = inst_rc.borrow().class().clone();
 
                 // new_type インスタンスをそのベース型にキャスト: .value を返す
                 if let Some(ref base) = class.new_type_base {
                     if base == type_name {
                         let b = inst_rc.borrow();
-                        let val = b.class.field_index.get("value").and_then(|&idx| b.field_value(idx));
+                        let val = b.class().field_index.get("value").and_then(|&idx| b.field_value(idx));
                         return val.ok_or_else(|| {
                             format!("TypeError: '{}' has no 'value' field", class.name)
                         });
@@ -655,9 +726,9 @@ impl Interpreter {
         // Signal[T]() — Arrow ネイティブのイベントソースを生成する。
         // テンプレート引数 T はランタイムでは無視する。
         if type_name == "Signal" {
-            return Ok(Value::Signal(std::rc::Rc::new(std::cell::RefCell::new(
+            return Ok(Value::Signal(crate::interpreter::value::SharedColl::from_data(
                 crate::interpreter::event_loop::SignalData::new(),
-            ))));
+            )));
         }
         // `dict(...)`（python_builtins_plan.md のタスク 3-1）。キーワード引数（`dict(a=1)`）を使うので名前を落とす前に。
         if type_name == "dict" {
@@ -774,13 +845,13 @@ impl Interpreter {
                     n => return Err(format!("TypeError: {type_name} expected at most 1 argument, got {n}")),
                 };
                 if type_name == "list" {
-                    Ok(Value::List(Rc::new(RefCell::new(items))))
+                    Ok(Value::List(crate::interpreter::ListRef::new(items)))
                 } else {
                     Ok(self.vm_build_tuple(items))
                 }
             }
             "set" => match vals {
-                ref v if v.is_empty() => Ok(Value::Set(Rc::new(RefCell::new(crate::interpreter::SetData::default())))),
+                ref v if v.is_empty() => Ok(Value::Set(crate::interpreter::SetRef::new(crate::interpreter::SetData::default()))),
                 _ if vals.len() == 1 => {
                     let arg = vals.into_iter().next().unwrap();
                     // ⚠ どのイテラブルも `for` と同じ規則で回す（辞書はキー・遅延のジェネレータ・タスク 3-3）。
@@ -794,7 +865,7 @@ impl Interpreter {
                     for v in items {
                         set_insert(&mut result, v, self)?;
                     }
-                    Ok(Value::Set(Rc::new(RefCell::new(result.into()))))
+                    Ok(Value::Set(crate::interpreter::SetRef::new(result.into())))
                 }
                 _ => Err("TypeError: set() takes at most 1 argument".to_string()),
             },
@@ -803,7 +874,7 @@ impl Interpreter {
             // `frozenset()` / `frozenset(iterable)`（python_builtins_plan.md のタスク 3-1）。`set(..)` と同じく
             // 重複を除き、作った順に並べる。frozenset を渡せばそのまま返す（CPython も同じものを返す）。
             "frozenset" => match vals.len() {
-                0 => Ok(Value::FrozenSet(Rc::new(crate::interpreter::SetData::default()))),
+                0 => Ok(Value::FrozenSet(crate::interpreter::ShRc::new(crate::interpreter::SetData::default()))),
                 1 => {
                     let arg = vals.into_iter().next().expect("checked length");
                     if let Value::FrozenSet(_) = arg {
@@ -817,7 +888,7 @@ impl Interpreter {
                     for v in items {
                         set_insert(&mut result, v, self)?;
                     }
-                    Ok(Value::FrozenSet(Rc::new(result.into())))
+                    Ok(Value::FrozenSet(crate::interpreter::ShRc::new(result.into())))
                 }
                 n => Err(format!("TypeError: frozenset expected at most 1 argument, got {n}")),
             },
@@ -846,14 +917,14 @@ impl Interpreter {
                 }
                 let val = vals.into_iter().next().unwrap();
                 let raw: u64 = match &val {
-                    Value::Instance(rc) => Rc::as_ptr(rc) as u64,
-                    Value::List(rc) => Rc::as_ptr(rc) as u64,
-                    Value::Dict(rc) => Rc::as_ptr(rc) as u64,
-                    Value::Function(rc) => Rc::as_ptr(rc) as u64,
+                    Value::Instance(rc) => rc.addr() as u64,
+                    Value::List(rc) => rc.addr() as u64,
+                    Value::Dict(rc) => rc.addr() as u64,
+                    Value::Function(rc) => Rc::as_ptr(rc.rc()) as u64,
                     Value::OverloadedFn(v) => v.as_ptr() as u64,
-                    Value::Generator(rc) => Rc::as_ptr(rc) as u64,
-                    Value::GeneratorFn(rc) => Rc::as_ptr(rc) as u64,
-                    Value::Tuple(rc) => Rc::as_ptr(rc) as u64,
+                    Value::Generator(rc) => rc.addr() as u64,
+                    Value::GeneratorFn(rc) => Rc::as_ptr(rc.rc()) as u64,
+                    Value::Tuple(rc) => rc.addr() as u64,
                     Value::Int(n) => *n as u64,
                     Value::UInt(n) => *n,
                     Value::Float(f) => f.to_bits(),
@@ -871,9 +942,9 @@ impl Interpreter {
                     Some(Value::Class(cls)) => cls,
                     _ => return Err("RuntimeError: 'pointer' type is not defined".to_string()),
                 };
-                let mut inst = crate::interpreter::InstanceData::new_empty(pointer_cls, 0);
+                let mut inst = crate::interpreter::InstanceData::new_empty(pointer_cls.rc().clone(), 0);
                 inst.store_field(0, Value::UInt(raw), true);
-                Ok(Value::Instance(Rc::new(RefCell::new(inst))))
+                Ok(Value::Instance(InstRef::new(inst)))
             }
             "len" => match <[Value; 1]>::try_from(vals) {
                 Ok([v]) => self.len_of(v),
@@ -942,17 +1013,17 @@ impl Interpreter {
     ) -> Result<Value, String> {
         match callee {
             Value::Function(fn_val) => {
-                let r = self.exec_fn_evaled(fn_val, &evaled, None, fn_name, call_span);
+                let r = self.exec_fn_evaled(fn_val.rc().clone(), &evaled, None, fn_name, call_span);
                 self.recycle_evaled(evaled);
                 r
             }
             Value::OverloadedFn(candidates) => {
-                self.dispatch_overload_evaled(candidates, evaled, None, fn_name, call_span)
+                self.dispatch_overload_evaled(candidates.to_vec(), evaled, None, fn_name, call_span)
             }
-            Value::Class(cls) => self.instantiate_evaled(cls, evaled),
+            Value::Class(cls) => self.instantiate_evaled(cls.rc().clone(), evaled),
             // ジェネレータ関数呼び出し（VM の Call op 用）。ツリーウォークの `eval_call` の
             // `GeneratorFn => exec_generator` に対応。本体は eager 実行し `Value::Generator` を返す。
-            Value::GeneratorFn(gen_fn) => self.exec_generator_evaled(gen_fn, evaled, None, true),
+            Value::GeneratorFn(gen_fn) => self.exec_generator_evaled(gen_fn.rc().clone(), evaled, None, true),
             Value::NativeFunction(fn_ref) => self.dispatch_native_evaled_flags(&fn_ref, evaled),
             // #22-c: キーワード引数を保持したまま渡すので `AsyncManager`/`Signal` も扱える。
             Value::Type(type_name) => self.call_type_constructor_evaled(&type_name, evaled),
@@ -984,8 +1055,8 @@ impl Interpreter {
                 self.check_ffi_return("js-proc", r, node_id, fn_name, call_span.as_ref())
             }
             // エラー文言も 1 箇所に揃える（以前は `eval_call` にしか無かった）。
-            Value::Protocol(ref proto_name) => Err(format!(
-                "TypeError: protocol '{proto_name}' cannot be instantiated"
+            Value::Protocol(proto) => Err(format!(
+                "TypeError: protocol '{}' cannot be instantiated", proto.name()
             )),
             Value::TemplateFn(_) | Value::TemplateClass(_) | Value::TemplateGenFn(_) => Err(
                 "TemplateError: template must be called with explicit type arguments (e.g. `Func[T](args)`)".to_string()
@@ -1009,12 +1080,12 @@ impl Interpreter {
         self.scopes[0].slot(idx).map(|v| v.get_value())
     }
 
-    /// 大域の欄 `slot` が番号 `class_id` のクラスなら、その `at` 番の `const` のクラス変数・enum のメンバー（借りて返す・
+    /// 大域の欄 `slot` が記述の番地 `class_addr` のクラス（`ClassPtr::addr`）なら、その `at` 番の `const` のクラス変数・enum のメンバー（借りて返す・
     /// `class_member_fast` と同じ値・speed_plan.md 3-14）。`at` は `class_member_fast` で引けた名前の番号（`class_vars` の入れた順）。
     #[inline(always)]
-    pub(crate) fn class_member_at(&self, slot: usize, class_id: u32, at: usize) -> Option<&Value> {
+    pub(crate) fn class_member_at(&self, slot: usize, class_addr: usize, at: usize) -> Option<&Value> {
         match self.scopes[0].slot(slot)? {
-            crate::interpreter::Var::Immutable(Value::Class(c)) if c.class_id == class_id => c.class_vars.get_index(at).map(|(_, v)| v),
+            crate::interpreter::Var::Immutable(Value::Class(c)) if c.desc.addr() == class_addr => c.class_vars.get_index(at).map(|(_, v)| v),
             _ => None,
         }
     }
@@ -1109,7 +1180,7 @@ impl Interpreter {
         }
 
         let mgr = crate::interpreter::async_mgr::AsyncManagerData::new(num_thread, raise_immediately);
-        Ok(Value::AsyncManager(Rc::new(RefCell::new(mgr))))
+        Ok(Value::AsyncManager(crate::interpreter::value::SharedColl::from_data(mgr)))
     }
 }
 

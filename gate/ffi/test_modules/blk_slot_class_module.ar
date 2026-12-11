@@ -1,0 +1,156 @@
+# blk_slot_class_module.ar — gate/ffi/blk_slot_class.ar が読むモジュール（object_memory_plan.md 3-1 の ⅵ の ④）
+#
+# 欄を持つクラス（`B`・`Bp`。文字列の欄があるので raw レイアウトでない）のメソッドも番地で呼ぶ変種（`@X_blk`）を持つ。
+# `let self` は受け手の塊の番地で受け、`self.v`（子のインスタンスの欄）は欄から子の番地を読んでたどる。本体の中のメソッドの
+# 呼び出し（`self.v.dot(self.v)`・`self.energy()`・`self.v.scale(k)`）も番地で呼ぶ変種を呼ぶ。呼ぶ側は受け手のクラス・全フィールドの
+# 初期化に加え、本体がたどる子のクラス（呼び出しごとのセル）・子の全フィールドの初期化・書くなら不変でないことを確かめ、
+# 外れたら今までの呼び出しへ回る。どの関数もループで何周も呼ぶ（1 周目はセルが空なので必ず外れる）。
+
+class V:
+    mut x: float
+    mut y: float
+
+    fn dot(let self, let o: V) -> float:
+        return self.x * o.x + self.y * o.y
+
+    fn scale(mut self, let k: float) -> None:
+        self.x = self.x * k
+        self.y = self.y * k
+
+class B:
+    mut name: str
+    mut v: V
+    mut w: V
+    mut m: float
+
+    # 子を平たくして子のメソッドへ渡す
+    fn energy(let self) -> float:
+        return 0.5 * self.m * self.v.dot(self.v)
+
+    # 2 つの子（受け手と引数）と子のフィールドの読み
+    fn cross(let self) -> float:
+        return self.v.dot(self.w) + self.w.x
+
+    # `self` のメソッドを呼ぶ: 呼ぶ先がたどる子（`v`）は、このメソッドを呼ぶ側が確かめる
+    fn twice_energy(let self) -> float:
+        return self.energy() * 2.0
+
+    # 子のフィールドへ書く（複合代入と代入）・自分の数の欄へ書く
+    fn push(mut self, let d: float) -> None:
+        self.v.x += d
+        self.w.y = self.w.y - d
+        self.m = self.m + 1.0
+
+    # 子の `mut self` のメソッドを呼ぶ
+    fn shrink(mut self, let k: float) -> None:
+        self.v.scale(k)
+
+    # 文字列の欄を読む: コールバックを使うので番地で呼ぶ変種は作らない（今までの呼び出し）
+    fn label_len(let self) -> int:
+        return len(self.name)
+
+# `__init__` が `y` を書かない
+class P:
+    mut x: float
+    mut y: float
+
+    fn __init__(mut self, let x: float) -> None:
+        self.x = x
+
+class Bp:
+    mut name: str
+    mut p: P
+
+    # 子の未初期化のフィールドを読む: 呼ぶ側の子の確かめが外れ、今までどおりのエラーになる
+    fn tot(let self) -> float:
+        return self.p.x + self.p.y
+
+    # `self` のメソッドを呼ぶ: 呼ぶ先がたどる子（`p`）も、このメソッドを呼ぶ側が確かめる
+    fn tot_twice(let self) -> float:
+        return self.tot() * 2.0
+
+class Holder:
+    mut tag: str
+    mut b: B
+
+fn energies(let bs: list[B], let k: int) -> float:
+    mut s = 0.0
+    mut i = 0
+    while i < k:
+        for b in bs:
+            s += b.energy()
+        i += 1
+    return s
+
+fn crosses(mut b: B, let k: int) -> float:
+    mut s = 0.0
+    mut i = 0
+    while i < k:
+        s += b.cross()
+        i += 1
+    return s
+
+fn twices(mut b: B, let k: int) -> float:
+    mut s = 0.0
+    mut i = 0
+    while i < k:
+        s += b.twice_energy()
+        i += 1
+    return s
+
+fn pushes(mut b: B, let k: int) -> float:
+    mut i = 0
+    while i < k:
+        b.push(0.5)
+        i += 1
+    return b.v.x * 1000.0 + b.w.y + b.m
+
+fn shrinks(mut b: B, let k: int) -> float:
+    mut i = 0
+    while i < k:
+        b.shrink(0.5)
+        i += 1
+    return b.v.x * 1000.0 + b.v.y
+
+# 呼ぶたびに子を差し替える: 呼ぶ側は子の番地を毎回受け手の欄から読む
+fn swaps(mut b: B, let k: int) -> float:
+    mut s = 0.0
+    mut i = 0
+    while i < k:
+        s += b.energy()
+        b.v = V(2.0, 0.0)
+        i += 1
+    return s
+
+fn label_lens(mut b: B, let k: int) -> int:
+    mut s = 0
+    mut i = 0
+    while i < k:
+        s += b.label_len()
+        i += 1
+    return s
+
+fn tots(mut c: Bp, let k: int) -> float:
+    mut s = 0.0
+    mut i = 0
+    while i < k:
+        s += c.tot()
+        i += 1
+    return s
+
+fn tot_twices(mut c: Bp, let k: int) -> float:
+    mut s = 0.0
+    mut i = 0
+    while i < k:
+        s += c.tot_twice()
+        i += 1
+    return s
+
+# 受け手が属性（`h.b`）で呼ぶ先が子をたどる: 番地で呼ぶ変種は使わない（今までの呼び出し）
+fn holder_energies(mut h: Holder, let k: int) -> float:
+    mut s = 0.0
+    mut i = 0
+    while i < k:
+        s += h.b.energy()
+        i += 1
+    return s

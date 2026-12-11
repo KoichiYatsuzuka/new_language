@@ -57,7 +57,7 @@ pub(super) extern "C" fn ar_attr_blocks(parent_h: i64, n: i32, reqs: *const Attr
             let Some((idx, _)) = inst.ic_slot(packed, || debug_field_name(r.name, r.name_len as i32)) else {
                 continue;
             };
-            if let Some(Some((Value::Instance(child), _))) = inst.boxed_fields.get(idx) {
+            if let Some(child) = inst.field_instance(idx) {
                 *slot = instance_block(child, r.desc, r.class_cell);
             }
         }
@@ -109,17 +109,19 @@ fn num_field_ptr<const WRITE: bool>(obj_h: i64, name_ptr: *const u8, name_len: i
         let Some((idx, _)) = inst.ic_slot(packed, || debug_field_name(name_ptr, name_len)) else {
             return std::ptr::null_mut();
         };
-        let p = match (kind, inst.boxed_fields.get_mut(idx)) {
-            (0, Some(Some((Value::Int(n), mutable)))) if *mutable || !WRITE => (n as *mut i64).cast::<u64>(),
-            (1, Some(Some((Value::Float(f), mutable)))) if *mutable || !WRITE => (f as *mut f64).cast::<u64>(),
-            _ => return std::ptr::null_mut(),
+        let p = match kind {
+            0 | 1 => inst.num_field_ptr(idx, kind == 1, WRITE),
+            _ => None,
         };
+        let Some(p) = p else { return std::ptr::null_mut() };
         if !WRITE {
             return p;
         }
         // 格納の入口の数え方は今までの道（`assign_number_ic_hit`）と同じにする（数値は写さない・番地を返すときだけ数える）
-        if let Some(Some((v, _))) = inst.boxed_fields.get(idx) {
-            crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, v, true);
+        if cfg!(feature = "copy_stats") {
+            if let Some(v) = inst.field_ref(idx) {
+                crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &v, true);
+            }
         }
         p
     })
@@ -201,18 +203,18 @@ pub(super) extern "C" fn ar_attr_block(
             return std::ptr::null_mut();
         };
         // インスタンスを持てるのは raw レイアウトでないクラスの slot だけ（raw レイアウトのフィールドは数値）
-        match inst.boxed_fields.get(idx) {
-            Some(Some((Value::Instance(child), _))) => instance_block(child, desc, class_cell),
-            _ => std::ptr::null_mut(),
+        match inst.field_instance(idx) {
+            Some(child) => instance_block(child, desc, class_cell),
+            None => std::ptr::null_mut(),
         }
     })
 }
 
 // ── 番地から直接読み書きする道（field 78・copy_alloc_speed_plan.md 8-2・D-13） ──────────────
 
-/// セルに覚える値: 確かめたクラスの番号に印を付けたもの（0 は「まだ」なので、番号 0 のクラスと区別する）。
-pub(super) fn direct_cell_value(class_id: u32) -> u64 {
-    (1u64 << 32) | class_id as u64
+/// セルに覚える値: 確かめたクラスの記述の番地（0 にならないので、0 の「まだ」と区別できる・object_memory_plan.md 2-1）。
+pub(super) fn direct_cell_value(desc: crate::interpreter::ClassPtr) -> u64 {
+    desc.addr() as u64
 }
 
 /// 生成コードの表を読む: (クラスの名前, フィールドごとの (名前, `direct_field_info`))。UTF-8 でない名前・負の長さは `None`。
@@ -232,8 +234,9 @@ pub(super) unsafe fn read_direct_desc<'a>(
     };
     // SAFETY: 関数の契約
     let head: &DirectClassDesc = unsafe { &*desc };
-    // raw レイアウトは 24 フィールドまで（`RawLayout::from_fields`）。それを超える表は読まない
-    if !(1..=24).contains(&head.n_fields) {
+    // raw レイアウトは 24 フィールドまで（`RawLayout::from_fields`）、欄を持つクラスは初期化の印が語 2 にある数まで
+    // （`DIRECT_SLOT_FIELDS_MAX`・object_memory_plan.md 3-1 の ⅰ）。それを超える表は読まない
+    if !(1..crate::interpreter::value::DIRECT_SLOT_FIELDS_MAX as i64).contains(&head.n_fields) {
         return None;
     }
     let name = text(head.name, head.name_len)?;
@@ -246,7 +249,7 @@ pub(super) unsafe fn read_direct_desc<'a>(
 /// field 78 の本体: インスタンスのクラスが生成コードの表のとおりなら、先頭の塊の番地。
 #[inline(always)]
 fn instance_block(
-    rc: &std::rc::Rc<std::cell::RefCell<crate::interpreter::value::InstanceData>>,
+    rc: &crate::interpreter::value::InstRef,
     desc: *const crate::interpreter::value::DirectClassDesc,
     cell: *mut u64,
 ) -> *mut u64 {
@@ -255,15 +258,15 @@ fn instance_block(
     let cell = unsafe { &*(cell as *const AtomicU64) };
     // SAFETY: 読むだけで、読み終わるまで誰も可変に借りない
     let Ok(inst) = (unsafe { rc.try_borrow_unguarded() }) else { return std::ptr::null_mut() };
-    // ⚠ クラスは `inst.class` の番号で見る。塊の先頭の語の番号で見る形を試すと k1 が 0.94x になった（`class` は
+    // ⚠ クラスは `inst.class` の記述で見る。塊の先頭の語の番号で見る形を試すと k1 が 0.94x になった（`class` は
     //   どのインスタンスでも同じで速い記憶にあるが、塊はインスタンスごとの行で、ここでその行を待つことになる・7-22）
-    let want = direct_cell_value(inst.class.class_id);
+    let want = direct_cell_value(inst.class_desc());
     if cell.load(Ordering::Relaxed) != want && !fill_direct_cell(inst, desc, cell, want) {
         return std::ptr::null_mut();
     }
-    // SAFETY: 塊（`Box<[u64]>`）はインスタンスが生きている間動かない（作るのは生成と深いコピーだけ）。
+    // 塊はインスタンスが生きている間動かない（接頭部と同じ確保・2-2）。
     // 生成コードは、この番地を使う間そのインスタンスを借りている者がいない所でだけ読み書きする（D-13 ④）。
-    unsafe { (*rc.as_ptr()).raw.as_mut_ptr() }
+    rc.block_ptr()
 }
 
 /// [`instance_block`] のセルが外れたとき: 生成コードの表とクラスを突き合わせ、合えばセルを埋めて `true`。
@@ -277,11 +280,137 @@ fn fill_direct_cell(
 ) -> bool {
     // SAFETY: `desc` は生成コードが DLL の中に置いた表
     let Some((name, fields)) = (unsafe { read_direct_desc(desc) }) else { return false };
-    if !inst.class.matches_direct_desc(name, &fields) {
+    if !inst.class().matches_direct_desc(name, &fields) {
         return false;
     }
     cell.store(want, std::sync::atomic::Ordering::Relaxed);
     true
+}
+
+/// field 130（object_memory_plan.md 3-1 の ⅱ の ⑤）: `for x in <list[クラス]>` の入口で、要素をアリーナへ積まずに回る道。
+///
+/// - `obj_h`: 反復対象（静的な型が `list[クラス]`）
+/// - `out`: 4 個の `i64` の置き場。留め置きの道に入れたら `out[0]` = 要素の塊の番地の並び（`NativeIter::Pinned` の写し）、
+///   `out[1]` = 個数、`out[2]` = 留め置きの欄の値の中の `InstRef` の欄の番地（生成コードが周ごとに要素の塊の番地を書く）、
+///   `out[3]` = 留め置きの欄のハンドル（ループ変数のハンドル）。入れなければ [`ar_iter_begin`] と同じ（`out[0]` / `out[1]`）で
+///   `out[2]` = 0
+/// - `desc` / `cell`: field 78（`inst_block`）と同じ、クラスの記述の表と箇所ごとのセル
+///
+/// 留め置きの道に入れるのは、エラーが積まれておらず、リストの要素が 1 個以上で、全部の要素のクラスが表のとおり（[`instance_block`]）で、
+/// 空いた留め置きの欄があるときだけ。要素は入口で参照の数を 1 つずつ足して写す（ループの中でリストを変えても入口の要素を回る・
+/// VM と同じ）。留め置きの欄の位置は、表にある留め置きの道のイテレータの数（イテレータの表は積み上げで、捨てるときは上から）。
+/// 戻り値はイテレータのハンドル（[`ar_iter_begin`] と同じ）。
+pub(super) extern "C" fn ar_iter_begin_pinned(
+    obj_h: i64,
+    out: *mut i64,
+    desc: *const crate::interpreter::value::DirectClassDesc,
+    cell: *mut u64,
+) -> i64 {
+    // SAFETY: 生成コードは 4 個の `i64` の置き場を渡す
+    let out_all = unsafe { std::slice::from_raw_parts_mut(out, 4) };
+    out_all[2] = 0;
+    out_all[3] = 0;
+    if !desc.is_null() && !cell.is_null() {
+        let pinned = with_state(|s| {
+            let mut st = s.borrow_mut();
+            if obj_h < 3 {
+                return None;
+            }
+            let l = match st.arena.get(obj_h as usize) {
+                Some(Value::List(l)) => l.clone(),
+                _ => return None,
+            };
+            begin_pinned(&mut st, &l, out_all, desc, cell)
+        });
+        if let Some(iter_h) = pinned {
+            return iter_h;
+        }
+    }
+    ar_iter_begin(obj_h, out)
+}
+
+/// field 138（object_memory_plan.md 3-1 の ⅴ の ②）: `for x in <obj>.<f>`（`f` は欄を持つクラスの `list[クラス]` の欄）を留め置きの欄で回る
+/// 入口。`slot` が空でなければ欄の番地で、リストをアリーナに積まずに入る（入れなければ field 139 と同じ道）。空なら `obj_h`（今までの
+/// 読み出しで得た `<obj>.<f>` のハンドル）で field 130 と同じ。`out` / `desc` / `cell` は field 130 と同じ。
+pub(super) extern "C" fn ar_iter_begin_pinned_at(
+    slot: *const u8,
+    obj_h: i64,
+    out: *mut i64,
+    desc: *const crate::interpreter::value::DirectClassDesc,
+    cell: *mut u64,
+) -> i64 {
+    if slot.is_null() {
+        return ar_iter_begin_pinned(obj_h, out, desc, cell);
+    }
+    // SAFETY: 生成コードは 4 個の `i64` の置き場を渡す
+    let out_all = unsafe { std::slice::from_raw_parts_mut(out, 4) };
+    out_all[2] = 0;
+    out_all[3] = 0;
+    if !desc.is_null() && !cell.is_null() {
+        // SAFETY: 生成コードは表で確かめた塊の、初期化の印が立った `list` の欄だけを渡す。入口は利用者のコードを動かさない
+        let l = unsafe { &*(slot as *const crate::interpreter::value::ListRef) };
+        if let Some(iter_h) = with_state(|s| begin_pinned(&mut s.borrow_mut(), l, out_all, desc, cell)) {
+            return iter_h;
+        }
+    }
+    super::iter::ar_iter_begin_at(slot, obj_h, out)
+}
+
+/// [`ar_iter_begin_pinned`] の留め置きの道（反復対象はリスト `l`）。入れなければ `None`（何も変えない）。
+fn begin_pinned(
+    st: &mut NativeCallState,
+    l: &crate::interpreter::value::ListRef,
+    out: &mut [i64],
+    desc: *const crate::interpreter::value::DirectClassDesc,
+    cell: *mut u64,
+) -> Option<i64> {
+    if st.error.is_some() {
+        return None;
+    }
+    let slot = st.iter_table.iter().filter(|it| matches!(it, NativeIter::Pinned(_))).count();
+    if slot >= crate::interpreter::native_api::PINNED_SLOTS {
+        return None;
+    }
+    // 要素を読む間だけ借りる（書いている途中のリスト〔借用中〕は今までの道へ）
+    let l = l.try_borrow().ok()?;
+    let refs = match l.obj_run() {
+        // 番地の並び（`list[クラス]`・3-1 の ⅲ の ④）: 並びを写さずに共有する（この `list` に書く側が並びを写す・`ObjRun`）。
+        // 要素ごとの確かめ（クラスが表のとおりか・書くために借りていないか）は、生成コードが周ごとに塊の語 1・語 0 で行う（外れた周は
+        // 変数の塊の置き場を空にして今までのコールバックの道・`emit_for_next`）。ここでは先頭の要素で照合のセルを埋める
+        // ⚠ 以前（③）は要素ごとに表と照らして参照を足して写し、ループの後で捨てていた（k1 の 15%・k2 の 3 割）
+        Some(run) => {
+            if instance_block(run.first()?, desc, cell).is_null() {
+                return None;
+            }
+            run
+        }
+        // `Value` の並び: 要素がみな表のとおりのインスタンスのときだけ、参照を足して写す。⚠ 先に要素の数だけ確保して積む
+        // （`Option` へ集める形は個数の見込みが 0 で、伸ばし直しの確保が入口の費用の過半だった）
+        None => {
+            let xs = l.values()?;
+            let mut refs = Vec::with_capacity(xs.len());
+            for v in xs {
+                match v {
+                    Value::Instance(rc) if !instance_block(rc, desc, cell).is_null() => refs.push(rc.clone()),
+                    _ => return None,
+                }
+            }
+            crate::interpreter::value::ObjShare::from_vec(refs)
+        }
+    };
+    drop(l);
+    let first = refs.first()?;
+    // SAFETY: 欄の値が指す要素は `refs`（表の `NativeIter::Pinned`）が捨てられるまで生かす。生成コードは欄のハンドルを
+    //   ループの外へ出さない（`arena_store.rs` の先頭）
+    let payload = unsafe { st.arena.pin_alias(slot, first) };
+    out[0] = refs.as_ptr() as i64;
+    out[1] = refs.len() as i64;
+    out[2] = payload as i64;
+    out[3] = crate::interpreter::native_api::PINNED_BASE + slot as i64;
+    let idx = st.iter_table.len();
+    // 並びの番地は表へ移しても変わらない（中身の確保は動かない・共有している間は誰も書かない）
+    st.iter_table.push(NativeIter::Pinned(refs));
+    Some(-((idx as i64) + 2))
 }
 
 pub(super) extern "C" fn ar_inst_block(h: i64, desc: *const crate::interpreter::value::DirectClassDesc, cell: *mut u64) -> *mut u64 {

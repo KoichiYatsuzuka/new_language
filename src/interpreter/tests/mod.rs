@@ -174,7 +174,7 @@ fn assert_int(val: Value, expected: i64) {
 /// `val` が `List([Int(...)])` であることを表明するテストヘルパー。各要素の整数値を検証する。
 fn assert_int_list(val: Value, expected: &[i64]) {
     if let Value::List(rc) = val {
-        let list = rc.borrow();
+        let list = rc.borrow().to_vec();
         assert_eq!(list.len(), expected.len(), "list length mismatch");
         for (i, (v, e)) in list.iter().zip(expected.iter()).enumerate() {
             if let Value::Int(n) = v {
@@ -229,11 +229,11 @@ mod modules;
 mod a_axis_invariants {
     use crate::interpreter::Interpreter;
 
-    /// 大域を作り直しても（メインと各モジュールの大域）、組み込みのクラスは同じ `class_id`（known_bugs.md #30）。
-    /// ⚠ 型の照合はクラスを `class_id` で比べるので、ずれるとモジュールの中で出た `ValueError` を本体の
+    /// 大域を作り直しても（メインと各モジュールの大域）、組み込みのクラスは同じクラスの記述（known_bugs.md #30）。
+    /// ⚠ 型の照合はクラスを記述（`ClassValue::desc`）で比べるので、ずれるとモジュールの中で出た `ValueError` を本体の
     ///   `e is ValueError` が偽にする。
     #[test]
-    fn builtin_classes_keep_their_class_id_across_global_scopes() {
+    fn builtin_classes_keep_their_class_desc_across_global_scopes() {
         let a = Interpreter::builtin_global_scope(&crate::interpreter::Value::None);
         let b = Interpreter::builtin_global_scope(&crate::interpreter::Value::None);
         let mut classes = 0;
@@ -242,7 +242,8 @@ mod a_axis_invariants {
                 let Some(crate::interpreter::Value::Class(cb)) = b.get(name.as_str()).map(|v| v.get_value()) else {
                     panic!("'{name}' is a class in one scope only");
                 };
-                assert_eq!(ca.class_id, cb.class_id, "'{name}' got another class_id in a new global scope");
+                assert_eq!(ca.desc, cb.desc, "'{name}' got another class desc in a new global scope");
+                assert!(ca.desc.is_builtin(), "'{name}' is a built-in class");
                 classes += 1;
             }
         }
@@ -376,7 +377,7 @@ mod a_axis_invariants {
         for (name, var) in scope.iter() {
             let is_enum = matches!(var.get_value(), crate::interpreter::Value::Class(c)
                 if c.class_vars.values().any(|m| matches!(m, crate::interpreter::Value::Instance(i)
-                    if i.borrow().class.enum_of.as_deref() == Some(name.as_str()))));
+                    if i.borrow().class().enum_of.as_deref() == Some(name.as_str()))));
             if !is_enum {
                 continue;
             }
@@ -398,7 +399,7 @@ mod a_axis_invariants {
             .filter(|m| !m.starts_with("__"))
             .collect();
         assert!(!methods.is_empty(), "builtins.ars に FileObject のメソッドが無い");
-        let fd = std::rc::Rc::new(std::cell::RefCell::new(crate::interpreter::FileData {
+        let fd = crate::interpreter::value::FileRef::from_data(crate::interpreter::FileData {
             path: String::new(),
             mode: crate::interpreter::FileOpenModeRust::Read,
             byte_mode: crate::interpreter::ByteModeRust::Text,
@@ -407,8 +408,9 @@ mod a_axis_invariants {
             is_closed: true,
             file_handle: None,
             detached: false,
+            owner: 0,
             py_mode: None,
-        }));
+        });
         for m in &methods {
             let res = interp.exec_file_method(fd.clone(), m, &[]);
             assert!(

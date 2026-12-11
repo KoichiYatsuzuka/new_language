@@ -93,7 +93,7 @@ enum IcRead {
 }
 
 /// IC 付きの読み出しの共通部。`cell` は非同期タスクのスレッドと共有されうるので `AtomicU64`（Relaxed）として
-/// 読み書きする（class_id はプロセス全体で一意で、スレッドへの複製も同じ `field_index` を保つので命中した slot は正しい）。
+/// 読み書きする（クラスの記述はプロセス全体で一意で、スレッドへの複製も同じ記述と同じ `field_index` を保つので命中した slot は正しい）。
 fn read_attr_ic(obj_h: i64, name: &str, cell: *mut u64) -> IcRead {
     use std::sync::atomic::{AtomicU64, Ordering};
     if cell.is_null() {

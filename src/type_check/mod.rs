@@ -31,6 +31,8 @@ pub use annotations::{
 };
 #[allow(unused_imports)]
 pub use errors::{StaticTypeError, StaticTypeWarning, TypeErrorKind, TypeWarningKind};
+/// 静的な型から `list` / `dict` の要素の並びの種類（object_memory_plan.md D-16・実行時に外から届いた容器にも使う・2-8）
+pub(crate) use infer::list_elem_kind;
 use types::VarInfo;
 use diagnostics::Diagnostics;
 use state::CheckState;

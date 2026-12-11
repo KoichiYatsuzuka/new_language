@@ -1,0 +1,35 @@
+# new_type_subclass.ar — `new_type` の値を、親の型を期待する所へ入れる（object_memory_plan.md D-17・2-9）
+#
+# `new_type` は、メンバーとデータの並びが親の型と同じサブクラスとして扱う。親の型（基の型か、連鎖の途中の祖先）を期待する所
+# （変数・`let` 仮引数・戻り値・フィールド・容器の要素・内包の要素）へそのまま入れられ、そこには値の部分が入って、親の型の
+# 値として読める。注釈の無い束縛や `new_type` 自身の欄では `new_type` のまま。
+
+new_type Meter: float
+new_type Km: Meter
+
+class Vec2:
+    mut x: float
+    mut y: float
+
+    fn norm2(self) -> float:
+        return self.x * self.x + self.y * self.y
+
+new_type Pos: Vec2
+
+fn twice(let x: float) -> float:
+    return x * 2.0
+
+let m = Meter(1.5)
+let f: float = m
+print(f + 1.0, twice(m))                 # 2.5 3.0
+
+let legs: list[float] = [m, Km(2.0)]
+let scaled: dict[str, float] = {"a": m}
+print(legs, scaled)                      # [1.5, 2.0] {'a': 1.5}
+
+let as_meter: Meter = Km(4.0)            # 連鎖の途中の祖先（Meter）として入る
+print(as_meter, as_meter is Km)          # Meter(4.0) False
+
+let p = Pos(3.0, 4.0)
+let v: Vec2 = p                          # 同じフィールドの Vec2 として入る
+print(v.norm2(), v is Vec2, v is Pos)    # 25.0 True False

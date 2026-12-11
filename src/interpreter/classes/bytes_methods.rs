@@ -3,11 +3,7 @@
 // `string_methods.rs` / `set_methods.rs` と同じ「レシーバ 1 種類 = 1 ファイル」の形。
 // 結果・誤りの文言は CPython 3.12 と同じ。⚠ 書き換えるメソッドは無い（bytes は不変）。
 
-use {
-    std::cell::RefCell,
-    std::rc::Rc,
-    crate::interpreter::{GeneratorState, Interpreter, Value},
-};
+use crate::interpreter::{GeneratorState, Interpreter, Value};
 
 /// ASCII の空白（`bytes.split()` / `strip()` の既定・CPython の `Py_ISSPACE`）。
 const ASCII_WHITESPACE: &[u8] = b" \t\n\r\x0b\x0c";
@@ -44,7 +40,7 @@ fn bind_args(
 }
 
 /// bytes を求める位置の引数（`replace` / `split` / `strip` / `startswith` …）。
-fn bytes_arg(v: &Value, interp: &Interpreter) -> Result<Rc<[u8]>, String> {
+fn bytes_arg(v: &Value, interp: &Interpreter) -> Result<crate::interpreter::SharedBytes, String> {
     match v {
         Value::Bytes(b) => Ok(b.clone()),
         other => Err(format!("TypeError: a bytes-like object is required, not '{}'", interp.type_name(other))),
@@ -102,7 +98,7 @@ impl Interpreter {
     /// 読める名前は `type_check::names::BUILTIN_VALUE_METHODS` の `bytes` の行（片方だけ足さないこと）。
     pub(crate) fn eval_bytes_method(
         &mut self,
-        b: Rc<[u8]>,
+        b: crate::interpreter::SharedBytes,
         method_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
@@ -110,7 +106,7 @@ impl Interpreter {
             "__iter__" => {
                 Self::expect_no_args_evaled(&evaled, "bytes", "__iter__")?;
                 let items = b.iter().map(|&x| Value::Int(x as i64)).collect();
-                Ok(Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items)))))
+                Ok(Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(items))))
             }
             // `decode(encoding="utf-8", errors="strict")`（`ops::codecs`）。
             "decode" => {
@@ -203,7 +199,7 @@ impl Interpreter {
                 })?;
                 let (s, e) = norm_range(b.len(), a[1].as_ref(), a[2].as_ref())?;
                 let part: &[u8] = if s > e { &[] } else { &b[s..e] };
-                let options: Vec<Rc<[u8]>> = match cand {
+                let options: Vec<crate::interpreter::SharedBytes> = match cand {
                     Value::Tuple(t) => t.all_values().iter().map(|v| bytes_arg(v, self)).collect::<Result<_, _>>()?,
                     other => vec![bytes_arg(other, self).map_err(|_| {
                         format!(
@@ -318,7 +314,7 @@ impl Interpreter {
                         parts
                     }
                 };
-                Ok(Value::List(Rc::new(RefCell::new(parts.into_iter().map(bytes_val).collect()))))
+                Ok(Value::List(crate::interpreter::ListRef::new(parts.into_iter().map(bytes_val).collect())))
             }
             // `sep.join(iterable)`。要素は bytes だけ（文言は CPython と同じ）。
             "join" => {

@@ -1,0 +1,332 @@
+// value/sh_rc.rs — 不変の値を指す、共有中の印を持てる参照 `ShRc<T>`（object_memory_plan.md 2-10・D-1・D-2）。
+//
+// タプル・`frozenset`・`bytes`・スライスは作った後に中身を変えないので、借用の印は要らず、参照の数だけを持つ。以前は `Rc` で
+// 数えていたため共有中の印（D-2）を立てられず、非同期タスクと `mut` の値を共有すると、要素のタプルなどを 2 つのスレッドが同時に
+// 増減して数が壊れた（2-7 の行の「残り」）。⇒ `list` / `dict`（`coll_ref.rs`）と同じ塊にし、管理用の語で数える:
+//
+// ```text
+// 語 0   管理用の語（D-1・`inst_ref::mgmt` と同じ bit。借用の bit は使わない）
+// 語 1   組み込みの型の記述の番地（D-13・`ClassPtr::builtin("tuple")` など）
+// 語 2〜 中身（`T`）
+// ```
+//
+// ⚠ 弱い参照は無い（D-3）。`Rc` と同じ 8 バイトで、塊の頭も `Rc` と同じ 16 バイト。
+// ⚠ 参照の数の増減は、共有中の bit が立っていなければ原子的でない命令（`Rc` と同じ）。⇒ `Send` / `Sync` でない。
+// ⚠ 中身を書き換える道は無い（`get_mut` は参照の数が 1 で共有中でないときだけ）。
+
+use std::marker::PhantomData;
+use std::ptr::NonNull;
+
+use super::class_ptr::ClassPtr;
+use super::inst_ref::mgmt;
+
+/// 塊の並び。⚠ この型への参照は作らない（語 0 を覆う参照が、ほかのスレッドの原子的な書き込みと重なる）。
+#[repr(C)]
+struct ShBlock<T> {
+    /// 語 0: 管理用の語（D-1）
+    word: u64,
+    /// 語 1: 組み込みの型の記述の番地（D-13）
+    desc: usize,
+    /// 語 2〜: 中身
+    data: T,
+}
+
+/// 中身の型ごとの組み込みの型の記述（D-13）と、共有中の印をたどる走査（D-2）。
+pub trait ShKind {
+    /// 組み込みの型の記述（プロセスで 1 つ）。
+    fn desc() -> ClassPtr;
+    /// 中の値すべてに共有中の印を立てる（`super::share_mark`）。印を新しく立てたときに 1 回だけ呼ぶ。
+    fn mark_contents(&self);
+    /// 共有中の値の最後の参照を捨てるとき、中身を捨てずに残すか（2-10 の ⅳ）。中身が印を持てない参照（ほかの所と共有する
+    /// AST の `Rc` など）を持つ型だけ真にする（ほかのスレッドで捨てると、その参照の数が競合する）。
+    const KEEP_WHEN_SHARED: bool = false;
+}
+
+/// 不変の値 `T` への参照（共有）。`Value::Tuple` / `Value::FrozenSet` / `Value::Bytes` / `Value::Slice` の中身。
+///
+/// メンバー:
+/// - `block`（`NonNull<ShBlock<T>>`・private）: 塊（語 0 が管理用の語）の番地
+///
+/// 関数:
+/// - [`Self::new`]: 参照の数 1 の参照を作る　`clone`（`Clone`）: 参照を 1 つ増やす（中身は写さない）
+/// - `Deref`: 中身を読む　[`Self::get_mut`]: ほかに持ち主がいないときだけ中身を書く
+/// - [`Self::ptr_eq`] / [`Self::addr`]: 同一性　[`Self::strong_count`]: 参照の数
+/// - [`Self::mark_shared`] / [`Self::is_shared`]: 共有中の印（D-2）
+///
+/// 例:
+/// ```ignore
+/// let t = ShRc::new(TupleData::new(vec![Value::Int(1)]));
+/// let u = t.clone();
+/// assert!(ShRc::ptr_eq(&t, &u) && t.len() == 1);
+/// ```
+pub struct ShRc<T: ShKind> {
+    block: NonNull<ShBlock<T>>,
+    _not_send: PhantomData<*mut T>,
+}
+
+impl<T: ShKind> ShRc<T> {
+    /// 作った中身 `data` から、参照の数 1 の参照を作る（塊を 1 回で確保する）。
+    #[inline]
+    pub fn new(data: T) -> Self {
+        let block = Box::new(ShBlock { word: 1, desc: T::desc().addr(), data });
+        // SAFETY: `Box::into_raw` は null でない
+        let block = unsafe { NonNull::new_unchecked(Box::into_raw(block)) };
+        ShRc { block, _not_send: PhantomData }
+    }
+
+    #[inline(always)]
+    fn word_ptr(&self) -> *mut u64 {
+        // SAFETY: 塊は生きている確保。欄の番地を求めるだけ（参照は作らない）
+        unsafe { std::ptr::addr_of_mut!((*self.block.as_ptr()).word) }
+    }
+
+    #[inline(always)]
+    fn data_ptr(&self) -> *mut T {
+        // SAFETY: 同上
+        unsafe { std::ptr::addr_of_mut!((*self.block.as_ptr()).data) }
+    }
+
+    /// 共有中の bit を立て、新しく立てたら中の値もたどる（D-2）。
+    ///
+    /// 例: `Value::Tuple(t) => t.mark_shared(),`
+    #[inline]
+    pub(crate) fn mark_shared(&self) {
+        if mgmt::mark(self.word_ptr()) {
+            (**self).mark_contents();
+        }
+    }
+
+    /// 共有中の bit が立っているか。
+    #[inline]
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn is_shared(&self) -> bool {
+        mgmt::load(self.word_ptr()) & mgmt::SHARED != 0
+    }
+
+    /// ほかに持ち主がいない（参照の数 1・共有中でない）なら中身への `&mut`（`Rc::get_mut` と同じ）。
+    ///
+    /// 例: `if let Some(t) = ShRc::get_mut(&mut rc) { t.values.push(v) }`
+    #[inline]
+    #[allow(dead_code)]
+    pub fn get_mut(this: &mut Self) -> Option<&mut T> {
+        if mgmt::load(this.word_ptr()) & (mgmt::SHARED | mgmt::COUNT) != 1 {
+            return None;
+        }
+        // SAFETY: ほかに参照は無く、`&mut self` が借りている間は増えない
+        Some(unsafe { &mut *this.data_ptr() })
+    }
+
+    /// `a` と `b` が同じ中身を指すか（`===`・写しの判定）。
+    #[inline]
+    pub fn ptr_eq(a: &Self, b: &Self) -> bool {
+        a.block == b.block
+    }
+
+    /// 同一性の鍵（塊の番地）。⚠ 解放した後は別の値が同じ値を使いうるので、生かしている間だけ鍵にすること。
+    #[inline]
+    pub fn addr(&self) -> usize {
+        self.block.as_ptr() as usize
+    }
+
+    /// 参照の数。
+    #[inline]
+    #[allow(dead_code)]
+    pub fn strong_count(this: &Self) -> usize {
+        (mgmt::load(this.word_ptr()) & mgmt::COUNT) as usize
+    }
+
+    /// 最後の参照を捨てるときの、中身を捨てて確保を返す道。
+    ///
+    /// # Safety
+    /// `self` が最後の参照であること。
+    #[inline]
+    unsafe fn free(&mut self) {
+        // 中身を残す型（`ShKind::KEEP_WHEN_SHARED`）は、共有中なら捨てない（定数なので、ほかの型では消える）
+        if T::KEEP_WHEN_SHARED && mgmt::load(self.word_ptr()) & mgmt::SHARED != 0 {
+            return;
+        }
+        // SAFETY: 最後の参照。塊は `new` が `Box` で確保した
+        drop(unsafe { Box::from_raw(self.block.as_ptr()) });
+    }
+}
+
+impl<T: ShKind> std::ops::Deref for ShRc<T> {
+    type Target = T;
+    #[inline(always)]
+    fn deref(&self) -> &T {
+        // SAFETY: 中身は作った後に変えない（`get_mut` はほかに参照が無いときだけ）。参照は生きている
+        unsafe { &*self.data_ptr() }
+    }
+}
+
+impl<T: ShKind> Clone for ShRc<T> {
+    /// 参照を 1 つ増やす（中身は写さない）。
+    #[inline]
+    fn clone(&self) -> Self {
+        mgmt::inc(self.word_ptr());
+        ShRc { block: self.block, _not_send: PhantomData }
+    }
+}
+
+impl<T: ShKind> Drop for ShRc<T> {
+    /// 参照を 1 つ減らし、0 になったら中身を捨てる（[`ShRc::free`]）。
+    #[inline]
+    fn drop(&mut self) {
+        if mgmt::dec_is_last(self.word_ptr()) {
+            // SAFETY: 最後の参照
+            unsafe { self.free() }
+        }
+    }
+}
+
+impl<T: ShKind + std::fmt::Debug> std::fmt::Debug for ShRc<T> {
+    /// 包む前（`Rc` の `Debug`）と同じく中身を出す。
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&**self, f)
+    }
+}
+
+impl<T: ShKind> AsRef<T> for ShRc<T> {
+    #[inline]
+    fn as_ref(&self) -> &T {
+        self
+    }
+}
+
+impl<T: ShKind> From<T> for ShRc<T> {
+    #[inline]
+    fn from(data: T) -> Self {
+        ShRc::new(data)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// bytes
+// ---------------------------------------------------------------------------
+
+/// `bytes` の中身（作った後に変えないバイト列）。[`SharedBytes`] が指す。
+#[derive(Debug)]
+pub struct BytesData(Box<[u8]>);
+
+impl ShKind for BytesData {
+    #[inline]
+    fn desc() -> ClassPtr {
+        static DESC: std::sync::OnceLock<ClassPtr> = std::sync::OnceLock::new();
+        *DESC.get_or_init(|| ClassPtr::builtin("bytes"))
+    }
+    /// 中に値を持たない。
+    fn mark_contents(&self) {}
+}
+
+/// `Value::Bytes` の中身: 不変のバイト列への参照（[`ShRc`]）。`&**b` / `b.len()` / `b[..]` で `[u8]` として読む（以前の
+/// `Rc<[u8]>` と同じ書き方）。
+///
+/// 例: `let b = SharedBytes::from(vec![1u8, 2]); assert_eq!(&*b, &[1, 2]);`
+#[derive(Clone, Debug)]
+pub struct SharedBytes(ShRc<BytesData>);
+
+impl SharedBytes {
+    /// 共有中の bit を立てる（D-2）。
+    #[inline]
+    pub(crate) fn mark_shared(&self) {
+        self.0.mark_shared()
+    }
+
+    /// `a` と `b` が同じ中身を指すか。
+    #[inline]
+    #[allow(dead_code)]
+    pub fn ptr_eq(a: &Self, b: &Self) -> bool {
+        ShRc::ptr_eq(&a.0, &b.0)
+    }
+
+    /// 共有中の bit が立っているか。
+    #[inline]
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn is_shared(&self) -> bool {
+        self.0.is_shared()
+    }
+
+    /// 同一性の鍵（塊の番地）。
+    #[inline]
+    pub fn addr(&self) -> usize {
+        self.0.addr()
+    }
+}
+
+impl std::ops::Deref for SharedBytes {
+    type Target = [u8];
+    #[inline(always)]
+    fn deref(&self) -> &[u8] {
+        &self.0 .0
+    }
+}
+
+/// 比べ方は中身（以前の `Rc<[u8]>` と同じ）。
+impl PartialEq for SharedBytes {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl Eq for SharedBytes {}
+
+impl PartialOrd for SharedBytes {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for SharedBytes {
+    #[inline]
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (**self).cmp(&**other)
+    }
+}
+
+impl std::hash::Hash for SharedBytes {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (**self).hash(state)
+    }
+}
+
+impl AsRef<[u8]> for SharedBytes {
+    #[inline]
+    fn as_ref(&self) -> &[u8] {
+        self
+    }
+}
+
+impl From<Box<[u8]>> for SharedBytes {
+    #[inline]
+    fn from(b: Box<[u8]>) -> Self {
+        SharedBytes(ShRc::new(BytesData(b)))
+    }
+}
+
+impl From<Vec<u8>> for SharedBytes {
+    #[inline]
+    fn from(b: Vec<u8>) -> Self {
+        Self::from(b.into_boxed_slice())
+    }
+}
+
+impl From<&[u8]> for SharedBytes {
+    #[inline]
+    fn from(b: &[u8]) -> Self {
+        Self::from(Box::<[u8]>::from(b))
+    }
+}
+
+impl<const N: usize> From<&[u8; N]> for SharedBytes {
+    #[inline]
+    fn from(b: &[u8; N]) -> Self {
+        Self::from(&b[..])
+    }
+}
+
+#[cfg(test)]
+#[path = "sh_rc/tests.rs"]
+mod tests;

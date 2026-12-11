@@ -75,7 +75,7 @@ python -m impl_python examples/basics/control_flow.ar
 
 | Script | What it checks | Run it when |
 |---|---|---|
-| **`gates_every_time.ps1`** | **「毎回」のゲートの入口**: `test_build_gate` → `gate/` のテストを 1 回だけ走らせる（並列・約 30 秒）→ 判定（下の `gate_expect` / `force_gate` / `gate_kinds` と同じ）。1 つでも落ちたら exit 1。最後の行は `GATES-EVERY-TIME: OK` | **毎回**（言語を変えたら必ず） |
+| **`gates_every_time.ps1`** | **「毎回」のゲートの入口**: `test_build_gate` → `gate/` の `.arc` を作る（`compile_arcs`・`-SkipArcs` で飛ばす）→ `gate/` のテストを 1 回だけ走らせる（並列・約 30 秒）→ 判定（下の `gate_expect` / `force_gate` / `gate_kinds` と同じ）。1 つでも落ちたら exit 1。最後の行は `GATES-EVERY-TIME: OK` | **毎回**（言語を変えたら必ず） |
 | `test_build_gate.ps1` | **`cargo test`（debug）がビルドできるか**（`cargo test --no-run`）と、**評価コア**（`cargo check --no-default-features`・`target/nodefault`）がビルドできるか | **毎回**（`gates_every_time` / `scan_examples` / `force_gate` が前段で自動実行。`-SkipTestBuild` で飛ばせる） |
 | `gate_expect.ps1` | `gate/` のテストを照らす: 正常系は exit 0 で診断 0 件（結果はテストのコードの中で確かめる）、禁止の形（`_error`）は**期待した行で期待した段階・種類の誤りが出て、ほかの誤りが出ない**こと | **毎回**（`gates_every_time` に含む） |
 | `scan_examples.ps1` | `gate/` の正常系が失敗しないか（タイムアウト付き）。`-Root examples` で利用者向けの例題 | **毎回**（`gates_every_time` の判定が含む） |
@@ -89,8 +89,12 @@ python -m impl_python examples/basics/control_flow.ar
 | `compare_outputs.ps1 -A <base.exe>` | `gate/` の全テストの exit / stdout / stderr / 診断が同一か | **解釈側**を触ったとき（bytecode は自明に一致してしまう） |
 | `compare_import_paths.ps1 -A <base.exe>` | import 系 13 件（`gate/ffi/`）の出力が同一か | **import / FFI** を触ったとき（全件の `compare_outputs` より先に短く回す） |
 | `dump_native_ir.ps1 -OutDir <dir>` | 生成 LLVM IR が byte-identical か | **ネイティブ codegen** を触ったとき（最強の検査） |
+| `compare_native_ir.ps1 -A <base.exe> [-BEnv K=V]` | `gate/` と `examples/` の native のモジュール**全部**で、2 つの exe の生成 IR が同じか（`AR_DUMP_LL`・clang は呼ばない・表の型の行は除く・.arc / .ars は戻す。exe のハッシュで `target/ir_dump/` に保存）。`-BEnv AR_OWNED_ADDR_TEST=1` で試験用の印の IR を見る（object_memory_plan.md 3-9） | **ネイティブ codegen** を触って「印が無ければ IR は同じ」と言うとき（`dump_native_ir` の全モジュール版） |
+| `handle_census.ps1 [-A <base.exe>] [-Functions] [-Dynamic]` | **生成コードがインタープリターのどこに頼っているか**: 一覧の全部の native のモジュールの生成 IR で、コールバックの呼び出し箇所を頼り方（Handle: アリーナのハンドル・Arena: 保存点と巻き戻し・Bridge: 番地とハンドルの変換・Interp: インタープリターの状態・Runtime: 番地と誤りの印だけ）ごとに数える（`compare_native_ir` の保存を使う・表は `llvm_codegen/cb_census.rs`。表に無い欄は exit 1）。`-A` で基準の exe との差。`-Dynamic` は gate の `.arc` を `AR_CB_COUNT` つきで作り直し、正常系を走らせて**実行時に呼んだ回数**を数える（終わったら作り直す・`src/cb_count.rs`）（object_memory_plan.md 3-15） | **生成コードを番地へ移す段**（D-8・3-10〜3-16）の前後。**コールバックを足したら**表にも足す |
 | `check_native_ir_abi.ps1` | 例題の .arc の元を全部コンパイルし直し、生成 IR の**直接呼び出し（`@X_impl` / `@X_fast`）が定義と同じ型か**・**DLL が埋め込まれたか** | **ネイティブ codegen の呼び出し規約・適格判定**を触ったとき（型の違う直接呼び出しは clang が通し、実行時にごみを読む） |
-| `gate_fresh_arc.ps1` | `gate/` の `.arc`（古い生成コードを埋め込んだまま）を**今の exe で作り直した状態**で `gate/` 全部が通るか（終わったら元に戻す・約 1 分） | **ネイティブ codegen の意味**を触ったとき（ふだんのゲートは今の生成コードを通らない） |
+| `obj_census.ps1` | **生成コードの参照の数の数え違い**: feature `obj_census` つきの exe を `target/objcensus` に作り、`gate/` の正常系を VM だけ（`AR_OBJ_CENSUS_VM_ONLY=1`・`.arc` の機械語を使わない）とコンパイル済みで走らせ、終わったときに生きているオブジェクト（インスタンス・list / dict / set・文字列の箱）の数が同じか・0 か（既知の 6 件は一覧・open_bugs.md #53）。放した塊の確保を返さず印を書くので、二重の解放は止まる（`src/obj_census.rs`・object_memory_plan.md 3-8）。`-OwnedTest` は gate/ の .arc を試験用の印（`AR_OWNED_ADDR_TEST=1`・持っている番地の後始末の道・3-9）で作り直して走らせ、終わったら印なしで作り直す | **生成コードの参照の数・確保と解放**を触ったとき（D-8 の 3-9〜3-14 は各段で） |
+| `compile_arcs.ps1` | コンパイル済みモジュール（`.arc`）を一覧（`gate/arc_modules.txt`・`examples/arc_modules.txt`）の `.ar` から今の exe で作る（無い・`.ar` か exe より古いものだけ。`-Force` で全部・並列）。⚠ **`.arc` は git で追跡しない**（2026-12-04・利用者の決定・`.gitignore`）。モジュールを足したら一覧にも足す | `gates_every_time` / `check_examples` が前段で自動実行。手で作るときと A/B の基準の exe で作るとき |
+| `gate_fresh_arc.ps1` | `gate/` の `.arc` を**今の exe で全部作り直して**（`compile_arcs -Force`）`gate/` 全部が通るか | **ネイティブ codegen の意味**を触ったとき（`gates_every_time` も古い `.arc` は作り直すので、ほぼ同じ。強制したいとき） |
 | `repl_session.ps1` | 対話 REPL の golden（`gate/repl/` の `.in` / `.out` の対を全部） | **REPL / 最上位実行**を触ったとき |
 | `debug_session.ps1` | デバッガのステッピングの golden（`gate/debugger/`） | **デバッガ / 行テーブル**を触ったとき |
 | `tw_stats.ps1` | ツリーウォークが定義文だけかの内訳（`gate/`） | **VM の適格範囲**を触ったとき |
@@ -100,6 +104,11 @@ python -m impl_python examples/basics/control_flow.ar
 | `compare_tm_grammar.ps1` | VS Code 拡張の **TextMate 文法**が lexer と**同じ範囲を文字列・コメント**とするか（`gate/` の全部＋`vscode-extension/test_fixtures/`。`-Root examples` で例題。前の行から文字列を持ち越す `SPILL` 0 件）と、文法のキーワード一覧が `src/lexer/keyword.rs` と一致するか。括弧の対応付けは文法の判定だけで決まる | **`arrow.tmLanguage.json` を触ったとき**と、**lexer の文字列・コメント・キーワードを触ったとき** |
 | `check_ptr_protocol.ps1` | `PtrProtocol` の C ヘッダ・C# の写しを実際にコンパイルし、Arrow（Rust）の写しと**同じ並び**か（大きさ・欄の位置・flags） | **`bridge/ptr_protocol/` か `value/ptr.rs` の `PtrProtocolRaw` を触ったとき**（MSVC と dotnet が要る） |
 | `generate-codebase-map.ps1` | `codebase-map` skill のファイル木を再生成 | **ファイルを作成・移動・削除したら必ず** |
+
+⚠ **ゲートを走らせ終えたら `./scripts/clean_build_artifacts.ps1` で古い生成ファイルを消す**（2026-12-10・利用者の決定）。
+ビルドとゲートは `target/` の下に exe のハッシュごとの結果や incremental をため続け、放っておくと数十 GB になる。
+7 日以上更新の無いものだけを消し、`target/release` には触れない（下の Maintenance の表）。exit 3（cargo / rustc / arrow が
+動いている）のときは何も消していないので、そのまま次へ進んでよい。
 
 ⚠⚠ **ゲートが見るのは `gate/`、`examples/` ではない**（2026-11-23・[gate_speed_plan.md](implementation_logs/gate_speed_plan.md) フェーズ 5）。
 `examples/` は利用者向けの見本で、`gate/` はゲート専用のテスト（[gate/README.md](gate/README.md)）。
@@ -154,6 +163,12 @@ python -m impl_python examples/basics/control_flow.ar
 ⚠ **推測せず先に計測する。** 命令数は当たりを付ける用で、速度の予測には使えない。
 ⚠ ノイズ帯は測るたび違う。**負の対照は A/B と同じセッションで取る**（詳細は `vm-pitfalls` §1）。
 
+**Maintenance**
+
+| Script | What it does |
+|---|---|
+| `clean_build_artifacts.ps1 [-DryRun] [-Days 7]` | `target/` と `crates/arrow-frontend/target/` の下の古い一時ファイル（debug の incremental・deps、`gate_results*`・`ir_dump` のハッシュごと、`CACHEDIR.TAG` を持つ実験用・スクリプト専用のビルド）のうち、`-Days` 日以上更新の無いものを消す。`target/release` には触れない。deps は同じクレートの組でいちばん新しいものを残す。cargo / rustc / arrow が動いていると何もしない（exit 3）。テストは `scripts/clean_build_artifacts/test.ps1` |
+
 ## 計画書と記録の置き場（`implementation_plans/` と `implementation_logs/`）
 
 - **[implementation_plans/](implementation_plans/) は、これから実装する内容**: 進めている・中断している計画書（`speed_plan.md` など）と、
@@ -185,7 +200,7 @@ Detailed, situational reference material lives in `.claude/skills/` and is loade
 - `importation` — `import[lang]` tag reference (`.ar`, `.py`, `.dll`/`.lib`, `.rs`, C#, Node.js) and the full `src/parser/imports.rs` / `exec_module` implementation reference
 - `c-abi-interop` — C/C++ struct-passing design spec (raw layout, zero-copy vs. shadow conversion, write-back) for `import[cpp-dll]`/`import[cpp-lib]`
 - `vscode-extension-dev` — adding/modifying VS Code extension features (highlighting, hover, inlay hints, completions, commands, settings) and packaging the VSIX
-- `language-dev-principles` — durable design principles + working method for evolving the language (annotations are hints not semantics, the 4 storage kinds, stopping walker drift with exhaustive 2-stage forcing, which gate to run for which change, how to decide a task is worth doing); read when **designing or reviewing** a language change, before claiming "behaviour-preserving", and when filing tasks in a plan document
+- `language-dev-principles` — durable design principles + working method for evolving the language (types are static — annotations may be omitted only because inference decides the type, and static types may decide the runtime representation; the 4 storage kinds, stopping walker drift with exhaustive 2-stage forcing, which gate to run for which change, how to decide a task is worth doing); read when **designing or reviewing** a language change, before claiming "behaviour-preserving", and when filing tasks in a plan document
 - `vm-pitfalls` — pitfalls hit while building the resolver + bytecode VM (benchmarking/A-B, opcode + peephole changes, why a green gate may be lying, PowerShell child-process and encoding traps); read before measuring or trusting a gate
 - `vscode-debug-runner` — standalone CLI for exercising the VS Code extension's analysis code without launching VS Code
 - `release` — raise the version, rebuild the release exe/VSIX, tag, and deploy to `../Arrow` (old files to `../Arrow/old/v<version>/`) with `./scripts/release.ps1`

@@ -1,10 +1,7 @@
 // native_api/callbacks.rs — ネイティブ DLL へ渡す C ABI コールバック(`extern "C" fn ar_*`)群と
 // それらを束ねる `CALLBACKS` テーブル。全ての重い操作はインタープリタ経由でルーティングする。
 
-use {
-    std::cell::RefCell, std::rc::Rc,
-    crate::interpreter::{DictData, TupleData, Value},
-};
+use crate::interpreter::{DictData, TupleData, Value};
 use super::*;
 
 mod values;
@@ -17,6 +14,7 @@ mod exceptions;
 mod fields;
 mod construct;
 mod blocks;
+mod owned;
 
 use self::values::*;
 use self::calls::*;
@@ -28,6 +26,7 @@ use self::exceptions::*;
 use self::fields::*;
 use self::construct::*;
 use self::blocks::*;
+use self::owned::*;
 
 /// ネイティブ側から渡された `(ptr, len)` を `&str` にする。
 ///
@@ -141,15 +140,15 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     inst_block: ar_inst_block,
     attr_block: ar_attr_block,
     expect_ret: ar_expect_ret,
-    live_tasks: &crate::interpreter::async_mgr::LIVE_TASKS,
-    copy_hooks: &crate::interpreter::value::COPY_HOOKS,
+    _moved_81: 0,
+    _moved_82: 0,
     new_instance: ar_new_instance,
     iter_next_at: ar_iter_next_at,
     num_field_ptr: ar_num_field_ptr,
     attr_blocks: ar_attr_blocks,
     iter_begin: ar_iter_begin,
-    exc_pending: ar_exc_pending,
-    zero_div: ar_zero_div,
+    _moved_88: 0,
+    _moved_89: 0,
     expect_num: ar_expect_num,
     subscript_num: ar_subscript_num,
     iter_begin_num: ar_iter_begin_num,
@@ -165,7 +164,7 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     list_push_num: ar_list_push_num,
     str_concat: ar_str_concat,
     fn_typed_ptr: ar_fn_typed_ptr,
-    typed_error: ar_typed_error,
+    _moved_105: 0,
     subscript_lit_num: ar_subscript_lit_num,
     subscript_key: ar_subscript_key,
     contains_key: ar_contains_key,
@@ -181,15 +180,73 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     subscript_slice: ar_subscript_slice,
     set_slice: ar_set_slice,
     make_seq: ar_make_seq,
+    make_seq_of: ar_make_seq_of,
+    construct_args_built: ar_construct_args_built,
+    init_slots: ar_init_slots,
+    list_push_num_at: ar_list_push_num_at,
+    list_push_at: ar_list_push_at,
+    iter_begin_num_at: ar_iter_begin_num_at,
+    str_concat_at: ar_str_concat,
+    iter_begin_pinned_at: ar_iter_begin_pinned_at,
+    iter_begin_at: ar_iter_begin_at,
+    _moved_140: 0,
+    obj_to_handle: ar_obj_to_handle,
+    handle_obj: ar_handle_obj,
+    alloc_instance: ar_alloc_instance,
+    init_slots_at: ar_init_slots_at,
+    obj_give_handle: ar_obj_give_handle,
+    list_push_owned: ar_list_push_owned,
+    _moved_147: 0,
+    _moved_148: 0,
+    _moved_149: 0,
+    str_concat_into_h: ar_str_concat_into,
+    str_slot_handle: ar_str_slot_handle,
+    _moved_152: 0,
+    str_borrow: ar_str_borrow,
+    str_slot_give: ar_str_slot_give,
+    _moved_155: 0,
+    make_dict_of: ar_make_dict_of,
+    _moved_157: 0,
+    str_char_into_h: ar_str_char_into_h,
+    str_char_at: ar_str_char_at,
+    _moved_160: 0,
     raise_value: ar_raise_value,
     catch_exception: ar_catch_exception,
     exc_match: ar_exc_match,
+    exc_is: ar_exc_is,
     end_handling: ar_end_handling,
-    pending_flag: ar_pending_flag,
+    _moved_125: 0,
     call_method_fast_lit: ar_call_method_fast_lit,
     check_py_attr: ar_check_py_attr,
-    int_overflow: ar_int_overflow,
+    _moved_128: 0,
     restricted_members: &crate::interpreter::value::RESTRICTED_MEMBERS,
+    iter_begin_pinned: ar_iter_begin_pinned,
+};
+
+/// 実行時の表（`ArRuntime`・object_memory_plan.md D-18・3-18）。
+pub(crate) static RUNTIME: ArRuntime = ArRuntime {
+    pending_flag: ar_pending_flag,
+    exc_pending: ar_exc_pending,
+    zero_div: ar_zero_div,
+    int_overflow: ar_int_overflow,
+    typed_error: ar_typed_error,
+    obj_rc_slow: ar_obj_rc_slow,
+    alloc_list: ar_alloc_list,
+    copy_for_store: ar_copy_for_store,
+    copy_num_list: ar_copy_num_list,
+    str_concat_into: ar_str_concat_into,
+    str_char_into: ar_str_char_into,
+    int_of_text: ar_int_of_text,
+    key_seeds: ar_key_seeds,
+    live_tasks: &crate::interpreter::async_mgr::LIVE_TASKS,
+    copy_hooks: &crate::interpreter::value::COPY_HOOKS,
+    alloc_instance_desc: construct::ar_alloc_instance_desc,
+    end_handling: ar_end_handling,
+    raise_at: ar_raise_at,
+    catch_pending: ar_catch_pending,
+    handled_is: ar_handled_is,
+    handled_addr: ar_handled_addr,
+    reraise: ar_reraise,
 };
 
 #[cfg(test)]

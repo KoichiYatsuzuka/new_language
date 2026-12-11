@@ -9,7 +9,7 @@ use {
     crate::interpreter::{
         ExecResult,
         Interpreter, RaisedError,
-        StackFrame, Value, Var,
+        Value, Var,
         RAISE_SENTINEL,
     },
 };
@@ -47,13 +47,10 @@ impl Interpreter {
     /// `raise [exc]` 文を実行する。例外値を評価して `ExecResult::Raise` を返す。引数なしは再 raise。
     pub(crate) fn exec_raise(&mut self, exc: &Option<Expr>, span: &Span) -> Result<ExecResult, String> {
         if exc.is_none() {
-            match &self.handled {
-                Some(err) => {
-                    let err = (**err).clone();
-                    return Ok(ExecResult::Raise(err));
-                }
-                None => return Err("RuntimeError: no active exception to re-raise".to_string()),
-            }
+            return match crate::interpreter::handling::handled_exception() {
+                Some(err) => Ok(ExecResult::Raise(err)),
+                None => Err("RuntimeError: no active exception to re-raise".to_string()),
+            };
         }
 
         let exc_val = self.eval(exc.as_ref().unwrap())?;
@@ -61,51 +58,14 @@ impl Interpreter {
         Ok(ExecResult::Raise(self.build_raised_error(exc_val, span)))
     }
 
-    /// `raise <expr>` の値と位置から [`RaisedError`] を組む — **唯一の実装**（#77）。
+    /// `raise <expr>` の値と位置から [`RaisedError`] を組む（[`crate::interpreter::raise_site::build_raised_error`] が唯一の実装・#77）。
+    /// 関数の名前は今の呼び出しの名前。
     ///
-    /// ① 例外インスタンスへ `file` / `line` / `col` / `code_context`（および `Error::` 修飾名）を
-    /// 直接書き込み、② raise 地点の [`StackFrame`] を 1 つ持つ `RaisedError` を返す。
-    ///
-    /// ⚠⚠ **#77 以前は `exec_raise`（ツリーウォーク）と `vm_raise`（VM）に同じ 40 行が
-    /// 書かれていた** — しかも `vm_raise` の doc は「`exec_raise` と同一意味論」と**明記**していた。
-    /// **2 経路で違ってよいのは「組んだ結果をどう返すか」だけ**:
-    /// `exec_raise` は `ExecResult::Raise` で返し、`vm_raise` は `current_exception` へ積んで
-    /// `RAISE_SENTINEL` を返す。⇒ 組み立てはここに集約する（`*_evaled` 版とずれた実装を作らない）。
+    /// ⚠ 経路で違ってよいのは「組んだ結果をどう返すか」だけ: `exec_raise` は `ExecResult::Raise` で返し、`vm_raise` は
+    ///   `current_exception` へ積んで `RAISE_SENTINEL` を返す。
     fn build_raised_error(&self, exc_val: Value, span: &Span) -> RaisedError {
-        // ⚠ 位置の文字列（ファイル名・前後の 5 行）は箇所ごとに 1 度だけ作り、共有する（speed_plan.md 2-28）。
-        let (file, context) = self.raise_site_texts(span);
-
-        if let Value::Instance(ref inst_rc) = exc_val {
-            let cls = inst_rc.borrow().class.clone();
-            let slots = cls.slots();
-            let mut inst = inst_rc.borrow_mut();
-            for (idxs, val) in [
-                (&slots.file, &file),
-                (&slots.line, &Value::Int(span.line as i64)),
-                (&slots.col, &Value::Int(span.col as i64)),
-                (&slots.code_context, &Value::Str(context.clone())),
-            ] {
-                for &idx in idxs {
-                    if slots.exc_trusted {
-                        inst.store_field_trusted(idx, val.clone(), false);
-                    } else {
-                        inst.store_field(idx, val.clone(), false);
-                    }
-                }
-            }
-        }
-
-        let fn_name = self.current_call_name().unwrap_or("<module>").to_string();
-        RaisedError {
-            exception: exc_val,
-            frames: vec![StackFrame {
-                file: span.file.clone(),
-                line: span.line,
-                col: span.col,
-                fn_name,
-                context,
-            }],
-        }
+        let fn_name = self.current_call_name().unwrap_or("<module>");
+        crate::interpreter::raise_site::build_raised_error(exc_val, span, fn_name)
     }
 
     // ── VM 例外サポート（vm/run.rs のハンドラスタックが使う。current_exception 等は
@@ -118,7 +78,14 @@ impl Interpreter {
     /// フレーム付き `RaisedError` を `current_exception` に設定して `RAISE_SENTINEL` を返す
     /// （呼び出し側が Err で伝播）。⚠ **2 経路で違うのはこの 2 行だけ**。
     pub(crate) fn vm_raise(&mut self, exc_val: Value, span: &Span) -> String {
-        self.current_exception = Some(self.build_raised_error(exc_val, span));
+        let raised = self.build_raised_error(exc_val, span);
+        self.vm_raise_built(raised)
+    }
+
+    /// 組み終えた例外 `raised` を送出する（`current_exception` に置き、`RAISE_SENTINEL` を返す）。生成コードの `raise`（実行時の欄 17）が
+    /// 実行時の側で組んだものを、インタープリターへ渡すとき（`take_error`）に使う（object_memory_plan.md 3-20 の ⅷ）。
+    pub(crate) fn vm_raise_built(&mut self, raised: RaisedError) -> String {
+        self.current_exception = Some(raised);
         RAISE_SENTINEL.to_string()
     }
 
@@ -128,9 +95,9 @@ impl Interpreter {
     /// ⚠ 以前は `current_exception`（最後に送出した例外）をそのまま使い、内側で別の例外を捕まえた後の `raise`・`finally` の後の
     ///   送出し直しが、その別の例外を送出していた（処理し終えた例外を、`except` の外の `raise` が送出し直してもいた。known_bugs.md #63）。
     pub(crate) fn vm_reraise(&mut self) -> String {
-        match &self.handled {
+        match crate::interpreter::handling::handled_exception() {
             Some(r) => {
-                self.current_exception = Some((**r).clone());
+                self.current_exception = Some(r);
                 RAISE_SENTINEL.to_string()
             }
             None => "RuntimeError: no active exception to re-raise".to_string(),
@@ -139,7 +106,9 @@ impl Interpreter {
 
     /// VM・コンパイル済みコード: 例外の処理に入る。`err` が RAISE_SENTINEL なら `current_exception`、それ以外は内部エラーを
     /// RaisedError へ変換したものを「今処理している例外」にして、その値を返す（外側で処理していた例外は積んでおき、
-    /// [`Self::vm_end_handling`] で戻す）。例外にできなければ `None`（＝伝播）。
+    /// `handling::end_handling` で戻す）。例外にできなければ `None`（＝伝播）。
+    /// ⚠ 処理している例外の積みはスレッドの実行時の状態（`handling::begin_handling`・object_memory_plan.md 3-20 の ⅶ）。ここが
+    ///   インタープリターに頼るのは、誤りを例外の物にするところだけ。
     pub(crate) fn vm_begin_handling(&mut self, err: &str) -> Option<Value> {
         let raised = if err == RAISE_SENTINEL {
             self.current_exception.take()
@@ -147,34 +116,8 @@ impl Interpreter {
             self.make_internal_raised_error(err)
         }?;
         let v = raised.exception.clone();
-        let outer = self.handled.replace(Box::new(raised));
-        self.handling.push(outer);
+        crate::interpreter::handling::begin_handling(raised);
         Some(v)
-    }
-
-    /// 例外の処理を抜ける: 外側で処理していた例外を戻す。
-    pub(crate) fn vm_end_handling(&mut self) {
-        // 積んだものは必ず 1 回だけ戻す（`vm_begin_handling` と対）ので、空のことは無い
-        self.handled = self.handling.pop().flatten();
-    }
-
-    /// ジェネレータの中断: いちばん外の `n` 個（中断するフレームの中で入った分）の処理を外して返す。処理している例外も一緒に外し、
-    /// 再開した側のものを戻す（CPython のジェネレータが自分の例外の状態を持つのと同じ）。
-    pub(crate) fn vm_take_handling(&mut self, n: usize) -> Vec<Option<Box<RaisedError>>> {
-        let mut taken = self.handling.split_off(self.handling.len().saturating_sub(n));
-        // 先頭は「フレームのいちばん外の処理に入る前の例外」＝再開した側のもの。処理している例外と入れ替える
-        if let Some(first) = taken.first_mut() {
-            std::mem::swap(first, &mut self.handled);
-        }
-        taken
-    }
-
-    /// ジェネレータの再開: [`Self::vm_take_handling`] で外した処理を戻す。
-    pub(crate) fn vm_put_handling(&mut self, mut taken: Vec<Option<Box<RaisedError>>>) {
-        if let Some(first) = taken.first_mut() {
-            std::mem::swap(first, &mut self.handled);
-            self.handling.append(&mut taken);
-        }
     }
 
     /// VM: `except TypeName` の型マッチ（`exc_matches` と同一）。
@@ -191,21 +134,53 @@ impl Interpreter {
             return crate::interpreter::py_interop::py_exception_is(h, type_name);
         }
         if let Value::Instance(inst_rc) = exc {
+            // 修飾名（`except m.Err:`）も、引いた値がクラス・trait・protocol なら記述で照らす。⚠ 以前は `x is m.Err` と同じ名前の道で、
+            // モジュールの trait（`except m.Retryable:`）はどの例外も捕まえなかった
             if type_name.contains('.') {
-                return self.value_is_type(exc, type_name);
+                return match self.qualified_except_target(type_name) {
+                    Some(target) => inst_rc.borrow().class_desc().is_or_descends(target),
+                    None => self.value_is_type(exc, type_name),
+                };
             }
-            let class = inst_rc.borrow().class.clone();
+            // 名前を今の大域で引いたクラス・trait・protocol の記述と、例外のクラスの記述の先祖の並びで照らす（object_memory_plan.md
+            // 3-20 の ⅳ・D-22）。⚠ 以前は名前で照らし（`ClassValue::is_a`）、自分の名前で一致したときだけ今の場所で引いたクラスと
+            // 同じか見ていた（known_bugs.md #30）。基は名前のままだったので、モジュールが組み込みと同じ名前のクラス
+            // （`class LookupError(Error)`）を定義すると、その `except LookupError:` が組み込みの `KeyError` を捕まえていた。
+            let desc = inst_rc.borrow().class_desc();
+            if let Some(target) = self.except_target(type_name) {
+                return desc.is_or_descends(target);
+            }
+            // 名前がクラス・trait・protocol に束縛されていない（Python のクラスの名前など）: 今までどおり名前で照らす
+            let class = inst_rc.borrow().class().clone();
             if !Self::exc_matches(&class, type_name) {
                 return false;
             }
-            // ⚠ 自分の名前で一致したときは、その名前を今の場所で引いたクラスと同じクラスか見る（known_bugs.md #30・
-            //   `value_is_type` と同じ）。以前はモジュールの `E` と本体の同じ名前の `E` を互いに捕まえていた。
             if class.name == type_name && self.names_another_class(&class, type_name) {
                 return class.bases.iter().any(|b| b == type_name);
             }
             true
         } else {
             false
+        }
+    }
+
+    /// `except E` の `E`（修飾のない名前）を今の大域で引いた記述（クラス・trait・protocol・`object`）。ほかの値なら `None`。
+    /// ⚠ 今の大域（`scopes[0]`）だけを引く（`names_another_class` と同じ理由: クラスとその `import` は最上位にしか書けない）。
+    fn except_target(&self, name: &str) -> Option<crate::interpreter::ClassPtr> {
+        self.scopes[0].get(name)?.with_value(|v| match v {
+            Value::Class(c) => Some(c.desc),
+            Value::Trait(t) | Value::Protocol(t) => Some(*t),
+            Value::Type(t) if t == "object" => crate::interpreter::ClassPtr::builtin_by_index(0),
+            _ => None,
+        })
+    }
+
+    /// `except m.E` の `m.E`（修飾名）を引いた記述（クラス・trait・protocol）。ほかの値（Python のクラスなど）なら `None`。
+    fn qualified_except_target(&self, name: &str) -> Option<crate::interpreter::ClassPtr> {
+        match self.dotted_value(name)? {
+            Value::Class(c) => Some(c.desc),
+            Value::Trait(t) | Value::Protocol(t) => Some(t),
+            _ => None,
         }
     }
 

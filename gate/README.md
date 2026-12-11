@@ -190,6 +190,11 @@ let a: int = "s"            # expect: static VarTypeMismatch
 （`Warning: compiled module … is out of date …`）が出たら不合格（1-2 で、改行の違いだけで 36 個の `.arc` が使われず、
 ネイティブを確かめるはずの例題がソースの解釈で走っていた）。
 
+`.arc` は git で追跡しない（object_memory_plan.md 2-1 の後・2026-12-04）。`gates_every_time.ps1` が走らせる前に
+`scripts/compile_arcs.ps1` で、一覧 [arc_modules.txt](arc_modules.txt) の `.ar` から今の exe で作る（無い・古いものだけ）。
+**`.arc` を使うモジュールを足したら、一覧にも足す**（足さないと `.arc` が作られず、テストはソースの解釈で走って生成コードを
+通らない）。元の `.ar` を置かない `.arc`（`ffi/newer_arc` / `ffi/older_arc`・わざと版の違う `.arc`）だけを追跡する。
+
 ## 6. 並列に走らせる
 
 ランナーは既定で並列に走らせる（論理コアの半分・3-5）。**今のところ逐次に回す規則は無い**（2-1 の実験の結果）。

@@ -1,0 +1,53 @@
+trait Retryable:
+    fn retry_limit(self) -> int:
+        ...
+
+
+trait HasId:
+    mut id: int
+
+
+class Pos:
+    mut x: int
+    fn __init__(mut self, x: int) -> None:
+        ...
+
+
+class RichError(Error, Retryable):
+    mut num: int
+    mut at: Pos
+    mut tags: list[str]
+    mut ratio: float
+    fn __init__(mut self, message: str, n: int) -> None:
+        ...
+    fn retry_limit(self) -> int:
+        ...
+    fn __init__(mut self, message: str, num: int, at: Pos, tags: list[str], ratio: float) -> None:
+        ...
+
+
+class OtherError(Error):
+    mut n: int
+    fn __init__(mut self, message: str, n: int) -> None:
+        ...
+
+
+class IdError(Error, HasId):
+    fn __init__(mut self, message: str, id: int) -> None:
+        ...
+
+
+fn fail(k: int) -> int:
+    ...
+
+fn classify(k: int) -> str:
+    ...
+
+fn rich_only(k: int) -> str:
+    ...
+
+fn catch_given(mut e: RichError) -> str:
+    ...
+
+fn repeat(n: int) -> int:
+    ...

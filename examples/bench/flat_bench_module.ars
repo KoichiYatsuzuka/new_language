@@ -1,4 +1,4 @@
-class Particle->Particle:
+class Particle:
     mut x: float
     mut y: float
     mut z: float

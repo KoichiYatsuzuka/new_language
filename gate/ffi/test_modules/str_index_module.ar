@@ -1,0 +1,60 @@
+# str_index_module.ar — 番地で持つ `str` の `s[i]`（object_memory_plan.md 3-3 の ⅵ・gate/ffi/str_index.ar）
+
+# 置き場から置き場へ（ループの中で束縛し直す）
+fn last_char(let n: int) -> str:
+    let s = "abcdef"
+    mut c = ""
+    for i in range(n):
+        c = s[i % 6]
+    return c + "!"
+
+# 仮引数から・負の添字・ASCII でない文字
+fn picks(let s: str) -> str:
+    let a = s[0]
+    let b = s[-1]
+    let m = s[2]
+    return a + b + m
+
+# リテラルとの比べ（ASCII・ASCII でない文字の後・負の添字）
+fn count_a(let s: str) -> int:
+    mut n = 0
+    for i in range(len(s)):
+        if s[i] == "a":
+            n += 1
+        if s[i] != "a":
+            n += 100
+    return n
+
+fn tail_is(let s: str) -> bool:
+    return s[-1] == "z"
+
+# 値として読む（関数へ渡す・リストへ足す）
+fn as_values(let s: str) -> list[str]:
+    mut out: list[str] = []
+    for i in range(len(s)):
+        out.append(s[i])
+    return out
+
+# 範囲の外は IndexError（置き場は前の値のまま）
+fn out_of_range(let s: str, let i: int) -> str:
+    mut c = "keep"
+    try:
+        c = s[i]
+    except IndexError as e:
+        return c + "|" + str(e)
+    return c
+
+fn compare_out_of_range(let s: str, let i: int) -> str:
+    try:
+        if s[i] == "x":
+            return "x"
+        return "other"
+    except IndexError as e:
+        return str(e)
+
+# 読む `s` がハンドル（ほかの名前へ写す）
+fn from_handle(let xs: list[str]) -> str:
+    let s = xs[0]
+    mut c = ""
+    c = s[1]
+    return c + s

@@ -1,5 +1,6 @@
 // native_api/callbacks/convert.rs — ハンドルと数値・bytes・ポインタ・C の構造体の変換と、C++ ブリッジの補助。
 
+use crate::interpreter::InstRef;
 use super::*;
 
 /// ネイティブの `int` を取り出す（C / Rust の整数の引数・ネイティブコンパイルの生成コードの開封）。
@@ -105,7 +106,7 @@ pub(super) extern "C" fn ar_ptr_arg(h: i64, elem: *const u8, elem_len: i32) -> u
 /// `ArPtrProtocol` の引数（ハンドル経路・4-4）。`Ptr` か `None` から構造体を組み立てて `out` へ書く（規則は型つき経路と共有の
 /// `value::protocol_arg`）。要素の型名の文字列は最外のネイティブ呼び出しが終わるまで生かす。
 pub(super) extern "C" fn ar_protocol_arg(h: i64, out: *mut u8, writable: i32) {
-    match crate::interpreter::value::protocol_arg(&clone_value_at(h), writable != 0) {
+    match crate::interpreter::value::protocol_arg_handle(&clone_value_at(h), writable != 0) {
         Ok(arg) => {
             // SAFETY: `out` は中継コードの `_ArPtrProtocol`（`PtrProtocolRaw` と同じ並び・単体テストが守る）を指す
             unsafe { *(out as *mut crate::interpreter::value::PtrProtocolRaw) = *arg.raw };
@@ -179,7 +180,7 @@ pub(super) extern "C" fn ar_protocol_ret(raw: *const u8, structs: *const u8, str
 /// クラスのハンドルから C の構造体のクラスを取り出す（4-6）。
 fn struct_class_at(cls_h: i64) -> Result<std::rc::Rc<crate::interpreter::ClassValue>, String> {
     match clone_value_at(cls_h) {
-        Value::Class(c) => Ok(c),
+        Value::Class(c) => Ok(c.rc().clone()),
         other => Err(format!(
             "RuntimeError: expected the class of a C struct, got '{}'",
             crate::interpreter::ops::typecheck::runtime_type_name(&other)
@@ -196,7 +197,7 @@ pub(super) extern "C" fn ar_make_raw_instance(cls_h: i64, ptr: *const u8, len: i
         crate::interpreter::InstanceData::from_c_bytes(class, bytes)
     });
     match r {
-        Ok(inst) => push_handle(Value::Instance(std::rc::Rc::new(std::cell::RefCell::new(inst)))),
+        Ok(inst) => push_handle(Value::Instance(InstRef::new(inst))),
         Err(e) => {
             set_argument_error(e);
             TL_NONE
@@ -230,7 +231,7 @@ pub(super) extern "C" fn ar_make_instance(cls_h: i64, handles: *const i64, n: i3
         let v = clone_value_at(unsafe { *handles.add(i) });
         inst.store_field(i, v, true);
     }
-    push_handle(Value::Instance(std::rc::Rc::new(std::cell::RefCell::new(inst))))
+    push_handle(Value::Instance(InstRef::new(inst)))
 }
 
 /// ハンドルの値の型名（エラーの表示用）。⚠ `None` / `True` / `False` / 小さい整数はアリーナに入らず番号で表す

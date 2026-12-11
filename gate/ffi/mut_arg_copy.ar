@@ -1,0 +1,56 @@
+# mut_arg_copy.ar — `mut` の変数をクラスの生成の引数に渡したら、その後に読まなくても写す（object_memory_plan.md 3-7）
+#
+# 利用者の決定（2026-12-06）: コードの中で参照が無くても、対話的な窓から変数を読みうるので、`mut` の変数の値は生成へ手放さない。
+# モジュールは .arc（コンパイル済み・gate/arc_modules.txt）を読む。非コンパイル（.ar）でも同じ値になること。
+# 確かめること:
+#   - 入った値は生成ごとに別の値（1 つを書き換えてもほかは変わらない）
+#   - `b = a`・`a = b` の左辺・後で読む・宣言がループの外の変数も、入った値は後で元を変えても変わらない
+#   - `__copy__` を持つクラスの値は `__copy__` を呼ぶ
+#   - 作りたての値（連結の結果・リテラル）・ほかの持ち主がいる `list`・インスタンスを持つ `list` も別々
+#
+# ⚠ 期待値と違えば check_eq が止める。
+from ..lib.check import check_eq
+
+import test_modules.mut_arg_copy_module as m
+
+for r in range(3):
+    mut s = m.spawn(3)
+    check_eq([h.items for h in s], [[0.0], [1.0], [2.0]], "copied lists")
+    s[0].items.append(9.0)
+    s[1].v.x = 4.0
+    check_eq([h.items for h in s], [[0.0, 9.0], [1.0], [2.0]], "writing one list leaves the others")
+    check_eq([h.v.x for h in s], [1.0, 4.0, 1.0], "built children stay separate")
+    check_eq([h.name for h in s], ["h0", "h1", "h2"], "names beside lists")
+
+    let nb = m.nested(True)
+    check_eq([nb[0].h.v.x, float(nb[0].h.copies)], [2.5, 0.0], "a variable in a nested construct")
+    check_eq(len(m.nested(False)), 0, "the branch that does not construct")
+
+    let al = m.alias_source()
+    check_eq([al[0].items, al[1].items], [[1.0], [1.0, 3.0]], "a value another name points to is copied")
+
+    let at = m.assigned_target()
+    check_eq([at[0].items, at[1].items], [[5.0], [5.0, 6.0]], "an assigned variable is copied")
+
+    let ua = m.used_after()
+    check_eq([ua[0].items, ua[1].items], [[1.0], [1.0, 2.0]], "a variable read later is copied")
+
+    mut ol = m.outside_loop(3)
+    ol[0].items.append(7.0)
+    check_eq([h.items for h in ol], [[1.0, 7.0], [1.0], [1.0]], "a variable declared outside the loop is copied each time")
+
+    let hk = m.hooked(3)
+    check_eq([hk[0].h.v.x, float(hk[0].h.copies)], [3.0, 1.0], "__copy__ is called")
+
+    mut fp = m.fresh_pair(3)
+    fp[0].items.append(9.0)
+    check_eq([h.items for h in fp], [[0.0, 0.5, 9.0], [1.0, 0.5], [2.0, 0.5]], "fresh lists stay separate")
+    check_eq([h.name for h in fp], ["p0", "p1", "p2"], "fresh names")
+
+    let sa = m.shared_arg()
+    check_eq([sa[0].items, sa[1].items], [[1.0], [1.0, 2.0]], "a list another holder has is copied")
+
+    mut il = m.instance_list(2)
+    il[0].vs[0].x = 5.0
+    check_eq([[v.x for v in g.vs] for g in il], [[5.0], [1.0]], "a list of instances is stored by the rules")
+    check_eq([g.name for g in il], ["g0", "g1"], "names beside lists of instances")

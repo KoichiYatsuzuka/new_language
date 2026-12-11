@@ -59,7 +59,8 @@ def load(path):
         if not line:
             continue
         body, _, cnt = line.rpartition(' ')
-        if 'interpreter_main' not in body:
+        # 解釈のスレッド: `interpreter_main` が展開されて消えた exe もあるので、その中の `run_program` でも見分ける
+        if 'interpreter_main' not in body and 'arrow::run_program' not in body:
             continue
         stacks.append(([demangle(f) for f in body.split(';')], int(cnt)))
     return stacks

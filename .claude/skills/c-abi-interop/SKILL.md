@@ -63,18 +63,22 @@ memcpy（40–80B で ~2–5ns、C→C の同呼び出しと同額 = Arrow 固�
 ### InstanceData raw ブロック（Case C レイアウト）— P1 実装済み
 ```
 Box<[u64]>（8B アラインメント保証）
-slot 0      : [class_id: u32][flags: u32]   ← リトルエンディアン u64 パッキング
-slot 1..    : フィールド（C ABI レイアウト: 宣言順 + C アラインメント規則）
+slot 0      : 管理用の語（object_memory_plan.md D-1・2-2 で参照の数・借用を置く。今は 0）
+slot 1      : クラスの型の記述への番地（`ClassPtr::addr`・object_memory_plan.md 2-1）
+slot 2      : flags（上位 32 bit）・下位 32 bit は空き
+slot 3..    : フィールド（C ABI レイアウト: 宣言順 + C アラインメント規則）
 ```
-- Arrow コンパイル済みコード → `ptr+0` の class_id でポリモーフィック分岐
-- 外部ライブラリ → `ptr+8` を構造体先頭として使用
-- `INST_HAS_RAW_LAYOUT` フラグ + `field_init_bitmap`（bits 23-0、最大24スロット）は
-  既存の flags 設計をそのまま使用
-- アラインメント ≥16 の C 構造体（SSE 型）は対象外（+8 は 8B 境界まで）
+並びの唯一の定義は `interpreter::value::instance::block`（`HEAD_WORDS` / `CLASS_WORD` / `FLAGS_WORD` / `FIELDS_OFFSET`）。
+- Arrow コンパイル済みコード → slot 1 のクラスの番地でクラスを確かめる（ガード）
+- 外部ライブラリ → `ptr + block::FIELDS_OFFSET`（`raw_bytes()`）を構造体先頭として使用
+- ⚠ 2-1 より前は slot 0 に `[class_id: u32][flags: u32]`（削除済み）を詰め、フィールドは slot 1 からだった
+- `INST_HAS_RAW_LAYOUT` フラグ + 初期化の印（語 2 の bit 16〜・`block::init_bit`・raw レイアウトは最大 24 スロット・
+  object_memory_plan.md 2-6 の ⅱ で flags を語 2 の下位 16 bit へ移した）
+- アラインメント ≥16 の C 構造体（SSE 型）は対象外（フィールドの始まりは 8B 境界まで）
 
 **P1 実装詳細**（`src/interpreter/value.rs`）:
 - `InstanceData { raw: Box<[u64]>, class, boxed_fields }` — 全インスタンスが raw ブロックを持ち、
-  slot 0 がヘッダ。`class_id()` / `flags()` / `set_flags()` アクセサ経由で読み書きする
+  先頭の 3 語がヘッダ。`flags()` / `set_flags()` アクセサ経由で読み書きする（クラスは `class.desc`）
 - `RawLayout::from_fields(&[(name, type_ann)])` — 宣言順 + C アラインメント規則で
   `RawFieldDesc { byte_offset, width }` を計算（`RawWidth`: I8〜F64）
 - **適格条件**（`exec_class_def`）: trait 継承なし + 全フィールドがプリミティブ
@@ -158,7 +162,7 @@ P3（codegen 側の直接渡し／シャドウ変換／write-back）と P4（typ
    同じ規則・同じ趣旨のエラー）
 3. インスタンスの `class.raw_layout` が対象 `layout` と**構造的に完全一致**
    （`raw_layouts_compatible` — オフセット・幅・個数の Vec 比較）すれば
-   **ゼロコピー**: `raw.as_ptr()+8` を直接渡す。書き戻しは不要（同一メモリ）
+   **ゼロコピー**: フィールドの領域（`raw_bytes()`・`raw.as_ptr() + block::FIELDS_OFFSET`）を直接渡す。書き戻しは不要（同一メモリ）
 4. 一致しなければ**シャドウ変換**: フィールドを**宣言順の位置**で対応付けて
    一時バイト列を構築（`build_shadow_raw`）。`T*`（mutable）かつ名前付き
    `mut` 変数のときのみ、呼び出し後にバイト列の内容を元インスタンスへ
@@ -360,7 +364,10 @@ Arrow → C（4-7・D-14）: `ArPtrProtocol` の引数へ `list` / `bytes` を�
 間だけのコピーを作る（要素の型は中身で決める: int → `int64`・float → `float64`・C の構造体のインスタンス → 構造体名で
 `RawLayout::c_size` ずつ並べる・bytes → `uint8`。空・混在は TypeError。解放関数は NULL）。`ArPtrProtocol*` へ `mut` の list を
 渡すと、`address` が変わっていなければ呼び出しの後で中身を list へ書き戻す（`ListWriteBack`）。ハンドル経路ではコピーを
-`STATE.protocol_args` が最も外側の呼び出しを抜けるまで持つ。`char*`（非 const）は出力バッファ: `mut` の `bytes` のコピーを
+`STATE.protocol_args` が最も外側の呼び出しを抜けるまで持つ。⚠ 数の並び（`f64` / `i64`・object_memory_plan.md D-16）の list は
+写さずに要素の領域の番地を渡す（`direct_numeric_arg`・2-8 の ⅱ）: 呼び出しの間は list を借りておき（書き込み用は書く借用）、
+C が書いた中身はそのまま要素になる（書き戻さない）。借りられない（同じ list を書ける引数と重ねて渡した）・空・ハンドル経路の
+読むだけの引数（`protocol_done` が呼ばれず最外まで生きる・`protocol_arg_handle`）はコピーの道。`char*`（非 const）は出力バッファ: `mut` の `bytes` のコピーを
 渡し（`bytes_buf_arg`）、呼び出しの後で同じ長さの `bytes` として変数へ書き戻す（`bytes(n)` で用意する）。どちらも
 型スタブで `mut` を求める（`writable_ref`）ので、`let` を渡すと静的エラー。
 ⚠ 型検査は cpp のスタブの戻り値の型を `InferredType::from_ann` で読む（`collect_module_types`・4-7）。以前はプリミティブしか

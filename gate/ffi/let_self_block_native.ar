@@ -1,0 +1,31 @@
+# let_self_block_native.ar — `let self` のメソッドへ受け手の塊を渡す形（object_memory_plan.md 3-1 の ⅴ の ④）
+#
+# コンパイル済みコードは、`mut` の受け手を `let self` のメソッドへ渡すとき、写さなかったときだけ呼ぶ側が確かめた塊を渡す。
+# 次の場合も VM と同じ値になること:
+#   - 読むだけのメソッド（同じハンドル・塊を渡す）をループ変数とローカル変数の受け手で呼ぶ
+#   - self を外へ出すメソッド（写しを渡す）: 返った値は後の書き換えで変わらない
+#   - 書き換え（`mut self`）の後に読む
+#   - 同じインスタンスを `let self` と `mut` の引数で受け、呼ばれた側が書き換える（self は写しなので変わらない）
+# 期待値はモジュールを VM で走らせた結果（.arc を消して走らせたものと同じ）。
+#
+# ⚠ 期待値と違えば check_eq が止める。
+from ..lib.check import check_eq
+
+import test_modules.let_self_block_native_module as m
+
+mut items = [m.Item("a", 1, [1.0]), m.Item("b", 2, [])]
+
+# ① 読むだけのメソッドをループ変数の受け手で
+check_eq(m.labels(items), ["a#2:3.5", "b#3:3.5"], "read-only let self methods on loop variables")
+
+# ② self を外へ出すメソッド（写し）: 返った値は後の書き換えで変わらない
+let snaps = m.snapshots(items)
+check_eq([snaps[0].label(), snaps[1].label(), items[0].label(), items[1].label()], ["a#2", "b#3", "a#3", "b#4"], "copies passed to let self")
+check_eq([len(snaps[0].xs), len(items[0].xs)], [2, 3], "copied lists stay apart")
+
+# ③ ローカル変数の受け手
+check_eq(m.local_receiver("z"), "z#1|z#2/2|z#2|z#3", "a local receiver")
+
+# ④ 同じインスタンスを let self と mut の引数で受ける
+mut pair = [m.Item("p", 5, [])]
+check_eq([m.aliased(pair), pair[0].label()], [["p#5/p#5/p#6"], "p#6"], "let self is a copy when the same instance is also mut")

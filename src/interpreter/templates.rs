@@ -1,4 +1,4 @@
-﻿// templates.rs — テンプレートの具体化の呼び出し
+// templates.rs — テンプレートの具体化の呼び出し
 // (check_template_constraints / type_satisfies_trait / instantiate_template / register_mono_instance)
 //
 // ⚠⚠ **具体化は展開時に作る**（D36・タスク 2-16）。展開器（`meta_expand::monomorph`）が
@@ -6,7 +6,6 @@
 // 組で登録される（`register_mono_instance`）。ここは呼び出しのたびに制約を確かめ、登録済みの
 // 具体化を呼ぶだけで、型変数の置換（`crate::template_subst`）はしない。
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::ast::{CallArg, TemplateParam};
@@ -137,7 +136,7 @@ impl Interpreter {
                 // テンプレート関数: 制約を検証し、展開時に作った具体化（普通の関数）を実行する。
                 // 制約検証は毎回行う（安価・エラー意味論を保つ）。
                 self.check_template_constraints(&tmpl.template_params, type_args)?;
-                let key = (Rc::as_ptr(&tmpl) as usize, type_args.to_vec());
+                let key = (Rc::as_ptr(tmpl.rc()) as usize, type_args.to_vec());
                 // ⚠⚠ **具体化は展開時に作る**（D36・タスク 2-16）。展開器が置いた宣言は、定義された
                 //   時点でこのキャッシュに入る（`register_mono_instance`）。実行時には作らない。
                 let Some(fn_val) = self.template_fn_cache.get(&key).cloned() else {
@@ -151,9 +150,9 @@ impl Interpreter {
                 //
                 // ⚠ 制約検証は**キャッシュ引きの前に毎回**行う（関数側と同じ・エラー意味論を保つ）。
                 // ⚠ 同じ型引数の具体化は**同じクラス**（展開時に 1 回だけ作る）。`Value::Class` の等値
-                //    （class_id 比較）も R3 の属性 IC もこれを前提にしている（D3）。
+                //    （クラスの記述の比較）も R3 の属性 IC もこれを前提にしている（D3）。
                 self.check_template_constraints(&tmpl.template_params, type_args)?;
-                let key = (Rc::as_ptr(&tmpl) as usize, type_args.to_vec());
+                let key = (Rc::as_ptr(tmpl.rc()) as usize, type_args.to_vec());
                 // ⚠⚠ **具体化は展開時に作る**（D36・タスク 2-16）。展開器が置いたクラスは、定義された
                 //   時点でこのキャッシュに入る（`register_mono_instance`）。実行時には作らない。
                 //   クラス変数の初期化もその定義で済んでいる。
@@ -168,7 +167,7 @@ impl Interpreter {
             Value::TemplateGenFn(tmpl) => {
                 // テンプレートジェネレータ関数: 展開時に作った具体化をジェネレータとして実行する。
                 self.check_template_constraints(&tmpl.template_params, type_args)?;
-                let key = (Rc::as_ptr(&tmpl) as usize, type_args.to_vec());
+                let key = (Rc::as_ptr(tmpl.rc()) as usize, type_args.to_vec());
                 // ⚠⚠ **具体化は展開時に作る**（D36・タスク 2-16・関数と同じ）。
                 let Some(gen_fn) = self.template_gen_cache.get(&key).cloned() else {
                     return Err(Self::not_instantiated(&tmpl.name, type_args));
@@ -178,9 +177,9 @@ impl Interpreter {
             }
             // Signal[T]() — 型付きシグナルを生成する（型引数は型チェックの注釈としてのみ使用）
             Value::Type(ref t) if t == "Signal" => {
-                Ok(Value::Signal(std::rc::Rc::new(std::cell::RefCell::new(
+                Ok(Value::Signal(crate::interpreter::value::SharedColl::from_data(
                     super::event_loop::SignalData::new(),
-                ))))
+                )))
             }
             // 組み込み辞書型コンストラクタ: `dict[KeyType, ItemType](...)`
             Value::Type(ref t) if t == "dict" => {
@@ -196,9 +195,9 @@ impl Interpreter {
                 let call_args = call_args.into_evaled(self)?;
                 if call_args.is_empty() {
                     // `dict[K, V]()` — 空の型付き辞書を生成する
-                    Ok(Value::Dict(Rc::new(RefCell::new(DictData::new(
+                    Ok(Value::Dict(crate::interpreter::DictRef::new(DictData::new(
                         key_type, item_type,
-                    )))))
+                    ))))
                 } else if call_args.len() == 1 {
                     // `dict[K, V]({key: val, ...})` — 辞書リテラルから型付き辞書を生成する
                     let arg_val = call_args[0].1.clone();
@@ -233,7 +232,7 @@ impl Interpreter {
                             for (k, v) in src_keys.into_iter().zip(src_vals) {
                                 Self::dict_set_pure(&mut new_data, k, v)?;
                             }
-                            Ok(Value::Dict(Rc::new(RefCell::new(new_data))))
+                            Ok(Value::Dict(crate::interpreter::DictRef::new(new_data)))
                         }
                         _ => Err(
                             "TypeError: dict constructor argument must be a dict literal `{...}`"
@@ -280,13 +279,13 @@ impl Interpreter {
             .or_else(|| self.vm_load_name(base));
         match (tmpl, value) {
             (Some(Value::TemplateClass(t)), Value::Class(c)) => {
-                self.template_class_cache.insert((Rc::as_ptr(&t) as usize, args), c.clone());
+                self.template_class_cache.insert((Rc::as_ptr(t.rc()) as usize, args), (c.clone()).rc().clone());
             }
             (Some(Value::TemplateFn(t)), Value::Function(f)) => {
-                self.template_fn_cache.insert((Rc::as_ptr(&t) as usize, args), f.clone());
+                self.template_fn_cache.insert((Rc::as_ptr(t.rc()) as usize, args), (f.clone()).rc().clone());
             }
             (Some(Value::TemplateGenFn(t)), Value::GeneratorFn(g)) => {
-                self.template_gen_cache.insert((Rc::as_ptr(&t) as usize, args), g.clone());
+                self.template_gen_cache.insert((Rc::as_ptr(t.rc()) as usize, args), (g.clone()).rc().clone());
             }
             _ => {}
         }

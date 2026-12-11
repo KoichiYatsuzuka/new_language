@@ -1,0 +1,23 @@
+# except_by_descriptor_native.ar — コンパイル済みのモジュールの `except E` も記述で照らす（object_memory_plan.md 3-20 の ⅳ・D-22）
+# VM の側は gate/lang/exceptions/except_by_descriptor.ar。モジュールは組み込みと同じ名前の `LookupError` を定義する: その
+# `except LookupError:` は組み込みの `KeyError` / `IndexError` を捕まえない（以前は名前で照らして捕まえていた）。
+import test_modules.except_desc_module as m
+from ..lib.check import check_eq
+
+check_eq([m.classify(k) for k in range(5)], ["retryable", "builtin key", "own lookup", "exception", "exception"], "classify")
+
+# 本体の `except` は本体の名前で照らす: モジュールの trait は修飾名で（今の名前の道）
+fn caught_here(let k: int) -> str:
+    try:
+        m.fail(k)
+    except m.Retryable:
+        return "module retryable"
+    except LookupError:
+        return "builtin lookup"
+    except Exception:
+        return "exception"
+    return "none"
+check_eq([caught_here(k) for k in range(5)], ["module retryable", "builtin lookup", "exception", "builtin lookup", "exception"], "caught_here")
+
+# 先祖の並びを持つ記述でも、DLL の記述だけで作るクラスはそのまま作れる
+check_eq(m.plain_x(7), 7, "plain")

@@ -40,9 +40,44 @@
 //! （version 1 の n_fns 以降と同じ）
 //! ```
 //!
-//! ⚠ version 1 の `.arc` は大きさを持たないので照らさない（version 3 より前の exe が作ったもので、表はその後
-//!   伸びる一方なので、新しい exe が読む分には足りている）。version 3 より前の exe は version 3 を
-//!   `unsupported .arc version 3` で読まない（落ちずに誤りになる）。
+//! ⚠ version 3 より前の exe は version 3 を `unsupported .arc version 3` で読まない（落ちずに誤りになる）。
+//!
+//! # 形式（version 4）
+//!
+//! version 3 に、DLL の生成コードが前提にする**オブジェクトの並びの版**（[`OBJECT_LAYOUT`]）を足したもの
+//! （object_memory_plan.md D-9・2-1）。生成コードはインスタンスの先頭の塊を番地で読み書きするので、並びの違う exe が
+//! 読むと別の語を読む。読み取りがこの exe の版と照らし、違えば作り直すよう知らせて誤りにする。
+//!
+//! ```text
+//! （version 0 と同じ 5 項目・version は 4）
+//! [4 bytes]  n_callbacks   : u32 LE
+//! [4 bytes]  object_layout : u32 LE  (OBJECT_LAYOUT of the arrow that compiled it)
+//! （version 1 の n_fns 以降と同じ）
+//! ```
+//!
+//! ⚠ version 1 / 3 の DLL は並びの版 0（2-1 より前・インスタンスの先頭の語にクラスの番号〔削除済みの class_id〕と flags を詰めた形）で作ったもの
+//!   なので、DLL を持つものは誤りにする（埋め込みソースだけの version 0 は読む）。version 4 より前の exe は version 4 を
+//!   `unsupported .arc version 4` で読まない。
+//! # 形式（version 5）
+//!
+//! version 4 の表の大きさを、2 つの表の大きさにしたもの（object_memory_plan.md D-18・3-18）。生成コードはコールバックを
+//! **インタープリターの表**（`ArCallbacks`・`ar_init` で受け取る）と**実行時の表**（`ArRuntime`・`ar_init_runtime` で受け取る・
+//! インタープリターなしで満たせる欄だけ）から引く。読み取りはそれぞれをこの exe の表（[`CALLBACK_TABLE_LEN`] /
+//! [`RUNTIME_TABLE_LEN`]）と照らす。インタープリターの表の大きさが 0 の `.arc` は、インタープリターに頼らない（後で作る単独の
+//! 実行時の DLL が読めるのはそれだけ）。
+//!
+//! ```text
+//! （version 0 と同じ 5 項目・version は 5）
+//! [4 bytes]  n_callbacks   : u32 LE  (interpreter-table fields the DLL needs)
+//! [4 bytes]  n_runtime     : u32 LE  (runtime-table fields the DLL needs)
+//! [4 bytes]  object_layout : u32 LE
+//! （version 1 の n_fns 以降と同じ）
+//! ```
+//!
+//! ⚠ version 4 の DLL は 1 つの表から全部の欄を引く（実行時の表へ移した欄は、今のインタープリターの表では空き欄）ので誤りにする
+//!   （表の大きさが大きすぎれば「新しい arrow」、ほかは「古い arrow」）。version 5 より前の exe は version 5 を
+//!   `unsupported .arc version 5` で読まない。
+//!
 //! ⚠ version 2 は使わない: 取り除いた inkwell の JIT のころ、LLVM のビットコードを持つ version 2 があった
 //!   （コミット `a8035d95` で削除済み）。その残りを新しい形として読み違えないよう、番号を飛ばす（今も読まない）。
 //!
@@ -59,13 +94,37 @@ pub const MAGIC: &[u8; 4] = b"TLC\x00";
 pub const VERSION_V0: u32 = 0;
 pub const VERSION_V1: u32 = 1;
 pub const VERSION_V3: u32 = 3;
+pub const VERSION_V4: u32 = 4;
+pub const VERSION_V5: u32 = 5;
+
+/// この arrow の生成コードが前提にするオブジェクトの並びの版（version 4 の `.arc` に書き、読み取りが照らす）。
+/// ⚠ インスタンス・`str` / `list` / `dict` の並び（`interpreter::value::instance::block` など）を変えたら 1 足すこと
+///   （object_memory_plan.md D-9）。
+/// - 0: version 1 / 3 の `.arc`（先頭の語にクラスの番号〔削除済みの class_id〕と flags）
+/// - 1: 2-1（語 0 は管理用の語・語 1 はクラスの記述の番地・語 2 は flags・フィールドは語 3 から）
+/// - 2: 2-6 の ⅱ（語 2 の下位 16 bit が flags・上位 48 bit が初期化の印）
+/// - 3: 3-3 の ⅰ（`list` の中身の先頭の語が並びの種類の札・数の並びは続いて領域の番地・長さ・容量。`value::list_block`）
+/// - 4: 3-6 の ⅰ（`str` は箱の番地だけの 1 語・長さは箱の頭の書いた長さ。`shared_text`・インスタンスの `str` の欄も 1 語）
+/// - 5: 3-6 の ⅱ（型の決まらないインスタンスの欄は札つきの 2 語・`interpreter::value::tagged_slot`・D-13）
+/// - 6: 3-3 の ⅲ〜ⅴ（`dict` のキーの表 `DictTable`・`set` の要素のキーの写し `SetKeys` を生成コードが読む。ⅳ は表の欄の数で古い exe が
+///   断っていたが、ⅴ は欄の数を変えないので版を上げた）
+/// - 7: 3-7 の ③（生成の引数の並び `ArArg` の種類 3 = `list` の借りた塊の番地を field 133 / 144 へ渡す。古い exe は種類 3 をハンドルと
+///   読み違えるので、欄の数を変えないが版を上げた）
+/// - 8: 3-20 の ⅳ（クラスの記述 `ClassDesc` に先祖の並びと組み込みの番号を足した・88 バイト。DLL は trait の記述も出し、先祖は組み込みの
+///   記述の表〔`value::builtin_desc_names`〕の番号で指す。⚠ 組み込みの記述の表の並びを変えたら上げる）
+pub const OBJECT_LAYOUT: u32 = 8;
 
 /// この arrow のコールバックの表の欄の数（`interpreter::native_api::ArCallbacks` の欄の数）。version 3 の `.arc` の
 /// DLL がこれより大きい表を前提にすれば、読み取りが誤りにする（known_bugs.md #29）。
 /// ⚠ 表に欄を足したらここも足す（`native_api/mod.rs` のコンパイル時の `assert!` が、ずれるとビルドを止める）。
 /// 形式の読み取りに置くのは、VS Code 拡張（wasm・`ArCallbacks` を持たない）も CLI と同じ誤りを出すため
 /// （`compare_wasm_frontend`）。
-pub const CALLBACK_TABLE_LEN: u32 = 130;
+pub const CALLBACK_TABLE_LEN: u32 = 162;
+
+/// この arrow の実行時の表の欄の数（`interpreter::native_api::ArRuntime` の欄の数・object_memory_plan.md 3-18）。version 5 の `.arc`
+/// の DLL がこれより大きい表を前提にすれば、読み取りが誤りにする。
+/// ⚠ 表に欄を足したらここも足す（`native_api/mod.rs` のコンパイル時の `assert!` が、ずれるとビルドを止める）。
+pub const RUNTIME_TABLE_LEN: u32 = 22;
 
 /// `.arc` の中身。
 pub struct ArcFile {
@@ -92,7 +151,7 @@ pub fn parse(data: &[u8]) -> Result<ArcFile, String> {
 
     let version = read_u32(data, &mut pos)?;
     // version 2 は飛ばした番号（モジュールの doc）。表に無い番号は読まない
-    if !matches!(version, VERSION_V0 | VERSION_V1 | VERSION_V3) {
+    if !matches!(version, VERSION_V0 | VERSION_V1 | VERSION_V3 | VERSION_V4 | VERSION_V5) {
         return Err(format!("unsupported .arc version {version}"));
     }
 
@@ -103,8 +162,8 @@ pub fn parse(data: &[u8]) -> Result<ArcFile, String> {
         return Ok(ArcFile { module_name, source, native: None });
     }
 
-    // version 3 だけがコールバックの表の大きさを持つ（version 1 は照らさない・モジュールの doc）
-    if version == VERSION_V3 {
+    // version 1 / 3 の DLL は並びの版 0（モジュールの doc）。version 4 / 5 は表の大きさと並びの版を持つ
+    let layout = if matches!(version, VERSION_V4 | VERSION_V5) {
         let need = read_u32(data, &mut pos)?;
         if need > CALLBACK_TABLE_LEN {
             return Err(format!(
@@ -112,9 +171,32 @@ pub fn parse(data: &[u8]) -> Result<ArcFile, String> {
                  {CALLBACK_TABLE_LEN}); recompile it with `arrow --compile`"
             ));
         }
+        if version == VERSION_V4 {
+            // 1 つの表から全部の欄を引く DLL（モジュールの doc の version 5）
+            return Err("it was compiled by an older arrow (its native code takes every callback from one table, this \
+                        arrow splits them into the interpreter and runtime tables); recompile it with `arrow --compile`"
+                .into());
+        }
+        let need_rt = read_u32(data, &mut pos)?;
+        if need_rt > RUNTIME_TABLE_LEN {
+            return Err(format!(
+                "it was compiled by a newer arrow (its native code needs {need_rt} runtime callbacks, this arrow has \
+                 {RUNTIME_TABLE_LEN}); recompile it with `arrow --compile`"
+            ));
+        }
+        read_u32(data, &mut pos)?
+    } else {
+        0
+    };
+    if layout != OBJECT_LAYOUT {
+        let which = if layout > OBJECT_LAYOUT { "a newer" } else { "an older" };
+        return Err(format!(
+            "it was compiled by {which} arrow (its native code uses object layout {layout}, this arrow uses \
+             {OBJECT_LAYOUT}); recompile it with `arrow --compile`"
+        ));
     }
 
-    // version 1 / 3: parse fn export table
+    // version 4 / 5: parse fn export table
     let n_fns = read_u32(data, &mut pos)? as usize;
     let mut exports = Vec::with_capacity(n_fns);
     for _ in 0..n_fns {

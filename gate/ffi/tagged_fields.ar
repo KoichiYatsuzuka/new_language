@@ -1,0 +1,12 @@
+# tagged_fields.ar — コンパイル済みのコードから型の決まらないフィールド（札つきの欄・object_memory_plan.md D-13・3-6 の ⅱ）を読み書きする。
+# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+import test_modules.tagged_fields_module as m
+from ..lib.check import check_eq
+
+let b = m.fill(5)
+check_eq(m.read_all(b), "4|4|(10, 't')|10", "written in a compiled loop")
+mut s = m.fill(1)
+check_eq(m.swap_kinds(s, 2000), 2000, "every kind replaced 2000 times")
+check_eq(m.read_all(s), "Leaf(1999)|1999|(0, 't')|0", "the last values")
+check_eq(m.copy_and_change(s), ["Leaf(1999)|1999|(0, 't')|0", "1.5|None|(0, 't')|0"], "a copy does not share")
+print("ok")

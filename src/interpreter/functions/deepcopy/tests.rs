@@ -9,14 +9,14 @@ fn instance(x: i64) -> Value {
 }
 
 fn list(items: Vec<Value>) -> Value {
-    Value::List(Rc::new(RefCell::new(items)))
+    Value::List(crate::interpreter::ListRef::new(items))
 }
 
 fn dict(key: Value, value: Value) -> Value {
     let mut d = DictData::new("Any".to_string(), "Any".to_string());
     let hash = Interpreter::default_hash(&key).unwrap();
     d.push_prehashed(hash, key, value);
-    Value::Dict(Rc::new(RefCell::new(d)))
+    Value::Dict(crate::interpreter::DictRef::new(d))
 }
 
 /// `inner` を 1 つだけ入れた、色々な容器（1 段・2 段）と、インスタンスを含むか。
@@ -24,10 +24,10 @@ fn containers(inner: &dyn Fn() -> Value) -> Vec<Value> {
     let one: Vec<Value> = vec![
         list(vec![Value::Int(1), inner()]),
         dict(Value::Int(1), inner()),
-        dict(Value::Tuple(Rc::new(TupleData::new(vec![inner()]))), Value::Int(1)),
-        Value::Tuple(Rc::new(TupleData::new(vec![Value::None, inner()]))),
-        Value::Set(Rc::new(RefCell::new(vec![inner()].into()))),
-        Value::FrozenSet(Rc::new(vec![inner()].into())),
+        dict(Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(vec![inner()]))), Value::Int(1)),
+        Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(vec![Value::None, inner()]))),
+        Value::Set(crate::interpreter::SetRef::new(vec![inner()].into())),
+        Value::FrozenSet(crate::interpreter::ShRc::new(vec![inner()].into())),
     ];
     let mut all: Vec<Value> = one.iter().map(|v| list(vec![Value::str("a"), Interpreter::deep_copy_value(v.clone())])).collect();
     all.extend(one);
@@ -44,10 +44,10 @@ fn shared_values_are_found_everywhere() {
         for v in [
             list(vec![shared()]),
             dict(Value::Int(1), shared()),
-            dict(Value::Tuple(Rc::new(TupleData::new(vec![shared()]))), Value::Int(1)),
-            Value::Tuple(Rc::new(TupleData::new(vec![shared()]))),
-            Value::Set(Rc::new(RefCell::new(vec![shared()].into()))),
-            Value::FrozenSet(Rc::new(vec![shared()].into())),
+            dict(Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(vec![shared()]))), Value::Int(1)),
+            Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(vec![shared()]))),
+            Value::Set(crate::interpreter::SetRef::new(vec![shared()].into())),
+            Value::FrozenSet(crate::interpreter::ShRc::new(vec![shared()].into())),
             list(vec![list(vec![dict(Value::Int(1), shared())])]),
         ] {
             assert!(!Interpreter::is_unshared(&v, 1), "{v:?}");
@@ -105,7 +105,11 @@ fn python_objects_are_found_in_containers_but_not_in_fields() {
         let interp = run_interp("class Q:\n    mut v: Any\n    mut w: Any\nmut q = Q(1, 2)\n");
         let v = Interpreter::deep_copy_value(interp.get_val("q").unwrap());
         let Value::Instance(rc) = &v else { unreachable!() };
-        rc.borrow_mut().boxed_fields = vec![Some((py.clone(), true)), Some((list(vec![py.clone()]), true))].into();
+        {
+            let mut inst = rc.borrow_mut();
+            assert!(inst.store_field(0, py.clone(), true));
+            assert!(inst.store_field(1, list(vec![py.clone()]), true));
+        }
         v
     };
     for v in containers(&held).into_iter().chain([held()]) {
@@ -122,15 +126,15 @@ fn unfreezing_in_place_matches_the_unfrozen_copy() {
             Value::Instance(rc) => {
                 let inst = rc.borrow();
                 out.push(inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0);
-                out.extend(inst.boxed_fields.iter().flatten().map(|(_, mutable)| !*mutable));
+                out.extend((0..inst.field_count()).filter_map(|i| inst.field_mutable(i)).map(|mutable| !mutable));
             }
-            Value::List(rc) => rc.borrow().iter().for_each(|v| frozen_marks(v, out)),
-            Value::Set(rc) => rc.borrow().iter().for_each(|v| frozen_marks(v, out)),
+            Value::List(rc) => rc.borrow().iter().for_each(|v| frozen_marks(&v, out)),
+            Value::Set(rc) => rc.borrow().iter().for_each(|v| frozen_marks(&v, out)),
             Value::FrozenSet(items) => items.iter().for_each(|v| frozen_marks(v, out)),
             Value::Tuple(t) => t.all_values().iter().for_each(|v| frozen_marks(v, out)),
             Value::Dict(rc) => rc.borrow().iter().for_each(|(k, v)| {
                 frozen_marks(&k.key, out);
-                frozen_marks(v, out);
+                frozen_marks(&v, out);
             }),
             _ => {}
         }

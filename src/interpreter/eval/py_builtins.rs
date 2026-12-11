@@ -3,6 +3,7 @@
 // 振り分けは `eval/builtins.rs` の `eval_builtin_evaled` の腕。ここには本体だけを置く。
 // 名前は 3 つの表に載せること（`BUILTIN_VALUE_NAMES`・`VM_BUILTIN_NAMES`・型検査の `RUNTIME_BUILTIN_NAMES`）。
 
+use crate::interpreter::InstRef;
 use crate::interpreter::{ClassValue, Interpreter, PairSource, Value};
 
 impl Interpreter {
@@ -25,7 +26,7 @@ impl Interpreter {
             // すべての値は `object` の派生（タスク 6-10・`int` / `None` / 関数なども）。
             Value::Class(c) if Self::is_object_class(c) => Ok(true),
             Value::Class(c) => Ok(match x {
-                Value::Instance(inst) => Self::class_is_subclass(&inst.borrow().class, c),
+                Value::Instance(inst) => Self::class_is_subclass(&inst.borrow().class(), c),
                 _ => false,
             }),
             Value::Type(name) if !super::is_builtin_function_name(name) => Ok(match name.as_str() {
@@ -34,7 +35,7 @@ impl Interpreter {
                 "type" => matches!(x, Value::Class(_) | Value::Type(_)),
                 _ => self.value_is_type(x, name),
             }),
-            Value::Trait(name) | Value::Protocol(name) => Ok(self.value_is_type(x, name)),
+            Value::Trait(t) | Value::Protocol(t) => Ok(self.value_is_type(x, t.name())),
             // CPython のクラス（`isinstance(p, m.Dog)`）は CPython の `isinstance`（Arrow のインスタンスは包みで渡るので偽・
             // pandas_import_plan.md 3-1）。⚠ 以前は型でない値として `TypeError` だった。
             Value::PyObject(_) => Self::py_builtin_bool("isinstance", x, spec),
@@ -49,7 +50,7 @@ impl Interpreter {
     /// ⚠ 3 引数の `type(name, bases, dict)`（実行時にクラスを作る）は対象外（`call_type_by_name_evaled` が誤りにする）。
     pub(crate) fn py_type_of(&self, x: &Value) -> Value {
         let name = match x {
-            Value::Instance(inst) => return Value::Class(inst.borrow().class.clone()),
+            Value::Instance(inst) => return Value::Class(crate::interpreter::PtRef::new(inst.borrow().class().clone())),
             // CPython の物は CPython の `type(x)`（そのクラスの値・`type(df).__name__` は `DataFrame`・pandas_import_plan.md 3-1）。
             // ⚠ 以前は Arrow の型の名前で `<class 'object'>` だった
             Value::PyObject(_) => {
@@ -166,7 +167,7 @@ impl Interpreter {
             Value::Type(name) if !super::is_builtin_function_name(name) => {
                 Ok(matches!(c, Value::Type(cn) if cn == name || (cn == "bool" && name == "int")))
             }
-            Value::Trait(name) | Value::Protocol(name) => Ok(matches!(c, Value::Class(cc) if cc.is_a(name))),
+            Value::Trait(t) | Value::Protocol(t) => Ok(matches!(c, Value::Class(cc) if cc.is_a(t.name()))),
             _ => Err("TypeError: issubclass() arg 2 must be a class, a tuple of classes, or a union".to_string()),
         }
     }
@@ -193,7 +194,7 @@ impl Interpreter {
             | Value::Class(_)
             | Value::TemplateClass(_)
             | Value::Type(_) => true,
-            Value::Instance(inst) => inst.borrow().class.methods.contains_key("__call__"),
+            Value::Instance(inst) => inst.borrow().class().methods.contains_key("__call__"),
             Value::PyObject(h) => crate::interpreter::py_interop::py_is_callable(h),
             _ => false,
         }
@@ -204,10 +205,7 @@ impl Interpreter {
     /// - キーワード引数（`dict(a=1)`）は文字列のキーで足す（位置引数の後に上書き）
     /// ⚠ キーの格納は `dict_set`（`__hash__` / `__eq__` を尊重する）。誤りの文言は CPython と同じ。
     pub(crate) fn py_dict_ctor(&mut self, evaled: Vec<(Option<String>, Value, bool)>) -> Result<Value, String> {
-        let d = std::rc::Rc::new(std::cell::RefCell::new(crate::interpreter::DictData::new(
-            "Any".to_string(),
-            "Any".to_string(),
-        )));
+        let d = crate::interpreter::DictRef::new(crate::interpreter::DictData::new("Any".to_string(), "Any".to_string()));
         self.dict_update_from(&d, evaled, "dict")?;
         Ok(Value::Dict(d))
     }
@@ -217,7 +215,7 @@ impl Interpreter {
     /// `dict_store_checked`（型つきの辞書の `update` も `d[k] = v` と同じ規則）。
     pub(crate) fn dict_update_from(
         &mut self,
-        d: &std::rc::Rc<std::cell::RefCell<crate::interpreter::DictData>>,
+        d: &crate::interpreter::DictRef,
         evaled: Vec<(Option<String>, Value, bool)>,
         fname: &str,
     ) -> Result<(), String> {
@@ -233,7 +231,7 @@ impl Interpreter {
                     for (i, item) in self.drain_iterable(other)?.into_iter().enumerate() {
                         let elems = match &item {
                             Value::Tuple(t) => t.all_values().to_vec(),
-                            Value::List(l) => l.borrow().clone(),
+                            Value::List(l) => l.borrow().to_vec(),
                             _ => {
                                 return Err(format!(
                                     "TypeError: cannot convert dictionary update sequence element #{i} to a sequence"
@@ -264,7 +262,7 @@ impl Interpreter {
     // ── 集計（タスク 3-2）──────────────────────────────────────────────────────
 
     /// 回す値をジェネレータの状態にする（`for` と同じ規則）。回せなければ CPython と同じ文言の `TypeError`。
-    fn py_iter_state(&mut self, v: Value) -> Result<std::rc::Rc<std::cell::RefCell<crate::interpreter::GeneratorState>>, String> {
+    fn py_iter_state(&mut self, v: Value) -> Result<crate::interpreter::value::GenRef, String> {
         let type_name = self.type_name(&v).to_string();
         match self.make_for_iterator(v) {
             Ok(Value::Generator(state)) => Ok(state),
@@ -427,20 +425,20 @@ impl Interpreter {
             .try_into()
             .map_err(|a: Vec<Value>| format!("TypeError: reversed expected 1 argument, got {}", a.len()))?;
         let items: Vec<Value> = match &seq {
-            Value::List(l) => l.borrow().iter().rev().cloned().collect(),
+            Value::List(l) => l.borrow().iter_values().rev().collect(),
             Value::Tuple(t) => t.all_values().iter().rev().cloned().collect(),
             Value::Str(s) => s.chars().rev().map(|c| Value::char_str(c)).collect(),
             Value::Bytes(b) => b.iter().rev().map(|&x| Value::Int(x as i64)).collect(),
             Value::Dict(d) => d.borrow().all_keys().into_iter().rev().collect(),
             Value::FrozenList { .. } => self.drain_iterable(seq.clone())?.into_iter().rev().collect(),
-            Value::Instance(inst) if inst.borrow().class.methods.contains_key("__reversed__") => {
+            Value::Instance(inst) if inst.borrow().class().methods.contains_key("__reversed__") => {
                 return self.eval_method_call_evaled(seq.clone(), "__reversed__", vec![]);
             }
             other => return Err(format!("TypeError: '{}' object is not reversible", self.type_name(other))),
         };
-        Ok(Value::Generator(std::rc::Rc::new(std::cell::RefCell::new(
+        Ok(Value::Generator(crate::interpreter::value::SharedColl::from_data(
             crate::interpreter::GeneratorState::materialized(items),
-        ))))
+        )))
     }
 
     /// `abs(x)`。int / float / bool・complex は大きさ（`hypot`）・`__abs__` を持つインスタンス。
@@ -457,7 +455,7 @@ impl Interpreter {
             Value::UInt(n) => Ok(Value::UInt(*n)),
             Value::Bool(b) => Ok(Value::Int(*b as i64)),
             Value::Complex(re, im) => Ok(Value::Float(re.hypot(*im))),
-            Value::Instance(inst) if inst.borrow().class.methods.contains_key("__abs__") => {
+            Value::Instance(inst) if inst.borrow().class().methods.contains_key("__abs__") => {
                 self.eval_method_call_evaled(x.clone(), "__abs__", vec![])
             }
             other => Err(format!("TypeError: bad operand type for abs(): '{}'", self.type_name(other))),
@@ -569,7 +567,7 @@ impl Interpreter {
         }
         reject_extra_kw("round", &kw)?;
         if let Value::Instance(inst) = &x {
-            if inst.borrow().class.methods.contains_key("__round__") {
+            if inst.borrow().class().methods.contains_key("__round__") {
                 let mut a = Vec::new();
                 if let Some(d) = nd {
                     a.push((None, d, false));
@@ -642,7 +640,7 @@ impl Interpreter {
             return Ok(self.vm_build_tuple(vec![Value::Float(q), Value::Float(r)]));
         }
         if let Value::Instance(inst) = &a {
-            if inst.borrow().class.methods.contains_key("__divmod__") {
+            if inst.borrow().class().methods.contains_key("__divmod__") {
                 return self.eval_method_call_evaled(a.clone(), "__divmod__", vec![(None, b, false)]);
             }
         }
@@ -771,22 +769,24 @@ impl Interpreter {
         // 数だけ・文字列だけの列は、並びを写さずに鍵だけを並べる（`builtin_fast` の `sorted` と同じ）
         if key.is_none() {
             let fast = match &it {
-                Value::List(l) => sort_plain_copy(&l.borrow(), reverse),
+                Value::List(l) => l.borrow().with_slice(|xs| sort_plain_copy(xs, reverse)),
                 Value::Tuple(t) => sort_plain_copy(t.all_values(), reverse),
                 _ => None,
             };
             if let Some(out) = fast {
-                return Ok(Value::List(std::rc::Rc::new(std::cell::RefCell::new(out))));
+                return Ok(Value::List(packed_list(out, list_kind(&it))));
             }
         }
+        // 並べた `list` は元の並びの種類を保つ（2-4 の ②）
+        let kind = list_kind(&it);
         // 組み込みの列は、要素の並びをそのまま写す（イテレータで 1 つずつ取り出さない）
         let items = match it {
-            Value::List(l) => l.borrow().clone(),
+            Value::List(l) => l.borrow().to_vec(),
             Value::Tuple(t) => t.all_values().to_vec(),
             it => self.drain_iterable(it)?,
         };
         let out = self.py_sort_values(items, key, reverse)?;
-        Ok(Value::List(std::rc::Rc::new(std::cell::RefCell::new(out))))
+        Ok(Value::List(packed_list(out, kind)))
     }
 
     // ── 変換・遅延の組み込み（タスク 3-3）──────────────────────────────────────
@@ -816,7 +816,7 @@ impl Interpreter {
     /// 2 つの値の組を作る反復子の値（`enumerate` / `zip` / `for k, v in d.items()`・speed_plan.md 3-7）。
     /// ⚠ `enumerate` / `zip` は、以前は Arrow で書いたジェネレータ（`__py_enumerate` / `__py_zip2`）で、1 つ取り出すたびに本体を再開していた。
     pub(crate) fn pair_iterator(source: PairSource) -> Value {
-        Value::Generator(std::rc::Rc::new(std::cell::RefCell::new(crate::interpreter::GeneratorState::pairs(source))))
+        Value::Generator(crate::interpreter::value::SharedColl::from_data(crate::interpreter::GeneratorState::pairs(source)))
     }
 
     /// `zip(*iterables)`。**遅延**のジェネレータ（タスク 3-5）。取り出すたびに各列を前から順に 1 つ進め、どれかが
@@ -832,7 +832,7 @@ impl Interpreter {
         let its = its.into_iter().map(Value::Generator).collect();
         self.py_call_lazy(
             "__py_zip",
-            vec![Value::List(std::rc::Rc::new(std::cell::RefCell::new(its)))],
+            vec![Value::List(crate::interpreter::ListRef::new(its))],
             "zip",
         )
     }
@@ -863,7 +863,7 @@ impl Interpreter {
         if e == crate::interpreter::RAISE_SENTINEL {
             let is_stop = matches!(
                 self.current_exception.as_ref().map(|r| &r.exception),
-                Some(Value::Instance(i)) if i.borrow().class.is_a("StopIteration")
+                Some(Value::Instance(i)) if i.borrow().class().is_a("StopIteration")
             );
             if is_stop {
                 self.current_exception = None;
@@ -882,7 +882,7 @@ impl Interpreter {
         if e == crate::interpreter::RAISE_SENTINEL {
             let is_attr = matches!(
                 self.current_exception.as_ref().map(|r| &r.exception),
-                Some(Value::Instance(i)) if i.borrow().class.is_a("AttributeError")
+                Some(Value::Instance(i)) if i.borrow().class().is_a("AttributeError")
             );
             if is_attr {
                 self.current_exception = None;
@@ -1018,7 +1018,7 @@ impl Interpreter {
         match x {
             Value::Int(i) => Ok(*i),
             Value::Bool(b) => Ok(*b as i64),
-            Value::Instance(inst) if inst.borrow().class.methods.contains_key("__index__") => {
+            Value::Instance(inst) if inst.borrow().class().methods.contains_key("__index__") => {
                 match self.eval_method_call_evaled(x.clone(), "__index__", vec![])? {
                     Value::Int(i) => Ok(i),
                     other => Err(format!(
@@ -1058,7 +1058,7 @@ impl Interpreter {
 
     /// クラス `c` が `base` 自身か、その派生か（`isinstance` / `issubclass` の**唯一の**判定・タスク 2-1 / 2-4）。
     ///
-    /// 同じクラスは `class_id` で見る。派生は祖先の名前（`bases`）で見る。モジュールで定義した基底は
+    /// 同じクラスはクラスの記述（`ClassValue::desc`）で見る。派生は祖先の名前（`bases`）で見る。モジュールで定義した基底は
     /// 修飾名（`zoo.Animal`）で載っている（`exec_class_def`）ので、別のモジュールの同名クラスと取り違えない。
     /// ⚠ メインのクラス・組み込みの例外（`ValueError` など）は素の名前。`Exception` はすべての例外の基底
     ///   （`ClassValue::is_a`・10-19）。
@@ -1354,7 +1354,7 @@ fn py_lazy_prelude(name: &str) -> Result<Value, String> {
             let mut table = std::collections::HashMap::new();
             for st in stmts {
                 if let crate::ast::Stmt::GenDef { name, params, body, .. } = st {
-                    let value = Value::GeneratorFn(std::rc::Rc::new(crate::interpreter::GeneratorFnValue {
+                    let value = Value::GeneratorFn(crate::interpreter::PtRef::new(std::rc::Rc::new(crate::interpreter::GeneratorFnValue {
                         globals: crate::interpreter::value::GLOBALS_OF_CALLER,
                         owner_class: None,
                         name: name.clone(),
@@ -1364,7 +1364,7 @@ fn py_lazy_prelude(name: &str) -> Result<Value, String> {
                         qualname: None,
                         // ⚠ 前置き（`PY_LAZY_PRELUDE`）は Arrow の構文で書いた Arrow のコード。
                         group: None,
-                    }));
+                    })));
                     table.insert(name, value);
                 }
             }
@@ -1388,11 +1388,11 @@ impl Interpreter {
     pub(crate) fn format_value(&mut self, v: &Value, spec: &str) -> Result<String, String> {
         use crate::interpreter::ops::format_spec as fs;
         let type_name = match v {
-            Value::Instance(i) => i.borrow().class.name.clone(),
+            Value::Instance(i) => i.borrow().class().name.clone(),
             other => self.type_name(other).to_string(),
         };
         match v {
-            Value::Instance(i) if i.borrow().class.methods.contains_key("__format__") => {
+            Value::Instance(i) if i.borrow().class().methods.contains_key("__format__") => {
                 match self.eval_method_call_evaled(v.clone(), "__format__", vec![(None, Value::str(spec), false)])? {
                     Value::Str(s) => Ok(s.to_string()),
                     other => Err(format!("TypeError: __format__ must return a str, not {}", self.type_name(&other))),
@@ -1553,7 +1553,7 @@ impl Interpreter {
             .get_or_insert_with(|| {
                 std::rc::Rc::new(ClassValue {
                     builtin: crate::interpreter::BuiltinClass::Object,
-                    ..ClassValue::synthetic("object", crate::interpreter::value::alloc_class_id())
+                    ..ClassValue::synthetic("object", crate::interpreter::value::ClassPtr::new_user("object"))
                 })
             })
             .clone()
@@ -1576,10 +1576,10 @@ impl Interpreter {
         slot.get_or_insert_with(|| {
             let class = std::rc::Rc::new(ClassValue {
                 builtin: kind,
-                ..ClassValue::synthetic(class_name, crate::interpreter::value::alloc_class_id())
+                ..ClassValue::synthetic(class_name, crate::interpreter::value::ClassPtr::new_user(class_name))
             });
             let inst = crate::interpreter::InstanceData::new_empty(class, 0);
-            Value::Instance(std::rc::Rc::new(std::cell::RefCell::new(inst)))
+            Value::Instance(InstRef::new(inst))
         })
         .clone()
     }
@@ -1627,7 +1627,7 @@ impl Interpreter {
             if encoding.is_some() || errors.is_some() {
                 return Err("TypeError: encoding without a string argument".to_string());
             }
-            return Ok(Value::Bytes(std::rc::Rc::from(&[][..])));
+            return Ok(Value::bytes(&[][..]));
         };
         if let Value::Str(s) = &source {
             let Some(enc) = encoding else {
@@ -1821,6 +1821,21 @@ pub(crate) fn py_open_form(
 // ---------------------------------------------------------------------------
 // 並べ替えの速い道（speed_plan.md 2-15）
 // ---------------------------------------------------------------------------
+
+/// `vals` を並びの種類 `kind` に詰めた `list`（元の `list` の種類を保つ結果・object_memory_plan.md 2-4 の ②）。
+///
+/// 例: `packed_list(vec![Value::Float(1.0)], ListElemKind::F64)`
+pub(crate) fn packed_list(vals: Vec<Value>, kind: crate::ast::ListElemKind) -> crate::interpreter::ListRef {
+    crate::interpreter::ListRef::from_data(crate::interpreter::ListData::packed(vals, kind))
+}
+
+/// `v` が `list` ならその並びの種類（ほかは `Val`）。
+fn list_kind(v: &Value) -> crate::ast::ListElemKind {
+    match v {
+        Value::List(l) => l.borrow().kind(),
+        _ => crate::ast::ListElemKind::Val,
+    }
+}
 
 /// 比べる値（`key_of`）が全部 `int`・全部 `float`（NaN なし）・全部 `str` なら、並べて真。ほかは何もせずに偽。
 ///

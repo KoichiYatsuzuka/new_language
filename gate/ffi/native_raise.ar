@@ -45,3 +45,4 @@ fn narrow() -> str:
         return "Exception"
     return "none"
 check_eq(narrow(), "Exception", "a user exception is not a ValueError")
+check_eq(m.held_line(), [67, 9, "<compiled:native_raise_module>"], "the position is written where it is raised")

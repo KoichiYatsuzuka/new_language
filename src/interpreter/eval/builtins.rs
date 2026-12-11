@@ -2,7 +2,6 @@
 
 
 use {
-    std::cell::RefCell, std::rc::Rc,
     crate::ast::CallArg,
     crate::interpreter::{
         ByteModeRust, FileData, FileOpenModeRust,
@@ -118,7 +117,7 @@ impl Interpreter {
     pub(crate) fn builtin_value(&mut self, name: &str) -> Option<Value> {
         // 組み込みのクラス `object`（タスク 6-10）。⚠ 呼んでも作れない（Python のコードの `object()` は CPython の物）。
         if name == "object" {
-            return Some(Value::Class(self.object_class()));
+            return Some(Value::Class(crate::interpreter::PtRef::new(self.object_class())));
         }
         // 唯一の値 `Ellipsis`（CPython の `Ellipsis` もこれになる・`py_to_tl`・タスク 6-11）。
         if name == "Ellipsis" {
@@ -802,11 +801,11 @@ impl Interpreter {
                         crate::interpreter::value::FlatFieldTy::Int,
                     )],
                     stride: 8,
-                    class: cell_class,
+                    class: cell_class.clone(),
                 };
                 Ok(Value::FrozenList {
-                    state: Rc::new(RefCell::new(flat_data)),
-                    layout: Rc::new(layout),
+                    state: crate::interpreter::value::SharedColl::from_data(flat_data),
+                    layout: crate::interpreter::value::ShRc::new(layout),
                 })
             }
             // flat_get_int(grid, idx) → int
@@ -1033,10 +1032,11 @@ impl Interpreter {
             is_closed: false,
             file_handle: Some(file),
             detached: false,
+            owner: 0,
             // Python の形で開いたファイルは read / write を CPython の意味にする（タスク 5-4）。
             py_mode: py_form.map(|f| f.mode),
         };
-        Ok(Value::FileObject(Rc::new(RefCell::new(fd))))
+        Ok(Value::FileObject(crate::interpreter::value::SharedColl::from_data(fd)))
     }
 
 }
@@ -1053,7 +1053,7 @@ impl Interpreter {
             return Ok(Value::Int(n));
         }
         let has_instance_len = match &val {
-            Value::Instance(inst_rc) => inst_rc.borrow().class.methods.contains_key("__len__"),
+            Value::Instance(inst_rc) => inst_rc.borrow().class().methods.contains_key("__len__"),
             _ => false,
         };
         if has_instance_len {
@@ -1111,5 +1111,5 @@ fn range_list(args: &[Value]) -> Result<Value, String> {
             None => break,
         }
     }
-    Ok(Value::List(Rc::new(RefCell::new(items))))
+    Ok(Value::List(crate::interpreter::ListRef::new(items)))
 }

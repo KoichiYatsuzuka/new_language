@@ -1,0 +1,45 @@
+# native_fused_rewind_module.ar — 並びを読む `for` の見出しは、積んだ周だけ巻き戻す（object_memory_plan.md 3-14 の ⅵ）
+# どのループも、ある周（誤りの道・`str(..)` を作る枝）でだけアリーナへ積む
+
+# `list[str]` を回る内側のループが、ときどき誤りを送る
+fn rare_raise(let n: int, let xs: list[str]) -> int:
+    mut total = 0
+    for i in range(n):
+        try:
+            for x in xs:
+                if len(x) == 2 and i % 2 == 0:
+                    raise ValueError(x + "!")
+                total += 1
+        except ValueError as e:
+            total += len(str(e)) * 10
+    return total
+
+# 数の並びを回り、ある周だけ文字列を作る
+fn rare_text(let xs: list[int]) -> int:
+    mut total = 0
+    for v in xs:
+        if v % 100 == 0:
+            total += len(str(v))
+        else:
+            total += 1
+    return total
+
+# ハンドルの並び（`list[list[int]]`）を回り、ある周だけ文字列を作る
+fn rare_rows(let rows: list[list[int]]) -> int:
+    mut total = 0
+    for row in rows:
+        if len(row) > 2:
+            total += len(str(row[0]))
+        else:
+            total += len(row)
+    return total
+
+# 2 つずつ取る `for a, b in zip(..)` 相当（`enumerate` の数の並び）
+fn rare_pairs(let xs: list[int]) -> int:
+    mut total = 0
+    for i, v in enumerate(xs):
+        if i % 3 == 0:
+            total += len(str(v + i))
+        else:
+            total += v
+    return total

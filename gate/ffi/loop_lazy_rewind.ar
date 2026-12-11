@@ -1,0 +1,8 @@
+# loop_lazy_rewind.ar — 周ごとに巻き戻すループが、積んだ周だけ巻き戻す（object_memory_plan.md 3-14 の ⅳ）。積まない周を挟んでも、周を
+# 越えて持つハンドルが同じ値を読めること。
+import test_modules.loop_lazy_rewind_module as m
+from ..lib.check import check_eq
+
+check_eq(m.sometimes(10), 0 * 3 + 3 * 3 + 6 * 3 + 9 + 2, "a handle kept across rounds that push nothing")
+check_eq(m.nested(5), 28, "nested loops that push in some rounds")
+check_eq(m.skipping(9), 1 + 2 + 4 + 6, "continue skips the rewind")

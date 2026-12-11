@@ -474,6 +474,9 @@ class Empty:
         };
         let stat = static_class_layout(bases, body);
         assert_eq!(stat.is_some(), cls.raw_layout.is_some(), "class {name}: static and runtime disagree");
+        if stat.is_some() {
+            assert!(static_desc_agrees(&cls, stat.as_ref(), None, body), "class {name}: the static descriptor disagrees");
+        }
         let matches = stat.as_ref().is_some_and(|s| {
             let table: Vec<(&str, u64)> = s
                 .fields
@@ -495,4 +498,180 @@ class Empty:
             ("Empty", false, false),
         ]
     );
+}
+
+/// クラスの宣言から静的に求めた欄の並び（コンパイル済みコードが使う・object_memory_plan.md 3-1 の ⅰ）が、実行時のクラスの欄の
+/// 並びと一致する（`matches_direct_desc`。番地を返すコールバックが確かめるのと同じ照合）。フィールドの型の名前が Arrow のクラスかは、
+/// 定義の時点の束縛で決まる: 前に定義したクラスは番地の欄、後に定義するクラス・trait・組み込みのクラスは `Value` の欄。
+/// raw レイアウトのクラス・フィールドを持つ trait を実装するクラスは対象外（フィールドの無い trait だけなら数だけでも欄の並び・3-4 の ⅱ）、
+/// private のフィールドを持つクラスは並びが同じでも直接の道の対象にならない。
+#[test]
+fn test_static_slot_layout_matches_runtime_class() {
+    use crate::interpreter::value::{direct_slot_field_info, static_slot_layout, FieldTypeName};
+    let src = "trait Named:
+    fn label(let self) -> str:
+        return \"n\"
+class Vec3:
+    mut x: float
+    mut y: float
+class Body:
+    mut name: str
+    mut pos: Vec3
+    mut mass: float
+    let hits: int
+    mut alive: bool
+    mut trail: list[float]
+    mut tags: dict[str, int]
+    mut later: Later
+    mut named: Named
+    mut err: ValueError
+    mut any: Any
+    mut maybe: Union[int, str]
+    const LIMIT: int = 3
+    static mut count: int = 0
+class Later:
+    mut v: Vec3
+    mut b: Body
+class OnlyValues:
+    mut a: Any
+    mut b: tuple[int, int]
+class WithTrait(Named):
+    mut name: str
+    fn label(let self) -> str:
+        return \"t\"
+class Hidden:
+    mut name: str
+    private:
+    mut secret: int
+trait HasId:
+    mut id: int
+class WithFieldTrait(HasId):
+    mut name: str
+class WithTraitNums(Named):
+    mut x: float
+    mut n: int
+class WithDefault:
+    mut n: int = 3
+    mut name: str
+";
+    let (stmts, mut interp) = prepare(src).expect("parse");
+    for stmt in &stmts {
+        interp.exec(stmt).expect("run");
+    }
+    let mut defined: Vec<String> = Vec::new();
+    let mut seen = Vec::new();
+    for st in &stmts {
+        let Stmt::ClassDef { name, bases, body, .. } = st else { continue };
+        let cls = match interp.get_val(name) {
+            Some(Value::Class(c)) => c,
+            other => panic!("expected class {name}, got {other:?}"),
+        };
+        // フィールドを持たない trait だけを実装するクラスは、基底の無いクラスと同じ並び（3-4 の ⅱ・`field_less_traits`）
+        let field_less = bases.iter().all(|b| b == "Named");
+        let stat = static_slot_layout(bases, body, field_less, |n| {
+            if defined.iter().any(|d| d == n) { FieldTypeName::ArrowClass } else { FieldTypeName::Other }
+        });
+        defined.push(name.clone());
+        if stat.is_some() {
+            assert!(static_desc_agrees(&cls, None, stat.as_ref(), body), "class {name}: the static descriptor disagrees");
+        }
+        let matches = stat.as_ref().is_some_and(|s| {
+            let table: Vec<(&str, u64)> = s
+                .fields
+                .iter()
+                .zip(&s.slots)
+                .map(|((n, m), d)| (n.as_str(), direct_slot_field_info(*d, *m)))
+                .collect();
+            cls.matches_direct_desc(name, &table)
+        });
+        seen.push((name.as_str(), stat.is_some(), matches));
+    }
+    assert_eq!(
+        seen,
+        [
+            ("Vec3", false, false),
+            ("Body", true, true),
+            ("Later", true, true),
+            ("OnlyValues", true, true),
+            ("WithTrait", true, true),
+            ("Hidden", true, false),
+            ("WithFieldTrait", false, false),
+            ("WithTraitNums", true, true),
+            ("WithDefault", true, true),
+        ]
+    );
+}
+
+/// モジュールの例外のクラス（組み込みの `Error` を実装する）の、宣言から静的に求めた記述（object_memory_plan.md 3-20 の ⅵ）が、実行時の
+/// `class` の定義が作った記述と同じ印・並び・欄の並びか（`Error` のフィールドが先・自分のフィールドの種類・既定値の印・フィールドの無い
+/// trait を一緒に実装する形）。`Error` を基に持たないクラス・フィールドを持つ trait を一緒に実装するクラスは対象外。
+#[test]
+fn test_static_exception_desc_matches_runtime_class() {
+    use crate::interpreter::value::{static_exception_desc, FieldTypeName};
+    let src = "trait Named:
+    fn label(let self) -> str:
+        return \"n\"
+trait HasId:
+    mut id: int
+class Vec3:
+    mut x: float
+class Plain(Error):
+    pass
+class WithNum(Error):
+    mut num: int
+class Rich(Error, Named):
+    let tag: str
+    mut pos: Vec3
+    mut later: Later
+    mut xs: list[float]
+    mut k: float = 1.0
+    const LIMIT: int = 3
+    fn label(let self) -> str:
+        return \"r\"
+class Later:
+    mut v: float
+class WithId(Error, HasId):
+    mut n: int
+class NotErr(Named):
+    mut n: int
+";
+    let (stmts, mut interp) = prepare(src).expect("parse");
+    for stmt in &stmts {
+        interp.exec(stmt).expect("run");
+    }
+    let mut defined: Vec<String> = Vec::new();
+    let mut seen = Vec::new();
+    for st in &stmts {
+        let Stmt::ClassDef { name, bases, body, .. } = st else { continue };
+        let Some(Value::Class(cls)) = interp.get_val(name) else { panic!("expected class {name}") };
+        let stat = static_exception_desc(bases, body, |b| b == "Named", |n| {
+            if defined.iter().any(|d| d == n) { FieldTypeName::ArrowClass } else { FieldTypeName::Other }
+        });
+        defined.push(name.clone());
+        if let Some(d) = &stat {
+            let rt = cls.desc.desc();
+            let want = (d.flags, u64::from(d.shape.inst_flags), d.shape.words as u64, d.shape.slots as u64, d.shape.ext as u64);
+            assert_eq!((rt.flags, rt.inst_flags, rt.words, rt.slots, rt.ext), want, "class {name}");
+            assert_eq!(rt.slot_list(), &d.slots[..], "class {name}");
+        }
+        seen.push((name.as_str(), stat.is_some()));
+    }
+    assert_eq!(
+        seen,
+        [("Vec3", false), ("Plain", true), ("WithNum", true), ("Rich", true), ("Later", false), ("WithId", false), ("NotErr", false)]
+    );
+}
+
+/// 宣言から静的に求めたクラスの記述（`.arc` の DLL が出す・object_memory_plan.md 3-19 の ⅲ）が、実行時の `class` の定義が作った記述と
+/// 同じ印・並び・欄の並びか。
+fn static_desc_agrees(
+    cls: &crate::interpreter::value::ClassValue,
+    raw: Option<&crate::interpreter::value::StaticRawClass>,
+    slot: Option<&crate::interpreter::value::StaticSlotClass>,
+    body: &[Stmt],
+) -> bool {
+    let Some(d) = crate::interpreter::value::static_class_desc(raw, slot, body) else { return false };
+    let rt = cls.desc.desc();
+    let want = (d.flags, u64::from(d.shape.inst_flags), d.shape.words as u64, d.shape.slots as u64, d.shape.ext as u64);
+    (rt.flags, rt.inst_flags, rt.words, rt.slots, rt.ext) == want && rt.slot_list() == &d.slots[..] && rt.agrees_with(rt.name(), cls, rt.ancestor_list())
 }

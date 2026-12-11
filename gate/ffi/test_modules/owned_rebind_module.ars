@@ -1,0 +1,50 @@
+class V:
+    mut x: float
+    mut y: float
+    fn scaled(self, k: float) -> V:
+        ...
+    fn walk(self, n: int) -> float:
+        ...
+    fn __init__(mut self, x: float, y: float) -> None:
+        ...
+
+
+class Body:
+    mut n: int
+    mut pos: V
+    fn __init__(mut self, n: int, pos: V) -> None:
+        ...
+
+
+fn make(i: int) -> V:
+    ...
+
+fn checked(i: int) -> V:
+    ...
+
+fn push_x(mut p: V, d: float) -> None:
+    ...
+
+fn rebind_ctor(n: int) -> float:
+    ...
+
+fn rebind_call(n: int) -> float:
+    ...
+
+fn rebind_self_ref(n: int) -> float:
+    ...
+
+fn rebind_method(v: V, n: int) -> float:
+    ...
+
+fn rebind_branch(c: bool) -> float:
+    ...
+
+fn rebind_child(n: int) -> float:
+    ...
+
+fn rebind_pass(n: int) -> float:
+    ...
+
+fn rebind_fail(n: int) -> float:
+    ...

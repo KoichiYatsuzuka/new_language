@@ -1,0 +1,28 @@
+# owned_construct.ar — 欄へ移す子の生成をアリーナに積まずに作るコンパイル済みの関数（object_memory_plan.md 3-10 の ⅰ）
+# 値を確かめる。作った子を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+import test_modules.owned_construct_module as m
+from ..lib.check import check_eq
+
+let s = m.make_seg(2)
+check_eq([s.a.x, s.a.y, s.b.x, s.b.y, s.tag], [1.0, 2.0, 5.0, 2.0, "t2"], "children moved into the fields")
+
+mut errs: list[str] = []
+for n in [0, 7]:
+    try:
+        let bad = m.make_seg(n)
+        errs.append(bad.tag)
+    except ZeroDivisionError as e:
+        errs.append("zero")
+    except ValueError as e:
+        errs.append(str(e))
+check_eq(errs, ["zero", "seven"], "an error after the first child was built")
+
+let w = m.make_wrap(4)
+check_eq([w.s.a.x, w.s.a.y, w.s.b.x, w.s.b.y, w.s.tag, float(w.n)], [4.0, 0.5, 0.25, 25.0, "w", 4.0], "nested children")
+try:
+    let bad = m.make_wrap(0)
+    check_eq(bad.n, -1, "unreachable")
+except ZeroDivisionError as e:
+    check_eq(1, 1, "zero in a nested child")
+
+check_eq(m.total(5), 15.0 + 228.0 + 15.0, "many constructions kept in a list")

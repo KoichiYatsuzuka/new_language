@@ -85,6 +85,10 @@ pub(crate) mod debugger;
 mod eval;
 #[path = "interpreter/exceptions.rs"]
 mod exceptions;
+#[path = "interpreter/handling.rs"]
+pub(crate) mod handling;
+#[path = "interpreter/raise_site.rs"]
+pub(crate) mod raise_site;
 #[path = "interpreter/exec/mod.rs"]
 mod exec;
 pub(crate) use exec::{collect_referenced_names, fn_own_names};
@@ -231,7 +235,7 @@ impl std::hash::Hasher for FxHasher {
     }
 }
 
-/// `FxHasher` の BuildHasher。`ScopeMap::default()` と [`ClassIdMap`] で使用する。
+/// `FxHasher` の BuildHasher。`ScopeMap::default()` と [`ClassMap`] で使用する。
 #[derive(Default, Clone, Copy)]
 pub(crate) struct FxBuildHasher;
 
@@ -243,11 +247,11 @@ impl std::hash::BuildHasher for FxBuildHasher {
     }
 }
 
-/// クラスの番号（`value::alloc_class_id`）で引く表（copy_alloc_speed_plan.md 7-10）。キーは処理系が振る番号で
-/// 利用者の入力ではないので、既定の SipHash の代わりに FxHash を使う。以前は生成のたびに 2 つの表（合成した
-/// `__init__` の計画・コンパイル済みコードが作るクラス）をこの番号で SipHash で引いていて、ハッシュの計算が
+/// クラス（型の記述の番地・`value::ClassPtr`・object_memory_plan.md 2-1）で引く表（copy_alloc_speed_plan.md 7-10）。
+/// キーは処理系が作る番地で利用者の入力ではないので、既定の SipHash の代わりに FxHash を使う。以前は生成のたびに
+/// 2 つの表（合成した `__init__` の計画・コンパイル済みコードが作るクラス）を SipHash で引いていて、ハッシュの計算が
 /// コンパイル済みの `Vec3` の生成の 5% だった。
-pub(crate) type ClassIdMap<V> = HashMap<u32, V, FxBuildHasher>;
+pub(crate) type ClassMap<V> = HashMap<value::ClassPtr, V, FxBuildHasher>;
 
 /// 名前で引く表（クラスのメンバー・大域の変数など・speed_plan.md 2-16）。以前は既定の SipHash で、短い名前 1 つに 15〜20 ns かかり、
 /// trait の受け手の呼び出し・演算子のメソッド・enum のメンバー・例外の 1〜2 割を占めていた。
@@ -577,10 +581,9 @@ pub struct Interpreter {
     /// ⚠ 読み込み済みのモジュールをもう一度 `import` したとき、その `import` 文の本体に置かれた
     ///   具体化（展開器が置く）をモジュールの大域で定義するのに使う（`exec_module`）。
     pub(self) module_globals_ids: HashMap<(String, PathBuf), u32>,
-    /// ファイル名 → ソース行リスト のマップ（トレースバックのコンテキスト抽出用）。
+    /// ファイル名 → ソース行リスト のマップ（デバッガの表示用）。送出の箇所の文脈は `raise_site` のスレッドの状態が持つ
+    /// （object_memory_plan.md 3-20 の ⅷ・以前の欄 `raise_texts` もそこへ移した）。
     pub(self) source_map: HashMap<String, Vec<String>>,
-    /// 送出の箇所のファイル名の値と、行ごとの前後の 5 行（`raise_site_texts`・speed_plan.md 2-28）。
-    pub(self) raise_texts: std::cell::RefCell<HashMap<std::sync::Arc<str>, (Value, HashMap<usize, crate::shared_text::SharedText>)>>,
     /// 関数名のコールスタック（一般の道の呼び出しとジェネレータの再開だけ）。関数実行前後で push / pop される。
     /// 2 つ目は積んだときの `vm_frames.len()`（それより上の段は、この名前より内側の呼び出し）。
     ///
@@ -601,18 +604,16 @@ pub struct Interpreter {
     pub(crate) evaled_pool: Vec<Vec<(Option<String>, Value, bool)>>,
     /// `except` ブロック内で処理中の例外（裸の `raise` で再 raise するために保持）。
     pub(self) current_exception: Option<RaisedError>,
-    /// 今処理している例外（`except` の本体・`finally` の例外の道の中・known_bugs.md #63）: `raise` だけの文と、どの `except` にも
-    /// 合わなかったとき・`finally` の後の送出し直しがこれを使う。内側で別の例外を処理したら、終わりに戻す（CPython の例外の状態の積み重ねと同じ）。
-    pub(self) handled: Option<Box<RaisedError>>,
-    /// `handled` の外側で処理していた例外（処理に入るたびに積み、抜けるときに戻す。VM のフレームとコンパイル済みコードで共通）。
-    pub(self) handling: Vec<Option<Box<RaisedError>>>,
+    // ⚠ 今処理している例外とその外側の積み（以前の `handled` / `handling`）は、スレッドの実行時の状態へ移した
+    //   （`handling::begin_handling` など・object_memory_plan.md 3-20 の ⅶ）。
     /// 生存している**中断可能な**ジェネレータ（bug_fix.md B13 段階 D）。
     ///
     /// プログラム終了時に残っているものを `close()` して `finally` を走らせるために持つ。
     /// ⚠⚠ **`Drop` からは閉じられない**（`&mut Interpreter` を持てず、エラーも返せず、
     /// VM が借用中に再入する危険がある）ので、明示的な掃除口が要る。
-    /// ⚠ `Weak` なので、既に落ちたものは自然に無効になる。伸長のたびに死んだ参照を掃く。
-    pub(self) live_generators: Vec<std::rc::Weak<RefCell<GeneratorState>>>,
+    /// ⚠ 行は番地だけなので寿命を延ばさない。既に捨てたものは 0 になる。伸長のたびに空の行を掃く。
+    /// ⚠ 行は塊の番地（`GenLink` が本体を捨てると 0 にする・object_memory_plan.md 2-10 の ⅳ）。以前は `Weak`。
+    pub(self) live_generators: Vec<Rc<std::cell::Cell<usize>>>,
     /// モジュールキャッシュ: (lang, 解決済みパス) → ロード状態。
     /// 循環 import 検出と重複ロード防止に使用する。
     pub(self) module_cache: HashMap<(String, PathBuf), ModuleState>,
@@ -716,11 +717,11 @@ pub struct Interpreter {
     /// 読み込んだ DLL。⚠ `Arc` なのは、DLL の中のメモリを指す `Ptr`（3-2）が DLL を生かしておくため
     /// （`PtrHandle` の `lib`。インタプリタより長く残った `Ptr` が解放関数を呼ぶ）。
     pub(self) native_libs: HashMap<PathBuf, std::sync::Arc<NativeLibWrapper>>,
-    /// コンパイル済みコードが生成したクラス（`class_id` → クラス）。生成の呼び出し箇所ごとのセル（DLL の中・プロセスに
-    /// 1 つ）には `class_id` だけを入れ、クラスはインタープリタごとのこの表から引く（native_object_access_plan.md 10-2）。
-    /// ⚠ セルに表の添字を入れないのは、非同期タスクのワーカーが別のインタープリタで同じ DLL を使うため（`class_id` は
-    ///   プロセス全体で一意で、ワーカーへの複製も同じ番号を保つ）。ワーカーの表は空から始まり、最初は名前で引いて埋める。
-    pub(self) native_classes: ClassIdMap<Rc<ClassValue>>,
+    /// コンパイル済みコードが生成したクラス（記述の番地 → クラス）。生成の呼び出し箇所ごとのセル（DLL の中・プロセスに
+    /// 1 つ）には記述の番地（`ClassPtr::addr`）だけを入れ、クラスはインタープリタごとのこの表から引く（native_object_access_plan.md 10-2）。
+    /// ⚠ セルに表の添字を入れないのは、非同期タスクのワーカーが別のインタープリタで同じ DLL を使うため（記述は
+    ///   プロセス全体で一意で、ワーカーへの複製も同じ記述を指す）。ワーカーの表は空から始まり、最初は名前で引いて埋める。
+    pub(self) native_classes: ClassMap<Rc<ClassValue>>,
     /// 読むだけの関数の名前（`crate::readonly_fns`・copy_alloc_speed_plan.md 4-1）。型検査のあとで `main` が入れる。
     /// 入れていなければ空（どの関数も読むだけとみなさない＝今までどおり複製する）。
     pub(crate) readonly_fns: Rc<crate::readonly_fns::ReadonlyFns>,
@@ -783,7 +784,7 @@ impl Interpreter {
     /// 戻り値: 初期化済みの `Interpreter` インスタンス
     pub fn new() -> Self {
         // EventLoop シングルトンを生成してグローバルスコープに登録する。
-        let el_data = Rc::new(RefCell::new(event_loop::EventLoopData::new()));
+        let el_data = crate::interpreter::value::EventLoopRef::from_data(event_loop::EventLoopData::new());
         // ⚠ 組み込みの並びは `builtin_global_scope` 1 か所（モジュールの大域も同じものから作る）。
         let global = Self::builtin_global_scope(&Value::EventLoop(el_data.clone()));
 
@@ -818,13 +819,10 @@ impl Interpreter {
             meta_prelude: Vec::new(),
             module_globals_ids: HashMap::new(),
             source_map: HashMap::new(),
-            raise_texts: Default::default(),
             call_stack: Vec::new(),
             call_name_pool: Vec::new(),
             evaled_pool: Vec::new(),
             current_exception: None,
-            handled: None,
-            handling: Vec::new(),
             live_generators: Vec::new(),
             module_cache: HashMap::new(),
             error_args: None,
@@ -843,14 +841,15 @@ impl Interpreter {
             trait_field_access: HashMap::new(),
             trait_field_order: {
                 // Error trait のフィールド順序を登録: サブクラス定義時に build_field_index が参照する
+                // ⚠ 並びは `value::ERROR_TRAIT_FIELDS`（生成コードが例外のクラスの記述を静的に求めるのと同じ・object_memory_plan.md 3-20 の ⅵ）
                 let mut m = HashMap::new();
-                m.insert("Error".to_string(), vec![
-                    ("message".to_string(), false, "str".to_string()),
-                    ("code_context".to_string(), false, "str".to_string()),
-                    ("file".to_string(), false, "str".to_string()),
-                    ("line".to_string(), false, "int".to_string()),
-                    ("col".to_string(), false, "int".to_string()),
-                ]);
+                m.insert(
+                    "Error".to_string(),
+                    crate::interpreter::value::ERROR_TRAIT_FIELDS
+                        .iter()
+                        .map(|(n, t)| (n.to_string(), false, t.to_string()))
+                        .collect(),
+                );
                 m
             },
             protocol_required_members: Self::builtin_protocol_members(),
@@ -859,7 +858,7 @@ impl Interpreter {
             meta_decls: std::collections::HashMap::new(),
             meta_prefix: Rc::new(RefCell::new(Vec::new())),
             native_libs: HashMap::new(),
-            native_classes: ClassIdMap::default(),
+            native_classes: ClassMap::default(),
             readonly_fns: Rc::new(crate::readonly_fns::ReadonlyFns::default()),
             pending_disjoint: (0, 0),
             dbg: debugger::DebugState::default(),
@@ -942,7 +941,7 @@ impl Interpreter {
         }
         self.scopes[0].insert(
             "args".to_string(),
-            Var::new(Value::Dict(Rc::new(RefCell::new(dict))), false),
+            Var::new(Value::Dict(crate::interpreter::DictRef::new(dict)), false),
         );
     }
 
@@ -1067,8 +1066,8 @@ impl Interpreter {
     pub fn add_source_text(&mut self, filename: &str, content: &str) {
         let lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
         self.source_map.insert(filename.to_string(), lines);
-        // 送出の箇所の文脈の覚えも作り直す（同じ名前で読み直す REPL など・speed_plan.md 2-28）
-        self.raise_texts.get_mut().remove(filename);
+        // 送出の箇所の文脈（覚えは作り直す: 同じ名前で読み直す REPL など・speed_plan.md 2-28）
+        raise_site::add_source(filename, content);
     }
 
     /// 現在伝播中の例外をインタープリタから取り出す（トップレベルのエラーハンドリング用）。
@@ -1082,8 +1081,13 @@ impl Interpreter {
     ///   他のジェネレータの `finally` が走らなくなる（CPython も同じ扱い）。
     pub fn close_all_generators(&mut self) {
         let pending: Vec<_> = std::mem::take(&mut self.live_generators);
-        for weak in pending.into_iter().rev() {
-            let Some(rc) = weak.upgrade() else { continue };
+        for link in pending.into_iter().rev() {
+            let addr = link.get();
+            if addr == 0 {
+                continue;
+            }
+            // SAFETY: 行が 0 でないのは本体を捨てていない塊（生きているか、ほかのスレッドで最後の参照を捨てて中身を残した塊）
+            let rc = unsafe { crate::interpreter::value::GenRef::from_addr(addr) };
             // 既に枯渇しているものは `gen_close` が何もしない。
             if let Err(e) = self.gen_close(&rc) {
                 eprintln!("Warning: error while closing a generator at exit: {e}");
@@ -1233,7 +1237,7 @@ impl Interpreter {
         } else {
             None
         };
-        Some(Value::Meta(Rc::new(crate::interpreter::value::MetaValue {
+        Some(Value::Meta(crate::interpreter::value::ShRc::new(crate::interpreter::value::MetaValue {
             kind,
             name: name.to_string(),
             decl,
@@ -1379,8 +1383,8 @@ impl Interpreter {
         match &raised.exception {
             Value::Instance(inst_rc) => {
                 let inst = inst_rc.borrow();
-                let class_name = inst.class.name.clone();
-                let message = inst.class.field_index.get("message").and_then(|&idx| {
+                let class_name = inst.class().name.clone();
+                let message = inst.class().field_index.get("message").and_then(|&idx| {
                     inst.field_value(idx).map(|v| match v {
                         Value::Str(s) => s.to_string(),
                         Value::Int(n) => n.to_string(),

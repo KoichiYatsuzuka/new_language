@@ -217,37 +217,35 @@ fn protocol_return_values() {
 #[test]
 fn lists_and_bytes_as_protocol_arguments() {
     use super::super::Value;
-    use std::cell::RefCell;
-    use std::rc::Rc;
     let elem = |a: &PtrProtocolArg| unsafe { std::ffi::CStr::from_ptr(a.raw.elem_type) }.to_str().unwrap().to_string();
-    let a = protocol_arg(&Value::List(Rc::new(RefCell::new(vec![Value::Int(1), Value::Int(-2)]))), false).unwrap();
+    let a = protocol_arg(&Value::List(crate::interpreter::ListRef::new(vec![Value::Int(1), Value::Int(-2)])), false).unwrap();
     assert_eq!((elem(&a).as_str(), a.raw.length, a.raw.flags), ("int64", 2, PTR_FLAG_CONST));
     assert!(a.raw.release.is_none(), "Arrow keeps the memory; the library must not free it");
     let xs = unsafe { std::slice::from_raw_parts(a.raw.address as usize as *const i64, 2) };
     assert_eq!(xs, &[1, -2]);
-    let f = protocol_arg(&Value::List(Rc::new(RefCell::new(vec![Value::Float(0.5)]))), false).unwrap();
+    let f = protocol_arg(&Value::List(crate::interpreter::ListRef::new(vec![Value::Float(0.5)])), false).unwrap();
     assert_eq!(elem(&f), "float64");
     let b = protocol_arg(&Value::bytes(b"hi".to_vec()), false).unwrap();
     assert_eq!((elem(&b).as_str(), b.raw.length), ("uint8", 2));
     // 型の決まらないもの・書き戻せないもの
-    let empty = Value::List(Rc::new(RefCell::new(vec![])));
+    let empty = Value::List(crate::interpreter::ListRef::new(vec![]));
     assert!(protocol_arg(&empty, false).err().unwrap().contains("empty list"));
-    let mixed = Value::List(Rc::new(RefCell::new(vec![Value::Int(1), Value::Float(2.0)])));
+    let mixed = Value::List(crate::interpreter::ListRef::new(vec![Value::Int(1), Value::Float(2.0)]));
     assert!(protocol_arg(&mixed, false).err().unwrap().contains("element 1"));
     assert!(protocol_arg(&Value::bytes(b"x".to_vec()), true).err().unwrap().contains("mut list"));
     // 書き込み用: C が書いた中身を list へ戻す
-    let list = Rc::new(RefCell::new(vec![Value::Int(1), Value::Int(2)]));
+    let list = crate::interpreter::ListRef::new(vec![Value::Int(1), Value::Int(2)]);
     let w = protocol_arg(&Value::List(list.clone()), true).unwrap();
     unsafe { *(w.raw.address as usize as *mut i64).add(1) = 40 };
     w.finish();
-    assert!(matches!(list.borrow()[1], Value::Int(40)));
+    assert!(matches!(list.borrow().value_at(1), Value::Int(40)));
 }
 
 /// 宣言から要素の型が分かる呼び出し（cs-dll の配列・5-5）は、空の list を宣言の要素型の長さ 0 にする。
 #[test]
 fn empty_list_takes_the_declared_element_type() {
     use super::super::Value;
-    let empty = Value::List(std::rc::Rc::new(std::cell::RefCell::new(vec![])));
+    let empty = Value::List(crate::interpreter::ListRef::new(vec![]));
     let a = protocol_arg_declared(&empty, false, "int32").unwrap();
     let elem = unsafe { std::ffi::CStr::from_ptr(a.raw.elem_type) }.to_str().unwrap().to_string();
     assert_eq!((elem.as_str(), a.raw.length), ("int32", 0));
@@ -309,4 +307,49 @@ fn reads_c_struct_fields_with_pointers() {
     assert!(matches!(v[4], Value::Bool(true)), "{:?}", v[4]);
     // 足りないバイト列は誤り（読み越さない）
     assert!(unsafe { read_c_struct_fields(&bytes[..8], &layout) }.is_err());
+}
+
+/// 数の並び（`f64` / `i64`）の `list` は写さずに要素の領域の番地を渡し、呼び出しが終わるまで借りておく（object_memory_plan.md
+/// 2-8 の ⅱ）。C が書いた中身はそのまま要素になる。同じ `list` を書ける引数と重ねて渡したとき・ハンドル経路の読むだけの引数は
+/// 写す道へ回す。
+#[test]
+fn numeric_lists_are_passed_without_copying() {
+    use super::super::Value;
+    use crate::ast::ListElemKind;
+    let packed = |vals: Vec<Value>, kind| crate::interpreter::ListRef::from_data(crate::interpreter::ListData::packed(vals, kind));
+    let floats = packed(vec![Value::Float(0.5), Value::Float(1.5)], ListElemKind::F64);
+    let data = floats.borrow().num_data_ptr().unwrap() as u64;
+    let r = protocol_arg(&Value::List(floats.clone()), false).unwrap();
+    assert_eq!((r.raw.address, r.raw.length, r.raw.flags), (data, 2, PTR_FLAG_CONST));
+    assert!(floats.try_borrow().is_ok(), "reading is still allowed");
+    assert!(floats.try_borrow_mut().is_err(), "the list cannot grow while C holds its address");
+    r.finish();
+    assert!(floats.try_borrow_mut().is_ok(), "the borrow ends with the call");
+
+    let ints = packed(vec![Value::Int(1), Value::Int(2)], ListElemKind::I64);
+    let idata = ints.borrow().num_data_ptr().unwrap() as u64;
+    let w = protocol_arg(&Value::List(ints.clone()), true).unwrap();
+    assert_eq!(w.raw.address, idata);
+    assert!(ints.try_borrow().is_err(), "written by C: no reads either");
+    unsafe { *(w.raw.address as usize as *mut i64).add(1) = 40 };
+    w.finish();
+    assert!(matches!(ints.borrow().value_at(1), Value::Int(40)));
+    assert_eq!(ints.borrow().kind(), ListElemKind::I64);
+
+    // 同じ list を書ける引数と重ねて渡す: 2 つ目は写す
+    let first = protocol_arg(&Value::List(ints.clone()), true).unwrap();
+    let second = protocol_arg(&Value::List(ints.clone()), false).unwrap();
+    assert_ne!(first.raw.address, second.raw.address);
+    // C が書きうる引数として 2 度渡すのは誤り（書き戻しが前の引数の借用とぶつかる）
+    let twice = protocol_arg(&Value::List(ints.clone()), true);
+    assert!(twice.as_ref().is_err_and(|e| e.contains("two `ArPtrProtocol*` arguments")), "{:?}", twice.err());
+    drop((first, second));
+    assert!(ints.try_borrow_mut().is_ok(), "the borrow ends with the call");
+    let again = protocol_arg(&Value::List(ints.clone()), true).unwrap();
+    assert_eq!(again.raw.address, idata, "written directly again after the earlier call");
+    drop(again);
+    // ハンドル経路の読むだけの引数は写す（最外の呼び出しまで生きるので借りたままにしない）
+    let h = protocol_arg_handle(&Value::List(floats.clone()), false).unwrap();
+    assert_ne!(h.raw.address, data);
+    assert!(floats.try_borrow_mut().is_ok());
 }

@@ -1,0 +1,83 @@
+# tagged_field_slots.ar — 型の決まらないフィールドの札つきの 16 バイトの欄（object_memory_plan.md D-13・3-6 の ⅱ）
+# `Any`・Union・タプルなどのフィールドは、札（`None` / `int` / `float` / `bool` / `str` / `list` / `dict` / インスタンス / 箱入り）と中身の
+# 2 語に置く。どの種類の値も入れ替えながら読み書き・写し・凍らせ・比べられ、タスクへ送った写しも読めること。
+from ...lib.check import check_eq
+
+class Leaf:
+    mut v: int
+
+    fn __str__(let self) -> str:
+        return "Leaf(" + str(self.v) + ")"
+
+class Bag:
+    mut a: Any
+    mut u: Union[int, str, None]
+    mut t: tuple[int, str]
+
+fn describe(let x: Any) -> str:
+    return type(x).__name__ + ":" + str(x)
+
+# 札の種類を全部通す（箱入り: タプル・複素数・関数・集合）
+fn kinds() -> list[str]:
+    mut b = Bag(None, 1, (1, "a"))
+    mut seen: list[str] = []
+    let values: list[Any] = [None, 7, -2.5, True, "é", [1, 2], {"k": 1}, Leaf(3), (4, "t"), 1 + 2j, {5}]
+    for v in values:
+        b.a = v
+        seen.append(describe(b.a))
+    b.a = len
+    seen.append(str(b.a("abc")))
+    return seen
+
+check_eq(kinds(), ["NoneType:None", "int:7", "float:-2.5", "bool:True", "str:é", "list:[1, 2]", "dict:{'k': 1}",
+                   "Leaf:Leaf(3)", "tuple:(4, 't')", "complex:(1+2j)", "set:{5}", "3"], "every kind of value")
+
+# 中身の書き換え・`+=`（数・文字列・リスト）
+fn update() -> list[Any]:
+    mut b = Bag(0, 1, (1, "a"))
+    for i in range(3):
+        b.a += i
+    mut s = Bag("x", "u", (1, "a"))
+    s.a += "y"
+    mut items = Bag([1], None, (2, "b"))
+    items.a += [2]
+    items.a[0] = 10
+    b.t = (b.t[0] + 1, b.t[1] + "!")
+    return [b.a, s.a, items.a, b.t]
+
+check_eq(update(), [3, "xy", [10, 2], (2, "a!")], "updates in place and rebinding")
+
+# 写しは欄ごとに写し、元と共有しない（`mut` の束縛は深い写し）
+fn copies() -> list[Any]:
+    mut b = Bag([1, 2], 5, (1, "a"))
+    mut c = b
+    c.a[0] = 7
+    c.u = None
+    mut e = Bag({"k": [1]}, None, (2, "b"))
+    mut f = e
+    f.a["k"][0] = 8
+    return [b.a, c.a, b.u, c.u, e.a, f.a]
+
+check_eq(copies(), [[1, 2], [7, 2], 5, None, {"k": [1]}, {"k": [8]}], "copies do not share")
+
+# 等しさ・凍らせた値・その写し
+fn freezing() -> list[Any]:
+    let x = Bag("s", 2, (3, "c"))
+    let y = Bag("s", 2, (3, "c"))
+    mut z = x.copy()
+    z.a = 1.5
+    return [x == y, x == z, z.a, x.a]
+
+check_eq(freezing(), [True, False, 1.5, "s"], "equality, frozen values and their copies")
+
+# 非同期タスクへ送った写しが全部の欄を読める
+fn in_task() -> str:
+    let b = Bag({"k": [1, 2]}, "u", (9, "z"))
+    mut mng = AsyncManager(num_thread=1)
+    mng <- async->str:
+        block_return str(b.a) + "|" + str(b.u) + "|" + str(b.t)
+    mng.wait_for_finish()
+    return mng.results[0] mustbe str
+
+check_eq(in_task(), "{'k': [1, 2]}|u|(9, 'z')", "a copy sent to a task")
+print("ok")

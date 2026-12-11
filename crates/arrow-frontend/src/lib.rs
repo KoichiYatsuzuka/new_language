@@ -67,6 +67,9 @@ pub mod rs_crate;
 // 文字列の値の中身（AST の文字列リテラルとインタープリタの `Value::Str`・speed_plan.md 2-32）
 #[path = "../../../src/shared_text.rs"]
 pub mod shared_text;
+// 診断 `obj_census`（object_memory_plan.md 3-8）。`shared_text` と評価コアが数える。拡張では feature を立てないので何もしない
+#[path = "../../../src/obj_census.rs"]
+pub mod obj_census;
 #[path = "../../../src/lexer/mod.rs"]
 pub mod lexer;
 #[path = "../../../src/parser/mod.rs"]

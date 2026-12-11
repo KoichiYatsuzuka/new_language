@@ -1,8 +1,6 @@
 // value/objects.rs — モジュール・Python 相互運用・ファイル I/O 型: PyObjHandle / NamespaceData / ModuleState / FileOpenModeRust / ByteModeRust / FileData。
 
-use {
-    std::collections::HashMap, std::rc::Rc,
-};
+use std::collections::HashMap;
 use super::*;
 
 
@@ -73,6 +71,10 @@ impl std::fmt::Debug for PyObjHandle {
 /// `m.ClassName()` のように `.` でメンバにアクセスする。
 #[derive(Debug, Clone)]
 pub struct NamespaceData {
+    /// 名前空間ごとに振る番号（呼び出しの場所・型の名前の束縛の覚え〔`Chunk::ns_fns`・`type_test::Binding`〕の鍵）。
+    /// ⚠ 以前は覚えに `Weak<NamespaceData>` を持ち、番地の使い回しを防いでいた。名前空間を印を持てる参照（`ShRc`・弱い参照
+    ///   なし）にしたので番号にした（object_memory_plan.md 2-10 の ⅳ）。
+    pub id: NsId,
     /// モジュール名（エラーメッセージに使用）
     pub name: String,
     /// メンバ名 → 値のマップ
@@ -87,11 +89,41 @@ pub struct NamespaceData {
     pub live: Option<NsLive>,
 }
 
+/// 名前空間の番号（[`NamespaceData::id`]）。作るたびと写すたびに新しい番号（使い回さない）。
+///
+/// 例: `NamespaceData { id: Default::default(), name, members, live: None }`
+#[derive(Debug, PartialEq, Eq)]
+pub struct NsId(u64);
+
+impl NsId {
+    /// 番号の値（覚えの鍵）。
+    #[inline]
+    pub fn get(&self) -> u64 {
+        self.0
+    }
+}
+
+impl Default for NsId {
+    /// 新しい番号。
+    fn default() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        NsId(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+impl Clone for NsId {
+    /// 写した名前空間は別の名前空間（新しい番号）。
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 /// 名前空間のメンバーのうち、**読むたびに元から引く**もの（[`NamespaceData::live`]）。
 #[derive(Debug, Clone)]
 pub enum NsLive {
     /// Arrow のモジュールの `mut` の名前（フェーズ10 10-11）: `(大域の添字, 名前の集合)`。
-    Globals(u32, Rc<std::collections::HashSet<String>>),
+    /// ⚠ 名前の集合は `Arc`（名前空間を共有中の容器に入れると、ほかのスレッドで写し・捨てる・object_memory_plan.md 2-10 の ⅳ）。
+    Globals(u32, std::sync::Arc<std::collections::HashSet<String>>),
     /// `import[py]` のモジュール（pandas_import_plan.md の 1-4）: CPython のモジュールそのもの。どのメンバーも読むたびに
     /// `getattr` して Arrow の値にする（`py_getattr`・インスタンスの属性と同じ）。
     /// ⚠ 以前は import の時点の写し（`members`）を Python のオブジェクトのまま返していた。`sys.version` が Arrow の `str`
@@ -108,7 +140,7 @@ pub enum ModuleState {
     /// 現在ロード中（循環 import 検出用）
     Loading,
     /// ロード済み
-    Loaded(Rc<NamespaceData>),
+    Loaded(crate::interpreter::value::ShRc<crate::interpreter::value::NamespaceData>),
 }
 
 
@@ -165,6 +197,9 @@ pub struct FileData {
     pub file_handle: Option<std::fs::File>,
     /// 非同期タスクへ送った複製（7-19）。使うとエラー（`async_mgr::ensure_attached`）。
     pub detached: bool,
+    /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときに印を立てたスレッドが
+    /// 書く。ほかのスレッドが使うと誤り（object_memory_plan.md 2-10 の ⅳ）。
+    pub(crate) owner: u64,
     /// Python の形（`open(path, "w")`）で開いたときのモードの文字列（python_builtins_plan.md のタスク 5-4）。
     ///
     /// `Some` のファイルだけ `read()` / `write()` を CPython の意味にする（終わりの `read()` は `""`・`read(n)`・
@@ -187,6 +222,7 @@ impl FileData {
             is_closed: true,
             file_handle: None,
             detached: true,
+            owner: 0,
             py_mode: self.py_mode.clone(),
         }
     }

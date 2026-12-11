@@ -192,7 +192,12 @@ impl TypeChecker {
                         && !self.mentions_type_param(&declared)
                     {
                         let ctx = format!("variable `{name}`");
-                        if !self.with_anchor_at(value, |c| c.check_expected(&rhs_ty, &declared, false, &ctx)) {
+                        // 右辺がリストのリテラル・内包なら、作る並びの種類を変数の型で決める（`xs = []`・2-4 の ②）
+                        crate::type_check::infer::note_list_kind(value, &declared);
+                        // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
+                        if !self.with_anchor_at(value, |c| c.check_expected(&rhs_ty, &declared, false, &ctx))
+                            && !self.accept_as_base(value, &rhs_ty, &declared)
+                        {
                             self.report_error_at(value, StaticTypeError {
                                 kind: TypeErrorKind::VarTypeMismatch {
                                     name: name.clone(),
@@ -404,7 +409,7 @@ impl TypeChecker {
                 // ⚠ 値としての**直接の自己参照フィールド**を禁止する（D37 / タスク 0-6）。
                 //   `let next: Node` は無限階層構造になる（C の `struct S { S s; }` と同じ）。
                 //   ⚠ **`Option[Node]` / `list[Node]` は許可**。インスタンスは実行時ポインタ
-                //     （`Value::Instance(Rc<RefCell<InstanceData>>)`）なので無限にならず、
+                //     （`Value::Instance(InstRef)`）なので無限にならず、
                 //     連結リストや木が書ける。⇒ 型注釈が**クラス名そのもの**のときだけ弾く。
                 //   ⚠ 相互再帰（`A.b: B` と `B.a: A`）は同じ理由で不正だが、クラスを跨ぐ
                 //     循環検査が要るので**ここでは見ていない**（D37 は直接の自己参照のみ）。
@@ -485,7 +490,17 @@ impl TypeChecker {
             // --- ジャンプ文 ---
             Stmt::Return(expr, _) => {
                 if let Some(e) = expr {
-                    let got = self.infer(e);
+                    let mut got = self.infer(e);
+                    // 戻り値がリストのリテラル・内包なら、作る並びの種類を戻り値の型で決める（`return []`・2-4 の ②）
+                    if let Some(ret) = self.state.current_fn_return().cloned() {
+                        crate::type_check::infer::note_list_kind(e, &ret);
+                        // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
+                        if !self.types_compatible(&got, &ret, crate::type_check::type_utils::Site::Other) {
+                            if self.accept_as_base(e, &got, &ret) {
+                                got = ret.clone();
+                            }
+                        }
+                    }
                     // 不一致は戻り値の式を指す（3-3）。
                     self.with_anchor_at(e, |c| c.check_return_type(&got));
                 }
@@ -505,7 +520,7 @@ impl TypeChecker {
                 let got = self.infer(expr);
                 let expected = self.state.block_expr_expected().cloned();
                 // 不一致は値の式を指す（3-3）。錨が無ければ文の位置（＝`block_return`）。
-                self.with_anchor_at(expr, |c| c.check_block_expr_value(&got, expected, "block_return", None));
+                self.with_anchor_at(expr, |c| c.check_block_expr_value(expr, &got, expected, "block_return", None));
             }
             // ⚠ `loop_yield` は `for`/`while` 式のものでジェネレータとは別物。制限しない。
             Stmt::LoopYield(expr, _) => {
@@ -522,7 +537,7 @@ impl TypeChecker {
                     Some(InferredType::ListOf(elem)) => Some((**elem).clone()),
                     _ => None,
                 };
-                self.with_anchor_at(expr, |c| c.check_block_expr_value(&got, expected, "loop_yield", None));
+                self.with_anchor_at(expr, |c| c.check_block_expr_value(expr, &got, expected, "loop_yield", None));
             }
             Stmt::Yield(expr, _) => {
                 // ⚠⚠ `yield` は **`gen` 本体の直下だけ**（bug_fix.md B13）。
@@ -537,7 +552,7 @@ impl TypeChecker {
                 //    照合先は `check_gen_def` が `current_fn_return` へ入れた要素型。
                 let got = self.infer(expr);
                 let expected = self.state.current_fn_return().cloned();
-                self.with_anchor_at(expr, |c| c.check_block_expr_value(&got, expected, "yield", None));
+                self.with_anchor_at(expr, |c| c.check_block_expr_value(expr, &got, expected, "yield", None));
             }
 
             // --- クラスフィールド宣言 ---
@@ -574,8 +589,13 @@ impl TypeChecker {
                         && !self.mentions_type_param(&ty)
                     {
                         let ctx = format!("default value of field `{name}` of `{class_name}`");
+                        // 既定値がリストのリテラル・内包なら、作る並びの種類をフィールドの型で決める（2-4 の ②）
+                        crate::type_check::infer::note_list_kind(expr, &ty);
                         // 不一致は既定値の式を指す（3-3）。
-                        if !self.with_anchor_at(expr, |c| c.check_expected(&got, &ty, false, &ctx)) {
+                        // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
+                        if !self.with_anchor_at(expr, |c| c.check_expected(&got, &ty, false, &ctx))
+                            && !self.accept_as_base(expr, &got, &ty)
+                        {
                             self.report_error_at(expr, StaticTypeError {
                                 kind: TypeErrorKind::FieldTypeMismatch {
                                     field_name: name.clone(),

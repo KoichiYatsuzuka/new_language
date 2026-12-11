@@ -1,17 +1,19 @@
-// shared_text.rs — 文字列の値（`Value::Str`・`Expr::Str`）の中身（speed_plan.md 2-32）。
+// shared_text.rs — 文字列の値（`Value::Str`・`Expr::Str`）の中身（speed_plan.md 2-32・object_memory_plan.md D-11 / 3-6）。
 //
-// `Rc<str>` と同じく、16 バイトの頭（参照の数など）の後ろに中身を置く、書き換えられない文字列。違うのは**中身の後ろに余白を
-// 持てる**こと。`s + x`（[`SharedText::append`]）は、`s` がちょうど書いた所の終わりで終わっていて余白が足りれば、余白へ書き足し、
-// 同じ箱を長い長さで指す値を返す（確保も写しも無い）。箱の中の書いた部分は二度と変わらず、値は自分の長さまでしか見ないので、
-// 同じ箱を指す古い値の中身は変わらない。
+// `Rc<str>` と同じく、16 バイトの頭（参照の数・書いた長さ・入る長さ）の後ろに中身を置く、参照を数える文字列。値は箱の番地だけ
+// （8 バイト）で、長さは箱の頭の書いた長さ（`used`）。違うのは**中身の後ろに余白を持てる**こと: 持ち主が自分の値を結果で置き換える
+// 連結（`s += x` / `s = s + x`・[`SharedText::push_replacing`]・[`SharedText::join_as`]）は、箱を指す値がその持ち主の 1 つだけ（参照の数が 1）で余白が足りれば、
+// 余白へ書き足して箱の長さを伸ばす（確保も写しも無い・CPython の形）。ほかの連結（[`SharedText::join`]）はいつも新しい箱に作る
+// （`head` の持ち主が古い値を持ち続けるので、箱の長さを伸ばせない）。
 //
-// ⚠ 「参照が 1 つなら元の領域を伸ばす」（CPython の形）にはできない。コンパイル済みコードは `let t = s` を持ち手の共有で
-//   済ませ、参照の数を増やさない（`sound_plain`）。試作では `s += "d"` で `t` まで変わった。
+// ⚠ 参照の数に入らない写しが箱を見ている間は、その箱を伸ばしてはいけない（見る値の長さまで変わる）。参照の数に入らない写しは、生成コードが
+//   アリーナの同じ欄をハンドルで共有する形（`let t = s`・引数・`sound_plain`）、仮引数の置き場が借りる形（field 153・`%_bpa`）、
+//   `ElemRef::view`、連結の部分の種類 4（欄・置き場の番地）だけで、どれも置き換える連結の先頭（伸ばす箱）にならない
+//   （object_memory_plan.md 3-13 の ⅴ）。2-5 の試作は、ハンドルを共有したまま参照の数で伸ばしたので `s += "d"` で `t` まで変わった。
 //
-// ⚠ 参照の数も書いた長さも原子的でない。スレッドへ送る値は必ず作り直す（`Value::deep_clone`・`template_subst::unshare_stmts`）。
-//   `mut` の変数の値は共有したままタスクへ送るので（ffi_value_exchange_plan.md 7-20）、**タスクが 1 つでも走っている間は余白へ
-//   書き足さない**（`no_live_tasks`・copy_alloc_speed_plan.md D-8 と同じ条件）。書き足すと、2 つのタスクが同じ文字列に別々の
-//   文字列を足しただけで（どちらも読むだけ）、同じ余白へ書き合って結果が壊れる。
+// ⚠ 参照の数は、共有中の bit（[`TEXT_SHARED`]）が立った箱だけ原子的。印の無い値はスレッドへ送るとき作り直す（`Value::deep_clone`・
+//   `template_subst::unshare_stmts`）。`mut` の変数の値は共有したままタスクへ送るので（ffi_value_exchange_plan.md 7-20）、**タスクが 1 つでも
+//   走っている間は余白へ書き足さない**（`no_live_tasks`・copy_alloc_speed_plan.md D-8 と同じ条件）。
 
 use std::alloc::{alloc, dealloc, handle_alloc_error, Layout};
 use std::cell::Cell;
@@ -67,8 +69,8 @@ impl TextWriter<'_> {
 
 /// 箱の頭。後ろに `capacity` バイトの中身が続く。
 ///
-/// - `refs`（`Cell<usize>`）: この箱を指す [`SharedText`] の数
-/// - `used`（`Cell<u32>`）: 書いた長さ。ここまでの中身は変わらない
+/// - `refs`（`Cell<usize>`）: この箱を指す [`SharedText`] の数（最上位の bit は共有中の印 [`TEXT_SHARED`]）
+/// - `used`（`Cell<u32>`）: 書いた長さ = 値の長さ（D-11）。伸ばすのは参照の数が 1 の持ち主の置き換えだけ（このファイルの先頭）
 /// - `capacity`（`u32`）: 入る長さ
 #[repr(C)]
 struct TextHead {
@@ -79,17 +81,31 @@ struct TextHead {
 
 const HEAD_BYTES: usize = std::mem::size_of::<TextHead>();
 
+/// 生成コード（ネイティブ codegen の `@_ar_text_len` など）が `str` の欄・置き場（`SharedText` の番地）から長さと中身を読むための並び
+/// （object_memory_plan.md 3-1 の ⅴ の ⑤・3-6）: 箱の番地の位置（`SharedText` の先頭から）、書いた長さ（`u32`）の位置と中身の位置
+/// （どちらも箱の先頭から）。⚠ 並びを変えたら `arc_format::OBJECT_LAYOUT` を上げること（古い `.arc` は数を埋め込んでいる）。
+#[allow(dead_code)] // VS Code 拡張の解析器（`crates/arrow-frontend`）はネイティブ codegen を持たない
+pub(crate) const TEXT_HEAD_OFFSET: usize = std::mem::offset_of!(SharedText, head);
+#[allow(dead_code)]
+pub(crate) const TEXT_USED_OFFSET: usize = std::mem::offset_of!(TextHead, used);
+#[allow(dead_code)]
+pub(crate) const TEXT_DATA_OFFSET: usize = HEAD_BYTES;
+
 /// 中身の長さの上限。64 ビットでは u32 に収まる長さ（4 GiB 未満）、32 ビット（wasm）では箱の大きさが溢れない長さ。
 const MAX_CAPACITY: usize = if usize::BITS == 64 { u32::MAX as usize } else { (1 << 30) - 1 };
 
-/// 書き換えられない、参照を数える文字列（このファイルの先頭）。`&str` として読む（`Deref`）。複製は参照の数を足すだけ。
+/// 参照を数える文字列（このファイルの先頭）。`&str` として読む（`Deref`）。複製は参照の数を足すだけ。
 ///
-/// - `head`（`NonNull<TextHead>`）: 中身を持つ箱
-/// - `len`（`usize`）: この値の長さ（いつも `head.used` 以下）
-/// - 関数: `build`・`append`・`join`・`identity_ptr`・（テスト用）`ptr_eq`・`ref_count`。`&str` / `String` などからは `From`（必ず作り直す）
+/// - `head`（`NonNull<TextHead>`）: 中身と長さを持つ箱（値は箱の番地だけの 8 バイト・object_memory_plan.md D-11）
+/// - 関数: `build`・`append`・`join`・`join_as`・`push_replacing`・`identity_ptr`・（テスト用）`ptr_eq`・`ref_count`。`&str` / `String` などからは `From`
+///   （必ず作り直す）
+///
+/// ⚠ 並びは決めてある（`repr(C)`・箱の番地だけ・object_memory_plan.md 3-13・3-6）: 生成コードは `str` のローカルの置き場・インスタンスの
+///   `str` の欄をこの並びで持ち、持っている番地の後始末（`owned.rs`）が語を箱の番地として読んで参照の数を引く。箱の番地が空の置き場は
+///   値を持たない（`Option<SharedText>` の `None` と同じ並び）。
+#[repr(C)]
 pub struct SharedText {
     head: NonNull<TextHead>,
-    len: usize,
 }
 
 /// 中身が `capacity` バイトの箱の大きさと境界。
@@ -127,81 +143,119 @@ impl SharedText {
         unsafe {
             let Some(head) = NonNull::new(alloc(layout).cast::<TextHead>()) else { handle_alloc_error(layout) };
             head.as_ptr().write(TextHead { refs: Cell::new(1), used: Cell::new(len as u32), capacity: capacity as u32 });
-            let text = SharedText { head, len };
+            crate::obj_census::made(crate::obj_census::ObjKind::Str);
+            let text = SharedText { head };
             TextWriter::fill_exact(std::slice::from_raw_parts_mut(text.start().cast::<MaybeUninit<u8>>(), len), fill);
             text
         }
     }
 
-    /// この文字列の後ろに、`fill` が書く `add` バイトを足した文字列。`self` は変わらない。
+    /// この文字列の後ろに、`fill` が書く `add` バイトを足した新しい文字列（新しい箱・`self` は変わらない）。
     /// 例: `text.append(1, |w| w.push("x"))`。
     #[inline(always)]
     pub(crate) fn append(&self, add: usize, fill: impl FnOnce(&mut TextWriter<'_>)) -> SharedText {
         Self::join(Some(self), add, fill)
     }
 
-    /// `head`（無ければ空）の後ろに、`fill` が書く `add` バイトを足した文字列。`head` が無ければ余白を作らない。
-    /// 例: `SharedText::join(None, 2, |w| w.push("ab"))`。
+    /// `head`（無ければ空）の後ろに、`fill` が書く `add` バイトを足した新しい文字列。`head` があれば後の書き足しのための余白を持つ箱に作り、
+    /// 無ければ余白を作らない。`head` の箱は伸ばさない（持ち主が古い値を持ち続ける）。例: `SharedText::join(None, 2, |w| w.push("ab"))`。
     #[inline(always)]
     pub(crate) fn join(head: Option<&SharedText>, add: usize, fill: impl FnOnce(&mut TextWriter<'_>)) -> SharedText {
-        Self::join_sharing(crate::interpreter::async_mgr::no_live_tasks(), head, add, fill)
+        Self::join_as(head, false, add, fill)
     }
 
-    /// [`Self::join`] の本体。`may_share` は、`head` の箱を見るスレッドが 1 つだけか（偽なら余白へ書き足さない）。
+    /// 持ち主（VM の局所変数・大域のセル）が自分の値 `self` を `self + fill` に置き換える連結（`s += ..` / `s = s + ..`・object_memory_plan.md
+    /// 3-13 の ⅴ・3-6）を、その場で行う: 箱を指す値が `self` だけ（参照の数が 1）で余白が足りれば箱を伸ばし（D-11）、ほかは余白を持つ新しい
+    /// 箱に替える。結果を作って入れ替えない（参照の数を 1 往復増減しない）。⚠ `fill` は `self` を読まないこと（読む値は参照の数に入った
+    /// 別の値）。例: `s.push_replacing(1, |w| w.push("x"))`。
+    #[inline(always)]
+    pub(crate) fn push_replacing(&mut self, add: usize, fill: impl FnOnce(&mut TextWriter<'_>)) {
+        if !(crate::interpreter::async_mgr::no_live_tasks() && self.can_grow(add)) {
+            *self = self.copy_with_room(add);
+        }
+        // SAFETY: 箱を指す値は `self` だけ（伸ばす場合）か新しい箱で、書いた所の後ろに `add` バイト入る。`fill` がパニックしても `used` は
+        // 元のまま
+        unsafe {
+            let h = self.head.as_ref();
+            let len = h.used.get() as usize;
+            let spare = std::slice::from_raw_parts_mut(self.start().add(len).cast::<MaybeUninit<u8>>(), add);
+            TextWriter::fill_exact(spare, fill);
+            h.used.set((len + add) as u32);
+        }
+    }
+
+    /// `head` の後ろに `fill` が書く `add` バイトを足した文字列。`replacing` は、呼んだ側が結果で `head` の持ち主を書き換え、古い値を捨てるか
+    /// （生成コードの `str` の置き場の `s += ..` / `s = s + ..`・3-13 の ⅴ）: 真で、箱を指す値が `head` だけ（参照の数が 1）で余白が足りれば、
+    /// 箱を伸ばして `head` の複製を返す（D-11）。偽なら [`Self::join`]。`replacing` を実行時に選ぶ呼ぶ側のために入口を 1 つにしてある（本体を
+    /// 1 か所に展開する: 2 か所に展開すると、生成コードの連結のコールバックが 4〜8% 遅くなった）。
+    #[inline(always)]
+    pub(crate) fn join_as(head: Option<&SharedText>, replacing: bool, add: usize, fill: impl FnOnce(&mut TextWriter<'_>)) -> SharedText {
+        let grow = replacing && crate::interpreter::async_mgr::no_live_tasks();
+        Self::join_sharing(grow, head, add, fill)
+    }
+
+    /// [`Self::join_as`] の本体。`grow` は、`head` の箱を伸ばしてよい連結か（持ち主が値を置き換える・ほかのスレッドが見ない）。
     ///
     /// 書き込む先（`head` の箱の余白か、新しい箱）を先に決め、`fill` は 1 か所で呼ぶ。⚠ 先ごとに呼ぶと `fill` がその場に展開されず、
     /// `name + "#" + str(i)` が 1 割遅くなった（2-32）。
     #[inline(always)]
-    fn join_sharing(may_share: bool, head: Option<&SharedText>, add: usize, fill: impl FnOnce(&mut TextWriter<'_>)) -> SharedText {
-        let mut text = match head {
-            Some(head) if may_share && head.has_room(add) => head.clone(),
+    fn join_sharing(grow: bool, head: Option<&SharedText>, add: usize, fill: impl FnOnce(&mut TextWriter<'_>)) -> SharedText {
+        let text = match head {
+            Some(head) if grow && head.can_grow(add) => head.clone(),
             Some(head) => head.copy_with_room(add),
             None => Self::build(0, add, |_| {}),
         };
-        let new_len = text.len + add;
-        // SAFETY: どの場合も、`text` は箱の書いた所の終わりで終わり、後ろに `add` バイト入る。そこはどの値からも見えない（どの値も
-        // `len <= used`）。`fill` がパニックしても `used` は元のままなので、書きかけの中身は見えない。
-        // ⚠ `fill` の中でこの箱へ書き足すことは無い（渡すのは文字列を並べるだけの閉包）
+        // SAFETY: どの場合も、`text` の箱は書いた所の後ろに `add` バイト入る。そこはどの値からも見えない（値の長さは箱の書いた長さ）。
+        // 伸ばす箱を指す値は `head` だけ（参照の数が 1・`text` はその複製）で、`head` の持ち主は結果で置き換える。`fill` が同じ箱の
+        // 中身を読んでも（`s = s + "x" + s` の部分の種類 4）、書いた長さは `fill` の後で変えるので前の中身だけを読む。`fill` がパニック
+        // しても `used` は元のままなので、書きかけの中身は見えない。
         unsafe {
-            let spare = std::slice::from_raw_parts_mut(text.start().add(text.len).cast::<MaybeUninit<u8>>(), add);
+            let h = text.head.as_ref();
+            let len = h.used.get() as usize;
+            let spare = std::slice::from_raw_parts_mut(text.start().add(len).cast::<MaybeUninit<u8>>(), add);
             TextWriter::fill_exact(spare, fill);
-            text.head.as_ref().used.set(new_len as u32);
+            h.used.set((len + add) as u32);
         }
-        text.len = new_len;
         text
     }
 
-    /// 後ろの余白へ `add` バイト書き足せるか（この値が、箱の書いた所の終わりで終わっているか）。
+    /// 箱を伸ばして後ろへ `add` バイト書き足せるか: 箱を指す値がこの値だけ（参照の数が 1・共有中の印も無い）で、余白が足りる。
     #[inline(always)]
-    fn has_room(&self, add: usize) -> bool {
+    fn can_grow(&self, add: usize) -> bool {
         // SAFETY: `self` が箱を生かしている
         let head = unsafe { self.head.as_ref() };
-        self.len == head.used.get() as usize && add <= head.capacity as usize - self.len
+        head.refs.get() == 1 && add <= (head.capacity - head.used.get()) as usize
     }
 
     /// 後ろに `add` バイト以上書き足せる、新しい箱への写し。
     #[inline(never)]
     fn copy_with_room(&self, add: usize) -> SharedText {
-        Self::build(self.len, roomy_capacity(self.len + add), |w| w.push(self))
+        Self::build(self.len(), roomy_capacity(self.len() + add), |w| w.push(self))
     }
 
-    /// 値の同一性の番地（束縛メソッドの受け手の比較）。⚠ 長さの違う値が同じ箱を指すので、箱の番地だけでは足りない。
+    /// 値の同一性の番地（束縛メソッドの受け手の比較）: 箱の番地（D-11 では 1 つの箱は 1 つの値）。
     pub(crate) fn identity_ptr(&self) -> *const () {
-        // SAFETY: `len <= capacity` なので、箱の中か、箱のちょうど終わり
-        unsafe { self.start().add(self.len) as *const () }
+        self.head.as_ptr() as *const ()
     }
 
-    /// 同じ箱・同じ長さか。
+    /// 同じ箱か。
     #[cfg(test)]
     pub(crate) fn ptr_eq(a: &SharedText, b: &SharedText) -> bool {
-        a.head == b.head && a.len == b.len
+        a.head == b.head
     }
 
     /// 箱を指す値の数。
     #[cfg(test)]
     pub(crate) fn ref_count(this: &SharedText) -> usize {
         // SAFETY: `this` が箱を生かしている
-        unsafe { this.head.as_ref() }.refs.get()
+        unsafe { this.head.as_ref() }.refs.get() & !TEXT_SHARED
+    }
+
+    /// 共有中の bit が立っているか（テスト用）。
+    #[cfg(test)]
+    pub(crate) fn is_shared(this: &SharedText) -> bool {
+        // SAFETY: `this` が箱を生かしている
+        unsafe { this.head.as_ref() }.refs.get() & TEXT_SHARED != 0
     }
 
     /// 中身の先頭。
@@ -223,6 +277,12 @@ fn too_long(len: usize) -> ! {
 /// どの値も指さなくなった箱を放す。
 #[inline(never)]
 fn release(head: NonNull<TextHead>) {
+    crate::obj_census::freed(crate::obj_census::ObjKind::Str);
+    // 放した箱の印は参照の数 0（`Clone` / `Drop` が確かめる）。feature のビルドは確保を返さない（印をアロケータに上書きさせない・
+    // object_memory_plan.md 3-8 の `QUARANTINE`）
+    if crate::obj_census::QUARANTINE {
+        return;
+    }
     // SAFETY: 最後の値が消えた。大きさは `build` が確保したときと同じ（`capacity` は変わらない）
     unsafe {
         let capacity = head.as_ref().capacity as usize;
@@ -230,29 +290,103 @@ fn release(head: NonNull<TextHead>) {
     }
 }
 
+/// 参照の数の語の、共有中の bit（非同期タスクへ渡した文字列・object_memory_plan.md D-2・2-7）。立っていれば数を原子的な命令で
+/// 増減する（`interpreter::value::inst_ref::mgmt` と同じ考え）。一度立てたら下ろさない。
+pub(crate) const TEXT_SHARED: usize = 1 << (usize::BITS - 1);
+
+/// 参照の数の増減の前に、語 `w` が放した箱（参照の数 0）のものでないかを確かめる（object_memory_plan.md 3-8・
+/// `crate::obj_census::POISON_ON` のビルドだけ・定数で消える）。
+#[inline(always)]
+fn check_live(w: usize) {
+    if crate::obj_census::POISON_ON && w & !TEXT_SHARED == 0 {
+        crate::obj_census::freed_touched("str");
+    }
+}
+
+impl SharedText {
+    /// 参照の数の語（`AtomicUsize` として読み書きする: 共有中の文字列は別のスレッドが同時に増減しうる）。
+    #[inline(always)]
+    fn refs(&self) -> &std::sync::atomic::AtomicUsize {
+        // SAFETY: `self` が箱を生かしている。`AtomicUsize` は `usize` と同じ並び
+        unsafe { std::sync::atomic::AtomicUsize::from_ptr(self.head.as_ref().refs.as_ptr()) }
+    }
+
+    /// 共有中の bit を立てる（D-2・2-7）。
+    #[inline]
+    pub(crate) fn mark_shared(&self) {
+        let refs = self.refs();
+        if refs.load(std::sync::atomic::Ordering::Relaxed) & TEXT_SHARED == 0 {
+            refs.fetch_or(TEXT_SHARED, std::sync::atomic::Ordering::AcqRel);
+        }
+    }
+}
+
+// ⚠ 拡張の wasm（`crates/arrow-frontend`）は使わない（exe のインタープリタの `value::owned_addr` だけが使う）
+#[allow(dead_code)]
+impl SharedText {
+    /// 箱の頭（参照の数の語 `refs`）の番地（生成コードの持つ番地・object_memory_plan.md 3-9・`owned_addr`）。
+    pub(crate) fn head_ptr(&self) -> *mut u8 {
+        self.head.as_ptr().cast()
+    }
+
+    /// 箱の頭の番地 `p` の参照の数を 1 足す（`owned_addr::retain`・[`Clone`] と同じ確かめ）。
+    ///
+    /// # Safety
+    /// `p` は生きている箱の [`Self::head_ptr`]。
+    pub(crate) unsafe fn retain_head(p: *mut u8) {
+        // SAFETY: 呼ぶ側が箱の生存を守る
+        let t = std::mem::ManuallyDrop::new(SharedText { head: unsafe { NonNull::new_unchecked(p.cast()) } });
+        std::mem::forget((*t).clone());
+    }
+
+    /// 箱の頭の番地 `p` の参照を 1 つ手放す（0 になったら放す・`owned_addr::release`・[`Drop`] と同じ）。
+    ///
+    /// # Safety
+    /// `p` は生きている箱の [`Self::head_ptr`] で、呼ぶ側が参照を 1 つ持っていること。
+    pub(crate) unsafe fn release_head(p: *mut u8) {
+        // SAFETY: 呼ぶ側が持つ 1 つの参照をここで作って捨てる
+        drop(SharedText { head: unsafe { NonNull::new_unchecked(p.cast()) } });
+    }
+}
+
 impl Clone for SharedText {
     #[inline(always)]
     fn clone(&self) -> SharedText {
-        // SAFETY: `self` が箱を生かしている
-        let refs = &unsafe { self.head.as_ref() }.refs;
-        let count = refs.get().wrapping_add(1);
-        refs.set(count);
+        use std::sync::atomic::Ordering;
+        let refs = self.refs();
+        let w = refs.load(Ordering::Relaxed);
+        check_live(w);
+        let count = if w & TEXT_SHARED != 0 {
+            refs.fetch_add(1, Ordering::Relaxed).wrapping_add(1) & !TEXT_SHARED
+        } else {
+            let n = w.wrapping_add(1);
+            refs.store(n, Ordering::Relaxed);
+            n
+        };
         // 溢れたら止める（`Rc` と同じ。使っている箱を放さないため）
         if count == 0 {
             std::process::abort();
         }
-        SharedText { head: self.head, len: self.len }
+        SharedText { head: self.head }
     }
 }
 
 impl Drop for SharedText {
     #[inline(always)]
     fn drop(&mut self) {
-        // SAFETY: `self` が箱を生かしている
-        let refs = &unsafe { self.head.as_ref() }.refs;
-        let count = refs.get() - 1;
-        refs.set(count);
-        if count == 0 {
+        use std::sync::atomic::Ordering;
+        let refs = self.refs();
+        let w = refs.load(Ordering::Relaxed);
+        check_live(w);
+        if w & TEXT_SHARED != 0 {
+            if refs.fetch_sub(1, Ordering::Release) & !TEXT_SHARED == 1 {
+                std::sync::atomic::fence(Ordering::Acquire);
+                release(self.head);
+            }
+            return;
+        }
+        refs.store(w - 1, Ordering::Relaxed);
+        if w == 1 {
             release(self.head);
         }
     }
@@ -263,8 +397,12 @@ impl std::ops::Deref for SharedText {
 
     #[inline(always)]
     fn deref(&self) -> &str {
-        // SAFETY: `[0, len)` には `TextWriter` が UTF-8 の文字列だけを書き、その後は変わらない
-        unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(self.start(), self.len)) }
+        // SAFETY: `[0, used)` には `TextWriter` が UTF-8 の文字列だけを書き、その後は変わらない。`used` が伸びるのは、この箱を指す値が
+        // 1 つだけの持ち主が値を置き換えるときで、その間この `&str` は借りられない（借りている間は持ち主を書き換えられない）
+        unsafe {
+            let len = self.head.as_ref().used.get() as usize;
+            std::str::from_utf8_unchecked(std::slice::from_raw_parts(self.start(), len))
+        }
     }
 }
 

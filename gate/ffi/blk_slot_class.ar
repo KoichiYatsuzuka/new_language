@@ -1,0 +1,109 @@
+# blk_slot_class.ar — コンパイル済みコードが欄を持つクラスのメソッドを番地で呼ぶ（object_memory_plan.md 3-1 の ⅵ の ④）
+#
+# モジュールは .arc（コンパイル済み・gate/arc_modules.txt）を読む。非コンパイル（.ar）でも同じ値になること。
+# 確かめること:
+#   - `let self` を番地で受けたメソッド・子（`self.v`）をたどるメソッド・本体の中の呼び出しが、今までと同じ値を返す
+#   - 子へ書くメソッド（`self.v.x += d`・`self.v.scale(k)`）が呼ぶ側の物を書き換える
+#   - 呼ぶたびに子を差し替えても、新しい子を読む
+#   - 子の未初期化のフィールドを読むメソッド（`self` のメソッドを通して読むものも）は、今までどおりのエラーになる
+#   - 番地で呼ぶ変種を作らないメソッド（文字列の欄を読む）・受け手が属性のときは今までの呼び出しで同じ値
+# ⚠ 期待値と違えば raise する。出力は最後の check_output で照らす（gate/README.md 2.2）。
+from ..lib.check import emit, check_output
+
+import test_modules.blk_slot_class_module as m
+
+fn check(let label: str, let got: float, let want: float) -> None:
+    if got != want:
+        raise ValueError(label + ": expected " + str(want) + ", got " + str(got))
+    emit([str(label + " OK")])
+
+fn fresh() -> m.B:
+    return m.B("body", m.V(1.0, 2.0), m.V(0.5, 0.25), 4.0)
+
+# 3 周する（2 周目からは呼び出しごとのセルが埋まっている）
+for r in range(3):
+    emit([str("round " + str(r))])
+    let bs = [fresh(), fresh(), fresh()]
+    check("energies", m.energies(bs, 2), 60.0)
+    mut b = fresh()
+    check("crosses", m.crosses(b, 4), 6.0)
+    check("twices", m.twices(b, 3), 60.0)
+    b = fresh()
+    check("pushes", m.pushes(b, 4), 3006.25)
+    check("pushes leaves the fields", b.v.x * 1000.0 + b.w.y + b.m, 3006.25)
+    b = fresh()
+    check("shrinks", m.shrinks(b, 3), 125.25)
+    check("shrinks leaves the child", b.v.x * 1000.0 + b.v.y, 125.25)
+    b = fresh()
+    check("swaps", m.swaps(b, 3), 26.0)
+    b = fresh()
+    check("label_lens (not compiled to the block variant)", float(m.label_lens(b, 3)), 12.0)
+    mut h = m.Holder("h", fresh())
+    check("holder_energies (receiver is an attribute)", m.holder_energies(h, 3), 30.0)
+    # 本体（非コンパイル）から呼んでも同じ値
+    check("energy from the main program", fresh().energy(), 10.0)
+
+    # 子の未初期化のフィールドを読むメソッド: 今までどおりのエラー
+    mut c = m.Bp("c", m.P(1.0))
+    mut msg = ""
+    try:
+        let t = m.tots(c, 3)
+    except AttributeError as e:
+        msg = str(e)
+    if msg != "'P' object has no attribute 'y'":
+        raise ValueError("tots: expected the uninitialized-field error, got '" + msg + "'")
+    emit([str("tots raised: " + msg)])
+    msg = ""
+    try:
+        let t = m.tot_twices(c, 3)
+    except AttributeError as e:
+        msg = str(e)
+    if msg != "'P' object has no attribute 'y'":
+        raise ValueError("tot_twices: expected the uninitialized-field error, got '" + msg + "'")
+    emit([str("tot_twices raised: " + msg)])
+
+check_output([
+    "round 0",
+    "energies OK",
+    "crosses OK",
+    "twices OK",
+    "pushes OK",
+    "pushes leaves the fields OK",
+    "shrinks OK",
+    "shrinks leaves the child OK",
+    "swaps OK",
+    "label_lens (not compiled to the block variant) OK",
+    "holder_energies (receiver is an attribute) OK",
+    "energy from the main program OK",
+    "tots raised: 'P' object has no attribute 'y'",
+    "tot_twices raised: 'P' object has no attribute 'y'",
+    "round 1",
+    "energies OK",
+    "crosses OK",
+    "twices OK",
+    "pushes OK",
+    "pushes leaves the fields OK",
+    "shrinks OK",
+    "shrinks leaves the child OK",
+    "swaps OK",
+    "label_lens (not compiled to the block variant) OK",
+    "holder_energies (receiver is an attribute) OK",
+    "energy from the main program OK",
+    "tots raised: 'P' object has no attribute 'y'",
+    "tot_twices raised: 'P' object has no attribute 'y'",
+    "round 2",
+    "energies OK",
+    "crosses OK",
+    "twices OK",
+    "pushes OK",
+    "pushes leaves the fields OK",
+    "shrinks OK",
+    "shrinks leaves the child OK",
+    "swaps OK",
+    "label_lens (not compiled to the block variant) OK",
+    "holder_energies (receiver is an attribute) OK",
+    "energy from the main program OK",
+    "tots raised: 'P' object has no attribute 'y'",
+    "tot_twices raised: 'P' object has no attribute 'y'",
+    "",
+], "blk_slot_class")

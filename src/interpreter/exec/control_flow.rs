@@ -5,7 +5,6 @@
 // 残しているのは `Op::GetIter` が呼ぶ反復子生成だけ。
 
 use {
-    std::cell::RefCell,
     std::rc::Rc,
     crate::interpreter::{GeneratorState, Interpreter, Value},
 };
@@ -19,6 +18,8 @@ impl Interpreter {
         let check = node_id.and_then(|n| self.annotations.py_iter(n).cloned());
         let it = self.make_for_iterator(iter_val)?;
         if let (Some(ty), Value::Generator(state)) = (check, &it) {
+            // 共有中のジェネレータは持ち主のスレッドだけが触る（object_memory_plan.md 2-10 の ⅳ）
+            crate::interpreter::value::check_owner(state, "generator")?;
             let mut s = state.borrow_mut();
             if s.py_iter.is_some() {
                 s.py_check = Some(Rc::new(ty));
@@ -29,34 +30,34 @@ impl Interpreter {
 
     pub(crate) fn make_for_iterator(&mut self, iter_val: Value) -> Result<Value, String> {
         let generator = match iter_val {
-            Value::List(items) => Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items.borrow().clone())))),
+            Value::List(items) => Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(items.borrow().to_vec()))),
             Value::FrozenList { ref state, ref layout } => {
                 let st = state.borrow();
                 let values = (0..st.len).map(|i| layout.reconstruct_item(&st.data, i)).collect();
-                Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(values))))
+                Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(values)))
             }
             Value::Str(s) => {
                 let chars: Vec<Value> = s.chars().map(|c| Value::char_str(c)).collect();
-                Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(chars))))
+                Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(chars)))
             }
             // バイト列は 0〜255 の整数（3-1・列への展開 `drain_iterable` もこの関数を通る）
-            Value::Bytes(b) => Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(
+            Value::Bytes(b) => Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(
                 b.iter().map(|&c| Value::Int(c as i64)).collect(),
-            )))),
-            Value::Set(items) => Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items.borrow().to_vec())))),
-            Value::FrozenSet(items) => Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items.to_vec())))),
-            Value::Tuple(td) => Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(td.all_values().to_vec())))),
+            ))),
+            Value::Set(items) => Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(items.borrow().to_vec()))),
+            Value::FrozenSet(items) => Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(items.to_vec()))),
+            Value::Tuple(td) => Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(td.all_values().to_vec()))),
             // ★ 辞書の反復は**キー**を返す（Python と同じ既定）。
             //   ⚠ `values()` / `items()` は明示のメソッド。ここは `for k in d:` の形。
             Value::Dict(ref d) => {
                 let keys = d.borrow().all_keys();
-                Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(keys))))
+                Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(keys)))
             }
             // `Code` は 1 行ずつ（設計書 §1.2 / タスク 2-10）。各要素は 1 行だけの `Code`。
             // ⚠ 列への展開（`drain_iterable`）もこの関数を通るので規則は 1 か所。
-            Value::Code(ref lines) => Value::Generator(Rc::new(RefCell::new(
+            Value::Code(ref lines) => Value::Generator(crate::interpreter::value::SharedColl::from_data(
                 GeneratorState::materialized(crate::meta_expand::code_lines_as_values(lines)),
-            ))),
+            )),
             Value::Generator(_) => iter_val,
             // ファイルは行（`readline()` を取り出すたびに呼ぶ遅延のイテレータ・python_builtins_plan.md のタスク 5-4）。
             Value::FileObject(_) => self.py_file_lines(iter_val)?,
@@ -65,7 +66,7 @@ impl Interpreter {
             // pandas_import_plan.md 2-4）。⚠ 以前は先に全部を取り出していた。
             Value::PyObject(ref handle) => {
                 let it = crate::interpreter::py_interop::py_get_iter(handle)?;
-                Value::Generator(Rc::new(RefCell::new(GeneratorState::python(it))))
+                Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::python(it)))
             }
             _ => return Err("TypeError: object is not iterable".to_string()),
         };

@@ -24,7 +24,7 @@ pub(super) extern "C" fn ar_iter_from(obj_h: i64) -> i64 {
 /// （[`protocol_iter`] で 1 つずつ取る）。反復の途中のリストの変更は反復に効かない（VM と同じ）。
 fn snapshot_items(obj: &Value) -> Option<Vec<Value>> {
     match obj {
-        Value::List(l) => Some(l.borrow().clone()),
+        Value::List(l) => Some(l.borrow().to_vec()),
         Value::FrozenList { state, layout } => {
             let fst = state.borrow();
             Some((0..fst.len).map(|i| layout.reconstruct_item(&fst.data, i)).collect())
@@ -38,7 +38,7 @@ fn snapshot_items(obj: &Value) -> Option<Vec<Value>> {
 
 /// ② 写さない型は VM と同じ反復プロトコル（`make_for_iterator` → `gen_next`・1-3）。失敗したらエラーを積んで `None`。
 /// ⚠ インタープリタへ呼び戻すので、`STATE` の借用を握ったまま呼ばない（`__iter__` がネイティブを呼ぶ）。
-fn protocol_iter(obj: Value, what: &str) -> Option<std::rc::Rc<RefCell<crate::interpreter::GeneratorState>>> {
+fn protocol_iter(obj: Value, what: &str) -> Option<crate::interpreter::value::GenRef> {
     let interp_ptr = with_state(|s| s.borrow().interp_ptr);
     if interp_ptr.is_null() {
         with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set for {what}")));
@@ -95,11 +95,39 @@ pub(super) extern "C" fn ar_iter_begin(obj_h: i64, out: *mut i64) -> i64 {
         (st.error.is_some(), st.clone_value(obj_h))
     });
     if has_err { return TL_NONE; }
+    iter_begin_of(obj, out)
+}
+
+/// field 139（object_memory_plan.md 3-1 の ⅴ の ②）: `for x in <obj>.<f>`（`f` は欄を持つクラスの `list` の欄・数の並びでない）の入口。
+/// `slot` が空でなければ欄の番地で、リストをアリーナに積まずに入る（要素の積み方は field 87 と同じ）。空なら `obj_h`（今までの読み出しで
+/// 得た `<obj>.<f>` のハンドル）で field 87 と同じ。
+pub(super) extern "C" fn ar_iter_begin_at(slot: *const u8, obj_h: i64, out: *mut i64) -> i64 {
+    if slot.is_null() {
+        return ar_iter_begin(obj_h, out);
+    }
+    // SAFETY: 生成コードは 2 個の `i64` の置き場を渡す
+    let out = unsafe { std::slice::from_raw_parts_mut(out, 2) };
+    out[0] = 0;
+    out[1] = 0;
+    if with_state(|s| s.borrow().error.is_some()) {
+        return TL_NONE;
+    }
+    // SAFETY: 生成コードは表で確かめた塊の、初期化の印が立った `list` の欄だけを渡す
+    let l = unsafe { (*(slot as *const crate::interpreter::value::ListRef)).clone() };
+    iter_begin_of(Value::List(l), out)
+}
+
+/// [`ar_iter_begin`] の本体: 反復対象 `obj` のイテレータを作り、写す型なら要素を積んだハンドルの並びを `out` へ書く。
+fn iter_begin_of(obj: Value, out: &mut [i64]) -> i64 {
     let hs = match &obj {
         // リストは写しの `Vec` を作らずに要素の参照を足して積む（ほかの型は `iter_from` と同じ写しから）
         Value::List(l) => {
             let l = l.borrow();
-            with_state(|s| push_run(&mut s.borrow_mut(), l.len(), l.iter(), write_clone))
+            with_state(|s| match l.values() {
+                Some(xs) => push_run(&mut s.borrow_mut(), xs.len(), xs.iter(), write_clone),
+                // 数・番地の並び: 要素を `ElemRef` で読む（`with_slice` は写しか見せるだけの並びを確保する・3-1 の ⅲ の ③）
+                None => push_run(&mut s.borrow_mut(), l.len(), l.iter(), |e, slot| write_clone(&e, slot)),
+            })
         }
         _ => match snapshot_items(&obj) {
             Some(items) => with_state(|s| {
@@ -145,13 +173,22 @@ pub(super) extern "C" fn ar_iter_begin_num(obj_h: i64, kind: i32, out: *mut i64)
         ));
         return TL_NONE;
     };
+    num_run_of(l, kind, out)
+}
+
+/// [`ar_iter_begin_num`] の本体: リスト `l` の要素の数を全部並べ、番地を `out[0]`・個数を `out[1]` へ書いて、並びを持つイテレータの
+/// ハンドルを返す。要素の型が違えば `TypeError` を積み、`out` は 0 のまま。
+fn num_run_of(l: &crate::interpreter::value::ListRef, kind: i32, out: &mut [i64]) -> i64 {
     let l = l.borrow();
+    if kind == crate::interpreter::value::ITER_KIND_STR {
+        return text_run_of(&l, out);
+    }
     let mut bits: Vec<i64> = Vec::with_capacity(l.len());
     for v in l.iter() {
-        match num_bits(v, kind) {
+        match num_bits(&v, kind) {
             Some(b) => bits.push(b),
             None => {
-                set_num_mismatch(kind, crate::interpreter::ops::typecheck::runtime_type_name(v));
+                set_num_mismatch(kind, crate::interpreter::ops::typecheck::runtime_type_name(&v));
                 return TL_NONE;
             }
         }
@@ -159,6 +196,47 @@ pub(super) extern "C" fn ar_iter_begin_num(obj_h: i64, kind: i32, out: *mut i64)
     out[0] = bits.as_ptr() as i64;
     out[1] = bits.len() as i64;
     push_iter(NativeIter::Run(bits))
+}
+
+/// [`num_run_of`] の種類 [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR)（`for x in <list[str]>`・object_memory_plan.md 3-21 の ⅳ）: 要素の文字列の参照を 1 つずつ足して
+/// 並べ、箱の番地の並びを `out[0]`・個数を `out[1]` へ書く。アリーナには何も積まない。要素が `str` でない（静的な型が外れている値）なら
+/// `TypeError` を積み、`out` は 0 のまま（数の並びと同じ）。
+fn text_run_of(l: &crate::interpreter::value::ListData, out: &mut [i64]) -> i64 {
+    let mut texts: Vec<crate::shared_text::SharedText> = Vec::with_capacity(l.len());
+    for v in l.iter() {
+        match &*v {
+            Value::Str(s) => texts.push(s.clone()),
+            other => {
+                set_argument_error(format!(
+                    "TypeError: expected 'str' (the static type of the value), but got '{}' at run time",
+                    crate::interpreter::ops::typecheck::runtime_type_name(other)
+                ));
+                return TL_NONE;
+            }
+        }
+    }
+    out[0] = texts.as_ptr() as i64;
+    out[1] = texts.len() as i64;
+    push_iter(NativeIter::Texts(texts))
+}
+
+/// field 136（object_memory_plan.md 3-1 の ⅴ の ①）: `for x in <obj>.<f>`（`f` は欄を持つクラスの `list[int]` / `list[float]` の欄）の入口。
+/// `slot` が空でなければ欄の番地で、リストをアリーナに積まずに読む（並べ方は field 92 と同じ）。空なら `obj_h`（今までの読み出しで
+/// 得た `<obj>.<f>` のハンドル）で field 92 と同じ。
+pub(super) extern "C" fn ar_iter_begin_num_at(slot: *const u8, obj_h: i64, kind: i32, out: *mut i64) -> i64 {
+    if slot.is_null() {
+        return ar_iter_begin_num(obj_h, kind, out);
+    }
+    // SAFETY: 生成コードは 2 個の `i64` の置き場を渡す
+    let out = unsafe { std::slice::from_raw_parts_mut(out, 2) };
+    out[0] = 0;
+    out[1] = 0;
+    if with_state(|s| s.borrow().error.is_some()) {
+        return TL_NONE;
+    }
+    // SAFETY: 生成コードは表で確かめた塊の、初期化の印が立った `list` の欄だけを渡す。数を写すだけで利用者のコードは動かない
+    let l = unsafe { &*(slot as *const crate::interpreter::value::ListRef) };
+    num_run_of(l, kind, out)
 }
 
 /// field 117（speed_plan.md 2-20）: `for k, v in d.items()` の入口。キーと値を交互に並べる（VM の `d.items()` と同じく、入口の写し。組は
@@ -187,9 +265,8 @@ pub(super) extern "C" fn ar_iter_begin_items(obj_h: i64, key_kind: i32, val_kind
     let mismatch = with_state(|s| {
         let mut st = s.borrow_mut();
         st.arena.reserve(n * 2);
-        for i in 0..n {
-            let (Some(k), Some(v)) = (d.key_at(i), d.value_at(i)) else { break };
-            for (v, kind) in [(k, key_kind), (v, val_kind)] {
+        for (k, v) in d.iter() {
+            for (v, kind) in [(&*k.key, key_kind), (&*v, val_kind)] {
                 run.push(match kind {
                     0 => push_clone(&mut st.arena, v),
                     kind => match num_bits(v, kind - 1) {
@@ -410,8 +487,8 @@ pub(super) extern "C" fn ar_iter_next_at(iter_h: i64, save: i64) -> i64 {
 ///   参照の数はばらばらの塊にあるので、触るたびに離れたメモリを読む（`Value::clone` が k2 の自己時間の 14%）。
 /// ⚠ 巻き戻しはエラーがあってもする（周の終わりの `compact_many` と同じ）。
 fn iter_next_impl(iter_h: i64, rewind: Option<usize>) -> i64 {
-    enum Step { Done(i64), Gen(std::rc::Rc<RefCell<crate::interpreter::GeneratorState>>) }
-    enum Next { Val(Value), Stop, Gen(std::rc::Rc<RefCell<crate::interpreter::GeneratorState>>), Bad }
+    enum Step { Done(i64), Gen(crate::interpreter::value::GenRef) }
+    enum Next { Val(Value), Stop, Gen(crate::interpreter::value::GenRef), Bad }
     let (step, interp_ptr) = with_state(|s| {
         let mut st = s.borrow_mut();
         if let Some(len) = rewind {
@@ -434,7 +511,7 @@ fn iter_next_impl(iter_h: i64, rewind: Option<usize>) -> i64 {
             },
             Some(NativeIter::Gen(g)) => Next::Gen(g.clone()),
             // 並び（`ar_iter_begin`）は生成コードが番地から読む。ここで進めると生成コードの添字とずれるので止める
-            Some(NativeIter::Run(_)) => {
+            Some(NativeIter::Run(_) | NativeIter::Pinned(_) | NativeIter::Texts(_)) => {
                 st.error.set(format!("NativeError: iter handle {iter_h} is a handle run (iter_begin); read it directly"));
                 return (Step::Done(TL_STOP_ITER), ip);
             }

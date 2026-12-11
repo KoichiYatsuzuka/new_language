@@ -6,7 +6,7 @@
 # import の静的な誤り（ParseError）になって何も実行しない（VS Code 拡張も同じ誤りを import の行に出す）:
 #   cannot load compiled module 'newer_arc.newer': it was compiled by a newer arrow
 #   (its native code needs 9999 callbacks, this arrow has N); recompile it with `arrow --compile`
-# ⚠ version 3 より前の exe は、この `.arc` を `unsupported .arc version 3` で読まない（落ちない）。
+# ⚠ この `.arc` は version 4（並びの版を持つ・older_arc_error.ar）。version 4 より前の exe は `unsupported .arc version 4` で読まない（落ちない）。
 #
 # `newer_arc/newer.arc` は `fn twice` を `--compile` した `.arc` の表の大きさを 9999 に書き換えたもの（元の `.ar` は
 # 置かない: 隣に `.ar` があると、埋め込みソースと照らして `.ar` を使うことがある・stale_arc_check.ar）。

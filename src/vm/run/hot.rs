@@ -276,12 +276,21 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     if !(0..len).contains(&i) {
                         break;
                     }
-                    let e = items.as_ptr().add(i as usize);
-                    if !is_plain(&*e) {
-                        break;
-                    }
                     // 頂上の鍵（整数）は何も持たないので、捨てずに上書きしてよい
-                    copy_plain(e, top);
+                    match items.values() {
+                        Some(vals) => {
+                            let e = vals.as_ptr().add(i as usize);
+                            if !is_plain(&*e) {
+                                break;
+                            }
+                            copy_plain(e, top);
+                        }
+                        // 数の並び（2-4 の ②）: 要素は数なので、作った値を書く
+                        None => match num_list_get(&items, i as usize) {
+                            Some(v) => std::ptr::write(top, v),
+                            None => break,
+                        },
+                    }
                 }
                 // IC が当たり、欄の値を外の関数を呼ばずに写せるときだけ（`exec_op` の `GET_ATTR_L` の速い道と同じ結果・4-4）。
                 // ⚠ 借用は `try_borrow`（書いている途中なら抜けて、`exec_op` が同じ借用で同じ誤りにする）
@@ -310,7 +319,8 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     if outer.has_raw_layout() {
                         break;
                     }
-                    let Some(Some((Value::Instance(inner_rc), _))) = outer.boxed_fields.get(ia) else { break };
+                    let Some(field) = outer.field_ref(ia) else { break };
+                    let Value::Instance(inner_rc) = &*field else { break };
                     let Ok(inner) = inner_rc.try_borrow() else { break };
                     let cb = &chunk.attr_caches[*b_idx as usize];
                     let Some((ib, _)) = inner.ic_slot(cb.0.get(), || &chunk.names[*b_idx as usize]) else { break };
@@ -335,11 +345,22 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     if !(0..len).contains(&i) {
                         break;
                     }
-                    let slot = items.as_mut_ptr().add(i as usize);
-                    if !is_plain(&*slot) {
-                        break;
+                    match items.values_mut() {
+                        Some(vals) => {
+                            let slot = vals.as_mut_ptr().add(i as usize);
+                            if !is_plain(&*slot) {
+                                break;
+                            }
+                            copy_plain(val, slot);
+                        }
+                        // 数の並び（2-4 の ②）: 並びに入る数だけ書く（入らなければ抜けて、`exec_op` が並びを広げて書く）。
+                        // 値は何も持たないので、欄から読み出して渡し、戻ってきたら欄へ戻す
+                        None => {
+                            if !num_list_set(&mut items, i as usize, val) {
+                                break;
+                            }
+                        }
                     }
-                    copy_plain(val, slot);
                     sp = val;
                 }
                 // `local.f = v`（3-13）: IC が当たり、値の箱の欄が初期化済みで書き換えられ（欄の印もクラスの表も可変）、古い値と新しい値が
@@ -355,14 +376,12 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
                     let Ok(mut inst) = inst_rc.try_borrow_mut() else { break };
                     let cache = &chunk.attr_caches[*name_idx as usize];
                     let Some((idx, _)) = inst.ic_slot(cache.0.get(), || &chunk.names[*name_idx as usize]) else { break };
-                    if inst.has_raw_layout() || !inst.class.field_mutability_vec.get(idx).copied().unwrap_or(true) {
+                    if inst.has_raw_layout() || !inst.class().field_mutability_vec.get(idx).copied().unwrap_or(true) {
                         break;
                     }
-                    let Some(Some((old, true))) = inst.boxed_fields.get_mut(idx) else { break };
-                    if std::mem::discriminant(old) != std::mem::discriminant(&*top) {
+                    if !inst.write_plain_field(idx, top) {
                         break;
                     }
-                    copy_plain(top, old);
                     sp = top;
                 }
                 // `exec_op` の `FOR_RANGE` の数の道と同じ（次の数が i64 を越えるなら `stop`）
@@ -388,5 +407,27 @@ pub(super) fn run_hot(chunk: &Chunk, code: &[Op], buf: &mut Vec<Value>, base: us
         }
         buf.set_len(sp.offset_from(start) as usize);
         ip.offset_from(code_p) as usize
+    }
+}
+
+/// 数の並び（object_memory_plan.md 2-4 の ②）の要素 `i`（範囲の内）を作った値。速い道の腕に展開しない（ほかの命令の速い道の
+/// レジスタの割り付けを変えないように）。
+#[inline(never)]
+fn num_list_get(items: &crate::interpreter::ListData, i: usize) -> Option<Value> {
+    items.get(i).map(|e| e.to_value())
+}
+
+/// 数の並びの要素 `i`（範囲の内）を、欄 `val` の値（何も持たない値）に替える。並びに入らない値なら何もせず偽（呼ぶ側が抜けて、
+/// `exec_op` が並びを広げて書く）。速い道の腕に展開しない。
+/// SAFETY: `val` は何も持たない値の欄（読み出しても捨てずに済む）
+#[inline(never)]
+unsafe fn num_list_set(items: &mut crate::interpreter::ListData, i: usize, val: *mut Value) -> bool {
+    // SAFETY: 呼ぶ側の約束（何も持たない値なので、読み出して入らなければ欄へ戻す）
+    match items.replace_at(i, unsafe { std::ptr::read(val) }) {
+        Ok(_) => true,
+        Err(v) => {
+            unsafe { std::ptr::write(val, v) };
+            false
+        }
     }
 }

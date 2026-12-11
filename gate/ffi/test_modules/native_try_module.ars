@@ -149,3 +149,9 @@ fn before_try(xs: list[int], mut log: list[str]) -> str:
 
 fn method_try(n: int) -> list[str]:
     ...
+
+fn rethrow_builtin(b: int) -> list[Any]:
+    ...
+
+fn reraise_outside() -> str:
+    ...

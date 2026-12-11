@@ -1,0 +1,83 @@
+# owned_str_return_module.ar — `str` を呼ぶ側の置き場へ書く関数（object_memory_plan.md 3-13 の ⅲ）。gate/ffi/owned_str_return.ar が読む
+#
+# 戻り値の注釈が `str` で、最後の文が値を返す `return` か `raise` の関数は、`return` の値を呼ぶ側の置き場へ直接書く（アリーナに積まない）。
+# 番地で持つ `str` のローカルの束縛・束縛し直しの値がその呼び出しそのものなら、ローカルの置き場の番地を渡す。インタープリターからの呼び出しは
+# 一時の置き場へ書かせてからアリーナへ移す包みを通る。
+
+# 連結を返す
+fn word(let i: int) -> str:
+    return "w" + str(i)
+
+# `return g(..)`（呼ぶ側の置き場をそのまま渡す）と、誤りで抜ける道
+fn tagged(let i: int) -> str:
+    if i < 0:
+        raise ValueError("negative: " + str(i))
+    return word(i)
+
+# 番地で受け取る `str` の仮引数を持つ（本体は `_pre` の引数と置き場を受け取る）
+fn wrap(let s: str) -> str:
+    return "[" + s + "]"
+
+# ループの中で束縛し直す（周ごとに `k` の置き場へ書かせる）
+fn last_word(let n: int) -> str:
+    mut k = "none"
+    for i in range(n):
+        k = word(i)
+    return k
+
+# ループの本体で束縛し、ほかのローカルへ写す
+fn joined(let n: int) -> str:
+    mut out = ""
+    for i in range(n):
+        let w = word(i)
+        mut keep = w
+        keep += "."
+        out += keep + str(len(w))
+    return out
+
+# 書かせる置き場が仮引数として渡す置き場でもある
+fn grow(let n: int) -> str:
+    mut k = "a"
+    for i in range(n):
+        k = wrap(k)
+    return k
+
+# 仮引数を番地で受け取る関数へ、`return` で任せる
+fn deleg(let s: str) -> str:
+    return wrap(s)
+
+# 互いに呼ぶ（どちらも置き場へ書く）
+fn even_name(let n: int) -> str:
+    if n == 0:
+        return "even"
+    return odd_name(n - 1)
+
+fn odd_name(let n: int) -> str:
+    if n == 0:
+        return "odd"
+    return even_name(n - 1)
+
+# 呼ばれた側が誤りで抜けると、置き場は前の値のまま（`try` があるので、この関数そのものは置き場へ書かない）
+fn keeps_old(let i: int) -> str:
+    mut k = "start"
+    try:
+        k = tagged(i)
+    except ValueError as e:
+        return k + "|" + str(e)
+    return k
+
+# 外す形: 終わりまで来ると `None` を返す
+fn maybe(let b: bool) -> str:
+    if b:
+        return "yes"
+
+# 外す形: 置き場へ書けない値（ハンドルを作る式）を返す
+fn first_of(let xs: list[str]) -> str:
+    return xs[0]
+
+# 外す形でない関数の結果を、置き場で持つローカルへ書く
+fn uses_first(let xs: list[str]) -> str:
+    mut k = word(1)
+    k = first_of(xs)
+    k += "!"
+    return k

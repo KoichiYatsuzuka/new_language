@@ -1,0 +1,105 @@
+# async_mut_share_functions.ar — タスクと呼び出し元が、関数の値を持つ同じ `mut` の値を呼び続ける（object_memory_plan.md 2-10 の ⅲ）
+#
+# `mut` の値は参照のまま非同期タスクへ渡る（ffi_value_exchange_plan.md 7-20）。関数の値は本体の AST（IC のセル）・VM のコードの
+# キャッシュ・捕捉の表を持つので、2 つのスレッドが同じ関数の値を呼ぶとこれらを同時に書いた（`mut fs: list[function..]` を
+# タスク 3 つと呼び出し元が呼び続けると、10 回とも落ちた）。2-10 で、共有中の関数の値は、使うスレッドが自分の写しを呼ぶようにした
+# （利用者の決定 2026-12-05: 関数とクラスの値は写し、ジェネレータは誤り）。
+#
+# 期待: 何度走らせても同じ結果で、落ちないこと。束縛メソッドの受け手は写さず、同じインスタンスを指すこと。
+# タスクへ `mut` で直に渡したジェネレータは写せない（止まっている本体を写せない）ので、タスクの中で取り出すと誤り。
+# ⚠ 同じ値を同時に書き換える形は書かない（7-20 の仕様どおりのデータ競合）。
+from ..lib.check import emit, check_output, check_eq
+
+fn inc(let x: int) -> int:
+    return x + 1
+
+fn dbl(let x: int) -> int:
+    return x * 2
+
+fn make_adder(let k: int) -> function[let int]->int:
+    fn add(let y: int) -> int:
+        return y + k
+    return add
+
+class Counter:
+    mut base: int
+
+    fn plus(self, let x: int) -> int:
+        return self.base + x
+
+fn run(let fs: list[function[let int]->int], let table: dict[str, function[let int]->int], let n: int) -> int:
+    mut t = 0
+    mut i = 0
+    while i < n:
+        let f = fs[i % 4]
+        t += f(i % 10)
+        mut key = "add7"
+        if i % 2 == 0:
+            key = "inc"
+        let h = table[key]
+        t += h(1)
+        i += 1
+    return t
+
+let counter = Counter(100)
+# 関数・入れ子の関数（捕捉つき）・束縛メソッドを共有中の list と dict に入れる
+mut fs: list[function[let int]->int] = [inc, dbl, make_adder(5), counter.plus]
+mut table: dict[str, function[let int]->int] = {"inc": inc, "add7": make_adder(7)}
+
+gen count_up(let n: int) -> int:
+    mut i = 0
+    while i < n:
+        yield i
+        i += 1
+
+# 本体が止まっているジェネレータ（1 つ取り出した後）
+mut g = count_up(3)
+let first = next(g)
+
+let REPS = 20000
+
+mut mng = AsyncManager(num_thread=4)
+
+mng <- async->int:
+    block_return run(fs, table, REPS)
+mng <- async->int:
+    block_return run(fs, table, REPS)
+mng <- async->int:
+    block_return run(fs, table, REPS)
+mng <- async->int:
+    # 止まっている本体を写せないジェネレータを取り出すと誤り
+    block_return next(g)
+
+let mine = run(fs, table, REPS)
+
+mng.wait_for_finish()
+
+# 20 回で 1 周（i % 4 と i % 10 の組）: 4 つの関数を i % 10 = 0..9 に 2 回ずつ当てた和と、表の呼び出し
+# inc: i ≡ 0 (mod 4) かつ i % 10 ∈ {0, 4, 8, 2, 6} → (0+4+8+2+6) + 5 = 25
+# dbl: i ≡ 1 (mod 4) → i % 10 ∈ {1, 5, 9, 3, 7} → 2×25 = 50
+# add5: i ≡ 2 (mod 4) → i % 10 ∈ {2, 6, 0, 4, 8} → 20 + 25 = 45
+# plus (base 100): i ≡ 3 (mod 4) → i % 10 ∈ {3, 7, 1, 5, 9} → 25 + 500 = 525
+# 表: 偶数の i で inc(1) = 2 を 10 回、奇数の i で add7(1) = 8 を 10 回 → 100
+let expected = (25 + 50 + 45 + 525 + 100) * (REPS // 20)
+check_eq(mine, expected, "caller total")
+check_eq(mng.results[0], expected, "task 1")
+check_eq(mng.results[1], expected, "task 2")
+check_eq(mng.results[2], expected, "task 3")
+check_eq(mng.error_list[0], None, "task 1 error")
+check_eq(first, 0, "the caller's generator")
+check_eq(mng.error_list[3] is None, False, "a suspended generator cannot be copied into a task")
+
+# 元の値が壊れていないこと
+let closure = fs[2]
+check_eq(closure(1), 6, "a closure still works")
+let bound = fs[3]
+check_eq(bound(1), 101, "a bound method still works")
+let add7 = table["add7"]
+check_eq(add7(0), 7, "a dict of functions")
+check_eq(next(g), 1, "the caller's generator still works")
+
+emit([str("done")])
+check_output([
+    "done",
+    "",
+], "async_mut_share_functions")

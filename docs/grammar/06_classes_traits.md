@@ -550,8 +550,32 @@ let uid: UserId = UserId(42)
 
 - 基本型（`int` / `float` / `str` など）から作ると、`value` フィールドを 1 つ持つクラスになります。クラスから作ると、
   フィールドとメソッドを写した別のクラスになります。
-- 元の型とは別の型です。⚠ 元の型との演算は、今は静的な誤りにならず実行時の `TypeError` になります。
+- 元の型とは別の型（元の型の**サブクラス**）です。子の値は親の型の所へ入れられますが（次の「親の型の所へ入れる」）、逆はできません。
+  ⚠ 元の型との演算は、今は静的な誤りにならず実行時の `TypeError` になります。
 - `new_type` の名前は再束縛できません（`ParseError`）。
+
+**親の型の所へ入れる**: `new_type` は、メンバーとデータの並びが
+親の型と同じ**サブクラス**です。親の型（基の型か、連鎖の途中の祖先）を期待する所 — 変数・`let` 仮引数・戻り値・フィールド・
+容器の要素（リテラル・`append` / `add`・`xs[i] = v`・内包の要素）・`block_return` / `loop_yield` / `yield` の値 — へそのまま
+入れられます。そこには値の部分が入り、親の型の値として読みます。
+
+```ar
+let f: float = temp                 # 36.5（float）
+let ids: list[int] = [UserId(1), 2] # [1, 2]
+let base: UserId = AdminId(7)       # 連鎖の途中の祖先: UserId(7)（AdminId ではない）
+
+class Vec2:
+    let x: float
+    let y: float
+new_type Pos: Vec2
+let v: Vec2 = Pos(3.0, 4.0)         # 同じフィールドの Vec2（v is Pos は False）
+```
+
+- 子の型の所へ親の値は入れられません（`let c: Celsius = 1.0` は静的な誤り）。基の型が違う所（`let i: int = temp`）も誤り。
+- 呼び出し元と値を共有する `mut` 仮引数へは渡せません（値の部分を渡すと、呼ばれた側の書き換えが元の値に届かないため）。
+- `new_type` の容器（`list[Celsius]`）は `list[float]` の所へは入れられません（入れるのは要素の値ごと）。
+- 注釈の無い束縛（`let t = temp`）・`new_type` 自身の所・`list[Any]` では `new_type` のままです。
+- 組み込みの `new_type`（`Path` / `Index` / `Size` / `pointer`）と、根が具体化したテンプレート（`new_type B: Box[int]`）は対象外です。
 
 **`Self` 型との組み合わせ**: 写したメソッドの `Self` は、新しい型を指します。
 

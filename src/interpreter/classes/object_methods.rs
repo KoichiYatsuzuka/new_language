@@ -1,19 +1,16 @@
 // classes/object_methods.rs — 特殊オブジェクトのメソッド実行: Signal / EventLoop / File のメソッド、および evaled 版メソッド呼び出し。
 
-use {
-    std::cell::RefCell, std::rc::Rc,
-    crate::interpreter::{
+use crate::interpreter::{
         ByteModeRust, FileOpenModeRust,
         Interpreter, Value,
-    },
-};
+    };
 use super::*;
 
 impl Interpreter {
     /// `Signal[T]` のメソッド呼び出しを処理する。
     pub(crate) fn exec_signal_method(
         &mut self,
-        sig_rc: std::rc::Rc<std::cell::RefCell<crate::interpreter::event_loop::SignalData>>,
+        sig_rc: crate::interpreter::value::SignalRef,
         method_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
@@ -62,7 +59,7 @@ impl Interpreter {
     /// `EventLoop` のメソッド呼び出しを処理する。
     pub(crate) fn exec_event_loop_method(
         &mut self,
-        el_rc: std::rc::Rc<std::cell::RefCell<crate::interpreter::event_loop::EventLoopData>>,
+        el_rc: crate::interpreter::value::EventLoopRef,
         method_name: &str,
         evaled: Vec<(Option<String>, Value, bool)>,
     ) -> Result<Value, String> {
@@ -156,7 +153,7 @@ impl Interpreter {
     /// Python の形で開いたファイル（`FileData::py_mode`）だけ CPython の意味にする（python_builtins_plan.md のタスク 5-4）。
     pub(crate) fn exec_file_method(
         &mut self,
-        fd_rc: Rc<RefCell<crate::interpreter::FileData>>,
+        fd_rc: crate::interpreter::value::FileRef,
         method_name: &str,
         evaled: &[(Option<String>, Value, bool)],
     ) -> Result<Value, String> {
@@ -319,7 +316,7 @@ impl Interpreter {
     /// ⚠ `seek` は無い（`"r+"` も受けない。Arrow の `write` は位置へ挿入するので、位置を動かせると上書きと違う）。
     fn exec_file_py_method(
         &mut self,
-        fd_rc: Rc<RefCell<crate::interpreter::FileData>>,
+        fd_rc: crate::interpreter::value::FileRef,
         method_name: &str,
         evaled: &[(Option<String>, Value, bool)],
     ) -> Result<Value, String> {
@@ -387,7 +384,7 @@ impl Interpreter {
                         break;
                     }
                 }
-                Ok(Value::List(Rc::new(RefCell::new(lines))))
+                Ok(Value::List(crate::interpreter::ListRef::new(lines)))
             }
             "write" => {
                 let content = file_content_arg(evaled, "s")?.clone();

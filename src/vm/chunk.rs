@@ -178,12 +178,12 @@ impl LetShare {
 ///
 /// - `global`: 大域の名前（`Chunk::global_refs` の番号・欄の番号も覚える）
 /// - `attr`: 属性の名前（`Chunk::names` の番号）
-/// - `class_id` / `at`: 大域の値がクラスで、属性が `const` のクラス変数・enum のメンバーだったときの、クラスの番号（0 なら空）と
-///   `ClassValue::class_vars` の番号。大域の欄が同じ番号のクラスを指す間だけ使う（`Interpreter::class_member_at`）
+/// - `class_addr` / `at`: 大域の値がクラスで、属性が `const` のクラス変数・enum のメンバーだったときの、クラスの記述の番地（`ClassPtr::addr`・0 なら空）と
+///   `ClassValue::class_vars` の番号。大域の欄が同じクラスを指す間だけ使う（`Interpreter::class_member_at`）
 pub struct GlobalMember {
     pub global: u32,
     pub attr: u32,
-    pub class_id: std::cell::Cell<u32>,
+    pub class_addr: std::cell::Cell<usize>,
     pub at: std::cell::Cell<u32>,
 }
 
@@ -225,10 +225,8 @@ pub struct KwCall {
     pub plan: std::cell::RefCell<Option<(WeakFnChunk, Box<[u8]>)>>,
 }
 
-/// [`Chunk::ns_fns`] の 1 つ。
-pub type NsFnCache = std::cell::RefCell<
-    Option<(std::rc::Weak<crate::interpreter::value::NamespaceData>, std::rc::Weak<crate::interpreter::FnValue>)>,
->;
+/// [`Chunk::ns_fns`] の 1 つ: 名前空間の番号（`NamespaceData::id`・object_memory_plan.md 2-10 の ⅳ）と引いた関数。
+pub type NsFnCache = std::cell::RefCell<Option<(u64, std::rc::Weak<crate::interpreter::FnValue>)>>;
 
 /// [`Chunk::method_fns`] の 1 つ。
 pub type MethodFnCache = std::cell::RefCell<

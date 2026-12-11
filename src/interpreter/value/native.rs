@@ -5,8 +5,8 @@
 // value/native.rs — ネイティブ関数サポートと typed ABI ポインタ引数解決: PtrParam / AbiTy / TypedSig / PtrArgCleanup / resolve_typed_ptr_arg / finish_ptr_arg_cleanup / NativeFnRef / NativeLibWrapper。
 
 use {
-    std::cell::RefCell, std::fmt,
-    std::path::PathBuf, std::rc::Rc, std::sync::Arc,
+    std::fmt,
+    std::path::PathBuf, std::sync::Arc,
 };
 use super::*;
 
@@ -146,7 +146,7 @@ pub enum PtrArgCleanup {
     /// 呼び出し後、シャドウバッファの内容をインスタンスへ読み戻す（mutable かつ名前付き
     /// `mut` 変数）。
     WriteBack {
-        inst: Rc<RefCell<InstanceData>>,
+        inst: super::InstRef,
         layout: Arc<RawLayout>,
         shadow: Vec<u8>,
     },
@@ -433,12 +433,12 @@ pub fn resolve_typed_ptr_arg(
 
     let inst = rc.borrow();
     // 3. インスタンスの raw レイアウトが対象 `layout` と構造的に完全一致 → ゼロコピー。
-    //    `raw.as_ptr() + 8`（8 バイトの class_id/flags ヘッダの後ろ）が C 構造体先頭。
+    //    フィールドの領域（`raw_bytes()`・ヘッダの後ろの `block::FIELDS_OFFSET` から）が C 構造体先頭。
     if inst.has_raw_layout() {
-        if let Some(inst_layout) = inst.class.raw_layout.as_ref() {
+        if let Some(inst_layout) = inst.class().raw_layout.as_ref() {
             if raw_layouts_compatible(inst_layout, layout) {
-                // raw_bytes() は 8 バイトの class_id/flags ヘッダを既にスキップ済み
-                // （= C 構造体先頭）。ここでさらに +8 すると 1 フィールド分ずれた
+                // raw_bytes() はヘッダ（`block::FIELDS_OFFSET` バイト）を既にスキップ済み
+                // （= C 構造体先頭）。ここでさらにヘッダの分を足すとずれた
                 // 領域を C に渡してしまう（過去の実バグ: v3_add が隣接フィールド
                 // へ読み書きし "0 0 9" になった）。
                 let ptr = inst.raw_bytes().as_ptr() as u64;

@@ -1,7 +1,6 @@
 // classes/string_methods.rs — 文字列(str)メソッドのディスパッチ: eval_str_method。
 
 use {
-    std::cell::RefCell, std::rc::Rc,
     crate::interpreter::ops::text,
     crate::interpreter::str_methods::{
         regex_findall, regex_match, regex_search, regex_split, regex_sub,
@@ -149,7 +148,7 @@ impl Interpreter {
                     return Err("TypeError: str.__iter__() takes no arguments".to_string());
                 }
                 let chars: Vec<Value> = s.chars().map(|c| Value::char_str(c)).collect();
-                Ok(Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(chars)))))
+                Ok(Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(chars))))
             }
 
             // ── 大文字・小文字変換 ──────────────────────────────────────────
@@ -256,7 +255,7 @@ impl Interpreter {
                         }
                     }
                 };
-                Ok(Value::List(Rc::new(RefCell::new(parts))))
+                Ok(Value::List(crate::interpreter::ListRef::new(parts)))
             }
             "rsplit" => {
                 let sep = arg_opt_str!(0);
@@ -290,11 +289,11 @@ impl Interpreter {
                         }
                     }
                 };
-                Ok(Value::List(Rc::new(RefCell::new(parts))))
+                Ok(Value::List(crate::interpreter::ListRef::new(parts)))
             }
             "splitlines" => {
                 let parts: Vec<Value> = s.lines().map(|p| Value::str(p.to_string())).collect();
-                Ok(Value::List(Rc::new(RefCell::new(parts))))
+                Ok(Value::List(crate::interpreter::ListRef::new(parts)))
             }
 
             // ── 結合 ────────────────────────────────────────────────────────
@@ -303,9 +302,14 @@ impl Interpreter {
                     .first()
                     .ok_or_else(|| "TypeError: join() missing argument 'iterable'".to_string())?;
                 let items = match iterable {
-                    Value::List(lst) => lst.borrow().clone(),
+                    Value::List(lst) => lst.borrow().to_vec(),
                     Value::Tuple(t) => t.all_values().to_vec(),
-                    Value::Generator(g) => g.borrow().values[g.borrow().index..].to_vec(),
+                    Value::Generator(g) => {
+                        // 共有中のジェネレータは持ち主のスレッドだけが読む（object_memory_plan.md 2-10 の ⅳ）
+                        crate::interpreter::value::check_owner(g, "generator")?;
+                        let s = g.borrow();
+                        s.values[s.index..].to_vec()
+                    }
                     other => {
                         return Err(format!(
                             "TypeError: join() argument must be iterable, not '{}'",
@@ -511,7 +515,7 @@ impl Interpreter {
                     Some(i) => (&s[..i], sep.as_str(), &s[i + sep.len()..]),
                     None => (&*s, "", ""),
                 };
-                Ok(Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vec![
+                Ok(Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vec![
                     Value::str(a.to_string()),
                     Value::str(b.to_string()),
                     Value::str(c.to_string()),
@@ -526,7 +530,7 @@ impl Interpreter {
                     Some(i) => (&s[..i], sep.as_str(), &s[i + sep.len()..]),
                     None => ("", "", &*s),
                 };
-                Ok(Value::Tuple(Rc::new(crate::interpreter::TupleData::new(vec![
+                Ok(Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vec![
                     Value::str(a.to_string()),
                     Value::str(b.to_string()),
                     Value::str(c.to_string()),
@@ -564,7 +568,7 @@ impl Interpreter {
             "chars" => {
                 // 文字リストを返す
                 let chars: Vec<Value> = s.chars().map(|c| Value::char_str(c)).collect();
-                Ok(Value::List(Rc::new(RefCell::new(chars))))
+                Ok(Value::List(crate::interpreter::ListRef::new(chars)))
             }
             "ord" => {
                 // 1 文字の文字列を ord 値 (int) に変換
@@ -626,9 +630,9 @@ impl Interpreter {
                     }
                 };
                 let matches = regex_findall(&s, &pattern, &flags)?;
-                Ok(Value::List(Rc::new(RefCell::new(
+                Ok(Value::List(crate::interpreter::ListRef::new(
                     matches.into_iter().map(Value::str).collect(),
-                ))))
+                )))
             }
             "sub" => {
                 let pattern = arg_str!(0, "pattern");
@@ -660,9 +664,9 @@ impl Interpreter {
                     }
                 };
                 let parts = regex_split(&s, &pattern, maxsplit, &flags)?;
-                Ok(Value::List(Rc::new(RefCell::new(
+                Ok(Value::List(crate::interpreter::ListRef::new(
                     parts.into_iter().map(Value::str).collect(),
-                ))))
+                )))
             }
 
             _ => Err(format!(

@@ -1,0 +1,87 @@
+# async_mut_share_instance_class.ar — タスクと呼び出し元が同じ `mut` のインスタンスのメソッドを呼び、`let` で受けて写す
+#                                    （object_memory_plan.md 2-10・D-2・D-14）
+#
+# `mut` のインスタンスは参照のまま非同期タスクへ渡る（ffi_value_exchange_plan.md 7-20）。インスタンスはクラス（`Rc<ClassValue>`）を
+# 持ち、メソッドを呼ぶ・`let` で受けて写すたびに、そのクラスの参照の数を増減し、メソッドの関数・本体の AST・VM のコードの
+# キャッシュを使う。2-7 の後も、これらは作ったスレッドのものを別のスレッドが同時に触っていた（落ちる・数が壊れる）。
+# 2-10 で、共有中のインスタンスのクラスは、使うスレッドが自分の写し（同じ記述）を引くようにした。
+#
+# 期待: 何度走らせても同じ結果で、落ちないこと。型の判定（`is`）と、写しがもとのインスタンスと別の物であること。
+# ⚠ 同じ値を同時に書き換える形は書かない（7-20 の仕様どおりのデータ競合）。
+from ..lib.check import emit, check_output, check_eq
+
+class Person:
+    mut name: str
+    mut tags: list[str]
+
+    fn label(self) -> str:
+        return self.name + "!"
+
+    fn tag_len(self, let i: int) -> int:
+        return len(self.tags[i % 2])
+
+# `let p` は呼び出しのたびに `mut` の実引数を写す（写しがクラスの参照を持つ）
+fn copy_and_call(let p: Person, let i: int) -> int:
+    return len(p.label()) + p.tag_len(i)
+
+fn use_shared(mut p: Person, let n: int) -> int:
+    mut total = 0
+    mut i = 0
+    while i < n:
+        total += len(p.label()) + p.tag_len(i)
+        total += copy_and_call(p, i)
+        let q = p.copy()
+        if q is Person:
+            total += 1
+        i += 1
+    return total
+
+mut person = Person("eve", ["ab", "cde"])
+mut people: list[Person] = [Person("x", ["1", "22"]), Person("yy", ["333", "4"])]
+
+let REPS = 5000
+
+mut mng = AsyncManager(num_thread=4)
+
+mng <- async->int:
+    block_return use_shared(person, REPS)
+mng <- async->int:
+    block_return use_shared(person, REPS)
+mng <- async->int:
+    # 共有中の list の要素のインスタンスも同じ
+    block_return use_shared(people[0], REPS) + use_shared(people[1], REPS)
+mng <- async->int:
+    # タスクが作ったインスタンスを共有中の list へ入れる（呼び出し元が後で読む）
+    mut k = 0
+    while k < 100:
+        people.append(Person("t" + str(k), ["a", "b"]))
+        k += 1
+    block_return use_shared(person, REPS)
+
+# 呼び出し元もタスクが走っている間に同じインスタンスを使う
+let mine = use_shared(person, REPS)
+
+mng.wait_for_finish()
+
+# 2 回で 1 周: label 4 + tag (2, 3) を直接と写しで 2 度、`is` 1 ⇒ 1 回あたり (4×2 + 1) + 平均の札の長さ×2
+# 2 回の合計: (4+2)×2 + 1 + (4+3)×2 + 1 = 12 + 1 + 14 + 1 = 28
+let expected = 28 * (REPS // 2)
+check_eq(mine, expected, "caller total")
+# people[0]: label 2、札 (1, 2) ⇒ 2 回で (2+1)×2+1 + (2+2)×2+1 = 7 + 9 = 16
+# people[1]: label 3、札 (3, 1) ⇒ 2 回で (3+3)×2+1 + (3+1)×2+1 = 13 + 9 = 22
+check_eq(mng.results, [expected, expected, (16 + 22) * (REPS // 2), expected], "task totals")
+check_eq(mng.error_list, [None, None, None, None], "task errors")
+
+# 元の値が壊れていないこと・タスクが作ったインスタンスのメソッドを呼べること
+check_eq(person.label(), "eve!", "person intact")
+check_eq(len(people), 102, "people length")
+check_eq(people[101].label(), "t99!", "an instance made by a task")
+check_eq(people[101] is Person, True, "same class across threads")
+let copied = people[50]
+check_eq(copied.label(), "t48!", "a let copy of a task's instance")
+
+emit([str("done")])
+check_output([
+    "done",
+    "",
+], "async_mut_share_instance_class")

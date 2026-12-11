@@ -1,6 +1,5 @@
 // value/collections.rs — コレクション値型: SliceValue / TupleData / DictData / DictKey。
 
-use indexmap::IndexMap;
 use super::*;
 
 
@@ -64,10 +63,9 @@ impl TupleData {
 }
 
 
-/// 辞書値の内部ストレージ。
-/// `IndexMap` で挿入順を保持しつつ O(1) ルックアップを提供する。
+/// 辞書値の内部ストレージ。キーは自前の表（[`super::dict_table::DictTable`]・挿入順のエントリと開番地法の索引・3-3 の ⅲ）に置く。
 ///
-/// ## なぜ `IndexMap<HKey, Value>` なのか（B1-c）
+/// ## なぜハッシュと等値判定を外から渡すのか（B1-c）
 ///
 /// 以前は `IndexMap<DictKey, Value>` で、`DictKey` は `Int` / `Str` / `Bool` / `None` の
 /// 4 種しか持たない **`Value` のプリミティブ射影**だった。Rust の `Hash` / `Eq` トレイトが
@@ -75,36 +73,50 @@ impl TupleData {
 ///
 /// ⚠⚠ **`Hash` / `Eq` トレイト経由では、ユーザー定義の `__hash__` / `__eq__` を
 /// 呼ぶことが原理的にできない**（トレイトのメソッドはインタプリタ文脈を受け取れない）。
-/// ⇒ `indexmap` の `raw_entry_v1` API を使う。ハッシュ値を自分で渡し、等値判定は
-/// **クロージャ**で渡せるので、そこが `&mut Interpreter` を掴める。
-/// この API には `K: Hash + Eq` の境界が無いので、`HKey` は素の構造体でよい。
+/// ⇒ ハッシュ値を自分で渡し、等値判定は**クロージャ**で渡す（[`Self::get_with`]）ので、そこが `&mut Interpreter` を掴める。
+/// （B1-c から 3-3 の ⅱ までは `indexmap` の `raw_entry_v1` を使っていた〔削除済み〕。3-3 の ⅲ で、生成コードが引ける自前の表にした）
 ///
 /// - `key_type`: 有効なキーの型名。型なし辞書は `"Any"`
 /// - `item_type`: 有効な値の型名。型なし辞書は `"Any"`
+///
+/// ## 値の並び（object_memory_plan.md D-5・D-16・2-4 の ③）
+///
+/// キー（と保存したハッシュ）は `table`、値は挿入順に並べた別の並び `vals`（[`ListData`]）に置く。`table` の位置 `i` の
+/// キーの値は `vals` の位置 `i`。値の並びは `list` と同じく静的な型で決め（`dict[str, float]` は
+/// `f64` の並び）、入らない値を書くと `Value` の並びに広げる（`ListData` の頭の説明）。⚠ 値は [`ElemRef`] で読む（数の並びは
+/// 作った値）。⚠ `table` と `vals` を別々に書き換えない（位置がずれる）: 足す・取り除く・空にするはこの型のメソッドだけが行う。
 #[derive(Debug)]
 pub struct DictData {
     /// 有効なキーの型名。型なし辞書は `"Any"`。
     pub key_type: String,
     /// 有効な値の型名。型なし辞書は `"Any"`。
     pub item_type: String,
-    map: IndexMap<HKey, Value>,
+    /// キーの表（挿入順・object_memory_plan.md 3-3 の ⅲ・`dict_table.rs`）
+    table: super::dict_table::DictTable,
+    vals: ListData,
 }
 
 
-/// 辞書のキー。**計算済みのハッシュを一緒に持ち回る**。
+/// 辞書のキー（[`DictData::iter`] が見せる）。**計算済みのハッシュを一緒に持ち回る**。
 ///
 /// ⚠ ハッシュを保存しておくのが要点。キーにした後で中身が変わっても、
-/// 保存済みハッシュとバケットは一致したままなので**テーブルの不変条件は壊れない**
+/// 保存済みハッシュと索引は一致したままなので**表の不変条件は壊れない**
 /// （構造的に等しいプローブで引けなくなるだけ）。さらに `set` がキーを**複製**するので、
 /// 外から書き換えられる経路そのものが無い。
-#[derive(Debug)]
-pub(crate) struct HKey {
+pub(crate) struct HKey<'a> {
     /// 挿入時に計算したハッシュ。
     pub(crate) hash: u64,
-    /// キーの値そのもの。⚠ `set` が複製したものなので、外部と共有していない。
-    pub(crate) key: Value,
+    /// キーの値そのもの（表の札つきの欄を写さずに見せる・`&Value` として読む）。⚠ `set` が複製したものなので、外部と共有していない。
+    pub(crate) key: ElemRef<'a>,
 }
 
+
+/// [`DictData`] の中の、キーの表（`DictTable`）の位置（バイト・生成コードが読む・3-3 の ⅳ）。
+#[allow(dead_code)]
+pub(crate) const DICT_TABLE_OFFSET: usize = std::mem::offset_of!(DictData, table);
+/// [`DictData`] の中の、値の並び（`ListData`）の位置（バイト）。
+#[allow(dead_code)]
+pub(crate) const DICT_VALS_OFFSET: usize = std::mem::offset_of!(DictData, vals);
 
 /// 借りたままのキー・添字・包含検査の左辺（speed_plan.md 2-15）。整数と文字列は値の箱を作らずに渡せる（コンパイル済みコードの
 /// `d["name"]` / `xs[i]`）。
@@ -129,9 +141,6 @@ impl<'a> KeyRef<'a> {
 
 
 impl DictData {
-    /// この数までの辞書は、ハッシュを取らずに前から探す（整数・文字列のキー）。
-    const SMALL: usize = 8;
-
     /// 整数・文字列のキーの位置。ほかのキーは `None`（`__eq__` / `__hash__` を呼びうるので、呼ぶ側が一般の道で引く）。
     ///
     /// ⚠ 照合は**型厳密**（`Interpreter::values_eq_key` と同じ）: 整数のキーは整数とだけ、文字列は文字列とだけ等しい。ハッシュの
@@ -159,7 +168,7 @@ impl DictData {
 
     #[inline(always)]
     fn find_int(&self, n: i64) -> Option<usize> {
-        self.find_by(|| crate::interpreter::ops::key_hash::hash_int(n), |k| matches!(k, Value::Int(m) if *m == n))
+        self.table.find_int(n)
     }
 
     #[inline(never)]
@@ -169,22 +178,7 @@ impl DictData {
 
     #[inline(always)]
     fn find_str_inline(&self, s: &str) -> Option<usize> {
-        self.find_by(
-            || crate::interpreter::ops::key_hash::hash_str(s),
-            |k| {
-                matches!(k, Value::Str(t) if std::ptr::eq(t.as_ptr(), s.as_ptr()) && t.len() == s.len()
-                    || crate::interpreter::ops::item_fast::text_eq(t, s))
-            },
-        )
-    }
-
-    #[inline]
-    fn find_by(&self, hash: impl FnOnce() -> u64, eq: impl Fn(&Value) -> bool) -> Option<usize> {
-        use indexmap::map::raw_entry_v1::RawEntryApiV1;
-        if self.map.len() <= Self::SMALL {
-            return self.map.keys().position(|k| eq(&k.key));
-        }
-        self.map.raw_entry_v1().index_from_hash(hash(), |k| eq(&k.key))
+        self.table.find_str(s)
     }
 
     /// 空の型付き辞書を生成する。
@@ -192,7 +186,18 @@ impl DictData {
         Self {
             key_type,
             item_type,
-            map: IndexMap::new(),
+            table: super::dict_table::DictTable::default(),
+            vals: ListData::default(),
+        }
+    }
+
+    /// `src` と同じ型名・同じ値の並びの種類の、空の辞書（写す道が使う・2-4 の ③）。
+    pub fn empty_like(src: &DictData) -> Self {
+        Self {
+            key_type: src.key_type.clone(),
+            item_type: src.item_type.clone(),
+            table: super::dict_table::DictTable::with_capacity(src.len()),
+            vals: src.vals.empty_like(src.len()),
         }
     }
 
@@ -251,12 +256,12 @@ impl DictData {
             //    した時点で**弾く。
             Value::Instance(rc) => {
                 let inst = rc.borrow();
-                let has_eq = inst.class.methods.contains_key("__eq__");
-                let has_hash = inst.class.methods.contains_key("__hash__");
+                let has_eq = inst.class().methods.contains_key("__eq__");
+                let has_hash = inst.class().methods.contains_key("__hash__");
                 if has_eq && !has_hash {
                     return Some(format!(
                         "TypeError: class '{}' defines __eq__ without __hash__, so it cannot be a dict key",
-                        inst.class.name
+                        inst.class().name
                     ));
                 }
                 // `__hash__` を持つならユーザーの規則に従うので、中身は覗かない。
@@ -268,7 +273,7 @@ impl DictData {
                     .find_map(|v| Self::reject_key_at(&v, d))
             }
             Value::Tuple(t) => t.all_values().iter().find_map(|v| Self::reject_key_at(v, d)),
-            Value::List(rc) => rc.borrow().iter().find_map(|v| Self::reject_key_at(v, d)),
+            Value::List(rc) => rc.borrow().iter().find_map(|v| Self::reject_key_at(&v, d)),
             Value::Set(rc) => rc.borrow().iter().find_map(|v| Self::reject_key_at(v, d)),
             Value::FrozenSet(items) => items.iter().find_map(|v| Self::reject_key_at(v, d)),
             Value::Dict(rc) => {
@@ -289,34 +294,28 @@ impl DictData {
     /// これが成り立つのは [`Interpreter::default_hash`] が
     /// **インスタンスを構造ハッシュにしている**から（ポインタだと複製で変わってしまう）。
     pub(crate) fn push_prehashed(&mut self, hash: u64, key: Value, value: Value) {
-        use indexmap::map::raw_entry_v1::{RawEntryApiV1, RawEntryMut};
-        // `|_| false` なので必ず Vacant になる（複製元でキーは一意）。
-        match self.map.raw_entry_mut_v1().from_hash(hash, |_| false) {
-            RawEntryMut::Vacant(v) => {
-                v.insert_hashed_nocheck(hash, HKey { hash, key }, value);
-            }
-            RawEntryMut::Occupied(_) => unreachable!("`|_| false` は必ず Vacant を返す"),
-        }
+        self.table.push(hash, key);
+        self.vals.push(value);
     }
 
-    /// キー・値のペアを挿入順で走査するイテレータ。
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&HKey, &Value)> {
-        self.map.iter()
+    /// キー・値のペアを挿入順で走査するイテレータ（キーも値も [`ElemRef`]）。
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (HKey<'_>, ElemRef<'_>)> {
+        (0..self.table.len()).map(|i| HKey { hash: self.table.hash_at(i), key: self.table.key_at(i) }).zip(self.vals.iter())
     }
 
-    /// 値を挿入順に走査するイテレータ（写さない）。
-    pub(crate) fn values(&self) -> impl Iterator<Item = &Value> + Clone {
-        self.map.values()
+    /// 値の並び（読むだけ・2-4 の ③）。
+    pub(crate) fn value_list(&self) -> &ListData {
+        &self.vals
     }
 
     /// すべてのキーを `Value` リストとして返す（挿入順）。
     pub fn all_keys(&self) -> Vec<Value> {
-        self.map.keys().map(|k| k.key.clone()).collect()
+        (0..self.table.len()).map(|i| self.table.key_at(i).to_value()).collect()
     }
 
     /// すべての値をクローンしてリストとして返す（挿入順）。
     pub fn all_items(&self) -> Vec<Value> {
-        self.map.values().cloned().collect()
+        self.vals.to_vec()
     }
 
     /// すべての `(キー, 値)` を**組**にして返す（挿入順）。
@@ -325,17 +324,17 @@ impl DictData {
     /// —— 要素のランタイム型名は `Interpreter::type_name` でしか取れないため、
     /// `zip` / `enumerate` と同じく**ディスパッチ側**で組む。
     pub fn all_pairs(&self) -> Vec<(Value, Value)> {
-        self.map.iter().map(|(k, v)| (k.key.clone(), v.clone())).collect()
+        self.iter().map(|(k, v)| (k.key.clone(), v.to_value())).collect()
     }
 
     /// エントリ数を返す。
     pub fn len(&self) -> usize {
-        self.map.len()
+        self.table.len()
     }
 
     /// 辞書が空なら `true`。
     pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
+        self.table.len() == 0
     }
 
     /// ハッシュと等値判定を**外から与えて**引く。
@@ -348,10 +347,9 @@ impl DictData {
         hash: u64,
         mut eq: impl FnMut(&Value) -> Result<bool, String>,
     ) -> Result<Option<Value>, String> {
-        use indexmap::map::raw_entry_v1::RawEntryApiV1;
         // ⚠ クロージャの中で `?` が使えないので、エラーを外に持ち出して後で返す。
         let mut err: Option<String> = None;
-        let found = self.map.raw_entry_v1().from_hash(hash, |k| match eq(&k.key) {
+        let found = self.table.find_hashed(hash, |k| match eq(k) {
             Ok(b) => b,
             Err(e) => {
                 if err.is_none() {
@@ -363,7 +361,7 @@ impl DictData {
         if let Some(e) = err {
             return Err(e);
         }
-        Ok(found.map(|(_, v)| v.clone()))
+        Ok(found.map(|i| self.vals.value_at(i)))
     }
 
     /// ハッシュと等値判定を**外から与えて**、一致するエントリの索引を返す。
@@ -376,10 +374,9 @@ impl DictData {
         hash: u64,
         mut eq: impl FnMut(&Value) -> Result<bool, String>,
     ) -> Result<Option<usize>, String> {
-        use indexmap::map::raw_entry_v1::RawEntryApiV1;
         // ⚠ クロージャの中で `?` が使えないので、エラーを外へ持ち出して後で返す。
         let mut err: Option<String> = None;
-        let idx = self.map.raw_entry_v1().index_from_hash(hash, |k| match eq(&k.key) {
+        let idx = self.table.find_hashed(hash, |k| match eq(k) {
             Ok(b) => b,
             Err(e) => {
                 if err.is_none() {
@@ -395,41 +392,64 @@ impl DictData {
     }
 
     /// 索引で値を読む（`index_of_with` が見つけた位置）。
-    pub(crate) fn value_at(&self, idx: usize) -> Option<&Value> {
-        self.map.get_index(idx).map(|(_, v)| v)
+    pub(crate) fn value_at(&self, idx: usize) -> Option<ElemRef<'_>> {
+        self.vals.get(idx)
     }
 
-    /// 索引のキー。
-    pub(crate) fn key_at(&self, idx: usize) -> Option<&Value> {
-        self.map.get_index(idx).map(|(k, _)| &k.key)
-    }
-
-    /// 索引の値（書き込み用）。
-    pub(crate) fn value_at_mut(&mut self, idx: usize) -> Option<&mut Value> {
-        self.map.get_index_mut(idx).map(|(_, v)| v)
-    }
-
-    /// 索引で値を差し替える（`index_of_with` が見つけた位置に書く）。
+    /// 索引で値を差し替える（`index_of_with` が見つけた位置に書く・値の並びに入らなければ広げてから）。範囲の外は何もしない。
     pub(crate) fn set_at(&mut self, idx: usize, value: Value) {
-        if let Some((_, v)) = self.map.get_index_mut(idx) {
-            *v = value;
+        if idx < self.vals.len() {
+            self.vals.set(idx, value);
         }
     }
 
+    /// 索引（範囲の内）の値を `value` に替え、前の値を返す。値の並びに入らなければ替えずに `value` を返す（速い道が今までの入口へ
+    /// 回す・[`ListData::replace_at`]）。範囲の外も `value` を返す。
+    #[inline]
+    pub(crate) fn replace_at(&mut self, idx: usize, value: Value) -> Result<Value, Value> {
+        self.vals.try_replace_at(idx, value)
+    }
+
+    /// 索引の値が種類どおりの数（`float` なら `float`・偽なら `int`）で、値の型名（`item_type`）の確かめを通るなら、その数の番地
+    /// （[`ListData::num_slot_ptr`]・⚠ 番地は次に辞書に触るまで）。同じ種類の数を書くなら型名の確かめも同じ答えなので、今の値で確かめる。
+    #[inline]
+    pub(crate) fn num_slot_ptr(&mut self, idx: usize, float: bool) -> Option<*mut u64> {
+        let item_type = &self.item_type;
+        let p = self.vals.num_slot_ptr(idx, float)?;
+        // SAFETY: `num_slot_ptr` は種類どおりの数の番地を返す（`float` なら f64・偽なら i64）
+        // ⚠ 数の値は何も持たないので捨てない（`Value` を捨てる呼び出しが残ると、この速い道の 1 割を食った）
+        let now = std::mem::ManuallyDrop::new(unsafe {
+            if float { Value::Float(*(p as *const f64)) } else { Value::Int(*(p as *const i64)) }
+        });
+        crate::interpreter::Interpreter::value_matches_type(&now, item_type).then_some(p)
+    }
+
     /// 索引のエントリを取り除いて `(キー, 値)` を返す（`d.pop(k)`・python_builtins_plan.md のタスク 3-6）。
-    /// ⚠ 残りの挿入順を保つ（CPython の dict と同じ）ので `shift_remove_index`（O(n)）。
+    /// ⚠ 残りの挿入順を保つ（CPython の dict と同じ）ので、後ろを詰めて索引を作り直す（O(n)）。
     pub(crate) fn remove_at(&mut self, idx: usize) -> Option<(Value, Value)> {
-        self.map.shift_remove_index(idx).map(|(k, v)| (k.key, v))
+        if idx >= self.table.len() {
+            return None;
+        }
+        let k = self.table.remove(idx);
+        Some((k, self.vals.remove(idx)))
     }
 
     /// 最後に入れたエントリを取り除いて返す（`d.popitem()`・CPython と同じ LIFO・タスク 3-6）。
     pub(crate) fn pop_last(&mut self) -> Option<(Value, Value)> {
-        self.map.pop().map(|(k, v)| (k.key, v))
+        let k = self.table.pop()?;
+        let v = self.vals.pop().expect("dict keys and values have the same length");
+        Some((k, v))
     }
 
-    /// すべてのエントリを取り除く（`d.clear()`・タスク 3-6）。
+    /// 値の並びを種類 `kind` に詰め直す（作る所が、型検査の書いた種類で呼ぶ・2-4 の ③・[`ListData::pack`]）。
+    pub(crate) fn pack_values(&mut self, kind: crate::ast::ListElemKind) {
+        self.vals.pack(kind);
+    }
+
+    /// すべてのエントリを取り除く（`d.clear()`・タスク 3-6・値の並びの種類は保つ）。
     pub(crate) fn clear(&mut self) {
-        self.map.clear();
+        self.table.clear();
+        self.vals = self.vals.empty_like(0);
     }
 }
 
@@ -440,31 +460,74 @@ impl DictData {
 
 /// set / frozenset の要素。並びは挿入順の `Vec` のまま（表示・反復の順は変わらない）。
 ///
-/// 要素が [`SET_INDEX_MIN`] 個を超え、全部が数か文字列なら、初めて引いたときにハッシュの索引を作り、`in` / `add` を要素の数に
-/// 比例させない。ハッシュは set の比べ方（式としての `==`: `1` と `1.0` は同じ要素）と同じ規則（[`set_hash`]）。
-/// ⚠ `Vec` として書き換える（`DerefMut`: `remove` / `retain` / `clear` …）と索引を捨てる（次に引くとき作り直す）。索引を保ったまま
+/// 全部が数か文字列なら、初めて引いたときに要素のキーの写し（[`SetKeys`]: 要素ごとのハッシュ・札・中身と、要素が [`SET_INDEX_MIN`] 個を
+/// 超えたら開番地法の索引）を作り、`in` / `add` を要素の数に比例させない。ハッシュは set の比べ方（式としての `==`: `1` と `1.0` は同じ
+/// 要素）と同じ規則（[`set_hash`]）。生成コードも写しを読む（object_memory_plan.md 3-3 の ⅴ・`llvm_codegen/dict_inline.rs` の `@_ar_set_find`）。
+/// ⚠ `Vec` として書き換える（`DerefMut`: `remove` / `retain` / `clear` …）と写しを捨てる（次に引くとき作り直す）。写しを保ったまま
 ///   足すのは [`SetData::push_new`] だけ。⚠ 以前は 1 万個の set の `in` が 1 万回の比較、`set(xs)` が 2 乗だった。
-#[derive(Debug, Default)]
+/// ⚠ 写しの文字列の中身は箱の番地をビットのまま写したもの（参照の数に入らない・`items` が持つ）。`items` を書き換えたら必ず捨てる。
+#[derive(Default)]
 pub struct SetData {
     items: Vec<Value>,
-    /// 未計算 / `None`（小さい・数と文字列以外を含む）/ 索引
-    index: std::cell::OnceCell<Option<Box<SetIndex>>>,
+    /// 要素のキーの写し（共有借用の間に作るので `UnsafeCell`・作る・捨てる所はこの型のメソッドだけ）
+    keys: std::cell::UnsafeCell<SetKeys>,
+}
+
+impl std::fmt::Debug for SetData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SetData").field("items", &self.items).finish()
+    }
 }
 
 /// 索引を作る要素の数の下限（これ以下は前から比べる方が速い）。
 pub(crate) const SET_INDEX_MIN: usize = 8;
 
-#[derive(Debug)]
-struct SetIndex {
-    /// 要素ごとのハッシュ（`items` と同じ並び）
-    hashes: Vec<u64>,
-    /// 開番地法の表: 位置 + 1（0 は空き）。大きさは 2 のべきで、要素の数の 2 倍以上
-    table: Vec<u32>,
+/// [`SetKeys::state`] の値: まだ作っていない・作った（要素が全部数か文字列）・数と文字列でない要素がある（写しを使わない）。
+pub(crate) const SET_KEYS_NONE: u64 = 0;
+pub(crate) const SET_KEYS_READY: u64 = 1;
+pub(crate) const SET_KEYS_OTHER: u64 = 2;
+
+/// 要素 1 つのキーの写し（24 バイト）: [`set_hash`]・札（`tagged_slot::tag` の `INT` / `FLOAT` / `STR`）・中身（整数・`f64` のビット・箱の番地）。
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SetEntry {
+    hash: u64,
+    tag: u64,
+    bits: u64,
 }
+
+/// 要素のキーの写し（生成コードが決まった位置から読む・`value::set_block`）。
+///
+/// メンバー:
+/// - `state`（`u64`）: [`SET_KEYS_NONE`] / [`SET_KEYS_READY`] / [`SET_KEYS_OTHER`]
+/// - `entries`（`NumVec<SetEntry>`）: 要素と同じ並び（`READY` のときだけ）
+/// - `index`（`NumVec<u32>`）: 開番地法の表（位置 + 1・0 は空き・大きさは 2 のべきで要素の数の 2 倍以上。要素が `SET_INDEX_MIN` 個以下なら空）
+#[repr(C)]
+pub(crate) struct SetKeys {
+    state: u64,
+    entries: super::list_data::NumVec<SetEntry>,
+    index: super::list_data::NumVec<u32>,
+}
+
+impl Default for SetKeys {
+    fn default() -> Self {
+        SetKeys { state: SET_KEYS_NONE, entries: super::list_data::NumVec::with_capacity(0), index: super::list_data::NumVec::with_capacity(0) }
+    }
+}
+
+/// [`SetData`] の中の写しの位置と、写しの中の欄の位置（バイト・生成コードが読む）。
+#[allow(dead_code)]
+pub(crate) const SET_KEYS_OFFSET: usize = std::mem::offset_of!(SetData, keys);
+#[allow(dead_code)]
+pub(crate) const SET_KEYS_STATE_OFFSET: usize = std::mem::offset_of!(SetKeys, state);
+#[allow(dead_code)]
+pub(crate) const SET_KEYS_ENTRIES_OFFSET: usize = std::mem::offset_of!(SetKeys, entries);
+#[allow(dead_code)]
+pub(crate) const SET_KEYS_INDEX_OFFSET: usize = std::mem::offset_of!(SetKeys, index);
 
 impl Clone for SetData {
     fn clone(&self) -> Self {
-        SetData { items: self.items.clone(), index: std::cell::OnceCell::new() }
+        SetData::from(self.items.clone())
     }
 }
 
@@ -477,17 +540,20 @@ impl std::ops::Deref for SetData {
 }
 
 impl std::ops::DerefMut for SetData {
-    /// 書き換えうるので索引を捨てる。
+    /// 書き換えうるので写しを捨てる。
     #[inline]
     fn deref_mut(&mut self) -> &mut Vec<Value> {
-        self.index.take();
+        let k = self.keys.get_mut();
+        if k.state != SET_KEYS_NONE {
+            *k = SetKeys::default();
+        }
         &mut self.items
     }
 }
 
 impl From<Vec<Value>> for SetData {
     fn from(items: Vec<Value>) -> Self {
-        SetData { items, index: std::cell::OnceCell::new() }
+        SetData { items, keys: std::cell::UnsafeCell::new(SetKeys::default()) }
     }
 }
 
@@ -540,54 +606,93 @@ fn mix64(mut x: u64) -> u64 {
     x ^ (x >> 33)
 }
 
-impl SetIndex {
-    fn build(items: &[Value]) -> Option<Box<SetIndex>> {
-        let hashes: Vec<u64> = items.iter().map(set_hash).collect::<Option<_>>()?;
-        let mut ix = SetIndex { hashes, table: Vec::new() };
-        ix.rehash();
-        Some(Box::new(ix))
+/// 要素 `v` のキーの写し（数か文字列でなければ `None`）。
+fn set_entry(v: &Value) -> Option<SetEntry> {
+    use super::tagged_slot::tag;
+    let hash = set_hash(v)?;
+    let (tag, bits) = match v {
+        Value::Int(n) => (tag::INT, *n as u64),
+        Value::Float(f) => (tag::FLOAT, f.to_bits()),
+        Value::Str(t) => (tag::STR, t.identity_ptr() as u64),
+        _ => return None,
+    };
+    Some(SetEntry { hash, tag, bits })
+}
+
+impl SetKeys {
+    /// `items` から作る。
+    fn build(items: &[Value]) -> SetKeys {
+        let entries: Option<Vec<SetEntry>> = items.iter().map(set_entry).collect();
+        let Some(entries) = entries else {
+            return SetKeys { state: SET_KEYS_OTHER, ..SetKeys::default() };
+        };
+        let mut k = SetKeys { state: SET_KEYS_READY, entries: super::list_data::NumVec::from_vec(entries), index: super::list_data::NumVec::with_capacity(0) };
+        if k.entries.len() > SET_INDEX_MIN {
+            k.rehash();
+        }
+        k
     }
 
     fn rehash(&mut self) {
-        let size = (self.hashes.len() * 2).next_power_of_two().max(16);
-        self.table = vec![0; size];
-        for pos in 0..self.hashes.len() {
+        let size = (self.entries.len() * 2).next_power_of_two().max(16);
+        self.index = super::list_data::NumVec::from_vec(vec![0u32; size]);
+        for pos in 0..self.entries.len() {
             self.place(pos);
         }
     }
 
     fn place(&mut self, pos: usize) {
-        let mask = self.table.len() - 1;
-        let mut i = self.hashes[pos] as usize & mask;
-        while self.table[i] != 0 {
+        let mask = self.index.len() - 1;
+        let mut i = self.entries[pos].hash as usize & mask;
+        while self.index[i] != 0 {
             i = (i + 1) & mask;
         }
-        self.table[i] = pos as u32 + 1;
+        self.index[i] = pos as u32 + 1;
     }
 }
 
 impl SetData {
-    /// 索引（要素が多く、数と文字列だけなら作る）。
-    fn index(&self) -> Option<&SetIndex> {
-        if self.items.len() <= SET_INDEX_MIN && self.index.get().is_none() {
+    /// 要素のキーの写し（まだなら作る）。
+    #[inline]
+    fn keys(&self) -> &SetKeys {
+        // SAFETY: 写しを書くのは、作っていないときのこの 1 か所と `&mut self` のメソッドだけ。作っている間に写しを借りている者は
+        // いない（作る前は誰も写しを読まない）。共有中の set は読みの前に作っておく（`prepare_shared_reads`）
+        unsafe {
+            if (*self.keys.get()).state == SET_KEYS_NONE {
+                *self.keys.get() = SetKeys::build(&self.items);
+            }
+            &*self.keys.get()
+        }
+    }
+
+    /// 索引（要素が多く、数と文字列だけなら作る）があれば、その写し。
+    fn index(&self) -> Option<&SetKeys> {
+        // SAFETY: 読むだけ（作るのは `keys`）
+        if self.items.len() <= SET_INDEX_MIN && unsafe { (&*self.keys.get()).index.is_empty() } {
             return None;
         }
-        self.index.get_or_init(|| SetIndex::build(&self.items)).as_deref()
+        Some(self.keys()).filter(|k| k.state == SET_KEYS_READY && !k.index.is_empty())
+    }
+
+    /// 生成コードが引けるよう、キーの写しを作っておく（コールバックの `in` が呼ぶ・object_memory_plan.md 3-3 の ⅴ）。
+    #[inline]
+    pub(crate) fn ensure_keys(&self) {
+        self.keys();
     }
 
     /// ハッシュが `h` の要素の位置を、索引があれば候補だけ、無ければ全部、順に `eq` に渡し、真になった位置を返す。`h` が `None`
     /// （数・文字列でない鍵）なら全部を見る。
     pub(crate) fn position_by<E>(&self, h: Option<u64>, mut eq: impl FnMut(&Value) -> Result<bool, E>) -> Result<Option<usize>, E> {
         if let (Some(h), Some(ix)) = (h, self.index()) {
-            let mask = ix.table.len() - 1;
+            let mask = ix.index.len() - 1;
             let mut i = h as usize & mask;
             loop {
-                let slot = ix.table[i];
+                let slot = ix.index[i];
                 if slot == 0 {
                     return Ok(None);
                 }
                 let pos = slot as usize - 1;
-                if ix.hashes[pos] == h && eq(&self.items[pos])? {
+                if ix.entries[pos].hash == h && eq(&self.items[pos])? {
                     return Ok(Some(pos));
                 }
                 i = (i + 1) & mask;
@@ -599,6 +704,21 @@ impl SetData {
             }
         }
         Ok(None)
+    }
+
+    /// 写しを今のうちに作っておく（object_memory_plan.md 2-10）。共有中（D-2）の set は複数のスレッドが同時に読むので、読みの途中で
+    /// 写しを作ると競合する。印を立てるとき（このスレッドだけが持つ）と、共有中の set の書く借用を返すとき（ほかに借りている者は
+    /// いない）に呼ぶ。
+    pub(crate) fn prepare_shared_reads(&self) {
+        self.keys();
+    }
+
+    /// 索引を作ってあるか（テストだけ）。
+    #[cfg(test)]
+    pub(crate) fn has_index(&self) -> bool {
+        // SAFETY: 読むだけ
+        let k = unsafe { &*self.keys.get() };
+        k.state == SET_KEYS_READY && !k.index.is_empty()
     }
 
     /// 索引を使いうる大きさか（小さい set は鍵のハッシュも計算しない）。
@@ -614,29 +734,26 @@ impl SetData {
         Some(self.position_by(Some(h), eq))
     }
 
-    /// 含まれていないと確かめた値を足す（索引を保つ）。
+    /// 含まれていないと確かめた値を足す（写しを保つ）。
     pub(crate) fn push_new(&mut self, v: Value) {
-        if self.index.get().is_none() {
-            self.items.push(v);
-            return;
-        }
-        let h = set_hash(&v);
+        let e = set_entry(&v);
         self.items.push(v);
-        match (self.index.get_mut(), h) {
-            (Some(Some(ix)), Some(h)) => {
-                ix.hashes.push(h);
-                if ix.hashes.len() * 2 > ix.table.len() {
-                    ix.rehash();
-                } else {
-                    let pos = ix.hashes.len() - 1;
-                    ix.place(pos);
+        let k = self.keys.get_mut();
+        match (k.state, e) {
+            (SET_KEYS_READY, Some(e)) => {
+                k.entries.push(e);
+                let n = k.entries.len();
+                if n > SET_INDEX_MIN {
+                    if k.index.len() < 2 * n {
+                        k.rehash();
+                    } else {
+                        k.place(n - 1);
+                    }
                 }
             }
-            // 数・文字列でない要素が入った・まだ作っていない: 次に引くときに決める
-            (Some(_), _) => {
-                self.index.take();
-            }
-            (None, _) => {}
+            // 数・文字列でない要素が入った
+            (SET_KEYS_READY, None) => *k = SetKeys { state: SET_KEYS_OTHER, ..SetKeys::default() },
+            _ => {}
         }
     }
 }

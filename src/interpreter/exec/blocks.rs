@@ -95,13 +95,13 @@ impl Interpreter {
     ) -> Result<Value, String> {
         let evaled: Vec<(Option<String>, Value, bool)> = vec![(None, arg, true)];
         match callee {
-            Value::Function(fn_val) => self.exec_fn_evaled(fn_val, &evaled, None, label, None),
+            Value::Function(fn_val) => self.exec_fn_evaled(fn_val.rc().clone(), &evaled, None, label, None),
             Value::OverloadedFn(candidates) => {
-                self.dispatch_overload_evaled(candidates, evaled, None, label, None)
+                self.dispatch_overload_evaled(candidates.to_vec(), evaled, None, label, None)
             }
-            Value::Class(cls) => self.instantiate_evaled(cls, evaled),
+            Value::Class(cls) => self.instantiate_evaled(cls.rc().clone(), evaled),
             Value::Instance(ref inst_rc) => {
-                let class = inst_rc.borrow().class.clone();
+                let class = inst_rc.borrow().class().clone();
                 let overloads =
                     self.lookup_method_in_class(&class, "__call__")
                         .ok_or_else(|| {

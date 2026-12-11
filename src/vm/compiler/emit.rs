@@ -107,6 +107,10 @@ impl Compiler {
         if self.mode.is_debug_repl() {
             return None;
         }
+        // `new_type` の値を親の型の値にする読み（2-9）は `compile_expr` が `NewTypeValue` を足すので、欄を直接読まない
+        if self.annotations.has_as_base() && e.node_id().is_some_and(|id| self.annotations.is_as_base(id)) {
+            return None;
+        }
         match e {
             // `static mut` / セル変数は slot を持たない（#27-d）。融合の対象外。
             // 見えていない名前（R-1）も融合しない。`compile_expr` の腕が `NameError` にする。
@@ -553,7 +557,10 @@ impl Compiler {
     fn member_parts<'a>(&self, e: &'a Expr) -> Option<(&'a str, &'a str)> {
         match e {
             // ⚠ CPython の物から読んで照合する属性（#21）は `CheckPyAttr` を通すので、ここでは読まない
-            Expr::Attr { object, attr, node_id, .. } if self.annotations.py_read(*node_id).is_none() => {
+            // `new_type` の値を親の型の値にする読み（2-9）も `compile_expr` を通す
+            Expr::Attr { object, attr, node_id, .. }
+                if self.annotations.py_read(*node_id).is_none() && !self.annotations.is_as_base(*node_id) =>
+            {
                 Some((self.load_global_name(object)?, attr))
             }
             _ => None,
@@ -570,7 +577,7 @@ impl Compiler {
             self.chunk.global_members.push(crate::vm::chunk::GlobalMember {
                 global,
                 attr,
-                class_id: Default::default(),
+                class_addr: Default::default(),
                 at: Default::default(),
             });
             return Some(Operand::Member(at));

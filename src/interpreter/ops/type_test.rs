@@ -14,7 +14,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use crate::interpreter::value::{NamespaceData, NsLive};
+use crate::interpreter::value::NsLive;
 use crate::interpreter::{ClassValue, Interpreter, TemplateClassValue, Value, Var};
 
 use super::typecheck::TypeAnswer;
@@ -42,7 +42,8 @@ pub struct TypeTest {
 enum Binding {
     Class(Weak<ClassValue>),
     Template(Weak<TemplateClassValue>),
-    Module(Weak<NamespaceData>),
+    /// 名前空間の番号（`NamespaceData::id`・使い回さない・object_memory_plan.md 2-10 の ⅳ）
+    Module(u64),
 }
 
 impl Binding {
@@ -50,9 +51,9 @@ impl Binding {
     #[inline]
     fn is(&self, v: &Value) -> bool {
         match (self, v) {
-            (Binding::Class(w), Value::Class(c)) => std::ptr::eq(w.as_ptr(), Rc::as_ptr(c)),
-            (Binding::Template(w), Value::TemplateClass(t)) => std::ptr::eq(w.as_ptr(), Rc::as_ptr(t)),
-            (Binding::Module(w), Value::Namespace(n)) => std::ptr::eq(w.as_ptr(), Rc::as_ptr(n)),
+            (Binding::Class(w), Value::Class(c)) => std::ptr::eq(w.as_ptr(), Rc::as_ptr(c.rc())),
+            (Binding::Template(w), Value::TemplateClass(t)) => std::ptr::eq(w.as_ptr(), Rc::as_ptr(t.rc())),
+            (Binding::Module(id), Value::Namespace(n)) => *id == n.id.get(),
             _ => false,
         }
     }
@@ -63,6 +64,8 @@ impl TypeTest {
     const WAYS: usize = 4;
     const YES: u32 = 1;
     const BOUND: u32 = 2;
+    /// 覚えた値のうち答えの bit（記述の番地の下位 6 bit・いつも 0）。
+    const CODE_MASK: u64 = 63;
 
     /// まだ何も覚えていない 1 つ。
     pub fn new(name: u32, negated: bool) -> Self {
@@ -77,17 +80,20 @@ impl TypeTest {
         }
     }
 
-    /// クラス `class_id` の答え（`YES` / `BOUND` の組）。覚えていなければ `None`。
+    /// クラス `desc` の答え（`YES` / `BOUND` の組）。覚えていなければ `None`。
+    /// 覚えた値は「記述の番地 | 答え」（記述は 64 バイト境界なので、下位 6 bit に答えを詰められる・object_memory_plan.md 2-1）。
     #[inline(always)]
-    fn class_code(&self, class_id: u32) -> Option<u32> {
-        self.classes.iter().map(Cell::get).find(|c| (c >> 32) as u32 == class_id).map(|c| c as u32)
+    fn class_code(&self, desc: crate::interpreter::ClassPtr) -> Option<u32> {
+        let addr = desc.addr() as u64;
+        self.classes.iter().map(Cell::get).find(|c| c & !Self::CODE_MASK == addr).map(|c| (c & Self::CODE_MASK) as u32)
     }
 
-    /// クラス `class_id` の答えを覚える（同じクラス → 空き → 番号で決まる 1 つ、の順に場所を選ぶ）。
-    fn remember_class(&self, class_id: u32, code: u32) {
-        let holder = |id: u32| self.classes.iter().find(|c| (c.get() >> 32) as u32 == id);
-        let place = holder(class_id).or_else(|| holder(0)).unwrap_or(&self.classes[class_id as usize % Self::WAYS]);
-        place.set((class_id as u64) << 32 | code as u64);
+    /// クラス `desc` の答えを覚える（同じクラス → 空き → 番地で決まる 1 つ、の順に場所を選ぶ）。
+    fn remember_class(&self, desc: crate::interpreter::ClassPtr, code: u32) {
+        let addr = desc.addr() as u64;
+        let holder = |a: u64| self.classes.iter().find(|c| c.get() & !Self::CODE_MASK == a);
+        let place = holder(addr).or_else(|| holder(0)).unwrap_or(&self.classes[(addr >> 6) as usize % Self::WAYS]);
+        place.set(addr | code as u64);
     }
 
     /// 全部忘れる。
@@ -144,7 +150,7 @@ impl Interpreter {
     #[inline(always)]
     fn known_answer(&self, t: &TypeTest, v: &Value) -> Option<bool> {
         if let Value::Instance(inst) = v {
-            let code = t.class_code(inst.try_borrow().ok()?.class.class_id)?;
+            let code = t.class_code(inst.try_borrow().ok()?.class_desc())?;
             if code & TypeTest::BOUND != 0 && !self.binding_holds(t) {
                 return None;
             }
@@ -173,8 +179,8 @@ impl Interpreter {
         let slot = self.scopes[0].slot_of(first)?;
         let Some(Var::Immutable(value)) = self.scopes[0].slot(slot) else { return None };
         let binding = match (value, member) {
-            (Value::Class(c), None) => Binding::Class(Rc::downgrade(c)),
-            (Value::TemplateClass(t), None) => Binding::Template(Rc::downgrade(t)),
+            (Value::Class(c), None) => Binding::Class(Rc::downgrade(c.rc())),
+            (Value::TemplateClass(t), None) => Binding::Template(Rc::downgrade(t.rc())),
             (Value::Namespace(ns), Some(member)) => {
                 // 読むたびに元から引く名前（`Interpreter::namespace_member`）は変わりうる
                 let live = match &ns.live {
@@ -184,7 +190,7 @@ impl Interpreter {
                 };
                 // `a.b.T` は `members` に無いので覚えない（`b` は後から増えるサブモジュールでもありうる）
                 match ns.members.get(member) {
-                    Some(Value::Class(_) | Value::TemplateClass(_)) if !live => Binding::Module(Rc::downgrade(ns)),
+                    Some(Value::Class(_) | Value::TemplateClass(_)) if !live => Binding::Module(ns.id.get()),
                     _ => return None,
                 }
             }
@@ -212,7 +218,7 @@ impl Interpreter {
             }
             return answer;
         };
-        let id = inst.borrow().class.class_id;
+        let desc = inst.borrow().class_desc();
         let (answer, bound) = match self.instance_is_type(inst, name) {
             TypeAnswer::Fixed(answer) => (answer, 0),
             TypeAnswer::Bound(answer) => {
@@ -225,7 +231,7 @@ impl Interpreter {
                 (answer, TypeTest::BOUND)
             }
         };
-        t.remember_class(id, bound | if answer { TypeTest::YES } else { 0 });
+        t.remember_class(desc, bound | if answer { TypeTest::YES } else { 0 });
         answer
     }
 }

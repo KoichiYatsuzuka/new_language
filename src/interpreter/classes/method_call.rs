@@ -1,7 +1,7 @@
 // classes/method_call.rs — メソッド呼び出し評価の中核: eval_method_call。
 
 use {
-    std::cell::RefCell, std::rc::Rc,
+    std::rc::Rc,
     crate::ast::CallArg,
     crate::interpreter::{
         FnValue, GeneratorState,
@@ -42,7 +42,7 @@ impl Interpreter {
             if !evaled.is_empty() {
                 return Err(format!(
                     "TypeError: {}.copy() takes no arguments",
-                    inst_rc.borrow().class.name
+                    inst_rc.borrow().class().name
                 ));
             }
             crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Explicit, &obj, false);
@@ -55,9 +55,9 @@ impl Interpreter {
         // ⚠ `mut self` のメソッドは、受け手が不変（`let` の束縛・`freeze` の後）なら当たりにしない（下の遅い道が誤りを出す）。
         //   以前は `mut self` を IC に載せず、呼ぶたびにネイティブのメソッドの表・`gen` の表を引いていた（speed_plan.md 3-1）。
         if let Some(c) = cache {
-            let class_id = inst_rc.borrow().class.class_id;
-            if let Some((_, level)) = c.get(class_id) {
-                let class = inst_rc.borrow().class.clone();
+            let class_key = inst_rc.borrow().class_desc().ic_key();
+            if let Some((_, level)) = c.get(class_key) {
+                let class = inst_rc.borrow().class().clone();
                 if level != crate::ast::AttrCache::PUBLIC {
                     self.check_access_level(&class, level, method_name)?;
                 }
@@ -75,7 +75,7 @@ impl Interpreter {
             }
         }
 
-        let class = inst_rc.borrow().class.clone();
+        let class = inst_rc.borrow().class().clone();
         let inst_immutable =
             inst_rc.borrow().flags() & crate::interpreter::value::INST_IMMUTABLE != 0;
 
@@ -195,9 +195,9 @@ impl Interpreter {
         method_name: &str,
     ) {
         if n_overloads == 1
-            && crate::interpreter::native_api::lookup_native_method_ptr(class.class_id, method_name).is_none()
+            && crate::interpreter::native_api::lookup_native_method_ptr(class.desc, method_name).is_none()
         {
-            c.fill(class.class_id, 0, level);
+            c.fill(class.desc.ic_key(), 0, level);
         }
     }
 
@@ -277,7 +277,7 @@ impl Interpreter {
                 match method_name {
                     "__iter__" => {
                         Self::expect_no_args_evaled(&evaled, "list", "__iter__")?;
-                        return Ok(Value::Generator(Rc::new(RefCell::new(GeneratorState::materialized(items.borrow().clone())))));
+                        return Ok(Value::Generator(crate::interpreter::value::SharedColl::from_data(GeneratorState::materialized(items.borrow().to_vec()))));
                     }
                     "append" => {
                         let item = Self::one_arg_evaled(evaled, "list", "append")?;
@@ -311,9 +311,9 @@ impl Interpreter {
                                 None => return Err("TypeError: sort() takes no positional arguments".to_string()),
                             }
                         }
-                        let current = items.borrow().clone();
+                        let current = items.borrow().to_vec();
                         let sorted = self.py_sort_values(current, key, reverse)?;
-                        *items.borrow_mut() = sorted;
+                        items.borrow_mut().replace_all(sorted);
                         return Ok(Value::None);
                     }
                     "pop" => {
@@ -354,7 +354,7 @@ impl Interpreter {
                         ))
                     }
                 };
-                crate::meta_expand::code_shift(lines, delta).map(|l| Value::Code(Rc::new(l)))
+                crate::meta_expand::code_shift(lines, delta).map(|l| Value::Code(crate::interpreter::value::ShRc::new(l)))
             }
             // メタ情報のメソッド形の射影（参考B #4 #5・タスク 4-1）。
             Value::Meta(ref m) => {
@@ -399,7 +399,7 @@ impl Interpreter {
             Value::Instance(_) => {
                 self.call_instance_method_evaled(obj, method_name, evaled, cache.map(|c| &c.2), None, true)
             }
-            Value::Class(cls) => self.eval_class_method(cls.clone(), method_name, evaled),
+            Value::Class(cls) => self.eval_class_method((cls.clone()).rc().clone(), method_name, evaled),
             Value::Dict(d) => self.eval_dict_method(d.clone(), method_name, evaled),
             Value::Set(s) => self.eval_set_method(s.clone(), method_name, evaled),
             Value::FrozenSet(s) => self.eval_frozenset_method(s.clone(), method_name, evaled),

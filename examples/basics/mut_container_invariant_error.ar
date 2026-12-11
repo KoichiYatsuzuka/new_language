@@ -1,0 +1,15 @@
+# mut_container_invariant_error.ar — `mut` 仮引数へ渡す容器は、要素の型が同じでなければならない
+#
+# `mut` 仮引数は呼び出し元と同じ容器を共有するので、要素の型の広い容器（`list[Any]`）として受けると、呼ばれた側が
+# 呼び出し元の `list[float]` に `str` を入れられてしまう。⇒ 静的な誤り。
+# `let` 仮引数は写した値を受けるので、`list[Any]` で受けてよい。
+
+fn widen(mut ys: list[Any]) -> None:
+    ys.append("s")
+
+fn count(let ys: list[Any]) -> int:
+    return len(ys)
+
+mut xs: list[float] = [1.0, 2.0]
+print(count(xs))     # 2（let 仮引数は写すので通る）
+widen(xs)            # StaticTypeError: argument 0 of 'widen' expects 'list[Any]' but got 'list[float]'

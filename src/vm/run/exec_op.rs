@@ -139,7 +139,11 @@ fn call_method_fast(interp: &Interpreter, buf: &mut Vec<Value>, local: Option<us
     // `method_fast` と同じ結果。数・文字列は写さずに入る。⚠ `copy_stats` の計測では入口を数えるので通らない）
     if let (FastMethod::Append, Some(i), [v]) = (id, local, &mut *args) {
         if let (Value::List(items), true) = (&below[i], !cfg!(feature = "copy_stats") && Interpreter::is_plain_scalar(v)) {
-            items.borrow_mut().push(std::mem::replace(v, Value::None));
+            // 並びに入らない値（型の穴）は名前の入口へ（そちらが誤りにする）。値はそのまま
+            if let Err(back) = items.borrow_mut().try_push(std::mem::replace(v, Value::None)) {
+                *v = back;
+                return false;
+            }
             return true;
         }
     }
@@ -418,6 +422,28 @@ fn for_iter_ready(buf: &mut [Value], iter_idx: usize, target_idx: usize) -> bool
     true
 }
 
+/// `Op::NewTypeValue` の本体（呼ぶ所に展開しない・2-9）: 頂上の `new_type` の値を、`steps` 段上の親の型の値に替える
+/// （[`Interpreter::new_type_value`]）。
+#[inline(never)]
+fn new_type_value_top(interp: &Interpreter, buf: &mut [Value], steps: u8) -> Result<(), String> {
+    let top = buf.last_mut().expect("NewTypeValue: 値がスタックに無い");
+    let v = std::mem::replace(top, Value::None);
+    *top = interp.new_type_value(v, steps)?;
+    Ok(())
+}
+
+/// `Op::PackElems` の本体（呼ぶ所に展開しない・object_memory_plan.md 2-4 の ② / ③）: 頂上の `list` の要素・`dict` の値を種類 `kind` の
+/// 並びに詰め直す。
+#[inline(never)]
+fn pack_elems_top(buf: &mut [Value], kind: u8) {
+    let kind = crate::ast::ListElemKind::from_u8(kind);
+    match buf.last() {
+        Some(Value::List(list)) => list.borrow_mut().pack(kind),
+        Some(Value::Dict(d)) => d.borrow_mut().pack_values(kind),
+        _ => {}
+    }
+}
+
 /// [`for_iter_next`] の腕に展開しない版（`ForRange` で利用者の `range` を回すときだけ通る）。
 #[inline(never)]
 fn for_iter_next_cold(
@@ -515,7 +541,8 @@ fn get_attr_local2_op(
             if outer.has_raw_layout() {
                 break 'fast false;
             }
-            let Some(Some((Value::Instance(inner_rc), _))) = outer.boxed_fields.get(ia) else { break 'fast false };
+            let Some(field) = outer.field_ref(ia) else { break 'fast false };
+            let Value::Instance(inner_rc) = &*field else { break 'fast false };
             let inner = inner_rc.borrow();
             let Some((ib, _)) = inner.ic_slot(chunk.attr_caches[b_idx as usize].0.get(), || &chunk.names[b_idx as usize]) else {
                 break 'fast false;
@@ -580,7 +607,7 @@ fn set_attr_fast(obj: &Value, name: &str, cache: &crate::ast::AttrCache, value: 
         let mut inst = inst_rc.borrow_mut();
         if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || name) {
             crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &value, true);
-            let is_mutable = inst.class.field_mutability_vec.get(idx).copied().unwrap_or(true);
+            let is_mutable = inst.class().field_mutability_vec.get(idx).copied().unwrap_or(true);
             return Ok(Interpreter::store_field_checked(&mut inst, idx, name, value, is_mutable));
         }
     }
@@ -668,7 +695,7 @@ fn operand_ref<'v>(interp: &'v Interpreter, chunk: &'v Chunk, buf: &'v [Value], 
         Operand::Member(i) => {
             let m = &chunk.global_members[i as usize];
             let slot = chunk.global_refs[m.global as usize].1.get(interp.vm_slot_epoch())?;
-            return interp.class_member_at(slot, m.class_id.get(), m.at.get() as usize);
+            return interp.class_member_at(slot, m.class_addr.get(), m.at.get() as usize);
         }
     })
 }
@@ -687,7 +714,7 @@ fn load_operand(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, b
             let name = &chunk.names[m.attr as usize];
             if let Some(v) = class_member_fast(cls, name) {
                 if let Some(at) = cls.class_vars.get_index_of(name.as_str()).and_then(|at| u32::try_from(at).ok()) {
-                    m.class_id.set(cls.class_id);
+                    m.class_addr.set(cls.desc.addr());
                     m.at.set(at);
                 }
                 return Ok(v);
@@ -960,7 +987,7 @@ fn call_op<const FRAMES: bool>(
     let (head, args) = buf.split_at_mut(split);
     if let (false, Value::Function(fv)) = (FRAMES, &head[split - 1]) {
         let span = &chunk.spans[span_idx as usize];
-        match interp.try_call_fn_direct(fv, args, mut_mask, *node_id, &chunk.names[name_idx as usize], span) {
+        match interp.try_call_fn_direct(fv.rc(), args, mut_mask, *node_id, &chunk.names[name_idx as usize], span) {
             Ok(Some(r)) => {
                 buf.truncate(split - 1);
                 buf.push(r);
@@ -1057,7 +1084,7 @@ fn construct_from_stack_op(
 ) -> Result<bool, String> {
     let Value::Class(cls) = callee.unwrap_or(&buf[split - 1]) else { return Ok(false) };
     let cls = cls.clone();
-    let Some(r) = interp.construct_from_stack(&cls, &mut buf[split..], mut_mask) else { return Ok(false) };
+    let Some(r) = interp.construct_from_stack(cls.rc(), &mut buf[split..], mut_mask) else { return Ok(false) };
     buf.truncate(if callee.is_some() { split } else { split - 1 });
     buf.push(r?);
     Ok(true)
@@ -1462,7 +1489,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 if let Value::Instance(inst_rc) = &obj {
                     let inst = inst_rc.borrow();
                     #[cfg(feature = "prof")]
-                    crate::prof::note_ic(cache.get(inst.class.class_id).is_some(), cache.is_empty());
+                    crate::prof::note_ic(cache.get(inst.class().desc.ic_key()).is_some(), cache.is_empty());
                     if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || &chunk.names[*name_idx as usize]) {
                         if let Some(fv) = inst.field_value(idx) {
                             break 'get fv;
@@ -1495,7 +1522,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 if let Value::Instance(inst_rc) = &*p.add(base + *slot as usize) {
                     let inst = inst_rc.borrow();
                     #[cfg(feature = "prof")]
-                    crate::prof::note_ic(cache.get(inst.class.class_id).is_some(), cache.is_empty());
+                    crate::prof::note_ic(cache.get(inst.class().desc.ic_key()).is_some(), cache.is_empty());
                     if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || &chunk.names[*name_idx as usize]) {
                         if write_field(&inst, idx, p.add(n)) {
                             drop(inst);
@@ -1772,7 +1799,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
         // 例外の処理を終える
         Op::EndHandling => {
             // ⚠ 印が無いのはコンパイラの誤り（黙って続けると、外側で処理していた例外を戻し損ねる）
-            handlers.pop().expect("EndHandling without a handling mark").leave(interp);
+            handlers.pop().expect("EndHandling without a handling mark").leave();
         }
         Op::Raise(span_idx) => {
             let exc = buf.pop().unwrap();
@@ -1817,7 +1844,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
                 interp.check_loop_yield_type(v, &chunk.names[*idx as usize])?;
             }
         }
-        Op::BuildEmptyList => buf.push(Value::List(Rc::new(RefCell::new(Vec::new())))),
+        Op::BuildEmptyList => buf.push(Value::List(crate::interpreter::ListRef::new(Vec::new()))),
         Op::ListAppendLocal(slot) => {
             let v = buf.pop().unwrap();
             if let Value::List(list) = &buf[base + *slot as usize] {
@@ -2032,8 +2059,9 @@ pub(super) fn exec_op<const FRAMES: bool>(
         Op::StrConcat(n) => {
             str_concat_op(interp, buf, *n as usize)?;
         }
-        Op::StrAppendLocal(slot) => {
-            str_append_local_op(interp, buf, base + *slot as usize)?;
+        // 変数の文字列へ足す 2 つの命令（3-13 の ⅴ）は腕を 1 つにする（腕を分けると、ほかの命令の速さが揺れた: VM の空のループ 12.8 → 15.0 ns）
+        op @ (Op::StrAppendLocal(..) | Op::StrAppendGlobal(..)) => {
+            str_append_op(interp, chunk, buf, base, op)?;
         }
         Op::CheckPyAttr(at, name_idx) => {
             let ty = &chunk.py_attr_checks[*at as usize];
@@ -2058,7 +2086,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
         }
         Op::MakeCode(c) => {
             let template = match &chunk.consts[*c as usize] {
-                Value::Code(lines) => std::rc::Rc::clone(lines),
+                Value::Code(lines) => lines.clone(),
                 other => {
                     return Err(format!(
                         "MetaError: MAKE_CODE expects a `Code` template, got '{}'",
@@ -2069,7 +2097,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
             let holes = crate::meta_expand::splice_count(&template);
             let split = buf.len() - holes;
             let vals = buf.split_off(split);
-            buf.push(Value::Code(std::rc::Rc::new(
+            buf.push(Value::Code(crate::interpreter::value::ShRc::new(
                 crate::meta_expand::fill_splices(&template, &vals)?,
             )));
         }
@@ -2097,6 +2125,11 @@ pub(super) fn exec_op<const FRAMES: bool>(
             let acc = buf.pop().expect("SeqFinish: 蓄積リストがスタックに無い");
             buf.push(interp.vm_seq_finish(acc, *kind)?);
         }
+        Op::PackElems(kind) => pack_elems_top(buf, *kind),
+        Op::NewTypeValue(steps) => new_type_value_top(interp, buf, *steps)?,
+        Op::BuildEmptyListOf(kind) => buf.push(Value::List(crate::interpreter::ListRef::from_data(
+            crate::interpreter::ListData::with_kind(crate::ast::ListElemKind::from_u8(*kind), 0),
+        ))),
         Op::SeqExtend => {
             let src = buf.pop().expect("SeqExtend: 展開元がスタックに無い");
             let dest = buf.last().expect("SeqExtend: 追加先がスタックに無い").clone();

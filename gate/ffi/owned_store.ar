@@ -1,0 +1,57 @@
+# owned_store.ar — 作りたての子をフィールドへ番地のまま移す格納 `p.c = C(..)`（object_memory_plan.md 3-10 の ⅸ）
+# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+import test_modules.owned_store_module as m
+from ..lib.check import check_eq
+
+# 周 i: 前の子の x（0, 0, 1, 2）+ 新しい子の x * 10（0, 10, 20, 30）、最後の y = 1 + 1
+check_eq(m.run_local(4), (0.0 + 0.0 + 1.0 + 2.0) + (0.0 + 10.0 + 20.0 + 30.0) + 2.0, "a mut local's child replaced each round")
+check_eq(m.run_ret(4), 0.0 + 2.0 + 4.0 + 6.0, "the result of a function returning a fresh value")
+# 周 i: 前の子の x（0, 1, 2）+ 新しい子の x * 100（100, 200, 300）、hits 3
+check_eq(m.run_pass(3), (0.0 + 1.0 + 2.0) + (100.0 + 200.0 + 300.0) + 3.0, "a mut local passed to a parameter that replaces its child")
+
+# VM から呼ぶ（番地は渡らない・呼ぶ側の変数と共有する）
+mut b = m.Body("vm", m.V(1.0, 1.0), m.V(2.0, 4.0), 0)
+m.reset(b, 3.0)
+check_eq([b.pos.x, b.pos.y, float(b.hits)], [3.0, 4.5, 1.0], "a mut parameter's child replaced")
+
+# 古い子を共有している持ち主がいる
+mut h = m.Body("held", m.V(2.0, 0.0), m.V(0.0, 0.0), 0)
+check_eq(m.swap_held(h.pos, h), 2.0 + 3.0 + 7.0, "the old child stays alive for its other holder")
+check_eq([h.pos.x, h.pos.y], [7.0, 8.0], "the new child is in the field")
+
+mut c = m.Body("err", m.V(5.0, 6.0), m.V(0.0, 0.0), 0)
+mut errs: list[str] = []
+try:
+    m.store_then_fail(c, 5)
+except IndexError as e:
+    errs.append("index")
+check_eq(errs, ["index"], "the error is raised")
+check_eq([float(c.hits), c.pos.x, c.pos.y], [1.0, 5.0, 6.0], "no store after the error")
+m.store_then_fail(c, 1)
+check_eq([float(c.hits), c.pos.x, c.pos.y], [2.0, 2.0, 0.0], "the store without an error")
+
+mut z = m.Lazy("z")
+check_eq(m.fill_lazy(z, 4.0), 4.0, "a store into a field __init__ left empty")
+check_eq(z.pos.x, 4.0, "the stored child is seen by the VM")
+check_eq(m.fill_lazy(z, 6.0), 6.0, "a second store into the now filled field")
+
+# 変数の値の格納（3-10 の ⅺ）: 周 i で b.pos.x = 1 + i → 1 + 2 + 3、q.y = 2、b.pos.y = 2 + 10
+check_eq(m.store_var(3), 6.0 + 2.0 + 12.0, "a mut local's value is copied into the field")
+mut pb = m.Body("pm", m.V(0.0, 0.0), m.V(0.0, 0.0), 0)
+mut pv = m.V(7.0, 8.0)
+m.put_mut(pb, pv)
+check_eq([pb.pos.x, pb.pos.y, pv.x, pv.y], [7.0, 108.0, -1.0, 8.0], "a mut parameter's value is copied into the field")
+check_eq(m.put_let(pb, 2.5), 2.5, "a let value is copied into the field")
+mut errs4: list[str] = []
+try:
+    m.write_after_let(pb)
+except TypeError as e:
+    errs4.append("frozen")
+check_eq(errs4, ["frozen"], "the copy of a let value stays frozen (as in the VM)")
+mut eb = m.Body("ev", m.V(5.0, 6.0), m.V(0.0, 0.0), 0)
+mut errs5: list[str] = []
+try:
+    m.store_var_then_fail(eb, 3)
+except IndexError as e:
+    errs5.append("index")
+check_eq([errs5, [eb.pos.x, eb.pos.y]], [["index"], [5.0, 6.0]], "no store after the error")

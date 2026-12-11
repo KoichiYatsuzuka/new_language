@@ -43,3 +43,17 @@ fn no_error(mut p: P, let xs: list[int]) -> float:
     p.x = 0.5
     p.y = p.y + p.x
     return p.y
+
+# 誤りを残して戻りうる直接呼び出しの後でも書かない（3-1 の ⅵ の ②: 印は呼び出しの直後に見て、積まれていれば覚えた番地を空にする）
+fn read_x(let p: P) -> float:
+    return p.x
+
+fn after_call(mut p: P) -> None:
+    p.y = 1.0
+    let v = read_x(p)
+    p.y = 4.0
+
+# 留め置きの欄で回るループ: 誤りの出た周の書き込みも、その後の周の書き込みもしない（周の頭で、積まれた誤りを見て空で始める）
+fn loop_after_error(mut ps: list[P]) -> None:
+    for q in ps:
+        q.y = q.x + 1.0

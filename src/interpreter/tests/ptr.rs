@@ -86,12 +86,12 @@ fn instances_from_c_bytes() {
     use crate::interpreter::InstanceData;
     let Value::Class(class) = run_get("class S:\n    mut x: int32\n    mut y: int32\n", "S") else { panic!("class") };
     let bytes = [7i32.to_le_bytes(), (-2i32).to_le_bytes()].concat();
-    let inst = InstanceData::from_c_bytes(class.clone(), &bytes).unwrap();
+    let inst = InstanceData::from_c_bytes((class.clone()).rc().clone(), &bytes).unwrap();
     assert!(matches!(inst.field_value(0), Some(Value::Int(7))));
     assert!(matches!(inst.field_value(1), Some(Value::Int(-2))));
-    assert!(InstanceData::from_c_bytes(class, &bytes[..4]).is_err(), "too few bytes");
+    assert!(InstanceData::from_c_bytes(class.rc().clone(), &bytes[..4]).is_err(), "too few bytes");
     let Value::Class(big) = run_get("class B:\n    mut v: uint64\n", "B") else { panic!("class") };
-    let e = InstanceData::from_c_bytes(big, &u64::MAX.to_le_bytes()).err().unwrap();
+    let e = InstanceData::from_c_bytes(big.rc().clone(), &u64::MAX.to_le_bytes()).err().unwrap();
     assert!(e.starts_with("OverflowError"), "{e}");
 }
 
@@ -108,7 +108,7 @@ fn struct_list_as_protocol_argument() {
     xs[3] = 40;
     a.finish();
     let Value::List(items) = &list else { unreachable!() };
-    let Value::Instance(second) = &items.borrow()[1] else { unreachable!() };
+    let Value::Instance(second) = &items.borrow().value_at(1) else { unreachable!() };
     assert!(matches!(second.borrow().field_value(1), Some(Value::Int(40))));
 }
 

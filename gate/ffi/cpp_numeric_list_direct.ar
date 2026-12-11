@@ -1,0 +1,42 @@
+# cpp_numeric_list_direct.ar — 数の並びの list は写さずに C へ渡す（正例・object_memory_plan.md 2-8 の ⅱ）
+#
+#   - `list[float]` / `list[int]` は要素を f64 / i64 の並びで持つ（D-16）。`ArPtrProtocol` の引数へは、その領域の番地を
+#     そのまま渡す（以前は呼び出しの間だけのコピーを作り、書き込み用なら呼び出しの後で書き戻していた）
+#   - 呼び出しの間は list を借りておき、終われば返す: 呼び出しの後で `append` できる・ループで何度渡してもよい
+#   - `Value` の並びの list（`list[Any]` に int を入れたもの）は今までどおりコピーで渡す
+# ⚠ 期待値と違えば raise する。実行には gate/ffi/test_modules/ffi_probe.dll が要る（cpp_list_to_c.ar と同じ）。
+from ..lib.check import check_eq
+
+import[cpp-dll] test_modules.ffi_probe as fp
+
+# ── 読むだけの引数 → 呼び出しの後で書き足す ──
+mut fs: list[float] = [1.5, 2.5]
+check_eq(fp.fp_sumf(fs), 4.0, "sum of a float list")
+fs.append(6.0)
+check_eq(fp.fp_sumf(fs), 10.0, "sum after append")
+
+# ── 書き込み用の引数: C が要素の領域に直接書く ──
+mut xs: list[int] = [1, 2, 3]
+fp.fp_double64(xs)
+check_eq(xs, [2, 4, 6], "doubled in place")
+xs.append(7)
+fp.fp_double64(xs)
+check_eq(xs, [4, 8, 12, 14], "doubled after append")
+check_eq(fp.fp_sum64(xs), 38, "sum of the written list")
+
+# ── ループで何度も渡す（毎回借用を返す）──
+fn total_after_doubling(mut ys: list[int], let times: int) -> int:
+    mut k = 0
+    while k < times:
+        fp.fp_double64(ys)
+        k += 1
+    return fp.fp_sum64(ys)
+
+mut ys: list[int] = [1, 1]
+check_eq(total_after_doubling(ys, 5), 64, "doubled 5 times")
+ys.append(1)
+check_eq(ys, [32, 32, 1], "the caller's list holds what C wrote")
+
+# ── Value の並びの list はコピーで渡す（結果は同じ）──
+mut anys: list[Any] = [1, 2]
+check_eq(fp.fp_sum64(anys), 3, "a list[Any] of ints is copied as int64")

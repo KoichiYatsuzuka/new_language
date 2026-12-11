@@ -1,0 +1,82 @@
+# dict_inline_module.ar — 生成コードが `dict` の表を引く（object_memory_plan.md 3-3 の ⅳ・gate/ffi/dict_inline.ar）
+
+fn get_int(let d: dict[int, float], let n: int) -> float:
+    mut acc = 0.0
+    for i in range(n):
+        acc += d[i % 4]
+    return acc
+
+fn get_str(let d: dict[str, int]) -> int:
+    return d["alpha"] * 100 + d["gamma"]
+
+fn local_big(let n: int) -> int:
+    mut d: dict[int, int] = {}
+    for i in range(n):
+        d[i * 7] = i
+    mut total = 0
+    for i in range(n):
+        total += d[i * 7]
+        if (i * 7 + 1) in d:
+            total += 1000000
+    return total * 10 + len(d)
+
+fn has(let d: dict[str, float], let k: int) -> list[bool]:
+    return ["a" in d, "zz" in d, "a" not in d, "zz" not in d, len(d) == k]
+
+fn int_in(let d: dict[int, int], let k: int) -> list[bool]:
+    return [k in d, k not in d, (k + 100) in d]
+
+fn put(mut d: dict[str, float], let rounds: int) -> float:
+    for i in range(rounds):
+        d["x"] = d["x"] + 1.0
+    d["new"] = 5.0
+    return d["x"] + d["new"]
+
+fn put_int(mut d: dict[int, int]) -> int:
+    for k in range(20):
+        d[k] = k * 2
+    return d[19] + len(d)
+
+fn missing(let d: dict[int, float], let k: int) -> str:
+    try:
+        return str(d[k])
+    except KeyError as e:
+        return "KeyError " + str(e)
+
+fn missing_str(let d: dict[str, int]) -> str:
+    try:
+        return str(d["nope"])
+    except KeyError as e:
+        return "KeyError " + str(e)
+
+fn grow(mut d: dict[int, int]) -> None:
+    for i in range(100, 120):
+        d[i] = i
+
+# 関数の中で表が変わる（呼んだ先で足す・取り除く）: 番地は同じ塊で、引くたびに今の表を読む
+fn changes(mut d: dict[int, int]) -> list[int]:
+    let before = len(d)
+    grow(d)
+    let after = len(d)
+    let v = d[110]
+    d.pop(110)
+    mut still = 0
+    if 110 in d:
+        still = 1
+    return [before, after, v, len(d), still]
+
+# 束縛し直す名前は今までの道
+fn rebound(let n: int) -> int:
+    mut d: dict[int, int] = {1: 10}
+    mut total = d[1]
+    d = {1: 20, 2: 30}
+    total += d[1] + d[2] + len(d)
+    return total
+
+# 値の型が数でない・キーの型が違う（今までの道）
+fn others(let d: dict[str, str], let e: dict[float, int]) -> str:
+    return d["k"] + str(e[1.5])
+
+# 型の穴: 宣言は `dict[int, float]` だが値の並びが `float` でない（今までの道）
+fn holes(let d: dict[int, float]) -> float:
+    return d[1]

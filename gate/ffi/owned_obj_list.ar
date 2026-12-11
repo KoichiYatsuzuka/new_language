@@ -1,0 +1,109 @@
+# owned_obj_list.ar — インスタンスの並び（`list[C]`）の欄を番地で読み書きする（object_memory_plan.md 3-11 の ⅴ）
+# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+import test_modules.owned_obj_list_module as m
+from ..lib.check import check_eq
+
+mut b = m.Bag([m.P(1.0, 1), m.P(2.0, 2), m.P(4.0, 3)], "b")
+check_eq(b.size(), 3, "len of an instance-list field")
+check_eq(b.sum_x(), 7.0 + 4.0, "index reads of a number field and a negative index")
+b.shift(0.5)
+check_eq([b.ps[0].x, b.ps[2].x, b.ps[1].n, b.ps[2].n], [1.5, 4.5, 10, 20], "writes through mut self")
+check_eq(b.read_n(-1), 20, "a negative index read")
+b.write_n(1, 7)
+check_eq(m.total_n(b), 0 + 7 + 20, "a parameter's field")
+check_eq(b.grow(2), 501, "appends then a read at len - 1")
+# 回るのは入ったときの要素（5 個）。ps[0].n は 0 → 5、c は周ごとの p.n（1 周目は書いた後の 1）
+check_eq(b.loop_write(), 1 + 7 + 20 + 0 + 1, "index writes while iterating the same field")
+check_eq(b.ps[0].n, 5, "the element after the loop")
+check_eq(b.replace_first(9.0), 9.0, "an element replaced before the read")
+check_eq(b.bump_first(), 1, "a method of the element before the read")
+check_eq(m.count(b, 1000), 1000.0 * (5.0 + 9.0), "len and an element in a loop")
+
+# 空の欄
+mut e = m.Bag([], "e")
+check_eq([e.size(), m.total_n(e)], [0, 0], "an empty field")
+
+# 範囲の外（今までの道の `IndexError`・文面も今までどおり）
+mut errs: list[str] = []
+try:
+    check_eq(m.out_read(b, 5), -1.0, "unreachable")
+except IndexError as x:
+    errs.append(str(x))
+try:
+    check_eq(m.out_write(b, -9), -1, "unreachable")
+except IndexError as x:
+    errs.append(str(x))
+check_eq(len(errs), 2, "out-of-range indexes raise IndexError")
+
+# 作りたてのインスタンスを欄の並びへ足す（3-11 の ⅵ）
+# 型の付いた空の `list` は番地の並びで始まる（素の `[]` を渡すと `Value` の並びで、今までのコールバックの道）
+mut qs0: list[m.Q] = []
+mut sqs0: list[m.Sq] = []
+mut pile = m.Pile(qs0, sqs0)
+mut plain = m.Pile([], [])
+check_eq([plain.fill(10), plain.sum_v()], [10, 45], "appends into an untyped empty list")
+check_eq(pile.fill(10), 10, "appends past the capacity")
+check_eq(pile.sum_v(), 45, "the appended elements")
+check_eq(pile.echo(), 10, "the loop visits the elements present when it started")
+check_eq([len(pile.qs), pile.sum_v(), pile.qs[19].v], [20, 45 + 1045, 109], "elements appended while iterating")
+check_eq(pile.add_sq(3), 0.0 + 1.0 + 4.0, "a class with a trait (the callback path)")
+try:
+    check_eq(pile.fill_fail(5), -1, "unreachable")
+except ValueError as x:
+    errs.append(str(x))
+check_eq([errs[2], len(pile.qs), pile.qs[22].v], ["stop", 23, -1], "appends before an error stay")
+
+# 番地で持つインスタンスの並びのローカル（3-11 の ⅶ）
+# x の和 10・倍にした n の和 20・長さ 5・最後の x 4
+check_eq(m.local_build(5), 10.0 + 20.0 + 5.0 + 4.0, "a local list built, iterated and written by address")
+mut p0 = m.P(2.0, 7)
+# p は写して入る（xs[0] へ書いても p は 7 のまま）・`let q = xs[1]` は写し（bump の後も 10）
+check_eq(m.local_mixed(p0), 7 * 10000 + 99 * 100 + 10 + 11, "a copied element, a bare element and a method of an element")
+let gv = m.local_give(3)
+check_eq([len(gv), gv[2].n, gv[0].x], [3, 2, 0.5], "a returned local list")
+try:
+    check_eq(m.local_out(1), -1.0, "unreachable")
+except IndexError as x:
+    errs.append(str(x))
+check_eq(len(errs), 4, "an out-of-range local read")
+check_eq(m.local_fail(5), 32, "appends before an error stay")
+
+# 型の付かない空の `[]` を型の付いた欄へ（3-11 の ⅷ）
+mut pal = m.Palette([], [])
+check_eq(pal.add(), 21, "an enum list and a float list built from untyped empty lists")
+check_eq([pal.cs[1] == m.Color.GREEN, pal.ws[0]], [True, 0.5], "the elements")
+
+# 要素のメソッド（3-11 の ⅸ）
+mut cs0: list[m.C3] = []
+mut shelf = m.Shelf(cs0)
+shelf.cs.append(m.C3(1.0, 1))
+shelf.cs.append(m.C3(2.0, 2))
+shelf.cs.append(m.C3(4.0, 3))
+check_eq(shelf.bump_all(10), 11 + 12 + 13, "a mut self method of each element")
+check_eq(shelf.sum_scaled(0.5), 3.5 + 4.0, "a let self method of each element and a negative index")
+check_eq(shelf.tick_first(5), 16, "a method whose value is discarded")
+check_eq([shelf.cs[0].n, shelf.cs[1].n], [16, 12], "only the first element changed")
+try:
+    check_eq(shelf.bump_at(7), -1, "unreachable")
+except IndexError as x:
+    errs.append(str(x))
+check_eq(len(errs), 5, "an out-of-range receiver")
+# x の 2 倍の和 0+2+4 = 6・bump(10) の和 10+11+12 = 33・最後に xs[0].n = 11
+check_eq(m.local_calls(3), 6.0 + 33.0 + 11.0, "methods of a local list's elements")
+
+# 番地で受け取るインスタンスの並びの仮引数（3-11 の ⅹ）
+mut ps1: list[m.P] = [m.P(1.0, 1), m.P(2.5, 2)]
+check_eq(m.total_x(ps1), 7.0, "a let parameter: for, len and element reads")
+check_eq(m.add_n(ps1, 3), 5, "a mut parameter: appends and an element write")
+check_eq([ps1[0].n, ps1[4].x, len(ps1)], [100, 2.0, 5], "the caller sees the appends and the write")
+check_eq(m.sum_n(ps1), 100 + 2 + 0 + 1 + 2, "element methods of a mut parameter")
+check_eq(ps1[1].n, 3, "the method changed the caller's element")
+check_eq(m.add_n([], 2), 2, "an untyped empty list argument")
+# add_n: n 個（0..n-1）と ps[0].n = 100 → sum_n: 100 + 1 + .. + (n-1)、bump の後 xs[0].n = 101
+check_eq(m.pass_obj(4), (100 + 1 + 2 + 3) * 1000 + 101 * 10 + 4, "a local list passed to mut parameters")
+check_eq(m.pass_poke(0), 0, "an in-range write in the callee")
+try:
+    check_eq(m.pass_poke(3), -1, "unreachable")
+except IndexError as x:
+    errs.append(str(x))
+check_eq(len(errs), 6, "an out-of-range write in the callee (a passed parameter)")

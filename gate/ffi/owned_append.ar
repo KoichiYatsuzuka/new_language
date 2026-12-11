@@ -1,0 +1,25 @@
+# owned_append.ar — `list[C]` へ入れる生成をアリーナに積まずに作るコンパイル済みの関数（object_memory_plan.md 3-10 の ⅴ）
+# 値を確かめる。作った物を手放し忘れていないか・2 回放していないかは scripts/obj_census.ps1 が数で見る。
+import test_modules.owned_append_module as m
+from ..lib.check import check_eq
+
+# ps: Σ(i + 2.0) + Σ(i + 0.5)、items: Σ(i + 0.5 i + len("i" + str(i)))（i = 0..4）
+check_eq(m.build(5), (10.0 + 10.0) + (10.0 + 2.5) + (10.0 + 5.0 + 10.0), "constructions moved into local lists")
+
+mut b = m.Bag([], "b")
+check_eq(m.fill(b, 3), 3, "constructions moved into a list slot")
+check_eq([b.items[0].name, b.items[2].name, b.items[2].at.y, b.items[1].w], ["b0", "b2", 2.0, 0.25], "values in the slot list")
+check_eq(m.fill(b, 2), 5, "appending again")
+
+mut xss: list[list[m.P]] = [[], []]
+check_eq(m.put_at(xss, 1), 1, "the receiver evaluated after the construction")
+check_eq(xss[1][0].x, 1.0, "the element in the inner list")
+mut errs: list[str] = []
+try:
+    m.put_at(xss, 5)
+except IndexError as e:
+    errs.append("index")
+check_eq(errs, ["index"], "an error after the construction was built")
+check_eq([len(xss[0]), len(xss[1])], [0, 1], "nothing was appended on the error path")
+
+check_eq(m.kept(3), 4.0, "list[Any] and __copy__ keep the old path (a fresh value is not copied)")

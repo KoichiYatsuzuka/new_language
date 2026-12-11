@@ -2,8 +2,9 @@
 //
 // `Ptr[void]` からの変換は `p mustbe Ptr[T]`（`ptr_ann_matches`）。
 
+use crate::interpreter::InstRef;
 use {
-    std::{cell::RefCell, rc::Rc, sync::Arc},
+    std::sync::Arc,
     crate::interpreter::{Interpreter, PtrHandle, Value},
 };
 
@@ -47,8 +48,8 @@ impl Interpreter {
                         p.read_struct_elements(layout.c_size())?
                             .into_iter()
                             .map(|b| {
-                                crate::interpreter::InstanceData::from_c_bytes(class.clone(), &b)
-                                    .map(|i| Value::Instance(Rc::new(RefCell::new(i))))
+                                crate::interpreter::InstanceData::from_c_bytes((class.clone()).rc().clone(), &b)
+                                    .map(|i| Value::Instance(InstRef::new(i)))
                             })
                             .collect::<Result<Vec<_>, _>>()?
                     } else {
@@ -64,16 +65,22 @@ impl Interpreter {
                             // SAFETY: 要素は `PtrProtocol` が並べた C の構造体（D-15）。ポインタのフィールドは C の側の規約で NULL か
                             // 読めるメモリ（生のヘッダの戻り値と同じ前提・D-7）
                             let values = unsafe { crate::interpreter::value::read_c_struct_fields(&b, layout)? };
-                            let mut inst = crate::interpreter::InstanceData::new_empty(class.clone(), 0);
+                            let mut inst = crate::interpreter::InstanceData::new_empty((class.clone()).rc().clone(), 0);
                             for (i, v) in values.into_iter().enumerate() {
                                 inst.store_field(i, v, true);
                             }
-                            items.push(Value::Instance(Rc::new(RefCell::new(inst))));
+                            items.push(Value::Instance(InstRef::new(inst)));
                         }
                         items
                     }
                 };
-                Ok(Value::List(Rc::new(RefCell::new(items))))
+                // 数の要素は数の並びで作る（`Ptr[float64].to_list()` は `list[float]`・object_memory_plan.md D-16・2-8）
+                let kind = match elem.as_str() {
+                    "float32" | "float64" => crate::ast::ListElemKind::F64,
+                    e if crate::interpreter::value::is_num_elem(e) => crate::ast::ListElemKind::I64,
+                    _ => crate::ast::ListElemKind::Val,
+                };
+                Ok(Value::List(crate::interpreter::ListRef::from_data(crate::interpreter::ListData::packed(items, kind))))
             }
             "to_bytes" => Ok(Value::bytes(p.read_bytes()?)),
             _ => Err(format!("AttributeError: 'Ptr[{}]' object has no method '{method_name}'", p.elem_type())),

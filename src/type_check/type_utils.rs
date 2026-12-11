@@ -340,6 +340,13 @@ impl TypeChecker {
         //    「`Pr` という名のクラス」を探しに行って自分自身に不適合という嘘が出る）。
         let expected = self.resolve_protocols(expected);
         let got = self.resolve_protocols(got);
+        // ⚠⚠ `mut` 仮引数へ渡す容器は、要素の型が**同じ**でなければならない（不変・object_memory_plan.md D-16・2026-12-04）。
+        //    `mut` 仮引数は呼び出し元と同じ容器を共有するので、`list[float]` を `mut ys: list[Any]` へ渡すと、呼ばれた側が
+        //    `ys.append("s")` で呼び出し元の `list[float]` に `str` を入れられた（実測: `[1.0, 's']`）。`dict` も同じ。
+        //    要素の型ごとに詰める並び（D-16）では、これが記憶域の型詐称になる。`let` 仮引数・束縛は写すので共変のまま。
+        if site == Site::MutParam && !self.container_elems_invariant(&got, &expected) {
+            return false;
+        }
         // ⚠ `let` 仮引数だけは `__cast__` による受理を許す（タスク 4.3）。
         if site.allows_user_cast() && self.user_cast_available(&got, &expected) {
             return true;
@@ -351,6 +358,23 @@ impl TypeChecker {
             //    ように呼び先が呼び元の記憶域へ書き戻す引数では、拡大は「値の変換」ではなく
             //    **記憶域の型詐称**になる（`cpp_prim_ptr_int_arg_type_mismatch` が検出した）。
             self.type_matches_exact(&got, &expected)
+        }
+    }
+
+    /// `mut` 仮引数（共有する）へ渡す容器の要素の型が、期待と同じか（[`Self::types_compatible`] の不変の規則・D-16）。
+    /// 容器どうしでなければ `true`（ほかの規則に任せる）。要素の型は両向きに互換なら同じとみなす（protocol の名前の解決・
+    /// 入れ子の容器も同じ規則）。空のリテラルの要素（`Never`）と、型の決まらない要素（`Unresolved`）は通す。
+    ///
+    /// 例: `list[float]` → `list[Any]` は `false`、`list[float]` → `list[float]` は `true`。
+    fn container_elems_invariant(&self, got: &InferredType, expected: &InferredType) -> bool {
+        use InferredType as T;
+        let same = |a: &T, e: &T| {
+            matches!(a, T::Never | T::Unresolved) || (self.type_matches_exact(a, e) && self.type_matches_exact(e, a))
+        };
+        match (got, expected) {
+            (T::ListOf(a), T::ListOf(e)) | (T::FixedListOf(a), T::FixedListOf(e)) | (T::SetOf(a), T::SetOf(e)) => same(a, e),
+            (T::DictOf(ak, av), T::DictOf(ek, ev)) => same(ak, ek) && same(av, ev),
+            _ => true,
         }
     }
 

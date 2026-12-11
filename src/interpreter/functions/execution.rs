@@ -1,7 +1,7 @@
 // functions/execution.rs — 関数・ジェネレータの実行: exec_fn_evaled / exec_fn / exec_generator。
 
 use {
-    std::cell::RefCell, std::rc::Rc,
+    std::rc::Rc,
     crate::ast::CallArg,
     crate::token::Span,
     crate::interpreter::{
@@ -296,8 +296,10 @@ impl Interpreter {
     /// ⚠ 取り出した値は**保持しない**（一度限り・メモリ一定。B13 の決定 4）。
     pub(crate) fn gen_next(
         &mut self,
-        state: &Rc<RefCell<GeneratorState>>,
+        state: &crate::interpreter::value::GenRef,
     ) -> Result<Option<Value>, String> {
+        // 共有中のジェネレータは持ち主のスレッドだけが進める（利用者の決定 2026-12-05・object_memory_plan.md 2-10 の ⅳ）
+        crate::interpreter::value::check_owner(state, "generator")?;
         let mut prod = {
             let mut s = state.borrow_mut();
             if s.poisoned {
@@ -323,7 +325,7 @@ impl Interpreter {
                 drop(s);
                 let mut pair = Vec::with_capacity(2);
                 return Ok(match self.gen_next_pair(state, &mut pair)? {
-                    Some(true) => Some(Value::Tuple(Rc::new(crate::interpreter::TupleData::new(pair)))),
+                    Some(true) => Some(Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(pair)))),
                     _ => None,
                 });
             }
@@ -369,9 +371,13 @@ impl Interpreter {
     /// 誤りが起きたら反復子は尽きる（ジェネレータの本体が誤りで終わったときと同じ）。
     pub(crate) fn gen_next_pair(
         &mut self,
-        state: &Rc<RefCell<GeneratorState>>,
+        state: &crate::interpreter::value::GenRef,
         out: &mut Vec<Value>,
     ) -> Result<Option<bool>, String> {
+        // ほかのスレッドが持ち主なら何もしない（`gen_next` が誤りにする・2-10 の ⅳ）
+        if crate::interpreter::value::check_owner(state, "generator").is_err() {
+            return Ok(None);
+        }
         let mut source = {
             let mut s = state.borrow_mut();
             if s.poisoned || s.running || s.index < s.values.len() {
@@ -435,7 +441,7 @@ impl Interpreter {
     /// 反復子は残す（CPython と同じく、もう一度取り出せば反復子が答える）。
     fn py_iter_step(
         &mut self,
-        state: &Rc<RefCell<GeneratorState>>,
+        state: &crate::interpreter::value::GenRef,
         it: crate::interpreter::PyObjHandle,
     ) -> Result<Option<Value>, String> {
         let r = crate::interpreter::py_interop::py_iter_next(&it);
@@ -471,7 +477,8 @@ impl Interpreter {
     /// ⚠⚠ **`Drop` からは呼ばない。** Rust の `Drop` は `&mut Interpreter` を持てず、
     /// エラーも返せず、VM が借用中に再入する危険がある。⇒ 明示 `close()` と
     /// プログラム終了時のスイープでだけ走らせる（B13 の決定 3）。
-    pub(crate) fn gen_close(&mut self, state: &Rc<RefCell<GeneratorState>>) -> Result<(), String> {
+    pub(crate) fn gen_close(&mut self, state: &crate::interpreter::value::GenRef) -> Result<(), String> {
+        crate::interpreter::value::check_owner(state, "generator")?;
         let mut prod = {
             let mut s = state.borrow_mut();
             if s.running {
@@ -516,7 +523,7 @@ impl Interpreter {
                         Some(exc) => {
                             let hit = matches!(
                                 &exc.exception,
-                                Value::Instance(i) if i.borrow().class.name == "GeneratorExit"
+                                Value::Instance(i) if i.borrow().class().name == "GeneratorExit"
                             );
                             if !hit {
                                 // 別の例外はそのまま伝播させるので戻す。
@@ -554,7 +561,7 @@ impl Interpreter {
         // （アクセス制御・Self 依存ディスパッチのため）。
         // ⚠ メソッドの中で作った入れ子の `gen` は、定義したときのクラスの文脈で走る（10-6）。
         let self_class = match self_val {
-            Some(Value::Instance(inst_rc)) => Some(inst_rc.borrow().class.clone()),
+            Some(Value::Instance(inst_rc)) => Some(inst_rc.borrow().class().clone()),
             _ => gen_fn.owner_class.clone(),
         };
         // 不変キャプチャは slot へ書き込む（`bind_captures` と同じ位置づけ・B13 段階 E）。
@@ -563,7 +570,7 @@ impl Interpreter {
             let v = match gen_fn.captured_env.get(cname) {
                 Some(CapturedVar::Immutable(v)) => v.clone(),
                 // 自分（自己再帰する入れ子の `gen`）・組の相手（name_scope_plan.md の 3-3）。
-                Some(CapturedVar::SelfFn) => Value::GeneratorFn(gen_fn.clone()),
+                Some(CapturedVar::SelfFn) => Value::GeneratorFn(crate::interpreter::PtRef::new(gen_fn.clone())),
                 Some(CapturedVar::Sibling(j)) => match &gen_fn.group {
                     Some(g) => g.member_value(*j),
                     None => continue,
@@ -577,9 +584,8 @@ impl Interpreter {
         }
         // 可変キャプチャは**セルを共有**する（外側との書き戻りが保たれる）。
         let frame = crate::vm::run::Frame::new(&chunk, Some(&gen_fn.captured_env));
-        let rc = Rc::new(RefCell::new(GeneratorState {
-            values: Vec::new(),
-            index: 0,
+        let link = Rc::new(std::cell::Cell::new(0));
+        let rc = crate::interpreter::value::GenRef::from_data(GeneratorState {
             producer: Some(Box::new(crate::interpreter::GenProducer {
                 globals: gen_fn.globals,
                 name: gen_fn.name.clone(),
@@ -587,20 +593,18 @@ impl Interpreter {
                 buf,
                 frame,
                 self_class,
+                link: crate::interpreter::value::GenLink(link.clone()),
             })),
-            running: false,
-            poisoned: false,
-            py_iter: None,
-            py_check: None,
-            pairs: None,
-        }));
+            ..GeneratorState::materialized(Vec::new())
+        });
+        link.set(rc.addr());
         // ⚠ プログラム終了時に `finally` を走らせるため登録する（B13 段階 D）。
-        //   `Weak` なので寿命は延びない。⚠ 伸長する前に死んだ参照を掃いて、
+        //   行は番地だけを持つので寿命は延びない（本体を捨てると 0 になる・`GenLink`）。⚠ 伸長する前に空の行を掃いて、
         //   ジェネレータを大量に作るプログラムで表が無限に伸びないようにする。
         if self.live_generators.len() == self.live_generators.capacity() {
-            self.live_generators.retain(|w| w.strong_count() > 0);
+            self.live_generators.retain(|w| w.get() != 0);
         }
-        self.live_generators.push(Rc::downgrade(&rc));
+        self.live_generators.push(link);
         Ok(Value::Generator(rc))
     }
 
@@ -646,7 +650,7 @@ impl Interpreter {
     ) -> crate::interpreter::vm_toplevel::EntryClass {
         match self_val {
             Some(Value::Instance(inst_rc)) => {
-                let class = inst_rc.borrow().class.clone();
+                let class = inst_rc.borrow().class().clone();
                 self.enter_class(Some(class))
             }
             _ => self.enter_class(owner),
@@ -727,7 +731,7 @@ impl Interpreter {
             }
             return self.vm_enter_fn_shaped(buf, split, mut_mask, fn_name, span_idx, call_span, None);
         }
-        let fv = Rc::clone(fv);
+        let fv = Rc::clone(fv.rc());
         let result_at = if LOCAL { split } else { split - 1 };
         self.vm_enter_fn_owned(buf, fv, split, result_at, mut_mask, node_id, fn_name, span_idx, call_span)
     }
@@ -795,9 +799,9 @@ impl Interpreter {
         use crate::interpreter::Var;
         let Some(idx) = cache.get(self.vm_slot_epoch()) else { return Ok(crate::vm::run::EnterCall::NotTaken) };
         let fv = match self.scopes[0].slot(idx) {
-            Some(Var::Immutable(Value::Function(f)) | Var::Mutable(Value::Function(f))) => Rc::clone(f),
+            Some(Var::Immutable(Value::Function(f)) | Var::Mutable(Value::Function(f))) => Rc::clone(f.rc()),
             Some(Var::Cell(rc) | Var::SlotCell(rc)) => match &*rc.borrow() {
-                Value::Function(f) => Rc::clone(f),
+                Value::Function(f) => Rc::clone(f.rc()),
                 _ => return Ok(crate::vm::run::EnterCall::NotTaken),
             },
             _ => return Ok(crate::vm::run::EnterCall::NotTaken),
@@ -835,11 +839,11 @@ impl Interpreter {
     ) -> Result<crate::vm::run::EnterCall, String> {
         let Value::Namespace(ns) = &buf[split - 1] else { return Ok(crate::vm::run::EnterCall::NotTaken) };
         let hit = match cache.map(|c| c.borrow()).as_deref() {
-            Some(Some((at, f))) if std::ptr::eq(at.as_ptr(), Rc::as_ptr(ns)) => f.upgrade(),
+            Some(Some((at, f))) if *at == ns.id.get() => f.upgrade(),
             _ => None,
         };
         let member = match hit {
-            Some(f) => Value::Function(f),
+            Some(f) => Value::Function(crate::interpreter::PtRef::new(f)),
             None => {
                 if matches!(ns.live, Some(crate::interpreter::value::NsLive::Python(_)))
                     || Self::foreign_call_lang(&buf[split - 1], name).is_some()
@@ -851,7 +855,7 @@ impl Interpreter {
                 };
                 let live = matches!(&ns.live, Some(crate::interpreter::value::NsLive::Globals(_, names)) if names.contains(name));
                 if let (false, Value::Function(f), Some(c)) = (live, &member, cache) {
-                    *c.borrow_mut() = Some((Rc::downgrade(ns), Rc::downgrade(f)));
+                    *c.borrow_mut() = Some((ns.id.get(), Rc::downgrade(f.rc())));
                 }
                 member
             }
@@ -896,7 +900,7 @@ impl Interpreter {
             return Ok(crate::vm::run::EnterCall::NotTaken);
         }
         let Some(Some(chunk)) = shared.lookup(&self.annotations) else { return Ok(crate::vm::run::EnterCall::NotTaken) };
-        let fv = Rc::clone(fv);
+        let fv = Rc::clone(fv.rc());
         // ここから先は引き返さない
         let (mask, missing) = Self::apply_shape(buf, split, argc, fv.params.len(), &order, mut_mask, kw.is_none());
         // 一般の道（`exec_fn_evaled_recv`）と同じ大域。クラスの文脈は張らない（`vm_enter_fn_owned` と同じ）
@@ -1230,7 +1234,7 @@ impl Interpreter {
         let self_val = if HAS_SELF {
             self_val
         } else {
-            fn_val.owner_class.as_ref().map(|c| Value::Class(Rc::clone(c)))
+            fn_val.owner_class.as_ref().map(|c| Value::Class(crate::interpreter::PtRef::new(Rc::clone(c))))
         };
         // ⚠ 欄ごとに直接書く（`vm_frames.push(CallFrame { .. })` は一時領域から `memcpy` で写す形になって止まる・call_speed_plan.md 2-3）
         crate::vm::run::CallFrame::push_in_place(
@@ -1422,7 +1426,7 @@ impl Interpreter {
         if let Some(site) = site {
             let inst = inst_rc.borrow();
             let hit = match &*site.borrow() {
-                Some((class, f)) if std::ptr::eq(class.as_ptr(), Rc::as_ptr(&inst.class)) => f.upgrade(),
+                Some((class, f)) if std::ptr::eq(class.as_ptr(), Rc::as_ptr(&inst.class())) => f.upgrade(),
                 _ => None,
             };
             if let Some(f) = hit {
@@ -1434,7 +1438,7 @@ impl Interpreter {
         }
         let f = Self::direct_method_lookup(recv, method_name, cache)?;
         if let (Some(site), Value::Instance(inst_rc)) = (site, recv) {
-            *site.borrow_mut() = Some((Rc::downgrade(&inst_rc.borrow().class), Rc::downgrade(&f)));
+            *site.borrow_mut() = Some((Rc::downgrade(&inst_rc.borrow().class()), Rc::downgrade(&f)));
         }
         Some(f)
     }
@@ -1448,8 +1452,8 @@ impl Interpreter {
         let inst = inst_rc.borrow();
         // ⚠ アクセスレベルは見ない（`private` / `protected` は型検査が確かめた・call_speed_plan.md 5-5。以前は非公開のメソッドを
         //   検査のある一般の道へ回していた）
-        cache.get(inst.class.class_id)?;
-        let overloads = inst.class.methods.get(method_name)?;
+        cache.get(inst.class_desc().ic_key())?;
+        let overloads = inst.class().methods.get(method_name)?;
         if overloads.len() != 1 {
             return None;
         }
@@ -1834,7 +1838,7 @@ impl Interpreter {
     /// （`bind_args` の後の自動キャスト）へ回す（`try_fast_bind` と 10-3 が共有する判定）。
     pub(crate) fn may_cast_on_bind(p: &crate::ast::Param, v: &Value) -> bool {
         !p.mutable
-            && matches!((&p.type_ann, v), (Some(ta), Value::Instance(rc)) if &rc.borrow().class.name != ta)
+            && matches!((&p.type_ann, v), (Some(ta), Value::Instance(rc)) if &rc.borrow().class().name != ta)
     }
 
     /// クロージャの不変キャプチャをフレームの slot へ書き込む（#27-d）。
@@ -1890,7 +1894,7 @@ impl Interpreter {
                 crate::interpreter::value::CaptureSource::Value(v) => v.clone(),
                 // 自分の名前（自己再帰）は呼ばれている関数そのもの、組の相手は組から作る（name_scope_plan.md の 3-3）。
                 // ⚠ どちらも呼び出しのフレームが持つだけなので循環しない。
-                crate::interpreter::value::CaptureSource::SelfFn => Value::Function(fn_val.clone()),
+                crate::interpreter::value::CaptureSource::SelfFn => Value::Function(crate::interpreter::PtRef::new(fn_val.clone())),
                 crate::interpreter::value::CaptureSource::Sibling(j) => match &fn_val.group {
                     Some(g) => g.member_value(*j),
                     None => continue,
@@ -1909,7 +1913,7 @@ impl Interpreter {
         for (name, slot) in &chunk.captured_slots {
             let v = match fn_val.captured_env.get(name) {
                 Some(CapturedVar::Immutable(v)) => v.clone(),
-                Some(CapturedVar::SelfFn) => Value::Function(fn_val.clone()),
+                Some(CapturedVar::SelfFn) => Value::Function(crate::interpreter::PtRef::new(fn_val.clone())),
                 Some(CapturedVar::Sibling(j)) => match &fn_val.group {
                     Some(g) => g.member_value(*j),
                     None => continue,
@@ -2266,7 +2270,7 @@ impl Interpreter {
                     .find(|p| &p.name == name)
                     .and_then(|p| p.type_ann.as_deref());
                 if let (Some(type_ann), Value::Instance(inst_rc)) = (type_ann, val) {
-                    let class = inst_rc.borrow().class.clone();
+                    let class = inst_rc.borrow().class().clone();
                     if class.name != type_ann {
                         let method_key = format!("__cast__[{}]", type_ann);
                         if self.lookup_method_in_class(&class, &method_key).is_some() {
@@ -2278,7 +2282,7 @@ impl Interpreter {
             // 第2パス: 実際にキャストを実行して binding を更新する
             for (idx, type_ann, val) in cast_targets {
                 let class = match &bindings[idx].1 {
-                    Value::Instance(rc) => rc.borrow().class.clone(),
+                    Value::Instance(rc) => rc.borrow().class().clone(),
                     _ => continue,
                 };
                 let method_key = format!("__cast__[{}]", type_ann);
@@ -2354,7 +2358,7 @@ impl Interpreter {
             return result;
         }
         if let Value::Instance(inst_rc) = &receiver {
-            let class = inst_rc.borrow().class.clone();
+            let class = inst_rc.borrow().class().clone();
             if inst_rc.borrow().flags() & crate::interpreter::value::INST_IMMUTABLE != 0 {
                 let callable: Vec<Rc<FnValue>> = methods
                     .iter()
@@ -2416,7 +2420,12 @@ impl Interpreter {
         self_val: Option<Value>,
         recv_mut: bool,
     ) -> Result<Value, String> {
-        let evaluated_defaults = self.missing_defaults(&gen_fn.params, &evaled, self_val.is_some())?;
+        // 既定値は定義したモジュールの大域で評価する（関数の既定値と同じ・open_bugs.md #52。差し替えないと、
+        // ほかのモジュールから呼んだときに既定値の中の名前を呼ぶ側の大域で引いて NameError になった）
+        let prev = self.switch_globals(gen_fn.globals);
+        let evaluated_defaults = self.missing_defaults(&gen_fn.params, &evaled, self_val.is_some());
+        self.switch_globals(prev);
+        let evaluated_defaults = evaluated_defaults?;
         let mut bindings = Self::bind_args(
             &gen_fn.params,
             &evaled,
@@ -2479,7 +2488,7 @@ fn clone_recv(v: &Value) -> Value {
         Value::Instance(rc) => {
             // SAFETY: `rc` は生きている `Rc`。参照の数を 1 足したので、`Rc` の写しを 1 つ持ってよい（`Rc::clone` と同じ）
             unsafe {
-                Rc::increment_strong_count(Rc::as_ptr(rc));
+                rc.increment_strong_count();
                 std::ptr::read(v)
             }
         }
@@ -2500,7 +2509,7 @@ fn insert_value(buf: &mut Vec<Value>, at: usize, v: Option<Rc<FnValue>>) {
         std::ptr::copy(p.add(at), p.add(at + 1), n - at);
         match v {
             None => std::ptr::write(p.add(at), Value::None),
-            Some(f) => std::ptr::write(p.add(at), Value::Function(f)),
+            Some(f) => std::ptr::write(p.add(at), Value::Function(crate::interpreter::PtRef::new(f))),
         }
         buf.set_len(n + 1);
     }

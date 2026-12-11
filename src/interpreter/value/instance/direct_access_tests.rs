@@ -1,9 +1,9 @@
 use super::*;
 
-/// 生成コードが出すのと同じ手順の読み出し（8-3 の IR はこの順）: 先頭の語の初期化の印を見て、立っていれば
+/// 生成コードが出すのと同じ手順の読み出し（8-3 の IR はこの順）: flags の語（`block::FLAGS_WORD`）の初期化の印を見て、立っていれば
 /// 塊の先頭から `info` の位置を幅どおりに読む。立っていなければ `None`（生成コードは今までのコールバックへ回す）。
 fn direct_read(blk: *const u64, idx: usize, info: u64) -> Option<Value> {
-    let head = unsafe { *blk };
+    let head = unsafe { *blk.add(block::FLAGS_WORD) };
     if head & block::init_bit(idx) == 0 {
         return None;
     }
@@ -31,7 +31,7 @@ fn direct_read(blk: *const u64, idx: usize, info: u64) -> Option<Value> {
 /// 同じく書き込み: 不変の印が立っているか `mut` のフィールドでなければ書かない（`false`・今までのコールバックへ）。
 /// 書いたら初期化の印を立てる。`int` の値を `float` のフィールドへ書くときは変換する。
 fn direct_write(blk: *mut u64, idx: usize, info: u64, val: &Value) -> bool {
-    let head = unsafe { *blk };
+    let head = unsafe { *blk.add(block::FLAGS_WORD) };
     if head & block::IMMUTABLE != 0 || info & (1 << 20) == 0 {
         return false;
     }
@@ -52,7 +52,7 @@ fn direct_write(blk: *mut u64, idx: usize, info: u64, val: &Value) -> bool {
         (10, Value::Int(n)) => wr!(f64, *n as f64),
         _ => return false,
     }
-    unsafe { *blk = head | block::init_bit(idx) };
+    unsafe { *blk.add(block::FLAGS_WORD) = head | block::init_bit(idx) };
     true
 }
 
@@ -76,7 +76,7 @@ fn all_widths_class() -> Rc<ClassValue> {
         field_count: own.len(),
         field_mutability_vec: vec![true; own.len()],
         raw_layout: RawLayout::for_class(true, &own, own.len()).map(Rc::new),
-        ..ClassValue::synthetic("AllWidths", alloc_class_id())
+        ..ClassValue::synthetic("AllWidths", ClassPtr::new_user("AllWidths"))
     })
 }
 
@@ -101,37 +101,37 @@ fn direct_access_matches_field_value() {
     for v in &samples {
         let mut inst = InstanceData::new_empty(cls.clone(), 0);
         for idx in 0..ANNS.len() {
-            assert!(same(&direct_read(inst.raw.as_ptr(), idx, infos[idx]), &None), "{} starts uninitialized", ANNS[idx]);
+            assert!(same(&direct_read(inst.block_ptr(), idx, infos[idx]), &None), "{} starts uninitialized", ANNS[idx]);
             if !inst.store_field(idx, v.clone(), true) {
                 continue; // `float` の値は整数のフィールドに入らない
             }
-            let direct = direct_read(inst.raw.as_ptr(), idx, infos[idx]);
+            let direct = direct_read(inst.block_ptr(), idx, infos[idx]);
             assert!(same(&direct, &inst.field_value(idx)), "{} <- {v:?}: direct {direct:?}", ANNS[idx]);
         }
     }
 
     // 2. 直接書いたものを `field_value` で読む（`store_field` で書いたインスタンスと同じ値・同じ可否）
     for v in &samples {
-        let mut a = InstanceData::new_empty(cls.clone(), 0);
+        let a = InstanceData::new_empty(cls.clone(), 0);
         let mut b = InstanceData::new_empty(cls.clone(), 0);
         for idx in 0..ANNS.len() {
-            let wrote = direct_write(a.raw.as_mut_ptr(), idx, infos[idx], v);
+            let wrote = direct_write(a.block_ptr(), idx, infos[idx], v);
             assert_eq!(wrote, b.store_field(idx, v.clone(), true), "{} <- {v:?}", ANNS[idx]);
             assert!(same(&a.field_value(idx), &b.field_value(idx)), "{} <- {v:?}", ANNS[idx]);
             assert_eq!(a.slot_initialized(idx), wrote);
         }
-        assert_eq!(a.raw, b.raw, "the whole block agrees after writing {v:?}");
+        assert!(a.same_block(&b), "the whole block agrees after writing {v:?}");
     }
 
     // 3. 不変のインスタンス・`let` のフィールドへは直接書かない（今までのコールバックがエラーにする）
-    let mut frozen = InstanceData::new_empty(cls.clone(), INST_IMMUTABLE);
-    assert!(!direct_write(frozen.raw.as_mut_ptr(), 0, infos[0], &Value::Int(1)));
+    let frozen = InstanceData::new_empty(cls.clone(), INST_IMMUTABLE);
+    assert!(!direct_write(frozen.block_ptr(), 0, infos[0], &Value::Int(1)));
     assert!(!frozen.slot_initialized(0));
     let mut inst = InstanceData::new_empty(cls.clone(), 0);
     let let_info = direct_field_info(layout.fields[0], false);
-    assert!(!direct_write(inst.raw.as_mut_ptr(), 0, let_info, &Value::Int(1)));
+    assert!(!direct_write(inst.block_ptr(), 0, let_info, &Value::Int(1)));
     // 不変でも読み出しは直接できる
     assert!(inst.store_field(3, Value::Int(9), true));
     inst.flags_or(INST_IMMUTABLE);
-    assert!(same(&direct_read(inst.raw.as_ptr(), 3, infos[3]), &Some(Value::Int(9))));
+    assert!(same(&direct_read(inst.block_ptr(), 3, infos[3]), &Some(Value::Int(9))));
 }

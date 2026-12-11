@@ -1,0 +1,78 @@
+use super::*;
+use crate::interpreter::value::{ClassPtr, InstRef, InstanceData};
+
+/// テスト用のクラス（記述はテストごとに新しく作る: `SPARES` はプロセスで 1 つなので、テストどうしで混ざらない）。
+fn probe_class(name: &str) -> Rc<ClassValue> {
+    Rc::new(ClassValue::synthetic(name, ClassPtr::new_user(name)))
+}
+
+/// 共有中のインスタンスをほかのスレッドへ渡すための包み（中身は共有中の印を持つので、参照の数は原子的に増減する）。
+struct Sent(InstRef);
+// SAFETY: テストの中で、共有中の印を立てたインスタンスだけを包む
+unsafe impl Send for Sent {}
+
+/// タスクへ送るクラスの深い写し（`async_mgr` が送る写しと同じ・ほかの値と `Rc` を共有しない）を送る包み。
+struct SentClass(ClassValue);
+// SAFETY: `ClassValue::deep_clone` の写しは、ほかの値と `Rc` / `Cell` を共有しない
+unsafe impl Send for SentClass {}
+
+/// 作ったスレッドは自分のクラスを引き、ほかのスレッドは同じ記述を持つ自分の写しを引く（何度引いても同じ写し）。
+#[test]
+fn another_thread_gets_its_own_copy_of_the_class() {
+    let class = probe_class("ThreadClassProbeA");
+    let inst = InstRef::new(InstanceData::new_empty(class.clone(), 0));
+    assert!(inst.mark_shared());
+    assert!(Rc::ptr_eq(inst.borrow().class(), &class), "the owner thread keeps its class");
+    let desc = class.desc.addr();
+    let sent = Sent(inst.clone());
+    let (other_desc, same_twice, other_addr) = std::thread::spawn(move || {
+        let sent = sent;
+        let first = sent.0.borrow().class().clone();
+        let second = sent.0.borrow().class().clone();
+        (first.desc.addr(), Rc::ptr_eq(&first, &second), Rc::as_ptr(&first) as usize)
+    })
+    .join()
+    .expect("the other thread must not panic");
+    assert_eq!(other_desc, desc, "the copy has the same class descriptor");
+    assert!(same_twice, "the thread keeps one copy");
+    assert_ne!(other_addr, Rc::as_ptr(&class) as usize, "the other thread does not touch the owner's class");
+}
+
+/// タスクの始めに登録したクラス（送られてきた写し）は、そのスレッドで共有中のインスタンスを引くときに使う。そのクラスの
+/// インスタンスに印を立てたときも予備を置くので、登録していないスレッド（ここではメイン）からも引ける。
+#[test]
+fn a_class_registered_at_task_start_is_used_and_spared() {
+    let class = probe_class("ThreadClassProbeB");
+    let desc = class.desc.addr();
+    let task_copy = SentClass(class.deep_clone());
+    let sent = std::thread::spawn(move || {
+        let task_copy = task_copy;
+        let copy = Rc::new(task_copy.0);
+        register_task_classes(std::iter::once(&Value::Class(crate::interpreter::PtRef::new(copy.clone()))));
+        let inst = InstRef::new(InstanceData::new_empty(copy.clone(), 0));
+        assert!(inst.mark_shared());
+        assert!(Rc::ptr_eq(inst.borrow().class(), &copy), "the task uses the class it registered");
+        Sent(inst)
+    })
+    .join()
+    .expect("the task thread must not panic");
+    let here = sent.0.borrow().class().clone();
+    assert_eq!(here.desc.addr(), desc);
+}
+
+/// 共有中のインスタンスを捨てても、接頭部のクラスの参照の数に触らない（ほかのスレッドが捨てることがある）。
+/// 共有していないインスタンスは今までどおり参照を返す。
+#[test]
+fn dropping_a_shared_instance_leaves_the_class_count() {
+    let class = probe_class("ThreadClassProbeC");
+    let plain = InstRef::new(InstanceData::new_empty(class.clone(), 0));
+    assert_eq!(Rc::strong_count(&class), 2);
+    drop(plain);
+    assert_eq!(Rc::strong_count(&class), 1);
+    let shared = InstRef::new(InstanceData::new_empty(class.clone(), 0));
+    assert!(shared.mark_shared());
+    // 接頭部の 1 つ・このスレッドの表の 1 つ・`class`
+    assert_eq!(Rc::strong_count(&class), 3);
+    drop(shared);
+    assert_eq!(Rc::strong_count(&class), 3);
+}

@@ -10,8 +10,6 @@
 // - ⚠ 番号はコンパイル済みモジュール（`.arc`）の生成コードに焼き込まれる。**並べ替えず、末尾に足すだけ**にすること
 //   （`method_numbers_are_stable` が固定している）
 
-use std::cell::RefCell;
-use std::rc::Rc;
 
 
 use crate::interpreter::ops::text;
@@ -102,8 +100,13 @@ impl Interpreter {
             (Value::List(items), FastMethod::Append, [slot]) => {
                 // ⚠ 格納する値は複製する（L4）。複製は借用の外で行う（`xs.append(xs)` で二重の借用にしない）
                 let item = std::mem::replace(slot, Value::None);
+                // 並びに入らない値（型の穴）は名前の入口へ（そちらが誤りにする）。引数は元に戻す
+                if !items.borrow().fits(&item) {
+                    *slot = item;
+                    return None;
+                }
                 let copied = self.copy_for_store(item);
-                items.borrow_mut().push(copied);
+                items.borrow_mut().try_push(copied).ok()?;
                 Some(Value::None)
             }
             (_, _, []) => method_fast_borrowed(id, obj, &[]),
@@ -138,16 +141,20 @@ fn dict_get_fast(d: &DictData, args: &[&Value]) -> Option<Value> {
         _ => return None,
     };
     match d.find_simple(KeyRef::of(key))? {
-        Some(i) => d.value_at(i).cloned(),
+        Some(i) => d.value_at(i).map(|v| v.to_value()),
         None => Some(default.map_or(Value::None, Value::clone)),
     }
 }
 
 /// `s.add(v)`（数・文字列・真偽値）。
 #[inline(never)]
-fn set_add_fast(items: &RefCell<crate::interpreter::SetData>, args: &[&Value]) -> Option<Value> {
+fn set_add_fast(items: &crate::interpreter::SetRef, args: &[&Value]) -> Option<Value> {
     let [slot] = *args else { return None };
-    if !crate::interpreter::ops::item_fast::set_any_equal(&items.borrow(), KeyRef::of(slot))? {
+    // 借用の印を立てずに読む: 比べるのは数・文字列・真偽値だけで、読んでいる間に誰も書かない（Arrow のコードを呼ばない）。
+    // ⚠ 読みの借用（管理用の語を 2 回書く）を取ると、コンパイル済みの `s.add(v)` が 19 → 27 ns になった（object_memory_plan.md 2-10）
+    // SAFETY: 上のとおり、返した参照を使い終わるまで誰も書くために借りない
+    let Ok(set) = (unsafe { items.try_borrow_unguarded() }) else { return None };
+    if !crate::interpreter::ops::item_fast::set_any_equal(set, KeyRef::of(slot))? {
         // 借りたまま比べられる値（数・文字列・真偽値）は、複製しても同じ値（索引を保って足す・2-19）
         items.borrow_mut().push_new(slot.clone());
     }
@@ -164,7 +171,7 @@ fn str_method_fast(id: FastMethod, s: &str, args: &[&Value]) -> Option<Value> {
         (FastMethod::RStrip, []) => text(s.trim_end()),
         (FastMethod::Split, []) => Some(text_list(s.split_whitespace().map(text_value).collect())),
         (FastMethod::Split, [Value::Str(sep)]) if !sep.is_empty() => Some(text_list(text::split_parts(s, sep, text_value))),
-        (FastMethod::Join, [Value::List(items)]) => join_texts(s, &items.borrow()),
+        (FastMethod::Join, [Value::List(items)]) => items.borrow().with_slice(|xs| join_texts(s, xs)),
         (FastMethod::Join, [Value::Tuple(t)]) => join_texts(s, t.all_values()),
         (FastMethod::Replace, [Value::Str(old), Value::Str(new)]) => Some(Value::Str(text::replace(s, old, new))),
         (FastMethod::StartsWith, [Value::Str(p)]) => Some(Value::Bool(s.starts_with(&**p))),
@@ -182,7 +189,7 @@ fn text_value(t: &str) -> Value {
 }
 
 fn text_list(items: Vec<Value>) -> Value {
-    Value::List(Rc::new(RefCell::new(items)))
+    Value::List(crate::interpreter::ListRef::new(items))
 }
 
 /// 要素が全部文字列の `sep.join(items)`。ほかの要素があれば `None`（名前の入口が表示の文字列にする）。

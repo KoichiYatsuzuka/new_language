@@ -12,11 +12,10 @@
 // ここへ到達する `Value::PyObject` は**そもそも作れない**。到達したらバグの合図。
 
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use crate::ast::{BinOp, UnaryOp};
 
-use super::value::{NamespaceData, PyObjHandle, Value};
+use super::value::{NamespaceData, PyObjHandle, ShRc, Value};
 
 /// 評価コアで Python 相互運用に到達したときの共通エラー。
 fn unavailable(what: &str) -> String {
@@ -29,7 +28,7 @@ fn unavailable(what: &str) -> String {
 pub fn load_py_int_module(
     _module_path: &[String],
     _extra_search_dirs: &[PathBuf],
-) -> Result<Rc<NamespaceData>, String> {
+) -> Result<ShRc<NamespaceData>, String> {
     Err(unavailable("`import[py]`"))
 }
 

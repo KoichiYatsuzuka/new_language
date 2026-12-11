@@ -1,0 +1,133 @@
+# list_numeric_store.ar — 要素の型が数の `list` を数の並び（`f64` / `i64`）で持っても、値が今までどおり読み書きできること
+# （object_memory_plan.md D-16・2-4 の ②）
+#
+# 2-4 の ② で `list[float]` は `f64` の並び、`list[int]` は `i64` の並びで持つようにした。並びは作る所（リテラル・内包・型の
+# 付いた空の `[]`・戻り値・フィールド）で型検査が決め、連結・繰り返し・切り出し・写し・`sorted` は元の並びの種類を保つ。
+# 静的な型が広い写し（`list[Any]` / Union）に別の型の値を入れると、並びを `Value` の並びに広げて書く。このテストは:
+# ① リテラル・型の付いた空の `[]`・内包・`return []`・フィールドの `list` を読み書きする（添字・`+=`・負の添字・`append`・`pop`）
+# ② 連結・繰り返し・切り出し・`sorted`・`in`・`==`・`sum` / `min` / `max`・`for`
+# ③ `list[float]` を `list[Any]` / Union の変数へ写して別の型を入れる（写しは広がり、元は変わらない）
+# ④ 写す道（`let` の束縛・`freeze`・凍らせた値の `mut` の写し・非同期タスクへ送る写し）と、写さない道（`mut` の引数）
+# ⑤ 関数の局所変数の添字の読み書き（VM の速い道）と、広い型の写しへの添字代入（並びを広げる）
+# ⑥ 入れ子の `list[list[float]]`・`list[int]` の `[i] = ..`
+from ...lib.check import check_eq
+
+class Track:
+    mut xs: list[float]
+    mut ns: list[int]
+
+fn empty_ints() -> list[int]:
+    return []
+
+fn push_twice(mut xs: list[float], let v: float) -> None:
+    xs.append(v)
+    xs.append(v * 2.0)
+
+# ① 作る所ごとの読み書き
+mut a: list[float] = [1.0, 2.5]
+a.append(4.0)
+a[0] += 0.5
+a[-1] = 8.0
+check_eq(a, [1.5, 2.5, 8.0], "a float literal list is read and written")
+mut e: list[float] = []
+e.append(3.0)
+e.append(1.0)
+check_eq(e[0] + e[1], 4.0, "a typed empty list takes floats")
+let sq = [x * x for x in e]
+check_eq(sq, [9.0, 1.0], "a comprehension of floats")
+mut m = empty_ints()
+m.append(5)
+m.append(-7)
+check_eq(m, [5, -7], "the list returned by `return []` takes ints")
+mut t = Track([], [])
+t.xs.append(0.25)
+t.xs[0] *= 4.0
+t.ns.append(3)
+check_eq(t.xs[0] + float(t.ns[0]), 4.0, "list fields of an instance")
+check_eq(a.pop(), 8.0, "pop returns the last float")
+check_eq(len(a), 2, "pop shortens the list")
+
+# ② 長さ・連結・繰り返し・切り出しなど
+let f: list[float] = [3.0, 1.0, 2.0]
+check_eq(f + [4.0], [3.0, 1.0, 2.0, 4.0], "concatenation")
+check_eq([0.5] * 3, [0.5, 0.5, 0.5], "repetition")
+check_eq(f[1:], [1.0, 2.0], "slice")
+check_eq(f[::-1], [2.0, 1.0, 3.0], "stepped slice")
+check_eq(sorted(f), [1.0, 2.0, 3.0], "sorted")
+check_eq(2.0 in f, True, "in")
+check_eq(5.0 in f, False, "not in")
+check_eq(f == [3.0, 1.0, 2.0], True, "equality")
+check_eq(sum(f), 6.0, "sum")
+check_eq(min(f) + max(f), 4.0, "min and max")
+mut total = 0.0
+for v in f:
+    total += v
+check_eq(total, 6.0, "for over the floats")
+check_eq(str(f), "[3.0, 1.0, 2.0]", "display keeps the float form")
+let ints: list[int] = [3, 1, 2]
+check_eq(sorted(ints) + [9], [1, 2, 3, 9], "int lists sort and concatenate")
+check_eq(str(ints), "[3, 1, 2]", "display keeps the int form")
+
+# ③ 広い型の写しに別の型の値を入れる
+mut wide: list[Any] = f
+wide.append("s")
+wide.append(None)
+check_eq(str(wide), "[3.0, 1.0, 2.0, 's', None]", "a list[Any] copy takes other values")
+check_eq(str(f), "[3.0, 1.0, 2.0]", "the original float list is unchanged")
+mut opt: list[Union[float, None]] = f
+opt[1] = None
+check_eq(str(opt), "[3.0, None, 2.0]", "a Union copy takes None by index")
+mut mixed: list[Union[int, float]] = ints
+mixed.append(2.5)
+check_eq(str(mixed), "[3, 1, 2, 2.5]", "an int list copy takes a float")
+
+# ④ 写す道と写さない道
+mut src: list[float] = [1.0]
+let snap = src
+src.append(2.0)
+check_eq(snap, [1.0], "a let binding copies the float list")
+mut fz: list[float] = [1.0, 2.0]
+freeze fz
+mut thawed: list[float] = fz
+thawed.append(3.0)
+check_eq(thawed, [1.0, 2.0, 3.0], "a mut copy of a frozen float list is writable")
+check_eq(fz, [1.0, 2.0], "the frozen float list is unchanged")
+mut shared: list[float] = []
+push_twice(shared, 1.5)
+check_eq(shared, [1.5, 3.0], "a mut argument appends to the caller's list")
+let sent: list[float] = [0.5, 1.5]
+mut mng = AsyncManager(num_thread=1)
+mng <- async->float:
+    block_return sent[0] + sent[1]
+mng.wait_for_finish()
+check_eq(mng.results, [2.0], "a float list sent to a task")
+
+# ⑤ 関数の局所変数の `xs[i]` / `xs[i] = v`（VM の速い道）と、広い型の写しへの添字代入
+fn halves(let n: int) -> float:
+    mut xs: list[float] = [0.0] * n
+    for i in range(n):
+        xs[i] = float(i) * 0.5
+    mut s = 0.0
+    for i in range(n):
+        s += xs[i]
+    return s
+
+fn widen_local(let src: list[float]) -> str:
+    mut w: list[Any] = src
+    w[0] = 1
+    w[1] = "x"
+    return str(w) + str(w[0]) + str(w[2])
+
+check_eq(halves(5), 5.0, "local float list read and written by index")
+check_eq(widen_local([1.0, 2.0, 3.0]), "[1, 'x', 3.0]13.0", "index assignment widens a list[Any] copy")
+
+# ⑥ 入れ子と int の添字代入
+mut grid: list[list[float]] = [[], [1.0]]
+grid[0].append(2.0)
+grid[1][0] += 0.5
+check_eq(grid, [[2.0], [1.5]], "nested float lists")
+mut counts: list[int] = [0, 0, 0]
+for i in range(3):
+    counts[i] = i * 10
+counts[-1] += 1
+check_eq(counts, [0, 10, 21], "int list index assignment")

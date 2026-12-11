@@ -1,0 +1,388 @@
+// llvm_codegen/owned.rs — 持っている番地・借りた番地（object_memory_plan.md 3-9・D-8 / D-9 の包む段）。
+//
+// 生成コードが物（インスタンス・`list` / `dict` / `set`・文字列の箱）を塊の語 0 の番地で持つための骨組み:
+// - 値の種類: [`Addr`]（番地のレジスタ・持っているか借りたか〔[`Own`]〕・静的な型〔[`ObjTy`]〕）
+// - 参照の数の増減: [`GenCtx::emit_rc`] の 1 か所だけが出す（共有中でなく生きていて上限に届かない語は命令で、ほかはコールバック
+//   `CB_OBJ_RC_SLOW`。最後の参照を手放すのも遅い道で、そこで放す）
+// - 持っている番地を入れたローカル: 置き場（[`OwnedSlot`]・入口で null）に置き、文の並びの終わり（`gen_stmts`）と、そこを抜ける
+//   全部の道で手放す: `return`・`break` / `continue`（`loop_owned_depth`）・`block_return`（`BlockCtx::owned_depth`）・`finally` を
+//   走らせて抜ける道（`emit_finallys`）・`except` への飛び（`TryCtx::owned`）・誤りを積んで戻る道（`emit_fn_return_after_error`）。
+//   手放した置き場は null に戻す（同じ置き場をもう一度手放す道があっても 2 回減らさない）
+// - ハンドルとの行き来: ハンドルを期待する所へは [`GenCtx::addr_to_handle`]（アリーナへ積む・`CB_OBJ_TO_HANDLE`）、ハンドルからは
+//   [`GenCtx::borrow_from_handle`]（借りた番地・`CB_HANDLE_OBJ`）
+//
+// ⚠ この段（3-9）では番地を作る所は試験用の印（[`owned_test_from_env`]・`AR_OWNED_ADDR_TEST=1` で `--compile`）でだけ有効にする:
+//   `let` / `mut` で束縛した物を、変数のハンドルとは別に持っている番地でも持ち（[`GenCtx::owned_test_decl`]）、番地からハンドルへ
+//   戻した値を変数に入れる。動作は変えず（同じ物を指す）、後始末の道を `scripts/obj_census.ps1 -OwnedTest` で確かめる。印が無いとき
+//   置き場は 1 つも作られず、生成 IR は変わらない（`scripts/compare_native_ir.ps1`）。番地を値として流すのは 3-10 から。
+
+use crate::interpreter::value::owned_addr::HeapKind;
+use crate::type_check::InferredType;
+use super::*;
+
+/// 番地の指す物の静的な型。
+///
+/// - `Instance(クラス)`: インスタンス
+/// - `List(要素の型)`: `list[T]`（`list` は `Any`）
+/// - `Dict` / `Set`: `dict` / `set`
+/// - `Str`: 文字列の箱（⚠ 番地だけからはハンドルに戻せない・`value::owned_addr` の先頭）
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum ObjTy {
+    Instance(String),
+    List(InferredType),
+    Dict,
+    Set,
+    Str,
+}
+
+impl ObjTy {
+    /// コールバックへ渡す種類。
+    pub(super) fn heap_kind(&self) -> HeapKind {
+        match self {
+            ObjTy::Instance(_) => HeapKind::Instance,
+            ObjTy::List(_) => HeapKind::List,
+            ObjTy::Dict => HeapKind::Dict,
+            ObjTy::Set => HeapKind::Set,
+            ObjTy::Str => HeapKind::Str,
+        }
+    }
+
+    /// 静的な型が番地で持てる物なら、その型。ほか（数・タプル・共用体・Python の物など）は `None`（ハンドルのまま）。
+    ///
+    /// 例: `ObjTy::of(&InferredType::ListOf(Box::new(InferredType::Int)))` は `Some(ObjTy::List(Int))`
+    pub(super) fn of(t: &InferredType) -> Option<ObjTy> {
+        use InferredType as T;
+        Some(match t {
+            T::NamedInstance(c) => ObjTy::Instance(c.clone()),
+            T::List => ObjTy::List(T::Any),
+            T::ListOf(e) => ObjTy::List((**e).clone()),
+            T::Dict | T::DictOf(..) => ObjTy::Dict,
+            T::Set | T::SetOf(_) => ObjTy::Set,
+            T::Str => ObjTy::Str,
+            _ => return None,
+        })
+    }
+
+    /// 番地からハンドルへ戻せるか（文字列は長さが要る・D-11 の後）。
+    fn has_handle(&self) -> bool {
+        !matches!(self, ObjTy::Str)
+    }
+}
+
+/// 番地を持っているか（参照の数を 1 つ持つ・手放すときに減らす）、借りたか（数えない・ほかの持ち主が生かしている間だけ使う）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Own {
+    Owned,
+    Borrowed,
+}
+
+/// 生成コードの番地の値。
+///
+/// - `reg`: 番地のレジスタ（LLVM の `ptr`）
+/// - `own`: 持っているか借りたか
+/// - `obj`: 指す物の静的な型
+/// - `nullable`: 空でありうるか（ハンドルから借りた番地は、値がその種類の物でなければ空）
+#[derive(Clone, Debug)]
+pub(super) struct Addr {
+    pub(super) reg: String,
+    pub(super) own: Own,
+    pub(super) obj: ObjTy,
+    pub(super) nullable: bool,
+}
+
+/// 持っている番地を入れたローカルの置き場（入口で null・`GenCtx::owned_scopes` に宣言の順に積む）。
+///
+/// - `name`: 変数の名前（代入で引く）
+/// - `al`: 置き場（`alloca ptr`）のレジスタ
+/// - `obj`: 入れる物の静的な型
+#[derive(Clone, Debug)]
+pub(super) struct OwnedSlot {
+    name: String,
+    al: String,
+    obj: ObjTy,
+}
+
+/// 試験用の印（3-9）: 環境変数 `AR_OWNED_ADDR_TEST` が空でない値で設定されていれば真（`generate_llvm_module` が読む）。
+pub(super) fn owned_test_from_env() -> bool {
+    std::env::var("AR_OWNED_ADDR_TEST").is_ok_and(|v| !v.is_empty())
+}
+
+impl<'a> GenCtx<'a> {
+    /// 参照の数を 1 足す（`delta` = 1）か、参照を 1 つ手放す（`delta` = -1・0 になったら放す）命令を出す。参照の数を増減する
+    /// 命令はここだけが出す（3-9）。`p` は空でない番地のレジスタ。
+    ///
+    /// 速い道は、共有中でなく生きていて上限に届かない語（足すときは数が 1 以上、手放すときは 2 以上）で、語をふつうに増減する
+    /// （`Relaxed` の読み書き・Rust の `inst_ref::mgmt` と同じ）。ほか（共有中・最後の参照・放した物の印・上限）は
+    /// `CB_OBJ_RC_SLOW` がRust の参照と同じ規則で行う（共有中は原子的な命令・最後の参照なら放す・印なら止める）。
+    pub(super) fn emit_rc(&mut self, p: &str, kind: HeapKind, delta: i32) {
+        debug_assert!(delta == 1 || delta == -1, "a reference count changes by one");
+        if self.terminated {
+            return;
+        }
+        let (mask, limit) = (kind.rc_mask(), kind.rc_limit());
+        let lo: u64 = if delta > 0 { 1 } else { 2 };
+        let w = self.fresh_reg();
+        self.ec(&format!("{w} = load atomic i64, ptr {p} monotonic, align 8"));
+        let x = if mask == u64::MAX {
+            w.clone()
+        } else {
+            let x = self.fresh_reg();
+            // LLVM の整数の定数は符号つきの 10 進で書く（どれも 2^63 未満）
+            self.ec(&format!("{x} = and i64 {w}, {}", mask as i64));
+            x
+        };
+        let (y, fast) = (self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{y} = sub i64 {x}, {lo}"));
+        self.ec(&format!("{fast} = icmp ult i64 {y}, {}", (limit - lo) as i64));
+        let (b_fast, b_slow, b_done) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&fast, &b_fast, &b_slow);
+        self.start_block(&b_fast);
+        let w1 = self.fresh_reg();
+        self.ec(&format!("{w1} = add i64 {w}, {delta}"));
+        self.ec(&format!("store atomic i64 {w1}, ptr {p} monotonic, align 8"));
+        self.br(&b_done);
+        self.start_block(&b_slow);
+        self.call_cb(CB_OBJ_RC_SLOW, &[format!("ptr {p}"), format!("i32 {}", kind.code()), format!("i32 {delta}")]);
+        self.br(&b_done);
+        self.start_block(&b_done);
+    }
+
+    /// 番地 `p` が空でなければ [`Self::emit_rc`] する。
+    fn emit_rc_nullable(&mut self, p: &str, kind: HeapKind, delta: i32) {
+        if self.terminated {
+            return;
+        }
+        let (b_rc, b_done) = (self.fresh_blk(), self.fresh_blk());
+        let null = self.fresh_reg();
+        self.ec(&format!("{null} = icmp eq ptr {p}, null"));
+        self.br_cond(&null, &b_done, &b_rc);
+        self.start_block(&b_rc);
+        self.emit_rc(p, kind, delta);
+        self.br(&b_done);
+        self.start_block(&b_done);
+    }
+
+    /// 借りた番地を持っている番地にする（参照の数を 1 足す）。
+    pub(super) fn retain(&mut self, a: Addr) -> Addr {
+        debug_assert_eq!(a.own, Own::Borrowed, "only a borrowed address is retained");
+        let kind = a.obj.heap_kind();
+        match a.nullable {
+            true => self.emit_rc_nullable(&a.reg, kind, 1),
+            false => self.emit_rc(&a.reg, kind, 1),
+        }
+        Addr { own: Own::Owned, ..a }
+    }
+
+    /// 持っている番地を手放す（参照の数を 1 減らし、0 なら放す）。
+    pub(super) fn release(&mut self, a: Addr) {
+        debug_assert_eq!(a.own, Own::Owned, "only an owned address is released");
+        let kind = a.obj.heap_kind();
+        match a.nullable {
+            true => self.emit_rc_nullable(&a.reg, kind, -1),
+            false => self.emit_rc(&a.reg, kind, -1),
+        }
+    }
+
+    /// ハンドル `h` の値が `obj` の種類の物なら、その借りた番地（でなければ空・`CB_HANDLE_OBJ`）。番地は、そのハンドルの欄が値を
+    /// 持っている間だけ使える。
+    pub(super) fn borrow_from_handle(&mut self, h: &str, obj: ObjTy) -> Addr {
+        let r = self.call_cb(CB_HANDLE_OBJ, &[format!("i64 {h}"), format!("i32 {}", obj.heap_kind().code())]);
+        Addr { reg: r, own: Own::Borrowed, obj, nullable: true }
+    }
+
+    /// 番地をハンドルにする（アリーナへ積む・参照の数を 1 足す・`CB_OBJ_TO_HANDLE`）。番地は変わらない（持っていれば持ったまま）。
+    /// 空でありうる番地は、空なら `fallback` のハンドル。文字列の番地は渡さない（[`ObjTy::has_handle`]）。
+    pub(super) fn addr_to_handle(&mut self, a: &Addr, fallback: &str) -> String {
+        assert!(a.obj.has_handle(), "a str address has no handle until D-11 (object_memory_plan.md 3-6)");
+        let kind = a.obj.heap_kind().code();
+        if !a.nullable {
+            return self.call_cb(CB_OBJ_TO_HANDLE, &[format!("ptr {}", a.reg), format!("i32 {kind}")]);
+        }
+        let null = self.fresh_reg();
+        self.ec(&format!("{null} = icmp eq ptr {}, null", a.reg));
+        let (b_conv, b_done) = (self.fresh_blk(), self.fresh_blk());
+        let from = self.cur_blk.clone();
+        self.br_cond(&null, &b_done, &b_conv);
+        self.start_block(&b_conv);
+        let h = self.call_cb(CB_OBJ_TO_HANDLE, &[format!("ptr {}", a.reg), format!("i32 {kind}")]);
+        let conv_end = self.cur_blk.clone();
+        self.br(&b_done);
+        self.start_block(&b_done);
+        let r = self.fresh_reg();
+        self.ec(&format!("{r} = phi i64 [ {h}, %{conv_end} ], [ {fallback}, %{from} ]"));
+        r
+    }
+
+    /// インスタンスの持っている番地 `p`（空でありうる）をハンドルにする（空なら `fallback`・[`Self::addr_to_handle`]）。番地で持つ
+    /// ローカル（3-10 の ⅱ・`owned_locals.rs`）の外れた道と安全網が使う。
+    pub(super) fn owned_inst_handle(&mut self, p: &str, fallback: &str) -> String {
+        // クラスの名前は種類の番号にしか使わない
+        let a = Addr { reg: p.to_string(), own: Own::Owned, obj: ObjTy::Instance(String::new()), nullable: true };
+        self.addr_to_handle(&a, fallback)
+    }
+
+    /// 名前 `name` の持っている番地の置き場を作り（入口で null）、スコープの表に積む。
+    pub(super) fn new_owned_slot(&mut self, name: &str, obj: ObjTy) -> String {
+        // `str` の置き場は `%_osN`（`SharedText` の並び: 箱の番地だけの 8 バイト・3-13・3-6。後始末は語を箱の番地として読む）、ほかは `%_owN`
+        let al = format!("{}{}", if obj == ObjTy::Str { "%_os" } else { "%_ow" }, self.reg);
+        self.reg += 1;
+        self.ea(&format!("{al} = alloca ptr, align 8"));
+        self.ea(&format!("store ptr null, ptr {al}"));
+        self.owned_scopes.push(OwnedSlot { name: name.to_string(), al: al.clone(), obj });
+        al
+    }
+
+    /// 置き場 `slot` へ持っている番地 `a` を入れ（置き場が持つ）、前に持っていた番地を手放す。
+    fn put_owned(&mut self, slot: &OwnedSlot, a: Addr) {
+        debug_assert_eq!(a.own, Own::Owned, "a slot holds owned addresses");
+        let old = self.fresh_reg();
+        self.ec(&format!("{old} = load ptr, ptr {}", slot.al));
+        self.ec(&format!("store ptr {}, ptr {}", a.reg, slot.al));
+        self.release(Addr { reg: old, own: Own::Owned, obj: slot.obj.clone(), nullable: true });
+    }
+
+    /// `owned_scopes[depth..]` の置き場を内側から手放して空にする（抜ける道・文の並びの終わり）。⚠ 生成の続きのために表は変えない
+    /// （抜ける道の後も、同じスコープの続きを出す）。届かない位置には出さない。
+    pub(super) fn drop_owned_from(&mut self, depth: usize) {
+        self.drop_owned_range(depth, self.owned_scopes.len());
+    }
+
+    /// `owned_scopes[from..to]` の置き場を内側から手放して空にする（[`Self::drop_owned_from`] の範囲の版。`finally` を走らせて抜ける道が、
+    /// 先に手放した内側を除くのに使う）。
+    pub(super) fn drop_owned_range(&mut self, from: usize, to: usize) {
+        let to = to.min(self.owned_scopes.len());
+        if self.terminated || to <= from {
+            return;
+        }
+        for slot in self.owned_scopes[from..to].to_vec().into_iter().rev() {
+            let old = self.fresh_reg();
+            self.ec(&format!("{old} = load ptr, ptr {}", slot.al));
+            self.ec(&format!("store ptr null, ptr {}", slot.al));
+            self.release(Addr { reg: old, own: Own::Owned, obj: slot.obj, nullable: true });
+        }
+    }
+
+    /// 文の並びの終わり: `owned_scopes[depth..]`（この並びで宣言した置き場）を手放して表から外す（抜けて終わった並びは、抜ける道で
+    /// 手放してあるので外すだけ）。
+    pub(super) fn end_owned_scope(&mut self, depth: usize) {
+        self.drop_owned_from(depth);
+        self.owned_scopes.truncate(depth);
+    }
+
+    /// 名前の無い一時の置き場（入口で null）を作ってスコープの表に積む（3-10 の ⅰ: アリーナに積まずに作った生成の結果を、外の生成が
+    /// 欄へ移すまで持つ。その間に抜ける道は、ほかの置き場と同じく手放す）。使い終えたら [`Self::forget_owned_slot`] で表から外す。
+    pub(super) fn new_temp_owned_slot(&mut self, obj: ObjTy) -> String {
+        self.new_owned_slot("", obj)
+    }
+
+    /// 一時の置き場 `al` の番地を手放して空にし、表から外す（3-10 の ⅲ: 番地で渡した生成の結果を、呼んだ後で放す）。
+    pub(super) fn release_temp_owned(&mut self, al: &str) {
+        self.drop_temp_owned(al);
+        self.forget_owned_slot(al);
+    }
+
+    /// 一時の置き場 `al` の番地をこの位置で手放して空にする（表には残す・ほかの道で移す呼ぶ側が、全部の道を出した後で外す）。
+    pub(super) fn drop_temp_owned(&mut self, al: &str) {
+        if let Some(d) = self.owned_scopes.iter().position(|s| s.al == al) {
+            self.drop_owned_range(d, d + 1);
+        }
+    }
+
+    /// 置き場 `al` を表から外す（どの道でも空にした後・生成のコードの位置は変えない）。
+    pub(super) fn forget_owned_slot(&mut self, al: &str) {
+        self.owned_scopes.retain(|s| s.al != al);
+    }
+
+    /// `r` がアリーナに積まずに作った生成の結果（`owned_built`）なら、番地の参照をアリーナへ移したハンドル（今までの道を通ったなら
+    /// その結果のハンドル）にして返す（`CB_OBJ_GIVE_HANDLE`・一時の置き場は空にする）。ほかの値は `r` のまま。返したハンドルは
+    /// 今までの生成の結果と同じ扱い（作りたて・生成の結果・塊の番地）。`forget` なら一時の置き場を表から外す（ほかの道で欄へ移す
+    /// 呼ぶ側は、全部の道を出した後で外す）。
+    pub(super) fn settle_owned(&mut self, r: &str, forget: bool) -> String {
+        // 置き場へ作った生成の引数の `str`（3-14 の ⅲ）: 置き場の値をアリーナへ移す（置き場は空になる・空なら誤りが積まれていて `None`）
+        if let Some(slot) = self.str_built.get(r).cloned() {
+            if forget {
+                self.str_built.remove(r);
+                self.forget_owned_slot(&slot);
+            }
+            if self.terminated {
+                return r.to_string();
+            }
+            return self.call_cb(CB_STR_SLOT_GIVE, &[format!("ptr {slot}")]);
+        }
+        let Some((blk, al)) = self.owned_built.get(r).cloned() else { return r.to_string() };
+        if forget {
+            self.owned_built.remove(r);
+            self.forget_owned_slot(&al);
+        }
+        if self.terminated {
+            return r.to_string();
+        }
+        let class = self.built_blocks.get(r).map(|(_, c)| c.clone()).expect("an owned result is a built instance");
+        let null = self.fresh_reg();
+        self.ec(&format!("{null} = icmp eq ptr {blk}, null"));
+        let from = self.cur_blk.clone();
+        let (b_give, b_done) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&null, &b_done, &b_give);
+        self.start_block(&b_give);
+        let h = self.call_cb(CB_OBJ_GIVE_HANDLE, &[format!("ptr {blk}"), format!("i32 {}", HeapKind::Instance.code())]);
+        let give_end = self.cur_blk.clone();
+        self.br(&b_done);
+        self.start_block(&b_done);
+        let nr = self.fresh_reg();
+        self.ec(&format!("{nr} = phi i64 [ {h}, %{give_end} ], [ {r}, %{from} ]"));
+        // どちらの道でも置き場は空（番地が null なら置き場は初めから空。道によらず書くので、後始末の道のたどり〔単体テスト〕と合う）
+        self.ec(&format!("store ptr null, ptr {al}"));
+        self.fresh_regs.insert(nr.clone());
+        self.built_regs.insert(nr.clone());
+        self.built_blocks.insert(nr.clone(), (blk, class));
+        nr
+    }
+
+    /// 引数の並びのうちアリーナに積まずに作った生成の結果を、全部アリーナへ移したハンドルに替える（[`Self::settle_owned`]・欄へ移さない
+    /// 呼び出しの前）。
+    pub(super) fn settle_owned_args(&mut self, args: &mut [(String, Ty)]) {
+        for a in args.iter_mut() {
+            a.0 = self.settle_owned(&a.0, true);
+        }
+    }
+
+    /// 試験用の印で番地を作るか（typed の変種と番地で呼ぶ変種はコールバックを持たないので作らない）。
+    fn owned_test_active(&self) -> bool {
+        self.owned_test && !self.typed_mode && !self.blk_mode
+    }
+
+    /// 試験用の印（3-9）: `let` / `mut` の `name` に束縛するハンドル `h`（式 `expr` の値）が番地で持てる型なら、その物を借りて
+    /// 参照の数を足し、新しい置き場に持つ。変数へは、番地からハンドルへ戻した値（同じ物）を返す（行き来の変換を通す）。
+    /// 印が無い・番地で持てない型なら `h` のまま。
+    pub(super) fn owned_test_decl(&mut self, name: &str, h: &str, expr: &Expr) -> String {
+        if !self.owned_test_active() || self.terminated {
+            return h.to_string();
+        }
+        let Some(obj) = self.value_ty(expr).as_ref().and_then(ObjTy::of) else {
+            return h.to_string();
+        };
+        let borrowed = self.borrow_from_handle(h, obj.clone());
+        let owned = self.retain(borrowed);
+        self.new_owned_slot(name, obj.clone());
+        let slot = self.owned_scopes.last().cloned().expect("pushed above");
+        self.put_owned(&slot, owned.clone());
+        match obj.has_handle() {
+            true => self.addr_to_handle(&owned, h),
+            false => h.to_string(),
+        }
+    }
+
+    /// 試験用の印（3-9）: 置き場のある変数 `name` へハンドル `h` を代入した。同じ種類の物なら新しく持ち、前に持っていた番地を
+    /// 手放す（違う種類の値なら置き場は空になる）。
+    pub(super) fn owned_test_assign(&mut self, name: &str, h: &str) {
+        if !self.owned_test_active() || self.terminated {
+            return;
+        }
+        let Some(slot) = self.owned_scopes.iter().rev().find(|s| s.name == name).cloned() else {
+            return;
+        };
+        let borrowed = self.borrow_from_handle(h, slot.obj.clone());
+        let owned = self.retain(borrowed);
+        self.put_owned(&slot, owned);
+    }
+}

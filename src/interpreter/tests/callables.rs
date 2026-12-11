@@ -371,7 +371,6 @@ fn test_closure_chunk_shared_mixed_captures() {
 /// **決定的に押さえるのはこのテストだけ**なので消さないこと。
 #[test]
 fn test_deep_clone_does_not_share_fn_body_rc() {
-    use std::rc::Rc;
     let src = concat!(
         "fn make_adder(let x: int) -> function[let int]->int:
 ",
@@ -403,7 +402,7 @@ fn test_deep_clone_does_not_share_fn_body_rc() {
         "deep_clone shared the body Rc across the copy (non-atomic refcount would race across threads)"
     );
     // 外側の `Rc<FnValue>` も当然別物
-    assert!(!Rc::ptr_eq(a, b), "deep_clone returned the same FnValue");
+    assert!(!crate::interpreter::PtRef::ptr_eq(a, b), "deep_clone returned the same FnValue");
 }
 
 /// 関数の値の `deep_clone` は、本体の中の**文字列リテラル**の箱（`SharedText`）も作り直す（ffi_value_exchange_plan.md 7-21）。
@@ -518,7 +517,7 @@ fn test_deep_clone_does_not_share_method_body_rc() {
     let original = interp.get_val("c").expect("c must exist");
     let cloned = original.deep_clone();
     let (ca, cb) = match (&original, &cloned) {
-        (V::Instance(a), V::Instance(b)) => (a.borrow().class.clone(), b.borrow().class.clone()),
+        (V::Instance(a), V::Instance(b)) => (a.borrow().class().clone(), b.borrow().class().clone()),
         _ => panic!("expected Value::Instance on both sides"),
     };
     let mut checked = 0;
@@ -741,7 +740,7 @@ fn test_python_object_truthiness_uses_len() {
     );
     match run_py_get(src, "r") {
         Value::List(items) => {
-            let got: Vec<bool> = items.borrow().iter().map(|v| matches!(v, Value::Bool(true))).collect();
+            let got: Vec<bool> = items.borrow().iter().map(|v| matches!(&*v, Value::Bool(true))).collect();
             assert_eq!(got, vec![false, true, true, false]);
         }
         other => panic!("expected a list of bools, got {other:?}"),
@@ -825,7 +824,7 @@ fn test_arrow_instance_is_shared_with_python() {
     );
     match run_py_get(src, "r") {
         Value::List(items) => {
-            let got: Vec<i64> = items.borrow().iter().map(|v| if let Value::Int(n) = v { *n } else { -1 }).collect();
+            let got: Vec<i64> = items.borrow().iter().map(|v| if let Value::Int(n) = &*v { *n } else { -1 }).collect();
             assert_eq!(got, vec![5, 5, 2]);
         }
         other => panic!("expected a list of ints, got {other:?}"),

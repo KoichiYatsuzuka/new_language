@@ -162,7 +162,8 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::GetIterChecked(n) => format!("GET_ITER_CHECKED node={n}"),
         Op::CheckPyRead(n) => format!("CHECK_PY_READ node={n}"),
         Op::StrConcat(n) => format!("STR_CONCAT {n}"),
-        Op::StrAppendLocal(s) => format!("STR_APPEND_LOCAL {s}"),
+        Op::StrAppendLocal(s, n) => format!("STR_APPEND_LOCAL {s} {n}"),
+        Op::StrAppendGlobal(ni, _, n) => format!("STR_APPEND_GLOBAL {:?} {n}", chunk.names.get(*ni as usize)),
         Op::CheckPyAttr(n, a) => format!(
             "CHECK_PY_ATTR {} {:?}",
             chunk.py_attr_checks.get(*n as usize).map_or("<bad idx>".to_string(), |t| t.to_string()),
@@ -232,5 +233,8 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::DictMerge => "DICT_MERGE".to_string(),
         Op::SeqExtend => "SEQ_EXTEND".to_string(),
         Op::SeqFinish(k) => format!("SEQ_FINISH {k}"),
+        Op::PackElems(k) => format!("PACK_ELEMS {k}"),
+        Op::BuildEmptyListOf(k) => format!("BUILD_EMPTY_LIST_OF {k}"),
+        Op::NewTypeValue(steps) => format!("NEW_TYPE_VALUE {steps}"),
     }
 }

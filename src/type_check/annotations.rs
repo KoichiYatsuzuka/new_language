@@ -126,6 +126,15 @@ pub struct AstAnnotations {
     /// 仮引数の型と同じ（`float` の仮引数への `int` の昇格も無い）。写し（`let` / `mut`）・キャスト・Python の物の確かめが要らない。
     /// ⚠ 実行時はこれを信じて引数の走査と束縛のループを飛ばす（debug ビルドは今までの確かめと突き合わせる・利用者の決定 2026-11-29）。
     trivial_binds: std::collections::HashSet<u32>,
+    /// **`new_type` の値を基の型の値として入れる式**（object_memory_plan.md D-17・2-9）: 基の型（か、連鎖の途中の祖先）を期待する所
+    /// （変数・仮引数・戻り値・フィールド・容器の要素）に書いた、利用者の `new_type`（`Meter`）の式 → 祖先までの段数。
+    /// `new_type` は値の部分の並びが基の型と同じサブクラスなので、そこには値の部分を入れ、親の型の値として読む。
+    /// 段数 `0` は根の組み込みの型（`float` / `int` / `str` / `list[int]` …）の値（包みの `value` を取り出す）、`n` > 0 は
+    /// `n` 段上のクラス（連鎖の途中の `new_type` か、根のクラス）のインスタンスとして入れる（同じフィールドで作り直す）。
+    /// ⚠ 印は入れる所の静的な型で付ける（並びの種類では決めない: `list[Any]` へ写した直後の `list` も数の並びのことがあり、
+    /// そこへ入れる `Meter` は `Meter` のまま残す）。VM は `Op::NewTypeValue`、ツリーウォークは評価の後で
+    /// [`crate::interpreter::Interpreter::new_type_value`] を呼ぶ。生成コードはこの印を持つ関数をコンパイルしない。
+    as_base: HashMap<u32, u8>,
     /// 名前つき引数の呼び出しの、仮引数の順の並び（Call の node_id → 仮引数ごとに渡すもの・call_speed_plan.md 7-1）と、
     /// 並びを決めたときの仮引数の名前（debug ビルドの突き合わせ用）。呼び先が静的に 1 つに決まり（[`Self::baked_defaults`] と同じ
     /// 条件）、名前つき引数が 1 つ以上あり、省いた仮引数の既定値が全部文字どおりの値で、並べ直しても引数の式を評価する順が
@@ -263,6 +272,32 @@ impl AstAnnotations {
     /// 束縛で何もしない呼び出しか（`trivial_binds`・call_speed_plan.md 5-4）。
     pub fn is_trivial_bind(&self, node_id: u32) -> bool {
         node_id != 0 && self.trivial_binds.contains(&node_id)
+    }
+
+    /// `new_type` の値を基の型の値として入れる式を記録する（[`Self::as_base_steps`]・node_id==0 は無視）。`steps` は祖先までの段数
+    /// （`0` は根の組み込みの型の値）。
+    pub fn set_as_base(&mut self, node_id: u32, steps: u8) {
+        if node_id != 0 {
+            self.as_base.insert(node_id, steps);
+        }
+    }
+
+    /// `new_type` の値を基の型の値として入れる式か（`as_base`・2-9）。
+    pub fn is_as_base(&self, node_id: u32) -> bool {
+        node_id != 0 && !self.as_base.is_empty() && self.as_base.contains_key(&node_id)
+    }
+
+    /// `new_type` の値を基の型の値として入れる式の、祖先までの段数（`as_base`・2-9）。印が無ければ `None`。
+    pub fn as_base_steps(&self, node_id: u32) -> Option<u8> {
+        if node_id == 0 || self.as_base.is_empty() {
+            return None;
+        }
+        self.as_base.get(&node_id).copied()
+    }
+
+    /// `new_type` の値を基の型の値として入れる式が 1 つでもあるか（無ければ引かずに済ませる）。
+    pub fn has_as_base(&self) -> bool {
+        !self.as_base.is_empty()
     }
 
     /// 呼び出しで省いた既定値を焼き入れる値（[`Self::set_baked_defaults`]）。載っていなければ `None`。

@@ -40,6 +40,10 @@ pub enum AsyncStatus {
 // a task mutating a `mut` list changes the caller's list. Nothing synchronises that sharing, so the caller and a task
 // mutating the same value at the same time is a data race — SendableEnv only asserts Send, it does not make the
 // sharing safe. Thread-bound values (files, AsyncManager, Signal, EventLoop) are never shared (7-19).
+// The reference counts and borrow flags of shared values are kept atomic (object_memory_plan.md D-2 / 2-7):
+// `clone_for_task` marks a `mut` value and everything reachable from it as shared, and values stored into a shared
+// list / dict / instance are marked too (`value/share_mark.rs`). Values counted by `Rc` (tuples, sets, functions,
+// classes) cannot carry the mark; their counts are still racy (open_bugs.md).
 // ---------------------------------------------------------------------------
 
 /// 走っている非同期タスクのスレッドの数（プロセスに 1 つ・copy_alloc_speed_plan.md D-8）。
@@ -174,6 +178,9 @@ pub struct AsyncManagerData {
     abort: Arc<AtomicBool>,
     /// 非同期タスクへ送った複製（7-19）。使うとエラー（[`ensure_attached`]）。
     detached: bool,
+    /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときに印を立てたスレッドが
+    /// 書く。ほかのスレッドが使うと誤り（object_memory_plan.md 2-10 の ⅳ）。
+    pub(crate) owner: u64,
 }
 
 impl std::fmt::Debug for AsyncManagerData {
@@ -201,6 +208,7 @@ impl AsyncManagerData {
             running: Vec::new(),
             abort: Arc::new(AtomicBool::new(false)),
             detached: false,
+            owner: 0,
         }
     }
 
@@ -364,6 +372,11 @@ fn run_task(
     crate::interpreter::cs_values::register_task_classes(
         env.globals.iter().flatten().chain(env.vars.iter()).map(|(_, v, _)| v),
     );
+    // 共有中のインスタンス（`mut` で渡したもの）のクラスは、このスレッドの写しを引く。送られてきたクラスを写しとして登録する
+    // （object_memory_plan.md 2-10・`thread_classes`。タスクの中で作ったインスタンスと同じクラスになる）
+    crate::interpreter::value::register_task_classes(
+        env.globals.iter().flatten().chain(env.vars.iter()).map(|(_, v, _)| v),
+    );
     // 各モジュールの大域を同じ添字に置き、タスクを出したコードの大域へ切り替える（`TaskEnv` の doc）。
     interp.install_task_globals(env.globals, env.cur_globals, env.module_names);
     // タスクの本体は段の無い入口から走る（段の数 0 が入口の高さ）
@@ -481,12 +494,17 @@ pub(super) fn clone_for_task(var: &Var) -> Value {
     let value = var.get_value();
     // ⚠ スレッドに縛られる値は `mut` でも共有しない（7-19）。`mut mng = AsyncManager(..)` が全タスクへ `Rc` を
     //   共有したまま送られ、ワーカーの終了時に別スレッドで参照カウントを減らしていた
+    // ⚠ ジェネレータも共有しない（object_memory_plan.md 2-10 の ⅲ・利用者の決定 2026-12-05: 状態を持ち写せないので、`mut` で
+    //   共有しようとすると誤り）。`deep_clone` は止まっている本体を写せない印を付け、タスクの中で取り出すと誤りになる
+    //   （作り終えた値の列だけのジェネレータは写せる）。以前は `Rc` を共有したまま送り、数が競合していた
     let thread_bound = matches!(
         value,
-        Value::FileObject(_) | Value::AsyncManager(_) | Value::Signal(_) | Value::EventLoop(_)
+        Value::FileObject(_) | Value::AsyncManager(_) | Value::Signal(_) | Value::EventLoop(_) | Value::Generator(_)
     );
     if var.is_mutable() && !thread_bound {
-        value.clone()
+        // 共有中の印を立てる（object_memory_plan.md D-2・2-7）: 以後、この値と届く値の参照の数・借用は原子的に数える
+        value.mark_shared();
+        value
     } else {
         value.deep_clone()
     }
@@ -495,6 +513,14 @@ pub(super) fn clone_for_task(var: &Var) -> Value {
 /// タスクへ送った、スレッドに縛られる値（ファイル・`AsyncManager`・`Signal`・`EventLoop`）の複製を使おうとしたら
 /// 誤り（7-19。`Value::deep_clone` が切り離した複製を作る）。メソッド・属性・`<-`・`on` / `off`・`close()` が呼ぶ。
 pub(crate) fn ensure_attached(v: &Value) -> Result<(), String> {
+    // 共有中の容器に入れた値は、印を立てたスレッドだけが使う（object_memory_plan.md 2-10 の ⅳ）。借りる前に見る
+    match v {
+        Value::FileObject(rc) => crate::interpreter::value::check_owner(rc, "file object")?,
+        Value::AsyncManager(rc) => crate::interpreter::value::check_owner(rc, "AsyncManager")?,
+        Value::Signal(rc) => crate::interpreter::value::check_owner(rc, "Signal")?,
+        Value::EventLoop(rc) => crate::interpreter::value::check_owner(rc, "EventLoop")?,
+        _ => {}
+    }
     let kind = match v {
         Value::FileObject(rc) if rc.borrow().detached => "file object",
         Value::AsyncManager(rc) if rc.borrow().detached => "AsyncManager",

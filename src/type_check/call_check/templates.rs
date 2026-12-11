@@ -249,7 +249,10 @@ impl TypeChecker {
             // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
             let mutable = sig.param_mutable.get(param_idx).copied().unwrap_or(false);
             let ctx = format!("argument to `{inst}`");
-            if !self.check_expected(arg_ty, &expected, mutable, &ctx) {
+            // `new_type` の値（`Meter`）は値の部分を渡す（D-17・2-9）
+            if !self.check_expected(arg_ty, &expected, mutable, &ctx)
+                && !self.accept_as_base_arg(Self::arg_expr(args, arg_i), arg_ty, &expected, mutable)
+            {
                 self.report_error_at_opt(Self::arg_expr(args, arg_i), StaticTypeError {
                     kind: TypeErrorKind::CallArgTypeMismatch {
                         func_name: inst.clone(),

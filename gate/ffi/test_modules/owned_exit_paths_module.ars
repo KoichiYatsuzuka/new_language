@@ -1,0 +1,36 @@
+class Cell:
+    mut v: int
+    mut tag: str
+    fn __init__(mut self, v: int, tag: str) -> None:
+        ...
+
+
+fn make(n: int) -> Cell:
+    ...
+
+fn fall_through(n: int) -> int:
+    ...
+
+fn loop_exits(n: int) -> int:
+    ...
+
+fn expr_exits(n: int) -> int:
+    ...
+
+fn try_exits(n: int) -> int:
+    ...
+
+fn raise_out(n: int) -> int:
+    ...
+
+fn finally_break(n: int) -> int:
+    ...
+
+gen counted(n: int) -> int:
+    ...
+
+fn match_exit(n: int) -> str:
+    ...
+
+fn redeclare(n: int) -> int:
+    ...

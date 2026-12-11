@@ -28,8 +28,8 @@ thread_local! {
     /// [`python_raised`] が元の例外に戻す。
     pub(super) static ARROW_RAISED: RefCell<Vec<(PyObject, String, Option<crate::interpreter::RaisedError>)>> =
         const { RefCell::new(Vec::new()) };
-    /// Arrow のクラスごとの包みの型（鍵は `ClassValue::class_id`）。
-    static PROXY_TYPES: RefCell<HashMap<u32, Py<PyAny>>> = RefCell::new(HashMap::new());
+    /// Arrow のクラスごとの包みの型（鍵は `ClassValue::desc`）。
+    static PROXY_TYPES: RefCell<HashMap<crate::interpreter::ClassPtr, Py<PyAny>>> = RefCell::new(HashMap::new());
     /// 包みの同一性: (インスタンスの番地, 書けるか) → 包みの弱参照。⚠ 包みが生きている間は表がインスタンスを持つので、番地は
     /// 使い回されない（死んだ弱参照の項は [`wrap_arrow_object`] が掃除する）。
     static PROXIES: RefCell<HashMap<(usize, bool), Py<PyAny>>> = RefCell::new(HashMap::new());
@@ -160,7 +160,7 @@ fn to_py_shared(py: Python<'_>, val: &Value, writable: bool) -> PyResult<PyObjec
 /// CPython の同じ値に写す唯一の値（`...` / `NotImplemented`・2-3）か。包まない。
 fn is_singleton(val: &Value) -> bool {
     matches!(val, Value::Instance(inst) if matches!(
-        inst.borrow().class.builtin,
+        inst.borrow().class().builtin,
         crate::interpreter::BuiltinClass::Ellipsis | crate::interpreter::BuiltinClass::NotImplemented
     ))
 }
@@ -291,9 +291,14 @@ def make(base, name, specials):
 
 static PROXY_FACTORY_FN: OnceLock<Py<PyAny>> = OnceLock::new();
 
-/// Arrow のクラス（`class_id`）の包みの型。初めてなら [`PROXY_FACTORY`] で作って覚える。
-fn proxy_type<'py>(py: Python<'py>, class_id: u32, name: &str, specials: &[&str]) -> PyResult<Bound<'py, PyAny>> {
-    if let Some(t) = PROXY_TYPES.with(|m| m.borrow().get(&class_id).map(|t| t.clone_ref(py))) {
+/// Arrow のクラス（`desc`）の包みの型。初めてなら [`PROXY_FACTORY`] で作って覚える。
+fn proxy_type<'py>(
+    py: Python<'py>,
+    desc: crate::interpreter::ClassPtr,
+    name: &str,
+    specials: &[&str],
+) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(t) = PROXY_TYPES.with(|m| m.borrow().get(&desc).map(|t| t.clone_ref(py))) {
         return Ok(t.into_bound(py));
     }
     let make = match PROXY_FACTORY_FN.get() {
@@ -306,7 +311,7 @@ fn proxy_type<'py>(py: Python<'py>, class_id: u32, name: &str, specials: &[&str]
         }
     };
     let ty = make.call1((ArrowObject::type_object_bound(py), name, PyTuple::new_bound(py, specials)))?;
-    PROXY_TYPES.with(|m| m.borrow_mut().insert(class_id, ty.clone().unbind()));
+    PROXY_TYPES.with(|m| m.borrow_mut().insert(desc, ty.clone().unbind()));
     Ok(ty)
 }
 
@@ -317,7 +322,7 @@ pub(super) fn wrap_arrow_object(py: Python<'_>, val: &Value, writable: bool) -> 
     let Value::Instance(inst) = val else {
         return ar_to_py(py, val);
     };
-    let key = (Rc::as_ptr(inst) as usize, writable);
+    let key = (inst.addr(), writable);
     let known = PROXIES.with(|m| m.borrow().get(&key).map(|w| w.clone_ref(py)));
     if let Some(weak) = known {
         if let Ok(weak) = weak.bind(py).downcast::<PyWeakrefReference>() {
@@ -327,12 +332,12 @@ pub(super) fn wrap_arrow_object(py: Python<'_>, val: &Value, writable: bool) -> 
             }
         }
     }
-    let (class_id, class_name, specials) = {
+    let (desc, class_name, specials) = {
         let i = inst.borrow();
-        let specials: Vec<&str> = SPECIAL_METHODS.iter().copied().filter(|m| i.class.methods.contains_key(*m)).collect();
-        (i.class.class_id, i.class.name.clone(), specials)
+        let specials: Vec<&str> = SPECIAL_METHODS.iter().copied().filter(|m| i.class().methods.contains_key(*m)).collect();
+        (i.class_desc(), i.class().name.clone(), specials)
     };
-    let ty = proxy_type(py, class_id, &class_name, &specials)?;
+    let ty = proxy_type(py, desc, &class_name, &specials)?;
     let id = store_arrow_value(val);
     let init = ArrowObject { id, thread: std::thread::current().id(), class_name, writable };
     let raw = unsafe { PyClassInitializer::from(init).into_new_object(py, ty.as_ptr() as *mut ffi::PyTypeObject) }?;
@@ -355,7 +360,7 @@ pub(super) fn wrap_arrow_object(py: Python<'_>, val: &Value, writable: bool) -> 
 fn method_mutates_self(obj: &Value, name: &str) -> bool {
     let Value::Instance(inst) = obj else { return false };
     inst.borrow()
-        .class
+        .class()
         .methods
         .get(name)
         .and_then(|fs| fs.first())
@@ -460,7 +465,7 @@ impl ArrowObject {
         let (obj, _) = self.target()?;
         let Value::Instance(inst) = obj else { return Ok(Vec::new()) };
         let inst = inst.borrow();
-        let mut names: Vec<String> = inst.class.field_index.keys().chain(inst.class.methods.keys()).cloned().collect();
+        let mut names: Vec<String> = inst.class().field_index.keys().chain(inst.class().methods.keys()).cloned().collect();
         names.sort();
         names.dedup();
         Ok(names)
@@ -571,8 +576,8 @@ fn arrow_error_to_py(py: Python<'_>, interp: &mut crate::interpreter::Interprete
         Value::PyObject(h) => return PyErr::from_value_bound(h.bind(py).to_owned()),
         Value::Instance(inst) => {
             let inst = inst.borrow();
-            let name = inst.class.name.clone();
-            let builtin = crate::interpreter::Interpreter::in_exception_hierarchy(&inst.class)
+            let name = inst.class().name.clone();
+            let builtin = crate::interpreter::Interpreter::in_exception_hierarchy(&inst.class())
                 && crate::interpreter::built_in_types::builtin_exception_of(&name) == Some(name.as_str());
             let args = crate::interpreter::Interpreter::exc_args_of(&inst);
             (name, builtin, args)

@@ -54,7 +54,7 @@ pub struct Interpreter {
 }
 ```
 
-`Value` enum covers: `Int(i64)`, `UInt(u64)`, `Float(f64)`, `Bool(bool)`, `Str(String)`, `Bytes(Rc<[u8]>)` (immutable byte string — codecs in `ops/codecs.rs`, methods in `classes/bytes_methods.rs`), `None`, `List(Rc<RefCell<Vec<Value>>>)`, `Dict(Rc<RefCell<DictData>>)`, `Tuple(Rc<TupleData>)`, `Set(Rc<RefCell<Vec<Value>>>)`, `Slice(SliceValue)`, `Function(Rc<FnValue>)`, `OverloadedFn(...)`, `GeneratorFn(...)`, `Generator(Rc<RefCell<GeneratorState>>)`, `Class(Rc<ClassValue>)`, `Instance(Rc<RefCell<InstanceData>>)`, `Namespace(Rc<NamespaceData>)`, `NativeFn(Rc<NativeFnRef>)`, `Ptr(Arc<PtrHandle>)` (external memory — `value/ptr.rs`; copies share, released once by `Drop` or `release()`, eq/hash by identity, the address is never exposed), `PyObject(...)`, `...`
+`Value` enum covers: `Int(i64)`, `UInt(u64)`, `Float(f64)`, `Bool(bool)`, `Str(String)`, `Bytes(Rc<[u8]>)` (immutable byte string — codecs in `ops/codecs.rs`, methods in `classes/bytes_methods.rs`), `None`, `List(ListRef)` (`ListRef` = `SharedColl<ListData>` in `value/coll_ref.rs`, one allocation: word 0 the management word as in `InstRef`, word 1 the builtin type descriptor `ClassPtr::builtin("list")`, then the `ListData`; no weak references (2-4 ② ⅳ); `Dict(DictRef)` is the same block over `DictData`, whose values are a `ListData` beside the keys (2-4 ③). `ListData` — `value/list_data.rs`, object_memory_plan.md 2-4 ②: elements are read and written only through its methods (`get` / `iter` give an `ElemRef`, `push` / `set` / `splice` write); the element store is chosen where the list is made from the type checker's `ast::ElemKindCell` — `list[float]` an `f64` array, `list[int]` an `i64` array, others `Value`s — and a value that does not fit widens the store to `Value`s, which only a copy to a wider static type such as `list[Any]` can do; concatenation, repetition, slicing, copies and `sorted` keep the kind), `Dict(Rc<RefCell<DictData>>)`, `Tuple(Rc<TupleData>)`, `Set(Rc<RefCell<Vec<Value>>>)`, `Slice(SliceValue)`, `Function(Rc<FnValue>)`, `OverloadedFn(...)`, `GeneratorFn(...)`, `Generator(Rc<RefCell<GeneratorState>>)`, `Class(Rc<ClassValue>)`, `Instance(InstRef)` (one allocation: the `InstanceData` prefix followed by the block whose word 0 holds the reference count and borrow bits — `value/inst_ref.rs`, object_memory_plan.md 2-2), `Namespace(Rc<NamespaceData>)`, `NativeFn(Rc<NativeFnRef>)`, `Ptr(Arc<PtrHandle>)` (external memory — `value/ptr.rs`; copies share, released once by `Drop` or `release()`, eq/hash by identity, the address is never exposed), `PyObject(...)`, `...`
 
 `Var` wraps a `Value` plus a mutability flag; mutable variables may store a shared `Rc<RefCell<Value>>` cell for closure capture.
 
@@ -187,15 +187,26 @@ If a `let` parameter has a type annotation and the argument is an instance of a 
 ### InstanceData layout
 
 ```rust
-pub struct InstanceData {
-    pub class_id: u32,   // クラスの一意 ID（宣言時に alloc_class_id() で発行）
-    pub flags:    u32,   // INST_IMMUTABLE | INST_IS_EXCEPTION | INST_IS_NEW_TYPE …
-    pub class:    Rc<ClassValue>,
-    pub fields:   Vec<Option<(Value, bool)>>,  // (値, 可変フラグ)
+// 1 回の確保（object_memory_plan.md 2-2・D-14・2-6 の ⅱ）: [bit の並び][接頭部 InstanceData][塊]
+pub struct InstanceData {          // 接頭部（インタープリタだけが使う・32 バイト）
+    pub class: Rc<ClassValue>,
+    block: NonNull<u64>,            // 直後の塊の語 0
+    words: usize,                   // 塊の語の数
+    counts: usize,                  // 欄の数（下位 32 bit・raw レイアウトのクラスは 0）・bit の並びの語の数（上位 32 bit）
 }
+// bit の並び: 欄ごとの可変の印・48 番目から先の初期化の印（インタープリタだけが使う）
+// 塊: 語 0 管理用の語（参照の数・借用の印・`InstRef` だけが触る）・語 1 クラスの記述の番地・語 2 = flags（下位 16 bit）と
+// フィールド 0〜47 の初期化の印（上位 48 bit・`block::init_bit`）・語 3〜 フィールド（raw レイアウトなら C の並びの数、ほかはクラスの
+// `slot_descs`〔`SlotDesc`〕の並びの型ごとの欄: `float` / `int` / `bool` は 8 バイトの生の値・`str` は 8 バイトの箱の番地（長さは箱・object_memory_plan.md 3-6）・`list` / `dict` / Arrow の
+// クラスは 8 バイトの番地・ほかは札つきの 16 バイト〔語 0 が札・語 1 が中身・珍しい値は `Box<Value>`・`value/tagged_slot.rs`・
+// object_memory_plan.md D-13・3-6 の ⅱ〕。未初期化の欄は 0 のまま読まない）。フィールドは `field_ref` / `held_values` / `store_field` などのメソッドだけで読み書きする（2-6 の ⅰ）
 ```
+値として作らない: `InstanceData::new_empty` / `from_c_bytes` / `copy_of` は作りたての `NewInstance`（借用の印なしで読み書きできる）を返し、
+`InstRef::new(..)` で共有できる参照にする。
 
 **flags ビット定数** (`src/interpreter/value.rs`):
+
+`flags()` は u32 で返す（下の bit）。語 2 にはこの u32 を 16 bit 下げて下位 16 bit に置く（`block::FLAGS_DOWN`・2-6 の ⅱ）。
 
 | 定数 | ビット | 意味 |
 |---|---|---|
@@ -205,22 +216,24 @@ pub struct InstanceData {
 | `INST_IS_NEW_TYPE` | 28 | `new_type` ラッパー |
 
 **ポインタレイアウト（外部ライブラリ向け）**:
-- Arrow コンパイル済みコード → `ptr + 0` で `class_id` 読み取り
-- 外部 C/Rust ライブラリ → `ptr + 8` をフィールド先頭として渡す（8 バイトヘッダスキップ）
+- Arrow コンパイル済みコード → 語 1（`block::CLASS_OFFSET`）でクラスの記述の番地を読む・語 2（`block::FLAGS_OFFSET`）で flags
+- 外部 C/Rust ライブラリ → `ptr + block::FIELDS_OFFSET` をフィールド先頭として渡す（`raw_bytes()`・ヘッダをスキップ）
 
 For the full raw-block / C ABI layout design, see the `c-abi-interop` skill.
 
-### ClassValue の class_id
+### ClassValue のクラスの記述（`desc: ClassPtr`）
 
-`ClassValue` も `class_id: u32` と `is_exception: bool` を持ちます。
-`alloc_class_id()` はグローバル `AtomicU32` カウンタで、クラス宣言・テンプレート実体化・
-`new_type` 宣言のたびに一意な ID を発行します。`deep_clone` 時は ID を引き継ぎます。
+クラスの同一性は `ClassValue::desc`（`value::ClassPtr` = 解放しない型の記述 `ClassDesc` への番地・object_memory_plan.md 2-1）で決まる。
+`ClassPtr::new_user` はクラス宣言・テンプレート実体化・`new_type`・enum のたびに新しい記述を作り、`ClassPtr::builtin(key)` は
+組み込みのクラスに鍵ごとに 1 つの記述を返す。`deep_clone`（非同期タスクへ送る写し）は同じ記述を持つ。
+属性の IC のセル（`ast::AttrCache`）は記述の番地を 64 で割った鍵（`ClassPtr::ic_key`）を詰め、クラスごとの表（`ClassMap`）は
+`ClassPtr` を鍵にする。以前の通し番号 `class_id`（`alloc_class_id` / `builtin_class_id`）は削除済み。
 
 ### Instantiation (`instantiate`)
 
 1. `class_val.field_defaults` の初期値を評価してフィールド Vec を構築
 2. 初期 `flags` を計算（`is_exception` → `INST_IS_EXCEPTION`、`new_type_base.is_some()` → `INST_IS_NEW_TYPE`）
-3. `InstanceData { class_id: class.class_id, flags, class, fields }` を `Rc<RefCell<...>>` で生成
+3. `InstanceData::new_empty(class, flags)`（塊にクラスの記述の番地と flags を書く）を `InstRef` で生成
 4. `__init__` を検索して実行
 5. `Value::Instance(...)` を返す
 
@@ -260,14 +273,14 @@ Violation raises `AccessError`.
 ## Exceptions (`exceptions.rs`)
 
 Built-in exception classes (60: CPython 3.12's hierarchy plus `AccessError`) are constructed by `make_error_class` (`built_in_types.rs`) from the single table `type_check::names::BUILTIN_EXCEPTIONS`, with all ancestors flattened into `bases` (`ClassValue::is_a` does not walk). They have no `__init__`: `instantiate_evaled` stores the positional arguments in `args` and CPython's `str(e)` in `message` (`exc_set_args`), and `super().__init__(..)` reaches `eval_class_method`. Internal error strings (`"KeyError: 'k'"`) become instances in `make_internal_raised_error`; `except m.Err` uses `value_is_type`.
-Built-in classes get one `class_id` per name for the whole process (`value::builtin_class_id`, ids from `BUILTIN_CLASS_ID_BASE`), although every global scope (main and each module) rebuilds them.
+Built-in classes get one class descriptor per name for the whole process (`value::ClassPtr::builtin`, `ClassPtr::is_builtin`), although every global scope (main and each module) rebuilds them.
 
 **The VM remembers the answers of `x is T` per place** (`ops/type_test.rs`, `Chunk::type_tests`, speed_plan.md 3-14). The rule stays in `value_is_type` / `instance_is_type`, which also says whether the answer is fixed (`TypeAnswer::Fixed`) or depends on what the name is bound to (`TypeAnswer::Bound`, used only while the binding is the same object). Change the rule there, and return `Bound` whenever something other than the class and the module decides; debug builds compare every remembered answer with `value_is_type`.
 
-**Runtime type tests compare classes, not names** (known_bugs.md #30). `value_is_type` (`is` / `mustbe` / `is T:` arms / compiled `is`), `vm_exc_matches` (`except T:`) and `class_is_subclass` (`isinstance`) first match by name. When the instance's **own** name matched, `names_another_class` looks the name up in the current globals (`scopes[0]` only, never local frames). If that name is bound to a different class (`same_class`: same `class_id`, or an enum member's class vs its enum), the match fails. Without the check, a module's `V` and the main program's `V` both pass.
+**Runtime type tests compare classes, not names** (known_bugs.md #30). `value_is_type` (`is` / `mustbe` / `is T:` arms / compiled `is`), `vm_exc_matches` (`except T:`) and `class_is_subclass` (`isinstance`) first match by name. When the instance's **own** name matched, `names_another_class` looks the name up in the current globals (`scopes[0]` only, never local frames). If that name is bound to a different class (`same_class`: same class descriptor `desc`, or an enum member's class vs its enum), the match fails. Without the check, a module's `V` and the main program's `V` both pass.
 - Shortcut: the lookup is skipped when the class was defined in the current globals' module (`global_module_names`), unless it is a built-in class.
 - Async workers receive the module names (`TaskEnv::module_names`) so that this shortcut stays correct.
-- `ar_method_guard` resolves its cell with the same lookup (`global_class_id`).
+- `ar_method_guard` resolves its cell with the same lookup (`global_class_desc`).
 - Templates (known_bugs.md #39): a name bound to a `TemplateClass`, written bare (`is Box`) or qualified (`is m.Box`),
   matches its instantiations. `is_instantiation_of` checks that the class has an `instance_name` and the same `name` and
   `module_name` as the template (`TemplateClassValue::module_name`).

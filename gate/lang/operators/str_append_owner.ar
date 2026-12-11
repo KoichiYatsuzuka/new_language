@@ -1,0 +1,131 @@
+# str_append_owner.ar — 変数の文字列へ足して置き換える `s = s + a + ..` / `s += ..`（object_memory_plan.md 3-13 の ⅴ）
+# 局所変数の `s = s + ..`（左端が代入先と同じ変数）と、最上位のグローバルの `s += ..` / `s = s + ..`（部分がリテラルか名前）は、変数の値を
+# 積み場へ写さずに足す（`StrAppendLocal` / `StrAppendGlobal`）。値・誤り・ほかの持ち主から見える値・評価の順は今までと同じ。
+from ...lib.check import check_eq
+
+fn side_raise(let x: int) -> str:
+    if x > 1:
+        raise ValueError("big")
+    return "r" + str(x)
+
+# 部分が 2 つ以上・ほかの持ち主は古い値のまま
+fn chain(let n: int) -> list[str]:
+    mut s = "a"
+    let t = "-"
+    mut seen: list[str] = []
+    for i in range(n):
+        let before = s
+        s = s + t + str(i)
+        s += "x" + t + "y"
+        seen.append(before)
+    seen.append(s)
+    return seen
+
+check_eq(chain(3), ["a", "a-0x-y", "a-0x-y-1x-y", "a-0x-y-1x-y-2x-y"], "parts after the variable")
+
+# 部分の評価中の例外: 変数は前の値のまま
+fn raising() -> list[str]:
+    mut s = "s"
+    mut got: list[str] = []
+    for i in range(4):
+        try:
+            s = s + side_raise(i) + "."
+        except ValueError:
+            got.append("caught " + s)
+    got.append(s)
+    return got
+
+check_eq(raising(), ["caught sr0.r1.", "caught sr0.r1.", "sr0.r1."], "an exception in a part")
+
+# 部分のブロック式が変数を束縛し直す: 変数は部分より先に読む（今までの道）
+fn rebinding() -> str:
+    mut s = "a"
+    s = s + block ->str:
+        s = "q"
+        block_return "x"
+    return s
+
+check_eq(rebinding(), "ax", "a block part that rebinds the variable")
+
+# 自分自身を部分に含む・同じ値を 2 つの変数が持つ
+fn twice() -> list[str]:
+    mut s = "ab"
+    s = s + s + "|" + s
+    mut u = s
+    u = u + "!"
+    return [s, u]
+
+check_eq(twice(), ["abab|ab", "abab|ab!"], "the variable as a part")
+
+# `mut` の仮引数: 呼んだ側の文字列は変わらない
+fn extend(mut s: str) -> str:
+    s = s + "!" + "?"
+    return s
+
+mut original = "hey"
+check_eq([extend(original), original], ["hey!?", "hey"], "a mut parameter")
+
+# 入れ子の関数が持つ変数（セル）は今までの道
+fn captured() -> str:
+    mut s = "c"
+    fn add(let x: str) -> None:
+        s = s + x + "."
+    add("1")
+    s = s + "2" + "."
+    add("3")
+    return s
+
+check_eq(captured(), "c1.2.3.", "a captured variable")
+
+# 最上位のグローバル: リテラル・名前の部分。初めの 1 回は名前で引き、以後は昇格したセルへ書く
+mut g = "g"
+let k = "k"
+for i in range(3):
+    g += "x"
+    g = g + k + "y"
+    g += k + "z"
+check_eq(g, "gxkykzxkykzxkykz", "a global")
+
+# 関数の中からグローバルへ
+mut log = ""
+fn note(let x: str) -> None:
+    log += x
+    log = log + "," + x
+
+for w in ["a", "b"]:
+    note(w)
+check_eq(log, "a,ab,b", "a global from a function")
+
+# 部分が呼び出し: グローバルは部分より先に読む（今までの道・呼び出しがグローバルを束縛し直しても読んだ値に足す）
+mut h = "h"
+fn reset() -> str:
+    h = "RESET"
+    return "+"
+
+h = h + reset() + "1"
+check_eq(h, "h+1", "a call part that rebinds the global")
+
+# 文字列を足せるクラス（`+` が連結でない）: 新しい命令からも `__add__` を呼ぶ。右辺の連結は 1 つの値として渡す
+class Log:
+    mut lines: list[str]
+
+    fn __add__(let self, let s: str) -> Log:
+        mut lines: list[str] = []
+        for x in self.lines:
+            lines.append(x)
+        lines.append(s)
+        return Log(lines)
+
+fn local_log() -> list[str]:
+    mut lg = Log([])
+    lg += "n" + str(1)
+    lg += k
+    return lg.lines
+
+check_eq(local_log(), ["n1", "k"], "a local of a class that adds texts")
+mut glog = Log([])
+for i in range(2):
+    glog += "x" + str(i)
+    glog += k
+check_eq(glog.lines, ["x0", "k", "x1", "k"], "a global of a class that adds texts")
+print("ok")

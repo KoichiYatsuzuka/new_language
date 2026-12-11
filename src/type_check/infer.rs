@@ -25,6 +25,112 @@ pub(crate) struct ClassDescriptor {
 }
 
 impl TypeChecker {
+    /// 利用者の `new_type`（型 `got`）の連鎖を上って、`expected` に入る祖先までの段数（object_memory_plan.md D-17・2-9）。
+    /// `new_type` は値の部分の並びが基の型と同じサブクラスなので、基の型（か、連鎖の途中の祖先）を期待する所へ入れてよい。
+    /// 段数 `0` は根の組み込みの型（`float` / `int` / `str` / `list[int]` …・実行時は包みの `value`）、`n` > 0 は `n` 段上の
+    /// クラス（連鎖の途中の `new_type` か、根のクラス）。入らなければ `None`。
+    /// ⚠ 組み込みの `new_type`（`Path` / `Index` / `Size` / `pointer`）は対象外（組み込み関数は包まずに返すことがある）。
+    /// ⚠ 根が具体化したテンプレート（`new_type B: Box[int]`）は対象外（実行時は包みなのに、型検査は `value` を持たない
+    ///   クラスとして扱っていて、どちらの表現か決まらない）。
+    ///
+    /// 例: `new_type Km: Meter`・`new_type Meter: float` なら、`Km` → `float` は `Some(0)`、`Km` → `Meter` は `Some(1)`。
+    fn new_type_steps_to(&self, got: &InferredType, expected: &InferredType) -> Option<u8> {
+        let InferredType::NamedInstance(name) = got else { return None };
+        if matches!(name.as_str(), "Path" | "Index" | "Size" | "pointer") {
+            return None;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut cur = name.clone();
+        let mut steps: u8 = 0;
+        while let Some(parent) = self.registry.new_type_original(&cur).map(str::to_string) {
+            if !seen.insert(parent.clone()) {
+                return None;
+            }
+            steps = steps.checked_add(1)?;
+            let parent_ty = self.canon_type(&InferredType::from_ann(&parent)?);
+            if matches!(parent_ty, InferredType::GenericInstance { .. } | InferredType::Unresolved | InferredType::Any) {
+                return None;
+            }
+            // 親がクラス（連鎖の途中の `new_type` か、根のクラス）なら、そのクラスのインスタンスとして入れる
+            let is_class = matches!(parent_ty, InferredType::NamedInstance(_));
+            if self.types_compatible(&parent_ty, expected, super::type_utils::Site::Other) {
+                return Some(if is_class { steps } else { 0 });
+            }
+            cur = parent;
+        }
+        None
+    }
+
+    /// 型 `expected` を期待する所（共有しない所: 束縛・`let` 仮引数・戻り値・フィールド・容器の要素）に置く式 `expr`（型 `got`）が、
+    /// `expected` に入る祖先を持つ利用者の `new_type` なら、値の部分を入れる印（`AstAnnotations::set_as_base`）を付けて真
+    /// （object_memory_plan.md D-17・2-9）。リスト・set・タプル・辞書のリテラルは要素ごとに見る（要素はそのまま入るか、
+    /// 印を付けて入るか）。ほかは偽（呼ぶ側は今までどおり誤りにする）。
+    /// ⚠ 照合（`check_expected` など）が通らなかったときだけ呼ぶ（リテラルの要素を推論し直すので）。
+    /// ⚠ `mut` 仮引数（呼び出し元と値を共有する）では呼ばない: 値の部分を入れると呼び出し元の `new_type` と別の値になる。
+    /// ⚠ 印を付けられない式（node-id を持たない式）は偽。
+    ///
+    /// 例: `let f: float = m`（`m: Meter`）は `m` に印を付けて通す。`let xs: list[float] = [m, 2.0]` は要素の `m` に付ける。
+    pub(super) fn accept_as_base(&mut self, expr: &Expr, got: &InferredType, expected: &InferredType) -> bool {
+        use crate::ast::{DictEntry, SeqEntry};
+        let expected = self.resolve_protocols(expected);
+        // 要素 1 つ: そのまま入るか、印を付けて入るか
+        let elem_ok = |c: &mut Self, e: &Expr, want: &InferredType| {
+            let t = c.infer_quietly(e);
+            c.types_compatible(&t, want, super::type_utils::Site::Other) || c.accept_as_base(e, &t, want)
+        };
+        match (expr, &expected) {
+            (Expr::List(items, _), InferredType::ListOf(elem))
+            | (Expr::Set(items), InferredType::SetOf(elem)) => {
+                !items.is_empty()
+                    && items.iter().all(|it| match it {
+                        SeqEntry::Item(e) => elem_ok(self, e, elem),
+                        SeqEntry::Spread(_) => false,
+                    })
+            }
+            (Expr::Tuple(items), InferredType::Tuple(elems)) => {
+                items.len() == elems.len()
+                    && items.iter().zip(elems.iter()).all(|(it, want)| match it {
+                        SeqEntry::Item(e) => elem_ok(self, e, want),
+                        SeqEntry::Spread(_) => false,
+                    })
+            }
+            // 内包（`[e for x in xs]`）: 要素の式は 1 つだけで、その型は内包の要素の型（`got`）。⚠ 要素の式はリテラルでも分けて
+            // 見ない（ループの変数は今のスコープに無く、推論し直すと型が分からず通ってしまう）
+            (Expr::ForExpr { comprehension: true, body, .. }, InferredType::ListOf(want)) => {
+                let InferredType::ListOf(t) = got else { return false };
+                let Some(elt) = comprehension_element(body) else { return false };
+                if self.types_compatible(t, want, super::type_utils::Site::Other) {
+                    return true;
+                }
+                let Some(steps) = self.new_type_steps_to(t, want) else { return false };
+                let Some(id) = elt.node_id().filter(|&id| id != 0) else { return false };
+                self.annotations.set_as_base(id, steps);
+                true
+            }
+            (Expr::Dict(entries, _), InferredType::DictOf(k, v)) => {
+                !entries.is_empty()
+                    && entries.iter().all(|en| match en {
+                        DictEntry::Pair(ke, ve) => elem_ok(self, ke, k) && elem_ok(self, ve, v),
+                        DictEntry::Spread(_) => false,
+                    })
+            }
+            _ => {
+                let Some(steps) = self.new_type_steps_to(got, &expected) else { return false };
+                let Some(id) = expr.node_id().filter(|&id| id != 0) else { return false };
+                self.annotations.set_as_base(id, steps);
+                true
+            }
+        }
+    }
+
+    /// 引数（式 `at`・型 `got`）を仮引数（型 `expected`）へ渡す所の [`Self::accept_as_base`]。`mutable`（`mut` 仮引数・呼び出し元と
+    /// 値を共有する）なら偽: 値の部分を渡すと、呼ばれた側の書き換えが呼び出し元の `new_type` に届かない（2-9）。
+    ///
+    /// 例: `fn g(let x: float)` への `g(m)`（`m: Meter`）は真、`fn h(mut x: float)` への `h(m)` は偽。
+    pub(super) fn accept_as_base_arg(&mut self, at: Option<&Expr>, got: &InferredType, expected: &InferredType, mutable: bool) -> bool {
+        !mutable && at.is_some_and(|e| self.accept_as_base(e, got, expected))
+    }
+
     /// 部分木を歩いて診断を出すだけ。**この地点に型義務は無い**（タスク 3.1）。
     ///
     /// ⚠⚠ `infer` は「型を返す」と「部分木を歩いて診断を出す」を兼ねていたため、
@@ -82,7 +188,7 @@ impl TypeChecker {
             //      let xs: list[str]   = [1, "s"]   # 通っていた
             //      let xs: list[float] = [1, "s"]   # 通っていた
             //    ⇒ 混在は `Union` へ合成する（`join_elem_types`）。
-            Expr::List(elems) => {
+            Expr::List(elems, elem_kind) => {
                 if elems.is_empty() {
                     // ⚠⚠ 空リテラルの要素型は **`Never`（⊥）**（D-11・タスク 4.1）。
                     //    `Never` はあらゆる型へアップキャストできるので
@@ -93,7 +199,12 @@ impl TypeChecker {
                     InferredType::ListOf(Box::new(InferredType::Never))
                 } else {
                     let types = self.seq_entry_elem_types(elems);
-                    InferredType::ListOf(Box::new(self.join_elem_types(types)))
+                    let t = InferredType::ListOf(Box::new(self.join_elem_types(types)));
+                    // 作る並びの種類（2-4 の ②）。⚠ 受ける所の型で決めた種類（`note_list_kind`）は上書きしない
+                    if elem_kind.get() == crate::ast::ListElemKind::Val {
+                        elem_kind.set(list_elem_kind(&t));
+                    }
+                    t
                 }
             }
             Expr::Set(elems) => {
@@ -327,7 +438,7 @@ impl TypeChecker {
             }
 
             // --- 辞書・サブスクリプト ---
-            Expr::Dict(entries) => {
+            Expr::Dict(entries, elem_kind) => {
                 if entries.is_empty() {
                     InferredType::DictOf(
                         Box::new(InferredType::Never),
@@ -354,10 +465,15 @@ impl TypeChecker {
                             }
                         }
                     }
-                    InferredType::DictOf(
+                    let t = InferredType::DictOf(
                         Box::new(self.join_elem_types(key_types)),
                         Box::new(self.join_elem_types(val_types)),
-                    )
+                    );
+                    // 作る値の並びの種類（2-4 の ③）。⚠ 受ける所の型で決めた種類（`note_list_kind`）は上書きしない
+                    if elem_kind.get() == crate::ast::ListElemKind::Val {
+                        elem_kind.set(list_elem_kind(&t));
+                    }
+                    t
                 }
             }
             Expr::Subscript { object, index, node_id } => {
@@ -514,6 +630,7 @@ impl TypeChecker {
                 body,
                 return_type,
                 comprehension,
+                elem_kind,
             } => {
                 let iter_ty = self.infer(iter);
                 // ⚠ 反復できない型を弾く（タスク 7.1・検体 `K3`）。文と同じ検査を通す。
@@ -583,10 +700,16 @@ impl TypeChecker {
                     }
                 });
                 // 内包表記の型は要素の式の型から（known_bugs.md の #15・`Expr::ForExpr` の `comprehension`）
-                if *comprehension && !yields.is_empty() {
-                    return InferredType::ListOf(Box::new(self.join_elem_types(yields)));
+                let t = if *comprehension && !yields.is_empty() {
+                    InferredType::ListOf(Box::new(self.join_elem_types(yields)))
+                } else {
+                    Self::ann_or_unresolved(return_type)
+                };
+                // 作る並びの種類（2-4 の ②・`Expr::List` と同じ。蓄積先は `list` なので `list` の型のときだけ）
+                if elem_kind.get() == crate::ast::ListElemKind::Val && matches!(t, InferredType::ListOf(_)) {
+                    elem_kind.set(list_elem_kind(&t));
                 }
-                Self::ann_or_unresolved(return_type)
+                t
             }
             Expr::WhileExpr {
                 cond,
@@ -663,6 +786,71 @@ impl TypeChecker {
     }
 }
 
+/// 静的な型が `list[float]` / `list[int]` なら、その `list` の並びの種類（object_memory_plan.md D-16・2-4 の ②）。`dict[K, float]` /
+/// `dict[K, int]` は値の並びの種類（2-4 の ③）。要素の型が名前の型（クラス・trait など）なら番地の並び（3-1 の ⅲ）。ほかは `Val`。
+///
+/// ⚠ 名前の型にはインスタンスでない値の型（enum・Python のクラスなど）も含む。並びの種類は値の意味を変えない（インスタンスでない値を
+///   入れると `Value` の並びに広がる・`ListData`）ので、ここで分けない（分けるには型の表が要る）。
+///
+/// 例: `list_elem_kind(&InferredType::ListOf(Box::new(InferredType::Float))) == ListElemKind::F64`
+pub(crate) fn list_elem_kind(ty: &InferredType) -> crate::ast::ListElemKind {
+    use crate::ast::ListElemKind;
+    match ty {
+        InferredType::ListOf(e) | InferredType::DictOf(_, e) => match **e {
+            InferredType::Float => ListElemKind::F64,
+            InferredType::Int => ListElemKind::I64,
+            InferredType::NamedInstance(_) => ListElemKind::Obj,
+            _ => ListElemKind::Val,
+        },
+        _ => ListElemKind::Val,
+    }
+}
+
+/// 内包（[`crate::ast::build_list_comprehension`] の `for` 式）の本体から、要素の式（`loop_yield` の値・1 つだけ）を探す。
+/// 本体は `if` / `for` の入れ子と、いちばん内側の `loop_yield` だけでできている。見つからなければ `None`。
+///
+/// 例: `[v * 2 for v in xs if v > 0]` の本体からは `v * 2`。
+fn comprehension_element(body: &[crate::ast::Stmt]) -> Option<&Expr> {
+    use crate::ast::Stmt;
+    match body {
+        [Stmt::LoopYield(e, _)] => Some(e),
+        [Stmt::If { branches, else_body: None, .. }] if branches.len() == 1 => comprehension_element(&branches[0].1),
+        [Stmt::For { body, .. }] => comprehension_element(body),
+        _ => None,
+    }
+}
+
+/// `expr` がリストのリテラルか内包なら、それを受ける所の静的な型 `expected`（宣言・代入・戻り値・引数の型）から、作る並びの種類を
+/// 書く（入れ子のリテラルにも・2-4 の ②）。空の `[]` は自分の型（`list[Never]`）では決まらないので、ここで決まる。
+/// ⚠ 受ける型が `list` でなければ何もしない。⚠ 並びの種類は値の意味を変えない（`ListData`）ので、外れても遅いだけ。
+///
+/// 例: `let xs: list[float] = []` の `[]` は `f64` の並びで作る。
+pub(crate) fn note_list_kind(expr: &Expr, expected: &InferredType) {
+    let kind = list_elem_kind(expected);
+    // `dict` のリテラルは値の並び（2-4 の ③・値の入れ子のリテラルにも）
+    if let (InferredType::DictOf(_, vt), Expr::Dict(entries, cell)) = (expected, expr) {
+        cell.set(kind);
+        for e in entries {
+            if let crate::ast::DictEntry::Pair(_, v) = e {
+                note_list_kind(v, vt);
+            }
+        }
+        return;
+    }
+    let InferredType::ListOf(elem) = expected else { return };
+    match expr {
+        Expr::List(items, cell) => {
+            cell.set(kind);
+            for it in items {
+                if let crate::ast::SeqEntry::Item(e) = it {
+                    note_list_kind(e, elem);
+                }
+            }
+        }
+        Expr::ForExpr { elem_kind, .. } => elem_kind.set(kind),
+        _ => {}
+    }
+}
 /// 式の種類名（#16 段階 D の診断用）。`Unresolved` を生んだ式の分布を取るために使う。
 fn expr_kind_name(e: &Expr) -> &'static str {
     match e {
