@@ -23,6 +23,7 @@ impl<'a> GenCtx<'a> {
             locals:          HashMap::new(),
             loop_stack:      Vec::new(),
             loop_dirty:      Vec::new(),
+            loop_lazy:       false,
             try_stack:       Vec::new(),
             loop_try_depth:  Vec::new(),
             ctx_tokens:      Vec::new(),
@@ -2501,6 +2502,7 @@ impl<'a> GenCtx<'a> {
             // 自分で巻き戻す本体で取った保存点は、置き場が空なら置き場にもする（3-14 の ⅱ）
             if field == CB_ARENA_SAVE {
                 self.sr_note_save(&r);
+                self.loop_note_save(&r);
             }
             // 結果を必ず新しい欄に積むコールバック（`push_handle` で返す・12-1）
             // クラスの生成の結果（3-1 の ⅳ の ①）

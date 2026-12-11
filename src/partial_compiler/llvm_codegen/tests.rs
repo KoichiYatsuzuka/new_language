@@ -2793,9 +2793,9 @@ fn nested(let n: int) -> int:
         (count("numbers", super::CB_CATCH_PENDING), count("numbers", super::CB_HANDLED_IS), count("numbers", super::CB_HANDLED_ADDR)),
         (1, 1, 1)
     );
-    // 保存点は例外の道に 1 つ（と、本体の `acc += i` があふれて `except` へ飛ぶ道に 1 つ・open_bugs.md の #22）、巻き戻しは `except` の
-    // 終わりと送出し直す前
-    assert_eq!((count("numbers", super::CB_ARENA_SAVE), count("numbers", super::CB_ARENA_COMPACT)), (2, 2));
+    // 保存点は例外の道に 1 つ（ループの保存点は積む箇所の前で遅らせて取る・3-14 の ⅶ）、巻き戻しは `except` の終わりと送出し直す前
+    assert_eq!((count("numbers", super::CB_ARENA_SAVE), count("numbers", super::CB_ARENA_COMPACT)), (1, 2));
+    assert!(body("numbers").iter().any(|l| l.contains("call void @_ar_lazy_save(ptr %_ls")), "the loop takes its save point lazily");
     // 読み出しの後に確かめる。`s` は番地で持つ `str` のローカル（3-13 の ⅰ）で、置き場へ書く field 150 も誤りを積みうるので、その後にも
     // 確かめる。`as e` の束縛の誤りでも処理を終える（照合・束縛の誤り・`return`・送出し直し）
     assert_eq!(flags("lookups"), 3);
@@ -2811,8 +2811,10 @@ fn nested(let n: int) -> int:
     assert!(ir.contains(r#"c"again\00""#), "the raise site holds the function name");
     // `try` の中の `for` から例外の道へ飛ぶときも反復を捨てる（ループの出口と、確かめの後の道）
     assert!(count("loop_in_try", super::CB_ITER_DROP) >= 2, "{}", count("loop_in_try", super::CB_ITER_DROP));
-    // `except` から `continue` で抜けると例外の道の巻き戻しが通らないので、周ごとの巻き戻しが残る（保存点は例外の道とループ）
-    assert_eq!(count("escapes", super::CB_ARENA_SAVE), 2);
+    // `except` から `continue` で抜けると例外の道の巻き戻しが通らないので、周ごとの巻き戻しが残る（保存点は例外の道。ループの保存点は
+    // 遅らせて取り、例外の道の保存点が置き場を埋める・3-14 の ⅶ）
+    assert_eq!(count("escapes", super::CB_ARENA_SAVE), 1);
+    assert!(body("escapes").iter().any(|l| l.contains("store volatile i64 -1, ptr %_ls")), "the loop takes its save point lazily");
     // `finally` の入れ子は 4 段まで（VM と同じ）
     assert!(!ir.contains("@nested_impl("));
 }
@@ -3873,10 +3875,16 @@ fn rare_rows(let rows: list[list[int]]) -> int:
         let mark = lines[..at].iter().rev().find(|l| l.contains("ptr %_itsave") && l.trim_start().starts_with("store i8 0"));
         assert!(mark.is_some(), "{f}: the mark is cleared before the rewind: {lines:?}");
         assert!(lines[..at].iter().any(|l| l.contains("= load i8, ptr %_itsave")), "{f}: the header reads the mark");
-        // ループに入る所: 保存点を置き場へ書き、印を 0 にする
-        let entry = lines.iter().position(|l| l.trim_start().starts_with("store i64 %_r") && l.contains(", ptr %_itsave"));
-        let entry = entry.unwrap_or_else(|| panic!("{f}: the save point goes into the slot"));
-        assert!(lines[entry + 1].trim_start().starts_with("store i8 0, ptr %_itsave"), "{f}: {:?}", &lines[entry..entry + 2]);
+        // ループに入る所: 保存点を置き場へ書き、印を 0 にする。見出しが積まない数の並びのループは、保存点を積む箇所の前で遅らせて取る
+        // （3-14 の ⅶ）
+        if f == "rare_text" {
+            assert!(lines.iter().any(|l| l.trim_start().starts_with("call void @_ar_lazy_save(ptr %_itsave")), "{f}: {lines:?}");
+            assert!(!lines.iter().any(|l| l.trim_start().starts_with("store i64 %_r") && l.contains(", ptr %_itsave")), "{f}");
+        } else {
+            let entry = lines.iter().position(|l| l.trim_start().starts_with("store i64 %_r") && l.contains(", ptr %_itsave"));
+            let entry = entry.unwrap_or_else(|| panic!("{f}: the save point goes into the slot"));
+            assert!(lines[entry + 1].trim_start().starts_with("store i8 0, ptr %_itsave"), "{f}: {:?}", &lines[entry..entry + 2]);
+        }
         // 積む箇所（`str(..)`）は印を立てる
         assert!(lines.iter().any(|l| l.trim_start().starts_with("store i8 1, ptr %_itsave")), "{f}: a push sets the mark");
     }

@@ -1180,6 +1180,18 @@ enum CallSave {
 
 // ── Code generation context ───────────────────────────────────────────────────
 
+/// 周ごとに巻き戻すループの印（[`GenCtx::loop_dirty`]）。
+///
+/// - `dirty`: 周で積んだかの `i8` の置き場（3-14 の ⅳ）
+/// - `lazy`: 保存点を遅らせて取るループの `i64` の置き場（3-14 の ⅶ）。ループに入るたびに -1 にし、本体の積む箇所の前で -1 なら保存点を
+///   取って書き（`@_ar_lazy_save`）、本体で取ったほかの保存点も -1 なら書く。戻り口（見出し）はここまで巻き戻す。`None` はループに入る所で
+///   保存点を取るループ（見出しが積む `CB_ITER_NEXT_AT` の `for`・条件が積む `while`）
+#[derive(Clone)]
+struct LoopMark {
+    dirty: String,
+    lazy: Option<String>,
+}
+
 struct GenCtx<'a> {
     // Module-level accumulators
     str_globals: String,     // @_sN string constant definitions and @_icN inline-cache cells
@@ -1199,9 +1211,13 @@ struct GenCtx<'a> {
     /// ループに入る前の保存点まで巻き戻すループか（`gen_loop_body`: ループの前が到達し、typed 変種でない）。直接呼び出しの
     /// 後の巻き戻しをループに任せてよいかの判定に使う（`call_impl`・object_memory_plan.md 3-1 の ⅴ の ③）。
     loop_stack: Vec<(String, String, bool)>,
-    /// `loop_stack` と同じ並びの、ループの周で積んだかの印の置き場 `%_ldN`（`i8`・object_memory_plan.md 3-14 の ⅳ・`gen_loop_body`）。
-    /// 積む箇所（`note_push`）が囲んでいるループの全部の印を立て、戻り口は印が立った周だけ巻き戻す。巻き戻さないループは `None`。
-    loop_dirty: Vec<Option<String>>,
+    /// `loop_stack` と同じ並びの、ループの周で積んだかの印の置き場 `%_ldN`（`i8`・object_memory_plan.md 3-14 の ⅳ・`gen_loop_body`）と、
+    /// 保存点を遅らせて取るループの置き場（3-14 の ⅶ・[`LoopMark`]）。積む箇所（`note_push`）が囲んでいるループの全部の印を立て、
+    /// 戻り口は印が立った周だけ巻き戻す。巻き戻さないループは `None`。
+    loop_dirty: Vec<Option<LoopMark>>,
+    /// 次の `gen_loop_body` のループは、見出し（条件・取り出し）がアリーナへ積まないので保存点を遅らせて取ってよい（3-14 の ⅶ）。
+    /// 呼ぶ側が立て、`gen_loop_body` が下ろす。
+    loop_lazy: bool,
     /// 囲んでいる `try`（外側から・2-23）と、`loop_stack` の各ループに入ったときの長さ。
     try_stack: Vec<TryCtx>,
     loop_try_depth: Vec<usize>,

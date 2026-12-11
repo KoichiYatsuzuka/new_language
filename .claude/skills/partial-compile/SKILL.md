@@ -789,6 +789,12 @@ Fused headers honour the mark too (3-14 ⅵ): `new_loop_fuse_slot` also allocate
 `gen_loop_body` uses as the loop's dirty mark; the run-reading headers (`emit_for_next`'s run branch, `emit_run_next`) call
 `emit_fused_rewind`, which compacts only when the slot holds a save point **and** the mark is set. The one-by-one
 `CB_ITER_NEXT_AT` header still passes the save point (fetch and rewind are one callback).
+Lazy loop save points (3-14 ⅶ): callers whose header never pushes (`while` whose condition pushed nothing, `range`, number/`str`
+runs, `enumerate` over numbers, flat `fixed_list`, char loops) set `loop_lazy`; the loop's `LoopMark` then carries a slot (the fuse
+slot, or `%_lsN`) that is set to −1 on entry instead of calling `CB_ARENA_SAVE`. Push sites fill the enclosing lazy slots outer→inner
+with `@_ar_lazy_save` (`loop_lazy_saves`, from `mark_loops_dirty` / `note_own_call_before`), and any other `CB_ARENA_SAVE` in the
+body writes into slots still at −1 (`loop_note_save`); the latch / fused header read the slot. Handle `for` loops (the one-by-one
+`CB_ITER_NEXT_AT` path pushes the element) and `while` loops whose condition pushes keep the eager entry save.
 
 **Calls inside a rewinding loop (object_memory_plan.md 3-1 ⅴ ③).** `loop_stack` entries carry a third field: whether the
 loop rewinds every round (`pre_pos` reachable, not a typed variant). In such a loop body, a direct call (`call_impl`) to a

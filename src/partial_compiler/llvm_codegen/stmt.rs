@@ -591,10 +591,14 @@ impl<'a> GenCtx<'a> {
                 self.br(&cond_blk);
                 self.start_block(&cond_blk);
                 let cb_from = self.cb_sites;
+                let cond_pushes = self.push_sites;
                 let cc = self.gen_cond(cond);
+                // 条件が積まなければ、保存点を遅らせて取る（3-14 の ⅶ）
+                let lazy = self.push_sites == cond_pushes;
                 self.br_cond(&cc, &body_blk, &exit_blk);
                 self.start_block(&body_blk);
                 self.loop_cb_from = Some(cb_from);
+                self.loop_lazy = lazy;
                 self.gen_loop_body(body, &cond_blk, &exit_blk, pre_pos, &mut |_| {}, |_| {});
                 self.start_block(&exit_blk);
             }
@@ -684,6 +688,7 @@ impl<'a> GenCtx<'a> {
                     // 添字は戻り口で進める（`continue` も戻り口へ行く）。⚠ 以前は `continue` が見出しへ直接飛び、
                     //   添字を進めずに同じ要素を繰り返していた（終わらないループ・9-1 で発見）。
                     let (idx_r2, idx_al2) = (idx_r.clone(), idx_al.clone());
+                    self.loop_lazy = true; // 見出しは積まない（3-14 の ⅶ）
                     self.gen_loop_body(body, &loop_blk, &exit_blk, pre_pos, &mut |_| {}, move |s| {
                         let idx_next = s.fresh_reg();
                         s.ec(&format!("{idx_next} = add i64 {idx_r2}, 1"));
@@ -946,6 +951,7 @@ impl<'a> GenCtx<'a> {
                 s.store_val(ty, &v, &var);
             }
         };
+        self.loop_lazy = true; // 見出しは積まない（3-14 の ⅶ）
         self.gen_loop_body(body, loop_blk, exit_blk, pre_pos, &mut head, |_| {});
         self.pop_for_ctx(&ctx);
         self.start_block(exit_blk);
@@ -1151,6 +1157,7 @@ impl<'a> GenCtx<'a> {
             self.emit_num_for_next(&fl, &fuse, &tgt_al, t, exit_blk);
             self.push_for_ctx(&ctx);
             self.loop_fuse_slot = Some(fuse);
+            self.loop_lazy = true; // 見出しは積まない（3-14 の ⅶ）
             self.gen_loop_body(body, loop_blk, exit_blk, pre_pos, head, |_| {});
             self.pop_for_ctx(&ctx);
             self.start_block(exit_blk);
@@ -1235,6 +1242,7 @@ impl<'a> GenCtx<'a> {
         let next = self.fresh_reg();
         self.ec(&format!("{next} = add i64 {c}, {step}"));
         self.ec(&format!("store i64 {next}, ptr {cnt}"));
+        self.loop_lazy = true; // 見出しは積まない（3-14 の ⅶ）
         self.gen_loop_body(body, header, exit, pre_pos, head, |_| {});
         self.start_block(exit);
     }
@@ -2443,6 +2451,18 @@ impl<'a> GenCtx<'a> {
         let fuse = self.loop_fuse_slot.take();
         // 周ごとに巻き戻すか: 下の巻き戻しの条件のうち、本体を出す前に分かるもの（積む箇所が増えたかは本体の後）
         let rewinds = pre_pos.is_some() && !self.typed_mode;
+        // 保存点を遅らせて取るか（3-14 の ⅶ）: 見出しが積まないループ（呼ぶ側が `loop_lazy` を立てる）は、ループに入る所で保存点を
+        // 取らず、本体の積む箇所の前で初めて取る（`loop_lazy_saves`）。置き場は見出しが巻き戻しを受け持つループならその置き場
+        let lazy = std::mem::take(&mut self.loop_lazy) && rewinds;
+        let lazy_slot = lazy.then(|| match &fuse {
+            Some(f) => f.clone(),
+            None => {
+                let s = format!("%_ls{}", self.reg);
+                self.reg += 1;
+                self.ea(&format!("{s} = alloca i64, align 8"));
+                s
+            }
+        });
         self.loop_stack.push((latch.clone(), exit.to_string(), rewinds));
         // 周で積んだかの印（3-14 の ⅳ）。ループに入る直前（保存点の後）に 0 にし、積む箇所が 1 にする。見出しが巻き戻しを
         // 受け持てるループは、見出しが読む置き場と対の印を使う（3-14 の ⅵ）
@@ -2455,7 +2475,7 @@ impl<'a> GenCtx<'a> {
             self.ea(&format!("{d} = alloca i8, align 1"));
             d
         });
-        self.loop_dirty.push(dirty.clone());
+        self.loop_dirty.push(dirty.clone().map(|d| LoopMark { dirty: d, lazy: lazy_slot.clone() }));
         self.loop_try_depth.push(self.try_stack.len());
         self.loop_owned_depth.push(self.owned_scopes.len());
         head(self);
@@ -2484,12 +2504,23 @@ impl<'a> GenCtx<'a> {
             }
             // 保存点はループに入る直前（見出しへの `br` の前）に差し込む
             let tail = self.code_buf.split_off(pos);
-            let save = self.call_cb(CB_ARENA_SAVE, &[]);
+            // 保存点を遅らせて取るループは、置き場を -1 にするだけ（見出しの置き場は `new_loop_fuse_slot` が -1 にしている）
+            let save = match &lazy_slot {
+                Some(slot) => {
+                    if fuse.as_ref() != Some(slot) {
+                        self.ec(&format!("store volatile i64 -1, ptr {slot}, align 8"));
+                    }
+                    None
+                }
+                None => Some(self.call_cb(CB_ARENA_SAVE, &[])),
+            };
             // 残す値が無く、見出しが `CB_ITER_NEXT_AT` で読むなら、巻き戻しは次の周の頭の取り出しに任せる（7-15）。
             // 保存点を見出しの置き場へ書き（ループに入るたび・置き場の -1 の後）、戻り口では何も呼ばない。`break` は
             // 見出しを通らないので、今までどおり最後の周の値を残す。
             if let (true, Some(slot)) = (live.is_empty(), &fuse) {
-                self.ec(&format!("store i64 {save}, ptr {slot}"));
+                if let Some(save) = &save {
+                    self.ec(&format!("store i64 {save}, ptr {slot}"));
+                }
                 self.ec(&format!("store i8 0, ptr {}", fuse_dirty(slot)));
                 self.code_buf.push_str(&tail);
                 self.br(header);
@@ -2523,6 +2554,16 @@ impl<'a> GenCtx<'a> {
                     self.ec(&format!("store i64 {v}, ptr {slot}"));
                 }
                 (ins, outs)
+            };
+            // 遅らせて取ったループは置き場を読む（印が立っていれば、積む箇所の前で取ってある）
+            let save = match (&save, &lazy_slot) {
+                (Some(s), _) => s.clone(),
+                (None, Some(slot)) => {
+                    let s = self.fresh_reg();
+                    self.ec(&format!("{s} = load volatile i64, ptr {slot}, align 8"));
+                    s
+                }
+                (None, None) => unreachable!("an eager loop has its save point"),
             };
             self.call_cb(CB_COMPACT_MANY, &[
                 format!("ptr {ins}"), format!("i32 {n}"), format!("i64 {save}"), format!("ptr {outs}"),

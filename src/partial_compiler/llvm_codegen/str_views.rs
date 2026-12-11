@@ -327,6 +327,7 @@ impl GenCtx<'_> {
         let next = self.fresh_reg();
         self.ec(&format!("{next} = add i64 {i}, {w}"));
         self.ec(&format!("store i64 {next}, ptr {idx}"));
+        self.loop_lazy = true; // 見出しは積まない（3-14 の ⅶ）
         self.gen_loop_body(body, header, exit, pre_pos, head, |_| {});
         self.start_block(exit);
         match prev {
@@ -386,6 +387,7 @@ impl GenCtx<'_> {
         self.str_slots.insert(target.to_string(), slot);
         self.push_for_ctx(ctx);
         self.loop_fuse_slot = Some(fuse);
+        self.loop_lazy = true; // 見出しは積まない（3-14 の ⅶ）
         self.gen_loop_body(body, header, exit, pre_pos, head, |_| {});
         self.pop_for_ctx(ctx);
         self.start_block(exit);

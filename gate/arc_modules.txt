@@ -71,6 +71,7 @@ native gate/ffi/test_modules/native_identity_module.ar
 native gate/ffi/test_modules/native_int_overflow_module.ar
 native gate/ffi/test_modules/native_items_module.ar
 native gate/ffi/test_modules/native_iter_lifetime_module.ar
+native gate/ffi/test_modules/native_lazy_loop_save_module.ar
 native gate/ffi/test_modules/native_let_copies_module.ar
 native gate/ffi/test_modules/native_let_copy_loop_module.ar
 native gate/ffi/test_modules/native_let_param_copy_module.ar
