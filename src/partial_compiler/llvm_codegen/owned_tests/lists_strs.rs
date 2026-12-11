@@ -470,7 +470,7 @@ fn keep(let n: int) -> str:
     let b = body("build_str");
     assert!(b.iter().any(|l| l.starts_with("%_os") && l.contains("= alloca ptr")), "a one-word slot: {b:?}");
     // `s += ..`・`s = s + ..`・`return ..`（呼ぶ側の置き場 `%_rs` へ）。リテラルの初期化は箇所ごとの箱を置く（3-21 の ⅹ）
-    assert_eq!((calls(&b, super::super::CB_STR_CONCAT_INTO), calls(&b, super::super::CB_STR_CONCAT_INTO_H)), (3, 0), "{b:?}");
+    assert_eq!((b.iter().filter(|l| l.contains("call void @_ar_concat_into(")).count(), calls(&b, super::super::CB_STR_CONCAT_INTO_H)), (3, 0), "{b:?}");
     assert_eq!(calls(&b, super::super::CB_STR_LIT_INTO), 1, "{b:?}");
     assert!(b.iter().any(|l| l.contains("(ptr %_rs, ptr %_text")), "the result is written to the caller's slot: {b:?}");
     assert_eq!(calls(&b, super::super::CB_STR_CONCAT), 0, "{b:?}");
@@ -592,7 +592,7 @@ fn guarded(let i: int) -> str:
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
     let w = body("word_str");
-    assert_eq!((calls(&w, super::super::CB_STR_CONCAT_INTO), calls(&w, super::super::CB_STR_CONCAT)), (1, 0), "{w:?}");
+    assert_eq!((w.iter().filter(|l| l.contains("call void @_ar_concat_into(")).count(), calls(&w, super::super::CB_STR_CONCAT)), (1, 0), "{w:?}");
     assert!(w.iter().any(|l| l.contains("(ptr %_rs, ptr %_text")) && w.iter().any(|l| l == "ret i64 -7"), "{w:?}");
     let wi = body("word_impl");
     assert!(wi.iter().any(|l| l.contains("call i64 @word_str(i64 %_h0, ptr %_rs)")), "{wi:?}");
@@ -674,7 +674,7 @@ fn any_field(let n: int) -> int:
     assert_eq!((init_slots(&r), calls(&r, super::super::CB_COPY_NUM_LIST), list_handles(&r)), (0, 1, 1), "{r:?}");
     assert!(!r.iter().any(|l| l.contains("store i64 3, ptr")), "{r:?}");
     let m = body("moved_impl");
-    assert_eq!((calls(&m, super::super::CB_STR_CONCAT), calls(&m, super::super::CB_STR_CONCAT_INTO)), (0, 1), "{m:?}");
+    assert_eq!((calls(&m, super::super::CB_STR_CONCAT), m.iter().filter(|l| l.contains("call void @_ar_concat_into(")).count()), (0, 1), "{m:?}");
     assert_eq!((init_slots(&m), calls(&m, super::super::CB_COPY_NUM_LIST)), (0, 1), "{m:?}");
     // 置き場の `str` は欄へ移すと空にし、外れた道ではアリーナへ移す
     assert_eq!(calls(&m, super::super::CB_STR_SLOT_GIVE), 1, "{m:?}");

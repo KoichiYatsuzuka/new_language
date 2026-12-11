@@ -253,6 +253,7 @@ pub(crate) static RUNTIME: ArRuntime = ArRuntime {
     drop_tagged: ar_drop_tagged,
     str_lit_into: ar_str_lit_into,
     tagged_of: ar_tagged_of,
+    text_alloc: ar_text_alloc,
 };
 
 #[cfg(test)]

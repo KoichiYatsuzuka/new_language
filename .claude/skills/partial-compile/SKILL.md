@@ -1095,6 +1095,15 @@ slots through `STR_LIT_INTO` and runtime entry 25 `TAGGED_OF(out, kind, parts, n
 `ar_make_seq_of` / `ar_make_dict_of`) into a 2-word temporary that generated code swaps into the field (`DROP_TAGGED` for the old
 value). Otherwise the evaluated parts build a handle container (`make_seq` / `make_dict`) for the old store.
 
+**Concatenations translated to machine code (3-22 ⅰ, D-24, `text_ops.rs`).** A concatenation into a `str` slot or field whose parts have no
+handle (constants, `int`, `str` slots/fields; `GenCtx::call_concat_into`) calls the module's own `@_ar_concat_into(slot, parts, n)` instead
+of runtime entry 9: it counts the lengths (`@_ar_int_len`), grows the box in place when the first part is the slot itself, its reference
+count is 1, no task is live and the spare capacity is enough, and otherwise writes a new box from runtime entry 26
+`TEXT_ALLOC(capacity)` (spare room by `roomy_capacity` when the first part is a `str`, exact otherwise; a zero-length addition shares the
+head box) and releases the old value (`OBJ_RC_SLOW` for the last reference). Pending errors, `float` / handle parts, empty boxes and
+capacities over 4 GiB fall back to runtime entry 9 `STR_CONCAT_INTO`. Allocation and freeing stay in the runtime table (the exe's
+allocator, `obj_census`).
+
 **Constructions appended by address (3-10 ⅴ, `expr/methods.rs`).** `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))` where the
 receiver's static type is `list[C]` (`NamedInstance` equal to the constructed class, `C` not in `copy_hook_classes`; `f` in `owned_ret_fns`
 with class `C`) — `mark_owned_append` marks the argument call before `gen_call` evaluates it, and `gen_call` keeps the result out of

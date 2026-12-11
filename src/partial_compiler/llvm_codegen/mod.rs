@@ -511,6 +511,8 @@ fn cb_can_fail(field: usize) -> bool {
             | CB_DROP_TAGGED
             // 文字列のリテラルを置き場へ書くだけ（3-21 の ⅹ）
             | CB_STR_LIT_INTO
+            // 空の箱を作るだけ（3-22 の ⅰ）
+            | CB_TEXT_ALLOC
     )
 }
 
@@ -709,6 +711,8 @@ const CB_DROP_TAGGED: usize = RT_BASE + 23; // 実行時の表（札つきの欄
 const CB_STR_LIT_INTO: usize = RT_BASE + 24; // 実行時の表
 /// 数・真偽値・`None`・リテラルの `str` から `list` / タプル / `dict` を作って札つきの 2 語へ置く（3-21 の ⅻ）
 const CB_TAGGED_OF: usize = RT_BASE + 25; // 実行時の表
+/// 空の `str` の箱を作る（生成コードの連結 `@_ar_concat_into` の確保・3-22 の ⅰ）
+const CB_TEXT_ALLOC: usize = RT_BASE + 26; // 実行時の表
 /// `for x in <list[クラス]>` を要素を積まずに回る入口（object_memory_plan.md 3-1 の ⅱ の ⑤・`iter_begin_pinned`）
 const CB_ITER_BEGIN_PINNED: usize = 130;
 const CB_MAKE_SEQ_OF:       usize = 131;
@@ -966,6 +970,7 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_DROP_TAGGED      => ("void",   "i64, i64"),
         CB_STR_LIT_INTO     => ("void",   "ptr, ptr, ptr, i32"),
         CB_TAGGED_OF        => ("i32",    "ptr, i32, ptr, i32, i32"),
+        CB_TEXT_ALLOC       => ("ptr",    "i64"),
         CB_END_HANDLING     => ("void",   ""),
         CB_PENDING_FLAG     => ("ptr",    ""),
         CB_CALL_METHOD_FAST_LIT => ("i64", "i32, i64, ptr, i32, i32, i32"),
@@ -986,9 +991,9 @@ fn module_header() -> &'static str {
 
 @CB = internal global ptr null
 
-; ArRuntime: 26 fields (the runtime table, object_memory_plan.md D-18 / 3-18: what can be served without the interpreter;
+; ArRuntime: 27 fields (the runtime table, object_memory_plan.md D-18 / 3-18: what can be served without the interpreter;
 ; fields 13, 14 and 22 are data pointers)
-%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
+%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
 
 @RT = internal global ptr null
 
@@ -2871,7 +2876,14 @@ fn generate_llvm_module_with(
     module.push_str(&ctx.str_globals);
     module.push_str(&class_descs);
     module.push_str(&ctx.fn_defs);
-    module.push_str(&len_variant::len_helpers(&ctx.fn_defs));
+    // 文字列の操作の関数（3-22）は `@_ar_int_len` を使うので、数える関数の要否はそれも含めて決める
+    let text_fns = text_ops::text_helpers(&ctx.fn_defs);
+    if text_fns.is_empty() {
+        module.push_str(&len_variant::len_helpers(&ctx.fn_defs));
+    } else {
+        module.push_str(&len_variant::len_helpers(&format!("{}{text_fns}", ctx.fn_defs)));
+        module.push_str(&text_fns);
+    }
     module.push_str(&coll_inline::coll_helpers(&ctx.fn_defs));
     module.push_str(&self_rewind::rewind_helpers(&ctx.fn_defs));
 
@@ -2893,6 +2905,7 @@ mod call_args;
 mod context;
 mod lift;
 mod len_variant;
+mod text_ops;
 mod spec;
 mod coll_inline;
 mod dict_inline;

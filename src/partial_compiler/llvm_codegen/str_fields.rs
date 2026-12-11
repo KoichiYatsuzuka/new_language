@@ -55,8 +55,7 @@ impl<'a> GenCtx<'a> {
         }
         let fast = super::expr::ConcatParts { parts, lens: Vec::new(), slot_parts: cp.slot_parts, has_handles: cp.has_handles };
         let arr = self.spill_text_parts(&fast);
-        let cb = if cp.has_handles { CB_STR_CONCAT_INTO_H } else { CB_STR_CONCAT_INTO };
-        self.call_cb(cb, &[format!("ptr {fp}"), arr, format!("i32 {}", fast.parts.len())]);
+        self.call_concat_into(&fp, &arr, fast.parts.len(), cp.has_handles);
         self.br(&bdone);
 
         // 外れた道: 今までの連結と書き込み

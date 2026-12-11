@@ -1540,6 +1540,9 @@ pub struct ArRuntime {
     /// (札つきの 2 語, 種類, 部分の並び, 部分の数, 並びの種類) → 数・真偽値・`None`・リテラルの `str` から `list` / タプル / `dict` を作って
     /// 札つきの 2 語へ置く（置いたら 1）。（実行時の欄 25・object_memory_plan.md 3-21 の ⅻ）
     pub tagged_of: extern "C" fn(*mut u64, i32, *const ArArg, i32, i32) -> i32,
+    /// 入る長さ → 中身の空の `str` の箱（参照の数 1・書いた長さ 0）の頭の番地。生成コードが中身と書いた長さを書く（連結を機械語で
+    /// 行う `@_ar_concat_into` の確保・実行時の欄 26・object_memory_plan.md 3-22 の ⅰ）
+    pub text_alloc: extern "C" fn(i64) -> *mut u8,
 }
 
 /// 生成コードの `raise <値>` の箇所（実行時の欄 17 の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md

@@ -474,7 +474,6 @@ impl GenCtx<'_> {
             cp.slot_parts = true;
         }
         let arr = self.spill_text_parts(&cp);
-        let cb = if cp.has_handles { CB_STR_CONCAT_INTO_H } else { CB_STR_CONCAT_INTO };
-        self.call_cb(cb, &[format!("ptr {slot}"), arr, format!("i32 {}", cp.parts.len())]);
+        self.call_concat_into(slot, &arr, cp.parts.len(), cp.has_handles);
     }
 }

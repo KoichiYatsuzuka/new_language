@@ -746,7 +746,7 @@ fn keep_slot(let cs: list[C]) -> str:
 
     // 連結を束縛する `str` のローカルは番地で持ち（object_memory_plan.md 3-13 の ⅰ）、置き場へ書くので、周の終わりに残す値が無い
     let keep_slot = body_of("keep_slot");
-    assert!(keep_slot.contains(&field(super::CB_STR_CONCAT_INTO)), "{keep_slot}");
+    assert!(keep_slot.contains("call void @_ar_concat_into("), "{keep_slot}");
     assert!(!keep_slot.contains(&field(super::CB_COMPACT_MANY)), "nothing is kept at the latch:\n{keep_slot}");
 }
 
@@ -851,7 +851,7 @@ fn other(let a: list[int], let b: list[int], let x: Any) -> Any:
     // （3-21 の ⅳ）なので部分にハンドルが無く 149（もう 1 つは呼ぶ側の置き場への `return s`。`mut s = ""` はリテラルの箱を置く・3-21 の ⅹ）
     let body = body_of("loops");
     assert_eq!(
-        (uses(&body, super::CB_STR_CONCAT_INTO), uses(&body, super::CB_STR_CONCAT_INTO_H), uses(&body, super::CB_STR_CONCAT), uses(&body, super::CB_BINOP)),
+        (body.matches("call void @_ar_concat_into(").count(), uses(&body, super::CB_STR_CONCAT_INTO_H), uses(&body, super::CB_STR_CONCAT), uses(&body, super::CB_BINOP)),
         (2, 0, 0, 0),
         "{body}"
     );
@@ -3269,7 +3269,7 @@ fn h(let r: R) -> str:
     // `g` は呼ぶ側の置き場へ書く（object_memory_plan.md 3-13 の ⅲ）: 欄の番地の部分（4）を置き場へ書く field 149 も読む
     let g = body_of("g");
     assert_eq!(
-        (calls(&g, super::CB_STR_CONCAT_AT), calls(&g, super::CB_STR_CONCAT), calls(&g, super::CB_STR_CONCAT_INTO)),
+        (calls(&g, super::CB_STR_CONCAT_AT), calls(&g, super::CB_STR_CONCAT), g.matches("call void @_ar_concat_into(").count()),
         (0, 0, 1),
         "{g}"
     );
@@ -3791,16 +3791,15 @@ fn guarded(mut a: N) -> None:
     let body = body_of("grow");
     let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
     // 速い道 2 つ（欄へ書く）と外れた道 2 つ（連結のハンドルと書き込みの IC）
-    assert_eq!(calls(super::CB_STR_CONCAT_INTO), 2, "{body}");
+    assert_eq!(body.matches("call void @_ar_concat_into(").count(), 2, "{body}");
     assert_eq!(calls(super::CB_STR_CONCAT_AT) + calls(super::CB_STR_CONCAT), 2, "{body}");
     assert_eq!(calls(super::CB_ASSIGN_ATTR_IC) + calls(super::CB_ASSIGN_ATTR_FRESH), 2, "{body}");
     let body = body_of("plain");
-    let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
-    assert_eq!(calls(super::CB_STR_CONCAT_INTO), 0, "{body}");
+    assert_eq!(body.matches("call void @_ar_concat_into(").count(), 0, "{body}");
     // 注釈で決めた受け手（数の欄を持たないクラスの仮引数）も欄へ書く（3-21 の ⅴ・塊を取るコールバックがクラスを確かめる）
     let body = body_of("guarded");
     let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
-    assert_eq!((calls(super::CB_STR_CONCAT_INTO), calls(super::CB_INST_BLOCK)), (1, 1), "{body}");
+    assert_eq!((body.matches("call void @_ar_concat_into(").count(), calls(super::CB_INST_BLOCK)), (1, 1), "{body}");
 }
 
 /// `for x in <list[str]>` は、本体の `x` が `len(x)`・リテラルとの比べ・連結の葉だけなら、要素の文字列の箱の番地を並べる入口
@@ -4384,7 +4383,7 @@ fn link(mut n: Node, let k: int) -> None:
     let text = body.join("\n");
     assert_eq!(calls(super::CB_DROP_TAGGED), 2, "{text}");
     assert_eq!(calls(super::CB_ASSIGN_ATTR_FRESH), 2, "{text}");
-    assert_eq!(calls(super::CB_STR_CONCAT_INTO), 1, "{text}");
+    assert_eq!(text.matches("call void @_ar_concat_into(").count(), 1, "{text}");
     // 生成は番地で（`CB_ALLOC_INSTANCE_DESC`）。`CB_CONSTRUCT_ARGS` は番地で作れなかったときの生成の道だけ
     assert_eq!((calls(super::CB_ALLOC_INSTANCE_DESC), calls(super::CB_CONSTRUCT_ARGS)), (1, 1), "{text}");
     assert_eq!((calls(super::CB_NEW_INSTANCE), calls(super::CB_STR_CONCAT)), (0, 0), "{text}");
@@ -4423,7 +4422,7 @@ fn put(mut m: Machine) -> str:
     assert_eq!(calls(super::CB_STR_LIT_INTO), 3, "{text}");
     assert_eq!(calls(super::CB_MAKE_STR_IC), 1, "{text}");
     // `s += "c"` の連結と、`return s` で呼ぶ側の置き場へ写す所だけ
-    assert_eq!(calls(super::CB_STR_CONCAT_INTO), 2, "{text}");
+    assert_eq!(text.matches("call void @_ar_concat_into(").count(), 2, "{text}");
 }
 
 /// 生成の初期化で、札つきの欄へ数・真偽値（比較の結果の `i1` を含む）・`None`・連結の `str`・作りたての子を、`str` の欄へリテラルを
@@ -4497,4 +4496,43 @@ fn put(mut b: Bag, let i: int, let s: str) -> None:
     assert_eq!(calls(super::CB_STR_LIT_INTO), 3, "{text}");
     // 外れた道の今までの格納（5 つ）と `[s]` の格納
     assert_eq!(calls(super::CB_ASSIGN_ATTR_FRESH), 6, "{text}");
+}
+
+/// 部分にハンドルの無い連結（`s += "#" + str(i)`）は、モジュールの中の `@_ar_concat_into` が自分で長さを数えて書く（object_memory_plan.md
+/// 3-22 の ⅰ）。その関数が引く実行時の表の欄は、確保（`CB_TEXT_ALLOC`）・参照の数の遅い道・タスクの数と、扱わない形の連結
+/// （`CB_STR_CONCAT_INTO`）だけ。連結の無いモジュールは関数を持たない。
+#[test]
+fn concatenations_into_slots_are_machine_code() {
+    let ir_of = |src: &str| {
+        let tokens = Lexer::new(src, "").tokenize();
+        let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+        let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+        assert!(errors.is_empty(), "{errors:?}");
+        generate_llvm_module(&stmts, &annotations).expect("eligible functions").0
+    };
+    let ir = ir_of("\
+fn build(let n: int) -> str:
+    mut s = \"\"
+    mut i = 0
+    while i < n:
+        s += \"#\" + str(i)
+        i += 1
+    return s
+");
+    let start = ir.find("define internal void @_ar_concat_into(").unwrap_or_else(|| panic!("{ir}"));
+    let helper: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
+    let mut fields: Vec<usize> = helper.iter().filter_map(|l| super::cb_field_of_gep(l).and_then(|(_, n)| n)).collect();
+    fields.sort_unstable();
+    // 誤りの印は `@_pf_get` が引く（この関数の中には無い）
+    let mut want = vec![super::CB_LIVE_TASKS, super::CB_TEXT_ALLOC, super::CB_OBJ_RC_SLOW, super::CB_OBJ_RC_SLOW, super::CB_STR_CONCAT_INTO];
+    want.sort_unstable();
+    assert_eq!(fields, want, "{}", helper.join("\n"));
+    assert!(ir.contains("define internal i64 @_ar_int_len(") && ir.contains("define internal i64 @_ar_int_write("), "{ir}");
+    let body = &ir[ir.find("@build_str(").and_then(|i| ir[..i].rfind("define ")).unwrap_or_else(|| panic!("{ir}"))..];
+    let body: Vec<&str> = body.lines().take_while(|l| *l != "}").collect();
+    assert_eq!(body.iter().filter(|l| l.contains("call void @_ar_concat_into(")).count(), 2, "{}", body.join("\n"));
+    assert!(!body.iter().any(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_STR_CONCAT_INTO))), "{}", body.join("\n"));
+
+    let plain = ir_of("fn twice(let n: int) -> int:\n    return n * 2\n");
+    assert!(!plain.contains("@_ar_concat_into") && !plain.contains("@llvm.memcpy"), "{plain}");
 }

@@ -183,8 +183,7 @@ impl<'a> GenCtx<'a> {
                 }
                 let tmp = self.new_temp_owned_slot(ObjTy::Str);
                 let arr = self.spill_text_parts(&cp);
-                let cb = if cp.has_handles { CB_STR_CONCAT_INTO_H } else { CB_STR_CONCAT_INTO };
-                self.call_cb(cb, &[format!("ptr {tmp}"), arr, format!("i32 {}", cp.parts.len())]);
+                self.call_concat_into(&tmp, &arr, cp.parts.len(), cp.has_handles);
                 tmp
             }
         };

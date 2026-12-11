@@ -90,6 +90,9 @@ pub(crate) const TEXT_HEAD_OFFSET: usize = std::mem::offset_of!(SharedText, head
 pub(crate) const TEXT_USED_OFFSET: usize = std::mem::offset_of!(TextHead, used);
 #[allow(dead_code)]
 pub(crate) const TEXT_DATA_OFFSET: usize = HEAD_BYTES;
+/// 箱の入る長さ（`u32`）の位置（箱の先頭から・生成コードの `@_ar_concat_into` が余白を見る・object_memory_plan.md 3-22 の ⅰ）。
+#[allow(dead_code)]
+pub(crate) const TEXT_CAPACITY_OFFSET: usize = std::mem::offset_of!(TextHead, capacity);
 
 /// 中身の長さの上限。64 ビットでは u32 に収まる長さ（4 GiB 未満）、32 ビット（wasm）では箱の大きさが溢れない長さ。
 const MAX_CAPACITY: usize = if usize::BITS == 64 { u32::MAX as usize } else { (1 << 30) - 1 };
@@ -324,6 +327,15 @@ impl SharedText {
 // ⚠ 拡張の wasm（`crates/arrow-frontend`）は使わない（exe のインタープリタの `value::owned_addr` だけが使う）
 #[allow(dead_code)]
 impl SharedText {
+    /// 中身が `capacity` バイト入る空の箱（参照の数 1・書いた長さ 0）を作り、頭の番地を返す（生成コードが中身と書いた長さを書く・
+    /// 実行時の表の `text_alloc`・object_memory_plan.md 3-22 の ⅰ）。返した番地は呼ぶ側の持つ 1 つの参照。例: `SharedText::alloc_box(16)`。
+    pub(crate) fn alloc_box(capacity: usize) -> *mut u8 {
+        let text = Self::build(0, capacity, |_| {});
+        let p = text.head_ptr();
+        std::mem::forget(text);
+        p
+    }
+
     /// 箱の頭（参照の数の語 `refs`）の番地（生成コードの持つ番地・object_memory_plan.md 3-9・`owned_addr`）。
     pub(crate) fn head_ptr(&self) -> *mut u8 {
         self.head.as_ptr().cast()

@@ -986,7 +986,7 @@ impl<'a> GenCtx<'a> {
 
     /// `try` の中で、誤りを積みうるコールバックの直後に確かめ、積まれていれば `except` / `finally` へ飛ぶ（speed_plan.md 2-23）。
     /// 誤りを積んだ後に続きを走らせない（#38 の「続きを走る」は `try` の外だけ）。必ず送出するものは、呼ぶ側がすぐ飛ぶ。
-    fn check_in_try(&mut self, field: usize) {
+    pub(super) fn check_in_try(&mut self, field: usize) {
         if self.typed_mode
             || self.blk_mode
             || self.terminated
@@ -2630,19 +2630,7 @@ impl<'a> GenCtx<'a> {
 
     /// Load @CB (the runtime table @RT for a runtime field, `cb_gep`), GEP to field, load fn ptr, call it. Returns result register (or "void").
     pub(super) fn call_cb(&mut self, field: usize, args: &[String]) -> String {
-        // typed モード中はコールバック禁止 — 必要になった時点で typed 変種を破棄する。
-        // （typed エントリは TLS・アリーナに一切触れないことが保証されるため）
-        if self.typed_mode {
-            self.typed_failed = true;
-        }
-        // 番地で呼ぶ変種（7-14）もコールバックを持たない（呼ぶ側が確かめた番地を、確かめずに使う）。誤りを積むだけのものは
-        // 呼んでよい（呼んだらすぐ印を返して戻る・object_memory_plan.md 3-1 の ⅵ の ④ の ②）
-        if self.blk_mode && !super::blk::blk_allowed_cb(field) {
-            self.blk_failed = true;
-        }
-        if cb_can_fail(field) {
-            self.cb_sites += 1;
-        }
+        self.note_cb_use(field);
         let (ret_ty, param_tys) = cb_sig(field);
         // アリーナへ積みうるか（9-1）: ハンドルを返すもの。生の整数・保存点・トークンを返すものは積まない
         // 結果を残さない巻き戻し（`int` / `float` を返す呼び出しの後・残す値 0）も積まない（9-2）
@@ -2697,6 +2685,24 @@ impl<'a> GenCtx<'a> {
             }
             self.check_in_try(field);
             r
+        }
+    }
+
+    /// コールバック `field`（か、それを機械語にした内部の関数・`text_ops.rs`）を呼ぶ箇所の覚え: typed の変種・番地で呼ぶ変種を作れない
+    /// ことと、誤りを積みうる箇所の数（[`Self::call_cb`] が呼ぶ）。
+    pub(super) fn note_cb_use(&mut self, field: usize) {
+        // typed モード中はコールバック禁止 — 必要になった時点で typed 変種を破棄する。
+        // （typed エントリは TLS・アリーナに一切触れないことが保証されるため）
+        if self.typed_mode {
+            self.typed_failed = true;
+        }
+        // 番地で呼ぶ変種（7-14）もコールバックを持たない（呼ぶ側が確かめた番地を、確かめずに使う）。誤りを積むだけのものは
+        // 呼んでよい（呼んだらすぐ印を返して戻る・object_memory_plan.md 3-1 の ⅵ の ④ の ②）
+        if self.blk_mode && !super::blk::blk_allowed_cb(field) {
+            self.blk_failed = true;
+        }
+        if cb_can_fail(field) {
+            self.cb_sites += 1;
         }
     }
 

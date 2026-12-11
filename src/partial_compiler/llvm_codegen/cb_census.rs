@@ -169,6 +169,7 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_DROP_TAGGED, "DROP_TAGGED", Runtime),
     (CB_STR_LIT_INTO, "STR_LIT_INTO", Runtime),
     (CB_TAGGED_OF, "TAGGED_OF", Runtime),
+    (CB_TEXT_ALLOC, "TEXT_ALLOC", Runtime),
     (CB_ITER_BEGIN_PINNED, "ITER_BEGIN_PINNED", Handle),
     (CB_MAKE_SEQ_OF, "MAKE_SEQ_OF", Handle),
     (CB_CONSTRUCT_ARGS_BUILT, "CONSTRUCT_ARGS_BUILT", Handle),

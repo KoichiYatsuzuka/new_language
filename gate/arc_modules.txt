@@ -163,3 +163,4 @@ native gate/ffi/test_modules/except_desc_module.ar
 native gate/ffi/test_modules/except_exc_desc_module.ar
 native gate/ffi/test_modules/native_tagged_construct_module.ar
 native gate/ffi/test_modules/native_tagged_containers_module.ar
+native gate/ffi/test_modules/native_concat_machine_module.ar

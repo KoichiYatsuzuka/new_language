@@ -1,0 +1,63 @@
+# native_concat_machine_module.ar — native_concat_machine.ar のコンパイル済みの側（object_memory_plan.md 3-22 の ⅰ）
+#
+# `str` の置き場・欄への連結（部分が定数・数・`str` の欄や置き場だけ）は、生成コードが自分で長さを数え、箱を伸ばすか新しい箱に書く
+# （`@_ar_concat_into`）。`float` の部分を含む連結は今までどおり実行時の表が作る。
+
+class Rec:
+    mut name: str
+    mut n: int
+
+class Loose:
+    mut a: Any
+
+# 数の文字（符号・桁の境目・いちばん小さい数）
+fn int_text(let v: int) -> str:
+    mut s = "<"
+    s += str(v) + ">"
+    return s
+
+# 先頭が置き場でない（`s = "x" + s`）・自分自身を足す（`s += s`）
+fn doubled(let n: int) -> str:
+    mut s = "a"
+    mut i = 0
+    while i < n:
+        s = "x" + s
+        i += 1
+    s += s
+    return s
+
+# 足す長さ 0（`t = s + ""` は箱を共有し、後の書き足しは互いに見えない）・空の部分だけの連結
+fn zero_parts(let n: int) -> str:
+    mut s = "s" + str(n)
+    mut t = s + ""
+    s += "!"
+    t += "?"
+    mut u = ""
+    u += ""
+    mut e = "" + ""
+    e += str(n)
+    return s + "/" + t + "/" + u + "/" + e
+
+# 箱を指す値がほかにもある間は伸ばさない（新しい箱に写す）
+fn shared_growth(let n: int) -> str:
+    mut s = "k"
+    mut acc = 0
+    mut i = 0
+    while i < n:
+        let before = s
+        s += str(i)
+        acc += len(before)
+        i += 1
+    return s + ":" + str(acc)
+
+# `str` の欄・札つきの欄（`Any`）への連結と、`float` を含む連結（実行時の表）
+fn fields(mut r: Rec, mut l: Loose, let n: int) -> str:
+    mut i = 0
+    while i < n:
+        r.name += str(i) + ","
+        r.n += 1
+        l.a = "p" + str(i) + r.name
+        i += 1
+    mut f = "f"
+    f += str(0.5) + str(n)
+    return f

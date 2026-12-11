@@ -712,6 +712,13 @@ pub(super) extern "C" fn ar_str_concat_into(slot: *mut u8, parts: *const ArTextP
     drop(unsafe { std::ptr::replace(slot.cast::<StrSlot>(), Some(text)) });
 }
 
+/// 実行時の欄 26（object_memory_plan.md 3-22 の ⅰ）: 中身が `capacity` バイト入る空の `str` の箱の頭の番地（[`SharedText::alloc_box`]）。
+/// 生成コードの連結（`@_ar_concat_into`）が中身と書いた長さを書き、置き場へ置く。⚠ 4 GiB 以上はパニックする（生成コードは呼ぶ前に
+/// 確かめ、超えるならこの表の連結 `ar_str_concat_into` に任せる）。
+pub(super) extern "C" fn ar_text_alloc(capacity: i64) -> *mut u8 {
+    SharedText::alloc_box(capacity.max(0) as usize)
+}
+
 /// field 151（object_memory_plan.md 3-13 の ⅰ）: 生成コードの `str` の置き場 `slot` の値をアリーナへ積んだハンドル（参照の数を足した写し）。
 /// 誤りが積まれていれば（置き場が空のこともある）`None` のハンドル。
 pub(super) extern "C" fn ar_str_slot_handle(slot: *const u8) -> i64 {
