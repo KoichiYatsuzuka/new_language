@@ -1006,7 +1006,8 @@ address-held local, `f` a `mut` `SlotKind::Str` slot of a slot class) evaluate t
 block (`emit_block_ptr`) and check it like `emit_direct_write` (immutable flag, the slot's init bit, borrow). The fast path passes the field
 itself as the slot of runtime field 9 `str_concat_into`; for `+=` and `obj.f = obj.f + <inert leaves>` the first part is the field, so a box
 held only by the field is appended in place. The slow path is the old `CB_STR_CONCAT(_AT)` + `CB_ASSIGN_ATTR(_FRESH)`. Literal-only values
-keep `MAKE_STR_IC` (it reuses the box).
+keep `MAKE_STR_IC` (it reuses the box). Receivers typed only by annotation (`guarded`) are included (3-21 ⅴ): `CB_INST_BLOCK`
+checks the class descriptor and returns null on a mismatch, which takes the slow path.
 
 **`list[str]` loops over element boxes (3-21 ⅳ, `str_views.rs`).** `for x in xs` (`xs: list[str]`, `x` not yet a name in the function) whose
 body uses `x` only in the string-view forms (`len(x)`, literal comparisons, `int(x)`, concatenation leaves, `s += x`) enters through field 92

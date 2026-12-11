@@ -74,3 +74,16 @@ fn named(let n: int) -> list[str]:
         let x = Named("x", i)
         out.append(x.name)
     return out
+
+# 数の欄を持たないクラスの仮引数（受け手のクラスは注釈で決め、塊を取るときに確かめる・3-21 の ⅴ）。同じ物を 2 つの仮引数で受けてもよい
+class Note:
+    mut text: str
+    mut tags: list[str]
+
+fn note_grow(mut a: Note, mut b: Note, let n: int) -> str:
+    mut i = 0
+    while i < n:
+        a.text = a.text + "x"
+        b.text += str(i)
+        i += 1
+    return a.text + "|" + b.text

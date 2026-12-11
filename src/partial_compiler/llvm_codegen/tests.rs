@@ -3751,7 +3751,7 @@ fn drop_all(let n: int) -> int:
 }
 
 /// `str` の欄への連結の代入と `+=` は、欄そのものを置き場として `CB_STR_CONCAT_INTO` が書く（外れた道だけ今までの連結と書き込みの IC）。
-/// リテラルだけの値・`let` の欄は今までの道（object_memory_plan.md 3-21 の ⅲ）。
+/// リテラルだけの値・`let` の欄は今までの道（object_memory_plan.md 3-21 の ⅲ）。注釈で決めた受け手も同じ（ⅴ）。
 #[test]
 fn str_fields_are_written_by_address() {
     let src = "\
@@ -3766,6 +3766,12 @@ fn grow(mut t: T, let k: int) -> None:
 
 fn plain(mut t: T) -> None:
     t.label = \"x\"
+
+class N:
+    mut text: str
+
+fn guarded(mut a: N) -> None:
+    a.text += \"!\"
 ";
     let tokens = Lexer::new(src, "").tokenize();
     let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
@@ -3785,6 +3791,10 @@ fn plain(mut t: T) -> None:
     let body = body_of("plain");
     let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
     assert_eq!(calls(super::CB_STR_CONCAT_INTO), 0, "{body}");
+    // 注釈で決めた受け手（数の欄を持たないクラスの仮引数）も欄へ書く（3-21 の ⅴ・塊を取るコールバックがクラスを確かめる）
+    let body = body_of("guarded");
+    let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
+    assert_eq!((calls(super::CB_STR_CONCAT_INTO), calls(super::CB_INST_BLOCK)), (1, 1), "{body}");
 }
 
 /// `for x in <list[str]>` は、本体の `x` が `len(x)`・リテラルとの比べ・連結の葉だけなら、要素の文字列の箱の番地を並べる入口

@@ -37,3 +37,13 @@ fn guarded(mut t: Tag, k: int) -> str:
 
 fn named(n: int) -> list[str]:
     ...
+
+class Note:
+    mut text: str
+    mut tags: list[str]
+    fn __init__(mut self, text: str, tags: list[str]) -> None:
+        ...
+
+
+fn note_grow(mut a: Note, mut b: Note, n: int) -> str:
+    ...
