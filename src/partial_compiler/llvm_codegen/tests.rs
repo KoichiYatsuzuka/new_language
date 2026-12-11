@@ -4279,3 +4279,45 @@ fn fill(mut b: Box) -> None:
     assert!(lines[flag_at - 1].ends_with("= load ptr, ptr @RT"), "{ir}");
     assert!(!lines.iter().any(|l| l.contains(gep) && l.ends_with("i32 129")), "{ir}");
 }
+
+/// `len(x)` は、`x` のクラスがコンパイルした `let self` の `__len__` を直接呼び、`CB_LEN` を呼ばない。`mut self` の `__len__` は
+/// 今までどおり `CB_LEN`（object_memory_plan.md 3-21 の ⅶ）。
+#[test]
+fn len_calls_the_compiled_dunder_len_directly() {
+    let src = "\
+class Bag:
+    mut n: int
+
+    fn __len__(let self) -> int:
+        return self.n
+
+class Counter:
+    mut calls: int
+
+    fn __len__(mut self) -> int:
+        self.calls += 1
+        return self.calls
+
+fn size_of(let b: Bag) -> int:
+    return len(b) + 1
+
+fn count(mut c: Counter) -> int:
+    return len(c)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |name: &str| -> String {
+        let start = ir.find(&format!("define internal i64 @{name}(")).unwrap_or_else(|| panic!("{name}: {ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let len_gep = format!("i32 0, i32 {}", super::CB_LEN);
+    let size_of = body("size_of_impl");
+    assert!(size_of.contains("@Bag____len___"), "{size_of}");
+    assert!(!size_of.lines().any(|l| l.ends_with(&len_gep)), "{size_of}");
+    let count = body("count_impl");
+    assert!(!count.contains("@Counter____len___"), "{count}");
+    assert!(count.lines().any(|l| l.ends_with(&len_gep)), "{count}");
+}

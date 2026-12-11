@@ -1,0 +1,80 @@
+# native_dunder_len_module.ar — `len(x)` は、`x` のクラスがコンパイルした `__len__` を直接呼ぶ（object_memory_plan.md 3-21 の ⅶ）
+# gate/ffi/native_dunder_len.ar が読む
+
+# 数の欄を持つクラス（受け手の塊を渡す）
+class Bag:
+    mut n: int
+    mut items: list[int]
+
+    fn __len__(let self) -> int:
+        return self.n + len(self.items)
+
+# 数の欄を持たないクラス（受け手は注釈で決める・ガードの道）
+class Names:
+    mut names: list[str]
+
+    fn __len__(let self) -> int:
+        return len(self.names)
+
+# 誤りを送る `__len__`
+class Broken:
+    mut n: int
+
+    fn __len__(let self) -> int:
+        if self.n < 0:
+            raise ValueError("negative " + str(self.n))
+        return self.n
+
+# 文字列を作る `__len__`（呼ぶ側のループで巻き戻す）
+class Text:
+    mut k: int
+
+    fn __len__(let self) -> int:
+        let s = "x" * self.k + str(self.k)
+        return len(s)
+
+# `mut self` の `__len__`（直接は呼ばない・今までの道）
+class Counter:
+    mut calls: int
+
+    fn __len__(mut self) -> int:
+        self.calls += 1
+        return self.calls
+
+fn bag_total(let b: Bag, let rounds: int) -> int:
+    mut t = 0
+    for i in range(rounds):
+        t += len(b)
+    return t
+
+fn names_len(let ns: Names) -> int:
+    return len(ns) * 10
+
+fn grow_and_measure(mut b: Bag, let k: int) -> list[int]:
+    mut out: list[int] = []
+    for i in range(k):
+        b.items.append(i)
+        out.append(len(b))
+    return out
+
+fn safe_len(let x: Broken) -> int:
+    try:
+        return len(x)
+    except ValueError as e:
+        return -len(str(e))
+
+fn text_lens(let t: Text, let rounds: int) -> int:
+    mut acc = 0
+    mut i = 0
+    while i < rounds:
+        acc += len(t)
+        i += 1
+    return acc
+
+fn as_condition(let b: Bag) -> str:
+    if len(b) > 3:
+        return "big"
+    return "small"
+
+fn counter_len(mut c: Counter) -> int:
+    return len(c) + len(c)

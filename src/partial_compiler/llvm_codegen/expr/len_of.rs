@@ -5,6 +5,7 @@
 // - `len(x.f)`（`str` の欄）: 欄の中身を数える
 // - `len(f(..))` / `len(x.m(..))`（`str` を返すこのモジュールの関数・メソッドで、`$len` の変種を持つもの・`len_variant.rs`）:
 //   変種を呼ぶ（変種は `return e` で `len(e)` を返す）
+// - `len(x)`（`x` がこのモジュールのクラスのインスタンスで、`__len__` をコンパイルしたもの）: `__len__` を直接呼ぶ（3-21 の ⅶ）
 // - ほか: 今までどおり値を作って `CB_LEN`
 //
 // 文字数は Python と同じ（コードポイントの数）。数え方は UTF-8 の続きのバイト（`10xxxxxx`）でないバイトの数（`@_ar_text_len`）。
@@ -53,6 +54,9 @@ impl<'a> GenCtx<'a> {
                 return self.emit_slot_text_len(&PartLen::Slot { addr, isnull, handle: h, miss });
             }
             if let Some(r) = self.gen_len_call(a) {
+                return r;
+            }
+            if let Some(r) = self.gen_dunder_len(a) {
                 return r;
             }
         }
@@ -163,6 +167,50 @@ impl<'a> GenCtx<'a> {
             }
             _ => None,
         }
+    }
+
+    /// `len(x)` で、`x` の受け手のクラス（[`Self::receiver_class`]）がこのモジュールのクラスで、その `__len__` が直接呼べる
+    /// （コンパイルした・`let self`・`int` を返す）なら、`__len__` を直接呼んで結果を返す（object_memory_plan.md 3-21 の ⅶ）。
+    /// 組み込みの `len` はインスタンスの `__len__` を呼んで `int` か確かめるだけ（`Interpreter::len_of`）なので、同じ値になる。
+    /// 注釈で決めた受け手は、クラスのガードを通れば直接、外れたら今までどおり `CB_LEN`（インタープリターの `len`）。
+    /// ⚠ `mut self` の `__len__` は選ばない（`let` の受け手を渡すときの誤りはインタープリターの道に任せる）。
+    /// 当てはまらなければ何も出さずに `None`。
+    /// 例: `fn size_of(let b: Bag) -> float: return float(len(b))` は `@Bag____len___impl` を呼び、`CB_LEN` も
+    /// 呼ばれる側の受け手の塊を取り直す `CB_INST_BLOCK` も（塊を渡せるとき）呼ばない。
+    fn gen_dunder_len(&mut self, a: &Expr) -> Option<String> {
+        let Receiver { class: cls, guarded } = self.receiver_class(a)?;
+        let sym = method_symbol(&cls, "__len__");
+        if !self.direct_callee(&sym, 0, true) {
+            return None;
+        }
+        let sig = &self.fn_sigs[&sym];
+        if sig.ret != Ty::Int || sig.param_mutabilities.first().copied() != Some(false) {
+            return None;
+        }
+        let (ov, ot) = self.gen_expr(a);
+        let oh = self.to_handle(&ov, ot);
+        if !guarded {
+            let (v, t) = self.emit_direct_method_call_typed(&sym, &cls, a, &oh, ot, &[], &[], None);
+            return Some(self.to_i64(&v, t));
+        }
+        let slot = format!("%_lres{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{slot} = alloca i64, align 8"));
+        let (b_direct, b_name, b_join) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let p = self.emit_method_guard(&sym, &cls, &oh, false, &b_direct, &b_name);
+        self.start_block(&b_direct);
+        let (rd, rt) = self.emit_direct_method_call_typed(&sym, &cls, a, &oh, ot, &[], &[], p.as_deref());
+        let rd = self.to_i64(&rd, rt);
+        self.ec(&format!("store i64 {rd}, ptr {slot}"));
+        self.br(&b_join);
+        self.start_block(&b_name);
+        let n = self.call_cb(CB_LEN, &[format!("i64 {oh}")]);
+        self.ec(&format!("store i64 {n}, ptr {slot}"));
+        self.br(&b_join);
+        self.start_block(&b_join);
+        let r = self.fresh_reg();
+        self.ec(&format!("{r} = load i64, ptr {slot}"));
+        Some(r)
     }
 
     /// 注釈で決めた受け手の `len(x.m(..))`（[`Self::emit_guarded_method_call_typed`] の `$len` 版）: ガード（`sym` のクラス）を

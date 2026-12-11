@@ -1052,6 +1052,11 @@ private / protected members?) through `ArRuntime::restricted_members` (runtime e
 before switching the class context of a direct call to another class's method. Field 129 of `ArCallbacks` still holds the same address for
 `.arc` files built before (to be compacted in object_memory_plan.md 4-3).
 
+**`len(x)` calls a compiled `__len__` directly (3-21 ⅶ, `expr/len_of.rs` `gen_dunder_len`).** When `receiver_class(x)` is a class of this
+module whose `__len__` is a direct callee taking `let self` and returning `int`, `len(x)` calls it like `x.__len__()` (receiver block
+passed; a receiver typed only by annotation goes through `emit_method_guard` and falls back to `CB_LEN`). A `mut self` `__len__` keeps
+`CB_LEN`. The builtin `len` only calls `__len__` and checks for `int` (`Interpreter::len_of`), so the value is the same.
+
 **Constructions appended by address (3-10 ⅴ, `expr/methods.rs`).** `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))` where the
 receiver's static type is `list[C]` (`NamedInstance` equal to the constructed class, `C` not in `copy_hook_classes`; `f` in `owned_ret_fns`
 with class `C`) — `mark_owned_append` marks the argument call before `gen_call` evaluates it, and `gen_call` keeps the result out of
