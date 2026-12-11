@@ -1,0 +1,58 @@
+# trait_value_protocol.ar — trait 型の値は、trait のメンバーで満たせる protocol を満たす（open_bugs.md の #8）
+#
+# 対になる禁止の形: trait_value_protocol_error.ar
+#
+# ⚠ 以前は `s: Shape` を `fn f(x: HasArea)` へ渡すと `type 'Shape' does not satisfy protocol 'HasArea': missing method
+#   'area'` の静的な誤りだった（protocol の照合が、trait 自身の宣言を見ずにクラスの表だけを見た）。
+
+from ...lib.check import check_eq
+
+trait Shape:
+    fn area(self) -> int:
+        ...
+
+trait Labeled:
+    mut name: str
+    fn label(self) -> str:
+        ...
+
+protocol HasArea:
+    fn area(self) -> int:
+        ...
+
+protocol HasLabel:
+    mut name: str
+    fn label(self) -> str:
+        ...
+
+class Sq(Shape, Labeled):
+    mut n: int
+    fn area(self) -> int:
+        return self.n * self.n
+    fn label(self) -> str:
+        return "sq " + self.name
+
+fn area_of(x: HasArea) -> int:
+    return x.area()
+
+fn label_of(x: HasLabel) -> str:
+    return x.label()
+
+# ① trait のメソッドで満たす
+fn via_shape(s: Shape) -> int:
+    return area_of(s)
+
+check_eq(via_shape(Sq("a", 3)), 9, "trait value satisfies a protocol by its method")
+
+# ② trait のフィールドとメソッドで満たす
+fn via_labeled(l: Labeled) -> str:
+    return label_of(l)
+
+check_eq(via_labeled(Sq("b", 2)), "sq b", "trait value satisfies a protocol with the trait's field")
+
+# ③ 変数・容器の要素
+let s: Shape = Sq("c", 4)
+let p: HasArea = s
+check_eq(p.area(), 16, "trait value in a protocol variable")
+let ps: list[HasArea] = [s]
+check_eq(ps[0].area(), 16, "trait value in a list of the protocol")

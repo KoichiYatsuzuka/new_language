@@ -176,6 +176,12 @@ impl TypeChecker {
             // メンバーの顔ぶれが分からないクラス（よそのファイルを継承する・デコレータの付いた Python のクラス、未展開の
             // `!装飾子`）は判定材料が無い（メンバーの有無の検査を黙らせるのと同じ・6-9）
             InferredType::NamedInstance(cls) if self.registry.members_unresolved(cls) => Conformer::Opaque,
+            // trait 型の値は、trait 自身が宣言したメンバーで照らす。どの実装クラスも持つので健全。⚠ 以前はクラスの表だけを
+            // 見たので、trait のメソッドで満たせる protocol を満たさないと言った（open_bugs.md の #8）
+            InferredType::NamedInstance(cls) if self.registry.is_known_trait(cls) => {
+                let (fields, methods) = self.collect_trait_members(cls);
+                Conformer::Members { owner: Some(cls.to_string()), fields, methods }
+            }
             InferredType::NamedInstance(cls) => class(cls),
             // ⚠⚠ **テンプレートの具体化（`Box[int]`）も普通のクラスとして適合を見る**
             //   （タスク 2-14）。以前は「クラスのインスタンスではない」と**誤って弾いていた**
@@ -264,6 +270,20 @@ impl TypeChecker {
             }
         }
         Some(misses)
+    }
+
+    /// trait が宣言したフィールドとメソッド。⚠ trait はほかの型を継承できない（構文の誤り）ので、基底はたどらない。
+    #[allow(clippy::type_complexity)]
+    fn collect_trait_members(
+        &self,
+        name: &str,
+    ) -> (
+        std::collections::HashMap<String, (crate::ast::FieldKind, InferredType)>,
+        std::collections::HashMap<String, Vec<FnSig>>,
+    ) {
+        let fields = self.registry.trait_field_details(name).cloned().unwrap_or_default();
+        let methods = self.registry.trait_methods(name).cloned().unwrap_or_default();
+        (fields, methods)
     }
 
     /// クラスのフィールド詳細を継承チェーンを辿って収集する。

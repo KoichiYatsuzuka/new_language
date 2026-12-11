@@ -1,0 +1,28 @@
+# trait_value_protocol_error.ar — trait 型の値は、trait が宣言していないメンバーを要る protocol を満たさない
+# （open_bugs.md の #8）
+#
+# 対になる正常系: trait_value_protocol.ar
+#
+# ⚠ #8 で trait 自身の宣言を見るようにした。実装クラスがたまたま持つメソッドは、trait 型の値では見ない（別の実装クラスは
+#   持たないかもしれない）。
+
+trait Shape:
+    fn area(self) -> int:
+        ...
+
+protocol HasPerimeter:
+    fn perimeter(self) -> int:
+        ...
+
+class Sq(Shape):
+    mut n: int
+    fn area(self) -> int:
+        return self.n * self.n
+    fn perimeter(self) -> int:
+        return self.n * 4
+
+fn perimeter_of(x: HasPerimeter) -> int:
+    return x.perimeter()
+
+fn missing_method(s: Shape) -> int:
+    return perimeter_of(s)                              # expect: static CallArgTypeMismatch; static ProtocolConformanceFailed
