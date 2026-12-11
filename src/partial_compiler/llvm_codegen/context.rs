@@ -2511,7 +2511,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 欄を持つクラス `class` の `idx` 番目のフィールドが札つきの欄で、宣言の型が型 `want` の値を変えずに受けるか（`Any` と、`want` そのものを
-    /// 含む Union だけ）。`mut` かは問わない（生成の初期化は `let` の欄にも書く・3-21 の ⅺ）。
+    /// 含む Union と、`want` そのもの〔`tuple[int, str]` の欄へ同じ型のタプル・3-21 の ⅻ〕だけ）。`mut` かは問わない（生成の初期化は `let` の欄にも書く・3-21 の ⅺ）。
     pub(super) fn tagged_field_accepts(&self, class: &str, idx: usize, want: &crate::type_check::InferredType) -> bool {
         use crate::interpreter::value::SlotKind;
         use crate::type_check::InferredType as T;
@@ -2524,7 +2524,8 @@ impl<'a> GenCtx<'a> {
         match T::from_ann(&ann.1) {
             Some(T::Any) => true,
             Some(T::Union(members)) => members.contains(want),
-            _ => false,
+            Some(t) => t == *want,
+            None => false,
         }
     }
 

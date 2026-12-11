@@ -4461,3 +4461,40 @@ fn make(let i: int) -> int:
     // 比較の結果（`i1`）を札 `BOOL` の中身へ
     assert!(text.contains("zext i1"), "{text}");
 }
+
+/// 札つきの欄へ、数・真偽値・`None`・リテラルの `str` だけの `list` / タプル / `dict` のリテラルを、実行時の表の `CB_TAGGED_OF` で作って
+/// 番地で置く（object_memory_plan.md 3-21 の ⅻ）。リテラルの `str` は `CB_STR_LIT_INTO` で一時の置き場へ置いて渡す。宣言の型が受けない
+/// 欄（`Union[list[int], None]` へ `list[float]`）と、部分にほかの値を持つ容器は今までの道。
+#[test]
+fn container_literals_are_put_into_tagged_slots_by_runtime() {
+    let src = "\
+class Bag:
+    mut a: Any
+    mut u: Union[list[int], None]
+    mut t: tuple[int, str]
+
+fn put(mut b: Bag, let i: int, let s: str) -> None:
+    b.a = [i, i + 1]
+    b.a = {\"k\": i}
+    b.a = (i, \"p\", True, None)
+    b.u = [i]
+    b.t = (i, \"t\")
+    b.u = None
+    b.a = [s]
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = ir.find("@put_impl(").and_then(|i| ir[..i].rfind("define ")).unwrap_or_else(|| panic!("{ir}"));
+    let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
+    let calls = |cb: usize| body.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
+    let text = body.join("\n");
+    // 容器のリテラル 5 つ（`[s]` は部分が名前の `str` なので外す）
+    assert_eq!(calls(super::CB_TAGGED_OF), 5, "{text}");
+    // `"k"`・`"p"`・`"t"` は置き場へ。外れた道のハンドルの `str` は `CB_MAKE_STR_IC`
+    assert_eq!(calls(super::CB_STR_LIT_INTO), 3, "{text}");
+    // 外れた道の今までの格納（5 つ）と `[s]` の格納
+    assert_eq!(calls(super::CB_ASSIGN_ATTR_FRESH), 6, "{text}");
+}

@@ -1537,6 +1537,9 @@ pub struct ArRuntime {
     /// (置き場, 箇所のセル, 中身の番地, 長さ) → 文字列のリテラルを生成コードの `str` の置き場へ書く（箱は箇所ごと・スレッドごとに使い回す）。
     /// （実行時の欄 24・object_memory_plan.md 3-21 の ⅹ）
     pub str_lit_into: extern "C" fn(*mut u8, *mut u64, *const u8, i32),
+    /// (札つきの 2 語, 種類, 部分の並び, 部分の数, 並びの種類) → 数・真偽値・`None`・リテラルの `str` から `list` / タプル / `dict` を作って
+    /// 札つきの 2 語へ置く（置いたら 1）。（実行時の欄 25・object_memory_plan.md 3-21 の ⅻ）
+    pub tagged_of: extern "C" fn(*mut u64, i32, *const ArArg, i32, i32) -> i32,
 }
 
 /// 生成コードの `raise <値>` の箇所（実行時の欄 17 の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md

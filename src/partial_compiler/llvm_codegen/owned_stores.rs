@@ -279,35 +279,12 @@ impl<'a> GenCtx<'a> {
         into: MoveInto,
         fallback: impl FnOnce(&mut Self),
     ) {
-        use crate::interpreter::value::block;
         if self.terminated {
             return;
         }
         let (idx, offset) = loc;
-        let init_bit = block::init_bit(idx);
-        let (bchk, bword, bfast, bslow, bdone) =
-            (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        // 親の塊と子の番地がどちらも空でない
-        let (pnull, cnull, either) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
-        self.ec(&format!("{pnull} = icmp eq ptr {p}, null"));
-        self.ec(&format!("{cnull} = icmp eq ptr {blk}, null"));
-        self.ec(&format!("{either} = or i1 {pnull}, {cnull}"));
-        self.br_cond(&either, &bslow, &bchk);
-
-        // 不変の印が倒れ、欄の初期化の印が立っている
-        self.start_block(&bchk);
-        let flp = self.block_flags_ptr(p);
-        let (head, m, ok) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
-        self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
-        // LLVM の整数の定数は符号つきの 10 進で書く
-        self.ec(&format!("{m} = and i64 {head}, {}", (block::IMMUTABLE | init_bit) as i64));
-        self.ec(&format!("{ok} = icmp eq i64 {m}, {}", init_bit as i64));
-        self.br_cond(&ok, &bword, &bslow);
-
-        // 管理用の語に書き・読みの借用の印と共有中の印が無い
-        self.start_block(&bword);
-        let free = self.emit_unshared_free(p);
-        self.br_cond(&free, &bfast, &bslow);
+        let (bfast, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        self.emit_slot_writable_branch(p, idx, Some(blk), &bfast, &bslow);
 
         // 古い子と入れ替え、子の参照を欄へ移す（足さない）。古い子の参照を手放す
         self.start_block(&bfast);
@@ -339,6 +316,42 @@ impl<'a> GenCtx<'a> {
         self.br(&bdone);
 
         self.start_block(&bdone);
+    }
+
+    /// 親の塊 `p` の `idx` 番目の欄へ書いてよいなら `bfast`、ほかは `bslow` へ分かれるコードを出す（[`Self::emit_child_move_paths`] の条件）:
+    /// 親の塊（と値の番地 `value`）が空でなく、親の不変の印が倒れて欄の初期化の印が立ち、管理用の語に書き・読みの借用と共有中の印が無い。
+    pub(super) fn emit_slot_writable_branch(&mut self, p: &str, idx: usize, value: Option<&str>, bfast: &str, bslow: &str) {
+        use crate::interpreter::value::block;
+        let init_bit = block::init_bit(idx);
+        let (bchk, bword) = (self.fresh_blk(), self.fresh_blk());
+        // 親の塊と値の番地がどちらも空でない
+        let pnull = self.fresh_reg();
+        self.ec(&format!("{pnull} = icmp eq ptr {p}, null"));
+        let stop = match value {
+            Some(v) => {
+                let (cnull, either) = (self.fresh_reg(), self.fresh_reg());
+                self.ec(&format!("{cnull} = icmp eq ptr {v}, null"));
+                self.ec(&format!("{either} = or i1 {pnull}, {cnull}"));
+                either
+            }
+            None => pnull,
+        };
+        self.br_cond(&stop, bslow, &bchk);
+
+        // 不変の印が倒れ、欄の初期化の印が立っている
+        self.start_block(&bchk);
+        let flp = self.block_flags_ptr(p);
+        let (head, m, ok) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
+        // LLVM の整数の定数は符号つきの 10 進で書く
+        self.ec(&format!("{m} = and i64 {head}, {}", (block::IMMUTABLE | init_bit) as i64));
+        self.ec(&format!("{ok} = icmp eq i64 {m}, {}", init_bit as i64));
+        self.br_cond(&ok, &bword, bslow);
+
+        // 管理用の語に書き・読みの借用の印と共有中の印が無い
+        self.start_block(&bword);
+        let free = self.emit_unshared_free(p);
+        self.br_cond(&free, bfast, bslow);
     }
 
     /// 自由関数の直接呼び出しの引数 `args` のうち番地で持つ `mut` のローカルの名前（[`Self::forget_passed_children`] へ渡す）。

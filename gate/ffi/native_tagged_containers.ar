@@ -1,0 +1,15 @@
+# native_tagged_containers.ar — 札つきの欄へ容器のリテラルを番地で置く（object_memory_plan.md 3-21 の ⅻ）
+import test_modules.native_tagged_containers_module as m
+from ..lib.check import check_eq
+
+mut b = m.Bag(None, None, (0, ""), 0)
+check_eq(m.swap(b, 300), 300, "rounds")
+check_eq(b.a, {1: "one", 2: "two"}, "the last dict")
+check_eq(b.u, None, "the union field")
+check_eq(b.t, (299, "t"), "the tuple field")
+check_eq(m.swap(b, 1), 1, "one more round")
+check_eq([b.a, b.u, b.t], [{1: "one", 2: "two"}, None, (300, "t")], "after one round")
+m.edges(b, 3)
+check_eq([b.a, b.u], [(True, False, False), []], "bools and an empty list")
+let l = m.local_bag(7)
+check_eq([l.a, l.t], [{"x": 7}, (7, "local")], "a local receiver")

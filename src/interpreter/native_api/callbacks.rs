@@ -252,6 +252,7 @@ pub(crate) static RUNTIME: ArRuntime = ArRuntime {
     restricted_members: &crate::interpreter::value::RESTRICTED_MEMBERS,
     drop_tagged: ar_drop_tagged,
     str_lit_into: ar_str_lit_into,
+    tagged_of: ar_tagged_of,
 };
 
 #[cfg(test)]

@@ -1087,6 +1087,14 @@ temporary slot as tag `STR` + box pointer, a freshly built child as tag `INST` +
 children without the arena). Literal arguments for `str` fields and str-accepting tagged fields go through `STR_LIT_INTO`
 (`str_construct_arg`).
 
+**Container literals into tagged slots (3-21 ⅻ, `tagged_stores.rs` `gen_tagged_container_store`).** `obj.f = [..]` / `(..)` / `{..}` whose
+parts are numbers, bools, `None` or `str` literals, into a tagged field accepting the literal's type (`Any`; else the type built from
+the parts by `container_literal_ty`, inside a Union or equal to the field's own type such as `tuple[int, str]`): parts are evaluated
+first, then, if the parent slot is writable (`emit_slot_writable_branch`, the 3-10 ⅸ conditions), `str` literals go into temporary
+slots through `STR_LIT_INTO` and runtime entry 25 `TAGGED_OF(out, kind, parts, n, elem)` builds the container (same packing as
+`ar_make_seq_of` / `ar_make_dict_of`) into a 2-word temporary that generated code swaps into the field (`DROP_TAGGED` for the old
+value). Otherwise the evaluated parts build a handle container (`make_seq` / `make_dict`) for the old store.
+
 **Constructions appended by address (3-10 ⅴ, `expr/methods.rs`).** `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))` where the
 receiver's static type is `list[C]` (`NamedInstance` equal to the constructed class, `C` not in `copy_hook_classes`; `f` in `owned_ret_fns`
 with class `C`) — `mark_owned_append` marks the argument call before `gen_call` evaluates it, and `gen_call` keeps the result out of

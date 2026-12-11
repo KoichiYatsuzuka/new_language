@@ -776,6 +776,61 @@ pub(super) extern "C" fn ar_str_lit_into(slot: *mut u8, cell: *mut u64, ptr: *co
     drop(unsafe { std::ptr::replace(slot.cast::<StrSlot>(), Some(text)) });
 }
 
+/// 実行時の表の欄 25（object_memory_plan.md 3-21 の ⅻ）: 部分の並び `parts`（`n` 個）から `list`（`kind` 0・並びの種類 `elem`）・タプル（1）・
+/// `dict`（2・キーと値が交互・値の並びの種類 `elem`）を作り、札つきの 2 語 `out` へ置く（`out` が参照を持つ）。部分の種類は 1 = `int`・
+/// 2 = `float`（ビット）・3 = `bool`（0 / 1）・4 = `None`・5 = `str` の置き場の番地（箱を取り出して置き場を空にする）。作った値はハンドルの値と同じ
+/// （`ar_make_seq_of` / `ar_make_dict_of` と同じ並びの種類で詰める）。アリーナにもインタープリターの状態にも触らない。誤りが積まれていれば
+/// 何も置かずに 0（受け取った箱は捨てる）、置いたら 1。
+pub(super) extern "C" fn ar_tagged_of(out: *mut u64, kind: i32, parts: *const ArArg, n: i32, elem: i32) -> i32 {
+    // SAFETY: 生成コードが並べた `n` 個。
+    let parts = if n <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(parts, n as usize) } };
+    let value_of = |p: &ArArg| match p.kind {
+        1 => Some(Value::Int(p.a)),
+        2 => Some(Value::Float(f64::from_bits(p.a as u64))),
+        3 => Some(Value::Bool(p.a != 0)),
+        4 => Some(Value::None),
+        // SAFETY: 生成コードの `str` の置き場（8 バイト・8 バイト境界）。箱を取り出して置き場を空にする（参照はここへ移る）
+        5 => unsafe { std::ptr::replace(p.a as *mut StrSlot, None) }.map(Value::Str),
+        k => unreachable!("tagged_of: unknown part kind {k}"),
+    };
+    // 先に全部の部分を取り出す（途中で戻っても置き場に箱を残さない）
+    let items: Vec<Option<Value>> = parts.iter().map(value_of).collect();
+    if with_state(|s| s.borrow().error.is_some()) || items.iter().any(Option::is_none) {
+        // 誤りが積まれている（置き場が空なのも誤りが積まれて書かれなかったとき）: 取り出した箱は `items` と一緒に捨てる
+        return 0;
+    }
+    let items: Vec<Value> = items.into_iter().flatten().collect();
+    let elem = u8::try_from(elem).map_or(crate::ast::ListElemKind::Val, crate::ast::ListElemKind::from_u8);
+    let v = match kind {
+        0 => Value::List(crate::interpreter::ListRef::from_data(crate::interpreter::ListData::packed(items, elem))),
+        1 => Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(items))),
+        2 => {
+            let mut dict = DictData::new("Any".to_string(), "Any".to_string());
+            let mut it = items.into_iter();
+            while let (Some(k), Some(v)) = (it.next(), it.next()) {
+                // ⚠ `extern "C"` で `Result` を返せないので、誤りは積む（`ar_make_dict_of` と同じ・黙って捨てない）
+                if let Err(e) = crate::interpreter::Interpreter::dict_set_pure(&mut dict, k, v) {
+                    with_state(|s| {
+                        let mut st = s.borrow_mut();
+                        if st.error.is_none() {
+                            st.error.set(e);
+                        }
+                    });
+                    return 0;
+                }
+            }
+            if elem != crate::ast::ListElemKind::Val {
+                dict.pack_values(elem);
+            }
+            Value::Dict(crate::interpreter::DictRef::new(dict))
+        }
+        k => unreachable!("tagged_of: unknown container kind {k}"),
+    };
+    // SAFETY: 生成コードの 2 語の一時の置き場（8 バイト境界・空）
+    unsafe { crate::interpreter::value::write_tagged(out, v) };
+    1
+}
+
 /// field 153（object_memory_plan.md 3-13 の ⅱ）: ハンドル `h` の文字列を、参照の数を足さずに生成コードの `str` の置き場 `slot` へ写す（借りた値・
 /// 置き場は手放さない・ハンドルの欄が関数の終わりまで生かす）。誤りが積まれていれば空の置き場（箱の番地が空）。文字列でなければ `TypeError`
 /// と空の置き場（静的な型は `str`・黙って置き換えない）。

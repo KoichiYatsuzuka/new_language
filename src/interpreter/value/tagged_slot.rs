@@ -32,7 +32,7 @@ pub(crate) mod tag {
 /// # Safety
 /// `p` は 8 バイト境界の 2 語の空の欄（未初期化か、中身を捨てた）であること。
 #[inline]
-pub(super) unsafe fn write(p: *mut u64, v: Value) {
+pub(crate) unsafe fn write(p: *mut u64, v: Value) {
     // SAFETY: 呼ぶ側の約束。番地の値はビットのまま中身へ移す（参照は欄が持つ）
     unsafe {
         let body = p.add(1);

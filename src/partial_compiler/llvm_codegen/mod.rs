@@ -707,6 +707,8 @@ const CB_RESTRICTED_MEMBERS: usize = RT_BASE + 22; // 実行時の表（もと�
 const CB_DROP_TAGGED: usize = RT_BASE + 23; // 実行時の表（札つきの欄の前の値を捨てる・3-21 の ⅷ）
 /// 文字列のリテラルを `str` の置き場へ書く（箱は箇所ごとに使い回す・3-21 の ⅹ）
 const CB_STR_LIT_INTO: usize = RT_BASE + 24; // 実行時の表
+/// 数・真偽値・`None`・リテラルの `str` から `list` / タプル / `dict` を作って札つきの 2 語へ置く（3-21 の ⅻ）
+const CB_TAGGED_OF: usize = RT_BASE + 25; // 実行時の表
 /// `for x in <list[クラス]>` を要素を積まずに回る入口（object_memory_plan.md 3-1 の ⅱ の ⑤・`iter_begin_pinned`）
 const CB_ITER_BEGIN_PINNED: usize = 130;
 const CB_MAKE_SEQ_OF:       usize = 131;
@@ -963,6 +965,7 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_RERAISE          => ("void",   ""),
         CB_DROP_TAGGED      => ("void",   "i64, i64"),
         CB_STR_LIT_INTO     => ("void",   "ptr, ptr, ptr, i32"),
+        CB_TAGGED_OF        => ("i32",    "ptr, i32, ptr, i32, i32"),
         CB_END_HANDLING     => ("void",   ""),
         CB_PENDING_FLAG     => ("ptr",    ""),
         CB_CALL_METHOD_FAST_LIT => ("i64", "i32, i64, ptr, i32, i32, i32"),
@@ -983,9 +986,9 @@ fn module_header() -> &'static str {
 
 @CB = internal global ptr null
 
-; ArRuntime: 25 fields (the runtime table, object_memory_plan.md D-18 / 3-18: what can be served without the interpreter;
+; ArRuntime: 26 fields (the runtime table, object_memory_plan.md D-18 / 3-18: what can be served without the interpreter;
 ; fields 13, 14 and 22 are data pointers)
-%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
+%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
 
 @RT = internal global ptr null
 
