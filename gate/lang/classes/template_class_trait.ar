@@ -1,0 +1,48 @@
+# template_class_trait.ar — trait を実装するテンプレートクラスの値を、trait 型の変数・仮引数へ渡せる
+# （open_bugs.md の #7）
+#
+# 対になる禁止の形: template_class_trait_error.ar
+#
+# ⚠ 以前は `let s: Shape = G[int](1)` が `'s' is declared 'Shape' but initialized with 'G[int]'` の静的な誤りだった
+#   （型の照合が、テンプレートの具体化を展開器が置いた具体クラスへ引き直さなかった）。
+
+from ...lib.check import check_eq
+
+trait Shape:
+    fn area(self) -> int:
+        ...
+
+class G[T](Shape):
+    mut v: T
+    fn area(self) -> int:
+        return 7
+
+fn area_of(s: Shape) -> int:
+    return s.area()
+
+# ① 変数・仮引数・戻り値・容器の要素
+let s: Shape = G[int](1)
+check_eq(s.area(), 7, "template instance in a trait variable")
+check_eq(area_of(G[str]("a")), 7, "template instance as a trait argument")
+
+fn make() -> Shape:
+    return G[float](1.5)
+
+check_eq(make().area(), 7, "template instance returned as a trait")
+let shapes: list[Shape] = [G[int](1), G[str]("b")]
+check_eq(len(shapes), 2, "template instances in a list of the trait")
+
+# ② テンプレートの trait を、同じ型引数で実装したもの
+trait H[T]:
+    fn get(self) -> T:
+        ...
+
+class M[T](H[T]):
+    mut v: T
+    fn get(self) -> T:
+        return self.v
+
+let h: H[int] = M[int](5)
+check_eq(h.get(), 5, "template trait implemented by a template class")
+let hs: H[str] = M[str]("x")
+check_eq(hs.get(), "x", "template trait with str")

@@ -633,6 +633,19 @@ impl TypeChecker {
         if let InferredType::Intersection(isect_types) = arg_ty {
             return isect_types.iter().any(|it| self.type_matches_exact(it, expected));
         }
+        // テンプレートの具体化（`G[int]`）は、展開器が置いた普通のクラスとして基底の trait を見る
+        // （`instances_may_coincide` と同じ）。⚠ 以前は下の `NamedInstance` の腕にしか当たらず、`class G[T](Shape)` の
+        //   `G[int](1)` を `Shape` の変数・仮引数へ渡せなかった（open_bugs.md の #7）。
+        if let InferredType::GenericInstance { .. } = arg_ty {
+            if matches!(expected, InferredType::NamedInstance(_) | InferredType::GenericInstance { .. }) {
+                if let Some(cls) = self.registry.instance_class(&arg_ty.to_string()) {
+                    let named = InferredType::NamedInstance(cls.clone());
+                    if named != *arg_ty && self.type_matches_exact(&named, expected) {
+                        return true;
+                    }
+                }
+            }
+        }
         if let InferredType::NamedInstance(class_name) = arg_ty {
             let expected_name = expected.to_string();
             // ⚠⚠ **`__cast__[T]` を持つクラスの受理はここから消えた**（決定 D-7・タスク 4.3）。

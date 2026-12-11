@@ -1,0 +1,40 @@
+# template_class_trait_error.ar — テンプレートクラスの値を、実装していない trait・型引数の違う trait へは渡せない
+# （open_bugs.md の #7）
+#
+# 対になる正常系: template_class_trait.ar
+#
+# ⚠ #7 で、テンプレートの具体化を具体クラスへ引き直して基底の trait を見るようにした。引き直した後も、実装していない
+#   trait と、型引数の違う trait は今までどおり誤り。
+
+trait Shape:
+    fn area(self) -> int:
+        ...
+
+trait Other:
+    fn name(self) -> str:
+        ...
+
+class G[T](Shape):
+    mut v: T
+    fn area(self) -> int:
+        return 7
+
+trait H[T]:
+    fn get(self) -> T:
+        ...
+
+class M[T](H[T]):
+    mut v: T
+    fn get(self) -> T:
+        return self.v
+
+fn takes_other(o: Other) -> str:
+    return o.name()
+
+fn not_implemented() -> None:
+    let o: Other = G[int](1)                            # expect: static VarTypeMismatch
+    print(takes_other(G[int](1)))                       # expect: static CallArgTypeMismatch
+
+fn other_type_argument() -> None:
+    let h: H[str] = M[int](5)                           # expect: static VarTypeMismatch
+    print(h.get())
