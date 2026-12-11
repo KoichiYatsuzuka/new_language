@@ -54,3 +54,4 @@ examples/interop/cs_interop_test/obj/**/PublishOutputs.*.txt
 !examples/interop/newer_arc/newer.arc
 !examples/interop/older_arc/older.arc
 !examples/archived/*.arc
+docs/.obsidian
