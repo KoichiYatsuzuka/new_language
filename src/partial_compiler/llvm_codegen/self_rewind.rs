@@ -254,7 +254,7 @@ impl<'a> GenCtx<'a> {
         }
         self.loop_lazy_saves();
         for m in self.enclosing_marks() {
-            self.ec(&format!("store i8 1, ptr {}", m.dirty));
+            self.ec(&format!("store i8 1, ptr {}{}", m.dirty, m.tag));
         }
     }
 
@@ -271,8 +271,8 @@ impl<'a> GenCtx<'a> {
             return;
         }
         for m in self.enclosing_marks() {
-            if let Some(slot) = m.lazy {
-                self.ec(&format!("call void @_ar_lazy_save(ptr {slot})"));
+            if let Some(slot) = &m.lazy {
+                self.ec(&format!("call void @_ar_lazy_save(ptr {slot}){}", m.tag));
             }
         }
     }
@@ -284,14 +284,15 @@ impl<'a> GenCtx<'a> {
             return;
         }
         for m in self.enclosing_marks() {
-            let Some(slot) = m.lazy else { continue };
+            let Some(slot) = &m.lazy else { continue };
+            let tag = &m.tag;
             let (old, next, none, pick) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
-            self.ec(&format!("{old} = load volatile i64, ptr {slot}, align 8"));
+            self.ec(&format!("{old} = load volatile i64, ptr {slot}, align 8{tag}"));
             // 置き場が -1 か（`sr_note_save` と同じく全部の bit を反して 0 と比べる）
-            self.ec(&format!("{next} = xor i64 {old}, -1"));
-            self.ec(&format!("{none} = icmp eq i64 {next}, 0"));
-            self.ec(&format!("{pick} = select i1 {none}, i64 {save}, i64 {old}"));
-            self.ec(&format!("store volatile i64 {pick}, ptr {slot}, align 8"));
+            self.ec(&format!("{next} = xor i64 {old}, -1{tag}"));
+            self.ec(&format!("{none} = icmp eq i64 {next}, 0{tag}"));
+            self.ec(&format!("{pick} = select i1 {none}, i64 {save}, i64 {old}{tag}"));
+            self.ec(&format!("store volatile i64 {pick}, ptr {slot}, align 8{tag}"));
         }
     }
 
@@ -317,11 +318,11 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{null} = icmp eq ptr {blk}, null"));
         self.ec(&format!("{bit} = zext i1 {null} to i8"));
         for m in marks {
-            let d = m.dirty;
+            let (d, tag) = (m.dirty, m.tag);
             let (old, new) = (self.fresh_reg(), self.fresh_reg());
-            self.ec(&format!("{old} = load i8, ptr {d}"));
-            self.ec(&format!("{new} = or i8 {old}, {bit}"));
-            self.ec(&format!("store i8 {new}, ptr {d}"));
+            self.ec(&format!("{old} = load i8, ptr {d}{tag}"));
+            self.ec(&format!("{new} = or i8 {old}, {bit}{tag}"));
+            self.ec(&format!("store i8 {new}, ptr {d}{tag}"));
         }
     }
 

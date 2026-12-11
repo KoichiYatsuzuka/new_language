@@ -1186,10 +1186,13 @@ enum CallSave {
 /// - `lazy`: 保存点を遅らせて取るループの `i64` の置き場（3-14 の ⅶ）。ループに入るたびに -1 にし、本体の積む箇所の前で -1 なら保存点を
 ///   取って書き（`@_ar_lazy_save`）、本体で取ったほかの保存点も -1 なら書く。戻り口（見出し）はここまで巻き戻す。`None` はループに入る所で
 ///   保存点を取るループ（見出しが積む `CB_ITER_NEXT_AT` の `for`・条件が積む `while`）
+/// - `tag`: 本体に出した印と置き場の行の行末（` ; lmN`）。周ごとに巻き戻さずに終わったループ（本体が積まなかった）は、
+///   これらの行を消す（[`GenCtx::gen_loop_body`]）。⚠ 消さないと、-1 にしていない置き場を `@_ar_lazy_save` が読む
 #[derive(Clone)]
 struct LoopMark {
     dirty: String,
     lazy: Option<String>,
+    tag: String,
 }
 
 struct GenCtx<'a> {

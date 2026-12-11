@@ -1228,8 +1228,8 @@ fn nested(let n: int) -> int:
     let compact = format!(", i32 {}", super::CB_COMPACT_MANY);
     for m in &marks {
         let slot = m.split(' ').next().expect("name");
-        // 積む箇所（タプルを作る）の前で、内と外のどちらの印も立てる
-        assert!(body.iter().any(|l| *l == format!("store i8 1, ptr {slot}")), "{slot} is set:\n{}", body.join("\n"));
+        // 積む箇所（タプルを作る）の前で、内と外のどちらの印も立てる（行末はループの印の行の目印 ` ; lmN`）
+        assert!(body.iter().any(|l| l.starts_with(&format!("store i8 1, ptr {slot} ; lm"))), "{slot} is set:\n{}", body.join("\n"));
         // 戻り口: 印を読んで分かれ、巻き戻す道で 0 に戻してから `CB_COMPACT_MANY`
         let load = body.iter().position(|l| l.ends_with(&format!("= load i8, ptr {slot}"))).unwrap_or_else(|| panic!("{slot} is read"));
         let reset = body[load..].iter().position(|l| *l == format!("store i8 0, ptr {slot}")).expect("reset") + load;
@@ -4049,4 +4049,72 @@ fn pick(let k: int) -> int:
     let line = |g: &str| ir.lines().find(|l| l.starts_with(&format!("{g} ="))).unwrap_or_else(|| panic!("{g} in {ir}")).to_string();
     assert!(line("@_cd2").contains("ptr @_cds2, ptr @_cda2, i64 4, i64 0 }"), "{}", line("@_cd2"));
     assert!(!ir.lines().any(|l| l.starts_with("@_cd3 =")), "Tagged has no descriptor");
+}
+
+/// 周ごとに巻き戻さずに終わったループ（本体が積まない・写しは呼び出しの後で巻き戻す）は、本体に出した印と遅らせた保存点の行を
+/// 消す（object_memory_plan.md 3-14 の ⅶ の直し）。⚠ 以前は残り、-1 にしていない置き場を `@_ar_lazy_save` が読んでいた。
+/// 遅らせて取る置き場を読むなら、その関数の中で必ず -1 にしている。
+#[test]
+fn loops_without_rewinds_drop_their_marks() {
+    let src = "\
+class Box:
+    mut items: list[int]
+
+    fn count_after(let self, mut other: Box) -> int:
+        other.items.append(1)
+        return len(self.items)
+
+fn first_after(let xs: list[int], mut ys: list[int]) -> int:
+    ys.append(7)
+    return len(xs)
+
+fn copies(mut b: Box, let n: int) -> int:
+    mut acc = 0
+    mut i = 0
+    while i < n:
+        acc += b.count_after(b)
+        i += 1
+    return acc
+
+fn params(mut xs: list[int], let n: int) -> int:
+    mut acc = 0
+    for i in range(n):
+        acc += first_after(xs, xs)
+    return acc
+
+fn texts(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        for j in range(i):
+            if j % 2 == 1:
+                total += len(str(i * 100 + j))
+    return total
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<&str> {
+        let start = ir.find(&format!("define internal i64 @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect()
+    };
+    // 写すだけのループは巻き戻さないので、置き場と印に触る行は無い（宣言だけ）
+    for f in ["copies", "params"] {
+        let uses: Vec<&str> = body(f).into_iter().filter(|l| (l.contains("%_ls") || l.contains("%_ld")) && !l.contains("alloca")).collect();
+        assert!(uses.is_empty(), "{f}: {uses:?}");
+    }
+    // 積むループは遅らせて取る置き場を -1 にしてから使う
+    let t = body("texts");
+    assert!(t.iter().any(|l| l.contains("call void @_ar_lazy_save(ptr %_ls")), "texts takes its save point lazily");
+    assert!(t.iter().any(|l| l.contains("store volatile i64 -1, ptr %_ls")), "texts resets its slot");
+    // どの関数でも、読む置き場は -1 にしている
+    for def in ir.split("\ndefine ").skip(1) {
+        let lines: Vec<&str> = def.lines().take_while(|l| *l != "}").collect();
+        for l in lines.iter().filter(|l| l.contains("@_ar_lazy_save(ptr %_ls")) {
+            let slot = l.split("ptr ").nth(1).and_then(|s| s.split(')').next()).expect("slot");
+            let reset = format!("store volatile i64 -1, ptr {slot},");
+            assert!(lines.iter().any(|x| x.contains(&reset)), "{slot} is read without being reset in {}", lines[0]);
+        }
+    }
 }

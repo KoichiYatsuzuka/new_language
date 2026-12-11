@@ -2475,7 +2475,11 @@ impl<'a> GenCtx<'a> {
             self.ea(&format!("{d} = alloca i8, align 1"));
             d
         });
-        self.loop_dirty.push(dirty.clone().map(|d| LoopMark { dirty: d, lazy: lazy_slot.clone() }));
+        let tag = format!(" ; lm{}", self.reg);
+        self.reg += 1;
+        self.loop_dirty.push(dirty.clone().map(|d| LoopMark { dirty: d, lazy: lazy_slot.clone(), tag: tag.clone() }));
+        // 本体に出した印の行の始まり（巻き戻さずに終わったら、ここから後の `tag` の行を消す）
+        let marks_from = self.code_buf.len();
         self.loop_try_depth.push(self.try_stack.len());
         self.loop_owned_depth.push(self.owned_scopes.len());
         head(self);
@@ -2577,6 +2581,10 @@ impl<'a> GenCtx<'a> {
             }
             self.br(&b_next);
             self.start_block(&b_next);
+        } else if dirty.is_some() {
+            // 周ごとに巻き戻さないループ: 本体に出した印と遅らせた保存点の行は要らない（置き場を -1 にもしていない）
+            let tail = self.code_buf.split_off(marks_from);
+            self.code_buf.extend(tail.split_inclusive('\n').filter(|l| !l.trim_end().ends_with(tag.as_str())));
         }
         self.br(header);
     }
