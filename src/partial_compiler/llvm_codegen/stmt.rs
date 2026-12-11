@@ -1818,12 +1818,39 @@ impl<'a> GenCtx<'a> {
     /// `for` の見出しが読む保存点の置き場を作り、ループに入るたびに -1（巻き戻さない）にする（7-15）。ループの本体が値を
     /// 積み、周の終わりに残す値が無ければ、`gen_loop_body` がループに入る所で保存点を書く。⚠ `loop_pre_pos` より前に呼ぶ
     /// （保存点の書き込みは -1 の後に差し込まれる）。
+    /// 置き場と対の印 [`fuse_dirty`]（`i8`・周で積んだか・3-14 の ⅵ）も作る: 並びを読む見出し（[`Self::emit_fused_rewind`]）は、印が
+    /// 立っている周だけ巻き戻す。
     pub(super) fn new_loop_fuse_slot(&mut self) -> String {
         let slot = format!("%_itsave{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{slot} = alloca i64, align 8"));
+        self.ea(&format!("{} = alloca i8, align 1", fuse_dirty(&slot)));
         self.ec(&format!("store i64 -1, ptr {slot}"));
+        self.ec(&format!("store i8 0, ptr {}", fuse_dirty(&slot)));
         slot
+    }
+
+    /// 並びを読む `for` の見出しの巻き戻し（7-15）: 置き場 `fuse` が保存点（0 以上）で、この周で積んだ（印 [`fuse_dirty`] が立っている・
+    /// 3-14 の ⅵ）なら、印を下ろして保存点まで巻き戻す。⚠ 以前は保存点があれば周ごとに `CB_ARENA_COMPACT` を呼び、遅い道や誤りの道でだけ
+    /// 積むループ（gate/ffi/native_try.ar の many）でも毎周払っていた。
+    pub(super) fn emit_fused_rewind(&mut self, fuse: &str) {
+        let (b_mark, b_rewind, b_done) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let save = self.fresh_reg();
+        self.ec(&format!("{save} = load i64, ptr {fuse}"));
+        let taken = self.fresh_reg();
+        self.ec(&format!("{taken} = icmp sge i64 {save}, 0"));
+        self.br_cond(&taken, &b_mark, &b_done);
+        self.start_block(&b_mark);
+        let dirty = fuse_dirty(fuse);
+        let (d, pushed) = (self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{d} = load i8, ptr {dirty}"));
+        self.ec(&format!("{pushed} = icmp ne i8 {d}, 0"));
+        self.br_cond(&pushed, &b_rewind, &b_done);
+        self.start_block(&b_rewind);
+        self.ec(&format!("store i8 0, ptr {dirty}"));
+        self.call_cb(CB_ARENA_COMPACT, &["i64 0".to_string(), format!("i64 {save}")]);
+        self.br(&b_done);
+        self.start_block(&b_done);
     }
 
     /// `for` の見出しの取り出し（7-15）: 置き場の保存点（-1 なら巻き戻さない）まで巻き戻してから次の要素（`CB_ITER_NEXT_AT`）。
@@ -1913,8 +1940,8 @@ impl<'a> GenCtx<'a> {
     /// ⚠ 並びの道は周ごとに積まれた誤りを見ない（`for i in range(..)` のカウンタのループ・`while` と同じ）。誤りの後の
     ///   コールバックは何もせず、番地を取るコールバックは空を返すので、残りの周は何も書かずに回り切る。
     pub(super) fn emit_for_next(&mut self, fl: &ForLoop, fuse: &str, tgt_al: &str, exit: &str) {
-        let (b_run, b_rewind, b_check, b_get, b_one, b_body) =
-            (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let (b_run, b_check, b_get, b_one, b_body) =
+            (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
         let n = self.fresh_reg();
         self.ec(&format!("{n} = load i64, ptr {}", fl.rlen_al));
         let is_run = self.fresh_reg();
@@ -1922,13 +1949,7 @@ impl<'a> GenCtx<'a> {
         self.br_cond(&is_run, &b_run, &b_one);
 
         self.start_block(&b_run);
-        let save = self.fresh_reg();
-        self.ec(&format!("{save} = load i64, ptr {fuse}"));
-        let rewind = self.fresh_reg();
-        self.ec(&format!("{rewind} = icmp sge i64 {save}, 0"));
-        self.br_cond(&rewind, &b_rewind, &b_check);
-        self.start_block(&b_rewind);
-        self.call_cb(CB_ARENA_COMPACT, &["i64 0".to_string(), format!("i64 {save}")]);
+        self.emit_fused_rewind(fuse);
         self.br(&b_check);
         self.start_block(&b_check);
         let i = self.fresh_reg();
@@ -2423,8 +2444,12 @@ impl<'a> GenCtx<'a> {
         // 周ごとに巻き戻すか: 下の巻き戻しの条件のうち、本体を出す前に分かるもの（積む箇所が増えたかは本体の後）
         let rewinds = pre_pos.is_some() && !self.typed_mode;
         self.loop_stack.push((latch.clone(), exit.to_string(), rewinds));
-        // 周で積んだかの印（3-14 の ⅳ）。ループに入る直前（保存点の後）に 0 にし、積む箇所が 1 にする
+        // 周で積んだかの印（3-14 の ⅳ）。ループに入る直前（保存点の後）に 0 にし、積む箇所が 1 にする。見出しが巻き戻しを
+        // 受け持てるループは、見出しが読む置き場と対の印を使う（3-14 の ⅵ）
         let dirty = rewinds.then(|| {
+            if let Some(f) = &fuse {
+                return fuse_dirty(f);
+            }
             let d = format!("%_ld{}", self.reg);
             self.reg += 1;
             self.ea(&format!("{d} = alloca i8, align 1"));
@@ -2465,6 +2490,7 @@ impl<'a> GenCtx<'a> {
             // 見出しを通らないので、今までどおり最後の周の値を残す。
             if let (true, Some(slot)) = (live.is_empty(), &fuse) {
                 self.ec(&format!("store i64 {save}, ptr {slot}"));
+                self.ec(&format!("store i8 0, ptr {}", fuse_dirty(slot)));
                 self.code_buf.push_str(&tail);
                 self.br(header);
                 return;
@@ -2546,6 +2572,13 @@ impl<'a> GenCtx<'a> {
 
     // ── Emit a complete function into fn_defs ─────────────────────────────────
 
+}
+
+/// `for` の見出しの置き場 `slot`（[`GenCtx::new_loop_fuse_slot`]）と対の、周で積んだかの印の名前（3-14 の ⅵ）。
+///
+/// 例: `fuse_dirty("%_itsave20")` → `"%_itsave20d"`
+pub(super) fn fuse_dirty(slot: &str) -> String {
+    format!("{slot}d")
 }
 
 /// 属性の代入先を `(オブジェクト, trait 名, 属性名)` に分ける。

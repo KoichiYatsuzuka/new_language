@@ -65,6 +65,7 @@ native gate/ffi/test_modules/native_spec_module.ar
 native gate/ffi/test_modules/native_field_compound_module.ar
 native gate/ffi/test_modules/native_field_read_module.ar
 native gate/ffi/test_modules/native_float_call_lifetime_module.ar
+native gate/ffi/test_modules/native_fused_rewind_module.ar
 native gate/ffi/test_modules/native_globals_module.ar
 native gate/ffi/test_modules/native_identity_module.ar
 native gate/ffi/test_modules/native_int_overflow_module.ar

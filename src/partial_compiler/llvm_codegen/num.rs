@@ -917,14 +917,8 @@ impl<'a> GenCtx<'a> {
 
     /// [`Self::emit_num_for_next`] の、1 周に `targets.len()` 個ずつ取る版。
     pub(super) fn emit_run_next(&mut self, fl: &NumForLoop, fuse: &str, targets: &[(&str, Ty)], exit: &str) {
-        let (b_rewind, b_check, b_get) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        let save = self.fresh_reg();
-        self.ec(&format!("{save} = load i64, ptr {fuse}"));
-        let rewind = self.fresh_reg();
-        self.ec(&format!("{rewind} = icmp sge i64 {save}, 0"));
-        self.br_cond(&rewind, &b_rewind, &b_check);
-        self.start_block(&b_rewind);
-        self.call_cb(CB_ARENA_COMPACT, &["i64 0".to_string(), format!("i64 {save}")]);
+        let (b_check, b_get) = (self.fresh_blk(), self.fresh_blk());
+        self.emit_fused_rewind(fuse);
         self.br(&b_check);
         self.start_block(&b_check);
         let (i, n) = (self.fresh_reg(), self.fresh_reg());

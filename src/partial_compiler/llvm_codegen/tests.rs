@@ -3838,6 +3838,50 @@ fn kept(let xs: list[str]) -> list[str]:
     assert_eq!((calls(super::CB_ITER_BEGIN_NUM), calls(super::CB_ITER_BEGIN)), (0, 1), "{body}");
 }
 
+/// 並びを読む `for` の見出し（数の並び・ハンドルの並び）は、積んだ周だけ巻き戻す（object_memory_plan.md 3-14 の ⅵ）: 見出しの
+/// `CB_ARENA_COMPACT` の前で置き場と対の印 `%_itsaveNd` を読み、ループに入る所（保存点を置き場へ書く所）で印を 0 にする。
+#[test]
+fn fused_loop_headers_rewind_only_after_a_push() {
+    let src = "\
+fn rare_text(let xs: list[int]) -> int:
+    mut total = 0
+    for v in xs:
+        if v % 100 == 0:
+            total += len(str(v))
+        else:
+            total += 1
+    return total
+
+fn rare_rows(let rows: list[list[int]]) -> int:
+    mut total = 0
+    for row in rows:
+        if len(row) > 2:
+            total += len(str(row[0]))
+    return total
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    for f in ["rare_text", "rare_rows"] {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        let lines: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
+        let compact = format!("i32 0, i32 {}", super::CB_ARENA_COMPACT);
+        let at = lines.iter().position(|l| l.ends_with(&compact)).unwrap_or_else(|| panic!("{f}: the header rewinds"));
+        // 巻き戻しのブロックは印を下ろしてから呼ぶ。その前のブロックが印を読む
+        let mark = lines[..at].iter().rev().find(|l| l.contains("ptr %_itsave") && l.trim_start().starts_with("store i8 0"));
+        assert!(mark.is_some(), "{f}: the mark is cleared before the rewind: {lines:?}");
+        assert!(lines[..at].iter().any(|l| l.contains("= load i8, ptr %_itsave")), "{f}: the header reads the mark");
+        // ループに入る所: 保存点を置き場へ書き、印を 0 にする
+        let entry = lines.iter().position(|l| l.trim_start().starts_with("store i64 %_r") && l.contains(", ptr %_itsave"));
+        let entry = entry.unwrap_or_else(|| panic!("{f}: the save point goes into the slot"));
+        assert!(lines[entry + 1].trim_start().starts_with("store i8 0, ptr %_itsave"), "{f}: {:?}", &lines[entry..entry + 2]);
+        // 積む箇所（`str(..)`）は印を立てる
+        assert!(lines.iter().any(|l| l.trim_start().starts_with("store i8 1, ptr %_itsave")), "{f}: a push sets the mark");
+    }
+}
+
 fn body_start(ir: &str, f: &str) -> Option<usize> {
     let def = |v: &str| {
         let mut at = 0;

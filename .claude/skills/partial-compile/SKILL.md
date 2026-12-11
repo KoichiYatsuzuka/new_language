@@ -785,6 +785,10 @@ when it is set. A body that pushes only on fallback paths no longer pays the cal
 rewinding (no push site, or the fused `CB_ITER_NEXT_AT` form) are dead stores LLVM removes. Pushes `push_sites` stops counting
 (fallback regions, copy callbacks) still set the mark — at worst the old per-round rewind. Gate: −20k of 200k `COMPACT_MANY`
 (the rest are real pushes: discarded constructions, VM-boundary calls, calls of functions that may push — the caller cannot tell).
+Fused headers honour the mark too (3-14 ⅵ): `new_loop_fuse_slot` also allocates the loop's mark `%_itsaveNd` (`fuse_dirty`), which
+`gen_loop_body` uses as the loop's dirty mark; the run-reading headers (`emit_for_next`'s run branch, `emit_run_next`) call
+`emit_fused_rewind`, which compacts only when the slot holds a save point **and** the mark is set. The one-by-one
+`CB_ITER_NEXT_AT` header still passes the save point (fetch and rewind are one callback).
 
 **Calls inside a rewinding loop (object_memory_plan.md 3-1 ⅴ ③).** `loop_stack` entries carry a third field: whether the
 loop rewinds every round (`pre_pos` reachable, not a typed variant). In such a loop body, a direct call (`call_impl`) to a

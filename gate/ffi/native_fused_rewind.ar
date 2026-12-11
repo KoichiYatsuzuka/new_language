@@ -1,0 +1,18 @@
+# native_fused_rewind.ar — 並びを読む `for` の見出しは、積んだ周だけ巻き戻す（object_memory_plan.md 3-14 の ⅵ）
+import test_modules.native_fused_rewind_module as m
+from ..lib.check import check_eq
+
+check_eq(m.rare_raise(2000, ["a", "bb", "c"]), 1000 * 3 + 1000 * (1 + 30), "an inner str loop raising on some rounds")
+check_eq(m.rare_raise(1, ["a"]), 1, "no round raises")
+mut xs: list[int] = []
+for i in range(1000):
+    xs.append(i)
+check_eq(m.rare_text(xs), 990 + 1 + 3 * 9, "a number loop making a str on some rounds")
+mut rows: list[list[int]] = []
+for i in range(300):
+    if i % 10 == 0:
+        rows.append([i * 7, 1, 2])
+    else:
+        rows.append([i])
+check_eq(m.rare_rows(rows), 372, "a handle loop making a str on some rounds")
+check_eq(m.rare_pairs([5, 6, 7, 8, 9, 10, 11]), 1 + 6 + 7 + 2 + 9 + 10 + 2, "enumerate over numbers")
