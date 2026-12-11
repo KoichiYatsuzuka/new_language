@@ -7,7 +7,7 @@
 use crate::ast::{
     BinOp, Expr, Resolution,
 };
-use crate::interpreter::{FastBuiltin, FastMethod, Value};
+use crate::interpreter::{FastMethod, Value};
 
 use crate::vm::op::{Op, Operand};
 use super::*;
@@ -182,8 +182,10 @@ impl Compiler {
             // ⚠⚠ **どの記憶域の腕よりも先に置く**（セル・`Resolution::Local`・`slots` のどれに当たっても、
             //    読むのは書かれていない枠か前の周回の値で、黙って `None` / 古い値になる）。
             //    注釈は**ヒントであって意味論ではない**（B4 の腕と同じ理由）。
+            // 読むのはブロックの外の束縛（組み込み・大域）。呼び出しの腕（`Call`）と同じ（open_bugs.md の #9）。外側にも
+            // 束縛が無ければ `LoadGlobal` が実行時に `NameError` にする（型検査が先に静的な誤りにする）。
             Expr::Ident { name, .. } if self.is_unbound_local(name) => {
-                self.emit_unbound_local(name);
+                self.emit_callee_load(name);
             }
             // **セル変数**の読み（#27-d 段階 2b）。slot を持たないので slot 系より先に判定する。
             Expr::Ident { name, .. } if self.cells.contains_key(name) => {
@@ -481,55 +483,33 @@ impl Compiler {
                     return Some(()); // メソッド呼び出しは span 不要
                 }
                 let site = self.add_span(span); // 関数呼び出しはトレースバック用の呼び出し位置を記録
-                // 見えていない名前を呼ぶ（R-1）。呼び出し先は引数より先に読むので、ここで落とす。
+                // 見えていない名前を呼ぶ（R-1）: ブロックの外の束縛（組み込み・大域）を呼ぶ（open_bugs.md の #9）。
+                // `fn f():` の中の `if True: fn float(..)` の後の `float(1)` は組み込みの `float`（型検査も組み込みと見る）。
+                // ⚠ 枠（`slots` / `cells`）は見ない。枠にはブロックの中の値が残っている（`Resolution` も見ない: 本体の直下の
+                //   宣言より前の読みは、リゾルバが `Local` を付ける）。
+                // ⚠ 以前はここで `NameError` にしていた（関数の中だけ。最上位はスコープを積むので組み込みに落ちた）。
+                //   外側にも束縛が無ければ、`LoadGlobal` が実行時に `NameError` にする（型検査が先に静的な誤りにする）。
                 if let Expr::Ident { name, .. } = func.as_ref() {
                     if self.is_unbound_local(name) {
-                        self.emit_unbound_local(name);
-                        return Some(());
+                        if is_vm_builtin(name) {
+                            return self.compile_vm_builtin_call(name, args, site, *node_id);
+                        }
+                        if let Some(id) = self.type_conversion(name, args) {
+                            let ni = self.add_name(name);
+                            let (mask, kw) = self.compile_call_args(args, Some(*node_id))?;
+                            Self::no_kw(kw)?;
+                            let mask = mask | self.disjoint_info_bit(args.len(), *node_id);
+                            self.emit(Op::CallType(id, ni, mask, site, *node_id));
+                            return Some(());
+                        }
+                        return self.compile_global_call(name, func.node_id().unwrap_or(0), args, site, *node_id);
                     }
                 }
                 if let Expr::Ident { name, res: Resolution::Unresolved, .. } = func.as_ref() {
                     // ── VM 対応組み込み（print/range/len）── 評価済み引数で直接呼ぶ。
                     // ローカル slot に同名（シャドウ）がなければ組み込みとして扱う。
                     if is_vm_builtin(name) && !self.slots.contains_key(name) {
-                        // 引数が局所変数かリテラル 1 つなら、積まずに借りて計算する（speed_plan.md 3-3）
-                        let id = FastBuiltin::from_name(name);
-                        if let (true, [crate::ast::CallArg::Positional(x)]) = (id != FastBuiltin::Other, &args[..]) {
-                            if let Some(at) = self.direct_operand(x) {
-                                let ni = self.add_name(name);
-                                self.emit(Op::CallBuiltin1(id, at, ni));
-                                return Some(());
-                            }
-                        }
-                        // 組み込みは mut_mask 不要。
-                        // 組み込みは `mut` ポインタ引数を取らないので書き戻し記録は不要（#48）。
-                        let (_, kw) = self.compile_call_args(args, None)?;
-                        let ni = self.add_name(name);
-                        match kw {
-                            None => {
-                                let id = FastBuiltin::from_name(name);
-                                self.emit(Op::CallBuiltin(ni, args.len() as u16, id));
-                            }
-                            // 名前付き引数（#27-c）。解釈を確認済みの組み込みだけ引数名ごと運ぶ。
-                            // それ以外は `eval_builtin_evaled` が名前を受け取れないので bail。
-                            Some(arg_names) if VM_BUILTIN_KW_NAMES.contains(&name.as_str()) => {
-                                let i = u32::try_from(self.chunk.kw_calls.len()).ok()?;
-                                self.chunk.kw_calls.push(crate::vm::chunk::KwCall {
-                                    argc: u16::try_from(args.len()).ok()?,
-                                    mut_mask: 0, // 組み込みは mut 引数を取らない
-                                    name_idx: ni,
-                                    span_idx: site,
-                                    node_id: *node_id,
-                                    arg_names,
-                                    plan: Default::default(),
-                                });
-                                self.emit(Op::CallBuiltinKw(i));
-                            }
-                            Some(_) => {
-                                bail("call-arg", None);
-                                return None;
-                            }
-                        }
+                        self.compile_vm_builtin_call(name, args, site, *node_id)?;
                     } else if let Some(&ci) = self.cells.get(name) {
                         // ⚠⚠ **捕捉変数（セル）が関数値を保持している場合**（A7-b）。
                         //    ここが無かったため `f(x)` が下の `emit_callee_load` へ落ち、

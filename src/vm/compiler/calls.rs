@@ -333,6 +333,49 @@ impl Compiler {
     /// 型の名前の 1 引数の呼び出し（`Op::CallType`）にできる形なら、その番号（speed_plan.md 2-13）。`name` は局所に束縛の無い
     /// 自由な名前であること（大域の束縛は実行時に見る）。
     /// ⚠ デバッガの REPL は停止したスコープの名前を引くので、今までの `LoadName` ＋ `Call` のまま。
+    /// VM 対応の組み込み（`is_vm_builtin`: print / range / len …）を、評価済みの引数で直接呼ぶ。
+    /// 局所の枠に同じ名前が無い呼び出しと、見えていない名前（ブロックの外の組み込み・open_bugs.md の #9）の呼び出しが使う。
+    pub(super) fn compile_vm_builtin_call(&mut self, name: &str, args: &[CallArg], site: u32, node_id: u32) -> Option<()> {
+        // 引数が局所変数かリテラル 1 つなら、積まずに借りて計算する（speed_plan.md 3-3）
+        let id = FastBuiltin::from_name(name);
+        if let (true, [CallArg::Positional(x)]) = (id != FastBuiltin::Other, args) {
+            if let Some(at) = self.direct_operand(x) {
+                let ni = self.add_name(name);
+                self.emit(Op::CallBuiltin1(id, at, ni));
+                return Some(());
+            }
+        }
+        // 組み込みは mut_mask 不要。
+        // 組み込みは `mut` ポインタ引数を取らないので書き戻し記録は不要（#48）。
+        let (_, kw) = self.compile_call_args(args, None)?;
+        let ni = self.add_name(name);
+        match kw {
+            None => {
+                self.emit(Op::CallBuiltin(ni, args.len() as u16, id));
+            }
+            // 名前付き引数（#27-c）。解釈を確認済みの組み込みだけ引数名ごと運ぶ。
+            // それ以外は `eval_builtin_evaled` が名前を受け取れないので bail。
+            Some(arg_names) if VM_BUILTIN_KW_NAMES.contains(&name) => {
+                let i = u32::try_from(self.chunk.kw_calls.len()).ok()?;
+                self.chunk.kw_calls.push(crate::vm::chunk::KwCall {
+                    argc: u16::try_from(args.len()).ok()?,
+                    mut_mask: 0, // 組み込みは mut 引数を取らない
+                    name_idx: ni,
+                    span_idx: site,
+                    node_id,
+                    arg_names,
+                    plan: Default::default(),
+                });
+                self.emit(Op::CallBuiltinKw(i));
+            }
+            Some(_) => {
+                bail("call-arg", None);
+                return None;
+            }
+        }
+        Some(())
+    }
+
     pub(super) fn type_conversion(&self, name: &str, args: &[CallArg]) -> Option<FastBuiltin> {
         let id = FastBuiltin::from_name(name);
         (id.is_type() && matches!(args, [CallArg::Positional(_)]) && !self.mode.is_debug_repl()).then_some(id)

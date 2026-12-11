@@ -1,0 +1,70 @@
+# block_fn_shadow_outer.ar — 関数の中のブロックで組み込み・大域と同じ名前の `fn` を定義しても、ブロックの外では外側の
+# 束縛（組み込み・大域）を呼ぶ（open_bugs.md の #9）
+#
+# 束縛はブロックスコープなので、ブロックの中の `fn float` はブロックを抜けると見えない。宣言より前からも見えない。
+# 型検査はそこを組み込み（大域）と見て通す。
+# ⚠ 以前は関数の中だけ、VM のコンパイラが「本体が宣言する名前のうち見えていないもの」を一律に `NameError` にし、
+#   組み込み・大域へ落ちなかった（最上位はスコープを積むので落ちていた）。
+from ...lib.check import check_eq
+
+fn helper() -> str:
+    return "global"
+
+# 型の変換（`float(x)` は `CallType`）
+fn after_block_float() -> list[Any]:
+    mut out: list[Any] = []
+    if True:
+        fn float(let x: int) -> int:
+            return x * 10
+        out.append(float(2))
+    out.append(float(1))
+    return out
+
+# VM が直接呼ぶ組み込み（`len` は `CallBuiltin`）
+fn after_block_len() -> list[int]:
+    mut out: list[int] = []
+    for i in [0, 1]:
+        let k = 100 + i
+        fn len(let xs: list[int]) -> int:
+            return k
+        out.append(len([1]))
+    out.append(len([1, 2, 3]))
+    return out
+
+# 大域の関数
+fn after_block_global() -> list[str]:
+    mut out: list[str] = []
+    if True:
+        fn helper() -> str:
+            return "inner"
+        out.append(helper())
+    out.append(helper())
+    return out
+
+# 本体の直下の宣言より前（リゾルバは本体の直下の名前を関数の全体で局所と見る）
+fn before_declaration() -> list[Any]:
+    let x = float(3)
+    fn float(let v: int) -> int:
+        return v * 10
+    return [x, float(3)]
+
+# 値として読む
+fn read_as_value() -> float:
+    if True:
+        fn float(let x: int) -> int:
+            return 0
+    let conv = float
+    return conv(2)
+
+check_eq(after_block_float(), [20, 1.0], "float after the block is the built-in")
+check_eq(after_block_len(), [100, 101, 3], "len after the loop is the built-in")
+check_eq(after_block_global(), ["inner", "global"], "helper after the block is the global function")
+check_eq(before_declaration(), [3.0, 30], "float before the declaration is the built-in")
+check_eq(read_as_value(), 2.0, "float read as a value after the block is the built-in")
+
+# 最上位も同じ（前から通っていた）
+if True:
+    fn abs(let x: int) -> int:
+        return 99
+    check_eq(abs(-1), 99, "top level: inside the block")
+check_eq(abs(-1), 1, "top level: after the block")
