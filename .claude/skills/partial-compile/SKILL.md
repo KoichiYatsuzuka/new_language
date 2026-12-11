@@ -795,6 +795,15 @@ slot, or `%_lsN`) that is set to −1 on entry instead of calling `CB_ARENA_SAVE
 with `@_ar_lazy_save` (`loop_lazy_saves`, from `mark_loops_dirty` / `note_own_call_before`), and any other `CB_ARENA_SAVE` in the
 body writes into slots still at −1 (`loop_note_save`); the latch / fused header read the slot. Handle `for` loops (the one-by-one
 `CB_ITER_NEXT_AT` path pushes the element) and `while` loops whose condition pushes keep the eager entry save.
+Mark lines carry a tag ` ; lmN` (`LoopMark::tag`); a loop that ends up not rewinding (its body added no push site — e.g. only copies,
+whose push count `call_copy_cb` restores) has `gen_loop_body` strip its tagged lines, so no `@_ar_lazy_save` reads a slot that was
+never reset to −1.
+Let copies in pushing functions (3-14 ⅷ): when the current function is already in `pushing_fns` and the innermost loop rewinds
+(`loop_takes_copies`), `copy_for_let` picks `CallSave::Loop` for a callee that does **not** push (any return type): the copy is
+counted as a push but `call_copy_cb` sets `unmarked_push` (so `call_cb` uses `note_own_call_before`) and then ors `copied != h`
+into the loop marks (`note_pushed_if`) — rounds that only borrowed are not rewound. A pushing callee returning `int` / `float`
+keeps its save/rewind: deferring would keep what the callee pushed (Python objects too) alive to the end of the round, unlike the VM
+(`gate/ffi/self_rewind.ar`). `save_before_call` passes `CallSave::Loop` through with a `note_push` (the `_fast` path).
 
 **Calls inside a rewinding loop (object_memory_plan.md 3-1 ⅴ ③).** `loop_stack` entries carry a third field: whether the
 loop rewinds every round (`pre_pos` reachable, not a typed variant). In such a loop body, a direct call (`call_impl`) to a

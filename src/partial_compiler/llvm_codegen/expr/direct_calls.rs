@@ -279,8 +279,24 @@ impl<'a> GenCtx<'a> {
     ///
     /// 例: `for b in w.bodies: total += len(b.label())`（速度の調査のベンチの k4）の `label` の呼び出しは `CB_ARENA_SAVE` / `CB_ARENA_COMPACT` を出さない。
     pub(in crate::partial_compiler::llvm_codegen) fn loop_rewinds_calls(&self, sym: &str) -> bool {
-        self.pushing_fns.contains(sym)
-            && !self.typed_mode
+        self.pushing_fns.contains(sym) && self.loop_rewinds_here()
+    }
+
+    /// `let` 仮引数へ渡す値の写し（`copy_for_let`）の後の巻き戻しを、呼ぶ関数によらず囲んでいるループに任せてよいか
+    /// （object_memory_plan.md 3-14 の ⅷ）。この関数が既に積む関数（`pushing_fns`）なら、任せて積む箇所が増えても呼ぶ側の巻き戻しは
+    /// 変わらない。呼び出しの前後の保存点と巻き戻し（2 回）が、写した周の戻り口の `CB_COMPACT_MANY`（1 回）になる。
+    /// ⚠ 自分で巻き戻す本体（`pushing_fns` に無い）は任せない: 積む箇所が増えると、呼ばれるたびに保存点と巻き戻しを払う。
+    /// ⚠ 積む関数を呼ぶ、数を返す呼び出しは任せない（`copy_for_let`）: 任せると呼ばれた側が積んだ値（Python の物など）も周の終わりまで
+    ///   残り、呼んだ直後に捨てる VM と寿命が変わる（`gate/ffi/self_rewind.ar` の「compiled callers see nothing left behind」が見る）。
+    ///
+    /// 例: `while i < n: acc += b.count_after(b)`（`let self` へ `mut` の値を渡す・`gate/ffi/native_let_copy_loop.ar` が読むモジュール）
+    pub(in crate::partial_compiler::llvm_codegen) fn loop_takes_copies(&self) -> bool {
+        self.pushing_fns.contains(&self.cur_fn) && self.loop_rewinds_here()
+    }
+
+    /// いちばん内側のループが周ごとに巻き戻し、ここでコールバックを使える（typed・番地で呼ぶ変種・届かない位置でない）か。
+    fn loop_rewinds_here(&self) -> bool {
+        !self.typed_mode
             && !self.blk_mode
             && !self.terminated
             && self.loop_stack.last().is_some_and(|(_, _, rewinds)| *rewinds)

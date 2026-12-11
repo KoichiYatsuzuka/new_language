@@ -24,6 +24,7 @@ impl<'a> GenCtx<'a> {
             loop_stack:      Vec::new(),
             loop_dirty:      Vec::new(),
             loop_lazy:       false,
+            unmarked_push:   false,
             try_stack:       Vec::new(),
             loop_try_depth:  Vec::new(),
             ctx_tokens:      Vec::new(),
@@ -393,11 +394,13 @@ impl<'a> GenCtx<'a> {
         // 終わるまでアリーナに残り、ループの中の呼び出しでは周の数だけ溜まった（`let self` の深いコピーで 1 GB 超）。
         // 呼ばれた側が値を積まないなら、保存点は複製しうる道（下の `note_lazy_save`）でだけ取る（7-12・`CallSave::Lazy`）。
         if self.pending_save.is_none() {
-            // ハンドルを返す呼び出しの巻き戻しをループに任せるなら（`call_impl` の `deferred` と同じ条件）、複製もループが捨てる
+            // ハンドルを返す呼び出しの巻き戻しをループに任せるなら（`call_impl` の `deferred` と同じ条件）、複製もループが捨てる。
+            // この関数が積む関数なら、積まない関数の呼び出しの複製もループに任せる（3-14 の ⅷ・`loop_takes_copies`）
             let numeric_ret = self.fn_sigs.get(callee).is_some_and(|s| matches!(s.ret, Ty::Int | Ty::Float));
-            self.pending_save = Some(if !numeric_ret && self.loop_rewinds_calls(callee) {
+            let callee_pushes = self.pushing_fns.contains(callee);
+            self.pending_save = Some(if (!numeric_ret && self.loop_rewinds_calls(callee)) || (!callee_pushes && self.loop_takes_copies()) {
                 CallSave::Loop
-            } else if self.pushing_fns.contains(callee) || self.terminated {
+            } else if callee_pushes || self.terminated {
                 CallSave::Taken(self.call_cb(CB_ARENA_SAVE, &[]))
             } else {
                 let slot = self.fresh_reg();
@@ -408,7 +411,7 @@ impl<'a> GenCtx<'a> {
         }
         // 作りたての値を積んだばかりの欄（`fresh_regs`）は、誰とも共有していなければ複製しない（2-4・`ar_copy_fresh`）
         if self.fresh_regs.contains(h) {
-            return self.call_copy_cb(CB_COPY_FRESH, &[format!("i64 {h}"), format!("i32 {}", i32::from(is_self))]);
+            return self.call_copy_cb(CB_COPY_FRESH, h, &[format!("i64 {h}"), format!("i32 {}", i32::from(is_self))]);
         }
         // 呼ぶ関数が読むだけなら複製しない（4-4・`ar_borrow_or_copy`）。読むだけかは実行時に、プログラム全体の
         // 判定（`Interpreter::readonly_fns`）を呼ぶ関数の名前で引く（箇所ごとのセルに覚える）。そうでなければ
@@ -422,7 +425,7 @@ impl<'a> GenCtx<'a> {
         // 無ければ、コールバックを呼ばずに同じハンドルを使う（コールバックと同じ判定・値を見ないので `__copy__` の印は
         // プロセス全体で見る）。ほかは今までどおりコールバックが判定し、必要なら複製する（セルを埋めるのもこちら）。
         if self.terminated {
-            return self.call_copy_cb(CB_BORROW_OR_COPY, &[
+            return self.call_copy_cb(CB_BORROW_OR_COPY, h, &[
                 format!("i64 {h}"), format!("i32 {kind}"), name_ptr, format!("i32 {}", name.len()), cell,
             ]);
         }
@@ -451,7 +454,7 @@ impl<'a> GenCtx<'a> {
         self.start_block(&bfast);
         self.br(&bdone);
         self.start_block(&bslow);
-        let copied = self.call_copy_cb(CB_BORROW_OR_COPY, &[
+        let copied = self.call_copy_cb(CB_BORROW_OR_COPY, h, &[
             format!("i64 {h}"), format!("i32 {kind}"), name_ptr, format!("i32 {}", name.len()), cell,
         ]);
         let bslow = self.cur_blk.clone();
@@ -468,14 +471,24 @@ impl<'a> GenCtx<'a> {
     /// 呼ぶループが、写しの道を通らない周でも周の終わりに `CB_COMPACT_MANY` を呼び（1 周 11 ns の 22%）、呼ぶ関数も「積む関数」
     /// （`pushing_fns`）になって、その呼び出しの前後で保存点を取っていた。
     /// ⚠ `CallSave::Loop` では呼び出しの後に巻き戻さず、ループが捨てるので、積む箇所に数える（数えないとループが巻き戻さない）。
-    fn call_copy_cb(&mut self, field: usize, args: &[String]) -> String {
+    ///   ループの「この周で積んだ」の印は、写したとき（結果が渡した値 `h` と違うとき）だけ立てる（3-14 の ⅷ・読むだけの関数へ
+    ///   渡した周は巻き戻さない）。
+    fn call_copy_cb(&mut self, field: usize, h: &str, args: &[String]) -> String {
         self.note_lazy_save();
         debug_assert!(self.pending_save.is_some(), "a let copy outside a call that rewinds after it");
+        if matches!(self.pending_save, Some(CallSave::Loop)) {
+            self.unmarked_push = true;
+            let r = self.call_cb(field, args);
+            if !self.terminated {
+                let copied = self.fresh_reg();
+                self.ec(&format!("{copied} = icmp ne i64 {r}, {h}"));
+                self.note_pushed_if(&copied);
+            }
+            return r;
+        }
         let before = self.push_sites;
         let r = self.call_cb(field, args);
-        if !matches!(self.pending_save, Some(CallSave::Loop)) {
-            self.push_sites = before;
-        }
+        self.push_sites = before;
         r
     }
 
@@ -621,6 +634,11 @@ impl<'a> GenCtx<'a> {
         }
         match save {
             None => Some(CallSave::Taken(self.call_cb(CB_ARENA_SAVE, &[]))),
+            // 複製の時点でループに任せた（3-14 の ⅷ・`_fast` の呼び出し）: 呼ばれた側が積むものもループが捨てるので、積む箇所に数える
+            Some(CallSave::Loop) => {
+                self.note_push();
+                Some(CallSave::Loop)
+            }
             Some(CallSave::Lazy(slot)) => {
                 // `copy_for_let` も同じ `pushing_fns` を見るのでここへは来ないが、来ても保存点を取れば正しい
                 self.emit_lazy_save(&slot);
@@ -2477,8 +2495,13 @@ impl<'a> GenCtx<'a> {
                 | CB_SUBSCRIPT_LIT_NUM | CB_INT_OF_TEXT)
         {
             // 自分で巻き戻す本体では、積む前に置き場の保存点を取る（3-14 の ⅱ・`self_rewind.rs`）
-            self.note_push();
+            if std::mem::take(&mut self.unmarked_push) {
+                self.note_own_call_before();
+            } else {
+                self.note_push();
+            }
         }
+        debug_assert!(!self.unmarked_push, "an unmarked push is only for a callback that pushes");
         let cb  = self.fresh_reg();
         let fp  = self.fresh_reg();
         let fn_ = self.fresh_reg();

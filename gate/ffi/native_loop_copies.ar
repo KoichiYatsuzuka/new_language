@@ -1,0 +1,21 @@
+# native_loop_copies.ar — 積む関数のループの中の `let` 仮引数の写しを、周の戻り口の巻き戻しに任せる（object_memory_plan.md 3-14 の ⅷ）
+import test_modules.native_loop_copies_module as m
+from ..lib.check import check_eq
+
+mut b = m.Box([])
+check_eq(m.grow_text(b, 5), [10, 5], "a let self copied every round")
+check_eq(len(b.items), 5, "the caller's box grew")
+mut c = m.Box([1, 2, 3])
+check_eq(m.sizes_text(c, 4), [12], "a read-only method is not copied")
+mut xs: list[int] = []
+check_eq(m.params_keep(xs, 7), ["c6"], "a str kept across rounds")
+check_eq(len(xs), 7, "the caller's list grew")
+mut ys = [1]
+check_eq(m.mixed(ys, 4), [12], "read-only and copying calls by turns")
+check_eq(ys, [1, 7, 7], "only the copying calls wrote")
+mut zs: list[int] = []
+check_eq(m.widths(zs, 12), [27], "a numeric call that pushes on every path")
+mut d = m.Box([])
+check_eq(m.nested(d, 4), [45, 10], "nested loops and break")
+mut e = m.Box([])
+check_eq(m.grow_text(e, 3000), [4498500, 3000], "many rounds")

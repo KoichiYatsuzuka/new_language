@@ -1221,6 +1221,9 @@ struct GenCtx<'a> {
     /// 次の `gen_loop_body` のループは、見出し（条件・取り出し）がアリーナへ積まないので保存点を遅らせて取ってよい（3-14 の ⅶ）。
     /// 呼ぶ側が立て、`gen_loop_body` が下ろす。
     loop_lazy: bool,
+    /// 次の `call_cb` の積む箇所は、ループの「この周で積んだ」の印を立てずに数える（3-14 の ⅷ・`call_copy_cb`）。印は呼ぶ側が
+    /// 結果を見て立てる（[`GenCtx::note_pushed_if`]）。`call_cb` が下ろす。
+    unmarked_push: bool,
     /// 囲んでいる `try`（外側から・2-23）と、`loop_stack` の各ループに入ったときの長さ。
     try_stack: Vec<TryCtx>,
     loop_try_depth: Vec<usize>,

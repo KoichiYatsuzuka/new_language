@@ -4118,3 +4118,52 @@ fn texts(let n: int) -> int:
         }
     }
 }
+
+/// 積む関数のループの中の `let` 仮引数の写しは、呼び出しの前後で保存点を取って巻き戻さず、周の戻り口の巻き戻しに任せる
+/// （object_memory_plan.md 3-14 の ⅷ・`loop_takes_copies`）。ループの印は写したとき（結果が渡した値と違うとき）だけ立てる。
+/// 積まない関数（数を返す・自分で巻き戻す）のループは今までどおり（写したときだけ保存点を取って巻き戻す）。
+#[test]
+fn let_copies_in_pushing_loops_are_left_to_the_loop() {
+    let src = "\
+fn first_after(let xs: list[int], mut ys: list[int]) -> int:
+    ys.append(7)
+    return len(xs)
+
+fn kept(mut xs: list[int], let n: int) -> list[int]:
+    mut acc = 0
+    mut i = 0
+    while i < n:
+        acc += first_after(xs, xs)
+        i += 1
+    return [acc]
+
+fn counted(mut xs: list[int], let n: int) -> int:
+    mut acc = 0
+    mut i = 0
+    while i < n:
+        acc += first_after(xs, xs)
+        i += 1
+    return acc
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<&str> {
+        let start = ir.find(&format!("define internal i64 @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect()
+    };
+    let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    // `kept` は `list` をハンドルで返す（積む関数）: 積まない `first_after` への写しは前後で巻き戻さない
+    assert_eq!((count("kept", super::CB_ARENA_SAVE), count("kept", super::CB_ARENA_COMPACT)), (0, 0));
+    assert_eq!(count("kept", super::CB_COMPACT_MANY), 1);
+    // 写したかを印に `or` する（読むだけと分かれば写さず、その周は巻き戻さない）
+    let k = body("kept");
+    let copied = k.iter().filter(|l| l.contains(" = icmp ne i64 ") && !l.contains(", -1")).count();
+    assert!(copied >= 1, "each copy marks the loop only when it copied:\n{}", k.join("\n"));
+    assert!(k.iter().any(|l| l.contains(" = or i8 ") && l.contains(" ; lm")), "the mark is or-ed:\n{}", k.join("\n"));
+    // `counted` は数を返す（自分で巻き戻す）: 写したときだけ保存点を取り、呼び出しの後で巻き戻す
+    assert_eq!(count("counted", super::CB_COMPACT_MANY), 0);
+    assert_eq!((count("counted", super::CB_ARENA_SAVE), count("counted", super::CB_ARENA_COMPACT)), (1, 1));
+}

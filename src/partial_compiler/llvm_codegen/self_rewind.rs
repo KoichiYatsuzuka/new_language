@@ -307,6 +307,17 @@ impl<'a> GenCtx<'a> {
 
     /// [`Self::note_own_call_before`] の対。
     pub(super) fn note_own_call_after(&mut self, blk: &str) {
+        if self.terminated || self.enclosing_marks().is_empty() {
+            return;
+        }
+        let null = self.fresh_reg();
+        self.ec(&format!("{null} = icmp eq ptr {blk}, null"));
+        self.note_pushed_if(&null);
+    }
+
+    /// 囲んでいる周ごとに巻き戻すループの全部の「この周で積んだ」の印に、`i1` の値 `cond` を `or` する（積む箇所の後で、実際に
+    /// 積んだかが分かるとき・[`Self::note_own_call_after`] と `let` の写し（3-14 の ⅷ））。積む箇所の数と保存点は前で数えておく。
+    pub(super) fn note_pushed_if(&mut self, cond: &str) {
         if self.terminated {
             return;
         }
@@ -314,9 +325,8 @@ impl<'a> GenCtx<'a> {
         if marks.is_empty() {
             return;
         }
-        let (null, bit) = (self.fresh_reg(), self.fresh_reg());
-        self.ec(&format!("{null} = icmp eq ptr {blk}, null"));
-        self.ec(&format!("{bit} = zext i1 {null} to i8"));
+        let bit = self.fresh_reg();
+        self.ec(&format!("{bit} = zext i1 {cond} to i8"));
         for m in marks {
             let (d, tag) = (m.dirty, m.tag);
             let (old, new) = (self.fresh_reg(), self.fresh_reg());

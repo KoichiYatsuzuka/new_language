@@ -38,6 +38,11 @@ fn always_maker(let k: int) -> int:
     let a = len(P.alive_mark(P.make()))
     return k + a
 
+# どの道でも作り、`let` の `list` の写しを受ける（呼ぶ側のループは写しを周の終わりに任せてよいが、この呼び出しは任せない・3-14 の ⅷ）
+fn always_copy(let xs: list[int]) -> int:
+    let a = len(P.alive_mark(P.make()))
+    return len(xs) + a
+
 # 作ってから raise する（誤りで戻る道も巻き戻す）
 fn int_raiser(let k: int) -> int:
     mut a = 0
@@ -55,10 +60,12 @@ fn worst_after_calls(let n: int) -> int:
     let base = P.alive()
     mut worst = 0
     mut total = 0
+    mut ys: list[int] = [1, 2]
     mut i = 0
     while i < n:
         total += int_maker(i)
         total += always_maker(i)
+        total += always_copy(ys)
         let x = float_maker(1.5)
         if bool_maker(i):
             total += 1
