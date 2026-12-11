@@ -848,13 +848,14 @@ fn other(let a: list[int], let b: list[int], let x: Any) -> Any:
     assert_eq!(uses(&body, super::CB_STR_CONCAT_INTO_H), 1, "{body}");
     assert!(body.contains("alloca [8 x { i64, i64, i64 }]"), "eight parts:\n{body}");
     // `s` は番地で持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）: `s += ..` は置き場へ書く 1 回。`w` は借りた `str` の置き場
-    // （3-21 の ⅳ）なので部分にハンドルが無く 149（ほかの 2 つは `mut s = ""` と呼ぶ側の置き場への `return s`）
+    // （3-21 の ⅳ）なので部分にハンドルが無く 149（もう 1 つは呼ぶ側の置き場への `return s`。`mut s = ""` はリテラルの箱を置く・3-21 の ⅹ）
     let body = body_of("loops");
     assert_eq!(
         (uses(&body, super::CB_STR_CONCAT_INTO), uses(&body, super::CB_STR_CONCAT_INTO_H), uses(&body, super::CB_STR_CONCAT), uses(&body, super::CB_BINOP)),
-        (3, 0, 0, 0),
+        (2, 0, 0, 0),
         "{body}"
     );
+    assert_eq!(uses(&body, super::CB_STR_LIT_INTO), 1, "{body}");
     let body = body_of("other");
     assert_eq!((uses(&body, super::CB_STR_CONCAT), uses(&body, super::CB_CALL_FAST_BUILTIN)), (1, 1), "{body}");
     assert_eq!(uses(&body, super::CB_BINOP), 1, "the lists:\n{body}");
@@ -4388,4 +4389,36 @@ fn link(mut n: Node, let k: int) -> None:
     for t in [tag::INST, tag::STR] {
         assert!(body.iter().any(|l| l.trim_start().starts_with(&format!("store i64 {t}, ptr"))), "tag {t}: {text}");
     }
+}
+
+/// 文字列のリテラルを `str` の置き場・`str` の欄・札つきの欄へ、実行時の表の `CB_STR_LIT_INTO` で書く（object_memory_plan.md 3-21 の ⅹ）:
+/// 速い道はリテラルのハンドル（`CB_MAKE_STR_IC`）も連結（`CB_STR_CONCAT_INTO`）も作らない。`CB_MAKE_STR_IC` は `str` の欄の外れた道だけ（札つきの欄の外れた道は置き場をアリーナへ移す）。
+#[test]
+fn string_literals_are_written_into_slots_and_fields_by_address() {
+    let src = "\
+class Machine:
+    mut state: str
+    mut note: Union[str, None]
+
+fn put(mut m: Machine) -> str:
+    m.state = \"idle\"
+    m.note = \"seen\"
+    mut s = \"ab\"
+    s += \"c\"
+    return s
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    // 本体は `str` を呼ぶ側の置き場へ書く変種（3-13 の ⅲ・`@put_str`）
+    let start = ir.find("@put_str(i64").and_then(|i| ir[..i].rfind("define ")).unwrap_or_else(|| panic!("{ir}"));
+    let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
+    let calls = |cb: usize| body.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
+    let text = body.join("\n");
+    assert_eq!(calls(super::CB_STR_LIT_INTO), 3, "{text}");
+    assert_eq!(calls(super::CB_MAKE_STR_IC), 1, "{text}");
+    // `s += "c"` の連結と、`return s` で呼ぶ側の置き場へ写す所だけ
+    assert_eq!(calls(super::CB_STR_CONCAT_INTO), 2, "{text}");
 }

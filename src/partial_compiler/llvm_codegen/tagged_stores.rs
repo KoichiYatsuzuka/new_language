@@ -4,7 +4,8 @@
 // （`tagged_slot.rs`）。数・真偽値・`None` は 3-21 の ⅷ（`GenCtx::emit_tagged_write`）が書く。ここは番地を持つ値の 2 つの形:
 // - `obj.f = C(..)`（位置引数だけの生成か、`C` を持っている番地で返す関数・メソッドの呼び出し・[`GenCtx::owned_call_of`]）: 子をアリーナに
 //   積まずに作り（3-10 の ⅰ）、札 `INST` と塊の番地を書く
-// - `obj.f = <連結>`: 連結の結果を一時の `str` の置き場に作り（`CB_STR_CONCAT_INTO(_H)`・アリーナに積まない）、札 `STR` と箱の番地を書く
+// - `obj.f = <連結>`: 連結の結果を一時の `str` の置き場に作り（`CB_STR_CONCAT_INTO(_H)`・アリーナに積まない）、札 `STR` と箱の番地を書く。
+//   リテラル `obj.f = "lit"` は箇所ごとの箱を置き場へ置く（`CB_STR_LIT_INTO`・3-21 の ⅹ）
 // どちらも、欄の宣言の型が値の型そのものを受けるとき（`Any` か、その型を含む Union・[`GenCtx::tagged_slot_accepting`]）で、`f` は `mut`、
 // `C` は `__copy__` を持たない（作りたての値は VM の格納も写さない）。
 //
@@ -62,7 +63,8 @@ impl<'a> GenCtx<'a> {
             self.gen_tagged_child_move(object, &pclass, parent, attr, value, key, loc);
             return true;
         }
-        let concat = matches!(value, Expr::BinOp { op: BinOp::Add, left, right, .. } if self.is_concat(left, right));
+        let concat = matches!(value, Expr::BinOp { op: BinOp::Add, left, right, .. } if self.is_concat(left, right))
+            || matches!(value, Expr::Str(_));
         if !concat || self.value_ty(value) != Some(T::Str) {
             return false;
         }
@@ -156,14 +158,25 @@ impl<'a> GenCtx<'a> {
     /// `object.attr = <連結>`（[`Self::gen_tagged_obj_store`] の `str` の形）。結果は一時の `str` の置き場に作る（誤りが積まれれば空のまま →
     /// 外れた道は空のハンドルを入れようとして何もしない）。
     fn gen_tagged_str_move(&mut self, object: &Expr, pclass: &str, parent: Parent, attr: &str, value: &Expr, loc: (usize, usize)) {
-        let cp = self.concat_parts_ir_with(value, false);
-        if self.terminated {
-            return;
-        }
-        let tmp = self.new_temp_owned_slot(ObjTy::Str);
-        let arr = self.spill_text_parts(&cp);
-        let cb = if cp.has_handles { CB_STR_CONCAT_INTO_H } else { CB_STR_CONCAT_INTO };
-        self.call_cb(cb, &[format!("ptr {tmp}"), arr, format!("i32 {}", cp.parts.len())]);
+        let tmp = match value {
+            // リテラルは箇所ごとの箱を使い回す（3-21 の ⅹ）
+            Expr::Str(t) => {
+                let tmp = self.new_temp_owned_slot(ObjTy::Str);
+                self.emit_str_lit_into(&tmp, t.as_bytes());
+                tmp
+            }
+            _ => {
+                let cp = self.concat_parts_ir_with(value, false);
+                if self.terminated {
+                    return;
+                }
+                let tmp = self.new_temp_owned_slot(ObjTy::Str);
+                let arr = self.spill_text_parts(&cp);
+                let cb = if cp.has_handles { CB_STR_CONCAT_INTO_H } else { CB_STR_CONCAT_INTO };
+                self.call_cb(cb, &[format!("ptr {tmp}"), arr, format!("i32 {}", cp.parts.len())]);
+                tmp
+            }
+        };
         let pb = self.load_tagged_parent(object, pclass, &parent);
         let text = self.fresh_reg();
         self.ec(&format!("{text} = load ptr, ptr {tmp}"));

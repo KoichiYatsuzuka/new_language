@@ -1534,6 +1534,9 @@ pub struct ArRuntime {
     /// (札, 中身) → 生成コードが札つきの欄（`Any`・Union などのフィールド）へ数などを書いた後、欄から読み出しておいた前の値を捨てる。
     /// 前の値が番地か箱のときだけ呼ぶ。（実行時の欄 23・object_memory_plan.md 3-21 の ⅷ）
     pub drop_tagged: extern "C" fn(u64, u64),
+    /// (置き場, 箇所のセル, 中身の番地, 長さ) → 文字列のリテラルを生成コードの `str` の置き場へ書く（箱は箇所ごと・スレッドごとに使い回す）。
+    /// （実行時の欄 24・object_memory_plan.md 3-21 の ⅹ）
+    pub str_lit_into: extern "C" fn(*mut u8, *mut u64, *const u8, i32),
 }
 
 /// 生成コードの `raise <値>` の箇所（実行時の欄 17 の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md

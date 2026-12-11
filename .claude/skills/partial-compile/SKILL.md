@@ -1073,6 +1073,12 @@ with `MoveInto::Tagged(tag)` checks the block like the child-field move (initial
 to the arena and uses `CB_ASSIGN_ATTR_FRESH`. The `str`-field path of 3-21 ⅲ uses the same shared check since ⅸ (a shared parent must
 mark the stored value, which only the old path does).
 
+**String literals written by address (3-21 ⅹ, `str_locals.rs` `emit_str_lit_into`).** A literal bound to an address-held `str` local
+(`mut s = "idle"`, `s = ".."`), stored into a `str` field (`str_fields.rs` `gen_str_field_lit`, same checks as 3-21 ⅲ) or into a tagged
+field (`tagged_stores.rs`, through a temporary slot) calls runtime entry 24 `STR_LIT_INTO(slot, cell, bytes, len)`: the runtime keeps one
+box per call site and thread (`STR_LITS`, indexed by `site_index(cell)`, not interpreter state) and stores a new reference into the slot,
+dropping the old value. The box is shared, so `s += ..` on such a slot builds a new box (D-11). Slow paths keep `CB_MAKE_STR_IC`.
+
 **Constructions appended by address (3-10 ⅴ, `expr/methods.rs`).** `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))` where the
 receiver's static type is `list[C]` (`NamedInstance` equal to the constructed class, `C` not in `copy_hook_classes`; `f` in `owned_ret_fns`
 with class `C`) — `mark_owned_append` marks the argument call before `gen_call` evaluates it, and `gen_call` keeps the result out of

@@ -744,6 +744,38 @@ pub(super) extern "C" fn ar_int_of_text(ptr: *const u8, len: i64) -> i64 {
     }
 }
 
+thread_local! {
+    /// [`ar_str_lit_into`] の、箇所ごとの文字列のリテラルの箱（位置は [`site_index`]・スレッドごと: `SharedText` の参照の数はスレッドを
+    /// またげない）。スレッドが終わると捨てる（`obj_census` の数はスレッドの後に出すので、残らない）。
+    static STR_LITS: std::cell::RefCell<Vec<Option<SharedText>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// 実行時の表の欄 24（object_memory_plan.md 3-21 の ⅹ）: 文字列のリテラル（UTF-8 のバイトの番地 `ptr`・長さ `len`）を、生成コードの `str` の
+/// 置き場 `slot` へ書く（前の値は手放す）。箱は呼び出し箇所 `cell` ごとにスレッドで 1 つだけ作り、以後は参照の数を足して置く（VM の定数表・
+/// field 72 `make_str_ic` と同じく使い回す。アリーナにもインタープリターの状態にも触らない）。誤りが積まれていれば何もしない（置き場は
+/// そのまま・field 149 と同じ）。
+pub(super) extern "C" fn ar_str_lit_into(slot: *mut u8, cell: *mut u64, ptr: *const u8, len: i32) {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return;
+    }
+    let idx = site_index(cell);
+    let text = STR_LITS.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.len() <= idx {
+            t.resize(idx + 1, None);
+        }
+        t[idx]
+            .get_or_insert_with(|| {
+                // SAFETY: 生成コードはリテラルの中身（コンパイラーの `str` のバイト・UTF-8）の定数と長さを渡す
+                let s = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len.max(0) as usize)) };
+                SharedText::from(s)
+            })
+            .clone()
+    });
+    // SAFETY: 生成コードの `str` の置き場（8 バイト・8 バイト境界）。古い値を捨てる
+    drop(unsafe { std::ptr::replace(slot.cast::<StrSlot>(), Some(text)) });
+}
+
 /// field 153（object_memory_plan.md 3-13 の ⅱ）: ハンドル `h` の文字列を、参照の数を足さずに生成コードの `str` の置き場 `slot` へ写す（借りた値・
 /// 置き場は手放さない・ハンドルの欄が関数の終わりまで生かす）。誤りが積まれていれば空の置き場（箱の番地が空）。文字列でなければ `TypeError`
 /// と空の置き場（静的な型は `str`・黙って置き換えない）。

@@ -469,8 +469,9 @@ fn keep(let n: int) -> str:
     // `-> str` で最後が値の `return` なので、本体は呼ぶ側の置き場へ書く `@build_str`（3-13 の ⅲ）
     let b = body("build_str");
     assert!(b.iter().any(|l| l.starts_with("%_os") && l.contains("= alloca ptr")), "a one-word slot: {b:?}");
-    // 初期化・`s += ..`・`s = s + ..`・`return ..`（呼ぶ側の置き場 `%_rs` へ）
-    assert_eq!((calls(&b, super::super::CB_STR_CONCAT_INTO), calls(&b, super::super::CB_STR_CONCAT_INTO_H)), (4, 0), "{b:?}");
+    // `s += ..`・`s = s + ..`・`return ..`（呼ぶ側の置き場 `%_rs` へ）。リテラルの初期化は箇所ごとの箱を置く（3-21 の ⅹ）
+    assert_eq!((calls(&b, super::super::CB_STR_CONCAT_INTO), calls(&b, super::super::CB_STR_CONCAT_INTO_H)), (3, 0), "{b:?}");
+    assert_eq!(calls(&b, super::super::CB_STR_LIT_INTO), 1, "{b:?}");
     assert!(b.iter().any(|l| l.contains("(ptr %_rs, ptr %_text")), "the result is written to the caller's slot: {b:?}");
     assert_eq!(calls(&b, super::super::CB_STR_CONCAT), 0, "{b:?}");
     assert!(b.iter().any(|l| l.contains("call i64 @_ar_text_len(")), "{b:?}");

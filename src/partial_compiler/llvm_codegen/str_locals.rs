@@ -425,6 +425,16 @@ impl GenCtx<'_> {
     /// 置き場 `slot` へ `prefix + e`（`prefix` は置き場そのもの・`s += e`）か `e` を書く: `e` を連結の部分に分け（連結でない式は 1 つの部分）、
     /// field 149 / 150 が結果を置き場へ書く。部分は左から評価し、置き場の値（`prefix`）はコールバックが最後に読む（ローカルは部分の評価で
     /// 変わらない）。
+    /// 文字列のリテラル（中身 `bytes`）を `str` の置き場 `slot` へ書く（実行時の表の `CB_STR_LIT_INTO`・箱は箇所ごと・スレッドごとに 1 つ作って
+    /// 使い回す・前の値は手放す・object_memory_plan.md 3-21 の ⅹ）。アリーナにもインタープリターの状態にも触らない。
+    ///
+    /// 例: `mut s = "idle"` の置き場・`obj.state = "idle"` の欄（`str_fields.rs`）
+    pub(super) fn emit_str_lit_into(&mut self, slot: &str, bytes: &[u8]) {
+        let ptr = self.str_const(bytes);
+        let cell = self.ic_cell();
+        self.call_cb(CB_STR_LIT_INTO, &[format!("ptr {slot}"), cell, ptr, format!("i32 {}", bytes.len())]);
+    }
+
     pub(super) fn emit_str_into(&mut self, slot: &str, prefix: Option<&str>, e: &Expr) {
         // `str` を呼ぶ側の置き場へ書く関数の呼び出しなら、置き場を渡して書かせる（3-13 の ⅲ・`str_returns.rs`）
         if prefix.is_none() && self.emit_str_call_into(slot, e) {
@@ -446,6 +456,11 @@ impl GenCtx<'_> {
                     self.call_cb(CB_STR_CHAR_INTO_H, &[format!("ptr {slot}"), format!("i64 {h}"), format!("i64 {i}")]);
                 }
             }
+            return;
+        }
+        // リテラルは箇所ごとの箱を使い回す（3-21 の ⅹ・毎回作らない）
+        if let (None, Expr::Str(t)) = (prefix, e) {
+            self.emit_str_lit_into(slot, t.as_bytes());
             return;
         }
         let mut cp = self.concat_parts_ir_with(e, false);
