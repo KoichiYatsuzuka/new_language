@@ -818,6 +818,16 @@ impl<'a> GenCtx<'a> {
         self.emit_run_begin(CB_ITER_BEGIN_NUM, &[format!("i64 {ih}"), format!("i32 {}", kind_of(t))])
     }
 
+    /// `for x in <list[str]>` の入口（object_memory_plan.md 3-21 の ⅳ・`str_views.rs` の `emit_str_elem_loop`）: field 92（欄の番地 `slot_addr` で
+    /// 入るなら 136）の種類 [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR) で、要素の文字列の箱の番地の並びと個数を受け取る。
+    pub(super) fn emit_text_for_begin(&mut self, ih: &str, slot_addr: Option<&str>) -> NumForLoop {
+        let kind = format!("i32 {}", crate::interpreter::value::ITER_KIND_STR);
+        match slot_addr {
+            Some(a) => self.emit_run_begin(CB_ITER_BEGIN_NUM_AT, &[format!("ptr {a}"), format!("i64 {ih}"), kind]),
+            None => self.emit_run_begin(CB_ITER_BEGIN_NUM, &[format!("i64 {ih}"), kind]),
+        }
+    }
+
     /// [`Self::emit_num_for_begin`] の、欄の番地 `a`（空なら今までの読み出しのハンドル `ih`）で入る版（`CB_ITER_BEGIN_NUM_AT`・
     /// object_memory_plan.md 3-1 の ⅴ の ①）。
     pub(super) fn emit_num_for_begin_at(&mut self, a: &str, ih: &str, t: Ty) -> NumForLoop {

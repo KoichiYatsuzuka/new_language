@@ -29,6 +29,10 @@ mod num_vec;
 pub(crate) use num_vec::NumVec;
 pub(crate) use num_vec::{NUM_VEC_CAP_OFFSET, NUM_VEC_LEN_OFFSET, NUM_VEC_PTR_OFFSET};
 
+/// field 92 `iter_begin_num` / 136 `iter_begin_num_at`（`for` の入口）の種類: 要素の文字列の箱の番地を並べる（`int` は 0・`float` は 1・
+/// object_memory_plan.md 3-21 の ⅳ）。
+pub(crate) const ITER_KIND_STR: i32 = 2;
+
 /// 並びの種類の札（[`ListData`] の先頭の語・object_memory_plan.md 3-3 の ⅰ）: `list[float]` の数の並び。生成コードが読んで比べる。
 pub(crate) const LIST_TAG_F64: u64 = 1;
 /// 並びの種類の札: `list[int]` の数の並び。

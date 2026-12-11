@@ -101,6 +101,7 @@ native gate/ffi/test_modules/native_slices_module.ar
 native gate/ffi/test_modules/native_slot_fields_module.ar
 native gate/ffi/test_modules/native_str_literal_module.ar
 native gate/ffi/test_modules/native_string_append_module.ar
+native gate/ffi/test_modules/native_str_elem_loop_module.ar
 native gate/ffi/test_modules/native_str_fields_module.ar
 native gate/ffi/test_modules/native_try_module.ar
 native gate/ffi/test_modules/native_typed_nums_module.ar

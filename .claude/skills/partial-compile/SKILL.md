@@ -1008,6 +1008,13 @@ itself as the slot of runtime field 9 `str_concat_into`; for `+=` and `obj.f = o
 held only by the field is appended in place. The slow path is the old `CB_STR_CONCAT(_AT)` + `CB_ASSIGN_ATTR(_FRESH)`. Literal-only values
 keep `MAKE_STR_IC` (it reuses the box).
 
+**`list[str]` loops over element boxes (3-21 ⅳ, `str_views.rs`).** `for x in xs` (`xs: list[str]`, `x` not yet a name in the function) whose
+body uses `x` only in the string-view forms (`len(x)`, literal comparisons, `int(x)`, concatenation leaves, `s += x`) enters through field 92
+/ 136 with kind `ITER_KIND_STR` (`value::list_data`): the runtime clones each element's `SharedText` into `NativeIter::Texts` (no arena) and
+returns the run of box addresses; each round copies the next address into a borrowed slot registered in `str_slots` (`emit_str_elem_loop`),
+so the `str`-local paths read it. A `raise e` / `return e` that runs at most once per loop entry (not inside a `try` in the body) may read
+`x` as a value through the safety net (field 151); this exemption also applies to character loops. A non-`str` element is a `TypeError`.
+
 **Constructions appended by address (3-10 ⅴ, `expr/methods.rs`).** `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))` where the
 receiver's static type is `list[C]` (`NamedInstance` equal to the constructed class, `C` not in `copy_hook_classes`; `f` in `owned_ret_fns`
 with class `C`) — `mark_owned_append` marks the argument call before `gen_call` evaluates it, and `gen_call` keeps the result out of

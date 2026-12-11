@@ -180,6 +180,9 @@ pub(super) extern "C" fn ar_iter_begin_num(obj_h: i64, kind: i32, out: *mut i64)
 /// ハンドルを返す。要素の型が違えば `TypeError` を積み、`out` は 0 のまま。
 fn num_run_of(l: &crate::interpreter::value::ListRef, kind: i32, out: &mut [i64]) -> i64 {
     let l = l.borrow();
+    if kind == crate::interpreter::value::ITER_KIND_STR {
+        return text_run_of(&l, out);
+    }
     let mut bits: Vec<i64> = Vec::with_capacity(l.len());
     for v in l.iter() {
         match num_bits(&v, kind) {
@@ -193,6 +196,28 @@ fn num_run_of(l: &crate::interpreter::value::ListRef, kind: i32, out: &mut [i64]
     out[0] = bits.as_ptr() as i64;
     out[1] = bits.len() as i64;
     push_iter(NativeIter::Run(bits))
+}
+
+/// [`num_run_of`] の種類 [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR)（`for x in <list[str]>`・object_memory_plan.md 3-21 の ⅳ）: 要素の文字列の参照を 1 つずつ足して
+/// 並べ、箱の番地の並びを `out[0]`・個数を `out[1]` へ書く。アリーナには何も積まない。要素が `str` でない（静的な型が外れている値）なら
+/// `TypeError` を積み、`out` は 0 のまま（数の並びと同じ）。
+fn text_run_of(l: &crate::interpreter::value::ListData, out: &mut [i64]) -> i64 {
+    let mut texts: Vec<crate::shared_text::SharedText> = Vec::with_capacity(l.len());
+    for v in l.iter() {
+        match &*v {
+            Value::Str(s) => texts.push(s.clone()),
+            other => {
+                set_argument_error(format!(
+                    "TypeError: expected 'str' (the static type of the value), but got '{}' at run time",
+                    crate::interpreter::ops::typecheck::runtime_type_name(other)
+                ));
+                return TL_NONE;
+            }
+        }
+    }
+    out[0] = texts.as_ptr() as i64;
+    out[1] = texts.len() as i64;
+    push_iter(NativeIter::Texts(texts))
 }
 
 /// field 136（object_memory_plan.md 3-1 の ⅴ の ①）: `for x in <obj>.<f>`（`f` は欄を持つクラスの `list[int]` / `list[float]` の欄）の入口。
@@ -486,7 +511,7 @@ fn iter_next_impl(iter_h: i64, rewind: Option<usize>) -> i64 {
             },
             Some(NativeIter::Gen(g)) => Next::Gen(g.clone()),
             // 並び（`ar_iter_begin`）は生成コードが番地から読む。ここで進めると生成コードの添字とずれるので止める
-            Some(NativeIter::Run(_) | NativeIter::Pinned(_)) => {
+            Some(NativeIter::Run(_) | NativeIter::Pinned(_) | NativeIter::Texts(_)) => {
                 st.error.set(format!("NativeError: iter handle {iter_h} is a handle run (iter_begin); read it directly"));
                 return (Step::Done(TL_STOP_ITER), ip);
             }

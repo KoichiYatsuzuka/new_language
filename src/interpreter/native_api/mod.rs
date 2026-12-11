@@ -197,6 +197,10 @@ pub(crate) enum NativeIter {
     /// 並び（`InstRef` は `repr(transparent)`）で、生成コードが周ごとに読む。`Run` と同じく `iter_next` では進めず、捨てるまで
     /// 書き換えない（番地が動かない）。写しが要素を生かすので、留め置きの欄の参照の数を数えない値が要素を指してよい。
     Pinned(#[allow(dead_code)] crate::interpreter::value::ObjShare),
+    /// `for x in <list[str]>` の入口で取った要素の文字列（参照の数を 1 つずつ足した `SharedText`・field 92 の種類
+    /// [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR)・object_memory_plan.md 3-21 の ⅳ）。`SharedText` は箱の番地だけ（`repr(C)`）なので、中身は箱の番地の並びで、
+    /// 生成コードが周ごとに読んでループ変数の借りた置き場へ写す。`Run` と同じく `iter_next` では進めず、捨てるまで書き換えない。
+    Texts(#[allow(dead_code)] Vec<crate::shared_text::SharedText>),
     /// インタープリタの反復プロトコル: `make_for_iterator` が作ったジェネレータを `gen_next` で進める
     /// （VM の `GetIter` / `ForIter` と同じ。`set`・`bytes`・`enumerate` / `zip`・ジェネレータ・`__iter__` を持つ
     /// インスタンスなど・native_object_access_plan.md 1-3）。⚠ 以前はこれらが「not iterable in native context」だった。

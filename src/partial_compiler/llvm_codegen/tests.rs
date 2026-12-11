@@ -775,7 +775,7 @@ fn total(let cs: list[C]) -> int:
 
 fn doubled(let xs: list[str]) -> list[str]:
     return for x in xs ->list[str]:
-        loop_yield x + x
+        loop_yield x
 ";
     let tokens = Lexer::new(src, "").tokenize();
     let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
@@ -847,11 +847,12 @@ fn other(let a: list[int], let b: list[int], let x: Any) -> Any:
     // `chain` は `-> str` で最後が値の `return` なので、呼ぶ側の置き場 `%_rs` へ書く（3-13 の ⅲ・部分に `a` のハンドルがあるので 150）
     assert_eq!(uses(&body, super::CB_STR_CONCAT_INTO_H), 1, "{body}");
     assert!(body.contains("alloca [8 x { i64, i64, i64 }]"), "eight parts:\n{body}");
-    // `s` は番地で持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）: `s += ..` は置き場へ書く 1 回（部分に `w` のハンドルがあるので 150）
+    // `s` は番地で持つ `str` のローカル（object_memory_plan.md 3-13 の ⅰ）: `s += ..` は置き場へ書く 1 回。`w` は借りた `str` の置き場
+    // （3-21 の ⅳ）なので部分にハンドルが無く 149（ほかの 2 つは `mut s = ""` と呼ぶ側の置き場への `return s`）
     let body = body_of("loops");
     assert_eq!(
-        (uses(&body, super::CB_STR_CONCAT_INTO_H), uses(&body, super::CB_STR_CONCAT), uses(&body, super::CB_BINOP)),
-        (1, 0, 0),
+        (uses(&body, super::CB_STR_CONCAT_INTO), uses(&body, super::CB_STR_CONCAT_INTO_H), uses(&body, super::CB_STR_CONCAT), uses(&body, super::CB_BINOP)),
+        (3, 0, 0, 0),
         "{body}"
     );
     let body = body_of("other");
@@ -2570,7 +2571,8 @@ fn copies(let vs: list[V]) -> list[float]:
     assert_eq!(all("value"), (0, 1, 0, 0));
     assert_eq!(count("value", super::CB_TO_FLOAT) + count("value", super::CB_EXPECT_NUM), 0, "numbers are received unboxed");
     assert_eq!(all("rest"), (0, 1, 0, 0));
-    assert_eq!((all("enumerated"), count("enumerated", super::CB_ITER_BEGIN_NUM)), ((0, 0, 1, 0), 1));
+    // `enumerate(ws, n)`（`list[str]`）も要素の文字列の箱の番地を並べる入口（3-21 の ⅳ・`CB_ITER_BEGIN_NUM` の種類 `ITER_KIND_STR`）
+    assert_eq!((all("enumerated"), count("enumerated", super::CB_ITER_BEGIN_NUM)), ((0, 0, 0, 0), 2));
     assert_eq!(all("items"), (0, 0, 0, 1));
     assert_eq!(all("pairs"), (0, 1, 1, 0));
     // `for x in xs` の検査・`d.items()` と `enumerate(xs)` と組の分解（どれも `CB_UNPACK`）
@@ -3316,8 +3318,9 @@ fn joined(let b: B) -> str:
     };
     let t = body_of("total");
     assert_eq!(entries(&t), [1, 0, 0, 0], "{t}");
+    // `list[str]` の欄は要素の文字列の箱の番地を並べる入口（field 136 の種類 `ITER_KIND_STR`・3-21 の ⅳ）
     let j = body_of("joined");
-    assert_eq!(entries(&j), [0, 1, 0, 0], "{j}");
+    assert_eq!((entries(&j), calls(&j, super::CB_ITER_BEGIN_NUM_AT)), ([0, 0, 0, 0], 1), "{j}");
     // 読み出しのコールバックは外れたときの道だけ（それぞれ 1 か所）
     assert_eq!((calls(&t, super::CB_GET_ATTR_IC), calls(&j, super::CB_GET_ATTR_IC)), (1, 1));
 }
@@ -3782,6 +3785,47 @@ fn plain(mut t: T) -> None:
     let body = body_of("plain");
     let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
     assert_eq!(calls(super::CB_STR_CONCAT_INTO), 0, "{body}");
+}
+
+/// `for x in <list[str]>` は、本体の `x` が `len(x)`・リテラルとの比べ・連結の葉だけなら、要素の文字列の箱の番地を並べる入口
+/// （`CB_ITER_BEGIN_NUM` の種類 `ITER_KIND_STR`）で入り、`len(x)` は中身を数える（`CB_LEN` は箱が空のときの道の 1 か所だけ）。
+/// 高々 1 回走る `return x` は安全網（field 151）で読んでよい。ほかの所で値として読むなら今までの道（object_memory_plan.md 3-21 の ⅳ）。
+#[test]
+fn str_list_loops_read_the_element_boxes() {
+    let src = "\
+fn first_long(let xs: list[str], let k: int) -> str:
+    for x in xs:
+        if x == \"stop\":
+            break
+        if len(x) > k:
+            return x
+    return \"-\"
+
+fn kept(let xs: list[str]) -> list[str]:
+    mut out: list[str] = []
+    for x in xs:
+        out.append(x)
+    return out
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| -> String {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let body = body_of("first_long");
+    let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
+    assert_eq!((calls(super::CB_ITER_BEGIN_NUM), calls(super::CB_ITER_BEGIN)), (1, 0), "{body}");
+    assert!(body.contains(&format!("i32 {}, ptr %_nrunout", crate::interpreter::value::ITER_KIND_STR)), "{body}");
+    assert_eq!((calls(super::CB_LEN), calls(super::CB_STR_SLOT_HANDLE)), (1, 1), "{body}");
+    assert!(body.contains("@_ar_bytes_eq("), "the comparison reads the contents:\n{body}");
+    // 値として要素を積む本体は今までの入口
+    let body = body_of("kept");
+    let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
+    assert_eq!((calls(super::CB_ITER_BEGIN_NUM), calls(super::CB_ITER_BEGIN)), (0, 1), "{body}");
 }
 
 fn body_start(ir: &str, f: &str) -> Option<usize> {

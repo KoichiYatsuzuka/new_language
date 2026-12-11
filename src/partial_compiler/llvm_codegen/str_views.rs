@@ -160,25 +160,35 @@ impl GenCtx<'_> {
             return false;
         }
         let mut ok = true;
-        self.vscan_stmts(body, target, false, &mut ok);
+        self.vscan_stmts(body, target, false, true, &mut ok);
         ok
     }
 
-    fn vscan_stmts(&self, body: &[Stmt], t: &str, nested: bool, ok: &mut bool) {
+    /// `exempt`: ここの `raise e` / `return e` はループに入るごとに高々 1 回しか走らない（本体の中の `try` の内でない）。その式で `t` を値として
+    /// 読むのは安全網（文字列・ハンドルを作る）で、回数が周の数に比例しないので許す（3-21 の ⅳ）。
+    fn vscan_stmts(&self, body: &[Stmt], t: &str, nested: bool, exempt: bool, ok: &mut bool) {
         for st in body {
             if !*ok {
                 return;
             }
-            self.vscan_stmt(st, t, nested, ok);
+            self.vscan_stmt(st, t, nested, exempt, ok);
         }
     }
 
-    fn vscan_stmt(&self, stmt: &Stmt, t: &str, nested: bool, ok: &mut bool) {
+    fn vscan_stmt(&self, stmt: &Stmt, t: &str, nested: bool, exempt: bool, ok: &mut bool) {
         crate::decl_names::each_declared_name(stmt, &mut |n, _, _| {
             if n == t {
                 *ok = false;
             }
         });
+        if exempt && !nested {
+            if let Stmt::Raise { exc: Some(e), .. } | Stmt::Return(Some(e), _) = stmt {
+                self.vscan_value_expr(e, t, ok);
+                return;
+            }
+        }
+        // `try` の内の `raise` は同じ周の `except` が受けうる（周ごとに走りうる）
+        let exempt = exempt && !matches!(stmt, Stmt::Try { .. });
         // `s += c`: 連結の葉 1 つ（`s` が文字列でなければ、連結の遅い道が部分から値を作って今までの演算をする）
         if let Stmt::CompoundAssign { name, op: BinOp::Add, value, .. } = stmt {
             if !nested && name != t && ident_name(value) == Some(t) {
@@ -187,15 +197,15 @@ impl GenCtx<'_> {
         }
         crate::stmt_walk::each_subpart(stmt, &mut |part| match part {
             StmtPart::Expr(e) | StmtPart::MatchPattern(e) => self.vscan_expr(e, t, nested, ok),
-            StmtPart::Control(b) => self.vscan_stmts(b, t, nested, ok),
+            StmtPart::Control(b) => self.vscan_stmts(b, t, nested, exempt, ok),
             StmtPart::ForTarget(n) | StmtPart::ExceptAlias(n) | StmtPart::TargetName(n) => {
                 if n == t {
                     *ok = false;
                 }
             }
-            StmtPart::FnBody { body, .. } => self.vscan_stmts(body, t, true, ok),
+            StmtPart::FnBody { body, .. } => self.vscan_stmts(body, t, true, false, ok),
             StmtPart::GenBody(b) | StmtPart::AsyncBody(b) | StmtPart::TypeBody(b) | StmtPart::ProtocolBody(b) => {
-                self.vscan_stmts(b, t, true, ok)
+                self.vscan_stmts(b, t, true, false, ok)
             }
             StmtPart::ModuleBody(_) => {}
         });
@@ -234,7 +244,24 @@ impl GenCtx<'_> {
         }
         crate::expr_walk::each_subpart(e, &mut |part| match part {
             SubPart::Plain(x) | SubPart::Control(x) | SubPart::MatchPattern(x) => self.vscan_expr(x, t, nested, ok),
-            SubPart::Body(b) => self.vscan_stmts(b, t, nested, ok),
+            SubPart::Body(b) => self.vscan_stmts(b, t, nested, false, ok),
+            SubPart::ForTarget(n) => {
+                if n == t {
+                    *ok = false;
+                }
+            }
+        });
+    }
+
+    /// 高々 1 回走る `raise e` / `return e` の式（[`Self::vscan_stmts`] の `exempt`）: `t` を値として読んでよい。式の中の本体（`for` 式など）は
+    /// 今までどおり確かめる。
+    fn vscan_value_expr(&self, e: &Expr, t: &str, ok: &mut bool) {
+        if ident_name(e) == Some(t) {
+            return;
+        }
+        crate::expr_walk::each_subpart(e, &mut |part| match part {
+            SubPart::Plain(x) | SubPart::Control(x) | SubPart::MatchPattern(x) => self.vscan_value_expr(x, t, ok),
+            SubPart::Body(b) => self.vscan_stmts(b, t, false, false, ok),
             SubPart::ForTarget(n) => {
                 if n == t {
                     *ok = false;
@@ -307,5 +334,62 @@ impl GenCtx<'_> {
             None => self.char_views.remove(target),
         };
         self.release_temp_owned(&tmp);
+    }
+
+    /// `for target in iter`（`iter` の型が `list[str]`）を、ループ変数を借りた `str` の置き場にして回ってよいか（このファイルの先頭）: 本体での
+    /// `target` の現れ方が文字を回るループ（[`Self::str_view_loop_ok`]）と同じ形だけで、関数の中でまだ名前を持っていない。
+    ///
+    /// 例: `for x in xs: if len(x) == 2: ..`（`xs: list[str]`）
+    pub(super) fn str_elem_loop_ok(&self, target: &str, iter: &Expr, body: &[Stmt]) -> bool {
+        if self.typed_mode || self.blk_mode || self.terminated || target == "_" {
+            return false;
+        }
+        if !matches!(self.static_type(iter), Some(T::ListOf(e)) if **e == T::Str) {
+            return false;
+        }
+        // 同じ名前の外の変数（前の `for` の変数など）があれば今までの道（名前の引き方を混ぜない）
+        if self.locals.contains_key(target) || self.str_slots.contains_key(target) || self.char_views.contains_key(target) {
+            return false;
+        }
+        let mut ok = true;
+        self.vscan_stmts(body, target, false, true, &mut ok);
+        ok
+    }
+
+    /// `for target in <list[str]>` を、ループ変数を借りた `str` の置き場で回る（3-21 の ⅳ）。入口（field 92 / 136 の種類
+    /// [`ITER_KIND_STR`](crate::interpreter::value::ITER_KIND_STR)）が要素の文字列の参照を足して箱の番地を並べ（アリーナに積まない）、
+    /// 周ごとに次の箱の番地を置き場へ写す（参照の数は足さない・並びはループを抜けて `drop_iter_scope` が捨てるまで要素を生かす）。
+    /// 置き場は番地で受け取る `str` の仮引数と同じく [`GenCtx::str_slots`] に載せるので、`len(x)`・リテラルとの比べ・`int(x)`・連結の葉は
+    /// 中身を読み、ほかの所（安全網）は field 151 でハンドルにする。`ih` は反復対象のハンドル、`slot_addr` は欄の番地で入るときの欄。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn emit_str_elem_loop(
+        &mut self,
+        target: &str,
+        ih: &str,
+        slot_addr: Option<&str>,
+        body: &[Stmt],
+        header: &str,
+        exit: &str,
+        ctx: &Option<BlockCtx>,
+        head: &mut dyn FnMut(&mut Self),
+    ) {
+        let fl = self.emit_text_for_begin(ih, slot_addr);
+        let slot = format!("%_sel{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{slot} = alloca ptr, align 8"));
+        let fuse = self.new_loop_fuse_slot();
+        let pre_pos = self.loop_pre_pos();
+        self.br(header);
+        self.start_block(header);
+        // 箱の番地を `i64` として読み、置き場へそのまま写す
+        self.emit_run_next(&fl, &fuse, &[(&slot, Ty::Int)], exit);
+        self.str_slots.insert(target.to_string(), slot);
+        self.push_for_ctx(ctx);
+        self.loop_fuse_slot = Some(fuse);
+        self.gen_loop_body(body, header, exit, pre_pos, head, |_| {});
+        self.pop_for_ctx(ctx);
+        self.start_block(exit);
+        self.str_slots.remove(target);
+        self.drop_iter_scope(&fl.iter_al);
     }
 }

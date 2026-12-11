@@ -1,0 +1,24 @@
+# native_str_elem_loop.ar — コンパイル済みのコードが `list[str]` を回るとき、要素を文字列の箱の番地で読む（object_memory_plan.md 3-21 の ⅳ）
+import test_modules.native_str_elem_loop_module as m
+from ..lib.check import check_eq
+
+check_eq(m.lens(["a", "skip", "héllo", "", "日本"]), [1, 5, 0, 2], "len and a comparison with a literal")
+check_eq(m.joined(["a", "b"]), "a,ab,b", "concatenation leaves and +=")
+check_eq(m.total(["1", "20", "300", "end", "5"]), 321, "int(x) and break")
+check_eq(m.first_long(["ab", "abc", "abcd"], 2), "abc", "return x inside the loop")
+check_eq(m.first_long(["a"], 3), "-", "no element returned")
+check_eq(m.check_all(["a", "b"]), 2, "no exception")
+mut got = ""
+try:
+    let r = m.check_all(["a", "", "c"])
+    got = "none " + str(r)
+except m.Bad as e:
+    got = e.word + str(e.at)
+check_eq(got, "<empty>1", "the loop variable in a raised exception")
+mut ws = ["ab", "c"]
+check_eq(m.grow_while(ws), 304, "the loop runs over the elements it started with")
+check_eq(ws, ["ab", "c", "ab!", "c!"], "the list grown in the loop")
+check_eq(m.pairs(m.Box(["a", "bb", "cc", "d"], 0)), 8, "a list field and a nested loop")
+check_eq(m.caught(["a", "bc", "d"]), 22, "raise inside a try in the loop")
+check_eq(m.none_seen([]), 0, "an empty list")
+check_eq(m.count_twos(["ab", "c", "de"], 1000), 1000, "many iterations")

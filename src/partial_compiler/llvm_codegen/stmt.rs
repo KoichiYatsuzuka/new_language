@@ -787,14 +787,14 @@ impl<'a> GenCtx<'a> {
         self.drop_iter_scope(&fl.iter_al);
     }
 
-    fn push_for_ctx(&mut self, ctx: &Option<BlockCtx>) {
+    pub(super) fn push_for_ctx(&mut self, ctx: &Option<BlockCtx>) {
         if let Some(c) = ctx {
             let c = BlockCtx { iter_depth: self.iter_scopes.len(), owned_depth: self.owned_scopes.len(), ..c.clone() };
             self.block_stack.push(c);
         }
     }
 
-    fn pop_for_ctx(&mut self, ctx: &Option<BlockCtx>) {
+    pub(super) fn pop_for_ctx(&mut self, ctx: &Option<BlockCtx>) {
         if ctx.is_some() {
             self.block_stack.pop();
         }
@@ -1155,6 +1155,11 @@ impl<'a> GenCtx<'a> {
             self.pop_for_ctx(&ctx);
             self.start_block(exit_blk);
             self.drop_iter_scope(&fl.iter_al);
+            return;
+        }
+        // 2'. `str` の並び（3-21 の ⅳ・`str_views.rs`）: ループ変数を借りた `str` の置き場にして、要素をアリーナへ積まない
+        if self.str_elem_loop_ok(target, iter, body) {
+            self.emit_str_elem_loop(target, &ih, slot_addr.as_deref(), body, loop_blk, exit_blk, &ctx, head);
             return;
         }
         // 3. 要素の並び（`CB_ITER_BEGIN`）か 1 つずつ（`CB_ITER_NEXT_AT`）の道（7-20）
