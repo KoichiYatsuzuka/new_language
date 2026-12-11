@@ -1296,6 +1296,8 @@ pub struct ArCallbacks {
     // ── データの番地（field 129・speed_plan.md 5-2） ──
     /// private / protected のメンバーを持つクラスが定義されたかの印（`value::RESTRICTED_MEMBERS`）の番地。⚠ 関数ではなく
     /// データの番地。生成コードは印が立っていない間、メソッドの文脈の切り替え（field 62 / 63）を呼ばない（呼んでもすぐ戻るだけ）。
+    /// ⚠ 今の生成コードは実行時の表の欄 22（[`ArRuntime::restricted_members`]・object_memory_plan.md 3-21 の ⅵ）から読む。この欄は
+    ///   古い `.arc` のために残してある（4-3 で詰める）。
     pub restricted_members: *const std::sync::atomic::AtomicBool,
 
     // ── `for x in <list[クラス]>` を要素を積まずに回る入口（field 130・object_memory_plan.md 3-1 の ⅱ の ⑤） ──
@@ -1525,6 +1527,10 @@ pub struct ArRuntime {
     /// () → 裸の `raise`: 今処理している例外を積み直す（無ければ `RuntimeError`）。先に積まれた誤りがあれば何もしない。
     /// （実行時の欄 21・もとはインタープリターの表の field 121 の行 0〔古い `.arc` のために残してある〕）
     pub reraise: extern "C" fn(),
+    /// private / protected のメンバーを持つクラスが定義されたかの印（`value::RESTRICTED_MEMBERS`）の番地。⚠ 関数ではなくデータの番地。
+    /// 生成コードは印が立っていない間、メソッドの文脈の切り替え（インタープリターの表の field 62 / 63）を呼ばない。
+    /// （実行時の欄 22・もとはインタープリターの表の field 129〔古い `.arc` のために残してある〕・object_memory_plan.md 3-21 の ⅵ）
+    pub restricted_members: *const std::sync::atomic::AtomicBool,
 }
 
 /// 生成コードの `raise <値>` の箇所（実行時の欄 17 の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md

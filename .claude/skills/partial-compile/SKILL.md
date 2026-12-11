@@ -1047,6 +1047,11 @@ returns the run of box addresses; each round copies the next address into a borr
 so the `str`-local paths read it. A `raise e` / `return e` that runs at most once per loop entry (not inside a `try` in the body) may read
 `x` as a value through the safety net (field 151); this exemption also applies to character loops. A non-`str` element is a `TypeError`.
 
+**The private-members flag lives in the runtime table (3-21 ⅵ).** `enter_callee_ctx` reads `value::RESTRICTED_MEMBERS` (are there classes with
+private / protected members?) through `ArRuntime::restricted_members` (runtime entry 22, `CB_RESTRICTED_MEMBERS = RT_BASE + 22`, `load_cb_data`)
+before switching the class context of a direct call to another class's method. Field 129 of `ArCallbacks` still holds the same address for
+`.arc` files built before (to be compacted in object_memory_plan.md 4-3).
+
 **Constructions appended by address (3-10 ⅴ, `expr/methods.rs`).** `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))` where the
 receiver's static type is `list[C]` (`NamedInstance` equal to the constructed class, `C` not in `copy_hook_classes`; `f` in `owned_ret_fns`
 with class `C`) — `mark_owned_append` marks the argument call before `gen_call` evaluates it, and `gen_call` keeps the result out of

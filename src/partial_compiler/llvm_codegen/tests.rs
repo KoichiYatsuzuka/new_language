@@ -4248,3 +4248,34 @@ fn fields(mut b: Bag, let n: int) -> int:
     // 欄の `list` は欄の道のまま
     assert_eq!(count("fields", super::CB_PUSH_TEXT), 0);
 }
+
+/// 別のクラスのメソッドを直接呼ぶ前に読む「private / protected のメンバーを持つクラスがあるか」の印は、実行時の表の欄 22 から読む
+/// （インタープリターの表の field 129 は古い `.arc` のために残してある・object_memory_plan.md 3-21 の ⅵ）。
+#[test]
+fn the_restricted_members_flag_is_read_from_the_runtime_table() {
+    let src = "\
+class Box:
+    mut xs: list[int]
+
+    fn add(mut self, v: int) -> None:
+        self.xs.append(v)
+
+fn fill(mut b: Box) -> None:
+    b.add(1)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    // `generate_llvm_module` は実行時の表の行を通し番号の `%ArCallbacks` に読み替える（`flat_cb_ir`）ので、表は `@RT` で見分ける
+    let gep = "getelementptr inbounds %ArCallbacks, ptr %_r";
+    let lines: Vec<&str> = ir.lines().collect();
+    let flag_at = lines
+        .iter()
+        .position(|l| l.contains(gep) && l.ends_with(&format!("i32 {}", super::CB_RESTRICTED_MEMBERS)))
+        .unwrap_or_else(|| panic!("{ir}"));
+    assert!(super::CB_RESTRICTED_MEMBERS >= super::RT_BASE);
+    assert!(lines[flag_at - 1].ends_with("= load ptr, ptr @RT"), "{ir}");
+    assert!(!lines.iter().any(|l| l.contains(gep) && l.ends_with("i32 129")), "{ir}");
+}
