@@ -621,6 +621,10 @@ fn list_locals_are_passed_to_constructions_by_address() {
 class L:
     mut xs: list[float]
 
+class A:
+    mut name: str
+    mut xs: Any
+
 fn slot(let n: int) -> int:
     mut tr: list[float] = []
     tr.append(1.0)
@@ -638,6 +642,12 @@ fn moved(let n: int) -> int:
     tr.append(1.0)
     let t = T(\"s\" + str(n), tr, n)
     return t.hits
+
+fn any_field(let n: int) -> int:
+    mut tr: list[float] = []
+    tr.append(1.0)
+    let a = A(\"a\", tr)
+    return n
 ";
     let ir = ir_of(SRC, false);
     let fns = functions(&ir);
@@ -648,11 +658,15 @@ fn moved(let n: int) -> int:
     let list_handles = |b: &[String]| b.iter().filter(|l| l.starts_with("%_r") && l.contains("call i64 (ptr, i32)") && l.ends_with(&format!(", i32 {list_kind})"))).count();
     let s = body("slot_impl");
     assert_eq!((calls(&s, super::super::CB_ALLOC_LIST), calls(&s, super::super::CB_MAKE_SEQ_OF)), (1, 0), "{s:?}");
-    // `let t` は番地で持つローカル（アリーナに積まずに作る）。リテラルの `str` は `CB_INIT_SLOTS_AT`、`list` は写して番地へ
-    assert_eq!((init_slots(&s), calls(&s, super::super::CB_COPY_NUM_LIST)), (1, 1), "{s:?}");
-    assert!(s.iter().any(|l| l.contains("store i64 3, ptr")), "the block is passed as kind 3: {s:?}");
+    // `let t` は番地で持つローカル（アリーナに積まずに作る）。リテラルの `str` は箇所ごとの箱を置き場へ置いて欄へ（3-21 の ⅺ）、`list` は
+    // 写して番地へ
+    assert_eq!((init_slots(&s), calls(&s, super::super::CB_COPY_NUM_LIST), calls(&s, super::super::CB_STR_LIT_INTO)), (0, 1, 1), "{s:?}");
     // `list` のハンドルを作るのは外れた道（`CB_CONSTRUCT_ARGS`）の 1 か所だけ
     assert_eq!(list_handles(&s), 1, "{s:?}");
+    // 札つきの欄（`Any`）へ入る `list` は残りの引数で、`CB_INIT_SLOTS` へ塊の番地のまま渡す（種類 3）
+    let a = body("any_field_impl");
+    assert_eq!((init_slots(&a), calls(&a, super::super::CB_COPY_NUM_LIST)), (1, 0), "{a:?}");
+    assert!(a.iter().any(|l| l.contains("store i64 3, ptr")), "the block is passed as kind 3: {a:?}");
     let bad = slots_live_at_ret(&s);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     let r = body("rest_impl");

@@ -208,6 +208,8 @@ impl<'a> GenCtx<'a> {
             StrMove(String, u32),
             /// (番地で持つ数の `list` のローカルの塊, 語, 要素の型, 写しの〔番地, 一時の置き場〕・作ってから入れる)（3-14 の ⅲ）
             ListCopy(String, u32, Ty, Option<(String, String)>),
+            /// 数・真偽値・`None` を札つきの欄へ（語・3-21 の ⅺ）
+            Tagged(u32),
             Rest,
         }
         if self.terminated {
@@ -216,9 +218,12 @@ impl<'a> GenCtx<'a> {
         let sc = self.slot_classes.get(class).filter(|sc| sc.all_public)?;
         let order = sc.auto_init.clone().filter(|o| !o.is_empty() && o.len() == arg_exprs.len() && o.len() <= 31)?;
         let mut puts = Vec::with_capacity(order.len());
+        // 札つきの欄へ移す子・`str` の札（3-21 の ⅺ・`Put::Move` / `Put::StrMove` の欄が札つきのとき）
+        let mut tags: Vec<Option<u64>> = Vec::with_capacity(order.len());
         let (mut skip, mut init_bits) = (0u32, 0u64);
         for (i, (&idx, (v, vt))) in order.iter().zip(arg_exprs).enumerate() {
             let d = sc.slots[idx];
+            let mut tagged = None;
             let put = match (d.kind, vt) {
                 (SlotKind::F64, Ty::Float) => Put::Num("double", d.word),
                 (SlotKind::I64, Ty::Int) => Put::Num("i64", d.word),
@@ -235,6 +240,29 @@ impl<'a> GenCtx<'a> {
                     Some(l) => Put::ListCopy(v.clone(), d.word, l.elem, None),
                     None => Put::Rest,
                 },
+                // 札つきの欄（`Any`・Union・3-21 の ⅺ）: 宣言の型が値の型そのものを受けるとき、数・真偽値・`None` は中身の語で、
+                // 置き場へ作った `str` と作りたてのインスタンスは番地で（`store_auto_init` は札つきの欄の値を変えずに置く）
+                (SlotKind::Val, _) => {
+                    use crate::interpreter::value::tagged_tag as tag;
+                    use crate::type_check::InferredType as T;
+                    if Self::tagged_scalar_ty(v, *vt).is_some_and(|w| self.tagged_field_accepts(class, idx, &w)) {
+                        Put::Tagged(d.word)
+                    } else if self.str_built.contains_key(v) && self.tagged_field_accepts(class, idx, &T::Str) {
+                        tagged = Some(tag::STR);
+                        Put::StrMove(self.str_built[v].clone(), d.word)
+                    } else {
+                        match self.built_blocks.get(v) {
+                            Some((blk, c))
+                                if !self.copy_hook_classes.contains(c)
+                                    && self.tagged_field_accepts(class, idx, &T::NamedInstance(c.clone())) =>
+                            {
+                                tagged = Some(tag::INST);
+                                Put::Move(blk.clone(), d.word, self.owned_built.get(v).map(|(_, al)| al.clone()))
+                            }
+                            _ => Put::Rest,
+                        }
+                    }
+                }
                 _ => Put::Rest,
             };
             if !matches!(put, Put::Rest) {
@@ -242,6 +270,7 @@ impl<'a> GenCtx<'a> {
                 init_bits |= block::init_bit(idx);
             }
             puts.push(put);
+            tags.push(tagged);
         }
         if skip == 0 {
             return None;
@@ -371,21 +400,33 @@ impl<'a> GenCtx<'a> {
             }
             (None, None) => unreachable!("an owned construction has its address"),
         };
-        for (put, (v, _)) in puts.iter().zip(&args) {
-            let (ity, word, val) = match put {
-                Put::Num(ity, word) => (*ity, *word, v.clone()),
-                Put::Move(b, word, _) => ("ptr", *word, b.clone()),
+        for ((put, (v, vt)), tg) in puts.iter().zip(&args).zip(&tags) {
+            let (ity, word, val, tg) = match put {
+                Put::Num(ity, word) => (*ity, *word, v.clone(), None),
+                Put::Tagged(word) => {
+                    let (t, body) = self.emit_tagged_scalar_body(v, *vt);
+                    ("i64", *word, body, Some(t))
+                }
+                Put::Move(b, word, _) => ("ptr", *word, b.clone(), *tg),
                 // 置き場の箱の参照を欄へ移す（置き場は下で空に）
                 Put::StrMove(tmp, word) => {
                     let bp = self.fresh_reg();
                     self.ec(&format!("{bp} = load ptr, ptr {tmp}"));
-                    ("ptr", *word, bp)
+                    ("ptr", *word, bp, *tg)
                 }
-                Put::ListCopy(_, word, _, copy) => ("ptr", *word, copy.as_ref().expect("made above").0.clone()),
+                Put::ListCopy(_, word, _, copy) => ("ptr", *word, copy.as_ref().expect("made above").0.clone(), None),
                 Put::Rest => continue,
             };
+            // 札つきの欄は札の語の次が中身の語（まだ空の欄なので前の値は無い）
+            let mut off = block::field_offset(word as usize * 8);
+            if let Some(t) = tg {
+                let tp = self.fresh_reg();
+                self.ec(&format!("{tp} = getelementptr inbounds i8, ptr {p}, i64 {off}"));
+                self.ec(&format!("store i64 {t}, ptr {tp}, align 8"));
+                off += 8;
+            }
             let fp = self.fresh_reg();
-            self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {}", block::field_offset(word as usize * 8)));
+            self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {off}"));
             self.ec(&format!("store {ity} {val}, ptr {fp}, align 8"));
             match put {
                 // 子の持っている番地の参照を欄へ移す（一時の置き場は空に・数は変えない）
@@ -456,20 +497,30 @@ impl<'a> GenCtx<'a> {
     /// 当てはまらなければ何も出さずに `None`（呼ぶ側が今までどおり評価する）。
     ///
     /// 当てはまるのは、`func` が欄を持つクラス（全フィールドが public・`__init__` がパーサの合成したもの・引数の数が仮引数と同じ）で、引数が
-    /// 入る欄が `str` の欄（[`SlotKind::Str`]）、`e` が置き場へハンドルを作らずに書ける式（[`Self::str_slot_friendly`]・連結・数の `str(..)`・
-    /// `s[i]`・置き場へ書く関数の呼び出し。リテラルだけの式は除く: 今までの道は定数のハンドルで、置き場へ書くと周ごとに 1 回呼ぶ）のとき。
+    /// 入る欄が `str` の欄（[`SlotKind::Str`]）か宣言の型が `str` を受ける札つきの欄（3-21 の ⅺ）、`e` が置き場へハンドルを作らずに書ける式
+    /// （[`Self::str_slot_friendly`]・リテラル〔箇所ごとの箱・3-21 の ⅹ〕・連結・数の `str(..)`・`s[i]`・置き場へ書く関数の呼び出し）のとき。
     /// 値は [`Self::emit_str_into`] が置き場へ書き（アリーナに積まない）、置き場は `str_built` に載る。返すレジスタは箱の番地を整数にした
     /// もの（ハンドルではない）で、生成（[`Self::emit_slot_construct`]）が欄へ移すか、[`Self::settle_owned`] がアリーナへ移す。
     ///
     /// 例: `Body("s" + str(i), ..)`（`Body` の最初のフィールドが `name: str`）の `"s" + str(i)`
     pub(super) fn str_construct_arg(&mut self, func: &Expr, i: usize, n: usize, e: &Expr) -> Option<(String, Ty)> {
         use crate::interpreter::value::SlotKind;
-        if self.terminated || self.typed_mode || self.blk_mode || matches!(e, Expr::Str(_)) {
+        if self.terminated || self.typed_mode || self.blk_mode {
             return None;
         }
-        let sc = self.slot_classes.get(ident_name(func)?).filter(|sc| sc.all_public)?;
+        let class = ident_name(func)?;
+        let sc = self.slot_classes.get(class).filter(|sc| sc.all_public)?;
         let order = sc.auto_init.as_ref().filter(|o| o.len() == n && n <= 31)?;
-        if sc.slots[order[i]].kind != SlotKind::Str || !self.str_slot_friendly(e) {
+        let idx = order[i];
+        let fits = match sc.slots[idx].kind {
+            SlotKind::Str => true,
+            SlotKind::Val => {
+                use crate::type_check::InferredType as T;
+                self.value_ty(e) == Some(T::Str) && self.tagged_field_accepts(class, idx, &T::Str)
+            }
+            _ => false,
+        };
+        if !fits || !self.str_slot_friendly(e) {
             return None;
         }
         let slot = self.new_temp_owned_slot(super::super::owned::ObjTy::Str);
@@ -513,13 +564,19 @@ impl<'a> GenCtx<'a> {
         let Some(sc) = self.slot_classes.get(name).filter(|sc| sc.all_public) else { return marks };
         let Some(order) = sc.auto_init.as_ref().filter(|o| o.len() == args.len() && o.len() <= 31) else { return marks };
         for (&idx, a) in order.iter().zip(args) {
-            let (CallArg::Positional(Expr::Call { func: cf, args: cargs, .. }), SlotKind::Inst, Some(t)) =
-                (a, sc.slots[idx].kind, sc.inst_types[idx].as_ref())
-            else {
-                continue;
-            };
+            let CallArg::Positional(Expr::Call { func: cf, args: cargs, .. }) = a else { continue };
             let Some(cn) = ident_name(cf) else { continue };
-            if cn == t
+            // 番地の欄は宣言の型と同じクラス、札つきの欄は宣言の型がそのクラスを受けるとき（3-21 の ⅺ・表を持つクラス）
+            let fits = match sc.slots[idx].kind {
+                SlotKind::Inst => sc.inst_types[idx].as_deref() == Some(cn),
+                SlotKind::Val => {
+                    self.all_class_fields.contains_key(cn)
+                        && self.has_direct_table(cn)
+                        && self.tagged_field_accepts(name, idx, &crate::type_check::InferredType::NamedInstance(cn.to_string()))
+                }
+                _ => false,
+            };
+            if fits
                 && !self.locals.contains_key(cn)
                 && !self.copy_hook_classes.contains(cn)
                 && cargs.iter().all(|c| matches!(c, CallArg::Positional(_)))

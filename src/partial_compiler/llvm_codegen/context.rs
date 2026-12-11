@@ -2452,11 +2452,16 @@ impl<'a> GenCtx<'a> {
     ///
     /// 例: `mut u: Optional[int]` へ `int` は書ける・`float` は書けない（静的な誤り）、`mut a: Any` へは数・真偽値・`None` が書ける
     pub(super) fn tagged_write_slot(&self, class: &str, attr: &str, v: &str, vt: Ty) -> Option<(usize, usize)> {
-        use crate::type_check::InferredType as T;
         if self.terminated {
             return None;
         }
-        let want = match vt {
+        self.tagged_slot_accepting(class, attr, &Self::tagged_scalar_ty(v, vt)?)
+    }
+
+    /// 型 `vt` の値 `v` が札つきの欄へ中身の語のまま書ける値（数・真偽値・`None`）なら、その型。ハンドルはほかの値なので `None`。
+    pub(super) fn tagged_scalar_ty(v: &str, vt: Ty) -> Option<crate::type_check::InferredType> {
+        use crate::type_check::InferredType as T;
+        Some(match vt {
             Ty::Int => T::Int,
             Ty::Float => T::Float,
             // 真偽値はハンドルの定数（`TL_TRUE` = 1 / `TL_FALSE` = 2・リテラルの `True` / `False` もこの形）・`None` は 0
@@ -2464,8 +2469,31 @@ impl<'a> GenCtx<'a> {
             Ty::Handle if v == "0" => T::None,
             Ty::Handle if v == "1" || v == "2" => T::Bool,
             Ty::Handle => return None,
-        };
-        self.tagged_slot_accepting(class, attr, &want)
+        })
+    }
+
+    /// [`Self::tagged_scalar_ty`] の値 `v` の (札, 中身の語) を出す: 整数はそのまま、浮動小数点数はビット列、真偽値は 1 / 0、`None` は 0。
+    pub(super) fn emit_tagged_scalar_body(&mut self, v: &str, vt: Ty) -> (u64, String) {
+        use crate::interpreter::value::tagged_tag as tag;
+        match vt {
+            Ty::Int => (tag::INT, v.to_string()),
+            Ty::Float => {
+                let b = self.fresh_reg();
+                self.ec(&format!("{b} = bitcast double {v} to i64"));
+                (tag::FLOAT, b)
+            }
+            Ty::Bool => {
+                // 比較などの結果の真偽値は `i1`（[`Ty::Bool`]）。欄の中身は 1 / 0
+                // ⚠ 3-21 の ⅷ はここで `icmp eq i64` と書いていて、`obj.f = a == b` を含むモジュールは clang が通らず機械語なしの
+                // .arc になっていた（3-21 の ⅺ で見つけた）
+                let b = self.fresh_reg();
+                self.ec(&format!("{b} = zext i1 {v} to i64"));
+                (tag::BOOL, b)
+            }
+            Ty::Handle if v == "1" => (tag::BOOL, "1".to_string()),
+            Ty::Handle if v == "2" => (tag::BOOL, "0".to_string()),
+            Ty::Handle => (tag::NONE, "0".to_string()),
+        }
     }
 
     /// 欄を持つクラス `class`（全フィールドが public）の `mut` の札つきの欄 `attr` の宣言の型が、型 `want` の値を変えずに受けるなら
@@ -2473,20 +2501,31 @@ impl<'a> GenCtx<'a> {
     ///
     /// 例: `mut next: Union[Node, None]` は `NamedInstance("Node")` と `None` を受ける・`mut a: Any` はどれも受ける
     pub(super) fn tagged_slot_accepting(&self, class: &str, attr: &str, want: &crate::type_check::InferredType) -> Option<(usize, usize)> {
-        use crate::interpreter::value::{block, SlotKind};
-        use crate::type_check::InferredType as T;
+        use crate::interpreter::value::block;
         let sc = self.slot_classes.get(class).filter(|sc| sc.all_public)?;
         let idx = sc.fields.iter().position(|(n, _)| n == attr)?;
-        if !sc.fields[idx].1 || sc.slots[idx].kind != SlotKind::Val {
+        if !sc.fields[idx].1 {
             return None;
         }
-        let ann = &self.all_class_fields.get(class)?.iter().find(|(n, _)| n == attr)?.1;
-        let ok = match T::from_ann(ann)? {
-            T::Any => true,
-            T::Union(members) => members.contains(want),
+        self.tagged_field_accepts(class, idx, want).then(|| (idx, block::field_offset(sc.slots[idx].word as usize * 8)))
+    }
+
+    /// 欄を持つクラス `class` の `idx` 番目のフィールドが札つきの欄で、宣言の型が型 `want` の値を変えずに受けるか（`Any` と、`want` そのものを
+    /// 含む Union だけ）。`mut` かは問わない（生成の初期化は `let` の欄にも書く・3-21 の ⅺ）。
+    pub(super) fn tagged_field_accepts(&self, class: &str, idx: usize, want: &crate::type_check::InferredType) -> bool {
+        use crate::interpreter::value::SlotKind;
+        use crate::type_check::InferredType as T;
+        let Some(sc) = self.slot_classes.get(class) else { return false };
+        let (Some(d), Some((name, _))) = (sc.slots.get(idx), sc.fields.get(idx)) else { return false };
+        if d.kind != SlotKind::Val {
+            return false;
+        }
+        let Some(ann) = self.all_class_fields.get(class).and_then(|fs| fs.iter().find(|(n, _)| n == name)) else { return false };
+        match T::from_ann(&ann.1) {
+            Some(T::Any) => true,
+            Some(T::Union(members)) => members.contains(want),
             _ => false,
-        };
-        ok.then(|| (idx, block::field_offset(sc.slots[idx].word as usize * 8)))
+        }
     }
 
     /// `obj.attr = v`（受け手のクラス `class`・値は数・真偽値・`None`）を、札つきの欄へ**番地で書く**（[`Self::tagged_write_slot`]・
@@ -2522,25 +2561,7 @@ impl<'a> GenCtx<'a> {
         self.br_cond(&stop, &bslow, &bfast);
 
         self.start_block(&bfast);
-        let (t, body) = match vt {
-            Ty::Int => (tag::INT, v.to_string()),
-            Ty::Float => {
-                let b = self.fresh_reg();
-                self.ec(&format!("{b} = bitcast double {v} to i64"));
-                (tag::FLOAT, b)
-            }
-            Ty::Bool => {
-                // 真偽値はハンドルの定数（`TL_TRUE` = 1 / `TL_FALSE` = 2）。欄の中身は 1 / 0
-                let c = self.fresh_reg();
-                self.ec(&format!("{c} = icmp eq i64 {v}, 1"));
-                let b = self.fresh_reg();
-                self.ec(&format!("{b} = zext i1 {c} to i64"));
-                (tag::BOOL, b)
-            }
-            Ty::Handle if v == "1" => (tag::BOOL, "1".to_string()),
-            Ty::Handle if v == "2" => (tag::BOOL, "0".to_string()),
-            Ty::Handle => (tag::NONE, "0".to_string()),
-        };
+        let (t, body) = self.emit_tagged_scalar_body(v, vt);
         let tp = self.fresh_reg();
         self.ec(&format!("{tp} = getelementptr inbounds i8, ptr {p}, i64 {offset}"));
         let bp = self.fresh_reg();

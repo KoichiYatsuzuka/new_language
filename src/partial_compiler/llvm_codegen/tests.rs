@@ -3204,8 +3204,10 @@ fn f(let k: int) -> int:
     // `V(..)` 3 つ・`H(..)` 3 つ・`O(..)` 1 つは、どれも番地へ書いて作る。欄へ移す子（`a` と `c` の `V(..)`・`c` の `H(..)`）と `c` の
     // `O(..)` はアリーナに積まずに作る（3-10 の ⅰ・`CB_ALLOC_INSTANCE`）
     assert_eq!((calls(super::CB_NEW_INSTANCE), calls(super::CB_ALLOC_INSTANCE)), (3, 4), "{body}");
-    // 残りの引数（文字列・変数の `V`）があるのは `H(..)` の 3 つ。`O(..)` へ移す `H(..)` は番地の版。`O(..)` は子を移して数を書くだけ
-    assert_eq!((calls(super::CB_INIT_SLOTS), calls(super::CB_INIT_SLOTS_AT)), (2, 1), "{body}");
+    // 残りの引数（変数の `V`）があるのは `b` の `H(..)` だけ（リテラルの名前は箇所ごとの箱を欄へ置く・3-21 の ⅺ）。`O(..)` は子を移して
+    // 数を書くだけ
+    assert_eq!((calls(super::CB_INIT_SLOTS), calls(super::CB_INIT_SLOTS_AT)), (1, 0), "{body}");
+    assert_eq!(calls(super::CB_STR_LIT_INTO), 3, "{body}");
     // 外れたときの道: 作ったばかりの子を引数に持つもの（`H(.., V(..), ..)` 2 つ・`O(H(..), ..)`）は印つき
     assert_eq!((calls(super::CB_CONSTRUCT_ARGS_BUILT), calls(super::CB_CONSTRUCT_ARGS)), (3, 1), "{body}");
     // 子を欄へ移しても参照の数は足さない: どの子もアリーナに積まずに作った持っている番地で、その参照を欄へ移す（3-10 の ⅰ。以前は
@@ -3706,10 +3708,11 @@ fn outside(let n: int) -> list[H]:
             })
             .collect()
     };
-    // 引数 1（`tr` / `a`）は bit 2
+    // 引数 1（`tr` / `a`）は bit 2。番地で持つ数の `list` を写して入れる生成（`moved`）は、リテラルの名前も番地で置くので
+    // `CB_INIT_SLOTS` を呼ばず、外れたときの道だけ（3-21 の ⅺ）
     for f in ["moved", "in_loop_body", "later", "aliased", "target", "outside"] {
         let m = fresh_masks(f);
-        assert!(m.len() == 2 && m.iter().all(|x| x & 4 == 0), "{f}: {m:?}\n{}", body(f));
+        assert!((1..=2).contains(&m.len()) && m.iter().all(|x| x & 4 == 0), "{f}: {m:?}\n{}", body(f));
     }
 }
 
@@ -4421,4 +4424,40 @@ fn put(mut m: Machine) -> str:
     assert_eq!(calls(super::CB_MAKE_STR_IC), 1, "{text}");
     // `s += "c"` の連結と、`return s` で呼ぶ側の置き場へ写す所だけ
     assert_eq!(calls(super::CB_STR_CONCAT_INTO), 2, "{text}");
+}
+
+/// 生成の初期化で、札つきの欄へ数・真偽値（比較の結果の `i1` を含む）・`None`・連結の `str`・作りたての子を、`str` の欄へリテラルを
+/// 番地で書く（object_memory_plan.md 3-21 の ⅺ）。どの引数も `CB_INIT_SLOTS(_AT)` へ回さず、リテラルはハンドルを作らない。
+#[test]
+fn constructions_write_tagged_slots_by_address() {
+    let src = "\
+class Node:
+    let value: int
+    mut next: Union[Node, None]
+    let label: Union[str, None]
+    mut extra: Any
+
+class Item:
+    let name: str
+    let count: int
+
+fn make(let i: int) -> int:
+    let a = Node(i, Node(i + 1, None, None, i == 0), \"x\" + str(i), 1.5)
+    let it = Item(\"apple\", i)
+    return a.value + it.count
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = ir.find("@make_impl(").and_then(|i| ir[..i].rfind("define ")).unwrap_or_else(|| panic!("{ir}"));
+    let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
+    let calls = |cb: usize| body.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
+    let text = body.join("\n");
+    assert_eq!(calls(super::CB_INIT_SLOTS) + calls(super::CB_INIT_SLOTS_AT), 0, "{text}");
+    assert_eq!(calls(super::CB_MAKE_STR_IC), 0, "{text}");
+    assert_eq!(calls(super::CB_STR_LIT_INTO), 1, "{text}");
+    // 比較の結果（`i1`）を札 `BOOL` の中身へ
+    assert!(text.contains("zext i1"), "{text}");
 }

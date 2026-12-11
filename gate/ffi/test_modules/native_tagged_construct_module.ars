@@ -1,0 +1,35 @@
+class Node:
+    let value: int
+    mut next: Union[Node,None]
+    let label: Union[str,None]
+    mut extra: Any
+    fn __init__(mut self, value: int, next: Union[Node,None], label: Union[str,None], extra: Any) -> None:
+        ...
+
+
+class Item:
+    let name: str
+    let count: int
+    fn __init__(mut self, name: str, count: int) -> None:
+        ...
+
+
+class Mixed:
+    let num: Union[int,float]
+    let either: Union[Node,str,None]
+    mut pair: Any
+    fn __init__(mut self, num: Union[int,float], either: Union[Node,str,None], pair: Any) -> None:
+        ...
+
+
+fn churn(n: int) -> int:
+    ...
+
+fn chain(n: int) -> Node:
+    ...
+
+fn mixed(k: int) -> list[Mixed]:
+    ...
+
+fn fail_midway(z: int) -> int:
+    ...

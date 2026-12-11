@@ -1079,6 +1079,14 @@ field (`tagged_stores.rs`, through a temporary slot) calls runtime entry 24 `STR
 box per call site and thread (`STR_LITS`, indexed by `site_index(cell)`, not interpreter state) and stores a new reference into the slot,
 dropping the old value. The box is shared, so `s += ..` on such a slot builds a new box (D-11). Slow paths keep `CB_MAKE_STR_IC`.
 
+**Constructions write tagged slots by address (3-21 ⅺ, `expr/calls.rs` `emit_slot_construct`).** A constructor argument bound for a
+tagged field (`Any` / `Union[..]`, `SlotKind::Val`) whose declared type accepts the value's own type (`tagged_field_accepts`; `mut` not
+required, construction also fills `let` fields) is written in generated code instead of going to `CB_INIT_SLOTS(_AT)`: numbers, bools
+and `None` as tag + body word (`emit_tagged_scalar_body`, shared with 3-21 ⅷ; a `Ty::Bool` value is an `i1`), a `str` built into a
+temporary slot as tag `STR` + box pointer, a freshly built child as tag `INST` + block pointer (`mark_owned_children` builds such
+children without the arena). Literal arguments for `str` fields and str-accepting tagged fields go through `STR_LIT_INTO`
+(`str_construct_arg`).
+
 **Constructions appended by address (3-10 ⅴ, `expr/methods.rs`).** `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))` where the
 receiver's static type is `list[C]` (`NamedInstance` equal to the constructed class, `C` not in `copy_hook_classes`; `f` in `owned_ret_fns`
 with class `C`) — `mark_owned_append` marks the argument call before `gen_call` evaluates it, and `gen_call` keeps the result out of

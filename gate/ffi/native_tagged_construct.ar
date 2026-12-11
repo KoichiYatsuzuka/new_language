@@ -1,0 +1,35 @@
+# native_tagged_construct.ar — 生成の初期化で札つきの欄と `str` の欄へ番地で書く（object_memory_plan.md 3-21 の ⅺ）
+import test_modules.native_tagged_construct_module as m
+from ..lib.check import check_eq
+
+check_eq(m.churn(100), 25640, "churn")
+let h = m.chain(4)
+check_eq([h.value, h.label, h.extra], [3, "n3", False], "the head")
+let h2 = h.next
+if h2 is m.Node:
+    check_eq([h2.value, h2.label, h2.extra], [2, "n2", True], "the second node")
+mut values: list[int] = []
+mut cur = h.next
+for _ in range(10):
+    let c = cur
+    if c is m.Node:
+        values.append(c.value)
+        cur = c.next
+    else:
+        break
+check_eq(values, [2, 1, 0], "the chain")
+let xs = m.mixed(3)
+check_eq([xs[0].num, xs[0].pair], [3, (3, 4)], "an int and a tuple")
+let e0 = xs[0].either
+if e0 is m.Node:
+    check_eq([e0.value, e0.label, e0.extra], [3, None, None], "a child in a Union field")
+check_eq([xs[1].num, xs[1].either, xs[1].pair], [1.5, "s3", None], "a float and a concatenation")
+check_eq([xs[2].num, xs[2].either, xs[2].pair], [1, None, "p"], "None and a literal")
+check_eq([xs[3].num, xs[3].either, xs[3].pair], [2.5, "lit", True], "a literal and a bool")
+mut caught = False
+try:
+    m.fail_midway(0)
+except ZeroDivisionError:
+    caught = True
+check_eq(caught, True, "an error while evaluating the arguments")
+check_eq(m.fail_midway(5), 1, "no error")

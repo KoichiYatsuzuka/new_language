@@ -34,7 +34,8 @@ enum Ty {
     Int,
     /// `double` ネイティブ浮動小数点として扱う。
     Float,
-    /// `i64` ハンドル（`TL_TRUE`/`TL_FALSE`）として扱う。ストア時は Handle に昇格。
+    /// `i1` の真偽値（比較などの結果）。ストア時はハンドルの定数（`TL_TRUE` = 1 / `TL_FALSE` = 2）に昇格（[`GenCtx::to_handle`]）。
+    /// リテラルの `True` / `False` は始めからハンドルの定数（`Ty::Handle`）。
     Bool,
     /// `i64` ハンドル（アリーナ参照）として扱う。
     Handle,
