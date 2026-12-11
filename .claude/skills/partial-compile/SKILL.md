@@ -1063,6 +1063,16 @@ type accepts: after the checks of `emit_direct_write` (block, initialized, not f
 writes the tag (`value::tagged_tag`) and the body, and drops an old pointer / boxed value through runtime entry 23 `DROP_TAGGED(tag,
 body)` (`value::drop_tagged_parts`) after the new value is in place. Values are stored as they are (`store_field` does not promote).
 
+**Fresh objects moved into tagged fields (3-21 ⅸ, `tagged_stores.rs` `gen_tagged_obj_store`).** `obj.f = C(..)` (a construction with
+positional arguments only, or a call in `owned_ret_fns`; `C` a slot or raw-layout class without `__copy__`) and `obj.f = <concatenation>`,
+where `f` is a `mut` tagged slot whose declared type accepts exactly that type (`tagged_slot_accepting`: `Any`, or a Union containing it).
+The value is built off the arena first (`owned_build_for` / a temporary `str` slot filled by `CB_STR_CONCAT_INTO(_H)`), then the receiver
+is read (address-held `mut` local, address-received `mut` parameter, or any other name through `emit_block_ptr`). `emit_child_move_paths`
+with `MoveInto::Tagged(tag)` checks the block like the child-field move (initialized, not frozen, no borrow, **not shared**:
+`emit_unshared_free`) and `emit_tagged_swap` writes tag + address and drops the old value via `DROP_TAGGED`. The slow path gives the value
+to the arena and uses `CB_ASSIGN_ATTR_FRESH`. The `str`-field path of 3-21 ⅲ uses the same shared check since ⅸ (a shared parent must
+mark the stored value, which only the old path does).
+
 **Constructions appended by address (3-10 ⅴ, `expr/methods.rs`).** `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))` where the
 receiver's static type is `list[C]` (`NamedInstance` equal to the constructed class, `C` not in `copy_hook_classes`; `f` in `owned_ret_fns`
 with class `C`) — `mark_owned_append` marks the argument call before `gen_call` evaluates it, and `gen_call` keeps the result out of

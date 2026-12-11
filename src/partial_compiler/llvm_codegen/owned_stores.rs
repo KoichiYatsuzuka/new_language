@@ -32,6 +32,15 @@ use crate::interpreter::value::owned_addr::HeapKind;
 use std::collections::HashMap;
 use super::*;
 
+/// [`GenCtx::emit_child_move_paths`] が書く欄の種類。
+#[derive(Clone, Copy)]
+pub(super) enum MoveInto {
+    /// 子のインスタンスの欄（`SlotKind::Inst`・番地の 1 語）
+    Inst,
+    /// 札つきの欄（`SlotKind::Val`・札と中身の 2 語・3-21 の ⅸ）。値は札の番号（`tagged_tag::INST` / `STR`）
+    Tagged(u64),
+}
+
 impl<'a> GenCtx<'a> {
     /// `class.c` へ `ctor(..)` を作りたてのまま移せるか（このファイルの先頭の条件・走査の判定）。`decls` は本体の宣言の数（`ctor` が
     /// ローカルの名前なら外す）。
@@ -224,7 +233,7 @@ impl<'a> GenCtx<'a> {
             s.br(&b_end);
             s.start_block(&b_end);
         };
-        self.emit_child_move_paths(&p, loc, &c, &tmp, cache.as_deref(), fallback);
+        self.emit_child_move_paths(&p, loc, &c, &tmp, cache.as_deref(), MoveInto::Inst, fallback);
         self.forget_owned_slot(&tmp);
         true
     }
@@ -251,22 +260,26 @@ impl<'a> GenCtx<'a> {
             let ph = s.owned_inst_handle(real, h);
             s.emit_attr_assign(&ph, attr, &vh);
         };
-        self.emit_child_move_paths(p, loc, blk, tmp, cache, fallback);
+        self.emit_child_move_paths(p, loc, blk, tmp, cache, MoveInto::Inst, fallback);
     }
 
     /// 子の持っている番地 `blk`（一時の置き場 `tmp` が持つ・空でありうる）を親の塊 `p` の欄 `loc`（(番号, 位置)）へ移す速い道と、外れた道
     /// `fallback`（巻き戻す道の中で出す・今までの格納）を出す。条件は、親の塊と子の番地が空でなく、親の不変の印が倒れて欄の初期化の印が
     /// 立ち、管理用の語に書き・読みの借用と共有中の印が無いこと。子の番地を覚えた置き場 `cache` は、速い道なら新しい子・外れた道なら空にする。
-    fn emit_child_move_paths(
+    /// `into` は欄の種類: 子のインスタンスの欄（番地の 1 語）か、札つきの欄（札と中身の 2 語・object_memory_plan.md 3-21 の ⅸ）。札つきの欄
+    /// では `blk` は `str` の箱の番地でもよい（札は `into` が持つ）。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn emit_child_move_paths(
         &mut self,
         p: &str,
         loc: (usize, usize),
         blk: &str,
         tmp: &str,
         cache: Option<&str>,
+        into: MoveInto,
         fallback: impl FnOnce(&mut Self),
     ) {
-        use crate::interpreter::value::{block, mgmt};
+        use crate::interpreter::value::block;
         if self.terminated {
             return;
         }
@@ -293,20 +306,22 @@ impl<'a> GenCtx<'a> {
 
         // 管理用の語に書き・読みの借用の印と共有中の印が無い
         self.start_block(&bword);
-        let (w, f, free) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
-        self.ec(&format!("{w} = load atomic i64, ptr {p} monotonic, align 8"));
-        self.ec(&format!("{f} = and i64 {w}, {}", (mgmt::WRITE | mgmt::SHARED | mgmt::READ_MASK) as i64));
-        self.ec(&format!("{free} = icmp eq i64 {f}, 0"));
+        let free = self.emit_unshared_free(p);
         self.br_cond(&free, &bfast, &bslow);
 
         // 古い子と入れ替え、子の参照を欄へ移す（足さない）。古い子の参照を手放す
         self.start_block(&bfast);
-        let (fp, old) = (self.fresh_reg(), self.fresh_reg());
-        self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {offset}"));
-        self.ec(&format!("{old} = load ptr, ptr {fp}, align 8"));
-        self.ec(&format!("store ptr {blk}, ptr {fp}, align 8"));
-        self.ec(&format!("store ptr null, ptr {tmp}"));
-        self.emit_rc(&old, HeapKind::Instance, -1);
+        match into {
+            MoveInto::Inst => {
+                let (fp, old) = (self.fresh_reg(), self.fresh_reg());
+                self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {offset}"));
+                self.ec(&format!("{old} = load ptr, ptr {fp}, align 8"));
+                self.ec(&format!("store ptr {blk}, ptr {fp}, align 8"));
+                self.ec(&format!("store ptr null, ptr {tmp}"));
+                self.emit_rc(&old, HeapKind::Instance, -1);
+            }
+            MoveInto::Tagged(t) => self.emit_tagged_swap(p, offset, blk, t, tmp),
+        }
         // 覚えた子の番地は新しい子（手放す呼び出しの後で書く: 呼び出しの後で置き場を空にする命令より後）
         if let Some(slot) = cache {
             self.ec(&format!("store ptr {blk}, ptr {slot}"));

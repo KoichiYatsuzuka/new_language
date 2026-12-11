@@ -181,6 +181,10 @@ impl<'a> GenCtx<'a> {
                 if trait_name.is_none() && self.gen_owned_child_store(object, attr, value) {
                     return;
                 }
+                // 札つきの欄へ作りたてのインスタンス・連結の `str` を番地のまま移す（3-21 の ⅸ・`tagged_stores.rs`）
+                if trait_name.is_none() && self.gen_tagged_obj_store(object, attr, value) {
+                    return;
+                }
                 // 番地で持つローカルの数のフィールド（3-10 の ⅱ）: 値 → 番地へ書く。書けない形は下の道（受け手の評価がハンドルにする）
                 if let (None, Some(al)) = (trait_name, self.addr_local_of(object)) {
                     if self.addr_local_writable(&al, attr) {

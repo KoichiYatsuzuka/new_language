@@ -1,0 +1,43 @@
+class Node:
+    mut v: int
+    mut next: Union[Node,None]
+    mut label: Union[str,None]
+    fn relabel(mut self, k: int) -> None:
+        ...
+    fn __init__(mut self, v: int, next: Union[Node,None], label: Union[str,None]) -> None:
+        ...
+
+
+class Leaf:
+    mut v: int
+    fn __init__(mut self, v: int) -> None:
+        ...
+
+
+class Holder:
+    mut any: Any
+    mut either: Union[Node,str,None]
+    fn __init__(mut self, any: Any, either: Union[Node,str,None]) -> None:
+        ...
+
+
+fn churn(mut h: Holder, n: int) -> int:
+    ...
+
+fn leaf_value(mut h: Holder, v: int) -> int:
+    ...
+
+fn chain(n: int) -> list[int]:
+    ...
+
+fn mark_all(mut xs: list[Node]) -> list[str]:
+    ...
+
+fn fail_midway(mut h: Holder, xs: list[int]) -> Any:
+    ...
+
+fn make_node(v: int) -> Node:
+    ...
+
+fn from_function(mut h: Holder) -> int:
+    ...

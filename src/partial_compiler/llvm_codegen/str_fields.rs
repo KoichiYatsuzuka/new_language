@@ -89,7 +89,8 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 塊 `p`（空なら表のとおりでない）の `idx` 番目の欄へ書いてよいかの `i1`: 塊があり、不変の印が倒れ、欄の初期化の印が立ち、誰も
-    /// 借りていない（[`Self::emit_direct_write`] と同じ確かめ）。
+    /// 借りておらず、共有中でない（共有中のインスタンスへ入れる値には共有中の印を立てる必要があり、それは今までの道の
+    /// `InstWriteGuard` が立てる・3-21 の ⅸ で直した。以前は数の欄と同じ確かめで、共有中の親へ印の無い `str` を書いていた）。
     fn str_field_writable(&mut self, p: &str, idx: usize) -> String {
         use crate::interpreter::value::block;
         let (bchk, bdone) = (self.fresh_blk(), self.fresh_blk());
@@ -107,7 +108,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{bits} = and i64 {head}, {}", (block::IMMUTABLE | need) as i64));
         let open = self.fresh_reg();
         self.ec(&format!("{open} = icmp eq i64 {bits}, {}", need as i64));
-        let free = self.emit_borrow_ok(p, true);
+        let free = self.emit_unshared_free(p);
         let ok = self.fresh_reg();
         self.ec(&format!("{ok} = and i1 {open}, {free}"));
         let chk_end = self.cur_blk.clone();

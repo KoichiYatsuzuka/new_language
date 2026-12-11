@@ -2898,6 +2898,7 @@ mod str_locals;
 mod str_views;
 mod str_returns;
 mod str_fields;
+mod tagged_stores;
 mod obj_lists;
 mod self_rewind;
 mod cb_census;

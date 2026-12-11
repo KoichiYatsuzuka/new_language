@@ -4353,3 +4353,39 @@ fn put(mut s: Slot, let k: int) -> None:
         assert!(body.iter().any(|l| l.trim_start().starts_with(&format!("store i64 {t}, ptr"))), "tag {t}: {}", body.join("\n"));
     }
 }
+
+/// 札つきの欄へ作りたてのインスタンスと連結の `str` を番地のまま移す（object_memory_plan.md 3-21 の ⅸ・`tagged_stores.rs`）: 生成は
+/// アリーナに積まず（`CB_ALLOC_INSTANCE_DESC`）、連結は一時の置き場へ（`CB_STR_CONCAT_INTO`）。札 `INST` と `STR` を書き、前の値は
+/// `CB_DROP_TAGGED` で捨て、今までの格納（`CB_ASSIGN_ATTR_FRESH`）は外れた道だけ（各 1 箇所）。
+#[test]
+fn objects_are_moved_into_tagged_fields_by_address() {
+    let src = "\
+class Node:
+    mut v: int
+    mut next: Union[Node, None]
+    mut label: Union[str, None]
+
+fn link(mut n: Node, let k: int) -> None:
+    n.next = Node(k, None, None)
+    n.label = \"n\" + str(k)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = ir.find("define internal i64 @link_impl(").unwrap_or_else(|| panic!("{ir}"));
+    let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
+    let calls = |cb: usize| body.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
+    let text = body.join("\n");
+    assert_eq!(calls(super::CB_DROP_TAGGED), 2, "{text}");
+    assert_eq!(calls(super::CB_ASSIGN_ATTR_FRESH), 2, "{text}");
+    assert_eq!(calls(super::CB_STR_CONCAT_INTO), 1, "{text}");
+    // 生成は番地で（`CB_ALLOC_INSTANCE_DESC`）。`CB_CONSTRUCT_ARGS` は番地で作れなかったときの生成の道だけ
+    assert_eq!((calls(super::CB_ALLOC_INSTANCE_DESC), calls(super::CB_CONSTRUCT_ARGS)), (1, 1), "{text}");
+    assert_eq!((calls(super::CB_NEW_INSTANCE), calls(super::CB_STR_CONCAT)), (0, 0), "{text}");
+    use crate::interpreter::value::tagged_tag as tag;
+    for t in [tag::INST, tag::STR] {
+        assert!(body.iter().any(|l| l.trim_start().starts_with(&format!("store i64 {t}, ptr"))), "tag {t}: {text}");
+    }
+}

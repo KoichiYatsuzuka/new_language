@@ -2268,6 +2268,18 @@ impl<'a> GenCtx<'a> {
         ok
     }
 
+    /// 塊 `p` の管理用の語に書き・読みの借用の印と共有中の印が無いかの `i1`（番地を持つ値を欄へ書く前の確かめ: 共有中の親へ入れる
+    /// 値には共有中の印を立てる必要があり、それは今までの道がする）。
+    pub(super) fn emit_unshared_free(&mut self, p: &str) -> String {
+        use crate::interpreter::value::mgmt;
+        let (w, f, free) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{w} = load atomic i64, ptr {p} monotonic, align 8"));
+        // LLVM の整数の定数は符号つきの 10 進で書く
+        self.ec(&format!("{f} = and i64 {w}, {}", (mgmt::WRITE | mgmt::SHARED | mgmt::READ_MASK) as i64));
+        self.ec(&format!("{free} = icmp eq i64 {f}, 0"));
+        free
+    }
+
     /// インスタンスの先頭の塊 `p` の flags の語（初期化の印・不変の印・`block::FLAGS_WORD`）の番地を出す。
     /// ⚠ 塊の先頭は管理用の語で、flags は語 2（object_memory_plan.md 2-1）。flags を読み書きするコードは必ずここを通すこと。
     ///
@@ -2440,14 +2452,8 @@ impl<'a> GenCtx<'a> {
     ///
     /// 例: `mut u: Optional[int]` へ `int` は書ける・`float` は書けない（静的な誤り）、`mut a: Any` へは数・真偽値・`None` が書ける
     pub(super) fn tagged_write_slot(&self, class: &str, attr: &str, v: &str, vt: Ty) -> Option<(usize, usize)> {
-        use crate::interpreter::value::{block, SlotKind};
         use crate::type_check::InferredType as T;
         if self.terminated {
-            return None;
-        }
-        let sc = self.slot_classes.get(class).filter(|sc| sc.all_public)?;
-        let idx = sc.fields.iter().position(|(n, _)| n == attr)?;
-        if !sc.fields[idx].1 || sc.slots[idx].kind != SlotKind::Val {
             return None;
         }
         let want = match vt {
@@ -2459,10 +2465,25 @@ impl<'a> GenCtx<'a> {
             Ty::Handle if v == "1" || v == "2" => T::Bool,
             Ty::Handle => return None,
         };
+        self.tagged_slot_accepting(class, attr, &want)
+    }
+
+    /// 欄を持つクラス `class`（全フィールドが public）の `mut` の札つきの欄 `attr` の宣言の型が、型 `want` の値を変えずに受けるなら
+    /// (slot, 塊の先頭からの位置)。受けるのは `Any` と、`want` そのものを含む Union だけ（親のクラス・トレイトを含む Union は外す）。
+    ///
+    /// 例: `mut next: Union[Node, None]` は `NamedInstance("Node")` と `None` を受ける・`mut a: Any` はどれも受ける
+    pub(super) fn tagged_slot_accepting(&self, class: &str, attr: &str, want: &crate::type_check::InferredType) -> Option<(usize, usize)> {
+        use crate::interpreter::value::{block, SlotKind};
+        use crate::type_check::InferredType as T;
+        let sc = self.slot_classes.get(class).filter(|sc| sc.all_public)?;
+        let idx = sc.fields.iter().position(|(n, _)| n == attr)?;
+        if !sc.fields[idx].1 || sc.slots[idx].kind != SlotKind::Val {
+            return None;
+        }
         let ann = &self.all_class_fields.get(class)?.iter().find(|(n, _)| n == attr)?.1;
         let ok = match T::from_ann(ann)? {
             T::Any => true,
-            T::Union(members) => members.contains(&want),
+            T::Union(members) => members.contains(want),
             _ => false,
         };
         ok.then(|| (idx, block::field_offset(sc.slots[idx].word as usize * 8)))

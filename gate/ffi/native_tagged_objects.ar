@@ -1,0 +1,23 @@
+# native_tagged_objects.ar — 札つきの欄へ作りたてのインスタンスと連結の `str` を番地のまま移す（object_memory_plan.md 3-21 の ⅸ）
+import test_modules.native_tagged_objects_module as m
+from ..lib.check import check_eq
+
+mut h = m.Holder(None, None)
+check_eq(m.churn(h, 500), 124750, "instances and strings in turn")
+check_eq(h.any, "a499", "the last string")
+let e = h.either
+if e is m.Node:
+    check_eq([e.v, e.label], [998, "x"], "the last instance")
+else:
+    check_eq(e, "a node", "the last instance")
+check_eq(m.chain(4), [4, 4], "a chain written through a local")
+mut xs = [m.Node(1, None, None), m.Node(2, None, "old")]
+check_eq(m.mark_all(xs), ["n1-10", "n2-20"], "labels written through self")
+let n0 = xs[0].next
+if n0 is m.Node:
+    check_eq(n0.v, 10, "the child written through self")
+else:
+    check_eq(n0, "a node", "the child written through self")
+check_eq(m.fail_midway(h, [1, 2]), "before", "the field kept its value after an exception")
+check_eq(m.from_function(h), 42, "the result of a function")
+check_eq(m.leaf_value(h, 9), 9, "a class with number fields only")
