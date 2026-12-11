@@ -315,11 +315,16 @@ impl<'a> GenCtx<'a> {
         // 自分で巻き戻す本体は `fn_pushes` に入れない（呼ぶ側は保存点を取らない）。どの道でも積む本体は自分で巻き戻すのを
         // やめて、今までどおり入れる（3-14 の ⅱ・`self_rewind.rs`）
         let self_rewinds = self.finish_self_rewind(true) == Some(true);
-        if pushes_here && !self_rewinds {
-            self.fn_pushes.insert(name.to_string());
-        }
         // 本体の戻りを出し終えた（後の変種〔`_fast` など〕は今までどおりハンドルを返す）
         let own = self.own_ret.take().is_some();
+        // 持っている番地で返す本体は、自分で巻き戻しても結果の欄（ハンドルで返す道）を残すので積む関数のまま。呼ぶ側は
+        // `own_rewinding_fns` を見て、番地が null のときだけ積んだと数える（3-14 の ⅴ）
+        if pushes_here && (!self_rewinds || own) {
+            self.fn_pushes.insert(name.to_string());
+        }
+        if own && self_rewinds {
+            self.fn_own_rewinds.insert(name.to_string());
+        }
         let strr = std::mem::take(&mut self.str_ret);
         let body_ret = if own { "{ ptr, i64 }" } else { impl_ret };
         let pre = match pre {

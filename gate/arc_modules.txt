@@ -85,6 +85,7 @@ native gate/ffi/test_modules/native_new_objects_module.ar
 native gate/ffi/test_modules/native_number_builtins_module.ar
 native gate/ffi/test_modules/native_operator_dunder_module.ar
 native gate/ffi/test_modules/native_overload_module.ar
+native gate/ffi/test_modules/native_own_rewind_module.ar
 native gate/ffi/test_modules/native_path_assign_module.ar
 native gate/ffi/test_modules/native_pending_loops_module.ar
 native gate/ffi/test_modules/native_preread_module.ar

@@ -1,0 +1,58 @@
+# native_own_rewind_module.ar — 持っている番地で返す関数の本体が自分で巻き戻す（object_memory_plan.md 3-14 の ⅴ）
+# `make` は誤りの道でだけ積む。番地で返す道は何も残さず、呼ぶ側のループは周ごとに巻き戻さない
+class P:
+    mut x: float
+    mut n: int
+
+fn make(let i: int) -> P:
+    if i < 0:
+        raise ValueError("neg " + str(i))
+    return P(float(i), i % 7)
+
+# どの道でも一時の値を積む（`str(i)`）: 自分で巻き戻すのをやめ、呼ぶ側が巻き戻す
+fn make_text(let i: int) -> P:
+    return P(float(i), len(str(i)))
+
+# 同じクラスを番地で返す関数を返す（呼ぶ先も自分で巻き戻す）
+fn chain(let i: int) -> P:
+    return make(i * 2)
+
+# ループの中で変数を差し替える
+fn swap(let n: int) -> float:
+    mut p = P(0.0, 0)
+    mut s = 0.0
+    for i in range(n):
+        p = make(i)
+        s += p.x + float(p.n)
+    return s
+
+# 呼んだ関数の誤りを周の中で捕まえる
+fn swap_err(let n: int) -> int:
+    mut caught = 0
+    for i in range(n):
+        try:
+            let p = make(i - 2)
+            caught += p.n
+        except ValueError as e:
+            caught += 100 + len(str(e))
+    return caught
+
+fn swap_text(let n: int) -> float:
+    mut p = P(0.0, 0)
+    mut s = 0.0
+    for i in range(n):
+        p = make_text(i)
+        s += p.x + float(p.n)
+    return s
+
+fn chained(let n: int) -> float:
+    mut s = 0.0
+    for i in range(n):
+        let p = chain(i)
+        s += p.x
+    return s
+
+# ループの外の呼び出しと、結果を返す呼び出し
+fn outside(let i: int) -> P:
+    let p = make(i)
+    return P(p.x + 1.0, p.n)

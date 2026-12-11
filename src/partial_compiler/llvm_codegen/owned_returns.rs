@@ -290,8 +290,19 @@ impl<'a> GenCtx<'a> {
             None => self.loop_rewinds_calls(sym),
             Some(_) => false,
         };
-        let save = if deferred { None } else { self.save_before_call(sym, save) };
-        if deferred && self.pushing_fns.contains(sym) {
+        // 呼ばれた側が自分で巻き戻すなら（3-14 の ⅴ）、残すのはハンドルで返した道の結果の欄だけ: 保存点を取らず、番地が null の
+        // ときだけ積んだと数える（引数の複製の保存点 `save` はそのまま巻き戻す）
+        let rewinds_itself = self.own_rewinding_fns.contains(sym);
+        let save = if deferred {
+            None
+        } else if rewinds_itself {
+            save
+        } else {
+            self.save_before_call(sym, save)
+        };
+        if rewinds_itself {
+            self.note_own_call_before();
+        } else if deferred && self.pushing_fns.contains(sym) {
             self.note_push();
         }
         let mut ps: Vec<String> = if params.is_empty() { Vec::new() } else { vec![params.to_string()] };
@@ -307,6 +318,9 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{blk} = extractvalue {{ ptr, i64 }} {pair}, 0"));
         let raw = self.fresh_reg();
         self.ec(&format!("{raw} = extractvalue {{ ptr, i64 }} {pair}, 1"));
+        if rewinds_itself {
+            self.note_own_call_after(&blk);
+        }
         let h = self.rewind_after_call(save, Some(&raw));
         // 例外なら番地は null（呼ばれた側が放した）
         self.check_exc_after_call(sym, (&raw, Ty::Handle));

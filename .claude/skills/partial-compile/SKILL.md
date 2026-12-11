@@ -729,6 +729,11 @@ any other save point taken in the body (loops, fallback regions, calls) is writt
 (callers wrap it as before) — measured slower otherwise. `_fast` variants never give up (callers look at `_impl`'s
 `pushing_fns` entry). Calls from the VM (`_tl`) rewind too (a thread-local "called from the VM" mark saved 378 of
 229k arena callbacks in gate and cost 5 % on k4). Gate: `gate/ffi/self_rewind.ar`.
+Owned-return bodies (`@f_own`, 3-14 ⅴ) self-rewind too: every `ret { ptr, i64 }` goes through `@_ar_lazy_rewind_own`, which
+compacts keeping only the result handle (0 on the by-address path). They stay in `pushing_fns` (the handle path leaves its
+result) but are also listed in the fixpoint set `own_rewinding_fns`; `call_own` then takes no save point, counts one push site
+(`note_own_call_before`) and ORs "block is null" into the enclosing loops' dirty marks (`note_own_call_after`), so a loop doing
+`p = make(i)` no longer runs `CB_COMPACT_MANY` every round. Gate: `gate/ffi/native_own_rewind.ar`.
 
 **Checked nested assignment (7-17 ②).** `a.b.x = <expr>` where `a` is a local, `a.b` a raw-layout class and `<expr>`
 only literals, numeric locals and reads `L.f` / `L.c.f` of raw-layout numeric fields combined with `+ - *`

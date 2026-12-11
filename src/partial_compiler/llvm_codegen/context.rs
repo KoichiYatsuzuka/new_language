@@ -45,6 +45,8 @@ impl<'a> GenCtx<'a> {
             sr_used:         false,
             pushing_fns:     HashSet::new(),
             fn_pushes:       HashSet::new(),
+            own_rewinding_fns: HashSet::new(),
+            fn_own_rewinds:  HashSet::new(),
             failing_fns:     HashSet::new(),
             fresh_fns:       HashSet::new(),
             fn_returns_fresh: HashSet::new(),

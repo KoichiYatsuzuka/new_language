@@ -1268,6 +1268,11 @@ struct GenCtx<'a> {
     pushing_fns: HashSet<String>,
     /// 生成した関数のうち、`_impl` の本体（入口の先読みを含む）でアリーナへ積む箇所を出したもの（9-2・不動点の出力）。
     fn_pushes: HashSet<String>,
+    /// 戻り値を持っている番地で返す関数（`@f_own`）のうち、本体が自分で巻き戻すもの（object_memory_plan.md 3-14 の ⅴ・不動点の入力）。
+    /// 番地で返す道は何も残さず、ハンドルで返す道は結果の欄だけを残す。呼ぶ側は前後で保存点を取らず、番地が null のときだけ積んだと数える。
+    own_rewinding_fns: HashSet<String>,
+    /// この周回で [`Self::own_rewinding_fns`] と分かった関数（不動点の出力）。
+    fn_own_rewinds: HashSet<String>,
     /// `raise` しうるモジュールの関数（known_bugs.md #28）。本体に `raise` があるか、ここにある関数を直接呼ぶもの。直接
     /// 呼び出しの後で、呼ばれる側がここにあれば例外が積まれているか（`CB_EXC_PENDING`）を見て、積まれていればすぐ戻る
     /// （`check_exc_after_call`）。`raise` の無い関数の呼び出しには何も足さない。`generate_llvm_module` が不動点で決めて渡す。
@@ -2540,6 +2545,8 @@ fn generate_llvm_module_with(
     let mut overflow: HashSet<String> = HashSet::new();
     // 作りたての値を返す関数（2-6）も空から始めて増やす
     let mut fresh_fns: HashSet<String> = HashSet::new();
+    // 自分で巻き戻す `@f_own`（3-14 の ⅴ）も空から始める
+    let mut own_rewinding: HashSet<String> = HashSet::new();
     // 誤りを積みうる関数・その中で直接の呼び出しが自分に戻るもの（known_bugs.md #53）も同じ不動点で増やす
     let mut cb_fns: HashSet<String> = HashSet::new();
     let mut rec_fns: HashSet<String> = HashSet::new();
@@ -2558,6 +2565,7 @@ fn generate_llvm_module_with(
         let mut ctx = GenCtx::new(&module_fns, &fn_sigs, &class_fields, &class_fields_ord, &all_class_fields, &fast_fns, annotations);
         ctx.owned_test = owned_test;
         ctx.pushing_fns = pushing.clone();
+        ctx.own_rewinding_fns = own_rewinding.clone();
         ctx.failing_fns = failing.clone();
         ctx.overflow_fns = overflow.clone();
         ctx.fresh_fns = fresh_fns.clone();
@@ -2691,6 +2699,7 @@ fn generate_llvm_module_with(
         }
         reqs_next.retain(|_, r| !r.is_empty());
         if ctx.fn_pushes == pushing
+            && ctx.fn_own_rewinds == own_rewinding
             && ctx.fn_has_cb == cb_fns
             && rec_found == rec_fns
             && ctx.fn_fails == failing
@@ -2703,6 +2712,7 @@ fn generate_llvm_module_with(
             break ctx;
         }
         pushing = ctx.fn_pushes.clone();
+        own_rewinding = ctx.fn_own_rewinds.clone();
         failing = ctx.fn_fails.clone();
         overflow = ctx.fn_overflows.clone();
         fresh_fns = ctx.fn_returns_fresh.clone();

@@ -31,6 +31,11 @@
 // self.bodies` の `World.total_energy`・速度の調査のベンチの k2 が数 % 遅くなった）。置き場の行には `; sr` を付けて、やめるときに
 // 消す。⚠ `_fast` の変種はやめない（呼ぶ側は `_impl` の `pushing_fns` を見るので、`_impl` が自分で巻き戻すなら `_fast` も巻き戻す）。
 //
+// 戻り値を持っている番地で返す関数の本体（`@f_own`・`owned_returns.rs`）も自分で巻き戻す（3-14 の ⅴ）: 戻る前に、置き場が保存点なら
+// 結果のハンドル（番地で返す道は 0）だけを残して巻き戻す（`@_ar_lazy_rewind_own`）。番地で返す道は何も残さないので、呼ぶ側は
+// 番地が null のときだけ積んだと数える（周ごとに巻き戻すループの「この周で積んだ」の印も、そのときだけ立てる）。⚠ 以前は呼ぶ側が
+// 呼ぶたびに印を立て、速い道しか通らない `p = make(i + 1)` のループでも周ごとに `CB_COMPACT_MANY` を払っていた。
+//
 // 関数:
 // - [`self_rewind_ret`]: 戻り値の注釈が自分で巻き戻せる型か
 // - [`rewind_helpers`]: 使った補助関数（`@_ar_lazy_save` / `@_ar_lazy_rewind` とコールバックを呼ぶ部分）の定義
@@ -130,6 +135,34 @@ entry:
 "
         ));
     }
+    if fn_defs.contains("@_ar_lazy_rewind_own(") {
+        out.push_str(&format!(
+            "\ndefine internal {{ ptr, i64 }} @_ar_lazy_rewind_own(ptr %slot, {{ ptr, i64 }} %pair) alwaysinline {{
+entry:
+  %v = load volatile i64, ptr %slot, align 8
+  %taken = icmp sge i64 %v, 0
+  br i1 %taken, label %rewind, label %done
+rewind:
+  %h = extractvalue {{ ptr, i64 }} %pair, 1
+  %k = call i64 @_ar_do_rewind_keep(i64 %h, i64 %v)
+  %kept = insertvalue {{ ptr, i64 }} %pair, i64 %k, 1
+  br label %done
+done:
+  %r = phi {{ ptr, i64 }} [ %pair, %entry ], [ %kept, %rewind ]
+  ret {{ ptr, i64 }} %r
+}}
+
+define internal i64 @_ar_do_rewind_keep(i64 %h, i64 %v) noinline cold {{
+entry:
+  %cb = load ptr, ptr @CB
+  %fp = getelementptr inbounds %ArCallbacks, ptr %cb, i32 0, i32 {CB_ARENA_COMPACT}
+  %f = load ptr, ptr %fp
+  %r = call i64 (i64, i64) %f(i64 %h, i64 %v)
+  ret i64 %r
+}}
+"
+        ));
+    }
     if fn_defs.contains("@_ar_lazy_rewind(") {
         out.push_str(&format!(
             "\ndefine internal void @_ar_lazy_rewind(ptr %slot) alwaysinline {{
@@ -161,9 +194,21 @@ entry:
 /// `body` の全部の `ret` の行の前に `@_ar_lazy_rewind` の呼び出しを差し込む（[`GenCtx::finish_self_rewind`]）。
 ///
 /// 例: `"  %_r1 = add i64 1, 2\n  ret i64 %_r1\n"` → `"  %_r1 = add i64 1, 2\n  call void @_ar_lazy_rewind(ptr %_fsr)\n  ret i64 %_r1\n"`
+/// 持っている番地で返す本体（`ret { ptr, i64 } %x`）では、結果のハンドルを残して巻き戻した組を返す（`@_ar_lazy_rewind_own`・3-14 の ⅴ）:
+/// `"  ret { ptr, i64 } %_r3\n"` → `"  %_srk0 = call { ptr, i64 } @_ar_lazy_rewind_own(ptr %_fsr, { ptr, i64 } %_r3)\n  ret { ptr, i64 } %_srk0\n"`
 fn insert_rewinds(body: &str) -> String {
+    const PAIR_RET: &str = "  ret { ptr, i64 } ";
     let mut out = String::with_capacity(body.len() + 256);
+    let mut kept = 0usize;
     for line in body.split_inclusive('\n') {
+        if let Some(v) = line.strip_prefix(PAIR_RET) {
+            let v = v.trim_end();
+            out.push_str(&format!(
+                "  %_srk{kept} = call {{ ptr, i64 }} @_ar_lazy_rewind_own(ptr {SR_SLOT}, {{ ptr, i64 }} {v})\n{PAIR_RET}%_srk{kept}\n"
+            ));
+            kept += 1;
+            continue;
+        }
         if line.starts_with("  ret ") {
             out.push_str(&format!("  call void @_ar_lazy_rewind(ptr {SR_SLOT})\n"));
         }
@@ -187,8 +232,9 @@ fn entry_lines() -> String {
 impl<'a> GenCtx<'a> {
     /// 本体を出し始めるときに呼ぶ: 戻り値の注釈 `ret_ann` が [`self_rewind_ret`] なら、この本体を自分で巻き戻す本体にする。
     /// typed の変種はコールバックを持たないので対象にしない。
+    /// 戻り値を持っている番地で返す本体（`own_ret`・3-14 の ⅴ）も対象にする。
     pub(super) fn begin_self_rewind(&mut self, ret_ann: Option<&str>) {
-        self.self_rewind = !self.typed_mode && self_rewind_ret(ret_ann);
+        self.self_rewind = !self.typed_mode && (self_rewind_ret(ret_ann) || self.own_ret.is_some());
         self.sr_used = false;
     }
 
@@ -210,6 +256,35 @@ impl<'a> GenCtx<'a> {
         let marks: Vec<String> = self.loop_dirty[..n].iter().flatten().cloned().collect();
         for d in marks {
             self.ec(&format!("store i8 1, ptr {d}"));
+        }
+    }
+
+    /// 持っている番地で返す自分で巻き戻す関数（`own_rewinding_fns`）の呼び出しの積む箇所を数える（3-14 の ⅴ）。呼ぶ前に
+    /// [`Self::note_own_call_before`]、呼んだ後に [`Self::note_own_call_after`]（`blk`: 返った番地）を呼ぶ。積むのはハンドルで返した
+    /// 道（番地が null）の結果の欄だけなので、ループの「この周で積んだ」の印はそのときだけ立てる（印に null かを `or` する）。
+    pub(super) fn note_own_call_before(&mut self) {
+        self.push_sites += 1;
+        self.sr_lazy_save();
+    }
+
+    /// [`Self::note_own_call_before`] の対。
+    pub(super) fn note_own_call_after(&mut self, blk: &str) {
+        if self.terminated {
+            return;
+        }
+        let n = self.loop_stack.len().min(self.loop_dirty.len());
+        let marks: Vec<String> = self.loop_dirty[..n].iter().flatten().cloned().collect();
+        if marks.is_empty() {
+            return;
+        }
+        let (null, bit) = (self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{null} = icmp eq ptr {blk}, null"));
+        self.ec(&format!("{bit} = zext i1 {null} to i8"));
+        for d in marks {
+            let (old, new) = (self.fresh_reg(), self.fresh_reg());
+            self.ec(&format!("{old} = load i8, ptr {d}"));
+            self.ec(&format!("{new} = or i8 {old}, {bit}"));
+            self.ec(&format!("store i8 {new}, ptr {d}"));
         }
     }
 

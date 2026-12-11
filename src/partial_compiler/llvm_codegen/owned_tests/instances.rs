@@ -562,3 +562,50 @@ fn num(mut b: B, let v: V, let w: V) -> None:
     assert!(ir.contains("define internal i64 @num_pre("), "a number field written from a method result keeps b by address");
 }
 
+
+/// 持っている番地で返す本体が自分で巻き戻す（object_memory_plan.md 3-14 の ⅴ）: 誤りの道でだけ積む `make` の `@make_own` は、全部の戻りで
+/// 結果のハンドルを残して巻き戻し（`@_ar_lazy_rewind_own`）、呼ぶ側は保存点を取らず、ループの「この周で積んだ」の印を番地が null のときだけ
+/// 立てる。どの道でも積む `make_text` はやめて、今までどおり呼ぶ前に印を立てる。
+#[test]
+fn owned_returns_rewind_themselves() {
+    const SRC: &str = "\
+class P:
+    mut x: float
+    mut n: int
+
+fn make(let i: int) -> P:
+    if i < 0:
+        raise ValueError(\"neg \" + str(i))
+    return P(float(i), i % 7)
+
+fn make_text(let i: int) -> P:
+    return P(float(i), len(str(i)))
+
+fn swap(let n: int) -> float:
+    mut p = P(0.0, 0)
+    mut s = 0.0
+    for i in range(n):
+        p = make(i)
+        s += p.x
+        p = make_text(i)
+        s += p.x
+    return s
+";
+    let ir = ir_of(SRC, false);
+    let fns = functions(&ir);
+    let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
+    let mk = body("make_own");
+    let rets = mk.iter().filter(|l| l.starts_with("ret { ptr, i64 } ")).count();
+    let kept = mk.iter().filter(|l| l.contains("call { ptr, i64 } @_ar_lazy_rewind_own(ptr %_fsr, ")).count();
+    assert!(rets > 0 && kept == rets, "every return rewinds keeping the result: {mk:?}");
+    assert!(!body("make_text_own").iter().any(|l| l.contains("%_fsr")), "a body pushing on every path gives up");
+    let s = body("swap_impl");
+    let at = |f: &str| s.iter().position(|l| l.contains(&format!("@{f}_own("))).unwrap_or_else(|| panic!("{f} is called: {s:?}"));
+    let (m, t) = (at("make"), at("make_text"));
+    // 呼ぶ直前の行: `make` は印を立てない（呼んだ後で null かを `or` する）、`make_text` は今までどおり立てる
+    assert!(!s[m - 1].starts_with("store i8 1, ptr %_ld"), "make: {:?}", &s[m - 2..m + 1]);
+    assert!(s[m + 1..m + 6].iter().any(|l| l.contains("icmp eq ptr ") && l.ends_with(", null")), "make: the mark follows the address: {:?}", &s[m..m + 6]);
+    assert!(s[t - 1].starts_with("store i8 1, ptr %_ld"), "make_text: {:?}", &s[t - 2..t + 1]);
+    let bad = slots_live_at_ret(&s);
+    assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
+}

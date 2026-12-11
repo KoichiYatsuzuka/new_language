@@ -1,0 +1,30 @@
+class P:
+    mut x: float
+    mut n: int
+    fn __init__(mut self, x: float, n: int) -> None:
+        ...
+
+
+fn make(i: int) -> P:
+    ...
+
+fn make_text(i: int) -> P:
+    ...
+
+fn chain(i: int) -> P:
+    ...
+
+fn swap(n: int) -> float:
+    ...
+
+fn swap_err(n: int) -> int:
+    ...
+
+fn swap_text(n: int) -> float:
+    ...
+
+fn chained(n: int) -> float:
+    ...
+
+fn outside(i: int) -> P:
+    ...
