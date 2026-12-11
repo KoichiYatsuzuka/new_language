@@ -2792,3 +2792,50 @@ fn set_add_num_agrees_with_the_method_call() {
     assert!(!format!("{:?}", clone_value_at(fast)).contains("12345"));
     with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
 }
+
+/// field 163（object_memory_plan.md 3-14 の ⅹ）: 一時の `str` の置き場の文字列を `set` / `list` へ足す。置き場は空になり、アリーナに
+/// 何も積まない。結果は番号で呼ぶ道（field 100）と同じ。受け手の種類が違えば名前の呼び出しへ回り、同じ誤り。置き場が空か誤りが
+/// 積まれていれば何もしない。
+#[test]
+fn push_text_agrees_with_the_method_call() {
+    use crate::interpreter::FastMethod;
+    use crate::shared_text::SharedText;
+    let mut interp = crate::interpreter::Interpreter::new();
+    with_state(|s| s.borrow_mut().interp_ptr = &mut interp);
+    let set = || Value::Set(crate::interpreter::SetRef::new(vec![Value::Int(7), Value::str("a")].into()));
+    let list = || Value::List(crate::interpreter::ListRef::new(vec![Value::str("x")]));
+    let mut slot: Option<SharedText> = None;
+    let slot_ptr = std::ptr::addr_of_mut!(slot).cast::<u8>();
+    for (kind, make, method) in [(0, &set as &dyn Fn() -> Value, FastMethod::Add), (1, &list, FastMethod::Append)] {
+        let (fast, by_number) = (push_handle(make()), push_handle(make()));
+        for t in ["a", "b", "", "é", "b"] {
+            unsafe { *slot_ptr.cast::<Option<SharedText>>() = Some(SharedText::from(t)) };
+            let before = with_state(|s| s.borrow().arena.len());
+            ar_push_text(fast, slot_ptr, kind);
+            assert_eq!(with_state(|s| s.borrow().arena.len()), before, "pushed nothing");
+            assert!(unsafe { (*slot_ptr.cast::<Option<SharedText>>()).is_none() }, "the slot is emptied");
+            let arg = ar_make_str(t.as_ptr(), t.len() as i32);
+            ar_call_method_fast(method as i32, by_number, &arg, 1, 0);
+            assert_eq!(take_error(), None);
+        }
+        assert_eq!(format!("{:?}", clone_value_at(fast)), format!("{:?}", clone_value_at(by_number)), "kind {kind}");
+        // 置き場が空なら何もしない
+        ar_push_text(fast, slot_ptr, kind);
+        assert_eq!(take_error(), None);
+    }
+    // 受け手の種類が違う
+    let not_set = push_handle(Value::Int(5));
+    unsafe { *slot_ptr.cast::<Option<SharedText>>() = Some(SharedText::from("q")) };
+    ar_push_text(not_set, slot_ptr, 0);
+    let named = take_error();
+    assert!(named.as_deref().is_some_and(|e| e.contains("add")), "{named:?}");
+    // 誤りが積まれている: 取り出して捨てる
+    let fast = push_handle(set());
+    with_state(|s| s.borrow_mut().error.set("ValueError: before".into()));
+    unsafe { *slot_ptr.cast::<Option<SharedText>>() = Some(SharedText::from("late")) };
+    ar_push_text(fast, slot_ptr, 0);
+    assert_eq!(take_error().as_deref(), Some("ValueError: before"));
+    assert!(slot.is_none());
+    assert!(!format!("{:?}", clone_value_at(fast)).contains("late"));
+    with_state(|s| s.borrow_mut().interp_ptr = std::ptr::null_mut());
+}

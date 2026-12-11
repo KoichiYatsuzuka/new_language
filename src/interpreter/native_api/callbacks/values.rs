@@ -863,6 +863,36 @@ pub(super) extern "C" fn ar_str_slot_give(slot: *mut u8) -> i64 {
     }
 }
 
+/// field 163（object_memory_plan.md 3-14 の ⅹ）: 生成コードの一時の `str` の置き場 `slot`（連結などを `STR_CONCAT_INTO` が書いた）から
+/// 文字列を取り出し（置き場は空になる）、`kind` 0 なら `set` へ足し（`s.add(t)`）、1 なら `list` の末尾へ足す（`xs.append(t)`）。
+/// 文字列はアリーナに積まない（今までは連結の結果をハンドルにし、足すだけのループが周ごとに巻き戻していた）。足し方は VM の
+/// `s.add(v)` の速い道・`list` の `try_push` と同じで、文字列は写さない（同じ値）。決まらなければ（受け手の種類が違う・並びに入らない）
+/// 文字列を積んで名前の呼び出しへ。置き場が空（連結の前に誤りが積まれていた）か誤りが積まれていれば何もしない（取り出した値は捨てる）。
+pub(super) extern "C" fn ar_push_text(obj_h: i64, slot: *mut u8, kind: i32) {
+    use crate::interpreter::FastMethod;
+    // SAFETY: 生成コードの `str` の置き場。値を取り出して置き場を空にする（以後は誰も手放さない）
+    let Some(t) = (unsafe { std::ptr::replace(slot.cast::<StrSlot>(), None) }) else { return };
+    let v = Value::Str(t);
+    let rest = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return None;
+        }
+        match (kind, st.arena.get(obj_h as usize)) {
+            (0, Some(set @ Value::Set(_))) => {
+                if crate::interpreter::method_fast_borrowed(FastMethod::Add, set, &[&v]).is_some() { None } else { Some(v) }
+            }
+            (1, Some(Value::List(rc))) => rc.borrow_mut().try_push(v).err(),
+            _ => Some(v),
+        }
+    });
+    if let Some(v) = rest {
+        let h = push_handle(v);
+        let name = if kind == 0 { "add" } else { "append" };
+        super::calls::call_method_common(obj_h, name, &h, 1, Some(u32::MAX), None, 0);
+    }
+}
+
 /// [`ar_str_concat`] の本体: `first`（負なら無し）と `parts` をつないだ文字列。文字列でない値があれば `None`。
 /// `numbers` は数の文字列の置き場（中身は呼ぶたびに捨てる）。`replacing` は、呼んだ側が結果で先頭の文字列の持ち主（生成コードの置き場）を
 /// 書き換えるか（[`SharedText::join_as`]）。

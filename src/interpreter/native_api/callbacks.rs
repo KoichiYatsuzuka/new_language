@@ -215,6 +215,7 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     exc_match: ar_exc_match,
     exc_is: ar_exc_is,
     set_add_num: calls::ar_set_add_num,
+    push_text: values::ar_push_text,
     end_handling: ar_end_handling,
     _moved_125: 0,
     call_method_fast_lit: ar_call_method_fast_lit,

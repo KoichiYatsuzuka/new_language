@@ -807,7 +807,10 @@ keeps its save/rewind: deferring would keep what the callee pushed (Python objec
 `set[int]` adds (3-14 ⅸ): `emit_fast_method` sends `s.add(<int>)` on a receiver typed `set[int]` to field 162 `set_add_num(set_h, n)`
 (void; the number is not boxed and nothing is pushed, so a loop that only adds needs no per-round rewind). It adds through the same
 `method_fast_borrowed` as the VM; a receiver that is not a `set` falls back to the call by name. Other element types keep
-`CB_CALL_METHOD_FAST`. Adding a `str` still makes a handle (the argument is evaluated before the method is chosen).
+`CB_CALL_METHOD_FAST`. Text adds (3-14 ⅹ): `gen_call` first tries `gen_push_text` — `s.add(e)` / `xs.append(e)` on a **local name**
+typed `set[str]` / `list[str]` whose argument is slot-friendly (concatenation, numeric `str(..)`, a `str`-returning call; not a literal)
+writes `e` into a temporary `str` slot `%_ptN` (`emit_str_into`, i.e. `STR_CONCAT_INTO`) and calls field 163 `push_text(h, slot, kind)`,
+which moves the text out of the slot (leaving it empty) into the set / list. Field `list`s keep their own path.
 
 **Calls inside a rewinding loop (object_memory_plan.md 3-1 ⅴ ③).** `loop_stack` entries carry a third field: whether the
 loop rewinds every round (`pre_pos` reachable, not a typed variant). In such a loop body, a direct call (`call_impl`) to a

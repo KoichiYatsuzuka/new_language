@@ -1,0 +1,44 @@
+# native_push_text_module.ar — `set[str]` / `list[str]` のローカルへ連結などの文字列を足す形は、文字列をアリーナに積まずに足す
+# （object_memory_plan.md 3-14 の ⅹ）。gate/ffi/native_push_text.ar が読む
+
+# `set[str]` へ連結を足す（重なる値）
+fn words(let n: int) -> list[Any]:
+    mut s: set[str] = {"start"}
+    for i in range(n):
+        s.add("w" + str(i % 50))
+    return [len(s), "w0" in s, "w49" in s, "w50" in s, "start" in s]
+
+# 文字列を返す関数
+fn label(let i: int) -> str:
+    return "#" + str(i)
+
+# `list[str]` へ数の `str(..)`・連結・文字列を返す関数の結果を足す
+fn texts(let n: int) -> list[str]:
+    mut xs: list[str] = []
+    mut i = 0
+    while i < n:
+        xs.append(str(i * 11))
+        xs.append(label(i) + "!")
+        i += 1
+    return xs
+
+# 周をまたいで持つ文字列と並べて足す。足した値は後で書き換えても変わらない
+fn kept(let n: int) -> list[str]:
+    mut xs: list[str] = ["a"]
+    mut prev = "none"
+    for i in range(n):
+        xs.append(prev + str(i))
+        if i % 3 == 2:
+            prev = "k" + str(i)
+    prev = "changed"
+    return xs
+
+# 足す途中の誤り（連結の部分を評価する前に ZeroDivisionError）
+fn guarded(let n: int) -> list[str]:
+    mut xs: list[str] = []
+    for i in range(n):
+        try:
+            xs.append("d" + str(10 // (i % 3)))
+        except ZeroDivisionError:
+            xs.append("zero" + str(i))
+    return xs

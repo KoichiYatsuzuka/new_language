@@ -876,6 +876,10 @@ impl<'a> GenCtx<'a> {
         if let Some(r) = self.gen_fast_method_lit(func, args, site) {
             return r;
         }
+        // `set[str]` / `list[str]` のローカルへ連結などの文字列を足す: 文字列を積まずに足す（object_memory_plan.md 3-14 の ⅹ）
+        if let Some(r) = self.gen_push_text(func, args, site) {
+            return r;
+        }
         // 番地で受け取る仮引数を持つ自由関数の直接呼び出し（3-10 の ⅲ）: 引数の評価から（下の道と同じ順）
         // 仮引数を具体化した変種があればそれを呼ぶ（3-4 の ⅴ・`spec.rs`）
         let spec_name = ident_name(func).and_then(|n| self.direct_callee(n, args.len(), false).then(|| self.spec_callee(func)).flatten());

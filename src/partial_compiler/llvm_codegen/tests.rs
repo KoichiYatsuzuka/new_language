@@ -4201,3 +4201,50 @@ fn floats(let n: int) -> int:
     );
     assert_eq!((count("floats", super::CB_SET_ADD_NUM), count("floats", super::CB_CALL_METHOD_FAST)), (0, 1));
 }
+
+/// `set[str]` / `list[str]` のローカルへ連結・数の `str(..)` を足す形は、引数を一時の `str` の置き場へ書き、`CB_PUSH_TEXT` が置き場から
+/// 取り出して足す（文字列をアリーナに積まない・object_memory_plan.md 3-14 の ⅹ）。足すだけのループは周ごとに巻き戻さない。
+/// リテラルの引数・ほかの型の受け手・名前でない受け手は今までどおり。
+#[test]
+fn texts_are_pushed_without_handles() {
+    let src = "\
+class Bag:
+    mut items: list[str]
+
+fn words(let n: int) -> int:
+    mut s: set[str] = {\"a\"}
+    for i in range(n):
+        s.add(\"w\" + str(i))
+    return len(s)
+
+fn texts(let n: int) -> int:
+    mut xs: list[str] = []
+    for i in range(n):
+        xs.append(str(i))
+        xs.append(\"lit\")
+    return len(xs)
+
+fn fields(mut b: Bag, let n: int) -> int:
+    for i in range(n):
+        b.items.append(\"f\" + str(i))
+    return len(b.items)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<&str> {
+        let start = ir.find(&format!("define internal i64 @{f}_impl(")).unwrap_or_else(|| panic!("{f}_impl is defined"));
+        ir[start..].lines().take_while(|l| *l != "}").collect()
+    };
+    let count = |f: &str, n: usize| body(f).iter().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!("i32 {n}"))).count();
+    assert_eq!(
+        (count("words", super::CB_PUSH_TEXT), count("words", super::CB_STR_CONCAT), count("words", super::CB_CALL_METHOD_FAST), count("words", super::CB_COMPACT_MANY)),
+        (1, 0, 0, 0)
+    );
+    // `str(i)` は置き場へ。リテラルは今までの道（`CB_LIST_PUSH`）
+    assert_eq!((count("texts", super::CB_PUSH_TEXT), count("texts", super::CB_LIST_PUSH)), (1, 1));
+    // 欄の `list` は欄の道のまま
+    assert_eq!(count("fields", super::CB_PUSH_TEXT), 0);
+}

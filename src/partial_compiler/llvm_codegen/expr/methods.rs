@@ -316,6 +316,46 @@ impl<'a> GenCtx<'a> {
         ]))
     }
 
+    /// `s.add(<文字列>)`（`s` は `set[str]` のローカル）・`xs.append(<文字列>)`（`xs` は `list[str]` のローカル）で、引数が置き場へ書ける
+    /// 文字列（連結・数の `str(..)` など・[`Self::str_slot_friendly`]）なら、引数を一時の `str` の置き場へ書き（`STR_CONCAT_INTO`）、
+    /// `CB_PUSH_TEXT` が置き場から取り出して足す（object_memory_plan.md 3-14 の ⅹ）。文字列も結果の `None` もアリーナに積まないので、
+    /// 足すだけのループは周ごとに巻き戻さない。評価の順は今までと同じ（引数 → 受け手）。
+    /// 当てはまらなければ何も評価せずに `None`。リテラルの引数は [`Self::gen_fast_method_lit`]、欄の `list` は欄の道に任せる
+    /// （受け手は名前だけ）。
+    ///
+    /// 例: `words.add("w" + str(i % 50))`
+    pub(in crate::partial_compiler::llvm_codegen) fn gen_push_text(
+        &mut self,
+        func: &Expr,
+        args: &[CallArg],
+        site: CallSite<'_>,
+    ) -> Option<String> {
+        use crate::type_check::InferredType as T;
+        let Expr::Attr { object, attr, .. } = func else { return None };
+        let [CallArg::Positional(arg)] = args else { return None };
+        if self.typed_mode || self.blk_mode || site.written != 1 || ident_name(object).is_none() {
+            return None;
+        }
+        self.fast_method_id(attr, object, args)?;
+        let kind = match (attr.as_str(), self.value_ty(object)) {
+            ("add", Some(T::SetOf(t))) if *t == T::Str => 0,
+            ("append", Some(T::ListOf(t))) if *t == T::Str => 1,
+            _ => return None,
+        };
+        if matches!(arg, Expr::Str(_)) || !self.str_slot_friendly(arg) {
+            return None;
+        }
+        let slot = format!("%_pt{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{slot} = alloca ptr, align 8"));
+        self.ea(&format!("store ptr null, ptr {slot}"));
+        self.emit_str_into(&slot, None, arg);
+        let (ov, ot) = self.gen_expr(object);
+        let oh = self.to_handle(&ov, ot);
+        self.call_cb(CB_PUSH_TEXT, &[format!("i64 {oh}"), format!("ptr {slot}"), format!("i32 {kind}")]);
+        Some("0".to_string()) // `None`
+    }
+
     /// 文字列のリテラル `s` の `ArStrLit`（`{ セル, 番地, 長さ }`）を DLL の大域に置き、その番地を `i64` の定数式で返す。
     fn str_lit_arg(&mut self, s: &str) -> String {
         let ptr = self.str_const(s.as_bytes());

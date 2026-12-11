@@ -1400,6 +1400,9 @@ pub struct ArCallbacks {
     // ── `set` へ数を足す（field 162・object_memory_plan.md 3-14 の ⅸ） ──
     /// (`set` のハンドル, 生の整数) → `s.add(n)`。数を箱に入れず、何も積まない（受け手が `set` でなければ名前の呼び出しへ）
     pub set_add_num: extern "C" fn(i64, i64),
+    /// (受け手のハンドル, `str` の置き場, 種類) → 置き場の文字列を取り出して `s.add(t)`（種類 0・`set[str]`）か `xs.append(t)`（種類 1・
+    /// `list[str]`）。文字列をアリーナに積まない（field 163・object_memory_plan.md 3-14 の ⅹ）
+    pub push_text: extern "C" fn(i64, *mut u8, i32),
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

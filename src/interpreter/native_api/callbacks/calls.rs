@@ -769,7 +769,7 @@ pub(super) fn mask_arg_is_mut(mask: u32, i: usize) -> bool {
 
 /// 名前によるメソッド呼び出しの共通部。`name` は生成コードの定数（呼び出しの間は有効）なので複製しない（11-3）。
 /// `ffi` は FFI の検査の情報（field 73 だけが渡す・`check_native_ffi_return`）。
-fn call_method_common(
+pub(super) fn call_method_common(
     obj_h: i64,
     name: &str,
     args_ptr: *const i64,
