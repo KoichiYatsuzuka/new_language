@@ -1,0 +1,19 @@
+# fn_type_module_class_error.ar — 別のクラスを仮引数に持つ関数は、モジュールのクラスの関数型へ渡せない（open_bugs.md の #13）
+#
+# 対になる正常系: fn_type_module_class.ar
+#
+# ⚠ #13 で、関数型の中のクラスの名前も修飾名へ寄せてから比べるようにした。メインのファイルの同じ名前のクラス `Vault` は
+#   モジュールの `Vault` とは別の型なので、今までどおり誤り。
+
+import fn_type_module_class_mods.vault as m
+
+class Vault:
+    mut n: int
+
+fn peek_local(let v: Vault) -> int:
+    return v.n
+
+fn other_class() -> None:
+    print(m.use(m.Vault(3), peek_local))                # expect: static CallArgTypeMismatch
+    let g: function[m.Vault]->int = peek_local          # expect: static VarTypeMismatch
+    print(g(m.Vault(1)))

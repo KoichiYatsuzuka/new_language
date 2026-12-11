@@ -1,0 +1,10 @@
+# vault.ar — fn_type_module_class.ar / fn_type_module_class_error.ar が使う補助のモジュール
+
+class Vault:
+    mut n: int
+
+fn use(let v: Vault, let f: function[Vault]->int) -> int:
+    return f(v)
+
+fn make(let n: int) -> Vault:
+    return Vault(n)

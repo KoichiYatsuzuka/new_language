@@ -206,6 +206,19 @@ impl TypeChecker {
             T::Result(a, b) => T::Result(rec(a), rec(b)),
             T::Union(ts) => T::Union(ts.iter().map(|t| self.resolve_protocols(t)).collect()),
             T::Tuple(ts) => T::Tuple(ts.iter().map(|t| self.resolve_protocols(t)).collect()),
+            T::Intersection(ts) => T::Intersection(ts.iter().map(|t| self.resolve_protocols(t)).collect()),
+            // 関数型の仮引数と戻り値も寄せる。⚠ 以前は降りなかったので、`fn peek(let v: m.Vault)`（`import va as m`）を
+            //   モジュールの `function[Vault]->int`（`va.Vault`）へ渡すと、名前の綴りだけで `CallArgTypeMismatch` だった
+            //   （open_bugs.md の #13）
+            T::Function { params, return_type, mutates_immutable } => T::Function {
+                mutates_immutable: mutates_immutable.clone(),
+                params: params.as_ref().map(|ps| {
+                    ps.iter()
+                        .map(|p| super::types::FnTypeParam { ty: self.resolve_protocols(&p.ty), ..p.clone() })
+                        .collect()
+                }),
+                return_type: rec(return_type),
+            },
             _ => ty.clone(),
         }
     }

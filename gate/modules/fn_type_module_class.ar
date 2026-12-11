@@ -1,0 +1,34 @@
+# fn_type_module_class.ar — 取り込んだモジュールのクラスを仮引数に持つ関数を、関数の値として渡せる（open_bugs.md の #13）
+#
+# 対になる禁止の形: fn_type_module_class_error.ar
+#
+# ⚠ 以前は `fn peek(let v: m.Vault)` をモジュールの `fn use(.., let f: function[Vault]->int)` へ渡すと
+#   `expects 'function{let param1:fn_type_module_class_mods.vault.Vault}->int' but got 'function{let v:m.Vault}->int'` の
+#   静的な誤りだった（型を比べる前にクラスの名前を修飾名へ寄せる処理が、関数型の中へ降りなかった）。
+
+from ..lib.check import check_eq
+
+import fn_type_module_class_mods.vault as m
+from fn_type_module_class_mods.vault import Vault
+
+# ① 別名を通した名前・from で取り込んだ名前の、どちらで書いた関数も渡せる
+fn peek(let v: m.Vault) -> int:
+    return v.n
+
+fn peek_plus(let v: Vault) -> int:
+    return v.n + 1
+
+check_eq(m.use(m.Vault(3), peek), 3, "alias-qualified parameter")
+check_eq(m.use(Vault(3), peek_plus), 4, "from-imported parameter")
+
+# ② 関数型の注釈・戻り値の型・容器の要素
+let g: function[m.Vault]->int = peek_plus
+check_eq(g(Vault(5)), 6, "function annotation with the alias")
+
+fn wrap(let v: Vault) -> m.Vault:
+    return v
+
+let h: function[m.Vault]->Vault = wrap
+check_eq(h(m.make(7)).n, 7, "return type spelled through the alias")
+let fs: list[function[Vault]->int] = [peek, peek_plus]
+check_eq(m.use(Vault(1), fs[1]), 2, "list of functions")
