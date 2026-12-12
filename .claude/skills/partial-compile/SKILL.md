@@ -1108,6 +1108,11 @@ allocator, `obj_census`).
 (live tasks), 14 (`__copy__` flag) and 22 (private/protected flag) into module globals `@_rt_live_tasks` / `@_rt_copy_hooks` /
 `@_rt_restricted`; `GenCtx::load_cb_data` reads through them, so bodies never index the table for data.
 
+**`int(<str>)` in machine code (3-22 ⅲ, `text_ops.rs` `@_ar_int_of_text`).** `int(s)` on a text view (`str_views.rs`,
+`GenCtx::call_int_of_text`) trims ASCII whitespace, reads an optional sign and decimal digits into an `i64` (counting on the negative
+side, overflow-checked), and falls back to runtime entry 11 `INT_OF_TEXT` — which builds the `ValueError` — for anything else
+(empty, other characters, overflow, a non-ASCII byte at a trimmed edge, which Rust's `trim` may remove).
+
 **Constructions appended by address (3-10 ⅴ, `expr/methods.rs`).** `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))` where the
 receiver's static type is `list[C]` (`NamedInstance` equal to the constructed class, `C` not in `copy_hook_classes`; `f` in `owned_ret_fns`
 with class `C`) — `mark_owned_append` marks the argument call before `gen_call` evaluates it, and `gen_call` keeps the result out of

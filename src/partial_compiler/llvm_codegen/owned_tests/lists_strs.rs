@@ -510,7 +510,8 @@ fn values(let s: str) -> list[str]:
     let s = body("scan_pre");
     assert_eq!((calls(&s, super::super::CB_ITER_BEGIN), calls(&s, super::super::CB_MAKE_STR_IC), calls(&s, super::super::CB_COND_BINOP)), (0, 0, 0), "{s:?}");
     assert!(s.iter().any(|l| l.contains("call i1 @_ar_bytes_eq(")), "{s:?}");
-    assert_eq!(calls(&s, super::super::CB_INT_OF_TEXT), 1, "{s:?}");
+    // `int(c)` は機械語の `@_ar_int_of_text`（読めないときだけ実行時の表・3-22 の ⅲ）
+    assert_eq!((s.iter().filter(|l| l.contains("call i64 @_ar_int_of_text(")).count(), calls(&s, super::super::CB_INT_OF_TEXT)), (1, 0), "{s:?}");
     let v = body("values_impl");
     assert_eq!(calls(&v, super::super::CB_ITER_BEGIN), 1, "a loop using the character as a value keeps the old entry: {v:?}");
 }

@@ -4577,3 +4577,28 @@ class H:
         assert_eq!(body_reads, 0, "field {field}:\n{ir}");
     }
 }
+
+/// `int(<str の見るだけの値>)` はモジュールの中の `@_ar_int_of_text` が読み、読めないときだけ実行時の表の `CB_INT_OF_TEXT` が誤りにする
+/// （object_memory_plan.md 3-22 の ⅲ）。
+#[test]
+fn int_of_text_is_machine_code() {
+    let src = "\
+fn total(let s: str) -> int:
+    mut t = 0
+    for c in s:
+        t += int(c)
+    return t
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = ir.find("define internal i64 @_ar_int_of_text(").unwrap_or_else(|| panic!("{ir}"));
+    let helper: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
+    let fields: Vec<usize> = helper.iter().filter_map(|l| super::cb_field_of_gep(l).and_then(|(_, n)| n)).collect();
+    assert_eq!(fields, [super::CB_INT_OF_TEXT], "{}", helper.join("\n"));
+    let uses = ir.matches("call i64 @_ar_int_of_text(").count();
+    let direct = ir.lines().filter(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_INT_OF_TEXT))).count();
+    assert_eq!((uses, direct), (1, 1), "{ir}");
+}

@@ -1,0 +1,18 @@
+# native_int_of_text_module.ar — native_int_of_text.ar のコンパイル済みの側（object_memory_plan.md 3-22 の ⅲ）
+#
+# `int(s)`（`s` は番地で持つ `str`）は生成コードが自分で読む（`@_ar_int_of_text`）。読めないものは実行時の表が `ValueError` にする。
+
+fn parse(let s: str) -> int:
+    return int(s)
+
+fn parse_or(let s: str, let other: int) -> int:
+    try:
+        return int(s)
+    except ValueError:
+        return other
+
+fn digits_sum(let s: str) -> int:
+    mut t = 0
+    for c in s:
+        t += int(c)
+    return t

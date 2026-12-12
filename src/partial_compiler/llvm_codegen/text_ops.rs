@@ -7,9 +7,11 @@
 //   - `@_ar_concat_into(ptr 置き場, ptr 部分の並び, i32 数)`: 連結を `str` の置き場へ書く（`ar_str_concat_into` と同じ結果・3-22 の ⅰ）
 //   - `@_ar_concat_write(ptr 先, ptr 部分の並び, i64 始め, i64 数)`: 部分の中身を先へ続けて書く
 //   - `@_ar_int_write(ptr 先, i64 数) -> i64`: `str(数)` の文字を先へ書き、書いた長さを返す
+//   - `@_ar_int_of_text(ptr 中身, i64 長さ) -> i64`: `int(<str>)`（`ar_int_of_text` と同じ結果・3-22 の ⅲ）
 // - [`GenCtx::call_concat_into`]: 連結の呼び出しを出す（ハンドルの部分があれば今までのコールバック `CB_STR_CONCAT_INTO_H`）
+// - [`GenCtx::call_int_of_text`]: `int(<str>)` の呼び出しを出す
 
-use super::{cb_gep, GenCtx, CB_OBJ_RC_SLOW, CB_STR_CONCAT_INTO, CB_STR_CONCAT_INTO_H, CB_TEXT_ALLOC};
+use super::{cb_gep, GenCtx, CB_INT_OF_TEXT, CB_OBJ_RC_SLOW, CB_STR_CONCAT_INTO, CB_STR_CONCAT_INTO_H, CB_TEXT_ALLOC};
 use crate::interpreter::value::owned_addr::HeapKind;
 
 impl<'a> GenCtx<'a> {
@@ -28,6 +30,18 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("call void @_ar_concat_into({})", args.join(", ")));
         self.check_in_try(CB_STR_CONCAT_INTO);
     }
+
+    /// `int(<str>)`（中身の番地 `p` と長さ `len` の `i64` のレジスタ・`str_views.rs` の見るだけの値）の呼び出しを出し、結果のレジスタを返す。
+    /// 呼ぶ側から見た扱いは `CB_INT_OF_TEXT` のコールバックと同じ（誤りを積みうる・アリーナに積まない）。
+    ///
+    /// 例: `int(s)` は `%r = call i64 @_ar_int_of_text(ptr %d, i64 %n)`
+    pub(super) fn call_int_of_text(&mut self, p: &str, len: &str) -> String {
+        self.note_cb_use(CB_INT_OF_TEXT);
+        let r = self.fresh_reg();
+        self.ec(&format!("{r} = call i64 @_ar_int_of_text(ptr {p}, i64 {len})"));
+        self.check_in_try(CB_INT_OF_TEXT);
+        r
+    }
 }
 
 /// 実行時の表の欄 `field` の番地を `reg` に引く 2 行（`%rt` を使う関数の中で使う）。
@@ -38,6 +52,15 @@ fn rt_field(reg: &str, field: usize) -> String {
 
 /// 本体 `fn_defs` が使う、文字列の操作の内部の関数の定義（使わなければ空）。`@_ar_int_len`（`len_variant::len_helpers`）を使うので、
 /// 呼ぶ側はこの文字列も含めて `len_helpers` に渡すこと。
+pub(super) fn text_helpers(fn_defs: &str) -> String {
+    let mut out = concat_helpers(fn_defs);
+    if fn_defs.contains("@_ar_int_of_text(") {
+        out.push_str(&int_of_text_helper());
+    }
+    out
+}
+
+/// 連結の関数（`@_ar_concat_into` とそれが使うもの）の定義。使わなければ空。
 ///
 /// タスクの数は `ar_init_runtime` が写した番地（`@_rt_live_tasks`・3-22 の ⅱ）から読む。
 ///
@@ -48,7 +71,7 @@ fn rt_field(reg: &str, field: usize) -> String {
 ///   余白が足りれば、箱を伸ばして書き足す
 /// - ほか: 先頭が `str` なら、足す長さ 0 はその箱を共有し、ほかは書き足しの余白を持つ箱（`roomy_capacity`）、先頭が `str` でなければ
 ///   ちょうどの箱（`CB_TEXT_ALLOC`）に書き、置き場の前の値を手放す（最後の参照なら `CB_OBJ_RC_SLOW` が放す）
-pub(super) fn text_helpers(fn_defs: &str) -> String {
+fn concat_helpers(fn_defs: &str) -> String {
     use crate::shared_text::{TEXT_CAPACITY_OFFSET, TEXT_DATA_OFFSET, TEXT_HEAD_OFFSET, TEXT_USED_OFFSET};
     if !fn_defs.contains("@_ar_concat_into(") {
         return String::new();
@@ -317,5 +340,108 @@ done:
         share_lim = (limit - 1) as i64,
         rel_lim = (limit - 2) as i64,
         slow = slow.replace("ptr %rt,", "ptr %rts,"),
+    )
+}
+
+/// `@_ar_int_of_text(ptr p, i64 len) -> i64` の定義（object_memory_plan.md 3-22 の ⅲ）: 中身 `[p, p + len)` の前後の ASCII の空白（`\t` `\n`
+/// `\v` `\f` `\r` と空白・Rust の `str::trim` のうち 1 バイトのもの）を除き、符号（`+` / `-`）と 10 進の数字を `i64` として読む（`ar_int_of_text`
+/// の `trim().parse::<i64>()` と同じ）。誤りが積まれていれば 0。読めないもの（空・数字でない文字・桁あふれ）と、空白を除いた端が ASCII で
+/// ないもの（Unicode の空白は Rust が除く）は、誤りの文面を作るコールバック `CB_INT_OF_TEXT` に任せる。
+fn int_of_text_helper() -> String {
+    let (table_ty, _, idx) = cb_gep(CB_INT_OF_TEXT);
+    format!(
+        "
+; `int(<str>)`（実行時の表の `ar_int_of_text` を機械語にしたもの・object_memory_plan.md 3-22 の ⅲ）
+define internal i64 @_ar_int_of_text(ptr %p, i64 %len) {{
+entry:
+  %pf = call ptr @_pf_get()
+  %pv = load atomic i32, ptr %pf monotonic, align 4
+  %perr = icmp ne i32 %pv, 0
+  br i1 %perr, label %zero, label %lead
+lead:
+  %i = phi i64 [ 0, %entry ], [ %i1, %lead_ws ]
+  %lin = icmp slt i64 %i, %len
+  br i1 %lin, label %lead_b, label %slow
+lead_b:
+  %lp = getelementptr inbounds i8, ptr %p, i64 %i
+  %lc = load i8, ptr %lp, align 1
+  %lsp = icmp eq i8 %lc, 32
+  %lct = sub i8 %lc, 9
+  %lcc = icmp ult i8 %lct, 5
+  %lws = or i1 %lsp, %lcc
+  br i1 %lws, label %lead_ws, label %lead_end
+lead_ws:
+  %i1 = add i64 %i, 1
+  br label %lead
+lead_end:
+  %lhi = icmp slt i8 %lc, 0
+  br i1 %lhi, label %slow, label %trail
+trail:
+  %j = phi i64 [ %len, %lead_end ], [ %jm, %trail_ws ]
+  %jm = sub i64 %j, 1
+  %tp = getelementptr inbounds i8, ptr %p, i64 %jm
+  %tc = load i8, ptr %tp, align 1
+  %tsp = icmp eq i8 %tc, 32
+  %tct = sub i8 %tc, 9
+  %tcc = icmp ult i8 %tct, 5
+  %tws = or i1 %tsp, %tcc
+  br i1 %tws, label %trail_ws, label %trail_end
+trail_ws:
+  br label %trail
+trail_end:
+  %thi = icmp slt i8 %tc, 0
+  br i1 %thi, label %slow, label %sign
+sign:
+  %minus = icmp eq i8 %lc, 45
+  %plus = icmp eq i8 %lc, 43
+  %signed = or i1 %minus, %plus
+  %i_1 = add i64 %i, 1
+  %start = select i1 %signed, i64 %i_1, i64 %i
+  %some = icmp slt i64 %start, %j
+  br i1 %some, label %dig, label %slow
+dig:
+  %k = phi i64 [ %start, %sign ], [ %k1, %dig_next ]
+  %acc = phi i64 [ 0, %sign ], [ %acc2, %dig_next ]
+  %dp = getelementptr inbounds i8, ptr %p, i64 %k
+  %dc = load i8, ptr %dp, align 1
+  %d8 = sub i8 %dc, 48
+  %isd = icmp ult i8 %d8, 10
+  br i1 %isd, label %dig_mul, label %slow
+dig_mul:
+  %d = zext i8 %d8 to i64
+  ; 負の側で数える（`i64::MIN` も表せる）
+  %m = call {{ i64, i1 }} @llvm.smul.with.overflow.i64(i64 %acc, i64 10)
+  %mv = extractvalue {{ i64, i1 }} %m, 0
+  %mo = extractvalue {{ i64, i1 }} %m, 1
+  %s = call {{ i64, i1 }} @llvm.ssub.with.overflow.i64(i64 %mv, i64 %d)
+  %acc2 = extractvalue {{ i64, i1 }} %s, 0
+  %so = extractvalue {{ i64, i1 }} %s, 1
+  %ov = or i1 %mo, %so
+  br i1 %ov, label %slow, label %dig_next
+dig_next:
+  %k1 = add i64 %k, 1
+  %more = icmp slt i64 %k1, %j
+  br i1 %more, label %dig, label %digits
+digits:
+  br i1 %minus, label %ret_neg, label %ret_pos
+ret_neg:
+  ret i64 %acc2
+ret_pos:
+  %ps = call {{ i64, i1 }} @llvm.ssub.with.overflow.i64(i64 0, i64 %acc2)
+  %pos = extractvalue {{ i64, i1 }} %ps, 0
+  %po = extractvalue {{ i64, i1 }} %ps, 1
+  br i1 %po, label %slow, label %ret_pos2
+ret_pos2:
+  ret i64 %pos
+zero:
+  ret i64 0
+slow:
+  %rt = load ptr, ptr @RT
+  %fa = getelementptr inbounds {table_ty}, ptr %rt, i32 0, i32 {idx}
+  %f = load ptr, ptr %fa
+  %r = call i64 %f(ptr %p, i64 %len)
+  ret i64 %r
+}}
+"
     )
 }
