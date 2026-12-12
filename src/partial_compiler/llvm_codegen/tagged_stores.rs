@@ -14,8 +14,8 @@
 //
 // 評価の順は VM と同じ: 値（連結は結果まで）→ 受け手 → 書き込み。速い道の条件は 3-10 の ⅸ の子の欄と同じ（[`GenCtx::emit_child_move_paths`]:
 // 親の塊と値の番地が空でない・不変の印が倒れて欄の初期化の印が立つ・書き・読みの借用と共有中の印が無い。共有中の親は、入れる値に
-// 共有中の印を立てる今までの道）。速い道は前の札と中身を読み、新しい札と中身を書き、前の値が番地か箱なら実行時の表の
-// `CB_DROP_TAGGED` で捨てる。外れた道は値をアリーナへ移したハンドルを今までの格納（`CB_ASSIGN_ATTR_FRESH` / `_IC`）で入れる。
+// 共有中の印を立てる今までの道）。速い道は前の札と中身を読み、新しい札と中身を書き、前の値が番地か箱なら
+// `@_ar_tagged_drop` で捨てる（`str` とインスタンスは機械語・ほかは表の `CB_DROP_TAGGED`・3-22 の ⅳ）。外れた道は値をアリーナへ移したハンドルを今までの格納（`CB_ASSIGN_ATTR_FRESH` / `_IC`）で入れる。
 
 use crate::ast::{BinOp, Expr};
 use crate::interpreter::value::tagged_tag as tag;
@@ -256,7 +256,7 @@ impl<'a> GenCtx<'a> {
 
     /// `object.attr = <容器のリテラル>`（[`Self::tagged_container_parts`]・object_memory_plan.md 3-21 の ⅻ）。部分を先に評価し（VM と同じく
     /// 受け手より前）、親の欄へ書けるなら、実行時の表の `CB_TAGGED_OF` が部分から容器を作って一時の 2 語へ置き、生成コードが欄の前の値と
-    /// 入れ替える（前の値は `CB_DROP_TAGGED` で捨てる）。リテラルの `str` は `CB_STR_LIT_INTO` で一時の置き場へ置いて渡す（容器へ移る）。
+    /// 入れ替える（前の値は `@_ar_tagged_drop` で捨てる）。リテラルの `str` は `CB_STR_LIT_INTO` で一時の置き場へ置いて渡す（容器へ移る）。
     /// 書けなければ今までの道（評価済みの部分からハンドルの容器を作り、今までの格納）。
     #[allow(clippy::too_many_arguments)]
     fn gen_tagged_container_store(
@@ -339,7 +339,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{held} = icmp ugt i64 {old_t}, {}", tag::BOOL));
         self.br_cond(&held, &bdrop, &bdone);
         self.start_block(&bdrop);
-        self.call_cb(CB_DROP_TAGGED, &[format!("i64 {old_t}"), format!("i64 {old_b}")]);
+        self.emit_drop_tagged(&old_t, &old_b);
         self.br(&bdone);
 
         // 今までの道: 評価済みの部分からハンドルの容器を作り、親のハンドルへ格納する（作りたての値は取り出して入れる）
@@ -396,7 +396,7 @@ impl<'a> GenCtx<'a> {
 
     /// 速い道の書き込み（[`Self::emit_child_move_paths`] の札つきの欄）: 塊 `p` の `offset` の札つきの欄の前の札と中身を読み、札 `t` と
     /// 番地 `blk` を書き、一時の置き場 `tmp` を空にし（参照は欄へ移した）、前の値が番地か箱（札が `BOOL` より大きい）なら
-    /// `CB_DROP_TAGGED` で捨てる（新しい値を置いてから捨てる・3-21 の ⅷ と同じ）。
+    /// `@_ar_tagged_drop` で捨てる（新しい値を置いてから捨てる・3-21 の ⅷ と同じ）。
     pub(super) fn emit_tagged_swap(&mut self, p: &str, offset: usize, blk: &str, t: u64, tmp: &str) {
         let (tp, bp, old_t, old_b, bi, held) =
             (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
@@ -412,7 +412,7 @@ impl<'a> GenCtx<'a> {
         let (bdrop, bnext) = (self.fresh_blk(), self.fresh_blk());
         self.br_cond(&held, &bdrop, &bnext);
         self.start_block(&bdrop);
-        self.call_cb(CB_DROP_TAGGED, &[format!("i64 {old_t}"), format!("i64 {old_b}")]);
+        self.emit_drop_tagged(&old_t, &old_b);
         self.br(&bnext);
         self.start_block(&bnext);
     }

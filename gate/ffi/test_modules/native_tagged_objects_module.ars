@@ -41,3 +41,6 @@ fn make_node(v: int) -> Node:
 
 fn from_function(mut h: Holder) -> int:
     ...
+
+fn shared_old(mut h: Holder, n: int) -> list[str]:
+    ...

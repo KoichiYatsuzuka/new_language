@@ -2539,7 +2539,7 @@ impl<'a> GenCtx<'a> {
     /// object_memory_plan.md 3-21 の ⅷ）。出せなければ何も出さずに `false`。出すコード:
     /// 1. 塊の番地を得る（[`Self::emit_block_src`]・クラスが表のとおりでなければ空 → 今までのコールバック）
     /// 2. 欄が初期化済みで、インスタンスが不変でなく、誰も借りていないこと（[`Self::emit_direct_write`] と同じ）
-    /// 3. 前の値の 2 語を読み、札と中身を書き、前の値が番地か箱（札が `BOOL` より大きい）なら実行時の表の `CB_DROP_TAGGED` で捨てる
+    /// 3. 前の値の 2 語を読み、札と中身を書き、前の値が番地か箱（札が `BOOL` より大きい）なら `@_ar_tagged_drop` で捨てる（[`Self::emit_drop_tagged`]・3-22 の ⅳ）
     ///    （新しい値を置いてから捨てる）
     pub(super) fn emit_tagged_write(&mut self, class: &str, src: BlockSrc<'_>, attr: &str, v: &str, vt: Ty) -> bool {
         use crate::interpreter::value::{block, tagged_tag as tag};
@@ -2584,7 +2584,7 @@ impl<'a> GenCtx<'a> {
         self.br_cond(&held, &bdrop, &bdone);
 
         self.start_block(&bdrop);
-        self.call_cb(CB_DROP_TAGGED, &[format!("i64 {old_t}"), format!("i64 {old_b}")]);
+        self.emit_drop_tagged(&old_t, &old_b);
         self.br(&bdone);
 
         self.start_block(&bslow);

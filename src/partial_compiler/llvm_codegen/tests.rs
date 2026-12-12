@@ -4321,8 +4321,9 @@ fn count(mut c: Counter) -> int:
     assert!(count.lines().any(|l| l.ends_with(&len_gep)), "{count}");
 }
 
-/// 札つきの欄（`Any`・Union のフィールド）へ数・真偽値・`None` を書くと、塊の欄へ札と中身を書き、前の値が番地か箱なら実行時の表の
-/// `CB_DROP_TAGGED` で捨てる（object_memory_plan.md 3-21 の ⅷ）。5 つの書き込みがどれも番地の道を持つ。
+/// 札つきの欄（`Any`・Union のフィールド）へ数・真偽値・`None` を書くと、塊の欄へ札と中身を書き、前の値が番地か箱なら
+/// `@_ar_tagged_drop` で捨てる（object_memory_plan.md 3-21 の ⅷ・3-22 の ⅳ）。5 つの書き込みがどれも番地の道を持つ。
+/// `@_ar_tagged_drop` は `str` とインスタンスを機械語で手放し、ほかの札だけ実行時の表の `CB_DROP_TAGGED` へ回る。
 #[test]
 fn numbers_are_written_into_tagged_fields_by_address() {
     let src = "\
@@ -4345,8 +4346,20 @@ fn put(mut s: Slot, let k: int) -> None:
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
     let start = ir.find("define internal i64 @put_impl(").unwrap_or_else(|| panic!("{ir}"));
     let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
-    let drops = body.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_DROP_TAGGED))).count();
+    let drop_gep = format!("i32 0, i32 {}", super::CB_DROP_TAGGED);
+    let drops = body.iter().filter(|l| l.trim_start().starts_with("call void @_ar_tagged_drop(i64 ")).count();
     assert_eq!(drops, 5, "{}", body.join("\n"));
+    assert!(!body.iter().any(|l| l.ends_with(&drop_gep)), "{}", body.join("\n"));
+    // 手放す関数: `str` は箱、インスタンスは塊の参照を手放し、ほかは表（関数の中で 1 箇所）
+    let hs = ir.find("define internal void @_ar_tagged_drop(i64 %t, i64 %b)").unwrap_or_else(|| panic!("{ir}"));
+    let helper: Vec<&str> = ir[hs..].lines().take_while(|l| *l != "}").collect();
+    let ht = helper.join("\n");
+    assert!(ht.contains(&format!("i64 {}, label %str", crate::interpreter::value::tagged_tag::STR)), "{ht}");
+    assert!(ht.contains("call void @_ar_text_release(ptr %sp)") && ht.contains("call void @_ar_inst_release(ptr %ip)"), "{ht}");
+    assert_eq!(helper.iter().filter(|l| l.ends_with(&drop_gep)).count(), 1, "{ht}");
+    for f in ["@_ar_text_release(ptr %b)", "@_ar_inst_release(ptr %c)", "@_ar_text_drop(", "@_ar_inst_drop(ptr %blk)"] {
+        assert!(ir.contains(&format!("define internal void {f}")), "{f}: {ir}");
+    }
     use crate::interpreter::value::tagged_tag as tag;
     for t in [tag::INT, tag::NONE, tag::FLOAT, tag::BOOL] {
         assert!(body.iter().any(|l| l.trim_start().starts_with(&format!("store i64 {t}, ptr"))), "tag {t}: {}", body.join("\n"));
@@ -4355,7 +4368,7 @@ fn put(mut s: Slot, let k: int) -> None:
 
 /// 札つきの欄へ作りたてのインスタンスと連結の `str` を番地のまま移す（object_memory_plan.md 3-21 の ⅸ・`tagged_stores.rs`）: 生成は
 /// アリーナに積まず（`@_ar_inst_new`・もとは `CB_ALLOC_INSTANCE_DESC`）、連結は一時の置き場へ（`CB_STR_CONCAT_INTO`）。札 `INST` と `STR` を書き、前の値は
-/// `CB_DROP_TAGGED` で捨て、今までの格納（`CB_ASSIGN_ATTR_FRESH`）は外れた道だけ（各 1 箇所）。
+/// `@_ar_tagged_drop` で捨て（3-22 の ⅳ）、今までの格納（`CB_ASSIGN_ATTR_FRESH`）は外れた道だけ（各 1 箇所）。
 #[test]
 fn objects_are_moved_into_tagged_fields_by_address() {
     let src = "\
@@ -4377,7 +4390,8 @@ fn link(mut n: Node, let k: int) -> None:
     let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
     let calls = |cb: usize| body.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
     let text = body.join("\n");
-    assert_eq!(calls(super::CB_DROP_TAGGED), 2, "{text}");
+    assert_eq!(text.matches("call void @_ar_tagged_drop(i64 ").count(), 2, "{text}");
+    assert_eq!(calls(super::CB_DROP_TAGGED), 0, "{text}");
     assert_eq!(calls(super::CB_ASSIGN_ATTR_FRESH), 2, "{text}");
     assert_eq!(text.matches("call void @_ar_concat_into(").count(), 1, "{text}");
     // 生成は番地で（`@_ar_inst_new`・3-23 の ⅱ）。`CB_CONSTRUCT_ARGS` は番地で作れなかったときの生成の道だけ

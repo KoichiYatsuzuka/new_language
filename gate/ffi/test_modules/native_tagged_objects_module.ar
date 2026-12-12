@@ -93,3 +93,15 @@ fn from_function(mut h: Holder) -> int:
     if e is Node:
         return e.v
     return -1
+
+# 欄から外す前の値をほかでも持っているとき（文字列は写さないので、参照を 1 つ手放すだけ・3-22 の ⅳ）
+fn shared_old(mut h: Holder, let n: int) -> list[str]:
+    mut names: list[str] = []
+    for i in range(n):
+        let s = "s" + str(i)
+        h.any = s
+        names.append(s)
+        h.any = Node(i, None, s)
+        h.either = s
+        h.either = None
+    return names

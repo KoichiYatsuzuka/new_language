@@ -21,3 +21,10 @@ else:
 check_eq(m.fail_midway(h, [1, 2]), "before", "the field kept its value after an exception")
 check_eq(m.from_function(h), 42, "the result of a function")
 check_eq(m.leaf_value(h, 9), 9, "a class with number fields only")
+let names = m.shared_old(h, 300)
+check_eq([len(names), names[0], names[299]], [300, "s0", "s299"], "strings still held after the field let them go")
+let a = h.any
+if a is m.Node:
+    check_eq([a.v, a.label], [299, "s299"], "the last node")
+else:
+    check_eq(a, "a node", "the last node")

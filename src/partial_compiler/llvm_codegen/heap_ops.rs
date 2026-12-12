@@ -10,9 +10,11 @@
 //   - `@_ar_inst_drop(ptr 塊)`: 速い道で減らせなかったインスタンスの参照を手放す（最後の参照で、接頭部のクラスが空で、欄が放せる種類だけなら
 //     欄の参照を手放して exe の解放の関数で放す・ほかは表の欄 5・3-23 の ⅲ）
 //   - `@_ar_inst_release(ptr 塊)` / `@_ar_text_release(ptr 箱)`: 欄の子の参照を 1 つ手放す（速い道の命令か、`@_ar_inst_drop` / `@_ar_text_drop`）
-// - [`GenCtx::call_inst_new`]: その呼び出しを出す
+//   - `@_ar_tagged_drop(i64 札, i64 中身)`: 札つきの欄から外した前の値の参照を手放す（`str` とインスタンスは上の 2 つ・ほかは表の欄 23
+//     `CB_DROP_TAGGED`・3-22 の ⅳ）
+// - [`GenCtx::call_inst_new`] / [`GenCtx::emit_drop_tagged`]: その呼び出しを出す
 
-use super::{cb_gep, GenCtx, CB_ALLOC_INSTANCE_DESC, CB_OBJ_RC_SLOW};
+use super::{cb_gep, GenCtx, CB_ALLOC_INSTANCE_DESC, CB_DROP_TAGGED, CB_OBJ_RC_SLOW};
 use crate::interpreter::value::owned_addr::HeapKind;
 use crate::interpreter::value::{block, prefix_layout, tagged_tag, SlotKind, StaticClassDesc};
 
@@ -42,6 +44,15 @@ impl<'a> GenCtx<'a> {
         ));
         r
     }
+
+    /// 札つきの欄から外した前の値（札 `t`・中身 `b`・どちらも `i64` のレジスタ・札は `BOOL` より大きい）の参照を手放す呼び出しを出す
+    /// （3-22 の ⅳ）。欄には新しい値を書いた後で呼ぶこと（前の値の参照はこの呼び出しへ移る・`tagged_slot::drop_parts` と同じ約束）。
+    ///
+    /// 例: `call void @_ar_tagged_drop(i64 %old_t, i64 %old_b)`
+    pub(super) fn emit_drop_tagged(&mut self, t: &str, b: &str) {
+        self.note_cb_use(CB_DROP_TAGGED);
+        self.ec(&format!("call void @_ar_tagged_drop(i64 {t}, i64 {b})"));
+    }
 }
 
 /// 本体 `fn_defs` が使う、確保の内部の関数の定義（使わなければ空）。
@@ -50,10 +61,47 @@ pub(super) fn heap_helpers(fn_defs: &str) -> String {
     if fn_defs.contains("@_ar_inst_new(") {
         out.push_str(&inst_new_helper());
     }
-    if fn_defs.contains("@_ar_inst_drop(") {
+    let tagged = fn_defs.contains("@_ar_tagged_drop(");
+    if tagged {
+        out.push_str(&tagged_drop_helper());
+    }
+    // `@_ar_tagged_drop` も `@_ar_inst_release` / `@_ar_text_release`（と `@_ar_inst_drop`）を使う
+    if tagged || fn_defs.contains("@_ar_inst_drop(") {
         out.push_str(&inst_drop_helpers());
     }
     out
+}
+
+/// `@_ar_tagged_drop` の定義（3-22 の ⅳ）。`tagged_slot::drop_parts` と同じ結果: 札が `str` なら箱の参照、インスタンスなら塊の参照を
+/// 手放す（`@_ar_text_release` / `@_ar_inst_release`・最後の参照なら放す）。ほか（`list` / `dict` の番地・箱の札）は実行時の表の
+/// `CB_DROP_TAGGED`。数・真偽値・`None` の札は呼ぶ側が渡さない（渡されても表が何もしない）。
+fn tagged_drop_helper() -> String {
+    let (table_ty, _, idx) = cb_gep(CB_DROP_TAGGED);
+    let (t_str, t_inst) = (tagged_tag::STR, tagged_tag::INST);
+    format!(
+        "
+; 札つきの欄から外した前の値の参照を手放す（object_memory_plan.md 3-22 の ⅳ）
+define internal void @_ar_tagged_drop(i64 %t, i64 %b) {{
+entry:
+  switch i64 %t, label %table [ i64 {t_str}, label %str
+                                i64 {t_inst}, label %inst ]
+str:
+  %sp = inttoptr i64 %b to ptr
+  call void @_ar_text_release(ptr %sp)
+  ret void
+inst:
+  %ip = inttoptr i64 %b to ptr
+  call void @_ar_inst_release(ptr %ip)
+  ret void
+table:
+  %rt = load ptr, ptr @RT
+  %fa = getelementptr inbounds {table_ty}, ptr %rt, i32 0, i32 {idx}
+  %f = load ptr, ptr %fa
+  call void %f(i64 %t, i64 %b)
+  ret void
+}}
+"
+    )
 }
 
 /// `@_ar_inst_drop` と、それが使う `@_ar_inst_release` / `@_ar_text_release` の定義（3-23 の ⅲ）。`@_ar_text_drop` は `text_ops` が
