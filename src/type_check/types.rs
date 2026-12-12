@@ -1164,9 +1164,25 @@ pub(crate) struct FnSig {
     pub(crate) return_type: Option<InferredType>,
     /// 可変長パラメータの要素型。`None` は可変長パラメータなし。
     pub(crate) variadic_type: Option<InferredType>,
+    /// 可変長の値を `... = a, b` でしか受けないか（Arrow のソースの関数・メソッド）。`false` は余分な位置引数も可変長に入る
+    /// （外部言語のスタブの `*args` / `params` / 残余引数・組み込み）。⚠ Arrow の関数へ余分な位置引数を渡すと実行時の
+    /// `TypeError` なので、静的な `CallArgCountMismatch` にする（open_bugs.md の #36）
+    pub(crate) variadic_keyword_only: bool,
     /// 各パラメータの既定値が数・真偽値の文字どおりの値ならその値（`params` と同じ並び。空なら分からない）。呼び出しで省いた既定値を
     /// 呼ぶ側に焼き入れる（`AstAnnotations::baked_defaults`・call_speed_plan.md 5-1）。
     pub(crate) literal_defaults: Vec<Option<crate::ast::ConstLit>>,
+}
+
+impl FnSig {
+    /// 宣言した仮引数より多い位置引数を受けるか（外部言語・組み込みの可変長）。
+    pub(crate) fn accepts_extra_positional(&self) -> bool {
+        self.variadic_type.is_some() && !self.variadic_keyword_only
+    }
+
+    /// 可変長を `... = a, b` でしか受けないか（Arrow の関数の可変長・個数の誤りの文面で書き方を案内する）。
+    pub(crate) fn keyword_variadic(&self) -> bool {
+        self.variadic_type.is_some() && self.variadic_keyword_only
+    }
 }
 
 // ---------------------------------------------------------------------------

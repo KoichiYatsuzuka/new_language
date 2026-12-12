@@ -156,10 +156,11 @@ impl TypeChecker {
         };
         let count_matching: Vec<FnSig> = sigs
             .iter()
-            // ⚠ `variadic_type` が Some なら引数の上限は無い（`*args` / `**kwargs` を持つ）。
+            // ⚠ 外部言語・組み込みの可変長（`*args` / `**kwargs`）なら引数の上限は無い。Arrow のメソッドの可変長は
+            //   `... = a, b` でしか受けない（open_bugs.md の #36）
             .filter(|s| {
                 effective_count >= s.required_count
-                    && (s.variadic_type.is_some() || effective_count <= s.params.len())
+                    && (s.accepts_extra_positional() || effective_count <= s.params.len())
             })
             .cloned()
             .collect();
@@ -173,6 +174,7 @@ impl TypeChecker {
                         expected_min: sigs[0].required_count.saturating_sub(implicit),
                         expected_max: sigs[0].params.len().saturating_sub(implicit),
                         got: normal_args.len(),
+                        keyword_variadic: sigs[0].keyword_variadic(),
                     },
                     span: None,
                 });

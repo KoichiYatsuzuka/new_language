@@ -1,0 +1,33 @@
+# variadic_positional_error.ar — Arrow の関数・メソッドの可変長へ位置引数では渡せない（open_bugs.md の #36）
+#
+# 対になる正常系: variadic_positional.ar
+#
+# 期待されるエラー（静的）:
+#   StaticTypeError: 'count' takes 0 argument(s) but 3 were given; pass the variadic values as `... = a, b`
+#
+# ⚠ 以前は型検査を通り、実行時に `TypeError: function takes 0 argument(s), got 3` で止まった。
+
+fn count(let ...: int) -> int:
+    return len(local::args)
+
+fn head_plus(let a: int, let ...: int) -> int:
+    return a + len(local::args)
+
+class Acc:
+    mut base: int
+    fn add(self, let ...: int) -> int:
+        return self.base + len(local::args)
+
+fn plain_function() -> None:
+    print(count(1, 2, 3))                               # expect: static CallArgCountMismatch "... = a, b"
+
+fn after_positional_parameter() -> None:
+    print(head_plus(1, 2, 3))                           # expect: static CallArgCountMismatch "... = a, b"
+
+fn method() -> None:
+    print(Acc(1).add(2, 3))                             # expect: static CallArgCountMismatch "... = a, b"
+
+fn nested_function() -> None:
+    fn inner(let ...: int) -> int:
+        return len(local::args)
+    print(inner(7, 8))                                  # expect: static CallArgCountMismatch "... = a, b"

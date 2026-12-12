@@ -97,6 +97,7 @@ impl Member {
             required_count: required,
             return_type: Some(ret),
             variadic_type: None,
+            variadic_keyword_only: false,
         };
         let iter = |e: &T| T::IteratorOf(Box::new(e.clone()));
         // `dict.keys()` などは Arrow の dict ならリスト、`py_dict` なら反復子（`builtin_collection_method_return` /

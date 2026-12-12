@@ -1,0 +1,14 @@
+# variadic_positional_error.ar — 可変長（let ...: T）の値は `... = a, b` で渡す。位置引数では渡せない
+#
+# 期待されるエラー（静的）:
+#   StaticTypeError: 'total' takes 0 argument(s) but 3 were given; pass the variadic values as `... = a, b`
+#
+# 正しい書き方: total(... = 1, 2, 3)
+
+fn total(let ...: int) -> int:
+    mut s = 0
+    for v in local::args:
+        s += v
+    return s
+
+print(total(1, 2, 3))        # ⛔ 位置引数は可変長へ入らない

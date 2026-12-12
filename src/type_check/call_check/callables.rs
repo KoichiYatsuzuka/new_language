@@ -145,6 +145,7 @@ impl TypeChecker {
                     expected_min: required,
                     expected_max: params.len(),
                     got: arg_data.len(),
+                    keyword_variadic: false,
                 },
                 span: None,
             });

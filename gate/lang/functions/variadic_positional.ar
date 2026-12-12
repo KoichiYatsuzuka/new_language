@@ -1,0 +1,46 @@
+# variadic_positional.ar — 可変長（`let ...: T`）の値は `... = a, b` で渡す。宣言した仮引数は位置でも名前でも渡せる
+# （open_bugs.md の #36）
+#
+# 対になる禁止の形: variadic_positional_error.ar
+#
+# ⚠ #36 で、Arrow の関数・メソッドへ宣言より多い位置引数を渡すと静的な `CallArgCountMismatch` にした（以前は型検査を
+#   通り、実行時の `TypeError: function takes 0 argument(s), got 3`）。外部言語のスタブの `*args`（Python の
+#   `os.path.join("a", "b")` など）と組み込み（`print(1, 2)`）は今までどおり位置で受ける。
+
+from ...lib.check import check_eq
+
+fn count(let ...: int) -> int:
+    return len(local::args)
+
+fn head_plus(let a: int, let ...: int) -> int:
+    mut total = a
+    for v in local::args:
+        total += v
+    return total
+
+check_eq(count(... = 1, 2, 3), 3, "variadic values through ... =")
+check_eq(head_plus(1, ... = 2, 3), 6, "positional parameter then variadic")
+check_eq(head_plus(a = 10, ... = 5), 15, "keyword parameter then variadic")
+
+# メソッド
+class Acc:
+    mut base: int
+    fn add(self, let ...: int) -> int:
+        mut total = self.base
+        for v in local::args:
+            total += v
+        return total
+
+check_eq(Acc(1).add(... = 2, 3), 6, "method with variadic values")
+
+# 入れ子の関数
+fn outer() -> int:
+    fn inner(let ...: int) -> int:
+        return len(local::args)
+    return inner(... = 7, 8)
+
+check_eq(outer(), 2, "nested function with variadic values")
+
+# 組み込みの可変長は位置で受ける
+check_eq(max(3, 9, 4), 9, "built-in variadic takes positional arguments")
+check_eq(len(list(zip([1, 2], [3, 4]))), 2, "zip takes positional arguments")

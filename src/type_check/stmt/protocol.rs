@@ -156,6 +156,7 @@ impl TypeChecker {
                     required_count: m.params.len(),
                     return_type: Some(sub(&m.return_type)),
                     variadic_type: None,
+                    variadic_keyword_only: false,
                 };
                 (m.name.clone(), vec![sig])
             })

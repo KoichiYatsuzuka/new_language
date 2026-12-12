@@ -632,7 +632,7 @@ impl TypeChecker {
                     .iter()
                     .filter(|s| {
                         call_count >= s.required_count
-                            && (s.variadic_type.is_some() || call_count <= s.params.len())
+                            && (s.accepts_extra_positional() || call_count <= s.params.len())
                     })
                     .collect();
                 if matching.len() == 1 {

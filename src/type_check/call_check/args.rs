@@ -344,7 +344,7 @@ impl TypeChecker {
             .iter()
             .filter(|s| {
                         call_count >= s.required_count
-                            && (s.variadic_type.is_some() || call_count <= s.params.len())
+                            && (s.accepts_extra_positional() || call_count <= s.params.len())
                     })
             .cloned()
             .collect();
@@ -357,6 +357,7 @@ impl TypeChecker {
                         expected_min: sigs[0].required_count,
                         expected_max: sigs[0].params.len(),
                         got: call_count,
+                        keyword_variadic: sigs[0].keyword_variadic(),
                     },
                     span: None,
                 });

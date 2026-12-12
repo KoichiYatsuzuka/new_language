@@ -46,6 +46,8 @@ pub enum TypeErrorKind {
         expected_max: usize,
         /// 実際に渡された引数数。
         got: usize,
+        /// 関数が可変長（`let ...: T`）を持ち、値は `... = a, b` で渡す決まりか（文面で書き方を案内する・open_bugs.md の #36）。
+        keyword_variadic: bool,
     },
     /// 関数呼び出しの特定位置の引数型が宣言の型と不一致。
     CallArgTypeMismatch {
@@ -851,11 +853,16 @@ impl StaticTypeError {
                  references; bind it with {}",
                 hl_q(name), hl_bt(binding), hl_bt("mut")
             ),
-            TypeErrorKind::CallArgCountMismatch { func_name, expected_min, expected_max, got } => {
-                if expected_min == expected_max {
+            TypeErrorKind::CallArgCountMismatch { func_name, expected_min, expected_max, got, keyword_variadic } => {
+                let base = if expected_min == expected_max {
                     format!("{} takes {expected_min} argument(s) but {got} were given", hl_q(func_name))
                 } else {
                     format!("{} takes {expected_min} to {expected_max} argument(s) but {got} were given", hl_q(func_name))
+                };
+                if *keyword_variadic {
+                    format!("{base}; pass the variadic values as {}", hl_bt("... = a, b"))
+                } else {
+                    base
                 }
             }
             TypeErrorKind::CallArgTypeMismatch { func_name, param_index, expected, got } => {

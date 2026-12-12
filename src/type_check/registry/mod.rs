@@ -359,8 +359,9 @@ impl TypeRegistry {
     }
 
     /// 仮引数と結果の型からシグネチャを作る（ビルダーと同じ規則・入れ子の関数用・1-7）。
+    /// 検査器が本体を読む関数なので Arrow のソース（可変長は `... =` でしか受けない）。
     pub(super) fn sig_of(&self, params: &[crate::ast::Param], ret: Option<InferredType>) -> FnSig {
-        builder::TypeRegistryBuilder::sig_from(params, ret, &|t| self.resolve_protocol_ann(t))
+        builder::TypeRegistryBuilder::sig_from(params, ret, &|t| self.resolve_protocol_ann(t), true)
     }
 
     /// 注釈の型を protocol の型へ読み替える（ビルダーの `resolve_protocol_type` と同じ）。

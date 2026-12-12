@@ -766,15 +766,23 @@ impl TypeRegistryBuilder {
     /// 最上位（と入れ子）の `fn` / `gen` の仮引数からシグネチャを作る。`ret` は**呼び出しの結果の型**
     /// （`gen` なら `generator[T]`）。
     fn sig_of(&self, params: &[Param], ret: Option<InferredType>) -> FnSig {
-        Self::sig_from(params, ret, &|t| self.resolve_protocol_type(t))
+        Self::sig_from(params, ret, &|t| self.resolve_protocol_type(t), self.arrow_source())
+    }
+
+    /// 今集めている宣言が Arrow のソースか（外部言語のスタブでも `builtins.ars` でもない）。Arrow の関数・メソッドの可変長は
+    /// `... = a, b` でしか受けない（[`FnSig::variadic_keyword_only`]）。
+    fn arrow_source(&self) -> bool {
+        self.foreign_lang.is_none() && !self.collecting_builtins
     }
 
     /// [`Self::sig_of`] の本体。`resolve` は注釈の型を protocol の型へ読み替える（ビルダーとレジストリで同じ規則）。
+    /// `arrow_source` は [`Self::arrow_source`]（検査器が作る入れ子の関数は Arrow のソース）。
     /// ⚠ 入れ子の関数のシグネチャは検査器が `TypeRegistry::sig_of` で作る（1-7）。ここと**同じ関数**を通すこと。
     pub(super) fn sig_from(
         params: &[Param],
         ret: Option<InferredType>,
         resolve: &dyn Fn(InferredType) -> InferredType,
+        arrow_source: bool,
     ) -> FnSig {
         let variadic_param = params.iter().find(|p| p.variadic);
         let open_arity = Self::has_open_arity(params);
@@ -807,6 +815,7 @@ impl TypeRegistryBuilder {
             variadic_type: variadic_param
                 .and_then(|p| p.type_ann.as_deref().and_then(InferredType::from_ann))
                 .or(if open_arity { Some(InferredType::Any) } else { None }),
+            variadic_keyword_only: arrow_source,
             literal_defaults: params
                 .iter()
                 .filter(|p| Self::is_normal_param(p))
@@ -870,6 +879,7 @@ impl TypeRegistryBuilder {
                     variadic_type: variadic_param
                         .and_then(|p| p.type_ann.as_deref().and_then(InferredType::from_ann))
                         .or(if open_arity { Some(InferredType::Any) } else { None }),
+                    variadic_keyword_only: self.arrow_source(),
                 };
                 cls_methods.entry(storage_name).or_default().push(sig);
             }
@@ -922,6 +932,7 @@ impl TypeRegistryBuilder {
                     variadic_type: variadic_param
                         .and_then(|p| p.type_ann.as_deref().and_then(InferredType::from_ann))
                         .or(if open_arity { Some(InferredType::Any) } else { None }),
+                    variadic_keyword_only: self.arrow_source(),
                 };
                 cls_methods.entry(mname.clone()).or_default().push(sig);
             }
@@ -1036,6 +1047,7 @@ impl TypeRegistryBuilder {
                         required_count: params.iter().filter(|p| !p.variadic && p.default.is_none()).count(),
                         return_type: return_type.as_deref().and_then(InferredType::from_ann),
                         variadic_type: variadic_param.and_then(|p| p.type_ann.as_deref().and_then(InferredType::from_ann)),
+                        variadic_keyword_only: self.arrow_source(),
                     };
                     tmethods.entry(mname.clone()).or_default().push(sig);
                     self.collect_fn_body(method_body);
