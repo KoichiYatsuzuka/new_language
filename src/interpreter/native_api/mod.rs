@@ -239,7 +239,7 @@ struct NativeCallState {
     /// ⚠ キーは**クラス**（型の記述の番地・`ClassPtr`・11-4・object_memory_plan.md 2-1）。以前は素のクラス名で、本体（や別のモジュール）の同じ名前のクラスの
     ///   生成・メソッド呼び出しでも、コンパイル済みのモジュールのメソッドが呼ばれていた（型はモジュールごとに別・10-8）。
     /// ⚠ 外側の表は FxHash（`ClassMap`・copy_alloc_speed_plan.md 7-10。インスタンスを作るたびに `__init__` を引く）。
-    native_methods: crate::interpreter::ClassMap<crate::interpreter::NameMap<(usize, u32)>>,
+    native_methods: crate::interpreter::ClassMap<crate::interpreter::NameMap<NativeMethod>>,
     /// 文字列のリテラルの表（11-2・D-12）: 呼び出し箇所のセルに入れた番号 − 1 → 1 度だけ作った文字列。VM の定数表と同じく、
     /// 評価のたびに作り直さず参照数の加算で使う。番号はプロセスで一意（`ar_make_str_ic`）、表はスレッドごと
     /// （`SharedText` はスレッドをまたげないので、非同期タスクのワーカーは自分の表に作る）。いちばん外の呼び出しを抜けても捨てない。
@@ -677,26 +677,74 @@ fn take_error_slow() -> Option<String> {
 }
 
 
+/// コンパイル済みのメソッドの入口（[`register_native_method`] が覚え、[`lookup_native_method`] が返す）。
+///
+/// - `fn_ptr`: `@X_tl(ptr 引数のハンドル, i32 個数) -> i64`
+/// - `globals`: クラスを定義したモジュールの大域の番号（呼ぶ間だけそこへ差し替える・1-7）
+/// - `tlb`: `@X_tlb(ptr 引数のハンドル, i32 個数, ptr 受け手の塊) -> i64` か 0（受け手の塊を受け取るメソッドだけが持つ・
+///   object_memory_plan.md 3-24 の ⅰ）。[`call_native_entry`] が選ぶ
+#[derive(Clone, Copy)]
+pub(crate) struct NativeMethod {
+    pub fn_ptr: usize,
+    pub globals: u32,
+    pub tlb: usize,
+}
+
 /// Register a natively compiled class method so `ar_call_method` can dispatch to it.
 /// `class` はモジュールが定義したクラスの記述（同じ名前の別のクラスと混ざらない・11-4）。
-/// `globals` はクラスを定義したモジュールの大域の番号（呼ぶ間だけそこへ差し替える・1-7）。
-pub fn register_native_method(class: crate::interpreter::ClassPtr, method_name: &str, fn_ptr: usize, globals: u32) {
+/// `globals` はクラスを定義したモジュールの大域の番号（呼ぶ間だけそこへ差し替える・1-7）。`tlb` は受け手の塊も受け取る入口か 0
+/// （[`NativeMethod::tlb`]）。
+pub fn register_native_method(class: crate::interpreter::ClassPtr, method_name: &str, fn_ptr: usize, globals: u32, tlb: usize) {
     with_state(|s| {
         s.borrow_mut()
             .native_methods
             .entry(class)
             .or_default()
-            .insert(method_name.to_string(), (fn_ptr, globals));
+            .insert(method_name.to_string(), NativeMethod { fn_ptr, globals, tlb });
     });
+}
+
+/// [`call_native_entry`] へ渡す受け手の塊の番地: 受け手 `v` がインスタンスで、書くために借りている者がいなければその塊、ほかは `None`
+/// （借りている者がいれば空の番地を渡し、生成コードが `CB_INST_BLOCK` で確かめ直す）。参照の数は変えない（3-24 の ⅰ）。
+pub(crate) fn recv_block(v: &Value) -> Option<*mut u64> {
+    match v {
+        // SAFETY: 印を読むだけ
+        Value::Instance(rc) => Some(match unsafe { rc.try_borrow_unguarded() } {
+            Ok(_) => rc.block_ptr(),
+            Err(_) => std::ptr::null_mut(),
+        }),
+        _ => None,
+    }
+}
+
+/// コンパイル済みのメソッド `m` を、受け手と宣言の順の引数のハンドル `args`（先頭が受け手）で呼ぶ。`m` が受け手の塊を受け取る入口
+/// （`tlb`）を持ち、受け手の塊の番地 `blk`（[`recv_block`]）があれば、それも渡す（生成コードが受け手のハンドルからアリーナを引いて
+/// 塊を取り直さない・`CB_INST_BLOCK`・object_memory_plan.md 3-24 の ⅰ）。
+///
+/// # Safety
+/// `args[0]` は `blk` の受け手のハンドルで、呼び出しの間アリーナの欄が受け手を生かしていること。`m` は `.arc` が出した入口。
+pub(crate) unsafe fn call_native_entry(m: NativeMethod, args: &[i64], blk: Option<*mut u64>) -> i64 {
+    match (m.tlb, blk) {
+        (0, _) | (_, None) => {
+            // SAFETY: `fn_ptr` は `.arc` の `_tl`
+            let func: unsafe extern "C" fn(*const i64, i32) -> i64 = unsafe { std::mem::transmute(m.fn_ptr) };
+            unsafe { func(args.as_ptr(), args.len() as i32) }
+        }
+        (tlb, Some(blk)) => {
+            // SAFETY: `tlb` は `.arc` の `_tlb`
+            let func: unsafe extern "C" fn(*const i64, i32, *mut u64) -> i64 = unsafe { std::mem::transmute(tlb) };
+            unsafe { func(args.as_ptr(), args.len() as i32, blk) }
+        }
+    }
 }
 
 /// Look up the raw function pointer for a native class method.
 pub fn lookup_native_method_ptr(class: crate::interpreter::ClassPtr, method_name: &str) -> Option<usize> {
-    lookup_native_method(class, method_name).map(|(ptr, _)| ptr)
+    lookup_native_method(class, method_name).map(|m| m.fn_ptr)
 }
 
-/// ネイティブのメソッドの関数ポインタと、走らせる大域の番号（1-7）。
-pub(crate) fn lookup_native_method(class: crate::interpreter::ClassPtr, method_name: &str) -> Option<(usize, u32)> {
+/// ネイティブのメソッドの入口（関数ポインタ・走らせる大域の番号〔1-7〕・受け手の塊も受け取る入口）。
+pub(crate) fn lookup_native_method(class: crate::interpreter::ClassPtr, method_name: &str) -> Option<NativeMethod> {
     with_state(|s| {
         s.borrow()
             .native_methods
@@ -717,21 +765,23 @@ pub fn try_dispatch_native_method(
         Value::Instance(rc) => rc.borrow().class().clone(),
         _ => return None,
     };
-    let (fn_ptr, globals) = lookup_native_method(class.desc, method_name)?;
-    Some(call_native_method_at(interp, fn_ptr, globals, class, obj, &arg_vals))
+    let m = lookup_native_method(class.desc, method_name)?;
+    Some(call_native_method_at(interp, m, class, obj, &arg_vals))
 }
 
-/// 引いてあるネイティブのメソッド（`fn_ptr` / `globals`）を、受け手 `obj` と宣言の順の引数で呼ぶ（6-3）。
+/// 引いてあるネイティブのメソッド `m` を、受け手 `obj` と宣言の順の引数で呼ぶ（6-3）。受け手の塊を受け取る入口があれば塊も渡す
+/// （[`call_native_entry`]・3-24 の ⅰ）。
 fn call_native_method_at(
     interp: &mut Interpreter,
-    fn_ptr: usize,
-    globals: u32,
+    m: NativeMethod,
     class: std::rc::Rc<crate::interpreter::ClassValue>,
     obj: Value,
     arg_vals: &[Value],
 ) -> Result<Value, String> {
     let is_outermost = enter_native_call(interp as *mut Interpreter);
 
+    // 受け手の塊（`obj` はアリーナの欄が呼び出しの間生かす）
+    let blk = recv_block(&obj);
     let obj_h = push_handle(obj);
     let mut all_args: Vec<i64> = Vec::with_capacity(1 + arg_vals.len());
     all_args.push(obj_h);
@@ -740,11 +790,9 @@ fn call_native_method_at(
     }
 
     // メソッドはクラスを定義したモジュールの大域で、受け手のクラスの文脈で走る（1-7・1-9）
-    let prev = interp.enter_native_method(globals, class);
-    let result_h = unsafe {
-        let func: unsafe extern "C" fn(*const i64, i32) -> i64 = std::mem::transmute(fn_ptr);
-        func(all_args.as_ptr(), all_args.len() as i32)
-    };
+    let prev = interp.enter_native_method(m.globals, class);
+    // SAFETY: `all_args[0]` は受け手のハンドルで、アリーナの欄が呼び出しの間生かす
+    let result_h = unsafe { call_native_entry(m, &all_args, blk) };
     interp.leave_native_method(prev);
 
     if let Some(err) = take_error() {
@@ -772,7 +820,7 @@ pub fn try_dispatch_native_method_evaled(
         Value::Instance(rc) => rc.borrow().class().clone(),
         _ => return None,
     };
-    let (fn_ptr, globals) = lookup_native_method(class.desc, method_name)?;
+    let m = lookup_native_method(class.desc, method_name)?;
     // 呼ばれた側の宣言（`call_method_common` と同じ引き方）。ネイティブの表に載るのはモジュールのクラスの本体に
     // 書かれた（自動生成の `__init__` を含む）メソッドだけで、オーバーロードはコンパイルしない（1-8）ので、1 つに
     // 決まらなければ表と宣言がずれている。黙って素通しせずエラーにする。
@@ -794,7 +842,7 @@ pub fn try_dispatch_native_method_evaled(
         Err(e) => return Some(Err(e)),
     };
     let receiver = vals.remove(0);
-    Some(call_native_method_at(interp, fn_ptr, globals, class, receiver, &vals))
+    Some(call_native_method_at(interp, m, class, receiver, &vals))
 }
 
 /// 静的コールバックインスタンスへの `*const ArCallbacks` ポインタを返す。

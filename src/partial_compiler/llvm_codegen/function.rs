@@ -420,7 +420,10 @@ impl<'a> GenCtx<'a> {
             }
         }
         let call_args_str = load_args.join(", ");
+        // 引数を読む部分（`_tlb` も同じものを使う）
+        let loads = wrapper.split_once('\n').map(|(_, rest)| rest.split_once('\n').map_or("", |(_, r)| r).to_string()).unwrap_or_default();
         wrapper.push_str(&format!("  %_raw = call {impl_ret_str} @{name}_impl({call_args_str})\n"));
+        let tail_at = wrapper.len();
         match ret_ty {
             Ty::Float => cb_call(&mut wrapper, "res", CB_MAKE_FLOAT, "i64", "double", "%_raw"),
             Ty::Int => cb_call(&mut wrapper, "res", CB_MAKE_INT, "i64", "i64", "%_raw"),
@@ -429,6 +432,14 @@ impl<'a> GenCtx<'a> {
         wrapper.push_str("  ret i64 %_res\n}\n");
         // `$len` の変種（len_variant.rs）・具体化した変種（spec.rs）は生成コードからしか呼ばない（VM との境界の入口は要らない）
         if !len_variant::is_len_variant(name) && !spec::is_spec_variant(name) {
+            // 受け手の塊を受け取るメソッドは、受け手の塊の番地も受け取る入口 `_tlb` も持つ（object_memory_plan.md 3-24 の ⅰ）
+            if let (true, Some(list), Some(class)) = (self_blk, &pre, self.current_class.clone()) {
+                let tail = wrapper[tail_at..].to_string();
+                let nulls = list.len() + addr_extra.len();
+                if let Some(tlb) = self.tlb_wrapper(name, vis, &class, &loads, impl_ret_str, &call_args_str, nulls, &tail) {
+                    self.fn_defs.push_str(&tlb);
+                }
+            }
             self.fn_defs.push_str(&wrapper);
         }
 
@@ -451,6 +462,52 @@ impl<'a> GenCtx<'a> {
 
         self.current_fn_ret = Ty::Handle;
         self.preread_fields.clear();
+    }
+
+    /// 受け手の塊を受け取るメソッド `name`（クラス `class`）の、VM・コールバックとの境界の入口
+    /// `@{name}_tlb(ptr %args, i32 %_n, ptr %bps)` の定義（object_memory_plan.md 3-24 の ⅰ）。`_tl` と同じに引数を読み（`loads`）、
+    /// 呼ぶ側（exe）が渡した受け手の塊の番地 `%bps`（借りている者がいないと確かめた番地か空）を、クラスの記述（語 1）が箇所のセルと
+    /// 同じなら確かめた塊として `_pre` へ渡す。空かセルと違えば（初めての呼び出し・ほかのクラス）`CB_INST_BLOCK` が受け手のハンドルから
+    /// 取り直してセルを埋める（`_tl` から `_pre` を空で呼んだときに本体の入口がすることと同じ）。`tail` は戻り値を箱に入れる部分。
+    /// 表を出せないクラスなら `None`。
+    ///
+    /// 例: `define dllexport i64 @P__norm_tlb(ptr %args, i32 %_n, ptr %bps) { .. call double @P__norm_pre(i64 %_v0, ptr %_blk) .. }`
+    #[allow(clippy::too_many_arguments)]
+    fn tlb_wrapper(
+        &mut self,
+        name: &str,
+        vis: &str,
+        class: &str,
+        loads: &str,
+        impl_ret: &str,
+        call_args: &str,
+        nulls: usize,
+        tail: &str,
+    ) -> Option<String> {
+        let table = self.direct_class_desc(class)?;
+        let cell = self.ic_cell();
+        let cell_g = cell.strip_prefix("ptr ").unwrap_or(&cell).to_string();
+        let class_off = crate::interpreter::value::block::CLASS_OFFSET;
+        let extra: String = std::iter::once(", ptr %_blk".to_string()).chain(std::iter::repeat_n(", ptr null".to_string(), nulls)).collect();
+        Some(format!(
+            "\ndefine {vis}i64 @{name}_tlb(ptr %args, i32 %_n, ptr %bps) {{\nentry:\n{loads}  %_bnz = icmp ne ptr %bps, null
+  br i1 %_bnz, label %chk, label %slow
+chk:
+  %_cwp = getelementptr inbounds i8, ptr %bps, i64 {class_off}
+  %_cw = load i64, ptr %_cwp, align 8
+  %_cc = load i64, ptr {cell_g}, align 8
+  %_ok = icmp eq i64 %_cw, %_cc
+  br i1 %_ok, label %call, label %slow
+slow:
+  %_ibp = getelementptr inbounds %ArCallbacks, ptr %_cb_tl, i32 0, i32 {CB_INST_BLOCK}
+  %_ibf = load ptr, ptr %_ibp
+  %_ib = call ptr (i64, ptr, ptr) %_ibf(i64 %_v0, {table}, {cell})
+  br label %call
+call:
+  %_blk = phi ptr [ %bps, %chk ], [ %_ib, %slow ]
+  %_raw = call {impl_ret} @{name}_pre({call_args}{extra})
+{tail}"
+        ))
     }
 
     /// Emit `@{name}_fast(...)` — like _impl but receives class param fields as

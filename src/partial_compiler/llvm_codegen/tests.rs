@@ -1602,6 +1602,13 @@ class K:
     assert!(flip.contains("store ptr %_bps, ptr %_ip_self"), "the receiver's block starts the self slot:\n{flip}");
     let flip_impl = def("define internal i64 @K__flip_impl(i64 %_h0)");
     assert!(flip_impl.contains("call i64 @K__flip_pre(i64 %_h0, ptr null, ptr null, ptr null)"), "{flip_impl}");
+    // VM・コールバックとの境界の入口 `_tlb` は、exe が渡した受け手の塊を、クラスの記述がセルと同じなら `_pre` へ渡す（違えば
+    // `CB_INST_BLOCK` で取り直す・object_memory_plan.md 3-24 の ⅰ）。子の塊は空
+    let flip_tlb = def("i64 @K__flip_tlb(ptr %args, i32 %_n, ptr %bps)");
+    assert!(flip_tlb.contains(&format!("%_cwp = getelementptr inbounds i8, ptr %bps, i64 {}", crate::interpreter::value::block::CLASS_OFFSET)), "{flip_tlb}");
+    let inst_blocks = flip_tlb.lines().filter(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_INST_BLOCK))).count();
+    assert_eq!(inst_blocks, 1, "only the slow path takes the block from the handle:\n{flip_tlb}");
+    assert!(flip_tlb.contains("%_raw = call i64 @K__flip_pre(i64 %_v0, ptr %_blk, ptr null, ptr null)"), "{flip_tlb}");
     // `let self` のメソッドも受け手の塊だけは受け取る（子の塊は受け取らない）
     def("define internal double @K__look_pre(i64 %_h0, ptr %_bps)");
     let step = def("define internal i64 @K__step_pre(");

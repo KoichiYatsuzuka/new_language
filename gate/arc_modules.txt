@@ -167,3 +167,4 @@ native gate/ffi/test_modules/native_concat_machine_module.ar
 native gate/ffi/test_modules/native_int_of_text_module.ar
 native gate/ffi/test_modules/native_inst_free_module.ar
 native gate/ffi/test_modules/native_list_alloc_module.ar
+native gate/ffi/test_modules/native_recv_block_module.ar

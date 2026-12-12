@@ -893,6 +893,13 @@ through `select i1 (icmp eq i64 %passed, %orig), ptr %blk, ptr null` (3-1 ⅴ �
 handle, so an equal handle means the read-only path passed the same instance. ⚠ Before ④ such calls always passed null
 and the callee refetched the block (`CB_INST_BLOCK`), twice per round in k4. Children are still passed only for
 `self.m(..)` of a `mut self` method (`PreArgs::children_from_self`).
+Such a method also exports `@X_tlb(ptr %args, i32 %_n, ptr %bps)` (3-24 ⅰ, `GenCtx::tlb_wrapper`): the `_tl` argument
+loads, then `%bps` goes to `_pre` as the receiver block when it is non-null and its class word (`block::CLASS_OFFSET`)
+equals the entry's own cell; otherwise `CB_INST_BLOCK` takes the block from the receiver handle and fills that cell.
+The exe registers `_tlb` beside `_tl` (`NativeMethod::tlb`, looked up when the `.arc` is loaded; old `.arc` files lack it)
+and `call_native_entry` uses it with `recv_block` (the receiver's block when nobody holds a write borrow, else null) for
+methods called by the VM (`call_native_method_at`, constructions with a compiled `__init__` included) and by
+`call_method_common` (the copy's block when a `let self` receiver is copied).
 
 **Inline method guard (3-1 ⅱ).** A guarded call (`emit_method_guard`) to such a method on a fresh local variable first
 loads the variable's block and compares word 1 (the class descriptor address) with the guard cell (`CB_METHOD_GUARD`
