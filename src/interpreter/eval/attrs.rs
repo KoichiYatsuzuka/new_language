@@ -32,6 +32,23 @@ impl Interpreter {
         self.check_access_level(class, Self::access_level(&access), display_name)
     }
 
+    /// フィールド `attr`（スロット `idx`）のアクセス可能性を引くキー。trait 由来のフィールドは修飾名（`Trait::f`）。
+    /// ⚠ 修飾名のキーを付けるのは `build_field_index` が基底の分だけなので、基底（trait）の無いクラスでは `format!` と全フィールドの
+    ///   走査を省く（2-4・調査では IC が外れた読み出し 1 回の 35〜42% がここだった）。
+    /// ⚠ 読み出しと代入の両方がこれで引く（以前は代入が素の名前で引き、trait の `protected:` のフィールドへの `setattr` を
+    ///   止めなかった・open_bugs.md の #48）。
+    fn field_access_key<'a>(cls: &'a crate::interpreter::ClassValue, attr: &'a str, idx: usize) -> &'a str {
+        if cls.bases.is_empty() {
+            return attr;
+        }
+        let suffix = format!("::{attr}");
+        cls.field_index
+            .iter()
+            .find(|(k, &i)| k.ends_with(suffix.as_str()) && i == idx)
+            .map(|(k, _)| k.as_str())
+            .unwrap_or(attr)
+    }
+
     /// `Accessibility` を IC 用のレベル定数（0=Public / 1=Private / 2=Protected）へ変換する。
     #[inline]
     pub(crate) fn access_level(access: &Accessibility) -> u8 {
@@ -265,19 +282,8 @@ impl Interpreter {
                 }
                 if let Some(&idx) = cls.field_index.get(attr) {
                     if let Some(v) = inst.field_value(idx) {
-                        // アクセスキーの決定: trait 由来フィールドは修飾名で検索する。
-                        // ⚠ 修飾名のキー（`Trait::f`）を付けるのは `build_field_index` が基底の分だけなので、
-                        //   基底（trait）の無いクラスでは `format!` と全フィールドの走査を省く（2-4・調査では
-                        //   IC が外れた読み出し 1 回の 35〜42% がここだった）。
-                        let access_key = if cls.bases.is_empty() {
-                            attr
-                        } else {
-                            let suffix = format!("::{attr}");
-                            cls.field_index.iter()
-                                .find(|(k, &i)| k.ends_with(suffix.as_str()) && i == idx)
-                                .map(|(k, _)| k.as_str())
-                                .unwrap_or(attr)
-                        };
+                        // アクセスキーの決定: trait 由来フィールドは修飾名で検索する（`field_access_key`）。
+                        let access_key = Self::field_access_key(&cls, attr, idx);
                         // アクセスレベルを確定して IC に焼く（R3）。
                         let level = {
                             let acc = cls.field_access.get(access_key)
@@ -615,10 +621,12 @@ impl Interpreter {
                         "TypeError: cannot assign to class variable '{attr}' (declared const)"
                     ));
                 }
-                self.check_member_access(&inst_class, attr, attr)?;
                 let Some(&idx) = inst_class.field_index.get(attr) else {
+                    self.check_member_access(&inst_class, attr, attr)?;
                     return Err(Self::no_field_to_assign(&inst_class, attr));
                 };
+                let access_key = Self::field_access_key(&inst_class, attr, idx);
+                self.check_member_access(&inst_class, access_key, attr)?;
                 let mut inst = inst_rc.borrow_mut();
                 if inst.field_mutable(idx) == Some(false) {
                     return Err(format!(
@@ -752,10 +760,12 @@ impl Interpreter {
                     *cell.borrow_mut() = rhs;
                     return Ok(());
                 }
-                self.check_member_access(&inst_class, attr, attr)?;
                 let Some(&idx) = inst_class.field_index.get(attr) else {
+                    self.check_member_access(&inst_class, attr, attr)?;
                     return Err(Self::no_field_to_assign(&inst_class, attr));
                 };
+                let access_key = Self::field_access_key(&inst_class, attr, idx);
+                self.check_member_access(&inst_class, access_key, attr)?;
                 let mut inst = inst_rc.borrow_mut();
                 let is_mutable = inst.class().field_mutability.get(attr).copied().unwrap_or(true);
                 Self::store_field_checked(&mut inst, idx, attr, rhs, is_mutable)?;
@@ -764,8 +774,8 @@ impl Interpreter {
                 if let Some(c) = cache {
                     let public = inst_class
                         .field_access
-                        .get(attr)
-                        .or_else(|| inst_class.method_access.get(attr))
+                        .get(access_key)
+                        .or_else(|| inst_class.method_access.get(access_key))
                         .map_or(true, |a| matches!(a, Accessibility::Public));
                     let same_mutability =
                         inst_class.field_mutability_vec.get(idx).copied().unwrap_or(true) == is_mutable;

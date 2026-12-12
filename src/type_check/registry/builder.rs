@@ -282,6 +282,7 @@ impl TypeRegistryBuilder {
                 class_field_details,
                 enum_members: HashMap::new(),
                 class_member_access: HashMap::new(),
+                trait_field_access: HashMap::new(),
                 class_static_methods: HashMap::new(),
                 cpython_class_names: HashSet::new(),
                 known_protocols: HashMap::new(),
@@ -1030,6 +1031,7 @@ impl TypeRegistryBuilder {
     fn collect_trait(&mut self, name: &str, body: &[Stmt]) {
         let mut tmethods: HashMap<String, Vec<FnSig>> = HashMap::new();
         let mut tfields: HashMap<String, (FieldKind, InferredType)> = HashMap::new();
+        let mut taccess: HashMap<String, Accessibility> = HashMap::new();
         for s in body.iter() {
             match s {
                 Stmt::FnDef { name: mname, params, return_type, body: method_body, .. } => {
@@ -1052,15 +1054,19 @@ impl TypeRegistryBuilder {
                     tmethods.entry(mname.clone()).or_default().push(sig);
                     self.collect_fn_body(method_body);
                 }
-                Stmt::Field { name: fname, kind, type_ann, .. } => {
+                Stmt::Field { name: fname, kind, type_ann, access, .. } => {
                     let ty = InferredType::from_ann(type_ann).unwrap_or(InferredType::Unresolved);
                     tfields.insert(fname.clone(), (kind.clone(), ty));
+                    if *access != Accessibility::Public {
+                        taccess.insert(fname.clone(), access.clone());
+                    }
                 }
                 _ => {}
             }
         }
         self.reg.trait_method_sigs.insert(name.to_string(), tmethods);
         self.reg.trait_field_details.insert(name.to_string(), tfields);
+        self.reg.trait_field_access.insert(name.to_string(), taccess);
     }
 
     /// protocol 本体のフィールド・メソッド要件を収集して `known_protocols` に登録する。

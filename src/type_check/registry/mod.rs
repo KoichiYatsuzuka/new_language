@@ -77,6 +77,9 @@ pub(super) struct TypeRegistry {
     enum_members: HashMap<String, HashMap<String, InferredType>>,
     /// クラスメンバーのアクセス可能性。`Public` 以外のみ格納。
     class_member_access: HashMap<String, HashMap<String, Accessibility>>,
+    /// trait の**フィールド**のアクセス可能性（`Public` 以外のみ）。trait のメソッドは実装したクラスの本体へ写されて
+    /// `class_member_access` に入るが、フィールドはクラスが宣言し直さないので、ここから引く（open_bugs.md の #48）。
+    trait_field_access: HashMap<String, HashMap<String, Accessibility>>,
     /// `static fn` で定義されたスタティックメソッド名。
     class_static_methods: HashMap<String, HashSet<String>>,
     /// インスタンスが **CPython のオブジェクト**（実行時の `Value::PyObject`）になるクラス。`import[py]` のモジュール
@@ -470,11 +473,24 @@ impl TypeRegistry {
     }
 
     /// `class.member` のアクセス可能性。未登録のメンバーは `Public` 扱い。
+    ///
+    /// ⚠ trait のフィールドは trait の表（`trait_field_access`）から引く: `class` が trait そのもの（trait の既定の
+    ///   メソッドの中の `self.x`）か、`class` が実装した trait（`class_bases`）が宣言したもの。以前はクラスの表だけを
+    ///   引いたので、trait の `protected:` のフィールドをクラスの外から読み書きできた（open_bugs.md の #48）。
     pub(super) fn member_access(&self, class: &str, member: &str) -> Accessibility {
-        self.class_member_access
-            .get(&*self.resolve(class))
-            .and_then(|m| m.get(member))
-            .cloned()
+        let class = self.resolve(class);
+        if let Some(a) = self.class_member_access.get(&*class).and_then(|m| m.get(member)) {
+            return a.clone();
+        }
+        let trait_access = |t: &str| self.trait_field_access.get(&*self.resolve(t)).and_then(|m| m.get(member)).cloned();
+        if let Some(a) = trait_access(&class) {
+            return a;
+        }
+        self.class_bases
+            .get(&*class)
+            .into_iter()
+            .flatten()
+            .find_map(|b| trait_access(b))
             .unwrap_or(Accessibility::Public)
     }
 

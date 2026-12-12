@@ -158,7 +158,6 @@ a.deposit(2.0)
 | `protected` | その trait を実装したクラスのメソッドの中 | **trait だけ**（クラスに書くと `ParseError`） |
 
 - ⚠ 区切りの後のメンバーはすべてその区切りに入ります（メソッドも）。`private:` の後に公開したいメソッドを書くときは、もう一度 `public:` を書きます。
-- ⚠ 今は trait の `protected` のメンバーを、実装したクラスの外からも読めてしまいます（[open_bugs.md](../../implementation_plans/open_bugs.md) の #48）。
 - **検査**: 書いたアクセス（`obj.x`・`obj.m()`）は型検査が確かめます（違反は静的な誤り `PrivateAccessError` / `ProtectedAccessError`）。
   実行時に見るのは、名前を文字列で渡す `getattr` / `hasattr` / `setattr` だけです（違反は `AccessError`）。
 

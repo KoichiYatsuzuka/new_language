@@ -1,0 +1,24 @@
+# trait_protected_field_error.ar — trait の `protected:` のフィールドは実装したクラスの外から読み書きできない（open_bugs.md の #48）
+#
+# 対になる正常系: trait_protected_field.ar
+#
+# ⚠ 以前はこの読み書きが静的にも実行時にも通り、`3.0` を出していた（trait のメソッドは実装したクラスへ写されて止まって
+#   いたが、フィールドはクラスが宣言し直さないので、型検査のアクセスの表に無かった）。
+
+trait Account:
+    protected:
+    mut balance: float
+    public:
+    fn peek(self) -> float:
+        return self.balance
+
+class Bank(Account):
+    fn deposit(mut self, let n: float) -> None:
+        self.balance += n
+
+mut b = Bank(3.0)
+b.deposit(1.0)
+print(b.peek())
+print(b.balance)   # expect: static ProtectedAccessError
+b.balance = 0.0   # expect: static ProtectedAccessError
+b.balance += 1.0   # expect: static ProtectedAccessError
