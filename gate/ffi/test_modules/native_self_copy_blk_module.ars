@@ -1,0 +1,35 @@
+class Inner:
+    mut v: int
+    fn __init__(mut self, v: int) -> None:
+        ...
+
+
+class Bag:
+    mut n: int
+    mut w: float
+    mut items: list[int]
+    mut inner: Inner
+    mut name: str
+    fn sum_after(self, mut other: Bag) -> int:
+        ...
+    fn float_after(self, mut other: Bag) -> float:
+        ...
+    fn name_after(self, mut other: Bag) -> str:
+        ...
+    fn fail_after(self, mut other: Bag) -> int:
+        ...
+    fn __init__(mut self, n: int, w: float, items: list[int], inner: Inner, name: str) -> None:
+        ...
+
+
+fn loop_sum(mut b: Bag, k: int) -> list[int]:
+    ...
+
+fn loop_float(mut b: Bag, k: int) -> float:
+    ...
+
+fn loop_names(mut b: Bag, k: int) -> list[str]:
+    ...
+
+fn catch_fail(mut b: Bag, k: int) -> list[int]:
+    ...

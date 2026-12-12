@@ -1601,6 +1601,11 @@ pub struct ArRuntime {
     /// `ar_init_runtime` が 1 度だけ呼んで覚え、生成コードは数の `list` の塊を自分で作るときに語 1 へ書く（`@_ar_list_new`・
     /// 実行時の欄 29・object_memory_plan.md 3-23 の ⅴ）
     pub list_desc: extern "C" fn() -> usize,
+    /// (インスタンスの番地) → `let self` の受け手の写し（`Interpreter::deep_copy_value`・共有している物は写さない）の持っている番地か空。
+    /// 生成コードは、呼ぶ関数が読むだけでないと分かった（セルが 2）`let self` の呼び出しで、受け手を番地のまま写し、写しの塊を
+    /// `_pre` へ渡す（呼ばれた側に `CB_INST_BLOCK` を呼ばせない）。誤りが積まれていれば空（今までの `CB_BORROW_OR_COPY` へ回る）。
+    /// （実行時の欄 30・object_memory_plan.md 3-24 の ⅱ）
+    pub copy_let_self: extern "C" fn(*mut u64) -> *mut u64,
 }
 
 /// 生成コードの `raise <値>` の箇所（実行時の欄 17 の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md

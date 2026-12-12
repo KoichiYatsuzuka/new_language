@@ -54,12 +54,22 @@ impl<'a> GenCtx<'a> {
         let orig_oh = oh;
         // 番地で受け取る仮引数へ渡す番地（3-10 の ⅻ・引数の位置ごと）
         let arg_blocks = self.method_arg_blocks.take().unwrap_or_default();
-        let (oh, explicit) = self.method_call_operands(sym, object, oh, ot, args, arg_exprs, &arg_blocks);
+        let plain = !self.typed_mode && !self.blk_mode;
+        // 受け手の塊（3-1 の ⅱ）: ガードの道が確かめた塊があればそれ、受け手がローカル変数なら覚えた塊（無ければここで取る）、ほかは空。
+        // `let self` の写しより前に取る（写しを番地で作るのに使う・3-24 の ⅱ）
+        let recv_blk = (plain && self.self_block_fns.contains(sym) && ot == Ty::Handle)
+            .then(|| match recv_block {
+                Some(p) => Some(p.to_string()),
+                None if self.fresh_var_of(orig_oh).is_some() => self.emit_block_ptr(cls, orig_oh),
+                None => None,
+            })
+            .flatten();
+        let (oh, explicit, copy_blk) =
+            self.method_call_operands(sym, object, oh, ot, args, arg_exprs, &arg_blocks, recv_blk.as_deref());
         let save = self.finish_call_save(outer);
         let all_params = std::iter::once(format!("i64 {oh}"))
             .chain(explicit).collect::<Vec<_>>().join(", ");
         let ret = self.fn_sigs[sym].ret;
-        let plain = !self.typed_mode && !self.blk_mode;
         // 番地を受け取る変種（7-19）へ `self` の入れ子の受け手を渡すのは、受け手がこの関数の `self` の今の値そのもので（`mut self`
         // なので写さない）、呼ばれる側が `mut self` のメソッドのとき。同じクラスの `self.m(..)` だけ（Arrow のクラスは継承しないので、
         // `self` のクラスは呼ばれる側のクラス）。ほかの受け手でも、呼ばれる側が `_pre` を持てば空の番地で `_pre` を呼ぶ
@@ -69,20 +79,18 @@ impl<'a> GenCtx<'a> {
             .filter(|l| !l.is_empty());
         let children_from_self = ident_name(object) == Some("self") && self.fresh_var_of(&oh).as_deref() == Some("%_al_self");
         // 受け手の塊（3-1 の ⅱ）: 写さずに渡す受け手だけ（`let self` へ `mut` の値を渡すと写しを渡すので、元の塊は渡さない）。
-        // ガードの道が確かめた塊があればそれ、受け手がローカル変数なら覚えた塊（無ければここで取る）、ほかは空。
         // `let self` へ `mut` の値を渡す（`copy_for_let` が写しうる）ときは、実行時に写さなかった（読むだけと分かって同じハンドルを
-        // 渡す）ときだけ元の塊を渡す（3-1 の ⅴ の ④）: 写しは新しい欄に積むので、ハンドルが同じなら同じインスタンス。
+        // 渡す）ときだけ元の塊を渡す（3-1 の ⅴ の ④）: 写しは新しい欄に積むので、ハンドルが同じなら同じインスタンス。番地で写した
+        // ときは写しの塊を渡す（`copy_blk`・3-24 の ⅱ）。
         // ⚠ 以前は写しうる受け手には必ず空を渡し、呼ばれる側が `CB_INST_BLOCK` で取り直した（k4 の 1 周に 2 回）。
         let self_block = (plain && self.self_block_fns.contains(sym)).then(|| {
             if ot != Ty::Handle {
                 return "null".to_string();
             }
-            let blk = match recv_block {
-                Some(p) => Some(p.to_string()),
-                None if self.fresh_var_of(orig_oh).is_some() => self.emit_block_ptr(cls, orig_oh),
-                None => None,
-            };
-            match blk {
+            if let Some(b) = copy_blk {
+                return b;
+            }
+            match recv_blk {
                 None => "null".to_string(),
                 Some(b) if oh == orig_oh => b,
                 Some(b) => {

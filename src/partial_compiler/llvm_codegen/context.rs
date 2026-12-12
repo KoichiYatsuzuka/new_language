@@ -387,8 +387,31 @@ impl<'a> GenCtx<'a> {
         callee: &str,
         disjoint: bool,
     ) -> String {
+        self.copy_for_let_with_block(h, vt, operand, callee_mutable, is_self, callee, disjoint, None).0
+    }
+
+    /// [`Self::copy_for_let`] に、`let self` の受け手の塊 `recv_blk`（呼ぶ側が表で確かめた `h` の塊・実行時に空でありうる）を足したもの
+    /// （object_memory_plan.md 3-24 の ⅱ）。戻り値の 2 つ目は、呼ばれる側へ渡す塊（結果のハンドルの塊か空）: 写しうる道を出したときだけ
+    /// `Some`（ほかは呼ぶ側が今までどおり決める）。
+    ///
+    /// 写しうる道で、セルが「写す」（2）と覚えていて塊が空でなければ、受け手を番地のまま写し（実行時の表の `CB_COPY_LET_SELF`・
+    /// `CB_BORROW_OR_COPY` の `let self` の写しと同じ `deep_copy_value`）、写しをアリーナへ移して（`CB_OBJ_GIVE_HANDLE`・呼び出しの後の
+    /// 巻き戻しが捨てる）、写しの塊を渡す。⚠ 以前は写しをハンドルだけで渡し、呼ばれた側が入口で `CB_INST_BLOCK` を呼んでいた。
+    /// 写しのクラスは元と同じなので、確かめた塊の写しは確かめなくてよい。ほか（セルがまだ・誤りが積まれていた）は今までのコールバック。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn copy_for_let_with_block(
+        &mut self,
+        h: &str,
+        vt: Ty,
+        operand: &Expr,
+        callee_mutable: bool,
+        is_self: bool,
+        callee: &str,
+        disjoint: bool,
+        recv_blk: Option<&str>,
+    ) -> (String, Option<String>) {
         if callee_mutable || vt != Ty::Handle || !self.operand_is_mutable(operand) {
-            return h.to_string();
+            return (h.to_string(), None);
         }
         // 複製の前に保存点を取り、呼び出しの後で巻き戻す（1-15）。⚠ 取らないと複製がいちばん外の呼び出しが
         // 終わるまでアリーナに残り、ループの中の呼び出しでは周の数だけ溜まった（`let self` の深いコピーで 1 GB 超）。
@@ -411,7 +434,7 @@ impl<'a> GenCtx<'a> {
         }
         // 作りたての値を積んだばかりの欄（`fresh_regs`）は、誰とも共有していなければ複製しない（2-4・`ar_copy_fresh`）
         if self.fresh_regs.contains(h) {
-            return self.call_copy_cb(CB_COPY_FRESH, h, &[format!("i64 {h}"), format!("i32 {}", i32::from(is_self))]);
+            return (self.call_copy_cb(CB_COPY_FRESH, h, &[format!("i64 {h}"), format!("i32 {}", i32::from(is_self))]), None);
         }
         // 呼ぶ関数が読むだけなら複製しない（4-4・`ar_borrow_or_copy`）。読むだけかは実行時に、プログラム全体の
         // 判定（`Interpreter::readonly_fns`）を呼ぶ関数の名前で引く（箇所ごとのセルに覚える）。そうでなければ
@@ -425,9 +448,9 @@ impl<'a> GenCtx<'a> {
         // 無ければ、コールバックを呼ばずに同じハンドルを使う（コールバックと同じ判定・値を見ないので `__copy__` の印は
         // プロセス全体で見る）。ほかは今までどおりコールバックが判定し、必要なら複製する（セルを埋めるのもこちら）。
         if self.terminated {
-            return self.call_copy_cb(CB_BORROW_OR_COPY, h, &[
+            return (self.call_copy_cb(CB_BORROW_OR_COPY, h, &[
                 format!("i64 {h}"), format!("i32 {kind}"), name_ptr, format!("i32 {}", name.len()), cell,
-            ]);
+            ]), None);
         }
         let (bchk, bfast, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
         let cell_ref = cell.trim_start_matches("ptr ").to_string();
@@ -454,15 +477,62 @@ impl<'a> GenCtx<'a> {
         self.start_block(&bfast);
         self.br(&bdone);
         self.start_block(&bslow);
-        let copied = self.call_copy_cb(CB_BORROW_OR_COPY, h, &[
-            format!("i64 {h}"), format!("i32 {kind}"), name_ptr, format!("i32 {}", name.len()), cell,
-        ]);
-        let bslow = self.cur_blk.clone();
+        let cb_args = [format!("i64 {h}"), format!("i32 {kind}"), name_ptr, format!("i32 {}", name.len()), cell];
+        let Some(rb) = recv_blk.filter(|_| is_self) else {
+            let copied = self.call_copy_cb(CB_BORROW_OR_COPY, h, &cb_args);
+            let bslow = self.cur_blk.clone();
+            self.br(&bdone);
+            self.start_block(&bdone);
+            let r = self.fresh_reg();
+            self.ec(&format!("{r} = phi i64 [ {h}, %{bfast} ], [ {copied}, %{bslow} ]"));
+            return (r, None);
+        };
+        // 3-24 の ⅱ: セルが「写す」と覚えていて塊があれば、番地のまま写す。保存点は両方の道の前で 1 回だけ取る
+        self.note_lazy_save();
+        let (baddr, bgive, bcb) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let is_copy = self.fresh_reg();
+        self.ec(&format!("{is_copy} = icmp eq i64 {known}, 2"));
+        let has_blk = self.fresh_reg();
+        self.ec(&format!("{has_blk} = icmp ne ptr {rb}, null"));
+        let by_addr = self.fresh_reg();
+        self.ec(&format!("{by_addr} = and i1 {is_copy}, {has_blk}"));
+        self.br_cond(&by_addr, &baddr, &bcb);
+        self.start_block(&baddr);
+        let p2 = self.call_cb(CB_COPY_LET_SELF, &[format!("ptr {rb}")]);
+        let p2_ok = self.fresh_reg();
+        self.ec(&format!("{p2_ok} = icmp ne ptr {p2}, null"));
+        self.br_cond(&p2_ok, &bgive, &bcb);
+        self.start_block(&bgive);
+        // 写しはアリーナへ移す: `call_copy_cb` と同じく、呼び出しの後の巻き戻しが捨てるので積む箇所に数えない（ループに任せる
+        // ときは数え、この道は必ず写すので「この周で積んだ」の印を立てる）
+        let h2 = if matches!(self.pending_save, Some(CallSave::Loop)) {
+            self.unmarked_push = true;
+            let r = self.call_cb(CB_OBJ_GIVE_HANDLE, &[format!("ptr {p2}"), format!("i32 {}", crate::interpreter::value::owned_addr::HeapKind::Instance.code())]);
+            self.note_pushed_if("true");
+            r
+        } else {
+            let before = self.push_sites;
+            let r = self.call_cb(CB_OBJ_GIVE_HANDLE, &[format!("ptr {p2}"), format!("i32 {}", crate::interpreter::value::owned_addr::HeapKind::Instance.code())]);
+            self.push_sites = before;
+            r
+        };
+        let bgive_end = self.cur_blk.clone();
+        self.br(&bdone);
+        self.start_block(&bcb);
+        let copied = self.call_copy_cb_saved(CB_BORROW_OR_COPY, h, &cb_args);
+        // 写さなかった（同じハンドル）なら元の塊、写したなら空（呼ばれた側が取る）
+        let same = self.fresh_reg();
+        self.ec(&format!("{same} = icmp eq i64 {copied}, {h}"));
+        let cb_blk = self.fresh_reg();
+        self.ec(&format!("{cb_blk} = select i1 {same}, ptr {rb}, ptr null"));
+        let bcb_end = self.cur_blk.clone();
         self.br(&bdone);
         self.start_block(&bdone);
         let r = self.fresh_reg();
-        self.ec(&format!("{r} = phi i64 [ {h}, %{bfast} ], [ {copied}, %{bslow} ]"));
-        r
+        self.ec(&format!("{r} = phi i64 [ {h}, %{bfast} ], [ {h2}, %{bgive_end} ], [ {copied}, %{bcb_end} ]"));
+        let blk = self.fresh_reg();
+        self.ec(&format!("{blk} = phi ptr [ {rb}, %{bfast} ], [ {p2}, %{bgive_end} ], [ {cb_blk}, %{bcb_end} ]"));
+        (r, Some(blk))
     }
 
     /// [`Self::copy_for_let`] の、`let` で受ける値を写しうるコールバック（`CB_COPY_FRESH` / `CB_BORROW_OR_COPY`）を、組み立て中の
@@ -475,6 +545,11 @@ impl<'a> GenCtx<'a> {
     ///   渡した周は巻き戻さない）。
     fn call_copy_cb(&mut self, field: usize, h: &str, args: &[String]) -> String {
         self.note_lazy_save();
+        self.call_copy_cb_saved(field, h, args)
+    }
+
+    /// [`Self::call_copy_cb`] の、保存点を取った後の部分（呼ぶ側が先に `note_lazy_save` を済ませた道・3-24 の ⅱ）。
+    fn call_copy_cb_saved(&mut self, field: usize, h: &str, args: &[String]) -> String {
         debug_assert!(self.pending_save.is_some(), "a let copy outside a call that rewinds after it");
         if matches!(self.pending_save, Some(CallSave::Loop)) {
             self.unmarked_push = true;

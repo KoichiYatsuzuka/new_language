@@ -1,0 +1,67 @@
+# native_self_copy_blk_module.ar — 写した `let self` の受け手の塊を呼ばれる側へ渡す（object_memory_plan.md 3-24 の ⅱ）
+# 呼ぶ関数が読むだけでない `let self` のメソッドへ `mut` の変数を渡すと、受け手は写される。生成コードは写しを番地のまま作り
+# （実行時の表の `CB_COPY_LET_SELF`）、写しの塊を `_pre` へ渡す。受け手を `mut` の引数にも渡し、呼ばれた側がそれを書き換えても
+# `self`（写し）が変わらないことを確かめる。
+class Inner:
+    mut v: int
+
+class Bag:
+    mut n: int
+    mut w: float
+    mut items: list[int]
+    mut inner: Inner
+    mut name: str
+
+    # 数・list・子のインスタンスを `other` 越しに書き換え、`self` から読む
+    fn sum_after(let self, mut other: Bag) -> int:
+        other.n += 1
+        other.items.append(9)
+        other.inner.v += 100
+        return self.n + len(self.items) + self.inner.v
+
+    fn float_after(let self, mut other: Bag) -> float:
+        other.w = other.w * 2.0
+        return self.w
+
+    # 写しから作った文字列を返す（呼び出しの後に残す値がある）
+    fn name_after(let self, mut other: Bag) -> str:
+        other.name = other.name + "!"
+        return self.name + "/" + str(self.n)
+
+    # 写した後で例外を出す
+    fn fail_after(let self, mut other: Bag) -> int:
+        other.n += 1
+        if self.n >= 0:
+            raise ValueError("bad " + str(self.n))
+        return 0
+
+fn loop_sum(mut b: Bag, let k: int) -> list[int]:
+    mut acc = 0
+    mut i = 0
+    while i < k:
+        acc += b.sum_after(b)
+        i += 1
+    return [acc, b.n, len(b.items), b.inner.v]
+
+fn loop_float(mut b: Bag, let k: int) -> float:
+    mut acc = 0.0
+    for i in range(k):
+        acc += b.float_after(b)
+    return acc
+
+fn loop_names(mut b: Bag, let k: int) -> list[str]:
+    mut out: list[str] = []
+    for i in range(k):
+        let s = b.name_after(b)
+        if i < 2 or i == k - 1:
+            out.append(s)
+    return out
+
+fn catch_fail(mut b: Bag, let k: int) -> list[int]:
+    mut caught = 0
+    for i in range(k):
+        try:
+            b.fail_after(b)
+        except ValueError as e:
+            caught += 1
+    return [caught, b.n]

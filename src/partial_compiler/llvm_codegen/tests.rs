@@ -3404,7 +3404,8 @@ fn single(let t: T) -> str:
 
 /// `let self` のメソッドへ `mut` の受け手を渡すとき、呼ぶ側が確かめた塊を、実行時に写さなかった（ハンドルが同じ）ときだけ渡す
 /// （object_memory_plan.md 3-1 の ⅴ の ④）。写しうる受け手にも空でない塊を `select` で渡し、写さない受け手（`mut self`）には
-/// そのまま渡す。
+/// そのまま渡す。セルが「写す」と覚えていれば、受け手を番地のまま写して（`CB_COPY_LET_SELF`）アリーナへ移し（`CB_OBJ_GIVE_HANDLE`）、
+/// 写しの塊を渡す（3-24 の ⅱ）: 渡す塊は 3 つの道（写さない・番地で写した・コールバック）の `phi`。
 #[test]
 fn let_self_receivers_pass_their_block_when_not_copied() {
     let src = "\
@@ -3437,11 +3438,23 @@ fn loop_labels(mut ts: list[T]) -> int:
             .unwrap_or_else(|| panic!("{m} is called through _pre:\n{body}"))
             .to_string()
     };
-    // `let self`: 写したかを確かめる `select` の結果を渡す（`len(t.label())` は `$len` の変種・3-1 の ⅴ の ⑤）
+    // `let self`: 3 つの道の塊の `phi` を渡す（`len(t.label())` は `$len` の変種・3-1 の ⅴ の ⑤）
     let label = call_of("label$len");
     assert!(!label.contains("ptr null"), "{label}\n{body}");
     let arg = label.rsplit("ptr ").next().unwrap().trim_end_matches(')').to_string();
-    assert!(body.contains(&format!("{arg} = select i1 ")), "{arg} is a select:\n{body}");
+    let phi = body
+        .lines()
+        .find(|l| l.trim_start().starts_with(&format!("{arg} = phi ptr ")))
+        .unwrap_or_else(|| panic!("{arg} is a phi:\n{body}"));
+    assert_eq!(phi.matches("%_bb").count(), 3, "{phi}");
+    // コールバックの道は、写したかを確かめる `select` の結果
+    let sel = phi.split("[ ").nth(3).and_then(|e| e.split(',').next()).unwrap().trim().to_string();
+    assert!(body.contains(&format!("{sel} = select i1 ")), "{sel} is a select:\n{body}");
+    let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
+    assert_eq!(calls(super::CB_COPY_LET_SELF), 1, "{body}");
+    assert_eq!(calls(super::CB_OBJ_GIVE_HANDLE), 1, "{body}");
+    // `BORROW_OR_COPY` は `let self` の受け手と `rename` の `let s` の 2 箇所（後者は番地の道を持たない）
+    assert_eq!(calls(super::CB_BORROW_OR_COPY), 2, "{body}");
     // `mut self`: 写さないので塊をそのまま
     let rename = call_of("rename");
     assert!(!rename.contains("ptr null"), "{rename}\n{body}");

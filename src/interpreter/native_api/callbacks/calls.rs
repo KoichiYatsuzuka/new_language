@@ -647,6 +647,25 @@ pub(super) extern "C" fn ar_list_desc() -> usize {
     crate::interpreter::value::list_block::desc_addr()
 }
 
+/// 実行時の欄 30（object_memory_plan.md 3-24 の ⅱ）: インスタンスの番地 `p`（生きている物・参照は受け取らない）を `let self` の受け手として
+/// 写し（`ar_deep_copy` と同じ `Interpreter::deep_copy_value`・共有している物は写さずに参照を 1 つ足す）、持っている番地を返す。インタープリターの
+/// 状態は使わない。誤りが積まれていれば何もせずに空（生成コードは今までの `CB_BORROW_OR_COPY` へ回る）。
+pub(super) extern "C" fn ar_copy_let_self(p: *mut u64) -> *mut u64 {
+    use crate::interpreter::value::owned_addr::{self, HeapKind};
+    if p.is_null() || with_state(|s| s.borrow().error.is_some()) {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: 生成コードは表で確かめた生きているインスタンスの番地だけを渡す。値は参照を 1 つ足して作る
+    let Some(v) = (unsafe { owned_addr::to_value(p, HeapKind::Instance) }) else {
+        unreachable!("an instance address always becomes a value")
+    };
+    crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::LetSelf, &v, false);
+    match crate::interpreter::Interpreter::deep_copy_value(v) {
+        crate::interpreter::Value::Instance(r) => r.into_block(),
+        other => unreachable!("a copy of an instance is an instance: {other:?}"),
+    }
+}
+
 pub(super) extern "C" fn ar_list_push_owned(slot: *const u8, list_h: i64, p: *mut u64) {
     use crate::interpreter::value::owned_addr::{self, HeapKind};
     // SAFETY: 生成コードは持っている番地だけを渡し、以後使わない

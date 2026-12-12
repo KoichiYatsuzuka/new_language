@@ -900,6 +900,12 @@ The exe registers `_tlb` beside `_tl` (`NativeMethod::tlb`, looked up when the `
 and `call_native_entry` uses it with `recv_block` (the receiver's block when nobody holds a write borrow, else null) for
 methods called by the VM (`call_native_method_at`, constructions with a compiled `__init__` included) and by
 `call_method_common` (the copy's block when a `let self` receiver is copied).
+A compiled caller that copies a `let self` receiver hands the copy's block too (3-24 ⅱ, `copy_for_let_with_block`): the
+receiver block is taken before the copy, and when the site's `BORROW_OR_COPY` cell already says "copy" (2) and that block is
+non-null, the receiver is copied by address (runtime entry 30 `CB_COPY_LET_SELF` = `deep_copy_value`, the same copy as
+`ar_deep_copy`), moved into the arena (`CB_OBJ_GIVE_HANDLE`; the call's rewind drops it as before) and the copy's block goes
+to `_pre` — the passed block is a three-way `phi` (no copy / copied by address / the old callback with its `select`). A copy
+has the original's class, so it needs no check. ⚠ Before ⅱ the callee refetched the copy's block (`CB_INST_BLOCK`).
 
 **Inline method guard (3-1 ⅱ).** A guarded call (`emit_method_guard`) to such a method on a fresh local variable first
 loads the variable's block and compares word 1 (the class descriptor address) with the guard cell (`CB_METHOD_GUARD`

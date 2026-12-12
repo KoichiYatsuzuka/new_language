@@ -62,6 +62,9 @@ impl<'a> GenCtx<'a> {
     /// 呼ばれる側が `let` で受ける仮引数・`let self` には、`mut` の値を複製して渡す（D-8・1-5）。
     /// ⚠ 以前はどちらの直接呼び出しも複製せず、`mut` の値を `let` で受けたメソッドが返した値が
     /// 呼び出し元のその後の書き換えで一緒に変わった（§0.3 ⑤）。
+    /// `recv_blk`: 呼ぶ側が表で確かめた受け手 `oh` の塊（受け手の塊を受け取るメソッドだけ）。あれば `let self` の写しを番地で作りうる
+    /// （[`GenCtx::copy_for_let_with_block`]・3-24 の ⅱ）。戻り値の 3 つ目は、そのとき呼ばれる側へ渡す塊。
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn method_call_operands(
         &mut self,
         sym: &str,
@@ -71,13 +74,14 @@ impl<'a> GenCtx<'a> {
         args: &[CallArg],
         arg_exprs: &[(String, Ty)],
         arg_blocks: &[Option<String>],
-    ) -> (String, Vec<String>) {
+        recv_blk: Option<&str>,
+    ) -> (String, Vec<String>, Option<String>) {
         // `sym` はモジュール内の関数（`is_module_fn`）なので `fn_sigs` に必ずある。
         let muts = self.fn_sigs[sym].param_mutabilities.clone();
         let tys = self.fn_sigs[sym].param_tys.clone();
         // 仮引数より多い引数は `_impl` の型が合わず clang が落とす（ここの選択は結果に効かない）。
         let callee_mut = |i: usize| muts.get(i).copied().unwrap_or(true);
-        let recv = self.copy_for_let(oh, ot, object, callee_mut(0), true, sym, false);
+        let (recv, recv_copy_blk) = self.copy_for_let_with_block(oh, ot, object, callee_mut(0), true, sym, false, recv_blk);
         let mut out = Vec::new();
         for (i, ((v, vt), a)) in arg_exprs.iter().zip(args).enumerate() {
             // 番地で渡す引数は写さない（`let` の変数・作りたての値。ハンドルは速い道なら 0・3-10 の ⅻ）
@@ -93,7 +97,7 @@ impl<'a> GenCtx<'a> {
             let disjoint = self.disjoint_from_all(a.expr(), &others);
             out.push(self.abi_operand(v, *vt, pty, a.expr(), callee_mut(i + 1), false, sym, disjoint));
         }
-        (recv, out)
+        (recv, out, recv_copy_blk)
     }
 
     /// 引数 1 つを呼ばれる側の内部 ABI（4-1・D-3）に合わせた被演算子（`i64 %x` / `double %y`）にする。
