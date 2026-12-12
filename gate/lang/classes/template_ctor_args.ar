@@ -1,0 +1,30 @@
+# template_ctor_args.ar — テンプレートクラス・テンプレート関数の呼び出しの引数の個数（open_bugs.md の #47）
+#
+# 対になる禁止の形: template_ctor_args_error.ar
+#
+# ⚠ 以前は、具体化した呼び出し（`Box[int](..)` / `ident[int](..)`）が仮引数の全部の数とちょうど同じ個数のときだけ
+#   型を照らし、それ以外は黙って検査を見送った（`Box[int]()` が実行時の `TypeError` まで通った）。今は普通のクラス・
+#   関数と同じく、必須の数から全部の数までを受け、既定値を省いた呼び出しも型を照らす。
+# ⚠ 名前つき引数（`Box[str](v = "a")`）は VM が具体化した呼び出しへ渡せず `VmForceError` になる（open_bugs.md の #58）ので、
+#   ここでは書かない。
+
+from ...lib.check import check_eq
+
+class Box[T]:
+    mut v: T
+
+class Pt[T]:
+    mut x: T
+    mut y: T
+    fn __init__(mut self, x: T, y: T = 0) -> None:
+        self.x = x
+        self.y = y
+
+fn ident[T](x: T, y: int = 0) -> T:
+    return x
+
+check_eq(Box[int](3).v, 3, "auto __init__ of a template class")
+check_eq(Pt[int](1).y, 0, "default argument omitted")
+check_eq(Pt[int](1, 2).y, 2, "default argument given")
+check_eq(ident[int](7), 7, "template function with a default omitted")
+check_eq(ident[str]("s", 1), "s", "template function with all arguments")

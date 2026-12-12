@@ -1,0 +1,33 @@
+# template_ctor_args_error.ar — テンプレートクラス・テンプレート関数の呼び出しの引数の個数の誤り（open_bugs.md の #47）
+#
+# 対になる正常系: template_ctor_args.ar
+#
+# 期待されるエラー（静的）:
+#   StaticTypeError: 'Box[int].__init__' takes 1 argument(s) but 0 were given
+#
+# ⚠ 以前は静的には通り、実行時の `TypeError: function takes 1 argument(s), got 0` だった。既定値を省いた呼び出しの
+#   型の誤り（`Pt[int](1, "s")` の 2 つ目は照らしたが、`Pt[int]("s")` は照らさなかった）も今は静的に止まる。
+
+class Box[T]:
+    mut v: T
+
+class Pt[T]:
+    mut x: T
+    mut y: T
+    fn __init__(mut self, x: T, y: T = 0) -> None:
+        self.x = x
+        self.y = y
+
+fn ident[T](x: T, y: int = 0) -> T:
+    return x
+
+fn too_few() -> None:
+    print(Box[int]())                                   # expect: static CallArgCountMismatch "'Box[int].__init__'"
+    print(ident[int]())                                 # expect: static CallArgCountMismatch "'ident[int]'"
+
+fn too_many() -> None:
+    print(Box[int](1, 2))                               # expect: static CallArgCountMismatch
+    print(Pt[int](1, 2, 3))                             # expect: static CallArgCountMismatch
+
+fn default_omitted_wrong_type() -> None:
+    print(Pt[int]("s"))                                 # expect: static CallArgTypeMismatch

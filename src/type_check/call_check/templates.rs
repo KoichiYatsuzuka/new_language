@@ -195,7 +195,7 @@ impl TypeChecker {
         //   具体化が無い（テンプレートの本体の中・型変数のまま、型引数の個数違い）なら見送る
         //   （具体化した本体の側で検査される・個数違いは展開時のエラー）。
         let inst = crate::template_subst::instance_name(base_name, type_args);
-        // ⚠ 実引数の個数が合わないときは対応付けが嘘になるので見送る（実行時に捕まる）。
+        // ⚠ 実引数の個数（名前つき引数を含む・可変長の `... = ..` を除く）が合わないときは、型の対応付けをせず個数の誤りにする。
         let normal: Vec<_> = arg_data
             .iter()
             .filter(|(k, _)| k.as_deref() != Some("..."))
@@ -220,12 +220,34 @@ impl TypeChecker {
         //    以前は `sigs.len() == 1` でしか検査せず、`__init__` が 2 つあるだけで
         //    `Box[int]("wrong")` が素通りしていた（実測）。
         //    絞って 1 本に決まらないときだけ見送る。
+        // ⚠ 個数は普通のクラス・関数と同じく「必須の数以上・全部の数以下」で見る。以前は全部の数とちょうど同じものだけを
+        //   拾い、合う候補が無いと黙って見送ったので、`Box[int]()` が実行時の `TypeError` まで通り、既定値を省いた呼び出しの
+        //   型も照らさなかった（open_bugs.md の #47）
+        let count = normal.len() + implicit;
         let matching: Vec<&FnSig> = candidates
             .iter()
-            .filter(|s| {
-                s.variadic_type.is_none() && normal.len() + implicit == s.params.len()
-            })
+            .filter(|s| count >= s.required_count && (s.accepts_extra_positional() || count <= s.params.len()))
             .collect();
+        if matching.is_empty() {
+            let func_name = if implicit == 1 { format!("{inst}.__init__") } else { inst.clone() };
+            let kind = if candidates.len() == 1 {
+                TypeErrorKind::CallArgCountMismatch {
+                    func_name,
+                    expected_min: candidates[0].required_count.saturating_sub(implicit),
+                    expected_max: candidates[0].params.len().saturating_sub(implicit),
+                    got: normal.len(),
+                    keyword_variadic: candidates[0].keyword_variadic(),
+                }
+            } else {
+                TypeErrorKind::NoMatchingOverload {
+                    func_name,
+                    got: normal.len(),
+                    available: candidates.iter().map(|s| s.params.len().saturating_sub(implicit)).collect(),
+                }
+            };
+            self.report_error(StaticTypeError { kind, span: None });
+            return;
+        }
         if matching.len() != 1 {
             return;
         }
