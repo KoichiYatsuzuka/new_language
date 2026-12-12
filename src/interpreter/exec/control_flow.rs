@@ -61,7 +61,15 @@ impl Interpreter {
             Value::Generator(_) => iter_val,
             // ファイルは行（`readline()` を取り出すたびに呼ぶ遅延のイテレータ・python_builtins_plan.md のタスク 5-4）。
             Value::FileObject(_) => self.py_file_lines(iter_val)?,
-            Value::Instance(_) => self.eval_method_call(iter_val, "__iter__", &[], None)?,
+            // `__iter__` が `__next__` を持つインスタンス（CPython の反復子の形・`return self`）を返したら、`__next__` で 1 つずつ
+            // 取り出すジェネレータに包む（open_bugs.md の #46。以前は VM の `for` が `next()` を探して `AttributeError`、
+            // コンパイル済みのコードは `iterator protocol returned 'object'` だった）。`gen __iter__` はジェネレータを返す
+            Value::Instance(_) => match self.eval_method_call(iter_val, "__iter__", &[], None)? {
+                it @ Value::Instance(_) if Self::has_next_dunder(&it) => Value::Generator(
+                    crate::interpreter::value::SharedColl::from_data(GeneratorState::arrow_iterator(it)),
+                ),
+                other => other,
+            },
             // CPython の物は CPython の反復子から取り出すたびに 1 つ取る（`iter(obj)` と `PyIter_Next`・
             // pandas_import_plan.md 2-4）。⚠ 以前は先に全部を取り出していた。
             Value::PyObject(ref handle) => {
@@ -93,6 +101,11 @@ impl Interpreter {
             out.push(v);
         }
         Ok(out)
+    }
+
+    /// `__next__` を持つインスタンスか（`__iter__` の結果を反復子として包むか・[`Self::make_for_iterator`]・#46）。
+    fn has_next_dunder(v: &Value) -> bool {
+        matches!(v, Value::Instance(i) if i.borrow().class().methods.contains_key("__next__"))
     }
 
     /// イテラブル `val` を `for` と同じ規則で回し、`needle` と `==`（`__eq__` を尊重する）で等しい要素があるか（見つけたら

@@ -856,7 +856,8 @@ AttributeError: property of 'ReadOnly' object has no getter      # 名前を入�
 | `__len__(self) -> int` | `len(obj)` |
 | `__bool__(self) -> bool` | `bool(obj)`（⚠ `if obj:` は書けない。条件は `bool` だけ） |
 | `__hash__(self) -> int` | `dict` のキー・`set` の要素にしたとき（`hash(obj)` の値はこれを元にした値で、そのものではない） |
-| `gen __iter__(self) -> T` | `for x in obj`（**`gen` で書く**。⚠ `__iter__` が `self` を返して `__next__` を持つ形は今は回せない・open_bugs.md の #46） |
+| `gen __iter__(self) -> T` | `for x in obj` / `list(obj)` / `x in obj`（`__contains__` が無いとき）。`gen` で書くか、`__next__` を持つインスタンスを返す（下） |
+| `__iter__(mut self) -> It` ＋ `__next__(mut self) -> T` | CPython の反復子の形。取り出すたびに `__next__()` を呼び、`StopIteration` で尽きる。⚠ `return self` は `mut self` で書く（`let` の `self` は写しを返すので、同じ変数を 2 度回すと 2 度目も最初から回る）。⚠ 要素の型はまだ静的に決まらない |
 | `__getitem__(self, key)` | `obj[key]` |
 | `__setitem__(mut self, key, val)` | `obj[key] = val` |
 | `__contains__(self, x) -> bool` | `x in obj` / `x not in obj`（結果の真偽。`x` は仮引数の型と静的に照らす）。無ければ CPython と同じく `__iter__` で回して `==` で探す |

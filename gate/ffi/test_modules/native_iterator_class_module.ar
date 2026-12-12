@@ -1,0 +1,21 @@
+# native_iterator_class_module.ar — gate/ffi/native_iterator_class.ar が読むコンパイル済みのモジュール（open_bugs.md の #46）
+
+class It:
+    mut i: int
+    let stop: int
+    fn __iter__(mut self) -> It:
+        return self
+    fn __next__(mut self) -> int:
+        if self.i >= self.stop:
+            raise StopIteration()
+        self.i += 1
+        return self.i
+
+fn total(let n: int) -> int:
+    mut s = 0
+    for x in It(0, n):
+        s += x
+    return s
+
+fn doubled(let n: int) -> list[int]:
+    return [x * 2 for x in It(0, n)]

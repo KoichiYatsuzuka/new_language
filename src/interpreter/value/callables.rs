@@ -189,6 +189,10 @@ pub struct GeneratorState {
     /// **尽きたら `None`**。
     /// 進めるのは `Interpreter::gen_next_pair` だけ（進めている間は取り出してあり、`running` が真）。
     pub(crate) pairs: Option<Box<PairSource>>,
+    /// `__iter__` が返した、`__next__` を持つ Arrow のインスタンス（CPython の反復子の形・`fn __iter__(self) -> It: return self`）。
+    /// 取り出すたびに `__next__()` を呼び、`StopIteration`（`EndOfIteration` を含む）で尽きる（**尽きたら `None`**・open_bugs.md の
+    /// #46）。⚠ 以前は `for` が `__iter__` の結果の `next()` メソッドを探して `AttributeError` だった。
+    pub(crate) obj_iter: Option<Value>,
     /// 持ち主のスレッド（`thread_owned::thread_token`・0 は共有していない）。共有中の容器へ入れたときに印を立てたスレッドが
     /// 書く。ほかのスレッドが使うと誤り（object_memory_plan.md 2-10 の ⅳ）。
     pub(crate) owner: u64,
@@ -258,12 +262,17 @@ impl GeneratorState {
         GeneratorState { py_iter: Some(iterator), ..Self::materialized(Vec::new()) }
     }
 
+    /// `__next__` を持つ Arrow のインスタンスから 1 つずつ取り出すイテレータ（[`Self::obj_iter`]・#46）。
+    pub(crate) fn arrow_iterator(obj: Value) -> Self {
+        GeneratorState { obj_iter: Some(obj), ..Self::materialized(Vec::new()) }
+    }
+
     /// **実体化済み**のイテレータを作る（`range` / `zip` / list・set・str の走査等）。
     ///
     /// ⚠ フィールドを直接並べる形は 14 箇所あり、B13 だけで 3 回（`producer` /
     /// `running` / `poisoned`）全箇所を触った。**新しいフィールドはここだけ**で済ませる。
     pub(crate) fn materialized(values: Vec<Value>) -> Self {
-        GeneratorState { values, index: 0, producer: None, running: false, poisoned: false, py_iter: None, py_check: None, pairs: None, owner: 0 }
+        GeneratorState { values, index: 0, producer: None, running: false, poisoned: false, py_iter: None, py_check: None, pairs: None, obj_iter: None, owner: 0 }
     }
 }
 

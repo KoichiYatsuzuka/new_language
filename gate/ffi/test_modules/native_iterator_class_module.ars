@@ -1,0 +1,16 @@
+class It:
+    mut i: int
+    let stop: int
+    fn __iter__(mut self) -> It:
+        ...
+    fn __next__(mut self) -> int:
+        ...
+    fn __init__(mut self, i: int, stop: int) -> None:
+        ...
+
+
+fn total(n: int) -> int:
+    ...
+
+fn doubled(n: int) -> list[int]:
+    ...

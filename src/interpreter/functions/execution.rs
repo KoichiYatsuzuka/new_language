@@ -320,6 +320,12 @@ impl Interpreter {
                 drop(s);
                 return self.py_iter_step(state, it);
             }
+            // `__next__` を持つ Arrow のインスタンス（#46）: 取り出しのたびに `__next__()`。⚠ 借用を落としてから呼ぶ
+            if let Some(obj) = s.obj_iter.take() {
+                s.running = true;
+                drop(s);
+                return self.obj_iter_step(state, obj);
+            }
             // `enumerate` / `zip`（3-7）: 組を作る（`for a, b in ..` は組を作らずに `gen_next_pair` を直接呼ぶ）
             if s.pairs.is_some() {
                 drop(s);
@@ -468,6 +474,27 @@ impl Interpreter {
         }
     }
 
+    /// `__next__` を持つ Arrow のインスタンスを 1 つ進める（[`GeneratorState::obj_iter`]・open_bugs.md の #46）。`StopIteration`
+    /// （`EndOfIteration` を含む）で尽き、インスタンスを離す。ほかの誤りならインスタンスを残す（[`Self::py_iter_step`] と同じ）。
+    fn obj_iter_step(
+        &mut self,
+        state: &crate::interpreter::value::GenRef,
+        obj: Value,
+    ) -> Result<Option<Value>, String> {
+        let r = self.eval_method_call_evaled(obj.clone(), "__next__", vec![]);
+        let r = match r {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if self.is_stop_iteration(&e) => Ok(None),
+            Err(e) => Err(e),
+        };
+        let mut s = state.borrow_mut();
+        s.running = false;
+        if !matches!(r, Ok(None)) {
+            s.obj_iter = Some(obj);
+        }
+        r
+    }
+
     /// 中断中のジェネレータを閉じる（bug_fix.md B13 段階 D）。
     ///
     /// 中断点へ `GeneratorExit` を投げ込むので、囲む `try` があれば **`finally` が走る**。
@@ -490,6 +517,7 @@ impl Interpreter {
             s.index = 0;
             s.py_iter = None;
             s.pairs = None;
+            s.obj_iter = None;
             match s.producer.take() {
                 Some(p) => {
                     s.running = true;

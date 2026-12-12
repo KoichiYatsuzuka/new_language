@@ -1,0 +1,77 @@
+# iterator_next_dunder.ar — `__iter__` が `__next__` を持つインスタンスを返すクラスを回す（open_bugs.md の #46）
+#
+# ⚠ 以前は `for x in It(..)` が `AttributeError: 'It' has no method 'next'`（VM が `__iter__` の結果の `next()` を探した）、
+#   コンパイル済みのコードでは `TypeError: iterator protocol returned 'object', not a generator` だった。
+#   今は CPython と同じく、取り出すたびに `__next__()` を呼び、`StopIteration` で尽きる。
+#   正常系だけ（静的な誤りは足していない・要素の型はまだ静的に決まらない）。
+
+from ...lib.check import check_eq
+
+# ⚠ `__iter__` は `mut self` で書く。`fn __iter__(self)` の `return self` は写しを返す（Arrow は `let` の値を写す）ので、
+#   同じ変数を 2 度回すと 2 度目も最初から回る（CPython は同じ物を返すので、2 度目は続きから）。
+class It:
+    mut i: int
+    let stop: int
+    fn __iter__(mut self) -> It:
+        return self
+    fn __next__(mut self) -> int:
+        if self.i >= self.stop:
+            raise StopIteration()
+        self.i += 1
+        return self.i
+
+class Range2:
+    let n: int
+    fn __iter__(self) -> It:
+        return It(0, self.n)
+
+class Boom:
+    mut i: int
+    fn __iter__(self) -> Boom:
+        return self
+    fn __next__(mut self) -> int:
+        self.i += 1
+        if self.i > 2:
+            raise ValueError("boom")
+        return self.i
+
+mut t = 0
+for x in It(0, 3):
+    t += x
+check_eq(t, 6, "for over an iterator class")
+check_eq(list(It(0, 4)), [1, 2, 3, 4], "list() drains __next__")
+check_eq([x * 10 for x in It(0, 2)], [10, 20], "comprehension")
+check_eq(2 in It(0, 3), True, "in through __iter__ and __next__")
+check_eq(list(Range2(3)), [1, 2, 3], "__iter__ returns another iterator class")
+
+# 同じ反復子は 1 度しか回らない（位置はインスタンスの中・CPython と同じ）
+mut it = It(0, 3)
+mut first: list[int] = []
+for x in it:
+    first.append(x)
+    if x == 2:
+        break
+mut rest: list[int] = []
+for x in it:
+    rest.append(x)
+check_eq(first, [1, 2], "break leaves the iterator where it was")
+check_eq(rest, [3], "the second loop continues from there")
+
+# `StopIteration` でない誤りはそのまま上がる
+mut seen: list[int] = []
+mut msg = ""
+try:
+    for x in Boom(0):
+        seen.append(x)
+except ValueError as e:
+    msg = str(e)
+check_eq(seen, [1, 2], "values before the error")
+check_eq(msg, "boom", "other errors propagate")
+
+fn total(let n: int) -> int:
+    mut s = 0
+    for y in It(0, n):
+        s += y
+    return s
+
+check_eq(total(4), 10, "inside a function")
