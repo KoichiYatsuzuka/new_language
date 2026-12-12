@@ -191,6 +191,10 @@ impl TypeChecker {
         if self.registry.template_params(base_name).is_none() {
             return; // テンプレートでない名前（実行時に別のエラーになる）
         }
+        // ⚠ 展開（`*xs` / `**d`）があると位置で対応づけられない（`check_call_args` と同じ）。個数・型の検査を降りる
+        if Self::has_spread_arg(args) {
+            return;
+        }
         // ⚠⚠ **具体化した宣言のシグネチャで検査する**（タスク 10-4）。型引数で置き換えない。
         //   具体化が無い（テンプレートの本体の中・型変数のまま、型引数の個数違い）なら見送る
         //   （具体化した本体の側で検査される・個数違いは展開時のエラー）。

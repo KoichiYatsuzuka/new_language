@@ -5,8 +5,9 @@
 # ⚠ 以前は、具体化した呼び出し（`Box[int](..)` / `ident[int](..)`）が仮引数の全部の数とちょうど同じ個数のときだけ
 #   型を照らし、それ以外は黙って検査を見送った（`Box[int]()` が実行時の `TypeError` まで通った）。今は普通のクラス・
 #   関数と同じく、必須の数から全部の数までを受け、既定値を省いた呼び出しも型を照らす。
-# ⚠ 名前つき引数（`Box[str](v = "a")`）は VM が具体化した呼び出しへ渡せず `VmForceError` になる（open_bugs.md の #58）ので、
-#   ここでは書かない。
+# ⚠ 名前つき引数（`Box[str](v = "a")`）と展開（`Pt[int](*xs)` / `Pt[int](**d)`）は、以前は VM が具体化した呼び出しへ渡せず
+#   `VmForceError` になった（open_bugs.md の #58）。展開があると #47 の個数の検査が 0 個と数えたので、普通の呼び出しと同じく
+#   展開があるときは個数・型の検査を降りる。
 
 from ...lib.check import check_eq
 
@@ -28,3 +29,18 @@ check_eq(Pt[int](1).y, 0, "default argument omitted")
 check_eq(Pt[int](1, 2).y, 2, "default argument given")
 check_eq(ident[int](7), 7, "template function with a default omitted")
 check_eq(ident[str]("s", 1), "s", "template function with all arguments")
+
+# 名前つき引数・展開（#58）
+check_eq(Box[str](v = "a").v, "a", "keyword argument to an auto __init__")
+check_eq(Pt[int](5, y = 6).y, 6, "positional and keyword arguments")
+check_eq(ident[int](y = 1, x = 3), 3, "keyword arguments to a template function")
+let d: dict[str, int] = {"x": 8, "y": 9}
+check_eq(Pt[int](**d).y, 9, "keyword spread")
+let xs: list[int] = [1, 2]
+check_eq(Pt[int](*xs).y, 2, "positional spread")
+
+fn in_function() -> None:
+    check_eq(Box[int](v = 4).v, 4, "keyword argument inside a function")
+    check_eq(ident[str](y = 1, x = "k"), "k", "keyword arguments inside a function")
+
+in_function()

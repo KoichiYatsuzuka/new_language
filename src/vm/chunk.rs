@@ -416,6 +416,9 @@ pub struct Chunk {
     /// `names` に入れて (開始, 個数) で持つ手もあるが、`instantiate_template_evaled` が
     /// `&[String]` を要求するので**そのまま渡せる形**にしてある。
     pub type_arg_lists: Vec<Vec<String>>,
+    /// `type_arg_lists` と同じ番号の呼び出しの引数名（open_bugs.md #58）。名前付き・可変長・展開の引数が無ければ `None`
+    /// （`Op::CallKw` の `KwCall::arg_names` と同じ形・番兵の `"*"` / `"**"` を含む）。
+    pub type_arg_kw_names: Vec<Option<Vec<Option<String>>>>,
     /// `let a, b = t` の分解（#27-c）。`Op::LetTuple(idx)` が参照する。
     pub tuple_decls: Vec<TupleDecl>,
     /// `大域の名前.属性` を読む場所（`Operand::Member(idx)` が参照する・speed_plan.md 3-14）。

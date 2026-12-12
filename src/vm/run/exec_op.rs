@@ -1957,16 +1957,19 @@ pub(super) fn exec_op<const FRAMES: bool>(
             return Ok(Flow::NextAfterCall);
         }
         Op::CallTemplate(t, argc, mut_mask) => {
-            // #27-c: `Tmpl[T](args)`。引数の作り方は `Op::Call` と同じ（位置引数のみ）。
+            // #27-c: `Tmpl[T](args)`。引数の作り方は `Op::Call` と同じ。名前付き引数の名前は副表
+            // （`type_arg_kw_names`・open_bugs.md #58）から取り、`Op::CallKw` と同じく番兵を広げる。
             let n = *argc as usize;
             let split = buf.len() - n;
             let arg_vals = buf.split_off(split);
             let tmpl = buf.pop().unwrap();
+            let names = chunk.type_arg_kw_names[*t as usize].as_ref();
             let evaled: Vec<(Option<String>, Value, bool)> = arg_vals
                 .into_iter()
                 .enumerate()
-                .map(|(i, v)| (None, v, (mut_mask >> i) & 1 == 1))
+                .map(|(i, v)| (names.and_then(|ns| ns[i].clone()), v, (mut_mask >> i) & 1 == 1))
                 .collect();
+            let evaled = if names.is_some() { interp.expand_spread_args(evaled)? } else { evaled };
             let r = interp.instantiate_template_evaled(
                 tmpl,
                 &chunk.type_arg_lists[*t as usize],

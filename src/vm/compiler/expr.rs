@@ -580,9 +580,10 @@ impl Compiler {
                     self.compile_expr(base)?;
                     // テンプレート実体化は Arrow 関数なので native 書き戻しは無い（#48）。
                     let (mask, kw) = self.compile_call_args(args, None)?;
-                    Self::no_kw(kw)?; // テンプレートの名前付き引数は未対応（#27-c 残り）
+                    // 名前付き引数の名前は型引数と同じ番号の副表へ（open_bugs.md #58）
                     let ti = u32::try_from(self.chunk.type_arg_lists.len()).ok()?;
                     self.chunk.type_arg_lists.push(type_args.clone());
+                    self.chunk.type_arg_kw_names.push(kw);
                     self.emit(Op::CallTemplate(ti, args.len() as u16, mask));
                 } else {
                     // その他の呼び先式（`block:` 式・添字結果・属性以外の任意式）。
