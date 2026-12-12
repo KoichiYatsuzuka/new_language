@@ -1,0 +1,21 @@
+# async_return_type.ar — 非同期タスクの `->T` を `block_return` の値と照らす（open_bugs.md の #42）
+#
+# 対になる禁止の形: async_return_type_error.ar
+#
+# ⚠ 以前はタスクの本体だけ `->T` を照合先にせず、`m <- async ->int: block_return "s"` が通って `m.results` に `'s'` が入った。
+#   今はブロック式（`block ->int:`）と同じく静的に照らす。型の合う値・`->T` の無いタスクは今までどおり。
+
+from ..lib.check import check_eq
+
+mut m = AsyncManager(num_thread=1)
+m <- async ->int:
+    let a = 2
+    block_return a * 3
+m <- async ->list[str]:
+    block_return ["x", "y"]
+m <- async:
+    block_return "anything"
+m.wait_for_finish()
+check_eq(m.results[0], 6, "int task")
+check_eq(m.results[1], ["x", "y"], "list[str] task")
+check_eq(m.results[2], "anything", "a task without ->T is not checked")

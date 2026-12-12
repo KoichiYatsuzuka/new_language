@@ -45,8 +45,8 @@ print(mng.results)          # [30, 3]（渡した順）
 | `raise_immediately` | `False` | `True` なら、最初に失敗したタスクで残りを取り消し、`wait_for_finish()` が誤りを送出する |
 
 **タスクを渡す**: `mng <- async ->T:` の本体はブロックで、`block_return 値` で結果を返します。
-⚠ 今は `->T` と結果の型を照らしません（`->int` のタスクが `block_return "s"` しても誤りにならない・
-[open_bugs.md](../../implementation_plans/open_bugs.md) の #42）。
+`->T` を書けば、ブロック式（`block ->T:`）と同じく `block_return` の値を `T` と静的に照らします（`->int` のタスクの
+`block_return "s"` は `BlockExprValueMismatch`）。
 渡した時点で、本体が読む変数を次のように受け渡します。
 
 - `let` の変数は**深く写した値**を渡します。

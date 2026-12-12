@@ -768,7 +768,7 @@ impl TypeChecker {
     /// ブロック式の `->T` は 5 箇所から作られるが、**全部この 1 本を通る**ので、
     /// ここに置けば `->list` の書き漏らしを一つ残らず捕まえられる。
     /// ⇒ 呼び出し側で個別に検査を足さないこと（足すと二重に鳴る）。
-    fn ann_or_none(&mut self, return_type: &Option<String>) -> Option<InferredType> {
+    pub(super) fn ann_or_none(&mut self, return_type: &Option<String>) -> Option<InferredType> {
         if let Some(ann) = return_type.as_deref() {
             self.check_ann_not_bare(ann, "block expression result");
         }

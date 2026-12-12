@@ -892,10 +892,15 @@ impl TypeChecker {
                 }
             }
 
-            Stmt::AsyncAssign { stmts, .. } => {
-                self.push_scope();
-                self.check_stmts(stmts);
-                self.pop_scope();
+            // タスクの本体はブロック式と同じく、`->T` を `block_return` の照合先として積む（open_bugs.md の #42。以前は
+            // 積まず、`m <- async ->int: block_return "s"` が通って `m.results` に `'s'` が入った）
+            Stmt::AsyncAssign { stmts, return_type, .. } => {
+                let ann = self.ann_or_none(return_type);
+                self.with_block_expr(ann, |c| {
+                    c.push_scope();
+                    c.check_stmts(stmts);
+                    c.pop_scope();
+                });
             }
 
             Stmt::EventSubscribe { .. } | Stmt::EventUnsubscribe { .. } => {
