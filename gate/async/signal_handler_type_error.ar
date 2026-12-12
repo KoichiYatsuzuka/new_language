@@ -1,0 +1,15 @@
+# signal_handler_type_error.ar — 発火した値がハンドラの仮引数の型に合わなければ実行時の TypeError（open_bugs.md の #39）
+#
+# 対になる正常系: signal_handler_type.ar
+#
+# ⚠ 以前は `h` が `x = 1`（`int`）で呼ばれ、`1` を出していた。
+# ⚠ 購読の文（`on`）は静的には照らさない（`Signal[int]()` の型を型検査が持たない）ので、発火のときに止める。
+# ⚠ 組み込みの値（`Signal`）のメソッドの中の誤りは行を持たない（`async_thread_bound_error.ar` と同じ）ので、ファイルの期待で書く。
+# expect-file: runtime TypeError "the Signal handler 'h' expects 'str' for parameter 'x', but the emitted value is 'int'"
+
+fn h(mut x: str) -> None:
+    print(x)
+
+let s = Signal[int]()
+s on h
+s.emit(1)

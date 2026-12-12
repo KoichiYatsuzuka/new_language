@@ -7,6 +7,31 @@ use crate::interpreter::{
 use super::*;
 
 impl Interpreter {
+    /// 発火した値 `val` を、Arrow のハンドラ `func` の仮引数（値を受ける最初の 1 つ）の注釈と照らす（open_bugs.md の #39）。
+    /// 合わなければ `TypeError`。以前は照らさず、`Signal[int]` を `fn h(mut x: str)` で受けると `x` に `int` が入った
+    /// （本体の `x + "!"` で初めて落ちた）。注釈の無い仮引数・多重定義の束縛メソッド・Arrow の関数でないハンドラ（Python の
+    /// 関数など）は照らさない（呼ばれた側が受ける）。照らし方は `block_return` の実行時の照合と同じ（`value_matches_type_ann`）。
+    fn check_signal_handler_arg(&self, func: &Value, val: &Value) -> Result<(), String> {
+        let Value::Function(f) = func else { return Ok(()) };
+        if let Some(crate::interpreter::value::BoundTarget::Methods(fs)) = f.bound.as_deref().map(|b| &b.target) {
+            if fs.len() > 1 {
+                return Ok(());
+            }
+        }
+        let Some(param) = f.params.first() else { return Ok(()) };
+        let Some(ann) = param.type_ann.as_deref() else { return Ok(()) };
+        if param.variadic || self.value_matches_type_ann(val, ann) {
+            return Ok(());
+        }
+        Err(format!(
+            "TypeError: the Signal handler '{}' expects '{}' for parameter '{}', but the emitted value is '{}'",
+            f.name,
+            ann,
+            param.name,
+            self.type_name(val)
+        ))
+    }
+
     /// `Signal[T]` のメソッド呼び出しを処理する。
     pub(crate) fn exec_signal_method(
         &mut self,
@@ -30,6 +55,7 @@ impl Interpreter {
                         el_rc.borrow_mut().signal_queue.push_back((sig_rc.clone(), val.clone()));
                     } else {
                         // 同期ハンドラ: 即座に呼ぶ。
+                        self.check_signal_handler_arg(&func, &val)?;
                         self.call_value_with_args(func, vec![val.clone()])?;
                     }
                 }
@@ -101,6 +127,7 @@ impl Interpreter {
                             let handlers = sig_ref.borrow_mut().collect_handlers_for_emit();
                             for (func, _is_async) in handlers {
                                 // EventLoop 内では全ハンドラを同期的に処理する（非同期も含む）。
+                                self.check_signal_handler_arg(&func, &val)?;
                                 self.call_value_with_args(func, vec![val.clone()])?;
                             }
                         }

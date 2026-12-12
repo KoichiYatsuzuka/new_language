@@ -27,7 +27,7 @@ let counter = Signal[int]()    # 値の型を書く
 let anything = Signal()        # 型を書かないこともできる
 ```
 
-- `T` は発火で渡す値の型です。⚠ 今はハンドラの仮引数の型と照らしていません（下の「型の検査」）。
+- `T` は発火で渡す値の型です。発火した値はハンドラの仮引数の型と実行時に照らします（下の「型の検査」）。
 - `Signal` はスレッドに縛られる値です。非同期タスク（`mng <- async`）の中で使うと `RuntimeError` です
   （[10_special_features.md](10_special_features.md) の「スレッドに縛られる値」）。
 - `on` / `once` / `off` はキーワードです。変数・関数・メソッドの名前には使えません。
@@ -149,8 +149,10 @@ EventLoop.run(1.0)                         # タイムアウトつきで発火�
 
 ## 型の検査
 
-⚠ 購読・解除の文（`on` / `once` / `off`）は、今は型検査をしません。
-
-- ハンドラの仮引数の型と `Signal[T]` の `T` は照らしません。違う型の値も黙って受け取ります（`Signal[int]` を `fn h(x: str)` で
-  受けると `x` に `int` が入る・open_bugs.md の #39）。
+- 発火（`emit` / `EventLoop` が呼ぶ `async` のハンドラ）でハンドラを呼ぶ前に、値をハンドラの仮引数（値を受ける最初の 1 つ）の
+  注釈と照らします。合わなければハンドラを呼ばずに `TypeError`（`Signal[int]` を `fn h(mut x: str)` で受けて `emit(1)` すると
+  `the Signal handler 'h' expects 'str' for parameter 'x', but the emitted value is 'int'`）。それより前のハンドラは呼ばれています。
+  型を書かない `Signal()` も同じです。
+- ⚠ 購読・解除の文（`on` / `once` / `off`）は型検査をしません（`Signal[int]()` の型を型検査が持たないので、`T` と仮引数を
+  静的には照らせない）。
 - 対象が `Signal` かどうかも実行時に確かめます（`TypeError`）。

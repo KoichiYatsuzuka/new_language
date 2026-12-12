@@ -1,0 +1,14 @@
+# signal_handler_type_error.ar — 発火した値がハンドラの仮引数の型に合わない
+#
+# Expected error (runtime):
+#   TypeError: the Signal handler 'show_name' expects 'str' for parameter 'name', but the emitted value is 'int'
+#
+# `Signal[int]` の値は `int` なので、`str` を受けるハンドラには渡せない。ハンドラの仮引数を `int` にするか、
+# `Signal[str]` を作って文字列を発火する。
+
+fn show_name(mut name: str) -> None:
+    print("name:", name)
+
+let ids = Signal[int]()
+ids on show_name
+ids.emit(42)

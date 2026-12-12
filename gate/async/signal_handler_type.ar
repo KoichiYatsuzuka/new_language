@@ -1,0 +1,55 @@
+# signal_handler_type.ar — 発火した値をハンドラの仮引数の型と照らす（open_bugs.md の #39）
+#
+# 対になる禁止の形: signal_handler_type_error.ar
+#
+# ⚠ 以前は照らさず、`Signal[int]` を `fn h(mut x: str)` で受けると `x` に `int` が入った（本体の `x + "!"` で初めて落ちた）。
+#   今は発火でハンドラを呼ぶ前に、値を受ける仮引数の注釈と照らし、合わなければ `TypeError`（`emit` の呼び出し元へ）。
+#   型の合うハンドラ・`Any` の仮引数・束縛メソッド・`EventLoop` が呼ぶ `async` のハンドラは今までどおり。
+
+from ..lib.check import check_eq
+
+class Log:
+    mut items: list[str]
+    fn add(mut self, mut v: int) -> None:
+        self.items.append("m" + str(v))
+
+mut seen: list[str] = []
+fn on_int(mut v: int) -> None:
+    seen.append("i" + str(v))
+fn on_any(mut v: Any) -> None:
+    seen.append("a" + str(v))
+fn on_text(mut v: str) -> None:
+    seen.append("s" + v)
+
+mut log = Log([])
+let ticks = Signal[int]()
+ticks on on_int
+ticks on on_any
+ticks on log.add
+ticks.emit(1)
+check_eq(seen, ["i1", "a1"], "handlers whose parameter fits")
+check_eq(log.items, ["m1"], "bound method handler")
+
+# 型の合わないハンドラは呼ばずに TypeError（それまでのハンドラは呼ばれている）
+ticks on on_text
+mut msg = ""
+try:
+    ticks.emit(2)
+except TypeError as e:
+    msg = str(e)
+check_eq(msg, "the Signal handler 'on_text' expects 'str' for parameter 'v', but the emitted value is 'int'", "mismatch")
+check_eq(seen, ["i1", "a1", "i2", "a2"], "on_text was not called")
+ticks off on_text
+
+# 型を書かない Signal も、ハンドラの仮引数で照らす
+let anything = Signal()
+anything on on_text
+anything.emit("x")
+check_eq(seen[len(seen) - 1], "sx", "untyped Signal with a matching value")
+
+# async のハンドラは EventLoop が呼ぶときに照らす
+let later = Signal[int]()
+later on async on_int
+later.emit(7)
+EventLoop.run()
+check_eq(seen[len(seen) - 1], "i7", "async handler")
