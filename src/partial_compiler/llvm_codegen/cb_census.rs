@@ -172,6 +172,7 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_TEXT_ALLOC, "TEXT_ALLOC", Runtime),
     (CB_OBJ_MALLOC, "OBJ_MALLOC", Runtime),
     (CB_OBJ_FREE, "OBJ_FREE", Runtime),
+    (CB_LIST_DESC, "LIST_DESC", Runtime),
     (CB_ITER_BEGIN_PINNED, "ITER_BEGIN_PINNED", Handle),
     (CB_MAKE_SEQ_OF, "MAKE_SEQ_OF", Handle),
     (CB_CONSTRUCT_ARGS_BUILT, "CONSTRUCT_ARGS_BUILT", Handle),

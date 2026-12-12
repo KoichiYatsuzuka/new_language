@@ -257,6 +257,7 @@ impl<'a> GenCtx<'a> {
     /// `object.attr = <容器のリテラル>`（[`Self::tagged_container_parts`]・object_memory_plan.md 3-21 の ⅻ）。部分を先に評価し（VM と同じく
     /// 受け手より前）、親の欄へ書けるなら、実行時の表の `CB_TAGGED_OF` が部分から容器を作って一時の 2 語へ置き、生成コードが欄の前の値と
     /// 入れ替える（前の値は `@_ar_tagged_drop` で捨てる）。リテラルの `str` は `@_ar_str_lit_into` で一時の置き場へ置いて渡す（容器へ移る）。
+    /// 部分が全部数の `list[float]` / `list[int]` は、表の代わりに生成コードが `@_ar_list_new` で作って書く（3-23 の ⅴ）。
     /// 書けなければ今までの道（評価済みの部分からハンドルの容器を作り、今までの格納）。
     #[allow(clippy::too_many_arguments)]
     fn gen_tagged_container_store(
@@ -282,16 +283,9 @@ impl<'a> GenCtx<'a> {
 
         self.start_block(&bfast);
         let n = parts.len();
-        let arr = if n == 0 {
-            "null".to_string()
-        } else {
-            let a = format!("%_tpa{}", self.reg);
-            self.reg += 1;
-            self.ea(&format!("{a} = alloca [{n} x {{ i64, i64 }}], align 8"));
-            a
-        };
-        for (i, (e, v)) in parts.iter().zip(&vals).enumerate() {
-            let (k, a) = match (e, v) {
+        let mut kas: Vec<(i64, String)> = Vec::with_capacity(n);
+        for (e, v) in parts.iter().zip(&vals) {
+            let ka = match (e, v) {
                 (Expr::Str(t), _) => {
                     let slot = format!("%_tps{}", self.reg);
                     self.reg += 1;
@@ -305,21 +299,22 @@ impl<'a> GenCtx<'a> {
                 (_, Some((v, vt))) => self.tagged_part(e, v, *vt),
                 (_, None) => unreachable!("only `str` literals are left unevaluated"),
             };
-            let (kp, ap) = (self.fresh_reg(), self.fresh_reg());
-            self.ec(&format!("{kp} = getelementptr inbounds [{n} x {{ i64, i64 }}], ptr {arr}, i32 0, i32 {i}, i32 0"));
-            self.ec(&format!("store i64 {k}, ptr {kp}"));
-            self.ec(&format!("{ap} = getelementptr inbounds [{n} x {{ i64, i64 }}], ptr {arr}, i32 0, i32 {i}, i32 1"));
-            self.ec(&format!("store i64 {a}, ptr {ap}"));
+            kas.push(ka);
         }
         let out = format!("%_tpo{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{out} = alloca [2 x i64], align 8"));
-        let ok = self.call_cb(CB_TAGGED_OF, &[
-            format!("ptr {out}"), format!("i32 {kind}"), format!("ptr {arr}"), format!("i32 {n}"), format!("i32 {}", elem as u8),
-        ]);
-        let put = self.fresh_reg();
-        self.ec(&format!("{put} = icmp ne i32 {ok}, 0"));
-        self.br_cond(&put, &bput, &bdone);
+        // 数の並びの `list`（部分が全部その種類の数）は、生成コードが `@_ar_list_new` で作って要素を書く（3-23 の ⅴ）
+        let num_part = match elem {
+            crate::ast::ListElemKind::F64 => Some(2),
+            crate::ast::ListElemKind::I64 => Some(1),
+            _ => None,
+        };
+        if kind == 0 && num_part.is_some_and(|want| kas.iter().all(|(k, _)| *k == want)) {
+            self.emit_num_list_into(&out, elem, &kas, &bput, &bdone);
+        } else {
+            self.emit_tagged_of(&out, (kind, elem), &kas, &bput, &bdone);
+        }
 
         // 作った値と欄の前の値を入れ替える（2 語は札どおりの参照を欄へ移す）
         self.start_block(&bput);
@@ -357,6 +352,63 @@ impl<'a> GenCtx<'a> {
         self.br(&bdone);
 
         self.start_block(&bdone);
+    }
+
+    /// 部分 `kas`（(種類, 語)）から実行時の表の `CB_TAGGED_OF` で容器（`kind`・並びの種類 `elem`）を作って 2 語 `out` へ置き、置いたら `bput`、
+    /// 置かなければ（誤りが積まれている）`bdone` へ進む（[`Self::gen_tagged_container_store`]）。
+    fn emit_tagged_of(&mut self, out: &str, (kind, elem): (i32, crate::ast::ListElemKind), kas: &[(i64, String)], bput: &str, bdone: &str) {
+        let n = kas.len();
+        let arr = if n == 0 {
+            "null".to_string()
+        } else {
+            let a = format!("%_tpa{}", self.reg);
+            self.reg += 1;
+            self.ea(&format!("{a} = alloca [{n} x {{ i64, i64 }}], align 8"));
+            a
+        };
+        for (i, (k, a)) in kas.iter().enumerate() {
+            let (kp, ap) = (self.fresh_reg(), self.fresh_reg());
+            self.ec(&format!("{kp} = getelementptr inbounds [{n} x {{ i64, i64 }}], ptr {arr}, i32 0, i32 {i}, i32 0"));
+            self.ec(&format!("store i64 {k}, ptr {kp}"));
+            self.ec(&format!("{ap} = getelementptr inbounds [{n} x {{ i64, i64 }}], ptr {arr}, i32 0, i32 {i}, i32 1"));
+            self.ec(&format!("store i64 {a}, ptr {ap}"));
+        }
+        let ok = self.call_cb(CB_TAGGED_OF, &[
+            format!("ptr {out}"), format!("i32 {kind}"), format!("ptr {arr}"), format!("i32 {n}"), format!("i32 {}", elem as u8),
+        ]);
+        let put = self.fresh_reg();
+        self.ec(&format!("{put} = icmp ne i32 {ok}, 0"));
+        self.br_cond(&put, bput, bdone);
+    }
+
+    /// 数の部分 `kas`（語は `i64` か `double` のビット・全部が並びの種類 `elem` の数）から、数の並びの `list` を `@_ar_list_new`（容量は
+    /// 部分の数）で作って要素と長さを書き、札 `LIST` と番地を 2 語 `out` へ置いて `bput` へ進む。作れなければ（誤りが積まれている）`bdone`
+    /// （3-23 の ⅴ・`CB_TAGGED_OF` の `ListData::packed` と同じ値: 要素が全部入るので数の並び・容量は部分の数）。
+    fn emit_num_list_into(&mut self, out: &str, elem: crate::ast::ListElemKind, kas: &[(i64, String)], bput: &str, bdone: &str) {
+        use crate::interpreter::value::list_block;
+        let blk = self.call_list_new(elem, kas.len());
+        let (isnull, bfill) = (self.fresh_reg(), self.fresh_blk());
+        self.ec(&format!("{isnull} = icmp eq ptr {blk}, null"));
+        self.br_cond(&isnull, bdone, &bfill);
+        self.start_block(&bfill);
+        if !kas.is_empty() {
+            let (pp, buf, lp) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+            self.ec(&format!("{pp} = getelementptr inbounds i8, ptr {blk}, i64 {}", list_block::PTR));
+            self.ec(&format!("{buf} = load ptr, ptr {pp}, align 8"));
+            for (i, (_, a)) in kas.iter().enumerate() {
+                let ep = self.fresh_reg();
+                self.ec(&format!("{ep} = getelementptr inbounds i64, ptr {buf}, i64 {i}"));
+                self.ec(&format!("store i64 {a}, ptr {ep}, align 8"));
+            }
+            self.ec(&format!("{lp} = getelementptr inbounds i8, ptr {blk}, i64 {}", list_block::LEN));
+            self.ec(&format!("store i64 {}, ptr {lp}, align 8", kas.len()));
+        }
+        let (bi, ob) = (self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("store i64 {}, ptr {out}, align 8", tag::LIST));
+        self.ec(&format!("{bi} = ptrtoint ptr {blk} to i64"));
+        self.ec(&format!("{ob} = getelementptr inbounds i8, ptr {out}, i64 8"));
+        self.ec(&format!("store i64 {bi}, ptr {ob}, align 8"));
+        self.br(bput);
     }
 
     /// 容器の部分 `e`（評価済みの値 `v`・`vt`）の (種類, 語)（[`GenCtx::gen_tagged_container_store`] の `CB_TAGGED_OF` の部分）。

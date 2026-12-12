@@ -3124,7 +3124,8 @@ fn plain(let n: int) -> int:
     assert_eq!(calls("typed", super::CB_MAKE_SEQ_OF), 3, "{}", body_of("typed"));
     let typed = body_of("typed");
     assert!(typed.contains(&format!("i32 {})", crate::ast::ListElemKind::Obj as u8)), "{typed}");
-    assert!(typed.contains(&format!("(i32 {}, i64 4)", crate::ast::ListElemKind::F64 as u8)), "{typed}");
+    // 数の並びは生成コードの `@_ar_list_new` が作る（3-23 の ⅴ）
+    assert!(typed.contains(&format!("@_ar_list_new(i64 {}, i64 4, ", crate::ast::ListElemKind::F64 as u8)), "{typed}");
     assert_eq!(calls("plain", super::CB_MAKE_SEQ_OF), 0, "{}", body_of("plain"));
 }
 
@@ -4511,8 +4512,11 @@ fn put(mut b: Bag, let i: int, let s: str) -> None:
     let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
     let calls = |cb: usize| body.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
     let text = body.join("\n");
-    // 容器のリテラル 5 つ（`[s]` は部分が名前の `str` なので外す）
-    assert_eq!(calls(super::CB_TAGGED_OF), 5, "{text}");
+    // 容器のリテラル 5 つ（`[s]` は部分が名前の `str` なので外す）。数だけの `list[int]` の 2 つは生成コードの `@_ar_list_new` で作って
+    // 要素を書き（3-23 の ⅴ）、ほかの 3 つは表
+    assert_eq!(calls(super::CB_TAGGED_OF), 3, "{text}");
+    assert_eq!(text.matches("call ptr @_ar_list_new(i64 2, i64 ").count(), 2, "{text}");
+    assert!(text.contains(&format!("store i64 {}, ptr %_tpo", crate::interpreter::value::tagged_tag::LIST)), "{text}");
     // `"k"`・`"p"`・`"t"` は置き場へ。外れた道のハンドルの `str` は `CB_MAKE_STR_IC`
     assert_eq!(text.matches("call void @_ar_str_lit_into(").count(), 3, "{text}");
     // 外れた道の今までの格納（5 つ）と `[s]` の格納

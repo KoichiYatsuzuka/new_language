@@ -55,6 +55,11 @@ pub(crate) mod list_block {
     const DATA: usize = std::mem::offset_of!(CollBlock<ListData>, data);
     /// 管理用の語の位置
     pub const WORD: usize = std::mem::offset_of!(CollBlock<ListData>, word);
+    /// 組み込みの型の記述の番地の位置（3-23 の ⅴ・生成コードが作る塊に [`desc_addr`] を書く）
+    pub const DESC: usize = std::mem::offset_of!(CollBlock<ListData>, desc);
+    /// 塊の大きさ（バイト・`Box` が取る大きさ。生成コードが exe の確保の関数で同じ大きさを取る・3-23 の ⅴ）
+    pub const SIZE: usize = std::mem::size_of::<CollBlock<ListData>>();
+    const _: () = assert!(std::mem::align_of::<CollBlock<ListData>>() == 8);
     /// 並びの種類の札の位置
     pub const TAG: usize = DATA + LIST_TAG_OFFSET;
     /// 数の並びの領域の番地の位置
@@ -68,6 +73,11 @@ pub(crate) mod list_block {
     /// 管理用の語がこれ以上なら書けない（読む借用の数・書く借用の印・共有中の印のどれかが立っている）
     pub const BUSY_MIN: u64 = mgmt::READ1;
     const _: () = assert!(mgmt::READ_MASK | mgmt::WRITE | mgmt::SHARED == !(BUSY_MIN - 1));
+
+    /// 組み込みの `list` の型の記述の番地（`SharedColl::from_data` が [`DESC`] へ書くものと同じ・実行時の欄 29）。
+    pub fn desc_addr() -> usize {
+        <ListData as super::CollKind>::desc().addr()
+    }
 }
 
 /// `dict` の塊の中の位置（生成コードが表を引く・object_memory_plan.md 3-3 の ⅳ・`llvm_codegen/coll_inline.rs` の `@_ar_dict_find`）。

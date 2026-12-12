@@ -256,6 +256,7 @@ pub(crate) static RUNTIME: ArRuntime = ArRuntime {
     text_alloc: ar_text_alloc,
     obj_malloc: OBJ_ALLOC_FNS.0,
     obj_free: OBJ_ALLOC_FNS.1,
+    list_desc: calls::ar_list_desc,
 };
 
 /// 実行時の表の欄 27・28（生成コードが直接呼ぶ箱の確保と解放・object_memory_plan.md D-25）。mimalloc を使わないビルドは空（表の道）。

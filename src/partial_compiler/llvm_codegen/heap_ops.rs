@@ -12,13 +12,15 @@
 //   - `@_ar_inst_release(ptr 塊)` / `@_ar_text_release(ptr 箱)`: 欄の子の参照を 1 つ手放す（速い道の命令か、`@_ar_inst_drop` / `@_ar_text_drop`）
 //   - `@_ar_list_drop(ptr 塊)`: 速い道で減らせなかった `list` の参照を手放す（最後の参照で数の並びなら領域と塊を exe の解放の関数で放す・
 //     ほかは表の欄 5・3-23 の ⅳ）。`@_ar_list_release(ptr 塊)` / `@_ar_dict_release(ptr 塊)` は子の参照を 1 つ手放す（`dict` の最後の参照は表）
+//   - `@_ar_list_new(i64 並びの札, i64 容量, ptr 誤りの印) -> ptr`: 数の並びの空の `list` を作る（実行時の表の欄 6 `ar_alloc_list` と同じ
+//     結果・関数が空か確保できなければ欄 6・3-23 の ⅴ）
 //   - `@_ar_tagged_drop(i64 札, i64 中身)`: 札つきの欄から外した前の値の参照を手放す（`str` とインスタンスは上の 2 つ・ほかは表の欄 23
 //     `CB_DROP_TAGGED`・3-22 の ⅳ）
 //   - `@_ar_str_lit_into(ptr 置き場, ptr 箇所のセル, ptr 中身, i32 長さ, ptr 誤りの印)`: 文字列のリテラルを新しい箱に写して `str` の置き場へ
 //     書く（前の値は `@_ar_text_release`・確保の関数が空なら表の欄 24 `CB_STR_LIT_INTO`・3-22 の ⅴ）
-// - [`GenCtx::call_inst_new`] / [`GenCtx::emit_drop_tagged`]: その呼び出しを出す
+// - [`GenCtx::call_inst_new`] / [`GenCtx::call_list_new`] / [`GenCtx::emit_drop_tagged`]: その呼び出しを出す
 
-use super::{cb_gep, GenCtx, CB_ALLOC_INSTANCE_DESC, CB_DROP_TAGGED, CB_OBJ_RC_SLOW, CB_STR_LIT_INTO};
+use super::{cb_gep, GenCtx, CB_ALLOC_INSTANCE_DESC, CB_ALLOC_LIST, CB_DROP_TAGGED, CB_OBJ_RC_SLOW, CB_STR_LIT_INTO};
 use crate::shared_text::{TEXT_CAPACITY_OFFSET, TEXT_DATA_OFFSET, TEXT_USED_OFFSET};
 use crate::interpreter::value::owned_addr::HeapKind;
 use crate::interpreter::value::{block, prefix_layout, tagged_tag, SlotKind, StaticClassDesc};
@@ -50,6 +52,24 @@ impl<'a> GenCtx<'a> {
         r
     }
 
+    /// 並びの種類 `elem`（`list[float]` / `list[int]`）の空の `list` を、要素 `cap` 個分の領域を先に取って作る呼び出しを出し、結果のレジスタ
+    /// （持っている番地・誤りが積まれていれば null）を返す。呼ぶ側から見た扱いは実行時の表の欄 6（`CB_ALLOC_LIST`）と同じ（3-23 の ⅴ）。
+    /// 数でない並びの種類は欄 6 を直接呼ぶ（中身の並びを生成コードが決めていない）。
+    ///
+    /// 例: `%l = call ptr @_ar_list_new(i64 1, i64 4, ptr %_pfv)`
+    pub(super) fn call_list_new(&mut self, elem: crate::ast::ListElemKind, cap: usize) -> String {
+        use crate::ast::ListElemKind;
+        if !matches!(elem, ListElemKind::F64 | ListElemKind::I64) {
+            return self.call_cb(CB_ALLOC_LIST, &[format!("i32 {}", elem as u8), format!("i64 {cap}")]);
+        }
+        let pf = self.pending_flag_ptr();
+        self.note_cb_use(CB_ALLOC_LIST);
+        let r = self.fresh_reg();
+        // `ListElemKind` の番号は数の並びの札（`LIST_TAG_F64` / `LIST_TAG_I64`）と同じ
+        self.ec(&format!("{r} = call ptr @_ar_list_new(i64 {}, i64 {cap}, ptr {pf})", elem as u8));
+        r
+    }
+
     /// 札つきの欄から外した前の値（札 `t`・中身 `b`・どちらも `i64` のレジスタ・札は `BOOL` より大きい）の参照を手放す呼び出しを出す
     /// （3-22 の ⅳ）。欄には新しい値を書いた後で呼ぶこと（前の値の参照はこの呼び出しへ移る・`tagged_slot::drop_parts` と同じ約束）。
     ///
@@ -65,6 +85,9 @@ pub(super) fn heap_helpers(fn_defs: &str) -> String {
     let mut out = String::new();
     if fn_defs.contains("@_ar_inst_new(") {
         out.push_str(&inst_new_helper());
+    }
+    if fn_defs.contains("@_ar_list_new(") {
+        out.push_str(&list_new_helper());
     }
     let tagged = fn_defs.contains("@_ar_tagged_drop(");
     if tagged {
@@ -173,6 +196,70 @@ dec:
 slow:
 {rc}  call void %rf(ptr %c, i32 {dict_kind}, i32 -1)
   ret void
+}}
+"
+    )
+}
+
+/// `@_ar_list_new` の定義（3-23 の ⅴ）。実行時の表の欄 6（`ar_alloc_list`）と同じ結果: 誤りが積まれていれば null（表が返す）。ほかは
+/// 塊（`list_block::SIZE` バイト）と、容量が 0 でなければ領域（容量 × 8 バイト）を exe の確保の関数で取り、`SharedColl::from_data` と
+/// `NumVec::with_capacity` が書くもの（語 1・`list` の記述・並びの札・領域の番地・長さ 0・容量）を書く。容量 0 の領域の番地は `Vec` と同じ
+/// 指さない番地（境界の 8）。塊と領域は exe が `Box` / `Vec` で放してよい（同じ mimalloc の入口・`alloc.rs`）。
+/// 確保の関数が空のビルド（debug・`obj_census`）と確保できなかったときは表の欄 6。
+fn list_new_helper() -> String {
+    use crate::interpreter::value::list_block;
+    let (table_ty, _, idx) = cb_gep(CB_ALLOC_LIST);
+    let (size, desc, tag, ptr, len, cap) =
+        (list_block::SIZE, list_block::DESC, list_block::TAG, list_block::PTR, list_block::LEN, list_block::CAP);
+    format!(
+        "
+; 数の並びの空の `list` を exe の確保の関数で作る（object_memory_plan.md 3-23 の ⅴ）
+define internal ptr @_ar_list_new(i64 %tag, i64 %cap, ptr %pf) {{
+entry:
+  %pv = load atomic i32, ptr %pf monotonic, align 4
+  %perr = icmp ne i32 %pv, 0
+  %m = load ptr, ptr @_rt_malloc, align 8
+  %nom = icmp eq ptr %m, null
+  %slow = or i1 %perr, %nom
+  br i1 %slow, label %table, label %heap
+heap:
+  %blk = call ptr %m(i64 {size})
+  %bnull = icmp eq ptr %blk, null
+  br i1 %bnull, label %table, label %hasbuf
+hasbuf:
+  %some = icmp ne i64 %cap, 0
+  br i1 %some, label %abuf, label %init
+abuf:
+  %bytes = shl i64 %cap, 3
+  %b = call ptr %m(i64 %bytes)
+  %bufnull = icmp eq ptr %b, null
+  br i1 %bufnull, label %undo, label %init
+undo:
+  %f = load ptr, ptr @_rt_free, align 8
+  call void %f(ptr %blk)
+  br label %table
+init:
+  %buf = phi ptr [ inttoptr (i64 8 to ptr), %hasbuf ], [ %b, %abuf ]
+  store i64 1, ptr %blk, align 8
+  %d = load i64, ptr @_rt_list_desc, align 8
+  %dp = getelementptr inbounds i8, ptr %blk, i64 {desc}
+  store i64 %d, ptr %dp, align 8
+  %tp = getelementptr inbounds i8, ptr %blk, i64 {tag}
+  store i64 %tag, ptr %tp, align 8
+  %pp = getelementptr inbounds i8, ptr %blk, i64 {ptr}
+  store ptr %buf, ptr %pp, align 8
+  %lp = getelementptr inbounds i8, ptr %blk, i64 {len}
+  store i64 0, ptr %lp, align 8
+  %cp = getelementptr inbounds i8, ptr %blk, i64 {cap}
+  store i64 %cap, ptr %cp, align 8
+  ret ptr %blk
+table:
+  %rt = load ptr, ptr @RT
+  %fa = getelementptr inbounds {table_ty}, ptr %rt, i32 0, i32 {idx}
+  %tf = load ptr, ptr %fa
+  %t32 = trunc i64 %tag to i32
+  %r = call ptr %tf(i32 %t32, i64 %cap)
+  ret ptr %r
 }}
 "
     )

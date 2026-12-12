@@ -1549,6 +1549,10 @@ pub struct ArRuntime {
     pub obj_malloc: Option<unsafe extern "C" fn(usize) -> *mut std::ffi::c_void>,
     /// 欄 27 で作った箱（exe が作った箱も）を放す関数（`mi_free`）か空。欄 27 と同じく写して直接呼ぶ。（実行時の欄 28）
     pub obj_free: Option<unsafe extern "C" fn(*mut std::ffi::c_void)>,
+    /// () → 組み込みの `list` の型の記述の番地（`ClassPtr::builtin("list")`・プロセスで 1 つ・初めて聞かれたときに作る）。
+    /// `ar_init_runtime` が 1 度だけ呼んで覚え、生成コードは数の `list` の塊を自分で作るときに語 1 へ書く（`@_ar_list_new`・
+    /// 実行時の欄 29・object_memory_plan.md 3-23 の ⅴ）
+    pub list_desc: extern "C" fn() -> usize,
 }
 
 /// 生成コードの `raise <値>` の箇所（実行時の欄 17 の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md

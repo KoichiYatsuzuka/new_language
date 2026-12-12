@@ -641,6 +641,12 @@ pub(super) extern "C" fn ar_alloc_list(elem: i32, cap: i64) -> *mut u64 {
     crate::interpreter::value::ListRef::from_data(data).into_block()
 }
 
+/// 実行時の欄 29（object_memory_plan.md 3-23 の ⅴ）: 組み込みの `list` の型の記述の番地（`SharedColl::from_data` が塊の語 1 へ書くもの）。
+/// 生成コードの `ar_init_runtime` が 1 度だけ呼ぶ。インタープリターの状態は使わない。
+pub(super) extern "C" fn ar_list_desc() -> usize {
+    crate::interpreter::value::list_block::desc_addr()
+}
+
 pub(super) extern "C" fn ar_list_push_owned(slot: *const u8, list_h: i64, p: *mut u64) {
     use crate::interpreter::value::owned_addr::{self, HeapKind};
     // SAFETY: 生成コードは持っている番地だけを渡し、以後使わない

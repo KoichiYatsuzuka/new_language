@@ -5,6 +5,12 @@
 
 use super::*;
 
+/// 本体 `b` の、数の並びの空の `list` を生成コードの `@_ar_list_new` で作る呼び出しの数（表の欄 6 `CB_ALLOC_LIST` はその関数の中だけ・
+/// object_memory_plan.md 3-23 の ⅴ）。
+fn list_news(b: &[String]) -> usize {
+    b.iter().filter(|l| l.contains("call ptr @_ar_list_new(i64 ")).count()
+}
+
 /// 番地で持つ数の `list` のローカル（object_memory_plan.md 3-11 の ⅰ）: `mut xs: list[float] = []` は `CB_ALLOC_LIST` で番地として作り、
 /// `append`・`len`・添字・`for` は置き場を欄の番地として 3-3 の道とインラインの関数で行う（ハンドルの道は外れた道だけ）。どの道でも置き場を
 /// 手放す。値として使う形（`f(xs)`）は今までどおり。
@@ -34,7 +40,7 @@ fn passed(let n: int) -> int:
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
     let b = body("build_impl");
-    assert_eq!(calls(&b, super::super::CB_ALLOC_LIST), 1, "{b:?}");
+    assert_eq!(list_news(&b), 1, "{b:?}");
     assert_eq!((calls(&b, super::super::CB_MAKE_SEQ_OF), calls(&b, super::super::CB_LIST_PUSH_NUM)), (0, 0), "{b:?}");
     for f in ["@_ar_list_push_num(", "@_ar_list_get_num(", "@_ar_list_set_num(", "@_ar_list_len_num("] {
         assert!(b.iter().any(|l| l.contains(f)), "{f}: {b:?}");
@@ -42,7 +48,7 @@ fn passed(let n: int) -> int:
     let bad = slots_live_at_ret(&b);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     let p = body("passed_impl");
-    assert_eq!(calls(&p, super::super::CB_ALLOC_LIST), 0, "a list used as a value keeps the handle: {p:?}");
+    assert_eq!((calls(&p, super::super::CB_ALLOC_LIST) + list_news(&p)), 0, "a list used as a value keeps the handle: {p:?}");
 }
 
 /// 番地で持つローカルの束縛し直し（object_memory_plan.md 3-17）: `p = C(..)` / `p = f(..)`（作りたてを返す関数）は、`p` を番地で持つ
@@ -172,12 +178,12 @@ fn read(let n: int) -> float:
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
     let s = body("shared_impl");
-    assert_eq!(calls(&s, super::super::CB_ALLOC_LIST), 1, "{s:?}");
+    assert_eq!(list_news(&s), 1, "{s:?}");
     assert!(s.iter().any(|l| l.contains("@grow_pre(i64 0, ")), "the block is passed with handle 0: {s:?}");
     let bad = slots_live_at_ret(&s);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     let r = body("read_impl");
-    assert_eq!(calls(&r, super::super::CB_ALLOC_LIST), 0, "a local passed to a let parameter keeps the handle: {r:?}");
+    assert_eq!((calls(&r, super::super::CB_ALLOC_LIST) + list_news(&r)), 0, "a local passed to a let parameter keeps the handle: {r:?}");
 }
 
 /// 数の `list` の欄を欄の番地で読み書きする（object_memory_plan.md 3-11 の ⅳ）: `len(x.f)` / `x.f[i]` / `x.f[i] = v` / `x.f[i] op= v` は欄の番地から
@@ -658,7 +664,7 @@ fn any_field(let n: int) -> int:
     let list_kind = crate::interpreter::value::owned_addr::HeapKind::List.code();
     let list_handles = |b: &[String]| b.iter().filter(|l| l.starts_with("%_r") && l.contains("call i64 (ptr, i32)") && l.ends_with(&format!(", i32 {list_kind})"))).count();
     let s = body("slot_impl");
-    assert_eq!((calls(&s, super::super::CB_ALLOC_LIST), calls(&s, super::super::CB_MAKE_SEQ_OF)), (1, 0), "{s:?}");
+    assert_eq!((list_news(&s), calls(&s, super::super::CB_MAKE_SEQ_OF)), (1, 0), "{s:?}");
     // `let t` は番地で持つローカル（アリーナに積まずに作る）。リテラルの `str` は箇所ごとの箱を置き場へ置いて欄へ（3-21 の ⅺ）、`list` は
     // 写して番地へ
     assert_eq!((init_slots(&s), calls(&s, super::super::CB_COPY_NUM_LIST), s.iter().filter(|l| l.contains("call void @_ar_str_lit_into(")).count()), (0, 1, 1), "{s:?}");
@@ -671,7 +677,7 @@ fn any_field(let n: int) -> int:
     let bad = slots_live_at_ret(&s);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     let r = body("rest_impl");
-    assert_eq!((calls(&r, super::super::CB_ALLOC_LIST), calls(&r, super::super::CB_MAKE_SEQ_OF)), (1, 0), "{r:?}");
+    assert_eq!((list_news(&r), calls(&r, super::super::CB_MAKE_SEQ_OF)), (1, 0), "{r:?}");
     assert_eq!((init_slots(&r), calls(&r, super::super::CB_COPY_NUM_LIST), list_handles(&r)), (0, 1, 1), "{r:?}");
     assert!(!r.iter().any(|l| l.contains("store i64 3, ptr")), "{r:?}");
     let m = body("moved_impl");

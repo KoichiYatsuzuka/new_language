@@ -1131,6 +1131,14 @@ capacity is not 0) and the block with `@_rt_free` when the word is exactly 1 and
 object elements, shared lists and a null `@_rt_free` go to entry OBJ_RC_SLOW. `@_ar_list_release` / `@_ar_dict_release` (fast decrement,
 else `@_ar_list_drop` / OBJ_RC_SLOW) release list / dict children in `@_ar_inst_drop` (list / dict slots, tagged slots holding a list /
 dict; a boxed tag goes to entry 23) and in `@_ar_tagged_drop`.
+Number lists are allocated in IR too (3-23 ⅴ): `GenCtx::call_list_new` emits `@_ar_list_new(tag, cap, pf)` for `list[float]` /
+`list[int]` (other element kinds call entry 6 `CB_ALLOC_LIST` directly). Unless an error is pending it takes the block
+(`list_block::SIZE`) and, for a non-zero capacity, the buffer (cap × 8) from `@_rt_malloc`, and writes word 1, the list descriptor
+(`@_rt_list_desc`, which `ar_init_runtime` gets once from runtime entry 29 `list_desc`), the element tag, the buffer, length 0 and the
+capacity — what `SharedColl::from_data` + `NumVec::with_capacity` write, so the exe may free or grow it. A null allocator or a failed
+allocation goes to entry 6. Callers: the address-held number list local (`gen_addr_list_decl`) and a number-only `list` literal stored into
+a tagged field (`gen_tagged_container_store` → `emit_num_list_into`, which writes the elements and the length itself; other containers keep
+`CB_TAGGED_OF`).
 
 **Runtime data fields copied at load (3-22 ⅱ, `RT_DATA_GLOBALS`).** `ar_init_runtime` copies the addresses in runtime entries 13
 (live tasks), 14 (`__copy__` flag) and 22 (private/protected flag) into module globals `@_rt_live_tasks` / `@_rt_copy_hooks` /

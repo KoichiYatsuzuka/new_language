@@ -727,6 +727,8 @@ const CB_TEXT_ALLOC: usize = RT_BASE + 26; // 実行時の表
 const CB_OBJ_MALLOC: usize = RT_BASE + 27; // 実行時の表
 /// データの欄（関数の番地・3-23 の ⅰ）: 箱を放す関数（`mi_free`）か空。`ar_init_runtime` が `@_rt_free` へ写す
 const CB_OBJ_FREE: usize = RT_BASE + 28; // 実行時の表
+/// () → 組み込みの `list` の型の記述の番地（3-23 の ⅴ）。`ar_init_runtime` が 1 度だけ呼んで `@_rt_list_desc` へ書く
+const CB_LIST_DESC: usize = RT_BASE + 29; // 実行時の表
 /// `for x in <list[クラス]>` を要素を積まずに回る入口（object_memory_plan.md 3-1 の ⅱ の ⑤・`iter_begin_pinned`）
 const CB_ITER_BEGIN_PINNED: usize = 130;
 const CB_MAKE_SEQ_OF:       usize = 131;
@@ -985,6 +987,7 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_STR_LIT_INTO     => ("void",   "ptr, ptr, ptr, i32"),
         CB_TAGGED_OF        => ("i32",    "ptr, i32, ptr, i32, i32"),
         CB_TEXT_ALLOC       => ("ptr",    "i64"),
+        CB_LIST_DESC        => ("i64",    ""),
         CB_END_HANDLING     => ("void",   ""),
         CB_PENDING_FLAG     => ("ptr",    ""),
         CB_CALL_METHOD_FAST_LIT => ("i64", "i32, i64, ptr, i32, i32, i32"),
@@ -1007,7 +1010,7 @@ fn module_header() -> &'static str {
 
 ; ArRuntime: 27 fields (the runtime table, object_memory_plan.md D-18 / 3-18: what can be served without the interpreter;
 ; fields 13, 14 and 22 are data pointers)
-%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
+%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
 
 @RT = internal global ptr null
 
@@ -1047,6 +1050,9 @@ define void @ar_init(ptr %cb) {
 ; 直接呼ぶ（`text_ops` の `@_ar_text_new` / `@_ar_text_drop`）。空なら表の欄で作り・放す
 @_rt_malloc = internal global ptr null, align 8
 @_rt_free = internal global ptr null, align 8
+; 組み込みの `list` の型の記述の番地（実行時の欄 29 を 1 度だけ呼んだ結果・object_memory_plan.md 3-23 の ⅴ）。生成コードが数の `list` の
+; 塊を作るときに語 1 へ書く（`heap_ops` の `@_ar_list_new`）
+@_rt_list_desc = internal global i64 0, align 8
 
 define void @ar_init_runtime(ptr %rt) {
   store ptr %rt, ptr @RT
@@ -1065,6 +1071,10 @@ define void @ar_init_runtime(ptr %rt) {
   %ofa = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 28
   %of = load ptr, ptr %ofa
   store ptr %of, ptr @_rt_free, align 8
+  %lda = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 29
+  %ldf = load ptr, ptr %lda
+  %ld = call i64 %ldf()
+  store i64 %ld, ptr @_rt_list_desc, align 8
   ret void
 }
 

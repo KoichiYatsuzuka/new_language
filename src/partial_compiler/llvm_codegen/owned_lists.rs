@@ -286,7 +286,8 @@ impl<'a> GenCtx<'a> {
             })
             .collect();
         let cap = vals.len().max(4);
-        let blk = self.call_cb(CB_ALLOC_LIST, &[format!("i32 {}", kind.get() as u8), format!("i64 {cap}")]);
+        // 数の並びは生成コードの `@_ar_list_new` が exe の確保の関数で作る（3-23 の ⅴ）
+        let blk = self.call_list_new(kind.get(), cap);
         let l = AddrList { al: String::new(), elem, param: None, passed: false, obj };
         let al = self.new_owned_slot(name, ObjTy::List(l.elem_type()));
         self.ec(&format!("store ptr {blk}, ptr {al}"));
