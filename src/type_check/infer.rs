@@ -323,7 +323,9 @@ impl TypeChecker {
                     //      let x: int = wrong                       # int 変数に関数が入る
                     //      let f: function[int]->int = takes_str    # シグネチャ違いが通る
                     //    が黙って通っていた。引数・戻り値は `fn_sigs` に揃っている。
-                    .or_else(|| self.fn_value_type(name.as_str()));
+                    .or_else(|| self.fn_value_type(name.as_str()))
+                    // CLI の引数の `args`（エントリのファイルだけ・open_bugs.md の #30）
+                    .or_else(|| self.cli_args_type(name));
 
                 // `from h import[cpp-dll] f` した、今の Arrow から呼べない C の関数（1-2）。
                 self.check_ffi_unsupported_use(name, name, None);

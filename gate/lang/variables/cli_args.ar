@@ -1,0 +1,25 @@
+# cli_args.ar — CLI の引数の大域変数 `args`（`arrow f.ar --key value`・open_bugs.md の #30）
+#
+# 対になる禁止の形: cli_args_error.ar
+#
+# ⚠ 以前は型検査が `args` を知らず、`args["key"]` が `name 'args' is not defined` の静的な誤りで実行できなかった（実行時は
+#   エントリのファイルの最上位に `dict[str, str]` を置いていた）。今は型検査も、エントリのファイルの中のどのスコープにも無い
+#   `args` を `dict[str, str]` として読む。
+# ⚠ ゲートは引数を渡さずに走らせるので、ここでの `args` は空の dict（`--key value` を渡した形は手で確かめた）。
+
+from ...lib.check import check_eq
+
+check_eq(len(args), 0, "no CLI arguments: an empty dict")
+check_eq("key" in args, False, "membership")
+check_eq(args.get("key", "default"), "default", "get with a default")
+
+fn read_flag(let name: str) -> str:
+    return args.get(name, "unset")
+
+check_eq(read_flag("verbose"), "unset", "read inside a function")
+
+# 仮引数は大域の `args` を隠せる（ほかの大域の変数と同じ）
+fn count(let args: list[int]) -> int:
+    return len(args)
+
+check_eq(count([1, 2, 3]), 3, "a parameter named args")

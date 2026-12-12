@@ -46,6 +46,7 @@ impl TypeChecker {
         let forward_ref = self.state.in_deferred_body()
             && self.module_toplevel.last().is_some_and(|t| t.contains(name));
         if forward_ref
+            || self.cli_args_type(name).is_some()
             || crate::type_check::names::is_runtime_builtin_name(name)
             || name == "Self"
             // `case _:` の `_`（どれにも当たる腕）。束縛ではないので宣言の集合には入らない。
@@ -63,6 +64,18 @@ impl TypeChecker {
             span: None,
         });
         false
+    }
+
+    /// CLI の引数の大域変数 `args`（`arrow f.ar --key value`）なら、その型 `dict[str, str]`（open_bugs.md の #30）。
+    ///
+    /// 実行時は**エントリのファイルの最上位**に `let args` を置く（`Interpreter::set_cli_args`・引数が無ければ空の dict）ので、
+    /// エントリのファイルの文脈（import したモジュールの本体の中でない）で、どのスコープにも無い `args` だけがこれになる。
+    /// 利用者が同じ名前を束縛すれば（`let args = ..`・仮引数の `args`）そちらが勝つ（スコープを先に引く）。
+    /// ⚠ 以前は型検査が知らず、`args["key"]` が `name 'args' is not defined` の静的な誤りで実行できなかった。
+    /// ⚠ スコープに宣言しないのは、宣言すると利用者の `let args = ..` が「もう宣言してある」の誤りになるため。
+    pub(in crate::type_check) fn cli_args_type(&self, name: &str) -> Option<InferredType> {
+        (name == "args" && self.module_toplevel.len() == 1)
+            .then(|| InferredType::DictOf(Box::new(InferredType::Str), Box::new(InferredType::Str)))
     }
 
     /// 同じ文で、同じ名前の「見えない名前」の誤りをもう出したか（name_scope_plan.md の 1-4・R-2）。

@@ -92,7 +92,7 @@ arrow <file.ar> --key value --flag     # スクリプトに引数を渡す
 
 - `--key value` で渡した値は、スクリプトの中で大域変数 **`args`**（`dict[str, str]`）として読めます
   （`args["key"]` は `"value"`）。値を付けない `--flag` は `"true"` になります。
-  ⚠ 今は型検査が `args` を知らず、読むと静的な誤り `name 'args' is not defined` になります
-  （[open_bugs.md](../../implementation_plans/open_bugs.md) の #30）。
+  引数が無ければ空の dict です。`args` は実行したファイル（エントリ）の大域の変数で、import したモジュールの中からは
+  読めません。大域の変数なので、同じ名前の変数は宣言できません（`VariableRedeclaration`。仮引数の名前には使えます）。
 - `--vm=...` は廃止しました（実行は VM だけ）。渡すと警告を出して無視します。
 - 開発中は `cargo run -- <file.ar>` などで同じオプションを使います。

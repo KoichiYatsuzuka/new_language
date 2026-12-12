@@ -1,0 +1,15 @@
+# cli_args_error.ar — CLI の引数の `args` は大域の変数なので、同じ名前を宣言し直せない（open_bugs.md の #30）
+#
+# 対になる正常系: cli_args.ar
+#
+# ⚠ 実行時もエントリのファイルの最上位に `args` があり、最上位の `let args = ..` は `NameError: variable 'args' is already
+#   declared` だった（以前は型検査が `args` を知らず、静的には通っていた）。関数の中の `let args` も、ほかの大域の変数を
+#   隠す宣言と同じく静的な誤り。型は `dict[str, str]`。
+
+let n: int = args["k"]   # expect: static VarTypeMismatch
+
+fn f() -> int:
+    let args = 5   # expect: static VariableRedeclaration
+    return args
+
+let args = [1, 2]   # expect: static VariableRedeclaration
