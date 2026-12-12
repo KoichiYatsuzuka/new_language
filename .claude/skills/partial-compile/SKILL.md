@@ -1111,6 +1111,10 @@ to entry 26 `TEXT_ALLOC` when the pointer is null or the allocation fails. Relea
 `@_ar_concat_into`) calls `@_ar_text_drop(box)`: a word of exactly 1 (last reference, not shared) is freed with `@_rt_free`, anything else
 goes to entry 5 `OBJ_RC_SLOW`. The exe's boxes come from the same `mi_malloc` (`alloc.rs`), so either side may free the other's boxes.
 ⚠ The process heap (`HeapAlloc`, the first form of option 2) was measured and dropped: compiled k5 took 2.1× as long.
+Instances made from a descriptor (3-23 ⅱ, `heap_ops.rs`, `GenCtx::call_inst_new`) call `@_ar_inst_new(desc, checked, mut_bits, words,
+slots, ext, flags, descs)` instead of runtime entry 15: when the site's checked cell holds the descriptor and no error is pending, it takes
+[ext words][prefix][block] from `@_rt_malloc` and writes what `InstanceData::new_from_desc` writes (prefix offsets from
+`value::prefix_layout`); a null allocator or failed allocation goes to entry 15, a miss returns null (the caller falls back to field 143).
 
 **Runtime data fields copied at load (3-22 ⅱ, `RT_DATA_GLOBALS`).** `ar_init_runtime` copies the addresses in runtime entries 13
 (live tasks), 14 (`__copy__` flag) and 22 (private/protected flag) into module globals `@_rt_live_tasks` / `@_rt_copy_hooks` /

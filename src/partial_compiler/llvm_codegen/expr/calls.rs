@@ -164,13 +164,13 @@ impl<'a> GenCtx<'a> {
     /// （[`Self::emit_direct_construct`] と同じ）。
     /// 合成した `__init__` で作るインスタンスを、格納する前の状態で持っている番地として作る（`CB_ALLOC_INSTANCE` の引数 `args`: セル・
     /// 照合のセル・名前・長さ・表・順・数）。結果は塊の番地か null（外れ: 呼ぶ側は今までの道へ）。
-    /// クラスの記述を DLL に出し（3-19 の ⅲ）既定値の無いクラスなら、先に実行時の表の `CB_ALLOC_INSTANCE_DESC` で記述だけから作り
+    /// クラスの記述を DLL に出し（3-19 の ⅲ）既定値の無いクラスなら、先に `@_ar_inst_new`（`heap_ops`・3-23 の ⅱ）で記述だけから作り
     /// （照合のセルがその記述を覚えていれば・3-19 の ⅳ）、作れなければ `CB_ALLOC_INSTANCE`（箇所のクラスを確かめてセルに覚える）。
     /// 可変の印の bit は、合成した `__init__` の格納の順の欄のうち `mut` の欄（`new_direct_instance` の計画と同じ: 照合が確かめる）。
     fn emit_alloc_instance(&mut self, class: &str, args: &[String]) -> String {
         use crate::interpreter::value::DESC_NO_DEFAULTS;
-        let fast = self.class_desc_global(class).filter(|(_, d)| d.flags & DESC_NO_DEFAULTS != 0).map(|(g, _)| g);
-        let Some(g) = fast else { return self.call_cb(CB_ALLOC_INSTANCE, args) };
+        let fast = self.class_desc_global(class).filter(|(_, d)| d.flags & DESC_NO_DEFAULTS != 0).map(|(g, d)| (g, d.clone()));
+        let Some((g, d)) = fast else { return self.call_cb(CB_ALLOC_INSTANCE, args) };
         let mut_bits: u64 = match self.slot_classes.get(class) {
             Some(sc) => sc
                 .auto_init
@@ -180,7 +180,8 @@ impl<'a> GenCtx<'a> {
                 .fold(0, |b, &i| b | 1u64 << i),
             None => 0,
         };
-        let p1 = self.call_cb(CB_ALLOC_INSTANCE_DESC, &[format!("ptr @{g}"), args[1].clone(), format!("i64 {}", mut_bits as i64)]);
+        // 記述だけで作るのは生成コード（`heap_ops` の `@_ar_inst_new`・exe の確保の関数を直接呼ぶ・3-23 の ⅱ）
+        let p1 = self.call_inst_new(&g, &d, &args[1], mut_bits);
         let miss = self.fresh_reg();
         self.ec(&format!("{miss} = icmp eq ptr {p1}, null"));
         let from = self.cur_blk.clone();

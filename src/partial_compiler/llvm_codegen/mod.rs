@@ -2915,14 +2915,17 @@ fn generate_llvm_module_with(
     module.push_str(&ctx.str_globals);
     module.push_str(&class_descs);
     module.push_str(&ctx.fn_defs);
+    // 確保と解放の関数（3-23）は `str` の箱を放す `@_ar_text_drop`（`text_ops`）を使うので、先に求める
+    let heap_fns = heap_ops::heap_helpers(&ctx.fn_defs);
     // 文字列の操作の関数（3-22）は `@_ar_int_len` を使うので、数える関数の要否はそれも含めて決める
-    let text_fns = text_ops::text_helpers(&ctx.fn_defs);
+    let text_fns = text_ops::text_helpers(&format!("{}{heap_fns}", ctx.fn_defs));
     if text_fns.is_empty() {
         module.push_str(&len_variant::len_helpers(&ctx.fn_defs));
     } else {
         module.push_str(&len_variant::len_helpers(&format!("{}{text_fns}", ctx.fn_defs)));
         module.push_str(&text_fns);
     }
+    module.push_str(&heap_fns);
     module.push_str(&coll_inline::coll_helpers(&ctx.fn_defs));
     module.push_str(&self_rewind::rewind_helpers(&ctx.fn_defs));
 
@@ -2945,6 +2948,7 @@ mod context;
 mod lift;
 mod len_variant;
 mod text_ops;
+mod heap_ops;
 mod spec;
 mod coll_inline;
 mod dict_inline;

@@ -4354,7 +4354,7 @@ fn put(mut s: Slot, let k: int) -> None:
 }
 
 /// 札つきの欄へ作りたてのインスタンスと連結の `str` を番地のまま移す（object_memory_plan.md 3-21 の ⅸ・`tagged_stores.rs`）: 生成は
-/// アリーナに積まず（`CB_ALLOC_INSTANCE_DESC`）、連結は一時の置き場へ（`CB_STR_CONCAT_INTO`）。札 `INST` と `STR` を書き、前の値は
+/// アリーナに積まず（`@_ar_inst_new`・もとは `CB_ALLOC_INSTANCE_DESC`）、連結は一時の置き場へ（`CB_STR_CONCAT_INTO`）。札 `INST` と `STR` を書き、前の値は
 /// `CB_DROP_TAGGED` で捨て、今までの格納（`CB_ASSIGN_ATTR_FRESH`）は外れた道だけ（各 1 箇所）。
 #[test]
 fn objects_are_moved_into_tagged_fields_by_address() {
@@ -4380,8 +4380,9 @@ fn link(mut n: Node, let k: int) -> None:
     assert_eq!(calls(super::CB_DROP_TAGGED), 2, "{text}");
     assert_eq!(calls(super::CB_ASSIGN_ATTR_FRESH), 2, "{text}");
     assert_eq!(text.matches("call void @_ar_concat_into(").count(), 1, "{text}");
-    // 生成は番地で（`CB_ALLOC_INSTANCE_DESC`）。`CB_CONSTRUCT_ARGS` は番地で作れなかったときの生成の道だけ
-    assert_eq!((calls(super::CB_ALLOC_INSTANCE_DESC), calls(super::CB_CONSTRUCT_ARGS)), (1, 1), "{text}");
+    // 生成は番地で（`@_ar_inst_new`・3-23 の ⅱ）。`CB_CONSTRUCT_ARGS` は番地で作れなかったときの生成の道だけ
+    assert_eq!((text.matches("call ptr @_ar_inst_new(").count(), calls(super::CB_CONSTRUCT_ARGS)), (1, 1), "{text}");
+    assert_eq!(calls(super::CB_ALLOC_INSTANCE_DESC), 0, "{text}");
     assert_eq!((calls(super::CB_NEW_INSTANCE), calls(super::CB_STR_CONCAT)), (0, 0), "{text}");
     use crate::interpreter::value::tagged_tag as tag;
     for t in [tag::INST, tag::STR] {
@@ -4572,6 +4573,42 @@ fn tag(let n: int) -> int:
     let rc_rows = body.iter().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, n)| n == Some(super::CB_OBJ_RC_SLOW))).count();
     assert_eq!(rc_rows, 0, "{}", body.join("\n"));
     assert!(body.iter().any(|l| l.contains("call void @_ar_text_drop(")), "{}", body.join("\n"));
+}
+
+/// 既定値の無いクラスの生成は、生成コードの `@_ar_inst_new` が exe の確保の関数（`@_rt_malloc`）を直接呼んで記述だけから作る
+/// （`InstanceData::new_from_desc` と同じ塊・接頭部は `prefix_layout` の位置）。表の欄 15 は関数が空か確保できないときだけ
+/// （object_memory_plan.md D-25・3-23 の ⅱ）。
+#[test]
+fn instances_from_descriptors_use_the_exe_allocator() {
+    use crate::interpreter::value::{block, prefix_layout};
+    let src = "\
+class P:
+    mut x: float
+    let name: str
+
+fn make(let k: int) -> float:
+    let p = P(1.5, \"a\" + str(k))
+    return p.x
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let site = ir.lines().find(|l| l.contains("call ptr @_ar_inst_new(")).unwrap_or_else(|| panic!("{ir}"));
+    // 記述・照合のセル・可変の印（欄 0 の `mut x`）・語の数・欄の数・bit の並び・flags・欄の並び
+    let words = block::HEAD_WORDS + 2;
+    assert!(site.contains(&format!("i64 1, i64 {words}, i64 2, i64 1, i64 0, ptr @_cds")), "{site}");
+    let mut lines = ir.lines().skip_while(|l| !l.starts_with("define internal ptr @_ar_inst_new("));
+    let helper: Vec<&str> = std::iter::once(lines.next().unwrap_or_else(|| panic!("{ir}"))).chain(lines.take_while(|l| *l != "}")).collect();
+    let text = helper.join("\n");
+    assert!(text.contains("load ptr, ptr @_rt_malloc"), "{text}");
+    let fields: Vec<usize> = helper.iter().filter_map(|l| super::cb_field_of_gep(l).and_then(|(_, n)| n)).collect();
+    assert_eq!(fields, vec![super::CB_ALLOC_INSTANCE_DESC], "{text}");
+    for off in [prefix_layout::CLASS, prefix_layout::BLOCK, prefix_layout::SIZES, prefix_layout::DESCS] {
+        assert!(text.contains(&format!("ptr %pre, i64 {off}")), "prefix offset {off}: {text}");
+    }
+    assert!(text.contains(&format!("ptr %pre, i64 {}", prefix_layout::BYTES)), "{text}");
 }
 
 /// 実行時の表のデータの欄（タスクの数・`__copy__` の印・private / protected の印）は、`ar_init_runtime` が 1 度だけ表から大域へ写し、
