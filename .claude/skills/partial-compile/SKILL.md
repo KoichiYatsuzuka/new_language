@@ -1104,6 +1104,10 @@ head box) and releases the old value (`OBJ_RC_SLOW` for the last reference). Pen
 capacities over 4 GiB fall back to runtime entry 9 `STR_CONCAT_INTO`. Allocation and freeing stay in the runtime table (the exe's
 allocator, `obj_census`).
 
+**Runtime data fields copied at load (3-22 ⅱ, `RT_DATA_GLOBALS`).** `ar_init_runtime` copies the addresses in runtime entries 13
+(live tasks), 14 (`__copy__` flag) and 22 (private/protected flag) into module globals `@_rt_live_tasks` / `@_rt_copy_hooks` /
+`@_rt_restricted`; `GenCtx::load_cb_data` reads through them, so bodies never index the table for data.
+
 **Constructions appended by address (3-10 ⅴ, `expr/methods.rs`).** `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))` where the
 receiver's static type is `list[C]` (`NamedInstance` equal to the constructed class, `C` not in `copy_hook_classes`; `f` in `owned_ret_fns`
 with class `C`) — `mark_owned_append` marks the argument call before `gen_call` evaluates it, and `gen_call` keeps the result out of

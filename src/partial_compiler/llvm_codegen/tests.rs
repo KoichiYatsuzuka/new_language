@@ -4271,16 +4271,12 @@ fn fill(mut b: Box) -> None:
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
-    // `generate_llvm_module` は実行時の表の行を通し番号の `%ArCallbacks` に読み替える（`flat_cb_ir`）ので、表は `@RT` で見分ける
-    let gep = "getelementptr inbounds %ArCallbacks, ptr %_r";
-    let lines: Vec<&str> = ir.lines().collect();
-    let flag_at = lines
-        .iter()
-        .position(|l| l.contains(gep) && l.ends_with(&format!("i32 {}", super::CB_RESTRICTED_MEMBERS)))
-        .unwrap_or_else(|| panic!("{ir}"));
+    // 番地は `ar_init_runtime` が実行時の表の欄 22 から写した大域から読む（3-22 の ⅱ・本体は表を引かない）
     assert!(super::CB_RESTRICTED_MEMBERS >= super::RT_BASE);
-    assert!(lines[flag_at - 1].ends_with("= load ptr, ptr @RT"), "{ir}");
-    assert!(!lines.iter().any(|l| l.contains(gep) && l.ends_with("i32 129")), "{ir}");
+    assert!(ir.contains("= load ptr, ptr @_rt_restricted, align 8"), "{ir}");
+    let gep = "getelementptr inbounds %ArCallbacks, ptr %_r";
+    assert!(!ir.lines().any(|l| l.contains(gep) && l.ends_with("i32 129")), "{ir}");
+    assert!(!ir.lines().any(|l| l.contains(gep) && l.ends_with(&format!("i32 {}", super::CB_RESTRICTED_MEMBERS))), "{ir}");
 }
 
 /// `len(x)` は、`x` のクラスがコンパイルした `let self` の `__len__` を直接呼び、`CB_LEN` を呼ばない。`mut self` の `__len__` は
@@ -4524,7 +4520,8 @@ fn build(let n: int) -> str:
     let mut fields: Vec<usize> = helper.iter().filter_map(|l| super::cb_field_of_gep(l).and_then(|(_, n)| n)).collect();
     fields.sort_unstable();
     // 誤りの印は `@_pf_get` が引く（この関数の中には無い）
-    let mut want = vec![super::CB_LIVE_TASKS, super::CB_TEXT_ALLOC, super::CB_OBJ_RC_SLOW, super::CB_OBJ_RC_SLOW, super::CB_STR_CONCAT_INTO];
+    // タスクの数は `ar_init_runtime` が写した番地から読む（3-22 の ⅱ）
+    let mut want = vec![super::CB_TEXT_ALLOC, super::CB_OBJ_RC_SLOW, super::CB_OBJ_RC_SLOW, super::CB_STR_CONCAT_INTO];
     want.sort_unstable();
     assert_eq!(fields, want, "{}", helper.join("\n"));
     assert!(ir.contains("define internal i64 @_ar_int_len(") && ir.contains("define internal i64 @_ar_int_write("), "{ir}");
@@ -4535,4 +4532,48 @@ fn build(let n: int) -> str:
 
     let plain = ir_of("fn twice(let n: int) -> int:\n    return n * 2\n");
     assert!(!plain.contains("@_ar_concat_into") && !plain.contains("@llvm.memcpy"), "{plain}");
+}
+
+/// 実行時の表のデータの欄（タスクの数・`__copy__` の印・private / protected の印）は、`ar_init_runtime` が 1 度だけ表から大域へ写し、
+/// 本体はその大域から読む（object_memory_plan.md 3-22 の ⅱ）。写す行の欄の番号は `RT_DATA_GLOBALS` と同じ。
+#[test]
+fn data_fields_are_copied_at_init() {
+    let header = super::module_header();
+    let init = &header[header.find("define void @ar_init_runtime(").expect("ar_init_runtime")..];
+    let init: Vec<&str> = init.lines().take_while(|l| *l != "}").collect();
+    for (field, global) in super::RT_DATA_GLOBALS {
+        let at = init
+            .iter()
+            .position(|l| l.ends_with(&format!("getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 {}", field - super::RT_BASE)))
+            .unwrap_or_else(|| panic!("field {field} is copied: {init:?}"));
+        assert!(init[at + 2].trim().starts_with("store ptr ") && init[at + 2].contains(&format!("ptr {global},")), "{init:?}");
+        assert!(header.contains(&format!("{global} = internal global ptr null")), "{global}");
+    }
+    let src = "\
+class V:
+    mut x: float
+
+    fn __copy__(let self) -> V:
+        return V(self.x)
+
+class H:
+    mut v: V
+
+    fn put(mut self, let v: V) -> None:
+        self.v = v
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    for (field, _) in super::RT_DATA_GLOBALS {
+        let body_reads = ir
+            .split("\ndefine ")
+            .filter(|f| !f.lines().next().is_some_and(|l| l.contains("@ar_init_runtime(")))
+            .flat_map(|f| f.lines())
+            .filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {field}")))
+            .count();
+        assert_eq!(body_reads, 0, "field {field}:\n{ir}");
+    }
 }

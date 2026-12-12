@@ -9,7 +9,7 @@
 //   - `@_ar_int_write(ptr 先, i64 数) -> i64`: `str(数)` の文字を先へ書き、書いた長さを返す
 // - [`GenCtx::call_concat_into`]: 連結の呼び出しを出す（ハンドルの部分があれば今までのコールバック `CB_STR_CONCAT_INTO_H`）
 
-use super::{cb_gep, GenCtx, CB_LIVE_TASKS, CB_OBJ_RC_SLOW, CB_STR_CONCAT_INTO, CB_STR_CONCAT_INTO_H, CB_TEXT_ALLOC};
+use super::{cb_gep, GenCtx, CB_OBJ_RC_SLOW, CB_STR_CONCAT_INTO, CB_STR_CONCAT_INTO_H, CB_TEXT_ALLOC};
 use crate::interpreter::value::owned_addr::HeapKind;
 
 impl<'a> GenCtx<'a> {
@@ -30,7 +30,7 @@ impl<'a> GenCtx<'a> {
     }
 }
 
-/// 実行時の表の欄 `field` の番地を `reg` に引く 3 行（`%rt` を使う関数の中で使う）。
+/// 実行時の表の欄 `field` の番地を `reg` に引く 2 行（`%rt` を使う関数の中で使う）。
 fn rt_field(reg: &str, field: usize) -> String {
     let (table_ty, _, idx) = cb_gep(field);
     format!("  {reg}a = getelementptr inbounds {table_ty}, ptr %rt, i32 0, i32 {idx}\n  {reg} = load ptr, ptr {reg}a\n")
@@ -38,6 +38,8 @@ fn rt_field(reg: &str, field: usize) -> String {
 
 /// 本体 `fn_defs` が使う、文字列の操作の内部の関数の定義（使わなければ空）。`@_ar_int_len`（`len_variant::len_helpers`）を使うので、
 /// 呼ぶ側はこの文字列も含めて `len_helpers` に渡すこと。
+///
+/// タスクの数は `ar_init_runtime` が写した番地（`@_rt_live_tasks`・3-22 の ⅱ）から読む。
 ///
 /// `@_ar_concat_into` の規則（`ar_str_concat_into` / `SharedText::join_as` と同じ・3-13 の ⅴ）:
 /// - 誤りが積まれていれば何もしない
@@ -56,7 +58,6 @@ pub(super) fn text_helpers(fn_defs: &str) -> String {
     debug_assert_eq!(HeapKind::Str.rc_mask(), u64::MAX, "a string's reference count word has no other bits");
     let str_kind = HeapKind::Str.code();
     let max_capacity = u32::MAX;
-    let live_tasks = rt_field("%ltp", CB_LIVE_TASKS);
     let alloc = rt_field("%af", CB_TEXT_ALLOC);
     let rc_share = rt_field("%rsf", CB_OBJ_RC_SLOW);
     let rc_rel = rt_field("%rrf", CB_OBJ_RC_SLOW);
@@ -224,7 +225,8 @@ grow_chk2:
   %can = and i1 %only, %fits
   br i1 %can, label %grow_chk3, label %fresh
 grow_chk3:
-{live_tasks}  %lt = load atomic i64, ptr %ltp monotonic, align 8
+  %ltp = load ptr, ptr @_rt_live_tasks, align 8
+  %lt = load atomic i64, ptr %ltp monotonic, align 8
   %nolt = icmp eq i64 %lt, 0
   br i1 %nolt, label %grow, label %fresh
 grow:

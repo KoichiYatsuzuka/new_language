@@ -468,6 +468,11 @@ pub(super) fn flat_cb_ir(ir: &str) -> String {
 /// 欄の通し番号の数（両方の表の欄の数の和）。`AR_CB_COUNT` の回数の表の長さ（`cb_census::cb_count_instrument` / `crate::cb_count`）。
 pub(crate) const CB_COUNT_LEN: usize = RT_BASE + crate::arc_format::RUNTIME_TABLE_LEN as usize;
 
+/// 実行時の表のデータの欄と、`ar_init_runtime` がその番地を写しておくモジュールの大域（`module_header`・3-22 の ⅱ）。
+/// ⚠ 欄を足すときは `module_header` の `ar_init_runtime` にも写す行を足す（`data_fields_are_copied_at_init` が照らす）。
+pub(super) const RT_DATA_GLOBALS: [(usize, &str); 3] =
+    [(CB_LIVE_TASKS, "@_rt_live_tasks"), (CB_COPY_HOOKS, "@_rt_copy_hooks"), (CB_RESTRICTED_MEMBERS, "@_rt_restricted")];
+
 /// 欄 `field` を引く `getelementptr` の (表の型, 表の番地の大域, 表の中の位置)。
 pub(super) fn cb_gep(field: usize) -> (&'static str, &'static str, usize) {
     if field >= RT_BASE {
@@ -1024,8 +1029,23 @@ define void @ar_init(ptr %cb) {
   ret void
 }
 
+; 実行時の表のデータの欄（13 タスクの数・14 `__copy__` の印・22 private / protected の印）の番地。どれもプロセスで 1 つの大域なので、
+; `ar_init_runtime` が 1 度だけ表から写し、本体は表を引かずに読む（`GenCtx::load_cb_data`・object_memory_plan.md 3-22 の ⅱ）
+@_rt_live_tasks = internal global ptr null, align 8
+@_rt_copy_hooks = internal global ptr null, align 8
+@_rt_restricted = internal global ptr null, align 8
+
 define void @ar_init_runtime(ptr %rt) {
   store ptr %rt, ptr @RT
+  %lta = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 13
+  %lt = load ptr, ptr %lta
+  store ptr %lt, ptr @_rt_live_tasks, align 8
+  %cha = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 14
+  %ch = load ptr, ptr %cha
+  store ptr %ch, ptr @_rt_copy_hooks, align 8
+  %rma = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 22
+  %rm = load ptr, ptr %rma
+  store ptr %rm, ptr @_rt_restricted, align 8
   ret void
 }
 

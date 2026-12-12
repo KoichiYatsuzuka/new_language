@@ -555,15 +555,21 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// コールバックの表の欄 `field` にあるデータの番地から、型 `ty` の値を原子的に読む（7-7・`CB_LIVE_TASKS` など）。
+    /// コールバックの表の欄 `field` にあるデータの番地から、型 `ty` の値を原子的に読む（7-7・`CB_LIVE_TASKS` など）。番地は
+    /// `ar_init_runtime` が写したモジュールの大域から読み、表は引かない（[`super::RT_DATA_GLOBALS`]・object_memory_plan.md 3-22 の ⅱ）。
     pub(super) fn load_cb_data(&mut self, ty: &str, field: usize) -> String {
-        let (table_ty, table, idx) = super::cb_gep(field);
-        let cb = self.fresh_reg();
-        self.ec(&format!("{cb} = load ptr, ptr {table}"));
-        let fp = self.fresh_reg();
-        self.ec(&format!("{fp} = getelementptr inbounds {table_ty}, ptr {cb}, i32 0, i32 {idx}"));
         let p = self.fresh_reg();
-        self.ec(&format!("{p} = load ptr, ptr {fp}"));
+        match super::RT_DATA_GLOBALS.iter().find(|(f, _)| *f == field) {
+            Some((_, global)) => self.ec(&format!("{p} = load ptr, ptr {global}, align 8")),
+            None => {
+                let (table_ty, table, idx) = super::cb_gep(field);
+                let cb = self.fresh_reg();
+                self.ec(&format!("{cb} = load ptr, ptr {table}"));
+                let fp = self.fresh_reg();
+                self.ec(&format!("{fp} = getelementptr inbounds {table_ty}, ptr {cb}, i32 0, i32 {idx}"));
+                self.ec(&format!("{p} = load ptr, ptr {fp}"));
+            }
+        }
         let v = self.fresh_reg();
         let align = if ty == "i64" { 8 } else { 1 };
         self.ec(&format!("{v} = load atomic {ty}, ptr {p} monotonic, align {align}"));
