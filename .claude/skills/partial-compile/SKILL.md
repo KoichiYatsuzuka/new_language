@@ -1101,8 +1101,16 @@ of runtime entry 9: it counts the lengths (`@_ar_int_len`), grows the box in pla
 count is 1, no task is live and the spare capacity is enough, and otherwise writes a new box from runtime entry 26
 `TEXT_ALLOC(capacity)` (spare room by `roomy_capacity` when the first part is a `str`, exact otherwise; a zero-length addition shares the
 head box) and releases the old value (`OBJ_RC_SLOW` for the last reference). Pending errors, `float` / handle parts, empty boxes and
-capacities over 4 GiB fall back to runtime entry 9 `STR_CONCAT_INTO`. Allocation and freeing stay in the runtime table (the exe's
-allocator, `obj_census`).
+capacities over 4 GiB fall back to runtime entry 9 `STR_CONCAT_INTO`. Boxes are made and freed by `@_ar_text_new` / `@_ar_text_drop`
+(3-23 ⅰ, below).
+
+**Boxes allocated with the exe's mimalloc directly (3-23 ⅰ, D-25, `text_ops.rs`).** Runtime entries 27 / 28 hold the exe's `mi_malloc` /
+`mi_free` (`alloc::OBJ_ALLOC_FNS`; null in debug and `obj_census` builds, where `POISON_ON` needs the Rust path). `ar_init_runtime` copies
+them into `@_rt_malloc` / `@_rt_free`. `@_ar_text_new(cap)` calls `@_rt_malloc` and writes the head (refs 1, used 0, capacity), falling back
+to entry 26 `TEXT_ALLOC` when the pointer is null or the allocation fails. Releasing a `str` box on the slow path of `GenCtx::emit_rc` (and in
+`@_ar_concat_into`) calls `@_ar_text_drop(box)`: a word of exactly 1 (last reference, not shared) is freed with `@_rt_free`, anything else
+goes to entry 5 `OBJ_RC_SLOW`. The exe's boxes come from the same `mi_malloc` (`alloc.rs`), so either side may free the other's boxes.
+⚠ The process heap (`HeapAlloc`, the first form of option 2) was measured and dropped: compiled k5 took 2.1× as long.
 
 **Runtime data fields copied at load (3-22 ⅱ, `RT_DATA_GLOBALS`).** `ar_init_runtime` copies the addresses in runtime entries 13
 (live tasks), 14 (`__copy__` flag) and 22 (private/protected flag) into module globals `@_rt_live_tasks` / `@_rt_copy_hooks` /

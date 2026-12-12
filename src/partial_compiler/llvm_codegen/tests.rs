@@ -4520,10 +4520,13 @@ fn build(let n: int) -> str:
     let mut fields: Vec<usize> = helper.iter().filter_map(|l| super::cb_field_of_gep(l).and_then(|(_, n)| n)).collect();
     fields.sort_unstable();
     // 誤りの印は `@_pf_get` が引く（この関数の中には無い）
-    // タスクの数は `ar_init_runtime` が写した番地から読む（3-22 の ⅱ）
-    let mut want = vec![super::CB_TEXT_ALLOC, super::CB_OBJ_RC_SLOW, super::CB_OBJ_RC_SLOW, super::CB_STR_CONCAT_INTO];
+    // タスクの数は `ar_init_runtime` が写した番地から読む（3-22 の ⅱ）。箱の確保と最後の参照の解放は `@_ar_text_new` /
+    // `@_ar_text_drop`（3-23 の ⅰ）
+    let mut want = vec![super::CB_OBJ_RC_SLOW, super::CB_STR_CONCAT_INTO];
     want.sort_unstable();
     assert_eq!(fields, want, "{}", helper.join("\n"));
+    assert!(helper.iter().any(|l| l.contains("call ptr @_ar_text_new(")), "{}", helper.join("\n"));
+    assert!(helper.iter().any(|l| l.contains("call void @_ar_text_drop(")), "{}", helper.join("\n"));
     assert!(ir.contains("define internal i64 @_ar_int_len(") && ir.contains("define internal i64 @_ar_int_write("), "{ir}");
     let body = &ir[ir.find("@build_str(").and_then(|i| ir[..i].rfind("define ")).unwrap_or_else(|| panic!("{ir}"))..];
     let body: Vec<&str> = body.lines().take_while(|l| *l != "}").collect();
@@ -4532,6 +4535,43 @@ fn build(let n: int) -> str:
 
     let plain = ir_of("fn twice(let n: int) -> int:\n    return n * 2\n");
     assert!(!plain.contains("@_ar_concat_into") && !plain.contains("@llvm.memcpy"), "{plain}");
+}
+
+/// `str` の箱は、生成コードが `ar_init_runtime` の写した exe の確保・解放の関数（`@_rt_malloc` / `@_rt_free`）を直接呼んで作り・放す。
+/// 関数が空のビルドか、最後の参照でない（共有中など）ときだけ実行時の表（`CB_TEXT_ALLOC` / `CB_OBJ_RC_SLOW`）（object_memory_plan.md
+/// D-25・3-23 の ⅰ）。
+#[test]
+fn text_boxes_use_the_exe_allocator() {
+    let src = "\
+fn tag(let n: int) -> int:
+    mut s = \"a\"
+    s = s + str(n)
+    s = \"b\" + str(n)
+    return len(s)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let helper = |name: &str| -> Vec<String> {
+        let mut lines = ir.lines().skip_while(|l| !(l.starts_with("define ") && l.contains(&format!("@{name}("))));
+        let first = lines.next().unwrap_or_else(|| panic!("{name}:\n{ir}"));
+        std::iter::once(first).chain(lines.take_while(|l| *l != "}")).map(str::to_string).collect()
+    };
+    let new = helper("_ar_text_new");
+    assert!(new.iter().any(|l| l.contains("load ptr, ptr @_rt_malloc")), "{new:?}");
+    let fields: Vec<usize> = new.iter().filter_map(|l| super::cb_field_of_gep(l).and_then(|(_, n)| n)).collect();
+    assert_eq!(fields, vec![super::CB_TEXT_ALLOC], "{new:?}");
+    let drop = helper("_ar_text_drop");
+    assert!(drop.iter().any(|l| l.contains("load ptr, ptr @_rt_free")), "{drop:?}");
+    let fields: Vec<usize> = drop.iter().filter_map(|l| super::cb_field_of_gep(l).and_then(|(_, n)| n)).collect();
+    assert_eq!(fields, vec![super::CB_OBJ_RC_SLOW], "{drop:?}");
+    // 本体は `str` の箱を手放す遅い道で表を引かない
+    let body = helper("tag_impl");
+    let rc_rows = body.iter().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, n)| n == Some(super::CB_OBJ_RC_SLOW))).count();
+    assert_eq!(rc_rows, 0, "{}", body.join("\n"));
+    assert!(body.iter().any(|l| l.contains("call void @_ar_text_drop(")), "{}", body.join("\n"));
 }
 
 /// 実行時の表のデータの欄（タスクの数・`__copy__` の印・private / protected の印）は、`ar_init_runtime` が 1 度だけ表から大域へ写し、

@@ -470,8 +470,13 @@ pub(crate) const CB_COUNT_LEN: usize = RT_BASE + crate::arc_format::RUNTIME_TABL
 
 /// 実行時の表のデータの欄と、`ar_init_runtime` がその番地を写しておくモジュールの大域（`module_header`・3-22 の ⅱ）。
 /// ⚠ 欄を足すときは `module_header` の `ar_init_runtime` にも写す行を足す（`data_fields_are_copied_at_init` が照らす）。
-pub(super) const RT_DATA_GLOBALS: [(usize, &str); 3] =
-    [(CB_LIVE_TASKS, "@_rt_live_tasks"), (CB_COPY_HOOKS, "@_rt_copy_hooks"), (CB_RESTRICTED_MEMBERS, "@_rt_restricted")];
+pub(super) const RT_DATA_GLOBALS: [(usize, &str); 5] = [
+    (CB_LIVE_TASKS, "@_rt_live_tasks"),
+    (CB_COPY_HOOKS, "@_rt_copy_hooks"),
+    (CB_RESTRICTED_MEMBERS, "@_rt_restricted"),
+    (CB_OBJ_MALLOC, "@_rt_malloc"),
+    (CB_OBJ_FREE, "@_rt_free"),
+];
 
 /// 欄 `field` を引く `getelementptr` の (表の型, 表の番地の大域, 表の中の位置)。
 pub(super) fn cb_gep(field: usize) -> (&'static str, &'static str, usize) {
@@ -718,6 +723,10 @@ const CB_STR_LIT_INTO: usize = RT_BASE + 24; // 実行時の表
 const CB_TAGGED_OF: usize = RT_BASE + 25; // 実行時の表
 /// 空の `str` の箱を作る（生成コードの連結 `@_ar_concat_into` の確保・3-22 の ⅰ）
 const CB_TEXT_ALLOC: usize = RT_BASE + 26; // 実行時の表
+/// データの欄（関数の番地・3-23 の ⅰ）: 箱を確保する関数（exe の mimalloc の `mi_malloc`）か空。`ar_init_runtime` が `@_rt_malloc` へ写す
+const CB_OBJ_MALLOC: usize = RT_BASE + 27; // 実行時の表
+/// データの欄（関数の番地・3-23 の ⅰ）: 箱を放す関数（`mi_free`）か空。`ar_init_runtime` が `@_rt_free` へ写す
+const CB_OBJ_FREE: usize = RT_BASE + 28; // 実行時の表
 /// `for x in <list[クラス]>` を要素を積まずに回る入口（object_memory_plan.md 3-1 の ⅱ の ⑤・`iter_begin_pinned`）
 const CB_ITER_BEGIN_PINNED: usize = 130;
 const CB_MAKE_SEQ_OF:       usize = 131;
@@ -998,7 +1007,7 @@ fn module_header() -> &'static str {
 
 ; ArRuntime: 27 fields (the runtime table, object_memory_plan.md D-18 / 3-18: what can be served without the interpreter;
 ; fields 13, 14 and 22 are data pointers)
-%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
+%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
 
 @RT = internal global ptr null
 
@@ -1034,6 +1043,10 @@ define void @ar_init(ptr %cb) {
 @_rt_live_tasks = internal global ptr null, align 8
 @_rt_copy_hooks = internal global ptr null, align 8
 @_rt_restricted = internal global ptr null, align 8
+; 箱の確保と解放の関数（実行時の欄 27・28・exe の mimalloc の入口か空・object_memory_plan.md D-25・3-23 の ⅰ）。生成コードは表を通さずに
+; 直接呼ぶ（`text_ops` の `@_ar_text_new` / `@_ar_text_drop`）。空なら表の欄で作り・放す
+@_rt_malloc = internal global ptr null, align 8
+@_rt_free = internal global ptr null, align 8
 
 define void @ar_init_runtime(ptr %rt) {
   store ptr %rt, ptr @RT
@@ -1046,6 +1059,12 @@ define void @ar_init_runtime(ptr %rt) {
   %rma = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 22
   %rm = load ptr, ptr %rma
   store ptr %rm, ptr @_rt_restricted, align 8
+  %oma = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 27
+  %om = load ptr, ptr %oma
+  store ptr %om, ptr @_rt_malloc, align 8
+  %ofa = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 28
+  %of = load ptr, ptr %ofa
+  store ptr %of, ptr @_rt_free, align 8
   ret void
 }
 

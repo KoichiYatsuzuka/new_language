@@ -8,6 +8,8 @@
 //   - `@_ar_concat_write(ptr 先, ptr 部分の並び, i64 始め, i64 数)`: 部分の中身を先へ続けて書く
 //   - `@_ar_int_write(ptr 先, i64 数) -> i64`: `str(数)` の文字を先へ書き、書いた長さを返す
 //   - `@_ar_int_of_text(ptr 中身, i64 長さ) -> i64`: `int(<str>)`（`ar_int_of_text` と同じ結果・3-22 の ⅲ）
+//   - `@_ar_text_new(i64 入る長さ) -> ptr`: 空の `str` の箱（参照の数 1・書いた長さ 0）を exe の確保の関数で作る（3-23 の ⅰ）
+//   - `@_ar_text_drop(ptr 箱)`: 速い道で減らせなかった `str` の箱の参照を手放す（最後の参照なら exe の解放の関数で放す・3-23 の ⅰ）
 // - [`GenCtx::call_concat_into`]: 連結の呼び出しを出す（ハンドルの部分があれば今までのコールバック `CB_STR_CONCAT_INTO_H`）
 // - [`GenCtx::call_int_of_text`]: `int(<str>)` の呼び出しを出す
 
@@ -57,7 +59,81 @@ pub(super) fn text_helpers(fn_defs: &str) -> String {
     if fn_defs.contains("@_ar_int_of_text(") {
         out.push_str(&int_of_text_helper());
     }
+    let used = format!("{fn_defs}{out}");
+    if used.contains("@_ar_text_new(") {
+        out.push_str(&text_new_helper());
+    }
+    if used.contains("@_ar_text_drop(") {
+        out.push_str(&text_drop_helper());
+    }
     out
+}
+
+/// `@_ar_text_new`（中身が `cap` バイト入る空の `str` の箱・参照の数 1・書いた長さ 0。`SharedText::alloc_box` と同じ箱）の定義。
+/// 確保は `ar_init_runtime` が写した exe の確保の関数（`@_rt_malloc`・mimalloc の `mi_malloc`・object_memory_plan.md D-25・3-23 の ⅰ）を
+/// 直接呼ぶ。関数が空（放した塊に印を書くビルド）か確保できなければ、実行時の表の `CB_TEXT_ALLOC`（数える・確保できなければ止まる）。
+/// ⚠ `cap` は 4 GiB 未満（呼ぶ側が確かめる）。
+fn text_new_helper() -> String {
+    use crate::shared_text::{TEXT_CAPACITY_OFFSET, TEXT_DATA_OFFSET, TEXT_USED_OFFSET};
+    let alloc = rt_field("%af", CB_TEXT_ALLOC);
+    format!(
+        "
+; 空の `str` の箱を exe の確保の関数で作る（object_memory_plan.md 3-23 の ⅰ）
+define internal ptr @_ar_text_new(i64 %cap) {{
+entry:
+  %m = load ptr, ptr @_rt_malloc, align 8
+  %nom = icmp eq ptr %m, null
+  br i1 %nom, label %table, label %heap
+heap:
+  %sz = add i64 %cap, {TEXT_DATA_OFFSET}
+  %p = call ptr %m(i64 %sz)
+  %pnull = icmp eq ptr %p, null
+  br i1 %pnull, label %table, label %init
+init:
+  store i64 1, ptr %p, align 8
+  %up = getelementptr inbounds i8, ptr %p, i64 {TEXT_USED_OFFSET}
+  store i32 0, ptr %up, align 4
+  %cp = getelementptr inbounds i8, ptr %p, i64 {TEXT_CAPACITY_OFFSET}
+  %c32 = trunc i64 %cap to i32
+  store i32 %c32, ptr %cp, align 4
+  ret ptr %p
+table:
+  %rt = load ptr, ptr @RT
+{alloc}  %q = call ptr %af(i64 %cap)
+  ret ptr %q
+}}
+"
+    )
+}
+
+/// `@_ar_text_drop`（`str` の箱 `b` の参照を 1 つ手放す・`GenCtx::emit_rc` の速い道で減らせなかったとき）の定義。最後の参照
+/// （語が 1: 共有中の bit が無い）なら exe の解放の関数（`@_rt_free`・`mi_free`・3-23 の ⅰ）で放す。ほか（共有中・放した物の印・
+/// 関数が空のビルド）は実行時の表の `CB_OBJ_RC_SLOW`（Rust の参照と同じ規則）。
+fn text_drop_helper() -> String {
+    debug_assert_eq!(HeapKind::Str.rc_mask(), u64::MAX, "a string's reference count word has no other bits");
+    let rc = rt_field("%rf", CB_OBJ_RC_SLOW);
+    let str_kind = HeapKind::Str.code();
+    format!(
+        "
+; `str` の箱の参照を手放す（最後の参照なら exe の解放の関数で放す・object_memory_plan.md 3-23 の ⅰ）
+define internal void @_ar_text_drop(ptr %b) {{
+entry:
+  %w = load atomic i64, ptr %b monotonic, align 8
+  %last = icmp eq i64 %w, 1
+  %f = load ptr, ptr @_rt_free, align 8
+  %hasf = icmp ne ptr %f, null
+  %can = and i1 %last, %hasf
+  br i1 %can, label %free, label %table
+free:
+  call void %f(ptr %b)
+  ret void
+table:
+  %rt = load ptr, ptr @RT
+{rc}  call void %rf(ptr %b, i32 {str_kind}, i32 -1)
+  ret void
+}}
+"
+    )
 }
 
 /// 連結の関数（`@_ar_concat_into` とそれが使うもの）の定義。使わなければ空。
@@ -70,7 +146,7 @@ pub(super) fn text_helpers(fn_defs: &str) -> String {
 /// - 先頭が置き場そのもの（`s += ..`）なら: 足す長さ 0 は何もしない。箱を指す値が置き場だけ（参照の数 1・共有中でない）で、タスクが無く、
 ///   余白が足りれば、箱を伸ばして書き足す
 /// - ほか: 先頭が `str` なら、足す長さ 0 はその箱を共有し、ほかは書き足しの余白を持つ箱（`roomy_capacity`）、先頭が `str` でなければ
-///   ちょうどの箱（`CB_TEXT_ALLOC`）に書き、置き場の前の値を手放す（最後の参照なら `CB_OBJ_RC_SLOW` が放す）
+///   ちょうどの箱（`@_ar_text_new`）に書き、置き場の前の値を手放す（最後の参照なら `@_ar_text_drop` が放す）
 fn concat_helpers(fn_defs: &str) -> String {
     use crate::shared_text::{TEXT_CAPACITY_OFFSET, TEXT_DATA_OFFSET, TEXT_HEAD_OFFSET, TEXT_USED_OFFSET};
     if !fn_defs.contains("@_ar_concat_into(") {
@@ -81,9 +157,7 @@ fn concat_helpers(fn_defs: &str) -> String {
     debug_assert_eq!(HeapKind::Str.rc_mask(), u64::MAX, "a string's reference count word has no other bits");
     let str_kind = HeapKind::Str.code();
     let max_capacity = u32::MAX;
-    let alloc = rt_field("%af", CB_TEXT_ALLOC);
     let rc_share = rt_field("%rsf", CB_OBJ_RC_SLOW);
-    let rc_rel = rt_field("%rrf", CB_OBJ_RC_SLOW);
     let slow = rt_field("%slf", CB_STR_CONCAT_INTO);
     format!(
         "
@@ -303,7 +377,7 @@ alloc:
   %big = icmp ugt i64 %cap, {max_capacity}
   br i1 %big, label %slow, label %alloc2
 alloc2:
-{alloc}  %nb = call ptr %af(i64 %cap)
+  %nb = call ptr @_ar_text_new(i64 %cap)
   %nd = getelementptr inbounds i8, ptr %nb, i64 {TEXT_DATA_OFFSET}
   call void @_ar_concat_write(ptr %nd, ptr %parts, i64 0, i64 %n)
   %nup = getelementptr inbounds i8, ptr %nb, i64 {TEXT_USED_OFFSET}
@@ -327,7 +401,7 @@ rel_fast:
   store atomic i64 %ow1, ptr %old monotonic, align 8
   br label %done
 rel_slow:
-{rc_rel}  call void %rrf(ptr %old, i32 {str_kind}, i32 -1)
+  call void @_ar_text_drop(ptr %old)
   br label %done
 slow:
   %rts = load ptr, ptr @RT

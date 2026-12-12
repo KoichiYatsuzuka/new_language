@@ -1543,6 +1543,12 @@ pub struct ArRuntime {
     /// 入る長さ → 中身の空の `str` の箱（参照の数 1・書いた長さ 0）の頭の番地。生成コードが中身と書いた長さを書く（連結を機械語で
     /// 行う `@_ar_concat_into` の確保・実行時の欄 26・object_memory_plan.md 3-22 の ⅰ）
     pub text_alloc: extern "C" fn(i64) -> *mut u8,
+    /// オブジェクトの箱を確保する関数（`size` バイト・8 バイト境界・exe の mimalloc の `mi_malloc`）か空。⚠ 関数の番地のデータの欄:
+    /// `ar_init_runtime` が 1 度だけ写し、生成コードはそれを直接呼んで `str` の箱やインスタンスの塊を作る（表を通さない）。空なら
+    /// （放した塊に印を書くビルド）生成コードは今までの表の欄で作る。（実行時の欄 27・object_memory_plan.md D-25・3-23 の ⅰ）
+    pub obj_malloc: Option<unsafe extern "C" fn(usize) -> *mut std::ffi::c_void>,
+    /// 欄 27 で作った箱（exe が作った箱も）を放す関数（`mi_free`）か空。欄 27 と同じく写して直接呼ぶ。（実行時の欄 28）
+    pub obj_free: Option<unsafe extern "C" fn(*mut std::ffi::c_void)>,
 }
 
 /// 生成コードの `raise <値>` の箇所（実行時の欄 17 の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md
