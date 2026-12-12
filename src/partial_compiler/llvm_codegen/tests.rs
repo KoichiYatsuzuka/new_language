@@ -855,7 +855,7 @@ fn other(let a: list[int], let b: list[int], let x: Any) -> Any:
         (2, 0, 0, 0),
         "{body}"
     );
-    assert_eq!(uses(&body, super::CB_STR_LIT_INTO), 1, "{body}");
+    assert_eq!(body.matches("call void @_ar_str_lit_into(").count(), 1, "{body}");
     let body = body_of("other");
     assert_eq!((uses(&body, super::CB_STR_CONCAT), uses(&body, super::CB_CALL_FAST_BUILTIN)), (1, 1), "{body}");
     assert_eq!(uses(&body, super::CB_BINOP), 1, "the lists:\n{body}");
@@ -3207,7 +3207,7 @@ fn f(let k: int) -> int:
     // 残りの引数（変数の `V`）があるのは `b` の `H(..)` だけ（リテラルの名前は箇所ごとの箱を欄へ置く・3-21 の ⅺ）。`O(..)` は子を移して
     // 数を書くだけ
     assert_eq!((calls(super::CB_INIT_SLOTS), calls(super::CB_INIT_SLOTS_AT)), (1, 0), "{body}");
-    assert_eq!(calls(super::CB_STR_LIT_INTO), 3, "{body}");
+    assert_eq!(body.matches("call void @_ar_str_lit_into(").count(), 3, "{body}");
     // 外れたときの道: 作ったばかりの子を引数に持つもの（`H(.., V(..), ..)` 2 つ・`O(H(..), ..)`）は印つき
     assert_eq!((calls(super::CB_CONSTRUCT_ARGS_BUILT), calls(super::CB_CONSTRUCT_ARGS)), (3, 1), "{body}");
     // 子を欄へ移しても参照の数は足さない: どの子もアリーナに積まずに作った持っている番地で、その参照を欄へ移す（3-10 の ⅰ。以前は
@@ -4404,7 +4404,8 @@ fn link(mut n: Node, let k: int) -> None:
     }
 }
 
-/// 文字列のリテラルを `str` の置き場・`str` の欄・札つきの欄へ、実行時の表の `CB_STR_LIT_INTO` で書く（object_memory_plan.md 3-21 の ⅹ）:
+/// 文字列のリテラルを `str` の置き場・`str` の欄・札つきの欄へ、`@_ar_str_lit_into` で書く（object_memory_plan.md 3-21 の ⅹ・3-22 の ⅴ:
+/// exe の確保の関数で箱を作って中身を写し、前の値を手放す。確保の関数が空なら実行時の表の `CB_STR_LIT_INTO`）:
 /// 速い道はリテラルのハンドル（`CB_MAKE_STR_IC`）も連結（`CB_STR_CONCAT_INTO`）も作らない。`CB_MAKE_STR_IC` は `str` の欄の外れた道だけ（札つきの欄の外れた道は置き場をアリーナへ移す）。
 #[test]
 fn string_literals_are_written_into_slots_and_fields_by_address() {
@@ -4430,10 +4431,19 @@ fn put(mut m: Machine) -> str:
     let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
     let calls = |cb: usize| body.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
     let text = body.join("\n");
-    assert_eq!(calls(super::CB_STR_LIT_INTO), 3, "{text}");
+    assert_eq!(text.matches("call void @_ar_str_lit_into(").count(), 3, "{text}");
     assert_eq!(calls(super::CB_MAKE_STR_IC), 1, "{text}");
     // `s += "c"` の連結と、`return s` で呼ぶ側の置き場へ写す所だけ
     assert_eq!(text.matches("call void @_ar_concat_into(").count(), 2, "{text}");
+    // 書く関数: 確保して頭と中身を書き、前の値を手放す。表を引くのは確保の関数が空か確保できなかったときの 1 箇所
+    let hs = ir.find("define internal void @_ar_str_lit_into(").unwrap_or_else(|| panic!("{ir}"));
+    let helper: Vec<&str> = ir[hs..].lines().take_while(|l| *l != "}").collect();
+    let ht = helper.join("\n");
+    assert!(ht.contains("load ptr, ptr @_rt_malloc") && ht.contains("call void @llvm.memcpy.p0.p0.i64("), "{ht}");
+    assert!(ht.contains("call void @_ar_text_release(ptr %old)"), "{ht}");
+    assert_eq!(helper.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_STR_LIT_INTO))).count(), 1, "{ht}");
+    // 連結の関数も `@llvm.memcpy` を使う: 宣言は 1 度だけ
+    assert_eq!(ir.matches("declare void @llvm.memcpy.p0.p0.i64(").count(), 1, "{ir}");
 }
 
 /// 生成の初期化で、札つきの欄へ数・真偽値（比較の結果の `i1` を含む）・`None`・連結の `str`・作りたての子を、`str` の欄へリテラルを
@@ -4467,7 +4477,7 @@ fn make(let i: int) -> int:
     let text = body.join("\n");
     assert_eq!(calls(super::CB_INIT_SLOTS) + calls(super::CB_INIT_SLOTS_AT), 0, "{text}");
     assert_eq!(calls(super::CB_MAKE_STR_IC), 0, "{text}");
-    assert_eq!(calls(super::CB_STR_LIT_INTO), 1, "{text}");
+    assert_eq!(text.matches("call void @_ar_str_lit_into(").count(), 1, "{text}");
     // 比較の結果（`i1`）を札 `BOOL` の中身へ
     assert!(text.contains("zext i1"), "{text}");
 }
@@ -4504,7 +4514,7 @@ fn put(mut b: Bag, let i: int, let s: str) -> None:
     // 容器のリテラル 5 つ（`[s]` は部分が名前の `str` なので外す）
     assert_eq!(calls(super::CB_TAGGED_OF), 5, "{text}");
     // `"k"`・`"p"`・`"t"` は置き場へ。外れた道のハンドルの `str` は `CB_MAKE_STR_IC`
-    assert_eq!(calls(super::CB_STR_LIT_INTO), 3, "{text}");
+    assert_eq!(text.matches("call void @_ar_str_lit_into(").count(), 3, "{text}");
     // 外れた道の今までの格納（5 つ）と `[s]` の格納
     assert_eq!(calls(super::CB_ASSIGN_ATTR_FRESH), 6, "{text}");
 }

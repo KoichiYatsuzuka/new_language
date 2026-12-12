@@ -379,7 +379,7 @@ fn plain(let n: int) -> int:
     }
     // 外の生成（`Wrap`）が欄へ移す `Seg` は、子とリテラルの `str`（箇所ごとの箱・3-21 の ⅺ）を番地で書き、残りの欄は無い
     assert_eq!(calls(&body("make_wrap_own"), super::CB_INIT_SLOTS_AT), 0);
-    assert_eq!(calls(&body("make_wrap_own"), super::CB_STR_LIT_INTO), 1);
+    assert_eq!(body("make_wrap_own").iter().filter(|l| l.contains("call void @_ar_str_lit_into(")).count(), 1);
     let p = body("plain_impl");
     assert_eq!((calls(&p, super::CB_ALLOC_INSTANCE), slot_count(&p)), (0, 0), "a construction kept as a handle");
 }

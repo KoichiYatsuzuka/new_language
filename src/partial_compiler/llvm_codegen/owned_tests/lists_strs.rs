@@ -471,7 +471,7 @@ fn keep(let n: int) -> str:
     assert!(b.iter().any(|l| l.starts_with("%_os") && l.contains("= alloca ptr")), "a one-word slot: {b:?}");
     // `s += ..`・`s = s + ..`・`return ..`（呼ぶ側の置き場 `%_rs` へ）。リテラルの初期化は箇所ごとの箱を置く（3-21 の ⅹ）
     assert_eq!((b.iter().filter(|l| l.contains("call void @_ar_concat_into(")).count(), calls(&b, super::super::CB_STR_CONCAT_INTO_H)), (3, 0), "{b:?}");
-    assert_eq!(calls(&b, super::super::CB_STR_LIT_INTO), 1, "{b:?}");
+    assert_eq!(b.iter().filter(|l| l.contains("call void @_ar_str_lit_into(")).count(), 1, "{b:?}");
     assert!(b.iter().any(|l| l.contains("(ptr %_rs, ptr %_text")), "the result is written to the caller's slot: {b:?}");
     assert_eq!(calls(&b, super::super::CB_STR_CONCAT), 0, "{b:?}");
     assert!(b.iter().any(|l| l.contains("call i64 @_ar_text_len(")), "{b:?}");
@@ -661,7 +661,7 @@ fn any_field(let n: int) -> int:
     assert_eq!((calls(&s, super::super::CB_ALLOC_LIST), calls(&s, super::super::CB_MAKE_SEQ_OF)), (1, 0), "{s:?}");
     // `let t` は番地で持つローカル（アリーナに積まずに作る）。リテラルの `str` は箇所ごとの箱を置き場へ置いて欄へ（3-21 の ⅺ）、`list` は
     // 写して番地へ
-    assert_eq!((init_slots(&s), calls(&s, super::super::CB_COPY_NUM_LIST), calls(&s, super::super::CB_STR_LIT_INTO)), (0, 1, 1), "{s:?}");
+    assert_eq!((init_slots(&s), calls(&s, super::super::CB_COPY_NUM_LIST), s.iter().filter(|l| l.contains("call void @_ar_str_lit_into(")).count()), (0, 1, 1), "{s:?}");
     // `list` のハンドルを作るのは外れた道（`CB_CONSTRUCT_ARGS`）の 1 か所だけ
     assert_eq!(list_handles(&s), 1, "{s:?}");
     // 札つきの欄（`Any`）へ入る `list` は残りの引数で、`CB_INIT_SLOTS` へ塊の番地のまま渡す（種類 3）

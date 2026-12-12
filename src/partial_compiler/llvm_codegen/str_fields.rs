@@ -11,7 +11,7 @@
 //
 // 評価の順は今までの道と同じ: 値（`+=` は右辺）→ 受け手 → （`+=` は）欄の読み → 書き込み。`obj.f = obj.f + ..` の先頭の欄の読みを
 // コールバックが行うのは、後ろの葉が利用者のコードを動かさないときだけ（`concat_parts_ir_with` の決まり）。
-// リテラルの値 `obj.f = "lit"`（3-21 の ⅹ）は、速い道で欄を置き場として実行時の表の `CB_STR_LIT_INTO` が箇所ごとの箱を置く（使い回す・
+// リテラルの値 `obj.f = "lit"`（3-21 の ⅹ）は、速い道で欄を置き場として `@_ar_str_lit_into` が箱を作って置く（3-22 の ⅴ・
 // 外れた道は今までの `CB_MAKE_STR_IC` と書き込みの IC）。
 // 外す形: 連結でもリテラルでもない値（呼び出しの結果などはハンドルで、部分にしても書くたびにコールバックが増えるだけ）・番地で持つローカルの
 // 受け手（3-10 の ⅱ・受け手を評価するとハンドルにする）。
@@ -70,7 +70,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `object.attr = "<リテラル>"`（[`Self::gen_str_field_assign`] の形・中身 `bytes`）: 受け手の塊を確かめ、速い道は欄を置き場として
-    /// `CB_STR_LIT_INTO` が箇所ごとの箱を置く。外れた道は今までのリテラルのハンドル（`CB_MAKE_STR_IC`）と書き込みの IC。
+    /// `@_ar_str_lit_into` が箱を作って置く（[`Self::emit_str_lit_into`]）。外れた道は今までのリテラルのハンドル（`CB_MAKE_STR_IC`）と書き込みの IC。
     fn gen_str_field_lit(&mut self, object: &Expr, class: &str, offset: usize, attr: &str, bytes: &[u8]) {
         let (ov, ot) = self.gen_expr(object);
         let oh = self.to_handle(&ov, ot);

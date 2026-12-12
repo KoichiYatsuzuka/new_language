@@ -12,9 +12,12 @@
 //   - `@_ar_inst_release(ptr 塊)` / `@_ar_text_release(ptr 箱)`: 欄の子の参照を 1 つ手放す（速い道の命令か、`@_ar_inst_drop` / `@_ar_text_drop`）
 //   - `@_ar_tagged_drop(i64 札, i64 中身)`: 札つきの欄から外した前の値の参照を手放す（`str` とインスタンスは上の 2 つ・ほかは表の欄 23
 //     `CB_DROP_TAGGED`・3-22 の ⅳ）
+//   - `@_ar_str_lit_into(ptr 置き場, ptr 箇所のセル, ptr 中身, i32 長さ, ptr 誤りの印)`: 文字列のリテラルを新しい箱に写して `str` の置き場へ
+//     書く（前の値は `@_ar_text_release`・確保の関数が空なら表の欄 24 `CB_STR_LIT_INTO`・3-22 の ⅴ）
 // - [`GenCtx::call_inst_new`] / [`GenCtx::emit_drop_tagged`]: その呼び出しを出す
 
-use super::{cb_gep, GenCtx, CB_ALLOC_INSTANCE_DESC, CB_DROP_TAGGED, CB_OBJ_RC_SLOW};
+use super::{cb_gep, GenCtx, CB_ALLOC_INSTANCE_DESC, CB_DROP_TAGGED, CB_OBJ_RC_SLOW, CB_STR_LIT_INTO};
+use crate::shared_text::{TEXT_CAPACITY_OFFSET, TEXT_DATA_OFFSET, TEXT_USED_OFFSET};
 use crate::interpreter::value::owned_addr::HeapKind;
 use crate::interpreter::value::{block, prefix_layout, tagged_tag, SlotKind, StaticClassDesc};
 
@@ -65,11 +68,74 @@ pub(super) fn heap_helpers(fn_defs: &str) -> String {
     if tagged {
         out.push_str(&tagged_drop_helper());
     }
-    // `@_ar_tagged_drop` も `@_ar_inst_release` / `@_ar_text_release`（と `@_ar_inst_drop`）を使う
-    if tagged || fn_defs.contains("@_ar_inst_drop(") {
+    let lit = fn_defs.contains("@_ar_str_lit_into(");
+    if lit {
+        // `@llvm.memcpy` は連結の関数（`text_ops::concat_helpers`・`@_ar_concat_into` を使うときだけ出る）も宣言する。2 度宣言すると
+        // clang が断るので、そちらが出ないときだけ宣言する
+        out.push_str(&str_lit_helper(!fn_defs.contains("@_ar_concat_into(")));
+    }
+    // `@_ar_tagged_drop` / `@_ar_str_lit_into` も `@_ar_inst_release` / `@_ar_text_release`（と `@_ar_inst_drop`）を使う
+    if tagged || lit || fn_defs.contains("@_ar_inst_drop(") {
         out.push_str(&inst_drop_helpers());
     }
     out
+}
+
+/// `@_ar_str_lit_into` の定義（3-22 の ⅴ）。実行時の表の欄 24（`ar_str_lit_into`）と同じ結果: 誤りが積まれていれば何もしない（置き場は
+/// そのまま）。ほかは中身 `len` バイトを新しい箱（参照の数 1・書いた長さと入る長さは `len`・`SharedText` の並び）に写して置き場へ置き、
+/// 前の値（空でなければ）の参照を手放す（新しい値を置いてから・`std::ptr::replace` と同じ順）。表の版は箇所ごとの箱を使い回すが、
+/// 生成コードの箱はスレッドをまたげない参照の数を持つので、毎回作る（`str` の同一性は値に出ない: `id()` は中身のハッシュ）。
+/// 確保の関数が空のビルド（debug・`obj_census`）と確保できなかったときは表の欄 24（箇所のセル `cell` を使う）。
+/// `declare_memcpy` が真なら `@llvm.memcpy` の宣言も出す。
+fn str_lit_helper(declare_memcpy: bool) -> String {
+    let (table_ty, _, idx) = cb_gep(CB_STR_LIT_INTO);
+    let memcpy = if declare_memcpy { "
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+" } else { "" };
+    format!(
+        "{memcpy}
+; 文字列のリテラルを新しい箱に写して `str` の置き場へ書く（object_memory_plan.md 3-22 の ⅴ）
+define internal void @_ar_str_lit_into(ptr %slot, ptr %cell, ptr %data, i32 %len, ptr %pf) {{
+entry:
+  %pv = load atomic i32, ptr %pf monotonic, align 4
+  %perr = icmp ne i32 %pv, 0
+  br i1 %perr, label %done, label %go
+go:
+  %m = load ptr, ptr @_rt_malloc, align 8
+  %nom = icmp eq ptr %m, null
+  br i1 %nom, label %table, label %heap
+heap:
+  %l64 = zext i32 %len to i64
+  %sz = add i64 %l64, {TEXT_DATA_OFFSET}
+  %p = call ptr %m(i64 %sz)
+  %pnull = icmp eq ptr %p, null
+  br i1 %pnull, label %table, label %init
+init:
+  store i64 1, ptr %p, align 8
+  %up = getelementptr inbounds i8, ptr %p, i64 {TEXT_USED_OFFSET}
+  store i32 %len, ptr %up, align 4
+  %cp = getelementptr inbounds i8, ptr %p, i64 {TEXT_CAPACITY_OFFSET}
+  store i32 %len, ptr %cp, align 4
+  %dp = getelementptr inbounds i8, ptr %p, i64 {TEXT_DATA_OFFSET}
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dp, ptr align 1 %data, i64 %l64, i1 false)
+  %old = load ptr, ptr %slot, align 8
+  store ptr %p, ptr %slot, align 8
+  %had = icmp ne ptr %old, null
+  br i1 %had, label %rel, label %done
+rel:
+  call void @_ar_text_release(ptr %old)
+  br label %done
+table:
+  %rt = load ptr, ptr @RT
+  %fa = getelementptr inbounds {table_ty}, ptr %rt, i32 0, i32 {idx}
+  %f = load ptr, ptr %fa
+  call void %f(ptr %slot, ptr %cell, ptr %data, i32 %len)
+  br label %done
+done:
+  ret void
+}}
+"
+    )
 }
 
 /// `@_ar_tagged_drop` の定義（3-22 の ⅳ）。`tagged_slot::drop_parts` と同じ結果: 札が `str` なら箱の参照、インスタンスなら塊の参照を

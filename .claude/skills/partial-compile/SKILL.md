@@ -1075,9 +1075,12 @@ mark the stored value, which only the old path does).
 
 **String literals written by address (3-21 ⅹ, `str_locals.rs` `emit_str_lit_into`).** A literal bound to an address-held `str` local
 (`mut s = "idle"`, `s = ".."`), stored into a `str` field (`str_fields.rs` `gen_str_field_lit`, same checks as 3-21 ⅲ) or into a tagged
-field (`tagged_stores.rs`, through a temporary slot) calls runtime entry 24 `STR_LIT_INTO(slot, cell, bytes, len)`: the runtime keeps one
-box per call site and thread (`STR_LITS`, indexed by `site_index(cell)`, not interpreter state) and stores a new reference into the slot,
-dropping the old value. The box is shared, so `s += ..` on such a slot builds a new box (D-11). Slow paths keep `CB_MAKE_STR_IC`.
+field (`tagged_stores.rs`, through a temporary slot) calls `@_ar_str_lit_into(slot, cell, bytes, len, pending_flag)` (`heap_ops.rs`,
+3-22 ⅴ): unless an error is pending it allocates an exact box with `@_rt_malloc`, copies the bytes, stores it into the slot and releases
+the old value (`@_ar_text_release`). A box is made per write (the generated code's reference counts cannot cross threads; a string's
+identity is not observable, `id()` hashes the contents). With a null allocator (debug / `obj_census`) or a failed allocation it calls
+runtime entry 24 `STR_LIT_INTO(slot, cell, bytes, len)`, which keeps one box per call site and thread (`STR_LITS`, indexed by
+`site_index(cell)`). Slow paths keep `CB_MAKE_STR_IC`.
 
 **Constructions write tagged slots by address (3-21 ⅺ, `expr/calls.rs` `emit_slot_construct`).** A constructor argument bound for a
 tagged field (`Any` / `Union[..]`, `SlotKind::Val`) whose declared type accepts the value's own type (`tagged_field_accepts`; `mut` not
@@ -1120,6 +1123,9 @@ is set, the prefix class is null (made from a descriptor) and every initialized 
 number / `None` / `str` / instance, it releases the children in declaration order (`@_ar_text_release` / `@_ar_inst_release`, recursing)
 and frees [ext words][prefix][block] with `@_rt_free`; anything else (list/dict slots, boxed tags, a prefix class, shared) goes to entry 5
 untouched.
+The old value of a tagged slot (every `DROP_TAGGED` site, 3-22 ⅳ) is released by `@_ar_tagged_drop(tag, body)`
+(`GenCtx::emit_drop_tagged`): a `str` tag goes to `@_ar_text_release`, an instance tag to `@_ar_inst_release`, other tags (list / dict /
+boxed) to entry 23.
 
 **Runtime data fields copied at load (3-22 ⅱ, `RT_DATA_GLOBALS`).** `ar_init_runtime` copies the addresses in runtime entries 13
 (live tasks), 14 (`__copy__` flag) and 22 (private/protected flag) into module globals `@_rt_live_tasks` / `@_rt_copy_hooks` /

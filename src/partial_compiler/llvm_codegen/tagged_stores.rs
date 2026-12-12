@@ -5,7 +5,7 @@
 // - `obj.f = C(..)`（位置引数だけの生成か、`C` を持っている番地で返す関数・メソッドの呼び出し・[`GenCtx::owned_call_of`]）: 子をアリーナに
 //   積まずに作り（3-10 の ⅰ）、札 `INST` と塊の番地を書く
 // - `obj.f = <連結>`: 連結の結果を一時の `str` の置き場に作り（`CB_STR_CONCAT_INTO(_H)`・アリーナに積まない）、札 `STR` と箱の番地を書く。
-//   リテラル `obj.f = "lit"` は箇所ごとの箱を置き場へ置く（`CB_STR_LIT_INTO`・3-21 の ⅹ）
+//   リテラル `obj.f = "lit"` は箱を作って置き場へ置く（`@_ar_str_lit_into`・3-21 の ⅹ・3-22 の ⅴ）
 // どちらも、欄の宣言の型が値の型そのものを受けるとき（`Any` か、その型を含む Union・[`GenCtx::tagged_slot_accepting`]）で、`f` は `mut`、
 // `C` は `__copy__` を持たない（作りたての値は VM の格納も写さない）。
 //
@@ -256,7 +256,7 @@ impl<'a> GenCtx<'a> {
 
     /// `object.attr = <容器のリテラル>`（[`Self::tagged_container_parts`]・object_memory_plan.md 3-21 の ⅻ）。部分を先に評価し（VM と同じく
     /// 受け手より前）、親の欄へ書けるなら、実行時の表の `CB_TAGGED_OF` が部分から容器を作って一時の 2 語へ置き、生成コードが欄の前の値と
-    /// 入れ替える（前の値は `@_ar_tagged_drop` で捨てる）。リテラルの `str` は `CB_STR_LIT_INTO` で一時の置き場へ置いて渡す（容器へ移る）。
+    /// 入れ替える（前の値は `@_ar_tagged_drop` で捨てる）。リテラルの `str` は `@_ar_str_lit_into` で一時の置き場へ置いて渡す（容器へ移る）。
     /// 書けなければ今までの道（評価済みの部分からハンドルの容器を作り、今までの格納）。
     #[allow(clippy::too_many_arguments)]
     fn gen_tagged_container_store(

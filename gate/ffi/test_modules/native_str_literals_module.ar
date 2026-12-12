@@ -1,5 +1,5 @@
-# native_str_literals_module.ar — 文字列のリテラルを `str` の置き場・`str` の欄・札つきの欄へ、箇所ごとの箱を使い回して書く
-# （object_memory_plan.md 3-21 の ⅹ）。gate/ffi/native_str_literals.ar が読む
+# native_str_literals_module.ar — 文字列のリテラルを `str` の置き場・`str` の欄・札つきの欄へ書く
+# （object_memory_plan.md 3-21 の ⅹ・3-22 の ⅴ）。gate/ffi/native_str_literals.ar が読む
 
 class Machine:
     mut state: str
