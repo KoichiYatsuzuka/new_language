@@ -123,6 +123,14 @@ impl TypeChecker {
                 }
             }
             // 変換・遅延の組み込み（タスク 3-3）。`map` は `f` の戻り値が分からないので付けない。
+            // `Ok(x)` / `Err(x)` は `Result[typeof(x), ⊥]` / `Result[⊥, typeof(x)]`（`⊥` は何へでも上がる）。宣言の
+            // `Result[T, E]` と中身を照らす（open_bugs.md の #44。以前は `Unresolved` で、`-> Result[int, str]` の
+            // `return Ok("s")` が通った）。⚠ 注釈の無い束縛では `⊥` を `Unresolved` へ開く（`open_never_to_any`）。
+            "Ok" | "Err" => match arg_data {
+                [(None, t)] if name == "Ok" => Some(T::Result(Box::new(t.clone()), Box::new(T::Never))),
+                [(None, t)] => Some(T::Result(Box::new(T::Never), Box::new(t.clone()))),
+                _ => None,
+            },
             "hash" | "ord" => Some(T::Int),
             "chr" | "hex" | "oct" | "bin" | "ascii" | "format" => Some(T::Str),
             "filter" | "iter" => {

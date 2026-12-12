@@ -1,0 +1,33 @@
+# result_payload.ar — `Ok(x)` / `Err(x)` の中身の型を `Result[T, E]` と照らす（open_bugs.md の #44）
+#
+# 対になる禁止の形: result_payload_error.ar
+#
+# ⚠ 以前は `Ok(..)` / `Err(..)` の型が決まらず（`Unresolved`）、`-> Result[int, str]` が `Ok("s")` や `Ok(a / b)`（`float`）を
+#   返せた。今は `Ok(x)` が `Result[typeof(x), ⊥]`、`Err(x)` が `Result[⊥, typeof(x)]`（`⊥` は何へでも上がる）。
+
+from ...lib.check import check_eq
+
+fn half(let n: int) -> Result[int, str]:
+    if n % 2 != 0:
+        return Err("odd")
+    return Ok(n // 2)
+
+fn show(let r: Result[int, str]) -> str:
+    return str(r)
+
+check_eq(str(half(4)), "Ok(2)", "Ok with the declared T")
+check_eq(str(half(3)), "Err(odd)", "Err with the declared E")
+check_eq(show(Ok(7)), "Ok(7)", "Ok passed to a Result parameter")
+check_eq(show(Err("bad")), "Err(bad)", "Err passed to a Result parameter")
+
+let a: Result[int, str] = Ok(1)
+let b: Result[int, str] = Err("e")
+check_eq(str(a) + " " + str(b), "Ok(1) Err(e)", "annotated bindings")
+
+# 注釈の無い束縛は、決まらない側を問わない（後から別の側を入れられる）
+mut r = Ok(1)
+r = Err("later")
+check_eq(str(r), "Err(later)", "unannotated binding takes the other side later")
+
+let rs: list[Result[int, str]] = [Ok(1), Err("x")]
+check_eq(len(rs), 2, "list of results")

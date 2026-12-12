@@ -1,0 +1,13 @@
+# result_payload_error.ar — `Ok(x)` / `Err(x)` の中身は `Result[T, E]` の宣言と照らす
+#
+# Expected error (StaticTypeError):
+#   'average' is declared to return 'Result[int, str]' but returns 'Result[float, never]'
+#
+# `/` の結果は float なので `Result[int, str]` の成功の値にならない。`//` を使うか、宣言を `Result[float, str]` にする。
+
+fn average(let xs: list[int]) -> Result[int, str]:
+    if len(xs) == 0:
+        return Err("empty")
+    return Ok(sum(xs) / len(xs))
+
+print(average([1, 2, 3]))

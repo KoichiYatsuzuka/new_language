@@ -1,0 +1,20 @@
+# result_payload_error.ar — `Ok(x)` / `Err(x)` の中身が `Result[T, E]` に合わなければ静的な誤り（open_bugs.md の #44）
+#
+# 対になる正常系: result_payload.ar
+#
+# ⚠ 以前はどれも通り、`Ok(s)` / `Ok(2.0)` のように宣言と違う中身の値が流れた。
+
+fn as_text() -> Result[int, str]:
+    return Ok("s")   # expect: static ReturnTypeMismatch
+
+fn divide(let a: int, let b: int) -> Result[int, str]:
+    if b == 0:
+        return Err(0)   # expect: static ReturnTypeMismatch
+    return Ok(a / b)   # expect: static ReturnTypeMismatch
+
+fn show(let r: Result[int, str]) -> str:
+    return str(r)
+
+let r: Result[int, str] = Ok(1.5)   # expect: static VarTypeMismatch
+print(show(Err(3)))   # expect: static CallArgTypeMismatch
+print(as_text(), divide(1, 0), r)

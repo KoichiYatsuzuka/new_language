@@ -517,6 +517,12 @@ impl TypeChecker {
             (InferredType::IteratorOf(a), InferredType::IteratorOf(e)) => {
                 return self.type_matches_exact(a, e);
             }
+            // `Result` は成功の型・誤りの型をそれぞれ比べる（`Ok(x)` の誤りの側は `⊥` で、何へでも上がる・open_bugs.md の #44）。
+            // 決まっていない側（注釈の無い `mut r = Ok(1)` の誤りの側・`open_never_to_any`）は何でも受ける（後から `r = Err("e")`）
+            (InferredType::Result(ao, ae), InferredType::Result(eo, ee)) => {
+                let side = |a: &InferredType, e: &InferredType| *e == InferredType::Unresolved || self.type_matches_exact(a, e);
+                return side(ao, eo) && side(ae, ee);
+            }
             _ => {}
         }
         // list_like accepts both list and fixed_list

@@ -640,6 +640,12 @@ impl TypeChecker {
             T::Tuple(ts) => T::Tuple(
                 ts.iter().map(|t| Self::open_never_to_any(t.clone())).collect(),
             ),
+            // `Ok(x)` / `Err(x)` の片側（open_bugs.md の #44）は `Unresolved` へ開く（`Any` にすると、注釈の無い
+            // `mut r = Ok(1)` の誤りの側の値を使う式が全部 `OperationOnAny` になる。以前は `Ok(..)` 全体が `Unresolved`）
+            T::Result(a, b) => {
+                let open = |t: &T| Box::new(if *t == T::Never { T::Unresolved } else { Self::open_never_to_any(t.clone()) });
+                T::Result(open(a), open(b))
+            }
             _ => ty,
         }
     }

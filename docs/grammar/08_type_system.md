@@ -226,7 +226,8 @@ if r.is_ERR():
 - `T` と `E` は異なる型でなければなりません（`ResultSameTypes`）。
 - ⚠ 型検査は `if r.is_OK():` の中で `r` を `T` として扱いますが、実行時の値は `Ok(..)` のままで、中身を取り出す手段もありません。
   分岐の中で `r` を `T` として演算すると実行時の `TypeError` です（[open_bugs.md](../../implementation_plans/open_bugs.md) の #31）。
-- ⚠ `Ok(..)` / `Err(..)` の中身の型は宣言と照らされません（`-> Result[int, str]` が `Ok("s")` を返しても通る・open_bugs.md の #44）。
+- `Ok(x)` / `Err(x)` の中身の型は宣言の `T` / `E` と照らします（`-> Result[int, str]` の `return Ok("s")` や `Ok(a / b)`（`float`）は
+  静的な誤り）。注釈の無い `let r = Ok(1)` は、誤りの側の型が決まりません。
 
 ### `type[T]` — クラスそのもの
 
