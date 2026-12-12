@@ -84,11 +84,16 @@ impl TypeChecker {
         }
     }
 
-    /// 型注釈中の `Self` を現在のクラスへ解決する（クラス外ならそのまま）。
+    /// 型注釈中の `Self` を現在のクラスへ解決する（クラス外ならそのまま）。型の中の `Self`（`Option[Self]` / `list[Self]`）も
+    /// 置き換える。⚠ 以前は一番外の `Self` だけだったので、`fn maybe(self) -> Option[Self]: return M(1)` が
+    /// `declared to return 'Option[Self]' but returns 'M'` の静的な誤りだった（open_bugs.md の #37）
     pub(super) fn resolve_self_type(&self, ty: InferredType) -> InferredType {
-        match (&ty, self.state.current_class()) {
-            (InferredType::SelfType, Some(cls)) => Self::instance_type_of(cls),
-            _ => ty,
+        match self.state.current_class() {
+            Some(cls) => {
+                let map = std::collections::HashMap::from([("Self".to_string(), Self::instance_type_of(cls))]);
+                Self::subst_type_params(&ty, &map)
+            }
+            None => ty,
         }
     }
 

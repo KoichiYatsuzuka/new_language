@@ -290,6 +290,10 @@ impl TypeChecker {
                 }
             }
         }
-        sig.return_type.clone()
+        // 戻り値の `Self`（`-> Self` / `-> Option[Self]` …）は受け手のクラスの型。⚠ 以前は `Self` のまま外へ出たので、
+        //   `let n: M = M.make()`（`class_method fn make(cls: type[Self]) -> Self`）・`let b: M = a.dup()` が
+        //   `initialized with 'Self'` の静的な誤りだった（open_bugs.md の #37）
+        let map = std::collections::HashMap::from([("Self".to_string(), Self::instance_type_of(cls_name))]);
+        sig.return_type.as_ref().map(|t| Self::subst_type_params(t, &map))
     }
 }

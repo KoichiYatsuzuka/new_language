@@ -15,6 +15,8 @@ impl TypeChecker {
         let rec = |t: &T| Box::new(Self::subst_type_params(t, map));
         match ty {
             T::NamedInstance(n) => map.get(n).cloned().unwrap_or_else(|| ty.clone()),
+            // `Self` は表の "Self" で置き換える（メソッドの呼び出しの結果を受け手のクラスで読む・open_bugs.md の #37）
+            T::SelfType => map.get("Self").cloned().unwrap_or_else(|| ty.clone()),
             T::GenericInstance { name, args } => T::GenericInstance {
                 name: name.clone(),
                 args: args.iter().map(|a| Self::subst_type_params(a, map)).collect(),

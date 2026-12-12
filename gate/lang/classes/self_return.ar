@@ -1,0 +1,48 @@
+# self_return.ar — 戻り値の `Self` は、呼び出しの受け手のクラスの型として読む（open_bugs.md の #37）
+#
+# 対になる禁止の形: self_return_error.ar
+#
+# ⚠ 以前は `Self` のまま外へ出たので、`let n: M = M.make()`（`class_method fn make(cls: type[Self]) -> Self`）と
+#   `let b: M = a.dup()`（`fn dup(self) -> Self`）が `'n' is declared 'M' but initialized with 'Self'` の静的な誤りだった。
+#   注釈なしの `let m = M.make()` は型が分からず、`m.sq(2)`（`static fn`）が静的に止まらなかった。
+
+from ...lib.check import check_eq
+
+class M:
+    mut v: int
+    class_method fn make(cls: type[Self]) -> Self:
+        return cls(1)
+    fn dup(self) -> Self:
+        return M(self.v)
+    fn maybe(self, ok: bool) -> Option[Self]:
+        if ok:
+            return M(self.v + 1)
+        return None
+    fn pair(self) -> list[Self]:
+        return [M(self.v), M(self.v * 2)]
+
+# ① class_method・インスタンスのメソッド
+let n: M = M.make()
+check_eq(n.v, 1, "class_method returning Self")
+let a = M(2)
+let b: M = a.dup()
+check_eq(b.v, 2, "instance method returning Self")
+let m = M.make()
+let m2: M = m
+check_eq(m2.v, 1, "inferred type of a class_method result")
+
+# ② 型の中の Self
+let o: Option[M] = a.maybe(True)
+if o is M:
+    check_eq(o.v, 3, "Option[Self]")
+let ps: list[M] = a.pair()
+check_eq(ps[1].v, 4, "list[Self]")
+
+# ③ テンプレートクラス
+class Box[T]:
+    mut x: T
+    fn same(self) -> Self:
+        return self
+
+let bx: Box[int] = Box[int](5).same()
+check_eq(bx.x, 5, "Self in a template class")
