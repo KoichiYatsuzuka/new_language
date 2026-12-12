@@ -114,7 +114,7 @@ impl<'a> GenCtx<'a> {
     /// 速い道は、共有中でなく生きていて上限に届かない語（足すときは数が 1 以上、手放すときは 2 以上）で、語をふつうに増減する
     /// （`Relaxed` の読み書き・Rust の `inst_ref::mgmt` と同じ）。ほか（共有中・最後の参照・放した物の印・上限）は
     /// `CB_OBJ_RC_SLOW` がRust の参照と同じ規則で行う（共有中は原子的な命令・最後の参照なら放す・印なら止める）。ただし `str` の箱を
-    /// 手放す遅い道は `@_ar_text_drop`（最後の参照なら exe の解放の関数で放す・3-23 の ⅰ）。
+    /// 手放す遅い道は `@_ar_text_drop`（最後の参照なら exe の解放の関数で放す・3-23 の ⅰ）、インスタンスは `@_ar_inst_drop`（3-23 の ⅲ）。
     pub(super) fn emit_rc(&mut self, p: &str, kind: HeapKind, delta: i32) {
         debug_assert!(delta == 1 || delta == -1, "a reference count changes by one");
         if self.terminated {
@@ -147,6 +147,10 @@ impl<'a> GenCtx<'a> {
             // `str` の箱は、最後の参照なら生成コードが exe の解放の関数で放す（`text_ops` の `@_ar_text_drop`・3-23 の ⅰ）
             self.note_cb_use(CB_OBJ_RC_SLOW);
             self.ec(&format!("call void @_ar_text_drop(ptr {p})"));
+        } else if kind == HeapKind::Instance && delta < 0 {
+            // インスタンスは、最後の参照で放せる形なら生成コードが欄の子を手放して放す（`heap_ops` の `@_ar_inst_drop`・3-23 の ⅲ）
+            self.note_cb_use(CB_OBJ_RC_SLOW);
+            self.ec(&format!("call void @_ar_inst_drop(ptr {p})"));
         } else {
             self.call_cb(CB_OBJ_RC_SLOW, &[format!("ptr {p}"), format!("i32 {}", kind.code()), format!("i32 {delta}")]);
         }

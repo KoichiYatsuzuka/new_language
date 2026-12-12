@@ -3752,8 +3752,8 @@ fn drop_all(let n: int) -> int:
     let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
     assert_eq!(calls(super::CB_NEW_INSTANCE), 0, "{body}");
     assert!(body.contains("@mk_own("), "the owned variant of mk:\n{body}");
-    // 作った値は文の終わりで放す（参照の数を減らす）
-    assert!(calls(super::CB_OBJ_RC_SLOW) >= 3, "{body}");
+    // 作った値は文の終わりで放す（参照の数を減らす・遅い道は `@_ar_inst_drop`・3-23 の ⅲ）
+    assert!(body.matches("call void @_ar_inst_drop(").count() >= 3, "{body}");
 }
 
 /// `str` の欄への連結の代入と `+=` は、欄そのものを置き場として `CB_STR_CONCAT_INTO` が書く（外れた道だけ今までの連結と書き込みの IC）。
@@ -4609,6 +4609,51 @@ fn make(let k: int) -> float:
         assert!(text.contains(&format!("ptr %pre, i64 {off}")), "prefix offset {off}: {text}");
     }
     assert!(text.contains(&format!("ptr %pre, i64 {}", prefix_layout::BYTES)), "{text}");
+}
+
+/// インスタンスの最後の参照は、生成コードの `@_ar_inst_drop` が欄の子（`str`・インスタンス・札つきの欄）を手放してから exe の解放の関数
+/// （`@_rt_free`）で放す。放せない形（接頭部のクラスを持つ・`list` の欄など）だけ実行時の表の `CB_OBJ_RC_SLOW`（object_memory_plan.md
+/// D-25・3-23 の ⅲ）。子を手放す `@_ar_inst_release` / `@_ar_text_release` と `@_ar_text_drop` も定義する。
+#[test]
+fn instances_are_freed_by_the_exe_allocator() {
+    let src = "\
+class Leaf:
+    mut v: int
+    let name: str
+
+class Loose:
+    mut a: Union[str, None]
+    mut b: Union[Leaf, None]
+
+fn churn(let n: int) -> int:
+    mut i = 0
+    while i < n:
+        Loose(\"s\" + str(i), Leaf(i, \"x\"))
+        i += 1
+    return i
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let helper = |name: &str| -> Vec<String> {
+        let mut lines = ir.lines().skip_while(|l| !(l.starts_with("define ") && l.contains(&format!("@{name}("))));
+        let first = lines.next().unwrap_or_else(|| panic!("{name}:\n{ir}"));
+        std::iter::once(first).chain(lines.take_while(|l| *l != "}")).map(str::to_string).collect()
+    };
+    let body = helper("churn_impl");
+    assert!(body.iter().any(|l| l.contains("call void @_ar_inst_drop(")), "{}", body.join("\n"));
+    let rc_rows = body.iter().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, n)| n == Some(super::CB_OBJ_RC_SLOW))).count();
+    assert_eq!(rc_rows, 0, "{}", body.join("\n"));
+    let drop = helper("_ar_inst_drop");
+    let text = drop.join("\n");
+    assert!(text.contains("load ptr, ptr @_rt_free") && text.contains("call void %f(ptr %base)"), "{text}");
+    let fields: Vec<usize> = drop.iter().filter_map(|l| super::cb_field_of_gep(l).and_then(|(_, n)| n)).collect();
+    assert_eq!(fields, vec![super::CB_OBJ_RC_SLOW], "{text}");
+    for name in ["_ar_inst_release", "_ar_text_release", "_ar_text_drop"] {
+        helper(name);
+    }
 }
 
 /// 実行時の表のデータの欄（タスクの数・`__copy__` の印・private / protected の印）は、`ar_init_runtime` が 1 度だけ表から大域へ写し、

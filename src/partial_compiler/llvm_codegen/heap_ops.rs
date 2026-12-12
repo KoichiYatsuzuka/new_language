@@ -7,10 +7,14 @@
 // - [`heap_helpers`]: 本体が使う内部の関数の定義（使ったものだけ）
 //   - `@_ar_inst_new(ptr 記述, ptr 照合のセル, i64 可変の印, i64 語の数, i64 欄の数, i64 bit の並びの語の数, i64 flags の語, ptr 欄の並び) -> ptr`:
 //     記述だけで作るインスタンス（実行時の表の欄 15 `ar_alloc_instance_desc` と同じ結果・3-23 の ⅱ）
+//   - `@_ar_inst_drop(ptr 塊)`: 速い道で減らせなかったインスタンスの参照を手放す（最後の参照で、接頭部のクラスが空で、欄が放せる種類だけなら
+//     欄の参照を手放して exe の解放の関数で放す・ほかは表の欄 5・3-23 の ⅲ）
+//   - `@_ar_inst_release(ptr 塊)` / `@_ar_text_release(ptr 箱)`: 欄の子の参照を 1 つ手放す（速い道の命令か、`@_ar_inst_drop` / `@_ar_text_drop`）
 // - [`GenCtx::call_inst_new`]: その呼び出しを出す
 
-use super::{cb_gep, GenCtx, CB_ALLOC_INSTANCE_DESC};
-use crate::interpreter::value::{block, prefix_layout, StaticClassDesc};
+use super::{cb_gep, GenCtx, CB_ALLOC_INSTANCE_DESC, CB_OBJ_RC_SLOW};
+use crate::interpreter::value::owned_addr::HeapKind;
+use crate::interpreter::value::{block, prefix_layout, tagged_tag, SlotKind, StaticClassDesc};
 
 impl<'a> GenCtx<'a> {
     /// 記述 `@{g}`（`d`・既定値の無いクラス）だけでインスタンスを作る呼び出しを出し、結果のレジスタ（持っている番地か null）を返す。
@@ -46,7 +50,222 @@ pub(super) fn heap_helpers(fn_defs: &str) -> String {
     if fn_defs.contains("@_ar_inst_new(") {
         out.push_str(&inst_new_helper());
     }
+    if fn_defs.contains("@_ar_inst_drop(") {
+        out.push_str(&inst_drop_helpers());
+    }
     out
+}
+
+/// `@_ar_inst_drop` と、それが使う `@_ar_inst_release` / `@_ar_text_release` の定義（3-23 の ⅲ）。`@_ar_text_drop` は `text_ops` が
+/// 定義する（呼ぶ側は `text_helpers` に、この文字列も含めて渡すこと）。
+///
+/// `@_ar_inst_drop` の規則（`InstRef::free` と同じ結果）: 語がちょうど 1（最後の参照・借用も共有中の bit も無い）で、解放の関数があり、
+/// 接頭部のクラスが空（記述だけで作ったインスタンス）で、初期化済みの欄が全部、数（`float` / `int` / `bool`）・`str`・インスタンス・札が
+/// 数か `None` か `str` かインスタンスの札つきの欄なら、欄の子の参照を手放して（宣言の順・`InstanceData` の `Drop` と同じ）塊を放す。
+/// ほか（`list` / `dict` の欄・箱の札・接頭部のクラスを持つ・共有中など）は何も変えずに実行時の表の `CB_OBJ_RC_SLOW`。
+fn inst_drop_helpers() -> String {
+    let rc = {
+        let (table_ty, _, idx) = cb_gep(CB_OBJ_RC_SLOW);
+        format!("  %rfa = getelementptr inbounds {table_ty}, ptr %rt, i32 0, i32 {idx}\n  %rf = load ptr, ptr %rfa\n")
+    };
+    let inst_kind = HeapKind::Instance.code();
+    let (prefix, head) = (prefix_layout::BYTES, block::HEAD_WORDS);
+    let (p_class, p_sizes, p_descs) = (prefix_layout::CLASS, prefix_layout::SIZES, prefix_layout::DESCS);
+    let (init_in_word, init_shift, flags_off) = (block::INIT_IN_WORD, block::INIT_SHIFT, block::FLAGS_OFFSET);
+    let (k_val, k_f64, k_i64, k_bool, k_str, k_inst) = (
+        SlotKind::Val as u8,
+        SlotKind::F64 as u8,
+        SlotKind::I64 as u8,
+        SlotKind::Bool as u8,
+        SlotKind::Str as u8,
+        SlotKind::Inst as u8,
+    );
+    let (t_str, t_inst) = (tagged_tag::STR, tagged_tag::INST);
+    debug_assert!(tagged_tag::NONE < t_str && tagged_tag::INT < t_str && tagged_tag::FLOAT < t_str && tagged_tag::BOOL < t_str);
+    let (i_mask, i_lim) = (HeapKind::Instance.rc_mask() as i64, (HeapKind::Instance.rc_limit() - 2) as i64);
+    let s_lim = (HeapKind::Str.rc_limit() - 2) as i64;
+    // 欄 `%X_i` の初期化の印と種類・語（`InstanceData::slot_initialized` / `slot_desc`）を求め、`%X_kind` / `%X_sp`（欄の番地）を置いて
+    // `X_have` の終わりまで書く。初期化されていなければ `X_next` へ。
+    let visit = |x: &str| {
+        format!(
+            "{x}_body:
+  %{x}_lo = icmp ult i64 %{x}_i, {init_in_word}
+  br i1 %{x}_lo, label %{x}_in_w, label %{x}_in_e
+{x}_in_w:
+  %{x}_sh = add i64 %{x}_i, {init_shift}
+  %{x}_bw = shl i64 1, %{x}_sh
+  %{x}_aw = and i64 %flw, %{x}_bw
+  %{x}_iw = icmp ne i64 %{x}_aw, 0
+  br label %{x}_init
+{x}_in_e:
+  %{x}_k = sub i64 %{x}_i, {init_in_word}
+  %{x}_kw = lshr i64 %{x}_k, 6
+  %{x}_ew = add i64 %mwords, %{x}_kw
+  %{x}_ep = getelementptr inbounds i64, ptr %base, i64 %{x}_ew
+  %{x}_ev = load i64, ptr %{x}_ep, align 8
+  %{x}_kb = and i64 %{x}_k, 63
+  %{x}_be = shl i64 1, %{x}_kb
+  %{x}_ae = and i64 %{x}_ev, %{x}_be
+  %{x}_ie = icmp ne i64 %{x}_ae, 0
+  br label %{x}_init
+{x}_init:
+  %{x}_on = phi i1 [ %{x}_iw, %{x}_in_w ], [ %{x}_ie, %{x}_in_e ]
+  br i1 %{x}_on, label %{x}_desc, label %{x}_next
+{x}_desc:
+  br i1 %nodescs, label %{x}_val, label %{x}_dsc
+{x}_val:
+  %{x}_vw = shl i64 %{x}_i, 1
+  br label %{x}_have
+{x}_dsc:
+  %{x}_dwp = getelementptr inbounds {{ i32, i8, i8 }}, ptr %descs, i64 %{x}_i, i32 0
+  %{x}_dw32 = load i32, ptr %{x}_dwp, align 4
+  %{x}_dw = zext i32 %{x}_dw32 to i64
+  %{x}_dkp = getelementptr inbounds {{ i32, i8, i8 }}, ptr %descs, i64 %{x}_i, i32 1
+  %{x}_dk8 = load i8, ptr %{x}_dkp, align 1
+  %{x}_dk = zext i8 %{x}_dk8 to i64
+  br label %{x}_have
+{x}_have:
+  %{x}_kind = phi i64 [ {k_val}, %{x}_val ], [ %{x}_dk, %{x}_dsc ]
+  %{x}_word = phi i64 [ %{x}_vw, %{x}_val ], [ %{x}_dw, %{x}_dsc ]
+  %{x}_sw = add i64 %{x}_word, {head}
+  %{x}_sp = getelementptr inbounds i64, ptr %blk, i64 %{x}_sw
+"
+        )
+    };
+    let (scan, rel) = (visit("s"), visit("r"));
+    format!(
+        "
+; インスタンスの参照を手放す（最後の参照で放せる形なら exe の解放の関数で放す・object_memory_plan.md 3-23 の ⅲ）
+define internal void @_ar_inst_drop(ptr %blk) {{
+entry:
+  %w = load atomic i64, ptr %blk monotonic, align 8
+  %last = icmp eq i64 %w, 1
+  %f = load ptr, ptr @_rt_free, align 8
+  %hasf = icmp ne ptr %f, null
+  %c0 = and i1 %last, %hasf
+  br i1 %c0, label %pre_chk, label %table
+pre_chk:
+  %pre = getelementptr inbounds i8, ptr %blk, i64 -{prefix}
+  %pcp = getelementptr inbounds i8, ptr %pre, i64 {p_class}
+  %cls = load ptr, ptr %pcp, align 8
+  %nocls = icmp eq ptr %cls, null
+  br i1 %nocls, label %sizes, label %table
+sizes:
+  %psp = getelementptr inbounds i8, ptr %pre, i64 {p_sizes}
+  %sz = load i64, ptr %psp, align 8
+  %slots0 = lshr i64 %sz, 32
+  %slots = and i64 %slots0, 65535
+  %ext = lshr i64 %sz, 48
+  %pdp = getelementptr inbounds i8, ptr %pre, i64 {p_descs}
+  %descs = load ptr, ptr %pdp, align 8
+  %nodescs = icmp eq ptr %descs, null
+  %e8 = shl i64 %ext, 3
+  %ne8 = sub i64 0, %e8
+  %base = getelementptr inbounds i8, ptr %pre, i64 %ne8
+  %fwp = getelementptr inbounds i8, ptr %blk, i64 {flags_off}
+  %flw = load i64, ptr %fwp, align 8
+  %mw = add i64 %slots, 63
+  %mwords = lshr i64 %mw, 6
+  br label %scan
+scan:
+  %s_i = phi i64 [ 0, %sizes ], [ %s_i1, %s_next ]
+  %s_more = icmp ult i64 %s_i, %slots
+  br i1 %s_more, label %s_body, label %rel_start
+{scan}  switch i64 %s_kind, label %table [ i64 {k_f64}, label %s_next
+                                     i64 {k_i64}, label %s_next
+                                     i64 {k_bool}, label %s_next
+                                     i64 {k_str}, label %s_next
+                                     i64 {k_inst}, label %s_next
+                                     i64 {k_val}, label %s_tag ]
+s_tag:
+  %s_t = load i64, ptr %s_sp, align 8
+  %s_tlo = icmp ule i64 %s_t, {t_str}
+  %s_ti = icmp eq i64 %s_t, {t_inst}
+  %s_ok = or i1 %s_tlo, %s_ti
+  br i1 %s_ok, label %s_next, label %table
+s_next:
+  %s_i1 = add i64 %s_i, 1
+  br label %scan
+rel_start:
+  br label %rel
+rel:
+  %r_i = phi i64 [ 0, %rel_start ], [ %r_i1, %r_next ]
+  %r_more = icmp ult i64 %r_i, %slots
+  br i1 %r_more, label %r_body, label %free
+{rel}  switch i64 %r_kind, label %r_next [ i64 {k_str}, label %r_str
+                                     i64 {k_inst}, label %r_inst
+                                     i64 {k_val}, label %r_tag ]
+r_tag:
+  %r_t = load i64, ptr %r_sp, align 8
+  %r_pp = getelementptr inbounds i64, ptr %r_sp, i64 1
+  switch i64 %r_t, label %r_next [ i64 {t_str}, label %r_tstr
+                                   i64 {t_inst}, label %r_tinst ]
+r_str:
+  %r_sb = load ptr, ptr %r_sp, align 8
+  br label %r_strgo
+r_tstr:
+  %r_tb = load ptr, ptr %r_pp, align 8
+  br label %r_strgo
+r_strgo:
+  %r_b = phi ptr [ %r_sb, %r_str ], [ %r_tb, %r_tstr ]
+  call void @_ar_text_release(ptr %r_b)
+  br label %r_next
+r_inst:
+  %r_sc = load ptr, ptr %r_sp, align 8
+  br label %r_instgo
+r_tinst:
+  %r_tc = load ptr, ptr %r_pp, align 8
+  br label %r_instgo
+r_instgo:
+  %r_c = phi ptr [ %r_sc, %r_inst ], [ %r_tc, %r_tinst ]
+  call void @_ar_inst_release(ptr %r_c)
+  br label %r_next
+r_next:
+  %r_i1 = add i64 %r_i, 1
+  br label %rel
+free:
+  call void %f(ptr %base)
+  ret void
+table:
+  %rt = load ptr, ptr @RT
+{rc}  call void %rf(ptr %blk, i32 {inst_kind}, i32 -1)
+  ret void
+}}
+
+; インスタンスの子の参照を 1 つ手放す（`GenCtx::emit_rc` の手放す道と同じ・3-23 の ⅲ）
+define internal void @_ar_inst_release(ptr %c) {{
+entry:
+  %w = load atomic i64, ptr %c monotonic, align 8
+  %x = and i64 %w, {i_mask}
+  %y = sub i64 %x, 2
+  %fast = icmp ult i64 %y, {i_lim}
+  br i1 %fast, label %dec, label %slow
+dec:
+  %w1 = sub i64 %w, 1
+  store atomic i64 %w1, ptr %c monotonic, align 8
+  ret void
+slow:
+  call void @_ar_inst_drop(ptr %c)
+  ret void
+}}
+
+; `str` の箱の参照を 1 つ手放す（`GenCtx::emit_rc` の手放す道と同じ・3-23 の ⅲ）
+define internal void @_ar_text_release(ptr %b) {{
+entry:
+  %w = load atomic i64, ptr %b monotonic, align 8
+  %y = sub i64 %w, 2
+  %fast = icmp ult i64 %y, {s_lim}
+  br i1 %fast, label %dec, label %slow
+dec:
+  %w1 = sub i64 %w, 1
+  store atomic i64 %w1, ptr %b monotonic, align 8
+  ret void
+slow:
+  call void @_ar_text_drop(ptr %b)
+  ret void
+}}
+"
+    )
 }
 
 /// `@_ar_inst_new` の定義。`InstanceData::new_from_desc`（`InstRef::alloc` に接頭部のクラス空で渡す形）と同じ塊を作る:

@@ -1115,6 +1115,11 @@ Instances made from a descriptor (3-23 ⅱ, `heap_ops.rs`, `GenCtx::call_inst_ne
 slots, ext, flags, descs)` instead of runtime entry 15: when the site's checked cell holds the descriptor and no error is pending, it takes
 [ext words][prefix][block] from `@_rt_malloc` and writes what `InstanceData::new_from_desc` writes (prefix offsets from
 `value::prefix_layout`); a null allocator or failed allocation goes to entry 15, a miss returns null (the caller falls back to field 143).
+Releasing an instance on the slow path of `GenCtx::emit_rc` (3-23 ⅲ) calls `@_ar_inst_drop(block)`: when the word is exactly 1, `@_rt_free`
+is set, the prefix class is null (made from a descriptor) and every initialized slot is a number, `str`, instance, or a tagged slot holding a
+number / `None` / `str` / instance, it releases the children in declaration order (`@_ar_text_release` / `@_ar_inst_release`, recursing)
+and frees [ext words][prefix][block] with `@_rt_free`; anything else (list/dict slots, boxed tags, a prefix class, shared) goes to entry 5
+untouched.
 
 **Runtime data fields copied at load (3-22 ⅱ, `RT_DATA_GLOBALS`).** `ar_init_runtime` copies the addresses in runtime entries 13
 (live tasks), 14 (`__copy__` flag) and 22 (private/protected flag) into module globals `@_rt_live_tasks` / `@_rt_copy_hooks` /

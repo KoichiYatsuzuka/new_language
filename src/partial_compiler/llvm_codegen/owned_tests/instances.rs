@@ -342,7 +342,9 @@ fn copied(mut b: B, let v: V) -> None:
     let p = body("put_pre");
     assert!(word_check(&p), "{p:?}");
     assert_eq!(calls(&p, super::super::CB_ALLOC_INSTANCE), 1, "{p:?}");
-    assert_eq!(calls(&p, super::super::CB_OBJ_RC_SLOW), 1, "the old child is released: {p:?}");
+    // 古い子を手放す遅い道は `@_ar_inst_drop`（object_memory_plan.md 3-23 の ⅲ）
+    let drops = |b: &[String]| b.iter().filter(|l| l.contains("call void @_ar_inst_drop(")).count();
+    assert_eq!((drops(&p), calls(&p, super::super::CB_OBJ_RC_SLOW)), (1, 0), "the old child is released: {p:?}");
     assert_eq!(calls(&p, super::super::CB_ASSIGN_ATTR_FRESH), 1, "the slow path stores the handle: {p:?}");
     let l = body("local_impl");
     assert!(word_check(&l), "{l:?}");
@@ -436,7 +438,9 @@ fn keep(mut b: B, let v: V) -> None:
     assert!(ir.contains("define internal i64 @put_pre(i64 %_h0, i64 %_h1, ptr %_bpa0, ptr %_bpa1)"), "both by address");
     let p = body("put_pre");
     assert_eq!(calls(&p, super::super::CB_COPY_FOR_STORE), 1, "{p:?}");
-    assert_eq!(calls(&p, super::super::CB_OBJ_RC_SLOW), 1, "the old child is released: {p:?}");
+    // 古い子を手放す遅い道は `@_ar_inst_drop`（object_memory_plan.md 3-23 の ⅲ）
+    let drops = p.iter().filter(|l| l.contains("call void @_ar_inst_drop(")).count();
+    assert_eq!((drops, calls(&p, super::super::CB_OBJ_RC_SLOW)), (1, 0), "the old child is released: {p:?}");
     let bad = slots_live_at_ret(&p);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     assert!(ir.contains("define internal i64 @keep_pre(i64 %_h0, i64 %_h1, ptr %_bpa0)"), "the let value is not taken by address");

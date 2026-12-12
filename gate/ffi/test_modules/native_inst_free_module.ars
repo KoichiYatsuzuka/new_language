@@ -1,0 +1,47 @@
+class Leaf:
+    mut v: int
+    let name: str
+    fn __init__(mut self, v: int, name: str) -> None:
+        ...
+
+
+class Node:
+    mut leaf: Leaf
+    let label: str
+    mut w: float
+    fn __init__(mut self, leaf: Leaf, label: str, w: float) -> None:
+        ...
+
+
+class Loose:
+    mut a: Union[str,None]
+    mut b: Union[Leaf,None]
+    mut c: Union[int,float]
+    fn __init__(mut self, a: Union[str,None], b: Union[Leaf,None], c: Union[int,float]) -> None:
+        ...
+
+
+class Bag:
+    mut xs: list[int]
+    let tag: str
+    fn __init__(mut self, xs: list[int], tag: str) -> None:
+        ...
+
+
+fn churn_leaves(n: int) -> int:
+    ...
+
+fn churn_nodes(n: int) -> int:
+    ...
+
+fn churn_loose(n: int) -> int:
+    ...
+
+fn churn_bags(n: int) -> int:
+    ...
+
+fn kept_leaf(n: int) -> Leaf:
+    ...
+
+fn collect(n: int) -> int:
+    ...

@@ -1,0 +1,71 @@
+# native_inst_free_module.ar — native_inst_free.ar のコンパイル済みの側（object_memory_plan.md 3-23 の ⅲ）
+#
+# 記述だけで作ったインスタンス（`@_ar_inst_new`）の最後の参照を、生成コードが欄の子（`str`・インスタンス・札つきの欄の `str` /
+# インスタンス）を手放してから exe の解放の関数で放す（`@_ar_inst_drop`）。`list` の欄を持つものは実行時の表が放す。
+# ⚠ 48 番から先の欄（初期化の印が bit の並びにある）は試していない: 49 個の引数の生成を VM が扱えない（open_bugs.md #35）。
+
+class Leaf:
+    mut v: int
+    let name: str
+
+class Node:
+    mut leaf: Leaf
+    let label: str
+    mut w: float
+
+class Loose:
+    mut a: Union[str, None]
+    mut b: Union[Leaf, None]
+    mut c: Union[int, float]
+
+class Bag:
+    mut xs: list[int]
+    let tag: str
+
+fn churn_leaves(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        let l = Leaf(i, "n" + str(i))
+        total += l.v + len(l.name)
+    return total
+
+fn churn_nodes(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        let node = Node(Leaf(i, "a" + str(i)), "b" + str(i), 1.5)
+        total += node.leaf.v + len(node.label) + len(node.leaf.name)
+    return total
+
+fn churn_loose(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        if i % 2 == 0:
+            let x = Loose("s" + str(i), Leaf(i, "x"), i)
+            total += len(x.a)
+        else:
+            let y = Loose(None, None, 0.5)
+            total += 1
+    return total
+
+fn churn_bags(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        let b = Bag([i, i + 1], "t" + str(i))
+        total += len(b.xs) + len(b.tag)
+    return total
+
+fn kept_leaf(let n: int) -> Leaf:
+    mut kept = Leaf(0, "none")
+    for i in range(n):
+        let node = Node(Leaf(i, "k" + str(i)), "c", 0.0)
+        kept = node.leaf
+    return kept
+
+fn collect(let n: int) -> int:
+    mut nodes: list[Node] = []
+    for i in range(n):
+        nodes.append(Node(Leaf(i, "q" + str(i)), "r", 2.0))
+    mut total = 0
+    for node in nodes:
+        total += node.leaf.v
+    return total

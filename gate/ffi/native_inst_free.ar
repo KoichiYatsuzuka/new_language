@@ -1,0 +1,27 @@
+# native_inst_free.ar — 記述だけで作ったインスタンスを生成コードが放す（object_memory_plan.md 3-23 の ⅲ）
+import test_modules.native_inst_free_module as m
+from ..lib.check import check_eq
+
+fn digits(let k: int) -> int:
+    return len(str(k))
+
+fn expect(let n: int, let extra: int, let per: int) -> int:
+    mut t = 0
+    for i in range(n):
+        t += i * per + digits(i) * extra
+    return t
+
+let n = 300
+check_eq(m.churn_leaves(n), expect(n, 1, 1) + n, "leaves")
+check_eq(m.churn_nodes(n), expect(n, 2, 1) + 2 * n, "nodes")
+mut loose = 0
+for i in range(n):
+    if i % 2 == 0:
+        loose += 1 + digits(i)
+    else:
+        loose += 1
+check_eq(m.churn_loose(n), loose, "loose")
+check_eq(m.churn_bags(n), expect(n, 1, 0) + 3 * n, "bags")
+let leaf = m.kept_leaf(50)
+check_eq([leaf.v, leaf.name], [49, "k49"], "kept child")
+check_eq(m.collect(n), n * (n - 1) // 2, "collected")
