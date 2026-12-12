@@ -69,3 +69,30 @@ fn collect(let n: int) -> int:
     for node in nodes:
         total += node.leaf.v
     return total
+
+class Holds:
+    mut xs: list[int]
+    mut fs: list[float]
+    mut d: dict[str, int]
+    mut a: Any
+    let tag: str
+
+# 捨てる生成の欄の `list` / `dict` と、札つきの欄の `list` / `dict` / タプルも、生成コードが 1 つずつ手放す（3-23 の ⅳ）
+fn churn_holds(let n: int) -> int:
+    mut i = 0
+    while i < n:
+        Holds([i, i + 1], [0.5], {"k": i}, [i], "h" + str(i))
+        Holds([], [], {}, {"j": i}, "e")
+        Holds([i], [1.5, 2.5], {"a": 1}, (i, "t"), "x")
+        i += 1
+    return i
+
+# 欄の `list` をほかでも持つ（参照を 1 つ手放すだけ）
+fn kept_lists(let n: int) -> list[int]:
+    mut h = Holds([0], [0.0], {"z": 0}, None, "k")
+    mut out: list[int] = []
+    for i in range(n):
+        h = Holds([i, i * 2], [1.0], {"q": i}, [i * 3], "k" + str(i))
+        let xs = h.xs
+        out.append(xs[1])
+    return out

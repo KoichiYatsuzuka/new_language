@@ -45,3 +45,19 @@ fn kept_leaf(n: int) -> Leaf:
 
 fn collect(n: int) -> int:
     ...
+
+class Holds:
+    mut xs: list[int]
+    mut fs: list[float]
+    mut d: dict[str,int]
+    mut a: Any
+    let tag: str
+    fn __init__(mut self, xs: list[int], fs: list[float], d: dict[str,int], a: Any, tag: str) -> None:
+        ...
+
+
+fn churn_holds(n: int) -> int:
+    ...
+
+fn kept_lists(n: int) -> list[int]:
+    ...

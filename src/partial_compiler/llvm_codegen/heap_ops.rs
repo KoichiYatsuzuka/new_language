@@ -10,6 +10,8 @@
 //   - `@_ar_inst_drop(ptr 塊)`: 速い道で減らせなかったインスタンスの参照を手放す（最後の参照で、接頭部のクラスが空で、欄が放せる種類だけなら
 //     欄の参照を手放して exe の解放の関数で放す・ほかは表の欄 5・3-23 の ⅲ）
 //   - `@_ar_inst_release(ptr 塊)` / `@_ar_text_release(ptr 箱)`: 欄の子の参照を 1 つ手放す（速い道の命令か、`@_ar_inst_drop` / `@_ar_text_drop`）
+//   - `@_ar_list_drop(ptr 塊)`: 速い道で減らせなかった `list` の参照を手放す（最後の参照で数の並びなら領域と塊を exe の解放の関数で放す・
+//     ほかは表の欄 5・3-23 の ⅳ）。`@_ar_list_release(ptr 塊)` / `@_ar_dict_release(ptr 塊)` は子の参照を 1 つ手放す（`dict` の最後の参照は表）
 //   - `@_ar_tagged_drop(i64 札, i64 中身)`: 札つきの欄から外した前の値の参照を手放す（`str` とインスタンスは上の 2 つ・ほかは表の欄 23
 //     `CB_DROP_TAGGED`・3-22 の ⅳ）
 //   - `@_ar_str_lit_into(ptr 置き場, ptr 箇所のセル, ptr 中身, i32 長さ, ptr 誤りの印)`: 文字列のリテラルを新しい箱に写して `str` の置き場へ
@@ -75,10 +77,105 @@ pub(super) fn heap_helpers(fn_defs: &str) -> String {
         out.push_str(&str_lit_helper(!fn_defs.contains("@_ar_concat_into(")));
     }
     // `@_ar_tagged_drop` / `@_ar_str_lit_into` も `@_ar_inst_release` / `@_ar_text_release`（と `@_ar_inst_drop`）を使う
-    if tagged || lit || fn_defs.contains("@_ar_inst_drop(") {
+    let inst = tagged || lit || fn_defs.contains("@_ar_inst_drop(");
+    if inst {
         out.push_str(&inst_drop_helpers());
     }
+    // `list` / `dict` を手放す関数（`@_ar_inst_drop` と `@_ar_tagged_drop` も使う・3-23 の ⅳ）
+    if inst || fn_defs.contains("@_ar_list_drop(") {
+        out.push_str(&list_drop_helpers());
+    }
     out
+}
+
+/// `@_ar_list_drop` / `@_ar_list_release` / `@_ar_dict_release` の定義（3-23 の ⅳ）。
+///
+/// `@_ar_list_drop` の規則（`SharedColl::free` と同じ結果）: 語がちょうど 1（最後の参照・借用も共有中の bit も無い）で、解放の関数があり、
+/// 並びの札が数の並び（`list[float]` / `list[int]`）なら、容量が 0 でなければ領域を、それから塊を放す（要素は数なので手放す物が無い）。
+/// ほか（値の並び・番地の並び・共有中・関数が空のビルド）は何も変えずに実行時の表の `CB_OBJ_RC_SLOW`。
+/// `@_ar_list_release` / `@_ar_dict_release` は `GenCtx::emit_rc` の手放す道と同じ（速い道の命令か、`@_ar_list_drop` / 表）。
+fn list_drop_helpers() -> String {
+    use crate::interpreter::value::list_block;
+    use crate::interpreter::value::{LIST_TAG_F64, LIST_TAG_I64};
+    let rc = {
+        let (table_ty, _, idx) = cb_gep(CB_OBJ_RC_SLOW);
+        format!("  %rt = load ptr, ptr @RT\n  %rfa = getelementptr inbounds {table_ty}, ptr %rt, i32 0, i32 {idx}\n  %rf = load ptr, ptr %rfa\n")
+    };
+    let (list_kind, dict_kind) = (HeapKind::List.code(), HeapKind::Dict.code());
+    let (l_mask, l_lim) = (HeapKind::List.rc_mask() as i64, (HeapKind::List.rc_limit() - 2) as i64);
+    let (d_mask, d_lim) = (HeapKind::Dict.rc_mask() as i64, (HeapKind::Dict.rc_limit() - 2) as i64);
+    let (tag, ptr, cap) = (list_block::TAG, list_block::PTR, list_block::CAP);
+    format!(
+        "
+; `list` の参照を手放す（最後の参照で数の並びなら exe の解放の関数で放す・object_memory_plan.md 3-23 の ⅳ）
+define internal void @_ar_list_drop(ptr %blk) {{
+entry:
+  %w = load atomic i64, ptr %blk monotonic, align 8
+  %last = icmp eq i64 %w, 1
+  %f = load ptr, ptr @_rt_free, align 8
+  %hasf = icmp ne ptr %f, null
+  %c0 = and i1 %last, %hasf
+  br i1 %c0, label %chk, label %table
+chk:
+  %tp = getelementptr inbounds i8, ptr %blk, i64 {tag}
+  %t = load i64, ptr %tp, align 8
+  %isf = icmp eq i64 %t, {LIST_TAG_F64}
+  %isi = icmp eq i64 %t, {LIST_TAG_I64}
+  %num = or i1 %isf, %isi
+  br i1 %num, label %nums, label %table
+nums:
+  %cp = getelementptr inbounds i8, ptr %blk, i64 {cap}
+  %c = load i64, ptr %cp, align 8
+  %hasbuf = icmp ne i64 %c, 0
+  br i1 %hasbuf, label %fbuf, label %fblk
+fbuf:
+  %pp = getelementptr inbounds i8, ptr %blk, i64 {ptr}
+  %buf = load ptr, ptr %pp, align 8
+  call void %f(ptr %buf)
+  br label %fblk
+fblk:
+  call void %f(ptr %blk)
+  ret void
+table:
+{rc}  call void %rf(ptr %blk, i32 {list_kind}, i32 -1)
+  ret void
+}}
+
+; `list` の子の参照を 1 つ手放す（`GenCtx::emit_rc` の手放す道と同じ・3-23 の ⅳ）
+define internal void @_ar_list_release(ptr %c) {{
+entry:
+  %w = load atomic i64, ptr %c monotonic, align 8
+  %x = and i64 %w, {l_mask}
+  %y = sub i64 %x, 2
+  %fast = icmp ult i64 %y, {l_lim}
+  br i1 %fast, label %dec, label %slow
+dec:
+  %w1 = sub i64 %w, 1
+  store atomic i64 %w1, ptr %c monotonic, align 8
+  ret void
+slow:
+  call void @_ar_list_drop(ptr %c)
+  ret void
+}}
+
+; `dict` の子の参照を 1 つ手放す（最後の参照は実行時の表・3-23 の ⅳ）
+define internal void @_ar_dict_release(ptr %c) {{
+entry:
+  %w = load atomic i64, ptr %c monotonic, align 8
+  %x = and i64 %w, {d_mask}
+  %y = sub i64 %x, 2
+  %fast = icmp ult i64 %y, {d_lim}
+  br i1 %fast, label %dec, label %slow
+dec:
+  %w1 = sub i64 %w, 1
+  store atomic i64 %w1, ptr %c monotonic, align 8
+  ret void
+slow:
+{rc}  call void %rf(ptr %c, i32 {dict_kind}, i32 -1)
+  ret void
+}}
+"
+    )
 }
 
 /// `@_ar_str_lit_into` の定義（3-22 の ⅴ）。実行時の表の欄 24（`ar_str_lit_into`）と同じ結果: 誤りが積まれていれば何もしない（置き場は
@@ -138,19 +235,29 @@ done:
     )
 }
 
-/// `@_ar_tagged_drop` の定義（3-22 の ⅳ）。`tagged_slot::drop_parts` と同じ結果: 札が `str` なら箱の参照、インスタンスなら塊の参照を
-/// 手放す（`@_ar_text_release` / `@_ar_inst_release`・最後の参照なら放す）。ほか（`list` / `dict` の番地・箱の札）は実行時の表の
-/// `CB_DROP_TAGGED`。数・真偽値・`None` の札は呼ぶ側が渡さない（渡されても表が何もしない）。
+/// `@_ar_tagged_drop` の定義（3-22 の ⅳ）。`tagged_slot::drop_parts` と同じ結果: 札が `str` なら箱の参照、インスタンスなら塊の参照、
+/// `list` / `dict` なら塊の参照を手放す（`@_ar_text_release` / `@_ar_inst_release` / `@_ar_list_release` / `@_ar_dict_release`・3-23 の ⅳ）。
+/// ほか（箱の札）は実行時の表の `CB_DROP_TAGGED`。数・真偽値・`None` の札は呼ぶ側が渡さない（渡されても表が何もしない）。
 fn tagged_drop_helper() -> String {
     let (table_ty, _, idx) = cb_gep(CB_DROP_TAGGED);
-    let (t_str, t_inst) = (tagged_tag::STR, tagged_tag::INST);
+    let (t_str, t_list, t_dict, t_inst) = (tagged_tag::STR, tagged_tag::LIST, tagged_tag::DICT, tagged_tag::INST);
     format!(
         "
-; 札つきの欄から外した前の値の参照を手放す（object_memory_plan.md 3-22 の ⅳ）
+; 札つきの欄から外した前の値の参照を手放す（object_memory_plan.md 3-22 の ⅳ・3-23 の ⅳ）
 define internal void @_ar_tagged_drop(i64 %t, i64 %b) {{
 entry:
   switch i64 %t, label %table [ i64 {t_str}, label %str
+                                i64 {t_list}, label %list
+                                i64 {t_dict}, label %dict
                                 i64 {t_inst}, label %inst ]
+list:
+  %lp = inttoptr i64 %b to ptr
+  call void @_ar_list_release(ptr %lp)
+  ret void
+dict:
+  %dp = inttoptr i64 %b to ptr
+  call void @_ar_dict_release(ptr %dp)
+  ret void
 str:
   %sp = inttoptr i64 %b to ptr
   call void @_ar_text_release(ptr %sp)
@@ -174,9 +281,10 @@ table:
 /// 定義する（呼ぶ側は `text_helpers` に、この文字列も含めて渡すこと）。
 ///
 /// `@_ar_inst_drop` の規則（`InstRef::free` と同じ結果）: 語がちょうど 1（最後の参照・借用も共有中の bit も無い）で、解放の関数があり、
-/// 接頭部のクラスが空（記述だけで作ったインスタンス）で、初期化済みの欄が全部、数（`float` / `int` / `bool`）・`str`・インスタンス・札が
-/// 数か `None` か `str` かインスタンスの札つきの欄なら、欄の子の参照を手放して（宣言の順・`InstanceData` の `Drop` と同じ）塊を放す。
-/// ほか（`list` / `dict` の欄・箱の札・接頭部のクラスを持つ・共有中など）は何も変えずに実行時の表の `CB_OBJ_RC_SLOW`。
+/// 接頭部のクラスが空（記述だけで作ったインスタンス）なら、初期化済みの欄の子の参照を手放して（宣言の順・`InstanceData` の `Drop` と同じ）
+/// 塊を放す。子は `str`・インスタンス・`list`（`@_ar_list_release`）・`dict`（`@_ar_dict_release`）を生成コードが、箱の札は実行時の表の
+/// `CB_DROP_TAGGED` が 1 つずつ手放す（3-23 の ⅳ・どれも子だけの後始末なので、親を表へ回す必要は無い）。ほか（知らない欄の種類・札・
+/// 接頭部のクラスを持つ・共有中など）は何も変えずに実行時の表の `CB_OBJ_RC_SLOW`。
 fn inst_drop_helpers() -> String {
     let rc = {
         let (table_ty, _, idx) = cb_gep(CB_OBJ_RC_SLOW);
@@ -186,16 +294,24 @@ fn inst_drop_helpers() -> String {
     let (prefix, head) = (prefix_layout::BYTES, block::HEAD_WORDS);
     let (p_class, p_sizes, p_descs) = (prefix_layout::CLASS, prefix_layout::SIZES, prefix_layout::DESCS);
     let (init_in_word, init_shift, flags_off) = (block::INIT_IN_WORD, block::INIT_SHIFT, block::FLAGS_OFFSET);
-    let (k_val, k_f64, k_i64, k_bool, k_str, k_inst) = (
+    let (k_val, k_f64, k_i64, k_bool, k_str, k_list, k_dict, k_inst) = (
         SlotKind::Val as u8,
         SlotKind::F64 as u8,
         SlotKind::I64 as u8,
         SlotKind::Bool as u8,
         SlotKind::Str as u8,
+        SlotKind::List as u8,
+        SlotKind::Dict as u8,
         SlotKind::Inst as u8,
     );
-    let (t_str, t_inst) = (tagged_tag::STR, tagged_tag::INST);
+    let (t_str, t_list, t_dict, t_inst, t_boxed) =
+        (tagged_tag::STR, tagged_tag::LIST, tagged_tag::DICT, tagged_tag::INST, tagged_tag::BOXED);
     debug_assert!(tagged_tag::NONE < t_str && tagged_tag::INT < t_str && tagged_tag::FLOAT < t_str && tagged_tag::BOOL < t_str);
+    debug_assert!(t_boxed > t_str && t_boxed > t_list && t_boxed > t_dict && t_boxed > t_inst, "the boxed tag is the largest");
+    let drop_tagged = {
+        let (table_ty, _, idx) = cb_gep(CB_DROP_TAGGED);
+        format!("  %r_rt = load ptr, ptr @RT\n  %r_dfa = getelementptr inbounds {table_ty}, ptr %r_rt, i32 0, i32 {idx}\n  %r_df = load ptr, ptr %r_dfa\n")
+    };
     let (i_mask, i_lim) = (HeapKind::Instance.rc_mask() as i64, (HeapKind::Instance.rc_limit() - 2) as i64);
     let s_lim = (HeapKind::Str.rc_limit() - 2) as i64;
     // 欄 `%X_i` の初期化の印と種類・語（`InstanceData::slot_initialized` / `slot_desc`）を求め、`%X_kind` / `%X_sp`（欄の番地）を置いて
@@ -289,13 +405,13 @@ scan:
                                      i64 {k_i64}, label %s_next
                                      i64 {k_bool}, label %s_next
                                      i64 {k_str}, label %s_next
+                                     i64 {k_list}, label %s_next
+                                     i64 {k_dict}, label %s_next
                                      i64 {k_inst}, label %s_next
                                      i64 {k_val}, label %s_tag ]
 s_tag:
   %s_t = load i64, ptr %s_sp, align 8
-  %s_tlo = icmp ule i64 %s_t, {t_str}
-  %s_ti = icmp eq i64 %s_t, {t_inst}
-  %s_ok = or i1 %s_tlo, %s_ti
+  %s_ok = icmp ule i64 %s_t, {t_boxed}
   br i1 %s_ok, label %s_next, label %table
 s_next:
   %s_i1 = add i64 %s_i, 1
@@ -307,13 +423,42 @@ rel:
   %r_more = icmp ult i64 %r_i, %slots
   br i1 %r_more, label %r_body, label %free
 {rel}  switch i64 %r_kind, label %r_next [ i64 {k_str}, label %r_str
+                                     i64 {k_list}, label %r_list
+                                     i64 {k_dict}, label %r_dict
                                      i64 {k_inst}, label %r_inst
                                      i64 {k_val}, label %r_tag ]
 r_tag:
   %r_t = load i64, ptr %r_sp, align 8
   %r_pp = getelementptr inbounds i64, ptr %r_sp, i64 1
   switch i64 %r_t, label %r_next [ i64 {t_str}, label %r_tstr
-                                   i64 {t_inst}, label %r_tinst ]
+                                   i64 {t_list}, label %r_tlist
+                                   i64 {t_dict}, label %r_tdict
+                                   i64 {t_inst}, label %r_tinst
+                                   i64 {t_boxed}, label %r_tboxed ]
+r_list:
+  %r_sl = load ptr, ptr %r_sp, align 8
+  br label %r_listgo
+r_tlist:
+  %r_tl = load ptr, ptr %r_pp, align 8
+  br label %r_listgo
+r_listgo:
+  %r_l = phi ptr [ %r_sl, %r_list ], [ %r_tl, %r_tlist ]
+  call void @_ar_list_release(ptr %r_l)
+  br label %r_next
+r_dict:
+  %r_sd = load ptr, ptr %r_sp, align 8
+  br label %r_dictgo
+r_tdict:
+  %r_td = load ptr, ptr %r_pp, align 8
+  br label %r_dictgo
+r_dictgo:
+  %r_d = phi ptr [ %r_sd, %r_dict ], [ %r_td, %r_tdict ]
+  call void @_ar_dict_release(ptr %r_d)
+  br label %r_next
+r_tboxed:
+  %r_bx = load i64, ptr %r_pp, align 8
+{drop_tagged}  call void %r_df(i64 {t_boxed}, i64 %r_bx)
+  br label %r_next
 r_str:
   %r_sb = load ptr, ptr %r_sp, align 8
   br label %r_strgo

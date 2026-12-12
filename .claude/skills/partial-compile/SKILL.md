@@ -1121,11 +1121,16 @@ slots, ext, flags, descs)` instead of runtime entry 15: when the site's checked 
 Releasing an instance on the slow path of `GenCtx::emit_rc` (3-23 ⅲ) calls `@_ar_inst_drop(block)`: when the word is exactly 1, `@_rt_free`
 is set, the prefix class is null (made from a descriptor) and every initialized slot is a number, `str`, instance, or a tagged slot holding a
 number / `None` / `str` / instance, it releases the children in declaration order (`@_ar_text_release` / `@_ar_inst_release`, recursing)
-and frees [ext words][prefix][block] with `@_rt_free`; anything else (list/dict slots, boxed tags, a prefix class, shared) goes to entry 5
-untouched.
+and frees [ext words][prefix][block] with `@_rt_free`; anything else (a prefix class, shared) goes to entry 5 untouched (list / dict
+slots and boxed tags are handled since 3-23 ⅳ, below).
 The old value of a tagged slot (every `DROP_TAGGED` site, 3-22 ⅳ) is released by `@_ar_tagged_drop(tag, body)`
 (`GenCtx::emit_drop_tagged`): a `str` tag goes to `@_ar_text_release`, an instance tag to `@_ar_inst_release`, other tags (list / dict /
 boxed) to entry 23.
+Lists (3-23 ⅳ): the slow path of `GenCtx::emit_rc` for a list calls `@_ar_list_drop(block)`, which frees the element buffer (when the
+capacity is not 0) and the block with `@_rt_free` when the word is exactly 1 and the element tag is `LIST_TAG_F64` / `LIST_TAG_I64`;
+object elements, shared lists and a null `@_rt_free` go to entry OBJ_RC_SLOW. `@_ar_list_release` / `@_ar_dict_release` (fast decrement,
+else `@_ar_list_drop` / OBJ_RC_SLOW) release list / dict children in `@_ar_inst_drop` (list / dict slots, tagged slots holding a list /
+dict; a boxed tag goes to entry 23) and in `@_ar_tagged_drop`.
 
 **Runtime data fields copied at load (3-22 ⅱ, `RT_DATA_GLOBALS`).** `ar_init_runtime` copies the addresses in runtime entries 13
 (live tasks), 14 (`__copy__` flag) and 22 (private/protected flag) into module globals `@_rt_live_tasks` / `@_rt_copy_hooks` /

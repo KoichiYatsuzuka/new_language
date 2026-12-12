@@ -147,6 +147,10 @@ impl<'a> GenCtx<'a> {
             // `str` の箱は、最後の参照なら生成コードが exe の解放の関数で放す（`text_ops` の `@_ar_text_drop`・3-23 の ⅰ）
             self.note_cb_use(CB_OBJ_RC_SLOW);
             self.ec(&format!("call void @_ar_text_drop(ptr {p})"));
+        } else if kind == HeapKind::List && delta < 0 {
+            // `list` は、最後の参照で数の並びなら生成コードが領域と塊を放す（`heap_ops` の `@_ar_list_drop`・3-23 の ⅳ）
+            self.note_cb_use(CB_OBJ_RC_SLOW);
+            self.ec(&format!("call void @_ar_list_drop(ptr {p})"));
         } else if kind == HeapKind::Instance && delta < 0 {
             // インスタンスは、最後の参照で放せる形なら生成コードが欄の子を手放して放す（`heap_ops` の `@_ar_inst_drop`・3-23 の ⅲ）
             self.note_cb_use(CB_OBJ_RC_SLOW);

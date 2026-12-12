@@ -4637,7 +4637,8 @@ fn make(let k: int) -> float:
 
 /// インスタンスの最後の参照は、生成コードの `@_ar_inst_drop` が欄の子（`str`・インスタンス・札つきの欄）を手放してから exe の解放の関数
 /// （`@_rt_free`）で放す。放せない形（接頭部のクラスを持つ・`list` の欄など）だけ実行時の表の `CB_OBJ_RC_SLOW`（object_memory_plan.md
-/// D-25・3-23 の ⅲ）。子を手放す `@_ar_inst_release` / `@_ar_text_release` と `@_ar_text_drop` も定義する。
+/// D-25・3-23 の ⅲ）。子を手放す `@_ar_inst_release` / `@_ar_text_release` と `@_ar_text_drop`、`list` / `dict` の子を手放す
+/// `@_ar_list_release` / `@_ar_dict_release` と `@_ar_list_drop`（3-23 の ⅳ）も定義する。
 #[test]
 fn instances_are_freed_by_the_exe_allocator() {
     let src = "\
@@ -4673,11 +4674,19 @@ fn churn(let n: int) -> int:
     let drop = helper("_ar_inst_drop");
     let text = drop.join("\n");
     assert!(text.contains("load ptr, ptr @_rt_free") && text.contains("call void %f(ptr %base)"), "{text}");
+    // 表を引くのは、親を放せないとき（`CB_OBJ_RC_SLOW`）と箱の札の子（`CB_DROP_TAGGED`・3-23 の ⅳ）だけ
     let fields: Vec<usize> = drop.iter().filter_map(|l| super::cb_field_of_gep(l).and_then(|(_, n)| n)).collect();
-    assert_eq!(fields, vec![super::CB_OBJ_RC_SLOW], "{text}");
-    for name in ["_ar_inst_release", "_ar_text_release", "_ar_text_drop"] {
+    assert_eq!(fields, vec![super::CB_DROP_TAGGED, super::CB_OBJ_RC_SLOW], "{text}");
+    assert!(text.contains("call void @_ar_list_release(ptr %r_l)") && text.contains("call void @_ar_dict_release(ptr %r_d)"), "{text}");
+    for name in ["_ar_inst_release", "_ar_text_release", "_ar_text_drop", "_ar_list_release", "_ar_dict_release"] {
         helper(name);
     }
+    // `list` を手放す関数: 最後の参照で数の並びなら、領域（容量が 0 でなければ）と塊を放す。ほかは表
+    let list_rows = helper("_ar_list_drop");
+    let list = list_rows.join("\n");
+    assert!(list.contains("call void %f(ptr %buf)") && list.contains("call void %f(ptr %blk)"), "{list}");
+    let list_fields: Vec<usize> = list_rows.iter().filter_map(|l| super::cb_field_of_gep(l).and_then(|(_, n)| n)).collect();
+    assert_eq!(list_fields, vec![super::CB_OBJ_RC_SLOW], "{list}");
 }
 
 /// 実行時の表のデータの欄（タスクの数・`__copy__` の印・private / protected の印）は、`ar_init_runtime` が 1 度だけ表から大域へ写し、
