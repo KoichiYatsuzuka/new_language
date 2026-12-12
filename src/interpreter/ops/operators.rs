@@ -127,6 +127,31 @@ impl Interpreter {
                 return Ok(Value::Bool(found == matches!(op, BinOp::In)));
             }
         }
+        // `x in c`（`c` がインスタンス）: CPython と同じく `__contains__(x)` の真偽、無ければ `__iter__` で回して `==` で
+        // 探す（open_bugs.md の #45）。⚠ 以前は組み込みの容器の腕しか無く、`TypeError: argument of type 'object' is not
+        // iterable` だった。どちらも無いクラスは下の `apply_binop` の同じ誤り。
+        if let (BinOp::In | BinOp::NotIn, Value::Instance(inst)) = (op, &rv) {
+            let (has_contains, has_iter) = {
+                let i = inst.borrow();
+                let cls = i.class();
+                (
+                    cls.methods.contains_key("__contains__"),
+                    // `gen __iter__` は `gen_methods` の側にある
+                    cls.methods.contains_key("__iter__") || cls.gen_methods.contains_key("__iter__"),
+                )
+            };
+            let found = if has_contains {
+                let r = self.eval_method_call_evaled(rv.clone(), "__contains__", vec![(None, lv.clone(), true)])?;
+                Some(self.eval_truthy(&r)?)
+            } else if has_iter {
+                Some(self.iter_contains(rv.clone(), &lv)?)
+            } else {
+                None
+            };
+            if let Some(found) = found {
+                return Ok(Value::Bool(found == matches!(op, BinOp::In)));
+            }
+        }
         if let Some(r) = self.binop_by_dunders(op, &lv, &rv)? {
             return Ok(r);
         }

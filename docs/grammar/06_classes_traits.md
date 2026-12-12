@@ -859,7 +859,7 @@ AttributeError: property of 'ReadOnly' object has no getter      # 名前を入�
 | `gen __iter__(self) -> T` | `for x in obj`（**`gen` で書く**。⚠ `__iter__` が `self` を返して `__next__` を持つ形は今は回せない・open_bugs.md の #46） |
 | `__getitem__(self, key)` | `obj[key]` |
 | `__setitem__(mut self, key, val)` | `obj[key] = val` |
-| `__contains__(self, x) -> bool` | ⚠ `x in obj` から呼ばれない（実行時の `TypeError`・open_bugs.md の #45）。`obj.__contains__(x)` と直接呼ぶ |
+| `__contains__(self, x) -> bool` | `x in obj` / `x not in obj`（結果の真偽。`x` は仮引数の型と静的に照らす）。無ければ CPython と同じく `__iter__` で回して `==` で探す |
 | `__call__(self, ..)` | `obj(..)` |
 | `__neg__(self)` | `-obj` |
 | `__add__(self, let other)` | `obj + other`（`__sub__` / `__mul__` / `__truediv__` / `__floordiv__` / `__mod__` / `__pow__` / `__and__` / `__or__` / `__xor__` / `__lshift__` / `__rshift__` も同じ） |

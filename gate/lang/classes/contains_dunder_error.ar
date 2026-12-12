@@ -1,0 +1,15 @@
+# contains_dunder_error.ar — `x in obj` の `x` はクラスの `__contains__` の仮引数と照らす（open_bugs.md の #45）
+#
+# 対になる正常系: contains_dunder.ar
+#
+# ⚠ 以前は `in` の右辺がクラスなら何も照らさなかった（実行時も `__contains__` を呼ばず `TypeError` だった）。
+
+class Below:
+    let n: int
+    fn __contains__(self, k: int) -> bool:
+        return k < self.n
+
+let b = Below(3)
+print(2 in b)
+print("s" in b)   # expect: static IncompatibleBinOp
+print(1.5 not in b)   # expect: static IncompatibleBinOp

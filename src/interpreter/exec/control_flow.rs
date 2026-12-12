@@ -94,4 +94,22 @@ impl Interpreter {
         }
         Ok(out)
     }
+
+    /// イテラブル `val` を `for` と同じ規則で回し、`needle` と `==`（`__eq__` を尊重する）で等しい要素があるか（見つけたら
+    /// そこで止める）。`__contains__` の無いインスタンスの `in`（CPython の `__iter__` へ落ちる形・open_bugs.md の #45）。
+    pub(crate) fn iter_contains(&mut self, val: Value, needle: &Value) -> Result<bool, String> {
+        let type_name = self.type_name(&val).to_string();
+        let it = self
+            .make_for_iterator(val)
+            .map_err(|_| format!("TypeError: argument of type '{type_name}' is not iterable"))?;
+        let Value::Generator(state) = it else {
+            return Err(format!("TypeError: iter() returned non-iterator of type '{}'", self.type_name(&it)));
+        };
+        while let Some(v) = self.gen_next(&state)? {
+            if self.values_eq_dyn(needle, &v)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
 }

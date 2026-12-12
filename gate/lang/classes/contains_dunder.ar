@@ -1,0 +1,49 @@
+# contains_dunder.ar — `x in obj` はクラスの `__contains__`、無ければ `__iter__` で探す（open_bugs.md の #45）
+#
+# 対になる禁止の形: contains_dunder_error.ar
+#
+# ⚠ 以前は `in` の右辺が組み込みの容器のときしか答えず、`__contains__` を持つクラスの値でも
+#   `TypeError: argument of type 'object' is not iterable` だった（`v.__contains__(2)` は動いた）。
+#   CPython と同じく `__contains__` の結果の真偽、無ければ `__iter__` で回して `==`（`__eq__` を尊重）で探す。
+
+from ...lib.check import check_eq
+
+class Below:
+    let n: int
+    fn __contains__(self, k: int) -> bool:
+        return k < self.n
+
+class Bag:
+    let xs: list[int]
+    gen __iter__(self) -> int:
+        for x in self.xs:
+            yield x
+
+class Tag:
+    let name: str
+    fn __eq__(self, other: Tag) -> bool:
+        return self.name.lower() == other.name.lower()
+
+class Tags:
+    let ts: list[Tag]
+    gen __iter__(self) -> Tag:
+        for t in self.ts:
+            yield t
+
+let b = Below(3)
+check_eq(2 in b, True, "__contains__ true")
+check_eq(5 in b, False, "__contains__ false")
+check_eq(5 not in b, True, "not in negates __contains__")
+
+let bag = Bag([1, 2, 3])
+check_eq(2 in bag, True, "falls back to __iter__")
+check_eq(9 in bag, False, "__iter__ exhausted without a match")
+check_eq(9 not in bag, True, "not in through __iter__")
+
+let tags = Tags([Tag("A"), Tag("b")])
+check_eq(Tag("a") in tags, True, "__iter__ compares with __eq__")
+
+fn inside(let k: int) -> bool:
+    return k in b
+
+check_eq(inside(1), True, "in inside a function")

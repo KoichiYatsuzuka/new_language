@@ -92,6 +92,8 @@ impl TypeChecker {
             //    いるのは**例題 1 ファイル**だけで、移行は全比較地点 237 のうち 10 箇所
             //    （4.2%）だった。⇒ コスト見積もりが過大だった。下の `check_equality` が
             //    決定 D-15（変種 C）を実装する。
+            // `x in c` で `c` のクラスが `__contains__` を持てば、`x` をその仮引数と照らす（open_bugs.md の #45）
+            BinOp::In | BinOp::NotIn if self.check_dunder_operand(op, lt, rt, span.clone()) => {}
             BinOp::Eq | BinOp::NotEq | BinOp::In | BinOp::NotIn => {
                 self.check_equality(op, lt, rt, span)
             }
@@ -487,7 +489,11 @@ impl TypeChecker {
         span: Span,
     ) -> bool {
         use InferredType as T;
+        // `x in c` は右辺 `c` の `__contains__(x)`（受け手と引数が入れ替わる・open_bugs.md の #45）
+        let (written_l, written_r) = (lt, rt);
+        let (lt, rt) = if matches!(op, BinOp::In | BinOp::NotIn) { (rt, lt) } else { (lt, rt) };
         let method = match op {
+            BinOp::In | BinOp::NotIn => "__contains__",
             BinOp::Add => "__add__",
             BinOp::Sub => "__sub__",
             BinOp::Mul => "__mul__",
@@ -539,8 +545,8 @@ impl TypeChecker {
             self.report_error(StaticTypeError {
                 kind: TypeErrorKind::IncompatibleBinOp {
                     op: op.as_str().to_string(),
-                    left: lt.clone(),
-                    right: rt.clone(),
+                    left: written_l.clone(),
+                    right: written_r.clone(),
                 },
                 span: Some(span),
             });
