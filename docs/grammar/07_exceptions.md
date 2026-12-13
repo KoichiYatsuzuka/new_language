@@ -89,6 +89,7 @@ BaseException
       ├── StopIteration ── EndOfIteration  ← Arrow 独自（尽きたイテレータの `next()`・`for` が内部で受ける）
       ├── TypeError ── FfiTypeError  ← Arrow 独自（外部言語の関数が型スタブの宣言と食い違う値を返した）
       ├── ForeignError               ← Arrow 独自（外部言語の側で投げられた例外）
+      ├── AsyncError                 ← Arrow 独自（`AsyncManager(raise_immediately=True)` のタスクの誤り・10）
       ├── AccessError                ← Arrow 独自（private / protected の違反）
       └── BOFError                   ← Arrow 独自（ファイルを逆向きに読んで先頭に着いた）
 ```

@@ -1,0 +1,29 @@
+# async_error_catch.ar — `raise_immediately=True` の `wait_for_finish()` が送出する誤りは `AsyncError`（`Exception` の子・open_bugs.md の #41）
+#
+# ⚠ 以前は誤りの文字列そのものを送出していたので、`except Exception` でも `except AsyncError` でも捕まらず、裸の `except:` で
+#   しか捕まらなかった（Arrow では `Exception` がすべての例外の基底）。文言はタスクの最初の誤り（例外の名前と文言）。
+
+from ..lib.check import check_eq
+
+mut m = AsyncManager(num_thread=1, raise_immediately=True)
+m <- async->int:
+    raise ValueError("boom")
+
+mut caught = "none"
+try:
+    m.wait_for_finish()
+except Exception as e:
+    caught = str(type(e))
+    check_eq("ValueError: boom" in str(e), True, "the message holds the task's error")
+check_eq(caught, "<class 'AsyncError'>", "caught by except Exception")
+
+mut m2 = AsyncManager(num_thread=1, raise_immediately=True)
+m2 <- async->int:
+    raise KeyError("k")
+
+mut by_name = False
+try:
+    m2.wait_for_finish()
+except AsyncError:
+    by_name = True
+check_eq(by_name, True, "caught by except AsyncError")

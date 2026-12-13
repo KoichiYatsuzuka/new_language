@@ -67,8 +67,8 @@ print(mng.results)          # [30, 3]（渡した順）
 | `thread_status` | 実行中のタスクの番号のリスト |
 | `num_thread` / `raise_immediately` | 作ったときの設定 |
 
-⚠ `raise_immediately=True` で送出される誤りは、例外のインスタンスではなく誤りの文字列です。`except Exception` では捕まらず、
-裸の `except:` でだけ捕まります（open_bugs.md の #41）。
+`raise_immediately=True` で送出される誤りは `AsyncError`（`Exception` の子）で、文言はタスクの最初の誤り（例外の名前と文言）です。
+`except AsyncError as e:` か `except Exception as e:` で捕まえます。
 
 **外部言語とスレッド**
 

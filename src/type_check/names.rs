@@ -165,6 +165,9 @@ pub(crate) const BUILTIN_EXCEPTIONS: &[(&str, &str)] = &[
     // `except TypeError` でも捕まる）と、相手の言語で投げられた例外。
     ("FfiTypeError", "TypeError"),
     ("ForeignError", "Exception"),
+    // Arrow 独自: `AsyncManager(raise_immediately=True)` の `wait_for_finish()` が、タスクの最初の誤りの文言を入れて送出する
+    // （open_bugs.md #41）。以前は文字列そのものを送出していたので、`except Exception` で捕まらなかった。
+    ("AsyncError", "Exception"),
     // Arrow 独自: ファイルを逆向きに読んで（`read(backward=True)` など）先頭に着いたとき（`BOFError: BOF`・タスク 4-5）。
     // `EOFError` の向きを逆にしたものだが、子にはしない（`except EOFError` が逆向きの終わりまで捕まえると読み違える）。
     ("BOFError", "Exception"),

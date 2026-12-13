@@ -66,8 +66,8 @@ mng2 <- async->int:
 
 try:
     mng2.wait_for_finish()
-except:
-    emit([str("caught: an async task raised an error")])
+except AsyncError as e:   # `Exception` の子（open_bugs.md の #41。以前は文字列が飛び、裸の `except:` でしか捕まらなかった）
+    emit([str("caught: an async task raised an error"), str("SimulatedError" in str(e))])
 
 # ⚠ 写すときに直した: 3 つ目のタスク（block_return 99）は、2 つ目の誤りで止める前に終わるか中断されるかが
 #   スレッドの順で決まる（並列のゲートの負荷で実際に揺れた）。決まる 2 つだけを照らし、3 つ目はどちらかであることを見る。
@@ -107,7 +107,7 @@ check_output([
     "progress: [Async.Done, Async.Done, Async.Done]",
     "",
     "=== raise_immediately (error propagated via try/except) ===",
-    "caught: an async task raised an error",
+    "caught: an async task raised an error True",
     "error_list[:2]: [None, 'Traceback (most recent call last): ... RuntimeError: SimulatedError: something went wrong']",
     "third is None or aborted: True",
     "",

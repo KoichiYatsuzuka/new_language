@@ -7,7 +7,7 @@
 // ツリーウォーク実行される（`Stmt::AsyncAssign` → `exec_async_assign`）。
 
 use crate::interpreter::{
-        Interpreter, RaisedError, Value, RAISE_SENTINEL,
+        Interpreter, Value,
     };
 
 impl Interpreter {
@@ -85,12 +85,11 @@ impl Interpreter {
                         None
                     }
                 };
+                // ⚠ 送出するのは `AsyncError`（`Exception` の子）の例外で、文言はタスクの最初の誤り（例外の名前と文言・
+                //   トレースバック）。以前は文字列そのものを送出していたので `except Exception` で捕まらなかった（open_bugs.md #41）。
+                //   取り消し（`AsyncError: task cancelled ..`）など、もともと `AsyncError` の文言はそのまま。
                 if let Some(e) = first_err {
-                    self.current_exception = Some(RaisedError {
-                        exception: Value::str(e),
-                        frames: vec![],
-                    });
-                    return Err(RAISE_SENTINEL.to_string());
+                    return Err(if e.starts_with("AsyncError: ") { e } else { format!("AsyncError: {e}") });
                 }
 
                 Ok(Value::None)
