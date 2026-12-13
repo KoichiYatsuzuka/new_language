@@ -24,7 +24,7 @@ for i in range(10):
         hit = i
         break
     else:
-        0
+        block_return 0
 print(hit)                        # 3
 
 print("=== 3. break with pending operands on the stack ===")
@@ -86,7 +86,7 @@ let res = for i in range(10) ->list[int]:
     let _ = if i == 4 ->int:
         break
     else:
-        0
+        block_return 0
     loop_yield i * 2
 print(res)                        # [0, 2, 4, 6]
 

@@ -168,7 +168,7 @@ let s = {x % 3 for x in range(6)}                     # {0, 1, 2}
 let ps = [a * b for a in range(1, 3) for b in range(1, 3)]
 ```
 
-⚠ 要素が 1 つも無い内包表記（`[x for x in range(0)]`）は `[]` ではなく `None` になります（open_bugs.md の #32）。
+要素が 1 つも無い内包表記（`[x for x in range(0)]`）は空のリスト `[]` です。
 
 ---
 
@@ -273,14 +273,17 @@ let firsts = while n < 5 ->list[int]:
 
 ### 値を返さずに終わったとき
 
-⚠ 次の場合、式の値は `None` になります。宣言した型（`->int` など）と食い違っても誤りになりません（open_bugs.md の #32）。
+次の場合、式は値を渡さずに終わり、値は `None` になります。
 
 - `else` の無い `if` 式で、どの条件も偽だった
-- `match` 式で、どの腕にも合わなかった
-- `block_return` に届かずにブロック式の終わりまで来た
-- `for` / `while` 式で `loop_yield` が一度も実行されなかった（`[]` ではなく `None`）
+- `match` 式で、どの腕にも合わなかった（`case _` の腕・enum の全部の値・`True` と `False`・`Union` の全部の型の `is` の腕のどれかがあれば網羅）
+- `block_return` に届かずにブロック式の終わりまで来た（⚠ 最後に書いた式 `else: 0` は値ではなく捨てられる）
+- `loop_yield` の無い `for` / `while` 式が反復を終えた（本体の直下には `block_return` を書けないので、必ずこうなる）
 
-値が無いことがありうるなら `->Option[T]` と書き、使う前に `is not None` で確かめます。
+宣言した型（`->int` など）が `None` を受けないのに、こう終わりうるなら**静的な誤り** `ExprMayEndWithoutValue`
+（open_bugs.md の #32）。全部の道で `block_return` するか、`->Option[T]` と書いて使う前に `is not None` で確かめます。
+
+`loop_yield` を持つ `for` / `while` 式は、`loop_yield` が一度も実行されなくても空のリスト `[]` を返します（値が無いことはない）。
 
 ---
 
@@ -296,9 +299,10 @@ let firsts = while n < 5 ->list[int]:
 | ループ変数への代入、`let` の要素の書き換え | 静的（不変への代入） |
 | `->T` と合わない `block_return` / `loop_yield` の値 | 静的 `BlockExprValueMismatch` |
 | `for` / `while` 式の本体の直下の `block_return` | 静的 `BlockReturnInLoopExpr` |
+| `->T`（`None` を受けない）の式が値を渡さずに終わりうる | 静的 `ExprMayEndWithoutValue` |
 | ループの外の `break` / `continue` | 実行時 `SyntaxError` |
 | 刻み 0 の `range` | 実行時 `ValueError` |
 | 組の分解の数が合わない | 実行時 `ValueError` |
 
 テスト: `gate/lang/control_flow/`（`control_flow.ar`・`control_flow_expr_escape.ar`・`block_return_typecheck.ar`・
-`for_mut.ar`・`unpack.ar`・`block_scope.ar` と、それぞれの `_error`）。
+`for_mut.ar`・`unpack.ar`・`block_scope.ar`・`expr_end_value.ar` と、それぞれの `_error`）。

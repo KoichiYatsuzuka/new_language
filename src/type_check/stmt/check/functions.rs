@@ -123,7 +123,7 @@ impl TypeChecker {
 
     /// 宣言した戻り値の型 `ret` が、本体の終わりに届いたときの `None` を受けないか（open_bugs.md #35）。`None` / `Option[T]` /
     /// `None` を含む `Union` / `Any` / 解決できない型 / テンプレートの型変数を含む型（具体化した本体で検査する）は受ける。
-    fn return_needs_value(&self, ret: &InferredType) -> bool {
+    pub(in crate::type_check) fn return_needs_value(&self, ret: &InferredType) -> bool {
         !matches!(ret, InferredType::Unresolved | InferredType::Any | InferredType::None)
             && !self.mentions_type_param(ret)
             && !self.types_compatible(&InferredType::None, ret, crate::type_check::type_utils::Site::Other)

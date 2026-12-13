@@ -271,8 +271,8 @@ else:
     block_return "false"
 print(if_expr_y)   # false
 
-# if without else returns None when no branch matches
-let nothing = if False ->str:
+# if without else returns None when no branch matches (so the annotation must accept None)
+let nothing = if False ->Option[str]:
     block_return "unreachable"
 print(nothing)   # None
 
@@ -335,10 +335,10 @@ let computed = block ->int:
     block_return ba * bb
 print(computed)   # 42
 
-# loop_yield with no elements → None
+# loop_yield with no elements → []
 let empty = for i in range(0) ->list[int]:
     loop_yield i
-print(empty)   # None
+print(empty)   # []
 
 print("=== ->Type annotation ===")
 

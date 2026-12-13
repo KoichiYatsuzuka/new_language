@@ -162,9 +162,9 @@ fn blocks() -> None:
     let counted = while n < 3 ->list[int]:
         n += 1
         loop_yield n
-    let nothing = for j in range(0) ->Option[list[int]]:
+    let nothing = for j in range(0) ->list[int]:
         loop_yield j
-    check_eq([counted, nothing is None], [[1, 2, 3], True], "while and an empty loop")
+    check_eq([counted, nothing], [[1, 2, 3], []], "while and an empty loop")
 
 gen pairs(let n: int) -> list[int]:
     for k in range(n):

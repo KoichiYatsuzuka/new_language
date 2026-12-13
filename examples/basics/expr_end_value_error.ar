@@ -1,0 +1,12 @@
+# expr_end_value_error.ar — `->int` の if 式が、値を渡さずに終わりうる（静的な誤り ExprMayEndWithoutValue）
+#
+# c が偽のとき、どの分岐にも入らず式の値は None になり、->int と食い違う。
+# 直すには else: block_return 0 を足すか、注釈を ->Option[int] にする。
+# ⚠ else: の最後に書いた 0 は値ではない（捨てられる）ので、block_return を書く。
+
+fn pick(c: bool) -> int:
+    let x = if c ->int:
+        block_return 1
+    return x + 1
+
+print(pick(False))

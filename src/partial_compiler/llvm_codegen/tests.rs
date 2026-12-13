@@ -1273,7 +1273,7 @@ fn picked(let xs: list[int], let k: int) -> float:
     return min(v, w, 3.0)
 
 fn open_ended(let k: int) -> str:
-    let w = if k > 0 ->float:
+    let w = if k > 0 ->Option[float]:
         block_return 1.5
     return str(w)
 

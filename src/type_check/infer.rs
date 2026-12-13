@@ -674,6 +674,7 @@ impl TypeChecker {
                 self.infer_mustbe(expr, guard_type, span, *node_id)
             }
             Expr::Block { stmts, return_type } => {
+                let at = self.fallback_span();
                 // ⚠ `->T` を **`block_return` の照合先**として積む（タスク 5.2）。
                 let ann = self.ann_or_none(return_type);
                 self.with_block_expr(ann, |c| {
@@ -681,6 +682,9 @@ impl TypeChecker {
                     c.check_stmts(stmts);
                     c.pop_scope();
                 });
+                // `block_return` に届かずに終わりうるなら、値は `None`（open_bugs.md #32）
+                let may_end = self.can_fall_through(stmts);
+                self.check_expr_ends_with_value("block", return_type, may_end, at);
                 Self::ann_or_unresolved(return_type)
             }
             Expr::IfExpr {
@@ -688,6 +692,7 @@ impl TypeChecker {
                 else_body,
                 return_type,
             } => {
+                let at = self.fallback_span();
                 let ann = self.ann_or_none(return_type);
                 self.with_block_expr(ann, |c| {
                     for (cond, body) in branches {
@@ -703,6 +708,12 @@ impl TypeChecker {
                         c.pop_scope();
                     }
                 });
+                // `else` が無いか、`block_return` に届かない分岐があれば、値は `None`（open_bugs.md #32）
+                let may_end = match else_body {
+                    None => true,
+                    Some(e) => branches.iter().any(|(_, b)| self.can_fall_through(b)) || self.can_fall_through(e),
+                };
+                self.check_expr_ends_with_value("if", return_type, may_end, at);
                 Self::ann_or_unresolved(return_type)
             }
             Expr::ForExpr {
@@ -714,6 +725,7 @@ impl TypeChecker {
                 comprehension,
                 elem_kind,
             } => {
+                let at = self.fallback_span();
                 let iter_ty = self.infer(iter);
                 // ⚠ 反復できない型を弾く（タスク 7.1・検体 `K3`）。文と同じ検査を通す。
                 self.check_iterable(&iter_ty, None);
@@ -781,6 +793,10 @@ impl TypeChecker {
                         Vec::new()
                     }
                 });
+                // `loop_yield` の無い `for` 式は、要素が無ければ（`block_return` に届かなければ）値が `None`（open_bugs.md #32）。
+                // `loop_yield` を持つ式（内包表記も）の値は積んだリストで、要素が無ければ `[]`
+                let may_end = !*comprehension && !crate::ast::body_has_loop_yield(body);
+                self.check_expr_ends_with_value("for", return_type, may_end, at);
                 // 内包表記の型は要素の式の型から（known_bugs.md の #15・`Expr::ForExpr` の `comprehension`）
                 let t = if *comprehension && !yields.is_empty() {
                     InferredType::ListOf(Box::new(self.join_elem_types(yields)))
@@ -798,6 +814,7 @@ impl TypeChecker {
                 body,
                 return_type,
             } => {
+                let at = self.fallback_span();
                 // ⚠ 条件は `bool` でなければならない（D-12・検体 K2）。
                 self.check_condition_is_bool(cond, "while");
                 let ann = self.ann_or_none(return_type);
@@ -806,6 +823,9 @@ impl TypeChecker {
                     c.check_stmts(body);
                     c.pop_scope();
                 });
+                // `for` 式と同じ（`loop_yield` を持てば積んだリスト・open_bugs.md #32）
+                let may_end = Self::while_expr_may_end(cond, body);
+                self.check_expr_ends_with_value("while", return_type, may_end, at);
                 Self::ann_or_unresolved(return_type)
             }
             Expr::MatchExpr {
@@ -816,10 +836,14 @@ impl TypeChecker {
                 // ⚠ 腕の処理は `match` **文**と共有する（タスク 2.9）。以前はここに
                 //    独自の走査があり `is Type` の絞り込みを持っていなかったので、
                 //    **文では効く絞り込みが式では効かない**という意味論のずれがあった。
+                let at = self.fallback_span();
                 let ann = self.ann_or_none(return_type);
                 self.with_block_expr(ann, |c| {
                     c.check_match_arms(subject, arms);
                 });
+                // 網羅しない（どの腕にも入らないことがある）か、`block_return` に届かない腕があれば、値は `None`（open_bugs.md #32）
+                let may_end = self.match_may_fall_through(subject, arms);
+                self.check_expr_ends_with_value("match", return_type, may_end, at);
                 Self::ann_or_unresolved(return_type)
             }
             Expr::Cast { object, type_name, span, node_id } => {

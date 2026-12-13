@@ -1,0 +1,51 @@
+# expr_end_value.ar — `->T` を付けた if / match / block の式は、どの道を通っても block_return で値を渡す
+#
+# `T` が None を受けない（->int など）のに値を渡さずに終わりうると静的な誤り（ExprMayEndWithoutValue）。
+# ->Option[T] なら終わってよく、値は None。loop_yield の for / while の式は、要素が無くても空のリスト [] を返す。
+
+enum Color:
+    RED = 1
+    GREEN = 2
+
+fn sign(x: int) -> int:
+    let s = if x > 0 ->int:
+        block_return 1
+    elif x < 0:
+        block_return -1
+    else:
+        block_return 0
+    return s
+
+fn name(c: Color) -> str:
+    # enum の値を全部並べれば `case _` は要らない
+    let n = match c ->str:
+        case Color.RED:
+            block_return "red"
+        case Color.GREEN:
+            block_return "green"
+    return n
+
+fn width(v: Union[int, str]) -> int:
+    # Union の型を全部 is で分けても網羅
+    let w = match v ->int:
+        is int:
+            block_return v
+        is str:
+            block_return len(v)
+    return w
+
+fn find(xs: list[int], t: int) -> Option[int]:
+    let r = block ->Option[int]:
+        for i in range(len(xs)):
+            if xs[i] == t:
+                block_return i
+    return r
+
+print(sign(5), sign(-3), sign(0))           # 1 -1 0
+print(name(Color.RED), name(Color.GREEN))   # red green
+print(width(3), width("abcd"))              # 3 4
+print(find([3, 4], 4), find([3, 4], 9))     # 1 None
+
+let evens = for i in range(0) ->list[int]:
+    loop_yield i
+print(evens)                                # []

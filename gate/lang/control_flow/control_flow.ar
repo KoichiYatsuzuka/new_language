@@ -275,8 +275,8 @@ else:
     block_return "false"
 emit([str(if_expr_y)])   # false
 
-# if without else returns None when no branch matches
-let nothing = if False ->str:
+# if without else returns None when no branch matches (so the annotation must accept None)
+let nothing = if False ->Option[str]:
     block_return "unreachable"
 emit([str(nothing)])   # None
 
@@ -339,10 +339,10 @@ let computed = block ->int:
     block_return ba * bb
 emit([str(computed)])   # 42
 
-# loop_yield with no elements → None
+# loop_yield with no elements → [] (open_bugs.md #32)
 let empty = for i in range(0) ->list[int]:
     loop_yield i
-emit([str(empty)])   # None
+emit([str(empty)])   # []
 
 emit([str("=== ->Type annotation ===")])
 
@@ -514,7 +514,7 @@ check_output([
     "5",
     "=== block: expression ===",
     "42",
-    "None",
+    "[]",
     "=== ->Type annotation ===",
     "None",
     "7",

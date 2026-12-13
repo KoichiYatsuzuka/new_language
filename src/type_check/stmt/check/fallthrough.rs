@@ -17,15 +17,13 @@ impl TypeChecker {
     /// 文 `s` を実行し終えて次の文へ進みうるか。
     fn stmt_completes(&self, s: &Stmt) -> bool {
         match s {
-            Stmt::Return(..) | Stmt::Raise { .. } | Stmt::Break | Stmt::Continue => false,
+            // `block_return` は囲みの式（か `block:` 文）へ値を渡して抜ける
+            Stmt::Return(..) | Stmt::Raise { .. } | Stmt::Break | Stmt::Continue | Stmt::BlockReturn(..) => false,
             Stmt::If { branches, else_body, .. } => match else_body {
                 None => true,
                 Some(e) => branches.iter().any(|(_, b)| self.can_fall_through(b)) || self.can_fall_through(e),
             },
-            Stmt::Match { subject, arms, .. } => {
-                !self.exhaustive_matches.contains(&(subject as *const Expr as usize))
-                    || arms.iter().any(|a| self.can_fall_through(&a.body))
-            }
+            Stmt::Match { subject, arms, .. } => self.match_may_fall_through(subject, arms),
             // `while True:` は `break` が無ければ抜けない（`return` / `raise` でだけ抜ける）
             Stmt::While { cond, body, .. } => !matches!(cond, Expr::Bool(true)) || breaks_loop(body),
             // `block:` 文は `block_return` でも抜けて次の文へ進む
@@ -38,10 +36,45 @@ impl TypeChecker {
         }
     }
 
+    /// `->T` を付けた制御構文の式（`keyword`）が値を渡さずに終わりうる（`may_end_without_value`）のに、`T`（注釈 `return_type`）が
+    /// `None` を受けないなら誤り `ExprMayEndWithoutValue`（open_bugs.md #32）。`at` は式の位置（式を検査する前に控えたもの）。
+    pub(in crate::type_check) fn check_expr_ends_with_value(
+        &mut self,
+        keyword: &str,
+        return_type: &Option<String>,
+        may_end_without_value: bool,
+        at: Option<crate::token::Span>,
+    ) {
+        if !may_end_without_value {
+            return;
+        }
+        let Some(expected) = return_type.as_deref().and_then(InferredType::from_ann) else { return };
+        if self.return_needs_value(&expected) {
+            self.report_error(StaticTypeError {
+                kind: TypeErrorKind::ExprMayEndWithoutValue { keyword: keyword.to_string(), expected },
+                span: at,
+            });
+        }
+    }
+
+    /// `match` の式・文が、網羅していて全部の腕が抜けるか（`check_match_arms` が網羅を控えた後で呼ぶ）。
+    pub(in crate::type_check) fn match_may_fall_through(&self, subject: &Expr, arms: &[MatchArm]) -> bool {
+        !self.exhaustive_matches.contains(&(subject as *const Expr as usize))
+            || arms.iter().any(|a| self.can_fall_through(&a.body))
+    }
+
+    /// `while` 式（本体 `body`・条件 `cond`）が `loop_yield` を持たず、反復を終えて抜けうるか（`while True:` で `break` が無ければ
+    /// 抜けない）。
+    pub(in crate::type_check) fn while_expr_may_end(cond: &Expr, body: &[Stmt]) -> bool {
+        !crate::ast::body_has_loop_yield(body) && (!matches!(cond, Expr::Bool(true)) || breaks_loop(body))
+    }
+
     /// `match` の腕のどれかに必ず入るか（対象の型 `subject_ty`）。`_` の腕があるか、対象が enum で全部の値の腕があるか、対象が
-    /// `bool` で `True` と `False` の腕があるか。⚠ `is` の腕（型の場合分け）は網羅とみなさない（届きうる側に倒す）。
+    /// `bool` で `True` と `False` の腕があるか、対象の型（`Union` なら全部の型）がどれも `is` の腕の型と同じか。
+    /// ⚠ `is` の腕は型が同じときだけ数える（親クラス・trait で受ける腕は届きうる側に倒す）。
     ///
     /// 例: `Color` の値 `RED` / `GREEN` の両方の `case Color.RED:` / `case Color.GREEN:` があれば網羅。
+    /// `Union[int, str]` の対象に `is int:` と `is str:` の腕があれば網羅。
     pub(in crate::type_check) fn match_is_exhaustive(&self, subject_ty: &InferredType, arms: &[MatchArm]) -> bool {
         let cases: Vec<&Expr> = arms
             .iter()
@@ -52,6 +85,19 @@ impl TypeChecker {
             .collect();
         if cases.iter().any(|e| matches!(e, Expr::Ident { name, .. } if name == "_")) {
             return true;
+        }
+        let tested: Vec<InferredType> = arms
+            .iter()
+            .filter_map(|a| match &a.pattern {
+                MatchPattern::IsType(n) => Some(Self::type_from_guard_name(n)),
+                MatchPattern::Case(_) => None,
+            })
+            .collect();
+        let covered = |t: &InferredType| tested.iter().any(|g| g == t);
+        match subject_ty {
+            InferredType::Union(ts) if ts.iter().all(covered) => return true,
+            t if !matches!(t, InferredType::Unresolved | InferredType::Any) && covered(t) => return true,
+            _ => {}
         }
         match subject_ty {
             InferredType::Bool => {

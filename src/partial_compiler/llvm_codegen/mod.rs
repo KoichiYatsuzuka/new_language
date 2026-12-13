@@ -1715,25 +1715,10 @@ fn for_body_eligible<'s>(targets: &'s [String], body: &'s [Stmt], sc: &mut EligS
     body_eligible(body, sc)
 }
 
-fn body_has_loop_yield(stmts: &[Stmt]) -> bool {
-    stmts.iter().any(stmt_has_loop_yield)
-}
-
-fn stmt_has_loop_yield(stmt: &Stmt) -> bool {
-    match stmt {
-        Stmt::LoopYield(_, _) => true,
-        Stmt::Block(ss) => body_has_loop_yield(ss),
-        Stmt::If { branches, else_body, span: _ } =>
-            branches.iter().any(|(_, b)| body_has_loop_yield(b))
-            || else_body.as_ref().is_some_and(|b| body_has_loop_yield(b)),
-        Stmt::Try { body, handlers, finally_body, span: _ } =>
-            body_has_loop_yield(body)
-            || handlers.iter().any(|h| body_has_loop_yield(&h.body))
-            || finally_body.as_ref().is_some_and(|b| body_has_loop_yield(b)),
-        // Do NOT descend into nested For/While — loop_yield there belongs to that inner loop
-        _ => false,
-    }
-}
+// `for` / `while` 式の本体が `loop_yield` を持つかは `crate::ast::body_has_loop_yield`（VM と同じ判定・open_bugs.md #32）。
+// ⚠ 以前はここに入れ子の `for` 文と `match` へ降りない判定があり、`[x for xs in xss for x in xs]` が `None` になった
+//   （`loop_yield` は入れ子の `for` 文を透過して外側の `for` 式へ積まれる）。
+use crate::ast::body_has_loop_yield;
 
 fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> bool {
     match stmt {

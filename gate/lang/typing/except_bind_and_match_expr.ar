@@ -68,7 +68,8 @@ let v = xs[0]
 #   `is Dog` の腕の中では `Dog` に絞り込まれるので `v.n` は `int` になる。
 #   ⚠ 絞り込みが**明示ダウンキャストの役割**を果たしている（`Any` のままでは
 #     メンバーアクセスは静的エラー）。
-let r = match v ->int:
+# ⚠ `Any` の対象は `is Dog` の腕だけでは網羅しないので、どの腕にも入らない None を受ける注釈にする（open_bugs.md #32）。
+let r = match v ->Option[int]:
     is Dog:
         let n: int = v.n
         block_return n

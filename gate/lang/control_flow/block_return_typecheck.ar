@@ -54,7 +54,7 @@ let f = for i in range(4) ->list[int]:
         loop_yield "not checked here"
         block_return 0
     else:
-        0
+        block_return 0
     loop_yield i
 emit([str(f)])                          # [0, 'not checked here', 1, 2, 3]
 

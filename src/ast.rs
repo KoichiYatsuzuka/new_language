@@ -76,6 +76,29 @@ pub fn c_abi_base_type(ann: &str) -> Option<&'static str> {
     }
 }
 
+/// `for` / `while` 式の本体 `stmts` に、その式へ積む `loop_yield` があるか（open_bugs.md #32）。あれば式の値は積んだリスト
+/// （要素が無ければ `[]`）、無ければ値は `block_return` の値か（届かなければ）値なし。`loop_yield` は文の `if` / `match` /
+/// `block:` / `try` と、**入れ子の `for` / `while` 文**を透過して一番内側の `for` / `while` **式**へ積まれる（内包表記の 2 つ目の節は
+/// 本体の中の `for` 文になる）。式の中（入れ子の `for` / `while` 式）と入れ子の関数の中は数えない。
+/// ⚠ VM（`compile_for_expr_inner` / `compile_while_expr_inner`）と生成コード（`llvm_codegen` の `Expr::ForExpr`）が同じ判定を使う。
+/// 以前の生成コードの判定は入れ子の `for` 文と `match` に降りず、`[x for xs in xss for x in xs]` が `None` になった。
+pub fn body_has_loop_yield(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|s| match s {
+        Stmt::LoopYield(..) => true,
+        Stmt::Block(b) | Stmt::For { body: b, .. } | Stmt::While { body: b, .. } => body_has_loop_yield(b),
+        Stmt::If { branches, else_body, .. } => {
+            branches.iter().any(|(_, b)| body_has_loop_yield(b)) || else_body.as_ref().is_some_and(|b| body_has_loop_yield(b))
+        }
+        Stmt::Match { arms, .. } => arms.iter().any(|a| body_has_loop_yield(&a.body)),
+        Stmt::Try { body, handlers, finally_body, .. } => {
+            body_has_loop_yield(body)
+                || handlers.iter().any(|h| body_has_loop_yield(&h.body))
+                || finally_body.as_ref().is_some_and(|b| body_has_loop_yield(b))
+        }
+        _ => false,
+    })
+}
+
 /// C ABI 型の名前と基底型名の表（[`c_abi_base_type`] と同じ中身）。
 /// VS Code 拡張の補完がこの表を受け取る（`type_check::types::BUILTIN_TYPE_NAMES` と並べて `ar_builtin_types`）。
 // ルートの bin は使わない（使うのは `arrow-frontend` の `ar_builtin_types` とテスト）

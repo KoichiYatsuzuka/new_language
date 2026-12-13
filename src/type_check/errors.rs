@@ -217,6 +217,13 @@ pub enum TypeErrorKind {
     },
     /// `for`/`while` 式の直下に `block_return` が使われた（`loop_yield` か内側のブロック式に移す必要がある）。
     BlockReturnInLoopExpr,
+    /// `->T` を付けた制御構文の式（`block` / `if` / `match` / `loop_yield` の無い `for` / `while`）が、値を渡さずに終わりうる
+    /// （`else` の無い `if`・網羅しない `match`・`block_return` に届かない道・要素の無い反復）のに、`T` が `None` を受けない
+    /// （open_bugs.md #32・2026-12-13 の利用者の決定「②」）。終わると式の値は `None` になる。
+    ExprMayEndWithoutValue {
+        keyword: String,
+        expected: InferredType,
+    },
     /// `raise` の対象が例外インスタンスでない。
     InvalidRaiseType {
         got: InferredType,
@@ -1014,6 +1021,18 @@ impl StaticTypeError {
                 "static method {} must be called on {}, not an instance",
                 hl_q(method_name), hl_bt(class_name)
             ),
+            TypeErrorKind::ExprMayEndWithoutValue { keyword, expected } => format!(
+                "the {} expression is declared {} but can end without a value (where it would be None): give every path a {} \
+                 (and an {} / a {} arm for {} / {}), or declare {}",
+                hl_bt(keyword),
+                hl_q(&format!("->{expected}")),
+                hl_bt("block_return"),
+                hl_bt("else"),
+                hl_bt("case _"),
+                hl_bt("if"),
+                hl_bt("match"),
+                hl_q(&format!("->Option[{expected}]"))
+            ),
             TypeErrorKind::BlockReturnInLoopExpr => format!(
                 "{} cannot be used directly in a {} or {} expression body; use {} to accumulate values or nest inside an {} / {} / {} expression",
                 hl_bt("block_return"), hl_bt("for"), hl_bt("while"),
@@ -1367,6 +1386,7 @@ impl TypeErrorKind {
             Self::ProtectedAccessError { .. } => "ProtectedAccessError",
             Self::StaticMethodOnInstance { .. } => "StaticMethodOnInstance",
             Self::BlockReturnInLoopExpr { .. } => "BlockReturnInLoopExpr",
+            Self::ExprMayEndWithoutValue { .. } => "ExprMayEndWithoutValue",
             Self::InvalidRaiseType { .. } => "InvalidRaiseType",
             Self::FieldDefaultNotAllowed { .. } => "FieldDefaultNotAllowed",
             Self::DirectFreezeCall { .. } => "DirectFreezeCall",

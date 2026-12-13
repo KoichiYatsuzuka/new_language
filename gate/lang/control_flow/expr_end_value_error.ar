@@ -1,0 +1,45 @@
+# expr_end_value_error.ar — `->T` を付けた制御構文の式が、値を渡さずに終わりうる（open_bugs.md の #32）
+#
+# 対になる正常系: expr_end_value.ar
+#
+# 値を渡さずに終わると式の値は None になり、注釈の型（None を受けない）と食い違う。直すには全部の道で `block_return` するか、
+# 注釈を `->Option[T]` にする。⚠ 最後に書いた式（`else: 0`）は値ではない（Python と同じく捨てられる）。
+
+enum Color:
+    RED = 1
+    GREEN = 2
+
+fn no_else(c: bool) -> int:
+    let x = if c ->int:  # expect: static ExprMayEndWithoutValue
+        block_return 1
+    return 0
+
+fn bare_value(c: bool) -> int:
+    let x = if c ->int:  # expect: static ExprMayEndWithoutValue
+        block_return 1
+    else:
+        0
+    return 0
+
+fn some_colors(c: Color) -> int:
+    let x = match c ->str:  # expect: static ExprMayEndWithoutValue
+        case Color.RED:
+            block_return "red"
+    return 0
+
+fn block_end(n: int) -> int:
+    let x = block ->int:  # expect: static ExprMayEndWithoutValue
+        if n > 0:
+            block_return n
+    return 0
+
+fn for_end(xs: list[int]) -> int:
+    let x = for v in xs ->int:  # expect: static ExprMayEndWithoutValue
+        print(v)
+    return 0
+
+fn while_end(n: int) -> int:
+    mut k = n
+    let x = while k > 0 ->int:  # expect: static ExprMayEndWithoutValue
+        k -= 1
+    return 0

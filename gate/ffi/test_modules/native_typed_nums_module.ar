@@ -212,6 +212,19 @@ fn find_first(let xs: list[float], let limit: float) -> list[float]:
         loop_yield y + 0.5
     return r
 
+# 内包表記の入れ子・match の腕の中の loop_yield（open_bugs.md #32: 以前のコンパイル済みコードは None を返した）
+fn flatten(let xss: list[list[float]]) -> list[float]:
+    return [x + 0.5 for xs in xss for x in xs]
+
+fn odd_halves(let n: int) -> list[float]:
+    let ys = for i in range(n) ->list[float]:
+        match i % 2:
+            case 1:
+                loop_yield i * 0.5
+            case _:
+                pass
+    return ys
+
 # ── 呼び出しの結果 ──
 fn apply(let f: function[let float]->float, let x: float) -> float:
     return f(x) + f(x + 1.0)
@@ -248,12 +261,12 @@ fn sign(let x: int) -> int:
     return s * 10
 
 fn maybe_none(let c: bool) -> str:
-    let w = if c ->float:
+    let w = if c ->Option[float]:
         block_return 1.5
     return str(w)
 
 fn maybe_none2(let c: bool) -> str:
-    let w = if c ->float:
+    let w = if c ->Option[float]:
         pass
     else:
         block_return 2.5
@@ -278,7 +291,7 @@ fn match_value(let n: int) -> float:
     return v
 
 fn match_partial(let n: int) -> str:
-    let v = match n ->float:
+    let v = match n ->Option[float]:
         case 1:
             block_return 1.5
     return str(v)

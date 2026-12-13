@@ -245,14 +245,14 @@ let first = for i in range(1, 10) ->int:
     assert_int(run_get(src, "first"), 2);
 }
 
-/// for_expr_no_yields_returns_none のテスト。
+/// for_expr_no_yields_returns_empty_list のテスト（open_bugs.md #32: 以前は None）。
 #[test]
-fn test_for_expr_no_yields_returns_none() {
+fn test_for_expr_no_yields_returns_empty_list() {
     let src = "
 let x = for i in range(0) ->list[int]:
     loop_yield i
 ";
-    assert!(matches!(run_get(src, "x"), Value::None));
+    assert!(matches!(run_get(src, "x"), Value::List(ref l) if l.borrow().is_empty()));
 }
 
 /// for_expr_break_returns_partial_list のテスト。
