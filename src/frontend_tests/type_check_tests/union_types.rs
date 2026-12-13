@@ -461,7 +461,7 @@ use super::*;
             "class Square(Shape):\n",
             "    mut side: float\n",
             "    fn area(self) -> float:\n",
-            "        pass\n",
+            "        return self.side * self.side\n",
         )));
     }
 

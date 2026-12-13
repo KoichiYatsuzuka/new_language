@@ -7,28 +7,28 @@ use super::*;
     /// call_correct_types_ok のテスト。
     #[test]
     fn call_correct_types_ok() {
-        assert!(ok("fn add(a: int, b: int) -> int:\n    pass\nadd(1, 2)\n"));
+        assert!(ok("fn add(a: int, b: int) -> int:\n    return 0\nadd(1, 2)\n"));
     }
 
     /// call_arg_type_mismatch_err のテスト。
     #[test]
     fn call_arg_type_mismatch_err() {
         assert!(err(
-            "fn add(a: int, b: int) -> int:\n    pass\nadd(1, \"hello\")\n"
+            "fn add(a: int, b: int) -> int:\n    return 0\nadd(1, \"hello\")\n"
         ));
     }
 
     /// call_arg_count_too_few_err のテスト。
     #[test]
     fn call_arg_count_too_few_err() {
-        assert!(err("fn add(a: int, b: int) -> int:\n    pass\nadd(1)\n"));
+        assert!(err("fn add(a: int, b: int) -> int:\n    return 0\nadd(1)\n"));
     }
 
     /// call_arg_count_too_many_err のテスト。
     #[test]
     fn call_arg_count_too_many_err() {
         assert!(err(
-            "fn add(a: int, b: int) -> int:\n    pass\nadd(1, 2, 3)\n"
+            "fn add(a: int, b: int) -> int:\n    return 0\nadd(1, 2, 3)\n"
         ));
     }
 
@@ -45,7 +45,7 @@ use super::*;
     #[test]
     fn call_unknown_arg_skipped_ok() {
         assert!(ok(
-            "fn add(a: int, b: int) -> int:\n    pass\nmut x = 1\nadd(x, x)\n"
+            "fn add(a: int, b: int) -> int:\n    return 0\nmut x = 1\nadd(x, x)\n"
         ));
     }
 
@@ -53,7 +53,7 @@ use super::*;
     #[test]
     fn call_forward_definition_checked() {
         assert!(err(
-            "add(1, \"oops\")\nfn add(a: int, b: int) -> int:\n    pass\n"
+            "add(1, \"oops\")\nfn add(a: int, b: int) -> int:\n    return 0\n"
         ));
     }
 
@@ -61,7 +61,7 @@ use super::*;
     #[test]
     fn call_return_type_inferred() {
         assert!(ok(
-            "fn get_int() -> int:\n    pass\nlet v = get_int()\nv < 10\n"
+            "fn get_int() -> int:\n    return 0\nlet v = get_int()\nv < 10\n"
         ));
     }
 
@@ -92,13 +92,13 @@ use super::*;
     /// fn_fully_annotated_ok のテスト。
     #[test]
     fn fn_fully_annotated_ok() {
-        assert!(ok("fn add(a: int, b: int) -> int:\n    pass\n"));
+        assert!(ok("fn add(a: int, b: int) -> int:\n    return 0\n"));
     }
 
     /// fn_missing_param_ann_err のテスト。
     #[test]
     fn fn_missing_param_ann_err() {
-        assert!(err("fn f(x) -> int:\n    pass\n"));
+        assert!(err("fn f(x) -> int:\n    return 0\n"));
     }
 
     /// fn_missing_return_ann_err のテスト。
@@ -117,7 +117,7 @@ use super::*;
     /// fn_multiple_missing_params_err のテスト。
     #[test]
     fn fn_multiple_missing_params_err() {
-        let errors = check("fn f(a, b, c) -> int:\n    pass\n");
+        let errors = check("fn f(a, b, c) -> int:\n    return 0\n");
         assert_eq!(errors.len(), 3);
     }
 
@@ -130,7 +130,7 @@ use super::*;
     /// error_display_missing_param_ann のテスト。
     #[test]
     fn error_display_missing_param_ann() {
-        let errors = check("fn f(x) -> int:\n    pass\n");
+        let errors = check("fn f(x) -> int:\n    return 0\n");
         let msg = errors[0].to_string();
         assert!(msg.contains("StaticTypeError"));
         assert!(msg.contains("x"));

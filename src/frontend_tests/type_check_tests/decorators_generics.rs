@@ -66,10 +66,11 @@ use super::*;
     fn decorator_class_correct_signature_ok() {
         assert!(ok(concat!(
             "class Singleton:\n",
-            "    fn __init__(self, let cls: type) -> None:\n",
-            "        pass\n",
+            "    mut cls: type\n",
+            "    fn __init__(mut self, let cls: type) -> None:\n",
+            "        self.cls = cls\n",
             "    fn __call__(self) -> type:\n",
-            "        pass\n",
+            "        return self.cls\n",
             "@Singleton\n",
             "class MyClass:\n",
             "    pass\n",
@@ -117,10 +118,11 @@ use super::*;
     fn decorator_fn_on_fn_class_decorator_ok() {
         assert!(ok(concat!(
             "class Retry:\n",
-            "    fn __init__(self, let f: function) -> None:\n",
-            "        pass\n",
+            "    mut f: function\n",
+            "    fn __init__(mut self, let f: function) -> None:\n",
+            "        self.f = f\n",
             "    fn __call__(self) -> function:\n",
-            "        pass\n",
+            "        return self.f\n",
             "@Retry\n",
             "fn my_func(let a: int) -> int:\n",
             "    return a\n",

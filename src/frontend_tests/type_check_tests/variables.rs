@@ -570,7 +570,7 @@ fn meta_kinds_are_distinct_types() {
         // `enum` の値・装飾子。
         let e = "fn f(let s: str) -> int:\n    enum E:\n        A = s\n    return 1\n";
         assert_eq!(error_positions(e), vec![(3, 13)]);
-        let d = "fn dec() -> function:\n    pass\n\n@dec\nfn g(let a: int) -> int:\n    return a\n";
+        let d = "fn dec() -> function:\n    ...\n\n@dec\nfn g(let a: int) -> int:\n    return a\n";
         assert_eq!(error_positions(d), vec![(4, 2)]);
     }
 

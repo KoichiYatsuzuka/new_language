@@ -565,7 +565,7 @@ fn last(let n: int) -> str:
         k = word(i)
     return k
 
-fn maybe(let b: bool) -> str:
+fn maybe(let b: bool) -> Option[str]:
     if b:
         return \"yes\"
 
