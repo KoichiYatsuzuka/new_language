@@ -519,6 +519,10 @@ pub enum TypeErrorKind {
         /// 書くべき形（`self.font` / `C.K`）。
         spelled: String,
     },
+    /// 関数の外（モジュールの最上位・最上位のブロックの中）の `static mut`（open_bugs.md #49）。以前は静的に通り、実行時の
+    /// `VmForceError` だった。最上位の変数はもともと 1 つしかないので `static` の意味が無い（`mut` と書く）。
+    /// ⚠ 関数・メソッドの本体（呼び出しをまたいで共有する変数）とクラスの本体（クラスの変数）では書ける。
+    StaticOutsideFunction { name: String },
     /// 型ガード（`is T`）で**判定できない型**（フェーズ10 10-10）。
     ///
     /// 実行時の `is` は値の外側の種類（とクラス名）しか見ないので、`x is list[int]` は「`list` か」しか
@@ -1199,6 +1203,10 @@ impl StaticTypeError {
                 hl_q(class_name),
                 spelled
             ),
+            TypeErrorKind::StaticOutsideFunction { name } => format!(
+                "`static mut` can only be written in a function or a class body; at the top level of a module write `mut {}`",
+                name
+            ),
             TypeErrorKind::GuardTypeNotTestable { type_name, outer } => match outer {
                 Some(o) => format!(
                     "type guard cannot test {} at runtime (element types are not checked); write `is {}`",
@@ -1390,6 +1398,7 @@ impl TypeErrorKind {
             Self::UnknownGuardType { .. } => "UnknownGuardType",
             Self::UndefinedName { .. } => "UndefinedName",
             Self::BareClassMember { .. } => "BareClassMember",
+            Self::StaticOutsideFunction { .. } => "StaticOutsideFunction",
             Self::GuardTypeNotTestable { .. } => "GuardTypeNotTestable",
             Self::ProtocolTypeArgCount { .. } => "ProtocolTypeArgCount",
             Self::TypeTakesNoTypeArgs { .. } => "TypeTakesNoTypeArgs",

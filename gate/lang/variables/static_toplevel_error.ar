@@ -1,0 +1,12 @@
+# static_toplevel_error.ar — 関数の外の `static mut` は静的な誤り（open_bugs.md の #49）
+#
+# 対になる正常系: 関数・メソッド・`gen`・クラスの本体の `static mut`（gate/lang/functions/static_scopes.ar）
+#
+# ⚠ 以前は型検査を通り、その文を実行するときに `VmForceError: cannot compile top-level statement `Static``（前の文は
+#   実行済み）だった。最上位の変数はもともと 1 つしかないので `static` の意味が無い。`mut` と書く。
+
+static mut n = 0   # expect: static StaticOutsideFunction
+if True:
+    static mut m: int = 1   # expect: static StaticOutsideFunction
+mut k = 0
+print(n, k)

@@ -1,0 +1,13 @@
+# static_toplevel_error.ar — `static mut` は関数・クラスの本体の中だけ（モジュールの最上位では静的な誤り）
+#
+# `static mut` は、関数を何回呼んでも共有される変数（variable.ar の「static mut」）。最上位の変数はもともと
+# 1 つしかないので、最上位では `mut` と書く。
+
+static mut count = 0   # StaticTypeError: `static mut` can only be written in a function or a class body; ...
+
+fn next_id() -> int:
+    static mut last = 0   # OK: 呼び出しをまたいで共有される
+    last += 1
+    return last
+
+print(count, next_id())

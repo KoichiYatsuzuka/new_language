@@ -138,7 +138,14 @@ impl TypeChecker {
             Stmt::Mut(name, type_ann, expr, _) => {
                 self.check_var_decl(name, type_ann.as_deref(), expr, stmt, true);
             }
-            Stmt::Static(name, expr, _) => {
+            Stmt::Static(name, expr, span) => {
+                // 関数の外の `static mut` は誤り（open_bugs.md #49・以前は実行時の `VmForceError`）。クラスの本体は書ける。
+                if !self.state.in_deferred_body() && !self.state.in_class_body() {
+                    self.report_error(StaticTypeError {
+                        kind: TypeErrorKind::StaticOutsideFunction { name: name.clone() },
+                        span: Some(span.clone()),
+                    });
+                }
                 let ty = self.infer(expr);
                 self.note_binding(name, &ty);
                 self.declare(name.clone(), ty, true);

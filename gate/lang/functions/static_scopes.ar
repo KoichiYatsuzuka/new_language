@@ -1,0 +1,33 @@
+# static_scopes.ar — `static mut` を書ける場所: 関数・`gen`・メソッド・クラスの本体（open_bugs.md の #49）
+#
+# 対になる禁止の形: gate/lang/variables/static_toplevel_error.ar（関数の外の `static mut`）
+
+from ...lib.check import check_eq
+
+fn counter() -> int:
+    static mut n = 0
+    n += 1
+    return n
+
+gen ticks() -> int:
+    static mut k = 10
+    k += 1
+    yield k
+
+class C:
+    static mut total: int = 0
+    fn bump(let self) -> int:
+        static mut calls = 0
+        calls += 1
+        return calls
+
+counter()
+check_eq(counter(), 2, "function: shared across calls")
+check_eq(next(ticks()), 11, "gen: first generator")
+check_eq(next(ticks()), 12, "gen: shared across generators")
+let c = C()
+c.bump()
+check_eq(c.bump(), 2, "method: shared across calls")
+check_eq(C.total, 0, "class body")
+
+# ⚠ 関数の中の入れ子のブロック（`if` の中など）の `static mut` は `VmForceError` になる（open_bugs.md の #59）ので、ここでは書かない。
