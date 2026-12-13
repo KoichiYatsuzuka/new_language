@@ -1,0 +1,13 @@
+# metafn_class_body_call_error.ar — クラス本体に書けるのは配置メタ関数の呼び出しだけ（open_bugs.md の #29）
+#
+# 対になる正常系: metafn_class_body_call.ar
+#
+# パーサはクラス本体の呼び出しの形を受け、メタ関数かは展開器が確かめる。メタ関数でない呼び出し（`print(..)`）は
+# 展開の誤り。
+# expect-file: expand MetaError "unexpected statement in the body of 'User': `print(..)` is not a placing metafunction"
+
+class User:
+    mut name: str
+    print("x")
+
+print(User("a").name)

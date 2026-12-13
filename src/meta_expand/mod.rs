@@ -978,6 +978,28 @@ fn prescan_runtime_names(ex: &mut Expander, stmts: &[Stmt]) {
     }
 }
 
+/// クラス・trait の本体を展開した後に残った呼び出しの文（配置メタ関数でない呼び出し・`print(1)` など）を誤りにする
+/// （open_bugs.md #29）。パーサはクラス本体の呼び出しの形を受けるだけで、メタ関数かはここで決まる。
+fn reject_leftover_body_calls(body: &[Stmt], type_name: &str) -> Result<(), String> {
+    for st in body {
+        if let Stmt::Expr(e) = st {
+            let callee = match e {
+                Expr::Call { func, .. } => match func.as_ref() {
+                    Expr::Ident { name, .. } => name.clone(),
+                    Expr::Attr { attr, .. } => attr.clone(),
+                    _ => "..".to_string(),
+                },
+                _ => "..".to_string(),
+            };
+            return Err(format!(
+                "MetaError: unexpected statement in the body of '{type_name}': `{callee}(..)` is not a placing metafunction \
+                 (only a call to a metafunction declared with `exprconst !fn` may be written as a statement in a class body)"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// 1 つの文の列を前から順に展開する。
 fn expand_stmts(
     ex: &mut Expander,
@@ -1168,8 +1190,11 @@ fn expand_stmts(
                 //    （タスク 2-4。`parse_class_def` を参照）。展開でメンバーが確定した
                 //    ここで自動 `__init__` 生成と trait デフォルト実装の注入を行う。
                 //    保留していなければ二重に走らせない（顔ぶれは変わっていない）。
-                let deferred = body.iter().any(|s| matches!(s, Stmt::MetaDecorated { .. }));
+                // ⚠ 本体に書いた配置メタ関数の呼び出し（`Stmt::Expr`・open_bugs.md #29）もメンバーを足すので、パーサは
+                //   仕上げを保留している（`parse_class_def`）。
+                let deferred = body.iter().any(|s| matches!(s, Stmt::MetaDecorated { .. } | Stmt::Expr(_)));
                 let mut body = expand_stmts(ex, body, Context::TypeBody, std::rc::Rc::clone(&here))?;
+                reject_leftover_body_calls(&body, &name)?;
                 if deferred {
                     let bases_with_args: Vec<(String, Vec<String>)> = bases
                         .iter()
@@ -1196,6 +1221,7 @@ fn expand_stmts(
             Stmt::TraitDef { src, name, template_params, body } => {
                 let body =
                     expand_stmts(ex, body, Context::TypeBody, std::rc::Rc::clone(&here))?;
+                reject_leftover_body_calls(&body, &name)?;
                 out.push(Stmt::TraitDef { src: src.clone(), name, template_params, body });
             }
 

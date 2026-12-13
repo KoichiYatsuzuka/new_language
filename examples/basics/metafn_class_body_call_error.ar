@@ -1,0 +1,13 @@
+# metafn_class_body_call_error.ar — クラス本体に文として書ける呼び出しは配置メタ関数だけ
+#
+# 正しい書き方: metafn_class_body_call.ar
+#
+# 期待されるエラー:
+#   MetaError: unexpected statement in the body of 'User': `print(..)` is not a placing metafunction
+#              (only a call to a metafunction declared with `exprconst !fn` may be written as a statement in a class body)
+
+class User:
+    mut name: str
+    print("x")          # メタ関数ではないので誤り
+
+print(User("a").name)

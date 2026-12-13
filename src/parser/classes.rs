@@ -242,7 +242,8 @@ impl Parser {
         //   反映されない**（`Page(title, hits)` が作れない、という形で実測した）。
         //   ⇒ 展開器が本体を展開し終えてから `finalize_class_body` を呼ぶ。
         //   ⚠ 装飾子が無いクラスは**従来どおりここで仕上げる**（挙動は一切変わらない）。
-        if !body.iter().any(|s| matches!(s, Stmt::MetaDecorated { .. })) {
+        // ⚠ 配置メタ関数の呼び出し（`Stmt::Expr`・open_bugs.md #29）もメンバーを足すので同じく保留する。
+        if !body.iter().any(|s| matches!(s, Stmt::MetaDecorated { .. } | Stmt::Expr(_))) {
             finalize_class_body(&self.known_traits, &name, &bases_with_args, &mut body)?;
         }
 
@@ -844,6 +845,17 @@ impl Parser {
             Token::Pass => {
                 self.advance();
                 Ok(Stmt::Pass)
+            }
+            // 配置メタ関数の呼び出し（`add_id_field()` / `m.add_id_field()`・open_bugs.md #29）。展開器が置いたメンバーで
+            // 置き換える。呼び出しの形だけをここで受け、メタ関数か（そうでなければ誤り）は展開器が確かめる
+            // （`meta_expand` の `Stmt::ClassDef` の腕）。⚠ 以前はここで `unexpected statement in class body` だった。
+            Token::Ident(ref name) => {
+                let name = name.clone();
+                let e = self.parse_expr()?;
+                if !matches!(e, crate::ast::Expr::Call { .. }) {
+                    return Err(format!("unexpected statement in class body: `{name}`"));
+                }
+                Ok(Stmt::Expr(e))
             }
             tok => Err(format!("unexpected statement in class body: `{tok}`")),
         }

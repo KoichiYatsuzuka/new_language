@@ -341,9 +341,11 @@ fn stmt_mentions_meta(st: &Stmt) -> bool {
         use crate::stmt_walk::StmtPart as P;
         found = match part {
             P::Expr(e) | P::MatchPattern(e) => expr_mentions_meta(e),
+            // クラス・trait の本体の呼び出しの文は配置メタ関数の呼び出しのはず（open_bugs.md #29）。展開器に本体を歩かせ、
+            // メタ関数でなければ誤りにさせる（`reject_leftover_body_calls`）。
+            P::TypeBody(b) => b.iter().any(|s| matches!(s, Stmt::Expr(_))) || mentions_meta(b),
             P::Control(b)
             | P::GenBody(b)
-            | P::TypeBody(b)
             | P::AsyncBody(b)
             | P::ProtocolBody(b)
             | P::ModuleBody(b) => mentions_meta(b),

@@ -1,0 +1,23 @@
+# metafn_class_body_call.ar — クラス本体に配置メタ関数の呼び出しを書く
+#
+# 置いたコードはクラス本体として読まれる（`mut id: int` はフィールド、`fn` はメソッド）。
+# 足したフィールドも自動の `__init__` の引数になる。
+# 禁止の形: metafn_class_body_call_error.ar（メタ関数でない呼び出し）
+
+exprconst !fn add_id_field() -> None:
+    quote code:
+        mut id: int
+
+exprconst !fn add_describe() -> None:
+    quote code:
+        fn describe(let self) -> str:
+            return self.name + "#" + str(self.id)
+
+class User:
+    mut name: str
+    add_id_field()      # フィールド `mut id: int` が置かれる
+    add_describe()      # メソッド `describe` が置かれる
+
+let u = User("ann", 7)
+print(u.id)             # 7
+print(u.describe())     # ann#7
