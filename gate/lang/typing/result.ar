@@ -10,6 +10,7 @@ fn divide(a: int, b: int) -> Result[int, str]:
 let r1: Result[int, str] = divide(10, 2)
 let r2: Result[int, str] = divide(10, 0)
 
+# `if r.is_OK():` / `if r.is_ERR():` の中の `r` は中の値（open_bugs.md の #31）
 if r1.is_OK():
     emit([str("r1 OK:"), str(r1)])
 
@@ -35,10 +36,10 @@ emit([str("is_ERR method:"), str(r2.is_ERR())])
 
 # ── 出力を照らす ──
 check_output([
-    "r1 OK: Ok(5)",
-    "r2 ERR: Err(division by zero)",
-    "parsed: Ok(42)",
-    "error: Err(empty string)",
+    "r1 OK: 5",
+    "r2 ERR: division by zero",
+    "parsed: 42",
+    "error: empty string",
     "is_OK method: True",
     "is_ERR method: True",
     "",

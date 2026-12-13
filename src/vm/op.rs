@@ -642,6 +642,9 @@ pub enum Op {
     /// 頂上の `new_type` の値を、`u8` 段上の親の型の値に替える（`0` は根の組み込みの型の値・型検査の `as_base` の印・
     /// object_memory_plan.md D-17・2-9・`Interpreter::new_type_value`）。
     NewTypeValue(u8),
+    /// 頂上の `Ok(..)`（`true`）/ `Err(..)`（`false`）を中の値に替える。`if r.is_OK():` / `if r.is_ERR():` で絞り込んだ変数の読み
+    /// （識別子の `ConstCell::result_inner` の印・open_bugs.md #31・`Interpreter::result_inner`）。違う側の値は `TypeError`。
+    ResultInner(bool),
     // ── ジェネレータ（タスク #8） ──
     /// `yield expr`: pop した値を産出して**本体を中断する**（bug_fix.md B13）。以前は共有バッファへ積むだけで本体は最後まで走っていた（先行評価）。
     /// （eager 収集・ツリーウォークの `Stmt::Yield` と同一意味論。値は産出するだけで制御は継続）。

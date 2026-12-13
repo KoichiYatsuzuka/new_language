@@ -2272,6 +2272,11 @@ fn unembeddable_ffi_type(body: &[Stmt], annotations: &AstAnnotations) -> Option<
             *out = Some(NEW_TYPE_AS_BASE.to_string());
             return;
         }
+        // `if r.is_OK():` で絞り込んだ `Result` の読み（open_bugs.md #31）も、生成コードが中の値を取り出さないので VM で動かす
+        if e.result_inner().is_some() {
+            *out = Some(RESULT_INNER.to_string());
+            return;
+        }
         // CPython の物から読む属性の照合（open_bugs.md の #21）も宣言型を埋め込む
         if let Expr::Attr { node_id, .. } = e {
             if let Some(d) = a.py_read(*node_id) {
@@ -2324,6 +2329,9 @@ fn unembeddable_ffi_type(body: &[Stmt], annotations: &AstAnnotations) -> Option<
 /// [`unembeddable_ffi_type`] が、`new_type` の値を親の型の値として入れる式（2-9）を見つけたときに返す印。
 const NEW_TYPE_AS_BASE: &str = "<new_type stored as its base>";
 
+/// [`unembeddable_ffi_type`] が、`if r.is_OK():` で絞り込んだ `Result` の読み（open_bugs.md #31）を見つけたときに返す印。
+const RESULT_INNER: &str = "<narrowed Result read>";
+
 /// [`unembeddable_ffi_type`] が見つけた関数を外し、外したことを出す（黙って外さない）。
 fn ffi_embeddable(e: &EligibleFn<'_>, annotations: &AstAnnotations) -> bool {
     match unembeddable_ffi_type(e.body, annotations) {
@@ -2331,6 +2339,13 @@ fn ffi_embeddable(e: &EligibleFn<'_>, annotations: &AstAnnotations) -> bool {
         Some(t) if t == NEW_TYPE_AS_BASE => {
             eprintln!(
                 "NativeLib: `{}` stays interpreted: it stores a new_type value into a list of its base type",
+                e.symbol
+            );
+            false
+        }
+        Some(t) if t == RESULT_INNER => {
+            eprintln!(
+                "NativeLib: `{}` stays interpreted: it reads the value inside a Result narrowed by is_OK() / is_ERR()",
                 e.symbol
             );
             false

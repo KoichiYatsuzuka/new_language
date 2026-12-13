@@ -134,6 +134,7 @@ pub const OP_NAMES: [&str; 121] = [
     "BuildEmptyListOf",
     "NewTypeValue",
     "StrAppendGlobal",
+    "ResultInner",
 ];
 
 /// `Op` を宣言順のインデックスへ落とす。
@@ -266,5 +267,6 @@ pub fn op_index(op: &Op) -> u8 {
         Op::BuildEmptyListOf { .. } => 118,
         Op::NewTypeValue(_) => 119,
         Op::StrAppendGlobal { .. } => 120,
+        Op::ResultInner(_) => 121,
     }
 }

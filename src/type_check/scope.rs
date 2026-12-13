@@ -54,6 +54,20 @@ impl TypeChecker {
         }
     }
 
+    /// `if r.is_OK():` / `if r.is_ERR():` の分岐で、`Result` の変数 `r` を中の値の型 `ty` に絞り込んで宣言し直す（open_bugs.md #31）。
+    /// 読みは実行時に中の値を取り出す（`VarInfo::result_inner` を読みの AST ノードへ写す）。
+    /// ⚠ 分岐の中では**付け替えも中身の書き換えもできない**（`let` と同じ）。記憶域にあるのは `Ok(..)` / `Err(..)` のままなので、
+    ///   `r = 5` を許すと分岐の後の `r`（型は `Result`）に中の型の値が残り、中身の書き換え（`r.append(..)`）は取り出した値の
+    ///   側に効くとは限らない。
+    pub(super) fn declare_result_narrowed(&mut self, name: String, ty: InferredType, is_ok: bool) {
+        let binding = self.lookup(&name).and_then(|i| i.binding);
+        self.state.declare_with_contents(name.clone(), ty, false, false);
+        self.state.set_result_inner(&name, is_ok);
+        if let Some(idx) = binding {
+            self.state.set_binding(&name, idx);
+        }
+    }
+
     /// `from m import X` で取り込んだ名前を宣言する。付け替えはできず、中身は元の宣言の属性に従う
     /// （[`VarAttr::Imported`]）。
     pub(super) fn declare_imported(&mut self, name: String, ty: InferredType, contents_mutable: bool) {

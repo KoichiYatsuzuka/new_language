@@ -1,0 +1,24 @@
+# native_result_guard_module.ar — `if r.is_OK():` で絞り込んだ `Result` を読む関数（open_bugs.md の #31）
+#
+# gate/ffi/native_result_guard.ar が .arc（コンパイル済み）として読む。絞り込んだ読みを含む関数は生成コードが中の値を
+# 取り出さないので VM で動き（`NativeLib: .. stays interpreted`）、ほかの関数はコンパイルされる。
+
+fn divide(a: int, b: int) -> Result[int, str]:
+    if b == 0:
+        return Err("div by zero")
+    return Ok(a // b)
+
+fn plus_one(a: int, b: int) -> int:
+    let r = divide(a, b)
+    if r.is_OK():
+        return r + 1
+    return -1
+
+fn message(a: int, b: int) -> str:
+    let r = divide(a, b)
+    if r.is_ERR():
+        return "error: " + r
+    return "ok"
+
+fn square(n: int) -> int:
+    return n * n

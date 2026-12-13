@@ -1,0 +1,15 @@
+# native_result_guard.ar — コンパイル済みのモジュールの中の `if r.is_OK():` の絞り込み（open_bugs.md の #31）
+#
+# モジュールは .arc（コンパイル済み）を読む。VM の道は gate/lang/typing/result_guard_narrow.ar が確かめる。
+#   1. cargo run --release -- --compile gate/ffi/test_modules/native_result_guard_module.ar
+#   2. cargo run --release -- gate/ffi/native_result_guard.ar
+# 絞り込んだ読みを含む関数（`plus_one` / `message`）は VM で動き、中の値を取り出す。ほかの関数（`square`）はコンパイルされる。
+import test_modules.native_result_guard_module as m
+from ..lib.check import check_eq
+
+check_eq(m.plus_one(10, 2), 6, "Ok value read inside the module")
+check_eq(m.plus_one(1, 0), -1, "Err skipped by is_OK()")
+check_eq(m.message(1, 0), "error: div by zero", "Err value read inside the module")
+check_eq(m.message(4, 2), "ok", "Ok skipped by is_ERR()")
+check_eq(m.square(3), 9, "a compiled function of the same module")
+check_eq(repr(m.square), "<native function 'square'>", "the module is compiled")

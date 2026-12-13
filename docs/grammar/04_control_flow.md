@@ -62,11 +62,24 @@ fn show(x: Union[int, str]) -> str:
 
 ### `Result[T, E]` のガード
 
-`r.is_OK()` / `r.is_ERR()` を条件にすると、型検査はその分岐の中で `r` を `T` / `E` として扱います。
+`if r.is_OK():` / `if r.is_ERR():`（`elif` も同じ）の分岐の中では、`r` は `Ok` / `Err` の**中の値**です。型は `T` / `E` で、
+読むと中の値が取り出されます。
 
-⚠ ただし実行時の値は `Ok(..)` / `Err(..)` のままなので、分岐の中で `r` を中身として演算すると実行時の
-`TypeError` になります。中身を取り出す手段もまだありません（open_bugs.md の #31）。今は `is_OK()` / `is_ERR()` で
-成否を見る使い方だけが動きます。
+```ar
+let r: Result[int, str] = divide(10, 2)
+if r.is_OK():
+    print(r + 1)        # 6
+elif r.is_ERR():
+    print(r.upper())    # 誤りの文字列
+print(r)                # Ok(5)（分岐の外は Result のまま）
+```
+
+- 分岐の中の `r` は付け替えも中身の書き換えもできません（`r = 5` は `AssignToImmutable`、`r.append(..)` は
+  `MutatingMethodOnImmutable`）。記憶域にあるのは `Ok(..)` / `Err(..)` のままだからです。
+- 分岐に入った後で `r` が付け替えられ、確かめた側でなくなっていたら（`mut r` を捕まえた関数が `r = Err(..)` とした）、
+  読みは実行時の `TypeError`（`the value checked by is_OK() is no longer an Ok`）です。
+- 絞り込むのは `if` / `elif` の条件に**変数名そのもの**を書いたときだけです（`else:` の中・`not r.is_OK()` は絞り込みません）。
+- 絞り込んだ読みを含む関数は、`--compile` でもコンパイルせず VM で動きます。
 
 ---
 

@@ -299,6 +299,10 @@ impl TypeChecker {
                 if let Some(lit) = self.lookup(name).and_then(|v| v.konst) {
                     konst.set(lit);
                 }
+                // `if r.is_OK():` で絞り込んだ `Result` の読みに、中の値を取り出す印を付ける（open_bugs.md #31）
+                if let Some(ok) = self.lookup(name).and_then(|v| v.result_inner) {
+                    konst.set_result_inner(ok);
+                }
                 let in_scope = self.lookup(name).map(|v| v.ty.clone());
                 let binding = self.lookup(name).and_then(|v| v.binding);
                 // どのスコープにも無い名前（フェーズ10 10-12）。以前は `Unresolved` に倒して素通しにしていた。

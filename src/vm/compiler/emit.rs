@@ -111,6 +111,10 @@ impl Compiler {
         if self.annotations.has_as_base() && e.node_id().is_some_and(|id| self.annotations.is_as_base(id)) {
             return None;
         }
+        // 絞り込んだ `Result` の読み（open_bugs.md #31）も `compile_expr` が `ResultInner` を足すので、欄を直接読まない
+        if e.result_inner().is_some() {
+            return None;
+        }
         match e {
             // `static mut` / セル変数は slot を持たない（#27-d）。融合の対象外。
             // 見えていない名前（R-1）も融合しない。`compile_expr` の腕が `NameError` にする。
@@ -591,6 +595,7 @@ impl Compiler {
     fn load_global_name<'a>(&self, e: &'a Expr) -> Option<&'a str> {
         let Expr::Ident { name, res, .. } = e else { return None };
         let elsewhere = self.mode.is_debug_repl()
+            || e.result_inner().is_some() // 中の値を取り出す読み（#31）は `compile_expr` を通す
             || self.is_unbound_local(name)
             || self.cells.contains_key(name)
             || self.statics.contains_key(name)
@@ -686,7 +691,8 @@ impl Compiler {
     /// ⚠ `CompileMode::DebugRepl` は名前引き（`LoadName`）なので融合しない。
     fn global_read_name<'a>(&self, e: &'a Expr) -> Option<&'a str> {
         // 最上位の `const` の読みは定数（speed_plan.md 2-14）
-        if self.mode.is_debug_repl() || Self::as_const_lit(e).is_some() {
+        // 中の値を取り出す読み（open_bugs.md #31）は `compile_expr` を通す
+        if self.mode.is_debug_repl() || Self::as_const_lit(e).is_some() || e.result_inner().is_some() {
             return None;
         }
         match e {

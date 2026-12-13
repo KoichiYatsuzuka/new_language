@@ -6,8 +6,9 @@ fn divide(a: int, b: int) -> Result[int, str]:
 let r1: Result[int, str] = divide(10, 2)
 let r2: Result[int, str] = divide(10, 0)
 
+# `if r.is_OK():` の中の `r` は Ok の中の値（int）、`if r.is_ERR():` の中は Err の中の値（str）
 if r1.is_OK():
-    print("r1 OK:", r1)
+    print("r1 OK:", r1, r1 + 1)   # r1 OK: 5 6
 
 if r2.is_ERR():
     print("r2 ERR:", r2)

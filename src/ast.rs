@@ -147,16 +147,44 @@ pub enum ArgSource {
 ///
 /// ⚠ 値を node-id の表（`AstAnnotations`）ではなく**ノード自身**に持つのは、誤った値を使わないため。表は別のプログラム（REPL の
 ///   前のブロック・別に読んだモジュール）の AST と組になることがあり、最適化のヒントとしてしか使えない。
+///
+/// 同じ置き場に、`if r.is_OK():` / `if r.is_ERR():` で絞り込んだ `Result` の変数の読みの印も書く（[`Self::result_inner`]・
+/// open_bugs.md #31）。こちらは最適化ではなく**意味**: 読んだ `Ok(..)` / `Err(..)` の中の値を取り出す（ツリーウォーク・VM の
+/// `Op::ResultInner`）。型検査がこの読みを中の値の型として検査したので、印を見ない実行は型と食い違う。
 #[derive(Debug, Default, Clone)]
-pub struct ConstCell(std::cell::Cell<Option<ConstLit>>);
+pub struct ConstCell(std::cell::Cell<Option<IdentMark>>);
+
+/// [`ConstCell`] に書く印。`const` の値と `Result` の中の値の読みは同じ名前に重ならない（`const` の印は数・真偽値だけ）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum IdentMark {
+    /// モジュールの最上位の `const` の値（speed_plan.md 2-14）
+    Const(ConstLit),
+    /// 絞り込んだ `Result` の中の値を読む（`true` は `Ok` の中・`false` は `Err` の中・open_bugs.md #31）
+    ResultInner(bool),
+}
 
 impl ConstCell {
     pub fn get(&self) -> Option<ConstLit> {
-        self.0.get()
+        match self.0.get() {
+            Some(IdentMark::Const(v)) => Some(v),
+            _ => None,
+        }
     }
 
     pub fn set(&self, v: ConstLit) {
-        self.0.set(Some(v));
+        self.0.set(Some(IdentMark::Const(v)));
+    }
+
+    /// 絞り込んだ `Result` の読みなら、取り出す側（`true` は `Ok`・`false` は `Err`）。
+    pub fn result_inner(&self) -> Option<bool> {
+        match self.0.get() {
+            Some(IdentMark::ResultInner(ok)) => Some(ok),
+            _ => None,
+        }
+    }
+
+    pub fn set_result_inner(&self, ok: bool) {
+        self.0.set(Some(IdentMark::ResultInner(ok)));
     }
 }
 
@@ -1554,6 +1582,14 @@ pub enum Stmt {
 /// # フィールド
 impl Expr {
     /// 式の node-id（AST 型解決層の注釈を引くキー）。持たない式は `None`、0 は未採番（合成 AST）。
+    /// 絞り込んだ `Result` の変数の読み（[`ConstCell::result_inner`]・open_bugs.md #31）なら、取り出す側（`true` は `Ok`）。
+    pub fn result_inner(&self) -> Option<bool> {
+        match self {
+            Expr::Ident { konst, .. } => konst.result_inner(),
+            _ => None,
+        }
+    }
+
     pub fn node_id(&self) -> Option<u32> {
         match self {
             Expr::Ident { node_id, .. }

@@ -272,6 +272,7 @@ impl TypeChecker {
                     contents_mutable: false,
                     binding: None,
                     konst: None,
+                    result_inner: None,
                 },
             );
         }
@@ -303,7 +304,7 @@ impl TypeChecker {
         //     `check_len_argument`（`call_check.rs`）で弾く。
         for name in builtins::GLOBAL_FNS {
             if let Some(ty) = builtins::fn_type(name) {
-                global.insert(name.to_string(), VarInfo { ty, mutable: false, contents_mutable: false, binding: None, konst: None });
+                global.insert(name.to_string(), VarInfo { ty, mutable: false, contents_mutable: false, binding: None, konst: None, result_inner: None });
             }
         }
         for name in ["begin", "last"] {
@@ -315,6 +316,7 @@ impl TypeChecker {
                     contents_mutable: false,
                     binding: None,
                     konst: None,
+                    result_inner: None,
                 },
             );
         }
@@ -328,6 +330,7 @@ impl TypeChecker {
                 contents_mutable: false,
                 binding: None,
                 konst: None,
+                result_inner: None,
             },
         );
         // 例外クラスの登録はレジストリ側（with_builtins）と対になっている。
@@ -343,6 +346,7 @@ impl TypeChecker {
                     contents_mutable: false,
                     binding: None,
                     konst: None,
+                    result_inner: None,
                 },
             );
         }
@@ -353,12 +357,12 @@ impl TypeChecker {
         for decl in &builtin_types {
             if let Stmt::EnumDef { name, .. } = decl {
                 let ty = InferredType::TypeValOf(Box::new(InferredType::NamedInstance(name.clone())));
-                global.insert(name.clone(), VarInfo { ty, mutable: false, contents_mutable: false, binding: None, konst: None });
+                global.insert(name.clone(), VarInfo { ty, mutable: false, contents_mutable: false, binding: None, konst: None, result_inner: None });
             }
             // 組み込みの protocol（`Iterable` …・6-7）も型の値として置く（`isinstance(x, Sized)`）
             if let Stmt::ProtocolDef { name, .. } = decl {
                 let ty = InferredType::TypeValOf(Box::new(InferredType::Protocol(name.clone(), Vec::new())));
-                global.insert(name.clone(), VarInfo { ty, mutable: false, contents_mutable: false, binding: None, konst: None });
+                global.insert(name.clone(), VarInfo { ty, mutable: false, contents_mutable: false, binding: None, konst: None, result_inner: None });
             }
         }
 

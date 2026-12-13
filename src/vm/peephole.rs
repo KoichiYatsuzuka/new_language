@@ -185,6 +185,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::PackElems(_)
         | Op::BuildEmptyListOf(_)
         | Op::NewTypeValue(_)
+        | Op::ResultInner(_)
         | Op::Yield
         | Op::AsyncSubmit(_)
         => None,

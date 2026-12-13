@@ -156,3 +156,4 @@ native gate/ffi/test_modules/loop_lazy_rewind_module.ar
 native gate/ffi/test_modules/except_desc_module.ar
 native gate/ffi/test_modules/except_exc_desc_module.ar
 native gate/ffi/test_modules/native_iterator_class_module.ar
+native gate/ffi/test_modules/native_result_guard_module.ar

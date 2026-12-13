@@ -75,12 +75,22 @@ impl Compiler {
     pub(super) fn compile_expr(&mut self, expr: &Expr) -> Option<()> {
         if self.annotations.has_as_base() {
             if let Some(steps) = expr.node_id().and_then(|id| self.annotations.as_base_steps(id)) {
-                self.compile_expr_inner(expr)?;
+                self.compile_read(expr)?;
                 self.emit(Op::NewTypeValue(steps));
                 return Some(());
             }
         }
-        self.compile_expr_inner(expr)
+        self.compile_read(expr)
+    }
+
+    /// [`Self::compile_expr_inner`] に、`if r.is_OK():` で絞り込んだ `Result` の読みの取り出し（`Op::ResultInner`・open_bugs.md #31）
+    /// を足したもの。⚠ この読みは欄を直接読む近道（`as_local` / `load_global_name` / `global_read_name`・呼び先の名前）に載せない。
+    fn compile_read(&mut self, expr: &Expr) -> Option<()> {
+        self.compile_expr_inner(expr)?;
+        if let Some(ok) = expr.result_inner() {
+            self.emit(Op::ResultInner(ok));
+        }
+        Some(())
     }
 
     fn compile_expr_inner(&mut self, expr: &Expr) -> Option<()> {
@@ -489,6 +499,16 @@ impl Compiler {
                 //   宣言より前の読みは、リゾルバが `Local` を付ける）。
                 // ⚠ 以前はここで `NameError` にしていた（関数の中だけ。最上位はスコープを積むので組み込みに落ちた）。
                 //   外側にも束縛が無ければ、`LoadGlobal` が実行時に `NameError` にする（型検査が先に静的な誤りにする）。
+                // 絞り込んだ `Result` の中の関数を呼ぶ（`if f.is_OK(): f(1)`・open_bugs.md #31）: 名前の欄を直接読む呼び出しにせず、
+                // 呼び先の式として読んで（`ResultInner` を通して）呼ぶ
+                if let Expr::Ident { name, .. } = func.as_ref() {
+                    if func.result_inner().is_some() {
+                        self.compile_expr(func)?;
+                        let (mask, kw) = self.compile_call_args(args, Some(*node_id))?;
+                        let ni = self.add_name(name);
+                        return self.emit_call(args.len(), mask, ni, site, *node_id, kw);
+                    }
+                }
                 if let Expr::Ident { name, .. } = func.as_ref() {
                     if self.is_unbound_local(name) {
                         if is_vm_builtin(name) {

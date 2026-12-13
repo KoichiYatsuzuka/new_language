@@ -181,11 +181,39 @@ impl Interpreter {
         // object_memory_plan.md 2-9）
         if self.annotations.has_as_base() {
             if let Some(steps) = expr.node_id().and_then(|id| self.annotations.as_base_steps(id)) {
-                let v = self.eval_plain(expr)?;
+                let v = self.eval_read(expr)?;
                 return self.new_type_value(v, steps);
             }
         }
-        self.eval_plain(expr)
+        self.eval_read(expr)
+    }
+
+    /// [`Self::eval_plain`] に、絞り込んだ `Result` の読みの取り出し（open_bugs.md #31・VM の `Op::ResultInner` と同じ）を足したもの。
+    fn eval_read(&mut self, expr: &Expr) -> Result<Value, String> {
+        let v = self.eval_plain(expr)?;
+        match expr.result_inner() {
+            Some(ok) => self.result_inner(v, ok),
+            None => Ok(v),
+        }
+    }
+
+    /// `if r.is_OK():` / `if r.is_ERR():` の分岐で読んだ `r` の中の値（`ok` は取り出す側・open_bugs.md #31）。
+    /// ⚠ 分岐に入った後で `r` が付け替えられた（`mut r` を捕まえた関数を呼んだ）など、取り出す側でない値は `TypeError`
+    ///   （黙って `Ok(..)` のまま渡さない）。
+    pub(crate) fn result_inner(&self, v: Value, ok: bool) -> Result<Value, String> {
+        match v {
+            Value::ResultVal { ok: got, inner } if got == ok => Ok(*inner),
+            other => Err(format!(
+                "TypeError: the value checked by {} is no longer {}: got {}",
+                if ok { "is_OK()" } else { "is_ERR()" },
+                if ok { "an Ok" } else { "an Err" },
+                match &other {
+                    Value::ResultVal { ok: true, .. } => "an Ok".to_string(),
+                    Value::ResultVal { ok: false, .. } => "an Err".to_string(),
+                    v => format!("'{}'", self.type_name_of(v)),
+                }
+            )),
+        }
     }
 
     /// [`Self::eval`] の本体（`new_type` の値の部分を取り出す印を見ない）。

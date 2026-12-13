@@ -219,13 +219,13 @@ fn divide(a: int, b: int) -> Result[int, str]:
 
 let r = divide(10, 0)
 if r.is_ERR():
-    print("失敗:", r)       # 失敗: Err(division by zero)
+    print("失敗:", r)       # 失敗: division by zero（分岐の中の r は Err の中の値）
 ```
 
 - `r.is_OK()` / `r.is_ERR()`（引数なし）で成否を確かめます。ガード無しで演算・属性の読み出しをすると `OperationOnUnion` です。
 - `T` と `E` は異なる型でなければなりません（`ResultSameTypes`）。
-- ⚠ 型検査は `if r.is_OK():` の中で `r` を `T` として扱いますが、実行時の値は `Ok(..)` のままで、中身を取り出す手段もありません。
-  分岐の中で `r` を `T` として演算すると実行時の `TypeError` です（[open_bugs.md](../../implementation_plans/open_bugs.md) の #31）。
+- `if r.is_OK():` の中の `r` は `Ok` の中の値（型は `T`）、`if r.is_ERR():` の中は `Err` の中の値（型は `E`）です。分岐の中では
+  付け替えも中身の書き換えもできません（[04_control_flow.md](04_control_flow.md) の「`Result[T, E]` のガード」）。
 - `Ok(x)` / `Err(x)` の中身の型は宣言の `T` / `E` と照らします（`-> Result[int, str]` の `return Ok("s")` や `Ok(a / b)`（`float`）は
   静的な誤り）。注釈の無い `let r = Ok(1)` は、誤りの側の型が決まりません。
 

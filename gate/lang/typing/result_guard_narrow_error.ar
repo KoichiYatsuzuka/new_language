@@ -1,0 +1,20 @@
+# result_guard_narrow_error.ar — `if r.is_OK():` で絞り込んだ `r` は分岐の中で付け替えも書き換えもできない（open_bugs.md の #31）
+#
+# 対になる正常系: result_guard_narrow.ar
+#
+# 記憶域にあるのは `Ok(..)` / `Err(..)` のままで、分岐の中の読みが中の値を取り出す。付け替え（`m = 5`）を許すと、分岐の後の
+# `m`（型は `Result`）に中の型の値が残る。
+
+mut m: Result[int, str] = Ok(3)
+if m.is_OK():
+    m = 5   # expect: static AssignToImmutable
+
+mut xs: Result[list[int], str] = Ok([1])
+if xs.is_OK():
+    xs.append(2)   # expect: static MutatingMethodOnImmutable
+
+let r: Result[int, str] = Ok(1)
+if r.is_OK():
+    let s: str = r   # expect: static VarTypeMismatch
+if r.is_ERR():
+    let k: int = r   # expect: static VarTypeMismatch

@@ -196,13 +196,20 @@ impl CheckState {
         self.scope_stack
             .last_mut()
             .unwrap()
-            .insert(name, VarInfo { ty, mutable, contents_mutable, binding: None, konst: None });
+            .insert(name, VarInfo { ty, mutable, contents_mutable, binding: None, konst: None, result_inner: None });
     }
 
     /// 今のスコープの変数 `name` に `const` の値を付ける（[`VarInfo::konst`]）。
     pub(super) fn set_konst(&mut self, name: &str, lit: crate::ast::ConstLit) {
         if let Some(v) = self.scope_stack.last_mut().and_then(|s| s.get_mut(name)) {
             v.konst = Some(lit);
+        }
+    }
+
+    /// 今のスコープの変数 `name` を、`Result` の中の値に絞り込んだ変数にする（[`VarInfo::result_inner`]・open_bugs.md #31）。
+    pub(super) fn set_result_inner(&mut self, name: &str, ok: bool) {
+        if let Some(v) = self.scope_stack.last_mut().and_then(|s| s.get_mut(name)) {
+            v.result_inner = Some(ok);
         }
     }
 

@@ -1204,6 +1204,9 @@ pub(crate) struct VarInfo {
     pub(crate) binding: Option<usize>,
     /// モジュールの最上位の `const` の数・真偽値（speed_plan.md 2-14）。読みの AST ノードへ写す（`ast::ConstCell`）。
     pub(crate) konst: Option<crate::ast::ConstLit>,
+    /// `if r.is_OK():` / `if r.is_ERR():` で `Result` の中の値の型に絞り込んだ変数（`true` は `Ok` の中）。読みの AST ノードへ
+    /// 写し（`ast::ConstCell::set_result_inner`）、実行時はその読みで中の値を取り出す（open_bugs.md #31）。
+    pub(crate) result_inner: Option<bool>,
 }
 
 #[cfg(test)]

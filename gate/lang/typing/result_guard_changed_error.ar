@@ -1,0 +1,16 @@
+# result_guard_changed_error.ar — `if m.is_OK():` の中で `m` が `Err` に付け替えられた後の読みは実行時の `TypeError`（open_bugs.md の #31）
+#
+# 対になる正常系: result_guard_narrow.ar
+#
+# 分岐の中では `m` を付け替えられない（静的な誤り）が、`mut m` を捕まえた関数は付け替えられる。読みが `Ok` の中の値を
+# 取り出すとき、`Err` を黙って渡さずに誤りにする。
+# expect-file: runtime TypeError "the value checked by is_OK() is no longer an Ok: got an Err"
+
+mut m: Result[int, str] = Ok(3)
+
+fn spoil() -> None:
+    m = Err("x")
+
+if m.is_OK():
+    spoil()
+    print(m + 1)

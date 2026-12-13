@@ -345,7 +345,9 @@ impl TypeChecker {
             }
 
             self.push_scope();
-            if let Some((var_name, narrowed_ty, _is_mut)) = result_guard.or(narrowed) {
+            if let Some((var_name, narrowed_ty, is_ok)) = result_guard {
+                self.declare_result_narrowed(var_name, narrowed_ty, is_ok);
+            } else if let Some((var_name, narrowed_ty, _is_mut)) = narrowed {
                 self.declare_narrowed(var_name, narrowed_ty);
             }
             self.check_stmts(body);
@@ -370,7 +372,7 @@ impl TypeChecker {
     }
 
     /// 条件式が Result 型ガード (`x.is_OK()` / `x.is_ERR()`) なら、絞り込んだ
-    /// `(変数名, 絞り込み後の型, 可変か)` を返す。
+    /// `(変数名, 絞り込み後の型, `Ok` の側か)` を返す。
     fn detect_result_guard(&self, cond: &Expr) -> Option<(String, InferredType, bool)> {
         let Expr::Call { func, args, .. } = cond else {
             return None;
@@ -396,7 +398,7 @@ impl TypeChecker {
         } else {
             *err_ty.clone()
         };
-        Some((var_name.clone(), narrowed_ty, info.mutable))
+        Some((var_name.clone(), narrowed_ty, attr == "is_OK"))
     }
 
     /// `is Type` ガードから分岐スコープの絞り込みを計算する。
