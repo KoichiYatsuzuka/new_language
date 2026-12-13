@@ -389,7 +389,7 @@ impl Ctx<'_> {
             Stmt::AttrAssign { target, value, .. } | Stmt::AttrCompoundAssign { target, value, .. } => {
                 self.writable_target(target) && self.expr_ok(value)
             }
-            Stmt::Break | Stmt::Continue | Stmt::Pass => true,
+            Stmt::Break(_) | Stmt::Continue(_) | Stmt::Pass => true,
             Stmt::For { .. } if self.user_iter => false,
             Stmt::If { .. }
             | Stmt::Match { .. }

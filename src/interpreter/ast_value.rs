@@ -368,8 +368,8 @@ pub(crate) fn stmt_to_value(stmt: &Stmt) -> Value {
         Stmt::Block(stmts) => ns("StmtBlock", vec![("stmts", stmts_list(stmts))]),
 
         Stmt::Return(e, _) => ns("StmtReturn", vec![("expr", opt_expr(e.as_ref()))]),
-        Stmt::Break => ns("StmtBreak", vec![]),
-        Stmt::Continue => ns("StmtContinue", vec![]),
+        Stmt::Break(_) => ns("StmtBreak", vec![]),
+        Stmt::Continue(_) => ns("StmtContinue", vec![]),
         Stmt::Pass => ns("StmtPass", vec![]),
 
         Stmt::BlockReturn(expr, _) => {

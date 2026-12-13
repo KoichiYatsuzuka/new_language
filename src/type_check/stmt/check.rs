@@ -728,7 +728,7 @@ impl TypeChecker {
 
             // --- 副作用のない文 ---
             // `break` / `continue` はループの中だけ（open_bugs.md #34）
-            Stmt::Break | Stmt::Continue => self.check_jump_place(stmt),
+            Stmt::Break(_) | Stmt::Continue(_) => self.check_jump_place(stmt),
             Stmt::Pass | Stmt::BreakPoint { .. } | Stmt::DebugLet(..) => {}
 
             // ⚠ `freeze x` は**再束縛だけ**を禁じる（タスク 7.2・検体 `Z7`）。

@@ -4,7 +4,7 @@
 #
 # 行き先が無い（関数の本体の仕切りまでに無い）跳ぶ文は静的な誤り `MisplacedJump`。以前は実行時の `VmForceError` /
 # `SyntaxError` か、黙って捨てられた。
-# ⚠ `break` / `continue` は AST に位置を持たないので、誤りは囲む文（ここでは関数の定義）を指す。
+# `break` / `continue` の誤りはその文を指す（以前は位置を持たず、囲む文を指した・open_bugs.md の #63）。
 
 # block_return: 囲むブロック式も `block:` 文も無い
 fn stray_block_return(x: int) -> int:
@@ -39,13 +39,13 @@ fn yield_in_for_stmt() -> None:
         loop_yield i  # expect: static MisplacedJump
 
 # break / continue: 囲むループが無い（入れ子の関数は呼び出し元のループの中ではない）
-fn stray_break() -> None:  # expect: static MisplacedJump
-    break
+fn stray_break() -> None:
+    break  # expect: static MisplacedJump
 
 fn outer() -> None:
     for i in range(3):
-        fn inner() -> None:  # expect: static MisplacedJump
-            continue
+        fn inner() -> None:
+            continue  # expect: static MisplacedJump
         inner()
 
 # return: 関数の外（最上位）

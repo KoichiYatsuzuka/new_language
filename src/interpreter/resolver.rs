@@ -455,8 +455,8 @@ fn collect_base_decls(body: &[Stmt], order: &mut Vec<String>) -> bool {
             | Stmt::Block(_)
             | Stmt::Try { .. }
             | Stmt::Return(_, _)
-            | Stmt::Break
-            | Stmt::Continue
+            | Stmt::Break(_)
+            | Stmt::Continue(_)
             | Stmt::Pass
             | Stmt::BlockReturn(_, _)
             | Stmt::LoopYield(_, _)

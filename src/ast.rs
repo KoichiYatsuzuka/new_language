@@ -1247,10 +1247,10 @@ pub enum Stmt {
     /// `return [expr]` — 関数からの返却。`None` の場合は `return None` と等価。
     /// 2 つ目は文の位置（フェーズ10 10-17）。
     Return(Option<Expr>, Span),
-    /// `break` — 最も内側のループを脱出する。
-    Break,
-    /// `continue` — 最も内側のループの次のイテレーションへ進む。
-    Continue,
+    /// `break` — 最も内側のループを脱出する。欄は文の位置（静的な誤りが指す・open_bugs.md #63）。
+    Break(Span),
+    /// `continue` — 最も内側のループの次のイテレーションへ進む。欄は文の位置（#63）。
+    Continue(Span),
     /// `pass` — 何もしない空文。構文上ボディが必要な箇所に使用する。
     Pass,
     /// `block_return expr` — `block:` スコープから値を返却して即座に抜ける。
@@ -1715,7 +1715,7 @@ impl Stmt {
     /// ⚠ 文の位置を持たせたのは、以前は**位置が 1 つも無い文があった**から（`let z: str = s` は
     ///   右辺の識別子もリテラルも位置を持たない）。パーサは `parse_stmt` の入口で埋める
     ///   （`Parser::attach_position`）。
-    /// ⚠ 位置を持たない種類: `pass` / `break` / `continue` / `block:` / 式文（式の側の位置を使う）など。
+    /// ⚠ 位置を持たない種類: `pass` / `block:` / 式文（式の側の位置を使う）など。
     ///   定義文（`fn` / `class` …）は `src`（元のソースの範囲）の先頭のトークンの位置。
     pub fn position(&self) -> Option<&Span> {
         let span = match self {
@@ -1723,6 +1723,8 @@ impl Stmt {
             | Stmt::Const(.., span)
             | Stmt::Mut(.., span)
             | Stmt::Return(_, span)
+            | Stmt::Break(span)
+            | Stmt::Continue(span)
             | Stmt::LoopYield(_, span)
             | Stmt::Yield(_, span)
             | Stmt::BlockReturn(_, span)
@@ -1763,6 +1765,8 @@ impl Stmt {
             | Stmt::Const(.., s)
             | Stmt::Mut(.., s)
             | Stmt::Return(_, s)
+            | Stmt::Break(s)
+            | Stmt::Continue(s)
             | Stmt::LoopYield(_, s)
             | Stmt::Yield(_, s)
             | Stmt::AttrAssign { span: s, .. }

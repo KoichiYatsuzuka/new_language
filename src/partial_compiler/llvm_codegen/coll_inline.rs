@@ -412,7 +412,7 @@ impl GenCtx<'_> {
                 branches.iter().all(|(c, b)| self.inert_num_cond(c, target) && self.inert_num_body(b, target))
                     && else_body.as_ref().is_none_or(|b| self.inert_num_body(b, target))
             }
-            Stmt::Break | Stmt::Continue | Stmt::Pass => true,
+            Stmt::Break(_) | Stmt::Continue(_) | Stmt::Pass => true,
             _ => false,
         }
     }

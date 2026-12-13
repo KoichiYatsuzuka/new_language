@@ -133,8 +133,8 @@ impl Interpreter {
             // #33: 制御フロー文は**必ずバイトコード VM が実行する**（ツリーウォークの実装は削除した）。
             // 入口の一覧と根拠は `eval()` の同じアーム（`eval/core.rs`）を参照。
             // ⚠ ここへ来たら配線の穴なので、黙って動かず落とす。
-            Stmt::Break
-            | Stmt::Continue
+            Stmt::Break(_)
+            | Stmt::Continue(_)
             | Stmt::Return(_, _)
             | Stmt::BlockReturn(..)
             | Stmt::LoopYield(_, _)

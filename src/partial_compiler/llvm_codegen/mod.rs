@@ -1746,7 +1746,7 @@ fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> bool {
             shape_ok && expr_eligible(target, sc) && expr_eligible(value, sc)
         }
         Stmt::Return(Some(e), _) => expr_eligible(e, sc),
-        Stmt::Return(None, _) | Stmt::Pass | Stmt::Break | Stmt::Continue => true,
+        Stmt::Return(None, _) | Stmt::Pass | Stmt::Break(_) | Stmt::Continue(_) => true,
         Stmt::Expr(e)    => expr_eligible(e, sc),
         // 凍らせる名前もローカルの表で引ける名前だけ（生成側は束縛し直してローカルへ書く・known_bugs.md #24）。
         // 大域・`static` の `freeze` は VM が動かす（`FreezeVar` / 誤り）

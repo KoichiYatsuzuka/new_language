@@ -275,7 +275,7 @@ let firsts = while n < 5 ->list[int]:
 
 行き先を探すのは関数の本体（と非同期のタスクの本体）の中だけです。`loop_yield` は入れ子の `for` 文や `if` 式を通って、
 `break` / `continue` はブロック式を通って行き先へ届きます（open_bugs.md の #34。以前は実行時の `VmForceError` /
-`SyntaxError` か、黙って捨てる・無視するだった）。⚠ `break` / `continue` は位置を持たないので、誤りは囲む文を指します。
+`SyntaxError` か、黙って捨てる・無視するだった）。
 
 ### 値を返さずに終わったとき
 

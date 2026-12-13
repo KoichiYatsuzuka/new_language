@@ -26,9 +26,9 @@ impl TypeChecker {
                 let (found, _) = self.state.jump_target(|f| f == JumpFrame::LoopExpr);
                 (!found).then_some(("loop_yield", "it must be inside a `for` / `while` expression"))
             }
-            Stmt::Break | Stmt::Continue => {
+            Stmt::Break(_) | Stmt::Continue(_) => {
                 let (found, _) = self.state.jump_target(|f| matches!(f, JumpFrame::Loop | JumpFrame::LoopExpr));
-                let keyword = if matches!(stmt, Stmt::Break) { "break" } else { "continue" };
+                let keyword = if matches!(stmt, Stmt::Break(_)) { "break" } else { "continue" };
                 (!found).then_some((keyword, "it must be inside a `for` / `while` loop of the same function"))
             }
             Stmt::Return(..) => {

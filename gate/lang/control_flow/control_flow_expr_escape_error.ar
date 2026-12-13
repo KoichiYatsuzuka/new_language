@@ -4,13 +4,13 @@
 # 関数境界は越えない（外側の呼び出し元のループには届かない）。
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/control_flow_expr_escape_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# ⚠ 以前は実行時の `SyntaxError: 'break' outside for/while loop` だった。今は静的な誤り（open_bugs.md の #34）。`break` は AST に
-#   位置を持たないので、誤りは囲む文を指す。
+# ⚠ 以前は実行時の `SyntaxError: 'break' outside for/while loop` だった。今は静的な誤り（open_bugs.md の #34）で、`break` の文を
+#   指す（#63）。
 
 fn no_loop_here() -> int:
     # このブロック式を囲む for / while が無いので `break` は行き場が無い
-    let v = 1 + block ->int:  # expect: static MisplacedJump
-        break
+    let v = 1 + block ->int:
+        break  # expect: static MisplacedJump
     return v
 
 for i in range(3):

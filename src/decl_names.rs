@@ -159,8 +159,8 @@ pub fn each_declared_name(stmt: &Stmt, f: &mut impl FnMut(&str, DeclOrigin, Opti
         | Stmt::While { .. }
         | Stmt::Block(_)
         | Stmt::Return(_, _)
-        | Stmt::Break
-        | Stmt::Continue
+        | Stmt::Break(_)
+        | Stmt::Continue(_)
         | Stmt::Pass
         | Stmt::BlockReturn(..)
         | Stmt::LoopYield(_, _)

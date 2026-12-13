@@ -116,7 +116,7 @@ impl Compiler {
             Stmt::For { targets, mut_targets, iter, body, span: _ } => {
                 self.compile_for(targets, *mut_targets, iter, body)?;
             }
-            Stmt::Break => {
+            Stmt::Break(_) => {
                 // 最内ループの break_jumps に登録し、末尾へジャンプ（バックパッチ）。
                 // ⚠ ブロック式の途中から跳ぶときは、その式が積んだオペランドを先に捨てる（#34）。
                 if self.loops.is_empty() {
@@ -131,7 +131,7 @@ impl Compiler {
                 let j = self.emit(Op::Jump(0));
                 self.loops.last_mut()?.break_jumps.push(j);
             }
-            Stmt::Continue => {
+            Stmt::Continue(_) => {
                 let Some(target) = self.loops.last().map(|l| l.continue_target) else {
                     let n = self.add_name("SyntaxError: 'continue' outside for/while loop");
                     self.emit(Op::Fail(n));

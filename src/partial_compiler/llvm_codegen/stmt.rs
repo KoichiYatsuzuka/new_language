@@ -458,7 +458,7 @@ impl<'a> GenCtx<'a> {
                 }
             }
             Stmt::Pass => {}
-            Stmt::Break => {
+            Stmt::Break(_) => {
                 self.escape_sites += 1;
                 if let Some((_, exit, _)) = self.loop_stack.last().cloned() {
                     let depth = self.loop_try_depth.last().copied().unwrap_or(0);
@@ -467,7 +467,7 @@ impl<'a> GenCtx<'a> {
                     self.br(&exit);
                 }
             }
-            Stmt::Continue => {
+            Stmt::Continue(_) => {
                 self.escape_sites += 1;
                 if let Some((header, _, _)) = self.loop_stack.last().cloned() {
                     let depth = self.loop_try_depth.last().copied().unwrap_or(0);

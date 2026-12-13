@@ -279,7 +279,7 @@ pub fn each_subpart(stmt: &Stmt, f: &mut impl FnMut(StmtPart<'_>)) {
 
         // ── 直下に何も持たない文。⚠ 理由を消さずに列挙すること（#59 / #75 / #81 と同じ方針）──
         // 制御を移すだけの文。
-        Stmt::Break | Stmt::Continue | Stmt::Pass | Stmt::BreakPoint { .. } => {}
+        Stmt::Break(_) | Stmt::Continue(_) | Stmt::Pass | Stmt::BreakPoint { .. } => {}
         // 既存の名前を指すだけ（可変性を降格する）。部分式も本体も持たない。
         Stmt::Freeze(name, _) => f(P::TargetName(name)),
         // 型の別名定義。原型は**型名の文字列**であって式ではない。

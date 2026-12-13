@@ -18,7 +18,7 @@ impl TypeChecker {
     fn stmt_completes(&self, s: &Stmt) -> bool {
         match s {
             // `block_return` は囲みの式（か `block:` 文）へ値を渡して抜ける
-            Stmt::Return(..) | Stmt::Raise { .. } | Stmt::Break | Stmt::Continue | Stmt::BlockReturn(..) => false,
+            Stmt::Return(..) | Stmt::Raise { .. } | Stmt::Break(_) | Stmt::Continue(_) | Stmt::BlockReturn(..) => false,
             Stmt::If { branches, else_body, .. } => match else_body {
                 None => true,
                 Some(e) => branches.iter().any(|(_, b)| self.can_fall_through(b)) || self.can_fall_through(e),
@@ -134,7 +134,7 @@ pub(in crate::type_check) fn has_yield(body: &[Stmt]) -> bool {
 /// ループの本体 `body` に、このループを抜ける `break` があるか（入れ子のループ・関数の中の `break` は数えない）。
 fn breaks_loop(body: &[Stmt]) -> bool {
     body.iter().any(|s| match s {
-        Stmt::Break => true,
+        Stmt::Break(_) => true,
         Stmt::If { branches, else_body, .. } => {
             branches.iter().any(|(_, b)| breaks_loop(b)) || else_body.as_ref().is_some_and(|e| breaks_loop(e))
         }

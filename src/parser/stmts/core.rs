@@ -316,11 +316,11 @@ impl Parser {
             }
             Token::Break => {
                 self.advance();
-                Ok(Stmt::Break)
+                Ok(Stmt::Break(crate::token::Span::unknown()))
             }
             Token::Continue => {
                 self.advance();
-                Ok(Stmt::Continue)
+                Ok(Stmt::Continue(crate::token::Span::unknown()))
             }
             // `return [式]` — 値なし return と値あり return を区別
             Token::Return => {
