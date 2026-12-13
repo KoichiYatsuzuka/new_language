@@ -1,14 +1,8 @@
 # event_cs_handler.ar — C# メソッドを Signal 発火で実行する例
 #
-# C# (import[cs-dll] / import[cs-proc]) は Python (Value::PyObject) や
-# Rust (Value::NativeFunction) と異なり、メソッドが first-class の関数値にならない。
-# `bridge.Calculator.Sqrt` を値として取り出すと「空ボディの型スタブ関数」になり、
-# 購読しても発火時に C# へは届かない (黙って None を返すだけ)。
-# C# ブリッジへのディスパッチは `obj.Method(args)` という呼び出しの現場でのみ
-# 行われる (classes/method_call.rs の __cs_bridge_path__ / __cs_proc_path__ 判定)。
-#
-# → C# メソッドを発火で実行するには、Arrow のラッパー関数を購読し、
-#   その中で C# メソッドを呼ぶ。
+# C# のメソッドは、Arrow のラッパー関数から呼んでも、値として読んで直接購読してもよい。
+# `bridge.Calculator.Sqrt` / `acc.Accumulate`（引数を取るメソッド）を値として読むと、受け手を束縛した関数になり、
+# 呼ぶと `bridge.Calculator.Sqrt(x)` と同じく C# へ届く。`off` は同じ受け手の同じメソッドを外す。
 
 import[cs-dll] cs_interop_test.ArrowBridge as bridge
 
@@ -44,13 +38,18 @@ print("before EventLoop.run()")
 EventLoop.run()                # ここで on_deposit(100.0) が実行される
 print("[cs] final:", acc.GetAccumulated())     # → 108.5
 
-# ── 4. (反例) C# メソッドの直接購読は黙って無効 ─────────────────────────────
-# 属性アクセスで得られるのは型チェック用の空スタブ。エラーにはならないが
-# C# は呼ばれない。この形は使わないこと。
+# ── 4. C# メソッドの直接購読 ────────────────────────────────────────────────
 
 let direct = Signal[float]()
 direct on bridge.Calculator.Sqrt
-direct.emit(49.0)              # 何も起きない (空ボディが実行されるだけ)
-print("direct subscription: silent no-op (C# not called)")
+direct.emit(49.0)              # C# の Sqrt が呼ばれる（戻り値は捨てる）
+direct off bridge.Calculator.Sqrt
+print("handlers after off:", direct.handler_count)       # → 0
+
+mut acc2 = bridge.Calculator()
+let direct2 = Signal[float]()
+direct2 on acc2.Accumulate
+direct2.emit(2.0)
+print("[cs] direct accumulate:", acc2.GetAccumulated())   # → 2.0
 
 print("done")

@@ -84,8 +84,12 @@ impl SignalData {
         id
     }
 
-    /// `func` と Rc ポインタが一致するハンドラをすべて削除する。
-    pub fn unsubscribe_by_value(&mut self, func: &Value) {
+    /// `func` と同じ物のハンドラをすべて削除する。照らせない種類の値なら偽（呼び元が `TypeError` にする）。
+    ///
+    /// 同じ物の決め方: Arrow の関数は値の同一性（束縛メソッドは同じ受け手の同じメソッド）、CPython の物は CPython の
+    /// 同一性（`is`）、Rust / C の関数は同じライブラリの同じ関数、クラス・ジェネレータ関数・インスタンスは値の同一性
+    /// （open_bugs.md #50 の ②。以前は Arrow の関数以外を黙って無視し、`s off pyev.on_message` が何も外さなかった）。
+    pub fn unsubscribe_by_value(&mut self, func: &Value) -> bool {
         match func {
             Value::Function(target) => {
                 self.handlers.retain(|h| {
@@ -106,8 +110,25 @@ impl SignalData {
                     }
                 });
             }
-            _ => {}
+            Value::PyObject(target) => self
+                .handlers
+                .retain(|h| !matches!(&h.func, Value::PyObject(p) if p.identity() == target.identity())),
+            Value::NativeFunction(target) => self.handlers.retain(|h| {
+                !matches!(&h.func, Value::NativeFunction(f)
+                    if std::sync::Arc::ptr_eq(f, target) || (f.lib_path == target.lib_path && f.fn_name == target.fn_name))
+            }),
+            Value::Class(target) => self
+                .handlers
+                .retain(|h| !matches!(&h.func, Value::Class(c) if crate::interpreter::PtRef::ptr_eq(c, target))),
+            Value::GeneratorFn(target) => self
+                .handlers
+                .retain(|h| !matches!(&h.func, Value::GeneratorFn(g) if crate::interpreter::PtRef::ptr_eq(g, target))),
+            Value::Instance(target) => self
+                .handlers
+                .retain(|h| !matches!(&h.func, Value::Instance(i) if crate::interpreter::InstRef::ptr_eq(i, target))),
+            _ => return false,
         }
+        true
     }
 
     /// `emit(val)` の全ハンドラを `(func, is_async)` ペアとして返す。

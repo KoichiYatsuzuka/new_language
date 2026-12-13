@@ -1,0 +1,10 @@
+# event_off_type_error.ar — 照らせない値の `off` は実行時の `TypeError`（open_bugs.md の #50 の ②）
+#
+# 対になる正常系: gate/ffi/event_external_off.ar・event_handler.ar
+#
+# `off` が外せるのは関数・メソッド・クラス・呼べるインスタンス・Python の物・Rust / C の関数。ほかの値は、以前は黙って
+# 何も外さなかった。
+# expect-file: runtime TypeError "'off' cannot find a handler of type 'int'"
+
+let s = Signal[int]()
+s off 5

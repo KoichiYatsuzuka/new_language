@@ -75,7 +75,7 @@ pub(crate) fn register_task_classes<'a>(values: impl Iterator<Item = &'a Value>)
 }
 
 /// C# のスタブのクラスなら、そのブリッジのパス（`__cs_bridge_path__` / `__cs_proc_path__`）。
-fn bridge_path_of(c: &ClassValue) -> Option<PathBuf> {
+pub(crate) fn bridge_path_of(c: &ClassValue) -> Option<PathBuf> {
     match c.class_vars.get("__cs_bridge_path__").or_else(|| c.class_vars.get("__cs_proc_path__")) {
         Some(Value::Str(p)) => Some(PathBuf::from(&**p)),
         _ => None,

@@ -1,0 +1,32 @@
+# event_external_off.ar — 外部言語の関数のハンドラを `off` で外す（open_bugs.md の #50 の ②）
+#
+# 対になる禁止の形: gate/async/event_off_type_error.ar（照らせない値の `off` は実行時の `TypeError`）
+#
+# `off` は Python の物を CPython の同一性（`is`）、Rust の関数を同じ関数かで照らす。以前は Arrow の関数の値の同一性でしか
+# 照らさず、`s off pyev.on_message` は黙って何も外さなかった。
+# 実行には cargo が要る（rs_crates/ffi_probe_rs）。
+from ..lib.check import check_eq
+
+import[py] test_modules.py_events as pyev
+import[rs] ffi_probe_rs as fp
+
+# ── Python の関数 ──
+let messages = Signal[str]()
+messages on pyev.on_message
+messages on pyev.on_message
+messages once pyev.on_message_once
+check_eq(messages.handler_count, 3, "three Python handlers")
+messages off pyev.on_message
+check_eq(messages.handler_count, 1, "off removes every registration of the Python function")
+messages.emit("first")
+check_eq(pyev.get_log() => list[str], ["once:first"], "the removed handler is not called")
+check_eq(messages.handler_count, 0, "the once handler is gone after the emit")
+
+# ── Rust の関数 ──
+let texts = Signal[str]()
+texts on fp.echo
+texts on fp.echo
+texts.emit("x")
+check_eq(texts.handler_count, 2, "the same Rust function twice")
+texts off fp.echo
+check_eq(texts.handler_count, 0, "off removes every registration of the Rust function")

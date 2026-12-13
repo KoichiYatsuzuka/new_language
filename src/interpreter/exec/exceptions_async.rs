@@ -332,7 +332,14 @@ impl Interpreter {
         crate::interpreter::async_mgr::ensure_attached(&source_val)?;
         match source_val {
             Value::Signal(sig_rc) => {
-                sig_rc.borrow_mut().unsubscribe_by_value(&handler_val);
+                // 照らせない種類のハンドラは黙って何もしないのではなく誤り（open_bugs.md #50 の ②）
+                if !sig_rc.borrow_mut().unsubscribe_by_value(&handler_val) {
+                    return Err(format!(
+                        "TypeError: 'off' cannot find a handler of type '{}' (only functions, methods, classes, callable \
+                         instances, Python objects and Rust / C functions can be removed)",
+                        self.type_name(&handler_val)
+                    ));
+                }
                 Ok(ExecResult::Normal)
             }
             other => Err(format!(

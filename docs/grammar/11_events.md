@@ -43,15 +43,13 @@ let anything = Signal()        # 型を書かないこともできる
 ```
 
 - 対象は `Signal` を返す式です。`Signal` でなければ実行時の `TypeError: 'on'/'once' operator requires a Signal`。
-- ハンドラは呼べる値です: 関数、束縛メソッド（`s on obj.handle`）、クロージャ、`import[py]` の Python の関数、`import[rs]` の Rust の関数。
+- ハンドラは呼べる値です: 関数、束縛メソッド（`s on obj.handle`）、クロージャ、`import[py]` の Python の関数、`import[rs]` の Rust の関数、
+  C# のメソッド（`s on bridge.Calculator.Sqrt`・`s on acc.Accumulate`。値として読むと受け手を束縛した関数になり、呼ぶと C# へ届く）。
 - ハンドラは値を 1 つ受け取ります（発火で渡した値。引数なしの `emit()` なら `None`）。
 - 同じ関数を 2 回 `on` すると 2 回登録され、発火のたびに 2 回呼ばれます。`off` は一致する登録をすべて外します
-  （一致するものが無ければ何もしません）。
+  （一致するものが無ければ何もしません）。一致は、Arrow の関数は同じ値（束縛メソッドは同じ受け手の同じメソッド）、
+  Python の物は CPython の同一性（`is`）、Rust / C の関数は同じ関数で決めます。照らせない値（`s off 5`）は実行時の `TypeError` です。
 - `on async` / `once async` のハンドラは、発火してもその場では呼ばず、`EventLoop.run()` が呼びます（下の節）。
-- ⚠ 外部言語の関数には注意が要ります（[open_bugs.md](../../implementation_plans/open_bugs.md) の #50）:
-  - C# のメソッド（`bridge.Calculator.Sqrt`）を直接購読すると、誤りにならず、発火しても C# は呼ばれません。
-    C# を呼ぶ Arrow の関数を書いて、それを購読してください（`event_cs_handler.ar`）。
-  - Python の関数のハンドラは `off` で外れません。
 
 ---
 

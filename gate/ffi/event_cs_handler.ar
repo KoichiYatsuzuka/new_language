@@ -1,14 +1,10 @@
 # event_cs_handler.ar — C# メソッドを Signal 発火で実行する例
 #
-# C# (import[cs-dll] / import[cs-proc]) は Python (Value::PyObject) や
-# Rust (Value::NativeFunction) と異なり、メソッドが first-class の関数値にならない。
-# `bridge.Calculator.Sqrt` を値として取り出すと「空ボディの型スタブ関数」になり、
-# 購読しても発火時に C# へは届かない (黙って None を返すだけ)。
-# C# ブリッジへのディスパッチは `obj.Method(args)` という呼び出しの現場でのみ
-# 行われる (classes/method_call.rs の __cs_bridge_path__ / __cs_proc_path__ 判定)。
-#
-# → C# メソッドを発火で実行するには、Arrow のラッパー関数を購読し、
-#   その中で C# メソッドを呼ぶ。
+# C# のメソッドは、Arrow のラッパー関数から呼んでも、値として読んで直接購読してもよい。
+# `bridge.Calculator.Sqrt` / `acc.Accumulate`（引数を取るメソッド）を値として読むと、受け手を束縛した関数になり、
+# 呼ぶと `bridge.Calculator.Sqrt(x)` と同じ入口で C# へ届く。`off` は同じ受け手の同じメソッドを外す。
+# ⚠ 以前（open_bugs.md の #50 の ①）は値として読むと「空ボディの型スタブ関数」になり、直接購読しても発火時に
+#   C# へは届かなかった（黙って None を返すだけ）。
 # ⚠ gate/ への写し（gate_speed_plan.md 4-1）: もとは examples/interop/event_cs_handler.ar。print は emit に置き換え、
 #   出力は最後の check_output で照らす（gate/README.md 2.2）。
 from ..lib.check import emit, check_output
@@ -47,14 +43,26 @@ emit([str("before EventLoop.run()")])
 EventLoop.run()                # ここで on_deposit(100.0) が実行される
 emit([str("[cs] final:"), str(acc.GetAccumulated())])     # → 108.5
 
-# ── 4. (反例) C# メソッドの直接購読は黙って無効 ─────────────────────────────
-# 属性アクセスで得られるのは型チェック用の空スタブ。エラーにはならないが
-# C# は呼ばれない。この形は使わないこと。
+# ── 4. C# メソッドの直接購読（open_bugs.md の #50 の ①）──────────────────
+
+let sqrt_of = bridge.Calculator.Sqrt
+emit([str("[cs] value Sqrt(49.0) ="), str(sqrt_of(49.0))])     # → 7.0
 
 let direct = Signal[float]()
 direct on bridge.Calculator.Sqrt
-direct.emit(49.0)              # 何も起きない (空ボディが実行されるだけ)
-emit([str("direct subscription: silent no-op (C# not called)")])
+direct.emit(49.0)              # C# の Sqrt が呼ばれる（戻り値は捨てる）
+direct off bridge.Calculator.Sqrt
+emit([str("direct static handlers after off:"), str(direct.handler_count)])    # → 0
+
+mut acc2 = bridge.Calculator()
+let direct2 = Signal[float]()
+direct2 on acc2.Accumulate
+direct2.emit(2.0)
+direct2.emit(0.5)
+emit([str("[cs] direct accumulate:"), str(acc2.GetAccumulated())])      # → 2.5
+direct2 off acc2.Accumulate
+direct2.emit(100.0)            # 外したので呼ばれない
+emit([str("[cs] after off:"), str(acc2.GetAccumulated())])              # → 2.5
 
 emit([str("done")])
 
@@ -67,7 +75,10 @@ check_output([
     "before EventLoop.run()",
     "[cs] accumulated: 108.5",
     "[cs] final: 108.5",
-    "direct subscription: silent no-op (C# not called)",
+    "[cs] value Sqrt(49.0) = 7.0",
+    "direct static handlers after off: 0",
+    "[cs] direct accumulate: 2.5",
+    "[cs] after off: 2.5",
     "done",
     "",
 ], "event_cs_handler")

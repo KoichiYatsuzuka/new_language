@@ -401,6 +401,15 @@ impl Interpreter {
                     }
                     return Ok(v);
                 }
+                // C# のスタブのクラスのメソッド（`bridge.Calculator.Sqrt`）を値として読むと、クラスを受け手に束縛した関数。
+                // 呼ぶと `bridge.Calculator.Sqrt(..)` と同じ入口（`eval_class_method`）で C# へ届く（open_bugs.md #50 の ①。
+                // 以前はスタブの空の本体の関数になり、`s on bridge.Calculator.Sqrt` の `emit` が黙って何もしなかった）。
+                if cls.methods.contains_key(attr) && crate::interpreter::cs_values::bridge_path_of(cls.rc()).is_some() {
+                    return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
+                        obj.clone(),
+                        crate::interpreter::value::BoundTarget::Builtin(attr.to_string()),
+                    ))));
+                }
                 if let Some(overloads) = cls.methods.get(attr) {
                     return Ok(if overloads.len() == 1 {
                         Value::Function(crate::interpreter::PtRef::new(overloads[0].clone()))
@@ -524,6 +533,18 @@ impl Interpreter {
                 }
             }
             Value::CsObject(obj_data) => {
+                // 引数を取るインスタンスメソッド（`acc.Accumulate`）を値として読むと、オブジェクトを受け手に束縛した関数
+                // （呼ぶと `acc.Accumulate(..)` と同じ入口・open_bugs.md #50 の ①。以前は下のプロパティの読みとして引数なしで
+                // 呼んでいた）。⚠ 引数を取らないメンバーはプロパティの getter とスタブで見分けられないので、読むと呼ぶ（従来どおり）。
+                let takes_args = obj_data.class.methods.get(attr).is_some_and(|ov| {
+                    ov.iter().all(|f| f.params.iter().any(|p| p.name != "self"))
+                });
+                if takes_args {
+                    return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
+                        obj.clone(),
+                        crate::interpreter::value::BoundTarget::Builtin(attr.to_string()),
+                    ))));
+                }
                 // C# property getter: dispatch as zero-arg instance method.
                 let class_name = obj_data.class_name.clone();
                 let handle = obj_data.handle;

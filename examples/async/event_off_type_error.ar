@@ -1,0 +1,15 @@
+# event_off_type_error.ar — off で照らせない値を渡した
+#
+# Expected error (runtime):
+#   TypeError: 'off' cannot find a handler of type 'int' (only functions, methods, classes, callable instances,
+#   Python objects and Rust / C functions can be removed)
+#
+# off が外せるのは、on で登録できる呼べる値（関数・メソッド・クラス・呼べるインスタンス・Python の物・Rust / C の関数）。
+# 以前は照らせない値を渡しても黙って何もしなかった。
+
+fn on_count(n: int) -> None:
+    print("count:", n)
+
+let counter = Signal[int]()
+counter on on_count
+counter off 5

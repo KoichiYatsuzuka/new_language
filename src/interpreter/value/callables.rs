@@ -483,6 +483,9 @@ fn receiver_ptr(v: &Value) -> Option<*const ()> {
         Value::Generator(r) => Some(r.addr() as *const ()),
         Value::FrozenList { state, .. } => Some(state.addr() as *const ()),
         Value::Str(s) => Some(s.identity_ptr()),
+        // C# のスタブのクラス・C# のオブジェクトのメソッドを値として読んだ束縛（open_bugs.md #50 の ①）。`off` で照らす
+        Value::Class(c) => Some(Rc::as_ptr(c.rc()) as *const ()),
+        Value::CsObject(o) => Some(o.addr() as *const ()),
         _ => None,
     }
 }
