@@ -170,6 +170,8 @@ impl<'a> GenCtx<'a> {
             loop_owned_depth:      Vec::new(),
             pre_lists:             HashMap::new(),
             pre_found:             HashMap::new(),
+            arg_blk_params:        HashMap::new(),
+            arg_blk_found:         HashMap::new(),
             self_block_fns:        HashSet::new(),
             pinned_safe:           std::rc::Rc::new(HashSet::new()),
         }
@@ -1651,12 +1653,18 @@ impl<'a> GenCtx<'a> {
     /// 得る: 呼ぶ側が渡した塊が空でなく、このスレッドに誤りが積まれていなければそれを使い、ほかは [`Self::emit_inst_block_once`] で取る
     /// （誤りが積まれていれば空が返り、今までの道へ回る・known_bugs.md #26）。呼ぶ側が渡すのは、表で確かめた受け手そのものの塊だけ。
     pub(super) fn emit_passed_self_block(&mut self, class: &str, h: &str) -> Option<String> {
+        self.emit_passed_block(class, h, "%_bps")
+    }
+
+    /// [`Self::emit_passed_self_block`] の、呼ぶ側が渡した塊の仮引数 `pin`（`%_bps` か、塊も受け取る仮引数の `%_bpb{i}`・3-24 の ⅲ）を
+    /// 選べる版。`pin` は呼ぶ側が表で確かめた、ハンドル `h` そのものの塊（空でありうる）。
+    pub(super) fn emit_passed_block(&mut self, class: &str, h: &str, pin: &str) -> Option<String> {
         if self.terminated || !self.block_readable_class(class) {
             return None;
         }
         let pf = self.pending_flag_ptr();
         let nonnull = self.fresh_reg();
-        self.ec(&format!("{nonnull} = icmp ne ptr %_bps, null"));
+        self.ec(&format!("{nonnull} = icmp ne ptr {pin}, null"));
         let flag = self.fresh_reg();
         self.ec(&format!("{flag} = load atomic i32, ptr {pf} monotonic, align 4"));
         let clear = self.fresh_reg();
@@ -1673,7 +1681,7 @@ impl<'a> GenCtx<'a> {
         self.br(&b_join);
         self.start_block(&b_join);
         let p = self.fresh_reg();
-        self.ec(&format!("{p} = phi ptr [ %_bps, %{b_have} ], [ {fetched}, %{fetch_end} ]"));
+        self.ec(&format!("{p} = phi ptr [ {pin}, %{b_have} ], [ {fetched}, %{fetch_end} ]"));
         Some(p)
     }
 

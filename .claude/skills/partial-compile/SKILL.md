@@ -906,6 +906,14 @@ non-null, the receiver is copied by address (runtime entry 30 `CB_COPY_LET_SELF`
 `ar_deep_copy`), moved into the arena (`CB_OBJ_GIVE_HANDLE`; the call's rewind drops it as before) and the copy's block goes
 to `_pre` — the passed block is a three-way `phi` (no copy / copied by address / the old callback with its `select`). A copy
 has the original's class, so it needs no check. ⚠ Before ⅱ the callee refetched the copy's block (`CB_INST_BLOCK`).
+Instance arguments other than the receiver pass their blocks too (3-24 ⅲ, `GenCtx::arg_blk_params`): a parameter whose class
+has a direct table, that is not `self` and not an address parameter (`addr_params`), and whose var block slot (`%_ip_x`) the
+body created in the previous generation round (`arg_blk_found`, recorded by `arg_block_slots`; `$len` variants excluded) adds
+`ptr %_bpb{i}` after the `%_bpa` parameters of `_pre`. The callee starts the slot with it at `PRE_BLOCKS_MARK` (null while an
+error is pending; an entry pre-read uses it through `emit_passed_block`); `_impl`, `_tlb`, `_own` / `_str` callers without
+blocks pass null (`arg_blk_tail`). Callers (`arg_blk_operands`) pass the argument variable's slot block (`emit_block_ptr`)
+when the argument is a fresh local variable read, through the same `select` as the receiver when a `let` parameter may
+receive a copy. The handle is still passed. ⚠ Before ⅲ the callee fetched it (e.g. `mut other: Box` once per call).
 
 **Inline method guard (3-1 ⅱ).** A guarded call (`emit_method_guard`) to such a method on a fresh local variable first
 loads the variable's block and compares word 1 (the class descriptor address) with the guard cell (`CB_METHOD_GUARD`

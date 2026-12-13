@@ -169,3 +169,4 @@ native gate/ffi/test_modules/native_inst_free_module.ar
 native gate/ffi/test_modules/native_list_alloc_module.ar
 native gate/ffi/test_modules/native_recv_block_module.ar
 native gate/ffi/test_modules/native_self_copy_blk_module.ar
+native gate/ffi/test_modules/native_arg_blk_module.ar

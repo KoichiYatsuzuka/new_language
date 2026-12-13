@@ -274,7 +274,8 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 戻り値を持っている番地で返す関数 `sym`（クラス `class`）を `@{sym}_own` で呼ぶ（[`Self::call_impl`] のハンドルを返す道と同じ巻き戻しと
-    /// 例外の確かめ）。`params` は内部 ABI の引数、`blocks` は番地で受け取る仮引数へ渡す番地（3-10 の ⅲ）。結果は生成と同じ形で返す:
+    /// 例外の確かめ）。`params` は内部 ABI の引数、`blocks` は番地で受け取る仮引数へ渡す番地（3-10 の ⅲ）、`arg_blocks` は塊も受け取る
+    /// 仮引数へ渡す塊（3-24 の ⅲ・どちらも仮引数の位置ごと）。結果は生成と同じ形で返す:
     /// ハンドル（速い道なら 0）を返し、`owned_built` に (番地, 一時の置き場)、`built_blocks` に (番地, クラス) を入れる。受け取る側が
     /// `owned_built` から外して持つ。
     pub(in crate::partial_compiler::llvm_codegen) fn call_own(
@@ -283,6 +284,7 @@ impl<'a> GenCtx<'a> {
         params: &str,
         save: Option<CallSave>,
         blocks: &[Option<String>],
+        arg_blocks: &[Option<String>],
         class: &str,
     ) -> (String, Ty) {
         let deferred = match &save {
@@ -312,6 +314,8 @@ impl<'a> GenCtx<'a> {
                 ps.push(format!("ptr {b}"));
             }
         }
+        // 塊も受け取る仮引数の塊（3-24 の ⅲ）
+        ps.extend(self.arg_blk_tail(sym, arg_blocks));
         let pair = self.fresh_reg();
         self.ec(&format!("{pair} = call {{ ptr, i64 }} @{sym}_own({})", ps.join(", ")));
         let blk = self.fresh_reg();

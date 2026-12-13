@@ -1666,6 +1666,14 @@ struct GenCtx<'a> {
     pre_lists: HashMap<String, Vec<(String, String)>>,
     /// この周回の生成で見つけた並び（[`Self::pre_lists`] の次の周回の値）。
     pre_found: HashMap<String, Vec<(String, String)>>,
+    /// 塊も受け取る仮引数（object_memory_plan.md 3-24 の ⅲ）: 関数のシンボル → 仮引数ごとに、受け取るならそのクラス。受け手（`self`）と
+    /// 番地で受け取る仮引数（[`Self::addr_params`]）を除く、このモジュールの塊を読めるクラスの仮引数のうち、前の周回の生成で本体が
+    /// 変数の塊の置き場（`%_ip_x`）を持ったもの（[`Self::arg_blk_found`]）。`_pre` の追加の仮引数の最後に `ptr %_bpb{i}`（呼ぶ側が表で
+    /// 確かめた、渡したハンドルの塊・無ければ空）を並べ、本体は置き場をそれで始める（入口で `CB_INST_BLOCK` を呼ばない）。
+    /// ハンドルは今までどおり渡す（[`Self::addr_params`] と違い 0 にならない）。
+    arg_blk_params: HashMap<String, Vec<Option<String>>>,
+    /// この周回の生成で見つけた、塊も受け取る仮引数（[`Self::arg_blk_params`] の次の周回の値）。
+    arg_blk_found: HashMap<String, Vec<Option<String>>>,
     /// 受け手（`self`）の塊を受け取る変種（`@X_pre(.., ptr %_bps, ..)`）を持つメソッド（object_memory_plan.md 3-1 の ⅱ）:
     /// クラスの塊を読める（[`GenCtx::block_readable_class`]）メソッドで、ジェネレータでないもの。呼ぶ側は確かめた受け手の塊
     /// （無ければ空）を渡し、呼ばれる側は入口で取り直さない。
@@ -2649,6 +2657,8 @@ fn generate_llvm_module_with(
     let mut cb_fns: HashSet<String> = HashSet::new();
     let mut rec_fns: HashSet<String> = HashSet::new();
     let mut pre_lists: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    // 塊も受け取る仮引数（3-24 の ⅲ）も空から始める
+    let mut arg_blk_params: HashMap<String, Vec<Option<String>>> = HashMap::new();
     let slot_fields = std::rc::Rc::new(slot_fields_of(stmts, &raw_classes));
     // ループ変数を留め置きの欄で持てるかの判定に使う、`self` を外へ出さないメソッド（3-1 の ⅱ の ⑤）
     let pinned_safe = {
@@ -2670,6 +2680,7 @@ fn generate_llvm_module_with(
         ctx.cb_fns = cb_fns.clone();
         ctx.rec_fns = rec_fns.clone();
         ctx.pre_lists = pre_lists.clone();
+        ctx.arg_blk_params = arg_blk_params.clone();
         ctx.raw_classes = raw_classes.clone();
         ctx.slot_classes = slot_classes.clone();
         ctx.class_descs = class_descs.clone();
@@ -2805,6 +2816,7 @@ fn generate_llvm_module_with(
             && ctx.blk_evicted.is_empty()
             && reqs_next == blk_reqs
             && ctx.pre_found == pre_lists
+            && ctx.arg_blk_found == arg_blk_params
             && ctx.fn_returns_fresh == fresh_fns
         {
             break ctx;
@@ -2818,6 +2830,8 @@ fn generate_llvm_module_with(
         rec_fns = rec_found;
         // 番地を受け取る変種の並び（7-19）: 本体の生成だけで決まる（呼ぶ側が `_pre` を呼ぶかに依らない）ので、次の周回で止まる
         pre_lists = ctx.pre_found.clone();
+        // 塊も受け取る仮引数（3-24 の ⅲ）: 本体が置き場を持つかで決まる（呼ぶ側が渡すかに依らない）
+        arg_blk_params = ctx.arg_blk_found.clone();
         blk_reqs = reqs_next;
         for s in &ctx.blk_evicted {
             blk_ok.remove(s);

@@ -178,6 +178,10 @@ impl<'a> GenCtx<'a> {
                         ps.push_str(&format!(", ptr {b}"));
                     }
                 }
+                // 塊も受け取る仮引数の塊（3-24 の ⅲ・番地で受け取る仮引数の後）
+                for x in self.arg_blk_tail(sym, &pre.arg_blocks) {
+                    ps.push_str(&format!(", {x}"));
+                }
                 (format!("@{sym}_pre"), ps)
             }
             None => (format!("@{sym}_impl"), params.to_string()),
@@ -192,6 +196,9 @@ impl<'a> GenCtx<'a> {
                     if c.is_some() {
                         ps.push_str(", ptr null");
                     }
+                }
+                for x in self.arg_blk_tail(sym, &[]) {
+                    ps.push_str(&format!(", {x}"));
                 }
             }
             if ps.is_empty() {
@@ -250,7 +257,9 @@ impl<'a> GenCtx<'a> {
                     self.pre_lists.get(sym).map_or(0, Vec::len)
                 } else {
                     0
-                };
+                }
+                // 塊も受け取る仮引数（3-24 の ⅲ）
+                + self.arg_blk_tail(sym, &[]).len();
             for _ in 0..extras {
                 ps.push_str(", ptr null");
             }
@@ -341,14 +350,17 @@ impl<'a> GenCtx<'a> {
             })
             .collect();
         let save = self.finish_call_save(outer);
+        // 塊も受け取る仮引数（3-24 の ⅲ）へ渡す塊（自由関数は引数の位置が仮引数の位置）
+        let arg_blocks = self.arg_blk_operands(name, 0, arg_exprs, &ops);
         if let Some(class) = own {
-            return self.call_own(name, &ops.join(", "), save, blocks, class);
+            return self.call_own(name, &ops.join(", "), save, blocks, &arg_blocks, class);
         }
-        let pre = blocks.iter().any(Option::is_some).then(|| PreArgs {
+        let pre = (blocks.iter().any(Option::is_some) || arg_blocks.iter().any(Option::is_some)).then(|| PreArgs {
             self_block: None,
             children: Vec::new(),
             children_from_self: false,
             param_blocks: blocks.to_vec(),
+            arg_blocks,
         });
         self.call_impl(name, &ops.join(", "), ret, save, pre)
     }
@@ -365,6 +377,65 @@ pub(in crate::partial_compiler::llvm_codegen) struct PreArgs {
     pub children_from_self: bool,
     /// 番地で受け取る仮引数（`GenCtx::addr_params`・3-10 の ⅲ）へ渡す番地（仮引数の位置ごと。自由関数は引数の位置。無ければ空を渡す）
     pub param_blocks: Vec<Option<String>>,
+    /// 塊も受け取る仮引数（`GenCtx::arg_blk_params`・3-24 の ⅲ）へ渡す塊（仮引数の位置ごと。無ければ空を渡す・[`GenCtx::arg_blk_operands`]）
+    pub arg_blocks: Vec<Option<String>>,
+}
+
+impl<'a> GenCtx<'a> {
+    /// 塊も受け取る仮引数（[`GenCtx::arg_blk_params`]・object_memory_plan.md 3-24 の ⅲ）へ渡す `_pre` の追加の引数（`ptr ..`・仮引数の
+    /// 位置の順・番地で受け取る仮引数の後に並べる）。`blocks` は仮引数の位置ごとの塊（無い位置は空を渡す）。
+    ///
+    /// 例: `grow(let self, mut other: Box)` で `other` が受け取るなら、`blocks` が `[None, Some("%_r9")]` のとき `["ptr %_r9"]`
+    pub(in crate::partial_compiler::llvm_codegen) fn arg_blk_tail(&self, sym: &str, blocks: &[Option<String>]) -> Vec<String> {
+        let Some(classes) = self.arg_blk_params.get(sym) else { return Vec::new() };
+        classes
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.is_some())
+            .map(|(i, _)| format!("ptr {}", blocks.get(i).cloned().flatten().unwrap_or_else(|| "null".to_string())))
+            .collect()
+    }
+
+    /// 呼ばれる側 `sym` の塊も受け取る仮引数（3-24 の ⅲ）へ渡す塊を、仮引数の位置ごとに作る。`first` は `vals[0]` の仮引数の位置
+    /// （自由関数は 0・メソッドは受け手の次の 1）。`vals[k]` は評価した引数、`ops[k]` はその被演算子（`let` 仮引数へ写したなら写し）。
+    /// 引数がローカル変数を読んだばかりの値（[`GenCtx::fresh_var_of`]）なら、その変数の覚えた塊（無ければここで取って覚える・
+    /// [`GenCtx::emit_block_ptr`]: 表で確かめた、そのハンドルの塊）を渡す。被演算子が写しうる値なら、実行時に同じハンドルだった（写さなかった）
+    /// ときだけ渡す（写しは新しい欄に積むので、ハンドルが同じなら同じインスタンス）。ほかの引数と typed・番地で呼ぶ変種の中では渡さない（空）。
+    ///
+    /// 例: ループの中の `b.grow(b)` は、受け手の塊と同じ `b` の置き場の塊を `other` へ渡す（呼ばれた側は `CB_INST_BLOCK` を呼ばない）
+    pub(in crate::partial_compiler::llvm_codegen) fn arg_blk_operands(
+        &mut self,
+        sym: &str,
+        first: usize,
+        vals: &[(String, Ty)],
+        ops: &[String],
+    ) -> Vec<Option<String>> {
+        let Some(classes) = self.arg_blk_params.get(sym).cloned() else { return Vec::new() };
+        if self.typed_mode || self.blk_mode || self.terminated {
+            return Vec::new();
+        }
+        let mut out = vec![None; classes.len()];
+        for (pos, c) in classes.iter().enumerate() {
+            let Some(class) = c else { continue };
+            let Some(k) = pos.checked_sub(first) else { continue };
+            let (Some((v, vt)), Some(op)) = (vals.get(k), ops.get(k)) else { continue };
+            if *vt != Ty::Handle || self.fresh_var_of(v).is_none() {
+                continue;
+            }
+            let Some(op_h) = op.strip_prefix("i64 ").map(str::to_string) else { continue };
+            let Some(b) = self.emit_block_ptr(class, v) else { continue };
+            out[pos] = Some(if op_h == *v {
+                b
+            } else {
+                let same = self.fresh_reg();
+                self.ec(&format!("{same} = icmp eq i64 {op_h}, {v}"));
+                let p = self.fresh_reg();
+                self.ec(&format!("{p} = select i1 {same}, ptr {b}, ptr null"));
+                p
+            });
+        }
+        out
+    }
 }
 
 impl<'a> GenCtx<'a> {

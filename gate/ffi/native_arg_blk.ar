@@ -1,0 +1,33 @@
+# native_arg_blk.ar — 受け手以外のインスタンスの引数も、呼ぶ側の塊を呼ばれる側へ渡す（object_memory_plan.md 3-24 の ⅲ）
+import test_modules.native_arg_blk_module as m
+from ..lib.check import check_eq
+
+fn acc(let n: int) -> m.Acc:
+    return m.Acc(n, [], "t")
+
+mut a1 = acc(1)
+mut b1 = acc(2)
+check_eq(m.loop_absorb(a1, b1, 3), [21, 7, 2, 3, 4], "a mut argument written through its block")
+mut a2 = acc(1)
+mut b2 = acc(2)
+check_eq(m.loop_absorb(a2, b2, 1000), [1502500, 2001, 2, 1000, 1001], "many calls in a loop")
+mut a3 = acc(1)
+check_eq(m.loop_self(a3, 3), [20, 8, 3], "the receiver and the argument are the same variable")
+mut a4 = acc(1)
+mut b4 = acc(1)
+# `add_twice(b, b)` の `src` は写し（同じ変数の `dst` へ書いても変わらない: 1 + 1 + 1）
+check_eq(m.loop_twice(a4, b4, 3), [78, 27, 27], "a let parameter given a copy does not get the original's block")
+let p5 = acc(7)
+check_eq(m.loop_size(p5, 2000), 14000.0, "a let parameter used as a value")
+mut a6 = acc(1)
+let b6 = acc(2)
+check_eq(m.loop_step(a6, b6, 3), [39, 19, 2], "a parameter passed on to another function")
+mut a7 = acc(0)
+mut b7 = acc(-3)
+check_eq(m.catch_fail(a7, b7, 5), [4, 52, 53], "an exception after writing through the block")
+check_eq(m.rebind(3), [3, 102, 4, 104, 6, 108], "the argument variable rebound every round")
+mut a9 = acc(1)
+mut b9 = acc(2)
+check_eq([a9.absorb(b9), m.add_twice(b9, b9)], [4, 6], "called from the VM")
+check_eq(m.size_of(a9), 3.0, "a let parameter called from the VM")
+check_eq([a9.n, b9.n, len(b9.items), b9.tag], [3, 6, 1, "t+"], "the VM caller's fields")

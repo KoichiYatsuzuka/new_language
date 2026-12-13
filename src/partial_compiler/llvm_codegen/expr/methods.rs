@@ -67,6 +67,8 @@ impl<'a> GenCtx<'a> {
         let (oh, explicit, copy_blk) =
             self.method_call_operands(sym, object, oh, ot, args, arg_exprs, &arg_blocks, recv_blk.as_deref());
         let save = self.finish_call_save(outer);
+        // 塊も受け取る仮引数（3-24 の ⅲ）へ渡す塊（仮引数の位置ごと・受け手が 0）
+        let arg_blks = self.arg_blk_operands(sym, 1, arg_exprs, &explicit);
         let all_params = std::iter::once(format!("i64 {oh}"))
             .chain(explicit).collect::<Vec<_>>().join(", ");
         let ret = self.fn_sigs[sym].ret;
@@ -102,13 +104,14 @@ impl<'a> GenCtx<'a> {
                 }
             }
         });
-        let has_blocks = arg_blocks.iter().any(Option::is_some);
+        let has_blocks = arg_blocks.iter().any(Option::is_some) || arg_blks.iter().any(Option::is_some);
         let pre = (self_block.is_some() || children.is_some() || has_blocks).then(|| PreArgs {
             self_block,
             children: children.unwrap_or_default(),
             children_from_self,
             // 仮引数の位置ごと（`self` が 0）
             param_blocks: std::iter::once(None).chain(arg_blocks).collect(),
+            arg_blocks: arg_blks,
         });
         let ctx = self.enter_callee_ctx(cls, &oh);
         let out = self.call_impl(sym, &all_params, ret, save, pre);

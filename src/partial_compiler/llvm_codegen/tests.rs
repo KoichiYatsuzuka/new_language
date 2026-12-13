@@ -172,7 +172,8 @@ fn copies(mut v: V) -> str:
     let mut inside = false;
     for l in ir.lines() {
         if l.starts_with("define ") {
-            inside = l.contains("@drive_impl(") || l.contains("@copies_impl(");
+            // 塊も受け取る仮引数を持つ関数は本体が `_pre`（object_memory_plan.md 3-24 の ⅲ）
+            inside = ["@drive_impl(", "@drive_pre(", "@copies_impl(", "@copies_pre("].iter().any(|f| l.contains(f));
         }
         // 呼び出しの直後に差し込む誤りの印の確かめ（`%_pfk` など・object_memory_plan.md 3-1 の ⅵ の ②）は数えない
         let t = l.trim_start();
@@ -272,7 +273,7 @@ fn after(mut p: P, let xs: list[int]) -> P:
     let tokens = Lexer::new(src, "").tokenize();
     let stmts = Parser::new(tokens, None).parse_program().expect("parse error");
     let (ir, _) = generate_llvm_module(&stmts, &AstAnnotations::default()).expect("eligible functions");
-    let start = ir.find("@after_impl(").expect("after_impl is defined");
+    let start = body_start(&ir, "after").expect("after is defined");
     let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
     let mut regs = std::collections::HashMap::new();
     let (mut kept, mut others) = (0, 0);
@@ -667,7 +668,8 @@ fn drive(mut h: H) -> float:
     assert!(!ir.contains("@V__loud_blk"), "loud uses a callback, so it has no block variant");
 
     // 呼ぶ側: 速い道で `_blk` を呼び、遅い道に今までの `_impl` を残す
-    let drive = body_of("@drive_impl(").expect("drive is compiled").join("\n");
+    // `v` は塊も受け取る仮引数なので本体は `_pre`（object_memory_plan.md 3-24 の ⅲ）
+    let drive = body_of("@drive_pre(").expect("drive is compiled").join("\n");
     assert!(drive.contains("call i64 @V__bump_blk(ptr "), "{drive}");
     assert!(drive.contains("call double @V__dot_blk(double "), "{drive}");
     assert!(drive.contains("@V__bump_pre(") && drive.contains("@V__dot_pre("), "the slow paths remain:\n{drive}");
@@ -2280,7 +2282,7 @@ fn add(let a: P, let b: P) -> float:
         // 本体（戻り値を持っている番地で返す関数は `@f_own`・3-10 の ⅳ。`_impl` はその包み）
         let start = ir
             .find(&format!("define internal {{ ptr, i64 }} @{f}_own("))
-            .or_else(|| ir.find(&format!("@{f}_impl(")))
+            .or_else(|| body_start(&ir, f))
             .unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect()
     };
@@ -3460,6 +3462,60 @@ fn loop_labels(mut ts: list[T]) -> int:
     assert!(!rename.contains("ptr null"), "{rename}\n{body}");
 }
 
+/// 受け手以外のインスタンスの引数も、呼ぶ側の塊を渡す（object_memory_plan.md 3-24 の ⅲ）: 本体が仮引数の塊の置き場を持つなら `_pre` は
+/// `ptr %_bpb{i}` も受け取り、置き場をそれで始める（誤りが積まれていれば空）。呼ぶ側は変数の覚えた塊を渡し、`let` の仮引数へ写しうる
+/// 引数には、同じハンドルだった（写さなかった）ときだけ渡す（`select`）。`_impl` は空を渡す。
+#[test]
+fn instance_arguments_pass_their_blocks() {
+    let src = "\
+class A:
+    mut n: int
+    mut items: list[int]
+
+    fn absorb(mut self, mut other: A) -> int:
+        self.n += other.n
+        other.items.append(1)
+        return self.n
+
+fn add_twice(mut dst: A, let src: A) -> int:
+    dst.n += src.n + len(src.items)
+    dst.n += src.n
+    dst.items.append(1)
+    return dst.n
+
+fn run(mut a: A, mut b: A, let k: int) -> int:
+    mut t = 0
+    for i in range(k):
+        t += a.absorb(b)
+        t += add_twice(a, a)
+    return t
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    assert!(ir.contains("define internal i64 @A__absorb_pre(i64 %_h0, i64 %_h1, ptr %_bps, ptr %_bpb1)"), "{ir}");
+    assert!(ir.contains("define internal i64 @add_twice_pre(i64 %_h0, i64 %_h1, ptr %_bpb0, ptr %_bpb1)"), "{ir}");
+    // 呼ばれる側: 置き場を受け取った塊で始める（誤りの印を見る）
+    assert!(ir.contains("%_bpbs1 = select i1 %_bpbc1, ptr %_bpb1, ptr null\n  store ptr %_bpbs1, ptr %_ip_other"), "{ir}");
+    // `_impl` は空を渡す
+    assert!(ir.contains("call i64 @add_twice_pre(i64 %_h0, i64 %_h1, ptr null, ptr null)"), "{ir}");
+    let start = body_start(&ir, "run").unwrap_or_else(|| panic!("run is compiled:\n{ir}"));
+    let body = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
+    let call = |f: &str| {
+        body.lines().find(|l| l.contains(&format!("@{f}_pre("))).unwrap_or_else(|| panic!("{f} through _pre:\n{body}")).to_string()
+    };
+    // `a.absorb(b)`: `other` へ `b` の塊（置き場から読んだもの）
+    let absorb = call("A__absorb");
+    let bpb = absorb.rsplit("ptr ").next().unwrap().trim_end_matches(')').to_string();
+    assert!(body.contains(&format!("{bpb} = load ptr, ptr %_ip_b")), "{absorb}\n{body}");
+    // `add_twice(a, a)`: `dst` は `a` の塊そのもの、`src`（`let`・写しうる）は同じハンドルだったときだけ
+    let twice = call("add_twice");
+    let src_blk = twice.rsplit("ptr ").next().unwrap().trim_end_matches(')').to_string();
+    assert!(body.contains(&format!("{src_blk} = select i1 ")), "{twice}\n{body}");
+}
+
 /// `len(..)` を文字列を作らずに数える（object_memory_plan.md 3-1 の ⅴ の ⑤）: `str` を返すメソッドを `len(x.m())` と呼ぶと `$len` の変種を
 /// 呼び、変種と `len(連結)` は部分の文字数を足す（`@_ar_text_len` / `@_ar_int_len`）。連結のコールバックを呼ばず、ループは周ごとに巻き戻さない。
 /// 変種は `.arc` の公開の表にも VM との境界（`_tl`）にも出さない。数えられない部分（`float`）があれば今までどおり作って数える。
@@ -3513,7 +3569,7 @@ fn floats(let t: Tag) -> int:
     assert!(lp.contains("call i64 @Tag__label$len_pre("), "{lp}");
     assert_eq!((concat(&lp), uses(&lp, super::CB_LEN), uses(&lp, super::CB_CALL_METHOD_IC)), (0, 1, 1), "{lp}");
     // `len(連結)` と `len(欄)`: 連結を作らない（欄が空のときだけ `CB_LEN`）
-    let direct = body_of("direct_impl");
+    let direct = body_of("direct_pre");
     assert_eq!((concat(&direct), uses(&direct, super::CB_LEN)), (0, 2), "{direct}");
     // `float` の部分は作って数える
     let fl = body_of("Tag__label_float$len_pre");
@@ -3708,7 +3764,7 @@ fn outside(let n: int) -> list[H]:
         // 本体（戻り値を持っている番地で返す関数は `@f_own`・3-10 の ⅳ。`_impl` はその包み）
         let start = ir
             .find(&format!("define internal {{ ptr, i64 }} @{f}_own("))
-            .or_else(|| ir.find(&format!("@{f}_impl(")))
+            .or_else(|| body_start(&ir, f))
             .unwrap_or_else(|| panic!("{f}_impl is defined"));
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
@@ -4334,7 +4390,8 @@ fn count(mut c: Counter) -> int:
         ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
     };
     let len_gep = format!("i32 0, i32 {}", super::CB_LEN);
-    let size_of = body("size_of_impl");
+    // `b` は塊も受け取る仮引数なので本体は `_pre`（object_memory_plan.md 3-24 の ⅲ）
+    let size_of = body("size_of_pre");
     assert!(size_of.contains("@Bag____len___"), "{size_of}");
     assert!(!size_of.lines().any(|l| l.ends_with(&len_gep)), "{size_of}");
     let count = body("count_impl");
@@ -4365,7 +4422,7 @@ fn put(mut s: Slot, let k: int) -> None:
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
-    let start = ir.find("define internal i64 @put_impl(").unwrap_or_else(|| panic!("{ir}"));
+    let start = body_start(&ir, "put").unwrap_or_else(|| panic!("{ir}"));
     let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
     let drop_gep = format!("i32 0, i32 {}", super::CB_DROP_TAGGED);
     let drops = body.iter().filter(|l| l.trim_start().starts_with("call void @_ar_tagged_drop(i64 ")).count();
@@ -4407,7 +4464,7 @@ fn link(mut n: Node, let k: int) -> None:
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
-    let start = ir.find("define internal i64 @link_impl(").unwrap_or_else(|| panic!("{ir}"));
+    let start = body_start(&ir, "link").unwrap_or_else(|| panic!("{ir}"));
     let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
     let calls = |cb: usize| body.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
     let text = body.join("\n");
@@ -4528,7 +4585,7 @@ fn put(mut b: Bag, let i: int, let s: str) -> None:
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
-    let start = ir.find("@put_impl(").and_then(|i| ir[..i].rfind("define ")).unwrap_or_else(|| panic!("{ir}"));
+    let start = body_start(&ir, "put").unwrap_or_else(|| panic!("{ir}"));
     let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
     let calls = |cb: usize| body.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
     let text = body.join("\n");
