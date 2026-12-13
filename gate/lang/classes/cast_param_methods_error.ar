@@ -1,0 +1,19 @@
+# cast_param_methods_error.ar — `mut` の仮引数へは `__cast__` で自動に変えない（open_bugs.md の #15）
+#
+# 対になる正常系: cast_param_methods.ar
+#
+# 自動キャストは `let` の仮引数だけ（`mut` の仮引数は呼び出し元と値を共有するので、別の値に変えると書き戻せない）。
+
+class Wrapper:
+    mut v: int
+    fn __cast__[int](let self) -> int:
+        return self.v
+
+class Acc:
+    mut total: int
+    fn bump(let self, mut x: int) -> None:
+        x += 1
+
+let a = Acc(0)
+mut w = Wrapper(1)
+a.bump(w)   # expect: static CallArgTypeMismatch

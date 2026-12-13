@@ -1,0 +1,52 @@
+# cast_param_methods.ar — `__cast__[T]` を持つクラスのインスタンスを、メソッド・コンストラクタ・テンプレートの `let` の仮引数へ渡す
+#   （open_bugs.md の #15）
+#
+# 対になる禁止の形: cast_param_methods_error.ar
+#
+# ⚠ 以前は自由な関数（`twice(Wrapper(4))`）だけを型検査が通し、同じ形のメソッド（`a.twice(Wrapper(4))`）は
+#   `CallArgTypeMismatch` だった（実行時は関数もメソッドも同じ道 `exec_fn_bound` でキャストする）。
+
+from ...lib.check import check_eq
+
+class Wrapper:
+    mut v: int
+    fn __cast__[int](let self) -> int:
+        return self.v
+
+fn twice(let x: int) -> int:
+    return x * 2
+
+class Acc:
+    mut total: int
+    fn twice(let self, let x: int) -> int:
+        return x * 2
+    fn add(mut self, let x: int) -> None:
+        self.total += x
+    static fn thrice(let x: int) -> int:
+        return x * 3
+
+class Holder:
+    mut n: int
+    fn __init__(mut self, let n: int) -> None:
+        self.n = n
+
+class Box[T]:
+    mut v: T
+    fn __init__(mut self, let v: T) -> None:
+        self.v = v
+    fn put(mut self, let v: T) -> None:
+        self.v = v
+
+check_eq(twice(Wrapper(4)), 8, "free function")
+let a = Acc(0)
+check_eq(a.twice(Wrapper(4)), 8, "method")
+check_eq(a.twice(x = Wrapper(6)), 12, "method with a keyword argument")
+mut b = Acc(1)
+b.add(Wrapper(5))
+check_eq(b.total, 6, "mut self method")
+check_eq(Acc.thrice(Wrapper(2)), 6, "static method")
+check_eq(Holder(Wrapper(7)).n, 7, "constructor")
+mut bx = Box[int](Wrapper(9))
+check_eq(bx.v, 9, "template constructor")
+bx.put(Wrapper(11))
+check_eq(bx.v, 11, "template method")

@@ -278,7 +278,8 @@ impl TypeChecker {
             let mutable = sig.param_mutable.get(param_idx).copied().unwrap_or(false);
             let ctx = format!("argument to `{inst}`");
             // `new_type` の値（`Meter`）は値の部分を渡す（D-17・2-9）
-            if !self.check_expected(arg_ty, &expected, mutable, &ctx)
+            // `let` 仮引数は `__cast__[T]` を持つクラスのインスタンスも受ける（関数と同じ・open_bugs.md #15）
+            if !self.check_expected_param(arg_ty, &expected, mutable, &ctx)
                 && !self.accept_as_base_arg(Self::arg_expr(args, arg_i), arg_ty, &expected, mutable)
             {
                 self.report_error_at_opt(Self::arg_expr(args, arg_i), StaticTypeError {

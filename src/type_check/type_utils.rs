@@ -286,8 +286,32 @@ impl TypeChecker {
     ) -> bool {
         // ⚠ `check_expected` は**仮引数以外の地点からも**呼ばれる（フィールド既定値・
         //    再代入・戻り値など）。`param_mutable` が false でも `LetParam` とは限らないので
-        //    `Other` に倒す。仮引数の検査は `param_type_matches` が `Site::LetParam` を渡す。
+        //    `Other` に倒す。仮引数の検査は `param_type_matches` / [`Self::check_expected_param`] が `Site::LetParam` を渡す。
         let site = if param_mutable { Site::MutParam } else { Site::Other };
+        self.check_expected_at(got, expected, site, context)
+    }
+
+    /// 仮引数（メソッド・テンプレートの具体化）へ渡す値の [`Self::check_expected`]。`let` 仮引数は `Site::LetParam`
+    /// （`__cast__[T]` を持つクラスのインスタンスを `T` の仮引数へ渡せる・実行時は `exec_fn_bound` が束縛のときに
+    /// キャストする）。自由な関数（`param_type_matches`）・関数の値の呼び出しと同じ規則（open_bugs.md #15）。
+    pub(super) fn check_expected_param(
+        &mut self,
+        got: &InferredType,
+        expected: &InferredType,
+        param_mutable: bool,
+        context: &str,
+    ) -> bool {
+        let site = if param_mutable { Site::MutParam } else { Site::LetParam };
+        self.check_expected_at(got, expected, site, context)
+    }
+
+    fn check_expected_at(
+        &mut self,
+        got: &InferredType,
+        expected: &InferredType,
+        site: Site,
+        context: &str,
+    ) -> bool {
         // ⚠ テンプレートの型変数は突き合わせない（`types_compatible` の同じ判定の doc）。
         //    protocol の適合検査へ回すより前に止める（`T` は「クラスのインスタンスではない」と言われる）。
         if self.mentions_type_param(got) || self.mentions_type_param(expected) {
