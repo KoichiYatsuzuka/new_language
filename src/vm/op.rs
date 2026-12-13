@@ -645,6 +645,9 @@ pub enum Op {
     /// 頂上の `Ok(..)`（`true`）/ `Err(..)`（`false`）を中の値に替える。`if r.is_OK():` / `if r.is_ERR():` で絞り込んだ変数の読み
     /// （識別子の `ConstCell::result_inner` の印・open_bugs.md #31・`Interpreter::result_inner`）。違う側の値は `TypeError`。
     ResultInner(bool),
+    /// 頂上の `uint` の値を `int` の値に替える（`i64` に収まらなければ `OverflowError`）。`int` を期待する所に置いた `uint` の式と
+    /// 算術の `uint` の被演算子（型検査の `uint_to_int` の印・open_bugs.md #1・`Interpreter::uint_to_int`）。
+    UIntToInt,
     // ── ジェネレータ（タスク #8） ──
     /// `yield expr`: pop した値を産出して**本体を中断する**（bug_fix.md B13）。以前は共有バッファへ積むだけで本体は最後まで走っていた（先行評価）。
     /// （eager 収集・ツリーウォークの `Stmt::Yield` と同一意味論。値は産出するだけで制御は継続）。

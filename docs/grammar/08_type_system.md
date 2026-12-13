@@ -44,6 +44,29 @@ fn add(a: int, b: int) -> int:
 - `int ** int` の静的な型は、指数が負でない整数のリテラルのとき（`b ** 2`）だけ `int` です。それ以外は `Union[int, float]` で
   （`2 ** -1` は `0.5`）、`int` の変数へ入れるには `is int` で絞り込むか明示的に変換します。
 
+### `uint` と `int`
+
+`uint` は `int` を期待する所へ**暗黙に `int` として**入ります。型検査がその式に `int` への変換を書き入れるので、実行時は
+`int` の値になります。
+
+```ar
+let p = id(xs)
+print(p.value > 0)          # True（p.value は uint）
+let n: int = p.value        # int の変数・仮引数・戻り値・フィールド・容器の要素へ入る
+let h = uint(7)
+print(h + 1, h - 10)        # 8 -3（uint の算術は int の算術。結果は int）
+mut u: uint = uint(5)
+u += 1                      # 読んだ値を int にして計算し、u へ入れる
+let d: dict[int, str] = {7: "seven"}
+print(d[h], [1, 2, 3][uint(1)])   # 添字・キーにも使える
+```
+
+- 入るのは `int` の所（`Option[int]` など `int` を含む型も）だけです。`str` / `float` の所、容器ごと（`list[uint]` を
+  `list[int]` へ）は静的な誤りです。`int` は `uint` の所へ入ります（値は `int` のまま）。
+- `==` / `!=` は変換せずに数として比べます（`uint(3) == 3` は `True`）。
+- `int` に収まらない `uint`（2^63 以上）を `int` として使うと `OverflowError` です（黙って負の数にしません）。
+- 属性・添字への複合代入の左辺（`c.u += 1`）は変換できないので、`uint` のフィールドには `c.u = c.u + 1` と書きます。
+
 ### `bytes` — バイト列
 
 C の `char*` などを、文字列に変換する前のまま扱うための不変のバイト列です。`str` とは別の型で、

@@ -197,7 +197,7 @@ impl TypeChecker {
         if a == b {
             return;
         }
-        let numeric = |t: &T| matches!(t, T::Int | T::Float | T::Complex);
+        let numeric = |t: &T| matches!(t, T::Int | T::UInt | T::Float | T::Complex);
         if numeric(&a) && numeric(&b) {
             return;
         }
@@ -637,6 +637,12 @@ impl TypeChecker {
         value: Option<&crate::ast::Expr>,
         span: Option<Span>,
     ) {
+        // 右辺の `uint` は `int` にしてから使う（open_bugs.md #1）。⚠ 左辺の変数（`u += 1`）は呼ぶ側（`Stmt::CompoundAssign`）が
+        // 文に印を付けて `int` にして渡す。属性・添字の左辺（`c.u += 1`）は `uint` のまま届き、下の検査 1 が誤りにする
+        let rt = &match value {
+            Some(v) => self.uint_operand(op, v, rt.clone()),
+            None => rt.clone(),
+        };
         // ── 検査 1: 演算そのものの可否（Kind 3）─────────────────────────────
         //
         // ⚠⚠ 以前は複合代入から `check_binop` を**一度も呼んでいなかった**。`x + "s"` は

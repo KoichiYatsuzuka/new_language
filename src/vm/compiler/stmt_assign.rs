@@ -71,6 +71,37 @@ impl Compiler {
         node_id: u32,
     ) -> Option<()> {
         use crate::type_check::BinOperandKind as K;
+        // `uint` の変数への複合代入（`u += 1`・型検査が文に `uint_to_int` の印を付けた・open_bugs.md #1）: 読んだ値を `int` にしてから
+        // 演算する。融合・型特化は使わない（`読み; UIntToInt; <右辺>; Bin; 書き`）
+        if self.annotations.is_uint_to_int(node_id) {
+            let store = match self.store_target(name)? {
+                StoreTarget::Local(slot) => {
+                    self.emit(Op::LoadLocal(slot));
+                    Op::StoreLocal(slot)
+                }
+                StoreTarget::Global(ni, ci) => {
+                    self.emit_load_global(name);
+                    Op::StoreGlobal(ni, ci)
+                }
+                StoreTarget::Name(ni) => {
+                    self.emit(Op::LoadName(ni));
+                    Op::StoreName(ni)
+                }
+                StoreTarget::Static(si) => {
+                    self.emit(Op::LoadStatic(si));
+                    Op::StoreStatic(si)
+                }
+                StoreTarget::Cell(i) => {
+                    self.emit(Op::LoadCell(i));
+                    Op::StoreCell(i)
+                }
+            };
+            self.emit(Op::UIntToInt);
+            self.compile_expr(value)?;
+            self.emit(Op::Bin(op.clone()));
+            self.emit(store);
+            return Some(());
+        }
         match self.store_target(name)? {
             // 文字列を足す `s += <str>`: 欄の文字列へ直接書き足す（speed_plan.md 3-4）。⚠ 右辺は変数を読む前に評価する（今までどおり・木の
             // 評価器の `exec_compound_assign` と同じ）。⚠ 右辺の連結を部分に分けない: 代入先が `str` とは限らず（`__add__` を持つクラス）、

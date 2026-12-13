@@ -80,6 +80,12 @@ impl Compiler {
                 return Some(());
             }
         }
+        // `int` を期待する所に置いた `uint` の式・算術の `uint` の被演算子（型検査の `uint_to_int` の印・open_bugs.md #1）
+        if expr.node_id().is_some_and(|id| self.annotations.is_uint_to_int(id)) {
+            self.compile_read(expr)?;
+            self.emit(Op::UIntToInt);
+            return Some(());
+        }
         self.compile_read(expr)
     }
 

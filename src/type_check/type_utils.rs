@@ -505,6 +505,12 @@ impl TypeChecker {
         if arg_ty == expected {
             return true;
         }
+        // `int` は `uint` の所へ入る（open_bugs.md #1）。実行時は `int` の値のまま束縛し、`uint` と `int` を相互に許す
+        // （`primitive_ann_matches`）。⚠ 逆（`uint` → `int`）はここでは通さない: 入れる式に `int` へのキャストの印を付ける
+        // `uint_into_int` を通す（印の無い `uint` が `int` の所へ入ると、`int` との演算が実行時に `TypeError` になる）。
+        if *arg_ty == InferredType::Int && *expected == InferredType::UInt {
+            return true;
+        }
         // ── protocol は**構造的に**判定する（タスク 1.3）─────────────────────
         //
         // ⚠⚠ **以前は「任意の `NamedInstance` を受理」していた**（「適合チェックは別途

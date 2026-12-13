@@ -126,8 +126,8 @@ impl Interpreter {
                 Ok(ExecResult::Normal)
             }
             Stmt::CompoundAssign {
-                name, op, value, slot, ..
-            } => self.exec_compound_assign(name, op, value, slot),
+                name, op, value, slot, node_id, ..
+            } => self.exec_compound_assign(name, op, value, slot, *node_id),
             Stmt::Pass => Ok(ExecResult::Normal),
             Stmt::Field { .. } => Ok(ExecResult::Normal),
             // #33: 制御フロー文は**必ずバイトコード VM が実行する**（ツリーウォークの実装は削除した）。

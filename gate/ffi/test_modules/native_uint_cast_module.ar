@@ -1,0 +1,16 @@
+# native_uint_cast_module.ar — `uint` を `int` として使う関数（open_bugs.md の #1）
+#
+# gate/ffi/native_uint_cast.ar が .arc（コンパイル済み）として読む。`uint` を `int` にしてから使う式（と `uint` の変数への
+# 複合代入）を含む関数は生成コードが変換しないので VM で動き（`NativeLib: .. stays interpreted`）、ほかの関数はコンパイルされる。
+
+fn plus(n: int) -> int:
+    let u = uint(n)
+    return u + 1
+
+fn bumped(n: int) -> int:
+    mut u: uint = uint(n)
+    u += 2
+    return u
+
+fn square(n: int) -> int:
+    return n * n

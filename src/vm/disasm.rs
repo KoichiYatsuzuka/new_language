@@ -237,5 +237,6 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::BuildEmptyListOf(k) => format!("BUILD_EMPTY_LIST_OF {k}"),
         Op::NewTypeValue(steps) => format!("NEW_TYPE_VALUE {steps}"),
         Op::ResultInner(ok) => format!("RESULT_INNER {}", if *ok { "ok" } else { "err" }),
+        Op::UIntToInt => "UINT_TO_INT".to_string(),
     }
 }

@@ -442,6 +442,16 @@ fn result_inner_top(interp: &Interpreter, buf: &mut [Value], ok: bool) -> Result
     Ok(())
 }
 
+/// `Op::UIntToInt` の本体（呼ぶ所に展開しない・open_bugs.md #1）: 頂上の `uint` の値を `int` の値に替える
+/// （[`Interpreter::uint_to_int`]）。
+#[inline(never)]
+fn uint_to_int_top(interp: &Interpreter, buf: &mut [Value]) -> Result<(), String> {
+    let top = buf.last_mut().expect("UIntToInt: 値がスタックに無い");
+    let v = std::mem::replace(top, Value::None);
+    *top = interp.uint_to_int(v)?;
+    Ok(())
+}
+
 /// `Op::PackElems` の本体（呼ぶ所に展開しない・object_memory_plan.md 2-4 の ② / ③）: 頂上の `list` の要素・`dict` の値を種類 `kind` の
 /// 並びに詰め直す。
 #[inline(never)]
@@ -2141,6 +2151,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
         Op::PackElems(kind) => pack_elems_top(buf, *kind),
         Op::NewTypeValue(steps) => new_type_value_top(interp, buf, *steps)?,
         Op::ResultInner(ok) => result_inner_top(interp, buf, *ok)?,
+        Op::UIntToInt => uint_to_int_top(interp, buf)?,
         Op::BuildEmptyListOf(kind) => buf.push(Value::List(crate::interpreter::ListRef::from_data(
             crate::interpreter::ListData::with_kind(crate::ast::ListElemKind::from_u8(*kind), 0),
         ))),

@@ -209,7 +209,7 @@ impl TypeChecker {
     ///
     /// ⚠ `NamedInstance` を含めるのが要点。組み込みの `Index` クラス・スライス値
     /// （`NamedInstance("slice")`）・利用者が `__getitem__` を定義したクラスが
-    /// ここを通る。`uint` 注釈も現状 `Unresolved` になるのでここで落ちる。
+    /// ここを通る。⚠ `uint` の添字は呼ぶ前に `uint_index` が `int` にしている（open_bugs.md #1）。
     fn opaque_for_subscript(ty: &InferredType) -> bool {
         use InferredType as T;
         matches!(

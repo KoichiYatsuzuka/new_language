@@ -1,0 +1,25 @@
+# uint_int_cast.ar — uint は int を期待する所へ暗黙に int として入る
+#
+# id(x).value や uint(..) が作る uint の値は、int の変数・仮引数・戻り値・容器の要素・添字へそのまま入れられる。
+# 型検査が int への変換を書き入れるので、実行時は int の値になる。uint どうしの算術も int の算術になる。
+
+let xs = [1, 2, 3]
+let p = id(xs)
+print(p.value > 0)              # True
+
+let h = uint(7)
+print(h + 1, h * 2, h - 10)     # 8 14 -3
+print(h == 7)                   # True（等値は数として比べる）
+
+fn plus_one(x: int) -> int:
+    return x + 1
+
+print(plus_one(h))              # 8
+print(xs[uint(1)])              # 2
+
+let d: dict[int, str] = {7: "seven"}
+print(d[h])                     # seven
+
+mut u: uint = uint(5)
+u += 1
+print(u)                        # 6

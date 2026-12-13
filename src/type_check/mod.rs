@@ -249,6 +249,8 @@ impl TypeChecker {
         let mut global: HashMap<String, VarInfo> = HashMap::new();
         let builtins: &[(&str, InferredType)] = &[
             ("int", InferredType::Int),
+            // `uint(x)` は `uint`（open_bugs.md #1）。以前は登録が無く `Unresolved` だった（`let s: str = uint(1)` が通った）
+            ("uint", InferredType::UInt),
             ("float", InferredType::Float),
             ("str", InferredType::Str),
             ("bytes", InferredType::Bytes),

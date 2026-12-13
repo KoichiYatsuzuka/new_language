@@ -53,6 +53,15 @@ impl TypeChecker {
         if matches!(op, UnaryOp::Not) {
             return InferredType::Bool;
         }
+        // `-u` / `~u` の `uint` は `int` にしてから使う（open_bugs.md #1・二項演算の `uint_operand` と同じ）。印を付けられない式
+        // （node-id を持たない式）は `uint` のまま下の表が誤りにする
+        let ty = match operand.node_id().filter(|&id| id != 0) {
+            Some(id) if ty == InferredType::UInt => {
+                self.annotations.set_uint_to_int(id);
+                InferredType::Int
+            }
+            _ => ty,
+        };
         if Self::opaque_for_unary(&ty) {
             return InferredType::Unresolved;
         }

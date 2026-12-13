@@ -156,7 +156,7 @@ pub(crate) fn check_common(value: &Value, declared: &InferredType) -> Verdict {
         | InferredType::Code
         | InferredType::Meta(_) => Verdict::Unverifiable,
 
-        InferredType::Int => prim(matches!(value, Value::Int(_) | Value::UInt(_)), value),
+        InferredType::Int | InferredType::UInt => prim(matches!(value, Value::Int(_) | Value::UInt(_)), value),
         InferredType::Float => prim(matches!(value, Value::Float(_)), value),
         InferredType::Str => prim(matches!(value, Value::Str(_)), value),
         InferredType::Bytes => prim(matches!(value, Value::Bytes(_)), value),

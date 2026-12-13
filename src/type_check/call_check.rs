@@ -481,6 +481,7 @@ impl TypeChecker {
                 if matches!(
                     **inner,
                     InferredType::Int
+                        | InferredType::UInt
                         | InferredType::Float
                         | InferredType::Str
                         | InferredType::Bytes

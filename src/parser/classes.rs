@@ -846,7 +846,7 @@ impl Parser {
                 self.advance();
                 Ok(Stmt::Pass)
             }
-            // 配置メタ関数の呼び出し（`add_id_field()` / `m.add_id_field()`・open_bugs.md #29）。展開器が置いたメンバーで
+            // 配置メタ関数の呼び出し（名前か、モジュールの属性を呼ぶ式文・open_bugs.md #29）。展開器が置いたメンバーで
             // 置き換える。呼び出しの形だけをここで受け、メタ関数か（そうでなければ誤り）は展開器が確かめる
             // （`meta_expand` の `Stmt::ClassDef` の腕）。⚠ 以前はここで `unexpected statement in class body` だった。
             Token::Ident(ref name) => {

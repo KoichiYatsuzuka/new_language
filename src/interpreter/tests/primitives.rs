@@ -35,20 +35,25 @@ fn test_uint_from_bool() {
     assert!(matches!(val, Value::UInt(1)));
 }
 
-/// uint_arithmetic のテスト。
+/// uint_arithmetic のテスト。`uint` の算術は被演算子を `int` にしてからの `int` の算術（open_bugs.md #1・型検査が被演算子に
+/// `int` へのキャストの印を付ける）。結果は `int` で、`int` と同じく折り返さない（`uint(3) - uint(10)` は `-7`）。
 #[test]
 fn test_uint_arithmetic() {
     assert!(matches!(
         run_get("let r = uint(10) + uint(5)\n", "r"),
-        Value::UInt(15)
+        Value::Int(15)
     ));
     assert!(matches!(
         run_get("let r = uint(10) - uint(3)\n", "r"),
-        Value::UInt(7)
+        Value::Int(7)
     ));
     assert!(matches!(
         run_get("let r = uint(3) * uint(4)\n", "r"),
-        Value::UInt(12)
+        Value::Int(12)
+    ));
+    assert!(matches!(
+        run_get("let r = uint(3) - uint(10)\n", "r"),
+        Value::Int(-7)
     ));
 }
 

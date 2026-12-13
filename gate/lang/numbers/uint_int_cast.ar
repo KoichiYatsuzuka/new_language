@@ -1,0 +1,82 @@
+# uint_int_cast.ar — `uint` は `int` を期待する所へ暗黙に `int` として入る（open_bugs.md の #1）
+#
+# 対になる禁止の形: uint_int_cast_error.ar（静的）・uint_int_overflow_error.ar（実行時）
+#
+# ⚠ 以前は型検査が `uint` を `int` と同じ型として扱い、実行時は `uint` の値（`id(x).value`・`uint(..)`）と `int` の演算の腕が
+#   無かったので、`id(xs).value > 0` が型検査を通って実行時に `TypeError` になった。今は型検査が `int` の所に置いた `uint` の式に
+#   `int` へのキャストの印を付け（VM は `UIntToInt`）、`uint` の演算は `int` の演算になる。
+
+from ...lib.check import check_eq
+
+# 最上位（大域の変数）
+let xs = [1, 2]
+let p = id(xs)
+check_eq(p.value > 0, True, "id().value compared with an int")
+check_eq(p.value % 1, 0, "id().value in arithmetic")
+
+let h = uint(7)
+check_eq([h + 1, h * 2, h - 10, h // 2, h % 4, h ** 2, -h], [8, 14, -3, 3, 3, 49, -7], "uint and int arithmetic")
+check_eq(str(type(h + h)), "<class 'int'>", "uint + uint is an int")
+check_eq([h < 8, h >= 7, 8 > h], [True, True, True], "ordering comparisons")
+check_eq([h == 7, 7 == h, h != 7], [True, True, False], "equality keeps the numeric promotion")
+check_eq(h is uint, True, "the uint value itself stays a uint")
+
+# int を期待する所: 変数・仮引数・戻り値・容器の要素・辞書のキー・添字
+let n: int = h
+check_eq(str(type(n)), "<class 'int'>", "stored into an int variable")
+
+fn plus_one(x: int) -> int:
+    return x + 1
+
+fn as_int() -> int:
+    return uint(3)
+
+check_eq(plus_one(h), 8, "uint argument to an int parameter")
+check_eq(as_int(), 3, "uint returned as int")
+
+let ys: list[int] = [h, 2]
+check_eq(ys, [7, 2], "uint element of a list[int]")
+check_eq([10, 20, 30][uint(1)], 20, "uint index")
+check_eq("abc"[uint(2)], "c", "uint index of a str")
+check_eq([10, 20, 30][uint(1):], [20, 30], "uint slice bound")
+
+let d: dict[int, str] = {7: "seven"}
+check_eq(d[h], "seven", "uint key of a dict[int, str]")
+check_eq(h in d, True, "uint in a dict[int, str]")
+
+# int の変数への複合代入と、uint の変数への複合代入
+mut tot = 0
+tot += h
+check_eq(tot, 7, "int += uint")
+mut u: uint = uint(5)
+u += 1
+check_eq(u, 6, "uint += int (computed as int)")
+u = u * 2
+check_eq(u, 12, "u = u * 2")
+
+# int に入れても uint のまま使える所
+let k: uint = 5
+check_eq(k + h, 12, "int stored in a uint variable")
+
+# 関数の中（局所の変数）
+fn inside() -> list[int]:
+    let q = id(ys)
+    let w = q.value
+    mut acc: uint = uint(1)
+    acc += 2
+    let z = uint(4)
+    return [int(w > 0), int(w + 1 > 1), z // 2, z % 3, acc, plus_one(z)]
+
+check_eq(inside(), [1, 1, 2, 1, 3, 5], "uint inside a function")
+
+# メソッドとフィールド
+class Counter:
+    mut count: int
+
+    fn bump(mut self, by: int) -> None:
+        self.count = self.count + by
+
+mut c = Counter(0)
+c.bump(uint(3))
+c.count = uint(4)
+check_eq(c.count, 4, "uint stored into an int field")

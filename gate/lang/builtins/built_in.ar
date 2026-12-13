@@ -49,7 +49,7 @@ let pu = id(u)
 emit([str("id(uint(100)) type is uint:"), str(str(pu.value is uint))])  # True
 
 # pointer is a new_type wrapping uint
-emit([str("pointer.value of id(a) is set:"), str(str(pa.value) != "0")])   # アドレスは実行ごとに違う（⚠ uint > 0 は実行時に TypeError になる）
+emit([str("pointer.value of id(a) is set:"), str(pa.value > 0)])   # アドレスは実行ごとに違う（uint は int として比べる・open_bugs.md #1）
 
 # ── 2. enumerate() ───────────────────────────────────────────────────────────
 # enumerate(iterable [, start=0]) — returns (index, value) tuples

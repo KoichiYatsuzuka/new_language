@@ -1,0 +1,7 @@
+# uint_int_cast_error.ar — uint が暗黙に入るのは int の所だけ
+#
+# uint は int を期待する所へは int にして入るが、str や float の所へは入らない（静的な誤り）。
+
+let p = id([1])
+let s: str = p.value    # 静的な誤り: 's' is declared 'str' but initialized with 'uint'
+print(s)

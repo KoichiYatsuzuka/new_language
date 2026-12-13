@@ -201,7 +201,7 @@ pub(crate) fn shape_of(ty: &InferredType) -> Option<Shape> {
     };
     let scalar = |kind: BuiltinKind| mk(kind, &T::Unresolved, &T::Unresolved, &T::Unresolved, false);
     Some(match ty {
-        T::Int => scalar(BuiltinKind::Int),
+        T::Int | T::UInt => scalar(BuiltinKind::Int),
         T::Bool => scalar(BuiltinKind::Bool),
         T::Float => scalar(BuiltinKind::Float),
         T::Complex => scalar(BuiltinKind::Complex),

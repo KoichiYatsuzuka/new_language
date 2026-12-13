@@ -107,8 +107,9 @@ impl Compiler {
         if self.mode.is_debug_repl() {
             return None;
         }
-        // `new_type` の値を親の型の値にする読み（2-9）は `compile_expr` が `NewTypeValue` を足すので、欄を直接読まない
-        if self.annotations.has_as_base() && e.node_id().is_some_and(|id| self.annotations.is_as_base(id)) {
+        // `new_type` の値を親の型の値にする読み（2-9）・`uint` を `int` にする読み（open_bugs.md #1）は `compile_expr` が
+        // `NewTypeValue` / `UIntToInt` を足すので、欄を直接読まない
+        if e.node_id().is_some_and(|id| self.annotations.converts_value(id)) {
             return None;
         }
         // 絞り込んだ `Result` の読み（open_bugs.md #31）も `compile_expr` が `ResultInner` を足すので、欄を直接読まない
@@ -561,9 +562,9 @@ impl Compiler {
     fn member_parts<'a>(&self, e: &'a Expr) -> Option<(&'a str, &'a str)> {
         match e {
             // ⚠ CPython の物から読んで照合する属性（#21）は `CheckPyAttr` を通すので、ここでは読まない
-            // `new_type` の値を親の型の値にする読み（2-9）も `compile_expr` を通す
+            // `new_type` の値を親の型の値にする読み（2-9）・`uint` を `int` にする読み（#1）も `compile_expr` を通す
             Expr::Attr { object, attr, node_id, .. }
-                if self.annotations.py_read(*node_id).is_none() && !self.annotations.is_as_base(*node_id) =>
+                if self.annotations.py_read(*node_id).is_none() && !self.annotations.converts_value(*node_id) =>
             {
                 Some((self.load_global_name(object)?, attr))
             }
@@ -596,6 +597,7 @@ impl Compiler {
         let Expr::Ident { name, res, .. } = e else { return None };
         let elsewhere = self.mode.is_debug_repl()
             || e.result_inner().is_some() // 中の値を取り出す読み（#31）は `compile_expr` を通す
+            || self.annotations.converts_value(e.node_id().unwrap_or(0)) // 値の部分・`uint` → `int`（2-9・#1）も
             || self.is_unbound_local(name)
             || self.cells.contains_key(name)
             || self.statics.contains_key(name)
@@ -692,7 +694,12 @@ impl Compiler {
     fn global_read_name<'a>(&self, e: &'a Expr) -> Option<&'a str> {
         // 最上位の `const` の読みは定数（speed_plan.md 2-14）
         // 中の値を取り出す読み（open_bugs.md #31）は `compile_expr` を通す
-        if self.mode.is_debug_repl() || Self::as_const_lit(e).is_some() || e.result_inner().is_some() {
+        // 値の部分を取り出す読み・`uint` を `int` にする読み（2-9・#1）も
+        if self.mode.is_debug_repl()
+            || Self::as_const_lit(e).is_some()
+            || e.result_inner().is_some()
+            || self.annotations.converts_value(e.node_id().unwrap_or(0))
+        {
             return None;
         }
         match e {

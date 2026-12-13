@@ -70,9 +70,15 @@ impl TypeChecker {
     /// ⚠ 印を付けられない式（node-id を持たない式）は偽。
     ///
     /// 例: `let f: float = m`（`m: Meter`）は `m` に印を付けて通す。`let xs: list[float] = [m, 2.0]` は要素の `m` に付ける。
+    ///
+    /// `uint` の式を `int` を期待する所へ置くときも、ここで `int` へのキャストの印（`AstAnnotations::set_uint_to_int`）を付けて
+    /// 真にする（open_bugs.md #1・[`Self::uint_into_int`]）。
     pub(super) fn accept_as_base(&mut self, expr: &Expr, got: &InferredType, expected: &InferredType) -> bool {
         use crate::ast::{DictEntry, SeqEntry};
         let expected = self.resolve_protocols(expected);
+        if self.uint_into_int(expr, got, &expected) {
+            return true;
+        }
         // 要素 1 つ: そのまま入るか、印を付けて入るか
         let elem_ok = |c: &mut Self, e: &Expr, want: &InferredType| {
             let t = c.infer_quietly(e);
@@ -102,6 +108,9 @@ impl TypeChecker {
                 if self.types_compatible(t, want, super::type_utils::Site::Other) {
                     return true;
                 }
+                if self.uint_into_int(elt, t, want) {
+                    return true;
+                }
                 let Some(steps) = self.new_type_steps_to(t, want) else { return false };
                 let Some(id) = elt.node_id().filter(|&id| id != 0) else { return false };
                 self.annotations.set_as_base(id, steps);
@@ -120,6 +129,67 @@ impl TypeChecker {
                 self.annotations.set_as_base(id, steps);
                 true
             }
+        }
+    }
+
+    /// `uint` の式 `expr`（型 `got`）を、`int` なら入る所（型 `expected`: `int` / `Option[int]` / `int` を含む `Union` …）へ置くなら、
+    /// `int` へのキャストの印を付けて真（open_bugs.md #1・2026-12-13 の利用者の決定）。`uint` のまま入る所（`uint` / `Any`）は
+    /// 呼ぶ側の照合が先に通すので、ここへは来ない。印を付けられない式（node-id を持たない式）は偽（呼ぶ側が誤りにする）。
+    ///
+    /// 例: `let n: int = p.value`（`p = id(xs)`）は `p.value` に印を付けて通す。`let s: str = p.value` は偽。
+    pub(super) fn uint_into_int(&mut self, expr: &Expr, got: &InferredType, expected: &InferredType) -> bool {
+        if *got != InferredType::UInt || !self.types_compatible(&InferredType::Int, expected, super::type_utils::Site::Other) {
+            return false;
+        }
+        let Some(id) = expr.node_id().filter(|&id| id != 0) else { return false };
+        self.annotations.set_uint_to_int(id);
+        true
+    }
+
+    /// 演算子 `op` の被演算子 `operand`（型 `ty`）が `uint` なら、`int` へのキャストの印を付けて `int` として扱う（open_bugs.md #1）。
+    /// `uint` どうしの算術も `int` の算術になる（`int` と同じく桁あふれは `OverflowError`）。⚠ `==` / `!=` / `===` / `and` / `or` は
+    /// 印を付けない（等値は実行時の昇格ラティスが数として比べる・論理演算は真偽だけを見る）。印を付けられない式は `uint` のまま
+    /// （演算子の検査が誤りにする）。
+    ///
+    /// 例: `p.value > 0` の `p.value` に印を付け、`int > int` として検査する。
+    pub(super) fn uint_operand(&mut self, op: &crate::ast::BinOp, operand: &Expr, ty: InferredType) -> InferredType {
+        use crate::ast::BinOp as B;
+        if ty != InferredType::UInt || matches!(op, B::Eq | B::NotEq | B::RefEq | B::And | B::Or) {
+            return ty;
+        }
+        match operand.node_id().filter(|&id| id != 0) {
+            Some(id) => {
+                self.annotations.set_uint_to_int(id);
+                InferredType::Int
+            }
+            None => ty,
+        }
+    }
+
+    /// 容器（型 `obj_ty`）の添字 `index`（型 `idx_ty`）が `uint` で、容器が `int` の添字を取るなら（並び・文字列・バイト列・タプルと、
+    /// キーが `int` の辞書）、`int` へのキャストの印を付けて `int` として扱う（open_bugs.md #1）。キーが `uint` の辞書・クラス
+    /// （`__getitem__`）・型の分からない容器は `uint` のまま。
+    ///
+    /// 例: `xs[p.value % 4]` は `%` の結果がもう `int`。`d[uint(7)]`（`d: dict[int, str]`）は `uint(7)` に印を付ける。
+    pub(super) fn uint_index(&mut self, obj_ty: &InferredType, index: &Expr, idx_ty: InferredType) -> InferredType {
+        use InferredType as T;
+        if idx_ty != T::UInt {
+            return idx_ty;
+        }
+        let takes_int = match obj_ty {
+            T::List | T::ListOf(_) | T::FixedList | T::FixedListOf(_) | T::ListLike | T::ListLikeOf(_) | T::PyList(_) | T::Str
+            | T::Bytes | T::Tuple(_) | T::TupleAny => true,
+            T::DictOf(key, _) | T::PyDict(key, _) => {
+                **key != T::UInt && self.types_compatible(&T::Int, key, super::type_utils::Site::Other)
+            }
+            _ => false,
+        };
+        match index.node_id().filter(|&id| id != 0) {
+            Some(id) if takes_int => {
+                self.annotations.set_uint_to_int(id);
+                T::Int
+            }
+            _ => idx_ty,
         }
     }
 
@@ -376,6 +446,9 @@ impl TypeChecker {
             } => {
                 let lt = self.infer(left);
                 let rt = self.infer(right);
+                // `uint` の被演算子は `int` にしてから使う（open_bugs.md #1）
+                let lt = self.uint_operand(op, left, lt);
+                let rt = self.uint_operand(op, right, rt);
                 self.check_binop(op, &lt, &rt, span.clone());
                 // 違う型に見えるときは、クラスの名前を修飾名にそろえてから比べる（known_bugs.md #61）
                 let result = match lt == rt {
@@ -489,6 +562,7 @@ impl TypeChecker {
                 } else {
                     self.infer(index)
                 };
+                let idx_ty = self.uint_index(&obj_ty, index, idx_ty);
                 // ⚠ 添字の型を検査する（タスク 5.2b・検体 L6 / L7）。
                 self.check_subscript_index(&obj_ty, &idx_ty);
                 // CPython の物の添字に Arrow の list などをキャストせずに使わない（`df[["a", "b"]]`・D-12・2-11）
@@ -574,6 +648,8 @@ impl TypeChecker {
                 for (part, what) in [(begin, "begin"), (end, "end"), (step, "step")] {
                     if let Some(e) = part {
                         let ty = self.infer(e);
+                        // `uint` の境界は `int` にしてから使う（open_bugs.md #1）
+                        let ty = self.uint_index(&InferredType::ListOf(Box::new(InferredType::Any)), e, ty);
                         self.check_int_position(&ty, &format!("`{what}` of slice"));
                     }
                 }

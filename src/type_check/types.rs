@@ -32,7 +32,7 @@ pub struct BuiltinTypeName {
 #[allow(dead_code)]
 pub const BUILTIN_TYPE_NAMES: &[BuiltinTypeName] = &[
     BuiltinTypeName { name: "int", form: "int", arity: 0, doc: "整数（i64）" },
-    BuiltinTypeName { name: "uint", form: "uint", arity: 0, doc: "符号なし整数（静的には int と同じ）" },
+    BuiltinTypeName { name: "uint", form: "uint", arity: 0, doc: "符号なし整数（int の所へは int にして入る）" },
     BuiltinTypeName { name: "float", form: "float", arity: 0, doc: "浮動小数点数（f64）" },
     BuiltinTypeName { name: "complex", form: "complex", arity: 0, doc: "複素数" },
     BuiltinTypeName { name: "str", form: "str", arity: 0, doc: "文字列" },
@@ -289,6 +289,9 @@ impl std::fmt::Display for PtrElem {
 pub enum InferredType {
     /// `int` プリミティブ型。
     Int,
+    /// `uint` — 符号なし 64 ビットの整数（`uint()`・`id(x).value`・`AsyncManager.num_thread`）。`int` を期待する所へは暗黙に
+    /// 入る（型検査が式に `int` へのキャストの印を焼き入れる・`AstAnnotations::set_uint_to_int`・open_bugs.md #1）。
+    UInt,
     /// `float` プリミティブ型。
     Float,
     /// `complex` プリミティブ型（実部・虚部それぞれ f64）。
@@ -774,12 +777,13 @@ impl InferredType {
         // C ABI 型（int32 等）は基底型（int/float）の別名として扱う
         let ann = crate::ast::c_abi_base_type(ann).unwrap_or(ann);
         match ann {
-            // ⚠⚠ **`uint` は `int` として解決する**（タスク 6.1）。以前は表に無く
-            //    `Unresolved`（＝何でも通る）になっていたので、`let x: uint = "s"` すら
-            //    静的には素通りしていた。値としても `Value::Int` が束縛されるので
-            //    （`Value::UInt` はハンドル値と `uint()` 変換だけ）、`Int` に寄せるのが
-            //    実体と合う。実行時側の相互許容は `primitive_ann_matches` にある。
-            "int" | "uint" => Some(Self::Int),
+            // ⚠⚠ **`uint` は `int` と別の型**（open_bugs.md #1・2026-12-13）。タスク 6.1 では `Int` に寄せていたが、
+            //    それでは `id(x).value`（実行時は `Value::UInt`）と `int` の演算が静的に通って実行時に `TypeError` になった。
+            //    `int` は `uint` の所へ入り（実行時は `int` の値のまま・相互許容は `primitive_ann_matches`）、`uint` は
+            //    `int` の所へ入れる式に `int` へのキャストの印が付く（`uint_into_int` / `uint_operand`）。
+            //    ⚠ C ABI の `uint8` 〜 `uint64` は上の `c_abi_base_type` で `int` のまま。
+            "int" => Some(Self::Int),
+            "uint" => Some(Self::UInt),
             "float" => Some(Self::Float),
             "complex" => Some(Self::Complex),
             "str" => Some(Self::Str),
@@ -1018,6 +1022,7 @@ impl std::fmt::Display for InferredType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Int => write!(f, "int"),
+            Self::UInt => write!(f, "uint"),
             Self::Float => write!(f, "float"),
             Self::Complex => write!(f, "complex"),
             Self::Str => write!(f, "str"),

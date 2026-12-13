@@ -236,7 +236,18 @@ impl TypeChecker {
                     let _ = self.check_name_defined(name);
                 }
                 let lt = self.lookup(name).map(|i| i.ty.clone());
+                // `uint` の変数への複合代入（`u += 1`）は `u = u + 1` と同じく、読んだ値を `int` にしてから使う（open_bugs.md #1）。
+                // 印は文の node-id に付ける（VM は融合しない命令列にする・`compile_compound_assign`）。結果の `int` は `uint` の変数へ入る
+                let lt = match lt {
+                    Some(InferredType::UInt) if *node_id != 0 => {
+                        self.annotations.set_uint_to_int(*node_id);
+                        Some(InferredType::Int)
+                    }
+                    other => other,
+                };
                 let rt = self.infer(value);
+                // 右辺の `uint` も `int` にしてから使う（#1）
+                let rt = self.uint_operand(op, value, rt);
                 // ⚠⚠ **二段検査**（D-8・タスク 5.1）。`x + "s"` は静的エラーなのに
                 //    `x += "s"` は実行時まで判らなかった（検体 `B6`）。
                 if let Some(lt) = lt.as_ref() {

@@ -16,6 +16,7 @@ The type checker works with the `InferredType` enum defined in `src/type_check/t
 | Variant | Meaning |
 |---------|---------|
 | `Int` | `int` primitive |
+| `UInt` | `uint` (`uint(..)`, `id(x).value`). `Int` → `UInt` is accepted as-is; `UInt` into an `int` place (binding / argument / return / field / element / index / dict key) and as an arithmetic, ordering or `in` operand gets a `uint_to_int` mark on the expression (`uint_into_int` / `uint_operand` / `uint_index`; runtime `Op::UIntToInt`, open_bugs.md #1). `==` / `!=` are not marked. `u += 1` marks the statement's node-id. C ABI `uint8`..`uint64` stay `Int` |
 | `Float` | `float` primitive |
 | `Str` | `str` primitive |
 | `Bytes` | `bytes` primitive — immutable byte string (`s.encode(enc)` / `b.decode(enc)`; index and iteration give `int`; ffi plan 3-1) |

@@ -135,6 +135,12 @@ pub struct AstAnnotations {
     /// そこへ入れる `Meter` は `Meter` のまま残す）。VM は `Op::NewTypeValue`、ツリーウォークは評価の後で
     /// [`crate::interpreter::Interpreter::new_type_value`] を呼ぶ。生成コードはこの印を持つ関数をコンパイルしない。
     as_base: HashMap<u32, u8>,
+    /// **`uint` の値を `int` にしてから使う式**（open_bugs.md #1・2026-12-13 の利用者の決定「uint は暗黙に int へキャストでき、
+    /// キャストを AST に焼き入れる」）: `int` を期待する所（変数・仮引数・戻り値・フィールド・容器の要素）に置いた `uint` の式と、
+    /// 算術・順序比較・`in` の `uint` の被演算子。実行時は評価した後で `Value::UInt` を `Value::Int` にする（`i64` に収まらなければ
+    /// `OverflowError`・[`crate::interpreter::Interpreter::uint_to_int`]）。VM は `Op::UIntToInt`。生成コードはこの印を持つ関数を
+    /// コンパイルしない。⚠ `==` / `!=` の被演算子には付けない（実行時の昇格ラティスが `uint` と `int` を数として比べる）。
+    uint_to_int: std::collections::HashSet<u32>,
     /// 名前つき引数の呼び出しの、仮引数の順の並び（Call の node_id → 仮引数ごとに渡すもの・call_speed_plan.md 7-1）と、
     /// 並びを決めたときの仮引数の名前（debug ビルドの突き合わせ用）。呼び先が静的に 1 つに決まり（[`Self::baked_defaults`] と同じ
     /// 条件）、名前つき引数が 1 つ以上あり、省いた仮引数の既定値が全部文字どおりの値で、並べ直しても引数の式を評価する順が
@@ -298,6 +304,24 @@ impl AstAnnotations {
     /// `new_type` の値を基の型の値として入れる式が 1 つでもあるか（無ければ引かずに済ませる）。
     pub fn has_as_base(&self) -> bool {
         !self.as_base.is_empty()
+    }
+
+    /// `uint` の値を `int` にしてから使う式を記録する（[`Self::is_uint_to_int`]・node_id==0 は無視・open_bugs.md #1）。
+    pub fn set_uint_to_int(&mut self, node_id: u32) {
+        if node_id != 0 {
+            self.uint_to_int.insert(node_id);
+        }
+    }
+
+    /// `uint` の値を `int` にしてから使う式か（open_bugs.md #1）。
+    pub fn is_uint_to_int(&self, node_id: u32) -> bool {
+        node_id != 0 && !self.uint_to_int.is_empty() && self.uint_to_int.contains(&node_id)
+    }
+
+    /// 読んだ値をそのまま使わない式か（`new_type` の値の部分を取り出す `as_base`・`uint` を `int` にする `uint_to_int`）。
+    /// VM のコンパイラは、こういう式を欄を直接読む近道に載せず `compile_expr` を通す。
+    pub fn converts_value(&self, node_id: u32) -> bool {
+        self.is_as_base(node_id) || self.is_uint_to_int(node_id)
     }
 
     /// 呼び出しで省いた既定値を焼き入れる値（[`Self::set_baked_defaults`]）。載っていなければ `None`。

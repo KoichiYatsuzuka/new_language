@@ -185,7 +185,26 @@ impl Interpreter {
                 return self.new_type_value(v, steps);
             }
         }
+        // `int` を期待する所に置いた `uint` の式・算術の `uint` の被演算子は `int` にする（型検査の `uint_to_int` の印・VM の
+        // `UIntToInt` と同じ・open_bugs.md #1）
+        if expr.node_id().is_some_and(|id| self.annotations.is_uint_to_int(id)) {
+            let v = self.eval_read(expr)?;
+            return self.uint_to_int(v);
+        }
         self.eval_read(expr)
+    }
+
+    /// 型検査が `int` へのキャストの印を付けた `uint` の式の値を `int` にする（open_bugs.md #1・2026-12-13 の利用者の決定）。
+    /// `int` の値はそのまま（`let u: uint = 5` は `int` の値を束縛する）。`i64` に収まらない `uint` は `OverflowError`
+    /// （黙って負の数にしない）。⚠ 型検査が `uint` と見た式なので、ほかの種類の値は来ない。来たら `TypeError`。
+    pub(crate) fn uint_to_int(&self, v: Value) -> Result<Value, String> {
+        match v {
+            Value::UInt(n) => i64::try_from(n)
+                .map(Value::Int)
+                .map_err(|_| format!("OverflowError: uint value {n} does not fit in int (64-bit)")),
+            Value::Int(_) => Ok(v),
+            other => Err(format!("TypeError: expected a uint value to use as int, got '{}'", self.type_name_of(&other))),
+        }
     }
 
     /// [`Self::eval_plain`] に、絞り込んだ `Result` の読みの取り出し（open_bugs.md #31・VM の `Op::ResultInner` と同じ）を足したもの。

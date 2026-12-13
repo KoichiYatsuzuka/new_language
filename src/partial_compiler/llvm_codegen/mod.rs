@@ -2277,6 +2277,11 @@ fn unembeddable_ffi_type(body: &[Stmt], annotations: &AstAnnotations) -> Option<
             *out = Some(RESULT_INNER.to_string());
             return;
         }
+        // `uint` を `int` にしてから使う式（open_bugs.md #1）も、生成コードが変換しないので VM で動かす
+        if e.node_id().is_some_and(|id| a.is_uint_to_int(id)) {
+            *out = Some(UINT_TO_INT.to_string());
+            return;
+        }
         // CPython の物から読む属性の照合（open_bugs.md の #21）も宣言型を埋め込む
         if let Expr::Attr { node_id, .. } = e {
             if let Some(d) = a.py_read(*node_id) {
@@ -2307,6 +2312,12 @@ fn unembeddable_ffi_type(body: &[Stmt], annotations: &AstAnnotations) -> Option<
     fn walk_body(stmts: &[Stmt], a: &AstAnnotations, out: &mut Option<String>) {
         use crate::stmt_walk::StmtPart;
         for s in stmts {
+            // `uint` の変数への複合代入（`u += 1`・文の印・open_bugs.md #1）も、生成コードが読んだ値を変換しないので VM で動かす
+            if let Stmt::CompoundAssign { node_id, .. } = s {
+                if a.is_uint_to_int(*node_id) && out.is_none() {
+                    *out = Some(UINT_TO_INT.to_string());
+                }
+            }
             crate::stmt_walk::each_subpart(s, &mut |part| match part {
                 StmtPart::Expr(x) | StmtPart::MatchPattern(x) => walk_expr(x, a, out),
                 StmtPart::Control(b) => walk_body(b, a, out),
@@ -2332,6 +2343,9 @@ const NEW_TYPE_AS_BASE: &str = "<new_type stored as its base>";
 /// [`unembeddable_ffi_type`] が、`if r.is_OK():` で絞り込んだ `Result` の読み（open_bugs.md #31）を見つけたときに返す印。
 const RESULT_INNER: &str = "<narrowed Result read>";
 
+/// [`unembeddable_ffi_type`] が、`uint` を `int` にしてから使う式（open_bugs.md #1）を見つけたときに返す印。
+const UINT_TO_INT: &str = "<uint used as int>";
+
 /// [`unembeddable_ffi_type`] が見つけた関数を外し、外したことを出す（黙って外さない）。
 fn ffi_embeddable(e: &EligibleFn<'_>, annotations: &AstAnnotations) -> bool {
     match unembeddable_ffi_type(e.body, annotations) {
@@ -2341,6 +2355,10 @@ fn ffi_embeddable(e: &EligibleFn<'_>, annotations: &AstAnnotations) -> bool {
                 "NativeLib: `{}` stays interpreted: it stores a new_type value into a list of its base type",
                 e.symbol
             );
+            false
+        }
+        Some(t) if t == UINT_TO_INT => {
+            eprintln!("NativeLib: `{}` stays interpreted: it uses a uint value as an int", e.symbol);
             false
         }
         Some(t) if t == RESULT_INNER => {

@@ -262,6 +262,12 @@ impl TypeRegistryBuilder {
         //    （`collect_class_field_details` は基底を辿るが、`Error` に何も無かった）。
         known_class_names.insert("Error".to_string());
         class_field_details.insert("Error".to_string(), exc_fields.clone());
+        // `id(x)` が返す `pointer` の `value` は `uint`（実行時は `Value::UInt`・open_bugs.md #1）。⚠ ほかの組み込みの `new_type`
+        // （`Path` / `Index` / `Size`）は組み込み関数が包まずに返すことがあるので載せない（`new_type_steps_to` と同じ判断）。
+        class_field_details.insert(
+            "pointer".to_string(),
+            HashMap::from([("value".to_string(), (FieldKind::Let, InferredType::UInt))]),
+        );
 
         Self {
             reg: TypeRegistry {
