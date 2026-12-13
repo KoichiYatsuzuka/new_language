@@ -291,6 +291,11 @@ fn class_body_item_stub(stmt: &Stmt, indent_level: usize) -> Option<(Accessibili
             access,
             ..
         } => {
+            // trait の既定の実装を `Trait::name` の名前で入れたメソッド（open_bugs.md #40）は書かない（`fn A::m` はスタブとして
+            // 読めない。実行時はコンパイル済みのモジュールのクラスが持つ）
+            if name.contains("::") {
+                return None;
+            }
             // ⚠⚠ **`static` を落とさないこと。** 落とすと `self` を取らないメソッドが
             //    インスタンスメソッドとして読み直され、先頭の仮引数が `self` の席に
             //    吸収されて**引数の数が 1 つずれる**。C# の static メソッドで実測した症状は

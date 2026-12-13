@@ -462,6 +462,14 @@ pub(crate) fn inject_trait_default_methods(
                 let Stmt::FnDef { name: mname, .. } = m else {
                     continue;
                 };
+                // trait の既定の実装は、上書きしても同名が 2 つの trait にあっても `Trait::name` の名前でも入れる（`obj::Trait.name()`
+                // で呼ぶ・open_bugs.md #40・2026-12-13 の利用者の決定「①」）。trait のフィールドの `Trait::name` の鍵と同じ綴りで、
+                // 生成コードの `obj::Trait.m()` も `Trait::m` のメソッドを呼ぶ。⚠ 名前に `::` を含むので、ソースから `obj.name` では引けない
+                let mut qualified = m.clone();
+                if let Stmt::FnDef { name: q, .. } = &mut qualified {
+                    *q = format!("{base}::{mname}");
+                }
+                to_add.push(qualified);
                 if own_methods.contains(mname) {
                     continue; // クラス側の定義が勝つ
                 }

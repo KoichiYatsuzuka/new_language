@@ -367,6 +367,8 @@ fn members_of_body(body: &[Stmt], bases: &[String]) -> Value {
                 "access": format!("{access:?}").to_lowercase(),
                 "def": decl_def_json(s, name),
             })),
+            // trait の既定の実装を `Trait::name` の名前でも入れたもの（open_bugs.md #40）は `obj.name` で引けないので出さない
+            Stmt::FnDef { name, .. } if name.contains("::") => {}
             Stmt::FnDef { name, params, return_type, access, is_static, body, .. } => {
                 items.push(json!({
                     "name": name,

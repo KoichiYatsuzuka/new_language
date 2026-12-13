@@ -355,8 +355,9 @@ trait で宣言した**フィールド**を、どの trait のものかを明示
 ⚠ 2 つの trait が同じ名前のフィールドを持つと、両方を実装するクラスは定義できません（`ParseError`。誤りの文面は `::` を
 案内しますが、`::` で書き分けても通りません・[open_bugs.md](../../implementation_plans/open_bugs.md) の #43）。
 
-⚠ メソッドには使えません。`obj::Trait.method()` は静的には通り、実行時に `AttributeError: trait field '..' not found` になります
-（open_bugs.md の #40）。
+メソッドに使うと、クラスが継いだ trait の**既定の実装**を呼びます（`obj::Trait.method(args)`・値として読むと束縛メソッド）。
+クラスがそのメソッドを上書きしていても元の実装を呼べます（open_bugs.md の #40）。trait のフィールドでも、クラスが継いだ trait の
+既定の実装でもない名前（本体が `...` のメソッド・継いでいない trait）は静的な誤り `NoSuchMember` です。
 
 ---
 

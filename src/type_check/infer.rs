@@ -310,16 +310,35 @@ impl TypeChecker {
             //    宣言は `trait_field_details` に揃っているので、そこから引く。
             // ⚠ メソッド（`o::T.m()`）はここでは解決しない。呼び出しの検査は
             //    `infer_call` の別経路で、そちらを変えると影響範囲が広い。
+            // ⚠ メソッド（`o::T.m()`）は、クラスに `T::m` の名前で入った trait の既定の実装の束縛メソッド（open_bugs.md #40・
+            //    `inject_trait_default_methods`）。呼び出しは関数の値の呼び出しとして引数を照らす。以前は `Unresolved` で、
+            //    実行時の `AttributeError: trait field ..` まで通っていた。
             Expr::TraitAccess { object, trait_name, attr } => {
-                self.walk(object);
-                match self
-                    .registry
-                    .trait_field_details(trait_name.as_str())
-                    .and_then(|f| f.get(attr.as_str()))
+                let obj_ty = self.infer(object);
+                if let Some((_, ty)) =
+                    self.registry.trait_field_details(trait_name.as_str()).and_then(|f| f.get(attr.as_str()))
                 {
-                    Some((_, ty)) => ty.clone(),
-                    None => InferredType::Unresolved,
+                    return ty.clone();
                 }
+                let class_subst = self.class_and_subst(&obj_ty);
+                let qualified = format!("{trait_name}::{attr}");
+                if let Some(ty) = self.bound_method_type(object, &obj_ty, &qualified, class_subst.as_ref()) {
+                    return ty;
+                }
+                // 受け手のクラスが分かるのに、trait のフィールドでも、クラスが継いだ trait の既定の実装でもない（本体が `...` の
+                // メソッド・継いでいない trait・無い名前）。⚠ メンバーをレジストリが知っている trait だけ（組み込みの `Error` の
+                // フィールドは載っていない。合成した `__init__` が `self::Error.message = ..` と書く）
+                let members_known = self.registry.trait_field_details(trait_name.as_str()).is_some()
+                    || self.registry.trait_methods(trait_name.as_str()).is_some();
+                if let Some((class, _)) = class_subst {
+                    if !self.registry_incomplete && members_known {
+                        self.report_error(StaticTypeError {
+                            kind: TypeErrorKind::NoSuchMember { class_name: format!("{class}::{trait_name}"), member: attr.clone() },
+                            span: None,
+                        });
+                    }
+                }
+                InferredType::Unresolved
             }
 
             // --- 関数呼び出し ---

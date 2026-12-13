@@ -1,0 +1,30 @@
+# trait_method_access_error.ar — `obj::Trait.name` が trait のフィールドでも、クラスが継いだ trait の既定の実装でもない（open_bugs.md の #40）
+#
+# 対になる正常系: trait_method_access.ar
+#
+# 以前は型検査を通り、実行時の `AttributeError` になった。今は静的な誤り `NoSuchMember`（`'Dog::Named' has no member ..`）。
+# 呼んだ既定の実装の引数も、関数の値の呼び出しとして照らす。
+
+trait Named:
+    fn name(self) -> str:
+        return "named"
+    fn greet(self, who: str) -> str:
+        return "hi " + who
+    fn legs(self) -> int:
+        ...
+
+trait Other:
+    fn other(self) -> int:
+        return 1
+
+class Dog(Named):
+    mut n: int
+
+    fn legs(self) -> int:
+        return 4
+
+let d = Dog(1)
+print(d::Named.legs())  # expect: static NoSuchMember
+print(d::Other.other())  # expect: static NoSuchMember
+print(d::Named.nope())  # expect: static NoSuchMember
+print(d::Named.greet(5))  # expect: static CallArgTypeMismatch

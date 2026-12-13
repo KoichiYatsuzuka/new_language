@@ -527,6 +527,25 @@ impl Interpreter {
                         return Ok(v);
                     }
                 }
+                // trait の既定の実装（`Trait::name` の名前でクラスに入っている・open_bugs.md #40）。束縛メソッドを返す（`obj.m` と同じ）。
+                // アクセス制御は修飾しない名前で見る（クラスに入った同名のメソッドと同じ）
+                let cls = inst.class().clone();
+                if let Some(overloads) = cls.methods.get(&key).cloned() {
+                    drop(inst);
+                    self.check_member_access(&cls, attr, attr)?;
+                    return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
+                        Value::Instance(inst_rc.clone()),
+                        crate::interpreter::value::BoundTarget::Methods(overloads),
+                    ))));
+                }
+                if let Some(gen_fn) = cls.gen_methods.get(&key).cloned() {
+                    drop(inst);
+                    self.check_member_access(&cls, attr, attr)?;
+                    return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
+                        Value::Instance(inst_rc.clone()),
+                        crate::interpreter::value::BoundTarget::Gen(gen_fn),
+                    ))));
+                }
                 Err(format!(
                     "AttributeError: trait field '{trait_name}::{attr}' not found on '{}'",
                     inst.class().name

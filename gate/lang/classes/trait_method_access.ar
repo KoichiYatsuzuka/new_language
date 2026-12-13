@@ -1,0 +1,42 @@
+# trait_method_access.ar — `obj::Trait.method(..)` で trait の既定の実装を呼ぶ（open_bugs.md の #40）
+#
+# 対になる禁止の形: trait_method_access_error.ar。コンパイル済みコード: gate/ffi/native_trait_method.ar
+#
+# ⚠ 以前は型検査を通り、実行時に `AttributeError: trait field 'A::hello' not found on 'C'` になった（読めたのは trait の
+#   フィールドだけ）。今は、クラスが継いだ trait の既定の実装を、クラスが上書きしていても、2 つの trait が同名の既定の実装を
+#   持っていても呼べる（上書きした側から元の実装を呼ぶ手段）。`self` は受け手のまま（trait の実装の中の `self.m()` は
+#   クラスのメソッドを呼ぶ）。値として読むと束縛メソッド。
+
+from ...lib.check import check_eq
+
+trait Named:
+    fn name(self) -> str:
+        return "named"
+    fn tag(self) -> str:
+        return "<" + self.name() + ">"
+
+trait Loud:
+    fn name(self) -> str:
+        return "LOUD"
+    fn shout(self, times: int) -> str:
+        return self.name() * times
+
+class Dog(Named, Loud):
+    mut n: int
+
+    # 2 つの trait が同名の既定の実装を持つので上書きが要る。上書きした側から両方を呼ぶ
+    fn name(self) -> str:
+        return "dog" + str(self.n) + "/" + self::Named.name() + "/" + self::Loud.name()
+
+class Cat(Named):
+    mut lives: int
+
+let d = Dog(1)
+let c = Cat(9)
+check_eq(d.name(), "dog1/named/LOUD", "the override calls both defaults")
+check_eq([d::Named.name(), d::Loud.name()], ["named", "LOUD"], "defaults through the receiver")
+check_eq(d::Named.tag(), "<dog1/named/LOUD>", "self inside the default is the receiver")
+check_eq(d::Loud.shout(2), "dog1/named/LOUDdog1/named/LOUD", "arguments")
+check_eq([c.name(), c::Named.name(), c::Named.tag()], ["named", "named", "<named>"], "not overridden")
+let f = d::Loud.name
+check_eq(f(), "LOUD", "a bound method value")

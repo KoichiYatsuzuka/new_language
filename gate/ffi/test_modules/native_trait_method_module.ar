@@ -1,0 +1,25 @@
+# native_trait_method_module.ar — gate/ffi/native_trait_method.ar のコンパイル済みモジュール（open_bugs.md の #40）
+# クラスが上書きしたメソッドから、2 つの trait の既定の実装を `self::Trait.name()` で呼ぶ。
+
+trait Named:
+    fn name(self) -> str:
+        return "named" + str(self.size())
+    fn size(self) -> int:
+        ...
+
+trait Loud:
+    fn name(self) -> str:
+        return "LOUD"
+
+class Dog(Named, Loud):
+    mut n: int
+
+    fn size(self) -> int:
+        return self.n
+
+    fn name(self) -> str:
+        return "dog/" + self::Named.name() + "/" + self::Loud.name()
+
+fn describe(let k: int) -> str:
+    let d = Dog(k)
+    return d.name() + "|" + d::Loud.name()

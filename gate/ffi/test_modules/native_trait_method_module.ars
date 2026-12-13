@@ -1,0 +1,24 @@
+trait Named:
+    fn name(self) -> str:
+        ...
+    fn size(self) -> int:
+        ...
+
+
+trait Loud:
+    fn name(self) -> str:
+        ...
+
+
+class Dog(Named, Loud):
+    mut n: int
+    fn size(self) -> int:
+        ...
+    fn name(self) -> str:
+        ...
+    fn __init__(mut self, n: int) -> None:
+        ...
+
+
+fn describe(k: int) -> str:
+    ...

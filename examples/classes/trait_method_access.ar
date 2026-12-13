@@ -1,0 +1,25 @@
+# trait_method_access.ar — obj::Trait.method() で trait の既定の実装を呼ぶ
+#
+# 2 つの trait が同じ名前の既定の実装を持つと、クラスはそのメソッドを上書きしなければならない。
+# 上書きした側から、obj::Trait.method() でそれぞれの元の実装を呼べる（self は受け手のまま）。
+
+trait Named:
+    fn name(self) -> str:
+        return "named"
+
+trait Loud:
+    fn name(self) -> str:
+        return "LOUD"
+    fn shout(self, times: int) -> str:
+        return self.name() * times
+
+class Dog(Named, Loud):
+    mut n: int
+
+    fn name(self) -> str:
+        return "dog/" + self::Named.name() + "/" + self::Loud.name()
+
+let d = Dog(1)
+print(d.name())            # dog/named/LOUD
+print(d::Loud.name())      # LOUD
+print(d::Loud.shout(2))    # dog/named/LOUDdog/named/LOUD

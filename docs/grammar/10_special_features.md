@@ -173,9 +173,26 @@ class Wolf(Creature):
 ⚠ 2 つの trait が同じ名前のフィールドを持つと、両方を実装するクラスは定義できません（`ParseError`。誤りの文面は `::` を案内しますが、
 `::` で書き分けても通りません・[open_bugs.md](../../implementation_plans/open_bugs.md) の #43）。
 
-⚠ メソッドには使えません。`self::A.hello()` は静的には通り、実行時に `AttributeError: trait field 'A::hello' not found` に
-なります（#40）。2 つの trait が同じ名前の既定の実装を持つときは、クラスでそのメソッドを上書きする必要があります
-（上書きしないと静的な誤り）。
+`対象::Trait名.メソッド(..)` は、クラスが継いだ trait の**既定の実装**を呼びます（`self` は対象のまま）。2 つの trait が同じ名前の
+既定の実装を持つときは、クラスでそのメソッドを上書きする必要があり（上書きしないと静的な誤り）、上書きした側から元の実装を
+呼べます（open_bugs.md の #40）。
+
+```ar
+trait Named:
+    fn name(self) -> str:
+        return "named"
+
+trait Loud:
+    fn name(self) -> str:
+        return "LOUD"
+
+class Dog(Named, Loud):
+    fn name(self) -> str:
+        return self::Named.name() + "/" + self::Loud.name()   # "named/LOUD"
+```
+
+本体が `...` のメソッド・継いでいない trait・無い名前は静的な誤り `NoSuchMember`（`'Dog::Named' has no member ..`）です。
+⚠ 既定の実装はクラスに `Trait名::メソッド` の名前でも入っています（trait のフィールドと同じ綴り）。`obj.name` の形では引けません。
 
 ---
 
