@@ -1,0 +1,8 @@
+# kw_positional_order_error.ar — 名前つき引数の後に位置引数を書く（ParseError）
+#
+# Python と同じく `positional argument follows keyword argument`。位置引数を先に書く（k(2, b=1, c=3)）。
+
+fn k(a: int, b: int, c: int = 9) -> str:
+    return f"{a},{b},{c}"
+
+print(k(b=1, 2, 3))

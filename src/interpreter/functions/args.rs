@@ -256,7 +256,12 @@ impl Interpreter {
         for (key, val, is_mut) in &non_variadic_evaled {
             match key {
                 None => {
-                    // 位置引数: 次のスロットに順番に割り当てる
+                    // 位置引数: 次のスロットに順番に割り当てる。⚠ 名前つき引数で埋まった枠は上書きしない（`f(a=1, *xs)`・
+                    //   open_bugs.md #38。以前は黙って上書きし、名前つき引数が消えた。名前つき引数の後の位置引数は `ParseError`）
+                    if slots[positional_idx].is_some() {
+                        let name = &non_variadic_params[positional_idx].name;
+                        return Err(format!("TypeError: argument '{name}' given twice"));
+                    }
                     slots[positional_idx] = Some((*val).clone());
                     slot_is_mutable[positional_idx] = *is_mut;
                     positional_idx += 1;

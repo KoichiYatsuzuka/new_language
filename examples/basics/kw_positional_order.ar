@@ -1,0 +1,15 @@
+# kw_positional_order.ar — 名前つき引数は位置引数の後に書く
+#
+# 位置引数は前から順に仮引数へ入り、名前つき引数は名前の仮引数へ入る。
+# 名前つき引数の後に位置引数を書くと ParseError（Python と同じ）。*xs は名前つき引数の後にも書ける。
+
+fn k(a: int, b: int, c: int = 9) -> str:
+    return f"{a},{b},{c}"
+
+print(k(1, 2))           # 1,2,9
+print(k(1, c=3, b=2))    # 1,2,3
+print(k(c=3, b=2, a=1))  # 1,2,3
+
+let xs = [1, 2]
+print(k(*xs, c=5))       # 1,2,5
+print(k(c=5, *xs))       # 1,2,5

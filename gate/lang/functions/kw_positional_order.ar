@@ -1,0 +1,27 @@
+# kw_positional_order.ar — 名前つき引数と位置引数の並び（open_bugs.md の #38）
+#
+# 対になる禁止の形: kw_positional_order_error.ar（名前つき引数の後の位置引数は ParseError）・kw_spread_twice_error.ar
+# （`*xs` の要素が名前つき引数と同じ仮引数に当たる）
+#
+# ⚠ 以前は `k(b=1, 2, 3)` が誤りにならず `2,3,9` になった（`b=1` が消え、`c` は既定値）。型検査・VM の近道・実行時の束縛で
+#   当て方が違った。今は Python と同じく、位置引数を全部先に書く。位置引数（`*xs` の要素も）は前から順に仮引数へ入り、
+#   名前つき引数は名前の仮引数へ入る。
+
+from ...lib.check import check_eq
+
+fn k(a: int, b: int, c: int = 9) -> str:
+    return f"{a},{b},{c}"
+
+class P:
+    mut x: int
+    mut y: int
+
+    fn at(self, dx: int, dy: int = 0) -> str:
+        return f"{self.x + dx},{self.y + dy}"
+
+let p = P(1, 2)
+let xs = [1, 2]
+check_eq([k(1, 2), k(1, 2, 3), k(1, b=2), k(1, c=3, b=2), k(c=3, b=2, a=1)], ["1,2,9", "1,2,3", "1,2,9", "1,2,3", "1,2,3"], "positional first")
+check_eq([k(*xs), k(*xs, c=5), k(c=5, *xs), k(1, *[2], c=4)], ["1,2,9", "1,2,5", "1,2,5", "1,2,4"], "spreads")
+check_eq([p.at(1), p.at(1, dy=5), p.at(dy=5, dx=1)], ["2,2", "2,7", "2,7"], "methods")
+check_eq(P(y=4, x=3).at(0), "3,4", "constructor")

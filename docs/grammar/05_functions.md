@@ -72,9 +72,10 @@ f(1, b=5)    # 15
 - 既定値の**無い**仮引数を、既定値のある仮引数の後に置くと `ParseError` です。
 - 既定値の型は仮引数の型と照らします。
 - 存在しない名前の名前つき引数は静的な誤り（`'f' has no parameter named 'c'`）です。
-- 名前つき引数は位置引数の**後に**書いてください。⚠ 今は名前つき引数の後に位置引数を書いても誤りになりませんが、
-  型検査と実行時で束縛が違い、名前つき引数が黙って捨てられることがあります（`fn k(a: int, b: int, c: int = 9)` の
-  `k(b=1, 2, 3)` が `a=2, b=3, c=9`。[open_bugs.md](../../implementation_plans/open_bugs.md) の #38・扱いは未決定）。
+- 名前つき引数（`**d` も）の後に位置引数を書くと、Python と同じく `ParseError: positional argument follows keyword argument`
+  です（open_bugs.md の #38）。位置引数は前から順に仮引数へ入り、名前つき引数は名前の仮引数へ入ります。
+- `*xs` は名前つき引数の後にも書けますが、要素は前から順に仮引数へ入るので、名前つき引数と同じ仮引数に当たれば実行時の
+  `TypeError: argument 'a' given twice` です（`k(a=1, *[2, 3])`。Python の `got multiple values for argument`）。
 
 ### 可変長の仮引数（`...` と `local::args`）
 
@@ -430,6 +431,7 @@ let h = MathHelper.create()
 | 仮引数・戻り値の型注釈が無い | 静的 `MissingParamTypeAnn` / `MissingReturnTypeAnn` |
 | 戻り値の型と合わない `return` | 静的 |
 | 既定値の無い仮引数を既定値のある仮引数の後に置く | `ParseError` |
+| 名前つき引数の後の位置引数（`k(b=1, 2)`） | `ParseError` |
 | 不変の仮引数を書き換える / `mut` の仮引数に `let` の変数を渡す | 静的 |
 | 存在しない名前つき引数 | 静的 |
 | 引数の個数・型が合わない | 静的 `CallArgCountMismatch` / `CallArgTypeMismatch` |

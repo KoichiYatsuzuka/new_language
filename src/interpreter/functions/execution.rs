@@ -2173,9 +2173,15 @@ impl Interpreter {
         }
         // 仮引数の番号 → 引数の番号
         let mut given: Vec<Option<usize>> = vec![None; rest.len()];
+        // 位置引数は前から順に仮引数へ（書いた位置ではない。名前つき引数の後の `*xs` の要素が、名前つき引数で埋まった仮引数に
+        // 当たれば重複・open_bugs.md #38。以前は書いた位置で当て、`k(a=1, *[2, 3])` が誤りにならず a=1, b=2, c=3 になった）
+        let mut next_positional = 0;
         for (i, (key, _, _)) in evaled.iter().enumerate() {
             let at = match key {
-                None => i,
+                None => {
+                    next_positional += 1;
+                    next_positional - 1
+                }
                 Some(name) => match rest.iter().position(|p| p.name == *name) {
                     Some(at) => at,
                     None => return Ok(None),

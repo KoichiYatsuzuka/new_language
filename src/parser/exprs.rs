@@ -450,6 +450,7 @@ impl Parser {
                             break;
                         }
                         // キーワード引数の判定: `Ident =`（`==` ではない）
+                        let arg_start = self.pos;
                         let arg = if let Token::Ident(name) = self.current().clone() {
                             if *self.peek1() == Token::Eq {
                                 let name = name.clone();
@@ -466,6 +467,15 @@ impl Parser {
                         } else {
                             CallArg::Positional(self.parse_expr()?)
                         };
+                        // 名前つき引数（`**d` も）の後の位置引数は書けない（Python と同じ・open_bugs.md #38・2026-12-13 の利用者の決定
+                        // 「①」）。以前は型検査・VM の近道・実行時の束縛で当て方が違い、名前つき引数が黙って捨てられることがあった。
+                        // ⚠ `*xs` は名前つき引数の後にも書ける（Python と同じ。ぶつかれば実行時の `given twice`）
+                        if matches!(arg, CallArg::Positional(_))
+                            && args.iter().any(|a| matches!(a, CallArg::Keyword { .. } | CallArg::KwSpread(_)))
+                        {
+                            self.pos = arg_start; // 誤りは位置引数の先頭を指す
+                            return Err("positional argument follows keyword argument".to_string());
+                        }
                         args.push(arg);
                         if *self.current() == Token::Comma {
                             self.advance();
