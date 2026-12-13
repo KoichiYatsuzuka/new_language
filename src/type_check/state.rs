@@ -41,6 +41,9 @@ pub(super) struct CheckState {
     /// `for`/`while` 式の入れ子深さ。1 以上のとき `block_return` は
     /// 型エラー `BlockReturnInLoopExpr` になる。
     block_return_forbidden_depth: usize,
+    /// **`block_return` / `loop_yield` / `return` / `break` / `continue` の行き先になる構文**の入れ子（内側が末尾・open_bugs.md #34）。
+    /// 関数の本体（`JumpFrame::Fn`）が仕切りで、その外は見ない。[`Self::jump_target`] で引く。
+    jump_frames: Vec<JumpFrame>,
     /// **いちばん内側のブロック式の `->T` 注釈**（`block_return` / `loop_yield` の
     /// 照合先・タスク 5.2）。
     ///
@@ -120,6 +123,7 @@ impl CheckState {
             current_class_name: None,
             in_gen_body: false,
             block_return_forbidden_depth: 0,
+            jump_frames: Vec::new(),
             block_expr_expected: Vec::new(),
             comprehension_yields: Vec::new(),
             type_params: Vec::new(),
@@ -427,6 +431,30 @@ impl CheckState {
         self.block_expr_expected.last().and_then(|t| t.as_ref())
     }
 
+    /// 行き先になる構文 `frame` に入る（[`Self::pop_jump_frame`] と組にする）。
+    pub(super) fn push_jump_frame(&mut self, frame: JumpFrame) {
+        self.jump_frames.push(frame);
+    }
+
+    /// [`Self::push_jump_frame`] で入った構文を出る。
+    pub(super) fn pop_jump_frame(&mut self) {
+        self.jump_frames.pop();
+    }
+
+    /// 内側から見て、関数の本体の仕切りまでに `want` を満たす構文があるか（`stop` を満たす構文に先に当たれば無い）。
+    /// 関数の中か（仕切りに当たったか）も返す。
+    pub(super) fn jump_target(&self, want: impl Fn(JumpFrame) -> bool) -> (bool, bool) {
+        for f in self.jump_frames.iter().rev() {
+            if *f == JumpFrame::Fn {
+                return (false, true);
+            }
+            if want(*f) {
+                return (true, true);
+            }
+        }
+        (false, false)
+    }
+
     /// `for`/`while` 式の本体に入る。
     pub(super) fn enter_loop_expr(&mut self) {
         self.block_return_forbidden_depth += 1;
@@ -436,4 +464,19 @@ impl CheckState {
     pub(super) fn exit_loop_expr(&mut self) {
         self.block_return_forbidden_depth -= 1;
     }
+}
+
+/// `block_return` / `loop_yield` / `return` / `break` / `continue` の行き先になる構文（`CheckState::jump_frames`・open_bugs.md #34）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum JumpFrame {
+    /// 関数・`gen` の本体・非同期のタスクの本体（仕切り: 外の構文へは跳べない）
+    Fn,
+    /// `for` / `while` 文
+    Loop,
+    /// `for` / `while` 式（内包表記も）
+    LoopExpr,
+    /// `if` / `match` / `block` の式
+    BlockExpr,
+    /// `block:` 文
+    BlockStmt,
 }

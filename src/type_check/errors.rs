@@ -224,6 +224,13 @@ pub enum TypeErrorKind {
         keyword: String,
         expected: InferredType,
     },
+    /// `block_return` / `loop_yield` / `return` / `break` / `continue` を置けない場所に書いた（open_bugs.md #34・2026-12-13 の
+    /// 利用者の決定「静的なエラー」）。`place` は置ける場所の説明。以前は実行時の `VmForceError` / `SyntaxError` か、黙って
+    /// 捨てる・無視する（ループの式の無いブロック式の `loop_yield`・最上位の `return`）だった。
+    MisplacedJump {
+        keyword: &'static str,
+        place: &'static str,
+    },
     /// `raise` の対象が例外インスタンスでない。
     InvalidRaiseType {
         got: InferredType,
@@ -1033,6 +1040,9 @@ impl StaticTypeError {
                 hl_bt("match"),
                 hl_q(&format!("->Option[{expected}]"))
             ),
+            TypeErrorKind::MisplacedJump { keyword, place } => {
+                format!("{} cannot be used here: {}", hl_bt(keyword), place)
+            }
             TypeErrorKind::BlockReturnInLoopExpr => format!(
                 "{} cannot be used directly in a {} or {} expression body; use {} to accumulate values or nest inside an {} / {} / {} expression",
                 hl_bt("block_return"), hl_bt("for"), hl_bt("while"),
@@ -1387,6 +1397,7 @@ impl TypeErrorKind {
             Self::StaticMethodOnInstance { .. } => "StaticMethodOnInstance",
             Self::BlockReturnInLoopExpr { .. } => "BlockReturnInLoopExpr",
             Self::ExprMayEndWithoutValue { .. } => "ExprMayEndWithoutValue",
+            Self::MisplacedJump { .. } => "MisplacedJump",
             Self::InvalidRaiseType { .. } => "InvalidRaiseType",
             Self::FieldDefaultNotAllowed { .. } => "FieldDefaultNotAllowed",
             Self::DirectFreezeCall { .. } => "DirectFreezeCall",

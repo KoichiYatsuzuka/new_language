@@ -5,6 +5,7 @@ use {
     crate::token::Span,
     crate::type_check::errors::{StaticTypeError, StaticTypeWarning, TypeErrorKind, TypeWarningKind},
     crate::type_check::types::{ClosedModule, InferredType},
+    crate::type_check::state::JumpFrame,
     crate::type_check::BinOperandKind,
     crate::type_check::TypeChecker,
 };
@@ -15,6 +16,7 @@ mod functions;
 mod field_types;
 mod bindings;
 mod fallthrough;
+mod jumps;
 
 /// Arrow のモジュールなら、**メンバーが確定している**ことの印（[`ClosedModule`]）を作る（2026-10-02）。
 ///
@@ -292,7 +294,7 @@ impl TypeChecker {
                 // ⚠ 条件は `bool` でなければならない（D-12・検体 K2）。
                 self.check_condition_is_bool(cond, "while");
                 self.push_scope();
-                self.check_stmts(body);
+                self.with_jump_frame(JumpFrame::Loop, |c| c.check_stmts(body));
                 self.pop_scope();
             }
             Stmt::For {
@@ -357,13 +359,13 @@ impl TypeChecker {
                     self.note_binding(t, &ty);
                     self.declare(t.clone(), ty, target_mut);
                 }
-                self.check_stmts(body);
+                self.with_jump_frame(JumpFrame::Loop, |c| c.check_stmts(body));
                 self.for_var_proof.pop();
                 self.pop_scope();
             }
             Stmt::Block(body) => {
                 self.push_scope();
-                self.check_stmts(body);
+                self.with_jump_frame(JumpFrame::BlockStmt, |c| c.check_stmts(body));
                 self.pop_scope();
             }
 
@@ -508,6 +510,7 @@ impl TypeChecker {
 
             // --- ジャンプ文 ---
             Stmt::Return(expr, _) => {
+                self.check_jump_place(stmt);
                 if let Some(e) = expr {
                     let mut got = self.infer(e);
                     // 戻り値がリストのリテラル・内包なら、作る並びの種類を戻り値の型で決める（`return []`・2-4 の ②）
@@ -532,6 +535,8 @@ impl TypeChecker {
                         kind: TypeErrorKind::BlockReturnInLoopExpr,
                         span: Some(span.clone()),
                     });
+                } else {
+                    self.check_jump_place(stmt);
                 }
                 // ⚠⚠ 値は囲みブロック式の `->T` 注釈と照合する（タスク 5.2・検体 X1/X2/X4）。
                 //    以前は**実行時まで**判らなかった（`block ->int: block_return "s"` が
@@ -543,6 +548,7 @@ impl TypeChecker {
             }
             // ⚠ `loop_yield` は `for`/`while` 式のものでジェネレータとは別物。制限しない。
             Stmt::LoopYield(expr, _) => {
+                self.check_jump_place(stmt);
                 // ⚠ 値は囲み式の `->list[T]` の**要素型**と照合する（タスク 5.2・検体 X3）。
                 //
                 // ⚠⚠ **いちばん内側の注釈が `list[T]` のときだけ**照合する。
@@ -721,11 +727,9 @@ impl TypeChecker {
             }
 
             // --- 副作用のない文 ---
-            Stmt::Pass
-            | Stmt::Break
-            | Stmt::Continue
-            | Stmt::BreakPoint { .. }
-            | Stmt::DebugLet(..) => {}
+            // `break` / `continue` はループの中だけ（open_bugs.md #34）
+            Stmt::Break | Stmt::Continue => self.check_jump_place(stmt),
+            Stmt::Pass | Stmt::BreakPoint { .. } | Stmt::DebugLet(..) => {}
 
             // ⚠ `freeze x` は**再束縛だけ**を禁じる（タスク 7.2・検体 `Z7`）。
             //    `examples/basics/variable.ar` が
@@ -915,10 +919,13 @@ impl TypeChecker {
             // 積まず、`m <- async ->int: block_return "s"` が通って `m.results` に `'s'` が入った）
             Stmt::AsyncAssign { stmts, return_type, .. } => {
                 let ann = self.ann_or_none(return_type);
-                self.with_block_expr(ann, |c| {
-                    c.push_scope();
-                    c.check_stmts(stmts);
-                    c.pop_scope();
+                // タスクの本体は別のスレッドで走るので、外のループ・関数へは跳べない（仕切り・open_bugs.md #34）
+                self.with_jump_frame(JumpFrame::Fn, |c| {
+                    c.with_block_expr(ann, |c| {
+                        c.push_scope();
+                        c.check_stmts(stmts);
+                        c.pop_scope();
+                    })
                 });
             }
 

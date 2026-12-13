@@ -1,0 +1,43 @@
+# jump_place.ar — block_return / loop_yield / return / break / continue を置ける場所
+#
+# - block_return: if / match / block の式か block: 文の中（中の for 文から抜けてもよい）
+# - loop_yield: for / while 式の中（中の for 文・if 式を通ってよい）
+# - break / continue: for / while の文か式の中（ブロック式を通ってよい・入れ子の関数からは届かない）
+# - return: 関数の中で、制御構文の式の中でない（block: 文の中は書ける）
+# 置けない場所に書くと静的な誤り（MisplacedJump）。
+
+fn over(xs: list[int], limit: int) -> int:
+    let v = block ->int:
+        for x in xs:
+            if x > limit:
+                block_return x
+        block_return -1
+    return v
+
+fn pairs(n: int) -> list[int]:
+    let ys = for i in range(n) ->list[int]:
+        for j in range(2):
+            loop_yield i * 10 + j
+    return ys
+
+fn until_three() -> int:
+    mut hit = -1
+    for i in range(10):
+        let _ = block ->int:
+            if i == 3:
+                hit = i
+                break
+            block_return 0
+    return hit
+
+fn find(xs: list[int], t: int) -> int:
+    block:
+        for i in range(len(xs)):
+            if xs[i] == t:
+                return i
+    return -1
+
+print(over([1, 5, 9], 4), over([1], 4))   # 5 -1
+print(pairs(2))                           # [0, 1, 10, 11]
+print(until_three())                      # 3
+print(find([3, 4], 4), find([3], 9))      # 1 -1

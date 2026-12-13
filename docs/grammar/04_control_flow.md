@@ -267,9 +267,15 @@ let firsts = while n < 5 ->list[int]:
 | 書いたもの | 結果 |
 |---|---|
 | `for` / `while` 式の本体の**直下**の `block_return` | 静的な誤り `BlockReturnInLoopExpr`。内側に `block:` / `if` 式を挟む |
-| ブロック式にも `block:` 文にも囲まれていない `block_return` | ⚠ 実行時の `VmForceError`（open_bugs.md の #34） |
-| `for` / `while` 式の外の `loop_yield` | ⚠ 実行時の `SyntaxError`。ループの無いブロック式の中では黙って捨てられる（#34） |
-| ブロック式の中の `return` | ⚠ 実行時の `VmForceError`（#34。`block:` **文**の中なら書ける） |
+| ブロック式にも `block:` 文にも囲まれていない `block_return` | 静的な誤り `MisplacedJump` |
+| `for` / `while` 式の外の `loop_yield`（ループの式の無いブロック式・`for` 文の中も） | 静的な誤り `MisplacedJump` |
+| 制御構文の式（`if` / `match` / `block` / `for` / `while` 式）の中の `return` | 静的な誤り `MisplacedJump`（`block:` **文**の中なら書ける） |
+| 関数の外（最上位）の `return` | 静的な誤り `MisplacedJump` |
+| ループの外の `break` / `continue`（入れ子の関数から外のループへも届かない） | 静的な誤り `MisplacedJump` |
+
+行き先を探すのは関数の本体（と非同期のタスクの本体）の中だけです。`loop_yield` は入れ子の `for` 文や `if` 式を通って、
+`break` / `continue` はブロック式を通って行き先へ届きます（open_bugs.md の #34。以前は実行時の `VmForceError` /
+`SyntaxError` か、黙って捨てる・無視するだった）。⚠ `break` / `continue` は位置を持たないので、誤りは囲む文を指します。
 
 ### 値を返さずに終わったとき
 
@@ -300,9 +306,9 @@ let firsts = while n < 5 ->list[int]:
 | `->T` と合わない `block_return` / `loop_yield` の値 | 静的 `BlockExprValueMismatch` |
 | `for` / `while` 式の本体の直下の `block_return` | 静的 `BlockReturnInLoopExpr` |
 | `->T`（`None` を受けない）の式が値を渡さずに終わりうる | 静的 `ExprMayEndWithoutValue` |
-| ループの外の `break` / `continue` | 実行時 `SyntaxError` |
+| 置けない場所の `block_return` / `loop_yield` / `return` / `break` / `continue` | 静的 `MisplacedJump` |
 | 刻み 0 の `range` | 実行時 `ValueError` |
 | 組の分解の数が合わない | 実行時 `ValueError` |
 
 テスト: `gate/lang/control_flow/`（`control_flow.ar`・`control_flow_expr_escape.ar`・`block_return_typecheck.ar`・
-`for_mut.ar`・`unpack.ar`・`block_scope.ar`・`expr_end_value.ar` と、それぞれの `_error`）。
+`for_mut.ar`・`unpack.ar`・`block_scope.ar`・`expr_end_value.ar`・`jump_place.ar` と、それぞれの `_error`）。

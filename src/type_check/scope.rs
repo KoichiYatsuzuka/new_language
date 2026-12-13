@@ -122,8 +122,16 @@ impl TypeChecker {
     /// `for`/`while` 式の本体として `f` を実行する（進入時に深さ +1、終了時に -1）。
     pub(super) fn with_loop_expr<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         self.state.enter_loop_expr();
-        let r = f(self);
+        let r = self.with_jump_frame(super::state::JumpFrame::LoopExpr, f);
         self.state.exit_loop_expr();
+        r
+    }
+
+    /// 行き先になる構文 `frame` の中で `f` を実行する（open_bugs.md #34）。
+    pub(super) fn with_jump_frame<R>(&mut self, frame: super::state::JumpFrame, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.state.push_jump_frame(frame);
+        let r = f(self);
+        self.state.pop_jump_frame();
         r
     }
 
@@ -138,7 +146,7 @@ impl TypeChecker {
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         self.state.push_block_expr_expected(expected);
-        let r = self.with_barrier(f);
+        let r = self.with_jump_frame(super::state::JumpFrame::BlockExpr, |c| c.with_barrier(f));
         self.state.pop_block_expr_expected();
         r
     }
@@ -164,7 +172,7 @@ impl TypeChecker {
     /// （`current_fn_return` / `in_gen_body` を張り替えているのと同じ理由）。
     pub(super) fn with_fn_body<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         self.state.push_block_expr_expected(None);
-        let r = self.with_barrier(f);
+        let r = self.with_jump_frame(super::state::JumpFrame::Fn, |c| c.with_barrier(f));
         self.state.pop_block_expr_expected();
         r
     }

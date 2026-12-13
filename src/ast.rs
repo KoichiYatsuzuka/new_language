@@ -78,25 +78,55 @@ pub fn c_abi_base_type(ann: &str) -> Option<&'static str> {
 
 /// `for` / `while` 式の本体 `stmts` に、その式へ積む `loop_yield` があるか（open_bugs.md #32）。あれば式の値は積んだリスト
 /// （要素が無ければ `[]`）、無ければ値は `block_return` の値か（届かなければ）値なし。`loop_yield` は文の `if` / `match` /
-/// `block:` / `try` と、**入れ子の `for` / `while` 文**を透過して一番内側の `for` / `while` **式**へ積まれる（内包表記の 2 つ目の節は
-/// 本体の中の `for` 文になる）。式の中（入れ子の `for` / `while` 式）と入れ子の関数の中は数えない。
-/// ⚠ VM（`compile_for_expr_inner` / `compile_while_expr_inner`）と生成コード（`llvm_codegen` の `Expr::ForExpr`）が同じ判定を使う。
-/// 以前の生成コードの判定は入れ子の `for` 文と `match` に降りず、`[x for xs in xss for x in xs]` が `None` になった。
+/// `block:` / `try`、**入れ子の `for` / `while` 文**と、文の中の `if` / `match` / `block` **式**を透過して一番内側の `for` / `while`
+/// **式**へ積まれる（内包表記の 2 つ目の節は本体の中の `for` 文になる）。入れ子の `for` / `while` 式（内包表記も）・関数・非同期の
+/// タスクの中は数えない。
+/// ⚠ VM（`compile_for_expr_inner` / `compile_while_expr_inner`）と生成コード（`llvm_codegen` の `Expr::ForExpr`）と型検査が同じ
+/// 判定を使う。以前の生成コードの判定は入れ子の `for` 文と `match` に降りず、`[x for xs in xss for x in xs]` が `None` になった。
+/// 式（`let _ = if c ->int: loop_yield i ..`）にも降りないと、要素が無いときの値が `[]` でなく `None` になる（open_bugs.md #34 で発見）。
 pub fn body_has_loop_yield(stmts: &[Stmt]) -> bool {
-    stmts.iter().any(|s| match s {
-        Stmt::LoopYield(..) => true,
-        Stmt::Block(b) | Stmt::For { body: b, .. } | Stmt::While { body: b, .. } => body_has_loop_yield(b),
-        Stmt::If { branches, else_body, .. } => {
-            branches.iter().any(|(_, b)| body_has_loop_yield(b)) || else_body.as_ref().is_some_and(|b| body_has_loop_yield(b))
+    use crate::stmt_walk::StmtPart;
+    stmts.iter().any(|s| {
+        if matches!(s, Stmt::LoopYield(..)) {
+            return true;
         }
-        Stmt::Match { arms, .. } => arms.iter().any(|a| body_has_loop_yield(&a.body)),
-        Stmt::Try { body, handlers, finally_body, .. } => {
-            body_has_loop_yield(body)
-                || handlers.iter().any(|h| body_has_loop_yield(&h.body))
-                || finally_body.as_ref().is_some_and(|b| body_has_loop_yield(b))
-        }
-        _ => false,
+        let mut found = false;
+        crate::stmt_walk::each_subpart(s, &mut |part| {
+            found = found
+                || match part {
+                    StmtPart::Expr(e) | StmtPart::MatchPattern(e) => expr_has_loop_yield(e),
+                    StmtPart::Control(b) => body_has_loop_yield(b),
+                    // 別のフレーム・別のモジュール・別のスレッドのタスクの `loop_yield` は、このループの式のものではない
+                    StmtPart::FnBody { .. }
+                    | StmtPart::GenBody(_)
+                    | StmtPart::TypeBody(_)
+                    | StmtPart::ProtocolBody(_)
+                    | StmtPart::ModuleBody(_)
+                    | StmtPart::AsyncBody(_) => false,
+                    StmtPart::ForTarget(_) | StmtPart::ExceptAlias(_) | StmtPart::TargetName(_) => false,
+                };
+        });
+        found
     })
+}
+
+/// 式 `e` の中に、外の `for` / `while` 式へ積む `loop_yield` があるか（[`body_has_loop_yield`] の式の側）。入れ子の `for` / `while`
+/// 式の `loop_yield` はその式のもの。
+fn expr_has_loop_yield(e: &Expr) -> bool {
+    use crate::expr_walk::SubPart;
+    if matches!(e, Expr::ForExpr { .. } | Expr::WhileExpr { .. }) {
+        return false;
+    }
+    let mut found = false;
+    crate::expr_walk::each_subpart(e, &mut |part| {
+        found = found
+            || match part {
+                SubPart::Plain(x) | SubPart::Control(x) | SubPart::MatchPattern(x) => expr_has_loop_yield(x),
+                SubPart::Body(b) => body_has_loop_yield(b),
+                SubPart::ForTarget(_) => false,
+            };
+    });
+    found
 }
 
 /// C ABI 型の名前と基底型名の表（[`c_abi_base_type`] と同じ中身）。

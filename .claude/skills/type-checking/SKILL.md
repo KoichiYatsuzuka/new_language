@@ -375,6 +375,7 @@ Every parameter except `self` **must** have a type annotation (`: Type`). The fu
 - `MissingReturnTypeAnn { func_name }`
 - `MissingReturn { func_name, expected }`
 - `ExprMayEndWithoutValue { keyword, expected }`
+- `MisplacedJump { keyword, place }`
 
 Generator functions (`gen`) are subject to the same requirement; the missing annotation targets the yield type.
 
@@ -694,6 +695,7 @@ position change shows up there as an intended diff.
 | `MissingReturnTypeAnn { func_name }` | Function has no return type annotation |
 | `MissingReturn { func_name, expected }` | A function whose return type does not accept `None` can reach the end of its body (`stmt/check/fallthrough.rs`, open_bugs.md #35) |
 | `ExprMayEndWithoutValue { keyword, expected }` | An `if` / `match` / `block` / `for` / `while` expression declared `->T` (`T` does not accept `None`) can end without `block_return` (`fallthrough.rs`, open_bugs.md #32). `loop_yield` loops and comprehensions always give a list |
+| `MisplacedJump { keyword, place }` | `block_return` / `loop_yield` / `return` / `break` / `continue` without a target inside the function body (`stmt/check/jumps.rs`, `CheckState::jump_frames`, open_bugs.md #34). `return` may not leave a control-flow expression, nor appear at the top level |
 | `UnknownKeywordArg { func_name, arg_name }` | Keyword argument name not found in the signature |
 | `NoMatchingOverload { func_name, got, available }` | Overload call — no overload has a matching argument count |
 | `OverloadNotDistinguishable { func_name, other_line }` | Two `fn` of the same name in one block that some argument list matches both (`overload_groups.rs`; `other_line` 0 = the `__init__` generated from the fields) — known_bugs.md #67 |

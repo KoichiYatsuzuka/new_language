@@ -1,0 +1,13 @@
+# jump_place_error.ar — if 式の中の return（静的な誤り MisplacedJump）
+#
+# return は制御構文の式（if / match / block / for / while 式）を抜けられない。
+# 値は block_return で式から渡し、関数から返すのは式の外で書く。
+
+fn pick(n: int) -> int:
+    let v = if n > 0 ->int:
+        return 5
+    else:
+        block_return 1
+    return v
+
+print(pick(1))

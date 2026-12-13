@@ -1,0 +1,54 @@
+# jump_place_error.ar — `block_return` / `loop_yield` / `return` / `break` / `continue` を置けない場所に書く（open_bugs.md の #34）
+#
+# 対になる正常系: jump_place.ar
+#
+# 行き先が無い（関数の本体の仕切りまでに無い）跳ぶ文は静的な誤り `MisplacedJump`。以前は実行時の `VmForceError` /
+# `SyntaxError` か、黙って捨てられた。
+# ⚠ `break` / `continue` は AST に位置を持たないので、誤りは囲む文（ここでは関数の定義）を指す。
+
+# block_return: 囲むブロック式も `block:` 文も無い
+fn stray_block_return(x: int) -> int:
+    if x > 0:
+        block_return x  # expect: static MisplacedJump
+    return 0
+
+# return: 制御構文の式を抜けられない
+fn return_in_if_expr(n: int) -> int:
+    let v = if n > 0 ->int:
+        return 5  # expect: static MisplacedJump
+    else:
+        block_return 1
+    return v
+
+fn return_in_for_expr(n: int) -> list[int]:
+    let ys = for i in range(n) ->list[int]:
+        if i == 1:
+            return [7]  # expect: static MisplacedJump
+        loop_yield i
+    return ys
+
+# loop_yield: 囲む for / while 式が無い（ブロック式の中でも、for 文の中でも）
+fn yield_in_block() -> int:
+    let x = block ->int:
+        loop_yield 1  # expect: static MisplacedJump
+        block_return 2
+    return x
+
+fn yield_in_for_stmt() -> None:
+    for i in range(2):
+        loop_yield i  # expect: static MisplacedJump
+
+# break / continue: 囲むループが無い（入れ子の関数は呼び出し元のループの中ではない）
+fn stray_break() -> None:  # expect: static MisplacedJump
+    break
+
+fn outer() -> None:
+    for i in range(3):
+        fn inner() -> None:  # expect: static MisplacedJump
+            continue
+        inner()
+
+# return: 関数の外（最上位）
+let n = 1
+if n == 1:
+    return  # expect: static MisplacedJump

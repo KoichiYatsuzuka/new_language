@@ -1,0 +1,80 @@
+# jump_place.ar — `block_return` / `loop_yield` / `return` / `break` / `continue` を置ける場所（open_bugs.md の #34）
+#
+# 対になる禁止の形: jump_place_error.ar
+#
+# ⚠ 以前は置けない場所に書いても型検査を通り、実行時の `VmForceError` / `SyntaxError` になるか、黙って捨てられた
+#   （ループの式の無いブロック式の `loop_yield`・最上位の `return`）。今は静的な誤り `MisplacedJump`。
+#   ここでは置ける場所（入れ子の文・式を通って行き先へ届く形）を確かめる。
+
+from ...lib.check import check_eq
+
+# block_return: `block:` 文の中（関数の中でもよい）・ブロック式の中の for 文の中
+fn first_even(xs: list[int]) -> int:
+    mut r = -1
+    block:
+        for x in xs:
+            if x % 2 == 0:
+                r = x
+                block_return 0
+    return r
+
+fn over(xs: list[int], limit: int) -> int:
+    let v = block ->int:
+        for x in xs:
+            if x > limit:
+                block_return x
+        block_return -1
+    return v
+
+# loop_yield: for 式の中の for 文・if 式を通って、いちばん内側の for 式へ
+fn pairs(n: int) -> list[int]:
+    let ys = for i in range(n) ->list[int]:
+        for j in range(2):
+            loop_yield i * 10 + j
+    return ys
+
+fn odd_marks(n: int) -> list[int]:
+    let ys = for i in range(n) ->list[int]:
+        let _ = if i % 2 == 1 ->int:
+            loop_yield i
+            block_return 0
+        else:
+            block_return 0
+    return ys
+
+# break / continue: ブロック式を通って、囲むループへ（for 式の中の for 文の break はその for 文を抜ける）
+fn until_three() -> int:
+    mut hit = -1
+    for i in range(10):
+        let _ = block ->int:
+            if i == 3:
+                hit = i
+                break
+            block_return 0
+    return hit
+
+fn skip_odd(n: int) -> list[int]:
+    let ys = for i in range(n) ->list[int]:
+        if i % 2 == 1:
+            continue
+        for j in range(5):
+            if j == 1:
+                break
+            loop_yield i + j
+    return ys
+
+# return: 関数の本体・`block:` 文の中・ループの文の中
+fn find(xs: list[int], t: int) -> int:
+    block:
+        for i in range(len(xs)):
+            if xs[i] == t:
+                return i
+    return -1
+
+check_eq([first_even([1, 3, 4, 6]), first_even([1])], [4, -1], "block_return in a block: statement")
+check_eq([over([1, 5, 9], 4), over([1], 4)], [5, -1], "block_return from a for statement in a block expression")
+check_eq(pairs(2), [0, 1, 10, 11], "loop_yield through a for statement")
+check_eq([odd_marks(5), odd_marks(0)], [[1, 3], []], "loop_yield through an if expression (empty is [])")
+check_eq(until_three(), 3, "break through a block expression")
+check_eq(skip_odd(5), [0, 2, 4], "continue and an inner break in a for expression")
+check_eq([find([3, 4], 4), find([3], 9)], [1, -1], "return in a block: statement")
