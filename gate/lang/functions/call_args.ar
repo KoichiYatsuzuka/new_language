@@ -32,8 +32,9 @@ fn over(let a: str, let b: int = 6) -> str:
 
 fn many(let ...: int) -> int:
     mut t = 0
-    for x in local::args:
-        t = t * 10 + x
+    if local::args is not None:
+        for x in local::args:
+            t = t * 10 + x
     return t
 
 fn keyword_orders() -> list[int]:

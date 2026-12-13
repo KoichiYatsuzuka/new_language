@@ -66,14 +66,17 @@ print(anything)                     # [1, 's', [1, 2]]
 print("=== 可変長引数 ===")
 
 fn count_all(let ...: int) -> int:
-    return len(local::args)
+    if local::args is not None:
+        return len(local::args)
+    return 0
 
 print(count_all(... = 1, 2, 3))     # 3
 
 fn join_all(let ...: str) -> str:
     mut out: str = ""
-    for s in local::args:
-        out += s
+    if local::args is not None:
+        for s in local::args:
+            out += s
     return out
 
 print(join_all(... = "a", "b"))     # ab

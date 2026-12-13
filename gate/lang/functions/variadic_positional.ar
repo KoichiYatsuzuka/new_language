@@ -10,12 +10,15 @@
 from ...lib.check import check_eq
 
 fn count(let ...: int) -> int:
-    return len(local::args)
+    if local::args is not None:
+        return len(local::args)
+    return 0
 
 fn head_plus(let a: int, let ...: int) -> int:
     mut total = a
-    for v in local::args:
-        total += v
+    if local::args is not None:
+        for v in local::args:
+            total += v
     return total
 
 check_eq(count(... = 1, 2, 3), 3, "variadic values through ... =")
@@ -27,8 +30,9 @@ class Acc:
     mut base: int
     fn add(self, let ...: int) -> int:
         mut total = self.base
-        for v in local::args:
-            total += v
+        if local::args is not None:
+            for v in local::args:
+                total += v
         return total
 
 check_eq(Acc(1).add(... = 2, 3), 6, "method with variadic values")
@@ -36,7 +40,9 @@ check_eq(Acc(1).add(... = 2, 3), 6, "method with variadic values")
 # 入れ子の関数
 fn outer() -> int:
     fn inner(let ...: int) -> int:
-        return len(local::args)
+        if local::args is not None:
+            return len(local::args)
+        return 0
     return inner(... = 7, 8)
 
 check_eq(outer(), 2, "nested function with variadic values")

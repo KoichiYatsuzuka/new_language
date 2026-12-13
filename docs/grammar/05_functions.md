@@ -97,7 +97,9 @@ print(sum_all())                # 0
 - `sum_all(1, 2, 3)` のように位置引数で渡すと静的な誤り `CallArgCountMismatch` です（文面で `... = a, b` の書き方を
   案内します）。メソッド・入れ子の関数も同じです。外部言語の関数の可変長（Python の `*args` など）と組み込みの関数
   （`print(1, 2)`・`max(3, 9)`）は位置引数で受けます。
-- `... =` で何も渡さないと `local::args` は `None` です（上の例の `is not None` の確かめが要ります）。
+- `... =` で何も渡さないと `local::args` は `None` です。`if local::args is not None:` で絞り込んでから使います。絞り込まずに
+  `len(local::args)`・`for v in local::args:`・`local::args[0]` と書くのは静的な誤り `OperationOnUnion` です（`None` を含む
+  ほかの `Option` の値も同じ）。
 - `local::` の名前空間にあるのは `local::args` だけです。ほかの名前と、`...` を持たない関数の中の `local::args` は
   静的な誤り `UndefinedName` です。
 

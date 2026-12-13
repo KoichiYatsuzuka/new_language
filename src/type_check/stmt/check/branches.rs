@@ -369,10 +369,13 @@ impl TypeChecker {
         let Expr::IsType { expr, type_name, negated, span, .. } = cond else {
             return None;
         };
-        let Expr::Ident { name: var_name, .. } = expr.as_ref() else {
-            return None;
+        let var_name = match expr.as_ref() {
+            Expr::Ident { name, .. } => name.clone(),
+            // `if local::args is not None:` も絞り込む（型検査は `local::args` を名前 `local::args` で引く・open_bugs.md #57）
+            Expr::LocalVar(name) => format!("local::{name}"),
+            _ => return None,
         };
-        Some((var_name.clone(), type_name.clone(), *negated, span.clone()))
+        Some((var_name, type_name.clone(), *negated, span.clone()))
     }
 
     /// 条件式が Result 型ガード (`x.is_OK()` / `x.is_ERR()`) なら、絞り込んだ

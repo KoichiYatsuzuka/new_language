@@ -703,7 +703,7 @@ position change shows up there as an intended diff.
 | `OverloadNotDistinguishable { func_name, other_line }` | Two `fn` of the same name in one block that some argument list matches both (`overload_groups.rs`; `other_line` 0 = the `__init__` generated from the fields) — known_bugs.md #67 |
 | `SelfTypeMismatch { method, param_name, expected_class, got_class }` | `Self`-typed parameter receives an instance of the wrong class |
 | `OperationOnAny { op }` | Any binary/unary op or attribute access on `Any` — explicit downcast required |
-| `OperationOnUnion { union_type, op }` | Same as above but on a `Union` type |
+| `OperationOnUnion { union_type, op }` | Same as above but on a `Union` type. Also `len()` / `for` iteration (statement and expression) / subscript of a value whose `Union` has a `None` member (`check_not_optional` in `infer.rs`, open_bugs.md #57; e.g. `len(local::args)`). `if x is not None:` narrows — `local::args` too (`detect_type_guard`) |
 | `IsNotOnNonUnion { var_name, var_type }` | `x is not T` guard where `x` is not a `Union` or `Optional` |
 | `CallMutParamWithImmutableArg { func_name, param_name }` | `mut` parameter passed an immutable expression |
 | `InvalidDecorator { reason }` | Decorator signature is incompatible with the decorated target |

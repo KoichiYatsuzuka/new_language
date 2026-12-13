@@ -16,6 +16,8 @@
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
 
 fn count_all(let ...: int) -> int:
-    return len(local::args)
+    if local::args is not None:
+        return len(local::args)
+    return 0
 
 print(count_all(... = 1, "s"))      # ⛔ str が混ざっている   # expect: static CallArgTypeMismatch

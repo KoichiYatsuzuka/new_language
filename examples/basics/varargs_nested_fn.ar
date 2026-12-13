@@ -17,7 +17,9 @@ print("=== 入れ子 fn から外側の可変長引数を見る ===")
 
 fn outer(let ...: int) -> int:
     fn inner() -> int:
-        return len(local::args)
+        if local::args is not None:
+            return len(local::args)
+        return 0
     return inner()
 
 print(outer(... = 1, 2, 3))        # 3
@@ -25,7 +27,9 @@ print(outer(... = 1, 2, 3))        # 3
 print("=== 要素も読める ===")
 fn sum2(let ...: int) -> int:
     fn inner() -> int:
-        return local::args[0] + local::args[1]
+        if local::args is not None:
+            return local::args[0] + local::args[1]
+        return 0
     return inner()
 print(sum2(... = 10, 20))          # 30
 
@@ -34,14 +38,18 @@ print("=== mut の可変長パラメータでも動く ===")
 #   両方が同じ答えになることがこの例題の要点。
 fn outer_mut(mut ...: int) -> int:
     fn inner() -> int:
-        return len(local::args)
+        if local::args is not None:
+            return len(local::args)
+        return 0
     return inner()
 print(outer_mut(... = 1, 2, 3))    # 3
 
 print("=== 閉包として返しても持ち歩ける ===")
 fn make(let ...: int) -> function:
     fn inner() -> int:
-        return len(local::args)
+        if local::args is not None:
+            return len(local::args)
+        return 0
     return inner
 print(make(... = 1, 2)())          # 2
 
@@ -50,7 +58,9 @@ print("=== 内側にも `...` があれば内側が優先（シャドウ）===")
 #   内側が自分の `...` を持つならそちらを見る。外側の 3 個ではなく内側の 2 個。
 fn shadow(let ...: int) -> function:
     fn inner(let ...: int) -> int:
-        return len(local::args)
+        if local::args is not None:
+            return len(local::args)
+        return 0
     return inner
 print(shadow(... = 1, 2, 3)(... = 7, 8))   # 2
 
@@ -58,12 +68,16 @@ print("=== 2 段ネストでも届く ===")
 fn deep(let ...: int) -> int:
     fn a() -> int:
         fn b() -> int:
-            return len(local::args)
+            if local::args is not None:
+                return len(local::args)
+            return 0
         return b()
     return a()
 print(deep(... = 1, 2, 3, 4))      # 4
 
 print("=== 対照: 入れ子でない従来の形 ===")
 fn plain(let ...: int) -> int:
-    return len(local::args)
+    if local::args is not None:
+        return len(local::args)
+    return 0
 print(plain(... = 1, 2))           # 2

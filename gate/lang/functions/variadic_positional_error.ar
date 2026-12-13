@@ -8,15 +8,21 @@
 # ⚠ 以前は型検査を通り、実行時に `TypeError: function takes 0 argument(s), got 3` で止まった。
 
 fn count(let ...: int) -> int:
-    return len(local::args)
+    if local::args is not None:
+        return len(local::args)
+    return 0
 
 fn head_plus(let a: int, let ...: int) -> int:
-    return a + len(local::args)
+    if local::args is not None:
+        return a + len(local::args)
+    return 0
 
 class Acc:
     mut base: int
     fn add(self, let ...: int) -> int:
-        return self.base + len(local::args)
+        if local::args is not None:
+            return self.base + len(local::args)
+        return 0
 
 fn plain_function() -> None:
     print(count(1, 2, 3))                               # expect: static CallArgCountMismatch "... = a, b"
@@ -29,5 +35,7 @@ fn method() -> None:
 
 fn nested_function() -> None:
     fn inner(let ...: int) -> int:
-        return len(local::args)
+        if local::args is not None:
+            return len(local::args)
+        return 0
     print(inner(7, 8))                                  # expect: static CallArgCountMismatch "... = a, b"

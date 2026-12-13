@@ -1,0 +1,38 @@
+# variadic_empty_error.ar — `None` かもしれない `local::args` を絞り込まずに使うのは静的な誤り（open_bugs.md の #57）
+#
+# 対になる正常系: variadic_empty.ar
+#
+# 何も渡さないと `local::args` は `None`（型は `Option[list[T]]`）。`len()`・`for` の反復・添字は `OperationOnUnion`。
+# `if local::args is not None:` で絞り込んでから使う。`None` を含むほかの `Option` の値も同じ（属性・演算子は前から誤り）。
+
+fn count(let ...: int) -> int:
+    return len(local::args)  # expect: static OperationOnUnion "cannot apply `len()` to 'Option[list[int]]'"
+
+fn total(let ...: int) -> int:
+    mut t = 0
+    for v in local::args:  # expect: static OperationOnUnion "cannot apply `iteration` to 'Option[list[int]]'"
+        t += v
+    return t
+
+fn first(let ...: int) -> int:
+    return local::args[0]  # expect: static OperationOnUnion "cannot apply `subscript` to 'Option[list[int]]'"
+
+fn doubled(let ...: int) -> list[int]:
+    return [v * 2 for v in local::args]  # expect: static OperationOnUnion "cannot apply `iteration` to 'Option[list[int]]'"
+
+fn outer(let ...: str) -> int:
+    fn inner() -> int:
+        return len(local::args)  # expect: static OperationOnUnion "cannot apply `len()` to 'Option[list[str]]'"
+    return inner()
+
+fn size(xs: Option[list[int]]) -> int:
+    return len(xs)  # expect: static OperationOnUnion "cannot apply `len()` to 'Option[list[int]]'"
+
+fn chars(s: Option[str]) -> int:
+    mut n = 0
+    for c in s:  # expect: static OperationOnUnion "cannot apply `iteration` to 'Option[str]'"
+        n += 1
+    return n
+
+fn lookup(d: Option[dict[str, int]]) -> int:
+    return d["a"]  # expect: static OperationOnUnion "cannot apply `subscript` to 'Option[dict[str,int]]'"

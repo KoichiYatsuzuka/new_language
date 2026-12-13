@@ -7,8 +7,9 @@
 
 fn total(let ...: int) -> int:
     mut s = 0
-    for v in local::args:
-        s += v
+    if local::args is not None:
+        for v in local::args:
+            s += v
     return s
 
 print(total(1, 2, 3))        # ⛔ 位置引数は可変長へ入らない

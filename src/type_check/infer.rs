@@ -146,6 +146,24 @@ impl TypeChecker {
         true
     }
 
+    /// `None` かもしれない値（`Option[list[T]]` など `None` を含む `Union`）を絞り込まずに `op`（`len()`・`for` の反復・添字）に
+    /// 使うなら静的な誤り `OperationOnUnion`（open_bugs.md #57）。誤りにしたら真。
+    ///
+    /// 属性・演算子は前から `OperationOnUnion` だったが、`len()` / `for` / 添字は素通りで、実行時に `None` の `TypeError` に
+    /// なった（`len(local::args)` は何も渡さないと `None`）。`if xs is not None:` などで絞り込んでから使う。
+    /// ⚠ `None` を含まない `Union`（`Union[list[int], str]`）は見ない（どちらも反復・`len()` できる）。
+    pub(in crate::type_check) fn check_not_optional(&mut self, expr: &Expr, ty: &InferredType, op: &str) -> bool {
+        let InferredType::Union(ms) = ty else { return false };
+        if !ms.contains(&InferredType::None) {
+            return false;
+        }
+        self.report_error_at(expr, StaticTypeError {
+            kind: TypeErrorKind::OperationOnUnion { union_type: ty.to_string(), op: op.to_string() },
+            span: None,
+        });
+        true
+    }
+
     /// `uint`（`expected`）の所へ負の整数の定数 `expr`（`-1` / `-(2)`）を入れるなら静的な誤り `NegativeUInt`（open_bugs.md #62）。
     /// 誤りにしたら真。⚠ 定数でない式は見ない（`uint()` は実行時に `OverflowError`）。
     ///
@@ -623,6 +641,9 @@ impl TypeChecker {
             }
             Expr::Subscript { object, index, node_id } => {
                 let obj_ty = self.infer(object);
+                if self.check_not_optional(object, &obj_ty, "subscript") {
+                    return InferredType::Unresolved;
+                }
                 let idx_ty = if self.takes_foreign_slices(&obj_ty) {
                     self.infer_foreign_index(index)
                 } else {
@@ -794,7 +815,9 @@ impl TypeChecker {
                 let at = self.fallback_span();
                 let iter_ty = self.infer(iter);
                 // ⚠ 反復できない型を弾く（タスク 7.1・検体 `K3`）。文と同じ検査を通す。
-                self.check_iterable(&iter_ty, None);
+                if !self.check_not_optional(iter, &iter_ty, "iteration") {
+                    self.check_iterable(&iter_ty, None);
+                }
                 // ループ変数を要素型で宣言する（`Stmt::For` と同じ扱い）。
                 // ここが抜けていたため、for **式**の本体では変数が未宣言＝`Unresolved` になり、
                 // 本体の演算に型特化が効かなかった。

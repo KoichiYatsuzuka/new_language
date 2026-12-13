@@ -64,7 +64,9 @@ print("=== 可変長引数を持つ関数は型を作らない（見送る） ==
 #   型を付けると `f(... = 1, 2, 3)` が `takes 0 argument(s)` という**嘘のエラー**になる。
 #   ⇒ 可変長は `Unresolved` に倒して従来の呼び出し検査（`check_call_args`）へ任せる。
 fn sum_all(let ...: int) -> int:
-    return len(local::args)
+    if local::args is not None:
+        return len(local::args)
+    return 0
 
 print(sum_all(... = 1, 2, 3))       # 3
 

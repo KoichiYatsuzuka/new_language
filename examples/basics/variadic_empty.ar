@@ -1,0 +1,14 @@
+# variadic_empty.ar — 可変長の仮引数に何も渡さないと local::args は None
+#
+# local::args の型は Option[list[T]]。if local::args is not None: の中で list として使う。
+# 絞り込まずに len() / for / 添字に使うのは静的な誤り（variadic_empty_error.ar）。
+
+fn total(let ...: int) -> int:
+    mut t = 0
+    if local::args is not None:
+        for v in local::args:
+            t += v
+    return t
+
+print(total())                  # 0
+print(total(... = 1, 2, 3))     # 6

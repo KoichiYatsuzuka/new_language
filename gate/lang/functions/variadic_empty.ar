@@ -1,0 +1,61 @@
+# variadic_empty.ar — 可変長の仮引数に何も渡さないと `local::args` は `None`。絞り込んでから使う（open_bugs.md の #57）
+#
+# 対になる禁止の形: variadic_empty_error.ar
+#
+# `local::args` の型は `Option[list[T]]`（2026-12-13 の利用者の決定）。以前は `len(local::args)` / `for v in local::args:` /
+# 添字が絞り込まずに型検査を通り、何も渡さないと実行時の `TypeError` になった。`if local::args is not None:` の中では
+# `list[T]` として使える。`None` を含むほかの `Option` の値も同じ。
+
+from ...lib.check import check_eq
+
+fn count(let ...: int) -> int:
+    if local::args is not None:
+        return len(local::args)
+    return 0
+
+check_eq(count(), 0, "nothing passed")
+check_eq(count(... = 4, 5), 2, "two values passed")
+
+fn total(let base: int, let ...: int) -> int:
+    mut t = base
+    if local::args is not None:
+        for v in local::args:
+            t += v
+    return t
+
+check_eq(total(1), 1, "only the plain parameter")
+check_eq(total(1, ... = 2, 3), 6, "loop over the values")
+
+fn first_or(let default: int, let ...: int) -> int:
+    if local::args is not None:
+        return local::args[0]
+    return default
+
+check_eq(first_or(9), 9, "default when nothing is passed")
+check_eq(first_or(9, ... = 7), 7, "subscript after narrowing")
+
+fn args_given(let ...: str) -> bool:
+    return local::args is not None
+
+check_eq(args_given(), False, "local::args is None")
+check_eq(args_given(... = "a"), True, "local::args is a list")
+
+# 入れ子の関数から外の `local::args` を絞り込む
+fn outer(let ...: int) -> int:
+    fn inner() -> int:
+        if local::args is not None:
+            return len(local::args)
+        return -1
+    return inner()
+
+check_eq(outer(), -1, "nested function, nothing passed")
+check_eq(outer(... = 1, 2, 3), 3, "nested function, three values")
+
+# ふつうの `Option` の値も同じ
+fn size(xs: Option[list[int]]) -> int:
+    if xs is not None:
+        return len(xs)
+    return 0
+
+check_eq(size(None), 0, "Option value that is None")
+check_eq(size([1, 2]), 2, "Option value that is a list")

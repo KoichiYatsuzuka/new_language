@@ -18,6 +18,12 @@ impl TypeChecker {
     pub(super) fn check_len_argument(&mut self, arg_data: &[(Option<String>, InferredType)], args: &[CallArg]) {
         use InferredType as T;
         let [(None, got)] = arg_data else { return };
+        // `None` かもしれない値（`len(local::args)`）は絞り込んでから（open_bugs.md #57）
+        if let Some(arg) = Self::arg_expr(args, 0) {
+            if self.check_not_optional(arg, got, "len()") {
+                return;
+            }
+        }
         let no_len = matches!(
             got,
             T::Int | T::Float | T::Complex | T::Bool | T::None | T::Undefined
