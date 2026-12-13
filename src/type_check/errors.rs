@@ -66,6 +66,12 @@ pub enum TypeErrorKind {
     MissingReturnTypeAnn {
         func_name: String,
     },
+    /// 戻り値の型（`None` を許さない）を宣言した関数の本体が、`return` に届かずに終わりうる（open_bugs.md #35・mypy の
+    /// `Missing return statement`）。終わりに届くと `None` を返し、宣言した型と食い違う。
+    MissingReturn {
+        func_name: String,
+        expected: InferredType,
+    },
     /// 関数に存在しないキーワード引数が渡された。
     UnknownKeywordArg {
         func_name: String,
@@ -902,6 +908,11 @@ impl StaticTypeError {
             TypeErrorKind::MissingReturnTypeAnn { func_name } => format!(
                 "function {} is missing a return type annotation", hl_q(func_name)
             ),
+            TypeErrorKind::MissingReturn { func_name, expected } => format!(
+                "missing return statement: {} is declared to return {} but can reach the end of its body, where it would return None",
+                hl_q(func_name),
+                hl_q(&expected.to_string())
+            ),
             TypeErrorKind::UnknownKeywordArg { func_name, arg_name } => format!(
                 "{} has no parameter named {}", hl_q(func_name), hl_q(arg_name)
             ),
@@ -1332,6 +1343,7 @@ impl TypeErrorKind {
             Self::CallArgTypeMismatch { .. } => "CallArgTypeMismatch",
             Self::MissingParamTypeAnn { .. } => "MissingParamTypeAnn",
             Self::MissingReturnTypeAnn { .. } => "MissingReturnTypeAnn",
+            Self::MissingReturn { .. } => "MissingReturn",
             Self::UnknownKeywordArg { .. } => "UnknownKeywordArg",
             Self::NoMatchingOverload { .. } => "NoMatchingOverload",
             Self::SelfTypeMismatch { .. } => "SelfTypeMismatch",

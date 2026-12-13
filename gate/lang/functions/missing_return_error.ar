@@ -1,0 +1,46 @@
+# missing_return_error.ar — 戻り値の型を宣言した関数の本体が、`return` に届かずに終わりうる（open_bugs.md の #35）
+#
+# 対になる正常系: missing_return.ar
+#
+# 終わりに届くと `None` を返し、宣言した型（`None` を許さない）と食い違う。誤りは関数の定義を指す。
+
+enum Color:
+    RED = 1
+    GREEN = 2
+
+fn only_if(x: int) -> int:  # expect: static MissingReturn
+    if x > 0:
+        return x
+
+fn some_colors(c: Color) -> str:  # expect: static MissingReturn
+    match c:
+        case Color.RED:
+            return "red"
+
+fn loop_with_break(xs: list[int]) -> int:  # expect: static MissingReturn
+    mut i = 0
+    while True:
+        if i >= len(xs):
+            break
+        if xs[i] < 0:
+            return xs[i]
+        i += 1
+
+fn handler_falls(s: str) -> int:  # expect: static MissingReturn
+    try:
+        return int(s)
+    except ValueError:
+        print("bad")
+
+class Box:
+    let n: int
+
+    fn half(self) -> int:  # expect: static MissingReturn
+        if self.n % 2 == 0:
+            return self.n // 2
+
+fn outer() -> int:
+    fn inner(x: int) -> str:  # expect: static MissingReturn
+        if x > 0:
+            return "pos"
+    return 0

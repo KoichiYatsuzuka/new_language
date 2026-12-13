@@ -19,5 +19,5 @@ except ValueError as x:
     errs.append(str(x))
 check_eq(errs, ["negative: -3"], "an error through the wrapper")
 # 外す形
-check_eq([m.maybe(True), m.maybe(False)], ["yes", None], "falling off the end returns None")
+check_eq([m.maybe(True), m.maybe(False)], ["yes", "no"], "the last statement is an if, not a return")
 check_eq(m.uses_first(["p", "q"]), "p!", "a handle result into a slot local")

@@ -1,0 +1,103 @@
+# missing_return.ar — 戻り値の型を宣言した関数の本体は、`return` に届かずに終わってはいけない（open_bugs.md の #35）
+#
+# 対になる禁止の形: missing_return_error.ar
+#
+# ⚠ 以前は `fn f(x: int) -> int:` の本体が `if x > 0: return x` だけでも型検査を通り、`f(-1)` が `None` を返して、後の
+#   `y + 1` が実行時の `TypeError` になった。今は本体の終わりに届きうるなら静的な誤り（mypy の `Missing return statement`）。
+#   ここでは終わりに届かない形と、`None` を受ける戻り値の型（終わりに届いてよい）を確かめる。
+
+from ...lib.check import check_eq
+
+enum Color:
+    RED = 1
+    GREEN = 2
+
+# if / else の両方で返す
+fn sign(x: int) -> int:
+    if x > 0:
+        return 1
+    elif x < 0:
+        return -1
+    else:
+        return 0
+
+# 最後が raise
+fn positive(x: int) -> int:
+    if x > 0:
+        return x
+    raise ValueError("not positive")
+
+# break の無い while True
+fn first_over(xs: list[int], limit: int) -> int:
+    mut i = 0
+    while True:
+        if xs[i] > limit:
+            return xs[i]
+        i += 1
+
+# try と except の両方で返す
+fn parse(s: str) -> int:
+    try:
+        return int(s)
+    except ValueError:
+        return -1
+
+# 網羅した match（`_` の腕・enum の全部の値・True と False）
+fn by_wildcard(n: int) -> str:
+    match n:
+        case 1:
+            return "one"
+        case _:
+            return "many"
+
+fn by_enum(c: Color) -> str:
+    match c:
+        case Color.RED:
+            return "red"
+        case Color.GREEN:
+            return "green"
+
+fn by_bool(b: bool) -> str:
+    match b:
+        case True:
+            return "yes"
+        case False:
+            return "no"
+
+# block: 文の後の return
+fn via_block(x: int) -> int:
+    block:
+        if x > 0:
+            block_return 0
+    return x * 2
+
+# None を受ける戻り値の型は、終わりに届いてよい（None を返す）
+fn maybe(x: int) -> Option[int]:
+    if x > 0:
+        return x
+
+fn log_only(x: int) -> None:
+    if x > 0:
+        print("positive")
+
+# メソッドも同じ
+class Box:
+    let n: int
+
+    fn twice(self) -> int:
+        if self.n >= 0:
+            return self.n * 2
+        else:
+            return 0
+
+check_eq([sign(5), sign(-2), sign(0)], [1, -1, 0], "if / elif / else")
+check_eq(positive(3), 3, "raise at the end")
+check_eq(first_over([1, 5, 9], 4), 5, "while True")
+check_eq([parse("12"), parse("x")], [12, -1], "try / except")
+check_eq([by_wildcard(1), by_wildcard(3)], ["one", "many"], "match with _")
+check_eq([by_enum(Color.RED), by_enum(Color.GREEN)], ["red", "green"], "match over every enum value")
+check_eq([by_bool(True), by_bool(False)], ["yes", "no"], "match over True and False")
+check_eq([via_block(3), via_block(-1)], [6, -2], "return after a block statement")
+check_eq([maybe(2), maybe(-2)], [2, None], "Option return falls off the end")
+log_only(-1)
+check_eq(Box(4).twice(), 8, "method")

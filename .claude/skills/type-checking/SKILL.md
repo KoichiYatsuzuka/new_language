@@ -373,6 +373,7 @@ Requires `x` to have a `Union` type:
 Every parameter except `self` **must** have a type annotation (`: Type`). The function **must** have a return type annotation (`-> Type`). Missing annotations generate:
 - `MissingParamTypeAnn { func_name, param_name }`
 - `MissingReturnTypeAnn { func_name }`
+- `MissingReturn { func_name, expected }`
 
 Generator functions (`gen`) are subject to the same requirement; the missing annotation targets the yield type.
 
@@ -690,6 +691,7 @@ position change shows up there as an intended diff.
 | `CallArgTypeMismatch { func_name, param_index, expected, got }` | Argument type does not match parameter type |
 | `MissingParamTypeAnn { func_name, param_name }` | Non-`self` parameter has no type annotation |
 | `MissingReturnTypeAnn { func_name }` | Function has no return type annotation |
+| `MissingReturn { func_name, expected }` | A function whose return type does not accept `None` can reach the end of its body (`stmt/check/fallthrough.rs`, open_bugs.md #35) |
 | `UnknownKeywordArg { func_name, arg_name }` | Keyword argument name not found in the signature |
 | `NoMatchingOverload { func_name, got, available }` | Overload call — no overload has a matching argument count |
 | `OverloadNotDistinguishable { func_name, other_line }` | Two `fn` of the same name in one block that some argument list matches both (`overload_groups.rs`; `other_line` 0 = the `__init__` generated from the fields) — known_bugs.md #67 |

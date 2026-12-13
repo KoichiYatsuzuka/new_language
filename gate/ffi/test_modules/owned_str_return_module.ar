@@ -66,10 +66,12 @@ fn keeps_old(let i: int) -> str:
         return k + "|" + str(e)
     return k
 
-# 外す形: 終わりまで来ると `None` を返す
+# 外す形: 最後の文が `return` でない（`if` / `else` の両方で返す。終わりに届く本体は静的な誤り・open_bugs.md #35）
 fn maybe(let b: bool) -> str:
     if b:
         return "yes"
+    else:
+        return "no"
 
 # 外す形: 置き場へ書けない値（ハンドルを作る式）を返す
 fn first_of(let xs: list[str]) -> str:

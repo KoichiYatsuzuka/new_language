@@ -121,6 +121,14 @@ impl TypeChecker {
         });
     }
 
+    /// 宣言した戻り値の型 `ret` が、本体の終わりに届いたときの `None` を受けないか（open_bugs.md #35）。`None` / `Option[T]` /
+    /// `None` を含む `Union` / `Any` / 解決できない型 / テンプレートの型変数を含む型（具体化した本体で検査する）は受ける。
+    fn return_needs_value(&self, ret: &InferredType) -> bool {
+        !matches!(ret, InferredType::Unresolved | InferredType::Any | InferredType::None)
+            && !self.mentions_type_param(ret)
+            && !self.types_compatible(&InferredType::None, ret, crate::type_check::type_utils::Site::Other)
+    }
+
     /// 関数定義を型検査する。パラメータ・戻り値の注釈欠落や交差型を診断し、
     /// パラメータをスコープに束縛して本体を検査する。
     pub(super) fn check_fn_def(
@@ -132,6 +140,8 @@ impl TypeChecker {
         decorators: &[Expr],
         template_params: &[crate::ast::TemplateParam],
     ) {
+        // `return` の抜け（#35）は本体を検査した後で報告するので、関数の定義の位置を控える
+        let return_span = self.fallback_span();
         for dec in decorators {
             // 装飾子の誤りは装飾子の式を指す（diagnostic_position_plan.md の 3-4）。
             self.with_anchor_at(dec, |c| c.check_decorator(dec, true, name));
@@ -243,6 +253,20 @@ impl TypeChecker {
         // ⚠ ブロック式の照合先も**継承しない**（`with_fn_body` の doc・タスク 5.2）。
         self.state.enter_deferred_body();
         self.with_fn_body(|c| c.check_stmts(body));
+        // 戻り値の型が `None` を許さないのに、本体が `return` に届かずに終わりうる（open_bugs.md #35）。⚠ 本体を検査した後で見る
+        // （網羅した `match` は検査が控える）。⚠ 本体の無い抽象メソッド（`...`）は見ない
+        if let Some(ret) = self.state.current_fn_return().cloned() {
+            if !body.is_empty()
+                && self.return_needs_value(&ret)
+                && !super::fallthrough::has_yield(body)
+                && self.can_fall_through(body)
+            {
+                self.report_error(StaticTypeError {
+                    kind: TypeErrorKind::MissingReturn { func_name: name.to_string(), expected: ret },
+                    span: return_span,
+                });
+            }
+        }
         self.state.exit_deferred_body();
         self.state.exit_gen_body(prev_gen);
         self.state.exit_fn(prev_fn);

@@ -141,6 +141,10 @@ impl TypeChecker {
     /// ⇒ 腕の処理を 1 箇所に集約し、文・式の両方から呼ぶ。**別々に書くと再びずれる。**
     pub(crate) fn check_match_arms(&mut self, subject: &Expr, arms: &[MatchArm]) {
         let subject_ty = self.infer(subject);
+        // 腕のどれかに必ず入るなら控える（本体の終わりに届くかの判定・`fallthrough.rs`・open_bugs.md #35）
+        if self.match_is_exhaustive(&subject_ty, arms) {
+            self.exhaustive_matches.insert(subject as *const Expr as usize);
+        }
         // 絞り込めるのは対象が**単なる識別子**のときだけ（再 `declare` で実装しているため）。
         let subject_name: Option<String> = if let Expr::Ident { name: n, .. } = subject {
             Some(n.clone())

@@ -1,0 +1,9 @@
+# missing_return_error.ar — 戻り値の型を宣言した関数の本体が return に届かずに終わりうる
+#
+# x <= 0 のとき本体の終わりに届いて None を返し、宣言した int と食い違うので静的な誤り。
+
+fn only_positive(x: int) -> int:    # 静的な誤り: missing return statement (MissingReturn)
+    if x > 0:
+        return x
+
+print(only_positive(-1) + 1)

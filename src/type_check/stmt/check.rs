@@ -14,6 +14,7 @@ mod assign;
 mod functions;
 mod field_types;
 mod bindings;
+mod fallthrough;
 
 /// Arrow のモジュールなら、**メンバーが確定している**ことの印（[`ClosedModule`]）を作る（2026-10-02）。
 ///

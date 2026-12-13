@@ -19,8 +19,26 @@ fn greet(name: str, greeting: str = "Hello") -> None:
 - **仮引数の型注釈と戻り値の型注釈は必須**です。無ければ静的な誤り（`MissingParamTypeAnn` / `MissingReturnTypeAnn`）です。
   値を返さない関数は `-> None` と書きます。
 - `return` の値は戻り値の型と静的に照らします（`-> int` の関数が `return "a"` なら誤り、`-> None` の関数が値を返しても誤り）。
-- ⚠ 戻り値の型を宣言した関数が `return` に届かずに終わると、`None` を返します。静的な誤りになりません
-  （[open_bugs.md](../../implementation_plans/open_bugs.md) の #35）。
+- 戻り値の型が `None` を許さない関数（`-> int` など）の本体は、`return` に届かずに終わってはいけません。終わりに届きうるなら
+  静的な誤り（`MissingReturn`・mypy の `Missing return statement`）です。終わりに届かないとみなすのは、最後が `return` / `raise`、
+  `else` のある `if` の全部の分岐、網羅した `match`（`_` の腕・enum の全部の値・`True` と `False`）の全部の腕、`try` と全部の
+  `except`、`break` の無い `while True:` が、どれも `return` / `raise` で終わるときです。`-> None` / `-> Option[T]` の関数は
+  終わりに届いてよく、`None` を返します。
+
+  ```ar
+  fn sign(x: int) -> int:
+      if x > 0:
+          return 1
+      elif x < 0:
+          return -1
+      else:
+          return 0          # else が無いと MissingReturn
+
+  fn find(xs: list[int], v: int) -> Option[int]:
+      for i in range(len(xs)):
+          if xs[i] == v:
+              return i      # 見つからなければ終わりに届いて None
+  ```
 - 関数は値です。同じスコープで定義した名前で呼び、変数に入れて渡せます（[関数の値](#関数の値)）。
 
 ### 仮引数

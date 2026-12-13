@@ -247,6 +247,7 @@ fn finally_once(mut log: list[int]) -> int:
         log.append(1)
         if len(log) < 4:
             raise ValueError("x")
+    return -1  # 内側の except から抜けたとき（この関数では起きない。本体の終わりに届く関数は静的な誤り・open_bugs.md #35）
 mut steps: list[int] = []
 fn run_once() -> str:
     try:

@@ -232,7 +232,7 @@ impl TypeChecker {
     /// ⚠ 錨の**ファイルが文と違えば**文の位置を使う。式位置の `alias` は定義した右辺の AST に置き換わる
     ///   （パーサの `parse_primary`）ので、その中の識別子は alias を定義したファイルの位置を持つ。
     ///   エディタは開いているファイルの誤りしか出さないので、別のファイルを指すと誤りが消えてしまう。
-    fn fallback_span(&self) -> Option<crate::token::Span> {
+    pub(super) fn fallback_span(&self) -> Option<crate::token::Span> {
         match (&self.expr_anchor, &self.stmt_pos) {
             (Some(a), Some(s)) if a.file != s.file => Some(s.clone()),
             (Some(a), _) => Some(a.clone()),
