@@ -400,7 +400,8 @@ impl TypeChecker {
                                 // ⚠ `mut` 引数（write-back）は拡大を許さない（`type_matches` の doc）。
                                 // `new_type` の値（`Meter`）は値の部分を渡す（D-17・2-9）
                                 let mutable = sig.param_mutable.get(param_pos).copied().unwrap_or(false);
-                                if !self.param_type_matches(sig, param_pos, arg_ty, expected)
+                                if !self.negative_into_uint(call_arg.expr(), expected)
+                                    && !self.param_type_matches(sig, param_pos, arg_ty, expected)
                                     && !self.accept_as_base_arg(Some(call_arg.expr()), arg_ty, expected, mutable)
                                 {
                                     self.report_error_at(call_arg.expr(), StaticTypeError {
@@ -422,7 +423,8 @@ impl TypeChecker {
                         // ⚠ `mut` 引数（write-back）は拡大を許さない（`type_matches` の doc）。
                         // `new_type` の値（`Meter`）は値の部分を渡す（D-17・2-9）
                         let mutable = sig.param_mutable.get(positional_idx).copied().unwrap_or(false);
-                        if !self.param_type_matches(sig, positional_idx, arg_ty, expected)
+                        if !self.negative_into_uint(call_arg.expr(), expected)
+                            && !self.param_type_matches(sig, positional_idx, arg_ty, expected)
                             && !self.accept_as_base_arg(Some(call_arg.expr()), arg_ty, expected, mutable)
                         {
                             self.report_error_at(call_arg.expr(), StaticTypeError {

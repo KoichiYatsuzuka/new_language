@@ -29,7 +29,9 @@ impl TypeChecker {
             // ⚠ `mut` 引数でも既定値は**呼び元の記憶域ではない**ので拡大を許してよい
             //    （write-back の相手が居ない）。
             // 不一致は既定値の式を指す（3-3）。
-            if self.with_anchor_at(expr, |c| c.check_expected(&got, &declared, false, &ctx)) {
+            if self.negative_into_uint(expr, &declared)
+                || self.with_anchor_at(expr, |c| c.check_expected(&got, &declared, false, &ctx))
+            {
                 continue;
             }
             self.report_error_at(expr, StaticTypeError {
@@ -108,7 +110,10 @@ impl TypeChecker {
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
         let ctx = format!("value of `{keyword}`");
         // `new_type` の値（`Meter`）は値の部分を渡す（D-17・2-9）
-        if self.check_expected(got, &expected, false, &ctx) || self.accept_as_base(value, got, &expected) {
+        if self.negative_into_uint(value, &expected)
+            || self.check_expected(got, &expected, false, &ctx)
+            || self.accept_as_base(value, got, &expected)
+        {
             return;
         }
         self.report_error(StaticTypeError {

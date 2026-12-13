@@ -1,0 +1,40 @@
+# uint_negative_error.ar — `uint` を負の定数で初期化するのは静的な誤り `NegativeUInt`（open_bugs.md の #62）
+#
+# 対になる正常系: uint_negative.ar
+#
+# 宣言・代入・戻り値・引数（位置と名前つき）・既定値・フィールド・要素への代入・`->uint` の式の値・リテラルの要素
+# （`list` / `dict` / `set` / `tuple`）・`Option[uint]` を見る。`uint(-1)` も同じ。
+
+fn ret() -> uint:
+    return -4  # expect: static NegativeUInt
+
+fn take(u: uint) -> uint:
+    return u
+
+fn with_default(u: uint = -1) -> uint:  # expect: static NegativeUInt
+    return u
+
+class Holder:
+    mut v: uint
+    fn __init__(mut self) -> None:
+        self.v = uint(0)
+
+let a = uint(-1)  # expect: static NegativeUInt
+let b: uint = -2  # expect: static NegativeUInt
+mut c: uint = uint(1)
+c = -(3)  # expect: static NegativeUInt
+let r1 = take(-3)  # expect: static NegativeUInt
+let r2 = take(u=-5)  # expect: static NegativeUInt
+mut h = Holder()
+h.v = -6  # expect: static NegativeUInt
+mut ys: list[uint] = [uint(1)]
+ys[0] = -7  # expect: static NegativeUInt
+let zs: list[uint] = [-3]  # expect: static NegativeUInt
+let d: dict[str, uint] = {"a": -4}  # expect: static NegativeUInt
+let t: tuple[uint, int] = (-5, 1)  # expect: static NegativeUInt
+let o: Option[uint] = -6  # expect: static NegativeUInt
+let s: set[uint] = {-7}  # expect: static NegativeUInt
+let bv = if True ->uint:
+    block_return -8  # expect: static NegativeUInt
+else:
+    block_return uint(1)

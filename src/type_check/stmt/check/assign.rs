@@ -283,7 +283,10 @@ impl TypeChecker {
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
         let ctx = format!("field `{attr}` of class `{class_name}`");
         // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
-        if self.check_expected(&value_ty, &expected, false, &ctx) || self.accept_as_base(value, &value_ty, &expected) {
+        if self.negative_into_uint(value, &expected)
+            || self.check_expected(&value_ty, &expected, false, &ctx)
+            || self.accept_as_base(value, &value_ty, &expected)
+        {
             return;
         }
         self.report_error(StaticTypeError {
@@ -394,7 +397,10 @@ impl TypeChecker {
         // ⚠ protocol 期待型は適合検査へ回す（`check_expected` の doc）。
         let ctx = format!("element of {container}");
         // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
-        if self.check_expected(value_ty, expected, false, &ctx) || self.accept_as_base(value, value_ty, expected) {
+        if self.negative_into_uint(value, expected)
+            || self.check_expected(value_ty, expected, false, &ctx)
+            || self.accept_as_base(value, value_ty, expected)
+        {
             return;
         }
         self.report_error(StaticTypeError {

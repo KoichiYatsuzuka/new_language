@@ -231,6 +231,12 @@ pub enum TypeErrorKind {
         keyword: &'static str,
         place: &'static str,
     },
+    /// `uint` を負の定数で初期化した（`uint(-1)`・`let u: uint = -2`・`uint` の仮引数へ `-3`・open_bugs.md #62・2026-12-14 の
+    /// 利用者の決定「0 未満の数での初期化を静的な誤りに」）。以前は `uint(-1)` が黙って `18446744073709551615` に折り返し、
+    /// `let u: uint = -2` は負の `int` のまま入った。定数でない負の値は `uint()` が実行時の `OverflowError`。
+    NegativeUInt {
+        value: i64,
+    },
     /// `raise` の対象が例外インスタンスでない。
     InvalidRaiseType {
         got: InferredType,
@@ -1040,6 +1046,10 @@ impl StaticTypeError {
                 hl_bt("match"),
                 hl_q(&format!("->Option[{expected}]"))
             ),
+            TypeErrorKind::NegativeUInt { value } => format!(
+                "a {} cannot hold a negative value ({value})",
+                hl_bt("uint")
+            ),
             TypeErrorKind::MisplacedJump { keyword, place } => {
                 format!("{} cannot be used here: {}", hl_bt(keyword), place)
             }
@@ -1398,6 +1408,7 @@ impl TypeErrorKind {
             Self::BlockReturnInLoopExpr { .. } => "BlockReturnInLoopExpr",
             Self::ExprMayEndWithoutValue { .. } => "ExprMayEndWithoutValue",
             Self::MisplacedJump { .. } => "MisplacedJump",
+            Self::NegativeUInt { .. } => "NegativeUInt",
             Self::InvalidRaiseType { .. } => "InvalidRaiseType",
             Self::FieldDefaultNotAllowed { .. } => "FieldDefaultNotAllowed",
             Self::DirectFreezeCall { .. } => "DirectFreezeCall",

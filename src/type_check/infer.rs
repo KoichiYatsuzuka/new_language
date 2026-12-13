@@ -146,6 +146,53 @@ impl TypeChecker {
         true
     }
 
+    /// `uint`（`expected`）の所へ負の整数の定数 `expr`（`-1` / `-(2)`）を入れるなら静的な誤り `NegativeUInt`（open_bugs.md #62）。
+    /// 誤りにしたら真。⚠ 定数でない式は見ない（`uint()` は実行時に `OverflowError`）。
+    ///
+    /// 例: `let u: uint = -2` / `uint(-1)` / `uint` の仮引数へ `-3`。リテラルの中も見る（`let xs: list[uint] = [-3]`・
+    /// `{"a": -4}`・`(-5, 1)`・`Option[uint]` へ `-6`）。
+    pub(in crate::type_check) fn negative_into_uint(&mut self, expr: &Expr, expected: &InferredType) -> bool {
+        use crate::ast::{DictEntry, SeqEntry};
+        use InferredType as T;
+        let mut found = false;
+        match (expected, expr) {
+            (T::UInt, _) => {
+                if let Some(value) = negative_int_literal(expr) {
+                    self.report_error_at(expr, StaticTypeError { kind: TypeErrorKind::NegativeUInt { value }, span: None });
+                    found = true;
+                }
+            }
+            // `Option[uint]`: 入りうる数が `uint` だけのときに限る（`Union[int, uint]` なら負の数は `int` で入る）
+            (T::Union(ms), _) if ms.contains(&T::UInt) && ms.iter().all(|m| matches!(m, T::UInt | T::None)) => {
+                found = self.negative_into_uint(expr, &T::UInt);
+            }
+            (T::ListOf(e) | T::FixedListOf(e) | T::ListLikeOf(e) | T::SetOf(e), Expr::List(items, _) | Expr::Set(items)) => {
+                for item in items {
+                    if let SeqEntry::Item(x) = item {
+                        found |= self.negative_into_uint(x, e);
+                    }
+                }
+            }
+            (T::DictOf(k, v), Expr::Dict(entries, _)) => {
+                for entry in entries {
+                    if let DictEntry::Pair(key, value) = entry {
+                        found |= self.negative_into_uint(key, k);
+                        found |= self.negative_into_uint(value, v);
+                    }
+                }
+            }
+            (T::Tuple(ts), Expr::Tuple(items)) if items.len() == ts.len() => {
+                for (item, t) in items.iter().zip(ts) {
+                    if let SeqEntry::Item(x) = item {
+                        found |= self.negative_into_uint(x, t);
+                    }
+                }
+            }
+            _ => {}
+        }
+        found
+    }
+
     /// 演算子 `op` の被演算子 `operand`（型 `ty`）が `uint` なら、`int` へのキャストの印を付けて `int` として扱う（open_bugs.md #1）。
     /// `uint` どうしの算術も `int` の算術になる（`int` と同じく桁あふれは `OverflowError`）。⚠ `==` / `!=` / `===` / `and` / `or` は
     /// 印を付けない（等値は実行時の昇格ラティスが数として比べる・論理演算は真偽だけを見る）。印を付けられない式は `uint` のまま
@@ -997,5 +1044,17 @@ fn expr_kind_name(e: &Expr) -> &'static str {
         Expr::WhileExpr { .. } => "WhileExpr",
         Expr::Slice { .. } => "Slice",
         _ => "other",
+    }
+}
+
+/// `expr` が負の整数の定数（`-1`・`-(2)`・字句の負の数）ならその値（open_bugs.md #62）。
+fn negative_int_literal(expr: &Expr) -> Option<i64> {
+    match expr {
+        Expr::Int(n) if *n < 0 => Some(*n),
+        Expr::UnaryOp { op: crate::ast::UnaryOp::Neg, operand } => match operand.as_ref() {
+            Expr::Int(n) if *n > 0 => Some(n.wrapping_neg()),
+            _ => None,
+        },
+        _ => None,
     }
 }

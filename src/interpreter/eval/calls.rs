@@ -903,7 +903,10 @@ impl Interpreter {
             "uint" => match vals.as_slice() {
                 [] => Ok(Value::UInt(0)),
                 [Value::UInt(n)] => Ok(Value::UInt(*n)),
-                [Value::Int(n)] => Ok(Value::UInt(*n as u64)),
+                // 負の数は `uint` に入らない（open_bugs.md #62・以前は黙って `2**64 + n` に折り返した。定数なら静的な誤り）
+                [Value::Int(n)] => u64::try_from(*n)
+                    .map(Value::UInt)
+                    .map_err(|_| format!("OverflowError: can't convert negative int to uint ({n})")),
                 [Value::Bool(b)] => Ok(Value::UInt(if *b { 1 } else { 0 })),
                 [other] => Err(format!(
                     "TypeError: uint() argument must be an integer, not '{}'",

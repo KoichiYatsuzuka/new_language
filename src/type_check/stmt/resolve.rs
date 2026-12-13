@@ -1040,7 +1040,8 @@ impl TypeChecker {
         //    閉じ込めたので**新しい検査地点で同じ忘れ方ができない**。
         // 不一致は右辺を指す（3-3）。⚠ 上の注釈の誤り（`check_ann_not_bare` など）は注釈が位置を持たないので文の位置。
         // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
-        if !self.types_compatible(&rhs_ty, &declared, crate::type_check::type_utils::Site::Other)
+        if !self.negative_into_uint(rhs, &declared)
+            && !self.types_compatible(&rhs_ty, &declared, crate::type_check::type_utils::Site::Other)
             && !self.accept_as_base(rhs, &rhs_ty, &declared)
         {
             self.report_error_at(rhs, StaticTypeError {

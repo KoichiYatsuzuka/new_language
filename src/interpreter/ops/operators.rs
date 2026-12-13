@@ -804,10 +804,11 @@ impl Interpreter {
             (BinOp::Gt, Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a > b)),
             (BinOp::LtEq, Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a <= b)),
             (BinOp::GtEq, Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a >= b)),
-            // uint 算術・比較
-            (BinOp::Add, Value::UInt(a), Value::UInt(b)) => Ok(Value::UInt(a.wrapping_add(*b))),
-            (BinOp::Sub, Value::UInt(a), Value::UInt(b)) => Ok(Value::UInt(a.wrapping_sub(*b))),
-            (BinOp::Mul, Value::UInt(a), Value::UInt(b)) => Ok(Value::UInt(a.wrapping_mul(*b))),
+            // uint 算術・比較。⚠ 型検査は `uint` の被演算子を `int` にする（#1）ので、ここへ来るのは印を付けられない形だけ。
+            // 0 未満・64 ビットを超える結果は黙って折り返さず `OverflowError`（open_bugs.md #62）。
+            (BinOp::Add, Value::UInt(a), Value::UInt(b)) => a.checked_add(*b).map(Value::UInt).ok_or_else(|| uint_overflow("+")),
+            (BinOp::Sub, Value::UInt(a), Value::UInt(b)) => a.checked_sub(*b).map(Value::UInt).ok_or_else(|| uint_overflow("-")),
+            (BinOp::Mul, Value::UInt(a), Value::UInt(b)) => a.checked_mul(*b).map(Value::UInt).ok_or_else(|| uint_overflow("*")),
             (BinOp::Div, Value::UInt(a), Value::UInt(b)) => {
                 if *b == 0 {
                     return Err("ZeroDivisionError: division by zero".to_string());
@@ -833,8 +834,12 @@ impl Interpreter {
             (BinOp::BitAnd, Value::UInt(a), Value::UInt(b)) => Ok(Value::UInt(*a & *b)),
             (BinOp::BitOr, Value::UInt(a), Value::UInt(b)) => Ok(Value::UInt(*a | *b)),
             (BinOp::BitXor, Value::UInt(a), Value::UInt(b)) => Ok(Value::UInt(*a ^ *b)),
-            (BinOp::LShift, Value::UInt(a), Value::UInt(b)) => Ok(Value::UInt(*a << *b)),
-            (BinOp::RShift, Value::UInt(a), Value::UInt(b)) => Ok(Value::UInt(*a >> *b)),
+            (BinOp::LShift, Value::UInt(a), Value::UInt(b)) => match u32::try_from(*b) {
+                Ok(s) if s < 64 && (*a << s) >> s == *a => Ok(Value::UInt(*a << s)),
+                _ if *a == 0 => Ok(Value::UInt(0)),
+                _ => Err(uint_overflow("<<")),
+            },
+            (BinOp::RShift, Value::UInt(a), Value::UInt(b)) => Ok(Value::UInt(if *b >= 64 { 0 } else { *a >> *b })),
             // ビット演算（int のみ対応）
             (BinOp::BitAnd, Value::Int(a), Value::Int(b)) => Ok(Value::Int(*a & *b)),
             (BinOp::BitOr, Value::Int(a), Value::Int(b)) => Ok(Value::Int(*a | *b)),
@@ -949,4 +954,10 @@ fn bytes_contains(s: &[u8], sub: &[u8]) -> bool {
 /// バイトとして扱う整数（0〜255。範囲外は Python と同じく ValueError・3-1）。
 pub(crate) fn byte_of(n: i64) -> Result<u8, String> {
     u8::try_from(n).map_err(|_| format!("ValueError: byte must be in range(0, 256), not {n}"))
+}
+
+/// `uint` どうしの演算の結果が `uint`（0 以上 2^64 未満）に入らない（open_bugs.md #62・黙って折り返さない）。
+#[cold]
+fn uint_overflow(op: &str) -> String {
+    format!("OverflowError: the result of `{op}` does not fit in `uint` (0 to 2^64-1)")
 }

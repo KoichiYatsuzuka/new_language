@@ -299,6 +299,12 @@ impl TypeChecker {
             if name == "len" && self.lookup("len").is_some() {
                 self.check_len_argument(&arg_data, args);
             }
+            // `uint(-1)` は負の数で `uint` を作る（open_bugs.md #62・静的な誤り。定数でなければ実行時の `OverflowError`）
+            if name == "uint" && self.lookup("uint").is_some() && args.len() == 1 {
+                if let Some(arg) = Self::arg_expr(args, 0) {
+                    self.negative_into_uint(arg, &InferredType::UInt);
+                }
+            }
         }
 
         // ⚠ `new_type` のコンストラクタ引数（タスク 5.6・検体 `T3`）。

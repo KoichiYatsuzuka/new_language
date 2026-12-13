@@ -1,0 +1,21 @@
+# uint_negative.ar — uint は 0 以上の数だけを持つ
+#
+# 0 以上の定数は uint の所へそのまま入る。負の定数は静的な誤り（uint_negative_error.ar）。
+# 値が実行まで分からない uint(n) は、n が負なら OverflowError になる（黙って折り返さない）。
+
+let a: uint = 3
+let b = uint(0)
+print(a, b)                     # 3 0
+
+fn to_uint(n: int) -> str:
+    try:
+        return str(uint(n))
+    except OverflowError as e:
+        return str(e)
+
+print(to_uint(6))               # 6
+print(to_uint(-2))              # can't convert negative int to uint (-2)
+
+# int も入る所なら、負の数は int として入る
+let mixed: Union[int, uint] = -9
+print(mixed)                    # -9

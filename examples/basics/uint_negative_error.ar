@@ -1,0 +1,6 @@
+# uint_negative_error.ar — uint を負の定数で初期化するのは静的な誤り
+#
+# 以前は uint(-1) が黙って 18446744073709551615 になり、let u: uint = -2 は負の数のまま入った。
+
+let u: uint = -2    # 静的な誤り: a `uint` cannot hold a negative value (-2)
+print(u)

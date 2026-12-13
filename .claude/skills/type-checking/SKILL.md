@@ -376,6 +376,7 @@ Every parameter except `self` **must** have a type annotation (`: Type`). The fu
 - `MissingReturn { func_name, expected }`
 - `ExprMayEndWithoutValue { keyword, expected }`
 - `MisplacedJump { keyword, place }`
+- `NegativeUInt { value }`
 
 Generator functions (`gen`) are subject to the same requirement; the missing annotation targets the yield type.
 
@@ -696,6 +697,7 @@ position change shows up there as an intended diff.
 | `MissingReturn { func_name, expected }` | A function whose return type does not accept `None` can reach the end of its body (`stmt/check/fallthrough.rs`, open_bugs.md #35) |
 | `ExprMayEndWithoutValue { keyword, expected }` | An `if` / `match` / `block` / `for` / `while` expression declared `->T` (`T` does not accept `None`) can end without `block_return` (`fallthrough.rs`, open_bugs.md #32). `loop_yield` loops and comprehensions always give a list |
 | `MisplacedJump { keyword, place }` | `block_return` / `loop_yield` / `return` / `break` / `continue` without a target inside the function body (`stmt/check/jumps.rs`, `CheckState::jump_frames`, open_bugs.md #34). `return` may not leave a control-flow expression, nor appear at the top level |
+| `NegativeUInt { value }` | a negative integer constant (`-1`, `-(2)`) placed where `uint` is expected: `uint(-1)`, declarations, reassignment, `return`, arguments, default values, fields, elements, `->uint` expression values, and the elements of list / dict / set / tuple literals and `Option[uint]` (`negative_into_uint` in `infer.rs`, open_bugs.md #62). Non-constant negatives are a runtime `OverflowError` from `uint()` |
 | `UnknownKeywordArg { func_name, arg_name }` | Keyword argument name not found in the signature |
 | `NoMatchingOverload { func_name, got, available }` | Overload call — no overload has a matching argument count |
 | `OverloadNotDistinguishable { func_name, other_line }` | Two `fn` of the same name in one block that some argument list matches both (`overload_groups.rs`; `other_line` 0 = the `__init__` generated from the fields) — known_bugs.md #67 |

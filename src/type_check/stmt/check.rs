@@ -205,7 +205,8 @@ impl TypeChecker {
                         // 右辺がリストのリテラル・内包なら、作る並びの種類を変数の型で決める（`xs = []`・2-4 の ②）
                         crate::type_check::infer::note_list_kind(value, &declared);
                         // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
-                        if !self.with_anchor_at(value, |c| c.check_expected(&rhs_ty, &declared, false, &ctx))
+                        if !self.negative_into_uint(value, &declared)
+                            && !self.with_anchor_at(value, |c| c.check_expected(&rhs_ty, &declared, false, &ctx))
                             && !self.accept_as_base(value, &rhs_ty, &declared)
                         {
                             self.report_error_at(value, StaticTypeError {
@@ -516,6 +517,9 @@ impl TypeChecker {
                     // 戻り値がリストのリテラル・内包なら、作る並びの種類を戻り値の型で決める（`return []`・2-4 の ②）
                     if let Some(ret) = self.state.current_fn_return().cloned() {
                         crate::type_check::infer::note_list_kind(e, &ret);
+                        if self.negative_into_uint(e, &ret) {
+                            got = ret.clone();
+                        }
                         // `new_type` の値（`Meter`）は値の部分を入れる（D-17・2-9）
                         if !self.types_compatible(&got, &ret, crate::type_check::type_utils::Site::Other) {
                             if self.accept_as_base(e, &got, &ret) {
