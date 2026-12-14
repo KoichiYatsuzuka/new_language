@@ -243,8 +243,8 @@ impl Compiler {
         }
     }
 
-    /// 位置引数をスタックへ push し、各引数の is_mutable を bit にした mask を返す。
-    /// keyword/可変長引数・33個以上は非対応（`None`）。
+    /// 位置引数をスタックへ push し、各引数の is_mutable を bit にした mask を返す（印は引数 29 個目まで。後ろは読む側が
+    /// 保守的に `mut` と読む・[`crate::vm::op::MUT_ARG_BITS`]・open_bugs.md #64）。
     /// 呼び出し引数をスタックへ積み、`(mut_mask, 引数名)` を返す（#27-c）。
     ///
     /// 引数名が全て `None`（＝純粋な位置引数）なら 2 番目は `None` を返し、呼び出し側は
@@ -259,10 +259,6 @@ impl Compiler {
         args: &[CallArg],
         wb_node: Option<u32>,
     ) -> Option<(u32, Option<Vec<Option<String>>>)> {
-        if args.len() > 32 {
-            bail("too-many-args", None);
-            return None;
-        }
         // native の `mut` ポインタ書き戻し先を副表へ（#48）。呼び先が native か判らないので
         // 「識別子の mut 引数がある呼び出し」を一律に記録する。組み込み・テンプレートは
         // ポインタ引数を取らないので呼び出し側が `None` を渡して記録しない。
@@ -276,14 +272,14 @@ impl Compiler {
             match arg {
                 CallArg::Positional(e) => {
                     if self.arg_is_mutable(e) {
-                        mask |= 1 << i;
+                        mask |= crate::vm::op::mut_arg_bit(i);
                     }
                     self.compile_expr(e)?;
                     names.push(None);
                 }
                 CallArg::Keyword { name, value } => {
                     if self.arg_is_mutable(value) {
-                        mask |= 1 << i;
+                        mask |= crate::vm::op::mut_arg_bit(i);
                     }
                     self.compile_expr(value)?;
                     names.push(Some(name.clone()));
@@ -296,13 +292,13 @@ impl Compiler {
                 //   ⚠ 既存の `CallKw` 経路にそのまま乗るので、バイトコードの形は変わらない。
                 CallArg::Spread(e) => {
                     self.compile_expr(e)?;
-                    mask |= 1 << i; // 展開した要素は保守的に mutable 扱い
+                    mask |= crate::vm::op::mut_arg_bit(i); // 展開した要素は保守的に mutable 扱い
                     names.push(Some(crate::ast::SPREAD_ARG_KEY.to_string()));
                     any_named = true;
                 }
                 CallArg::KwSpread(e) => {
                     self.compile_expr(e)?;
-                    mask |= 1 << i;
+                    mask |= crate::vm::op::mut_arg_bit(i);
                     names.push(Some(crate::ast::KW_SPREAD_ARG_KEY.to_string()));
                     any_named = true;
                 }
@@ -312,7 +308,7 @@ impl Compiler {
                         self.compile_expr(e)?;
                     }
                     self.emit(Op::BuildList(n));
-                    mask |= 1 << i; // variadic は保守的に mutable 扱い（ツリーウォークと同じ）
+                    mask |= crate::vm::op::mut_arg_bit(i); // variadic は保守的に mutable 扱い（ツリーウォークと同じ）
                     names.push(Some("...".to_string()));
                     any_named = true;
                 }
@@ -542,10 +538,6 @@ impl Compiler {
     /// [`Self::push_baked_defaults`] と同じく `mut` の値の扱い）。書き戻し先（#48）は位置引数だけを書いた順の番号で記録する
     /// （位置引数は名前つき引数より前に書くので、仮引数の順に並べても番号は変わらない）。
     fn compile_ordered_args(&mut self, args: &[CallArg], order: &[crate::ast::ArgSource], node_id: u32) -> Option<u32> {
-        if order.len() >= 30 {
-            bail("ordered-args", None);
-            return None;
-        }
         self.record_wb_targets(node_id, args);
         let mut mask = 0u32;
         for (i, src) in order.iter().enumerate() {
@@ -556,14 +548,14 @@ impl Compiler {
                         return None;
                     };
                     if self.arg_is_mutable(e) {
-                        mask |= 1 << i;
+                        mask |= crate::vm::op::mut_arg_bit(i);
                     }
                     self.compile_expr(e)?;
                 }
                 crate::ast::ArgSource::Baked(lit) => {
                     let ci = self.add_const(const_lit_value(lit));
                     self.emit(Op::Const(ci));
-                    mask |= 1 << i;
+                    mask |= crate::vm::op::mut_arg_bit(i);
                 }
             }
         }

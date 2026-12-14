@@ -427,7 +427,7 @@ impl Interpreter {
             return None;
         }
         let mut inst = Self::new_instance_data(class);
-        let take = |i: usize| (std::mem::replace(&mut args[i], Value::None), (mut_mask >> i) & 1 == 1);
+        let take = |i: usize| (std::mem::replace(&mut args[i], Value::None), crate::vm::op::arg_is_mut(mut_mask, i));
         Some(self.store_auto_init(&plan.slots, &mut inst, take, 0, 0).map(|()| Value::Instance(InstRef::new(inst))))
     }
 

@@ -1,0 +1,116 @@
+# many_args.ar — 33 個以上の引数を渡す呼び出しも VM に載る（open_bugs.md の #64）
+#
+# 以前は `vm/compiler/calls.rs` が引数 33 個以上の呼び出しを `too-many-args` で bail し、関数ごと VmForceError で止まった。
+# 引数ごとの「`mut` の値か」の印は `mut_mask` のビット 0〜28 だけで、30 個目から後ろの引数は保守的に `mut` の値と読む
+# （`vm::op::MUT_ARG_BITS`）。⚠ 以前は引数 29〜31 の印が旗のビットと重なっていた（`mut` の引数 29 が「束縛で何もしない」の旗に読めた）。
+from ...lib.check import check_eq
+
+fn sum35(let a0: int, let a1: int, let a2: int, let a3: int, let a4: int, let a5: int, let a6: int, let a7: int, let a8: int, let a9: int, let a10: int, let a11: int, let a12: int, let a13: int, let a14: int, let a15: int, let a16: int, let a17: int, let a18: int, let a19: int, let a20: int, let a21: int, let a22: int, let a23: int, let a24: int, let a25: int, let a26: int, let a27: int, let a28: int, let a29: int, let a30: int, let a31: int, let a32: int, let a33: int, let a34: int) -> int:
+    return a0 + a1 + a17 + a29 + a30 + a33 + a34
+
+# 34 個目（番号 34）の `mut` の仮引数: 呼ぶ側の list を共有する
+fn push_last(let a0: int, let a1: int, let a2: int, let a3: int, let a4: int, let a5: int, let a6: int, let a7: int, let a8: int, let a9: int, let a10: int, let a11: int, let a12: int, let a13: int, let a14: int, let a15: int, let a16: int, let a17: int, let a18: int, let a19: int, let a20: int, let a21: int, let a22: int, let a23: int, let a24: int, let a25: int, let a26: int, let a27: int, let a28: int, let a29: int, let a30: int, let a31: int, let a32: int, let a33: int, mut xs: list[int]) -> int:
+    xs.append(a33)
+    return len(xs)
+
+# 30 個目（番号 29）の `let` の仮引数へ `mut` の list: 写して受け取る
+fn len_at29(let a0: int, let a1: int, let a2: int, let a3: int, let a4: int, let a5: int, let a6: int, let a7: int, let a8: int, let a9: int, let a10: int, let a11: int, let a12: int, let a13: int, let a14: int, let a15: int, let a16: int, let a17: int, let a18: int, let a19: int, let a20: int, let a21: int, let a22: int, let a23: int, let a24: int, let a25: int, let a26: int, let a27: int, let a28: int, let xs: list[int]) -> int:
+    return len(xs) + a28
+
+# 名前つきの引数を宣言の順に並べ直す呼び出し（以前は 30 個以上で `ordered-args` の bail）
+fn kw31(let a0: int, let a1: int, let a2: int, let a3: int, let a4: int, let a5: int, let a6: int, let a7: int, let a8: int, let a9: int, let a10: int, let a11: int, let a12: int, let a13: int, let a14: int, let a15: int, let a16: int, let a17: int, let a18: int, let a19: int, let a20: int, let a21: int, let a22: int, let a23: int, let a24: int, let a25: int, let a26: int, let a27: int, let a28: int, let a29: int, let a30: int) -> int:
+    return a0 + a15 + a30
+
+class Wide:
+    mut f0: int
+    mut f1: int
+    mut f2: int
+    mut f3: int
+    mut f4: int
+    mut f5: int
+    mut f6: int
+    mut f7: int
+    mut f8: int
+    mut f9: int
+    mut f10: int
+    mut f11: int
+    mut f12: int
+    mut f13: int
+    mut f14: int
+    mut f15: int
+    mut f16: int
+    mut f17: int
+    mut f18: int
+    mut f19: int
+    mut f20: int
+    mut f21: int
+    mut f22: int
+    mut f23: int
+    mut f24: int
+    mut f25: int
+    mut f26: int
+    mut f27: int
+    mut f28: int
+    mut f29: int
+    mut f30: int
+    mut f31: int
+    mut f32: int
+    mut f33: int
+    mut f34: int
+
+    fn total(let self, let a0: int, let a1: int, let a2: int, let a3: int, let a4: int, let a5: int, let a6: int, let a7: int, let a8: int, let a9: int, let a10: int, let a11: int, let a12: int, let a13: int, let a14: int, let a15: int, let a16: int, let a17: int, let a18: int, let a19: int, let a20: int, let a21: int, let a22: int, let a23: int, let a24: int, let a25: int, let a26: int, let a27: int, let a28: int, let a29: int, let a30: int, let a31: int, let a32: int, let a33: int, let a34: int) -> int:
+        return self.f0 + self.f34 + a0 + a34
+
+fn run() -> list[int]:
+    let v0 = 0
+    let v1 = 1
+    let v2 = 2
+    let v3 = 3
+    let v4 = 4
+    let v5 = 5
+    let v6 = 6
+    let v7 = 7
+    let v8 = 8
+    let v9 = 9
+    let v10 = 10
+    let v11 = 11
+    let v12 = 12
+    let v13 = 13
+    let v14 = 14
+    let v15 = 15
+    let v16 = 16
+    let v17 = 17
+    let v18 = 18
+    let v19 = 19
+    let v20 = 20
+    let v21 = 21
+    let v22 = 22
+    let v23 = 23
+    let v24 = 24
+    let v25 = 25
+    let v26 = 26
+    let v27 = 27
+    let v28 = 28
+    let v29 = 29
+    let v30 = 30
+    let v31 = 31
+    let v32 = 32
+    let v33 = 33
+    let v34 = 34
+    mut ys: list[int] = [1]
+    mut zs: list[int] = [7, 8]
+    let g = sum35
+    let w = Wide(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34)
+    return [
+        sum35(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34),
+        sum35(v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31, v32, v33, v34),
+        g(v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31, v32, v33, v34),
+        push_last(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, ys),
+        len(ys),
+        len_at29(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, zs),
+        kw31(a30=30, a29=29, a28=28, a27=27, a26=26, a25=25, a24=24, a23=23, a22=22, a21=21, a20=20, a19=19, a18=18, a17=17, a16=16, a15=15, a14=14, a13=13, a12=12, a11=11, a10=10, a9=9, a8=8, a7=7, a6=6, a5=5, a4=4, a3=3, a2=2, a1=1, a0=0),
+        w.f33,
+        w.total(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34),
+    ]
+
+check_eq(run(), [144, 144, 144, 2, 2, 30, 45, 33, 68], "calls with 33+ arguments")

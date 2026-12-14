@@ -238,7 +238,7 @@ fn call_method_op<const FRAMES: bool>(
     // ⚠ `split_off` で一度 `Vec` に出すと、`evaled` と合わせて呼び出しのたびに 2 回確保する（pandas_import_plan.md の 4-2）
     // 並びは置き場から取る（6-3）
     let mut evaled = interp.take_evaled_buf();
-    evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mut_mask >> i) & 1 == 1)));
+    evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, crate::vm::op::arg_is_mut(mut_mask, i))));
     let _disjoint = note_disjoint_args(interp, mut_mask, &evaled, *node_id);
     // レシーバは呼び先の `self` として所有権が要るので、frame から読むときも clone は避けられないが、
     // `LoadLocal` の op ディスパッチと push/pop は省ける。
@@ -1052,7 +1052,7 @@ fn call_general(
     // ⚠ `split_off` で一度 `Vec` に出すと、`evaled` と合わせて呼び出しのたびに 2 回確保する
     //   （`CallMethodLocal` と同じ・copy_alloc_speed_plan.md 6-3）。引数を取り出してから呼ぶ物を取る
     let mut evaled = interp.take_evaled_buf();
-    evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mut_mask >> i) & 1 == 1)));
+    evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, crate::vm::op::arg_is_mut(mut_mask, i))));
     let callee = match callee {
         Some(c) => c,
         None => buf.pop().unwrap(),
@@ -1788,7 +1788,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
             let evaled: Vec<(Option<String>, Value, bool)> = arg_vals
                 .into_iter()
                 .enumerate()
-                .map(|(i, v)| (kw.arg_names[i].clone(), v, (kw.mut_mask >> i) & 1 == 1))
+                .map(|(i, v)| (kw.arg_names[i].clone(), v, crate::vm::op::arg_is_mut(kw.mut_mask, i)))
                 .collect();
             // ★ メソッド呼び出しの `o.m(*xs)` / `o.m(**d)` も同じ規則で広げる。
             let evaled = interp.expand_spread_args(evaled)?;
@@ -1962,7 +1962,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
             let evaled: Vec<(Option<String>, Value, bool)> = arg_vals
                 .into_iter()
                 .enumerate()
-                .map(|(j, v)| (kc.arg_names[j].clone(), v, (kc.mut_mask >> j) & 1 == 1))
+                .map(|(j, v)| (kc.arg_names[j].clone(), v, crate::vm::op::arg_is_mut(kc.mut_mask, j)))
                 .collect();
             // ★ `f(*xs)` / `f(**d)` の番兵を実際の引数列へ広げる（ツリーウォークと同じ規則）。
             let evaled = interp.expand_spread_args(evaled)?;
@@ -1987,7 +1987,7 @@ pub(super) fn exec_op<const FRAMES: bool>(
             let evaled: Vec<(Option<String>, Value, bool)> = arg_vals
                 .into_iter()
                 .enumerate()
-                .map(|(i, v)| (names.and_then(|ns| ns[i].clone()), v, (mut_mask >> i) & 1 == 1))
+                .map(|(i, v)| (names.and_then(|ns| ns[i].clone()), v, crate::vm::op::arg_is_mut(*mut_mask, i)))
                 .collect();
             let evaled = if names.is_some() { interp.expand_spread_args(evaled)? } else { evaled };
             let r = interp.instantiate_template_evaled(
