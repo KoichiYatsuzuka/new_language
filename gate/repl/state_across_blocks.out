@@ -1,4 +1,4 @@
 [1, 6]
 4
-NameError: 'undefined_name' is not defined
+[33m<repl:6>:1:1[0m: [31mStaticTypeError[0m: name '[1;35mundefined_name[0m' is not defined
 3

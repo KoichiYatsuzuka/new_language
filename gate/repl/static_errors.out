@@ -1,0 +1,18 @@
+[33m<repl:3>:2:1[0m: [31mStaticTypeError[0m: '[1;35mb[0m' is declared '[1;35mint[0m' but initialized with '[1;35mstr[0m'
+4
+[33m<repl:5>:1:7[0m: [31mStaticTypeError[0m: name '[1;35mb[0m' is not defined
+[33m<repl:6>:1:1[0m: [31mStaticTypeError[0m: argument 0 of '[1;35mtwice[0m' expects '[1;35mint[0m' but got '[1;35mstr[0m'
+[33m<repl:7>:2:15[0m: [33mWarning[0m: `mustbe '[1;35mlist[int][0m'` only checks that the value is a `'[1;35mlist[0m'` at runtime; element type is not verified
+2
+[33m<repl:8>:1:1[0m: [31mStaticTypeError[0m: variable '[1;35ma[0m' is already declared in an accessible scope
+abab
+[33m<repl:11>:1:7[0m: [31mStaticTypeError[0m: argument 0 of '[1;35mtwice[0m' expects '[1;35mstr[0m' but got '[1;35mint[0m'
+ZeroDivisionError: integer division by zero
+[33m<repl:13>:1:1[0m: [31mStaticTypeError[0m: name '[1;35mc[0m' is not defined
+Traceback (most recent call last):
+  File "<repl:15>", line 1, col 5, in <module>
+    boom(0)
+  File "<repl:14>", line 2, col 5, in boom
+    fn boom(let n: int) -> int:
+        return 10 // n
+ZeroDivisionError: integer division by zero

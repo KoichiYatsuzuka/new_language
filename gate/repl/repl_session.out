@@ -11,7 +11,7 @@ f1
 f2
 f3
 2
-NameError: 'undefined_thing' is not defined
+[33m<repl:19>:1:1[0m: [31mStaticTypeError[0m: name '[1;35mundefined_thing[0m' is not defined
 15
 5
 s
