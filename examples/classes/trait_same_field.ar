@@ -23,9 +23,7 @@ class Golem(Creature, Item):
         self::Item.hp -= 1
 
     fn describe(let self) -> str:
-        let life = self::Creature.hp
-        let durability = self::Item.hp
-        return f"{self.name}: life {life}, durability {durability}"
+        return f"{self.name}: life {self::Creature.hp}, durability {self::Item.hp}"
 
 mut golem = Golem("Stony", 30, 5)
 print(golem.describe())     # Stony: life 30, durability 5

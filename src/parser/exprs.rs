@@ -1429,6 +1429,24 @@ struct FStringField<'a> {
     spec: Option<&'a str>,
 }
 
+/// `b[at..]` が（空白を飛ばして）名前と `.` で始まるか（f-string の置換フィールドの `::` が trait 修飾アクセスか・#74）。
+fn trait_access_follows(b: &[(usize, char)], at: usize) -> bool {
+    let mut m = at;
+    while m < b.len() && b[m].1.is_whitespace() {
+        m += 1;
+    }
+    if !b.get(m).is_some_and(|&(_, c)| c.is_alphabetic() || c == '_') {
+        return false;
+    }
+    while m < b.len() && (b[m].1.is_alphanumeric() || b[m].1 == '_') {
+        m += 1;
+    }
+    while m < b.len() && b[m].1.is_whitespace() {
+        m += 1;
+    }
+    b.get(m).is_some_and(|&(_, c)| c == '.')
+}
+
 /// 置換フィールドを `式[=][!変換][:書式指定]` に分ける。括弧の中と文字列の中の `!` / `:` / `=` は式の一部
 /// （`d["a:b"]` / `x[1:2]` / `f(a=1)`）。`!=` / `==` / `<=` / `>=` は演算子。
 fn split_fstring_field(src: &str) -> Result<FStringField<'_>, String> {
@@ -1479,6 +1497,13 @@ fn split_fstring_field(src: &str) -> Result<FStringField<'_>, String> {
                 expr_end = pos;
                 tail = k;
                 break;
+            }
+            // `x::T.n`（trait 修飾アクセス）の `::` は式の一部（open_bugs.md #74）。式の構文解析と同じく、`::` の後ろに
+            // 名前と `.` が続くときだけ（空白は字句の間なので飛ばす）。書式指定は名前と `.` で始まれない（埋め字の後ろは
+            // 揃えの字 `<` / `>` / `=` / `^`）ので、`{x::>10}`（埋め字 `:`）などとはぶつからない
+            ':' if depth == 0 && next == Some(':') && trait_access_follows(&b, k + 2) => {
+                k += 2;
+                continue;
             }
             ':' if depth == 0 => {
                 expr_end = pos;

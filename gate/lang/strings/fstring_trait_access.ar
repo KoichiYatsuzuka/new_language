@@ -1,0 +1,26 @@
+# fstring_trait_access.ar — f 文字列の置き換え欄に trait 修飾アクセス（`{c::T.n}`）を書ける（open_bugs.md の #74）
+#
+# 以前は `::` の最初の `:` を書式指定の区切りと読み、実行時の `TypeError: unsupported format string passed to C.__format__`
+# になった（型検査は通った）。`::` の後ろに名前と `.` が続くときだけ式の一部で、ほかは今までどおり書式指定（埋め字の `:`）。
+
+from ...lib.check import check_eq
+
+trait T:
+    mut n: int
+
+class C(T):
+    mut k: int
+
+let c = C(3, 4)
+check_eq(f"{c::T.n}", "3", "trait access in a replacement field")
+check_eq(f"[{c::T.n:>5}]", "[    3]", "with a format spec")
+check_eq(f"{c::T.n=}", "c::T.n=3", "self-documenting")
+check_eq(f"{c::T.n!r:<4}|", "3   |", "with a conversion and a format spec")
+check_eq(f"{c :: T . n}", "3", "spaces around :: and .")
+
+# `:` を埋め字にした書式指定は今までどおり（CPython と同じ）
+let x = 7
+check_eq(f"[{x::>5}]", "[::::7]", "fill ':' with '>'")
+check_eq(f"[{x::^5}]", "[::7::]", "fill ':' with '^'")
+let xs = [1, 2, 3, 4, 5]
+check_eq(f"{xs[1::2]}", "[2, 4]", "a slice step inside brackets")
