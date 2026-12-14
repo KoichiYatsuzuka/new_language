@@ -494,14 +494,17 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<std::path::Path
             // 失敗位置は**パーサが止まったトークン**。以前は拡張がエラー文字列を
             // 正規表現で読み直して波線を置いていた（`parse_program` が位置を人間向けの
             // 文章に埋めて捨てるため）。索引から取れば推測が消える。
-            let at = parser
-                .editor_index()
-                .parse_error_pos
-                .map(|(l, c)| pos_json(&cols, l, c))
-                .unwrap_or(Value::Null);
+            // ⚠ 読み込めなかった import を控えていたら、そちらを返す（open_bugs.md #72）。CLI は import の文で構文解析を止める
+            //   ので、それより後ろの構文の誤りには届かない（控えた import は必ず構文の誤りより前）。以前は控えた誤りを捨て、
+            //   後ろの構文の誤りだけを返していた（同じファイルで CLI と違う誤り）。
+            let (message, pos) = match parser.editor_index().import_errors.first() {
+                Some(((line, col), message)) => (message.clone(), (*line != 0).then_some((*line, *col))),
+                None => (e, parser.editor_index().parse_error_pos),
+            };
+            let at = pos.map(|(l, c)| pos_json(&cols, l, c)).unwrap_or(Value::Null);
             return json!({
                 "ok": false,
-                "parseError": strip_ansi(&e),
+                "parseError": strip_ansi(&message),
                 "parseErrorAt": at,
                 "diagnostics": [],
                 "symbols": [],

@@ -1,0 +1,14 @@
+# lw_math.ars — bridge/lw_math.cjs の型（`import[js-proc] lw_math` の型の出所・math_render.ar が使う）
+# LaTeX Workshop の MathJax で TeX の数式を SVG にする。どれも成功なら "" か SVG の文字列、失敗なら誤りの文面を返す。
+
+# 数式を SVG の文字列にする（失敗なら "ERROR: " で始まる文字列）
+fn renderSVG(let formula: str, let displayMode: bool, let scale: float, let color: str) -> str:
+    ...
+
+# 数式を SVG のファイルに書く（"" なら成功）
+fn renderSVGToFile(let formula: str, let displayMode: bool, let outputPath: str, let scale: float, let color: str) -> str:
+    ...
+
+# ディレクトリの .svg を並べた gallery.html を書く（"" なら成功）
+fn renderGalleryHTML(let outputDir: str) -> str:
+    ...

@@ -717,7 +717,7 @@ scripts/  (検証・計測スクリプト。何をいつ走らせるかは CLAUD
   compare_outputs.ps1 (48)
   compare_python_impl.ps1 (713)
   compare_tm_grammar.ps1 (124)
-  compare_wasm_frontend.ps1 (376)
+  compare_wasm_frontend.ps1 (378)
   compile_arcs.ps1 (120)
   copy_stats.ps1 (203)
   cpp_cache_isolation.ps1 (142)
@@ -775,7 +775,7 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   gate_speed_plan.md (856)
   IMPLEMENTATION_LOG.md (9882)
   IMPORT_RESOLUTION_PLAN.md (103)
-  known_bugs.md (214)
+  known_bugs.md (215)
   KNOWN_BUGS_LOG.md (285)
   known_problems.md (12)
   name_scope_plan.md (605)
@@ -807,5 +807,5 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   CLAUDE.md (214)
   README.md (317)
 ```
-_Generated 2026-12-14 by generate-codebase-map.ps1_
+_Generated 2026-12-15 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->

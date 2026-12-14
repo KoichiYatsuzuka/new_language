@@ -264,8 +264,10 @@ foreach ($f in $files) {
             # CLI だけが末尾に位置（` at file:line:col`）を付ける（フェーズ10 10-17・エディタは位置を別に持つ）。
             # ⚠ **最後の** ` at ` から落とす。文面そのものに ` at ` を含むことがある
             #   （`must be at the top level`・10-16。最初の ` at ` から落として文面が切れていた）。
-            $exeMsg  = ($exeMsg -replace '^(.*)\s+at\s+.+?:\d+:\d+$', '$1').Trim()
-            $wasmMsg = ($wj.parseError -replace '^(ParseError:\s*)+', '').Trim()
+            # パスの書き方もそろえる（wasm は '/D:/a/b'）。import の誤りを返すことがある（open_bugs.md #72: 構文の誤りより前に
+            # 読めない import があれば、拡張も exe と同じくそちらを返す）
+            $exeMsg  = Normalize-ParseMessage $exeMsg
+            $wasmMsg = Normalize-ParseMessage $wj.parseError
             if ($exeMsg -eq $wasmMsg) {
                 $checked++; $agreed++
                 if ($VerboseDiff) { Write-Host ("agree(parse) {0}" -f $rel) -ForegroundColor DarkGray }

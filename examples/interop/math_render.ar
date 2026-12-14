@@ -28,8 +28,8 @@ render("euler_identity",
        "e^{i\\pi} + 1 = 0")
 
 render("gaussian",
-       "f(x) = \\frac{1}{\\sigma\\sqrt{2\\pi}}\
-        \\exp\\!\\left(-\\frac{(x-\\mu)^2}{2\\sigma^2}\\right)")
+       "f(x) = \\frac{1}{\\sigma\\sqrt{2\\pi}}"
+       + " \\exp\\!\\left(-\\frac{(x-\\mu)^2}{2\\sigma^2}\\right)")
 
 render("gaussian_integral",
        "\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}")
@@ -47,8 +47,8 @@ render("stokes",
        "\\oint_{\\partial\\Omega} \\omega = \\int_{\\Omega} d\\omega")
 
 render("maxwell_em",
-       "\\nabla \\times \\mathbf{B} = \\mu_0 \\mathbf{J}\
-        + \\mu_0\\varepsilon_0 \\frac{\\partial \\mathbf{E}}{\\partial t}")
+       "\\nabla \\times \\mathbf{B} = \\mu_0 \\mathbf{J}"
+       + " + \\mu_0\\varepsilon_0 \\frac{\\partial \\mathbf{E}}{\\partial t}")
 
 render("schrodinger",
        "i\\hbar\\frac{\\partial}{\\partial t}\\Psi = \\hat{H}\\Psi")
