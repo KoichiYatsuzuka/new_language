@@ -264,6 +264,35 @@ impl TypeChecker {
         }
     }
 
+    /// 利用者のクラスのインスタンスの添字（`g[i]`）: `g.__getitem__(i)` の呼び出しとして、添字を仮引数で照らし（どの
+    /// オーバーロードにも合わなければ誤り）、戻り値の型を返す（open_bugs.md の #65）。`__getitem__` を持たない型・クラス
+    /// でない型は `None`（呼ぶ側が今までの規則で決める）。
+    /// ⚠ 以前は `Unresolved` に倒していたので、`let s: str = g[1]`（`-> int`）も添字の型違いも黙って通った。
+    /// ⚠ テンプレートの具体化（`Box[int]`）は単相化した具体クラスで引く（メソッド呼び出しと同じ）。
+    /// ⚠ Python のクラスは見ない（添字は CPython が決める・スライスの境界も型を問わない・`takes_foreign_slices`）。
+    pub(super) fn class_subscript(
+        &mut self,
+        obj_ty: &InferredType,
+        idx_ty: &InferredType,
+        index: &Expr,
+    ) -> Option<InferredType> {
+        let cls = match obj_ty {
+            InferredType::NamedInstance(c) => c.clone(),
+            InferredType::GenericInstance { .. } => self.registry.instance_class(&obj_ty.to_string()).cloned()?,
+            _ => return None,
+        };
+        if self.registry.is_cpython_class(&cls)
+            || !self.registry.class_methods(&cls).is_some_and(|m| m.contains_key("__getitem__"))
+        {
+            return None;
+        }
+        let args = [crate::ast::CallArg::Positional(index.clone())];
+        Some(
+            self.check_instance_method_call(&cls, "__getitem__", &[(None, idx_ty.clone())], &args)
+                .unwrap_or(InferredType::Unresolved),
+        )
+    }
+
     /// protocol の型の値の添字（`xs[0]`・`xs: Sequence[int]`）。`__getitem__` の要求で引数を検査して戻り値の型を返す。
     /// 要求に無ければ添字を取れない（`Sized` の値など）。
     pub(super) fn protocol_subscript(

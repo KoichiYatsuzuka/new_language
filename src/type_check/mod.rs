@@ -155,6 +155,10 @@ pub struct TypeChecker {
     /// `check_attr_assign` が立て、`infer_attr` が入口で取り去る。`__setattr__` を上書きした Python のクラスへの代入は
     /// 上書きが受けるので、宣言していない名前も書ける（読みは今までどおり宣言した名前だけ）。
     attr_is_assign_target: bool,
+    /// 次に推論する添字式（`g[i]`）が**代入の左辺**か（`g[i] = v`）。`check_attr_assign` が立て、`Expr::Subscript` の推論が
+    /// 入口で取り去る。左辺は読みではない（実行時は `__setitem__`）ので、利用者のクラスの `__getitem__` で照らさない
+    /// （open_bugs.md の #65）。
+    subscript_is_assign_target: bool,
     /// 検査中のモジュールの**最上位の束縛**（`names::collect_toplevel_bindings`・name_scope_plan.md の 1-3 / 1-4）。
     /// 末尾が今のモジュール（入口のファイルで始まり、`annotate_module_body` が import 先の分を積む）。
     module_toplevel: Vec<std::collections::HashSet<String>>,
@@ -399,6 +403,7 @@ impl TypeChecker {
             attr_is_callee: false,
             for_var_proof: Vec::new(),
             attr_is_assign_target: false,
+            subscript_is_assign_target: false,
             module_toplevel: vec![names::collect_toplevel_bindings(stmts)],
             ffi_unsupported: HashMap::new(),
             stmt_pos: None,

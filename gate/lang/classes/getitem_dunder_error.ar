@@ -1,0 +1,35 @@
+# getitem_dunder_error.ar — 利用者のクラスの `g[i]` の添字と結果の型は `__getitem__` で照らす（open_bugs.md の #65）
+#
+# 対になる正常系: getitem_dunder.ar
+#
+# ⚠ 以前は `g[i]` の型が分からない扱いで、結果の型違いも添字の型違いも黙って通り、実行時に `__getitem__` の中で落ちた。
+
+class Grid:
+    mut cells: list[int]
+
+    fn __getitem__(let self, let i: int) -> int:
+        return self.cells[i]
+
+class Table:
+    mut cells: list[int]
+
+    fn __getitem__(let self, let i: int) -> int:
+        return self.cells[i]
+
+    fn __getitem__(let self, let key: str) -> str:
+        return key
+
+class Box[T]:
+    mut item: T
+
+    fn __getitem__(let self, let i: int) -> T:
+        return self.item
+
+let g = Grid([1, 2, 3])
+let t = Table([1, 2, 3])
+let bx = Box[str]("s")
+let a: str = g[1]   # expect: static VarTypeMismatch
+let b = g["k"]   # expect: static CallArgTypeMismatch
+let c = t[1.5]   # expect: static NoOverloadForArgTypes
+let d: int = t["k"]   # expect: static VarTypeMismatch
+let e: int = bx[0]   # expect: static VarTypeMismatch

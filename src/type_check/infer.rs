@@ -640,6 +640,7 @@ impl TypeChecker {
                 }
             }
             Expr::Subscript { object, index, node_id } => {
+                let assign_target = std::mem::take(&mut self.subscript_is_assign_target);
                 let obj_ty = self.infer(object);
                 if self.check_not_optional(object, &obj_ty, "subscript") {
                     return InferredType::Unresolved;
@@ -655,6 +656,14 @@ impl TypeChecker {
                 // CPython の物の添字に Arrow の list などをキャストせずに使わない（`df[["a", "b"]]`・D-12・2-11）
                 if self.is_python_value(&obj_ty) {
                     self.check_no_arrow_collection_to_python(&idx_ty, format!("subscript of `{obj_ty}`"));
+                }
+                // 利用者のクラスの添字（`g[i]`）は `g.__getitem__(i)` の呼び出し: 添字を仮引数で照らし、戻り値の型を返す
+                // （open_bugs.md の #65・スライスの添字も同じ）。代入の左辺（`g[i] = v`・実行時は `__setitem__`）は照らさない。
+                if !assign_target {
+                    if let Some(result) = self.class_subscript(&obj_ty, &idx_ty, index) {
+                        self.annotations.set_resolved(*node_id, result.clone());
+                        return result;
+                    }
                 }
                 // ⚠⚠ **スライス添字は要素ではなく「同じ種類の容器」を返す**（タスク 5.2b）。
                 //    以前は添字がスライスでも要素型を返していたので

@@ -1,0 +1,22 @@
+# getitem_dunder.ar — クラスに `__getitem__` を書くと `obj[i]` で呼べる
+#
+# `obj[i]` は `obj.__getitem__(i)` の呼び出しで、型検査は添字を仮引数の型と照らし、結果に戻り値の型を付ける。
+# オーバーロードがあれば、添字の型で選ぶ。
+
+class Matrix:
+    mut rows: list[list[float]]
+
+    fn __getitem__(let self, let i: int) -> list[float]:
+        return self.rows[i]
+
+    fn __getitem__(let self, let name: str) -> float:
+        if name == "trace":
+            return self.rows[0][0] + self.rows[1][1]
+        return 0.0
+
+let m = Matrix([[1.0, 2.0], [3.0, 4.0]])
+let row: list[float] = m[1]       # int の添字 → list[float]
+print(row)                        # [3.0, 4.0]
+let tr: float = m["trace"]        # str の添字 → float
+print(tr)                         # 5.0
+print(m[0][1] * 10.0)             # 20.0
