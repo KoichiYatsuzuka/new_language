@@ -8,7 +8,7 @@ class V:
         ...
     fn only_y(self) -> float:
         ...
-    fn __init__(mut self, x: float, y: float, k: int) -> None:
+    fn __init__(mut self, mut x: float, mut y: float, mut k: int) -> None:
         ...
 
 
@@ -21,7 +21,7 @@ class Widths:
     mut f: float
     fn total(self) -> float:
         ...
-    fn __init__(mut self, a: int8, b: uint8, c: int32, d: uint32, e: float32, f: float) -> None:
+    fn __init__(mut self, mut a: int8, mut b: uint8, mut c: int32, mut d: uint32, mut e: float32, mut f: float) -> None:
         ...
 
 
@@ -33,7 +33,7 @@ private:
 public:
     fn peek(self) -> int:
         ...
-    fn __init__(mut self, shown: int, hidden: int) -> None:
+    fn __init__(mut self, mut shown: int, mut hidden: int) -> None:
         ...
 
 
@@ -42,7 +42,7 @@ class Mixed:
     mut w: float
     fn weight(self) -> float:
         ...
-    fn __init__(mut self, name: str, w: float) -> None:
+    fn __init__(mut self, mut name: str, mut w: float) -> None:
         ...
 
 
@@ -51,7 +51,7 @@ class Late:
     mut y: float
     fn __init__(mut self, v: float) -> None:
         ...
-    fn __init__(mut self, x: float, y: float) -> None:
+    fn __init__(mut self, mut x: float, mut y: float) -> None:
         ...
 
 

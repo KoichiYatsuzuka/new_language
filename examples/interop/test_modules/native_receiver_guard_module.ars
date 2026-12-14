@@ -5,7 +5,7 @@ class Vec2:
         ...
     fn dot(self, o: Vec2) -> int:
         ...
-    fn __init__(mut self, x: int, y: int) -> None:
+    fn __init__(mut self, mut x: int, mut y: int) -> None:
         ...
 
 
@@ -21,7 +21,7 @@ class Body:
         ...
     gen coords(self) -> int:
         ...
-    fn __init__(mut self, pos: Vec2, vel: Vec2, tag: str) -> None:
+    fn __init__(mut self, mut pos: Vec2, mut vel: Vec2, mut tag: str) -> None:
         ...
 
 
@@ -50,7 +50,7 @@ class Cat(Named):
     mut lives: int
     fn greet(self) -> str:
         ...
-    fn __init__(mut self, name: str, lives: int) -> None:
+    fn __init__(mut self, mut name: str, mut lives: int) -> None:
         ...
 
 
@@ -58,7 +58,7 @@ class Dog(Named):
     mut barks: int
     fn greet(self) -> str:
         ...
-    fn __init__(mut self, name: str, barks: int) -> None:
+    fn __init__(mut self, mut name: str, mut barks: int) -> None:
         ...
 
 

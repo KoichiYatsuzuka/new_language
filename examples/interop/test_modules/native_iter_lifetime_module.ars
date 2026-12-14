@@ -1,7 +1,7 @@
 class Item:
     mut tag: str
     mut vals: list[int]
-    fn __init__(mut self, tag: str, vals: list[int]) -> None:
+    fn __init__(mut self, mut tag: str, mut vals: list[int]) -> None:
         ...
 
 

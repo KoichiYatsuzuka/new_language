@@ -2,7 +2,7 @@ class Mark:
     mut n: int
     fn __freeze__(mut self) -> None:
         ...
-    fn __init__(mut self, n: int) -> None:
+    fn __init__(mut self, mut n: int) -> None:
         ...
 
 

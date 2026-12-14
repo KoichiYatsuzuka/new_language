@@ -3,7 +3,7 @@ class Tally:
     mut n: int
     fn add(mut self, k: int) -> None:
         ...
-    fn __init__(mut self, n: int) -> None:
+    fn __init__(mut self, mut n: int) -> None:
         ...
 
 
@@ -19,7 +19,7 @@ class Pet(Named):
     mut age: int
     fn rename(mut self, n: str) -> None:
         ...
-    fn __init__(mut self, name: str, visits: int, age: int) -> None:
+    fn __init__(mut self, mut name: str, mut visits: int, mut age: int) -> None:
         ...
 
 

@@ -4,14 +4,14 @@ trait HasX:
 
 class A(HasX):
     mut pad: str
-    fn __init__(mut self, x: int, pad: str) -> None:
+    fn __init__(mut self, mut x: int, mut pad: str) -> None:
         ...
 
 
 class B(HasX):
     mut a: int
     mut b: int
-    fn __init__(mut self, x: int, a: int, b: int) -> None:
+    fn __init__(mut self, mut x: int, mut a: int, mut b: int) -> None:
         ...
 
 
@@ -20,7 +20,7 @@ class Tally:
     mut n: int
     fn add(mut self, k: int) -> None:
         ...
-    fn __init__(mut self, n: int) -> None:
+    fn __init__(mut self, mut n: int) -> None:
         ...
 
 

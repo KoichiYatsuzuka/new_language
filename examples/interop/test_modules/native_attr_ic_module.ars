@@ -4,21 +4,21 @@ trait HasX:
 
 class A(HasX):
     mut pad: str
-    fn __init__(mut self, x: int, pad: str) -> None:
+    fn __init__(mut self, mut x: int, mut pad: str) -> None:
         ...
 
 
 class B(HasX):
     mut a: int
     mut b: int
-    fn __init__(mut self, x: int, a: int, b: int) -> None:
+    fn __init__(mut self, mut x: int, mut a: int, mut b: int) -> None:
         ...
 
 
 class Meter:
     mut n: int
     mut f: float
-    fn __init__(mut self, n: int, f: float) -> None:
+    fn __init__(mut self, mut n: int, mut f: float) -> None:
         ...
 
 

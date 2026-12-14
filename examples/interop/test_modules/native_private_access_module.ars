@@ -12,7 +12,7 @@ private:
     fn bump_level(mut self) -> None:
         ...
 public:
-    fn __init__(mut self, secret: int, level: int, opened: int) -> None:
+    fn __init__(mut self, mut secret: int, mut level: int, mut opened: int) -> None:
         ...
 
 

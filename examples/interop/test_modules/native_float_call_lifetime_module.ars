@@ -2,7 +2,7 @@ class Vec3:
     mut x: float
     mut y: float
     mut z: float
-    fn __init__(mut self, x: float, y: float, z: float) -> None:
+    fn __init__(mut self, mut x: float, mut y: float, mut z: float) -> None:
         ...
 
 

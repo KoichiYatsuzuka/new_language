@@ -1,6 +1,6 @@
 class Box:
     mut xs: list[int]
-    fn __init__(mut self, xs: list[int]) -> None:
+    fn __init__(mut self, mut xs: list[int]) -> None:
         ...
 
 
@@ -10,7 +10,7 @@ private:
 public:
     fn get(self) -> int:
         ...
-    fn __init__(mut self, pin: int) -> None:
+    fn __init__(mut self, mut pin: int) -> None:
         ...
 
 
@@ -18,14 +18,14 @@ class Tagged:
     mut tag: int
     fn __copy__(self) -> Tagged:
         ...
-    fn __init__(mut self, tag: int) -> None:
+    fn __init__(mut self, mut tag: int) -> None:
         ...
 
 
 class Pair:
     mut a: Tagged
     mut b: Tagged
-    fn __init__(mut self, a: Tagged, b: Tagged) -> None:
+    fn __init__(mut self, mut a: Tagged, mut b: Tagged) -> None:
         ...
 
 
