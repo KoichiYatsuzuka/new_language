@@ -260,7 +260,7 @@ impl AsyncManagerData {
                 // precise-field capture would otherwise bypass our unsafe impl Send).
                 let body = body;
                 let env = env;
-                let result = run_task(body.0, env.0, abort);
+                let result = guard_task(move || run_task(body.0, env.0, abort));
                 let _ = tx.send(result);
             });
 
@@ -298,7 +298,7 @@ impl AsyncManagerData {
                     i += 1;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    // thread panicked without sending — record as error
+                    // 送らずに終わった（本体の外での panic。本体の panic は `guard_task` が誤りにして送る）
                     let idx = self.running[i].task_idx;
                     self.progress[idx] = AsyncStatus::Done;
                     self.error_list[idx] = Some("AsyncError: thread panicked".to_string());
@@ -343,6 +343,28 @@ impl AsyncManagerData {
 // ---------------------------------------------------------------------------
 // Thread body
 // ---------------------------------------------------------------------------
+
+/// タスクの本体 `f` を走らせ、本体の中の panic をタスクの誤り（`error_list` の文字列）にする（open_bugs.md #54）。
+/// 以前は panic でスレッドが送らずに終わり、受け手は「`AsyncError: thread panicked`」とだけ記録して、何で止まったか
+/// （`already borrowed` など）が誤りに残らなかった。panic の文はこれまでどおり標準エラーにも出る（panic の既定の出力）。
+/// ⚠ タスクのインタープリターは本体と一緒に捨てる（panic の後の状態を使わない）ので、捕まえて続けても壊れた状態は残らない。
+fn guard_task(f: impl FnOnce() -> ThreadResult) -> ThreadResult {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|payload| ThreadResult {
+        value: None,
+        error: Some(format!("AsyncError: thread panicked: {}", panic_text(payload.as_ref()))),
+    })
+}
+
+/// panic の値の文（`panic!("..")` の `&str` / `String`）。ほかの型は型が分からないとだけ書く。
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "(a panic value that is not a string)".to_string()
+    }
+}
 
 /// スレッド内でタスク本体を実行し、結果またはエラーを `ThreadResult` として返す。
 fn run_task(
@@ -566,3 +588,25 @@ fn capture_vars(interp: &Interpreter, cur_globals: &[(String, Value, bool)]) -> 
 // ---------------------------------------------------------------------------
 // Implemented as an inherent method on Value in interpreter.rs (see below).
 // This module just re-exports the capture helper.
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+
+    // open_bugs.md #54: タスクの本体の panic は、文を持った誤りになる（結果は無い）
+    #[test]
+    fn a_panic_in_a_task_becomes_its_error() {
+        let r = std::thread::spawn(|| guard_task(|| panic!("already borrowed: the collection is being read or written")))
+            .join()
+            .expect("guard_task は panic を外へ出さない");
+        assert!(r.value.is_none());
+        assert_eq!(
+            r.error.as_deref(),
+            Some("AsyncError: thread panicked: already borrowed: the collection is being read or written")
+        );
+        let r = std::thread::spawn(|| guard_task(|| panic!("{} items", 3))).join().unwrap();
+        assert_eq!(r.error.as_deref(), Some("AsyncError: thread panicked: 3 items"));
+        let r = guard_task(|| ThreadResult { value: Some(Value::Int(1)), error: None });
+        assert!(matches!(r.value, Some(Value::Int(1))) && r.error.is_none());
+    }
+}

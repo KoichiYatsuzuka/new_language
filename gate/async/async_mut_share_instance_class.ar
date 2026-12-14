@@ -38,6 +38,9 @@ fn use_shared(mut p: Person, let n: int) -> int:
 
 mut person = Person("eve", ["ab", "cde"])
 mut people: list[Person] = [Person("x", ["1", "22"]), Person("yy", ["333", "4"])]
+# 4 つ目のタスクだけが書く、共有中の list（⚠ 以前は `people` へ足していて、3 つ目のタスクの `people[0]` の読みと重なる
+# データ競合だった〔7-20 の仕様どおり守られない〕。まれに `already borrowed` の panic で 4 つ目の結果が無かった・open_bugs.md #54）
+mut made: list[Person] = []
 
 let REPS = 5000
 
@@ -54,7 +57,7 @@ mng <- async->int:
     # タスクが作ったインスタンスを共有中の list へ入れる（呼び出し元が後で読む）
     mut k = 0
     while k < 100:
-        people.append(Person("t" + str(k), ["a", "b"]))
+        made.append(Person("t" + str(k), ["a", "b"]))
         k += 1
     block_return use_shared(person, REPS)
 
@@ -74,10 +77,11 @@ check_eq(mng.error_list, [None, None, None, None], "task errors")
 
 # 元の値が壊れていないこと・タスクが作ったインスタンスのメソッドを呼べること
 check_eq(person.label(), "eve!", "person intact")
-check_eq(len(people), 102, "people length")
-check_eq(people[101].label(), "t99!", "an instance made by a task")
-check_eq(people[101] is Person, True, "same class across threads")
-let copied = people[50]
+check_eq(len(people), 2, "people length")
+check_eq(len(made), 100, "made length")
+check_eq(made[99].label(), "t99!", "an instance made by a task")
+check_eq(made[99] is Person, True, "same class across threads")
+let copied = made[48]
 check_eq(copied.label(), "t48!", "a let copy of a task's instance")
 
 emit([str("done")])
