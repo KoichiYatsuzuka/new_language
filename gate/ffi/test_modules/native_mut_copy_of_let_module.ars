@@ -1,0 +1,30 @@
+class P:
+    mut x: int
+    fn __init__(mut self, mut x: int) -> None:
+        ...
+
+
+class Q:
+    mut p: P
+    let k: int
+    fn __init__(mut self, mut p: P, k: int) -> None:
+        ...
+
+
+fn from_let() -> list[int]:
+    ...
+
+fn ret_let() -> P:
+    ...
+
+fn from_ret() -> int:
+    ...
+
+fn nested() -> list[int]:
+    ...
+
+fn in_list() -> list[int]:
+    ...
+
+fn frozen() -> list[int]:
+    ...

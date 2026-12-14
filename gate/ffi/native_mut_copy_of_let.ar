@@ -1,0 +1,11 @@
+# native_mut_copy_of_let.ar — コンパイル済みのモジュールの中の `let` の値の `mut` の写し（open_bugs.md #51）
+#
+# モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。VM の道は gate/lang/variables/mut_copy_of_let.ar が確かめる。
+import test_modules.native_mut_copy_of_let_module as m
+from ..lib.check import check_eq
+
+check_eq(m.from_let(), [2, 7], "a mut copy of a let instance")
+check_eq(m.from_ret(), 8, "the result of a function that returns a let value")
+check_eq(m.nested(), [1, 9, 5], "a nested instance")
+check_eq(m.in_list(), [1, 10, 2, 3], "elements of a let list")
+check_eq(m.frozen(), [4, 11], "a mut copy of a frozen instance")

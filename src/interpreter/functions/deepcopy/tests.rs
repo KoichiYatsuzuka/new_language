@@ -76,7 +76,7 @@ fn shared_values_are_found_everywhere() {
 fn the_walk_reports_instances() {
     let walk = |v: &Value| {
         let mut has_instance = false;
-        assert!(Interpreter::walk_unshared::<true>(v, 1, &mut has_instance), "{v:?}");
+        assert!(Interpreter::walk_unshared::<true>(v, 1, &mut has_instance, &mut false), "{v:?}");
         has_instance
     };
     for v in containers(&|| instance(1)) {
@@ -96,7 +96,7 @@ fn python_objects_are_found_in_containers_but_not_in_fields() {
     let src = "import[py] py_calculator as calc\nmut c = calc.make_container([1] => py_list[int])\n";
     let py = crate::interpreter::tests::run_py_get(src, "c");
     assert!(matches!(py, Value::PyObject(_)));
-    let walk = |v: &Value| Interpreter::walk_unshared::<true>(v, 1, &mut false);
+    let walk = |v: &Value| Interpreter::walk_unshared::<true>(v, 1, &mut false, &mut false);
     for v in containers(&|| py.clone()) {
         assert!(!walk(&v) && Interpreter::contains_python_object(&v), "{v:?}");
         assert!(Interpreter::is_unshared(&v, 1), "{v:?}");

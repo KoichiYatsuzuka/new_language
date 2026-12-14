@@ -184,16 +184,22 @@ impl Interpreter {
             }
         }
         if let Some(h) = held {
-            let mut has_instance = false;
+            let (mut has_instance, mut has_frozen) = (false, false);
             let unshared = match mode {
-                BindCopy::CopyFreeze => Self::walk_unshared::<true>(&value, 1 + h, &mut has_instance),
-                BindCopy::DeepCopy => Self::walk_unshared::<false>(&value, 1 + h, &mut has_instance),
+                BindCopy::CopyFreeze => Self::walk_unshared::<true>(&value, 1 + h, &mut has_instance, &mut has_frozen),
+                BindCopy::DeepCopy => Self::walk_unshared::<false>(&value, 1 + h, &mut has_instance, &mut has_frozen),
             };
             if unshared {
                 crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Bind, &value, true);
                 // `fixed_list` のフリーズは、インスタンスを含まなくても使っていない確保を切り詰める
                 if mode == BindCopy::CopyFreeze && (has_instance || matches!(value, Value::FrozenList { .. })) {
                     self.freeze_value_in_place(&value)?;
+                }
+                // `mut` は不変の印を外す（open_bugs.md #51・利用者の決定 2026-12-15: `copy()` と同じ）。`let` の関数が返した
+                // 凍らせた値（`return p`）は誰とも共有していなくても印を持つ。凍らせたものを見たときだけ（作りたての
+                // `mut v = V(..)` の道を重くしない）
+                if mode == BindCopy::DeepCopy && has_frozen {
+                    Self::unfreeze_in_place(&value);
                 }
                 return Ok(value);
             }
@@ -205,7 +211,13 @@ impl Interpreter {
             return Err(IMMUTABLE_PYTHON_OBJECT.to_string());
         }
         crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Bind, &value, false);
-        let copied = Self::deep_copy_value(value);
+        // `mut x = e` の写しは書ける（不変の印を外す・`copy()` と同じ `deep_copy_unfrozen`・open_bugs.md #51・利用者の決定
+        // 2026-12-15）。以前は `deep_copy_value` が `let` の値の印まで写し、`mut r = q` の `r.x = ..` が `cannot assign to
+        // immutable field` になった
+        let copied = match mode {
+            BindCopy::DeepCopy => Self::deep_copy_unfrozen(value),
+            BindCopy::CopyFreeze => Self::deep_copy_value(value),
+        };
         if mode == BindCopy::CopyFreeze {
             self.freeze_value_in_place(&copied)?;
         }
@@ -232,6 +244,10 @@ impl Interpreter {
                 }
                 if freezes {
                     Self::freeze_instance(rc);
+                } else if rc.borrow().flags() & crate::interpreter::value::INST_IMMUTABLE != 0 {
+                    // `mut` は不変の印を外す（`bind_copy_held` と同じ・open_bugs.md #51）。作りたての値（生成の結果）は印を
+                    // 持たないので、印のあるとき（`let` の値を返した関数の結果）だけ外す（`mut v = V(..)` の道を重くしない）
+                    Self::unfreeze_in_place(value);
                 }
             }
             Value::List(rc) => {

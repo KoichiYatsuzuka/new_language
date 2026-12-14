@@ -1,0 +1,17 @@
+# mut_copy_of_let.ar — `let` の値を `mut` の変数へ写すと、写しは書ける
+#
+# `mut x = <let の値>` は深いコピーで、写しは不変の印を持たない（`copy()` と同じ）。元の `let` の値は変わらない。
+
+class P:
+    mut x: float
+
+let q = P(2.0)
+mut r = q
+r.x = 7.0
+print(q.x, r.x)      # 2.0 7.0
+
+mut f = P(4.0)
+freeze f             # f は以後 let と同じ
+mut g = f
+g.x = 11.0
+print(f.x, g.x)      # 4.0 11.0

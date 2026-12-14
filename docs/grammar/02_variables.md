@@ -301,11 +301,11 @@ print(n2.name)           # hello_copy
 |---|---|
 | `let x = <let の値>` | 写さない（共有） |
 | `let x = <mut の値・式>` | 深く写して不変にする |
-| `mut x = <値>` | 深く写す |
+| `mut x = <値>` | 深く写す。写しは書ける（`let` / 凍らせた値から写しても不変の印を外す・`copy()` と同じ・open_bugs.md #51） |
 | `let` の仮引数へ `let` の値 | 写さない（共有） |
 | `let` の仮引数へ `mut` の値 | `copy()` と同じ規則で写す（`__copy__` があれば呼ぶ） |
 | `mut` の仮引数へ `mut` の値 | 写さない（共有。関数の中の書き換えが呼び出し元に届く） |
-| `mut` の仮引数へ `let` の値 | 静的な誤り `CallMutParamWithImmutableArg` |
+| `mut` の仮引数へ `let` の値 | 静的な誤り `CallMutParamWithImmutableArg`。ただしクラスの生成（`__init__`）は写してから渡す（`__copy__` があれば呼ぶ・open_bugs.md #70） |
 | 格納（フィールド・`append`・`xs[i] = v`・dict・set） | 写す |
 | 数・文字列・`bool` / `None` | 値なので、写すかどうかで違いは出ない |
 

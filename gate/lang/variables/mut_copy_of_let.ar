@@ -1,0 +1,70 @@
+# mut_copy_of_let.ar — `let` / 凍らせた値を `mut` の変数へ写すと、写しは書ける（open_bugs.md #51）
+#
+# 利用者の決定（2026-12-15）: `mut x = <let の値>` の写しは不変の印を外す（`copy()` と同じ）。元の `let` の値は変わらない。
+# 以前は写しにも印が残り、`r.x = ..` が `cannot assign to immutable field`、`mut self` のメソッドが
+# `cannot call mutable method .. on immutable instance` になった。コンパイル済みは native_mut_copy_of_let.ar。
+from ...lib.check import check_eq
+
+class P:
+    mut x: float
+
+    fn bump(mut self) -> None:
+        self.x = self.x + 1.0
+
+class Q:
+    mut p: P
+    let k: int
+
+# `let` の名前から
+let q = P(2.0)
+mut r = q
+r.x = 7.0
+r.bump()
+check_eq([q.x, r.x], [2.0, 8.0], "a mut copy of a let instance")
+
+# 凍らせた値から
+mut f = P(4.0)
+freeze f
+mut g = f
+g.x = 11.0
+check_eq([f.x, g.x], [4.0, 11.0], "a mut copy of a frozen instance")
+
+# 入れ子のインスタンス（`let` のフィールドは `let` のまま）
+let a = Q(P(1.0), 5)
+mut b = a
+b.p.x = 9.0
+check_eq([a.p.x, b.p.x, b.k], [1.0, 9.0, 5], "a nested instance")
+
+# リストの要素・連結の結果
+let xs = [P(1.0), P(2.0)]
+mut ys = xs
+ys[0].x = 10.0
+ys.append(P(3.0))
+check_eq([xs[0].x, ys[0].x, len(xs), len(ys)], [1.0, 10.0, 2, 3], "elements of a let list")
+let lit = [P(10.0)]
+mut ps = [P(0.0)] + lit
+ps[1].bump()
+check_eq([lit[0].x, ps[1].x], [10.0, 11.0], "elements of a concatenation with a let list")
+
+# `let` の値を返す関数の結果（誰とも共有していないが、印を持って返る）
+fn ret_let() -> P:
+    let p = P(3.0)
+    return p
+
+mut rr = ret_let()
+rr.x = 8.0
+check_eq(rr.x, 8.0, "the result of a function that returns a let value")
+
+# `for mut` は要素の写し（`mut q = elem` と同じ）
+for mut e in xs:
+    e.x = 0.0
+check_eq([x.x for x in xs], [1.0, 2.0], "for mut binds writable copies")
+
+# 関数の中でも同じ
+fn in_function() -> list[float]:
+    let lq = P(1.0)
+    mut lr = lq
+    lr.bump()
+    return [lq.x, lr.x]
+
+check_eq(in_function(), [1.0, 2.0], "inside a function")

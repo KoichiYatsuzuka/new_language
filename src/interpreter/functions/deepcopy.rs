@@ -118,21 +118,27 @@ impl Interpreter {
     /// 辞書〔キーと値〕・リスト・集合・frozenset・タプル）だけを数え、作り直さずに共有するもの（数値・文字列・関数など）は見ない。
     /// ⚠ 借りられない値（`RefCell` が書き込み中）は「共有している」とみなす。
     pub(crate) fn is_unshared(val: &Value, outer: usize) -> bool {
-        Self::walk_unshared::<false>(val, outer, &mut false)
+        Self::walk_unshared::<false>(val, outer, &mut false, &mut false)
     }
 
     /// [`Self::is_unshared`] の本体。1 度の走査で、束縛（`bind_copy_held`）が要る 3 つを一緒に決める（speed_plan.md 3-3）:
     /// 共有していないか（戻り値）・インスタンスを含むか（`has_instance` に真を書く。含まなければフリーズは何もしない）・
     /// `NO_PYTHON` なら、CPython の物があれば偽（どこまで見るかは `contains_python_object` と同じ: コレクションの中は見るが、
     /// インスタンスの欄の中は見ない）。
-    /// ⚠ 偽を返したとき、`has_instance` は途中までの値（使わない）。
-    pub(crate) fn walk_unshared<const NO_PYTHON: bool>(val: &Value, outer: usize, has_instance: &mut bool) -> bool {
+    /// 凍らせたインスタンス（不変の印）を見たら `has_frozen` に真を書く（`mut` の束縛が印を外すかを決める・open_bugs.md #51）。
+    /// ⚠ 偽を返したとき、`has_instance` / `has_frozen` は途中までの値（使わない）。
+    pub(crate) fn walk_unshared<const NO_PYTHON: bool>(
+        val: &Value,
+        outer: usize,
+        has_instance: &mut bool,
+        has_frozen: &mut bool,
+    ) -> bool {
         // 要素は、下の腕のある種類だけ呼び直す（ほかは下の腕と同じ。⚠ 要素ごとに呼び直すと、`let ys = xs[2:6]` の
         // 束縛の 1 割近くがここだった・speed_plan.md 2-33）
         let mut elem = |v: &Value| match v {
             v if Self::is_plain_scalar(v) => true,
             Value::Instance(_) | Value::List(_) | Value::Set(_) | Value::FrozenSet(_) | Value::Tuple(_) | Value::Dict(_)
-            | Value::FrozenList { .. } => Self::walk_unshared::<NO_PYTHON>(v, 1, has_instance),
+            | Value::FrozenList { .. } => Self::walk_unshared::<NO_PYTHON>(v, 1, has_instance, has_frozen),
             Value::PyObject(_) => !NO_PYTHON,
             _ => true,
         };
@@ -141,8 +147,11 @@ impl Interpreter {
                 *has_instance = true;
                 rc.strong_count() <= outer
                     && rc.try_borrow().is_ok_and(|inst| {
+                        if inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0 {
+                            *has_frozen = true;
+                        }
                         inst.held_values().all(|v| {
-                            Self::is_plain_scalar(&v) || Self::walk_unshared::<false>(&v, 1, &mut false)
+                            Self::is_plain_scalar(&v) || Self::walk_unshared::<false>(&v, 1, &mut false, has_frozen)
                         })
                     })
             }
@@ -183,8 +192,12 @@ impl Interpreter {
                 let class = inst.class().clone();
                 // フリーズを解除した新鮮なコピー: INST_IMMUTABLE を除いた既存フラグを継承し、フィールドの可変の印をクラスの
                 // 宣言から戻す（raw クラスの可変性は field_mutability_vec + フラグで表すので、フラグを下ろすだけで戻る）
-                let mut new_inst = InstanceData::copy_mapped(&inst, class, |v| Self::deep_copy_unfrozen(v.clone()));
-                new_inst.unfreeze_fields();
+                let mut new_inst = InstanceData::copy_mapped(&inst, class, Self::deep_copy_unfrozen_elem);
+                // 凍らせていない値の欄の可変の印はクラスの宣言どおり（凍らせると必ず不変の印が立つ・`freeze_fields`）なので、
+                // 戻すのは凍らせた値だけ（`mut w = <mut の値>` の写しを重くしない・open_bugs.md #51）
+                if inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0 {
+                    new_inst.unfreeze_fields();
+                }
                 Value::Instance(InstRef::new(new_inst))
             }
             Value::Dict(d) => {
@@ -192,7 +205,7 @@ impl Interpreter {
                 Value::Dict(crate::interpreter::DictRef::new(new_dict))
             }
             Value::List(items) => {
-                Value::List(crate::interpreter::ListRef::from_data(items.borrow().map_copy(Self::deep_copy_unfrozen)))
+                Value::List(crate::interpreter::ListRef::from_data(items.borrow().map_copy(|v| Self::deep_copy_unfrozen_elem(&v))))
             }
             // ⚠ `deep_copy_value` と**同じ理由**で `Set` / `Tuple` も複製する（B9）。
             //   片方だけ直すと「`copy()` では独立するのに `let` 束縛では共有される」
@@ -212,6 +225,13 @@ impl Interpreter {
             Value::FrozenList { state, layout } => Self::copy_fixed_list(&state, layout),
             other => other,
         }
+    }
+
+    /// 容器の要素の [`Self::deep_copy_unfrozen`]。数・文字列はその場で写す（[`Self::deep_copy_elem`] と同じ近道。`mut x = <let の値>`
+    /// の写しが通る・open_bugs.md #51）。
+    #[inline]
+    fn deep_copy_unfrozen_elem(v: &Value) -> Value {
+        if Self::is_plain_scalar(v) { v.clone() } else { Self::deep_copy_unfrozen(v.clone()) }
     }
 
     /// 2 つの値が同じ実体（同じ `Rc`）か。[`Self::deep_copy_value`] が作り直す種類（インスタンス・リスト・集合・辞書・

@@ -1,6 +1,6 @@
 # let_frozenset.ar — frozenset の束縛も、ほかの容器と同じく要素のインスタンスを写す（open_bugs.md の #19）
 # 以前は frozenset だけ「共有していない」とみなして写さなかったので、`let g = fs` が `mut` の元の要素まで不変にした。
-from ...lib.check import check, check_eq
+from ...lib.check import check_eq
 
 class P:
     mut x: int
@@ -34,14 +34,12 @@ fn sources() -> None:
 # 作りたての frozenset は写さずに不変にしてよい（元を指す者がいない）
 fn fresh() -> None:
     let g = frozenset([P(1)])
-    mut raised = False
+    # `for mut q` は要素の写しを束縛する（`mut q = elem` と同じ）。写しは書け（不変の印を外す・open_bugs.md #51）、`let` の
+    # frozenset の要素は変わらない
     for mut q in g:
-        try:
-            q.x = 3
-        except TypeError as err:
-            raised = True
-            check_eq(str(err), "cannot assign to immutable field 'x'", "the message")
-    check(raised, "an element of a let frozenset stays immutable")
+        q.x = 3
+        check_eq(q.x, 3, "the mut copy of an element is writable")
+    check_eq([q.x for q in g], [1], "an element of a let frozenset stays as it was")
     mut f = frozenset([1, 2])
     let e = f
     check_eq([len(e), len(f), e == f], [2, 2, True], "numbers")

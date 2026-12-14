@@ -1,0 +1,44 @@
+# native_mut_copy_of_let_module.ar — native_mut_copy_of_let.ar が読むモジュール（コンパイル済み・gate/arc_modules.txt）
+# `let` / 凍らせた値の `mut` の写しは書ける（open_bugs.md #51）。
+
+class P:
+    mut x: int
+
+class Q:
+    mut p: P
+    let k: int
+
+fn from_let() -> list[int]:
+    let q = P(2)
+    mut r = q
+    r.x = 7
+    return [q.x, r.x]
+
+fn ret_let() -> P:
+    let p = P(3)
+    return p
+
+fn from_ret() -> int:
+    mut r = ret_let()
+    r.x = 8
+    return r.x
+
+fn nested() -> list[int]:
+    let a = Q(P(1), 5)
+    mut b = a
+    b.p.x = 9
+    return [a.p.x, b.p.x, b.k]
+
+fn in_list() -> list[int]:
+    let xs = [P(1), P(2)]
+    mut ys = xs
+    ys[0].x = 10
+    ys.append(P(3))
+    return [xs[0].x, ys[0].x, len(xs), len(ys)]
+
+fn frozen() -> list[int]:
+    mut f = P(4)
+    freeze f
+    mut g = f
+    g.x = 11
+    return [f.x, g.x]
