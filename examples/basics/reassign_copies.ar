@@ -1,0 +1,24 @@
+# reassign_copies.ar — 再代入も値を写す
+#
+# `mut` の変数への再代入（`x = y`・`x += ys`）は、`mut x = y` と同じく値を深く写す。Python と違い、
+# 代入した後の 2 つの名前は同じ物を指さない。`let` の値を代入しても、写しは書ける。
+
+class V:
+    mut n: int
+
+mut a = V(1)
+mut b = V(2)
+b = a
+b.n = 10
+print(a.n, b.n)          # 1 10
+
+let fr = V(3)
+b = fr
+b.n = 20
+print(fr.n, b.n)         # 3 20
+
+mut xs = [V(4)]
+mut ys: list[V] = []
+ys += xs
+ys[0].n = 30
+print(xs[0].n, ys[0].n)  # 4 30

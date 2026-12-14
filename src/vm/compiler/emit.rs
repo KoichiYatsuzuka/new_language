@@ -283,6 +283,21 @@ impl Compiler {
         out
     }
 
+    /// 式の値が、写しても同じ値（数・真偽値・`None`・文字列・bytes）と静的に分かるか。再代入（`x = e`）がこの値なら写しの命令を出さない
+    /// （open_bugs.md #75）。⚠ 外れても写しの命令が実行時に数・文字列を見てそのまま置くので、結果は変わらない（速さだけ）。
+    pub(super) fn static_plain(&self, e: &Expr) -> bool {
+        use crate::type_check::InferredType as T;
+        match e {
+            Expr::Int(_) | Expr::Float(_) | Expr::Str(_) | Expr::Bool(_) | Expr::None => true,
+            e if self.static_str(e) => true,
+            e => e
+                .node_id()
+                .filter(|n| *n != 0)
+                .and_then(|n| self.annotations.resolved_type(n))
+                .is_some_and(|t| matches!(t, T::Int | T::UInt | T::Float | T::Bool | T::None | T::Str | T::Bytes)),
+        }
+    }
+
     /// 式の静的な型が `str` か（文字列のリテラル・型検査が `str` を焼いた式・その連結）。
     pub(super) fn static_str(&self, e: &Expr) -> bool {
         match e {
@@ -834,10 +849,16 @@ impl Compiler {
 
     /// `LoadGlobal` を index キャッシュ付きで emit する（#11）。name プールとキャッシュ枠を確保。
     pub(super) fn emit_load_global(&mut self, name: &str) {
+        let op = self.load_global_op(name);
+        self.emit(op);
+    }
+
+    /// `LoadGlobal`（読みのキャッシュを 1 つ足す）を作る（出さない）。
+    pub(super) fn load_global_op(&mut self, name: &str) -> Op {
         let ni = self.add_name(name);
         let ci = self.chunk.global_caches.len() as u32;
         self.chunk.global_caches.push(crate::ast::SlotCache::default());
-        self.emit(Op::LoadGlobal(ni, ci));
+        Op::LoadGlobal(ni, ci)
     }
 
     /// **被呼び出し側（callee / 演算対象）の自由な名前**をスタックへ積む。

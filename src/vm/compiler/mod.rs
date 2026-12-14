@@ -648,6 +648,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             // `ResultInner` の `bool` は取り出す側（`Ok` / `Err`）＝ slot でも cell でもない
             | Op::ResultInner(_)
             | Op::UIntToInt
+            | Op::CopyForAssign
             => ([None, None], [None, None]),
         }
 }

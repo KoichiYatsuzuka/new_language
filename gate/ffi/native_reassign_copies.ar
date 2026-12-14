@@ -1,0 +1,17 @@
+# native_reassign_copies.ar — コンパイル済みのモジュールの中の再代入も値を写す（open_bugs.md #75）
+#
+# モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。VM の道は gate/lang/variables/reassign_copies.ar が確かめる。
+import test_modules.native_reassign_copies_module as m
+from ..lib.check import check_eq
+
+mut a = m.V(1)
+mut b = m.V(2)
+check_eq([m.from_mut(a, b), a.n, b.n], [[1, 2, 50], 1, 2], "rebound to a mut parameter")
+check_eq(m.from_let(), [1, 51], "rebound to a let value")
+check_eq(m.lists(), [4, 5, 30, 31, 33], "+= and slice assignment")
+mut h = m.chain(2000)
+check_eq([m.walk(h), h.val], [1999000, 1999], "building and walking a list")
+check_eq([m.walk(h), h.val], [1999000, 1999], "the list is unchanged after a walk")
+mut p = m.V(1)
+mut q = m.V(2)
+check_eq([m.swap(p, q), p.n, q.n], [[1002, 1, 1], 1, 2], "a swap of parameters")

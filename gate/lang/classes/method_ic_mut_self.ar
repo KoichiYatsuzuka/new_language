@@ -1,9 +1,9 @@
 # method_ic_mut_self.ar — `mut self` のメソッドも呼び出しの場所の IC に載る（speed_plan.md 3-1）
-# IC の当たりの道は受け手の可変性を見る: 同じ場所で、可変の受け手で IC が埋まった後に不変の受け手が来ても、今までどおり
-# `cannot call mutable method` になる。
-# ⚠ 不変の受け手は `+=` で入れる（写さずに `let` の値を共有する・open_bugs.md #75）。`append` は #73 から印を外すので使えない。
-#   #75 を直して `+=` も印を外すようになったら、不変の受け手を `mut` の並びへ入れる道は無くなる（静的な検査が止める）。以前は `mut self` を IC に載せず、呼ぶたびに
-# ネイティブのメソッドの表・`gen` の表を引いていた。
+# 以前は `mut self` を IC に載せず、呼ぶたびにネイティブのメソッドの表・`gen` の表を引いていた。
+# ⚠ IC の当たりの道は受け手の可変性も見る（不変の受け手なら `cannot call mutable method`）。以前はここで、`let` の値を共有した要素を
+#   不変の受け手として同じ場所へ来させていた。今はどの格納（`append`・`+=`・`xs[i] = v`・再代入）も写して印を外し（open_bugs.md #73・
+#   #75）、`let` の値への `mut self` の呼び出しは静的な誤りなので、Arrow のコードから不変の受け手がこの場所へ来る道は無い。
+#   ⇒ ここでは `let` の値を入れても写しが書けること（印を外した写しが IC の道を通ること）を確かめる。
 from ...lib.check import check_eq
 
 class V:
@@ -29,7 +29,7 @@ mut xs: list[V] = [V(1)]
 let fr = V(2)
 xs += [fr]
 xs.append(V(3))
-check_eq(poke_all(xs), ["ok 2", "cannot call mutable method 'bump' on immutable instance of 'V'", "ok 4"], "mutable, immutable, mutable")
-check_eq([xs[0].n, xs[1].n, xs[2].n], [2, 2, 4], "only the mutable ones changed")
+check_eq(poke_all(xs), ["ok 2", "ok 3", "ok 4"], "every element is writable")
+check_eq([xs[0].n, xs[1].n, xs[2].n, fr.n], [2, 3, 4, 2], "the let value is unchanged")
 # 2 回目: IC が埋まった状態で同じ並び
-check_eq(poke_all(xs), ["ok 3", "cannot call mutable method 'bump' on immutable instance of 'V'", "ok 5"], "again with the IC filled")
+check_eq(poke_all(xs), ["ok 3", "ok 4", "ok 5"], "again with the IC filled")

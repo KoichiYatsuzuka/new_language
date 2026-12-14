@@ -19,7 +19,7 @@ check_eq([b.tick(1.0), b.tick(0.5), b.mass, b.hits, b.total()], [5.0, 11.0, 9.0,
 check_eq([m.loop_read(b, 3), m.loop_read(b, 0), m.loop_write(b, 4), b.mass, b.hits], [33.0, 0.0, 3.25 + 8.0, 3.25, 8], "loops")
 mut p = m.Body("p", 1.0, 1, 1)
 mut q = m.Body("q", 2.0, 2, 2)
-check_eq([m.rebind(p, q), p.mass, q.mass], [[1.0, 2.0, 1.0, 60.0, 60.0], 1.0, 60.0], "rebinding a variable")
+check_eq([m.rebind(p, q), p.mass, q.mass], [[1.0, 2.0, 1.0, 2.0, 60.0], 1.0, 2.0], "rebinding a variable copies (open_bugs.md #75)")
 check_eq(m.rebind_in_loop([m.Body("a", 1.0, 0, 0), m.Body("b", 2.0, 0, 0), m.Body("c", 3.0, 0, 0)]), 123.0, "rebinding in a loop")
 check_eq([m.aliases(p, q), m.same_twice(p), p.mass, p.hits], [[1.0, 2.0, 10.0, 3.0], [2.0, 2.0, 11.0, 11.0], 2.0, 11], "two names of one object")
 mut r = m.Body("r", 0.0, 0, 0)

@@ -1,0 +1,30 @@
+class V:
+    mut n: int
+    fn __init__(mut self, mut n: int) -> None:
+        ...
+
+
+class Node:
+    mut val: int
+    mut next: Option[Node]
+    fn __init__(mut self, mut val: int, mut next: Option[Node]) -> None:
+        ...
+
+
+fn from_mut(mut a: V, mut b: V) -> list[int]:
+    ...
+
+fn from_let() -> list[int]:
+    ...
+
+fn lists() -> list[int]:
+    ...
+
+fn chain(n: int) -> Node:
+    ...
+
+fn walk(mut head: Node) -> int:
+    ...
+
+fn swap(mut p: V, mut q: V) -> list[int]:
+    ...

@@ -454,6 +454,25 @@ impl Interpreter {
         Ok(ExecResult::Normal)
     }
 
+    /// 再代入（`x = e` / `x <op>= e`）の写し（open_bugs.md #75・利用者の決定 2026-12-15・[`Self::reassign_copy`]）: `mut x = e` と同じく
+    /// 共有している値は写す（写しは不変の印を外す）。数・文字列はそのまま。VM は `StoreLocalDeepCopy` / `StoreCellDeepCopy` / `CopyForAssign`。
+    pub(crate) fn assign_copy_var(&mut self, name: &str, value: Value) -> Result<Value, String> {
+        if Self::is_plain_scalar(&value) {
+            return Ok(value);
+        }
+        let old = self.get_var(name).map(|v| v.get_value()).unwrap_or(Value::None);
+        self.reassign_copy(value, 0, &old, 1)
+    }
+
+    /// [`Self::assign_copy_var`] のセル版（スロットキャッシュに当たった代入）。
+    pub(crate) fn assign_copy_cell(&mut self, cell: &Rc<RefCell<Value>>, value: Value) -> Result<Value, String> {
+        if Self::is_plain_scalar(&value) {
+            return Ok(value);
+        }
+        let old = cell.borrow().clone();
+        self.reassign_copy(value, 0, &old, 1)
+    }
+
     /// `+=` / `-=` などの複合代入文を実行する。変数の可変性を確認してから演算結果を書き戻す。
     pub(crate) fn exec_compound_assign(
         &mut self,
@@ -473,6 +492,7 @@ impl Interpreter {
             let lhs = cell.borrow().clone();
             let lhs = if to_int { self.uint_to_int(lhs)? } else { lhs };
             let result = self.apply_binop_dyn(op, lhs, rhs)?;
+            let result = self.assign_copy_cell(&cell, result)?;
             *cell.borrow_mut() = result;
             return Ok(ExecResult::Normal);
         }
@@ -488,6 +508,7 @@ impl Interpreter {
         };
         let lhs = if to_int { self.uint_to_int(lhs)? } else { lhs };
         let value = self.apply_binop_dyn(op, lhs, rhs)?;
+        let value = self.assign_copy_var(name, value)?;
         self.assign_var(name, value)?;
         self.try_fill_slot(name, slot);
         Ok(ExecResult::Normal)

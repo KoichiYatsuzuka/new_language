@@ -1280,9 +1280,17 @@ pub(super) fn exec_op<const FRAMES: bool>(
             }
         }
         // 束縛の複製は `Interpreter::bind_copy` が唯一の実装（ツリーウォーク・ネイティブと共有・1-6）。
+        // 再代入（`x = e`）も通る（open_bugs.md #75）: 古い値（欄の今の値）と照らし、`cur = cur.next`・`head = Node(i, head)` は写さない
+        // （`Interpreter::reassign_copy`）。宣言（`mut x = e`）の欄は空か前の周の値で、同じ規則でよい
         Op::StoreLocalDeepCopy(s) => {
-            let v = bind_copy_fast(interp, BindCopy::DeepCopy, buf.pop().unwrap())?;
-            set_slot(&mut buf[base + *s as usize], v);
+            let v = buf.pop().unwrap();
+            let slot = base + *s as usize;
+            let v = if !cfg!(feature = "copy_stats") && Interpreter::is_plain_scalar(&v) {
+                v
+            } else {
+                interp.reassign_copy(v, 0, &buf[slot], 0)?
+            };
+            set_slot(&mut buf[slot], v);
         }
         // `let x = <mut 変数>` と、関数の中の `freeze x`（`LoadLocal` + これ・タスク 1-9）。
         Op::StoreLocalCopyFreeze(s) => {
@@ -1937,9 +1945,13 @@ pub(super) fn exec_op<const FRAMES: bool>(
             let v = buf.pop().unwrap();
             *cells[*i as usize].borrow_mut() = v;
         }
+        // 古い値と照らす（`StoreLocalDeepCopy` と同じ・#75）。古い値は写しを 1 つ持つ
         Op::StoreCellDeepCopy(i) => {
-            let v = interp.bind_copy(BindCopy::DeepCopy, buf.pop().unwrap())?;
+            let v = buf.pop().unwrap();
+            let old = cells[*i as usize].borrow().clone();
+            let v = interp.reassign_copy(v, 0, &old, 1)?;
             *cells[*i as usize].borrow_mut() = v;
+            drop(old);
         }
         Op::UnpackTuple(src, n) => {
             // #27-c: `for k, v in ...`。本体は `#[inline(never)]`（`exec_op` を太らせない）。
@@ -2152,6 +2164,15 @@ pub(super) fn exec_op<const FRAMES: bool>(
         Op::NewTypeValue(steps) => new_type_value_top(interp, buf, *steps)?,
         Op::ResultInner(ok) => result_inner_top(interp, buf, *ok)?,
         Op::UIntToInt => uint_to_int_top(interp, buf)?,
+        // [.., 新しい値, 代入先の今の値] → [.., 新しい値（写したもの）]（#75）
+        Op::CopyForAssign => {
+            let old = buf.pop().expect("CopyForAssign: 古い値がスタックに無い");
+            let top = buf.last_mut().expect("CopyForAssign: 値がスタックに無い");
+            if !Interpreter::is_plain_scalar(top) {
+                let v = std::mem::replace(top, Value::None);
+                *top = interp.reassign_copy(v, 0, &old, 1)?;
+            }
+        }
         Op::BuildEmptyListOf(kind) => buf.push(Value::List(crate::interpreter::ListRef::from_data(
             crate::interpreter::ListData::with_kind(crate::ast::ListElemKind::from_u8(*kind), 0),
         ))),

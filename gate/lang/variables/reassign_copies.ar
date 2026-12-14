@@ -1,0 +1,130 @@
+# reassign_copies.ar — 再代入（`x = e`・`x <op>= e`）と切り出しへの代入も、`mut x = e` と同じく値を写す（open_bugs.md #75）
+#
+# 利用者の決定（2026-12-15・案 A）: 再代入・`+=`・連結・切り出しの代入も格納と同じく写し、写しは不変の印を外す。以前は写さずに
+# 元と同じ物を共有し、`r2 = m; r2.n = 9` で `m` も変わり、`let` の値から来た物は書くと実行時に `TypeError` になった。
+# 代入先だけが持つ古い値の中の値（`cur = cur.next`）と、古い値を中に持つ新しい値（`head = Node(i, head)`）は写さない（共有して
+# いないので違いは見えない・写すと O(n²) になる）。コンパイル済みは native_reassign_copies.ar。
+from ...lib.check import check_eq
+import reassign_copies_mods.body as body
+
+class V:
+    mut n: int
+
+    fn bump(mut self) -> None:
+        self.n += 1
+
+class Node:
+    mut val: int
+    mut next: Option[Node]
+
+let fr = V(1)
+
+# 最上位（グローバル）: `mut` の変数から・`let` の値から
+mut m = V(2)
+mut g = V(0)
+g = m
+g.n = 10
+check_eq([m.n, g.n], [2, 10], "a global rebound to a mut value")
+g = fr
+g.n = 11
+g.bump()
+check_eq([fr.n, g.n], [1, 12], "a global rebound to a let value is writable")
+
+# 関数の中（局所変数）
+fn locals() -> list[int]:
+    mut s = V(3)
+    mut a = V(0)
+    a = s
+    a.n = 20
+    mut b = V(0)
+    b = fr
+    b.n = 21
+    return [s.n, a.n, fr.n, b.n]
+check_eq(locals(), [3, 20, 1, 21], "locals")
+
+# `+=`・連結・繰り返し・切り出しへの代入
+fn lists() -> list[int]:
+    let ls = [V(4)]
+    mut ms = [V(5)]
+    mut xs: list[V] = []
+    xs += ls
+    xs += ms
+    xs[0].n = 30
+    xs[1].n = 31
+    mut ys: list[V] = []
+    ys = ys + ls
+    ys[0].n = 32
+    mut zs: list[V] = [V(0)]
+    zs[0:1] = ms
+    zs[0].n = 33
+    mut rs = [V(6)]
+    rs *= 2
+    rs[0].n = 34
+    return [ls[0].n, ms[0].n, xs[0].n, xs[1].n, ys[0].n, zs[0].n, rs[0].n, rs[1].n]
+check_eq(lists(), [4, 5, 30, 31, 32, 33, 34, 6], "+=, concatenation, slice assignment and repetition")
+
+# 取り込んだ `mut` の変数（セル）
+fn cell() -> list[int]:
+    mut c = V(0)
+    mut s = V(7)
+    fn bump() -> None:
+        c.n += 1
+    c = s
+    bump()
+    return [s.n, c.n]
+check_eq(cell(), [7, 8], "a captured variable")
+
+# `static mut`
+fn keep(let v: V) -> int:
+    static mut kept = V(0)
+    kept = v
+    kept.n += 100
+    return kept.n
+let w = V(9)
+check_eq([keep(w), w.n], [109, 9], "a static variable")
+
+# 入れ替え・自分自身
+mut p = V(1)
+mut q = V(2)
+mut t = p
+p = q
+q = t
+p.n += 1000
+check_eq([p.n, q.n, t.n], [1002, 1, 1], "a swap")
+p = p
+p.n += 1
+check_eq(p.n, 1003, "self assignment")
+
+# 連結リスト: つなぐ・たどる（写さないので元のリストを書き換えない・速さは O(n)）
+fn chain(n: int) -> Node:
+    mut head = Node(0, None)
+    for i in range(1, n):
+        head = Node(i, head)
+    return head
+
+fn walk(mut head: Node) -> int:
+    mut total = 0
+    mut cur: Option[Node] = head
+    while cur is not None:
+        total += cur.val
+        cur.val = 0
+        cur = cur.next
+    return total
+
+fn second(let n: Node) -> int:
+    let s = n.next
+    if s is Node:
+        return s.val
+    return -1
+
+mut h = chain(4)
+check_eq([walk(h), h.val, second(h)], [6, 3, 2], "walking a mut copy leaves the list")
+mut hs: list[Node] = [chain(3)]
+mut k: Option[Node] = hs[0]
+k = hs[0].next
+if k is Node:
+    k.val = 99
+    check_eq([second(hs[0]), k.val], [1, 99], "a child of an element is copied")
+
+# モジュール本体
+check_eq(body.seen, [1, 5], "a module body")

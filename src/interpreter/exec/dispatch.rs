@@ -108,10 +108,12 @@ impl Interpreter {
                 // スロットキャッシュ命中: スコープ検索なしの直接セル書き込み
                 if let Some(idx) = slot.get(self.slot_epoch) {
                     let value = self.eval(value)?;
+                    let value = self.assign_copy_cell(&self.global_slot_cells[idx].clone(), value)?;
                     *self.global_slot_cells[idx].borrow_mut() = value;
                     return Ok(ExecResult::Normal);
                 }
                 let value = self.eval(value)?;
+                let value = self.assign_copy_var(name, value)?;
                 self.assign_var(name, value)?;
                 self.try_fill_slot(name, slot);
                 Ok(ExecResult::Normal)

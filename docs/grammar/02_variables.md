@@ -49,6 +49,8 @@ count = count + 1
 mut a = [1]
 mut b = a          # 深く写す: b は a と別のリスト
 b.append(2)        # a は [1] のまま
+b = a              # 再代入も写す（Python と違い、b と a は同じリストにならない）
+b.append(3)        # a は [1] のまま
 ```
 
 ### `const` — 定数
@@ -302,11 +304,12 @@ print(n2.name)           # hello_copy
 | `let x = <let の値>` | 写さない（共有） |
 | `let x = <mut の値・式>` | 深く写して不変にする |
 | `mut x = <値>` | 深く写す。写しは書ける（`let` / 凍らせた値から写しても不変の印を外す・`copy()` と同じ・open_bugs.md #51） |
+| 再代入 `x = <値>`・`x <op>= <値>`（`mut` の変数） | `mut x = <値>` と同じく写す（open_bugs.md #75）。`xs += ys`・`xs = xs + ys`・`xs *= 2` の結果も同じ。代入先だけが持っていた古い値の中の値（`cur = cur.next`）と、古い値を中に持つ新しい値（`head = Node(i, head)`）は写さない（共有していないので違いは見えない） |
 | `let` の仮引数へ `let` の値 | 写さない（共有） |
 | `let` の仮引数へ `mut` の値 | `copy()` と同じ規則で写す（`__copy__` があれば呼ぶ） |
 | `mut` の仮引数へ `mut` の値 | 写さない（共有。関数の中の書き換えが呼び出し元に届く） |
 | `mut` の仮引数へ `let` の値 | 静的な誤り `CallMutParamWithImmutableArg`。ただしクラスの生成（`__init__`）は写してから渡す（`__copy__` があれば呼ぶ・open_bugs.md #70） |
-| 格納（フィールド・`append`・`xs[i] = v`・dict・set） | 写す。写しは書ける（`let` / 凍らせた値を入れても不変の印を外す・`mut x = ..` と同じ・open_bugs.md #73） |
+| 格納（フィールド・`append`・`xs[i] = v`・切り出しへの代入 `xs[a:b] = ys`・dict・set） | 写す。写しは書ける（`let` / 凍らせた値を入れても不変の印を外す・`mut x = ..` と同じ・open_bugs.md #73 / #75） |
 | クロージャが `let` の変数を取り込む | 写す。写しも書けない（取り込んだ名前は `let` のまま） |
 | 数・文字列・`bool` / `None` | 値なので、写すかどうかで違いは出ない |
 

@@ -1453,6 +1453,10 @@ pub struct ArCallbacks {
     /// (受け手のハンドル, `str` の置き場, 種類) → 置き場の文字列を取り出して `s.add(t)`（種類 0・`set[str]`）か `xs.append(t)`（種類 1・
     /// `list[str]`）。文字列をアリーナに積まない（field 163・object_memory_plan.md 3-14 の ⅹ）
     pub push_text: extern "C" fn(i64, *mut u8, i32),
+    // ── 再代入の写し（field 164・open_bugs.md #75） ──
+    /// (新しい値のハンドル, 代入先の今の値のハンドル) → 束縛するハンドル（`Interpreter::reassign_copy`: 写さなければ新しい値のハンドルの
+    /// まま）。生成コードが、新しい値が作りたての欄か代入先の属性の読み（`cur = cur.next`）のときだけ使う
+    pub reassign_value: extern "C" fn(i64, i64) -> i64,
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く

@@ -80,7 +80,12 @@ impl<'a> GenCtx<'a> {
                     let coerced = match st {
                         Ty::Int   => self.to_i64(&v, vt),
                         Ty::Float => self.to_f64(&v, vt),
-                        _         => self.to_handle(&v, vt),
+                        // 再代入は `mut x = e` と同じく写す（VM の `StoreLocalDeepCopy` と同じ `bind_copy`・open_bugs.md #75）。⚠ 古い値は
+                        // アリーナの欄にも残るので、VM のように放してから判定することはできない（共有していれば写す）
+                        _         => {
+                            let h = self.to_handle(&v, vt);
+                            self.reassign_bind(name, &ptr, &h, vt, value)
+                        }
                     };
                     self.store_val(st, &coerced, &ptr);
                     // 試験用の印（3-9）: 置き場のある変数なら新しい値を持つ
@@ -115,7 +120,12 @@ impl<'a> GenCtx<'a> {
                 let coerced = match lt {
                     Ty::Int   => self.to_i64(&res, rest),
                     Ty::Float => self.to_f64(&res, rest),
-                    _         => self.to_handle(&res, rest),
+                    // 数でない結果（`xs += ys`・`xs *= 2`）は再代入と同じく写す（#75）。数の結果（`rest` が数）は写さない
+                    _ if rest != Ty::Handle => self.to_handle(&res, rest),
+                    _ => {
+                        let h = self.to_handle(&res, rest);
+                        self.call_cb(CB_BIND_VALUE, &[format!("i32 {}", crate::interpreter::BindCopy::DeepCopy as i32), format!("i64 {h}")])
+                    }
                 };
                 self.store_val(lt, &coerced, &ptr);
             }
@@ -2745,5 +2755,24 @@ fn attr_parent_expr(e: &Expr) -> Option<&Expr> {
     match e {
         Expr::Attr { object, .. } => Some(object),
         _ => None,
+    }
+}
+
+impl GenCtx<'_> {
+    /// 再代入 `name = value` のハンドルの値を束縛する（open_bugs.md #75・VM の `StoreLocalDeepCopy` と同じ規則）。数・文字列はそのまま。
+    /// 新しい値が作りたての欄（`head = Node(i, head)`）か代入先の属性の読み（`cur = cur.next`）なら、今の値と照らす field 164
+    /// （`reassign_value`）で、写さずに入れられるものは写さない。ほかは宣言と同じ `bind_decl`（共有していれば写す）。
+    fn reassign_bind(&mut self, name: &str, ptr: &str, h: &str, vt: Ty, value: &Expr) -> String {
+        if vt != Ty::Handle || self.sound_plain(value) || self.plain_seqs.contains(h) {
+            return h.to_string();
+        }
+        let child_of_target = matches!(value, Expr::Attr { object, .. } if ident_name(object) == Some(name))
+            && !self.addr_locals.contains_key(name);
+        if self.fresh_regs.contains(h) || child_of_target {
+            let old = self.fresh_reg();
+            self.ec(&format!("{old} = load i64, ptr {ptr}"));
+            return self.call_cb(CB_REASSIGN_VALUE, &[format!("i64 {h}"), format!("i64 {old}")]);
+        }
+        self.bind_decl(h, vt, true, value)
     }
 }

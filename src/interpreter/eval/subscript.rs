@@ -247,7 +247,10 @@ impl Interpreter {
 
         match obj {
             Value::List(items) => {
-                let new_vals = self.drain_iterable(rhs)?;
+                // 入れる要素は `xs[i] = v` と同じく写す（open_bugs.md #75）。以前は右辺の要素をそのまま入れ、`let` の並びの要素と共有した
+                // （書くと `cannot assign to immutable field`・`mut` の並びからなら元の要素が書き換わった）。⚠ 借用の外で写す（`a[0:1] = a`）
+                let new_vals: Vec<Value> =
+                    self.drain_iterable(rhs)?.into_iter().map(|v| self.copy_for_store(v)).collect();
                 let mut borrowed = items.borrow_mut();
                 let len = borrowed.len() as i64;
 

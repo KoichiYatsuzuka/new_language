@@ -202,6 +202,37 @@ pub(super) extern "C" fn ar_bind_value(mode: i32, h: i64) -> i64 {
     }
 }
 
+/// 再代入 `x = e` の写し（field 164・open_bugs.md #75）: `x` の今の値 `old_h` と照らして、写さずに入れてよければ `new_h` のまま、
+/// 共有していれば写して積む（VM の `StoreLocalDeepCopy` と同じ `Interpreter::reassign_keeps` / `bind_copy`）。
+/// ⚠ 生成コードが呼ぶのは、`new_h` がどの変数の欄でもないとき（作りたての値・属性の読み）だけ。変数の欄そのもの（`x = y`）だと、
+///   参照の数が欄 1 つ分で、`y` と共有しているのを見抜けない（`ar_bind_value` の ⚠ と同じ）。参照の数は、欄と、ここで取り出した写しの
+///   2 つずつを除いて数える。
+pub(super) extern "C" fn ar_reassign_value(new_h: i64, old_h: i64) -> i64 {
+    let (has_err, new, old, interp_ptr) = with_state(|s| {
+        let st = s.borrow();
+        (st.error.is_some(), st.clone_value(new_h), st.clone_value(old_h), st.interp_ptr)
+    });
+    if has_err {
+        return TL_NONE;
+    }
+    if crate::interpreter::Interpreter::is_plain_scalar(&new) || crate::interpreter::Interpreter::reassign_keeps(&new, 1, &old, 1) {
+        return new_h;
+    }
+    drop(old);
+    if interp_ptr.is_null() {
+        with_state(|s| s.borrow_mut().error.set("NativeError: interpreter not set for reassign_value".to_string()));
+        return TL_NONE;
+    }
+    let interp = unsafe { &mut *interp_ptr };
+    match interp.bind_copy_held(crate::interpreter::BindCopy::DeepCopy, new, None) {
+        Ok(v) => push_handle(v),
+        Err(e) => {
+            with_state(|s| s.borrow_mut().error.set(e));
+            TL_NONE
+        }
+    }
+}
+
 /// `let x = <名前>` で名前がこの関数のローカルでないとき（field 57・1-6）。ソースの可変性は値を引いた
 /// `ar_get_global` と同じ探し方（`get_var`）で引き、VM の `StoreLocalFromIdent` と同じ `vm_let_value_from_ident`
 /// で決める（`mut` → 複製＋フリーズ・`let` → そのまま・変数でない → 複製＋フリーズ）。

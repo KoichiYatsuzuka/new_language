@@ -29,34 +29,50 @@ impl Compiler {
                 let n = self.compile_str_parts(&parts)?;
                 self.emit(Op::StrAppendGlobal(ni, ci, n));
             }
+            // 再代入は `mut x = e` と同じく写す（open_bugs.md #75・利用者の決定 2026-12-15）。静的に数・文字列と分かる右辺は今までの命令
             StoreTarget::Local(slot) => {
                 self.compile_expr(value)?;
-                self.emit(Op::StoreLocal(slot));
+                let plain = self.static_plain(value);
+                self.emit(if plain { Op::StoreLocal(slot) } else { Op::StoreLocalDeepCopy(slot) });
             }
             StoreTarget::Global(ni, ci) => {
                 self.compile_expr(value)?;
+                if !self.static_plain(value) {
+                    self.emit_load_global(name);
+                    self.emit(Op::CopyForAssign);
+                }
                 self.emit(Op::StoreGlobal(ni, ci));
             }
             // モジュール本体の代入（#42）。名前でチェーンを探して書く。
             StoreTarget::Name(ni) => {
                 self.compile_expr(value)?;
+                if !self.static_plain(value) {
+                    self.emit(Op::LoadName(ni));
+                    self.emit(Op::CopyForAssign);
+                }
                 self.emit(Op::StoreName(ni));
             }
             // `static mut` への代入（#27-d）。共有セルへ直接書く。
             StoreTarget::Static(si) => {
                 self.compile_expr(value)?;
+                if !self.static_plain(value) {
+                    self.emit(Op::LoadStatic(si));
+                    self.emit(Op::CopyForAssign);
+                }
                 self.emit(Op::StoreStatic(si));
             }
             // セル変数への代入（#27-d 段階 2b）。共有相手からも見える。
             StoreTarget::Cell(i) => {
                 self.compile_expr(value)?;
-                self.emit(Op::StoreCell(i));
+                let plain = self.static_plain(value);
+                self.emit(if plain { Op::StoreCell(i) } else { Op::StoreCellDeepCopy(i) });
             }
         }
         Some(())
     }
 
-    /// `x <op>= e`。`x = x <op> e` と同じ命令列になる（`StoreLocal` は deep_copy しない）ので、
+
+    /// `x <op>= e`。`x = x <op> e` と同じ命令列になる（数と分からない結果は再代入と同じく写す・#75）ので、
     /// `Expr::BinOp` と同じ融合＋型特化を通す（#2b）。通さないと複合代入だけが
     /// `LoadLocal; <e>; Bin; StoreLocal` の 4 命令＋汎用ディスパッチに落ちる（実測 1.9x 遅い）。
     ///
@@ -128,7 +144,8 @@ impl Compiler {
                         None => self.emit(Op::Bin(op.clone())),
                     };
                 }
-                self.emit(Op::StoreLocal(slot));
+                // 数と分からない結果（`xs += ys`・`xs *= 2`）は再代入と同じく写す（#75）
+                self.emit(if kind.is_some() { Op::StoreLocal(slot) } else { Op::StoreLocalDeepCopy(slot) });
             }
             // 最上位のグローバルへの複合代入（#10-b）。`x = x <op> e` と同じ命令列。
             // 融合 op（`BinLocalLocal` 等）は slot 前提なので使えないが、注釈由来の
@@ -141,29 +158,31 @@ impl Compiler {
                     self.emit(Op::StoreGlobal(ni, ci));
                 } else {
                     self.emit_load_global(name);
-                    self.emit_compound_via_stack(op, node_id, value, Op::StoreGlobal(ni, ci))?;
+                    let reload = self.load_global_op(name);
+                    self.emit_compound_via_stack(op, node_id, value, Op::StoreGlobal(ni, ci), reload)?;
                 }
             }
             // モジュール本体への複合代入（#42）。読みは `LoadName`、書きは `StoreName`。
             StoreTarget::Name(ni) => {
                 self.emit(Op::LoadName(ni));
-                self.emit_compound_via_stack(op, node_id, value, Op::StoreName(ni))?;
+                self.emit_compound_via_stack(op, node_id, value, Op::StoreName(ni), Op::LoadName(ni))?;
             }
             // `static mut` への複合代入（#27-d）。グローバル版と同じ形。
             StoreTarget::Static(si) => {
                 self.emit(Op::LoadStatic(si));
-                self.emit_compound_via_stack(op, node_id, value, Op::StoreStatic(si))?;
+                self.emit_compound_via_stack(op, node_id, value, Op::StoreStatic(si), Op::LoadStatic(si))?;
             }
             // セル変数への複合代入（#27-d 段階 2b）。`static` 版と同じ形。
             StoreTarget::Cell(i) => {
                 self.emit(Op::LoadCell(i));
-                self.emit_compound_via_stack(op, node_id, value, Op::StoreCell(i))?;
+                self.emit_compound_via_stack(op, node_id, value, Op::StoreCell(i), Op::LoadCell(i))?;
             }
         }
         Some(())
     }
 
-    /// 「現在値が既に積まれている」状態から `<右辺>; <型特化 Bin>; <store>` を出す（#62）。
+    /// 「現在値が既に積まれている」状態から `<右辺>; <型特化 Bin>; <store>` を出す（#62）。数と分からない結果は再代入と同じく写す
+    /// （`reload` で代入先の今の値を積み直して `CopyForAssign`・#75）。
     ///
     /// slot を持たない 4 種の記憶域（グローバル / モジュール名 / `static mut` / セル）で
     /// **逐語で同じ 8 行**が書かれていたのを畳んだもの。出る命令列は畳む前と 1 バイトも変わらない。
@@ -173,6 +192,7 @@ impl Compiler {
         node_id: u32,
         value: &Expr,
         store: Op,
+        reload: Op,
     ) -> Option<()> {
         use crate::type_check::BinOperandKind as K;
         let kind = self.annot_binop_kind(node_id);
@@ -182,7 +202,20 @@ impl Compiler {
             Some(K::Float) => self.emit(Op::FloatBinSS(op.clone())),
             None => self.emit(Op::Bin(op.clone())),
         };
-        self.emit(store);
+        // 数と分からない結果は再代入と同じく写す（#75）。セルは `StoreCellDeepCopy`、ほかは今の値を積んで `CopyForAssign`
+        match (kind, store) {
+            (Some(_), store) => {
+                self.emit(store);
+            }
+            (None, Op::StoreCell(i)) => {
+                self.emit(Op::StoreCellDeepCopy(i));
+            }
+            (None, store) => {
+                self.emit(reload);
+                self.emit(Op::CopyForAssign);
+                self.emit(store);
+            }
+        }
         Some(())
     }
 

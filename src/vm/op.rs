@@ -673,6 +673,10 @@ pub enum Op {
     /// 頂上の `uint` の値を `int` の値に替える（`i64` に収まらなければ `OverflowError`）。`int` を期待する所に置いた `uint` の式と
     /// 算術の `uint` の被演算子（型検査の `uint_to_int` の印・open_bugs.md #1・`Interpreter::uint_to_int`）。
     UIntToInt,
+    /// [.., 新しい値, 代入先の今の値] から古い値を降ろし、新しい値を再代入の規則で写す（`Interpreter::reassign_copy`・`mut x = e` と同じく
+    /// 共有している値は写す・数・文字列はそのまま）。グローバル・モジュールの名前・`static mut` への再代入（`x = e` / `x <op>= e`）が
+    /// `<値>; Load; CopyForAssign; Store` と並べて使う（open_bugs.md #75）。局所変数・セルは `StoreLocalDeepCopy` / `StoreCellDeepCopy`。
+    CopyForAssign,
     // ── ジェネレータ（タスク #8） ──
     /// `yield expr`: pop した値を産出して**本体を中断する**（bug_fix.md B13）。以前は共有バッファへ積むだけで本体は最後まで走っていた（先行評価）。
     /// （eager 収集・ツリーウォークの `Stmt::Yield` と同一意味論。値は産出するだけで制御は継続）。

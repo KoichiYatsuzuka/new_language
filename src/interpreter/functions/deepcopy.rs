@@ -46,6 +46,113 @@ impl Interpreter {
         }
     }
 
+    /// 再代入（`x = e` / `x <op>= e`）の写し（open_bugs.md #75・利用者の決定 2026-12-15）: `mut x = e` と同じく、共有している値は写す
+    /// （写しは不変の印を外す）。`old` は代入先の今の値で、次のどちらかなら写さない（[`Self::reassign_keeps`]）。
+    /// - 新しい値が古い値の中にある（`cur = cur.next`）
+    /// - 新しい値が古い値を中に持つ（`head = Node(i, head)`）
+    /// `new_held` / `old_held` は、呼ぶ側が `new` / `old` のほかに持っていて数えない参照の数（`old` は代入先の 1 つを除いて数える）。
+    pub(crate) fn reassign_copy(&mut self, new: Value, new_held: usize, old: &Value, old_held: usize) -> Result<Value, String> {
+        if Self::is_plain_scalar(&new) || Self::reassign_keeps(&new, new_held, old, old_held) {
+            return Ok(new);
+        }
+        // 共有している（`reassign_keeps` の走査は `bind_copy` の走査より緩いだけなので、走査し直さずに写す）
+        self.bind_copy_held(crate::interpreter::BindCopy::DeepCopy, new, None)
+    }
+
+    /// [`Self::reassign_copy`] が写さずに入れてよいか。代入先だけが持つ古い値の中身は、もともとその変数のものなので:
+    /// - (a) 新しい値が古い値の中（インスタンスの欄を 4 段まで・途中の欄は親だけが持つ）にあり、ほかに持ち主がいなければ、古い値を
+    ///   放すと誰とも共有しない（`cur = cur.next`・`node = node.left`）。
+    /// - (b) 共有の判定（[`Self::walk_unshared`] と同じ）で古い値に出会ったら、古い値を持つのが代入先と新しい値の 1 か所だけなら中を
+    ///   たどらない（`head = Node(i, head)`）。たどると、つなぐたびに全体を見て O(n²) になる。
+    /// 凍らせた印を見たら、その場で外す（格納・`mut` の束縛と同じ）。
+    /// ⚠ 古い値を先に放してから判定する形は、放した後の判定が残り全体をたどる（`cur = cur.next` で O(n²)・#75 で測った）ので使わない。
+    pub(crate) fn reassign_keeps(new: &Value, new_held: usize, old: &Value, old_held: usize) -> bool {
+        let old_count = Self::heap_count(old);
+        // (a)。古い値の欄にあるなら、新しい値の参照の数はちょうど 2 + new_held（値そのもの・持ち主・欄）。作りたての値（数が
+        // 1 + new_held）は欄を探さない
+        if Self::heap_count(new) == Some(2 + new_held)
+            && old_count.is_some_and(|c| c <= 1 + old_held)
+            && Self::owned_field_path(old, new, 4)
+        {
+            return true;
+        }
+        let mut has_frozen = false;
+        let exempt = old_count.map(|_| (old, 2 + old_held));
+        if Self::walk_unshared_except(new, 1 + new_held, exempt, &mut has_frozen) {
+            crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Bind, new, true);
+            if has_frozen {
+                Self::unfreeze_stored(new);
+            }
+            return true;
+        }
+        false
+    }
+
+    /// 写し直す種類（[`Self::deep_copy_value`] が作り直すもの）の参照の数。ほかは `None`。
+    fn heap_count(v: &Value) -> Option<usize> {
+        match v {
+            Value::Instance(rc) => Some(rc.strong_count()),
+            Value::List(rc) => Some(rc.strong_count()),
+            Value::Set(rc) => Some(rc.strong_count()),
+            Value::Dict(rc) => Some(rc.strong_count()),
+            Value::Tuple(t) => Some(ShRc::strong_count(t)),
+            Value::FrozenSet(t) => Some(ShRc::strong_count(t)),
+            Value::FrozenList { state, .. } => Some(state.strong_count()),
+            _ => None,
+        }
+    }
+
+    /// `target` が `parent` のインスタンスの欄（`depth` 段まで）にあるか。途中の欄の値は親だけが持つこと（参照の数 1）。
+    /// ⚠ 容器（リスト・辞書）の要素は見ない（大きな並びを代入のたびに走査しない）。
+    fn owned_field_path(parent: &Value, target: &Value, depth: u32) -> bool {
+        let Value::Instance(rc) = parent else { return false };
+        let Ok(inst) = rc.try_borrow() else { return false };
+        let found = inst.held_values().any(|v| {
+            Self::same_heap_value(&v, target)
+                || (depth > 1
+                    && matches!(&*v, Value::Instance(c) if c.strong_count() == 1)
+                    && Self::owned_field_path(&v, target, depth - 1))
+        });
+        found
+    }
+
+    /// [`Self::walk_unshared`]（`NO_PYTHON` は偽）に、たどらない値 `exempt`（値・許す参照の数）を足したもの（[`Self::reassign_keeps`] の (b)）。
+    /// `exempt` に出会ったら、参照の数が許す数以下なら中をたどらずに真、超えれば偽。
+    fn walk_unshared_except(val: &Value, outer: usize, exempt: Option<(&Value, usize)>, has_frozen: &mut bool) -> bool {
+        if let Some((ex, max)) = exempt {
+            if Self::same_heap_value(val, ex) {
+                return Self::heap_count(val).is_some_and(|c| c <= max);
+            }
+        }
+        if let Value::Instance(rc) = val {
+            let Ok(inst) = rc.try_borrow() else { return false };
+            if rc.strong_count() > outer {
+                return false;
+            }
+            if inst.flags() & crate::interpreter::value::INST_IMMUTABLE != 0 {
+                *has_frozen = true;
+            }
+            let all = inst.held_values().all(|v| Self::is_plain_scalar(&v) || Self::walk_unshared_except(&v, 1, exempt, has_frozen));
+            return all;
+        }
+        let mut elem = |v: &Value| Self::is_plain_scalar(v) || Self::walk_unshared_except(v, 1, exempt, has_frozen);
+        match val {
+            Value::Instance(_) => unreachable!("handled above"),
+            Value::List(rc) => {
+                rc.strong_count() <= outer
+                    && rc.try_borrow().is_ok_and(|xs| xs.is_numeric() || xs.iter().all(|v| elem(&v)))
+            }
+            Value::Set(rc) => rc.strong_count() <= outer && rc.try_borrow().is_ok_and(|xs| xs.iter().all(|v| elem(v))),
+            Value::FrozenSet(items) => ShRc::strong_count(items) <= outer && items.iter().all(|v| elem(v)),
+            Value::Tuple(t) => ShRc::strong_count(t) <= outer && t.all_values().iter().all(|v| elem(v)),
+            Value::Dict(rc) => {
+                rc.strong_count() <= outer && rc.try_borrow().is_ok_and(|d| d.iter().all(|(k, v)| elem(&k.key) && elem(&v)))
+            }
+            Value::FrozenList { state, .. } => state.strong_count() <= outer,
+            _ => true,
+        }
+    }
+
     /// クロージャが `let` の変数を取り込む写し。格納（[`Self::store_copy`]）と違い、不変の印を**保つ**（取り込んだ名前は
     /// `let` のままなので、中身も元と同じく書けない・open_bugs.md #73 で格納だけ印を外した）。共有していない値は写さない。
     pub(crate) fn capture_copy(val: Value) -> Value {

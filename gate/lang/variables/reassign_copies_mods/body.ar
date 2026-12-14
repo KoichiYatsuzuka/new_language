@@ -1,0 +1,10 @@
+# body.ar — reassign_copies.ar が読むモジュール: モジュール本体の再代入（VM の `StoreName`）も写す（open_bugs.md #75）
+
+class W:
+    mut n: int
+
+mut src = W(1)
+mut g = W(0)
+g = src
+g.n = 5
+mut seen = [src.n, g.n]

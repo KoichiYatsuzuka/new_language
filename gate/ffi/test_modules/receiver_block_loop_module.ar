@@ -42,7 +42,7 @@ fn loop_push(mut ps: list[P], let k: float) -> float:
         acc += p.x
     return acc
 
-# ループ変数を別のインスタンスへ付け替えた後は、そのインスタンスへ書く
+# ループ変数を別のインスタンスへ付け替えた後は、その写しへ書く（再代入は写す・open_bugs.md #75）
 fn loop_rebind(mut ps: list[P], mut other: P) -> float:
     mut acc = 0.0
     for p in ps:

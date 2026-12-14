@@ -134,7 +134,8 @@
     of the same name (`except ValueError:`); one defined in Python stays a CPython object, caught by `except m.Err:` and by
     the built-in exceptions it inherits (CPython's `isinstance`). They used to all be `ForeignError`.
 - **Python code shares references; Arrow code copies** (known_bugs.md #1). Arrow copies a value whenever it is stored
-  (field, dict, `append`, `xs[i] = v`, set `add`, `mut` declaration, closure capture) so a `let` value can never change
+  (field, dict, `append`, `xs[i] = v`, slice assignment, set `add`, `mut` declaration, reassignment `x = y` / `x += ys`
+  (open_bugs.md #75), closure capture) so a `let` value can never change
   through another holder. A Python module (`import[py]`) runs on CPython, where stores share the object (aliases,
   parent/child references and registries behave as in Python). A Python class without `__eq__` / `__hash__` compares and
   hashes by identity; an Arrow class still compares by contents. A Python object bound in Arrow is shared too (it must be
