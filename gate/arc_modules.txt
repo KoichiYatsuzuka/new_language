@@ -166,6 +166,7 @@ native gate/ffi/test_modules/except_exc_desc_module.ar
 native gate/ffi/test_modules/native_iterator_class_module.ar
 native gate/ffi/test_modules/native_result_guard_module.ar
 native gate/ffi/test_modules/native_guard_flow_module.ar
+native gate/ffi/test_modules/native_auto_init_mut_param_module.ar
 native gate/ffi/test_modules/native_uint_cast_module.ar
 native gate/ffi/test_modules/native_trait_method_module.ar
 native gate/ffi/test_modules/native_tagged_construct_module.ar

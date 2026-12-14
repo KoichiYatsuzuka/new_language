@@ -257,18 +257,18 @@ pub(crate) fn finalize_class_body(
         collect_trait_fields_and_check_virtuals(known_traits, class_name, bases_with_args, body)?;
     inject_trait_default_methods(known_traits, class_name, bases_with_args, body)?;
     // クラス自身のデフォルトなし mut/let フィールドを収集
-    let class_required: Vec<(String, String)> = body
+    let class_required: Vec<(String, String, bool)> = body
         .iter()
         .filter_map(|s| {
             if let Stmt::Field {
                 name: fname,
-                kind: FieldKind::Mut | FieldKind::Let,
+                kind: kind @ (FieldKind::Mut | FieldKind::Let),
                 type_ann,
                 default: None,
                 ..
             } = s
             {
-                Some((fname.clone(), type_ann.clone()))
+                Some((fname.clone(), type_ann.clone(), *kind == FieldKind::Mut))
             } else {
                 None
             }
@@ -306,7 +306,7 @@ pub(crate) fn collect_trait_fields_and_check_virtuals(
     class_name: &str,
     bases_with_args: &[(String, Vec<String>)],
     body: &[Stmt],
-) -> Result<Vec<(String, String, String)>, String> {
+) -> Result<Vec<(String, String, String, bool)>, String> {
         let mut trait_required = Vec::new();
         // フィールド名 → 最初に宣言したトレイト名（複数トレイト間の名前衝突を検出するため）
         let mut seen_field_origins: HashMap<String, String> = HashMap::new();
@@ -342,7 +342,7 @@ pub(crate) fn collect_trait_fields_and_check_virtuals(
                 }
                 // デフォルト値なしのフィールドを必須フィールドとして収集
                 // 型変数が含まれる場合は具体型に解決する
-                for (fname, _kind, ftype, has_default) in &trait_fields {
+                for (fname, kind, ftype, has_default) in &trait_fields {
                     // ⚠⚠ **クラスが trait のフィールドを再宣言するのは禁止**（再宣言扱い）。
                     //
                     // trait のメンバーは `obj::Trait.field` で修飾アクセスできるので、同名を
@@ -380,7 +380,7 @@ pub(crate) fn collect_trait_fields_and_check_virtuals(
                             .get(ftype)
                             .cloned()
                             .unwrap_or_else(|| ftype.clone());
-                        trait_required.push((base.clone(), fname.clone(), resolved));
+                        trait_required.push((base.clone(), fname.clone(), resolved, *kind == FieldKind::Mut));
                     }
                 }
             }
@@ -475,8 +475,8 @@ pub(crate) fn inject_trait_default_methods(
     /// - `body`: クラス本体の文リスト。生成した `__init__` を末尾に追加する
 /// 必要なら `__init__` を自動生成して `body` に追加する（自由関数版・タスク 2-4）。
 pub(crate) fn generate_auto_init_if_needed(
-    trait_required: &[(String, String, String)],
-    class_required: &[(String, String)],
+    trait_required: &[(String, String, String, bool)],
+    class_required: &[(String, String, bool)],
     body: &mut Vec<Stmt>,
 ) {
         // 必須フィールドが1つもなければ auto-init は不要
@@ -487,8 +487,8 @@ pub(crate) fn generate_auto_init_if_needed(
         // トレイトとクラス双方の必須フィールドを統合したリストを作成
         let all_required: Vec<(String, String)> = trait_required
             .iter()
-            .map(|(_, fname, ftype)| (fname.clone(), ftype.clone()))
-            .chain(class_required.iter().cloned())
+            .map(|(_, fname, ftype, _)| (fname.clone(), ftype.clone()))
+            .chain(class_required.iter().map(|(fname, ftype, _)| (fname.clone(), ftype.clone())))
             .collect();
 
         // 完全一致する既存 __init__ がある場合は auto-init を生成しない（override）
@@ -515,19 +515,23 @@ pub(crate) fn generate_auto_init_if_needed(
             default: None,
             variadic: false,
         }];
-        for (_, fname, ftype) in trait_required {
+        // 仮引数の `let` / `mut` はフィールドに合わせる（open_bugs.md #70・利用者の決定 2026-12-14）: `mut` のフィールドは
+        // `mut` の仮引数で受ける。Python のオブジェクトは `mut` でしか受けられない（pandas_import_plan.md D-3）ので、
+        // `let` の仮引数では `mut` のフィールドにも渡せなかった。⚠ `mut` の仮引数は `let` の変数・`const` を受けない
+        // （呼ぶ側が `mut` の変数か式を渡す）。受けた値は格納（`self.f = f`）で写すので、フィールドは呼ぶ側と共有しない。
+        for (_, fname, ftype, field_mut) in trait_required {
             params.push(Param {
                 name: fname.clone(),
-                mutable: false,
+                mutable: *field_mut,
                 type_ann: Some(ftype.clone()),
                 default: None,
                 variadic: false,
             });
         }
-        for (fname, ftype) in class_required {
+        for (fname, ftype, field_mut) in class_required {
             params.push(Param {
                 name: fname.clone(),
-                mutable: false,
+                mutable: *field_mut,
                 type_ann: Some(ftype.clone()),
                 default: None,
                 variadic: false,
@@ -537,7 +541,7 @@ pub(crate) fn generate_auto_init_if_needed(
         // __init__ 本体を構築する
         // トレイトフィールドは TraitAccess、クラスフィールドは Attr で代入する
         let mut init_body: Vec<Stmt> = Vec::new();
-        for (tname, fname, _) in trait_required {
+        for (tname, fname, _, _) in trait_required {
             // `self::TraitName.field = field` の形式で代入
             init_body.push(Stmt::AttrAssign {
                 target: Expr::TraitAccess {
@@ -549,7 +553,7 @@ pub(crate) fn generate_auto_init_if_needed(
                 span: Span::unknown(), // 合成した `__init__`（位置を持たない）
             });
         }
-        for (fname, _) in class_required {
+        for (fname, _, _) in class_required {
             // `self.field = field` の形式で代入
             init_body.push(Stmt::AttrAssign {
                 target: Expr::Attr {

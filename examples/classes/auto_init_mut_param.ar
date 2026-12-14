@@ -1,0 +1,31 @@
+# auto_init_mut_param.ar — 自動の `__init__` の仮引数はフィールドの `let` / `mut` に合わせる
+#
+# `__init__` を書かないクラスは、`mut` のフィールドを `mut` の仮引数、`let` のフィールドを `let` の仮引数で受ける。
+# `mut` の仮引数へ `let` の値を渡すと、写してから渡す（元の `let` の値は変わらない）。
+
+class P:
+    mut x: int
+
+class H:
+    mut p: P
+    mut xs: list[int]
+
+let q = P(2)
+let a = [1]
+mut h = H(q, a)
+h.p.x = 5               # 写しが入ったフィールドは書ける
+h.xs.append(7)
+print(q.x, a)           # 2 [1]
+print(h.p.x, h.xs)      # 5 [1, 7]
+
+# 手で書いた `__init__` の `mut` の仮引数も、`let` の値は写してから渡す
+class Hand:
+    mut xs: list[int]
+
+    fn __init__(mut self, mut xs: list[int]) -> None:
+        xs.append(99)
+        self.xs = xs
+
+let b = [1]
+mut hd = Hand(b)
+print(b, hd.xs)         # [1] [1, 99]

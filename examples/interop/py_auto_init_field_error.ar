@@ -1,0 +1,13 @@
+# py_auto_init_field_error.ar — `let` のフィールドに Python のオブジェクトは持てない
+#
+# Python のオブジェクトはほかの参照から書き換えられるので、`mut` で持つ。誤り:
+#   field 'c' holds a Python object, so it must be declared `mut` — Python code can change it through other references
+# 正しい形は py_auto_init_field.ar。
+
+import[py] py_auto_init_field_mod as pm
+
+class Fixed:
+    let c: pm.Counter
+
+mut c = pm.make(1)
+mut f = Fixed(c)

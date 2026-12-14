@@ -65,7 +65,9 @@ class Holder:
     mut items: list[HasN]
     mut tag: str
 
-mut h = Holder([Dog(5)], "t")
+# `mut` のフィールドは `mut` の引数で受けるので、宣言した型の並びを渡す（`[Dog(5)]` は `list[Dog]` で受けない）
+mut ds: list[HasN] = [Dog(5)]
+mut h = Holder(ds, "t")
 h.items = [Dog(6), Dog(7)]
 print(h.items[0].n, h.items[1].n)   # 6 7
 

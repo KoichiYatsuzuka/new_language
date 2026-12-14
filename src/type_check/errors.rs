@@ -34,7 +34,7 @@ pub enum TypeErrorKind {
     ImmutablePythonObject {
         /// 束縛の名前。
         name: String,
-        /// 束縛の種類（`let` / `const` / `freeze` / `parameter`）。
+        /// 束縛の種類（`let` / `const` / `freeze` / `parameter` / 合成した `__init__` の `field`）。
         binding: &'static str,
     },
     /// 関数呼び出しの引数数が宣言と一致しない（少なすぎる / 多すぎる）。
@@ -869,6 +869,12 @@ impl StaticTypeError {
             TypeErrorKind::ImmutablePythonObject { name, binding } if *binding == "parameter" => format!(
                 "parameter {} receives a Python object, so it must be declared {} — Python code can change it \
                  through other references",
+                hl_q(name), hl_bt("mut")
+            ),
+            // 合成した `__init__` の仮引数（`let` のフィールド・open_bugs.md #70）
+            TypeErrorKind::ImmutablePythonObject { name, binding } if *binding == "field" => format!(
+                "field {} holds a Python object, so it must be declared {} — Python code can change it through other \
+                 references",
                 hl_q(name), hl_bt("mut")
             ),
             // 暗黙の束縛（D-11・2-10）

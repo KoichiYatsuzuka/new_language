@@ -69,7 +69,9 @@ for r in range(3):
 
     # `__copy__` を持つクラス: 格納の写しで 101、`let` で受ける写しでもう 1 回呼ぶ
     h = fresh()
-    check("copy_gets", m.copy_gets(h, 4), 804.0)
+    # `h.c` は一時値の `C(1.0)` を写さずに入れたもの（`mut` のフィールドは `mut` の引数）。`get` の `let` の引数が
+    # `__copy__` で写すので 101.0 が 4 回
+    check("copy_gets", m.copy_gets(h, 4), 404.0)
 
     # 本体の `V` を入れる: 受け手のクラスがモジュールの `V` でないので、本体のメソッドが走る
     h = fresh()

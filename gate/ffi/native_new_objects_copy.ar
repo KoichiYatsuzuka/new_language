@@ -4,5 +4,5 @@ import test_modules.native_new_objects_copy_module as m
 from ..lib.check import check_eq
 
 m.trace = []
-check_eq([m.copies(), m.trace], [["c'", 1, "d'", 2], ["copy", "copy"]], "__copy__")
+check_eq([m.copies(), m.trace], [["c", 1, "d", 2, "e'", 3], ["copy"]], "__copy__")
 check_eq([m.adds(), m.subs(m.Q("a", 1.0), m.Q("b", 2.0)), m.subs_new()], [[10.0, 13.0, 0.5], ["a", "d"], ["a", "d"]], "operators next to __copy__")

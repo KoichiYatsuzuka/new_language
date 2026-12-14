@@ -242,8 +242,14 @@ impl TypeChecker {
         //    （参照できてしまうと評価順に依存する）ので、まだ見えていない状態で推論する。
         // ⚠ 型変数は既に積んであるので `mentions_type_param` が効く（`fn g[T](let n: T = …)`）。
         self.check_param_defaults(name, params);
+        // パーサが合成した `__init__`（本体が位置を持たない `self.f = f` だけ・`generate_auto_init_if_needed`）の仮引数は
+        // フィールドの `let` / `mut` に合わせてある（open_bugs.md #70）。Python のオブジェクトを `let` のフィールドに
+        // 持とうとした誤りは、利用者が書いていない仮引数ではなくフィールドの名前で言う。
+        let synthesized_init = name == "__init__"
+            && !body.is_empty()
+            && body.iter().all(|st| matches!(st, Stmt::AttrAssign { span, .. } if span.line == 0));
         for param in params {
-            self.declare_param(param);
+            self.declare_param_in(param, false, if synthesized_init { "field" } else { "parameter" });
         }
         // ⚠ 戻り値型は**注釈から**取る（0-3）。`current_fn_name` でレジストリを引くと
         //    オーバーロード・メソッド・入れ子関数で一意に定まらない。
@@ -351,7 +357,7 @@ impl TypeChecker {
         //    既定値の検査も `fn` と同じく宣言の前に行う。
         self.check_param_defaults(name, params);
         for param in params {
-            self.declare_param_in(param, true);
+            self.declare_param_in(param, true, "parameter");
         }
         // `gen` 本体の直下だけが `yield` を書ける（B13）。
         let prev_gen = self.state.enter_gen_body(true);
@@ -370,16 +376,12 @@ impl TypeChecker {
         self.pop_scope();
     }
 
-    /// 関数パラメータ1つをスコープに束縛する（`self`・可変長・通常引数を区別）。
-    fn declare_param(&mut self, param: &Param) {
-        self.declare_param_in(param, false);
-    }
-
-    /// [`Self::declare_param`] の本体。`in_gen` はジェネレータ関数の引数か。
+    /// 関数パラメータ1つをスコープに束縛する（`self`・可変長・通常引数を区別）。`in_gen` はジェネレータ関数の引数か。`binding` は Python のオブジェクトを
+    /// `let` で受けたときの誤りの言い方（`"parameter"`、合成した `__init__` なら `"field"`）。
     ///
     /// ⚠ ジェネレータ関数の引数は Python の物でも `let` で受けられる（`mut` にできない・`gen` の引数は `let` / `const` だけ。
     ///   pandas_import_plan.md の 2-13・D-3 の例外・2026-11-05 の決定）。ほかの引数は `mut` で受ける（D-3）。
-    fn declare_param_in(&mut self, param: &Param, in_gen: bool) {
+    fn declare_param_in(&mut self, param: &Param, in_gen: bool, binding: &'static str) {
         if param.variadic {
             // 可変長パラメータ: local::args として Optional[list[T]] を宣言
             let elem_ty = param
@@ -408,7 +410,7 @@ impl TypeChecker {
         };
         // Python のオブジェクトを受ける引数は `mut` で書く（D-3・1-2）。⚠ `self` は対象外（受け手の可変性は別の規則）。
         if !param.mutable && param.name != "self" && !in_gen {
-            self.require_mut_for_python_object(&param.name, "parameter", &ty);
+            self.require_mut_for_python_object(&param.name, binding, &ty);
         }
         self.declare(param.name.clone(), ty, param.mutable);
     }

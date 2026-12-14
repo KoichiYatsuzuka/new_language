@@ -1,0 +1,9 @@
+# native_auto_init_mut_param.ar — コンパイル済みのモジュールの中の自動の `__init__` の `mut` の仮引数（open_bugs.md #70）
+#
+# モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。VM の道は gate/lang/classes/auto_init_mut_param.ar が確かめる。
+import test_modules.native_auto_init_mut_param_module as m
+from ..lib.check import check_eq
+
+check_eq(m.let_args(2), [2, 1, 5, 2], "a let value is copied before it is passed")
+check_eq(m.hand_let(), [1, 2], "a hand-written __init__ does not change the let value")
+check_eq(m.mut_args(), [40, 3], "a mut value is copied when stored")

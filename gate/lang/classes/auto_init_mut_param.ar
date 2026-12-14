@@ -1,0 +1,99 @@
+# auto_init_mut_param.ar — 自動の `__init__` の仮引数はフィールドの `let` / `mut` に合わせる（open_bugs.md #70）
+#
+# 利用者の決定（2026-12-14）:
+#   - `mut` のフィールドは `mut` の仮引数、`let` のフィールドは `let` の仮引数で受ける
+#   - `mut` の仮引数へ `let` の値（`let` / `const` の名前）を渡すと、写してから渡す。手で書いた `__init__` も同じ
+#     （以前は `__init__` の中の書き換えが呼ぶ側の `let` の値に届いた。`let` の不変の印のまま入ったフィールドは書けなかった）
+#   - `mut` の値は格納で写す（呼ぶ側と共有しない）。作りたての値（式）は写さない
+# 容器の型を広げる形・new_type を親の型の `mut` のフィールドへ渡す形は auto_init_mut_param_error.ar。
+from ...lib.check import check_eq
+
+class P:
+    mut x: int
+
+class H:
+    mut p: P
+    mut xs: list[int]
+
+# `let` の値を渡す: 写しが入る。フィールドは書けて、元の `let` は変わらない
+let q = P(2)
+let a = [1]
+mut h = H(q, a)
+h.p.x = 5
+h.xs.append(7)
+check_eq([q.x, a, h.p.x, h.xs], [2, [1], 5, [1, 7]], "a let value is copied before it is passed")
+
+# 名前つき引数（合成した `__init__` を呼ぶ道）も同じ
+mut h2 = H(xs=a, p=q)
+h2.p.x = 6
+h2.xs.append(8)
+check_eq([q.x, a, h2.p.x, h2.xs], [2, [1], 6, [1, 8]], "keyword arguments")
+
+# `const` の値も写す
+const C = [3]
+mut h3 = H(P(1), C)
+h3.xs.append(4)
+check_eq([C, h3.xs], [[3], [3, 4]], "a const value")
+
+# `mut` の値は格納で写す: 後で元を書き換えてもフィールドは変わらない（逆も）
+mut mp = P(1)
+mut ml = [1]
+mut h4 = H(mp, ml)
+mp.x = 50
+ml.append(2)
+h4.xs.append(9)
+check_eq([h4.p.x, h4.xs, ml], [1, [1, 9], [1, 2]], "a mut value is copied when stored")
+
+# 手で書いた `__init__` の `mut` の仮引数も、`let` の値は写してから渡す
+class Hand:
+    mut xs: list[int]
+
+    fn __init__(mut self, mut xs: list[int]) -> None:
+        xs.append(99)
+        self.xs = xs
+
+let b = [1]
+mut hd = Hand(b)
+check_eq([b, hd.xs], [[1], [1, 99]], "a hand-written __init__ does not change the let value")
+
+# 手で書いた `__init__` の `mut` の仮引数へ `mut` の値: 共有する（`mut` の仮引数の意味のまま）
+mut mb = [1]
+mut hm = Hand(mb)
+check_eq(mb, [1, 99], "a mut value is shared with a hand-written mut parameter")
+
+# `let` のフィールドは `let` の仮引数: new_type の値を親の型で受け、容器の型も広げて受ける（今までどおり）
+new_type Meter: float
+
+class Track:
+    let length: float
+
+let m: Meter = Meter(3.5)
+check_eq(Track(m).length, 3.5, "a new_type value into a let field")
+
+protocol HasN:
+    mut n: int
+
+class Dog:
+    mut n: int
+
+class Kennel:
+    let dogs: list[HasN]
+
+check_eq(Kennel([Dog(5)]).dogs[0].n, 5, "a list widened into a let field")
+
+# `mut` のフィールドへは宣言した型の値を渡す
+class Pack:
+    mut dogs: list[HasN]
+
+mut ds: list[HasN] = [Dog(6)]
+mut pk = Pack(ds)
+check_eq(pk.dogs[0].n, 6, "a list of the declared type into a mut field")
+
+# 関数の中でも同じ
+fn in_function() -> list[int]:
+    let lq = P(1)
+    mut hh = H(lq, [0])
+    hh.p.x = 9
+    return [lq.x, hh.p.x]
+
+check_eq(in_function(), [1, 9], "inside a function")
