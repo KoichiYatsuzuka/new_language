@@ -48,108 +48,11 @@ impl Parser {
         self.class_or_trait_depth -= 1;
 
         // 非仮想・仮想メソッドどちらも型アノテーションを必須とする
-        for stmt in &body {
-            if let Stmt::FnDef {
-                name: mname,
-                params,
-                return_type,
-                is_abstract,
-                ..
-            } = stmt
-            {
-                if !is_abstract {
-                    // 非仮想メソッドの戻り値型チェック
-                    if return_type.is_none() {
-                        return Err(format!(
-                            "StaticTypeError: trait method `{mname}` is missing a return type annotation"
-                        ));
-                    }
-                    // 非仮想メソッドのパラメータ型チェック（self は除外）
-                    for p in params {
-                        if p.name != "self" && p.type_ann.is_none() {
-                            return Err(format!(
-                                "StaticTypeError: parameter `{}` of trait method `{mname}` is missing a type annotation",
-                                p.name
-                            ));
-                        }
-                    }
-                } else {
-                    // 仮想メソッド（`...` 本体）も型アノテーション必須
-                    if return_type.is_none() {
-                        return Err(format!(
-                            "StaticTypeError: virtual method `{mname}` is missing a return type annotation"
-                        ));
-                    }
-                    for p in params {
-                        if p.name != "self" && p.type_ann.is_none() {
-                            return Err(format!(
-                                "StaticTypeError: parameter `{}` of virtual method `{mname}` is missing a type annotation",
-                                p.name
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-
-        // フィールド情報（名前・種別・型・デフォルト有無）を収集
-        let fields: Vec<(String, FieldKind, String, bool)> = body
-            .iter()
-            .filter_map(|s| {
-                if let Stmt::Field {
-                    name: fname,
-                    kind,
-                    type_ann,
-                    default,
-                    ..
-                } = s
-                {
-                    Some((
-                        fname.clone(),
-                        kind.clone(),
-                        type_ann.clone(),
-                        default.is_some(),
-                    ))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        // 仮想メソッド（is_abstract: true）の名前リストを収集
-        let virtual_methods: Vec<String> = body
-            .iter()
-            .filter_map(|s| {
-                if let Stmt::FnDef {
-                    name: mname,
-                    is_abstract: true,
-                    ..
-                } = s
-                {
-                    Some(mname.clone())
-                } else {
-                    None
-                }
-            })
-            .collect();
-        // **本体を持つメソッド（デフォルト実装）**を集める。クラスが同名を定義していなければ
-        // クラス本体へ注入する（`inject_trait_default_methods`）。
-        // ⚠ `exec_trait_def` は trait のメソッド本体を保持しないので、実行時に引き継ぐ先が無い。
-        //   これが無いと「trait にデフォルト実装を書けるが呼べない」状態になる（実バグ）。
-        let default_methods: Vec<Stmt> = body
-            .iter()
-            .filter(|s| matches!(s, Stmt::FnDef { is_abstract: false, .. }))
-            .cloned()
-            .collect();
-        // 後続のクラス定義が参照できるよう known_traits に登録
-        self.known_traits.insert(
-            name.clone(),
-            crate::parser::TraitInfo {
-                template_params: template_params.clone(),
-                fields,
-                virtual_methods,
-                default_methods,
-            },
-        );
+        check_trait_method_annotations(&body)?;
+        // 後続のクラス定義が参照できるよう known_traits に登録。⚠ 本体に展開で増えるメンバーがあれば、展開器が展開の後に
+        //   作り直す（open_bugs.md #60）
+        let deferred = body_has_expansions(&body);
+        self.known_traits.insert(name.clone(), trait_info_from_body(&template_params, &body, deferred));
 
         Ok(Stmt::TraitDef { src: None,
             name,
@@ -243,7 +146,8 @@ impl Parser {
         //   ⇒ 展開器が本体を展開し終えてから `finalize_class_body` を呼ぶ。
         //   ⚠ 装飾子が無いクラスは**従来どおりここで仕上げる**（挙動は一切変わらない）。
         // ⚠ 配置メタ関数の呼び出し（`Stmt::Expr`・open_bugs.md #29）もメンバーを足すので同じく保留する。
-        if !body.iter().any(|s| matches!(s, Stmt::MetaDecorated { .. } | Stmt::Expr(_))) {
+        // ⚠ 展開で増えるメンバーを持つ trait（`TraitInfo::deferred`）を継ぐクラスも保留する（trait の顔ぶれが展開の後に決まる・#60）。
+        if !class_finalize_deferred(&self.known_traits, &bases, &body) {
             finalize_class_body(&self.known_traits, &name, &bases_with_args, &mut body)?;
         }
 
@@ -259,6 +163,76 @@ impl Parser {
         })
     }
 
+}
+
+/// 本体に展開で増えるメンバー（`!装飾子` の付いたメンバー・配置メタ関数の呼び出し）があるか。
+pub(crate) fn body_has_expansions(body: &[Stmt]) -> bool {
+    body.iter().any(|s| matches!(s, Stmt::MetaDecorated { .. } | Stmt::Expr(_)))
+}
+
+/// クラスの仕上げ（[`finalize_class_body`]）を展開の後へ回すか: 本体に展開で増えるメンバーがあるか、基底の trait の顔ぶれが
+/// 展開の後に決まる（[`crate::parser::TraitInfo::deferred`]・open_bugs.md #60）。パーサ（`parse_class_def`）と展開器が同じ判定を使う。
+pub(crate) fn class_finalize_deferred(
+    known_traits: &HashMap<String, crate::parser::TraitInfo>,
+    bases: &[String],
+    body: &[Stmt],
+) -> bool {
+    body_has_expansions(body) || bases.iter().any(|b| known_traits.get(b).is_some_and(|t| t.deferred))
+}
+
+/// trait のメソッドに型注釈が揃っているか（仮想メソッドも本体を持つメソッドも、戻り値と `self` 以外の仮引数）。展開で置いた
+/// メソッドも同じ規則（展開器が展開の後に呼ぶ・open_bugs.md #60）。
+pub(crate) fn check_trait_method_annotations(body: &[Stmt]) -> Result<(), String> {
+    for stmt in body {
+        if let Stmt::FnDef { name: mname, params, return_type, is_abstract, .. } = stmt {
+            let what = if *is_abstract { "virtual method" } else { "trait method" };
+            if return_type.is_none() {
+                return Err(format!("StaticTypeError: {what} `{mname}` is missing a return type annotation"));
+            }
+            for p in params {
+                if p.name != "self" && p.type_ann.is_none() {
+                    return Err(format!(
+                        "StaticTypeError: parameter `{}` of {what} `{mname}` is missing a type annotation",
+                        p.name
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// trait の本体から、クラスの仕上げが使う情報（フィールド・仮想メソッド・本体を持つメソッド）を集める。
+///
+/// **本体を持つメソッド（デフォルト実装）**は、クラスが同名を定義していなければクラス本体へ注入する（`inject_trait_default_methods`）。
+/// ⚠ `exec_trait_def` は trait のメソッド本体を保持しないので、実行時に引き継ぐ先が無い。
+///   これが無いと「trait にデフォルト実装を書けるが呼べない」状態になる（実バグ）。
+pub(crate) fn trait_info_from_body(
+    template_params: &[crate::ast::TemplateParam],
+    body: &[Stmt],
+    deferred: bool,
+) -> crate::parser::TraitInfo {
+    // フィールド情報（名前・種別・型・デフォルト有無）
+    let fields: Vec<(String, FieldKind, String, bool)> = body
+        .iter()
+        .filter_map(|s| match s {
+            Stmt::Field { name, kind, type_ann, default, .. } => {
+                Some((name.clone(), kind.clone(), type_ann.clone(), default.is_some()))
+            }
+            _ => None,
+        })
+        .collect();
+    // 仮想メソッド（is_abstract: true）の名前
+    let virtual_methods: Vec<String> = body
+        .iter()
+        .filter_map(|s| match s {
+            Stmt::FnDef { name, is_abstract: true, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    let default_methods: Vec<Stmt> =
+        body.iter().filter(|s| matches!(s, Stmt::FnDef { is_abstract: false, .. })).cloned().collect();
+    crate::parser::TraitInfo { template_params: template_params.to_vec(), fields, virtual_methods, default_methods, deferred }
 }
 
 /// クラス本体の**仕上げ**（タスク 2-4）。次の 3 つを正しい順で行う:

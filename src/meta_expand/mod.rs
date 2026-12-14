@@ -1192,7 +1192,8 @@ fn expand_stmts(
                 //    保留していなければ二重に走らせない（顔ぶれは変わっていない）。
                 // ⚠ 本体に書いた配置メタ関数の呼び出し（`Stmt::Expr`・open_bugs.md #29）もメンバーを足すので、パーサは
                 //   仕上げを保留している（`parse_class_def`）。
-                let deferred = body.iter().any(|s| matches!(s, Stmt::MetaDecorated { .. } | Stmt::Expr(_)));
+                // ⚠ 展開で増えるメンバーを持つ trait を継ぐクラスも保留してある（open_bugs.md #60）。判定はパーサと同じ関数
+                let deferred = crate::parser::classes::class_finalize_deferred(&ex.known_traits, &bases, &body);
                 let mut body = expand_stmts(ex, body, Context::TypeBody, std::rc::Rc::clone(&here))?;
                 reject_leftover_body_calls(&body, &name)?;
                 if deferred {
@@ -1219,9 +1220,21 @@ fn expand_stmts(
                 });
             }
             Stmt::TraitDef { src, name, template_params, body } => {
+                let deferred = crate::parser::classes::body_has_expansions(&body);
                 let body =
                     expand_stmts(ex, body, Context::TypeBody, std::rc::Rc::clone(&here))?;
                 reject_leftover_body_calls(&body, &name)?;
+                // 展開で増えたメンバー（置いたメソッド・フィールド）を、この trait を継ぐクラスの仕上げへ届ける（open_bugs.md #60）。
+                // パーサが本体から作った情報（`TraitInfo`）は展開の前の顔ぶれなので作り直す。継ぐクラスは仕上げを保留してあり、この後ろで
+                // 展開するときに仕上げる（`class_finalize_deferred`）。⚠ 置いたメソッドの型注釈もパーサと同じ規則で確かめる
+                if deferred {
+                    crate::parser::classes::check_trait_method_annotations(&body)
+                        .map_err(|e| format!("MetaError: while finishing trait '{name}': {e}"))?;
+                    ex.known_traits.insert(
+                        name.clone(),
+                        crate::parser::classes::trait_info_from_body(&template_params, &body, true),
+                    );
+                }
                 out.push(Stmt::TraitDef { src: src.clone(), name, template_params, body });
             }
 

@@ -26,5 +26,4 @@ let u = User("ann", 7)
 check_eq(u.id, 7, "field placed by a metafunction call")
 check_eq(u.greet(), "hi hi ann", "method placed with an argument")
 
-# ⚠ trait の本体にも書けるが、展開で置いた trait のメソッドは、その trait を継いだクラスに入らない（装飾子で置いたものも同じ・
-#   open_bugs.md の #60）ので、ここでは書かない。
+# trait の本体にも書ける。置いたメンバーは trait を継いだクラスに入る（metafn_trait_body.ar・open_bugs.md の #60）。

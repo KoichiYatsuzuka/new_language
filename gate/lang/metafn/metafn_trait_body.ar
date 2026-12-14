@@ -1,0 +1,53 @@
+# metafn_trait_body.ar — trait の本体に展開で置いたメンバーは、その trait を継いだクラスに入る（open_bugs.md の #60）
+#
+# 対になる禁止の形: metafn_trait_body_error.ar（置いたメソッドの型注釈が無い）
+#
+# trait の本体のメンバーへの `!装飾子`・本体に書いた配置メタ関数の呼び出しで置いたメソッドとフィールドは、展開の後の顔ぶれで
+# クラスへ届く（本体を持つメソッドは注入され、フィールドは自動の `__init__` の引数になる）。
+# ⚠ 以前は静的に通り、実行時に `AttributeError: 'Pet' has no method 'greet'` だった（パーサがクラスを仕上げたとき、trait の
+#   顔ぶれは展開の前のものだった）。
+from ...lib.check import check_eq
+
+exprconst !fn replace_greet(target) -> None:
+    quote code:
+        fn greet(let self) -> str:
+            return "hi " + self.name + "!"
+
+exprconst !fn add_hello(times: int) -> None:
+    quote code:
+        fn hello(let self) -> str:
+            return "hello " * <! times !> + self.name
+
+exprconst !fn add_tag_field() -> None:
+    quote code:
+        mut tag: str
+
+trait Named:
+    mut name: str
+    !replace_greet
+    fn greet(let self) -> str:
+        return ""
+    add_hello(2)
+    add_tag_field()
+
+# 装飾子も呼び出しも無いクラス（以前はパースのときに仕上げていた）
+class Pet(Named):
+    mut age: int
+
+# クラス自身も本体に呼び出しを持つ形
+exprconst !fn add_kind() -> None:
+    quote code:
+        fn kind(let self) -> str:
+            return "robot"
+
+class Robot(Named):
+    add_kind()
+    fn greet(let self) -> str:        # クラスが定義したメソッドは注入より強い
+        return "beep " + self.name
+
+let p = Pet("rex", "dog", 3)
+check_eq(p.greet(), "hi rex!", "method replaced by a decorator in the trait")
+check_eq(p.hello(), "hello hello rex", "method placed by a call in the trait")
+check_eq([p.tag, str(p.age)], ["dog", "3"], "field placed in the trait is an __init__ argument")
+let r = Robot("r2", "metal")
+check_eq([r.greet(), r.hello(), r.kind(), r.tag], ["beep r2", "hello hello r2", "robot", "metal"], "class with its own placing call")
