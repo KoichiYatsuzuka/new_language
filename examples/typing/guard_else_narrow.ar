@@ -1,0 +1,32 @@
+# guard_else_narrow.ar — 型ガードの後ろの elif / else は「前の条件で除いた残りの型」
+#
+# Union[int, float, str] を `if x is str:` で分けると、else の中の x は Union[int, float]。
+# Option[T] は `if x is None:` の else で T、Result[T, E] は `if r.is_OK():` の else で Err の中の値（E）。
+
+fn describe(let x: Union[int, float, str]) -> str:
+    if x is str:
+        return "text: " + x
+    elif x is int:
+        return "int: " + str(x + 1)
+    else:
+        return "float: " + str(x * 2.0)     # ここでは x は float
+
+fn twice(let x: Option[int]) -> int:
+    if x is None:
+        return 0
+    else:
+        return x * 2                         # ここでは x は int
+
+fn report(let r: Result[int, str]) -> str:
+    if r.is_OK():
+        return "ok: " + str(r)               # Ok の中の値（int）
+    else:
+        return "error: " + r.upper()         # Err の中の値（str）
+
+print(describe("a"))      # text: a
+print(describe(4))        # int: 5
+print(describe(1.5))      # float: 3.0
+print(twice(None))        # 0
+print(twice(21))          # 42
+print(report(Ok(3)))      # ok: 3
+print(report(Err("no")))  # error: NO

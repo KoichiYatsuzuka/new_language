@@ -117,6 +117,10 @@ interface Analysis extends AnalysisResult {
      */
     parseErrorAt: Pos | null;
     members: Record<string, MemberTable>;
+    /** 構文エラー中に、直前に通ったテキストの結果（`lastGood`）を今のトークンに重ねたものか（`getAnalysis`）。位置がずれうる。 */
+    stale?: boolean;
+    /** この結果を作ったテキストの行（`getAnalysis` が付ける）。`stale` のとき、今のテキストと同じ所かを確かめるのに使う。 */
+    sourceLines?: string[];
 }
 
 /**
@@ -264,13 +268,14 @@ function getAnalysis(document: vscode.TextDocument): Analysis | null {
         // 構文エラー。宣言・スコープ・型は `lastGood`（**古いテキスト**）で埋めるしかないが、
         // `tokens` だけは今のテキストのものが来ている（`Lexer::tokenize()` は失敗しない）。
         // 差し替えないと、打っている最中ずっと**別の場所**に色が付く。
-        const view = lastGood ? { ...lastGood, tokens: result.tokens ?? [] } : null;
+        const view = lastGood ? { ...lastGood, tokens: result.tokens ?? [], stale: true } : null;
         cache.set(key, { fresh: null, lastGood, view, version: document.version });
         return view;
     }
     // `tokens` が無い wasm（このキーを出す前のビルド）と組み合わさっても落ちないようにする。
     // 色が出なくなるだけで、拡張全体は動く。
     if (!result.tokens) result.tokens = [];
+    result.sourceLines = document.getText().replace(/\r\n/g, '\n').split('\n');
     cache.set(key, { fresh: result, lastGood: result, view: result, version: document.version });
     return result;
 }
@@ -603,6 +608,13 @@ export function provideHover(
     }
 
     const md = new vscode.MarkdownString();
+    // 型ガードで絞り込んだ位置（`if x is int:` の中・`else:` の中）は絞り込んだ型を見せる（open_bugs.md の #69）
+    const narrowed = tok ? narrowedTypeAt(analysis, document, tok, sym) : undefined;
+    if (narrowed) {
+        md.appendCodeblock(renderSignature({ ...sym, typeAnn: null }, narrowed), 'arrow');
+        md.appendMarkdown(`\n\nnarrowed from \`${sym.typeAnn ?? sym.inferred}\``);
+        return new vscode.Hover(md, w.range);
+    }
     md.appendCodeblock(renderSignature(sym, inferred), 'arrow');
     if (sym.bases.length > 0 && (sym.kind === 'class' || sym.kind === 'trait')) {
         md.appendMarkdown(`\n\nimplements: ${sym.bases.map(b => `\`${b}\``).join(', ')}`);
@@ -830,6 +842,33 @@ function exprTypeOfToken(analysis: Analysis, t: Token): string | undefined {
 }
 
 /**
+ * 変数 `sym` を**使っている位置**（トークン `t`）で型検査器が付けた型が、宣言の型と違えばその型（型ガードで絞り込んだ型・
+ * open_bugs.md の #69）。同じなら・宣言の位置なら・判らなければ undefined。
+ *
+ * 型検査器は読みの位置ごとに型を焼く（`if x is int:` の中・`else:` の中は絞り込んだ型）ので、`exprTypes` の型がそのまま答え。
+ * ⚠ 構文エラー中の解析は直前に通ったテキストのもの（`getAnalysis` の `lastGood`・`stale`）で、位置がずれていることがある。
+ *   そのテキストでも同じ行の先頭からこのトークンの終わりまでが今と同じときだけ使う（`x.` と打った行が前と同じ `x` の行）。
+ *   別の式の型を拾わないため。その位置の使用（`uses`）が別の宣言を指すときも使わない（仮引数の使用は `uses` に無い）。
+ * ⚠ 宣言の型の綴り（注釈の `typeAnn` は書いたまま）と比べるので、空白は除いて比べる。
+ */
+function narrowedTypeAt(analysis: Analysis, document: vscode.TextDocument, t: Token, sym: Symbol): string | undefined {
+    if (analysis.stale) {
+        const old = analysis.sourceLines?.[t.line];
+        const now = document.lineAt(t.line).text;
+        if (old === undefined || old.slice(0, t.endCol) !== now.slice(0, t.endCol) || t.endLine !== t.line) return undefined;
+    }
+    if (sym.kind !== 'variable' && sym.kind !== 'param') return undefined;
+    if (t.line === sym.at.line && t.col === sym.at.col) return undefined;
+    const decl = useIndexOf(analysis).get(`${t.line}:${t.col}`);
+    if (decl === null || (decl && (decl.line !== sym.at.line || decl.col !== sym.at.col))) return undefined;
+    const ty = exprTypeOfToken(analysis, t);
+    const declared = sym.inferred ?? sym.typeAnn;
+    if (!ty || !declared) return undefined;
+    const norm = (s: string) => s.replace(/\s+/g, '');
+    return norm(ty) === norm(declared) ? undefined : ty;
+}
+
+/**
  * トークン `idx` で終わる受け手の式の型（メンバ表の鍵）。分からなければ null。
  *
  * - 識別子 1 つ（`x.`）: 型名そのもの → 宣言の注釈 → 束縛した型 → 推論型（従来どおり）
@@ -862,6 +901,9 @@ function typeOfExprEndingAt(analysis: Analysis, document: vscode.TextDocument, i
         // 受け手そのものが型名（`MyEnum.` / `MyClass.`）かモジュールの束縛名ならその表。
         if (knownType(analysis, text)) return text;
         const sym = lookup(analysis, text, t.line, { line: t.line, col: t.col });
+        // 型ガードで絞り込んだ位置（`if x is Dog:` の中の `x.`）は絞り込んだ型のメンバ（open_bugs.md の #69）
+        const narrowed = sym ? narrowedTypeAt(analysis, document, t, sym) : undefined;
+        if (knownType(analysis, narrowed)) return narrowed;
         if (knownType(analysis, sym?.typeAnn)) return sym!.typeAnn;
         if (knownType(analysis, sym?.inferred)) return sym!.inferred;
         return inferred();

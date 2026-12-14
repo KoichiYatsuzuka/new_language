@@ -20,5 +20,13 @@ fn message(a: int, b: int) -> str:
         return "error: " + r
     return "ok"
 
+# `else` の中は `Err` の中の値（open_bugs.md の #69）
+fn describe(a: int, b: int) -> str:
+    let r = divide(a, b)
+    if r.is_OK():
+        return "value " + str(r)
+    else:
+        return "failed: " + r
+
 fn square(n: int) -> int:
     return n * n

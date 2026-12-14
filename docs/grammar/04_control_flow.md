@@ -38,8 +38,10 @@ fn grade(score: int) -> str:
 | `x is not None` | `Option[T]` → `T` |
 | `x is not T`（`x` が `Union`） | `T` を除いた残りの型 |
 
-絞り込みが効くのは `if` / `elif` の**その分岐の中**と、`match` の `is` の腕の中だけです。`x` は変数（名前）で
-なければなりません。
+絞り込みが効くのは `if` / `elif` の**その分岐の中**と、その後ろの `elif` / `else`、`match` の `is` の腕の中です。`x` は
+変数（名前）でなければなりません。後ろの `elif` / `else` では、前の条件が偽だったことから分かる型になります:
+`Union[int, float, str]` の `if x is str:` の `else:` の中の `x` は `Union[int, float]`、`if x is None:` の `else:` は `T`、
+`if x is not T:` の `else:` は `T` です（`elif` の条件からも見えます）。
 
 ```ar
 fn double(x: Option[int]) -> int:
@@ -55,9 +57,9 @@ fn show(x: Union[int, str]) -> str:
     return ""
 ```
 
-⚠ 分岐の**外**は絞り込まれません。`else:` の中、`if x is None: return 0` の後ろ（早期 return）、`while x is not None:` の
+⚠ `if` 文の**外**は絞り込まれません。`if x is None: return 0` の後ろ（早期 return）、`while x is not None:` の
 本体では `x` は元の型のままで、`x * 2` などは静的な誤りです（[open_bugs.md](../../implementation_plans/open_bugs.md) の #33）。
-上のように、使う側を分岐の中に書くか、`elif x is str:` のように残りの型も名指しします。`mustbe` で確かめて
+使う側を分岐の中か `else:` の中に書きます。`if` の式（`->T`）の分岐も絞り込みません。`mustbe` で確かめて
 束縛し直す方法もあります（`let y = x mustbe int`・[08_type_system.md](08_type_system.md)）。
 
 ### `Result[T, E]` のガード
@@ -78,7 +80,8 @@ print(r)                # Ok(5)（分岐の外は Result のまま）
   `MutatingMethodOnImmutable`）。記憶域にあるのは `Ok(..)` / `Err(..)` のままだからです。
 - 分岐に入った後で `r` が付け替えられ、確かめた側でなくなっていたら（`mut r` を捕まえた関数が `r = Err(..)` とした）、
   読みは実行時の `TypeError`（`the value checked by is_OK() is no longer an Ok`）です。
-- 絞り込むのは `if` / `elif` の条件に**変数名そのもの**を書いたときだけです（`else:` の中・`not r.is_OK()` は絞り込みません）。
+- 絞り込むのは `if` / `elif` の条件に**変数名そのもの**を書いたときだけです（`not r.is_OK()` は絞り込みません）。
+  後ろの `elif` の本体と `else:` の中では、`r.is_OK()` が偽なら `Err` の中の値、`r.is_ERR()` が偽なら `Ok` の中の値です。
 - 絞り込んだ読みを含む関数は、`--compile` でもコンパイルせず VM で動きます。
 
 ---

@@ -362,6 +362,16 @@ Requires `x` to have a `Union` type:
 - If zero members remain → `Unresolved`.
 - If `x` is not `Union` (and not `Unresolved`) → `IsNotOnNonUnion` error.
 
+### Later `elif` / `else` (open_bugs.md #69)
+
+`check_if` carries what a **false** guard proves into the following branches (`guard_false_side` /
+`result_guard_false_side` in `stmt/check/branches.rs`):
+- `x is T` with `x: Union[..]` → the rest is the union without `T` (`Union[int, float, str]` minus `str` →
+  `Union[int, float]`); `x is not T` → `T`. Declared in a scope around the later `elif` **condition** and body, and in `else`.
+- `r.is_OK()` false → `r` is the `Err` inner value (`declare_result_narrowed(.., false)`), `r.is_ERR()` false → the `Ok`
+  inner value. Only in later `elif` **bodies** and `else` (an `elif r.is_ERR()` condition reads the `Result` itself).
+- ⚠ Not after an early `return`, not in `while`, not in `if` expressions (`->T`) — open_bugs.md #33.
+
 ### `match x:` with type arms
 
 `is Type` arms in a `match` statement narrow `x` inside that arm's scope the same way as `if x is T`.
