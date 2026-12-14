@@ -1,0 +1,25 @@
+# nested_default_captures.ar — 入れ子の関数の既定値に、外側の関数のローカルを書ける
+#
+# 既定値は呼ぶたびに評価する。評価するのは関数を定義した場所の名前（外側の関数のローカル）で、本体と同じく捕まえる。
+
+fn make_greeter(let greeting: str) -> list[str]:
+    mut count = 0
+    fn greet(let name: str, let prefix: str = greeting) -> str:
+        count += 1
+        return prefix + ", " + name + "!"
+    let a = greet("Ann")                # 既定値は外側の greeting
+    let b = greet("Bob", "Hi")          # 渡せば既定値は評価しない
+    return [a, b, str(count)]
+
+print(make_greeter("Hello"))            # ['Hello, Ann!', 'Hi, Bob!', '2']
+
+fn countdown(let start: int) -> list[int]:
+    mut step = 1
+    fn next_value(let v: int, let by: int = step) -> int:
+        return v - by
+    let first = next_value(start)       # by = 1
+    step = 3                            # mut の外側の変数を書き換えると
+    let second = next_value(first)      # 次の呼び出しの既定値が変わる（by = 3）
+    return [first, second]
+
+print(countdown(10))                    # [9, 6]

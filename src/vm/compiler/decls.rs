@@ -23,6 +23,10 @@ use crate::ast::{
 pub(super) fn nested_fn_free_names(body: &[Stmt]) -> HashSet<String> {
     pub(super) fn walk(stmts: &[Stmt], out: &mut HashSet<String>) {
         for s in stmts {
+            // `gen` の既定値の式が読む名前（`GenBody` は仮引数を持たない・#14）
+            if let Stmt::GenDef { params, .. } = s {
+                out.extend(crate::interpreter::fn_free_names(params, &[]));
+            }
             // 文の直下の構造は 1 箇所（#84）。⚠ **`_ => {}` を書かない** — `StmtPart` に
             // 種類が増えるとここが止まり、「この walker ではどう扱うか」を決めさせられる。
             crate::stmt_walk::each_subpart(s, &mut |part| {
@@ -32,11 +36,8 @@ pub(super) fn nested_fn_free_names(body: &[Stmt]) -> HashSet<String> {
                     // `collect_referenced_names` が `Stmt::FnDef` の本体へ降りるので
                     // 下の `referenced` に含まれる）。
                     P::FnBody { params, body } => {
-                        // ⚠ 自前名は [`crate::interpreter::fn_own_names`] 1 箇所（B7）。
-                        let own = crate::interpreter::fn_own_names(params, body);
-                        let mut referenced: HashSet<String> = HashSet::new();
-                        crate::interpreter::collect_referenced_names(body, &mut referenced);
-                        out.extend(referenced.into_iter().filter(|n| !own.contains(n)));
+                        // ⚠ 自由変数は [`crate::interpreter::fn_free_names`] 1 箇所（B7）。既定値の式が読む名前も（#14）
+                        out.extend(crate::interpreter::fn_free_names(params, body));
                     }
                     // 制御フローの中に置かれた `fn` も拾う（同じフレーム）。
                     P::Control(b) => walk(b, out),

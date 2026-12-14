@@ -144,10 +144,24 @@ impl Interpreter {
     /// ⚠ `fn` と `gen` の両方が使う（B13 段階 E）。分けて書くと片方だけ直す事故になる。
     /// ⚠ 名前の集合は `captured_env`（HashMap）の反復順に依存してはいけない
     ///   —— 依存しないのは `compile_fn` 側が `sort()` してから採番するため。
-    fn split_captures(env: &std::collections::HashMap<String, CapturedVar>) -> (Vec<String>, Vec<String>) {
+    /// ⚠ 関数が自分で宣言する名前（仮引数・本体の宣言）は渡さない。表にあるのは、既定値の式が外側の同じ名前を読むからで
+    ///   （open_bugs.md #14・`fn_free_names`）、本体はその名前を自分のものとして読む（枠を作ると `capture-slot-conflict`）。
+    fn split_captures(
+        env: &std::collections::HashMap<String, CapturedVar>,
+        params: &[crate::ast::Param],
+        body: &[crate::ast::Stmt],
+    ) -> (Vec<String>, Vec<String>) {
         let mut captures: Vec<String> = Vec::new();
         let mut mut_captures: Vec<String> = Vec::new();
+        let own = if params.iter().any(|p| p.default.is_some()) {
+            crate::interpreter::fn_own_names(params, body)
+        } else {
+            Default::default()
+        };
         for (n, c) in env {
+            if own.contains(n) {
+                continue;
+            }
             match c {
                 // 自分・組の相手（3-3）も不変の捕捉として枠を持つ。値は呼び出すときに書く（`bind_captures`）。
                 CapturedVar::Immutable(_) | CapturedVar::SelfFn | CapturedVar::Sibling(_) => captures.push(n.clone()),
@@ -158,7 +172,7 @@ impl Interpreter {
     }
 
     fn compile_fn_value(&mut self, fn_val: &Rc<FnValue>) -> Option<Rc<crate::vm::Chunk>> {
-        let (captures, mut_captures) = Self::split_captures(&fn_val.captured_env);
+        let (captures, mut_captures) = Self::split_captures(&fn_val.captured_env, &fn_val.params, &fn_val.body);
         let compiled = crate::vm::compile_fn(
             &fn_val.params,
             &fn_val.body,
@@ -210,7 +224,7 @@ impl Interpreter {
                 //   捕捉を持つジェネレータは `VmForceError` で落ちていた（実測）。
                 //   名前の集合は `captured_env`（HashMap）の反復順に依存してはいけない
                 //   —— `compile_fn` 側が `sort()` してから採番する。
-                let (captures, mut_captures) = Self::split_captures(&gen_fn.captured_env);
+                let (captures, mut_captures) = Self::split_captures(&gen_fn.captured_env, &gen_fn.params, &gen_fn.body);
                 let compiled = crate::vm::compile_fn(
                     &gen_fn.params,
                     &gen_fn.body,
@@ -934,7 +948,7 @@ impl Interpreter {
         // 一般の道（`exec_fn_evaled_recv`）と同じ大域。クラスの文脈は張らない（`vm_enter_fn_owned` と同じ）
         debug_assert!(self.class_call_ctx.is_none());
         let prev_globals = self.switch_globals(fv.globals);
-        if let Err(e) = self.eval_missing_defaults(buf, split, &fv.params, missing) {
+        if let Err(e) = self.eval_missing_defaults(buf, split, &fv.params, missing, Some(DefaultScope::Fn(&fv))) {
             self.switch_globals(prev_globals);
             buf.truncate(split);
             return Err(e);
@@ -1058,6 +1072,7 @@ impl Interpreter {
         split: usize,
         rest: &[crate::ast::Param],
         missing: u32,
+        captured: Option<DefaultScope<'_>>,
     ) -> Result<(), String> {
         for (i, p) in rest.iter().enumerate() {
             if missing & (1 << i) != 0 {
@@ -1071,7 +1086,7 @@ impl Interpreter {
                     crate::ast::Expr::Bool(b) => *slot = Value::Bool(*b),
                     crate::ast::Expr::None => *slot = Value::None,
                     _ => {
-                        *slot = self.eval(default)?;
+                        *slot = self.eval_default(default, captured)?;
                         continue;
                     }
                 }
@@ -1176,7 +1191,8 @@ impl Interpreter {
         let result_at = if take_recv { split - 1 } else { split };
         let (mask, missing) = Self::apply_shape(buf, split, argc, f.params.len() - 1, &order, mut_mask, kw.is_none());
         let prev_globals = self.switch_globals(f.globals);
-        if let Err(e) = self.eval_missing_defaults(buf, split, &f.params[1..], missing) {
+        // メソッドはモジュールの最上位のクラスのもの（捕捉が無い）
+        if let Err(e) = self.eval_missing_defaults(buf, split, &f.params[1..], missing, None) {
             self.switch_globals(prev_globals);
             buf.truncate(split);
             return Err(e);
@@ -2044,7 +2060,8 @@ impl Interpreter {
             return Ok(out);
         }
         let prev = self.switch_globals(globals);
-        let defaults = self.missing_defaults(params, evaled, self_val.is_some());
+        // コンパイル済みの関数はモジュールの最上位の関数だけ（捕捉が無い）
+        let defaults = self.missing_defaults(params, evaled, self_val.is_some(), None);
         self.switch_globals(prev);
         let defaults = defaults?;
         let bindings = Self::bind_args(params, evaled, self_val, recv_mut, &defaults)?;
@@ -2145,7 +2162,7 @@ impl Interpreter {
             ));
         }
         // キーワード引数・省いた引数を、宣言の順の位置引数にそろえる（2-12。そろえられない形は一般経路が誤りを出す）
-        let positional = self.positional_evaled(&fn_val.params, evaled, self_val.is_some())?;
+        let positional = self.positional_evaled(&fn_val.params, evaled, self_val.is_some(), Some(DefaultScope::Fn(&fn_val)))?;
         let out = self.exec_fn_bound(fn_val, positional.as_deref().unwrap_or(evaled), self_val, recv_mut, fn_name, call_span, owner, chunk_opt);
         if let Some(v) = positional {
             self.recycle_evaled(v);
@@ -2164,6 +2181,7 @@ impl Interpreter {
         params: &[crate::ast::Param],
         evaled: &[(Option<String>, Value, bool)],
         has_self_val: bool,
+        captured: Option<DefaultScope<'_>>,
     ) -> Result<Option<Vec<(Option<String>, Value, bool)>>, String> {
         let has_self = has_self_val && params.first().is_some_and(|p| p.name == "self");
         let rest = if has_self { &params[1..] } else { params };
@@ -2199,11 +2217,59 @@ impl Interpreter {
             out.push(match (g, &p.default) {
                 (Some(i), _) => (None, evaled[i].1.clone(), evaled[i].2),
                 // 既定値は保守的に mutable 扱い（`bind_args` と同じ）
-                (None, Some(e)) => (None, self.eval(e)?, true),
+                (None, Some(e)) => (None, self.eval_default(e, captured)?, true),
                 (None, None) => unreachable!("checked above"),
             });
         }
         Ok(Some(out))
+    }
+
+    /// 仮引数の既定値の式を評価する。呼ぶたびに、関数を定義したモジュールの大域（呼ぶ側が差し替える）と、関数が捕捉した外側の
+    /// ローカル（`captured`）で評価する（open_bugs.md #14・2026-12-15 の利用者の決定「②」）。以前は大域だけで、入れ子の関数の
+    /// 既定値が外側の関数のローカルを読むと、型検査は通るのに `NameError` になった。
+    /// 捕捉は一時のスコープに置く（`exec_async_assign` が捕捉を見せるのと同じ形）。`mut` の捕捉はセルを共有するので、外側の
+    /// 関数が後で書き換えた値が見える（本体と同じ）。
+    fn eval_default(
+        &mut self,
+        expr: &crate::ast::Expr,
+        captured: Option<DefaultScope<'_>>,
+    ) -> Result<Value, String> {
+        let (env, group) = match captured {
+            Some(DefaultScope::Fn(f)) => (&f.captured_env, f.group.as_ref()),
+            Some(DefaultScope::Gen(g)) => (&g.captured_env, g.group.as_ref()),
+            None => return self.eval(expr),
+        };
+        if env.is_empty() {
+            return self.eval(expr);
+        }
+        let saved_floor = self.frame_floor;
+        let saved_len = self.scopes.len();
+        self.frame_floor = saved_len;
+        self.push_scope();
+        for (name, cv) in env {
+            let var = match cv {
+                CapturedVar::Immutable(v) => crate::interpreter::Var::new(v.clone(), false),
+                CapturedVar::Mutable(cell) => crate::interpreter::Var::Cell(cell.clone()),
+                // 自分の名前・組の相手は呼び出しのときに作る（`bind_captures` と同じ）
+                CapturedVar::SelfFn => crate::interpreter::Var::new(
+                    match captured {
+                        Some(DefaultScope::Fn(f)) => Value::Function(crate::interpreter::PtRef::new(Rc::clone(f))),
+                        Some(DefaultScope::Gen(g)) => Value::GeneratorFn(crate::interpreter::PtRef::new(Rc::clone(g))),
+                        None => unreachable!("returned above"),
+                    },
+                    false,
+                ),
+                CapturedVar::Sibling(j) => match group {
+                    Some(g) => crate::interpreter::Var::new(g.member_value(*j), false),
+                    None => continue,
+                },
+            };
+            self.declare_var(name.clone(), var);
+        }
+        let r = self.eval(expr);
+        self.scopes.truncate(saved_len);
+        self.frame_floor = saved_floor;
+        r
     }
 
     /// 省いた引数の既定値を評価する（`bind_args` に渡す並び）。渡した引数の分は評価せずに置き場だけ（使われない・個数の誤りの文言を
@@ -2213,6 +2279,7 @@ impl Interpreter {
         params: &[crate::ast::Param],
         evaled: &[(Option<String>, Value, bool)],
         has_self_val: bool,
+        captured: Option<DefaultScope<'_>>,
     ) -> Result<Vec<Option<Value>>, String> {
         if !params.iter().any(|p| p.default.is_some()) {
             return Ok(Vec::new());
@@ -2224,7 +2291,7 @@ impl Interpreter {
             let is_given = || i < skip + n_positional || evaled.iter().any(|(k, _, _)| k.as_deref() == Some(p.name.as_str()));
             out.push(match &p.default {
                 Some(_) if is_given() => Some(Value::None),
-                Some(expr) => Some(self.eval(expr)?),
+                Some(expr) => Some(self.eval_default(expr, captured)?),
                 None => None,
             });
         }
@@ -2252,7 +2319,7 @@ impl Interpreter {
         }
 
         // 省いた引数の既定値を評価する（self パラメータは常に None）。
-        let evaluated_defaults = self.missing_defaults(&fn_val.params, evaled, self_val.is_some())?;
+        let evaluated_defaults = self.missing_defaults(&fn_val.params, evaled, self_val.is_some(), Some(DefaultScope::Fn(&fn_val)))?;
 
         let mut bindings = Self::bind_args(
             &fn_val.params,
@@ -2457,7 +2524,7 @@ impl Interpreter {
         // 既定値は定義したモジュールの大域で評価する（関数の既定値と同じ・open_bugs.md #52。差し替えないと、
         // ほかのモジュールから呼んだときに既定値の中の名前を呼ぶ側の大域で引いて NameError になった）
         let prev = self.switch_globals(gen_fn.globals);
-        let evaluated_defaults = self.missing_defaults(&gen_fn.params, &evaled, self_val.is_some());
+        let evaluated_defaults = self.missing_defaults(&gen_fn.params, &evaled, self_val.is_some(), Some(DefaultScope::Gen(&gen_fn)));
         self.switch_globals(prev);
         let evaluated_defaults = evaluated_defaults?;
         let mut bindings = Self::bind_args(
@@ -2566,3 +2633,10 @@ fn push_none(buf: &mut Vec<Value>) {
 const NOT_PLAIN: u8 = 0;
 const PLAIN: u8 = 1;
 const PLAIN_NO_BIND: u8 = 2;
+
+/// 既定値の式を評価するときに見せる捕捉の持ち主（[`Interpreter::eval_default`]・open_bugs.md #14）。
+#[derive(Clone, Copy)]
+enum DefaultScope<'a> {
+    Fn(&'a Rc<FnValue>),
+    Gen(&'a Rc<GeneratorFnValue>),
+}

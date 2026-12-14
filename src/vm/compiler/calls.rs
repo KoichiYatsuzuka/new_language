@@ -57,11 +57,8 @@ impl Compiler {
         params: &[Param],
         body: &[Stmt],
     ) -> Option<(Vec<(String, u16)>, Vec<(String, u16)>, Vec<(String, u32)>)> {
-        use std::collections::HashSet;
-        // ⚠ 自前名は [`crate::interpreter::fn_own_names`] 1 箇所（B7）。
-        let own = crate::interpreter::fn_own_names(params, body);
-        let mut referenced: HashSet<String> = HashSet::new();
-        crate::interpreter::collect_referenced_names(body, &mut referenced);
+        // ⚠ 自由変数は [`crate::interpreter::fn_free_names`] 1 箇所（B7）。既定値の式が読む名前も入る（#14）。
+        let referenced = crate::interpreter::fn_free_names(params, body);
 
         let mut caps: Vec<(String, u16)> = Vec::new();
         let mut cell_caps: Vec<(String, u16)> = Vec::new();
@@ -70,9 +67,6 @@ impl Compiler {
         let mut referenced: Vec<&String> = referenced.iter().collect();
         referenced.sort();
         for n in referenced {
-            if own.contains(n) {
-                continue;
-            }
             // `static mut` のキャプチャ（#27-d 段階 2b）。セルは `Interpreter::static_cells` に
             // あるので、span を運んで実行時に共有する（値のコピーでは書き戻りが消える）。
             if let Some(span) = self.statics.get(n).cloned() {

@@ -1,0 +1,99 @@
+# nested_default_captures.ar — 入れ子の関数の既定値が外側の関数のローカルを読む（open_bugs.md の #14）
+#
+# 既定値は呼ぶたびに評価する。評価するのは関数を定義した場所の名前（捕捉した外側のローカル）で、本体と同じく捕捉の対象
+# （2026-12-15 の利用者の決定「②」）。以前は大域だけで評価していたので、型検査は通るのに `NameError: 'k' is not defined`
+# になった。
+
+from ...lib.check import check_eq
+
+# 外側の仮引数を既定値にする（位置引数で省く・名前つき引数で省く）
+fn outer(let k: int) -> list[int]:
+    fn add(let x: int, let y: int = k) -> int:
+        return x * 100 + y
+    return [add(1), add(1, 2), add(x=3), add(y=4, x=5)]
+
+check_eq(outer(7), [107, 102, 307, 504], "a default reads the enclosing function's parameter")
+
+# 呼ぶたびに評価する: `mut` の外側の変数を後で書き換えれば、次の呼び出しの既定値が変わる（セルを共有する）
+fn later() -> list[int]:
+    mut k = 1
+    fn f(let y: int = k) -> int:
+        return y
+    let first = f()
+    k = 50
+    return [first, f()]
+
+check_eq(later(), [1, 50], "evaluated at each call, with the current value of a mut capture")
+
+# 既定値の式が同じ外側の関数の別の入れ子の関数を呼ぶ（続けて定義した組の相手）。副作用は省いた呼び出しの分だけ
+fn ids(let base: int) -> list[int]:
+    mut calls = 0
+    fn next_id() -> int:
+        calls += 1
+        return calls * 10
+    fn tag(let x: int, let id: int = next_id() + base) -> int:
+        return x + id
+    return [tag(1), tag(2), tag(3, 0), calls]
+
+check_eq(ids(5), [16, 27, 3, 2], "a default calls a sibling function")
+
+# 入れ子の入れ子: 間の関数が捕捉して渡す
+fn deep(let k: int) -> int:
+    fn mid(let a: int) -> int:
+        fn inner(let b: int = k * 10) -> int:
+            return a + b
+        return inner()
+    return mid(1)
+
+check_eq(deep(4), 41, "a default two levels down")
+
+# 自分を呼ぶ入れ子の関数（自己再帰）
+fn fact_from(let k: int) -> int:
+    fn fact(let n: int, let acc: int = k) -> int:
+        if n <= 1:
+            return acc
+        return fact(n - 1, acc * n)
+    return fact(4)
+
+check_eq(fact_from(1), 24, "a recursive nested function with a captured default")
+
+# 既定値は外側の名前を読む。同じ名前の仮引数は見ない（CPython と同じ）
+fn same_name(let k: int) -> int:
+    fn f(let k: int, let y: int = k) -> int:
+        return y * 10 + k
+    return f(3)
+
+check_eq(same_name(5), 53, "the default reads the outer k, not the parameter k")
+
+# ジェネレータの既定値
+fn first_n(let k: int) -> list[int]:
+    gen count(let n: int = k) -> int:
+        mut i = 0
+        while i < n:
+            yield i
+            i += 1
+    mut out: list[int] = []
+    for v in count():
+        out.append(v)
+    return out
+
+check_eq(first_n(3), [0, 1, 2], "a generator's default")
+
+# 外側の関数から返した後も、捕捉した値で評価する
+fn make(let k: int) -> int:
+    fn add(let x: int, let y: int = k) -> int:
+        return x + y
+    let a = add(2)
+    return a
+
+check_eq(make(40), 42, "a closure's default")
+
+# モジュールの大域を読む既定値は今までどおり
+let G = 7
+fn with_global() -> int:
+    let k = 3
+    fn f(let y: int = k + G) -> int:
+        return y
+    return f()
+
+check_eq(with_global(), 10, "a default reads a local and a global")

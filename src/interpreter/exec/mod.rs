@@ -227,7 +227,37 @@ pub(crate) fn collect_referenced_names(stmts: &[Stmt], out: &mut HashSet<String>
     }
 }
 
+/// 入れ子の関数 `fn` / `gen` が**捕捉する名前**（自由変数）: 本体が読む名前のうち自前の名前（[`fn_own_names`]）でないものと、
+/// 仮引数の既定値の式が読む名前（open_bugs.md #14）。
+///
+/// 既定値は呼ぶたびに評価するが、評価するのは関数を定義した場所の名前（捕捉した外側のローカル）で（2026-12-15 の利用者の
+/// 決定「②」）、本体と同じく捕捉の対象にする。⚠ 既定値の名前は自前の名前で引かない: `fn f(let k: int, let y: int = k)` の
+/// 既定値の `k` は外側の `k`（CPython と同じ）。本体のチャンクの捕捉の枠は本体の自由変数だけなので、同じ名前の仮引数・ローカルと
+/// ぶつからない（既定値は `eval_default` が捕捉の表から読む）。
+/// 消費者は 3 つ（`capture_env` / `nested_fn_captures` / `nested_fn_free_names`）。
+pub(crate) fn fn_free_names(params: &[crate::ast::Param], body: &[Stmt]) -> HashSet<String> {
+    let own = fn_own_names(params, body);
+    let mut out = HashSet::new();
+    collect_referenced_names(body, &mut out);
+    out.retain(|n| !own.contains(n));
+    collect_default_refs(params, &mut out);
+    out
+}
+
+/// 仮引数の既定値の式が読む名前（[`fn_free_names`]）。
+fn collect_default_refs(params: &[crate::ast::Param], out: &mut HashSet<String>) {
+    for p in params {
+        if let Some(e) = &p.default {
+            collect_refs_expr(e, out);
+        }
+    }
+}
+
 fn collect_referenced_names_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
+    // `gen` の既定値の式（`StmtPart::GenBody` は仮引数を持たない・#14）
+    if let Stmt::GenDef { params, .. } = stmt {
+        collect_default_refs(params, out);
+    }
     // 文の直下の構造は 1 箇所（#84）。⚠ **`_ => {}` を書かない** — `StmtPart` に
     // 種類が増えるとここが止まり、「この walker ではどう扱うか」を決めさせられる。
     //
@@ -242,8 +272,13 @@ fn collect_referenced_names_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
             // `case <expr>` のパターンは**参照**（#75 で拾うようにした）。
             P::MatchPattern(e) => collect_refs_expr(e, out),
             P::Control(b) => collect_referenced_names(b, out),
-            // 入れ子定義の本体も参照を持つ（その中の自由変数は外側から捕捉される）。
-            P::FnBody { body, .. } | P::GenBody(body) | P::TypeBody(body) => {
+            // 入れ子定義の本体も参照を持つ（その中の自由変数は外側から捕捉される）。既定値の式も（#14。入れ子の入れ子の
+            // 既定値が読む名前を、間の関数が捕捉して渡す）。`gen` の仮引数は `GenBody` に無いので下で拾う
+            P::FnBody { params, body } => {
+                collect_referenced_names(body, out);
+                collect_default_refs(params, out);
+            }
+            P::GenBody(body) | P::TypeBody(body) => {
                 collect_referenced_names(body, out);
             }
             // `protocol` の本体はシグネチャ宣言だけだが、既定値の式がありうるので降りる

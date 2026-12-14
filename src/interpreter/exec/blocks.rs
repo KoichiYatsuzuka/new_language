@@ -4,7 +4,7 @@
 // 制御フローと `try` の実行がバイトコード VM へ移り、呼び出し元が無くなったため。
 
 use {
-    std::cell::RefCell, std::collections::{HashMap, HashSet},
+    std::cell::RefCell, std::collections::HashMap,
     std::rc::Rc,
     crate::ast::Stmt,
     crate::interpreter::{
@@ -12,7 +12,6 @@ use {
         Interpreter, Value, Var,
     },
 };
-use super::*;
 
 impl Interpreter {
     // ---------------------------------------------------------------------------
@@ -25,17 +24,8 @@ impl Interpreter {
         body: &[Stmt],
         params: &[crate::ast::Param],
     ) -> HashMap<String, CapturedVar> {
-        // ⚠ 自前名の算出は [`crate::interpreter::fn_own_names`] 1 箇所に寄せてある（B7）。
-        //   ここと VM 側の 2 つが同じ答えを出さないと、閉包変数が黙って消える。
-        let own_names = crate::interpreter::fn_own_names(params, body);
-
-        let mut referenced: HashSet<String> = HashSet::new();
-        collect_referenced_names(body, &mut referenced);
-
-        let free_vars: Vec<String> = referenced
-            .into_iter()
-            .filter(|n| !own_names.contains(n))
-            .collect();
+        // ⚠ 自由変数の算出は [`crate::interpreter::fn_free_names`] 1 箇所に寄せてある（B7）。既定値の式が読む名前も入る（#14）。
+        let free_vars: Vec<String> = crate::interpreter::fn_free_names(params, body).into_iter().collect();
 
         let mut captured: HashMap<String, CapturedVar> = HashMap::new();
         let n_scopes = self.scopes.len();

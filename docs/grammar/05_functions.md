@@ -71,6 +71,16 @@ f(1, b=5)    # 15
 
 - 既定値の**無い**仮引数を、既定値のある仮引数の後に置くと `ParseError` です。
 - 既定値の型は仮引数の型と照らします。
+- 既定値は**省いた呼び出しのたびに**評価します（Python は定義したときに 1 度だけ）。評価するのは関数を定義した場所の名前で、
+  入れ子の関数の既定値は外側の関数のローカルを読めます（本体と同じく捕まえる・`mut` の変数を書き換えれば次の呼び出しの
+  既定値も変わる・open_bugs.md の #14）。同じ名前の仮引数があっても、既定値の中の名前は外側の名前です（Python と同じ）。
+
+  ```ar
+  fn outer(let k: int) -> int:
+      fn add(let x: int, let y: int = k) -> int:   # y を省けば outer の k
+          return x + y
+      return add(1)
+  ```
 - 存在しない名前の名前つき引数は静的な誤り（`'f' has no parameter named 'c'`）です。
 - 名前つき引数（`**d` も）の後に位置引数を書くと、Python と同じく `ParseError: positional argument follows keyword argument`
   です（open_bugs.md の #38）。位置引数は前から順に仮引数へ入り、名前つき引数は名前の仮引数へ入ります。
