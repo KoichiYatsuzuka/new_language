@@ -23,6 +23,33 @@ impl<'a> GenCtx<'a> {
     /// #16 段階 c-2: 生成結果が `Ty::Handle`（＝型が判らずボックス化ハンドルのまま）に
     /// 落ちた式のうち、AST 型解決層の注釈が具象型を持っているものを集計する。
     /// これが「注釈へ移行すると新たに型特化できる箇所」の実測値になる（`AR_ANNOT_DIFF=1`）。
+    /// 評価済みのキーと値（交互に並ぶ）から `dict` のハンドルを作る。`elem` は値の並びの種類（型検査が書いた・数なら詰める・3-3 の ⅳ）。
+    pub(super) fn make_dict(&mut self, elem: crate::ast::ListElemKind, vals: &[(String, Ty)]) -> String {
+        let make = |me: &mut Self, k: String, v: String, n: usize| match elem {
+            crate::ast::ListElemKind::Val => me.call_cb(CB_MAKE_DICT, &[k, v, format!("i32 {n}")]),
+            e => me.call_cb(CB_MAKE_DICT_OF, &[k, v, format!("i32 {n}"), format!("i32 {}", e as u8)]),
+        };
+        if vals.is_empty() {
+            return make(self, "ptr null".to_string(), "ptr null".to_string(), 0);
+        }
+        let n = vals.len() / 2;
+        let karr = format!("%_dka{}", self.reg); self.reg += 1;
+        let varr = format!("%_dva{}", self.reg); self.reg += 1;
+        self.ea(&format!("{karr} = alloca [{n} x i64], align 8"));
+        self.ea(&format!("{varr} = alloca [{n} x i64], align 8"));
+        for (i, kv) in vals.chunks(2).enumerate() {
+            let kh = self.to_handle(&kv[0].0, kv[0].1);
+            let vh = self.to_handle(&kv[1].0, kv[1].1);
+            let kp = self.fresh_reg();
+            let vp = self.fresh_reg();
+            self.ec(&format!("{kp} = getelementptr inbounds [{n} x i64], ptr {karr}, i32 0, i32 {i}"));
+            self.ec(&format!("{vp} = getelementptr inbounds [{n} x i64], ptr {varr}, i32 0, i32 {i}"));
+            self.ec(&format!("store i64 {kh}, ptr {kp}"));
+            self.ec(&format!("store i64 {vh}, ptr {vp}"));
+        }
+        make(self, format!("ptr {karr}"), format!("ptr {varr}"), n)
+    }
+
     pub fn gen_expr(&mut self, expr: &Expr) -> (String, Ty) {
         let out = self.gen_expr_inner(expr);
         self.note_known_num(expr, &out.0, out.1);
@@ -380,21 +407,6 @@ impl<'a> GenCtx<'a> {
             }
 
             Expr::Dict(pairs, elem) => {
-                // 値の並びの種類（型検査が書いた・数なら詰める・3-3 の ⅳ）
-                let elem = elem.get();
-                let make = |me: &mut Self, k: String, v: String, n: usize| match elem {
-                    crate::ast::ListElemKind::Val => me.call_cb(CB_MAKE_DICT, &[k, v, format!("i32 {n}")]),
-                    e => me.call_cb(CB_MAKE_DICT_OF, &[k, v, format!("i32 {n}"), format!("i32 {}", e as u8)]),
-                };
-                if pairs.is_empty() {
-                    let r = make(self, "ptr null".to_string(), "ptr null".to_string(), 0);
-                    return (r, Ty::Handle);
-                }
-                let n    = pairs.len();
-                let karr = format!("%_dka{}", self.reg); self.reg += 1;
-                let varr = format!("%_dva{}", self.reg); self.reg += 1;
-                self.ea(&format!("{karr} = alloca [{n} x i64], align 8"));
-                self.ea(&format!("{varr} = alloca [{n} x i64], align 8"));
                 // ⚠ `**other` は `expr_eligible` が弾いているのでここには来ない。
                 //   来たら黙って落とさず panic させる（silent drop を作らない）。
                 let pairs: Vec<(&Expr, &Expr)> = pairs
@@ -406,20 +418,9 @@ impl<'a> GenCtx<'a> {
                         ),
                     })
                     .collect();
-                for (i, (k, v)) in pairs.iter().enumerate() {
-                    let (kv, kt) = self.gen_expr(k);
-                    let (vv, vt) = self.gen_expr(v);
-                    let kh = self.to_handle(&kv, kt);
-                    let vh = self.to_handle(&vv, vt);
-                    let kp = self.fresh_reg();
-                    let vp = self.fresh_reg();
-                    self.ec(&format!("{kp} = getelementptr inbounds [{n} x i64], ptr {karr}, i32 0, i32 {i}"));
-                    self.ec(&format!("{vp} = getelementptr inbounds [{n} x i64], ptr {varr}, i32 0, i32 {i}"));
-                    self.ec(&format!("store i64 {kh}, ptr {kp}"));
-                    self.ec(&format!("store i64 {vh}, ptr {vp}"));
-                }
-                let r = make(self, format!("ptr {karr}"), format!("ptr {varr}"), n);
-                (r, Ty::Handle)
+                // キーと値を交互に評価する（VM と同じ順）
+                let vals: Vec<(String, Ty)> = pairs.iter().flat_map(|(k, v)| [*k, *v]).map(|e| self.gen_expr(e)).collect();
+                (self.make_dict(elem.get(), &vals), Ty::Handle)
             }
 
             // 具体化を値として読む（`let make = Box[int]`）: 展開が宣言した名前（VM の `compile_expr` と同じ・open_bugs.md の #11）。
@@ -537,7 +538,10 @@ impl<'a> GenCtx<'a> {
                 self.br(&cond_blk);
                 self.start_block(&cond_blk);
                 let cb_from = self.cb_sites;
+                let cond_pushes = self.push_sites;
                 let cc = self.gen_cond(cond);
+                // 条件が積まなければ、保存点を遅らせて取る（3-14 の ⅶ）
+                let lazy = self.push_sites == cond_pushes;
                 self.br_cond(&cc, &body_blk, &exit_blk);
                 self.start_block(&body_blk);
                 self.block_stack.push(BlockCtx {
@@ -545,6 +549,7 @@ impl<'a> GenCtx<'a> {
                     iter_depth: self.iter_scopes.len(), owned_depth: self.owned_scopes.len(),
                 });
                 self.loop_cb_from = Some(cb_from);
+                self.loop_lazy = lazy;
                 self.gen_loop_body(body, &cond_blk, &exit_blk, pre_pos, &mut |_| {}, |_| {});
                 self.block_stack.pop();
                 self.start_block(&exit_blk);

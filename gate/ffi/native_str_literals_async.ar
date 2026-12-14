@@ -1,0 +1,23 @@
+# native_str_literals_async.ar — 非同期タスクの中で、コンパイル済みの関数が文字列のリテラルを置き場・欄へ書く（object_memory_plan.md 3-22 の ⅴ:
+# 箱は書くたびに作り、別のスレッドが作った箱も放す）。結果はタスクの後にメインスレッドで同じ関数を走らせて照らす。
+# ⚠ タスクより先にメインスレッドで同じメソッドを走らせると、VM でも文字列の箱が残る（open_bugs.md #53 の ②）ので、メインスレッドでは後で走らせる。
+import test_modules.native_str_literals_module as m
+from ..lib.check import check_eq
+
+mut mng = AsyncManager(num_thread=2)
+mng <- async->list[Any]:
+    mut t = m.Machine("t", None, None, 0)
+    let k = m.run(t, 300)
+    block_return [k, t.state, t.note, t.any, t.count]
+mng <- async->list[Any]:
+    mut t = m.Machine("u", None, None, 0)
+    let k = m.run(t, 300)
+    block_return [k, t.state, t.note, t.any, t.count]
+mng.wait_for_finish()
+let errs = mng.error_list
+check_eq([errs[0], errs[1]], [None, None], "no task failed")
+let res = mng.results
+mut want = m.Machine("w", None, None, 0)
+let want_busy = m.run(want, 300)
+check_eq(res[0], [want_busy, want.state, want.note, want.any, want.count], "literals written in a task")
+check_eq(res[1], res[0], "literals written in another task")

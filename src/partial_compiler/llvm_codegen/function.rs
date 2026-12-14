@@ -125,7 +125,12 @@ impl<'a> GenCtx<'a> {
         // 番地で受け取る `let` 仮引数（3-10 の ⅲ）: `_pre` の追加の仮引数の最後に `ptr %_bpa{i}`
         let addr_ps: Vec<Option<String>> = self.addr_params.get(name).cloned().unwrap_or_default();
         let has_addr_ps = addr_ps.iter().any(Option::is_some);
-        if pre.is_some() || self_blk || has_addr_ps {
+        // 塊も受け取る仮引数（object_memory_plan.md 3-24 の ⅲ）: `_pre` の追加の仮引数の最後（`%_bpa{i}` の後）に `ptr %_bpb{i}`
+        let arg_blk: Vec<Option<String>> = self.arg_blk_params.get(name).cloned().unwrap_or_default();
+        let has_arg_blk = arg_blk.iter().any(Option::is_some);
+        // 入口の先読みが、呼ぶ側の塊で始めた仮引数（下で置き場を始め直さない）
+        let mut arg_seeded: HashSet<usize> = HashSet::new();
+        if pre.is_some() || self_blk || has_addr_ps || has_arg_blk {
             self.ec(PRE_BLOCKS_MARK);
         }
 
@@ -174,6 +179,10 @@ impl<'a> GenCtx<'a> {
                 self.emit_passed_self_block(&class_name, &handle)
             } else if passed {
                 self.emit_passed_param_block(&class_name, &handle, &format!("%_bpa{i}"))
+            } else if arg_blk.get(i).is_some_and(|c| c.as_deref() == Some(class_name.as_str())) {
+                // 呼ぶ側が渡した塊（3-24 の ⅲ）。空なら今までどおり取る
+                arg_seeded.insert(i);
+                self.emit_passed_block(&class_name, &handle, &format!("%_bpb{i}"))
             } else {
                 self.emit_inst_block_once(&class_name, &handle)
             };
@@ -311,6 +320,8 @@ impl<'a> GenCtx<'a> {
             .get("%_al_self")
             .filter(|(_, c)| self.current_class.as_deref() == Some(c.as_str()))
             .map(|(ip, _)| ip.clone());
+        // 塊も受け取る仮引数（3-24 の ⅲ）: 置き場を持った仮引数を覚え、受け取った塊で置き場を始める命令を作る（置き場を捨てる前に）
+        let arg_seed = self.arg_block_slots(name, params, &addr_ps, &arg_blk, &arg_seeded);
         self.finish_block_cache();
         // 自分で巻き戻す本体は `fn_pushes` に入れない（呼ぶ側は保存点を取らない）。どの道でも積む本体は自分で巻き戻すのを
         // やめて、今までどおり入れる（3-14 の ⅱ・`self_rewind.rs`）
@@ -329,11 +340,13 @@ impl<'a> GenCtx<'a> {
         let body_ret = if own { "{ ptr, i64 }" } else { impl_ret };
         let pre = match pre {
             Some(list) => Some(list),
-            None if self_blk || has_addr_ps => Some(Vec::new()),
+            None if self_blk || has_addr_ps || has_arg_blk => Some(Vec::new()),
             None => None,
         };
         let addr_extra: Vec<String> =
             addr_ps.iter().enumerate().filter(|(_, c)| c.is_some()).map(|(i, _)| format!("ptr %_bpa{i}")).collect();
+        let arg_extra: Vec<String> =
+            arg_blk.iter().enumerate().filter(|(_, c)| c.is_some()).map(|(i, _)| format!("ptr %_bpb{i}")).collect();
         match &pre {
             Some(list) => {
                 // 並びの k 番目の番地で、同じ（属性, クラス）の置き場を始める。並びに無い置き場は空のまま
@@ -341,6 +354,7 @@ impl<'a> GenCtx<'a> {
                 if let (true, Some(ip)) = (self_blk, &self_ip) {
                     init.push_str(&format!("  store ptr %_bps, ptr {ip}\n"));
                 }
+                init.push_str(&arg_seed);
                 for (k, (a, c)) in list.iter().enumerate() {
                     if let Some((_, _, slot)) = self_slots.iter().find(|(sa, sc, _)| sa == a && sc == c) {
                         init.push_str(&format!("  store ptr %_pb{k}, ptr {slot}\n"));
@@ -351,7 +365,8 @@ impl<'a> GenCtx<'a> {
                     .then(|| "ptr %_bps".to_string())
                     .into_iter()
                     .chain((0..list.len()).map(|k| format!("ptr %_pb{k}")))
-                    .chain(addr_extra.iter().cloned());
+                    .chain(addr_extra.iter().cloned())
+                    .chain(arg_extra.iter().cloned());
                 let full = param_sigs.iter().cloned().chain(extra).collect::<Vec<_>>().join(", ");
                 let body_name = if own { "own" } else if strr { "str" } else { "pre" };
                 let body_sig = if strr { format!("{full}, ptr %_rs") } else { full.clone() };
@@ -366,7 +381,7 @@ impl<'a> GenCtx<'a> {
                     self.fn_defs.push_str(&super::str_returns::str_settle_wrapper(name, "pre", &full));
                 }
                 // `_impl`（`_tl`・番地を渡さない呼び出し）は空の番地で `_pre` を呼ぶ
-                let nulls = std::iter::repeat_n("ptr null".to_string(), list.len() + usize::from(self_blk) + addr_extra.len());
+                let nulls = std::iter::repeat_n("ptr null".to_string(), list.len() + usize::from(self_blk) + addr_extra.len() + arg_extra.len());
                 let args = param_sigs.iter().cloned().chain(nulls).collect::<Vec<_>>().join(", ");
                 self.fn_defs.push_str(&format!(
                     "\ndefine internal {impl_ret} @{name}_impl({sig}) {{\nentry:\n  %_r = call {impl_ret} @{name}_pre({args})\n  ret {impl_ret} %_r\n}}\n"
@@ -420,7 +435,10 @@ impl<'a> GenCtx<'a> {
             }
         }
         let call_args_str = load_args.join(", ");
+        // 引数を読む部分（`_tlb` も同じものを使う）
+        let loads = wrapper.split_once('\n').map(|(_, rest)| rest.split_once('\n').map_or("", |(_, r)| r).to_string()).unwrap_or_default();
         wrapper.push_str(&format!("  %_raw = call {impl_ret_str} @{name}_impl({call_args_str})\n"));
+        let tail_at = wrapper.len();
         match ret_ty {
             Ty::Float => cb_call(&mut wrapper, "res", CB_MAKE_FLOAT, "i64", "double", "%_raw"),
             Ty::Int => cb_call(&mut wrapper, "res", CB_MAKE_INT, "i64", "i64", "%_raw"),
@@ -429,6 +447,14 @@ impl<'a> GenCtx<'a> {
         wrapper.push_str("  ret i64 %_res\n}\n");
         // `$len` の変種（len_variant.rs）・具体化した変種（spec.rs）は生成コードからしか呼ばない（VM との境界の入口は要らない）
         if !len_variant::is_len_variant(name) && !spec::is_spec_variant(name) {
+            // 受け手の塊を受け取るメソッドは、受け手の塊の番地も受け取る入口 `_tlb` も持つ（object_memory_plan.md 3-24 の ⅰ）
+            if let (true, Some(list), Some(class)) = (self_blk, &pre, self.current_class.clone()) {
+                let tail = wrapper[tail_at..].to_string();
+                let nulls = list.len() + addr_extra.len() + arg_extra.len();
+                if let Some(tlb) = self.tlb_wrapper(name, vis, &class, &loads, impl_ret_str, &call_args_str, nulls, &tail) {
+                    self.fn_defs.push_str(&tlb);
+                }
+            }
             self.fn_defs.push_str(&wrapper);
         }
 
@@ -451,6 +477,97 @@ impl<'a> GenCtx<'a> {
 
         self.current_fn_ret = Ty::Handle;
         self.preread_fields.clear();
+    }
+
+    /// 塊も受け取る仮引数（object_memory_plan.md 3-24 の ⅲ）の、本体を出し終えた後（置き場を捨てる前）の始末。
+    /// - 本体が変数の塊の置き場（`%_ip_x`）を同じクラスで持った仮引数を [`GenCtx::arg_blk_found`] に入れる（次の周回の `_pre` の形）。
+    ///   受け手・番地で受け取る仮引数（`addr_ps`）・塊を読めないクラスの仮引数は外す。`$len` の変種は外す（`len_of.rs` が呼ぶ）
+    /// - この周回の `_pre` が受け取る仮引数（`arg_blk`）の置き場を、呼ぶ側の塊 `%_bpb{i}` で始める命令を返す（`PRE_BLOCKS_MARK` に入れる・
+    ///   誤りが積まれていれば空・入口の先読みが始めたもの〔`seeded`〕は除く）。置き場が無ければ何もしない。
+    ///
+    /// 例: `fn grow(let self, mut other: Box)` の本体が `other.items` を塊から読むなら、`other`（位置 1）を覚え、`%_ip_other` を
+    /// `%_bpb1` で始める
+    fn arg_block_slots(
+        &mut self,
+        name: &str,
+        params: &[Param],
+        addr_ps: &[Option<String>],
+        arg_blk: &[Option<String>],
+        seeded: &HashSet<usize>,
+    ) -> String {
+        let mut found: Vec<Option<String>> = vec![None; params.len()];
+        let mut init = String::new();
+        for (i, p) in params.iter().enumerate() {
+            if p.name == "self" || addr_ps.get(i).is_some_and(Option::is_some) {
+                continue;
+            }
+            let Some(ann) = p.type_ann.as_deref() else { continue };
+            if !self.block_readable_class(ann) || !self.has_direct_table(ann) {
+                continue;
+            }
+            let Some((ip, c)) = self.ip_vars.get(&format!("%_al_{}", p.name)).cloned() else { continue };
+            if c != ann {
+                continue;
+            }
+            found[i] = Some(ann.to_string());
+            if arg_blk.get(i).is_some_and(|c| c.as_deref() == Some(ann)) && !seeded.contains(&i) {
+                let pf = self.pending_flag_ptr();
+                init.push_str(&format!(
+                    "  %_bpbk{i} = load atomic i32, ptr {pf} monotonic, align 4\n  %_bpbc{i} = icmp eq i32 %_bpbk{i}, 0\n  \
+                     %_bpbs{i} = select i1 %_bpbc{i}, ptr %_bpb{i}, ptr null\n  store ptr %_bpbs{i}, ptr {ip}\n"
+                ));
+            }
+        }
+        if found.iter().any(Option::is_some) && !len_variant::is_len_variant(name) {
+            self.arg_blk_found.insert(name.to_string(), found);
+        }
+        init
+    }
+
+    /// 受け手の塊を受け取るメソッド `name`（クラス `class`）の、VM・コールバックとの境界の入口
+    /// `@{name}_tlb(ptr %args, i32 %_n, ptr %bps)` の定義（object_memory_plan.md 3-24 の ⅰ）。`_tl` と同じに引数を読み（`loads`）、
+    /// 呼ぶ側（exe）が渡した受け手の塊の番地 `%bps`（借りている者がいないと確かめた番地か空）を、クラスの記述（語 1）が箇所のセルと
+    /// 同じなら確かめた塊として `_pre` へ渡す。空かセルと違えば（初めての呼び出し・ほかのクラス）`CB_INST_BLOCK` が受け手のハンドルから
+    /// 取り直してセルを埋める（`_tl` から `_pre` を空で呼んだときに本体の入口がすることと同じ）。`tail` は戻り値を箱に入れる部分。
+    /// 表を出せないクラスなら `None`。
+    ///
+    /// 例: `define dllexport i64 @P__norm_tlb(ptr %args, i32 %_n, ptr %bps) { .. call double @P__norm_pre(i64 %_v0, ptr %_blk) .. }`
+    #[allow(clippy::too_many_arguments)]
+    fn tlb_wrapper(
+        &mut self,
+        name: &str,
+        vis: &str,
+        class: &str,
+        loads: &str,
+        impl_ret: &str,
+        call_args: &str,
+        nulls: usize,
+        tail: &str,
+    ) -> Option<String> {
+        let table = self.direct_class_desc(class)?;
+        let cell = self.ic_cell();
+        let cell_g = cell.strip_prefix("ptr ").unwrap_or(&cell).to_string();
+        let class_off = crate::interpreter::value::block::CLASS_OFFSET;
+        let extra: String = std::iter::once(", ptr %_blk".to_string()).chain(std::iter::repeat_n(", ptr null".to_string(), nulls)).collect();
+        Some(format!(
+            "\ndefine {vis}i64 @{name}_tlb(ptr %args, i32 %_n, ptr %bps) {{\nentry:\n{loads}  %_bnz = icmp ne ptr %bps, null
+  br i1 %_bnz, label %chk, label %slow
+chk:
+  %_cwp = getelementptr inbounds i8, ptr %bps, i64 {class_off}
+  %_cw = load i64, ptr %_cwp, align 8
+  %_cc = load i64, ptr {cell_g}, align 8
+  %_ok = icmp eq i64 %_cw, %_cc
+  br i1 %_ok, label %call, label %slow
+slow:
+  %_ibp = getelementptr inbounds %ArCallbacks, ptr %_cb_tl, i32 0, i32 {CB_INST_BLOCK}
+  %_ibf = load ptr, ptr %_ibp
+  %_ib = call ptr (i64, ptr, ptr) %_ibf(i64 %_v0, {table}, {cell})
+  br label %call
+call:
+  %_blk = phi ptr [ %bps, %chk ], [ %_ib, %slow ]
+  %_raw = call {impl_ret} @{name}_pre({call_args}{extra})
+{tail}"
+        ))
     }
 
     /// Emit `@{name}_fast(...)` — like _impl but receives class param fields as

@@ -1,0 +1,19 @@
+# native_list_alloc.ar — 数の並びの `list` を生成コードが exe の確保の関数で作る（object_memory_plan.md 3-23 の ⅴ）
+import test_modules.native_list_alloc_module as m
+from ..lib.check import check_eq
+
+let b = m.refill(300)
+check_eq(b.a, [299, 300, 301], "an int list literal in an Any field")
+check_eq(b.u, [299, 598], "an int list literal in a Union field")
+check_eq(b.f, [299.0, 149.5], "a float list literal in a Union field")
+check_eq([b.u is list, b.f is list, b.a is list], [True, True, True], "the lists have the list type")
+check_eq(m.empty_u().u, [], "an empty list")
+check_eq(m.grow(100), 5055.0, "a float list local grown past its capacity")
+mut g = m.grow_int(50)
+check_eq([len(g), g[0], g[4], g[5], g[54]], [55, 7, 11, 0, 49], "an int list local returned to the caller")
+g.append(100)
+check_eq(g[55], 100, "the caller appends to the returned list")
+mut want = 0
+for i in range(400):
+    want += 3 + i + 2
+check_eq(m.churn(400), want, "list locals made and dropped in a loop")

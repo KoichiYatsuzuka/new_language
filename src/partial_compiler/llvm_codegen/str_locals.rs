@@ -425,6 +425,19 @@ impl GenCtx<'_> {
     /// 置き場 `slot` へ `prefix + e`（`prefix` は置き場そのもの・`s += e`）か `e` を書く: `e` を連結の部分に分け（連結でない式は 1 つの部分）、
     /// field 149 / 150 が結果を置き場へ書く。部分は左から評価し、置き場の値（`prefix`）はコールバックが最後に読む（ローカルは部分の評価で
     /// 変わらない）。
+    /// 文字列のリテラル（中身 `bytes`）を `str` の置き場 `slot` へ書く（前の値は手放す・object_memory_plan.md 3-21 の ⅹ）。生成コードの
+    /// `@_ar_str_lit_into`（`heap_ops.rs`・3-22 の ⅴ）が exe の確保の関数で箱を作って中身を写す。確保の関数が空のビルドは実行時の表の
+    /// `CB_STR_LIT_INTO`（箇所 `cell` ごと・スレッドごとに 1 つ作って使い回す）。アリーナにもインタープリターの状態にも触らない。
+    ///
+    /// 例: `mut s = "idle"` の置き場・`obj.state = "idle"` の欄（`str_fields.rs`）
+    pub(super) fn emit_str_lit_into(&mut self, slot: &str, bytes: &[u8]) {
+        let ptr = self.str_const(bytes);
+        let cell = self.ic_cell();
+        let pf = self.pending_flag_ptr();
+        self.note_cb_use(CB_STR_LIT_INTO);
+        self.ec(&format!("call void @_ar_str_lit_into(ptr {slot}, {cell}, {ptr}, i32 {}, ptr {pf})", bytes.len()));
+    }
+
     pub(super) fn emit_str_into(&mut self, slot: &str, prefix: Option<&str>, e: &Expr) {
         // `str` を呼ぶ側の置き場へ書く関数の呼び出しなら、置き場を渡して書かせる（3-13 の ⅲ・`str_returns.rs`）
         if prefix.is_none() && self.emit_str_call_into(slot, e) {
@@ -448,6 +461,11 @@ impl GenCtx<'_> {
             }
             return;
         }
+        // リテラルは箇所ごとの箱を使い回す（3-21 の ⅹ・毎回作らない）
+        if let (None, Expr::Str(t)) = (prefix, e) {
+            self.emit_str_lit_into(slot, t.as_bytes());
+            return;
+        }
         let mut cp = self.concat_parts_ir_with(e, false);
         if let Some(p) = prefix {
             let (a, isnull) = self.str_slot_addr(p);
@@ -459,7 +477,6 @@ impl GenCtx<'_> {
             cp.slot_parts = true;
         }
         let arr = self.spill_text_parts(&cp);
-        let cb = if cp.has_handles { CB_STR_CONCAT_INTO_H } else { CB_STR_CONCAT_INTO };
-        self.call_cb(cb, &[format!("ptr {slot}"), arr, format!("i32 {}", cp.parts.len())]);
+        self.call_concat_into(slot, &arr, cp.parts.len(), cp.has_handles);
     }
 }

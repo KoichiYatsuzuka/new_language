@@ -1,0 +1,61 @@
+class Bag:
+    mut n: int
+    mut items: list[int]
+    fn __len__(self) -> int:
+        ...
+    fn __init__(mut self, n: int, items: list[int]) -> None:
+        ...
+
+
+class Names:
+    mut names: list[str]
+    fn __len__(self) -> int:
+        ...
+    fn __init__(mut self, names: list[str]) -> None:
+        ...
+
+
+class Broken:
+    mut n: int
+    fn __len__(self) -> int:
+        ...
+    fn __init__(mut self, n: int) -> None:
+        ...
+
+
+class Text:
+    mut k: int
+    fn __len__(self) -> int:
+        ...
+    fn __init__(mut self, k: int) -> None:
+        ...
+
+
+class Counter:
+    mut calls: int
+    fn __len__(mut self) -> int:
+        ...
+    fn __init__(mut self, calls: int) -> None:
+        ...
+
+
+fn bag_total(b: Bag, rounds: int) -> int:
+    ...
+
+fn names_len(ns: Names) -> int:
+    ...
+
+fn grow_and_measure(mut b: Bag, k: int) -> list[int]:
+    ...
+
+fn safe_len(x: Broken) -> int:
+    ...
+
+fn text_lens(t: Text, rounds: int) -> int:
+    ...
+
+fn as_condition(b: Bag) -> str:
+    ...
+
+fn counter_len(mut c: Counter) -> int:
+    ...

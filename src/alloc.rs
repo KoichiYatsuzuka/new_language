@@ -14,7 +14,23 @@ extern "C" {
     fn mi_malloc(size: usize) -> *mut c_void;
     fn mi_zalloc(size: usize) -> *mut c_void;
     fn mi_realloc(p: *mut c_void, new_size: usize) -> *mut c_void;
+    fn mi_free(p: *mut c_void);
 }
+
+/// オブジェクトの箱を確保する関数（`size` バイト・8 バイト境界）。
+pub(crate) type ObjMalloc = unsafe extern "C" fn(usize) -> *mut c_void;
+/// オブジェクトの箱を放す関数。
+pub(crate) type ObjFree = unsafe extern "C" fn(*mut c_void);
+
+/// コンパイル済みモジュールの生成コードが直接呼ぶ、mimalloc の確保と解放の入口（実行時の表の欄 27・28・object_memory_plan.md D-25・
+/// 3-23）。exe の箱（文字列の箱・インスタンスの塊）は [`Alloc`] がふつうの入口（`mi_malloc`）で取り、`mi_free` で返すので、生成コードが
+/// 同じ入口で作った箱を exe が放してよく、逆もよい。
+/// ⚠ 放した塊に印を書くビルド（debug・feature `obj_census`: `obj_census::POISON_ON`）では空にして、生成コードに表の道（数える・印を書く・
+///   返さない）を通させる。
+pub(crate) const OBJ_ALLOC_FNS: (Option<ObjMalloc>, Option<ObjFree>) = match crate::obj_census::POISON_ON {
+    true => (None, None),
+    false => (Some(mi_malloc as ObjMalloc), Some(mi_free as ObjFree)),
+};
 
 /// ふつうの入口が保証する境界（mimalloc の `MI_MAX_ALIGN_SIZE`）。
 const NATURAL_ALIGN: usize = 16;

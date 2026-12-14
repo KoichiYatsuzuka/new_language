@@ -239,7 +239,7 @@ struct NativeCallState {
     /// ⚠ キーは**クラス**（型の記述の番地・`ClassPtr`・11-4・object_memory_plan.md 2-1）。以前は素のクラス名で、本体（や別のモジュール）の同じ名前のクラスの
     ///   生成・メソッド呼び出しでも、コンパイル済みのモジュールのメソッドが呼ばれていた（型はモジュールごとに別・10-8）。
     /// ⚠ 外側の表は FxHash（`ClassMap`・copy_alloc_speed_plan.md 7-10。インスタンスを作るたびに `__init__` を引く）。
-    native_methods: crate::interpreter::ClassMap<crate::interpreter::NameMap<(usize, u32)>>,
+    native_methods: crate::interpreter::ClassMap<crate::interpreter::NameMap<NativeMethod>>,
     /// 文字列のリテラルの表（11-2・D-12）: 呼び出し箇所のセルに入れた番号 − 1 → 1 度だけ作った文字列。VM の定数表と同じく、
     /// 評価のたびに作り直さず参照数の加算で使う。番号はプロセスで一意（`ar_make_str_ic`）、表はスレッドごと
     /// （`SharedText` はスレッドをまたげないので、非同期タスクのワーカーは自分の表に作る）。いちばん外の呼び出しを抜けても捨てない。
@@ -677,26 +677,74 @@ fn take_error_slow() -> Option<String> {
 }
 
 
+/// コンパイル済みのメソッドの入口（[`register_native_method`] が覚え、[`lookup_native_method`] が返す）。
+///
+/// - `fn_ptr`: `@X_tl(ptr 引数のハンドル, i32 個数) -> i64`
+/// - `globals`: クラスを定義したモジュールの大域の番号（呼ぶ間だけそこへ差し替える・1-7）
+/// - `tlb`: `@X_tlb(ptr 引数のハンドル, i32 個数, ptr 受け手の塊) -> i64` か 0（受け手の塊を受け取るメソッドだけが持つ・
+///   object_memory_plan.md 3-24 の ⅰ）。[`call_native_entry`] が選ぶ
+#[derive(Clone, Copy)]
+pub(crate) struct NativeMethod {
+    pub fn_ptr: usize,
+    pub globals: u32,
+    pub tlb: usize,
+}
+
 /// Register a natively compiled class method so `ar_call_method` can dispatch to it.
 /// `class` はモジュールが定義したクラスの記述（同じ名前の別のクラスと混ざらない・11-4）。
-/// `globals` はクラスを定義したモジュールの大域の番号（呼ぶ間だけそこへ差し替える・1-7）。
-pub fn register_native_method(class: crate::interpreter::ClassPtr, method_name: &str, fn_ptr: usize, globals: u32) {
+/// `globals` はクラスを定義したモジュールの大域の番号（呼ぶ間だけそこへ差し替える・1-7）。`tlb` は受け手の塊も受け取る入口か 0
+/// （[`NativeMethod::tlb`]）。
+pub fn register_native_method(class: crate::interpreter::ClassPtr, method_name: &str, fn_ptr: usize, globals: u32, tlb: usize) {
     with_state(|s| {
         s.borrow_mut()
             .native_methods
             .entry(class)
             .or_default()
-            .insert(method_name.to_string(), (fn_ptr, globals));
+            .insert(method_name.to_string(), NativeMethod { fn_ptr, globals, tlb });
     });
+}
+
+/// [`call_native_entry`] へ渡す受け手の塊の番地: 受け手 `v` がインスタンスで、書くために借りている者がいなければその塊、ほかは `None`
+/// （借りている者がいれば空の番地を渡し、生成コードが `CB_INST_BLOCK` で確かめ直す）。参照の数は変えない（3-24 の ⅰ）。
+pub(crate) fn recv_block(v: &Value) -> Option<*mut u64> {
+    match v {
+        // SAFETY: 印を読むだけ
+        Value::Instance(rc) => Some(match unsafe { rc.try_borrow_unguarded() } {
+            Ok(_) => rc.block_ptr(),
+            Err(_) => std::ptr::null_mut(),
+        }),
+        _ => None,
+    }
+}
+
+/// コンパイル済みのメソッド `m` を、受け手と宣言の順の引数のハンドル `args`（先頭が受け手）で呼ぶ。`m` が受け手の塊を受け取る入口
+/// （`tlb`）を持ち、受け手の塊の番地 `blk`（[`recv_block`]）があれば、それも渡す（生成コードが受け手のハンドルからアリーナを引いて
+/// 塊を取り直さない・`CB_INST_BLOCK`・object_memory_plan.md 3-24 の ⅰ）。
+///
+/// # Safety
+/// `args[0]` は `blk` の受け手のハンドルで、呼び出しの間アリーナの欄が受け手を生かしていること。`m` は `.arc` が出した入口。
+pub(crate) unsafe fn call_native_entry(m: NativeMethod, args: &[i64], blk: Option<*mut u64>) -> i64 {
+    match (m.tlb, blk) {
+        (0, _) | (_, None) => {
+            // SAFETY: `fn_ptr` は `.arc` の `_tl`
+            let func: unsafe extern "C" fn(*const i64, i32) -> i64 = unsafe { std::mem::transmute(m.fn_ptr) };
+            unsafe { func(args.as_ptr(), args.len() as i32) }
+        }
+        (tlb, Some(blk)) => {
+            // SAFETY: `tlb` は `.arc` の `_tlb`
+            let func: unsafe extern "C" fn(*const i64, i32, *mut u64) -> i64 = unsafe { std::mem::transmute(tlb) };
+            unsafe { func(args.as_ptr(), args.len() as i32, blk) }
+        }
+    }
 }
 
 /// Look up the raw function pointer for a native class method.
 pub fn lookup_native_method_ptr(class: crate::interpreter::ClassPtr, method_name: &str) -> Option<usize> {
-    lookup_native_method(class, method_name).map(|(ptr, _)| ptr)
+    lookup_native_method(class, method_name).map(|m| m.fn_ptr)
 }
 
-/// ネイティブのメソッドの関数ポインタと、走らせる大域の番号（1-7）。
-pub(crate) fn lookup_native_method(class: crate::interpreter::ClassPtr, method_name: &str) -> Option<(usize, u32)> {
+/// ネイティブのメソッドの入口（関数ポインタ・走らせる大域の番号〔1-7〕・受け手の塊も受け取る入口）。
+pub(crate) fn lookup_native_method(class: crate::interpreter::ClassPtr, method_name: &str) -> Option<NativeMethod> {
     with_state(|s| {
         s.borrow()
             .native_methods
@@ -717,21 +765,23 @@ pub fn try_dispatch_native_method(
         Value::Instance(rc) => rc.borrow().class().clone(),
         _ => return None,
     };
-    let (fn_ptr, globals) = lookup_native_method(class.desc, method_name)?;
-    Some(call_native_method_at(interp, fn_ptr, globals, class, obj, &arg_vals))
+    let m = lookup_native_method(class.desc, method_name)?;
+    Some(call_native_method_at(interp, m, class, obj, &arg_vals))
 }
 
-/// 引いてあるネイティブのメソッド（`fn_ptr` / `globals`）を、受け手 `obj` と宣言の順の引数で呼ぶ（6-3）。
+/// 引いてあるネイティブのメソッド `m` を、受け手 `obj` と宣言の順の引数で呼ぶ（6-3）。受け手の塊を受け取る入口があれば塊も渡す
+/// （[`call_native_entry`]・3-24 の ⅰ）。
 fn call_native_method_at(
     interp: &mut Interpreter,
-    fn_ptr: usize,
-    globals: u32,
+    m: NativeMethod,
     class: std::rc::Rc<crate::interpreter::ClassValue>,
     obj: Value,
     arg_vals: &[Value],
 ) -> Result<Value, String> {
     let is_outermost = enter_native_call(interp as *mut Interpreter);
 
+    // 受け手の塊（`obj` はアリーナの欄が呼び出しの間生かす）
+    let blk = recv_block(&obj);
     let obj_h = push_handle(obj);
     let mut all_args: Vec<i64> = Vec::with_capacity(1 + arg_vals.len());
     all_args.push(obj_h);
@@ -740,11 +790,9 @@ fn call_native_method_at(
     }
 
     // メソッドはクラスを定義したモジュールの大域で、受け手のクラスの文脈で走る（1-7・1-9）
-    let prev = interp.enter_native_method(globals, class);
-    let result_h = unsafe {
-        let func: unsafe extern "C" fn(*const i64, i32) -> i64 = std::mem::transmute(fn_ptr);
-        func(all_args.as_ptr(), all_args.len() as i32)
-    };
+    let prev = interp.enter_native_method(m.globals, class);
+    // SAFETY: `all_args[0]` は受け手のハンドルで、アリーナの欄が呼び出しの間生かす
+    let result_h = unsafe { call_native_entry(m, &all_args, blk) };
     interp.leave_native_method(prev);
 
     if let Some(err) = take_error() {
@@ -772,7 +820,7 @@ pub fn try_dispatch_native_method_evaled(
         Value::Instance(rc) => rc.borrow().class().clone(),
         _ => return None,
     };
-    let (fn_ptr, globals) = lookup_native_method(class.desc, method_name)?;
+    let m = lookup_native_method(class.desc, method_name)?;
     // 呼ばれた側の宣言（`call_method_common` と同じ引き方）。ネイティブの表に載るのはモジュールのクラスの本体に
     // 書かれた（自動生成の `__init__` を含む）メソッドだけで、オーバーロードはコンパイルしない（1-8）ので、1 つに
     // 決まらなければ表と宣言がずれている。黙って素通しせずエラーにする。
@@ -794,7 +842,7 @@ pub fn try_dispatch_native_method_evaled(
         Err(e) => return Some(Err(e)),
     };
     let receiver = vals.remove(0);
-    Some(call_native_method_at(interp, fn_ptr, globals, class, receiver, &vals))
+    Some(call_native_method_at(interp, m, class, receiver, &vals))
 }
 
 /// 静的コールバックインスタンスへの `*const ArCallbacks` ポインタを返す。
@@ -1296,6 +1344,8 @@ pub struct ArCallbacks {
     // ── データの番地（field 129・speed_plan.md 5-2） ──
     /// private / protected のメンバーを持つクラスが定義されたかの印（`value::RESTRICTED_MEMBERS`）の番地。⚠ 関数ではなく
     /// データの番地。生成コードは印が立っていない間、メソッドの文脈の切り替え（field 62 / 63）を呼ばない（呼んでもすぐ戻るだけ）。
+    /// ⚠ 今の生成コードは実行時の表の欄 22（[`ArRuntime::restricted_members`]・object_memory_plan.md 3-21 の ⅵ）から読む。この欄は
+    ///   古い `.arc` のために残してある（4-3 で詰める）。
     pub restricted_members: *const std::sync::atomic::AtomicBool,
 
     // ── `for x in <list[クラス]>` を要素を積まずに回る入口（field 130・object_memory_plan.md 3-1 の ⅱ の ⑤） ──
@@ -1397,6 +1447,12 @@ pub struct ArCallbacks {
     // ── `except E` の記述での照合（field 161・object_memory_plan.md 3-20 の ⅴ） ──
     /// (例外のハンドル, コンパイル時に決めた `E` の先祖の並びの 1 つ) → 1 合う / 0 合わない / 2 ここでは決めない（field 123 へ）
     pub exc_is: extern "C" fn(i64, u64) -> i32,
+    // ── `set` へ数を足す（field 162・object_memory_plan.md 3-14 の ⅸ） ──
+    /// (`set` のハンドル, 生の整数) → `s.add(n)`。数を箱に入れず、何も積まない（受け手が `set` でなければ名前の呼び出しへ）
+    pub set_add_num: extern "C" fn(i64, i64),
+    /// (受け手のハンドル, `str` の置き場, 種類) → 置き場の文字列を取り出して `s.add(t)`（種類 0・`set[str]`）か `xs.append(t)`（種類 1・
+    /// `list[str]`）。文字列をアリーナに積まない（field 163・object_memory_plan.md 3-14 の ⅹ）
+    pub push_text: extern "C" fn(i64, *mut u8, i32),
 }
 
 /// field 126（`call_method_fast_lit`）の文字列のリテラル 1 つ（speed_plan.md 2-29）。生成コードが箇所ごとに DLL の大域に置く
@@ -1519,6 +1575,37 @@ pub struct ArRuntime {
     /// () → 裸の `raise`: 今処理している例外を積み直す（無ければ `RuntimeError`）。先に積まれた誤りがあれば何もしない。
     /// （実行時の欄 21・もとはインタープリターの表の field 121 の行 0〔古い `.arc` のために残してある〕）
     pub reraise: extern "C" fn(),
+    /// private / protected のメンバーを持つクラスが定義されたかの印（`value::RESTRICTED_MEMBERS`）の番地。⚠ 関数ではなくデータの番地。
+    /// 生成コードは印が立っていない間、メソッドの文脈の切り替え（インタープリターの表の field 62 / 63）を呼ばない。
+    /// （実行時の欄 22・もとはインタープリターの表の field 129〔古い `.arc` のために残してある〕・object_memory_plan.md 3-21 の ⅵ）
+    pub restricted_members: *const std::sync::atomic::AtomicBool,
+    /// (札, 中身) → 生成コードが札つきの欄（`Any`・Union などのフィールド）へ数などを書いた後、欄から読み出しておいた前の値を捨てる。
+    /// 前の値が番地か箱のときだけ呼ぶ。（実行時の欄 23・object_memory_plan.md 3-21 の ⅷ）
+    pub drop_tagged: extern "C" fn(u64, u64),
+    /// (置き場, 箇所のセル, 中身の番地, 長さ) → 文字列のリテラルを生成コードの `str` の置き場へ書く（箱は箇所ごと・スレッドごとに使い回す）。
+    /// （実行時の欄 24・object_memory_plan.md 3-21 の ⅹ）
+    pub str_lit_into: extern "C" fn(*mut u8, *mut u64, *const u8, i32),
+    /// (札つきの 2 語, 種類, 部分の並び, 部分の数, 並びの種類) → 数・真偽値・`None`・リテラルの `str` から `list` / タプル / `dict` を作って
+    /// 札つきの 2 語へ置く（置いたら 1）。（実行時の欄 25・object_memory_plan.md 3-21 の ⅻ）
+    pub tagged_of: extern "C" fn(*mut u64, i32, *const ArArg, i32, i32) -> i32,
+    /// 入る長さ → 中身の空の `str` の箱（参照の数 1・書いた長さ 0）の頭の番地。生成コードが中身と書いた長さを書く（連結を機械語で
+    /// 行う `@_ar_concat_into` の確保・実行時の欄 26・object_memory_plan.md 3-22 の ⅰ）
+    pub text_alloc: extern "C" fn(i64) -> *mut u8,
+    /// オブジェクトの箱を確保する関数（`size` バイト・8 バイト境界・exe の mimalloc の `mi_malloc`）か空。⚠ 関数の番地のデータの欄:
+    /// `ar_init_runtime` が 1 度だけ写し、生成コードはそれを直接呼んで `str` の箱やインスタンスの塊を作る（表を通さない）。空なら
+    /// （放した塊に印を書くビルド）生成コードは今までの表の欄で作る。（実行時の欄 27・object_memory_plan.md D-25・3-23 の ⅰ）
+    pub obj_malloc: Option<unsafe extern "C" fn(usize) -> *mut std::ffi::c_void>,
+    /// 欄 27 で作った箱（exe が作った箱も）を放す関数（`mi_free`）か空。欄 27 と同じく写して直接呼ぶ。（実行時の欄 28）
+    pub obj_free: Option<unsafe extern "C" fn(*mut std::ffi::c_void)>,
+    /// () → 組み込みの `list` の型の記述の番地（`ClassPtr::builtin("list")`・プロセスで 1 つ・初めて聞かれたときに作る）。
+    /// `ar_init_runtime` が 1 度だけ呼んで覚え、生成コードは数の `list` の塊を自分で作るときに語 1 へ書く（`@_ar_list_new`・
+    /// 実行時の欄 29・object_memory_plan.md 3-23 の ⅴ）
+    pub list_desc: extern "C" fn() -> usize,
+    /// (インスタンスの番地) → `let self` の受け手の写し（`Interpreter::deep_copy_value`・共有している物は写さない）の持っている番地か空。
+    /// 生成コードは、呼ぶ関数が読むだけでないと分かった（セルが 2）`let self` の呼び出しで、受け手を番地のまま写し、写しの塊を
+    /// `_pre` へ渡す（呼ばれた側に `CB_INST_BLOCK` を呼ばせない）。誤りが積まれていれば空（今までの `CB_BORROW_OR_COPY` へ回る）。
+    /// （実行時の欄 30・object_memory_plan.md 3-24 の ⅱ）
+    pub copy_let_self: extern "C" fn(*mut u64) -> *mut u64,
 }
 
 /// 生成コードの `raise <値>` の箇所（実行時の欄 17 の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md

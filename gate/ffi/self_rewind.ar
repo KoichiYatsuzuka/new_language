@@ -26,7 +26,7 @@ let base = P.alive()
 # nested(i) = (i + base + 1) + (i + 1 + base + 1)
 mut want = 0
 for i in range(30):
-    want += 2 * (i + base + 1) + 1 + (2 * i + 2 * base + 3)
+    want += 2 * (i + base + 1) + 1 + (2 * i + 2 * base + 3) + (2 + base + 1)
 check("compiled callers see nothing left behind", m.worst_after_calls(30), want)
 check("calls that raise leave nothing behind", m.worst_after_raises(20), 20)
 check("a call from the VM", m.int_maker(4), 4 + base + 1)

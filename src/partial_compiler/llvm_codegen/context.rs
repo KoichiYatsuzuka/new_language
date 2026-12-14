@@ -23,6 +23,8 @@ impl<'a> GenCtx<'a> {
             locals:          HashMap::new(),
             loop_stack:      Vec::new(),
             loop_dirty:      Vec::new(),
+            loop_lazy:       false,
+            unmarked_push:   false,
             try_stack:       Vec::new(),
             loop_try_depth:  Vec::new(),
             ctx_tokens:      Vec::new(),
@@ -168,6 +170,8 @@ impl<'a> GenCtx<'a> {
             loop_owned_depth:      Vec::new(),
             pre_lists:             HashMap::new(),
             pre_found:             HashMap::new(),
+            arg_blk_params:        HashMap::new(),
+            arg_blk_found:         HashMap::new(),
             self_block_fns:        HashSet::new(),
             pinned_safe:           std::rc::Rc::new(HashSet::new()),
         }
@@ -385,18 +389,43 @@ impl<'a> GenCtx<'a> {
         callee: &str,
         disjoint: bool,
     ) -> String {
+        self.copy_for_let_with_block(h, vt, operand, callee_mutable, is_self, callee, disjoint, None).0
+    }
+
+    /// [`Self::copy_for_let`] に、`let self` の受け手の塊 `recv_blk`（呼ぶ側が表で確かめた `h` の塊・実行時に空でありうる）を足したもの
+    /// （object_memory_plan.md 3-24 の ⅱ）。戻り値の 2 つ目は、呼ばれる側へ渡す塊（結果のハンドルの塊か空）: 写しうる道を出したときだけ
+    /// `Some`（ほかは呼ぶ側が今までどおり決める）。
+    ///
+    /// 写しうる道で、セルが「写す」（2）と覚えていて塊が空でなければ、受け手を番地のまま写し（実行時の表の `CB_COPY_LET_SELF`・
+    /// `CB_BORROW_OR_COPY` の `let self` の写しと同じ `deep_copy_value`）、写しをアリーナへ移して（`CB_OBJ_GIVE_HANDLE`・呼び出しの後の
+    /// 巻き戻しが捨てる）、写しの塊を渡す。⚠ 以前は写しをハンドルだけで渡し、呼ばれた側が入口で `CB_INST_BLOCK` を呼んでいた。
+    /// 写しのクラスは元と同じなので、確かめた塊の写しは確かめなくてよい。ほか（セルがまだ・誤りが積まれていた）は今までのコールバック。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn copy_for_let_with_block(
+        &mut self,
+        h: &str,
+        vt: Ty,
+        operand: &Expr,
+        callee_mutable: bool,
+        is_self: bool,
+        callee: &str,
+        disjoint: bool,
+        recv_blk: Option<&str>,
+    ) -> (String, Option<String>) {
         if callee_mutable || vt != Ty::Handle || !self.operand_is_mutable(operand) {
-            return h.to_string();
+            return (h.to_string(), None);
         }
         // 複製の前に保存点を取り、呼び出しの後で巻き戻す（1-15）。⚠ 取らないと複製がいちばん外の呼び出しが
         // 終わるまでアリーナに残り、ループの中の呼び出しでは周の数だけ溜まった（`let self` の深いコピーで 1 GB 超）。
         // 呼ばれた側が値を積まないなら、保存点は複製しうる道（下の `note_lazy_save`）でだけ取る（7-12・`CallSave::Lazy`）。
         if self.pending_save.is_none() {
-            // ハンドルを返す呼び出しの巻き戻しをループに任せるなら（`call_impl` の `deferred` と同じ条件）、複製もループが捨てる
+            // ハンドルを返す呼び出しの巻き戻しをループに任せるなら（`call_impl` の `deferred` と同じ条件）、複製もループが捨てる。
+            // この関数が積む関数なら、積まない関数の呼び出しの複製もループに任せる（3-14 の ⅷ・`loop_takes_copies`）
             let numeric_ret = self.fn_sigs.get(callee).is_some_and(|s| matches!(s.ret, Ty::Int | Ty::Float));
-            self.pending_save = Some(if !numeric_ret && self.loop_rewinds_calls(callee) {
+            let callee_pushes = self.pushing_fns.contains(callee);
+            self.pending_save = Some(if (!numeric_ret && self.loop_rewinds_calls(callee)) || (!callee_pushes && self.loop_takes_copies()) {
                 CallSave::Loop
-            } else if self.pushing_fns.contains(callee) || self.terminated {
+            } else if callee_pushes || self.terminated {
                 CallSave::Taken(self.call_cb(CB_ARENA_SAVE, &[]))
             } else {
                 let slot = self.fresh_reg();
@@ -407,7 +436,7 @@ impl<'a> GenCtx<'a> {
         }
         // 作りたての値を積んだばかりの欄（`fresh_regs`）は、誰とも共有していなければ複製しない（2-4・`ar_copy_fresh`）
         if self.fresh_regs.contains(h) {
-            return self.call_copy_cb(CB_COPY_FRESH, &[format!("i64 {h}"), format!("i32 {}", i32::from(is_self))]);
+            return (self.call_copy_cb(CB_COPY_FRESH, h, &[format!("i64 {h}"), format!("i32 {}", i32::from(is_self))]), None);
         }
         // 呼ぶ関数が読むだけなら複製しない（4-4・`ar_borrow_or_copy`）。読むだけかは実行時に、プログラム全体の
         // 判定（`Interpreter::readonly_fns`）を呼ぶ関数の名前で引く（箇所ごとのセルに覚える）。そうでなければ
@@ -421,9 +450,9 @@ impl<'a> GenCtx<'a> {
         // 無ければ、コールバックを呼ばずに同じハンドルを使う（コールバックと同じ判定・値を見ないので `__copy__` の印は
         // プロセス全体で見る）。ほかは今までどおりコールバックが判定し、必要なら複製する（セルを埋めるのもこちら）。
         if self.terminated {
-            return self.call_copy_cb(CB_BORROW_OR_COPY, &[
+            return (self.call_copy_cb(CB_BORROW_OR_COPY, h, &[
                 format!("i64 {h}"), format!("i32 {kind}"), name_ptr, format!("i32 {}", name.len()), cell,
-            ]);
+            ]), None);
         }
         let (bchk, bfast, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
         let cell_ref = cell.trim_start_matches("ptr ").to_string();
@@ -450,15 +479,62 @@ impl<'a> GenCtx<'a> {
         self.start_block(&bfast);
         self.br(&bdone);
         self.start_block(&bslow);
-        let copied = self.call_copy_cb(CB_BORROW_OR_COPY, &[
-            format!("i64 {h}"), format!("i32 {kind}"), name_ptr, format!("i32 {}", name.len()), cell,
-        ]);
-        let bslow = self.cur_blk.clone();
+        let cb_args = [format!("i64 {h}"), format!("i32 {kind}"), name_ptr, format!("i32 {}", name.len()), cell];
+        let Some(rb) = recv_blk.filter(|_| is_self) else {
+            let copied = self.call_copy_cb(CB_BORROW_OR_COPY, h, &cb_args);
+            let bslow = self.cur_blk.clone();
+            self.br(&bdone);
+            self.start_block(&bdone);
+            let r = self.fresh_reg();
+            self.ec(&format!("{r} = phi i64 [ {h}, %{bfast} ], [ {copied}, %{bslow} ]"));
+            return (r, None);
+        };
+        // 3-24 の ⅱ: セルが「写す」と覚えていて塊があれば、番地のまま写す。保存点は両方の道の前で 1 回だけ取る
+        self.note_lazy_save();
+        let (baddr, bgive, bcb) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let is_copy = self.fresh_reg();
+        self.ec(&format!("{is_copy} = icmp eq i64 {known}, 2"));
+        let has_blk = self.fresh_reg();
+        self.ec(&format!("{has_blk} = icmp ne ptr {rb}, null"));
+        let by_addr = self.fresh_reg();
+        self.ec(&format!("{by_addr} = and i1 {is_copy}, {has_blk}"));
+        self.br_cond(&by_addr, &baddr, &bcb);
+        self.start_block(&baddr);
+        let p2 = self.call_cb(CB_COPY_LET_SELF, &[format!("ptr {rb}")]);
+        let p2_ok = self.fresh_reg();
+        self.ec(&format!("{p2_ok} = icmp ne ptr {p2}, null"));
+        self.br_cond(&p2_ok, &bgive, &bcb);
+        self.start_block(&bgive);
+        // 写しはアリーナへ移す: `call_copy_cb` と同じく、呼び出しの後の巻き戻しが捨てるので積む箇所に数えない（ループに任せる
+        // ときは数え、この道は必ず写すので「この周で積んだ」の印を立てる）
+        let h2 = if matches!(self.pending_save, Some(CallSave::Loop)) {
+            self.unmarked_push = true;
+            let r = self.call_cb(CB_OBJ_GIVE_HANDLE, &[format!("ptr {p2}"), format!("i32 {}", crate::interpreter::value::owned_addr::HeapKind::Instance.code())]);
+            self.note_pushed_if("true");
+            r
+        } else {
+            let before = self.push_sites;
+            let r = self.call_cb(CB_OBJ_GIVE_HANDLE, &[format!("ptr {p2}"), format!("i32 {}", crate::interpreter::value::owned_addr::HeapKind::Instance.code())]);
+            self.push_sites = before;
+            r
+        };
+        let bgive_end = self.cur_blk.clone();
+        self.br(&bdone);
+        self.start_block(&bcb);
+        let copied = self.call_copy_cb_saved(CB_BORROW_OR_COPY, h, &cb_args);
+        // 写さなかった（同じハンドル）なら元の塊、写したなら空（呼ばれた側が取る）
+        let same = self.fresh_reg();
+        self.ec(&format!("{same} = icmp eq i64 {copied}, {h}"));
+        let cb_blk = self.fresh_reg();
+        self.ec(&format!("{cb_blk} = select i1 {same}, ptr {rb}, ptr null"));
+        let bcb_end = self.cur_blk.clone();
         self.br(&bdone);
         self.start_block(&bdone);
         let r = self.fresh_reg();
-        self.ec(&format!("{r} = phi i64 [ {h}, %{bfast} ], [ {copied}, %{bslow} ]"));
-        r
+        self.ec(&format!("{r} = phi i64 [ {h}, %{bfast} ], [ {h2}, %{bgive_end} ], [ {copied}, %{bcb_end} ]"));
+        let blk = self.fresh_reg();
+        self.ec(&format!("{blk} = phi ptr [ {rb}, %{bfast} ], [ {p2}, %{bgive_end} ], [ {cb_blk}, %{bcb_end} ]"));
+        (r, Some(blk))
     }
 
     /// [`Self::copy_for_let`] の、`let` で受ける値を写しうるコールバック（`CB_COPY_FRESH` / `CB_BORROW_OR_COPY`）を、組み立て中の
@@ -467,14 +543,29 @@ impl<'a> GenCtx<'a> {
     /// 呼ぶループが、写しの道を通らない周でも周の終わりに `CB_COMPACT_MANY` を呼び（1 周 11 ns の 22%）、呼ぶ関数も「積む関数」
     /// （`pushing_fns`）になって、その呼び出しの前後で保存点を取っていた。
     /// ⚠ `CallSave::Loop` では呼び出しの後に巻き戻さず、ループが捨てるので、積む箇所に数える（数えないとループが巻き戻さない）。
-    fn call_copy_cb(&mut self, field: usize, args: &[String]) -> String {
+    ///   ループの「この周で積んだ」の印は、写したとき（結果が渡した値 `h` と違うとき）だけ立てる（3-14 の ⅷ・読むだけの関数へ
+    ///   渡した周は巻き戻さない）。
+    fn call_copy_cb(&mut self, field: usize, h: &str, args: &[String]) -> String {
         self.note_lazy_save();
+        self.call_copy_cb_saved(field, h, args)
+    }
+
+    /// [`Self::call_copy_cb`] の、保存点を取った後の部分（呼ぶ側が先に `note_lazy_save` を済ませた道・3-24 の ⅱ）。
+    fn call_copy_cb_saved(&mut self, field: usize, h: &str, args: &[String]) -> String {
         debug_assert!(self.pending_save.is_some(), "a let copy outside a call that rewinds after it");
+        if matches!(self.pending_save, Some(CallSave::Loop)) {
+            self.unmarked_push = true;
+            let r = self.call_cb(field, args);
+            if !self.terminated {
+                let copied = self.fresh_reg();
+                self.ec(&format!("{copied} = icmp ne i64 {r}, {h}"));
+                self.note_pushed_if(&copied);
+            }
+            return r;
+        }
         let before = self.push_sites;
         let r = self.call_cb(field, args);
-        if !matches!(self.pending_save, Some(CallSave::Loop)) {
-            self.push_sites = before;
-        }
+        self.push_sites = before;
         r
     }
 
@@ -541,15 +632,21 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// コールバックの表の欄 `field` にあるデータの番地から、型 `ty` の値を原子的に読む（7-7・`CB_LIVE_TASKS` など）。
+    /// コールバックの表の欄 `field` にあるデータの番地から、型 `ty` の値を原子的に読む（7-7・`CB_LIVE_TASKS` など）。番地は
+    /// `ar_init_runtime` が写したモジュールの大域から読み、表は引かない（[`super::RT_DATA_GLOBALS`]・object_memory_plan.md 3-22 の ⅱ）。
     pub(super) fn load_cb_data(&mut self, ty: &str, field: usize) -> String {
-        let (table_ty, table, idx) = super::cb_gep(field);
-        let cb = self.fresh_reg();
-        self.ec(&format!("{cb} = load ptr, ptr {table}"));
-        let fp = self.fresh_reg();
-        self.ec(&format!("{fp} = getelementptr inbounds {table_ty}, ptr {cb}, i32 0, i32 {idx}"));
         let p = self.fresh_reg();
-        self.ec(&format!("{p} = load ptr, ptr {fp}"));
+        match super::RT_DATA_GLOBALS.iter().find(|(f, _)| *f == field) {
+            Some((_, global)) => self.ec(&format!("{p} = load ptr, ptr {global}, align 8")),
+            None => {
+                let (table_ty, table, idx) = super::cb_gep(field);
+                let cb = self.fresh_reg();
+                self.ec(&format!("{cb} = load ptr, ptr {table}"));
+                let fp = self.fresh_reg();
+                self.ec(&format!("{fp} = getelementptr inbounds {table_ty}, ptr {cb}, i32 0, i32 {idx}"));
+                self.ec(&format!("{p} = load ptr, ptr {fp}"));
+            }
+        }
         let v = self.fresh_reg();
         let align = if ty == "i64" { 8 } else { 1 };
         self.ec(&format!("{v} = load atomic {ty}, ptr {p} monotonic, align {align}"));
@@ -620,6 +717,11 @@ impl<'a> GenCtx<'a> {
         }
         match save {
             None => Some(CallSave::Taken(self.call_cb(CB_ARENA_SAVE, &[]))),
+            // 複製の時点でループに任せた（3-14 の ⅷ・`_fast` の呼び出し）: 呼ばれた側が積むものもループが捨てるので、積む箇所に数える
+            Some(CallSave::Loop) => {
+                self.note_push();
+                Some(CallSave::Loop)
+            }
             Some(CallSave::Lazy(slot)) => {
                 // `copy_for_let` も同じ `pushing_fns` を見るのでここへは来ないが、来ても保存点を取れば正しい
                 self.emit_lazy_save(&slot);
@@ -967,7 +1069,7 @@ impl<'a> GenCtx<'a> {
 
     /// `try` の中で、誤りを積みうるコールバックの直後に確かめ、積まれていれば `except` / `finally` へ飛ぶ（speed_plan.md 2-23）。
     /// 誤りを積んだ後に続きを走らせない（#38 の「続きを走る」は `try` の外だけ）。必ず送出するものは、呼ぶ側がすぐ飛ぶ。
-    fn check_in_try(&mut self, field: usize) {
+    pub(super) fn check_in_try(&mut self, field: usize) {
         if self.typed_mode
             || self.blk_mode
             || self.terminated
@@ -1551,12 +1653,18 @@ impl<'a> GenCtx<'a> {
     /// 得る: 呼ぶ側が渡した塊が空でなく、このスレッドに誤りが積まれていなければそれを使い、ほかは [`Self::emit_inst_block_once`] で取る
     /// （誤りが積まれていれば空が返り、今までの道へ回る・known_bugs.md #26）。呼ぶ側が渡すのは、表で確かめた受け手そのものの塊だけ。
     pub(super) fn emit_passed_self_block(&mut self, class: &str, h: &str) -> Option<String> {
+        self.emit_passed_block(class, h, "%_bps")
+    }
+
+    /// [`Self::emit_passed_self_block`] の、呼ぶ側が渡した塊の仮引数 `pin`（`%_bps` か、塊も受け取る仮引数の `%_bpb{i}`・3-24 の ⅲ）を
+    /// 選べる版。`pin` は呼ぶ側が表で確かめた、ハンドル `h` そのものの塊（空でありうる）。
+    pub(super) fn emit_passed_block(&mut self, class: &str, h: &str, pin: &str) -> Option<String> {
         if self.terminated || !self.block_readable_class(class) {
             return None;
         }
         let pf = self.pending_flag_ptr();
         let nonnull = self.fresh_reg();
-        self.ec(&format!("{nonnull} = icmp ne ptr %_bps, null"));
+        self.ec(&format!("{nonnull} = icmp ne ptr {pin}, null"));
         let flag = self.fresh_reg();
         self.ec(&format!("{flag} = load atomic i32, ptr {pf} monotonic, align 4"));
         let clear = self.fresh_reg();
@@ -1573,7 +1681,7 @@ impl<'a> GenCtx<'a> {
         self.br(&b_join);
         self.start_block(&b_join);
         let p = self.fresh_reg();
-        self.ec(&format!("{p} = phi ptr [ %_bps, %{b_have} ], [ {fetched}, %{fetch_end} ]"));
+        self.ec(&format!("{p} = phi ptr [ {pin}, %{b_have} ], [ {fetched}, %{fetch_end} ]"));
         Some(p)
     }
 
@@ -2249,6 +2357,18 @@ impl<'a> GenCtx<'a> {
         ok
     }
 
+    /// 塊 `p` の管理用の語に書き・読みの借用の印と共有中の印が無いかの `i1`（番地を持つ値を欄へ書く前の確かめ: 共有中の親へ入れる
+    /// 値には共有中の印を立てる必要があり、それは今までの道がする）。
+    pub(super) fn emit_unshared_free(&mut self, p: &str) -> String {
+        use crate::interpreter::value::mgmt;
+        let (w, f, free) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{w} = load atomic i64, ptr {p} monotonic, align 8"));
+        // LLVM の整数の定数は符号つきの 10 進で書く
+        self.ec(&format!("{f} = and i64 {w}, {}", (mgmt::WRITE | mgmt::SHARED | mgmt::READ_MASK) as i64));
+        self.ec(&format!("{free} = icmp eq i64 {f}, 0"));
+        free
+    }
+
     /// インスタンスの先頭の塊 `p` の flags の語（初期化の印・不変の印・`block::FLAGS_WORD`）の番地を出す。
     /// ⚠ 塊の先頭は管理用の語で、flags は語 2（object_memory_plan.md 2-1）。flags を読み書きするコードは必ずここを通すこと。
     ///
@@ -2414,6 +2534,153 @@ impl<'a> GenCtx<'a> {
         true
     }
 
+    /// 欄を持つクラス `class`（全フィールドが public）の札つきの欄（`Any`・Union などのフィールド・D-13）`attr` へ、型 `vt` の値 `v` を
+    /// 番地で書けるか（書けるなら (slot, 塊の先頭からの位置)）。フィールドが `mut` で、値が数・真偽値・`None`（ハンドルの定数 `0`）で、
+    /// 宣言の型がその値を受けるとき（`Any`・その型を含む Union）だけ。格納の規則（`InstanceData::store_field`）は札つきの欄の値を
+    /// 変えずに置く（`int` は `float` にしない）ので、生成コードも値の札のまま置く（object_memory_plan.md 3-21 の ⅷ）。
+    ///
+    /// 例: `mut u: Optional[int]` へ `int` は書ける・`float` は書けない（静的な誤り）、`mut a: Any` へは数・真偽値・`None` が書ける
+    pub(super) fn tagged_write_slot(&self, class: &str, attr: &str, v: &str, vt: Ty) -> Option<(usize, usize)> {
+        if self.terminated {
+            return None;
+        }
+        self.tagged_slot_accepting(class, attr, &Self::tagged_scalar_ty(v, vt)?)
+    }
+
+    /// 型 `vt` の値 `v` が札つきの欄へ中身の語のまま書ける値（数・真偽値・`None`）なら、その型。ハンドルはほかの値なので `None`。
+    pub(super) fn tagged_scalar_ty(v: &str, vt: Ty) -> Option<crate::type_check::InferredType> {
+        use crate::type_check::InferredType as T;
+        Some(match vt {
+            Ty::Int => T::Int,
+            Ty::Float => T::Float,
+            // 真偽値はハンドルの定数（`TL_TRUE` = 1 / `TL_FALSE` = 2・リテラルの `True` / `False` もこの形）・`None` は 0
+            Ty::Bool => T::Bool,
+            Ty::Handle if v == "0" => T::None,
+            Ty::Handle if v == "1" || v == "2" => T::Bool,
+            Ty::Handle => return None,
+        })
+    }
+
+    /// [`Self::tagged_scalar_ty`] の値 `v` の (札, 中身の語) を出す: 整数はそのまま、浮動小数点数はビット列、真偽値は 1 / 0、`None` は 0。
+    pub(super) fn emit_tagged_scalar_body(&mut self, v: &str, vt: Ty) -> (u64, String) {
+        use crate::interpreter::value::tagged_tag as tag;
+        match vt {
+            Ty::Int => (tag::INT, v.to_string()),
+            Ty::Float => {
+                let b = self.fresh_reg();
+                self.ec(&format!("{b} = bitcast double {v} to i64"));
+                (tag::FLOAT, b)
+            }
+            Ty::Bool => {
+                // 比較などの結果の真偽値は `i1`（[`Ty::Bool`]）。欄の中身は 1 / 0
+                // ⚠ 3-21 の ⅷ はここで `icmp eq i64` と書いていて、`obj.f = a == b` を含むモジュールは clang が通らず機械語なしの
+                // .arc になっていた（3-21 の ⅺ で見つけた）
+                let b = self.fresh_reg();
+                self.ec(&format!("{b} = zext i1 {v} to i64"));
+                (tag::BOOL, b)
+            }
+            Ty::Handle if v == "1" => (tag::BOOL, "1".to_string()),
+            Ty::Handle if v == "2" => (tag::BOOL, "0".to_string()),
+            Ty::Handle => (tag::NONE, "0".to_string()),
+        }
+    }
+
+    /// 欄を持つクラス `class`（全フィールドが public）の `mut` の札つきの欄 `attr` の宣言の型が、型 `want` の値を変えずに受けるなら
+    /// (slot, 塊の先頭からの位置)。受けるのは `Any` と、`want` そのものを含む Union だけ（親のクラス・トレイトを含む Union は外す）。
+    ///
+    /// 例: `mut next: Union[Node, None]` は `NamedInstance("Node")` と `None` を受ける・`mut a: Any` はどれも受ける
+    pub(super) fn tagged_slot_accepting(&self, class: &str, attr: &str, want: &crate::type_check::InferredType) -> Option<(usize, usize)> {
+        use crate::interpreter::value::block;
+        let sc = self.slot_classes.get(class).filter(|sc| sc.all_public)?;
+        let idx = sc.fields.iter().position(|(n, _)| n == attr)?;
+        if !sc.fields[idx].1 {
+            return None;
+        }
+        self.tagged_field_accepts(class, idx, want).then(|| (idx, block::field_offset(sc.slots[idx].word as usize * 8)))
+    }
+
+    /// 欄を持つクラス `class` の `idx` 番目のフィールドが札つきの欄で、宣言の型が型 `want` の値を変えずに受けるか（`Any` と、`want` そのものを
+    /// 含む Union と、`want` そのもの〔`tuple[int, str]` の欄へ同じ型のタプル・3-21 の ⅻ〕だけ）。`mut` かは問わない（生成の初期化は `let` の欄にも書く・3-21 の ⅺ）。
+    pub(super) fn tagged_field_accepts(&self, class: &str, idx: usize, want: &crate::type_check::InferredType) -> bool {
+        use crate::interpreter::value::SlotKind;
+        use crate::type_check::InferredType as T;
+        let Some(sc) = self.slot_classes.get(class) else { return false };
+        let (Some(d), Some((name, _))) = (sc.slots.get(idx), sc.fields.get(idx)) else { return false };
+        if d.kind != SlotKind::Val {
+            return false;
+        }
+        let Some(ann) = self.all_class_fields.get(class).and_then(|fs| fs.iter().find(|(n, _)| n == name)) else { return false };
+        match T::from_ann(&ann.1) {
+            Some(T::Any) => true,
+            Some(T::Union(members)) => members.contains(want),
+            Some(t) => t == *want,
+            None => false,
+        }
+    }
+
+    /// `obj.attr = v`（受け手のクラス `class`・値は数・真偽値・`None`）を、札つきの欄へ**番地で書く**（[`Self::tagged_write_slot`]・
+    /// object_memory_plan.md 3-21 の ⅷ）。出せなければ何も出さずに `false`。出すコード:
+    /// 1. 塊の番地を得る（[`Self::emit_block_src`]・クラスが表のとおりでなければ空 → 今までのコールバック）
+    /// 2. 欄が初期化済みで、インスタンスが不変でなく、誰も借りていないこと（[`Self::emit_direct_write`] と同じ）
+    /// 3. 前の値の 2 語を読み、札と中身を書き、前の値が番地か箱（札が `BOOL` より大きい）なら `@_ar_tagged_drop` で捨てる（[`Self::emit_drop_tagged`]・3-22 の ⅳ）
+    ///    （新しい値を置いてから捨てる）
+    pub(super) fn emit_tagged_write(&mut self, class: &str, src: BlockSrc<'_>, attr: &str, v: &str, vt: Ty) -> bool {
+        use crate::interpreter::value::{block, tagged_tag as tag};
+        let Some((idx, offset)) = self.tagged_write_slot(class, attr, v, vt) else { return false };
+        let init_bit = block::init_bit(idx);
+        let Some((p, ic)) = self.emit_block_src(class, src) else { return false };
+        let (bchk, bfast, bdrop, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let isnull = self.fresh_reg();
+        self.ec(&format!("{isnull} = icmp eq ptr {p}, null"));
+        self.br_cond(&isnull, &bslow, &bchk);
+
+        self.start_block(&bchk);
+        let flp = self.block_flags_ptr(&p);
+        let head = self.fresh_reg();
+        self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
+        let imm = self.fresh_reg();
+        // LLVM の整数の定数は符号つきの 10 進で書く
+        self.ec(&format!("{imm} = and i64 {head}, {}", (block::IMMUTABLE | init_bit) as i64));
+        let frozen = self.fresh_reg();
+        self.ec(&format!("{frozen} = icmp ne i64 {imm}, {}", init_bit as i64));
+        let free = self.emit_borrow_ok(&p, true);
+        let busy = self.fresh_reg();
+        self.ec(&format!("{busy} = xor i1 {free}, true"));
+        let stop = self.fresh_reg();
+        self.ec(&format!("{stop} = or i1 {frozen}, {busy}"));
+        self.br_cond(&stop, &bslow, &bfast);
+
+        self.start_block(&bfast);
+        let (t, body) = self.emit_tagged_scalar_body(v, vt);
+        let tp = self.fresh_reg();
+        self.ec(&format!("{tp} = getelementptr inbounds i8, ptr {p}, i64 {offset}"));
+        let bp = self.fresh_reg();
+        self.ec(&format!("{bp} = getelementptr inbounds i8, ptr {p}, i64 {}", offset + 8));
+        let old_t = self.fresh_reg();
+        self.ec(&format!("{old_t} = load i64, ptr {tp}, align 8"));
+        let old_b = self.fresh_reg();
+        self.ec(&format!("{old_b} = load i64, ptr {bp}, align 8"));
+        self.ec(&format!("store i64 {body}, ptr {bp}, align 8"));
+        self.ec(&format!("store i64 {t}, ptr {tp}, align 8"));
+        let held = self.fresh_reg();
+        self.ec(&format!("{held} = icmp ugt i64 {old_t}, {}", tag::BOOL));
+        self.br_cond(&held, &bdrop, &bdone);
+
+        self.start_block(&bdrop);
+        self.emit_drop_tagged(&old_t, &old_b);
+        self.br(&bdone);
+
+        self.start_block(&bslow);
+        let region = matches!(src, BlockSrc::Field { .. } | BlockSrc::Owned { .. } | BlockSrc::OwnedField { .. } | BlockSrc::Gated { .. }).then(|| self.begin_fallback_region()).flatten();
+        let h = self.block_src_handle(src, ic);
+        self.emit_attr_assign_typed(&h, attr, v, vt);
+        self.end_fallback_region(region);
+        self.br(&bdone);
+
+        self.start_block(&bdone);
+        true
+    }
+
     /// `obj.attr = v` を**箇所ごとの書き込みの IC 付きで**行う（2-3・VM の `SetAttr` と同じ `attr_assign_ic`）。
     /// セルは読み出しとは別（`attr_assign_ic` の doc）。
     pub(super) fn emit_attr_assign(&mut self, oh: &str, attr: &str, vh: &str) {
@@ -2452,19 +2719,7 @@ impl<'a> GenCtx<'a> {
 
     /// Load @CB (the runtime table @RT for a runtime field, `cb_gep`), GEP to field, load fn ptr, call it. Returns result register (or "void").
     pub(super) fn call_cb(&mut self, field: usize, args: &[String]) -> String {
-        // typed モード中はコールバック禁止 — 必要になった時点で typed 変種を破棄する。
-        // （typed エントリは TLS・アリーナに一切触れないことが保証されるため）
-        if self.typed_mode {
-            self.typed_failed = true;
-        }
-        // 番地で呼ぶ変種（7-14）もコールバックを持たない（呼ぶ側が確かめた番地を、確かめずに使う）。誤りを積むだけのものは
-        // 呼んでよい（呼んだらすぐ印を返して戻る・object_memory_plan.md 3-1 の ⅵ の ④ の ②）
-        if self.blk_mode && !super::blk::blk_allowed_cb(field) {
-            self.blk_failed = true;
-        }
-        if cb_can_fail(field) {
-            self.cb_sites += 1;
-        }
+        self.note_cb_use(field);
         let (ret_ty, param_tys) = cb_sig(field);
         // アリーナへ積みうるか（9-1）: ハンドルを返すもの。生の整数・保存点・トークンを返すものは積まない
         // 結果を残さない巻き戻し（`int` / `float` を返す呼び出しの後・残す値 0）も積まない（9-2）
@@ -2476,8 +2731,13 @@ impl<'a> GenCtx<'a> {
                 | CB_SUBSCRIPT_LIT_NUM | CB_INT_OF_TEXT)
         {
             // 自分で巻き戻す本体では、積む前に置き場の保存点を取る（3-14 の ⅱ・`self_rewind.rs`）
-            self.note_push();
+            if std::mem::take(&mut self.unmarked_push) {
+                self.note_own_call_before();
+            } else {
+                self.note_push();
+            }
         }
+        debug_assert!(!self.unmarked_push, "an unmarked push is only for a callback that pushes");
         let cb  = self.fresh_reg();
         let fp  = self.fresh_reg();
         let fn_ = self.fresh_reg();
@@ -2501,6 +2761,7 @@ impl<'a> GenCtx<'a> {
             // 自分で巻き戻す本体で取った保存点は、置き場が空なら置き場にもする（3-14 の ⅱ）
             if field == CB_ARENA_SAVE {
                 self.sr_note_save(&r);
+                self.loop_note_save(&r);
             }
             // 結果を必ず新しい欄に積むコールバック（`push_handle` で返す・12-1）
             // クラスの生成の結果（3-1 の ⅳ の ①）
@@ -2513,6 +2774,24 @@ impl<'a> GenCtx<'a> {
             }
             self.check_in_try(field);
             r
+        }
+    }
+
+    /// コールバック `field`（か、それを機械語にした内部の関数・`text_ops.rs`）を呼ぶ箇所の覚え: typed の変種・番地で呼ぶ変種を作れない
+    /// ことと、誤りを積みうる箇所の数（[`Self::call_cb`] が呼ぶ）。
+    pub(super) fn note_cb_use(&mut self, field: usize) {
+        // typed モード中はコールバック禁止 — 必要になった時点で typed 変種を破棄する。
+        // （typed エントリは TLS・アリーナに一切触れないことが保証されるため）
+        if self.typed_mode {
+            self.typed_failed = true;
+        }
+        // 番地で呼ぶ変種（7-14）もコールバックを持たない（呼ぶ側が確かめた番地を、確かめずに使う）。誤りを積むだけのものは
+        // 呼んでよい（呼んだらすぐ印を返して戻る・object_memory_plan.md 3-1 の ⅵ の ④ の ②）
+        if self.blk_mode && !super::blk::blk_allowed_cb(field) {
+            self.blk_failed = true;
+        }
+        if cb_can_fail(field) {
+            self.cb_sites += 1;
         }
     }
 

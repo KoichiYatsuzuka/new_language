@@ -214,6 +214,8 @@ pub(crate) static CALLBACKS: ArCallbacks = ArCallbacks {
     catch_exception: ar_catch_exception,
     exc_match: ar_exc_match,
     exc_is: ar_exc_is,
+    set_add_num: calls::ar_set_add_num,
+    push_text: values::ar_push_text,
     end_handling: ar_end_handling,
     _moved_125: 0,
     call_method_fast_lit: ar_call_method_fast_lit,
@@ -247,7 +249,23 @@ pub(crate) static RUNTIME: ArRuntime = ArRuntime {
     handled_is: ar_handled_is,
     handled_addr: ar_handled_addr,
     reraise: ar_reraise,
+    restricted_members: &crate::interpreter::value::RESTRICTED_MEMBERS,
+    drop_tagged: ar_drop_tagged,
+    str_lit_into: ar_str_lit_into,
+    tagged_of: ar_tagged_of,
+    text_alloc: ar_text_alloc,
+    obj_malloc: OBJ_ALLOC_FNS.0,
+    obj_free: OBJ_ALLOC_FNS.1,
+    list_desc: calls::ar_list_desc,
+    copy_let_self: calls::ar_copy_let_self,
 };
+
+/// 実行時の表の欄 27・28（生成コードが直接呼ぶ箱の確保と解放・object_memory_plan.md D-25）。mimalloc を使わないビルドは空（表の道）。
+#[cfg(feature = "fast_alloc")]
+const OBJ_ALLOC_FNS: (Option<crate::alloc::ObjMalloc>, Option<crate::alloc::ObjFree>) = crate::alloc::OBJ_ALLOC_FNS;
+#[cfg(not(feature = "fast_alloc"))]
+const OBJ_ALLOC_FNS: (Option<unsafe extern "C" fn(usize) -> *mut std::ffi::c_void>, Option<unsafe extern "C" fn(*mut std::ffi::c_void)>) =
+    (None, None);
 
 #[cfg(test)]
 mod tests;

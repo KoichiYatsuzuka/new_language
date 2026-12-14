@@ -34,7 +34,8 @@ enum Ty {
     Int,
     /// `double` ネイティブ浮動小数点として扱う。
     Float,
-    /// `i64` ハンドル（`TL_TRUE`/`TL_FALSE`）として扱う。ストア時は Handle に昇格。
+    /// `i1` の真偽値（比較などの結果）。ストア時はハンドルの定数（`TL_TRUE` = 1 / `TL_FALSE` = 2）に昇格（[`GenCtx::to_handle`]）。
+    /// リテラルの `True` / `False` は始めからハンドルの定数（`Ty::Handle`）。
     Bool,
     /// `i64` ハンドル（アリーナ参照）として扱う。
     Handle,
@@ -467,6 +468,16 @@ pub(super) fn flat_cb_ir(ir: &str) -> String {
 /// 欄の通し番号の数（両方の表の欄の数の和）。`AR_CB_COUNT` の回数の表の長さ（`cb_census::cb_count_instrument` / `crate::cb_count`）。
 pub(crate) const CB_COUNT_LEN: usize = RT_BASE + crate::arc_format::RUNTIME_TABLE_LEN as usize;
 
+/// 実行時の表のデータの欄と、`ar_init_runtime` がその番地を写しておくモジュールの大域（`module_header`・3-22 の ⅱ）。
+/// ⚠ 欄を足すときは `module_header` の `ar_init_runtime` にも写す行を足す（`data_fields_are_copied_at_init` が照らす）。
+pub(super) const RT_DATA_GLOBALS: [(usize, &str); 5] = [
+    (CB_LIVE_TASKS, "@_rt_live_tasks"),
+    (CB_COPY_HOOKS, "@_rt_copy_hooks"),
+    (CB_RESTRICTED_MEMBERS, "@_rt_restricted"),
+    (CB_OBJ_MALLOC, "@_rt_malloc"),
+    (CB_OBJ_FREE, "@_rt_free"),
+];
+
 /// 欄 `field` を引く `getelementptr` の (表の型, 表の番地の大域, 表の中の位置)。
 pub(super) fn cb_gep(field: usize) -> (&'static str, &'static str, usize) {
     if field >= RT_BASE {
@@ -506,6 +517,12 @@ fn cb_can_fail(field: usize) -> bool {
             | CB_OBJ_RC_SLOW | CB_OBJ_TO_HANDLE | CB_HANDLE_OBJ | CB_ALLOC_INSTANCE | CB_ALLOC_INSTANCE_DESC | CB_OBJ_GIVE_HANDLE
             // 部分が定数・数・`str` の欄や置き場だけの連結（3-13 の ⅰ・文字列でない値が来ない）
             | CB_STR_CONCAT_INTO
+            // 前の値を捨てるだけ（3-21 の ⅷ）
+            | CB_DROP_TAGGED
+            // 文字列のリテラルを置き場へ書くだけ（3-21 の ⅹ）
+            | CB_STR_LIT_INTO
+            // 空の箱を作るだけ（3-22 の ⅰ）
+            | CB_TEXT_ALLOC
     )
 }
 
@@ -698,7 +715,22 @@ const CB_CHECK_PY_ATTR:     usize = 127;
 /// int の演算の結果が 64 bit に入らなかったときの `OverflowError` を積む（open_bugs.md の #22・`int_overflow`）
 const CB_INT_OVERFLOW:      usize = RT_BASE + 3; // 実行時の表（もとは field 128）
 /// データの番地（関数ではない・speed_plan.md 5-2）: private / protected のメンバーを持つクラスが定義されたかの印
-const CB_RESTRICTED_MEMBERS: usize = 129;
+const CB_RESTRICTED_MEMBERS: usize = RT_BASE + 22; // 実行時の表（もとは field 129・3-21 の ⅵ）
+const CB_DROP_TAGGED: usize = RT_BASE + 23; // 実行時の表（札つきの欄の前の値を捨てる・3-21 の ⅷ）
+/// 文字列のリテラルを `str` の置き場へ書く（箱は箇所ごとに使い回す・3-21 の ⅹ）
+const CB_STR_LIT_INTO: usize = RT_BASE + 24; // 実行時の表
+/// 数・真偽値・`None`・リテラルの `str` から `list` / タプル / `dict` を作って札つきの 2 語へ置く（3-21 の ⅻ）
+const CB_TAGGED_OF: usize = RT_BASE + 25; // 実行時の表
+/// 空の `str` の箱を作る（生成コードの連結 `@_ar_concat_into` の確保・3-22 の ⅰ）
+const CB_TEXT_ALLOC: usize = RT_BASE + 26; // 実行時の表
+/// データの欄（関数の番地・3-23 の ⅰ）: 箱を確保する関数（exe の mimalloc の `mi_malloc`）か空。`ar_init_runtime` が `@_rt_malloc` へ写す
+const CB_OBJ_MALLOC: usize = RT_BASE + 27; // 実行時の表
+/// データの欄（関数の番地・3-23 の ⅰ）: 箱を放す関数（`mi_free`）か空。`ar_init_runtime` が `@_rt_free` へ写す
+const CB_OBJ_FREE: usize = RT_BASE + 28; // 実行時の表
+/// () → 組み込みの `list` の型の記述の番地（3-23 の ⅴ）。`ar_init_runtime` が 1 度だけ呼んで `@_rt_list_desc` へ書く
+const CB_LIST_DESC: usize = RT_BASE + 29; // 実行時の表
+/// (インスタンスの番地) → `let self` の受け手の写しの持っている番地か空（3-24 の ⅱ・[`GenCtx::copy_for_let`] の番地の道）
+const CB_COPY_LET_SELF: usize = RT_BASE + 30; // 実行時の表
 /// `for x in <list[クラス]>` を要素を積まずに回る入口（object_memory_plan.md 3-1 の ⅱ の ⑤・`iter_begin_pinned`）
 const CB_ITER_BEGIN_PINNED: usize = 130;
 const CB_MAKE_SEQ_OF:       usize = 131;
@@ -758,6 +790,10 @@ const CB_MAKE_DICT_OF: usize = 156;
 const CB_STR_CHAR_INTO: usize = RT_BASE + 10; // 実行時の表（もとは field 157）
 const CB_STR_CHAR_INTO_H: usize = 158;
 const CB_STR_CHAR_AT: usize = 159;
+/// `s.add(<int>)`（数を箱に入れず何も積まない・object_memory_plan.md 3-14 の ⅸ・`set_add_num`）
+const CB_SET_ADD_NUM: usize = 162;
+/// 一時の `str` の置き場の文字列を `set[str]` / `list[str]` へ足す（積まない・object_memory_plan.md 3-14 の ⅹ・`push_text`）
+const CB_PUSH_TEXT: usize = 163;
 /// 生成の引数の数の `list` のローカルの写しを番地で作る（3-14 の ⅲ・`expr/calls.rs` の `emit_slot_construct`）
 const CB_COPY_NUM_LIST: usize = RT_BASE + 8; // 実行時の表（もとは field 160）
 /// `except` の入口: 積まれた誤りを今処理している例外にする（0）か、インタープリターの道（field 122）へ回す（1）（`catch_pending`）
@@ -905,6 +941,8 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_STR_CHAR_INTO    => ("void",   "ptr, ptr, i64"),
         CB_STR_CHAR_INTO_H  => ("void",   "ptr, i64, i64"),
         CB_STR_CHAR_AT      => ("i64",    "ptr, i64"),
+        CB_SET_ADD_NUM      => ("void",   "i64, i64"),
+        CB_PUSH_TEXT        => ("void",   "i64, ptr, i32"),
         CB_COPY_NUM_LIST    => ("ptr",    "ptr"),
         CB_EXC_PENDING      => ("i32",    ""),
         CB_ZERO_DIV         => ("void",   "i32"),
@@ -947,6 +985,12 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_HANDLED_IS       => ("i32",    "i64"),
         CB_HANDLED_ADDR     => ("ptr",    ""),
         CB_RERAISE          => ("void",   ""),
+        CB_DROP_TAGGED      => ("void",   "i64, i64"),
+        CB_STR_LIT_INTO     => ("void",   "ptr, ptr, ptr, i32"),
+        CB_TAGGED_OF        => ("i32",    "ptr, i32, ptr, i32, i32"),
+        CB_TEXT_ALLOC       => ("ptr",    "i64"),
+        CB_LIST_DESC        => ("i64",    ""),
+        CB_COPY_LET_SELF    => ("ptr",    "ptr"),
         CB_END_HANDLING     => ("void",   ""),
         CB_PENDING_FLAG     => ("ptr",    ""),
         CB_CALL_METHOD_FAST_LIT => ("i64", "i32, i64, ptr, i32, i32, i32"),
@@ -961,15 +1005,15 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
 fn module_header() -> &'static str {
     r#"; Auto-generated by Arrow compiler — do not edit.
 
-; ArCallbacks: 161 fields (the interpreter table: function pointers; field 129 is a data pointer; fields moved to ArRuntime are
+; ArCallbacks: 164 fields (the interpreter table: function pointers; field 129 is a data pointer; fields moved to ArRuntime are
 ; empty; opaque ptr, LLVM 15+)
-%ArCallbacks = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
+%ArCallbacks = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
 
 @CB = internal global ptr null
 
-; ArRuntime: 16 fields (the runtime table, object_memory_plan.md D-18 / 3-18: what can be served without the interpreter;
-; fields 13-14 are data pointers)
-%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
+; ArRuntime: 27 fields (the runtime table, object_memory_plan.md D-18 / 3-18: what can be served without the interpreter;
+; fields 13, 14 and 22 are data pointers)
+%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
 
 @RT = internal global ptr null
 
@@ -1000,8 +1044,40 @@ define void @ar_init(ptr %cb) {
   ret void
 }
 
+; 実行時の表のデータの欄（13 タスクの数・14 `__copy__` の印・22 private / protected の印）の番地。どれもプロセスで 1 つの大域なので、
+; `ar_init_runtime` が 1 度だけ表から写し、本体は表を引かずに読む（`GenCtx::load_cb_data`・object_memory_plan.md 3-22 の ⅱ）
+@_rt_live_tasks = internal global ptr null, align 8
+@_rt_copy_hooks = internal global ptr null, align 8
+@_rt_restricted = internal global ptr null, align 8
+; 箱の確保と解放の関数（実行時の欄 27・28・exe の mimalloc の入口か空・object_memory_plan.md D-25・3-23 の ⅰ）。生成コードは表を通さずに
+; 直接呼ぶ（`text_ops` の `@_ar_text_new` / `@_ar_text_drop`）。空なら表の欄で作り・放す
+@_rt_malloc = internal global ptr null, align 8
+@_rt_free = internal global ptr null, align 8
+; 組み込みの `list` の型の記述の番地（実行時の欄 29 を 1 度だけ呼んだ結果・object_memory_plan.md 3-23 の ⅴ）。生成コードが数の `list` の
+; 塊を作るときに語 1 へ書く（`heap_ops` の `@_ar_list_new`）
+@_rt_list_desc = internal global i64 0, align 8
+
 define void @ar_init_runtime(ptr %rt) {
   store ptr %rt, ptr @RT
+  %lta = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 13
+  %lt = load ptr, ptr %lta
+  store ptr %lt, ptr @_rt_live_tasks, align 8
+  %cha = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 14
+  %ch = load ptr, ptr %cha
+  store ptr %ch, ptr @_rt_copy_hooks, align 8
+  %rma = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 22
+  %rm = load ptr, ptr %rma
+  store ptr %rm, ptr @_rt_restricted, align 8
+  %oma = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 27
+  %om = load ptr, ptr %oma
+  store ptr %om, ptr @_rt_malloc, align 8
+  %ofa = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 28
+  %of = load ptr, ptr %ofa
+  store ptr %of, ptr @_rt_free, align 8
+  %lda = getelementptr inbounds %ArRuntime, ptr %rt, i32 0, i32 29
+  %ldf = load ptr, ptr %lda
+  %ld = call i64 %ldf()
+  store i64 %ld, ptr @_rt_list_desc, align 8
   ret void
 }
 
@@ -1180,6 +1256,21 @@ enum CallSave {
 
 // ── Code generation context ───────────────────────────────────────────────────
 
+/// 周ごとに巻き戻すループの印（[`GenCtx::loop_dirty`]）。
+///
+/// - `dirty`: 周で積んだかの `i8` の置き場（3-14 の ⅳ）
+/// - `lazy`: 保存点を遅らせて取るループの `i64` の置き場（3-14 の ⅶ）。ループに入るたびに -1 にし、本体の積む箇所の前で -1 なら保存点を
+///   取って書き（`@_ar_lazy_save`）、本体で取ったほかの保存点も -1 なら書く。戻り口（見出し）はここまで巻き戻す。`None` はループに入る所で
+///   保存点を取るループ（見出しが積む `CB_ITER_NEXT_AT` の `for`・条件が積む `while`）
+/// - `tag`: 本体に出した印と置き場の行の行末（` ; lmN`）。周ごとに巻き戻さずに終わったループ（本体が積まなかった）は、
+///   これらの行を消す（[`GenCtx::gen_loop_body`]）。⚠ 消さないと、-1 にしていない置き場を `@_ar_lazy_save` が読む
+#[derive(Clone)]
+struct LoopMark {
+    dirty: String,
+    lazy: Option<String>,
+    tag: String,
+}
+
 struct GenCtx<'a> {
     // Module-level accumulators
     str_globals: String,     // @_sN string constant definitions and @_icN inline-cache cells
@@ -1199,9 +1290,16 @@ struct GenCtx<'a> {
     /// ループに入る前の保存点まで巻き戻すループか（`gen_loop_body`: ループの前が到達し、typed 変種でない）。直接呼び出しの
     /// 後の巻き戻しをループに任せてよいかの判定に使う（`call_impl`・object_memory_plan.md 3-1 の ⅴ の ③）。
     loop_stack: Vec<(String, String, bool)>,
-    /// `loop_stack` と同じ並びの、ループの周で積んだかの印の置き場 `%_ldN`（`i8`・object_memory_plan.md 3-14 の ⅳ・`gen_loop_body`）。
-    /// 積む箇所（`note_push`）が囲んでいるループの全部の印を立て、戻り口は印が立った周だけ巻き戻す。巻き戻さないループは `None`。
-    loop_dirty: Vec<Option<String>>,
+    /// `loop_stack` と同じ並びの、ループの周で積んだかの印の置き場 `%_ldN`（`i8`・object_memory_plan.md 3-14 の ⅳ・`gen_loop_body`）と、
+    /// 保存点を遅らせて取るループの置き場（3-14 の ⅶ・[`LoopMark`]）。積む箇所（`note_push`）が囲んでいるループの全部の印を立て、
+    /// 戻り口は印が立った周だけ巻き戻す。巻き戻さないループは `None`。
+    loop_dirty: Vec<Option<LoopMark>>,
+    /// 次の `gen_loop_body` のループは、見出し（条件・取り出し）がアリーナへ積まないので保存点を遅らせて取ってよい（3-14 の ⅶ）。
+    /// 呼ぶ側が立て、`gen_loop_body` が下ろす。
+    loop_lazy: bool,
+    /// 次の `call_cb` の積む箇所は、ループの「この周で積んだ」の印を立てずに数える（3-14 の ⅷ・`call_copy_cb`）。印は呼ぶ側が
+    /// 結果を見て立てる（[`GenCtx::note_pushed_if`]）。`call_cb` が下ろす。
+    unmarked_push: bool,
     /// 囲んでいる `try`（外側から・2-23）と、`loop_stack` の各ループに入ったときの長さ。
     try_stack: Vec<TryCtx>,
     loop_try_depth: Vec<usize>,
@@ -1568,6 +1666,14 @@ struct GenCtx<'a> {
     pre_lists: HashMap<String, Vec<(String, String)>>,
     /// この周回の生成で見つけた並び（[`Self::pre_lists`] の次の周回の値）。
     pre_found: HashMap<String, Vec<(String, String)>>,
+    /// 塊も受け取る仮引数（object_memory_plan.md 3-24 の ⅲ）: 関数のシンボル → 仮引数ごとに、受け取るならそのクラス。受け手（`self`）と
+    /// 番地で受け取る仮引数（[`Self::addr_params`]）を除く、このモジュールの塊を読めるクラスの仮引数のうち、前の周回の生成で本体が
+    /// 変数の塊の置き場（`%_ip_x`）を持ったもの（[`Self::arg_blk_found`]）。`_pre` の追加の仮引数の最後に `ptr %_bpb{i}`（呼ぶ側が表で
+    /// 確かめた、渡したハンドルの塊・無ければ空）を並べ、本体は置き場をそれで始める（入口で `CB_INST_BLOCK` を呼ばない）。
+    /// ハンドルは今までどおり渡す（[`Self::addr_params`] と違い 0 にならない）。
+    arg_blk_params: HashMap<String, Vec<Option<String>>>,
+    /// この周回の生成で見つけた、塊も受け取る仮引数（[`Self::arg_blk_params`] の次の周回の値）。
+    arg_blk_found: HashMap<String, Vec<Option<String>>>,
     /// 受け手（`self`）の塊を受け取る変種（`@X_pre(.., ptr %_bps, ..)`）を持つメソッド（object_memory_plan.md 3-1 の ⅱ）:
     /// クラスの塊を読める（[`GenCtx::block_readable_class`]）メソッドで、ジェネレータでないもの。呼ぶ側は確かめた受け手の塊
     /// （無ければ空）を渡し、呼ばれる側は入口で取り直さない。
@@ -2607,6 +2713,8 @@ fn generate_llvm_module_with(
     let mut cb_fns: HashSet<String> = HashSet::new();
     let mut rec_fns: HashSet<String> = HashSet::new();
     let mut pre_lists: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    // 塊も受け取る仮引数（3-24 の ⅲ）も空から始める
+    let mut arg_blk_params: HashMap<String, Vec<Option<String>>> = HashMap::new();
     let slot_fields = std::rc::Rc::new(slot_fields_of(stmts, &raw_classes));
     // ループ変数を留め置きの欄で持てるかの判定に使う、`self` を外へ出さないメソッド（3-1 の ⅱ の ⑤）
     let pinned_safe = {
@@ -2628,6 +2736,7 @@ fn generate_llvm_module_with(
         ctx.cb_fns = cb_fns.clone();
         ctx.rec_fns = rec_fns.clone();
         ctx.pre_lists = pre_lists.clone();
+        ctx.arg_blk_params = arg_blk_params.clone();
         ctx.raw_classes = raw_classes.clone();
         ctx.slot_classes = slot_classes.clone();
         ctx.class_descs = class_descs.clone();
@@ -2763,6 +2872,7 @@ fn generate_llvm_module_with(
             && ctx.blk_evicted.is_empty()
             && reqs_next == blk_reqs
             && ctx.pre_found == pre_lists
+            && ctx.arg_blk_found == arg_blk_params
             && ctx.fn_returns_fresh == fresh_fns
         {
             break ctx;
@@ -2776,6 +2886,8 @@ fn generate_llvm_module_with(
         rec_fns = rec_found;
         // 番地を受け取る変種の並び（7-19）: 本体の生成だけで決まる（呼ぶ側が `_pre` を呼ぶかに依らない）ので、次の周回で止まる
         pre_lists = ctx.pre_found.clone();
+        // 塊も受け取る仮引数（3-24 の ⅲ）: 本体が置き場を持つかで決まる（呼ぶ側が渡すかに依らない）
+        arg_blk_params = ctx.arg_blk_found.clone();
         blk_reqs = reqs_next;
         for s in &ctx.blk_evicted {
             blk_ok.remove(s);
@@ -2886,7 +2998,17 @@ fn generate_llvm_module_with(
     module.push_str(&ctx.str_globals);
     module.push_str(&class_descs);
     module.push_str(&ctx.fn_defs);
-    module.push_str(&len_variant::len_helpers(&ctx.fn_defs));
+    // 確保と解放の関数（3-23）は `str` の箱を放す `@_ar_text_drop`（`text_ops`）を使うので、先に求める
+    let heap_fns = heap_ops::heap_helpers(&ctx.fn_defs);
+    // 文字列の操作の関数（3-22）は `@_ar_int_len` を使うので、数える関数の要否はそれも含めて決める
+    let text_fns = text_ops::text_helpers(&format!("{}{heap_fns}", ctx.fn_defs));
+    if text_fns.is_empty() {
+        module.push_str(&len_variant::len_helpers(&ctx.fn_defs));
+    } else {
+        module.push_str(&len_variant::len_helpers(&format!("{}{text_fns}", ctx.fn_defs)));
+        module.push_str(&text_fns);
+    }
+    module.push_str(&heap_fns);
     module.push_str(&coll_inline::coll_helpers(&ctx.fn_defs));
     module.push_str(&self_rewind::rewind_helpers(&ctx.fn_defs));
 
@@ -2908,6 +3030,8 @@ mod call_args;
 mod context;
 mod lift;
 mod len_variant;
+mod text_ops;
+mod heap_ops;
 mod spec;
 mod coll_inline;
 mod dict_inline;
@@ -2922,6 +3046,7 @@ mod str_locals;
 mod str_views;
 mod str_returns;
 mod str_fields;
+mod tagged_stores;
 mod obj_lists;
 mod self_rewind;
 mod cb_census;

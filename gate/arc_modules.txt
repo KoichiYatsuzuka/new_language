@@ -72,6 +72,14 @@ native gate/ffi/test_modules/native_identity_module.ar
 native gate/ffi/test_modules/native_int_overflow_module.ar
 native gate/ffi/test_modules/native_items_module.ar
 native gate/ffi/test_modules/native_iter_lifetime_module.ar
+native gate/ffi/test_modules/native_lazy_loop_save_module.ar
+native gate/ffi/test_modules/native_loop_copies_module.ar
+native gate/ffi/test_modules/native_set_add_num_module.ar
+native gate/ffi/test_modules/native_dunder_len_module.ar
+native gate/ffi/test_modules/native_tagged_write_module.ar
+native gate/ffi/test_modules/native_tagged_objects_module.ar
+native gate/ffi/test_modules/native_str_literals_module.ar
+native gate/ffi/test_modules/native_push_text_module.ar
 native gate/ffi/test_modules/native_let_copies_module.ar
 native gate/ffi/test_modules/native_let_copy_loop_module.ar
 native gate/ffi/test_modules/native_let_param_copy_module.ar
@@ -159,3 +167,12 @@ native gate/ffi/test_modules/native_iterator_class_module.ar
 native gate/ffi/test_modules/native_result_guard_module.ar
 native gate/ffi/test_modules/native_uint_cast_module.ar
 native gate/ffi/test_modules/native_trait_method_module.ar
+native gate/ffi/test_modules/native_tagged_construct_module.ar
+native gate/ffi/test_modules/native_tagged_containers_module.ar
+native gate/ffi/test_modules/native_concat_machine_module.ar
+native gate/ffi/test_modules/native_int_of_text_module.ar
+native gate/ffi/test_modules/native_inst_free_module.ar
+native gate/ffi/test_modules/native_list_alloc_module.ar
+native gate/ffi/test_modules/native_recv_block_module.ar
+native gate/ffi/test_modules/native_self_copy_blk_module.ar
+native gate/ffi/test_modules/native_arg_blk_module.ar

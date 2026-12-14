@@ -1,0 +1,93 @@
+# native_arg_blk_module.ar — 受け手以外のインスタンスの引数も、呼ぶ側の塊を呼ばれる側へ渡す（object_memory_plan.md 3-24 の ⅲ）
+# 呼ばれる側の本体が仮引数の塊の置き場を持つなら、`_pre` は塊も受け取り、置き場をそれで始める（入口で `CB_INST_BLOCK` を呼ばない）。
+# 呼ぶ側は引数のローカル変数の覚えた塊を渡す。`let` の仮引数へ写した引数には渡さない（写しは別のインスタンス）。
+class Acc:
+    mut n: int
+    mut items: list[int]
+    mut tag: str
+
+    fn __len__(let self) -> int:
+        return self.n
+
+    # `mut self` と `mut other`（別の変数でも同じ変数でもよい）
+    fn absorb(mut self, mut other: Acc) -> int:
+        self.n += other.n
+        other.items.append(self.n)
+        other.tag = other.tag + "+"
+        return self.n + len(other.items)
+
+    # 書いた後で例外を出す
+    fn fail_into(mut self, mut other: Acc) -> int:
+        other.n += 1
+        if other.n > 0:
+            raise ValueError("bad " + str(other.n))
+        return 0
+
+# `let` の仮引数は `mut` の仮引数と同じ変数を渡されると写しを受け取る（写しの塊は渡さない）
+fn add_twice(mut dst: Acc, let src: Acc) -> int:
+    dst.n += src.n
+    dst.n += src.n
+    return dst.n
+
+# 値として使う `let` の仮引数（`len(p)` が `__len__` へ塊を渡す）
+fn size_of(let p: Acc) -> float:
+    return float(len(p))
+
+# 仮引数をさらにほかの関数へ渡す
+fn step(mut a: Acc, let b: Acc) -> int:
+    a.n += b.n
+    return add_twice(a, b)
+
+fn loop_absorb(mut a: Acc, mut b: Acc, let k: int) -> list[int]:
+    mut acc = 0
+    for i in range(k):
+        acc += a.absorb(b)
+    return [acc, a.n, b.n, len(b.items), len(b.tag)]
+
+fn loop_self(mut a: Acc, let k: int) -> list[int]:
+    mut acc = 0
+    mut i = 0
+    while i < k:
+        acc += a.absorb(a)
+        i += 1
+    return [acc, a.n, len(a.items)]
+
+fn loop_twice(mut a: Acc, mut b: Acc, let k: int) -> list[int]:
+    mut acc = 0
+    for i in range(k):
+        acc += add_twice(a, b)
+        acc += add_twice(b, b)
+    return [acc, a.n, b.n]
+
+fn loop_size(let p: Acc, let k: int) -> float:
+    mut t = 0.0
+    for i in range(k):
+        t += size_of(p)
+    return t
+
+fn loop_step(mut a: Acc, let b: Acc, let k: int) -> list[int]:
+    mut acc = 0
+    for i in range(k):
+        acc += step(a, b)
+    return [acc, a.n, b.n]
+
+fn catch_fail(mut a: Acc, mut b: Acc, let k: int) -> list[int]:
+    mut caught = 0
+    for i in range(k):
+        try:
+            a.fail_into(b)
+        except ValueError as e:
+            caught += 1
+        b.n += 10
+    return [caught, b.n, a.absorb(b)]
+
+# 引数の変数を周ごとに差し替える（古い塊を渡さない）
+fn rebind(let k: int) -> list[int]:
+    mut a = Acc(1, [], "a")
+    mut out: list[int] = []
+    for i in range(k):
+        mut b = Acc(i, [i], "b")
+        out.append(a.absorb(b))
+        b = Acc(100, [], "c")
+        out.append(add_twice(b, a))
+    return out

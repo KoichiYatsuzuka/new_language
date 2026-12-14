@@ -11,8 +11,10 @@
 //
 // 評価の順は今までの道と同じ: 値（`+=` は右辺）→ 受け手 → （`+=` は）欄の読み → 書き込み。`obj.f = obj.f + ..` の先頭の欄の読みを
 // コールバックが行うのは、後ろの葉が利用者のコードを動かさないときだけ（`concat_parts_ir_with` の決まり）。
-// 外す形: リテラルだけの値（今までの `CB_MAKE_STR_IC` は箱を使い回すので、毎回作るより速い）・連結でない値（呼び出しの結果などはハンドルで、
-// 部分にしても書くたびにコールバックが増えるだけ）・番地で持つローカルの受け手（3-10 の ⅱ・受け手を評価するとハンドルにする）。
+// リテラルの値 `obj.f = "lit"`（3-21 の ⅹ）は、速い道で欄を置き場として `@_ar_str_lit_into` が箱を作って置く（3-22 の ⅴ・
+// 外れた道は今までの `CB_MAKE_STR_IC` と書き込みの IC）。
+// 外す形: 連結でもリテラルでもない値（呼び出しの結果などはハンドルで、部分にしても書くたびにコールバックが増えるだけ）・番地で持つローカルの
+// 受け手（3-10 の ⅱ・受け手を評価するとハンドルにする）。
 
 use crate::ast::{BinOp, Expr};
 use crate::interpreter::value::SlotKind;
@@ -27,6 +29,10 @@ impl<'a> GenCtx<'a> {
     /// 例: `b.label = b.label + "!"`・`self.log += "x" + str(i)`
     pub(super) fn gen_str_field_assign(&mut self, object: &Expr, attr: &str, value: &Expr, aug: bool) -> bool {
         let Some((class, offset)) = self.str_field_target(object, attr, value, aug) else { return false };
+        if let (false, Expr::Str(t)) = (aug, value) {
+            self.gen_str_field_lit(object, &class, offset, attr, t.as_bytes());
+            return true;
+        }
         let cp = self.concat_parts_ir_with(value, false);
         let (ov, ot) = self.gen_expr(object);
         let oh = self.to_handle(&ov, ot);
@@ -49,8 +55,7 @@ impl<'a> GenCtx<'a> {
         }
         let fast = super::expr::ConcatParts { parts, lens: Vec::new(), slot_parts: cp.slot_parts, has_handles: cp.has_handles };
         let arr = self.spill_text_parts(&fast);
-        let cb = if cp.has_handles { CB_STR_CONCAT_INTO_H } else { CB_STR_CONCAT_INTO };
-        self.call_cb(cb, &[format!("ptr {fp}"), arr, format!("i32 {}", fast.parts.len())]);
+        self.call_concat_into(&fp, &arr, fast.parts.len(), cp.has_handles);
         self.br(&bdone);
 
         // 外れた道: 今までの連結と書き込み
@@ -64,6 +69,30 @@ impl<'a> GenCtx<'a> {
         true
     }
 
+    /// `object.attr = "<リテラル>"`（[`Self::gen_str_field_assign`] の形・中身 `bytes`）: 受け手の塊を確かめ、速い道は欄を置き場として
+    /// `@_ar_str_lit_into` が箱を作って置く（[`Self::emit_str_lit_into`]）。外れた道は今までのリテラルのハンドル（`CB_MAKE_STR_IC`）と書き込みの IC。
+    fn gen_str_field_lit(&mut self, object: &Expr, class: &str, offset: usize, attr: &str, bytes: &[u8]) {
+        let (ov, ot) = self.gen_expr(object);
+        let oh = self.to_handle(&ov, ot);
+        let p = self.emit_block_ptr(class, &oh).expect("`str_field_target` checked the class table");
+        let (idx, _) = self.ref_slot_field(class, attr, SlotKind::Str).expect("`str_field_target` checked the slot");
+        let ok = self.str_field_writable(&p, idx);
+        let (bfast, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&ok, &bfast, &bslow);
+        self.start_block(&bfast);
+        let fp = self.fresh_reg();
+        self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {offset}"));
+        self.emit_str_lit_into(&fp, bytes);
+        self.br(&bdone);
+        self.start_block(&bslow);
+        let ptr = self.str_const(bytes);
+        let cell = self.ic_cell();
+        let vh = self.call_cb(CB_MAKE_STR_IC, &[cell, ptr, format!("i32 {}", bytes.len())]);
+        self.emit_attr_assign(&oh, attr, &vh);
+        self.br(&bdone);
+        self.start_block(&bdone);
+    }
+
     /// [`Self::gen_str_field_assign`] が出せる形なら (受け手のクラス, 欄の位置〔バイト〕)。
     fn str_field_target(&self, object: &Expr, attr: &str, value: &Expr, aug: bool) -> Option<(String, usize)> {
         if self.typed_mode || self.blk_mode || self.terminated || self.blk_self.is_some() || ident_name(object).is_none() {
@@ -72,8 +101,9 @@ impl<'a> GenCtx<'a> {
         if self.addr_local_of(object).is_some() || self.value_ty(value) != Some(T::Str) {
             return None;
         }
-        // `=` は連結の値だけ（リテラル・呼び出しの結果は今までの道が速い）
-        let concat = matches!(value, Expr::BinOp { op: BinOp::Add, left, right, .. } if self.is_concat(left, right));
+        // `=` は連結とリテラルの値だけ（呼び出しの結果は今までの道が速い）
+        let concat = matches!(value, Expr::BinOp { op: BinOp::Add, left, right, .. } if self.is_concat(left, right))
+            || matches!(value, Expr::Str(_));
         if !aug && !concat {
             return None;
         }
@@ -89,7 +119,8 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 塊 `p`（空なら表のとおりでない）の `idx` 番目の欄へ書いてよいかの `i1`: 塊があり、不変の印が倒れ、欄の初期化の印が立ち、誰も
-    /// 借りていない（[`Self::emit_direct_write`] と同じ確かめ）。
+    /// 借りておらず、共有中でない（共有中のインスタンスへ入れる値には共有中の印を立てる必要があり、それは今までの道の
+    /// `InstWriteGuard` が立てる・3-21 の ⅸ で直した。以前は数の欄と同じ確かめで、共有中の親へ印の無い `str` を書いていた）。
     fn str_field_writable(&mut self, p: &str, idx: usize) -> String {
         use crate::interpreter::value::block;
         let (bchk, bdone) = (self.fresh_blk(), self.fresh_blk());
@@ -107,7 +138,7 @@ impl<'a> GenCtx<'a> {
         self.ec(&format!("{bits} = and i64 {head}, {}", (block::IMMUTABLE | need) as i64));
         let open = self.fresh_reg();
         self.ec(&format!("{open} = icmp eq i64 {bits}, {}", need as i64));
-        let free = self.emit_borrow_ok(p, true);
+        let free = self.emit_unshared_free(p);
         let ok = self.fresh_reg();
         self.ec(&format!("{ok} = and i1 {open}, {free}"));
         let chk_end = self.cur_blk.clone();

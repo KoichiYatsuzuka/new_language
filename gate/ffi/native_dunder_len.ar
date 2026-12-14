@@ -1,0 +1,25 @@
+# native_dunder_len.ar — `len(x)` は、`x` のクラスがコンパイルした `__len__` を直接呼ぶ（object_memory_plan.md 3-21 の ⅶ）
+import test_modules.native_dunder_len_module as m
+from ..lib.check import check_eq
+
+mut b = m.Bag(2, [1, 2, 3])
+check_eq(m.bag_total(b, 1000), 5000, "len(b) in a loop")
+check_eq(m.names_len(m.Names(["a", "b"])), 20, "a receiver typed by annotation")
+check_eq(m.grow_and_measure(b, 3), [6, 7, 8], "len after the receiver grew")
+check_eq(len(b), 8, "the caller's object changed")
+check_eq(m.safe_len(m.Broken(4)), 4, "a __len__ that does not raise")
+check_eq(m.safe_len(m.Broken(-3)), -11, "the error of __len__ is caught by the caller")
+check_eq(m.text_lens(m.Text(3), 500), 2000, "a __len__ that builds a str")
+check_eq(m.as_condition(m.Bag(1, [])), "small", "len in a condition")
+check_eq(m.as_condition(b), "big", "len in a condition (big)")
+mut c = m.Counter(0)
+check_eq(m.counter_len(c), 3, "a mut self __len__")
+check_eq(c.calls, 2, "a mut self __len__ ran twice")
+mut raised = ""
+try:
+    m.safe_len(m.Broken(-1))
+    m.bag_total(m.Bag(0, []), 1)
+    len(m.Broken(-2))
+except ValueError as e:
+    raised = str(e)
+check_eq(raised, "negative -2", "the error of __len__ reaches the program")

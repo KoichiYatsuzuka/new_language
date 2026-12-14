@@ -1,0 +1,54 @@
+# native_tagged_construct_module.ar — 生成の初期化で、札つきの欄（`Any`・Union）へ数・真偽値・`None`・リテラルと連結の `str`・作りたての
+# インスタンスを番地で書き、`str` の欄へリテラルを置く（object_memory_plan.md 3-21 の ⅺ）。gate/ffi/native_tagged_construct.ar が読む
+
+class Node:
+    let value: int
+    mut next: Union[Node, None]
+    let label: Union[str, None]
+    mut extra: Any
+
+class Item:
+    let name: str
+    let count: int
+
+class Mixed:
+    let num: Union[int, float]
+    let either: Union[Node, str, None]
+    mut pair: Any
+
+# 数・`None`・真偽値・リテラル・連結・作りたての子を周ごとに作って捨てる
+fn churn(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        let a = Node(i * 2, None, "x", 1.5)
+        let b = Node(i, Node(i + 1, None, None, True), "y" + str(i), None)
+        let it = Item("apple", i)
+        total += a.value + b.value + it.count + len(it.name)
+        let nx = b.next
+        if nx is Node:
+            total += nx.value
+        let lb = b.label
+        if lb is str:
+            total += len(lb)
+    return total
+
+# 作った値を呼ぶ側へ返す（VM が欄を読む）
+fn chain(let n: int) -> Node:
+    mut head = Node(0, None, "head", False)
+    for i in range(1, n):
+        head = Node(i, head, "n" + str(i), i % 2 == 0)
+    return head
+
+# 札つきの欄へ int と float・`str` と子・番地で書けない値（タプル）を混ぜる
+fn mixed(let k: int) -> list[Mixed]:
+    mut out: list[Mixed] = []
+    out.append(Mixed(k, Node(k, None, None, None), (k, k + 1)))
+    out.append(Mixed(k * 0.5, "s" + str(k), None))
+    out.append(Mixed(1, None, "p"))
+    out.append(Mixed(2.5, "lit", True))
+    return out
+
+# 引数の評価の途中で誤り（作った子と連結の結果を放す）
+fn fail_midway(let z: int) -> int:
+    let a = Node(1, Node(2, None, "c" + str(z), None), "p" + str(10 // z), None)
+    return a.value

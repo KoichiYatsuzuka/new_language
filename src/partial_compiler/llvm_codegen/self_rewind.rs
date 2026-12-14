@@ -252,10 +252,47 @@ impl<'a> GenCtx<'a> {
         if self.terminated {
             return;
         }
+        self.loop_lazy_saves();
+        for m in self.enclosing_marks() {
+            self.ec(&format!("store i8 1, ptr {}{}", m.dirty, m.tag));
+        }
+    }
+
+    /// 囲んでいる周ごとに巻き戻すループの印（外から）。
+    fn enclosing_marks(&self) -> Vec<LoopMark> {
         let n = self.loop_stack.len().min(self.loop_dirty.len());
-        let marks: Vec<String> = self.loop_dirty[..n].iter().flatten().cloned().collect();
-        for d in marks {
-            self.ec(&format!("store i8 1, ptr {d}"));
+        self.loop_dirty[..n].iter().flatten().cloned().collect()
+    }
+
+    /// 囲んでいる、保存点を遅らせて取るループ（3-14 の ⅶ）の置き場が -1 なら、外のループから順に保存点を取って書く（`@_ar_lazy_save`）。
+    /// 積む箇所の前で呼ぶ（`note_push` の印・[`Self::note_own_call_before`]）。外のループの置き場は内のループの置き場以下になる。
+    fn loop_lazy_saves(&mut self) {
+        if self.terminated {
+            return;
+        }
+        for m in self.enclosing_marks() {
+            if let Some(slot) = &m.lazy {
+                self.ec(&format!("call void @_ar_lazy_save(ptr {slot}){}", m.tag));
+            }
+        }
+    }
+
+    /// 本体で取った保存点 `save`（`CB_ARENA_SAVE` の結果）を、囲んでいる保存点を遅らせて取るループの置き場のうち -1 のものに書く
+    /// （3-14 の ⅶ・[`Self::sr_note_save`] と同じ理由: 書かないと、その保存点まで巻き戻した後に積む値が置き場より下に来る）。
+    pub(super) fn loop_note_save(&mut self, save: &str) {
+        if self.terminated {
+            return;
+        }
+        for m in self.enclosing_marks() {
+            let Some(slot) = &m.lazy else { continue };
+            let tag = &m.tag;
+            let (old, next, none, pick) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+            self.ec(&format!("{old} = load volatile i64, ptr {slot}, align 8{tag}"));
+            // 置き場が -1 か（`sr_note_save` と同じく全部の bit を反して 0 と比べる）
+            self.ec(&format!("{next} = xor i64 {old}, -1{tag}"));
+            self.ec(&format!("{none} = icmp eq i64 {next}, 0{tag}"));
+            self.ec(&format!("{pick} = select i1 {none}, i64 {save}, i64 {old}{tag}"));
+            self.ec(&format!("store volatile i64 {pick}, ptr {slot}, align 8{tag}"));
         }
     }
 
@@ -265,26 +302,37 @@ impl<'a> GenCtx<'a> {
     pub(super) fn note_own_call_before(&mut self) {
         self.push_sites += 1;
         self.sr_lazy_save();
+        self.loop_lazy_saves();
     }
 
     /// [`Self::note_own_call_before`] の対。
     pub(super) fn note_own_call_after(&mut self, blk: &str) {
+        if self.terminated || self.enclosing_marks().is_empty() {
+            return;
+        }
+        let null = self.fresh_reg();
+        self.ec(&format!("{null} = icmp eq ptr {blk}, null"));
+        self.note_pushed_if(&null);
+    }
+
+    /// 囲んでいる周ごとに巻き戻すループの全部の「この周で積んだ」の印に、`i1` の値 `cond` を `or` する（積む箇所の後で、実際に
+    /// 積んだかが分かるとき・[`Self::note_own_call_after`] と `let` の写し（3-14 の ⅷ））。積む箇所の数と保存点は前で数えておく。
+    pub(super) fn note_pushed_if(&mut self, cond: &str) {
         if self.terminated {
             return;
         }
-        let n = self.loop_stack.len().min(self.loop_dirty.len());
-        let marks: Vec<String> = self.loop_dirty[..n].iter().flatten().cloned().collect();
+        let marks = self.enclosing_marks();
         if marks.is_empty() {
             return;
         }
-        let (null, bit) = (self.fresh_reg(), self.fresh_reg());
-        self.ec(&format!("{null} = icmp eq ptr {blk}, null"));
-        self.ec(&format!("{bit} = zext i1 {null} to i8"));
-        for d in marks {
+        let bit = self.fresh_reg();
+        self.ec(&format!("{bit} = zext i1 {cond} to i8"));
+        for m in marks {
+            let (d, tag) = (m.dirty, m.tag);
             let (old, new) = (self.fresh_reg(), self.fresh_reg());
-            self.ec(&format!("{old} = load i8, ptr {d}"));
-            self.ec(&format!("{new} = or i8 {old}, {bit}"));
-            self.ec(&format!("store i8 {new}, ptr {d}"));
+            self.ec(&format!("{old} = load i8, ptr {d}{tag}"));
+            self.ec(&format!("{new} = or i8 {old}, {bit}{tag}"));
+            self.ec(&format!("store i8 {new}, ptr {d}{tag}"));
         }
     }
 

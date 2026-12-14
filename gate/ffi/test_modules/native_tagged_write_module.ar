@@ -1,0 +1,54 @@
+# native_tagged_write_module.ar — 札つきの欄（`Any`・Union などのフィールド）へ数・真偽値・`None` を番地で書く
+# （object_memory_plan.md 3-21 の ⅷ）。gate/ffi/native_tagged_write.ar が読む
+
+class Leaf:
+    mut v: int
+
+class Slot:
+    mut count: int
+    mut best: Union[int, None]
+    mut ratio: Union[float, None]
+    mut any: Any
+    mut flag: Union[bool, None]
+    mut word: Union[int, str]
+
+# `None` と数を周ごとに入れ替える
+fn track(mut s: Slot, let n: int) -> int:
+    mut hits = 0
+    for i in range(n):
+        if i % 3 == 0:
+            s.best = None
+        else:
+            s.best = i
+            hits += 1
+        s.ratio = i * 0.5
+        s.count += 1
+    return hits
+
+# 前の値が番地（文字列・リスト・インスタンス）のときに数で上書きする（前の値は捨てる）
+fn replace_objects(mut s: Slot, let n: int) -> list[Any]:
+    for i in range(n):
+        s.any = "text" + str(i)
+        s.any = i
+        s.any = [i, i + 1]
+        s.any = 2.5
+        s.any = Leaf(i)
+        s.any = True
+        s.word = "w" + str(i)
+        s.word = i
+    s.flag = False
+    return [s.any, s.word, s.flag]
+
+# 書いた後で読む（札どおりの値が見える）
+fn round_trip(mut s: Slot) -> list[Any]:
+    s.any = None
+    let a = s.any
+    s.any = 7
+    let b = s.any
+    s.ratio = None
+    s.flag = True
+    return [a, b, s.ratio, s.flag, s.best]
+
+# 引数で受けたインスタンスの欄へ書く（呼ぶ側の物が変わる）
+fn set_any(mut s: Slot, let x: float) -> None:
+    s.any = x

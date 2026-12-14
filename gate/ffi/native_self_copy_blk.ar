@@ -1,0 +1,22 @@
+# native_self_copy_blk.ar — 写した `let self` の受け手の塊を呼ばれる側へ渡す（object_memory_plan.md 3-24 の ⅱ）
+import test_modules.native_self_copy_blk_module as m
+from ..lib.check import check_eq
+
+fn bag(let n: int) -> m.Bag:
+    return m.Bag(n, 1.0, [1, 2], m.Inner(5), "x")
+
+mut b1 = bag(1)
+check_eq(m.loop_sum(b1, 3), [330, 4, 5, 305], "the copied receiver does not see writes through the other argument")
+mut b2 = bag(1)
+# 8k + 102 * k(k-1)/2（周 i の写しは n = 1 + i・長さ 2 + i・v = 5 + 100i）
+check_eq(m.loop_sum(b2, 1000), [8000 + 102 * 499500, 1001, 1002, 100005], "many copies in a loop")
+mut b3 = bag(1)
+check_eq(m.loop_float(b3, 3), 7.0, "a float read from the copy")
+check_eq(b3.w, 8.0, "the caller's float field")
+mut b4 = bag(2)
+check_eq(m.loop_names(b4, 400), ["x/2", "x!/2", "x" + "!" * 399 + "/2"], "a str made from the copy outlives the call")
+mut b5 = bag(1)
+check_eq(m.catch_fail(b5, 4), [4, 5], "an exception after the copy")
+mut b6 = bag(1)
+check_eq(b6.sum_after(b6), 8, "called from the VM")
+check_eq([b6.n, len(b6.items), b6.inner.v], [2, 3, 105], "the VM caller's fields")

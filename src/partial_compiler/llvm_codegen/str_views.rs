@@ -117,13 +117,13 @@ impl GenCtx<'_> {
         ident_name(e).is_some_and(|n| self.char_views.contains_key(n)) || self.str_slot_of(e).is_some()
     }
 
-    /// `int(a)`（`a` は [`Self::text_view_of`] の値）なら field 152 で数にする。
+    /// `int(a)`（`a` は [`Self::text_view_of`] の値）なら `@_ar_int_of_text` で数にする（読めなければ実行時の表の欄 11 が誤りにする・3-22 の ⅲ）。
     pub(super) fn gen_int_of_text(&mut self, a: &Expr) -> Option<String> {
         if !self.is_text_view(a) {
             return None;
         }
         let (p, l) = self.text_view_of(a)?;
-        Some(self.call_cb(CB_INT_OF_TEXT, &[format!("ptr {p}"), format!("i64 {l}")]))
+        Some(self.call_int_of_text(&p, &l))
     }
 
     /// `len(c)`（`c` は文字の見るだけの値）は 1。
@@ -327,6 +327,7 @@ impl GenCtx<'_> {
         let next = self.fresh_reg();
         self.ec(&format!("{next} = add i64 {i}, {w}"));
         self.ec(&format!("store i64 {next}, ptr {idx}"));
+        self.loop_lazy = true; // 見出しは積まない（3-14 の ⅶ）
         self.gen_loop_body(body, header, exit, pre_pos, head, |_| {});
         self.start_block(exit);
         match prev {
@@ -386,6 +387,7 @@ impl GenCtx<'_> {
         self.str_slots.insert(target.to_string(), slot);
         self.push_for_ctx(ctx);
         self.loop_fuse_slot = Some(fuse);
+        self.loop_lazy = true; // 見出しは積まない（3-14 の ⅶ）
         self.gen_loop_body(body, header, exit, pre_pos, head, |_| {});
         self.pop_for_ctx(ctx);
         self.start_block(exit);

@@ -429,3 +429,12 @@ pub(super) extern "C" fn ar_inst_block(h: i64, desc: *const crate::interpreter::
         }
     })
 }
+
+/// 実行時の表の欄 23（object_memory_plan.md 3-21 の ⅷ）: 生成コードが札つきの欄（`Any`・Union などのフィールド・D-13）へ数・真偽値・
+/// `None` を番地で書いた後、欄から読み出しておいた前の値（札 `tag` と中身 `body`）を捨てる。前の値が番地（`str` / `list` / `dict` /
+/// インスタンス）か箱のときだけ呼ばれる（数などは捨てる物が無い）。インタープリターにもアリーナにも触らない。
+/// ⚠ 新しい値を欄に置いてから捨てる（捨てることで動くコード〔Python の物の後始末など〕が欄を読んでも、前の値は見えない）。
+pub(super) extern "C" fn ar_drop_tagged(tag: u64, body: u64) {
+    // SAFETY: 生成コードは欄から読み出した 2 語を渡し、欄には新しい値を書いてある（前の値の参照はここへ移った）
+    unsafe { crate::interpreter::value::drop_tagged_parts(tag, body) }
+}

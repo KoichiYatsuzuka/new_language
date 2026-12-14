@@ -1,0 +1,23 @@
+class Leaf:
+    mut v: int
+    fn __init__(mut self, v: int) -> None:
+        ...
+
+
+class Bag:
+    mut a: Any
+    mut u: Union[list[int],tuple[int,str],None]
+    mut t: tuple[int,str]
+    mut n: int
+    fn __init__(mut self, a: Any, u: Union[list[int],tuple[int,str],None], t: tuple[int,str], n: int) -> None:
+        ...
+
+
+fn swap(mut b: Bag, rounds: int) -> int:
+    ...
+
+fn edges(mut b: Bag, k: int) -> None:
+    ...
+
+fn local_bag(k: int) -> Bag:
+    ...

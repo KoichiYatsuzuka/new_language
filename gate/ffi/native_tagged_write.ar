@@ -1,0 +1,17 @@
+# native_tagged_write.ar — 札つきの欄（`Any`・Union などのフィールド）へ数・真偽値・`None` を番地で書く（object_memory_plan.md 3-21 の ⅷ）
+import test_modules.native_tagged_write_module as m
+from ..lib.check import check_eq
+
+mut s = m.Slot(0, None, None, "start", None, "w")
+check_eq(m.track(s, 1000), 666, "None and int in turn")
+check_eq(s.count, 1000, "the int field next to it")
+check_eq(s.best, None, "the last round wrote None")
+check_eq(s.ratio, 499.5, "the last float")
+check_eq(m.replace_objects(s, 500), [True, 499, False], "objects replaced by numbers")
+check_eq(m.round_trip(s), [None, 7, None, True, None], "read after write")
+m.set_any(s, 1.25)
+check_eq(s.any, 1.25, "the caller's object changed")
+mut t = m.Slot(0, 5, 1.0, [1, 2], True, 3)
+m.track(t, 2)
+check_eq([t.best, t.ratio, t.count], [1, 0.5, 2], "a second instance")
+check_eq(m.replace_objects(t, 1), [True, 0, False], "replaced once")

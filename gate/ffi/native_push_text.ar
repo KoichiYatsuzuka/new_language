@@ -1,0 +1,9 @@
+# native_push_text.ar — `set[str]` / `list[str]` のローカルへ連結などの文字列を、アリーナに積まずに足す（object_memory_plan.md 3-14 の ⅹ）
+import test_modules.native_push_text_module as m
+from ..lib.check import check_eq
+
+check_eq(m.words(500), [51, True, True, False, True], "a set of concatenations")
+check_eq(m.texts(3), ["0", "#0!", "11", "#1!", "22", "#2!"], "a list of texts")
+check_eq(len(m.texts(2000)), 4000, "many rounds")
+check_eq(m.kept(7), ["a", "none0", "none1", "none2", "k23", "k24", "k25", "k56"], "a str kept across rounds")
+check_eq(m.guarded(5), ["zero0", "d10", "d5", "zero3", "d10"], "an error while making the text")

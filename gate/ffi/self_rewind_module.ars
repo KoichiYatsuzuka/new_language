@@ -13,6 +13,9 @@ fn none_maker(k: int) -> None:
 fn always_maker(k: int) -> int:
     ...
 
+fn always_copy(xs: list[int]) -> int:
+    ...
+
 fn int_raiser(k: int) -> int:
     ...
 

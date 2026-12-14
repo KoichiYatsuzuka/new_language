@@ -842,7 +842,12 @@ impl Interpreter {
                             lib.get::<unsafe extern "C" fn(*const i64, i32) -> i64>(symbol_name.as_bytes())
                         } {
                             let fn_ptr = *func as usize;
-                            crate::interpreter::native_api::register_native_method(class_desc, mname, fn_ptr, globals_id);
+                            // 受け手の塊も受け取る入口（受け手の塊を受け取るメソッドだけ・古い `.arc` には無い・3-24 の ⅰ）
+                            let tlb = unsafe {
+                                lib.get::<unsafe extern "C" fn(*const i64, i32, *mut u64) -> i64>(format!("{symbol}_tlb\0").as_bytes())
+                            }
+                            .map_or(0, |f| *f as usize);
+                            crate::interpreter::native_api::register_native_method(class_desc, mname, fn_ptr, globals_id, tlb);
                             eprintln!("NativeMethod: {class_name}.{mname} ({} param(s)) → native", params.len());
                         }
                     }

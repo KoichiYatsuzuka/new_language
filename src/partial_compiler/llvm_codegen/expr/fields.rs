@@ -181,6 +181,12 @@ impl<'a> GenCtx<'a> {
                 }
             }
         }
+        // 札つきの欄（`Any`・Union などのフィールド）へ数・真偽値・`None` を番地で書く（object_memory_plan.md 3-21 の ⅷ）
+        if let Some(recv) = self.receiver_class(object) {
+            if self.emit_tagged_write(&recv.class, BlockSrc::Handle(oh), attr, v, vt) {
+                return;
+            }
+        }
         self.emit_attr_assign_typed(oh, attr, v, vt);
     }
 }

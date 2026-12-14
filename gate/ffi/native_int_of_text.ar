@@ -1,0 +1,25 @@
+# native_int_of_text.ar — `int(<str>)` を生成コードが自分で読む（object_memory_plan.md 3-22 の ⅲ）
+import test_modules.native_int_of_text_module as m
+from ..lib.check import check_eq
+
+let good = ["0", "7", "  42 ", "-7", "+8", "\t12\n", chr(11) + chr(12) + "\r3\r", "007", "-0", "9223372036854775807", "-9223372036854775808", "　5　", chr(160) + "6"]
+for s in good:
+    check_eq(m.parse(s), int(s), "parse " + repr(s))
+check_eq([m.parse("9223372036854775807"), m.parse("-9223372036854775808"), m.parse("　5")], [9223372036854775807, -9223372036854775807 - 1, 5], "the edges")
+
+let bad = ["", " ", "-", "+", "--1", "+-1", "1_0", "12a", "a12", "1 2", "9223372036854775808", "-9223372036854775809", chr(28) + "1", "1.5", "日本"]
+for s in bad:
+    mut vm_message = ""
+    try:
+        let v = int(s)
+    except ValueError as e:
+        vm_message = str(e)
+    mut message = ""
+    try:
+        let v = m.parse(s)
+    except ValueError as e:
+        message = str(e)
+    check_eq(message, vm_message, "error for " + repr(s))
+    check_eq(m.parse_or(s, -1), -1, "caught for " + repr(s))
+check_eq(m.parse_or(" 31 ", -1), 31, "not caught")
+check_eq(m.digits_sum("1234567890"), 45, "digits")

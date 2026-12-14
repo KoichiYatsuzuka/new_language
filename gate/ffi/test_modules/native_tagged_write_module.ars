@@ -1,0 +1,28 @@
+class Leaf:
+    mut v: int
+    fn __init__(mut self, v: int) -> None:
+        ...
+
+
+class Slot:
+    mut count: int
+    mut best: Union[int,None]
+    mut ratio: Union[float,None]
+    mut any: Any
+    mut flag: Union[bool,None]
+    mut word: Union[int,str]
+    fn __init__(mut self, count: int, best: Union[int,None], ratio: Union[float,None], any: Any, flag: Union[bool,None], word: Union[int,str]) -> None:
+        ...
+
+
+fn track(mut s: Slot, n: int) -> int:
+    ...
+
+fn replace_objects(mut s: Slot, n: int) -> list[Any]:
+    ...
+
+fn round_trip(mut s: Slot) -> list[Any]:
+    ...
+
+fn set_any(mut s: Slot, x: float) -> None:
+    ...

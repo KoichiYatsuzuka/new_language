@@ -1,0 +1,27 @@
+class Rec:
+    mut name: str
+    mut n: int
+    fn __init__(mut self, name: str, n: int) -> None:
+        ...
+
+
+class Loose:
+    mut a: Any
+    fn __init__(mut self, a: Any) -> None:
+        ...
+
+
+fn int_text(v: int) -> str:
+    ...
+
+fn doubled(n: int) -> str:
+    ...
+
+fn zero_parts(n: int) -> str:
+    ...
+
+fn shared_growth(n: int) -> str:
+    ...
+
+fn fields(mut r: Rec, mut l: Loose, n: int) -> str:
+    ...

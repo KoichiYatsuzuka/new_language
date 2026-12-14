@@ -1,0 +1,82 @@
+# native_loop_copies_module.ar — 積む関数のループの中の `let` 仮引数の写しは、周の戻り口の巻き戻しに任せる（object_memory_plan.md 3-14 の ⅷ）
+# gate/ffi/native_loop_copies.ar が読む。どの関数も `list` を返す（ハンドルで返すので積む関数）。写した周だけ巻き戻し、読むだけの関数へ渡した周は巻き戻さない
+
+class Box:
+    mut items: list[int]
+
+    # 読むだけでない `let self` のメソッド（受け手は写される・数を返す）
+    fn grow(let self, mut other: Box) -> int:
+        other.items.append(len(self.items))
+        return len(self.items)
+
+    # 読むだけの `let self` のメソッド（写さない）
+    fn size(let self) -> int:
+        return len(self.items)
+
+# 読むだけでない関数の `let` 仮引数
+fn first_after(let xs: list[int], mut ys: list[int]) -> int:
+    ys.append(7)
+    return len(xs)
+
+# 読むだけの関数
+fn total(let xs: list[int]) -> int:
+    mut t = 0
+    for x in xs:
+        t += x
+    return t
+
+# 文字列を作って数を返す関数（`list` の写しを受ける）
+fn width(let xs: list[int]) -> int:
+    return len(str(len(xs)) + "#")
+
+fn grow_text(mut b: Box, let n: int) -> list[int]:
+    mut acc = 0
+    mut i = 0
+    while i < n:
+        acc += b.grow(b)
+        i += 1
+    return [acc, len(b.items)]
+
+fn sizes_text(mut b: Box, let n: int) -> list[int]:
+    mut acc = 0
+    for i in range(n):
+        acc += b.size()
+    return [acc]
+
+# 周をまたいで持つ文字列（戻り口で残す値）
+fn params_keep(mut xs: list[int], let n: int) -> list[str]:
+    mut keep = "none"
+    mut i = 0
+    while i < n:
+        let c = first_after(xs, xs)
+        if c % 3 == 0:
+            keep = "c" + str(c)
+        i += 1
+    return [keep]
+
+# 読むだけの関数と写す関数を周ごとに替える
+fn mixed(mut xs: list[int], let n: int) -> list[int]:
+    mut acc = 0
+    for i in range(n):
+        if i % 2 == 0:
+            acc += total(xs)
+        else:
+            acc += first_after(xs, xs)
+    return [acc]
+
+fn widths(mut xs: list[int], let n: int) -> list[int]:
+    mut acc = 0
+    for i in range(n):
+        xs.append(i)
+        acc += width(xs)
+    return [acc]
+
+# 入れ子と `break`
+fn nested(mut b: Box, let n: int) -> list[int]:
+    mut acc = 0
+    for i in range(n):
+        for j in range(3):
+            if j == 2 and i % 2 == 1:
+                break
+            acc += b.grow(b)
+    return [acc, len(b.items)]

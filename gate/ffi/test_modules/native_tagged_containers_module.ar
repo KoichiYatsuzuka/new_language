@@ -1,0 +1,41 @@
+# native_tagged_containers_module.ar — 札つきの欄（`Any`・Union・`tuple[..]`）へ、数・真偽値・`None`・リテラルの `str` だけの `list` / タプル /
+# `dict` のリテラルを、実行時の表で作って番地で置く（object_memory_plan.md 3-21 の ⅻ）。gate/ffi/native_tagged_containers.ar が読む
+
+class Leaf:
+    mut v: int
+
+class Bag:
+    mut a: Any
+    mut u: Union[list[int], tuple[int, str], None]
+    mut t: tuple[int, str]
+    mut n: int
+
+# 欄の値を周ごとに入れ替える（前の値は数・容器・文字列・インスタンス）
+fn swap(mut b: Bag, let rounds: int) -> int:
+    mut hits = 0
+    for i in range(rounds):
+        b.a = [i, i + 1]
+        b.a = {"k": i, "j": i * 2}
+        b.a = (i, "p", 1.5, True, None)
+        b.a = Leaf(i)
+        b.a = [0.5, i * 1.0]
+        b.a = {1: "one", 2: "two"}
+        b.u = [i]
+        b.u = (i, "q")
+        b.u = None
+        b.t = (b.n, "t")
+        b.n += 1
+        hits += 1
+    return hits
+
+# 空の容器と、比較の結果（i1）を部分に持つ容器
+fn edges(mut b: Bag, let k: int) -> None:
+    b.a = (k > 2, k == 0, False)
+    b.u = []
+
+# 持っている番地のローカルの欄へ
+fn local_bag(let k: int) -> Bag:
+    mut b = Bag(None, None, (0, ""), 0)
+    b.a = {"x": k}
+    b.t = (k, "local")
+    return b

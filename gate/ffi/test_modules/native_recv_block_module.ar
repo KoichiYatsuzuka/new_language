@@ -1,0 +1,38 @@
+# native_recv_block_module.ar — native_recv_block.ar のコンパイル済みの側（object_memory_plan.md 3-24 の ⅰ）
+#
+# VM（とコールバック）がコンパイル済みのメソッドを呼ぶとき、exe は受け手の塊の番地も渡す（`_tlb` の入口）。生成コードはクラスの記述が
+# 箇所のセルと同じなら、その塊をそのまま使う（受け手のハンドルからアリーナを引かない・`CB_INST_BLOCK`）。
+
+class Counter:
+    mut n: int
+    mut total: float
+    mut tag: str
+
+    fn __init__(mut self, let n: int, let tag: str) -> None:
+        self.n = n
+        self.total = 0.0
+        self.tag = tag
+
+    fn bump(mut self, let k: int) -> int:
+        self.n += k
+        self.total += float(k) * 0.5
+        return self.n
+
+    fn grow_from(mut self, let other: Counter) -> int:
+        self.n += other.n
+        return self.n
+
+    fn label(let self) -> str:
+        return self.tag + ":" + str(self.n)
+
+    fn half(let self) -> float:
+        return self.total
+
+class Pair:
+    mut a: Counter
+    mut b: Counter
+
+    fn swap_counts(mut self) -> None:
+        let t = self.a.n
+        self.a.n = self.b.n
+        self.b.n = t

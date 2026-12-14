@@ -1,0 +1,23 @@
+# native_concat_machine.ar — 連結を生成コードが自分で行う（object_memory_plan.md 3-22 の ⅰ）
+import test_modules.native_concat_machine_module as m
+from ..lib.check import check_eq
+
+let lo = -9223372036854775807 - 1
+for v in [0, 9, 10, -1, -10, 99, 100, 123456789, -987654321, 9223372036854775807, lo]:
+    check_eq(m.int_text(v), "<" + str(v) + ">", "int " + str(v))
+check_eq(m.int_text(lo), "<-9223372036854775808>", "the lowest int")
+check_eq(m.doubled(3), "xxxaxxxa", "doubled")
+check_eq(m.doubled(200), ("x" * 200 + "a") * 2, "long doubled")
+check_eq(m.zero_parts(7), "s7!/s7?//7", "zero parts")
+mut want = "k"
+mut acc = 0
+for i in range(300):
+    acc += len(want)
+    want += str(i)
+check_eq(m.shared_growth(300), want + ":" + str(acc), "shared growth")
+mut r = m.Rec("r:", 0)
+mut l = m.Loose(None)
+check_eq(m.fields(r, l, 40), "f0.540", "a float part")
+check_eq(r.name, "r:" + "".join([str(i) + "," for i in range(40)]), "the str field")
+check_eq(r.n, 40, "the int field")
+check_eq(l.a, "p39" + r.name, "the tagged field")

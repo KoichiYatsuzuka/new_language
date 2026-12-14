@@ -641,6 +641,31 @@ pub(super) extern "C" fn ar_alloc_list(elem: i32, cap: i64) -> *mut u64 {
     crate::interpreter::value::ListRef::from_data(data).into_block()
 }
 
+/// 実行時の欄 29（object_memory_plan.md 3-23 の ⅴ）: 組み込みの `list` の型の記述の番地（`SharedColl::from_data` が塊の語 1 へ書くもの）。
+/// 生成コードの `ar_init_runtime` が 1 度だけ呼ぶ。インタープリターの状態は使わない。
+pub(super) extern "C" fn ar_list_desc() -> usize {
+    crate::interpreter::value::list_block::desc_addr()
+}
+
+/// 実行時の欄 30（object_memory_plan.md 3-24 の ⅱ）: インスタンスの番地 `p`（生きている物・参照は受け取らない）を `let self` の受け手として
+/// 写し（`ar_deep_copy` と同じ `Interpreter::deep_copy_value`・共有している物は写さずに参照を 1 つ足す）、持っている番地を返す。インタープリターの
+/// 状態は使わない。誤りが積まれていれば何もせずに空（生成コードは今までの `CB_BORROW_OR_COPY` へ回る）。
+pub(super) extern "C" fn ar_copy_let_self(p: *mut u64) -> *mut u64 {
+    use crate::interpreter::value::owned_addr::{self, HeapKind};
+    if p.is_null() || with_state(|s| s.borrow().error.is_some()) {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: 生成コードは表で確かめた生きているインスタンスの番地だけを渡す。値は参照を 1 つ足して作る
+    let Some(v) = (unsafe { owned_addr::to_value(p, HeapKind::Instance) }) else {
+        unreachable!("an instance address always becomes a value")
+    };
+    crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::LetSelf, &v, false);
+    match crate::interpreter::Interpreter::deep_copy_value(v) {
+        crate::interpreter::Value::Instance(r) => r.into_block(),
+        other => unreachable!("a copy of an instance is an instance: {other:?}"),
+    }
+}
+
 pub(super) extern "C" fn ar_list_push_owned(slot: *const u8, list_h: i64, p: *mut u64) {
     use crate::interpreter::value::owned_addr::{self, HeapKind};
     // SAFETY: 生成コードは持っている番地だけを渡し、以後使わない
@@ -696,6 +721,28 @@ pub(super) extern "C" fn ar_list_push_num(list_h: i64, bits: i64, kind: i32) {
     }
 }
 
+/// field 162（object_memory_plan.md 3-14 の ⅸ）: `s.add(<int>)`（受け手が静的に `set`）。数を箱に入れずに足し、アリーナに何も積まない
+/// （`CALL_METHOD_FAST` は数の箱と、結果の `None` を返すので積む箇所に数えられ、ループの周ごとの巻き戻しを呼んでいた）。
+/// 足し方は VM の `s.add(v)` の速い道（`method_fast_borrowed`）と同じ。決まらなければ（受け手が `set` でない・借りられない）
+/// 数を積んで名前の呼び出しへ（field 102 の遅い道と同じ）。
+pub(super) extern "C" fn ar_set_add_num(set_h: i64, n: i64) {
+    use crate::interpreter::FastMethod;
+    let done = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return true;
+        }
+        match st.arena.get(set_h as usize) {
+            Some(set @ Value::Set(_)) => crate::interpreter::method_fast_borrowed(FastMethod::Add, set, &[&Value::Int(n)]).is_some(),
+            _ => false,
+        }
+    });
+    if !done {
+        let h = push_handle(Value::Int(n));
+        call_method_common(set_h, "add", &h, 1, Some(u32::MAX), None, 0);
+    }
+}
+
 /// field 134（object_memory_plan.md 3-1 の ⅴ の ①）: `<obj>.<f>.append(<数>)`（`f` は欄を持つクラスの `list` の欄）。`slot` が空でなければ
 /// 欄の番地で、リストをアリーナに積まずに数を入れる。空なら `list_h`（今までの読み出しで得たハンドル）で field 102 と同じ。
 /// 並びに入らない数（型の穴）は、リストを積んで名前の呼び出しへ（field 102 と同じく、そちらが誤りにする）。
@@ -747,7 +794,7 @@ pub(super) fn mask_arg_is_mut(mask: u32, i: usize) -> bool {
 
 /// 名前によるメソッド呼び出しの共通部。`name` は生成コードの定数（呼び出しの間は有効）なので複製しない（11-3）。
 /// `ffi` は FFI の検査の情報（field 73 だけが渡す・`check_native_ffi_return`）。
-fn call_method_common(
+pub(super) fn call_method_common(
     obj_h: i64,
     name: &str,
     args_ptr: *const i64,
@@ -766,7 +813,7 @@ fn call_method_common(
     // Native dispatch: check NATIVE_METHODS table first.
     if let Value::Instance(ref inst_rc) = obj {
         let native = crate::interpreter::native_api::lookup_native_method(inst_rc.borrow().class_desc(), name);
-        let fn_ptr = native.map(|(ptr, _)| ptr);
+        let fn_ptr = native.map(|m| m.fn_ptr);
         // 値渡しの複製（mask があるとき）に要る呼ばれた側の仮引数の可変性。オーバーロードがあれば
         // どれが呼ばれるか分からないので、ネイティブへ直行せずインタープリタの振り分けへ回す。
         let callee_params: Option<Vec<bool>> = match (mut_mask, fn_ptr) {
@@ -791,6 +838,8 @@ fn call_method_common(
         let direct = fn_ptr.filter(|_| arity_ok && (mut_mask.is_none() || callee_params.is_some()));
         if let Some(ptr) = direct {
             let mut all_args = Vec::with_capacity(1 + n_args as usize);
+            // 受け手の塊（`_tlb` へ渡す・3-24 の ⅰ）。複製を渡すときは複製の塊
+            let mut blk = crate::interpreter::native_api::recv_block(&obj);
             // 複製を作る前のアリーナの長さ（1-15）。呼び出しの後でここまで巻き戻し、複製を呼び出しごとに捨てる。
             let mut copied_from: Option<u64> = None;
             let arena_len = || with_state(|s| s.borrow().arena.len() as u64);
@@ -812,7 +861,9 @@ fn call_method_common(
                     } else if self_let && mask & 1 != 0 {
                         copied_from.get_or_insert_with(arena_len);
                         crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::LetSelf, &obj, false);
-                        all_args.push(push_handle(crate::interpreter::Interpreter::deep_copy_value(obj.clone())));
+                        let copy = crate::interpreter::Interpreter::deep_copy_value(obj.clone());
+                        blk = crate::interpreter::native_api::recv_block(&copy);
+                        all_args.push(push_handle(copy));
                     } else {
                         all_args.push(obj_h);
                     }
@@ -857,13 +908,11 @@ fn call_method_common(
                 with_state(|s| s.borrow_mut().error.set(format!("NativeError: interpreter not set for call_method '{name}'")));
                 return TL_NONE;
             }
-            let Some((_, globals)) = native else { unreachable!("`ptr` comes from `native`") };
+            let Some(m) = native.filter(|m| m.fn_ptr == ptr) else { unreachable!("`ptr` comes from `native`") };
             let class = inst_rc.borrow().class().clone();
-            let prev = unsafe { &mut *interp_ptr }.enter_native_method(globals, class);
-            let r = unsafe {
-                let func: unsafe extern "C" fn(*const i64, i32) -> i64 = std::mem::transmute(ptr);
-                func(all_args.as_ptr(), all_args.len() as i32)
-            };
+            let prev = unsafe { &mut *interp_ptr }.enter_native_method(m.globals, class);
+            // SAFETY: `all_args[0]` は `blk` の受け手のハンドルで、アリーナの欄が呼び出しの間生かす
+            let r = unsafe { crate::interpreter::native_api::call_native_entry(m, &all_args, blk) };
             unsafe { &mut *interp_ptr }.leave_native_method(prev);
             return match copied_from {
                 Some(saved) => ar_arena_compact(r, saved),

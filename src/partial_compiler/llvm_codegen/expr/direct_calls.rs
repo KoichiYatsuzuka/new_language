@@ -62,6 +62,9 @@ impl<'a> GenCtx<'a> {
     /// 呼ばれる側が `let` で受ける仮引数・`let self` には、`mut` の値を複製して渡す（D-8・1-5）。
     /// ⚠ 以前はどちらの直接呼び出しも複製せず、`mut` の値を `let` で受けたメソッドが返した値が
     /// 呼び出し元のその後の書き換えで一緒に変わった（§0.3 ⑤）。
+    /// `recv_blk`: 呼ぶ側が表で確かめた受け手 `oh` の塊（受け手の塊を受け取るメソッドだけ）。あれば `let self` の写しを番地で作りうる
+    /// （[`GenCtx::copy_for_let_with_block`]・3-24 の ⅱ）。戻り値の 3 つ目は、そのとき呼ばれる側へ渡す塊。
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn method_call_operands(
         &mut self,
         sym: &str,
@@ -71,13 +74,14 @@ impl<'a> GenCtx<'a> {
         args: &[CallArg],
         arg_exprs: &[(String, Ty)],
         arg_blocks: &[Option<String>],
-    ) -> (String, Vec<String>) {
+        recv_blk: Option<&str>,
+    ) -> (String, Vec<String>, Option<String>) {
         // `sym` はモジュール内の関数（`is_module_fn`）なので `fn_sigs` に必ずある。
         let muts = self.fn_sigs[sym].param_mutabilities.clone();
         let tys = self.fn_sigs[sym].param_tys.clone();
         // 仮引数より多い引数は `_impl` の型が合わず clang が落とす（ここの選択は結果に効かない）。
         let callee_mut = |i: usize| muts.get(i).copied().unwrap_or(true);
-        let recv = self.copy_for_let(oh, ot, object, callee_mut(0), true, sym, false);
+        let (recv, recv_copy_blk) = self.copy_for_let_with_block(oh, ot, object, callee_mut(0), true, sym, false, recv_blk);
         let mut out = Vec::new();
         for (i, ((v, vt), a)) in arg_exprs.iter().zip(args).enumerate() {
             // 番地で渡す引数は写さない（`let` の変数・作りたての値。ハンドルは速い道なら 0・3-10 の ⅻ）
@@ -93,7 +97,7 @@ impl<'a> GenCtx<'a> {
             let disjoint = self.disjoint_from_all(a.expr(), &others);
             out.push(self.abi_operand(v, *vt, pty, a.expr(), callee_mut(i + 1), false, sym, disjoint));
         }
-        (recv, out)
+        (recv, out, recv_copy_blk)
     }
 
     /// 引数 1 つを呼ばれる側の内部 ABI（4-1・D-3）に合わせた被演算子（`i64 %x` / `double %y`）にする。
@@ -174,6 +178,10 @@ impl<'a> GenCtx<'a> {
                         ps.push_str(&format!(", ptr {b}"));
                     }
                 }
+                // 塊も受け取る仮引数の塊（3-24 の ⅲ・番地で受け取る仮引数の後）
+                for x in self.arg_blk_tail(sym, &pre.arg_blocks) {
+                    ps.push_str(&format!(", {x}"));
+                }
                 (format!("@{sym}_pre"), ps)
             }
             None => (format!("@{sym}_impl"), params.to_string()),
@@ -188,6 +196,9 @@ impl<'a> GenCtx<'a> {
                     if c.is_some() {
                         ps.push_str(", ptr null");
                     }
+                }
+                for x in self.arg_blk_tail(sym, &[]) {
+                    ps.push_str(&format!(", {x}"));
                 }
             }
             if ps.is_empty() {
@@ -246,7 +257,9 @@ impl<'a> GenCtx<'a> {
                     self.pre_lists.get(sym).map_or(0, Vec::len)
                 } else {
                     0
-                };
+                }
+                // 塊も受け取る仮引数（3-24 の ⅲ）
+                + self.arg_blk_tail(sym, &[]).len();
             for _ in 0..extras {
                 ps.push_str(", ptr null");
             }
@@ -279,8 +292,24 @@ impl<'a> GenCtx<'a> {
     ///
     /// 例: `for b in w.bodies: total += len(b.label())`（速度の調査のベンチの k4）の `label` の呼び出しは `CB_ARENA_SAVE` / `CB_ARENA_COMPACT` を出さない。
     pub(in crate::partial_compiler::llvm_codegen) fn loop_rewinds_calls(&self, sym: &str) -> bool {
-        self.pushing_fns.contains(sym)
-            && !self.typed_mode
+        self.pushing_fns.contains(sym) && self.loop_rewinds_here()
+    }
+
+    /// `let` 仮引数へ渡す値の写し（`copy_for_let`）の後の巻き戻しを、呼ぶ関数によらず囲んでいるループに任せてよいか
+    /// （object_memory_plan.md 3-14 の ⅷ）。この関数が既に積む関数（`pushing_fns`）なら、任せて積む箇所が増えても呼ぶ側の巻き戻しは
+    /// 変わらない。呼び出しの前後の保存点と巻き戻し（2 回）が、写した周の戻り口の `CB_COMPACT_MANY`（1 回）になる。
+    /// ⚠ 自分で巻き戻す本体（`pushing_fns` に無い）は任せない: 積む箇所が増えると、呼ばれるたびに保存点と巻き戻しを払う。
+    /// ⚠ 積む関数を呼ぶ、数を返す呼び出しは任せない（`copy_for_let`）: 任せると呼ばれた側が積んだ値（Python の物など）も周の終わりまで
+    ///   残り、呼んだ直後に捨てる VM と寿命が変わる（`gate/ffi/self_rewind.ar` の「compiled callers see nothing left behind」が見る）。
+    ///
+    /// 例: `while i < n: acc += b.count_after(b)`（`let self` へ `mut` の値を渡す・`gate/ffi/native_let_copy_loop.ar` が読むモジュール）
+    pub(in crate::partial_compiler::llvm_codegen) fn loop_takes_copies(&self) -> bool {
+        self.pushing_fns.contains(&self.cur_fn) && self.loop_rewinds_here()
+    }
+
+    /// いちばん内側のループが周ごとに巻き戻し、ここでコールバックを使える（typed・番地で呼ぶ変種・届かない位置でない）か。
+    fn loop_rewinds_here(&self) -> bool {
+        !self.typed_mode
             && !self.blk_mode
             && !self.terminated
             && self.loop_stack.last().is_some_and(|(_, _, rewinds)| *rewinds)
@@ -321,14 +350,17 @@ impl<'a> GenCtx<'a> {
             })
             .collect();
         let save = self.finish_call_save(outer);
+        // 塊も受け取る仮引数（3-24 の ⅲ）へ渡す塊（自由関数は引数の位置が仮引数の位置）
+        let arg_blocks = self.arg_blk_operands(name, 0, arg_exprs, &ops);
         if let Some(class) = own {
-            return self.call_own(name, &ops.join(", "), save, blocks, class);
+            return self.call_own(name, &ops.join(", "), save, blocks, &arg_blocks, class);
         }
-        let pre = blocks.iter().any(Option::is_some).then(|| PreArgs {
+        let pre = (blocks.iter().any(Option::is_some) || arg_blocks.iter().any(Option::is_some)).then(|| PreArgs {
             self_block: None,
             children: Vec::new(),
             children_from_self: false,
             param_blocks: blocks.to_vec(),
+            arg_blocks,
         });
         self.call_impl(name, &ops.join(", "), ret, save, pre)
     }
@@ -345,6 +377,65 @@ pub(in crate::partial_compiler::llvm_codegen) struct PreArgs {
     pub children_from_self: bool,
     /// 番地で受け取る仮引数（`GenCtx::addr_params`・3-10 の ⅲ）へ渡す番地（仮引数の位置ごと。自由関数は引数の位置。無ければ空を渡す）
     pub param_blocks: Vec<Option<String>>,
+    /// 塊も受け取る仮引数（`GenCtx::arg_blk_params`・3-24 の ⅲ）へ渡す塊（仮引数の位置ごと。無ければ空を渡す・[`GenCtx::arg_blk_operands`]）
+    pub arg_blocks: Vec<Option<String>>,
+}
+
+impl<'a> GenCtx<'a> {
+    /// 塊も受け取る仮引数（[`GenCtx::arg_blk_params`]・object_memory_plan.md 3-24 の ⅲ）へ渡す `_pre` の追加の引数（`ptr ..`・仮引数の
+    /// 位置の順・番地で受け取る仮引数の後に並べる）。`blocks` は仮引数の位置ごとの塊（無い位置は空を渡す）。
+    ///
+    /// 例: `grow(let self, mut other: Box)` で `other` が受け取るなら、`blocks` が `[None, Some("%_r9")]` のとき `["ptr %_r9"]`
+    pub(in crate::partial_compiler::llvm_codegen) fn arg_blk_tail(&self, sym: &str, blocks: &[Option<String>]) -> Vec<String> {
+        let Some(classes) = self.arg_blk_params.get(sym) else { return Vec::new() };
+        classes
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.is_some())
+            .map(|(i, _)| format!("ptr {}", blocks.get(i).cloned().flatten().unwrap_or_else(|| "null".to_string())))
+            .collect()
+    }
+
+    /// 呼ばれる側 `sym` の塊も受け取る仮引数（3-24 の ⅲ）へ渡す塊を、仮引数の位置ごとに作る。`first` は `vals[0]` の仮引数の位置
+    /// （自由関数は 0・メソッドは受け手の次の 1）。`vals[k]` は評価した引数、`ops[k]` はその被演算子（`let` 仮引数へ写したなら写し）。
+    /// 引数がローカル変数を読んだばかりの値（[`GenCtx::fresh_var_of`]）なら、その変数の覚えた塊（無ければここで取って覚える・
+    /// [`GenCtx::emit_block_ptr`]: 表で確かめた、そのハンドルの塊）を渡す。被演算子が写しうる値なら、実行時に同じハンドルだった（写さなかった）
+    /// ときだけ渡す（写しは新しい欄に積むので、ハンドルが同じなら同じインスタンス）。ほかの引数と typed・番地で呼ぶ変種の中では渡さない（空）。
+    ///
+    /// 例: ループの中の `b.grow(b)` は、受け手の塊と同じ `b` の置き場の塊を `other` へ渡す（呼ばれた側は `CB_INST_BLOCK` を呼ばない）
+    pub(in crate::partial_compiler::llvm_codegen) fn arg_blk_operands(
+        &mut self,
+        sym: &str,
+        first: usize,
+        vals: &[(String, Ty)],
+        ops: &[String],
+    ) -> Vec<Option<String>> {
+        let Some(classes) = self.arg_blk_params.get(sym).cloned() else { return Vec::new() };
+        if self.typed_mode || self.blk_mode || self.terminated {
+            return Vec::new();
+        }
+        let mut out = vec![None; classes.len()];
+        for (pos, c) in classes.iter().enumerate() {
+            let Some(class) = c else { continue };
+            let Some(k) = pos.checked_sub(first) else { continue };
+            let (Some((v, vt)), Some(op)) = (vals.get(k), ops.get(k)) else { continue };
+            if *vt != Ty::Handle || self.fresh_var_of(v).is_none() {
+                continue;
+            }
+            let Some(op_h) = op.strip_prefix("i64 ").map(str::to_string) else { continue };
+            let Some(b) = self.emit_block_ptr(class, v) else { continue };
+            out[pos] = Some(if op_h == *v {
+                b
+            } else {
+                let same = self.fresh_reg();
+                self.ec(&format!("{same} = icmp eq i64 {op_h}, {v}"));
+                let p = self.fresh_reg();
+                self.ec(&format!("{p} = select i1 {same}, ptr {b}, ptr null"));
+                p
+            });
+        }
+        out
+    }
 }
 
 impl<'a> GenCtx<'a> {

@@ -255,6 +255,21 @@ pub struct InstanceData {
     descs: *const SlotDesc,
 }
 
+/// 接頭部（[`InstanceData`]）の大きさと欄の位置（バイト）。生成コードが記述だけでインスタンスを作るとき、接頭部をここに合わせて書く
+/// （`partial_compiler::llvm_codegen::heap_ops`・object_memory_plan.md 3-23 の ⅱ）。⚠ 接頭部を変えたら `arc_format::OBJECT_LAYOUT` を上げる。
+pub mod prefix_layout {
+    /// 接頭部の大きさ（確保の並びは [bit の並び（`ext` 語）][接頭部][塊]）。
+    pub const BYTES: usize = std::mem::size_of::<super::InstanceData>();
+    /// 接頭部のクラス（`Option<Rc<ClassValue>>`・空は null）。
+    pub const CLASS: usize = std::mem::offset_of!(super::InstanceData, prefix_class);
+    /// 塊の番地。
+    pub const BLOCK: usize = std::mem::offset_of!(super::InstanceData, block);
+    /// 大きさの語（塊の語の数・欄の数 << 32・bit の並びの語の数 << 48）。
+    pub const SIZES: usize = std::mem::offset_of!(super::InstanceData, sizes);
+    /// 欄の並びの番地（欄が無ければ null）。
+    pub const DESCS: usize = std::mem::offset_of!(super::InstanceData, descs);
+}
+
 /// raw レイアウトを持たないクラスのフィールドの欄の種類（object_memory_plan.md 2-6 の ⅲ）。欄は塊の先頭の語の直後に、クラスの
 /// [`ClassValue::slot_descs`] の並びで置く。初期化したかは語 2（48 番目から先は接頭部の前の bit の並び）、可変かは接頭部の前の bit の
 /// 並び（2-6 の ⅱ）。⚠ 未初期化の欄の中身は 0 のまま（読まない・捨てない）。

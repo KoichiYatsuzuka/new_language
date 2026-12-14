@@ -1,0 +1,15 @@
+# native_str_literals.ar — 文字列のリテラルを置き場・`str` の欄・札つきの欄へ書く（object_memory_plan.md 3-21 の ⅹ・3-22 の ⅴ）
+import test_modules.native_str_literals_module as m
+from ..lib.check import check_eq
+
+mut a = m.Machine("new", None, None, 0)
+check_eq(m.run(a, 10), 3, "busy rounds")
+check_eq([a.state, a.note, a.any, a.count], ["idle", "n9", "lit", 10], "the last round")
+check_eq(m.run(a, 9), 3, "a second run")
+check_eq([a.state, a.note, a.any], ["done", None, 8], "None and an int after literals")
+check_eq(m.grow(3), ["ab0", "ab1", "ab2"], "the literal box is not appended to")
+mut b = m.Machine("b", None, None, 0)
+check_eq(m.append_after(a, b), ["xy", "x"], "appending to one field")
+check_eq(m.rebind(5), "even", "rebinding a local")
+check_eq(m.rebind(0), "start", "no rounds")
+

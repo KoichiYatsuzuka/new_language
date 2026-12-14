@@ -1,0 +1,46 @@
+# native_list_alloc_module.ar — native_list_alloc.ar のコンパイル済みの側（object_memory_plan.md 3-23 の ⅴ）
+#
+# 数の並びの `list`（`list[int]` / `list[float]`）を、生成コードが exe の確保の関数で作る（`@_ar_list_new`）: 札つきの欄へ書く数だけの
+# リテラル（`b.u = [i, i * 2]`）と、番地で持つ数の `list` のローカル（`mut xs: list[float] = [1.0, 2.0]`）。容量を超える追加は exe が
+# 領域を取り直し、欄を書き直すと前の `list` は生成コードが放す（`@_ar_list_drop`）。作った `list` を本体へ返し、本体が放す形も試す。
+
+class Box:
+    mut a: Any
+    mut u: Union[list[int], None]
+    mut f: Union[list[float], None]
+
+fn refill(let n: int) -> Box:
+    mut b = Box(None, None, None)
+    for i in range(n):
+        b.a = [i, i + 1, i + 2]
+        b.u = [i, i * 2]
+        b.f = [float(i), float(i) * 0.5]
+    return b
+
+fn empty_u() -> Box:
+    mut b = Box(None, None, None)
+    b.u = []
+    return b
+
+fn grow(let n: int) -> float:
+    mut xs: list[float] = [1.0, 2.0]
+    for i in range(n):
+        xs.append(float(i))
+    mut s = 0.0
+    for e in xs:
+        s += e
+    return s + float(len(xs))
+
+fn grow_int(let n: int) -> list[int]:
+    mut ys: list[int] = [7, 8, 9, 10, 11]
+    for i in range(n):
+        ys.append(i)
+    return ys
+
+fn churn(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        mut zs: list[int] = [i, i + 1]
+        zs.append(i + 2)
+        total += len(zs) + zs[2]
+    return total

@@ -1,0 +1,27 @@
+# native_recv_block.ar — VM からコンパイル済みのメソッドを呼ぶとき受け手の塊の番地も渡す（object_memory_plan.md 3-24 の ⅰ）
+import test_modules.native_recv_block_module as m
+from ..lib.check import check_eq
+
+mut c = m.Counter(1, "c")
+mut got = 0
+for i in range(500):
+    got = c.bump(2)
+check_eq([got, c.n, c.total], [1001, 1001, 500.0], "mut self methods called from the VM")
+check_eq(c.label(), "c:1001", "a let self method returning a str")
+check_eq(c.half(), 500.0, "a let self method returning a float")
+let frozen = m.Counter(7, "f")
+check_eq(frozen.label(), "f:7", "a let receiver")
+mut d = m.Counter(5, "d")
+check_eq(d.grow_from(d), 10, "the receiver also passed as a let argument")
+check_eq(d.grow_from(c), 1011, "another instance as the argument")
+mut made: list[m.Counter] = []
+for i in range(300):
+    made.append(m.Counter(i, "k" + str(i)))
+mut acc = 0
+for k in made:
+    acc += k.n
+check_eq(acc, 299 * 300 // 2, "constructions with a compiled __init__")
+check_eq(made[299].label(), "k299:299", "a constructed instance read back")
+mut p = m.Pair(m.Counter(1, "a"), m.Counter(2, "b"))
+p.swap_counts()
+check_eq([p.a.n, p.b.n], [2, 1], "a method writing its children")

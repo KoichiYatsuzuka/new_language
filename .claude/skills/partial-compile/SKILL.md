@@ -789,6 +789,28 @@ Fused headers honour the mark too (3-14 ⅵ): `new_loop_fuse_slot` also allocate
 `gen_loop_body` uses as the loop's dirty mark; the run-reading headers (`emit_for_next`'s run branch, `emit_run_next`) call
 `emit_fused_rewind`, which compacts only when the slot holds a save point **and** the mark is set. The one-by-one
 `CB_ITER_NEXT_AT` header still passes the save point (fetch and rewind are one callback).
+Lazy loop save points (3-14 ⅶ): callers whose header never pushes (`while` whose condition pushed nothing, `range`, number/`str`
+runs, `enumerate` over numbers, flat `fixed_list`, char loops) set `loop_lazy`; the loop's `LoopMark` then carries a slot (the fuse
+slot, or `%_lsN`) that is set to −1 on entry instead of calling `CB_ARENA_SAVE`. Push sites fill the enclosing lazy slots outer→inner
+with `@_ar_lazy_save` (`loop_lazy_saves`, from `mark_loops_dirty` / `note_own_call_before`), and any other `CB_ARENA_SAVE` in the
+body writes into slots still at −1 (`loop_note_save`); the latch / fused header read the slot. Handle `for` loops (the one-by-one
+`CB_ITER_NEXT_AT` path pushes the element) and `while` loops whose condition pushes keep the eager entry save.
+Mark lines carry a tag ` ; lmN` (`LoopMark::tag`); a loop that ends up not rewinding (its body added no push site — e.g. only copies,
+whose push count `call_copy_cb` restores) has `gen_loop_body` strip its tagged lines, so no `@_ar_lazy_save` reads a slot that was
+never reset to −1.
+Let copies in pushing functions (3-14 ⅷ): when the current function is already in `pushing_fns` and the innermost loop rewinds
+(`loop_takes_copies`), `copy_for_let` picks `CallSave::Loop` for a callee that does **not** push (any return type): the copy is
+counted as a push but `call_copy_cb` sets `unmarked_push` (so `call_cb` uses `note_own_call_before`) and then ors `copied != h`
+into the loop marks (`note_pushed_if`) — rounds that only borrowed are not rewound. A pushing callee returning `int` / `float`
+keeps its save/rewind: deferring would keep what the callee pushed (Python objects too) alive to the end of the round, unlike the VM
+(`gate/ffi/self_rewind.ar`). `save_before_call` passes `CallSave::Loop` through with a `note_push` (the `_fast` path).
+`set[int]` adds (3-14 ⅸ): `emit_fast_method` sends `s.add(<int>)` on a receiver typed `set[int]` to field 162 `set_add_num(set_h, n)`
+(void; the number is not boxed and nothing is pushed, so a loop that only adds needs no per-round rewind). It adds through the same
+`method_fast_borrowed` as the VM; a receiver that is not a `set` falls back to the call by name. Other element types keep
+`CB_CALL_METHOD_FAST`. Text adds (3-14 ⅹ): `gen_call` first tries `gen_push_text` — `s.add(e)` / `xs.append(e)` on a **local name**
+typed `set[str]` / `list[str]` whose argument is slot-friendly (concatenation, numeric `str(..)`, a `str`-returning call; not a literal)
+writes `e` into a temporary `str` slot `%_ptN` (`emit_str_into`, i.e. `STR_CONCAT_INTO`) and calls field 163 `push_text(h, slot, kind)`,
+which moves the text out of the slot (leaving it empty) into the set / list. Field `list`s keep their own path.
 
 **Calls inside a rewinding loop (object_memory_plan.md 3-1 ⅴ ③).** `loop_stack` entries carry a third field: whether the
 loop rewinds every round (`pre_pos` reachable, not a typed variant). In such a loop body, a direct call (`call_impl`) to a
@@ -871,6 +893,27 @@ through `select i1 (icmp eq i64 %passed, %orig), ptr %blk, ptr null` (3-1 ⅴ �
 handle, so an equal handle means the read-only path passed the same instance. ⚠ Before ④ such calls always passed null
 and the callee refetched the block (`CB_INST_BLOCK`), twice per round in k4. Children are still passed only for
 `self.m(..)` of a `mut self` method (`PreArgs::children_from_self`).
+Such a method also exports `@X_tlb(ptr %args, i32 %_n, ptr %bps)` (3-24 ⅰ, `GenCtx::tlb_wrapper`): the `_tl` argument
+loads, then `%bps` goes to `_pre` as the receiver block when it is non-null and its class word (`block::CLASS_OFFSET`)
+equals the entry's own cell; otherwise `CB_INST_BLOCK` takes the block from the receiver handle and fills that cell.
+The exe registers `_tlb` beside `_tl` (`NativeMethod::tlb`, looked up when the `.arc` is loaded; old `.arc` files lack it)
+and `call_native_entry` uses it with `recv_block` (the receiver's block when nobody holds a write borrow, else null) for
+methods called by the VM (`call_native_method_at`, constructions with a compiled `__init__` included) and by
+`call_method_common` (the copy's block when a `let self` receiver is copied).
+A compiled caller that copies a `let self` receiver hands the copy's block too (3-24 ⅱ, `copy_for_let_with_block`): the
+receiver block is taken before the copy, and when the site's `BORROW_OR_COPY` cell already says "copy" (2) and that block is
+non-null, the receiver is copied by address (runtime entry 30 `CB_COPY_LET_SELF` = `deep_copy_value`, the same copy as
+`ar_deep_copy`), moved into the arena (`CB_OBJ_GIVE_HANDLE`; the call's rewind drops it as before) and the copy's block goes
+to `_pre` — the passed block is a three-way `phi` (no copy / copied by address / the old callback with its `select`). A copy
+has the original's class, so it needs no check. ⚠ Before ⅱ the callee refetched the copy's block (`CB_INST_BLOCK`).
+Instance arguments other than the receiver pass their blocks too (3-24 ⅲ, `GenCtx::arg_blk_params`): a parameter whose class
+has a direct table, that is not `self` and not an address parameter (`addr_params`), and whose var block slot (`%_ip_x`) the
+body created in the previous generation round (`arg_blk_found`, recorded by `arg_block_slots`; `$len` variants excluded) adds
+`ptr %_bpb{i}` after the `%_bpa` parameters of `_pre`. The callee starts the slot with it at `PRE_BLOCKS_MARK` (null while an
+error is pending; an entry pre-read uses it through `emit_passed_block`); `_impl`, `_tlb`, `_own` / `_str` callers without
+blocks pass null (`arg_blk_tail`). Callers (`arg_blk_operands`) pass the argument variable's slot block (`emit_block_ptr`)
+when the argument is a fresh local variable read, through the same `select` as the receiver when a `let` parameter may
+receive a copy. The handle is still passed. ⚠ Before ⅲ the callee fetched it (e.g. `mut other: Box` once per call).
 
 **Inline method guard (3-1 ⅱ).** A guarded call (`emit_method_guard`) to such a method on a fresh local variable first
 loads the variable's block and compares word 1 (the class descriptor address) with the guard cell (`CB_METHOD_GUARD`
@@ -1024,6 +1067,108 @@ body uses `x` only in the string-view forms (`len(x)`, literal comparisons, `int
 returns the run of box addresses; each round copies the next address into a borrowed slot registered in `str_slots` (`emit_str_elem_loop`),
 so the `str`-local paths read it. A `raise e` / `return e` that runs at most once per loop entry (not inside a `try` in the body) may read
 `x` as a value through the safety net (field 151); this exemption also applies to character loops. A non-`str` element is a `TypeError`.
+
+**The private-members flag lives in the runtime table (3-21 ⅵ).** `enter_callee_ctx` reads `value::RESTRICTED_MEMBERS` (are there classes with
+private / protected members?) through `ArRuntime::restricted_members` (runtime entry 22, `CB_RESTRICTED_MEMBERS = RT_BASE + 22`, `load_cb_data`)
+before switching the class context of a direct call to another class's method. Field 129 of `ArCallbacks` still holds the same address for
+`.arc` files built before (to be compacted in object_memory_plan.md 4-3).
+
+**`len(x)` calls a compiled `__len__` directly (3-21 ⅶ, `expr/len_of.rs` `gen_dunder_len`).** When `receiver_class(x)` is a class of this
+module whose `__len__` is a direct callee taking `let self` and returning `int`, `len(x)` calls it like `x.__len__()` (receiver block
+passed; a receiver typed only by annotation goes through `emit_method_guard` and falls back to `CB_LEN`). A `mut self` `__len__` keeps
+`CB_LEN`. The builtin `len` only calls `__len__` and checks for `int` (`Interpreter::len_of`), so the value is the same.
+
+**Numbers written into tagged fields by address (3-21 ⅷ, `context.rs` `tagged_write_slot` / `emit_tagged_write`).** `obj.f = v` where `f`
+is a `mut` tagged slot (`SlotKind::Val`: `Any`, a Union …) of a slot class and `v` is an `int` / `float` / bool / `None` that the declared
+type accepts: after the checks of `emit_direct_write` (block, initialized, not frozen, not borrowed) the code reads the old two words,
+writes the tag (`value::tagged_tag`) and the body, and drops an old pointer / boxed value through runtime entry 23 `DROP_TAGGED(tag,
+body)` (`value::drop_tagged_parts`) after the new value is in place. Values are stored as they are (`store_field` does not promote).
+
+**Fresh objects moved into tagged fields (3-21 ⅸ, `tagged_stores.rs` `gen_tagged_obj_store`).** `obj.f = C(..)` (a construction with
+positional arguments only, or a call in `owned_ret_fns`; `C` a slot or raw-layout class without `__copy__`) and `obj.f = <concatenation>`,
+where `f` is a `mut` tagged slot whose declared type accepts exactly that type (`tagged_slot_accepting`: `Any`, or a Union containing it).
+The value is built off the arena first (`owned_build_for` / a temporary `str` slot filled by `CB_STR_CONCAT_INTO(_H)`), then the receiver
+is read (address-held `mut` local, address-received `mut` parameter, or any other name through `emit_block_ptr`). `emit_child_move_paths`
+with `MoveInto::Tagged(tag)` checks the block like the child-field move (initialized, not frozen, no borrow, **not shared**:
+`emit_unshared_free`) and `emit_tagged_swap` writes tag + address and drops the old value via `DROP_TAGGED`. The slow path gives the value
+to the arena and uses `CB_ASSIGN_ATTR_FRESH`. The `str`-field path of 3-21 ⅲ uses the same shared check since ⅸ (a shared parent must
+mark the stored value, which only the old path does).
+
+**String literals written by address (3-21 ⅹ, `str_locals.rs` `emit_str_lit_into`).** A literal bound to an address-held `str` local
+(`mut s = "idle"`, `s = ".."`), stored into a `str` field (`str_fields.rs` `gen_str_field_lit`, same checks as 3-21 ⅲ) or into a tagged
+field (`tagged_stores.rs`, through a temporary slot) calls `@_ar_str_lit_into(slot, cell, bytes, len, pending_flag)` (`heap_ops.rs`,
+3-22 ⅴ): unless an error is pending it allocates an exact box with `@_rt_malloc`, copies the bytes, stores it into the slot and releases
+the old value (`@_ar_text_release`). A box is made per write (the generated code's reference counts cannot cross threads; a string's
+identity is not observable, `id()` hashes the contents). With a null allocator (debug / `obj_census`) or a failed allocation it calls
+runtime entry 24 `STR_LIT_INTO(slot, cell, bytes, len)`, which keeps one box per call site and thread (`STR_LITS`, indexed by
+`site_index(cell)`). Slow paths keep `CB_MAKE_STR_IC`.
+
+**Constructions write tagged slots by address (3-21 ⅺ, `expr/calls.rs` `emit_slot_construct`).** A constructor argument bound for a
+tagged field (`Any` / `Union[..]`, `SlotKind::Val`) whose declared type accepts the value's own type (`tagged_field_accepts`; `mut` not
+required, construction also fills `let` fields) is written in generated code instead of going to `CB_INIT_SLOTS(_AT)`: numbers, bools
+and `None` as tag + body word (`emit_tagged_scalar_body`, shared with 3-21 ⅷ; a `Ty::Bool` value is an `i1`), a `str` built into a
+temporary slot as tag `STR` + box pointer, a freshly built child as tag `INST` + block pointer (`mark_owned_children` builds such
+children without the arena). Literal arguments for `str` fields and str-accepting tagged fields go through `STR_LIT_INTO`
+(`str_construct_arg`).
+
+**Container literals into tagged slots (3-21 ⅻ, `tagged_stores.rs` `gen_tagged_container_store`).** `obj.f = [..]` / `(..)` / `{..}` whose
+parts are numbers, bools, `None` or `str` literals, into a tagged field accepting the literal's type (`Any`; else the type built from
+the parts by `container_literal_ty`, inside a Union or equal to the field's own type such as `tuple[int, str]`): parts are evaluated
+first, then, if the parent slot is writable (`emit_slot_writable_branch`, the 3-10 ⅸ conditions), `str` literals go into temporary
+slots through `STR_LIT_INTO` and runtime entry 25 `TAGGED_OF(out, kind, parts, n, elem)` builds the container (same packing as
+`ar_make_seq_of` / `ar_make_dict_of`) into a 2-word temporary that generated code swaps into the field (`DROP_TAGGED` for the old
+value). Otherwise the evaluated parts build a handle container (`make_seq` / `make_dict`) for the old store.
+
+**Concatenations translated to machine code (3-22 ⅰ, D-24, `text_ops.rs`).** A concatenation into a `str` slot or field whose parts have no
+handle (constants, `int`, `str` slots/fields; `GenCtx::call_concat_into`) calls the module's own `@_ar_concat_into(slot, parts, n)` instead
+of runtime entry 9: it counts the lengths (`@_ar_int_len`), grows the box in place when the first part is the slot itself, its reference
+count is 1, no task is live and the spare capacity is enough, and otherwise writes a new box from runtime entry 26
+`TEXT_ALLOC(capacity)` (spare room by `roomy_capacity` when the first part is a `str`, exact otherwise; a zero-length addition shares the
+head box) and releases the old value (`OBJ_RC_SLOW` for the last reference). Pending errors, `float` / handle parts, empty boxes and
+capacities over 4 GiB fall back to runtime entry 9 `STR_CONCAT_INTO`. Boxes are made and freed by `@_ar_text_new` / `@_ar_text_drop`
+(3-23 ⅰ, below).
+
+**Boxes allocated with the exe's mimalloc directly (3-23 ⅰ, D-25, `text_ops.rs`).** Runtime entries 27 / 28 hold the exe's `mi_malloc` /
+`mi_free` (`alloc::OBJ_ALLOC_FNS`; null in debug and `obj_census` builds, where `POISON_ON` needs the Rust path). `ar_init_runtime` copies
+them into `@_rt_malloc` / `@_rt_free`. `@_ar_text_new(cap)` calls `@_rt_malloc` and writes the head (refs 1, used 0, capacity), falling back
+to entry 26 `TEXT_ALLOC` when the pointer is null or the allocation fails. Releasing a `str` box on the slow path of `GenCtx::emit_rc` (and in
+`@_ar_concat_into`) calls `@_ar_text_drop(box)`: a word of exactly 1 (last reference, not shared) is freed with `@_rt_free`, anything else
+goes to entry 5 `OBJ_RC_SLOW`. The exe's boxes come from the same `mi_malloc` (`alloc.rs`), so either side may free the other's boxes.
+⚠ The process heap (`HeapAlloc`, the first form of option 2) was measured and dropped: compiled k5 took 2.1× as long.
+Instances made from a descriptor (3-23 ⅱ, `heap_ops.rs`, `GenCtx::call_inst_new`) call `@_ar_inst_new(desc, checked, mut_bits, words,
+slots, ext, flags, descs)` instead of runtime entry 15: when the site's checked cell holds the descriptor and no error is pending, it takes
+[ext words][prefix][block] from `@_rt_malloc` and writes what `InstanceData::new_from_desc` writes (prefix offsets from
+`value::prefix_layout`); a null allocator or failed allocation goes to entry 15, a miss returns null (the caller falls back to field 143).
+Releasing an instance on the slow path of `GenCtx::emit_rc` (3-23 ⅲ) calls `@_ar_inst_drop(block)`: when the word is exactly 1, `@_rt_free`
+is set, the prefix class is null (made from a descriptor) and every initialized slot is a number, `str`, instance, or a tagged slot holding a
+number / `None` / `str` / instance, it releases the children in declaration order (`@_ar_text_release` / `@_ar_inst_release`, recursing)
+and frees [ext words][prefix][block] with `@_rt_free`; anything else (a prefix class, shared) goes to entry 5 untouched (list / dict
+slots and boxed tags are handled since 3-23 ⅳ, below).
+The old value of a tagged slot (every `DROP_TAGGED` site, 3-22 ⅳ) is released by `@_ar_tagged_drop(tag, body)`
+(`GenCtx::emit_drop_tagged`): a `str` tag goes to `@_ar_text_release`, an instance tag to `@_ar_inst_release`, other tags (list / dict /
+boxed) to entry 23.
+Lists (3-23 ⅳ): the slow path of `GenCtx::emit_rc` for a list calls `@_ar_list_drop(block)`, which frees the element buffer (when the
+capacity is not 0) and the block with `@_rt_free` when the word is exactly 1 and the element tag is `LIST_TAG_F64` / `LIST_TAG_I64`;
+object elements, shared lists and a null `@_rt_free` go to entry OBJ_RC_SLOW. `@_ar_list_release` / `@_ar_dict_release` (fast decrement,
+else `@_ar_list_drop` / OBJ_RC_SLOW) release list / dict children in `@_ar_inst_drop` (list / dict slots, tagged slots holding a list /
+dict; a boxed tag goes to entry 23) and in `@_ar_tagged_drop`.
+Number lists are allocated in IR too (3-23 ⅴ): `GenCtx::call_list_new` emits `@_ar_list_new(tag, cap, pf)` for `list[float]` /
+`list[int]` (other element kinds call entry 6 `CB_ALLOC_LIST` directly). Unless an error is pending it takes the block
+(`list_block::SIZE`) and, for a non-zero capacity, the buffer (cap × 8) from `@_rt_malloc`, and writes word 1, the list descriptor
+(`@_rt_list_desc`, which `ar_init_runtime` gets once from runtime entry 29 `list_desc`), the element tag, the buffer, length 0 and the
+capacity — what `SharedColl::from_data` + `NumVec::with_capacity` write, so the exe may free or grow it. A null allocator or a failed
+allocation goes to entry 6. Callers: the address-held number list local (`gen_addr_list_decl`) and a number-only `list` literal stored into
+a tagged field (`gen_tagged_container_store` → `emit_num_list_into`, which writes the elements and the length itself; other containers keep
+`CB_TAGGED_OF`).
+
+**Runtime data fields copied at load (3-22 ⅱ, `RT_DATA_GLOBALS`).** `ar_init_runtime` copies the addresses in runtime entries 13
+(live tasks), 14 (`__copy__` flag) and 22 (private/protected flag) into module globals `@_rt_live_tasks` / `@_rt_copy_hooks` /
+`@_rt_restricted`; `GenCtx::load_cb_data` reads through them, so bodies never index the table for data.
+
+**`int(<str>)` in machine code (3-22 ⅲ, `text_ops.rs` `@_ar_int_of_text`).** `int(s)` on a text view (`str_views.rs`,
+`GenCtx::call_int_of_text`) trims ASCII whitespace, reads an optional sign and decimal digits into an `i64` (counting on the negative
+side, overflow-checked), and falls back to runtime entry 11 `INT_OF_TEXT` — which builds the `ValueError` — for anything else
+(empty, other characters, overflow, a non-ASCII byte at a trimmed edge, which Rust's `trim` may remove).
 
 **Constructions appended by address (3-10 ⅴ, `expr/methods.rs`).** `xs.append(C(..))` / `x.f.append(C(..))` / `xs.append(f(..))` where the
 receiver's static type is `list[C]` (`NamedInstance` equal to the constructed class, `C` not in `copy_hook_classes`; `f` in `owned_ret_fns`

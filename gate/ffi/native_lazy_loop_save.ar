@@ -1,0 +1,11 @@
+# native_lazy_loop_save.ar — 見出しが積まないループは、保存点を遅らせて取る（object_memory_plan.md 3-14 の ⅶ）
+import test_modules.native_lazy_loop_save_module as m
+from ..lib.check import check_eq
+
+check_eq(m.last_text(10), "v8", "a str kept across rounds")
+check_eq(m.last_text(2), "none", "no round pushes")
+check_eq(m.last_text(3000), "v2999", "many rounds")
+check_eq(m.nested_texts(30), 1045, "nested loops")
+check_eq(m.escapes(9), 114, "an exception path and continue")
+check_eq(m.grow_rows(10), [[0], [4], [8]], "lists made on some rounds")
+check_eq(m.late_texts([1, 2, 3, 6, 4, 10, 7]), "6107", "a number loop pushing late")

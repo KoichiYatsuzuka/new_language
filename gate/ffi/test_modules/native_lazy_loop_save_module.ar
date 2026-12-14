@@ -1,0 +1,53 @@
+# native_lazy_loop_save_module.ar — 見出しが積まないループは、保存点を本体の積む箇所の前で遅らせて取る（object_memory_plan.md 3-14 の ⅶ）
+# どのループも、初めの周では積まず、ある周から積む。周をまたいで持つハンドル・入れ子・例外の道の保存点・`continue` を通す
+
+# 周をまたいで持つ文字列（戻り口で残す値・`CB_COMPACT_MANY`）
+fn last_text(let n: int) -> str:
+    mut keep = "none"
+    mut i = 0
+    while i < n:
+        if i % 3 == 2:
+            keep = "v" + str(i)
+        i += 1
+    return keep
+
+# 入れ子: 外のループは初めの周で積まず、内のループが積む
+fn nested_texts(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        for j in range(i):
+            if j % 2 == 1:
+                total += len(str(i * 100 + j))
+            else:
+                total += 1
+    return total
+
+# 例外の道の保存点が置き場を埋め、`continue` で戻り口へ
+fn escapes(let n: int) -> int:
+    mut acc = 0
+    for i in range(n):
+        try:
+            acc += 10 // (i % 4)
+        except ZeroDivisionError as e:
+            acc += len(str(e))
+            continue
+        acc += 1
+    return acc
+
+# 周の途中で作る `list` を周をまたいで持つ
+fn grow_rows(let n: int) -> list[list[int]]:
+    mut rows: list[list[int]] = []
+    mut cur: list[int] = []
+    for i in range(n):
+        if i % 4 == 0:
+            cur = [i]
+            rows.append(cur)
+    return rows
+
+# 数の並びを回り、遅れて積み始める
+fn late_texts(let xs: list[int]) -> str:
+    mut out = ""
+    for v in xs:
+        if v > 5:
+            out = out + str(v)
+    return out

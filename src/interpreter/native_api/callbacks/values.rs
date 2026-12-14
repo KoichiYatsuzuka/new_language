@@ -712,6 +712,13 @@ pub(super) extern "C" fn ar_str_concat_into(slot: *mut u8, parts: *const ArTextP
     drop(unsafe { std::ptr::replace(slot.cast::<StrSlot>(), Some(text)) });
 }
 
+/// 実行時の欄 26（object_memory_plan.md 3-22 の ⅰ）: 中身が `capacity` バイト入る空の `str` の箱の頭の番地（[`SharedText::alloc_box`]）。
+/// 生成コードの連結（`@_ar_concat_into`）が中身と書いた長さを書き、置き場へ置く。⚠ 4 GiB 以上はパニックする（生成コードは呼ぶ前に
+/// 確かめ、超えるならこの表の連結 `ar_str_concat_into` に任せる）。
+pub(super) extern "C" fn ar_text_alloc(capacity: i64) -> *mut u8 {
+    SharedText::alloc_box(capacity.max(0) as usize)
+}
+
 /// field 151（object_memory_plan.md 3-13 の ⅰ）: 生成コードの `str` の置き場 `slot` の値をアリーナへ積んだハンドル（参照の数を足した写し）。
 /// 誤りが積まれていれば（置き場が空のこともある）`None` のハンドル。
 pub(super) extern "C" fn ar_str_slot_handle(slot: *const u8) -> i64 {
@@ -742,6 +749,93 @@ pub(super) extern "C" fn ar_int_of_text(ptr: *const u8, len: i64) -> i64 {
             0
         }
     }
+}
+
+thread_local! {
+    /// [`ar_str_lit_into`] の、箇所ごとの文字列のリテラルの箱（位置は [`site_index`]・スレッドごと: `SharedText` の参照の数はスレッドを
+    /// またげない）。スレッドが終わると捨てる（`obj_census` の数はスレッドの後に出すので、残らない）。
+    static STR_LITS: std::cell::RefCell<Vec<Option<SharedText>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// 実行時の表の欄 24（object_memory_plan.md 3-21 の ⅹ）: 文字列のリテラル（UTF-8 のバイトの番地 `ptr`・長さ `len`）を、生成コードの `str` の
+/// 置き場 `slot` へ書く（前の値は手放す）。箱は呼び出し箇所 `cell` ごとにスレッドで 1 つだけ作り、以後は参照の数を足して置く（VM の定数表・
+/// field 72 `make_str_ic` と同じく使い回す。アリーナにもインタープリターの状態にも触らない）。誤りが積まれていれば何もしない（置き場は
+/// そのまま・field 149 と同じ）。
+pub(super) extern "C" fn ar_str_lit_into(slot: *mut u8, cell: *mut u64, ptr: *const u8, len: i32) {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return;
+    }
+    let idx = site_index(cell);
+    let text = STR_LITS.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.len() <= idx {
+            t.resize(idx + 1, None);
+        }
+        t[idx]
+            .get_or_insert_with(|| {
+                // SAFETY: 生成コードはリテラルの中身（コンパイラーの `str` のバイト・UTF-8）の定数と長さを渡す
+                let s = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len.max(0) as usize)) };
+                SharedText::from(s)
+            })
+            .clone()
+    });
+    // SAFETY: 生成コードの `str` の置き場（8 バイト・8 バイト境界）。古い値を捨てる
+    drop(unsafe { std::ptr::replace(slot.cast::<StrSlot>(), Some(text)) });
+}
+
+/// 実行時の表の欄 25（object_memory_plan.md 3-21 の ⅻ）: 部分の並び `parts`（`n` 個）から `list`（`kind` 0・並びの種類 `elem`）・タプル（1）・
+/// `dict`（2・キーと値が交互・値の並びの種類 `elem`）を作り、札つきの 2 語 `out` へ置く（`out` が参照を持つ）。部分の種類は 1 = `int`・
+/// 2 = `float`（ビット）・3 = `bool`（0 / 1）・4 = `None`・5 = `str` の置き場の番地（箱を取り出して置き場を空にする）。作った値はハンドルの値と同じ
+/// （`ar_make_seq_of` / `ar_make_dict_of` と同じ並びの種類で詰める）。アリーナにもインタープリターの状態にも触らない。誤りが積まれていれば
+/// 何も置かずに 0（受け取った箱は捨てる）、置いたら 1。
+pub(super) extern "C" fn ar_tagged_of(out: *mut u64, kind: i32, parts: *const ArArg, n: i32, elem: i32) -> i32 {
+    // SAFETY: 生成コードが並べた `n` 個。
+    let parts = if n <= 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(parts, n as usize) } };
+    let value_of = |p: &ArArg| match p.kind {
+        1 => Some(Value::Int(p.a)),
+        2 => Some(Value::Float(f64::from_bits(p.a as u64))),
+        3 => Some(Value::Bool(p.a != 0)),
+        4 => Some(Value::None),
+        // SAFETY: 生成コードの `str` の置き場（8 バイト・8 バイト境界）。箱を取り出して置き場を空にする（参照はここへ移る）
+        5 => unsafe { std::ptr::replace(p.a as *mut StrSlot, None) }.map(Value::Str),
+        k => unreachable!("tagged_of: unknown part kind {k}"),
+    };
+    // 先に全部の部分を取り出す（途中で戻っても置き場に箱を残さない）
+    let items: Vec<Option<Value>> = parts.iter().map(value_of).collect();
+    if with_state(|s| s.borrow().error.is_some()) || items.iter().any(Option::is_none) {
+        // 誤りが積まれている（置き場が空なのも誤りが積まれて書かれなかったとき）: 取り出した箱は `items` と一緒に捨てる
+        return 0;
+    }
+    let items: Vec<Value> = items.into_iter().flatten().collect();
+    let elem = u8::try_from(elem).map_or(crate::ast::ListElemKind::Val, crate::ast::ListElemKind::from_u8);
+    let v = match kind {
+        0 => Value::List(crate::interpreter::ListRef::from_data(crate::interpreter::ListData::packed(items, elem))),
+        1 => Value::Tuple(crate::interpreter::ShRc::new(TupleData::new(items))),
+        2 => {
+            let mut dict = DictData::new("Any".to_string(), "Any".to_string());
+            let mut it = items.into_iter();
+            while let (Some(k), Some(v)) = (it.next(), it.next()) {
+                // ⚠ `extern "C"` で `Result` を返せないので、誤りは積む（`ar_make_dict_of` と同じ・黙って捨てない）
+                if let Err(e) = crate::interpreter::Interpreter::dict_set_pure(&mut dict, k, v) {
+                    with_state(|s| {
+                        let mut st = s.borrow_mut();
+                        if st.error.is_none() {
+                            st.error.set(e);
+                        }
+                    });
+                    return 0;
+                }
+            }
+            if elem != crate::ast::ListElemKind::Val {
+                dict.pack_values(elem);
+            }
+            Value::Dict(crate::interpreter::DictRef::new(dict))
+        }
+        k => unreachable!("tagged_of: unknown container kind {k}"),
+    };
+    // SAFETY: 生成コードの 2 語の一時の置き場（8 バイト境界・空）
+    unsafe { crate::interpreter::value::write_tagged(out, v) };
+    1
 }
 
 /// field 153（object_memory_plan.md 3-13 の ⅱ）: ハンドル `h` の文字列を、参照の数を足さずに生成コードの `str` の置き場 `slot` へ写す（借りた値・
@@ -860,6 +954,36 @@ pub(super) extern "C" fn ar_str_slot_give(slot: *mut u8) -> i64 {
     match v {
         Some(t) => with_state(|s| s.borrow_mut().push_value(Value::Str(t))),
         None => TL_NONE,
+    }
+}
+
+/// field 163（object_memory_plan.md 3-14 の ⅹ）: 生成コードの一時の `str` の置き場 `slot`（連結などを `STR_CONCAT_INTO` が書いた）から
+/// 文字列を取り出し（置き場は空になる）、`kind` 0 なら `set` へ足し（`s.add(t)`）、1 なら `list` の末尾へ足す（`xs.append(t)`）。
+/// 文字列はアリーナに積まない（今までは連結の結果をハンドルにし、足すだけのループが周ごとに巻き戻していた）。足し方は VM の
+/// `s.add(v)` の速い道・`list` の `try_push` と同じで、文字列は写さない（同じ値）。決まらなければ（受け手の種類が違う・並びに入らない）
+/// 文字列を積んで名前の呼び出しへ。置き場が空（連結の前に誤りが積まれていた）か誤りが積まれていれば何もしない（取り出した値は捨てる）。
+pub(super) extern "C" fn ar_push_text(obj_h: i64, slot: *mut u8, kind: i32) {
+    use crate::interpreter::FastMethod;
+    // SAFETY: 生成コードの `str` の置き場。値を取り出して置き場を空にする（以後は誰も手放さない）
+    let Some(t) = (unsafe { std::ptr::replace(slot.cast::<StrSlot>(), None) }) else { return };
+    let v = Value::Str(t);
+    let rest = with_state(|s| {
+        let st = s.borrow();
+        if st.error.is_some() {
+            return None;
+        }
+        match (kind, st.arena.get(obj_h as usize)) {
+            (0, Some(set @ Value::Set(_))) => {
+                if crate::interpreter::method_fast_borrowed(FastMethod::Add, set, &[&v]).is_some() { None } else { Some(v) }
+            }
+            (1, Some(Value::List(rc))) => rc.borrow_mut().try_push(v).err(),
+            _ => Some(v),
+        }
+    });
+    if let Some(v) = rest {
+        let h = push_handle(v);
+        let name = if kind == 0 { "add" } else { "append" };
+        super::calls::call_method_common(obj_h, name, &h, 1, Some(u32::MAX), None, 0);
     }
 }
 

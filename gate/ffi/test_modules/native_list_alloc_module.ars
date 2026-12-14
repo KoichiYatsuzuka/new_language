@@ -1,0 +1,22 @@
+class Box:
+    mut a: Any
+    mut u: Union[list[int],None]
+    mut f: Union[list[float],None]
+    fn __init__(mut self, a: Any, u: Union[list[int],None], f: Union[list[float],None]) -> None:
+        ...
+
+
+fn refill(n: int) -> Box:
+    ...
+
+fn empty_u() -> Box:
+    ...
+
+fn grow(n: int) -> float:
+    ...
+
+fn grow_int(n: int) -> list[int]:
+    ...
+
+fn churn(n: int) -> int:
+    ...

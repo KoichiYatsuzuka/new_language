@@ -54,12 +54,24 @@ impl<'a> GenCtx<'a> {
         let orig_oh = oh;
         // 番地で受け取る仮引数へ渡す番地（3-10 の ⅻ・引数の位置ごと）
         let arg_blocks = self.method_arg_blocks.take().unwrap_or_default();
-        let (oh, explicit) = self.method_call_operands(sym, object, oh, ot, args, arg_exprs, &arg_blocks);
+        let plain = !self.typed_mode && !self.blk_mode;
+        // 受け手の塊（3-1 の ⅱ）: ガードの道が確かめた塊があればそれ、受け手がローカル変数なら覚えた塊（無ければここで取る）、ほかは空。
+        // `let self` の写しより前に取る（写しを番地で作るのに使う・3-24 の ⅱ）
+        let recv_blk = (plain && self.self_block_fns.contains(sym) && ot == Ty::Handle)
+            .then(|| match recv_block {
+                Some(p) => Some(p.to_string()),
+                None if self.fresh_var_of(orig_oh).is_some() => self.emit_block_ptr(cls, orig_oh),
+                None => None,
+            })
+            .flatten();
+        let (oh, explicit, copy_blk) =
+            self.method_call_operands(sym, object, oh, ot, args, arg_exprs, &arg_blocks, recv_blk.as_deref());
         let save = self.finish_call_save(outer);
+        // 塊も受け取る仮引数（3-24 の ⅲ）へ渡す塊（仮引数の位置ごと・受け手が 0）
+        let arg_blks = self.arg_blk_operands(sym, 1, arg_exprs, &explicit);
         let all_params = std::iter::once(format!("i64 {oh}"))
             .chain(explicit).collect::<Vec<_>>().join(", ");
         let ret = self.fn_sigs[sym].ret;
-        let plain = !self.typed_mode && !self.blk_mode;
         // 番地を受け取る変種（7-19）へ `self` の入れ子の受け手を渡すのは、受け手がこの関数の `self` の今の値そのもので（`mut self`
         // なので写さない）、呼ばれる側が `mut self` のメソッドのとき。同じクラスの `self.m(..)` だけ（Arrow のクラスは継承しないので、
         // `self` のクラスは呼ばれる側のクラス）。ほかの受け手でも、呼ばれる側が `_pre` を持てば空の番地で `_pre` を呼ぶ
@@ -69,20 +81,18 @@ impl<'a> GenCtx<'a> {
             .filter(|l| !l.is_empty());
         let children_from_self = ident_name(object) == Some("self") && self.fresh_var_of(&oh).as_deref() == Some("%_al_self");
         // 受け手の塊（3-1 の ⅱ）: 写さずに渡す受け手だけ（`let self` へ `mut` の値を渡すと写しを渡すので、元の塊は渡さない）。
-        // ガードの道が確かめた塊があればそれ、受け手がローカル変数なら覚えた塊（無ければここで取る）、ほかは空。
         // `let self` へ `mut` の値を渡す（`copy_for_let` が写しうる）ときは、実行時に写さなかった（読むだけと分かって同じハンドルを
-        // 渡す）ときだけ元の塊を渡す（3-1 の ⅴ の ④）: 写しは新しい欄に積むので、ハンドルが同じなら同じインスタンス。
+        // 渡す）ときだけ元の塊を渡す（3-1 の ⅴ の ④）: 写しは新しい欄に積むので、ハンドルが同じなら同じインスタンス。番地で写した
+        // ときは写しの塊を渡す（`copy_blk`・3-24 の ⅱ）。
         // ⚠ 以前は写しうる受け手には必ず空を渡し、呼ばれる側が `CB_INST_BLOCK` で取り直した（k4 の 1 周に 2 回）。
         let self_block = (plain && self.self_block_fns.contains(sym)).then(|| {
             if ot != Ty::Handle {
                 return "null".to_string();
             }
-            let blk = match recv_block {
-                Some(p) => Some(p.to_string()),
-                None if self.fresh_var_of(orig_oh).is_some() => self.emit_block_ptr(cls, orig_oh),
-                None => None,
-            };
-            match blk {
+            if let Some(b) = copy_blk {
+                return b;
+            }
+            match recv_blk {
                 None => "null".to_string(),
                 Some(b) if oh == orig_oh => b,
                 Some(b) => {
@@ -94,13 +104,14 @@ impl<'a> GenCtx<'a> {
                 }
             }
         });
-        let has_blocks = arg_blocks.iter().any(Option::is_some);
+        let has_blocks = arg_blocks.iter().any(Option::is_some) || arg_blks.iter().any(Option::is_some);
         let pre = (self_block.is_some() || children.is_some() || has_blocks).then(|| PreArgs {
             self_block,
             children: children.unwrap_or_default(),
             children_from_self,
             // 仮引数の位置ごと（`self` が 0）
             param_blocks: std::iter::once(None).chain(arg_blocks).collect(),
+            arg_blocks: arg_blks,
         });
         let ctx = self.enter_callee_ctx(cls, &oh);
         let out = self.call_impl(sym, &all_params, ret, save, pre);
@@ -316,6 +327,46 @@ impl<'a> GenCtx<'a> {
         ]))
     }
 
+    /// `s.add(<文字列>)`（`s` は `set[str]` のローカル）・`xs.append(<文字列>)`（`xs` は `list[str]` のローカル）で、引数が置き場へ書ける
+    /// 文字列（連結・数の `str(..)` など・[`Self::str_slot_friendly`]）なら、引数を一時の `str` の置き場へ書き（`STR_CONCAT_INTO`）、
+    /// `CB_PUSH_TEXT` が置き場から取り出して足す（object_memory_plan.md 3-14 の ⅹ）。文字列も結果の `None` もアリーナに積まないので、
+    /// 足すだけのループは周ごとに巻き戻さない。評価の順は今までと同じ（引数 → 受け手）。
+    /// 当てはまらなければ何も評価せずに `None`。リテラルの引数は [`Self::gen_fast_method_lit`]、欄の `list` は欄の道に任せる
+    /// （受け手は名前だけ）。
+    ///
+    /// 例: `words.add("w" + str(i % 50))`
+    pub(in crate::partial_compiler::llvm_codegen) fn gen_push_text(
+        &mut self,
+        func: &Expr,
+        args: &[CallArg],
+        site: CallSite<'_>,
+    ) -> Option<String> {
+        use crate::type_check::InferredType as T;
+        let Expr::Attr { object, attr, .. } = func else { return None };
+        let [CallArg::Positional(arg)] = args else { return None };
+        if self.typed_mode || self.blk_mode || site.written != 1 || ident_name(object).is_none() {
+            return None;
+        }
+        self.fast_method_id(attr, object, args)?;
+        let kind = match (attr.as_str(), self.value_ty(object)) {
+            ("add", Some(T::SetOf(t))) if *t == T::Str => 0,
+            ("append", Some(T::ListOf(t))) if *t == T::Str => 1,
+            _ => return None,
+        };
+        if matches!(arg, Expr::Str(_)) || !self.str_slot_friendly(arg) {
+            return None;
+        }
+        let slot = format!("%_pt{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{slot} = alloca ptr, align 8"));
+        self.ea(&format!("store ptr null, ptr {slot}"));
+        self.emit_str_into(&slot, None, arg);
+        let (ov, ot) = self.gen_expr(object);
+        let oh = self.to_handle(&ov, ot);
+        self.call_cb(CB_PUSH_TEXT, &[format!("i64 {oh}"), format!("ptr {slot}"), format!("i32 {kind}")]);
+        Some("0".to_string()) // `None`
+    }
+
     /// 文字列のリテラル `s` の `ArStrLit`（`{ セル, 番地, 長さ }`）を DLL の大域に置き、その番地を `i64` の定数式で返す。
     fn str_lit_arg(&mut self, s: &str) -> String {
         let ptr = self.str_const(s.as_bytes());
@@ -493,6 +544,13 @@ impl<'a> GenCtx<'a> {
                     self.call_cb(CB_LIST_PUSH, &[format!("i64 {oh}"), format!("i64 {h}"), format!("i32 {fresh}")]);
                 }
             }
+            return Some("0".to_string()); // `None`
+        }
+        // `set[int]` への整数の追加は、数を箱に入れずに足す（何も積まない・object_memory_plan.md 3-14 の ⅸ）。要素の型が `int` でない
+        // `set` は今までどおり（`set[float]` へ整数を足す形の値は VM の道に任せる）
+        let is_set = matches!(self.value_ty(object), Some(crate::type_check::InferredType::SetOf(t)) if *t == crate::type_check::InferredType::Int);
+        if let (M::Add, true, [(v, Ty::Int)]) = (id, is_set, arg_exprs) {
+            self.call_cb(CB_SET_ADD_NUM, &[format!("i64 {oh}"), format!("i64 {v}")]);
             return Some("0".to_string()); // `None`
         }
         let mask = self.method_mut_mask(object, args);

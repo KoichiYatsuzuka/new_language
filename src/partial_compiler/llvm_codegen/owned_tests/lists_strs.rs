@@ -5,6 +5,12 @@
 
 use super::*;
 
+/// 本体 `b` の、数の並びの空の `list` を生成コードの `@_ar_list_new` で作る呼び出しの数（表の欄 6 `CB_ALLOC_LIST` はその関数の中だけ・
+/// object_memory_plan.md 3-23 の ⅴ）。
+fn list_news(b: &[String]) -> usize {
+    b.iter().filter(|l| l.contains("call ptr @_ar_list_new(i64 ")).count()
+}
+
 /// 番地で持つ数の `list` のローカル（object_memory_plan.md 3-11 の ⅰ）: `mut xs: list[float] = []` は `CB_ALLOC_LIST` で番地として作り、
 /// `append`・`len`・添字・`for` は置き場を欄の番地として 3-3 の道とインラインの関数で行う（ハンドルの道は外れた道だけ）。どの道でも置き場を
 /// 手放す。値として使う形（`f(xs)`）は今までどおり。
@@ -34,7 +40,7 @@ fn passed(let n: int) -> int:
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
     let b = body("build_impl");
-    assert_eq!(calls(&b, super::super::CB_ALLOC_LIST), 1, "{b:?}");
+    assert_eq!(list_news(&b), 1, "{b:?}");
     assert_eq!((calls(&b, super::super::CB_MAKE_SEQ_OF), calls(&b, super::super::CB_LIST_PUSH_NUM)), (0, 0), "{b:?}");
     for f in ["@_ar_list_push_num(", "@_ar_list_get_num(", "@_ar_list_set_num(", "@_ar_list_len_num("] {
         assert!(b.iter().any(|l| l.contains(f)), "{f}: {b:?}");
@@ -42,7 +48,7 @@ fn passed(let n: int) -> int:
     let bad = slots_live_at_ret(&b);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     let p = body("passed_impl");
-    assert_eq!(calls(&p, super::super::CB_ALLOC_LIST), 0, "a list used as a value keeps the handle: {p:?}");
+    assert_eq!((calls(&p, super::super::CB_ALLOC_LIST) + list_news(&p)), 0, "a list used as a value keeps the handle: {p:?}");
 }
 
 /// 番地で持つローカルの束縛し直し（object_memory_plan.md 3-17）: `p = C(..)` / `p = f(..)`（作りたてを返す関数）は、`p` を番地で持つ
@@ -172,12 +178,12 @@ fn read(let n: int) -> float:
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
     let s = body("shared_impl");
-    assert_eq!(calls(&s, super::super::CB_ALLOC_LIST), 1, "{s:?}");
+    assert_eq!(list_news(&s), 1, "{s:?}");
     assert!(s.iter().any(|l| l.contains("@grow_pre(i64 0, ")), "the block is passed with handle 0: {s:?}");
     let bad = slots_live_at_ret(&s);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     let r = body("read_impl");
-    assert_eq!(calls(&r, super::super::CB_ALLOC_LIST), 0, "a local passed to a let parameter keeps the handle: {r:?}");
+    assert_eq!((calls(&r, super::super::CB_ALLOC_LIST) + list_news(&r)), 0, "a local passed to a let parameter keeps the handle: {r:?}");
 }
 
 /// 数の `list` の欄を欄の番地で読み書きする（object_memory_plan.md 3-11 の ⅳ）: `len(x.f)` / `x.f[i]` / `x.f[i] = v` / `x.f[i] op= v` は欄の番地から
@@ -469,8 +475,9 @@ fn keep(let n: int) -> str:
     // `-> str` で最後が値の `return` なので、本体は呼ぶ側の置き場へ書く `@build_str`（3-13 の ⅲ）
     let b = body("build_str");
     assert!(b.iter().any(|l| l.starts_with("%_os") && l.contains("= alloca ptr")), "a one-word slot: {b:?}");
-    // 初期化・`s += ..`・`s = s + ..`・`return ..`（呼ぶ側の置き場 `%_rs` へ）
-    assert_eq!((calls(&b, super::super::CB_STR_CONCAT_INTO), calls(&b, super::super::CB_STR_CONCAT_INTO_H)), (4, 0), "{b:?}");
+    // `s += ..`・`s = s + ..`・`return ..`（呼ぶ側の置き場 `%_rs` へ）。リテラルの初期化は箇所ごとの箱を置く（3-21 の ⅹ）
+    assert_eq!((b.iter().filter(|l| l.contains("call void @_ar_concat_into(")).count(), calls(&b, super::super::CB_STR_CONCAT_INTO_H)), (3, 0), "{b:?}");
+    assert_eq!(b.iter().filter(|l| l.contains("call void @_ar_str_lit_into(")).count(), 1, "{b:?}");
     assert!(b.iter().any(|l| l.contains("(ptr %_rs, ptr %_text")), "the result is written to the caller's slot: {b:?}");
     assert_eq!(calls(&b, super::super::CB_STR_CONCAT), 0, "{b:?}");
     assert!(b.iter().any(|l| l.contains("call i64 @_ar_text_len(")), "{b:?}");
@@ -509,7 +516,8 @@ fn values(let s: str) -> list[str]:
     let s = body("scan_pre");
     assert_eq!((calls(&s, super::super::CB_ITER_BEGIN), calls(&s, super::super::CB_MAKE_STR_IC), calls(&s, super::super::CB_COND_BINOP)), (0, 0, 0), "{s:?}");
     assert!(s.iter().any(|l| l.contains("call i1 @_ar_bytes_eq(")), "{s:?}");
-    assert_eq!(calls(&s, super::super::CB_INT_OF_TEXT), 1, "{s:?}");
+    // `int(c)` は機械語の `@_ar_int_of_text`（読めないときだけ実行時の表・3-22 の ⅲ）
+    assert_eq!((s.iter().filter(|l| l.contains("call i64 @_ar_int_of_text(")).count(), calls(&s, super::super::CB_INT_OF_TEXT)), (1, 0), "{s:?}");
     let v = body("values_impl");
     assert_eq!(calls(&v, super::super::CB_ITER_BEGIN), 1, "a loop using the character as a value keeps the old entry: {v:?}");
 }
@@ -591,7 +599,7 @@ fn guarded(let i: int) -> str:
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
     let w = body("word_str");
-    assert_eq!((calls(&w, super::super::CB_STR_CONCAT_INTO), calls(&w, super::super::CB_STR_CONCAT)), (1, 0), "{w:?}");
+    assert_eq!((w.iter().filter(|l| l.contains("call void @_ar_concat_into(")).count(), calls(&w, super::super::CB_STR_CONCAT)), (1, 0), "{w:?}");
     assert!(w.iter().any(|l| l.contains("(ptr %_rs, ptr %_text")) && w.iter().any(|l| l == "ret i64 -7"), "{w:?}");
     let wi = body("word_impl");
     assert!(wi.iter().any(|l| l.contains("call i64 @word_str(i64 %_h0, ptr %_rs)")), "{wi:?}");
@@ -620,6 +628,10 @@ fn list_locals_are_passed_to_constructions_by_address() {
 class L:
     mut xs: list[float]
 
+class A:
+    mut name: str
+    mut xs: Any
+
 fn slot(let n: int) -> int:
     mut tr: list[float] = []
     tr.append(1.0)
@@ -637,6 +649,12 @@ fn moved(let n: int) -> int:
     tr.append(1.0)
     let t = T(\"s\" + str(n), tr, n)
     return t.hits
+
+fn any_field(let n: int) -> int:
+    mut tr: list[float] = []
+    tr.append(1.0)
+    let a = A(\"a\", tr)
+    return n
 ";
     let ir = ir_of(SRC, false);
     let fns = functions(&ir);
@@ -646,20 +664,24 @@ fn moved(let n: int) -> int:
     let list_kind = crate::interpreter::value::owned_addr::HeapKind::List.code();
     let list_handles = |b: &[String]| b.iter().filter(|l| l.starts_with("%_r") && l.contains("call i64 (ptr, i32)") && l.ends_with(&format!(", i32 {list_kind})"))).count();
     let s = body("slot_impl");
-    assert_eq!((calls(&s, super::super::CB_ALLOC_LIST), calls(&s, super::super::CB_MAKE_SEQ_OF)), (1, 0), "{s:?}");
-    // `let t` は番地で持つローカル（アリーナに積まずに作る）。リテラルの `str` は `CB_INIT_SLOTS_AT`、`list` は写して番地へ
-    assert_eq!((init_slots(&s), calls(&s, super::super::CB_COPY_NUM_LIST)), (1, 1), "{s:?}");
-    assert!(s.iter().any(|l| l.contains("store i64 3, ptr")), "the block is passed as kind 3: {s:?}");
+    assert_eq!((list_news(&s), calls(&s, super::super::CB_MAKE_SEQ_OF)), (1, 0), "{s:?}");
+    // `let t` は番地で持つローカル（アリーナに積まずに作る）。リテラルの `str` は箇所ごとの箱を置き場へ置いて欄へ（3-21 の ⅺ）、`list` は
+    // 写して番地へ
+    assert_eq!((init_slots(&s), calls(&s, super::super::CB_COPY_NUM_LIST), s.iter().filter(|l| l.contains("call void @_ar_str_lit_into(")).count()), (0, 1, 1), "{s:?}");
     // `list` のハンドルを作るのは外れた道（`CB_CONSTRUCT_ARGS`）の 1 か所だけ
     assert_eq!(list_handles(&s), 1, "{s:?}");
+    // 札つきの欄（`Any`）へ入る `list` は残りの引数で、`CB_INIT_SLOTS` へ塊の番地のまま渡す（種類 3）
+    let a = body("any_field_impl");
+    assert_eq!((init_slots(&a), calls(&a, super::super::CB_COPY_NUM_LIST)), (1, 0), "{a:?}");
+    assert!(a.iter().any(|l| l.contains("store i64 3, ptr")), "the block is passed as kind 3: {a:?}");
     let bad = slots_live_at_ret(&s);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     let r = body("rest_impl");
-    assert_eq!((calls(&r, super::super::CB_ALLOC_LIST), calls(&r, super::super::CB_MAKE_SEQ_OF)), (1, 0), "{r:?}");
+    assert_eq!((list_news(&r), calls(&r, super::super::CB_MAKE_SEQ_OF)), (1, 0), "{r:?}");
     assert_eq!((init_slots(&r), calls(&r, super::super::CB_COPY_NUM_LIST), list_handles(&r)), (0, 1, 1), "{r:?}");
     assert!(!r.iter().any(|l| l.contains("store i64 3, ptr")), "{r:?}");
     let m = body("moved_impl");
-    assert_eq!((calls(&m, super::super::CB_STR_CONCAT), calls(&m, super::super::CB_STR_CONCAT_INTO)), (0, 1), "{m:?}");
+    assert_eq!((calls(&m, super::super::CB_STR_CONCAT), m.iter().filter(|l| l.contains("call void @_ar_concat_into(")).count()), (0, 1), "{m:?}");
     assert_eq!((init_slots(&m), calls(&m, super::super::CB_COPY_NUM_LIST)), (0, 1), "{m:?}");
     // 置き場の `str` は欄へ移すと空にし、外れた道ではアリーナへ移す
     assert_eq!(calls(&m, super::super::CB_STR_SLOT_GIVE), 1, "{m:?}");

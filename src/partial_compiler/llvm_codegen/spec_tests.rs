@@ -137,7 +137,7 @@ fn drive(mut sq: Square) -> float:
     let (ir, _) = ir_and_exports(&src);
     assert!(ir.contains("@scale$as.Square_"), "{ir}");
     for (caller, callee) in [("outer$as.Square_", "@middle$as.Square_"), ("middle$as.Square_", "@inner$as.Square_")] {
-        let sym = ["impl", "pre"].iter().map(|v| format!("{caller}{v}")).find(|s| ir.contains(&format!("@{s}("))).unwrap();
+        let sym = ["pre", "impl"].iter().map(|v| format!("{caller}{v}")).find(|s| ir.contains(&format!("@{s}("))).unwrap();
         assert!(body_of(&ir, &sym).contains(callee), "{sym}:
 {ir}");
     }
@@ -259,7 +259,8 @@ fn drive() -> int:
             .map(|n| body.lines().filter(|l| l.contains("getelementptr inbounds %ArCallbacks") && l.ends_with(&format!(", i32 {n}"))).count())
             .sum::<usize>()
     };
-    assert_eq!(type_tests(&body_of(&ir, "kind$as.Square_impl")), 1, "only the protocol stays");
+    // 具体化した変種の仮引数（`Square`）は塊も受け取るので本体は `_pre`（object_memory_plan.md 3-24 の ⅲ）
+    assert_eq!(type_tests(&body_of(&ir, "kind$as.Square_pre")), 1, "only the protocol stays");
     assert_eq!(type_tests(&body_of(&ir, "kind_impl")), 5, "the original tests every type at run time");
 }
 

@@ -1,0 +1,26 @@
+class Counter:
+    mut n: int
+    mut total: float
+    mut tag: str
+    fn __init__(mut self, n: int, tag: str) -> None:
+        ...
+    fn bump(mut self, k: int) -> int:
+        ...
+    fn grow_from(mut self, other: Counter) -> int:
+        ...
+    fn label(self) -> str:
+        ...
+    fn half(self) -> float:
+        ...
+    fn __init__(mut self, n: int, total: float, tag: str) -> None:
+        ...
+
+
+class Pair:
+    mut a: Counter
+    mut b: Counter
+    fn swap_counts(mut self) -> None:
+        ...
+    fn __init__(mut self, a: Counter, b: Counter) -> None:
+        ...
+

@@ -23,7 +23,7 @@ use crate::shared_text::SharedText;
 /// ⚠ 文脈を読む所はほかに、ネストした関数の `owner_class`・タスクのクラスの文脈・`Self`（`LoadSelfClass`）があるが、
 ///   どれもコンパイル済みコードの中には現れない（クロージャ・`async`・`Self` は適格でない）。VM の関数・メソッドの文脈は
 ///   入口（`run_vm_method`）が張るか、コールスタックの段から決まる（`class_context`・call_speed_plan.md 5-5）。
-/// ⚠ コンパイル済みコードも番地から読む（`ArCallbacks::restricted_members`・speed_plan.md 5-2）。
+/// ⚠ コンパイル済みコードも番地から読む（`ArRuntime::restricted_members`・speed_plan.md 5-2・object_memory_plan.md 3-21 の ⅵ）。
 pub static RESTRICTED_MEMBERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// private / protected のメンバーを持つクラスが定義されたことがあるか（[`RESTRICTED_MEMBERS`]）。

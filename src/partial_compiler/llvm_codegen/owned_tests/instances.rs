@@ -37,7 +37,8 @@ fn caller(let n: int) -> float:
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     assert!(fns.iter().any(|(s, _)| s == "area_pre"), "area receives blocks");
-    assert!(!fns.iter().any(|(s, _)| s == "keep_pre"), "a parameter used as a value is a handle");
+    // 値として使う仮引数は番地で受け取らない（入口の先読みのための塊は受け取る: `%_bpb0`・object_memory_plan.md 3-24 の ⅲ）
+    assert!(ir.contains("define internal i64 @keep_pre(i64 %_h0, ptr %_bpb0)"), "a parameter used as a value is a handle");
     let impl_body = body("area_impl").join("\n");
     assert!(impl_body.contains("call double @area_pre(") && impl_body.contains("ptr null"), "{impl_body}");
     let c = body("caller_impl");
@@ -157,7 +158,8 @@ fn kept(let n: int) -> int:
     let fns = functions(&ir);
     let body = |name: &str| fns.iter().find(|(s, _)| s == name).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("no {name}"));
     let calls = |b: &[String], f: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {f}"))).count();
-    for (f, owned) in [("local_list_impl", 2), ("slot_list_impl", 1)] {
+    // `slot_list` の `b` は塊も受け取る仮引数なので本体は `_pre`（object_memory_plan.md 3-24 の ⅲ）
+    for (f, owned) in [("local_list_impl", 2), ("slot_list_pre", 1)] {
         let b = body(f);
         assert_eq!(calls(&b, super::super::CB_LIST_PUSH_OWNED), owned, "{f}: owned constructions moved into the list");
         let bad = slots_live_at_ret(&b);
@@ -342,7 +344,9 @@ fn copied(mut b: B, let v: V) -> None:
     let p = body("put_pre");
     assert!(word_check(&p), "{p:?}");
     assert_eq!(calls(&p, super::super::CB_ALLOC_INSTANCE), 1, "{p:?}");
-    assert_eq!(calls(&p, super::super::CB_OBJ_RC_SLOW), 1, "the old child is released: {p:?}");
+    // 古い子を手放す遅い道は `@_ar_inst_drop`（object_memory_plan.md 3-23 の ⅲ）
+    let drops = |b: &[String]| b.iter().filter(|l| l.contains("call void @_ar_inst_drop(")).count();
+    assert_eq!((drops(&p), calls(&p, super::super::CB_OBJ_RC_SLOW)), (1, 0), "the old child is released: {p:?}");
     assert_eq!(calls(&p, super::super::CB_ASSIGN_ATTR_FRESH), 1, "the slow path stores the handle: {p:?}");
     let l = body("local_impl");
     assert!(word_check(&l), "{l:?}");
@@ -355,7 +359,8 @@ fn copied(mut b: B, let v: V) -> None:
     let bad = slots_live_at_ret(&l);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
     // 変数の値の格納（3-10 の ⅺ）: `mut b` は番地で受け取るが、`let v` は凍った写しを作る今までの道（番地で受け取らない）
-    assert!(ir.contains("define internal i64 @copied_pre(i64 %_h0, i64 %_h1, ptr %_bpa0)"), "only the mut parameter by address");
+    // `let v` は塊だけ受け取る（ハンドルは今までどおり・`%_bpb1`・object_memory_plan.md 3-24 の ⅲ）
+    assert!(ir.contains("define internal i64 @copied_pre(i64 %_h0, i64 %_h1, ptr %_bpa0, ptr %_bpb1)"), "only the mut parameter by address: {:?}", ir.lines().find(|l| l.contains("@copied_pre(i")));
     assert_eq!(calls(&body("copied_pre"), super::super::CB_COPY_FOR_STORE), 0);
 }
 
@@ -436,10 +441,13 @@ fn keep(mut b: B, let v: V) -> None:
     assert!(ir.contains("define internal i64 @put_pre(i64 %_h0, i64 %_h1, ptr %_bpa0, ptr %_bpa1)"), "both by address");
     let p = body("put_pre");
     assert_eq!(calls(&p, super::super::CB_COPY_FOR_STORE), 1, "{p:?}");
-    assert_eq!(calls(&p, super::super::CB_OBJ_RC_SLOW), 1, "the old child is released: {p:?}");
+    // 古い子を手放す遅い道は `@_ar_inst_drop`（object_memory_plan.md 3-23 の ⅲ）
+    let drops = p.iter().filter(|l| l.contains("call void @_ar_inst_drop(")).count();
+    assert_eq!((drops, calls(&p, super::super::CB_OBJ_RC_SLOW)), (1, 0), "the old child is released: {p:?}");
     let bad = slots_live_at_ret(&p);
     assert!(bad.is_empty(), "slots still hold an address at ret: {bad:?}");
-    assert!(ir.contains("define internal i64 @keep_pre(i64 %_h0, i64 %_h1, ptr %_bpa0)"), "the let value is not taken by address");
+    // `let v` は塊だけ受け取る（`%_bpb1`・3-24 の ⅲ）
+    assert!(ir.contains("define internal i64 @keep_pre(i64 %_h0, i64 %_h1, ptr %_bpa0, ptr %_bpb1)"), "the let value is not taken by address: {:?}", ir.lines().find(|l| l.contains("@keep_pre(i")));
     assert_eq!(calls(&body("keep_pre"), super::super::CB_COPY_FOR_STORE), 0);
 }
 

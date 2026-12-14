@@ -1,0 +1,107 @@
+# native_tagged_objects_module.ar — 札つきの欄（`Any`・Union などのフィールド）へ作りたてのインスタンスと連結の `str` を番地のまま移す
+# （object_memory_plan.md 3-21 の ⅸ）。gate/ffi/native_tagged_objects.ar が読む
+
+class Node:
+    mut v: int
+    mut next: Union[Node, None]
+    mut label: Union[str, None]
+
+    # `self` の札つきの欄へ書く
+    fn relabel(mut self, let k: int) -> None:
+        self.label = "n" + str(self.v) + "-" + str(k)
+        self.next = Node(k, None, None)
+
+# 数だけのクラス（raw レイアウト）
+class Leaf:
+    mut v: int
+
+class Holder:
+    mut any: Any
+    mut either: Union[Node, str, None]
+
+# 番地で受け取る `mut` 仮引数の欄へ周ごとに書く（前の値はインスタンス・文字列・None）
+fn churn(mut h: Holder, let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        h.any = Node(i, None, None)
+        h.either = "e" + str(i)
+        h.either = Node(i * 2, None, "x")
+        h.any = Leaf(i)
+        h.any = "a" + str(i)
+        if i % 2 == 0:
+            h.either = None
+        total += i
+    return total
+
+# 数だけのクラスを書いて読む
+fn leaf_value(mut h: Holder, let v: int) -> int:
+    h.any = Leaf(v)
+    let a = h.any
+    if a is Leaf:
+        return a.v
+    return -1
+
+# 番地で持つローカルの欄に鎖をつなぐ（後ろから作る・鎖の長さを数える）
+fn chain(let n: int) -> list[int]:
+    mut head = Node(0, None, "head")
+    for i in range(n):
+        head.next = Node(i + 1, None, "k" + str(i))
+        head.label = "len" + str(i + 1)
+    mut out: list[int] = []
+    mut cur = head.next
+    for _ in range(n + 1):
+        let c = cur
+        if c is Node:
+            out.append(c.v)
+            cur = c.next
+        else:
+            break
+    let l = head.label
+    if l is str:
+        out.append(len(l))
+    return out
+
+# list の要素を写したローカル（注釈で決めた受け手）と、メソッドの `self`
+fn mark_all(mut xs: list[Node]) -> list[str]:
+    mut labels: list[str] = []
+    for i in range(len(xs)):
+        mut x = xs[i]
+        x.label = "m" + str(x.v)
+        x.relabel(x.v * 10)
+        xs[i] = x
+        let l = x.label
+        if l is str:
+            labels.append(l)
+    return labels
+
+# 連結の途中で例外が起きたら、欄は前の値のまま
+fn fail_midway(mut h: Holder, let xs: list[int]) -> Any:
+    h.any = "before"
+    try:
+        h.any = "v" + str(xs[10])
+    except IndexError:
+        pass
+    return h.any
+
+# 作ったインスタンスを返す関数の結果を書く
+fn make_node(let v: int) -> Node:
+    return Node(v, None, "made")
+
+fn from_function(mut h: Holder) -> int:
+    h.either = make_node(42)
+    let e = h.either
+    if e is Node:
+        return e.v
+    return -1
+
+# 欄から外す前の値をほかでも持っているとき（文字列は写さないので、参照を 1 つ手放すだけ・3-22 の ⅳ）
+fn shared_old(mut h: Holder, let n: int) -> list[str]:
+    mut names: list[str] = []
+    for i in range(n):
+        let s = "s" + str(i)
+        h.any = s
+        names.append(s)
+        h.any = Node(i, None, s)
+        h.either = s
+        h.either = None
+    return names

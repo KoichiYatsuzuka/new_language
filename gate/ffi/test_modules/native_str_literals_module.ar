@@ -1,0 +1,59 @@
+# native_str_literals_module.ar — 文字列のリテラルを `str` の置き場・`str` の欄・札つきの欄へ書く
+# （object_memory_plan.md 3-21 の ⅹ・3-22 の ⅴ）。gate/ffi/native_str_literals.ar が読む
+
+class Machine:
+    mut state: str
+    mut note: Union[str, None]
+    mut any: Any
+    mut count: int
+
+    fn step(mut self, let k: int) -> None:
+        if k % 3 == 0:
+            self.state = "idle"
+        elif k % 3 == 1:
+            self.state = "busy"
+        else:
+            self.state = "done"
+        self.count += 1
+
+# 欄へリテラルを周ごとに書く（前の値はリテラルの箱・連結の結果・None）
+fn run(mut m: Machine, let n: int) -> int:
+    mut busy = 0
+    for i in range(n):
+        m.step(i)
+        if m.state == "busy":
+            busy += 1
+            m.note = "seen"
+        else:
+            m.note = "n" + str(i)
+        m.any = "lit"
+        if i % 4 == 0:
+            m.note = None
+            m.any = i
+    return busy
+
+# 同じ箇所のリテラルを束縛した置き場へ書き足しても、次の周の束縛は元の中身（箱は共有なので書き足さない）
+fn grow(let n: int) -> list[str]:
+    mut out: list[str] = []
+    for i in range(n):
+        mut s = "ab"
+        s += str(i)
+        out.append(s)
+    return out
+
+# 欄へ書いたリテラルに書き足しても、ほかの欄のリテラルは変わらない
+fn append_after(mut a: Machine, mut b: Machine) -> list[str]:
+    a.state = "x"
+    b.state = "x"
+    a.state += "y"
+    return [a.state, b.state]
+
+# 番地で持つローカルのインスタンスの欄（今までの道）とリテラルの束縛し直し
+fn rebind(let n: int) -> str:
+    mut s = "start"
+    for i in range(n):
+        if i % 2 == 0:
+            s = "even"
+        else:
+            s = "odd"
+    return s
