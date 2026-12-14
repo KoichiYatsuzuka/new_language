@@ -1,0 +1,34 @@
+# raise_error_trait.ar — `Error` 型の値を raise する
+#
+# `Result[T, Error]` の `Err` の中身や、`Error` で注釈した変数・仮引数には、Error を実装した
+# どのクラスのインスタンスでも入る。その値はそのまま raise できる。
+
+class ConfigError(Error):
+    mut key: str
+
+fn load(let key: str) -> Result[str, Error]:
+    if key == "":
+        return Err(ValueError("empty key"))
+    if key == "port":
+        return Err(ConfigError("missing", key))
+    return Ok("value of " + key)
+
+fn get(let key: str) -> str:
+    let r = load(key)
+    if r.is_ERR():
+        raise r          # Err の中の値（型は Error）を送出する
+    if r.is_OK():
+        return r
+    return ""
+
+print(get("host"))       # value of host
+
+try:
+    get("port")
+except ConfigError as e:
+    print("config:", e.key)   # config: port
+
+try:
+    get("")
+except ValueError as e:
+    print("value:", e)        # value: empty key

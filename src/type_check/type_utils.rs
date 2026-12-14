@@ -807,10 +807,14 @@ impl TypeChecker {
     }
 
     /// `raise` できる型かを判定する。
+    ///
+    /// ⚠ `Error` 型（trait そのもの・`let e: Error` / `Result[int, Error]` の `Err` の中）の値も受ける。中身は
+    ///   必ず `Error` を実装したクラスのインスタンス（open_bugs.md の #67）。基底の表をたどる
+    ///   `class_implements_trait` は `Error` 自身を「`Error` を実装している」とは答えない。
     pub(super) fn is_error_instance_type(&self, ty: &InferredType) -> bool {
         match ty {
             InferredType::NamedInstance(class_name) => {
-                self.class_implements_trait(class_name, "Error")
+                class_name == "Error" || self.class_implements_trait(class_name, "Error")
             }
             InferredType::Union(types) => types.iter().all(|t| self.is_error_instance_type(t)),
             _ => false,
