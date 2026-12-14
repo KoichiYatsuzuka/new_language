@@ -1,0 +1,46 @@
+# native_store_copy_of_let_module.ar — native_store_copy_of_let.ar が読むモジュール（コンパイル済み・gate/arc_modules.txt）
+# `let` / 凍らせた値を格納した写しは書ける（open_bugs.md #73）。
+
+class P:
+    mut x: int
+
+class H:
+    mut p: P
+
+fn to_field() -> list[int]:
+    let q = P(1)
+    mut h = H(P(0))
+    h.p = q
+    h.p.x = 5
+    return [q.x, h.p.x]
+
+fn to_list() -> list[int]:
+    let q = P(1)
+    mut ys: list[P] = []
+    ys.append(q)
+    ys[0].x = 6
+    mut zs = [P(0)]
+    zs[0] = q
+    zs[0].x = 7
+    return [q.x, ys[0].x, zs[0].x]
+
+fn to_dict() -> list[int]:
+    let q = P(1)
+    mut d: dict[str, P] = {}
+    d["a"] = q
+    d["a"].x = 10
+    return [q.x, d["a"].x]
+
+fn frozen() -> list[int]:
+    mut f = P(2)
+    freeze f
+    mut h = H(P(0))
+    h.p = f
+    h.p.x = 12
+    return [f.x, h.p.x]
+
+fn store_param(let q: P, mut h: H) -> None:
+    h.p = q
+
+fn append_param(let q: P, mut ys: list[P]) -> None:
+    ys.append(q)

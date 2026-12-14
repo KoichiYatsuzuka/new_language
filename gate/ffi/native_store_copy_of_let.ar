@@ -1,0 +1,20 @@
+# native_store_copy_of_let.ar — コンパイル済みのモジュールの中で `let` の値を格納した写し（open_bugs.md #73）
+#
+# モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。VM の道は gate/lang/variables/store_copy_of_let.ar が確かめる。
+import test_modules.native_store_copy_of_let_module as m
+from ..lib.check import check_eq
+
+check_eq(m.to_field(), [1, 5], "a field assigned a let instance")
+check_eq(m.to_list(), [1, 6, 7], "append and item assignment of a let instance")
+check_eq(m.to_dict(), [1, 10], "a dict value from a let instance")
+check_eq(m.frozen(), [2, 12], "a field assigned a frozen instance")
+
+# VM の let の値を、コンパイル済みの関数が格納する
+let q = m.P(1)
+mut h = m.H(m.P(0))
+m.store_param(q, h)
+h.p.x = 8
+mut ys: list[m.P] = []
+m.append_param(q, ys)
+ys[0].x = 9
+check_eq([q.x, h.p.x, ys[0].x], [1, 8, 9], "stored by compiled code from a VM let value")

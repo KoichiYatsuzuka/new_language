@@ -9,7 +9,7 @@ use {
 };
 
 impl Interpreter {
-    /// 格納する値（フィールド・辞書・`append`・`xs[i] = v`・集合の `add`・`mut` の宣言・クロージャの取り込み）。
+    /// 格納する値（フィールド・辞書・`append`・`xs[i] = v`・集合の `add`・`mut` の宣言。クロージャの取り込みは [`Self::capture_copy`]）。
     ///
     /// Arrow のコードは写す（L4・`let` の値を共有先から書き換えさせない）。⚠ Python のコードは CPython が実行する
     /// （そこでは参照を共有する）。CPython の物（`Value::PyObject`）は写しても同じ物を指す（`deep_copy_value`）。
@@ -26,7 +26,29 @@ impl Interpreter {
 
     /// [`Self::copy_for_store`] の本体（インタープリターの状態を使わない・生成コードが番地で写すコールバック field 147 も呼ぶ・
     /// object_memory_plan.md 3-10 の ⅺ）。
+    ///
+    /// 格納した値は、元が `let` / 凍らせた値でも書ける（不変の印を外す・`mut` の束縛〔#51〕・`copy()` と同じ。open_bugs.md #73）。
+    /// 印を外すのは凍らせたインスタンスを見たときだけ（印は共有の判定と 1 回の走査で取る）。⚠ それでも格納だけを回すループは
+    /// 2〜3.5% 遅くなった（1 回の格納あたり 3〜6 ns・#73 の測定）。
     pub(crate) fn store_copy(val: Value) -> Value {
+        let mut has_frozen = false;
+        let unshared = Self::walk_unshared::<false>(&val, 1, &mut false, &mut has_frozen);
+        crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &val, unshared);
+        if unshared {
+            // 誰とも共有していない凍らせた値（`let` のローカルを返した関数の結果など）はその場で解く。
+            // ⚠ 外す道は cold の別関数に出す（ここに書くと、印の無い値の格納まで 5〜14% 遅くなった・#73 の測定）
+            if has_frozen {
+                Self::unfreeze_stored(&val);
+            }
+            val
+        } else {
+            Self::deep_copy_unfrozen(val)
+        }
+    }
+
+    /// クロージャが `let` の変数を取り込む写し。格納（[`Self::store_copy`]）と違い、不変の印を**保つ**（取り込んだ名前は
+    /// `let` のままなので、中身も元と同じく書けない・open_bugs.md #73 で格納だけ印を外した）。共有していない値は写さない。
+    pub(crate) fn capture_copy(val: Value) -> Value {
         let unshared = Self::is_unshared(&val, 1);
         crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &val, unshared);
         if unshared {
@@ -211,14 +233,13 @@ impl Interpreter {
             //   片方だけ直すと「`copy()` では独立するのに `let` 束縛では共有される」
             //   という食い違いになる。
             Value::Set(items) => Value::Set(crate::interpreter::SetRef::new(
-                items.borrow().iter().cloned().map(Self::deep_copy_unfrozen).collect(),
+                items.borrow().iter().map(Self::deep_copy_unfrozen_elem).collect(),
             )),
             Value::FrozenSet(items) => {
-                Value::FrozenSet(crate::interpreter::ShRc::new(items.iter().cloned().map(Self::deep_copy_unfrozen).collect()))
+                Value::FrozenSet(crate::interpreter::ShRc::new(items.iter().map(Self::deep_copy_unfrozen_elem).collect()))
             }
             Value::Tuple(t) => {
-                let vals: Vec<Value> =
-                    t.all_values().iter().cloned().map(Self::deep_copy_unfrozen).collect();
+                let vals: Vec<Value> = t.all_values().iter().map(Self::deep_copy_unfrozen_elem).collect();
                 Value::Tuple(crate::interpreter::ShRc::new(crate::interpreter::TupleData::new(vals)))
             }
             // `deep_copy_value` と同じ（open_bugs.md の #20）
@@ -249,6 +270,13 @@ impl Interpreter {
             }
             _ => false,
         }
+    }
+
+    /// [`Self::store_copy`] の、誰とも共有していない凍らせた値の印を外す道（まれ）。
+    #[cold]
+    #[inline(never)]
+    fn unfreeze_stored(val: &Value) {
+        Self::unfreeze_in_place(val);
     }
 
     /// 誰とも共有していない値のフリーズを**その場で**解く（[`Self::deep_copy_unfrozen`] が作る写しと同じ印にする・

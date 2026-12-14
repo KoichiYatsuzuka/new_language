@@ -1,0 +1,27 @@
+# store_copy_of_let.ar — `let` の値を格納すると、入った写しは書ける
+#
+# フィールドへの代入・`append`・`xs[i] = v`・辞書への格納は値を深く写す。写しは不変の印を持たない
+# （`mut x = <let の値>` や `copy()` と同じ）。元の `let` の値は変わらない。
+
+class P:
+    mut x: int
+
+class H:
+    mut p: P
+
+let q = P(1)
+
+mut h = H(P(0))
+h.p = q
+h.p.x = 5
+print(q.x, h.p.x)        # 1 5
+
+mut ys: list[P] = []
+ys.append(q)
+ys[0].x = 6
+print(q.x, ys[0].x)      # 1 6
+
+mut d: dict[str, P] = {}
+d["a"] = q
+d["a"].x = 7
+print(q.x, d["a"].x)     # 1 7

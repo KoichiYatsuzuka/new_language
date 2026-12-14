@@ -101,15 +101,11 @@ xs.append(p)
 xs[2].x = 9
 expect("held by a name", p.x, 1)
 
-# `let` の値を格納する: 写しは不変の印を持ったまま（書き換えは TypeError）。元は変わらない
+# `let` の値を格納する: 写しは不変の印を外す（書ける）。元は変わらない
 let q = P(2)
 xs.append(q)
-mut frozen_copy = 0
-try:
-    xs[3].x = 9
-except TypeError:
-    frozen_copy = 1
-expect("copy of a let value stays frozen", frozen_copy, 1)
+xs[3].x = 9
+expect("copy of a let value is writable", xs[3].x, 9)
 expect("held by a let name", q.x, 2)
 
 xs.append(ident(p))
@@ -137,16 +133,12 @@ rs.append(Reg(1))
 rs[0].n = 100
 expect("registry copy is independent", Reg.all[0].n, 1)
 
-# `let` で作って返した値（不変の印が付いている）を格納する: 格納した値は書き換えられない印のまま
+# `let` で作って返した値（不変の印が付いている）を格納する: 格納した値は書ける
 mut fs: list[P] = []
 fs.append(frozen_made(4))
 expect("frozen value stored", fs[0].x, 4)
-mut frozen_fresh = 0
-try:
-    fs[0].x = 5
-except TypeError:
-    frozen_fresh = 1
-expect("a frozen fresh value stays frozen", frozen_fresh, 1)
+fs[0].x = 5
+expect("a frozen fresh value becomes writable", fs[0].x, 5)
 
 # 自分自身の要素を格納する
 mut a: list[list[int]] = [[1]]

@@ -1,0 +1,93 @@
+# store_copy_of_let.ar — `let` / 凍らせた値を格納して写すと、写しは書ける（open_bugs.md #73）
+#
+# 利用者の決定（2026-12-15・案 A）: 格納（フィールドへの代入・`append`・`xs[i] = v`・辞書・集合）の写しは不変の印を外す
+# （`mut` の束縛〔#51〕・`copy()` と同じ）。元の `let` の値は変わらない。以前は写しにも印が残り、`h.p.x = ..` が
+# `cannot assign to immutable field 'x'` になった。クロージャの取り込みは印を保つ。コンパイル済みは native_store_copy_of_let.ar。
+from ...lib.check import check_eq
+
+class P:
+    mut x: int
+
+    fn bump(mut self) -> None:
+        self.x = self.x + 1
+
+class H:
+    mut p: P
+
+class HI:
+    mut p: P
+
+    fn __init__(mut self, p: P) -> None:
+        self.p = p
+
+fn make() -> P:
+    let p = P(3)
+    return p
+
+let q = P(1)
+mut f = P(2)
+freeze f
+
+# フィールドへの代入
+mut h = H(P(0))
+h.p = q
+h.p.x = 5
+h.p.bump()
+check_eq([q.x, h.p.x], [1, 6], "a field assigned a let instance")
+
+# 凍らせた値
+h.p = f
+h.p.x = 12
+check_eq([f.x, h.p.x], [2, 12], "a field assigned a frozen instance")
+
+# 関数が返した let のローカル（誰とも共有していない凍らせた値）
+h.p = make()
+h.p.x = 13
+check_eq(h.p.x, 13, "a field assigned a returned let value")
+
+# append
+mut ys: list[P] = []
+ys.append(q)
+ys[0].x = 6
+check_eq([q.x, ys[0].x], [1, 6], "append of a let instance")
+
+# 添字の代入
+mut zs = [P(0)]
+zs[0] = q
+zs[0].x = 7
+check_eq([q.x, zs[0].x], [1, 7], "item assignment of a let instance")
+
+# 辞書の値
+mut d: dict[str, P] = {}
+d["a"] = q
+d["a"].x = 10
+check_eq([q.x, d["a"].x], [1, 10], "a dict value from a let instance")
+
+# タプルに入れて格納
+mut ts: list[tuple[P, int]] = []
+ts.append((q, 1))
+ts[0][0].x = 11
+check_eq([q.x, ts[0][0].x], [1, 11], "a let instance inside a stored tuple")
+
+# 入れ子のインスタンス
+let k = H(P(4))
+mut hs: list[H] = []
+hs.append(k)
+hs[0].p.x = 14
+check_eq([k.p.x, hs[0].p.x], [4, 14], "a nested let instance")
+
+# 手で書いた __init__ の self.p = p と、合成した __init__
+mut hi = HI(q)
+hi.p.x = 15
+mut h2 = H(q)
+h2.p.x = 16
+check_eq([q.x, hi.p.x, h2.p.x], [1, 15, 16], "stored by __init__")
+
+# クロージャが取り込んだ let の値は読むだけ（印を保つ）
+fn outer() -> int:
+    let c = P(4)
+    fn inner() -> int:
+        return c.x
+    return inner()
+check_eq(outer(), 4, "a captured let value")
+check_eq([q.x, f.x], [1, 2], "the let values are unchanged")

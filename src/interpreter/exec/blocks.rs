@@ -54,7 +54,7 @@ impl Interpreter {
                     } else {
                         captured.insert(
                             name.clone(),
-                            CapturedVar::Immutable(self.copy_for_store(current_value)),
+                            CapturedVar::Immutable(Self::capture_copy(current_value)),
                         );
                     }
                     break;

@@ -1,0 +1,29 @@
+class P:
+    mut x: int
+    fn __init__(mut self, mut x: int) -> None:
+        ...
+
+
+class H:
+    mut p: P
+    fn __init__(mut self, mut p: P) -> None:
+        ...
+
+
+fn to_field() -> list[int]:
+    ...
+
+fn to_list() -> list[int]:
+    ...
+
+fn to_dict() -> list[int]:
+    ...
+
+fn frozen() -> list[int]:
+    ...
+
+fn store_param(q: P, mut h: H) -> None:
+    ...
+
+fn append_param(q: P, mut ys: list[P]) -> None:
+    ...

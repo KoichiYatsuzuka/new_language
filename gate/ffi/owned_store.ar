@@ -42,12 +42,8 @@ mut pv = m.V(7.0, 8.0)
 m.put_mut(pb, pv)
 check_eq([pb.pos.x, pb.pos.y, pv.x, pv.y], [7.0, 108.0, -1.0, 8.0], "a mut parameter's value is copied into the field")
 check_eq(m.put_let(pb, 2.5), 2.5, "a let value is copied into the field")
-mut errs4: list[str] = []
-try:
-    m.write_after_let(pb)
-except TypeError as e:
-    errs4.append("frozen")
-check_eq(errs4, ["frozen"], "the copy of a let value stays frozen (as in the VM)")
+m.write_after_let(pb)
+check_eq(pb.pos.x, 5.0, "the copy of a let value is writable (as in the VM, open_bugs.md #73)")
 mut eb = m.Body("ev", m.V(5.0, 6.0), m.V(0.0, 0.0), 0)
 mut errs5: list[str] = []
 try:
