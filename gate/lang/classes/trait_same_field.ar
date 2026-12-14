@@ -1,0 +1,88 @@
+# trait_same_field.ar — 2 つの trait が同じ名前のフィールドを持つクラス（open_bugs.md の #43）
+#
+# 対になる禁止の形: trait_same_field_error.ar（無修飾のアクセス）・trait_same_field_init_error.ar（自動の __init__）。
+# コンパイル済みコード: gate/ffi/native_trait_same_field.ar
+#
+# ⚠ 以前は書き分けていてもクラスの定義が ParseError だった（誤りの文面は `obj::Trait.field` を案内していた）。今は trait ごとに
+#   別々のフィールド（別々の欄）で、`obj::Creature.hp` / `obj::Item.hp` で読み書きする。無修飾の `obj.hp` だけが静的な誤り。
+
+from ...lib.check import check_eq
+
+trait Creature:
+    mut hp: int
+    let name: str
+
+trait Item:
+    mut hp: int
+    mut weight: float
+
+class Golem(Creature, Item):
+    mut tag: str
+
+    fn __init__(mut self, life: int, durability: int, tag: str) -> None:
+        self::Creature.hp = life
+        self::Item.hp = durability
+        self::Creature.name = "golem"
+        self::Item.weight = 2.5
+        self.tag = tag
+
+    fn total(let self) -> int:
+        return self::Creature.hp + self::Item.hp
+
+    fn wear(mut self, n: int) -> None:
+        self::Item.hp -= n
+
+# 読み書き（どちらの trait のフィールドも、ほかのフィールドも別々）
+mut g = Golem(10, 3, "x")
+check_eq([g::Creature.hp, g::Item.hp, g.total()], [10, 3, 13], "two fields of the same name")
+check_eq([g.name, g.weight, g.tag], ["golem", 2.5, "x"], "the other fields")
+g::Item.hp += 5
+g::Creature.hp = 1
+check_eq([g::Creature.hp, g::Item.hp, g.total()], [1, 8, 9], "assignment and compound assignment")
+g.wear(2)
+check_eq([g::Creature.hp, g::Item.hp], [1, 6], "a mut self method writes one of them")
+
+# 写し: `mut` の写しを書き換えても元は変わらない
+mut c = g.copy()
+c::Item.hp = 100
+check_eq([g::Item.hp, c::Item.hp, g == c], [6, 100, False], "a copy has its own fields")
+let frozen = g
+mut thawed = frozen
+thawed::Creature.hp = 7
+check_eq([frozen::Creature.hp, thawed::Creature.hp], [1, 7], "a mut copy of a let value")
+
+# `mut` の仮引数は呼ぶ側と同じインスタンス
+fn bump(mut x: Golem) -> None:
+    x::Item.hp += 1
+bump(g)
+check_eq(g::Item.hp, 7, "a mut parameter")
+
+# 要素が全部数のインスタンスの凍ったリスト（平らな並びにする道）でも、両方の欄を持つ
+mut gs = [Golem(1, 2, "a"), Golem(3, 4, "b")]
+freeze gs
+check_eq([gs[1]::Creature.hp, gs[1]::Item.hp, gs[0]::Item.hp], [3, 4, 2], "a frozen list of instances")
+
+# 名前で引く形（`getattr` / `setattr`）は、型の分からない読みと同じく実行時の誤り
+mut caught = ""
+try:
+    print(getattr(g, "hp"))
+except AttributeError as e:
+    caught = str(e)
+check_eq(caught.startswith("unqualified access to field 'hp' on 'Golem' is ambiguous"), True, "getattr is ambiguous")
+caught = ""
+try:
+    setattr(g, "hp", 5)
+except AttributeError as e:
+    caught = str(e)
+check_eq(caught.startswith("unqualified access to field 'hp' on 'Golem' is ambiguous"), True, "setattr is ambiguous")
+check_eq([hasattr(g, "hp"), g::Creature.hp, g::Item.hp], [False, 1, 7], "nothing was written")
+
+# 1 つの trait だけが持つ名前は、今までどおり無修飾でも読める（自動の `__init__` も作る）
+trait Tagged:
+    mut label: str
+
+class Box(Tagged, Item):
+    mut size: int
+
+let b = Box("lid", 9, 0.5, 4)
+check_eq([b.label, b::Tagged.label, b.hp, b::Item.hp, b.size], ["lid", "lid", 9, 9, 4], "one trait: unqualified access stays")

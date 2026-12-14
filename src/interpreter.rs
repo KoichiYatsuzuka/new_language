@@ -989,7 +989,8 @@ impl Interpreter {
     /// - `bases`: 基底トレイト名リスト
     ///
     /// 戻り値: `(field_index, field_mutability_vec, field_tags, field_checks, field_count)`
-    /// - `field_index`: フィールド名 → Vec インデックス（own フィールド名 + trait 修飾名 + unqualified alias）
+    /// - `field_index`: フィールド名 → Vec インデックス（own フィールド名 + trait 修飾名 + unqualified alias。2 つの trait が持つ
+    ///   名前は修飾名だけ・#43）
     /// - `field_mutability_vec`: スロットインデックス → 元の可変フラグ
     /// - `field_tags`: スロットインデックス → **実行時型判定タグ**（`store_field` が使う）
     /// - `field_checks`: スロットインデックス → **`Other` タグの追加判定**（`store_field` が使う）
@@ -1015,6 +1016,8 @@ impl Interpreter {
         let mut field_tags: Vec<TypeTag> = Vec::new();
         let mut field_checks: Vec<crate::interpreter::value::FieldCheck> = Vec::new();
         let mut idx = 0usize;
+        // 2 つ以上の trait が持つフィールドの名前（無修飾では引けない）
+        let mut ambiguous: std::collections::HashSet<String> = Default::default();
 
         // C ABI 準拠レイアウト（.claude/skills/c-abi-interop/SKILL.md P0b）:
         // Step 1: 継承 trait のフィールドを継承順で先頭に配置する。
@@ -1024,17 +1027,26 @@ impl Interpreter {
             if let Some(trait_fields) = base_fields {
                 for (fname, is_mutable, type_ann) in trait_fields {
                     let qualified = format!("{}::{}", base, fname);
-                    if let Some(&existing_idx) = field_index.get(fname.as_str()) {
-                        // 複数 trait が同名フィールドを持つ場合は同一スロットを共有する
-                        field_index.insert(qualified, existing_idx);
-                    } else {
-                        field_index.insert(qualified, idx);
-                        field_index.insert(fname.clone(), idx);
-                        field_mutability_vec.push(*is_mutable);
-                        field_tags.push(TypeTag::of(type_ann));
-                        field_checks.push(self.classify_field(type_ann));
-                        idx += 1;
+                    // 同じ trait を 2 度は数えない（同じ修飾名は同じ欄）
+                    if field_index.contains_key(qualified.as_str()) {
+                        continue;
                     }
+                    // 2 つの trait が同名のフィールドを持てば、別々の欄にする（open_bugs.md #43・2026-12-15 の利用者の決定「①」）。
+                    // 無修飾の名前は曖昧なので引けなくする（`obj::Trait.f` だけで引く。無修飾の読みは `eval_attr` の
+                    // 修飾名の探索が曖昧の誤りにする。型検査は `AmbiguousTraitField`）。以前は同じ欄に畳んでいた
+                    if ambiguous.contains(fname.as_str()) {
+                        // 3 つ目以降の trait: 無修飾の名前はもう外してある
+                    } else if field_index.contains_key(fname.as_str()) {
+                        field_index.remove(fname.as_str());
+                        ambiguous.insert(fname.clone());
+                    } else {
+                        field_index.insert(fname.clone(), idx);
+                    }
+                    field_index.insert(qualified, idx);
+                    field_mutability_vec.push(*is_mutable);
+                    field_tags.push(TypeTag::of(type_ann));
+                    field_checks.push(self.classify_field(type_ann));
+                    idx += 1;
                 }
             }
         }

@@ -517,6 +517,9 @@ pub enum TypeErrorKind {
     /// ⚠ メンバー情報を 1 つも持たないクラス（組み込みの `slice`・関数内で宣言した `enum`・
     /// テンプレート型変数）は「開いている」とみなして素通しする。
     NoSuchMember { class_name: String, member: String },
+    /// 2 つ以上の trait から継いだ同じ名前のフィールドを、無修飾（`obj.hp`）で読み書きした（open_bugs.md #43・2026-12-15 の
+    /// 利用者の決定「①」）。フィールドは trait ごとに別々の欄で、`obj::Creature.hp` / `obj::Item.hp` で書き分ける。
+    AmbiguousTraitField { class_name: String, field: String, traits: Vec<String> },
     /// 異型の等値比較（`==` / `!=` / `in`）（決定 D-15・タスク 7.6）。
     ///
     /// ⚠⚠ **タスク 4.4 では「仕様だから」と撤回した検査。** 7.6 で実測し直したところ、
@@ -1240,6 +1243,13 @@ impl StaticTypeError {
                 "{} has no member {}",
                 hl_q(class_name), hl_q(member)
             ),
+            TypeErrorKind::AmbiguousTraitField { class_name, field, traits } => format!(
+                "unqualified access to field {} of {} is ambiguous: it is inherited from {}; write {}",
+                hl_q(field),
+                hl_q(class_name),
+                traits.iter().map(|t| hl_bt(t)).collect::<Vec<_>>().join(" and "),
+                traits.iter().map(|t| hl_bt(&format!("obj::{t}.{field}"))).collect::<Vec<_>>().join(" or ")
+            ),
             TypeErrorKind::CrossTypeEquality { op, left, right } => format!(
                 "{} between {} and {} can never be true",
                 hl_q(op), hl_q(&left.to_string()), hl_q(&right.to_string())
@@ -1462,6 +1472,7 @@ impl TypeErrorKind {
             Self::MustBeCanNeverSucceed { .. } => "MustBeCanNeverSucceed",
             Self::NotSized { .. } => "NotSized",
             Self::NoSuchMember { .. } => "NoSuchMember",
+            Self::AmbiguousTraitField { .. } => "AmbiguousTraitField",
             Self::CrossTypeEquality { .. } => "CrossTypeEquality",
             Self::UnknownGuardType { .. } => "UnknownGuardType",
             Self::UndefinedName { .. } => "UndefinedName",

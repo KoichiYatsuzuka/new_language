@@ -170,6 +170,7 @@ native gate/ffi/test_modules/native_auto_init_mut_param_module.ar
 native gate/ffi/test_modules/native_mut_copy_of_let_module.ar
 native gate/ffi/test_modules/native_uint_cast_module.ar
 native gate/ffi/test_modules/native_trait_method_module.ar
+native gate/ffi/test_modules/native_trait_same_field_module.ar
 native gate/ffi/test_modules/native_tagged_construct_module.ar
 native gate/ffi/test_modules/native_tagged_containers_module.ar
 native gate/ffi/test_modules/native_concat_machine_module.ar

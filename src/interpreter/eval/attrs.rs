@@ -307,11 +307,12 @@ impl Interpreter {
                         .filter(|(k, _)| k.ends_with(suffix.as_str()));
                     if let Some((full_key, &idx)) = trait_matches.next() {
                         if trait_matches.next().is_some() {
-                            // パーサーが静的に検出するはずだが、念のためランタイムでも検出する
+                            // 2 つの trait が同名のフィールドを持つ（別々の欄・open_bugs.md #43）。型検査が `AmbiguousTraitField` で
+                            // 止めるが、型の分からない受け手（`Any`）からの読みはここに来る
                             return Err(format!(
                                 "AttributeError: unqualified access to field '{attr}' on '{}' is \
                                  ambiguous (inherited from multiple traits); \
-                                 use explicit trait access e.g. `obj:TraitName::{attr}`",
+                                 use explicit trait access e.g. `obj::TraitName.{attr}`",
                                 cls.name
                             ));
                         }
@@ -1012,6 +1013,17 @@ impl Interpreter {
             | crate::interpreter::BuiltinClass::Ellipsis
             | crate::interpreter::BuiltinClass::NotImplemented => {
                 format!("AttributeError: '{}' object has no attribute '{attr}'", class.name)
+            }
+            // 2 つの trait が持つ名前は無修飾では書けない（別々の欄・open_bugs.md #43。読みの文言と同じ）
+            crate::interpreter::BuiltinClass::Ordinary
+                if !class.bases.is_empty()
+                    && class.field_index.keys().filter(|k| k.strip_suffix(attr).is_some_and(|p| p.ends_with("::"))).count() >= 2 =>
+            {
+                format!(
+                    "AttributeError: unqualified access to field '{attr}' on '{}' is ambiguous (inherited from multiple \
+                     traits); use explicit trait access e.g. `obj::TraitName.{attr}`",
+                    class.name
+                )
             }
             crate::interpreter::BuiltinClass::Ordinary => format!(
                 "AttributeError: '{}' has no field '{attr}'; all fields must be declared in the class body",

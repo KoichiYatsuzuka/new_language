@@ -1,0 +1,31 @@
+# native_trait_same_field_module.ar — gate/ffi/native_trait_same_field.ar のコンパイル済みモジュール（open_bugs.md の #43）
+# 2 つの trait が同じ名前のフィールドを持つクラスを、コンパイルした関数とメソッドが `::` で書き分けて読み書きする。
+
+trait Creature:
+    mut hp: int
+    let name: str
+
+trait Item:
+    mut hp: int
+    mut weight: float
+
+class Golem(Creature, Item):
+    mut tag: str
+
+    fn __init__(mut self, life: int, durability: int, tag: str) -> None:
+        self::Creature.hp = life
+        self::Item.hp = durability
+        self::Creature.name = "golem"
+        self::Item.weight = 2.5
+        self.tag = tag
+
+    fn total(let self) -> int:
+        return self::Creature.hp + self::Item.hp
+
+fn hit(mut g: Golem, n: int) -> int:
+    g::Item.hp -= n
+    g::Creature.hp += n * 2
+    return g::Creature.hp * 100 + g::Item.hp
+
+fn make(life: int, durability: int) -> Golem:
+    return Golem(life, durability, "m")

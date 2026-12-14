@@ -1,0 +1,24 @@
+# trait_same_field_error.ar — 2 つの trait から継いだ同じ名前のフィールドを無修飾で読み書きするのは静的な誤り（open_bugs.md の #43）
+#
+# 対になる正常系: trait_same_field.ar
+#
+# フィールドは trait ごとに別々なので、`g.hp` がどちらか決められない。`g::Creature.hp` / `g::Item.hp` で書き分ける。
+
+trait Creature:
+    mut hp: int
+
+trait Item:
+    mut hp: int
+
+class Golem(Creature, Item):
+    fn __init__(mut self, life: int, durability: int) -> None:
+        self::Creature.hp = life
+        self::Item.hp = durability
+
+    fn show(let self) -> int:
+        return self.hp  # expect: static AmbiguousTraitField
+
+mut g = Golem(10, 3)
+print(g.hp)  # expect: static AmbiguousTraitField
+g.hp = 4  # expect: static AmbiguousTraitField
+print(g::Creature.hp + g::Item.hp)

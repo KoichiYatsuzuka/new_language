@@ -1,0 +1,21 @@
+# trait_same_field_error.ar — 2 つの trait から継いだ同じ名前のフィールドを無修飾で読むのは静的な誤り
+#
+# 期待する誤り（StaticTypeError）:
+#   unqualified access to field 'hp' of 'Golem' is ambiguous: it is inherited from `Creature` and `Item`;
+#   write `obj::Creature.hp` or `obj::Item.hp`
+#
+# 正しい書き方は trait_same_field.ar（`golem::Creature.hp` / `golem::Item.hp`）。
+
+trait Creature:
+    mut hp: int
+
+trait Item:
+    mut hp: int
+
+class Golem(Creature, Item):
+    fn __init__(mut self, life: int, durability: int) -> None:
+        self::Creature.hp = life
+        self::Item.hp = durability
+
+let golem = Golem(30, 5)
+print(golem.hp)     # StaticTypeError: どちらの hp か決められない

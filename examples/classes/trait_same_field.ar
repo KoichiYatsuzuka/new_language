@@ -1,0 +1,35 @@
+# trait_same_field.ar — 2 つの trait が同じ名前のフィールドを持つとき、`obj::Trait.field` で書き分ける
+#
+# `Creature` の `hp`（体力）と `Item` の `hp`（耐久度）は別々のフィールド。どちらかを `::` で指す。
+# 無修飾の `golem.hp` はどちらか決められないので静的な誤り（trait_same_field_error.ar）。
+
+trait Creature:
+    mut hp: int
+
+trait Item:
+    mut hp: int
+
+class Golem(Creature, Item):
+    let name: str
+
+    # 自動の `__init__` は同じ名前の仮引数を 2 つ持てないので、自分で書く
+    fn __init__(mut self, name: str, life: int, durability: int) -> None:
+        self.name = name
+        self::Creature.hp = life
+        self::Item.hp = durability
+
+    fn take_hit(mut self, damage: int) -> None:
+        self::Creature.hp -= damage
+        self::Item.hp -= 1
+
+    fn describe(let self) -> str:
+        let life = self::Creature.hp
+        let durability = self::Item.hp
+        return f"{self.name}: life {life}, durability {durability}"
+
+mut golem = Golem("Stony", 30, 5)
+print(golem.describe())     # Stony: life 30, durability 5
+golem.take_hit(8)
+print(golem.describe())     # Stony: life 22, durability 4
+golem::Item.hp = 10         # 修理する
+print(golem::Creature.hp, golem::Item.hp)   # 22 10

@@ -1,0 +1,23 @@
+trait Creature:
+    mut hp: int
+    let name: str
+
+
+trait Item:
+    mut hp: int
+    mut weight: float
+
+
+class Golem(Creature, Item):
+    mut tag: str
+    fn __init__(mut self, life: int, durability: int, tag: str) -> None:
+        ...
+    fn total(self) -> int:
+        ...
+
+
+fn hit(mut g: Golem, n: int) -> int:
+    ...
+
+fn make(life: int, durability: int) -> Golem:
+    ...

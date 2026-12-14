@@ -60,19 +60,21 @@ impl Interpreter {
         inst: &InstanceData,
         class: Rc<ClassValue>,
     ) -> Option<crate::interpreter::value::FlatLayout> {
-        // Build (slot_idx, name, ty) triples from the field_index map + field slots
-        let mut flds_idx: Vec<(usize, String, crate::interpreter::value::FlatFieldTy)> = inst.class().field_index
-            .iter()
-            .filter(|(k, _)| !k.contains("::"))  // skip qualified aliases
-            .filter_map(|(name, &idx)| {
-                let val = inst.field_value(idx)?;
-                let fty = Self::val_to_flat_field_ty(&val)?;
-                Some((idx, name.clone(), fty))
-            })
-            .collect::<Vec<_>>();
-        // Return None if any field is not flat-convertible (already filtered via filter_map, so check emptiness)
-        if inst.class().field_count > 0 && flds_idx.len() != inst.class().field_index.iter().filter(|(k, _)| !k.contains("::")).count() {
-            return None;
+        // 欄ごとに 1 つの名前（無修飾の名前があればそれ、無ければ trait の修飾名）を選ぶ。2 つの trait が持つ同名の
+        // フィールドは修飾名だけを持つ別々の欄（open_bugs.md #43）なので、無修飾の名前だけを数えると欄を落とす
+        let mut names: Vec<Option<&String>> = vec![None; inst.class().field_count];
+        for (name, &idx) in inst.class().field_index.iter() {
+            let Some(slot) = names.get_mut(idx) else { continue };
+            if slot.is_none() || (slot.is_some_and(|n| n.contains("::")) && !name.contains("::")) {
+                *slot = Some(name);
+            }
+        }
+        let mut flds_idx: Vec<(usize, String, crate::interpreter::value::FlatFieldTy)> = Vec::new();
+        for (idx, name) in names.iter().enumerate() {
+            let name = (*name)?;
+            let val = inst.field_value(idx)?;
+            let fty = Self::val_to_flat_field_ty(&val)?;
+            flds_idx.push((idx, name.clone(), fty));
         }
         if flds_idx.is_empty() { return None; }
         // 宣言順 = スロットインデックス順（C ABI 準拠 — .claude/skills/c-abi-interop/SKILL.md P0c）

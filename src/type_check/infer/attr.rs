@@ -177,6 +177,15 @@ impl TypeChecker {
                     },
                     span: Some(span.clone()),
                 });
+            } else if let Some(traits) = self.ambiguous_trait_field(class_name, attr) {
+                self.report_error(StaticTypeError {
+                    kind: TypeErrorKind::AmbiguousTraitField {
+                        class_name: class_name.clone(),
+                        field: attr.to_string(),
+                        traits,
+                    },
+                    span: Some(span.clone()),
+                });
             }
         }
         // ⚠ メンバーが確定している Arrow のモジュールに無い名前は静的エラー（2026-10-02）。
@@ -243,6 +252,22 @@ impl TypeChecker {
             }
         }
         resolved
+    }
+
+    /// `class_name` が 2 つ以上の基底の trait から同じ名前のフィールド `attr` を継いでいれば、その trait の名前（宣言の順）。
+    /// 実行時はそれぞれ別の欄で、無修飾の名前では引けない（`build_field_index`・open_bugs.md #43）。クラス自身のフィールドは
+    /// trait のフィールドと同じ名前にできない（パーサが止める）ので、自分の表にあれば曖昧でない。
+    pub(in crate::type_check) fn ambiguous_trait_field(&self, class_name: &str, attr: &str) -> Option<Vec<String>> {
+        let bases = self.registry.class_bases(class_name)?;
+        if bases.len() < 2 || self.registry.class_field_details(class_name).is_some_and(|m| m.contains_key(attr)) {
+            return None;
+        }
+        let traits: Vec<String> = bases
+            .iter()
+            .filter(|b| self.registry.trait_field_details(b).is_some_and(|m| m.contains_key(attr)))
+            .cloned()
+            .collect();
+        (traits.len() >= 2).then_some(traits)
     }
 
     /// CPython の物から読んだ値を照合する意味がある宣言の型か（[`Self::infer_attr`]・open_bugs.md の #21）。

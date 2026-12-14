@@ -1,0 +1,14 @@
+# native_trait_same_field.ar — コンパイル済みのモジュールの中で、2 つの trait の同じ名前のフィールドを `::` で書き分ける（open_bugs.md の #43）
+#
+# モジュールは .arc（コンパイル済み）を読む。VM の道は gate/lang/classes/trait_same_field.ar が確かめる。
+#   1. cargo run --release -- --compile gate/ffi/test_modules/native_trait_same_field_module.ar
+#   2. cargo run --release -- gate/ffi/native_trait_same_field.ar
+import test_modules.native_trait_same_field_module as m
+from ..lib.check import check_eq
+
+mut g = m.make(10, 7)
+check_eq([g::Creature.hp, g::Item.hp, g.total()], [10, 7, 17], "made by compiled code")
+check_eq(m.hit(g, 2), 1405, "compiled code reads and writes both fields")
+check_eq([g::Creature.hp, g::Item.hp, g.total(), g.weight, g.name, g.tag], [14, 5, 19, 2.5, "golem", "m"], "written through a mut parameter")
+g::Item.hp = 1
+check_eq(m.hit(g, 1), 1600, "written from the VM, read by compiled code")

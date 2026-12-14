@@ -352,8 +352,20 @@ self::Creature.hp = self::Creature.hp - dmg
 trait で宣言した**フィールド**を、どの trait のものかを明示して読み書きします。
 `self.hp` と書くのと同じフィールドです。
 
-⚠ 2 つの trait が同じ名前のフィールドを持つと、両方を実装するクラスは定義できません（`ParseError`。誤りの文面は `::` を
-案内しますが、`::` で書き分けても通りません・[open_bugs.md](../../implementation_plans/open_bugs.md) の #43）。
+2 つの trait が同じ名前のフィールドを持つとき、両方を実装するクラスでは別々のフィールドで、`::` で書き分けます
+（無修飾の `obj.hp` は静的な誤り `AmbiguousTraitField`・[06_classes_traits.md](06_classes_traits.md)）。
+
+```ar
+trait Creature:
+    mut hp: int
+trait Item:
+    mut hp: int
+
+class Golem(Creature, Item):
+    fn __init__(mut self, life: int, durability: int) -> None:
+        self::Creature.hp = life
+        self::Item.hp = durability
+```
 
 メソッドに使うと、クラスが継いだ trait の**既定の実装**を呼びます（`obj::Trait.method(args)`・値として読むと束縛メソッド）。
 クラスがそのメソッドを上書きしていても元の実装を呼べます（open_bugs.md の #40）。trait のフィールドでも、クラスが継いだ trait の

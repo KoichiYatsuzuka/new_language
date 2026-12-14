@@ -274,6 +274,21 @@ pub(crate) fn finalize_class_body(
             }
         })
         .collect();
+    // 既定の値の無い同じ名前のフィールドを 2 つの trait から継ぐと、合成する `__init__` の仮引数の名前がぶつかる（#43）。
+    // そのときは合成しない。クラスが `__init__` を書いていなければ、作れないクラスになるので誤りにする
+    let mut seen: HashMap<&str, &str> = HashMap::new();
+    for (tname, fname, _, _) in &trait_required {
+        if let Some(prev) = seen.insert(fname.as_str(), tname.as_str()) {
+            if body.iter().any(|s| matches!(s, Stmt::FnDef { name, .. } if name == "__init__")) {
+                return Ok(());
+            }
+            return Err(format!(
+                "StaticTypeError: class `{class_name}` inherits field `{fname}` without a default from both \
+                 `{prev}` and `{tname}`, so the generated `__init__` cannot take both — define `__init__` and \
+                 set them as `self::{prev}.{fname}` and `self::{tname}.{fname}`"
+            ));
+        }
+    }
     generate_auto_init_if_needed(&trait_required, &class_required, body);
     Ok(())
 }
@@ -308,8 +323,9 @@ pub(crate) fn collect_trait_fields_and_check_virtuals(
     body: &[Stmt],
 ) -> Result<Vec<(String, String, String, bool)>, String> {
         let mut trait_required = Vec::new();
-        // フィールド名 → 最初に宣言したトレイト名（複数トレイト間の名前衝突を検出するため）
-        let mut seen_field_origins: HashMap<String, String> = HashMap::new();
+        // ⚠ 2 つの trait が同じ名前のフィールドを持ってよい（open_bugs.md #43・2026-12-15 の利用者の決定「①」）: 別々の欄
+        //   （`build_field_index`）として持ち、`obj::Creature.hp` / `obj::Item.hp` で書き分ける。無修飾の `obj.hp` だけが
+        //   型検査の曖昧の誤り（`AmbiguousTraitField`）。以前はここで、書き分けていても定義そのものを誤りにしていた
         // クラス本体が自分で宣言したフィールド名（trait フィールドとの衝突検出に使う）。
         let own_field_names: Vec<&str> = body
             .iter()
@@ -365,16 +381,6 @@ pub(crate) fn collect_trait_fields_and_check_virtuals(
                              (overriding applies to methods, not fields)"
                         ));
                     }
-                    // 複数のトレイトが同名フィールドを持つ場合、無修飾アクセスが曖昧になるため静的エラー
-                    if let Some(prev_trait) = seen_field_origins.get(fname) {
-                        return Err(format!(
-                            "StaticTypeError: class `{class_name}` inherits field `{fname}` \
-                             from both `{prev_trait}` and `{base}`; \
-                             unqualified access `obj.{fname}` would be ambiguous — \
-                             use explicit trait access `obj::{prev_trait}.{fname}` or `obj::{base}.{fname}`"
-                        ));
-                    }
-                    seen_field_origins.insert(fname.clone(), base.clone());
                     if !has_default {
                         let resolved = type_map
                             .get(ftype)

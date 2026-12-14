@@ -1,0 +1,17 @@
+# trait_same_field_init_error.ar — 同じ名前の必須のフィールドを 2 つの trait から継ぐクラスは `__init__` を書く（open_bugs.md の #43）
+#
+# 対になる正常系: trait_same_field.ar
+#
+# 自動の `__init__` は同じ名前の仮引数を 2 つ持てない（`Golem(10, 3)` のどちらが `Creature` の `hp` か決まらない）ので作らない。
+# クラスが `__init__` を書いていなければ、作れないクラスなので定義を誤りにする。
+
+trait Creature:
+    mut hp: int
+
+trait Item:
+    mut hp: int
+
+class Golem(Creature, Item):
+    mut tag: str
+
+mut g = Golem(10, 3, "a")  # expect: parse - "class `Golem` inherits field `hp` without a default from both `Creature` and `Item`"

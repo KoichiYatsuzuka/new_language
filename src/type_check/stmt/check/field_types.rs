@@ -132,8 +132,8 @@ impl TypeChecker {
         if let Some((_, ty)) = self.collect_class_field_details(class_name).get(field) {
             return Some(ty.clone());
         }
-        // 基底 trait を宣言順に辿る。複数 trait が同名フィールドを持つ場合は
-        // 実行時も同一スロットを共有する（`build_field_index`）ので、最初の 1 件でよい。
+        // 基底 trait を宣言順に辿る。複数 trait が同名フィールドを持つ場合は別々の欄で、無修飾のアクセスは
+        // `AmbiguousTraitField`（open_bugs.md #43・`ambiguous_trait_field`）が止めるので、ここは最初の 1 件を返す。
         for base in self.registry.class_bases(class_name).unwrap_or(&[]) {
             if let Some((_, ty)) = self
                 .registry
