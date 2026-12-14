@@ -1,0 +1,18 @@
+# py_auto_init_field.ar — Python のオブジェクトを `mut` のフィールドに持つクラス
+#
+# `__init__` を書かないクラスの自動の `__init__` は、フィールドの `let` / `mut` に合わせて仮引数を作る。
+# `mut` のフィールドは `mut` の仮引数で受けるので、Python のオブジェクト（`mut` でしか持てない）を渡せる。
+# Python のオブジェクトは写さずに共有する。
+
+import[py] py_auto_init_field_mod as pm
+
+class Holder:
+    mut c: pm.Counter
+    mut label: str
+
+mut c = pm.make(3)
+mut h = Holder(c, "h")
+print(h.c.n, h.label)    # 3 h
+
+h.c.bump()
+print(c.n)               # 4（フィールドと変数は同じ Python のオブジェクト）

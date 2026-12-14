@@ -1,0 +1,55 @@
+# raise_error_trait.ar — `Error` 型（trait そのもの）の値を raise できる（open_bugs.md の #67）
+# `Result[int, Error]` の `Err` の中・`let e: Error` の変数・`Error` の仮引数。中身は Error を実装したクラスのインスタンス。
+from ...lib.check import check_eq
+
+class Mine(Error):
+    mut num: int
+
+fn parse(let s: str) -> Result[int, Error]:
+    if s == "":
+        return Err(ValueError("empty"))
+    if s == "x":
+        return Err(Mine("mine", 7))
+    return Ok(len(s))
+
+fn unwrap(let s: str) -> int:
+    let r = parse(s)
+    if r.is_ERR():
+        raise r
+    if r.is_OK():
+        return r
+    return -1
+
+fn rethrow(let e: Error) -> None:
+    raise e
+
+check_eq(unwrap("abc"), 3, "Ok passes through")
+
+mut caught = ""
+try:
+    unwrap("")
+except ValueError as e:
+    caught = str(e)
+check_eq(caught, "empty", "Err(ValueError) raised from Result[int, Error]")
+
+mut got = 0
+try:
+    unwrap("x")
+except Mine as m:
+    got = m.num
+check_eq(got, 7, "Err(Mine) raised as its own class")
+
+let held: Error = KeyError("k")
+mut kind = ""
+try:
+    raise held
+except LookupError as e:
+    kind = "lookup"
+check_eq(kind, "lookup", "let e: Error keeps the KeyError class")
+
+mut via_param = ""
+try:
+    rethrow(Mine("p", 1))
+except Exception as e:
+    via_param = str(e)
+check_eq(via_param, "p", "Error parameter raised")

@@ -11,7 +11,7 @@
  * 実行時には要らない。
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.builtinTypes = exports.builtinsSource = exports.invalidateModules = exports.analyze = exports.frontendLoadError = exports.isFrontendReady = exports.loadFrontend = void 0;
+exports.builtinMethods = exports.builtinTypes = exports.builtinsSource = exports.invalidateModules = exports.analyze = exports.frontendLoadError = exports.isFrontendReady = exports.loadFrontend = void 0;
 const fs = require("fs");
 const path = require("path");
 const wasm_host_1 = require("./wasm_host");
@@ -161,6 +161,26 @@ function builtinTypes() {
     }
 }
 exports.builtinTypes = builtinTypes;
+/**
+ * 組み込みの値（`str` / `list[T]` / `dict[K, V]` / `Result[T, E]` …）のメソッドの表。型検査器が戻り値の型を
+ * 引く表（`src/type_check/builtin_method_sigs.rs`）を wasm から受け取る（open_bugs.md #66）。
+ *
+ * @returns 種類の名前からの表。wasm が使えない・古い wasm なら空。
+ */
+function builtinMethods() {
+    const ex = exports_;
+    if (!ex || !ex.ar_builtin_methods)
+        return {};
+    try {
+        const len = ex.ar_builtin_methods();
+        const out = new Uint8Array(ex.memory.buffer, ex.ar_result_ptr(), len);
+        return JSON.parse(new TextDecoder().decode(out));
+    }
+    catch {
+        return {};
+    }
+}
+exports.builtinMethods = builtinMethods;
 /**
  * wasm へ UTF-8 文字列を書き込み、`(ptr, len)` で `f` に渡す。
  *

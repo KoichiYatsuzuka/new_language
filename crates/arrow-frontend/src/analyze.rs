@@ -412,6 +412,32 @@ pub fn builtin_types_json() -> String {
     Value::Array(items).to_string()
 }
 
+/// 組み込みの値（`str` / `list` / `dict` / `Result` …）のメソッドの表（`wasm::ar_builtin_methods`・open_bugs.md #66）。
+///
+/// `{ "str": { "params": [], "members": [Member, …] }, "list": { "params": ["T"], … }, … }`。`members` の形は解析結果の
+/// `members` の表（`members_of_body`）と同じ。型変数（`params`）は拡張が受け手の型の引数で置き換える。
+/// 表は型検査器がメソッドの戻り値の型に使うもの（`type_check::builtin_method_sigs`）と同じ。
+pub fn builtin_methods_json() -> String {
+    use crate::type_check::builtin_method_sigs::{split_sig, BUILTIN_METHOD_TABLES};
+    let mut out = Map::new();
+    for t in BUILTIN_METHOD_TABLES {
+        let members: Vec<Value> = t
+            .methods
+            .iter()
+            .map(|(name, sig)| {
+                let (params, ret) = split_sig(sig);
+                let mut ps = vec![json!({ "name": "self", "label": "self", "type": Value::Null, "optional": false, "variadic": false })];
+                ps.extend(params.into_iter().map(|p| {
+                    json!({ "name": p.name, "label": p.label, "type": p.ty, "optional": p.optional, "variadic": p.variadic })
+                }));
+                json!({ "name": name, "kind": "method", "type": ret, "access": "public", "params": ps })
+            })
+            .collect();
+        out.insert(t.kind.to_string(), json!({ "params": t.params, "members": members }));
+    }
+    Value::Object(out).to_string()
+}
+
 /// 解析結果を JSON 文字列で返す（ファイルに無いソース。import の探索の起点を持たない）。
 ///
 /// `ok` が false のときは構文エラーで AST が得られなかったことを意味する。その場合

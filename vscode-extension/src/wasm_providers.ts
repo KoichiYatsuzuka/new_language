@@ -14,7 +14,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { analyze, builtinTypes, builtinsSource, isFrontendReady, type AnalysisResult, type BuiltinType, type WasmDiagnostic } from './frontend';
+import { analyze, builtinMethods, builtinTypes, builtinsSource, isFrontendReady, type AnalysisResult, type BuiltinMethodTable, type BuiltinType, type WasmDiagnostic } from './frontend';
 import { displayPaths, setHostCwd, toHostPath } from './wasm_host';
 
 // ===== 解析結果の型（frontend が返す JSON の形） =====
@@ -117,6 +117,10 @@ interface Analysis extends AnalysisResult {
      */
     parseErrorAt: Pos | null;
     members: Record<string, MemberTable>;
+    /** 構文エラー中に、直前に通ったテキストの結果（`lastGood`）を今のトークンに重ねたものか（`getAnalysis`）。位置がずれうる。 */
+    stale?: boolean;
+    /** この結果を作ったテキストの行（`getAnalysis` が付ける）。`stale` のとき、今のテキストと同じ所かを確かめるのに使う。 */
+    sourceLines?: string[];
 }
 
 /**
@@ -197,6 +201,11 @@ let preludeMembers: Record<string, MemberTable> = {};
  *   補完ではこちらを優先し、**型として**出す（型の位置で関数を外すと型名が 1 つも出なかった）。
  */
 let preludeTypes: BuiltinType[] = [];
+/**
+ * 組み込みの値（`str` / `list[T]` / `Result[T, E]` …）のメソッドの表（open_bugs.md #66）。型検査器が戻り値の型を引く表と
+ * 同じもの（`src/type_check/builtin_method_sigs.rs`）を wasm から受け取る。受け手の型ごとの表は `builtinValueMembers`。
+ */
+let builtinMethodTables: Record<string, BuiltinMethodTable> = {};
 
 /** 拡張の activate から 1 度だけ呼ぶ。失敗しても致命的ではない（組み込みが出ないだけ）。 */
 export function loadPrelude(): boolean {
@@ -213,6 +222,8 @@ export function loadPrelude(): boolean {
         prelude = result.symbols.filter(s => s.scope === 0 && s.kind !== 'enum_member');
         preludeMembers = result.members;
         preludeTypes = builtinTypes();
+        builtinMethodTables = builtinMethods();
+        builtinValueMemberCache.clear();
         return true;
     } catch {
         return false;
@@ -264,13 +275,14 @@ function getAnalysis(document: vscode.TextDocument): Analysis | null {
         // 構文エラー。宣言・スコープ・型は `lastGood`（**古いテキスト**）で埋めるしかないが、
         // `tokens` だけは今のテキストのものが来ている（`Lexer::tokenize()` は失敗しない）。
         // 差し替えないと、打っている最中ずっと**別の場所**に色が付く。
-        const view = lastGood ? { ...lastGood, tokens: result.tokens ?? [] } : null;
+        const view = lastGood ? { ...lastGood, tokens: result.tokens ?? [], stale: true } : null;
         cache.set(key, { fresh: null, lastGood, view, version: document.version });
         return view;
     }
     // `tokens` が無い wasm（このキーを出す前のビルド）と組み合わさっても落ちないようにする。
     // 色が出なくなるだけで、拡張全体は動く。
     if (!result.tokens) result.tokens = [];
+    result.sourceLines = document.getText().replace(/\r\n/g, '\n').split('\n');
     cache.set(key, { fresh: result, lastGood: result, view: result, version: document.version });
     return result;
 }
@@ -603,6 +615,13 @@ export function provideHover(
     }
 
     const md = new vscode.MarkdownString();
+    // 型ガードで絞り込んだ位置（`if x is int:` の中・`else:` の中）は絞り込んだ型を見せる（open_bugs.md の #69）
+    const narrowed = tok ? narrowedTypeAt(analysis, document, tok, sym) : undefined;
+    if (narrowed) {
+        md.appendCodeblock(renderSignature({ ...sym, typeAnn: null }, narrowed), 'arrow');
+        md.appendMarkdown(`\n\nnarrowed from \`${sym.typeAnn ?? sym.inferred}\``);
+        return new vscode.Hover(md, w.range);
+    }
     md.appendCodeblock(renderSignature(sym, inferred), 'arrow');
     if (sym.bases.length > 0 && (sym.kind === 'class' || sym.kind === 'trait')) {
         md.appendMarkdown(`\n\nimplements: ${sym.bases.map(b => `\`${b}\``).join(', ')}`);
@@ -810,7 +829,67 @@ function receiverTypeAt(
 
 /** 型名（メンバ表の鍵）として引けるか。 */
 function knownType(analysis: Analysis, t: string | null | undefined): t is string {
-    return !!t && (analysis.members[t] !== undefined || preludeMembers[t] !== undefined);
+    return !!t && (analysis.members[t] !== undefined || preludeMembers[t] !== undefined || builtinValueMembers(t) !== null);
+}
+
+/** `a, b[c, d], e` を最上位のカンマで分ける。 */
+function splitTopLevel(s: string): string[] {
+    const out: string[] = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (c === '[' || c === '(') depth++;
+        else if (c === ']' || c === ')') depth--;
+        else if (c === ',' && depth === 0) {
+            out.push(s.slice(start, i).trim());
+            start = i + 1;
+        }
+    }
+    out.push(s.slice(start).trim());
+    return out;
+}
+
+const builtinValueMemberCache = new Map<string, MemberTable | null>();
+
+/**
+ * 組み込みの値の型（`str` / `list[int]` / `dict[str, int]` / `Result[int, str]` …）のメソッドの表。型検査器が戻り値の型を
+ * 引く表（`src/type_check/builtin_method_sigs.rs`）から作り、型引数（`T` / `K` / `V` / `E`）を受け手の型で置き換える
+ * （open_bugs.md #66）。組み込みの値の型でなければ null。
+ */
+function builtinValueMembers(typeName: string): MemberTable | null {
+    const cached = builtinValueMemberCache.get(typeName);
+    if (cached !== undefined) return cached;
+    let result: MemberTable | null = null;
+    const m = /^(\w+)(?:\[(.*)\])?$/.exec(typeName.trim());
+    const table = m ? builtinMethodTables[m[1]] : undefined;
+    if (m && table) {
+        const args = m[2] !== undefined ? splitTopLevel(m[2]) : [];
+        // 型引数を書いていない（`list` だけ）ときは型引数の名前のまま出す
+        const subst = new Map<string, string>();
+        table.params.forEach((p, i) => { if (args[i]) subst.set(p, args[i]); });
+        const re = table.params.length ? new RegExp(`\\b(${table.params.join('|')})\\b`, 'g') : null;
+        const sub = (s: string | null): string | null =>
+            s === null || !re ? s : s.replace(re, name => subst.get(name) ?? name);
+        result = {
+            bases: [],
+            members: table.members.map(mem => ({
+                name: mem.name,
+                kind: mem.kind,
+                type: sub(mem.type),
+                access: mem.access,
+                params: mem.params.map(p => ({
+                    name: p.name,
+                    label: sub(p.label) ?? p.label,
+                    type: sub(p.type),
+                    optional: p.optional,
+                    variadic: p.variadic,
+                })),
+            })),
+        };
+    }
+    builtinValueMemberCache.set(typeName, result);
+    return result;
 }
 
 /**
@@ -827,6 +906,33 @@ function exprTypeOfToken(analysis: Analysis, t: Token): string | undefined {
         found ??= e.type;
     }
     return found;
+}
+
+/**
+ * 変数 `sym` を**使っている位置**（トークン `t`）で型検査器が付けた型が、宣言の型と違えばその型（型ガードで絞り込んだ型・
+ * open_bugs.md の #69）。同じなら・宣言の位置なら・判らなければ undefined。
+ *
+ * 型検査器は読みの位置ごとに型を焼く（`if x is int:` の中・`else:` の中は絞り込んだ型）ので、`exprTypes` の型がそのまま答え。
+ * ⚠ 構文エラー中の解析は直前に通ったテキストのもの（`getAnalysis` の `lastGood`・`stale`）で、位置がずれていることがある。
+ *   そのテキストでも同じ行の先頭からこのトークンの終わりまでが今と同じときだけ使う（`x.` と打った行が前と同じ `x` の行）。
+ *   別の式の型を拾わないため。その位置の使用（`uses`）が別の宣言を指すときも使わない（仮引数の使用は `uses` に無い）。
+ * ⚠ 宣言の型の綴り（注釈の `typeAnn` は書いたまま）と比べるので、空白は除いて比べる。
+ */
+function narrowedTypeAt(analysis: Analysis, document: vscode.TextDocument, t: Token, sym: Symbol): string | undefined {
+    if (analysis.stale) {
+        const old = analysis.sourceLines?.[t.line];
+        const now = document.lineAt(t.line).text;
+        if (old === undefined || old.slice(0, t.endCol) !== now.slice(0, t.endCol) || t.endLine !== t.line) return undefined;
+    }
+    if (sym.kind !== 'variable' && sym.kind !== 'param') return undefined;
+    if (t.line === sym.at.line && t.col === sym.at.col) return undefined;
+    const decl = useIndexOf(analysis).get(`${t.line}:${t.col}`);
+    if (decl === null || (decl && (decl.line !== sym.at.line || decl.col !== sym.at.col))) return undefined;
+    const ty = exprTypeOfToken(analysis, t);
+    const declared = sym.inferred ?? sym.typeAnn;
+    if (!ty || !declared) return undefined;
+    const norm = (s: string) => s.replace(/\s+/g, '');
+    return norm(ty) === norm(declared) ? undefined : ty;
 }
 
 /**
@@ -862,6 +968,9 @@ function typeOfExprEndingAt(analysis: Analysis, document: vscode.TextDocument, i
         // 受け手そのものが型名（`MyEnum.` / `MyClass.`）かモジュールの束縛名ならその表。
         if (knownType(analysis, text)) return text;
         const sym = lookup(analysis, text, t.line, { line: t.line, col: t.col });
+        // 型ガードで絞り込んだ位置（`if x is Dog:` の中の `x.`）は絞り込んだ型のメンバ（open_bugs.md の #69）
+        const narrowed = sym ? narrowedTypeAt(analysis, document, t, sym) : undefined;
+        if (knownType(analysis, narrowed)) return narrowed;
         if (knownType(analysis, sym?.typeAnn)) return sym!.typeAnn;
         if (knownType(analysis, sym?.inferred)) return sym!.inferred;
         return inferred();
@@ -874,7 +983,7 @@ function typeOfExprEndingAt(analysis: Analysis, document: vscode.TextDocument, i
 function membersOf(analysis: Analysis, typeName: string, seen = new Set<string>()): Member[] {
     if (seen.has(typeName)) return [];
     seen.add(typeName);
-    const table = analysis.members[typeName] ?? preludeMembers[typeName];
+    const table = analysis.members[typeName] ?? preludeMembers[typeName] ?? builtinValueMembers(typeName);
     if (!table) return [];
     const out = [...table.members];
     for (const base of table.bases) out.push(...membersOf(analysis, base, seen));

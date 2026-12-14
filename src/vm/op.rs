@@ -11,12 +11,12 @@ use crate::interpreter::{FastBuiltin, FastMethod};
 /// 受け手が `let` の名前であること（`arg_is_mutable` が偽・native_object_access_plan.md 6-1・D-8）。
 /// 立っていれば `let self` は受け手を共有し、立っていなければ（`mut` の名前・名前でない式）複製する。
 /// ⚠ 「立っていない＝複製」の向きにしてある（ビットを知らない作り手は保守的に複製になる）。
-/// ⚠ 引数が 32 個の呼び出しでは bit 31 は引数 31 のものなので立てず、読む側も見ない（[`recv_is_mut`]）。
+/// ⚠ 引数が 32 個以上の呼び出しでは立てず、読む側も見ない（[`recv_is_mut`]。以前 bit 31 が引数 31 の印だった名残・[`MUT_ARG_BITS`]）。
 pub(crate) const MASK_RECV_LET: u32 = 1 << 31;
 
 /// この呼び出しに「受け手・ほかの引数と重ならない引数」の印がある（型検査の注釈 `AstAnnotations::disjoint_args`・
 /// copy_alloc_speed_plan.md 4-6）。立っていれば、実行時に呼び出しの `node_id` で印を引く（立っていない呼び出しは
-/// 表を引かない）。⚠ 引数が 30 個以上の呼び出しでは bit 30 は引数のものなので立てない。
+/// 表を引かない）。⚠ 引数が 30 個以上の呼び出しでは立てない（以前 bit 30 が引数の印だった名残・[`MUT_ARG_BITS`]）。
 /// 引数が [`DISJOINT_PACK_MAX`] 個以下の呼び出しは、印そのものを `mut_mask` のビット [`DISJOINT_SHIFT`] から上に詰めて運び、
 /// 表を引かない（[`packed_disjoint`]・call_speed_plan.md 7-2）。
 pub(crate) const MASK_DISJOINT_INFO: u32 = 1 << 30;
@@ -37,8 +37,33 @@ pub(crate) fn packed_disjoint(mut_mask: u32, argc: usize) -> Option<u32> {
 
 /// この呼び出しは束縛で何もしない（型検査の注釈 `AstAnnotations::trivial_binds`・call_speed_plan.md 5-4）: 呼び先が静的に決まり、
 /// どの引数も数・真偽値・文字列で仮引数の型と同じ。立っていれば、段を積むとき引数の走査と仮引数ごとの束縛を飛ばす（debug ビルドは
-/// 今までの確かめと突き合わせる）。⚠ 引数が 29 個以上の呼び出しでは bit 29 は引数のものなので立てない。
+/// 今までの確かめと突き合わせる）。⚠ 引数が 29 個以上の呼び出しでは立てない（以前 bit 29 が引数の印だった名残・[`MUT_ARG_BITS`]）。
 pub(crate) const MASK_TRIVIAL_BIND: u32 = 1 << 29;
+
+/// `mut_mask` に引数ごとの「`mut` の値か」の印を持てる引数の数（ビット 0〜28。ビット 29〜31 は旗）。これより後ろの引数
+/// （30 個目から）は印を持たず、保守的に「`mut` の値」（`let` の仮引数へは写す・名前でない式の引数と同じ扱い）と読む
+/// （open_bugs.md #64）。⚠ 以前は引数 29〜31 の印が旗のビットに入り（`mut` の引数 29 が [`MASK_TRIVIAL_BIND`] に読めた）、
+/// 引数 33 個以上の呼び出しは VM に載らなかった（`too-many-args`）。
+pub(crate) const MUT_ARG_BITS: usize = 29;
+
+/// 引数 `i` の印（[`MUT_ARG_BITS`] より後ろは 0）。`mut_mask` を作る側（コンパイラ）が使う。
+#[inline(always)]
+pub(crate) const fn mut_arg_bit(i: usize) -> u32 {
+    if i < MUT_ARG_BITS {
+        1 << i
+    } else {
+        0
+    }
+}
+
+/// 引数ごとの印だけ（旗を除く）のビット。
+pub(crate) const MUT_ARG_MASK: u32 = (1 << MUT_ARG_BITS) - 1;
+
+/// 引数 `i` が `mut` の値か（[`MUT_ARG_BITS`] より後ろは保守的に真）。`mut_mask` を読む側が使う。
+#[inline(always)]
+pub(crate) fn arg_is_mut(mut_mask: u32, i: usize) -> bool {
+    i >= MUT_ARG_BITS || (mut_mask >> i) & 1 == 1
+}
 
 /// メソッド呼び出しの受け手が `mut` の値か（`let self` で複製が要るか）。[`MASK_RECV_LET`] を参照。
 #[inline(always)]

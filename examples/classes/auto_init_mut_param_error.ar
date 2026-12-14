@@ -1,0 +1,14 @@
+# auto_init_mut_param_error.ar — `mut` のフィールドへは、型を広げた値を渡せない
+#
+# `mut` のフィールドは自動の `__init__` が `mut` の仮引数で受ける。`mut` の仮引数は呼ぶ側の値を共有するので、
+# new_type の値を親の型として受けない（容器の型を広げる形も同じ）。誤り:
+#   argument 0 of 'Track.__init__' expects 'float' but got 'Meter'
+# `let length: float` のフィールドなら通る。
+
+new_type Meter: float
+
+class Track:
+    mut length: float
+
+let m: Meter = Meter(3.5)
+mut t = Track(m)

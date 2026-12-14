@@ -42,12 +42,23 @@ impl TypeChecker {
 
     /// 型ガードで絞り込んだ変数を今のスコープに宣言し直す。**付け替え・中身の書き換えの可否は元の
     /// 束縛のまま**（`from m import X` の `X` は付け替えられないが中身は書き換えられることがある）。
+    /// 絞り込む前の型（[`VarInfo::narrowed_from`]）を覚え、代入はその型で照らす（open_bugs.md #33）。
     pub(super) fn declare_narrowed(&mut self, name: String, ty: InferredType) {
-        let (mutable, contents_mutable, binding) = self
+        let (mutable, contents_mutable, binding, from) = self
             .lookup(&name)
-            .map(|i| (i.mutable, i.contents_mutable, i.binding))
-            .unwrap_or((false, false, None));
+            // `Result` の中の値に絞り込んだ欄（付け替えられない）は、その中の値の型から絞り込む
+            .map(|i| {
+                let from = match &i.narrowed_from {
+                    Some(f) if i.result_inner.is_none() => f.clone(),
+                    _ => i.ty.clone(),
+                };
+                (i.mutable, i.contents_mutable, i.binding, Some(from))
+            })
+            .unwrap_or((false, false, None, None));
         self.state.declare_with_contents(name.clone(), ty, mutable, contents_mutable);
+        if let Some(from) = from {
+            self.state.set_narrowed_from(&name, from);
+        }
         // 絞り込みは同じ変数の宣言し直しなので、元の束縛を指したままにする（2-2）。
         if let Some(idx) = binding {
             self.state.set_binding(&name, idx);
@@ -60,11 +71,41 @@ impl TypeChecker {
     ///   `r = 5` を許すと分岐の後の `r`（型は `Result`）に中の型の値が残り、中身の書き換え（`r.append(..)`）は取り出した値の
     ///   側に効くとは限らない。
     pub(super) fn declare_result_narrowed(&mut self, name: String, ty: InferredType, is_ok: bool) {
-        let binding = self.lookup(&name).and_then(|i| i.binding);
+        let (binding, from) = self.lookup(&name).map(|i| (i.binding, Some(i.ty.clone()))).unwrap_or((None, None));
         self.state.declare_with_contents(name.clone(), ty, false, false);
         self.state.set_result_inner(&name, is_ok);
+        // 元の `Result` の型（`r.is_OK()` の受け手として読むとき・`keep_result_read`・open_bugs.md #33）
+        if let Some(from) = from {
+            self.state.set_narrowed_from(&name, from);
+        }
         if let Some(idx) = binding {
             self.state.set_binding(&name, idx);
+        }
+    }
+
+    /// ループの本体を検査する `f`（`while` の条件も含めて渡す）。検査の間に**ループの外で絞り込んだ**変数の絞り込みが外れたら
+    /// （本体で違う型の値を代入した）、その検査の診断と記録を捨てて、外れた型のまま本体を検査し直す（open_bugs.md #33）。
+    /// 2 周目以降は代入の後の型で読むので、1 周目の検査（代入の前の読みは絞り込んだ型）だけでは足りない。
+    /// 外れるものが無くなるまで繰り返す（外れるたびに絞り込みが減るので終わる）。
+    pub(super) fn with_loop_recheck(&mut self, mut f: impl FnMut(&mut Self)) {
+        let depth = self.state.scope_depth();
+        loop {
+            let diag_mark = self.diags.mark();
+            let bindings_len = self.bindings.as_ref().map(Vec::len);
+            let uses_len = self.uses.as_ref().map(Vec::len);
+            let widen_mark = self.state.widen_mark();
+            f(self);
+            if !self.state.widened_at_or_below(widen_mark, depth) {
+                return;
+            }
+            self.diags.rollback(diag_mark);
+            if let (Some(v), Some(n)) = (self.bindings.as_mut(), bindings_len) {
+                v.truncate(n);
+            }
+            if let (Some(v), Some(n)) = (self.uses.as_mut(), uses_len) {
+                v.truncate(n);
+            }
+            self.pending_binding = None;
         }
     }
 

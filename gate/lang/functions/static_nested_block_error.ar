@@ -1,0 +1,40 @@
+# static_nested_block_error.ar — 関数の本体の入れ子のブロックの `static mut` は静的な誤り（open_bugs.md の #59）
+#
+# 対になる正常系: static_scopes.ar（関数・`gen`・メソッドの本体の直下、入れ子の関数の本体の直下、クラスの本体）
+#
+# ⚠ 以前は型検査を通り、関数を呼ぶと `VmForceError: cannot compile function '..' to bytecode` だった（VM は本体の直下の
+#   `static` だけを前もって控える）。利用者の決定（2026-12-14）: 本体の直下にしか書けない。
+
+fn in_if(let flag: bool) -> int:
+    static mut top = 0
+    if flag:
+        static mut hits = 0   # expect: static StaticInNestedBlock
+        hits += 1
+    return top
+
+fn in_loops() -> int:
+    for i in range(2):
+        static mut k = 0   # expect: static StaticInNestedBlock
+    while False:
+        static mut w = 0   # expect: static StaticInNestedBlock
+    return 0
+
+fn in_block_expr() -> int:
+    let v = block -> int:
+        static mut b = 0   # expect: static StaticInNestedBlock
+        block_return 1
+    return v
+
+gen in_gen() -> int:
+    match 1:
+        case 1:
+            static mut m = 0   # expect: static StaticInNestedBlock
+            yield m
+
+class C:
+    fn method(let self) -> int:
+        try:
+            static mut t = 0   # expect: static StaticInNestedBlock
+        except Exception:
+            pass
+        return 0

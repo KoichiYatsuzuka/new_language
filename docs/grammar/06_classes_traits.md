@@ -109,14 +109,14 @@ class Vec3:
     mut x: float
     mut y: float
     mut z: float
-    # 自動生成: fn __init__(mut self, let x: float, let y: float, let z: float) -> None:
+    # 自動生成: fn __init__(mut self, mut x: float, mut y: float, mut z: float) -> None:
     #               self.x = x; self.y = y; self.z = z
 
 let v = Vec3(1.0, 2.0, 3.0)
 ```
 
 **自動 `__init__` の生成ルール**:
-1. `mut`/`let` フィールドを宣言順に引数として追加
+1. `mut`/`let` フィールドを宣言順に引数として追加。引数の `let` / `mut` はフィールドに合わせる（`mut` のフィールドは `mut` の引数）
 2. フィールドと同名の引数を `self.field = arg` で初期化
 3. trait から継承したフィールドも含まれる
 4. **シグネチャが一致する `__init__` を書いたら生成しない**: 書いた `__init__` が、フィールドを宣言順に（trait のフィールドが先）
@@ -127,6 +127,16 @@ let v = Vec3(1.0, 2.0, 3.0)
    生成しても、同じ実引数では先に書いた `__init__` が選ばれて呼ばれないため。見分けられる `__init__` だけなら、自動生成のものも
    オーバーロードとして並ぶ（`gate/lang/classes/init_signature_match.ar`）。⚠ 違うクラス・trait どうしは構文だけでは決められない
    ので生成し、重なるなら型検査の `OverloadNotDistinguishable` が知らせる
+
+**`mut` のフィールドの引数**（open_bugs.md #70・2026-12-14 の決定）:
+- Python のオブジェクト（`import[py]`）は `mut` でしか持てないので、`mut` のフィールドに持てる（`mut c: pm.Counter`）。
+  `let` のフィールドは 静的な誤り（「field 'c' holds a Python object, so it must be declared mut」）。
+- `mut` の引数へ `let` の値（`let` / `const` の名前）を渡すと、**写してから渡す**（`__copy__` を呼び、写しは書ける）。元の
+  `let` の値は変わらない。手で書いた `__init__` の `mut` の引数も同じ。
+- `mut` の値は格納（`self.f = f`）で写す（`__copy__` は呼ばない）。作りたての値（式）は写さずに入る。
+- `mut` の引数は呼ぶ側の値を共有するので、型を広げて受けない: `mut dogs: list[HasN]` へ `[Dog(5)]`（`list[Dog]`）、
+  `mut length: float` へ new_type の `Meter` の値は静的な誤り（`CallArgTypeMismatch`）。宣言した型の値を渡すか、`let` の
+  フィールドにする（`let` の引数は今までどおり広げて受ける）。
 
 ---
 

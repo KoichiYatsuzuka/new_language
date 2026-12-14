@@ -1,0 +1,25 @@
+# auto_init_mut_param_error.ar — `mut` のフィールドは自動の `__init__` が `mut` の仮引数で受ける（open_bugs.md #70）
+#
+# `mut` の仮引数は呼ぶ側の値を共有するので、型を広げて受けない（利用者の決定 2026-12-14・以前は `let` の仮引数で受けて通った）:
+#   - 容器の型を広げる形（`list[Dog]` を `list[HasN]` のフィールドへ）
+#   - new_type の値を親の型のフィールドへ（language-differences.md: new_type は `mut` の仮引数へ入らない）
+# `let` のフィールドなら通る。正しい形は auto_init_mut_param.ar。
+
+protocol HasN:
+    mut n: int
+
+class Dog:
+    mut n: int
+
+class Pack:
+    mut dogs: list[HasN]
+
+mut p = Pack([Dog(5)])   # expect: static CallArgTypeMismatch
+
+new_type Meter: float
+
+class Track:
+    mut length: float
+
+let m: Meter = Meter(3.5)
+mut t = Track(m)   # expect: static CallArgTypeMismatch

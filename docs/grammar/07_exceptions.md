@@ -61,6 +61,7 @@ raise                               # 現在の例外を再送出 (bare raise)
 ```
 
 - `raise 式` の式は例外のインスタンスでなければなりません（型で分かれば静的な誤り `InvalidRaiseType`）。
+  `Error` 型の値（`let e: Error`・`Result[T, Error]` の `if r.is_ERR():` の中の `r`）も送出できます（中身は `Error` を実装したクラスのインスタンス）。
 - 式の無い `raise` は、**今処理している例外**（いちばん内側の `except` の本体・`finally` の中の例外）を送出し直します。
   `except` の中で別の例外を捕まえても、その処理が終われば元に戻ります（CPython と同じ）。処理している例外が無ければ `RuntimeError`。
 

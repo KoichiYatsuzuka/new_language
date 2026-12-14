@@ -132,6 +132,18 @@ pub extern "C" fn ar_builtin_types() -> usize {
     })
 }
 
+/// 組み込みの値のメソッドの表（JSON）を結果バッファに置く（`.` の補完・ホバー・open_bugs.md #66）。戻り値はバイト長
+/// （[`ar_builtins`] と同じ読み方）。型検査器が戻り値の型に使う表（`type_check::builtin_method_sigs`）と同じ。
+#[no_mangle]
+pub extern "C" fn ar_builtin_methods() -> usize {
+    let json = crate::analyze::builtin_methods_json();
+    RESULT.with(|r| {
+        let mut r = r.borrow_mut();
+        *r = json.into_bytes();
+        r.len()
+    })
+}
+
 /// 直近の解析結果 JSON の先頭ポインタ。
 #[no_mangle]
 pub extern "C" fn ar_result_ptr() -> *const u8 {

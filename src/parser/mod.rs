@@ -81,6 +81,10 @@ pub(crate) struct TraitInfo {
     /// ⚠ 注入は**パース時**に行う。`exec_trait_def` は trait のメソッド本体を保持しないので
     /// 実行時に引き継ぐ先が無く、これが無いと「宣言はできるが呼べない」状態になっていた。
     pub(crate) default_methods: Vec<Stmt>,
+    /// 本体に展開で増えるメンバー（`!装飾子`・配置メタ関数の呼び出し）があるか（open_bugs.md #60）。立っていれば、上の 3 つは
+    /// 展開器が trait の本体を展開した後に作り直し（`meta_expand` の `Stmt::TraitDef` の腕）、この trait を継ぐクラスの仕上げも
+    /// 展開の後へ回す（[`crate::parser::classes::class_finalize_deferred`]）。
+    pub(crate) deferred: bool,
 }
 
 pub struct Parser {
@@ -202,6 +206,7 @@ impl Parser {
                 template_params: vec![],
                 virtual_methods: vec![],
                 default_methods: vec![],
+                deferred: false,
                 fields: vec![
                     (
                         "message".to_string(),

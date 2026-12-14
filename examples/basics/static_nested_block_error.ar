@@ -1,0 +1,13 @@
+# static_nested_block_error.ar — `static mut` は関数の本体の直下にだけ書ける（open_bugs.md の #59）
+#
+# `if` / `for` / `while` / `match` / `try` / `block:` の中の `static mut` は静的な誤り。本体の先頭に書く。
+
+fn count_hits(let flag: bool) -> int:
+    static mut total = 0      # OK: 本体の直下
+    if flag:
+        static mut hits = 0   # StaticTypeError: `static mut hits` must be written directly in the function body, ...
+        hits += 1
+    total += 1
+    return total
+
+print(count_hits(True))

@@ -36,6 +36,8 @@ interface FrontendExports {
     ar_builtins(): number;
     /** 古い wasm には無い（`builtinTypes` が空を返す） */
     ar_builtin_types?(): number;
+    /** 古い wasm には無い（`builtinMethods` が空を返す） */
+    ar_builtin_methods?(): number;
 }
 
 /** 診断 1 件。`at` は 0 始まりの行・列で、位置不明のときは null。 */
@@ -202,6 +204,40 @@ export function builtinTypes(): BuiltinType[] {
         return JSON.parse(new TextDecoder().decode(out)) as BuiltinType[];
     } catch {
         return [];
+    }
+}
+
+/** 組み込みの値のメソッド 1 つ（`crates/arrow-frontend/src/analyze.rs` の `builtin_methods_json`）。 */
+export interface BuiltinMethodMember {
+    name: string;
+    kind: string;
+    /** 戻り値の型。型引数（`T` / `K` / `V` / `E`）はそのまま */
+    type: string;
+    access: string;
+    params: { name: string; label: string; type: string | null; optional: boolean; variadic: boolean }[];
+}
+
+/** 種類ごとの表（`list` → 型引数の名前 `["T"]` とメソッドの一覧）。 */
+export interface BuiltinMethodTable {
+    params: string[];
+    members: BuiltinMethodMember[];
+}
+
+/**
+ * 組み込みの値（`str` / `list[T]` / `dict[K, V]` / `Result[T, E]` …）のメソッドの表。型検査器が戻り値の型を
+ * 引く表（`src/type_check/builtin_method_sigs.rs`）を wasm から受け取る（open_bugs.md #66）。
+ *
+ * @returns 種類の名前からの表。wasm が使えない・古い wasm なら空。
+ */
+export function builtinMethods(): Record<string, BuiltinMethodTable> {
+    const ex = exports_;
+    if (!ex || !ex.ar_builtin_methods) return {};
+    try {
+        const len = ex.ar_builtin_methods();
+        const out = new Uint8Array(ex.memory.buffer, ex.ar_result_ptr(), len);
+        return JSON.parse(new TextDecoder().decode(out)) as Record<string, BuiltinMethodTable>;
+    } catch {
+        return {};
     }
 }
 

@@ -1,0 +1,36 @@
+# guard_else_narrow_error.ar — 型ガードの後ろの `else` の型は、前の条件で除いた型の残り（open_bugs.md の #69）
+#
+# 対になる正常系: guard_else_narrow.ar
+#
+# ⚠ 以前は `else:` の中が元の型のままで、`Union` の値を何にも使えなかった（演算は OperationOnUnion）。いまは残りの型なので、
+#   残りに無い型として使うと誤り。
+
+fn a(let x: Union[int, float, str]) -> str:
+    if x is str:
+        return x
+    else:
+        let s: str = x   # expect: static VarTypeMismatch
+        return s
+
+fn b(let x: Option[int]) -> str:
+    if x is None:
+        return ""
+    else:
+        let t: str = x   # expect: static VarTypeMismatch
+        return t
+
+fn c(let r: Result[int, str]) -> int:
+    if r.is_OK():
+        return r
+    else:
+        let n: int = r   # expect: static VarTypeMismatch
+        return n
+
+fn d(let x: Union[int, float, str]) -> int:
+    if x is str:
+        return 0
+    elif x is int:
+        return x
+    else:
+        let i: int = x   # expect: static VarTypeMismatch
+        return i

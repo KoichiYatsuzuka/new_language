@@ -148,6 +148,12 @@ impl TypeChecker {
                         kind: TypeErrorKind::StaticOutsideFunction { name: name.clone() },
                         span: Some(span.clone()),
                     });
+                } else if self.state.in_deferred_body() && !self.state.in_fn_body_top() && !self.state.in_class_body() {
+                    // 本体の入れ子のブロックの `static mut` は誤り（open_bugs.md #59・本体の直下にしか書けない）
+                    self.report_error(StaticTypeError {
+                        kind: TypeErrorKind::StaticInNestedBlock { name: name.clone() },
+                        span: Some(span.clone()),
+                    });
                 }
                 let ty = self.infer(expr);
                 self.note_binding(name, &ty);
@@ -196,7 +202,19 @@ impl TypeChecker {
                 //      y = [y]       # list[list[int]] ⇒ エラー
                 //    検査を緩めて例題の失敗を避けるのではなく、例題側を直す
                 //    （`equality_depth_limit_error.ar` は `mut y: list` へ直した）。
-                let declared = self.lookup(name).map(|i| i.ty.clone());
+                // 型ガードで絞り込んだ変数は、絞り込む前の型で照らす（open_bugs.md #33）。絞り込んだ型と違う型の値を入れたら、
+                // ここから後ろは絞り込む前の型（`while cur is not None: .. cur = cur.next` の後ろの `cur`）
+                let (declared, narrowed) = match self.lookup(name) {
+                    // `Result` の中の値に絞り込んだ欄は付け替えられない（上の `AssignToImmutable`）ので、今までどおり中の値の型で照らす
+                    Some(i) => match &i.narrowed_from {
+                        Some(from) if i.result_inner.is_none() => (Some(from.clone()), Some(i.ty.clone())),
+                        _ => (Some(i.ty.clone()), None),
+                    },
+                    None => (None, None),
+                };
+                if narrowed.is_some_and(|n| n != rhs_ty) {
+                    self.state.widen_narrowed(name);
+                }
                 if let Some(declared) = declared {
                     if !matches!(declared, InferredType::Unresolved | InferredType::Any)
                         && !self.mentions_type_param(&declared)
@@ -292,11 +310,13 @@ impl TypeChecker {
             } => self.check_if(branches, else_body),
             Stmt::Match { subject, arms, .. } => self.check_match(subject, arms),
             Stmt::While { cond, body, span: _ } => {
-                // ⚠ 条件は `bool` でなければならない（D-12・検体 K2）。
-                self.check_condition_is_bool(cond, "while");
-                self.push_scope();
-                self.with_jump_frame(JumpFrame::Loop, |c| c.check_stmts(body));
-                self.pop_scope();
+                // 条件は周ごとに評価するので、本体と一緒に検査し直す（`with_loop_recheck`・open_bugs.md #33）。条件の型ガードで本体を絞り込む
+                self.with_loop_recheck(|c| {
+                    c.push_scope();
+                    c.check_while_cond(cond);
+                    c.with_jump_frame(JumpFrame::Loop, |c| c.check_stmts(body));
+                    c.pop_scope();
+                });
             }
             Stmt::For {
                 targets,
@@ -312,7 +332,6 @@ impl TypeChecker {
                 }
                 let elem_ty = self.iter_element_type(&iter_ty);
                 self.note_python_iteration(iter, &iter_ty, &elem_ty);
-                self.push_scope();
                 // 分割代入（`for k, v in pairs`）は要素がタプルのときだけ各要素型へ割り当てる。
                 let target_tys: Vec<InferredType> = match (&elem_ty, targets.len()) {
                     (_, 1) => vec![elem_ty.clone()],
@@ -335,36 +354,40 @@ impl TypeChecker {
                 let target_mut = *mut_targets || self.path_is_mutable(iter).unwrap_or(false);
                 // ループ変数が「誰からも書き換わらない値」か（反復対象が証明できた経路・3-1）。`for mut` は写しなので対象外
                 let iter_proven = !*mut_targets && self.proven_immutable_path(iter);
-                self.for_var_proof.push(targets.iter().map(|t| (t.clone(), iter_proven)).collect());
-                for (t, ty) in targets.iter().zip(target_tys) {
-                    // ⚠ Python の物を受けるループ変数は `for mut` と書く（D-11）。外の束縛が `mut` でも要る（実行時も
-                    //   `mut` と書いたかだけで判定する）
-                    if !*mut_targets && t != "_" {
-                        self.require_mut_for_python_object(t, "for", &ty);
+                // ループの外で絞り込んだ変数を本体で付け替えたら検査し直す（`with_loop_recheck`・open_bugs.md #33）
+                self.with_loop_recheck(|c| {
+                    c.push_scope();
+                    c.for_var_proof.push(targets.iter().map(|t| (t.clone(), iter_proven)).collect());
+                    for (t, ty) in targets.iter().zip(target_tys.iter().cloned()) {
+                        // ⚠ Python の物を受けるループ変数は `for mut` と書く（D-11）。外の束縛が `mut` でも要る（実行時も
+                        //   `mut` と書いたかだけで判定する）
+                        if !*mut_targets && t != "_" {
+                            c.require_mut_for_python_object(t, "for", &ty);
+                        }
+                        // ⚠⚠ ループ変数は**ブロック内の新しい束縛**（規則 1・B4）。
+                        //    外側に同名があれば**再束縛**であり、`let` / `mut` の再宣言と
+                        //    同じくエラーにする。以前は黙って覆うだけだったので
+                        //      mut i = -1
+                        //      for i in range(3): ...
+                        //      print(i)          # -1（ループの i ではない）
+                        //    という読み違えやすい形が通っていた（B4 のケース a/d/e/f）。
+                        // ⚠ 検査は `Stmt::Let` / タプル展開と**同じ形**に揃えてある
+                        //    （`_` は除外・素の `lookup` なので組み込み名も対象）。
+                        //    新しいエラー種別を作らないのは、これが新規の規則ではなく
+                        //    **既存の再宣言規則を for ターゲットにも及ぼしただけ**だから。
+                        if t != "_" && c.already_declared(t) {
+                            c.report_error(StaticTypeError {
+                                kind: TypeErrorKind::VariableRedeclaration { name: t.clone() },
+                                span: None,
+                            });
+                        }
+                        c.note_binding(t, &ty);
+                        c.declare(t.clone(), ty, target_mut);
                     }
-                    // ⚠⚠ ループ変数は**ブロック内の新しい束縛**（規則 1・B4）。
-                    //    外側に同名があれば**再束縛**であり、`let` / `mut` の再宣言と
-                    //    同じくエラーにする。以前は黙って覆うだけだったので
-                    //      mut i = -1
-                    //      for i in range(3): ...
-                    //      print(i)          # -1（ループの i ではない）
-                    //    という読み違えやすい形が通っていた（B4 のケース a/d/e/f）。
-                    // ⚠ 検査は `Stmt::Let` / タプル展開と**同じ形**に揃えてある
-                    //    （`_` は除外・素の `lookup` なので組み込み名も対象）。
-                    //    新しいエラー種別を作らないのは、これが新規の規則ではなく
-                    //    **既存の再宣言規則を for ターゲットにも及ぼしただけ**だから。
-                    if t != "_" && self.already_declared(t) {
-                        self.report_error(StaticTypeError {
-                            kind: TypeErrorKind::VariableRedeclaration { name: t.clone() },
-                            span: None,
-                        });
-                    }
-                    self.note_binding(t, &ty);
-                    self.declare(t.clone(), ty, target_mut);
-                }
-                self.with_jump_frame(JumpFrame::Loop, |c| c.check_stmts(body));
-                self.for_var_proof.pop();
-                self.pop_scope();
+                    c.with_jump_frame(JumpFrame::Loop, |c| c.check_stmts(body));
+                    c.for_var_proof.pop();
+                    c.pop_scope();
+                });
             }
             Stmt::Block(body) => {
                 self.push_scope();

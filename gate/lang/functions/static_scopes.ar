@@ -1,6 +1,7 @@
 # static_scopes.ar — `static mut` を書ける場所: 関数・`gen`・メソッド・クラスの本体（open_bugs.md の #49）
 #
-# 対になる禁止の形: gate/lang/variables/static_toplevel_error.ar（関数の外の `static mut`）
+# 対になる禁止の形: gate/lang/variables/static_toplevel_error.ar（関数の外の `static mut`）・
+#   static_nested_block_error.ar（関数の本体の入れ子のブロックの中）
 
 from ...lib.check import check_eq
 
@@ -30,4 +31,13 @@ c.bump()
 check_eq(c.bump(), 2, "method: shared across calls")
 check_eq(C.total, 0, "class body")
 
-# ⚠ 関数の中の入れ子のブロック（`if` の中など）の `static mut` は `VmForceError` になる（open_bugs.md の #59）ので、ここでは書かない。
+# 入れ子の関数の本体の直下にも書ける（関数の中の入れ子のブロックの中は誤り: static_nested_block_error.ar・open_bugs.md の #59）
+fn outer() -> int:
+    fn inner() -> int:
+        static mut z = 0
+        z += 1
+        return z
+    inner()
+    return inner()
+
+check_eq(outer(), 2, "nested function body")

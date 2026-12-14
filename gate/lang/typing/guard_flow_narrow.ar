@@ -1,0 +1,113 @@
+# guard_flow_narrow.ar — 型ガードの絞り込みが早期 return の後ろ・`while` の本体・`if` の式にも効く（open_bugs.md の #33）
+#
+# 対になる禁止の形: guard_flow_narrow_error.ar
+# - 全部の分岐が必ず抜ける（`return` / `raise` / `break` / `continue`）`else` の無い `if` の後ろは、条件の偽の側の型
+# - `while x is not None:` の本体の `x` は `None` を除いた型
+# - 絞り込んだ `mut` の変数は、絞り込む前の型の値を代入でき、違う型の値を入れたらそこから後ろは絞り込む前の型
+from ...lib.check import check_eq
+
+class Node:
+    mut val: int
+    mut next: Option[Node]
+
+fn early(let x: Option[int]) -> int:
+    if x is None:
+        return 0
+    return x * 3
+
+fn early_union(let x: Union[int, float, str]) -> int:
+    if x is str:
+        return 0
+    elif x is float:
+        return 1
+    return x + 1                       # str と float を除いた残り（int）
+
+fn early_result(let r: Result[int, str]) -> int:
+    if r.is_ERR():
+        return -1
+    return r + 100                     # Ok の中の値
+
+fn walk(let head: Option[Node]) -> int:
+    mut cur = head
+    mut total = 0
+    while cur is not None:
+        total += cur.val
+        cur = cur.next                 # Option[Node] を代入できる（絞り込む前の型）
+    return total
+
+fn count_up(mut x: Option[int]) -> int:
+    if x is None:
+        return 0
+    while x < 10:
+        x = x + 1                      # 同じ型の値なので絞り込みは残る
+    return x
+
+fn reset(mut x: Option[int]) -> Option[int]:
+    if x is None:
+        return None
+    x = None
+    return x
+
+fn skip_none(let xs: list[Option[int]]) -> int:
+    mut s = 0
+    for v in xs:
+        if v is None:
+            continue
+        s += v
+    return s
+
+fn first_str(let xs: list[Union[int, str]]) -> str:
+    mut found = ""
+    for v in xs:
+        if v is int:
+            continue
+        found = v.upper()
+        break
+    return found
+
+fn double_or_zero(let x: Option[int]) -> int:
+    let y = if x is None -> int:
+        block_return 0
+    else:
+        block_return x * 2             # `if` の式の `else` も残りの型
+    return y
+
+fn checked(let x: Option[int]) -> int:
+    if x is None:
+        raise ValueError("none")
+    return x - 1
+
+# 絞り込んだ後に同じ型ガードを書き直してもよい（`Result` は元の値で確かめる・Union / Option の `is not` は誤りにしない）
+fn recheck_result(let r: Result[int, str]) -> int:
+    if r.is_ERR():
+        return -1
+    if r.is_OK():
+        return r * 2
+    return 0
+
+fn recheck_option(let x: Option[int]) -> int:
+    if x is None:
+        return 0
+    if x is not None:
+        return x + 1
+    return -1
+
+let n = Node(1, Node(2, Node(3, None)))
+check_eq([early(None), early(4)], [0, 12], "early return (Option)")
+check_eq([early_union("a"), early_union(1.5), early_union(5)], [0, 1, 6], "early return (Union)")
+check_eq([early_result(Ok(1)), early_result(Err("e"))], [101, -1], "early return (Result)")
+check_eq(walk(n), 6, "while narrows by its condition")
+check_eq([count_up(3), count_up(None)], [10, 0], "assigning the narrowed type keeps the narrowing")
+check_eq(reset(5), None, "assigning the declared type")
+check_eq(skip_none([1, None, 2]), 3, "continue")
+check_eq(first_str([1, "ab", "c"]), "AB", "continue in a Union")
+check_eq([double_or_zero(None), double_or_zero(4)], [0, 8], "if expression")
+check_eq(checked(5), 4, "raise")
+check_eq([recheck_result(Ok(4)), recheck_result(Err("e"))], [8, -1], "re-check a narrowed Result")
+check_eq([recheck_option(3), recheck_option(None)], [4, 0], "re-check a narrowed Option")
+
+# 最上位の `let` の変数も持ち越す
+let top: Option[int] = early(2)
+if top is None:
+    raise ValueError("none")
+check_eq(top + 1, 7, "top level")

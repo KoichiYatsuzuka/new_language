@@ -88,14 +88,21 @@ expect("fresh list holding a named value", v.x, 1)
 b.items[1].x = 4
 expect("fresh list element", b.items[1].x, 4)
 
-# `__copy__` は引数ごとに 1 回走る（作りたての値でも）
-mut cb = CBox(Counted(1))
+# `mut` のフィールドは `mut` の引数で受ける: 作りたての値は写さない（`__copy__` は走らない）
+mut cb0 = CBox(Counted(2))
+expect("fresh value stored as is", cb0.c.x, 2)
+expect("no copy hook for a fresh value", Counted.copies, 0)
+
+# `let` の値は写してから渡す: `__copy__` が 1 回走る
+let lc = Counted(1)
+mut cb = CBox(lc)
 expect("copy hook result stored", cb.c.x, 101)
 expect("copy hook ran once", Counted.copies, 1)
 
 # `__copy__` が返した値にほかの持ち主がいる: 格納した側を書き換えても、持ち主の値は変わらない
 Shared.cache.append(Shared(40))
-mut sb = SBox(Shared(1))
+let ls = Shared(1)
+mut sb = SBox(ls)
 expect("shared copy stored", sb.s.x, 40)
 sb.s.x = 41
 expect("the cached value is untouched", Shared.cache[0].x, 40)

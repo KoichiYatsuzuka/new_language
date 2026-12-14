@@ -242,68 +242,37 @@ impl TypeChecker {
         if let Some(r) = Self::py_collection_method_return(recv_ty, method, args) {
             return r;
         }
-        // `x.__iter__()` は要素の列（python_builtins_plan.md のタスク 1-4）。辞書はキー、ジェネレータは自分自身。
-        if method == "__iter__" {
-            return match recv_ty {
-                T::IteratorOf(_) => Some(recv_ty.clone()),
-                T::DictOf(k, _) => Some(T::IteratorOf(k.clone())),
-                T::ListOf(e) | T::FixedListOf(e) | T::ListLikeOf(e) | T::SetOf(e) | T::FrozenSetOf(e) => {
-                    Some(T::IteratorOf(e.clone()))
+        // 表（`builtin_method_sigs`）では書けない形（引数で結果が変わる・受け手の型そのもの・嘘の型になる）を先に決める。
+        match (recv_ty, method) {
+            // 結果が受け手の部分集合になるもの（`copy` / `intersection` / `difference`）は受け手と同じ型（素の `set` / `dict` も）
+            (T::SetOf(_) | T::FrozenSetOf(_) | T::Set | T::FrozenSet, "copy" | "intersection" | "difference")
+            | (T::DictOf(..) | T::Dict, "copy") => return Some(recv_ty.clone()),
+            // ⚠ `union` / `symmetric_difference` は引数の要素が混ざる（引数は任意のイテラブル・個数も可変）ので
+            //   返さない（嘘の型を返さない）。表の型は表示用
+            (T::SetOf(_) | T::FrozenSetOf(_) | T::Set | T::FrozenSet, "union" | "symmetric_difference") => return None,
+            // 要素の型が分からない空のリスト（`list[⊥]`）の `pop` は今までどおり
+            (T::ListOf(e), "pop") if matches!(**e, T::Never | T::Unresolved) => return None,
+            // 既定値で結果が変わる `get` / `pop` / `setdefault` は下（引数を見る）
+            (T::DictOf(..) | T::Dict, "get" | "pop" | "setdefault") => {}
+            _ => {
+                if let Some(t) = Self::table_method_return(recv_ty, method) {
+                    return Some(t);
                 }
-                T::Str => Some(T::IteratorOf(Box::new(T::Str))),
-                _ => None,
-            };
+            }
         }
-        if matches!(recv_ty, T::Str) {
-            return Self::str_method_return(method);
-        }
-        // リストのメソッド（speed_plan.md の U-2）。`count` / `index` と特殊メソッドは `builtin_members` の表。
-        if let T::ListOf(elem) | T::FixedListOf(elem) | T::ListLikeOf(elem) = recv_ty {
+        // `list_like` のメソッド（表に無い種類）: `append` と反復だけ
+        if let T::ListLikeOf(elem) = recv_ty {
             return match method {
                 "append" => Some(T::None),
-                // ⚠ `fixed_list` に `pop` / `sort` は無い。要素の型が分からない空のリスト（`list[⊥]`）は今までどおり
-                "sort" if matches!(recv_ty, T::ListOf(_)) => Some(T::None),
-                "pop" if matches!(recv_ty, T::ListOf(_)) && !matches!(**elem, T::Never | T::Unresolved) => Some((**elem).clone()),
+                "__iter__" => Some(T::IteratorOf(elem.clone())),
                 _ => None,
             };
         }
-        // bytes のメソッド（タスク 3-1・`classes/bytes_methods.rs`）。
-        if matches!(recv_ty, T::Bytes) {
-            return match method {
-                "decode" | "hex" => Some(T::Str),
-                "count" | "find" | "rfind" | "index" | "rindex" => Some(T::Int),
-                "startswith" | "endswith" | "isalnum" | "isalpha" | "isascii" | "isdigit" | "islower" | "isspace"
-                | "isupper" => Some(T::Bool),
-                "replace" | "join" | "strip" | "lstrip" | "rstrip" | "upper" | "lower" => Some(T::Bytes),
-                "split" => Some(T::ListOf(Box::new(T::Bytes))),
-                "__iter__" => Some(T::IteratorOf(Box::new(T::Int))),
-                _ => None,
-            };
-        }
-        // set / frozenset の書き換えないメソッド（タスク 3-1）。結果が受け手の部分集合になるもの（`copy` /
-        // `intersection` / `difference`）は受け手と同じ型。
-        // ⚠ `union` / `symmetric_difference` は引数の要素が混ざる（引数は任意のイテラブル・個数も可変）ので
-        //   返さない（嘘の型を返さない）。
-        if let T::SetOf(_) | T::FrozenSetOf(_) | T::Set | T::FrozenSet = recv_ty {
-            return match method {
-                "copy" | "intersection" | "difference" => Some(recv_ty.clone()),
-                "issubset" | "issuperset" | "isdisjoint" => Some(T::Bool),
-                _ => None,
-            };
-        }
-        // ジェネレータ（`generator[T]`・フェーズ10 10-7）。`next()` は要素 1 つ、`close()` は `None`。
-        // ⚠ 以前は結果に型が無く、`let v: str = g.next()` が通っていた（`for` と同じ穴）。
-        if let T::IteratorOf(elem) = recv_ty {
-            return match method {
-                "next" => Some((**elem).clone()),
-                "close" => Some(T::None),
-                _ => None,
-            };
-        }
-        let (k, v) = match recv_ty {
-            T::DictOf(k, v) => ((**k).clone(), (**v).clone()),
+        // 既定値で結果が変わる dict の `get` / `pop` / `setdefault`（ほかの dict のメソッドは表・上の `table_method_return`）
+        let v = match recv_ty {
+            T::DictOf(_, v) => (**v).clone(),
             // 要素型を持たない素の `dict`。容器の形だけは判るので `Any` を入れる。
-            T::Dict => (T::Any, T::Any),
+            T::Dict => T::Any,
             _ => return None,
         };
         // 既定値つきの `get` / `pop` / `setdefault`（タスク 3-6）: 既定値が値の型と同じならその型、`None` なら `Option[V]`、
@@ -317,9 +286,6 @@ impl TypeChecker {
         };
         let positional: Vec<&T> = args.iter().filter(|(k, _)| k.is_none()).map(|(_, t)| t).collect();
         match method {
-            "key" | "keys" => Some(T::ListOf(Box::new(k))),
-            "item" | "values" => Some(T::ListOf(Box::new(v))),
-            "items" => Some(T::ListOf(Box::new(T::Tuple(vec![k, v])))),
             // 無ければ `None` を返す（`d.get(k)` は `Option[V]`）。
             "get" | "setdefault" => match positional.as_slice() {
                 [_] => Some(or_default(&T::None)),
@@ -332,33 +298,48 @@ impl TypeChecker {
                 [_, d] => Some(or_default(d)),
                 _ => None,
             },
-            "popitem" => Some(T::Tuple(vec![k, v])),
-            "copy" => Some(recv_ty.clone()),
-            "update" | "clear" => Some(T::None),
             _ => None,
         }
     }
 
-    /// `str` のメソッドの戻り値の型（`classes/string_methods.rs`・speed_plan.md の U-2）。名前の表は
-    /// `names::BUILTIN_VALUE_METHODS`（テスト `str_methods_have_result_types` が、表の全部の名前に型があることを確かめる）。
+    /// `str` のメソッドの戻り値の型（`classes/string_methods.rs`・speed_plan.md の U-2）。表は `builtin_method_sigs`（拡張と同じ・
+    /// open_bugs.md #66）。テスト `str_methods_have_result_types` が、`names::BUILTIN_VALUE_METHODS` の全部の名前に型があることを確かめる。
     ///
     /// ⚠ 以前は `encode` のほかに型が無く、`let q: int = s.split(",")` が黙って通っていた。`match` / `search` は当たらなければ
     ///   `None` なので `Option[str]`。
+    /// ⚠ 型検査は `table_method_return` を直接呼ぶ（これはテストの入口）。
+    #[cfg(test)]
     pub(crate) fn str_method_return(method: &str) -> Option<InferredType> {
+        Self::table_method_return(&InferredType::Str, method)
+    }
+
+    /// 組み込みの値のメソッドの戻り値の型を表（`builtin_method_sigs`・VS Code 拡張と同じ表・open_bugs.md #66）から引く。
+    /// 表の型変数（`list` の `T`・`dict` の `K` / `V`・`Result` の `T` / `E`）は受け手の型の引数に置き換える。
+    /// 表に無い種類・名前は `None`。
+    pub(crate) fn table_method_return(recv_ty: &InferredType, method: &str) -> Option<InferredType> {
         use InferredType as T;
-        Some(match method {
-            "capitalize" | "center" | "expandtabs" | "format" | "join" | "ljust" | "lower" | "lstrip" | "removeprefix"
-            | "removesuffix" | "replace" | "rjust" | "rstrip" | "strip" | "sub" | "swapcase" | "title" | "upper" | "zfill" => T::Str,
-            "chars" | "findall" | "regex_split" | "rsplit" | "split" | "splitlines" => T::ListOf(Box::new(T::Str)),
-            "partition" | "rpartition" => T::Tuple(vec![T::Str, T::Str, T::Str]),
-            "count" | "find" | "index" | "ord" | "rfind" | "rindex" => T::Int,
-            "contains" | "endswith" | "isalnum" | "isalpha" | "isascii" | "isdigit" | "islower" | "isnumeric" | "isprintable"
-            | "isspace" | "isupper" | "startswith" => T::Bool,
-            "match" | "search" => T::Union(vec![T::Str, T::None]),
-            "encode" => T::Bytes,
-            "__iter__" => T::IteratorOf(Box::new(T::Str)),
+        let (kind, args): (&str, Vec<InferredType>) = match recv_ty {
+            T::Str => ("str", vec![]),
+            T::Bytes => ("bytes", vec![]),
+            T::ListOf(e) => ("list", vec![(**e).clone()]),
+            T::FixedListOf(e) => ("fixed_list", vec![(**e).clone()]),
+            T::SetOf(e) => ("set", vec![(**e).clone()]),
+            T::Set => ("set", vec![T::Any]),
+            T::FrozenSetOf(e) => ("frozenset", vec![(**e).clone()]),
+            T::FrozenSet => ("frozenset", vec![T::Any]),
+            T::DictOf(k, v) => ("dict", vec![(**k).clone(), (**v).clone()]),
+            T::Dict => ("dict", vec![T::Any, T::Any]),
+            T::IteratorOf(e) => ("generator", vec![(**e).clone()]),
+            T::Result(ok, err) => ("Result", vec![(**ok).clone(), (**err).clone()]),
             _ => return None,
-        })
+        };
+        let table = super::super::builtin_method_sigs::table_of(kind)?;
+        let sig = super::super::builtin_method_sigs::method_sig(kind, method)?;
+        let (_, ret) = super::super::builtin_method_sigs::split_sig(sig);
+        let ret = InferredType::from_ann(ret)?;
+        let map: std::collections::HashMap<String, InferredType> =
+            table.params.iter().map(|p| p.to_string()).zip(args).collect();
+        Some(Self::subst_type_params(&ret, &map))
     }
 
     pub(super) fn check_builtin_collection_method_args(

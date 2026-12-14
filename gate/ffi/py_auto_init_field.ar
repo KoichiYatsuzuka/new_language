@@ -1,0 +1,43 @@
+# py_auto_init_field.ar — `mut` のフィールドに Python のオブジェクトを持つクラスを、自動の `__init__` で作る（open_bugs.md #70）
+#
+# 自動の `__init__` の仮引数はフィールドの `let` / `mut` に合わせる（利用者の決定 2026-12-14）。`mut` のフィールドは `mut` の
+# 仮引数で受けるので、Python のオブジェクト（`mut` でしか受けられない・pandas_import_plan.md D-3）を渡せる。
+# Python のオブジェクトは写さずに共有する（Python のコードと同じ物）。`let` のフィールドは py_auto_init_field_error.ar。
+from ..lib.check import check_eq
+
+import[py] py_auto_init_field_mod as pm
+
+class Holder:
+    mut c: pm.Counter
+    mut label: str
+
+class Many:
+    mut cs: list[pm.Counter]
+
+mut c = pm.make(3)
+mut h = Holder(c, "h")
+check_eq([h.c.n, h.label], [3, "h"], "a Python object in a mut field")
+
+# 共有する: フィールドから書き換えると、元の変数からも見える（逆も）
+h.c.bump()
+check_eq(c.n, 4, "the field and the variable are the same Python object")
+c.bump()
+check_eq(h.c.n, 5, "changes through the variable are visible in the field")
+
+# 式（作りたての Python のオブジェクト）と名前つき引数
+mut h2 = Holder(pm.make(10), "h2")
+mut h3 = Holder(label="h3", c=pm.make(20))
+check_eq([h2.c.n, h3.c.n, h3.label], [10, 20, "h3"], "an expression and keyword arguments")
+
+# Python のオブジェクトを持つ list
+mut m = Many([pm.make(1), pm.make(2)])
+m.cs[0].bump()
+check_eq([x.n for mut x in m.cs], [2, 2], "a list of Python objects in a mut field")
+
+fn build(mut k: pm.Counter) -> Holder:
+    return Holder(k, "fn")
+
+mut k = pm.make(7)
+mut hf = build(k)
+hf.c.bump()
+check_eq(k.n, 8, "inside a function")

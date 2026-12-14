@@ -485,7 +485,7 @@ impl Interpreter {
         // 引数の可変性は呼ぶ側が渡す（`arg_mut`・VM は `mut_mask`）。分からなければ保守的に `mut`。
         for i in 0..vals.len() {
             let pp = fn_ref.ptr_params.get(i).copied().unwrap_or(crate::interpreter::PtrParam::None);
-            if pp == crate::interpreter::PtrParam::MutPtr && (wb_mask >> i) & 1 == 1 {
+            if pp == crate::interpreter::PtrParam::MutPtr && i < 32 && (wb_mask >> i) & 1 == 1 {
                 continue;
             }
             let arg_is_mut = arg_mut.get(i).copied().unwrap_or(true);

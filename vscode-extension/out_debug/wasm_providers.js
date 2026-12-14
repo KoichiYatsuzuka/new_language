@@ -74,6 +74,11 @@ let preludeMembers = {};
  *   補完ではこちらを優先し、**型として**出す（型の位置で関数を外すと型名が 1 つも出なかった）。
  */
 let preludeTypes = [];
+/**
+ * 組み込みの値（`str` / `list[T]` / `Result[T, E]` …）のメソッドの表（open_bugs.md #66）。型検査器が戻り値の型を引く表と
+ * 同じもの（`src/type_check/builtin_method_sigs.rs`）を wasm から受け取る。受け手の型ごとの表は `builtinValueMembers`。
+ */
+let builtinMethodTables = {};
 /** 拡張の activate から 1 度だけ呼ぶ。失敗しても致命的ではない（組み込みが出ないだけ）。 */
 function loadPrelude() {
     try {
@@ -91,6 +96,8 @@ function loadPrelude() {
         prelude = result.symbols.filter(s => s.scope === 0 && s.kind !== 'enum_member');
         preludeMembers = result.members;
         preludeTypes = (0, frontend_1.builtinTypes)();
+        builtinMethodTables = (0, frontend_1.builtinMethods)();
+        builtinValueMemberCache.clear();
         return true;
     }
     catch {
@@ -142,7 +149,7 @@ function getAnalysis(document) {
         // 構文エラー。宣言・スコープ・型は `lastGood`（**古いテキスト**）で埋めるしかないが、
         // `tokens` だけは今のテキストのものが来ている（`Lexer::tokenize()` は失敗しない）。
         // 差し替えないと、打っている最中ずっと**別の場所**に色が付く。
-        const view = lastGood ? { ...lastGood, tokens: (_b = result.tokens) !== null && _b !== void 0 ? _b : [] } : null;
+        const view = lastGood ? { ...lastGood, tokens: (_b = result.tokens) !== null && _b !== void 0 ? _b : [], stale: true } : null;
         cache.set(key, { fresh: null, lastGood, view, version: document.version });
         return view;
     }
@@ -150,6 +157,7 @@ function getAnalysis(document) {
     // 色が出なくなるだけで、拡張全体は動く。
     if (!result.tokens)
         result.tokens = [];
+    result.sourceLines = document.getText().replace(/\r\n/g, '\n').split('\n');
     cache.set(key, { fresh: result, lastGood: result, view: result, version: document.version });
     return result;
 }
@@ -407,7 +415,7 @@ function completionKindOf(kind) {
 }
 // ===== 1. Hover =====
 function provideHover(document, position) {
-    var _a;
+    var _a, _b;
     const analysis = getAnalysis(document);
     if (!analysis)
         return undefined;
@@ -474,6 +482,13 @@ function provideHover(document, position) {
         return new vscode.Hover(md, w.range);
     }
     const md = new vscode.MarkdownString();
+    // 型ガードで絞り込んだ位置（`if x is int:` の中・`else:` の中）は絞り込んだ型を見せる（open_bugs.md の #69）
+    const narrowed = tok ? narrowedTypeAt(analysis, document, tok, sym) : undefined;
+    if (narrowed) {
+        md.appendCodeblock(renderSignature({ ...sym, typeAnn: null }, narrowed), 'arrow');
+        md.appendMarkdown(`\n\nnarrowed from \`${(_b = sym.typeAnn) !== null && _b !== void 0 ? _b : sym.inferred}\``);
+        return new vscode.Hover(md, w.range);
+    }
     md.appendCodeblock(renderSignature(sym, inferred), 'arrow');
     if (sym.bases.length > 0 && (sym.kind === 'class' || sym.kind === 'trait')) {
         md.appendMarkdown(`\n\nimplements: ${sym.bases.map(b => `\`${b}\``).join(', ')}`);
@@ -662,7 +677,70 @@ function receiverTypeAt(analysis, document, position) {
 }
 /** 型名（メンバ表の鍵）として引けるか。 */
 function knownType(analysis, t) {
-    return !!t && (analysis.members[t] !== undefined || preludeMembers[t] !== undefined);
+    return !!t && (analysis.members[t] !== undefined || preludeMembers[t] !== undefined || builtinValueMembers(t) !== null);
+}
+/** `a, b[c, d], e` を最上位のカンマで分ける。 */
+function splitTopLevel(s) {
+    const out = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (c === '[' || c === '(')
+            depth++;
+        else if (c === ']' || c === ')')
+            depth--;
+        else if (c === ',' && depth === 0) {
+            out.push(s.slice(start, i).trim());
+            start = i + 1;
+        }
+    }
+    out.push(s.slice(start).trim());
+    return out;
+}
+const builtinValueMemberCache = new Map();
+/**
+ * 組み込みの値の型（`str` / `list[int]` / `dict[str, int]` / `Result[int, str]` …）のメソッドの表。型検査器が戻り値の型を
+ * 引く表（`src/type_check/builtin_method_sigs.rs`）から作り、型引数（`T` / `K` / `V` / `E`）を受け手の型で置き換える
+ * （open_bugs.md #66）。組み込みの値の型でなければ null。
+ */
+function builtinValueMembers(typeName) {
+    const cached = builtinValueMemberCache.get(typeName);
+    if (cached !== undefined)
+        return cached;
+    let result = null;
+    const m = /^(\w+)(?:\[(.*)\])?$/.exec(typeName.trim());
+    const table = m ? builtinMethodTables[m[1]] : undefined;
+    if (m && table) {
+        const args = m[2] !== undefined ? splitTopLevel(m[2]) : [];
+        // 型引数を書いていない（`list` だけ）ときは型引数の名前のまま出す
+        const subst = new Map();
+        table.params.forEach((p, i) => { if (args[i])
+            subst.set(p, args[i]); });
+        const re = table.params.length ? new RegExp(`\\b(${table.params.join('|')})\\b`, 'g') : null;
+        const sub = (s) => s === null || !re ? s : s.replace(re, name => { var _a; return (_a = subst.get(name)) !== null && _a !== void 0 ? _a : name; });
+        result = {
+            bases: [],
+            members: table.members.map(mem => ({
+                name: mem.name,
+                kind: mem.kind,
+                type: sub(mem.type),
+                access: mem.access,
+                params: mem.params.map(p => {
+                    var _a;
+                    return ({
+                        name: p.name,
+                        label: (_a = sub(p.label)) !== null && _a !== void 0 ? _a : p.label,
+                        type: sub(p.type),
+                        optional: p.optional,
+                        variadic: p.variadic,
+                    });
+                }),
+            })),
+        };
+    }
+    builtinValueMemberCache.set(typeName, result);
+    return result;
 }
 /**
  * 型検査器が**トークン `t` で終わる式**に付けた型（`exprTypes`）。
@@ -680,6 +758,38 @@ function exprTypeOfToken(analysis, t) {
         found !== null && found !== void 0 ? found : (found = e.type);
     }
     return found;
+}
+/**
+ * 変数 `sym` を**使っている位置**（トークン `t`）で型検査器が付けた型が、宣言の型と違えばその型（型ガードで絞り込んだ型・
+ * open_bugs.md の #69）。同じなら・宣言の位置なら・判らなければ undefined。
+ *
+ * 型検査器は読みの位置ごとに型を焼く（`if x is int:` の中・`else:` の中は絞り込んだ型）ので、`exprTypes` の型がそのまま答え。
+ * ⚠ 構文エラー中の解析は直前に通ったテキストのもの（`getAnalysis` の `lastGood`・`stale`）で、位置がずれていることがある。
+ *   そのテキストでも同じ行の先頭からこのトークンの終わりまでが今と同じときだけ使う（`x.` と打った行が前と同じ `x` の行）。
+ *   別の式の型を拾わないため。その位置の使用（`uses`）が別の宣言を指すときも使わない（仮引数の使用は `uses` に無い）。
+ * ⚠ 宣言の型の綴り（注釈の `typeAnn` は書いたまま）と比べるので、空白は除いて比べる。
+ */
+function narrowedTypeAt(analysis, document, t, sym) {
+    var _a, _b;
+    if (analysis.stale) {
+        const old = (_a = analysis.sourceLines) === null || _a === void 0 ? void 0 : _a[t.line];
+        const now = document.lineAt(t.line).text;
+        if (old === undefined || old.slice(0, t.endCol) !== now.slice(0, t.endCol) || t.endLine !== t.line)
+            return undefined;
+    }
+    if (sym.kind !== 'variable' && sym.kind !== 'param')
+        return undefined;
+    if (t.line === sym.at.line && t.col === sym.at.col)
+        return undefined;
+    const decl = useIndexOf(analysis).get(`${t.line}:${t.col}`);
+    if (decl === null || (decl && (decl.line !== sym.at.line || decl.col !== sym.at.col)))
+        return undefined;
+    const ty = exprTypeOfToken(analysis, t);
+    const declared = (_b = sym.inferred) !== null && _b !== void 0 ? _b : sym.typeAnn;
+    if (!ty || !declared)
+        return undefined;
+    const norm = (s) => s.replace(/\s+/g, '');
+    return norm(ty) === norm(declared) ? undefined : ty;
 }
 /**
  * トークン `idx` で終わる受け手の式の型（メンバ表の鍵）。分からなければ null。
@@ -717,6 +827,10 @@ function typeOfExprEndingAt(analysis, document, idx, depth) {
         if (knownType(analysis, text))
             return text;
         const sym = lookup(analysis, text, t.line, { line: t.line, col: t.col });
+        // 型ガードで絞り込んだ位置（`if x is Dog:` の中の `x.`）は絞り込んだ型のメンバ（open_bugs.md の #69）
+        const narrowed = sym ? narrowedTypeAt(analysis, document, t, sym) : undefined;
+        if (knownType(analysis, narrowed))
+            return narrowed;
         if (knownType(analysis, sym === null || sym === void 0 ? void 0 : sym.typeAnn))
             return sym.typeAnn;
         if (knownType(analysis, sym === null || sym === void 0 ? void 0 : sym.inferred))
@@ -729,11 +843,11 @@ function typeOfExprEndingAt(analysis, document, idx, depth) {
 }
 /** 継承元トレイトのメンバも含めて集める。 */
 function membersOf(analysis, typeName, seen = new Set()) {
-    var _a;
+    var _a, _b;
     if (seen.has(typeName))
         return [];
     seen.add(typeName);
-    const table = (_a = analysis.members[typeName]) !== null && _a !== void 0 ? _a : preludeMembers[typeName];
+    const table = (_b = (_a = analysis.members[typeName]) !== null && _a !== void 0 ? _a : preludeMembers[typeName]) !== null && _b !== void 0 ? _b : builtinValueMembers(typeName);
     if (!table)
         return [];
     const out = [...table.members];

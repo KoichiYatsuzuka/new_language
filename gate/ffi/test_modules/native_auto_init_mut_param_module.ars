@@ -1,0 +1,27 @@
+class P:
+    mut x: int
+    fn __init__(mut self, mut x: int) -> None:
+        ...
+
+
+class H:
+    mut p: P
+    mut xs: list[int]
+    fn __init__(mut self, mut p: P, mut xs: list[int]) -> None:
+        ...
+
+
+class Hand:
+    mut xs: list[int]
+    fn __init__(mut self, mut xs: list[int]) -> None:
+        ...
+
+
+fn let_args(k: int) -> list[int]:
+    ...
+
+fn hand_let() -> list[int]:
+    ...
+
+fn mut_args() -> list[int]:
+    ...

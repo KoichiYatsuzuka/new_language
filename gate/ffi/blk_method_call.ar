@@ -72,7 +72,9 @@ for r in range(3):
 
     # `__copy__` を持つクラス: 格納の写しで 101、`let` で受ける写しでもう 1 回呼ぶ
     h = fresh()
-    check("copy_gets", m.copy_gets(h, 4), 804.0)
+    # `h.c` は一時値の `C(1.0)` を写さずに入れたもの（`mut` のフィールドは `mut` の仮引数・open_bugs.md #70）。`get` の
+    # `let` の仮引数が `__copy__` で写すので 101.0 が 4 回
+    check("copy_gets", m.copy_gets(h, 4), 404.0)
 
     # 本体の `V` は、モジュールの `mustbe V` を通らない（known_bugs.md #30）。
     # ⚠ 以前は `mustbe` が名前で照合したので通り、受け手のクラスがモジュールの `V` でない（ガードが外れて本体の

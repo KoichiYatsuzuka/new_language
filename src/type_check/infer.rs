@@ -454,10 +454,17 @@ impl TypeChecker {
                     konst.set(lit);
                 }
                 // `if r.is_OK():` で絞り込んだ `Result` の読みに、中の値を取り出す印を付ける（open_bugs.md #31）
+                // ⚠ `r.is_OK()` の受け手（`keep_result_read`）は元の `Result` の値として読む（open_bugs.md #33）
+                let keep_result = self.keep_result_read && self.lookup(name).is_some_and(|v| v.result_inner.is_some());
                 if let Some(ok) = self.lookup(name).and_then(|v| v.result_inner) {
-                    konst.set_result_inner(ok);
+                    if !keep_result {
+                        konst.set_result_inner(ok);
+                    }
                 }
-                let in_scope = self.lookup(name).map(|v| v.ty.clone());
+                let in_scope = self.lookup(name).map(|v| match (&v.narrowed_from, keep_result) {
+                    (Some(from), true) => from.clone(),
+                    _ => v.ty.clone(),
+                });
                 let binding = self.lookup(name).and_then(|v| v.binding);
                 // どのスコープにも無い名前（フェーズ10 10-12）。以前は `Unresolved` に倒して素通しにしていた。
                 // ⚠ 関数表（`fn_sigs`）で型が引けても見る（name_scope_plan.md の 1-4）。関数表はプログラム全体の
@@ -640,6 +647,7 @@ impl TypeChecker {
                 }
             }
             Expr::Subscript { object, index, node_id } => {
+                let assign_target = std::mem::take(&mut self.subscript_is_assign_target);
                 let obj_ty = self.infer(object);
                 if self.check_not_optional(object, &obj_ty, "subscript") {
                     return InferredType::Unresolved;
@@ -655,6 +663,14 @@ impl TypeChecker {
                 // CPython の物の添字に Arrow の list などをキャストせずに使わない（`df[["a", "b"]]`・D-12・2-11）
                 if self.is_python_value(&obj_ty) {
                     self.check_no_arrow_collection_to_python(&idx_ty, format!("subscript of `{obj_ty}`"));
+                }
+                // 利用者のクラスの添字（`g[i]`）は `g.__getitem__(i)` の呼び出し: 添字を仮引数で照らし、戻り値の型を返す
+                // （open_bugs.md の #65・スライスの添字も同じ）。代入の左辺（`g[i] = v`・実行時は `__setitem__`）は照らさない。
+                if !assign_target {
+                    if let Some(result) = self.class_subscript(&obj_ty, &idx_ty, index) {
+                        self.annotations.set_resolved(*node_id, result.clone());
+                        return result;
+                    }
                 }
                 // ⚠⚠ **スライス添字は要素ではなく「同じ種類の容器」を返す**（タスク 5.2b）。
                 //    以前は添字がスライスでも要素型を返していたので
@@ -781,19 +797,9 @@ impl TypeChecker {
             } => {
                 let at = self.fallback_span();
                 let ann = self.ann_or_none(return_type);
+                // 型ガードの絞り込み（後ろの `elif` / `else` の残りの型も）は `if` 文と同じ（open_bugs.md #33）
                 self.with_block_expr(ann, |c| {
-                    for (cond, body) in branches {
-                        // ⚠ 条件は `bool` でなければならない（D-12・検体 K1）。
-                        c.check_condition_is_bool(cond, "if");
-                        c.push_scope();
-                        c.check_stmts(body);
-                        c.pop_scope();
-                    }
-                    if let Some(body) = else_body {
-                        c.push_scope();
-                        c.check_stmts(body);
-                        c.pop_scope();
-                    }
+                    c.check_if_chain(branches, else_body);
                 });
                 // `else` が無いか、`block_return` に届かない分岐があれば、値は `None`（open_bugs.md #32）
                 let may_end = match else_body {
@@ -849,13 +855,15 @@ impl TypeChecker {
                     (InferredType::Tuple(ts), n) if ts.len() == n => ts.clone(),
                     (_, n) => vec![InferredType::Unresolved; n],
                 };
-                let yields = self.with_loop_expr_yielding(ann, |c| {
+                // ループの外で絞り込んだ変数を本体で付け替えたら検査し直す（`with_loop_recheck`・open_bugs.md #33）
+                let mut yields = Vec::new();
+                self.with_loop_recheck(|c| yields = c.with_loop_expr_yielding(ann.clone(), |c| {
                     if *comprehension {
                         c.state.begin_comprehension();
                     }
                     c.push_scope();
                     c.for_var_proof.push(targets.iter().map(|t| (t.clone(), iter_proven)).collect());
-                    for (target, ty) in targets.iter().zip(target_tys) {
+                    for (target, ty) in targets.iter().zip(target_tys.iter().cloned()) {
                         // 規則 1: 外側に同名があれば再束縛（`Stmt::For` と同じ形）。
                         if target != "_" && c.already_declared(target) {
                             c.report_error(StaticTypeError {
@@ -881,7 +889,7 @@ impl TypeChecker {
                     } else {
                         Vec::new()
                     }
-                });
+                }));
                 // `loop_yield` の無い `for` 式は、要素が無ければ（`block_return` に届かなければ）値が `None`（open_bugs.md #32）。
                 // `loop_yield` を持つ式（内包表記も）の値は積んだリストで、要素が無ければ `[]`
                 let may_end = !*comprehension && !crate::ast::body_has_loop_yield(body);
@@ -904,13 +912,15 @@ impl TypeChecker {
                 return_type,
             } => {
                 let at = self.fallback_span();
-                // ⚠ 条件は `bool` でなければならない（D-12・検体 K2）。
-                self.check_condition_is_bool(cond, "while");
                 let ann = self.ann_or_none(return_type);
-                self.with_loop_expr_yielding(ann, |c| {
-                    c.push_scope();
-                    c.check_stmts(body);
-                    c.pop_scope();
+                // 条件は周ごとに評価するので本体と一緒に検査し直す。条件の型ガードで本体を絞り込む（`while` 文と同じ・open_bugs.md #33）
+                self.with_loop_recheck(|c| {
+                    c.with_loop_expr_yielding(ann.clone(), |c| {
+                        c.push_scope();
+                        c.check_while_cond(cond);
+                        c.check_stmts(body);
+                        c.pop_scope();
+                    });
                 });
                 // `for` 式と同じ（`loop_yield` を持てば積んだリスト・open_bugs.md #32）
                 let may_end = Self::while_expr_may_end(cond, body);

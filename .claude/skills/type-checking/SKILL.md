@@ -29,7 +29,7 @@ The type checker works with the `InferredType` enum defined in `src/type_check/t
 | `SetOf(T)` | Homogeneous set |
 | `FrozenSet` / `FrozenSetOf(T)` | `frozenset` / `frozenset[T]` (python_builtins_plan.md 3-1). Mirrors `Set` / `SetOf` at every site; not assignable to/from `set[T]`. Set operators keep the left operand's kind; `==` and `<=` between set and frozenset are allowed (`binop.rs`) |
 | `PyList(T)` / `PyDict(K, V)` / `PySet(T)` | `py_list[T]` / `py_dict[K, V]` / `py_set[T]` — the value is a CPython list / dict / set (`Value::PyObject`; pandas_import_plan.md D-12 / 2-7). Not assignable to/from Arrow collections (the cast `=>` converts: `py_collection_cast` in `infer.rs`); an Arrow collection as an element is `ArrowCollectionInPython`. Element `Unresolved` = the bare name, only valid in type tests. Python-semantics operators (`py_collection_binop`), closed method table `names::PY_COLLECTION_METHODS` with return types in `py_collection_method_return`. Bound with `mut` (`holds_cpython_object`) |
-| `Bytes` | `bytes` (3-1): index → `Int`, slice / `+` / `*` → `Bytes`, iteration → `Int`, `x in b` needs `Int` or `Bytes` (`binop.rs`); method results in `builtin_collection_method_return` (`str` methods: `str_method_return`, every name in `BUILTIN_VALUE_METHODS`; `list`: `append` / `sort` → `None`, `pop` → the element; speed_plan.md D-8) |
+| `Bytes` | `bytes` (3-1): index → `Int`, slice / `+` / `*` → `Bytes`, iteration → `Int`, `x in b` needs `Int` or `Bytes` (`binop.rs`); method results in `builtin_collection_method_return`: a few special cases (set `union` → None, `Option` from `dict.get` …), then **the shared signature table** `builtin_method_sigs.rs` (`table_method_return`; str / list / dict / set / frozenset / bytes / fixed_list / generator / Result, type variables `T` / `K` / `V` / `E` substituted from the receiver). The VS Code extension reads the same table (`ar_builtin_methods`) for `.` completion and hover (open_bugs.md #66). ⚠ Parameter types in the table are display only; argument checks stay in `check_builtin_collection_method_args`. A new runtime method needs a row (test `every_builtin_value_method_has_a_signature`) |
 | `Dict` | Untyped dict |
 | `DictOf(K, V)` | Dict with key type `K` and value type `V` |
 | `Tuple(Vec<T>)` | Fixed-length tuple with per-element types |
@@ -361,6 +361,32 @@ Requires `x` to have a `Union` type:
 - If one member remains → narrows to that single type.
 - If zero members remain → `Unresolved`.
 - If `x` is not `Union` (and not `Unresolved`) → `IsNotOnNonUnion` error.
+
+### Later `elif` / `else` (open_bugs.md #69)
+
+`check_if` carries what a **false** guard proves into the following branches (`guard_false_side` /
+`result_guard_false_side` in `stmt/check/branches.rs`):
+- `x is T` with `x: Union[..]` → the rest is the union without `T` (`Union[int, float, str]` minus `str` →
+  `Union[int, float]`); `x is not T` → `T`. Declared in a scope around the later `elif` **condition** and body, and in `else`.
+- `r.is_OK()` false → `r` is the `Err` inner value (`declare_result_narrowed(.., false)`), `r.is_ERR()` false → the `Ok`
+  inner value. Only in later `elif` **bodies** and `else` (an `elif r.is_ERR()` condition reads the `Result` itself).
+- The chain itself is `check_if_chain` (shared with `if` expressions `->T`); it returns the rests.
+
+### Early return, `while`, re-assignment (open_bugs.md #33)
+
+- **Early return**: `check_if` with no `else` whose every branch cannot fall through (`can_fall_through`) declares the rests in
+  the **current** scope (until the enclosing block ends). `Result` rests only for immutable variables. At module top level
+  (`scope_depth() == 0`) only immutable variables (later function bodies would read a narrowed `mut` global).
+- **`while`**: `check_while_cond` narrows the body by the condition's guard (statement and `WhileExpr`).
+- **`VarInfo::narrowed_from`** (set by `declare_narrowed` / `declare_result_narrowed`) is the pre-narrowing type. `Stmt::Assign`
+  checks against it, and an assigned value of a different type calls `CheckState::widen_narrowed`, which restores every
+  narrowed entry down to the declaration (skips `result_inner` entries).
+- **Loops** (`for` / `while`, statement and expression) run through `with_loop_recheck`: if the body widens a narrowing made
+  outside the loop (`widen_log` depth ≤ loop depth), the diagnostics / bindings / uses of that pass are rolled back and the body
+  is checked again with the widened type (the next iteration reads the re-assigned value).
+- Re-checking a narrowed variable is allowed: `is not` on a narrowed non-union is not `IsNotOnNonUnion`; `r.is_OK()` /
+  `r.is_ERR()` on a `Result`-narrowed `r` reads the `Result` itself (`keep_result_read`: no `result_inner` mark on that read).
+- ⚠ Calling a nested function that re-assigns a narrowed captured `mut` does not widen the narrowing at the call (same as inside a branch).
 
 ### `match x:` with type arms
 

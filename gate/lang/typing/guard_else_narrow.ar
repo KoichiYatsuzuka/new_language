@@ -1,0 +1,77 @@
+# guard_else_narrow.ar — 型ガードの後ろの `elif` / `else` は、前の条件で除いた型の残り（open_bugs.md の #69）
+#
+# 対になる禁止の形: guard_else_narrow_error.ar
+# `Union` / `Option` は `x is T` の後ろで `T` を除いた残り（`x is not T` の後ろは `T`）。`Result` は `r.is_OK()` の後ろが
+# `Err` の中の値、`r.is_ERR()` の後ろが `Ok` の中の値。
+from ...lib.check import check_eq
+
+fn kind(let x: Union[int, float, str]) -> str:
+    if x is str:
+        return "str " + x.upper()
+    else:
+        let n: Union[int, float] = x          # str を除いた残り
+        if n is int:
+            return "int " + str(n + 1)
+        else:
+            return "float " + str(n * 2.0)    # 入れ子の else も残り（float）
+
+fn chain(let x: Union[int, float, str]) -> float:
+    if x is str:
+        return 0.0
+    elif x is int:
+        return 1.0
+    else:
+        return x * 2.0                        # str と int を除いた float
+
+fn opt(let x: Option[int]) -> int:
+    if x is None:
+        return 0
+    elif x > 3:                               # elif の条件からも残り（int）が見える
+        return x * 10
+    else:
+        return x + 1
+
+fn negated(let x: Union[int, str]) -> int:
+    if x is not int:
+        return len(x)
+    else:
+        return x + 100                        # `is not int` が偽なら int
+
+fn res(let r: Result[int, str]) -> str:
+    if r.is_OK():
+        return "ok " + str(r + 1)
+    else:
+        return "err " + r.upper()             # is_OK() が偽なら Err の中の値
+
+fn res_err_first(let r: Result[int, str]) -> int:
+    if r.is_ERR():
+        return len(r)
+    else:
+        return r * 3                          # is_ERR() が偽なら Ok の中の値
+
+fn res_elif(let r: Result[int, str], let flag: bool) -> str:
+    if r.is_OK():
+        return "ok"
+    elif flag:
+        return "flag " + r                    # elif の本体も Err の中の値
+    else:
+        return "else " + r
+
+check_eq(kind("a"), "str A", "if branch narrows to str")
+check_eq(kind(2), "int 3", "else branch is Union[int, float]")
+check_eq(kind(1.5), "float 3.0", "else branch float")
+check_eq(chain("s"), 0.0, "chain str")
+check_eq(chain(3), 1.0, "chain int")
+check_eq(chain(2.5), 5.0, "chain else is float")
+check_eq(opt(None), 0, "opt None")
+check_eq(opt(5), 50, "opt elif condition sees int")
+check_eq(opt(2), 3, "opt else is int")
+check_eq(negated("abc"), 3, "negated branch")
+check_eq(negated(1), 101, "negated else is int")
+check_eq(res(Ok(1)), "ok 2", "Result if")
+check_eq(res(Err("bad")), "err BAD", "Result else reads the Err value")
+check_eq(res_err_first(Err("abcd")), 4, "Result is_ERR branch")
+check_eq(res_err_first(Ok(4)), 12, "Result else reads the Ok value")
+check_eq(res_elif(Err("e"), True), "flag e", "Result elif body reads the Err value")
+check_eq(res_elif(Err("e"), False), "else e", "Result else after elif")
+check_eq(res_elif(Ok(1), True), "ok", "Result Ok")

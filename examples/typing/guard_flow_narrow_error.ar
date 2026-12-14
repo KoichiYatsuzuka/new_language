@@ -1,0 +1,11 @@
+# guard_flow_narrow_error.ar — 早期 return の絞り込みが効かない所（open_bugs.md の #33）
+#
+# 対になる正常系: guard_flow_narrow.ar
+
+fn f(mut x: Option[int]) -> int:
+    if x is None:
+        return 0
+    x = None
+    return x + 1        # ⛔ None を代入した後ろは Option[int]
+
+print(f(1))

@@ -35,7 +35,8 @@
   `xs[i] = v`, comprehension elements) and `block_return` / `loop_yield` / `yield` values. The value part goes in and is read as
   the parent type: `Meter` into `float` gives a `float`; `Km` (`new_type Km: Meter`) into `Meter` gives a `Meter`; `Pos`
   (`new_type Pos: Vec2`) into `Vec2` gives a `Vec2` with the same fields (`v is Pos` is false).
-  - ⚠ Not into a `mut` parameter (it shares with the caller, and the value part is a different value), not a container of the
+  - ⚠ Not into a `mut` parameter (it shares with the caller, and the value part is a different value; this includes a `mut`
+    field of a class without `__init__`, whose generated parameter follows the field — open_bugs.md #70), not a container of the
     `new_type` as a whole (`list[Meter]` into `list[float]`), and not the other way (`let m: Meter = 1.0`).
   - ⚠ An unannotated binding, the `new_type`'s own type and `list[Any]` keep the `new_type` value. Built-in `new_type`s
     (`Path` / `Index` / `Size` / `pointer`) and roots that are template instances (`Box[int]`) are not covered.

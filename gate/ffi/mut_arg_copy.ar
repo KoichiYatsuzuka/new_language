@@ -5,7 +5,8 @@
 # 確かめること:
 #   - 入った値は生成ごとに別の値（1 つを書き換えてもほかは変わらない）
 #   - `b = a`・`a = b` の左辺・後で読む・宣言がループの外の変数も、入った値は後で元を変えても変わらない
-#   - `__copy__` を持つクラスの値は `__copy__` を呼ぶ
+#   - `__copy__` を持つクラスの値: `mut` のフィールドは `mut` の仮引数で受ける（open_bugs.md #70）ので、`mut` の値は格納で写し
+#     `__copy__` は呼ばない。`let` の値は写してから渡す（`__copy__` を呼ぶ）
 #   - 作りたての値（連結の結果・リテラル）・ほかの持ち主がいる `list`・インスタンスを持つ `list` も別々
 #
 # ⚠ 期待値と違えば check_eq が止める。
@@ -23,7 +24,8 @@ for r in range(3):
     check_eq([h.name for h in s], ["h0", "h1", "h2"], "names beside lists")
 
     let nb = m.nested(True)
-    check_eq([nb[0].h.v.x, float(nb[0].h.copies)], [2.5, 0.0], "a variable in a nested construct")
+    # `let h` を `mut` のフィールド（`mut` の仮引数）へ渡すと、写してから渡す（`__copy__` が 1 回・open_bugs.md #70）
+    check_eq([nb[0].h.v.x, float(nb[0].h.copies)], [2.5, 1.0], "a variable in a nested construct")
     check_eq(len(m.nested(False)), 0, "the branch that does not construct")
 
     let al = m.alias_source()
@@ -40,7 +42,7 @@ for r in range(3):
     check_eq([h.items for h in ol], [[1.0, 7.0], [1.0], [1.0]], "a variable declared outside the loop is copied each time")
 
     let hk = m.hooked(3)
-    check_eq([hk[0].h.v.x, float(hk[0].h.copies)], [3.0, 1.0], "__copy__ is called")
+    check_eq([hk[0].h.v.x, float(hk[0].h.copies)], [3.0, 0.0], "a mut value is copied when stored, without __copy__")
 
     mut fp = m.fresh_pair(3)
     fp[0].items.append(9.0)

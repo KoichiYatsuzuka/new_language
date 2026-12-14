@@ -188,6 +188,11 @@ impl Interpreter {
             }
         }
 
+        // `mut` の仮引数へ行く `let` の値（`let` / `const` の名前）は、写してから渡す（open_bugs.md #70・利用者の決定 2026-12-14）。
+        // 型検査は生成の呼び出しで「`mut` の仮引数は `mut` の実引数」を求めないので、写さないと `__init__` の中の書き換えが
+        // 呼ぶ側の `let` の値に届き、`let` の不変の印のまま入ったフィールドは書けなかった。
+        self.copy_let_args_for_mut_init(&class, &mut evaled)?;
+
         // Native __init__ dispatch
         // 引数は宣言どおりに束縛し、`let` 仮引数は VM と同じ規則で複製する（6-3）。受け手は作ったばかりの値。
         // 表に無ければ `None`（表を引くのは 1 回だけ）。
@@ -427,7 +432,7 @@ impl Interpreter {
             return None;
         }
         let mut inst = Self::new_instance_data(class);
-        let take = |i: usize| (std::mem::replace(&mut args[i], Value::None), (mut_mask >> i) & 1 == 1);
+        let take = |i: usize| (std::mem::replace(&mut args[i], Value::None), crate::vm::op::arg_is_mut(mut_mask, i));
         Some(self.store_auto_init(&plan.slots, &mut inst, take, 0, 0).map(|()| Value::Instance(InstRef::new(inst))))
     }
 
@@ -465,7 +470,9 @@ impl Interpreter {
                 continue;
             }
             let (v, arg_mut) = take(i);
-            let copies = !s.param.mutable && arg_mut;
+            // `let` 仮引数 ← `mut` の値、と、`mut` 仮引数 ← `let` の値（写してから渡す・open_bugs.md #70）は写す。
+            // `mut` 仮引数 ← `mut` の値・式は写さない（格納が、共有している値だけを写す）
+            let copies = s.param.mutable != arg_mut;
             // 作り直さない値（数・文字列）: 昇格だけ（`bind_param_value` と同じ）
             if Self::is_plain_scalar(&v) {
                 if copies {
@@ -514,6 +521,45 @@ impl Interpreter {
             record(CopyKind::AutoInitStore, &v, unshared);
             let v = if unshared { v } else { Self::deep_copy_value(v) };
             Self::store_field_checked(inst, s.idx, &s.param.name, v, s.is_mutable)?;
+        }
+        Ok(())
+    }
+}
+
+impl Interpreter {
+    /// 手で書いた `__init__` を呼ぶ前に、`mut` の仮引数へ行く `let` の値（`arg_mut` が偽・作り直す値）を写す（open_bugs.md #70）。
+    /// 写しは `let` 仮引数へ `mut` の値を渡すときと同じ（`__copy__` を呼び、不変の印を外す）。写した値は誰とも共有していないので、
+    /// `arg_mut` は偽のまま（`let` 仮引数で受けても、もう一度は写さない）。
+    /// ⚠ オーバーロードは呼ぶ前に選べないので、どれかの候補がその位置（名前つき引数は名前）で `mut` の仮引数なら写す。
+    fn copy_let_args_for_mut_init(
+        &mut self,
+        class: &Rc<ClassValue>,
+        evaled: &mut [(Option<String>, Value, bool)],
+    ) -> Result<(), String> {
+        if evaled.iter().all(|(_, v, arg_mut)| *arg_mut || Self::is_plain_scalar(v)) {
+            return Ok(());
+        }
+        let Some(inits) = self.lookup_method_in_class(class, "__init__") else { return Ok(()) };
+        let mut positional = 0usize;
+        for (key, v, arg_mut) in evaled.iter_mut() {
+            let pos = positional;
+            if key.is_none() {
+                positional += 1;
+            }
+            if *arg_mut || Self::is_plain_scalar(v) {
+                continue;
+            }
+            let to_mut = inits.iter().any(|f| {
+                let params = f.params.iter().filter(|p| p.name != "self");
+                match key {
+                    Some(k) => params.filter(|p| !p.variadic).any(|p| &p.name == k && p.mutable),
+                    None => params.take_while(|p| !p.variadic).nth(pos).is_some_and(|p| p.mutable),
+                }
+            });
+            if to_mut {
+                let taken = std::mem::replace(v, Value::None);
+                *v = self.copy_value_held(taken, 0)?;
+            }
         }
         Ok(())
     }

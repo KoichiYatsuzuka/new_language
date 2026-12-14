@@ -1,0 +1,18 @@
+# metafn_trait_body_error.ar — trait の本体に展開で置いたメソッドも、trait のメソッドと同じく型注釈が要る（open_bugs.md の #60）
+#
+# 対になる正常系: metafn_trait_body.ar
+# expect-file: expand MetaError "while finishing trait 'Named': StaticTypeError: trait method `hello` is missing a return type annotation"
+
+exprconst !fn add_hello() -> None:
+    quote code:
+        fn hello(let self):
+            return "hello " + self.name
+
+trait Named:
+    mut name: str
+    add_hello()
+
+class Pet(Named):
+    mut age: int
+
+print(Pet("rex", 3).hello())

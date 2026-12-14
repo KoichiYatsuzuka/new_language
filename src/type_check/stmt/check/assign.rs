@@ -68,8 +68,10 @@ impl TypeChecker {
         // 代入の左辺の属性は「読み」ではない（`attr_is_assign_target` の doc）。複合代入（`o.x += v`）は先に読むので
         // 読みとして検査する（CPython も `getattr` してから `__setattr__`）。
         self.attr_is_assign_target = compound_op.is_none() && matches!(target, Expr::Attr { .. });
+        self.subscript_is_assign_target = compound_op.is_none() && matches!(target, Expr::Subscript { .. });
         let target_ty = self.infer(target);
         self.attr_is_assign_target = false;
+        self.subscript_is_assign_target = false;
         let value_ty = self.infer(value);
         // 値の照合で出る誤りは**代入する値**を指す（diagnostic_position_plan.md の 3-3）。値が錨を持たない
         // （リテラル）ときは代入先の属性名・添字の対象。⚠ 上の不変性の誤りは書き込む先の誤りなので文の位置のまま。

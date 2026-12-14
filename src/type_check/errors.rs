@@ -34,7 +34,7 @@ pub enum TypeErrorKind {
     ImmutablePythonObject {
         /// 束縛の名前。
         name: String,
-        /// 束縛の種類（`let` / `const` / `freeze` / `parameter`）。
+        /// 束縛の種類（`let` / `const` / `freeze` / `parameter` / 合成した `__init__` の `field`）。
         binding: &'static str,
     },
     /// 関数呼び出しの引数数が宣言と一致しない（少なすぎる / 多すぎる）。
@@ -549,6 +549,10 @@ pub enum TypeErrorKind {
     /// `VmForceError` だった。最上位の変数はもともと 1 つしかないので `static` の意味が無い（`mut` と書く）。
     /// ⚠ 関数・メソッドの本体（呼び出しをまたいで共有する変数）とクラスの本体（クラスの変数）では書ける。
     StaticOutsideFunction { name: String },
+    /// 関数・`gen`・メソッドの本体の**入れ子のブロック**（`if` / `for` / `while` / `match` / `block:` / `try` の本体・制御構文の式の
+    /// 本体）の `static mut`（open_bugs.md #59・利用者の決定 2026-12-14「本体の直下にしか書けない」）。以前は静的に通り、関数を
+    /// 呼ぶと `VmForceError` だった（VM は本体の直下の `static` だけを前もって控える）。
+    StaticInNestedBlock { name: String },
     /// 型ガード（`is T`）で**判定できない型**（フェーズ10 10-10）。
     ///
     /// 実行時の `is` は値の外側の種類（とクラス名）しか見ないので、`x is list[int]` は「`list` か」しか
@@ -865,6 +869,12 @@ impl StaticTypeError {
             TypeErrorKind::ImmutablePythonObject { name, binding } if *binding == "parameter" => format!(
                 "parameter {} receives a Python object, so it must be declared {} — Python code can change it \
                  through other references",
+                hl_q(name), hl_bt("mut")
+            ),
+            // 合成した `__init__` の仮引数（`let` のフィールド・open_bugs.md #70）
+            TypeErrorKind::ImmutablePythonObject { name, binding } if *binding == "field" => format!(
+                "field {} holds a Python object, so it must be declared {} — Python code can change it through other \
+                 references",
                 hl_q(name), hl_bt("mut")
             ),
             // 暗黙の束縛（D-11・2-10）
@@ -1257,6 +1267,10 @@ impl StaticTypeError {
                 "`static mut` can only be written in a function or a class body; at the top level of a module write `mut {}`",
                 name
             ),
+            TypeErrorKind::StaticInNestedBlock { name } => format!(
+                "`static mut {}` must be written directly in the function body, not inside a nested block; move it to the top of the body",
+                name
+            ),
             TypeErrorKind::GuardTypeNotTestable { type_name, outer } => match outer {
                 Some(o) => format!(
                     "type guard cannot test {} at runtime (element types are not checked); write `is {}`",
@@ -1453,6 +1467,7 @@ impl TypeErrorKind {
             Self::UndefinedName { .. } => "UndefinedName",
             Self::BareClassMember { .. } => "BareClassMember",
             Self::StaticOutsideFunction { .. } => "StaticOutsideFunction",
+            Self::StaticInNestedBlock { .. } => "StaticInNestedBlock",
             Self::GuardTypeNotTestable { .. } => "GuardTypeNotTestable",
             Self::ProtocolTypeArgCount { .. } => "ProtocolTypeArgCount",
             Self::TypeTakesNoTypeArgs { .. } => "TypeTakesNoTypeArgs",

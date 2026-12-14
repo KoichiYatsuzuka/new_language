@@ -1,0 +1,13 @@
+# guard_else_narrow_error.ar — else の中の型は前の条件で除いた残りなので、除いた型としては使えない
+#
+# 期待されるエラー（静的）:
+#   's' is declared 'str' but initialized with 'Union[int, float]'
+
+fn label(let x: Union[int, float, str]) -> str:
+    if x is str:
+        return x
+    else:
+        let s: str = x      # ⛔ ここでは x は Union[int, float]
+        return s
+
+print(label(1))

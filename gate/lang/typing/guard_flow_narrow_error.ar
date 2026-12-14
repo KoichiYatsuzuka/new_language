@@ -1,0 +1,38 @@
+# guard_flow_narrow_error.ar — 早期 return・`while` の絞り込みが効かない所（open_bugs.md の #33）
+#
+# 対になる正常系: guard_flow_narrow.ar
+
+# ループの外で絞り込んだ変数を本体で付け替えると、2 周目は付け替えた後の型で読む（本体を検査し直す）
+fn in_loop(mut x: Option[int]) -> int:
+    if x is None:
+        return 0
+    mut total = 0
+    for i in range(3):
+        total += x   # expect: static OperationOnUnion
+        x = None
+    return total
+
+# 絞り込んだ型と違う値を代入した後ろは、絞り込む前の型
+fn after_assign(mut x: Option[int]) -> int:
+    if x is None:
+        return 0
+    x = None
+    return x + 1   # expect: static OperationOnUnion
+
+# 抜けない分岐の後ろは絞り込まない
+fn falls_through(let x: Option[int]) -> int:
+    if x is None:
+        print("none")
+    return x + 1   # expect: static OperationOnUnion
+
+# `while` を抜けた後ろは絞り込まない
+fn after_while(mut x: Option[int]) -> int:
+    while x is not None:
+        x = None
+    return x + 1   # expect: static OperationOnUnion
+
+# 最上位の `mut` の変数は持ち越さない（後で定義する関数の本体が、付け替えた後の値を読みうる）
+mut top: Option[int] = None
+if top is None:
+    raise ValueError("none")
+let t = top + 1   # expect: static OperationOnUnion

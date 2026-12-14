@@ -1,0 +1,15 @@
+# getitem_dunder_error.ar — `obj[i]` の添字と結果の型は `__getitem__` の宣言で照らす
+#
+# 期待されるエラー（静的）:
+#   'name' is declared 'str' but initialized with 'float'
+#   argument 0 of 'Scores.__getitem__' expects 'int' but got 'str'
+
+class Scores:
+    mut values: list[float]
+
+    fn __getitem__(let self, let i: int) -> float:
+        return self.values[i]
+
+let s = Scores([90.5, 72.0])
+let name: str = s[0]      # ⛔ 結果は float
+let first = s["alice"]    # ⛔ 添字は int

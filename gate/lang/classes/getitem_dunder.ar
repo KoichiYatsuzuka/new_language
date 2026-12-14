@@ -1,0 +1,46 @@
+# getitem_dunder.ar — 利用者のクラスの `g[i]` は `g.__getitem__(i)`: 添字を仮引数で照らし、結果は戻り値の型（open_bugs.md の #65）
+#
+# 対になる禁止の形: getitem_dunder_error.ar
+from ...lib.check import check_eq
+
+class Grid:
+    mut cells: list[int]
+
+    fn __getitem__(let self, let i: int) -> int:
+        return self.cells[i]
+
+    fn __getitem__(let self, let key: str) -> str:
+        return "key:" + key
+
+    fn __setitem__(mut self, let i: int, let v: int) -> None:
+        self.cells[i] = v
+
+class Window:
+    let lo: int
+
+    fn __getitem__(let self, let s: slice) -> list[int]:
+        return [self.lo, self.lo + 1]
+
+class Box[T]:
+    mut item: T
+
+    fn __getitem__(let self, let i: int) -> T:
+        return self.item
+
+mut g = Grid([1, 2, 3])
+let a: int = g[1]                  # int の添字は -> int のオーバーロード
+check_eq(a + 1, 3, "int overload result is int")
+let b: str = g["k"]                # str の添字は -> str のオーバーロード
+check_eq(b.upper(), "KEY:K", "str overload result is str")
+
+g[0] = 5                           # 代入の左辺は __setitem__（__getitem__ で照らさない）
+g[0] += 1                          # 複合代入は __getitem__ で読んでから __setitem__
+check_eq(g[0], 6, "compound assignment through __getitem__ / __setitem__")
+
+let w = Window(10)
+let part: list[int] = w[0:2]       # スライスの添字も __getitem__ へ
+check_eq(part, [10, 11], "slice goes to __getitem__")
+
+let bx = Box[str]("s")
+let s: str = bx[0]                 # テンプレートの戻り値の型は具体化した型
+check_eq(s + "!", "s!", "template __getitem__ result")

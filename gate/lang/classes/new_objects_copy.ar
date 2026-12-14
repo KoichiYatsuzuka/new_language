@@ -38,7 +38,11 @@ fn copies() -> list[Any]:
     mut h = Holds("h", c)
     c.n = 5
     mut h2 = Holds("h2", Copied("d", 2))
-    return [h.c.name, h.c.n, h2.c.name, h2.c.n]
+    # `mut` のフィールドは `mut` の仮引数で受ける（open_bugs.md #70）: `mut` の値（`c`）は格納で写し（`__copy__` は呼ばない）、
+    # 一時値は写さない。`let` の値は写してから渡す（`__copy__` を呼ぶ）
+    let e = Copied("e", 3)
+    mut h3 = Holds("h3", e)
+    return [h.c.name, h.c.n, h2.c.name, h2.c.n, h3.c.name, h3.c.n]
 
 fn adds() -> list[float]:
     mut a = P(1.0)
@@ -59,5 +63,5 @@ fn subs_new() -> list[str]:
     return subs(Q("a", 1.0), Q("b", 2.0))
 
 trace = []
-check_eq([copies(), trace], [["c'", 1, "d'", 2], ["copy", "copy"]], "__copy__")
+check_eq([copies(), trace], [["c", 1, "d", 2, "e'", 3], ["copy"]], "__copy__")
 check_eq([adds(), subs(Q("a", 1.0), Q("b", 2.0)), subs_new()], [[10.0, 13.0, 0.5], ["a", "d"], ["a", "d"]], "operators next to __copy__")

@@ -1,0 +1,19 @@
+# metafn_trait_body.ar — trait の本体に展開で置いたメンバーは、その trait を継いだクラスに入る（open_bugs.md の #60）
+#
+# trait の本体にも配置メタ関数の呼び出しや `!装飾子` を書ける。置いたメソッドは継いだクラスに注入され、置いたフィールドは
+# 自動の `__init__` の引数になる。
+
+exprconst !fn add_hello() -> None:
+    quote code:
+        fn hello(let self) -> str:
+            return "hello " + self.name
+
+trait Named:
+    mut name: str
+    add_hello()
+
+class Pet(Named):
+    mut age: int
+
+let p = Pet("rex", 3)
+print(p.hello(), p.age)     # hello rex 3

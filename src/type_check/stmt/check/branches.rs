@@ -331,11 +331,62 @@ impl TypeChecker {
     /// `if` / `elif` / `else` を型検査する。各分岐の条件が型ガード
     /// (`is Type` / `x.is_OK()` / `x.is_ERR()`) のとき、その分岐スコープ内で
     /// 対象変数の型を絞り込む。
+    ///
+    /// ⚠ 後ろの `elif` / `else` には、**前の条件の型ガードが偽だったこと**から分かる型を入れる（open_bugs.md の #69）:
+    /// `Union` / `Option` の変数は `x is T` の後ろで `T` を除いた残りの型（`x is not T` の後ろでは `T`）、`Result` の変数は
+    /// `r.is_OK()` の後ろで `Err` の中の値（`r.is_ERR()` の後ろで `Ok` の中の値）。`Union[int, float, str]` の `if x is str:`
+    /// の `else:` の `x` は `Union[int, float]`。
+    /// ⚠ `Union` / `Option` の残りは後ろの `elif` の**条件**からも見える（`elif x > 0:`）。`Result` の残りは `elif` の本体と
+    ///   `else` の本体だけ（条件の `r.is_ERR()` は `Result` の値を読むので、中の値を取り出す読みにしない）。
+    /// ⚠ 全部の分岐が必ず抜け（`return` / `raise` / `break` / `continue`）、`else` が無ければ、後ろの文にも残りの型を持ち越す
+    ///   （早期 return・open_bugs.md #33）。`if x is None: return 0` の後ろの `x` は `int`。持ち越すのは今のスコープ（`if` を書いた
+    ///   ブロック）の終わりまでで、代入で絞り込んだ型と違う値を入れたら外れる（`declare_narrowed`）。`Result` の中の値は付け替えの
+    ///   できない変数（`let`）だけ。モジュールの最上位では `let` の変数だけ（後で定義する関数の本体が絞り込んだ型で読むので、`mut` の
+    ///   大域を後で付け替えると合わなくなる）。
     pub(super) fn check_if(&mut self, branches: &[(Expr, Vec<Stmt>)], else_body: &Option<Vec<Stmt>>) {
+        let (rest, rest_result) = self.check_if_chain(branches, else_body);
+        if else_body.is_some() || branches.iter().any(|(_, b)| self.can_fall_through(b)) {
+            return;
+        }
+        let top_level = self.state.scope_depth() == 0;
+        for (name, ty) in rest {
+            if !(top_level && self.lookup(&name).is_some_and(|i| i.mutable)) {
+                self.declare_narrowed(name, ty);
+            }
+        }
+        for (name, ty, is_ok) in rest_result {
+            if self.lookup(&name).is_some_and(|i| !i.mutable) {
+                self.declare_result_narrowed(name, ty, is_ok);
+            }
+        }
+    }
+
+    /// `if` / `elif` / `else` の連なり（文と式 `->T` で共有）を検査し、全部の条件が偽だったことから分かる型（`Union` / `Option` の
+    /// 変数の残りの型と、`Result` の変数の中の値）を返す。
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn check_if_chain(
+        &mut self,
+        branches: &[(Expr, Vec<Stmt>)],
+        else_body: &Option<Vec<Stmt>>,
+    ) -> (Vec<(String, InferredType)>, Vec<(String, InferredType, bool)>) {
+        // 前の分岐の条件が偽だったことから分かる型（変数名 → 型）。`Result` は（型・`Ok` の側か）
+        let mut rest: Vec<(String, InferredType)> = Vec::new();
+        let mut rest_result: Vec<(String, InferredType, bool)> = Vec::new();
         for (cond, body) in branches {
+            // 外側のスコープ: 前の分岐で残った `Union` / `Option` の型（条件からも見える）
+            let outer = !rest.is_empty();
+            if outer {
+                self.push_scope();
+                for (name, ty) in &rest {
+                    self.declare_narrowed(name.clone(), ty.clone());
+                }
+            }
             let guard_opt = Self::detect_type_guard(cond);
             // Result 型ガード (`x.is_OK()` / `x.is_ERR()`) は type_guard より優先する。
             let result_guard = self.detect_result_guard(cond);
+            // この条件が偽のときに分かる型（後ろの `elif` / `else` へ持ち越す）
+            let false_side = self.guard_false_side(guard_opt.as_ref());
+            let result_false_side = self.result_guard_false_side(cond);
             let (narrowed, error_info) = self.narrow_by_type_guard(guard_opt);
 
             // ⚠ 条件は `bool` でなければならない（D-12・検体 K1）。
@@ -349,6 +400,9 @@ impl TypeChecker {
             }
 
             self.push_scope();
+            for (name, ty, is_ok) in &rest_result {
+                self.declare_result_narrowed(name.clone(), ty.clone(), *is_ok);
+            }
             if let Some((var_name, narrowed_ty, is_ok)) = result_guard {
                 self.declare_result_narrowed(var_name, narrowed_ty, is_ok);
             } else if let Some((var_name, narrowed_ty, _is_mut)) = narrowed {
@@ -356,12 +410,86 @@ impl TypeChecker {
             }
             self.check_stmts(body);
             self.pop_scope();
+            if outer {
+                self.pop_scope();
+            }
+            if let Some((name, ty)) = false_side {
+                rest.retain(|(n, _)| *n != name);
+                rest.push((name, ty));
+            }
+            if let Some((name, ty, is_ok)) = result_false_side {
+                rest_result.retain(|(n, _, _)| *n != name);
+                rest_result.push((name, ty, is_ok));
+            }
         }
         if let Some(body) = else_body {
             self.push_scope();
+            for (name, ty) in &rest {
+                self.declare_narrowed(name.clone(), ty.clone());
+            }
+            for (name, ty, is_ok) in &rest_result {
+                self.declare_result_narrowed(name.clone(), ty.clone(), *is_ok);
+            }
             self.check_stmts(body);
             self.pop_scope();
         }
+        (rest, rest_result)
+    }
+
+    /// `while` の条件（文と式で共有）を検査し、条件が型ガード（`x is T` / `x is not T`）なら今のスコープ（本体のスコープ）で
+    /// 対象の変数を絞り込む（open_bugs.md #33）。`while cur is not None:` の本体の `cur` は `None` を除いた型。
+    /// ⚠ 本体で付け替えると絞り込みは外れ、外れたら本体を検査し直す（呼ぶ側の `with_loop_recheck`）。
+    pub(crate) fn check_while_cond(&mut self, cond: &Expr) {
+        // ⚠ 条件は `bool` でなければならない（D-12・検体 K2）。
+        self.check_condition_is_bool(cond, "while");
+        let (narrowed, error_info) = self.narrow_by_type_guard(Self::detect_type_guard(cond));
+        if let Some((var_name, var_type, span)) = error_info {
+            self.report_error(StaticTypeError {
+                kind: TypeErrorKind::IsNotOnNonUnion { var_name, var_type },
+                span: Some(span),
+            });
+        }
+        if let Some((var_name, narrowed_ty, _)) = narrowed {
+            self.declare_narrowed(var_name, narrowed_ty);
+        }
+    }
+
+    /// `x is T` / `x is not T` の条件が**偽**のときの `x` の型（[`Self::check_if`] の後ろの `elif` / `else`・open_bugs.md の #69）。
+    /// 今の `x` の型が `Union`（`Option` を含む）のときだけ: `is T` なら `T` を除いた残り、`is not T` なら `T`（`Union` の
+    /// 項に `T` があるとき）。残りが無い（どの項も除いた）なら絞り込まない。
+    fn guard_false_side(&self, guard: Option<&(String, String, bool, Span)>) -> Option<(String, InferredType)> {
+        let (var_name, type_name, negated, _) = guard?;
+        let InferredType::Union(types) = &self.lookup(var_name)?.ty else {
+            return None;
+        };
+        // protocol（構造で満たす型）は `Union` の項と同じ型とは限らないので、残りを決められない
+        if self.registry.is_protocol(type_name.as_str()) {
+            return None;
+        }
+        let guard_ty = Self::type_from_guard_name(type_name);
+        if *negated {
+            return types.contains(&guard_ty).then(|| (var_name.clone(), guard_ty));
+        }
+        let remaining: Vec<InferredType> = types.iter().filter(|t| **t != guard_ty).cloned().collect();
+        if remaining.len() == types.len() {
+            return None;
+        }
+        let ty = match remaining.len() {
+            0 => return None,
+            1 => remaining.into_iter().next()?,
+            _ => InferredType::Union(remaining),
+        };
+        Some((var_name.clone(), ty))
+    }
+
+    /// `r.is_OK()` / `r.is_ERR()` の条件が**偽**のときの `r`（`(変数名, 中の値の型, `Ok` の側か)`）。`is_OK()` が偽なら `Err` の中、
+    /// `is_ERR()` が偽なら `Ok` の中（[`Self::check_if`]・open_bugs.md の #69）。
+    fn result_guard_false_side(&self, cond: &Expr) -> Option<(String, InferredType, bool)> {
+        let (name, _, is_ok) = self.detect_result_guard(cond)?;
+        let InferredType::Result(ok_ty, err_ty) = &self.lookup(&name)?.ty else {
+            return None;
+        };
+        Some(if is_ok { (name, *err_ty.clone(), false) } else { (name, *ok_ty.clone(), true) })
     }
 
     /// 条件式が `is Type` ガードなら `(変数名, 型名, 否定か, span)` を返す。
@@ -426,10 +554,10 @@ impl TypeChecker {
         } else {
             Self::type_from_guard_name(&type_name)
         };
-        let (var_ty, is_mut) = self
+        let (var_ty, is_mut, narrowed) = self
             .lookup(&var_name)
-            .map(|v| (v.ty.clone(), v.mutable))
-            .unwrap_or((InferredType::Unresolved, false));
+            .map(|v| (v.ty.clone(), v.mutable, v.narrowed_from.is_some()))
+            .unwrap_or((InferredType::Unresolved, false, false));
 
         if negated {
             match &var_ty {
@@ -444,6 +572,9 @@ impl TypeChecker {
                     (Some((var_name, narrowed_ty, is_mut)), None)
                 }
                 InferredType::Unresolved => (None, None),
+                // 早期 return などで絞り込んだ変数への確かめ直し（`if v is None: return` の後の `if v is not None:`）は誤りにしない
+                // （open_bugs.md #33）。型は絞り込んだまま
+                _ if narrowed => (None, None),
                 _ => (None, Some((var_name, var_ty.clone(), span))),
             }
         } else {

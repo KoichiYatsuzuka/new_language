@@ -1,0 +1,38 @@
+# native_auto_init_mut_param_module.ar — native_auto_init_mut_param.ar が読むモジュール（コンパイル済み・gate/arc_modules.txt）
+# 自動の `__init__` の `mut` の仮引数へ `let` の値を渡すと写してから渡す（open_bugs.md #70）。
+
+class P:
+    mut x: int
+
+class H:
+    mut p: P
+    mut xs: list[int]
+
+class Hand:
+    mut xs: list[int]
+
+    fn __init__(mut self, mut xs: list[int]) -> None:
+        xs.append(99)
+        self.xs = xs
+
+# `let` の値を自動の `__init__` へ: 写しが入り、フィールドは書けて、元の `let` は変わらない
+fn let_args(let k: int) -> list[int]:
+    let q = P(k)
+    let a = [1]
+    mut h = H(q, a)
+    h.p.x = 5
+    h.xs.append(7)
+    return [q.x, len(a), h.p.x, len(h.xs)]
+
+# 手で書いた `__init__` の `mut` の仮引数へ `let` の値: 呼ぶ側の値は変わらない
+fn hand_let() -> list[int]:
+    let b = [1]
+    mut hd = Hand(b)
+    return [len(b), len(hd.xs)]
+
+# `mut` の値は格納で写す: 後で元を書き換えてもフィールドは変わらない
+fn mut_args() -> list[int]:
+    mut mq = P(3)
+    mut h = H(mq, [0])
+    mq.x = 40
+    return [mq.x, h.p.x]

@@ -942,7 +942,7 @@ impl Interpreter {
         // `__cast__` が起きうる引数があれば、一般の道（`exec_fn_evaled_inner` の並べ直しの後）と同じ `exec_fn_bound` で呼ぶ
         if fv.params.iter().zip(&buf[split..]).any(|(p, v)| Self::may_cast_on_bind(p, v)) {
             let mut evaled = self.take_evaled_buf();
-            evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mask >> i) & 1 == 1)));
+            evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, crate::vm::op::arg_is_mut(mask, i))));
             let out = self.exec_fn_bound(Rc::clone(&fv), &evaled, None, true, fn_name, call_span.cloned(), fv.owner_class.clone(), Some(chunk));
             self.recycle_evaled(evaled);
             self.switch_globals(prev_globals);
@@ -1025,23 +1025,23 @@ impl Interpreter {
         let mut missing = 0u32;
         if positional {
             // ⚠ 位置引数だけなら省いたのは後ろ（`argc < n <= 31`）なので、`1 << argc` はあふれない
-            mask = mut_mask & ((1u32 << argc) - 1);
+            mask = mut_mask & crate::vm::op::MUT_ARG_MASK & ((1u32 << argc) - 1);
             for i in argc..n {
                 push_none(buf);
                 missing |= 1 << i;
-                mask |= 1 << i;
+                mask |= crate::vm::op::mut_arg_bit(i);
             }
         } else {
             for (i, &o) in order[..n].iter().enumerate() {
                 if o == crate::vm::chunk::KW_MISSING {
                     push_none(buf);
                     missing |= 1 << i;
-                    mask |= 1 << i;
+                    mask |= crate::vm::op::mut_arg_bit(i);
                 } else {
                     let v = std::mem::replace(&mut buf[split + o as usize], Value::None);
                     buf.push(v);
-                    if (mut_mask >> o) & 1 == 1 {
-                        mask |= 1 << i;
+                    if crate::vm::op::arg_is_mut(mut_mask, o as usize) {
+                        mask |= crate::vm::op::mut_arg_bit(i);
                     }
                 }
             }
@@ -1183,7 +1183,7 @@ impl Interpreter {
         }
         if f.params[1..].iter().zip(&buf[split..]).any(|(p, v)| Self::may_cast_on_bind(p, v)) {
             let mut evaled = self.take_evaled_buf();
-            evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, (mask >> i) & 1 == 1)));
+            evaled.extend(buf.drain(split..).enumerate().map(|(i, v)| (None, v, crate::vm::op::arg_is_mut(mask, i))));
             let out = self.exec_fn_bound(Rc::clone(&f), &evaled, Some(obj), recv_mut, method_name, None, None, Some(chunk));
             self.recycle_evaled(evaled);
             self.switch_globals(prev_globals);
@@ -1526,7 +1526,7 @@ impl Interpreter {
         owner: Option<Rc<crate::interpreter::ClassValue>>,
     ) -> Result<Value, String> {
         let skip = usize::from(self_val.is_some());
-        let arg_mut = |i: usize| (mut_mask >> i) & 1 == 1;
+        let arg_mut = |i: usize| crate::vm::op::arg_is_mut(mut_mask, i);
         let (wants_copy, disjoint) = self.direct_copy_plan(fn_val, args, skip, recv_mut, mut_mask, node_id);
         let prev_globals = self.switch_globals(fn_val.globals);
         // ⚠ 値は積み場から**移す**ので、ほかに数えない持ち手は無い（`held` = 0。一般の道は並びと写しの 2 つで 1）
@@ -1557,7 +1557,7 @@ impl Interpreter {
         node_id: u32,
     ) -> (bool, u32) {
         let params = &fn_val.params;
-        let arg_mut = |i: usize| (mut_mask >> i) & 1 == 1;
+        let arg_mut = |i: usize| crate::vm::op::arg_is_mut(mut_mask, i);
         let wants_copy = (skip == 1 && !params[0].mutable && recv_mut)
             || params[skip..].iter().zip(args.iter()).enumerate().any(|(i, (p, v))| Self::arg_wants_copy(p, v, arg_mut(i)));
         let disjoint = if wants_copy && mut_mask & crate::vm::op::MASK_DISJOINT_INFO != 0 && params.len() - skip < 30 {
@@ -1685,7 +1685,7 @@ impl Interpreter {
             let j = skip + k;
             if j < 32 && chunk.param_plain & (1 << j) != 0 && (p.mutable || Self::is_plain_scalar(&buf[at])) {
                 // 診断（`copy_stats`）の数え方も一般の道（`bind_call_arg` → `bind_param_value`）と同じにする
-                if !p.mutable && (mask >> k) & 1 == 1 {
+                if !p.mutable && crate::vm::op::arg_is_mut(mask, k) {
                     use crate::interpreter::copy_stats::{record, CopyKind};
                     if borrow {
                         record(CopyKind::LetParamReadonly, &buf[at], true);
@@ -1701,7 +1701,7 @@ impl Interpreter {
             }
             let v = std::mem::replace(&mut buf[at], Value::None);
             let disjoint_here = k < 32 && disjoint & (1 << k) != 0;
-            match self.bind_call_arg(chunk, p, v, (mask >> k) & 1 == 1, borrow, disjoint_here, 0) {
+            match self.bind_call_arg(chunk, p, v, crate::vm::op::arg_is_mut(mask, k), borrow, disjoint_here, 0) {
                 Ok(v) => buf[at] = v,
                 Err(e) => {
                     buf.truncate(base);

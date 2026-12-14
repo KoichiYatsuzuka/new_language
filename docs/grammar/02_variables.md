@@ -79,6 +79,8 @@ print(counter())           # 2
 クラス本体の `static mut` は全インスタンスで共有するクラスの変数です（06）。
 モジュールの最上位（最上位の `if` などのブロックの中も）に書くと静的な誤り `StaticOutsideFunction` です。最上位の変数は
 もともと 1 つしかないので、`mut` と書きます。
+関数・`gen`・メソッドの中では**本体の直下**に書きます。`if` / `for` / `while` / `match` / `try` / `block:` の中（制御構文の
+式の中も）に書くと静的な誤り `StaticInNestedBlock` です（入れ子の関数の本体の直下には書けます）。
 ⚠ 関数の中の入れ子のブロック（`if` の本体など）に書くと、今は実行時の `VmForceError` です（[open_bugs.md](../../implementation_plans/open_bugs.md) の #59）。
 関数の本体の直下に書きます。
 最上位では `mut` と書きます。
