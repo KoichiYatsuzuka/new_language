@@ -148,6 +148,12 @@ impl TypeChecker {
                         kind: TypeErrorKind::StaticOutsideFunction { name: name.clone() },
                         span: Some(span.clone()),
                     });
+                } else if self.state.in_deferred_body() && !self.state.in_fn_body_top() && !self.state.in_class_body() {
+                    // 本体の入れ子のブロックの `static mut` は誤り（open_bugs.md #59・本体の直下にしか書けない）
+                    self.report_error(StaticTypeError {
+                        kind: TypeErrorKind::StaticInNestedBlock { name: name.clone() },
+                        span: Some(span.clone()),
+                    });
                 }
                 let ty = self.infer(expr);
                 self.note_binding(name, &ty);

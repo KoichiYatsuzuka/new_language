@@ -107,7 +107,8 @@ pub(super) struct CheckState {
     class_body_depths: Vec<usize>,
     /// **後で実行される本体**（`fn` / `gen` / メソッドの本体）の入れ子の深さ（name_scope_plan.md の 1-4）。
     /// 1 以上なら、まだ束縛していないモジュールの最上位の名前を読んでよい（前方参照・`check_name_defined`）。
-    deferred_depth: usize,
+    /// 入った本体ごとの、本体の直下のスコープの深さ（内側が末尾）。`static mut` が本体の直下か（[`Self::in_fn_body_top`]・open_bugs.md #59）。
+    deferred_scopes: Vec<usize>,
     /// **入れ子の関数のシグネチャ**（`scope_stack` と同じ並び・name_scope_plan.md の 1-7）。
     /// 最上位の関数はレジストリの `fn_sigs` が持つ。入れ子の関数はここに、定義したスコープで積む。
     local_fn_sigs: Vec<HashMap<String, Vec<FnSig>>>,
@@ -131,7 +132,7 @@ impl CheckState {
             comprehension_yields: Vec::new(),
             type_params: Vec::new(),
             class_body_depths: Vec::new(),
-            deferred_depth: 0,
+            deferred_scopes: Vec::new(),
             local_fn_sigs: vec![HashMap::new()],
             widen_log: Vec::new(),
         }
@@ -361,17 +362,23 @@ impl CheckState {
 
     /// 後で実行される本体（`fn` / `gen` / メソッドの本体）の検査に入る。抜けるときに [`Self::exit_deferred_body`]。
     pub(super) fn enter_deferred_body(&mut self) {
-        self.deferred_depth += 1;
+        let depth = self.scope_depth();
+        self.deferred_scopes.push(depth);
     }
 
     /// [`Self::enter_deferred_body`] を戻す。
     pub(super) fn exit_deferred_body(&mut self) {
-        self.deferred_depth -= 1;
+        self.deferred_scopes.pop();
     }
 
     /// 後で実行される本体の中か。
     pub(super) fn in_deferred_body(&self) -> bool {
-        self.deferred_depth > 0
+        !self.deferred_scopes.is_empty()
+    }
+
+    /// 今のスコープがいちばん内側の本体（`fn` / `gen` / メソッド）の直下か（入れ子のブロックの中は偽）。
+    pub(super) fn in_fn_body_top(&self) -> bool {
+        self.deferred_scopes.last() == Some(&self.scope_depth())
     }
 
     /// 今のスコープがクラス・trait の本体の直下か（メソッドの本体・入れ子の関数の中は偽）。
