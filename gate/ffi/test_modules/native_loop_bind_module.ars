@@ -1,7 +1,7 @@
 class Box:
     mut n: int
     mut tag: str
-    fn __init__(mut self, n: int, tag: str) -> None:
+    fn __init__(mut self, mut n: int, mut tag: str) -> None:
         ...
 
 
@@ -10,7 +10,7 @@ class Hooked:
     mut frozen: int
     fn __freeze__(mut self) -> None:
         ...
-    fn __init__(mut self, n: int, frozen: int) -> None:
+    fn __init__(mut self, mut n: int, mut frozen: int) -> None:
         ...
 
 
@@ -60,7 +60,7 @@ class Holder:
     mut items: list[int]
     mut box: Box
     mut name: str
-    fn __init__(mut self, items: list[int], box: Box, name: str) -> None:
+    fn __init__(mut self, mut items: list[int], mut box: Box, mut name: str) -> None:
         ...
 
 

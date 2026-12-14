@@ -1,7 +1,7 @@
 class V:
     mut x: float
     mut y: float
-    fn __init__(mut self, x: float, y: float) -> None:
+    fn __init__(mut self, mut x: float, mut y: float) -> None:
         ...
 
 
@@ -12,7 +12,7 @@ class Body:
     mut cells: dict[int,float]
     fn put(mut self, i: int, v: float) -> None:
         ...
-    fn __init__(mut self, name: str, pos: V, trail: list[float], cells: dict[int,float]) -> None:
+    fn __init__(mut self, mut name: str, mut pos: V, mut trail: list[float], mut cells: dict[int,float]) -> None:
         ...
 
 
@@ -24,7 +24,7 @@ class Grid:
         ...
     fn __setitem__(mut self, i: int, v: float) -> None:
         ...
-    fn __init__(mut self, name: str, store: dict[int,float], log: list[str]) -> None:
+    fn __init__(mut self, mut name: str, mut store: dict[int,float], mut log: list[str]) -> None:
         ...
 
 

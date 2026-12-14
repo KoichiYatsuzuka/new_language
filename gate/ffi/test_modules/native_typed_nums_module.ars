@@ -3,7 +3,7 @@ class Grid:
     mut calls: int
     fn __getitem__(mut self, i: int) -> float:
         ...
-    fn __init__(mut self, data: list[float], calls: int) -> None:
+    fn __init__(mut self, mut data: list[float], mut calls: int) -> None:
         ...
 
 
@@ -16,7 +16,7 @@ class Square(Shape):
     mut w: float
     fn area(self) -> float:
         ...
-    fn __init__(mut self, w: float) -> None:
+    fn __init__(mut self, mut w: float) -> None:
         ...
 
 

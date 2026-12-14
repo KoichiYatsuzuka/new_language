@@ -3,7 +3,7 @@ class Bag:
     mut items: list[int]
     fn __len__(self) -> int:
         ...
-    fn __init__(mut self, n: int, items: list[int]) -> None:
+    fn __init__(mut self, mut n: int, mut items: list[int]) -> None:
         ...
 
 
@@ -11,7 +11,7 @@ class Names:
     mut names: list[str]
     fn __len__(self) -> int:
         ...
-    fn __init__(mut self, names: list[str]) -> None:
+    fn __init__(mut self, mut names: list[str]) -> None:
         ...
 
 
@@ -19,7 +19,7 @@ class Broken:
     mut n: int
     fn __len__(self) -> int:
         ...
-    fn __init__(mut self, n: int) -> None:
+    fn __init__(mut self, mut n: int) -> None:
         ...
 
 
@@ -27,7 +27,7 @@ class Text:
     mut k: int
     fn __len__(self) -> int:
         ...
-    fn __init__(mut self, k: int) -> None:
+    fn __init__(mut self, mut k: int) -> None:
         ...
 
 
@@ -35,7 +35,7 @@ class Counter:
     mut calls: int
     fn __len__(mut self) -> int:
         ...
-    fn __init__(mut self, calls: int) -> None:
+    fn __init__(mut self, mut calls: int) -> None:
         ...
 
 

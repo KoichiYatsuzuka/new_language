@@ -1,7 +1,7 @@
 class V:
     mut x: float
     mut name: str
-    fn __init__(mut self, x: float, name: str) -> None:
+    fn __init__(mut self, mut x: float, mut name: str) -> None:
         ...
 
 
@@ -9,7 +9,7 @@ class Hook:
     mut n: int
     fn __freeze__(mut self) -> None:
         ...
-    fn __init__(mut self, n: int) -> None:
+    fn __init__(mut self, mut n: int) -> None:
         ...
 
 

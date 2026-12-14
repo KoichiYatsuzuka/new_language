@@ -1,12 +1,12 @@
 class P:
     mut x: int
-    fn __init__(mut self, x: int) -> None:
+    fn __init__(mut self, mut x: int) -> None:
         ...
 
 
 class Box:
     mut d: dict[str,int]
-    fn __init__(mut self, d: dict[str,int]) -> None:
+    fn __init__(mut self, mut d: dict[str,int]) -> None:
         ...
 
 

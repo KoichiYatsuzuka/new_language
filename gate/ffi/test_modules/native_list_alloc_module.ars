@@ -2,7 +2,7 @@ class Box:
     mut a: Any
     mut u: Union[list[int],None]
     mut f: Union[list[float],None]
-    fn __init__(mut self, a: Any, u: Union[list[int],None], f: Union[list[float],None]) -> None:
+    fn __init__(mut self, mut a: Any, mut u: Union[list[int],None], mut f: Union[list[float],None]) -> None:
         ...
 
 

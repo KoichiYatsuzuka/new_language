@@ -3,7 +3,7 @@ class V2:
     mut y: int
     fn mix(mut self, o: V2) -> None:
         ...
-    fn __init__(mut self, x: int, y: int) -> None:
+    fn __init__(mut self, mut x: int, mut y: int) -> None:
         ...
 
 
@@ -15,7 +15,7 @@ class Body:
         ...
     fn absorb(mut self, p: V2) -> None:
         ...
-    fn __init__(mut self, pos: V2, vel: V2, n: int) -> None:
+    fn __init__(mut self, mut pos: V2, mut vel: V2, mut n: int) -> None:
         ...
 
 

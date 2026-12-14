@@ -1,6 +1,6 @@
 class Inner:
     mut n: int
-    fn __init__(mut self, n: int) -> None:
+    fn __init__(mut self, mut n: int) -> None:
         ...
 
 
@@ -21,7 +21,7 @@ class Meter:
         ...
     fn plain(mut self, k: int, x: float) -> str:
         ...
-    fn __init__(mut self, n: int, f: float, inner: Inner, picks: int) -> None:
+    fn __init__(mut self, mut n: int, mut f: float, mut inner: Inner, mut picks: int) -> None:
         ...
 
 
@@ -34,7 +34,7 @@ class Bag:
         ...
     fn bump_item(mut self) -> int:
         ...
-    fn __init__(mut self, xs: list[int], calls: int) -> None:
+    fn __init__(mut self, mut xs: list[int], mut calls: int) -> None:
         ...
 
 

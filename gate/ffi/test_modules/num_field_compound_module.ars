@@ -10,7 +10,7 @@ class Counter:
         ...
     fn nested(mut self) -> None:
         ...
-    fn __init__(mut self, name: str, hits: int, mass: float) -> None:
+    fn __init__(mut self, mut name: str, mut hits: int, mut mass: float) -> None:
         ...
 
 
@@ -21,7 +21,7 @@ class Half:
         ...
     fn bump(mut self) -> None:
         ...
-    fn __init__(mut self, name: str, hits: int) -> None:
+    fn __init__(mut self, mut name: str, mut hits: int) -> None:
         ...
 
 
@@ -37,14 +37,14 @@ public:
         ...
     fn get(self) -> int:
         ...
-    fn __init__(mut self, name: str, n: int) -> None:
+    fn __init__(mut self, mut name: str, mut n: int) -> None:
         ...
 
 
 class Raw:
     mut n: int
     mut f: float
-    fn __init__(mut self, n: int, f: float) -> None:
+    fn __init__(mut self, mut n: int, mut f: float) -> None:
         ...
 
 

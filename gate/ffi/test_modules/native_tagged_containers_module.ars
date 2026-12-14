@@ -1,6 +1,6 @@
 class Leaf:
     mut v: int
-    fn __init__(mut self, v: int) -> None:
+    fn __init__(mut self, mut v: int) -> None:
         ...
 
 
@@ -9,7 +9,7 @@ class Bag:
     mut u: Union[list[int],tuple[int,str],None]
     mut t: tuple[int,str]
     mut n: int
-    fn __init__(mut self, a: Any, u: Union[list[int],tuple[int,str],None], t: tuple[int,str], n: int) -> None:
+    fn __init__(mut self, mut a: Any, mut u: Union[list[int],tuple[int,str],None], mut t: tuple[int,str], mut n: int) -> None:
         ...
 
 

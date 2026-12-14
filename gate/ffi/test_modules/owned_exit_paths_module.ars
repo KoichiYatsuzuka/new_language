@@ -1,7 +1,7 @@
 class Cell:
     mut v: int
     mut tag: str
-    fn __init__(mut self, v: int, tag: str) -> None:
+    fn __init__(mut self, mut v: int, mut tag: str) -> None:
         ...
 
 

@@ -1,7 +1,7 @@
 class V:
     mut x: float
     mut y: float
-    fn __init__(mut self, x: float, y: float) -> None:
+    fn __init__(mut self, mut x: float, mut y: float) -> None:
         ...
 
 
@@ -11,7 +11,7 @@ class Body:
     mut vel: V
     mut mass: float
     mut hits: int
-    fn __init__(mut self, name: str, pos: V, vel: V, mass: float, hits: int) -> None:
+    fn __init__(mut self, mut name: str, mut pos: V, mut vel: V, mut mass: float, mut hits: int) -> None:
         ...
 
 
