@@ -1,0 +1,30 @@
+# native_task_names.ar — 非同期タスクの中でも、コンパイル済みの関数はそのモジュールのクラス・大域を引く（open_bugs.md #55）
+#
+# 入口にも同じ名前・同じ欄のクラス `P` と大域を置く。タスクの本体は捕まえた入口の名前をローカルの枠に持つので、以前は
+# コンパイル済みの関数の `P(..)` が名前を引くと入口の `P` を作った（`is m.P` が偽。共有中の list に入ると、メインのスレッドの
+# `p.push(..)` が `AttributeError` になった）。モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。
+import test_modules.native_task_names_module as m
+from ..lib.check import check_eq
+
+class P:
+    mut name: str
+    mut n: int
+
+let SCALE = 100
+mut counter = 99
+
+mut ps: list[m.P] = []
+mut mng = AsyncManager(num_thread=2)
+mng <- async->list[bool]:
+    # 入口の `P` と `counter` を本体の中で使う
+    let mine = P("e", 1)
+    m.add_p(ps, 1)
+    let k = m.make_p(2)
+    block_return [ps[0] is m.P, k is m.P, k.n == 6, m.read_counter() == 10, mine is P, counter == 99]
+mng.wait_for_finish()
+check_eq(mng.error_list, [None], "no task error")
+check_eq(mng.results, [[True, True, True, True, True, True]], "the module's class and global in a task")
+
+# メインのスレッドでも同じ（タスクが足した要素もモジュールの P）
+m.add_p(ps, 2)
+check_eq([len(ps), ps[0] is m.P, ps[1] is m.P, m.make_p(1).n, m.read_counter()], [2, True, True, 3, 10], "on the main thread")

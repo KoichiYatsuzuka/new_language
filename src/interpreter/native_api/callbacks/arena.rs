@@ -249,7 +249,7 @@ pub(super) extern "C" fn ar_let_from_name(name_ptr: *const u8, name_len: i32, h:
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
-    let src_mutable = interp.get_var(&name).map(|v| v.is_mutable());
+    let src_mutable = interp.global_var(&name).map(|v| v.is_mutable());
     match interp.vm_let_value_from_ident(src_mutable, val) {
         Ok(v) => push_handle(v),
         Err(e) => {

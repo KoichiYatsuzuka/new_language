@@ -810,7 +810,8 @@ pub(super) extern "C" fn ar_get_global(name_ptr: *const u8, name_len: i32) -> i6
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
-    match interp.get_val(&name) {
+    // 今の大域だけを引く（open_bugs.md #55・`global_var`）
+    match interp.global_var(&name).map(|v| v.get_value()) {
         Some(v) => push_handle(v),
         None => {
             with_state(|s| s.borrow_mut().error.set(format!("NameError: '{name}' is not defined")));

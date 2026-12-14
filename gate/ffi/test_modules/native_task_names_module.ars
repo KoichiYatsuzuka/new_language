@@ -1,0 +1,15 @@
+class P:
+    mut name: str
+    mut n: int
+    fn __init__(mut self, mut name: str, mut n: int) -> None:
+        ...
+
+
+fn add_p(mut ps: list[P], n: int) -> None:
+    ...
+
+fn make_p(n: int) -> P:
+    ...
+
+fn read_counter() -> int:
+    ...

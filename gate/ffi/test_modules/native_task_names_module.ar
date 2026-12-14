@@ -1,0 +1,21 @@
+# native_task_names_module.ar — native_task_names.ar のコンパイル済みの側（open_bugs.md #55）
+#
+# コンパイル済みのコードが名前で引くクラス・大域は、このモジュールのもの。非同期タスクの中で呼んでも同じ。
+
+class P:
+    mut name: str
+    mut n: int
+
+const SCALE = 3
+mut counter = 10
+
+# 生成の箇所が `P` を名前で引く（`ar_new_instance` / `ar_construct_ic`）
+fn add_p(mut ps: list[P], let n: int) -> None:
+    ps.append(P("m" + str(n), n))
+
+fn make_p(let n: int) -> P:
+    return P("k", n * SCALE)
+
+# 大域を読む
+fn read_counter() -> int:
+    return counter

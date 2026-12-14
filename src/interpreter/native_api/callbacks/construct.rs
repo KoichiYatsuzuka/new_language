@@ -467,7 +467,7 @@ fn construct_by_name(
         return TL_NONE;
     }
     let interp = unsafe { &mut *interp_ptr };
-    match interp.get_var(name).map(|v| v.get_value()) {
+    match interp.global_var(name).map(|v| v.get_value()) {
         Some(Value::Class(cls)) => {
             remember_site_class(interp, cell, cls.rc());
             construct_class(interp, cls.rc().clone(), args_ptr, n_args, mut_mask, fresh)
@@ -552,7 +552,7 @@ fn site_class(
         }
     }
     let name = native_str(name_ptr, name_len, "class name")?;
-    match interp.get_var(name).map(|v| v.get_value()) {
+    match interp.global_var(name).map(|v| v.get_value()) {
         Some(Value::Class(cls)) => {
             remember_site_class(interp, cell, cls.rc());
             Some(cls.rc().clone())
