@@ -152,6 +152,11 @@ renders as `let`, a writable one as `mut`, and `mut self` keeps its `mut`. This 
   `ast::C_ABI_TYPES` (`int32` …). Completion offers them as `Class` items in both type and expression
   position, replacing the prelude function of the same name; a user declaration of the name wins.
   `stress.js` checks this (`compl misses`).
+  ⚠ **Methods of built-in values** (`s.` / `xs.` / `d.` / `r.is_OK` …) come from the type checker's signature table
+  `src/type_check/builtin_method_sigs.rs` (the same rows give the checker its return types; open_bugs.md #66):
+  `ar_builtin_methods` → `frontend.ts` `builtinMethods()` → `builtinMethodTables`. `builtinValueMembers(typeName)`
+  splits the receiver type (`dict[str, int]` → kind `dict`, args `str` / `int`), substitutes the table's type variables
+  and caches the result; `membersOf` / `knownType` fall back to it after the analysis and prelude tables.
   ⚠ Enum members are excluded from `prelude` (the global-name table): they are only reachable as
   `FileOpenMode.read`, and letting them in made `f.read()` hover as `FileOpenMode.read`. List only functions that exist at runtime
   (`builtins_ars_matches_the_runtime` checks both directions), omit `->` when the return type is

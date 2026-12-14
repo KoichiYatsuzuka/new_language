@@ -14,7 +14,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { analyze, builtinTypes, builtinsSource, isFrontendReady, type AnalysisResult, type BuiltinType, type WasmDiagnostic } from './frontend';
+import { analyze, builtinMethods, builtinTypes, builtinsSource, isFrontendReady, type AnalysisResult, type BuiltinMethodTable, type BuiltinType, type WasmDiagnostic } from './frontend';
 import { displayPaths, setHostCwd, toHostPath } from './wasm_host';
 
 // ===== 解析結果の型（frontend が返す JSON の形） =====
@@ -201,6 +201,11 @@ let preludeMembers: Record<string, MemberTable> = {};
  *   補完ではこちらを優先し、**型として**出す（型の位置で関数を外すと型名が 1 つも出なかった）。
  */
 let preludeTypes: BuiltinType[] = [];
+/**
+ * 組み込みの値（`str` / `list[T]` / `Result[T, E]` …）のメソッドの表（open_bugs.md #66）。型検査器が戻り値の型を引く表と
+ * 同じもの（`src/type_check/builtin_method_sigs.rs`）を wasm から受け取る。受け手の型ごとの表は `builtinValueMembers`。
+ */
+let builtinMethodTables: Record<string, BuiltinMethodTable> = {};
 
 /** 拡張の activate から 1 度だけ呼ぶ。失敗しても致命的ではない（組み込みが出ないだけ）。 */
 export function loadPrelude(): boolean {
@@ -217,6 +222,8 @@ export function loadPrelude(): boolean {
         prelude = result.symbols.filter(s => s.scope === 0 && s.kind !== 'enum_member');
         preludeMembers = result.members;
         preludeTypes = builtinTypes();
+        builtinMethodTables = builtinMethods();
+        builtinValueMemberCache.clear();
         return true;
     } catch {
         return false;
@@ -822,7 +829,67 @@ function receiverTypeAt(
 
 /** 型名（メンバ表の鍵）として引けるか。 */
 function knownType(analysis: Analysis, t: string | null | undefined): t is string {
-    return !!t && (analysis.members[t] !== undefined || preludeMembers[t] !== undefined);
+    return !!t && (analysis.members[t] !== undefined || preludeMembers[t] !== undefined || builtinValueMembers(t) !== null);
+}
+
+/** `a, b[c, d], e` を最上位のカンマで分ける。 */
+function splitTopLevel(s: string): string[] {
+    const out: string[] = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (c === '[' || c === '(') depth++;
+        else if (c === ']' || c === ')') depth--;
+        else if (c === ',' && depth === 0) {
+            out.push(s.slice(start, i).trim());
+            start = i + 1;
+        }
+    }
+    out.push(s.slice(start).trim());
+    return out;
+}
+
+const builtinValueMemberCache = new Map<string, MemberTable | null>();
+
+/**
+ * 組み込みの値の型（`str` / `list[int]` / `dict[str, int]` / `Result[int, str]` …）のメソッドの表。型検査器が戻り値の型を
+ * 引く表（`src/type_check/builtin_method_sigs.rs`）から作り、型引数（`T` / `K` / `V` / `E`）を受け手の型で置き換える
+ * （open_bugs.md #66）。組み込みの値の型でなければ null。
+ */
+function builtinValueMembers(typeName: string): MemberTable | null {
+    const cached = builtinValueMemberCache.get(typeName);
+    if (cached !== undefined) return cached;
+    let result: MemberTable | null = null;
+    const m = /^(\w+)(?:\[(.*)\])?$/.exec(typeName.trim());
+    const table = m ? builtinMethodTables[m[1]] : undefined;
+    if (m && table) {
+        const args = m[2] !== undefined ? splitTopLevel(m[2]) : [];
+        // 型引数を書いていない（`list` だけ）ときは型引数の名前のまま出す
+        const subst = new Map<string, string>();
+        table.params.forEach((p, i) => { if (args[i]) subst.set(p, args[i]); });
+        const re = table.params.length ? new RegExp(`\\b(${table.params.join('|')})\\b`, 'g') : null;
+        const sub = (s: string | null): string | null =>
+            s === null || !re ? s : s.replace(re, name => subst.get(name) ?? name);
+        result = {
+            bases: [],
+            members: table.members.map(mem => ({
+                name: mem.name,
+                kind: mem.kind,
+                type: sub(mem.type),
+                access: mem.access,
+                params: mem.params.map(p => ({
+                    name: p.name,
+                    label: sub(p.label) ?? p.label,
+                    type: sub(p.type),
+                    optional: p.optional,
+                    variadic: p.variadic,
+                })),
+            })),
+        };
+    }
+    builtinValueMemberCache.set(typeName, result);
+    return result;
 }
 
 /**
@@ -916,7 +983,7 @@ function typeOfExprEndingAt(analysis: Analysis, document: vscode.TextDocument, i
 function membersOf(analysis: Analysis, typeName: string, seen = new Set<string>()): Member[] {
     if (seen.has(typeName)) return [];
     seen.add(typeName);
-    const table = analysis.members[typeName] ?? preludeMembers[typeName];
+    const table = analysis.members[typeName] ?? preludeMembers[typeName] ?? builtinValueMembers(typeName);
     if (!table) return [];
     const out = [...table.members];
     for (const base of table.bases) out.push(...membersOf(analysis, base, seen));

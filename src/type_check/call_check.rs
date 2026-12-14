@@ -74,9 +74,10 @@ impl TypeChecker {
 
                 // Result[T, E] の is_OK() / is_ERR() は特別扱いして bool を返す。
                 // 他のメソッドやアトリビュートアクセスは OperationOnUnion エラーを発生させる。
+                // 型は組み込みの値のメソッドの表（`builtin_method_sigs`・拡張と同じ・open_bugs.md #66）。
                 if let IT::Result(_, _) = &obj_ty {
-                    if (attr == "is_OK" || attr == "is_ERR") && args.is_empty() {
-                        return InferredType::Bool;
+                    if let Some(ret) = Self::table_method_return(&obj_ty, attr).filter(|_| args.is_empty()) {
+                        return ret;
                     } else {
                         self.report_error(StaticTypeError {
                             kind: TypeErrorKind::OperationOnUnion {

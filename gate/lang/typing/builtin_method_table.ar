@@ -1,0 +1,48 @@
+# builtin_method_table.ar — 組み込みの値のメソッドの戻り値の型は、拡張と同じ表から引く（open_bugs.md の #66）
+#
+# 対になる禁止の形: builtin_method_table_error.ar
+# 表は src/type_check/builtin_method_sigs.rs。型変数（list の T・dict の K / V・Result の T / E）は受け手の型の引数に置き換わる。
+from ...lib.check import check_eq
+
+fn parse(let s: str) -> Result[int, str]:
+    if s == "":
+        return Err("empty")
+    return Ok(int(s))
+
+gen gen_squares(let n: int) -> int:
+    for i in range(n):
+        yield i * i
+
+# str
+let s = "a,b,a"
+let n: int = s.count("a")
+let parts: tuple[str, str, str] = s.partition(",")
+let e: bytes = s.encode()
+check_eq([n, parts[2]], [2, "b,a"], "str")
+check_eq(e.decode(), "a,b,a", "bytes.decode")
+
+# list / dict
+mut xs: list[int] = [3, 1, 2]
+let tail: int = xs.pop()
+let at: int = xs.index(1)
+let d: dict[str, int] = {"a": 1, "b": 2}
+let ks: list[str] = d.keys()
+let pair: tuple[str, int] = d.items()[0]
+let copied: dict[str, int] = d.copy()
+check_eq([tail, at, len(ks), pair[1], len(copied)], [2, 1, 2, 1, 2], "list / dict")
+
+# set / frozenset
+mut st: set[int] = {7}
+let popped: int = st.pop()
+let fs = frozenset([1, 2, 3])
+let inter: frozenset[int] = fs.intersection([2, 3, 4])
+let sub: bool = fs.issubset([1, 2, 3, 4])
+check_eq([popped, len(inter), sub], [7, 2, True], "set / frozenset")
+
+# generator / Result
+mut g = gen_squares(3)
+let first: int = g.next()
+let r = parse("5")
+let ok: bool = r.is_OK()
+let bad: bool = parse("").is_ERR()
+check_eq([first, ok, bad], [0, True, True], "generator / Result")

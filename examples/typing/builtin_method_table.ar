@@ -1,0 +1,20 @@
+# builtin_method_table.ar — 組み込みの値のメソッドの戻り値の型（open_bugs.md の #66）
+#
+# str / list / dict / set / frozenset / bytes / fixed_list / generator / Result のメソッドの戻り値の型は 1 つの表
+# （src/type_check/builtin_method_sigs.rs）から引く。VS Code 拡張も同じ表を読むので、`s.` や `r.` の補完と
+# ホバーに引数と戻り値の型が出る。型変数（`list[T]` の `T`・`dict[K, V]` の `K` / `V`）は受け手の型の引数に置き換わる。
+
+fn parse(let s: str) -> Result[int, str]:
+    if s == "":
+        return Err("empty")
+    return Ok(int(s))
+
+let s = "a,b,a"
+let n = s.count("a")                     # int
+let d: dict[str, int] = {"a": 1, "b": 2}
+let ks = d.keys()                        # list[str]
+mut st: set[int] = {7}
+let popped = st.pop()                    # int
+let r = parse("5")
+let ok = r.is_OK()                       # bool
+print(n + 1, ks[0].upper(), popped * 2, ok)
