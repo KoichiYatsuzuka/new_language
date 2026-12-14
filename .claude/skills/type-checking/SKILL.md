@@ -370,7 +370,23 @@ Requires `x` to have a `Union` type:
   `Union[int, float]`); `x is not T` → `T`. Declared in a scope around the later `elif` **condition** and body, and in `else`.
 - `r.is_OK()` false → `r` is the `Err` inner value (`declare_result_narrowed(.., false)`), `r.is_ERR()` false → the `Ok`
   inner value. Only in later `elif` **bodies** and `else` (an `elif r.is_ERR()` condition reads the `Result` itself).
-- ⚠ Not after an early `return`, not in `while`, not in `if` expressions (`->T`) — open_bugs.md #33.
+- The chain itself is `check_if_chain` (shared with `if` expressions `->T`); it returns the rests.
+
+### Early return, `while`, re-assignment (open_bugs.md #33)
+
+- **Early return**: `check_if` with no `else` whose every branch cannot fall through (`can_fall_through`) declares the rests in
+  the **current** scope (until the enclosing block ends). `Result` rests only for immutable variables. At module top level
+  (`scope_depth() == 0`) only immutable variables (later function bodies would read a narrowed `mut` global).
+- **`while`**: `check_while_cond` narrows the body by the condition's guard (statement and `WhileExpr`).
+- **`VarInfo::narrowed_from`** (set by `declare_narrowed` / `declare_result_narrowed`) is the pre-narrowing type. `Stmt::Assign`
+  checks against it, and an assigned value of a different type calls `CheckState::widen_narrowed`, which restores every
+  narrowed entry down to the declaration (skips `result_inner` entries).
+- **Loops** (`for` / `while`, statement and expression) run through `with_loop_recheck`: if the body widens a narrowing made
+  outside the loop (`widen_log` depth ≤ loop depth), the diagnostics / bindings / uses of that pass are rolled back and the body
+  is checked again with the widened type (the next iteration reads the re-assigned value).
+- Re-checking a narrowed variable is allowed: `is not` on a narrowed non-union is not `IsNotOnNonUnion`; `r.is_OK()` /
+  `r.is_ERR()` on a `Result`-narrowed `r` reads the `Result` itself (`keep_result_read`: no `result_inner` mark on that read).
+- ⚠ Calling a nested function that re-assigns a narrowed captured `mut` does not widen the narrowing at the call (same as inside a branch).
 
 ### `match x:` with type arms
 

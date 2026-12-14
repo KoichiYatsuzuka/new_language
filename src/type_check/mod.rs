@@ -161,6 +161,9 @@ pub struct TypeChecker {
     /// 入口で取り去る。左辺は読みではない（実行時は `__setitem__`）ので、利用者のクラスの `__getitem__` で照らさない
     /// （open_bugs.md の #65）。
     subscript_is_assign_target: bool,
+    /// `Result` の中の値に絞り込んだ変数を、元の `Result` の値として読む（`r.is_OK()` / `r.is_ERR()` の受け手・open_bugs.md #33）。
+    /// 立っている間の読みは中の値を取り出す印を付けず、型も絞り込む前の `Result`。
+    keep_result_read: bool,
     /// 検査中のモジュールの**最上位の束縛**（`names::collect_toplevel_bindings`・name_scope_plan.md の 1-3 / 1-4）。
     /// 末尾が今のモジュール（入口のファイルで始まり、`annotate_module_body` が import 先の分を積む）。
     module_toplevel: Vec<std::collections::HashSet<String>>,
@@ -285,6 +288,7 @@ impl TypeChecker {
                     binding: None,
                     konst: None,
                     result_inner: None,
+                    narrowed_from: None,
                 },
             );
         }
@@ -316,7 +320,7 @@ impl TypeChecker {
         //     `check_len_argument`（`call_check.rs`）で弾く。
         for name in builtins::GLOBAL_FNS {
             if let Some(ty) = builtins::fn_type(name) {
-                global.insert(name.to_string(), VarInfo { ty, mutable: false, contents_mutable: false, binding: None, konst: None, result_inner: None });
+                global.insert(name.to_string(), VarInfo { ty, mutable: false, contents_mutable: false, binding: None, konst: None, result_inner: None, narrowed_from: None });
             }
         }
         for name in ["begin", "last"] {
@@ -329,6 +333,7 @@ impl TypeChecker {
                     binding: None,
                     konst: None,
                     result_inner: None,
+                    narrowed_from: None,
                 },
             );
         }
@@ -343,6 +348,7 @@ impl TypeChecker {
                 binding: None,
                 konst: None,
                 result_inner: None,
+                narrowed_from: None,
             },
         );
         // 例外クラスの登録はレジストリ側（with_builtins）と対になっている。
@@ -359,6 +365,7 @@ impl TypeChecker {
                     binding: None,
                     konst: None,
                     result_inner: None,
+                    narrowed_from: None,
                 },
             );
         }
@@ -369,12 +376,12 @@ impl TypeChecker {
         for decl in &builtin_types {
             if let Stmt::EnumDef { name, .. } = decl {
                 let ty = InferredType::TypeValOf(Box::new(InferredType::NamedInstance(name.clone())));
-                global.insert(name.clone(), VarInfo { ty, mutable: false, contents_mutable: false, binding: None, konst: None, result_inner: None });
+                global.insert(name.clone(), VarInfo { ty, mutable: false, contents_mutable: false, binding: None, konst: None, result_inner: None, narrowed_from: None });
             }
             // 組み込みの protocol（`Iterable` …・6-7）も型の値として置く（`isinstance(x, Sized)`）
             if let Stmt::ProtocolDef { name, .. } = decl {
                 let ty = InferredType::TypeValOf(Box::new(InferredType::Protocol(name.clone(), Vec::new())));
-                global.insert(name.clone(), VarInfo { ty, mutable: false, contents_mutable: false, binding: None, konst: None, result_inner: None });
+                global.insert(name.clone(), VarInfo { ty, mutable: false, contents_mutable: false, binding: None, konst: None, result_inner: None, narrowed_from: None });
             }
         }
 
@@ -406,6 +413,7 @@ impl TypeChecker {
             for_var_proof: Vec::new(),
             attr_is_assign_target: false,
             subscript_is_assign_target: false,
+            keep_result_read: false,
             module_toplevel: vec![names::collect_toplevel_bindings(stmts)],
             ffi_unsupported: HashMap::new(),
             stmt_pos: None,

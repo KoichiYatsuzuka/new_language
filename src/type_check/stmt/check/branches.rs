@@ -338,7 +338,37 @@ impl TypeChecker {
     /// の `else:` の `x` は `Union[int, float]`。
     /// ⚠ `Union` / `Option` の残りは後ろの `elif` の**条件**からも見える（`elif x > 0:`）。`Result` の残りは `elif` の本体と
     ///   `else` の本体だけ（条件の `r.is_ERR()` は `Result` の値を読むので、中の値を取り出す読みにしない）。
+    /// ⚠ 全部の分岐が必ず抜け（`return` / `raise` / `break` / `continue`）、`else` が無ければ、後ろの文にも残りの型を持ち越す
+    ///   （早期 return・open_bugs.md #33）。`if x is None: return 0` の後ろの `x` は `int`。持ち越すのは今のスコープ（`if` を書いた
+    ///   ブロック）の終わりまでで、代入で絞り込んだ型と違う値を入れたら外れる（`declare_narrowed`）。`Result` の中の値は付け替えの
+    ///   できない変数（`let`）だけ。モジュールの最上位では `let` の変数だけ（後で定義する関数の本体が絞り込んだ型で読むので、`mut` の
+    ///   大域を後で付け替えると合わなくなる）。
     pub(super) fn check_if(&mut self, branches: &[(Expr, Vec<Stmt>)], else_body: &Option<Vec<Stmt>>) {
+        let (rest, rest_result) = self.check_if_chain(branches, else_body);
+        if else_body.is_some() || branches.iter().any(|(_, b)| self.can_fall_through(b)) {
+            return;
+        }
+        let top_level = self.state.scope_depth() == 0;
+        for (name, ty) in rest {
+            if !(top_level && self.lookup(&name).is_some_and(|i| i.mutable)) {
+                self.declare_narrowed(name, ty);
+            }
+        }
+        for (name, ty, is_ok) in rest_result {
+            if self.lookup(&name).is_some_and(|i| !i.mutable) {
+                self.declare_result_narrowed(name, ty, is_ok);
+            }
+        }
+    }
+
+    /// `if` / `elif` / `else` の連なり（文と式 `->T` で共有）を検査し、全部の条件が偽だったことから分かる型（`Union` / `Option` の
+    /// 変数の残りの型と、`Result` の変数の中の値）を返す。
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn check_if_chain(
+        &mut self,
+        branches: &[(Expr, Vec<Stmt>)],
+        else_body: &Option<Vec<Stmt>>,
+    ) -> (Vec<(String, InferredType)>, Vec<(String, InferredType, bool)>) {
         // 前の分岐の条件が偽だったことから分かる型（変数名 → 型）。`Result` は（型・`Ok` の側か）
         let mut rest: Vec<(String, InferredType)> = Vec::new();
         let mut rest_result: Vec<(String, InferredType, bool)> = Vec::new();
@@ -402,6 +432,25 @@ impl TypeChecker {
             }
             self.check_stmts(body);
             self.pop_scope();
+        }
+        (rest, rest_result)
+    }
+
+    /// `while` の条件（文と式で共有）を検査し、条件が型ガード（`x is T` / `x is not T`）なら今のスコープ（本体のスコープ）で
+    /// 対象の変数を絞り込む（open_bugs.md #33）。`while cur is not None:` の本体の `cur` は `None` を除いた型。
+    /// ⚠ 本体で付け替えると絞り込みは外れ、外れたら本体を検査し直す（呼ぶ側の `with_loop_recheck`）。
+    pub(crate) fn check_while_cond(&mut self, cond: &Expr) {
+        // ⚠ 条件は `bool` でなければならない（D-12・検体 K2）。
+        self.check_condition_is_bool(cond, "while");
+        let (narrowed, error_info) = self.narrow_by_type_guard(Self::detect_type_guard(cond));
+        if let Some((var_name, var_type, span)) = error_info {
+            self.report_error(StaticTypeError {
+                kind: TypeErrorKind::IsNotOnNonUnion { var_name, var_type },
+                span: Some(span),
+            });
+        }
+        if let Some((var_name, narrowed_ty, _)) = narrowed {
+            self.declare_narrowed(var_name, narrowed_ty);
         }
     }
 
@@ -505,10 +554,10 @@ impl TypeChecker {
         } else {
             Self::type_from_guard_name(&type_name)
         };
-        let (var_ty, is_mut) = self
+        let (var_ty, is_mut, narrowed) = self
             .lookup(&var_name)
-            .map(|v| (v.ty.clone(), v.mutable))
-            .unwrap_or((InferredType::Unresolved, false));
+            .map(|v| (v.ty.clone(), v.mutable, v.narrowed_from.is_some()))
+            .unwrap_or((InferredType::Unresolved, false, false));
 
         if negated {
             match &var_ty {
@@ -523,6 +572,9 @@ impl TypeChecker {
                     (Some((var_name, narrowed_ty, is_mut)), None)
                 }
                 InferredType::Unresolved => (None, None),
+                // 早期 return などで絞り込んだ変数への確かめ直し（`if v is None: return` の後の `if v is not None:`）は誤りにしない
+                // （open_bugs.md #33）。型は絞り込んだまま
+                _ if narrowed => (None, None),
                 _ => (None, Some((var_name, var_ty.clone(), span))),
             }
         } else {

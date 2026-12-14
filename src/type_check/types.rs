@@ -1212,6 +1212,9 @@ pub(crate) struct VarInfo {
     /// `if r.is_OK():` / `if r.is_ERR():` で `Result` の中の値の型に絞り込んだ変数（`true` は `Ok` の中）。読みの AST ノードへ
     /// 写し（`ast::ConstCell::set_result_inner`）、実行時はその読みで中の値を取り出す（open_bugs.md #31）。
     pub(crate) result_inner: Option<bool>,
+    /// 型ガードで絞り込んだ変数の、絞り込む前の型（`declare_narrowed`・open_bugs.md #33）。代入はこの型で照らし、照らした値の型が
+    /// 絞り込んだ型と違えば絞り込みを外す（`CheckState::widen_narrowed`）。絞り込んでいない変数は `None`。
+    pub(crate) narrowed_from: Option<InferredType>,
 }
 
 #[cfg(test)]

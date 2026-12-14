@@ -1,0 +1,25 @@
+# guard_flow_narrow.ar — 型ガードの絞り込みは早期 return の後ろ・`while` の本体・`if` の式にも効く（open_bugs.md の #33）
+#
+# 全部の分岐が必ず抜ける `else` の無い `if` の後ろでは、条件の偽の側の型になる（`if x is None: return ..` の後ろの `x` は
+# `None` を除いた型）。`while cur is not None:` の本体の `cur` も `None` を除いた型。絞り込んだ `mut` の変数には絞り込む前の
+# 型の値を代入でき、違う型の値を入れたらそこから後ろは絞り込む前の型に戻る。
+
+class Node:
+    mut val: int
+    mut next: Option[Node]
+
+fn label(let x: Union[int, str]) -> str:
+    if x is str:
+        return "text " + x
+    return "number " + str(x + 1)      # str を除いた残り（int）
+
+fn total(let head: Option[Node]) -> int:
+    mut cur = head
+    mut sum = 0
+    while cur is not None:
+        sum += cur.val
+        cur = cur.next
+    return sum
+
+print(label("a"), label(4))
+print(total(Node(1, Node(2, None))))

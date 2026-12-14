@@ -1,0 +1,30 @@
+# native_guard_flow_module.ar — 早期 return・`while` の条件の型ガードで絞り込んだ変数を読む関数（open_bugs.md の #33）
+#
+# gate/ffi/native_guard_flow.ar が .arc（コンパイル済み）として読む。
+
+fn opt(let b: bool, let v: int) -> Option[int]:
+    if b:
+        return v
+    return None
+
+fn triple_or_zero(let b: bool, let v: int) -> int:
+    let x = opt(b, v)
+    if x is None:
+        return 0
+    return x * 3
+
+fn kind(let x: Union[int, str]) -> int:
+    if x is str:
+        return len(x)
+    return x + 100
+
+fn count_down(let n: int) -> int:
+    mut cur = opt(n > 0, n)
+    mut steps = 0
+    while cur is not None:
+        steps += cur
+        cur = opt(cur > 1, cur - 1)
+    return steps
+
+fn square(let n: int) -> int:
+    return n * n

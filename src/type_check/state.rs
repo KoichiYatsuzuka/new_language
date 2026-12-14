@@ -111,6 +111,9 @@ pub(super) struct CheckState {
     /// **入れ子の関数のシグネチャ**（`scope_stack` と同じ並び・name_scope_plan.md の 1-7）。
     /// 最上位の関数はレジストリの `fn_sigs` が持つ。入れ子の関数はここに、定義したスコープで積む。
     local_fn_sigs: Vec<HashMap<String, Vec<FnSig>>>,
+    /// 絞り込みを外した欄のスコープの深さ（外した順・open_bugs.md #33）。ループの本体の検査の間に、ループの外で絞り込んだ
+    /// 変数の絞り込みが外れたかを見るのに使う（`TypeChecker::with_loop_recheck`）。
+    widen_log: Vec<usize>,
 }
 
 impl CheckState {
@@ -130,6 +133,7 @@ impl CheckState {
             class_body_depths: Vec::new(),
             deferred_depth: 0,
             local_fn_sigs: vec![HashMap::new()],
+            widen_log: Vec::new(),
         }
     }
 
@@ -200,7 +204,7 @@ impl CheckState {
         self.scope_stack
             .last_mut()
             .unwrap()
-            .insert(name, VarInfo { ty, mutable, contents_mutable, binding: None, konst: None, result_inner: None });
+            .insert(name, VarInfo { ty, mutable, contents_mutable, binding: None, konst: None, result_inner: None, narrowed_from: None });
     }
 
     /// 今のスコープの変数 `name` に `const` の値を付ける（[`VarInfo::konst`]）。
@@ -215,6 +219,38 @@ impl CheckState {
         if let Some(v) = self.scope_stack.last_mut().and_then(|s| s.get_mut(name)) {
             v.result_inner = Some(ok);
         }
+    }
+
+    /// 今のスコープの変数 `name` を、型ガードで `from`（絞り込む前の型）から絞り込んだ変数にする（[`VarInfo::narrowed_from`]）。
+    pub(super) fn set_narrowed_from(&mut self, name: &str, from: InferredType) {
+        if let Some(v) = self.scope_stack.last_mut().and_then(|s| s.get_mut(name)) {
+            v.narrowed_from = Some(from);
+        }
+    }
+
+    /// 変数 `name` の型ガードの絞り込みを外す（代入で絞り込んだ型と違う値が入ったとき・open_bugs.md #33）。内側のスコープから、
+    /// 絞り込んだ欄を全部（外側で絞り込み、内側でまた絞り込んだものも）絞り込む前の型へ戻し、宣言の欄で止まる。
+    /// ⚠ `Result` の中の値に絞り込んだ欄（`result_inner`）は付け替えられないので触らずに先へ進む。
+    pub(super) fn widen_narrowed(&mut self, name: &str) {
+        for depth in (0..self.scope_stack.len()).rev() {
+            let Some(v) = self.scope_stack[depth].get_mut(name) else { continue };
+            if v.result_inner.is_some() {
+                continue;
+            }
+            let Some(from) = v.narrowed_from.take() else { break };
+            v.ty = from;
+            self.widen_log.push(depth);
+        }
+    }
+
+    /// 絞り込みを外した記録の今の長さ（[`Self::widened_at_or_below`] へ渡す）。
+    pub(super) fn widen_mark(&self) -> usize {
+        self.widen_log.len()
+    }
+
+    /// `mark` の後に、深さ `depth` 以下（外側）の欄の絞り込みを外したか。
+    pub(super) fn widened_at_or_below(&self, mark: usize, depth: usize) -> bool {
+        self.widen_log[mark..].iter().any(|&d| d <= depth)
     }
 
     /// 今のスコープの変数 `name` を束縛の記録 `idx` に結び付ける（`VarInfo::binding`・エディタだけ・2-2）。

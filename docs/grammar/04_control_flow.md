@@ -38,29 +38,45 @@ fn grade(score: int) -> str:
 | `x is not None` | `Option[T]` → `T` |
 | `x is not T`（`x` が `Union`） | `T` を除いた残りの型 |
 
-絞り込みが効くのは `if` / `elif` の**その分岐の中**と、その後ろの `elif` / `else`、`match` の `is` の腕の中です。`x` は
-変数（名前）でなければなりません。後ろの `elif` / `else` では、前の条件が偽だったことから分かる型になります:
-`Union[int, float, str]` の `if x is str:` の `else:` の中の `x` は `Union[int, float]`、`if x is None:` の `else:` は `T`、
-`if x is not T:` の `else:` は `T` です（`elif` の条件からも見えます）。
+絞り込みが効くのは次の所です。`x` は変数（名前）でなければなりません。
+
+- `if` / `elif` の**その分岐の中**と、`match` の `is` の腕の中。`if` の式（`->T`）も同じです。
+- 後ろの `elif` / `else`。前の条件が偽だったことから分かる型になります: `Union[int, float, str]` の `if x is str:` の
+  `else:` の中の `x` は `Union[int, float]`、`if x is None:` の `else:` は `T`、`if x is not T:` の `else:` は `T` です
+  （`elif` の条件からも見えます）。
+- **早期 return の後ろ**。`else` の無い `if` の全部の分岐が必ず抜ける（`return` / `raise` / `break` / `continue`）なら、
+  その `if` を書いたブロックの終わりまで、全部の条件が偽だったことから分かる型になります（`if x is None: return 0` の後ろの
+  `x` は `T`）。
+- `while` の条件が型ガードなら、その本体の中（`while cur is not None:` の本体の `cur` は `None` を除いた型）。
 
 ```ar
 fn double(x: Option[int]) -> int:
-    if x is not None:
-        return x * 2          # ここでは x は int
-    return 0
+    if x is None:
+        return 0
+    return x * 2              # ここでは x は int（早期 return）
 
 fn show(x: Union[int, str]) -> str:
     if x is int:
         return str(x + 1)
-    elif x is str:
-        return x.upper()
-    return ""
+    return x.upper()          # int を除いた残り（str）
+
+fn total(head: Option[Node]) -> int:
+    mut cur = head
+    mut sum = 0
+    while cur is not None:
+        sum += cur.val        # cur は Node
+        cur = cur.next        # Option[Node] を代入できる
+    return sum
 ```
 
-⚠ `if` 文の**外**は絞り込まれません。`if x is None: return 0` の後ろ（早期 return）、`while x is not None:` の
-本体では `x` は元の型のままで、`x * 2` などは静的な誤りです（[open_bugs.md](../../implementation_plans/open_bugs.md) の #33）。
-使う側を分岐の中か `else:` の中に書きます。`if` の式（`->T`）の分岐も絞り込みません。`mustbe` で確かめて
-束縛し直す方法もあります（`let y = x mustbe int`・[08_type_system.md](08_type_system.md)）。
+- 絞り込んだ `mut` の変数には、絞り込む前の型の値を代入できます。絞り込んだ型と違う型の値を入れたら、そこから後ろは
+  絞り込む前の型に戻ります（`x = None` の後ろの `x` は `Option[int]`）。ループの外で絞り込んだ変数をループの本体で
+  付け替えるなら、本体の全部の読みが付け替えた後の型になります（2 周目は付け替えた値を読むため）。
+- 分岐が抜けない `if` の後ろ・`while` を抜けた後ろは絞り込みません。モジュールの最上位では `let` の変数だけを持ち越します
+  （`mut` の大域は、後で定義する関数が付け替えた後の値を読みうるため）。
+- 絞り込んだ後に同じ型ガードを書き直しても構いません（`if x is not None:` は誤りになりません）。
+- ⚠ 絞り込んだ `mut` の変数を付け替える入れ子の関数を呼んでも、呼んだ位置で絞り込みは外れません（分岐の中の絞り込みと同じ）。
+- `mustbe` で確かめて束縛し直す方法もあります（`let y = x mustbe int`・[08_type_system.md](08_type_system.md)）。
 
 ### `Result[T, E]` のガード
 
@@ -82,6 +98,8 @@ print(r)                # Ok(5)（分岐の外は Result のまま）
   読みは実行時の `TypeError`（`the value checked by is_OK() is no longer an Ok`）です。
 - 絞り込むのは `if` / `elif` の条件に**変数名そのもの**を書いたときだけです（`not r.is_OK()` は絞り込みません）。
   後ろの `elif` の本体と `else:` の中では、`r.is_OK()` が偽なら `Err` の中の値、`r.is_ERR()` が偽なら `Ok` の中の値です。
+- 早期 return（`if r.is_ERR(): return ..`）の後ろも中の値です。ただし `let` の `r` だけ（付け替えられる変数は絞り込みません）。
+  その後ろで `r.is_OK()` と確かめ直すと、元の `Result` の値を見ます。
 - 絞り込んだ読みを含む関数は、`--compile` でもコンパイルせず VM で動きます。
 
 ---

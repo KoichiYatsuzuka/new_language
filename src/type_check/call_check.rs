@@ -63,7 +63,14 @@ impl TypeChecker {
             if let Expr::Attr { object, attr, span, attr_span, .. } = func {
                 // 属性の誤りは**属性名**を指す（`.` ではない・diagnostic_position_plan.md の 3-5）。合成した属性参照（位置 0）は `.`。
                 let span = if attr_span.line != 0 { attr_span } else { span };
+                // `Result` の中の値に絞り込んだ変数（早期 return の後ろ）の `r.is_OK()` / `r.is_ERR()` は、元の `Result` の値を読んで
+                // 確かめ直す（中の値を取り出さない・open_bugs.md #33）
+                let keep = (attr == "is_OK" || attr == "is_ERR")
+                    && args.is_empty()
+                    && matches!(object.as_ref(), Expr::Ident { name, .. } if self.lookup(name).is_some_and(|v| v.result_inner.is_some()));
+                let prev_keep = std::mem::replace(&mut self.keep_result_read, keep);
                 let obj_ty = self.infer(object);
+                self.keep_result_read = prev_keep;
                 if let InferredType::Protocol(p, pargs) = self.resolve_protocols(&obj_ty) {
                     protocol_recv = Some((p, pargs));
                 }
