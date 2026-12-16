@@ -207,14 +207,15 @@ fn declare_stmt_slots(
             // ⚠ `fn` が抜けていたため `alias.ar` の `block->function` が、`enum` が抜けていたため
             // `if:` の中の `enum` が、それぞれ「slot にもグローバルにも無い識別子」として
             // bail していた — **採番 walker と `compile_stmt` の walker がずれていた**典型例。
-            D::Fn | D::Enum => false,
+            // ⚠ `gen` も同じ（open_bugs.md #76）。以前は振らなかったので、ブロックの中の入れ子の `gen` が `decl-no-slot` で
+            //   `VmForceError` になった（関数の本体の直下の `gen` は `compile_fn_inner` が振るので動いた）。
+            D::Fn | D::Gen | D::Enum => false,
             // ⚠ **slot を振らないもの**（振っても使われない or 振ってはいけない）:
             // - `static mut` は記憶域が `Interpreter::static_cells`（span がキー）で slot を持たない
-            // - `gen`/`class`/`trait`/`protocol`/`new_type`/`import` は `compile_stmt` に
+            // - `class`/`trait`/`protocol`/`new_type`/`import` は `compile_stmt` に
             //   アームが無く、到達すれば bail する（`class` 以下は関数の中ではパーサが弾く・10-16。以前は Python から
             //   変換した関数の `class` を slot に載せていた・pandas_import_plan.md の 3-3 で消した）
             D::Static
-            | D::Gen
             | D::Class
             | D::Trait
             | D::Protocol

@@ -1,0 +1,20 @@
+# nested_gen_in_block.ar — ブロックの中で入れ子の gen を定義する
+#
+# `if` / `for` / `while` などのブロックの中でも、入れ子の `fn` と同じく `gen` を定義できる。ループの中で定義すると、
+# 周ごとのループ変数の値を写して捕まえる。
+
+fn countdowns(starts: list[int]) -> list[list[int]]:
+    mut out: list[list[int]] = []
+    for s in starts:
+        gen down() -> int:
+            mut i = s
+            while i > 0:
+                yield i
+                i -= 1
+        mut row: list[int] = []
+        for v in down():
+            row.append(v)
+        out.append(row)
+    return out
+
+print(countdowns([3, 1, 2]))   # [[3, 2, 1], [1], [2, 1]]

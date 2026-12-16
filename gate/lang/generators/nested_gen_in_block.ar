@@ -1,0 +1,91 @@
+# nested_gen_in_block.ar — ブロック（if / for / while / block: / match / try / for 式）の中で定義した入れ子の gen（open_bugs.md #76）
+#
+# ⚠ 以前は VM がブロックの中の `gen` の名前に欄を振らず（`decl-no-slot`）、`VmForceError` で実行できなかった（関数の本体の
+#   直下の `gen` は動いた）。入れ子の `fn` と同じく、定義した時点の値を写して捕まえる。
+from ...lib.check import check_eq
+
+fn blocks() -> list[int]:
+    mut out: list[int] = []
+    if True:
+        gen g() -> int:
+            yield 1
+            yield 2
+        for v in g():
+            out.append(v)
+    mut n = 0
+    while n < 2:
+        let k = n * 10
+        gen w() -> int:
+            yield k
+        for v in w():
+            out.append(v)
+        n += 1
+    block:
+        gen b() -> int:
+            yield 7
+        for v in b():
+            out.append(v)
+    match 3:
+        case 3:
+            gen m() -> int:
+                yield 30
+            for v in m():
+                out.append(v)
+        case _:
+            pass
+    try:
+        gen t() -> int:
+            yield 40
+        for v in t():
+            out.append(v)
+    except ValueError:
+        pass
+    return out
+
+check_eq(blocks(), [1, 2, 0, 10, 7, 30, 40], "if / while / block: / match / try")
+
+# ── ループ変数を捕まえる（周ごとの値・写す） ──
+fn loops() -> list[int]:
+    mut out: list[int] = []
+    for i in [5, 6]:
+        gen twice() -> int:
+            yield i
+            yield i
+        for v in twice():
+            out.append(v)
+    let ys = for i in range(3) -> list[int]:
+        gen one() -> int:
+            yield i * 100
+        for v in one():
+            loop_yield v
+    out += ys
+    return out
+
+check_eq(loops(), [5, 5, 6, 6, 0, 100, 200], "loop variables and a for expression")
+
+# ── 続けて書いた fn と gen の組（互いに呼ぶ）もブロックの中で ──
+fn group() -> int:
+    mut r = 0
+    if True:
+        fn limit() -> int:
+            return 3
+        gen upto() -> int:
+            mut i = 0
+            while i < limit():
+                yield i
+                i += 1
+        for v in upto():
+            r += v
+    return r
+
+check_eq(group(), 3, "a fn and gen group in a block")
+
+# ── 最上位のブロック ──
+mut top: list[int] = []
+if True:
+    gen tg() -> int:
+        yield 8
+        yield 9
+    for v in tg():
+        top.append(v)
+check_eq(top, [8, 9], "a top-level if")
