@@ -1601,45 +1601,111 @@ pub enum FieldTypeName {
     Other,
 }
 
-/// クラスの宣言（`Stmt::ClassDef` の `bases` と `body`）から欄の並びを求める（object_memory_plan.md 3-1 の ⅰ）。raw レイアウトを
-/// 持つクラス・フィールドを持ちうる trait を実装するクラス・フィールドが [`DIRECT_SLOT_FIELDS_MAX`] 以上のクラス・フィールドの無いクラスは
-/// `None`。`field_less_bases` は「`bases` がどれもインスタンスのフィールドを宣言しない trait だと分かっている」こと: そのとき実行時の欄は
-/// 自分のフィールドだけで、基底の無いクラスと同じ並びになる（`Interpreter::build_field_index` は trait のフィールドを先頭に置く・
-/// object_memory_plan.md 3-4 の ⅱ）。
+/// trait の名前 → インスタンスのフィールド（宣言の順: (名前, `mut` か, 型)）。実行時の `Interpreter::trait_field_order` と同じ形
+/// （[`static_trait_fields`] が宣言から作り、[`static_slot_layout`] が基の trait のフィールドを引く）。フィールドの無い trait は空の並び。
+pub type StaticTraitFields = std::collections::HashMap<String, Vec<(String, bool, String)>>;
+
+/// モジュールの宣言 `stmts` の trait（型引数の無いもの）のフィールドを、実行時の `exec_trait_def` と同じ規則で求める（object_memory_plan.md
+/// 3-25 の ⅱ）: 本体の `Field` を**全部**（`const` / `static mut` も・実行時がそう積む）宣言の順に。同じ名前の trait を 2 度宣言するものは
+/// 入れない（どちらが基になるかは実行の順で決まる）。組み込みの `Error` は [`ERROR_TRAIT_FIELDS`]（どれも `let`）で入れる（モジュールが
+/// `Error` という名前のクラスか trait を宣言するときは入れない）。ここに無い名前（import した trait・テンプレートの trait）は分からない。
 ///
-/// 実行時の規則（`Interpreter::build_field_index` → `classify_field` → [`SlotDesc::for_fields`]）を宣言から写す。`name_of` は
+/// 例: `trait HasId: mut id: int` → `{"HasId": [("id", true, "int")], "Error": [("message", false, "str"), ..]}`
+pub fn static_trait_fields(stmts: &[crate::ast::Stmt]) -> StaticTraitFields {
+    use crate::ast::{FieldKind, Stmt};
+    let mut out = StaticTraitFields::new();
+    let mut twice: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut declares_error = false;
+    for st in stmts {
+        match st {
+            Stmt::TraitDef { name, template_params, body, .. } => {
+                declares_error |= name == "Error";
+                if !template_params.is_empty() || out.contains_key(name) {
+                    twice.insert(name);
+                    continue;
+                }
+                let fields = body
+                    .iter()
+                    .filter_map(|m| match m {
+                        Stmt::Field { name, kind, type_ann, .. } => {
+                            Some((name.clone(), *kind == FieldKind::Mut, type_ann.clone()))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                out.insert(name.clone(), fields);
+            }
+            Stmt::ClassDef { name, .. } => declares_error |= name == "Error",
+            _ => {}
+        }
+    }
+    for t in twice {
+        out.remove(t);
+    }
+    if !declares_error {
+        let error = ERROR_TRAIT_FIELDS.iter().map(|(n, t)| (n.to_string(), false, t.to_string())).collect();
+        out.insert("Error".to_string(), error);
+    }
+    out
+}
+
+/// クラスの宣言（`Stmt::ClassDef` の `bases` と `body`）から欄の並びを求める（object_memory_plan.md 3-1 の ⅰ）。raw レイアウトを
+/// 持つクラス・`trait_fields` に無い基を持つクラス・フィールドが [`DIRECT_SLOT_FIELDS_MAX`] 以上のクラス・フィールドの無いクラスは `None`。
+/// 基の trait のフィールド（`trait_fields`・[`static_trait_fields`]）は実行時と同じく先頭に、基の順で並ぶ（object_memory_plan.md 3-25 の ⅱ・
+/// フィールドの無い trait だけなら自分のフィールドだけ・3-4 の ⅱ）。
+///
+/// 実行時の規則（`Interpreter::build_field_index` → `classify_field` → [`SlotDesc::for_fields`]）を宣言から写す: 複数の trait の同じ
+/// 名前のフィールドは 1 つの欄、自分のフィールドが trait のフィールドを宣言し直すと同じ欄で `mut` か・型は自分の宣言。`name_of` は
 /// フィールドの型の名前（`[` を含まない、組み込みの数・文字列でない名前）が定義の時点で何か（実行時は `get_val` で引く）。
+/// 組み込みの `Error` を基に持つクラス（例外のクラス）は合成した `__init__` の格納の順（`auto_init`）を持たない（作るのは今までの
+/// コールバック・`Error` のフィールドは送出のときに書く）。
 /// ⚠ 静的な答えは**ヒント**: 実行時のクラスと合っているかは番地を返すコールバックが確かめる（[`ClassValue::matches_direct_desc`]）。
 ///
-/// 例: `static_slot_layout(&[], &body, false, |n| if n == "Vec3" { FieldTypeName::ArrowClass } else { FieldTypeName::Other })`
+/// 例: `static_slot_layout(&[], &body, &static_trait_fields(&stmts), |n| if n == "Vec3" { FieldTypeName::ArrowClass } else { FieldTypeName::Other })`
 pub fn static_slot_layout(
     bases: &[String],
     body: &[crate::ast::Stmt],
-    field_less_bases: bool,
+    trait_fields: &StaticTraitFields,
     name_of: impl Fn(&str) -> FieldTypeName,
 ) -> Option<StaticSlotClass> {
     use crate::ast::{FieldKind, Stmt};
     // raw レイアウトは基底の無いクラスだけ（`RawLayout::for_class`）なので、trait を実装するクラスは数だけでも欄の並び
-    if (!bases.is_empty() && !field_less_bases) || static_class_layout(bases, body).is_some() {
+    if static_class_layout(bases, body).is_some() {
         return None;
     }
-    let mut fields: Vec<(String, bool)> = Vec::new();
-    let mut kinds: Vec<SlotKind> = Vec::new();
-    let mut elems: Vec<crate::ast::ListElemKind> = Vec::new();
-    let mut inst_types: Vec<Option<String>> = Vec::new();
+    // (名前, `mut` か, 型) を `build_field_index` と同じ順・同じ共有で積む
+    let mut decl: Vec<(String, bool, String)> = Vec::new();
+    for base in bases {
+        for (fname, mutable, type_ann) in trait_fields.get(base)? {
+            if !decl.iter().any(|(n, _, _)| n == fname) {
+                decl.push((fname.clone(), *mutable, type_ann.clone()));
+            }
+        }
+    }
     for st in body {
         let Stmt::Field { name, kind, type_ann, .. } = st else { continue };
         if matches!(kind, FieldKind::Const | FieldKind::StaticMut) {
             continue;
         }
-        fields.push((name.clone(), *kind == FieldKind::Mut));
-        let (k, elem) = static_field_slot(type_ann, &name_of);
+        let field = (name.clone(), *kind == FieldKind::Mut, type_ann.clone());
+        match decl.iter_mut().find(|(n, _, _)| n == name) {
+            Some(slot) => *slot = field,
+            None => decl.push(field),
+        }
+    }
+    if decl.is_empty() || decl.len() >= DIRECT_SLOT_FIELDS_MAX {
+        return None;
+    }
+    let mut fields: Vec<(String, bool)> = Vec::with_capacity(decl.len());
+    let mut kinds: Vec<SlotKind> = Vec::with_capacity(decl.len());
+    let mut elems: Vec<crate::ast::ListElemKind> = Vec::with_capacity(decl.len());
+    let mut inst_types: Vec<Option<String>> = Vec::with_capacity(decl.len());
+    for (name, mutable, type_ann) in decl {
+        let (k, elem) = static_field_slot(&type_ann, &name_of);
         kinds.push(k);
         inst_types.push((k == SlotKind::Inst).then(|| type_ann.clone()));
         elems.push(elem);
-    }
-    if fields.is_empty() || fields.len() >= DIRECT_SLOT_FIELDS_MAX {
-        return None;
+        fields.push((name, mutable));
     }
     // 全部が `Value` の欄のクラスは、実行時も 4 語ずつの並び（`SlotDesc::value_at`）
     let mut word = 0u32;
@@ -1652,7 +1718,7 @@ pub fn static_slot_layout(
             d
         })
         .collect();
-    let auto_init = static_auto_init(body, &fields);
+    let auto_init = if bases.iter().any(|b| b == "Error") { None } else { static_auto_init(body, &fields) };
     Some(StaticSlotClass { fields, slots, inst_types, auto_init })
 }
 

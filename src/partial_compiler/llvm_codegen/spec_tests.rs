@@ -174,7 +174,8 @@ fn at_most_sixteen_variants_per_function() {
 
 /// 変種の仮引数を番地で受け取る（object_memory_plan.md 3-4 の ⅱ）: フィールドを持たない trait だけを実装するクラスは欄の並びを持つ
 /// （メソッドに `_blk` ができる）ので、受け手にしか使わない仮引数も番地で受け取り（`_pre`）、`s.area()` は `_blk` を呼ぶ。呼ぶ側は `let` の
-/// ローカルの番地を渡し、入口でフィールドをコールバックで先読みしない。フィールドを持つ trait を実装するクラスは今までどおり。
+/// ローカルの番地を渡し、入口でフィールドをコールバックで先読みしない。フィールドを持つ trait を実装するクラスも欄の並びを持つ（trait の
+/// フィールドが先頭・object_memory_plan.md 3-25 の ⅱ）ので同じ。
 #[test]
 fn specialized_receivers_take_block_addresses() {
     let src = format!(
@@ -208,7 +209,7 @@ fn drive() -> float:
 "
     );
     let (ir, _) = ir_and_exports(&src);
-    assert!(ir.contains("@Square__area_blk(") && !ir.contains("@Tagged__ident_blk("), "{ir}");
+    assert!(ir.contains("@Square__area_blk(") && ir.contains("@Tagged__ident_blk("), "{ir}");
     let spec = body_of(&ir, "total$as.Square_pre");
     assert!(spec.contains("ptr %_bpa0") && spec.contains("call double @Square__area_blk("), "{spec}");
     let field_ics = |body: &str| {
@@ -221,8 +222,8 @@ fn drive() -> float:
     let drive = body_of(&ir, "drive_impl");
     let call = drive.lines().find(|l| l.contains("@total$as.Square_pre(")).unwrap_or_else(|| panic!("{drive}"));
     assert!(!call.contains("ptr null"), "{call}");
-    // フィールドを持つ trait の実装クラスは番地で受け取らない
-    assert!(!ir.contains("@ids$as.Tagged_pre("), "{ir}");
+    // フィールドを持つ trait の実装クラスも番地で受け取る（3-25 の ⅱ・以前は受け取らなかった）
+    assert!(ir.contains("@ids$as.Tagged_pre("), "{ir}");
 }
 
 /// 仮引数のクラスが静的に決まる関数（具体化した変種・クラスで注釈した仮引数）は、`x is T` と `match` の `is T` の腕を、T がこの
