@@ -216,7 +216,7 @@ fn harvest_local_slots(body: &[Stmt]) -> HashMap<String, u16> {
                 | Stmt::Const(_, _, e, _)
                 | Stmt::Mut(_, _, e, _)
                 | Stmt::Static(_, e, _)
-                | Stmt::Expr(e)
+                | Stmt::Expr(e, ..)
                 | Stmt::LoopYield(e, _)
                 | Stmt::Yield(e, _)
                 | Stmt::BlockReturn(e, _)
@@ -1856,7 +1856,7 @@ fn stmt_eligible<'s>(stmt: &'s Stmt, sc: &mut EligScope<'s>) -> bool {
         }
         Stmt::Return(Some(e), _) => expr_eligible(e, sc),
         Stmt::Return(None, _) | Stmt::Pass | Stmt::Break(_) | Stmt::Continue(_) => true,
-        Stmt::Expr(e)    => expr_eligible(e, sc),
+        Stmt::Expr(e, ..)    => expr_eligible(e, sc),
         // 凍らせる名前もローカルの表で引ける名前だけ（生成側は束縛し直してローカルへ書く・known_bugs.md #24）。
         // 大域・`static` の `freeze` は VM が動かす（`FreezeVar` / 誤り）
         Stmt::Freeze(name, _) => sc.assign_target_ok(name),

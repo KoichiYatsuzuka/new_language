@@ -1431,7 +1431,7 @@ impl Interpreter {
         is_last: bool,
     ) -> Result<Option<String>, String> {
         if is_last {
-            if let crate::ast::Stmt::Expr(expr) = stmt {
+            if let crate::ast::Stmt::Expr(expr, ..) = stmt {
                 return match self.eval(expr) {
                     Ok(val) => Ok(if matches!(val, Value::None) {
                         None

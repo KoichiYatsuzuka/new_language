@@ -21,7 +21,7 @@ impl Compiler {
         // `compile_expr` が `take()` するので 2 つ目以降の式は `None`（＝保守的に bail）になる。
         self.pending = self.stmt_base;
         match stmt {
-            Stmt::Expr(e) => {
+            Stmt::Expr(e, ..) => {
                 self.compile_expr(e)?;
                 self.emit(Op::Pop);
             }

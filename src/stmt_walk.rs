@@ -145,7 +145,7 @@ pub fn each_subpart(stmt: &Stmt, f: &mut impl FnMut(StmtPart<'_>)) {
     use StmtPart as P;
     match stmt {
         // ── 部分式を 1 つだけ持つ文 ──
-        Stmt::Expr(e)
+        Stmt::Expr(e, ..)
         | Stmt::Let(_, _, e, _)
         | Stmt::Const(_, _, e, _)
         | Stmt::Mut(_, _, e, _)

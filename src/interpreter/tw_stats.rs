@@ -264,7 +264,7 @@ pub(crate) fn dump() {
 /// `Stmt` バリアント名（計上キー）。
 fn stmt_kind(stmt: &Stmt) -> &'static str {
     match stmt {
-        Stmt::Expr(_) => "Expr",
+        Stmt::Expr(_, ..) => "Expr",
         Stmt::MetaFnDef { .. } => "MetaFnDef",
         Stmt::MetaDecorated { .. } => "MetaDecorated",
         Stmt::Quote(_) => "Quote",

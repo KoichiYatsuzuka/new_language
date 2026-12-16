@@ -492,7 +492,7 @@ impl<'a> GenCtx<'a> {
             }
             // 式の文は値を使わない: いちばん外の呼び出しの遅い道は、結果を残さずに巻き戻せる（7-17・`discarded_func`）。
             // 呼び出しの `func` の式（AST のノード）で覚えるので、引数の中の呼び出しは当たらない
-            Stmt::Expr(e) => {
+            Stmt::Expr(e, ..) => {
                 self.discarded_func = match e {
                     Expr::Call { func, .. } => Some(&**func as *const Expr),
                     _ => None,

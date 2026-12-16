@@ -982,7 +982,7 @@ fn prescan_runtime_names(ex: &mut Expander, stmts: &[Stmt]) {
 /// （open_bugs.md #29）。パーサはクラス本体の呼び出しの形を受けるだけで、メタ関数かはここで決まる。
 fn reject_leftover_body_calls(body: &[Stmt], type_name: &str) -> Result<(), String> {
     for st in body {
-        if let Stmt::Expr(e) = st {
+        if let Stmt::Expr(e, ..) = st {
             let callee = match e {
                 Expr::Call { func, .. } => match func.as_ref() {
                     Expr::Ident { name, .. } => name.clone(),
@@ -1107,7 +1107,7 @@ fn expand_stmts(
             }
 
             // 配置メタ関数の呼び出し文 → `quote` した中身で置き換える。
-            Stmt::Expr(Expr::Call { ref func, ref args, ref span, .. })
+            Stmt::Expr(Expr::Call { ref func, ref args, ref span, .. }, ..)
                 if placing_call_name(ex, func).is_some() =>
             {
                 let name = placing_call_name(ex, func).expect("checked by the guard");

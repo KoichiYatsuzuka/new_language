@@ -67,7 +67,7 @@ pub(crate) fn ffi_unsupported_reason(st: &Stmt) -> Option<String> {
         _ => None,
     };
     decorators.iter().find_map(marked).or_else(|| match body.first() {
-        Some(Stmt::Expr(e)) => marked(e),
+        Some(Stmt::Expr(e, ..)) => marked(e),
         _ => None,
     })
 }

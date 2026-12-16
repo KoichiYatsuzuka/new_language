@@ -458,7 +458,7 @@ pub(crate) fn subst_stmts(stmts: &[Stmt], type_map: &HashMap<String, String>) ->
 /// 各バリアントを再帰的に処理し、型アノテーション・式・サブ文をすべて置換する。
 pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stmt {
     match stmt {
-        Stmt::Expr(e) => Stmt::Expr(subst_expr(e, type_map)),
+        Stmt::Expr(e, sp) => Stmt::Expr(subst_expr(e, type_map), sp.clone()),
         // ⚠⚠ 変数の型注釈も置換する（タスク 2-8 段階 2）。以前は複製するだけで、
         //   テンプレートの本体の `let x: T = ..` が具体化しても `T` のまま残った。
         Stmt::Let(name, ann, e, sp) => Stmt::Let(

@@ -20,7 +20,7 @@ fn run_last(src: &str) -> (Value, Interpreter) {
     let mut last = Value::None;
     for stmt in &stmts {
         match stmt {
-            Stmt::Expr(e) => last = interp.eval(e).expect("eval"),
+            Stmt::Expr(e, ..) => last = interp.eval(e).expect("eval"),
             other => {
                 interp.exec(other).expect("exec");
             }

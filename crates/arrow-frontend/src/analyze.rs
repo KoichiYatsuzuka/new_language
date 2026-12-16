@@ -797,7 +797,7 @@ fn bound_types(
 /// docstring 取得のための薄いラッパ（`Expr::Str` 判定は 1 箇所に置く）。
 pub(crate) fn docstring(body: &[Stmt]) -> Option<&str> {
     match body.first() {
-        Some(Stmt::Expr(Expr::Str(s))) => Some(s),
+        Some(Stmt::Expr(Expr::Str(s), ..)) => Some(s),
         _ => None,
     }
 }

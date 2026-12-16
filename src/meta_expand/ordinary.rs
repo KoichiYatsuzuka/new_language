@@ -198,7 +198,7 @@ impl Walker<'_> {
             // ⚠⚠ **最上位（とクラス本体）に文として書いた配置メタ関数の呼び出し**が残っている
             //   ＝ 展開器から見えていなかった ＝ **宣言より前に呼んだ**（§1.7 の前方参照のみ）。
             //   「値として使った」とは別の誤りなので言い分ける。
-            Stmt::Expr(Expr::Call { func, span, .. }) if matches!(place, Place::Top) => {
+            Stmt::Expr(Expr::Call { func, span, .. }, ..) if matches!(place, Place::Top) => {
                 if let Some((label, true)) = self.names.lookup(func, &self.shadowed) {
                     return Err(format!(
                         "MetaError: placing metafunction '{label}' is called before it is declared \
@@ -343,7 +343,7 @@ fn stmt_mentions_meta(st: &Stmt) -> bool {
             P::Expr(e) | P::MatchPattern(e) => expr_mentions_meta(e),
             // クラス・trait の本体の呼び出しの文は配置メタ関数の呼び出しのはず（open_bugs.md #29）。展開器に本体を歩かせ、
             // メタ関数でなければ誤りにさせる（`reject_leftover_body_calls`）。
-            P::TypeBody(b) => b.iter().any(|s| matches!(s, Stmt::Expr(_))) || mentions_meta(b),
+            P::TypeBody(b) => b.iter().any(|s| matches!(s, Stmt::Expr(_, ..))) || mentions_meta(b),
             P::Control(b)
             | P::GenBody(b)
             | P::AsyncBody(b)

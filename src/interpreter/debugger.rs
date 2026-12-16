@@ -188,7 +188,7 @@ pub(super) fn stmt_location(stmt: &Stmt) -> Option<(String, usize)> {
         | Stmt::Freeze(_, span)
         | Stmt::Static(_, _, span) => from_span(span),
         Stmt::LetTuple { span, .. } => from_span(span),
-        Stmt::Expr(e)
+        Stmt::Expr(e, ..)
         | Stmt::Let(_, _, e, _)
         | Stmt::Mut(_, _, e, _)
         | Stmt::Const(_, _, e, _)
@@ -377,7 +377,7 @@ impl Interpreter {
         } else {
             match &stmt {
                 // 式文はフォールバックでも値を取り出して表示する（バイトコード経路と一致）。
-                Stmt::Expr(e) => self.eval(e)?,
+                Stmt::Expr(e, ..) => self.eval(e)?,
                 _ => {
                     self.exec(&stmt)?;
                     Value::None

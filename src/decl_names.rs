@@ -149,7 +149,7 @@ pub fn each_declared_name(stmt: &Stmt, f: &mut impl FnMut(&str, DeclOrigin, Opti
         // 入れ子スコープで、採番順が walker ごとに違う ⇒ モジュール doc の「答えないこと」）。
         Stmt::For { .. } | Stmt::Try { .. } => {}
         // 制御フロー・式・代入は名前を作らない（`Assign` は既存の束縛への代入）。
-        Stmt::Expr(_)
+        Stmt::Expr(_, ..)
         | Stmt::Assign { .. }
         | Stmt::AttrAssign { .. }
         | Stmt::AttrCompoundAssign { .. }

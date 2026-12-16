@@ -483,7 +483,7 @@ impl Parser {
                 if let Some(event_stmt) = self.try_parse_event_stmt(expr.clone(), span)? {
                     Ok(event_stmt)
                 } else {
-                    Ok(Stmt::Expr(expr))
+                    Ok(Stmt::Expr(expr, crate::token::Span::unknown())) // 位置は `attach_position` が埋める
                 }
             }
         }

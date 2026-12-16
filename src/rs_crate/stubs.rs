@@ -9,7 +9,7 @@ use super::*;
 /// 静的エラーにする（`type_check::ffi_unsupported_reason`）。C# のスタブと同じくデコレータは使わない（クラスとして
 /// 実行されるとデコレータが適用される）。
 fn unsupported_body(reason: &str) -> Vec<Stmt> {
-    vec![Stmt::Expr(Expr::Str(format!("{}{reason}", crate::cpp_header::FFI_UNSUPPORTED_MARK).into()))]
+    vec![Stmt::Expr(Expr::Str(format!("{}{reason}", crate::cpp_header::FFI_UNSUPPORTED_MARK).into()), crate::token::Span::unknown())]
 }
 
 /// 未対応の関数・メソッドの型スタブ（引数・戻り値の型は分かる範囲で。分からなければ `Any`）。

@@ -2162,7 +2162,7 @@ fn placed_nodes_point_back_at_the_code_block_line() {
     );
     let out = expand(src).expect("expand");
     assert_eq!(out.len(), 1);
-    let Stmt::Expr(Expr::Call { span, .. }) = &out[0] else { panic!("Call を期待") };
+    let Stmt::Expr(Expr::Call { span, .. }, ..) = &out[0] else { panic!("Call を期待") };
     assert_eq!(span.line, 3, "`code:` の中身が書かれていた行を指すこと");
 }
 

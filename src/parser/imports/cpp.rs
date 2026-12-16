@@ -140,7 +140,7 @@ impl Parser {
                                 return_type: None,
                                 body: vec![Stmt::Expr(Expr::Str(
                                     format!("{}{reason}", crate::cpp_header::FFI_UNSUPPORTED_MARK).into(),
-                                ))],
+                                ), crate::token::Span::unknown())],
                                 is_abstract: true,
                                 is_static: false,
                                 is_class_method: false,

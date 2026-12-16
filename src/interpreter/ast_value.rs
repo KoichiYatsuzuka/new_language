@@ -266,7 +266,7 @@ pub fn stmts_to_value(stmts: &[Stmt]) -> Value {
 
 pub(crate) fn stmt_to_value(stmt: &Stmt) -> Value {
     match stmt {
-        Stmt::Expr(expr) => ns("StmtExpr", vec![("expr", expr_to_value(expr))]),
+        Stmt::Expr(expr, ..) => ns("StmtExpr", vec![("expr", expr_to_value(expr))]),
 
         Stmt::Let(name, _, expr, _) => ns(
             "StmtLet",

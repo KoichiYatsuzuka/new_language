@@ -323,7 +323,7 @@ fn nested_def_names(stmts: &[Stmt], out: &mut HashSet<String>) {
 
 /// 本体が `...` だけ（`.ars` のスタブの形）か。
 fn is_stub_body(body: &[Stmt]) -> bool {
-    matches!(body, [Stmt::Expr(Expr::Ident { name, .. })] if name == "Ellipsis" || name == "...")
+    matches!(body, [Stmt::Expr(Expr::Ident { name, .. }, ..)] if name == "Ellipsis" || name == "...")
 }
 
 /// 本体で宣言されるローカルの名前（`let` / `mut` / `const` / タプルの展開 / `for` の変数 / `except .. as e`）。
@@ -374,7 +374,7 @@ impl Ctx<'_> {
     /// 条件 4。⚠ ここに無い文は「読むだけでない」（分からないものは入れない）。
     fn stmt_ok(&self, s: &Stmt) -> bool {
         match s {
-            Stmt::Expr(e) => self.expr_ok(e),
+            Stmt::Expr(e, ..) => self.expr_ok(e),
             Stmt::Let(_, _, e, _) | Stmt::Const(_, _, e, _) | Stmt::Mut(_, _, e, _) => self.expr_ok(e),
             Stmt::LetTuple { value, .. } => self.expr_ok(value),
             // 代入はローカルへだけ（大域・外側の変数を書き換えない）

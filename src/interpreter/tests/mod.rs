@@ -82,7 +82,7 @@ fn eval_expr(src: &str) -> Value {
     let mut interp = Interpreter::new();
     interp
         .eval(match &stmts[0] {
-            Stmt::Expr(e) => e,
+            Stmt::Expr(e, ..) => e,
             _ => panic!("not an expr"),
         })
         .unwrap()

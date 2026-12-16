@@ -1023,7 +1023,7 @@ pub struct MatchArm {
 /// インタープリタが実行する構文要素を表す。式文・宣言・制御構文・定義などすべての文種を含む。
 ///
 /// # バリアント（主要なもの）
-/// - `Expr(Expr)`             : 式文。副作用のために式を評価する（例: 関数呼び出し単体）。
+/// - `Expr(Expr, Span)`       : 式文。副作用のために式を評価する（例: 関数呼び出し単体）。
 /// - `Let` / `Const` / `Mut` : 変数宣言（それぞれ不変・不変定数・可変）。
 /// - `Assign`                 : 変数への代入 `x = expr`。
 /// - `AttrAssign`             : 属性への代入 `obj.attr = expr`。
@@ -1125,7 +1125,9 @@ impl Default for ImportOrigin {
 #[derive(Debug, Clone)]
 pub enum Stmt {
     /// 式文: 副作用のために式を評価する（例: `print(x)`）。
-    Expr(Expr),
+    /// 2 つ目は**文の位置**（先頭のトークン・[`Stmt::position`]）。合成した式文は行 0（`Span::unknown`）。
+    /// ⚠ 以前は位置を持たず、式文で起きた実行時の誤りの列が 1 になっていた（open_bugs.md #78）。
+    Expr(Expr, Span),
     /// 不変変数宣言: `let x [: Type] = expr`。宣言後の再代入はエラー。型アノテーションは省略可能。
     /// 4 つ目は**文の位置**（先頭のトークン・フェーズ10 10-17・[`Stmt::position`]）。
     Let(String, Option<String>, Expr, Span),
@@ -1715,11 +1717,12 @@ impl Stmt {
     /// ⚠ 文の位置を持たせたのは、以前は**位置が 1 つも無い文があった**から（`let z: str = s` は
     ///   右辺の識別子もリテラルも位置を持たない）。パーサは `parse_stmt` の入口で埋める
     ///   （`Parser::attach_position`）。
-    /// ⚠ 位置を持たない種類: `pass` / `block:` / 式文（式の側の位置を使う）など。
+    /// ⚠ 位置を持たない種類: `pass` / `block:` など。式文は位置を持つ（open_bugs.md #78）が、型検査は式の側の位置を先に使う。
     ///   定義文（`fn` / `class` …）は `src`（元のソースの範囲）の先頭のトークンの位置。
     pub fn position(&self) -> Option<&Span> {
         let span = match self {
-            Stmt::Let(.., span)
+            Stmt::Expr(_, span)
+            | Stmt::Let(.., span)
             | Stmt::Const(.., span)
             | Stmt::Mut(.., span)
             | Stmt::Return(_, span)
@@ -1761,7 +1764,8 @@ impl Stmt {
     /// ⚠ 既に位置を持つ文（`x = ..` の `Assign` など、パーサが個別に付けたもの）は変えない。
     pub(crate) fn fill_position(&mut self, span: &Span) {
         let slot = match self {
-            Stmt::Let(.., s)
+            Stmt::Expr(_, s)
+            | Stmt::Let(.., s)
             | Stmt::Const(.., s)
             | Stmt::Mut(.., s)
             | Stmt::Return(_, s)

@@ -77,7 +77,7 @@ impl Interpreter {
                  which the expander removes before the program runs)"
                     .to_string(),
             ),
-            Stmt::Expr(expr) => {
+            Stmt::Expr(expr, ..) => {
                 self.eval(expr)?;
                 Ok(ExecResult::Normal)
             }

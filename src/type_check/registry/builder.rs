@@ -443,7 +443,7 @@ impl TypeRegistryBuilder {
                     // ⚠ 型スタブの印（家・6-12）はデコレータとして数えない
                     let decorated = decorators.iter().any(|d| !crate::parser::py_stub_extract::is_py_marker_decorator(d));
                     // 本体の配置メタ関数の呼び出し（`Stmt::Expr`・open_bugs.md #29）が残っていても同じ
-                    if body.iter().any(|s| matches!(s, Stmt::MetaDecorated { .. } | Stmt::Expr(_)))
+                    if body.iter().any(|s| matches!(s, Stmt::MetaDecorated { .. } | Stmt::Expr(_, ..)))
                         || (self.foreign_depth > 0 && decorated)
                     {
                         self.reg

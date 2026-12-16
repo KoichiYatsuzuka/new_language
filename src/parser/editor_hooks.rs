@@ -486,7 +486,7 @@ pub(crate) struct EditorStmtMark {
 /// 関数・クラスの本体先頭にある docstring（文字列リテラル 1 個の文）を取り出す。
 pub(crate) fn docstring_of(body: &[crate::ast::Stmt]) -> Option<&str> {
     match body.first() {
-        Some(crate::ast::Stmt::Expr(crate::ast::Expr::Str(s))) => Some(s),
+        Some(crate::ast::Stmt::Expr(crate::ast::Expr::Str(s), ..)) => Some(s),
         _ => None,
     }
 }

@@ -40,7 +40,7 @@
     fn test_subscript_items_slices_and_ellipsis() {
         use crate::ast::SeqEntry;
         let index_of = |src: &str| match parse(src).remove(0) {
-            Stmt::Expr(Expr::Subscript { index, .. }) => *index,
+            Stmt::Expr(Expr::Subscript { index, .. }, ..) => *index,
             other => panic!("{other:?}"),
         };
         let Expr::Tuple(items) = index_of("a[1:, 0]\n") else { panic!() };
@@ -51,14 +51,14 @@
         assert!(matches!(index_of("a[...]\n"), Expr::Ident { name, .. } if name == "Ellipsis"));
         assert!(matches!(index_of("xs[1::2]\n"), Expr::Slice { begin: Some(_), end: None, step: Some(_) }));
         assert!(matches!(index_of("xs[i::k]\n"), Expr::Slice { begin: Some(_), end: None, step: Some(_) }));
-        assert!(matches!(&parse("p::Scored.score\n")[0], Stmt::Expr(Expr::TraitAccess { trait_name, .. }) if trait_name == "Scored"));
+        assert!(matches!(&parse("p::Scored.score\n")[0], Stmt::Expr(Expr::TraitAccess { trait_name, .. }, ..) if trait_name == "Scored"));
     }
 
     /// literal_expr のテスト。
     #[test]
     fn test_literal_expr() {
         let stmts = parse("42");
-        assert!(matches!(stmts[0], Stmt::Expr(Expr::Int(42))));
+        assert!(matches!(stmts[0], Stmt::Expr(Expr::Int(42), ..)));
     }
 
     /// freeze_stmt のテスト。
@@ -118,7 +118,7 @@
             op: BinOp::Add,
             right,
             ..
-        }) = &stmts[0]
+        }, ..) = &stmts[0]
         {
             assert!(matches!(right.as_ref(), Expr::BinOp { op: BinOp::Mul, .. }));
         } else {
@@ -130,7 +130,7 @@
     #[test]
     fn test_call_expr() {
         let stmts = parse(r#"print("hello")"#);
-        assert!(matches!(&stmts[0], Stmt::Expr(Expr::Call { .. })));
+        assert!(matches!(&stmts[0], Stmt::Expr(Expr::Call { .. }, ..)));
     }
 
     /// unary_neg のテスト。
@@ -142,7 +142,7 @@
             Stmt::Expr(Expr::UnaryOp {
                 op: UnaryOp::Neg,
                 ..
-            })
+            }, ..)
         ));
     }
 
@@ -154,7 +154,7 @@
             op: BinOp::Pow,
             right,
             ..
-        }) = &stmts[0]
+        }, ..) = &stmts[0]
         {
             assert!(matches!(right.as_ref(), Expr::BinOp { op: BinOp::Pow, .. }));
         } else {
@@ -224,7 +224,7 @@
     #[test]
     fn test_list_literal() {
         let stmts = parse("[1, 2, 3]");
-        assert!(matches!(&stmts[0], Stmt::Expr(Expr::List(..))));
+        assert!(matches!(&stmts[0], Stmt::Expr(Expr::List(..), ..)));
     }
 
     // --- fn ---
@@ -548,7 +548,7 @@
     #[test]
     fn test_call_positional_args() {
         let stmts = parse("f(1, 2)");
-        if let Stmt::Expr(Expr::Call { args, .. }) = &stmts[0] {
+        if let Stmt::Expr(Expr::Call { args, .. }, ..) = &stmts[0] {
             assert_eq!(args.len(), 2);
             assert!(matches!(&args[0], CallArg::Positional(_)));
             assert!(matches!(&args[1], CallArg::Positional(_)));
@@ -561,7 +561,7 @@
     #[test]
     fn test_call_keyword_arg() {
         let stmts = parse("f(x=1, y=2)");
-        if let Stmt::Expr(Expr::Call { args, .. }) = &stmts[0] {
+        if let Stmt::Expr(Expr::Call { args, .. }, ..) = &stmts[0] {
             assert_eq!(args.len(), 2);
             assert!(matches!(&args[0], CallArg::Keyword { name, .. } if name == "x"));
             assert!(matches!(&args[1], CallArg::Keyword { name, .. } if name == "y"));
@@ -574,7 +574,7 @@
     #[test]
     fn test_call_mixed_args() {
         let stmts = parse("f(1, y=2)");
-        if let Stmt::Expr(Expr::Call { args, .. }) = &stmts[0] {
+        if let Stmt::Expr(Expr::Call { args, .. }, ..) = &stmts[0] {
             assert_eq!(args.len(), 2);
             assert!(matches!(&args[0], CallArg::Positional(_)));
             assert!(matches!(&args[1], CallArg::Keyword { name, .. } if name == "y"));
@@ -780,12 +780,12 @@
         let stmts = parse("self::MyTrait.field\n");
         if let Stmt::Expr(Expr::TraitAccess {
             trait_name, attr, ..
-        }) = &stmts[0]
+        }, ..) = &stmts[0]
         {
             assert_eq!(trait_name, "MyTrait");
             assert_eq!(attr, "field");
         } else {
-            panic!("expected Stmt::Expr(Expr::TraitAccess)");
+            panic!("expected Stmt::Expr(Expr::TraitAccess, ..)");
         }
     }
 
@@ -993,7 +993,7 @@
     /// 式文 1 本を取り出すヘルパー。
     fn sole_expr(stmts: &[Stmt]) -> &Expr {
         match &stmts[0] {
-            Stmt::Expr(e) => e,
+            Stmt::Expr(e, ..) => e,
             other => panic!("expected an expression statement, got: {other:?}"),
         }
     }
@@ -1675,7 +1675,7 @@ fn expression_anchor_points_at_the_subject_token() {
     let Expr::Attr { span, .. } = init else { panic!("expected attr") };
     assert_eq!((span.line, span.col), (3, 12), "`.` の位置（実行時の表示が使う）は変えない");
     let expr_at = |i: usize| {
-        let Stmt::Expr(e) = &stmts[i] else { panic!("expected expression statement at {i}") };
+        let Stmt::Expr(e, ..) = &stmts[i] else { panic!("expected expression statement at {i}") };
         at(e)
     };
     assert_eq!(expr_at(2), Some((4, 1)));
@@ -1735,4 +1735,20 @@ let x = run(1, \"s\")
     ids.sort_unstable();
     ids.dedup();
     assert_eq!(ids.len(), n, "every expression has its own number");
+}
+
+/// 式の文も文の位置（先頭のトークン）を持つ（open_bugs.md #78）。以前は位置が無く、実行時の誤りの列が 1 になっていた。
+#[test]
+fn expression_statements_carry_their_position() {
+    let stmts = parse(concat!(
+        "print(1)\n",
+        "if true:\n",
+        "    (1 + 2)\n",
+        "    xs[0]\n",
+    ));
+    assert_eq!(stmts[0].position().map(|p| (p.line, p.col)), Some((1, 1)));
+    let Stmt::If { branches, .. } = &stmts[1] else { panic!("expected if") };
+    let body = &branches[0].1;
+    assert_eq!(body[0].position().map(|p| (p.line, p.col)), Some((3, 5)));
+    assert_eq!(body[1].position().map(|p| (p.line, p.col)), Some((4, 5)));
 }

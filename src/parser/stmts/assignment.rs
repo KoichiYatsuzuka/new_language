@@ -112,7 +112,7 @@ impl Parser {
                 .ok_or_else(|| "internal: expected event stmt".to_string())
         } else {
             // 代入でなければ式文として返す
-            Ok(Stmt::Expr(expr))
+            Ok(Stmt::Expr(expr, crate::token::Span::unknown())) // 位置は `attach_position` が埋める
         }
     }
 

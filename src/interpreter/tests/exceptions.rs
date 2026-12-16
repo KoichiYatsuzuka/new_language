@@ -603,3 +603,35 @@ fn test_file_eof_and_bof_are_catchable() {
     assert!(matches!(interp.get_val("generic"), Some(Value::Bool(true))));
     let _ = std::fs::remove_file(path);
 }
+/// 捕まえない誤りの、いちばん内側のフレームの (行, 列)（`main.rs` と同じ流れ: 文ごとに `forget_error_site`、
+/// 内部の誤りは `uncaught_error` でトレースバックにする）。
+fn innermost_frame(src: &str) -> (usize, usize) {
+    let (stmts, mut interp) = prepare(src).unwrap();
+    for stmt in &stmts {
+        interp.forget_error_site();
+        let raised = match interp.exec(stmt) {
+            Ok(ExecResult::Raise(raised)) => raised,
+            Ok(_) => continue,
+            Err(e) if e == RAISE_SENTINEL => interp.take_current_exception().expect("the raised exception"),
+            Err(e) => interp.uncaught_error(e).expect("an error with a site"),
+        };
+        let f = raised.frames.first().expect("a frame");
+        return (f.line, f.col);
+    }
+    panic!("no error was raised");
+}
+
+/// 式の文（`print(xs[5])`・`xs[5]`）で起きた実行時の誤りは、その文の先頭の列を指す（open_bugs.md #78）。
+/// ⚠ 以前は式の文が位置を持たず、行だけを式から推定して列を 1 にしていた（`let y = xs[5]` なら正しい列）。
+#[test]
+fn an_expression_statement_error_points_at_its_column() {
+    let in_fn = "fn f(let xs: list[int]) -> None:\n    if True:\n        print(xs[5])\nf([1])\n";
+    assert_eq!(innermost_frame(in_fn), (3, 9));
+    let at_top = "let xs = [1]\nif True:\n    print(xs[5])\n";
+    assert_eq!(innermost_frame(at_top), (3, 5));
+    let bare = "let xs = [1]\nif True:\n    xs[5]\n";
+    assert_eq!(innermost_frame(bare), (3, 5));
+    // 比べ: 束縛の文は前から正しい列。
+    let bound = "fn g(let xs: list[int]) -> None:\n    let y = xs[5]\ng([1])\n";
+    assert_eq!(innermost_frame(bound), (2, 5));
+}

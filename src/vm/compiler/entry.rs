@@ -692,7 +692,7 @@ pub fn compile_debug(stmt: &Stmt) -> Option<Chunk> {
         )
     };
     match stmt {
-        Stmt::Expr(e) => {
+        Stmt::Expr(e, ..) => {
             c.compile_expr(e)?;
             c.emit(Op::Return); // 式の値を返す（呼び出し側が表示）
         }

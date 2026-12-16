@@ -106,11 +106,11 @@ impl TypeChecker {
     ///   錨（`expr_anchor`）が無いもの（推論が終わってから出す `let z: str = s` の不一致など）はこの位置で
     ///   報告する（`report_error`）。位置を持たない文（`pass` など）は外側の文の位置を引き継ぐ。
     pub(crate) fn check_stmt(&mut self, stmt: &Stmt) {
-        // 式文は文の位置を持たないので、式そのものの位置（呼び出しの `(` など）で代える。
-        let here = stmt.position().or_else(|| match stmt {
-            Stmt::Expr(e) => e.own_span(),
-            _ => None,
-        });
+        // 式文は式そのものの位置（呼び出しの `(` など）を先に使い、無ければ文の位置（open_bugs.md #78 で足した）。
+        let here = match stmt {
+            Stmt::Expr(e, ..) => e.own_span().or_else(|| stmt.position()),
+            _ => stmt.position(),
+        };
         let outer = match here {
             Some(p) => self.stmt_pos.replace(p.clone()),
             None => self.stmt_pos.clone(),
@@ -298,7 +298,7 @@ impl TypeChecker {
 
             // --- 式文 ---
             // ⚠ 結果を捨てる文なので型義務は無い。
-            Stmt::Expr(expr) => {
+            Stmt::Expr(expr, ..) => {
                 self.walk(expr);
             }
 

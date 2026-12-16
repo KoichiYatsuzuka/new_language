@@ -167,7 +167,7 @@ impl Parser {
 
 /// 本体に展開で増えるメンバー（`!装飾子` の付いたメンバー・配置メタ関数の呼び出し）があるか。
 pub(crate) fn body_has_expansions(body: &[Stmt]) -> bool {
-    body.iter().any(|s| matches!(s, Stmt::MetaDecorated { .. } | Stmt::Expr(_)))
+    body.iter().any(|s| matches!(s, Stmt::MetaDecorated { .. } | Stmt::Expr(_, ..)))
 }
 
 /// クラスの仕上げ（[`finalize_class_body`]）を展開の後へ回すか: 本体に展開で増えるメンバーがあるか、基底の trait の顔ぶれが
@@ -843,11 +843,12 @@ impl Parser {
             // （`meta_expand` の `Stmt::ClassDef` の腕）。⚠ 以前はここで `unexpected statement in class body` だった。
             Token::Ident(ref name) => {
                 let name = name.clone();
+                let span = self.current_span();
                 let e = self.parse_expr()?;
                 if !matches!(e, crate::ast::Expr::Call { .. }) {
                     return Err(format!("unexpected statement in class body: `{name}`"));
                 }
-                Ok(Stmt::Expr(e))
+                Ok(Stmt::Expr(e, span))
             }
             tok => Err(format!("unexpected statement in class body: `{tok}`")),
         }

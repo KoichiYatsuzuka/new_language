@@ -27,7 +27,7 @@ fn probe_stubs_for(bridge: CsBridge) -> HashMap<String, (Vec<String>, String, Op
             let Stmt::FnDef { name, params, return_type, body, .. } = m else { continue };
             let ps = params.iter().filter(|p| p.name != "self").map(|p| p.type_ann.clone().unwrap_or_default()).collect();
             let reason = match body.first() {
-                Some(Stmt::Expr(Expr::Str(s))) => s.strip_prefix(crate::cpp_header::FFI_UNSUPPORTED_MARK).map(str::to_string),
+                Some(Stmt::Expr(Expr::Str(s), ..)) => s.strip_prefix(crate::cpp_header::FFI_UNSUPPORTED_MARK).map(str::to_string),
                 _ => None,
             };
             out.insert(format!("{cls}.{name}"), (ps, return_type.unwrap_or_default(), reason));

@@ -248,7 +248,7 @@ impl Interpreter {
             "__qualname__" => Value::str(qualname.unwrap_or(name)),
             // パーサの docstring の取り出し（エディタの hover 用）と同じ形。
             _ => match body.first() {
-                Some(crate::ast::Stmt::Expr(crate::ast::Expr::Str(s))) => Value::Str(s.clone()),
+                Some(crate::ast::Stmt::Expr(crate::ast::Expr::Str(s), ..)) => Value::Str(s.clone()),
                 _ => Value::None,
             },
         }

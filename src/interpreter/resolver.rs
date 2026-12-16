@@ -443,7 +443,7 @@ fn collect_base_decls(body: &[Stmt], order: &mut Vec<String>) -> bool {
             | Stmt::EnumDef { name, .. } => push_base(name, order),
 
             // --- base に名前を導入しない文（無視して継続） ---
-            Stmt::Expr(_)
+            Stmt::Expr(_, ..)
             | Stmt::Assign { .. }
             | Stmt::AttrAssign { .. }
             | Stmt::AttrCompoundAssign { .. }
@@ -487,7 +487,7 @@ fn rewrite_stmts(body: &mut [Stmt], base: &HashMap<String, u32>,
 fn rewrite_stmt(stmt: &mut Stmt, base: &HashMap<String, u32>,
     globals: &HashSet<String>) {
     match stmt {
-        Stmt::Expr(e)
+        Stmt::Expr(e, ..)
         | Stmt::Let(_, _, e, _)
         | Stmt::Const(_, _, e, _)
         | Stmt::Mut(_, _, e, _)

@@ -348,7 +348,7 @@ fn mark_unsupported(stub: Stmt, reason: Option<String>) -> Stmt {
                       is_class_method, decorators, access } => {
             body.insert(0, Stmt::Expr(Expr::Str(
                 format!("{}{reason}", crate::cpp_header::FFI_UNSUPPORTED_MARK).into(),
-            )));
+            ), crate::token::Span::unknown()));
             Stmt::FnDef { src, name, template_params, params, return_type, body, is_abstract, is_static,
                           is_class_method, decorators, access }
         }
