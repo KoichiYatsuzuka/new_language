@@ -1,0 +1,67 @@
+class Pair[T]:
+    mut a: T
+    mut b: T
+    mut name: str
+    fn step(mut self, k: T) -> T:
+        ...
+    fn total(self) -> T:
+        ...
+    fn __init__(mut self, mut a: T, mut b: T, mut name: str) -> None:
+        ...
+
+
+class Holder[T]:
+    mut item: T
+    mut count: int
+    mut tags: list[T]
+    fn push(mut self) -> int:
+        ...
+    fn __init__(mut self, mut item: T, mut count: int, mut tags: list[T]) -> None:
+        ...
+
+
+class Pair[int]:
+    mut a: int
+    mut b: int
+    mut name: str
+    fn step(mut self, k: int) -> int:
+        ...
+    fn total(self) -> int:
+        ...
+    fn __init__(mut self, mut a: int, mut b: int, mut name: str) -> None:
+        ...
+
+
+fn make_pair(a: int, b: int) -> Pair[int]:
+    ...
+
+fn loop_int(mut p: Pair[int], n: int) -> list[int]:
+    ...
+
+class Pair[float]:
+    mut a: float
+    mut b: float
+    mut name: str
+    fn step(mut self, k: float) -> float:
+        ...
+    fn total(self) -> float:
+        ...
+    fn __init__(mut self, mut a: float, mut b: float, mut name: str) -> None:
+        ...
+
+
+fn loop_float(mut p: Pair[float], n: int) -> float:
+    ...
+
+class Holder[str]:
+    mut item: str
+    mut count: int
+    mut tags: list[str]
+    fn push(mut self) -> int:
+        ...
+    fn __init__(mut self, mut item: str, mut count: int, mut tags: list[str]) -> None:
+        ...
+
+
+fn loop_holder(mut h: Holder[str], n: int) -> list[int]:
+    ...

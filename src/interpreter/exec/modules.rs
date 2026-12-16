@@ -755,7 +755,7 @@ impl Interpreter {
         for stmt in body {
             match stmt {
                 Stmt::FnDef { name, params, return_type, .. } => {
-                    let symbol_name = format!("{name}_tl\0");
+                    let symbol_name = format!("{}_tl\0", crate::partial_compiler::llvm_codegen::dll_symbol(name));
                     if let Ok(func) = unsafe {
                         lib.get::<unsafe extern "C" fn(*const i64, i32) -> i64>(symbol_name.as_bytes())
                     } {
@@ -764,7 +764,7 @@ impl Interpreter {
                         // シグネチャが全プリミティブの場合のみシンボルを探す。
                         let typed_sig = Self::build_typed_sig(params, return_type.as_deref());
                         let typed_ptr = if typed_sig.is_some() {
-                            let typed_symbol = format!("{name}_typed\0");
+                            let typed_symbol = format!("{}_typed\0", crate::partial_compiler::llvm_codegen::dll_symbol(name));
                             match unsafe {
                                 lib.get::<unsafe extern "C" fn(
                                     *const u64,
@@ -800,7 +800,7 @@ impl Interpreter {
                     }
                 }
                 Stmt::GenDef { name, params, .. } => {
-                    let symbol_name = format!("{name}_tl\0");
+                    let symbol_name = format!("{}_tl\0", crate::partial_compiler::llvm_codegen::dll_symbol(name));
                     if let Ok(func) = unsafe {
                         lib.get::<unsafe extern "C" fn(*const i64, i32) -> i64>(symbol_name.as_bytes())
                     } {
@@ -822,6 +822,8 @@ impl Interpreter {
                         members.insert(name.clone(), Value::NativeFunction(fn_ref));
                     }
                 }
+                // テンプレートのクラス（`Box[T]`）そのものはメソッドを持たない（具体化した `Box[int]` が持つ・3-25 の ⅲ）
+                Stmt::ClassDef { template_params, .. } if !template_params.is_empty() => {}
                 Stmt::ClassDef { name: class_name, body: class_body, .. } => {
                     // 表はクラスの番号で引く（同じ名前の別のクラスと混ざらない・11-4）。スタブの本体を走らせた後なので
                     // モジュールの名前空間にクラスがある。無ければ登録しない（メソッドはインタープリタで走る・値は同じ）
@@ -836,7 +838,8 @@ impl Interpreter {
                             Stmt::GenDef { name, params, .. } => (name, params),
                             _ => continue,
                         };
-                        let symbol = crate::partial_compiler::llvm_codegen::method_symbol(class_name, mname);
+                        // DLL の記号は書けない文字を変えた名前（`Box[int]__get` → `Box.5bint.5d__get`・3-25 の ⅲ）
+                        let symbol = crate::partial_compiler::llvm_codegen::dll_symbol(&crate::partial_compiler::llvm_codegen::method_symbol(class_name, mname));
                         let symbol_name = format!("{symbol}_tl\0");
                         if let Ok(func) = unsafe {
                             lib.get::<unsafe extern "C" fn(*const i64, i32) -> i64>(symbol_name.as_bytes())

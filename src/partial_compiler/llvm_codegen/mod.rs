@@ -2244,17 +2244,54 @@ pub(super) fn template_instance_ident(e: &Expr) -> Option<Expr> {
 }
 
 /// 記号名 `symbol` を LLVM IR に引用符なしで書けるか（`[-a-zA-Z$._][-a-zA-Z$._0-9]*`）。
-///
-/// IR は関数を `@{symbol}_impl` / `_pre` / `_fast` / `_tl` / `_typed` と引用符なしで書き、読み込む側は `{名前}_tl` などで DLL から
-/// 引く。書けない名前の関数は [`eligible_fn`] が対象外にする（VM で動く）。
-/// ⚠ 以前は対象にしていたので、clang が `expected '(' in function argument list` で止まり、**モジュール全体が**ネイティブに
-///   ならなかった（`--compile` は「skipped」と出して DLL の無い `.arc` を書く・open_bugs.md の #11）。当たるのは、具体化した
-///   テンプレート関数（`twice[int]`）・テンプレートクラスのメソッド（`Box[int]__get`）・ASCII でない名前（`三倍`）。
-///   ネイティブに載せるなら、記号を引用符で囲む（`@"twice[int]_impl"`）か名前を変換し、IR を作る側の全部と読み込む側
-///   （`{名前}_tl` / `_typed` を引くところ）をそろえる。
 fn is_plain_llvm_symbol(symbol: &str) -> bool {
     let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '$' | '.' | '_');
     symbol.chars().next().is_some_and(|c| ok(c) && !c.is_ascii_digit()) && symbol.chars().all(ok)
+}
+
+/// 関数の記号名 `symbol`（`twice[int]`・`Box[int]__get`・`三倍` など）を、DLL と LLVM IR に引用符なしで書く名前にする（**唯一の定義**・
+/// object_memory_plan.md 3-25 の ⅲ）: 書けない文字（`[-a-zA-Z$._0-9]` でない文字・先頭の数字）の UTF-8 の各バイトを `.` と 2 桁の 16 進に
+/// 置き換える。書ける名前はそのまま。読み込む側（`{記号}_tl` / `_tlb` / `_typed` を DLL から引くところ）もこれを通す。
+/// ⚠ 置き換えは文字ごとなので、つないでから変えても変えてからつないでも同じ（`dll_symbol("Box[int]") + "__get"` ==
+///   `dll_symbol("Box[int]__get")`）。利用者の名前は `.` と `$` を含まず、具体化した変種（`f$as.C`）は `$` を含むので、変えた名前は
+///   ほかの記号とぶつからない。
+/// ⚠ 以前は書けない名前の関数を対象外にしていた（VM で動く・open_bugs.md の #11）。
+///
+/// 例: `dll_symbol("Box[int]__get")` → `"Box.5bint.5d__get"`・`dll_symbol("twice[int, str]")` → `"twice.5bint.2c.20str.5d"`
+pub fn dll_symbol(symbol: &str) -> String {
+    if is_plain_llvm_symbol(symbol) {
+        return symbol.to_string();
+    }
+    let mut out = String::with_capacity(symbol.len() * 2);
+    for (i, c) in symbol.char_indices() {
+        let ok = c.is_ascii_alphanumeric() || matches!(c, '-' | '$' | '.' | '_');
+        if ok && !(i == 0 && c.is_ascii_digit()) {
+            out.push(c);
+        } else {
+            let mut buf = [0u8; 4];
+            for b in c.encode_utf8(&mut buf).bytes() {
+                out.push_str(&format!(".{b:02x}"));
+            }
+        }
+    }
+    out
+}
+
+/// 生成した IR の、引用符なしで書けない記号名（`symbols` のうち [`is_plain_llvm_symbol`] でないもの）の `@記号` を全部
+/// `@`[`dll_symbol`] に置き換える（3-25 の ⅲ）。IR を作る側は記号名をそのまま書き、ここで 1 度に直す。長い記号から置き換える
+/// （`三倍` が `三倍二` の先頭を変えない）。`Box[int]` が `Box[int]__get` の先頭を変えても、置き換えは文字ごとなので結果は同じ。
+fn mangle_ir_symbols<'s>(ir: String, symbols: impl Iterator<Item = &'s str>) -> String {
+    let mut odd: Vec<&str> = symbols.filter(|s| !is_plain_llvm_symbol(s)).collect();
+    if odd.is_empty() {
+        return ir;
+    }
+    odd.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    odd.dedup();
+    let mut ir = ir;
+    for s in odd {
+        ir = ir.replace(&format!("@{s}"), &format!("@{}", dll_symbol(s)));
+    }
+    ir
 }
 
 /// `FnDef` / `GenDef` がネイティブ codegen の対象かを判定し、対象なら [`EligibleFn`] を組む（#82）。
@@ -2280,12 +2317,6 @@ fn eligible_fn<'a>(
         Some(c) => method_symbol(c, name),
         None => name.to_string(),
     };
-    // 記号名を IR に引用符なしで書けない関数は対象外（VM で動く・open_bugs.md の #11）
-    if let Stmt::FnDef { name, .. } | Stmt::GenDef { name, .. } = stmt {
-        if !is_plain_llvm_symbol(&symbolize(name)) {
-            return None;
-        }
-    }
     match stmt {
         Stmt::FnDef { name, template_params, params, body, is_abstract, return_type, .. } => {
             let mut sc = EligScope::new(params, fns);
@@ -3048,6 +3079,8 @@ fn generate_llvm_module_with(
         })
         .collect();
 
+    // 引用符なしで書けない記号名（具体化したテンプレート・ASCII でない名前）を直す（3-25 の ⅲ）
+    let module = mangle_ir_symbols(module, eligible.iter().map(|f| f.symbol.as_str()));
     Some((module, exports))
 }
 

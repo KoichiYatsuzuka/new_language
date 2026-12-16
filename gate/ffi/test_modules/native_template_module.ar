@@ -1,7 +1,8 @@
 # native_template_module.ar — テンプレートを具体化して使うモジュールもコンパイルできる（open_bugs.md の #11）
 #
-# 具体化した関数（`twice[int]`）・テンプレートクラスのメソッド（`Box[int].get`）・ASCII でない名前の関数（`三倍`）は、
-# DLL の記号名を LLVM IR に引用符なしで書けないので対象外にして VM で動かし、ほかの関数はコンパイルする。
+# 具体化した関数（`twice[int]`）・テンプレートクラスのメソッド（`Box[int].get`）・ASCII でない名前の関数（`三倍`）もコンパイルする。
+# DLL の記号名は書けない文字を `.` と 16 進に変えた名前（`Box.5bint.5d__get`・`dll_symbol`・object_memory_plan.md 3-25 の ⅲ。以前は
+# 対象外にして VM で動かしていた）。
 # 具体化の呼び出し（`twice[int](..)` / `Box[int](..)`）と値としての読み（`let make = Box[int]`）は、展開が具体化を宣言した
 # 名前を読む。
 # ⚠ 以前は clang が `@twice[int]_impl` で止まり、モジュール全体がネイティブにならなかった。モジュールが VM で動いていた

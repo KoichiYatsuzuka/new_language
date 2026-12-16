@@ -1,0 +1,17 @@
+# native_template_fields.ar — 具体化したテンプレートのクラスも、生成コードが番地で直接読み書きし、メソッドもコンパイルする
+# （object_memory_plan.md 3-25 の ⅲ）
+import test_modules.native_template_fields_module as m
+from ..lib.check import check_eq
+
+mut p = m.make_pair(1, 2)
+check_eq(m.loop_int(p, 5), [14, 11, 5, 16], "int fields of Pair[int] through the block and a compiled method")
+mut big = m.make_pair(0, 0)
+check_eq(m.loop_int(big, 2000), [1491500, 0, 1000, 1000], "many rounds")
+mut q = m.Pair[float](0.0, 1.0, "q")
+check_eq(m.loop_float(q, 4), 8.0, "float fields of Pair[float]")
+mut h = m.Holder[str]("ab", 0, [])
+check_eq(m.loop_holder(h, 3), [3, 3, 2], "a str item, an int and a list[str] of Holder[str]")
+# VM から読むと同じ欄・コンパイル済みのメソッドを VM から呼ぶ
+check_eq([p.a, p.b, p.name], [11, 5, "p"], "the VM reads the same fields")
+check_eq(h.tags, ["ab", "ab", "ab"], "the list field")
+check_eq(p.step(1), 7, "a compiled method called from the VM")

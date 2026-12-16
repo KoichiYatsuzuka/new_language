@@ -200,7 +200,7 @@ impl Interpreter {
                         ));
                     }
                 };
-                let symbol_name = format!("{}_tl\0", fn_ref.fn_name);
+                let symbol_name = format!("{}_tl\0", crate::partial_compiler::llvm_codegen::dll_symbol(&fn_ref.fn_name));
                 match unsafe {
                     lib.0.get::<unsafe extern "C" fn(*const i64, i32) -> i64>(symbol_name.as_bytes())
                 } {
@@ -532,7 +532,7 @@ impl Interpreter {
                         ));
                     }
                 };
-                let symbol_name = format!("{}_tl\0", fn_ref.fn_name);
+                let symbol_name = format!("{}_tl\0", crate::partial_compiler::llvm_codegen::dll_symbol(&fn_ref.fn_name));
                 match unsafe {
                     lib.0.get::<unsafe extern "C" fn(*const i64, i32) -> i64>(symbol_name.as_bytes())
                 } {
