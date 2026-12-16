@@ -290,7 +290,7 @@ impl Compiler {
         for t in targets {
             if t != "_" {
                 let fresh = self.alloc_temp()?;
-                self.take_for_target(t, fresh);
+                self.take_for_target(t, fresh, mut_targets);
                 shadow_saved.push(t.clone());
             }
         }

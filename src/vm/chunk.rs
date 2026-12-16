@@ -110,6 +110,10 @@ pub struct ChunkFnDef {
     /// キャプチャする外側ローカル（名前, slot）。**不変な変数だけ**（#27）。
     /// 生成時点の値を複製して `CapturedVar::Immutable` にする。
     pub captures: Vec<(String, u16)>,
+    /// `captures` のうち、取り込むときに写すもの（`for` のループ変数・open_bugs.md #56）。ループ変数は容器の要素を共有していて
+    /// （`for v in xs`）、容器はあとで変わりうるので、`let b = v` と同じく写す（known_bugs.md #59）。ほかの不変な変数は
+    /// 値が変わらないので写さない。
+    pub copy_captures: Vec<String>,
     /// 可変キャプチャ（名前, **外側フレームのセル index**）（#27-d 段階 2b）。
     /// `CapturedVar::Mutable(cell)` としてセルを**共有**する（ツリーウォークの
     /// `capture_env` が `Var::Mutable` → `Var::Cell` へ昇格するのと同じ効果）。

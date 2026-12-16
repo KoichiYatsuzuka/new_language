@@ -512,7 +512,7 @@ impl Compiler {
         for t in targets {
             if t != "_" {
                 let fresh = self.alloc_temp()?;
-                self.take_for_target(t, fresh);
+                self.take_for_target(t, fresh, mut_targets);
                 shadow_saved.push(t.clone());
             }
         }
@@ -831,6 +831,8 @@ impl Compiler {
             Some((m, k)) if *k + 1 == m.len() => self.group_start.take(),
             _ => None,
         };
+        let copy_captures: Vec<String> =
+            captures.iter().filter(|(n, _)| self.for_targets.contains_key(n)).map(|(n, _)| n.clone()).collect();
         self.chunk.fn_defs.push(crate::vm::chunk::ChunkFnDef {
             name: name.to_string(),
             params: params.to_vec(),
@@ -840,6 +842,7 @@ impl Compiler {
             is_generator,
             slot,
             captures,
+            copy_captures,
             cell_captures,
             static_captures,
             // #30: 実体ごとではなく**定義サイトごと**に本体をコンパイルする。
@@ -862,7 +865,7 @@ impl Compiler {
             // `for` の変数は要素を共有している（書き換えられうる容器の要素）ので可変として写す（known_bugs.md #59 の ①。
             // ネイティブの `binding_mutability` も `for` の対象を可変とする）。⚠ 以前は一時の slot の可変性（表に無いので不変）を
             // 引いて共有し、`for v in xs: let b = v; v.x = 9.0` の `b.x` が 9.0 になった
-            Expr::Ident { name: nm, .. } if self.for_targets.contains(nm) => Some(true),
+            Expr::Ident { name: nm, .. } if self.for_targets.contains_key(nm) => Some(true),
             // ⚠⚠ 採番のずれをデバッグビルドで捕まえる（#86）。**この直下のアームが
             // 同じ判断を `self.slots` 経由でやっている**ので、2 つがずれたら
             // `let` のコピー＆フリーズが**ソースによって変わる**（黙って違う挙動になる）。
@@ -883,8 +886,8 @@ impl Compiler {
         }
     }
 
-    pub(super) fn take_for_target(&mut self, name: &str, fresh: u16) {
-        self.for_targets.insert(name.to_string());
+    pub(super) fn take_for_target(&mut self, name: &str, fresh: u16, mutable: bool) {
+        self.for_targets.insert(name.to_string(), mutable);
         if let Some(i) = self.cells.remove(name) {
             self.hidden_cells.insert(name.to_string(), i);
         }

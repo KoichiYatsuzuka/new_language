@@ -1,0 +1,84 @@
+# nested_fn_capture_for_target.ar — 入れ子の関数が `for` のループ変数を捕まえる（open_bugs.md #56）
+#
+# ループ変数は `let` と同じく、定義した時点の値を写して捕まえる（周ごとに別の値）。ループ変数は容器の要素を共有しているので
+# （`for v in xs`）、捕まえるときに写す（`let b = v` と同じ・known_bugs.md #59）。後で容器の要素を書き換えても、捕まえた値は
+# 変わらない。⚠ 以前は VM がループ変数の欄を「可変」とみなしてコンパイルを諦め、`VmForceError` で実行できなかった。
+from ...lib.check import check_eq
+
+class V:
+    mut n: int
+
+# ── 関数の中・その周で呼ぶ ──
+fn each_round() -> int:
+    mut t = 0
+    for i in [1, 2]:
+        fn g() -> int:
+            return i
+        t += g()
+    return t
+
+check_eq(each_round(), 3, "called in the round that defines it")
+
+# ── 取っておいて、ループの後で呼ぶ（周ごとの値） ──
+fn keep() -> list[int]:
+    mut fs: list[function[]->int] = []
+    for i in range(3):
+        fn g() -> int:
+            return i * 10
+        fs.append(g)
+    mut out: list[int] = []
+    for f in fs:
+        out.append(f())
+    return out
+
+check_eq(keep(), [0, 10, 20], "kept and called after the loop")
+
+# ── 捕まえた後で要素を書き換えても、捕まえた値は変わらない ──
+fn copied() -> list[int]:
+    mut xs = [V(1), V(2)]
+    mut out: list[int] = []
+    for p in xs:
+        fn g() -> int:
+            return p.n
+        xs[0].n = 50
+        out.append(g())
+        out.append(p.n)
+    return out
+
+check_eq(copied(), [1, 50, 2, 2], "the element is copied at the definition")
+
+# ── 分解するループ・入れ子のループ・for 式 ──
+fn forms() -> list[int]:
+    mut out: list[int] = []
+    for i, s in enumerate(["a", "bb"]):
+        fn h() -> int:
+            return i * 100 + len(s)
+        out.append(h())
+    for i in range(2):
+        for j in range(2):
+            fn m() -> int:
+                return i * 10 + j
+            out.append(m())
+    let ys = for q in [V(3), V(4)] -> list[int]:
+        fn k() -> int:
+            return q.n + 1
+        loop_yield k()
+    out += ys
+    return out
+
+check_eq(forms(), [1, 102, 0, 1, 10, 11, 4, 5], "tuple targets, nested loops and a for expression")
+
+# ── 最上位のループ ──
+mut total = 0
+for i in [1, 2]:
+    fn g() -> int:
+        return i
+    total += g()
+check_eq(total, 3, "a top-level loop")
+
+mut ws = [V(1)]
+for p in ws:
+    fn g2() -> int:
+        return p.n
+    ws[0].n = 7
+    check_eq([g2(), p.n], [1, 7], "a top-level loop copies the element")

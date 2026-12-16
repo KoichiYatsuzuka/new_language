@@ -1,0 +1,20 @@
+# nested_fn_capture_for_target.ar — ループの中の入れ子の関数が、ループ変数を捕まえる
+#
+# ループ変数は `let` の変数と同じく、関数を定義した時点の値を写して捕まえる。周ごとに別の値になり、後で元のリストの
+# 要素を書き換えても、捕まえた値は変わらない（CPython は変数そのものを捕まえるので、ループの後で呼ぶと最後の値になる）。
+
+class Item:
+    mut name: str
+    mut count: int
+
+mut items = [Item("apple", 3), Item("pear", 5)]
+mut reports: list[function[]->str] = []
+for it in items:
+    fn report() -> str:
+        return it.name + ": " + str(it.count)
+    reports.append(report)
+
+items[0].count = 100
+for r in reports:
+    print(r())           # apple: 3 / pear: 5
+print(items[0].count)    # 100

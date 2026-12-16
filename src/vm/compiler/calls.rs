@@ -82,7 +82,14 @@ impl Compiler {
             let Some(&slot) = self.slots.get(n) else {
                 continue; // 外側ローカルでない（グローバル等）＝キャプチャ対象外
             };
-            if self.slot_mut.get(slot as usize).copied().unwrap_or(true) {
+            // ループ変数は、ループの間だけ temp の欄に置く（`take_for_target`）。temp の欄にも関数の枠の欄にも宣言の可変性は無い
+            // （枠の欄はいつも可変）ので、ループに入ったときに控えた `for` / `for mut` を見る。⚠ 以前は temp の欄を「可変」とみなして諦め、ループ変数を捕まえる入れ子の `fn` が
+            // `VmForceError` になった（open_bugs.md #56）。`let` と同じく、定義した時の値を写して捕まえる
+            let mutable = match self.for_targets.get(n) {
+                Some(&m) => m,
+                None => self.slot_mut.get(slot as usize).copied().unwrap_or(true),
+            };
+            if mutable {
                 // 可変ローカルのキャプチャ。セル化は `nested_fn_free_names` の
                 // 事前解析が担うので、ここへ来るのは解析漏れ（保守的に諦める）。
                 return None;

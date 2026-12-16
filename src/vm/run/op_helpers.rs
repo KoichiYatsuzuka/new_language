@@ -246,7 +246,12 @@ pub(super) fn make_fn(
         .captures
         .iter()
         .filter(|(n, _)| marker(n).is_none())
-        .map(|(n, s)| (n.clone(), buf[base + *s as usize].clone()))
+        .map(|(n, s)| {
+            let v = buf[base + *s as usize].clone();
+            // ループ変数は写す（`ChunkFnDef::copy_captures`・open_bugs.md #56）
+            let v = if d.copy_captures.contains(n) { Interpreter::capture_copy(v) } else { v };
+            (n.clone(), v)
+        })
         .collect();
     // 可変キャプチャは**セルを共有**する（#27-d 段階 2b）。`Rc` を clone するだけなので
     // 外側フレームの書き込みがクロージャから見え、その逆も見える（`capture_env` の可変分岐と同じ）。
