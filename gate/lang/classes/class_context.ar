@@ -1,47 +1,58 @@
 # class_context.ar — クラスの文脈を呼び出しのたびに張り替えなくなった後の、文脈が要る所（call_speed_plan.md 5-5）。
 # 段を積む呼び出し（関数・インスタンスメソッド）は文脈を張らず、要る所が一番上の段から決める（受け手のクラス、ほかは
-# 関数を定義したときのクラス）。`private` / `protected` は型検査が確かめるので、実行時に見るのは名前が文字列の
-# `getattr` / `hasattr` / `setattr` だけ。ここでは、その文脈が今の関数のものになるかを、呼び出しの入れ子・入れ子の関数・
-# 静的メソッド・trait の既定のメソッド・ジェネレータのメソッド・例外で段を抜けた後で確かめる。あわせて `Self` と、
-# 内側のループの IC が private のフィールドとメソッドにも当たる形（以前は当てずに遅い道へ回していた）の値。
+# 関数を定義したときのクラス）。`private` / `protected` は型検査が確かめる。名前が文字列の `getattr` / `hasattr` / `setattr` は
+# 文脈を見ずに public のメンバーだけを見る（クラスの中からでも private は `AttributeError`・object_memory_plan.md 3-26・D-26）。
+# ここでは、それを呼び出しの入れ子・入れ子の関数・静的メソッド・trait の既定のメソッド・ジェネレータのメソッド・例外で段を
+# 抜けた後で確かめる。あわせて `Self` と、内側のループの IC が private のフィールドとメソッドにも当たる形（以前は当てずに
+# 遅い道へ回していた）の値。
 from ...lib.check import check_eq
 
 trait Named:
     fn label(self) -> str:
-        return str(getattr(self, "tag"))
+        return str(hasattr(self, "tag"))
 
 class Vault(Named):
     mut opened: int
 
     fn peek(self) -> int:
-        return getattr(self, "secret")
+        return getattr(self, "secret", -1)
+
+    fn peek_public(self) -> int:
+        return getattr(self, "opened")
 
     fn peek_via_free(self) -> str:
         return outside_peek(self)
 
     fn peek_nested(self) -> int:
         fn inner() -> int:
-            return getattr(self, "secret") + self.secret
+            return getattr(self, "secret", 100) + self.secret
         return inner()
 
     fn make_peeker(self) -> function[]->int:
         fn inner() -> int:
-            return getattr(self, "secret")
+            return self.secret
         return inner
+
+    fn try_set(mut self) -> str:
+        try:
+            setattr(self, "secret", 5)
+            return "set"
+        except AttributeError as e:
+            return type(e).__name__
 
     fn kind(self) -> str:
         return str(Self(0, 0, 0))
 
     gen secrets(self) -> int:
-        yield getattr(self, "secret")
+        yield self.secret
         yield outside_has(self)
-        yield getattr(self, "secret") + 1
+        yield getattr(self, "secret", 0) + 1
 
     fn fail_inside(self) -> int:
         return self.boom(0)
 
     static fn open_peek(let v: Vault) -> int:
-        return getattr(v, "secret") + v.secret
+        return getattr(v, "secret", 0) + v.secret
 
     fn spin(mut self, let n: int) -> int:
         for i in range(n):
@@ -87,12 +98,14 @@ fn contexts() -> list[str]:
     mut v = Vault(0, 7, 3)
     mut out: list[str] = []
     out.append(str(v.peek()))
+    out.append(str(v.peek_public()))
     out.append(v.peek_via_free())
     out.append(str(v.peek_nested()))
     let p = v.make_peeker()
     out.append(str(p()))
     out.append(outside_peek(v))
     out.append(outside_set(v))
+    out.append(v.try_set())
     out.append(v.label())
     out.append(str(Vault.open_peek(v)))
     for s in v.secrets():
@@ -101,13 +114,22 @@ fn contexts() -> list[str]:
         out.append(str(v.fail_inside()))
     except IndexError:
         out.append("index")
-    # 段を例外で抜けた後は外の文脈に戻っている
     out.append(outside_peek(v))
     out.append(v.kind())
     return out
 
-check_eq(contexts(), ["7", "AccessError", "14", "7", "AccessError", "AccessError", "3", "14", "7", "-1", "8", "index",
-                      "AccessError", "Vault"], "the class context of each frame")
+check_eq(contexts(), ["-1", "0", "AttributeError", "107", "7", "AttributeError", "AttributeError", "AttributeError", "False",
+                      "7", "7", "-1", "1", "index", "AttributeError", "Vault"], "the class context of each frame")
+
+fn private_message() -> bool:
+    let v = Vault(0, 7, 3)
+    try:
+        let x = getattr(v, "secret")
+        return False
+    except AttributeError as e:
+        return "'secret' is private" in str(e)
+
+check_eq(private_message(), True, "the message names the private member")
 
 fn spin_twice() -> list[int]:
     mut v = Vault(0, 1, 0)

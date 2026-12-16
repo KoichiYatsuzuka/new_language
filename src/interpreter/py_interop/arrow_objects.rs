@@ -372,19 +372,15 @@ fn method_mutates_self(obj: &Value, name: &str) -> bool {
 /// Python を呼んだか・`class_context`）は見ない。`AttributeError` にするのは、CPython の `hasattr` が偽を返し、`__dir__` に出さない
 /// ことと合わせるため。
 /// ⚠ 以前は `get_attr_val` / `attr_assign_ic` を直接呼んだので、Python の `o.secret` が読めて `o.secret = 99` も通った（実行時の
-///   アクセスの検査は `access_dynamic` の間だけ・call_speed_plan.md 5-5）。
+///   アクセスの検査は `getattr` などだけ・call_speed_plan.md 5-5）。表を引くのは `getattr` などと同じ
+///   `Interpreter::non_public_member`（object_memory_plan.md 3-26・D-26）。
 fn hidden_member(obj: &Value, name: &str) -> Option<PyErr> {
-    let Value::Instance(inst) = obj else { return None };
-    let inst = inst.borrow();
-    let class = inst.class();
-    let kind = match class.field_access.get(name).or_else(|| class.method_access.get(name))? {
-        crate::ast::Accessibility::Public => return None,
-        crate::ast::Accessibility::Private => "private",
-        crate::ast::Accessibility::Protected => "protected",
-    };
+    if !matches!(obj, Value::Instance(_)) {
+        return None;
+    }
+    let (kind, class) = crate::interpreter::Interpreter::non_public_member(obj, name)?;
     Some(pyo3::exceptions::PyAttributeError::new_err(format!(
-        "'{name}' is {kind} in the Arrow class '{}' and cannot be accessed from Python",
-        class.name
+        "'{name}' is {kind} in the Arrow class '{class}' and cannot be accessed from Python"
     )))
 }
 

@@ -656,10 +656,6 @@ pub struct Interpreter {
     pub(self) entry_class: Option<Rc<ClassValue>>,
     /// [`Self::entry_class`] を置いたときのコールスタックの段の数（`vm_frames.len()`）。
     pub(self) entry_class_floor: usize,
-    /// アクセスの実行時の検査をする間（`getattr` / `hasattr` / `setattr` の名前は文字列で、型検査が見られない）。
-    /// ほかの属性の読み書き・メソッドの呼び出しは型検査が `private` / `protected` を確かめたので、実行時は見ない
-    /// （利用者の決定 2026-11-29・call_speed_plan.md 5-5・`check_access_level`）。
-    pub(crate) access_dynamic: bool,
     /// クラス経由で呼ぶ静的メソッド・クラスメソッドの文脈（フェーズ10 10-6）。
     ///
     /// `eval_class_method` が呼び出しの間だけ置き、呼ばれた関数が `exec_fn_evaled` の
@@ -835,7 +831,6 @@ impl Interpreter {
             static_cells: HashMap::new(),
             entry_class: None,
             entry_class_floor: 0,
-            access_dynamic: false,
             class_call_ctx: None,
             error_site: None,
             trait_field_access: HashMap::new(),

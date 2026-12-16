@@ -73,8 +73,9 @@ impl Interpreter {
         Value::Type(name.to_string())
     }
 
-    /// `getattr(o, name[, default])`（タスク 2-3）。読みは `o.name` と**同じ経路**（`get_attr_val`）なので、
-    /// アクセス指定（`private:`）もそのまま効く。既定値があれば `AttributeError` のときだけそれを返す（CPython と同じ）。
+    /// `getattr(o, name[, default])`（タスク 2-3）。読みは `o.name` と**同じ経路**（`get_attr_val`）。Arrow のインスタンス・クラスの
+    /// private / protected のメンバーはクラスの中からでも `AttributeError`（[`Self::by_name_access`]・D-26）。既定値があれば
+    /// `AttributeError` のときだけそれを返す（CPython と同じ）。
     pub(crate) fn py_getattr(&mut self, args: Vec<Value>) -> Result<Value, String> {
         let n = args.len();
         if !(2..=3).contains(&n) {
@@ -87,20 +88,20 @@ impl Interpreter {
         let mut it = args.into_iter();
         let (obj, name, default) = (it.next().expect("n >= 2"), it.next().expect("n >= 2"), it.next());
         let name = self.attr_name_arg(&name)?;
-        match (self.with_dynamic_access(|me| me.get_attr_val(obj, &name, None)), default) {
+        match (Self::by_name_access(&obj, &name).and_then(|()| self.get_attr_val(obj, &name, None)), default) {
             (Err(e), Some(d)) if self.is_attribute_error(&e) => Ok(d),
             (r, _) => r,
         }
     }
 
     /// `hasattr(o, name)`（タスク 2-3）。読めれば真、`AttributeError` なら偽、ほかの誤りはそのまま上げる
-    /// （CPython も `AttributeError` だけを飲み込む）。
+    /// （CPython も `AttributeError` だけを飲み込む）。private / protected のメンバーは偽（[`Self::by_name_access`]）。
     pub(crate) fn py_hasattr(&mut self, args: Vec<Value>) -> Result<Value, String> {
         let [obj, name]: [Value; 2] = args
             .try_into()
             .map_err(|a: Vec<Value>| format!("TypeError: hasattr expected 2 arguments, got {}", a.len()))?;
         let name = self.attr_name_arg(&name)?;
-        match self.with_dynamic_access(|me| me.get_attr_val(obj, &name, None)) {
+        match Self::by_name_access(&obj, &name).and_then(|()| self.get_attr_val(obj, &name, None)) {
             Ok(_) => Ok(Value::Bool(true)),
             Err(e) if self.is_attribute_error(&e) => Ok(Value::Bool(false)),
             Err(e) => Err(e),
@@ -108,24 +109,33 @@ impl Interpreter {
     }
 
     /// `setattr(o, name, v)`（タスク 2-3）。書きは `o.name = v` と同じ経路（`set_attr_val`）なので、
-    /// アクセス指定・クラス変数（`const`）への代入の禁止・値の複製の規則がそのまま効く。
+    /// クラス変数（`const`）への代入の禁止・値の複製の規則がそのまま効く。private / protected のメンバーは `AttributeError`
+    /// （[`Self::by_name_access`]）。
     /// ⚠ Arrow のクラスはフィールドを本体で宣言するので、宣言していない名前は作れない（`o.name = v` と同じ誤り）。
     pub(crate) fn py_setattr(&mut self, args: Vec<Value>) -> Result<Value, String> {
         let [obj, name, val]: [Value; 3] = args
             .try_into()
             .map_err(|a: Vec<Value>| format!("TypeError: setattr expected 3 arguments, got {}", a.len()))?;
         let name = self.attr_name_arg(&name)?;
-        self.with_dynamic_access(|me| me.set_attr_val(obj, &name, val))?;
+        Self::by_name_access(&obj, &name)?;
+        self.set_attr_val(obj, &name, val)?;
         Ok(Value::None)
     }
 
-    /// 名前が文字列の属性の読み書き（`getattr` / `hasattr` / `setattr`）の間だけ、アクセスの実行時の検査をする
-    /// （`Interpreter::access_dynamic`・call_speed_plan.md 5-5。型検査は名前が分からないので `private` / `protected` を見られない）。
-    fn with_dynamic_access<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        let prev = std::mem::replace(&mut self.access_dynamic, true);
-        let out = f(self);
-        self.access_dynamic = prev;
-        out
+    /// 名前が文字列の属性の読み書き（`getattr` / `hasattr` / `setattr`）は、Arrow のインスタンス・クラスの public のメンバーだけを
+    /// 見る（object_memory_plan.md 3-26・D-26・利用者 2026-12-16）。private / protected なら `AttributeError`。
+    /// ⚠ 呼び出しの文脈（クラスのメソッドの中か）は見ない（型検査は名前が分からないので確かめられず、実行時の文脈は生成コードに
+    ///   切り替えを強いていた）。Python から見るのと同じ規則（`non_public_member`）。
+    /// ⚠ 検査は読み書きの**前**に 1 度だけ: 読み書きが呼ぶ利用者のコード（ディスクリプタの `__get__` など）の中の `self.x` は
+    ///   型検査が確かめた形なので止めない（以前の `access_dynamic` はその間も続いていた）。
+    /// 例: `hasattr(v, "secret")`（private）は偽、`getattr(v, "secret", 0)` は 0。
+    fn by_name_access(obj: &Value, name: &str) -> Result<(), String> {
+        match Self::non_public_member(obj, name) {
+            None => Ok(()),
+            Some((kind, class)) => Err(format!(
+                "AttributeError: '{name}' is {kind} in the Arrow class '{class}'; getattr / hasattr / setattr see only public members"
+            )),
+        }
     }
 
     /// 属性の名前の引数（`getattr` / `hasattr` / `setattr`）。文字列でなければ CPython と同じ `TypeError`。

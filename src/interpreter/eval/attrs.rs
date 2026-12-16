@@ -8,28 +8,45 @@ use {
 };
 
 impl Interpreter {
-    /// メンバー（フィールド or メソッド）のアクセス可能性を検査する。
+    /// 名前が文字列の属性の読み書き（`getattr` / `hasattr` / `setattr`）と Python から見て隠すメンバーなら、その種類
+    /// （`"private"` / `"protected"`）とクラスの名前を返す。public か、メンバーでない名前なら `None`。
     ///
-    /// `class` の `field_access` / `method_access` マップで `member_key` を検索し、
-    /// アクセス制御に違反する場合は `Err(AccessError: ...)` を返す。
+    /// - `obj`: 調べる値。Arrow のインスタンスかクラス（`Value::Class`・static のメンバー）のときだけ見る。
+    /// - `name`: メンバーの名前。trait 由来のフィールドは素の名前でも修飾名（`Trait::f`）でも引ける。
     ///
-    /// - `Public`    : 常に OK。
-    /// - `Private`   : 今の文脈（`class_context`）の `name == class.name` のときのみ OK。
-    /// - `Protected` : 今の文脈が同じクラス、またはそのクラスを基底に持つとき OK。
-    /// ⚠ 実行時に見るのは `getattr` / `hasattr` / `setattr` の間だけ（[`Self::check_access_level`]）。
-    pub(crate) fn check_member_access(
-        &self,
-        class: &crate::interpreter::ClassValue,
-        member_key: &str,
-        display_name: &str,
-    ) -> Result<(), String> {
+    /// 呼び出しの文脈（クラスのメソッドの中か・`class_context`）は**見ない**: クラスの中からでも名前を文字列で渡す形は public の
+    /// メンバーだけを見る（object_memory_plan.md 3-26・D-26・利用者 2026-12-16。Python から見るのと同じ・open_bugs.md の #24）。
+    /// ⚠ 以前は `getattr` などの間だけ実行時の文脈と照らし（`access_dynamic`）、生成コードはそのために直接のメソッド呼び出しを
+    ///   `CB_ENTER_METHOD_CTX` / `CB_LEAVE_METHOD_CTX` で包んでいた。
+    /// 例: `getattr(v, "secret")`（`secret` が private）→ `Some(("private", "Vault"))` で `AttributeError`。
+    pub(crate) fn non_public_member(obj: &Value, name: &str) -> Option<(&'static str, String)> {
+        match obj {
+            Value::Instance(inst) => Self::non_public_in_class(inst.borrow().class(), name),
+            Value::Class(cls) => Self::non_public_in_class(cls, name),
+            _ => None,
+        }
+    }
+
+    /// [`Self::non_public_member`] の中身（クラスの表を引く）。
+    fn non_public_in_class(class: &crate::interpreter::ClassValue, name: &str) -> Option<(&'static str, String)> {
         let access = class
             .field_access
-            .get(member_key)
-            .or_else(|| class.method_access.get(member_key))
-            .cloned()
-            .unwrap_or(Accessibility::Public);
-        self.check_access_level(class, Self::access_level(&access), display_name)
+            .get(name)
+            .or_else(|| class.method_access.get(name))
+            .or_else(|| {
+                // 素の名前で書いた trait 由来のフィールド（アクセスは修飾名のキーで持つ・`field_access_key`）
+                if class.bases.is_empty() {
+                    return None;
+                }
+                let suffix = format!("::{name}");
+                class.field_access.iter().find(|(k, _)| k.ends_with(suffix.as_str())).map(|(_, a)| a)
+            })?;
+        let kind = match access {
+            Accessibility::Public => return None,
+            Accessibility::Private => "private",
+            Accessibility::Protected => "protected",
+        };
+        Some((kind, class.name.clone()))
     }
 
     /// フィールド `attr`（スロット `idx`）のアクセス可能性を引くキー。trait 由来のフィールドは修飾名（`Trait::f`）。
@@ -91,70 +108,6 @@ impl Interpreter {
             .cloned()
             // サブモジュール（`import a.b` の後の `a.b`・CPython と同じ・`attach_submodule`）。
             .or_else(|| self.submodules.get(&ns.name).and_then(|m| m.get(name)).cloned())
-    }
-
-    /// アクセスレベル（`access_level` で得た u8）だけを使ってアクセス可否を判定する。
-    /// R3 インラインキャッシュのヒット経路が `field_access` の辞書引きを飛ばして直接呼ぶ。
-    ///
-    /// ⚠⚠ 実行時に見るのは、名前が文字列の読み書き（`getattr` / `hasattr` / `setattr`・`access_dynamic`）の間だけ。ほかの
-    ///   `obj.x` / `obj.m(..)` は型検査が `private` / `protected` を確かめた（`PrivateAccessError` / `ProtectedAccessError`）ので
-    ///   見ない（利用者の決定 2026-11-29・call_speed_plan.md 5-5。原則 1 の例外・language-dev-principles）。
-    /// ⚠ debug ビルドでも確かめない。実行時の文脈は字句の規則より粗い（静的メソッドを関数の値として呼ぶとクラスの文脈が
-    ///   無い）ので、型検査が正しく通した形でも外れる（以前の実行時の検査はそれを `AccessError` にしていた）。
-    pub(crate) fn check_access_level(
-        &self,
-        class: &crate::interpreter::ClassValue,
-        access: u8,
-        display_name: &str,
-    ) -> Result<(), String> {
-        if access == crate::ast::AttrCache::PUBLIC {
-            return Ok(());
-        }
-        if !self.access_dynamic {
-            return Ok(());
-        }
-        self.access_allowed(class, access, display_name)
-    }
-
-    /// 今の文脈（[`Self::class_context`]）から `class` の `access` のメンバーに触れられるか（[`Self::check_access_level`] の中身）。
-    fn access_allowed(
-        &self,
-        class: &crate::interpreter::ClassValue,
-        access: u8,
-        display_name: &str,
-    ) -> Result<(), String> {
-        let current = self.class_context();
-        match access {
-            crate::ast::AttrCache::PUBLIC => Ok(()),
-            1 => {
-                // Private
-                if let Some(cur) = &current {
-                    if cur.name == class.name {
-                        return Ok(());
-                    }
-                }
-                Err(format!(
-                    "AccessError: '{}' is private and cannot be accessed outside '{}'",
-                    display_name, class.name
-                ))
-            }
-            _ => {
-                // Protected (2)
-                if let Some(cur) = &current {
-                    if cur.name == class.name {
-                        return Ok(());
-                    }
-                    // subclass: the context has class.name in its bases
-                    if cur.bases.contains(&class.name) {
-                        return Ok(());
-                    }
-                }
-                Err(format!(
-                    "AccessError: '{}' is protected and cannot be accessed outside '{}' or its subclasses",
-                    display_name, class.name
-                ))
-            }
-        }
     }
 
     // ── ディスクリプタのプロトコル（python_builtins_plan.md のタスク 1-12）────────────────────────
@@ -276,7 +229,6 @@ impl Interpreter {
                 if let Some(desc) = Self::class_level_value(&cls, attr) {
                     if Self::descriptor_kind(&desc) == Some(true) {
                         drop(inst);
-                        self.check_member_access(&cls, attr, attr)?;
                         return self.descriptor_get(desc, obj.clone(), Value::Class(crate::interpreter::PtRef::new(cls)));
                     }
                 }
@@ -295,8 +247,6 @@ impl Interpreter {
                         if let Some(c) = cache {
                             c.fill(cls.desc.ic_key(), idx, level);
                         }
-                        drop(inst);
-                        self.check_access_level(&cls, level, attr)?;
                         return Ok(v);
                     }
                 }
@@ -305,7 +255,7 @@ impl Interpreter {
                     let suffix = format!("::{attr}");
                     let mut trait_matches = cls.field_index.iter()
                         .filter(|(k, _)| k.ends_with(suffix.as_str()));
-                    if let Some((full_key, &idx)) = trait_matches.next() {
+                    if let Some((_, &idx)) = trait_matches.next() {
                         if trait_matches.next().is_some() {
                             // 2 つの trait が同名のフィールドを持つ（別々の欄・open_bugs.md #43）。型検査が `AmbiguousTraitField` で
                             // 止めるが、型の分からない受け手（`Any`）からの読みはここに来る
@@ -317,16 +267,12 @@ impl Interpreter {
                             ));
                         }
                         if let Some(v) = inst.field_value(idx) {
-                            let full_key = full_key.clone();
-                            drop(inst);
-                            self.check_member_access(&cls, &full_key, attr)?;
                             return Ok(v);
                         }
                     }
                 }
                 if let Some(v) = Self::lookup_class_var(&cls, attr) {
                     drop(inst);
-                    self.check_member_access(&cls, attr, attr)?;
                     // ③ 非データディスクリプタ（`__get__` だけ）はフィールドの後（タスク 1-12）。
                     if Self::descriptor_kind(&v).is_some() {
                         return self.descriptor_get(v, obj.clone(), Value::Class(crate::interpreter::PtRef::new(cls)));
@@ -335,7 +281,6 @@ impl Interpreter {
                 }
                 if let Some(cell) = cls.static_vars.get(attr).cloned() {
                     drop(inst);
-                    self.check_member_access(&cls, attr, attr)?;
                     let v = cell.borrow().clone();
                     if Self::descriptor_kind(&v).is_some() {
                         return self.descriptor_get(v, obj.clone(), Value::Class(crate::interpreter::PtRef::new(cls)));
@@ -362,7 +307,6 @@ impl Interpreter {
                     // ⚠ アクセス制御は**ここで**見る（呼ぶ時点では見ない・`call_bound_method` の doc）。
                     let overloads = cls.methods.get(attr).unwrap().clone();
                     drop(inst);
-                    self.check_member_access(&cls, attr, attr)?;
                     return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
                         obj.clone(),
                         crate::interpreter::value::BoundTarget::Methods(overloads),
@@ -371,7 +315,6 @@ impl Interpreter {
                 // `gen` メソッド（タスク 1-10）。呼ぶとジェネレータ（`obj.gen_m(..)` と同じ）。
                 if let Some(gen_fn) = cls.gen_methods.get(attr).cloned() {
                     drop(inst);
-                    self.check_member_access(&cls, attr, attr)?;
                     return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
                         obj.clone(),
                         crate::interpreter::value::BoundTarget::Gen(gen_fn),
@@ -634,7 +577,6 @@ impl Interpreter {
                 // クラス側のデータディスクリプタは `__set__`（`attr_assign_evaled` と同じ・タスク 1-12）。
                 if let Some(desc) = Self::class_level_value(&inst_class, attr) {
                     if Self::descriptor_kind(&desc) == Some(true) {
-                        self.check_member_access(&inst_class, attr, attr)?;
                         return self.descriptor_set(desc, Value::Instance(inst_rc), val);
                     }
                 }
@@ -644,11 +586,8 @@ impl Interpreter {
                     ));
                 }
                 let Some(&idx) = inst_class.field_index.get(attr) else {
-                    self.check_member_access(&inst_class, attr, attr)?;
                     return Err(Self::no_field_to_assign(&inst_class, attr));
                 };
-                let access_key = Self::field_access_key(&inst_class, attr, idx);
-                self.check_member_access(&inst_class, access_key, attr)?;
                 let mut inst = inst_rc.borrow_mut();
                 if inst.field_mutable(idx) == Some(false) {
                     return Err(format!(
@@ -745,7 +684,6 @@ impl Interpreter {
                 if let Some(desc) = Self::class_level_value(&inst_class, attr) {
                     match Self::descriptor_kind(&desc) {
                         Some(true) => {
-                            self.check_member_access(&inst_class, attr, attr)?;
                             return self.descriptor_set(desc, Value::Instance(inst_rc), rhs);
                         }
                         Some(false) => shadowed_static = inst_class.field_index.contains_key(attr),
@@ -764,7 +702,6 @@ impl Interpreter {
                 if inst_class.field_index.contains_key("__rs_handle__") && attr != "__rs_handle__" {
                     let setter = format!("set_{attr}");
                     if crate::interpreter::native_api::lookup_native_method_ptr(inst_class.desc, &setter).is_some() {
-                        self.check_member_access(&inst_class, attr, attr)?;
                         return match crate::interpreter::native_api::try_dispatch_native_method(
                             self,
                             Value::Instance(inst_rc.clone()),
@@ -778,16 +715,13 @@ impl Interpreter {
                 }
                 // static mut 変数への代入: 共有セルを更新する
                 if let Some(cell) = inst_class.static_vars.get(attr).filter(|_| !shadowed_static).cloned() {
-                    self.check_member_access(&inst_class, attr, attr)?;
                     *cell.borrow_mut() = rhs;
                     return Ok(());
                 }
                 let Some(&idx) = inst_class.field_index.get(attr) else {
-                    self.check_member_access(&inst_class, attr, attr)?;
                     return Err(Self::no_field_to_assign(&inst_class, attr));
                 };
                 let access_key = Self::field_access_key(&inst_class, attr, idx);
-                self.check_member_access(&inst_class, access_key, attr)?;
                 let mut inst = inst_rc.borrow_mut();
                 let is_mutable = inst.class().field_mutability.get(attr).copied().unwrap_or(true);
                 Self::store_field_checked(&mut inst, idx, attr, rhs, is_mutable)?;
@@ -976,7 +910,6 @@ impl Interpreter {
                     let key = format!("{}::{}", trait_name, attr);
                     let inst_class = inst_rc.borrow().class().clone();
                     // アクセス制御チェック（トレイトフィールドのキーで検索）
-                    self.check_member_access(&inst_class, &key, attr)?;
                     let Some(&idx) = inst_class.field_index.get(&key) else {
                         return Err(format!(
                             "AttributeError: trait field '{trait_name}::{attr}' not found on '{}'",

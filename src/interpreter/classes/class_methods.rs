@@ -96,10 +96,8 @@ impl Interpreter {
                 cls.name
             ));
         };
-        // アクセス制御（10-6）。`private:` の static メソッドをクラスの外から呼べていた。
-        if let Some(acc) = cls.method_access.get(method_name) {
-            self.check_access_level(&cls, Self::access_level(acc), method_name)?;
-        }
+        // ⚠ アクセス制御（10-6）は実行時には見ない: クラスの外から `private:` の static メソッドを呼ぶ形は型検査の誤り
+        //   （call_speed_plan.md 5-5）、名前が文字列の形は `getattr` などが先に止める（object_memory_plan.md 3-26・D-26）。
 
         if cls.static_method_names.contains(method_name) {
             return if overloads.len() == 1 {

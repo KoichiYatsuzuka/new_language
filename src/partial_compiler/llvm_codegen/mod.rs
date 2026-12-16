@@ -1225,10 +1225,9 @@ fn export_attr() -> &'static str {
 #[derive(Clone)]
 struct TryCtx {
     kind: TryKind,
-    /// 入ったときの `iter_scopes` / `ctx_tokens` / `loop_stack` / `block_stack` の長さ。誤りで抜けるときは、`try` の中で開いた反復と
-    /// メソッドの文脈を閉じる。複製した `finally` の中の `break` / `block_return` は、ここより内側のループ・式を見ない（known_bugs.md #64）
+    /// 入ったときの `iter_scopes` / `loop_stack` / `block_stack` の長さ。誤りで抜けるときは、`try` の中で開いた反復を
+    /// 閉じる。複製した `finally` の中の `break` / `block_return` は、ここより内側のループ・式を見ない（known_bugs.md #64）
     iters: usize,
-    tokens: usize,
     loops: usize,
     blocks: usize,
     /// 入ったときの `owned_scopes` の長さ（誤りで `except` / `finally` へ飛ぶときは、`try` の中で宣言した持っている番地を手放す・3-9）
@@ -1336,8 +1335,6 @@ struct GenCtx<'a> {
     /// 囲んでいる `try`（外側から・2-23）と、`loop_stack` の各ループに入ったときの長さ。
     try_stack: Vec<TryCtx>,
     loop_try_depth: Vec<usize>,
-    /// 入っているメソッドの文脈の印（`enter_callee_ctx`）。誤りで抜けるときに戻す。
-    ctx_tokens: Vec<String>,
     /// これまでに出した、文の並びの途中から抜ける道（`return` / `break` / `continue` / `block_return`・誤りで抜ける道）の数
     /// （例外の処理の道の巻き戻しが使えるかを決める・[`GenCtx::begin_handler_region`]）。
     escape_sites: usize,

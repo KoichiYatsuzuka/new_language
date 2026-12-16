@@ -1676,7 +1676,6 @@ impl<'a> GenCtx<'a> {
         self.try_stack.push(TryCtx {
             kind,
             iters: self.iter_scopes.len(),
-            tokens: self.ctx_tokens.len(),
             loops: self.loop_stack.len(),
             blocks: self.block_stack.len(),
             owned: self.owned_scopes.len(),

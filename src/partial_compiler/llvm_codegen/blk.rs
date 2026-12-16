@@ -841,7 +841,6 @@ impl<'a> GenCtx<'a> {
         self.loop_try_depth.clear();
         self.loop_owned_depth.clear();
         self.owned_scopes.clear();
-        self.ctx_tokens.clear();
         self.pf_used = false;
         self.err_exits.clear();
         self.cur_blk = "entry".to_string();

@@ -355,8 +355,8 @@ impl Interpreter {
         self.class_context().map(Value::class)
     }
 
-    /// 今のクラスの文脈（call_speed_plan.md 5-5）: アクセスの検査（`getattr` などの名前が文字列の形だけ）・`Self`・入れ子の
-    /// 関数とタスクが覚える文脈。コールスタックの段（[`crate::vm::run::CallFrame`]）が入口より上にあれば一番上の段から
+    /// 今のクラスの文脈（call_speed_plan.md 5-5）: `Self`・入れ子の関数とタスクが覚える文脈（アクセスの検査は読まない・
+    /// object_memory_plan.md 3-26・D-26）。コールスタックの段（[`crate::vm::run::CallFrame`]）が入口より上にあれば一番上の段から
     /// 決める（受け手がインスタンスならそのクラス、ほかは関数が定義されたときの文脈 `FnValue::owner_class`・段の `self_val` に
     /// 置いてある）。無ければ
     /// 入口の文脈（[`Self::enter_class`] が置いた物）。

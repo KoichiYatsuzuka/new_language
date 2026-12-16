@@ -338,7 +338,9 @@ module.function
 `__get__` が返す関数。[06_classes_traits.md](06_classes_traits.md) の「メソッドの検索順序」）。
 
 **アクセス制御**: `private`/`protected` 違反は静的な誤りです（`PrivateAccessError` / `ProtectedAccessError`）。
-名前を文字列で渡す `getattr` / `hasattr` / `setattr` だけは実行時に確かめ、違反なら `AccessError` です。
+名前を文字列で渡す `getattr` / `hasattr` / `setattr` は、Arrow のインスタンス・クラスの **public のメンバーだけ**を見ます。
+クラスのメソッドの中からでも、private / protected の名前は `AttributeError` です（`hasattr` は `False`、既定値つきの
+`getattr` は既定値。Python から見るのと同じ規則）。
 
 ---
 

@@ -3,7 +3,8 @@
 import test_modules.native_try_module as m
 from ..lib.check import check_eq
 const EMPTY_MAX = "max() iterable argument is empty"
-const PEEK = "AccessError"
+# 名前で読む形は public のメンバーだけを見る（private は文脈によらず `AttributeError`・object_memory_plan.md 3-26・D-26）
+const PEEK = "AttributeError"
 
 fn raises_index() -> int:
     let xs: list[int] = [1]

@@ -15,10 +15,11 @@ use crate::shared_text::SharedText;
 
 /// private / protected のメンバーを持つ Arrow のクラスが、このプロセスで 1 つでも定義されたか（copy_alloc_speed_plan.md 7-3）。
 ///
-/// 実行時の文脈（`Interpreter::class_context`）を読むのは、アクセスの検査（`check_access_level`・`getattr` などの名前が
-/// 文字列の形だけ）が public でないメンバーを見るときだけ。⇒ この印が立っていない間は、文脈がどのクラスでも結果は
-/// 変わらない（全部 public なので通る）。
-/// コンパイル済みコードの直接呼び出しは、その間だけ文脈の切り替え（`ar_enter_method_ctx`）を省く。
+/// ⚠ 今は誰も読まない（object_memory_plan.md 3-26・D-26: `getattr` などは文脈を見ずに public のメンバーだけを見るので、生成コードは
+///   メソッドの文脈を切り替えない）。古い `.arc` が実行時の表の欄 22（と field 129）から読み、立っていれば直接呼び出しを
+///   `ar_enter_method_ctx` で包むので、印と欄は残す。
+/// 以前: 実行時の文脈（`Interpreter::class_context`）を読むアクセスの検査は public でないメンバーを見るときだけだったので、
+///   この印が立っていない間は文脈の切り替えを省いていた。
 /// ⚠ 立てるのは [`note_class_access`] の 1 か所（クラスの定義 `exec_class_def`）。一度立てたら戻さない。
 /// ⚠ 文脈を読む所はほかに、ネストした関数の `owner_class`・タスクのクラスの文脈・`Self`（`LoadSelfClass`）があるが、
 ///   どれもコンパイル済みコードの中には現れない（クロージャ・`async`・`Self` は適格でない）。VM の関数・メソッドの文脈は

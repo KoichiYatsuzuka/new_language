@@ -4,9 +4,11 @@
 #
 # ⚠ 以前は trait の `protected:` のフィールドを、実装したクラスの外から `b.balance` で読み書きでき（型検査の表がクラスの
 #   宣言だけを見ていた）、`setattr(b, "balance", ..)` も通った（実行時の代入が素の名前で引き、`Account::balance` の印を
-#   見なかった）。trait の既定のメソッドと、実装したクラスのメソッドの中からは今も読み書きできる。
+#   見なかった）。trait の既定のメソッドと、実装したクラスのメソッドの中からは今も `self.balance` で読み書きできる。
+# 名前が文字列の `getattr` / `setattr` は、クラスの中からでも public のメンバーだけを見る（object_memory_plan.md 3-26・D-26）。
 
 from ...lib.check import check_eq
+const MSG = "'balance' is protected in the Arrow class 'Bank'; getattr / hasattr / setattr see only public members"
 
 trait Account:
     protected:
@@ -20,24 +22,33 @@ class Bank(Account):
         self.balance += n
 
     fn reset(mut self) -> None:
-        setattr(self, "balance", 0.0)
+        self.balance = 0.0
 
     fn read_by_name(self) -> float:
-        return getattr(self, "balance")
+        return getattr(self, "balance", -1.0)
+
+    fn set_by_name(mut self) -> str:
+        try:
+            setattr(self, "balance", 7.0)
+            return "set"
+        except AttributeError as e:
+            return str(e)
 
 mut b = Bank(3.0)
 b.deposit(2.0)
 check_eq(b.peek(), 5.0, "trait method reads the protected field")
-check_eq(b.read_by_name(), 5.0, "getattr inside the class")
+check_eq(b.read_by_name(), -1.0, "getattr inside the class sees only public members")
+check_eq(b.set_by_name(), MSG, "setattr inside the class sees only public members")
+check_eq(b.peek(), 5.0, "the refused setattr inside changed nothing")
 b.reset()
-check_eq(b.peek(), 0.0, "setattr inside the class")
+check_eq(b.peek(), 0.0, "the class's own method writes the protected field")
 
 mut got = ""
 try:
     setattr(b, "balance", 9.0)
 except Exception as e:
     got = str(e)
-check_eq(got, "'balance' is protected and cannot be accessed outside 'Bank' or its subclasses", "setattr outside the class")
+check_eq(got, MSG, "setattr outside the class")
 check_eq(b.peek(), 0.0, "the refused setattr changed nothing")
 
 got = ""
@@ -45,4 +56,4 @@ try:
     print(getattr(b, "balance"))
 except Exception as e:
     got = str(e)
-check_eq(got, "'balance' is protected and cannot be accessed outside 'Bank' or its subclasses", "getattr outside the class")
+check_eq(got, MSG, "getattr outside the class")
