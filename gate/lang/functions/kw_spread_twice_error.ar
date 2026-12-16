@@ -4,11 +4,9 @@
 #
 # `*xs` は名前つき引数の後にも書けるが、要素は前から順に仮引数へ入るので、`a=1` の `a` にも当たる（Python の
 # `got multiple values for argument 'a'`）。以前は書いた位置で当て、誤りにならず a=1, b=2, c=3 になった。
-# ⚠ 最上位の文の実行時の誤りは位置を持たない（open_bugs.md の #61）ので、ファイルの期待で照らす。
-# expect-file: runtime TypeError "argument 'a' given twice"
 
 fn k(a: int, b: int, c: int = 9) -> str:
     return f"{a},{b},{c}"
 
 let xs = [2, 3]
-print(k(a=1, *xs))
+print(k(a=1, *xs))  # expect: runtime TypeError "argument 'a' given twice"

@@ -7,7 +7,6 @@
 # 対になる正例: py_int_arrow_objects.ar
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_instance_arg_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime TypeError "cannot call the `mut self` method 'shift' of the Arrow objec"
 
 import[py] py_int_arrow_objects as po
 
@@ -20,5 +19,5 @@ class Point:
 
 let p = Point(1, 2)
 print("read:", po.as_key(p))
-po.shift_it(p)
+po.shift_it(p)  # expect: runtime TypeError "cannot call the `mut self` method 'shift' of the Arrow objec"
 print("unreachable:", p.x)

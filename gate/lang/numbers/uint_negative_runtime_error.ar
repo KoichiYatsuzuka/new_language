@@ -5,9 +5,8 @@
 # 以前は `uint(-1)` が黙って `18446744073709551615` に折り返した。値が実行まで分からないときは実行時に止める。
 # ⚠ もとは open_bugs.md の #1 の `int` に収まらない `uint` を `int` として使う形を確かめていた（`uint(-1)` でその値を作っていた）。
 #   #62 の後は Arrow のコードからその値を作る道が無い（`uint` の算術は `int` の算術）。
-# expect-file: runtime OverflowError "can't convert negative int to uint (-1)"
 
 mut n = 3
 n = n - 4
-let big = uint(n)
+let big = uint(n)  # expect: runtime OverflowError "can't convert negative int to uint (-1)"
 print("unreachable:", big)

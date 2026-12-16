@@ -451,7 +451,9 @@ fn unwind_to_handler(
     };
     debug_assert!(stack_len <= buf.len(), "try の入口の深さ {stack_len} が今の積み場 {} より深い", buf.len());
     buf.truncate(stack_len);
-    let Some(exc_val) = interp.vm_begin_handling(e) else {
+    // 例外の物でない誤り（`IndexError: ..` の文字列）と枠を持たない例外は、失敗した文の位置の枠を持つ例外にする（合う `except` が
+    // 無くて抜けたときのトレースバック・open_bugs.md #61）。`raise` 文の例外は自分で位置を持つので足さない
+    let Some(exc_val) = interp.vm_begin_handling_at(e, stmt_site(chunk, ip)) else {
         handlers.drain(..).rev().for_each(|h| h.leave());
         return None;
     };
@@ -848,24 +850,28 @@ fn run_stepping_frames(
 #[cold]
 fn note_error_site(interp: &mut Interpreter, chunk: &Chunk, ip: usize, err: &str) {
     if err == crate::interpreter::RAISE_SENTINEL {
+        // 枠を持たない例外（`raise` 文でなく、送出の場が例外の物にしたもの・FFI の戻り値の照合など）は、ここで失敗した文の枠を
+        // 足す（open_bugs.md #61）。`raise` 文の例外は自分の枠を持つので触らない
+        if let Some(sp) = stmt_site(chunk, ip) {
+            interp.add_site_frame_if_bare(sp);
+        }
         return;
     }
+    interp.error_site = stmt_site(chunk, ip);
+}
+
+/// `ip` の命令を含む文の位置（`stmt_spans` を遡って文の先頭を探す）。無ければ `None`。
+#[cold]
+fn stmt_site(chunk: &Chunk, ip: usize) -> Option<crate::token::Span> {
     let mut i = ip.min(chunk.stmt_spans.len().saturating_sub(1));
     loop {
         match chunk.stmt_spans.get(i) {
-            Some(&v) if v < crate::vm::chunk::STMT_NO_SPAN => {
-                interp.error_site = chunk.spans.get(v as usize).cloned();
-                return;
-            }
-            Some(&crate::vm::chunk::STMT_NO_SPAN) | None => {
-                interp.error_site = None;
-                return;
-            }
+            Some(&v) if v < crate::vm::chunk::STMT_NO_SPAN => return chunk.spans.get(v as usize).cloned(),
+            Some(&crate::vm::chunk::STMT_NO_SPAN) | None => return None,
             _ => {}
         }
         if i == 0 {
-            interp.error_site = None;
-            return;
+            return None;
         }
         i -= 1;
     }

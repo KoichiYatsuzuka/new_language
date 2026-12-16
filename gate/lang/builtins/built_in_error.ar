@@ -14,12 +14,11 @@
 #   ので追跡をやめた。⇒ 読む例題は**自分で用意する**。
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/built_in_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime EOFError "EOF"
 let setup = open("_tmp_built_in_error_demo.txt", FileOpenMode.rewrite)
 setup.write_line("Hello, world!")
 close(setup)
 
 # ファイルを末尾 (StartPoint.end) で開いて read を呼ぶと EOFError が発生する
 let f = open("_tmp_built_in_error_demo.txt", FileOpenMode.read, StartPoint.end)
-let r = f.read()   # EOFError: EOF
+let r = f.read()   # EOFError: EOF  # expect: runtime EOFError "EOF"
 close(f)

@@ -76,15 +76,40 @@ impl Interpreter {
         self.key_error(&key)
     }
 
-    /// 最上位まで捕まえられなかった誤り `e` の報告: Arrow の関数（pandas_import_plan.md 2-5）が投げて Python の中を通って
-    /// 戻ってきた Arrow の例外なら、元の例外の報告（トレースバックの枠つき）。ほかの誤りは文言のまま。
-    /// ⚠ 関数の中で起きたときは `exec_fn_evaled` が `make_internal_raised_error` で元の例外に戻し、失敗した文の枠も足す。
-    ///   ここは最上位の文が Python を呼んだときだけ。
+    /// 失敗した文の位置の控え（`note_error_site`）を消す。最上位の文を走らせる前に呼ぶ（[`Self::uncaught_error`]）。
+    pub fn forget_error_site(&mut self) {
+        self.error_site = None;
+    }
+
+    /// 最上位まで捕まえられなかった誤り `e` の報告（[`Self::uncaught_error`] をトレースバックの文にしたもの・文言のままのものは文言）。
     pub fn uncaught_error_report(&mut self, e: String) -> String {
-        match super::py_interop::take_arrow_exception(&e) {
-            Some(raised) => Self::format_error_report(&raised),
-            None => e,
+        match self.uncaught_error(e) {
+            Ok(raised) => Self::format_error_report(&raised),
+            Err(e) => e,
         }
+    }
+
+    /// 最上位の文から捕まえられずに出た誤り `e`（例外の物でなく文字列のもの）を、報告する例外にする。
+    /// - Arrow の関数（pandas_import_plan.md 2-5）が投げて Python の中を通って戻ってきた Arrow の例外なら、元の例外（枠つき）。
+    /// - 組み込みの例外の文言（`ZeroDivisionError: ..`）で、失敗した文の位置（`note_error_site`）があれば、`<module>` の枠を 1 つ
+    ///   持つ例外（open_bugs.md #61）。以前は位置の無い文言だけで、トレースバックも `AR_DIAG_OUT` の `line` / `col` / `file`
+    ///   も無かった（関数の中で起きたときは `vm_call_failed` が同じように枠を足していた）。
+    /// - ほかは文言のまま（`Err`）。
+    /// ⚠ 最上位の文を走らせる前に [`Self::forget_error_site`] で控えを消しておくこと（前の文で捕まえた誤りの位置を拾わない）。
+    pub fn uncaught_error(&mut self, e: String) -> Result<RaisedError, String> {
+        if let Some(raised) = super::py_interop::take_arrow_exception(&e) {
+            return Ok(raised);
+        }
+        let Some(site) = self.error_site.take() else { return Err(e) };
+        let Some(mut raised) = self.make_internal_raised_error(&e) else { return Err(e) };
+        raised.frames.push(super::StackFrame {
+            file: site.file.clone(),
+            line: site.line,
+            col: site.col,
+            fn_name: "<module>".to_string(),
+            context: self.raise_site_texts(&site).1,
+        });
+        Ok(raised)
     }
 
     /// インタープリタ内部の `Err("ClassName: message")` 文字列を `RaisedError` に変換する。

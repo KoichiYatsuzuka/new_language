@@ -7,7 +7,6 @@
 # 対になる正例: async_thread_bound.ar
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/async/async_thread_bound_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime AsyncError "RuntimeError: this Signal belongs to the thread that created it and cannot"
 
 fn on_tick(mut v: int) -> None:
     print("tick", v)
@@ -19,5 +18,5 @@ mut mng = AsyncManager(num_thread=1, raise_immediately=True)
 mng <- async->int:
     ticks.emit(1)
     block_return 1
-mng.wait_for_finish()
+mng.wait_for_finish()  # expect: runtime AsyncError "RuntimeError: this Signal belongs to the thread that created it and cannot"
 print("unreachable")

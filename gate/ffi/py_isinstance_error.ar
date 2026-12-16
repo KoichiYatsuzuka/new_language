@@ -8,6 +8,5 @@
 # ⚠ 文言は CPython と同じ。組み込み関数（`len`）も型ではない。
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_isinstance_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime TypeError "isinstance() arg 2 must be a type, a tuple of types, or a un"
 
-print(isinstance(3, len))                 # ⛔ len は型ではない
+print(isinstance(3, len))                 # ⛔ len は型ではない  # expect: runtime TypeError "isinstance() arg 2 must be a type, a tuple of types, or a un"

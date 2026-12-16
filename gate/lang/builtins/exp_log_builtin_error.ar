@@ -6,7 +6,6 @@
 #   ValueError: math domain error
 #
 # ⚠ Rust の f64::ln は -inf / NaN を返すが、Arrow は CPython の math.log と同じく例外にする（黙って返さない）。
-# expect-file: runtime ValueError "math domain error"
 
 let x: int = 0
-print(log(x))                            # ⛔ 0 の対数
+print(log(x))                            # ⛔ 0 の対数  # expect: runtime ValueError "math domain error"

@@ -9,9 +9,8 @@
 # 対になる正例: cpp_struct_ptr.ar（vec_math の V3*）
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/cpp_struct_ptr_arg_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime TypeError "argument 1 must be an instance of the C struct the function"
 
 import[cpp-dll] test_modules.ffi_probe as fp
 
 print("Rec:", fp.fp_rec_score(Rec(1, 2.5)))   # インスタンスなら呼べる
-print("unreachable:", fp.fp_rec_score(5))     # TypeError: argument 1 must be an instance of the C struct ...
+print("unreachable:", fp.fp_rec_score(5))     # TypeError: argument 1 must be an instance of the C struct ...  # expect: runtime TypeError "argument 1 must be an instance of the C struct the function"

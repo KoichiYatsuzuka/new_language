@@ -104,17 +104,50 @@ impl Interpreter {
         }
     }
 
+    /// 失敗した文の位置 `sp` の枠（今の関数の名前・最上位なら `<module>`）。
+    fn site_frame(&self, sp: &crate::token::Span) -> crate::interpreter::StackFrame {
+        crate::interpreter::StackFrame {
+            file: sp.file.clone(),
+            line: sp.line,
+            col: sp.col,
+            fn_name: self.current_call_name().unwrap_or("<module>").to_string(),
+            context: self.raise_site_texts(sp).1,
+        }
+    }
+
+    /// 送出中の例外（`current_exception`）が枠を 1 つも持たなければ、失敗した文 `sp` の枠を足す（VM が段を抜けるとき・open_bugs.md #61）。
+    /// 送出の場が例外の物にして `RAISE_SENTINEL` で送った誤り（FFI の戻り値の照合・`mustbe` など）は枠を持たないので、以前は
+    /// トレースバックに位置が出なかった（文言の末尾の `at ..` だけ）。`raise` 文の例外は枠を持つので触らない。
+    pub(crate) fn add_site_frame_if_bare(&mut self, sp: crate::token::Span) {
+        if self.current_exception.as_ref().is_some_and(|r| r.frames.is_empty()) {
+            let frame = self.site_frame(&sp);
+            if let Some(r) = self.current_exception.as_mut() {
+                r.frames.push(frame);
+            }
+        }
+    }
+
     /// VM・コンパイル済みコード: 例外の処理に入る。`err` が RAISE_SENTINEL なら `current_exception`、それ以外は内部エラーを
     /// RaisedError へ変換したものを「今処理している例外」にして、その値を返す（外側で処理していた例外は積んでおき、
     /// `handling::end_handling` で戻す）。例外にできなければ `None`（＝伝播）。
     /// ⚠ 処理している例外の積みはスレッドの実行時の状態（`handling::begin_handling`・object_memory_plan.md 3-20 の ⅶ）。ここが
     ///   インタープリターに頼るのは、誤りを例外の物にするところだけ。
     pub(crate) fn vm_begin_handling(&mut self, err: &str) -> Option<Value> {
-        let raised = if err == RAISE_SENTINEL {
+        self.vm_begin_handling_at(err, None)
+    }
+
+    /// [`Self::vm_begin_handling`] に、失敗した文の位置 `site` を添えたもの（VM の `try`）。例外の物でない誤りを例外にするとき、
+    /// `site` の枠（今の関数の名前）を 1 つ足す。合う `except` が無くて抜けると、この枠がトレースバックのいちばん内側になる
+    /// （open_bugs.md #61。以前は枠が無く、最上位では位置が、関数の中では失敗した行が出なかった）。
+    pub(crate) fn vm_begin_handling_at(&mut self, err: &str, site: Option<crate::token::Span>) -> Option<Value> {
+        let mut raised = if err == RAISE_SENTINEL {
             self.current_exception.take()
         } else {
             self.make_internal_raised_error(err)
         }?;
+        if let Some(sp) = site.filter(|_| raised.frames.is_empty()) {
+            raised.frames.push(self.site_frame(&sp));
+        }
         let v = raised.exception.clone();
         crate::interpreter::handling::begin_handling(raised);
         Some(v)

@@ -4,7 +4,6 @@
 #
 # 分岐の中では `m` を付け替えられない（静的な誤り）が、`mut m` を捕まえた関数は付け替えられる。読みが `Ok` の中の値を
 # 取り出すとき、`Err` を黙って渡さずに誤りにする。
-# expect-file: runtime TypeError "the value checked by is_OK() is no longer an Ok: got an Err"
 
 mut m: Result[int, str] = Ok(3)
 
@@ -13,4 +12,4 @@ fn spoil() -> None:
 
 if m.is_OK():
     spoil()
-    print(m + 1)
+    print(m + 1)  # expect: runtime TypeError "the value checked by is_OK() is no longer an Ok: got an Err"

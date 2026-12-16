@@ -11,8 +11,7 @@
 # 期待されるエラー: AttributeError: 'Reading' object has no attribute 'w'（両モードで同じ）
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/native_field_read_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime AttributeError "'Reading' object has no attribute 'w'"
 
 import test_modules.native_field_read_module as m
 
-print("unreachable:", m.make_total(1.5, 2))
+print("unreachable:", m.make_total(1.5, 2))  # expect: runtime AttributeError "'Reading' object has no attribute 'w'"

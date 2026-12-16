@@ -572,6 +572,7 @@ fn run_program(
     // ⚠ 展開で消えたメタ関数を通常コードから呼んでいたら、`NameError` に理由を書き添える（タスク 3-8）。
     let explain = |msg: String| meta_expand::explain_removed_metafn(msg, &metafns);
     for stmt in &stmts {
+        interp.forget_error_site();
         match interp.exec(stmt) {
             // `raise` 文が実行された場合: フォーマット済みエラーレポートを返す
             Ok(ExecResult::Raise(raised)) => {
@@ -596,9 +597,18 @@ fn run_program(
                 return Err(explain(msg));
             }
             // その他の実行時エラー文字列をそのまま返す（Python の中を通って戻ってきた Arrow の例外は元の例外の報告・2-5）
+            // 失敗した文の位置があれば `<module>` の枠を持つ例外にする（open_bugs.md #61）
             Err(e) => {
-                let report = interp.uncaught_error_report(e);
-                diag_out::runtime_text(&report);
+                let report = match interp.uncaught_error(e) {
+                    Ok(raised) => {
+                        diag_out::runtime_raised(&raised);
+                        Interpreter::format_error_report(&raised)
+                    }
+                    Err(text) => {
+                        diag_out::runtime_text(&text);
+                        text
+                    }
+                };
                 return Err(explain(report));
             }
         }

@@ -8,7 +8,6 @@
 # ⚠ 文言は CPython と同じ。
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/builtin_values_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime TypeError "'int' object is not iterable"
 
 let n: int = 5
-print(list(n))                          # ⛔ int は回せない
+print(list(n))                          # ⛔ int は回せない  # expect: runtime TypeError "'int' object is not iterable"

@@ -5,11 +5,10 @@
 # 捕まえなければ CPython と同じく最後の行にその文言が出る。
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_truthiness_runtime_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime TypeError "__bool__ should return bool, returned int"
 
 import[py] py_int_truthiness as pt
 
 mut w = pt.WrongBool()
 print("before")
-if bool(w):
+if bool(w):  # expect: runtime TypeError "__bool__ should return bool, returned int"
     print("unreachable")

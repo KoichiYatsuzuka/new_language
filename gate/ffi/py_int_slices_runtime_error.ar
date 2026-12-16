@@ -6,9 +6,8 @@
 # ⚠ 以前はスライスを作るときに `slice begin must be int, Index, or None, got 'str'` だった。
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_slices_runtime_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime TypeError "slice indices must be integers or None or have an __index__"
 
 let xs = [1, 2, 3, 4]
 let bound: Any = "b"
 print("before")
-print(xs[bound:])
+print(xs[bound:])  # expect: runtime TypeError "slice indices must be integers or None or have an __index__"

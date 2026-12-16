@@ -8,7 +8,6 @@
 # 対になる正例: js_proc_values.ar（`try` で捕まえる形）
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/js_proc_instance_arg_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime TypeError "argument 1 of JS function 'js_probe.type_of' is (or contains"
 
 import[js-proc] js_probe as jp
 
@@ -16,4 +15,4 @@ class Point:
     mut x: int
 
 print("dict:", jp.type_of({"a": 1}))
-print("unreachable:", jp.type_of(Point(1)))
+print("unreachable:", jp.type_of(Point(1)))  # expect: runtime TypeError "argument 1 of JS function 'js_probe.type_of' is (or contains"

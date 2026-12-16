@@ -197,6 +197,7 @@ fn run_block(
     let last = stmts.len() - 1;
     let mut executed = stmts.len();
     for (i, stmt) in stmts.iter().enumerate() {
+        interp.forget_error_site();
         match interp.exec_repl_stmt(stmt, i == last) {
             Ok(Some(out)) => println!("{out}"),
             Ok(None) => {}

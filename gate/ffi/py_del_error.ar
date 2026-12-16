@@ -7,9 +7,8 @@
 # ほかの誤り（`py_del.ar` の `errors()` が捕まえて表示する）は CPython の `del` の誤りそのもの。
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_del_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime AttributeError "'Series' object has no attribute '_cacher'"
 
 import[py] test_modules.py_del as m
 
-print(m.read_deleted())
+print(m.read_deleted())  # expect: runtime AttributeError "'Series' object has no attribute '_cacher'"
 print("unreachable")

@@ -8,7 +8,6 @@
 # ⚠ 文言は CPython と同じ。
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/py_conversions_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime ValueError "chr() arg not in range(0x110000)"
 
 let n: int = 1114112
-print(chr(n))                            # ⛔ 0x110000 以上
+print(chr(n))                            # ⛔ 0x110000 以上  # expect: runtime ValueError "chr() arg not in range(0x110000)"

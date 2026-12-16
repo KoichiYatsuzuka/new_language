@@ -5,7 +5,6 @@
 # 期待: TypeError: '<' not supported between instances of 'Celsius' and 'str'
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/classes/reflected_operators_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime TypeError "'<' not supported between instances of 'Celsius' and 'str'"
 
 class Celsius:
     mut deg: float
@@ -17,4 +16,4 @@ class Celsius:
 
 let t = Celsius(30.5)
 print(t < 40.0)
-print(t < "hot")
+print(t < "hot")  # expect: runtime TypeError "'<' not supported between instances of 'Celsius' and 'str'"

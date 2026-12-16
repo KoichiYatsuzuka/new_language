@@ -6,10 +6,9 @@
 # 対になる正例: ffi_int_overflow.ar
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_overflow_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime OverflowError "python function `pp.big_declared` returned 11805916207174113"
 
 import[py] py_int_probe as pp
 
 print("before")
-let n: int = pp.big_declared()
+let n: int = pp.big_declared()  # expect: runtime OverflowError "python function `pp.big_declared` returned 11805916207174113"
 print("unreachable:", n)

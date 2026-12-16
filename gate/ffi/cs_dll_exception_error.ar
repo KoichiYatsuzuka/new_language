@@ -8,10 +8,9 @@
 # 対になる正例: cs_dll_generated.ar
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/cs_dll_exception_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime ForeignError "System.DivideByZeroException: Cannot divide by zero"
 
 import[cs-dll] cs_interop_test.ArrowBridge as bridge
 
 print(bridge.Calculator.Divide(10.0, 4.0))
-print(bridge.Calculator.Divide(1.0, 0.0))
+print(bridge.Calculator.Divide(1.0, 0.0))  # expect: runtime ForeignError "System.DivideByZeroException: Cannot divide by zero"
 print("unreachable")

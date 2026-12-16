@@ -7,6 +7,9 @@
 [33m<repl:8>:1:1[0m: [31mStaticTypeError[0m: variable '[1;35ma[0m' is already declared in an accessible scope
 abab
 [33m<repl:11>:1:7[0m: [31mStaticTypeError[0m: argument 0 of '[1;35mtwice[0m' expects '[1;35mstr[0m' but got '[1;35mint[0m'
+Traceback (most recent call last):
+  File "<repl:12>", line 1, col 1, in <module>
+    let c = 1 // 0
 ZeroDivisionError: integer division by zero
 [33m<repl:13>:1:1[0m: [31mStaticTypeError[0m: name '[1;35mc[0m' is not defined
 Traceback (most recent call last):

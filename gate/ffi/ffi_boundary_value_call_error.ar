@@ -19,8 +19,8 @@ import[py] ffi_probe.lying_py as L
 
 fn call_via_value() -> int:
     mut f = L.get_int       # 関数値に束縛
-    return f()              # 宣言は int だが実際は str を返す
+    return f()              # 宣言は int だが実際は str を返す  # expect: runtime FfiTypeError "python function `f` is declared to return `int` but returned"
 
 print("before")
-print(call_via_value())   # expect: runtime FfiTypeError "python function `f` is declared to return `int` but returned"
+print(call_via_value())
 print("unreachable")

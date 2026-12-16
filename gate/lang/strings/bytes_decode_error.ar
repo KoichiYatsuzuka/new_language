@@ -5,9 +5,8 @@
 # 対になる正例: bytes_basics.ar
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/typing/bytes_decode_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime UnicodeDecodeError "'utf-8' codec can't decode byte 0xff in position 2: invalid"
 
 let ok = "abc".encode().decode("utf-8")
 print("ok:", ok)
-let bad = bytes([97, 98, 255]).decode("utf-8")
+let bad = bytes([97, 98, 255]).decode("utf-8")  # expect: runtime UnicodeDecodeError "'utf-8' codec can't decode byte 0xff in position 2: invalid"
 print("unreachable:", bad)

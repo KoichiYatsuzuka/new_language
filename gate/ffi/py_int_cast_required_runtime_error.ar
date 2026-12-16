@@ -6,7 +6,6 @@
 # 対になる正例: `pair_ok` は `=> py_list[int]` で返すので通る。
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_cast_required_runtime_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime TypeError "cannot pass an Arrow list to Python as is"
 import[py] py_int_callbacks as pc
 
 fn pair_ok(let x: int) -> py_list[int]:
@@ -17,5 +16,5 @@ fn pair(let x: int) -> list[int]:
 
 mut good = pc.apply(pair_ok, 3)
 print("with a cast:", good)
-mut bad = pc.apply(pair, 3)
+mut bad = pc.apply(pair, 3)  # expect: runtime TypeError "cannot pass an Arrow list to Python as is"
 print("unreachable:", bad)

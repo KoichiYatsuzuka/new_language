@@ -5,10 +5,9 @@
 # 正しい形は py_int_implicit_bindings.ar（`for mut g in pb.stream():`）。
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_int_implicit_bindings_runtime_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime TypeError "loop variable 'f' receives a Python object (py_int_implicit_"
 
 import[py] py_int_implicit_bindings as pb
 
 print("before")
-for f in pb.stream():
+for f in pb.stream():  # expect: runtime TypeError "loop variable 'f' receives a Python object (py_int_implicit_"
     print("unreachable")

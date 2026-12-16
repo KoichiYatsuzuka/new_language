@@ -7,9 +7,8 @@
 #   TypeError: unsupported operand type(s) for +: 'int' and 'Declines'
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/py_reflected_ops_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime TypeError "unsupported operand type(s) for +: 'int' and 'Declines'"
 
 import[py] test_modules.py_reflected_ops as m
 
 mut d = m.declines()
-print(1 + d)
+print(1 + d)  # expect: runtime TypeError "unsupported operand type(s) for +: 'int' and 'Declines'"

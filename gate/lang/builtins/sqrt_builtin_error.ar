@@ -6,7 +6,6 @@
 #   ValueError: math domain error
 #
 # ⚠ Rust の f64::sqrt は NaN を返すが、Arrow は CPython の math.sqrt と同じく例外にする（黙って NaN にしない）。
-# expect-file: runtime ValueError "math domain error"
 
 let x: int = -4
-print(sqrt(x))                           # ⛔ 負の数
+print(sqrt(x))                           # ⛔ 負の数  # expect: runtime ValueError "math domain error"

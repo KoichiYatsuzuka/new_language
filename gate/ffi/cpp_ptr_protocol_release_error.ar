@@ -6,8 +6,7 @@
 # 対になる正例: cpp_ptr_protocol.ar
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/cpp_ptr_protocol_release_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime ValueError "an ArPtrProtocol (Ptr[uint8]) has no release function and is"
 
 import[cpp-dll] test_modules.ffi_probe as fp
 
-print("unreachable:", fp.fp_no_release())
+print("unreachable:", fp.fp_no_release())  # expect: runtime ValueError "an ArPtrProtocol (Ptr[uint8]) has no release function and is"

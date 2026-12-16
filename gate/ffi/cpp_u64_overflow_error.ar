@@ -9,10 +9,9 @@
 # 対になる正例: cpp_dll_int_widths.ar
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/cpp_u64_overflow_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime OverflowError "a C unsigned 64-bit value of 2^63 or more does not fit in in"
 
 import[cpp-dll] test_modules.ffi_probe as fp
 
 print("small:", fp.fp_u64_small())
-let big = fp.fp_u64_big()
+let big = fp.fp_u64_big()  # expect: runtime OverflowError "a C unsigned 64-bit value of 2^63 or more does not fit in in"
 print("unreachable:", big)

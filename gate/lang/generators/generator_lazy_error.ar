@@ -39,7 +39,6 @@
 #   `for v in it: for w in it: ...` は通る → [generator_reentrancy.ar](generator_reentrancy.ar) B。
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/generator_lazy_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime ValueError "generator is already executing"
 
 print("generator lazy error demo")
 
@@ -54,7 +53,7 @@ let it = self_consuming()
 holder.append(it)
 
 mut out = []
-for x in it:
+for x in it:  # expect: runtime ValueError "generator is already executing"
     out.append(x)
 print(out)
 

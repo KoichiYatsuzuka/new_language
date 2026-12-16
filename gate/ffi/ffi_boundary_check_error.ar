@@ -16,7 +16,6 @@
 #   L.get_list_of_int()   → declared `list[int]` but returned `list`（要素型の違反）
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/interop/ffi_boundary_check_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime FfiTypeError "python function `L.get_int` is declared to return `int` but"
 
 import[py] ffi_probe.lying_py as L
 
@@ -25,4 +24,4 @@ fn double_it(let x: int) -> str:
 
 print("before")
 
-print(double_it(L.get_int()))   # FfiTypeError: declared `int` but returned `str`
+print(double_it(L.get_int()))   # FfiTypeError: declared `int` but returned `str`  # expect: runtime FfiTypeError "python function `L.get_int` is declared to return `int` but"

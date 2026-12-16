@@ -27,7 +27,6 @@
 # ⚠ 対して `default_hash` は**打ち切ってよい**（衝突は正しさを壊さない）。この非対称は意図的。
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/collections/equality_depth_limit_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime RecursionError "maximum recursion depth exceeded while comparing values"
 
 print("=== 循環は作れない ===")
 # ⚠ `b` と同じ理由で**要素型を `Any` と明示する**（タスク 5.2c で `append` の引数も
@@ -67,7 +66,7 @@ while j < 300:
     y = [y]
     j += 1
 
-print(x == y)
+print(x == y)  # expect: runtime RecursionError "maximum recursion depth exceeded while comparing values"
 # RecursionError: maximum recursion depth exceeded while comparing values
 
 print("ここには到達しない")

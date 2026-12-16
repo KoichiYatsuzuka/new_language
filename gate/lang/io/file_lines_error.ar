@@ -4,7 +4,6 @@
 # 期待: ValueError: I/O operation on closed file.
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/file_lines_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime ValueError "I/O operation on closed file."
 
 let fname = "_tmp_file_lines_error.txt"
 let w = open(fname, "w")
@@ -13,5 +12,5 @@ w.close()
 
 let f = open(fname)
 f.close()
-for line in f:
+for line in f:  # expect: runtime ValueError "I/O operation on closed file."
     print(line)

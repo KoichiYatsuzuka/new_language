@@ -10,11 +10,10 @@
 #     実行時の TypeError を引き出す。
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/basics/parse_ar_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime TypeError "parse_ar() source must be str, not 'list'"
 
 print("before")
 
 let tree = parse_ar("let x = 1")
-let bad = parse_ar(tree)
+let bad = parse_ar(tree)  # expect: runtime TypeError "parse_ar() source must be str, not 'list'"
 
 print(bad)

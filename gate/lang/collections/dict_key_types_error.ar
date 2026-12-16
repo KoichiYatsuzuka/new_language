@@ -51,11 +51,10 @@
 #   「書けないのに読むと『入っていない』と言われる」形にすると誤診を招くため。
 # ⚠ gate/ への写し（gate_speed_plan.md 4-2）: もとは examples/collections/dict_key_types_error.ar。行末の期待（expect のコメント）は写したときの誤りから書き、
 #   例題のコメントと照らして見直した（gate/README.md 3 節）。
-# expect-file: runtime TypeError "None cannot be used as a dict key"
 
 print("dict key error demo")
 
 mut d = {}
-d[None] = "x"
+d[None] = "x"  # expect: runtime TypeError "None cannot be used as a dict key"
 
 print("ここには到達しない")
