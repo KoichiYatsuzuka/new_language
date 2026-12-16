@@ -1,7 +1,7 @@
 class Vec:
     mut x: float
     mut y: float
-    fn __init__(mut self, x: float, y: float) -> None:
+    fn __init__(mut self, mut x: float, mut y: float) -> None:
         ...
 
 
@@ -18,13 +18,13 @@ class Body:
         ...
     fn weight(mut self) -> float:
         ...
-    fn __init__(mut self, name: str, pos: Vec, mass: float, id: int, count: int, flag: bool, hist: list[float], later: Later) -> None:
+    fn __init__(mut self, mut name: str, mut pos: Vec, mut mass: float, id: int, mut count: int, mut flag: bool, mut hist: list[float], mut later: Later) -> None:
         ...
 
 
 class Later:
     mut v: float
-    fn __init__(mut self, v: float) -> None:
+    fn __init__(mut self, mut v: float) -> None:
         ...
 
 
@@ -32,7 +32,7 @@ class Outer:
     mut tag: str
     mut b: Body
     mut k: int
-    fn __init__(mut self, tag: str, b: Body, k: int) -> None:
+    fn __init__(mut self, mut tag: str, mut b: Body, mut k: int) -> None:
         ...
 
 
@@ -42,7 +42,7 @@ class Partial:
     mut n: int
     fn __init__(mut self, v: float) -> None:
         ...
-    fn __init__(mut self, label: str, a: float, n: int) -> None:
+    fn __init__(mut self, mut label: str, mut a: float, mut n: int) -> None:
         ...
 
 
@@ -51,7 +51,7 @@ class Unset:
     mut a: float
     fn __init__(mut self, v: float) -> None:
         ...
-    fn __init__(mut self, label: str, a: float) -> None:
+    fn __init__(mut self, mut label: str, mut a: float) -> None:
         ...
 
 

@@ -4,13 +4,13 @@ class V:
         ...
     fn __hash__(self) -> int:
         ...
-    fn __init__(mut self, x: float) -> None:
+    fn __init__(mut self, mut x: float) -> None:
         ...
 
 
 class K:
     mut n: int
-    fn __init__(mut self, n: int) -> None:
+    fn __init__(mut self, mut n: int) -> None:
         ...
 
 

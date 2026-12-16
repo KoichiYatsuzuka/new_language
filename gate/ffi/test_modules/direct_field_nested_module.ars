@@ -1,7 +1,7 @@
 class P:
     mut x: float
     mut n: int
-    fn __init__(mut self, x: float, n: int) -> None:
+    fn __init__(mut self, mut x: float, mut n: int) -> None:
         ...
 
 
@@ -11,14 +11,14 @@ class Holder:
     mut tag: str
     fn total(mut self) -> float:
         ...
-    fn __init__(mut self, p: P, q: P, tag: str) -> None:
+    fn __init__(mut self, mut p: P, mut q: P, mut tag: str) -> None:
         ...
 
 
 class Outer:
     mut h: Holder
     mut k: int
-    fn __init__(mut self, h: Holder, k: int) -> None:
+    fn __init__(mut self, mut h: Holder, mut k: int) -> None:
         ...
 
 
@@ -28,14 +28,14 @@ public:
 private:
     mut hidden: int
 public:
-    fn __init__(mut self, shown: int, hidden: int) -> None:
+    fn __init__(mut self, mut shown: int, mut hidden: int) -> None:
         ...
 
 
 class Vault:
     mut s: Secret
     mut tag: str
-    fn __init__(mut self, s: Secret, tag: str) -> None:
+    fn __init__(mut self, mut s: Secret, mut tag: str) -> None:
         ...
 
 
@@ -44,7 +44,7 @@ class Late:
     mut tag: str
     fn __init__(mut self, v: float) -> None:
         ...
-    fn __init__(mut self, p: P, tag: str) -> None:
+    fn __init__(mut self, mut p: P, mut tag: str) -> None:
         ...
 
 

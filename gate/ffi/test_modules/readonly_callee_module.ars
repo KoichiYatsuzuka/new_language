@@ -2,7 +2,7 @@ class V:
     mut x: int
     fn get(self) -> int:
         ...
-    fn __init__(mut self, x: int) -> None:
+    fn __init__(mut self, mut x: int) -> None:
         ...
 
 
@@ -18,7 +18,7 @@ class Body:
         ...
     fn record(mut self) -> None:
         ...
-    fn __init__(mut self, pos: V, trail: list[int], n: int) -> None:
+    fn __init__(mut self, mut pos: V, mut trail: list[int], mut n: int) -> None:
         ...
 
 

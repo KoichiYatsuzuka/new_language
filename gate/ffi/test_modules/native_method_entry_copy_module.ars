@@ -1,6 +1,6 @@
 class Inner:
     mut v: int
-    fn __init__(mut self, v: int) -> None:
+    fn __init__(mut self, mut v: int) -> None:
         ...
 
 
@@ -16,7 +16,7 @@ class Box:
         ...
     fn sub(self, a: int, b: int = ...) -> int:
         ...
-    fn __init__(mut self, inner: Inner) -> None:
+    fn __init__(mut self, mut inner: Inner) -> None:
         ...
 
 
@@ -24,6 +24,6 @@ class Probe:
     mut seen: int
     fn __init__(mut self, i: Inner, mut j: Inner) -> None:
         ...
-    fn __init__(mut self, seen: int) -> None:
+    fn __init__(mut self, mut seen: int) -> None:
         ...
 

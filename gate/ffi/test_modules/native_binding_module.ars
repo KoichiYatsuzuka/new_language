@@ -1,13 +1,13 @@
 class Inner:
     mut v: int
-    fn __init__(mut self, v: int) -> None:
+    fn __init__(mut self, mut v: int) -> None:
         ...
 
 
 class Outer:
     mut inner: Inner
     mut xs: list[int]
-    fn __init__(mut self, inner: Inner, xs: list[int]) -> None:
+    fn __init__(mut self, mut inner: Inner, mut xs: list[int]) -> None:
         ...
 
 

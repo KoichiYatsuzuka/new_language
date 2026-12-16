@@ -1,7 +1,7 @@
 class MyErr(Error):
     mut num: int
     mut why: str
-    fn __init__(mut self, message: str, num: int, why: str) -> None:
+    fn __init__(mut self, message: str, mut num: int, mut why: str) -> None:
         ...
 
 
@@ -11,7 +11,7 @@ class Point:
     mut name: str
     fn add(mut self, i: int) -> int:
         ...
-    fn __init__(mut self, x: int, y: float, name: str) -> None:
+    fn __init__(mut self, mut x: int, mut y: float, mut name: str) -> None:
         ...
 
 
@@ -23,7 +23,7 @@ public:
         ...
     fn take(self, i: int) -> int:
         ...
-    fn __init__(mut self, secret: list[int]) -> None:
+    fn __init__(mut self, mut secret: list[int]) -> None:
         ...
 
 

@@ -3,7 +3,7 @@ class Tag:
     mut n: int
     fn note(mut self, k: int) -> None:
         ...
-    fn __init__(mut self, label: str, n: int) -> None:
+    fn __init__(mut self, mut label: str, mut n: int) -> None:
         ...
 
 
@@ -41,7 +41,7 @@ fn named(n: int) -> list[str]:
 class Note:
     mut text: str
     mut tags: list[str]
-    fn __init__(mut self, text: str, tags: list[str]) -> None:
+    fn __init__(mut self, mut text: str, mut tags: list[str]) -> None:
         ...
 
 

@@ -5,7 +5,7 @@ class Machine:
     mut count: int
     fn step(mut self, k: int) -> None:
         ...
-    fn __init__(mut self, state: str, note: Union[str,None], any: Any, count: int) -> None:
+    fn __init__(mut self, mut state: str, mut note: Union[str,None], mut any: Any, mut count: int) -> None:
         ...
 
 

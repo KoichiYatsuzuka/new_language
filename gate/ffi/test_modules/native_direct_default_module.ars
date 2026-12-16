@@ -5,7 +5,7 @@ class Acc:
     mut base: int
     fn add(self, a: int, b: int = ...) -> int:
         ...
-    fn __init__(mut self, base: int) -> None:
+    fn __init__(mut self, mut base: int) -> None:
         ...
 
 

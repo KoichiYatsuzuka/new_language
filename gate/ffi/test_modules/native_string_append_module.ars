@@ -3,7 +3,7 @@ class Note:
     mut count: int
     fn add(mut self, piece: str) -> str:
         ...
-    fn __init__(mut self, text: str, count: int) -> None:
+    fn __init__(mut self, mut text: str, mut count: int) -> None:
         ...
 
 

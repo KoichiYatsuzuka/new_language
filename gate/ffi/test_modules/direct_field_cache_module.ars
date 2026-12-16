@@ -3,21 +3,21 @@ class P:
     mut n: int
     fn scale(mut self, k: float) -> None:
         ...
-    fn __init__(mut self, x: float, n: int) -> None:
+    fn __init__(mut self, mut x: float, mut n: int) -> None:
         ...
 
 
 class Q:
     mut x: float
     mut n: int
-    fn __init__(mut self, x: float, n: int) -> None:
+    fn __init__(mut self, mut x: float, mut n: int) -> None:
         ...
 
 
 class Holder:
     mut p: P
     mut q: P
-    fn __init__(mut self, p: P, q: P) -> None:
+    fn __init__(mut self, mut p: P, mut q: P) -> None:
         ...
 
 

@@ -3,7 +3,7 @@ class V:
     mut y: float
     fn add(mut self, o: V) -> None:
         ...
-    fn __init__(mut self, x: float, y: float) -> None:
+    fn __init__(mut self, mut x: float, mut y: float) -> None:
         ...
 
 
@@ -12,7 +12,7 @@ class H:
     mut w: V
     mut u: V
     mut name: str
-    fn __init__(mut self, v: V, w: V, u: V, name: str) -> None:
+    fn __init__(mut self, mut v: V, mut w: V, mut u: V, mut name: str) -> None:
         ...
 
 

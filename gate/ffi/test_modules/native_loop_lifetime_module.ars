@@ -1,6 +1,6 @@
 class Item:
     mut v: int
-    fn __init__(mut self, v: int) -> None:
+    fn __init__(mut self, mut v: int) -> None:
         ...
 
 
@@ -34,7 +34,7 @@ fn construct_many(n: int) -> int:
 class Pair:
     mut a: Item
     mut label: str
-    fn __init__(mut self, a: Item, label: str) -> None:
+    fn __init__(mut self, mut a: Item, mut label: str) -> None:
         ...
 
 

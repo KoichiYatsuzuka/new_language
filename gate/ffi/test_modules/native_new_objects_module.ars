@@ -9,14 +9,14 @@ class V:
         ...
     fn bump(mut self) -> float:
         ...
-    fn __init__(mut self, x: float, y: float) -> None:
+    fn __init__(mut self, mut x: float, mut y: float) -> None:
         ...
 
 
 class Tag:
     mut name: str
     mut n: int
-    fn __init__(mut self, name: str, n: int) -> None:
+    fn __init__(mut self, mut name: str, mut n: int) -> None:
         ...
 
 
@@ -29,7 +29,7 @@ class Body:
     mut hits: int
     mut live: bool
     let id: int
-    fn __init__(mut self, name: str, pos: V, tag: Tag, mass: float, trail: list[float], hits: int, live: bool, id: int) -> None:
+    fn __init__(mut self, mut name: str, mut pos: V, mut tag: Tag, mut mass: float, mut trail: list[float], mut hits: int, mut live: bool, id: int) -> None:
         ...
 
 
@@ -39,7 +39,7 @@ class Pair:
     mut xs: list[V]
     fn poke(mut self) -> float:
         ...
-    fn __init__(mut self, a: V, b: V, xs: list[V]) -> None:
+    fn __init__(mut self, mut a: V, mut b: V, mut xs: list[V]) -> None:
         ...
 
 
@@ -47,7 +47,7 @@ class Boxed:
     mut name: str
     mut any: Any
     mut opt: Option[int]
-    fn __init__(mut self, name: str, any: Any, opt: Option[int]) -> None:
+    fn __init__(mut self, mut name: str, mut any: Any, mut opt: Option[int]) -> None:
         ...
 
 
@@ -55,7 +55,7 @@ class Narrow:
     mut name: str
     mut small: int8
     mut f: float32
-    fn __init__(mut self, name: str, small: int8, f: float32) -> None:
+    fn __init__(mut self, mut name: str, mut small: int8, mut f: float32) -> None:
         ...
 
 
@@ -67,7 +67,7 @@ private:
 public:
     fn peek(self) -> float:
         ...
-    fn __init__(mut self, name: str, secret: float) -> None:
+    fn __init__(mut self, mut name: str, mut secret: float) -> None:
         ...
 
 

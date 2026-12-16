@@ -2,7 +2,7 @@ class Bag:
     mut n: int
     fn __len__(self) -> int:
         ...
-    fn __init__(mut self, n: int) -> None:
+    fn __init__(mut self, mut n: int) -> None:
         ...
 
 

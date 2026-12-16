@@ -5,14 +5,14 @@ class V:
         ...
     fn walk(self, n: int) -> float:
         ...
-    fn __init__(mut self, x: float, y: float) -> None:
+    fn __init__(mut self, mut x: float, mut y: float) -> None:
         ...
 
 
 class Body:
     mut n: int
     mut pos: V
-    fn __init__(mut self, n: int, pos: V) -> None:
+    fn __init__(mut self, mut n: int, mut pos: V) -> None:
         ...
 
 

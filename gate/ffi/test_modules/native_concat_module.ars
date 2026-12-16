@@ -5,7 +5,7 @@ class Tag:
         ...
     fn label(self) -> str:
         ...
-    fn __init__(mut self, name: str, count: int) -> None:
+    fn __init__(mut self, mut name: str, mut count: int) -> None:
         ...
 
 
@@ -13,7 +13,7 @@ class Log:
     mut lines: list[str]
     fn __add__(self, s: str) -> Log:
         ...
-    fn __init__(mut self, lines: list[str]) -> None:
+    fn __init__(mut self, mut lines: list[str]) -> None:
         ...
 
 

@@ -15,14 +15,14 @@ class V:
         ...
     fn checked(self, k: int) -> V:
         ...
-    fn __init__(mut self, x: float, y: float) -> None:
+    fn __init__(mut self, mut x: float, mut y: float) -> None:
         ...
 
 
 class Body:
     mut name: str
     mut pos: V
-    fn __init__(mut self, name: str, pos: V) -> None:
+    fn __init__(mut self, mut name: str, mut pos: V) -> None:
         ...
 
 

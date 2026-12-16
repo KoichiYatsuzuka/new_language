@@ -3,14 +3,14 @@ class P:
     mut n: int
     fn total(mut self) -> float:
         ...
-    fn __init__(mut self, x: float, n: int) -> None:
+    fn __init__(mut self, mut x: float, mut n: int) -> None:
         ...
 
 
 class Holder:
     mut p: P
     mut tag: str
-    fn __init__(mut self, p: P, tag: str) -> None:
+    fn __init__(mut self, mut p: P, mut tag: str) -> None:
         ...
 
 
@@ -24,7 +24,7 @@ class Widths:
     mut g: int64
     mut h: float32
     mut i: float
-    fn __init__(mut self, a: int8, b: uint8, c: int16, d: uint16, e: int32, f: uint32, g: int64, h: float32, i: float) -> None:
+    fn __init__(mut self, mut a: int8, mut b: uint8, mut c: int16, mut d: uint16, mut e: int32, mut f: uint32, mut g: int64, mut h: float32, mut i: float) -> None:
         ...
 
 
@@ -36,7 +36,7 @@ private:
 public:
     fn reveal(mut self) -> int:
         ...
-    fn __init__(mut self, shown: int, hidden: int) -> None:
+    fn __init__(mut self, mut shown: int, mut hidden: int) -> None:
         ...
 
 
@@ -45,7 +45,7 @@ class Early:
     mut y: float
     fn __init__(mut self, v: float) -> None:
         ...
-    fn __init__(mut self, x: float, y: float) -> None:
+    fn __init__(mut self, mut x: float, mut y: float) -> None:
         ...
 
 
@@ -54,7 +54,7 @@ class Broken:
     mut y: float
     fn __init__(mut self, v: float) -> None:
         ...
-    fn __init__(mut self, x: float, y: float) -> None:
+    fn __init__(mut self, mut x: float, mut y: float) -> None:
         ...
 
 

@@ -1,14 +1,14 @@
 class Box:
     mut names: list[str]
     mut n: int
-    fn __init__(mut self, names: list[str], n: int) -> None:
+    fn __init__(mut self, mut names: list[str], mut n: int) -> None:
         ...
 
 
 class Bad(Error):
     mut word: str
     mut at: int
-    fn __init__(mut self, message: str, word: str, at: int) -> None:
+    fn __init__(mut self, message: str, mut word: str, mut at: int) -> None:
         ...
 
 

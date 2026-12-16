@@ -14,7 +14,7 @@ class Acc:
     mut n: int
     fn record(mut self, v: float) -> None:
         ...
-    fn __init__(mut self, n: int) -> None:
+    fn __init__(mut self, mut n: int) -> None:
         ...
 
 

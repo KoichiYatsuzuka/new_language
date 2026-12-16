@@ -54,7 +54,7 @@ class Counter:
         ...
     fn both(mut self) -> list[int]:
         ...
-    fn __init__(mut self, n: int) -> None:
+    fn __init__(mut self, mut n: int) -> None:
         ...
 
 
@@ -67,7 +67,7 @@ class Sq(Shape):
     mut w: float
     fn area(self, k: float = ...) -> float:
         ...
-    fn __init__(mut self, w: float) -> None:
+    fn __init__(mut self, mut w: float) -> None:
         ...
 
 
@@ -75,7 +75,7 @@ class Ci(Shape):
     mut r: float
     fn area(self, k: float = ...) -> float:
         ...
-    fn __init__(mut self, r: float) -> None:
+    fn __init__(mut self, mut r: float) -> None:
         ...
 
 
@@ -133,7 +133,7 @@ fn safe_divide(f: function[let param1:int,let param2:int]->int, a: int, b: int) 
 class Cell:
     mut v: float
     mut k: int
-    fn __init__(mut self, v: float, k: int) -> None:
+    fn __init__(mut self, mut v: float, mut k: int) -> None:
         ...
 
 

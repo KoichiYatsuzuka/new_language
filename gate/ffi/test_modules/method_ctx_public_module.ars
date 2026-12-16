@@ -3,7 +3,7 @@ class Counter:
     mut tag: str
     fn bump(mut self, k: int) -> int:
         ...
-    fn __init__(mut self, n: int, tag: str) -> None:
+    fn __init__(mut self, mut n: int, mut tag: str) -> None:
         ...
 
 
@@ -12,7 +12,7 @@ class Pair:
     mut b: Counter
     fn step(mut self) -> int:
         ...
-    fn __init__(mut self, a: Counter, b: Counter) -> None:
+    fn __init__(mut self, mut a: Counter, mut b: Counter) -> None:
         ...
 
 

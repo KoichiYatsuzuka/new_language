@@ -1,13 +1,13 @@
 class MyErr(Error):
     mut num: int
     mut why: str
-    fn __init__(mut self, message: str, num: int, why: str) -> None:
+    fn __init__(mut self, message: str, mut num: int, mut why: str) -> None:
         ...
 
 
 class Plain(Error):
     mut n: int
-    fn __init__(mut self, message: str, n: int) -> None:
+    fn __init__(mut self, message: str, mut n: int) -> None:
         ...
 
 
@@ -16,7 +16,7 @@ class Holds:
     mut last: int
     fn check(mut self, i: int) -> int:
         ...
-    fn __init__(mut self, name: str, last: int) -> None:
+    fn __init__(mut self, mut name: str, mut last: int) -> None:
         ...
 
 

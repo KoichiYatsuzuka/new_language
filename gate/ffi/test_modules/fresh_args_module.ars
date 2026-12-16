@@ -1,20 +1,20 @@
 class P:
     mut x: int
-    fn __init__(mut self, x: int) -> None:
+    fn __init__(mut self, mut x: int) -> None:
         ...
 
 
 class Pair:
     mut a: P
     mut b: P
-    fn __init__(mut self, a: P, b: P) -> None:
+    fn __init__(mut self, mut a: P, mut b: P) -> None:
         ...
 
 
 class Holder:
     mut p: P
     mut ps: list[P]
-    fn __init__(mut self, p: P, ps: list[P]) -> None:
+    fn __init__(mut self, mut p: P, mut ps: list[P]) -> None:
         ...
 
 

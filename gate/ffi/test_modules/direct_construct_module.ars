@@ -2,7 +2,7 @@ class V3:
     mut x: float
     mut y: float
     mut z: float
-    fn __init__(mut self, x: float, y: float, z: float) -> None:
+    fn __init__(mut self, mut x: float, mut y: float, mut z: float) -> None:
         ...
 
 
@@ -12,7 +12,7 @@ class Mixed:
     mut k: int16
     mut u: uint8
     mut big: int64
-    fn __init__(mut self, id: int, w: float32, k: int16, u: uint8, big: int64) -> None:
+    fn __init__(mut self, id: int, mut w: float32, mut k: int16, mut u: uint8, mut big: int64) -> None:
         ...
 
 
@@ -20,7 +20,7 @@ class WithConst:
     mut x: float
     const K: int = ...
     static mut made: int = ...
-    fn __init__(mut self, x: float) -> None:
+    fn __init__(mut self, mut x: float) -> None:
         ...
 
 
@@ -34,7 +34,7 @@ class Line:
     mut a: V3
     mut b: V3
     mut tag: str
-    fn __init__(mut self, a: V3, b: V3, tag: str) -> None:
+    fn __init__(mut self, mut a: V3, mut b: V3, mut tag: str) -> None:
         ...
 
 

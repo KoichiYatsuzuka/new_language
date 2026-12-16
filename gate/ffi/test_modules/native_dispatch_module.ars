@@ -23,7 +23,7 @@ class Square(Shape):
         ...
     fn fail(self, bad: bool) -> float:
         ...
-    fn __init__(mut self, w: float) -> None:
+    fn __init__(mut self, mut w: float) -> None:
         ...
 
 
@@ -40,7 +40,7 @@ class Circle(Shape):
         ...
     fn fail(self, bad: bool) -> float:
         ...
-    fn __init__(mut self, r: float, hits: int) -> None:
+    fn __init__(mut self, mut r: float, mut hits: int) -> None:
         ...
 
 
@@ -56,7 +56,7 @@ class Tri(Shape):
         ...
     fn fail(self, bad: bool) -> float:
         ...
-    fn __init__(mut self, b: float) -> None:
+    fn __init__(mut self, mut b: float) -> None:
         ...
 
 
@@ -82,7 +82,7 @@ class Holder:
     mut shape: Shape
     fn area(self) -> float:
         ...
-    fn __init__(mut self, shape: Shape) -> None:
+    fn __init__(mut self, mut shape: Shape) -> None:
         ...
 
 
@@ -101,7 +101,7 @@ class Vec2:
         ...
     fn __lt__(self, o: Vec2) -> bool:
         ...
-    fn __init__(mut self, x: float, y: float) -> None:
+    fn __init__(mut self, mut x: float, mut y: float) -> None:
         ...
 
 
@@ -117,7 +117,7 @@ class Money:
         ...
     fn __floordiv__(self, k: int) -> int:
         ...
-    fn __init__(mut self, n: int) -> None:
+    fn __init__(mut self, mut n: int) -> None:
         ...
 
 
@@ -143,7 +143,7 @@ class Never:
         ...
     fn __lt__(self, o: Never) -> Any:
         ...
-    fn __init__(mut self, n: int) -> None:
+    fn __init__(mut self, mut n: int) -> None:
         ...
 
 
@@ -151,7 +151,7 @@ class Second:
     mut n: int
     fn __rsub__(self, o: Never) -> int:
         ...
-    fn __init__(mut self, n: int) -> None:
+    fn __init__(mut self, mut n: int) -> None:
         ...
 
 
@@ -215,7 +215,7 @@ fn local_name(Color: Other) -> bool:
 
 class Paint:
     mut RED: int
-    fn __init__(mut self, RED: int) -> None:
+    fn __init__(mut self, mut RED: int) -> None:
         ...
 
 
