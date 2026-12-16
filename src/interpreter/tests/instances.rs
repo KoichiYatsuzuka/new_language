@@ -503,8 +503,9 @@ class Empty:
 /// クラスの宣言から静的に求めた欄の並び（コンパイル済みコードが使う・object_memory_plan.md 3-1 の ⅰ）が、実行時のクラスの欄の
 /// 並びと一致する（`matches_direct_desc`。番地を返すコールバックが確かめるのと同じ照合）。フィールドの型の名前が Arrow のクラスかは、
 /// 定義の時点の束縛で決まる: 前に定義したクラスは番地の欄、後に定義するクラス・trait・組み込みのクラスは `Value` の欄。
-/// raw レイアウトのクラス・フィールドを持つ trait を実装するクラスは対象外（フィールドの無い trait だけなら数だけでも欄の並び・3-4 の ⅱ）、
-/// private のフィールドを持つクラスも直接の道の対象になる（3-25 の ⅰ）。
+/// raw レイアウトのクラスは対象外（フィールドの無い trait だけなら数だけでも欄の並び・3-4 の ⅱ）。private のフィールドを持つクラス
+/// （3-25 の ⅰ）と、フィールドを持つ trait・組み込みの `Error` を実装するクラス（trait のフィールドが基の順に
+/// 先頭・3-25 の ⅱ）も直接の道の対象になる。
 #[test]
 fn test_static_slot_layout_matches_runtime_class() {
     use crate::interpreter::value::{direct_slot_field_info, static_slot_layout, FieldTypeName};
@@ -553,6 +554,19 @@ class WithTraitNums(Named):
 class WithDefault:
     mut n: int = 3
     mut name: str
+trait HasTag:
+    mut tag: str
+    let born: float
+class TwoTraits(HasTag, HasId):
+    mut x: float
+    mut pos: Vec3
+class Boom(Error):
+    mut why: str
+    mut n: int
+class BoomId(Error, HasId, Named):
+    mut why: str
+class OnlyTraitFields(HasId):
+    pass
 ";
     let (stmts, mut interp) = prepare(src).expect("parse");
     for stmt in &stmts {
@@ -560,15 +574,14 @@ class WithDefault:
     }
     let mut defined: Vec<String> = Vec::new();
     let mut seen = Vec::new();
+    let trait_fields = crate::interpreter::value::static_trait_fields(&stmts);
     for st in &stmts {
         let Stmt::ClassDef { name, bases, body, .. } = st else { continue };
         let cls = match interp.get_val(name) {
             Some(Value::Class(c)) => c,
             other => panic!("expected class {name}, got {other:?}"),
         };
-        // フィールドを持たない trait だけを実装するクラスは、基底の無いクラスと同じ並び（3-4 の ⅱ・`field_less_traits`）
-        let field_less = bases.iter().all(|b| b == "Named");
-        let stat = static_slot_layout(bases, body, field_less, |n| {
+        let stat = static_slot_layout(bases, body, &trait_fields, |n| {
             if defined.iter().any(|d| d == n) { FieldTypeName::ArrowClass } else { FieldTypeName::Other }
         });
         defined.push(name.clone());
@@ -595,9 +608,13 @@ class WithDefault:
             ("OnlyValues", true, true),
             ("WithTrait", true, true),
             ("Hidden", true, true),
-            ("WithFieldTrait", false, false),
+            ("WithFieldTrait", true, true),
             ("WithTraitNums", true, true),
             ("WithDefault", true, true),
+            ("TwoTraits", true, true),
+            ("Boom", true, true),
+            ("BoomId", true, true),
+            ("OnlyTraitFields", true, true),
         ]
     );
 }

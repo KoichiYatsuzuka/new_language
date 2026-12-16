@@ -341,16 +341,16 @@ fn ann_ty(s: Option<&str>) -> Ty {
 /// フィールドの型の名前が Arrow の利用者のクラスかは、実行時の `classify_field`（定義の時点の束縛を引く）に合わせて、
 /// **そのクラスより前に**定義したこのモジュールのクラスかで決める（後のクラスはまだ束縛されていないので `Value` の欄）。
 /// import した名前は分からないので Arrow のクラスでないとみなす（外れても、実行時の照合がその表を通さないだけ）。
+/// 基はこのモジュールの trait と組み込みの `Error`（`static_trait_fields`・フィールドは先頭・object_memory_plan.md 3-25 の ⅱ）だけ。
 fn static_slot_classes(stmts: &[Stmt]) -> HashMap<String, crate::interpreter::value::StaticSlotClass> {
-    use crate::interpreter::value::{static_slot_layout, FieldTypeName};
+    use crate::interpreter::value::{static_slot_layout, static_trait_fields, FieldTypeName};
     let mut defined: HashSet<&str> = HashSet::new();
-    let field_less = field_less_traits(stmts);
+    let trait_fields = static_trait_fields(stmts);
     let mut out = HashMap::new();
     for s in stmts {
         let Stmt::ClassDef { name, bases, body, template_params, .. } = s else { continue };
         if template_params.is_empty() {
-            let bases_ok = bases.iter().all(|b| field_less.contains(b.as_str()));
-            let layout = static_slot_layout(bases, body, bases_ok, |n| {
+            let layout = static_slot_layout(bases, body, &trait_fields, |n| {
                 if defined.contains(n) { FieldTypeName::ArrowClass } else { FieldTypeName::Other }
             });
             if let Some(l) = layout {
@@ -362,8 +362,38 @@ fn static_slot_classes(stmts: &[Stmt]) -> HashMap<String, crate::interpreter::va
     out
 }
 
+/// クラス → フィールド → 数の型（`int` / `float`）の表（`GenCtx::class_fields`）: 宣言の順の `class_fields_ord` に、基の trait（このモジュールの
+/// trait と組み込みの `Error`・`value::static_trait_fields`）の数のフィールドを足す（object_memory_plan.md 3-25 の ⅱ・`obj.f` の型は型検査が
+/// 決めるので、修飾しない名前で引く）。自分の宣言が先（`_fast` の並びは `class_fields_ord` のまま・trait のフィールドは入れない）。
+///
+/// 例: `trait HasId: mut id: int` と `class T(HasId): mut w: float` → `{"T": {"w": Float, "id": Int}}`
+fn class_fields_with_traits(
+    stmts: &[Stmt],
+    class_fields_ord: &HashMap<String, Vec<(String, Ty)>>,
+) -> HashMap<String, HashMap<String, Ty>> {
+    let trait_fields = crate::interpreter::value::static_trait_fields(stmts);
+    let mut out: HashMap<String, HashMap<String, Ty>> = class_fields_ord
+        .iter()
+        .map(|(cls, fields)| (cls.clone(), fields.iter().cloned().collect()))
+        .collect();
+    for s in stmts {
+        let Stmt::ClassDef { name, bases, template_params, .. } = s else { continue };
+        if !template_params.is_empty() {
+            continue;
+        }
+        for (fname, _, type_ann) in bases.iter().filter_map(|b| trait_fields.get(b)).flatten() {
+            let ty = ann_ty(Some(type_ann.as_str()));
+            if ty != Ty::Handle {
+                out.entry(name.clone()).or_default().entry(fname.clone()).or_insert(ty);
+            }
+        }
+    }
+    out
+}
+
 /// このモジュールで宣言した、インスタンスのフィールドを持たない trait（object_memory_plan.md 3-4 の ⅱ）: 同じ名前の宣言がどれも型引数を
-/// 持たず、本体に `Field` が無いもの。これだけを実装するクラスの実行時の欄は自分のフィールドだけ（[`static_slot_classes`]）。
+/// 持たず、本体に `Field` が無いもの。例外のクラスの記述（`class_descs`・`value::static_exception_desc`）が基を確かめるのに使う（欄の並びは
+/// `value::static_trait_fields` で求める・3-25 の ⅱ）。
 ///
 /// 例: `trait Shape: fn area(let self) -> float: ...` の `Shape` は入り、`trait HasId: mut id: int` の `HasId` は入らない
 fn field_less_traits(stmts: &[Stmt]) -> HashSet<&str> {
@@ -2599,9 +2629,7 @@ fn generate_llvm_module_with(
             } else { None }
         })
         .collect();
-    let class_fields: HashMap<String, HashMap<String, Ty>> = class_fields_ord.iter()
-        .map(|(cls, fields)| (cls.clone(), fields.iter().cloned().collect()))
-        .collect();
+    let class_fields: HashMap<String, HashMap<String, Ty>> = class_fields_with_traits(stmts, &class_fields_ord);
     // All instance fields (including class-typed) for every non-template class.
     let all_class_fields: HashMap<String, Vec<(String, String)>> = stmts.iter()
         .filter_map(|s| {

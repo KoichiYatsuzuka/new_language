@@ -1,0 +1,71 @@
+trait HasId:
+    mut id: int
+
+
+trait HasTag:
+    mut tag: str
+    mut weight: float
+
+
+trait Shape:
+    fn area(self) -> float:
+        ...
+
+
+class Leaf:
+    mut v: int
+    fn __init__(mut self, mut v: int) -> None:
+        ...
+
+
+class Item(HasId, HasTag, Shape):
+    mut x: float
+    mut name: str
+    mut log: list[int]
+    mut leaf: Leaf
+    fn __init__(mut self, id: int, tag: str, x: float) -> None:
+        ...
+    fn step(mut self, k: int) -> int:
+        ...
+    fn area(self) -> float:
+        ...
+    fn label(self) -> str:
+        ...
+    fn __init__(mut self, mut id: int, mut tag: str, mut weight: float, mut x: float, mut name: str, mut log: list[int], mut leaf: Leaf) -> None:
+        ...
+
+
+class Boom(Error):
+    mut why: str
+    mut num: int
+    mut ratio: float
+    fn __init__(mut self, message: str, num: int) -> None:
+        ...
+    fn bump(mut self, k: int) -> int:
+        ...
+    fn __init__(mut self, message: str, mut why: str, mut num: int, mut ratio: float) -> None:
+        ...
+
+
+class TaggedBoom(Error, HasId):
+    mut extra: int
+    fn __init__(mut self, message: str, id: int) -> None:
+        ...
+    fn __init__(mut self, message: str, mut id: int, mut extra: int) -> None:
+        ...
+
+
+fn make(id: int, tag: str, x: float) -> Item:
+    ...
+
+fn loop_step(mut it: Item, n: int) -> list[int]:
+    ...
+
+fn loop_read(it: Item, n: int) -> float:
+    ...
+
+fn fail(k: int) -> int:
+    ...
+
+fn catch_loop(n: int) -> list[int]:
+    ...

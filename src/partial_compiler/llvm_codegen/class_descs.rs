@@ -9,8 +9,8 @@
 // 3-20 の ⅳ）。クラスの記述の先祖の並び（D-22）は、モジュールの trait をその記述の番地で、組み込み（`Error`・組み込みの例外・`object`・
 // 組み込みの protocol）を組み込みの記述の表の番号で指す（D-23・`value::ancestor_entry` と同じ形）。
 // 組み込みの `Error` を実装する例外のクラス（基は `Error` とフィールドの無いこのモジュールの trait だけ）にも記述を出す（3-20 の ⅵ・
-// `value::static_exception_desc`）。生成コードは例外のクラスのフィールドを番地で扱わない（`GenCtx::slot_classes` に入らない）ので、
-// 記述は `except E` を番地で照らすためだけ（`DllDesc::Class` の `constructible` が偽・`GenCtx::class_desc_global` は返さない）。
+// `value::static_exception_desc`）。例外のクラスのフィールドは番地で読み書きする（`GenCtx::slot_classes` に入る・3-25 の ⅱ）が、記述だけでは
+// 作らない（`DllDesc::Class` の `constructible` が偽・`GenCtx::class_desc_global` は返さない・`Error` のフィールドは送出のときに書く）。
 //
 // ⚠ 中身は `value::static_class_desc` と、実行時の `Interpreter::class_ancestors` と同じ規則で作る。実行時のクラスと 1 つでも違えば、その
 //   定義は DLL の記述を使わない（照らすのは `ClassDesc::agrees_with`）。
@@ -83,18 +83,17 @@ pub(super) fn module_class_descs(
         if !decorators.is_empty() {
             continue;
         }
-        let (d, constructible) = match crate::interpreter::value::static_class_desc(raw.get(name), slot.get(name), body) {
-            Some(d) => (d, true),
-            None => {
-                let name_of = |n: &str| {
-                    if earlier.contains(n) { FieldTypeName::ArrowClass } else { FieldTypeName::Other }
-                };
-                let field_less_base = |b: &str| field_less.contains(b);
-                match crate::interpreter::value::static_exception_desc(bases, body, field_less_base, name_of) {
-                    Some(d) => (d, false),
-                    None => continue,
-                }
-            }
+        // 例外のクラスを先に見る: 欄の並びのクラス（`slot`）にも入る（3-25 の ⅱ）が、記述だけでは作らない
+        let name_of = |n: &str| {
+            if earlier.contains(n) { FieldTypeName::ArrowClass } else { FieldTypeName::Other }
+        };
+        let field_less_base = |b: &str| field_less.contains(b);
+        let (d, constructible) = match crate::interpreter::value::static_exception_desc(bases, body, field_less_base, name_of) {
+            Some(d) => (d, false),
+            None => match crate::interpreter::value::static_class_desc(raw.get(name), slot.get(name), body) {
+                Some(d) if !bases.iter().any(|b| b == "Error") => (d, true),
+                _ => continue,
+            },
         };
         let Some(ancestors) = class_ancestors(bases, &local_traits, bound) else { continue };
         out.push((name.clone(), DllDesc::Class { desc: d, ancestors, constructible }));

@@ -227,6 +227,9 @@ impl TypeChecker {
                 .class_field_details(class)
                 .and_then(|m| m.get(attr))
                 .map(|(_, ty)| Self::subst_type_params(ty, map))
+                // 基の trait のフィールド（`obj.id`・`e.message`）も宣言の型（`declared_field_type` が trait の型引数も置き換える・
+                // object_memory_plan.md 3-25 の ⅱ）。以前は `Unresolved` で、生成コードが `self.tag + "t"` を文字列の連結と分からなかった
+                .or_else(|| self.declared_field_type_pub(class, attr).map(|ty| Self::subst_type_params(&ty, map)))
         });
         // protocol の型の値のフィールド（`h.n`・`h: HasN[int]`）は、型引数で読んだ要求の型（6-5）。
         let field = field.or_else(|| match self.resolve_protocols(&obj_ty) {

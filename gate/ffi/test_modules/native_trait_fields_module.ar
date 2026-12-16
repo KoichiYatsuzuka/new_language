@@ -1,0 +1,115 @@
+# native_trait_fields_module.ar — フィールドを持つ trait・組み込みの `Error` を実装するクラスも、生成コードが番地で直接読み書きする
+# （object_memory_plan.md 3-25 の ⅱ）。実行時の欄は trait のフィールドが基の順に先頭で、宣言だけで決まる。
+trait HasId:
+    mut id: int
+
+trait HasTag:
+    mut tag: str
+    mut weight: float
+
+trait Shape:
+    fn area(let self) -> float:
+        return 0.0
+
+class Leaf:
+    mut v: int
+
+# 2 つのフィールドを持つ trait とフィールドの無い trait・自分のフィールド（数・文字列・list・子のインスタンス）
+class Item(HasId, HasTag, Shape):
+    mut x: float
+    mut name: str
+    mut log: list[int]
+    mut leaf: Leaf
+
+    fn __init__(mut self, let id: int, let tag: str, let x: float) -> None:
+        self.id = id
+        self.tag = tag
+        self.weight = 0.5
+        self.x = x
+        self.name = "n"
+        self.log = [id]
+        self.leaf = Leaf(id * 2)
+
+    # trait のフィールドと自分のフィールドを読み書きする
+    fn step(mut self, let k: int) -> int:
+        self.id += k
+        self.weight = self.weight + 0.25
+        self.x = self.x * 2.0
+        self.tag = self.tag + "t"
+        self.log.append(self.id)
+        self.leaf.v = self.leaf.v + 1
+        return self.id
+
+    fn area(let self) -> float:
+        return self.x * self.weight
+
+    fn label(let self) -> str:
+        return self.tag + ":" + self.name + ":" + str(self.id) + ":" + str(len(self.log))
+
+# 例外のクラス: `Error` のフィールド（`message` など）の後に自分のフィールド
+class Boom(Error):
+    mut why: str
+    mut num: int
+    mut ratio: float
+
+    fn __init__(mut self, let message: str, let num: int) -> None:
+        self.message = message
+        self.why = "w" + str(num)
+        self.num = num
+        self.ratio = 0.5
+
+    fn bump(mut self, let k: int) -> int:
+        self.num += k
+        self.ratio = self.ratio * 2.0
+        return self.num
+
+# `Error` とフィールドを持つ trait を一緒に実装する
+class TaggedBoom(Error, HasId):
+    mut extra: int
+
+    fn __init__(mut self, let message: str, let id: int) -> None:
+        self.message = message
+        self.id = id
+        self.extra = id + 1
+
+fn make(let id: int, let tag: str, let x: float) -> Item:
+    return Item(id, tag, x)
+
+fn loop_step(mut it: Item, let n: int) -> list[int]:
+    mut s = 0
+    mut i = 0
+    while i < n:
+        s += it.step(i)
+        i += 1
+    return [s, it.id, len(it.log), it.leaf.v]
+
+fn loop_read(let it: Item, let n: int) -> float:
+    mut t = 0.0
+    mut i = 0
+    while i < n:
+        t += it.weight + float(it.id) + it.x
+        i += 1
+    return t
+
+fn fail(let k: int) -> int:
+    if k % 2 == 0:
+        raise Boom("boom", k)
+    raise TaggedBoom("tagged", k)
+
+# 捕まえた例外のフィールドを読み書きする
+fn catch_loop(let n: int) -> list[int]:
+    mut codes = 0
+    mut ids = 0
+    mut msgs = 0
+    mut i = 0
+    while i < n:
+        try:
+            fail(i)
+        except Boom as mut e:
+            codes += e.bump(1) + e.num + len(e.why)
+            msgs += len(e.message)
+        except TaggedBoom as e:
+            ids += e.id + e.extra
+            msgs += len(e.message)
+        i += 1
+    return [codes, ids, msgs]
