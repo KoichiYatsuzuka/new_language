@@ -1,0 +1,10 @@
+# main_fn_hides_builtin.ar が読むモジュール。組み込みの len / max / str を使う（メインの同名の fn は見えない）。
+
+fn size(let xs: list[str]) -> int:
+    return len(xs)
+
+fn biggest(let xs: list[str]) -> int:
+    return max(len(xs[0]), len(xs[1]))
+
+fn label(let n: int) -> str:
+    return str(n) + "!"

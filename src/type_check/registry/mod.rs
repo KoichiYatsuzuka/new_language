@@ -129,6 +129,12 @@ pub(super) struct TypeRegistry {
     module_scope_index: HashMap<String, usize>,
     /// 今の文脈。型検査がモジュールの本体を検査する間だけ切り替える（`enter_module_scope`）。
     current_scope: Cell<usize>,
+    /// メインのプログラムの最上位で宣言した `fn` / `gen` の名前（素の名前で `fn_sigs` に載る・open_bugs.md #10）。
+    ///
+    /// ⚠ モジュールの本体からは見えない（実行時もモジュールの大域は組み込みとそのモジュールの名前だけ）。
+    ///   以前は `fn_sigs` を名前だけで引いたので、メインで `fn len(xs: list[int])` を宣言すると、import した
+    ///   モジュールの `len(names)` までそのシグネチャで検査され、偽の誤りが出ていた（実測）。
+    main_fn_names: HashSet<String>,
 }
 
 /// 1 つの文脈（メイン・モジュール）の名前の表（フェーズ10 10-8）。
@@ -358,7 +364,12 @@ impl TypeRegistry {
     /// ⚠ 入れ子の関数は載らない（name_scope_plan.md の 1-7）。検査器からは `TypeChecker::visible_fn_sigs`
     ///   （そのスコープで見える入れ子の関数を先に引く）を使うこと。
     pub(super) fn fn_sigs(&self, name: &str) -> Option<&Vec<FnSig>> {
-        self.fn_sigs.get(&*self.resolve(name))
+        let resolved = self.resolve(name);
+        // モジュールの本体で、引き直せなかった素の名前がメインの関数を指すなら見せない（`main_fn_names` の doc）。
+        if self.current_scope.get() != 0 && resolved.as_ref() == name && self.main_fn_names.contains(name) {
+            return None;
+        }
+        self.fn_sigs.get(&*resolved)
     }
 
     /// 仮引数と結果の型からシグネチャを作る（ビルダーと同じ規則・入れ子の関数用・1-7）。

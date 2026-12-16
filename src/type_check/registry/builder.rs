@@ -297,6 +297,7 @@ impl TypeRegistryBuilder {
                 py_class_rep: HashMap::new(),
                 template_params: HashMap::new(),
                 name_scopes: vec![NameScope::default()],
+                main_fn_names: HashSet::new(),
                 module_scope_index: HashMap::new(),
                 current_scope: std::cell::Cell::new(0),
             },
@@ -394,6 +395,7 @@ impl TypeRegistryBuilder {
                         .map(|t| self.resolve_protocol_type(t));
                     let sig = self.sig_of(params, ret);
                     if self.fn_depth == 0 || !template_params.is_empty() {
+                        self.note_main_fn(name);
                         self.reg.fn_sigs.entry(name.clone()).or_default().push(sig);
                     }
                     // 実体化呼び出しの引数検査に要る（型変数名と並び）。
@@ -419,6 +421,7 @@ impl TypeRegistryBuilder {
                         .map(|t| InferredType::IteratorOf(Box::new(self.resolve_protocol_type(t))));
                     let sig = self.sig_of(params, ret);
                     if self.fn_depth == 0 || !template_params.is_empty() {
+                        self.note_main_fn(name);
                         self.reg.fn_sigs.entry(name.clone()).or_default().push(sig);
                     }
                     if !template_params.is_empty() {
@@ -771,6 +774,19 @@ impl TypeRegistryBuilder {
     /// **嘘のエラー**になる。
     fn has_open_arity(params: &[Param]) -> bool {
         params.iter().any(|p| p.variadic || Self::is_py_kwargs_param(p))
+    }
+
+    /// メインのプログラムの最上位の `fn` / `gen` なら名前を控える（`TypeRegistry::main_fn_names`・open_bugs.md #10）。
+    /// ⚠ モジュール（修飾名で載る）・外部言語のスタブ・入れ子のテンプレートの関数は控えない。
+    fn note_main_fn(&mut self, name: &str) {
+        if self.cur_scope == 0
+            && self.module_prefix.is_none()
+            && self.foreign_depth == 0
+            && self.fn_depth == 0
+            && !self.collecting_builtins
+        {
+            self.reg.main_fn_names.insert(name.to_string());
+        }
     }
 
     /// 最上位（と入れ子）の `fn` / `gen` の仮引数からシグネチャを作る。`ret` は**呼び出しの結果の型**

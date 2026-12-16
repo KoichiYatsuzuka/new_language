@@ -1,0 +1,24 @@
+# main_fn_hides_builtin.ar — メインで組み込みと同名の fn を宣言しても、import したモジュールの検査には効かない（open_bugs.md #10）
+#
+# モジュールの本体が見るのは組み込みとそのモジュールの名前だけ（実行時と同じ）。以前は関数のシグネチャの表を
+# 名前だけで引いたので、メインの `fn len(xs: list[int])` で counter.ar の `len(xs)`（xs: list[str]）まで検査され、
+# 偽の静的な誤り（argument 0 of 'len' expects 'list[int]'）が出ていた。
+from ..lib.check import check_eq
+
+import main_fn_mods.counter as c
+
+fn len(let xs: list[int]) -> int:
+    return 7
+
+fn max(let a: str, let b: str) -> str:
+    return a + b
+
+fn str(let x: float) -> int:
+    return 3
+
+check_eq(c.size(["a", "b"]), 2, "module len is the built-in")
+check_eq(c.biggest(["abc", "de"]), 3, "module max is the built-in")
+check_eq(c.label(5), "5!", "module str is the built-in")
+check_eq(len([1, 2]), 7, "main len is its own")
+check_eq(max("x", "y"), "xy", "main max is its own")
+check_eq(str(1.5), 3, "main str is its own")
