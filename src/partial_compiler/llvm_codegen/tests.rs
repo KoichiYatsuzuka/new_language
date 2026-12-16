@@ -4334,10 +4334,11 @@ fn fields(mut b: Bag, let n: int) -> int:
     assert_eq!(count("fields", super::CB_PUSH_TEXT), 0);
 }
 
-/// 別のクラスのメソッドを直接呼ぶ前に読む「private / protected のメンバーを持つクラスがあるか」の印は、実行時の表の欄 22 から読む
-/// （インタープリターの表の field 129 は古い `.arc` のために残してある・object_memory_plan.md 3-21 の ⅵ）。
+/// 別のクラスのメソッドを直接呼ぶとき、メソッドのクラスの文脈を切り替えない（`CB_ENTER_METHOD_CTX` / `CB_LEAVE_METHOD_CTX` を
+/// 呼ばず、その前に読んでいた「private / protected のメンバーを持つクラスがあるか」の印も読まない・object_memory_plan.md 3-26・D-26）。
+/// 印の欄（実行時の表の欄 22・3-21 の ⅵ）とインタープリターの表の欄は古い `.arc` のために残してある。
 #[test]
-fn the_restricted_members_flag_is_read_from_the_runtime_table() {
+fn direct_method_calls_do_not_switch_the_class_context() {
     let src = "\
 class Box:
     mut xs: list[int]
@@ -4353,12 +4354,17 @@ fn fill(mut b: Box) -> None:
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
     let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
-    // 番地は `ar_init_runtime` が実行時の表の欄 22 から写した大域から読む（3-22 の ⅱ・本体は表を引かない）
     assert!(super::CB_RESTRICTED_MEMBERS >= super::RT_BASE);
-    assert!(ir.contains("= load ptr, ptr @_rt_restricted, align 8"), "{ir}");
+    assert!(!ir.contains("= load ptr, ptr @_rt_restricted, align 8"), "{ir}");
+    // `b.add(1)` は `Box.add` の本体を直接呼ぶ（包まない）
+    let start = ir.find("define internal i64 @fill_pre(").expect("fill_pre is defined");
+    let fill: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
+    assert!(fill.iter().any(|l| l.contains("call i64 @Box__add_pre(")), "{ir}");
+    // 関数の本体の表引き（`%_r`）。`ar_init_runtime` が欄 22 を大域へ写す（`%rt`）のは古い形のまま残る
     let gep = "getelementptr inbounds %ArCallbacks, ptr %_r";
-    assert!(!ir.lines().any(|l| l.contains(gep) && l.ends_with("i32 129")), "{ir}");
-    assert!(!ir.lines().any(|l| l.contains(gep) && l.ends_with(&format!("i32 {}", super::CB_RESTRICTED_MEMBERS))), "{ir}");
+    for n in [super::CB_ENTER_METHOD_CTX, super::CB_LEAVE_METHOD_CTX, super::CB_RESTRICTED_MEMBERS, 129] {
+        assert!(!ir.lines().any(|l| l.contains(gep) && l.ends_with(&format!("i32 {n}"))), "callback {n}: {ir}");
+    }
 }
 
 /// `len(x)` は、`x` のクラスがコンパイルした `let self` の `__len__` を直接呼び、`CB_LEN` を呼ばない。`mut self` の `__len__` は

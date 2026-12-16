@@ -59,7 +59,8 @@ impl Interpreter {
 
     /// ネイティブのメソッド（DLL の `_tl`）を呼ぶ間の文脈: クラスを定義したモジュールの大域（1-7）と、
     /// 入口のクラスの文脈を受け手のクラスにする（1-9・インタープリタの `run_vm_method` と同じ・`enter_class`）。
-    /// private / protected の実行時検査（`check_access_level`・`getattr` などの名前が文字列の形だけ）は文脈を見る。
+    /// 文脈を読むのは `Self`・入れ子の関数とタスクが覚える文脈（`class_context`）。⚠ private / protected の実行時の検査は
+    ///   もう文脈を見ない（`getattr` などは public のメンバーだけを見る・object_memory_plan.md 3-26・D-26）。
     /// ⚠ 以前は設定しなかったので、コンパイル済みのメソッドが自分のクラスの private のフィールドを読み書きすると
     ///   `AccessError` になった（自動生成の `__init__` が private のフィールドを設定するだけでも）。
     /// 戻り値は [`Self::leave_native_method`] に渡す。

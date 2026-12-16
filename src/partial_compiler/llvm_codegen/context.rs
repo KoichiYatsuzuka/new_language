@@ -27,7 +27,6 @@ impl<'a> GenCtx<'a> {
             unmarked_push:   false,
             try_stack:       Vec::new(),
             loop_try_depth:  Vec::new(),
-            ctx_tokens:      Vec::new(),
             cur_blk:         "entry".to_string(),
             pf_used:         false,
             err_exits:       Vec::new(),
@@ -914,7 +913,7 @@ impl<'a> GenCtx<'a> {
             return;
         }
         self.escape_sites += 1;
-        // `try` の中なら、その `except` / `finally` へ（間の例外の処理を終え、`try` の中で開いた反復とメソッドの文脈を閉じてから・2-23）
+        // `try` の中なら、その `except` / `finally` へ（間の例外の処理を終え、`try` の中で開いた反復を閉じてから・2-23）
         for t in self.try_stack.clone().into_iter().rev() {
             match t.kind {
                 TryKind::Handling => {
@@ -924,7 +923,6 @@ impl<'a> GenCtx<'a> {
                     self.drop_iters_from(t.iters);
                     // `try` の中で宣言した持っている番地を手放す（3-9）
                     self.drop_owned_from(t.owned);
-                    self.leave_ctx_tokens(t.tokens);
                     self.br(&handler);
                     return;
                 }
@@ -936,13 +934,6 @@ impl<'a> GenCtx<'a> {
     /// `try` の本体の中か（誤りを積みうるものの後で確かめて飛ぶ）。
     pub(super) fn in_try_body(&self) -> bool {
         self.try_stack.iter().any(|t| matches!(t.kind, TryKind::Body { .. }))
-    }
-
-    /// `depth` 番目より内側のメソッドの文脈から出る（誤りで抜ける道。生成の続きのために `ctx_tokens` は変えない）。
-    fn leave_ctx_tokens(&mut self, depth: usize) {
-        for tok in self.ctx_tokens[depth.min(self.ctx_tokens.len())..].to_vec().into_iter().rev() {
-            self.call_cb(CB_LEAVE_METHOD_CTX, &[format!("i64 {tok}")]);
-        }
     }
 
     /// この関数が、呼ぶ側の知らないところで誤りを残して戻りうることを数える（`try` の中の誤りは捕まるので数えない・#28・2-23）。
@@ -972,10 +963,9 @@ impl<'a> GenCtx<'a> {
     }
 
     fn emit_fn_return_after_error(&mut self) {
-        // 開いている `for` の反復とメソッドの文脈を閉じる（呼ぶ側が例外を捕まえて続けうる）。反復は、いちばん外の反復ごとの共通の区画で
+        // 開いている `for` の反復を閉じる（呼ぶ側が例外を捕まえて続けうる）。反復は、いちばん外の反復ごとの共通の区画で
         // 捨てる（`err_exits`）。持っている番地は道ごとに手放す（宣言の位置で道ごとに違う・3-9）
         self.drop_owned_from(0);
-        self.leave_ctx_tokens(0);
         if let (Some(al), false) = (self.iter_scopes.first().cloned(), self.terminated) {
             let label = match self.err_exits.iter().find(|(a, _)| *a == al) {
                 Some((_, l)) => l.clone(),
@@ -2726,7 +2716,7 @@ impl<'a> GenCtx<'a> {
         let compact_none = field == CB_ARENA_COMPACT && args.first().is_some_and(|a| a == "i64 0");
         if ret_ty == "i64"
             && !compact_none
-            && !matches!(field, CB_TO_INT | CB_ARENA_SAVE | CB_GET_INT_FIELD_IC | CB_LEN | CB_ENTER_METHOD_CTX | CB_LIST_APPEND
+            && !matches!(field, CB_TO_INT | CB_ARENA_SAVE | CB_GET_INT_FIELD_IC | CB_LEN | CB_LIST_APPEND
                 | CB_FLAT_DATA_PTR | CB_FLAT_LEN | CB_EXPECT_NUM | CB_SUBSCRIPT_NUM | CB_ITER_BEGIN_NUM | CB_ITER_BEGIN_NUM_AT | CB_NUM_OF | CB_GET_GLOBAL_NUM
                 | CB_SUBSCRIPT_LIT_NUM | CB_INT_OF_TEXT)
         {

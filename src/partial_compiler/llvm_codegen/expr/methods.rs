@@ -113,10 +113,9 @@ impl<'a> GenCtx<'a> {
             param_blocks: std::iter::once(None).chain(arg_blocks).collect(),
             arg_blocks: arg_blks,
         });
-        let ctx = self.enter_callee_ctx(cls, &oh);
-        let out = self.call_impl(sym, &all_params, ret, save, pre);
-        self.leave_callee_ctx(ctx);
-        out
+        // ⚠ メソッドのクラスの文脈は切り替えない（object_memory_plan.md 3-26・D-26: 文脈を読む `getattr` などの実行時の検査は無くなった。
+        //   以前は `CB_ENTER_METHOD_CTX` / `CB_LEAVE_METHOD_CTX` で包んでいた）
+        self.call_impl(sym, &all_params, ret, save, pre)
     }
 
     /// 注釈で決めた受け手 `oh` のメソッド呼び出しのガード: 受け手が本当に `cls`（今のモジュールの大域のその名前のクラス）の

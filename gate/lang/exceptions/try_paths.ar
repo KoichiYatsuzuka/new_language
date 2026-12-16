@@ -1,7 +1,8 @@
 # try_paths.ar — try / except / finally のいろいろな道（speed_plan.md 2-23）。コンパイル済みコードは gate/ffi/native_try.ar が同じ値を確かめる。
 from ...lib.check import check_eq
 const EMPTY_MAX = "max() iterable argument is empty"
-const PEEK = "AccessError"
+# 名前で読む形は public のメンバーだけを見る（private は文脈によらず `AttributeError`・object_memory_plan.md 3-26・D-26）
+const PEEK = "AttributeError"
 
 class MyErr(Error):
     mut num: int

@@ -50,17 +50,14 @@ impl Interpreter {
         }
 
         // method IC 命中: 単一メソッドを直接ディスパッチする（gen / native / static / class メソッドは IC に載らない）。
-        // ⚠ IC にはアクセスレベルも焼いてある（フィールドの R3 と同じ）。`check_access_level` は名前が文字列の形（`getattr` など）の
-        //   間だけ見る（ほかは型検査が確かめた・call_speed_plan.md 5-5）。
+        // ⚠ IC にはアクセスレベルも焼いてあるが、実行時には見ない（型検査が確かめた・call_speed_plan.md 5-5。名前が文字列の形は
+        //   `getattr` などが先に止める・object_memory_plan.md 3-26・D-26）。
         // ⚠ `mut self` のメソッドは、受け手が不変（`let` の束縛・`freeze` の後）なら当たりにしない（下の遅い道が誤りを出す）。
         //   以前は `mut self` を IC に載せず、呼ぶたびにネイティブのメソッドの表・`gen` の表を引いていた（speed_plan.md 3-1）。
         if let Some(c) = cache {
             let class_key = inst_rc.borrow().class_desc().ic_key();
-            if let Some((_, level)) = c.get(class_key) {
+            if c.get(class_key).is_some() {
                 let class = inst_rc.borrow().class().clone();
-                if level != crate::ast::AttrCache::PUBLIC {
-                    self.check_access_level(&class, level, method_name)?;
-                }
                 if let Some(overloads) = class.methods.get(method_name) {
                     let callable = overloads.len() == 1
                         && (!overloads[0].params.first().is_some_and(|p| p.name == "self" && p.mutable)
@@ -79,11 +76,8 @@ impl Interpreter {
         let inst_immutable =
             inst_rc.borrow().flags() & crate::interpreter::value::INST_IMMUTABLE != 0;
 
-        // ⚠⚠ アクセス制御（フェーズ10 10-6）。以前はメソッド呼び出しだけ `private:` /
-        //   `protected:` を見ておらず、クラスの外から private メソッドを**呼べた**（実測）。
-        //   ⚠ 実行時に見るのは名前が文字列の形の間だけ（`check_access_level`・型検査が `PrivateAccessError` にする・5-5）。
-        //   属性として読む形（`a.audit`・`get_attr_val`）はもともと検査していた。
-        //   gen メソッド・ネイティブメソッドも同じく止めるので、振り分けより前に置く。
+        // IC に焼くアクセスレベル（フェーズ10 10-6）。⚠ 実行時には確かめない: クラスの外から private のメソッドを呼ぶ形は型検査の
+        //   誤り（`PrivateAccessError`・5-5）、名前が文字列の形は `getattr` などが先に止める（object_memory_plan.md 3-26・D-26）。
         //   ⚠ 非公開のメソッドを持たないクラス（大半）は表を引かない（呼び出しの度に通る道）。
         let level = if class.method_access.is_empty() {
             crate::ast::AttrCache::PUBLIC
@@ -93,10 +87,6 @@ impl Interpreter {
                 .get(method_name)
                 .map_or(crate::ast::AttrCache::PUBLIC, Self::access_level)
         };
-        if level != crate::ast::AttrCache::PUBLIC {
-            self.check_access_level(&class, level, method_name)?;
-        }
-
         if let Some(gen_fn) = class.gen_methods.get(method_name).cloned() {
             return self.exec_generator_evaled(gen_fn, evaled, Some(obj), recv_mut);
         }

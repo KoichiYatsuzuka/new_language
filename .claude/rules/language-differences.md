@@ -198,6 +198,10 @@
   (known_bugs.md #10 / #11 / #12). A Python class runs on CPython, so its hooks behave as in Python, also for reads and
   assignments from Arrow (they are CPython's `getattr` / `setattr`). Defining any of these hooks in an Arrow class is a
   `ParseError` — Arrow members are fixed by the class body.
+- **`getattr` / `hasattr` / `setattr` see only public members of Arrow instances and classes** (object_memory_plan.md D-26,
+  decided 2026-12-16): a `private` / `protected` name is `AttributeError` even from inside the class (`hasattr` is `False`,
+  `getattr(o, n, d)` gives `d`), as from Python. Written accesses (`self.x`) are checked statically; the runtime keeps no
+  class context for access checks.
 - **`obj.method` read as a value is a bound method** (the receiver is bound, as in Python; task 1-8).
   Binding never fails; calling a `mut self` method of an immutable receiver (`let` / frozen) is an
   error at the call, exactly as the direct call `obj.method(..)` would be (static via the function type's

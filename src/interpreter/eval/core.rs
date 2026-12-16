@@ -532,7 +532,6 @@ impl Interpreter {
                 let cls = inst.class().clone();
                 if let Some(overloads) = cls.methods.get(&key).cloned() {
                     drop(inst);
-                    self.check_member_access(&cls, attr, attr)?;
                     return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
                         Value::Instance(inst_rc.clone()),
                         crate::interpreter::value::BoundTarget::Methods(overloads),
@@ -540,7 +539,6 @@ impl Interpreter {
                 }
                 if let Some(gen_fn) = cls.gen_methods.get(&key).cloned() {
                     drop(inst);
-                    self.check_member_access(&cls, attr, attr)?;
                     return Ok(Value::Function(crate::interpreter::PtRef::new(crate::interpreter::FnValue::bind(
                         Value::Instance(inst_rc.clone()),
                         crate::interpreter::value::BoundTarget::Gen(gen_fn),
@@ -570,16 +568,9 @@ impl Interpreter {
         if let Value::Instance(inst_rc) = &obj_val {
             // 命中判定は `InstanceData::ic_slot`（VM・ネイティブと共有・2-1）。未初期化 slot 等は通常経路へ。
             let inst = inst_rc.borrow();
-            if let Some((v, access)) = inst
-                .ic_slot(cache.0.get(), || attr)
-                .and_then(|(idx, access)| Some((inst.field_value(idx)?, access)))
-            {
-                if access == crate::ast::AttrCache::PUBLIC {
-                    return Ok(v);
-                }
-                let cls = inst.class().clone();
-                drop(inst);
-                self.check_access_level(&cls, access, attr)?;
+            // ⚠ IC に焼いたアクセスレベルは見ない（private / protected は型検査が確かめた・名前が文字列の形は
+            //   `getattr` などが先に止める・object_memory_plan.md 3-26・D-26）
+            if let Some(v) = inst.ic_slot(cache.0.get(), || attr).and_then(|(idx, _)| inst.field_value(idx)) {
                 return Ok(v);
             }
         }
