@@ -9,6 +9,13 @@ use crate::lexer::Lexer;
 use crate::parser::Parser;
 use crate::type_check::AstAnnotations;
 
+/// テストのクラスを番地から読み書きしないクラス（記述の表を持たない・object_memory_plan.md 3-1 の ⅰ）にする詰め物:
+/// [`crate::interpreter::value::DIRECT_SLOT_FIELDS_MAX`] 個の `int` のフィールド（クラスの本体の `{PAD}` に入れる）。
+/// コールバックの道を確かめるテストが使う。⚠ 3-25 の ⅰ の前は private のフィールド 1 つでそうなった（今は private でも番地から読む）。
+fn unslotted_pad() -> String {
+    (0..crate::interpreter::value::DIRECT_SLOT_FIELDS_MAX).map(|i| format!("    mut pad{i}: int\n")).collect()
+}
+
 /// オーバーロード（明示の `__init__` と自動生成の `__init__`・同名のメソッド・同名の最上位関数）はコンパイルせず、
 /// ほかの関数は今までどおりコンパイルする（native_object_access_plan.md 1-8・§0.3 ⑨）。
 /// ⚠ 以前は同じ `define` が 2 つでき、clang が落ちてモジュール全体がネイティブにならなかった。
@@ -313,7 +320,7 @@ fn after(mut p: P, let xs: list[int]) -> P:
 }
 
 /// 入れ子の受け手 `h.v` の番地は（変数, 属性）ごとに 1 つの置き場に覚え、置き場が空のときだけ `CB_ATTR_BLOCK` を呼ぶ
-/// （copy_alloc_speed_plan.md 7-13）。親 `H` は private のフィールドを持つ（表を持たず、子を親のスロットから読む道
+/// （copy_alloc_speed_plan.md 7-13）。親 `H` はフィールドが多い（`unslotted_pad`・表を持たず、子を親のスロットから読む道
 /// （object_memory_plan.md 3-1 の ⅰ・`slot_classes_take_the_direct_paths`）に入らない）。親の変数へ書いたときと、番地を取るコールバックのほかの呼び出しの後で捨てる。
 /// ⚠ 以前は `h.v.x` を読むたびに `CB_ATTR_BLOCK` を呼んでいた（`Body.bounce` は 1 回の呼び出しで 6 回）。
 #[test]
@@ -328,9 +335,7 @@ class H:
     mut v: V
     mut w: V
     mut tag: str
-    private:
-    mut hidden: int
-
+{PAD}
 fn reads(let h: H) -> float:
     return h.v.x + h.v.y + h.v.x + h.w.x
 
@@ -339,7 +344,8 @@ fn rebinds(mut h: H, mut k: H) -> float:
     h = k
     return a + h.v.x
 ";
-    let tokens = Lexer::new(src, "").tokenize();
+    let src = src.replace("{PAD}", &unslotted_pad());
+    let tokens = Lexer::new(&src, "").tokenize();
     let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
     // 入れ子の受け手の直接の道は、`h.v.x` が `float` だという型検査の注釈を要る（`--compile` と同じ入口）
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
@@ -1316,10 +1322,10 @@ fn unknown(let x: Any, let y: int) -> int:
     assert!(uses(&body_of("unknown"), super::CB_BINOP), "{}", body_of("unknown"));
 }
 
-/// 番地から読み書きしないクラス（raw レイアウトでも、全フィールドが public のスロットの並びでもない・object_memory_plan.md 3-1 の ⅰ）
+/// 番地から読み書きしないクラス（raw レイアウトでも、欄の並びでもない・object_memory_plan.md 3-1 の ⅰ）
 /// の数値のフィールドの複合代入は、値の番地を返すコールバック（`CB_NUM_FIELD_PTR`）の 1 回で
 /// 読んで演算して書く（copy_alloc_speed_plan.md 7-16）。外れたときの道に今までの読み出しと書き込みを残す。受け手が名前で
-/// ないとき・raw レイアウトのクラス（番地から直接読み書きする道）には出さない。
+/// ないとき・raw レイアウトのクラス（番地から直接読み書きする道）には出さない。`C` はフィールドが多い（`unslotted_pad`）。
 /// ⚠ 以前は `self.hits += k` が `CB_GET_INT_FIELD_IC` と `CB_ASSIGN_INT_FIELD_IC` の 2 回だった。
 #[test]
 fn compound_assignments_of_numeric_fields_take_one_callback() {
@@ -1333,9 +1339,7 @@ class C:
         self.hits += k
         self.mass += 0.5
 
-    private:
-    mut hidden: int
-
+{PAD}
 class R:
     mut n: int
 
@@ -1348,7 +1352,8 @@ fn on_raw(mut r: R) -> None:
 fn on_element(mut cs: list[C]) -> None:
     cs[0].hits += 1
 ";
-    let tokens = Lexer::new(src, "").tokenize();
+    let src = src.replace("{PAD}", &unslotted_pad());
+    let tokens = Lexer::new(&src, "").tokenize();
     let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
@@ -1494,7 +1499,7 @@ fn call_labels(mut k: K) -> int:
 
 /// 同じ親の変数の入れ子の受け手を 2 つ以上取る箇所（番地で呼ぶ変種の受け手と引数・確かめてから書く代入）は、
 /// `CB_ATTR_BLOCKS` の 1 回で番地をまとめて取る（copy_alloc_speed_plan.md 7-18）。件ごとの表は DLL の定数。
-/// 同じ属性を 2 度使う・親が違うときはまとめない。親 `H` は private のフィールドを持つ（子を親のスロットから読む
+/// 同じ属性を 2 度使う・親が違うときはまとめない。親 `H` はフィールドが多い（`unslotted_pad`・子を親のスロットから読む
 /// クラスの子はまとめずに 1 つずつ読む・object_memory_plan.md 3-1 の ⅰ）。
 /// ⚠ 以前は `self.pos.add_scaled(self.vel, dt)` が `CB_ATTR_BLOCK` を 2 回呼んでいた（親を 2 回たどる）。
 #[test]
@@ -1513,9 +1518,7 @@ class H:
     mut w: V
     mut u: V
     mut name: str
-    private:
-    mut hidden: int
-
+{PAD}
 fn adds(mut h: H) -> None:
     h.v.add(h.w)
 
@@ -1528,7 +1531,8 @@ fn adds_other(mut a: H, mut b: H) -> None:
 fn sums(mut h: H) -> None:
     h.v.x = h.w.x + h.u.y
 ";
-    let tokens = Lexer::new(src, "").tokenize();
+    let src = src.replace("{PAD}", &unslotted_pad());
+    let tokens = Lexer::new(&src, "").tokenize();
     let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");
@@ -2144,7 +2148,7 @@ class B:
     mut n: int
     let k: int
     mut w: int32
-    private:
+{PAD}    private:
     mut p: float
     public:
     fn __init__(mut self, let x: float) -> None:
@@ -2191,7 +2195,8 @@ fn others(mut b: B, mut bs: list[B]) -> float:
     let q = b.w + b.k
     return bs[0].x + float(q)
 ";
-    let tokens = Lexer::new(src, "").tokenize();
+    let src = src.replace("{PAD}", &unslotted_pad());
+    let tokens = Lexer::new(&src, "").tokenize();
     let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
     let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
     assert!(errors.is_empty(), "{errors:?}");

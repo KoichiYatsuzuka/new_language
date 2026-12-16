@@ -1,0 +1,22 @@
+# native_private_fields.ar — private のフィールドを持つクラスも、生成コードが番地で直接読み書きする
+# （object_memory_plan.md 3-25 の ⅰ）
+import test_modules.native_private_fields_module as m
+from ..lib.check import check_eq
+
+mut v1 = m.make("a", 10)
+check_eq(m.loop_rotate(v1, 3), [55, 1], "private fields written through the block")
+check_eq(v1.label(), "a:nrrr:leaf", "private str and child fields read back")
+check_eq(v1.total(), 24.0, "a let self method reads the private fields")
+mut v2 = m.make("b", 0)
+check_eq(m.loop_rotate(v2, 1000), [168169000, 1], "many rounds")
+let v3 = m.make("c", 5)
+check_eq(m.loop_total(v3, 2000), 14000.0, "a let parameter read in a loop")
+mut v4 = m.make("d", 0)
+check_eq(m.catch_fail(v4, 4), [3, 14], "an exception after writing private fields")
+mut a5 = m.make("e", 1)
+mut b5 = m.make("f", 2)
+check_eq(m.loop_absorb(a5, b5, 3), 27, "another instance's private fields")
+# VM から呼ぶメソッドも同じ欄を読む
+mut v6 = m.make("g", 7)
+check_eq(v6.rotate(3), 14, "a method called from the VM")
+check_eq(v6.label(), "g:nr:leaf", "the VM reads the same fields")

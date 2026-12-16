@@ -1430,7 +1430,7 @@ impl<'a> GenCtx<'a> {
     }
 
     /// 数値のフィールド `class.attr` を型 `ty` として番地から直接読めるか（読めるなら slot・位置と幅・読む型と広げ方）。
-    /// 読めるのは: 到達するコードで、`class` がこのモジュールの raw レイアウトのクラスで全フィールドが public、フィールドの
+    /// 読めるのは: 到達するコードで、`class` がこのモジュールの raw レイアウトのクラスで、フィールドの
     /// 幅が `ty` に合う（整数の幅 → `Int`・`float32` / `float` → `Float`。合わなければ今までの道が変換する）。または、全フィールドが
     /// public のスロットの並びのクラスの `float` / `int` の欄（[`Self::slot_num_field`]・object_memory_plan.md 3-1 の ⅰ）。
     /// ⚠ コードを出す前の判定にも使う（[`Self::emit_direct_read`] はこれが `Some` なら必ず出す）。
@@ -1450,7 +1450,7 @@ impl<'a> GenCtx<'a> {
             let conv = if ty == Ty::Float { ("double", None) } else { ("i64", None) };
             return Some((idx, desc, conv));
         }
-        let rc = self.raw_classes.get(class).filter(|rc| rc.all_public)?;
+        let rc = self.raw_classes.get(class)?;
         let idx = rc.fields.iter().position(|(n, _)| n == attr)?;
         let desc = rc.layout.fields[idx];
         // (読む型, 広げ方)。`None` はそのまま
@@ -1470,12 +1470,12 @@ impl<'a> GenCtx<'a> {
     }
 
     /// `class.attr` が、番地から直接書けるフィールドか（値の型を見る前の判定）: raw レイアウトのクラスか、スロットの並びの
-    /// クラスの `float` / `int` の欄（3-1 の ⅰ）で、全フィールドが public、フィールドが `mut`。
+    /// クラスの `float` / `int` の欄（3-1 の ⅰ）で、フィールドが `mut`。
     pub(super) fn direct_write_field(&self, class: &str, attr: &str) -> bool {
         if self.terminated {
             return false;
         }
-        if let Some(sc) = self.slot_classes.get(class).filter(|sc| sc.all_public) {
+        if let Some(sc) = self.slot_classes.get(class) {
             return sc.fields.iter().zip(&sc.slots).any(|((n, m), d)| {
                 use crate::interpreter::value::SlotKind;
                 n == attr && *m && matches!(d.kind, SlotKind::F64 | SlotKind::I64)
@@ -1483,7 +1483,7 @@ impl<'a> GenCtx<'a> {
         }
         self.raw_classes
             .get(class)
-            .filter(|rc| rc.all_public)
+            
             .is_some_and(|rc| rc.fields.iter().any(|(n, m)| n == attr && *m))
     }
 
@@ -1491,7 +1491,7 @@ impl<'a> GenCtx<'a> {
     /// できるか（できるなら slot・位置と幅〔`RawFieldDesc` の形・欄は 8 バイト〕・`mut` か）。数の欄は `float` が `f64`・`int` が `i64`。
     pub(super) fn slot_num_field(&self, class: &str, attr: &str, ty: Ty) -> Option<(usize, crate::interpreter::value::RawFieldDesc, bool)> {
         use crate::interpreter::value::{RawFieldDesc, RawWidth, SlotKind};
-        let sc = self.slot_classes.get(class).filter(|sc| sc.all_public)?;
+        let sc = self.slot_classes.get(class)?;
         let idx = sc.fields.iter().position(|(n, _)| n == attr)?;
         let d = sc.slots[idx];
         let width = match (d.kind, ty) {
@@ -1505,24 +1505,24 @@ impl<'a> GenCtx<'a> {
     /// `class` が欄を持つクラスとして番地から読み書きするクラスか（[`Self::slot_classes`]）。書き込みの前に初期化の印も見る
     /// （欄の可変の印は接頭部の前にあり生成コードは書かないので、初期化していない欄へは書かない・3-1 の ⅰ）。
     pub(super) fn is_slot_class(&self, class: &str) -> bool {
-        self.slot_classes.get(class).is_some_and(|sc| sc.all_public)
+        self.slot_classes.get(class).is_some()
     }
 
     /// 欄を持つクラス `pclass` の、子のインスタンスの欄 `attr`（宣言の型が `class`）の (slot, 塊の先頭からの位置)。番地から子の塊を読む
     /// （3-1 の ⅰ）。
     pub(super) fn inst_slot_of(&self, pclass: &str, attr: &str, class: &str) -> Option<(usize, usize)> {
         use crate::interpreter::value::{block, SlotKind};
-        let sc = self.slot_classes.get(pclass).filter(|sc| sc.all_public)?;
+        let sc = self.slot_classes.get(pclass)?;
         let idx = sc.fields.iter().position(|(n, _)| n == attr)?;
         let d = sc.slots[idx];
         (d.kind == SlotKind::Inst && self.has_direct_table(class)).then(|| (idx, block::field_offset(d.word as usize * 8)))
     }
 
-    /// 欄を持つクラス `class`（全フィールドが public）の、種類が `kind`（`list` / `dict` / `str` の欄）のフィールド `attr` の
+    /// 欄を持つクラス `class` の、種類が `kind`（`list` / `dict` / `str` の欄）のフィールド `attr` の
     /// (slot, 塊の先頭からの位置)。生成コードが欄の番地をコールバックへ渡す（object_memory_plan.md 3-1 の ⅴ の ①・[`Self::emit_ref_slot_addr`]）。
     pub(super) fn ref_slot_field(&self, class: &str, attr: &str, kind: crate::interpreter::value::SlotKind) -> Option<(usize, usize)> {
         use crate::interpreter::value::block;
-        let sc = self.slot_classes.get(class).filter(|sc| sc.all_public)?;
+        let sc = self.slot_classes.get(class)?;
         let idx = sc.fields.iter().position(|(n, _)| n == attr)?;
         let d = sc.slots[idx];
         (d.kind == kind).then(|| (idx, block::field_offset(d.word as usize * 8)))
@@ -1586,12 +1586,12 @@ impl<'a> GenCtx<'a> {
         (a, hh)
     }
 
-    /// `class` のインスタンスの塊を `CB_INST_BLOCK` で取って読めるか（raw レイアウトのクラスか欄を持つクラスで、全フィールドが public）。
+    /// `class` のインスタンスの塊を `CB_INST_BLOCK` で取って読めるか（raw レイアウトのクラスか欄を持つクラス）。
     pub(super) fn block_readable_class(&self, class: &str) -> bool {
-        self.raw_classes.get(class).is_some_and(|rc| rc.all_public) || self.is_slot_class(class)
+        self.raw_classes.get(class).is_some() || self.is_slot_class(class)
     }
 
-    /// `class` の表（[`Self::direct_class_desc`]）を出せるか（raw レイアウトのクラスか、欄を持つクラスで全フィールドが public）。
+    /// `class` の表（[`Self::direct_class_desc`]）を出せるか（raw レイアウトのクラスか、欄を持つクラス）。
     pub(super) fn has_direct_table(&self, class: &str) -> bool {
         self.raw_classes.contains_key(class) || self.is_slot_class(class)
     }
@@ -1607,7 +1607,7 @@ impl<'a> GenCtx<'a> {
     ) -> Option<(usize, crate::interpreter::value::RawFieldDesc, (&'static str, Option<&'static str>))> {
         use crate::interpreter::value::RawWidth;
         if !self.direct_write_field(class, attr) {
-            return None; // `let` のフィールド・private のフィールドを持つクラスなど
+            return None; // `let` のフィールド・表を持たないクラスなど
         }
         if self.is_slot_class(class) {
             // 欄は宣言の型の幅（`f64` / `i64`）。`int` は `float` の欄へ昇格する（`write_slot` と同じ）
@@ -1637,7 +1637,7 @@ impl<'a> GenCtx<'a> {
 
     /// ハンドル `h` の先頭の塊の番地を 1 回だけ取るコードを出す（変数ごとの置き場は使わない）。同じ受け手のフィールドを
     /// 続けて読む所（関数の入口の先読み・8-9）が、返った番地を [`BlockSrc::Block`] で使い回す。`class` が直接読める
-    /// クラス（このモジュールの raw レイアウトのクラスで全フィールドが public）でなければ何も出さずに `None`。
+    /// クラス（このモジュールの raw レイアウトのクラス）でなければ何も出さずに `None`。
     /// ⚠ 番地を使い回してよいのは、その間 `h` の欄が同じインスタンスを持っているときだけ（仮引数のハンドルは呼ぶ側の欄で、
     ///   関数の入口では動かない）。
     pub(super) fn emit_inst_block_once(&mut self, class: &str, h: &str) -> Option<String> {
@@ -2474,7 +2474,7 @@ impl<'a> GenCtx<'a> {
     /// 2. 先頭の語の不変の印を見る。立っていれば今までのコールバック（エラーの文面を保つ）
     /// 3. 値を幅に合わせて（切り詰め・変換）書き、初期化の印を立てる
     /// ⚠ 書き込みの IC が当たったときに省いている検査（定数のクラス変数・`static mut`・setter・アクセスの検査）は、
-    ///   クラスが表のとおり（全フィールドが public のふつうのフィールド）と確かめてあるので要らない。
+    ///   クラスが表のとおり（ふつうのフィールド）と確かめてあるので要らない。
     pub(super) fn emit_direct_write(&mut self, class: &str, src: BlockSrc<'_>, attr: &str, v: &str, vt: Ty) -> bool {
         use crate::interpreter::value::block;
         let Some((idx, desc, (ity, conv))) = self.direct_write_plan(class, attr, vt) else { return false };
@@ -2534,7 +2534,7 @@ impl<'a> GenCtx<'a> {
         true
     }
 
-    /// 欄を持つクラス `class`（全フィールドが public）の札つきの欄（`Any`・Union などのフィールド・D-13）`attr` へ、型 `vt` の値 `v` を
+    /// 欄を持つクラス `class` の札つきの欄（`Any`・Union などのフィールド・D-13）`attr` へ、型 `vt` の値 `v` を
     /// 番地で書けるか（書けるなら (slot, 塊の先頭からの位置)）。フィールドが `mut` で、値が数・真偽値・`None`（ハンドルの定数 `0`）で、
     /// 宣言の型がその値を受けるとき（`Any`・その型を含む Union）だけ。格納の規則（`InstanceData::store_field`）は札つきの欄の値を
     /// 変えずに置く（`int` は `float` にしない）ので、生成コードも値の札のまま置く（object_memory_plan.md 3-21 の ⅷ）。
@@ -2585,13 +2585,13 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// 欄を持つクラス `class`（全フィールドが public）の `mut` の札つきの欄 `attr` の宣言の型が、型 `want` の値を変えずに受けるなら
+    /// 欄を持つクラス `class` の `mut` の札つきの欄 `attr` の宣言の型が、型 `want` の値を変えずに受けるなら
     /// (slot, 塊の先頭からの位置)。受けるのは `Any` と、`want` そのものを含む Union だけ（親のクラス・トレイトを含む Union は外す）。
     ///
     /// 例: `mut next: Union[Node, None]` は `NamedInstance("Node")` と `None` を受ける・`mut a: Any` はどれも受ける
     pub(super) fn tagged_slot_accepting(&self, class: &str, attr: &str, want: &crate::type_check::InferredType) -> Option<(usize, usize)> {
         use crate::interpreter::value::block;
-        let sc = self.slot_classes.get(class).filter(|sc| sc.all_public)?;
+        let sc = self.slot_classes.get(class)?;
         let idx = sc.fields.iter().position(|(n, _)| n == attr)?;
         if !sc.fields[idx].1 {
             return None;

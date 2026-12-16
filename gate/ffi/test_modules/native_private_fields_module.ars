@@ -1,0 +1,47 @@
+class Leaf:
+    mut v: int
+    mut name: str
+    fn __init__(mut self, mut v: int, mut name: str) -> None:
+        ...
+
+
+class Vault:
+public:
+    mut owner: str
+    mut level: int
+private:
+    mut secret: int
+    mut ratio: float
+    mut log: list[int]
+    mut note: str
+    mut leaf: Leaf
+    mut opened: int
+public:
+    fn rotate(mut self, k: int) -> int:
+        ...
+    fn total(self) -> float:
+        ...
+    fn label(self) -> str:
+        ...
+    fn rotate_fail(mut self, k: int) -> int:
+        ...
+    fn absorb(mut self, mut other: Vault) -> int:
+        ...
+    fn __init__(mut self, mut owner: str, mut level: int, mut secret: int, mut ratio: float, mut log: list[int], mut note: str, mut leaf: Leaf, mut opened: int) -> None:
+        ...
+
+
+fn make(owner: str, secret: int) -> Vault:
+    ...
+
+fn loop_rotate(mut v: Vault, n: int) -> list[int]:
+    ...
+
+fn loop_total(v: Vault, n: int) -> float:
+    ...
+
+fn catch_fail(mut v: Vault, n: int) -> list[int]:
+    ...
+
+fn loop_absorb(mut a: Vault, mut b: Vault, n: int) -> int:
+    ...

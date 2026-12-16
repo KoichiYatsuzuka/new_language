@@ -184,3 +184,4 @@ native gate/ffi/test_modules/native_store_copy_of_let_module.ar
 native gate/ffi/test_modules/native_reassign_copies_module.ar
 native gate/ffi/test_modules/native_task_names_module.ar
 native gate/lang/classes/type_docstring_module.ar
+native gate/ffi/test_modules/native_private_fields_module.ar

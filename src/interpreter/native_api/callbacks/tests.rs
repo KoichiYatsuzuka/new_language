@@ -1243,21 +1243,23 @@ fn inst_block_returns_the_block_only_for_the_described_class() {
     // 2 回目は同じ番地（セルが当たる）
     assert_eq!(ar_inst_block(h, desc, &mut cell), p);
 
-    // 同じ名前で並びの違うクラス（フィールドの順・幅・`let`・private）は空。セルは変わらない
-    let mut private = make_class("Vec2", &[("x", "float", true), ("n", "int32", true)]);
-    Rc::get_mut(&mut private).unwrap().field_access.insert("n".to_string(), crate::ast::Accessibility::Private);
+    // 同じ名前で並びの違うクラス（フィールドの順・幅・`let`）は空。セルは変わらない
     for other in [
         make_class("Vec2", &[("n", "int32", true), ("x", "float", true)]),
         make_class("Vec2", &[("x", "float", true), ("n", "int", true)]),
         make_class("Vec2", &[("x", "float", true), ("n", "int32", false)]),
         make_class("Vec3", &[("x", "float", true), ("n", "int32", true)]),
         make_class("Vec2", &[("x", "float", true), ("n", "int32", true), ("z", "float", true)]),
-        private,
     ] {
         let h = new_inst(&other);
         assert!(ar_inst_block(h, desc, &mut cell).is_null(), "class {:?} must not match", other.field_index);
         assert_eq!(cell, direct_cell_value(vec2.desc));
     }
+    // private のフィールドを持つ同じ並びのクラスは番地が返る（アクセスは型検査が確かめる・object_memory_plan.md 3-25 の ⅰ）
+    let mut private = make_class("Vec2", &[("x", "float", true), ("n", "int32", true)]);
+    Rc::get_mut(&mut private).unwrap().field_access.insert("n".to_string(), crate::ast::Accessibility::Private);
+    let mut private_cell = 0u64;
+    assert!(!ar_inst_block(new_inst(&private), desc, &mut private_cell).is_null(), "a private field does not change the layout");
 
     // インスタンスでない値・小さい番号・空の引数
     assert!(ar_inst_block(push_handle(Value::Float(1.0)), desc, &mut cell).is_null());

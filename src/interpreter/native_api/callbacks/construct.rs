@@ -567,7 +567,7 @@ fn site_class(
 /// まだ初期化されていないので格納の検査は通り、値の変換（幅への切り詰め・`float32` への丸め）は生成コードが
 /// `InstanceData::store_field` と同じ規則で行う。
 /// クラスは `ar_construct_ic` と同じセル・同じ引き方（[`site_class`]）で決め、生成コードの表（`DirectClassDesc`）のとおりか
-/// （並び・幅・`mut`・全部 public）と、合成した `__init__` の格納の順が `slots` と同じか（`Interpreter::auto_init_direct_ok`）を
+/// （並び・幅・`mut`）と、合成した `__init__` の格納の順が `slots` と同じか（`Interpreter::auto_init_direct_ok`）を
 /// 確かめる。確かめたクラスは照合のセル `checked` に記述の番地で覚え、2 回目からは照合しない（答えはクラスと、箇所ごとに
 /// 決まった表と順だけで決まる。`ar_inst_block` のセルと同じ考え）。外れ・先に積まれたエラーは 0 を返して何もしない
 /// （生成コードは今までの `ar_construct_ic` へ回り、結果もエラーも今までどおり）。

@@ -21,7 +21,7 @@ impl<'a> GenCtx<'a> {
     /// `Class(args)` を、数値の引数を箱に入れずに作ったばかりのインスタンスの番地へ直接書いて作る（copy_alloc_speed_plan.md
     /// 7-11）。出せなければ何も出さずに `None`（呼ぶ側が今の `CB_CONSTRUCT_IC` を使う）。
     ///
-    /// 出せるのは、`class` がこのモジュールの raw レイアウトのクラスで全フィールドが public、`__init__` がパーサの合成したもの
+    /// 出せるのは、`class` がこのモジュールの raw レイアウトのクラスで、`__init__` がパーサの合成したもの
     /// （`StaticRawClass::auto_init`）、引数（位置引数・評価済みの `arg_exprs`）の数がその仮引数と同じで、どの引数も格納先の
     /// フィールドに同じ種類の数として入るとき（[`raw_store_conv`]。`int` を `float` のフィールドへ渡す形は型検査が止めるので
     /// 出さない）。出すコード:
@@ -37,7 +37,7 @@ impl<'a> GenCtx<'a> {
         if self.terminated {
             return None;
         }
-        let rc = self.raw_classes.get(class).filter(|rc| rc.all_public)?;
+        let rc = self.raw_classes.get(class)?;
         let order = rc.auto_init.as_ref()?;
         if order.is_empty() || order.len() != arg_exprs.len() {
             return None;
@@ -146,7 +146,7 @@ impl<'a> GenCtx<'a> {
     /// 出せなければ何も出さずに `None`（呼ぶ側が今の `CB_CONSTRUCT_ARGS(_BUILT)` を使う。⚠ `None` のとき `owned_built` の引数は
     /// 触っていない・呼ぶ側が [`Self::settle_owned`] する）。
     ///
-    /// 出せるのは、`class` の全フィールドが public、`__init__` がパーサの合成したもの（`StaticSlotClass::auto_init`）、引数の数がその
+    /// 出せるのは、`class` が欄を持つクラスで、`__init__` がパーサの合成したもの（`StaticSlotClass::auto_init`）、引数の数がその
     /// 仮引数と同じで、少なくとも 1 つの引数を番地へ書けるとき。引数ごとに:
     /// - `float` / `int` の欄へ同じ種類の数: 番地へ書く（`store_auto_init` の `fill_empty_field` と同じ結果）
     /// - 番地の欄（`SlotKind::Inst`）へ、宣言の型と同じクラスを番地へ書いて作ったばかりの値（`built_blocks`・`__copy__` を持たない
@@ -216,7 +216,7 @@ impl<'a> GenCtx<'a> {
         if self.terminated {
             return None;
         }
-        let sc = self.slot_classes.get(class).filter(|sc| sc.all_public)?;
+        let sc = self.slot_classes.get(class)?;
         let order = sc.auto_init.clone().filter(|o| !o.is_empty() && o.len() == arg_exprs.len() && o.len() <= 31)?;
         let mut puts = Vec::with_capacity(order.len());
         // 札つきの欄へ移す子・`str` の札（3-21 の ⅺ・`Put::Move` / `Put::StrMove` の欄が札つきのとき）
@@ -497,7 +497,7 @@ impl<'a> GenCtx<'a> {
     /// クラス `func` の生成（位置引数 `n` 個）の `i` 番目の引数 `e` を、一時の `str` の置き場へ作る（object_memory_plan.md 3-14 の ⅲ）。
     /// 当てはまらなければ何も出さずに `None`（呼ぶ側が今までどおり評価する）。
     ///
-    /// 当てはまるのは、`func` が欄を持つクラス（全フィールドが public・`__init__` がパーサの合成したもの・引数の数が仮引数と同じ）で、引数が
+    /// 当てはまるのは、`func` が欄を持つクラス（`__init__` がパーサの合成したもの・引数の数が仮引数と同じ）で、引数が
     /// 入る欄が `str` の欄（[`SlotKind::Str`]）か宣言の型が `str` を受ける札つきの欄（3-21 の ⅺ）、`e` が置き場へハンドルを作らずに書ける式
     /// （[`Self::str_slot_friendly`]・リテラル〔箇所ごとの箱・3-21 の ⅹ〕・連結・数の `str(..)`・`s[i]`・置き場へ書く関数の呼び出し）のとき。
     /// 値は [`Self::emit_str_into`] が置き場へ書き（アリーナに積まない）、置き場は `str_built` に載る。返すレジスタは箱の番地を整数にした
@@ -510,7 +510,7 @@ impl<'a> GenCtx<'a> {
             return None;
         }
         let class = ident_name(func)?;
-        let sc = self.slot_classes.get(class).filter(|sc| sc.all_public)?;
+        let sc = self.slot_classes.get(class)?;
         let order = sc.auto_init.as_ref().filter(|o| o.len() == n && n <= 31)?;
         let idx = order[i];
         let fits = match sc.slots[idx].kind {
@@ -562,7 +562,7 @@ impl<'a> GenCtx<'a> {
         if self.locals.contains_key(name) || !self.all_class_fields.contains_key(name) {
             return marks;
         }
-        let Some(sc) = self.slot_classes.get(name).filter(|sc| sc.all_public) else { return marks };
+        let Some(sc) = self.slot_classes.get(name) else { return marks };
         let Some(order) = sc.auto_init.as_ref().filter(|o| o.len() == args.len() && o.len() <= 31) else { return marks };
         for (&idx, a) in order.iter().zip(args) {
             let CallArg::Positional(Expr::Call { func: cf, args: cargs, .. }) = a else { continue };
