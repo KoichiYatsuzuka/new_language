@@ -1467,9 +1467,6 @@ pub struct StaticRawClass {
     pub layout: RawLayout,
     /// インスタンスのフィールド（宣言順 = slot 順）: (名前, `mut` か)。
     pub fields: Vec<(String, bool)>,
-    /// インスタンスのフィールドが全部 public か。そうでないクラスは番地を返すコールバックが必ず空を返すので
-    /// （[`ClassValue::matches_direct_desc`]）、生成コードは直接の道を出さない（無駄なコールバックを呼ばない・8-7）。
-    pub all_public: bool,
     /// `__init__` がパーサの合成したもの（[`synthesized_init_fields`]）なら、仮引数の順に格納するフィールドの slot。
     /// 生成コードが数値の引数を番地へ直接書いて作るのに使う（copy_alloc_speed_plan.md 7-11）。⚠ ヒントであり、実行時の
     /// 計画と同じ順かは生成のコールバック（`ar_new_instance`）が確かめる。
@@ -1513,13 +1510,11 @@ pub fn static_class_layout(bases: &[String], body: &[crate::ast::Stmt]) -> Optio
     use crate::ast::{FieldKind, Stmt};
     let mut own: Vec<(String, String)> = Vec::new();
     let mut fields: Vec<(String, bool)> = Vec::new();
-    let mut all_public = true;
     for st in body {
-        if let Stmt::Field { name, kind, type_ann, access, .. } = st {
+        if let Stmt::Field { name, kind, type_ann, .. } = st {
             if matches!(kind, FieldKind::Const | FieldKind::StaticMut) {
                 continue;
             }
-            all_public &= *access == crate::ast::Accessibility::Public;
             own.push((name.clone(), type_ann.clone()));
             fields.push((name.clone(), *kind == FieldKind::Mut));
         }
@@ -1527,7 +1522,7 @@ pub fn static_class_layout(bases: &[String], body: &[crate::ast::Stmt]) -> Optio
     let layout = RawLayout::for_class(bases.is_empty(), &own, own.len())?;
     // 合成した `__init__` の格納の順（7-11）
     let auto_init = static_auto_init(body, &fields);
-    Some(StaticRawClass { layout, fields, all_public, auto_init })
+    Some(StaticRawClass { layout, fields, auto_init })
 }
 
 /// クラスの本体 `body` の `__init__` が合成したもの（[`synthesized_init_fields`]）なら、仮引数の順に格納するフィールドの slot
@@ -1586,12 +1581,10 @@ pub const DIRECT_SLOT_FIELDS_MAX: usize = block::INIT_IN_WORD;
 /// メンバー:
 /// - `fields`（`Vec<(String, bool)>`）: インスタンスのフィールド（宣言順 = slot 順）: (名前, `mut` か)
 /// - `slots`（`Vec<SlotDesc>`）: フィールドごとの欄（`fields` と同じ順・全部 `Value` の欄のクラスも [`SlotDesc::value_at`] で埋める）
-/// - `all_public`（`bool`）: インスタンスのフィールドが全部 public か（そうでないクラスの表はコールバックが必ず外す）
 #[derive(Debug, Clone)]
 pub struct StaticSlotClass {
     pub fields: Vec<(String, bool)>,
     pub slots: Vec<SlotDesc>,
-    pub all_public: bool,
     /// 番地の欄（[`SlotKind::Inst`]）のフィールドの宣言の型の名前（ほかの欄は `None`）。生成コードが、作ったばかりの子の塊をその欄へ
     /// 移せるか（同じクラスか）を決める（object_memory_plan.md 3-1 の ⅳ の ②）。
     pub inst_types: Vec<Option<String>>,
@@ -1634,13 +1627,11 @@ pub fn static_slot_layout(
     let mut kinds: Vec<SlotKind> = Vec::new();
     let mut elems: Vec<crate::ast::ListElemKind> = Vec::new();
     let mut inst_types: Vec<Option<String>> = Vec::new();
-    let mut all_public = true;
     for st in body {
-        let Stmt::Field { name, kind, type_ann, access, .. } = st else { continue };
+        let Stmt::Field { name, kind, type_ann, .. } = st else { continue };
         if matches!(kind, FieldKind::Const | FieldKind::StaticMut) {
             continue;
         }
-        all_public &= *access == crate::ast::Accessibility::Public;
         fields.push((name.clone(), *kind == FieldKind::Mut));
         let (k, elem) = static_field_slot(type_ann, &name_of);
         kinds.push(k);
@@ -1662,7 +1653,7 @@ pub fn static_slot_layout(
         })
         .collect();
     let auto_init = static_auto_init(body, &fields);
-    Some(StaticSlotClass { fields, slots, all_public, inst_types, auto_init })
+    Some(StaticSlotClass { fields, slots, inst_types, auto_init })
 }
 
 /// 宣言の型 `type_ann` のフィールドの欄の種類と `list` の要素の並び（[`static_slot_layout`] と [`static_exception_desc`] の 1 つの定義）。
@@ -1698,8 +1689,10 @@ impl ClassValue {
     /// （8-2・D-13 ②・object_memory_plan.md 3-1 の ⅰ）。
     ///
     /// 番地を返すコールバックが、箇所ごとのセルに覚える前に 1 回だけ確かめる。確かめること: クラスの名前・raw レイアウトか欄の
-    /// 並びか・フィールドの数・フィールドごとの名前と slot・位置・幅（欄の種類）・`mut` か・public であること。1 つでも違えば `false`
+    /// 並びか・フィールドの数・フィールドごとの名前と slot・位置・幅（欄の種類）・`mut` か。1 つでも違えば `false`
     /// （生成コードは今までのコールバックの道を使う）。
+    /// ⚠ private / protected のフィールドも照らす（object_memory_plan.md 3-25 の ⅰ）。アクセスは型検査が静的に確かめ、生成コードが直接の道を
+    ///   出すのは受け手の静的な型がこのクラスのときだけなので、ここで外す必要は無い（以前は外していた）。
     /// ⚠ 名前だけで照合しない: 別のモジュールの同じ名前のクラスが来ても、並びが 1 つでも違えば直接の道には入らない。
     pub fn matches_direct_desc(&self, name: &str, fields: &[(&str, u64)]) -> bool {
         if self.name.as_str() != name || self.field_count != fields.len() {
@@ -1720,7 +1713,6 @@ impl ClassValue {
         }
         fields.iter().enumerate().all(|(idx, (fname, info))| {
             self.field_index.get(*fname) == Some(&idx)
-                && !self.field_access.contains_key(*fname)
                 && self.field_mutability_vec.get(idx).is_some_and(|m| info_of(idx, *m) == Some(*info))
         })
     }

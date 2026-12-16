@@ -55,7 +55,7 @@ pub(super) struct BlkSig {
 }
 
 /// このメソッドに番地で呼ぶ変種を作る候補なら、その並び（7-14）。候補は、このモジュールの raw レイアウトのクラスか欄を持つ
-/// クラス（どちらも全フィールドが public・欄を持つクラスは object_memory_plan.md 3-1 の ⅵ の ④）のメソッドで、仮引数が `self`・
+/// クラス（欄を持つクラスは object_memory_plan.md 3-1 の ⅵ の ④）のメソッドで、仮引数が `self`・
 /// `let` の `int` / `float`・`let` の raw レイアウトのクラス（本体が書き換えない）だけ、既定値なし、戻り値が `None` / `int` /
 /// `float` のもの。欄を持つクラスの `let self` は番地で受ける（[`BlkOp::Ref`]）。本体がコールバックを要するかは生成してから
 /// 決める（[`GenCtx::emit_fn_blk`]）。
@@ -65,8 +65,8 @@ pub(super) fn blk_sig_of(
     slot_classes: &HashMap<String, crate::interpreter::value::StaticSlotClass>,
 ) -> Option<BlkSig> {
     let cls = f.class_name.as_deref()?;
-    let raw = |c: &str| raw_classes.get(c).is_some_and(|rc| rc.all_public);
-    let slot = slot_classes.get(cls).is_some_and(|sc| sc.all_public);
+    let raw = |c: &str| raw_classes.get(c).is_some();
+    let slot = slot_classes.get(cls).is_some();
     if f.is_gen || !(raw(cls) || slot) {
         return None;
     }
@@ -162,12 +162,12 @@ pub(super) fn calls_only_intrinsics(code: &str) -> bool {
 }
 
 impl<'a> GenCtx<'a> {
-    /// 番地で呼ぶ変種の呼ぶ側が初期化の印を確かめる、`class` のフィールドの数（raw レイアウトのクラスか、全フィールドが public の
+    /// 番地で呼ぶ変種の呼ぶ側が初期化の印を確かめる、`class` のフィールドの数（raw レイアウトのクラスか、
     /// 欄を持つクラス。ほかは `None`・7-14・object_memory_plan.md 3-1 の ⅵ の ④）。
     pub(super) fn blk_block_fields(&self, class: &str) -> Option<usize> {
         match self.raw_classes.get(class) {
             Some(rc) => Some(rc.layout.fields.len()),
-            None => self.slot_classes.get(class).filter(|sc| sc.all_public).map(|sc| sc.fields.len()),
+            None => self.slot_classes.get(class).map(|sc| sc.fields.len()),
         }
     }
 
@@ -249,7 +249,7 @@ impl<'a> GenCtx<'a> {
             return None;
         }
         let pclass = self.current_class.clone()?;
-        let sc = self.slot_classes.get(&pclass).filter(|sc| sc.all_public)?;
+        let sc = self.slot_classes.get(&pclass)?;
         let idx = sc.fields.iter().position(|(n, _)| n == attr)?;
         let class = sc.inst_types.get(idx)?.clone()?;
         let (_, offset) = self.inst_slot_of(&pclass, attr, &class)?;
@@ -317,7 +317,7 @@ impl<'a> GenCtx<'a> {
         }
         let self_class = self.current_class.clone()?;
         let child_class = |s: &Self, c: &str| -> Option<String> {
-            let sc = s.slot_classes.get(&self_class).filter(|sc| sc.all_public)?;
+            let sc = s.slot_classes.get(&self_class)?;
             let idx = sc.fields.iter().position(|(n, _)| n == c)?;
             sc.inst_types.get(idx)?.clone()
         };

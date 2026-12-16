@@ -595,7 +595,7 @@ impl<'a> GenCtx<'a> {
     ///
     /// 例: `class Body: mut pos: Vec3 ..` の `child_field_class("Body", "pos")` は `Some("Vec3")`
     pub(super) fn child_field_class(&self, class: &str, attr: &str) -> Option<String> {
-        let sc = self.slot_classes.get(class).filter(|sc| sc.all_public)?;
+        let sc = self.slot_classes.get(class)?;
         let idx = sc.fields.iter().position(|(n, _)| n == attr)?;
         let cc = sc.inst_types.get(idx)?.clone()?;
         (self.block_readable_class(&cc) && self.inst_slot_of(class, attr, &cc).is_some()).then_some(cc)

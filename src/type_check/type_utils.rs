@@ -318,7 +318,7 @@ impl TypeChecker {
             return true;
         }
         let expected = self.resolve_protocols(expected);
-        // ⚠⚠ **`got` 側も寄せる。** protocol 名で注釈された仮引数は `declare_param` が
+        // ⚠⚠ **`got` 側も寄せる。** protocol 名で注釈された仮引数は `declare_param_in` が
         //    `NamedInstance("Pr")` として束縛する（`from_ann` は protocol とクラスを
         //    区別しない）。寄せずに適合検査へ渡すと「`Pr` という名のクラス」を探しに行き、
         //    メンバーが 1 つも無いので **`type 'Pr' does not satisfy protocol 'Pr'`** という

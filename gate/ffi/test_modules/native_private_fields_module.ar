@@ -1,0 +1,80 @@
+# native_private_fields_module.ar — private のフィールドを持つクラスも、生成コードが番地で直接読み書きする
+# （object_memory_plan.md 3-25 の ⅰ）。アクセスは型検査が静的に確かめるので、実行時の表は private のフィールドを外さない。
+class Leaf:
+    mut v: int
+    mut name: str
+
+class Vault:
+    mut owner: str
+    mut level: int
+    private:
+    mut secret: int
+    mut ratio: float
+    mut log: list[int]
+    mut note: str
+    mut leaf: Leaf
+    mut opened: int
+    public:
+
+    # 数・str・list・子のインスタンスの private の欄を読み書きする
+    fn rotate(mut self, let k: int) -> int:
+        self.secret += k
+        self.ratio = self.ratio * 0.5 + 1.0
+        self.log.append(self.secret)
+        self.note = self.note + "r"
+        self.leaf.v += 1
+        self.opened += 1
+        return self.secret + len(self.log) + len(self.note) + self.leaf.v
+
+    # 読むだけ（`let self`）
+    fn total(let self) -> float:
+        return self.secret + self.ratio + len(self.log) + self.leaf.v + self.opened
+
+    fn label(let self) -> str:
+        return self.owner + ":" + self.note + ":" + self.leaf.name
+
+    # 書いた後で例外を出す
+    fn rotate_fail(mut self, let k: int) -> int:
+        self.secret += k
+        self.log.append(-1)
+        if k > 0:
+            raise ValueError("fail " + str(self.secret))
+        return self.secret
+
+    # 同じクラスの別のインスタンスの private の欄（アクセスはクラスの中なので通る）
+    fn absorb(mut self, mut other: Vault) -> int:
+        self.secret += other.secret
+        other.secret = 0
+        other.log.append(self.secret)
+        return self.secret + len(other.log)
+
+fn make(let owner: str, let secret: int) -> Vault:
+    return Vault(owner, 1, secret, 2.0, [], "n", Leaf(0, "leaf"), 0)
+
+fn loop_rotate(mut v: Vault, let n: int) -> list[int]:
+    mut acc = 0
+    for i in range(n):
+        acc += v.rotate(i)
+    return [acc, v.level]
+
+fn loop_total(let v: Vault, let n: int) -> float:
+    mut s = 0.0
+    for i in range(n):
+        s += v.total()
+    return s
+
+fn catch_fail(mut v: Vault, let n: int) -> list[int]:
+    mut caught = 0
+    for i in range(n):
+        try:
+            v.rotate_fail(i)
+        except ValueError as e:
+            caught += 1
+    return [caught, v.rotate(0)]
+
+fn loop_absorb(mut a: Vault, mut b: Vault, let n: int) -> int:
+    mut s = 0
+    for i in range(n):
+        b.rotate(1)
+        s += a.absorb(b)
+    return s

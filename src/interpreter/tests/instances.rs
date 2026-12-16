@@ -428,8 +428,8 @@ fn test_new_type_const_is_parse_error() {
 
 /// クラスの宣言から静的に求めた raw レイアウト（コンパイル済みコードが使う・copy_alloc_speed_plan.md 8-2）が、実行時の
 /// クラスと一致する: 持つ・持たないの判定が同じで、持つクラスは名前・位置・幅・`mut` かの表が実行時のクラスに合う
-/// （`matches_direct_desc`。番地を返すコールバックが確かめるのと同じ照合）。private のフィールドを持つクラスは、
-/// 並びは同じでも直接の道の対象にならない。
+/// （`matches_direct_desc`。番地を返すコールバックが確かめるのと同じ照合）。private のフィールドを持つクラスも同じ並びで、
+/// 直接の道の対象になる（アクセスは型検査が確かめる・object_memory_plan.md 3-25 の ⅰ）。
 #[test]
 fn test_static_class_layout_matches_runtime_class() {
     use crate::interpreter::value::{direct_field_info, static_class_layout};
@@ -494,7 +494,7 @@ class Empty:
             ("Plain", true, true),
             ("WithStr", false, false),
             ("WithTrait", false, false),
-            ("Hidden", true, false),
+            ("Hidden", true, true),
             ("Empty", false, false),
         ]
     );
@@ -504,7 +504,7 @@ class Empty:
 /// 並びと一致する（`matches_direct_desc`。番地を返すコールバックが確かめるのと同じ照合）。フィールドの型の名前が Arrow のクラスかは、
 /// 定義の時点の束縛で決まる: 前に定義したクラスは番地の欄、後に定義するクラス・trait・組み込みのクラスは `Value` の欄。
 /// raw レイアウトのクラス・フィールドを持つ trait を実装するクラスは対象外（フィールドの無い trait だけなら数だけでも欄の並び・3-4 の ⅱ）、
-/// private のフィールドを持つクラスは並びが同じでも直接の道の対象にならない。
+/// private のフィールドを持つクラスも直接の道の対象になる（3-25 の ⅰ）。
 #[test]
 fn test_static_slot_layout_matches_runtime_class() {
     use crate::interpreter::value::{direct_slot_field_info, static_slot_layout, FieldTypeName};
@@ -594,7 +594,7 @@ class WithDefault:
             ("Later", true, true),
             ("OnlyValues", true, true),
             ("WithTrait", true, true),
-            ("Hidden", true, false),
+            ("Hidden", true, true),
             ("WithFieldTrait", false, false),
             ("WithTraitNums", true, true),
             ("WithDefault", true, true),

@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (425 files, 190890 lines)
+src/  (425 files, 190889 lines)
   alloc.rs (112)
   ar_config.rs (301)
   arc_format.rs (243)
@@ -290,7 +290,7 @@ src/  (425 files, 190890 lines)
         fields.rs (311)
         iter.rs (551)
         owned.rs (68)
-        tests.rs (2841)
+        tests.rs (2843)
         values.rs (1155)
     ops/
       codecs.rs (425)
@@ -359,7 +359,7 @@ src/  (425 files, 190890 lines)
       exceptions.rs (42)
       flat.rs (104)
       inst_ref.rs (758)
-      instance.rs (1828)
+      instance.rs (1820)
       list_data.rs (729)
       meta.rs (93)
       meta_projection.rs (568)
@@ -496,7 +496,7 @@ src/  (425 files, 190890 lines)
       str_returns.rs (225)
       str_views.rs (397)
       tagged_stores.rs (471)
-      tests.rs (4840)
+      tests.rs (4845)
       text_ops.rs (521)
       expr/
         builtins.rs (207)
@@ -686,6 +686,7 @@ vscode-extension/  (8 files, 3404 lines; src/ + syntaxes/ only)
     arrow-stub.tmLanguage.json (8)
 
 examples/  (recursive .ar counts per category)
+  __pycache__/ (0 .ar)
   apps/ (2 .ar)
   archived/ (72 .ar)
   async/ (15 .ar)
@@ -694,11 +695,11 @@ examples/  (recursive .ar counts per category)
   classes/ (86 .ar)
   collections/ (38 .ar)
   debugger/ (6 .ar)
-  DxLib/ (0 .ar)
   exceptions/ (19 .ar)
   interop/ (394 .ar)
   practical_examples/ (9 .ar)
   repl/ (0 .ar)
+  test_modules/ (0 .ar)
   typing/ (148 .ar)
   (2 loose .ar at top level)
 
@@ -807,5 +808,5 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   CLAUDE.md (214)
   README.md (317)
 ```
-_Generated 2026-12-14 by generate-codebase-map.ps1_
+_Generated 2026-12-16 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->

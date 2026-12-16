@@ -110,7 +110,7 @@ impl<'a> GenCtx<'a> {
         // 注釈で決めた受け手（`guarded`）も同じ: 塊を取るコールバック（`CB_INST_BLOCK`）がクラスの記述を確かめ、外れたら空を返して外れた道へ
         // 回る（3-21 の ⅴ・以前は外していた）
         let recv = self.receiver_class(object)?;
-        let sc = self.slot_classes.get(&recv.class).filter(|sc| sc.all_public)?;
+        let sc = self.slot_classes.get(&recv.class)?;
         let (idx, offset) = self.ref_slot_field(&recv.class, attr, SlotKind::Str)?;
         if !sc.fields[idx].1 {
             return None; // `let` の欄（今までの道が誤りにする）
