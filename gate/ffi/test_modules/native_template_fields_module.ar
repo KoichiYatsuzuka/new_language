@@ -1,0 +1,52 @@
+# native_template_fields_module.ar — 具体化したテンプレートのクラス（`Pair[int]`）も、生成コードが番地で直接読み書きし、メソッドも
+# コンパイルする（object_memory_plan.md 3-25 の ⅲ）。具体化したクラスの欄の並びは型引数を入れた宣言だけで決まる。
+class Pair[T]:
+    mut a: T
+    mut b: T
+    mut name: str
+
+    fn step(mut self, let k: T) -> T:
+        self.a = self.a + k
+        self.b = self.a - self.b
+        return self.b
+
+    fn total(let self) -> T:
+        return self.a + self.b
+
+class Holder[T]:
+    mut item: T
+    mut count: int
+    mut tags: list[T]
+
+    fn push(mut self) -> int:
+        self.count += 1
+        self.tags.append(self.item)
+        return len(self.tags)
+
+fn make_pair(let a: int, let b: int) -> Pair[int]:
+    return Pair[int](a, b, "p")
+
+fn loop_int(mut p: Pair[int], let n: int) -> list[int]:
+    mut s = 0
+    mut i = 0
+    while i < n:
+        s += p.step(i)
+        p.a = p.a % 1000
+        i += 1
+    return [s, p.a, p.b, p.total()]
+
+fn loop_float(mut p: Pair[float], let n: int) -> float:
+    mut i = 0
+    while i < n:
+        p.a += 0.5
+        p.b = p.b + p.a
+        i += 1
+    return p.total()
+
+fn loop_holder(mut h: Holder[str], let n: int) -> list[int]:
+    mut i = 0
+    mut got = 0
+    while i < n:
+        got = h.push()
+        i += 1
+    return [h.count, got, len(h.item)]

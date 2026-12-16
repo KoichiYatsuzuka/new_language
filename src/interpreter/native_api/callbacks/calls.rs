@@ -173,7 +173,7 @@ pub(super) extern "C" fn ar_call_fn(fn_h: i64, args_ptr: *const i64, n_args: i32
             let fn_ptr = if cached != 0 {
                 cached
             } else {
-                let sym_name = format!("{}_tl\0", fn_ref.fn_name);
+                let sym_name = format!("{}_tl\0", crate::partial_compiler::llvm_codegen::dll_symbol(&fn_ref.fn_name));
                 let interp = unsafe { &*interp_ptr };
                 match interp.native_libs.get(&fn_ref.lib_path) {
                     Some(lib) => {

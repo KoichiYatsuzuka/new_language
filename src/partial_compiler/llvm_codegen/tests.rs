@@ -4843,3 +4843,41 @@ fn total(let s: str) -> int:
     let direct = ir.lines().filter(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_INT_OF_TEXT))).count();
     assert_eq!((uses, direct), (1, 1), "{ir}");
 }
+
+/// 引用符なしで書けない記号名（具体化したテンプレート・ASCII でない名前）は、書けない文字のバイトを `.` と 16 進に変えた名前にする
+/// （`dll_symbol`・object_memory_plan.md 3-25 の ⅲ）。書ける名前はそのまま、変え方は文字ごとなので、つないでから変えても同じ。
+/// 生成 IR には変えた名前だけが現れる（clang が通る）。⚠ 以前はこれらの関数を対象外にして VM で動かしていた（open_bugs.md の #11）。
+#[test]
+fn odd_symbols_are_mangled_into_plain_llvm_names() {
+    use super::dll_symbol;
+    assert_eq!(dll_symbol("plain_name$as.C"), "plain_name$as.C");
+    assert_eq!(dll_symbol("Box[int]__get"), "Box.5bint.5d__get");
+    assert_eq!(dll_symbol("twice[int, str]"), "twice.5bint.2c.20str.5d");
+    assert_eq!(dll_symbol("三倍"), ".e4.b8.89.e5.80.8d");
+    assert_eq!(format!("{}__get", dll_symbol("Box[int]")), dll_symbol("Box[int]__get"));
+    let src = "\
+class Box[T]:
+    mut v: T
+
+    fn get(let self) -> T:
+        return self.v
+
+fn 三倍(let n: int) -> int:
+    return n * 3
+
+fn use_box(let n: int) -> int:
+    let b = Box[int](n)
+    return b.get() + 三倍(n)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let parsed = Parser::new(tokens, None).parse_program().expect("parse error");
+    // 具体化したクラス（`Box[int]`）は単相化が作る（`--compile` では展開器の中で）
+    let (mut stmts, err) = crate::meta_expand::monomorphize(parsed, Default::default());
+    assert!(err.is_none(), "{err:?}");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    assert!(ir.contains("define dllexport i64 @Box.5bint.5d__get_tl("), "{ir}");
+    assert!(ir.contains("define dllexport i64 @.e4.b8.89.e5.80.8d_tl("), "{ir}");
+    assert!(!ir.contains("@Box[int]") && !ir.contains("@三倍"), "{ir}");
+}

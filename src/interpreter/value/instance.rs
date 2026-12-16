@@ -1779,8 +1779,10 @@ impl ClassValue {
     /// ⚠ private / protected のフィールドも照らす（object_memory_plan.md 3-25 の ⅰ）。アクセスは型検査が静的に確かめ、生成コードが直接の道を
     ///   出すのは受け手の静的な型がこのクラスのときだけなので、ここで外す必要は無い（以前は外していた）。
     /// ⚠ 名前だけで照合しない: 別のモジュールの同じ名前のクラスが来ても、並びが 1 つでも違えば直接の道には入らない。
+    /// ⚠ 名前は値の名前（`self.name`）か記述の名前（束縛の名前）のどちらか: 具体化したテンプレートのクラスは値の名前が `Box`、
+    ///   記述の名前と生成コードの表の名前が `Box[int]`（object_memory_plan.md 3-25 の ⅲ）。
     pub fn matches_direct_desc(&self, name: &str, fields: &[(&str, u64)]) -> bool {
-        if self.name.as_str() != name || self.field_count != fields.len() {
+        if (self.name.as_str() != name && self.desc.name() != name) || self.field_count != fields.len() {
             return false;
         }
         let info_of = |idx: usize, mutable: bool| -> Option<u64> {

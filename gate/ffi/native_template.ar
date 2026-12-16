@@ -1,7 +1,8 @@
 # native_template.ar — テンプレートを具体化して使うモジュールもコンパイルでき、結果が VM と同じ（open_bugs.md の #11）
 #
-# モジュールは .arc（コンパイル済み）を読む。具体化した関数・テンプレートクラスのメソッド・ASCII でない名前の関数は VM で
-# 動き、それを呼ぶ関数はネイティブで動く（`repr` が `<native function '..'>`）。
+# モジュールは .arc（コンパイル済み）を読む。具体化した関数・テンプレートクラスのメソッド・ASCII でない名前の関数も、それを呼ぶ
+# 関数もネイティブで動く（`repr` が `<native function '..'>`）。DLL の記号は書けない文字を変えた名前（object_memory_plan.md 3-25 の ⅲ・
+# 以前はこれらを VM で動かしていた）。
 #   1. cargo run --release -- --compile gate/ffi/test_modules/native_template_module.ar
 #   2. cargo run --release -- gate/ffi/native_template.ar
 # ⚠ 以前は `--compile` が clang の誤りで「skipped」になり、DLL の無い .arc ができた（全部 VM で動いた）。
@@ -13,8 +14,9 @@ check_eq(m.use_box(5), 6, "make a template class instance and call its method")
 check_eq(m.make_box("s"), "s", "read an instantiation as a value")
 check_eq(m.use_triple(2), 7, "call a function with a non-ASCII name")
 
-# 呼ぶ側はネイティブ、記号名を書けない側は VM
+# 呼ぶ側も、記号名に書けない文字を含む側もネイティブ
 check_compiled([repr(m.use_twice), repr(m.use_box), repr(m.make_box), repr(m.use_triple)],
          ["<native function 'use_twice'>", "<native function 'use_box'>", "<native function 'make_box'>", "<native function 'use_triple'>"],
          "the callers are compiled")
-check_eq(repr(m.三倍).startswith("<native"), False, "a function with a non-ASCII name stays interpreted")
+check_compiled(repr(m.三倍).startswith("<native"), True, "a function with a non-ASCII name is compiled")
+check_eq(m.三倍(3), 9, "call the compiled non-ASCII function from the VM")
