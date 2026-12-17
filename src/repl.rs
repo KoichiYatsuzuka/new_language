@@ -83,6 +83,20 @@ struct History {
     blocks: usize,
 }
 
+/// 前のブロックの最上位の文が変数（`let` / `mut` / `const` / 組 / `static mut`）として束縛した名前（[`run_block`] がパーサに渡す）。
+fn history_variables(stmts: &[Stmt]) -> Vec<String> {
+    use crate::decl_names::DeclOrigin as D;
+    let mut out = Vec::new();
+    for s in stmts {
+        crate::decl_names::each_declared_name(s, &mut |n, origin, _| {
+            if matches!(origin, D::Let | D::Mut | D::TupleLet | D::TupleMut | D::Static) {
+                out.push(n.to_string());
+            }
+        });
+    }
+    out
+}
+
 /// `stmt` が `names` のどれかを束縛するか（後のブロックが定義し直した名前の古い定義を、型検査の前置きから外す）。
 fn declares_any(stmt: &Stmt, names: &std::collections::HashSet<String>) -> bool {
     let mut hit = false;
@@ -128,6 +142,8 @@ fn run_block(
     //   ブロックの注釈表で引かれる。番号が 1 から振り直されると、別の式の注釈（「不変の経路」の印など）を取り違えて、
     //   `let self` の複製が省かれるなど誤った結果になっていた（known_bugs.md #50）。
     parser.set_node_counter(std::rc::Rc::clone(node_ids));
+    // 前のブロックの変数（`fs[i]()` を添字の呼び出しと読む・open_bugs.md #84。このブロックのトークンには宣言が無い）
+    parser.add_known_variables(history_variables(&history.stmts));
     let stmts = match parser.parse_program() {
         Ok(s) => s,
         Err(e) => {

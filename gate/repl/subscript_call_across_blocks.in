@@ -1,0 +1,15 @@
+# subscript_call_across_blocks.in — 対話 REPL: 前のブロックの変数の要素を添字で取り出してそのまま呼ぶ（open_bugs.md #84）。
+# 変数の名前はパーサがトークンから集めるので、前のブロックの変数は REPL が足す（`add_known_variables`）。足さないと `fs[i]()` を
+# テンプレートの呼び出しと読み、`TemplateError: expression is not a template` だった。
+##REPL_EXEC##
+fn one() -> int:
+    return 1
+fn two() -> int:
+    return 2
+let fs = [one, two]
+let i = 1
+##REPL_EXEC##
+fs[i]()
+##REPL_EXEC##
+fs[0]() + fs[i]()
+##REPL_EXEC##

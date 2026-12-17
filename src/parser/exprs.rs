@@ -630,7 +630,11 @@ impl Parser {
         // ⚠ import 先のテンプレート（`m.Stack[int].empty()`）はパーサには分からないので従来どおり。
         let base_is_template =
             matches!(&expr, Expr::Ident { name, .. } if self.known_templates.contains(name));
-        if base_is_template || self.is_template_instantiation() {
+        // ⚠ `]` の後が `(` でも、中が型として読めないか、左が変数なら添字の呼び出し（`fs[0]()`・`fs[i]()`・open_bugs.md #84・
+        //   `subscript_call.rs`）。
+        if base_is_template
+            || (self.is_template_instantiation() && !self.bracket_holds_non_type() && !self.base_is_variable(&expr))
+        {
             // テンプレート呼び出し: 型引数リストをパース
             self.advance(); // `[` を消費
             let mut type_args = Vec::new();

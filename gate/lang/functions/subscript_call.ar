@@ -1,0 +1,78 @@
+# subscript_call.ar — 添字で取り出した値をそのまま呼ぶ（`fs[0]()`・`fs[i]()`・open_bugs.md #84）
+#
+# `x[..](..)` は、`[..]` の中が型として読めないか、`[` の左が変数（から始まる式）なら添字の呼び出し、そうでなければ
+# テンプレートの呼び出し（`Box[int](5)`・`ident[str]("s")`・`m.Box[int](1)`）。
+# ⚠ 以前は全部テンプレートの呼び出しとして読み、`fs[0]()` は `ParseError: expected type name`、`fs[i]()` は
+#   `TemplateError: expression is not a template` だった（`let g = fs[0]` と一度受ければ呼べた）。
+from ...lib.check import check_eq
+
+fn one() -> int:
+    return 1
+
+fn two() -> int:
+    return 2
+
+fn add(let a: int, let b: int) -> int:
+    return a + b
+
+class Box[T]:
+    let v: T
+
+    fn get(self) -> T:
+        return self.v
+
+fn ident[T](let x: T) -> T:
+    return x
+
+class Reg:
+    let handlers: list[function[]->int]
+
+    fn first(self) -> int:
+        return self.handlers[0]()
+
+    fn at(self, let j: int) -> int:
+        return self.handlers[j]()
+
+# ── 中が型として読めない（数・式・文字列） ──
+let fs = [one, two]
+let i = 1
+check_eq(fs[0](), 1, "int literal index")
+check_eq(fs[-1](), 2, "negative index")
+check_eq(fs[i - 1](), 1, "expression index")
+let d = {"a": one, "b": two}
+check_eq(d["b"](), 2, "string key")
+let ops = [add]
+check_eq(ops[0](3, 4), 7, "call with arguments")
+check_eq([one, two][1](), 2, "list literal base")
+let mm = [[one]]
+check_eq(mm[0][0](), 1, "nested subscripts")
+
+# ── 中が名前でも、左が変数なら添字 ──
+check_eq(fs[i](), 2, "variable index")
+let k = "a"
+check_eq(d[k](), 1, "variable key")
+for g in [fs]:
+    check_eq(g[i](), 2, "loop variable base")
+
+fn get_fs() -> list[function[]->int]:
+    return fs
+
+check_eq(get_fs()[i](), 2, "call result base")
+
+# ── 属性から始まる式（self・インスタンス） ──
+let r = Reg(handlers=[two, one])
+check_eq(r.first(), 2, "self attribute base with int index")
+check_eq(r.at(1), 1, "self attribute base with variable index")
+check_eq(r.handlers[i](), 1, "instance attribute base")
+
+# ── 関数の本体から後の大域を読む（宣言より前に書いた使い方） ──
+fn later() -> int:
+    return gs[j]()
+
+let gs = [two]
+let j = 0
+check_eq(later(), 2, "forward reference to a later global")
+
+# ── テンプレートの呼び出しは従来どおり ──
+check_eq(Box[int](5).get(), 5, "template class call")
+check_eq(ident[str]("s"), "s", "template function call")

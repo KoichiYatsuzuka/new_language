@@ -44,6 +44,7 @@ mod types;
 // 型の文字列を型注釈と同じ綴りに揃える（展開時の型の値・D23 / タスク 4-2）。
 pub(crate) use types::canonical_type_text;
 mod exprs;
+mod subscript_call;
 // Python ソースからの行ベース型スタブ抽出（`imports/` の py の読み込みが使う）。
 pub(crate) mod py_stub_extract;
 pub(crate) mod py_import_links;
@@ -125,6 +126,8 @@ pub struct Parser {
     /// Used to interpret a standalone `Base[Args]` alias RHS as a template instantiation
     /// (rather than a subscript), so `alias X: Base[Arg]` then `X(...)` constructs correctly.
     known_templates: HashSet<String>,
+    /// このファイルで変数として束縛する名前（`x[..](..)` を添字の呼び出しと読むか・open_bugs.md #84・`subscript_call.rs`）。
+    known_variables: HashSet<String>,
     /// Names declared with `protocol` — instantiation of these is a parse-time error.
     known_protocols: HashSet<String>,
     /// 現在パース中のファイルのディレクトリ（相対 import の起点・[`crate::module_path`]）。
@@ -235,6 +238,7 @@ impl Parser {
         //      class Box[T]: ...                #   （宣言はこの後）
         //    さらに `trait X[T]` は**登録すらされていなかった**（class だけ登録していた）。
         let known_templates = Self::scan_template_names(&tokens);
+        let known_variables = Self::scan_variable_names(&tokens);
         let tokens_rc = std::sync::Arc::new(tokens);
         Self {
             tokens: std::sync::Arc::clone(&tokens_rc),
@@ -248,6 +252,7 @@ impl Parser {
             known_new_types: HashSet::new(),
             aliases: HashMap::new(),
             known_templates,
+            known_variables,
             known_protocols: HashSet::new(),
             source_dir: resolved.clone(),
             has_source_dir,

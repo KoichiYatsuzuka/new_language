@@ -1,0 +1,253 @@
+// parser/subscript_call.rs — `x[..](..)` をテンプレートの呼び出しと添字の呼び出しのどちらで読むか（open_bugs.md #84）。
+//
+// `f[T](..)` はテンプレートの具体化の呼び出し、`fs[0](..)` はリストの要素の呼び出し（CPython と同じ）。どちらも `]` の直後が
+// `(` なので、先読み（`is_template_instantiation`）だけでは分からない。以前は全部テンプレートの呼び出しとして読み、`fs[0]()` は
+// `ParseError: expected type name`、`fs[i]()` は実行時に `TemplateError: expression is not a template` で止まっていた。
+//
+// ⇒ 次のどちらかなら添字として読む:
+//   1. `[..]` の中が型として読めない（数・文字列の値・演算子・`(`・スライスの `:` がある）: `fs[0]()` / `fs[i + 1]()` / `d["k"]()`
+//   2. `[` の左が変数（このファイルで `let` / `mut` / `const` / `for` / `except .. as` / 仮引数として束縛する名前）か、変数から
+//      始まる属性（`self.handlers[k]()`）か、名前でない式（`make()[i]()`）: `fs[i]()`
+// ⚠ テンプレートは名前で書く（`Box[int]` / `m.Box[int]`・`template_base_name`）。変数・`self`・呼び出しの結果がテンプレートの
+//   ことは無い（大域の名前を内側で同じ名前の変数で隠すのは静的な誤り）ので、2 で意味の変わる正しいプログラムは無い。
+// ⚠ 変数の名前はトークンの走査で集める（[`Parser::scan_variable_names`]・`scan_template_names` と同じ考え）。宣言より前に書いた
+//   使い方（関数の本体から後の大域を読む）も見える。テンプレート・関数・クラス・import が束縛する名前は除く（迷ったら従来どおり
+//   テンプレートの呼び出し）。REPL は前のブロックの変数を足す（[`Parser::add_known_variables`]）。
+
+use std::collections::HashSet;
+
+use crate::ast::Expr;
+use crate::token::{Spanned, Token};
+
+use super::Parser;
+
+impl Parser {
+    /// トークン列から、変数として束縛する名前を集める（テンプレート・関数・クラス・import が束縛する名前は除く）。
+    ///
+    /// 拾う形: `let` / `mut` / `const` の直後の名前（宣言・組の宣言・`let` / `mut` の仮引数・`for mut`・`except .. as mut`）、
+    /// `for` と `in` の間の名前、`except .. as` の名前、関数の仮引数（`(` の直下の `名前:` / `self`）、`名前 :=`。
+    pub(super) fn scan_variable_names(tokens: &[Spanned]) -> HashSet<String> {
+        let tok = |i: usize| tokens.get(i).map(|t| &t.token);
+        let mut vars: HashSet<String> = HashSet::new();
+        let mut not_vars: HashSet<String> = HashSet::new();
+        vars.insert("self".to_string());
+        let mut i = 0;
+        while i < tokens.len() {
+            match &tokens[i].token {
+                Token::Let | Token::Mut | Token::Const => {
+                    if let Some(Token::Ident(n)) = tok(i + 1) {
+                        vars.insert(n.clone());
+                    }
+                }
+                Token::Ident(n) if matches!(tok(i + 1), Some(Token::ColonEq)) => {
+                    vars.insert(n.clone());
+                }
+                // `for a, (b, c) in ..`（文・式・内包表記）
+                Token::For => {
+                    let mut j = i + 1;
+                    while let Some(t) = tok(j) {
+                        match t {
+                            Token::Ident(n) => {
+                                vars.insert(n.clone());
+                            }
+                            Token::Mut | Token::Let | Token::Comma | Token::LParen | Token::RParen => {}
+                            _ => break,
+                        }
+                        j += 1;
+                    }
+                }
+                // `except E as e:` / `except E as mut e:`
+                Token::Except => {
+                    let mut j = i + 1;
+                    while let Some(t) = tok(j) {
+                        match t {
+                            Token::As => {
+                                let k = if matches!(tok(j + 1), Some(Token::Mut)) { j + 2 } else { j + 1 };
+                                if let Some(Token::Ident(n)) = tok(k) {
+                                    vars.insert(n.clone());
+                                }
+                                break;
+                            }
+                            Token::Colon | Token::Newline | Token::Eof => break,
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                }
+                // `fn name[..](params)`: 名前は変数でない。`(` の直下の `名前:` / `名前,` / `名前)` は仮引数
+                Token::Fn | Token::Gen => {
+                    if let Some(Token::Ident(n)) = tok(i + 1) {
+                        not_vars.insert(n.clone());
+                    }
+                    let mut j = i + 2;
+                    if matches!(tok(j), Some(Token::LBracket)) {
+                        let mut depth = 0usize;
+                        while let Some(t) = tok(j) {
+                            match t {
+                                Token::LBracket => depth += 1,
+                                Token::RBracket => {
+                                    depth -= 1;
+                                    if depth == 0 {
+                                        j += 1;
+                                        break;
+                                    }
+                                }
+                                Token::Eof => break,
+                                _ => {}
+                            }
+                            j += 1;
+                        }
+                    }
+                    if matches!(tok(j), Some(Token::LParen)) {
+                        let mut depth = 0usize;
+                        let mut at_param_start = true;
+                        while let Some(t) = tok(j) {
+                            match t {
+                                Token::LParen | Token::LBracket | Token::LBrace => {
+                                    depth += 1;
+                                    if depth == 1 {
+                                        at_param_start = true;
+                                    }
+                                }
+                                Token::RParen | Token::RBracket | Token::RBrace => {
+                                    depth = depth.saturating_sub(1);
+                                    if depth == 0 {
+                                        break;
+                                    }
+                                }
+                                Token::Comma if depth == 1 => at_param_start = true,
+                                Token::Let | Token::Mut | Token::Star | Token::StarStar if depth == 1 => {}
+                                Token::Ident(n) if depth == 1 && at_param_start => {
+                                    vars.insert(n.clone());
+                                    at_param_start = false;
+                                }
+                                Token::Eof => break,
+                                _ if depth == 1 => at_param_start = false,
+                                _ => {}
+                            }
+                            j += 1;
+                        }
+                    }
+                }
+                Token::Class | Token::Trait | Token::Protocol | Token::Enum | Token::NewType | Token::Alias => {
+                    if let Some(Token::Ident(n)) = tok(i + 1) {
+                        not_vars.insert(n.clone());
+                    }
+                }
+                // `import ..` / `from .. import ..` の行の名前は全部除く（束縛名・別名・モジュールの道）
+                Token::Import | Token::From => {
+                    let mut j = i + 1;
+                    while let Some(t) = tok(j) {
+                        match t {
+                            Token::Ident(n) => {
+                                not_vars.insert(n.clone());
+                            }
+                            Token::Newline | Token::Eof => break,
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        vars.retain(|n| !not_vars.contains(n));
+        vars
+    }
+
+    /// REPL の前のブロックが束縛した変数の名前を足す（このブロックのトークンには無い・[`Self::scan_variable_names`]）。
+    pub fn add_known_variables(&mut self, names: impl IntoIterator<Item = String>) {
+        for n in names {
+            if !self.known_templates.contains(&n) {
+                self.known_variables.insert(n);
+            }
+        }
+    }
+
+    /// 今の `[`（`self.pos`）から対の `]` までに、型には書けないトークンがあるか（あれば添字・モジュールの doc の 1）。
+    ///
+    /// 型に書けるのは名前・型のキーワード・`[ ] , . -> ...`・`function{let x: T}` の `{ } :`・`let` / `mut` だけ。
+    pub(super) fn bracket_holds_non_type(&self) -> bool {
+        let mut i = self.pos + 1;
+        let mut depth = 1usize;
+        let mut braces = 0usize;
+        while let Some(t) = self.tokens.get(i).map(|s| &s.token) {
+            match t {
+                Token::LBracket => depth += 1,
+                Token::RBracket => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return false;
+                    }
+                }
+                Token::LBrace => braces += 1,
+                Token::RBrace => braces = braces.saturating_sub(1),
+                Token::Colon if braces > 0 => {}
+                Token::Int(_)
+                | Token::Float(_)
+                | Token::ImaginaryFloat(_)
+                | Token::Str(_)
+                | Token::Bytes(_)
+                | Token::FStr(_)
+                | Token::True
+                | Token::False
+                | Token::Plus
+                | Token::Minus
+                | Token::Star
+                | Token::Slash
+                | Token::SlashSlash
+                | Token::Percent
+                | Token::StarStar
+                | Token::At
+                | Token::EqEq
+                | Token::EqEqEq
+                | Token::NotEq
+                | Token::Lt
+                | Token::Gt
+                | Token::LtEq
+                | Token::GtEq
+                | Token::Amp
+                | Token::Pipe
+                | Token::Caret
+                | Token::Tilde
+                | Token::LtLt
+                | Token::GtGt
+                | Token::And
+                | Token::Or
+                | Token::Not
+                | Token::In
+                | Token::NotIn
+                | Token::Is
+                | Token::IsNot
+                | Token::If
+                | Token::Lambda
+                | Token::Await
+                | Token::FatArrow
+                | Token::ColonEq
+                | Token::Colon
+                | Token::ColonColon
+                | Token::LParen => return true,
+                Token::Newline | Token::Eof => return false,
+                _ => {}
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// `[` の左の式 `base` が変数（から始まる式）か（あれば添字・モジュールの doc の 2）。
+    pub(super) fn base_is_variable(&self, base: &Expr) -> bool {
+        let mut root = base;
+        while let Expr::Attr { object, .. } = root {
+            root = object;
+        }
+        match root {
+            Expr::Ident { name, .. } => self.known_variables.contains(name) && !self.known_templates.contains(name),
+            // テンプレートの具体化から始まる式（`Box[int].make[..]`）は従来どおり
+            Expr::TemplateInstantiate { .. } => false,
+            // 名前でない式（呼び出しの結果・添字・括弧の式など）はテンプレートでない
+            _ => true,
+        }
+    }
+}
