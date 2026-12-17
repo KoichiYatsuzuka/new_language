@@ -1,0 +1,39 @@
+# async_mut_string_share.ar — `mut` の文字列を呼び出し元と複数のタスクが同時に読む（open_bugs.md の #17）
+#
+# `mut` の変数はタスクへ参照のまま送る（ffi_value_exchange_plan.md 7-20）ので、呼び出し元と 4 つのタスクが同じ文字列の
+# 箱を持つ。各スレッドは `let a = s` などで参照の数を増減し続ける。参照の数を原子的でない操作で増減していたころ
+# （0.11.0 / 0.12.0）は、6 回中 4 回 Segmentation fault か不正命令で落ちた。object_memory_plan.md の 2-7 で、タスクへ
+# 送る値に共有中の印を立て、印の立った文字列は原子的に数えるようにした。
+#
+# 期待: 落ちずに、全部のスレッドが同じ数を返し、元の文字列が変わらないこと。
+from ..lib.check import check_eq
+
+fn touch(let s: str, let n: int) -> int:
+    mut total = 0
+    mut i = 0
+    while i < n:
+        let a = s
+        let b = s
+        let c = s
+        let t = a + "-"
+        total += len(b) + len(c) + len(t)
+        i += 1
+    return total
+
+mut mng = AsyncManager(num_thread=4)
+mut shared = "shared-text-" + str(7)
+mng <- async->int:
+    block_return touch(shared, 50000)
+mng <- async->int:
+    block_return touch(shared, 50000)
+mng <- async->int:
+    block_return touch(shared, 50000)
+mng <- async->int:
+    block_return touch(shared, 50000)
+let mine = touch(shared, 50000)
+mng.wait_for_finish()
+
+check_eq(mine, 2000000, "the caller's reads")
+check_eq(str(mng.results), "[2000000, 2000000, 2000000, 2000000]", "the tasks' reads")
+check_eq(str(mng.error_list), "[None, None, None, None]", "no task failed")
+check_eq(shared, "shared-text-7", "the shared string is unchanged")
