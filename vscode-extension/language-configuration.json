@@ -7,5 +7,11 @@
     { "open": "{", "close": "}" },
     { "open": "\"", "close": "\"", "notIn": ["string", "comment"] },
     { "open": "'", "close": "'", "notIn": ["string", "comment"] }
+  ],
+  "onEnterRules": [
+    { "beforeText": "^(?!\\s*(?:public|private|protected)\\s*:\\s*(?:#.*)?$)\\s*(?=[^#\\s])(?:[^#\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*:\\s*(?:#.*)?$",
+      "action": { "indent": "indent" } },
+    { "beforeText": "^\\s*(?:return|pass|break|continue|raise|block_return)\\b(?!(?:[^#\"']|\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')*[\\[({,\\\\]\\s*(?:#.*)?$)(?!.*[\\[({][^\\])}]*$).*$",
+      "action": { "indent": "outdent" } }
   ]
 }

@@ -134,6 +134,10 @@ renders as `let`, a writable one as `mut`, and `mut self` keeps its `mut`. This 
     to `src/lexer/keyword.rs` but not to the grammar, or the grammar colours a non-keyword.
 - `language-configuration.json` — bracket matching, comment tokens, auto-closing pairs
   (quotes do not auto-close inside strings / comments: `notIn`, judged by the grammar's token types).
+  `onEnterRules` indent after a line ending in `:` (a trailing comment ignored; not the section markers `public:` /
+  `private:` / `protected:`, whose members are not indented) and outdent after `return` / `pass` / `break` / `continue` /
+  `raise` / `block_return` (unless the line ends with an open bracket, `,` or `\`) — open_bugs.md #85. VS Code uses the first
+  rule whose `beforeText` matches. Check with `on_enter_check.js` (below).
 - **Built-in function declarations live in `src/built_in_stab/builtins.ars`, not in the extension.**
   It is the single source for both the type checker (return types and argument checks of `open` /
   `repr` / … — `src/type_check/builtins.rs` embeds it with `include_str!`) and the
@@ -185,6 +189,7 @@ cd ../crates/arrow-frontend && cargo build --release --target wasm32-unknown-unk
 | TextMate grammar agrees with the lexer | `./scripts/compare_tm_grammar.ps1` (`-VerboseDiff` shows each line; `-Files <f.ar>` for one file) | `SPILL: 0` (no string/comment carried from one line into code) and `keyword lists: match`. "other diffs" are in-line differences, reported only (0 as of 2026-10-31). Population: every example + `vscode-extension/test_fixtures/*.ar`. Uses VS Code's own TextMate engine (taken from its `node_modules.asar` into `target/tm_engine/`) |
 | No provider throws / no regressions | `ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe" stress.js` | `threw: 0`, `hover misses: 0`, `def misses: 0` |
 | One file in detail | `node run_debug.js <file.ar>` | see `vscode-debug-runner` |
+| Enter indents / outdents the right lines | `ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe" on_enter_check.js` | `ON-ENTER: OK` — the `onEnterRules` of `language-configuration.json` against hand-written cases and every `.ar` under `gate/` + `examples/` (a line whose next line is deeper must get `indent`; 96.8% / 28 false as of 2026-12-18). Only the regexes: the keypress itself needs VS Code |
 
 ⚠ The `node` on PATH may be too old to compile the wasm (it needs post-MVP opcodes). VS Code
 ships Node 24; run these with `ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe"` when in doubt.
