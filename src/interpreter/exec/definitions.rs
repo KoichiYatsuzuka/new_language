@@ -791,7 +791,10 @@ impl Interpreter {
                     } else {
                         Value::None
                     };
-                    static_vars.insert(fname.clone(), Rc::new(RefCell::new(val)));
+                    let cell = Rc::new(RefCell::new(val));
+                    // 終わるときに中身を捨てる（自分のインスタンスを持つと輪になる・open_bugs.md #53 ①）
+                    crate::interpreter::value::register_class_static_cell(&cell);
+                    static_vars.insert(fname.clone(), cell);
                 }
                 Stmt::Field {
                     name: fname,

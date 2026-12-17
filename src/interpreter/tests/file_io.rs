@@ -299,3 +299,20 @@ fn test_python_file_methods() {
     assert!(err.contains("OSError: not writable"), "{err}");
     cleanup(&path);
 }
+/// クラスの `static mut` が自分のインスタンスを持つと参照が輪になり、終わるときに放されなかった（open_bugs.md #53 ①）。
+/// 輪の中のインスタンスが持つファイルが閉じられず、書いた内容が出なかった（CPython は 5 バイト書く）。終わるときに
+/// `clear_class_statics` が `static mut` の値を捨て、輪を切る（`main` の `ClearClassStatics`）。
+#[test]
+fn a_file_held_through_a_class_static_is_flushed_at_exit() {
+    let path = temp_path("class_static_cycle");
+    cleanup(&path);
+    let src = format!(
+        "class Log:\n    static mut all: list[Log] = []\n    mut f: FileObject\n\n    fn __init__(mut self, let path: str) -> None:\n        self.f = open(path, \"w\")\n        Log.all.append(self)\n\nmut lg = Log(\"{path}\")\nlet n = lg.f.write(\"hello\")\n"
+    );
+    run(&src).unwrap();
+    // 実行が終わり、インタープリタを捨てた後も輪が残る（ファイルはまだ閉じていない）
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "", "the cycle should keep the file open until the statics are cleared");
+    crate::interpreter::value::clear_class_statics();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello");
+    cleanup(&path);
+}

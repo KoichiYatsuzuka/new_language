@@ -563,6 +563,16 @@ fn run_program(
         }
     }
     let _tw_dump = TwStatsDump;
+    // 終わるとき（正常に終わったときも、誤りで止まったときも）に、クラスの `static mut` の値を捨てる（open_bugs.md #53 ①）。
+    // 自分のクラスのインスタンスを持つと参照が輪になり、輪の中のインスタンスが持つファイルが閉じられず、書いた内容が出なかった。
+    // ⚠ `interp` より後に宣言する（先に drop される）。`close_all_generators` の後に走る（ジェネレータの `finally` が読める）
+    struct ClearClassStatics;
+    impl Drop for ClearClassStatics {
+        fn drop(&mut self) {
+            interpreter::value::clear_class_statics();
+        }
+    }
+    let _clear_statics = ClearClassStatics;
 
     // --- 各トップレベル文を順番に実行する ---
     #[cfg(feature = "prof")]

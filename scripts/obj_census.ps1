@@ -14,7 +14,7 @@
 #   数（作った − 放した）**を比べる。生成コードが参照の数を数え違えると、ここが食い違う（多ければ漏れ、少なければ二重の解放）。
 #   作った数は比べない（生成コードは一時的な値を作る数が VM と違う）。
 #   ⚠ さらに、生きている数は**どちらの実行でも 0** であること。0 でなければ VM 自身かインタープリタの漏れで、生成コードと
-#     比べても見つからないので落とす。⚠ 例外は下の `$KnownLeaks`（3-8 の始めに測った 6 件・open_bugs.md #53）: 書いてある数と
+#     比べても見つからないので落とす。⚠ 例外は下の `$KnownLeaks`（3-8 の始めに測った 6 件のうち、残る 4 件・open_bugs.md #53）: 書いてある数と
 #     **ちょうど同じ**なら通す。数が変わった・漏れが消えたときも落とす（一覧を直す）。
 #   放した塊の印: このビルドは放した塊の確保を返さず、管理用の語に印（参照の数 0）を書く。参照の数の増減が放した塊に触れると
 #   `internal error: a reference count of a freed ... block was changed` で止まる（終わり方が 0 でない → FAIL）。
@@ -123,11 +123,12 @@ function Format-Live($census) {
 }
 
 # 終わったときに放していない塊が残る既知のテスト（相対パス → 生きている数・open_bugs.md #53・2026-12-06 に測った）。
-#   - クラスの `static mut` の list がそのクラスのインスタンスを持つ（クラス ↔ インスタンスの循環。弱い参照が無い・D-3）
-#   - 非同期タスクを走らせたテストで文字列の箱が残る（原因は未調査）
+#   - 非同期タスクと `mut` で共有したインスタンスのクラスの、メソッドの本体（AST）の文字列のリテラル。クラスはプロセスが終わるまで
+#     放さない（object_memory_plan.md D-12）: 共有中のインスタンスはクラスの参照を返さず、ほかのスレッド用の予備の写しはプロセスの
+#     表に残る（value/thread_classes.rs・2-10）。クラスごとに決まった数で、タスクを走らせても増えない（2026-12-18 に確かめた）
+#   ⚠ 3-8 で載せた「クラスの `static mut` の list がそのクラスのインスタンスを持つ」2 件は、終わるときに `static mut` の値を捨てる
+#     ようにして消えた（2026-12-18・`clear_class_statics`）
 $KnownLeaks = @{
-    'lang\classes\auto_init_fresh_value.ar'  = 'inst=1 list=1 dict=0 set=0 str=0'
-    'lang\classes\store_fresh_value.ar'      = 'inst=1 list=1 dict=0 set=0 str=0'
     'async\async_mut_share_instance_class.ar' = 'inst=0 list=0 dict=0 set=0 str=3'
     'ffi\list_push_inline.ar'                 = 'inst=0 list=0 dict=0 set=0 str=2'
     'ffi\native_builtin_methods.ar'           = 'inst=0 list=0 dict=0 set=0 str=6'

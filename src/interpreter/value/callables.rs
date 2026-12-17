@@ -637,6 +637,42 @@ pub struct NewTypeParent {
     pub name: String,
 }
 
+thread_local! {
+    /// このスレッドで定義したクラスの `static mut` の欄（弱い参照・open_bugs.md #53 ①）。[`clear_class_statics`] が使う。
+    static CLASS_STATIC_CELLS: RefCell<Vec<std::rc::Weak<RefCell<Value>>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// クラスの `static mut` の欄を控える（クラスの定義を実行したとき・open_bugs.md #53 ①）。
+///
+/// ⚠ 非同期タスクへ送るクラスの写し（[`ClassValue::deep_clone`]）の欄は控えない。写しはタスクのスレッドのもので、
+/// メインスレッドの終わりにはまだ走っているかもしれない。
+pub fn register_class_static_cell(cell: &Rc<RefCell<Value>>) {
+    CLASS_STATIC_CELLS.with(|cells| cells.borrow_mut().push(Rc::downgrade(cell)));
+}
+
+/// プログラムの終わりに、このスレッドで定義したクラスの `static mut` の値を全部捨てる（open_bugs.md #53 ①）。
+///
+/// クラス → `static mut` の欄 → 自分のクラスのインスタンス → インスタンスの持つクラス、と参照が輪になると、
+/// 輪の中の物は誰も放さない（弱い参照は持たない・object_memory_plan.md D-3）。輪の中のインスタンスが持つファイルは閉じられず、
+/// 書いた内容が出ないまま終わった（CPython は終わるときに循環を集めて閉じる）。Arrow は格納のたびに値を写すので、
+/// インスタンス同士は輪にならず、輪ができる道はクラスの `static mut` を通るものだけ ⇒ ここを空にすれば全部放される。
+/// CPython が終わるときにモジュールのグローバルを片付けるのと同じ考え。
+///
+/// ⚠ Arrow のコードは呼ばない（値を捨てるだけ）。終わった後に呼ぶので、`static mut` を読む者はもういない。
+pub fn clear_class_statics() {
+    let cells = CLASS_STATIC_CELLS.with(|cells| std::mem::take(&mut *cells.borrow_mut()));
+    for weak in cells {
+        let Some(cell) = weak.upgrade() else { continue };
+        // ⚠ 捨てるのは借用を返してから（捨てた値の後始末がほかの欄を触っても借用が重ならない）
+        let old = match cell.try_borrow_mut() {
+            Ok(mut v) => std::mem::replace(&mut *v, Value::None),
+            // 借用中の欄は無いはず（終わった後）。あっても捨てずに残すだけで、正しさは変わらない（輪が残るだけ）
+            Err(_) => continue,
+        };
+        drop(old);
+    }
+}
+
 /// クラス定義の実行時表現。インスタンス化（`instantiate`）の雛形となる。
 ///
 /// - `name`: クラス名（`new_type` では派生名に上書きされる）
