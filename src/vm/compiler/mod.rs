@@ -168,6 +168,8 @@ struct Compiler {
     /// 今開いている `for mut` のループ変数のうち、このループ専用のセルを取ったもの（入れ子の関数が捕まえる・open_bugs.md #77・
     /// `take_for_cells`）。
     for_cell_targets: HashSet<String>,
+    /// 宣言で一度書いたセル（[`Self::fresh_cell_for_decl`]・open_bugs.md #83）。
+    declared_cells: HashSet<u16>,
     /// **ブロックスコープで見え方を管理する名前**（この Chunk の本体が宣言する名前・name_scope_plan.md の R-1）。
     ///
     /// ⚠⚠ 枠は本体の宣言を入れ子のブロックまで**先に全部**集めて振る（`collect_nested_decls`）ので、
@@ -410,6 +412,7 @@ impl Compiler {
             for_frame_slots: HashMap::new(),
             hidden_cells: HashMap::new(),
             for_cell_targets: HashSet::new(),
+            declared_cells: HashSet::new(),
             block_locals: HashSet::new(),
             visible_locals: HashSet::new(),
             block_scopes: vec![Vec::new()],

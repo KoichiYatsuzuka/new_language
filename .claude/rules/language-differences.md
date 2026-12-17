@@ -212,6 +212,9 @@
   - ⚠ Except recursion: a nested function may call itself, and `fn` / `gen` definitions written **back to back** (no
     statement in between) form a group whose members may call each other (phase 3; no forward declaration). Neither
     copies the function value, so no `Rc` cycle (`CapturedVar::SelfFn` / `Sibling`).
+  - ⚠ Each round of a loop makes new variables: the loop variable and every name declared in the body (open_bugs.md
+    #77 / #83, decided 2026-12-18). A nested function kept from one round still sees that round's variable after the loop
+    (`[100, 101, 102]`, where CPython's closures all see the last value).
   - ⚠ Class members are not variables: inside methods and the class body write `self.x` / `C.K` (bare `x` is
     `BareClassMember`). A local may reuse a member's name.
 - No `nonlocal` keyword: declare the outer variable as `mut` to allow inner functions to modify it

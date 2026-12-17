@@ -1,0 +1,140 @@
+# nested_fn_capture_loop_body.ar — 入れ子の関数が、ループの本体で宣言した変数を捕まえる（open_bugs.md #83）
+#
+# ブロックのスコープでは、ループの本体の宣言は実行するたびに新しい変数（利用者の決定 2026-12-18・#77 のループ変数と同じ）。
+# 捕まえた関数を取っておいてループの後で呼ぶと、周ごとの値が返る（CPython は 1 つの変数なので全部最後の値）。
+# ⚠ 以前は VM が関数の枠に名前ごとに 1 つのセルを置き、宣言は中身を書き換えるだけだったので、全部の周が 1 つの変数を共有し
+#   `[102, 102, 102]` になった。最上位の文の中の宣言は捕まえられず `VmForceError` だった。⇒ 捕まえられる変数の宣言で、ループの
+#   中なら新しいセルに取り替える（`FreshCell`）。最上位の文の中の宣言もセルにする。
+from ...lib.check import check_eq
+
+# ── for の本体の mut（定義の後の書き込みも見える） ──
+fn for_mut() -> list[int]:
+    mut fs: list[function[]->int] = []
+    for i in range(3):
+        mut c = i
+        fn g() -> int:
+            return c
+        c += 100
+        fs.append(g)
+    mut out: list[int] = []
+    for f in fs:
+        out.append(f())
+    return out
+
+check_eq(for_mut(), [100, 101, 102], "for body mut: one variable per round")
+
+# ── while の本体・本体の中の if の中 ──
+fn while_and_if() -> list[int]:
+    mut fs: list[function[]->int] = []
+    mut k = 0
+    while k < 3:
+        mut c = k
+        fn w() -> int:
+            return c
+        c += 10
+        fs.append(w)
+        if k >= 0:
+            mut d = k
+            fn b() -> int:
+                return d
+            d *= 2
+            fs.append(b)
+        k += 1
+    mut out: list[int] = []
+    for f in fs:
+        out.append(f())
+    return out
+
+check_eq(while_and_if(), [10, 0, 11, 2, 12, 4], "while body and if inside the loop")
+
+# ── 関数の中の書き込みは、その周の変数だけを変える ──
+fn writes() -> list[int]:
+    mut fs: list[function[]->int] = []
+    for i in range(3):
+        mut c = i
+        fn bump() -> int:
+            c += 1
+            return c
+        fs.append(bump)
+    mut out: list[int] = []
+    for f in fs:
+        out.append(f())
+        out.append(f())
+    return out
+
+check_eq(writes(), [1, 2, 2, 3, 3, 4], "each round's function keeps its own counter")
+
+# ── 組の宣言・let（同じ名前の mut がほかで捕まえられてセルになる） ──
+fn tuple_and_let() -> list[int]:
+    mut fs: list[function[]->int] = []
+    for i in range(3):
+        let a, mut b = (i, i * 10)
+        fn t() -> int:
+            return a + b
+        b += 1
+        fs.append(t)
+    for i in range(2):
+        mut a = 0
+        fn touch() -> None:
+            a += 1
+        touch()
+    for i in range(3):
+        let a = i + 50
+        fn l() -> int:
+            return a
+        fs.append(l)
+    mut out: list[int] = []
+    for f in fs:
+        out.append(f())
+    return out
+
+check_eq(tuple_and_let(), [1, 12, 23, 50, 51, 52], "tuple declarations and let in the loop body")
+
+# ── 兄弟のブロックの同じ名前は別の変数 ──
+fn siblings() -> list[int]:
+    mut fs: list[function[]->int] = []
+    if True:
+        mut c = 1
+        fn s1() -> int:
+            return c
+        fs.append(s1)
+    if True:
+        mut c = 2
+        fn s2() -> int:
+            return c
+        fs.append(s2)
+    mut out: list[int] = []
+    for f in fs:
+        out.append(f())
+    return out
+
+check_eq(siblings(), [1, 2], "the same name in sibling blocks")
+
+# ── for 式の本体 ──
+fn for_expr() -> list[int]:
+    mut fs: list[function[]->int] = []
+    let ys = for i in range(3) -> list[int]:
+        mut c = i * 3
+        fn e() -> int:
+            return c
+        fs.append(e)
+        loop_yield c
+    mut out: list[int] = ys
+    for f in fs:
+        out.append(f())
+    return out
+
+check_eq(for_expr(), [0, 3, 6, 0, 3, 6], "for expression body")
+
+# ── 最上位の for の本体（以前は VmForceError） ──
+mut top: list[function[]->int] = []
+for i in range(3):
+    mut c = i
+    fn g() -> int:
+        return c
+    c += 7
+    top.append(g)
+mut top_out: list[int] = []
+for f in top:
+    top_out.append(f())
+check_eq(top_out, [7, 8, 9], "top-level for body")

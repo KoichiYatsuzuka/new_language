@@ -230,6 +230,27 @@ fn compile_toplevel_stmt_inner(
         bail("nested-decls", None);
         return None;
     }
+    // この文の内側の宣言（ループの本体・ブロックの中）を入れ子の `fn` が可変に捕まえるものはセルへ移す（`compile_fn_inner` と同じ
+    // 手順・open_bugs.md #83）。⚠ 以前は最上位の文がセルを持たなかったので、最上位の `for` の本体で `mut c = i` と
+    // `fn g() -> int: return c` を書くと `VmForceError` で実行できなかった（関数の中なら動いた）。
+    // ⚠ 最上位の宣言そのものは大域（`slots` に無い）ので対象外。slot は解放しない（`compile_fn_inner` の同じ箇所の doc）。
+    let mut cells: HashMap<String, u16> = HashMap::new();
+    let mut cell_by_slot: HashMap<u16, u16> = HashMap::new();
+    let mut free_in_nested: Vec<String> = nested_fn_free_names(body).into_iter().collect();
+    free_in_nested.sort(); // 採番順を安定させる
+    for name in free_in_nested {
+        let Some(&slot) = slots.get(&name) else { continue };
+        if !slot_mut.get(slot as usize).copied().unwrap_or(false) {
+            continue; // 不変ローカルのキャプチャは値の複製で足りる（従来どおり slot）
+        }
+        let idx = u16::try_from(cells.len()).ok()?;
+        slots.remove(&name);
+        cells.insert(name.clone(), idx);
+        cell_by_slot.insert(slot, idx);
+    }
+    let n_cells = cells.len();
+    // ブロックの中の名前（R-1）はセルへ移した名前も含める（下の `track_block_locals`）
+    let block_locals: Vec<String> = slots.keys().chain(cells.keys()).cloned().collect();
 
     let mut local_names = vec![String::new(); n as usize];
     for (name, &slot) in &slots {
@@ -243,15 +264,16 @@ fn compile_toplevel_stmt_inner(
         slot_mut,
         slot_type,
         named_locals: n,
-        chunk: Chunk { n_locals: n as usize, ..Chunk::default() },
+        chunk: Chunk { n_locals: n as usize, n_cells, ..Chunk::default() },
+        cells,
+        cell_by_slot,
         toplevel_globals: toplevel_globals.clone(),
         // 最上位に `static` は無い（あれば定義文として #10-d の担当）。
         ..Compiler::base(mode, annotations)
     };
     // この文の内側の宣言（ループ本体・ブロック式の中）はすべてブロックの中の名前（R-1）。
     // ⚠ 最上位の宣言そのものは大域で `slots` に入らないので対象外（`DeclareGlobal`）。
-    let names: Vec<String> = c.slots.keys().cloned().collect();
-    c.track_block_locals(names);
+    c.track_block_locals(block_locals);
 
     c.compile_stmt(stmt)?;
     // 最上位文は値を返さない（`Return` は型検査が最上位で禁じる）。

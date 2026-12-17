@@ -151,6 +151,7 @@ impl Compiler {
                     self.emit(Op::DeclareGlobal(ni, DeclKind::Const));
                 } else if let Some(&i) = self.cells.get(name) {
                     // 同じ名前の `mut` が捕まえられてセルになった（known_bugs.md #58）
+                    self.fresh_cell_for_decl(i);
                     self.emit(Op::StoreCell(i));
                 } else {
                     let slot = self.slot_of(name)?;
@@ -167,6 +168,7 @@ impl Compiler {
                 } else if let Some(&i) = self.cells.get(name) {
                     // 入れ子 `fn` に可変キャプチャされるローカル（#27-d 段階 2b）。
                     // deep_copy はセル版でも同じ（`Stmt::Mut` は常に複製する）。
+                    self.fresh_cell_for_decl(i);
                     self.emit(Op::StoreCellDeepCopy(i));
                 } else {
                     let slot = self.slot_of(name)?;
@@ -768,6 +770,7 @@ impl Compiler {
             self.emit_coerce_binding(type_ann, e);
             self.emit(store);
             if let Some(i) = cell {
+                self.fresh_cell_for_decl(i);
                 self.emit(Op::LoadLocal(slot));
                 self.emit(Op::StoreCell(i));
                 self.free_temp();
@@ -929,6 +932,22 @@ impl Compiler {
         Some(out)
     }
 
+    /// 捕まえられた変数（セル `i`）の宣言で、書く前に新しいセルに取り替える（`FreshCell`・open_bugs.md #83）。
+    ///
+    /// ブロックのスコープでは、宣言を実行するたびに新しい変数ができる。VM は関数の枠に名前ごとに 1 つのセルを置くので、宣言が
+    /// 中身を書き換えるだけだと、ループの本体の宣言を捕まえた関数が全部の周で 1 つの変数を共有し、ループの後で呼ぶと全部
+    /// 最後の周の値になった（#77 のループ変数と同じ）。取り替えるのは、ループの中の宣言（2 回目からの実行）と、同じセルを前の
+    /// 宣言でもう書いたとき（兄弟のブロックの同じ名前・known_bugs.md #58。前のブロックで作った関数が後の宣言の値を見ない）。
+    /// どちらでもない宣言（セルの最初の宣言）は取り替えない（枠の始めの空のセルに書けばよい・命令列も変わらない）。
+    /// ⚠ 右辺を評価した後に出す（右辺が同じ名前の前の変数を読むことは無い〔同じ名前を外側で宣言し直すのは静的な誤り〕が、
+    ///   命令の並びを宣言の書き込みの直前にそろえる）。
+    pub(super) fn fresh_cell_for_decl(&mut self, i: u16) {
+        let again = !self.declared_cells.insert(i);
+        if again || !self.loops.is_empty() {
+            self.emit(Op::FreshCell(i));
+        }
+    }
+
     /// 周の始め（ループ変数を束縛した直後）に、[`Self::take_for_cells`] のセルを新しいセルに取り替えて要素を移す（open_bugs.md #77）。
     pub(super) fn emit_for_cell_binds(&mut self, cells: &[(u16, u16)]) {
         for &(idx, slot) in cells {
@@ -1063,6 +1082,11 @@ impl Compiler {
                 }
             }
             None => self.compile_expr(value)?,
+        }
+        if any_slot {
+            for &c in cells.iter().flatten() {
+                self.fresh_cell_for_decl(c);
+            }
         }
         let i = u32::try_from(self.chunk.tuple_decls.len()).ok()?;
         self.chunk.tuple_decls.push(crate::vm::chunk::TupleDecl {

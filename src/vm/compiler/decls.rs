@@ -59,9 +59,13 @@ pub(super) fn nested_fn_free_names(body: &[Stmt]) -> HashSet<String> {
                     P::ModuleBody(_) => {}
                     // async 本体は送出時にディープクローンされ別チャンクになる。
                     P::AsyncBody(_) => {}
-                    // 式の中のブロック式に置かれた `fn` はここでは拾わない（従来どおり）。
-                    // ⚠ 拾うとセル化の対象が増えてバイトコードが動くので別タスク。
-                    P::Expr(_) | P::MatchPattern(_) => {}
+                    // 式の中のブロック式（`for` / `while` / `if` / `match` / `block` の式）の本体に置かれた `fn` も拾う（同じフレーム・
+                    // open_bugs.md #83）。⚠ 以前は拾わず、`let ys = for .. -> list[int]:` の本体の `mut c` を本体の `fn` が
+                    //   捕まえると、セルにならずに `VmForceError` だった（文の `for` なら動いた）。セルが増えるのはこの形だけ
+                    //   （ほかの関数の命令列は変わらない）。
+                    P::Expr(e) => walk_expr(e, out),
+                    // パターンの中のブロック式の宣言は枠を取らない（`collect_expr_decls` が降りない）ので、拾っても使われない。
+                    P::MatchPattern(_) => {}
                     // 束縛。自由変数とは逆向きの問い。
                     P::ForTarget(_) | P::ExceptAlias(_) => {}
                     // 既存の名前への代入。宣言でも自由変数解析の入力でもない
@@ -70,6 +74,21 @@ pub(super) fn nested_fn_free_names(body: &[Stmt]) -> HashSet<String> {
                 }
             });
         }
+    }
+    /// 式の中のブロック式の本体を [`walk`] で辿る（文の本体と同じフレーム）。
+    fn walk_expr(e: &Expr, out: &mut HashSet<String>) {
+        // ⚠ **`_ => {}` を書かない**（`SubPart` に種類が増えたらここで決める）。
+        crate::expr_walk::each_subpart(e, &mut |part| {
+            use crate::expr_walk::SubPart as P;
+            match part {
+                P::Plain(x) | P::Control(x) => walk_expr(x, out),
+                P::Body(b) => walk(b, out),
+                // 束縛（自由変数とは逆向きの問い）
+                P::ForTarget(_) => {}
+                // 上の `StmtPart::MatchPattern` と同じ理由で降りない
+                P::MatchPattern(_) => {}
+            }
+        });
     }
     let mut out = HashSet::new();
     walk(body, &mut out);
