@@ -119,6 +119,11 @@ interface Analysis extends AnalysisResult {
     members: Record<string, MemberTable>;
     /** 構文エラー中に、直前に通ったテキストの結果（`lastGood`）を今のトークンに重ねたものか（`getAnalysis`）。位置がずれうる。 */
     stale?: boolean;
+    /**
+     * 構文エラーはあるが、誤りの文を差し替えて読み直せた結果か（`ok` は false・open_bugs.md #68）。宣言・型・スコープは
+     * **今のテキスト**のもの（差し替えた行の宣言だけが無い）。旧い wasm は出さない。
+     */
+    recovered?: boolean;
     /** この結果を作ったテキストの行（`getAnalysis` が付ける）。`stale` のとき、今のテキストと同じ所かを確かめるのに使う。 */
     sourceLines?: string[];
 }
@@ -163,7 +168,7 @@ function useIndexOf(analysis: Analysis): Map<string, Pos | null> {
 interface CacheEntry {
     /** このバージョンの解析結果。構文エラーなら `null`。 */
     fresh: Analysis | null;
-    /** 直近で構文が通ったときの結果。入力途中の穴埋めに使う。 */
+    /** 直近で構文が通ったとき（か、誤りの文を差し替えて読み直せたとき・`recovered`）の結果。入力途中の穴埋めに使う。 */
     lastGood: Analysis | null;
     /**
      * プロバイダへ実際に渡すもの。構文エラー中は「`lastGood` の宣言表 ＋
@@ -270,6 +275,14 @@ function getAnalysis(document: vscode.TextDocument): Analysis | null {
         // wasm 自体が使えない。旧実装へのフォールバックはしない（二重実装を残さないため）。
         cache.set(key, { fresh: null, lastGood, view: lastGood, version: document.version });
         return lastGood;
+    }
+    if (!result.ok && result.recovered) {
+        // 構文エラーだが、wasm が誤りの文を差し替えて読み直せた（open_bugs.md #68）。宣言・型は今のテキストのものなので
+        // そのまま使い、次に読み直せなかったときの穴埋め（`lastGood`）にもする。`fresh` は null のまま（診断は構文エラー 1 件）。
+        if (!result.tokens) result.tokens = [];
+        result.sourceLines = document.getText().replace(/\r\n/g, '\n').split('\n');
+        cache.set(key, { fresh: null, lastGood: result, view: result, version: document.version });
+        return result;
     }
     if (!result.ok) {
         // 構文エラー。宣言・スコープ・型は `lastGood`（**古いテキスト**）で埋めるしかないが、

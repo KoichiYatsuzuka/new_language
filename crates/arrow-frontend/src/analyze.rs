@@ -17,6 +17,9 @@
 //! | `tokens`      | `lexer::editor_tokens`（トークンの範囲＋コメント） | Semantic tokens / 語の特定 / 受け手判定 / 呼び出し文脈 |
 //! | `members`     | AST のクラス/トレイト/列挙本体 ＋ **import した名前空間** | `.` 補完 |
 //!
+//! ⚠ 構文エラーがあっても、誤りの文の行を差し替えて読み直せたら（`recover_parse`・open_bugs.md #68）宣言・型・スコープも
+//!   今のテキストのものを返す（`recovered: true`）。
+//!
 //! ⚠ `tokens` だけは **`ok: false` のときも現在のテキストのもの**を返す。
 //!   `Lexer::tokenize()` は失敗しないので構文エラー中でも正しく、拡張が
 //!   lastGood（古いテキスト）の位置を今のバッファに当てずに済む。
@@ -440,9 +443,10 @@ pub fn builtin_methods_json() -> String {
 
 /// 解析結果を JSON 文字列で返す（ファイルに無いソース。import の探索の起点を持たない）。
 ///
-/// `ok` が false のときは構文エラーで AST が得られなかったことを意味する。その場合
-/// `symbols` などは空配列になるので、拡張側は**前回成功時の結果を保持**して使う
-/// （入力途中は常に構文不正なので、そこで情報を全部消すと使い物にならない）。
+/// `ok` が false のときは構文エラーがある（`parseError` / `parseErrorAt` は CLI と同じ最初の誤り）。
+/// 誤りの文を差し替えて読み直せたら（[`recover_parse`]・open_bugs.md #68）`recovered: true` で、`symbols` などは
+/// **今のテキストの**ものが入る（型の誤りは出さない）。読み直せなければ `symbols` などは空配列で、拡張側は
+/// **前回の結果を保持**して使う（入力途中は常に構文不正なので、そこで情報を全部消すと使い物にならない）。
 pub fn analyze_json(source: &str, filename: &str) -> String {
     analyze_impl(source, filename, None)
 }
@@ -479,11 +483,14 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<std::path::Path
     // import 先のモジュールは前回までの解析のものを使い、読めなかった import では止まらない
     // （`ModuleStore`・`Parser::reuse_modules`）。
     let root = source_dir.clone().unwrap_or_else(|| PathBuf::from("."));
-    let mut parser = Parser::new(tokens, source_dir);
+    let mut parser = Parser::new(tokens, source_dir.clone());
     reuse_modules(&mut parser, &root);
     let parsed = parser.parse_program();
     let last_node_id = parser.node_counter().get();
-    keep_modules(&mut parser, root, last_node_id);
+    keep_modules(&mut parser, root.clone(), last_node_id);
+    // 構文の誤りがあっても、誤りの文を差し替えて読み直せたら（`recover_parse`）その AST で解析を続ける
+    // （open_bugs.md #68）。`parse_failure` はそのときの最初の誤り（CLI と同じ文面・位置）。
+    let mut parse_failure: Option<(String, Value)> = None;
     let stmts = match parsed {
         Ok(stmts) => stmts,
         Err(e) => {
@@ -502,6 +509,11 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<std::path::Path
                 None => (e, parser.editor_index().parse_error_pos),
             };
             let at = pos.map(|(l, c)| pos_json(&cols, l, c)).unwrap_or(Value::Null);
+            if let Some((recovered, stmts)) = recover_parse(source, filename, &source_dir, &root, &parser) {
+                parser = recovered;
+                parse_failure = Some((strip_ansi(&message), at));
+                stmts
+            } else {
             return json!({
                 "ok": false,
                 "parseError": strip_ansi(&message),
@@ -516,6 +528,7 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<std::path::Path
                 "members": {},
             })
             .to_string();
+            }
         }
     };
 
@@ -550,15 +563,20 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<std::path::Path
     let (errors, warnings, annotations, records) = TypeChecker::check_program_for_editor(&stmts);
 
     let mut diagnostics: Vec<Value> = Vec::with_capacity(errors.len() + warnings.len());
+    // 立ち直った解析（`parse_failure`）では型の誤りを出さない。CLI は構文の誤りで止まり型検査まで進まないので、出すと
+    // CLI に無い誤りになる。差し替えた文が束縛した名前も無い（「定義されていない」が的外れに出る）。
+    let report = parse_failure.is_none();
     // 読み込めなかった import（`EditorIndex::import_errors`）。CLI はここで構文解析を止める（`ParseError`）。
-    for ((line, col), message) in &parser.editor_index().import_errors {
+    for ((line, col), message) in parser.editor_index().import_errors.iter().filter(|_| report) {
         let at = (*line != 0).then(|| Span { file: std::sync::Arc::from(filename), line: *line, col: *col });
         diagnostics.push(diag_json(&cols, at.as_ref(), SEVERITY_ERROR, strip_ansi(message), "ParseError"));
     }
     // ⚠ このドキュメントの位置の誤りだけを出す。import 先のモジュールの中の誤り（位置がそのファイル）を
     //   ここに出すと、このドキュメントの同じ行・列に波線が付く。
     let here = |span: Option<&Span>| span.is_none_or(|s| &*s.file == filename);
-    if let Some(e) = &meta_error {
+    if !report {
+        // 構文の誤りは `parseError` で返す（上の注意）。
+    } else if let Some(e) = &meta_error {
         if unloaded_import {
             // 報告しない（上の注意）。型エラーも出さない（展開前の AST の誤りは当てにならない）。
         } else {
@@ -720,9 +738,16 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<std::path::Path
         uses.push(json!({ "at": pos_json(&cols, pos.0, pos.1), "decl": decl }));
     }
 
+    let (parse_error, parse_error_at) = match parse_failure {
+        Some((message, at)) => (Value::String(message), at),
+        None => (Value::Null, Value::Null),
+    };
     json!({
-        "ok": true,
-        "parseError": Value::Null,
+        // ⚠ 立ち直った解析も `ok: false`（構文の誤りがある）。`recovered: true` のときは宣言・型などが今のテキストの
+        //   もの（誤りの文を差し替えて読み直したもの）で、拡張は `lastGood` の代わりにそれを使う（`getAnalysis`）。
+        "ok": parse_error.is_null(),
+        "recovered": !parse_error.is_null(),
+        "parseError": parse_error,
         "diagnostics": diagnostics,
         "symbols": symbols,
         "scopes": scopes,
@@ -730,11 +755,81 @@ fn analyze_impl(source: &str, filename: &str, source_dir: Option<std::path::Path
         "uses": uses,
         "typeRefs": type_refs,
         "tokens": tokens_json,
-        "parseErrorAt": Value::Null,
+        "parseErrorAt": parse_error_at,
         "members": Value::Object(members),
         "stmtCount": stmts.len(),
     })
     .to_string()
+}
+
+/// 立ち直りで読み直す回数の上限（[`recover_parse`]）。1 回で 1 行の段階を 1 つ進めるので、誤りが少なければ数回で済む。
+const RECOVER_MAX_PASSES: usize = 48;
+
+/// 構文の誤りで止まったソースを、**誤りの文の行を差し替えて読み直す**（open_bugs.md #68 の ①）。読めたらその構文解析器と AST。
+///
+/// 打っている途中（`let b = foo(a,`）のソースは常に構文の誤りを持つ。以前はそこで宣言・型・スコープを 1 つも返さず、拡張は
+/// 直前に通ったテキストの結果（`lastGood`）を今のテキストに重ねていたので、行を足し引きした後はインレイヒント・意味の色・
+/// ホバーが古い位置のまま別のコードに付いた（開いた時点で誤りがあれば何も出なかった）。
+///
+/// 差し替えは行ごとに 2 段: ① 字下げを保ったまま `pass`（次の行の方が深く字下げしてあれば `block:`。本体を生かす）、
+/// ② 空行。どの行を進めるかは、いちばん内側の読みかけの文の先頭の行（`EditorIndex::failed_stmt`）から止まった行までのうち、
+/// まだ空行でない最初の行。⚠ 行の数と、差し替えない行の文字の位置は変えない（位置は元のテキストのまま使える）。
+/// ⚠ 閉じていない括弧（`foo(a,`）は字句解析が改行を無視するので、続く行は 1 つの文に飲み込まれる。止まった行はその先なので、
+///   括弧を開いた文の行を差し替えれば、続く行は元の文として読める。
+/// ⚠ CLI の構文解析は変えない（誤りは最初の 1 つで止まる）。ここはエディタだけ。
+fn recover_parse(
+    source: &str,
+    filename: &str,
+    source_dir: &Option<PathBuf>,
+    root: &PathBuf,
+    failed: &Parser,
+) -> Option<(Parser, Vec<Stmt>)> {
+    let mut lines: Vec<String> = source.split('\n').map(str::to_string).collect();
+    // 行ごとの段階（0: 元のまま・1: `pass` / `block:`・2: 空行）。
+    let mut stage = vec![0u8; lines.len()];
+    // (止まった行, 読みかけの文の先頭の行)
+    let stopped = |index: &crate::parser::editor_index::EditorIndex| {
+        index.parse_error_pos.map(|(line, _)| (line, index.failed_stmt.map(|(l, _)| l)))
+    };
+    let mut at = stopped(failed.editor_index());
+    for _ in 0..RECOVER_MAX_PASSES {
+        let (stop_line, stmt_line) = at?;
+        let first = stmt_line.filter(|&l| l <= stop_line).unwrap_or(stop_line);
+        let target = (first..=stop_line).find(|&l| stage.get(l - 1).is_some_and(|&s| s < 2))?;
+        let i = target - 1;
+        stage[i] += 1;
+        let cr = if lines[i].ends_with('\r') { "\r" } else { "" };
+        let indent: String = lines[i].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+        lines[i] = if stage[i] == 1 {
+            let opens_body = next_code_indent(&lines, &stage, i).is_some_and(|n| n > indent.chars().count());
+            format!("{indent}{}{cr}", if opens_body { "block:" } else { "pass" })
+        } else {
+            cr.to_string()
+        };
+        let patched = lines.join("\n");
+        let (tokens, _) = tokenize_with_spans(&patched, filename);
+        let mut parser = Parser::new(tokens, source_dir.clone());
+        reuse_modules(&mut parser, root);
+        let parsed = parser.parse_program();
+        if let Ok(stmts) = parsed {
+            let last_node_id = parser.node_counter().get();
+            keep_modules(&mut parser, root.clone(), last_node_id);
+            return Some((parser, stmts));
+        }
+        at = stopped(parser.editor_index());
+    }
+    None
+}
+
+/// 行 `i` より後ろで、最初のコードの行（空行・コメントだけの行・空行に差し替えた行を除く）の字下げの幅（[`recover_parse`]）。
+fn next_code_indent(lines: &[String], stage: &[u8], i: usize) -> Option<usize> {
+    lines.iter().zip(stage).skip(i + 1).find_map(|(line, &s)| {
+        let body = line.trim();
+        if s == 2 || body.is_empty() || body.starts_with('#') {
+            return None;
+        }
+        Some(line.chars().take_while(|c| *c == ' ' || *c == '\t').count())
+    })
 }
 
 /// 宣言表の束縛（`Decl::binding`）に、型検査器が記録した束縛の型（`BindingRecord`）を割り当てる。

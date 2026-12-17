@@ -145,6 +145,15 @@ function getAnalysis(document) {
         cache.set(key, { fresh: null, lastGood, view: lastGood, version: document.version });
         return lastGood;
     }
+    if (!result.ok && result.recovered) {
+        // 構文エラーだが、wasm が誤りの文を差し替えて読み直せた（open_bugs.md #68）。宣言・型は今のテキストのものなので
+        // そのまま使い、次に読み直せなかったときの穴埋め（`lastGood`）にもする。`fresh` は null のまま（診断は構文エラー 1 件）。
+        if (!result.tokens)
+            result.tokens = [];
+        result.sourceLines = document.getText().replace(/\r\n/g, '\n').split('\n');
+        cache.set(key, { fresh: null, lastGood: result, view: result, version: document.version });
+        return result;
+    }
     if (!result.ok) {
         // 構文エラー。宣言・スコープ・型は `lastGood`（**古いテキスト**）で埋めるしかないが、
         // `tokens` だけは今のテキストのものが来ている（`Lexer::tokenize()` は失敗しない）。

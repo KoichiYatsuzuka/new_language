@@ -198,6 +198,12 @@ pub struct EditorIndex {
     /// 位置だけが要るのだから、宣言や型参照と同じく**副次テーブルに控える**のが釣り合う。
     /// パーサが止まった時点の `self.pos` がそのまま失敗位置なので、推測は一切要らない。
     pub parse_error_pos: Option<Pos>,
+    /// 構文エラーで止まったときの、**いちばん内側の読みかけの文の先頭の行**（1 始まり）と、そのときのトークンの添字。
+    ///
+    /// 拡張の立ち直り（`crates/arrow-frontend` の `analyze` の `recover_parse`・open_bugs.md #68）が、どの行を
+    /// 差し替えて読み直すかを決めるのに使う。誤りが外側の文へ伝わる間は、同じトークンで止まった誤りなので上書きしない
+    /// （`Parser::note_failed_stmt`）。
+    pub failed_stmt: Option<(usize, usize)>,
     /// 読み込めなかった import（位置と誤りの文面）。
     ///
     /// CLI は import 先を読めなければ構文解析を止める（`ParseError`）。拡張は止めずに、その文の誤りとして
@@ -231,6 +237,7 @@ impl EditorIndex {
             type_refs: Vec::new(),
             alias_depth: 0,
             parse_error_pos: None,
+            failed_stmt: None,
             import_errors: Vec::new(),
             current: 0,
             pending: Vec::new(),

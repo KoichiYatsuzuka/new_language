@@ -203,6 +203,7 @@ impl Parser {
         let mut stmt = match self.parse_stmt_inner() {
             Ok(stmt) => stmt,
             Err(e) => {
+                self.note_failed_stmt(start);
                 self.leave_editor_stmt(mark, None);
                 return Err(e);
             }

@@ -246,6 +246,23 @@ impl Parser {
         }
     }
 
+    /// 文 `start`（トークンの添字）の構文解析が失敗したことを控える（[`EditorIndex::failed_stmt`](crate::parser::editor_index::EditorIndex::failed_stmt)）。
+    ///
+    /// ⚠ 誤りは内側の文から外側の文へ伝わるので、いま止まっているトークン（`self.pos`）が控えたものと同じなら
+    ///   上書きしない（いちばん内側の文を残す）。別のトークンなら新しい誤り（先読みで捨てた誤りの後）なので控え直す。
+    #[allow(unused_variables)]
+    pub(crate) fn note_failed_stmt(&mut self, start: usize) {
+        #[cfg(feature = "editor")]
+        {
+            if self.editor.failed_stmt.is_some_and(|(_, at)| at == self.pos) {
+                return;
+            }
+            if let Some(line) = self.tokens.get(start).map(|t| t.span.line).filter(|&l| l != 0) {
+                self.editor.failed_stmt = Some((line, self.pos));
+            }
+        }
+    }
+
     /// 読み込めなかった import を控える（[`EditorIndex::import_errors`](crate::parser::editor_index::EditorIndex::import_errors)）。
     ///
     /// 位置は**いま見ているトークン**（CLI がそこで構文解析を止め、そこを誤りの位置にする・
