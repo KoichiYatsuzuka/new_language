@@ -1,0 +1,47 @@
+# block_value_function_type.ar — `loop_yield` / `block_return` で関数の値を、関数の型の注釈の式に返す（open_bugs.md #82）
+#
+# 実行時の値の型の確かめ（`value_matches_type_ann`）は、引数と戻り値の型を書いた関数の型（`function[]->int`・
+# `function[int]->int`）を、ほかの容器の型と同じく外側だけ見る（呼べる値か）。署名は静的検査が確かめる。
+# ⚠ 以前は書いた形が関数の値に合わず、`loop_yield one` を `->list[function[]->int]` に積むと
+#   `TypeError: loop_yield value has type 'function', but element type 'function[]->int' was expected` だった
+#   （静的には通り、`fs.append(one)` も通った）。
+from ...lib.check import check_eq
+
+fn one() -> int:
+    return 1
+
+fn twice(let x: int) -> int:
+    return x * 2
+
+# ── for 式の loop_yield ──
+let gs = for i in range(2) -> list[function[]->int]:
+    loop_yield one
+check_eq(len(gs), 2, "two functions collected")
+let g0 = gs[0]
+check_eq(g0(), 1, "the collected function is callable")
+
+# ── while 式の loop_yield（引数を取る関数） ──
+mut k = 0
+let hs = while k < 2 -> list[function[int]->int]:
+    k += 1
+    loop_yield twice
+let h0 = hs[1]
+check_eq(h0(5), 10, "while expression collects functions taking arguments")
+
+# ── block 式の block_return ──
+let b = block -> function[]->int:
+    block_return one
+check_eq(b(), 1, "block_return of a function value")
+
+# ── if 式の block_return（入れ子の関数） ──
+fn pick(let flag: bool) -> int:
+    fn inner(let x: int) -> int:
+        return x + 100
+    let f = if flag -> function[int]->int:
+        block_return inner
+    else:
+        block_return twice
+    return f(1)
+
+check_eq(pick(True), 101, "if expression returns a nested function")
+check_eq(pick(False), 2, "if expression returns a top-level function")
