@@ -165,6 +165,9 @@ struct Compiler {
     for_frame_slots: HashMap<String, u16>,
     /// ループの間だけ隠しているセル（ループ変数と同じ名前の、捕まえられた `mut`・known_bugs.md #57）。
     hidden_cells: HashMap<String, u16>,
+    /// 今開いている `for mut` のループ変数のうち、このループ専用のセルを取ったもの（入れ子の関数が捕まえる・open_bugs.md #77・
+    /// `take_for_cells`）。
+    for_cell_targets: HashSet<String>,
     /// **ブロックスコープで見え方を管理する名前**（この Chunk の本体が宣言する名前・name_scope_plan.md の R-1）。
     ///
     /// ⚠⚠ 枠は本体の宣言を入れ子のブロックまで**先に全部**集めて振る（`collect_nested_decls`）ので、
@@ -406,6 +409,7 @@ impl Compiler {
             for_targets: HashMap::new(),
             for_frame_slots: HashMap::new(),
             hidden_cells: HashMap::new(),
+            for_cell_targets: HashSet::new(),
             block_locals: HashSet::new(),
             visible_locals: HashSet::new(),
             block_scopes: vec![Vec::new()],
@@ -553,6 +557,7 @@ fn storage_operands(op: &crate::vm::op::Op) -> ([Option<u16>; 2], [Option<u16>; 
             Op::LoadCell(a0) => ([None, None], [Some(*a0), None]),
             Op::StoreCell(a0) => ([None, None], [Some(*a0), None]),
             Op::StoreCellDeepCopy(a0) => ([None, None], [Some(*a0), None]),
+            Op::FreshCell(a0) => ([None, None], [Some(*a0), None]),
             // ── ローカル slot もセル索引も持たない op ──
             // ⚠⚠ **`_` を書かない**。op を足すとここが止まり、
             //    「この op は slot を持つのか」を必ず決めさせられる（#87 の code_target_mut と同型）。

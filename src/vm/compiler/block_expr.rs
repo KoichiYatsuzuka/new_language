@@ -316,6 +316,13 @@ impl Compiler {
                 });
             }
         }
+        // 入れ子の関数が捕まえる `for mut` の変数のセル（open_bugs.md #77・`compile_for` と同じ）
+        let cell_slots: Vec<u16> = if unpack {
+            target_slots.iter().map(|s| s.unwrap_or(u16::MAX)).collect()
+        } else {
+            vec![target_slot]
+        };
+        let for_cells = self.take_for_cells(targets, &cell_slots, mut_targets, body)?;
         let yield_slot = self.alloc_temp()?;
         // 型検査が決めた並びの種類（`[x * 2.0 for x in xs]` は `f64` の並び・2-4 の ②）
         match elem_kind {
@@ -330,6 +337,7 @@ impl Compiler {
         let fi = self.emit(head.step(target_slot, 0)); // exit → NORMAL_END
         // タプル分解: 要素を push して**逆順**に StoreLocal で受ける（`compile_for` と同一・D-11 の束縛の規則も）。
         self.emit_for_target_binds(fi, targets, mut_targets, unpack, target_slot, &target_slots);
+        self.emit_for_cell_binds(&for_cells);
         self.loops.push(LoopCtx {
             continue_target: loop_start,
             break_jumps: Vec::new(),

@@ -98,6 +98,7 @@ fn code_target_mut(op: &mut Op) -> Option<&mut u32> {
         | Op::LoadCell(_)
         | Op::StoreCell(_)
         | Op::StoreCellDeepCopy(_)
+        | Op::FreshCell(_)
         | Op::Pop
         | Op::CoerceFloat
         | Op::Bin(_)

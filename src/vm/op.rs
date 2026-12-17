@@ -275,6 +275,10 @@ pub enum Op {
     /// `mut x = e` でセル変数を初期化する（pop → deep_copy → セルへ）。
     /// ツリーウォークの `Stmt::Mut` が常に `deep_copy_value` するのに合わせる。
     StoreCellDeepCopy(u16),
+    /// セル表の index のセルを**新しいセルに取り替える**（中身は `None`・open_bugs.md #77）。前のセルを捕まえた入れ子の関数は
+    /// 前のセルを持ち続ける。入れ子の関数が捕まえる `for mut` のループ変数を周ごとに新しい変数にする（Arrow のブロックのスコープ:
+    /// ループ変数は周ごとに新しい変数）。`FreshCell(i); <値>; StoreCell(i)` と並べて、周の始めに束縛する。
+    FreshCell(u16),
     /// スタックトップを1つ捨てる。
     Pop,
     /// 二項演算: pop b, pop a, push apply_binop_dyn(op, a, b)。

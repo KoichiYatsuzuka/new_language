@@ -12,7 +12,7 @@
 use super::op::Op;
 
 /// 宣言順の op 名（`op_index` の戻り値でそのまま索引できる）。
-pub const OP_NAMES: [&str; 124] = [
+pub const OP_NAMES: [&str; 125] = [
     "Const",
     "Nil",
     "LoadLocal",
@@ -137,6 +137,7 @@ pub const OP_NAMES: [&str; 124] = [
     "ResultInner",
     "UIntToInt",
     "CopyForAssign",
+    "FreshCell",
 ];
 
 /// `Op` を宣言順のインデックスへ落とす。
@@ -272,5 +273,6 @@ pub fn op_index(op: &Op) -> u8 {
         Op::ResultInner(_) => 121,
         Op::UIntToInt => 122,
         Op::CopyForAssign => 123,
+        Op::FreshCell(_) => 124,
     }
 }

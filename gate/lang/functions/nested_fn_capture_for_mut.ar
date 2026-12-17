@@ -1,0 +1,118 @@
+# nested_fn_capture_for_mut.ar — 入れ子の関数が `for mut` のループ変数を捕まえる（open_bugs.md #77）
+#
+# ループ変数は周ごとに新しい変数（Arrow のブロックのスコープ・利用者の決定 2026-12-18）。`for mut` の変数を捕まえた関数は、
+# その周の変数を共有する（その周の中の書き込みは互いに見える）が、次の周の変数は別。取っておいてループの後で呼ぶと、
+# 周ごとの値が返る（CPython の `[lambda: i for i in ..]` は全部最後の値になる）。
+# ⚠ 以前は VM がループ変数を捕まえられず、`VmForceError` で実行できなかった。
+from ...lib.check import check_eq
+
+class V:
+    mut n: int
+
+# ── 取っておいて、ループの後で呼ぶ（周ごとの値・定義の後の書き込みも見える） ──
+fn keep() -> list[int]:
+    mut fs: list[function[]->int] = []
+    for mut i in range(3):
+        fn g() -> int:
+            return i
+        i += 100
+        fs.append(g)
+    mut out: list[int] = []
+    for f in fs:
+        out.append(f())
+    return out
+
+check_eq(keep(), [100, 101, 102], "each round keeps its own variable")
+
+# ── 関数の書き込みは、その周の本体から見える ──
+fn writes_back() -> list[int]:
+    mut out: list[int] = []
+    for mut i in [1, 2]:
+        fn bump() -> None:
+            i += 10
+        bump()
+        out.append(i)
+        bump()
+        out.append(i)
+    return out
+
+check_eq(writes_back(), [11, 21, 12, 22], "the function and the body share the round's variable")
+
+# ── 分解するループ・捨てる変数・for 式 ──
+fn forms() -> list[int]:
+    mut fs: list[function[]->int] = []
+    for mut k, v in [(1, 2), (3, 4)]:
+        fn h() -> int:
+            return k * 10 + v
+        v += 5
+        fs.append(h)
+    for mut i, _ in [(7, 0)]:
+        fn m() -> int:
+            return i
+        fs.append(m)
+    # ⚠ 関数の値を `loop_yield` で `list[function[]->int]` に積むと実行時の確かめで落ちる（open_bugs.md #82）ので、外のリストへ入れる
+    let ns = for mut i in range(2) -> list[int]:
+        fn q() -> int:
+            return i * 1000
+        i += 1
+        fs.append(q)
+        loop_yield i
+    mut out: list[int] = []
+    for f in fs:
+        out.append(f())
+    return out + ns
+
+check_eq(forms(), [17, 39, 7, 1000, 2000, 1, 2], "unpacking, a discarded target and a for expression")
+
+# ── 要素は写して束縛する（`for mut` は写し）: 関数が書き換えても元のリストは変わらない ──
+fn copies() -> list[int]:
+    mut xs = [V(1), V(2)]
+    mut fs: list[function[]->int] = []
+    for mut p in xs:
+        fn grow() -> int:
+            p.n += 50
+            return p.n
+        fs.append(grow)
+    mut out: list[int] = []
+    for f in fs:
+        out.append(f())
+    out.append(xs[0].n)
+    out.append(xs[1].n)
+    return out
+
+check_eq(copies(), [51, 52, 1, 2], "the element is a copy")
+
+# ── break / continue、ループの後で同じ名前を宣言し直す ──
+fn after() -> list[int]:
+    mut fs: list[function[]->int] = []
+    for mut i in range(10):
+        if i == 1:
+            continue
+        if i == 3:
+            break
+        fn g() -> int:
+            return i
+        fs.append(g)
+    mut i = 500
+    fn later() -> int:
+        return i
+    i += 1
+    mut out: list[int] = []
+    for f in fs:
+        out.append(f())
+    out.append(later())
+    return out
+
+check_eq(after(), [0, 2, 501], "break / continue and a later variable of the same name")
+
+# ── 最上位のループ ──
+mut top: list[function[]->int] = []
+for mut i in [5, 6]:
+    fn t() -> int:
+        return i
+    i *= 2
+    top.append(t)
+mut got: list[int] = []
+for f in top:
+    got.append(f())
+check_eq(got, [10, 12], "a top-level loop")

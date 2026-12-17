@@ -93,6 +93,7 @@ fn fmt_op(op: &Op, chunk: &Chunk) -> String {
         Op::LoadCell(i) => format!("LOAD_CELL {i}"),
         Op::StoreCell(i) => format!("STORE_CELL {i}"),
         Op::StoreCellDeepCopy(i) => format!("STORE_CELL_DEEPCOPY {i}"),
+        Op::FreshCell(i) => format!("FRESH_CELL {i}"),
         Op::StoreStatic(s) => format!("STORE_STATIC {:?}", chunk.spans.get(*s as usize)),
         Op::CallMethodKw(i) => match chunk.kw_calls.get(*i as usize) {
             Some(kw) => format!(

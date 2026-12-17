@@ -540,7 +540,7 @@ fn run_normal(
         #[cfg(feature = "prof")]
         crate::prof::note_op(&code[ip]);
         // ⚠ `handlers` と `cells` は**別フィールド**なので同時に借りられる。
-        let e = match exec_op::<true>(interp, chunk, code, buf, base, ip, &mut handlers, &cells) {
+        let e = match exec_op::<true>(interp, chunk, code, buf, base, ip, &mut handlers, &mut cells) {
             Ok(Flow::Next) => {
                 ip += 1;
                 continue;
@@ -889,7 +889,7 @@ fn run_budgeted(
     base: usize,
     mut ip: usize,
     mut handlers: Vec<Handler>,
-    cells: Vec<Rc<RefCell<Value>>>,
+    mut cells: Vec<Rc<RefCell<Value>>>,
 ) -> Result<RunOutcome, String> {
     loop {
         if interp.meta_ops_left == 0 {
@@ -900,7 +900,7 @@ fn run_budgeted(
             ));
         }
         interp.meta_ops_left -= 1;
-        match exec_op::<false>(interp, chunk, &chunk.code, buf, base, ip, &mut handlers, &cells) {
+        match exec_op::<false>(interp, chunk, &chunk.code, buf, base, ip, &mut handlers, &mut cells) {
             Ok(Flow::Next) | Ok(Flow::NextAfterCall) => ip += 1,
             Ok(Flow::Jump(t)) => ip = t,
             Ok(Flow::Return(v)) => return Ok(RunOutcome::Done(v)),
@@ -939,7 +939,7 @@ fn run_stepping(
     // ⚠ B13 段階 B: 通常ループから**所有権ごと**引き継ぐ（切り出し前と同じ形）。
     mut ip: usize,
     mut handlers: Vec<Handler>,
-    cells: Vec<Rc<RefCell<Value>>>,
+    mut cells: Vec<Rc<RefCell<Value>>>,
 ) -> Result<RunOutcome, String> {
     // 最上位の文の Chunk は、入口の文境界を `exec()` がもう判定した（`skip_vm_entry_pause`・open_bugs.md の #4）
     let mut skip_entry = crate::interpreter::debugger::take_vm_entry_pause_skip();
@@ -959,7 +959,7 @@ fn run_stepping(
                 }
             }
         }
-        match exec_op::<false>(interp, chunk, &chunk.code, buf, base, ip, &mut handlers, &cells) {
+        match exec_op::<false>(interp, chunk, &chunk.code, buf, base, ip, &mut handlers, &mut cells) {
             Ok(Flow::Next) | Ok(Flow::NextAfterCall) => ip += 1,
             Ok(Flow::Jump(t)) => ip = t,
             Ok(Flow::Return(v)) => return Ok(RunOutcome::Done(v)),

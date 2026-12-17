@@ -538,6 +538,13 @@ impl Compiler {
                 }
             }
         }
+        // 入れ子の関数が捕まえる `for mut` の変数のセル（#77）。受けた slot を引いた後に取る
+        let cell_slots: Vec<u16> = if unpack {
+            target_slots.iter().map(|s| s.unwrap_or(u16::MAX)).collect()
+        } else {
+            vec![target_slot]
+        };
+        let for_cells = self.take_for_cells(targets, &cell_slots, mut_targets, body)?;
         // イテレータ（組み込みの `range(..)` なら数の欄）を取得して temp slot に格納（`emit_for_head`）。
         let head = self.emit_for_head(iter, targets.len())?;
         // loop_start: ForIter（ForRange）で next。EndOfIteration なら exit へ、要素なら target へ束縛。
@@ -546,6 +553,8 @@ impl Compiler {
         // タプル分解: 要素を push して**逆順**に StoreLocal で受ける（pop は末尾から）。
         // ループ変数の束縛の規則（D-11・2-10）は `emit_for_target_binds`（`for` 式と共有）
         self.emit_for_target_binds(fi, targets, mut_targets, unpack, target_slot, &target_slots);
+        // 入れ子の関数が捕まえる `for mut` の変数は周ごとに新しいセルへ（#77）
+        self.emit_for_cell_binds(&for_cells);
         self.loops.push(LoopCtx {
             continue_target: loop_start, // continue は次の ForIter へ戻る
             break_jumps: Vec::new(),
@@ -886,6 +895,49 @@ impl Compiler {
         }
     }
 
+    /// `for mut` のループ変数のうち、本体の入れ子の関数が捕まえるものに、このループ専用のセルを取る（open_bugs.md #77）。
+    /// 返すのは（セル index, 要素を受けた slot）の並びで、[`Self::emit_for_cell_binds`] が周の始めにセルへ移す。
+    ///
+    /// Arrow のブロックのスコープでは、ループ変数は周ごとに新しい変数（利用者の決定 2026-12-18・A 案）。`for mut` の変数を捕まえた
+    /// 関数は、その周の変数をセルで共有する（その周の中の書き込みは互いに見える）が、次の周の変数は別のセルになる（CPython の
+    /// 「最後の値」と違う）。⚠ 以前は temp の欄を捕まえられず、ループを含む関数が `VmForceError` だった。
+    /// ⚠ セルは関数の枠の大域のセル（外側の `mut` と同じ名前でも）と分ける: ループの後で同じ名前を宣言し直したとき、最後の周の
+    ///   セルへ書き込まない。
+    /// ⚠ 要素を受けた slot を先に引いてから呼ぶ（名前がセルに入ると `slot_of` は引けない）。
+    pub(super) fn take_for_cells(
+        &mut self,
+        targets: &[String],
+        target_slots: &[u16],
+        mut_targets: bool,
+        body: &[Stmt],
+    ) -> Option<Vec<(u16, u16)>> {
+        if !mut_targets {
+            return Some(Vec::new());
+        }
+        let free = super::decls::nested_fn_free_names(body);
+        let mut out = Vec::new();
+        for (t, &slot) in targets.iter().zip(target_slots) {
+            if t == "_" || !free.contains(t) {
+                continue;
+            }
+            let idx = u16::try_from(self.chunk.n_cells).ok()?;
+            self.chunk.n_cells += 1;
+            self.cells.insert(t.clone(), idx);
+            self.for_cell_targets.insert(t.clone());
+            out.push((idx, slot));
+        }
+        Some(out)
+    }
+
+    /// 周の始め（ループ変数を束縛した直後）に、[`Self::take_for_cells`] のセルを新しいセルに取り替えて要素を移す（open_bugs.md #77）。
+    pub(super) fn emit_for_cell_binds(&mut self, cells: &[(u16, u16)]) {
+        for &(idx, slot) in cells {
+            self.emit(Op::FreshCell(idx));
+            self.emit(Op::TakeLocal(slot));
+            self.emit(Op::StoreCell(idx));
+        }
+    }
+
     pub(super) fn take_for_target(&mut self, name: &str, fresh: u16, mutable: bool) {
         self.for_targets.insert(name.to_string(), mutable);
         if let Some(i) = self.cells.remove(name) {
@@ -899,6 +951,10 @@ impl Compiler {
     /// ループを抜けた後の [`Self::take_for_target`] の後始末。
     pub(super) fn release_for_target(&mut self, name: &str) {
         self.for_targets.remove(name);
+        // このループ専用のセル（`take_for_cells`）は名前から外す。下で隠したセルがあれば戻す
+        if self.for_cell_targets.remove(name) {
+            self.cells.remove(name);
+        }
         self.slots.remove(name);
         match self.hidden_cells.remove(name) {
             Some(i) => {

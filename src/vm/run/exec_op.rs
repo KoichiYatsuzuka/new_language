@@ -1194,8 +1194,8 @@ pub(super) fn exec_op<const FRAMES: bool>(
     base: usize,
     ip: usize,
     handlers: &mut Vec<Handler>,
-    // #27-d 段階 2b: フレームのセル表（`n_cells == 0` の関数では空スライス）。
-    cells: &[Rc<RefCell<Value>>],
+    // #27-d 段階 2b: フレームのセル表（`n_cells == 0` の関数では空スライス）。書けるのはセルを取り替える `FreshCell` のため（#77）
+    cells: &mut [Rc<RefCell<Value>>],
 ) -> Result<Flow, String> {
     match &code[ip] {
         Op::Const(i) => buf.push(chunk.consts[*i as usize].clone()),
@@ -1944,6 +1944,10 @@ pub(super) fn exec_op<const FRAMES: bool>(
         Op::StoreCell(i) => {
             let v = buf.pop().unwrap();
             *cells[*i as usize].borrow_mut() = v;
+        }
+        // 周ごとに新しいループ変数（`for mut` を入れ子の関数が捕まえる・open_bugs.md #77）。前のセルは捕まえた関数が持つ
+        Op::FreshCell(i) => {
+            cells[*i as usize] = Rc::new(RefCell::new(Value::None));
         }
         // 古い値と照らす（`StoreLocalDeepCopy` と同じ・#75）。古い値は写しを 1 つ持つ
         Op::StoreCellDeepCopy(i) => {

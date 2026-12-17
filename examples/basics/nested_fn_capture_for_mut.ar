@@ -1,0 +1,16 @@
+# nested_fn_capture_for_mut.ar — ループの中の入れ子の関数が、`for mut` のループ変数を捕まえる
+#
+# ループ変数は周ごとに新しい変数。`for mut` の変数を捕まえた関数は、その周の変数を本体と共有する（関数を定義した後の
+# 書き込みも、関数の中の書き込みも互いに見える）。次の周は別の変数なので、取っておいてループの後で呼ぶと周ごとの値になる
+# （CPython は 1 つの変数を捕まえるので、ループの後で呼ぶと全部最後の値になる）。
+
+mut counters: list[function[]->int] = []
+for mut n in [10, 20, 30]:
+    fn tick() -> int:
+        n += 1
+        return n
+    n *= 2
+    counters.append(tick)
+
+for c in counters:
+    print(c(), c())      # 21 22 / 41 42 / 61 62
