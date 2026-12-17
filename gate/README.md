@@ -46,6 +46,8 @@ check(len(xs) > 0, "xs is not empty")
 - `lib/check.ar` は `gate/` からの相対 import で読む（`from ..lib.check import …`・深さに合わせて `.` を足す）。
 - `check_eq(actual, expected, what)` は `==` で比べ、違えば説明・期待・実際の値（`repr`）つきで `GateCheckFailed` を
   `raise` する。`check(cond, what)` は `cond` が偽なら、`fail(what)` は必ず `raise` する。
+- 関数がコンパイル済みであること（`repr(f)` が `<native function '..'>`）は `check_compiled(actual, expected, what)` で確かめる。
+  `scripts/obj_census.ps1` が同じテストを VM だけで走らせる回（`AR_OBJ_CENSUS_VM_ONLY`）では飛ばす（`check_eq` で書くとその回が落ちる・open_bugs.md #80）。
 - ⚠ `print` は確かめにならない（stdout を照らさないので）。表示が主題なら `str` / `repr` / f-string で作った文字列を
   `check_eq` で比べるか、2.2 の `emit` で貯めて照らす。
   - `print` そのものの引数（`sep` / `end`）を確かめるテスト（`lang/io/print_keywords.ar`）も `emit` に写している。

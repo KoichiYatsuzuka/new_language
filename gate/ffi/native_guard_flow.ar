@@ -2,7 +2,7 @@
 #
 # モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。VM の道は gate/lang/typing/guard_flow_narrow.ar が確かめる。
 import test_modules.native_guard_flow_module as m
-from ..lib.check import check_eq
+from ..lib.check import check_eq, check_compiled
 
 check_eq(m.triple_or_zero(True, 4), 12, "Option narrowed after an early return")
 check_eq(m.triple_or_zero(False, 4), 0, "the early return itself")
@@ -11,4 +11,4 @@ check_eq(m.kind(5), 105, "Union narrowed after an early return")
 check_eq(m.count_down(4), 10, "while narrowed by its condition")
 check_eq(m.count_down(0), 0, "while never entered")
 check_eq(m.square(3), 9, "a compiled function of the same module")
-check_eq(repr(m.square), "<native function 'square'>", "the module is compiled")
+check_compiled(repr(m.square), "<native function 'square'>", "the module is compiled")

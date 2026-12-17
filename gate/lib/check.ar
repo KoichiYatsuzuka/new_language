@@ -16,6 +16,13 @@ fn check_eq(let actual: Any, let expected: Any, let what: str) -> None:
     if not ([actual].count(expected) == 1):
         raise GateCheckFailed(what + ": expected " + repr(expected) + ", got " + repr(actual))
 
+# コンパイル済みであること（`repr(f)` が `<native function '..'>`）を確かめる `check_eq`。`scripts/obj_census.ps1` が同じテストを
+# `.arc` の機械語を使わずに走らせる回（`AR_OBJ_CENSUS_VM_ONLY` が空でない）では飛ばす。その回は VM で動くので必ず違い、
+# 確かめ落ちで止まると、VM とコンパイル済みで生きている数を比べられなかった（open_bugs.md #80）。
+fn check_compiled(let actual: Any, let expected: Any, let what: str) -> None:
+    if getenv("AR_OBJ_CENSUS_VM_ONLY") == "":
+        check_eq(actual, expected, what)
+
 # `cond` が偽なら止める。
 fn check(let cond: bool, let what: str) -> None:
     if not cond:

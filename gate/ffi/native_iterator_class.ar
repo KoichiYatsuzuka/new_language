@@ -6,8 +6,8 @@
 # ⚠ 以前は `TypeError: iterator protocol returned 'object', not a generator` だった（生成コードの `for` はジェネレータしか
 #   受けなかった）。
 import test_modules.native_iterator_class_module as m
-from ..lib.check import check_eq
+from ..lib.check import check_eq, check_compiled
 
 check_eq(m.total(4), 10, "for over an iterator class in compiled code")
 check_eq(m.doubled(3), [2, 4, 6], "comprehension in compiled code")
-check_eq(repr(m.total), "<native function 'total'>", "the function is compiled")
+check_compiled(repr(m.total), "<native function 'total'>", "the function is compiled")

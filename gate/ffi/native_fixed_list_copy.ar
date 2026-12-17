@@ -5,10 +5,10 @@
 #   2. cargo run --release -- gate/ffi/native_fixed_list_copy.ar
 # ⚠ 以前は `let b = a` が写さず、3 つとも長さ 2 になった。
 import test_modules.native_fixed_list_copy_module as m
-from ..lib.check import check_eq
+from ..lib.check import check_eq, check_compiled
 
 let src = [m.V(1.0)]
 mut a: fixed_list[m.V] = src => fixed_list[m.V]
 check_eq(m.alias_lens(a), [2, 1, 1], "let and mut bindings in compiled code copy")
 check_eq(len(a), 2, "the mut parameter grows the caller's variable")
-check_eq(repr(m.alias_lens), "<native function 'alias_lens'>", "the function is compiled")
+check_compiled(repr(m.alias_lens), "<native function 'alias_lens'>", "the function is compiled")
