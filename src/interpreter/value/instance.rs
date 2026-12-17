@@ -685,6 +685,25 @@ impl InstanceData {
         }
     }
 
+    /// 接頭部のクラスを、同じ記述の `class` に付け替える（非同期タスクが返したインスタンスを、受け取ったスレッドのクラスに・
+    /// open_bugs.md #79・`async_mgr::rehome_result`）。付け替えたら真。共有中のインスタンス（クラスは使うスレッドの表から引く）と、
+    /// もう `class` を持つインスタンスは何もしない。
+    ///
+    /// ⚠ 呼ぶのは、元のクラス（タスクのスレッドの写し）を数えるスレッドがもういないとき（タスクのスレッドを join した後）だけ。
+    pub(crate) fn rehome_class(&mut self, class: &Rc<ClassValue>) -> bool {
+        if self.is_shared() || matches!(&*self.prefix_class, Some(c) if Rc::ptr_eq(c, class)) {
+            return false;
+        }
+        debug_assert_eq!(class.desc.addr(), self.class_desc().addr(), "rehome to a class with another descriptor");
+        // 欄の並びは同じ記述なので同じ中身（`from_parts` と同じ選び方で、新しいクラスの並びを指す）
+        if !self.descs.is_null() || !class.slot_descs.is_empty() {
+            self.descs = if class.slot_descs.is_empty() { std::ptr::null() } else { class.slot_descs.as_ptr() };
+        }
+        let old = std::mem::replace(&mut *self.prefix_class, Some(class.clone()));
+        drop(old);
+        true
+    }
+
     /// このスレッドの表から、記述でクラスを引く（共有中のインスタンス・接頭部のクラスが空のインスタンス）。
     #[inline(never)]
     fn class_of_thread(&self) -> &Rc<ClassValue> {

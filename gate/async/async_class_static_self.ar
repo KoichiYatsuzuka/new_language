@@ -1,0 +1,80 @@
+# async_class_static_self.ar — クラスの static mut が自分のインスタンスを持つときのタスク（open_bugs.md #79 / #81）。
+#
+# ⚠ #81: `static mut all: list[Reg]` に自分のインスタンスを入れたあとでタスクを出すと、捕まえた値の写し（deep_clone）が
+#   インスタンス → クラス → static → インスタンス … と回り続け、スタックがあふれて落ちていた。⇒ 1 回の送り出しの中では
+#   クラスの写しを型の記述ごとに 1 つにし、static は殻を作ってから埋める（`class_copy_session`）。
+# ⚠ #79: タスクの中で作ったインスタンスが自分のクラスの写しの static に入ると輪になり、タスクが終わっても放されなかった
+#   （タスクごとに漏れる）。⇒ タスクが終わるときにタスクのクラスの写しの static を捨てる（`clear_own_statics`）。
+#   ファイルを持っていれば、そこで閉じて書き出される。
+# ⚠ タスクが返したインスタンスは、受け取ったときに呼び出し側のクラスへ移す（`rehome_result`）。⇒ `r.all` も `type(r)` の
+#   static も呼び出し側のものを見る（タスクの中の static はタスクの写しで、呼び出し側へは戻らない）。
+# 漏れが無いことは obj_census のゲート（終わったときに生きているオブジェクトが 0）が確かめる。
+from ..lib.check import check_eq
+
+class Reg:
+    static mut all: list[Reg] = []
+    mut n: int
+
+    fn __init__(mut self, let n: int) -> None:
+        self.n = n
+        Reg.all.append(self)
+
+    fn count_self(self) -> int:
+        return len(self.all)
+
+class Log:
+    static mut all: list[Log] = []
+    mut f: FileObject
+
+    fn __init__(mut self, let path: str) -> None:
+        self.f = open(path, "w")
+        Log.all.append(self)
+
+# ── #81: 自分のインスタンスを持つ static があるままタスクを出しても落ちない ──
+let a = Reg(1)
+mut mng = AsyncManager(num_thread=2)
+mng <- async->int:
+    block_return len(Reg.all)
+mng.wait_for_finish()
+check_eq(mng.results, [1], "task sees a copy of Reg.all")
+check_eq(mng.error_list, [None], "no error in the task")
+
+# ── タスクの中の static はタスクの写し: 呼び出し側の Reg.all は増えない ──
+mut many = AsyncManager(num_thread=2)
+mut k = 0
+while k < 6:
+    many <- async->int:
+        let r = Reg(5)
+        let q = Reg(6)
+        block_return len(Reg.all)
+    k += 1
+many.wait_for_finish()
+check_eq(many.results, [3, 3, 3, 3, 3, 3], "each task appends to its own copy")
+check_eq(len(Reg.all), 1, "the caller's Reg.all is unchanged")
+
+# ── 返したインスタンスは呼び出し側のクラスの static を見る ──
+mut ret = AsyncManager(num_thread=1)
+ret <- async->Reg:
+    let r = Reg(7)
+    let q = Reg(8)
+    block_return r
+ret.wait_for_finish()
+mut r = ret.results[0]
+if r is Reg:
+    check_eq(r.n, 7, "returned instance keeps its fields")
+    check_eq(r.count_self(), 1, "self.all is the caller's Reg.all")
+    check_eq(len(r.all), len(Reg.all), "r.all is the caller's Reg.all")
+else:
+    check_eq(str(type(r)), "Reg", "returned value is a Reg")
+
+# ── タスクが終わるとタスクの static が捨てられ、そこで持っていたファイルは閉じて書き出される ──
+let fname = "_tmp_async_class_static_self.txt"
+mut logs = AsyncManager(num_thread=1)
+logs <- async->int:
+    mut lg = Log(fname)
+    block_return lg.f.write("hello")
+logs.wait_for_finish()
+check_eq(logs.error_list, [None], "no error in the log task")
+let rd = open(fname)
+check_eq(rd.read(), "hello", "the task's file is flushed when the task ends")
+close(rd)

@@ -101,7 +101,10 @@ pub(super) struct TaskEnv {
     /// ⚠ メソッドの中で出したタスクの本体はクラスの中のコード（型検査もそう扱う）。以前は
     ///   worker が文脈を持たず、本体の `self.secret`（private）が `AccessError` で落ちて
     ///   **結果が黙って `None` になっていた**（実測・フェーズ10 10-6）。
-    pub(super) class_ctx: Option<ClassValue>,
+    pub(super) class_ctx: Option<std::rc::Rc<ClassValue>>,
+    /// 環境の深い写しで作ったクラスの写し（記述ごとに 1 つ・`ClassValue::deep_clone_rc` の会・open_bugs.md #79 / #81）。
+    /// タスクの始めにスレッドの表に入れ、終わりに `static mut` を捨てる（`thread_classes::clear_own_statics`）。
+    pub(super) class_copies: Vec<std::rc::Rc<ClassValue>>,
     /// サブモジュールの表（`Interpreter::submodules` の深い複製・CPython 準拠・2026-10-02）。
     ///
     /// ⚠ これが無いと、タスクの中の `a.b`（`import a.b` の後の属性）が `AttributeError` になる
@@ -281,7 +284,11 @@ impl AsyncManagerData {
         while i < self.running.len() {
             match self.running[i].rx.try_recv() {
                 Ok(result) => {
-                    let idx = self.running[i].task_idx;
+                    // タスクのスレッドが終わるのを待ってから値に触る（スレッドの後始末がクラスの写しの参照の数を減らすのと重ならない）。
+                    // 送った直後に本体を抜けるので、待つのはスレッドの後始末だけ
+                    let slot = self.running.swap_remove(i);
+                    let _ = slot._join.join();
+                    let idx = slot.task_idx;
                     self.progress[idx] = AsyncStatus::Done;
                     if let Some(e) = &result.error {
                         self.error_list[idx] = Some(e.clone());
@@ -290,8 +297,10 @@ impl AsyncManagerData {
                             abort_triggered = true;
                         }
                     }
-                    self.results[idx] = result.value.unwrap_or(Value::None);
-                    self.running.swap_remove(i);
+                    let value = result.value.unwrap_or(Value::None);
+                    // 返した値のインスタンスをこのスレッドのクラスに付け替える（open_bugs.md #79）
+                    rehome_result(&value, &mut std::collections::HashSet::new());
+                    self.results[idx] = value;
                     // don't advance i — swap_remove put the last element here
                 }
                 Err(mpsc::TryRecvError::Empty) => {
@@ -399,10 +408,12 @@ fn run_task(
     crate::interpreter::value::register_task_classes(
         env.globals.iter().flatten().chain(env.vars.iter()).map(|(_, v, _)| v),
     );
+    // 環境の深い写しで作ったクラスの写しも全部入れる（大域に名前の無いクラスも、終わりに `static mut` を捨てる・#79）
+    crate::interpreter::value::register_classes(&env.class_copies);
     // 各モジュールの大域を同じ添字に置き、タスクを出したコードの大域へ切り替える（`TaskEnv` の doc）。
     interp.install_task_globals(env.globals, env.cur_globals, env.module_names);
     // タスクの本体は段の無い入口から走る（段の数 0 が入口の高さ）
-    let _ = interp.enter_class(env.class_ctx.map(std::rc::Rc::new));
+    let _ = interp.enter_class(env.class_ctx);
     for (parent, name, v) in env.submodules {
         interp.submodules.entry(parent).or_default().insert(name, v);
     }
@@ -435,7 +446,12 @@ fn run_task(
             interp.declare_var(name, Var::new(value, is_mutable));
         }
         let result = crate::vm::run(&mut interp, &chunk, &mut buf, 0, None);
-        return finish_task(&mut interp, result);
+        let result = finish_task(&mut interp, result);
+        // このタスクのクラスの写しの `static mut` を捨てる（自分のインスタンスを持つと輪になり、タスクごとに残った・#79）。
+        // 返す値のインスタンスは、受け取る側が自分のクラスに付け替える（`rehome_result`）
+        drop(buf);
+        crate::interpreter::value::clear_own_statics();
+        return result;
     }
     // #25 と同じ規約: フォールバックは存在しない（#33 でツリーウォーク経路ごと削除）。
     ThreadResult {
@@ -495,19 +511,104 @@ impl AsyncStatus {
 
 /// インタープリタのスコープスタックから非同期タスク用の環境スナップショットを取得する。
 /// `mut` 変数は Rc クローン（変更が伝播）、`let` 変数はディープクローン（独立コピー）となる。
+///
+/// ⚠ 環境全体を 1 つの深い写しの会（`class_copy_session`）で作る: 同じ記述のクラスは 1 回だけ写し、送る値のインスタンス・
+///   クラスの値・`static mut` の中身が同じ写しを指す（open_bugs.md #81: 以前はインスタンスごとにクラスを写し、`static mut` が
+///   自分のクラスのインスタンスを持つと写しが終わらなかった）。
 pub(super) fn capture_env(interp: &Interpreter) -> TaskEnv {
-    let (globals, cur_globals, module_names) = interp.snapshot_globals_for_task();
-    let class_ctx = interp.class_context().map(|c| c.deep_clone());
-    let submodules = interp
-        .submodules
-        .iter()
-        .flat_map(|(parent, children)| {
-            children.iter().map(move |(name, v)| (parent.clone(), name.clone(), v.deep_clone()))
-        })
-        .collect();
-    let native_libs = interp.native_libs.iter().map(|(p, l)| (p.clone(), l.clone())).collect();
-    let vars = capture_vars(interp, &globals[cur_globals as usize]);
-    TaskEnv { vars, globals, cur_globals, module_names, class_ctx, submodules, native_libs }
+    let (mut env, copies) = crate::interpreter::value::class_copy_session(|| {
+        let (globals, cur_globals, module_names) = interp.snapshot_globals_for_task();
+        let class_ctx = interp.class_context().map(|c| c.deep_clone_rc());
+        let submodules = interp
+            .submodules
+            .iter()
+            .flat_map(|(parent, children)| {
+                children.iter().map(move |(name, v)| (parent.clone(), name.clone(), v.deep_clone()))
+            })
+            .collect();
+        let native_libs = interp.native_libs.iter().map(|(p, l)| (p.clone(), l.clone())).collect();
+        let vars = capture_vars(interp, &globals[cur_globals as usize]);
+        TaskEnv { vars, globals, cur_globals, module_names, class_ctx, submodules, native_libs, class_copies: Vec::new() }
+    });
+    env.class_copies = copies;
+    env
+}
+
+/// 非同期タスクが返した値のインスタンスを、受け取ったスレッドのクラス（同じ記述・`thread_classes` の表）に付け替える
+/// （open_bugs.md #79）。タスクのクラスはメインから送った写しで、タスクの終わりにその `static mut` を捨てる。付け替えないと、
+/// 返したインスタンスのメソッドが `self.all` で写しの（捨てた）`static mut` を読み、メインの `Reg.all` と食い違った。
+///
+/// ⚠ 呼ぶのはタスクのスレッドを join した後（写しの参照の数を数えるスレッドがもういない）。中の値をたどって付け替え、
+///   値そのものは作り直さない（返した値の中の同じ物は同じ物のまま）。共有中の値（`mut` で渡したもの）はたどらない
+///   （インスタンスのクラスは使うスレッドの表から引く）。付け替え先の無いクラス（このスレッドで定義していない）はそのまま。
+/// ⚠ 関数・クラスの値・束縛メソッドが持つ写しのクラスは付け替えない（作り直さないと替えられない・返す形はまれ）。
+fn rehome_result(v: &Value, seen: &mut std::collections::HashSet<usize>) {
+    match v {
+        Value::Instance(r) => {
+            if r.is_shared() || !seen.insert(r.addr()) {
+                return;
+            }
+            let held: Vec<Value> = {
+                let Ok(mut inst) = r.try_borrow_mut() else { return };
+                if let Some(own) = crate::interpreter::value::own_class(inst.class_desc().addr()) {
+                    inst.rehome_class(&own);
+                }
+                inst.held_values().map(|e| e.to_value()).collect()
+            };
+            for h in &held {
+                rehome_result(h, seen);
+            }
+        }
+        Value::List(r) => {
+            if r.is_shared() || !seen.insert(r.addr()) {
+                return;
+            }
+            let items: Vec<Value> = match r.try_borrow() {
+                Ok(d) if !d.is_numeric() => d.iter().map(|e| e.to_value()).collect(),
+                _ => return,
+            };
+            for x in &items {
+                rehome_result(x, seen);
+            }
+        }
+        Value::Dict(r) => {
+            if r.is_shared() || !seen.insert(r.addr()) {
+                return;
+            }
+            let items: Vec<Value> = match r.try_borrow() {
+                Ok(d) => d.iter().flat_map(|(k, v)| [k.key.clone(), v.to_value()]).collect(),
+                Err(_) => return,
+            };
+            for x in &items {
+                rehome_result(x, seen);
+            }
+        }
+        Value::Set(r) => {
+            if r.is_shared() || !seen.insert(r.addr()) {
+                return;
+            }
+            let items: Vec<Value> = match r.try_borrow() {
+                Ok(d) => d.iter().cloned().collect(),
+                Err(_) => return,
+            };
+            for x in &items {
+                rehome_result(x, seen);
+            }
+        }
+        Value::Tuple(t) => {
+            for x in t.all_values().iter() {
+                rehome_result(x, seen);
+            }
+        }
+        Value::FrozenSet(t) => {
+            for x in t.iter() {
+                rehome_result(x, seen);
+            }
+        }
+        Value::ResultVal { inner, .. } => rehome_result(inner, seen),
+        // 中にインスタンスを持たない値と、作り直さないと付け替えられない値（上の ⚠）
+        _ => {}
+    }
 }
 
 /// タスクへ送る値の複製規則（見えている名前・各モジュールの大域で共通）。

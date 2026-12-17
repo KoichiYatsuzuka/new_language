@@ -237,6 +237,9 @@
     copied: `ValueError` at the first `next`); `EventLoop` is the task's own loop (7-19). Reached **inside** a shared value
     (`mut gens = [g]`), they belong to the thread that shared them: other threads may hold and pass them around, but
     using them (`next(g)`, `s.emit(..)`, file methods) is a `RuntimeError` (object_memory_plan.md 2-10, decided 2026-12-05).
+  - A class sent to a task is the task's copy, `static mut` included (open_bugs.md #79 / #81): one copy per class per
+    submission (a static holding the class's own instances is fine), its statics are dropped when the task ends (a file held
+    there is flushed then), and an instance the task returns belongs to the caller's class (`r.all` reads the caller's static).
   - Python objects (`import[py]`) are shared with a task like `mut` values; their operations run one at a time under
     the GIL. Waiting for tasks (`wait_for_finish`, `EventLoop.run`) releases the GIL, so a task that uses Python never
     deadlocks a waiter that Python called (pandas_import_plan.md 2-8). Wrappers Arrow handed to Python are bound to the

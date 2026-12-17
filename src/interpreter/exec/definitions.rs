@@ -896,11 +896,11 @@ impl Interpreter {
         class_value.desc =
             dll_desc.unwrap_or_else(|| crate::interpreter::value::ClassPtr::new_class(name, &class_value, &ancestors));
         let cls = Rc::new(class_value);
-        // 生成コードは DLL の記述だけでインスタンスを作る（接頭部のクラスは空・3-19 の ⅳ）: このスレッドの表にクラスを入れておく
-        // （タスクのスレッドは、送られてきた大域のクラスを始めに入れる・`register_task_classes`）
-        if dll_desc.is_some() {
-            crate::interpreter::value::hold_thread_class(&cls);
-        }
+        // このスレッドの表にクラスを入れておく（タスクのスレッドは、送られてきた大域のクラスを始めに入れる・`register_task_classes`）:
+        // - 生成コードは DLL の記述だけでインスタンスを作る（接頭部のクラスは空・3-19 の ⅳ）
+        // - 非同期タスクが返したインスタンスを、記述でこのクラスに付け替える（`async_mgr::rehome_result`・open_bugs.md #79）
+        // ⚠ 表はクラスを生かすが、クラスはもともとプロセスの終わりまで放さない（D-12）
+        crate::interpreter::value::hold_thread_class(&cls);
         let mut value = Value::Class(crate::interpreter::PtRef::new(cls));
         for dec_expr in decorators.iter().rev() {
             let dec = self.eval_definition_expr(dec_expr)?;

@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Mutex, OnceLock};
 
-use super::{ClassValue, Value};
+use super::{isolated_class_copy_session, ClassValue, Value};
 
 thread_local! {
     /// このスレッドのクラスの写し（記述の番地 → クラス）。`Box` なので項目の番地は表が伸びても動かない。
@@ -34,10 +34,15 @@ thread_local! {
     /// このスレッドが [`prepare_for_sharing`] で予備があることを確かめた記述の番地（2 回目からは錠を取らない）。
     /// ⚠ `OWN` に入っていても予備があるとは限らない（タスクの始めに入れたクラス）。
     static READY: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+    /// 予備から写したときに一緒に写したクラス（`static mut` の中のインスタンスのクラス）のうち、`OWN` に同じ記述があって入れられ
+    /// なかったもの。[`clear_own_statics`] が `OWN` と同じく `static mut` を捨てる（open_bugs.md #79）。
+    static ADOPTED: RefCell<Vec<Rc<ClassValue>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// 予備のクラス（深い写し・錠を持ったまま写すだけで、誰も使わない）。
-struct Spare(ClassValue);
+/// 予備のクラス（深い写し・錠を持ったまま写すだけで、誰も使わない）。`static mut` の中の自分のクラスのインスタンスは、この
+/// 予備そのものを指す（`ClassValue::deep_clone_rc`。以前は `deep_clone` で、中のインスタンスがもう 1 つの写しを指し、その写しと
+/// インスタンスの輪が残った）。
+struct Spare(Rc<ClassValue>);
 // SAFETY: 中の `Rc` / `Cell` は予備だけのもの（ほかの値と共有しない深い写し）で、`SPARES` の錠を持つスレッドだけが触る
 unsafe impl Send for Spare {}
 
@@ -72,7 +77,7 @@ pub(crate) fn prepare_for_sharing(class: &Rc<ClassValue>) {
         return;
     }
     register(class);
-    spares().entry(desc).or_insert_with(|| Spare(class.deep_clone()));
+    spares().entry(desc).or_insert_with(|| Spare(isolated_class_copy_session(|| class.deep_clone_rc()).0));
     READY.with(|ready| ready.borrow_mut().insert(desc));
 }
 
@@ -104,18 +109,79 @@ pub(crate) fn class_ptr_for_desc(desc: usize) -> *const Rc<ClassValue> {
 #[cold]
 #[inline(never)]
 fn adopt_spare(desc: usize) -> *const Rc<ClassValue> {
-    let copy = {
+    let (copy, made) = {
         let spares = spares();
         let spare = spares
             .get(&desc)
             .unwrap_or_else(|| panic!("internal error: the class of a shared instance was not prepared for other threads"));
-        Rc::new(spare.0.deep_clone())
+        isolated_class_copy_session(|| spare.0.deep_clone_rc())
     };
+    // 一緒に写したクラスも表に入れる（同じ記述が既にあれば、`static mut` を捨てるためだけに別に持つ）
+    for c in &made {
+        if !Rc::ptr_eq(c, &copy) && !hold(c) {
+            ADOPTED.with(|a| a.borrow_mut().push(c.clone()));
+        }
+    }
     OWN.with(|own| {
         let mut own = own.borrow_mut();
         let entry = own.entry(desc).or_insert_with(|| Box::new(copy));
         &**entry as *const Rc<ClassValue>
     })
+}
+
+/// このスレッドの表の、記述の番地 `desc` のクラス（無ければ `None`・予備は写さない）。非同期タスクが返した値のインスタンスを、
+/// 受け取ったスレッドのクラスに付け替えるときに引く（`async_mgr::rehome_result`・open_bugs.md #79）。
+pub(crate) fn own_class(desc: usize) -> Option<Rc<ClassValue>> {
+    OWN.with(|own| own.borrow().get(&desc).map(|b| (**b).clone()))
+}
+
+/// 非同期タスクの始めに、送られてきた環境の深い写しで作ったクラスの写し（`ClassValue::deep_clone_rc` の会の並び）を、この
+/// スレッドの表に入れる（大域に名前の無いクラス〔インスタンスだけが持つクラス〕も、タスクの終わりに `static mut` を捨てるため）。
+pub(crate) fn register_classes(classes: &[Rc<ClassValue>]) {
+    for c in classes {
+        register(c);
+    }
+}
+
+/// このスレッドの表のクラスの `static mut` の値を全部捨てる（非同期タスクの終わり・open_bugs.md #79）。
+///
+/// タスクの中のクラスはメインから送った写し（タスクのスレッドのもの）で、`static mut` に自分のクラスのインスタンスを入れると
+/// 写し → `static mut` → インスタンス → 写しの輪になり、タスクごとに放されずに残った。タスクが返した値のインスタンスは、
+/// 受け取ったスレッドのクラスに付け替える（`async_mgr::rehome_result`）ので、写しの `static mut` を後から読む者はいない。
+/// ⚠ 値を捨てるのは借用と表の借用を返してから（捨てた値の後始末が表を引くことがある）。
+/// メインのスレッドでも終わるときに呼ぶ（予備から写したクラス・`main.rs` の `ClearClassStatics`）。
+pub(crate) fn clear_own_statics() {
+    let mut classes: Vec<Rc<ClassValue>> = OWN.with(|own| own.borrow().values().map(|b| (**b).clone()).collect());
+    classes.extend(ADOPTED.with(|a| a.borrow().clone()));
+    let mut dropped: Vec<Value> = Vec::new();
+    for class in &classes {
+        take_statics(class, &mut dropped);
+    }
+    drop(dropped);
+}
+
+/// 予備のクラスの `static mut` の値を全部捨てる（プロセスの終わり・メインのスレッドで・open_bugs.md #79）。予備は解放しない
+/// （D-12）ので、`static mut` が自分のクラスのインスタンスを持つと、予備とインスタンスの輪が終わりまで残る。
+/// ⚠ 値を捨てるのは錠を返してから（捨てた値の後始末が [`class_ptr_for_desc`] から錠を取ることがある）。
+/// ⚠ 値を取り出すのは錠の中（待たなかったタスクがまだ予備を写していても、取り出す前か後の予備を写す）。
+pub(crate) fn clear_spare_statics() {
+    let mut dropped: Vec<Value> = Vec::new();
+    {
+        let spares = spares();
+        for spare in spares.values() {
+            take_statics(&spare.0, &mut dropped);
+        }
+    }
+    drop(dropped);
+}
+
+/// `class` の `static mut` の値を `None` に置き換え、元の値を `out` に積む（借りられている欄は飛ばす）。
+fn take_statics(class: &ClassValue, out: &mut Vec<Value>) {
+    for cell in class.static_vars.values() {
+        if let Ok(mut v) = cell.try_borrow_mut() {
+            out.push(std::mem::replace(&mut *v, Value::None));
+        }
+    }
 }
 
 #[cfg(test)]

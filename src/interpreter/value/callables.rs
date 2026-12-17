@@ -637,6 +637,69 @@ pub struct NewTypeParent {
     pub name: String,
 }
 
+/// 1 回の深い写し（[`class_copy_session`]）の間に作ったクラスの写し（記述の番地 → 写し）と、作った順の並び。
+struct ClassCopies {
+    copies: std::collections::HashMap<usize, Rc<ClassValue>>,
+    made: Vec<Rc<ClassValue>>,
+}
+
+thread_local! {
+    /// 今開いている深い写しの会（[`class_copy_session`]・open_bugs.md #79 / #81）。
+    static CLASS_COPIES: RefCell<Option<ClassCopies>> = const { RefCell::new(None) };
+}
+
+/// `f` の間に行う深い写し（[`ClassValue::deep_clone_rc`]）で、同じ記述のクラスを 1 回だけ写す。いちばん外の会なら、会の中で
+/// 作ったクラスの写しを作った順に返す（入れ子の会は空の並び）。非同期タスクへ送る環境（`async_mgr::capture_env`）は 1 つの会で
+/// 作り、写しをタスクのスレッドの表に入れる（タスクのインスタンスと `static mut` が 1 つのクラスを指す）。
+///
+/// 例: `let (env, classes) = class_copy_session(|| build_env());`
+pub(crate) fn class_copy_session<R>(f: impl FnOnce() -> R) -> (R, Vec<Rc<ClassValue>>) {
+    let outer = CLASS_COPIES.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.is_some() {
+            return false;
+        }
+        *s = Some(ClassCopies { copies: Default::default(), made: Vec::new() });
+        true
+    });
+    /// パニックで抜けても会を閉じる（次の写しが古い表を引かない）。
+    struct Close(bool);
+    impl Drop for Close {
+        fn drop(&mut self) {
+            if self.0 {
+                let old = CLASS_COPIES.with(|s| s.borrow_mut().take());
+                drop(old);
+            }
+        }
+    }
+    let close = Close(outer);
+    let r = f();
+    let made = if outer {
+        std::mem::forget(close);
+        CLASS_COPIES.with(|s| s.borrow_mut().take()).map(|s| s.made).unwrap_or_default()
+    } else {
+        drop(close);
+        Vec::new()
+    };
+    (r, made)
+}
+
+/// 今開いている会（[`class_copy_session`]）の外で、新しい会として `f` を走らせる（終わったら元の会に戻す）。共有中のインスタンスの
+/// クラスの予備とその写し（`thread_classes`）は、タスクへ送る環境の会の中で作ることがあり、その会の写しを引いてはいけない
+/// （予備がタスクのクラスと同じ `Rc` を持ってしまう）。
+pub(crate) fn isolated_class_copy_session<R>(f: impl FnOnce() -> R) -> (R, Vec<Rc<ClassValue>>) {
+    /// パニックで抜けても元の会に戻す。
+    struct Restore(Option<ClassCopies>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let saved = self.0.take();
+            CLASS_COPIES.with(|s| *s.borrow_mut() = saved);
+        }
+    }
+    let _restore = Restore(CLASS_COPIES.with(|s| s.borrow_mut().take()));
+    class_copy_session(f)
+}
+
 thread_local! {
     /// このスレッドで定義したクラスの `static mut` の欄（弱い参照・open_bugs.md #53 ①）。[`clear_class_statics`] が使う。
     static CLASS_STATIC_CELLS: RefCell<Vec<std::rc::Weak<RefCell<Value>>>> = const { RefCell::new(Vec::new()) };
@@ -671,6 +734,10 @@ pub fn clear_class_statics() {
         };
         drop(old);
     }
+    // このスレッドが予備から写したクラスと、共有中のインスタンスのクラスの予備（open_bugs.md #79。どちらも解放しないので、
+    // `static mut` が自分のクラスのインスタンスを持つと輪が残る）
+    super::thread_classes::clear_own_statics();
+    super::thread_classes::clear_spare_statics();
 }
 
 /// クラス定義の実行時表現。インスタンス化（`instantiate`）の雛形となる。
@@ -1021,7 +1088,56 @@ impl ClassValue {
     }
 
     /// Create a fully independent deep copy of this ClassValue (no shared Rcs).
+    ///
+    /// ⚠ 値として返す写し（`Rc` に入れる前）なので、[`class_copy_session`] の表には入れない。`static mut` の中の自分のクラスの
+    ///   インスタンスは、表に入れた別の写し（[`Self::deep_clone_rc`]）を指す。スレッドへ送る値は [`Self::deep_clone_rc`] を使う。
     pub fn deep_clone(&self) -> ClassValue {
+        class_copy_session(|| {
+            let copy = self.copy_shell();
+            copy.fill_statics_from(self);
+            copy
+        })
+        .0
+    }
+
+    /// スレッドへ送る深い写し（open_bugs.md #79 / #81）。同じ [`class_copy_session`] の中では、同じ記述のクラスは 1 回だけ写し、
+    /// 2 回目からは同じ写しを返す。⚠ 以前はインスタンスを 1 つ写すたびにクラス（と `static mut` の中身）を写していたので、
+    /// `static mut` が自分のクラスのインスタンスを持つと、クラス → `static mut` → インスタンス → クラス .. と写しが終わらず、
+    /// タスクを出すだけでスタックがあふれた（#81）。写しは `static mut` を空にして作り、表に入れてから中身を写す
+    /// （中身のインスタンスは表の写しを指す）。
+    pub fn deep_clone_rc(&self) -> Rc<ClassValue> {
+        class_copy_session(|| {
+            let key = self.desc.addr();
+            if let Some(c) = CLASS_COPIES.with(|s| s.borrow().as_ref().and_then(|s| s.copies.get(&key).cloned())) {
+                return c;
+            }
+            let copy = Rc::new(self.copy_shell());
+            CLASS_COPIES.with(|s| {
+                if let Some(s) = s.borrow_mut().as_mut() {
+                    s.copies.insert(key, copy.clone());
+                    s.made.push(copy.clone());
+                }
+            });
+            copy.fill_statics_from(self);
+            copy
+        })
+        .0
+    }
+
+    /// `static mut` の中身を `src` の深い写しにする（[`Self::copy_shell`] の後・欄の名前は同じ）。
+    fn fill_statics_from(&self, src: &ClassValue) {
+        for (name, cell) in self.static_vars.iter() {
+            if let Some(from) = src.static_vars.get(name) {
+                // ⚠ 写すのは借用を返してから（写しの途中で同じクラスの `static mut` を読む）
+                let v = from.borrow().clone();
+                let v = v.deep_clone();
+                *cell.borrow_mut() = v;
+            }
+        }
+    }
+
+    /// `static mut` の中身（`None`）のほかを深く写したクラス（[`Self::deep_clone`] / [`Self::deep_clone_rc`] が中身を入れる）。
+    fn copy_shell(&self) -> ClassValue {
         let methods = self
             .methods
             .iter()
@@ -1079,11 +1195,8 @@ impl ClassValue {
             .iter()
             .map(|(k, v)| (k.clone(), v.deep_clone()))
             .collect();
-        let static_vars = self
-            .static_vars
-            .iter()
-            .map(|(k, rc)| (k.clone(), Rc::new(RefCell::new(rc.borrow().deep_clone()))))
-            .collect();
+        // 中身は呼ぶ側が入れる（`fill_statics_from`・自分のクラスのインスタンスを持つと輪になる・#81）
+        let static_vars = self.static_vars.keys().map(|k| (k.clone(), Rc::new(RefCell::new(Value::None)))).collect();
         let field_defaults = self
             .field_defaults
             .iter()

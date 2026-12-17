@@ -344,7 +344,7 @@ pub(crate) fn copy_fn_value(rc: &FnValue, keep_return_type: bool, receiver: fn(&
         native: Default::default(),
         capture_plan: Default::default(),
         globals: rc.globals,
-        owner_class: rc.owner_class.as_ref().map(|c| Rc::new(c.deep_clone())),
+        owner_class: rc.owner_class.as_ref().map(|c| c.deep_clone_rc()),
         name: rc.name.clone(),
         params: crate::template_subst::unshare_params(&rc.params),
         // ⚠ **`Rc` を clone してはいけない**（#45）。`Rc<[Stmt]>` の参照カウントは非アトミックなので、スレッドへ送る複製で
@@ -402,7 +402,7 @@ impl ThreadCopy for GeneratorFnValue {
     fn thread_copy(&self) -> Self {
         GeneratorFnValue {
             globals: self.globals,
-            owner_class: self.owner_class.as_ref().map(|c| Rc::new(c.deep_clone())),
+            owner_class: self.owner_class.as_ref().map(|c| c.deep_clone_rc()),
             name: self.name.clone(),
             params: crate::template_subst::unshare_params(&self.params),
             body: crate::template_subst::unshare_stmts(&self.body),
@@ -523,7 +523,7 @@ impl Value {
                         class_name: layout.class_name.clone(),
                         fields: layout.fields.clone(),
                         stride: layout.stride,
-                        class: PtRef::new(Rc::new(layout.class.deep_clone())),
+                        class: PtRef::new(layout.class.deep_clone_rc()),
                     }),
                 }
             }
@@ -553,7 +553,8 @@ impl Value {
             Value::Instance(rc) => {
                 let b = rc.borrow();
                 // raw ブロックは POD なので写すだけ（クラスの記述・flags・raw フィールドすべて保持。写したクラスも同じ記述）
-                Value::Instance(InstRef::new(InstanceData::copy_mapped(&b, Rc::new(b.class().deep_clone()), |v| v.deep_clone())))
+                // クラスは記述ごとに 1 回だけ写す（同じ深い写しの会の中では同じ写し・open_bugs.md #81）
+                Value::Instance(InstRef::new(InstanceData::copy_mapped(&b, b.class().deep_clone_rc(), |v| v.deep_clone())))
             }
             // ⚠ **`Rc` を clone してはいけない**（#45 / #15）。中身を複製して独立した `Rc` を作る（`copy_fn_value`）。
             // 束縛メソッド（タスク 1-8）は受け手もメソッドの実体も複製する。
@@ -584,7 +585,7 @@ impl Value {
                     owner: 0,
                 }))
             }
-            Value::Class(rc) => Value::Class(PtRef::new(Rc::new(rc.deep_clone()))),
+            Value::Class(rc) => Value::Class(PtRef::new(rc.deep_clone_rc())),
             Value::Namespace(rc) => {
                 let members = rc
                     .members
@@ -622,7 +623,7 @@ impl Value {
                 class_name: o.class_name.clone(),
                 handle: o.handle,
                 bridge_path: o.bridge_path.clone(),
-                class: PtRef::new(Rc::new(o.class.deep_clone())),
+                class: PtRef::new(o.class.deep_clone_rc()),
                 is_proc: o.is_proc,
             })),
             Value::ResultVal { ok, inner } => Value::ResultVal {
