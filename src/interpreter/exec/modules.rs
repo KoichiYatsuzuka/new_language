@@ -850,7 +850,18 @@ impl Interpreter {
                                 lib.get::<unsafe extern "C" fn(*const i64, i32, *mut u64) -> i64>(format!("{symbol}_tlb\0").as_bytes())
                             }
                             .map_or(0, |f| *f as usize);
-                            crate::interpreter::native_api::register_native_method(class_desc, mname, fn_ptr, globals_id, tlb);
+                            // 数の仮引数を数のまま受け取る入口とその印（数の仮引数を持つメソッドだけ・古い `.arc` には無い・3-24 の ⅳ）
+                            // SAFETY: `_tlk` は `.arc` が出す `i64` の定数（`function.rs` の `raw_arg_kinds`）
+                            let raw = unsafe {
+                                match (
+                                    lib.get::<unsafe extern "C" fn(*const i64, i32, *mut u64) -> i64>(format!("{symbol}_tlv\0").as_bytes()),
+                                    lib.get::<*const i64>(format!("{symbol}_tlk\0").as_bytes()),
+                                ) {
+                                    (Ok(f), Ok(k)) => (*f as usize, **k as u64),
+                                    _ => (0, 0),
+                                }
+                            };
+                            crate::interpreter::native_api::register_native_method(class_desc, mname, fn_ptr, globals_id, tlb, raw);
                             eprintln!("NativeMethod: {class_name}.{mname} ({} param(s)) → native", params.len());
                         }
                     }

@@ -1,0 +1,59 @@
+# native_raw_args_module.ar — native_raw_args.ar のコンパイル済みの側（object_memory_plan.md 3-24 の ⅳ）
+#
+# VM がコンパイル済みのメソッドを呼ぶとき、`int` / `float` の仮引数は数のまま渡す（`_tlv` の入口・印 `_tlk`）。生成コードは
+# ハンドルから数を読み直さない（`CB_TO_INT` / `CB_TO_FLOAT`）。ほかの仮引数は今までどおりハンドル。
+
+class Acc:
+    mut n: int
+    mut w: float
+    mut tag: str
+
+    fn __init__(mut self, let n: int, let w: float, let tag: str) -> None:
+        self.n = n
+        self.w = w
+        self.tag = tag
+
+    fn add(mut self, let k: int) -> int:
+        self.n += k
+        return self.n
+
+    fn scale(mut self, let f: float) -> float:
+        self.w = self.w * f
+        return self.w
+
+    fn mix(mut self, let a: int, let s: str, let b: float, let c: int, let t: str) -> str:
+        self.n += a - c
+        self.w += b
+        self.tag = self.tag + s + t
+        return self.tag + ":" + str(self.n)
+
+    fn step(mut self, let k: int, let by: int = 10) -> int:
+        self.n += k * by
+        return self.n
+
+    fn checked(mut self, let k: int) -> int:
+        if k < 0:
+            raise ValueError("negative: " + str(k))
+        self.n += k
+        return self.n
+
+    fn peek(let self, let k: int) -> int:
+        return self.n + k
+
+# 欄を読まないメソッド（欄を持つクラスなので `_tlv` も受け手の塊を受け取る）
+class Calc:
+    mut unused: int
+
+    fn twice(let self, let x: int) -> int:
+        return x * 2
+
+    fn avg(let self, let a: float, let b: float) -> float:
+        return (a + b) / 2.0
+
+# 欄を持たないクラスのメソッドは受け手の塊を受け取らない（`_tlb` が無く、`_tlv` は `_impl` を呼ぶ）
+class Pure:
+    fn triple(let self, let x: int) -> int:
+        return x * 3
+
+    fn half(let self, let a: float) -> float:
+        return a / 2.0

@@ -2277,6 +2277,15 @@ pub fn dll_symbol(symbol: &str) -> String {
     out
 }
 
+/// 数を数のまま受け取るメソッドの入口 `@X_tlv`（object_memory_plan.md 3-24 の ⅳ）の印 `@X_tlk`（`i64`）が、仮引数 `i` ごとに
+/// 2 bit（`(印 >> 2 * i) & 3`）で書く種類。0 はハンドル（`_tl` と同じ）、[`RAW_ARG_INT`] は `i64` そのもの、[`RAW_ARG_FLOAT`] は
+/// `f64` の bit。**唯一の定義**: 生成コード（`function.rs` の `raw_arg_kinds`）と exe（`native_api::call_native_method_at`）が使う。
+pub const RAW_ARG_INT: u64 = 1;
+/// [`RAW_ARG_INT`] を見よ。
+pub const RAW_ARG_FLOAT: u64 = 2;
+/// `@X_tlk` が書ける仮引数の数（2 bit ずつ・`i64`）。
+pub const RAW_ARG_MAX: usize = 32;
+
 /// 生成した IR の、引用符なしで書けない記号名（`symbols` のうち [`is_plain_llvm_symbol`] でないもの）の `@記号` を全部
 /// `@`[`dll_symbol`] に置き換える（3-25 の ⅲ）。IR を作る側は記号名をそのまま書き、ここで 1 度に直す。長い記号から置き換える
 /// （`三倍` が `三倍二` の先頭を変えない）。`Box[int]` が `Box[int]__get` の先頭を変えても、置き換えは文字ごとなので結果は同じ。

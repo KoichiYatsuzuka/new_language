@@ -1557,6 +1557,78 @@ fn sums(mut h: H) -> None:
     assert_eq!(count("adds_other", super::CB_ATTR_BLOCK), 2, "{}", body_of("adds_other"));
 }
 
+/// 数の仮引数を持つメソッドは、VM が数を数のまま渡す入口 `@X_tlv` と、どの仮引数が数かの印 `@X_tlk` を持つ（object_memory_plan.md
+/// 3-24 の ⅳ）。`_tlv` は `int` を読んだ語のまま、`float` をその bit のまま使い、`CB_TO_INT` / `CB_TO_FLOAT` を呼ばない。受け手の塊を
+/// 受け取るメソッドの `_tlv` は `_tlb` と同じに塊を確かめ、欄を持たないクラスのメソッドの `_tlv` は `_impl` を呼ぶ。数の仮引数の無い
+/// メソッドと自由関数は持たない。
+#[test]
+fn numeric_parameters_get_a_raw_entry() {
+    use super::{RAW_ARG_FLOAT, RAW_ARG_INT};
+    let src = "\
+class A:
+    mut n: int
+    mut w: float
+    mut tag: str
+
+    fn __init__(mut self, let n: int, let w: float, let s: str) -> None:
+        self.n = n
+        self.w = w
+        self.tag = s
+
+    fn add(mut self, let k: int) -> int:
+        self.n += k
+        return self.n
+
+    fn name(let self, let s: str) -> str:
+        return s
+
+class P:
+    fn half(let self, let a: float) -> float:
+        return a / 2.0
+
+fn plain(x: int) -> int:
+    return x + 1
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let def = |head: &str| -> String {
+        let start = ir.find(head).unwrap_or_else(|| panic!("{head} is defined:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let mark = |name: &str| -> u64 {
+        let head = format!("@{name}_tlk = ");
+        let line = ir.lines().find(|l| l.starts_with(&head)).unwrap_or_else(|| panic!("{head} in\n{ir}"));
+        let v = line.split("constant i64 ").nth(1).and_then(|r| r.split(',').next()).unwrap_or_else(|| panic!("{line}"));
+        v.parse().unwrap_or_else(|_| panic!("{line}"))
+    };
+    let to_num = |body: &str| {
+        body.lines()
+            .filter(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_TO_INT)) || l.ends_with(&format!("i32 0, i32 {}", super::CB_TO_FLOAT)))
+            .count()
+    };
+    // 仮引数ごとに 2 bit（受け手と str は 0）
+    assert_eq!(mark("A____init__"), (RAW_ARG_INT << 2) | (RAW_ARG_FLOAT << 4));
+    assert_eq!(mark("A__add"), RAW_ARG_INT << 2);
+    assert_eq!(mark("P__half"), RAW_ARG_FLOAT << 2);
+    let init = def("i64 @A____init___tlv(ptr %args, i32 %_n, ptr %bps)");
+    assert_eq!(to_num(&init), 0, "{init}");
+    assert!(init.contains("%_u2 = bitcast i64 %_v2 to double"), "{init}");
+    assert!(init.contains("%_blk = phi ptr [ %bps, %chk ]"), "the receiver's block is checked as in _tlb:\n{init}");
+    assert!(init.contains("(i64 %_v0, i64 %_v1, double %_u2, i64 %_v3, ptr %_blk"), "{init}");
+    // ハンドルで受け取る入口は今までどおり
+    let init_tl = def("i64 @A____init___tl(ptr %args, i32 %_n)");
+    assert_eq!(to_num(&init_tl), 2, "{init_tl}");
+    // 欄を持たないクラス: 受け手の塊を読まずに `_impl`
+    let half = def("i64 @P__half_tlv(ptr %args, i32 %_n, ptr %bps)");
+    assert!(half.contains("call double @P__half_impl(i64 %_v0, double %_u1)") && !half.contains("%bps,"), "{half}");
+    // 数の仮引数の無いメソッド・自由関数は持たない
+    assert!(!ir.contains("@A__name_tlv") && !ir.contains("@A__name_tlk"), "{ir}");
+    assert!(!ir.contains("@plain_tlv") && !ir.contains("@plain_tlk"), "{ir}");
+}
+
 /// `self` の入れ子の受け手の番地を覚える `mut self` のメソッドは、番地を受け取る変種（`@X_pre(.., ptr ..)`）を持ち、
 /// 置き場をその番地で始める（copy_alloc_speed_plan.md 7-19）。`_impl` は空の番地で `_pre` を呼ぶだけ。同じクラスの
 /// `self.m(..)` は覚えている番地を渡して `_pre` を呼び、受け手が `self` でない呼び出しは `_impl`。`let self` のメソッドには

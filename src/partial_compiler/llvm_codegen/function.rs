@@ -446,13 +446,34 @@ impl<'a> GenCtx<'a> {
         wrapper.push_str("  ret i64 %_res\n}\n");
         // `$len` の変種（len_variant.rs）・具体化した変種（spec.rs）は生成コードからしか呼ばない（VM との境界の入口は要らない）
         if !len_variant::is_len_variant(name) && !spec::is_spec_variant(name) {
+            let tail = wrapper[tail_at..].to_string();
+            // 数の仮引数を数のまま受け取る入口 `_tlv` と、どの仮引数が数かの印 `_tlk`（3-24 の ⅳ・`raw_arg_kinds`）
+            let kinds = (self.current_class.is_some() && params.first().is_some_and(|p| p.name == "self"))
+                .then(|| raw_arg_kinds(&ptys[..n]))
+                .flatten();
+            let raw = kinds.map(|mask| (mask, raw_arg_loads(&ptys[..n])));
             // 受け手の塊を受け取るメソッドは、受け手の塊の番地も受け取る入口 `_tlb` も持つ（object_memory_plan.md 3-24 の ⅰ）
+            let mut blk_entry = false;
             if let (true, Some(list), Some(class)) = (self_blk, &pre, self.current_class.clone()) {
-                let tail = wrapper[tail_at..].to_string();
                 let nulls = list.len() + addr_extra.len() + arg_extra.len();
-                if let Some(tlb) = self.tlb_wrapper(name, vis, &class, &loads, impl_ret_str, &call_args_str, nulls, &tail) {
+                if let Some(tlb) = self.tlb_wrapper(name, "tlb", vis, &class, &loads, impl_ret_str, &call_args_str, nulls, &tail) {
                     self.fn_defs.push_str(&tlb);
+                    blk_entry = true;
                 }
+                if let (true, Some((_, (rloads, rargs)))) = (blk_entry, &raw) {
+                    if let Some(tlv) = self.tlb_wrapper(name, "tlv", vis, &class, rloads, impl_ret_str, rargs, nulls, &tail) {
+                        self.fn_defs.push_str(&tlv);
+                    }
+                }
+            }
+            if let Some((mask, (rloads, rargs))) = &raw {
+                // 受け手の塊を使わないメソッドの `_tlv` は `%bps` を読まず、`_tl` と同じに `_impl` を呼ぶ
+                if !blk_entry {
+                    self.fn_defs.push_str(&format!(
+                        "\ndefine {vis}i64 @{name}_tlv(ptr %args, i32 %_n, ptr %bps) {{\nentry:\n{rloads}  %_raw = call {impl_ret_str} @{name}_impl({rargs})\n{tail}"
+                    ));
+                }
+                self.fn_defs.push_str(&format!("\n@{name}_tlk = {vis}constant i64 {mask}, align 8\n"));
             }
             self.fn_defs.push_str(&wrapper);
         }
@@ -530,11 +551,15 @@ impl<'a> GenCtx<'a> {
     /// 取り直してセルを埋める（`_tl` から `_pre` を空で呼んだときに本体の入口がすることと同じ）。`tail` は戻り値を箱に入れる部分。
     /// 表を出せないクラスなら `None`。
     ///
+    /// `suffix` は入口の名前の末尾: `tlb` は引数を全部ハンドルで読み、`tlv`（3-24 の ⅳ）は数の仮引数を数のまま読む（`loads` /
+    /// `call_args` を [`raw_arg_loads`] で作る）。受け手の塊の扱いは同じ。
+    ///
     /// 例: `define dllexport i64 @P__norm_tlb(ptr %args, i32 %_n, ptr %bps) { .. call double @P__norm_pre(i64 %_v0, ptr %_blk) .. }`
     #[allow(clippy::too_many_arguments)]
     fn tlb_wrapper(
         &mut self,
         name: &str,
+        suffix: &str,
         vis: &str,
         class: &str,
         loads: &str,
@@ -549,7 +574,7 @@ impl<'a> GenCtx<'a> {
         let class_off = crate::interpreter::value::block::CLASS_OFFSET;
         let extra: String = std::iter::once(", ptr %_blk".to_string()).chain(std::iter::repeat_n(", ptr null".to_string(), nulls)).collect();
         Some(format!(
-            "\ndefine {vis}i64 @{name}_tlb(ptr %args, i32 %_n, ptr %bps) {{\nentry:\n{loads}  %_bnz = icmp ne ptr %bps, null
+            "\ndefine {vis}i64 @{name}_{suffix}(ptr %args, i32 %_n, ptr %bps) {{\nentry:\n{loads}  %_bnz = icmp ne ptr %bps, null
   br i1 %_bnz, label %chk, label %slow
 chk:
   %_cwp = getelementptr inbounds i8, ptr %bps, i64 {class_off}
@@ -1019,3 +1044,41 @@ call:
 /// [`GenCtx::emit_fn`] が本体の頭に置く印（copy_alloc_speed_plan.md 7-19）。本体を出した後で、`self.属性` の番地の置き場を
 /// 仮引数の番地で始める `store` に差し替える（LLVM の注釈の行なので、差し替え忘れても意味は変わらない）。
 const PRE_BLOCKS_MARK: &str = "; @pre-blocks";
+
+/// 仮引数の種類 `ptys` から、数を数のまま受け取る入口 `_tlv` の印（object_memory_plan.md 3-24 の ⅳ）: 仮引数 `i` の 2 bit が `int` なら
+/// [`RAW_ARG_INT`]、`float` なら [`RAW_ARG_FLOAT`]、ほかは 0（ハンドル）。数の仮引数が無いか、[`RAW_ARG_MAX`] を超えれば `None`
+/// （入口を作らない）。
+///
+/// 例: `fn __init__(mut self, x: int, w: float, s: str)` → `Some(0b00_10_01_00)`
+fn raw_arg_kinds(ptys: &[Ty]) -> Option<u64> {
+    if ptys.len() > RAW_ARG_MAX {
+        return None;
+    }
+    let mask = ptys.iter().enumerate().fold(0u64, |m, (i, t)| match t {
+        Ty::Int => m | (RAW_ARG_INT << (2 * i)),
+        Ty::Float => m | (RAW_ARG_FLOAT << (2 * i)),
+        _ => m,
+    });
+    (mask != 0).then_some(mask)
+}
+
+/// `_tlv` の引数を読む部分と、`_impl` / `_pre` へ渡す引数の並び（3-24 の ⅳ）。`_tl` と同じ名前（`%_cb_tl`・`%_v{i}`）を作るので、
+/// 受け手の塊を取り直す道（`%_v0`）と戻り値を箱に入れる部分（`%_cb_tl`）をそのまま使える。`int` は読んだ語そのもの、`float` は
+/// その bit を `double` に読み替える（`_tl` の `CB_TO_INT` / `CB_TO_FLOAT` の代わり・値を確かめたのは exe）。
+///
+/// 例: `[Handle, Int, Float]` → `.. %_v1 = load i64 ..  %_u2 = bitcast i64 %_v2 to double` と `"i64 %_v0, i64 %_v1, double %_u2"`
+fn raw_arg_loads(ptys: &[Ty]) -> (String, String) {
+    let mut loads = String::from("  %_cb_tl = load ptr, ptr @CB\n");
+    let mut args: Vec<String> = Vec::with_capacity(ptys.len());
+    for (i, t) in ptys.iter().enumerate() {
+        loads.push_str(&format!("  %_a{i} = getelementptr inbounds i64, ptr %args, i32 {i}\n  %_v{i} = load i64, ptr %_a{i}\n"));
+        match t {
+            Ty::Float => {
+                loads.push_str(&format!("  %_u{i} = bitcast i64 %_v{i} to double\n"));
+                args.push(format!("double %_u{i}"));
+            }
+            _ => args.push(format!("i64 %_v{i}")),
+        }
+    }
+    (loads, args.join(", "))
+}

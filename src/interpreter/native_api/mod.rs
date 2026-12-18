@@ -683,24 +683,37 @@ fn take_error_slow() -> Option<String> {
 /// - `globals`: クラスを定義したモジュールの大域の番号（呼ぶ間だけそこへ差し替える・1-7）
 /// - `tlb`: `@X_tlb(ptr 引数のハンドル, i32 個数, ptr 受け手の塊) -> i64` か 0（受け手の塊を受け取るメソッドだけが持つ・
 ///   object_memory_plan.md 3-24 の ⅰ）。[`call_native_entry`] が選ぶ
+/// - `tlv`: `@X_tlv(ptr 引数, i32 個数, ptr 受け手の塊) -> i64` か 0。数の仮引数を数のまま受け取る（`tlk` の 2 bit が
+///   `RAW_ARG_INT` / `RAW_ARG_FLOAT` の位置・ほかはハンドル）。数の仮引数を持つメソッドだけが持ち、VM から呼ぶ
+///   [`call_native_method_at`] が使う（3-24 の ⅳ）
 #[derive(Clone, Copy)]
 pub(crate) struct NativeMethod {
     pub fn_ptr: usize,
     pub globals: u32,
     pub tlb: usize,
+    pub tlv: usize,
+    pub tlk: u64,
 }
 
 /// Register a natively compiled class method so `ar_call_method` can dispatch to it.
 /// `class` はモジュールが定義したクラスの記述（同じ名前の別のクラスと混ざらない・11-4）。
 /// `globals` はクラスを定義したモジュールの大域の番号（呼ぶ間だけそこへ差し替える・1-7）。`tlb` は受け手の塊も受け取る入口か 0
-/// （[`NativeMethod::tlb`]）。
-pub fn register_native_method(class: crate::interpreter::ClassPtr, method_name: &str, fn_ptr: usize, globals: u32, tlb: usize) {
+/// （[`NativeMethod::tlb`]）。`raw` は数を数のまま受け取る入口とその印（[`NativeMethod::tlv`]・無ければ `(0, 0)`）。
+pub fn register_native_method(
+    class: crate::interpreter::ClassPtr,
+    method_name: &str,
+    fn_ptr: usize,
+    globals: u32,
+    tlb: usize,
+    raw: (usize, u64),
+) {
+    let (tlv, tlk) = raw;
     with_state(|s| {
         s.borrow_mut()
             .native_methods
             .entry(class)
             .or_default()
-            .insert(method_name.to_string(), NativeMethod { fn_ptr, globals, tlb });
+            .insert(method_name.to_string(), NativeMethod { fn_ptr, globals, tlb, tlv, tlk });
     });
 }
 
@@ -736,6 +749,41 @@ pub(crate) unsafe fn call_native_entry(m: NativeMethod, args: &[i64], blk: Optio
             unsafe { func(args.as_ptr(), args.len() as i32, blk) }
         }
     }
+}
+
+/// 印 `tlk`（[`NativeMethod::tlk`]）の仮引数 `i`（0 が受け手）の種類: 0 はハンドル、`RAW_ARG_INT` / `RAW_ARG_FLOAT` は数（3-24 の ⅳ）。
+fn raw_arg_kind(tlk: u64, i: usize) -> u64 {
+    if i < crate::partial_compiler::llvm_codegen::RAW_ARG_MAX { (tlk >> (2 * i)) & 3 } else { 0 }
+}
+
+/// 数を数のまま受け取る入口（[`NativeMethod::tlv`]）で呼べるか: 印 `tlk` が数とする位置の引数（宣言の順の `vals`）が全部数か
+/// （規則は `CB_TO_INT` / `CB_TO_FLOAT` と同じ `native_int_of` / `native_float_of`・3-24 の ⅳ）。数でなければ偽（呼ぶ側は今までの
+/// 入口で呼び、生成コードが今までどおり誤りを積む）。受け手は数でないこと。
+fn raw_entry_ok(tlk: u64, vals: &[Value]) -> bool {
+    use crate::partial_compiler::llvm_codegen::{RAW_ARG_FLOAT, RAW_ARG_INT};
+    raw_arg_kind(tlk, 0) == 0
+        && vals.iter().enumerate().all(|(i, v)| match raw_arg_kind(tlk, i + 1) {
+            RAW_ARG_INT => callbacks::native_int_of(v).is_some(),
+            RAW_ARG_FLOAT => callbacks::native_float_of(v).is_some(),
+            _ => true,
+        })
+}
+
+/// 入口へ渡す引数の並び: 受け手 `obj` のハンドルと、宣言の順の引数 `vals`。`raw_tlk` が `Some(印)` なら印が数とする位置は数（`int` は
+/// `i64`・`float` は `f64` の bit・[`raw_entry_ok`] で確かめた後）、ほかはハンドル（3-24 の ⅳ）。
+fn entry_args(obj: Value, vals: &[Value], raw_tlk: Option<u64>) -> Vec<i64> {
+    use crate::partial_compiler::llvm_codegen::{RAW_ARG_FLOAT, RAW_ARG_INT};
+    let mut out = Vec::with_capacity(1 + vals.len());
+    out.push(push_handle(obj));
+    for (i, v) in vals.iter().enumerate() {
+        // 数の位置は `raw_entry_ok` が数だと確かめた後なので `unwrap_or` の値には来ない
+        out.push(match raw_tlk.map(|k| raw_arg_kind(k, i + 1)) {
+            Some(RAW_ARG_INT) => callbacks::native_int_of(v).unwrap_or(0),
+            Some(RAW_ARG_FLOAT) => callbacks::native_float_of(v).unwrap_or(0.0).to_bits() as i64,
+            _ => push_handle(v.clone()),
+        });
+    }
+    out
 }
 
 /// Look up the raw function pointer for a native class method.
@@ -782,17 +830,20 @@ fn call_native_method_at(
 
     // 受け手の塊（`obj` はアリーナの欄が呼び出しの間生かす）
     let blk = recv_block(&obj);
-    let obj_h = push_handle(obj);
-    let mut all_args: Vec<i64> = Vec::with_capacity(1 + arg_vals.len());
-    all_args.push(obj_h);
-    for v in arg_vals {
-        all_args.push(push_handle(v.clone()));
-    }
+    // 数の仮引数を数のまま受け取る入口（3-24 の ⅳ）。値が数でなければ今までの入口
+    let raw = m.tlv != 0 && raw_entry_ok(m.tlk, arg_vals);
+    let all_args = entry_args(obj, arg_vals, raw.then_some(m.tlk));
 
     // メソッドはクラスを定義したモジュールの大域で、受け手のクラスの文脈で走る（1-7・1-9）
     let prev = interp.enter_native_method(m.globals, class);
-    // SAFETY: `all_args[0]` は受け手のハンドルで、アリーナの欄が呼び出しの間生かす
-    let result_h = unsafe { call_native_entry(m, &all_args, blk) };
+    let result_h = if raw {
+        // SAFETY: `tlv` は `.arc` の `_tlv`。`all_args[0]` は受け手のハンドル（アリーナの欄が呼び出しの間生かす）、数の位置は印のとおり
+        let func: unsafe extern "C" fn(*const i64, i32, *mut u64) -> i64 = unsafe { std::mem::transmute(m.tlv) };
+        unsafe { func(all_args.as_ptr(), all_args.len() as i32, blk.unwrap_or(std::ptr::null_mut())) }
+    } else {
+        // SAFETY: `all_args[0]` は受け手のハンドルで、アリーナの欄が呼び出しの間生かす
+        unsafe { call_native_entry(m, &all_args, blk) }
+    };
     interp.leave_native_method(prev);
 
     if let Some(err) = take_error() {

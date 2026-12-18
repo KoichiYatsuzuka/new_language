@@ -187,3 +187,4 @@ native gate/lang/classes/type_docstring_module.ar
 native gate/ffi/test_modules/native_private_fields_module.ar
 native gate/ffi/test_modules/native_trait_fields_module.ar
 native gate/ffi/test_modules/native_template_fields_module.ar
+native gate/ffi/test_modules/native_raw_args_module.ar

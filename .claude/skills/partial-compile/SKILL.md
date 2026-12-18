@@ -900,6 +900,14 @@ The exe registers `_tlb` beside `_tl` (`NativeMethod::tlb`, looked up when the `
 and `call_native_entry` uses it with `recv_block` (the receiver's block when nobody holds a write borrow, else null) for
 methods called by the VM (`call_native_method_at`, constructions with a compiled `__init__` included) and by
 `call_method_common` (the copy's block when a `let self` receiver is copied).
+A method with an `int` / `float` parameter also exports `@X_tlv(ptr %args, i32 %_n, ptr %bps)` and the constant
+`@X_tlk` (`i64`, 2 bits per parameter: `RAW_ARG_INT` / `RAW_ARG_FLOAT`, else 0 = handle; at most `RAW_ARG_MAX` parameters;
+3-24 ⅳ, `raw_arg_kinds` / `raw_arg_loads` in `function.rs`): the same entry as `_tlb` (or, with no receiver block, `_impl`
+directly), except that those parameters arrive as the number itself (`f64` bits for `float`), so there is no `CB_TO_INT` /
+`CB_TO_FLOAT`. The exe looks up both when loading (`NativeMethod::tlv` / `tlk`; old `.arc` files lack them), and only the
+VM path (`call_native_method_at`) uses them: `raw_entry_ok` checks every numeric position with the callbacks' own rule
+(`native_int_of` / `native_float_of`, also used by `ar_to_int` / `ar_to_float`); if one is not a number, the call goes
+through `_tl` / `_tlb` and the generated code reports the error as before. `call_method_common` still passes handles.
 A compiled caller that copies a `let self` receiver hands the copy's block too (3-24 ⅱ, `copy_for_let_with_block`): the
 receiver block is taken before the copy, and when the site's `BORROW_OR_COPY` cell already says "copy" (2) and that block is
 non-null, the receiver is copied by address (runtime entry 30 `CB_COPY_LET_SELF` = `deep_copy_value`, the same copy as

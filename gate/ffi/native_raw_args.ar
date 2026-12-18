@@ -1,0 +1,67 @@
+# native_raw_args.ar — VM からコンパイル済みのメソッドを呼ぶとき `int` / `float` の引数を数のまま渡す（object_memory_plan.md 3-24 の ⅳ）
+import test_modules.native_raw_args_module as m
+from ..lib.check import check_eq
+
+# 小さい数（ハンドルに埋まる）と大きい数（アリーナに置かれる）・負の数
+mut a = m.Acc(1000, 0.5, "a")
+check_eq([a.n, a.w, a.tag], [1000, 0.5, "a"], "a compiled __init__ with int, float and str arguments")
+mut got = 0
+for i in range(300):
+    got = a.add(i * 1000 - 7)
+check_eq(got, 1000 + 299 * 300 // 2 * 1000 - 7 * 300, "int arguments above the small-int range")
+check_eq(a.add(-5000000000), got - 5000000000, "a negative int beyond 32 bits")
+check_eq(a.add(4611686018427387904), got - 5000000000 + 4611686018427387904, "an int near the top of 64 bits")
+
+# float の引数
+mut b = m.Acc(0, 2.0, "b")
+check_eq(b.scale(1.5), 3.0, "a float argument")
+check_eq(b.scale(-0.25), -0.75, "a negative float argument")
+check_eq(b.scale(2.0), -1.5, "a float argument with no fraction")
+
+# 数と str を混ぜた並び・名前つきの引数・既定値
+mut c = m.Acc(10, 0.0, "c")
+check_eq(c.mix(5, "-x", 0.25, 2, "-y"), "c-x-y:13", "mixed numeric and str parameters")
+check_eq(c.w, 0.25, "the float argument among str arguments")
+check_eq(c.step(3), 43, "a default int argument")
+check_eq(c.step(by=100, k=2), 243, "keyword arguments in another order")
+
+# 例外の後も呼べる
+mut d = m.Acc(1, 1.0, "d")
+mut caught = ""
+try:
+    d.checked(-3)
+except ValueError as e:
+    caught = str(e)
+check_eq(caught, "negative: -3", "an exception raised by a method given a raw int")
+check_eq(d.checked(400), 401, "a call after the exception")
+
+# let self のメソッド・let の受け手
+let frozen = m.Acc(70000, 1.0, "f")
+check_eq(frozen.peek(1000), 71000, "a let self method on a let receiver")
+
+# 欄を読まないメソッド
+let k = m.Calc(0)
+mut s = 0
+for i in range(200):
+    s += k.twice(i + 300)
+check_eq(s, 2 * (200 * 300 + 199 * 200 // 2), "a method that does not read its receiver")
+check_eq(k.avg(1.0, 4.0), 2.5, "two float parameters")
+
+# 生成でたくさん作る
+mut made: list[m.Acc] = []
+for i in range(500):
+    made.append(m.Acc(i * 1000, float(i) * 0.5, "k"))
+mut tot = 0
+mut wt = 0.0
+for x in made:
+    tot += x.n
+    wt += x.w
+check_eq([tot, wt], [499 * 500 // 2 * 1000, 499.0 * 500.0 / 4.0], "constructions with raw arguments")
+
+# 欄を持たないクラス（受け手の塊を受け取らない入口）
+let pu = m.Pure()
+mut tr = 0
+for i in range(100):
+    tr += pu.triple(i * 1000)
+check_eq(tr, 3 * 1000 * 99 * 100 // 2, "a method of a class without fields")
+check_eq(pu.half(-7.0), -3.5, "a float parameter of a class without fields")

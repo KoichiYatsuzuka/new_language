@@ -3,6 +3,29 @@
 use crate::interpreter::InstRef;
 use super::*;
 
+/// 値をネイティブの `int` にする規則（**唯一の定義**・[`ar_to_int`] と、数を数のまま受け取る入口 `_tlv` へ渡す exe の
+/// `call_native_method_at` が使う・object_memory_plan.md 3-24 の ⅳ）。数値でなければ `None`。
+pub(crate) fn native_int_of(v: &Value) -> Option<i64> {
+    match v {
+        Value::Int(v) => Some(*v),
+        Value::UInt(v) => Some(*v as i64),
+        Value::Float(f) => Some(*f as i64),
+        Value::Bool(b) => Some(*b as i64),
+        _ => None,
+    }
+}
+
+/// 値をネイティブの `float` にする規則（**唯一の定義**・[`native_int_of`] と同じ使われ方）。数値でなければ `None`。
+pub(crate) fn native_float_of(v: &Value) -> Option<f64> {
+    match v {
+        Value::Int(v) => Some(*v as f64),
+        Value::UInt(v) => Some(*v as f64),
+        Value::Float(f) => Some(*f),
+        Value::Bool(b) => Some(*b as u8 as f64),
+        _ => None,
+    }
+}
+
 /// ネイティブの `int` を取り出す（C / Rust の整数の引数・ネイティブコンパイルの生成コードの開封）。
 ///
 /// 数値どうしは C の暗黙の変換と同じ（`float` は切り捨て・`bool` は 0 / 1・幅への切り詰めは中継コード）。
@@ -15,13 +38,7 @@ pub(super) extern "C" fn ar_to_int(h: i64) -> i64 {
         TL_FALSE => 0,
         n if n >= 3 && (n as usize) < INT_CACHE_BASE => n - 3,
         n => {
-            let r = with_state(|s| match s.borrow().arena.get(n as usize) {
-                Some(Value::Int(v)) => Some(*v),
-                Some(Value::UInt(v)) => Some(*v as i64),
-                Some(Value::Float(f)) => Some(*f as i64),
-                Some(Value::Bool(b)) => Some(*b as i64),
-                _ => None,
-            });
+            let r = with_state(|s| s.borrow().arena.get(n as usize).and_then(native_int_of));
             r.unwrap_or_else(|| {
                 let got = handle_type_name(n);
                 set_argument_error(format!("TypeError: a native int argument must be a number, not '{got}'"));
@@ -38,13 +55,7 @@ pub(super) extern "C" fn ar_to_float(h: i64) -> f64 {
         TL_FALSE => 0.0,
         n if n >= 3 && (n as usize) < INT_CACHE_BASE => (n - 3) as f64,
         n => {
-            let r = with_state(|s| match s.borrow().arena.get(n as usize) {
-                Some(Value::Int(v)) => Some(*v as f64),
-                Some(Value::UInt(v)) => Some(*v as f64),
-                Some(Value::Float(f)) => Some(*f),
-                Some(Value::Bool(b)) => Some(*b as u8 as f64),
-                _ => None,
-            });
+            let r = with_state(|s| s.borrow().arena.get(n as usize).and_then(native_float_of));
             r.unwrap_or_else(|| {
                 let got = handle_type_name(n);
                 set_argument_error(format!("TypeError: a native float argument must be a number, not '{got}'"));

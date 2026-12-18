@@ -27,6 +27,8 @@ use self::fields::*;
 use self::construct::*;
 use self::blocks::*;
 use self::owned::*;
+// 数を数のまま受け取る入口へ渡す値の規則（`call_native_method_at`・object_memory_plan.md 3-24 の ⅳ）
+pub(super) use self::convert::{native_float_of, native_int_of};
 
 /// ネイティブ側から渡された `(ptr, len)` を `&str` にする。
 ///
