@@ -53,7 +53,7 @@ impl<'a> GenCtx<'a> {
             self.ec(&format!("{ai} = ptrtoint ptr {fp} to i64"));
             parts.insert(0, ["i64 4".to_string(), format!("i64 {ai}"), "i64 0".to_string()]);
         }
-        let fast = super::expr::ConcatParts { parts, lens: Vec::new(), slot_parts: cp.slot_parts, has_handles: cp.has_handles };
+        let fast = super::expr::ConcatParts { parts, lens: Vec::new(), slot_parts: cp.slot_parts, has_handles: cp.has_handles, temps: Vec::new() };
         let arr = self.spill_text_parts(&fast);
         self.call_concat_into(&fp, &arr, fast.parts.len(), cp.has_handles);
         self.br(&bdone);
@@ -66,6 +66,7 @@ impl<'a> GenCtx<'a> {
         self.br(&bdone);
 
         self.start_block(&bdone);
+        self.release_concat_temps(&cp);
         true
     }
 

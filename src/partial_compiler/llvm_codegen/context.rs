@@ -1627,15 +1627,27 @@ impl<'a> GenCtx<'a> {
     /// ⚠ 番地を受けるコールバックは、欄が持つ値を受け手が生きている間だけ使う（受け手のハンドルはアリーナにある）。番地を得てから
     ///   コールバックを呼ぶまでの間に、利用者のコードを動かすコードを出さないこと（欄が書き換わると、読む値が今までと違う）。
     pub(super) fn emit_ref_slot_addr(&mut self, class: &str, h: &str, attr: &str, idx: usize, offset: usize) -> (String, String) {
-        use crate::interpreter::value::block;
         let p = self.emit_block_ptr(class, h).expect("the caller checked the class table (`direct_class_desc`)");
+        self.emit_ref_slot_at(&p, idx, offset, |s| s.emit_attr_read(h, attr, None).0)
+    }
+
+    /// [`Self::emit_ref_slot_addr`] の、受け手の塊の番地 `p`（空でありうる）が分かっている版（object_memory_plan.md 3-24 の ⅶ: 入れ子の
+    /// 受け手）。外れた道で値のハンドルを読むコードは `slow` が出す。
+    pub(super) fn emit_ref_slot_at(
+        &mut self,
+        p: &str,
+        idx: usize,
+        offset: usize,
+        slow: impl FnOnce(&mut Self) -> String,
+    ) -> (String, String) {
+        use crate::interpreter::value::block;
         let (bchk, bfast, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
         let isnull = self.fresh_reg();
         self.ec(&format!("{isnull} = icmp eq ptr {p}, null"));
         self.br_cond(&isnull, &bslow, &bchk);
 
         self.start_block(&bchk);
-        let flp = self.block_flags_ptr(&p);
+        let flp = self.block_flags_ptr(p);
         let head = self.fresh_reg();
         self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
         let bit = self.fresh_reg();
@@ -1643,7 +1655,7 @@ impl<'a> GenCtx<'a> {
         let inited = self.fresh_reg();
         self.ec(&format!("{inited} = icmp ne i64 {bit}, 0"));
         // 欄の値（`list` / `str` の番地）を読むので、書くために借りている者がいない（3-12）
-        let free = self.emit_borrow_ok(&p, false);
+        let free = self.emit_borrow_ok(p, false);
         let ok = self.fresh_reg();
         self.ec(&format!("{ok} = and i1 {inited}, {free}"));
         self.br_cond(&ok, &bfast, &bslow);
@@ -1658,7 +1670,7 @@ impl<'a> GenCtx<'a> {
         let want_save = matches!(self.slot_miss_save, Some(None));
         let save = want_save.then(|| self.call_cb(CB_ARENA_SAVE, &[]));
         let pushes = self.push_sites;
-        let (vh, _) = self.emit_attr_read(h, attr, None);
+        let vh = slow(self);
         let read_pushes = self.push_sites - pushes;
         let bslow_end = self.cur_blk.clone();
         self.br(&bdone);

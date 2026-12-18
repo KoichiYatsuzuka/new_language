@@ -90,24 +90,56 @@ impl<'a> GenCtx<'a> {
     /// `e` が `x.f`（`x` は名前・`f` は `x` のクラスの、種類が `kind` の欄 [`Self::ref_slot_field`]）なら、`x` を評価して欄の番地を得る
     /// コードを出す（object_memory_plan.md 3-1 の ⅴ の ①・[`Self::emit_ref_slot_addr`]）。戻り値は (番地か空 `ptr`, 空のときの `x.f` の
     /// ハンドル)。当てはまらなければ何も出さずに `None`（呼ぶ側が `e` を今までどおり評価する）。
-    /// ⚠ 受け手は名前だけ（評価で利用者のコードを動かさず、値がアリーナにあって欄を生かす）。番地で呼ぶ変種の本体（`self` は番地）と、
-    ///   Python の物から読む属性は今までの道。
+    /// 受け手が `x.c`（`c` は `x` のクラスの子のインスタンスの欄・object_memory_plan.md 3-24 の ⅶ）でもよい: 子の塊は親の塊の欄から読み
+    /// （[`BlockSrc::Field`]）、子をアリーナに積まない。外れた道は `x.c` と `x.c.f` を今までどおり読む。
+    /// ⚠ 受け手は名前とその子だけ（評価で利用者のコードを動かさず、値がアリーナにあって欄を生かす。子は親の欄が生かす）。番地で呼ぶ変種の
+    ///   本体（`self` は番地）と、Python の物から読む属性は今までの道。
     pub(in crate::partial_compiler::llvm_codegen) fn gen_ref_slot_read(
         &mut self,
         e: &Expr,
         kind: crate::interpreter::value::SlotKind,
     ) -> Option<(String, String)> {
         let Expr::Attr { object, attr, node_id, .. } = e else { return None };
-        if self.terminated || self.blk_self.is_some() || ident_name(object).is_none() || self.annotations.py_read(*node_id).is_some() {
+        if self.terminated || self.blk_self.is_some() || self.annotations.py_read(*node_id).is_some() {
             return None;
         }
         let class = self.receiver_class(object)?.class;
         let (idx, offset) = self.ref_slot_field(&class, attr, kind)?;
+        if !self.slot_read_receiver(object, &class) {
+            return None;
+        }
         // 表を先に出しておく（コードを出してから引き返さない）
         self.direct_class_desc(&class)?;
-        let (ov, ot) = self.gen_expr(object);
-        let h = self.to_handle(&ov, ot);
-        Some(self.emit_ref_slot_addr(&class, &h, attr, idx, offset))
+        if ident_name(object).is_some() {
+            let (ov, ot) = self.gen_expr(object);
+            let h = self.to_handle(&ov, ot);
+            return Some(self.emit_ref_slot_addr(&class, &h, attr, idx, offset));
+        }
+        // `x.c.f`: 子の塊を親の塊の欄から読む（3-24 の ⅶ）
+        let Expr::Attr { object: parent, attr: pattr, .. } = &**object else { unreachable!("checked by `slot_read_receiver`") };
+        let pclass = self.receiver_class(parent).expect("checked by `slot_read_receiver`").class;
+        self.direct_class_desc(&pclass)?;
+        let (pv, pt) = self.gen_expr(parent);
+        let ph = self.to_handle(&pv, pt);
+        let src = BlockSrc::Field { parent_h: &ph, attr: pattr, pclass: Some(&pclass) };
+        let (p, ic) = self.emit_block_src(&class, src).expect("the caller checked both class tables and the child slot");
+        Some(self.emit_ref_slot_at(&p, idx, offset, |s| {
+            // 子は `CB_ATTR_BLOCK` と同じ IC のセルで読む（外れた最初の 1 回でセルが埋まり、次から当たる）
+            let ch = s.block_src_handle(BlockSrc::Field { parent_h: &ph, attr: pattr, pclass: Some(&pclass) }, ic);
+            s.emit_attr_read(&ch, attr, None).0
+        }))
+    }
+
+    /// [`Self::gen_ref_slot_read`] が受け手として取れる式か（クラス `class` の受け手・コードは出さない）: 名前か、`x.c`（`x` は名前で、`c` は
+    /// `x` のクラスの子のインスタンスの欄・宣言の型が `class`・3-24 の ⅶ）。
+    pub(in crate::partial_compiler::llvm_codegen) fn slot_read_receiver(&self, object: &Expr, class: &str) -> bool {
+        if ident_name(object).is_some() {
+            return true;
+        }
+        let Expr::Attr { object: parent, attr: pattr, node_id, .. } = object else { return false };
+        ident_name(parent).is_some()
+            && self.annotations.py_read(*node_id).is_none()
+            && self.receiver_class(parent).is_some_and(|r| self.inst_slot_of(&r.class, pattr, class).is_some())
     }
 
     /// [`Self::gen_ref_slot_read`] の、欄が空だったら読む前に保存点を取る版（object_memory_plan.md 3-1 の ⅴ の ⑤・⑥）。欄の値（ハンドル）を

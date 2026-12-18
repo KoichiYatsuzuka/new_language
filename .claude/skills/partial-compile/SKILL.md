@@ -768,6 +768,24 @@ Both seeds pass the pending-error flag (empty while an error is pending, the cac
 `x = x.next` (`walk`'s `Option[Node]`) still fetches each round: the reassignment copy (`CB_REASSIGN_VALUE`) gives no address
 (3-24 ⅻ, after ⅶ).
 
+**Non-numeric fields read by address (object_memory_plan.md 3-24 ⅶ).** `str` / `list` fields of a slot class are read from
+the slot (`gen_ref_slot_read`) in more places:
+- A concat whose later leaves may run user code (`concat_leaf_inert` false, e.g. `self.name + str(len(self.items))` or
+  `n.label + n.relabel()`) no longer evaluates the field to a handle: `snapshot_str_slot` loads the box from the slot, adds a
+  reference (`emit_rc`) and stores it into a temporary `%_os` slot, which goes in as part kind 4. A later leaf that rewrites
+  the field cannot change the earlier part. The temporaries are in `ConcatParts::temps`; every consumer (`gen_concat`,
+  `gen_str_field_assign`, `emit_str_into`, `gen_tagged_str_move`) calls `release_concat_temps` after the concat (exit paths
+  release them like any owned slot). The length-only path (`gen_concat_len`) keeps the old read.
+- `x.f == "lit"` / `!=` (either order): `gen_text_eq_lit` → `gen_field_eq_lit` compares the box's bytes (`@_ar_bytes_eq`); an
+  empty slot address falls back to the read handle and `emit_cond_binop`.
+- Receiver `x.c` (`c` a child-instance slot of `x`'s class, `slot_read_receiver`): the child's block comes from the parent's
+  slot (`BlockSrc::Field`), and the slow path reads `x.c` through `block_src_handle` with **the IC cell `CB_ATTR_BLOCK` uses**
+  (with a fresh cell, `CB_ATTR_BLOCK` never learns the slot and misses every round). `slot_list_elem` takes the same receivers,
+  so `len(x.c.xs)`, `x.c.xs.append(v)`, `x.c.xs[i]` and `for e in x.c.xs` use the list slot too. `emit_ref_slot_at` is
+  `emit_ref_slot_addr` with a known block address and a caller-supplied slow read.
+⚠ Binding a field value (`let nx = b.next`, `kept = node.leaf`, a constructor argument `Body(.., b.pos, ..)`) still reads a
+handle: the binding needs one, so reading by address saves no callback until locals hold addresses (3-24 ⅻ).
+
 ### Bindings in Loops (speed_plan.md 2-1)
 
 - `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /

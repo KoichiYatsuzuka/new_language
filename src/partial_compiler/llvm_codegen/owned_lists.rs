@@ -602,7 +602,7 @@ impl<'a> GenCtx<'a> {
         }
     }
 
-    /// `x.f` が `list` の欄（`x` は名前で型の決まった欄を持つクラス・[`Self::ref_slot_field`]）なら、静的な要素の型。
+    /// `x.f` が `list` の欄（`x` は名前か `y.c` で、型の決まった欄を持つクラス・[`Self::ref_slot_field`]）なら、静的な要素の型。
     /// [`Self::gen_ref_slot_read`] と同じ前提（番地で呼ぶ変種の本体・Python の物の属性は外す）。コードは出さない。
     pub(super) fn slot_list_elem(&self, e: &Expr) -> Option<crate::type_check::InferredType> {
         use crate::type_check::InferredType as T;
@@ -610,11 +610,15 @@ impl<'a> GenCtx<'a> {
             return None;
         }
         let Expr::Attr { object, attr, node_id, .. } = e else { return None };
-        if ident_name(object).is_none() || self.annotations.py_read(*node_id).is_some() {
+        if self.annotations.py_read(*node_id).is_some() {
             return None;
         }
         let class = self.receiver_class(object)?.class;
         self.ref_slot_field(&class, attr, crate::interpreter::value::SlotKind::List)?;
+        // 受け手は名前か、その子のインスタンスの欄（3-24 の ⅶ）
+        if !self.slot_read_receiver(object, &class) {
+            return None;
+        }
         let T::ListOf(t) = self.static_type(e)? else { return None };
         Some((**t).clone())
     }

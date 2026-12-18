@@ -1,0 +1,80 @@
+# native_slot_reads_module.ar — 数でないフィールドを欄から番地で読む（object_memory_plan.md 3-24 の ⅶ）。
+# gate/ffi/native_slot_reads.ar が読む
+# - 連結の後ろに利用者のコードがあっても、`str` の欄の値を一時の置き場へ写して渡す（後ろのコードが欄を書き換えても読んだ時の値）
+# - `x.f == "lit"`（`str` の欄とリテラルの比べ）は欄の箱の中身で比べる
+# - 受け手が `x.c`（子のインスタンスの欄）でも欄の番地で読む: `len(x.c.name)`・`x.c.name + ..`・`x.c.xs.append(..)`
+
+class Leaf:
+    mut v: int
+    mut name: str
+    mut xs: list[int]
+
+class Node:
+    mut leaf: Leaf
+    mut label: str
+
+    # 欄を書き換えてから値を返す（連結の後ろの葉）
+    fn relabel(mut self, let s: str) -> str:
+        self.label = s
+        return "#"
+
+    fn fail(mut self) -> str:
+        self.label = "lost"
+        raise ValueError("boom")
+
+# 後ろの葉が `n.label` を書き換えても、前の葉は読んだ時の値
+fn snap(mut n: Node, let k: int) -> list[str]:
+    mut out: list[str] = []
+    for i in range(k):
+        out.append(n.label + "/" + n.relabel("v" + str(i)))
+    return out
+
+# 前の値は後ろの葉が書き換えた後も生きている（置き場が参照を持つ）
+fn snap_len(mut n: Node, let k: int) -> int:
+    mut total = 0
+    for i in range(k):
+        mut s = n.label + n.relabel("w" + str(i))
+        total += len(s)
+    return total
+
+# 後ろの葉が誤りを投げても、写した値は手放す（誤りは呼ぶ側へ届く）
+fn snap_raise(mut n: Node) -> str:
+    return n.label + n.fail()
+
+# `str` の欄とリテラルの比べ（どちらの順でも・`!=` も・入れ子の受け手も）
+fn eqs(let n: Node, let k: int) -> int:
+    mut hits = 0
+    for i in range(k):
+        if n.label == "a":
+            hits += 1
+        if "a" != n.label:
+            hits += 10
+        if n.leaf.name == "leaf":
+            hits += 100
+        if "x" == n.leaf.name:
+            hits += 1000
+    return hits
+
+# 子のインスタンスの欄を受け手にして、`str` / `list` の欄を番地で読む
+fn nested(mut n: Node, let k: int) -> int:
+    mut total = 0
+    for i in range(k):
+        n.leaf.xs.append(i)
+        total += len(n.leaf.name) + len(n.leaf.xs)
+    return total
+
+fn nested_concat(let n: Node, let k: int) -> list[str]:
+    mut out: list[str] = []
+    for i in range(k):
+        out.append(n.leaf.name + ":" + str(i))
+    return out
+
+# 作った値を束縛した変数の子（塊は束縛のときに分かる・3-24 の ⅵ）
+fn built(let k: int) -> int:
+    mut total = 0
+    for i in range(k):
+        let node = Node(Leaf(i, "n" + str(i), [i]), "b")
+        total += len(node.leaf.name) + len(node.label) + len(node.leaf.xs)
+        if node.leaf.name == "n3":
+            total += 1000
+    return total

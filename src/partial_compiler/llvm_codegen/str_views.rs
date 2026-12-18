@@ -50,6 +50,13 @@ impl GenCtx<'_> {
             }
             _ => {}
         }
+        // `x.f == "lit"`（`f` は `x` のクラスの `str` の欄・object_memory_plan.md 3-24 の ⅶ）: 欄の箱の中身で比べる。リテラルは利用者のコードを
+        // 動かさないので、欄の番地を得てから比べるまでに欄は変わらない
+        if let (v @ Expr::Attr { .. }, Expr::Str(s)) | (Expr::Str(s), v @ Expr::Attr { .. }) = (left, right) {
+            if let Some((a, h)) = self.gen_ref_slot_read(v, crate::interpreter::value::SlotKind::Str) {
+                return Some(self.gen_field_eq_lit(op, &a, &h, s));
+            }
+        }
         let (view, lit) = match (left, right) {
             (v, Expr::Str(s)) if self.is_text_view(v) => (v, s),
             (Expr::Str(s), v) if self.is_text_view(v) => (v, s),
@@ -65,6 +72,42 @@ impl GenCtx<'_> {
         let ne = self.fresh_reg();
         self.ec(&format!("{ne} = xor i1 {eq}, true"));
         Some((ne, Ty::Bool))
+    }
+
+    /// `x.f == lit` / `!=`（[`Self::gen_ref_slot_read`] の欄の番地 `a`・空なら読んだ値のハンドル `h`）: 欄があれば箱の中身とリテラルを
+    /// `@_ar_bytes_eq` で比べる。空なら読んだ値とリテラルを今までどおり比べる。
+    fn gen_field_eq_lit(&mut self, op: &BinOp, a: &str, h: &str, lit: &crate::shared_text::SharedText) -> (String, Ty) {
+        use crate::shared_text::TEXT_DATA_OFFSET;
+        let isnull = self.fresh_reg();
+        self.ec(&format!("{isnull} = icmp eq ptr {a}, null"));
+        let (b_fast, b_slow, b_done) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&isnull, &b_slow, &b_fast);
+        self.start_block(&b_fast);
+        let head = self.fresh_reg();
+        self.ec(&format!("{head} = load ptr, ptr {a}, align 8"));
+        let (data, l) = (self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{data} = getelementptr inbounds i8, ptr {head}, i64 {TEXT_DATA_OFFSET}"));
+        self.ec(&format!("{l} = call i64 @_ar_text_box_len(ptr {head}, i64 -1)"));
+        let lp = self.str_const(lit.as_bytes());
+        let eq = self.fresh_reg();
+        self.ec(&format!("{eq} = call i1 @_ar_bytes_eq(ptr {data}, i64 {l}, {lp}, i64 {})", lit.len()));
+        let fast_end = self.cur_blk.clone();
+        self.br(&b_done);
+        self.start_block(&b_slow);
+        let (lv, lt) = self.gen_expr(&Expr::Str(lit.clone()));
+        let lh = self.to_handle(&lv, lt);
+        let c = self.emit_cond_binop(&BinOp::Eq, h, &lh);
+        let slow_end = self.cur_blk.clone();
+        self.br(&b_done);
+        self.start_block(&b_done);
+        let r = self.fresh_reg();
+        self.ec(&format!("{r} = phi i1 [ {eq}, %{fast_end} ], [ {c}, %{slow_end} ]"));
+        if *op == BinOp::NotEq {
+            let ne = self.fresh_reg();
+            self.ec(&format!("{ne} = xor i1 {r}, true"));
+            return (ne, Ty::Bool);
+        }
+        (r, Ty::Bool)
     }
 
     /// `s[i] == lit` / `!=`（`v` は `s[i]`・`s` は番地で持つ `str` のローカル）: 先頭から添字の文字までが ASCII で範囲の内なら、その 1 バイトと

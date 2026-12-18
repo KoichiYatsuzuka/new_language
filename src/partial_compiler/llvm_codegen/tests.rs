@@ -3484,13 +3484,82 @@ fn h(let r: R) -> str:
         "{g}"
     );
     assert!(g.contains("select i1 ") && g.contains(", i64 0, i64 4"), "{g}");
-    // 後ろにメソッドの呼び出しがある連結は、今までどおり先に読む
+    // 後ろにメソッドの呼び出しがある連結は、欄の値を一時の置き場へ写して渡す（object_memory_plan.md 3-24 の ⅶ）
     let h = body_of("h");
     assert_eq!(
         (calls(&h, super::CB_STR_CONCAT_AT), calls(&h, super::CB_STR_CONCAT), calls(&h, super::CB_STR_CONCAT_INTO_H)),
         (0, 0, 1),
         "{h}"
     );
+    assert!(h.lines().any(|l| l.trim_start().starts_with("store ptr %_r") && l.contains(", ptr %_os")), "{h}");
+}
+
+/// 数でないフィールドを欄から番地で読む（object_memory_plan.md 3-24 の ⅶ）:
+/// - 連結の後ろの葉が利用者のコードを動かすなら、`str` の欄の箱を一時の置き場へ写し（参照の数を足す）、置き場を部分の種類 4 で渡して、
+///   連結の後で手放す（`@_ar_text_drop`）
+/// - `x.f == "lit"` は欄の箱の中身を `@_ar_bytes_eq` で比べる（どちらの順でも・入れ子の受け手も）
+/// - 受け手 `x.c`（子のインスタンスの欄）の欄も番地で読み、外れた道は `x.c` を `CB_ATTR_BLOCK` と同じ IC のセルで読む（違うセルだと
+///   `CB_ATTR_BLOCK` のセルが埋まらず、毎回外れる）
+#[test]
+fn non_numeric_fields_are_read_by_address() {
+    let src = "\
+class Leaf:
+    mut name: str
+    mut xs: list[int]
+
+class Node:
+    mut leaf: Leaf
+    mut label: str
+
+    fn relabel(mut self) -> str:
+        self.label = \"z\"
+        return \"#\"
+
+fn snap(mut n: Node) -> str:
+    return n.label + n.relabel()
+
+fn eqs(let n: Node) -> int:
+    mut k = 0
+    if n.label == \"a\":
+        k += 1
+    if \"b\" != n.leaf.name:
+        k += 2
+    return k
+
+fn nested(mut n: Node) -> int:
+    n.leaf.xs.append(1)
+    return len(n.leaf.name) + len(n.leaf.xs)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |name: &str| {
+        let start = body_start(&ir, name).unwrap_or_else(|| panic!("{name} is compiled:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |body: &str, n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
+    let snap = body_of("snap");
+    assert!(snap.lines().any(|l| l.trim_start().starts_with("store ptr %_r") && l.contains(", ptr %_os")), "{snap}");
+    assert!(snap.contains("call void @_ar_text_drop("), "the copied value is released:\n{snap}");
+    let eqs = body_of("eqs");
+    assert_eq!(eqs.matches("call i1 @_ar_bytes_eq(").count(), 2, "{eqs}");
+    let nested = body_of("nested");
+    assert!(nested.contains("call i64 @_ar_text_len(") && nested.contains("@_ar_list_len_num("), "{nested}");
+    // `CB_ATTR_BLOCK` の IC のセル（4 つ目の引数）は、外れた道の `CB_GET_ATTR_IC` も使う
+    let cells: Vec<&str> = nested
+        .lines()
+        .filter_map(|l| l.split_once("call ptr (i64, ptr, i32, ptr, ptr, ptr) ").map(|(_, r)| r))
+        .filter_map(|r| r.split(", ").nth(3))
+        .collect();
+    assert!(!cells.is_empty() && calls(&nested, super::CB_ATTR_BLOCK) >= 1, "{nested}");
+    for cell in cells {
+        assert!(
+            nested.lines().any(|l| l.contains("call i64 (i64, ptr, i32, ptr) ") && l.ends_with(&format!("{cell})"))),
+            "the slow path reads the child with {cell}:\n{nested}"
+        );
+    }
 }
 
 /// 欄を持つクラスの `list` の欄を反復する `for` は欄の番地で入る（object_memory_plan.md 3-1 の ⅴ の ②）: `list[クラス]` でループ変数を

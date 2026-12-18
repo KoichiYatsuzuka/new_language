@@ -1,0 +1,39 @@
+class Leaf:
+    mut v: int
+    mut name: str
+    mut xs: list[int]
+    fn __init__(mut self, mut v: int, mut name: str, mut xs: list[int]) -> None:
+        ...
+
+
+class Node:
+    mut leaf: Leaf
+    mut label: str
+    fn relabel(mut self, s: str) -> str:
+        ...
+    fn fail(mut self) -> str:
+        ...
+    fn __init__(mut self, mut leaf: Leaf, mut label: str) -> None:
+        ...
+
+
+fn snap(mut n: Node, k: int) -> list[str]:
+    ...
+
+fn snap_len(mut n: Node, k: int) -> int:
+    ...
+
+fn snap_raise(mut n: Node) -> str:
+    ...
+
+fn eqs(n: Node, k: int) -> int:
+    ...
+
+fn nested(mut n: Node, k: int) -> int:
+    ...
+
+fn nested_concat(n: Node, k: int) -> list[str]:
+    ...
+
+fn built(k: int) -> int:
+    ...

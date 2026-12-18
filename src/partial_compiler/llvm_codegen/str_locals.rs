@@ -478,5 +478,6 @@ impl GenCtx<'_> {
         }
         let arr = self.spill_text_parts(&cp);
         self.call_concat_into(slot, &arr, cp.parts.len(), cp.has_handles);
+        self.release_concat_temps(&cp);
     }
 }

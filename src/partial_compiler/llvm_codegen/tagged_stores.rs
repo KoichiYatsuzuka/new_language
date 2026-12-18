@@ -179,11 +179,13 @@ impl<'a> GenCtx<'a> {
             _ => {
                 let cp = self.concat_parts_ir_with(value, false);
                 if self.terminated {
+                    self.release_concat_temps(&cp);
                     return;
                 }
                 let tmp = self.new_temp_owned_slot(ObjTy::Str);
                 let arr = self.spill_text_parts(&cp);
                 self.call_concat_into(&tmp, &arr, cp.parts.len(), cp.has_handles);
+                self.release_concat_temps(&cp);
                 tmp
             }
         };

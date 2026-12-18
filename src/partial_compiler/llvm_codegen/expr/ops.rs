@@ -64,7 +64,40 @@ impl<'a> GenCtx<'a> {
     ///   後ろの部分が先に評価されていることだけ
     pub(in crate::partial_compiler::llvm_codegen) fn gen_concat(&mut self, first: Option<&str>, e: &Expr) -> String {
         let cp = self.concat_parts_ir_with(e, false);
-        self.emit_concat_call(first, &cp)
+        let r = self.emit_concat_call(first, &cp);
+        self.release_concat_temps(&cp);
+        r
+    }
+
+    /// 連結の部分が持つ一時の置き場（[`ConcatParts::temps`]）を手放して表から外す。部分を使い終えた所（連結のコールバックの後）で呼ぶ。
+    pub(in crate::partial_compiler::llvm_codegen) fn release_concat_temps(&mut self, cp: &ConcatParts) {
+        for t in &cp.temps {
+            self.release_temp_owned(t);
+        }
+    }
+
+    /// `str` の欄の番地 `a`（空でありうる）の値を、一時の置き場へ写す（参照の数を 1 足す・object_memory_plan.md 3-24 の ⅶ）。戻り値は
+    /// 置き場の番地（`a` が空なら空）で、部分の種類 4 として渡せる。後ろの葉の評価が利用者のコードを動かして欄を書き換えても、置き場は
+    /// 読んだ時の値を持つ。置き場は `temps` に積み、呼ぶ側が使い終えたら手放す（抜ける道はほかの置き場と同じく手放す）。
+    fn snapshot_str_slot(&mut self, a: &str, temps: &mut Vec<String>) -> String {
+        let tmp = self.new_temp_owned_slot(super::super::owned::ObjTy::Str);
+        temps.push(tmp.clone());
+        let (b_take, b_done) = (self.fresh_blk(), self.fresh_blk());
+        let from = self.cur_blk.clone();
+        let isnull = self.fresh_reg();
+        self.ec(&format!("{isnull} = icmp eq ptr {a}, null"));
+        self.br_cond(&isnull, &b_done, &b_take);
+        self.start_block(&b_take);
+        let b = self.fresh_reg();
+        self.ec(&format!("{b} = load ptr, ptr {a}, align 8"));
+        self.emit_rc(&b, crate::interpreter::value::owned_addr::HeapKind::Str, 1);
+        self.ec(&format!("store ptr {b}, ptr {tmp}"));
+        let take_end = self.cur_blk.clone();
+        self.br(&b_done);
+        self.start_block(&b_done);
+        let r = self.fresh_reg();
+        self.ec(&format!("{r} = phi ptr [ {tmp}, %{take_end} ], [ null, %{from} ]"));
+        r
     }
 
     /// [`Self::gen_concat`] の前半: 連結の葉を左から評価し、`CB_STR_CONCAT(_AT)` へ渡す部分（[`ArTextPart`] の 3 語）と、部分ごとの
@@ -84,6 +117,7 @@ impl<'a> GenCtx<'a> {
         // 読むので、渡してよいのは後ろの葉の評価が利用者のコードを動かさないときだけ（[`Self::concat_leaf_inert`]）
         let mut slot_parts = false;
         let mut has_handles = false;
+        let mut temps: Vec<String> = Vec::new();
         let n_leaves = leaves.len();
         for (li, leaf) in leaves.iter().copied().enumerate() {
             // 文字の見るだけの値（3-13 の ⅳ）: 番地と長さ（部分の種類 1）。回る文字列は一時の置き場が持つ
@@ -111,7 +145,11 @@ impl<'a> GenCtx<'a> {
                 _ => leaf,
             };
             let slot = match (inert_after(), for_len) {
-                (false, _) => None,
+                // 後ろの葉が利用者のコードを動かす: 欄の値を一時の置き場へ写して、置き場を渡す（3-24 の ⅶ）。長さだけを数える道は今までどおり
+                (false, false) => self
+                    .gen_ref_slot_read(target, crate::interpreter::value::SlotKind::Str)
+                    .map(|(a, h)| (self.snapshot_str_slot(&a, &mut temps), h, None)),
+                (false, true) => None,
                 (true, false) => self.gen_ref_slot_read(target, crate::interpreter::value::SlotKind::Str).map(|(a, h)| (a, h, None)),
                 (true, true) => self.gen_ref_slot_read_saving(target, crate::interpreter::value::SlotKind::Str),
             };
@@ -165,7 +203,7 @@ impl<'a> GenCtx<'a> {
                 }
             }
         }
-        ConcatParts { parts, lens, slot_parts, has_handles }
+        ConcatParts { parts, lens, slot_parts, has_handles, temps }
     }
 
     /// [`Self::gen_concat`] の後半: 部分を並べて `CB_STR_CONCAT`（欄の番地の部分があれば `CB_STR_CONCAT_AT`）を呼び、結果のハンドルを返す。
@@ -511,6 +549,8 @@ pub(in crate::partial_compiler::llvm_codegen) struct ConcatParts {
     pub(in crate::partial_compiler::llvm_codegen) slot_parts: bool,
     /// 部分に値のハンドル（種類 0）があるか（欄の番地の部分が空のときのハンドルは数えない・3-13 の頼り方の区別）
     pub(in crate::partial_compiler::llvm_codegen) has_handles: bool,
+    /// 欄の値を写した一時の置き場（3-24 の ⅶ・`GenCtx::snapshot_str_slot`）。使い終えたら [`GenCtx::release_concat_temps`] で手放す
+    pub(in crate::partial_compiler::llvm_codegen) temps: Vec<String>,
 }
 
 /// 連結の部分 1 つの文字数を、文字列を作らずに決める方法（object_memory_plan.md 3-1 の ⅴ の ⑤）。
