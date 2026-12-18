@@ -1,6 +1,6 @@
 class V:
     mut x: float
-    fn __init__(mut self, x: float) -> None:
+    fn __init__(mut self, mut x: float) -> None:
         ...
 
 
@@ -11,7 +11,7 @@ class Win:
         ...
     fn __setitem__(mut self, i: Any, v: Any) -> None:
         ...
-    fn __init__(mut self, name: str, log: list[str]) -> None:
+    fn __init__(mut self, mut name: str, mut log: list[str]) -> None:
         ...
 
 

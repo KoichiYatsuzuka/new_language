@@ -1,6 +1,6 @@
 class Point:
     mut x: int
-    fn __init__(mut self, x: int) -> None:
+    fn __init__(mut self, mut x: int) -> None:
         ...
 
 
@@ -12,7 +12,7 @@ class Bag:
         ...
     fn pop(mut self) -> str:
         ...
-    fn __init__(mut self, log: list[str]) -> None:
+    fn __init__(mut self, mut log: list[str]) -> None:
         ...
 
 

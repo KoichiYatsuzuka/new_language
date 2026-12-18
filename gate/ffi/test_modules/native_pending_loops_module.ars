@@ -1,7 +1,7 @@
 class Node:
     mut name: str
     mut left: int
-    fn __init__(mut self, name: str, left: int) -> None:
+    fn __init__(mut self, mut name: str, mut left: int) -> None:
         ...
 
 

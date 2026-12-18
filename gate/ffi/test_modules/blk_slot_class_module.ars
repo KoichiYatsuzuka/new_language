@@ -5,7 +5,7 @@ class V:
         ...
     fn scale(mut self, k: float) -> None:
         ...
-    fn __init__(mut self, x: float, y: float) -> None:
+    fn __init__(mut self, mut x: float, mut y: float) -> None:
         ...
 
 
@@ -26,7 +26,7 @@ class B:
         ...
     fn label_len(self) -> int:
         ...
-    fn __init__(mut self, name: str, v: V, w: V, m: float) -> None:
+    fn __init__(mut self, mut name: str, mut v: V, mut w: V, mut m: float) -> None:
         ...
 
 
@@ -35,7 +35,7 @@ class P:
     mut y: float
     fn __init__(mut self, x: float) -> None:
         ...
-    fn __init__(mut self, x: float, y: float) -> None:
+    fn __init__(mut self, mut x: float, mut y: float) -> None:
         ...
 
 
@@ -46,14 +46,14 @@ class Bp:
         ...
     fn tot_twice(self) -> float:
         ...
-    fn __init__(mut self, name: str, p: P) -> None:
+    fn __init__(mut self, mut name: str, mut p: P) -> None:
         ...
 
 
 class Holder:
     mut tag: str
     mut b: B
-    fn __init__(mut self, tag: str, b: B) -> None:
+    fn __init__(mut self, mut tag: str, mut b: B) -> None:
         ...
 
 

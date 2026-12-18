@@ -1,6 +1,6 @@
 class V:
     mut x: float
-    fn __init__(mut self, x: float) -> None:
+    fn __init__(mut self, mut x: float) -> None:
         ...
 
 

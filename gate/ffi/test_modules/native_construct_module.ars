@@ -3,7 +3,7 @@ class Pt:
     mut y: int
     fn sum(self) -> int:
         ...
-    fn __init__(mut self, x: int, y: int) -> None:
+    fn __init__(mut self, mut x: int, mut y: int) -> None:
         ...
 
 
@@ -21,7 +21,7 @@ class Box:
         ...
     fn area(self) -> int:
         ...
-    fn __init__(mut self, w: int, h: int) -> None:
+    fn __init__(mut self, mut w: int, mut h: int) -> None:
         ...
 
 

@@ -3,7 +3,7 @@ class P:
     mut n: int
     fn bump(mut self, k: float) -> None:
         ...
-    fn __init__(mut self, x: float, n: int) -> None:
+    fn __init__(mut self, mut x: float, mut n: int) -> None:
         ...
 
 

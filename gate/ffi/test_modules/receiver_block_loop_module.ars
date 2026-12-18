@@ -10,7 +10,7 @@ class P:
         ...
     fn push_checked(mut self, k: float, limit: float) -> None:
         ...
-    fn __init__(mut self, name: str, x: float, n: int) -> None:
+    fn __init__(mut self, mut name: str, mut x: float, mut n: int) -> None:
         ...
 
 
@@ -19,7 +19,7 @@ class Q:
     mut y: float
     fn bump(mut self) -> None:
         ...
-    fn __init__(mut self, tag: str, y: float) -> None:
+    fn __init__(mut self, mut tag: str, mut y: float) -> None:
         ...
 
 

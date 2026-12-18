@@ -2,26 +2,26 @@ class Track:
     mut name: str
     mut xs: list[float]
     mut hits: int
-    fn __init__(mut self, name: str, xs: list[float], hits: int) -> None:
+    fn __init__(mut self, mut name: str, mut xs: list[float], mut hits: int) -> None:
         ...
 
 
 class Item:
     mut v: float
-    fn __init__(mut self, v: float) -> None:
+    fn __init__(mut self, mut v: float) -> None:
         ...
 
 
 class Bag:
     mut items: list[Item]
     mut k: int
-    fn __init__(mut self, items: list[Item], k: int) -> None:
+    fn __init__(mut self, mut items: list[Item], mut k: int) -> None:
         ...
 
 
 class OnlyList:
     mut ns: list[int]
-    fn __init__(mut self, ns: list[int]) -> None:
+    fn __init__(mut self, mut ns: list[int]) -> None:
         ...
 
 
@@ -30,7 +30,7 @@ class Custom:
     mut total: float
     fn __init__(mut self, xs: list[float]) -> None:
         ...
-    fn __init__(mut self, xs: list[float], total: float) -> None:
+    fn __init__(mut self, mut xs: list[float], mut total: float) -> None:
         ...
 
 

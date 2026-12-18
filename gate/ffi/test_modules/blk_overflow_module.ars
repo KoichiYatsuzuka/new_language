@@ -3,7 +3,7 @@ class V:
     mut k: int
     fn inc(mut self, d: int) -> None:
         ...
-    fn __init__(mut self, x: float, k: int) -> None:
+    fn __init__(mut self, mut x: float, mut k: int) -> None:
         ...
 
 
@@ -22,7 +22,7 @@ class C:
         ...
     fn minus_two(self) -> int:
         ...
-    fn __init__(mut self, name: str, v: V, n: int, f: float) -> None:
+    fn __init__(mut self, mut name: str, mut v: V, mut n: int, mut f: float) -> None:
         ...
 
 

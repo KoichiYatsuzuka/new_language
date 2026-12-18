@@ -44,7 +44,7 @@ class Box:
         ...
     fn total(self, extra: int = ...) -> int:
         ...
-    fn __init__(mut self, v: int) -> None:
+    fn __init__(mut self, mut v: int) -> None:
         ...
 
 
@@ -57,7 +57,7 @@ class Item(Scaled):
     mut n: int
     fn scale(self) -> float:
         ...
-    fn __init__(mut self, n: int) -> None:
+    fn __init__(mut self, mut n: int) -> None:
         ...
 
 

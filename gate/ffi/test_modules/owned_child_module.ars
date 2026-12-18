@@ -1,7 +1,7 @@
 class V:
     mut x: float
     mut y: float
-    fn __init__(mut self, x: float, y: float) -> None:
+    fn __init__(mut self, mut x: float, mut y: float) -> None:
         ...
 
 
@@ -10,7 +10,7 @@ class Node:
     mut at: V
     mut vel: V
     mut w: float
-    fn __init__(mut self, name: str, at: V, vel: V, w: float) -> None:
+    fn __init__(mut self, mut name: str, mut at: V, mut vel: V, mut w: float) -> None:
         ...
 
 
@@ -37,7 +37,7 @@ class Lazy:
     mut w: float
     fn __init__(mut self, w: float) -> None:
         ...
-    fn __init__(mut self, at: V, w: float) -> None:
+    fn __init__(mut self, mut at: V, mut w: float) -> None:
         ...
 
 

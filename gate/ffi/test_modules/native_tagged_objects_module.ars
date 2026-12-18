@@ -4,20 +4,20 @@ class Node:
     mut label: Union[str,None]
     fn relabel(mut self, k: int) -> None:
         ...
-    fn __init__(mut self, v: int, next: Union[Node,None], label: Union[str,None]) -> None:
+    fn __init__(mut self, mut v: int, mut next: Union[Node,None], mut label: Union[str,None]) -> None:
         ...
 
 
 class Leaf:
     mut v: int
-    fn __init__(mut self, v: int) -> None:
+    fn __init__(mut self, mut v: int) -> None:
         ...
 
 
 class Holder:
     mut any: Any
     mut either: Union[Node,str,None]
-    fn __init__(mut self, any: Any, either: Union[Node,str,None]) -> None:
+    fn __init__(mut self, mut any: Any, mut either: Union[Node,str,None]) -> None:
         ...
 
 

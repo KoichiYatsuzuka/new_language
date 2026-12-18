@@ -3,7 +3,7 @@ class Counted:
     mut x: int
     fn __copy__(self) -> Counted:
         ...
-    fn __init__(mut self, x: int) -> None:
+    fn __init__(mut self, mut x: int) -> None:
         ...
 
 

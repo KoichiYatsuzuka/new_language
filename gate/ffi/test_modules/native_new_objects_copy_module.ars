@@ -3,14 +3,14 @@ class Copied:
     mut n: int
     fn __copy__(self) -> Copied:
         ...
-    fn __init__(mut self, name: str, n: int) -> None:
+    fn __init__(mut self, mut name: str, mut n: int) -> None:
         ...
 
 
 class Holds:
     mut label: str
     mut c: Copied
-    fn __init__(mut self, label: str, c: Copied) -> None:
+    fn __init__(mut self, mut label: str, mut c: Copied) -> None:
         ...
 
 
@@ -20,7 +20,7 @@ class P:
         ...
     fn __sub__(self, o: P) -> P:
         ...
-    fn __init__(mut self, x: float) -> None:
+    fn __init__(mut self, mut x: float) -> None:
         ...
 
 
@@ -29,7 +29,7 @@ class Q:
     mut x: float
     fn __sub__(self, o: Q) -> Q:
         ...
-    fn __init__(mut self, name: str, x: float) -> None:
+    fn __init__(mut self, mut name: str, mut x: float) -> None:
         ...
 
 

@@ -2,7 +2,7 @@ class Box:
     mut v: int
     fn is_same(self, other: Box) -> bool:
         ...
-    fn __init__(mut self, v: int) -> None:
+    fn __init__(mut self, mut v: int) -> None:
         ...
 
 

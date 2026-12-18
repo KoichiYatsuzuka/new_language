@@ -1,7 +1,7 @@
 class Box:
     mut n: int
     mut f: float
-    fn __init__(mut self, n: int, f: float) -> None:
+    fn __init__(mut self, mut n: int, mut f: float) -> None:
         ...
 
 

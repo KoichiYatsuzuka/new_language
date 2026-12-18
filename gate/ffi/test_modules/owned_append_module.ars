@@ -1,7 +1,7 @@
 class P:
     mut x: float
     mut y: float
-    fn __init__(mut self, x: float, y: float) -> None:
+    fn __init__(mut self, mut x: float, mut y: float) -> None:
         ...
 
 
@@ -9,14 +9,14 @@ class Item:
     mut name: str
     mut at: P
     mut w: float
-    fn __init__(mut self, name: str, at: P, w: float) -> None:
+    fn __init__(mut self, mut name: str, mut at: P, mut w: float) -> None:
         ...
 
 
 class Bag:
     mut items: list[Item]
     mut tag: str
-    fn __init__(mut self, items: list[Item], tag: str) -> None:
+    fn __init__(mut self, mut items: list[Item], mut tag: str) -> None:
         ...
 
 
@@ -24,7 +24,7 @@ class K:
     mut v: float
     fn __copy__(self) -> K:
         ...
-    fn __init__(mut self, v: float) -> None:
+    fn __init__(mut self, mut v: float) -> None:
         ...
 
 

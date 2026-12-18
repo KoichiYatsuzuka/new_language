@@ -1,13 +1,13 @@
 class Rec:
     mut name: str
     mut n: int
-    fn __init__(mut self, name: str, n: int) -> None:
+    fn __init__(mut self, mut name: str, mut n: int) -> None:
         ...
 
 
 class Loose:
     mut a: Any
-    fn __init__(mut self, a: Any) -> None:
+    fn __init__(mut self, mut a: Any) -> None:
         ...
 
 

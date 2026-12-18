@@ -3,7 +3,7 @@ class P:
     mut n: int
     fn bump(mut self) -> None:
         ...
-    fn __init__(mut self, x: float, n: int) -> None:
+    fn __init__(mut self, mut x: float, mut n: int) -> None:
         ...
 
 
@@ -28,7 +28,7 @@ class Bag:
         ...
     fn bump_first(mut self) -> int:
         ...
-    fn __init__(mut self, ps: list[P], tag: str) -> None:
+    fn __init__(mut self, mut ps: list[P], mut tag: str) -> None:
         ...
 
 
@@ -46,7 +46,7 @@ fn count(b: Bag, n: int) -> float:
 
 class Q:
     mut v: int
-    fn __init__(mut self, v: int) -> None:
+    fn __init__(mut self, mut v: int) -> None:
         ...
 
 
@@ -58,7 +58,7 @@ class Sq(Shape):
     mut k: int
     fn area(self) -> float:
         ...
-    fn __init__(mut self, s: float, k: int) -> None:
+    fn __init__(mut self, mut s: float, mut k: int) -> None:
         ...
 
 
@@ -75,7 +75,7 @@ class Pile:
         ...
     fn fill_fail(mut self, n: int) -> int:
         ...
-    fn __init__(mut self, qs: list[Q], sqs: list[Sq]) -> None:
+    fn __init__(mut self, mut qs: list[Q], mut sqs: list[Sq]) -> None:
         ...
 
 
@@ -104,7 +104,7 @@ class Palette:
     mut ws: list[float]
     fn add(mut self) -> int:
         ...
-    fn __init__(mut self, cs: list[Color], ws: list[float]) -> None:
+    fn __init__(mut self, mut cs: list[Color], mut ws: list[float]) -> None:
         ...
 
 
@@ -117,7 +117,7 @@ class C3:
         ...
     fn tick(mut self) -> None:
         ...
-    fn __init__(mut self, x: float, n: int) -> None:
+    fn __init__(mut self, mut x: float, mut n: int) -> None:
         ...
 
 
@@ -131,7 +131,7 @@ class Shelf:
         ...
     fn bump_at(mut self, i: int) -> int:
         ...
-    fn __init__(mut self, cs: list[C3]) -> None:
+    fn __init__(mut self, mut cs: list[C3]) -> None:
         ...
 
 

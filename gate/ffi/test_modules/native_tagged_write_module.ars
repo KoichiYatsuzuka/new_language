@@ -1,6 +1,6 @@
 class Leaf:
     mut v: int
-    fn __init__(mut self, v: int) -> None:
+    fn __init__(mut self, mut v: int) -> None:
         ...
 
 
@@ -11,7 +11,7 @@ class Slot:
     mut any: Any
     mut flag: Union[bool,None]
     mut word: Union[int,str]
-    fn __init__(mut self, count: int, best: Union[int,None], ratio: Union[float,None], any: Any, flag: Union[bool,None], word: Union[int,str]) -> None:
+    fn __init__(mut self, mut count: int, mut best: Union[int,None], mut ratio: Union[float,None], mut any: Any, mut flag: Union[bool,None], mut word: Union[int,str]) -> None:
         ...
 
 

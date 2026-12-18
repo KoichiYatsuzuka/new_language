@@ -14,7 +14,7 @@ class P:
         ...
     fn over(mut self, limit: float) -> None:
         ...
-    fn __init__(mut self, name: str, x: float, n: int) -> None:
+    fn __init__(mut self, mut name: str, mut x: float, mut n: int) -> None:
         ...
 
 
@@ -23,7 +23,7 @@ class Group:
     mut members: list[P]
     fn bump_all(mut self, k: float) -> float:
         ...
-    fn __init__(mut self, tag: str, members: list[P]) -> None:
+    fn __init__(mut self, mut tag: str, mut members: list[P]) -> None:
         ...
 
 

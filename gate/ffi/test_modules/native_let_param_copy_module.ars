@@ -3,7 +3,7 @@ class Tagged:
     mut n: int
     fn __copy__(self) -> Tagged:
         ...
-    fn __init__(mut self, tag: int, n: int) -> None:
+    fn __init__(mut self, mut tag: int, mut n: int) -> None:
         ...
 
 

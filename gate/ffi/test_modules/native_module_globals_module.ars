@@ -2,7 +2,7 @@ class Counter:
     mut n: int
     fn bump(mut self) -> int:
         ...
-    fn __init__(mut self, n: int) -> None:
+    fn __init__(mut self, mut n: int) -> None:
         ...
 
 
