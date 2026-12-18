@@ -79,9 +79,19 @@ let preludeTypes = [];
  * 同じもの（`src/type_check/builtin_method_sigs.rs`）を wasm から受け取る。受け手の型ごとの表は `builtinValueMembers`。
  */
 let builtinMethodTables = {};
+/**
+ * 補完に出す予約語（字句解析器の一覧・`lexer::KEYWORDS`）。wasm から受け取る（open_bugs.md #86）。
+ *
+ * ⚠ 補完の提供元が候補を 1 件でも返すと、VS Code は単語の補完（文書の中の単語）を出さない。以前はここに予約語が無く、
+ *   予約語は提供元が空を返したときに文書の中に同じ単語があった場合だけ出ていた。
+ */
+let preludeKeywords = [];
 /** 拡張の activate から 1 度だけ呼ぶ。失敗しても致命的ではない（組み込みが出ないだけ）。 */
 function loadPrelude() {
     try {
+        // 型名と予約語は組み込みの宣言が読めなくても出す（wasm の表から直接受け取る）。
+        preludeTypes = (0, frontend_1.builtinTypes)();
+        preludeKeywords = (0, frontend_1.keywords)();
         const source = (0, frontend_1.builtinsSource)();
         if (source === null)
             return false;
@@ -95,7 +105,6 @@ function loadPrelude() {
         //   `read` / `write` / `top` / `end` … が並ぶ。
         prelude = result.symbols.filter(s => s.scope === 0 && s.kind !== 'enum_member');
         preludeMembers = result.members;
-        preludeTypes = (0, frontend_1.builtinTypes)();
         builtinMethodTables = (0, frontend_1.builtinMethods)();
         builtinValueMemberCache.clear();
         return true;
@@ -866,14 +875,19 @@ function membersOf(analysis, typeName, seen = new Set()) {
 }
 function provideCompletionItems(document, position) {
     const analysis = getAnalysis(document);
-    if (!analysis)
-        return [];
+    // 解析結果が無くても（wasm が使えない・解析が例外で終わり、それまでに通った結果も無い）組み込みの型と予約語は出す。
+    // 以前は空を返し、VS Code の単語の補完（文書の中の単語）だけになっていた（open_bugs.md #86）。
+    if (!analysis) {
+        return [
+            ...preludeTypes.map(builtinTypeItem),
+            ...keywordItems(preludeKeywords, new Set(preludeTypes.map(t => t.name))),
+        ];
+    }
     // コメント・文字列の中では何も出さない。
     // 旧実装は `maskLine()` で受け手の誤認（`# … functions.ar …` で `functions.` の
     // メンバが出た）だけは防いでいたが、スコープ補完はそのまま出ていた。
     // いまは lexer が「ここはコメント/文字列」と答えるので、まとめて止められる。
-    const here = tokenAt(analysis, position);
-    if (here && (here.kind === 'comment' || here.kind === 'str'))
+    if (insideCommentOrString(analysis, document, position))
         return [];
     const receiver = receiverTypeAt(analysis, document, position);
     if (receiver) {
@@ -906,7 +920,8 @@ function provideCompletionItems(document, position) {
     }
     // `.` の後ろでなければ、その位置から**見えている**名前だけを返す。
     // ただし型注釈位置なら型だけに絞る（`let x: ` の後ろに変数や関数を出さない）。
-    const wantTypes = inTypePosition(analysis, document, position);
+    const context = completionContext(analysis, document, position);
+    const wantTypes = context === 'type';
     const visible = visibleSymbols(analysis, position.line);
     // 利用者が同じ名前を宣言していれば（`class Path:` など）そちらが勝つ。組み込みの関数（`fn int(..)`）は型に置き換える。
     const shadowed = new Set(visible.filter(sym => !prelude.includes(sym)).map(sym => sym.name));
@@ -922,9 +937,63 @@ function provideCompletionItems(document, position) {
             item.documentation = new vscode.MarkdownString(sym.doc);
         return item;
     });
-    return [...symbolItems, ...types.map(builtinTypeItem)];
+    // 予約語: 型の位置では出さない（型に書ける `None` / `Self` / `Any` … は組み込みの型として出る）。文の先頭では文の先頭に
+    // 来る語（`let` / `if` / `return` …）、それ以外では文の途中に来る語（`True` / `and` / `mut` …）。
+    const keywordsHere = wantTypes ? [] : preludeKeywords.filter(k => (context === 'stmt' ? k.stmt : k.expr));
+    return [...symbolItems, ...types.map(builtinTypeItem), ...keywordItems(keywordsHere, typeNames)];
 }
 exports.provideCompletionItems = provideCompletionItems;
+/** 予約語の補完候補。組み込みの型と同じ名前（`None` / `Any` …）は型の候補に任せて出さない。 */
+function keywordItems(list, typeNames) {
+    return list
+        .filter(k => !typeNames.has(k.name))
+        .map(k => {
+        const item = new vscode.CompletionItem(k.name, vscode.CompletionItemKind.Keyword);
+        item.detail = 'keyword';
+        return item;
+    });
+}
+/**
+ * カーソルがコメント・文字列の中にいるか（補完を出さない）。
+ *
+ * ⚠ カーソルの位置で**始まる**トークンはカーソルを含まない。`let x: |# note` はコメントの手前で、以前はコメントの中と
+ *   みなして補完が空になっていた（open_bugs.md #86）。
+ * ⚠ カーソルの位置で**終わる**トークンは、コメントなら中にいる（行末まで続く・`# abc|`）。文字列は閉じていなければ中に
+ *   いる（`"abc|`。閉じていない文字列は lexer がファイルの終わりまで読む）。
+ */
+function insideCommentOrString(analysis, document, position) {
+    const here = tokenAt(analysis, position);
+    if (here && (here.kind === 'comment' || here.kind === 'str')
+        && !(here.line === position.line && here.col === position.character)) {
+        return true;
+    }
+    const i = tokenIndexBefore(analysis, position);
+    if (i < 0)
+        return false;
+    const t = analysis.tokens[i];
+    if (t.endLine !== position.line || t.endCol !== position.character)
+        return false;
+    if (t.kind === 'comment')
+        return true;
+    return t.kind === 'str' && !stringIsClosed(document.getText(tokenRange(t)));
+}
+/** 文字列のトークンの字が閉じの引用符で終わっているか（`insideCommentOrString`）。 */
+function stringIsClosed(text) {
+    const m = /^[A-Za-z]*("""|'''|"|'|\$)/.exec(text);
+    if (!m)
+        return true; // 引用符で始まらない形は、閉じているとみなす（補完を止めない）
+    const quote = m[1];
+    const body = text.slice(m[0].length);
+    if (body.length < quote.length || !body.endsWith(quote))
+        return false;
+    // 閉じの引用符の直前の `\` が奇数個なら、その引用符はエスケープ（raw 文字列は除く）。
+    if (/r/i.test(m[0].slice(0, m[0].length - quote.length)))
+        return true;
+    let backslashes = 0;
+    for (let k = body.length - quote.length - 1; k >= 0 && body[k] === '\\'; k--)
+        backslashes++;
+    return backslashes % 2 === 0;
+}
 /**
  * 組み込みの型名の補完候補。型の位置でも式の位置（`x is int` / `int(s)` / `xs => py_list[int]`）でも型として出す。
  * 同名の変換関数（`fn int(..)`）があれば、そのシグネチャを説明に添える。
@@ -940,32 +1009,80 @@ function builtinTypeItem(t) {
     return item;
 }
 /**
- * カーソルが型注釈位置にいるか。
+ * カーソルの位置の種類: 型注釈の中（`type`・型だけを出す）か、文の先頭（`stmt`）か、文の途中（`expr`）か。
  *
  * `typeRefs` は使えない — 補完は入力途中に呼ばれるので構文エラー中がほとんどで、
  * そのとき `typeRefs` は lastGood（**古いテキスト**）由来になり位置が合わない。
  * トークン列は現在のテキストのものが必ず来るので、そちらで判定する。
  *
- * 判定は「直前の意味のあるトークンが `:` か `->`」。`:` は辞書リテラルや
- * スライスでも使うが、そこで型候補が出ても実害が小さく、逆に
- * `let x: ` を取りこぼすほうが痛い。
+ * 打ちかけの語（カーソルの位置で終わる識別子・予約語。`let x: in|` の `in`・`fo|`）は読み飛ばして、その手前を見る。
+ * 予約語の字の打ちかけを読み飛ばさないと、`in` で型の位置でなくなっていた（open_bugs.md #86）。
+ * 手前が無いか行末（`newline`）なら文の先頭。型の位置は `inTypeAnnotation`。
  *
  * ⚠ トークン列には括弧の外の行末（`newline`）が入る。`if x:` / `fn f():` の**次の行の先頭**では直前が
  *   `newline` なので型の位置にならない（以前は改行が入らず、ブロックの 1 行目で型しか補完に出なかった・
  *   VSIX_update_plan.md 5-4）。括弧の中の改行（`fn f(a:` の次の行）は lexer が出さないので型の位置のまま。
  */
-function inTypePosition(analysis, document, position) {
+function completionContext(analysis, document, position) {
     let i = tokenIndexBefore(analysis, position);
-    // 打ちかけの識別子（`let x: in|`）は読み飛ばして、その手前を見る。
-    if (i >= 0 && analysis.tokens[i].kind === 'ident')
-        i--;
-    if (i < 0)
+    if (i >= 0) {
+        const t = analysis.tokens[i];
+        if ((t.kind === 'ident' || t.kind === 'keyword')
+            && t.endLine === position.line && t.endCol === position.character) {
+            i--;
+        }
+    }
+    if (i < 0 || analysis.tokens[i].kind === 'newline')
+        return 'stmt';
+    return inTypeAnnotation(analysis, document, i) ? 'type' : 'expr';
+}
+/**
+ * 添字 `i` のトークンの直後が型注釈の中か（`completionContext`）。
+ *
+ * - 直前が `:` か `->`（`let x: |` / `-> |`）。`:` は辞書リテラルやスライスでも使うが、そこで型候補が出ても
+ *   実害が小さく、逆に `let x: ` を取りこぼすほうが痛い。
+ * - 型引数の中（`list[|` / `dict[str, |` / `Union[int, Option[|`・open_bugs.md #86）: `[` / `,` から外へたどり、
+ *   囲む `[` を 1 つ以上越えて、型の名前（識別子・予約語・`.`・閉じた `[..]`・`,`）だけを経て `:` / `->` に着けば型の位置。
+ *   ほかのもの（`=` / `(` / 数・文字列 / 行末）に着いたら型の位置ではない（`d[k, |` / `f(a, |`）。囲む `[` を越えずに
+ *   着いた `:`（`fn f(a: int, |`）も型の位置ではない（次は仮引数の名前）。
+ */
+function inTypeAnnotation(analysis, document, i) {
+    const toks = analysis.tokens;
+    const textOf = (k) => document.getText(tokenRange(toks[k]));
+    if (toks[i].kind !== 'op')
         return false;
-    const t = analysis.tokens[i];
-    if (t.kind !== 'op')
+    const first = textOf(i);
+    if (first === ':' || first === '->')
+        return true;
+    if (first !== '[' && first !== ',')
         return false;
-    const text = document.getText(tokenRange(t));
-    return text === ':' || text === '->';
+    let depth = 0; // たどる途中で閉じた `[..]` の深さ
+    let opened = 0; // 越えた囲む `[` の数
+    for (let k = i; k >= 0; k--) {
+        const t = toks[k];
+        if (t.kind === 'ident' || t.kind === 'keyword')
+            continue;
+        if (t.kind !== 'op')
+            return false;
+        const s = textOf(k);
+        if (s === ']') {
+            depth++;
+            continue;
+        }
+        if (s === '[') {
+            if (depth > 0)
+                depth--;
+            else
+                opened++;
+            continue;
+        }
+        if (s === ',' || s === '.')
+            continue;
+        if (depth === 0 && (s === ':' || s === '->'))
+            return opened > 0;
+        return false;
+    }
+    return false;
 }
 // ===== 5. Signature help =====
 /**

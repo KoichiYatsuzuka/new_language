@@ -415,6 +415,46 @@ pub fn builtin_types_json() -> String {
     Value::Array(items).to_string()
 }
 
+/// 予約語だが構文が受け付けない語（書くと構文の誤り）。補完に出さない（[`keywords_json`]）。
+const KEYWORDS_UNUSABLE: &[&str] = &["lambda", "template", "del", "global", "nonlocal", "with", "await", "assert"];
+
+/// 文の先頭には来ない予約語（2 つの値の間・`for x in` / `import m as` の途中に来るもの）。[`keywords_json`] の `stmt`。
+const KEYWORDS_NOT_STMT_START: &[&str] = &["and", "or", "in", "is", "as", "mustbe", "on", "off", "once"];
+
+/// 文の途中（式の中・仮引数・`for` の対象・`from m import`）に来る予約語。[`keywords_json`] の `expr`。
+const KEYWORDS_IN_EXPR: &[&str] = &[
+    "True", "False", "None", "Undefined", "and", "or", "not", "in", "is", "if", "else", "for", "while", "match", "block",
+    "mustbe", "async", "yield", "let", "mut", "const", "as", "from", "import", "code", "on", "off", "once", "Self", "Any",
+    "Union", "Option", "Intersection",
+];
+
+/// 補完に出す予約語の一覧（`wasm::ar_keywords`・open_bugs.md #86）。
+///
+/// `[{ "name": "let", "stmt": true, "expr": true }, …]`。一覧は字句解析器のもの（`lexer::KEYWORDS`）から構文が受け付けない語
+/// （[`KEYWORDS_UNUSABLE`]）を除いたもの。`stmt` は文の先頭に来るか、`expr` は文の途中に来るか。拡張は文の先頭では `stmt`、
+/// それ以外では `expr` の語を出す（型の位置では予約語を出さない。`None` / `Self` / `Any` … は組み込みの型として出る）。
+pub fn keywords_json() -> String {
+    let items: Vec<Value> = crate::lexer::KEYWORDS
+        .iter()
+        .filter(|w| !KEYWORDS_UNUSABLE.contains(w))
+        .map(|w| json!({ "name": w, "stmt": !KEYWORDS_NOT_STMT_START.contains(w), "expr": KEYWORDS_IN_EXPR.contains(w) }))
+        .collect();
+    Value::Array(items).to_string()
+}
+
+/// [`keywords_json`] の分類の表に書いた語が、どれも字句解析器の予約語であること（予約語を消したら表からも消す）。
+#[cfg(test)]
+mod keyword_class_tests {
+    #[test]
+    fn keyword_class_tables_name_lexer_keywords() {
+        for table in [super::KEYWORDS_UNUSABLE, super::KEYWORDS_NOT_STMT_START, super::KEYWORDS_IN_EXPR] {
+            for w in table {
+                assert!(crate::lexer::KEYWORDS.contains(w), "`{w}` is not a lexer keyword");
+            }
+        }
+    }
+}
+
 /// 組み込みの値（`str` / `list` / `dict` / `Result` …）のメソッドの表（`wasm::ar_builtin_methods`・open_bugs.md #66）。
 ///
 /// `{ "str": { "params": [], "members": [Member, …] }, "list": { "params": ["T"], … }, … }`。`members` の形は解析結果の

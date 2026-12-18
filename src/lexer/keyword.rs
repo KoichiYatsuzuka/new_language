@@ -147,3 +147,19 @@ impl Lexer {
         }
     }
 }
+
+/// 字句解析器が予約語として読む単語の全部（[`Lexer::lex_word`] の表と同じ並び）。`not in` / `is not` / `yield from` は
+/// 2 語なので、各語（`not` / `in` / `is` / `yield` / `from`）として載る。
+///
+/// VS Code 拡張の補完に予約語を出すためにある（wasm の `ar_keywords`・open_bugs.md #86）。⚠ `lex_word` に単語を
+/// 足したらここにも足す（`frontend_tests::lexer_tests` の `keyword_list_matches_lex_word` が、両方の食い違いで落ちる）。
+/// 使うのは拡張（`editor` feature）とテストだけ。
+#[cfg(any(test, feature = "editor"))]
+pub const KEYWORDS: &[&str] = &[
+    "let", "const", "mut", "static", "freeze", "True", "False", "None", "Undefined", "and", "or", "not", "in", "is",
+    "if", "elif", "else", "match", "case", "for", "while", "break", "continue", "pass", "return", "yield",
+    "block_return", "loop_yield", "block", "break_point", "try", "except", "finally", "raise", "fn", "gen", "class",
+    "enum", "trait", "protocol", "lambda", "template", "exprconst", "code", "quote", "import", "from", "as", "del",
+    "global", "nonlocal", "with", "async", "await", "assert", "public", "private", "protected", "class_method", "Self",
+    "new_type", "alias", "Any", "Union", "Option", "Intersection", "on", "off", "once", "mustbe",
+];

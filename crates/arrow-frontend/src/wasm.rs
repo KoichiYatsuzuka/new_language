@@ -132,6 +132,18 @@ pub extern "C" fn ar_builtin_types() -> usize {
     })
 }
 
+/// 補完に出す予約語の一覧（JSON）を結果バッファに置く（open_bugs.md #86）。戻り値はバイト長（[`ar_builtins`] と同じ読み方）。
+/// 一覧は字句解析器のもの（`lexer::KEYWORDS`）で、文の先頭に来るか・文の途中に来るかの印が付く（`analyze::keywords_json`）。
+#[no_mangle]
+pub extern "C" fn ar_keywords() -> usize {
+    let json = crate::analyze::keywords_json();
+    RESULT.with(|r| {
+        let mut r = r.borrow_mut();
+        *r = json.into_bytes();
+        r.len()
+    })
+}
+
 /// 組み込みの値のメソッドの表（JSON）を結果バッファに置く（`.` の補完・ホバー・open_bugs.md #66）。戻り値はバイト長
 /// （[`ar_builtins`] と同じ読み方）。型検査器が戻り値の型に使う表（`type_check::builtin_method_sigs`）と同じ。
 #[no_mangle]

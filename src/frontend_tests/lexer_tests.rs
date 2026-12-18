@@ -411,3 +411,30 @@
         // 改行のエスケープ（`\r` の 2 文字）は値に入る（そろえるのはソースの改行だけ）
         assert_eq!(lex("\"a\\r\\nb\"\r\n"), vec![Token::Str("a\r\nb".to_string()), Token::Newline, Token::Eof]);
     }
+
+    /// 予約語の一覧（`lexer::KEYWORDS`・拡張の補完に出す・open_bugs.md #86）が、`lex_word` の表と過不足なく同じこと。
+    /// 一覧の各語は 1 つの予約語のトークンになり（`keyword_str` がその語を返す）、`lex_word` の表の語（`"let" => ..`）は
+    /// 全部一覧にある。⚠ 表に語を足して一覧に足し忘れると、拡張の補完にだけその語が出ない。
+    #[test]
+    fn keyword_list_matches_lex_word() {
+        use crate::lexer::KEYWORDS;
+        for &word in KEYWORDS {
+            let toks = lex(word);
+            assert_eq!(toks.len(), 2, "{word}: {toks:?}");
+            assert_eq!(toks[0].keyword_str(), Some(word), "{word} is not read as its keyword token: {toks:?}");
+        }
+        // `lex_word` の表の語: `"word" => Token::..` / `"word" => self.maybe_two_word(..)` の行。
+        let table: Vec<&str> = include_str!("../lexer/keyword.rs")
+            .lines()
+            .filter_map(|l| {
+                let l = l.trim_start();
+                let rest = l.strip_prefix('"')?;
+                let (word, after) = rest.split_once('"')?;
+                after.trim_start().starts_with("=>").then_some(word)
+            })
+            .collect();
+        assert!(table.len() > 60, "lex_word's table was not found ({} words)", table.len());
+        let missing: Vec<&&str> = table.iter().filter(|w| !KEYWORDS.contains(w)).collect();
+        assert!(missing.is_empty(), "words lex_word reserves but KEYWORDS lacks: {missing:?}");
+        assert_eq!(table.len(), KEYWORDS.len(), "KEYWORDS has words lex_word does not reserve, or duplicates");
+    }

@@ -21,4 +21,6 @@ mod math;
 mod scan;
 mod symbol;
 
+#[cfg(any(test, feature = "editor"))]
+pub use keyword::KEYWORDS;
 pub use scan::Lexer;

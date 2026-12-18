@@ -1,0 +1,7 @@
+# protocol_keyword_name_error.ar — 予約語 `protocol` は名前にできない（構文の誤り・open_bugs.md #86）
+#
+# ⚠ 以前は誤りの文面を作るとき（`expected identifier, got `protocol``）に字句の表示が `unreachable!` で落ち、
+#   ParseError の代わりにパニックで止まっていた（`Token::keyword_str` に `protocol` が無かった）。
+#   ほかの予約語（`let trait = 1` など）は以前から ParseError。
+
+let protocol = 1   # expect: parse - "expected identifier, got `protocol`"

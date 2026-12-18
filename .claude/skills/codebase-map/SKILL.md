@@ -115,7 +115,7 @@ Refresh with `./scripts/generate-codebase-map.ps1`. Do not edit by hand.
 
 <!-- BEGIN AUTO-TREE -->
 ```text
-src/  (426 files, 192553 lines)
+src/  (426 files, 192601 lines)
   alloc.rs (112)
   ar_config.rs (301)
   arc_format.rs (243)
@@ -138,7 +138,7 @@ src/  (426 files, 192553 lines)
   stmt_walk.rs (288)
   syntax_cov.rs (383)
   template_subst.rs (838)
-  token.rs (576)
+  token.rs (579)
   built_in_stab/
     basic_traits.ars (96)
     built_in_const.ars (2)
@@ -163,7 +163,7 @@ src/  (426 files, 192553 lines)
     types/
       tests.rs (144)
   frontend_tests/
-    lexer_tests.rs (413)
+    lexer_tests.rs (440)
     mod.rs (6)
     parser_tests.rs (1754)
     type_check_tests/
@@ -409,10 +409,10 @@ src/  (426 files, 192553 lines)
   lexer/
     chars.rs (45)
     editor_tokens.rs (153)
-    keyword.rs (149)
+    keyword.rs (165)
     literal.rs (457)
     math.rs (328)
-    mod.rs (24)
+    mod.rs (26)
     scan.rs (492)
     symbol.rs (279)
   meta_expand/
@@ -674,14 +674,14 @@ impl_python/  (50 files, 16992 lines)
     type_utils.py (82)
     types.py (335)
 
-vscode-extension/  (8 files, 3417 lines; src/ + syntaxes/ only)
+vscode-extension/  (8 files, 3549 lines; src/ + syntaxes/ only)
   src/
     debug_runner.ts (352)
     extension.ts (266)
-    frontend.ts (260)
+    frontend.ts (288)
     vscode_mock.ts (292)
     wasm_host.ts (220)
-    wasm_providers.ts (1400)
+    wasm_providers.ts (1504)
   syntaxes/
     arrow.tmLanguage.json (619)
     arrow-stub.tmLanguage.json (8)

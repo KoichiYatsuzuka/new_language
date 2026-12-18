@@ -156,6 +156,16 @@ renders as `let`, a writable one as `mut`, and `mut self` keeps its `mut`. This 
   `ast::C_ABI_TYPES` (`int32` …). Completion offers them as `Class` items in both type and expression
   position, replacing the prelude function of the same name; a user declaration of the name wins.
   `stress.js` checks this (`compl misses`).
+  ⚠ **Keywords come from the lexer** (open_bugs.md #86): `lexer::KEYWORDS` (kept equal to `lex_word`'s table by the test
+  `keyword_list_matches_lex_word`) → `analyze::keywords_json` (drops the words the parser rejects — `lambda` / `del` /
+  `with` …; marks `stmt` = may start a statement, `expr` = may appear inside one) → wasm `ar_keywords` → `frontend.ts`
+  `keywords()` → `preludeKeywords`. They must come from the provider: **VS Code stops at the first provider group that
+  returns anything**, so its word-based suggestions never show while the Arrow provider returns items (keywords used to
+  appear only when the provider returned nothing and the word was already in the file). `completionContext` picks the
+  set: `type` (after `:` / `->`, or inside the `[..]` of an annotation — `list[` / `dict[str, ` — no keywords),
+  `stmt` (no token before the cursor on this logical line) or `expr`. A token that *starts* at the cursor does not
+  contain it (`let x: |# note` still completes); a comment or an unterminated string that *ends* at it does
+  (`insideCommentOrString`). Checked by `completion_check.js` (below).
   ⚠ **Methods of built-in values** (`s.` / `xs.` / `d.` / `r.is_OK` …) come from the type checker's signature table
   `src/type_check/builtin_method_sigs.rs` (the same rows give the checker its return types; open_bugs.md #66):
   `ar_builtin_methods` → `frontend.ts` `builtinMethods()` → `builtinMethodTables`. `builtinValueMembers(typeName)`
@@ -189,6 +199,7 @@ cd ../crates/arrow-frontend && cargo build --release --target wasm32-unknown-unk
 | TextMate grammar agrees with the lexer | `./scripts/compare_tm_grammar.ps1` (`-VerboseDiff` shows each line; `-Files <f.ar>` for one file) | `SPILL: 0` (no string/comment carried from one line into code) and `keyword lists: match`. "other diffs" are in-line differences, reported only (0 as of 2026-10-31). Population: every example + `vscode-extension/test_fixtures/*.ar`. Uses VS Code's own TextMate engine (taken from its `node_modules.asar` into `target/tm_engine/`) |
 | No provider throws / no regressions | `ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe" stress.js` | `threw: 0`, `hover misses: 0`, `def misses: 0` |
 | One file in detail | `node run_debug.js <file.ar>` | see `vscode-debug-runner` |
+| Completion offers types / keywords by position | `ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe" completion_check.js` (after `npm run compile:debug`) | `COMPLETION: OK` — hand-written positions (annotation, type argument, statement start, between operands, next to comments and strings) with the names that must / must not be offered |
 | Enter indents / outdents the right lines | `ELECTRON_RUN_AS_NODE=1 "<VS Code>/Code.exe" on_enter_check.js` | `ON-ENTER: OK` — the `onEnterRules` of `language-configuration.json` against hand-written cases and every `.ar` under `gate/` + `examples/` (a line whose next line is deeper must get `indent`; 96.8% / 28 false as of 2026-12-18). Only the regexes: the keypress itself needs VS Code |
 
 ⚠ The `node` on PATH may be too old to compile the wasm (it needs post-MVP opcodes). VS Code

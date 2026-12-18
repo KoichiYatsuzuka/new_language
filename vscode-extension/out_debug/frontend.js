@@ -11,7 +11,7 @@
  * 実行時には要らない。
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.builtinMethods = exports.builtinTypes = exports.builtinsSource = exports.invalidateModules = exports.analyze = exports.frontendLoadError = exports.isFrontendReady = exports.loadFrontend = void 0;
+exports.builtinMethods = exports.keywords = exports.builtinTypes = exports.builtinsSource = exports.invalidateModules = exports.analyze = exports.frontendLoadError = exports.isFrontendReady = exports.loadFrontend = void 0;
 const fs = require("fs");
 const path = require("path");
 const wasm_host_1 = require("./wasm_host");
@@ -161,6 +161,25 @@ function builtinTypes() {
     }
 }
 exports.builtinTypes = builtinTypes;
+/**
+ * 補完に出す予約語の一覧。字句解析器の一覧（`lexer::KEYWORDS`）から構文が受け付けない語を除いたものを wasm から受け取る。
+ *
+ * @returns 一覧。wasm が使えない・古い wasm なら空。
+ */
+function keywords() {
+    const ex = exports_;
+    if (!ex || !ex.ar_keywords)
+        return [];
+    try {
+        const len = ex.ar_keywords();
+        const out = new Uint8Array(ex.memory.buffer, ex.ar_result_ptr(), len);
+        return JSON.parse(new TextDecoder().decode(out));
+    }
+    catch {
+        return [];
+    }
+}
+exports.keywords = keywords;
 /**
  * 組み込みの値（`str` / `list[T]` / `dict[K, V]` / `Result[T, E]` …）のメソッドの表。型検査器が戻り値の型を
  * 引く表（`src/type_check/builtin_method_sigs.rs`）を wasm から受け取る（open_bugs.md #66）。

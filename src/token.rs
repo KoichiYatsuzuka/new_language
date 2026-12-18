@@ -449,6 +449,9 @@ impl Token {
             Token::Class => Some("class"),
             Token::Enum => Some("enum"),
             Token::Trait => Some("trait"),
+            // ⚠ 以前ここに無く、`protocol` を表示する誤り（`let protocol = 1`）が `Display` の `unreachable!` で落ち、拡張は
+            //   この語を演算子として色付けしていた（open_bugs.md #86・`lexer_tests::keyword_list_matches_lex_word` が守る）。
+            Token::Protocol => Some("protocol"),
             Token::Lambda => Some("lambda"),
             Token::Template => Some("template"),
             Token::ExprConst => Some("exprconst"),

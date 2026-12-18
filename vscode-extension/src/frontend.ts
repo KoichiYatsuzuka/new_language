@@ -38,6 +38,8 @@ interface FrontendExports {
     ar_builtin_types?(): number;
     /** 古い wasm には無い（`builtinMethods` が空を返す） */
     ar_builtin_methods?(): number;
+    /** 古い wasm には無い（`keywords` が空を返す） */
+    ar_keywords?(): number;
 }
 
 /** 診断 1 件。`at` は 0 始まりの行・列で、位置不明のときは null。 */
@@ -202,6 +204,32 @@ export function builtinTypes(): BuiltinType[] {
         const len = ex.ar_builtin_types();
         const out = new Uint8Array(ex.memory.buffer, ex.ar_result_ptr(), len);
         return JSON.parse(new TextDecoder().decode(out)) as BuiltinType[];
+    } catch {
+        return [];
+    }
+}
+
+/** 補完に出す予約語 1 つ（`crates/arrow-frontend/src/analyze.rs` の `keywords_json`・open_bugs.md #86）。 */
+export interface Keyword {
+    name: string;
+    /** 文の先頭に来る（`let` / `if` / `return` …） */
+    stmt: boolean;
+    /** 文の途中（式の中・仮引数・`for` の対象・`from m import`）に来る（`True` / `and` / `mut` …） */
+    expr: boolean;
+}
+
+/**
+ * 補完に出す予約語の一覧。字句解析器の一覧（`lexer::KEYWORDS`）から構文が受け付けない語を除いたものを wasm から受け取る。
+ *
+ * @returns 一覧。wasm が使えない・古い wasm なら空。
+ */
+export function keywords(): Keyword[] {
+    const ex = exports_;
+    if (!ex || !ex.ar_keywords) return [];
+    try {
+        const len = ex.ar_keywords();
+        const out = new Uint8Array(ex.memory.buffer, ex.ar_result_ptr(), len);
+        return JSON.parse(new TextDecoder().decode(out)) as Keyword[];
     } catch {
         return [];
     }
