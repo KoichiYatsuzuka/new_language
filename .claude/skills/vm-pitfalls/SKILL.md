@@ -80,6 +80,8 @@ Phase R（AST 解決層）・Phase V（バイトコード VM）の実装で**実
   ⚠ 2026-12-18 から既定のビルドは揃えている（リポジトリの `.cargo/config.toml` の `-align-loops=32`・layout_plan.md 1-1）。
   ⚠ 環境変数 `RUSTFLAGS` を付けて作ると config の rustflags は使われない（揃えが外れる）。1-1 より前の commit を worktree など
   リポジトリの外で作ると揃っていない ⇒ 新旧を比べるときは、両方を `RUSTFLAGS='-C llvm-args=-align-loops=32'` で作る。
+  ⚠ 同じく 2026-12-18 から release は `codegen-units = 1`（`Cargo.toml`・layout_plan.md 1-2。VM の区間が約 8.5% 速い）。それより前の
+  commit と比べるときは、前の側を `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1` で作る（作り方の差が数字に入らないように）。
 - **⚠ 同じソースを作り直した exe でも、軽い命令の傾きは ±10% 動く**（call_speed_plan.md 5-1）。別の作業ツリーで HEAD をビルドし直した
   exe と、前にビルドした HEAD の exe とで、`op_slope.ps1` の `load_store` / `iadd_store` が 8〜9% 違った。⇒ 内側のループに触れない変更で
   軽い命令が動いたら、同じソースの 2 つのビルドと並べてから判定する（同じ exe の写しの対照だけでは、作り直しの揺れが見えない）。

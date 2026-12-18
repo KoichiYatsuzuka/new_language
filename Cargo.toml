@@ -75,3 +75,12 @@ harness = false
 
 [dev-dependencies]
 criterion = { version = "0.5", features = ["html_reports"] }
+
+# release のプロファイル（implementation_plans/layout_plan.md 1-2・2026-12-18）。
+# codegen-units = 1: 16 の塊に分けてコンパイルすると、ソースを少し動かすだけで全体のインライン展開と配置が変わる。
+#   1 にすると VM の区間が約 8.5% 速く（k2・k3 は 13%）、同じソースを別の場所で作り直した exe どうしの差も小さい
+#   （区間 0.915 / 0.917。既定は 1.000 / 0.961）。代わりに src/ を触ったあとの作り直しが 65 → 170 秒（5600X）。
+# ⚠ LTO（thin / fat）は入れない: 作り直した exe どうしで軽い命令が 7〜10% 違い（空のループ 14 → 18 ns）、fat は速さも cgu1 と同じ。
+# ⚠ ループの先頭の揃えは .cargo/config.toml（1-1）。panic = "abort" は使えない（メモリ不足のパニックを MemoryError にしている）。
+[profile.release]
+codegen-units = 1
