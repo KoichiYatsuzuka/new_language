@@ -18,6 +18,8 @@
 #
 # ⚠ 1 つの commit の差を見るなら speed_modes.ps1 -B（2 つの exe）を使う。ここは数字を並べて推移を見る用。
 # ⚠ ノイズの幅は同じセッションで `-Milestones x=<sha>,y=<同じ sha>` を測れば分かる（vm-pitfalls §1）。
+# ⚠ ループの先頭の揃え（`.cargo/config.toml` の `-align-loops=32`）は 2026-12-18（layout_plan.md 1-1）からの commit にしか無い。
+#   worktree はリポジトリの外なので、それより前のマイルストーンは揃えずに作られる（作り方の差も数字に入る）。
 
 param(
     [string[]]$Milestones = @(

@@ -1,0 +1,20 @@
+# リポジトリで共有するビルドの設定（implementation_plans/layout_plan.md 1-1・2026-12-18）。
+#
+# ⚠ 手元だけの設定（PYO3_PYTHON など PC ごとのパス）はここに書かず、`~/.cargo/config.toml`（%USERPROFILE%\.cargo\config.toml）か
+#   環境変数に置く。cargo は両方を読んで合わせる。
+#
+# ── ループの先頭を 32 バイトに揃える ────────────────────────────────────────────────────────────
+# VM の内側のループ（`run_hot`）の 1 周の時間は、ループの先頭がどこに来るかで大きく変わる。既定のビルドでは、ソースを
+# 少し動かしただけで空のループが 13 → 26 ns になった（speed_plan.md 3-16・`a65c3293`）。揃えると 13.1 ns に戻る。
+# 32 と 64 を HEAD（`59afc018`・5600X）で測った結果は、全 61 操作のループ込みの幾何平均（既定 ÷ 揃えた exe）で 32 が 0.995〜1.009
+# （同じ exe の写しどうしの幅 0.986〜1.009 の中）、64 が 0.966〜0.980（2〜3% 遅い）。exe の大きさは 32 が +1.1%、64 が +3.55%。
+# ⇒ 悪い配置を引かないための設定で、良い配置のときの費用が無い 32 にした。
+#
+# ⚠ 命令セットに依存しない（x86-64 の既定の命令だけ）。`target-cpu` は入れない（layout_plan.md §2）。
+# ⚠ target を Windows の x86-64 に限る: VS Code 拡張の wasm（crates/arrow-frontend・`--target wasm32-unknown-unknown`）は
+#   この下でビルドされるが、--target を付けたビルドの host 側（build script・proc-macro）と wasm 側のどちらにも効かない。
+# ⚠ 環境変数 `RUSTFLAGS` があるとこの rustflags は使われない（cargo の優先順位）。測る exe を `RUSTFLAGS` 付きで作るときは
+#   この揃えも書き足すこと（`scripts/test_build_gate.ps1` の `cargo check` は別の target ディレクトリなので影響しない）。
+# ⚠ このファイルより前の commit（worktree などリポジトリの外で作るもの・`speed_milestones.ps1`）は揃えずに作られる。
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "llvm-args=-align-loops=32"]
