@@ -1,0 +1,58 @@
+# native_nested_compound_module.ar — native_nested_compound.ar のコンパイル済みの側（object_memory_plan.md 3-24 の ⅴ）
+#
+# 入れ子の受け手の数のフィールドの複合代入 `a.b.x op= v` は、`a.b` をハンドルにせず、親の塊の欄から子の番地を読んで読み書きする。
+# 評価の順は右辺 → `a` → `a.b` → 読み → 演算 → 書き。
+
+class Inner:
+    mut v: int
+    mut f: float
+
+class Outer:
+    mut inner: Inner
+    mut n: int
+
+    fn bump(mut self, let k: int) -> int:
+        self.inner.v += k
+        self.inner.f *= 0.5
+        return self.inner.v
+
+    # 右辺が子を差し替える: 書く先は右辺の後に読んだ子
+    fn swap_then_add(mut self) -> int:
+        self.inner.v += self.replace(7)
+        return self.inner.v
+
+    fn replace(mut self, let v: int) -> int:
+        self.inner = Inner(v, 0.0)
+        return 100
+
+fn loop_other(mut o: Outer, let n: int) -> list[int]:
+    mut i = 0
+    while i < n:
+        o.inner.v += i
+        o.inner.f += 0.25
+        o.inner.v -= 1
+        i += 1
+    return [o.inner.v, int(o.inner.f * 4.0)]
+
+# 周ごとに子を差し替える（覚えた子の番地を捨てる）
+fn loop_replace(mut o: Outer, let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        o.inner.v += 3
+        total += o.inner.v
+        o.inner = Inner(i, 0.0)
+    return total
+
+# 親が list の要素
+fn loop_elems(mut xs: list[Outer], let n: int) -> int:
+    for i in range(n):
+        xs[i % len(xs)].inner.v += 2
+    mut s = 0
+    for x in xs:
+        s += x.inner.v
+    return s
+
+# 桁あふれ
+fn overflow(mut o: Outer) -> int:
+    o.inner.v += 9223372036854775807
+    return o.inner.v

@@ -1,0 +1,31 @@
+class Inner:
+    mut v: int
+    mut f: float
+    fn __init__(mut self, mut v: int, mut f: float) -> None:
+        ...
+
+
+class Outer:
+    mut inner: Inner
+    mut n: int
+    fn bump(mut self, k: int) -> int:
+        ...
+    fn swap_then_add(mut self) -> int:
+        ...
+    fn replace(mut self, v: int) -> int:
+        ...
+    fn __init__(mut self, mut inner: Inner, mut n: int) -> None:
+        ...
+
+
+fn loop_other(mut o: Outer, n: int) -> list[int]:
+    ...
+
+fn loop_replace(mut o: Outer, n: int) -> int:
+    ...
+
+fn loop_elems(mut xs: list[Outer], n: int) -> int:
+    ...
+
+fn overflow(mut o: Outer) -> int:
+    ...

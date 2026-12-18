@@ -1557,6 +1557,38 @@ fn sums(mut h: H) -> None:
     assert_eq!(count("adds_other", super::CB_ATTR_BLOCK), 2, "{}", body_of("adds_other"));
 }
 
+/// 入れ子の受け手の数のフィールドの複合代入 `a.b.x op= v` は、`a.b` をハンドルにせず、親の塊の欄から子の番地を読み（覚えた置き場
+/// `%_ap..` を読みと書きで使い回す）、番地で読み書きする（object_memory_plan.md 3-24 の ⅴ）。`CB_INST_BLOCK` は親の塊を取る 1 箇所だけで、
+/// 子のハンドルから塊を取り直さない（以前は `a.b` を `CB_GET_ATTR_IC` で読み、読みと書きで `CB_INST_BLOCK` を 1 回ずつ呼んでいた）。
+#[test]
+fn nested_compound_assignments_use_the_parent_block() {
+    let src = "\
+class Inner:
+    mut v: int
+    mut f: float
+
+class Outer:
+    mut inner: Inner
+
+fn f(mut o: Outer, let k: int) -> None:
+    o.inner.v += k
+    o.inner.f *= 0.5
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = ir.find("define internal i64 @f_pre(").or_else(|| ir.find("define internal i64 @f_impl(")).unwrap_or_else(|| panic!("{ir}"));
+    let body: String = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
+    let sites = |cb: usize| body.lines().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
+    assert_eq!(sites(super::CB_INST_BLOCK), 1, "only the parent's block is fetched from a handle:\n{body}");
+    // 子の番地は覚えた置き場から読み、書きもそれを使う
+    let ap_loads = body.lines().filter(|l| l.contains("= load ptr, ptr %_ap")).count();
+    assert!(ap_loads >= 4, "the child block is reused for the reads and writes:\n{body}");
+    assert!(body.contains("fmul double"), "{body}");
+}
+
 /// 数の仮引数を持つメソッドは、VM が数を数のまま渡す入口 `@X_tlv` と、どの仮引数が数かの印 `@X_tlk` を持つ（object_memory_plan.md
 /// 3-24 の ⅳ）。`_tlv` は `int` を読んだ語のまま、`float` をその bit のまま使い、`CB_TO_INT` / `CB_TO_FLOAT` を呼ばない。受け手の塊を
 /// 受け取るメソッドの `_tlv` は `_tlb` と同じに塊を確かめ、欄を持たないクラスのメソッドの `_tlv` は `_impl` を呼ぶ。数の仮引数の無い

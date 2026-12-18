@@ -744,6 +744,14 @@ no call (setting the target's init bit). Miss → fill the empty nested IC cells
 value → `emit_field_assign`) inside a fallback region. The fetch callbacks run no user code, so fetching before the
 value is not observable. (`emit_nested_field_assign`, 8-7, still covers values that read no field.)
 
+**Nested compound assignment (object_memory_plan.md 3-24 ⅴ).** `a.b.x op= v` with `x` a numeric field that the class of
+`a.b` (type-checker annotation) can read and write by address goes through `gen_nested_num_compound` (stmt.rs): value →
+`a` → read and write through `BlockSrc::Field` (the child's address read from the parent's block, remembered per
+(variable, attribute) by `cacheable_field`, so the write reuses the read's address). The order is the general path's
+(value → receiver → read → op → write, known_bugs.md #71). ⚠ Before ⅴ the general path read `a.b` with `CB_GET_ATTR_IC`
+and called `CB_INST_BLOCK` on the child handle for the read and again for the write (`self.leaf.v += 1` once per call).
+A parent that is not a variable (`xs[i].c.v += 1`) still fetches the parent's block for the read and for the write.
+
 ### Bindings in Loops (speed_plan.md 2-1)
 
 - `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /

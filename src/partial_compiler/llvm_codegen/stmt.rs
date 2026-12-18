@@ -375,6 +375,12 @@ impl<'a> GenCtx<'a> {
                 if trait_name.is_none() && *op == BinOp::Add && self.gen_str_field_assign(object, attr, value, true) {
                     return;
                 }
+                // 入れ子の受け手の数のフィールド `a.b.x op= v`（3-24 の ⅴ）: `a.b` をハンドルにせず、親の塊の欄から子の番地を読んで読み書きする
+                if let (None, Expr::Attr { node_id, .. }) = (trait_name, target) {
+                    if self.gen_nested_num_compound(object, attr, *node_id, op, value) {
+                        return;
+                    }
+                }
                 // ⚠⚠ ツリーウォーク・VM と同じ順で評価する: 右辺 → 受け手（**1 回**）→ 読み → 二項演算 → 書き（known_bugs.md #71・
                 //   利用者の決定 ②）。以前は受け手を先に読んで右辺を後に評価しており、右辺が同じフィールドを書き換えると
                 //   （`self.n += self.bump()`）その書き換えが消えた（§0.3 ⑪）。その後は名前でない受け手を書きでもう 1 度評価していた（#71）。
@@ -2141,6 +2147,49 @@ impl<'a> GenCtx<'a> {
             // 値の型がフィールドに入らない（`float` を整数のフィールドへ など）: 今までの道（読んでから IC 付きで書く）
             let (oh, _) = self.emit_attr_read(&ph, pattr, None);
             self.emit_attr_assign_typed(&oh, attr, &val, vt);
+        }
+        true
+    }
+
+    /// `a.b.x op= v`（受け手 `object` が属性 `a.b`・`x` は数のフィールド・`node_id` は対象の式）を、`a.b` をアリーナに積まず、親の塊の欄から
+    /// 子の番地を読んで（[`BlockSrc::Field`]・[`Self::emit_nested_field_assign`] と同じ）読み → 演算 → 書きする（object_memory_plan.md 3-24 の ⅴ）。
+    /// 出したら `true`。当てはまらなければ何も出さずに `false`（呼ぶ側の今までの道は `a.b` を `CB_GET_ATTR_IC` でハンドルにし、読みと書きで
+    /// `CB_INST_BLOCK` を 1 回ずつ呼んでいた）。
+    ///
+    /// 当てはまるのは、`a.b` のクラス（型検査の注釈）が表を出せるクラスで、`x` が番地から読めて書ける数のフィールドのとき。評価の順は
+    /// 今までの道と同じ: 右辺 → `a` → `a.b` の読み出し（子の番地）→ 読み → 演算 → 書き。子の番地は親の変数の今の値ごとに覚えるので
+    /// （[`Self::cacheable_field`]）、書きは読みで覚えた番地を使う。外れた道（番地が空・借用中・不変）は各々ハンドルで読み書きして巻き戻す。
+    /// 値の型がフィールドに入らない書き（`int` のフィールドへ `float` など・静的に誤り）は今までどおり `a.b` を読んで IC 付きで書く。
+    ///
+    /// 例: `other.inner.v += 100`（`other: Bag`・`inner: Inner`・`v: int`）
+    fn gen_nested_num_compound(&mut self, object: &Expr, attr: &str, node_id: u32, op: &BinOp, value: &Expr) -> bool {
+        let Expr::Attr { object: parent, attr: pattr, .. } = object else { return false };
+        if self.typed_mode || self.blk_mode || self.terminated {
+            return false;
+        }
+        let Some(ty @ (Ty::Int | Ty::Float)) = self.field_ty_resolved(object, attr, node_id) else { return false };
+        let Some(class) = self.receiver_class(object).map(|r| r.class) else { return false };
+        // コードを出す前に確かめる（親を評価した後で引き返すと 2 回評価する）
+        if self.direct_read_plan(&class, attr, ty).is_none() || !self.direct_write_field(&class, attr) || self.direct_class_desc(&class).is_none() {
+            return false;
+        }
+        let pclass = self.receiver_class(parent).map(|r| r.class);
+        let (rv, rt) = self.gen_expr(value);
+        let (pv, pt) = self.gen_expr(parent);
+        let ph = self.to_handle(&pv, pt);
+        let src = || BlockSrc::Field { parent_h: &ph, attr: pattr, pclass: pclass.as_deref() };
+        let (old, old_t) = match self.emit_direct_read(&class, src(), attr, ty) {
+            Some(r) => r,
+            // 上で確かめたので来ない（来たら今までの道で読む）
+            None => {
+                let (oh, _) = self.emit_attr_read(&ph, pattr, None);
+                self.emit_attr_read(&oh, attr, Some(ty))
+            }
+        };
+        let (res, rest) = self.specialize_binop(op, &old, old_t, &rv, rt);
+        if !self.emit_direct_write(&class, src(), attr, &res, rest) {
+            let (oh, _) = self.emit_attr_read(&ph, pattr, None);
+            self.emit_attr_assign_typed(&oh, attr, &res, rest);
         }
         true
     }

@@ -1,0 +1,34 @@
+# native_nested_compound.ar — 入れ子の受け手の数のフィールドの複合代入を番地で行う（object_memory_plan.md 3-24 の ⅴ）
+import test_modules.native_nested_compound_module as m
+from ..lib.check import check_eq
+
+mut o = m.Outer(m.Inner(1, 8.0), 0)
+check_eq(o.bump(5), 6, "self.inner.v += k")
+check_eq(o.inner.f, 4.0, "self.inner.f *= 0.5")
+check_eq(m.loop_other(o, 1000), [6 + 999 * 1000 // 2 - 1000, 16 + 1000], "o.inner.v += i in a loop")
+
+mut s = m.Outer(m.Inner(1, 0.0), 0)
+check_eq(s.swap_then_add(), 107, "the right-hand side replaces the child before it is read")
+
+mut r = m.Outer(m.Inner(0, 0.0), 0)
+check_eq(m.loop_replace(r, 300), 3 + 299 * 300 // 2 + 2 * 299, "the child replaced every round")
+check_eq(r.inner.v, 299, "the last child")
+
+mut xs = [m.Outer(m.Inner(0, 0.0), 0), m.Outer(m.Inner(10, 0.0), 0), m.Outer(m.Inner(20, 0.0), 0)]
+check_eq(m.loop_elems(xs, 300), 30 + 600, "parents read from a list")
+check_eq([xs[0].inner.v, xs[1].inner.v, xs[2].inner.v], [200, 210, 220], "each element's child")
+
+# 共有した子: 2 つの親が同じ子を持つことはない（格納は写す）ので、片方の書き込みはもう片方に出ない
+let shared = m.Inner(5, 0.0)
+mut a = m.Outer(shared, 0)
+mut b = m.Outer(shared, 0)
+m.loop_other(a, 10)
+check_eq([a.inner.v, b.inner.v, shared.v], [5 + 45 - 10, 5, 5], "stored children are copies")
+
+mut big = m.Outer(m.Inner(1, 0.0), 0)
+mut msg = ""
+try:
+    m.overflow(big)
+except OverflowError as e:
+    msg = "overflow"
+check_eq([msg, big.inner.v], ["overflow", 1], "an overflow leaves the field unchanged")
