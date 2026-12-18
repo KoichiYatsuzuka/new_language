@@ -746,7 +746,7 @@ scripts/  (検証・計測スクリプト。何をいつ走らせるかは CLAUD
   repl_session.ps1 (77)
   run_extension_debug.ps1 (92)
   scan_examples.ps1 (64)
-  speed_milestones.ps1 (155)
+  speed_milestones.ps1 (158)
   speed_modes.ps1 (425)
   speed_vs_python.ps1 (188)
   stale_doc_refs.ps1 (169)
@@ -807,5 +807,5 @@ implementation_logs/  (計画・実装ログ・引き継ぎ文書)
   CLAUDE.md (214)
   README.md (317)
 ```
-_Generated 2026-12-14 by generate-codebase-map.ps1_
+_Generated 2026-12-18 by generate-codebase-map.ps1_
 <!-- END AUTO-TREE -->
