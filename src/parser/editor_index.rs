@@ -374,3 +374,51 @@ impl EditorIndex {
         }
     }
 }
+
+/// docstring を表示の形に整える（CPython の `inspect.cleandoc` と同じ・open_bugs.md #88）。1 行目の先頭の空白と、
+/// 2 行目以降に共通する字下げ（本体の字下げ）を除き、前後の空行を落とす。
+///
+/// ⚠ 拡張は docstring を Markdown として見せるので、字下げを残すと空行の後の行が 4 文字の字下げでコードの枠になる。
+/// ⚠ 字下げは半角の空白とタブだけを 1 文字ずつ数える（`inspect.cleandoc` はタブを 8 桁に広げる。Arrow のソースの字下げは
+///   空白）。全角の空白などは字下げに数えない（数えるとバイトの位置で字の途中を切る）。
+pub fn clean_docstring(doc: &str) -> String {
+    let mut lines: Vec<&str> = doc.lines().collect();
+    let margin = lines
+        .iter()
+        .skip(1)
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.len() - l.trim_start_matches([' ', '\t']).len())
+        .min()
+        .unwrap_or(0);
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    for (i, l) in lines.drain(..).enumerate() {
+        let l = if i == 0 {
+            l.trim_start()
+        } else if l.trim().is_empty() {
+            ""
+        } else {
+            &l[margin..]
+        };
+        out.push(l.trim_end().to_string());
+    }
+    while out.last().is_some_and(|l| l.is_empty()) {
+        out.pop();
+    }
+    let first = out.iter().position(|l| !l.is_empty()).unwrap_or(out.len());
+    out[first..].join("\n")
+}
+
+#[cfg(test)]
+mod clean_docstring_tests {
+    use super::clean_docstring;
+
+    #[test]
+    fn removes_the_body_indent_and_blank_ends() {
+        assert_eq!(clean_docstring("Add two ints.\n\n    Returns the sum."), "Add two ints.\n\nReturns the sum.");
+        assert_eq!(clean_docstring("\n    Title.\n\n      nested\n    tail\n    "), "Title.\n\n  nested\ntail");
+        assert_eq!(clean_docstring("  one line  "), "one line");
+        assert_eq!(clean_docstring(""), "");
+        // 全角の空白は字下げに数えない（字の途中で切らない）
+        assert_eq!(clean_docstring("a\n  b\n\u{3000}c"), "a\n  b\n\u{3000}c");
+    }
+}

@@ -18,7 +18,7 @@
 use crate::ast::Stmt;
 use crate::decl_names::{each_declared_name, DeclOrigin};
 use crate::parser::editor_hooks::{docstring_of, render_fn_signature};
-use crate::parser::editor_index::{Decl, DeclKind, DefLoc, EditorIndex};
+use crate::parser::editor_index::{clean_docstring, Decl, DeclKind, DefLoc, EditorIndex};
 
 /// 再エクスポート（`b` が `from a import x` した `x` を `from b import x` で取り込む…）をたどる深さの上限。
 /// 循環 import は CLI が止めるが、エディタは読めなかった import を飛ばして続けるので念のため。
@@ -130,28 +130,28 @@ fn describe(st: &Stmt, origin: DeclOrigin, name: &str, depth: usize) -> Option<I
             };
             v.signature = Some(render_fn_signature(keyword, name, params, ret.as_deref()));
             v.bases = params.iter().map(|p| p.name.clone()).collect();
-            v.doc = body.and_then(|b| docstring_of(b)).map(str::to_string);
+            v.doc = body.and_then(|b| docstring_of(b)).map(clean_docstring);
             v
         }
         DeclOrigin::Class => {
             let mut v = Imported::new(DeclKind::Class, def);
             if let Stmt::ClassDef { bases, body, .. } = st {
                 v.bases = bases.clone();
-                v.doc = docstring_of(body).map(str::to_string);
+                v.doc = docstring_of(body).map(clean_docstring);
             }
             v
         }
         DeclOrigin::Trait => {
             let mut v = Imported::new(DeclKind::Trait, def);
             if let Stmt::TraitDef { body, .. } = st {
-                v.doc = docstring_of(body).map(str::to_string);
+                v.doc = docstring_of(body).map(clean_docstring);
             }
             v
         }
         DeclOrigin::Protocol => {
             let mut v = Imported::new(DeclKind::Protocol, def);
             if let Stmt::ProtocolDef { body, .. } = st {
-                v.doc = docstring_of(body).map(str::to_string);
+                v.doc = docstring_of(body).map(clean_docstring);
             }
             v
         }

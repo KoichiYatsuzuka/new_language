@@ -160,7 +160,7 @@ impl Parser {
     #[allow(unused_variables)]
     pub(crate) fn note_doc(&mut self, handle: usize, doc: &str) {
         #[cfg(feature = "editor")]
-        self.editor.with_decl(handle, |d| d.doc = Some(doc.to_string()));
+        self.editor.with_decl(handle, |d| d.doc = Some(crate::parser::editor_index::clean_docstring(doc)));
     }
 
     /// アクセス制御（`public:` / `private:` / `protected:` セクション）を書き足す。

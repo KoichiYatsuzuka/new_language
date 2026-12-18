@@ -1,0 +1,20 @@
+trait Named:
+    fn name(self) -> str:
+        ...
+
+
+class Tag(Named):
+    let label: str
+    fn name(self) -> str:
+        ...
+    fn __init__(mut self, label: str) -> None:
+        ...
+
+
+enum Level:
+    Low
+    High = 5
+
+
+fn describe(t: Tag, n: int) -> str:
+    ...

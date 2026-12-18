@@ -1,0 +1,40 @@
+# type_docstring.ar — クラス・trait・protocol・enum の docstring
+#
+# 関数と同じく、本体の先頭に文字列リテラルだけの行を書くと docstring になる。
+# VS Code の拡張は、名前にマウスを重ねたときと補完の候補の説明にこの文字列を出す
+# （2 行目以降の共通の字下げは除いて見せる）。
+# 対になる誤りの例: type_docstring_error.ar
+
+trait Shape:
+    "A shape with an area."
+    fn area(self) -> float:
+        ...
+
+class Square(Shape):
+    """A square.
+
+    Only the side is stored; the area is computed."""
+    let side: float
+    fn area(self) -> float:
+        return self.side * self.side
+
+protocol HasArea:
+    "Anything with an area."
+    fn area(self) -> float:
+        ...
+
+enum Color:
+    "Primary colours."
+    Red
+    Green
+    Blue
+
+fn total(let shapes: list[Square]) -> float:
+    "Sum of the areas."
+    mut t = 0.0
+    for s in shapes:
+        t += s.area()
+    return t
+
+print(total([Square(1.0), Square(2.0)]))   # 5.0
+print(Color.Green.value)                   # 1

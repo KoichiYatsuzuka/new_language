@@ -980,8 +980,13 @@ fn prescan_runtime_names(ex: &mut Expander, stmts: &[Stmt]) {
 
 /// クラス・trait の本体を展開した後に残った呼び出しの文（配置メタ関数でない呼び出し・`print(1)` など）を誤りにする
 /// （open_bugs.md #29）。パーサはクラス本体の呼び出しの形を受けるだけで、メタ関数かはここで決まる。
+///
+/// ⚠ 先頭の文字列の文は docstring なので誤りにしない（パーサの `parse_type_docstring` が本体の先頭にだけ置く・open_bugs.md #87）。
 fn reject_leftover_body_calls(body: &[Stmt], type_name: &str) -> Result<(), String> {
-    for st in body {
+    for (i, st) in body.iter().enumerate() {
+        if i == 0 && matches!(st, Stmt::Expr(Expr::Str(..), ..)) {
+            continue;
+        }
         if let Stmt::Expr(e, ..) = st {
             let callee = match e {
                 Expr::Call { func, .. } => match func.as_ref() {

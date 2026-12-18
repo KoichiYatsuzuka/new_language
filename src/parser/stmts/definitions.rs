@@ -112,6 +112,11 @@ impl Parser {
         self.eat(&Token::Colon)?;
         self.eat(&Token::Newline)?;
         self.eat(&Token::Indent)?;
+        // 先頭の docstring（open_bugs.md #87）。列挙は本体の文の列を持たないので、エディタの索引にだけ書く。
+        // ⚠ そのため import 先の列挙の docstring は出ない（`editor_kinds` は AST から読む）。
+        if let Some(Stmt::Expr(crate::ast::Expr::Str(doc), ..)) = self.parse_type_docstring() {
+            self.note_doc(decl_h, &doc);
+        }
         let mut variants = Vec::new();
         loop {
             while matches!(self.current(), Token::Newline | Token::Semicolon) {

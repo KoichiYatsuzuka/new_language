@@ -1,0 +1,68 @@
+# type_docstring.ar — クラス・trait・protocol・enum の本体の先頭に docstring を書ける（open_bugs.md #87）
+#
+# 関数と同じく、本体の先頭の文字列リテラルだけの行が docstring。VS Code の拡張はホバー・補完の説明に出す。
+# 型の本体ではメンバーでない文として読み飛ばすので、フィールド・メソッド・自動の `__init__`・節（`private:`）・
+# テンプレート・継承の振る舞いは変わらない。コンパイル済みのモジュール（type_docstring_module.ar）からも読む。
+# 対になる誤りの例: type_docstring_error.ar（2 つ目の文字列の文は、これまでどおり本体の誤り）。
+# ⚠ 以前は `unexpected statement in class body`（enum は `expected identifier`）で止まっていた。
+from ...lib.check import check_eq
+import type_docstring_module as m
+
+trait Shape:
+    "A shape with an area."
+    fn area(self) -> float:
+        ...
+    fn twice(self) -> float:
+        return self.area() * 2.0
+
+class Square(Shape):
+    """A square.
+
+    Only the side is stored."""
+    let side: float
+    fn area(self) -> float:
+        return self.side * self.side
+
+class Counter:
+    'Counts up.'
+    private:
+    mut n: int
+    public:
+    fn __init__(mut self) -> None:
+        self.n = 0
+    fn bump(mut self) -> int:
+        self.n += 1
+        return self.n
+
+class Box[T]:
+    "A box holding one value."
+    let item: T
+    fn get(self) -> T:
+        return self.item
+
+protocol HasArea:
+    "Anything with an area."
+    fn area(self) -> float:
+        ...
+
+enum Color:
+    "Primary colours."
+    Red
+    Green = 10
+    Blue
+
+fn area_of(let s: HasArea) -> float:
+    return s.area()
+
+let sq = Square(3.0)
+check_eq(sq.area(), 9.0, "square area")
+check_eq(sq.twice(), 18.0, "trait default method")
+check_eq(area_of(sq), 9.0, "protocol argument")
+mut c = Counter()
+c.bump()
+check_eq(c.bump(), 2, "private field after docstring")
+check_eq(Box[int](7).get(), 7, "template class int")
+check_eq(Box[str]("a").get(), "a", "template class str")
+check_eq(Color.Blue.value, 11, "enum auto value")
+check_eq(m.describe(m.Tag("x"), 2), "tag:xtag:x", "compiled module class")
+check_eq(m.Level.High.value, 5, "compiled module enum")

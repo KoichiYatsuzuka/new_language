@@ -21,6 +21,27 @@ class Point:
 - `__eq__` を持たないクラスどうしの `==` は、フィールドの中身で比べます（下の「演算子メソッドの手順」）。
 - メソッドの本体は次の行から書きます（`fn f(self) -> int: return 1` のような 1 行の本体は `ParseError`）。
 
+### docstring
+
+関数と同じく、`class` / `trait` / `protocol` / `enum` の本体の**先頭**に文字列リテラルだけの行を書くと docstring になります。
+VS Code の拡張は、名前にマウスを重ねたときと補完の候補の説明にこの文字列を出します（2 行目以降に共通する字下げは除きます）。
+
+```ar
+class Square:
+    """A square.
+
+    Only the side is stored."""
+    let side: float
+
+enum Color:
+    "Primary colours."
+    Red
+    Blue
+```
+
+- 2 つ目以降の文字列の文は docstring ではなく、`ParseError`（`unexpected statement in class body`）です。
+- ⚠ 型の `__doc__` は読めません（`Square.__doc__` は実行時の `AttributeError`）。関数の `__doc__` は読めます（05_functions.md）。
+
 ---
 
 ## フィールド宣言

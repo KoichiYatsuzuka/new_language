@@ -602,12 +602,32 @@ impl Parser {
     ///
     /// # エラー
     /// `NEWLINE` / `INDENT` が欠如している場合、または `parse_class_stmt()` がエラーを返した場合
+    /// 型の宣言（`class` / `trait` / `protocol` / `enum`）の本体の**先頭**にある docstring（文字列リテラルだけの行）を読む
+    /// （open_bugs.md #87）。あれば `Stmt::Expr(Expr::Str(..))` を返す。関数の docstring と同じ形で本体の先頭に置くので、
+    /// エディタの索引（`docstring_of`）と import 先の宣言（`editor_kinds`）がそのまま読む。
+    ///
+    /// ⚠ 先頭だけ。2 つ目以降の文字列の文は、これまでどおり本体の誤り（`unexpected statement in class body`）にする
+    ///   （docstring でない式の文は型の本体に書けない）。f-string・bytes は docstring にならない（CPython と同じ）。
+    /// ⚠ 本体の後段（型検査・実行・コンパイル）は、メンバーでない文として読み飛ばす（`Stmt::Pass` と同じ）。
+    pub(crate) fn parse_type_docstring(&mut self) -> Option<Stmt> {
+        while matches!(self.current(), Token::Newline | Token::Semicolon) {
+            self.advance();
+        }
+        let Token::Str(s) = self.current().clone() else { return None };
+        if !matches!(self.peek1(), Token::Newline | Token::Semicolon | Token::Dedent | Token::Eof) {
+            return None;
+        }
+        let span = self.current_span();
+        self.advance();
+        Some(Stmt::Expr(crate::ast::Expr::Str(crate::shared_text::SharedText::from(s.as_str())), span))
+    }
+
     fn parse_class_body(&mut self, is_trait: bool) -> Result<Vec<Stmt>, String> {
         self.eat(&Token::Newline)?;
         self.eat(&Token::Indent)?;
         // クラス本体はスコープ境界。フィールドとメソッドはここに属する。
         let _editor_scope = self.open_editor_scope();
-        let mut stmts = Vec::new();
+        let mut stmts: Vec<Stmt> = self.parse_type_docstring().into_iter().collect();
         let mut current_access = Accessibility::Public;
         loop {
             while matches!(self.current(), Token::Newline | Token::Semicolon) {
@@ -927,7 +947,7 @@ impl Parser {
         // 抽象メソッドの仮引数が**次に開いたスコープ**（＝直後のクラス本体）へ流れ込む。
         // examples/classes/protocol.ar で実際に起きた。
         let _editor_scope = self.open_editor_scope();
-        let mut stmts = Vec::new();
+        let mut stmts: Vec<Stmt> = self.parse_type_docstring().into_iter().collect();
         loop {
             while matches!(self.current(), Token::Newline | Token::Semicolon) {
                 self.advance();

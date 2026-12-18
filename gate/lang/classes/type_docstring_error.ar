@@ -1,0 +1,9 @@
+# type_docstring_error.ar — 型の本体の docstring は先頭の 1 つだけ（open_bugs.md #87）
+#
+# 先頭の文字列リテラルだけの行は docstring（type_docstring.ar）。2 つ目からはメンバーでない式の文なので、これまでどおり
+# 本体の誤り。
+
+class Point:
+    "A point."
+    let x: int
+    "Not a docstring."   # expect: parse - "unexpected statement in class body"

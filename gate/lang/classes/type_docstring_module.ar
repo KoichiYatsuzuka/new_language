@@ -1,0 +1,34 @@
+# type_docstring_module.ar — 型の宣言の docstring を持つモジュール（コンパイル済みで読ませる・open_bugs.md #87）
+#
+# type_docstring.ar が import する。gate/arc_modules.txt で native として .arc にするので、docstring を持つクラス・trait・
+# protocol・enum のメソッドが生成コードを通る。
+#
+# Compile with:
+#   cargo run --release -- --compile gate/lang/classes/type_docstring_module.ar
+
+trait Named:
+    "Something with a name."
+    fn name(self) -> str:
+        ...
+
+class Tag(Named):
+    """A tag with a label.
+
+    The label is kept as given."""
+    let label: str
+    fn name(self) -> str:
+        return "tag:" + self.label
+
+enum Level:
+    "How loud a tag is."
+    Low
+    High = 5
+
+fn describe(let t: Tag, let n: int) -> str:
+    "Describe a tag n times."
+    mut out = ""
+    mut i = 0
+    while i < n:
+        out += t.name()
+        i += 1
+    return out

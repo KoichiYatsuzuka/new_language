@@ -1,0 +1,9 @@
+# type_docstring_error.ar — 型の本体の docstring は先頭の 1 つだけ
+#
+# 先頭の文字列リテラルだけの行は docstring（type_docstring.ar）。2 つ目からはメンバーでない式の文なので、
+# ParseError: unexpected statement in class body になる。
+
+class Point:
+    "A point."
+    let x: int
+    "Not a docstring."

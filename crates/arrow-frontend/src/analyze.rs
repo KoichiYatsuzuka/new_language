@@ -929,10 +929,10 @@ fn bound_types(
     (out, record_decls)
 }
 
-/// docstring 取得のための薄いラッパ（`Expr::Str` 判定は 1 箇所に置く）。
-pub(crate) fn docstring(body: &[Stmt]) -> Option<&str> {
+/// docstring 取得のための薄いラッパ（`Expr::Str` 判定は 1 箇所に置く）。表示の形に整えて返す（`clean_docstring`・open_bugs.md #88）。
+pub(crate) fn docstring(body: &[Stmt]) -> Option<String> {
     match body.first() {
-        Some(Stmt::Expr(Expr::Str(s), ..)) => Some(s),
+        Some(Stmt::Expr(Expr::Str(s), ..)) => Some(crate::parser::editor_index::clean_docstring(s)),
         _ => None,
     }
 }
