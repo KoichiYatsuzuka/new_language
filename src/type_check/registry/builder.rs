@@ -503,7 +503,7 @@ impl TypeRegistryBuilder {
                         }
                     }
                 }
-                Stmt::EnumDef { src: _, name, variants } => {
+                Stmt::EnumDef { src: _, name, variants, .. } => {
                     self.shadow_builtin_protocol(name);
                     self.reg.known_class_names.insert(name.clone());
                     // ⚠⚠ **メンバーと `.value` の型を登録する**（タスク 2.3）。

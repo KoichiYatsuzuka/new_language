@@ -122,7 +122,7 @@ fn top_level_stub(stmt: &Stmt) -> Option<String> {
 
         Stmt::NewTypeDef { name, original } => Some(format!("new_type {name}: {original}\n")),
 
-        Stmt::EnumDef { src: _, name, variants } => Some(enum_stub(name, variants)),
+        Stmt::EnumDef { src: _, name, variants, .. } => Some(enum_stub(name, variants)),
 
         _ => None,
     }

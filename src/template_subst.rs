@@ -675,7 +675,7 @@ pub(crate) fn subst_stmt(stmt: &Stmt, type_map: &HashMap<String, String>) -> Stm
             name: name.clone(),
             original: subst_type(original, type_map),
         },
-        Stmt::EnumDef { src, name, variants } => Stmt::EnumDef { src: src.clone(),
+        Stmt::EnumDef { src, name, variants, doc } => Stmt::EnumDef { src: src.clone(), doc: doc.clone(),
             name: name.clone(),
             variants: variants
                 .iter()

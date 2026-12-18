@@ -308,7 +308,7 @@ fn collect_members(stmts: &[Stmt], out: &mut Map<String, Value>) {
             Stmt::ProtocolDef { name, body, .. } => {
                 out.insert(name.clone(), members_of_body(body, &[]));
             }
-            Stmt::EnumDef { name, variants, src: _ } => {
+            Stmt::EnumDef { name, variants, .. } => {
                 let items: Vec<Value> = variants
                     .iter()
                     .map(|(v, _)| {
@@ -451,6 +451,33 @@ mod keyword_class_tests {
             for w in table {
                 assert!(crate::lexer::KEYWORDS.contains(w), "`{w}` is not a lexer keyword");
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod imported_docstring_tests {
+    /// import 先の型の宣言の docstring が、宣言表（`from .. import`）と名前空間のメンバー表（`import .. as tm`）に、字下げを
+    /// 除いて入る（open_bugs.md #87 / #88 / #89）。enum は本体の文を持たないので `Stmt::EnumDef` の `doc` から読む。
+    #[test]
+    fn imported_type_docstrings_reach_symbols_and_members() {
+        let dir = std::env::temp_dir().join(format!("arrow_imported_doc_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let module = "trait Named:\n    \"Named doc.\"\n    fn name(self) -> str:\n        ...\n\n\
+                      enum Level:\n    \"\"\"Level doc.\n\n    Second.\"\"\"\n    Low\n\n\
+                      protocol Sized2:\n    \"Sized doc.\"\n    fn size(self) -> int:\n        ...\n\n\
+                      class Tag:\n    \"Tag doc.\"\n    let label: str\n";
+        std::fs::write(dir.join("tdm.ar"), module).unwrap();
+        let main = dir.join("main.ar");
+        let text = super::analyze_file_json("from tdm import Level, Named\nimport tdm as tm\n", main.to_str().unwrap());
+        std::fs::remove_dir_all(&dir).ok();
+        let out: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let sym = |n: &str| out["symbols"].as_array().unwrap().iter().find(|s| s["name"] == n).cloned();
+        assert_eq!(sym("Level").map(|s| s["doc"].clone()), Some("Level doc.\n\nSecond.".into()), "{text}");
+        assert_eq!(sym("Named").map(|s| s["doc"].clone()), Some("Named doc.".into()), "{text}");
+        let mem = |n: &str| out["members"]["tm"]["members"].as_array().unwrap().iter().find(|m| m["name"] == n).cloned();
+        for (name, doc) in [("Level", "Level doc.\n\nSecond."), ("Named", "Named doc."), ("Sized2", "Sized doc."), ("Tag", "Tag doc.")] {
+            assert_eq!(mem(name).map(|m| m["doc"].clone()), Some(doc.into()), "tm.{name}: {text}");
         }
     }
 }
@@ -1047,14 +1074,16 @@ fn namespace_members(body: &[Stmt]) -> Vec<Value> {
                 "name": name, "kind": "class", "type": name,
                 "access": "public", "doc": docstring(body),
             }),
-            Stmt::TraitDef { name, .. } => json!({
-                "name": name, "kind": "trait", "type": name, "access": "public",
+            // ⚠ trait・protocol・enum も docstring を持つ（open_bugs.md #87 / #89）。enum は本体の文を持たないので `doc` の欄から
+            Stmt::TraitDef { name, body, .. } => json!({
+                "name": name, "kind": "trait", "type": name, "access": "public", "doc": docstring(body),
             }),
-            Stmt::ProtocolDef { name, .. } => json!({
-                "name": name, "kind": "protocol", "type": name, "access": "public",
+            Stmt::ProtocolDef { name, body, .. } => json!({
+                "name": name, "kind": "protocol", "type": name, "access": "public", "doc": docstring(body),
             }),
-            Stmt::EnumDef { name, .. } => json!({
+            Stmt::EnumDef { name, doc, .. } => json!({
                 "name": name, "kind": "enum", "type": name, "access": "public",
+                "doc": doc.as_deref().map(crate::parser::editor_index::clean_docstring),
             }),
             Stmt::NewTypeDef { name, original } => json!({
                 "name": name, "kind": "new_type", "type": original, "access": "public",

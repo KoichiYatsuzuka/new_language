@@ -155,7 +155,13 @@ fn describe(st: &Stmt, origin: DeclOrigin, name: &str, depth: usize) -> Option<I
             }
             v
         }
-        DeclOrigin::Enum => Imported::new(DeclKind::Enum, def),
+        DeclOrigin::Enum => {
+            let mut v = Imported::new(DeclKind::Enum, def);
+            if let Stmt::EnumDef { doc, .. } = st {
+                v.doc = doc.as_deref().map(clean_docstring);
+            }
+            v
+        }
         DeclOrigin::NewType => {
             let mut v = Imported::new(DeclKind::NewType, def);
             if let Stmt::NewTypeDef { original, .. } = st {

@@ -719,7 +719,7 @@ impl TypeChecker {
             }
 
             // --- enum 定義 ---
-            Stmt::EnumDef { src: _, name, variants } => {
+            Stmt::EnumDef { src: _, name, variants, .. } => {
                 self.declare(
                     name.clone(),
                     InferredType::TypeValOf(Box::new(InferredType::NamedInstance(name.clone()))),

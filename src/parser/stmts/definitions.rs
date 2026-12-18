@@ -112,10 +112,14 @@ impl Parser {
         self.eat(&Token::Colon)?;
         self.eat(&Token::Newline)?;
         self.eat(&Token::Indent)?;
-        // 先頭の docstring（open_bugs.md #87）。列挙は本体の文の列を持たないので、エディタの索引にだけ書く。
-        // ⚠ そのため import 先の列挙の docstring は出ない（`editor_kinds` は AST から読む）。
-        if let Some(Stmt::Expr(crate::ast::Expr::Str(doc), ..)) = self.parse_type_docstring() {
-            self.note_doc(decl_h, &doc);
+        // 先頭の docstring（open_bugs.md #87）。列挙は本体の文の列を持たないので、`Stmt::EnumDef` の `doc` に持つ
+        // （import 先の列挙のホバーは `editor_kinds` がそこから読む・#89）。
+        let doc = match self.parse_type_docstring() {
+            Some(Stmt::Expr(crate::ast::Expr::Str(doc), ..)) => Some(doc.to_string()),
+            _ => None,
+        };
+        if let Some(doc) = &doc {
+            self.note_doc(decl_h, doc);
         }
         let mut variants = Vec::new();
         loop {
@@ -141,7 +145,7 @@ impl Parser {
         if *self.current() == Token::Dedent {
             self.advance();
         }
-        Ok(Stmt::EnumDef { src: None, name, variants })
+        Ok(Stmt::EnumDef { src: None, name, variants, doc })
     }
 
     /// `alias 名前: 右辺` 定義をパースする。右辺は任意の式・型・テンプレート適用・

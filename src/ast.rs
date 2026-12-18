@@ -1498,6 +1498,9 @@ pub enum Stmt {
         name: String,
         /// バリアントのリスト（名前と省略可能な値式のペア）。
         variants: Vec<(String, Option<Expr>)>,
+        /// 本体の先頭の docstring（open_bugs.md #87 / #89）。エディタだけが読む（import 先の enum のホバー・`editor_kinds`）。
+        /// ⚠ クラス・trait・protocol は本体の先頭の文として持つが、enum は本体の文の列を持たないのでここに置く。
+        doc: Option<String>,
         /// 元のソースの範囲（タスク 4-7）。合成された宣言は `None`。
         src: Option<SrcRange>,
     },

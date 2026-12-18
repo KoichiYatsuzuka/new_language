@@ -504,7 +504,7 @@ pub(crate) fn stmt_to_value(stmt: &Stmt) -> Value {
                 ("original", Value::str(original.as_str())),
             ],
         ),
-        Stmt::EnumDef { src: _, name, variants } => {
+        Stmt::EnumDef { src: _, name, variants, .. } => {
             let variants_val = Value::List(crate::interpreter::ListRef::new(
                 variants
                     .iter()
