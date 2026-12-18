@@ -48,6 +48,8 @@ $whitelist = @(
     # Rust 標準の内部関数名（`Rc` の解放・`RefCell` の借用の失敗）。インスタンスの参照の数と借用を同じ形（呼ぶ所に展開しない）で
     # 書いた理由を説明するために言及する（object_memory_plan.md 2-2）。
     'drop_slow','panic_already_borrowed',
+    # MSVC の実行時の関数（4 KB を超えるスタックの枠を確かめる）。振り分けのループの枠を 4 KB 未満にした理由（layout_plan.md 2-1）。
+    '__chkstk',
     # CPython の内部関数名（`str.split` / `str.rsplit` の空白で切る手順）。`ops/text.rs` が同じ手順だと書くために言及する。
     'rsplit_whitespace',
     # Rust 標準の整数のメソッド名。`ops::py_floor_div` / `ops::py_mod` の doc が「これを使ってはいけない

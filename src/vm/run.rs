@@ -23,10 +23,12 @@ mod exec_op;
 mod hot;
 mod scalar_ops;
 mod op_helpers;
+mod rare_ops;
 
 use self::exec_op::*;
 use self::scalar_ops::*;
 use self::op_helpers::*;
+use self::rare_ops::*;
 
 /// 1 命令実行後の制御フロー。
 enum Flow {

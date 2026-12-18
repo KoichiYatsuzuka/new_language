@@ -175,6 +175,11 @@ Phase R（AST 解決層）・Phase V（バイトコード VM）の実装で**実
   これも悪化した（何もしないループ 0.88x）。この巨大な関数（`exec_op` を全部展開・枠 3944 バイト）は、どこを変えても
   レジスタの割り当てと配置が変わる。⇒ ループの形をいじって取り戻そうとしない（さいころを振るだけ）。重い腕を外へ出して関数を
   小さくする（3-8）など、割り当てが安定する方向で扱う。
+  ⚠ 枠が 4 KB を超えると、Windows では入口ごとに `__chkstk`（スタックのページを確かめる呼び出し）が入る。2026-12 には 4,912
+  バイトまで育っていた。まれな命令を `rare_ops.rs` の `#[cold]` の関数へ出して 3,600 バイトにした（layout_plan.md 2-1）。
+  ⇒ **どの腕が大きいかは推測せず測る**: 行の表つきの exe（`CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`）の PDB から
+  `llvm-pdbutil dump --symbols` で関数の大きさと枠（`S_FRAMEPROC`）を読み、`run_normal` の命令を `llvm-symbolizer --inlines`
+  にかけて `exec_op` の行（＝腕）ごとに数える。
 - **⚠⚠ `exec_op` の腕から、外の関数の `Result<Flow, String>` をそのまま返さない**（call_speed_plan.md 3-1）。`CallLocal` の腕を
   `return call_local_op(..)`（`#[inline(never)]`・`Result<Flow, String>` を返す）にしただけで、何もしないループが 23.4 → 34.4 ns に
   なった（ループの状態の命令の位置が `r13` から枠へ追い出され、振り分けのたびに読み直す）。腕の中身を大きくしても、`enum Op` の末尾に
