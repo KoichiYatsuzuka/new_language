@@ -55,3 +55,5 @@ examples/interop/cs_interop_test/obj/**/PublishOutputs.*.txt
 !examples/interop/older_arc/older.arc
 !examples/archived/*.arc
 docs/.obsidian
+gate/ffi/cs_probe/obj/Debug
+scripts/stack_prof/sampler/obj/Debug/net8.0
