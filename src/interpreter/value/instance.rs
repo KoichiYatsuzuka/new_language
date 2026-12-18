@@ -1446,6 +1446,25 @@ impl InstanceData {
         true
     }
 
+    /// raw レイアウトのクラスの、初期化済みで書き換えてよいフィールド `idx`（[`Self::field_mutable`] が真）が 64 ビットの数で、`src` が
+    /// 同じ種類の数（`f64` の欄に `Float`・`i64` / `u64` の欄に `Int`）なら書いて真（VM の `local.a.b = v` の速い道・layout_plan.md
+    /// 2-4）。ほかは何もせず偽（呼ぶ側は `store_field_checked` の道へ）。書く中身は [`Self::store_field`] の raw の腕と同じ。
+    #[inline(always)]
+    pub(crate) fn write_plain_raw_field(&mut self, idx: usize, src: &Value) -> bool {
+        if self.field_mutable(idx) != Some(true) {
+            return false;
+        }
+        let Some(desc) = self.shape().raw_layout.as_ref().and_then(|l| l.fields.get(idx).copied()) else { return false };
+        let o = desc.byte_offset;
+        let bytes = match (desc.width, src) {
+            (RawWidth::F64, Value::Float(f)) => f.to_le_bytes(),
+            (RawWidth::I64 | RawWidth::U64, Value::Int(n)) => n.to_le_bytes(),
+            _ => return false,
+        };
+        self.raw_bytes_mut()[o..o + 8].copy_from_slice(&bytes);
+        true
+    }
+
     /// raw レイアウトでないクラスの、まだ空のフィールド `idx` に `val` を入れる（確かめなし・自動の `__init__` が、型の確かめを
     /// 通った値だけを渡す）。空でない・raw レイアウトのクラスなら入れずに `val` を返す。
     pub(crate) fn fill_empty_field(&mut self, idx: usize, val: Value, mutable: bool) -> Result<(), Value> {

@@ -186,6 +186,10 @@ Phase R（AST 解決層）・Phase V（バイトコード VM）の実装で**実
   移しても、命令への参照 1 つだけを渡しても同じで、腕を `unreachable!()` にすると戻った。外の関数が `Result<bool, String>` を返し、
   `Flow` を腕の中で作る形（`call_method_op` と同じ）にすると戻った。⇒ 呼び出しの腕の外れの道は `bool` を返す関数に出す。腕で
   直接呼ぶ `vm_enter_fn` などの `EnterCall` を返す形は問題なかった。
+- **⚠⚠ 命令を足すときは、`exec_op` の腕を増やさない形も測る**（layout_plan.md 2-4）。`SubscriptLocalConst` の腕（外の関数を呼んで
+  `?` で返すだけ）を 1 つ足しただけで、VM の空のループが 19 → 28 ns・`-Ops` が 1.16〜1.18 倍になった（`run_normal` の割り当て）。
+  新しい命令どうしを `op @ (Op::A(..) | Op::B(..)) => f(.., op)?` の 1 つの腕にまとめ、`&Op` を受けた外の関数で振り分けると戻った
+  （`StrAppendLocal` / `StrAppendGlobal`・2-1 の `exec_rare` と同じ形）。
 - **⚠ 軽い命令の内側のループ（`vm/run/hot.rs` の `run_hot`）へは、扱う命令のときだけ入る**（call_speed_plan.md 4-3）。命令のたびに
   入る試作は、入ってすぐ抜ける出入り（ポインタの作り直しと長さの書き戻し）が重い命令の前後に足され、別の関数にした版では
   区間 k1〜k6 が 0.93〜0.99x に遅くなった（`starts_hot` で入るかを決めると 1.01〜1.08x）。⚠ 別の関数（`#[inline(never)]`）にすると
@@ -214,6 +218,8 @@ Phase R（AST 解決層）・Phase V（バイトコード VM）の実装で**実
   ⚠ `Some(v)` から `v` を取り出して `copy_nonoverlapping` で写しても、LLVM は種類の 1 バイト＋31 バイトの写しに組み直す
   （`Option` の番地から `_mm_loadu_si128` 2 つで読むと揃う）。⚠ `vm_frame_return` の `buf.truncate` を `truncate_values`（ループ）に
   すると、`run_normal` に展開されて `-Ops` が 1.15〜1.20 倍・空のループ 15 → 20〜28 ns に遅くなった（入れ子のループの注意と同じ）。
+  ⚠ 2-4 でも同じ: `b.pos.x = v` の命令で、途中の受け手を `field_value` に返させる所（解釈スレッドの 13%）と `store_field_checked` の
+  `Result` の読み直し（7%）を消しても 37 ns のままで、`store_field_checked` を通らない近道（raw レイアウトの数の欄）で 26 ns になった。
 - **⚠⚠ 静的な型を根拠に実行時の検査を省くときは、型と違う値が届く入り口を先に探す**（speed_plan.md 3-3・open_bugs.md の #21）。型が `int`
   でも CPython の物が届く入り口が 5 種類あった（Python の変数・属性・property・コールバックの引数・ジェネレータの要素）。
 - **⚠ 一時の欄から写して読むと、欄が参照を持ち続ける**（speed_plan.md 3-3）。「共有していなければ写さない」判定が外れ、結果を丸ごと写す

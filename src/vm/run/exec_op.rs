@@ -352,6 +352,72 @@ fn set_attr_local_op(
     interp.attr_assign_ic(obj, name, value, Some(cache))
 }
 
+/// `Op::SetAttrLocal2` の本体（layout_plan.md 2-4）: `local[slot].a.b = 頂上`。`GetAttrLocal(slot, a, a); Swap; SetAttr(b, b)` と同じ
+/// 手順で、途中の受け手を積まない（途中の読みは [`get_attr_local_value`]、書きは `set_attr_op` と同じ道）。何も持たない値を同じ種類の
+/// 値へ書き換えるだけなら、`run_hot` の `SET_ATTR_L` と同じ近道（`write_plain_field`）。
+#[inline(always)]
+fn set_attr_local2_op(
+    interp: &mut Interpreter,
+    chunk: &Chunk,
+    buf: &mut Vec<Value>,
+    base: usize,
+    slot: u16,
+    a_idx: u32,
+    b_idx: u32,
+) -> Result<(), String> {
+    // 途中の受け手: 値の箱のクラスの欄にあるインスタンスなら、欄を借りて参照だけを複製する（`get_attr_local_value` の IC の当たりの
+    //   道と同じ値。`field_value` に値を返させると、書いたばかりの値を 16 バイトで読み直して止まる・解釈スレッドの 13%）
+    let inner = match &buf[base + slot as usize] {
+        Value::Instance(outer_rc) => outer_rc.try_borrow().ok().and_then(|outer| {
+            let ca = &chunk.attr_caches[a_idx as usize];
+            let (ia, _) = outer.ic_slot(ca.0.get(), || &chunk.names[a_idx as usize])?;
+            if outer.has_raw_layout() {
+                return None;
+            }
+            match outer.field_ref(ia).as_deref() {
+                Some(Value::Instance(r)) => Some(r.clone()),
+                _ => None,
+            }
+        }),
+        _ => None,
+    };
+    let obj = match inner {
+        Some(r) => Value::Instance(r),
+        None => get_attr_local_value(interp, chunk, buf, base, slot, a_idx)?,
+    };
+    let cache = &chunk.attr_caches[b_idx as usize];
+    let name = &chunk.names[b_idx as usize];
+    // ⚠ `copy_stats` の計測では近道を通らない（格納の入口を今までどおり数える・`run_hot` の `SET_ATTR_L` と同じ）
+    if !cfg!(feature = "copy_stats") && plain_field_write(&obj, buf.last().expect("SetAttrLocal2: 値がスタックに無い"), cache, name) {
+        pop_drop(buf);
+        return Ok(());
+    }
+    let value = buf.pop().unwrap();
+    let value = match set_attr_fast(&obj, name, cache, value) {
+        Ok(r) => return r,
+        Err(value) => value,
+    };
+    interp.attr_assign_ic(obj, name, value, Some(cache))
+}
+
+/// `obj.name = *v` を、何も持たない値（[`is_plain`]）を同じ種類の値へ書き換えるだけで済ませられれば書いて真（IC が当たり、可変の
+/// フィールド。raw レイアウトでなければ `run_hot` の `SET_ATTR_L` と同じ条件、raw レイアウトは 64 ビットの数の欄に同じ種類の数）。
+/// ほかは何もせず偽。
+#[inline(always)]
+fn plain_field_write(obj: &Value, v: &Value, cache: &crate::ast::AttrCache, name: &str) -> bool {
+    let (Value::Instance(inst_rc), true) = (obj, is_plain(v)) else { return false };
+    let Ok(mut inst) = inst_rc.try_borrow_mut() else { return false };
+    let Some((idx, _)) = inst.ic_slot(cache.0.get(), || name) else { return false };
+    if !inst.class().field_mutability_vec.get(idx).copied().unwrap_or(true) {
+        return false;
+    }
+    if inst.has_raw_layout() {
+        return inst.write_plain_raw_field(idx, v);
+    }
+    // SAFETY: `v` は何も持たない値の欄（上で確かめた）
+    unsafe { inst.write_plain_field(idx, v) }
+}
+
 /// `Op::ForIter` の 1 歩（`ForRange` の、数でない欄の道も同じ・speed_plan.md 3-8）: `buf[iter_idx]` の反復子を進め、要素を
 /// `buf[target_idx]` へ束縛して真、尽きたら偽。`ip` は `for` の命令の位置（暗黙の束縛の検査が引く）。
 #[inline(always)]
@@ -628,7 +694,12 @@ fn set_attr_fast(obj: &Value, name: &str, cache: &crate::ast::AttrCache, value: 
         if let Some((idx, _)) = inst.ic_slot(cache.0.get(), || name) {
             crate::interpreter::copy_stats::record(crate::interpreter::copy_stats::CopyKind::Store, &value, true);
             let is_mutable = inst.class().field_mutability_vec.get(idx).copied().unwrap_or(true);
-            return Ok(Interpreter::store_field_checked(&mut inst, idx, name, value, is_mutable));
+            // ⚠ 結果をそのまま返さない（layout_plan.md 2-4）: `Ok(())` は判別の 8 バイトだけが書かれ、返した結果を呼ぶ側へ写すときに
+            //   16 バイトで読み直して止まる（`SetAttrLocal2` の解釈スレッドの 7%）。判別だけを読んで `Ok(())` を書き直す
+            return match Interpreter::store_field_checked(&mut inst, idx, name, value, is_mutable) {
+                Ok(()) => Ok(Ok(())),
+                Err(e) => Ok(Err(e)),
+            };
         }
     }
     Err(value)
@@ -675,6 +746,29 @@ fn subscript_local_op(interp: &mut Interpreter, buf: &mut Vec<Value>, at: usize)
     let v = interp.eval_subscript(obj, key)?;
     buf.push(v);
     Ok(())
+}
+
+/// layout_plan.md 2-4 の超命令（`SubscriptLocalConst` / `SetAttrLocal2`）の振り分け。
+#[inline(never)]
+fn fused_local_op(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, base: usize, op: &Op) -> Result<(), String> {
+    match *op {
+        Op::SubscriptLocalConst(slot, k) => subscript_local_const_op(interp, chunk, buf, base + slot as usize, k),
+        Op::SetAttrLocal2(slot, a_idx, b_idx) => set_attr_local2_op(interp, chunk, buf, base, slot, a_idx, b_idx),
+        _ => unreachable!("fused_local_op: {op:?}"),
+    }
+}
+
+/// `Op::SubscriptLocalConst` の本体（layout_plan.md 2-4）: 鍵を定数から借りて速い道で引き、決まらなければ鍵を積んで
+/// `subscript_local_op` と同じ道（誤りの文言も同じ）。
+#[inline(always)]
+fn subscript_local_const_op(interp: &mut Interpreter, chunk: &Chunk, buf: &mut Vec<Value>, at: usize, k: u32) -> Result<(), String> {
+    let key = &chunk.consts[k as usize];
+    if let Some(v) = subscript_fast(&buf[at], key) {
+        buf.push(v);
+        return Ok(());
+    }
+    buf.push(key.clone());
+    subscript_local_op(interp, buf, at)
 }
 
 /// 文字列の 1 文字の添字（`Subscript` / `SubscriptLocal` の最初の道）。鍵は整数。決まらなければ `None`。
@@ -1958,6 +2052,9 @@ pub(super) fn exec_op<const FRAMES: bool>(
         Op::NewTypeValue(steps) => new_type_value_top(interp, buf, *steps)?,
         Op::ResultInner(ok) => result_inner_top(interp, buf, *ok)?,
         Op::UIntToInt => uint_to_int_top(interp, buf)?,
+        // 2-4 の超命令は 1 つの腕にまとめ、`&Op` を外の関数に渡す（`SubscriptLocalConst` の腕を足した版は、`run_normal` の割り当てが
+        //   動いて VM の空のループが 19 → 28 ns に遅くなった・layout_plan.md 2-4）
+        op @ (Op::SubscriptLocalConst(..) | Op::SetAttrLocal2(..)) => fused_local_op(interp, chunk, buf, base, op)?,
         Op::BuildEmptyListOf(kind) => buf.push(Value::List(crate::interpreter::ListRef::from_data(
             crate::interpreter::ListData::with_kind(crate::ast::ListElemKind::from_u8(*kind), 0),
         ))),

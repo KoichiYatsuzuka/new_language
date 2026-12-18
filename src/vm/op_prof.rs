@@ -12,7 +12,7 @@
 use super::op::Op;
 
 /// 宣言順の op 名（`op_index` の戻り値でそのまま索引できる）。
-pub const OP_NAMES: [&str; 122] = [
+pub const OP_NAMES: [&str; 125] = [
     "Const",
     "Nil",
     "LoadLocal",
@@ -136,6 +136,8 @@ pub const OP_NAMES: [&str; 122] = [
     "StrAppendGlobal",
     "ResultInner",
     "UIntToInt",
+    "SubscriptLocalConst",
+    "SetAttrLocal2",
 ];
 
 /// `Op` を宣言順のインデックスへ落とす。
@@ -270,5 +272,7 @@ pub fn op_index(op: &Op) -> u8 {
         Op::StrAppendGlobal { .. } => 120,
         Op::ResultInner(_) => 121,
         Op::UIntToInt => 122,
+        Op::SubscriptLocalConst { .. } => 123,
+        Op::SetAttrLocal2 { .. } => 124,
     }
 }

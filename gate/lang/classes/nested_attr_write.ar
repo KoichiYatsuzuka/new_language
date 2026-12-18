@@ -1,0 +1,91 @@
+# nested_attr_write.ar — 局所変数の属性の先の属性への書き `b.pos.x = v`（layout_plan.md 2-4 の `SetAttrLocal2`）が、途中の受け手を
+# 積む形と同じ結果になること: 数だけのクラス（raw レイアウト）の 64 ビットの数の欄・ほかの幅（`float32` / `int32`）・値の箱の
+# クラスの数・種類の入れ替わる `Any` の欄・文字列・`self.a.b`・未初期化の途中の欄の誤り・何度も書く。
+# 書いた値は元のインスタンスに見える（途中の受け手は写しではない）。比べる相手は、途中の受け手を一度呼び出しから受け取る形。
+from ...lib.check import check_eq
+
+class Vec2:
+    mut x: float
+    mut y: float
+
+class Cell:
+    mut n: int
+    mut f: float32
+    mut w: int32
+
+class Box:
+    mut v: Any
+    mut name: str
+    mut count: int
+
+class Body:
+    mut pos: Vec2
+    mut cell: Cell
+    mut box: Box
+
+    fn shift(mut self, let dx: float) -> None:
+        self.pos.x = self.pos.x + dx
+        self.box.count = self.box.count + 1
+
+class Partial:
+    mut pos: Vec2
+    mut m: float
+
+    fn __init__(mut self, let m: float) -> None:
+        self.m = m
+
+fn make() -> Body:
+    return Body(Vec2(0.0, 0.0), Cell(1, 1.5, 2), Box(0, "a", 0))
+
+fn the_pos(mut b: Body) -> Vec2:
+    return b.pos
+
+fn raw_writes(mut b: Body) -> str:
+    b.pos.x = 2.5
+    b.pos.y = 7.0
+    b.cell.n = -9000000000
+    b.cell.f = 0.25
+    b.cell.w = -70000
+    return str(b.pos.x) + "," + str(b.pos.y) + "," + str(b.cell.n) + "," + str(b.cell.f) + "," + str(b.cell.w)
+
+fn boxed_writes(mut b: Body) -> str:
+    b.box.count = 5
+    b.box.v = 1
+    b.box.v = 2.5
+    b.box.v = "s"
+    b.box.v = None
+    b.box.v = True
+    b.box.name = "z"
+    return str(b.box.count) + "," + str(b.box.v) + "," + b.box.name
+
+fn many(mut b: Body, let n: int) -> float:
+    for i in range(n):
+        b.pos.x = float(i)
+        b.pos.y = b.pos.y + 1.0
+    return b.pos.x + b.pos.y
+
+fn missing(mut p: Partial) -> str:
+    try:
+        p.pos.x = 1.0
+        return "written"
+    except Exception as e:
+        return "error"
+
+mut k = 0
+while k < 2:
+    mut b = make()
+    check_eq(raw_writes(b), "2.5,7.0,-9000000000,0.25,-70000", "raw layout fields")
+    check_eq(b.pos.x, 2.5, "the write is seen through the owner")
+    mut c = make()
+    mut p = the_pos(c)
+    p.x = 2.5
+    p.y = 7.0
+    check_eq(c.pos.x, 0.0, "a value read out is a copy")
+    check_eq(boxed_writes(b), "5,True,z", "boxed fields")
+    b.shift(1.5)
+    b.shift(1.5)
+    check_eq(b.pos.x, 5.5, "self.a.b")
+    check_eq(b.box.count, 7, "self.a.b (boxed)")
+    check_eq(many(b, 1000), 999.0 + 1007.0, "repeated writes")
+    check_eq(missing(Partial(1.0)), "error", "uninitialized middle field")
+    k += 1

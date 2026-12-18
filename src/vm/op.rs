@@ -420,6 +420,14 @@ pub enum Op {
     /// SetIndex` と同じ書き込みで、容器を写さずに frame から借りて書く。⚠ 容器は鍵の**後に**読むので、コンパイラは鍵の評価が
     /// 局所変数を束縛し直せない形（`Compiler::may_rebind_locals`）でだけ出す（値は今までどおり先に評価する）。
     SetIndexLocal(u16),
+    /// 超命令（layout_plan.md 2-4）: `locals[slot][consts[k]]`（鍵が文字列の定数）。スタックは `[]`（→ `[value]`）。
+    /// `Const(k); SubscriptLocal(slot)` と同じ結果で、鍵を積まずに定数から借りて引く（`d["k"]` の鍵の複製・積む・捨てるを省く）。
+    /// 鍵が定数なので、容器を読む順の条件（`SubscriptLocal`）は要らない。フィールドは (slot, 定数の番号)。
+    SubscriptLocalConst(u16, u32),
+    /// 超命令（layout_plan.md 2-4）: `locals[slot].a.b = value`。スタックは `[value]`（→ `[]`）。`GetAttrLocal(slot, a, a); Swap;
+    /// SetAttr(b, b)` と同じ手順（値 → 途中の受け手 → 書き）で、途中の受け手を積まない。フィールドは (slot, a の名前, b の名前)
+    /// （名前の番号は IC の番号を兼ねる）。⚠ 途中の読みが CPython の物の照合（`CheckPyRead`）を要るなら出さない。
+    SetAttrLocal2(u16, u32, u32),
     /// 無条件ジャンプ（絶対 index）。
     Jump(u32),
     /// pop した値が偽ならジャンプ（if/while の条件分岐）。
