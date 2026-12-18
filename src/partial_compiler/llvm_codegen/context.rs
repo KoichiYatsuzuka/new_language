@@ -1712,18 +1712,7 @@ impl<'a> GenCtx<'a> {
             return None; // `let` のフィールド・表を持たないクラスなど
         }
         if self.is_slot_class(class) {
-            // 欄は宣言の型の幅（`f64` / `i64`）。`int` は `float` の欄へ昇格する（`write_slot` と同じ）
-            let (idx, desc, _) = match vt {
-                Ty::Int => self
-                    .slot_num_field(class, attr, Ty::Int)
-                    .or_else(|| self.slot_num_field(class, attr, Ty::Float))?,
-                _ => self.slot_num_field(class, attr, vt)?,
-            };
-            let conv = match (desc.width, vt) {
-                (crate::interpreter::value::RawWidth::F64, Ty::Int) => ("double", Some("sitofp i64")),
-                _ => raw_store_conv(desc.width, vt)?,
-            };
-            return Some((idx, desc, conv));
+            return self.slot_write_plan(class, attr, vt);
         }
         let rc = self.raw_classes.get(class)?;
         let idx = rc.fields.iter().position(|(n, _)| n == attr)?;
@@ -1735,6 +1724,44 @@ impl<'a> GenCtx<'a> {
             _ => raw_store_conv(desc.width, vt)?,
         };
         Some((idx, desc, conv))
+    }
+
+    /// 欄を持つクラス `class` の数の欄 `attr` へ型 `vt` の値を書く (slot, 位置と幅, 格納する型と値の変換)。フィールドが `mut` かは見ない
+    /// （[`Self::direct_write_plan`] と、`let` の欄への最初の書き込み〔[`Self::let_slot_first_write`]〕が使う）。
+    #[allow(clippy::type_complexity)]
+    fn slot_write_plan(
+        &self,
+        class: &str,
+        attr: &str,
+        vt: Ty,
+    ) -> Option<(usize, crate::interpreter::value::RawFieldDesc, (&'static str, Option<&'static str>))> {
+        // 欄は宣言の型の幅（`f64` / `i64`）。`int` は `float` の欄へ昇格する（`write_slot` と同じ）
+        let (idx, desc, _) = match vt {
+            Ty::Int => self.slot_num_field(class, attr, Ty::Int).or_else(|| self.slot_num_field(class, attr, Ty::Float))?,
+            _ => self.slot_num_field(class, attr, vt)?,
+        };
+        let conv = match (desc.width, vt) {
+            (crate::interpreter::value::RawWidth::F64, Ty::Int) => ("double", Some("sitofp i64")),
+            _ => raw_store_conv(desc.width, vt)?,
+        };
+        Some((idx, desc, conv))
+    }
+
+    /// `class.attr` が欄を持つクラスの `let` の数の欄で、型 `vt` の値を最初の書き込み（`__init__` の `self.n = n`）として番地で書けるなら
+    /// その計画（object_memory_plan.md 3-24 の ⅷ）。書くのは欄が初期化されていないときだけ（初期化済みの `let` の欄へは今までの道が
+    /// 誤りにする）。
+    #[allow(clippy::type_complexity)]
+    fn let_slot_first_write(
+        &self,
+        class: &str,
+        attr: &str,
+        vt: Ty,
+    ) -> Option<(usize, crate::interpreter::value::RawFieldDesc, (&'static str, Option<&'static str>))> {
+        let sc = self.slot_classes.get(class)?;
+        if self.terminated || !sc.fields.iter().any(|(n, m)| n == attr && !*m) {
+            return None;
+        }
+        self.slot_write_plan(class, attr, vt)
     }
 
     /// ハンドル `h` の先頭の塊の番地を 1 回だけ取るコードを出す（変数ごとの置き場は使わない）。同じ受け手のフィールドを
@@ -2575,11 +2602,21 @@ impl<'a> GenCtx<'a> {
     /// 1. `CB_INST_BLOCK` で先頭の塊の番地を得る（クラスが表のとおりでなければ空。表は `mut` かどうかも照合する）
     /// 2. 先頭の語の不変の印を見る。立っていれば今までのコールバック（エラーの文面を保つ）
     /// 3. 値を幅に合わせて（切り詰め・変換）書き、初期化の印を立てる
+    /// 欄を持つクラスは、欄が初期化されていなければ（`__init__` の最初の書き込み）可変の印も書く（`InstanceData::put_slot` と同じ・
+    /// object_memory_plan.md 3-24 の ⅷ）。`let` の欄へは初期化されていないときだけ書く（初期化済みなら今までの道が誤りにする）。
     /// ⚠ 書き込みの IC が当たったときに省いている検査（定数のクラス変数・`static mut`・setter・アクセスの検査）は、
     ///   クラスが表のとおり（ふつうのフィールド）と確かめてあるので要らない。
     pub(super) fn emit_direct_write(&mut self, class: &str, src: BlockSrc<'_>, attr: &str, v: &str, vt: Ty) -> bool {
         use crate::interpreter::value::block;
-        let Some((idx, desc, (ity, conv))) = self.direct_write_plan(class, attr, vt) else { return false };
+        let (plan, mutable) = match self.direct_write_plan(class, attr, vt) {
+            Some(plan) => (plan, true),
+            None => match self.let_slot_first_write(class, attr, vt) {
+                Some(plan) => (plan, false),
+                None => return false,
+            },
+        };
+        let (idx, desc, (ity, conv)) = plan;
+        let slot_class = self.is_slot_class(class);
         let offset = block::field_offset(desc.byte_offset);
         let init_bit = block::init_bit(idx);
         let Some((p, ic)) = self.emit_block_src(class, src) else { return false };
@@ -2592,13 +2629,13 @@ impl<'a> GenCtx<'a> {
         let flp = self.block_flags_ptr(&p);
         let head = self.fresh_reg();
         self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
-        // 不変の印が倒れていること。欄を持つクラスは初期化の印も立っていること（欄の可変の印は生成コードが書かない・3-1 の ⅰ）
-        let need = if self.is_slot_class(class) { init_bit } else { 0 };
+        // 不変の印が倒れていること。`let` の欄は初期化の印も倒れていること（最初の書き込みだけ・3-24 の ⅷ）
+        let clear = if mutable { 0 } else { init_bit };
         let imm = self.fresh_reg();
         // LLVM の整数の定数は符号つきの 10 進で書く
-        self.ec(&format!("{imm} = and i64 {head}, {}", (block::IMMUTABLE | need) as i64));
+        self.ec(&format!("{imm} = and i64 {head}, {}", (block::IMMUTABLE | clear) as i64));
         let frozen = self.fresh_reg();
-        self.ec(&format!("{frozen} = icmp ne i64 {imm}, {}", need as i64));
+        self.ec(&format!("{frozen} = icmp ne i64 {imm}, 0"));
         // 誰も借りていない（3-12）
         let free = self.emit_borrow_ok(&p, true);
         let busy = self.fresh_reg();
@@ -2619,6 +2656,10 @@ impl<'a> GenCtx<'a> {
         let fp = self.fresh_reg();
         self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {offset}"));
         self.ec(&format!("store {ity} {stored}, ptr {fp}, align {}", desc.width.byte_width()));
+        if slot_class {
+            // 欄が初期化されていなければ、可変の印を宣言のとおりに書く（初期化済みの欄の印は宣言のとおり・不変の印が倒れている）
+            self.emit_first_write_mut_bit(class, &p, &head, idx, mutable);
+        }
         let head2 = self.fresh_reg();
         self.ec(&format!("{head2} = or i64 {head}, {init_bit}"));
         self.ec(&format!("store i64 {head2}, ptr {flp}, align 8"));
@@ -2634,6 +2675,35 @@ impl<'a> GenCtx<'a> {
 
         self.start_block(&bdone);
         true
+    }
+
+    /// 欄を持つクラス `class` の塊 `p`（先頭の語 2 を読んだ値が `head`）の欄 `idx` が初期化されていなければ、可変の印を `mutable` にする
+    /// コードを出す（`InstanceData::put_slot` が最初の書き込みで書く印・object_memory_plan.md 3-24 の ⅷ）。印の語は接頭部の前
+    /// （`prefix_layout::mut_word_offset`）。
+    fn emit_first_write_mut_bit(&mut self, class: &str, p: &str, head: &str, idx: usize, mutable: bool) {
+        use crate::interpreter::value::{block, prefix_layout};
+        let slots = self.slot_classes.get(class).expect("a class with slots").slots.len();
+        let off = prefix_layout::mut_word_offset(slots, idx);
+        let was = self.fresh_reg();
+        self.ec(&format!("{was} = and i64 {head}, {}", block::init_bit(idx)));
+        let fresh = self.fresh_reg();
+        self.ec(&format!("{fresh} = icmp eq i64 {was}, 0"));
+        let (bset, bjoin) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&fresh, &bset, &bjoin);
+        self.start_block(&bset);
+        let mp = self.fresh_reg();
+        self.ec(&format!("{mp} = getelementptr inbounds i8, ptr {p}, i64 {off}"));
+        let w = self.fresh_reg();
+        self.ec(&format!("{w} = load i64, ptr {mp}, align 8"));
+        let bit = 1u64 << (idx % 64);
+        let w2 = self.fresh_reg();
+        match mutable {
+            true => self.ec(&format!("{w2} = or i64 {w}, {}", bit as i64)),
+            false => self.ec(&format!("{w2} = and i64 {w}, {}", !bit as i64)),
+        }
+        self.ec(&format!("store i64 {w2}, ptr {mp}, align 8"));
+        self.br(&bjoin);
+        self.start_block(&bjoin);
     }
 
     /// 欄を持つクラス `class` の札つきの欄（`Any`・Union などのフィールド・D-13）`attr` へ、型 `vt` の値 `v` を

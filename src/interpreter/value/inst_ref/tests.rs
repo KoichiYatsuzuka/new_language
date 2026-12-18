@@ -245,3 +245,33 @@ fn an_instance_made_from_its_descriptor_is_the_empty_instance() {
     assert!(m.ext_words() > 0, "the class has fields, so the instance has the bits");
     assert!(m.field_value(0).is_none() && m.field_value(1).is_none(), "no field is initialised yet");
 }
+
+/// `prefix_layout::mut_word_offset` は、インタープリターが欄へ最初に書くとき（`put_slot`）に書く可変の印の語を指す（生成コードが
+/// `__init__` の最初の書き込みで同じ語を書く・object_memory_plan.md 3-24 の ⅷ）。
+#[test]
+fn the_mutability_word_offset_reaches_the_interpreters_bits() {
+    use crate::interpreter::value::{prefix_layout, SlotDesc, SlotKind};
+    let mut class = ClassValue::synthetic("Bits", ClassPtr::placeholder());
+    for (i, name) in ["a", "b", "c"].into_iter().enumerate() {
+        class.field_index.insert(name.to_string(), i);
+    }
+    class.field_count = 3;
+    class.field_mutability_vec = vec![false, true, true];
+    class.field_tags = vec![crate::vm::op::TypeTag::Other; 3];
+    class.field_checks = vec![crate::interpreter::value::FieldCheck::None; 3];
+    class.slot_descs = Rc::from(
+        (0..3).map(|w| SlotDesc { kind: SlotKind::Val, word: w, elem: crate::ast::ListElemKind::Val }).collect::<Vec<_>>(),
+    );
+    class.desc = ClassPtr::new_class("Bits", &class, &[]);
+    let class = Rc::new(class);
+    let mut e = InstanceData::new_empty(class.clone(), 0);
+    assert!(e.store_field(0, Value::Int(1), false) && e.store_field(1, Value::Int(2), true));
+    let word = |d: &InstanceData| -> u64 {
+        // SAFETY: 欄 0 の印の語は確保の中（塊の番地から負の位置）
+        unsafe { *(d.block_ptr() as *const u8).offset(prefix_layout::mut_word_offset(3, 0) as isize).cast::<u64>() }
+    };
+    assert_eq!(word(&e), 0b10, "a is let, b is mut, c is not written yet");
+    assert_eq!((e.field_mutable(0), e.field_mutable(1), e.field_mutable(2)), (Some(false), Some(true), None));
+    assert_eq!(prefix_layout::mut_word_offset(3, 2), prefix_layout::mut_word_offset(3, 0), "one word holds the first 64 bits");
+    assert_eq!(prefix_layout::mut_word_offset(70, 64) - prefix_layout::mut_word_offset(70, 0), 8, "the next 64 in the next word");
+}

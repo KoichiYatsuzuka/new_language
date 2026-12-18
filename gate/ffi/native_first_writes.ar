@@ -1,0 +1,28 @@
+# native_first_writes.ar — 欄を持つクラスの `__init__` の最初の数の書き込みを番地で（object_memory_plan.md 3-24 の ⅷ）
+import test_modules.native_first_writes_module as m
+from ..lib.check import check_eq
+
+fn set_error(mut target: m.Acc, let name: str, let v: int) -> str:
+    mut msg = ""
+    try:
+        setattr(target, name, v)
+    except TypeError as e:
+        msg = str(e)
+    return msg
+
+check_eq(m.churn(100), 5.0 * 4950.0 + 1.5 * 100.0, "values written by the compiled __init__")
+
+mut a = m.make(3)
+check_eq([a.id, a.n], [3, 4], "int fields")
+check_eq([a.w, a.scale], [0.25, 8.0], "float fields")
+check_eq(a.tag, "m", "str field")
+# `mut` の欄は VM から書ける（可変の印が立っている）
+a.n = 10
+check_eq(a.bump(1), 11, "the compiled method writes the mut field")
+check_eq(a.w, 0.75, "float field after bump")
+check_eq(set_error(a, "n", 7), "", "setattr on a mut field")
+check_eq(a.n, 7, "the mut field was written")
+# `let` の欄は書けない（可変の印が倒れている）
+check_eq(set_error(a, "id", 5), "cannot assign to immutable field 'id'", "setattr on a let field")
+check_eq(a.id, 3, "the let field is unchanged")
+

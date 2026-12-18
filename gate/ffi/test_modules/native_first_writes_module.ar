@@ -1,0 +1,35 @@
+# native_first_writes_module.ar — 欄を持つクラスの `__init__` の最初の数の書き込みを番地で（object_memory_plan.md 3-24 の ⅷ）。
+# gate/ffi/native_first_writes.ar が読む
+# 生成コードは値・初期化の印に加えて、欄の可変の印（宣言のとおり: `mut` は立てる・`let` は倒す）も書く。インタープリターはその印で
+# 書けるかを決める（`setattr` で `let` の欄へ書くと誤り・`mut` の欄へは書ける）
+
+class Acc:
+    let id: int
+    mut n: int
+    mut w: float
+    let scale: float
+    mut tag: str
+
+    # 仮引数はフィールドと同じ並び（違うと合成した `__init__` と重なりコンパイルされない・open_bugs.md #3）
+    fn __init__(mut self, let id: int, let n: int, let w: float, let scale: float, let tag: str) -> None:
+        self.id = id
+        self.n = n
+        self.w = w
+        self.scale = scale * 2.0
+        self.tag = tag
+
+    fn bump(mut self, let k: int) -> int:
+        self.n += k
+        self.w += 0.5
+        return self.n
+
+# 作って読む（生成コードの `__init__` を周ごとに呼ぶ）
+fn churn(let n: int) -> float:
+    mut t = 0.0
+    for i in range(n):
+        let a = Acc(i, i * 2, 1.5, float(i), "t")
+        t += float(a.id + a.n) + a.w + a.scale
+    return t
+
+fn make(let i: int) -> Acc:
+    return Acc(i, i + 1, 0.25, 4.0, "m")

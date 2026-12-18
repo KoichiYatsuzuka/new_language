@@ -786,6 +786,14 @@ the slot (`gen_ref_slot_read`) in more places:
 ⚠ Binding a field value (`let nx = b.next`, `kept = node.leaf`, a constructor argument `Body(.., b.pos, ..)`) still reads a
 handle: the binding needs one, so reading by address saves no callback until locals hold addresses (3-24 ⅻ).
 
+**First numeric writes of slot classes (object_memory_plan.md 3-24 ⅷ).** `emit_direct_write` no longer needs the field's
+init bit for a slot class: when the bit is clear (the first write, in `__init__`) it also writes the field's mutability bit,
+as `InstanceData::put_slot` does (`emit_first_write_mut_bit`; the bits live before the prefix, at
+`prefix_layout::mut_word_offset(slots, idx)` from the block, set for `mut`, cleared for `let`). A `let` number field is
+written too (`let_slot_first_write`), but only while its init bit is clear (the fast path tests `IMMUTABLE | init_bit`);
+an initialised `let` field goes to the old callback, which raises. ⚠ An explicit `__init__` whose parameters differ from
+the fields is not compiled at all (open_bugs.md #3).
+
 ### Bindings in Loops (speed_plan.md 2-1)
 
 - `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /

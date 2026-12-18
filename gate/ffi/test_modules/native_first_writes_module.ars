@@ -1,0 +1,17 @@
+class Acc:
+    let id: int
+    mut n: int
+    mut w: float
+    let scale: float
+    mut tag: str
+    fn __init__(mut self, id: int, n: int, w: float, scale: float, tag: str) -> None:
+        ...
+    fn bump(mut self, k: int) -> int:
+        ...
+
+
+fn churn(n: int) -> float:
+    ...
+
+fn make(i: int) -> Acc:
+    ...

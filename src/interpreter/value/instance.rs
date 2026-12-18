@@ -268,6 +268,16 @@ pub mod prefix_layout {
     pub const SIZES: usize = std::mem::offset_of!(super::InstanceData, sizes);
     /// 欄の並びの番地（欄が無ければ null）。
     pub const DESCS: usize = std::mem::offset_of!(super::InstanceData, descs);
+
+    /// 欄を `slots` 個持つクラスの、欄 `idx` の可変の印の語の、塊の番地（語 0）からの位置（バイト・負）。確保の並びは
+    /// [bit の並び（`ext` 語・語 0 から可変の印）][接頭部][塊]。生成コードが欄へ最初に書くとき、印も書く（object_memory_plan.md 3-24 の ⅷ・
+    /// `InstanceData::put_slot` と同じ）。
+    ///
+    /// 例: 欄 3 個のクラスの欄 0 は `-(8 + BYTES)`（bit の並びは 1 語）
+    pub fn mut_word_offset(slots: usize, idx: usize) -> i64 {
+        assert!(idx < slots, "the field is one of the class's slots");
+        (idx / 64 * 8) as i64 - (super::ext_words_for(slots) * 8 + BYTES) as i64
+    }
 }
 
 /// raw レイアウトを持たないクラスのフィールドの欄の種類（object_memory_plan.md 2-6 の ⅲ）。欄は塊の先頭の語の直後に、クラスの

@@ -3494,6 +3494,40 @@ fn h(let r: R) -> str:
     assert!(h.lines().any(|l| l.trim_start().starts_with("store ptr %_r") && l.contains(", ptr %_os")), "{h}");
 }
 
+/// 欄を持つクラスの `__init__` の最初の数の書き込みを番地で（object_memory_plan.md 3-24 の ⅷ）: 欄が初期化されていなければ、接頭部の前の
+/// 可変の印の語（`prefix_layout::mut_word_offset`）に宣言のとおりの印を書く（`mut` は立てる・`let` は倒す）。`let` の欄は初期化の印が倒れて
+/// いるときだけ書く（速い道の条件に初期化の bit が入る）。
+#[test]
+fn first_numeric_writes_set_the_mutability_bits() {
+    use crate::interpreter::value::{block, prefix_layout};
+    let src = "\
+class K:
+    let a: int
+    mut b: float
+    mut tag: str
+
+    fn __init__(mut self, let a: int, let b: float, let tag: str) -> None:
+        self.a = a
+        self.b = b
+        self.tag = tag
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = body_start(&ir, "K____init__").unwrap_or_else(|| panic!("__init__ is compiled:\n{ir}"));
+    let body = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
+    let off = prefix_layout::mut_word_offset(3, 0);
+    assert_eq!(body.lines().filter(|l| l.ends_with(&format!(", i64 {off}"))).count(), 2, "the word is reached twice:\n{body}");
+    // `let a`（欄 0）は倒し、`mut b`（欄 1）は立てる
+    assert!(body.lines().any(|l| l.contains(" = and i64 %_r") && l.ends_with(", -2")), "{body}");
+    assert!(body.lines().any(|l| l.contains(" = or i64 %_r") && l.ends_with(", 2")), "{body}");
+    // `let a` の速い道は初期化の印も見る（不変の印と欄 0 の初期化の bit）
+    let mask = (block::IMMUTABLE | block::init_bit(0)) as i64;
+    assert!(body.lines().any(|l| l.ends_with(&format!(", {mask}"))), "{body}");
+}
+
 /// 数でないフィールドを欄から番地で読む（object_memory_plan.md 3-24 の ⅶ）:
 /// - 連結の後ろの葉が利用者のコードを動かすなら、`str` の欄の箱を一時の置き場へ写し（参照の数を足す）、置き場を部分の種類 4 で渡して、
 ///   連結の後で手放す（`@_ar_text_drop`）
