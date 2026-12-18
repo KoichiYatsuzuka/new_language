@@ -149,9 +149,10 @@ Python のコードを Arrow で動かす作業（[python_builtins_plan.md](pyth
 - 属性の操作の上書き（`__setattr__` / `__delattr__` / `__getattr__` / `__getattribute__`）は Python のクラスだけ。Arrow のクラスに書くとパースの誤り（#10〜#12）。
 - `str(o)` / `len(o)` / 演算子 / `for` が内部で引く特殊メソッドは `__getattribute__` を通らない（CPython と同じ・#12）。
 
-## open_bugs.md から移したもの
+## open_bugs.md（2026-12-01〜12-18 の番号）から移したもの
 
-[open_bugs.md](../implementation_plans/open_bugs.md) で直した不具合の記録。番号は open_bugs.md の番号（上の表の番号とは別）。
+[open_bugs.md](../implementation_plans/open_bugs.md) で直した不具合の記録。番号は 2026-12-18 に振り直す前の open_bugs.md の番号（上の表の番号とも、
+下の「2026-12-18 からの番号」の表とも別）。2026-12-18 より前に書いた「open_bugs.md #N」はこの表を指す。
 
 | # | 内容 | 直した日 |
 |---|---|---|
@@ -242,3 +243,11 @@ Python のコードを Arrow で動かす作業（[python_builtins_plan.md](pyth
 | 87 | | 87 | **クラス・trait・protocol・enum の本体の先頭に docstring を書くと ParseError になる**（2026-12-18 に起票・利用者の質問から）。`class P:` の次の行に `"A point."` と書くと `unexpected statement in class body`（trait・protocol も同じ）、enum は `expected identifier`。関数・メソッド・ジェネレーターの docstring はホバー・補完・引数のヒントに出るが、型の宣言には書けない。構文解析器にはクラス・trait・protocol の本体の先頭の文字列をエディタの索引へ記録する処理（`note_doc`）と、import 先の宣言の docstring を読む処理（`editor_kinds`）があるが、その前で誤りになるので使われていない。C# の DLL から作るスタブ（`cs_assembly/stub_gen.rs`）はクラスの docstring を書き出すので、XML の文書があるとそのスタブを読み返せない | **対応済み**（2026-12-18）: `class` / `trait` / `protocol` / `enum` の本体の先頭の、文字列リテラルだけの行を docstring として読む（`Parser::parse_type_docstring`）。クラス・trait・protocol は関数と同じく本体の先頭に `Stmt::Expr(Expr::Str)` として置くので、エディタの索引（`note_doc`）と import 先の宣言（`editor_kinds`）がそのまま読む。型検査・実行・コンパイルはメンバーでない文として読み飛ばし、展開器の「本体に残った呼び出し」の検査（`reject_leftover_body_calls`）は先頭の文字列を除く。enum は本体の文を持たないので、エディタの索引にだけ書く（import 先の enum の docstring は #89 で `Stmt::EnumDef` の `doc` から出るようにした）。2 つ目からの文字列の文はこれまでどおり `unexpected statement in class body`。型の `__doc__` は読めない（実行時の `AttributeError`・以前と同じ）。テスト: `gate/lang/classes/type_docstring.ar`（継承・既定のメソッド・`private:` 節・テンプレート・protocol・enum・コンパイル済みのモジュール `type_docstring_module.ar`）・`type_docstring_error.ar`、例題 `examples/classes/type_docstring.ar` / `_error`、文法書 06_classes_traits.md の「docstring」 | | 2026-12-18 |
 | 88 | | 88 | **VS Code の拡張で、複数行の docstring の 2 行目以降がホバーでコードの枠に入る**（2026-12-18 に起票）。`"""Add two ints.` / 空行 / `    Returns the sum."""` の 2 行目以降は、本体の字下げ（4 文字）を残したまま Markdown として表示されるので、空行の後の行がコードの枠になる（補完の説明・引数のヒントも同じ文字列）。CPython の `inspect.cleandoc` と同じく、2 行目以降の共通の字下げと前後の空行を除いてから渡せば直る | **対応済み**（2026-12-18）: docstring を CPython の `inspect.cleandoc` と同じ形に整えてから拡張へ渡す（`editor_index::clean_docstring`: 1 行目の先頭の空白・2 行目以降に共通する字下げ・前後の空行を除く。字下げは半角の空白とタブだけを数え、全角の空白で字の途中を切らない）。宣言表（`note_doc`）・import 先の宣言（`editor_kinds`）・メンバー表（`analyze::docstring`）の 3 か所の出口で使うので、ホバー・補完の説明・引数のヒントが同じ文字列になる。単体テスト `clean_docstring_tests`。拡張のホバーで `"""Add two ints.` / 空行 / `    Returns the sum."""` が字下げなしの 2 段落で出ることを確かめた | | 2026-12-18 |
 | 89 | | 89 | **VS Code の拡張で、import した enum の docstring がホバーに出ない**（2026-12-18 に起票・#87 の修正で残った制限）。`from mod import Level` / `m.Level` の `Level` にマウスを重ねても `enum Level` だけで、本体の先頭の docstring が出ない（同じファイルの enum・import したクラス・trait・protocol・関数は出る）。import 先の宣言の docstring は構文木から読む（`editor_kinds`）が、`Stmt::EnumDef` は列挙子の並びだけを持ち、docstring を持たない | **対応済み**（2026-12-18）: `Stmt::EnumDef` に本体の先頭の docstring の欄 `doc` を足し（パーサの `parse_enum_def` が `parse_type_docstring` で読む）、import 先の宣言（`editor_kinds` の `DeclOrigin::Enum`）がそこから読む。あわせて名前空間のメンバー表（`analyze::namespace_members`・`tm.X` の補完とホバー）で trait・protocol・enum の docstring が抜けていたのを足した。実行・型検査・コンパイルは `doc` を読まない。テスト `analyze::imported_docstring_tests`（`from .. import Level` の宣言表と `tm.Level` / `tm.Named` / `tm.Sized2` / `tm.Tag` のメンバー表に、字下げを除いた docstring が入ること。読み取りを外すと落ちることを確かめた） | | 2026-12-18 |
+
+## open_bugs.md（2026-12-18 からの番号）から移したもの
+
+2026-12-18 に番号を #1 から振り直した後の [open_bugs.md](../implementation_plans/open_bugs.md) で直した不具合の記録。番号はその番号
+（上の「2026-12-01〜12-18 の番号」の表とは別）。
+
+| # | 旧 | 内容 | 直したこと | 起票した日 |
+|---|---|---|---|---|

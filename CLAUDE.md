@@ -176,9 +176,11 @@ python -m impl_python examples/basics/control_flow.ar
 - **[implementation_logs/](implementation_logs/) は、対応済みのアーカイブ**: 済んだ計画書・実装の記録・測定の記録。新しいタスクや
   不具合はここに書き足さない。計画書のタスクが全部済んだら、計画書ごと implementation_logs/ へ移す。
 - **不具合を見つけたら open_bugs.md に起票する**（表の末尾に次の番号・番号は使い回さない）。直したら、行を
-  [implementation_logs/known_bugs.md](implementation_logs/known_bugs.md) の「open_bugs.md から移したもの」へ移す。
-  - ⚠ known_bugs.md は 2026-12-01 までの記録（アーカイブ）。ソースのコメントの「known_bugs.md の #N」はその表の番号で、
+  [implementation_logs/known_bugs.md](implementation_logs/known_bugs.md) の「open_bugs.md（2026-12-18 からの番号）から移したもの」へ移す。
+  - ⚠ known_bugs.md の最初の表は 2026-12-01 までの記録（アーカイブ）。ソースのコメントの「known_bugs.md の #N」はその表の番号で、
     open_bugs.md の番号とは別（2026-12-01 に未対応の 16 件を open_bugs.md の #1〜#16 に振り直した）。
+  - ⚠ 2026-12-18 に open_bugs.md の番号を #1 から振り直した（残っていた 2 件・利用者の指示）。**2026-12-18 より前に書いた
+    「open_bugs.md #N」は振り直す前の番号**で、known_bugs.md の「open_bugs.md（2026-12-01〜12-18 の番号）から移したもの」の表にある。
 
 ## Rules
 
