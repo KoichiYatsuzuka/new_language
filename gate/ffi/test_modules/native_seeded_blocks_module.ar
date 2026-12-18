@@ -1,0 +1,89 @@
+# native_seeded_blocks_module.ar — native_seeded_blocks.ar のコンパイル済みの側（object_memory_plan.md 3-24 の ⅵ）
+#
+# 変数を束縛したときに分かっている塊の番地を、変数の塊の置き場へ入れる（最初の `x.f` で `CB_INST_BLOCK` を呼ばない）:
+# - 生成コードが作った値で束縛した `let` / `mut`（束縛が同じ物のまま束縛したときだけ。`let` で `__freeze__` を持ちうるクラスは入れない）
+# - `except C as e` の `e`（例外のインスタンスの塊。クラスは塊のクラスの語で確かめる）
+
+class Leaf:
+    mut v: int
+    mut name: str
+
+# `let` で束縛するとフックが写しで動く（入れない）
+class Hooked:
+    mut v: int
+
+    fn __freeze__(mut self) -> None:
+        self.v = self.v + 1000
+
+class Boom(Error):
+    mut num: int
+    mut why: str
+
+# 作った値で束縛した `let`: 数と `str` のフィールドを読む
+fn lets(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        let l = Leaf(i, "n" + str(i))
+        total += l.v + len(l.name)
+    return total
+
+# `mut` で束縛して書き換える
+fn muts(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        mut l = Leaf(i, "x")
+        l.v += 2
+        l.v *= 3
+        total += l.v
+    return total
+
+# `let` で束縛するとフックが動く値（フックの結果を読む）
+fn hooked(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        let h = Hooked(i)
+        total += h.v
+    return total
+
+# `mut` ならフックは動かない
+fn hooked_mut(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        mut h = Hooked(i)
+        h.v += 1
+        total += h.v
+    return total
+
+# `except C as e` の `e` のフィールドを読む
+fn catches(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        try:
+            raise Boom("m", i, "w" + str(i))
+        except Boom as e:
+            total += e.num + len(e.why)
+    return total
+
+# 処理の中で別の例外を処理しても、外の `e` は同じ例外を読む
+fn nested_catches(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        try:
+            raise Boom("outer", i, "o")
+        except Boom as e:
+            try:
+                raise Boom("inner", i * 100, "ii")
+            except Boom as e2:
+                total += e2.num + len(e2.why)
+            total += e.num + len(e.why)
+    return total
+
+# 組み込みの例外の `e`（このモジュールのクラスでない: 入れない）
+fn builtin_catch(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        try:
+            raise ValueError("v" + str(i))
+        except ValueError as e:
+            total += len(str(e))
+    return total

@@ -1589,6 +1589,97 @@ fn f(mut o: Outer, let k: int) -> None:
     assert!(body.contains("fmul double"), "{body}");
 }
 
+/// 束縛のときに分かっている塊の番地を変数の塊の置き場へ入れる（object_memory_plan.md 3-24 の ⅵ）: 生成コードが作った値で束縛した `let` は、
+/// 束縛が同じ欄を返したら作ったときの塊を（`select`）、`except C as e` の `e` は例外のインスタンスの塊をクラスの語で確かめて入れる。
+/// `let` で `__freeze__` を持ちうるクラスは入れない。親が変数でない入れ子の複合代入は、親の塊を 1 回だけ取る。
+#[test]
+fn bindings_seed_the_block_cache() {
+    let src = "\
+class Leaf:
+    mut v: int
+    mut name: str
+
+class Hooked:
+    mut v: int
+
+    fn __freeze__(mut self) -> None:
+        self.v = self.v + 1000
+
+class Boom(Error):
+    mut num: int
+
+class Outer:
+    mut inner: Leaf
+
+fn lets(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        let l = Leaf(i, \"x\")
+        total += l.v + len(l.name)
+    return total
+
+fn hooked(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        let h = Hooked(i)
+        total += h.v
+    return total
+
+fn catches(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        try:
+            raise Boom(\"m\", i)
+        except Boom as e:
+            total += e.num
+    return total
+
+fn elems(mut xs: list[Outer], let n: int) -> None:
+    for i in range(n):
+        xs[0].inner.v += 2
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |name: &str| -> String {
+        let start = ir
+            .find(&format!("define internal i64 @{name}_pre("))
+            .or_else(|| ir.find(&format!("define internal i64 @{name}_impl(")))
+            .unwrap_or_else(|| panic!("no {name}:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    // 置き場へ書いた後に、番地（誤りが積まれていれば空にした `select`）を塊の置き場へ入れる（`CB_INST_BLOCK` の結果を入れる取り直しと分ける）
+    let seeded_after = |body: &str, var: &str| -> bool {
+        let lines: Vec<&str> = body.lines().collect();
+        let selects: Vec<&str> =
+            lines.iter().filter_map(|l| l.trim_start().split_once(" = select i1 ").map(|(r, _)| r)).collect();
+        lines.iter().enumerate().any(|(i, l)| {
+            l.trim_start().starts_with("store i64 ")
+                && l.ends_with(&format!(", ptr %_al_{var}"))
+                && lines[i + 1..].iter().take(40).any(|n| {
+                    n.trim_start()
+                        .strip_prefix("store ptr ")
+                        .and_then(|r| r.strip_suffix(&format!(", ptr %_ip_{var}")))
+                        .is_some_and(|r| selects.contains(&r))
+                })
+        })
+    };
+    let lets = body_of("lets");
+    assert!(seeded_after(&lets, "l"), "the built block seeds l:\n{lets}");
+    assert!(lets.contains("= icmp eq i64 %_r"), "seeded only when the binding kept the slot:\n{lets}");
+    let hooked = body_of("hooked");
+    assert!(!seeded_after(&hooked, "h"), "a let of a class with __freeze__ is not seeded:\n{hooked}");
+    let catches = body_of("catches");
+    assert!(seeded_after(&catches, "e"), "the handled exception seeds e:\n{catches}");
+    let class_word = format!("i64 {}", crate::interpreter::value::block::CLASS_OFFSET);
+    assert!(catches.contains(&class_word), "the class word is checked:\n{catches}");
+    let elems = body_of("elems");
+    let sites = |cb: usize| elems.lines().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
+    assert_eq!(sites(super::CB_INST_BLOCK), 1, "the parent's block is fetched once:\n{elems}");
+}
+
 /// 数の仮引数を持つメソッドは、VM が数を数のまま渡す入口 `@X_tlv` と、どの仮引数が数かの印 `@X_tlk` を持つ（object_memory_plan.md
 /// 3-24 の ⅳ）。`_tlv` は `int` を読んだ語のまま、`float` をその bit のまま使い、`CB_TO_INT` / `CB_TO_FLOAT` を呼ばない。受け手の塊を
 /// 受け取るメソッドの `_tlv` は `_tlb` と同じに塊を確かめ、欄を持たないクラスのメソッドの `_tlv` は `_impl` を呼ぶ。数の仮引数の無い

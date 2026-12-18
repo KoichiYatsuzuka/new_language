@@ -794,7 +794,107 @@ impl<'a> GenCtx<'a> {
         };
         // 作りたての値を積んだばかりの欄なら、共有していないときに複製を省いてよい（12-1・`ar_bind_value`）
         let fresh = if self.fresh_regs.contains(h) { crate::interpreter::BindCopy::FRESH_BIT } else { 0 };
-        self.call_cb(CB_BIND_VALUE, &[format!("i32 {}", mode as i32 | fresh), format!("i64 {h}")])
+        let r = self.call_cb(CB_BIND_VALUE, &[format!("i32 {}", mode as i32 | fresh), format!("i64 {h}")]);
+        self.carry_built_block(h, &r, mode == BindCopy::CopyFreeze);
+        r
+    }
+
+    /// 生成コードが番地へ書いて作った値 `h`（[`GenCtx::built_blocks`]）を `CB_BIND_VALUE` で束縛した結果 `r` へ、塊の番地を引き継ぐ
+    /// （object_memory_plan.md 3-24 の ⅵ）。宣言の文が変数の塊の置き場へ入れ、最初の `x.f` の `CB_INST_BLOCK` を省く
+    /// （[`GenCtx::seed_built_block`]）。
+    ///
+    /// 引き継ぐのは `r == h` のときだけ（ほかは空）。作りたての値はアリーナの 1 つの欄だけが持ち（利用者のコードは動いていない）、
+    /// `ar_bind_value` はいちばん上の欄のまま束縛する（`bind_fresh_in_place`・同じ欄・同じ物）。外れるのは、`let` で `__freeze__` を持ちうる
+    /// クラス（フックが写しうる・欄を取り出して積み直すので番号は同じでも別の物でありうる）なので、それは引き継がない（`freezes`）。
+    /// 積み直す道の番号は欄がいちばん上でないときに変わる（`r != h`）ので空になる。
+    fn carry_built_block(&mut self, h: &str, r: &str, freezes: bool) {
+        let Some((blk, class)) = self.built_blocks.get(h).cloned() else { return };
+        if freezes && self.freeze_hook_classes.contains(&class) {
+            return;
+        }
+        let same = self.fresh_reg();
+        self.ec(&format!("{same} = icmp eq i64 {r}, {h}"));
+        let p = self.fresh_reg();
+        self.ec(&format!("{p} = select i1 {same}, ptr {blk}, ptr null"));
+        self.built_blocks.insert(r.to_string(), (p, class));
+    }
+
+    /// 宣言で変数の置き場 `al` へ書いた値 `v` が、塊の番地を知っている値（[`GenCtx::built_blocks`]・[`Self::carry_built_block`]）なら、
+    /// その番地を変数の塊の置き場へ入れる（3-24 の ⅵ）。空（今までの道を通った・束縛が写した）なら置き場も空で、最初の読みが今までどおり
+    /// `CB_INST_BLOCK` で取る。⚠ 変数への `store` の後に出すこと（`finish_block_cache` が `store` の直後に置き場を空にする命令を差し込む）。
+    pub(super) fn seed_built_block(&mut self, al: &str, v: &str) {
+        let Some((blk, class)) = self.built_blocks.get(v).cloned() else { return };
+        if self.direct_class_desc(&class).is_none() {
+            return;
+        }
+        // 誤りが積まれていれば空を入れる（置き場は「誤りが積まれている間は空」・`finish_block_cache`）
+        let pf = self.pending_flag_ptr();
+        let k = self.fresh_reg();
+        self.ec(&format!("{k} = load atomic i32, ptr {pf} monotonic, align 4"));
+        let ok = self.fresh_reg();
+        self.ec(&format!("{ok} = icmp eq i32 {k}, 0"));
+        let p = self.fresh_reg();
+        self.ec(&format!("{p} = select i1 {ok}, ptr {blk}, ptr null"));
+        self.seed_block_cache(al, &class, &p);
+    }
+
+    /// 塊の番地 `p` を、このスレッドに誤りが積まれていれば空にした番地（`select`）。先に取った塊を、誤りを積みうるコードの後で使うときに
+    /// 通す（取り直す `CB_INST_BLOCK` が誤りの後は空を返すのと同じにする・3-24 の ⅵ）。
+    pub(super) fn null_if_pending(&mut self, p: &str) -> String {
+        let pf = self.pending_flag_ptr();
+        let k = self.fresh_reg();
+        self.ec(&format!("{k} = load atomic i32, ptr {pf} monotonic, align 4"));
+        let ok = self.fresh_reg();
+        self.ec(&format!("{ok} = icmp eq i32 {k}, 0"));
+        let r = self.fresh_reg();
+        self.ec(&format!("{r} = select i1 {ok}, ptr {p}, ptr null"));
+        r
+    }
+
+    /// 変数の置き場 `al` へ書いたハンドル `h` の物の塊の番地 `p`（空でありうる・クラスは確かめていない）を、クラス `class` の塊として
+    /// 変数の塊の置き場へ入れる（3-24 の ⅵ・`except E as e` の `e`）。`p` の塊のクラスの語が箇所のセル（`CB_INST_BLOCK` が覚えたクラス）と
+    /// 同じならそのまま、違えば（初めて・別のクラス・並びの違う同じ名前のクラス）`CB_INST_BLOCK` で確かめて取る（受け手の塊を受け取る
+    /// 入口 `_tlb` と同じ形・`function.rs` の `tlb_wrapper`）。`p` が空なら置き場も空（最初の読みが今までどおり取る）。
+    /// ⚠ 変数への `store` の後に出すこと（[`Self::seed_built_block`] と同じ）。
+    pub(super) fn seed_checked_block(&mut self, al: &str, class: &str, p: &str, h: &str) {
+        let Some(table) = self.direct_class_desc(class) else { return };
+        let cell = self.ic_cell();
+        let cell_g = cell.strip_prefix("ptr ").unwrap_or(&cell).to_string();
+        let (bchk, bok, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        let bentry = self.cur_blk.clone();
+        let isnull = self.fresh_reg();
+        self.ec(&format!("{isnull} = icmp eq ptr {p}, null"));
+        self.br_cond(&isnull, &bdone, &bchk);
+        self.start_block(&bchk);
+        let cwp = self.fresh_reg();
+        self.ec(&format!(
+            "{cwp} = getelementptr inbounds i8, ptr {p}, i64 {}",
+            crate::interpreter::value::block::CLASS_OFFSET
+        ));
+        let cw = self.fresh_reg();
+        self.ec(&format!("{cw} = load i64, ptr {cwp}, align 8"));
+        let cc = self.fresh_reg();
+        self.ec(&format!("{cc} = load i64, ptr {cell_g}, align 8"));
+        let same = self.fresh_reg();
+        self.ec(&format!("{same} = icmp eq i64 {cw}, {cc}"));
+        self.br_cond(&same, &bok, &bslow);
+        self.start_block(&bok);
+        self.br(&bdone);
+        self.start_block(&bslow);
+        let q = self.call_cb(CB_INST_BLOCK, &[format!("i64 {h}"), table, cell]);
+        let bslow_end = self.cur_blk.clone();
+        self.br(&bdone);
+        self.start_block(&bdone);
+        let blk = self.fresh_reg();
+        self.ec(&format!("{blk} = phi ptr [ null, %{bentry} ], [ {p}, %{bok} ], [ {q}, %{bslow_end} ]"));
+        let pf = self.pending_flag_ptr();
+        let k = self.fresh_reg();
+        self.ec(&format!("{k} = load atomic i32, ptr {pf} monotonic, align 4"));
+        let ok = self.fresh_reg();
+        self.ec(&format!("{ok} = icmp eq i32 {k}, 0"));
+        let s = self.fresh_reg();
+        self.ec(&format!("{s} = select i1 {ok}, ptr {blk}, ptr null"));
+        self.seed_block_cache(al, class, &s);
     }
 
     /// Look up the native type of a field access on a known class instance.

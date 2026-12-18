@@ -1,0 +1,42 @@
+class Leaf:
+    mut v: int
+    mut name: str
+    fn __init__(mut self, mut v: int, mut name: str) -> None:
+        ...
+
+
+class Hooked:
+    mut v: int
+    fn __freeze__(mut self) -> None:
+        ...
+    fn __init__(mut self, mut v: int) -> None:
+        ...
+
+
+class Boom(Error):
+    mut num: int
+    mut why: str
+    fn __init__(mut self, message: str, mut num: int, mut why: str) -> None:
+        ...
+
+
+fn lets(n: int) -> int:
+    ...
+
+fn muts(n: int) -> int:
+    ...
+
+fn hooked(n: int) -> int:
+    ...
+
+fn hooked_mut(n: int) -> int:
+    ...
+
+fn catches(n: int) -> int:
+    ...
+
+fn nested_catches(n: int) -> int:
+    ...
+
+fn builtin_catch(n: int) -> int:
+    ...

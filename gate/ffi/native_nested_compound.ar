@@ -32,3 +32,11 @@ try:
 except OverflowError as e:
     msg = "overflow"
 check_eq([msg, big.inner.v], ["overflow", 1], "an overflow leaves the field unchanged")
+
+mut bigs = [m.Outer(m.Inner(2, 0.0), 0)]
+mut emsg = ""
+try:
+    m.overflow_elem(bigs)
+except OverflowError as e:
+    emsg = "overflow"
+check_eq([emsg, bigs[0].inner.v], ["overflow", 2], "an overflow through a list element leaves the field unchanged")

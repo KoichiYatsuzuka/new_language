@@ -29,3 +29,6 @@ fn loop_elems(mut xs: list[Outer], n: int) -> int:
 
 fn overflow(mut o: Outer) -> int:
     ...
+
+fn overflow_elem(mut xs: list[Outer]) -> int:
+    ...

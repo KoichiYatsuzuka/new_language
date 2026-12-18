@@ -750,7 +750,23 @@ value is not observable. (`emit_nested_field_assign`, 8-7, still covers values t
 (variable, attribute) by `cacheable_field`, so the write reuses the read's address). The order is the general path's
 (value → receiver → read → op → write, known_bugs.md #71). ⚠ Before ⅴ the general path read `a.b` with `CB_GET_ATTR_IC`
 and called `CB_INST_BLOCK` on the child handle for the read and again for the write (`self.leaf.v += 1` once per call).
-A parent that is not a variable (`xs[i].c.v += 1`) still fetches the parent's block for the read and for the write.
+A parent that is not a variable (`xs[i].c.v += 1`) has its block fetched once (`CB_INST_BLOCK`) and both the read and the
+write go through `BlockSrc::OwnedField` (the child read from that parent block; the write's block passes `null_if_pending`, so
+an overflow in the operation leaves the field unchanged as the general path does; 3-24 ⅵ).
+
+**Seeded block caches (object_memory_plan.md 3-24 ⅵ).** A local's block cache (`%_ip_x`) can start filled when the binding
+already knows the block, so the first `x.f` calls no `CB_INST_BLOCK`:
+- `let` / `mut` bound to a value the generated code built (`built_blocks`): `bind_decl` → `carry_built_block` keeps the block
+  only when `CB_BIND_VALUE` returned the same handle (`ar_bind_value` binds a fresh, unshared top slot in place). A `let` of a
+  class that may have `__freeze__` (`freeze_hook_classes`) is not carried: the hook path pops and re-pushes the slot, so the
+  number can match while the object is a copy. The `let` statement then calls `seed_built_block` after the variable's store
+  (`finish_block_cache` clears the cache right after every store, so the seed must come later).
+- `except C as e` with `C` a class of this module: `handled_handle_block` also returns the exception's block (when the handle
+  was made from `CB_HANDLED_ADDR`), and `seed_checked_block` compares the block's class word with the site's IC cell (as `_tlb`
+  does), calling `CB_INST_BLOCK` only on a mismatch (first time, another class with the same name).
+Both seeds pass the pending-error flag (empty while an error is pending, the cache's invariant). ⚠ A local rebound by
+`x = x.next` (`walk`'s `Option[Node]`) still fetches each round: the reassignment copy (`CB_REASSIGN_VALUE`) gives no address
+(3-24 ⅻ, after ⅶ).
 
 ### Bindings in Loops (speed_plan.md 2-1)
 

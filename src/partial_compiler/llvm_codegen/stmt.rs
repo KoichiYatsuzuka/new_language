@@ -64,6 +64,8 @@ impl<'a> GenCtx<'a> {
                 // 塊の番地を持つ `dict`（3-3 の ⅳ）
                 if st == Ty::Handle {
                     self.after_dict_decl(name, ann, expr, &ptr);
+                    // 作りたての値の塊を変数の塊の置き場へ（3-24 の ⅵ）
+                    self.seed_built_block(&ptr, &coerced);
                 }
             }
             Stmt::Assign { name, value, .. } => {
@@ -1658,9 +1660,14 @@ impl<'a> GenCtx<'a> {
                 self.start_block(&b_hit);
             }
             if let Some(n) = &h.name {
-                let e = self.handled_handle(&exc);
+                let (e, blk) = self.handled_handle_block(&exc);
                 let al = self.alloca_var(n, Ty::Handle);
                 self.store_val(Ty::Handle, &e, &al);
+                // `except C as e`（`C` はこのモジュールのクラス）: 例外のインスタンスの塊を `e` の塊の置き場へ（3-24 の ⅵ）。クラスは
+                // 塊のクラスの語で確かめる（同じ名前の別のクラス・並びの違うクラスなら `CB_INST_BLOCK` が空を返す）
+                if let Some(ty) = h.exc_type.as_deref().filter(|t| self.raw_classes.contains_key(*t) || self.slot_classes.contains_key(*t)) {
+                    self.seed_checked_block(&al, ty, &blk, &e);
+                }
             }
             self.gen_stmts(&h.body);
             self.rewind_handler(&mut region);
@@ -1725,10 +1732,17 @@ impl<'a> GenCtx<'a> {
     /// 0 なら、例外のインスタンスの借りた番地（実行時の欄 20 `CB_HANDLED_ADDR`）をハンドルにして（field 141・参照を 1 つ足してアリーナへ
     /// 積む）置き場へ書く。ハンドルは `except` の道の巻き戻し（`rewind_handler`）まで使える。
     fn handled_handle(&mut self, slot: &str) -> String {
+        self.handled_handle_block(slot).0
+    }
+
+    /// [`Self::handled_handle`] と、例外のインスタンスの塊の番地（ハンドルをここで作ったときだけ・ほかは空。3-24 の ⅵ: `as e` の `e` の
+    /// 塊の置き場へ入れる）。
+    fn handled_handle_block(&mut self, slot: &str) -> (String, String) {
         let h0 = self.fresh_reg();
         self.ec(&format!("{h0} = load i64, ptr {slot}"));
         let none = self.fresh_reg();
         self.ec(&format!("{none} = icmp eq i64 {h0}, 0"));
+        let b_entry = self.cur_blk.clone();
         let (b_make, b_done) = (self.fresh_blk(), self.fresh_blk());
         self.br_cond(&none, &b_make, &b_done);
         self.start_block(&b_make);
@@ -1736,11 +1750,15 @@ impl<'a> GenCtx<'a> {
         let kind = super::owned::ObjTy::Instance(String::new()).heap_kind().code();
         let h1 = self.call_cb(CB_OBJ_TO_HANDLE, &[format!("ptr {p}"), format!("i32 {kind}")]);
         self.ec(&format!("store i64 {h1}, ptr {slot}"));
+        let b_make_end = self.cur_blk.clone();
         self.br(&b_done);
         self.start_block(&b_done);
+        // ⚠ `phi` は塊の先頭に置く
+        let blk = self.fresh_reg();
+        self.ec(&format!("{blk} = phi ptr [ null, %{b_entry} ], [ {p}, %{b_make_end} ]"));
         let h = self.fresh_reg();
         self.ec(&format!("{h} = load i64, ptr {slot}"));
-        h
+        (h, blk)
     }
 
     /// `try_stack[depth..]` を内側から抜け（例外の処理を終え、`finally` を走らせる）、`iter_scopes[iters..]` のイテレータを捨て、
@@ -2177,8 +2195,23 @@ impl<'a> GenCtx<'a> {
         let (rv, rt) = self.gen_expr(value);
         let (pv, pt) = self.gen_expr(parent);
         let ph = self.to_handle(&pv, pt);
-        let src = || BlockSrc::Field { parent_h: &ph, attr: pattr, pclass: pclass.as_deref() };
-        let (old, old_t) = match self.emit_direct_read(&class, src(), attr, ty) {
+        // 親が変数でない（`xs[i].c.v += 2`）なら、親の塊を 1 回だけ取り、読みと書きの両方で親の欄から子を読む（3-24 の ⅵ。変数なら
+        // 置き場に覚えた番地を使うので要らない）。書く前に誤りが積まれていれば空にする（演算のあふれ・今までの道が何もしない）。
+        // 外れた道は親のハンドル `ph` を使う（`real` を空にして `owned_inst_handle` がそのまま返す）
+        let parent_blk = match pclass.as_deref() {
+            Some(pc) if self.fresh_var_of(&ph).is_none() && self.inst_slot_of(pc, pattr, &class).is_some() => {
+                self.emit_block_ptr(pc, &ph).map(|p| (pc.to_string(), p))
+            }
+            _ => None,
+        };
+        let rd_p = parent_blk.as_ref().map(|(_, p)| p.clone());
+        fn src<'a>(p: &'a Option<String>, pb: &'a Option<(String, String)>, ph: &'a str, pattr: &'a str, pclass: Option<&'a str>) -> BlockSrc<'a> {
+            match (p, pb) {
+                (Some(p), Some((pc, _))) => BlockSrc::OwnedField { p, real: "null", h: ph, attr: pattr, pclass: pc, cache: None },
+                _ => BlockSrc::Field { parent_h: ph, attr: pattr, pclass },
+            }
+        }
+        let (old, old_t) = match self.emit_direct_read(&class, src(&rd_p, &parent_blk, &ph, pattr, pclass.as_deref()), attr, ty) {
             Some(r) => r,
             // 上で確かめたので来ない（来たら今までの道で読む）
             None => {
@@ -2187,7 +2220,8 @@ impl<'a> GenCtx<'a> {
             }
         };
         let (res, rest) = self.specialize_binop(op, &old, old_t, &rv, rt);
-        if !self.emit_direct_write(&class, src(), attr, &res, rest) {
+        let wr_p = rd_p.as_ref().map(|p| self.null_if_pending(p));
+        if !self.emit_direct_write(&class, src(&wr_p, &parent_blk, &ph, pattr, pclass.as_deref()), attr, &res, rest) {
             let (oh, _) = self.emit_attr_read(&ph, pattr, None);
             self.emit_attr_assign_typed(&oh, attr, &res, rest);
         }

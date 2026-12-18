@@ -1,0 +1,12 @@
+# native_seeded_blocks.ar — 束縛のときに分かっている塊の番地を変数の塊の置き場へ入れる（object_memory_plan.md 3-24 の ⅵ）
+import test_modules.native_seeded_blocks_module as m
+from ..lib.check import check_eq
+
+# 0..99 の i と、"n" + str(i) の長さ（10 個が 2 文字・90 個が 3 文字）
+check_eq(m.lets(100), 99 * 100 // 2 + 10 * 2 + 90 * 3, "let bound to a built value")
+check_eq(m.muts(100), 3 * (99 * 100 // 2 + 2 * 100), "mut bound to a built value")
+check_eq(m.hooked(10), 45 + 1000 * 10, "the freeze hook runs on a let binding")
+check_eq(m.hooked_mut(10), 45 + 10, "no hook on a mut binding")
+check_eq(m.catches(100), 99 * 100 // 2 + 10 * 2 + 90 * 3, "except C as e reads the fields")
+check_eq(m.nested_catches(10), 100 * 45 + 2 * 10 + 45 + 10, "the outer e after an inner handler")
+check_eq(m.builtin_catch(100), 10 * 2 + 90 * 3, "a built-in exception")

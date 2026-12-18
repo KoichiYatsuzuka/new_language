@@ -56,3 +56,8 @@ fn loop_elems(mut xs: list[Outer], let n: int) -> int:
 fn overflow(mut o: Outer) -> int:
     o.inner.v += 9223372036854775807
     return o.inner.v
+
+# 親が list の要素の桁あふれ（親の塊は 1 回だけ取り、書く前に誤りを見る・3-24 の ⅵ）
+fn overflow_elem(mut xs: list[Outer]) -> int:
+    xs[0].inner.v += 9223372036854775807
+    return xs[0].inner.v
