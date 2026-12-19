@@ -238,6 +238,98 @@ impl<'a> GenCtx<'a> {
         true
     }
 
+    /// `a.b.c = q`（受け手 `object` が属性 `a.b`・`c` は `a.b` のクラスの写しを移せる子のインスタンスの欄・`q` はそのクラスの値の名前・
+    /// object_memory_plan.md 3-24 の ⅺ）を、`a.b` をアリーナに積まず、親の欄から読んだ子の塊（[`BlockSrc::Field`]）の欄へ、
+    /// [`Self::gen_var_child_store`] と同じく `CB_COPY_FOR_STORE` で作った写しを移す。`q` は番地で持つローカル・番地で受け取る仮引数・
+    /// ハンドルの変数（塊は `CB_INST_BLOCK`・変数の塊の置き場に覚える）のどれでもよい（`let` でも: 格納の写しは凍った印を外す・
+    /// `Interpreter::store_copy`）。外れた道は `a.b` を読み、写しを作れたならアリーナへ移したハンドルを `CB_ASSIGN_ATTR_FRESH` で、作れなかった
+    /// なら `q` のハンドルを今までの格納（写す）で入れる（道の中で巻き戻す）。出したら `true`、当てはまらなければ何も出さずに `false`（呼ぶ側の
+    /// 今までの道は `CB_ASSIGN_PATH_IC`）。評価の順は `q` → `a` → `a.b` → 写し → 書き込み（値が先・名前の評価は何も起こさない）。
+    ///
+    /// 例: `o.inner.tag = t`（`t: Tag`・`inner: Inner`・`tag: Tag`）
+    pub(super) fn gen_nested_child_store(&mut self, object: &Expr, attr: &str, value: &Expr) -> bool {
+        use super::owned::ObjTy;
+        let Expr::Attr { object: parent, attr: pattr, .. } = object else { return false };
+        if self.typed_mode || self.blk_mode || self.terminated || self.blk_self.is_some() {
+            return false;
+        }
+        let Some(q) = ident_name(value).map(str::to_string) else { return false };
+        let Some(class) = self.receiver_class(object).map(|r| r.class) else { return false };
+        let Some(cc) = self.child_field_class(&class, attr) else { return false };
+        if !self.child_store_field(&class, attr, &cc) || self.direct_class_desc(&class).is_none() {
+            return false;
+        }
+        let Some(loc) = self.inst_slot_of(&class, attr, &cc) else { return false };
+        // 値のクラスが欄の宣言のクラスそのもの（違えば今までの道）
+        let local = self.addr_local_of(value);
+        let vclass = match &local {
+            Some(al) => Some(al.class.clone()),
+            None => self.receiver_class(value).map(|r| r.class),
+        };
+        if vclass.as_deref() != Some(cc.as_str()) || self.direct_class_desc(&cc).is_none() {
+            return false;
+        }
+        // 値（の本当の塊〔今までの道なら空〕とハンドル）を先に
+        let param = self.addr_param_blocks.get(&q).is_some_and(|(_, _, c)| *c == cc);
+        let (sreal, sh) = match &local {
+            Some(al) => self.load_addr_local(al),
+            None if param => {
+                let (_, real, h) = self.addr_param_src(&q).expect("a registered parameter");
+                (real, h)
+            }
+            None => {
+                let (v, t) = self.gen_expr(value);
+                let h = self.to_handle(&v, t);
+                (self.emit_block_ptr(&cc, &h).expect("`direct_class_desc` checked the class table"), h)
+            }
+        };
+        let pclass = self.receiver_class(parent).map(|r| r.class);
+        let (pv, pt) = self.gen_expr(parent);
+        let ph = self.to_handle(&pv, pt);
+        let src = BlockSrc::Field { parent_h: &ph, attr: pattr, pclass: pclass.as_deref() };
+        let (p, ic) = self.emit_block_src(&class, src).expect("`direct_class_desc` checked the class table");
+        if self.terminated {
+            return true;
+        }
+        // 写し（値の塊が空なら空）。一時の置き場に持つ（移す前に抜ける道で放す）
+        let snull = self.fresh_reg();
+        self.ec(&format!("{snull} = icmp eq ptr {sreal}, null"));
+        let (b_copy, b_got) = (self.fresh_blk(), self.fresh_blk());
+        let from = self.cur_blk.clone();
+        self.br_cond(&snull, &b_got, &b_copy);
+        self.start_block(&b_copy);
+        let made = self.call_cb(CB_COPY_FOR_STORE, &[format!("ptr {sreal}")]);
+        let copy_end = self.cur_blk.clone();
+        self.br(&b_got);
+        self.start_block(&b_got);
+        let c = self.fresh_reg();
+        self.ec(&format!("{c} = phi ptr [ {made}, %{copy_end} ], [ null, %{from} ]"));
+        let tmp = self.new_temp_owned_slot(ObjTy::Instance(cc.clone()));
+        self.ec(&format!("store ptr {c}, ptr {tmp}"));
+        let fallback = |s: &mut Self| {
+            let oh = s.block_src_handle(src, ic);
+            let cn = s.fresh_reg();
+            s.ec(&format!("{cn} = icmp eq ptr {c}, null"));
+            let (b_give, b_plain, b_end) = (s.fresh_blk(), s.fresh_blk(), s.fresh_blk());
+            s.br_cond(&cn, &b_plain, &b_give);
+            s.start_block(&b_give);
+            let vh = s.call_cb(CB_OBJ_GIVE_HANDLE, &[format!("ptr {c}"), format!("i32 {}", HeapKind::Instance.code())]);
+            s.ec(&format!("store ptr null, ptr {tmp}"));
+            s.fresh_regs.insert(vh.clone());
+            s.emit_attr_assign(&oh, attr, &vh);
+            s.br(&b_end);
+            s.start_block(&b_plain);
+            s.ec(&format!("store ptr null, ptr {tmp}"));
+            let qh = s.owned_inst_handle(&sreal, &sh);
+            s.emit_attr_assign(&oh, attr, &qh);
+            s.br(&b_end);
+            s.start_block(&b_end);
+        };
+        self.emit_child_move_paths(&p, loc, &c, &tmp, None, MoveInto::Inst, fallback);
+        self.forget_owned_slot(&tmp);
+        true
+    }
+
     /// 速い道と外れた道を出す（[`Self::gen_owned_child_store`]）。`p` は速い道の親の塊（空なら外れる）、`real` / `h` は外れた道で親の
     /// ハンドルを作る塊とハンドル、`loc` は欄の (番号, 塊の先頭からの位置)、`v` は子の値（今までの道で作ったならそのハンドル）、`child` は
     /// (子の持っている番地〔今までの道なら空〕, 一時の置き場)、`cache` は子の番地を覚えた置き場。

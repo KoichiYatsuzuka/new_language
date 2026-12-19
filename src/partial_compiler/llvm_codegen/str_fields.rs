@@ -109,6 +109,50 @@ impl<'a> GenCtx<'a> {
         self.start_block(&bdone);
     }
 
+    /// `a.b.f = "<リテラル>"`（受け手 `object` が属性 `a.b`・`f` は `a.b` のクラスの `mut` の `str` の欄・object_memory_plan.md 3-24 の ⅺ）を、
+    /// `a.b` をアリーナに積まず、親の欄から読んだ子の塊（[`BlockSrc::Field`]・数の [`Self::emit_direct_write`] と同じ）の欄へ
+    /// [`Self::gen_str_field_lit`] と同じ速い道で書く。外れた道は `a.b` を読んで今までのリテラルのハンドルと書き込みの IC（道の中で巻き戻す）。
+    /// 出したら `true`、当てはまらなければ何も出さずに `false`（呼ぶ側の今までの道は `CB_ASSIGN_PATH_IC`）。評価の順は `a` → `a.b` → 書き込みで、
+    /// 値は何も起こさない（VM は値を先に評価するが見分けられない）。
+    ///
+    /// 例: `o.inner.s = "hi"`
+    pub(super) fn gen_nested_str_lit_store(&mut self, object: &Expr, attr: &str, value: &Expr) -> bool {
+        let (Expr::Attr { object: parent, attr: pattr, .. }, Expr::Str(text)) = (object, value) else { return false };
+        if self.typed_mode || self.blk_mode || self.terminated || self.blk_self.is_some() {
+            return false;
+        }
+        let Some(class) = self.receiver_class(object).map(|r| r.class) else { return false };
+        let Some((idx, offset)) = self.ref_slot_field(&class, attr, SlotKind::Str) else { return false };
+        // `let` の欄は今までの道（誤りの文面）
+        if !self.slot_classes.get(&class).is_some_and(|sc| sc.fields[idx].1) || self.direct_class_desc(&class).is_none() {
+            return false;
+        }
+        let pclass = self.receiver_class(parent).map(|r| r.class);
+        let (pv, pt) = self.gen_expr(parent);
+        let ph = self.to_handle(&pv, pt);
+        let src = BlockSrc::Field { parent_h: &ph, attr: pattr, pclass: pclass.as_deref() };
+        let (p, ic) = self.emit_block_src(&class, src).expect("`direct_class_desc` checked the class table");
+        let ok = self.str_field_writable(&p, idx);
+        let (bfast, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&ok, &bfast, &bslow);
+        self.start_block(&bfast);
+        let fp = self.fresh_reg();
+        self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {offset}"));
+        self.emit_str_lit_into(&fp, text.as_bytes());
+        self.br(&bdone);
+        self.start_block(&bslow);
+        let region = self.begin_fallback_region();
+        let oh = self.block_src_handle(src, ic);
+        let ptr = self.str_const(text.as_bytes());
+        let cell = self.ic_cell();
+        let vh = self.call_cb(CB_MAKE_STR_IC, &[cell, ptr, format!("i32 {}", text.len())]);
+        self.emit_attr_assign(&oh, attr, &vh);
+        self.end_fallback_region(region);
+        self.br(&bdone);
+        self.start_block(&bdone);
+        true
+    }
+
     /// `object.attr = value`（`value` は番地で持つ `str` の名前）を `str` の欄へ番地で書く（このファイルの先頭・3-24 の ⅸ）。出したら `true`、
     /// 当てはまらなければ何も出さずに `false`（呼ぶ側が今までの道を使う）。
     ///

@@ -255,6 +255,12 @@ impl<'a> GenCtx<'a> {
                     self.emit_blk_child_write(c, attr, &val, vt);
                     return;
                 }
+                // `a.b.f = "<リテラル>"`・`a.b.c = q`（入れ子の受け手の `str` の欄・子のインスタンスの欄）を、`a.b` を積まず番地で書く（3-24 の ⅺ）
+                if trait_name.is_none()
+                    && (self.gen_nested_str_lit_store(object, attr, value) || self.gen_nested_child_store(object, attr, value))
+                {
+                    return;
+                }
                 // `a.b.c = v`（途中に属性が 1 段以上）で値の評価が何も起こさなければ、途中を積まない 1 回の呼び出し（12-3）
                 // `a.b.x = v` で `a.b` が raw レイアウトのクラス・値の評価が何も起こさないなら、`a.b` を積まずに番地へ書く（8-7）
                 if trait_name.is_none() && self.emit_nested_field_assign(object, attr, value) {

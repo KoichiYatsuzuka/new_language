@@ -194,3 +194,4 @@ native gate/ffi/test_modules/native_slot_reads_module.ar
 native gate/ffi/test_modules/native_first_writes_module.ar
 native gate/ffi/test_modules/native_str_slot_stores_module.ar
 native gate/ffi/test_modules/native_trait_field_stores_module.ar
+native gate/ffi/test_modules/native_nested_ref_stores_module.ar

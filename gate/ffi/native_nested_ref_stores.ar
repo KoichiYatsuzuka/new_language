@@ -1,0 +1,19 @@
+# native_nested_ref_stores.ar — 入れ子の受け手の `str` のリテラルと子のインスタンスの格納を番地で書く（object_memory_plan.md 3-24 の ⅺ）
+import test_modules.native_nested_ref_stores_module as m
+from ..lib.check import check_eq
+
+mut o = m.Outer(m.Inner("", "f", m.Tag(0), 0))
+let t = m.Tag(50)
+check_eq(m.fill(o, t, 5), ["even", 100, 7, 13, 5, 51, 50], "literal and copied children into a nested receiver")
+check_eq(m.fill(o, t, 4), ["hi", 100, 7, 12, 9, 51, 50], "the last write is the odd round")
+check_eq([o.inner.s, o.inner.tag.k, t.k], ["hi", 51, 50], "the VM reads the slots")
+mut d = m.Deep(m.Outer(m.Inner("", "f", m.Tag(0), 0)))
+check_eq(m.deep(d, 3), ["deep", 4, 3], "a three-level receiver")
+check_eq(m.local(9), ["local", 9, "f"], "a local receiver")
+check_eq(m.swapped(), ["a", 0, "new", 5], "the write goes to the replaced child")
+# VM から同じ形（比べる値）
+mut v = m.Outer(m.Inner("", "f", m.Tag(0), 0))
+v.inner.s = "vm"
+v.inner.tag = t
+v.inner.tag.k = 1
+check_eq([v.inner.s, v.inner.tag.k, t.k], ["vm", 1, 50], "the VM copies too")

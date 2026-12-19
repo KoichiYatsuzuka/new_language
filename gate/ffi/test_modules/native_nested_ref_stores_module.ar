@@ -1,0 +1,67 @@
+# native_nested_ref_stores_module.ar — 入れ子の受け手 `a.b.f = v` の `str` のリテラルと子のインスタンスの格納を、`a.b` を積まずに、
+# 親の欄から読んだ子の塊へ番地で書く（object_memory_plan.md 3-24 の ⅺ）。
+class Tag:
+    mut k: int
+
+class Inner:
+    mut s: str
+    let fixed: str
+    mut tag: Tag
+    mut n: int
+
+class Outer:
+    mut inner: Inner
+
+class Deep:
+    mut o: Outer
+
+# リテラルと名前の値（`let` のローカル・`mut` のローカル・仮引数）をループで書く
+fn fill(mut o: Outer, let t: Tag, let rounds: int) -> list[Any]:
+    let lt = Tag(7)
+    mut mt = Tag(8)
+    mut i = 0
+    while i < rounds:
+        o.inner.s = "hi"
+        o.inner.tag = lt
+        o.inner.n += 1
+        if i % 2 == 0:
+            o.inner.tag = mt
+            o.inner.s = "even"
+        mt.k += 1
+        i += 1
+    # 格納したのは写し: 書き換えても元は変わらない
+    o.inner.tag.k = 100
+    mut out: list[Any] = [o.inner.s, o.inner.tag.k, lt.k, mt.k, o.inner.n]
+    o.inner.tag = t
+    o.inner.tag.k += 1
+    out.append(o.inner.tag.k)
+    out.append(t.k)
+    return out
+
+# 3 段の受け手（親が属性）
+fn deep(mut d: Deep, let s_rounds: int) -> list[Any]:
+    let t = Tag(3)
+    mut i = 0
+    while i < s_rounds:
+        d.o.inner.s = "deep"
+        d.o.inner.tag = t
+        i += 1
+    d.o.inner.tag.k = 4
+    return [d.o.inner.s, d.o.inner.tag.k, t.k]
+
+# 作ったローカルの受け手
+fn local(let n: int) -> list[Any]:
+    mut o = Outer(Inner("a", "f", Tag(0), 0))
+    let t = Tag(n)
+    o.inner.s = "local"
+    o.inner.tag = t
+    return [o.inner.s, o.inner.tag.k, o.inner.fixed]
+
+# 受け手の子を差し替えた後の書き込み（書くのは差し替えた後の子）
+fn swapped() -> list[Any]:
+    mut o = Outer(Inner("a", "f", Tag(0), 0))
+    let old = o.inner
+    o.inner = Inner("b", "g", Tag(1), 1)
+    o.inner.s = "new"
+    o.inner.tag = Tag(5)
+    return [old.s, old.tag.k, o.inner.s, o.inner.tag.k]

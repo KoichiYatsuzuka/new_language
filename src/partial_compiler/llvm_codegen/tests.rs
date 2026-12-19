@@ -1865,6 +1865,46 @@ fn boom(let i: int) -> int:
     assert!(calls(&init, super::CB_INST_BLOCK) >= 1, "{init}");
 }
 
+/// 入れ子の受け手の格納（object_memory_plan.md 3-24 の ⅺ）: `o.inner.s = "hi"`（`mut` の `str` の欄）と `o.inner.tag = t`（子のインスタンスの欄・
+/// `t` は `let` のローカルでもよい）は、`o.inner` を積まず、親の欄から読んだ子の塊へ番地で書く（リテラルは `@_ar_str_lit_into`・値は
+/// `CB_COPY_FOR_STORE` の写しを移す）。`CB_ASSIGN_PATH_IC` は出さず、今までの書き込みは外れた道だけ。
+#[test]
+fn nested_literals_and_children_are_stored_by_address() {
+    let src = "\
+class Tag:
+    mut k: int
+
+class Inner:
+    mut s: str
+    let fixed: str
+    mut tag: Tag
+
+class Outer:
+    mut inner: Inner
+
+fn put(mut o: Outer, let n: int) -> None:
+    let t = Tag(n)
+    o.inner.s = \"hi\"
+    o.inner.tag = t
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f} is compiled:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |body: &str, n: usize| body.lines().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, f)| f == Some(n))).count();
+    let put = body_of("put");
+    assert_eq!(calls(&put, super::CB_ASSIGN_PATH_IC), 0, "{put}");
+    assert_eq!(calls(&put, super::CB_COPY_FOR_STORE), 1, "{put}");
+    assert_eq!(put.matches("call void @_ar_str_lit_into(").count(), 1, "{put}");
+    // 外れた道: リテラルのハンドルと書き込みの IC・写しのハンドルの格納か値の格納
+    assert_eq!((calls(&put, super::CB_MAKE_STR_IC), calls(&put, super::CB_ASSIGN_ATTR_IC), calls(&put, super::CB_ASSIGN_ATTR_FRESH)), (1, 2, 1), "{put}");
+}
+
 /// `self` の入れ子の受け手の番地を覚える `mut self` のメソッドは、番地を受け取る変種（`@X_pre(.., ptr ..)`）を持ち、
 /// 置き場をその番地で始める（copy_alloc_speed_plan.md 7-19）。`_impl` は空の番地で `_pre` を呼ぶだけ。同じクラスの
 /// `self.m(..)` は覚えている番地を渡して `_pre` を呼び、受け手が `self` でない呼び出しは `_impl`。`let self` のメソッドには

@@ -826,6 +826,16 @@ is evaluated (a `block:` value may write other fields). The synthesized `__init_
 `str` address parameter. ⚠ A `let` trait field is mutable at run time through the name-keyed paths (open_bugs.md #4): the direct
 paths follow the declaration, so a second write in `__init__` is an error only in compiled code.
 
+**Nested receivers: `str` literals and children (object_memory_plan.md 3-24 ⅺ).** `a.b.f = "lit"` (`f` a `mut` `SlotKind::Str`
+field of `a.b`'s class) is `gen_nested_str_lit_store` (`str_fields.rs`) and `a.b.c = q` (`c` a child-instance field that takes a
+copy, `q` a name of exactly that class: an address-held local, an address parameter, or a handle variable whose block comes from
+`emit_block_ptr`, `let` included because the store copy clears the frozen mark) is `gen_nested_child_store` (`owned_stores.rs`).
+Both get `a.b`'s block from the parent's field (`BlockSrc::Field`, as the numeric `emit_nested_field_assign`) instead of
+pushing `a.b`; the literal uses `@_ar_str_lit_into`, the child is copied with `CB_COPY_FOR_STORE` and moved by
+`emit_child_move_paths`. The slow paths read `a.b` (`block_src_handle`) inside a rewound region and use the old write (IC /
+`CB_ASSIGN_ATTR_FRESH`). Before this both were `CB_ASSIGN_PATH_IC`. ⚠ A copy from `CB_COPY_FOR_STORE` has a class in its prefix,
+so when it is later replaced `@_ar_inst_drop` frees it through `CB_OBJ_RC_SLOW` (still about twice as fast as the path callback).
+
 ### Bindings in Loops (speed_plan.md 2-1)
 
 - `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /

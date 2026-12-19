@@ -1,0 +1,38 @@
+class Tag:
+    mut k: int
+    fn __init__(mut self, mut k: int) -> None:
+        ...
+
+
+class Inner:
+    mut s: str
+    let fixed: str
+    mut tag: Tag
+    mut n: int
+    fn __init__(mut self, mut s: str, fixed: str, mut tag: Tag, mut n: int) -> None:
+        ...
+
+
+class Outer:
+    mut inner: Inner
+    fn __init__(mut self, mut inner: Inner) -> None:
+        ...
+
+
+class Deep:
+    mut o: Outer
+    fn __init__(mut self, mut o: Outer) -> None:
+        ...
+
+
+fn fill(mut o: Outer, t: Tag, rounds: int) -> list[Any]:
+    ...
+
+fn deep(mut d: Deep, s_rounds: int) -> list[Any]:
+    ...
+
+fn local(n: int) -> list[Any]:
+    ...
+
+fn swapped() -> list[Any]:
+    ...
