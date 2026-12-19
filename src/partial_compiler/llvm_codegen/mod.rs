@@ -1659,6 +1659,10 @@ struct GenCtx<'a> {
     slot_fields: std::rc::Rc<HashMap<(String, String), (Ty, bool)>>,
     /// 今の関数が `__init__`（`self` の数値のフィールドはまだ無いので、欄の番地を取らない）。
     in_init: bool,
+    /// trait で宣言したフィールドを修飾した名前 `x::T.f` で番地へ書いている間の `T`（object_memory_plan.md 3-24 の ⅹ・
+    /// [`GenCtx::gen_trait_field_store`]）。直接の道から外れた書き込み（[`GenCtx::emit_attr_assign`]）が、修飾しない名前の IC の
+    /// 代わりに今までの `CB_ASSIGN_TRAIT_ATTR` を呼ぶ（誤りの文面を保つ）。
+    trait_fallback: Option<String>,
     /// 番地で呼ぶ変種（`@X_blk`）の候補の並び（copy_alloc_speed_plan.md 7-14・[`blk_sig_of`]）。
     blk_sigs: HashMap<String, BlkSig>,
     /// 番地で呼ぶ変種があると見込んでいる関数（呼ぶ側はこれを見て `@X_blk` を呼ぶ）。生成してみて作れなかった関数は

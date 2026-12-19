@@ -1,0 +1,16 @@
+# native_trait_field_stores.ar — trait で宣言したフィールドへの修飾した書き込み `x::T.f = v` を番地で書く（object_memory_plan.md 3-24 の ⅹ）
+import test_modules.native_trait_field_stores_module as m
+from ..lib.check import check_eq
+
+mut c = m.Counter(3, 0.5, "c", 3, "c", 0)
+check_eq([c.n, c.w, c.label, c.any, c.name, c.extra], [3, 0.5, "c", 3, "c", 0], "an explicit __init__ writes trait fields by name")
+check_eq(c.bump(4, "s"), 7, "a method writes the int trait field")
+check_eq([c.w, c.label, c.any], [1.0, "s", "s"], "the float, str and Any trait fields")
+check_eq(c.bump(1, "u"), 8, "the str trait field is replaced")
+check_eq([c.w, c::HasN.label, c::HasN.any], [2.0, "u", "u"], "the qualified read sees the same slot")
+m.set_through(c, "t", 10)
+check_eq([c::HasN.label, c.n], ["t", 10], "an annotated receiver")
+check_eq(m.auto_loop(100), 5150, "the synthesized __init__ writes trait fields")
+mut a = m.Auto(1, 2.0, "a", None, 3)
+check_eq([a.n, a.w, a.label, a.any, a.own], [1, 2.0, "a", None, 3], "the synthesized __init__ called from the VM")
+check_eq(m.oops_loop(10), [45, "m9"], "the synthesized __init__ of an exception writes message")

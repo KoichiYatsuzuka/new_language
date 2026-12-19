@@ -152,6 +152,7 @@ impl<'a> GenCtx<'a> {
             fp_vars:               HashMap::new(),
             slot_fields:           Default::default(),
             in_init:               false,
+            trait_fallback:        None,
             blk_sigs:              HashMap::new(),
             blk_ok:                HashSet::new(),
             blk_evicted:           HashSet::new(),
@@ -2197,6 +2198,10 @@ impl<'a> GenCtx<'a> {
 
     /// `obj.attr = v`（フィールドと同じ種類の生の数）を欄の番地へ書く。出せなければ何も出さずに `false`。
     pub(super) fn emit_slot_write(&mut self, class: &str, h: &str, attr: &str, v: &str, vt: Ty) -> bool {
+        // 外れた道が修飾しない名前で書くので、`x::T.f`（3-24 の ⅹ）は出さない
+        if self.trait_fallback.is_some() {
+            return false;
+        }
         let cell = self.ic_cell();
         let Some(p) = self.slot_field_ptr(class, h, attr, vt, true, &cell) else { return false };
         let (bfast, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
@@ -2856,6 +2861,15 @@ impl<'a> GenCtx<'a> {
     /// `obj.attr = v` を**箇所ごとの書き込みの IC 付きで**行う（2-3・VM の `SetAttr` と同じ `attr_assign_ic`）。
     /// セルは読み出しとは別（`attr_assign_ic` の doc）。
     pub(super) fn emit_attr_assign(&mut self, oh: &str, attr: &str, vh: &str) {
+        // `x::T.f` を番地で書く道から外れた（3-24 の ⅹ）: 今までの trait のフィールドへの書き込み
+        if let Some(t) = self.trait_fallback.clone() {
+            let ptr = self.str_const(attr.as_bytes());
+            let tptr = self.str_const(t.as_bytes());
+            self.call_cb(CB_ASSIGN_TRAIT_ATTR, &[
+                format!("i64 {oh}"), tptr, format!("i32 {}", t.len()), ptr, format!("i32 {}", attr.len()), format!("i64 {vh}"),
+            ]);
+            return;
+        }
         let cell = self.ic_cell();
         let ptr = self.str_const(attr.as_bytes());
         // 作りたての値は欄から取り出して格納する（2-6）
@@ -2867,8 +2881,8 @@ impl<'a> GenCtx<'a> {
     /// ほかはハンドル（`emit_attr_assign`）。中身はどれも VM の `SetAttr` と同じ `attr_assign_ic`。
     pub(super) fn emit_attr_assign_typed(&mut self, oh: &str, attr: &str, v: &str, vt: Ty) {
         let (cb, val) = match vt {
-            Ty::Int => (CB_ASSIGN_INT_FIELD_IC, format!("i64 {v}")),
-            Ty::Float => (CB_ASSIGN_FLOAT_FIELD_IC, format!("double {v}")),
+            Ty::Int if self.trait_fallback.is_none() => (CB_ASSIGN_INT_FIELD_IC, format!("i64 {v}")),
+            Ty::Float if self.trait_fallback.is_none() => (CB_ASSIGN_FLOAT_FIELD_IC, format!("double {v}")),
             _ => {
                 let vh = self.to_handle(v, vt);
                 return self.emit_attr_assign(oh, attr, &vh);

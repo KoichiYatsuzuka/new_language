@@ -253,7 +253,17 @@ impl GenCtx<'_> {
             }
             // `obj.f = s`（`f` は欄を持つクラスの `str` の欄・3-24 の ⅸ）: 置き場から欄へ番地で書く（`str_fields.rs`）
             Stmt::AttrAssign { target: Expr::Attr { object, attr, .. }, value, .. }
-                if !nested && ident_name(value).is_some() && self.str_slot_store_target(object, attr, s.cls.as_deref()).is_some() =>
+                if !nested && ident_name(value).is_some() && self.str_slot_store_target(object, attr, s.cls.as_deref(), None).is_some() =>
+            {
+                s.stored.insert(ident_name(value).unwrap_or_default().to_string());
+                self.sscan_expr(object, nested, s);
+                return;
+            }
+            // `obj::T.f = s`（trait で宣言したフィールド・合成した `__init__` の `self::Error.message = message`・3-24 の ⅹ）
+            Stmt::AttrAssign { target: Expr::TraitAccess { object, trait_name, attr }, value, .. }
+                if !nested
+                    && ident_name(value).is_some()
+                    && self.str_slot_store_target(object, attr, s.cls.as_deref(), Some(trait_name)).is_some() =>
             {
                 s.stored.insert(ident_name(value).unwrap_or_default().to_string());
                 self.sscan_expr(object, nested, s);

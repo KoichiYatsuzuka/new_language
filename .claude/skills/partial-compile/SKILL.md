@@ -813,6 +813,19 @@ need a handle. ⚠ `static_slot_layout` gives no layout for a
 class whose two traits declare the same field name: at run time they are two slots named only by `Trait::f` (open_bugs.md
 #43), so the static table never matched and `CB_INST_BLOCK` always returned null for such a class.
 
+**Trait fields written by the qualified name (object_memory_plan.md 3-24 ⅹ).** `x::T.f = v`, where the receiver's class is a
+slot class that has trait `T` as a base and `f` is one of `T`'s fields (`StaticSlotClass::trait_fields`, filled by
+`static_slot_layout`; at run time `build_field_index` gives `T::f` and the unqualified `f` the same slot), is
+`gen_trait_field_store` (`expr/fields.rs`): a `str` name goes through `gen_str_slot_field_store` (with `trait_name`, which
+`str_slot_store_target` checks with `trait_slot_field`), anything else through `emit_field_assign` (numbers, tagged fields).
+While the write is emitted `GenCtx::trait_fallback` holds `T`, so the slow path of every direct writer calls
+`CB_ASSIGN_TRAIT_ATTR` (`emit_attr_assign` / `emit_attr_assign_typed`; `emit_slot_write` declines because its slow path uses the
+unqualified name) and keeps that callback's error text. The flag is set only around the write itself, never while the value
+is evaluated (a `block:` value may write other fields). The synthesized `__init__` of an exception class
+(`self::Error.message = message`) is the main user, and the `str` scan accepts the qualified store too, so `message` becomes a
+`str` address parameter. ⚠ A `let` trait field is mutable at run time through the name-keyed paths (open_bugs.md #4): the direct
+paths follow the declaration, so a second write in `__init__` is an error only in compiled code.
+
 ### Bindings in Loops (speed_plan.md 2-1)
 
 - `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /

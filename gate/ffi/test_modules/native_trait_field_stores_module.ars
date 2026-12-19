@@ -1,0 +1,39 @@
+trait HasN:
+    mut n: int
+    mut w: float
+    mut label: str
+    mut any: Any
+
+
+trait Named:
+    let name: str
+
+
+class Counter(HasN, Named):
+    mut extra: int
+    fn __init__(mut self, n: int, w: float, label: str, any: Any, name: str, extra: int) -> None:
+        ...
+    fn bump(mut self, k: int, s: str) -> int:
+        ...
+
+
+class Auto(HasN):
+    mut own: int
+    fn __init__(mut self, mut n: int, mut w: float, mut label: str, mut any: Any, mut own: int) -> None:
+        ...
+
+
+class Oops(Error):
+    mut num: int
+    fn __init__(mut self, message: str, mut num: int) -> None:
+        ...
+
+
+fn set_through(mut c: Counter, s: str, k: int) -> None:
+    ...
+
+fn auto_loop(n: int) -> int:
+    ...
+
+fn oops_loop(n: int) -> list[Any]:
+    ...

@@ -1619,6 +1619,10 @@ pub struct StaticSlotClass {
     pub inst_types: Vec<Option<String>>,
     /// [`StaticRawClass::auto_init`] と同じ（合成した `__init__` の格納の順）。
     pub auto_init: Option<Vec<usize>>,
+    /// 基の trait のフィールド（(trait の名前, フィールドの名前)・基の順）。修飾した名前 `x::T.f` は、修飾しない `f` と同じ欄を指す
+    /// （2 つの trait が同じ名前を持つクラスは欄の並びを持たない・上の規則）。生成コードが `x::T.f` を番地で読み書きするのに使う
+    /// （object_memory_plan.md 3-24 の ⅹ）。
+    pub trait_fields: Vec<(String, String)>,
 }
 
 /// フィールドの型の名前が、クラスを定義する時点で何に束縛されているか（[`static_slot_layout`] が欄の種類を決めるのに使う）。
@@ -1706,6 +1710,7 @@ pub fn static_slot_layout(
     }
     // (名前, `mut` か, 型) を `build_field_index` と同じ順・同じ共有で積む
     let mut decl: Vec<(String, bool, String)> = Vec::new();
+    let mut qualified: Vec<(String, String)> = Vec::new();
     for (i, base) in bases.iter().enumerate() {
         // 同じ trait を 2 度は数えない（実行時も同じ修飾名は同じ欄）
         if bases[..i].contains(base) {
@@ -1716,6 +1721,7 @@ pub fn static_slot_layout(
                 return None; // 2 つの trait の同じ名前（別々の欄・上）
             }
             decl.push((fname.clone(), *mutable, type_ann.clone()));
+            qualified.push((base.clone(), fname.clone()));
         }
     }
     for st in body {
@@ -1755,7 +1761,7 @@ pub fn static_slot_layout(
         })
         .collect();
     let auto_init = if bases.iter().any(|b| b == "Error") { None } else { static_auto_init(body, &fields) };
-    Some(StaticSlotClass { fields, slots, inst_types, auto_init })
+    Some(StaticSlotClass { fields, slots, inst_types, auto_init, trait_fields: qualified })
 }
 
 /// 宣言の型 `type_ann` のフィールドの欄の種類と `list` の要素の並び（[`static_slot_layout`] と [`static_exception_desc`] の 1 つの定義）。

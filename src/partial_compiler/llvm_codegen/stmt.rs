@@ -272,8 +272,14 @@ impl<'a> GenCtx<'a> {
                     return;
                 }
                 // `str` の欄へ番地で持つ `str` の名前を書く（3-24 の ⅸ・`str_fields.rs`）
-                if trait_name.is_none() && self.gen_str_slot_field_store(object, attr, value) {
+                if trait_name.is_none() && self.gen_str_slot_field_store(object, attr, value, None) {
                     return;
+                }
+                // trait で宣言したフィールド `x::T.f = v` を修飾しない `x.f` と同じ番地へ書く（3-24 の ⅹ・`expr/fields.rs`）
+                if let Some(t) = trait_name {
+                    if self.gen_trait_field_store(object, t, attr, value) {
+                        return;
+                    }
                 }
                 // ⚠ 値を先に評価し、受け手を後に評価する（VM・CPython・複合代入と同じ・known_bugs.md #70）。上の近道は値の評価が
                 //   何も起こさない形だけなので、順は見えない

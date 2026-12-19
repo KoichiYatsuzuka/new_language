@@ -112,15 +112,18 @@ impl<'a> GenCtx<'a> {
     /// `object.attr = value`（`value` は番地で持つ `str` の名前）を `str` の欄へ番地で書く（このファイルの先頭・3-24 の ⅸ）。出したら `true`、
     /// 当てはまらなければ何も出さずに `false`（呼ぶ側が今までの道を使う）。
     ///
+    /// trait `T` で宣言したフィールドを修飾した名前で書く `object::T.attr = value` は `trait_name` が `Some(T)`（3-24 の ⅹ・
+    /// [`GenCtx::gen_trait_field_store`] が外れた道を `CB_ASSIGN_TRAIT_ATTR` にする）。
+    ///
     /// 例: `fn __init__(mut self, let tag: str): self.tag = tag`
-    pub(super) fn gen_str_slot_field_store(&mut self, object: &Expr, attr: &str, value: &Expr) -> bool {
+    pub(super) fn gen_str_slot_field_store(&mut self, object: &Expr, attr: &str, value: &Expr, trait_name: Option<&str>) -> bool {
         use crate::interpreter::value::{block, owned_addr::HeapKind};
         if self.typed_mode || self.blk_mode || self.terminated || self.blk_self.is_some() {
             return false;
         }
         let Some(slot) = self.str_slot_of(value) else { return false };
         let cls = self.current_class.clone();
-        let Some((class, idx, offset, store)) = self.str_slot_store_target(object, attr, cls.as_deref()) else { return false };
+        let Some((class, idx, offset, store)) = self.str_slot_store_target(object, attr, cls.as_deref(), trait_name) else { return false };
         // 番地で持つローカルの受け手（3-10 の ⅱ）は、その番地（外れた道はハンドルにする）
         let al = self.addr_local_of(object);
         if al.as_ref().is_some_and(|al| al.class != class) {
@@ -262,8 +265,15 @@ impl<'a> GenCtx<'a> {
     /// `self`（`cls` は関数のクラス）か、型検査の注釈が Arrow のクラスの名前（実行時は塊を取るコールバックがクラスの記述を確かめる）。
     /// 欄を持つクラスの `str` の欄（`SlotKind::Str`）か、`str` を受ける `mut` の札つきの欄（`Any`・`str` を含む Union・
     /// `tagged_slot_accepting`）。⚠ 番地で受け取る `str` の仮引数の判定（`str_locals.rs`）が、呼ぶ側の形を決める所と本体の入口で同じ答えを
-    /// 出すよう、関数の外の状態を見ない。
-    pub(super) fn str_slot_store_target(&self, object: &Expr, attr: &str, cls: Option<&str>) -> Option<(String, usize, usize, StrStore)> {
+    /// 出すよう、関数の外の状態を見ない。修飾した名前 `object::T.attr`（`trait_name` が `Some(T)`・3-24 の ⅹ）は、クラスが `T` を基に持ち
+    /// `attr` が `T` のフィールドのときだけ（[`Self::trait_slot_field`]）。
+    pub(super) fn str_slot_store_target(
+        &self,
+        object: &Expr,
+        attr: &str,
+        cls: Option<&str>,
+        trait_name: Option<&str>,
+    ) -> Option<(String, usize, usize, StrStore)> {
         let class = match ident_name(object)? {
             "self" => cls?.to_string(),
             _ => {
@@ -274,6 +284,9 @@ impl<'a> GenCtx<'a> {
                 }
             }
         };
+        if trait_name.is_some_and(|t| !self.trait_slot_field(&class, t, attr)) {
+            return None;
+        }
         let sc = self.slot_classes.get(&class)?;
         let (idx, offset, store) = match self.ref_slot_field(&class, attr, SlotKind::Str) {
             Some((idx, offset)) => (idx, offset, StrStore::Slot { mutable: sc.fields[idx].1 }),

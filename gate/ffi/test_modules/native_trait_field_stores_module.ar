@@ -1,0 +1,66 @@
+# native_trait_field_stores_module.ar — trait で宣言したフィールドへの修飾した書き込み `x::T.f = v` を、修飾しない `x.f` と同じ欄へ
+# 生成コードが番地で書く（object_memory_plan.md 3-24 の ⅹ）。合成した `__init__` の `self::T.f = f`・例外のクラスの
+# `self::Error.message = message` もこの形。
+trait HasN:
+    mut n: int
+    mut w: float
+    mut label: str
+    mut any: Any
+
+trait Named:
+    let name: str
+
+# 明示した `__init__` とメソッドが修飾した名前で書く（数・小数・`str` の名前・札つきの欄）。⚠ 仮引数をフィールドの並びと
+# 揃える（違うとパーサがフィールドどおりの `__init__` も作り、どちらもコンパイルしない・open_bugs.md #3）
+class Counter(HasN, Named):
+    mut extra: int
+
+    fn __init__(mut self, let n: int, let w: float, let label: str, let any: Any, let name: str, let extra: int) -> None:
+        self::Named.name = name
+        self::HasN.n = n
+        self::HasN.w = w
+        self::HasN.label = label
+        self::HasN.any = any
+        self.extra = extra
+
+    fn bump(mut self, let k: int, let s: str) -> int:
+        self::HasN.n = self.n + k
+        self::HasN.w = self.w * 2.0
+        self::HasN.label = s
+        self::HasN.any = s
+        return self.n
+
+# 合成した `__init__`（trait のフィールドは `self::HasN.n = n` などで書く）
+class Auto(HasN):
+    mut own: int
+
+# 例外のクラスの合成した `__init__`（`self::Error.message = message`）
+class Oops(Error):
+    mut num: int
+
+# 注釈で決めた受け手
+fn set_through(mut c: Counter, let s: str, let k: int) -> None:
+    c::HasN.label = s
+    c::HasN.n = k
+
+fn auto_loop(let n: int) -> int:
+    mut t = 0
+    mut i = 0
+    while i < n:
+        let a = Auto(i, 1.5, "x", i, 2)
+        t += a.n + a.own
+        i += 1
+    return t
+
+fn oops_loop(let n: int) -> list[Any]:
+    mut total = 0
+    mut msg = ""
+    mut i = 0
+    while i < n:
+        try:
+            raise Oops("m" + str(i), i)
+        except Oops as e:
+            total += e.num
+            msg = e.message
+        i += 1
+    return [total, msg]

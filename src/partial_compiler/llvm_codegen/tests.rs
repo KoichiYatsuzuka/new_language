@@ -1798,6 +1798,73 @@ fn fill(mut h: H, let n: int) -> list[str]:
     assert_eq!(body.matches("call void @_ar_tagged_drop(").count(), 2, "{body}");
 }
 
+/// trait で宣言したフィールドへの修飾した書き込み `x::T.f = v`（object_memory_plan.md 3-24 の ⅹ）は、修飾しない `x.f = v` と同じ番地の道で
+/// 書く: 数は欄へ直接、番地で持つ `str` の名前は箱を置く。`CB_ASSIGN_TRAIT_ATTR` は外れた道だけで、修飾しない名前の書き込みの IC は
+/// 出さない（外れた道の誤りの文面を保つ）。例外のクラスの合成した `__init__` の `self::Error.message = message` も同じ。
+/// 2 つの trait が同じ名前のフィールドを持つクラス（欄の並びを持たない）は今までどおり `CB_ASSIGN_TRAIT_ATTR` だけ。
+#[test]
+fn trait_fields_are_written_by_address() {
+    let src = "\
+trait HasN:
+    mut n: int
+    mut label: str
+
+trait AlsoN:
+    mut n: int
+
+class C(HasN):
+    mut own: int
+
+    fn set(mut self, let k: int, let s: str) -> None:
+        self::HasN.n = k
+        self::HasN.label = s
+
+class Both(HasN, AlsoN):
+    mut own: int
+
+    fn __init__(mut self, let a: int) -> None:
+        self::HasN.n = a
+        self::AlsoN.n = a
+        self::HasN.label = \"x\"
+        self.own = 0
+
+    fn set(mut self, let k: int) -> None:
+        self::HasN.n = k
+        self::AlsoN.n = k
+
+class Oops(Error):
+    mut num: int
+
+fn boom(let i: int) -> int:
+    raise Oops(\"m\", i)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f} is compiled:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |body: &str, n: usize| body.lines().filter(|l| l.ends_with(&format!("i32 0, i32 {n}"))).count();
+    let set = body_of("C__set");
+    // 2 つの書き込みの外れた道だけ。修飾しない名前の IC（数・ハンドル）は出さない
+    assert_eq!(calls(&set, super::CB_ASSIGN_TRAIT_ATTR), 2, "{set}");
+    let unqualified = [super::CB_ASSIGN_INT_FIELD_IC, super::CB_ASSIGN_ATTR_IC, super::CB_ASSIGN_ATTR_FRESH];
+    assert_eq!(unqualified.iter().map(|&n| calls(&set, n)).sum::<usize>(), 0, "{set}");
+    // どちらも塊の番地を取って欄へ書く（数は値を・`str` は箱の参照を足して置く）
+    assert_eq!(calls(&set, super::CB_INST_BLOCK), 2, "{set}");
+    // 2 つの trait が同じ名前を持つクラスは今までの道だけ
+    let both = body_of("Both__set");
+    assert_eq!(calls(&both, super::CB_ASSIGN_TRAIT_ATTR), 2, "{both}");
+    assert_eq!(calls(&both, super::CB_INST_BLOCK), 0, "{both}");
+    // 例外のクラスの合成した `__init__`: `message` は外れた道だけ
+    let init = body_of("Oops____init__");
+    assert_eq!(calls(&init, super::CB_ASSIGN_TRAIT_ATTR), 1, "{init}");
+    assert!(calls(&init, super::CB_INST_BLOCK) >= 1, "{init}");
+}
+
 /// `self` の入れ子の受け手の番地を覚える `mut self` のメソッドは、番地を受け取る変種（`@X_pre(.., ptr ..)`）を持ち、
 /// 置き場をその番地で始める（copy_alloc_speed_plan.md 7-19）。`_impl` は空の番地で `_pre` を呼ぶだけ。同じクラスの
 /// `self.m(..)` は覚えている番地を渡して `_pre` を呼び、受け手が `self` でない呼び出しは `_impl`。`let self` のメソッドには

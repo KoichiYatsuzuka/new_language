@@ -221,4 +221,50 @@ impl<'a> GenCtx<'a> {
         }
         self.emit_attr_assign_typed(oh, attr, v, vt);
     }
+
+    /// 欄を持つクラス `class` の修飾した名前 `T::attr`（trait `T` で宣言したフィールド）が、修飾しない `attr` と同じ欄か
+    /// （`StaticSlotClass::trait_fields`・実行時の `Interpreter::build_field_index` も同じ欄に 2 つの名前を付ける・3-24 の ⅹ）。
+    pub(in crate::partial_compiler::llvm_codegen) fn trait_slot_field(&self, class: &str, trait_name: &str, attr: &str) -> bool {
+        self.slot_classes
+            .get(class)
+            .is_some_and(|sc| sc.trait_fields.iter().any(|(t, f)| t == trait_name && f == attr))
+    }
+
+    /// `object::T.attr = value`（trait `T` で宣言したフィールド・object_memory_plan.md 3-24 の ⅹ）を、受け手のクラスが欄を持ち `T` を基に
+    /// 持つとき（[`Self::trait_slot_field`]）、修飾しない `object.attr = value` と同じ番地の道で書く: 番地で持つ `str` の名前は
+    /// [`Self::gen_str_slot_field_store`]、ほかは値と受け手を評価して [`Self::emit_field_assign`]（数・札つきの欄）。外れた道は
+    /// [`GenCtx::trait_fallback`] で今までの `CB_ASSIGN_TRAIT_ATTR`（誤りの文面を保つ）。当てはまらなければ何も出さずに `false`。
+    /// ⚠ `trait_fallback` を立てるのは書き込みの間だけ（値の評価の中の `block:` などの書き込みは修飾しない名前のまま）。
+    ///
+    /// 例: 合成した `__init__` の `self::Error.message = message`（例外のクラスの `message`）
+    pub(in crate::partial_compiler::llvm_codegen) fn gen_trait_field_store(
+        &mut self,
+        object: &Expr,
+        trait_name: &str,
+        attr: &str,
+        value: &Expr,
+    ) -> bool {
+        let cls = self.current_class.clone();
+        let by_name = self.str_slot_of(value).is_some()
+            && self.str_slot_store_target(object, attr, cls.as_deref(), Some(trait_name)).is_some();
+        let by_class = self.receiver_class(object).is_some_and(|r| self.trait_slot_field(&r.class, trait_name, attr));
+        if !by_name && !by_class {
+            return false;
+        }
+        // 値は名前（評価は何も起こさない）・受け手は名前なので、書き込みの間だけ立てる
+        self.trait_fallback = Some(trait_name.to_string());
+        let stored = by_name && self.gen_str_slot_field_store(object, attr, value, Some(trait_name));
+        self.trait_fallback = None;
+        if stored {
+            return true;
+        }
+        // 値を先に評価し、受け手を後に（今までの道と同じ順）
+        let (val, vt) = self.gen_expr(value);
+        let (obj, ot) = self.gen_expr(object);
+        let oh = self.to_handle(&obj, ot);
+        self.trait_fallback = Some(trait_name.to_string());
+        self.emit_field_assign(object, &oh, attr, &val, vt);
+        self.trait_fallback = None;
+        true
+    }
 }
