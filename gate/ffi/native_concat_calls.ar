@@ -1,0 +1,25 @@
+# native_concat_calls.ar — 連結の部分にある `str` の関数の呼び出しを一時の置き場へ書かせる（object_memory_plan.md 3-24 の ⅹⅷ）
+# 値を確かめる。一時の置き場を手放さないこと・2 回放さないことは scripts/obj_census.ps1 が数で見る。
+import test_modules.native_concat_calls_module as m
+from ..lib.check import check_eq
+
+check_eq(m.bang_all(3), ["w0!", "w1!", "w2!"], "appended to a list of str")
+check_eq(m.pairs(3), "w0-w1;w1-w2;w2-w3;", "two calls in one concatenation")
+check_eq(m.grow(3), ">w0.w1.w2.", "the right side of +=")
+check_eq(m.fmt(2), ["w0:0", "w1:1"], "an f-string part")
+check_eq([m.quoted(4), m.nested(5)], ["'w4'", "[w5x]!"], "returned values and arguments")
+check_eq(m.caught(2), ["Enegative: -2", "Enegative: -1", "<w0>", "<w1>"], "an error in the middle")
+mut errs: list[str] = []
+try:
+    check_eq(m.fails_inside(-7), "unreachable", "unreachable")
+except ValueError as e:
+    errs.append(str(e))
+check_eq(errs, ["negative: -7"], "an error leaves the function")
+check_eq(m.fails_inside(3), "aw3b", "no error")
+mut h = m.Holder("x")
+check_eq(m.before_and_after(h), "xbx+", "an earlier part keeps its value")
+check_eq(h.name, "x+", "the callee changed the field")
+check_eq(m.lens(12), 12 * 4 + 2, "lengths only")
+# 長いループ（周ごとに一時の置き場を放す）
+check_eq(len(m.bang_all(5000)), 5000, "a long loop")
+check_eq(m.bang_all(5000)[4999], "w4999!", "the last element")

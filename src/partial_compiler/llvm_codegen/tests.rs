@@ -5221,6 +5221,38 @@ fn put(mut m: Machine) -> str:
     assert_eq!(ir.matches("declare void @llvm.memcpy.p0.p0.i64(").count(), 1, "{ir}");
 }
 
+/// 連結の部分にある、置き場へ書く `str` の関数の呼び出しは、一時の置き場へ書かせて欄の番地（部分の種類 4）として渡す（object_memory_plan.md
+/// 3-24 の ⅹⅷ）: 速い道は `@word_str` と `@_ar_concat_into` だけで、結果をアリーナへ移す包み（`@word_impl` の `CB_STR_SLOT_GIVE`）を呼ばない。
+/// 連結のコールバック（`CB_STR_CONCAT_INTO_H`）は書かなかったとき（誤りで抜けた）の道の 1 箇所だけ。
+#[test]
+fn str_returning_calls_in_concatenations_write_into_temp_slots() {
+    let src = "\
+fn word(let i: int) -> str:
+    return \"w\" + str(i)
+
+fn bang_all(let n: int) -> str:
+    mut s = \"\"
+    for i in range(n):
+        s = word(i) + \"!\"
+    return s
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = ir.find("@bang_all_str(i64").and_then(|i| ir[..i].rfind("define ")).unwrap_or_else(|| panic!("{ir}"));
+    let body: Vec<&str> = ir[start..].lines().take_while(|l| *l != "}").collect();
+    let calls = |cb: usize| body.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
+    let text = body.join("\n");
+    assert_eq!(text.matches("call i64 @word_str(").count(), 1, "{text}");
+    assert!(!text.contains("@word_impl("), "{text}");
+    assert_eq!(calls(super::CB_STR_CONCAT_INTO_H), 1, "{text}");
+    assert_eq!(calls(super::CB_STR_SLOT_GIVE), 0, "{text}");
+    // 部分の種類 4（置き場が空なら 0）
+    assert!(text.contains("i64 0, i64 4"), "{text}");
+}
+
 /// 生成の初期化で、札つきの欄へ数・真偽値（比較の結果の `i1` を含む）・`None`・連結の `str`・作りたての子を、`str` の欄へリテラルを
 /// 番地で書く（object_memory_plan.md 3-21 の ⅺ）。どの引数も `CB_INIT_SLOTS(_AT)` へ回さず、リテラルはハンドルを作らない。
 #[test]

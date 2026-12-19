@@ -138,6 +138,26 @@ impl<'a> GenCtx<'a> {
                 slot_parts = true;
                 continue;
             }
+            // 置き場へ書く `str` の関数の呼び出し（3-24 の ⅹⅷ・`str_returns.rs`）: 一時の置き場へ書かせて（`@f_str`）、置き場を欄の番地として
+            // 渡す（アリーナに積まない）。置き場は呼び出しの結果だけが持つので、後ろの葉の評価で変わらない。誤りで抜けたら置き場は空のまま
+            if !for_len && !self.terminated && self.str_ret_call(leaf).is_some() {
+                let tmp = self.new_temp_owned_slot(super::super::owned::ObjTy::Str);
+                if self.emit_str_call_into(&tmp, leaf) {
+                    temps.push(tmp.clone());
+                    let (a, isnull) = self.str_slot_addr(&tmp);
+                    let k = self.fresh_reg();
+                    self.ec(&format!("{k} = select i1 {isnull}, i64 0, i64 4"));
+                    let ai = self.fresh_reg();
+                    self.ec(&format!("{ai} = ptrtoint ptr {a} to i64"));
+                    let v = self.fresh_reg();
+                    self.ec(&format!("{v} = select i1 {isnull}, i64 0, i64 {ai}"));
+                    parts.push([format!("i64 {k}"), format!("i64 {v}"), "i64 0".to_string()]);
+                    lens.push(PartLen::Slot { addr: a, isnull, handle: "0".to_string(), miss: None });
+                    slot_parts = true;
+                    continue;
+                }
+                self.release_temp_owned(&tmp);
+            }
             let inert_after = || leaves[li + 1..n_leaves].iter().all(|l| self.concat_leaf_inert(l));
             // 文字列の `str(s)` / `format(s)`（f 文字列の `{x.f}`）は元の文字列なので、引数の欄を渡す
             let target = match self.text_call_arg(leaf) {

@@ -897,6 +897,15 @@ loop (`hoistable_text_params`: loop depth >= 1, one target, nested `fn` bodies s
 (`NumForLoop::reuse_run`, `emit_str_elem_loop(.., Some(&fl))`, no per-loop drop). `end_hoisted_text_runs` drops it after the body;
 `return` and the error exits already drop `iter_scopes[0]` onward. Not in typed or receiver-block bodies.
 
+**A `str`-returning call inside a concatenation writes into a temp slot (object_memory_plan.md 3-24 ⅹⅷ, `concat_parts_ir_with`).** A
+leaf of a concatenation (`word(i) + "!"`, an f-string part, the right side of `s += ..`) that is a call of a function in `str_ret_fns`
+(`str_ret_call`) is evaluated with `emit_str_call_into` into a temp owned `str` slot (`ConcatParts::temps`, released after the
+concatenation) and passed as a part of kind 4 (the slot's address; kind 0 with handle 0 when the call raised and left it empty). The
+call no longer goes through `@f_impl`, whose wrapper moved the result into the arena (`CB_STR_SLOT_GIVE`), and the concatenation no
+longer has a handle part, so `@_ar_concat_into` writes it instead of `CB_STR_CONCAT_INTO_H`. The leaf is still evaluated in its place
+(left to right); an earlier field part is already snapshotted because a call is not inert (`concat_leaf_inert`). Not on the
+length-only path (`gen_concat_len`, `for_len`).
+
 ### Bindings in Loops (speed_plan.md 2-1)
 
 - `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /

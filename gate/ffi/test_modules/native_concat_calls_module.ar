@@ -1,0 +1,85 @@
+# native_concat_calls_module.ar — 連結の部分にある、置き場へ書く `str` の関数の呼び出し（object_memory_plan.md 3-24 の ⅹⅷ）。
+# gate/ffi/native_concat_calls.ar が読む。
+#
+# `str` を返す関数（`str_returns.rs` が置き場へ書かせる形）を連結の部分で呼ぶと、結果を一時の置き場へ書かせ、置き場を欄の番地として
+# 連結へ渡す（アリーナに積まない）。部分は左から評価し、誤りで抜けたら一時の置き場は空のまま放す。
+
+class Holder:
+    mut name: str
+
+fn word(let i: int) -> str:
+    return "w" + str(i)
+
+fn checked(let i: int) -> str:
+    if i < 0:
+        raise ValueError("negative: " + str(i))
+    return word(i)
+
+fn wrap(let s: str) -> str:
+    return "[" + s + "]"
+
+# 呼ばれた側が、連結の前の部分（欄）を書き換える
+fn bump(mut o: Holder) -> str:
+    o.name = o.name + "+"
+    return "b"
+
+# `list[str]` へ、呼び出しの結果と文字列の連結を足す
+fn bang_all(let n: int) -> list[str]:
+    mut xs: list[str] = []
+    for i in range(n):
+        xs.append(word(i) + "!")
+    return xs
+
+# 部分が 2 つとも呼び出し・`str` のローカルへ
+fn pairs(let n: int) -> str:
+    mut out = ""
+    for i in range(n):
+        let s = word(i) + "-" + word(i + 1)
+        out += s + ";"
+    return out
+
+# 書き足しの右辺
+fn grow(let n: int) -> str:
+    mut s = ">"
+    for i in range(n):
+        s += word(i) + "."
+    return s
+
+# f 文字列の部分
+fn fmt(let n: int) -> list[str]:
+    mut xs: list[str] = []
+    for i in range(n):
+        xs.append(f"{word(i)}:{i}")
+    return xs
+
+# `return` の値（呼ぶ側の置き場へ書く本体の中）
+fn quoted(let i: int) -> str:
+    return "'" + word(i) + "'"
+
+# 引数の中にも連結の呼び出し
+fn nested(let i: int) -> str:
+    return wrap(word(i) + "x") + "!"
+
+# 連結の途中で誤り（一時の置き場は空のまま）
+fn fails_inside(let i: int) -> str:
+    return "a" + checked(i) + "b"
+
+fn caught(let n: int) -> list[str]:
+    mut out: list[str] = []
+    for i in range(-2, n):
+        try:
+            out.append("<" + checked(i) + ">")
+        except ValueError as e:
+            out.append("E" + str(e))
+    return out
+
+# 前の部分の欄は、呼び出しの前の値
+fn before_and_after(mut o: Holder) -> str:
+    return o.name + bump(o) + o.name
+
+# 長さだけを数える道（今までどおり）
+fn lens(let n: int) -> int:
+    mut acc = 0
+    for i in range(n):
+        acc += len(word(i) + "xy")
+    return acc
