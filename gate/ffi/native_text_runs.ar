@@ -1,0 +1,28 @@
+# native_text_runs.ar — 別のループの中で回る `let list[str]` の仮引数の並びを、入口で 1 回だけ作る（object_memory_plan.md 3-24 の ⅹⅶ）
+import test_modules.native_text_runs_module as m
+from ..lib.check import check_eq
+
+let xs = ["a", "bb", "", "dddd", "ccc"]
+mut ms = ["x", "yy"]
+# 周 i で長さが i より長い要素（4 + 3 + 2 + 1 + 0）
+check_eq(m.count_long(5, xs), 10, "the inner loop walks the run made at the entry")
+check_eq(m.count_long(3, ms), 3, "a mut argument (copied)")
+check_eq(m.first_hits(6, xs), ["a", "bb", "dddd", "dddd"], "break and continue in the inner loop")
+check_eq(m.find_at(4, xs, "ccc"), 303, "return from the inner loop")
+check_eq(m.find_at(4, xs, "zz"), -1, "falling off the end")
+# 周 0・3・6 は "a" の後の "bb" で出す（1 + 1000）、ほかの 4 周は 5 個ずつ
+check_eq(m.caught(7, xs), 3 * 1001 + 4 * 5, "an exception caught by the outer loop")
+mut msg = ""
+try:
+    m.escapes(5, xs)
+except KeyError as e:
+    msg = str(e)
+check_eq(msg, "'bb2'", "an exception leaving the function")
+check_eq(m.count_long(5, xs), 10, "the iterator table after the exception")
+check_eq(m.never(0, xs), 0, "the outer loop never runs")
+check_eq(m.never(3, xs), 11, "a while loop around the inner loop")
+check_eq(m.pairs(xs, ["p", "", "qq"]), 10, "two parameters iterated inside each other")
+# 周ごとに width(xs) = 10 と要素の長さ（3 周 × (5 × 10 + 10)）
+check_eq(m.calls_inside(3, xs), 180, "a call that makes its own iterator inside the inner loop")
+check_eq(m.lengths(3, xs), [3, 4, 5], "a for expression with loop_yield")
+check_eq(m.count_long(2, []), 0, "an empty list")

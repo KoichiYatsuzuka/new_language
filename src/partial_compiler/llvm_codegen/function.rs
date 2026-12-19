@@ -50,6 +50,7 @@ impl<'a> GenCtx<'a> {
         self.addr_param_blocks.clear();
         self.mut_param_blocks.clear();
         self.end_self_zero();
+        self.hoisted_texts.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -268,8 +269,11 @@ impl<'a> GenCtx<'a> {
         self.bind_str_params(params, body);
         // 塊の番地を持つ `dict` の仮引数と候補（3-3 の ⅳ・`dict_inline.rs`）
         self.bind_dict_addrs(params, body);
+        // 別のループの中で回る `let list[str]` の仮引数の並び（3-24 の ⅹⅶ・`text_runs.rs`）
+        self.begin_hoisted_text_runs(params, body);
 
         self.gen_stmts(body);
+        self.end_hoisted_text_runs();
 
         // Fallback return (unreachable after optimiser)
         if ret_ty == Ty::Float {
@@ -728,6 +732,7 @@ call:
         self.addr_param_blocks.clear();
         self.mut_param_blocks.clear();
         self.end_self_zero();
+        self.hoisted_texts.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -888,6 +893,7 @@ call:
         self.addr_param_blocks.clear();
         self.mut_param_blocks.clear();
         self.end_self_zero();
+        self.hoisted_texts.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -988,6 +994,7 @@ call:
         self.addr_param_blocks.clear();
         self.mut_param_blocks.clear();
         self.end_self_zero();
+        self.hoisted_texts.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();

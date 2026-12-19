@@ -1148,6 +1148,13 @@ impl<'a> GenCtx<'a> {
             self.pop_for_ctx(&ctx);
             return;
         }
+        // 入口で並びを作った `let list[str]` の仮引数（3-24 の ⅹⅶ・`text_runs.rs`）: 反復対象を読まずに、その並びを回る
+        if let Some(fl) = ident_name(iter).and_then(|n| self.hoisted_texts.get(n)).cloned() {
+            if self.str_elem_loop_ok(target, iter, body) {
+                self.emit_str_elem_loop(target, "0", None, body, loop_blk, exit_blk, &ctx, head, Some(&fl));
+                return;
+            }
+        }
         // 1. カウンタのループ（イテレータもループ変数の箱詰めも作らない）。
         // 載らなければ、評価済みの引数で range を作って今までの道へ（引数は 1 回だけ評価する）。
         // 数の並びの `x.f`（欄を持つクラスの `list` の欄）は、欄の番地を入口へ渡す（object_memory_plan.md 3-1 の ⅴ の ①）
@@ -1212,7 +1219,7 @@ impl<'a> GenCtx<'a> {
         }
         // 2'. `str` の並び（3-21 の ⅳ・`str_views.rs`）: ループ変数を借りた `str` の置き場にして、要素をアリーナへ積まない
         if self.str_elem_loop_ok(target, iter, body) {
-            self.emit_str_elem_loop(target, &ih, slot_addr.as_deref(), body, loop_blk, exit_blk, &ctx, head);
+            self.emit_str_elem_loop(target, &ih, slot_addr.as_deref(), body, loop_blk, exit_blk, &ctx, head, None);
             return;
         }
         // 3. 要素の並び（`CB_ITER_BEGIN`）か 1 つずつ（`CB_ITER_NEXT_AT`）の道（7-20）

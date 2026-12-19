@@ -182,6 +182,7 @@ impl<'a> GenCtx<'a> {
             self_zero:             false,
             self_h_regs:           HashSet::new(),
             self_copy_tmp:         None,
+            hoisted_texts:         HashMap::new(),
         }
     }
 

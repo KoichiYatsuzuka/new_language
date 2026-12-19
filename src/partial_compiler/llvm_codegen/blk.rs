@@ -862,6 +862,7 @@ impl<'a> GenCtx<'a> {
         self.addr_param_blocks.clear();
         self.mut_param_blocks.clear();
         self.end_self_zero();
+        self.hoisted_texts.clear();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();

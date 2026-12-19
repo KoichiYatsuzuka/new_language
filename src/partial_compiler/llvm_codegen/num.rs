@@ -909,6 +909,16 @@ impl<'a> GenCtx<'a> {
         fl
     }
 
+    /// 入口で作った並び `fl`（`text_runs.rs`・3-24 の ⅹⅶ）をもう一度回る置き場: イテレータ・番地・個数は同じで、番号の置き場だけ新しく
+    /// 作って 0 にする（表には積まない・抜けても捨てない）。
+    pub(super) fn reuse_run(&mut self, fl: &NumForLoop) -> NumForLoop {
+        let idx_al = format!("%_nidx{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{idx_al} = alloca i64, align 8"));
+        self.ec(&format!("store i64 0, ptr {idx_al}"));
+        NumForLoop { idx_al, ..fl.clone() }
+    }
+
     /// `for` の見出し（[`Self::emit_num_for_begin`]）: 次の要素を数の置き場 `tgt_al` へ書き、本体の最初のブロックで終わる。
     /// `fuse` は周ごとの巻き戻しの保存点（`emit_for_next` と同じ・7-15 / 7-20）。
     pub(super) fn emit_num_for_next(&mut self, fl: &NumForLoop, fuse: &str, tgt_al: &str, t: Ty, exit: &str) {
@@ -944,6 +954,7 @@ impl<'a> GenCtx<'a> {
 }
 
 /// `for x in <list[int] / list[float]>` の置き場（[`GenCtx::emit_num_for_begin`]）。
+#[derive(Clone)]
 pub(super) struct NumForLoop {
     pub(super) iter_al: String,
     ptr_al: String,

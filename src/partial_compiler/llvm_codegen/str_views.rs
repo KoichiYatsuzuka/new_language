@@ -209,7 +209,7 @@ impl GenCtx<'_> {
 
     /// `exempt`: ここの `raise e` / `return e` はループに入るごとに高々 1 回しか走らない（本体の中の `try` の内でない）。その式で `t` を値として
     /// 読むのは安全網（文字列・ハンドルを作る）で、回数が周の数に比例しないので許す（3-21 の ⅳ）。
-    fn vscan_stmts(&self, body: &[Stmt], t: &str, nested: bool, exempt: bool, ok: &mut bool) {
+    pub(super) fn vscan_stmts(&self, body: &[Stmt], t: &str, nested: bool, exempt: bool, ok: &mut bool) {
         for st in body {
             if !*ok {
                 return;
@@ -416,8 +416,13 @@ impl GenCtx<'_> {
         exit: &str,
         ctx: &Option<BlockCtx>,
         head: &mut dyn FnMut(&mut Self),
+        hoisted: Option<&super::num::NumForLoop>,
     ) {
-        let fl = self.emit_text_for_begin(ih, slot_addr);
+        // 入口で作った並び（3-24 の ⅹⅶ・`text_runs.rs`）は番号の置き場だけ新しくして回り、抜けても捨てない
+        let fl = match hoisted {
+            Some(h) => self.reuse_run(h),
+            None => self.emit_text_for_begin(ih, slot_addr),
+        };
         let slot = format!("%_sel{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{slot} = alloca ptr, align 8"));
@@ -435,6 +440,8 @@ impl GenCtx<'_> {
         self.pop_for_ctx(ctx);
         self.start_block(exit);
         self.str_slots.remove(target);
-        self.drop_iter_scope(&fl.iter_al);
+        if hoisted.is_none() {
+            self.drop_iter_scope(&fl.iter_al);
+        }
     }
 }

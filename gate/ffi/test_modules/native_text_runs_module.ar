@@ -1,0 +1,96 @@
+# native_text_runs_module.ar — 別のループの中で回る `let list[str]` の仮引数の並びを、入口で 1 回だけ作る（object_memory_plan.md 3-24 の ⅹⅶ）
+# 生成コードは並びをイテレータの表のいちばん下に置き、内のループは番号だけ新しくして回る（抜けても捨てない）。どの出口（`return`・
+# `break`・捕まえた例外・外へ出る例外・最後に落ちる道）でも表が崩れず、入ったときの要素を回ること。
+
+fn count_long(let n: int, let xs: list[str]) -> int:
+    mut c = 0
+    for i in range(n):
+        for x in xs:
+            if len(x) > i:
+                c += 1
+    return c
+
+# 内のループの `break` / `continue`
+fn first_hits(let n: int, let xs: list[str]) -> list[str]:
+    mut out: list[str] = []
+    for i in range(n):
+        for x in xs:
+            if len(x) == 0:
+                continue
+            if len(x) > i:
+                out.append(x)
+                break
+    return out
+
+# 内のループの中の `return`
+fn find_at(let n: int, let xs: list[str], let want: str) -> int:
+    for i in range(n):
+        for x in xs:
+            if x == want and i == n - 1:
+                return i * 100 + len(x)
+    return -1
+
+# 内のループで出して外のループで捕まえる
+fn caught(let n: int, let xs: list[str]) -> int:
+    mut total = 0
+    for i in range(n):
+        try:
+            for x in xs:
+                if len(x) == 2 and i % 3 == 0:
+                    raise ValueError(x)
+                total += 1
+        except ValueError as e:
+            total += 1000
+    return total
+
+# 関数の外へ出る例外
+fn escapes(let n: int, let xs: list[str]) -> int:
+    mut total = 0
+    for i in range(n):
+        for x in xs:
+            if i == 2 and x == "bb":
+                raise KeyError(x + str(i))
+            total += 1
+    return total
+
+# 外のループが 1 周もしない（並びは作って捨てる）
+fn never(let n: int, let xs: list[str]) -> int:
+    mut c = 0
+    while c < n:
+        for x in xs:
+            c += len(x)
+        c += 1
+    return c
+
+# 2 つの仮引数を互いの中で回る（どちらも入口で作る）・外の `for` も同じ仮引数
+fn pairs(let xs: list[str], let ys: list[str]) -> int:
+    mut c = 0
+    for x in xs:
+        for y in ys:
+            for x2 in xs:
+                if x == x2 and len(y) > 0:
+                    c += 1
+    return c
+
+fn width(let ws: list[str]) -> int:
+    mut w = 0
+    for s in ws:
+        w += len(s)
+    return w
+
+# 内のループで、自分のイテレータを作る関数を呼ぶ（表のその上に積んで捨てる）
+fn calls_inside(let n: int, let xs: list[str]) -> int:
+    mut c = 0
+    for i in range(n):
+        for x in xs:
+            c += width(xs) + len(x)
+    return c
+
+# 式の `for`（`loop_yield`）も同じ並び
+fn lengths(let n: int, let xs: list[str]) -> list[int]:
+    mut out: list[int] = []
+    for i in range(n):
+        let ls = for x in xs -> list[int]:
+            loop_yield len(x) + i
+        out.append(ls[len(ls) - 1])
+    return out

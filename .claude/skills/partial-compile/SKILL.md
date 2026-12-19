@@ -888,6 +888,15 @@ only (these lines are tagged `; sz`). After the body, `self_zero_ok` checks that
 stores, `ret`, `phi`); a body that fails is put in `zero_self_evicted` and regenerated without handle 0. This is a fixpoint like
 `blk_evicted`, and in practice no gate or example module is evicted.
 
+**The text snapshot of a `let list[str]` parameter is taken once per call (object_memory_plan.md 3-24 ⅹⅶ, `text_runs.rs`).**
+`for x in p` over a `let` parameter annotated `list[str]` takes a snapshot of the texts (`CB_ITER_BEGIN_NUM` text mode) and drops it
+(`CB_ITER_DROP`) each time the loop starts. A `let` parameter cannot change during the call, so when such a loop sits inside another
+loop (`hoistable_text_params`: loop depth >= 1, one target, nested `fn` bodies skipped) and its body qualifies for the element loop
+(`vscan_stmts`, the same test as `str_elem_loop_ok`), `begin_hoisted_text_runs` takes the snapshot at function entry
+(`hoisted_texts`, before any iterator scope, so it is index 0 of the iterator stack) and each loop reuses it with a fresh index
+(`NumForLoop::reuse_run`, `emit_str_elem_loop(.., Some(&fl))`, no per-loop drop). `end_hoisted_text_runs` drops it after the body;
+`return` and the error exits already drop `iter_scopes[0]` onward. Not in typed or receiver-block bodies.
+
 ### Bindings in Loops (speed_plan.md 2-1)
 
 - `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /

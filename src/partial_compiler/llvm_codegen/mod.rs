@@ -1753,6 +1753,8 @@ struct GenCtx<'a> {
     self_h_regs: HashSet<String>,
     /// 直前の `let self` の写しを 0 のハンドルで渡したときの、写しを持つ一時の置き場（呼んだ後で放す・3-24 の ⅹⅵ）。
     self_copy_tmp: Option<String>,
+    /// 入口で要素の並びを作った `let list[str]` の仮引数（名前 → 並びの置き場・3-24 の ⅹⅶ・`text_runs.rs`）。
+    hoisted_texts: HashMap<String, num::NumForLoop>,
 }
 
 /// `Expr` が annotatable（パーサが node-id を採番する変種）なら node-id を返す。
@@ -3185,6 +3187,7 @@ mod tagged_stores;
 mod obj_lists;
 mod self_rewind;
 mod self_zero;
+mod text_runs;
 mod cb_census;
 pub(crate) use cb_census::{cb_census_tsv, cb_count_instrument, cb_name_kind};
 mod expr;
