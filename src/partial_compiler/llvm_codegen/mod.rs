@@ -1739,6 +1739,20 @@ struct GenCtx<'a> {
     /// `self` をフィールドの読み書きと受け手にしか使わないメソッド（`pinned::pinned_safe_methods`・3-1 の ⅱ の ⑤）。ループ変数を
     /// 留め置きの欄で持つループ（`stmt.rs` の `pinned_loop_class`）は、受け手にするコンパイル済みのメソッドがここにあること。
     pinned_safe: std::rc::Rc<HashSet<String>>,
+    /// `self` のハンドルが 0 でありうる `let self` のメソッド（object_memory_plan.md 3-24 の ⅹⅵ・`self_zero.rs`）: 呼ぶ側は `mut` の受け手を
+    /// 番地のまま写した（`CB_COPY_LET_SELF`）とき、写しをアリーナへ移さずに、ハンドル 0 と写しの塊（`%_bps`）を渡し、呼んだ後で写しを
+    /// 放す。呼ばれる側の外れた道は、ハンドルが 0 なら塊からハンドルを作る。候補から始め、本体が `self` のハンドルをコールバックの
+    /// 引数のほかに使ったもの（[`Self::zero_self_evicted`]）を外して作り直す（集合は減る一方なので止まる）。
+    zero_self_fns: HashSet<String>,
+    /// この周回の生成で [`Self::zero_self_fns`] から外すと分かったメソッド。
+    zero_self_evicted: HashSet<String>,
+    /// 生成中の本体が [`Self::zero_self_fns`] のメソッドの `_pre` か（`self` のハンドルが 0 なら塊は `%_bps`）。
+    self_zero: bool,
+    /// [`Self::self_zero`] の本体で `self` のハンドルを持つレジスタ（`%_h0` と、変数 `self` から読んだ値）。コールバックの引数に来たら
+    /// 0 のときだけ塊からハンドルを作って渡す（`self_zero.rs`）。
+    self_h_regs: HashSet<String>,
+    /// 直前の `let self` の写しを 0 のハンドルで渡したときの、写しを持つ一時の置き場（呼んだ後で放す・3-24 の ⅹⅵ）。
+    self_copy_tmp: Option<String>,
 }
 
 /// `Expr` が annotatable（パーサが node-id を採番する変種）なら node-id を返す。
@@ -2824,6 +2838,8 @@ fn generate_llvm_module_with(
             .collect();
         std::rc::Rc::new(pinned::pinned_safe_methods(&methods, &method_symbol))
     };
+    // `self` のハンドルが 0 でありうるメソッド（3-24 の ⅹⅵ・`self_zero.rs`）: 最初の周回で候補を決め、本体が外れたものを外す
+    let mut zero_self: Option<HashSet<String>> = None;
     let mut ctx = loop {
         let mut ctx = GenCtx::new(&module_fns, &fn_sigs, &class_fields, &class_fields_ord, &all_class_fields, &fast_fns, annotations);
         ctx.owned_test = owned_test;
@@ -2859,6 +2875,15 @@ fn generate_llvm_module_with(
             .filter(|f| f.class_name.as_deref().is_some_and(|c| ctx.block_readable_class(c)))
             .map(|f| f.symbol.clone())
             .collect();
+        ctx.zero_self_fns = zero_self
+            .get_or_insert_with(|| {
+                eligible
+                    .iter()
+                    .filter(|f| !f.is_gen && self_zero::zero_self_candidate(f.params, f.body, ctx.self_block_fns.contains(&f.symbol)))
+                    .map(|f| f.symbol.clone())
+                    .collect()
+            })
+            .clone();
         // 戻り値を持っている番地で返す自由関数（3-10 の ⅳ）。番地で受け取る仮引数の判定（欄への格納の右辺のメソッド・3-10 の ⅻ）が使うので先に
         // `return g(..)` で同じ形の関数を返す関数も含める（3-10 の ⅹ・最大の不動点）
         let own_cands = eligible
@@ -2970,6 +2995,7 @@ fn generate_llvm_module_with(
             && ctx.fn_fails == failing
             && ctx.fn_overflows == overflow
             && ctx.blk_evicted.is_empty()
+            && ctx.zero_self_evicted.is_empty()
             && reqs_next == blk_reqs
             && ctx.pre_found == pre_lists
             && ctx.arg_blk_found == arg_blk_params
@@ -2991,6 +3017,11 @@ fn generate_llvm_module_with(
         blk_reqs = reqs_next;
         for s in &ctx.blk_evicted {
             blk_ok.remove(s);
+        }
+        if let Some(z) = zero_self.as_mut() {
+            for s in &ctx.zero_self_evicted {
+                z.remove(s);
+            }
         }
     };
 
@@ -3153,6 +3184,7 @@ mod str_fields;
 mod tagged_stores;
 mod obj_lists;
 mod self_rewind;
+mod self_zero;
 mod cb_census;
 pub(crate) use cb_census::{cb_census_tsv, cb_count_instrument, cb_name_kind};
 mod expr;

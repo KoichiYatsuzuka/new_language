@@ -66,6 +66,8 @@ impl<'a> GenCtx<'a> {
             .flatten();
         let (oh, explicit, copy_blk) =
             self.method_call_operands(sym, object, oh, ot, args, arg_exprs, &arg_blocks, recv_blk.as_deref());
+        // 0 のハンドルで渡した `let self` の写し（3-24 の ⅹⅵ）: 呼んだ後で放す
+        let copy_tmp = self.self_copy_tmp.take();
         let save = self.finish_call_save(outer);
         // 塊も受け取る仮引数（3-24 の ⅲ）へ渡す塊（仮引数の位置ごと・受け手が 0）
         let arg_blks = self.arg_blk_operands(sym, 1, arg_exprs, &explicit);
@@ -115,7 +117,11 @@ impl<'a> GenCtx<'a> {
         });
         // ⚠ メソッドのクラスの文脈は切り替えない（object_memory_plan.md 3-26・D-26: 文脈を読む `getattr` などの実行時の検査は無くなった。
         //   以前は `CB_ENTER_METHOD_CTX` / `CB_LEAVE_METHOD_CTX` で包んでいた）
-        self.call_impl(sym, &all_params, ret, save, pre)
+        let r = self.call_impl(sym, &all_params, ret, save, pre);
+        if let Some(t) = copy_tmp {
+            self.release_temp_owned(&t);
+        }
+        r
     }
 
     /// 注釈で決めた受け手 `oh` のメソッド呼び出しのガード: 受け手が本当に `cls`（今のモジュールの大域のその名前のクラス）の

@@ -877,6 +877,17 @@ reads). An int add passes the slot to runtime field 33 `set_add_num_at` (`CB_SET
 text add (literals too — `gen_fast_method_lit` steps aside) writes the text into a temp `str` slot and passes both to field 34
 `set_add_text_at`. False (empty slot, undecided) → the old `CB_SET_ADD_NUM` / `CB_PUSH_TEXT` with the handle. `RUNTIME_TABLE_LEN` 33 → 35.
 
+**A copied `let self` receiver goes by handle 0 (object_memory_plan.md 3-24 ⅹⅵ, `self_zero.rs`).** For a method in
+`GenCtx::zero_self_fns` — a `let self` method with a receiver block (`self_block_fns`) whose body uses `self` only as `self.f` /
+`self.f.g(..)` (`pinned::uses_only_members`, no `self.m(..)`, `zero_self_candidate`) — the copy made by address (`CB_COPY_LET_SELF`)
+is not given to the arena (`CB_OBJ_GIVE_HANDLE` is gone, and with it the loop's per-round `CB_COMPACT_MANY`). The caller holds it in a
+temp owned slot, passes handle `0` plus the copy as `%_bps`, and releases it after the call (`self_copy_tmp`). The callee `_pre` keeps
+`%_h0` and every value loaded from `%_al_self` in `self_h_regs`. `call_cb` routes a callback whose argument is one of them through
+`call_cb_self_zero`: `CB_INST_BLOCK` of 0 is `%_bps`, any other callback converts 0 with `CB_OBJ_TO_HANDLE(%_bps)` on the miss path
+only (these lines are tagged `; sz`). After the body, `self_zero_ok` checks that those registers appear nowhere else (direct calls,
+stores, `ret`, `phi`); a body that fails is put in `zero_self_evicted` and regenerated without handle 0. This is a fixpoint like
+`blk_evicted`, and in practice no gate or example module is evicted.
+
 ### Bindings in Loops (speed_plan.md 2-1)
 
 - `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /

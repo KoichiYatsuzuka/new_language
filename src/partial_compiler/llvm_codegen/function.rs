@@ -49,6 +49,7 @@ impl<'a> GenCtx<'a> {
         self.read_checked_blocks.clear();
         self.addr_param_blocks.clear();
         self.mut_param_blocks.clear();
+        self.end_self_zero();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -121,6 +122,8 @@ impl<'a> GenCtx<'a> {
         // 受け手の塊を受け取るメソッド（object_memory_plan.md 3-1 の ⅱ）: `_pre` の追加の仮引数の先頭が `ptr %_bps`（呼ぶ側が
         // 確かめた `self` の塊・無ければ空）。本体は `self` の塊の置き場をそれで始め、入口の先読みも取り直さない
         let self_blk = self.self_block_fns.contains(name);
+        // `self` のハンドルが 0 でありうる本体（3-24 の ⅹⅵ・`self_zero.rs`）
+        self.begin_self_zero(name, self_blk);
         // 番地で受け取る `let` 仮引数（3-10 の ⅲ）: `_pre` の追加の仮引数の最後に `ptr %_bpa{i}`
         let addr_ps: Vec<Option<String>> = self.addr_params.get(name).cloned().unwrap_or_default();
         let has_addr_ps = addr_ps.iter().any(Option::is_some);
@@ -346,6 +349,11 @@ impl<'a> GenCtx<'a> {
             addr_ps.iter().enumerate().filter(|(_, c)| c.is_some()).map(|(i, _)| format!("ptr %_bpa{i}")).collect();
         let arg_extra: Vec<String> =
             arg_blk.iter().enumerate().filter(|(_, c)| c.is_some()).map(|(i, _)| format!("ptr %_bpb{i}")).collect();
+        // `self` のハンドルを変換のほかに使った本体は、次の周回で 0 を受け取らない（3-24 の ⅹⅵ）
+        if self.self_zero && !self.self_zero_ok() {
+            self.zero_self_evicted.insert(name.to_string());
+        }
+        self.end_self_zero();
         match &pre {
             Some(list) => {
                 // 並びの k 番目の番地で、同じ（属性, クラス）の置き場を始める。並びに無い置き場は空のまま
@@ -719,6 +727,7 @@ call:
         self.read_checked_blocks.clear();
         self.addr_param_blocks.clear();
         self.mut_param_blocks.clear();
+        self.end_self_zero();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -878,6 +887,7 @@ call:
         self.read_checked_blocks.clear();
         self.addr_param_blocks.clear();
         self.mut_param_blocks.clear();
+        self.end_self_zero();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();
@@ -977,6 +987,7 @@ call:
         self.read_checked_blocks.clear();
         self.addr_param_blocks.clear();
         self.mut_param_blocks.clear();
+        self.end_self_zero();
         self.plain_seqs.clear();
         self.known_num.clear();
         self.sound_locals.clear();

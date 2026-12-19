@@ -177,6 +177,11 @@ impl<'a> GenCtx<'a> {
             arg_blk_found:         HashMap::new(),
             self_block_fns:        HashSet::new(),
             pinned_safe:           std::rc::Rc::new(HashSet::new()),
+            zero_self_fns:         HashSet::new(),
+            zero_self_evicted:     HashSet::new(),
+            self_zero:             false,
+            self_h_regs:           HashSet::new(),
+            self_copy_tmp:         None,
         }
     }
 
@@ -493,7 +498,14 @@ impl<'a> GenCtx<'a> {
             return (r, None);
         };
         // 3-24 の ⅱ: セルが「写す」と覚えていて塊があれば、番地のまま写す。保存点は両方の道の前で 1 回だけ取る
-        self.note_lazy_save();
+        // 3-24 の ⅹⅵ: 呼ばれる側が `self` のハンドル 0 を受け取れる（`zero_self_fns`）なら、写しはアリーナへ移さずに一時の置き場で持ち、
+        // ハンドル 0 と写しの塊を渡して、呼んだ後で放す（呼ぶ側が `self_copy_tmp` を放す）。番地の道は積まないので、保存点は
+        // コールバックの道でだけ取る
+        let zero = self.zero_self_fns.contains(callee);
+        if !zero {
+            self.note_lazy_save();
+        }
+        let tmp = zero.then(|| self.new_temp_owned_slot(super::owned::ObjTy::Instance(String::new())));
         let (baddr, bgive, bcb) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
         let is_copy = self.fresh_reg();
         self.ec(&format!("{is_copy} = icmp eq i64 {known}, 2"));
@@ -510,7 +522,10 @@ impl<'a> GenCtx<'a> {
         self.start_block(&bgive);
         // 写しはアリーナへ移す: `call_copy_cb` と同じく、呼び出しの後の巻き戻しが捨てるので積む箇所に数えない（ループに任せる
         // ときは数え、この道は必ず写すので「この周で積んだ」の印を立てる）
-        let h2 = if matches!(self.pending_save, Some(CallSave::Loop)) {
+        let h2 = if let Some(t) = &tmp {
+            self.ec(&format!("store ptr {p2}, ptr {t}"));
+            "0".to_string()
+        } else if matches!(self.pending_save, Some(CallSave::Loop)) {
             self.unmarked_push = true;
             let r = self.call_cb(CB_OBJ_GIVE_HANDLE, &[format!("ptr {p2}"), format!("i32 {}", crate::interpreter::value::owned_addr::HeapKind::Instance.code())]);
             self.note_pushed_if("true");
@@ -524,7 +539,11 @@ impl<'a> GenCtx<'a> {
         let bgive_end = self.cur_blk.clone();
         self.br(&bdone);
         self.start_block(&bcb);
-        let copied = self.call_copy_cb_saved(CB_BORROW_OR_COPY, h, &cb_args);
+        let copied = match zero {
+            true => self.call_copy_cb(CB_BORROW_OR_COPY, h, &cb_args),
+            false => self.call_copy_cb_saved(CB_BORROW_OR_COPY, h, &cb_args),
+        };
+        self.self_copy_tmp = tmp;
         // 写さなかった（同じハンドル）なら元の塊、写したなら空（呼ばれた側が取る）
         let same = self.fresh_reg();
         self.ec(&format!("{same} = icmp eq i64 {copied}, {h}"));
@@ -1411,6 +1430,7 @@ impl<'a> GenCtx<'a> {
             let t = llvm_ty(ty);
             let r = self.fresh_reg();
             self.ec(&format!("{r} = load {t}, ptr {ptr}"));
+            self.note_self_h_load(&ptr, &r);
             return (r, ty);
         }
         self.load_var(name)
@@ -1437,6 +1457,7 @@ impl<'a> GenCtx<'a> {
         let t = llvm_ty(ty);
         let r = self.fresh_reg();
         self.ec(&format!("{r} = load {t}, ptr {ptr}"));
+        self.note_self_h_load(&ptr, &r);
         (r, ty)
     }
 
@@ -2908,6 +2929,10 @@ impl<'a> GenCtx<'a> {
 
     /// Load @CB (the runtime table @RT for a runtime field, `cb_gep`), GEP to field, load fn ptr, call it. Returns result register (or "void").
     pub(super) fn call_cb(&mut self, field: usize, args: &[String]) -> String {
+        // `self` のハンドルが 0 でありうる本体（3-24 の ⅹⅵ・`self_zero.rs`）: 0 なら塊からハンドルを作って渡す
+        if let Some(r) = self.call_cb_self_zero(field, args) {
+            return r;
+        }
         self.note_cb_use(field);
         let (ret_ty, param_tys) = cb_sig(field);
         // アリーナへ積みうるか（9-1）: ハンドルを返すもの。生の整数・保存点・トークンを返すものは積まない

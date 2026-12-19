@@ -4134,7 +4134,16 @@ fn loop_labels(mut ts: list[T]) -> int:
     assert!(body.contains(&format!("{sel} = select i1 ")), "{sel} is a select:\n{body}");
     let calls = |n: usize| body.matches(&format!("i32 0, i32 {n}\n")).count();
     assert_eq!(calls(super::CB_COPY_LET_SELF), 1, "{body}");
-    assert_eq!(calls(super::CB_OBJ_GIVE_HANDLE), 1, "{body}");
+    // 3-24 の ⅹⅵ: `label$len` は `self` を属性の読みにしか使わないので、写しをアリーナへ移さずにハンドル 0 で渡し、一時の置き場で持つ
+    assert_eq!(calls(super::CB_OBJ_GIVE_HANDLE), 0, "{body}");
+    let recv = label.split("_pre(i64 ").nth(1).and_then(|r| r.split(',').next()).unwrap().to_string();
+    let hphi = body
+        .lines()
+        .find(|l| l.trim_start().starts_with(&format!("{recv} = phi i64 ")))
+        .unwrap_or_else(|| panic!("{recv} is a phi:\n{body}"));
+    assert!(hphi.contains("[ 0, %_bb"), "the copy passes handle 0: {hphi}");
+    let copy = phi.split("[ ").nth(2).and_then(|e| e.split(',').next()).unwrap().trim().to_string();
+    assert!(body.lines().any(|l| l.trim_start().starts_with(&format!("store ptr {copy}, ptr %_ow"))), "the copy is held: {body}");
     // `BORROW_OR_COPY` は `let self` の受け手と `rename` の `let s` の 2 箇所（後者は番地の道を持たない）
     assert_eq!(calls(super::CB_BORROW_OR_COPY), 2, "{body}");
     // `mut self`: 写さないので塊をそのまま（`_pre` の追加の仮引数の先頭。後ろの `let s` の置き場の番地は、リテラルの引数なので空・3-24 の ⅸ）
