@@ -200,6 +200,10 @@ impl<'a> GenCtx<'a> {
             }
 
             Expr::UnaryOp { op, operand } => {
+                // クラスの `__neg__` / `__invert__`（3-24 の ⅹⅸ）
+                if let Some(r) = self.emit_unary_operator_call(op, operand) {
+                    return r;
+                }
                 let op_code = match op { UnaryOp::Neg => 0i32, UnaryOp::Not => 1, UnaryOp::BitNot => 2 };
                 let (v, vt) = self.gen_expr(operand);
                 // 数の `-x` / `~n` は命令 1 つ（speed_plan.md 2-14）。`int` の `-i64::MIN` は `OverflowError`（open_bugs.md の #22）

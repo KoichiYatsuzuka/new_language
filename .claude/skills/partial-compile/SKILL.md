@@ -906,6 +906,18 @@ longer has a handle part, so `@_ar_concat_into` writes it instead of `CB_STR_CON
 (left to right); an earlier field part is already snapshotted because a call is not inert (`concat_leaf_inert`). Not on the
 length-only path (`gen_concat_len`, `for_len`).
 
+**Unary, compound and reflected operators call the class's operator method directly (object_memory_plan.md 3-24 ⅹⅸ, `expr/dispatch.rs`).**
+`emit_operator_call` (the `a + b` -> `A.__add__` direct call of speed_plan.md 2-16) now also covers: `-v` / `~v` ->
+`__neg__` / `__invert__` (`emit_unary_operator_call`, methods `(let self)` with a plain return type in `DispatchTables::unary_ops`);
+`x op= e` on a local of a class (`emit_compound_operator_call`: the type checker writes the target's class onto the statement's
+node-id, `Stmt::CompoundAssign` in `stmt/check.rs`, only when it is a `NamedInstance`; the result is copied as before); and
+`2 * v` / `3 < v` / `"p" + t` when the left is a number, string or bool and the right's class has the reflected method
+(`reflected_callee`: `dunder_pair`'s second name, `!=` falls back to `__eq__` negated, `str % x` excluded; the receiver is the
+right, the argument the left, evaluation stays left to right). The receiver is checked only when its class comes from the
+annotations (`emit_operator_guard`): `self` and annotated parameters (`Receiver::guarded` false) call directly with no fallback, as
+method calls do; others use `emit_method_guard` (the receiver block's class word, then `CB_METHOD_GUARD`) and fall back to
+`CB_BINOP` / `CB_UNOP`. Before, every operator call checked with `CB_METHOD_GUARD`.
+
 ### Bindings in Loops (speed_plan.md 2-1)
 
 - `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /

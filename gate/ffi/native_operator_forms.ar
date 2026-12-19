@@ -1,0 +1,19 @@
+# native_operator_forms.ar — 単項演算子・複合代入・反対側のメソッドもクラスの演算子のメソッドを直接呼ぶ（object_memory_plan.md 3-24 の ⅹⅸ）
+import test_modules.native_operator_forms_module as m
+from ..lib.check import check_eq
+
+let v = m.V(4, [])
+check_eq([m.neg(v), m.inv(v)], [-4, -5], "unary operators")
+check_eq(m.neg_text(m.T("a")), "-a", "unary operator returning another type")
+check_eq(m.accumulate(5), 9, "+= and -= in a loop")
+check_eq(m.keeps_other(7), [8, 7], "the compound assignment rebinds")
+check_eq([m.scaled(v, 3), m.scaled(v, -2)], [12, -8], "a reflected method")
+check_eq(m.shifted(v), 5.5, "a reflected method with a float")
+check_eq(m.prefixed(m.T("b")), "p+b", "a reflected method of a string")
+check_eq(m.compares(v), [True, False, True], "reflected comparisons")
+check_eq(m.compares(m.V(3, [])), [False, True, False], "reflected comparisons, equal")
+check_eq(m.plain_times(m.Plain(1)), "TypeError", "no reflected method")
+mut total = 0
+for i in range(2000):
+    total += m.neg(m.V(i, []))
+check_eq(total, -1999000, "a long loop")

@@ -2637,6 +2637,9 @@ fn named(let s: Shape) -> str:
 fn add(let a: V, let b: V) -> V:
     return a + b
 
+fn add_elems(let vs: list[V]) -> V:
+    return vs[0] + vs[1]
+
 fn scale(let a: V) -> float:
     return a * 2.0
 
@@ -2689,12 +2692,15 @@ fn member() -> Color:
     assert_eq!((direct, uses("total", "B__area").1), (2, 2));
     let (f, direct) = uses("named", "B__name");
     assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_CALL_METHOD_IC), direct), (2, 1, 1));
+    // 型注釈の付いた仮引数の受け手は確かめない（メソッドの呼び出しと同じ・3-24 の ⅹⅸ）。注釈で決めた受け手（`vs[0]`）は確かめる
     for (name, callee) in [("add", "V____add__"), ("scale", "V____mul__")] {
         let (f, direct) = uses(name, callee);
-        assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_BINOP), direct), (1, 1, 1), "{name}");
+        assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_BINOP), direct), (0, 0, 1), "{name}");
     }
+    let (f, direct) = uses("add_elems", "V____add__");
+    assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_BINOP), direct), (1, 1, 1), "a receiver from the annotations");
     let (f, direct) = uses("same", "V____eq__");
-    assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_BINOP), direct), (2, 2, 2), "`!=` is the opposite of `__eq__`");
+    assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_BINOP), direct), (0, 0, 2), "`!=` is the opposite of `__eq__`");
     let (f, direct) = uses("declines", "V____sub__");
     assert_eq!((count(&f, super::CB_METHOD_GUARD), count(&f, super::CB_BINOP), direct), (0, 1, 0));
     let (f, _) = uses("colors", "x");
@@ -5055,6 +5061,77 @@ fn fill(mut b: Box) -> None:
 
 /// `len(x)` は、`x` のクラスがコンパイルした `let self` の `__len__` を直接呼び、`CB_LEN` を呼ばない。`mut self` の `__len__` は
 /// 今までどおり `CB_LEN`（object_memory_plan.md 3-21 の ⅶ）。
+/// 単項演算子（`-v` / `~v`）・複合代入（`v += w`）・反対側のメソッド（`2 * v`・`3 < v`）も、クラスの演算子のメソッドを直接呼ぶ
+/// （object_memory_plan.md 3-24 の ⅹⅸ）。注釈で決めた受け手だけ確かめ、演算のコールバック（`CB_UNOP` / `CB_BINOP`）は確かめが外れた道の 1 箇所。
+#[test]
+fn unary_compound_and_reflected_operators_call_the_methods_directly() {
+    let src = "\
+class V:
+    mut x: int
+
+    fn __add__(let self, let o: V) -> V:
+        return V(self.x + o.x)
+
+    fn __neg__(let self) -> V:
+        return V(0 - self.x)
+
+    fn __invert__(let self) -> int:
+        return -1 - self.x
+
+    fn __rmul__(let self, let k: int) -> V:
+        return V(self.x * k)
+
+    fn __gt__(let self, let k: int) -> bool:
+        return self.x > k
+
+fn neg(let v: V) -> V:
+    return -v
+
+fn inv(let v: V) -> int:
+    return ~v
+
+fn acc(let n: int) -> int:
+    mut a = V(0)
+    for i in range(n):
+        a += V(i)
+    return a.x
+
+fn scaled(let v: V) -> V:
+    return 3 * v
+
+fn above(let v: V) -> bool:
+    return 3 < v
+
+fn neg_first(let vs: list[V]) -> V:
+    return -vs[0]
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body = |f: &str| -> Vec<String> {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f} is defined:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").map(str::to_string).collect()
+    };
+    let count = |b: &[String], cb: usize| b.iter().filter(|l| l.ends_with(&format!("i32 0, i32 {cb}"))).count();
+    let calls = |b: &[String], callee: &str| b.iter().filter(|l| l.contains("call ") && l.contains(&format!("@{callee}_"))).count();
+    // 受け手が型注釈の付いた仮引数なら確かめない（確かめも外れた道も無い）。注釈で決めた受け手（ローカル・`vs[0]`）は確かめる
+    for (f, callee, cb, guarded) in [
+        ("neg", "V____neg__", super::CB_UNOP, false),
+        ("inv", "V____invert__", super::CB_UNOP, false),
+        ("neg_first", "V____neg__", super::CB_UNOP, true),
+        ("acc", "V____add__", super::CB_BINOP, true),
+        ("scaled", "V____rmul__", super::CB_BINOP, false),
+        ("above", "V____gt__", super::CB_BINOP, false),
+    ] {
+        let b = body(f);
+        let text = b.join("\n");
+        let n = usize::from(guarded);
+        assert_eq!((calls(&b, callee), count(&b, super::CB_METHOD_GUARD), count(&b, cb)), (1, n, n), "{f}:\n{text}");
+    }
+}
+
 #[test]
 fn len_calls_the_compiled_dunder_len_directly() {
     let src = "\

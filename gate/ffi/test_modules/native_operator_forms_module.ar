@@ -1,0 +1,92 @@
+# native_operator_forms_module.ar — 単項演算子・複合代入・反対側のメソッドも、クラスの演算子のメソッドを直接呼ぶ
+# （object_memory_plan.md 3-24 の ⅹⅸ）。gate/ffi/native_operator_forms.ar が読む。
+#
+# `-v` / `~v` は `__neg__` / `__invert__`、`v += w` は `__add__`（Arrow に `__iadd__` は無い）、`2 * v` / `1.5 + v` / `"a" + v` は右の
+# `__rmul__` / `__radd__`、`3 < v` は右の `__gt__`、`3 != v` は右の `__eq__` の反対。どれも確かめが外れたら今までの演算。
+
+class V:
+    mut x: int
+    mut log: list[str]
+
+    fn __add__(let self, let o: V) -> V:
+        return V(self.x + o.x, [])
+
+    fn __sub__(let self, let o: V) -> V:
+        return V(self.x - o.x, [])
+
+    fn __neg__(let self) -> V:
+        return V(0 - self.x, [])
+
+    fn __invert__(let self) -> int:
+        return -1 - self.x
+
+    fn __rmul__(let self, let k: int) -> V:
+        return V(self.x * k, [])
+
+    fn __radd__(let self, let k: float) -> float:
+        return float(self.x) + k
+
+    fn __gt__(let self, let k: int) -> bool:
+        return self.x > k
+
+    fn __eq__(let self, let k: int) -> bool:
+        return self.x == k
+
+class T:
+    let s: str
+
+    fn __radd__(let self, let p: str) -> str:
+        return p + "+" + self.s
+
+    # クラスでない値を返す単項演算子
+    fn __neg__(let self) -> str:
+        return "-" + self.s
+
+fn neg(let v: V) -> int:
+    let n = -v
+    return n.x
+
+fn inv(let v: V) -> int:
+    return ~v
+
+fn neg_text(let t: T) -> str:
+    return -t
+
+# 複合代入（ループの中・`-=`）
+fn accumulate(let n: int) -> int:
+    mut acc = V(0, [])
+    for i in range(n):
+        acc += V(i, [])
+    acc -= V(1, [])
+    return acc.x
+
+# 複合代入の結果は写し（別の値に `+=` しても元は変わらない）
+fn keeps_other(let n: int) -> list[int]:
+    mut a = V(n, [])
+    let b = a
+    a += V(1, [])
+    return [a.x, b.x]
+
+fn scaled(let v: V, let k: int) -> int:
+    let w = k * v
+    return w.x
+
+fn shifted(let v: V) -> float:
+    return 1.5 + v
+
+fn prefixed(let t: T) -> str:
+    return "p" + t
+
+fn compares(let v: V) -> list[bool]:
+    return [3 < v, 3 == v, 3 != v]
+
+# 反対側のメソッドを持たないクラスは今までの演算（TypeError）
+class Plain:
+    let x: int
+
+fn plain_times(let p: Plain) -> str:
+    try:
+        let r = 2 * p
+        return "no error"
+    except TypeError as e:
+        return "TypeError"

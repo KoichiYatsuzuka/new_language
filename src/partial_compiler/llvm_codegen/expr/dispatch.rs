@@ -19,6 +19,8 @@ pub(in crate::partial_compiler::llvm_codegen) struct DispatchTables {
     enums: HashMap<String, HashSet<String>>,
     /// 演算子から直接呼んでよいメソッドの記号 → 戻り値の注釈。
     operators: HashMap<String, String>,
+    /// 単項演算子（`-x` / `~x`）から直接呼んでよいメソッド（`__neg__` / `__invert__`）の記号 → 戻り値の注釈（3-24 の ⅹⅸ）。
+    unary_ops: HashMap<String, String>,
     /// 最上位で 1 回だけ宣言した型引数なしのクラス → 基底（trait）の名前（3-4 の ⅲ・`is T` を畳む）。
     classes: HashMap<String, Vec<String>>,
     /// 最上位で 1 回だけ宣言した型引数なしの trait（3-4 の ⅲ）。
@@ -97,7 +99,14 @@ impl DispatchTables {
                         let declines = || format!("{body:?}").contains("\"NotImplemented\"");
                         if let (true, true, Some(ret)) = (plain, shape, return_type) {
                             if plain_type_name(ret) && !declines() {
-                                t.operators.insert(sym, ret.clone());
+                                t.operators.insert(sym.clone(), ret.clone());
+                            }
+                        }
+                        // 単項演算子のメソッド: VM（`apply_unary_dyn`）は戻り値を見ずにそのまま答えにする
+                        let unary_shape = matches!(params.as_slice(), [this] if this.name == "self" && !this.mutable);
+                        if let (true, true, true, Some(ret)) = (plain, unary_shape, matches!(name.as_str(), "__neg__" | "__invert__"), return_type) {
+                            if plain_type_name(ret) {
+                                t.unary_ops.insert(sym, ret.clone());
                             }
                         }
                     }
@@ -110,6 +119,7 @@ impl DispatchTables {
         }
         if copies {
             t.operators.clear();
+            t.unary_ops.clear();
         }
         t
     }
@@ -148,6 +158,8 @@ struct OperatorCallee {
     sym: String,
     /// `!=` を `__eq__` の反対で答える。
     negate: bool,
+    /// 右の値の反対側のメソッド（`2 * v` の `v.__rmul__(2)`・3-24 の ⅹⅸ）。受け手は右、引数は左
+    reflected: bool,
 }
 
 impl<'a> GenCtx<'a> {
@@ -219,36 +231,48 @@ impl<'a> GenCtx<'a> {
     /// 演算子のメソッドを持てば必ず左が先（Arrow のクラスは継承しないので、右の派生クラスが先に試されることは無い）。
     pub(in crate::partial_compiler::llvm_codegen) fn emit_operator_call(&mut self, op: &BinOp, left: &Expr, right: &Expr) -> Option<(String, Ty)> {
         let callee = self.operator_callee(op, left, right)?;
-        let OperatorCallee { class, key, sym, negate } = callee;
+        let OperatorCallee { class, key, sym, negate, reflected } = callee;
         let ret = self.fn_sigs[&sym].ret;
+        // 評価の順は左 → 右（受け手がどちらでも）
         let (lv, lt) = self.gen_expr(left);
-        let lh = self.to_handle(&lv, lt);
+        let lh = (!reflected).then(|| self.to_handle(&lv, lt));
         let (rv, rt) = self.gen_expr(right);
         let t = llvm_ty(ret);
         let slot = format!("%_opres{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{slot} = alloca {t}, align 8"));
         let b_join = self.fresh_blk();
-        let b_slow = self.emit_class_guard(&lh, &class, false);
-        let args = [CallArg::Positional(right.clone())];
-        let (rd, rdt) = self.emit_direct_method_call_typed(&sym, &class, left, &lh, lt, &args, &[(rv.clone(), rt)], None);
+        // 受け手と引数（反対側のメソッドは右が受け手）
+        let (recv, recv_h, recv_t, arg, arg_v) = match &lh {
+            Some(lh) => (left, lh.clone(), lt, right, (rv.clone(), rt)),
+            None => (right, self.to_handle(&rv, rt), rt, left, (lv.clone(), lt)),
+        };
+        let guard = self.emit_operator_guard(recv, &sym, &class, &recv_h);
+        let args = [CallArg::Positional(arg.clone())];
+        let blk = guard.as_ref().and_then(|g| g.1.clone());
+        let (rd, rdt) = self.emit_direct_method_call_typed(&sym, &class, recv, &recv_h, recv_t, &args, &[arg_v], blk.as_deref());
         self.store_result(&slot, ret, &rd, rdt);
         self.br(&b_join);
-        self.start_block(&b_slow);
-        let region = (ret != Ty::Handle).then(|| self.begin_fallback_region()).flatten();
-        let rh = self.to_handle(&rv, rt);
-        let h = self.call_cb(CB_BINOP, &[format!("i32 {}", binop_code(op)), format!("i64 {lh}"), format!("i64 {rh}")]);
-        if negate {
-            // 合流の後で反対にするので、ここでは反対の真偽を置く
-            let c = self.to_cond(&h, Ty::Handle);
-            let n = self.fresh_reg();
-            self.ec(&format!("{n} = select i1 {c}, i64 2, i64 1"));
-            self.ec(&format!("store i64 {n}, ptr {slot}"));
-        } else {
-            self.store_expected(&slot, ret, &h, key);
+        if let Some((b_slow, _)) = guard {
+            self.start_block(&b_slow);
+            let region = (ret != Ty::Handle).then(|| self.begin_fallback_region()).flatten();
+            let (lh, rh) = match lh {
+                Some(lh) => (lh, self.to_handle(&rv, rt)),
+                None => (self.to_handle(&lv, lt), recv_h),
+            };
+            let h = self.call_cb(CB_BINOP, &[format!("i32 {}", binop_code(op)), format!("i64 {lh}"), format!("i64 {rh}")]);
+            if negate {
+                // 合流の後で反対にするので、ここでは反対の真偽を置く
+                let c = self.to_cond(&h, Ty::Handle);
+                let n = self.fresh_reg();
+                self.ec(&format!("{n} = select i1 {c}, i64 2, i64 1"));
+                self.ec(&format!("store i64 {n}, ptr {slot}"));
+            } else {
+                self.store_expected(&slot, ret, &h, key);
+            }
+            self.end_fallback_region(region);
+            self.br(&b_join);
         }
-        self.end_fallback_region(region);
-        self.br(&b_join);
         self.start_block(&b_join);
         let r = self.fresh_reg();
         self.ec(&format!("{r} = load {t}, ptr {slot}"));
@@ -314,10 +338,50 @@ impl<'a> GenCtx<'a> {
     }
 
     fn operator_callee(&self, op: &BinOp, left: &Expr, right: &Expr) -> Option<OperatorCallee> {
-        use crate::type_check::InferredType as T;
         if self.typed_mode || self.blk_mode {
             return None;
         }
+        match self.receiver_class(left) {
+            Some(_) => self.forward_callee(op, left, right),
+            None => self.reflected_callee(op, left, right),
+        }
+    }
+
+    /// 左の値が数・文字列・真偽値で、右の値のクラスが反対側のメソッド（`__radd__`・比較は向きを入れ替えた名前・`dunder_pair`）を持つ
+    /// `2 * v`（3-24 の ⅹⅸ）。VM（`binop_by_dunders`）は、組み込みの左が右のインスタンスを知らないとして右のメソッドを呼ぶ
+    /// （`str % x` は書式なので外す）。Arrow のクラスは継承しないので、右を先に試す決まりは要らない。
+    fn reflected_callee(&self, op: &BinOp, left: &Expr, right: &Expr) -> Option<OperatorCallee> {
+        use crate::type_check::InferredType as T;
+        let lt = match left {
+            Expr::Int(_) => T::Int,
+            Expr::Float(_) => T::Float,
+            Expr::Bool(_) => T::Bool,
+            Expr::Str(_) => T::Str,
+            e => self.static_type(e)?.clone(),
+        };
+        if !matches!(lt, T::Int | T::Float | T::Bool | T::Str) || (matches!(op, BinOp::Mod) && lt == T::Str) {
+            return None;
+        }
+        let class = self.receiver_class(right)?.class;
+        let (_, refl) = crate::interpreter::ops::dunder_pair(op)?;
+        let (key, negate) = match op {
+            BinOp::NotEq if !self.dispatch.declared.contains(&method_symbol(&class, refl)) => ("__eq__", true),
+            _ => (refl, false),
+        };
+        let sym = method_symbol(&class, key);
+        let ret = self.dispatch.operators.get(&sym)?;
+        let compares = matches!(op, BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq);
+        if !self.direct_callee(&sym, 1, true) || (compares && ret != "bool") {
+            return None;
+        }
+        let want = self.fn_sigs[&sym].param_tys[1];
+        let fits = want == Ty::Handle || self.num_expr_ty(left) == Some(want);
+        fits.then_some(OperatorCallee { class, key, sym, negate, reflected: true })
+    }
+
+    /// 左のクラスの演算子のメソッド（`a + b` の `a.__add__(b)`）。
+    fn forward_callee(&self, op: &BinOp, left: &Expr, right: &Expr) -> Option<OperatorCallee> {
+        use crate::type_check::InferredType as T;
         let class = self.receiver_class(left)?.class;
         let (fwd, _) = crate::interpreter::ops::dunder_pair(op)?;
         let mut key = fwd;
@@ -345,12 +409,100 @@ impl<'a> GenCtx<'a> {
         // 数で受ける仮引数へは、その種類の数と分かる値だけ（呼ぶ側での変換を起こさない）
         let want = self.fn_sigs[&sym].param_tys[1];
         let fits = want == Ty::Handle || self.num_expr_ty(right) == Some(want);
-        (known && fits).then_some(OperatorCallee { class, key, sym, negate })
+        (known && fits).then_some(OperatorCallee { class, key, sym, negate, reflected: false })
+    }
+
+    /// クラスの値の単項演算子 `-x` / `~x` を、そのクラスの `__neg__` / `__invert__` の直接呼び出しにする（3-24 の ⅹⅸ）。当てはまらなければ
+    /// 何も出さずに `None`（呼ぶ側が今までの `CB_UNOP` を出す）。確かめが外れたら `CB_UNOP`。
+    pub(in crate::partial_compiler::llvm_codegen) fn emit_unary_operator_call(&mut self, op: &crate::ast::UnaryOp, operand: &Expr) -> Option<(String, Ty)> {
+        use crate::ast::UnaryOp;
+        if self.typed_mode || self.blk_mode {
+            return None;
+        }
+        let (key, op_code) = match op {
+            UnaryOp::Neg => ("__neg__", 0),
+            UnaryOp::BitNot => ("__invert__", 2),
+            UnaryOp::Not => return None,
+        };
+        let class = self.receiver_class(operand)?.class;
+        let sym = method_symbol(&class, key);
+        if !self.dispatch.unary_ops.contains_key(&sym) || !self.direct_callee(&sym, 0, true) {
+            return None;
+        }
+        let ret = self.fn_sigs[&sym].ret;
+        let (v, vt) = self.gen_expr(operand);
+        let h = self.to_handle(&v, vt);
+        let t = llvm_ty(ret);
+        let slot = format!("%_opres{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{slot} = alloca {t}, align 8"));
+        let b_join = self.fresh_blk();
+        let guard = self.emit_operator_guard(operand, &sym, &class, &h);
+        let blk = guard.as_ref().and_then(|g| g.1.clone());
+        let (rd, rdt) = self.emit_direct_method_call_typed(&sym, &class, operand, &h, vt, &[], &[], blk.as_deref());
+        self.store_result(&slot, ret, &rd, rdt);
+        self.br(&b_join);
+        if let Some((b_slow, _)) = guard {
+            self.start_block(&b_slow);
+            let region = (ret != Ty::Handle).then(|| self.begin_fallback_region()).flatten();
+            let r = self.call_cb(CB_UNOP, &[format!("i32 {op_code}"), format!("i64 {h}")]);
+            self.store_expected(&slot, ret, &r, key);
+            self.end_fallback_region(region);
+            self.br(&b_join);
+        }
+        self.start_block(&b_join);
+        let res = self.fresh_reg();
+        self.ec(&format!("{res} = load {t}, ptr {slot}"));
+        if ret == Ty::Handle && self.fresh_fns.contains(&sym) {
+            self.fresh_regs.insert(res.clone());
+        }
+        Some((res, ret))
+    }
+
+    /// クラスの値のローカルへの複合代入 `x op= e` を、左のクラスの演算子のメソッドの直接呼び出しにする（3-24 の ⅹⅸ・VM は `x = x op e`
+    /// と同じく `__add__` を呼ぶ。CPython の in-place の演算子のメソッドは Arrow には無い）。`node_id` は文の node-id で、型検査は左の変数の型がクラスのときだけそれを焼く
+    /// （`Stmt::CompoundAssign` の検査）。確かめが外れたら `CB_BINOP`。当てはまらなければ何も出さずに `None`。
+    pub(in crate::partial_compiler::llvm_codegen) fn emit_compound_operator_call(
+        &mut self,
+        name: &str,
+        op: &BinOp,
+        value: &Expr,
+        node_id: u32,
+    ) -> Option<(String, Ty)> {
+        if self.typed_mode || self.blk_mode || node_id == 0 || self.locals.get(name).map(|l| l.1) != Some(Ty::Handle) {
+            return None;
+        }
+        let left = Expr::Ident {
+            name: name.to_string(),
+            node_id,
+            konst: Default::default(),
+            res: crate::ast::Resolution::Unresolved,
+            span: crate::token::Span::unknown(),
+        };
+        // 左の型がクラスのときだけ（左が数の `x += v` の反対側のメソッドは扱わない）
+        self.receiver_class(&left)?;
+        self.forward_callee(op, &left, value)?;
+        self.emit_operator_call(op, &left, value)
     }
 
     /// このモジュールのクラスか（本体にメソッドを書いた・合成した `__init__` を持つ）。
     fn plain_class(&self, name: &str) -> bool {
         self.dispatch.declared.contains(&method_symbol(name, "__init__"))
+    }
+
+    /// 演算子のメソッドを直接呼ぶ前の受け手 `h`（式 `recv`）の確かめ（3-24 の ⅹⅸ）。メソッドの呼び出しと同じく、`self` と型注釈の付いた
+    /// 仮引数（[`Self::receiver_class`] の `guarded` が偽）は確かめずに `None`（型検査が呼び出しで確かめる・外れた道も出さない）。
+    /// ほかは [`Self::emit_method_guard`]（受け手の塊を覚えていれば塊の語 1 で確かめ、外れたら `CB_METHOD_GUARD`）で分岐して当たりの塊に
+    /// 入り、外れの塊の名前と、当たりの道で呼ばれる側へ渡す受け手の塊（空でありうる）を返す。
+    /// ⚠ 以前は演算子だけ、どの受け手でも毎回 `CB_METHOD_GUARD` を呼んでいた。
+    fn emit_operator_guard(&mut self, recv: &Expr, sym: &str, class: &str, h: &str) -> Option<(String, Option<String>)> {
+        if self.receiver_class(recv).is_some_and(|r| !r.guarded) {
+            return None;
+        }
+        let (b_hit, b_miss) = (self.fresh_blk(), self.fresh_blk());
+        let blk = self.emit_method_guard(sym, class, h, false, &b_hit, &b_miss);
+        self.start_block(&b_hit);
+        Some((b_miss, blk))
     }
 
     /// 受け手 `h` のクラスがこのモジュールの `class` かを確かめて分岐する。当たりの塊に入り、外れの塊の名前を返す。

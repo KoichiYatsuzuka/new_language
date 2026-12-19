@@ -267,6 +267,11 @@ impl TypeChecker {
                     }
                     other => other,
                 };
+                // 左の変数の型がクラスなら、文の node-id にその型を焼く（生成コードが `x op= e` を左のクラスの演算子のメソッドの
+                // 直接呼び出しにする・object_memory_plan.md 3-24 の ⅹⅸ）。ほかの型は焼かない（文の node-id は binop_kind の鍵でもある）
+                if let (Some(t @ InferredType::NamedInstance(_)), true) = (lt.as_ref(), *node_id != 0) {
+                    self.annotations.set_resolved(*node_id, t.clone());
+                }
                 let rt = self.infer(value);
                 // 右辺の `uint` も `int` にしてから使う（#1）
                 let rt = self.uint_operand(op, value, rt);

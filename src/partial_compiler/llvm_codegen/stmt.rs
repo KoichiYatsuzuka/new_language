@@ -104,18 +104,27 @@ impl<'a> GenCtx<'a> {
                     }
                 }
             }
-            Stmt::CompoundAssign { name, op, value, .. } => {
+            Stmt::CompoundAssign { name, op, value, node_id, .. } => {
                 // 番地で持つ `str` のローカル（3-13 の ⅰ）
                 if self.gen_str_local_augassign(name, op, value) {
                     return;
                 }
                 let (ptr, lt) = self.locals.get(name).cloned()
                     .unwrap_or_else(|| ("%_UNDEF".to_string(), Ty::Handle));
-                let lv_raw = self.fresh_reg();
-                let t_str  = llvm_ty(lt);
-                self.ec(&format!("{lv_raw} = load {t_str}, ptr {ptr}"));
+                // クラスの値の `x op= e`: 左のクラスの演算子のメソッドを直接呼ぶ（3-24 の ⅹⅸ）。結果の扱いは下と同じ
+                let direct = self.emit_compound_operator_call(name, op, value, *node_id);
+                let (lv_raw, direct) = match direct {
+                    Some(r) => (String::new(), Some(r)),
+                    None => {
+                        let lv_raw = self.fresh_reg();
+                        let t_str  = llvm_ty(lt);
+                        self.ec(&format!("{lv_raw} = load {t_str}, ptr {ptr}"));
+                        (lv_raw, None)
+                    }
+                };
                 // `s += <文字列>`: 連なり全体を 1 回で（`s` が文字列かは実行時に見る・2-2）
-                if lt == Ty::Handle
+                if direct.is_none()
+                    && lt == Ty::Handle
                     && *op == BinOp::Add
                     && !self.typed_mode
                     && !self.blk_mode
@@ -125,8 +134,13 @@ impl<'a> GenCtx<'a> {
                     self.store_val(lt, &res, &ptr);
                     return;
                 }
-                let (rv, rt) = self.gen_expr(value);
-                let (res, rest) = self.specialize_binop(op, &lv_raw, lt, &rv, rt);
+                let (res, rest) = match direct {
+                    Some(r) => r,
+                    None => {
+                        let (rv, rt) = self.gen_expr(value);
+                        self.specialize_binop(op, &lv_raw, lt, &rv, rt)
+                    }
+                };
                 let coerced = match lt {
                     Ty::Int   => self.to_i64(&res, rest),
                     Ty::Float => self.to_f64(&res, rest),
