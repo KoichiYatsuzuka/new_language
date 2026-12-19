@@ -176,6 +176,8 @@ pub(super) const CB_TABLE: &[(usize, &str, CbUse)] = &[
     (CB_COPY_LET_SELF, "COPY_LET_SELF", Runtime),
     (CB_LIST_PUSH_TEXT, "LIST_PUSH_TEXT", Runtime),
     (CB_LIST_LEN, "LIST_LEN", Runtime),
+    (CB_SET_ADD_NUM_AT, "SET_ADD_NUM_AT", Runtime),
+    (CB_SET_ADD_TEXT_AT, "SET_ADD_TEXT_AT", Runtime),
     (CB_ITER_BEGIN_PINNED, "ITER_BEGIN_PINNED", Handle),
     (CB_MAKE_SEQ_OF, "MAKE_SEQ_OF", Handle),
     (CB_CONSTRUCT_ARGS_BUILT, "CONSTRUCT_ARGS_BUILT", Handle),

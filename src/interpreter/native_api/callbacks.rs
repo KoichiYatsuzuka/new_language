@@ -263,6 +263,8 @@ pub(crate) static RUNTIME: ArRuntime = ArRuntime {
     copy_let_self: calls::ar_copy_let_self,
     list_push_text: calls::ar_list_push_text,
     list_len: calls::ar_list_len,
+    set_add_num_at: calls::ar_set_add_num_at,
+    set_add_text_at: calls::ar_set_add_text_at,
 };
 
 /// 実行時の表の欄 27・28（生成コードが直接呼ぶ箱の確保と解放・object_memory_plan.md D-25）。mimalloc を使わないビルドは空（表の道）。

@@ -555,6 +555,8 @@ fn cb_can_fail(field: usize) -> bool {
             | CB_TEXT_ALLOC
             // 番地で持つ `list` へ文字列を足す・長さを読むだけ（3-24 の ⅹⅳ・足せなければ呼ぶ側が今までの道へ回る）
             | CB_LIST_PUSH_TEXT | CB_LIST_LEN
+            // `set` へ数・文字列を足すだけ（3-24 の ⅹⅴ・足せなければ呼ぶ側が今までの道へ回る）
+            | CB_SET_ADD_NUM_AT | CB_SET_ADD_TEXT_AT
     )
 }
 
@@ -767,6 +769,10 @@ const CB_COPY_LET_SELF: usize = RT_BASE + 30; // 実行時の表
 const CB_LIST_PUSH_TEXT: usize = RT_BASE + 31; // 実行時の表
 /// (番地で持つ `list` の置き場) → 長さか -1（3-24 の ⅹⅳ）
 const CB_LIST_LEN: usize = RT_BASE + 32; // 実行時の表
+/// (`set[int]` の塊の借りた番地を持つ置き場, 整数) → 足したか（3-24 の ⅹⅴ・`dict_inline.rs` の [`GenCtx::set_addr_slot`]）
+const CB_SET_ADD_NUM_AT: usize = RT_BASE + 33; // 実行時の表
+/// (`set[str]` の塊の借りた番地を持つ置き場, `str` の置き場) → 足したか（3-24 の ⅹⅴ）
+const CB_SET_ADD_TEXT_AT: usize = RT_BASE + 34; // 実行時の表
 /// `for x in <list[クラス]>` を要素を積まずに回る入口（object_memory_plan.md 3-1 の ⅱ の ⑤・`iter_begin_pinned`）
 const CB_ITER_BEGIN_PINNED: usize = 130;
 const CB_MAKE_SEQ_OF:       usize = 131;
@@ -1032,6 +1038,8 @@ fn cb_sig(field: usize) -> (&'static str, &'static str) {
         CB_COPY_LET_SELF    => ("ptr",    "ptr"),
         CB_LIST_PUSH_TEXT   => ("i32",    "ptr, ptr"),
         CB_LIST_LEN         => ("i64",    "ptr"),
+        CB_SET_ADD_NUM_AT   => ("i32",    "ptr, i64"),
+        CB_SET_ADD_TEXT_AT  => ("i32",    "ptr, ptr"),
         CB_END_HANDLING     => ("void",   ""),
         CB_PENDING_FLAG     => ("ptr",    ""),
         CB_CALL_METHOD_FAST_LIT => ("i64", "i32, i64, ptr, i32, i32, i32"),
@@ -1054,7 +1062,7 @@ fn module_header() -> &'static str {
 
 ; ArRuntime: 27 fields (the runtime table, object_memory_plan.md D-18 / 3-18: what can be served without the interpreter;
 ; fields 13, 14 and 22 are data pointers)
-%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
+%ArRuntime = type { ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr }
 
 @RT = internal global ptr null
 

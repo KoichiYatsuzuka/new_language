@@ -146,6 +146,13 @@ fn dict_get_fast(d: &DictData, args: &[&Value]) -> Option<Value> {
     }
 }
 
+/// `s.add(v)`（`items` は `set` の中身・`v` は数・文字列・真偽値）を借りたまま足したか（[`method_fast_borrowed`] の `set` の `add` と
+/// 同じ道）。決まらなければ偽（呼ぶ側が名前の呼び出しへ回る）。生成コードが `set` の塊の番地で足す実行時の表の欄 33 / 34 が使う
+/// （object_memory_plan.md 3-24 の ⅹⅴ）。
+pub(crate) fn set_add_borrowed(items: &crate::interpreter::SetRef, v: &Value) -> bool {
+    set_add_fast(items, &[v]).is_some()
+}
+
 /// `s.add(v)`（数・文字列・真偽値）。
 #[inline(never)]
 fn set_add_fast(items: &crate::interpreter::SetRef, args: &[&Value]) -> Option<Value> {

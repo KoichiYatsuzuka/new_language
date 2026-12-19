@@ -1673,6 +1673,12 @@ pub struct ArRuntime {
     pub list_push_text: extern "C" fn(*const u8, *mut u8) -> i32,
     /// (番地で持つ `list` の置き場) → 長さか -1（置き場が空・読めない）。（実行時の欄 32・object_memory_plan.md 3-24 の ⅹⅳ）
     pub list_len: extern "C" fn(*const u8) -> i64,
+    /// (`set[int]` の塊の借りた番地を持つ置き場, 整数) → 足したか。偽なら生成コードは今までの `CB_SET_ADD_NUM` へ回る。
+    /// （実行時の欄 33・object_memory_plan.md 3-24 の ⅹⅴ）
+    pub set_add_num_at: extern "C" fn(*const u8, i64) -> i32,
+    /// (`set[str]` の塊の借りた番地を持つ置き場, `str` の置き場) → 足したか（足したら `str` の置き場は空）。偽なら今までの `CB_PUSH_TEXT`。
+    /// （実行時の欄 34・object_memory_plan.md 3-24 の ⅹⅴ）
+    pub set_add_text_at: extern "C" fn(*const u8, *mut u8) -> i32,
 }
 
 /// 生成コードの `raise <値>` の箇所（実行時の欄 17 の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md

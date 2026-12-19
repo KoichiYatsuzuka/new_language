@@ -305,6 +305,10 @@ impl<'a> GenCtx<'a> {
         if id == M::Append || args.len() > 2 || !has_lit || site.written != args.len() || self.receiver_class(object).is_some() {
             return None;
         }
+        // 番地を持つ `set[str]` の名前へのリテラルは `gen_push_text` が置き場から足す（3-24 の ⅹⅴ）
+        if id == M::Add && self.set_addr_slot(object, false).is_some() {
+            return None;
+        }
         let mut handles = Vec::with_capacity(args.len());
         let mut lit_mask = 0u32;
         for (i, a) in args.iter().enumerate() {
@@ -354,7 +358,9 @@ impl<'a> GenCtx<'a> {
         };
         // 番地で持つ `str` のローカル・仮引数（3-24 の ⅸ）: 箱の参照を 1 つ足して一時の置き場へ写し、`CB_PUSH_TEXT` がそれを取り出す
         let held = self.str_slot_of(arg);
-        if held.is_none() && (matches!(arg, Expr::Str(_)) || !self.str_slot_friendly(arg)) {
+        // リテラルは今までの道（`gen_fast_method_lit`）。番地を持つ `set[str]` の名前（3-24 の ⅹⅴ）へはリテラルも置き場から足す
+        let lit_ok = kind == 0 && self.set_addr_slot(object, false).is_some();
+        if held.is_none() && ((matches!(arg, Expr::Str(_)) && !lit_ok) || !self.str_slot_friendly(arg)) {
             return None;
         }
         let slot = format!("%_pt{}", self.reg);
@@ -367,6 +373,19 @@ impl<'a> GenCtx<'a> {
         }
         let (ov, ot) = self.gen_expr(object);
         let oh = self.to_handle(&ov, ot);
+        // 塊の借りた番地を持つ `set[str]` の名前（3-24 の ⅹⅴ）: 実行時の表で足し、決まらなければ今までの道
+        if let Some(dp) = (kind == 0).then(|| self.set_addr_slot(object, false)).flatten() {
+            let r = self.call_cb(CB_SET_ADD_TEXT_AT, &[format!("ptr {dp}"), format!("ptr {slot}")]);
+            let ok = self.fresh_reg();
+            self.ec(&format!("{ok} = icmp ne i32 {r}, 0"));
+            let (b_slow, b_done) = (self.fresh_blk(), self.fresh_blk());
+            self.br_cond(&ok, &b_done, &b_slow);
+            self.start_block(&b_slow);
+            self.call_cb(CB_PUSH_TEXT, &[format!("i64 {oh}"), format!("ptr {slot}"), format!("i32 {kind}")]);
+            self.br(&b_done);
+            self.start_block(&b_done);
+            return Some("0".to_string()); // `None`
+        }
         self.call_cb(CB_PUSH_TEXT, &[format!("i64 {oh}"), format!("ptr {slot}"), format!("i32 {kind}")]);
         Some("0".to_string()) // `None`
     }
@@ -554,7 +573,20 @@ impl<'a> GenCtx<'a> {
         // `set` は今までどおり（`set[float]` へ整数を足す形の値は VM の道に任せる）
         let is_set = matches!(self.value_ty(object), Some(crate::type_check::InferredType::SetOf(t)) if *t == crate::type_check::InferredType::Int);
         if let (M::Add, true, [(v, Ty::Int)]) = (id, is_set, arg_exprs) {
+            // 塊の借りた番地を持つ名前（3-24 の ⅹⅴ）: 実行時の表で足し、決まらなければ今までの道
+            let Some(dp) = self.set_addr_slot(object, true) else {
+                self.call_cb(CB_SET_ADD_NUM, &[format!("i64 {oh}"), format!("i64 {v}")]);
+                return Some("0".to_string()); // `None`
+            };
+            let r = self.call_cb(CB_SET_ADD_NUM_AT, &[format!("ptr {dp}"), format!("i64 {v}")]);
+            let ok = self.fresh_reg();
+            self.ec(&format!("{ok} = icmp ne i32 {r}, 0"));
+            let (b_slow, b_done) = (self.fresh_blk(), self.fresh_blk());
+            self.br_cond(&ok, &b_done, &b_slow);
+            self.start_block(&b_slow);
             self.call_cb(CB_SET_ADD_NUM, &[format!("i64 {oh}"), format!("i64 {v}")]);
+            self.br(&b_done);
+            self.start_block(&b_done);
             return Some("0".to_string()); // `None`
         }
         let mask = self.method_mut_mask(object, args);

@@ -1,0 +1,58 @@
+# native_set_adds_module.ar — `set[int]` / `set[str]` の名前の `s.add(v)` を、塊の借りた番地で実行時の表から足す
+# （object_memory_plan.md 3-24 の ⅹⅴ）。gate/ffi/native_set_adds.ar が読む
+
+fn tag(let i: int) -> str:
+    return "t" + str(i % 4)
+
+# 整数（重なる値・負の数・大きな数）を足し、長さと `in` を読む
+fn ints(let n: int) -> list[Any]:
+    mut s: set[int] = {0}
+    for i in range(n):
+        s.add(i % 13 - 6)
+        s.add(i * 4611686018427387)
+    return [len(s), 0 in s, -6 in s, 7 in s, 4611686018427387 in s]
+
+# 文字列のリテラル・連結・`str` の名前・文字列を返す関数の結果を足す
+fn texts(let n: int) -> list[Any]:
+    mut s: set[str] = {"start"}
+    for i in range(n):
+        let w = "w" + str(i % 5)
+        s.add(w)
+        s.add("lit")
+        s.add(tag(i))
+        s.add(w + "/" + str(i % 3))
+    return [len(s), "w4" in s, "lit" in s, "t3" in s, "w0/2" in s, "w5" in s]
+
+# 呼ぶ側の `set` を `mut` で受けて足す（呼ぶ側も足した値を見る）
+fn fill(mut s: set[int], let k: int) -> None:
+    for i in range(k):
+        s.add(i * 10)
+
+fn shared(let k: int) -> list[Any]:
+    mut s: set[int] = {5}
+    fill(s, k)
+    fill(s, k + 2)
+    return [len(s), 5 in s, (k + 1) * 10 in s]
+
+# 回りながら同じ `set` へ足す（入ったときの要素を回る・誤りにしない）
+fn grow_while_iterating(let n: int) -> str:
+    mut s: set[int] = {1, 2}
+    try:
+        for x in s:
+            s.add(x + n)
+    except RuntimeError as e:
+        return "RuntimeError: " + str(e)
+    return "no error: " + str(len(s))
+
+# 足す途中の誤り（足す値を作る前に ZeroDivisionError）。捕まえた後も足せる
+fn halves(let n: int) -> list[Any]:
+    mut s: set[int] = {-1}
+    mut t: set[str] = {"x"}
+    for i in range(n):
+        try:
+            s.add(12 // (i % 3))
+            t.add("h" + str(12 // (i % 3)))
+        except ZeroDivisionError:
+            s.add(-2)
+            t.add("z")
+    return [len(s), 12 in s, -2 in s, len(t), "h6" in t, "z" in t]

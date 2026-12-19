@@ -2084,6 +2084,49 @@ fn indexed(let n: int) -> str:
     assert_eq!(calls(&indexed, super::CB_ALLOC_LIST), 0, "{indexed}");
 }
 
+/// `set[int]` / `set[str]` の名前の `s.add(v)` は、名前の塊の借りた番地（`dict_inline.rs` の `%_dpN`）を実行時の表の `CB_SET_ADD_NUM_AT` /
+/// `CB_SET_ADD_TEXT_AT` へ渡して足す（object_memory_plan.md 3-24 の ⅹⅴ）。今までの `CB_SET_ADD_NUM` / `CB_PUSH_TEXT` は外れた道だけ。
+/// 塊は入口・宣言で `CB_HANDLE_OBJ` 1 回で取る。リテラルの `add` も置き場から足す（`CB_CALL_METHOD_FAST_LIT` を使わない）。
+#[test]
+fn set_adds_use_the_borrowed_block() {
+    let src = "\
+fn ints(let n: int) -> int:
+    mut s: set[int] = {0}
+    for i in range(n):
+        s.add(i * 3)
+    return 1
+
+fn words(let n: int) -> int:
+    mut s: set[str] = {\"a\"}
+    for i in range(n):
+        s.add(\"w\" + str(i))
+        s.add(\"lit\")
+    return 1
+
+fn fill(mut s: set[int], let k: int) -> None:
+    for i in range(k):
+        s.add(i)
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f} is compiled:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |body: &str, n: usize| body.lines().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, f)| f == Some(n))).count();
+    for f in ["ints", "fill"] {
+        let b = body_of(f);
+        assert_eq!((calls(&b, super::CB_SET_ADD_NUM_AT), calls(&b, super::CB_SET_ADD_NUM), calls(&b, super::CB_HANDLE_OBJ)), (1, 1, 1), "{b}");
+    }
+    let words = body_of("words");
+    assert_eq!(calls(&words, super::CB_SET_ADD_TEXT_AT), 2, "{words}");
+    assert_eq!(calls(&words, super::CB_PUSH_TEXT), 2, "{words}");
+    assert_eq!(calls(&words, super::CB_CALL_METHOD_FAST_LIT), 0, "{words}");
+}
+
 /// `self` の入れ子の受け手の番地を覚える `mut self` のメソッドは、番地を受け取る変種（`@X_pre(.., ptr ..)`）を持ち、
 /// 置き場をその番地で始める（copy_alloc_speed_plan.md 7-19）。`_impl` は空の番地で `_pre` を呼ぶだけ。同じクラスの
 /// `self.m(..)` は覚えている番地を渡して `_pre` を呼び、受け手が `self` でない呼び出しは `_impl`。`let self` のメソッドには

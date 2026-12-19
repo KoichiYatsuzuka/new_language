@@ -704,6 +704,49 @@ pub(super) extern "C" fn ar_list_len(slot: *const u8) -> i64 {
     items.try_borrow().map_or(-1, |r| r.len() as i64)
 }
 
+/// 実行時の欄 33（object_memory_plan.md 3-24 の ⅹⅴ）: `set[int]` の名前の塊の借りた番地を持つ置き場 `slot`（`dict_inline.rs` の `%_dpN`）
+/// の `set` へ整数 `n` を足す（`set_add_borrowed`・field 162 `set_add_num` と同じ道）。足したら（誤りが積まれていて何もしないときも）真。
+/// 置き場が空・決まらないなら偽（生成コードは今までの `CB_SET_ADD_NUM` へ回る）。インタープリターの状態は誤りの印だけを見る。
+pub(super) extern "C" fn ar_set_add_num_at(slot: *const u8, n: i64) -> i32 {
+    if with_state(|s| s.borrow().error.is_some()) {
+        return 1;
+    }
+    // SAFETY: 置き場は生成コードの `ptr` 1 語（塊の借りた番地か空）
+    if unsafe { *(slot as *const *const u8) }.is_null() {
+        return 0;
+    }
+    // SAFETY: 空でない置き場は、名前のハンドルが生かしている `set` の塊の番地（`SetRef` は塊の番地 1 語）
+    let items = unsafe { &*(slot as *const crate::interpreter::SetRef) };
+    i32::from(crate::interpreter::set_add_borrowed(items, &Value::Int(n)))
+}
+
+/// 実行時の欄 34（object_memory_plan.md 3-24 の ⅹⅴ）: 上の置き場の `set[str]` へ、`str` の置き場 `text` の文字列を足す（`text` は空にする）。
+/// 足したら（誤りが積まれていて捨てたときも）真。置き場が空・決まらないなら偽（`text` はそのまま・生成コードは今までの `CB_PUSH_TEXT` へ回る）。
+pub(super) extern "C" fn ar_set_add_text_at(slot: *const u8, text: *mut u8) -> i32 {
+    type StrSlot = Option<crate::shared_text::SharedText>;
+    if with_state(|s| s.borrow().error.is_some()) {
+        // SAFETY: 生成コードの `str` の置き場。誤りが積まれていれば今までの `CB_PUSH_TEXT` と同じく捨てる
+        drop(unsafe { std::ptr::replace(text.cast::<StrSlot>(), None) });
+        return 1;
+    }
+    // SAFETY: 上の `ar_set_add_num_at` と同じ
+    if unsafe { *(slot as *const *const u8) }.is_null() {
+        return 0;
+    }
+    // SAFETY: 上と同じ
+    let items = unsafe { &*(slot as *const crate::interpreter::SetRef) };
+    // SAFETY: 上と同じ `str` の置き場
+    let Some(t) = (unsafe { std::ptr::replace(text.cast::<StrSlot>(), None) }) else { return 1 };
+    let v = Value::Str(t);
+    if crate::interpreter::set_add_borrowed(items, &v) {
+        return 1;
+    }
+    let Value::Str(t) = v else { unreachable!("the value made above is a string") };
+    // SAFETY: 上と同じ（取り出した値を戻す）
+    unsafe { std::ptr::write(text.cast::<StrSlot>(), Some(t)) };
+    0
+}
+
 pub(super) extern "C" fn ar_list_push_owned(slot: *const u8, list_h: i64, p: *mut u64) {
     use crate::interpreter::value::owned_addr::{self, HeapKind};
     // SAFETY: 生成コードは持っている番地だけを渡し、以後使わない

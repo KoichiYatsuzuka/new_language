@@ -871,6 +871,12 @@ only) goes into a temp slot and runtime field 31 `list_push_text` moves the box 
 is borrowed → the old `CB_PUSH_TEXT` with a handle made from the block). Other values are handles passed to field 135 with the slot
 address. `len(xs)` is runtime field 32 `list_len` (`CB_LIST_LEN`, does not push; -1 → `CB_LEN`). `RUNTIME_TABLE_LEN` 31 → 33.
 
+**`set` adds use the borrowed block (object_memory_plan.md 3-24 ⅹⅴ, `dict_inline.rs`).** `s.add(v)` now counts as a use that takes
+the `set[int]` / `set[str]` name's borrowed block (`%_dpN`, one `CB_HANDLE_OBJ` at the declaration or entry — the same slot `k in s`
+reads). An int add passes the slot to runtime field 33 `set_add_num_at` (`CB_SET_ADD_NUM_AT`, `set_add_borrowed` = the fast `add`); a
+text add (literals too — `gen_fast_method_lit` steps aside) writes the text into a temp `str` slot and passes both to field 34
+`set_add_text_at`. False (empty slot, undecided) → the old `CB_SET_ADD_NUM` / `CB_PUSH_TEXT` with the handle. `RUNTIME_TABLE_LEN` 33 → 35.
+
 ### Bindings in Loops (speed_plan.md 2-1)
 
 - `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /

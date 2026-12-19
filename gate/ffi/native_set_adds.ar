@@ -1,0 +1,9 @@
+# native_set_adds.ar — `set[int]` / `set[str]` の名前の `s.add(v)` を、塊の借りた番地で実行時の表から足す（object_memory_plan.md 3-24 の ⅹⅴ）
+import test_modules.native_set_adds_module as m
+from ..lib.check import check_eq
+
+check_eq(m.ints(100), [112, True, True, False, True], "ints with repeats")
+check_eq(m.texts(30), [26, True, True, True, True, False], "texts of every shape")
+check_eq(m.shared(3), [6, True, True], "a set shared with the caller")
+check_eq(m.halves(5), [4, True, True, 4, True, True], "an error while making the value")
+check_eq(m.grow_while_iterating(10), "no error: 4", "adding while iterating")

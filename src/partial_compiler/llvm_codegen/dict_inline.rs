@@ -8,6 +8,8 @@
 // field 155 で 1 回だけ受け取って DLL の大域に覚える）。文字列のキーは 8 個以下の表だけ（前から比べる）。
 // 外れた道（番地が空・借用中・共有中・誤りが積まれている・値の並びの種類が違う・キーが無い・大きな表の文字列のキー）は、今までの
 // コールバック（`CB_SUBSCRIPT_NUM` など）を名前のハンドルで呼ぶ（キーが無いときの `KeyError` などは今までどおり）。
+// `set[int]` / `set[str]` の名前の `s.add(v)`（3-24 の ⅹⅴ・[`GenCtx::set_addr_slot`]）も番地を取る形に数え、整数・置き場へ書いた文字列を
+// 番地の置き場ごと実行時の表の欄 33 / 34 へ渡して足す（決まらなければ今までの `CB_SET_ADD_NUM` / `CB_PUSH_TEXT`）。
 
 use std::collections::HashSet;
 
@@ -557,6 +559,11 @@ fn dscan_expr(e: &Expr, nested: bool, s: &mut DScan) {
             Expr::Subscript { object, index, .. } if !matches!(**index, Expr::Slice { .. }) => ident_name(object).map(|n| (n, key_use(index))),
             Expr::BinOp { op: BinOp::In | BinOp::NotIn, left, right, .. } => ident_name(right).map(|n| (n, key_use(left))),
             Expr::Call { func, args, .. } if ident_name(func) == Some("len") && args.len() == 1 => ident_name(args[0].expr()).map(|n| (n, (true, true))),
+            // `s.add(v)`（3-24 の ⅹⅴ・`set` だけが番地で足す）
+            Expr::Call { func, args, .. } if args.len() == 1 => match &**func {
+                Expr::Attr { object, attr, .. } if attr == "add" => ident_name(object).map(|n| (n, (true, true))),
+                _ => None,
+            },
             _ => None,
         };
         if let Some((n, (i, t))) = used {
@@ -640,6 +647,12 @@ impl GenCtx<'_> {
         let b = self.call_cb(CB_HANDLE_OBJ, &[format!("i64 {h}"), format!("i32 {}", kind as i32)]);
         self.ec(&format!("store ptr {b}, ptr {al}"));
         self.dict_addrs.insert(name.to_string(), DictAddr { al, val, int_key, set });
+    }
+
+    /// `e` が番地を持つ `set` の名前で、要素が整数か（`int_key`）文字列なら、塊の借りた番地を持つ置き場（`%_dpN`・中身は空でありうる）。
+    /// `s.add(v)` を実行時の表で足す所（3-24 の ⅹⅴ）が使う。コードは出さない。
+    pub(super) fn set_addr_slot(&self, e: &Expr, int_key: bool) -> Option<String> {
+        self.dict_addr_of(e).filter(|d| d.set && d.int_key == int_key).map(|d| d.al)
     }
 
     /// 番地を持つ `dict` の名前が 1 つでもあるか（無ければ呼ぶ側は生のキーを作らない）。
