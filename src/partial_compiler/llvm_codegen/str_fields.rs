@@ -15,12 +15,27 @@
 // 外れた道は今までの `CB_MAKE_STR_IC` と書き込みの IC）。
 // 外す形: 連結でもリテラルでもない値（呼び出しの結果などはハンドルで、部分にしても書くたびにコールバックが増えるだけ）・番地で持つローカルの
 // 受け手（3-10 の ⅱ・受け手を評価するとハンドルにする）。
+//
+// 番地で持つ `str` の名前の値 `obj.f = s`（3-24 の ⅸ・[`GenCtx::gen_str_slot_field_store`]）: `s` は番地で持つ `str` のローカルか仮引数
+// （`str_locals.rs`・メソッドの仮引数は VM から呼ぶ入口 `_tlv` が箱の番地を渡す）。速い道は箱の参照の数を 1 足して欄へ置き、前の値（欄が
+// 初期化済みなら）を手放す。欄が初期化されていなければ（`__init__` の最初の書き込み）可変の印を宣言のとおりに書き、初期化の印を立てる
+// （数の欄の `emit_direct_write` と同じ・`let` の欄へは最初の書き込みだけ）。`str` を受ける `mut` の札つきの欄（`Any`・`str` を含む Union）へは
+// 札 `STR` と箱の番地を置き、前の値は `@_ar_tagged_drop`（初期化済みの欄だけ）。外れた道は置き場のハンドル（field 151）と書き込みの IC。
 
 use crate::ast::{BinOp, Expr};
 use crate::interpreter::value::SlotKind;
 use crate::type_check::InferredType as T;
 
 use super::*;
+
+/// [`GenCtx::gen_str_slot_field_store`] が書く欄の種類（3-24 の ⅸ）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum StrStore {
+    /// `str` の欄（`SlotKind::Str`・箱の番地 1 語）。`mutable` は `mut` の欄か（`let` の欄は最初の書き込みだけ）
+    Slot { mutable: bool },
+    /// `str` を受ける札つきの欄（札 `STR` と箱の番地の 2 語・初期化済みの `mut` の欄だけ）
+    Tagged,
+}
 
 impl<'a> GenCtx<'a> {
     /// `object.attr = value`（`aug` なら `object.attr += value`）を `str` の欄へ番地で書く。出したら `true`、当てはまらなければ何も出さずに
@@ -92,6 +107,182 @@ impl<'a> GenCtx<'a> {
         self.emit_attr_assign(&oh, attr, &vh);
         self.br(&bdone);
         self.start_block(&bdone);
+    }
+
+    /// `object.attr = value`（`value` は番地で持つ `str` の名前）を `str` の欄へ番地で書く（このファイルの先頭・3-24 の ⅸ）。出したら `true`、
+    /// 当てはまらなければ何も出さずに `false`（呼ぶ側が今までの道を使う）。
+    ///
+    /// 例: `fn __init__(mut self, let tag: str): self.tag = tag`
+    pub(super) fn gen_str_slot_field_store(&mut self, object: &Expr, attr: &str, value: &Expr) -> bool {
+        use crate::interpreter::value::{block, owned_addr::HeapKind};
+        if self.typed_mode || self.blk_mode || self.terminated || self.blk_self.is_some() {
+            return false;
+        }
+        let Some(slot) = self.str_slot_of(value) else { return false };
+        let cls = self.current_class.clone();
+        let Some((class, idx, offset, store)) = self.str_slot_store_target(object, attr, cls.as_deref()) else { return false };
+        // 番地で持つローカルの受け手（3-10 の ⅱ）は、その番地（外れた道はハンドルにする）
+        let al = self.addr_local_of(object);
+        if al.as_ref().is_some_and(|al| al.class != class) {
+            return false;
+        }
+        // 値は名前（評価は何も起こさない）→ 受け手 → 書き込み（今までの道と同じ順）
+        let (p, oh) = match &al {
+            Some(al) => (self.load_addr_local(al).0, None),
+            None => {
+                let (ov, ot) = self.gen_expr(object);
+                let oh = self.to_handle(&ov, ot);
+                (self.emit_block_ptr(&class, &oh).expect("`str_slot_store_target` checked the class table"), Some(oh))
+            }
+        };
+        let b = self.fresh_reg();
+        self.ec(&format!("{b} = load ptr, ptr {slot}, align 8"));
+        let (bchk, bfast, bslow, bdone) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        // 塊がある（表のとおり）・置き場が値を持つ（空なら束縛で誤りが積まれている）
+        let (pn, bn, either) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{pn} = icmp eq ptr {p}, null"));
+        self.ec(&format!("{bn} = icmp eq ptr {b}, null"));
+        self.ec(&format!("{either} = or i1 {pn}, {bn}"));
+        self.br_cond(&either, &bslow, &bchk);
+
+        // 不変の印が倒れている（`let` の欄は初期化の印も倒れている）・誰も借りていない・共有中でない（`str_field_writable` と同じ）
+        self.start_block(&bchk);
+        let flp = self.block_flags_ptr(&p);
+        let head = self.fresh_reg();
+        self.ec(&format!("{head} = load i64, ptr {flp}, align 8"));
+        let init_bit = block::init_bit(idx);
+        // `str` の `let` の欄は初期化の印も倒れている（最初の書き込みだけ）。札つきの欄は初期化の印が立っている（`emit_tagged_write` と同じ）
+        let (clear, want) = match store {
+            StrStore::Slot { mutable: true } => (block::IMMUTABLE, 0),
+            StrStore::Slot { mutable: false } => (block::IMMUTABLE | init_bit, 0),
+            StrStore::Tagged => (block::IMMUTABLE | init_bit, init_bit),
+        };
+        let (imm, frozen) = (self.fresh_reg(), self.fresh_reg());
+        // LLVM の整数の定数は符号つきの 10 進で書く
+        self.ec(&format!("{imm} = and i64 {head}, {}", clear as i64));
+        self.ec(&format!("{frozen} = icmp ne i64 {imm}, {}", want as i64));
+        let free = self.emit_unshared_free(&p);
+        let (busy, stop) = (self.fresh_reg(), self.fresh_reg());
+        self.ec(&format!("{busy} = xor i1 {free}, true"));
+        self.ec(&format!("{stop} = or i1 {frozen}, {busy}"));
+        self.br_cond(&stop, &bslow, &bfast);
+
+        // 速い道: 参照を 1 つ足して置き、前の値を手放す（同じ箱でも先に足すので放さない）
+        self.start_block(&bfast);
+        self.emit_rc(&b, HeapKind::Str, 1);
+        let fp = self.fresh_reg();
+        self.ec(&format!("{fp} = getelementptr inbounds i8, ptr {p}, i64 {offset}"));
+        if store == StrStore::Tagged {
+            // 札つきの欄: 前の 2 語を読み、札 `STR` と箱の番地を置いてから、前の値が番地か箱なら捨てる（`emit_tagged_write` と同じ）
+            use crate::interpreter::value::tagged_tag as tag;
+            let bp = self.fresh_reg();
+            self.ec(&format!("{bp} = getelementptr inbounds i8, ptr {p}, i64 {}", offset + 8));
+            let (old_t, old_b, bi) = (self.fresh_reg(), self.fresh_reg(), self.fresh_reg());
+            self.ec(&format!("{old_t} = load i64, ptr {fp}, align 8"));
+            self.ec(&format!("{old_b} = load i64, ptr {bp}, align 8"));
+            self.ec(&format!("{bi} = ptrtoint ptr {b} to i64"));
+            self.ec(&format!("store i64 {bi}, ptr {bp}, align 8"));
+            self.ec(&format!("store i64 {}, ptr {fp}, align 8", tag::STR));
+            let held = self.fresh_reg();
+            self.ec(&format!("{held} = icmp ugt i64 {old_t}, {}", tag::BOOL));
+            let bdrop = self.fresh_blk();
+            self.br_cond(&held, &bdrop, &bdone);
+            self.start_block(&bdrop);
+            self.emit_drop_tagged(&old_t, &old_b);
+            self.br(&bdone);
+        } else {
+            let mutable = store == StrStore::Slot { mutable: true };
+            self.emit_slot_str_put(&class, &p, &head, &flp, (idx, &fp), &b, mutable);
+            self.br(&bdone);
+        }
+
+        // 外れた道: 置き場のハンドルを書き込みの IC で（今までの道の誤りの文面）
+        self.start_block(&bslow);
+        let oh = match (oh, &al) {
+            (Some(oh), _) => oh,
+            (None, Some(al)) => self.addr_local_handle(al),
+            (None, None) => unreachable!("the receiver is a handle or a local held by address"),
+        };
+        let vh = self.str_local_handle(value).expect("`str_slot_of` found the slot");
+        self.emit_attr_assign(&oh, attr, &vh);
+        self.br(&bdone);
+        self.start_block(&bdone);
+        true
+    }
+
+    /// `str` の欄（番地 `fp`・欄の番号 `idx`・塊 `p` の語 2 を読んだ値が `head`・その番地が `flp`）へ、参照を足した箱 `b` を置く
+    /// （[`Self::gen_str_slot_field_store`] の速い道）。初期化済みなら前の箱を手放し、初期化されていなければ可変の印（`mutable`）と
+    /// 初期化の印を書く。
+    #[allow(clippy::too_many_arguments)]
+    fn emit_slot_str_put(&mut self, class: &str, p: &str, head: &str, flp: &str, (idx, fp): (usize, &str), b: &str, mutable: bool) {
+        use crate::interpreter::value::{block, owned_addr::HeapKind};
+        let init_bit = block::init_bit(idx);
+        if mutable {
+            let (was, had) = (self.fresh_reg(), self.fresh_reg());
+            self.ec(&format!("{was} = and i64 {head}, {init_bit}"));
+            self.ec(&format!("{had} = icmp ne i64 {was}, 0"));
+            let (brel, bput, bset) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+            self.br_cond(&had, &brel, &bput);
+            self.start_block(&brel);
+            let old = self.fresh_reg();
+            self.ec(&format!("{old} = load ptr, ptr {fp}, align 8"));
+            self.ec(&format!("store ptr {b}, ptr {fp}, align 8"));
+            self.emit_rc(&old, HeapKind::Str, -1);
+            self.br(&bset);
+            self.start_block(&bput);
+            self.ec(&format!("store ptr {b}, ptr {fp}, align 8"));
+            self.br(&bset);
+            self.start_block(&bset);
+        } else {
+            self.ec(&format!("store ptr {b}, ptr {fp}, align 8"));
+        }
+        self.emit_first_write_mut_bit(class, p, head, idx, mutable);
+        let head2 = self.fresh_reg();
+        self.ec(&format!("{head2} = or i64 {head}, {init_bit}"));
+        self.ec(&format!("store i64 {head2}, ptr {flp}, align 8"));
+    }
+
+    /// `str` の置き場 `src` の値を、空の置き場 `dst` へ写す（箱の参照を 1 つ足す・`src` が空なら `dst` も空のまま）。
+    pub(super) fn emit_str_slot_copy(&mut self, dst: &str, src: &str) {
+        use crate::interpreter::value::owned_addr::HeapKind;
+        let b = self.fresh_reg();
+        self.ec(&format!("{b} = load ptr, ptr {src}, align 8"));
+        let isnull = self.fresh_reg();
+        self.ec(&format!("{isnull} = icmp eq ptr {b}, null"));
+        let (bput, bdone) = (self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&isnull, &bdone, &bput);
+        self.start_block(&bput);
+        self.emit_rc(&b, HeapKind::Str, 1);
+        self.ec(&format!("store ptr {b}, ptr {dst}, align 8"));
+        self.br(&bdone);
+        self.start_block(&bdone);
+    }
+
+    /// [`Self::gen_str_slot_field_store`] が出せる形なら (受け手のクラス, 欄の番号, 欄の位置〔バイト〕, 欄の種類)。受け手は名前で、
+    /// `self`（`cls` は関数のクラス）か、型検査の注釈が Arrow のクラスの名前（実行時は塊を取るコールバックがクラスの記述を確かめる）。
+    /// 欄を持つクラスの `str` の欄（`SlotKind::Str`）か、`str` を受ける `mut` の札つきの欄（`Any`・`str` を含む Union・
+    /// `tagged_slot_accepting`）。⚠ 番地で受け取る `str` の仮引数の判定（`str_locals.rs`）が、呼ぶ側の形を決める所と本体の入口で同じ答えを
+    /// 出すよう、関数の外の状態を見ない。
+    pub(super) fn str_slot_store_target(&self, object: &Expr, attr: &str, cls: Option<&str>) -> Option<(String, usize, usize, StrStore)> {
+        let class = match ident_name(object)? {
+            "self" => cls?.to_string(),
+            _ => {
+                let nid = super::expr::expr_node_id(object).filter(|&n| n != 0)?;
+                match self.annotations.resolved_type(nid)? {
+                    T::NamedInstance(n) if self.annotations.is_arrow_class(n) => n.clone(),
+                    _ => return None,
+                }
+            }
+        };
+        let sc = self.slot_classes.get(&class)?;
+        let (idx, offset, store) = match self.ref_slot_field(&class, attr, SlotKind::Str) {
+            Some((idx, offset)) => (idx, offset, StrStore::Slot { mutable: sc.fields[idx].1 }),
+            None => {
+                let (idx, offset) = self.tagged_slot_accepting(&class, attr, &T::Str)?;
+                (idx, offset, StrStore::Tagged)
+            }
+        };
+        self.has_direct_table(&class).then_some((class, idx, offset, store))
     }
 
     /// [`Self::gen_str_field_assign`] が出せる形なら (受け手のクラス, 欄の位置〔バイト〕)。

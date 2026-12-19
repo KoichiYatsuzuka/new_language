@@ -345,7 +345,8 @@ impl<'a> GenCtx<'a> {
         // 番地で持つ数の `list`（3-11 の ⅰ）
         self.addr_list_cands = self.addr_list_candidates(params, body);
         // 番地で持つ `str` のローカル（3-13 の ⅰ）
-        self.str_local_cands = self.str_local_candidates(params, body);
+        let cls = self.current_class.clone();
+        self.str_local_cands = self.str_local_candidates(params, body, cls.as_deref());
         self.str_slots.clear();
         self.char_views.clear();
         self.addr_local_children = children;

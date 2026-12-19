@@ -751,28 +751,31 @@ pub(crate) unsafe fn call_native_entry(m: NativeMethod, args: &[i64], blk: Optio
     }
 }
 
-/// 印 `tlk`（[`NativeMethod::tlk`]）の仮引数 `i`（0 が受け手）の種類: 0 はハンドル、`RAW_ARG_INT` / `RAW_ARG_FLOAT` は数（3-24 の ⅳ）。
+/// 印 `tlk`（[`NativeMethod::tlk`]）の仮引数 `i`（0 が受け手）の種類: 0 はハンドル、`RAW_ARG_INT` / `RAW_ARG_FLOAT` は数（3-24 の ⅳ）、
+/// `RAW_ARG_STR` は `str` の箱の番地（3-24 の ⅸ）。
 fn raw_arg_kind(tlk: u64, i: usize) -> u64 {
     if i < crate::partial_compiler::llvm_codegen::RAW_ARG_MAX { (tlk >> (2 * i)) & 3 } else { 0 }
 }
 
 /// 数を数のまま受け取る入口（[`NativeMethod::tlv`]）で呼べるか: 印 `tlk` が数とする位置の引数（宣言の順の `vals`）が全部数か
-/// （規則は `CB_TO_INT` / `CB_TO_FLOAT` と同じ `native_int_of` / `native_float_of`・3-24 の ⅳ）。数でなければ偽（呼ぶ側は今までの
-/// 入口で呼び、生成コードが今までどおり誤りを積む）。受け手は数でないこと。
+/// （規則は `CB_TO_INT` / `CB_TO_FLOAT` と同じ `native_int_of` / `native_float_of`・3-24 の ⅳ）、`str` とする位置が全部文字列か
+/// （`CB_STR_BORROW` と同じ・3-24 の ⅸ）。違えば偽（呼ぶ側は今までの入口で呼び、生成コードが今までどおり誤りを積む）。受け手は数でないこと。
 fn raw_entry_ok(tlk: u64, vals: &[Value]) -> bool {
-    use crate::partial_compiler::llvm_codegen::{RAW_ARG_FLOAT, RAW_ARG_INT};
+    use crate::partial_compiler::llvm_codegen::{RAW_ARG_FLOAT, RAW_ARG_INT, RAW_ARG_STR};
     raw_arg_kind(tlk, 0) == 0
         && vals.iter().enumerate().all(|(i, v)| match raw_arg_kind(tlk, i + 1) {
             RAW_ARG_INT => callbacks::native_int_of(v).is_some(),
             RAW_ARG_FLOAT => callbacks::native_float_of(v).is_some(),
+            RAW_ARG_STR => matches!(v, Value::Str(_)),
             _ => true,
         })
 }
 
 /// 入口へ渡す引数の並び: 受け手 `obj` のハンドルと、宣言の順の引数 `vals`。`raw_tlk` が `Some(印)` なら印が数とする位置は数（`int` は
-/// `i64`・`float` は `f64` の bit・[`raw_entry_ok`] で確かめた後）、ほかはハンドル（3-24 の ⅳ）。
+/// `i64`・`float` は `f64` の bit・[`raw_entry_ok`] で確かめた後）、`str` とする位置は箱の番地（参照の数は足さない・`vals` が呼び出しの間
+/// 生かす・生成コードは借りた値として置き場に写す・3-24 の ⅸ）、ほかはハンドル（3-24 の ⅳ）。
 fn entry_args(obj: Value, vals: &[Value], raw_tlk: Option<u64>) -> Vec<i64> {
-    use crate::partial_compiler::llvm_codegen::{RAW_ARG_FLOAT, RAW_ARG_INT};
+    use crate::partial_compiler::llvm_codegen::{RAW_ARG_FLOAT, RAW_ARG_INT, RAW_ARG_STR};
     let mut out = Vec::with_capacity(1 + vals.len());
     out.push(push_handle(obj));
     for (i, v) in vals.iter().enumerate() {
@@ -780,6 +783,10 @@ fn entry_args(obj: Value, vals: &[Value], raw_tlk: Option<u64>) -> Vec<i64> {
         out.push(match raw_tlk.map(|k| raw_arg_kind(k, i + 1)) {
             Some(RAW_ARG_INT) => callbacks::native_int_of(v).unwrap_or(0),
             Some(RAW_ARG_FLOAT) => callbacks::native_float_of(v).unwrap_or(0.0).to_bits() as i64,
+            Some(RAW_ARG_STR) => match v {
+                Value::Str(t) => t.head_ptr() as i64,
+                _ => unreachable!("`raw_entry_ok` checked that the argument is a str"),
+            },
             _ => push_handle(v.clone()),
         });
     }

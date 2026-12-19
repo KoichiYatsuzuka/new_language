@@ -2680,7 +2680,7 @@ impl<'a> GenCtx<'a> {
     /// 欄を持つクラス `class` の塊 `p`（先頭の語 2 を読んだ値が `head`）の欄 `idx` が初期化されていなければ、可変の印を `mutable` にする
     /// コードを出す（`InstanceData::put_slot` が最初の書き込みで書く印・object_memory_plan.md 3-24 の ⅷ）。印の語は接頭部の前
     /// （`prefix_layout::mut_word_offset`）。
-    fn emit_first_write_mut_bit(&mut self, class: &str, p: &str, head: &str, idx: usize, mutable: bool) {
+    pub(super) fn emit_first_write_mut_bit(&mut self, class: &str, p: &str, head: &str, idx: usize, mutable: bool) {
         use crate::interpreter::value::{block, prefix_layout};
         let slots = self.slot_classes.get(class).expect("a class with slots").slots.len();
         let off = prefix_layout::mut_word_offset(slots, idx);

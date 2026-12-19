@@ -10,7 +10,7 @@ pub(in crate::partial_compiler::llvm_codegen) struct Receiver {
 }
 
 /// 型検査が型を記録する式の node-id（受け手の注釈を引くため・3-1）。0 は未採番（合成 AST）。
-fn expr_node_id(e: &Expr) -> Option<u32> {
+pub(in crate::partial_compiler::llvm_codegen) fn expr_node_id(e: &Expr) -> Option<u32> {
     match e {
         Expr::Ident { node_id, .. }
         | Expr::Attr { node_id, .. }

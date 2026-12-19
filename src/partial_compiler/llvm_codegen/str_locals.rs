@@ -8,6 +8,8 @@
 // - 連結の葉（`a + s + b`）: 置き場を欄の番地として渡す（部分の種類 4・ローカルは後ろの葉の評価で変わらない）
 // - `len(s)`: `@_ar_text_len`（欄の番地と同じ）
 // - リテラルとの比べ・`int(s)`: 中身で行う（3-13 の ⅳ・`str_views.rs`）
+// - `obj.f = s`（`str` の欄・`str` を受ける札つきの欄）: 箱の参照を足して欄へ置く（3-24 の ⅸ・`str_fields.rs`）。`xs.append(s)` /
+//   `st.add(s)`（`list[str]` / `set[str]` の名前）: 箱を一時の置き場へ写して field 163 `push_text`（足すだけの名前は外す・`prune_pushed`）
 // - `return s`・`for c in s`（ほかの形で読む所・安全網）: field 151 `str_slot_handle` でアリーナへ積んだハンドル
 // 箱の番地が空の置き場（束縛で誤りが積まれていた）は値を持たない。読む道は空なら今までの道（誤りが積まれているので何もしない）。
 //
@@ -48,6 +50,15 @@ struct SScan {
     allow_pass: bool,
     /// 上の引数 → (名前, 呼ぶ名前, 位置, 引数の数)。番地で受け取る `str` の仮引数への引数なら外さない
     args: Vec<(String, String, usize, usize)>,
+    /// 走査する関数のクラス（メソッドの `self.f = s` の受け手・[`GenCtx::str_slot_store_target`]・3-24 の ⅸ）
+    cls: Option<String>,
+    /// 欄へ番地で書く名前（`obj.f = s`・3-24 の ⅸ）
+    stored: HashSet<String>,
+    /// `xs.append(s)` / `st.add(s)` で足す名前（3-24 の ⅸ）。置き場からでもハンドルからでもコールバック 1 回なので、置き場で持つ得が
+    /// ほかに無ければ外す（[`prune_pushed`]）
+    pushed: HashSet<String>,
+    /// 置き場へ書くのにハンドルを作る値（[`GenCtx::str_slot_friendly`] でない値）で束縛する名前
+    unfriendly: HashSet<String>,
     /// 置き場からハンドルを作って読む名前（`return s`・文字の見るだけの値で回れない `for .. in s`）。仮引数はハンドルのままなら何も呼ばない
     /// ので外す（3-13 の ⅱ）
     as_value: HashSet<String>,
@@ -55,16 +66,29 @@ struct SScan {
     copies: Vec<(String, String, bool)>,
 }
 
+/// `xs.append(s)` / `st.add(s)` だけでは置き場で持つ得が無い（置き場からの `CB_PUSH_TEXT` もハンドルからの `CB_LIST_PUSH` も 1 回）ので、
+/// ほかに得の無い名前を外す（3-24 の ⅸ）: 欄へ番地で書かない名前のうち、仮引数（`params`・呼ぶ側がハンドルで渡せば入口で借りる 1 回が増える）と、
+/// 置き場へ書くのにハンドルを作る値で束縛するローカル（束縛の 1 回が増える）。
+fn prune_pushed(s: &mut SScan, params: bool) {
+    for n in s.pushed.iter().filter(|n| !s.stored.contains(*n)) {
+        if params || s.unfriendly.contains(n) {
+            s.bad.insert(n.clone());
+        }
+    }
+}
+
 impl GenCtx<'_> {
     /// 関数（仮引数 `params`・本体 `body`）の中で番地で持てる `str` のローカル（このファイルの先頭の条件）。
     ///
     /// 例: `mut s = ""; while ..: s += "x"; return s` の `s`
-    pub(super) fn str_local_candidates(&self, params: &[Param], body: &[Stmt]) -> HashSet<String> {
-        let mut s = SScan { allow_pass: true, ..SScan::default() };
+    /// `cls` は関数のクラス（メソッドなら・`self.f = s` の受け手）。
+    pub(super) fn str_local_candidates(&self, params: &[Param], body: &[Stmt], cls: Option<&str>) -> HashSet<String> {
+        let mut s = SScan { allow_pass: true, cls: cls.map(str::to_string), ..SScan::default() };
         for p in params {
             *s.decls.entry(p.name.clone()).or_default() += 1;
         }
         self.sscan_stmts(body, false, &mut s);
+        prune_pushed(&mut s, false);
         let SScan { decls, cands, bad, args, copies, .. } = s;
         let mut out: HashSet<String> = cands
             .into_iter()
@@ -101,13 +125,17 @@ impl GenCtx<'_> {
     /// 番地で受け取る `str` の仮引数（3-13 の ⅱ）: 注釈が `str` で、`self` でなく、宣言が 1 つだけで、束縛し直さず、本体に現れるのが全部
     /// このファイルの先頭の形の仮引数（`let` も `mut` も）。
     ///
-    /// 例: `fn count(let s: str) -> int: for c in s: ..` の `s`
-    pub(super) fn str_param_candidates(&self, params: &[Param], body: &[Stmt]) -> HashSet<String> {
-        let mut s = SScan::default();
+    /// メソッドの仮引数も（3-24 の ⅸ・`cls` は関数のクラス）。⚠ 呼ぶ側の形（`GenCtx::addr_params`・`generate_llvm_module`）と本体の入口
+    /// （[`Self::bind_str_params`]）で同じ答えになるよう、関数の外の状態（仮引数のクラスの表など）を見ない。
+    ///
+    /// 例: `fn count(let s: str) -> int: for c in s: ..` の `s`・`fn __init__(mut self, let tag: str): self.tag = tag` の `tag`
+    pub(super) fn str_param_candidates(&self, params: &[Param], body: &[Stmt], cls: Option<&str>) -> HashSet<String> {
+        let mut s = SScan { cls: cls.map(str::to_string), ..SScan::default() };
         for p in params {
             *s.decls.entry(p.name.clone()).or_default() += 1;
         }
         self.sscan_stmts(body, false, &mut s);
+        prune_pushed(&mut s, true);
         params
             .iter()
             .filter(|p| p.name != "self" && p.type_ann.as_deref().map(str::trim) == Some("str"))
@@ -135,7 +163,8 @@ impl GenCtx<'_> {
         if self.typed_mode || self.blk_mode || self.terminated {
             return;
         }
-        let cands = self.str_param_candidates(params, body);
+        let cls = self.current_class.clone();
+        let cands = self.str_param_candidates(params, body, cls.as_deref());
         let fname = self.cur_fn.clone();
         for (i, p) in params.iter().enumerate() {
             if !cands.contains(&p.name) {
@@ -190,8 +219,11 @@ impl GenCtx<'_> {
                     s.copies.push((name.clone(), src.to_string(), s.loops > 0));
                     return;
                 }
-                if s.loops > 0 && !self.str_slot_friendly(value) {
-                    s.bad.insert(name.clone());
+                if !self.str_slot_friendly(value) {
+                    s.unfriendly.insert(name.clone());
+                    if s.loops > 0 {
+                        s.bad.insert(name.clone());
+                    }
                 }
                 self.sscan_expr(value, nested, s);
                 return;
@@ -202,8 +234,11 @@ impl GenCtx<'_> {
                     s.copies.push((name.clone(), src.to_string(), s.loops > 0));
                     return;
                 }
-                if s.loops > 0 && !self.str_slot_friendly(value) {
-                    s.bad.insert(name.clone());
+                if !self.str_slot_friendly(value) {
+                    s.unfriendly.insert(name.clone());
+                    if s.loops > 0 {
+                        s.bad.insert(name.clone());
+                    }
                 }
                 self.sscan_expr(value, nested, s);
                 return;
@@ -214,6 +249,14 @@ impl GenCtx<'_> {
                     s.bad.insert(name.clone());
                 }
                 self.sscan_expr(value, nested, s);
+                return;
+            }
+            // `obj.f = s`（`f` は欄を持つクラスの `str` の欄・3-24 の ⅸ）: 置き場から欄へ番地で書く（`str_fields.rs`）
+            Stmt::AttrAssign { target: Expr::Attr { object, attr, .. }, value, .. }
+                if !nested && ident_name(value).is_some() && self.str_slot_store_target(object, attr, s.cls.as_deref()).is_some() =>
+            {
+                s.stored.insert(ident_name(value).unwrap_or_default().to_string());
+                self.sscan_expr(object, nested, s);
                 return;
             }
             Stmt::Return(Some(e), _) if !nested && ident_name(e).is_some() => {
@@ -294,6 +337,15 @@ impl GenCtx<'_> {
                 }
                 return;
             }
+            // `xs.append(s)`（`list[str]`）・`st.add(s)`（`set[str]`）の名前の受け手（3-24 の ⅸ・`gen_push_text` が置き場の箱を写して足す）
+            Expr::Call { func, args, .. }
+                if !nested
+                    && matches!(args.as_slice(), [CallArg::Positional(a)] if ident_name(a).is_some())
+                    && self.str_push_target(func) =>
+            {
+                s.pushed.insert(ident_name(args[0].expr()).unwrap_or_default().to_string());
+                return;
+            }
             // リテラルとの比べ（3-13 の ⅳ・中身で比べる）
             Expr::BinOp { op: BinOp::Eq | BinOp::NotEq, left, right, .. }
                 if !nested
@@ -324,6 +376,18 @@ impl GenCtx<'_> {
             }
             SubPart::ForTarget(n) => *s.decls.entry(n.to_string()).or_default() += 1,
         });
+    }
+
+    /// `func` が `xs.append` / `st.add`（受け手は名前で、静的な型が `list[str]` / `set[str]`）か（[`Self::sscan_expr`]・3-24 の ⅸ）。
+    fn str_push_target(&self, func: &Expr) -> bool {
+        let Expr::Attr { object, attr, .. } = func else { return false };
+        if ident_name(object).is_none() {
+            return false;
+        }
+        match (attr.as_str(), self.value_ty(object)) {
+            ("append", Some(T::ListOf(t))) | ("add", Some(T::SetOf(t))) => *t == T::Str,
+            _ => false,
+        }
     }
 
     /// 置き場へ書くのにハンドルを作らない値か: 文字列のリテラル・連結・数の `str(..)` / `format(..)`（ほかの値はハンドルで、置き場へ写すと

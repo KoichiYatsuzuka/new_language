@@ -1683,8 +1683,10 @@ pub fn static_trait_fields(stmts: &[crate::ast::Stmt]) -> StaticTraitFields {
 /// 基の trait のフィールド（`trait_fields`・[`static_trait_fields`]）は実行時と同じく先頭に、基の順で並ぶ（object_memory_plan.md 3-25 の ⅱ・
 /// フィールドの無い trait だけなら自分のフィールドだけ・3-4 の ⅱ）。
 ///
-/// 実行時の規則（`Interpreter::build_field_index` → `classify_field` → [`SlotDesc::for_fields`]）を宣言から写す: 複数の trait の同じ
-/// 名前のフィールドは 1 つの欄、自分のフィールドが trait のフィールドを宣言し直すと同じ欄で `mut` か・型は自分の宣言。`name_of` は
+/// 実行時の規則（`Interpreter::build_field_index` → `classify_field` → [`SlotDesc::for_fields`]）を宣言から写す: 自分のフィールドが trait の
+/// フィールドを宣言し直すと同じ欄で `mut` か・型は自分の宣言。2 つの trait が同じ名前のフィールドを持つクラスは `None`（実行時は別々の欄で
+/// 修飾名だけで引く・open_bugs.md #43 の 2026-12-15 の決定。以前はここで 1 つの欄に畳み、表が実行時のクラスと合わず、番地を返す
+/// コールバックが毎回外れていた・object_memory_plan.md 3-24 の ⅸ で見つけた）。`name_of` は
 /// フィールドの型の名前（`[` を含まない、組み込みの数・文字列でない名前）が定義の時点で何か（実行時は `get_val` で引く）。
 /// 組み込みの `Error` を基に持つクラス（例外のクラス）は合成した `__init__` の格納の順（`auto_init`）を持たない（作るのは今までの
 /// コールバック・`Error` のフィールドは送出のときに書く）。
@@ -1704,11 +1706,16 @@ pub fn static_slot_layout(
     }
     // (名前, `mut` か, 型) を `build_field_index` と同じ順・同じ共有で積む
     let mut decl: Vec<(String, bool, String)> = Vec::new();
-    for base in bases {
+    for (i, base) in bases.iter().enumerate() {
+        // 同じ trait を 2 度は数えない（実行時も同じ修飾名は同じ欄）
+        if bases[..i].contains(base) {
+            continue;
+        }
         for (fname, mutable, type_ann) in trait_fields.get(base)? {
-            if !decl.iter().any(|(n, _, _)| n == fname) {
-                decl.push((fname.clone(), *mutable, type_ann.clone()));
+            if decl.iter().any(|(n, _, _)| n == fname) {
+                return None; // 2 つの trait の同じ名前（別々の欄・上）
             }
+            decl.push((fname.clone(), *mutable, type_ann.clone()));
         }
     }
     for st in body {

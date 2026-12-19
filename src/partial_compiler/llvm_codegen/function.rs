@@ -448,29 +448,55 @@ impl<'a> GenCtx<'a> {
         if !len_variant::is_len_variant(name) && !spec::is_spec_variant(name) {
             let tail = wrapper[tail_at..].to_string();
             // 数の仮引数を数のまま受け取る入口 `_tlv` と、どの仮引数が数かの印 `_tlk`（3-24 の ⅳ・`raw_arg_kinds`）
+            // 番地で受け取る `str` の仮引数（3-24 の ⅸ）: `_tlv` は引数の配列のその語（箱の番地）を置き場の番地 `%_bpa{i}` として渡す
+            let strs: Vec<bool> = (0..n).map(|i| addr_ps.get(i).is_some_and(|c| c.as_deref() == Some("str"))).collect();
             let kinds = (self.current_class.is_some() && params.first().is_some_and(|p| p.name == "self"))
-                .then(|| raw_arg_kinds(&ptys[..n]))
+                .then(|| raw_arg_kinds(&ptys[..n], &strs))
                 .flatten();
-            let raw = kinds.map(|mask| (mask, raw_arg_loads(&ptys[..n])));
+            let raw = kinds.map(|mask| (mask, raw_arg_loads(&ptys[..n], &strs)));
+            // `_pre` の追加の仮引数のうち `%_bps` の後ろ（子の番地・番地で受け取る仮引数・塊も受け取る仮引数）: `_tlb` は全部空、`_tlv`
+            // （`raw_str`）は番地で受け取る `str` の仮引数だけ引数の配列の語の番地
+            let pb_nulls = pre.as_ref().map_or(0, Vec::len);
+            let pre_tail = |raw_str: bool| -> Vec<String> {
+                std::iter::repeat_n("ptr null".to_string(), pb_nulls)
+                    .chain(addr_ps.iter().enumerate().filter(|(_, c)| c.is_some()).map(|(i, _)| match raw_str && strs[i] {
+                        true => format!("ptr %_a{i}"),
+                        false => "ptr null".to_string(),
+                    }))
+                    .chain(std::iter::repeat_n("ptr null".to_string(), arg_extra.len()))
+                    .collect()
+            };
             // 受け手の塊を受け取るメソッドは、受け手の塊の番地も受け取る入口 `_tlb` も持つ（object_memory_plan.md 3-24 の ⅰ）
             let mut blk_entry = false;
-            if let (true, Some(list), Some(class)) = (self_blk, &pre, self.current_class.clone()) {
-                let nulls = list.len() + addr_extra.len() + arg_extra.len();
-                if let Some(tlb) = self.tlb_wrapper(name, "tlb", vis, &class, &loads, impl_ret_str, &call_args_str, nulls, &tail) {
+            if let (true, Some(_), Some(class)) = (self_blk, &pre, self.current_class.clone()) {
+                if let Some(tlb) = self.tlb_wrapper(name, "tlb", vis, &class, &loads, impl_ret_str, &call_args_str, &pre_tail(false), &tail) {
                     self.fn_defs.push_str(&tlb);
                     blk_entry = true;
                 }
                 if let (true, Some((_, (rloads, rargs)))) = (blk_entry, &raw) {
-                    if let Some(tlv) = self.tlb_wrapper(name, "tlv", vis, &class, rloads, impl_ret_str, rargs, nulls, &tail) {
+                    if let Some(tlv) = self.tlb_wrapper(name, "tlv", vis, &class, rloads, impl_ret_str, rargs, &pre_tail(true), &tail) {
                         self.fn_defs.push_str(&tlv);
                     }
                 }
             }
             if let Some((mask, (rloads, rargs))) = &raw {
-                // 受け手の塊を使わないメソッドの `_tlv` は `%bps` を読まず、`_tl` と同じに `_impl` を呼ぶ
+                // 受け手の塊を使わないメソッドの `_tlv` は `%bps` を読まず、`_tl` と同じに `_impl` を呼ぶ。番地で受け取る `str` の仮引数が
+                // あれば `_pre` を、受け手の塊を空で呼ぶ（3-24 の ⅸ）
                 if !blk_entry {
+                    let callee = match (strs.contains(&true), &pre) {
+                        (true, Some(_)) => {
+                            let extra: String = self_blk
+                                .then(|| "ptr null".to_string())
+                                .into_iter()
+                                .chain(pre_tail(true))
+                                .map(|x| format!(", {x}"))
+                                .collect();
+                            format!("@{name}_pre({rargs}{extra})")
+                        }
+                        _ => format!("@{name}_impl({rargs})"),
+                    };
                     self.fn_defs.push_str(&format!(
-                        "\ndefine {vis}i64 @{name}_tlv(ptr %args, i32 %_n, ptr %bps) {{\nentry:\n{rloads}  %_raw = call {impl_ret_str} @{name}_impl({rargs})\n{tail}"
+                        "\ndefine {vis}i64 @{name}_tlv(ptr %args, i32 %_n, ptr %bps) {{\nentry:\n{rloads}  %_raw = call {impl_ret_str} {callee}\n{tail}"
                     ));
                 }
                 self.fn_defs.push_str(&format!("\n@{name}_tlk = {vis}constant i64 {mask}, align 8\n"));
@@ -552,7 +578,8 @@ impl<'a> GenCtx<'a> {
     /// 表を出せないクラスなら `None`。
     ///
     /// `suffix` は入口の名前の末尾: `tlb` は引数を全部ハンドルで読み、`tlv`（3-24 の ⅳ）は数の仮引数を数のまま読む（`loads` /
-    /// `call_args` を [`raw_arg_loads`] で作る）。受け手の塊の扱いは同じ。
+    /// `call_args` を [`raw_arg_loads`] で作る）。受け手の塊の扱いは同じ。`pre_tail` は `_pre` の追加の仮引数のうち受け手の塊の後ろ
+    /// （`_tlb` は全部空・`_tlv` は番地で受け取る `str` の仮引数の位置に引数の配列の語の番地・3-24 の ⅸ）。
     ///
     /// 例: `define dllexport i64 @P__norm_tlb(ptr %args, i32 %_n, ptr %bps) { .. call double @P__norm_pre(i64 %_v0, ptr %_blk) .. }`
     #[allow(clippy::too_many_arguments)]
@@ -565,14 +592,14 @@ impl<'a> GenCtx<'a> {
         loads: &str,
         impl_ret: &str,
         call_args: &str,
-        nulls: usize,
+        pre_tail: &[String],
         tail: &str,
     ) -> Option<String> {
         let table = self.direct_class_desc(class)?;
         let cell = self.ic_cell();
         let cell_g = cell.strip_prefix("ptr ").unwrap_or(&cell).to_string();
         let class_off = crate::interpreter::value::block::CLASS_OFFSET;
-        let extra: String = std::iter::once(", ptr %_blk".to_string()).chain(std::iter::repeat_n(", ptr null".to_string(), nulls)).collect();
+        let extra: String = std::iter::once(", ptr %_blk".to_string()).chain(pre_tail.iter().map(|x| format!(", {x}"))).collect();
         Some(format!(
             "\ndefine {vis}i64 @{name}_{suffix}(ptr %args, i32 %_n, ptr %bps) {{\nentry:\n{loads}  %_bnz = icmp ne ptr %bps, null
   br i1 %_bnz, label %chk, label %slow
@@ -1046,17 +1073,18 @@ call:
 const PRE_BLOCKS_MARK: &str = "; @pre-blocks";
 
 /// 仮引数の種類 `ptys` から、数を数のまま受け取る入口 `_tlv` の印（object_memory_plan.md 3-24 の ⅳ）: 仮引数 `i` の 2 bit が `int` なら
-/// [`RAW_ARG_INT`]、`float` なら [`RAW_ARG_FLOAT`]、ほかは 0（ハンドル）。数の仮引数が無いか、[`RAW_ARG_MAX`] を超えれば `None`
-/// （入口を作らない）。
+/// [`RAW_ARG_INT`]、`float` なら [`RAW_ARG_FLOAT`]、番地で受け取る `str` の仮引数（`strs`・3-24 の ⅸ）なら [`RAW_ARG_STR`]、ほかは 0
+/// （ハンドル）。数と `str` の仮引数が無いか、[`RAW_ARG_MAX`] を超えれば `None`（入口を作らない）。
 ///
-/// 例: `fn __init__(mut self, x: int, w: float, s: str)` → `Some(0b00_10_01_00)`
-fn raw_arg_kinds(ptys: &[Ty]) -> Option<u64> {
+/// 例: `fn __init__(mut self, x: int, w: float, s: str)` → `Some(0b00_10_01_00)`（`s` を番地で受け取るなら `Some(0b11_10_01_00)`）
+fn raw_arg_kinds(ptys: &[Ty], strs: &[bool]) -> Option<u64> {
     if ptys.len() > RAW_ARG_MAX {
         return None;
     }
     let mask = ptys.iter().enumerate().fold(0u64, |m, (i, t)| match t {
         Ty::Int => m | (RAW_ARG_INT << (2 * i)),
         Ty::Float => m | (RAW_ARG_FLOAT << (2 * i)),
+        _ if strs.get(i) == Some(&true) => m | (RAW_ARG_STR << (2 * i)),
         _ => m,
     });
     (mask != 0).then_some(mask)
@@ -1066,8 +1094,10 @@ fn raw_arg_kinds(ptys: &[Ty]) -> Option<u64> {
 /// 受け手の塊を取り直す道（`%_v0`）と戻り値を箱に入れる部分（`%_cb_tl`）をそのまま使える。`int` は読んだ語そのもの、`float` は
 /// その bit を `double` に読み替える（`_tl` の `CB_TO_INT` / `CB_TO_FLOAT` の代わり・値を確かめたのは exe）。
 ///
+/// 番地で受け取る `str` の仮引数（`strs`）は、ハンドルの代わりに 0 を渡す（置き場の番地 `%_a{i}` は呼ぶ側が `_pre` の追加の仮引数に渡す・3-24 の ⅸ）。
+///
 /// 例: `[Handle, Int, Float]` → `.. %_v1 = load i64 ..  %_u2 = bitcast i64 %_v2 to double` と `"i64 %_v0, i64 %_v1, double %_u2"`
-fn raw_arg_loads(ptys: &[Ty]) -> (String, String) {
+fn raw_arg_loads(ptys: &[Ty], strs: &[bool]) -> (String, String) {
     let mut loads = String::from("  %_cb_tl = load ptr, ptr @CB\n");
     let mut args: Vec<String> = Vec::with_capacity(ptys.len());
     for (i, t) in ptys.iter().enumerate() {
@@ -1077,6 +1107,7 @@ fn raw_arg_loads(ptys: &[Ty]) -> (String, String) {
                 loads.push_str(&format!("  %_u{i} = bitcast i64 %_v{i} to double\n"));
                 args.push(format!("double %_u{i}"));
             }
+            _ if strs.get(i) == Some(&true) => args.push("i64 0".to_string()),
             _ => args.push(format!("i64 %_v{i}")),
         }
     }

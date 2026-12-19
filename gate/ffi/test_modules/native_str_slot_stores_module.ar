@@ -1,0 +1,87 @@
+# native_str_slot_stores_module.ar — 番地で持つ `str` の名前を `str` の欄へ番地で書く（object_memory_plan.md 3-24 の ⅸ）。
+# gate/ffi/native_str_slot_stores.ar が読む
+# 値はメソッド・関数の `str` の仮引数（VM から呼ぶ入口 `_tlv` は箱の番地を渡す）と `str` のローカル。欄が初期化されていなければ
+# （`__init__`）可変の印も書き、初期化済みなら前の値を手放す
+
+class Tag:
+    let key: str
+    mut label: str
+    mut n: int
+
+    # 仮引数はフィールドと同じ並び（違うと合成した `__init__` と重なりコンパイルされない・open_bugs.md #3）
+    fn __init__(mut self, let key: str, let label: str, let n: int) -> None:
+        self.key = key
+        self.label = label
+        self.n = n
+
+    # 初期化済みの欄へ書く（前の値を手放す）
+    fn relabel(mut self, let s: str) -> None:
+        self.label = s
+
+    fn both(mut self, let s: str) -> str:
+        self.label = s
+        return self.label + "/" + s
+
+# 合成した `__init__`（`self.name = name` の形）
+class Pair:
+    mut name: str
+    mut other: str
+
+# 受け手が注釈で決まる仮引数
+fn put(mut t: Tag, let s: str) -> None:
+    t.label = s
+
+# 値が `str` のローカル（連結で束縛）・受け手は作ったローカル
+fn churn_local(let n: int) -> int:
+    mut t = Tag("k", "a", 0)
+    mut total = 0
+    for i in range(n):
+        let s = "x" + str(i)
+        t.label = s
+        total += len(t.label)
+    return total
+
+# 生成コードからメソッドを呼ぶ（番地で持つローカルを渡す）
+fn churn_calls(let n: int) -> int:
+    mut t = Tag("k", "a", 0)
+    mut total = 0
+    for i in range(n):
+        t.relabel("y" + str(i))
+        total += len(t.label)
+    return total
+
+# 作って捨てる（`__init__` の最初の書き込みを周ごとに）
+fn churn_make(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        let t = Tag("k" + str(i), "v", i)
+        total += len(t.key) + len(t.label)
+    return total
+
+fn make_pair(let a: str, let b: str) -> Pair:
+    return Pair(a, b)
+
+# 札つきの欄（`Any`・`str` を含む Union）へ・`list[str]` / `set[str]` へ足す（置き場の箱を写す）
+class Hold:
+    mut any: Any
+    mut either: Union[int, str, None]
+
+    fn set_any(mut self, let s: str) -> None:
+        self.any = s
+
+fn tagged_names(mut h: Hold, let n: int) -> list[str]:
+    mut names: list[str] = []
+    for i in range(n):
+        let s = "t" + str(i)
+        h.any = s
+        names.append(s)
+        h.either = s
+        h.either = None
+    return names
+
+fn unique_names(let n: int) -> int:
+    mut seen: set[str] = set()
+    for i in range(n):
+        let s = "u" + str(i % 7)
+        seen.add(s)
+    return len(seen)

@@ -271,6 +271,10 @@ impl<'a> GenCtx<'a> {
                 if trait_name.is_none() && self.gen_str_field_assign(object, attr, value, false) {
                     return;
                 }
+                // `str` の欄へ番地で持つ `str` の名前を書く（3-24 の ⅸ・`str_fields.rs`）
+                if trait_name.is_none() && self.gen_str_slot_field_store(object, attr, value) {
+                    return;
+                }
                 // ⚠ 値を先に評価し、受け手を後に評価する（VM・CPython・複合代入と同じ・known_bugs.md #70）。上の近道は値の評価が
                 //   何も起こさない形だけなので、順は見えない
                 let (val, vt) = self.gen_expr(value);

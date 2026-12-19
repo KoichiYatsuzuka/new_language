@@ -119,7 +119,7 @@ impl GenCtx<'_> {
             if !matches!(body.last(), Some(Stmt::Return(Some(_), _) | Stmt::Raise { .. })) {
                 continue;
             }
-            let locals = self.str_local_candidates(params, body);
+            let locals = self.str_local_candidates(params, body, None);
             let declared = super::owned_locals::declared_names(params, body);
             let classify = |e: &Expr| -> Option<Option<String>> {
                 match e {

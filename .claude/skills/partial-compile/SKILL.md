@@ -794,6 +794,25 @@ written too (`let_slot_first_write`), but only while its init bit is clear (the 
 an initialised `let` field goes to the old callback, which raises. ⚠ An explicit `__init__` whose parameters differ from
 the fields is not compiled at all (open_bugs.md #3).
 
+**`str` names into fields and lists (object_memory_plan.md 3-24 ⅸ).** `obj.f = s`, where `s` is a `str` local or parameter
+held in a slot (`str_locals.rs`) and `f` a `SlotKind::Str` field of a slot class or a `mut` tagged field that takes `str`
+(`Any`, a Union with `str`) (`str_slot_store_target` → `StrStore::Slot` / `Tagged`: receiver `self` with the function's class,
+or a name whose annotation is an Arrow class; it looks at nothing outside the function, so the scan that decides
+`addr_params` and the one at the function's entry agree), is `gen_str_slot_field_store` (`str_fields.rs`): the box gets a
+reference (`emit_rc`). A `str` field takes the box and releases its old box when initialised; an uninitialised one
+(`__init__`) gets its mutability bit (`emit_first_write_mut_bit`) and init bit, and a `let` field is written only then. A
+tagged field (initialised only) gets tag `STR` + the box address, and an old address / boxed value goes to `@_ar_tagged_drop`.
+The checks are `str_field_writable`'s (block, not immutable, no borrow, not shared) plus a non-empty slot; the slow path makes
+the slot's handle (field 151) and uses the write IC. A receiver held by address (`addr_local_of`) uses its block.
+`xs.append(s)` / `st.add(s)` (a `list[str]` / `set[str]` name) copies the box into a temporary slot for `CB_PUSH_TEXT`
+(`gen_push_text`, `emit_str_slot_copy`). The `str` scan (`sscan_stmt` / `sscan_expr`) accepts both as uses, so method
+parameters like `fn __init__(.., let tag: str): self.tag = tag` become `str` address parameters and the VM's `_tlv` hands
+the box over (above). ⚠ A push alone gains nothing (one callback either way), so `prune_pushed` drops names that are only
+pushed when they are parameters (a caller passing a handle would add an entry `STR_BORROW`) or locals bound from values that
+need a handle. ⚠ `static_slot_layout` gives no layout for a
+class whose two traits declare the same field name: at run time they are two slots named only by `Trait::f` (open_bugs.md
+#43), so the static table never matched and `CB_INST_BLOCK` always returned null for such a class.
+
 ### Bindings in Loops (speed_plan.md 2-1)
 
 - `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /
@@ -958,6 +977,10 @@ directly), except that those parameters arrive as the number itself (`f64` bits 
 VM path (`call_native_method_at`) uses them: `raw_entry_ok` checks every numeric position with the callbacks' own rule
 (`native_int_of` / `native_float_of`, also used by `ar_to_int` / `ar_to_float`); if one is not a number, the call goes
 through `_tl` / `_tlb` and the generated code reports the error as before. `call_method_common` still passes handles.
+A `str` parameter received by address (`addr_params` holds `"str"`, now for methods too: 3-24 ⅸ) is `RAW_ARG_STR`: the exe
+writes the argument's box address into the args word (`SharedText::head_ptr`, borrowed — the VM's `Value` lives for the call;
+`raw_entry_ok` requires a `Value::Str`), and `_tlv` passes handle `0` plus the word's own address `%_a{i}` as the parameter's
+slot address `%_bpa{i}` (`pre_tail`; a `_tlv` without a receiver block then calls `_pre`, not `_impl`).
 A compiled caller that copies a `let self` receiver hands the copy's block too (3-24 ⅱ, `copy_for_let_with_block`): the
 receiver block is taken before the copy, and when the site's `BORROW_OR_COPY` cell already says "copy" (2) and that block is
 non-null, the receiver is copied by address (runtime entry 30 `CB_COPY_LET_SELF` = `deep_copy_value`, the same copy as

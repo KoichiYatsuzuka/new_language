@@ -1,0 +1,48 @@
+class Tag:
+    let key: str
+    mut label: str
+    mut n: int
+    fn __init__(mut self, key: str, label: str, n: int) -> None:
+        ...
+    fn relabel(mut self, s: str) -> None:
+        ...
+    fn both(mut self, s: str) -> str:
+        ...
+
+
+class Pair:
+    mut name: str
+    mut other: str
+    fn __init__(mut self, mut name: str, mut other: str) -> None:
+        ...
+
+
+fn put(mut t: Tag, s: str) -> None:
+    ...
+
+fn churn_local(n: int) -> int:
+    ...
+
+fn churn_calls(n: int) -> int:
+    ...
+
+fn churn_make(n: int) -> int:
+    ...
+
+fn make_pair(a: str, b: str) -> Pair:
+    ...
+
+class Hold:
+    mut any: Any
+    mut either: Union[int,str,None]
+    fn set_any(mut self, s: str) -> None:
+        ...
+    fn __init__(mut self, mut any: Any, mut either: Union[int,str,None]) -> None:
+        ...
+
+
+fn tagged_names(mut h: Hold, n: int) -> list[str]:
+    ...
+
+fn unique_names(n: int) -> int:
+    ...

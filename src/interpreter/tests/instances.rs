@@ -505,7 +505,8 @@ class Empty:
 /// 定義の時点の束縛で決まる: 前に定義したクラスは番地の欄、後に定義するクラス・trait・組み込みのクラスは `Value` の欄。
 /// raw レイアウトのクラスは対象外（フィールドの無い trait だけなら数だけでも欄の並び・3-4 の ⅱ）。private のフィールドを持つクラス
 /// （3-25 の ⅰ）と、フィールドを持つ trait・組み込みの `Error` を実装するクラス（trait のフィールドが基の順に
-/// 先頭・3-25 の ⅱ）も直接の道の対象になる。
+/// 先頭・3-25 の ⅱ）も直接の道の対象になる。2 つの trait が同じ名前のフィールドを持つクラスは対象外（実行時は別々の欄・open_bugs.md #43・
+/// 3-24 の ⅸ で直した。以前は静的な並びが 1 つの欄に畳み、表が合わなかった）。
 #[test]
 fn test_static_slot_layout_matches_runtime_class() {
     use crate::interpreter::value::{direct_slot_field_info, static_slot_layout, FieldTypeName};
@@ -567,6 +568,16 @@ class BoomId(Error, HasId, Named):
     mut why: str
 class OnlyTraitFields(HasId):
     pass
+trait HasHp:
+    mut hp: int
+trait AlsoHp:
+    mut hp: int
+class SameName(HasHp, AlsoHp):
+    mut tag: str
+    fn __init__(mut self, let tag: str) -> None:
+        self::HasHp.hp = 1
+        self::AlsoHp.hp = 2
+        self.tag = tag
 ";
     let (stmts, mut interp) = prepare(src).expect("parse");
     for stmt in &stmts {
@@ -615,6 +626,7 @@ class OnlyTraitFields(HasId):
             ("Boom", true, true),
             ("BoomId", true, true),
             ("OnlyTraitFields", true, true),
+            ("SameName", false, false),
         ]
     );
 }

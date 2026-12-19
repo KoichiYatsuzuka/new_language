@@ -1683,10 +1683,11 @@ fn elems(mut xs: list[Outer], let n: int) -> None:
 /// 数の仮引数を持つメソッドは、VM が数を数のまま渡す入口 `@X_tlv` と、どの仮引数が数かの印 `@X_tlk` を持つ（object_memory_plan.md
 /// 3-24 の ⅳ）。`_tlv` は `int` を読んだ語のまま、`float` をその bit のまま使い、`CB_TO_INT` / `CB_TO_FLOAT` を呼ばない。受け手の塊を
 /// 受け取るメソッドの `_tlv` は `_tlb` と同じに塊を確かめ、欄を持たないクラスのメソッドの `_tlv` は `_impl` を呼ぶ。数の仮引数の無い
-/// メソッドと自由関数は持たない。
+/// メソッドと自由関数は持たない。番地で受け取る `str` の仮引数（3-24 の ⅸ）は印が `RAW_ARG_STR` で、`_tlv` はハンドル 0 と、引数の配列の
+/// その語の番地を置き場の番地として `_pre` へ渡す（本体は欄へ箱の番地を置く）。ハンドルで読む `str` の仮引数（`return s`）は印が 0。
 #[test]
 fn numeric_parameters_get_a_raw_entry() {
-    use super::{RAW_ARG_FLOAT, RAW_ARG_INT};
+    use super::{RAW_ARG_FLOAT, RAW_ARG_INT, RAW_ARG_STR};
     let src = "\
 class A:
     mut n: int
@@ -1732,15 +1733,20 @@ fn plain(x: int) -> int:
             .filter(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_TO_INT)) || l.ends_with(&format!("i32 0, i32 {}", super::CB_TO_FLOAT)))
             .count()
     };
-    // 仮引数ごとに 2 bit（受け手と str は 0）
-    assert_eq!(mark("A____init__"), (RAW_ARG_INT << 2) | (RAW_ARG_FLOAT << 4));
+    // 仮引数ごとに 2 bit（受け手は 0・番地で受け取る str は `RAW_ARG_STR`）
+    assert_eq!(mark("A____init__"), (RAW_ARG_INT << 2) | (RAW_ARG_FLOAT << 4) | (RAW_ARG_STR << 6));
     assert_eq!(mark("A__add"), RAW_ARG_INT << 2);
     assert_eq!(mark("P__half"), RAW_ARG_FLOAT << 2);
     let init = def("i64 @A____init___tlv(ptr %args, i32 %_n, ptr %bps)");
     assert_eq!(to_num(&init), 0, "{init}");
     assert!(init.contains("%_u2 = bitcast i64 %_v2 to double"), "{init}");
     assert!(init.contains("%_blk = phi ptr [ %bps, %chk ]"), "the receiver's block is checked as in _tlb:\n{init}");
-    assert!(init.contains("(i64 %_v0, i64 %_v1, double %_u2, i64 %_v3, ptr %_blk"), "{init}");
+    assert!(init.contains("(i64 %_v0, i64 %_v1, double %_u2, i64 0, ptr %_blk"), "{init}");
+    assert!(init.ends_with("ptr %_a3)") || init.contains("ptr %_a3)\n"), "the str argument's word is the slot:\n{init}");
+    // 本体は置き場の箱を欄へ置く（`str_fields.rs` の `gen_str_slot_field_store`）。外れた道だけが置き場のハンドル（field 151）と書き込みの IC
+    let pre = def("@A____init___pre(");
+    let slot_handle = pre.lines().filter(|l| l.ends_with(&format!("i32 0, i32 {}", super::CB_STR_SLOT_HANDLE))).count();
+    assert_eq!(slot_handle, 1, "the store from the slot has one fallback:\n{pre}");
     // ハンドルで受け取る入口は今までどおり
     let init_tl = def("i64 @A____init___tl(ptr %args, i32 %_n)");
     assert_eq!(to_num(&init_tl), 2, "{init_tl}");
@@ -1750,6 +1756,46 @@ fn plain(x: int) -> int:
     // 数の仮引数の無いメソッド・自由関数は持たない
     assert!(!ir.contains("@A__name_tlv") && !ir.contains("@A__name_tlk"), "{ir}");
     assert!(!ir.contains("@plain_tlv") && !ir.contains("@plain_tlk"), "{ir}");
+}
+
+/// 番地で持つ `str` の名前を欄へ書く・リストへ足す（object_memory_plan.md 3-24 の ⅸ・`str_fields.rs` の `gen_str_slot_field_store`）:
+/// - `str` の欄・`Any` / `str` を含む Union の札つきの欄へ、置き場の箱を参照を足して置く（札つきの欄は札 `STR` と箱の番地・前の値は
+///   `@_ar_tagged_drop`）。外れた道だけが置き場のハンドル（field 151）と書き込みの IC
+/// - `xs.append(s)`（`list[str]`）は置き場の箱を一時の置き場へ写して `CB_PUSH_TEXT` で足す（`s` をハンドルにしない・`STR_SLOT_HANDLE` は
+///   上の外れた道の分だけ）
+#[test]
+fn str_names_are_stored_into_fields_by_address() {
+    let src = "\
+class H:
+    mut label: str
+    mut any: Any
+    mut either: Union[int, str, None]
+
+fn fill(mut h: H, let n: int) -> list[str]:
+    mut names: list[str] = []
+    for i in range(n):
+        let s = \"t\" + str(i)
+        h.label = s
+        h.any = s
+        names.append(s)
+        h.either = s
+    return names
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let start = body_start(&ir, "fill").unwrap_or_else(|| panic!("fill is compiled:\n{ir}"));
+    let body = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
+    let calls = |n: usize| body.lines().filter(|l| l.ends_with(&format!("i32 0, i32 {n}"))).count();
+    // 3 つの書き込みの外れた道だけ
+    assert_eq!((calls(super::CB_STR_SLOT_HANDLE), calls(super::CB_ASSIGN_ATTR_IC)), (3, 3), "{body}");
+    assert_eq!((calls(super::CB_PUSH_TEXT), calls(super::CB_STR_CONCAT)), (1, 0), "{body}");
+    // 札つきの欄の 2 つの書き込みは札 `STR` を置き、前の値を捨てうる
+    let tag = crate::interpreter::value::tagged_tag::STR;
+    assert_eq!(body.lines().filter(|l| l.contains(&format!("store i64 {tag}, ptr "))).count(), 2, "{body}");
+    assert_eq!(body.matches("call void @_ar_tagged_drop(").count(), 2, "{body}");
 }
 
 /// `self` の入れ子の受け手の番地を覚える `mut self` のメソッドは、番地を受け取る変種（`@X_pre(.., ptr ..)`）を持ち、
@@ -3519,7 +3565,9 @@ class K:
     let start = body_start(&ir, "K____init__").unwrap_or_else(|| panic!("__init__ is compiled:\n{ir}"));
     let body = ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n");
     let off = prefix_layout::mut_word_offset(3, 0);
-    assert_eq!(body.lines().filter(|l| l.ends_with(&format!(", i64 {off}"))).count(), 2, "the word is reached twice:\n{body}");
+    // 数の欄 2 つと、`str` の欄（番地で受け取る仮引数から・3-24 の ⅸ）
+    assert_eq!(body.lines().filter(|l| l.ends_with(&format!(", i64 {off}"))).count(), 3, "the word is reached three times:\n{body}");
+    assert!(body.lines().any(|l| l.contains(" = or i64 %_r") && l.ends_with(", 4")), "`mut tag` (slot 2) is set:\n{body}");
     // `let a`（欄 0）は倒し、`mut b`（欄 1）は立てる
     assert!(body.lines().any(|l| l.contains(" = and i64 %_r") && l.ends_with(", -2")), "{body}");
     assert!(body.lines().any(|l| l.contains(" = or i64 %_r") && l.ends_with(", 2")), "{body}");
@@ -3760,9 +3808,9 @@ fn loop_labels(mut ts: list[T]) -> int:
     assert_eq!(calls(super::CB_OBJ_GIVE_HANDLE), 1, "{body}");
     // `BORROW_OR_COPY` は `let self` の受け手と `rename` の `let s` の 2 箇所（後者は番地の道を持たない）
     assert_eq!(calls(super::CB_BORROW_OR_COPY), 2, "{body}");
-    // `mut self`: 写さないので塊をそのまま
+    // `mut self`: 写さないので塊をそのまま（`_pre` の追加の仮引数の先頭。後ろの `let s` の置き場の番地は、リテラルの引数なので空・3-24 の ⅸ）
     let rename = call_of("rename");
-    assert!(!rename.contains("ptr null"), "{rename}\n{body}");
+    assert!(!rename.split("ptr ").nth(1).unwrap_or("null").starts_with("null"), "{rename}\n{body}");
 }
 
 /// 受け手以外のインスタンスの引数も、呼ぶ側の塊を渡す（object_memory_plan.md 3-24 の ⅲ）: 本体が仮引数の塊の置き場を持つなら `_pre` は

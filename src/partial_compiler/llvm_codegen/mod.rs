@@ -2279,10 +2279,13 @@ pub fn dll_symbol(symbol: &str) -> String {
 
 /// 数を数のまま受け取るメソッドの入口 `@X_tlv`（object_memory_plan.md 3-24 の ⅳ）の印 `@X_tlk`（`i64`）が、仮引数 `i` ごとに
 /// 2 bit（`(印 >> 2 * i) & 3`）で書く種類。0 はハンドル（`_tl` と同じ）、[`RAW_ARG_INT`] は `i64` そのもの、[`RAW_ARG_FLOAT`] は
-/// `f64` の bit。**唯一の定義**: 生成コード（`function.rs` の `raw_arg_kinds`）と exe（`native_api::call_native_method_at`）が使う。
+/// `f64` の bit、[`RAW_ARG_STR`] は `str` の箱の番地。**唯一の定義**: 生成コード（`function.rs` の `raw_arg_kinds`）と exe（`native_api::call_native_method_at`）が使う。
 pub const RAW_ARG_INT: u64 = 1;
 /// [`RAW_ARG_INT`] を見よ。
 pub const RAW_ARG_FLOAT: u64 = 2;
+/// `str` の箱の番地（`SharedText` の語・呼ぶ側が呼び出しの間生かす値から借りる）。生成コードは引数の配列のその語を、番地で受け取る `str` の
+/// 仮引数の置き場（`%_bpa{i}`）として使う（3-24 の ⅸ・[`RAW_ARG_INT`] を見よ）。
+pub const RAW_ARG_STR: u64 = 3;
 /// `@X_tlk` が書ける仮引数の数（2 bit ずつ・`i64`）。
 pub const RAW_ARG_MAX: usize = 32;
 
@@ -2861,9 +2864,10 @@ fn generate_llvm_module_with(
                 v[i] = p.type_ann.clone();
             }
         }
-        // 番地で受け取る `str` の仮引数（3-13 の ⅱ・自由関数だけ）: 値は `str`。呼ぶ側は番地で持つ `str` のローカル・仮引数の置き場を渡す
-        for f in eligible.iter().filter(|f| !f.is_gen && f.class_name.is_none()) {
-            let cands = ctx.str_param_candidates(f.params, f.body);
+        // 番地で受け取る `str` の仮引数（3-13 の ⅱ）: 値は `str`。呼ぶ側は番地で持つ `str` のローカル・仮引数の置き場を渡す。メソッドも
+        // （3-24 の ⅸ・VM から呼ぶ入口 `_tlv` は引数の配列の箱の番地を置き場として渡す）
+        for f in eligible.iter().filter(|f| !f.is_gen) {
+            let cands = ctx.str_param_candidates(f.params, f.body, f.class_name.as_deref());
             for (i, p) in f.params.iter().enumerate() {
                 if !cands.contains(&p.name) {
                     continue;

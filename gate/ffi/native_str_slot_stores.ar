@@ -1,0 +1,56 @@
+# native_str_slot_stores.ar — 番地で持つ `str` の名前を `str` の欄へ番地で書く（object_memory_plan.md 3-24 の ⅸ）
+import test_modules.native_str_slot_stores_module as m
+from ..lib.check import check_eq
+
+fn set_error(mut target: m.Tag, let name: str, let v: str) -> str:
+    mut msg = ""
+    try:
+        setattr(target, name, v)
+    except TypeError as e:
+        msg = str(e)
+    return msg
+
+# VM から `__init__` を呼ぶ（`str` の引数は箱の番地で渡る）
+mut t = m.Tag("key", "first", 1)
+check_eq([t.key, t.label, t.n], ["key", "first", 1], "fields written by the compiled __init__")
+# 初期化済みの欄へ書く: 前の値をほかでも持っていれば、そちらは変わらない
+let kept = t.label
+t.relabel("second")
+check_eq([t.label, kept], ["second", "first"], "the old value stays with its other holder")
+# 同じ文字列を書き直す（足してから手放す）
+t.relabel(t.label)
+check_eq(t.label, "second", "writing the same string")
+check_eq(t.both("third"), "third/third", "the parameter is still readable after the store")
+m.put(t, "fourth")
+check_eq(t.label, "fourth", "a receiver typed by its annotation")
+# 可変の印: `mut` の欄は VM から書ける・`let` の欄は書けない
+check_eq(set_error(t, "label", "vm"), "", "setattr on a mut str field")
+check_eq(t.label, "vm", "the mut str field was written")
+check_eq(set_error(t, "key", "no"), "cannot assign to immutable field 'key'", "setattr on a let str field")
+check_eq(t.key, "key", "the let str field is unchanged")
+
+# 生成コードの中で
+check_eq(m.churn_local(100), 290, "a str local into a field")
+check_eq(m.churn_calls(100), 290, "a str argument into a field")
+check_eq(m.churn_make(100), 290 + 100, "first writes of new instances")
+
+# 合成した `__init__`
+mut p = m.make_pair("left", "right")
+check_eq([p.name, p.other], ["left", "right"], "the synthesized __init__")
+mut q = m.Pair("a" + str(1), "b")
+check_eq([q.name, q.other], ["a1", "b"], "the synthesized __init__ called by the VM")
+
+# 札つきの欄・`list[str]` / `set[str]` へ
+mut h = m.Hold([1, 2], 5)
+let before = h.any
+h.set_any("plain")
+check_eq([h.any, before], ["plain", [1, 2]], "a str into an Any field (the old list is released)")
+let same = "again"
+h.set_any(same)
+h.set_any(same)
+check_eq(h.any, "again", "the same str into an Any field twice")
+let names = m.tagged_names(h, 12)
+check_eq(len(names), 12, "names appended from a str local")
+check_eq([names[0], names[11]], ["t0", "t11"], "the appended names")
+check_eq([h.any, h.either], ["t11", None], "the tagged fields after the loop")
+check_eq(m.unique_names(50), 7, "names added to a set from a str local")

@@ -352,14 +352,19 @@ impl<'a> GenCtx<'a> {
             ("append", Some(T::ListOf(t))) if *t == T::Str => 1,
             _ => return None,
         };
-        if matches!(arg, Expr::Str(_)) || !self.str_slot_friendly(arg) {
+        // 番地で持つ `str` のローカル・仮引数（3-24 の ⅸ）: 箱の参照を 1 つ足して一時の置き場へ写し、`CB_PUSH_TEXT` がそれを取り出す
+        let held = self.str_slot_of(arg);
+        if held.is_none() && (matches!(arg, Expr::Str(_)) || !self.str_slot_friendly(arg)) {
             return None;
         }
         let slot = format!("%_pt{}", self.reg);
         self.reg += 1;
         self.ea(&format!("{slot} = alloca ptr, align 8"));
         self.ea(&format!("store ptr null, ptr {slot}"));
-        self.emit_str_into(&slot, None, arg);
+        match held {
+            Some(src) => self.emit_str_slot_copy(&slot, &src),
+            None => self.emit_str_into(&slot, None, arg),
+        }
         let (ov, ot) = self.gen_expr(object);
         let oh = self.to_handle(&ov, ot);
         self.call_cb(CB_PUSH_TEXT, &[format!("i64 {oh}"), format!("ptr {slot}"), format!("i32 {kind}")]);
