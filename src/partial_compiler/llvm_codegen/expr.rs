@@ -137,6 +137,10 @@ impl<'a> GenCtx<'a> {
                 if let Some(h) = self.str_local_handle(e) {
                     return (h, Ty::Handle);
                 }
+                // `str` のフィールドの値の束縛（3-24 の ⅹⅲ）を値として読む（安全網）: ハンドルにする
+                if let Some(h) = self.str_view_handle(e) {
+                    return (h, Ty::Handle);
+                }
                 // 文字の見るだけの値（3-13 の ⅳ）を値として読む（安全網）: 文字列を作る
                 if let Some(h) = self.char_view_handle(e) {
                     return (h, Ty::Handle);
@@ -377,11 +381,9 @@ impl<'a> GenCtx<'a> {
                 if let Some(b) = self.static_is_type(expr, type_name) {
                     return (if b != *negated { "true" } else { "false" }.to_string(), Ty::Bool);
                 }
-                // カーソルの `x is None` / `x is not None`（3-24 の ⅻ・`cursor_locals.rs`）
-                if type_name.trim() == "None" {
-                    if let Some(r) = self.gen_cursor_is_none(expr, *negated) {
-                        return r;
-                    }
+                // カーソル（3-24 の ⅻ）とフィールドの値の束縛（3-24 の ⅹⅲ）の `x is None` / `x is C` / `x is str`（`field_views.rs`）
+                if let Some(r) = self.gen_view_is_type(expr, type_name, *negated) {
+                    return r;
                 }
                 let (v, vt) = self.gen_expr(expr);
                 let h = self.to_handle(&v, vt);

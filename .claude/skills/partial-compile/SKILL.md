@@ -850,6 +850,19 @@ write-borrowed, and the value is `None` (release the block) or an instance with 
 cursor); the local stays on handles after that. ⚠ The freed nodes are store copies, so each still costs one `CB_OBJ_RC_SLOW` in
 `@_ar_inst_drop`.
 
+**Field-value bindings are held by address (object_memory_plan.md 3-24 ⅹⅲ, `field_views.rs`).** `let nx = b.next` / `let lb = b.label`
+(`b` a `let` local or parameter — `binding_mut` false, one declaration, not `self` — whose class has slots) whose other uses are only
+numeric field reads `nx.f`, `nx is None` / `nx is C` (and `not`), `len(lb)` and `lb is None` / `lb is str` (`field_view_candidates`).
+An instance (`C` / `Option[C]` field, `C` block-readable without `__copy__` / `__freeze__`) is an `AddrLocal` with `nullable: true`; a
+`str` / `Option[str]` field is a `StrView` (`%_osN` box slot + handle var). The declaration reads the slot from `b`'s block (initialised,
+not write-borrowed, tag `NONE` / `INST` / `STR`), checks a child's class word against a per-site cell (filled by `CB_ATTR_BLOCK`, which
+shares the attribute IC cell with the slow path's `CB_GET_ATTR_IC` — a separate cell never fills), and retains the child / box;
+otherwise it reads and binds as before into the handle var. ⚠ The VM copies and freezes here (`LetBind::CopyFreezeExpr`); borrowing is
+indistinguishable because `b` is `let` (nothing can write its slot or the child) and the scan admits no identity or write uses.
+`gen_view_is_type` answers `is` for cursors and views ("address set" → the value type, "null with handle 0" → `None`). A `str` local held
+by address passed to a module construction whose slot takes a `str` (`str_construct_slot_fits`) is copied into the temp slot
+(`emit_str_slot_copy`, refcount only) and moved into the field, so the scan no longer drops such names.
+
 ### Bindings in Loops (speed_plan.md 2-1)
 
 - `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /

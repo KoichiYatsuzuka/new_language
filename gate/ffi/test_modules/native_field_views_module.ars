@@ -1,0 +1,39 @@
+class Leaf:
+    mut v: int
+    fn __init__(mut self, mut v: int) -> None:
+        ...
+
+
+class Node:
+    let value: int
+    mut next: Union[Node,None]
+    let label: Union[str,None]
+    fn __init__(mut self, value: int, mut next: Union[Node,None], label: Union[str,None]) -> None:
+        ...
+
+
+class Pair:
+    let name: str
+    mut left: Leaf
+    mut tag: Union[str,None]
+    fn __init__(mut self, name: str, mut left: Leaf, mut tag: Union[str,None]) -> None:
+        ...
+
+
+fn walk_views(n: int) -> list[int]:
+    ...
+
+fn pair_views(n: int) -> int:
+    ...
+
+fn first_big(b: Node, limit: int) -> int:
+    ...
+
+fn count_labels(xs: list[Node]) -> int:
+    ...
+
+fn names_into_fields(n: int) -> list[str]:
+    ...
+
+fn shared_name(k: int) -> list[int]:
+    ...

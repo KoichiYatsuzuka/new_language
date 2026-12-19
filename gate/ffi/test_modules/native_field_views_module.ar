@@ -1,0 +1,95 @@
+# native_field_views_module.ar — フィールドの値を束縛した `let` のローカル（`let nx = b.next`）を番地で持ち、生成の引数に番地で持つ `str` の
+# 名前を渡す（object_memory_plan.md 3-24 の ⅹⅲ）。gate/ffi/native_field_views.ar が読む
+
+class Leaf:
+    mut v: int
+
+class Node:
+    let value: int
+    mut next: Union[Node, None]
+    let label: Union[str, None]
+
+class Pair:
+    let name: str
+    mut left: Leaf
+    mut tag: Union[str, None]
+
+# `Option` の欄のインスタンスと `str`（`None` を含む）を周ごとに束縛する
+fn walk_views(let n: int) -> list[int]:
+    mut total = 0
+    mut nones = 0
+    mut chars = 0
+    for i in range(n):
+        mut nxt: Union[Node, None] = None
+        if i % 3 != 0:
+            nxt = Node(i * 10, None, None)
+        mut lab: Union[str, None] = None
+        if i % 2 == 0:
+            lab = "e" + str(i)
+        let b = Node(i, nxt, lab)
+        let nx = b.next
+        if nx is Node:
+            total += nx.value
+        if nx is None:
+            nones += 1
+        let lb = b.label
+        if lb is str:
+            chars += len(lb)
+        if lb is not str:
+            nones += 100
+    return [total, nones, chars]
+
+# 子のインスタンスの欄（`None` にならない）と `str` の欄
+fn pair_views(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        let p = Pair("p" + str(i), Leaf(i), None)
+        let c = p.left
+        let nm = p.name
+        total += c.v + len(nm)
+    return total
+
+# 根が `let` の仮引数・枝の中で `return`・ループを `break`
+fn first_big(let b: Node, let limit: int) -> int:
+    let nx = b.next
+    if nx is not None:
+        if nx.value > limit:
+            return nx.value
+        return -nx.value
+    return 0
+
+fn count_labels(let xs: list[Node]) -> int:
+    mut k = 0
+    for x in xs:
+        let lb = x.label
+        if lb is None:
+            break
+        k += len(lb)
+    return k
+
+# 生成の引数に番地で持つ `str` の名前を渡す（箱を共有する）。後で名前に書き足しても、作った値の欄は変わらない
+fn names_into_fields(let n: int) -> list[str]:
+    mut out: list[str] = []
+    mut s = "a"
+    for i in range(n):
+        let p = Pair(s, Leaf(i), s)
+        s += "b"
+        let t = p.tag
+        if t is str:
+            out.append(p.name + "/" + t)
+    return out
+
+# `str` の欄と札つきの欄（`Union[str, None]`）へ、同じ名前を 2 つの生成に渡す
+fn shared_name(let k: int) -> list[int]:
+    mut s = "x" + str(k)
+    let a = Node(k, None, s)
+    let p = Pair(s, Leaf(k), s)
+    s = "changed"
+    let la = a.label
+    let lp = p.tag
+    mut out: list[int] = [len(p.name)]
+    if la is str:
+        out.append(len(la))
+    if lp is str:
+        out.append(len(lp))
+    return out

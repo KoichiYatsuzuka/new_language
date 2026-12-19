@@ -1516,6 +1516,11 @@ struct GenCtx<'a> {
     /// この関数でカーソルとして番地で持つ `mut` のローカル → クラス（object_memory_plan.md 3-24 の ⅻ・`cursor_locals.rs` の
     /// [`GenCtx::cursor_local_candidates`]。関数を出し始める所で決める）。
     cursor_cands: HashMap<String, String>,
+    /// この関数でフィールドの値を番地で持つ `let` のローカル → 候補（object_memory_plan.md 3-24 の ⅹⅲ・`field_views.rs` の
+    /// [`GenCtx::field_view_candidates`]。関数を出し始める所で決める）。
+    view_cands: HashMap<String, field_views::ViewCand>,
+    /// 番地で持つことにした `str` の束縛（`let lb = b.label`・宣言を出した所で入れる・`field_views::StrView`）。
+    str_views: HashMap<String, field_views::StrView>,
     /// 番地で持つことにしたローカル（宣言を出した所で入れる・`owned_locals::AddrLocal`）。
     addr_locals: HashMap<String, owned_locals::AddrLocal>,
     /// この関数で番地で持てる数の `list` のローカル → (初期化式の番地, 要素の型)（object_memory_plan.md 3-11 の ⅰ・`owned_lists.rs`）。
@@ -3121,6 +3126,7 @@ mod num;
 mod owned;
 mod owned_locals;
 mod cursor_locals;
+mod field_views;
 mod owned_returns;
 mod owned_stores;
 mod owned_lists;

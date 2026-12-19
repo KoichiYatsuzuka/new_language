@@ -27,6 +27,10 @@ impl<'a> GenCtx<'a> {
             if let Some(r) = self.gen_str_local_len(a) {
                 return r;
             }
+            // `str` のフィールドの値の束縛（3-24 の ⅹⅲ・`field_views.rs`）
+            if let Some(r) = self.gen_str_view_len(a) {
+                return r;
+            }
             // 塊の番地を持つ `dict`（3-3 の ⅳ）
             if let Some(r) = self.gen_dict_len(a) {
                 return r;

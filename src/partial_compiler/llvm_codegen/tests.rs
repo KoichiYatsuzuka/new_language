@@ -1955,6 +1955,82 @@ fn second(mut head: Node) -> Option[Node]:
     assert_eq!(calls(&second, super::CB_BIND_VALUE), 1, "{second}");
 }
 
+
+/// フィールドの値を束縛した `let` のローカル（object_memory_plan.md 3-24 の ⅹⅲ・`field_views.rs`）: `let nx = b.next`（`b` は `let`）は
+/// `b` の塊の欄から子を読んで持ち、`nx is Node` / `nx.value` は番地で行う。`let lb = b.label` は箱を置き場に持ち、`lb is str` / `len(lb)` は
+/// 置き場で行う。コールバックは外れた道にだけ残る（読み・`None` でありうるハンドルの判定・長さ・子のクラスの照合）。根が `mut` の束縛と、
+/// 値として読む束縛（`return nx`）は候補にしない。生成の引数に渡す番地で持つ `str` の名前は、箱を一時の置き場へ写して欄へ移す
+/// （ハンドルを作らない）。
+#[test]
+fn field_views_are_held_by_address() {
+    let src = "\
+class Node:
+    let value: int
+    mut next: Union[Node, None]
+    let label: Union[str, None]
+
+class Box:
+    let name: str
+    mut tag: Union[str, None]
+
+fn views(let n: int) -> int:
+    mut total = 0
+    for i in range(n):
+        let b = Node(i, None, \"x\")
+        let nx = b.next
+        if nx is Node:
+            total += nx.value
+        let lb = b.label
+        if lb is str:
+            total += len(lb)
+    return total
+
+fn mutroot(let n: int) -> int:
+    mut b = Node(n, None, None)
+    let nx = b.next
+    if nx is Node:
+        return nx.value
+    return 0
+
+fn as_value(let b: Node) -> Union[Node, None]:
+    let nx = b.next
+    return nx
+
+fn boxes(let n: int) -> list[str]:
+    mut out: list[str] = []
+    for i in range(n):
+        let s = \"s\" + str(i)
+        let b = Box(s, s)
+        out.append(s)
+    return out
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f} is compiled:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |body: &str, n: usize| body.lines().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, f)| f == Some(n))).count();
+    let views = body_of("views");
+    // 外れた道だけ: 2 つの束縛の読み・判定、`str` の長さ、子のクラスの照合
+    assert_eq!(calls(&views, super::CB_GET_ATTR_IC), 2, "{views}");
+    assert_eq!(calls(&views, super::CB_IS_TYPE_IC), 2, "{views}");
+    assert_eq!(calls(&views, super::CB_LEN), 1, "{views}");
+    assert_eq!(calls(&views, super::CB_ATTR_BLOCK), 1, "{views}");
+    // 根が `mut`・値として読む束縛は今までの道（子のクラスの照合は無い）
+    for f in ["mutroot", "as_value"] {
+        let b = body_of(f);
+        assert_eq!(calls(&b, super::CB_ATTR_BLOCK), 0, "{b}");
+        assert_eq!(calls(&b, super::CB_GET_ATTR_IC), 1, "{b}");
+    }
+    let boxes = body_of("boxes");
+    assert_eq!(calls(&boxes, super::CB_STR_SLOT_HANDLE), 0, "{boxes}");
+    assert_eq!(calls(&boxes, super::CB_INIT_SLOTS) + calls(&boxes, super::CB_INIT_SLOTS_AT), 0, "{boxes}");
+}
+
 /// `self` の入れ子の受け手の番地を覚える `mut self` のメソッドは、番地を受け取る変種（`@X_pre(.., ptr ..)`）を持ち、
 /// 置き場をその番地で始める（copy_alloc_speed_plan.md 7-19）。`_impl` は空の番地で `_pre` を呼ぶだけ。同じクラスの
 /// `self.m(..)` は覚えている番地を渡して `_pre` を呼び、受け手が `self` でない呼び出しは `_impl`。`let self` のメソッドには

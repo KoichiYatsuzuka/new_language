@@ -20,6 +20,10 @@ impl<'a> GenCtx<'a> {
                 if matches!(stmt, Stmt::Mut(..)) && self.gen_addr_list_decl(name, expr) {
                     return;
                 }
+                // フィールドの値を番地で持つ `let`（3-24 の ⅹⅲ・`field_views.rs`）なら束縛まで済む
+                if matches!(stmt, Stmt::Let(..)) && self.gen_view_decl(name, expr) {
+                    return;
+                }
                 // 番地で持つ `str` のローカル（3-13 の ⅰ）なら束縛まで済む
                 if matches!(stmt, Stmt::Mut(..) | Stmt::Let(..)) && self.gen_str_local_decl(name, expr) {
                     return;

@@ -48,8 +48,9 @@ struct SScan {
     /// 名前の呼び出し `f(.., s, ..)`（位置引数だけ）の素の名前の引数を覚えるか（ローカルの走査だけ・3-13 の ⅱ）。覚えない走査では引数の
     /// 名前は `bad`
     allow_pass: bool,
-    /// 上の引数 → (名前, 呼ぶ名前, 位置, 引数の数)。番地で受け取る `str` の仮引数への引数なら外さない
-    args: Vec<(String, String, usize, usize)>,
+    /// 上の引数 → (名前, 呼ぶ名前, 位置, 引数の数, 引数の式)。番地で受け取る `str` の仮引数への引数と、このモジュールのクラスの生成で
+    /// `str` の欄へ入る引数（3-24 の ⅹⅲ）なら外さない
+    args: Vec<(String, String, usize, usize, Expr)>,
     /// 走査する関数のクラス（メソッドの `self.f = s` の受け手・[`GenCtx::str_slot_store_target`]・3-24 の ⅸ）
     cls: Option<String>,
     /// 欄へ番地で書く名前（`obj.f = s`・3-24 の ⅸ）
@@ -95,9 +96,12 @@ impl GenCtx<'_> {
             .filter(|n| {
                 decls.get(n) == Some(&1)
                     && !bad.contains(n)
-                    // 引数に渡すのは、番地で受け取る `str` の仮引数へだけ（3-13 の ⅱ）
-                    && args.iter().filter(|(a, ..)| a == n).all(|(_, callee, i, k)| {
-                        !decls.contains_key(callee) && self.str_param_at(callee, *i) && self.direct_callee(callee, *k, false)
+                    // 引数に渡すのは、番地で受け取る `str` の仮引数へ（3-13 の ⅱ）と、生成の `str` の欄へ（3-24 の ⅹⅲ・`str_construct_arg`
+                    // が箱を写す）だけ
+                    && args.iter().filter(|(a, ..)| a == n).all(|(_, callee, i, k, e)| {
+                        !decls.contains_key(callee)
+                            && ((self.str_param_at(callee, *i) && self.direct_callee(callee, *k, false))
+                                || (self.is_module_construct(callee) && self.str_construct_slot_fits(callee, *i, *k, e)))
                     })
             })
             .collect();
@@ -341,7 +345,7 @@ impl GenCtx<'_> {
                 let callee = ident_name(func).unwrap_or_default().to_string();
                 for (i, a) in args.iter().enumerate() {
                     match ident_name(a.expr()) {
-                        Some(n) => s.args.push((n.to_string(), callee.clone(), i, args.len())),
+                        Some(n) => s.args.push((n.to_string(), callee.clone(), i, args.len(), a.expr().clone())),
                         None => self.sscan_expr(a.expr(), nested, s),
                     }
                 }

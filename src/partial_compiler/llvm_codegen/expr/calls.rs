@@ -503,34 +503,45 @@ impl<'a> GenCtx<'a> {
     /// 値は [`Self::emit_str_into`] が置き場へ書き（アリーナに積まない）、置き場は `str_built` に載る。返すレジスタは箱の番地を整数にした
     /// もの（ハンドルではない）で、生成（[`Self::emit_slot_construct`]）が欄へ移すか、[`Self::settle_owned`] がアリーナへ移す。
     ///
-    /// 例: `Body("s" + str(i), ..)`（`Body` の最初のフィールドが `name: str`）の `"s" + str(i)`
+    /// 番地で持つ `str` の名前（`str_locals.rs`）の引数（3-24 の ⅹⅲ）は、箱の参照を 1 つ足して一時の置き場へ写す（`emit_str_slot_copy`・
+    /// コールバックを呼ばない。名前の置き場が空なら一時の置き場も空で、生成は今までの道へ回る）。
+    ///
+    /// 例: `Body("s" + str(i), ..)`（`Body` の最初のフィールドが `name: str`）の `"s" + str(i)`・`Node(i, None, s)` の `s`
     pub(super) fn str_construct_arg(&mut self, func: &Expr, i: usize, n: usize, e: &Expr) -> Option<(String, Ty)> {
-        use crate::interpreter::value::SlotKind;
         if self.terminated || self.typed_mode || self.blk_mode {
             return None;
         }
         let class = ident_name(func)?;
-        let sc = self.slot_classes.get(class)?;
-        let order = sc.auto_init.as_ref().filter(|o| o.len() == n && n <= 31)?;
-        let idx = order[i];
-        let fits = match sc.slots[idx].kind {
-            SlotKind::Str => true,
-            SlotKind::Val => {
-                use crate::type_check::InferredType as T;
-                self.value_ty(e) == Some(T::Str) && self.tagged_field_accepts(class, idx, &T::Str)
-            }
-            _ => false,
-        };
-        if !fits || !self.str_slot_friendly(e) {
+        let named = self.str_slot_of(e);
+        if !self.str_construct_slot_fits(class, i, n, e) || (named.is_none() && !self.str_slot_friendly(e)) {
             return None;
         }
         let slot = self.new_temp_owned_slot(super::super::owned::ObjTy::Str);
-        self.emit_str_into(&slot, None, e);
+        match &named {
+            Some(src) => self.emit_str_slot_copy(&slot, src),
+            None => self.emit_str_into(&slot, None, e),
+        }
         let (bp, r) = (self.fresh_reg(), self.fresh_reg());
         self.ec(&format!("{bp} = load ptr, ptr {slot}"));
         self.ec(&format!("{r} = ptrtoint ptr {bp} to i64"));
         self.str_built.insert(r.clone(), slot);
         Some((r, Ty::Handle))
+    }
+
+    /// クラス `class` の生成（位置引数 `n` 個）の `i` 番目の引数 `e` が入る欄が、`str` の欄（[`SlotKind::Str`]）か宣言の型が `str` を受ける
+    /// 札つきの欄（3-21 の ⅺ）か（[`Self::str_construct_arg`] と、番地で持つ `str` の名前を引数に渡してよいかの走査・`str_locals.rs`）。
+    /// `class` は欄を持つクラスで `__init__` がパーサの合成したもの（引数の数が仮引数と同じ）。
+    pub(in crate::partial_compiler::llvm_codegen) fn str_construct_slot_fits(&self, class: &str, i: usize, n: usize, e: &Expr) -> bool {
+        use crate::interpreter::value::SlotKind;
+        use crate::type_check::InferredType as T;
+        let Some(sc) = self.slot_classes.get(class) else { return false };
+        let Some(order) = sc.auto_init.as_ref().filter(|o| o.len() == n && n <= 31) else { return false };
+        let idx = order[i];
+        match sc.slots[idx].kind {
+            SlotKind::Str => true,
+            SlotKind::Val => self.value_ty(e) == Some(T::Str) && self.tagged_field_accepts(class, idx, &T::Str),
+            _ => false,
+        }
     }
 
     /// 生成の引数 `v` が、クラス `class` の `idx` 番目のフィールド（`list` の欄）へ写しを番地で入れられる、番地で持つ数の `list` のローカル

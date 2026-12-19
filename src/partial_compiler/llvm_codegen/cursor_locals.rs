@@ -8,6 +8,7 @@
 //   ハンドルを `var` に入れ、番地は null
 // - `cur.f`（数のフィールド）の読み書き: 番地で持つローカルと同じ（`BlockSrc::Owned`）
 // - `cur is None` / `cur is not None`: 番地が空でなければ `None` でない、番地が空で `var` が 0 なら `None`、ほかは今までの `CB_IS_TYPE_IC`
+//   （`field_views.rs` の [`GenCtx::gen_view_is_type`]・`AddrLocal` の `nullable`）
 // - `cur = cur.g`（`g` は `Option[C]` などの札つきの欄か、`C` の子のインスタンスの欄）: VM の再代入（`reassign_keeps` の (a)）が写さない
 //   形だけを番地で行う。今の塊の参照の数がちょうど 1（このローカルだけが持つ）で欄が初期化済み・読みの借用が無く、欄の値が `None` なら
 //   今の塊を手放して番地を空にする。子のインスタンスで、クラスの語が覚えた語と同じで参照の数がちょうど 1（今の塊の欄だけが持つ）なら、
@@ -228,40 +229,9 @@ impl<'a> GenCtx<'a> {
         self.br(&b_done);
 
         self.start_block(&b_done);
-        let local = AddrLocal { al, var, class: class.to_string(), is_let: false, cursor: Some(cw) };
+        let local = AddrLocal { al, var, class: class.to_string(), is_let: false, cursor: Some(cw), nullable: true };
         self.addr_locals.insert(name.to_string(), local);
         None
-    }
-
-    /// `x is None`（`negated` なら `x is not None`・`x` はカーソル）の真偽を出す。`x` がカーソルでなければ何も出さずに `None`。
-    pub(super) fn gen_cursor_is_none(&mut self, x: &Expr, negated: bool) -> Option<(String, Ty)> {
-        let al = self.addr_local_of(x).filter(|al| al.cursor.is_some())?;
-        let (p, h) = self.load_addr_local(&al);
-        let (b_h, b_slow, b_done) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
-        let pnull = self.fresh_reg();
-        self.ec(&format!("{pnull} = icmp eq ptr {p}, null"));
-        let from = self.cur_blk.clone();
-        self.br_cond(&pnull, &b_h, &b_done);
-
-        self.start_block(&b_h);
-        let hz = self.fresh_reg();
-        self.ec(&format!("{hz} = icmp eq i64 {h}, 0"));
-        self.br_cond(&hz, &b_done, &b_slow);
-
-        self.start_block(&b_slow);
-        let r = self.emit_is_type(&h, "None");
-        let slow_end = self.cur_blk.clone();
-        self.br(&b_done);
-
-        self.start_block(&b_done);
-        let res = self.fresh_reg();
-        self.ec(&format!("{res} = phi i1 [ false, %{from} ], [ true, %{b_h} ], [ {r}, %{slow_end} ]"));
-        if !negated {
-            return Some((res, Ty::Bool));
-        }
-        let nr = self.fresh_reg();
-        self.ec(&format!("{nr} = xor i1 {res}, true"));
-        Some((nr, Ty::Bool))
     }
 
     /// カーソル `name` の `name = value`（`value` は `name.g`）を出す（このファイルの先頭）。`name` がカーソルでないか、`value` が

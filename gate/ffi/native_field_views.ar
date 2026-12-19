@@ -1,0 +1,18 @@
+# native_field_views.ar — コンパイル済みのモジュールの中で、フィールドの値を束縛した `let` のローカルを番地で持ち、生成の引数に番地で持つ `str` の
+# 名前を渡す（object_memory_plan.md 3-24 の ⅹⅲ）
+#
+# モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。`let nx = b.next` は `b` の子を写さずに借りる（`b` は `let` なので変わらない）。
+# 最初の周は今までの道、2 周目でクラスのセルが埋まり、以後は番地で読む。どの道でも結果は VM と同じ。
+import test_modules.native_field_views_module as m
+from ..lib.check import check_eq
+
+check_eq(m.walk_views(10), [270, 504, 10], "instance and str values of Option fields")
+check_eq(m.walk_views(300), [300000, 15100, 545], "the same over many rounds")
+check_eq(m.pair_views(10), 65, "a child slot and a str slot")
+let big = m.Node(1, m.Node(50, None, None), None)
+check_eq([m.first_big(big, 10), m.first_big(big, 100), m.first_big(m.Node(1, None, None), 0)], [50, -50, 0], "a let parameter as the root")
+let xs = [m.Node(0, None, "ab"), m.Node(1, None, "cde"), m.Node(2, None, None), m.Node(3, None, "zz")]
+check_eq(m.count_labels(xs), 5, "break on None")
+check_eq(m.names_into_fields(3), ["a/a", "ab/ab", "abb/abb"], "a name passed to a construction keeps its value")
+check_eq(m.shared_name(5), [2, 2, 2], "one name in two constructions")
+check_eq([big.value, xs[1].label], [1, "cde"], "the roots are unchanged")

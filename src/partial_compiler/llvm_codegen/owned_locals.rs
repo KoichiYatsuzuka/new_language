@@ -54,6 +54,7 @@ use super::blk::BlkOp;
 /// - `class`: インスタンスのクラス（生成したクラスそのもの）
 /// - `is_let`: `let` で宣言したか（番地で受け取る仮引数へ写さずに渡せる）
 /// - `cursor`: カーソル（`cursor_locals.rs`・3-24 の ⅻ）なら、宣言で写した塊のクラスの語の置き場（`%_cwN`・`alloca i64`）
+/// - `nullable`: `None` でありうるか（カーソルとフィールドの値の束縛・`field_views.rs`・3-24 の ⅹⅲ）。番地が空で `var` が 0 なら `None`
 #[derive(Clone, Debug)]
 pub(super) struct AddrLocal {
     pub(super) al: String,
@@ -61,6 +62,7 @@ pub(super) struct AddrLocal {
     pub(super) class: String,
     pub(super) is_let: bool,
     pub(super) cursor: Option<String>,
+    pub(super) nullable: bool,
 }
 
 /// 本体を走査して集めたもの（[`GenCtx::addr_local_candidates`] の材料）。
@@ -346,6 +348,9 @@ impl<'a> GenCtx<'a> {
         self.addr_local_cands = cands;
         // カーソルとして番地で持つ `mut` のローカル（3-24 の ⅻ）
         self.cursor_cands = self.cursor_local_candidates(params, body);
+        // フィールドの値を番地で持つ `let` のローカル（3-24 の ⅹⅲ）
+        self.view_cands = self.field_view_candidates(params, body);
+        self.str_views.clear();
         // 番地で持つ数の `list`（3-11 の ⅰ）
         self.addr_list_cands = self.addr_list_candidates(params, body);
         // 番地で持つ `str` のローカル（3-13 の ⅰ）
@@ -548,7 +553,7 @@ impl<'a> GenCtx<'a> {
             let slot = self.child_block_slot(name, &c);
             self.ec(&format!("store ptr null, ptr {slot}"));
         }
-        self.addr_locals.insert(name.to_string(), AddrLocal { al, var, class, is_let, cursor: None });
+        self.addr_locals.insert(name.to_string(), AddrLocal { al, var, class, is_let, cursor: None, nullable: false });
         None
     }
 
