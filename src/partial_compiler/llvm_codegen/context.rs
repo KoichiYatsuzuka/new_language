@@ -93,6 +93,7 @@ impl<'a> GenCtx<'a> {
             str_built:             HashMap::new(),
             owned_build_for:       HashSet::new(),
             addr_local_cands:      HashMap::new(),
+            cursor_cands:          HashMap::new(),
             addr_list_cands:       HashMap::new(),
             str_local_cands:       HashSet::new(),
             str_slots:             HashMap::new(),

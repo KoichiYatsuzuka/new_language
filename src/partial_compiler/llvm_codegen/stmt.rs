@@ -69,6 +69,10 @@ impl<'a> GenCtx<'a> {
                 }
             }
             Stmt::Assign { name, value, .. } => {
+                // カーソルの `x = x.g`（3-24 の ⅻ・`cursor_locals.rs`）
+                if self.gen_cursor_step(name, value) {
+                    return;
+                }
                 // 番地で持つローカルの束縛し直し（3-17）
                 if self.gen_addr_local_rebind(name, value) {
                     return;
@@ -2860,12 +2864,13 @@ impl GenCtx<'_> {
     /// 再代入 `name = value` のハンドルの値を束縛する（open_bugs.md #75・VM の `StoreLocalDeepCopy` と同じ規則）。数・文字列はそのまま。
     /// 新しい値が作りたての欄（`head = Node(i, head)`）か代入先の属性の読み（`cur = cur.next`）なら、今の値と照らす field 164
     /// （`reassign_value`）で、写さずに入れられるものは写さない。ほかは宣言と同じ `bind_decl`（共有していれば写す）。
-    fn reassign_bind(&mut self, name: &str, ptr: &str, h: &str, vt: Ty, value: &Expr) -> String {
+    pub(super) fn reassign_bind(&mut self, name: &str, ptr: &str, h: &str, vt: Ty, value: &Expr) -> String {
         if vt != Ty::Handle || self.sound_plain(value) || self.plain_seqs.contains(h) {
             return h.to_string();
         }
         let child_of_target = matches!(value, Expr::Attr { object, .. } if ident_name(object) == Some(name))
-            && !self.addr_locals.contains_key(name);
+            // 番地で持つローカルは変数が 0 でありうるので照らさない。カーソルの外れた道は変数が今の値のハンドルを持つ（3-24 の ⅻ）
+            && !self.addr_locals.get(name).is_some_and(|a| a.cursor.is_none());
         if self.fresh_regs.contains(h) || child_of_target {
             let old = self.fresh_reg();
             self.ec(&format!("{old} = load i64, ptr {ptr}"));

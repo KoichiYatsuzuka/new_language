@@ -1,0 +1,87 @@
+# native_cursor_locals_module.ar — native_cursor_locals.ar が読むモジュール（コンパイル済み・gate/arc_modules.txt）
+# 連結をたどる `mut` のローカル（`mut cur: Option[Node] = head` と `cur = cur.next`）を番地で持つ（object_memory_plan.md 3-24 の ⅻ）。
+
+class Node:
+    mut val: int
+    mut next: Option[Node]
+
+fn chain(n: int) -> Node:
+    mut head = Node(n - 1, None)
+    for i in range(n - 2, -1, -1):
+        head = Node(i, head)
+    return head
+
+# 足しながら値を書き換える（写しに書くので元は変わらない）
+fn walk(mut head: Node) -> int:
+    mut total = 0
+    mut cur: Option[Node] = head
+    while cur is not None:
+        total += cur.val
+        cur.val = 0
+        cur = cur.next
+    return total
+
+# 始めが None でありうる
+fn total_opt(mut start: Option[Node]) -> int:
+    mut t = 0
+    mut cur: Option[Node] = start
+    while cur is not None:
+        t += cur.val
+        cur = cur.next
+    return t
+
+# ループの途中で返す
+fn find(mut head: Node, let want: int) -> int:
+    mut i = 0
+    mut cur: Option[Node] = head
+    while cur is not None:
+        if cur.val == want:
+            return i
+        i += 1
+        cur = cur.next
+    return -1
+
+# break の後で None かを見る
+fn count_until(mut head: Node, let stop: int) -> int:
+    mut n = 0
+    mut cur: Option[Node] = head
+    while cur is not None:
+        if cur.val == stop:
+            break
+        n += 1
+        cur = cur.next
+    if cur is None:
+        return -n
+    return n
+
+# ループの本体での宣言（周ごとに写す）と複合代入
+fn bump_all(mut heads: list[Node]) -> list[int]:
+    mut out: list[int] = []
+    for h in heads:
+        mut cur: Option[Node] = h
+        mut s = 0
+        while cur is not None:
+            cur.val += 10
+            s += cur.val
+            cur = cur.next
+        out.append(s)
+    return out
+
+# let の仮引数から写した値は書ける
+fn from_let(let head: Node) -> int:
+    mut cur: Option[Node] = head
+    mut s = 0
+    while cur is not None:
+        cur.val = cur.val * 2
+        s += cur.val
+        cur = cur.next
+    return s
+
+# 連なりの値を並べる
+fn vals(let head: Node) -> list[int]:
+    mut out: list[int] = []
+    mut cur: Option[Node] = head
+    while cur is not None:
+        out.append(cur.val)
+        cur = cur.next
+    return out

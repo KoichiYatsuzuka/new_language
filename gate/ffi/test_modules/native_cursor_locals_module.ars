@@ -1,0 +1,30 @@
+class Node:
+    mut val: int
+    mut next: Option[Node]
+    fn __init__(mut self, mut val: int, mut next: Option[Node]) -> None:
+        ...
+
+
+fn chain(n: int) -> Node:
+    ...
+
+fn walk(mut head: Node) -> int:
+    ...
+
+fn total_opt(mut start: Option[Node]) -> int:
+    ...
+
+fn find(mut head: Node, want: int) -> int:
+    ...
+
+fn count_until(mut head: Node, stop: int) -> int:
+    ...
+
+fn bump_all(mut heads: list[Node]) -> list[int]:
+    ...
+
+fn from_let(head: Node) -> int:
+    ...
+
+fn vals(head: Node) -> list[int]:
+    ...

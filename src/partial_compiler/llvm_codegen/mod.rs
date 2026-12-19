@@ -1513,6 +1513,9 @@ struct GenCtx<'a> {
     /// この関数で番地で持てるローカル → 初期化式の呼び出しの `func` の式の番地（object_memory_plan.md 3-10 の ⅱ・
     /// `owned_locals.rs` の [`GenCtx::addr_local_candidates`]。関数を出し始める所で決める）。
     addr_local_cands: HashMap<String, (usize, bool)>,
+    /// この関数でカーソルとして番地で持つ `mut` のローカル → クラス（object_memory_plan.md 3-24 の ⅻ・`cursor_locals.rs` の
+    /// [`GenCtx::cursor_local_candidates`]。関数を出し始める所で決める）。
+    cursor_cands: HashMap<String, String>,
     /// 番地で持つことにしたローカル（宣言を出した所で入れる・`owned_locals::AddrLocal`）。
     addr_locals: HashMap<String, owned_locals::AddrLocal>,
     /// この関数で番地で持てる数の `list` のローカル → (初期化式の番地, 要素の型)（object_memory_plan.md 3-11 の ⅰ・`owned_lists.rs`）。
@@ -3117,6 +3120,7 @@ mod pinned;
 mod num;
 mod owned;
 mod owned_locals;
+mod cursor_locals;
 mod owned_returns;
 mod owned_stores;
 mod owned_lists;

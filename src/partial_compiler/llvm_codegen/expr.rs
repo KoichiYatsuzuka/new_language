@@ -377,6 +377,12 @@ impl<'a> GenCtx<'a> {
                 if let Some(b) = self.static_is_type(expr, type_name) {
                     return (if b != *negated { "true" } else { "false" }.to_string(), Ty::Bool);
                 }
+                // カーソルの `x is None` / `x is not None`（3-24 の ⅻ・`cursor_locals.rs`）
+                if type_name.trim() == "None" {
+                    if let Some(r) = self.gen_cursor_is_none(expr, *negated) {
+                        return r;
+                    }
+                }
                 let (v, vt) = self.gen_expr(expr);
                 let h = self.to_handle(&v, vt);
                 let r = self.emit_is_type(&h, type_name);

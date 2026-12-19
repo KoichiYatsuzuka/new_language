@@ -1905,6 +1905,56 @@ fn put(mut o: Outer, let n: int) -> None:
     assert_eq!((calls(&put, super::CB_MAKE_STR_IC), calls(&put, super::CB_ASSIGN_ATTR_IC), calls(&put, super::CB_ASSIGN_ATTR_FRESH)), (1, 2, 1), "{put}");
 }
 
+/// 連結をたどる `mut` のローカル（カーソル・object_memory_plan.md 3-24 の ⅻ・`cursor_locals.rs`）: `mut cur: Option[Node] = head` は塊を
+/// `CB_COPY_FOR_STORE` で写して持ち、`cur is not None` と `cur = cur.next` は塊の番地で行う。コールバックは外れた道にだけ残る
+/// （`None` でありうるハンドルの判定 1 つ・今の塊をアリーナへ移す 1 つ・今までの再代入の読みと照合）。値として読む `cur`（`return cur`）が
+/// あれば候補にしない（今までどおり `CB_BIND_VALUE`）。
+#[test]
+fn cursor_locals_walk_by_address() {
+    let src = "\
+class Node:
+    mut val: int
+    mut next: Option[Node]
+
+fn walk(mut head: Node) -> int:
+    mut total = 0
+    mut cur: Option[Node] = head
+    while cur is not None:
+        total += cur.val
+        cur.val = 0
+        cur = cur.next
+    return total
+
+fn second(mut head: Node) -> Option[Node]:
+    mut cur: Option[Node] = head
+    if cur is not None:
+        cur = cur.next
+    return cur
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f} is compiled:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |body: &str, n: usize| body.lines().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, f)| f == Some(n))).count();
+    let walk = body_of("walk");
+    assert_eq!(calls(&walk, super::CB_COPY_FOR_STORE), 1, "{walk}");
+    // 外れた道だけ: 宣言の束縛・`None` の判定・今の塊をアリーナへ・再代入の読みと照合
+    assert_eq!(calls(&walk, super::CB_BIND_VALUE), 1, "{walk}");
+    assert_eq!(calls(&walk, super::CB_IS_TYPE_IC), 1, "{walk}");
+    assert_eq!(calls(&walk, super::CB_OBJ_GIVE_HANDLE), 1, "{walk}");
+    assert_eq!((calls(&walk, super::CB_GET_ATTR_IC), calls(&walk, super::CB_REASSIGN_VALUE)), (1, 1), "{walk}");
+    // 速い道: 札（語 0）を読み、子のクラスの語を覚えた語と照らす
+    assert!(walk.contains("= alloca i64") && walk.contains("%_cw"), "{walk}");
+    let second = body_of("second");
+    assert_eq!(calls(&second, super::CB_COPY_FOR_STORE), 0, "{second}");
+    assert_eq!(calls(&second, super::CB_BIND_VALUE), 1, "{second}");
+}
+
 /// `self` の入れ子の受け手の番地を覚える `mut self` のメソッドは、番地を受け取る変種（`@X_pre(.., ptr ..)`）を持ち、
 /// 置き場をその番地で始める（copy_alloc_speed_plan.md 7-19）。`_impl` は空の番地で `_pre` を呼ぶだけ。同じクラスの
 /// `self.m(..)` は覚えている番地を渡して `_pre` を呼び、受け手が `self` でない呼び出しは `_impl`。`let self` のメソッドには

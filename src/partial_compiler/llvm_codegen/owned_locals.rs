@@ -53,12 +53,14 @@ use super::blk::BlkOp;
 /// - `var`: 変数の置き場（`alloca i64`。速い道なら 0、今までの道ならそのハンドル）
 /// - `class`: インスタンスのクラス（生成したクラスそのもの）
 /// - `is_let`: `let` で宣言したか（番地で受け取る仮引数へ写さずに渡せる）
+/// - `cursor`: カーソル（`cursor_locals.rs`・3-24 の ⅻ）なら、宣言で写した塊のクラスの語の置き場（`%_cwN`・`alloca i64`）
 #[derive(Clone, Debug)]
 pub(super) struct AddrLocal {
     pub(super) al: String,
     pub(super) var: String,
     pub(super) class: String,
     pub(super) is_let: bool,
+    pub(super) cursor: Option<String>,
 }
 
 /// 本体を走査して集めたもの（[`GenCtx::addr_local_candidates`] の材料）。
@@ -342,6 +344,8 @@ impl<'a> GenCtx<'a> {
     pub(super) fn set_addr_local_cands(&mut self, params: &[Param], body: &[Stmt]) {
         let (cands, children) = self.addr_local_candidates(params, body);
         self.addr_local_cands = cands;
+        // カーソルとして番地で持つ `mut` のローカル（3-24 の ⅻ）
+        self.cursor_cands = self.cursor_local_candidates(params, body);
         // 番地で持つ数の `list`（3-11 の ⅰ）
         self.addr_list_cands = self.addr_list_candidates(params, body);
         // 番地で持つ `str` のローカル（3-13 の ⅰ）
@@ -520,6 +524,10 @@ impl<'a> GenCtx<'a> {
     /// 当てはまるのは、`name` が [`Self::addr_local_cands`] にあり、生成をアリーナに積まずに作れたとき（`owned_built`）。
     /// 番地で持ったなら `None`（束縛まで済んだ）。
     pub(super) fn gen_addr_local_decl(&mut self, name: &str, expr: &Expr) -> Option<(String, Ty)> {
+        // カーソル（3-24 の ⅻ・`cursor_locals.rs`）
+        if let Some(class) = self.cursor_cands.get(name).cloned().filter(|_| !self.typed_mode && !self.blk_mode) {
+            return self.gen_cursor_decl(name, &class, expr);
+        }
         let cand = self.addr_local_cands.get(name).copied().filter(|_| !self.typed_mode && !self.blk_mode);
         let Some((key, is_let)) = cand else { return Some(self.gen_expr(expr)) };
         self.owned_build_for.insert(key);
@@ -540,7 +548,7 @@ impl<'a> GenCtx<'a> {
             let slot = self.child_block_slot(name, &c);
             self.ec(&format!("store ptr null, ptr {slot}"));
         }
-        self.addr_locals.insert(name.to_string(), AddrLocal { al, var, class, is_let });
+        self.addr_locals.insert(name.to_string(), AddrLocal { al, var, class, is_let, cursor: None });
         None
     }
 

@@ -1,0 +1,19 @@
+# native_cursor_locals.ar — コンパイル済みのモジュールの中で、連結をたどる `mut` のローカルを番地で持つ（object_memory_plan.md 3-24 の ⅻ）
+#
+# モジュールは .arc（コンパイル済み）を読む（gate/arc_modules.txt）。`mut cur: Option[Node] = head` は写しを持ち、`cur = cur.next` は写さずに
+# 次の節へ進む（VM の再代入と同じ）。元の連なりは変わらない。
+import test_modules.native_cursor_locals_module as m
+from ..lib.check import check_eq
+
+mut h = m.chain(1000)
+check_eq([m.walk(h), h.val], [499500, 0], "walking a chain")
+check_eq([m.walk(h), m.vals(h)[0:3]], [499500, [0, 1, 2]], "the chain is unchanged after a walk")
+check_eq(m.total_opt(None), 0, "a cursor that starts as None")
+check_eq(m.total_opt(m.chain(5)), 10, "a cursor from an optional parameter")
+check_eq([m.find(h, 7), m.find(h, 2000)], [7, -1], "returning from inside the walk")
+check_eq([m.count_until(h, 3), m.count_until(h, 5000)], [3, -1000], "break and a None test after the loop")
+mut hs = [m.chain(3), m.chain(4)]
+check_eq(m.bump_all(hs), [33, 46], "a cursor declared in a loop body")
+check_eq([m.vals(hs[0]), m.vals(hs[1])], [[0, 1, 2], [0, 1, 2, 3]], "the list elements are unchanged")
+let k = m.chain(4)
+check_eq([m.from_let(k), m.vals(k)], [12, [0, 1, 2, 3]], "a copy of a let value is writable")

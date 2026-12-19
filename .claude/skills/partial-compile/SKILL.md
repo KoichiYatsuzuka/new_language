@@ -836,6 +836,20 @@ pushing `a.b`; the literal uses `@_ar_str_lit_into`, the child is copied with `C
 `CB_ASSIGN_ATTR_FRESH`). Before this both were `CB_ASSIGN_PATH_IC`. ⚠ A copy from `CB_COPY_FOR_STORE` has a class in its prefix,
 so when it is later replaced `@_ar_inst_drop` frees it through `CB_OBJ_RC_SLOW` (still about twice as fast as the path callback).
 
+**Cursor locals walk a chain by address (object_memory_plan.md 3-24 ⅻ, `cursor_locals.rs`).** `mut cur: Option[Node] = head` whose
+other uses are only `cur.f` / `cur.f = v` / `cur.f op= v` (numeric fields), `cur is None` / `cur is not None` and `cur = cur.g`
+(`g` an `Option[C]` / `Any` tagged slot or a `C` child slot of the same class) is an `AddrLocal` with `cursor: Some(%_cwN)`
+(`cursor_local_candidates`; the scan walks every part with `expr_walk` / `stmt_walk`, anything else drops the name). The
+declaration borrows the initializer's block (`emit_block_ptr`), copies it with `CB_COPY_FOR_STORE` (a `mut` binding of a name always
+copies; both are `deep_copy_unfrozen`) and remembers the copy's class word; without a block it binds as before (`CB_BIND_VALUE`) and
+keeps the handle. `is None` is "address null and handle 0" (`CB_IS_TYPE_IC` only for a handle). `cur = cur.g` takes the fast path
+only where the VM's `reassign_keeps` (a) keeps the value: the current block's count is exactly 1, the slot is initialised and not
+write-borrowed, and the value is `None` (release the block) or an instance with the remembered class word and count exactly 1
+(retain it, release the block — its slot drops the child back to 1). Anything else gives the block to the arena
+(`CB_OBJ_GIVE_HANDLE`) and runs the old reassignment (`CB_GET_ATTR_IC` → `CB_REASSIGN_VALUE`, which `reassign_bind` now allows for a
+cursor); the local stays on handles after that. ⚠ The freed nodes are store copies, so each still costs one `CB_OBJ_RC_SLOW` in
+`@_ar_inst_drop`.
+
 ### Bindings in Loops (speed_plan.md 2-1)
 
 - `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /
