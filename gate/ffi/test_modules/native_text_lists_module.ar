@@ -1,0 +1,62 @@
+# native_text_lists_module.ar — `mut xs: list[str] = [..]` のローカルを番地で持ち、`append` と `len` をアリーナに積まずに行う
+# （object_memory_plan.md 3-24 の ⅹⅳ）。gate/ffi/native_text_lists.ar が読む
+
+fn tag(let i: int) -> str:
+    return "t" + str(i)
+
+# リテラルで始め、連結・数の `str(..)`・`str` の名前・文字列を返す関数の結果・リテラルを足す。長さも読む
+fn mixed(let n: int) -> list[str]:
+    mut xs: list[str] = ["a", "b"]
+    mut i = 0
+    while i < n:
+        let s = "s" + str(i)
+        xs.append(s)
+        xs.append(str(i * 3))
+        xs.append(tag(i))
+        xs.append("lit")
+        xs.append(s + "/" + str(len(xs)))
+        i += 1
+    return xs
+
+# 並びの要素（ハンドルの値）を足す
+fn picks(let ws: list[str], let n: int) -> list[str]:
+    mut out: list[str] = []
+    for i in range(n):
+        out.append(ws[i % len(ws)])
+    out.append("end")
+    return out
+
+# 回りながら同じ並びへ足す（入ったときの要素を回る）
+fn echo(let n: int) -> list[str]:
+    mut xs: list[str] = ["x", "y"]
+    for s in xs:
+        if len(xs) < n:
+            xs.append(s + "!")
+    return xs
+
+# 回って長さを数える。並びは返さない
+fn total_len(let n: int) -> int:
+    mut xs: list[str] = []
+    for i in range(n):
+        xs.append("w" + str(i % 10))
+    mut c = 0
+    for s in xs:
+        c += len(s)
+    return c + len(xs)
+
+# 足す途中の誤り（連結の部分を評価する前に ZeroDivisionError）。捕まえた後も足せる
+fn halves(let n: int) -> list[str]:
+    mut xs: list[str] = []
+    for i in range(n):
+        try:
+            xs.append("h" + str(12 // (i % 3)))
+        except ZeroDivisionError:
+            xs.append("z")
+    return xs
+
+# 返した並びは呼ぶ側のもの（後で足しても前の結果は変わらない）
+fn grow(let n: int) -> list[Any]:
+    let a = picks(["p"], n)
+    mut b = picks(["q"], n)
+    b.append("more")
+    return [len(a), len(b), a[0], b[n + 1]]

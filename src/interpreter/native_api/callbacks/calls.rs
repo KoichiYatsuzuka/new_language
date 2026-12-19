@@ -666,6 +666,44 @@ pub(super) extern "C" fn ar_copy_let_self(p: *mut u64) -> *mut u64 {
     }
 }
 
+/// 実行時の欄 31（object_memory_plan.md 3-24 の ⅹⅳ）: 番地で持つ `list[str]` のローカルの置き場 `slot`（塊の番地を 1 語で持つ）へ、`str` の
+/// 置き場 `text` の文字列を足す（`text` は空にする・参照は `list` へ移る）。足したら（誤りが積まれていて捨てたときも）真。`list` を
+/// 書けない（借用中）・値の並びでないなら何もせずに偽（`text` はそのまま・生成コードは今までの `CB_PUSH_TEXT` へ回る）。インタープリターの
+/// 状態は誤りの印だけを見る。
+pub(super) extern "C" fn ar_list_push_text(slot: *const u8, text: *mut u8) -> i32 {
+    type StrSlot = Option<crate::shared_text::SharedText>;
+    if with_state(|s| s.borrow().error.is_some()) {
+        // SAFETY: 生成コードの `str` の置き場。誤りが積まれていれば今までの `CB_PUSH_TEXT` と同じく捨てる
+        drop(unsafe { std::ptr::replace(text.cast::<StrSlot>(), None) });
+        return 1;
+    }
+    // SAFETY: 生成コードは塊の番地が空でない置き場だけを渡す（`ListRef` は塊の番地 1 語）
+    let items = unsafe { &*(slot as *const crate::interpreter::value::ListRef) };
+    let Ok(mut w) = items.try_borrow_mut() else { return 0 };
+    // SAFETY: 上と同じ `str` の置き場
+    let Some(t) = (unsafe { std::ptr::replace(text.cast::<StrSlot>(), None) }) else { return 1 };
+    match w.try_push(Value::Str(t)) {
+        Ok(()) => 1,
+        Err(Value::Str(t)) => {
+            // SAFETY: 上と同じ（取り出した値を戻す）
+            unsafe { std::ptr::write(text.cast::<StrSlot>(), Some(t)) };
+            0
+        }
+        Err(other) => unreachable!("a string pushed back as {other:?}"),
+    }
+}
+
+/// 実行時の欄 32（object_memory_plan.md 3-24 の ⅹⅳ）: 番地で持つ `list` の置き場 `slot` の長さ。置き場が空・`list` を読めない（書くために
+/// 借りられている）なら -1（生成コードは今までの `CB_LEN` へ回る）。インタープリターの状態は使わない。
+pub(super) extern "C" fn ar_list_len(slot: *const u8) -> i64 {
+    if slot.is_null() {
+        return -1;
+    }
+    // SAFETY: 生成コードは塊の番地を持つ置き場だけを渡す（`ListRef` は塊の番地 1 語）
+    let items = unsafe { &*(slot as *const crate::interpreter::value::ListRef) };
+    items.try_borrow().map_or(-1, |r| r.len() as i64)
+}
+
 pub(super) extern "C" fn ar_list_push_owned(slot: *const u8, list_h: i64, p: *mut u64) {
     use crate::interpreter::value::owned_addr::{self, HeapKind};
     // SAFETY: 生成コードは持っている番地だけを渡し、以後使わない

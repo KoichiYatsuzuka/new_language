@@ -2031,6 +2031,59 @@ fn boxes(let n: int) -> list[str]:
     assert_eq!(calls(&boxes, super::CB_INIT_SLOTS) + calls(&boxes, super::CB_INIT_SLOTS_AT), 0, "{boxes}");
 }
 
+/// `mut xs: list[str] = [..]` のローカルは番地で持ち（object_memory_plan.md 3-24 の ⅹⅳ）、置き場へ書ける文字列の `append` は実行時の表の
+/// `CB_LIST_PUSH_TEXT`（今までの `CB_PUSH_TEXT` は外れた道だけ）、`len(xs)` は `CB_LIST_LEN`（今までの `CB_LEN` は外れた道だけ）。
+/// 作るのは `CB_ALLOC_LIST` で、並びを作るハンドルの道（`CB_MAKE_SEQ`）は無い。ほかの値の `append` は field 135。添字で読む並びは今までの道。
+#[test]
+fn text_lists_are_held_by_address() {
+    let src = "\
+fn texts(let n: int) -> list[str]:
+    mut xs: list[str] = [\"a\"]
+    for i in range(n):
+        let s = \"s\" + str(i)
+        xs.append(s)
+        xs.append(str(i) + \"/\" + str(len(xs)))
+    return xs
+
+fn picks(let ws: list[str], let n: int) -> list[str]:
+    mut out: list[str] = []
+    for i in range(n):
+        out.append(ws[i % 2])
+    return out
+
+fn indexed(let n: int) -> str:
+    mut xs: list[str] = [\"a\", \"b\"]
+    xs.append(str(n))
+    return xs[0]
+";
+    let tokens = Lexer::new(src, "").tokenize();
+    let mut stmts = Parser::new(tokens, None).parse_program().expect("parse error");
+    let (errors, _, annotations) = crate::interpreter::resolver::resolve_and_annotate(&mut stmts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (ir, _) = generate_llvm_module(&stmts, &annotations).expect("eligible functions");
+    let body_of = |f: &str| {
+        let start = body_start(&ir, f).unwrap_or_else(|| panic!("{f} is compiled:\n{ir}"));
+        ir[start..].lines().take_while(|l| *l != "}").collect::<Vec<_>>().join("\n")
+    };
+    let calls = |body: &str, n: usize| body.lines().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, f)| f == Some(n))).count();
+    let texts = body_of("texts");
+    // リテラル 1 つと `append` 2 つ（外れた道の `CB_PUSH_TEXT` も同じ数）・`len` 1 つ
+    assert_eq!(calls(&texts, super::CB_LIST_PUSH_TEXT), 3, "{texts}");
+    assert_eq!(calls(&texts, super::CB_PUSH_TEXT), 3, "{texts}");
+    assert_eq!(calls(&texts, super::CB_LIST_LEN), 1, "{texts}");
+    assert_eq!(calls(&texts, super::CB_LEN), 1, "{texts}");
+    assert_eq!(calls(&texts, super::CB_ALLOC_LIST), 1, "{texts}");
+    assert_eq!(calls(&texts, super::CB_MAKE_SEQ), 0, "{texts}");
+    // 並びの要素（ハンドルの値）は field 135 で足す
+    let picks = body_of("picks");
+    assert_eq!(calls(&picks, super::CB_LIST_PUSH_AT), 1, "{picks}");
+    assert_eq!(calls(&picks, super::CB_ALLOC_LIST), 1, "{picks}");
+    // 添字で読む並びは今までの道
+    let indexed = body_of("indexed");
+    assert_eq!(calls(&indexed, super::CB_LIST_PUSH_TEXT), 0, "{indexed}");
+    assert_eq!(calls(&indexed, super::CB_ALLOC_LIST), 0, "{indexed}");
+}
+
 /// `self` の入れ子の受け手の番地を覚える `mut self` のメソッドは、番地を受け取る変種（`@X_pre(.., ptr ..)`）を持ち、
 /// 置き場をその番地で始める（copy_alloc_speed_plan.md 7-19）。`_impl` は空の番地で `_pre` を呼ぶだけ。同じクラスの
 /// `self.m(..)` は覚えている番地を渡して `_pre` を呼び、受け手が `self` でない呼び出しは `_impl`。`let self` のメソッドには
@@ -4907,8 +4960,10 @@ fn fields(mut b: Bag, let n: int) -> int:
         (count("words", super::CB_PUSH_TEXT), count("words", super::CB_STR_CONCAT), count("words", super::CB_CALL_METHOD_FAST), count("words", super::CB_COMPACT_MANY)),
         (1, 0, 0, 0)
     );
-    // `str(i)` は置き場へ。リテラルは今までの道（`CB_LIST_PUSH`）
-    assert_eq!((count("texts", super::CB_PUSH_TEXT), count("texts", super::CB_LIST_PUSH)), (1, 1));
+    // `list[str]` のローカルは番地で持つ（3-24 の ⅹⅳ）: `str(i)` もリテラルも置き場へ書いて実行時の表で足す（`CB_PUSH_TEXT` は外れた道だけ）
+    assert_eq!((count("texts", super::CB_PUSH_TEXT), count("texts", super::CB_LIST_PUSH)), (2, 0));
+    let rt = |f: &str, n: usize| body(f).iter().filter(|l| super::cb_field_of_gep(l).is_some_and(|(_, x)| x == Some(n))).count();
+    assert_eq!(rt("texts", super::CB_LIST_PUSH_TEXT), 2);
     // 欄の `list` は欄の道のまま
     assert_eq!(count("fields", super::CB_PUSH_TEXT), 0);
 }

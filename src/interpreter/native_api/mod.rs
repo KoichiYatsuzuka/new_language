@@ -1668,6 +1668,11 @@ pub struct ArRuntime {
     /// `_pre` へ渡す（呼ばれた側に `CB_INST_BLOCK` を呼ばせない）。誤りが積まれていれば空（今までの `CB_BORROW_OR_COPY` へ回る）。
     /// （実行時の欄 30・object_memory_plan.md 3-24 の ⅱ）
     pub copy_let_self: extern "C" fn(*mut u64) -> *mut u64,
+    /// (番地で持つ `list[str]` の置き場, `str` の置き場) → 文字列を足したか（足したら `str` の置き場は空）。`list` を書けなければ偽で、
+    /// 生成コードは今までの `CB_PUSH_TEXT` へ回る。（実行時の欄 31・object_memory_plan.md 3-24 の ⅹⅳ）
+    pub list_push_text: extern "C" fn(*const u8, *mut u8) -> i32,
+    /// (番地で持つ `list` の置き場) → 長さか -1（置き場が空・読めない）。（実行時の欄 32・object_memory_plan.md 3-24 の ⅹⅳ）
+    pub list_len: extern "C" fn(*const u8) -> i64,
 }
 
 /// 生成コードの `raise <値>` の箇所（実行時の欄 17 の引数・DLL の定数 `{ ptr, i64, i64, i64, ptr, i64 }`・object_memory_plan.md

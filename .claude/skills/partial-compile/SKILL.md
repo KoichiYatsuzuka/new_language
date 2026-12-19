@@ -863,6 +863,14 @@ indistinguishable because `b` is `let` (nothing can write its slot or the child)
 by address passed to a module construction whose slot takes a `str` (`str_construct_slot_fits`) is copied into the temp slot
 (`emit_str_slot_copy`, refcount only) and moved into the field, so the scan no longer drops such names.
 
+**`list[str]` locals are held by address (object_memory_plan.md 3-24 ⅹⅳ, `owned_lists.rs`).** `mut xs: list[str] = [<str literals>]`
+whose other uses are `xs.append(..)`, `len(xs)`, `for s in xs` and `return xs` (no subscripts, not passed as an argument) is an
+`AddrList` with element type `Handle` and no class (`AddrList::is_text`), created by the runtime table's `CB_ALLOC_LIST` (value store).
+An appended text that can be written into a `str` slot (`str_slot_friendly`, or a `str` local held by address — copied, refcount
+only) goes into a temp slot and runtime field 31 `list_push_text` moves the box into the list (`CB_LIST_PUSH_TEXT`; false when the list
+is borrowed → the old `CB_PUSH_TEXT` with a handle made from the block). Other values are handles passed to field 135 with the slot
+address. `len(xs)` is runtime field 32 `list_len` (`CB_LIST_LEN`, does not push; -1 → `CB_LEN`). `RUNTIME_TABLE_LEN` 31 → 33.
+
 ### Bindings in Loops (speed_plan.md 2-1)
 
 - `bind_decl` skips `CB_BIND_VALUE` for values that never need a copy or a freeze (`sound_plain`: `str` / `bool` / `None` /

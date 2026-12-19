@@ -1,0 +1,11 @@
+﻿# native_text_lists.ar — `list[str]` のローカルを番地で持ち、`append` と `len` をアリーナに積まずに行う（object_memory_plan.md 3-24 の ⅹⅳ）
+import test_modules.native_text_lists_module as m
+from ..lib.check import check_eq
+
+check_eq(m.mixed(2), ["a", "b", "s0", "0", "t0", "lit", "s0/6", "s1", "3", "t1", "lit", "s1/11"], "texts of every shape")
+check_eq(len(m.mixed(3000)), 15002, "many rounds")
+check_eq(m.picks(["u", "v", "w"], 4), ["u", "v", "w", "u", "end"], "elements of another list")
+check_eq(m.echo(5), ["x", "y", "x!", "y!"], "appending while iterating")
+check_eq(m.total_len(25), 75, "iterating and len")
+check_eq(m.halves(5), ["z", "h12", "h6", "z", "h12"], "an error while making the text")
+check_eq(m.grow(3), [4, 5, "p", "more"], "returned lists are the caller's")

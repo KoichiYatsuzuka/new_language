@@ -7,8 +7,9 @@
 #
 # 一覧（gate/arc_modules.txt と examples/arc_modules.txt）の `native` のモジュールを、それぞれの exe で `--compile` して生成 IR を
 # 保存し（`AR_DUMP_LL`）、行ごとに比べる。`dump_native_ir.ps1`（代表 6 モジュール）の、全部のモジュールの版。
-# - コールバックの表の型の行（`; ArCallbacks: N fields` と `%ArCallbacks = type {..}`）は比べない: 表に欄を足すと全部のモジュールで
-#   変わるが、欄の番号で引くので生成コードには関係しない。
+# - コールバックの表の型の行（`; ArCallbacks: N fields` と `%ArCallbacks = type {..}`）と実行時の表の型の行（`%ArRuntime = type {..}`・
+#   object_memory_plan.md 3-24 の ⅹⅳ で足した）は比べない: 表に欄を足すと全部のモジュールで変わるが、欄の番号で引くので生成コードには
+#   関係しない。
 # - 生成 IR を書いたら clang は呼ばない（`AR_DUMP_LL_ONLY=1`）。⚠ この印を知らない古い exe は clang まで走る（遅いだけ）。
 # - `--compile` は .arc / .ars を書き換えるので、始める前に退避し、終わったら（失敗しても）戻す。
 # - exe ごとの IR は exe のハッシュ（と -BEnv）で target/ir_dump/ に保存し、同じ exe なら作り直さない（-Fresh で作り直す）。
@@ -128,7 +129,7 @@ function Invoke-Dump([string]$Exe, [string]$ExtraEnv) {
 
 # 表の型の行を除いた行
 function Get-IrLines([string]$Path) {
-    return @([IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^; ArCallbacks: \d+ fields' -and $_ -notmatch '^%ArCallbacks = type ' })
+    return @([IO.File]::ReadAllLines($Path) | Where-Object { $_ -notmatch '^; ArCallbacks: \d+ fields' -and $_ -notmatch '^%ArCallbacks = type ' -and $_ -notmatch '^%ArRuntime = type ' })
 }
 
 $diffs = @()

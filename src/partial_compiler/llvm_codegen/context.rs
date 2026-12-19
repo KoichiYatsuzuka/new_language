@@ -2917,7 +2917,7 @@ impl<'a> GenCtx<'a> {
             && !compact_none
             && !matches!(field, CB_TO_INT | CB_ARENA_SAVE | CB_GET_INT_FIELD_IC | CB_LEN | CB_LIST_APPEND
                 | CB_FLAT_DATA_PTR | CB_FLAT_LEN | CB_EXPECT_NUM | CB_SUBSCRIPT_NUM | CB_ITER_BEGIN_NUM | CB_ITER_BEGIN_NUM_AT | CB_NUM_OF | CB_GET_GLOBAL_NUM
-                | CB_SUBSCRIPT_LIT_NUM | CB_INT_OF_TEXT)
+                | CB_SUBSCRIPT_LIT_NUM | CB_INT_OF_TEXT | CB_LIST_LEN)
         {
             // 自分で巻き戻す本体では、積む前に置き場の保存点を取る（3-14 の ⅱ・`self_rewind.rs`）
             if std::mem::take(&mut self.unmarked_push) {

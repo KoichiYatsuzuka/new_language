@@ -26,6 +26,13 @@
 // 外れた道は番地からハンドルを作り（`AddrList::passed`・道の中で巻き戻す）、`append` と `for` の入口は欄の番地が空でなければそれを使うので
 // 仮引数のハンドルのまま（`addr_list_raw_handle`）。
 //
+// 文字列の `list` のローカル `mut xs: list[str] = [<文字列のリテラル>..]`（3-24 の ⅹⅳ・[`AddrList::is_text`]）も同じ置き場で持つ:
+// - 作る: 実行時の表の `CB_ALLOC_LIST`（値の並び）→ リテラルを末尾に足す
+// - `xs.append(s)`: 置き場へ書ける文字列（連結・`str(..)`・番地で持つ `str` の名前など）は一時の `str` の置き場へ書き、実行時の表の
+//   `CB_LIST_PUSH_TEXT` が箱を `list` へ移す（書けなければ今までの `CB_PUSH_TEXT`）。ほかの値はハンドルで field 135
+// - `len(xs)`: 実行時の表の `CB_LIST_LEN`（読めなければ今までの `CB_LEN`）
+// - `for s in xs`: 欄の番地で入る道（数の `list` と同じ）。添字・引数に渡す形は候補にしない
+//
 // インスタンスの番地の並びの空の `list` のローカル `mut xs: list[C] = []`（3-11 の ⅶ・[`AddrList::obj`]）も同じ置き場で持つ（操作は
 // `obj_lists.rs`）。`list[C]` の仮引数（3-11 の ⅹ）も ⅱ・ⅲ と同じく入口で塊を取り、`mut` の仮引数は番地で渡される（`list_param_elem`）。数の並びの道（添字の読み書き）は通らず、`xs[i]` をそのまま読む形は今までの道（置き場の塊からハンドルを作る）。
 //
@@ -66,8 +73,20 @@ impl AddrList {
         match (&self.obj, self.elem) {
             (Some(c), _) => T::NamedInstance(c.clone()),
             (None, Ty::Float) => T::Float,
-            (None, _) => T::Int,
+            (None, Ty::Int) => T::Int,
+            (None, _) => T::Str,
         }
+    }
+
+    /// 文字列の `list`（3-24 の ⅹⅳ）か。要素の型が `Handle` でインスタンスの並びでないもの（数の並びは `Int` / `Float`、インスタンスの
+    /// 並びは `obj` を持つ）。
+    pub(super) fn is_text(&self) -> bool {
+        self.elem == Ty::Handle && self.obj.is_none()
+    }
+
+    /// 数の並び（`list[int]` / `list[float]`）か。
+    fn is_num(&self) -> bool {
+        self.obj.is_none() && !self.is_text()
     }
 }
 
@@ -103,6 +122,8 @@ struct LScan {
     allow_pass: bool,
     /// 上の引数 → (名前, 呼ぶ名前, 位置, 引数の数)。番地で受け取る `mut` の仮引数への引数なら外さない
     args: Vec<(String, String, usize, usize)>,
+    /// 添字で読み書きした名前（文字列の `list` の候補にしない・3-24 の ⅹⅳ）
+    subs: HashSet<String>,
 }
 
 fn lscan_stmts(body: &[Stmt], nested: bool, s: &mut LScan) {
@@ -127,6 +148,13 @@ fn lscan_stmt(stmt: &Stmt, nested: bool, s: &mut LScan) {
             if let (Some(t), true) = (elem_of(kind.get()), items.iter().all(|i| matches!(i, SeqEntry::Item(_)))) {
                 s.cands.insert(name.clone(), (e as *const Expr as usize, t, None));
             }
+            // 文字列の `list`（3-24 の ⅹⅳ・要素の型 `Handle` でクラスなし）: 要素は文字列のリテラルだけ
+            if kind.get() == crate::ast::ListElemKind::Val
+                && ann.trim() == "list[str]"
+                && items.iter().all(|i| matches!(i, SeqEntry::Item(Expr::Str(_))))
+            {
+                s.cands.insert(name.clone(), (e as *const Expr as usize, Ty::Handle, None));
+            }
             // インスタンスの番地の並びの空の `list`（3-11 の ⅶ）。要素のクラスは注釈から（候補にするかは後でクラスを見て決める）
             if kind.get() == crate::ast::ListElemKind::Obj && items.is_empty() {
                 if let Some(c) = ann.trim().strip_prefix("list[").and_then(|r| r.strip_suffix(']')) {
@@ -143,6 +171,7 @@ fn lscan_stmt(stmt: &Stmt, nested: bool, s: &mut LScan) {
         | Stmt::AttrCompoundAssign { target: Expr::Subscript { object, index, .. }, value, .. }
             if !nested && ident_name(object).is_some() && !matches!(**index, Expr::Slice { .. }) =>
         {
+            s.subs.insert(ident_name(object).unwrap_or_default().to_string());
             lscan_expr(index, nested, s);
             lscan_expr(value, nested, s);
             return;
@@ -202,6 +231,7 @@ fn lscan_expr(expr: &Expr, nested: bool, s: &mut LScan) {
         }
         // `xs[i]`
         Expr::Subscript { object, index, .. } if !nested && ident_name(object).is_some() && !matches!(**index, Expr::Slice { .. }) => {
+            s.subs.insert(ident_name(object).unwrap_or_default().to_string());
             lscan_expr(index, nested, s);
             return;
         }
@@ -234,6 +264,8 @@ impl<'a> GenCtx<'a> {
                 && !s.bad.contains(n)
                 // インスタンスの並びは、要素がこのモジュールの番地で読めるクラスのとき（3-11 の ⅶ）
                 && obj.as_deref().is_none_or(|c| self.annotations.is_arrow_class(c) && self.has_direct_table(c))
+                // 文字列の `list`（3-24 の ⅹⅳ）は添字で読み書きせず、引数に渡さない
+                && (*elem != Ty::Handle || obj.is_some() || (!s.subs.contains(n) && !s.args.iter().any(|(a, ..)| a == n)))
                 // 引数に渡すのは、同じ要素の型の `list` を番地で受け取る `mut` の仮引数へだけ（共有・3-11 の ⅲ）
                 // ほかに、このモジュールのクラスの生成の引数へ（借りた塊の番地のまま渡し、格納が写す・3-7 の ③）
                 && s.args.iter().filter(|(a, ..)| a == n).all(|(_, callee, i, k)| {
@@ -277,6 +309,18 @@ impl<'a> GenCtx<'a> {
             return false;
         }
         let Expr::List(items, kind) = expr else { return false };
+        // 文字列の `list`（3-24 の ⅹⅳ）: 値の並びを作り、リテラルを末尾に足す（リテラルの評価は何も起こさない）
+        if elem == Ty::Handle && obj.is_none() {
+            let blk = self.call_list_new(kind.get(), items.len().max(4));
+            let al = self.new_owned_slot(name, ObjTy::List(crate::type_check::InferredType::Str));
+            self.ec(&format!("store ptr {blk}, ptr {al}"));
+            let l = AddrList { al, elem, param: None, passed: false, obj: None };
+            self.addr_lists.insert(name.to_string(), l.clone());
+            for i in items {
+                self.gen_addr_text_list_append(&l, i.expr());
+            }
+            return true;
+        }
         // 要素を先に評価する（VM と同じく、要素の後に `list` を作る）
         let vals: Vec<String> = items
             .iter()
@@ -384,6 +428,10 @@ impl<'a> GenCtx<'a> {
         if let Some(class) = l.obj.clone() {
             return Some(self.gen_addr_obj_list_append(&l, &class, a));
         }
+        if l.is_text() {
+            self.gen_addr_text_list_append(&l, a);
+            return Some("0".to_string());
+        }
         let (v, vt) = self.gen_expr(a);
         let bits = self.num_bits(&v, vt, l.elem);
         let slot = self.addr_list_slot(&l.al);
@@ -400,7 +448,74 @@ impl<'a> GenCtx<'a> {
             let slot = self.addr_list_slot(&l.al);
             return Some(self.emit_obj_list_len(&slot, |s| s.addr_list_handle(&l)));
         }
+        if l.is_text() {
+            return Some(self.emit_text_list_len(&l));
+        }
         Some(self.emit_list_len_at(&ListAt::Local(l)))
+    }
+
+    /// `xs.append(a)`（`xs` は番地で持つ文字列の `list` のローカル `l`・3-24 の ⅹⅳ）。置き場へ書ける文字列（[`Self::str_slot_friendly`]）か
+    /// 番地で持つ `str` の名前なら、一時の `str` の置き場へ書いて（名前は参照を 1 つ足して写す）実行時の表の `CB_LIST_PUSH_TEXT` で箱を移す。
+    /// 塊が空（作る所で誤りが積まれていた）か `list` を書けなければ、今までの `CB_PUSH_TEXT`（`list` のハンドルは塊から作る）。ほかの値は
+    /// ハンドルにして、置き場を欄の番地として field 135。
+    pub(super) fn gen_addr_text_list_append(&mut self, l: &AddrList, a: &Expr) {
+        let held = self.str_slot_of(a);
+        if held.is_none() && !self.str_slot_friendly(a) {
+            let (v, vt) = self.gen_expr(a);
+            let h = self.to_handle(&v, vt);
+            let fresh = if self.built_regs.contains(&h) { 2 } else { i32::from(self.fresh_regs.contains(&h)) };
+            let slot = self.addr_list_slot(&l.al);
+            self.call_cb(CB_LIST_PUSH_AT, &[format!("ptr {slot}"), "i64 0".to_string(), format!("i64 {h}"), format!("i32 {fresh}")]);
+            return;
+        }
+        let tmp = format!("%_pt{}", self.reg);
+        self.reg += 1;
+        self.ea(&format!("{tmp} = alloca ptr, align 8"));
+        self.ea(&format!("store ptr null, ptr {tmp}"));
+        match held {
+            Some(src) => self.emit_str_slot_copy(&tmp, &src),
+            None => self.emit_str_into(&tmp, None, a),
+        }
+        let slot = self.addr_list_slot(&l.al);
+        let isnull = self.fresh_reg();
+        self.ec(&format!("{isnull} = icmp eq ptr {slot}, null"));
+        let (b_try, b_slow, b_done) = (self.fresh_blk(), self.fresh_blk(), self.fresh_blk());
+        self.br_cond(&isnull, &b_slow, &b_try);
+        self.start_block(&b_try);
+        let r = self.call_cb(CB_LIST_PUSH_TEXT, &[format!("ptr {slot}"), format!("ptr {tmp}")]);
+        let ok = self.fresh_reg();
+        self.ec(&format!("{ok} = icmp ne i32 {r}, 0"));
+        self.br_cond(&ok, &b_done, &b_slow);
+        self.start_block(&b_slow);
+        let region = self.begin_fallback_region();
+        let lh = self.addr_list_handle(l);
+        self.call_cb(CB_PUSH_TEXT, &[format!("i64 {lh}"), format!("ptr {tmp}"), "i32 1".to_string()]);
+        self.end_fallback_region(region);
+        self.br(&b_done);
+        self.start_block(&b_done);
+    }
+
+    /// `len(xs)`（`xs` は番地で持つ文字列の `list` のローカル `l`・3-24 の ⅹⅳ）: 実行時の表の `CB_LIST_LEN`。読めなければ（-1）、塊から作った
+    /// ハンドルで今までの `CB_LEN`。
+    fn emit_text_list_len(&mut self, l: &AddrList) -> String {
+        let slot = self.addr_list_slot(&l.al);
+        let n = self.call_cb(CB_LIST_LEN, &[format!("ptr {slot}")]);
+        let neg = self.fresh_reg();
+        self.ec(&format!("{neg} = icmp slt i64 {n}, 0"));
+        let (b_slow, b_done) = (self.fresh_blk(), self.fresh_blk());
+        let from = self.cur_blk.clone();
+        self.br_cond(&neg, &b_slow, &b_done);
+        self.start_block(&b_slow);
+        let region = self.begin_fallback_region();
+        let h = self.addr_list_handle(l);
+        let slow = self.call_cb(CB_LEN, &[format!("i64 {h}")]);
+        self.end_fallback_region(region);
+        let slow_end = self.cur_blk.clone();
+        self.br(&b_done);
+        self.start_block(&b_done);
+        let r = self.fresh_reg();
+        self.ec(&format!("{r} = phi i64 [ {n}, %{from} ], [ {slow}, %{slow_end} ]"));
+        r
     }
 
     /// `len(x.f)`（`x.f` は数の `list` の欄・[`Self::slot_num_list`]）なら、欄の番地で長さ（`i64`）を出す（3-11 の ⅳ）。
@@ -439,7 +554,7 @@ impl<'a> GenCtx<'a> {
     /// `xs[i]`（`xs` は番地で持つ数の `list`）を出す。値は要素の型の数。
     pub(super) fn gen_addr_list_get(&mut self, e: &Expr) -> Option<(String, Ty)> {
         let Expr::Subscript { object, index, .. } = e else { return None };
-        let l = self.addr_list_of(object).filter(|l| l.obj.is_none())?;
+        let l = self.addr_list_of(object).filter(|l| l.is_num())?;
         if matches!(**index, Expr::Slice { .. }) {
             return None;
         }
@@ -517,7 +632,7 @@ impl<'a> GenCtx<'a> {
 
     /// `xs[i] = v`（`xs` は番地で持つ数の `list`）を出す（VM と同じ順: 値 → 容器 → 添字）。当てはまらなければ `false`。
     pub(super) fn gen_addr_list_assign(&mut self, object: &Expr, index: &Expr, value: &Expr) -> bool {
-        let Some(l) = self.addr_list_of(object).filter(|l| l.obj.is_none()) else { return false };
+        let Some(l) = self.addr_list_of(object).filter(|l| l.is_num()) else { return false };
         if matches!(index, Expr::Slice { .. }) {
             return false;
         }
@@ -547,7 +662,7 @@ impl<'a> GenCtx<'a> {
 
     /// `xs[i] op= v`（`xs` は番地で持つ数の `list`）を出す（VM と同じ順: 右辺 → 容器・添字を 1 回 → 読み → 演算 → 書き）。
     pub(super) fn gen_addr_list_compound(&mut self, object: &Expr, index: &Expr, op: &crate::ast::BinOp, value: &Expr) -> bool {
-        let Some(l) = self.addr_list_of(object).filter(|l| l.obj.is_none()) else { return false };
+        let Some(l) = self.addr_list_of(object).filter(|l| l.is_num()) else { return false };
         if matches!(index, Expr::Slice { .. }) {
             return false;
         }
